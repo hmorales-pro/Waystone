@@ -20,20 +20,63 @@ var last_error := ""
 var _player_token := ""
 
 const PLAYER_TOKEN_FILE := "user://player_token.txt"
+## Profil choisi en ligne de commande (`-- --profil=nom`) : pseudo et jeton
+## séparés, pour lancer deux joueurs sur la même machine (tests, essais).
+var profile := ""
 
 
-## Jeton aléatoire qui identifie ce joueur auprès des serveurs qu'il rejoint
-## (pour retrouver son inventaire). Créé une fois puis gardé dans user://.
-## Provisoire : le jalon 3 le remplacera par un pseudo.
+func _init() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--profil="):
+			profile = arg.trim_prefix("--profil=").validate_filename()
+
+
+## Chemin d'un fichier du profil (« user://profil.cfg » → « user://profil_nom.cfg »).
+func _profile_path(base: String) -> String:
+	if profile.is_empty():
+		return base
+	return "%s_%s.%s" % [base.get_basename(), profile, base.get_extension()]
+
+
+const PROFILE_FILE := "user://profil.cfg"
+var _nickname := ""
+
+
+## Pseudo du joueur (choisi dans le menu, gardé dans user://profil.cfg).
+func get_nickname() -> String:
+	if _nickname.is_empty():
+		var cfg := ConfigFile.new()
+		cfg.load(_profile_path(PROFILE_FILE))
+		var stored := Nickname.normalize(str(cfg.get_value("joueur", "pseudo", "")))
+		_nickname = stored if not stored.is_empty() else Nickname.random_default()
+	return _nickname
+
+
+## Change le pseudo s'il est valide. Renvoie false sinon.
+func set_nickname(text: String) -> bool:
+	var n := Nickname.normalize(text)
+	if n.is_empty():
+		return false
+	_nickname = n
+	var cfg := ConfigFile.new()
+	cfg.load(_profile_path(PROFILE_FILE))
+	cfg.set_value("joueur", "pseudo", n)
+	cfg.save(_profile_path(PROFILE_FILE))
+	return true
+
+
+## Jeton aléatoire, secret, créé une fois puis gardé dans user://. Il prouve
+## au serveur que ce joueur est bien le propriétaire de son pseudo sur un
+## monde (personne d'autre ne peut reprendre son pseudo et son inventaire).
 func get_player_token() -> String:
 	if not _player_token.is_empty():
 		return _player_token
-	var stored := FileAccess.get_file_as_string(PLAYER_TOKEN_FILE).strip_edges()
+	var stored := FileAccess.get_file_as_string(_profile_path(PLAYER_TOKEN_FILE)).strip_edges()
 	if PlayerToken.is_valid(stored):
 		_player_token = stored
 		return _player_token
 	_player_token = PlayerToken.generate()
-	var f := FileAccess.open(PLAYER_TOKEN_FILE, FileAccess.WRITE)
+	var f := FileAccess.open(_profile_path(PLAYER_TOKEN_FILE), FileAccess.WRITE)
 	if f != null:
 		f.store_string(_player_token)
 	return _player_token

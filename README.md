@@ -11,7 +11,7 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 0. Installation, terrain en blocs, joueur qui se déplace | fait |
 | 1. Monde par seed, collines, océan, monde fini avec bords | fait |
 | 2. Casser / poser, inventaire, sauvegarde des modifications | fait |
-| 3. Multijoueur (Héberger / Rejoindre) | base posée : connexion, seed et modifications envoyées, blocs cassés/posés partagés ; les autres joueurs ne sont pas encore affichés |
+| 3. Multijoueur (Héberger / Rejoindre) | fait : pseudos, les autres joueurs sont affichés et se déplacent, modifications en direct, vérification du relief entre machines |
 
 Ce qui existe :
 
@@ -22,9 +22,11 @@ Ce qui existe :
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé, barre de 4 blocs (pierre, terre, herbe, sable). Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
 - Tout passe par le serveur : il vérifie la portée, l'inventaire, que le bloc touche quelque chose et qu'aucun joueur n'est dedans, puis diffuse le changement.
 - Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire et la position dans `players/`. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
-- Menu : nom du monde, seed (vide = aléatoire, nombre, ou texte), Solo / Héberger / Rejoindre.
+- Menu : pseudo, nom du monde, seed (vide = aléatoire, nombre, ou texte), Solo / Héberger / Rejoindre.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
-- Identité des joueurs provisoire : l'hôte est « hote » ; chaque autre joueur garde un jeton aléatoire (`user://player_token.txt`) qui lui fait retrouver inventaire et position en revenant, même juste après un plantage (la nouvelle connexion remplace l'ancienne). Deux clients lancés sur la même machine partagent ce jeton : le second remplace le premier. Les pseudos arrivent au jalon 3.
+- Multijoueur : chacun voit les autres (personnage en blocs à sa couleur, tête qui suit le regard, pseudo au-dessus) et les blocs cassés ou posés en direct. Messages « X a rejoint / a quitté la partie ».
+- Pseudos : un joueur retrouve son inventaire et sa position sur chaque monde grâce à son pseudo (sans tenir compte des majuscules). Un jeton secret, créé au premier lancement (`user://player_token.txt`), l'empêche d'être repris par quelqu'un d'autre : un pseudo déjà en jeu ou appartenant à un autre joueur du monde est refusé avec un message. Revenir juste après un plantage remplace l'ancienne connexion.
+- Un client d'une autre version que l'hôte est refusé avec un message clair.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
 ## Contrôles
@@ -83,7 +85,15 @@ Test réseau à deux processus (un hôte et un client sur la même machine) :
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_net_test.sh
 ```
 
-Captures d'écran automatiques (vue joueur, construction, vue aérienne, bord du monde) :
+Il vérifie que le client reçoit le monde et les modifications, que son relief est identique à celui de l'hôte, que chacun voit l'autre avec son pseudo et le voit bouger, que les blocs cassés sont partagés, et qu'un joueur qui se reconnecte retrouve son inventaire.
+
+**Deux joueurs sur la même machine** (pour essayer le multi seul) : lancer chaque copie avec un profil différent, sinon elles ont le même pseudo et le même jeton.
+
+```bash
+/Applications/Godot.app/Contents/MacOS/Godot --path . -- --profil=deux
+```
+
+Captures d'écran automatiques (vue joueur, construction, autre joueur, vue aérienne, bord du monde) :
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures
@@ -105,5 +115,5 @@ docs/      cadrage
 
 ## Points d'attention
 
-- **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. À vérifier au jalon 3 (comparer un hash de chunks), avec en secours l'envoi des chunks par le serveur.
+- **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. L'hôte envoie une empreinte du relief (`WorldShape.fingerprint`, 2 304 colonnes réparties sur tout le monde) : si celle du client diffère, un message l'avertit. Pas encore vérifié sur un vrai couple Mac / PC. En cas d'écart, le secours prévu est l'envoi des chunks par le serveur (pas encore fait).
 - **Mise à jour du relief** : changer `world/world_shape.gd` change tous les mondes existants. Incrémenter `WS.WORLDGEN_VERSION` (un avertissement s'affiche au chargement d'un ancien monde).

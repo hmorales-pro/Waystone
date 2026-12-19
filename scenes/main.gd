@@ -3,6 +3,7 @@ extends Control
 
 const GAME_SCENE := "res://scenes/game.tscn"
 
+@onready var nickname_edit: LineEdit = %Nickname
 @onready var world_name_edit: LineEdit = %WorldName
 @onready var seed_edit: LineEdit = %Seed
 @onready var address_edit: LineEdit = %Address
@@ -13,6 +14,8 @@ var _connecting := false
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
+	nickname_edit.text = Session.get_nickname()
 	world_name_edit.text = WS.DEFAULT_WORLD_NAME
 	address_edit.text = Session.address
 	world_name_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
@@ -45,12 +48,26 @@ func _set_buttons_enabled(enabled: bool) -> void:
 		b.disabled = not enabled
 
 
+## Enregistre le pseudo saisi. Renvoie false (avec un message) s'il est invalide.
+func _apply_nickname() -> bool:
+	if Session.set_nickname(nickname_edit.text):
+		nickname_edit.text = Session.get_nickname()
+		return true
+	status_label.text = "Pseudo invalide : %d à %d caractères (lettres, chiffres, espaces, « - », « _ »)." \
+		% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH]
+	return false
+
+
 func _on_solo() -> void:
+	if not _apply_nickname():
+		return
 	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text))
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _on_host() -> void:
+	if not _apply_nickname():
+		return
 	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text))
 	if err != OK:
 		status_label.text = "Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err]
@@ -61,6 +78,8 @@ func _on_host() -> void:
 ## On reste sur le menu pendant la connexion : la partie ne se charge qu'une
 ## fois l'hôte joignable.
 func _on_join() -> void:
+	if not _apply_nickname():
+		return
 	var address := address_edit.text.strip_edges()
 	var err := Session.join(address)
 	if err != OK:

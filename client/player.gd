@@ -126,7 +126,7 @@ func _report_position(delta: float) -> void:
 	if _report_timer > 0.0 or server == null:
 		return
 	_report_timer = 1.0 / WS.POSITION_REPORT_RATE
-	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position)
+	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, rotation.y, head.rotation.x)
 
 
 ## Boîte englobante du corps (pour ne pas poser un bloc sur soi).

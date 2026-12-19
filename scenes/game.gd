@@ -1,7 +1,8 @@
 extends Node
 ## Scène de partie. Côté serveur, démarre GameServer (qui prépare le monde).
 ## Côté client (y compris le joueur local du serveur), reçoit du serveur les
-## infos du monde, l'inventaire et les changements de blocs.
+## infos du monde, l'inventaire, les changements de blocs et la position des
+## autres joueurs.
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -16,6 +17,11 @@ signal local_player_spawned(player: Player)
 var local_player: Player
 ## Copie locale de l'inventaire (le serveur fait foi).
 var inventory := Inventory.new()
+## Autres joueurs affichés : peer_id -> RemotePlayer.
+var remote_players := {}
+## Faux si le relief calculé ici diffère de celui de l'hôte (voir
+## WorldShape.fingerprint).
+var terrain_matches_host := true
 var _leaving := false
 
 
@@ -29,7 +35,8 @@ func _ready() -> void:
 			quit_to_menu()
 			return
 	# La scène est prête : on demande au serveur d'entrer dans la partie.
-	server.request_join.rpc_id(WS.SERVER_PEER_ID, Session.get_player_token())
+	server.request_join.rpc_id(WS.SERVER_PEER_ID, WS.PROTOCOL_VERSION,
+		Session.get_player_token(), Session.get_nickname())
 
 
 func _notification(what: int) -> void:
@@ -55,6 +62,68 @@ func receive_world_info(info: Dictionary) -> void:
 	print("[Client] Monde reçu : seed %d" % world.shape.world_seed)
 	inventory.load_dict(info.get("inventory", {}))
 	_spawn_local_player(info["spawn"])
+	var look: Array = info.get("look", [])
+	if look.size() == 2:
+		local_player.rotation.y = float(look[0])
+	for entry: Dictionary in info.get("players", []):
+		_add_remote_player(int(entry["id"]), str(entry["nickname"]), entry["state"])
+	if not multiplayer.is_server():
+		_check_terrain(info)
+
+
+## Compare le relief calculé ici à celui de l'hôte.
+func _check_terrain(info: Dictionary) -> void:
+	if int(info.get("worldgen_version", WS.WORLDGEN_VERSION)) != WS.WORLDGEN_VERSION:
+		terrain_matches_host = false
+	elif str(info.get("fingerprint", "")) != world.shape.fingerprint():
+		terrain_matches_host = false
+	if not terrain_matches_host:
+		push_warning("Le relief généré ici diffère de celui de l'hôte.")
+		hud.notify("Attention : ton terrain diffère un peu de celui de l'hôte (machines différentes ?). Des blocs peuvent ne pas correspondre.")
+
+
+## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
+@rpc("authority", "call_local", "reliable")
+func receive_join_refused(reason: String) -> void:
+	Session.last_error = reason
+	quit_to_menu()
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_player_joined(peer_id: int, nickname: String, state: Array) -> void:
+	_add_remote_player(peer_id, nickname, state)
+	hud.notify("%s a rejoint la partie." % nickname)
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_player_left(peer_id: int) -> void:
+	var rp: RemotePlayer = remote_players.get(peer_id)
+	if rp == null:
+		return
+	hud.notify("%s a quitté la partie." % rp.nickname)
+	remote_players.erase(peer_id)
+	rp.queue_free()
+
+
+## Position et regard de tous les joueurs (le sien est ignoré).
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_players_state(states: Array) -> void:
+	for state: Array in states:
+		if state.size() < 4:
+			continue
+		var rp: RemotePlayer = remote_players.get(int(state[0]))
+		if rp != null:
+			rp.set_state(state)
+
+
+func _add_remote_player(peer_id: int, nickname: String, state: Array) -> void:
+	if peer_id == multiplayer.get_unique_id() or remote_players.has(peer_id):
+		return
+	var rp := RemotePlayer.new()
+	rp.setup(peer_id, nickname)
+	players.add_child(rp)
+	rp.set_state(state)
+	remote_players[peer_id] = rp
 
 
 ## Un bloc a changé (action validée d'un joueur, ou correction d'une prédiction).
@@ -94,6 +163,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	players.add_child(local_player)
 	local_player.global_position = at
 	hud.setup(local_player, world, inventory)
+	hud.nickname = Session.get_nickname()
 	local_player_spawned.emit(local_player)
 
 

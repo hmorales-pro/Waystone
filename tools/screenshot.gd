@@ -55,6 +55,16 @@ func _run() -> void:
 	await _settle(90)
 	await _shot("1b_construction")
 
+	# Jalon 3 : un autre joueur (simulé), en face, avec son pseudo.
+	player.rotate_y(-PI / 2.0) # regarde vers +X
+	var other_pos := player.global_position + Vector3(4.5, 0, 0.6)
+	other_pos.y = game.world.shape.surface_height(floori(other_pos.x), floori(other_pos.z)) + 1
+	game.receive_player_joined(42, "Léa", [42, other_pos, PI / 2.0 + 0.3, 0.15]) # tournée vers nous
+	player.head.rotation.x = -0.1
+	await _settle(30)
+	await _shot("1c_autre_joueur")
+	player.rotate_y(PI / 2.0)
+
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
 	player.flying = true
 	player.set_physics_process(false)

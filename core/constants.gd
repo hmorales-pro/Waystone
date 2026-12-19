@@ -10,6 +10,10 @@ const SAVE_FORMAT_VERSION := 1
 ## Version du générateur de monde. Une même seed avec une autre version peut
 ## donner un autre monde : on la stocke dans world.json pour le détecter.
 const WORLDGEN_VERSION := 1
+## Version du protocole réseau : un client et un hôte de versions différentes
+## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
+## change.
+const PROTOCOL_VERSION := 1
 
 # --- Monde ------------------------------------------------------------------
 
@@ -151,6 +155,33 @@ const CONNECT_TIMEOUT := 8.0
 const MAX_PLAYERS := 8
 ## Identifiant réseau du serveur (convention Godot).
 const SERVER_PEER_ID := 1
+## Fréquence (Hz) à laquelle le serveur envoie la position des joueurs à tous.
+const PLAYER_SYNC_RATE := 10.0
+## Lissage de l'affichage des autres joueurs (plus grand = suit plus vite).
+const REMOTE_PLAYER_SMOOTHING := 12.0
+## Au-delà de cet écart (blocs), un autre joueur est replacé d'un coup.
+const REMOTE_PLAYER_SNAP_DISTANCE := 8.0
+## Apparence des autres joueurs.
+const REMOTE_HEAD_SIZE := 0.5
+const REMOTE_LABEL_OFFSET := 0.35
+const REMOTE_LABEL_FONT_SIZE := 32
+const REMOTE_LABEL_PIXEL_SIZE := 0.0012
+## Délai avant de couper un client refusé (le temps que le message arrive), s.
+const REFUSED_DISCONNECT_DELAY := 0.5
+## Durée d'affichage des messages « X a rejoint la partie » (s).
+const NOTIFICATION_DURATION := 5.0
+const NOTIFICATION_WIDTH := 420.0
+## Marge de l'interface par rapport aux bords de l'écran (px).
+const HUD_MARGIN := 16.0
+
+# --- Pseudos -----------------------------------------------------------------
+const NICKNAME_MIN_LENGTH := 2
+const NICKNAME_MAX_LENGTH := 16
+const DEFAULT_NICKNAME := "Voyageur"
+
+# --- Empreinte du relief (déterminisme Mac / Linux) ------------------------------
+## Nombre de colonnes échantillonnées sur chaque axe du monde.
+const FINGERPRINT_GRID := 48
 
 # --- Sauvegarde --------------------------------------------------------------
 

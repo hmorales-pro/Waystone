@@ -124,6 +124,29 @@ static func column_block(h: int, y: int) -> int:
 
 ## Cherche un point d'apparition sur la terre ferme, en spirale autour du centre.
 ## Renvoie la position des pieds (au-dessus du bloc de surface).
+## Empreinte du relief : hauteur et bloc de surface sur une grille couvrant
+## tout le monde, résumés en SHA-256. Le client la compare à celle de l'hôte :
+## si elles diffèrent, les deux machines ne génèrent pas le même terrain
+## (bruit en virgule flottante différent entre processeurs, par ex. Mac ARM et
+## PC x86) et les joueurs ne verraient pas les mêmes blocs.
+func fingerprint() -> String:
+	var values := PackedInt32Array()
+	var step := WS.WORLD_SIZE / WS.FINGERPRINT_GRID
+	for gz in WS.FINGERPRINT_GRID:
+		for gx in WS.FINGERPRINT_GRID:
+			# Décalage qui varie d'une case à l'autre : on ne tombe pas toujours
+			# sur la même position relative.
+			var x := gx * step + (gz * 7 + gx * 13) % step
+			var z := gz * step + (gx * 11 + gz * 5) % step
+			var h := surface_height(x, z)
+			values.append(h)
+			values.append(block_at(x, h, z))
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(values.to_byte_array())
+	return ctx.finish().hex_encode()
+
+
 func find_spawn_point() -> Vector3:
 	var center := WS.WORLD_SIZE / 2
 	var step := WS.SPAWN_SEARCH_STEP

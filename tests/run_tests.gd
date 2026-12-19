@@ -30,6 +30,8 @@ func _run() -> void:
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
 	_test("position reçue par le serveur", _test_reported_position)
+	_test("pseudos", _test_nicknames)
+	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
 	_test("modifications : coordonnées et registre", _test_chunk_edits)
 	_test("modifications : encodage binaire et réseau", _test_chunk_edits_encoding)
 	_test("générateur : réapplique les modifications", _test_generator_applies_edits)
@@ -39,6 +41,8 @@ func _run() -> void:
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
 	await _test_async("partie solo : le serveur refuse les actions invalides", _test_solo_refusals)
 	await _test_async("partie solo : inventaire plein, position à jour, chunk en génération", _test_solo_edge_cases)
+	await _test_async("partie solo : accueil des joueurs (pseudo, jeton, version)", _test_solo_join_rules)
+	await _test_async("partie solo : affichage des autres joueurs", _test_solo_remote_players)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	_stop_game()
@@ -225,6 +229,24 @@ func _test_seed_overflow() -> void:
 	check(SeedUtil.parse("000042") == 42, "zéros en tête")
 
 
+func _test_nicknames() -> void:
+	check(Nickname.normalize("  Léa   la  Brave ") == "Léa la Brave", "espaces nettoyés")
+	check(Nickname.key_of("Léa") == Nickname.key_of("léa"), "clé insensible à la casse")
+	check(Nickname.key_of("Léa la Brave") == "j_léa_la_brave", "clé sûre comme nom de fichier")
+	check(Nickname.normalize("x") == "" and Nickname.normalize("a".repeat(WS.NICKNAME_MAX_LENGTH + 1)) == "", "longueur bornée")
+	check(Nickname.normalize("../etc") == "" and Nickname.normalize("a/b") == "" and Nickname.normalize("é:é") == "", "caractères dangereux refusés")
+	check(Nickname.normalize("Jo_42-b") == "Jo_42-b", "chiffres, - et _ acceptés")
+	check(Nickname.is_valid(Nickname.random_default()), "pseudo par défaut valide")
+	check(Nickname.color_of("Léa") == Nickname.color_of("LÉA"), "couleur stable")
+
+
+func _test_fingerprint() -> void:
+	var a := WorldShape.new(TEST_SEED).fingerprint()
+	check(a.length() == 64, "SHA-256 en hexadécimal")
+	check(a == WorldShape.new(TEST_SEED).fingerprint(), "même seed : même empreinte")
+	check(a != WorldShape.new(TEST_SEED + 1).fingerprint(), "seed différente : empreinte différente")
+
+
 func _test_inventory() -> void:
 	var inv := Inventory.new()
 	check(inv.is_empty() and not inv.has(Blocks.DIRT), "vide au départ")
@@ -243,7 +265,7 @@ func _test_inventory() -> void:
 
 
 func _test_reported_position() -> void:
-	var p := ServerPlayer.new(2, "test")
+	var p := ServerPlayer.new(2, "Test", "abcdef12")
 	check(not p.accept_reported_position(Vector3(1000, 70, 1000), 1000), "première position sans passe-droit")
 	p.position = Vector3(100, 70, 100) # point de départ fixé par le serveur
 	p.start_tracking(900)
@@ -262,12 +284,15 @@ func _test_reported_position() -> void:
 	check(p.position.z <= WS.WORLD_SIZE, "position bornée au monde")
 	check(p.position.distance_to(before) <= WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP + 0.01,
 		"se taire longtemps ne permet pas un grand saut")
-	check(ServerPlayer.key_for(1, "abcdef12") == "hote", "clé de l'hôte")
-	check(ServerPlayer.key_for(7, "abcdef12") == "joueur_abcdef12", "clé stable par jeton")
-	check(ServerPlayer.key_for(7, "") == "invite_7" and ServerPlayer.key_for(7, "../../x") == "invite_7"
-		and ServerPlayer.key_for(7, "ABCDEFGH") == "invite_7", "jeton absent ou dangereux : n° de connexion")
+	check(p.key == "j_test" and p.nickname == "Test", "clé tirée du pseudo")
+	check(ServerPlayer.token_matches({}, "abc") and ServerPlayer.token_matches({"token": "abc"}, "abc")
+		and not ServerPlayer.token_matches({"token": "xyz"}, "abc"), "propriétaire d'un pseudo")
+	p.set_look(10.0, 5.0)
+	check(absf(p.yaw) <= PI and p.pitch <= PI / 2.0, "regard borné")
+	var d := p.to_dict()
+	check(d["token"] == "abcdef12" and d["nickname"] == "Test", "pseudo et jeton sauvegardés")
 	# Rafale de messages au même instant : pas plus loin que la réserve.
-	var q := ServerPlayer.new(3, "rafale")
+	var q := ServerPlayer.new(3, "Rafale", "abcdef12")
 	q.position = Vector3(100, 70, 100)
 	q.start_tracking(5000)
 	for i in 50:
@@ -611,16 +636,61 @@ func _test_solo_edge_cases() -> void:
 
 	# 4. Retour d'un joueur dont l'ancienne connexion n'est pas encore vue
 	# comme partie : la nouvelle prend sa place et retrouve son état.
-	var ghost := ServerPlayer.new(4242, "joueur_abcdef12")
+	var ghost := ServerPlayer.new(4242, "Fantôme", "abcdef12")
 	ghost.inventory.add(Blocks.SAND, 7)
 	server.players[4242] = ghost
-	check(server._take_over_key("joueur_abcdef12") == 4242, "ancienne connexion remplacée")
+	check(server._take_over_key(ghost.key) == 4242, "ancienne connexion remplacée")
 	check(not server.players.has(4242), "et retirée des joueurs")
-	var reloaded := ServerPlayer.new(5, "joueur_abcdef12")
-	reloaded.load_dict(server.save.load_player("joueur_abcdef12"))
+	var reloaded := ServerPlayer.new(5, "Fantôme", "abcdef12")
+	reloaded.load_dict(server.save.load_player(ghost.key))
 	check(reloaded.inventory.get_count(Blocks.SAND) == 7, "son inventaire a été sauvegardé pour la nouvelle")
 	check(server._take_over_key("joueur_inconnu") == 0, "clé libre : rien à remplacer")
 	player.set_physics_process(true)
+
+
+func _test_solo_join_rules() -> void:
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var host_nick: String = _session.get_nickname()
+	var tok := PlayerToken.generate()
+	check(server.get_player(me).nickname == host_nick, "l'hôte est entré avec son pseudo")
+	check(server.check_join(9, WS.PROTOCOL_VERSION + 1, tok, "Ami") != "", "version différente refusée")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, "court", "Ami") != "", "jeton invalide refusé")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "x") != "", "pseudo invalide refusé")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, host_nick.to_upper()) != "", "pseudo déjà en jeu refusé")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, _session.get_player_token(), host_nick) != "",
+		"même avec le jeton de l'hôte : on ne remplace jamais l'hôte")
+	server.save.store_player(Nickname.key_of("Proprio"), {"token": PlayerToken.generate()})
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Proprio") != "", "pseudo appartenant à un autre refusé")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu") == "", "nouveau pseudo accepté")
+	var saved := server.save.load_player(server.get_player(me).key)
+	check(saved.get("token", "") == _session.get_player_token(), "le pseudo de l'hôte lui est réservé dans la sauvegarde")
+
+
+func _test_solo_remote_players() -> void:
+	var player: Player = _game.local_player
+	var hud: Hud = _game.hud
+	var start := player.global_position + Vector3(3, 0, 0)
+	_game.receive_player_joined(77, "Ami", [77, start, 0.0, 0.0])
+	var rp: RemotePlayer = _game.remote_players.get(77)
+	check(rp != null and rp.get_label_text() == "Ami", "autre joueur affiché avec son pseudo")
+	check(rp != null and rp.position.distance_to(start) < 0.01, "à sa position")
+	check("Ami a rejoint la partie." in hud.get_notification_texts(), "message d'arrivée")
+	_game.receive_player_joined(WS.SERVER_PEER_ID, "Moi", [1, start, 0.0, 0.0])
+	check(not _game.remote_players.has(WS.SERVER_PEER_ID), "on ne s'affiche pas soi-même")
+	var dest := start + Vector3(2, 0, 1)
+	_game.receive_players_state([[77, dest, 1.0, 0.3], [WS.SERVER_PEER_ID, Vector3.ZERO, 0.0, 0.0]])
+	await _frames(60)
+	check(rp.position.distance_to(dest) < 0.05, "il se déplace en douceur jusqu'à sa nouvelle position")
+	check(absf(rp.rotation.y - 1.0) < 0.05, "et tourne la tête / le corps")
+	var far := start + Vector3(50, 0, 0)
+	_game.receive_players_state([[77, far, 1.0, 0.3]])
+	check(rp.position.distance_to(far) < 0.01, "téléportation : replacé d'un coup")
+	_game.receive_player_left(77)
+	check(not _game.remote_players.has(77), "départ : retiré")
+	check("Ami a quitté la partie." in hud.get_notification_texts(), "message de départ")
+	await _frames(2)
+	check(not is_instance_valid(rp), "son personnage est supprimé")
 
 
 func _test_solo_aim_and_break() -> void:

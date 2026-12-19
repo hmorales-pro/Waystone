@@ -18,6 +18,10 @@ var player: Player
 var world: World
 var inventory: Inventory
 var _slots: Array[Dictionary] = [] # { panel, swatch, count }
+## Messages éphémères (« X a rejoint la partie »), en haut à droite.
+var _notifications: VBoxContainer
+## Pseudo du joueur local (affiché dans les infos de debug).
+var nickname := ""
 
 
 func _ready() -> void:
@@ -28,6 +32,39 @@ func _ready() -> void:
 	hotbar.visible = false
 	%ResumeButton.pressed.connect(close_pause)
 	%QuitButton.pressed.connect(func() -> void: quit_requested.emit())
+	_notifications = VBoxContainer.new()
+	_notifications.name = "Notifications"
+	_notifications.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_notifications.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_notifications.offset_left = -WS.NOTIFICATION_WIDTH
+	_notifications.offset_right = -WS.HUD_MARGIN
+	_notifications.offset_top = WS.HUD_MARGIN
+	_notifications.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_notifications)
+
+
+## Affiche un message quelques secondes, puis il s'efface.
+func notify(text: String) -> void:
+	print("[HUD] ", text)
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size.x = WS.NOTIFICATION_WIDTH - WS.HUD_MARGIN
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 6)
+	_notifications.add_child(label)
+	var tween := label.create_tween()
+	tween.tween_interval(WS.NOTIFICATION_DURATION)
+	tween.tween_property(label, "modulate:a", 0.0, 1.0)
+	tween.tween_callback(label.queue_free)
+
+
+func get_notification_texts() -> PackedStringArray:
+	var out := PackedStringArray()
+	for c in _notifications.get_children():
+		out.append((c as Label).text)
+	return out
 
 
 func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
@@ -127,6 +164,7 @@ func _debug_text() -> String:
 	var p := player.global_position
 	var lines := PackedStringArray()
 	lines.append("Waystone — %d FPS" % Engine.get_frames_per_second())
+	lines.append("Pseudo : %s" % nickname)
 	lines.append("Position : %.1f / %.1f / %.1f" % [p.x, p.y, p.z])
 	lines.append("Chunk : %s" % str(ChunkEdits.chunk_of(Vector3i(p.floor()))))
 	if world != null and is_instance_valid(world) and world.shape != null:

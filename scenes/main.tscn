@@ -44,6 +44,14 @@ layout_mode = 2
 text = "Explorer, récolter, construire. À ton rythme."
 horizontal_alignment = 1
 
+[node name="NicknameLabel" type="Label" parent="Center/Panel"]
+layout_mode = 2
+text = "Pseudo"
+
+[node name="Nickname" type="LineEdit" parent="Center/Panel"]
+unique_name_in_owner = true
+layout_mode = 2
+
 [node name="WorldLabel" type="Label" parent="Center/Panel"]
 layout_mode = 2
 text = "Nom du monde"

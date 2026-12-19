@@ -3,7 +3,9 @@ extends Node
 ## Logique serveur (autoritaire). Ne fait rien sur un client qui a rejoint.
 ##
 ## - Charge ou crée le monde, ses modifications et les joueurs.
+## - Accueille les joueurs (pseudo + jeton) ou refuse en expliquant pourquoi.
 ## - Envoie à chaque joueur la seed et les modifications (pas le terrain).
+## - Diffuse la position de chaque joueur à tous les autres.
 ## - Valide chaque action (casser, poser) puis la diffuse à tous.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
@@ -16,10 +18,17 @@ signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String
 @export var game: Node
 @export var world: World
 
+## Clé de l'hôte avant les pseudos (jalon 2) : sa sauvegarde est reprise par
+## l'hôte si son pseudo n'en a pas encore.
+const LEGACY_HOST_KEY := "hote"
+
 var save: WorldSave
 var spawn_point := Vector3.ZERO
 var players := {} # peer_id (int) -> ServerPlayer
+## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
+var fingerprint := ""
 var _autosave_timer: Timer
+var _sync_timer: Timer
 
 
 ## Charge (ou crée) le monde `world_name`. `requested_seed` ne sert que pour
@@ -32,6 +41,7 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	var edits := save.load_chunk_edits()
 	world.setup(save.world_seed, edits)
 	spawn_point = world.shape.find_spawn_point()
+	fingerprint = world.shape.fingerprint()
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point])
 
@@ -43,6 +53,12 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	_autosave_timer.timeout.connect(save_all)
 	add_child(_autosave_timer)
 	_autosave_timer.start()
+
+	_sync_timer = Timer.new()
+	_sync_timer.wait_time = 1.0 / WS.PLAYER_SYNC_RATE
+	_sync_timer.timeout.connect(_broadcast_player_states)
+	add_child(_sync_timer)
+	_sync_timer.start()
 	world_ready.emit(save)
 
 	return OK
@@ -64,44 +80,100 @@ func _on_peer_connected(peer_id: int) -> void:
 	print("[Serveur] Joueur %d connecté" % peer_id)
 
 
-## Le client a chargé la scène de partie et demande les infos du monde.
-## `player_token` identifie le joueur d'une connexion à l'autre (voir
-## Session.get_player_token) pour retrouver son inventaire et sa position.
-## Le joueur local du serveur (peer 1) passe par le même chemin.
+## Le client a chargé la scène de partie et demande à entrer avec son pseudo.
+## `player_token` (secret, voir Session.get_player_token) prouve qu'il est le
+## propriétaire de ce pseudo sur ce monde. Le joueur local du serveur (peer 1)
+## passe par le même chemin.
 @rpc("any_peer", "call_local", "reliable")
-func request_join(player_token: String = "") -> void:
+func request_join(protocol: int, player_token: String, nickname: String) -> void:
 	var peer_id := _sender()
-	if is_running() and not players.has(peer_id):
-		_add_player(peer_id, player_token)
+	if not is_running() or players.has(peer_id):
+		return
+	var refusal := check_join(peer_id, protocol, player_token, nickname)
+	if not refusal.is_empty():
+		print("[Serveur] Entrée refusée à %d (%s) : %s" % [peer_id, nickname, refusal])
+		game.receive_join_refused.rpc_id(peer_id, refusal)
+		if peer_id != WS.SERVER_PEER_ID:
+			# Laisser le message arriver avant de couper.
+			get_tree().create_timer(WS.REFUSED_DISCONNECT_DELAY).timeout.connect(func() -> void:
+				if multiplayer.multiplayer_peer != null and multiplayer.get_peers().has(peer_id):
+					multiplayer.multiplayer_peer.disconnect_peer(peer_id))
+		return
+	_add_player(peer_id, player_token, Nickname.normalize(nickname))
+
+
+## Renvoie "" si le joueur peut entrer, sinon la raison (affichée au joueur).
+func check_join(peer_id: int, protocol: int, player_token: String, nickname: String) -> String:
+	if protocol != WS.PROTOCOL_VERSION:
+		return "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
+			% [WS.PROTOCOL_VERSION, protocol]
+	if not PlayerToken.is_valid(player_token):
+		return "Identité du joueur invalide."
+	var nick := Nickname.normalize(nickname)
+	if nick.is_empty():
+		return "Pseudo invalide : %d à %d lettres, chiffres, espaces, « - » ou « _ »." \
+			% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH]
+	var key := Nickname.key_of(nick)
+	for id: int in players:
+		var other: ServerPlayer = players[id]
+		if other.key == key and (other.token != player_token or id == WS.SERVER_PEER_ID or peer_id == WS.SERVER_PEER_ID):
+			return "Le pseudo « %s » est déjà utilisé dans cette partie." % other.nickname
+	if not ServerPlayer.token_matches(save.load_player(key), player_token):
+		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
+	return ""
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	print("[Serveur] Joueur %d déconnecté" % peer_id)
+	_remove_player(peer_id)
+
+
+## Sauvegarde le joueur, l'oublie et prévient les autres. Renvoie false s'il
+## n'était pas dans la partie.
+func _remove_player(peer_id: int) -> bool:
 	var p := get_player(peer_id)
-	if p != null:
-		save.store_player(p.key, p.to_dict())
-		players.erase(peer_id)
+	if p == null:
+		return false
+	save.store_player(p.key, p.to_dict())
+	players.erase(peer_id)
+	for id: int in players:
+		game.receive_player_left.rpc_id(id, peer_id)
+	return true
 
 
-func _add_player(peer_id: int, player_token: String = "") -> void:
-	var key := ServerPlayer.key_for(peer_id, player_token)
-	_take_over_key(key)
-	var p := ServerPlayer.new(peer_id, key)
+func _add_player(peer_id: int, player_token: String, nickname: String) -> void:
+	var p := ServerPlayer.new(peer_id, nickname, player_token)
+	_take_over_key(p.key)
 	var data := save.load_player(p.key)
+	if data.is_empty() and peer_id == WS.SERVER_PEER_ID:
+		data = save.load_player(LEGACY_HOST_KEY) # monde d'avant les pseudos
 	if data.is_empty():
 		p.position = spawn_point
 	else:
 		p.load_dict(data)
 	p.start_tracking(Time.get_ticks_msec())
+	var roster: Array = []
+	for id: int in players:
+		var other: ServerPlayer = players[id]
+		roster.append({"id": id, "nickname": other.nickname, "state": other.network_state()})
 	players[peer_id] = p
+	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
+	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, {
 		# En texte : un entier 64 bits survit ainsi à tous les encodages.
 		"seed": str(save.world_seed),
 		"worldgen_version": save.worldgen_version,
+		"fingerprint": fingerprint,
 		"edits": world.edits.to_network(),
 		"spawn": p.position,
+		"look": [p.yaw, p.pitch],
 		"inventory": p.inventory.to_dict(),
+		"players": roster,
 	})
+	for id: int in players:
+		if id != peer_id:
+			game.receive_player_joined.rpc_id(id, peer_id, p.nickname, p.network_state())
+
 
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
@@ -124,10 +196,14 @@ func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
 	handle_place(_sender(), pos, block_id)
 
 
-## Position du joueur, envoyée régulièrement (pour la portée et les collisions).
+## Position et regard du joueur, envoyés régulièrement (portée, collisions,
+## affichage chez les autres).
 @rpc("any_peer", "call_local", "unreliable_ordered")
-func report_position(pos: Vector3) -> void:
+func report_position(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
 	_update_position(_sender(), pos)
+	var p := get_player(_sender())
+	if p != null:
+		p.set_look(yaw, pitch)
 
 
 func _update_position(peer_id: int, pos: Vector3) -> void:
@@ -136,23 +212,33 @@ func _update_position(peer_id: int, pos: Vector3) -> void:
 		p.accept_reported_position(pos, Time.get_ticks_msec())
 
 
-## Un joueur revient avec un jeton déjà en jeu : en général son ancienne
-## connexion est morte (plantage, réseau coupé) sans que le serveur l'ait encore
-## vue partir. La nouvelle connexion prend la place : l'ancienne est
-## sauvegardée (son état sera rechargé) puis déconnectée. Revient l'id de
-## l'ancienne connexion, ou 0.
+## Un joueur revient (même pseudo, même jeton, vérifié par check_join) alors
+## que son ancienne connexion est encore là : en général elle est morte
+## (plantage, réseau coupé) sans que le serveur l'ait encore vue partir. La
+## nouvelle connexion prend la place : l'ancienne est sauvegardée (son état
+## sera rechargé) puis déconnectée. Revient l'id de l'ancienne connexion, ou 0.
 func _take_over_key(key: String) -> int:
 	for id: int in players.keys():
 		var old: ServerPlayer = players[id]
-		if old.key != key:
+		if old.key != key or id == WS.SERVER_PEER_ID:
 			continue
-		save.store_player(old.key, old.to_dict())
-		players.erase(id)
-		if id != WS.SERVER_PEER_ID and multiplayer.get_peers().has(id):
+		_remove_player(id)
+		if multiplayer.get_peers().has(id):
 			multiplayer.multiplayer_peer.disconnect_peer(id)
-		print("[Serveur] « %s » revient : l'ancienne connexion %d est remplacée" % [key, id])
+		print("[Serveur] « %s » revient : l'ancienne connexion %d est remplacée" % [old.nickname, id])
 		return id
 	return 0
+
+
+## Envoie à chaque joueur la position et le regard de tous les joueurs.
+func _broadcast_player_states() -> void:
+	if players.size() < 2:
+		return
+	var states: Array = []
+	for id: int in players:
+		states.append(players[id].network_state())
+	for id: int in players:
+		game.receive_players_state.rpc_id(id, states)
 
 
 func _sender() -> int:

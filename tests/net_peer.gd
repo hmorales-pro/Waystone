@@ -3,9 +3,17 @@ extends SceneTree
 ##   godot --headless --path . -s tests/net_peer.gd -- --role=host
 ##   godot --headless --path . -s tests/net_peer.gd -- --role=client
 ## L'hôte casse un bloc avant l'arrivée du client ; le client doit le voir
-## cassé (modifications envoyées avec la seed), puis casse un bloc à son tour,
-## que l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
-## retrouver son inventaire (même jeton = même joueur). Code de sortie 0 = réussi.
+## cassé (modifications envoyées avec la seed) et vérifier que son relief est
+## identique (empreinte). Chacun voit l'autre avec son pseudo ; l'hôte se
+## déplace, le client voit son personnage suivre. Le client casse un bloc, que
+## l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
+## retrouver son inventaire (même pseudo et même jeton). Code de sortie 0 = réussi.
+
+const HOST_NICK := "Hôte test"
+const CLIENT_NICK := "Client test"
+## Où l'hôte va se placer (en vol) une fois le client arrivé, par rapport au
+## point d'apparition.
+const HOST_MOVE := Vector3(3, 5, 2)
 
 const WORLD := "__test_reseau"
 const SEED := 424242
@@ -47,6 +55,7 @@ static func client_target(shape: WorldShape) -> Vector3i:
 
 func _run() -> void:
 	_session = root.get_node("Session")
+	_session.set_nickname(HOST_NICK if _role == "host" else CLIENT_NICK)
 	if _role == "host":
 		await _run_host()
 	elif _role == "client":
@@ -78,8 +87,19 @@ func _run_host() -> void:
 		return _fail("l'hôte ne peut pas casser %s" % mine)
 	_log("bloc cassé par l'hôte : %s ; en attente du client…" % mine)
 
-	var theirs := client_target(world.shape)
 	var t0 := Time.get_ticks_msec()
+	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await physics_frame
+	if _game.server.players.size() < 2:
+		return _fail("le client n'est pas entré dans la partie")
+	# L'hôte s'envole un peu plus loin : le client doit voir son personnage suivre.
+	player.flying = true
+	player.velocity = Vector3.ZERO
+	player.global_position = world.shape.find_spawn_point() + HOST_MOVE
+	_log("l'hôte s'est déplacé en %s" % player.global_position)
+
+	var theirs := client_target(world.shape)
+	t0 = Time.get_ticks_msec()
 	while world.get_block(theirs) != Blocks.AIR and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await physics_frame
 	if world.get_block(theirs) != Blocks.AIR:
@@ -94,9 +114,17 @@ func _run_host() -> void:
 	if client_inv == null or client_inv.is_empty():
 		return _fail("l'inventaire du client côté serveur est vide")
 	var client_key := ""
+	var client_id := 0
 	for id: int in _game.server.players:
 		if id != WS.SERVER_PEER_ID:
 			client_key = _game.server.players[id].key
+			client_id = id
+	var avatar: RemotePlayer = _game.remote_players.get(client_id)
+	if avatar == null or avatar.get_label_text() != CLIENT_NICK:
+		return _fail("l'hôte ne voit pas le client avec son pseudo")
+	if avatar.position.distance_to(_game.server.players[client_id].position) > 1.0:
+		return _fail("le personnage du client n'est pas à sa position")
+	_log("l'hôte voit « %s »" % CLIENT_NICK)
 	# Le client part puis revient.
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -137,6 +165,20 @@ func _run_client() -> void:
 	if world.get_block(host_block) != Blocks.AIR:
 		return _fail("le bloc cassé par l'hôte avant l'arrivée (%s) n'est pas cassé côté client" % host_block)
 	_log("le bloc cassé par l'hôte est bien absent")
+	if not _game.terrain_matches_host:
+		return _fail("empreinte du relief différente de celle de l'hôte")
+	_log("relief identique à celui de l'hôte (empreinte)")
+
+	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)
+	if host_avatar == null or host_avatar.get_label_text() != HOST_NICK:
+		return _fail("le client ne voit pas l'hôte avec son pseudo")
+	var expected := world.shape.find_spawn_point() + HOST_MOVE
+	t0 = Time.get_ticks_msec()
+	while host_avatar.position.distance_to(expected) > 0.3 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if host_avatar.position.distance_to(expected) > 0.3:
+		return _fail("le personnage de l'hôte n'a pas suivi (%s au lieu de %s)" % [host_avatar.position, expected])
+	_log("le client voit « %s » se déplacer" % HOST_NICK)
 
 	var mine := client_target(world.shape)
 	var before := world.get_block(mine)

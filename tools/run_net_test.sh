@@ -7,10 +7,10 @@ GODOT="${GODOT:-godot}"
 "$GODOT" --headless --editor --quit >/dev/null 2>&1
 
 log_dir="$(mktemp -d)"
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=host >"$log_dir/host.log" 2>&1 &
+"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=host --profil=test_hote >"$log_dir/host.log" 2>&1 &
 host_pid=$!
 sleep 2
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=client >"$log_dir/client.log" 2>&1
+"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=client --profil=test_client >"$log_dir/client.log" 2>&1
 client_code=$?
 wait $host_pid
 host_code=$?

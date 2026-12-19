@@ -27,5 +27,6 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 - Jouer : `godot --path .`
 
 ## Jalon en cours
-Jalons 1 et 2 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés dans `chunks/`).
-Prochain : **Jalon 3** — afficher les autres joueurs, pseudos comme clé stable des joueurs (remplace « hote » / « joueur_<id> » de `ServerPlayer`), vérifier le déterminisme Mac/Linux (hash de chunks).
+Jalons 1 à 3 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés ; multi : pseudos + jeton, autres joueurs affichés, empreinte du relief).
+Prochain : **Jalon 4** — premier transport : radeau sur l'eau, monter / descendre, synchronisé en multi (structure mobile, `vehicles/`).
+Tout RPC modifié : incrémenter `WS.PROTOCOL_VERSION`. Tests réseau : `tools/run_net_test.sh`.

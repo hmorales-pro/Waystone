@@ -3,13 +3,15 @@ extends RefCounted
 ## État d'un joueur connu du serveur : c'est lui qui fait foi.
 
 var peer_id: int
-## Identifiant stable pour la sauvegarde (players/<key>.json).
-## Provisoire : l'hôte est « hote », les autres « joueur_<jeton> » (jeton
-## aléatoire gardé par le client, voir Session.get_player_token), ou
-## « invite_<n° de connexion> » sans jeton valide. Le jalon 3
-## remplacera ça par un pseudo choisi par le joueur.
+var nickname: String
+## Clé de sauvegarde (players/<key>.json), tirée du pseudo (Nickname.key_of).
 var key: String
+## Jeton secret du client : prouve qu'il est le propriétaire du pseudo.
+var token: String
 var position := Vector3.ZERO
+## Direction du regard (pour afficher le joueur chez les autres).
+var yaw := 0.0
+var pitch := 0.0
 var inventory := Inventory.new()
 var _last_report_ms := 0
 ## Distance que le joueur a le droit de parcourir d'ici la prochaine position
@@ -17,21 +19,30 @@ var _last_report_ms := 0
 var _move_budget := 0.0
 
 
-func _init(p_peer_id: int, p_key: String) -> void:
+func _init(p_peer_id: int, p_nickname: String, p_token: String) -> void:
 	peer_id = p_peer_id
-	key = p_key
+	nickname = Nickname.normalize(p_nickname)
+	key = Nickname.key_of(nickname)
+	token = p_token
 
 
-## Clé de sauvegarde d'un joueur. Le jeton vient du client : il n'est accepté
-## que s'il est sûr comme nom de fichier, sinon on se rabat sur le n° de
-## connexion (qui change à chaque connexion).
-static func key_for(p_peer_id: int, token: String) -> String:
-	if p_peer_id == WS.SERVER_PEER_ID:
-		return "hote"
-	if PlayerToken.is_valid(token):
-		return "joueur_" + token
-	# Préfixe différent : ne peut pas croiser la clé d'un jeton.
-	return "invite_%d" % p_peer_id
+## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_token`
+## (pas de propriétaire enregistré, ou le même).
+static func token_matches(data: Dictionary, p_token: String) -> bool:
+	var owner := str(data.get("token", ""))
+	return owner.is_empty() or owner == p_token
+
+
+## Regard reçu du client (valeurs bornées).
+func set_look(p_yaw: float, p_pitch: float) -> void:
+	if is_finite(p_yaw) and is_finite(p_pitch):
+		yaw = wrapf(p_yaw, -PI, PI)
+		pitch = clampf(p_pitch, -PI / 2.0, PI / 2.0)
+
+
+## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch].
+func network_state() -> Array:
+	return [peer_id, position, yaw, pitch]
 
 
 ## Position des yeux (pour la portée).
@@ -82,7 +93,10 @@ func accept_reported_position(p: Vector3, now_ms: int) -> bool:
 
 func to_dict() -> Dictionary:
 	return {
+		"nickname": nickname,
+		"token": token,
 		"position": [position.x, position.y, position.z],
+		"yaw": yaw,
 		"inventory": inventory.to_dict(),
 	}
 
@@ -91,6 +105,7 @@ func load_dict(d: Dictionary) -> void:
 	var p: Array = d.get("position", [])
 	if p.size() == 3:
 		position = WorldShape.clamp_to_world(Vector3(float(p[0]), float(p[1]), float(p[2])))
+	set_look(float(d.get("yaw", 0.0)), 0.0)
 	var inv: Variant = d.get("inventory", {})
 	if inv is Dictionary:
 		inventory.load_dict(inv)
