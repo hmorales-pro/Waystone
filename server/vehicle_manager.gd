@@ -20,9 +20,15 @@ class RaftData:
 	var turn := 0.0
 	var driver_peer := 0
 	var last_input_ms := 0
+	## Numéro du placement : augmente à chaque appel du radeau. Les clients
+	## ignorent un état plus ancien (les états partent en « unreliable » et
+	## peuvent arriver après l'annonce d'un nouveau placement).
+	var placement := 0
+	## Depuis quand (ms) le barreur est trop loin, 0 s'il est à sa place.
+	var driver_far_since_ms := 0
 
 	func state() -> Array:
-		return [id, position, yaw, driver_peer]
+		return [id, position, yaw, driver_peer, placement]
 
 
 var world: World
@@ -120,6 +126,7 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
 	raft.position = pos
 	raft.yaw = wrapf(yaw, -PI, PI)
 	raft.speed = 0.0
+	raft.placement += 1
 	return ["", raft]
 
 
@@ -143,6 +150,7 @@ func start_driving(player: ServerPlayer, raft_id: int) -> String:
 		return "trop loin du radeau"
 	stop_driving(player.peer_id)
 	raft.driver_peer = player.peer_id
+	raft.driver_far_since_ms = 0
 	raft.throttle = 0.0
 	raft.turn = 0.0
 	raft.last_input_ms = Time.get_ticks_msec()
@@ -155,6 +163,7 @@ func stop_driving(peer_id: int) -> int:
 	if raft == null:
 		return 0
 	raft.driver_peer = 0
+	raft.driver_far_since_ms = 0
 	raft.throttle = 0.0
 	raft.turn = 0.0
 	return raft.id
@@ -185,15 +194,17 @@ func occupies_block(cell: Vector3i) -> bool:
 	return false
 
 
-## Distance (à l'horizontale) entre `pos` et le radeau le plus proche autre que
-## `except_id`, ou INF.
-func _nearest_other_distance(pos: Vector3, except_id: int) -> float:
-	var best := INF
-	for id: int in rafts:
-		if id != except_id:
-			best = minf(best, Vector2(pos.x, pos.z).distance_to(
-				Vector2(rafts[id].position.x, rafts[id].position.z)))
-	return best
+## Vrai si le radeau `id` passant de `from` à `to` se rapprocherait d'un autre
+## radeau déjà à moins de RAFT_MIN_SPACING (s'éloigner reste possible).
+func _move_blocked(id: int, from: Vector3, to: Vector3) -> bool:
+	for other_id: int in rafts:
+		if other_id == id:
+			continue
+		var o := Vector2(rafts[other_id].position.x, rafts[other_id].position.z)
+		var new_d := Vector2(to.x, to.z).distance_to(o)
+		if new_d < WS.RAFT_MIN_SPACING and new_d < Vector2(from.x, from.z).distance_to(o):
+			return true
+	return false
 
 
 ## Avance la simulation. Renvoie vrai si un radeau a bougé.
@@ -212,12 +223,8 @@ func step(delta: float, now_ms: int) -> bool:
 				moved = true
 		if absf(r.speed) > 0.001:
 			var new_pos := r.position + Raft.forward_of(r.yaw) * r.speed * delta
-			# Deux radeaux ne se chevauchent pas : on refuse de se rapprocher
-			# d'un autre à moins de RAFT_MIN_SPACING (s'éloigner reste possible).
-			var other_d := _nearest_other_distance(new_pos, id)
-			var blocked := other_d < WS.RAFT_MIN_SPACING \
-				and other_d < _nearest_other_distance(r.position, id)
-			if not blocked and can_float_at(new_pos, r.yaw):
+			# Deux radeaux ne se chevauchent pas.
+			if not _move_blocked(id, r.position, new_pos) and can_float_at(new_pos, r.yaw):
 				r.position = new_pos
 				moved = true
 			else:

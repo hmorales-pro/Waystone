@@ -145,7 +145,6 @@ func summon_raft() -> void:
 		server.request_summon_raft.rpc_id(WS.SERVER_PEER_ID, summon_point(), rotation.y)
 
 
-## Radeau assez proche pour prendre la barre, ou null.
 ## Vrai si personne d'autre ne tient la barre de `raft`, ou si c'est le nôtre
 ## (le propriétaire peut reprendre la barre).
 func can_take_helm(raft: Raft) -> bool:
@@ -154,6 +153,7 @@ func can_take_helm(raft: Raft) -> bool:
 	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
 
 
+## Radeau assez proche pour prendre la barre, ou null.
 func nearest_raft() -> Raft:
 	if vehicles_root == null:
 		return null

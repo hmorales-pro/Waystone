@@ -13,7 +13,7 @@ const WORLDGEN_VERSION := 1
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change.
-const PROTOCOL_VERSION := 4
+const PROTOCOL_VERSION := 5
 
 # --- Monde ------------------------------------------------------------------
 
@@ -157,6 +157,9 @@ const RAFT_SUMMON_REACH := 10.0
 const RAFT_BOARD_DISTANCE := 3.5
 ## Un barreur qui s'éloigne plus que ça du radeau (côté serveur) lâche la barre.
 const RAFT_HELM_RELEASE_DISTANCE := 6.0
+## Il ne la lâche que s'il reste trop loin pendant ce délai (s) : la position
+## qu'il envoie a toujours un peu de retard sur le radeau.
+const RAFT_HELM_RELEASE_DELAY := 2.0
 ## Sans consigne du barreur pendant ce délai (s), le radeau lâche les gaz.
 const RAFT_INPUT_TIMEOUT := 0.5
 ## Écart minimal entre les centres de deux radeaux (blocs).

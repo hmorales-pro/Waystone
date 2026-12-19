@@ -281,19 +281,29 @@ func _broadcast_player_states() -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_running():
-		_release_far_drivers()
+		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
 
 
-## Un barreur doit rester sur son radeau : s'il s'en éloigne, il lâche la
-## barre. (Un joueur qui se déconnecte la lâche dans _remove_player.)
-func _release_far_drivers() -> void:
+## Un barreur doit rester sur son radeau : s'il en reste éloigné plus de
+## RAFT_HELM_RELEASE_DELAY, il lâche la barre. Sa position arrive avec du
+## retard (jusqu'à MAX_REPORT_GAP) : on ajoute la distance parcourue par le
+## radeau pendant ce temps. (Un joueur qui se déconnecte la lâche dans
+## _remove_player.)
+func _release_far_drivers(now_ms: int) -> void:
 	for id: int in vehicles.rafts:
 		var r: VehicleManager.RaftData = vehicles.rafts[id]
 		if r.driver_peer == 0:
 			continue
 		var p := get_player(r.driver_peer)
-		if p != null and not VehicleManager.is_near(r, p.position, WS.RAFT_HELM_RELEASE_DISTANCE):
+		if p == null:
+			continue
+		var allowed := WS.RAFT_HELM_RELEASE_DISTANCE + absf(r.speed) * WS.MAX_REPORT_GAP
+		if VehicleManager.is_near(r, p.position, allowed):
+			r.driver_far_since_ms = 0
+		elif r.driver_far_since_ms == 0:
+			r.driver_far_since_ms = now_ms
+		elif now_ms - r.driver_far_since_ms >= int(WS.RAFT_HELM_RELEASE_DELAY * 1000.0):
 			_release_helm(r, "tu t'es éloigné du radeau")
 
 

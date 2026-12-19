@@ -834,6 +834,47 @@ func _test_solo_raft() -> void:
 	check(raft.global_position.distance_to(spot_float) < 0.01, "rappelé, le radeau saute à sa place (sans glisser)")
 	var body_xf: Transform3D = PhysicsServer3D.body_get_state(raft.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM)
 	check(body_xf.origin.distance_to(spot_float) < 0.01, "son corps physique aussi")
+	# Un passager ne suit pas le radeau rappelé ailleurs (pas de vitesse
+	# déduite du saut).
+	player.flying = false
+	_teleport(player, spot_float + Vector3(0, 1.2, 0))
+	await _frames(30)
+	check(player.is_on_floor(), "passager debout sur le radeau")
+	var passenger_before := player.global_position
+	await process_frame
+	server.handle_summon_raft(me, spot + Vector3(0, 0, -8), 0.0)
+	await _frames(20)
+	var passenger_moved := player.global_position - passenger_before
+	check(Vector2(passenger_moved.x, passenger_moved.z).length() < 1.0,
+		"rappelé ailleurs, le radeau n'emporte pas son passager (%s)" % passenger_moved)
+	check(raft.global_position.distance_to(spot_float + Vector3(0, 0, -8)) < 0.01, "le radeau est à sa nouvelle place")
+	await _frames(5)
+	check(raft.collision_layer != 0, "ses collisions sont rétablies")
+	player.flying = true
+	_teleport(player, spot + Vector3(0, 4, 5))
+	await process_frame
+	server.handle_summon_raft(me, spot, 0.0)
+	await _frames(3)
+	# Un état d'un placement précédent, arrivé en retard, est ignoré.
+	var current: Array = vm.rafts[raft.raft_id].state()
+	var stale := current.duplicate()
+	stale[1] = spot_float + Vector3(0, 0, -8)
+	stale[4] = int(current[4]) - 1
+	raft.set_state(stale)
+	await _frames(10)
+	check(raft.global_position.distance_to(spot_float) < 0.01, "état d'un ancien placement ignoré")
+	var newer := current.duplicate()
+	newer[1] = spot_float + Vector3(0, 0, -2)
+	newer[4] = int(current[4]) + 1
+	raft.set_state(newer)
+	await _frames(1)
+	check(raft.global_position.distance_to(spot_float + Vector3(0, 0, -2)) < 0.01, "nouveau placement : le radeau saute")
+	raft.set_state(current.duplicate())
+	check(raft._placement == int(current[4]) + 1, "et n'accepte plus l'ancien numéro")
+	await process_frame
+	server.handle_summon_raft(me, spot, 0.0)
+	await _frames(3)
+	check(raft.global_position.distance_to(spot_float) < 0.01, "rappelé à sa place")
 	vm.rafts[raft.raft_id].driver_peer = 4242
 	check(server.handle_summon_raft(me, spot, 0.0) == "" and vm.rafts[raft.raft_id].driver_peer == 0,
 		"rappeler son radeau retire la barre à celui qui la tenait")
@@ -880,9 +921,14 @@ func _test_solo_raft() -> void:
 	check(server.handle_drive(me, raft.raft_id) == "", "reprendre la barre")
 	await _frames(2)
 	player.flying = true
+	# Côté client, le barreur est collé à sa place : on simule un client
+	# qui s'en est éloigné quand même (désynchronisé ou trafiqué).
+	player.driving_raft = null
 	_teleport(player, data.position + Vector3(0, 4, WS.RAFT_HELM_RELEASE_DISTANCE + 2.0))
 	await _frames(3)
-	check(data.driver_peer == 0 and player.driving_raft == null, "trop loin du radeau : barre lâchée")
+	check(data.driver_peer == me, "un peu loin un instant : on garde la barre (retard des positions)")
+	await _frames(int(WS.RAFT_HELM_RELEASE_DELAY * 60) + 10)
+	check(data.driver_peer == 0 and player.driving_raft == null, "trop loin trop longtemps : barre lâchée")
 	player.flying = false
 
 	# Pas de bloc posé dans un radeau (il serait bloqué pour de bon).
@@ -933,6 +979,23 @@ func _test_solo_raft() -> void:
 	var gap := mover.position.distance_to(target.position)
 	check(gap >= WS.RAFT_MIN_SPACING - 0.01 and spot.z - mover.position.z > 2.0 and mover.speed == 0.0,
 		"un radeau s'arrête devant un autre (écart %.2f)" % gap)
+	# Coincé entre deux : s'éloigner du plus proche ne permet pas de foncer
+	# dans celui de devant.
+	vm.rafts.erase(target.id)
+	mover.position = Vector3(spot.x, Raft.float_height(), spot.z)
+	var behind := VehicleManager.RaftData.new()
+	behind.id = 9003
+	behind.position = mover.position + Vector3(0, 0, 3.0)
+	var ahead := VehicleManager.RaftData.new()
+	ahead.id = 9004
+	ahead.position = mover.position + Vector3(0, 0, -4.0)
+	vm.rafts[behind.id] = behind
+	vm.rafts[ahead.id] = ahead
+	mover.speed = WS.RAFT_SPEED
+	vm.set_input(4244, 1.0, 0.0, Time.get_ticks_msec())
+	vm.step(1.0 / 30.0, Time.get_ticks_msec())
+	check(mover.position.is_equal_approx(Vector3(spot.x, Raft.float_height(), spot.z)) and mover.speed == 0.0,
+		"pas de rapprochement d'un radeau, même si un autre est plus près")
 	vm.rafts = saved_rafts
 
 	# Côté client : pas de « prendre la barre » sur le radeau d'un autre déjà piloté.

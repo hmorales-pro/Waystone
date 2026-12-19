@@ -161,7 +161,7 @@ func receive_players_state(states: Array) -> void:
 ## Un radeau apparaît ou a été déplacé (appelé par son propriétaire).
 @rpc("authority", "call_local", "reliable")
 func receive_raft_placed(state: Array, owner_name: String) -> void:
-	if state.size() < 4:
+	if state.size() < 5:
 		return
 	var id := int(state[0])
 	var raft: Raft = rafts.get(id)
@@ -176,7 +176,7 @@ func receive_raft_placed(state: Array, owner_name: String) -> void:
 @rpc("authority", "call_local", "unreliable_ordered")
 func receive_rafts_state(states: Array) -> void:
 	for state: Array in states:
-		var raft: Raft = rafts.get(int(state[0])) if state.size() >= 4 else null
+		var raft: Raft = rafts.get(int(state[0])) if state.size() >= 5 else null
 		if raft != null:
 			raft.set_state(state)
 

@@ -20,6 +20,10 @@ var _has_state := false
 ## Pas de physique restant avant de réactiver sync_to_physics après un
 ## placement d'un coup.
 var _resync_frames := 0
+## Numéro du dernier placement reçu (voir VehicleManager.RaftData.placement).
+var _placement := -1
+## Couches de collision, coupées pendant un placement d'un coup.
+var _collision_layer_saved := 0
 
 
 func setup(p_id: int, p_owner_name: String) -> void:
@@ -84,10 +88,18 @@ func seat_global_position() -> Vector3:
 	return global_transform * Vector3(0.0, 1.0, WS.RAFT_SEAT_BACK)
 
 
-## Nouvel état reçu du serveur : [id, position, yaw, driver_peer].
+## Nouvel état reçu du serveur : [id, position, yaw, driver_peer, placement].
+## Un état d'un placement plus ancien que le dernier reçu est ignoré ; un
+## placement plus récent fait sauter le radeau à sa place.
 func set_state(state: Array, snap: bool = false) -> void:
-	if state.size() < 4:
+	if state.size() < 5:
 		return
+	var placement := int(state[4])
+	if placement < _placement:
+		return
+	if placement > _placement:
+		snap = true
+		_placement = placement
 	_target_position = state[1]
 	_target_yaw = state[2]
 	driver_peer = state[3]
@@ -96,7 +108,12 @@ func set_state(state: Array, snap: bool = false) -> void:
 		# position donnée par le code hors du pas de physique (cas des RPC) :
 		# le radeau reviendrait à l'ancienne place puis glisserait jusqu'à la
 		# nouvelle en emportant ses passagers. On coupe donc la synchronisation
-		# et on ne la remet qu'après deux pas de physique.
+		# et on ne la remet qu'après deux pas de physique. Le moteur physique
+		# déduirait aussi une vitesse énorme du saut et l'appliquerait aux
+		# joueurs debout dessus : on coupe les collisions pendant ces deux pas.
+		if _resync_frames == 0:
+			_collision_layer_saved = collision_layer
+		collision_layer = 0
 		sync_to_physics = false
 		global_transform = Transform3D(Basis(Vector3.UP, _target_yaw), _target_position)
 		_resync_frames = 2
@@ -110,6 +127,7 @@ func _physics_process(delta: float) -> void:
 		_resync_frames -= 1
 		if _resync_frames == 0:
 			sync_to_physics = true
+			collision_layer = _collision_layer_saved
 		return
 	var t := 1.0 - exp(-WS.RAFT_SMOOTHING * delta)
 	var yaw := lerp_angle(global_rotation.y, _target_yaw, t)
