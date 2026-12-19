@@ -100,6 +100,61 @@ func get_edit_count() -> int:
 	return n
 
 
+## Positions des blocs modifiés dont l'id est dans `ids`, dans le cube de
+## côté 2 × radius + 1 centré sur `center` (distance de Tchebychev ≤ radius).
+## Ne trouve que des blocs posés par des joueurs (établi, totem, lanterne…),
+## jamais ceux du relief généré. Un seul verrouillage ; on ne regarde que les
+## chunks qui recoupent le cube, et dans chacun on parcourt soit ses entrées,
+## soit les cases du cube, selon ce qui est le plus court.
+func find_blocks_near(center: Vector3i, radius: int, ids: Array[int]) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	if radius < 0 or ids.is_empty():
+		return out
+	var lo := center - Vector3i(radius, radius, radius)
+	var hi := center + Vector3i(radius, radius, radius)
+	var c_lo := chunk_of(lo)
+	var c_hi := chunk_of(hi)
+	var range_count := (c_hi.x - c_lo.x + 1) * (c_hi.y - c_lo.y + 1) * (c_hi.z - c_lo.z + 1)
+	_mutex.lock()
+	var chunks: Array[Vector3i] = []
+	if range_count <= _chunks.size():
+		for cx in range(c_lo.x, c_hi.x + 1):
+			for cy in range(c_lo.y, c_hi.y + 1):
+				for cz in range(c_lo.z, c_hi.z + 1):
+					var c := Vector3i(cx, cy, cz)
+					if _chunks.has(c):
+						chunks.append(c)
+	else:
+		for c: Vector3i in _chunks:
+			if c.x >= c_lo.x and c.x <= c_hi.x and c.y >= c_lo.y and c.y <= c_hi.y \
+					and c.z >= c_lo.z and c.z <= c_hi.z:
+				chunks.append(c)
+	for c in chunks:
+		var entries: Dictionary = _chunks[c]
+		var origin := c * _CS
+		# Partie du cube dans ce chunk.
+		var b_lo := lo.clamp(origin, origin + Vector3i(_CS - 1, _CS - 1, _CS - 1))
+		var b_hi := hi.clamp(origin, origin + Vector3i(_CS - 1, _CS - 1, _CS - 1))
+		var size := b_hi - b_lo + Vector3i.ONE
+		if size.x * size.y * size.z < entries.size():
+			for x in range(b_lo.x, b_hi.x + 1):
+				for y in range(b_lo.y, b_hi.y + 1):
+					for z in range(b_lo.z, b_hi.z + 1):
+						var pos := Vector3i(x, y, z)
+						if ids.has(entries.get(local_index(pos), -1)):
+							out.append(pos)
+		else:
+			for index: int in entries:
+				if not ids.has(entries[index]):
+					continue
+				var pos := origin + index_to_local(index)
+				if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
+						and pos.z >= lo.z and pos.z <= hi.z:
+					out.append(pos)
+	_mutex.unlock()
+	return out
+
+
 ## Applique les modifications d'un chunk à un buffer fraîchement généré.
 ## Appelé depuis les threads du générateur. `origin` doit être aligné sur 16.
 func apply_to_buffer(buffer: VoxelBuffer, origin: Vector3i, channel: int) -> void:

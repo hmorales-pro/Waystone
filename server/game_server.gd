@@ -9,11 +9,14 @@ extends Node
 ## - Fait vivre les radeaux (VehicleManager) et diffuse leur état.
 ## - Gère les bases (BaseManager) : totems, zones protégées, réapparition.
 ## - Valide chaque action (casser, poser) puis la diffuse à tous.
+## - Valide et applique l'artisanat (recettes, établi ou totem à portée).
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
 ## Émis après chaque action validée ou refusée (utile pour les tests et les logs).
 signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String)
+## Émis après chaque demande de fabrication, réussie (refusal = "") ou refusée.
+signal craft_action(peer_id: int, key: String, refusal: String)
 
 ## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
 ## Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -590,6 +593,41 @@ func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
 		return "joueur inconnu"
 	p.hotbar = Hotbar.sanitize(slots)
 	return ""
+
+
+# --- Artisanat ----------------------------------------------------------------------
+
+## Le joueur veut fabriquer `times` fois la recette de clé `key` (Recipes).
+## `player_pos` : sa position au moment du clic (voir request_break), pour
+## juger l'établi à portée comme son écran.
+@rpc("any_peer", "call_local", "reliable")
+func request_craft(key: String, times: int, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
+	handle_craft(_sender(), key, times)
+
+
+## Fabrique si c'est possible : renvoie "" si c'est fait, sinon la raison du
+## refus (envoyée au joueur). Tout ou rien : un refus ne change rien. Pas de
+## prédiction côté client : il attend son inventaire (receive_inventory).
+func handle_craft(peer_id: int, key: String, times: int) -> String:
+	var p := get_player(peer_id)
+	var refusal := ""
+	var r := Recipes.find(key)
+	if p == null:
+		refusal = "joueur inconnu"
+	elif r.is_empty():
+		refusal = Recipes.REFUSAL_UNKNOWN
+	else:
+		var station_ok: bool = not r["station"] or Recipes.station_near(world.edits, p.eye_position())
+		refusal = Recipes.refusal(p.inventory, r, times, station_ok)
+		if refusal.is_empty() and not Recipes.apply(p.inventory, r, times):
+			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
+	if refusal.is_empty():
+		_send_inventory(p)
+	elif p != null:
+		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
+	craft_action.emit(peer_id, key, refusal)
+	return refusal
 
 
 ## Rentrer : le joueur réapparaît à sa base (ou au point de départ du monde).

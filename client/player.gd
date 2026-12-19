@@ -119,6 +119,22 @@ func go_home() -> void:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
 
 
+## Vrai si un établi ou un totem posé est à portée pour l'artisanat. Même
+## calcul que le serveur (Recipes.station_near), sur les modifications
+## connues ici : seulement pour l'affichage, le serveur fait foi.
+func is_near_craft_station() -> bool:
+	if world == null or not world.is_ready_for_play():
+		return false
+	return Recipes.station_near(world.edits, global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+
+
+## Demande au serveur de fabriquer `times` fois la recette `key` (sac). Pas de
+## prédiction : l'inventaire arrive du serveur (receive_inventory).
+func craft(key: String, times: int) -> void:
+	if server != null:
+		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
+
+
 ## Replacé par le serveur : on attend que le terrain soit chargé là-bas.
 func teleport(pos: Vector3) -> void:
 	driving_raft = null

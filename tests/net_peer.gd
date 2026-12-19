@@ -13,7 +13,10 @@ extends SceneTree
 ## y invite le client ; le client fonde la sienne, y rentre (H) et la retrouve
 ## après reconnexion. Barre de blocs : le client envoie une barre mal formée
 ## (request_set_hotbar) ; l'hôte la sauvegarde rendue valide, et le client la
-## retrouve à son retour. Code de sortie 0 = réussi.
+## retrouve à son retour. Artisanat : l'hôte donne des troncs au client, qui
+## fabrique des planches (request_craft) ; ses demandes refusées (établi
+## manquant, nombre invalide) lui sont expliquées, et il retrouve ses planches
+## après reconnexion. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -29,6 +32,11 @@ const TIMEOUT_MS := 60000
 const FAKE_DRIVER := 4242
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
 const SENT_HOTBAR: Array[int] = [Blocks.SAND, Blocks.TOTEM, Blocks.SAND, 999, Blocks.CLAY, Blocks.LOG]
+## Troncs donnés par l'hôte au client (il en fait une fois des planches).
+const CLIENT_LOGS := 2
+## Images attendues après la reconnexion avant de vérifier qu'aucune recette
+## n'est annoncée (l'inventaire peut être renvoyé juste après l'arrivée).
+const RECONNECT_NOTICE_FRAMES := 30
 
 var _role := ""
 var _session: Node
@@ -117,6 +125,13 @@ func _run_host() -> void:
 	_log("l'hôte s'est déplacé en %s" % player.global_position)
 	if _game.server.handle_base_guest(WS.SERVER_PEER_ID, host_base_id, CLIENT_NICK, true) != "":
 		return _fail("l'hôte ne peut pas inviter le client")
+	# Artisanat : de quoi fabriquer des planches.
+	for id: int in _game.server.players:
+		if id != WS.SERVER_PEER_ID:
+			var guest: ServerPlayer = _game.server.players[id]
+			guest.inventory.add(Blocks.LOG, CLIENT_LOGS)
+			_game.server._send_inventory(guest)
+	_log("%d troncs donnés au client" % CLIENT_LOGS)
 	# Un barreur simulé fait avancer le radeau, en parallèle de la suite.
 	_drive_host_raft(raft_id)
 
@@ -169,6 +184,10 @@ func _run_host() -> void:
 			or Hotbar.sanitize(stored_bar)[Hotbar.TOTEM_SLOT] != Blocks.TOTEM:
 		return _fail("barre du client mal sauvegardée : %s" % [stored_bar])
 	_log("barre du client sauvegardée, rendue valide : %s" % [stored_bar])
+	var stored_inv: Dictionary = stored.get("inventory", {})
+	if int(stored_inv.get(str(Blocks.PLANKS), 0)) != 4 or int(stored_inv.get(str(Blocks.LOG), 0)) != CLIENT_LOGS - 1:
+		return _fail("inventaire du client après fabrication mal sauvegardé : %s" % stored_inv)
+	_log("planches fabriquées par le client sauvegardées : %s" % stored_inv)
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -247,6 +266,31 @@ func _run_client() -> void:
 		return _fail("le bloc cassé n'a pas été confirmé côté client")
 	_log("bloc cassé et inventaire reçu")
 
+	# Artisanat : l'hôte nous donne des troncs ; on en fait des planches.
+	t0 = Time.get_ticks_msec()
+	while _game.inventory.get_count(Blocks.LOG) < CLIENT_LOGS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS:
+		return _fail("troncs de l'hôte non reçus")
+	if not await _wait_notification("Nouvelle recette possible : Planches"):
+		return _fail("pas d'annonce « Nouvelle recette possible : Planches »")
+	player.craft("planks", 1)
+	t0 = Time.get_ticks_msec()
+	while _game.inventory.get_count(Blocks.PLANKS) == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
+		return _fail("planches non fabriquées (%s)" % _game.inventory.to_dict())
+	_log("planches fabriquées par le serveur, inventaire reçu")
+	player.craft("glass", 1)
+	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION):
+		return _fail("refus du verre (pas d'établi) non expliqué")
+	player.craft("planks", 1 << 40)
+	if not await _wait_notification("Fabrication : nombre de fabrications invalide"):
+		return _fail("refus d'un nombre énorme non expliqué")
+	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
+		return _fail("un refus a changé l'inventaire (%s)" % _game.inventory.to_dict())
+	_log("fabrications refusées expliquées, inventaire intact")
+
 	# Bases : celle de l'hôte (où il nous invite), puis la nôtre.
 	var host_base := _base_of(HOST_NICK)
 	if host_base.is_empty():
@@ -305,10 +349,20 @@ func _run_client() -> void:
 	player = await _start_game()
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur n'a pas atterri après reconnexion")
-	if _game.inventory.get_count(Blocks.drop_of(before)) != 1:
-		return _fail("inventaire perdu à la reconnexion")
+	if _game.inventory.get_count(Blocks.drop_of(before)) != 1 or _game.inventory.get_count(Blocks.PLANKS) != 4:
+		return _fail("inventaire perdu à la reconnexion (%s)" % _game.inventory.to_dict())
 	if not _game.bases.has(own_id) or _game.home_base != own_id:
 		return _fail("base ou point de réapparition perdus à la reconnexion")
+	# Ce que l'inventaire retrouvé permet déjà (des planches : il reste un
+	# tronc) n'est pas annoncé comme une nouvelle recette.
+	if not Recipes.keys_with_ingredients(_game.inventory).has("planks"):
+		return _fail("après reconnexion, les planches devraient être possibles (%s)" % _game.inventory.to_dict())
+	for i in RECONNECT_NOTICE_FRAMES:
+		await process_frame
+	for text in _game.hud.get_notification_texts():
+		if text.contains("recette possible") or text.contains("recettes possibles"):
+			return _fail("recette annoncée à l'arrivée alors qu'elle était déjà possible : « %s »" % text)
+	_log("aucune « nouvelle recette » annoncée pour l'inventaire retrouvé")
 	# La barre revient du serveur, rendue valide, puis complétée par le bloc
 	# ramassé s'il n'y est pas.
 	var expected_bar := Hotbar.new()
@@ -321,6 +375,17 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Attend un message affiché par le HUD qui contient `part`.
+func _wait_notification(part: String) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		for text in _game.hud.get_notification_texts():
+			if part in text:
+				return true
+		await process_frame
+	return false
 
 
 ## Le client vole jusqu'à `target` à vitesse raisonnable (le serveur refuse

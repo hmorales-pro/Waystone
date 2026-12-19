@@ -38,6 +38,9 @@ const COUNT := 21
 ## - solid : on entre en collision avec
 ## - transparent : laisse voir les faces derrière lui
 ## - speckle : couleur de mouchetures sur la tuile (minerai)
+## - frame : couleur d'un cadre autour des faces qui n'ont pas de top_color
+##   (lanterne : sinon on la confondrait avec le sable ; établi : avec un mur de
+##   planches ; pierre taillée : avec la pierre)
 ## - emissive : brille dans le noir (matériau émissif)
 ## - light : lumière émise une fois posé {color, energy, range}
 const DEFS := [
@@ -58,11 +61,14 @@ const DEFS := [
 		"transparent": false, "emissive": true},
 	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
 	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false},
-	{"key": "workbench", "name": "Établi", "color": Color("a7773f"), "top_color": Color("7a5530"), "solid": true, "transparent": false},
+	{"key": "workbench", "name": "Établi", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
+		"solid": true, "transparent": false},
 	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true},
 	{"key": "bricks", "name": "Briques", "color": Color("b5523b"), "solid": true, "transparent": false},
-	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "solid": true, "transparent": false},
-	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "solid": true, "transparent": false, "emissive": true,
+	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
+		"transparent": false},
+	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
+		"transparent": false, "emissive": true,
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
 	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
 		"transparent": false, "emissive": true, "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
@@ -92,6 +98,17 @@ static func is_solid(id: int) -> bool:
 static func swatch_color(id: int) -> Color:
 	var def := get_def(id)
 	return def.get("speckle", def.get("top_color", def["color"]))
+
+
+## Bordure de la pastille : la couleur des côtés du bloc s'ils diffèrent du
+## dessus (feu de camp, établi, tronc, herbe…), sinon son cadre (lanterne,
+## pierre taillée), sinon transparente (pas de bordure). Sans elle, la lanterne
+## ressemblerait au sable, le feu de camp au totem et l'établi à la terre.
+static func swatch_border(id: int) -> Color:
+	var def := get_def(id)
+	if def.has("top_color"):
+		return def["color"]
+	return def.get("frame", Color.TRANSPARENT)
 
 
 ## Vrai si le bloc brille dans le noir (matériau émissif).

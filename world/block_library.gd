@@ -24,6 +24,8 @@ const BARK_DARKEN := 0.3
 ## Mouchetures (minerai) : nombre de taches par tuile et taille en pixels.
 const SPECKLE_COUNT := 7
 const SPECKLE_SIZE := 2
+## Cadre (lanterne, établi, pierre taillée) : épaisseur en pixels.
+const FRAME_PX := 2
 
 ## Tuiles spéciales (au-delà des couleurs de base, une par bloc).
 const TILE_GRASS_SIDE := Vector2i(0, SPECIAL_ROW)
@@ -155,6 +157,8 @@ static func build_atlas_image() -> Image:
 			_paint_tile(img, rng, top_tile(id), def["top_color"])
 		if def.has("speckle"):
 			_paint_speckles(img, rng, base_tile(id), def["speckle"])
+		if def.has("frame"):
+			_paint_frame(img, base_tile(id), def["frame"])
 	# Côté de l'herbe : terre avec une bande d'herbe en haut.
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_paint_tile(img, rng, TILE_GRASS_SIDE, grass["color"])
@@ -185,6 +189,14 @@ static func _paint_speckles(img: Image, rng: RandomNumberGenerator, tile: Vector
 		for py in SPECKLE_SIZE:
 			for px in SPECKLE_SIZE:
 				img.set_pixel(tile.x * TILE_PX + sx + px, tile.y * TILE_PX + sy + py, color)
+
+
+## Bordure de FRAME_PX pixels tout autour de la tuile.
+static func _paint_frame(img: Image, tile: Vector2i, color: Color) -> void:
+	for py in TILE_PX:
+		for px in TILE_PX:
+			if px < FRAME_PX or py < FRAME_PX or px >= TILE_PX - FRAME_PX or py >= TILE_PX - FRAME_PX:
+				img.set_pixel(tile.x * TILE_PX + px, tile.y * TILE_PX + py, color)
 
 
 static func _paint_rect(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color,

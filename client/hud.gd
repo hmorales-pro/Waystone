@@ -1,7 +1,8 @@
 class_name Hud
 extends CanvasLayer
 ## Interface en jeu : viseur, barre de blocs (9 cases), chargement, pause,
-## debug (F3), panneau de base (E sur un totem), carte (M), sac (Tab).
+## debug (F3), panneau de base (E sur un totem), carte (M), sac et
+## fabrication (Tab), annonce des nouvelles recettes possibles.
 
 signal quit_requested
 
@@ -46,6 +47,9 @@ var _biome_seen := -1
 var _biome_seen_time := 0.0
 var _biome_announced := -1
 var _biome_check_timer := 0.0
+## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
+## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
+var _recipes_known := {}
 
 
 func _ready() -> void:
@@ -98,6 +102,9 @@ func _ready() -> void:
 	bag_panel.name = "BagPanel"
 	add_child(bag_panel)
 	bag_panel.closed.connect(_on_panel_closed)
+	# Les messages passent devant les panneaux : le sac, large, occupe le coin
+	# où ils s'affichent (refus d'une fabrication, nouvelle recette possible).
+	move_child(_notifications, get_child_count() - 1)
 	base_panel.rename_requested.connect(func(id: int, n: String) -> void:
 		player.server.request_base_rename.rpc_id(WS.SERVER_PEER_ID, id, n))
 	base_panel.guest_requested.connect(func(id: int, n: String, add: bool) -> void:
@@ -149,6 +156,8 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 		_refresh_hotbar()
 		_show_slot_label())
 	_refresh_hotbar()
+	remember_current_recipes()
+	inventory.changed.connect(_check_new_recipes)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	map_view.player = player
@@ -282,10 +291,8 @@ func _build_hotbar() -> void:
 		key.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
 		key.add_theme_color_override("font_color", SLOT_KEY_COLOR)
 		key.position = Vector2(4, 0)
-		var swatch := ColorRect.new()
-		swatch.custom_minimum_size = SLOT_SWATCH_SIZE
+		var swatch := BlockSwatch.create(Blocks.AIR, SLOT_SWATCH_SIZE) # le clic va à la case
 		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE # le clic va à la case
 		var count := Label.new()
 		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -311,11 +318,10 @@ func _refresh_hotbar() -> void:
 		var id := slots[i]
 		var unlimited := Blocks.is_unlimited(id)
 		var n := inventory.get_count(id)
+		s["swatch"].set_block(id)
 		if id == Blocks.AIR:
-			s["swatch"].color = Color.TRANSPARENT
 			s["count"].text = ""
 		else:
-			s["swatch"].color = Blocks.swatch_color(id)
 			s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else SLOT_EMPTY_ALPHA
 			s["count"].text = "∞" if unlimited else str(n)
 		s["panel"].tooltip_text = "%d : %s" % [i + 1, slot_name(i)]
@@ -326,6 +332,30 @@ func _refresh_hotbar() -> void:
 			style.border_color = SLOT_SELECTED_COLOR
 			style.set_border_width_all(3)
 		s["panel"].add_theme_stylebox_override("panel", style)
+
+
+## Oublie les annonces passées et tient pour connues les recettes que
+## l'inventaire permet déjà : à l'arrivée, elles ne sont pas annoncées.
+## (setup l'appelle : l'inventaire reçu du serveur doit être chargé avant.)
+func remember_current_recipes() -> void:
+	_recipes_known.clear()
+	for key in Recipes.keys_with_ingredients(inventory):
+		_recipes_known[key] = true
+
+
+## Annonce les recettes dont on vient d'avoir les ingrédients, une fois par
+## session (« Nouvelle recette possible : Lanterne »), en un seul message si
+## plusieurs le deviennent d'un coup.
+func _check_new_recipes() -> void:
+	var names := PackedStringArray()
+	for key in Recipes.keys_with_ingredients(inventory):
+		if not _recipes_known.has(key):
+			_recipes_known[key] = true
+			names.append(Recipes.get_display_name(Recipes.find(key)))
+	if names.size() == 1:
+		notify("Nouvelle recette possible : %s (Tab)" % names[0])
+	elif names.size() > 1:
+		notify("Nouvelles recettes possibles : %s (Tab)" % ", ".join(names))
 
 
 ## Nom affiché pour la case `i` de la barre.

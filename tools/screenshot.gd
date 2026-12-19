@@ -132,6 +132,44 @@ func _run() -> void:
 	await _settle(10)
 	await _shot("1h_sac")
 	game.hud.bag_panel.close_bag()
+
+	# Jalon 6 : artisanat. On fabrique (par le serveur) un établi, un feu de
+	# camp et une lanterne, on les pose devant le totem, puis le sac montre la
+	# colonne Fabrication près de l'établi.
+	sp.inventory.add(Blocks.LOG, 6)
+	sp.inventory.add(Blocks.STONE, 3)
+	sp.inventory.add(Blocks.SAND, 3)
+	sp.inventory.add(Blocks.COAL_ORE, 1)
+	sp.inventory.add(Blocks.GLOWMOSS, 1)
+	for step: Array in [["planks", 2], ["workbench", 1], ["campfire", 1]]:
+		server.handle_craft(me, step[0], step[1])
+	var bench := _ground_cell(game.world, Vector2i(totem.x - 2, totem.z - 1))
+	server.handle_place(me, bench, Blocks.WORKBENCH)
+	for step: Array in [["glass", 1], ["lantern", 1]]:
+		server.handle_craft(me, step[0], step[1])
+	server.handle_place(me, _ground_cell(game.world, Vector2i(totem.x + 2, totem.z - 1)), Blocks.CAMPFIRE)
+	server.handle_place(me, bench + Vector3i.UP, Blocks.LANTERN)
+	player.interaction.select_slot(0)
+	game.hud.open_bag()
+	await _settle(10)
+	await _shot("1i_fabrication")
+	game.hud.bag_panel.close_bag()
+	# Les blocs fabriqués, posés devant le totem, vus d'un peu plus loin.
+	player.flying = true
+	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 7) + 2.0, tz - 6.5))
+	player.head.rotation.x = -0.3
+	await _settle(60)
+	await _shot("1j_blocs_fabriques")
+	# Loin de tout établi : les recettes à l'établi le disent.
+	var here := player.global_position
+	_place(server, player, Vector3(tx + 40.5, shape.surface_height(tx + 40, tz) + 3.0, tz + 0.5))
+	await _settle(5)
+	game.hud.open_bag()
+	await _settle(10)
+	await _shot("1k_fabrication_sans_etabli")
+	game.hud.bag_panel.close_bag()
+	_place(server, player, here)
+	player.flying = false
 	player.rotate_y(PI)
 
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
@@ -287,6 +325,16 @@ func _find_coal_face(shape: WorldShape, from: Vector3) -> Variant:
 								if open:
 									return [Vector3i(x, y, z), d]
 	return null
+
+
+## Case d'air posée sur le sol de la colonne `c` (constructions comprises).
+func _ground_cell(world: World, c: Vector2i) -> Vector3i:
+	var cell := Vector3i(c.x, world.shape.surface_height(c.x, c.y), c.y)
+	while world.get_block(cell) != Blocks.AIR:
+		cell += Vector3i.UP
+	while not Blocks.is_solid(world.get_block(cell + Vector3i.DOWN)):
+		cell += Vector3i.DOWN
+	return cell
 
 
 ## Place le joueur d'un coup, côté affichage et côté serveur.

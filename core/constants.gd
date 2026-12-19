@@ -14,8 +14,8 @@ const WORLDGEN_VERSION := 2
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change, ou quand les données échangées changent de sens (jalon 6 : relief
 ## v2 et blocs 8 à 20 dans les RPC ; 7 : barre de blocs réglable,
-## request_set_hotbar et world_info["hotbar"]).
-const PROTOCOL_VERSION := 7
+## request_set_hotbar et world_info["hotbar"] ; 8 : artisanat, request_craft).
+const PROTOCOL_VERSION := 8
 
 # --- Monde ------------------------------------------------------------------
 
@@ -293,6 +293,19 @@ const BASE_SPAWN_CLEARANCE := 16
 const BASE_LABEL_HEIGHT := 2.2
 ## Taille de cette étiquette (mètres par pixel de texte).
 const BASE_LABEL_PIXEL_SIZE := 0.005
+
+# --- Artisanat (jalon 6) ---------------------------------------------------------
+
+## Nombre maximum de fabrications d'une même recette en une demande.
+const CRAFT_MAX_BATCH := 64
+## Les recettes « à l'établi » demandent un établi ou un totem posé à au plus
+## cette distance (blocs, Tchebychev) du bloc où sont les yeux du joueur.
+const CRAFT_STATION_REACH := 4
+## Nombre de fabrications du second bouton d'une recette (« ×5 »).
+const CRAFT_BATCH_BUTTON := 5
+## Sac ouvert : intervalle (s) entre deux vérifications de l'établi à portée
+## (un autre joueur peut le casser).
+const CRAFT_STATION_CHECK_INTERVAL := 0.5
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

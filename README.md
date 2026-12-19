@@ -31,6 +31,7 @@ Ce qui existe :
 - Un client d'une autre version que l'hôte est refusé avec un message clair (ou, avec une des toutes premières versions du jalon 3, après 15 s sans réponse).
 - Radeau : chaque joueur a son radeau (3 × 4 planches). **B** l'appelle sur l'eau visée (à 10 blocs au plus), ou le déplace s'il existe déjà. Près du radeau, **E** prend la barre : Z / S avancent et reculent, Q / D tournent, **E** lâche la barre. Les autres peuvent monter dessus et sont emportés, ou prendre la barre si elle est libre ; le propriétaire peut toujours la reprendre (ou rappeler son radeau). Un barreur qui s'éloigne du radeau lâche la barre. Le radeau s'arrête au bord de l'eau (il ne monte pas sur la terre) et devant un autre radeau, ne peut pas être appelé à moins de 5 blocs d'un autre, et s'arrête si le barreur ne donne plus de consigne (déconnexion). On ne peut pas poser de bloc dans l'eau sous un radeau. Position et cap sont sauvegardés dans `rafts.json`.
 - Bases : le **totem** (touche 5, en nombre illimité) se pose comme un bloc et fonde une base, autant de fois qu'on veut (16 par joueur au plus). Il revendique une zone de 33 × 33 blocs sur toute la hauteur : seuls le propriétaire et ses invités y cassent et posent. Deux zones ne se chevauchent pas, et aucune ne s'approche à moins de 16 blocs du point de départ du monde (les nouveaux venus n'apparaissent jamais chez quelqu'un). **E** en visant le totem ouvre le panneau de la base : la renommer, inviter ou retirer des joueurs (par pseudo), en faire son point de réapparition. La première base devient le point de réapparition ; **H** (ou le menu pause) y ramène, à côté du totem (sans base : au point de départ du monde). Retirer son totem supprime la base. Le nom de la base flotte au-dessus du totem et un message annonce l'entrée dans une zone. Sauvegarde dans `bases.json` (et la base de réapparition avec le joueur).
+- Artisanat (sac, **Tab**, colonne Fabrication) : planches (1 tronc), établi (4 planches) et feu de camp (2 troncs, 3 pierres) se font partout ; pierre taillée, briques (argile, charbon), verre (sable, charbon) et lanterne (verre, mousse luisante, planches) demandent un **établi ou un totem** posé à 4 blocs au plus. Chaque ingrédient s'affiche en possédé/requis, avec le biome où le trouver s'il manque. Le serveur vérifie tout et fabrique d'un coup (rien n'est retiré si quelque chose manque) ; « Nouvelle recette possible » s'affiche quand on a de quoi faire une recette.
 - Carte (**M**) : le monde vu du dessus, calculé à partir de la seed (les blocs modifiés n'y apparaissent pas), avec les zones des bases (les siennes en jaune, celles où l'on est invité en vert), le joueur et les autres joueurs.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
@@ -47,7 +48,7 @@ Ce qui existe :
 | Clic gauche | casser un bloc (maintenir pour enchaîner) |
 | Clic droit | poser le bloc choisi |
 | 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
-| Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie |
+| Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
 | E (en visant un totem) | gérer la base |
 | H | retourner à sa base |
 | M | carte |

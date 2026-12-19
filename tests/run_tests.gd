@@ -9,6 +9,13 @@ const TEST_SEED := 123456789
 ## Banc d'essai du générateur : plafond volontairement large (CI, rendu logiciel).
 const GEN_BENCH_MAX_MS := 5.0
 const GEN_BENCH_CHUNKS := 64
+## Artisanat : plafond (ms) de la recherche d'un établi autour du joueur dans
+## des chunks remplis de blocs posés (budget visé : 1 ms ; large pour la CI).
+const CRAFT_BENCH_MAX_MS := 5.0
+## Écart (_color_gap, de 0 à 1) sous lequel deux couleurs de l'interface se
+## confondent à l'œil (le sable et la lanterne : 0,08 ; les planches et les
+## briques, que l'on distingue : 0,10).
+const SWATCH_CLOSE_GAP := 0.09
 
 var _failures := 0
 var _checks := 0
@@ -42,6 +49,8 @@ func _run() -> void:
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
+	_test("recettes : données, refus, tout ou rien", _test_recipes)
+	_test("modifications : blocs posés autour d'un point (établi)", _test_find_blocks_near)
 	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
@@ -70,6 +79,7 @@ func _run() -> void:
 	await _test_async("bases : sauvegardées avec le monde", _test_solo_bases_reload)
 	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
+	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
 	_stop_game()
 
 	print("")
@@ -902,6 +912,25 @@ func _test_hotbar() -> void:
 		colors[Blocks.swatch_color(id).to_html()] = true
 	check(colors.size() == Blocks.PLACEABLE.size() and Blocks.swatch_color(Blocks.GRASS) == Blocks.get_def(Blocks.GRASS)["top_color"],
 		"pastilles distinctes (le charbon ne ressemble pas à la pierre)")
+	# Deux pastilles de teinte voisine se distinguent par leur bordure (lanterne
+	# et sable, feu de camp et totem, établi et terre).
+	var shown: Array[int] = Blocks.PLACEABLE.duplicate()
+	shown.append_array(Blocks.UNLIMITED)
+	var alike := PackedStringArray()
+	for i in shown.size():
+		for j in range(i + 1, shown.size()):
+			var a := shown[i]
+			var b := shown[j]
+			if _color_gap(Blocks.swatch_color(a), Blocks.swatch_color(b)) <= SWATCH_CLOSE_GAP \
+					and _color_gap(Blocks.swatch_border(a), Blocks.swatch_border(b)) <= SWATCH_CLOSE_GAP:
+				alike.append("%s/%s" % [Blocks.get_display_name(a), Blocks.get_display_name(b)])
+	check(alike.is_empty(), "pastilles voisines distinguées par leur bordure (semblables : %s)" % ", ".join(alike))
+	check(Blocks.swatch_border(Blocks.LANTERN) == Blocks.get_def(Blocks.LANTERN)["frame"]
+		and Blocks.swatch_border(Blocks.CAMPFIRE) == Blocks.get_def(Blocks.CAMPFIRE)["color"]
+		and Blocks.swatch_border(Blocks.WORKBENCH) == Blocks.get_def(Blocks.WORKBENCH)["color"]
+		and Blocks.swatch_border(Blocks.SAND).a == 0.0 and Blocks.swatch_border(Blocks.TOTEM).a == 0.0
+		and Blocks.swatch_border(Blocks.COAL_ORE).a == 0.0,
+		"bordures : cadre de la lanterne, côtés du feu de camp et de l'établi ; aucune pour le sable, le totem, le charbon")
 
 
 func _test_world_version_notice() -> void:
@@ -926,6 +955,207 @@ func _test_inventory() -> void:
 	check(not copy.can_add(Blocks.STONE) and copy.can_add(Blocks.DIRT, 5) and not copy.can_add(Blocks.WATER), "can_add")
 	copy.load_dict({"999": 5, "abc": 2, str(Blocks.SAND): -3, str(Blocks.WATER): 4})
 	check(copy.is_empty(), "données invalides ignorées")
+
+
+## Biomes dont dépend un bloc : celui dont il est la ressource, ou ceux de
+## ses ingrédients (récursivement) s'il se fabrique.
+func _biomes_needed(id: int, depth: int = 0) -> Dictionary:
+	var out := {}
+	var b := Biomes.biome_of_resource(id)
+	if b >= 0:
+		out[b] = true
+	if depth > Recipes.LIST.size():
+		return out
+	for r: Dictionary in Recipes.LIST:
+		if r["out"] == id:
+			for ing: int in r["in"]:
+				out.merge(_biomes_needed(ing, depth + 1))
+	return out
+
+
+func _test_recipes() -> void:
+	# Données.
+	var keys := {}
+	var used := {}
+	var data_ok := true
+	for r: Dictionary in Recipes.LIST:
+		check(not keys.has(r["key"]), "clé unique : %s" % r["key"])
+		keys[r["key"]] = true
+		check(Recipes.find(r["key"]) == r, "find(%s)" % r["key"])
+		if not Blocks.is_placeable(r["out"]) or int(r["n"]) < 1 or r["in"].is_empty() or r["in"].has(r["out"]):
+			data_ok = false
+			printerr("    recette %s : résultat invalide" % r["key"])
+		for id: int in r["in"]:
+			used[id] = true
+			if not Blocks.is_placeable(id) or int(r["in"][id]) < 1:
+				data_ok = false
+				printerr("    recette %s : ingrédient %d invalide" % [r["key"], id])
+	check(data_ok, "ingrédients et résultats posables, aucun résultat qui soit son propre ingrédient")
+	check(Recipes.find("inconnue").is_empty() and Recipes.find("").is_empty() and Recipes.find("PLANKS").is_empty(),
+		"clé inconnue : {}")
+	for b: int in Biomes.LAND:
+		var res := Biomes.resource_of(b)
+		check(used.has(res), "la ressource de %s (%s) sert à une recette" % [Biomes.get_display_name(b), Blocks.get_display_name(res)])
+	var lantern_biomes := _biomes_needed(Blocks.LANTERN)
+	check(lantern_biomes.size() >= 3, "la lanterne demande au moins 3 biomes (%s)" % [lantern_biomes.keys()])
+	check(Recipes.STATIONS.has(Blocks.WORKBENCH) and Recipes.STATIONS.has(Blocks.TOTEM), "établi et totem servent d'établi")
+	check(not Recipes.find("planks")["station"] and not Recipes.find("workbench")["station"]
+		and not Recipes.find("campfire")["station"], "planches, établi, feu de camp : sans établi")
+	check(Recipes.find("glass")["station"] and Recipes.find("lantern")["station"], "verre, lanterne : à l'établi")
+
+	# Refus, dans l'ordre : nombre, établi, ingrédients, place.
+	var lantern := Recipes.find("lantern")
+	var inv := Inventory.new()
+	for t in [0, -1, WS.CRAFT_MAX_BATCH + 1, 1 << 62, -(1 << 62)]:
+		check(Recipes.refusal(inv, lantern, t, false).begins_with("nombre de fabrications invalide"),
+			"%d fabrication(s) : refusé" % t)
+	check(Recipes.refusal(inv, {}, 1, true) == Recipes.REFUSAL_UNKNOWN, "recette vide : inconnue")
+	check(Recipes.refusal(inv, lantern, 1, false) == Recipes.REFUSAL_STATION, "sans établi : refusé avant les ingrédients")
+	check(Recipes.refusal(inv, lantern, 2, true) == "il manque : 2 Verre, 2 Mousse luisante, 2 Planches",
+		"il manque : tout, multiplié par 2 (%s)" % Recipes.refusal(inv, lantern, 2, true))
+	inv.add(Blocks.GLASS, 1)
+	inv.add(Blocks.PLANKS, 5)
+	check(Recipes.refusal(inv, lantern, 1, true) == "il manque : 1 Mousse luisante", "il manque : un seul ingrédient")
+	check(Recipes.missing(inv, lantern, 3) == {Blocks.GLASS: 2, Blocks.GLOWMOSS: 3}, "missing() : nombres manquants")
+	var before := inv.to_dict()
+	check(not Recipes.apply(inv, lantern, 1) and inv.to_dict() == before, "ingrédient manquant : rien ne change")
+	inv.add(Blocks.GLOWMOSS, 1)
+	inv.add(Blocks.LANTERN, WS.STACK_MAX - 1)
+	before = inv.to_dict()
+	check(Recipes.refusal(inv, lantern, 1, true) == Recipes.REFUSAL_FULL, "inventaire plein : refusé")
+	check(not Recipes.apply(inv, lantern, 1) and inv.to_dict() == before, "inventaire plein : rien ne change")
+	inv.remove(Blocks.LANTERN, WS.STACK_MAX - 1)
+	check(Recipes.refusal(inv, lantern, 1, true) == "" and Recipes.apply(inv, lantern, 1), "lanterne fabriquée")
+	check(inv.get_count(Blocks.LANTERN) == 2 and inv.get_count(Blocks.GLASS) == 0 and inv.get_count(Blocks.GLOWMOSS) == 0
+		and inv.get_count(Blocks.PLANKS) == 4, "ingrédients retirés, 2 lanternes ajoutées (%s)" % inv.to_dict())
+	check(not Recipes.apply(inv, Recipes.find("inconnue"), 1), "apply : recette inconnue refusée")
+
+	# Chaque recette, une fois, avec juste ce qu'il faut.
+	for r: Dictionary in Recipes.LIST:
+		var one := Inventory.new()
+		for id: int in r["in"]:
+			one.add(id, r["in"][id])
+		check(Recipes.has_ingredients(one, r) and Recipes.apply(one, r, 1)
+			and one.get_count(r["out"]) == r["n"] and one.to_dict().size() == 1,
+			"%s : fabriquée avec juste ses ingrédients (%s)" % [r["key"], one.to_dict()])
+	# Lots : 64 d'un coup, pas 65 ; ×5 demande 5 fois les ingrédients.
+	var planks := Recipes.find("planks")
+	var logs := Inventory.new()
+	logs.add(Blocks.LOG, WS.CRAFT_MAX_BATCH + 1)
+	check(Recipes.apply(logs, planks, WS.CRAFT_MAX_BATCH) and logs.get_count(Blocks.LOG) == 1
+		and logs.get_count(Blocks.PLANKS) == 4 * WS.CRAFT_MAX_BATCH, "%d planches d'un coup" % (4 * WS.CRAFT_MAX_BATCH))
+	check(not Recipes.apply(logs, planks, WS.CRAFT_MAX_BATCH + 1), "%d fabrications : refusé" % (WS.CRAFT_MAX_BATCH + 1))
+	check(Recipes.refusal(logs, planks, WS.CRAFT_BATCH_BUTTON, false) == "il manque : %d Tronc" % (WS.CRAFT_BATCH_BUTTON - 1),
+		"×%d : il manque %d troncs" % [WS.CRAFT_BATCH_BUTTON, WS.CRAFT_BATCH_BUTTON - 1])
+	# Recettes dont on a les ingrédients (annonce « nouvelle recette possible »).
+	var few := Inventory.new()
+	check(Recipes.keys_with_ingredients(few).is_empty(), "inventaire vide : aucune recette")
+	few.add(Blocks.LOG, 2)
+	few.add(Blocks.STONE, 4)
+	check(Recipes.keys_with_ingredients(few) == ["planks", "campfire", "cut_stone"],
+		"2 troncs et 4 pierres : planches, feu de camp, pierre taillée (%s)" % [Recipes.keys_with_ingredients(few)])
+	# Textes du sac.
+	check(BagPanel.ingredient_text(Blocks.GLOWMOSS, 0, 1) == "Mousse luisante 0/1 (marais)"
+		and BagPanel.ingredient_text(Blocks.GLOWMOSS, 2, 1) == "Mousse luisante 2/1"
+		and BagPanel.ingredient_text(Blocks.GLASS, 0, 1) == "Verre 0/1"
+		and BagPanel.ingredient_text(Blocks.SAND, 1, 3) == "Sable 1/3 (plage et îlots)", "textes des ingrédients")
+
+	# La lanterne a un cadre (sinon on la confondrait avec le sable).
+	var atlas := BlockLibrary.build_atlas_image()
+	var lt := BlockLibrary.base_tile(Blocks.LANTERN) * BlockLibrary.TILE_PX
+	var mid := lt + Vector2i(BlockLibrary.TILE_PX / 2, BlockLibrary.TILE_PX / 2)
+	check(atlas.get_pixelv(lt).is_equal_approx(Blocks.get_def(Blocks.LANTERN)["frame"])
+		and atlas.get_pixelv(mid).v > atlas.get_pixelv(lt).v + 0.3, "lanterne : cadre sombre, centre lumineux")
+	var framed := 0
+	for id in Blocks.COUNT:
+		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
+				.is_equal_approx(Blocks.get_def(id)["frame"]):
+			framed += 1
+	check(framed == 3, "cadre peint pour la lanterne, l'établi et la pierre taillée (%d)" % framed)
+	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
+	# on le reconnaît dans un mur de planches.
+	var bench_def := Blocks.get_def(Blocks.WORKBENCH)
+	var bt := BlockLibrary.side_tile(Blocks.WORKBENCH) * BlockLibrary.TILE_PX
+	check(bench_def.has("frame") and atlas.get_pixelv(bt).is_equal_approx(bench_def["frame"])
+		and not atlas.get_pixelv(BlockLibrary.top_tile(Blocks.WORKBENCH) * BlockLibrary.TILE_PX).is_equal_approx(bench_def["frame"])
+		and _color_gap(bench_def["color"], Blocks.get_def(Blocks.PLANKS)["color"]) > SWATCH_CLOSE_GAP,
+		"établi : côtés encadrés, d'une autre teinte que les planches ; dessus sans cadre")
+
+	# Établi à portée : seulement les blocs posés (modifications), Tchebychev.
+	var edits := ChunkEdits.new()
+	var eye := Vector3(100.5, 70.7, 200.5) # bloc des yeux : (100, 70, 200)
+	check(not Recipes.station_near(edits, eye), "aucun établi")
+	edits.set_block(Vector3i(104, 66, 196), Blocks.WORKBENCH, Blocks.AIR)
+	check(Recipes.station_near(edits, eye), "établi à 4 blocs (en diagonale) : à portée")
+	edits.set_block(Vector3i(104, 66, 196), Blocks.AIR, Blocks.AIR)
+	edits.set_block(Vector3i(95, 70, 200), Blocks.WORKBENCH, Blocks.AIR)
+	edits.set_block(Vector3i(100, 75, 200), Blocks.TOTEM, Blocks.AIR)
+	edits.set_block(Vector3i(101, 70, 200), Blocks.STONE, Blocks.AIR)
+	edits.set_block(Vector3i(100, 69, 201), Blocks.LANTERN, Blocks.AIR)
+	check(not Recipes.station_near(edits, eye), "à 5 blocs : hors de portée ; pierre et lanterne ne comptent pas")
+	edits.set_block(Vector3i(100, 74, 200), Blocks.TOTEM, Blocks.AIR)
+	check(Recipes.station_near(edits, eye), "totem à 4 blocs au-dessus : à portée")
+	edits.set_block(Vector3i(100, 74, 200), Blocks.AIR, Blocks.AIR)
+	check(not Recipes.station_near(edits, eye), "totem retiré : plus d'établi")
+
+
+func _test_find_blocks_near() -> void:
+	var edits := ChunkEdits.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6
+	var placed := {}
+	# Autour d'un coin de chunks (en 0 : coordonnées négatives aussi).
+	var corner := Vector3i(32, 64, 0)
+	var ids: Array[int] = [Blocks.WORKBENCH, Blocks.TOTEM]
+	for i in 600:
+		var pos := corner + Vector3i(rng.randi_range(-30, 30), rng.randi_range(-30, 30), rng.randi_range(-30, 30))
+		var id: int = [Blocks.WORKBENCH, Blocks.TOTEM, Blocks.STONE, Blocks.LANTERN][rng.randi() % 4]
+		edits.set_block(pos, id, Blocks.AIR)
+		placed[pos] = id
+	# Un chunk plein (plus d'entrées que de cases du cube : on parcourt le cube).
+	var dense := ChunkEdits.chunk_of(corner) * WS.CHUNK_SIZE
+	for i in WS.CHUNK_SIZE * WS.CHUNK_SIZE * WS.CHUNK_SIZE:
+		var pos := dense + ChunkEdits.index_to_local(i)
+		var id := Blocks.WORKBENCH if i % 97 == 0 else Blocks.STONE
+		edits.set_block(pos, id, Blocks.AIR)
+		placed[pos] = id
+	var all_ok := true
+	for center: Vector3i in [corner, corner + Vector3i(5, -3, 7), Vector3i(-3, 60, -2), corner + Vector3i(15, 15, 15)]:
+		for radius in [0, 1, WS.CRAFT_STATION_REACH, 20, 48]:
+			var found := edits.find_blocks_near(center, radius, ids)
+			var expected := {}
+			for pos: Vector3i in placed:
+				var d := (pos - center).abs()
+				if ids.has(placed[pos]) and maxi(d.x, maxi(d.y, d.z)) <= radius:
+					expected[pos] = true
+			var got := {}
+			for pos in found:
+				got[pos] = true
+			if got != expected or found.size() != got.size():
+				all_ok = false
+				printerr("    centre %s, rayon %d : %d trouvé(s), %d attendu(s)" % [center, radius, got.size(), expected.size()])
+	check(all_ok, "mêmes blocs qu'une recherche exhaustive (rayons 0 à 48, chunk plein, coordonnées négatives)")
+	check(edits.find_blocks_near(corner, -1, ids).is_empty() and edits.find_blocks_near(corner, 4, [] as Array[int]).is_empty(),
+		"rayon négatif ou aucun id : rien")
+	check(ChunkEdits.new().find_blocks_near(corner, 48, ids).is_empty(), "aucune modification : rien")
+
+	# Banc d'essai : 8 chunks pleins autour du joueur, aucun établi.
+	var full := ChunkEdits.new()
+	var c0 := ChunkEdits.chunk_of(corner)
+	for dc in [Vector3i(0, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, -1, 0), Vector3i(0, 0, -1),
+			Vector3i(-1, -1, 0), Vector3i(-1, 0, -1), Vector3i(0, -1, -1), Vector3i(-1, -1, -1)]:
+		var o: Vector3i = (c0 + dc) * WS.CHUNK_SIZE
+		for i in WS.CHUNK_SIZE * WS.CHUNK_SIZE * WS.CHUNK_SIZE:
+			full.set_block(o + ChunkEdits.index_to_local(i), Blocks.STONE, Blocks.AIR)
+	var eye := Vector3(corner) + Vector3(0.5, 0.5, 0.5)
+	var runs := 20
+	var t0 := Time.get_ticks_usec()
+	for i in runs:
+		Recipes.station_near(full, eye)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0 / runs
+	print("    établi cherché dans 8 chunks pleins (%d blocs posés) : %.3f ms" % [full.get_edit_count(), ms])
+	check(not Recipes.station_near(full, eye) and ms < CRAFT_BENCH_MAX_MS,
+		"recherche de l'établi < %.1f ms (%.3f ms)" % [CRAFT_BENCH_MAX_MS, ms])
 
 
 func _test_reported_position() -> void:
@@ -2382,6 +2612,280 @@ func _test_hotbar_saved() -> void:
 		return
 	check(_game.server.get_player(me).hotbar == expected, "barre relue par le serveur")
 	check(p2.interaction.hotbar.slots == expected, "barre reçue à l'arrivée (world_info) : %s" % p2.interaction.hotbar.slots)
+
+
+## Donne au joueur local (côté serveur) exactement l'inventaire `counts`
+## ({id: nombre}) et l'envoie au client.
+## Écart perçu entre deux couleurs, de 0 à 1 (approximation « redmean » : le
+## vert compte plus, le rouge et le bleu selon la teinte), plus l'écart
+## d'opacité (une bordure absente contre une bordure présente).
+func _color_gap(a: Color, b: Color) -> float:
+	var r := (a.r + b.r) / 2.0
+	var dr := a.r - b.r
+	var dg := a.g - b.g
+	var db := a.b - b.b
+	return sqrt((2.0 + r) * dr * dr + 4.0 * dg * dg + (3.0 - r) * db * db) / 3.0 + absf(a.a - b.a)
+
+
+## Première pastille de bloc sous `node` (null s'il n'y en a pas).
+func _swatch_in(node: Node) -> BlockSwatch:
+	if node == null:
+		return null
+	if node is BlockSwatch:
+		return node
+	for c in node.get_children():
+		var found := _swatch_in(c)
+		if found != null:
+			return found
+	return null
+
+
+func _set_inventory(counts: Dictionary) -> void:
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	var d := {}
+	for id: int in counts:
+		d[str(id)] = counts[id]
+	sp.inventory.load_dict(d)
+	_game.server._send_inventory(sp)
+
+
+func _count_notifications(part: String) -> int:
+	var n := 0
+	for text in _game.hud.get_notification_texts():
+		if part in text:
+			n += 1
+	return n
+
+
+func _test_solo_craft() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var world: World = _game.world
+	var hud: Hud = _game.hud
+	var bag := hud.bag_panel
+	var results: Array = []
+	var on_craft := func(peer: int, key: String, refusal: String) -> void: results.append([peer, key, refusal])
+	server.craft_action.connect(on_craft)
+	var inv_start := sp.inventory.to_dict()
+
+	# Un coin de terre ferme loin du départ, sans établi ni totem autour, où une
+	# base pourrait naître (pour le totem plus bas).
+	var s := server.spawn_point
+	var spot := Vector3i(-1, -1, -1)
+	for dx in range(WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 8, 600, 3):
+		for c: Vector2i in [Vector2i(floori(s.x) - dx, floori(s.z) + 24), Vector2i(floori(s.x), floori(s.z) - dx)]:
+			if spot.x >= 0 or world.shape.surface_height(c.x, c.y) <= WS.SEA_LEVEL + 1:
+				continue
+			var cell := _ground_cell(c)
+			if world.edits.find_blocks_near(cell, 3 * WS.CRAFT_STATION_REACH, Recipes.STATIONS).is_empty() \
+					and server.bases.creation_refusal(sp, cell) == "":
+				spot = cell
+	check(spot.x >= 0, "un endroit libre pour fabriquer")
+	if spot.x < 0:
+		return
+	player.flying = true
+	_teleport(player, Vector3(spot) + Vector3(0.5, 2.0, 0.5))
+	await _frames(3)
+
+	# Sans établi : planches, puis l'établi lui-même.
+	_set_inventory({Blocks.LOG: 2})
+	check(server.handle_craft(me, "planks", 1) == "", "planches : sans établi")
+	check(sp.inventory.get_count(Blocks.LOG) == 1 and sp.inventory.get_count(Blocks.PLANKS) == 4, "1 tronc -> 4 planches")
+	check(results.back() == [me, "planks", ""], "signal craft_action (réussite)")
+	await _frames(1)
+	check(_game.inventory.get_count(Blocks.PLANKS) == 4, "le client reçoit son inventaire")
+	check(player.interaction.hotbar.slots.has(Blocks.PLANKS), "les planches vont dans la barre")
+	check(server.handle_craft(me, "workbench", 1) == "" and sp.inventory.get_count(Blocks.WORKBENCH) == 1
+		and sp.inventory.get_count(Blocks.PLANKS) == 0, "établi fabriqué avec 4 planches")
+	# Le verre demande un établi.
+	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.LOG: 1})
+	var before := sp.inventory.to_dict()
+	check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "verre sans établi : refusé")
+	check(sp.inventory.to_dict() == before, "refus : inventaire intact")
+	await _frames(1)
+	check(_has_notification("Fabrication : %s." % Recipes.REFUSAL_STATION), "le refus est expliqué au joueur")
+	check(hud._notifications.get_index() > bag.get_index(), "les messages s'affichent devant le sac")
+
+	# Le sac, loin de tout établi : colonne Fabrication.
+	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.PLANKS: 2})
+	hud.open_bag()
+	await _frames(2)
+	check(not bag.is_station_ok(), "sac : pas d'établi à portée")
+	var texts := bag.get_recipe_texts("lantern")
+	check("Lanterne ×2" in texts and "Verre 0/1" in texts and "Mousse luisante 0/1 (marais)" in texts
+		and "Planches 2/1" in texts and BagPanel.STATION_HINT in texts,
+		"lanterne : possédé/requis, biome manquant, établi (%s)" % ", ".join(texts))
+	check(bag.get_ingredient_color("lantern", Blocks.PLANKS) == BagPanel.ENOUGH_COLOR
+		and bag.get_ingredient_color("lantern", Blocks.GLOWMOSS) == BagPanel.MISSING_COLOR, "vert si assez, gris sinon")
+	check(bag.get_recipe_button("lantern", 1).disabled and bag.get_recipe_button("glass", 1).disabled
+		and bag.get_recipe_button("planks", 1).disabled, "boutons grisés : ingrédients ou établi manquants")
+	check(not BagPanel.STATION_HINT in bag.get_recipe_texts("planks"), "planches : pas besoin d'établi")
+	check(bag.get_recipe_row("planks") != null and Recipes.LIST.size() == bag._recipe_list.get_child_count(),
+		"toutes les recettes sont affichées")
+	bag.close_bag()
+
+	# Poser l'établi à côté (comme un vrai bloc : il passe par le serveur).
+	var bench := _ground_cell(Vector2i(spot.x + 3, spot.z))
+	check(server.handle_place(me, bench, Blocks.WORKBENCH) == "", "établi posé")
+	check(world.edits.get_block(bench) == Blocks.WORKBENCH, "l'établi est une modification du monde")
+	# Distance (Tchebychev) entre le bloc des yeux et l'établi : yeux 2 blocs
+	# au-dessus de lui, puis d blocs à l'est.
+	for d in [3, WS.CRAFT_STATION_REACH]:
+		_teleport(player, Vector3(bench) + Vector3(d + 0.5, 2.5 - WS.PLAYER_EYE_HEIGHT, 0.5))
+		check(server.handle_craft(me, "glass", 1) == "", "verre avec un établi à %d blocs" % d)
+	check(sp.inventory.get_count(Blocks.GLASS) == 6 and sp.inventory.get_count(Blocks.SAND) == 0
+		and sp.inventory.get_count(Blocks.COAL_ORE) == 0, "2 × (3 sable + 1 charbon) -> 6 verres")
+	_set_inventory({Blocks.SAND: 3, Blocks.COAL_ORE: 1})
+	for d in [WS.CRAFT_STATION_REACH + 1, 6]:
+		_teleport(player, Vector3(bench) + Vector3(d + 0.5, 2.5 - WS.PLAYER_EYE_HEIGHT, 0.5))
+		check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "établi à %d blocs : trop loin" % d)
+	check(sp.inventory.get_count(Blocks.SAND) == 3, "trop loin : inventaire intact")
+	# La position envoyée avec la demande compte (comme pour casser et poser).
+	_teleport(player, Vector3(bench) + Vector3(8.5, 0.5, 0.5))
+	await _frames(20) # le serveur bride les sauts de position : on lui laisse le temps
+	server.request_craft.rpc_id(me, "glass", 1, Vector3(bench) + Vector3(2.5, 2.5 - WS.PLAYER_EYE_HEIGHT, 0.5))
+	check(results.back() == [me, "glass", ""], "request_craft : position du clic, établi à portée")
+
+	# Près de l'établi : chaque recette, avec juste ses ingrédients.
+	player.flying = true
+	_teleport(player, Vector3(bench) + Vector3(2.5, 2.0, 0.5))
+	await _frames(3)
+	for r: Dictionary in Recipes.LIST:
+		_set_inventory(r["in"])
+		var refusal := server.handle_craft(me, r["key"], 1)
+		check(refusal == "" and sp.inventory.get_count(r["out"]) == r["n"] and sp.inventory.to_dict().size() == 1,
+			"%s : fabriqué(e) (%s, %s)" % [r["key"], refusal, sp.inventory.to_dict()])
+	# Lots : 64 d'un coup, pas 65 ; inventaire plein.
+	_set_inventory({Blocks.LOG: WS.CRAFT_MAX_BATCH + 1})
+	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH) == ""
+		and sp.inventory.get_count(Blocks.PLANKS) == 4 * WS.CRAFT_MAX_BATCH, "%d fabrications d'un coup" % WS.CRAFT_MAX_BATCH)
+	before = sp.inventory.to_dict()
+	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH + 1) != "" and sp.inventory.to_dict() == before,
+		"%d fabrications : refusé, rien ne change" % (WS.CRAFT_MAX_BATCH + 1))
+	_set_inventory({Blocks.LOG: 1, Blocks.PLANKS: WS.STACK_MAX - 1})
+	before = sp.inventory.to_dict()
+	check(server.handle_craft(me, "planks", 1) == Recipes.REFUSAL_FULL and sp.inventory.to_dict() == before,
+		"inventaire plein : refusé, le tronc reste")
+	# Demandes hostiles, comme un client modifié les enverrait (RPC).
+	_set_inventory({Blocks.LOG: 3, Blocks.SAND: 3, Blocks.COAL_ORE: 1})
+	before = sp.inventory.to_dict()
+	var n_results := results.size()
+	var hostile := [["", 1], ["inconnue", 1], ["PLANKS", 1], ["x".repeat(10000), 1], ["planks", 0], ["planks", -3],
+		["planks", 1 << 62], ["planks", -(1 << 62)], ["planks", WS.CRAFT_MAX_BATCH + 1], ["planks", 3 + 1]]
+	for h: Array in hostile:
+		server.request_craft.rpc_id(me, h[0], h[1], player.global_position)
+	var all_refused := results.size() == n_results + hostile.size()
+	for i in range(n_results, results.size()):
+		if results[i][2] == "":
+			all_refused = false
+	check(all_refused and sp.inventory.to_dict() == before,
+		"clé inconnue, 0, négatif, énorme, trop d'un coup, pas assez : refusés, inventaire intact")
+	check(results[n_results][2] == Recipes.REFUSAL_UNKNOWN and results[n_results + 5][2].begins_with("nombre"),
+		"raisons : %s / %s" % [results[n_results][2], results[n_results + 5][2]])
+	check(server.handle_craft(4999, "planks", 1) == "joueur inconnu", "joueur inconnu : refusé")
+
+	# Le sac près de l'établi : bouton ×1, inventaire reçu du serveur.
+	# (La boucle ci-dessus a déjà annoncé la lanterne : on l'oublie pour revoir l'annonce.)
+	var lantern_note := "Nouvelle recette possible : Lanterne"
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1})
+	hud._recipes_known.erase("lantern")
+	var notes := _count_notifications(lantern_note)
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1, Blocks.GLOWMOSS: 1})
+	await _frames(1)
+	check(_count_notifications(lantern_note) == notes + 1, "« %s »" % lantern_note)
+	notes = _count_notifications(lantern_note)
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1})
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1, Blocks.GLOWMOSS: 1})
+	await _frames(1)
+	check(_count_notifications(lantern_note) <= notes, "annoncée une seule fois par session")
+	# Plusieurs d'un coup : un seul message.
+	for key in ["planks", "campfire"]:
+		hud._recipes_known.erase(key)
+	_set_inventory({Blocks.LOG: 2, Blocks.STONE: 3})
+	await _frames(1)
+	check(_count_notifications("Nouvelles recettes possibles : Planches, Feu de camp") == 1,
+		"plusieurs recettes d'un coup : un seul message")
+	# À l'arrivée (Hud.setup, inventaire du serveur déjà chargé), ce que
+	# l'inventaire permet déjà n'est pas annoncé ; le reste, si.
+	_set_inventory({Blocks.LOG: 2, Blocks.STONE: 3})
+	await _frames(1)
+	hud.remember_current_recipes()
+	var known: Array = hud._recipes_known.keys()
+	known.sort()
+	check(known == ["campfire", "planks"], "à l'arrivée : planches et feu de camp déjà connus (%s)" % [known])
+	var any_notes := _count_notifications("possible")
+	_set_inventory({Blocks.LOG: 2, Blocks.STONE: 3, Blocks.DIRT: 1})
+	await _frames(1)
+	check(_count_notifications("possible") == any_notes, "rien d'annoncé pour ce qu'on pouvait déjà faire en arrivant")
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1, Blocks.GLOWMOSS: 1})
+	await _frames(1)
+	check(_count_notifications(lantern_note) == notes + 1, "la lanterne, devenue possible ensuite, est annoncée")
+	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1, Blocks.GLOWMOSS: 1})
+	hud.open_bag()
+	await _frames(2)
+	check(bag.is_station_ok() and not BagPanel.STATION_HINT in bag.get_recipe_texts("lantern"),
+		"sac : établi à portée, plus de mention")
+	var b1 := bag.get_recipe_button("lantern", 1)
+	var b5 := bag.get_recipe_button("lantern", WS.CRAFT_BATCH_BUTTON)
+	check(b1 != null and not b1.disabled and b5 != null and b5.disabled, "×1 possible, ×%d non" % WS.CRAFT_BATCH_BUTTON)
+	b1.pressed.emit()
+	await _frames(2)
+	check(_game.inventory.get_count(Blocks.LANTERN) == 2 and _game.inventory.get_count(Blocks.GLASS) == 0,
+		"clic sur ×1 : 2 lanternes reçues du serveur")
+	check(bag.item_ids().has(Blocks.LANTERN), "la lanterne apparaît dans le sac")
+	check(bag.get_recipe_button("lantern", 1).disabled, "plus d'ingrédients : ×1 grisé")
+	# Un autre joueur casse l'établi : le sac le voit (vérification régulière).
+	server._set_block(bench, Blocks.AIR)
+	var t0 := Time.get_ticks_msec()
+	while bag.is_station_ok() and Time.get_ticks_msec() - t0 < 3000:
+		await process_frame
+	check(not bag.is_station_ok() and BagPanel.STATION_HINT in bag.get_recipe_texts("lantern"),
+		"établi cassé : la mention revient")
+	# Tout le sac tient à l'écran du jeu (1280 × 720), au-dessus de la barre.
+	var headless_size := root.size
+	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
+		ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var full := {}
+	for id: int in Blocks.PLACEABLE:
+		full[id] = 1
+	_set_inventory(full)
+	await _frames(3)
+	# Pastilles bordées dans le sac, les recettes et la barre.
+	var lantern_sw := _swatch_in(bag.find_child("Item_lantern", true, false))
+	var sand_sw := _swatch_in(bag.find_child("Item_sand", true, false))
+	var fire_sw := _swatch_in(bag.get_recipe_row("campfire"))
+	var totem_sw: BlockSwatch = hud._slots[Hotbar.TOTEM_SLOT]["swatch"]
+	check(lantern_sw != null and lantern_sw.get_border_color() == Blocks.get_def(Blocks.LANTERN)["frame"]
+		and sand_sw != null and sand_sw.get_border_color().a == 0.0
+		and sand_sw.get_fill_color() == Blocks.swatch_color(Blocks.SAND),
+		"sac : la lanterne a un cadre, pas le sable")
+	check(fire_sw != null and fire_sw.block_id == Blocks.CAMPFIRE
+		and fire_sw.get_border_color() == Blocks.swatch_border(Blocks.CAMPFIRE)
+		and totem_sw.block_id == Blocks.TOTEM and totem_sw.get_border_color().a == 0.0,
+		"recette du feu de camp bordée, totem de la barre sans bordure")
+	var screen := root.get_visible_rect()
+	var rect := bag.get_panel_rect()
+	check(screen.encloses(rect) and rect.end.y <= screen.size.y - WS.BAG_BOTTOM_OFFSET
+		and not bag.is_recipe_list_scrolling() and not bag.is_grid_scrolling(),
+		"sac et fabrication tiennent en %s sans défiler (sac %s, défilement : %s, %s)"
+		% [screen.size, rect, bag.is_recipe_list_scrolling(), bag.is_grid_scrolling()])
+	root.size = headless_size
+	bag.close_bag()
+
+	# Le totem d'une base sert d'établi.
+	_set_inventory({Blocks.SAND: 3, Blocks.COAL_ORE: 1})
+	_teleport(player, Vector3(spot) + Vector3(0.5, 2.0, 2.5))
+	check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "(plus d'établi)")
+	check(server.handle_place(me, spot, Blocks.TOTEM) == "", "totem posé")
+	check(server.handle_craft(me, "glass", 1) == "", "verre près d'un totem")
+	check(server.handle_break(me, spot) == "", "totem retiré")
+
+	server.craft_action.disconnect(on_craft)
+	sp.inventory.load_dict(inv_start)
+	server._send_inventory(sp)
+	player.flying = false
 
 
 ## Compte les touches qui arrivent jusqu'au jeu (_unhandled_input).
