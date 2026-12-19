@@ -15,6 +15,9 @@ var format_version: int = WS.SAVE_FORMAT_VERSION
 var worldgen_version: int = WS.WORLDGEN_VERSION
 var created_at: String = ""
 var last_played_at: String = ""
+## Identifiant aléatoire du monde. Les joueurs s'y identifient par une preuve
+## propre à ce monde (PlayerToken.proof) : un hôte n'apprend jamais leur jeton.
+var uid: String = ""
 
 
 func _init(p_world_name: String) -> void:
@@ -45,6 +48,8 @@ static func load_or_create(p_world_name: String, p_seed: Variant) -> WorldSave:
 	else:
 		save.world_seed = p_seed if p_seed != null else SeedUtil.random_seed()
 		save.created_at = Time.get_datetime_string_from_system(true)
+	if save.uid.is_empty(): # nouveau monde, ou monde d'avant les identifiants
+		save.uid = PlayerToken.generate()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	if save.store_to_disk() != OK:
 		return null
@@ -61,6 +66,7 @@ func to_dict() -> Dictionary:
 		"worldgen_version": worldgen_version,
 		"created_at": created_at,
 		"last_played_at": last_played_at,
+		"uid": uid,
 	}
 
 
@@ -74,6 +80,9 @@ func from_dict(d: Dictionary) -> Error:
 	worldgen_version = int(d.get("worldgen_version", WS.WORLDGEN_VERSION))
 	created_at = str(d.get("created_at", ""))
 	last_played_at = str(d.get("last_played_at", ""))
+	uid = str(d.get("uid", ""))
+	if not PlayerToken.is_valid(uid):
+		uid = ""
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])
@@ -176,6 +185,15 @@ func load_player(key: String) -> Dictionary:
 		return {}
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return data if data is Dictionary else {}
+
+
+## Met de côté la sauvegarde d'un joueur (players/<clé>.json →
+## <clé>.migre.json) : elle ne sera plus chargée.
+func archive_player(key: String) -> Error:
+	var path := players_dir().path_join(key.validate_filename() + ".json")
+	if not FileAccess.file_exists(path):
+		return OK
+	return DirAccess.rename_absolute(path, path.get_basename() + ".migre.json")
 
 
 func store_player(key: String, data: Dictionary) -> Error:

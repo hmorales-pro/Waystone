@@ -6,8 +6,9 @@ var peer_id: int
 var nickname: String
 ## Clé de sauvegarde (players/<key>.json), tirée du pseudo (Nickname.key_of).
 var key: String
-## Jeton secret du client : prouve qu'il est le propriétaire du pseudo.
-var token: String
+## Preuve d'identité du client pour ce monde (PlayerToken.proof) : prouve
+## qu'il est le propriétaire du pseudo.
+var proof: String
 var position := Vector3.ZERO
 ## Direction du regard (pour afficher le joueur chez les autres).
 var yaw := 0.0
@@ -19,18 +20,21 @@ var _last_report_ms := 0
 var _move_budget := 0.0
 
 
-func _init(p_peer_id: int, p_nickname: String, p_token: String) -> void:
+func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
 	peer_id = p_peer_id
 	nickname = Nickname.normalize(p_nickname)
 	key = Nickname.key_of(nickname)
-	token = p_token
+	proof = p_proof
 
 
-## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_token`
-## (pas de propriétaire enregistré, ou le même).
-static func token_matches(data: Dictionary, p_token: String) -> bool:
-	var owner := str(data.get("token", ""))
-	return owner.is_empty() or owner == p_token
+## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_proof`
+## (pas de propriétaire enregistré, ou le même). Les sauvegardes du jalon 3
+## gardaient le jeton lui-même : on le convertit en preuve pour comparer.
+static func proof_matches(data: Dictionary, p_proof: String, world_uid: String) -> bool:
+	var owner := str(data.get("proof", ""))
+	if owner.is_empty() and data.has("token"):
+		owner = PlayerToken.proof(str(data["token"]), world_uid)
+	return owner.is_empty() or owner == p_proof
 
 
 ## Regard reçu du client (valeurs bornées).
@@ -94,7 +98,7 @@ func accept_reported_position(p: Vector3, now_ms: int) -> bool:
 func to_dict() -> Dictionary:
 	return {
 		"nickname": nickname,
-		"token": token,
+		"proof": proof,
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
 		"inventory": inventory.to_dict(),

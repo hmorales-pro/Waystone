@@ -15,5 +15,21 @@ static func is_valid(token: String) -> bool:
 	return true
 
 
+## Preuve d'identité envoyée à un monde : dépend du jeton et de l'identifiant
+## du monde. L'hôte la garde pour reconnaître le joueur, mais ne peut pas s'en
+## servir sur un autre monde ni retrouver le jeton.
+static func proof(token: String, world_uid: String) -> String:
+	return (token + ":" + world_uid).sha256_text()
+
+
+static func is_valid_proof(text: String) -> bool:
+	if text.length() != 64:
+		return false
+	for c in text:
+		if not ((c >= "a" and c <= "f") or (c >= "0" and c <= "9")):
+			return false
+	return true
+
+
 static func generate() -> String:
 	return Crypto.new().generate_random_bytes(WS.PLAYER_TOKEN_MIN_LENGTH).hex_encode()

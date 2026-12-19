@@ -34,9 +34,34 @@ func _ready() -> void:
 			Session.last_error = "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
-	# La scène est prête : on demande au serveur d'entrer dans la partie.
-	server.request_join.rpc_id(WS.SERVER_PEER_ID, WS.PROTOCOL_VERSION,
-		Session.get_player_token(), Session.get_nickname())
+	# La scène est prête : on se présente au serveur (voir receive_hello).
+	server.request_hello.rpc_id(WS.SERVER_PEER_ID)
+	if not multiplayer.is_server():
+		# Un hôte d'une autre version peut ne jamais répondre (RPC ignorés).
+		get_tree().create_timer(WS.JOIN_TIMEOUT).timeout.connect(_on_join_timeout)
+
+
+## Réponse du serveur à request_hello. Signature à ne jamais changer.
+@rpc("authority", "call_local", "reliable")
+func receive_hello(info: Dictionary) -> void:
+	var protocol := int(info.get("protocol", 0))
+	if protocol != WS.PROTOCOL_VERSION:
+		Session.last_error = "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
+			% [protocol, WS.PROTOCOL_VERSION]
+		quit_to_menu()
+		return
+	var proof := PlayerToken.proof(Session.get_player_token(), str(info.get("world_uid", "")))
+	server.request_join.rpc_id(WS.SERVER_PEER_ID, {
+		"protocol": WS.PROTOCOL_VERSION,
+		"nickname": Session.get_nickname(),
+		"proof": proof,
+	})
+
+
+func _on_join_timeout() -> void:
+	if local_player == null and not _leaving:
+		Session.last_error = "L'hôte ne répond pas (version du jeu différente ?)."
+		quit_to_menu()
 
 
 func _notification(what: int) -> void:
@@ -181,6 +206,7 @@ func quit_to_menu() -> void:
 	_leaving = true
 	if multiplayer.is_server():
 		server.save_all()
+		server.shutdown()
 	# Libérer le terrain tout de suite (et pas seulement au changement de
 	# scène) évite que Voxel Tools applique des maillages en attente sur un
 	# nœud sorti de l'arbre.

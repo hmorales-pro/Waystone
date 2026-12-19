@@ -80,16 +80,32 @@ func _on_peer_connected(peer_id: int) -> void:
 	print("[Serveur] Joueur %d connecté" % peer_id)
 
 
-## Le client a chargé la scène de partie et demande à entrer avec son pseudo.
-## `player_token` (secret, voir Session.get_player_token) prouve qu'il est le
-## propriétaire de ce pseudo sur ce monde. Le joueur local du serveur (peer 1)
-## passe par le même chemin.
+# Accueil en deux temps. Les signatures de request_hello, receive_hello et
+# request_join ne doivent JAMAIS changer (un RPC dont le nombre d'arguments
+# diffère est ignoré par Godot, sans message) : tout passe dans un
+# dictionnaire qui commence par la version du protocole.
+
+## 1. Le client a chargé la scène de partie : on lui dit quelle version on
+## parle et l'identifiant du monde (pour calculer sa preuve d'identité).
 @rpc("any_peer", "call_local", "reliable")
-func request_join(protocol: int, player_token: String, nickname: String) -> void:
+func request_hello() -> void:
+	var peer_id := _sender()
+	if is_running() and not players.has(peer_id):
+		game.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
+
+
+## 2. Le client demande à entrer : {protocol, nickname, proof}. `proof`
+## (PlayerToken.proof) prouve qu'il est le propriétaire de ce pseudo sur ce
+## monde. Le joueur local du serveur (peer 1) passe par le même chemin.
+@rpc("any_peer", "call_local", "reliable")
+func request_join(data: Dictionary) -> void:
 	var peer_id := _sender()
 	if not is_running() or players.has(peer_id):
 		return
-	var refusal := check_join(peer_id, protocol, player_token, nickname)
+	var protocol := int(data.get("protocol", 0))
+	var proof := str(data.get("proof", ""))
+	var nickname := str(data.get("nickname", ""))
+	var refusal := check_join(peer_id, protocol, proof, nickname)
 	if not refusal.is_empty():
 		print("[Serveur] Entrée refusée à %d (%s) : %s" % [peer_id, nickname, refusal])
 		game.receive_join_refused.rpc_id(peer_id, refusal)
@@ -99,15 +115,15 @@ func request_join(protocol: int, player_token: String, nickname: String) -> void
 				if multiplayer.multiplayer_peer != null and multiplayer.get_peers().has(peer_id):
 					multiplayer.multiplayer_peer.disconnect_peer(peer_id))
 		return
-	_add_player(peer_id, player_token, Nickname.normalize(nickname))
+	_add_player(peer_id, proof, Nickname.normalize(nickname))
 
 
 ## Renvoie "" si le joueur peut entrer, sinon la raison (affichée au joueur).
-func check_join(peer_id: int, protocol: int, player_token: String, nickname: String) -> String:
+func check_join(peer_id: int, protocol: int, proof: String, nickname: String) -> String:
 	if protocol != WS.PROTOCOL_VERSION:
 		return "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
 			% [WS.PROTOCOL_VERSION, protocol]
-	if not PlayerToken.is_valid(player_token):
+	if not PlayerToken.is_valid_proof(proof):
 		return "Identité du joueur invalide."
 	var nick := Nickname.normalize(nickname)
 	if nick.is_empty():
@@ -116,9 +132,9 @@ func check_join(peer_id: int, protocol: int, player_token: String, nickname: Str
 	var key := Nickname.key_of(nick)
 	for id: int in players:
 		var other: ServerPlayer = players[id]
-		if other.key == key and (other.token != player_token or id == WS.SERVER_PEER_ID or peer_id == WS.SERVER_PEER_ID):
+		if other.key == key and (other.proof != proof or id == WS.SERVER_PEER_ID or peer_id == WS.SERVER_PEER_ID):
 			return "Le pseudo « %s » est déjà utilisé dans cette partie." % other.nickname
-	if not ServerPlayer.token_matches(save.load_player(key), player_token):
+	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid):
 		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
 	return ""
 
@@ -141,12 +157,16 @@ func _remove_player(peer_id: int) -> bool:
 	return true
 
 
-func _add_player(peer_id: int, player_token: String, nickname: String) -> void:
-	var p := ServerPlayer.new(peer_id, nickname, player_token)
+func _add_player(peer_id: int, proof: String, nickname: String) -> void:
+	var p := ServerPlayer.new(peer_id, nickname, proof)
 	_take_over_key(p.key)
 	var data := save.load_player(p.key)
 	if data.is_empty() and peer_id == WS.SERVER_PEER_ID:
-		data = save.load_player(LEGACY_HOST_KEY) # monde d'avant les pseudos
+		# Monde d'avant les pseudos : l'hôte reprend sa sauvegarde, une seule
+		# fois (elle est ensuite mise de côté).
+		data = save.load_player(LEGACY_HOST_KEY)
+		if not data.is_empty():
+			save.archive_player(LEGACY_HOST_KEY)
 	if data.is_empty():
 		p.position = spawn_point
 	else:
@@ -162,7 +182,9 @@ func _add_player(peer_id: int, player_token: String, nickname: String) -> void:
 	game.receive_world_info.rpc_id(peer_id, {
 		# En texte : un entier 64 bits survit ainsi à tous les encodages.
 		"seed": str(save.world_seed),
-		"worldgen_version": save.worldgen_version,
+		# Version du générateur de ce programme (pas celle notée à la création
+		# du monde) : c'est elle qui produit le terrain de l'hôte.
+		"worldgen_version": WS.WORLDGEN_VERSION,
 		"fingerprint": fingerprint,
 		"edits": world.edits.to_network(),
 		"spawn": p.position,
@@ -367,6 +389,16 @@ func save_all() -> void:
 			break
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
+
+
+## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde
+## automatique. À appeler après save_all().
+func shutdown() -> void:
+	for t in [_autosave_timer, _sync_timer]:
+		if t != null:
+			t.stop()
+	players.clear()
+	save = null
 
 
 func _exit_tree() -> void:

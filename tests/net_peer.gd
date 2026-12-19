@@ -132,6 +132,9 @@ func _run_host() -> void:
 	if _game.server.players.size() != 1:
 		return _fail("le départ du client n'a pas été vu")
 	_log("le client est parti (clé %s)" % client_key)
+	var stored: Dictionary = _game.server.save.load_player(client_key)
+	if stored.has("token") or not PlayerToken.is_valid_proof(str(stored.get("proof", ""))):
+		return _fail("la sauvegarde du client devrait contenir une preuve, jamais son jeton")
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame

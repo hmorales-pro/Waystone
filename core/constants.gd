@@ -13,7 +13,7 @@ const WORLDGEN_VERSION := 1
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change.
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 
 # --- Monde ------------------------------------------------------------------
 
@@ -168,6 +168,8 @@ const REMOTE_LABEL_FONT_SIZE := 32
 const REMOTE_LABEL_PIXEL_SIZE := 0.0012
 ## Délai avant de couper un client refusé (le temps que le message arrive), s.
 const REFUSED_DISCONNECT_DELAY := 0.5
+## Délai max (s) pour entrer dans la partie après la connexion.
+const JOIN_TIMEOUT := 15.0
 ## Durée d'affichage des messages « X a rejoint la partie » (s).
 const NOTIFICATION_DURATION := 5.0
 const NOTIFICATION_WIDTH := 420.0

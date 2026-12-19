@@ -265,7 +265,7 @@ func _test_inventory() -> void:
 
 
 func _test_reported_position() -> void:
-	var p := ServerPlayer.new(2, "Test", "abcdef12")
+	var p := ServerPlayer.new(2, "Test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	check(not p.accept_reported_position(Vector3(1000, 70, 1000), 1000), "première position sans passe-droit")
 	p.position = Vector3(100, 70, 100) # point de départ fixé par le serveur
 	p.start_tracking(900)
@@ -285,14 +285,23 @@ func _test_reported_position() -> void:
 	check(p.position.distance_to(before) <= WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP + 0.01,
 		"se taire longtemps ne permet pas un grand saut")
 	check(p.key == "j_test" and p.nickname == "Test", "clé tirée du pseudo")
-	check(ServerPlayer.token_matches({}, "abc") and ServerPlayer.token_matches({"token": "abc"}, "abc")
-		and not ServerPlayer.token_matches({"token": "xyz"}, "abc"), "propriétaire d'un pseudo")
+	check(ServerPlayer.proof_matches({}, "abc", "monde1") and ServerPlayer.proof_matches({"proof": "abc"}, "abc", "monde1")
+		and not ServerPlayer.proof_matches({"proof": "xyz"}, "abc", "monde1"), "propriétaire d'un pseudo")
+	var legacy_tok := PlayerToken.generate()
+	check(ServerPlayer.proof_matches({"token": legacy_tok}, PlayerToken.proof(legacy_tok, "monde1"), "monde1")
+		and not ServerPlayer.proof_matches({"token": legacy_tok}, PlayerToken.proof(legacy_tok, "monde2"), "monde1"),
+		"sauvegarde du jalon 3 (jeton en clair) reconnue")
+	var tk := PlayerToken.generate()
+	check(PlayerToken.is_valid_proof(PlayerToken.proof(tk, "m")) and not PlayerToken.is_valid_proof(tk), "format de la preuve")
+	check(PlayerToken.proof(tk, "m1") != PlayerToken.proof(tk, "m2"), "une preuve différente par monde")
+	check(PlayerToken.proof(tk, "m1").find(tk) < 0, "la preuve ne contient pas le jeton")
 	p.set_look(10.0, 5.0)
 	check(absf(p.yaw) <= PI and p.pitch <= PI / 2.0, "regard borné")
 	var d := p.to_dict()
-	check(d["token"] == "abcdef12" and d["nickname"] == "Test", "pseudo et jeton sauvegardés")
+	check(d["proof"] == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" and d["nickname"] == "Test" and not d.has("token"),
+		"pseudo et preuve sauvegardés (jamais le jeton)")
 	# Rafale de messages au même instant : pas plus loin que la réserve.
-	var q := ServerPlayer.new(3, "Rafale", "abcdef12")
+	var q := ServerPlayer.new(3, "Rafale", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	q.position = Vector3(100, 70, 100)
 	q.start_tracking(5000)
 	for i in 50:
@@ -636,12 +645,12 @@ func _test_solo_edge_cases() -> void:
 
 	# 4. Retour d'un joueur dont l'ancienne connexion n'est pas encore vue
 	# comme partie : la nouvelle prend sa place et retrouve son état.
-	var ghost := ServerPlayer.new(4242, "Fantôme", "abcdef12")
+	var ghost := ServerPlayer.new(4242, "Fantôme", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	ghost.inventory.add(Blocks.SAND, 7)
 	server.players[4242] = ghost
 	check(server._take_over_key(ghost.key) == 4242, "ancienne connexion remplacée")
 	check(not server.players.has(4242), "et retirée des joueurs")
-	var reloaded := ServerPlayer.new(5, "Fantôme", "abcdef12")
+	var reloaded := ServerPlayer.new(5, "Fantôme", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	reloaded.load_dict(server.save.load_player(ghost.key))
 	check(reloaded.inventory.get_count(Blocks.SAND) == 7, "son inventaire a été sauvegardé pour la nouvelle")
 	check(server._take_over_key("joueur_inconnu") == 0, "clé libre : rien à remplacer")
@@ -652,19 +661,30 @@ func _test_solo_join_rules() -> void:
 	var server: GameServer = _game.server
 	var me := WS.SERVER_PEER_ID
 	var host_nick: String = _session.get_nickname()
-	var tok := PlayerToken.generate()
+	var uid := server.save.uid
+	check(PlayerToken.is_valid(uid), "le monde a un identifiant")
+	var tok := PlayerToken.proof(PlayerToken.generate(), uid)
+	var host_proof := PlayerToken.proof(_session.get_player_token(), uid)
 	check(server.get_player(me).nickname == host_nick, "l'hôte est entré avec son pseudo")
 	check(server.check_join(9, WS.PROTOCOL_VERSION + 1, tok, "Ami") != "", "version différente refusée")
-	check(server.check_join(9, WS.PROTOCOL_VERSION, "court", "Ami") != "", "jeton invalide refusé")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, "court", "Ami") != "", "preuve invalide refusée")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, _session.get_player_token(), "Ami") != "", "jeton brut refusé")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "x") != "", "pseudo invalide refusé")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, host_nick.to_upper()) != "", "pseudo déjà en jeu refusé")
-	check(server.check_join(9, WS.PROTOCOL_VERSION, _session.get_player_token(), host_nick) != "",
-		"même avec le jeton de l'hôte : on ne remplace jamais l'hôte")
-	server.save.store_player(Nickname.key_of("Proprio"), {"token": PlayerToken.generate()})
+	check(server.check_join(9, WS.PROTOCOL_VERSION, host_proof, host_nick) != "",
+		"même avec la preuve de l'hôte : on ne remplace jamais l'hôte")
+	server.save.store_player(Nickname.key_of("Proprio"), {"proof": PlayerToken.proof(PlayerToken.generate(), uid)})
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Proprio") != "", "pseudo appartenant à un autre refusé")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu") == "", "nouveau pseudo accepté")
 	var saved := server.save.load_player(server.get_player(me).key)
-	check(saved.get("token", "") == _session.get_player_token(), "le pseudo de l'hôte lui est réservé dans la sauvegarde")
+	check(saved.get("proof", "") == host_proof and not saved.has("token"),
+		"le pseudo de l'hôte lui est réservé dans la sauvegarde, sans son jeton")
+	# Sauvegarde de l'hôte d'avant les pseudos : reprise une seule fois.
+	server.save.store_player(GameServer.LEGACY_HOST_KEY, {"inventory": {"1": 5}})
+	var legacy := server.save.load_player(GameServer.LEGACY_HOST_KEY)
+	check(not legacy.is_empty(), "ancienne sauvegarde présente")
+	server.save.archive_player(GameServer.LEGACY_HOST_KEY)
+	check(server.save.load_player(GameServer.LEGACY_HOST_KEY).is_empty(), "mise de côté après reprise")
 
 
 func _test_solo_remote_players() -> void:

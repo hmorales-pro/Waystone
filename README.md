@@ -25,8 +25,8 @@ Ce qui existe :
 - Menu : pseudo, nom du monde, seed (vide = aléatoire, nombre, ou texte), Solo / Héberger / Rejoindre.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
 - Multijoueur : chacun voit les autres (personnage en blocs à sa couleur, tête qui suit le regard, pseudo au-dessus) et les blocs cassés ou posés en direct. Messages « X a rejoint / a quitté la partie ».
-- Pseudos : un joueur retrouve son inventaire et sa position sur chaque monde grâce à son pseudo (sans tenir compte des majuscules). Un jeton secret, créé au premier lancement (`user://player_token.txt`), l'empêche d'être repris par quelqu'un d'autre : un pseudo déjà en jeu ou appartenant à un autre joueur du monde est refusé avec un message. Revenir juste après un plantage remplace l'ancienne connexion.
-- Un client d'une autre version que l'hôte est refusé avec un message clair.
+- Pseudos : un joueur retrouve son inventaire et sa position sur chaque monde grâce à son pseudo (sans tenir compte des majuscules). Un jeton secret, créé au premier lancement (`user://player_token.txt`), empêche quelqu'un d'autre de le reprendre : chaque monde ne reçoit qu'une preuve calculée à partir du jeton et de l'identifiant du monde, jamais le jeton lui-même. Un pseudo déjà en jeu ou appartenant à un autre joueur du monde est refusé avec un message. Revenir juste après un plantage remplace l'ancienne connexion. **Changer d'ordinateur** : copier `player_token.txt` (dans le dossier de données de Godot pour Waystone) sur le nouveau, sinon le pseudo y sera refusé sur les mondes déjà visités ; l'hôte peut aussi supprimer `players/j_<pseudo>.json` du monde (l'inventaire est alors perdu).
+- Un client d'une autre version que l'hôte est refusé avec un message clair (ou, avec une version antérieure au jalon 4, après 15 s sans réponse).
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
 ## Contrôles

@@ -29,4 +29,4 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 ## Jalon en cours
 Jalons 1 à 3 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés ; multi : pseudos + jeton, autres joueurs affichés, empreinte du relief).
 Prochain : **Jalon 4** — premier transport : radeau sur l'eau, monter / descendre, synchronisé en multi (structure mobile, `vehicles/`).
-Tout RPC modifié : incrémenter `WS.PROTOCOL_VERSION`. Tests réseau : `tools/run_net_test.sh`.
+Tout RPC modifié : incrémenter `WS.PROTOCOL_VERSION`. Ne JAMAIS changer la signature de `request_hello`, `receive_hello` et `request_join` (un RPC au mauvais nombre d'arguments est ignoré sans message : le contrôle de version ne marcherait plus) ; ajouter des champs dans leur dictionnaire. Tests réseau : `tools/run_net_test.sh`.
