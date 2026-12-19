@@ -818,9 +818,21 @@ func _test_solo_raft() -> void:
 	vm.rafts[other.id] = other
 	check(server.handle_summon_raft(me, spot, 0.0)
 		== "trop près d'un autre radeau", "pas d'appel collé à un autre radeau")
+	other.driver_peer = 4243
+	check(server.handle_drive(me, other.id) == "quelqu'un est déjà à la barre",
+		"pas de barre sur le radeau d'un autre déjà piloté")
 	vm.rafts.erase(other.id)
+	# Comme un vrai RPC : reçu hors du pas de physique (image « idle »).
+	await process_frame
 	server.handle_summon_raft(me, spot, 0.0)
 	await _frames(2)
+	var spot_float := Vector3(spot.x, Raft.float_height(), spot.z)
+	check(raft.global_position.distance_to(spot_float) < 0.01, "rappelé, le radeau saute à sa place (sans glisser)")
+	var body_xf: Transform3D = PhysicsServer3D.body_get_state(raft.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM)
+	check(body_xf.origin.distance_to(spot_float) < 0.01, "son corps physique aussi")
+	vm.rafts[raft.raft_id].driver_peer = 4242
+	check(server.handle_summon_raft(me, spot, 0.0) == "" and vm.rafts[raft.raft_id].driver_peer == 0,
+		"rappeler son radeau retire la barre à celui qui la tenait")
 
 	# Prendre la barre (trop loin, puis à côté).
 	_teleport(player, spot + Vector3(0, 4, 9))
@@ -828,7 +840,9 @@ func _test_solo_raft() -> void:
 	check(server.handle_drive(me, 999) == "radeau inconnu", "barre : radeau inconnu")
 	player.flying = false
 	_teleport(player, raft.seat_global_position())
-	check(server.handle_drive(me, raft.raft_id) == "", "on prend la barre")
+	vm.rafts[raft.raft_id].driver_peer = 4242
+	check(server.handle_drive(me, raft.raft_id) == "", "on prend la barre (le propriétaire la reprend)")
+	check(vm.rafts[raft.raft_id].driver_peer == me, "c'est bien nous qui la tenons")
 	await _frames(2)
 	check(player.driving_raft == raft, "le joueur sait qu'il tient la barre")
 	check(server.handle_summon_raft(me, spot, 0.0) != "", "pas d'appel pendant qu'on tient la barre")
@@ -857,6 +871,22 @@ func _test_solo_raft() -> void:
 	await _frames(int(WS.RAFT_INPUT_TIMEOUT * 60) + 120)
 	check(absf(data.speed) < 0.05, "sans barreur, le radeau s'arrête")
 
+	# Un barreur qui s'éloigne lâche la barre.
+	_teleport(player, data.position + Vector3(0, 1.2, 0))
+	check(server.handle_drive(me, raft.raft_id) == "", "reprendre la barre")
+	await _frames(2)
+	player.flying = true
+	_teleport(player, data.position + Vector3(0, 4, WS.RAFT_HELM_RELEASE_DISTANCE + 2.0))
+	await _frames(3)
+	check(data.driver_peer == 0 and player.driving_raft == null, "trop loin du radeau : barre lâchée")
+	player.flying = false
+
+	# Pas de bloc posé dans un radeau (il serait bloqué pour de bon).
+	var under := Vector3i(floori(data.position.x), WS.SEA_LEVEL, floori(data.position.z))
+	check(vm.occupies_block(under) and vm.occupies_block(under + Vector3i.DOWN), "le radeau occupe l'eau sous son pont")
+	check(not vm.occupies_block(under + Vector3i.UP), "mais pas le bloc au-dessus")
+	check(not vm.occupies_block(under + Vector3i(8, 0, 0)), "ni un bloc à côté")
+
 	# Échouer : la simulation refuse d'entrer sur la terre.
 	var beach := RaftDataProbe.new()
 	check(beach.run(vm, server.spawn_point), "un radeau poussé vers la terre s'arrête au bord")
@@ -878,6 +908,47 @@ func _test_solo_raft() -> void:
 	check(raft_moved.length() > 1.0, "le radeau a bougé (%.1f)" % raft_moved.length())
 	check(Vector2(player_moved.x, player_moved.z).distance_to(Vector2(raft_moved.x, raft_moved.z)) < 0.6,
 		"le passager est emporté avec lui (%s / %s)" % [player_moved, raft_moved])
+
+	# Deux radeaux ne se rentrent pas dedans.
+	var saved_rafts := vm.rafts
+	vm.rafts = {}
+	var target := VehicleManager.RaftData.new()
+	target.id = 9001
+	target.owner_key = "j_cible"
+	target.position = Vector3(spot.x, Raft.float_height(), spot.z - 11.0)
+	var mover := VehicleManager.RaftData.new()
+	mover.id = 9002
+	mover.owner_key = "j_moteur"
+	mover.position = Vector3(spot.x, Raft.float_height(), spot.z)
+	mover.driver_peer = 4244
+	vm.rafts[target.id] = target
+	vm.rafts[mover.id] = mover
+	for i in 300:
+		vm.set_input(4244, 1.0, 0.0, Time.get_ticks_msec())
+		vm.step(1.0 / 30.0, Time.get_ticks_msec())
+	var gap := mover.position.distance_to(target.position)
+	check(gap >= WS.RAFT_MIN_SPACING - 0.01 and spot.z - mover.position.z > 2.0 and mover.speed == 0.0,
+		"un radeau s'arrête devant un autre (écart %.2f)" % gap)
+	vm.rafts = saved_rafts
+
+	# Côté client : pas de « prendre la barre » sur le radeau d'un autre déjà piloté.
+	var foreign := Raft.new()
+	foreign.owner_name = "Quelqu'un"
+	foreign.driver_peer = 4245
+	check(not player.can_take_helm(foreign), "barre d'un autre radeau piloté : pas proposée")
+	foreign.driver_peer = 0
+	check(player.can_take_helm(foreign), "radeau libre : barre proposée")
+	foreign.owner_name = player.nickname.to_upper()
+	foreign.driver_peer = 4245
+	check(player.can_take_helm(foreign), "son propre radeau : on peut reprendre la barre")
+	foreign.free()
+
+	# Un client (serveur non démarré) ignore ces RPC sans erreur.
+	var idle_server := GameServer.new()
+	idle_server.request_raft_input(1.0, 0.0)
+	idle_server.request_stop_driving()
+	check(not idle_server.is_running(), "RPC de radeau ignorés par un serveur arrêté")
+	idle_server.free()
 
 
 ## Sonde : un radeau placé dans l'eau la plus proche d'un point de terre, poussé

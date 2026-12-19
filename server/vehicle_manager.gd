@@ -106,8 +106,6 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
 	if player.eye_position().distance_to(Vector3(point.x, WS.SEA_LEVEL, point.z)) > WS.RAFT_SUMMON_REACH:
 		return ["trop loin", null]
 	var raft := raft_of_owner(player.key)
-	if raft != null and raft.driver_peer != 0 and raft.driver_peer != player.peer_id:
-		return ["ton radeau est à la barre de quelqu'un d'autre", null]
 	if not can_float_at(pos, yaw):
 		return ["pas assez d'eau ici pour le radeau", null]
 	if _too_close_to_another(pos, raft.id if raft != null else 0):
@@ -125,15 +123,23 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
 	return ["", raft]
 
 
-## Le joueur prend la barre du radeau `raft_id`.
+## Vrai si `pos` est à moins de `distance` du radeau (à l'horizontale comme
+## en hauteur).
+static func is_near(raft: RaftData, pos: Vector3, distance: float) -> bool:
+	return Vector2(pos.x, pos.z).distance_to(Vector2(raft.position.x, raft.position.z)) <= distance \
+		and absf(pos.y - raft.position.y) <= distance
+
+
+## Le joueur prend la barre du radeau `raft_id`. Le propriétaire peut reprendre
+## la barre de son radeau à quelqu'un d'autre (l'appelant prévient l'ancien
+## barreur : lire driver_peer avant l'appel).
 func start_driving(player: ServerPlayer, raft_id: int) -> String:
 	var raft := get_raft(raft_id)
 	if raft == null:
 		return "radeau inconnu"
-	if raft.driver_peer != 0 and raft.driver_peer != player.peer_id:
+	if raft.driver_peer != 0 and raft.driver_peer != player.peer_id and raft.owner_key != player.key:
 		return "quelqu'un est déjà à la barre"
-	if Vector2(player.position.x, player.position.z).distance_to(Vector2(raft.position.x, raft.position.z)) \
-			> WS.RAFT_BOARD_DISTANCE or absf(player.position.y - raft.position.y) > WS.RAFT_BOARD_DISTANCE:
+	if not is_near(raft, player.position, WS.RAFT_BOARD_DISTANCE):
 		return "trop loin du radeau"
 	stop_driving(player.peer_id)
 	raft.driver_peer = player.peer_id
@@ -164,6 +170,32 @@ func set_input(peer_id: int, throttle: float, turn: float, now_ms: int) -> void:
 	raft.last_input_ms = now_ms
 
 
+## Vrai si le bloc `cell` du terrain recouperait un radeau (sous la ligne de
+## flottaison ou à hauteur du pont) : y poser un bloc bloquerait le radeau.
+func occupies_block(cell: Vector3i) -> bool:
+	if cell.y != WS.SEA_LEVEL - 1 and cell.y != WS.SEA_LEVEL:
+		return false
+	for id: int in rafts:
+		var r: RaftData = rafts[id]
+		if Vector2(cell.x + 0.5, cell.z + 0.5).distance_to(Vector2(r.position.x, r.position.z)) > WS.RAFT_MIN_SPACING:
+			continue
+		for p in Raft.footprint(r.position, r.yaw):
+			if floori(p.x) == cell.x and floori(p.y) == cell.z:
+				return true
+	return false
+
+
+## Distance (à l'horizontale) entre `pos` et le radeau le plus proche autre que
+## `except_id`, ou INF.
+func _nearest_other_distance(pos: Vector3, except_id: int) -> float:
+	var best := INF
+	for id: int in rafts:
+		if id != except_id:
+			best = minf(best, Vector2(pos.x, pos.z).distance_to(
+				Vector2(rafts[id].position.x, rafts[id].position.z)))
+	return best
+
+
 ## Avance la simulation. Renvoie vrai si un radeau a bougé.
 func step(delta: float, now_ms: int) -> bool:
 	var moved := false
@@ -180,11 +212,16 @@ func step(delta: float, now_ms: int) -> bool:
 				moved = true
 		if absf(r.speed) > 0.001:
 			var new_pos := r.position + Raft.forward_of(r.yaw) * r.speed * delta
-			if can_float_at(new_pos, r.yaw):
+			# Deux radeaux ne se chevauchent pas : on refuse de se rapprocher
+			# d'un autre à moins de RAFT_MIN_SPACING (s'éloigner reste possible).
+			var other_d := _nearest_other_distance(new_pos, id)
+			var blocked := other_d < WS.RAFT_MIN_SPACING \
+				and other_d < _nearest_other_distance(r.position, id)
+			if not blocked and can_float_at(new_pos, r.yaw):
 				r.position = new_pos
 				moved = true
 			else:
-				r.speed = 0.0 # échoué contre la rive : on s'arrête
+				r.speed = 0.0 # échoué contre la rive ou un autre radeau : on s'arrête
 	return moved
 
 

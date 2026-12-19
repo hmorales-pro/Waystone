@@ -275,7 +275,29 @@ func _broadcast_player_states() -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_running():
+		_release_far_drivers()
 		vehicles.step(delta, Time.get_ticks_msec())
+
+
+## Un barreur doit rester sur son radeau : s'il s'en éloigne, il lâche la
+## barre. (Un joueur qui se déconnecte la lâche dans _remove_player.)
+func _release_far_drivers() -> void:
+	for id: int in vehicles.rafts:
+		var r: VehicleManager.RaftData = vehicles.rafts[id]
+		if r.driver_peer == 0:
+			continue
+		var p := get_player(r.driver_peer)
+		if p != null and not VehicleManager.is_near(r, p.position, WS.RAFT_HELM_RELEASE_DISTANCE):
+			_release_helm(r, "tu t'es éloigné du radeau")
+
+
+## Retire la barre au barreur actuel de `raft` et le prévient.
+func _release_helm(raft: VehicleManager.RaftData, reason: String) -> void:
+	var peer_id := raft.driver_peer
+	vehicles.stop_driving(peer_id)
+	if players.has(peer_id):
+		game.receive_drive_status.rpc_id(peer_id, 0)
+		_raft_refusal(peer_id, reason)
 
 
 # --- Radeaux (RPC client -> serveur) ---------------------------------------------------
@@ -292,10 +314,17 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 		return "joueur inconnu"
 	if vehicles.raft_driven_by(peer_id) != null:
 		return _raft_refusal(peer_id, "lâche d'abord la barre")
+	var previous_driver := 0
+	var own := vehicles.raft_of_owner(p.key)
+	if own != null:
+		previous_driver = own.driver_peer
 	var result := vehicles.summon(p, point, yaw)
 	if result[0] != "":
 		return _raft_refusal(peer_id, result[0])
 	var raft: VehicleManager.RaftData = result[1]
+	# Le propriétaire rappelle son radeau : celui qui était à la barre la perd.
+	if previous_driver != 0 and raft.driver_peer == previous_driver:
+		_release_helm(raft, "%s a rappelé son radeau" % p.nickname)
 	for id: int in players:
 		game.receive_raft_placed.rpc_id(id, raft.state(), raft.owner_name)
 	return ""
@@ -311,15 +340,23 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
+	var raft := vehicles.get_raft(raft_id)
+	var previous_driver := raft.driver_peer if raft != null else 0
 	var refusal := vehicles.start_driving(p, raft_id)
 	if refusal != "":
 		return _raft_refusal(peer_id, refusal)
+	# Le propriétaire a repris la barre de son radeau.
+	if previous_driver != 0 and previous_driver != peer_id and players.has(previous_driver):
+		game.receive_drive_status.rpc_id(previous_driver, 0)
+		_raft_refusal(previous_driver, "%s a repris la barre de son radeau" % p.nickname)
 	game.receive_drive_status.rpc_id(peer_id, raft_id)
 	return ""
 
 
 @rpc("any_peer", "call_local", "reliable")
 func request_stop_driving() -> void:
+	if not is_running():
+		return
 	var peer_id := _sender()
 	if vehicles.stop_driving(peer_id) != 0 and players.has(peer_id):
 		game.receive_drive_status.rpc_id(peer_id, 0)
@@ -328,6 +365,8 @@ func request_stop_driving() -> void:
 ## Consignes du barreur (avancer/reculer, tourner), entre -1 et 1.
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func request_raft_input(throttle: float, turn: float) -> void:
+	if not is_running():
+		return
 	vehicles.set_input(_sender(), throttle, turn, Time.get_ticks_msec())
 
 
@@ -390,6 +429,8 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			refusal = "rien pour s'appuyer"
 		elif _intersects_a_player(pos):
 			refusal = "un joueur est là"
+		elif vehicles.occupies_block(pos):
+			refusal = "un radeau est là"
 	if refusal.is_empty():
 		p.inventory.remove(block_id)
 		_set_block(pos, block_id)

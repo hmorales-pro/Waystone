@@ -155,6 +155,8 @@ const RAFT_TURN_SPEED := 1.0
 const RAFT_SUMMON_REACH := 10.0
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
+## Un barreur qui s'éloigne plus que ça du radeau (côté serveur) lâche la barre.
+const RAFT_HELM_RELEASE_DISTANCE := 6.0
 ## Sans consigne du barreur pendant ce délai (s), le radeau lâche les gaz.
 const RAFT_INPUT_TIMEOUT := 0.5
 ## Écart minimal entre les centres de deux radeaux (blocs).

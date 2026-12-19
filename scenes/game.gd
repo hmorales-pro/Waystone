@@ -229,6 +229,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	local_player.server = server
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
+	local_player.nickname = Session.get_nickname()
 	players.add_child(local_player)
 	local_player.global_position = at
 	hud.setup(local_player, world, inventory)

@@ -14,6 +14,8 @@ var server: GameServer
 var inventory: Inventory
 ## Nœud qui contient les radeaux (pour trouver le plus proche).
 var vehicles_root: Node3D
+## Pseudo du joueur local (pour reconnaître son propre radeau).
+var nickname := ""
 ## Radeau dont on tient la barre (confirmé par le serveur), sinon null.
 var driving_raft: Raft
 
@@ -76,6 +78,14 @@ func summon_raft() -> void:
 
 
 ## Radeau assez proche pour prendre la barre, ou null.
+## Vrai si personne d'autre ne tient la barre de `raft`, ou si c'est le nôtre
+## (le propriétaire peut reprendre la barre).
+func can_take_helm(raft: Raft) -> bool:
+	if raft.driver_peer == 0 or raft.driver_peer == multiplayer.get_unique_id():
+		return true
+	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
+
+
 func nearest_raft() -> Raft:
 	if vehicles_root == null:
 		return null
@@ -83,7 +93,7 @@ func nearest_raft() -> Raft:
 	var best_d := INF
 	for child in vehicles_root.get_children():
 		var raft := child as Raft
-		if raft == null:
+		if raft == null or not can_take_helm(raft):
 			continue
 		var d := Vector2(global_position.x, global_position.z).distance_to(
 			Vector2(raft.global_position.x, raft.global_position.z))

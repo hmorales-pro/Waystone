@@ -17,6 +17,9 @@ var structure: BlockStructure
 var _target_position := Vector3.ZERO
 var _target_yaw := 0.0
 var _has_state := false
+## Pas de physique restant avant de réactiver sync_to_physics après un
+## placement d'un coup.
+var _resync_frames := 0
 
 
 func setup(p_id: int, p_owner_name: String) -> void:
@@ -89,17 +92,24 @@ func set_state(state: Array, snap: bool = false) -> void:
 	_target_yaw = state[2]
 	driver_peer = state[3]
 	if snap or not _has_state:
-		# Avec sync_to_physics, une position donnée par le code n'est appliquée
-		# qu'au pas de physique suivant : pour placer d'un coup, on coupe la
-		# synchronisation le temps de l'affectation.
+		# Placement d'un coup. Avec sync_to_physics, AnimatableBody3D annule une
+		# position donnée par le code hors du pas de physique (cas des RPC) :
+		# le radeau reviendrait à l'ancienne place puis glisserait jusqu'à la
+		# nouvelle en emportant ses passagers. On coupe donc la synchronisation
+		# et on ne la remet qu'après deux pas de physique.
 		sync_to_physics = false
 		global_transform = Transform3D(Basis(Vector3.UP, _target_yaw), _target_position)
-		sync_to_physics = true
+		_resync_frames = 2
 	_has_state = true
 
 
 func _physics_process(delta: float) -> void:
 	if not _has_state:
+		return
+	if _resync_frames > 0:
+		_resync_frames -= 1
+		if _resync_frames == 0:
+			sync_to_physics = true
 		return
 	var t := 1.0 - exp(-WS.RAFT_SMOOTHING * delta)
 	var yaw := lerp_angle(global_rotation.y, _target_yaw, t)
