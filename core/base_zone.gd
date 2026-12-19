@@ -23,9 +23,19 @@ static func rect(totem: Vector3i) -> Rect2i:
 
 ## Nom de base nettoyé (espaces en trop, caractères de contrôle, longueur), ou
 ## "" s'il est vide.
+## Un nom démesuré (envoyé par un client) n'est lu que sur sa première partie.
 static func clean_name(raw: String) -> String:
 	var out := ""
-	for c in raw.strip_edges():
+	for c in raw.substr(0, WS.BASE_NAME_MAX_LENGTH * 4).strip_edges():
 		if c.unicode_at(0) >= 32:
 			out += c
-	return out.substr(0, WS.BASE_NAME_MAX_LENGTH).strip_edges()
+			if out.length() >= WS.BASE_NAME_MAX_LENGTH:
+				break
+	return out.strip_edges()
+
+
+## Vrai si une base fondée en `totem` serait trop près du point d'apparition
+## du monde (colonne `spawn`).
+static func too_close_to_spawn(totem: Vector3i, spawn: Vector2i) -> bool:
+	var d := WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE
+	return absi(totem.x - spawn.x) <= d and absi(totem.z - spawn.y) <= d

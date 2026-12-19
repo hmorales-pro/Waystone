@@ -177,38 +177,75 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 # --- Radeaux -------------------------------------------------------------------------
 
 func load_rafts() -> Array:
-	var path := get_dir().path_join("rafts.json")
-	if not FileAccess.file_exists(path):
-		return []
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var data: Variant = _load_json("rafts.json")
 	return data if data is Array else []
 
 
 func store_rafts(data: Array) -> Error:
-	return _store_json_array("rafts.json", data)
+	return _store_json("rafts.json", data)
 
 
 # --- Bases -------------------------------------------------------------------------
 
-func load_bases() -> Array:
-	var path := get_dir().path_join("bases.json")
+## Contenu de bases.json (voir BaseManager.load_save), ou null.
+func load_bases() -> Variant:
+	return _load_json("bases.json")
+
+
+func store_bases(data: Dictionary) -> Error:
+	return _store_json("bases.json", data)
+
+
+## Lit un fichier JSON du monde. Absent : null. Illisible (écriture
+## interrompue…) : null aussi, mais on en garde une copie « .corrompu » avant
+## qu'une sauvegarde ne l'écrase, pour pouvoir le réparer à la main.
+## Si l'écriture a été coupée pendant le renommage (Windows efface l'ancien
+## fichier avant de déplacer le nouveau), on reprend le « .tmp » complet.
+func _load_json(file_name: String) -> Variant:
+	var path := get_dir().path_join(file_name)
+	var data: Variant = _parse_json_file(path)
+	if data == null:
+		var from_tmp: Variant = _parse_json_file(path + ".tmp")
+		if from_tmp != null:
+			push_warning("Sauvegarde reprise depuis %s.tmp" % path)
+			if FileAccess.file_exists(path):
+				DirAccess.copy_absolute(path, path + ".corrompu")
+			DirAccess.rename_absolute(path + ".tmp", path)
+			return from_tmp
+	if data == null and FileAccess.file_exists(path):
+		push_warning("Sauvegarde illisible : %s (copie gardée en .corrompu)" % path)
+		DirAccess.copy_absolute(path, path + ".corrompu")
+	return data
+
+
+func has_file(file_name: String) -> bool:
+	return FileAccess.file_exists(get_dir().path_join(file_name))
+
+
+## Contenu JSON du fichier, ou null (absent ou illisible).
+static func _parse_json_file(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
-		return []
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	return data if data is Array else []
+		return null
+	var json := JSON.new()
+	return json.data if json.parse(FileAccess.get_file_as_string(path)) == OK else null
 
 
-func store_bases(data: Array) -> Error:
-	return _store_json_array("bases.json", data)
-
-
-func _store_json_array(file_name: String, data: Array) -> Error:
-	var f := FileAccess.open(get_dir().path_join(file_name), FileAccess.WRITE)
+## Écrit un fichier JSON du monde d'un coup : dans un fichier temporaire, puis
+## renommé par-dessus l'ancien (un arrêt brutal ne laisse pas un fichier coupé).
+func _store_json(file_name: String, data: Variant) -> Error:
+	var path := get_dir().path_join(file_name)
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify(data, "\t"))
+	var written := f.store_string(JSON.stringify(data, "\t"))
+	var err := f.get_error()
 	f.close()
-	return OK
+	if not written or err != OK:
+		# Disque plein… : on garde l'ancien fichier intact.
+		DirAccess.remove_absolute(tmp)
+		return err if err != OK else ERR_FILE_CANT_WRITE
+	return DirAccess.rename_absolute(tmp, path)
 
 
 # --- Joueurs -----------------------------------------------------------------------

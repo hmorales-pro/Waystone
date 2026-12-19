@@ -25,6 +25,8 @@ signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String
 const LEGACY_HOST_KEY := "hote"
 
 var save: WorldSave
+## bases.json existait mais n'a pas pu être lu (voir start).
+var _bases_unreadable := false
 var spawn_point := Vector3.ZERO
 var players := {} # peer_id (int) -> ServerPlayer
 ## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
@@ -49,7 +51,14 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	vehicles = VehicleManager.new(world)
 	vehicles.load_save(save.load_rafts())
 	bases = BaseManager.new()
-	bases.load_save(save.load_bases())
+	bases.set_spawn(spawn_point)
+	var saved_bases: Variant = save.load_bases()
+	_bases_unreadable = saved_bases == null and save.has_file("bases.json")
+	if _bases_unreadable:
+		push_warning("bases.json illisible : les bases ne seront ni chargées ni réécrites dans cette partie"
+			+ " (réparer le fichier, une copie est en bases.json.corrompu)")
+	bases.load_save(saved_bases)
+	_drop_bases_without_totem()
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point])
 
@@ -180,6 +189,9 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		p.position = spawn_point
 	else:
 		p.load_dict(data)
+	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
+	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
+		p.home_base = 0
 	p.start_tracking(Time.get_ticks_msec())
 	var roster: Array = []
 	for id: int in players:
@@ -421,12 +433,43 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 	game.receive_message.rpc_id(p.peer_id, "Base « %s » fondée : zone de %d × %d blocs protégée."
 		% [base.name, 2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1])
 	# Première base (ou l'ancienne a disparu) : elle devient le point de réapparition.
-	if bases.get_base(p.home_base) == null:
+	if not _is_member_of(p, p.home_base):
 		_set_home(p, base.id)
+	_store_bases_now()
+
+
+## Une base naît ou disparaît : on l'écrit tout de suite, avec les blocs
+## modifiés (le totem), pour que bases.json et le terrain restent d'accord même
+## après un arrêt brutal. Rien n'est écrit si bases.json était illisible au
+## démarrage (on ne l'écrase pas : à réparer à la main d'abord).
+func _store_bases_now() -> void:
+	if _bases_unreadable:
+		return
+	var err := save.store_chunk_edits(world.edits)
+	if err == OK:
+		err = save.store_bases(bases.to_save())
+	if err != OK:
+		push_error("Sauvegarde des bases impossible : %s" % error_string(err))
+
+
+## Base sans son totem dans le monde (arrêt brutal entre deux sauvegardes d'une
+## ancienne version) : elle ne pourrait plus jamais être retirée, on l'oublie.
+func _drop_bases_without_totem() -> void:
+	for id: int in bases.bases.keys():
+		var base: BaseManager.BaseData = bases.bases[id]
+		if world.get_block(base.totem) != Blocks.TOTEM:
+			print("[Serveur] Base « %s » oubliée : son totem n'est plus là" % base.name)
+			bases.remove(id)
+
+
+func _is_member_of(p: ServerPlayer, base_id: int) -> bool:
+	var base := bases.get_base(base_id)
+	return base != null and base.is_member(p.key)
 
 
 func _remove_base(base: BaseManager.BaseData) -> void:
 	bases.remove(base.id)
+	_store_bases_now()
 	print("[Serveur] Base « %s » retirée" % base.name)
 	for id: int in players:
 		game.receive_base_removed.rpc_id(id, base.id)
@@ -491,7 +534,7 @@ func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) 
 		return _base_refusal(peer_id, refusal)
 	var base := bases.get_base(base_id)
 	_broadcast_base(base)
-	var key := Nickname.key_of(Nickname.normalize(nickname))
+	var key := Nickname.key_of(nickname.substr(0, WS.NICKNAME_MAX_LENGTH * 4))
 	for id: int in players:
 		var other: ServerPlayer = players[id]
 		if other.key != key:
@@ -548,8 +591,8 @@ func handle_go_home(peer_id: int) -> String:
 
 
 ## Où réapparaître à une base : la place libre (sol solide, deux blocs d'air,
-## pas dans l'eau) la plus proche du totem, sinon dessus. Sans base : le point
-## d'apparition du monde.
+## pas dans l'eau) la plus proche du totem, sinon la première place à l'air
+## libre au-dessus, sinon le point d'apparition du monde (aussi sans base).
 func home_position(base: BaseManager.BaseData) -> Vector3:
 	if base == null:
 		return spawn_point
@@ -570,7 +613,11 @@ func home_position(base: BaseManager.BaseData) -> Vector3:
 					best = Vector3(c) + Vector3(0.5, 0.0, 0.5)
 	if best_d < INF:
 		return best
-	return Vector3(t) + Vector3(0.5, 1.0, 0.5)
+	for y in range(t.y + 1, WS.WORLD_HEIGHT - 1):
+		var c := Vector3i(t.x, y, t.z)
+		if world.get_block(c) == Blocks.AIR and world.get_block(c + Vector3i.UP) == Blocks.AIR:
+			return Vector3(c) + Vector3(0.5, 0.0, 0.5)
+	return spawn_point
 
 
 func _can_stand_at(c: Vector3i) -> bool:
@@ -721,7 +768,9 @@ func save_all() -> void:
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits),
-		save.store_rafts(vehicles.to_save()), save.store_bases(bases.to_save())]
+		save.store_rafts(vehicles.to_save())]
+	if not _bases_unreadable:
+		errors.append(save.store_bases(bases.to_save()))
 	for id: int in players:
 		var p: ServerPlayer = players[id]
 		errors.append(save.store_player(p.key, p.to_dict()))

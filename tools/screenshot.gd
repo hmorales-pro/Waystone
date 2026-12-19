@@ -94,14 +94,21 @@ func _run() -> void:
 
 	# Jalon 5 : un totem derrière le joueur fonde une base ; on se retourne
 	# pour le viser (nom de la base, aide « E : gérer la base »), puis la carte.
+	# Pas de base près du point de départ : on s'en éloigne jusqu'à la terre.
 	var shape: WorldShape = game.world.shape
-	var tx := floori(player.global_position.x)
-	var tz := floori(player.global_position.z) + 4
+	var tx := floori(server.spawn_point.x) + WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1
+	var tz := floori(server.spawn_point.z)
+	while shape.surface_height(tx, tz) <= WS.SEA_LEVEL + 1 or shape.surface_height(tx, tz - 4) <= WS.SEA_LEVEL + 1:
+		tx += 1
+	player.flying = true
+	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 4) + 1.0, tz - 3.5))
+	player.flying = false
+	await _settle(30)
 	var totem := Vector3i(tx, shape.surface_height(tx, tz), tz)
 	while game.world.get_block(totem) != Blocks.AIR:
 		totem += Vector3i.UP
 	server.handle_place(me, totem, Blocks.TOTEM)
-	player.rotate_y(PI) # regarde vers +Z
+	player.rotation.y = PI # regarde vers +Z
 	player.head.rotation.x = -0.08
 	await _settle(90)
 	await _shot("1f_base")

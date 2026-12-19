@@ -218,6 +218,24 @@ func _test_world_save() -> void:
 	var s2 := WorldSave.load_or_create(TEST_WORLD, 1)
 	check(s2 != null and s2.world_seed == big_seed, "rechargement : même seed exacte (seed 64 bits)")
 	check(s2.created_at == s1.created_at, "date de création conservée")
+	# Fichiers JSON du monde : écrits d'un coup, une version illisible est gardée.
+	check(s2.load_bases() == null, "pas encore de bases.json")
+	check(s2.store_bases({"next_id": 3, "bases": []}) == OK and int(s2.load_bases()["next_id"]) == 3,
+		"bases.json écrit puis relu")
+	var bases_path := s2.get_dir().path_join("bases.json")
+	check(not FileAccess.file_exists(bases_path + ".tmp"), "pas de fichier temporaire laissé")
+	var garbled := FileAccess.open(bases_path, FileAccess.WRITE)
+	garbled.store_string("{\"next_id\": 3, \"bas")
+	garbled.close()
+	check(s2.load_bases() == null and FileAccess.file_exists(bases_path + ".corrompu"),
+		"bases.json coupé : ignoré, mais copie gardée en .corrompu")
+	# Écriture coupée entre l'effacement de l'ancien fichier et le renommage.
+	s2.store_bases({"next_id": 4, "bases": []})
+	DirAccess.copy_absolute(bases_path, bases_path + ".tmp")
+	DirAccess.remove_absolute(bases_path)
+	var recovered: Variant = s2.load_bases()
+	check(recovered is Dictionary and int(recovered["next_id"]) == 4 and FileAccess.file_exists(bases_path)
+		and not FileAccess.file_exists(bases_path + ".tmp"), "bases.json repris depuis le fichier temporaire")
 	var s3 := WorldSave.load_or_create(TEST_WORLD + "_aleatoire", null)
 	check(s3 != null and s3.world_seed >= 0, "seed aléatoire")
 	_remove_world(TEST_WORLD + "_aleatoire")
@@ -1083,6 +1101,15 @@ func _test_base_rules() -> void:
 	check(BaseZone.clean_name("  Mon\tport  ") == "Monport", "nom de base nettoyé")
 	check(BaseZone.clean_name("x".repeat(100)).length() == WS.BASE_NAME_MAX_LENGTH, "nom de base tronqué")
 	check(BaseZone.clean_name("   ") == "", "nom vide refusé")
+	var t_name := Time.get_ticks_msec()
+	var huge := BaseZone.clean_name(" " + "y".repeat(2_000_000))
+	check(huge.length() == WS.BASE_NAME_MAX_LENGTH and Time.get_ticks_msec() - t_name < 200,
+		"nom démesuré : tronqué sans tout lire (%d ms)" % (Time.get_ticks_msec() - t_name))
+	var d_spawn := WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE
+	check(BaseZone.too_close_to_spawn(Vector3i(100 + d_spawn, 70, 100), Vector2i(100, 100))
+		and not BaseZone.too_close_to_spawn(Vector3i(100 + d_spawn + 1, 70, 100), Vector2i(100, 100))
+		and not BaseZone.too_close_to_spawn(Vector3i(100, 70, 100 - d_spawn - 1), Vector2i(100, 100)),
+		"marge autour du point d'apparition, au bloc près")
 
 	var proof := PlayerToken.proof("jeton-alice-123", "monde")
 	var alice := ServerPlayer.new(10, "Alice", proof)
@@ -1096,6 +1123,12 @@ func _test_base_rules() -> void:
 	check(bm.creation_refusal(bob, t + Vector3i(0, 0, 2 * h)) == "trop près de la base « Base de Alice » (Alice)",
 		"ni celle d'un autre (message clair)")
 	check(bm.creation_refusal(alice, Vector3i(-5, 70, 5)) == "hors du monde", "pas hors du monde")
+	var guarded := BaseManager.new()
+	guarded.set_spawn(Vector3(t) + Vector3(0.5, 0, 0.5))
+	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du point de départ du monde"
+		and guarded.creation_refusal(alice, t + Vector3i(d_spawn + 1, 0, 0)) == "",
+		"pas de base autour du point de départ du monde")
+	check(bm.set_guest(alice, a1.id, "z".repeat(1_000_000), true) == "pseudo invalide", "pseudo démesuré refusé")
 	var a2 := bm.create(alice, t + Vector3i(200, 0, 0))
 	check(a2.name == "Base de Alice 2" and a2.id != a1.id, "deuxième base numérotée")
 	check(bm.base_at(t.x + h, t.z) == a1 and bm.base_at(t.x + h + 1, t.z) == null, "base_at")
@@ -1131,6 +1164,18 @@ func _test_base_rules() -> void:
 	check(r3.id > a2.id, "les numéros de base reprennent après le rechargement")
 	reloaded.load_save([{"id": 0, "owner_key": "j_x", "totem": [1, 2, 3]}, {"id": 5, "totem": [1, 2]}, "n'importe quoi"])
 	check(reloaded.bases.is_empty(), "entrées invalides de bases.json ignorées")
+	reloaded.load_save(JSON.parse_string(JSON.stringify(bm.to_save()["bases"])))
+	check(reloaded.bases.size() == 2, "ancien format de bases.json (liste seule) relu")
+	reloaded.load_save(null)
+	check(reloaded.bases.is_empty(), "bases.json absent ou illisible : aucune base")
+	# Un numéro de base retirée ne resert jamais, même après rechargement.
+	var counter := BaseManager.new()
+	counter.create(alice, Vector3i(100, 70, 100))
+	var last := counter.create(alice, Vector3i(300, 70, 100))
+	counter.remove(last.id)
+	var counter2 := BaseManager.new()
+	counter2.load_save(JSON.parse_string(JSON.stringify(counter.to_save())))
+	check(counter2.create(bob, Vector3i(500, 70, 100)).id > last.id, "numéro d'une base retirée pas réutilisé")
 	check(bm.set_guest(alice, a1.id, "bob", false) == "" and not a1.is_member(bob.key), "retirer un invité")
 	check(bm.set_guest(alice, a1.id, "bob", false).ends_with("n'est pas invité"), "pas deux fois")
 
@@ -1176,13 +1221,20 @@ func _test_solo_bases() -> void:
 	player.flying = false
 	_teleport(player, s)
 	await _frames(20)
-	var cx := floori(s.x) + 2
 	var cz := floori(s.z)
-	var totem := Vector3i(cx, shape.surface_height(cx, cz), cz)
-	while _game.world.get_block(totem) != Blocks.AIR:
-		totem += Vector3i.UP
-	while not Blocks.is_solid(_game.world.get_block(totem + Vector3i.DOWN)):
-		totem += Vector3i.DOWN
+	var near_spawn := _ground_cell(Vector2i(floori(s.x) + 2, cz))
+	check(server.handle_place(me, near_spawn, Blocks.TOTEM) == "trop près du point de départ du monde",
+		"pas de base autour du point de départ du monde")
+	check(server.bases.bases.is_empty(), "(aucune base créée)")
+	# Première terre assez loin du point de départ.
+	var cx := floori(s.x) + WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1
+	while shape.surface_height(cx, cz) <= WS.SEA_LEVEL + 1:
+		cx += 1
+	var totem := _ground_cell(Vector2i(cx, cz))
+	var by_totem := Vector3(totem) + Vector3(0.5, 3.0, 3.5)
+	player.flying = true
+	_teleport(player, by_totem)
+	await _frames(3)
 	var stone_before := sp.inventory.get_count(Blocks.STONE)
 
 	# Fonder une base en posant un totem.
@@ -1277,6 +1329,14 @@ func _test_solo_bases() -> void:
 	var feet := Vector3i(home.floor())
 	check(_game.world.get_block(feet) == Blocks.AIR and Blocks.is_solid(_game.world.get_block(feet + Vector3i.DOWN)),
 		"debout sur le sol, pas dans un bloc")
+	# Totem enfoui (aucune place libre autour) : on réapparaît au-dessus, à l'air.
+	var buried := BaseManager.BaseData.new()
+	buried.totem = Vector3i(totem.x, totem.y - 30, totem.z)
+	var up := server.home_position(buried)
+	var up_cell := Vector3i(up.floor())
+	check(up_cell.x == totem.x and up_cell.z == totem.z and up_cell.y > buried.totem.y
+		and _game.world.get_block(up_cell) == Blocks.AIR and _game.world.get_block(up_cell + Vector3i.UP) == Blocks.AIR,
+		"totem enfoui : réapparition au-dessus, à l'air libre (%s)" % up)
 	player.flying = false
 
 	# Carte.
@@ -1289,6 +1349,15 @@ func _test_solo_bases() -> void:
 	var r := mv.map_rect()
 	check(mv.world_to_screen(0, 0).is_equal_approx(r.position)
 		and mv.world_to_screen(WS.WORLD_SIZE, WS.WORLD_SIZE).is_equal_approx(r.end), "carte : coordonnées")
+	# H marche aussi carte ouverte (la carte libère la souris).
+	_teleport(player, Vector3(totem) + Vector3(60, 20, 60))
+	var h_event := InputEventAction.new()
+	h_event.action = "go_home"
+	h_event.pressed = true
+	_game.hud._unhandled_input(h_event)
+	check(not mv.visible, "H ferme la carte")
+	await _frames(3)
+	check(sp.position.distance_to(home) < 0.01, "et ramène à la base")
 	_game.hud.set_map_visible(false)
 
 	# Retirer son totem : la base disparaît.
@@ -1305,13 +1374,32 @@ func _test_solo_bases() -> void:
 	await _frames(3)
 
 	# Base pour le test de rechargement.
-	_teleport(player, s)
+	_teleport(player, by_totem)
 	check(server.handle_place(me, totem, Blocks.TOTEM) == "", "nouveau totem")
-	server.handle_base_guest(me, server.bases.bases.keys()[0], "Léa", true)
+	var reload_id: int = server.bases.bases.keys()[0]
+	check(reload_id > keep, "un numéro de base retirée ne resert pas")
+	server.handle_base_guest(me, reload_id, "Léa", true)
 	_bases_reload_totem = totem
+	_bases_removed_id = keep
+	# Base dont le totem a disparu (arrêt brutal d'une ancienne version) :
+	# oubliée au rechargement (voir _test_solo_bases_reload).
+	var ghost_owner := ServerPlayer.new(4302, "Fantôme", PlayerToken.proof("jeton-fantome-1", "monde"))
+	_bases_ghost_id = server.bases.create(ghost_owner, Vector3i(totem.x + 200, totem.y, totem.z)).id
+
+
+## Bloc d'air posé sur le sol de la colonne `c`.
+func _ground_cell(c: Vector2i) -> Vector3i:
+	var cell := Vector3i(c.x, _game.world.shape.surface_height(c.x, c.y), c.y)
+	while _game.world.get_block(cell) != Blocks.AIR:
+		cell += Vector3i.UP
+	while not Blocks.is_solid(_game.world.get_block(cell + Vector3i.DOWN)):
+		cell += Vector3i.DOWN
+	return cell
 
 
 var _bases_reload_totem := Vector3i.ZERO
+var _bases_removed_id := 0
+var _bases_ghost_id := 0
 
 
 func _test_solo_bases_reload() -> void:
@@ -1331,6 +1419,40 @@ func _test_solo_bases_reload() -> void:
 	check(sp.home_base == id and _game.home_base == id, "point de réapparition rechargé")
 	check(_game.bases.has(id), "base envoyée au client à l'arrivée")
 	check(_game.world.get_block(_bases_reload_totem) == Blocks.TOTEM, "totem toujours là")
+	check(_game.server.bases.get_base(_bases_ghost_id) == null and not _game.bases.has(_bases_ghost_id),
+		"base sans totem oubliée au rechargement")
+
+	# Point de réapparition périmé (base retirée pendant l'absence) : remis à 0.
+	sp.home_base = _bases_removed_id
+	_stop_game()
+	await process_frame
+	var p3: Player = await _start_game()
+	check(p3 != null, "la partie redémarre encore")
+	if p3 == null:
+		return
+	await _frames(2)
+	sp = _game.server.get_player(WS.SERVER_PEER_ID)
+	check(sp.home_base == 0 and _game.home_base == 0,
+		"point de réapparition d'une base retirée entre-temps : oublié au retour")
+
+	# bases.json illisible : rien n'est réécrit ni remis à zéro (à réparer à la main).
+	sp.home_base = id
+	var bases_path: String = _game.server.save.get_dir().path_join("bases.json")
+	_stop_game()
+	await process_frame
+	var garbled := FileAccess.open(bases_path, FileAccess.WRITE)
+	garbled.store_string("[{\"id\": ")
+	garbled.close()
+	var p4: Player = await _start_game()
+	check(p4 != null, "la partie démarre malgré bases.json illisible")
+	if p4 == null:
+		return
+	await _frames(2)
+	sp = _game.server.get_player(WS.SERVER_PEER_ID)
+	check(_game.server.bases.bases.is_empty() and sp.home_base == id,
+		"bases.json illisible : pas de base, mais les points de réapparition sont gardés")
+	_game.server.save_all()
+	check(FileAccess.get_file_as_string(bases_path) == "[{\"id\": ", "et le fichier n'est pas écrasé")
 
 
 func _has_notification(part: String) -> bool:

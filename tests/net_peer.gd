@@ -248,9 +248,14 @@ func _run_client() -> void:
 	if not player.is_member_of(_base_of(HOST_NICK)):
 		return _fail("l'invitation de l'hôte n'est pas arrivée")
 	_log("le client voit la base de l'hôte et y est invité")
+	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
+	# (la base de l'hôte est à l'est), jusqu'à la terre ferme.
 	var s := world.shape.find_spawn_point()
-	var totem := Vector3i(floori(s.x) - 3, 0, floori(s.z))
+	var totem := Vector3i(floori(s.x) - WS.BASE_ZONE_HALF - WS.BASE_SPAWN_CLEARANCE - 1, 0, floori(s.z))
+	while world.shape.surface_height(totem.x, totem.z) <= WS.SEA_LEVEL + 1 and totem.x > floori(s.x) - 400:
+		totem.x -= 1
 	totem.y = world.shape.surface_height(totem.x, totem.z)
+	await _fly_to(player, Vector3(totem) + Vector3(0.5, 4.0, 3.5))
 	while world.get_block(totem) != Blocks.AIR:
 		totem += Vector3i.UP
 	_game.server.request_place.rpc_id(WS.SERVER_PEER_ID, totem, Blocks.TOTEM, player.global_position)
@@ -289,6 +294,20 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Le client vole jusqu'à `target` à vitesse raisonnable (le serveur refuse
+## les positions qui sautent trop loin), puis attend que sa position arrive.
+func _fly_to(player: Player, target: Vector3) -> void:
+	player.flying = true
+	while player.global_position.distance_to(target) > 0.5:
+		player.velocity = Vector3.ZERO
+		player.global_position = player.global_position.move_toward(target, 0.4)
+		await physics_frame
+	player.global_position = target
+	for i in 30:
+		player.velocity = Vector3.ZERO
+		await physics_frame
 
 
 ## Appelle le radeau de l'hôte sur l'eau la plus proche du point d'apparition

@@ -32,7 +32,16 @@ class BaseData:
 
 
 var bases := {} # id -> BaseData
+## Colonne du point d'apparition du monde (voir set_spawn) : pas de base autour.
+var spawn_column := Vector2i.ZERO
+var has_spawn := false
 var _next_id := 1
+
+
+## Le point d'apparition du monde : aucune zone de base ne doit l'approcher.
+func set_spawn(spawn: Vector3) -> void:
+	spawn_column = Vector2i(floori(spawn.x), floori(spawn.z))
+	has_spawn = true
 
 
 func get_base(id: int) -> BaseData:
@@ -77,6 +86,8 @@ func build_refusal(player_key: String, cell: Vector3i) -> String:
 func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 	if not WorldShape.is_inside(cell.x, cell.z):
 		return "hors du monde"
+	if has_spawn and BaseZone.too_close_to_spawn(cell, spawn_column):
+		return "trop près du point de départ du monde"
 	if count_of(player.key) >= WS.BASE_MAX_PER_PLAYER:
 		return "tu as déjà %d bases (retire un totem)" % WS.BASE_MAX_PER_PLAYER
 	for id: int in bases:
@@ -128,7 +139,7 @@ func set_guest(player: ServerPlayer, id: int, nickname: String, add: bool) -> St
 		return "base inconnue"
 	if base.owner_key != player.key:
 		return "seul le propriétaire choisit les invités"
-	var nick := Nickname.normalize(nickname)
+	var nick := Nickname.normalize(nickname.substr(0, WS.NICKNAME_MAX_LENGTH * 4))
 	if nick.is_empty():
 		return "pseudo invalide"
 	var key := Nickname.key_of(nick)
@@ -147,15 +158,30 @@ func set_guest(player: ServerPlayer, id: int, nickname: String, add: bool) -> St
 	return ""
 
 
-func to_save() -> Array:
+## Pour bases.json : le compteur des numéros est gardé, pour qu'un numéro de
+## base retirée ne resserve jamais (un joueur absent peut encore l'avoir comme
+## point de réapparition).
+func to_save() -> Dictionary:
 	var out: Array = []
 	for id: int in bases:
 		out.append(bases[id].to_save())
-	return out
+	return {"next_id": _next_id, "bases": out}
 
 
-func load_save(data: Array) -> void:
+## Relit bases.json : {"next_id", "bases"} (ou la liste seule).
+func load_save(saved: Variant) -> void:
 	bases.clear()
+	_next_id = 1
+	var data: Array = []
+	if saved is Dictionary:
+		var list: Variant = saved.get("bases", [])
+		if list is Array:
+			data = list
+		var n: Variant = saved.get("next_id", 1)
+		if n is float or n is int:
+			_next_id = maxi(1, int(n))
+	elif saved is Array:
+		data = saved
 	for entry in data:
 		if not entry is Dictionary:
 			continue

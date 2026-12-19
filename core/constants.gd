@@ -184,6 +184,9 @@ const BASE_MAX_GUESTS := 16
 const BASE_NAME_MAX_LENGTH := 24
 ## Rayon (blocs) de recherche d'une place libre près du totem pour réapparaître.
 const BASE_RESPAWN_SEARCH := 3
+## Marge (blocs) entre le point d'apparition du monde et toute zone de base : les
+## nouveaux venus ne doivent jamais apparaître dans la zone de quelqu'un.
+const BASE_SPAWN_CLEARANCE := 16
 ## Hauteur (au-dessus du totem) de l'étiquette affichant le nom de la base.
 const BASE_LABEL_HEIGHT := 2.2
 ## Taille de cette étiquette (mètres par pixel de texte).

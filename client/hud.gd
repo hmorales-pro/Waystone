@@ -142,8 +142,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			open_pause()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and player != null \
-			and not pause_panel.visible and not base_panel.visible and not player.is_mouse_captured():
+	elif event.is_action_pressed("go_home") and player != null and map_view.visible:
+		# La carte libère la souris : H y marche quand même (c'est écrit dessus).
+		set_map_visible(false)
+		player.go_home()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and player != null and not pause_panel.visible \
+			and not base_panel.visible and not map_view.visible and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
 
