@@ -8,17 +8,24 @@ const GAME_SCENE := "res://scenes/game.tscn"
 @onready var address_edit: LineEdit = %Address
 @onready var status_label: Label = %Status
 
+var _connecting := false
+
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	world_name_edit.text = WS.DEFAULT_WORLD_NAME
-	address_edit.text = "127.0.0.1"
+	address_edit.text = Session.address
 	world_name_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
 	%SoloButton.pressed.connect(_on_solo)
 	%HostButton.pressed.connect(_on_host)
 	%JoinButton.pressed.connect(_on_join)
 	%QuitButton.pressed.connect(func() -> void: get_tree().quit())
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_on_connection_failed)
 	_refresh_status()
+	if not Session.last_error.is_empty():
+		status_label.text = Session.last_error
+		Session.last_error = ""
 
 
 func _world_name() -> String:
@@ -31,6 +38,11 @@ func _refresh_status() -> void:
 		status_label.text = "Le monde « %s » existe : il sera repris (la seed saisie est ignorée)." % _world_name()
 	else:
 		status_label.text = "Nouveau monde. Seed vide = aléatoire."
+
+
+func _set_buttons_enabled(enabled: bool) -> void:
+	for b in [%SoloButton, %HostButton, %JoinButton]:
+		b.disabled = not enabled
 
 
 func _on_solo() -> void:
@@ -46,9 +58,29 @@ func _on_host() -> void:
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 
+## On reste sur le menu pendant la connexion : la partie ne se charge qu'une
+## fois l'hôte joignable.
 func _on_join() -> void:
-	var err := Session.join(address_edit.text.strip_edges())
+	var address := address_edit.text.strip_edges()
+	var err := Session.join(address)
 	if err != OK:
 		status_label.text = "Connexion impossible (erreur %d)." % err
 		return
-	get_tree().change_scene_to_file(GAME_SCENE)
+	_connecting = true
+	_set_buttons_enabled(false)
+	status_label.text = "Connexion à %s…" % address
+
+
+func _on_connected() -> void:
+	if _connecting:
+		_connecting = false
+		get_tree().change_scene_to_file(GAME_SCENE)
+
+
+func _on_connection_failed() -> void:
+	if not _connecting:
+		return
+	_connecting = false
+	Session.stop()
+	_set_buttons_enabled(true)
+	status_label.text = "Impossible de joindre l'hôte (adresse, port %d ou pare-feu ?)." % WS.DEFAULT_PORT

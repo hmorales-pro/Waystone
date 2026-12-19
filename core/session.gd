@@ -13,8 +13,10 @@ var mode: Mode = Mode.NONE
 var world_name: String = WS.DEFAULT_WORLD_NAME
 ## Seed demandée pour un nouveau monde (null = aléatoire). Ignorée si le monde existe.
 var requested_seed: Variant = null
-var address: String = "127.0.0.1"
+var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
+## Dernière erreur à afficher au joueur dans le menu (puis effacée).
+var last_error := ""
 
 
 func is_server() -> bool:
@@ -45,11 +47,15 @@ func start_host(p_world_name: String, p_seed: Variant = null, p_port: int = WS.D
 	return OK
 
 
+## Lance la connexion à un hôte. Elle n'est établie qu'au signal
+## multiplayer.connected_to_server (ou échoue avec connection_failed).
 func join(p_address: String, p_port: int = WS.DEFAULT_PORT) -> Error:
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(p_address, p_port)
 	if err != OK:
 		return err
+	var ms := int(WS.CONNECT_TIMEOUT * 1000.0)
+	peer.get_peer(WS.SERVER_PEER_ID).set_timeout(0, ms, ms)
 	mode = Mode.JOIN
 	address = p_address
 	port = p_port

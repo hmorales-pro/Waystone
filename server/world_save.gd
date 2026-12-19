@@ -4,9 +4,9 @@ extends RefCounted
 ##
 ## Structure (dans WS.SAVES_DIR/<nom du monde>/) :
 ##   world.json          seed, taille, versions, dates   (jalon 1)
-##   chunks/x_y_z.bin    chunks modifiés seulement        (jalon 2)
+##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   bases.json          bases                            (jalon 5)
-##   players/<id>.json   inventaire, position             (jalon 2+)
+##   players/<id>.json   inventaire, position
 
 var world_name: String
 var world_seed: int = 0
@@ -74,6 +74,9 @@ func from_dict(d: Dictionary) -> Error:
 	worldgen_version = int(d.get("worldgen_version", WS.WORLDGEN_VERSION))
 	created_at = str(d.get("created_at", ""))
 	last_played_at = str(d.get("last_played_at", ""))
+	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
+	if size != expected:
+		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])
 	if worldgen_version != WS.WORLDGEN_VERSION:
 		push_warning("Monde créé avec le générateur v%d, jeu en v%d : le terrain non modifié peut différer."
 			% [worldgen_version, WS.WORLDGEN_VERSION])
@@ -99,5 +102,78 @@ func store_to_disk() -> Error:
 	if f == null:
 		return FileAccess.get_open_error()
 	f.store_string(JSON.stringify(to_dict(), "\t"))
+	f.close()
+	return OK
+
+
+# --- Chunks modifiés ----------------------------------------------------------------
+
+func chunks_dir() -> String:
+	return get_dir().path_join("chunks")
+
+
+## Charge toutes les modifications (chunks/x_y_z.bin). Les fichiers illisibles
+## sont signalés et ignorés.
+func load_chunk_edits() -> ChunkEdits:
+	var edits := ChunkEdits.new()
+	var dir := chunks_dir()
+	if not DirAccess.dir_exists_absolute(dir):
+		return edits
+	for f in DirAccess.get_files_at(dir):
+		if not f.ends_with(".bin"):
+			continue
+		var chunk: Variant = ChunkEdits.parse_chunk_key(f.get_basename())
+		var data := FileAccess.get_file_as_bytes(dir.path_join(f))
+		if chunk == null or not edits.decode_chunk(chunk, data):
+			push_warning("Chunk sauvegardé illisible, ignoré : %s" % f)
+	edits.take_dirty_chunks() # tout vient d'être chargé : rien à réécrire
+	return edits
+
+
+## Écrit les chunks modifiés depuis la dernière sauvegarde. Un chunk revenu à
+## son état d'origine voit son fichier supprimé.
+func store_chunk_edits(edits: ChunkEdits) -> Error:
+	var dirty := edits.take_dirty_chunks()
+	if dirty.is_empty():
+		return OK
+	var err := DirAccess.make_dir_recursive_absolute(chunks_dir())
+	if err != OK:
+		return err
+	for chunk in dirty:
+		var path := chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
+		if not edits.has_chunk(chunk):
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
+			continue
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			return FileAccess.get_open_error()
+		f.store_buffer(edits.encode_chunk(chunk))
+		f.close()
+	return OK
+
+
+# --- Joueurs -----------------------------------------------------------------------
+
+func players_dir() -> String:
+	return get_dir().path_join("players")
+
+
+func load_player(key: String) -> Dictionary:
+	var path := players_dir().path_join(key.validate_filename() + ".json")
+	if not FileAccess.file_exists(path):
+		return {}
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return data if data is Dictionary else {}
+
+
+func store_player(key: String, data: Dictionary) -> Error:
+	var err := DirAccess.make_dir_recursive_absolute(players_dir())
+	if err != OK:
+		return err
+	var f := FileAccess.open(players_dir().path_join(key.validate_filename() + ".json"), FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
 	return OK

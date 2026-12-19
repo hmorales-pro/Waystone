@@ -10,17 +10,21 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 |---|---|
 | 0. Installation, terrain en blocs, joueur qui se déplace | fait |
 | 1. Monde par seed, collines, océan, monde fini avec bords | fait |
-| 2. Casser / poser, inventaire, sauvegarde des modifications | à faire |
-| 3. Multijoueur (Héberger / Rejoindre) | base posée : la connexion et l'envoi de la seed marchent, les autres joueurs ne sont pas encore affichés |
+| 2. Casser / poser, inventaire, sauvegarde des modifications | fait |
+| 3. Multijoueur (Héberger / Rejoindre) | base posée : connexion, seed et modifications envoyées, blocs cassés/posés partagés ; les autres joueurs ne sont pas encore affichés |
 
 Ce qui existe :
 
 - Monde de 2 048 × 2 048 × 256 blocs, généré à partir d'une seed (même seed = même monde).
-- Relief : océan profond sur les bords, plages, plaines, collines, montagnes, lacs.
+- Relief : océan profond sur les bords (avec une brume qui s'épaissit en s'approchant), plages, plaines, collines, montagnes, lacs. Pas de falaises pour l'instant.
 - Blocs : pierre, terre, herbe, sable, eau. Style couleurs unies (atlas généré par code, facile à remplacer par des textures 16 × 16).
-- Joueur à la première personne avec collisions, saut, course, vol libre.
+- Joueur à la première personne avec collisions, saut, course, vol libre, nage.
+- Casser et poser des blocs (clic gauche / droit), contour du bloc visé, barre de 4 blocs (pierre, terre, herbe, sable). Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
+- Tout passe par le serveur : il vérifie la portée, l'inventaire, que le bloc touche quelque chose et qu'aucun joueur n'est dedans, puis diffuse le changement.
+- Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire et la position dans `players/`. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
 - Menu : nom du monde, seed (vide = aléatoire, nombre, ou texte), Solo / Héberger / Rejoindre.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
+- Identité des joueurs provisoire : l'hôte est « hote », les autres « joueur_<n° de connexion> » (un joueur qui revient ne retrouve pas encore son inventaire). Les pseudos arrivent au jalon 3.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
 ## Contrôles
@@ -33,8 +37,11 @@ Ce qui existe :
 | Maj | courir |
 | Ctrl | descendre en vol |
 | F | vol libre on/off |
-| F3 | infos de debug (position, seed, FPS) |
-| Échap | libérer la souris (clic pour la reprendre) |
+| Clic gauche | casser un bloc (maintenir pour enchaîner) |
+| Clic droit | poser le bloc choisi |
+| 1 à 4, molette | choisir le bloc |
+| F3 (fn + F3 sur Mac) | infos de debug (position, seed, bloc visé, FPS) |
+| Échap | pause : reprendre, ou sauvegarder et revenir au menu |
 
 ## Installation sur Mac
 
@@ -45,13 +52,18 @@ Ce qui existe :
 2. **Cloner le projet** :
    ```bash
    git clone https://github.com/hmorales-pro/Waystone.git
+   cd Waystone
    ```
 3. **Voxel Tools (édition GDExtension)** : sur la page releases de [Zylann/godot_voxel](https://github.com/Zylann/godot_voxel/releases), prendre la dernière version dont le titre contient « GDExtension » (tags en `x`, par ex. `v1.7x`). Copier le dossier `addons/zylann.voxel` de l'archive dans `addons/` du projet. Ce dossier n'est pas versionné (binaires natifs).
 4. **Si macOS bloque la bibliothèque** (« développeur non identifié ») :
    ```bash
    xattr -dr com.apple.quarantine addons/
    ```
-5. **Ouvrir le projet** dans Godot, ou lancer directement :
+5. **Importer une première fois** (obligatoire avant de lancer en ligne de commande, sinon les ressources ne sont pas trouvées ; ouvrir le projet dans l'éditeur fait la même chose) :
+   ```bash
+   /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import
+   ```
+   Puis ouvrir le projet dans Godot, ou lancer directement :
    ```bash
    /Applications/Godot.app/Contents/MacOS/Godot --path .
    ```
@@ -63,9 +75,15 @@ Ce qui existe :
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_tests.sh
 ```
 
-Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), et lancent une vraie partie solo où le joueur doit atterrir et tenir sur le sol.
+Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), les modifications de blocs (encodage, sauvegarde, application par le générateur), l'inventaire, et lancent une vraie partie solo : atterrir, nager, casser et poser via le serveur, refus du serveur (trop loin, pas dans l'inventaire…), viser et casser à la souris, puis recharger le monde et retrouver ses modifications.
 
-Captures d'écran automatiques (vue joueur, vue aérienne, bord du monde) :
+Test réseau à deux processus (un hôte et un client sur la même machine) :
+
+```bash
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_net_test.sh
+```
+
+Captures d'écran automatiques (vue joueur, construction, vue aérienne, bord du monde) :
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures

@@ -27,5 +27,5 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 - Jouer : `godot --path .`
 
 ## Jalon en cours
-Jalon 1 terminé (monde par seed, collines, océan, bords, déplacement).
-Prochain : **Jalon 2** — casser et poser des blocs (via RPC serveur), inventaire minimal, sauvegarde des chunks modifiés (`VoxelStreamRegionFiles` ou flux maison vers `chunks/`).
+Jalons 1 et 2 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés dans `chunks/`).
+Prochain : **Jalon 3** — afficher les autres joueurs, pseudos comme clé stable des joueurs (remplace « hote » / « joueur_<id> » de `ServerPlayer`), vérifier le déterminisme Mac/Linux (hash de chunks).

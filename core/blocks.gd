@@ -45,3 +45,27 @@ static func get_display_name(id: int) -> String:
 
 static func is_solid(id: int) -> bool:
 	return is_valid(id) and get_def(id)["solid"]
+
+
+## Blocs que le joueur peut avoir dans l'inventaire et poser (ordre de la barre).
+const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND]
+
+
+static func is_placeable(id: int) -> bool:
+	return PLACEABLE.has(id)
+
+
+## Vrai si on peut casser ce bloc (ni l'air, ni l'eau).
+static func is_breakable(id: int) -> bool:
+	return is_solid(id)
+
+
+## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même
+## (jeu chill : on récupère l'herbe telle quelle pour décorer).
+static func drop_of(id: int) -> int:
+	return id
+
+
+## Blocs que l'on peut remplacer en posant (on pose dans l'air ou dans l'eau).
+static func is_replaceable(id: int) -> bool:
+	return id == AIR or id == WATER

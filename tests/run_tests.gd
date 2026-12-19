@@ -27,7 +27,20 @@ func _run() -> void:
 	_test("générateur : hors du monde = vide", _test_generator_outside)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("sauvegarde world.json", _test_world_save)
-	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_game)
+	_test("seed : grands nombres", _test_seed_overflow)
+	_test("inventaire", _test_inventory)
+	_test("position reçue par le serveur", _test_reported_position)
+	_test("modifications : coordonnées et registre", _test_chunk_edits)
+	_test("modifications : encodage binaire et réseau", _test_chunk_edits_encoding)
+	_test("générateur : réapplique les modifications", _test_generator_applies_edits)
+	_test("sauvegarde des chunks modifiés", _test_chunk_save)
+	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
+	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
+	await _test_async("partie solo : le serveur refuse les actions invalides", _test_solo_refusals)
+	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
+	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
+	_stop_game()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -178,7 +191,8 @@ func _test_block_library() -> void:
 	for id in range(1, Blocks.COUNT):
 		var m: VoxelBlockyModel = lib.models[id]
 		check(m is VoxelBlockyModelCube, "bloc %d est un cube" % id)
-		check(m.collision_aabbs.is_empty() != Blocks.is_solid(id), "collision du bloc %d cohérente" % id)
+		check(m.collision_aabbs.is_empty() != Blocks.is_solid(id), "boîtes de collision du bloc %d cohérentes" % id)
+		check(m.is_mesh_collision_enabled(0) == Blocks.is_solid(id), "collision physique du bloc %d cohérente" % id)
 	var img := BlockLibrary.build_atlas_image()
 	check(img.get_width() == BlockLibrary.TILE_PX * BlockLibrary.ATLAS_TILES, "taille de l'atlas")
 	check(img.get_pixel(Blocks.GRASS * BlockLibrary.TILE_PX + 3, 2 * BlockLibrary.TILE_PX + 3).g > 0.5, "dessus de l'herbe vert")
@@ -199,51 +213,354 @@ func _test_world_save() -> void:
 	_cleanup_test_world()
 
 
-# --- Test d'intégration ------------------------------------------------------
+# --- Tests unitaires du jalon 2 ------------------------------------------------------
 
-func _test_solo_game() -> void:
-	_cleanup_test_world()
-	var session: Node = root.get_node("Session") # autoload (pas connu à la compilation avec -s)
-	session.start_solo(TEST_WORLD, TEST_SEED)
-	var game: Node = load("res://scenes/game.tscn").instantiate()
-	root.add_child(game)
+func _test_seed_overflow() -> void:
+	check(SeedUtil.parse("9223372036854775807") == 9223372036854775807, "int64 max accepté tel quel")
+	check(SeedUtil.parse("-9223372036854775807") == -9223372036854775807, "grand négatif accepté")
+	check(SeedUtil.parse("99999999999999999999") != SeedUtil.parse("88888888888888888888"),
+		"deux nombres trop grands donnent deux seeds différentes")
+	check(SeedUtil.parse("9223372036854775808") == SeedUtil.hash_text("9223372036854775808"), "int64 max + 1 -> hash")
+	check(SeedUtil.parse("000042") == 42, "zéros en tête")
 
-	var player: Player = null
-	var t := 0.0
-	while t < 5.0 and player == null:
-		await process_frame
-		t += 1.0 / 60.0
-		player = game.local_player
-	check(player != null, "le joueur local apparaît (infos du monde reçues via RPC)")
-	if player == null:
-		game.queue_free()
-		return
 
+func _test_inventory() -> void:
+	var inv := Inventory.new()
+	check(inv.is_empty() and not inv.has(Blocks.DIRT), "vide au départ")
+	check(inv.add(Blocks.DIRT, 3) == 3 and inv.get_count(Blocks.DIRT) == 3, "ajout")
+	check(inv.add(Blocks.WATER) == 0 and inv.add(Blocks.AIR) == 0, "eau et air non stockables")
+	check(not inv.remove(Blocks.DIRT, 4) and inv.get_count(Blocks.DIRT) == 3, "retrait refusé si pas assez")
+	check(inv.remove(Blocks.DIRT, 3) and not inv.has(Blocks.DIRT) and inv.is_empty(), "retrait")
+	inv.add(Blocks.STONE, WS.STACK_MAX + 50)
+	check(inv.get_count(Blocks.STONE) == WS.STACK_MAX, "plafond STACK_MAX")
+	var copy := Inventory.new()
+	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_dict())))
+	check(copy.get_count(Blocks.STONE) == WS.STACK_MAX, "aller-retour JSON")
+	copy.load_dict({"999": 5, "abc": 2, str(Blocks.SAND): -3, str(Blocks.WATER): 4})
+	check(copy.is_empty(), "données invalides ignorées")
+
+
+func _test_reported_position() -> void:
+	var p := ServerPlayer.new(2, "test")
+	check(p.accept_reported_position(Vector3(100, 70, 100), 1000), "première position acceptée")
+	check(p.accept_reported_position(Vector3(101, 70, 100), 1100), "petit déplacement accepté")
+	check(not p.accept_reported_position(Vector3(900, 70, 100), 1200), "téléportation bridée")
+	check(p.position.x > 101.0 and p.position.x < 900.0, "la position avance quand même vers la cible")
+	var t := 1200
+	while t < 30000 and p.position.x < 899.9:
+		t += 100
+		p.accept_reported_position(Vector3(900, 70, 100), t)
+	check(is_equal_approx(p.position.x, 900.0), "et finit par la rejoindre (pas de blocage)")
+	check(not p.accept_reported_position(Vector3(NAN, 0, 0), t + 100), "valeur invalide rejetée")
+	p.accept_reported_position(Vector3(900, 70, 99999), t + 200000)
+	check(p.position.z <= WS.WORLD_SIZE, "position bornée au monde")
+	check(ServerPlayer.key_for_peer(1) == "hote" and ServerPlayer.key_for_peer(7) == "joueur_7", "clés de sauvegarde")
+
+
+func _test_chunk_edits() -> void:
+	check(ChunkEdits.chunk_of(Vector3i(0, 0, 0)) == Vector3i.ZERO, "chunk de l'origine")
+	check(ChunkEdits.chunk_of(Vector3i(15, 16, 31)) == Vector3i(0, 1, 1), "chunk positif")
+	check(ChunkEdits.chunk_of(Vector3i(-1, -16, -17)) == Vector3i(-1, -1, -2), "chunk négatif (arrondi vers le bas)")
+	var ok := true
+	for i in WS.CHUNK_SIZE * WS.CHUNK_SIZE * WS.CHUNK_SIZE:
+		var l := ChunkEdits.index_to_local(i)
+		if ChunkEdits.local_index(Vector3i(32, 48, 16) + l) != i:
+			ok = false
+	check(ok, "index local <-> position : aller-retour sur les 4096 voxels")
+	check(ChunkEdits.parse_chunk_key(ChunkEdits.chunk_key(Vector3i(-3, 4, 127))) == Vector3i(-3, 4, 127), "clé de chunk")
+	check(ChunkEdits.parse_chunk_key("1_2") == null and ChunkEdits.parse_chunk_key("a_b_c") == null, "clé invalide")
+
+	var e := ChunkEdits.new()
+	var p := Vector3i(100, 70, 200)
+	check(e.get_block(p) == -1, "pas de modification au départ")
+	e.set_block(p, Blocks.STONE, Blocks.AIR)
+	check(e.get_block(p) == Blocks.STONE and e.get_edit_count() == 1, "modification enregistrée")
+	check(e.take_dirty_chunks() == [ChunkEdits.chunk_of(p)], "chunk marqué à sauvegarder")
+	check(e.take_dirty_chunks().is_empty(), "plus rien à sauvegarder")
+	e.set_block(p, Blocks.AIR, Blocks.AIR)
+	check(e.get_block(p) == -1 and e.get_chunk_count() == 0, "retour à l'état naturel = plus de différence")
+	check(e.take_dirty_chunks().size() == 1, "le chunk revenu à l'origine est à sauvegarder (suppression)")
+
+
+func _test_chunk_edits_encoding() -> void:
+	var e := ChunkEdits.new()
+	var c := Vector3i(6, 4, 12)
+	var base := c * WS.CHUNK_SIZE
+	for i in 50:
+		e.set_block(base + Vector3i(i % 16, (i * 7) % 16, (i * 3) % 16), Blocks.SAND, Blocks.AIR)
+	var data := e.encode_chunk(c)
+	var e2 := ChunkEdits.new()
+	check(e2.decode_chunk(c, data), "décodage")
+	check(e2.encode_chunk(c) == data, "encodage stable (mêmes octets)")
+	check(e2.get_edit_count() == e.get_edit_count(), "même nombre de modifications")
+	var bad := data.duplicate()
+	bad[0] = 99
+	check(not ChunkEdits.new().decode_chunk(c, bad), "version inconnue refusée")
+	check(not ChunkEdits.new().decode_chunk(c, data.slice(0, data.size() - 1)), "données tronquées refusées")
+	var net := ChunkEdits.new()
+	check(net.load_network(e.to_network()) and net.get_edit_count() == e.get_edit_count(), "aller-retour réseau")
+	check(not ChunkEdits.new().load_network({"x": PackedByteArray()}), "réseau : clé invalide signalée")
+
+
+func _test_generator_applies_edits() -> void:
 	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
 	var spawn := shape.find_spawn_point()
-	check(player.global_position.distance_to(spawn) < 0.01, "apparition au point calculé par le serveur")
-	check(game.world.shape != null and game.world.shape.world_seed == TEST_SEED, "le client construit le monde avec la seed du serveur")
+	var ground := Vector3i(floori(spawn.x), floori(spawn.y) - 1, floori(spawn.z))
+	var sky := Vector3i(ground.x, 200, ground.z) # chunk entièrement dans le ciel
+	edits.set_block(ground, Blocks.AIR, shape.block_at(ground.x, ground.y, ground.z))
+	edits.set_block(sky, Blocks.STONE, Blocks.AIR)
+	var gen := WorldGenerator.new(shape, edits)
+	for pos in [ground, sky]:
+		var origin: Vector3i = ChunkEdits.chunk_of(pos) * WS.CHUNK_SIZE
+		var buf := VoxelBuffer.new()
+		buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
+		gen.generate_block(buf, Vector3(origin), 0)
+		var l: Vector3i = pos - origin
+		check(buf.get_voxel(l.x, l.y, l.z, VoxelBuffer.CHANNEL_TYPE) == edits.get_block(pos), "modification en %s regénérée" % pos)
+		check(buf.get_voxel(l.x, (l.y + 1) % 16, l.z, VoxelBuffer.CHANNEL_TYPE)
+			== shape.block_at(pos.x, origin.y + (l.y + 1) % 16, pos.z), "voxel voisin intact")
 
-	# Attendre que le terrain soit chargé sous le joueur.
+
+func _test_chunk_save() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var e := ChunkEdits.new()
+	var a := Vector3i(10, 80, 10)
+	var b := Vector3i(500, 70, 900)
+	e.set_block(a, Blocks.DIRT, Blocks.AIR)
+	e.set_block(b, Blocks.STONE, Blocks.AIR)
+	check(save.store_chunk_edits(e) == OK, "écriture")
+	check(DirAccess.get_files_at(save.chunks_dir()).size() == 2, "un fichier par chunk modifié")
+	var loaded := save.load_chunk_edits()
+	check(loaded.get_block(a) == Blocks.DIRT and loaded.get_block(b) == Blocks.STONE, "relecture")
+	check(loaded.take_dirty_chunks().is_empty(), "rien à réécrire après chargement")
+	e.set_block(b, Blocks.AIR, Blocks.AIR)
+	save.store_chunk_edits(e)
+	check(DirAccess.get_files_at(save.chunks_dir()).size() == 1, "chunk revenu à l'origine : fichier supprimé")
+	check(save.store_player("hote", {"position": [1.5, 2.0, 3.0]}) == OK and save.load_player("hote")["position"] == [1.5, 2.0, 3.0], "joueur")
+	check(save.load_player("inconnu").is_empty(), "joueur inconnu = vide")
+	_cleanup_test_world()
+
+
+# --- Tests d'intégration : une vraie partie solo ------------------------------------
+
+var _game: Node
+var _session: Node
+
+
+func _start_game() -> Player:
+	_session = root.get_node("Session") # autoload (pas connu à la compilation avec -s)
+	_session.start_solo(TEST_WORLD, TEST_SEED)
+	_game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(_game)
+	var t := 0
+	while t < 300 and _game.local_player == null:
+		await process_frame
+		t += 1
+	var player: Player = _game.local_player
+	if player == null:
+		return null
 	var start := Time.get_ticks_msec()
 	while player.waiting_for_terrain and Time.get_ticks_msec() - start < 30000:
 		await physics_frame
-	check(not player.waiting_for_terrain, "le terrain se charge sous le joueur")
-	var load_ms := Time.get_ticks_msec() - start
-	print("    terrain chargé en %d ms" % load_ms)
+	return player
 
-	# Laisser tourner la physique 3 s : le joueur doit rester posé au sol.
-	for i in 180:
+
+func _stop_game() -> void:
+	if _game != null and is_instance_valid(_game):
+		_game.server.save_all()
+		_game.free()
+	_game = null
+	if _session != null:
+		_session.stop()
+
+
+func _frames(n: int) -> void:
+	for i in n:
 		await physics_frame
-	var h := shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
-	check(absf(player.global_position.y - h) < 0.6,
-		"le joueur tient sur le sol (y=%.2f, sol=%d)" % [player.global_position.y, h])
-	check(player.is_on_floor(), "le joueur touche le sol")
 
-	game.queue_free()
-	await process_frame
-	session.stop()
+
+func _test_solo_spawn() -> void:
 	_cleanup_test_world()
+	var start := Time.get_ticks_msec()
+	var player: Player = await _start_game()
+	check(player != null, "le joueur local apparaît (infos du monde reçues via RPC)")
+	if player == null:
+		return
+	print("    terrain chargé en %d ms" % (Time.get_ticks_msec() - start))
+	var shape := WorldShape.new(TEST_SEED)
+	check(player.global_position.distance_to(shape.find_spawn_point()) < 0.01, "apparition au point calculé par le serveur")
+	check(_game.world.shape.world_seed == TEST_SEED, "le monde est construit avec la seed du serveur")
+	check(not player.waiting_for_terrain and _game.world.is_area_loaded(player.global_position), "le terrain est chargé sous le joueur")
+	check(_game.server.get_player(WS.SERVER_PEER_ID) != null, "le serveur connaît le joueur local (peer 1)")
+	await _frames(180)
+	var h := shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
+	check(absf(player.global_position.y - h) < 0.6, "le joueur tient sur le sol (y=%.2f, sol=%d)" % [player.global_position.y, h])
+	check(player.is_on_floor(), "le joueur touche le sol")
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
+
+
+func _test_solo_water() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var home := player.global_position
+	# Cherche une colonne d'océan profond (fond à au moins 6 blocs sous la mer).
+	var ocean := Vector3i(-1, 0, -1)
+	for r in range(16, 200, 8):
+		for d: Vector2i in [Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r)]:
+			var x := floori(home.x) + d.x
+			var z := floori(home.z) + d.y
+			if world.shape.surface_height(x, z) < WS.SEA_LEVEL - 6:
+				ocean = Vector3i(x, 0, z)
+				break
+		if ocean.x >= 0:
+			break
+	check(ocean.x >= 0, "océan trouvé près du point d'apparition")
+	if ocean.x < 0:
+		return
+	player.global_position = Vector3(ocean.x + 0.5, WS.SEA_LEVEL + 4, ocean.z + 0.5)
+	player.velocity = Vector3.ZERO
+	player.waiting_for_terrain = true
+	await _frames(240)
+	check(player.global_position.y < WS.SEA_LEVEL - 1.0, "on coule dans l'eau (y=%.2f)" % player.global_position.y)
+	check(player.in_water, "le joueur sait qu'il est dans l'eau")
+	Input.action_press("jump")
+	await _frames(300)
+	Input.action_release("jump")
+	check(player.global_position.y > WS.SEA_LEVEL - 2.0, "Espace fait remonter à la surface (y=%.2f)" % player.global_position.y)
+	player.global_position = home
+	player.velocity = Vector3.ZERO
+	player.waiting_for_terrain = true
+	await _frames(60)
+
+
+func _test_solo_break_place() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	await _frames(30)
+	var feet := Vector3i(player.global_position.floor())
+	var below := feet + Vector3i.DOWN
+	var original := world.get_block(below)
+	check(Blocks.is_breakable(original), "bloc cassable sous les pieds (%d)" % original)
+
+	# Casser par le vrai chemin RPC (appel local au serveur, peer 1).
+	server.request_break.rpc_id(WS.SERVER_PEER_ID, below)
+	await _frames(2)
+	check(world.get_block(below) == Blocks.AIR, "bloc cassé")
+	check(world.edits.get_block(below) == Blocks.AIR, "cassure enregistrée dans les modifications")
+	check(_game.inventory.get_count(Blocks.drop_of(original)) == 1, "le bloc arrive dans l'inventaire du client")
+	check(server.get_player(WS.SERVER_PEER_ID).inventory.get_count(Blocks.drop_of(original)) == 1, "et dans celui du serveur")
+
+	# Poser à côté du joueur, contre le sol.
+	var spot: Variant = _find_place_spot(world, player)
+	check(spot != null, "emplacement libre trouvé pour poser")
+	if spot == null:
+		return
+	server.request_place.rpc_id(WS.SERVER_PEER_ID, spot, Blocks.drop_of(original))
+	await _frames(2)
+	check(world.get_block(spot) == Blocks.drop_of(original), "bloc posé")
+	check(_game.inventory.get_count(Blocks.drop_of(original)) == 0, "bloc retiré de l'inventaire")
+	_placed_spot = spot
+	_broken_spot = below
+
+
+var _placed_spot: Variant = null
+var _broken_spot: Variant = null
+
+
+func _find_place_spot(world: World, player: Player) -> Variant:
+	var feet := Vector3i(player.global_position.floor())
+	for dx in range(-3, 4):
+		for dz in range(-3, 4):
+			for dy in range(-1, 3):
+				var p := feet + Vector3i(dx, dy, dz)
+				if absi(dx) <= 1 and absi(dz) <= 1:
+					continue # trop près du corps
+				if world.get_block(p) == Blocks.AIR and Blocks.is_solid(world.get_block(p + Vector3i.DOWN)):
+					return p
+	return null
+
+
+func _test_solo_refusals() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	await _frames(60) # le joueur finit de tomber dans le trou creusé avant
+	# Attendre que le serveur ait rattrapé la position du joueur (après la
+	# téléportation du test de l'eau, elle converge à vitesse limitée).
+	var n := 0
+	while n < 600 and server.get_player(me).position.distance_to(player.global_position) > 0.3:
+		await physics_frame
+		n += 1
+	check(server.get_player(me).position.distance_to(player.global_position) <= 0.3, "le serveur rattrape la position du joueur")
+	var feet := Vector3i(player.global_position.floor())
+	var before := world.edits.get_edit_count()
+	check(server.handle_break(me, feet + Vector3i(40, 0, 0)) == "trop loin", "trop loin")
+	check(server.handle_break(me, Vector3i(-1, 60, 5)) == "hors du monde", "hors du monde")
+	check(server.handle_break(me, feet + Vector3i(0, 3, 0)) == "rien à casser", "on ne casse pas l'air")
+	check(server.handle_break(4242, feet) == "joueur inconnu", "joueur inconnu")
+	check(server.handle_place(me, feet + Vector3i(2, 0, 0), Blocks.WATER) == "bloc non posable", "eau non posable")
+	check(server.handle_place(me, feet + Vector3i(2, 0, 0), Blocks.SAND) == "pas dans l'inventaire", "pas dans l'inventaire")
+	server.get_player(me).inventory.add(Blocks.SAND, 2)
+	var r := server.handle_place(me, feet, Blocks.SAND)
+	check(r == "un joueur est là", "pas de bloc dans le joueur (%s ; joueur %s, serveur %s, pieds %s)"
+		% [r, player.global_position, server.get_player(me).position, feet])
+	check(server.handle_place(me, feet + Vector3i(0, -1, 0) if world.get_block(feet + Vector3i.DOWN) != Blocks.AIR else feet + Vector3i(0, -2, 0), Blocks.SAND) == "emplacement occupé",
+		"pas de bloc sur un bloc")
+	check(server.handle_place(me, feet + Vector3i(2, 5, 0), Blocks.SAND) == "rien pour s'appuyer", "pas en plein ciel")
+	check(world.edits.get_edit_count() == before, "aucune action refusée n'a modifié le monde")
+	check(server.get_player(me).inventory.get_count(Blocks.SAND) == 2, "aucune action refusée n'a consommé l'inventaire")
+	var bottom := Vector3i(feet.x, 0, feet.z)
+	check(server.handle_break(me, bottom) != "", "le fond du monde est protégé")
+
+
+func _test_solo_aim_and_break() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	# Regarder droit vers le bas : le raycast doit viser le bloc sous les pieds.
+	player.head.rotation.x = -PI / 2.0 + 0.02
+	await _frames(3)
+	var t: Variant = player.interaction.target
+	check(t != null, "un bloc est visé")
+	if t == null:
+		return
+	var aimed: Vector3i = t
+	check(aimed.y < player.global_position.y and Blocks.is_solid(world.get_block(aimed)), "le bloc visé est le sol (%s)" % aimed)
+	var before := world.edits.get_edit_count()
+	check(player.interaction.try_break(), "action casser envoyée")
+	await _frames(2)
+	check(world.get_block(aimed) == Blocks.AIR, "le bloc visé est cassé")
+	check(world.edits.get_edit_count() == before + 1, "une modification de plus")
+	player.head.rotation.x = 0.0
+	await _frames(90) # le joueur tombe dans le trou
+
+
+func _test_solo_reload() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var expected_edits := world.edits.get_edit_count()
+	var expected_inv: Dictionary = _game.inventory.to_dict()
+	await _frames(15) # dernière position envoyée au serveur
+	var last_pos := player.global_position
+	_stop_game() # sauvegarde, puis libère tout
+	await process_frame
+
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	var w2: World = _game.world
+	check(w2.edits.get_edit_count() == expected_edits, "%d modification(s) rechargée(s) (attendu %d)" % [w2.edits.get_edit_count(), expected_edits])
+	if _broken_spot != null:
+		check(w2.get_block(_broken_spot) == Blocks.AIR, "le bloc cassé l'est toujours")
+	if _placed_spot != null:
+		check(Blocks.is_solid(w2.get_block(_placed_spot)), "le bloc posé est toujours là")
+	check(_game.inventory.to_dict() == expected_inv, "inventaire restauré")
+	check(p2.global_position.distance_to(last_pos) < 1.0, "le joueur réapparaît où il était (%s vs %s)" % [p2.global_position, last_pos])
 
 
 # --- Utilitaires -------------------------------------------------------------
@@ -253,8 +570,14 @@ func _cleanup_test_world() -> void:
 
 
 func _remove_world(world_name: String) -> void:
-	var dir := WorldSave.world_dir(world_name)
-	if DirAccess.dir_exists_absolute(dir):
-		for f in DirAccess.get_files_at(dir):
-			DirAccess.remove_absolute(dir.path_join(f))
-		DirAccess.remove_absolute(dir)
+	_remove_dir(WorldSave.world_dir(world_name))
+
+
+func _remove_dir(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for sub in DirAccess.get_directories_at(dir):
+		_remove_dir(dir.path_join(sub))
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)

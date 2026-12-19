@@ -21,21 +21,21 @@ func _init(p_seed: int) -> void:
 	# Chaque couche de bruit a sa propre sous-seed, dérivée de la seed du monde.
 	_continent.seed = derive_seed(p_seed, 1)
 	_continent.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_continent.frequency = 1.0 / 700.0
+	_continent.frequency = WS.CONTINENT_FREQUENCY
 	_continent.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_continent.fractal_octaves = 3
+	_continent.fractal_octaves = WS.CONTINENT_OCTAVES
 
 	_hills.seed = derive_seed(p_seed, 2)
 	_hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_hills.frequency = 1.0 / 110.0
+	_hills.frequency = WS.HILLS_FREQUENCY
 	_hills.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_hills.fractal_octaves = 4
+	_hills.fractal_octaves = WS.HILLS_OCTAVES
 
 	_mountains.seed = derive_seed(p_seed, 3)
 	_mountains.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_mountains.frequency = 1.0 / 380.0
+	_mountains.frequency = WS.MOUNTAINS_FREQUENCY
 	_mountains.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	_mountains.fractal_octaves = 4
+	_mountains.fractal_octaves = WS.MOUNTAINS_OCTAVES
 
 
 ## Dérive une sous-seed 32 bits stable à partir de la seed du monde.
@@ -63,7 +63,7 @@ static func edge_factor(x: int, z: int) -> float:
 
 ## « Continentalité » : < 0 océan, > 0 terre. Tend vers -1 aux bords du monde.
 func continentalness(x: int, z: int) -> float:
-	var c := _continent.get_noise_2d(x, z) * 0.75 + 0.3
+	var c := _continent.get_noise_2d(x, z) * WS.CONTINENT_SCALE + WS.CONTINENT_BIAS
 	return lerpf(-1.0, c, edge_factor(x, z))
 
 
@@ -75,18 +75,19 @@ func surface_height(x: int, z: int) -> int:
 	var c := continentalness(x, z)
 
 	# Fond marin : de juste sous la mer près des côtes jusqu'à l'océan profond.
-	var ocean_h := lerpf(WS.SEA_LEVEL - 3, WS.OCEAN_FLOOR, clampf(-c * 2.5, 0.0, 1.0))
+	var ocean_h := lerpf(WS.SEA_LEVEL - 3, WS.OCEAN_FLOOR, clampf(-c * WS.OCEAN_SLOPE, 0.0, 1.0))
 
 	# Terre : collines + montagnes (bruit « ridged » qui forme des crêtes).
 	var hills := _hills.get_noise_2d(x, z)
-	var ridge := clampf((_mountains.get_noise_2d(x, z) - 0.15) / 0.85, 0.0, 1.0)
-	var inland := smoothstep(0.05, 0.6, c)
-	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(0.35, 1.0, inland) \
+	var ridge := clampf((_mountains.get_noise_2d(x, z) - WS.MOUNTAINS_THRESHOLD)
+		/ (1.0 - WS.MOUNTAINS_THRESHOLD), 0.0, 1.0)
+	var inland := smoothstep(WS.INLAND_START, WS.INLAND_FULL, c)
+	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(WS.COAST_HILLS_FACTOR, 1.0, inland) \
 		+ ridge * ridge * WS.MOUNTAIN_AMPLITUDE * inland
 
 	# Transition côte : on adoucit autour de c = 0 pour former des plages.
-	var land_t := smoothstep(-0.06, 0.12, c)
-	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(-0.06, 0.0, c))
+	var land_t := smoothstep(WS.COAST_START, WS.COAST_END, c)
+	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(WS.COAST_START, 0.0, c))
 	var h := lerpf(coast_h, land_h, land_t)
 	return clampi(int(floor(h)), 1, WS.TERRAIN_MAX_Y)
 
@@ -95,7 +96,7 @@ func surface_height(x: int, z: int) -> int:
 static func surface_block_for_height(h: int) -> int:
 	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT:
 		return Blocks.SAND
-	if h > WS.LAND_BASE + WS.HILLS_AMPLITUDE + WS.MOUNTAIN_AMPLITUDE * 0.45:
+	if h > WS.STONE_PEAK_Y:
 		return Blocks.STONE
 	return Blocks.GRASS
 
@@ -125,7 +126,7 @@ static func column_block(h: int, y: int) -> int:
 ## Renvoie la position des pieds (au-dessus du bloc de surface).
 func find_spawn_point() -> Vector3:
 	var center := WS.WORLD_SIZE / 2
-	var step := 8
+	var step := WS.SPAWN_SEARCH_STEP
 	var max_radius := WS.WORLD_SIZE / 2 - WS.EDGE_FALLOFF / 2
 	var r := 0
 	while r <= max_radius:
@@ -137,7 +138,8 @@ func find_spawn_point() -> Vector3:
 				if _is_good_spawn(x, z):
 					return Vector3(x + 0.5, surface_height(x, z) + 0.05, z + 0.5)
 		r += step
-	# Monde entièrement sous l'eau (très improbable) : on apparaît sur l'eau.
+	# Monde entièrement sous l'eau (inatteignable avec le relief actuel) :
+	# on apparaît au-dessus de l'eau et on nage jusqu'à la surface.
 	return Vector3(center + 0.5, WS.SEA_LEVEL + 2, center + 0.5)
 
 
@@ -146,7 +148,16 @@ func _is_good_spawn(x: int, z: int) -> bool:
 	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT or surface_block_for_height(h) != Blocks.GRASS:
 		return false
 	# Terrain pas trop pentu autour.
-	for d: Vector2i in [Vector2i(3, 0), Vector2i(-3, 0), Vector2i(0, 3), Vector2i(0, -3)]:
-		if absi(surface_height(x + d.x, z + d.y) - h) > 2:
+	var k := WS.SPAWN_SLOPE_PROBE
+	for d: Vector2i in [Vector2i(k, 0), Vector2i(-k, 0), Vector2i(0, k), Vector2i(0, -k)]:
+		if absi(surface_height(x + d.x, z + d.y) - h) > WS.SPAWN_MAX_SLOPE:
 			return false
 	return true
+
+
+## Ramène une position (pieds d'un joueur) dans les limites du monde.
+## Partagé par le client (mouvement) et le serveur (positions reçues).
+static func clamp_to_world(p: Vector3) -> Vector3:
+	var lo := WS.PLAYER_BORDER_MARGIN
+	var hi := WS.WORLD_SIZE - WS.PLAYER_BORDER_MARGIN
+	return Vector3(clampf(p.x, lo, hi), minf(p.y, WS.WORLD_HEIGHT + WS.PLAYER_MAX_ABOVE_WORLD), clampf(p.z, lo, hi))

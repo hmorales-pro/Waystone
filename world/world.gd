@@ -1,16 +1,23 @@
 class_name World
 extends VoxelTerrain
-## Le terrain voxel. Configuré à partir de la seed reçue du serveur :
-## client et serveur génèrent le même monde chacun de leur côté.
+## Le terrain voxel. Configuré à partir de la seed (et des modifications)
+## reçues du serveur : client et serveur génèrent le même monde chacun de leur
+## côté, puis appliquent les mêmes modifications.
 
 signal setup_done
+## Émis à chaque bloc changé (par le serveur ou reçu du serveur).
+signal block_changed(pos: Vector3i, block_id: int)
 
 var shape: WorldShape
+var edits := ChunkEdits.new()
+var _tool: VoxelTool
 
 
-func setup(world_seed: int) -> void:
+func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
 	shape = WorldShape.new(world_seed)
-	generator = WorldGenerator.new(shape)
+	if p_edits != null:
+		edits = p_edits
+	generator = WorldGenerator.new(shape, edits)
 
 	var mesher_blocky := VoxelMesherBlocky.new()
 	mesher_blocky.library = BlockLibrary.build_library()
@@ -20,6 +27,9 @@ func setup(world_seed: int) -> void:
 	bounds = AABB(Vector3.ZERO, Vector3(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE))
 	max_view_distance = WS.VIEW_DISTANCE
 	generate_collisions = true
+
+	_tool = get_voxel_tool()
+	_tool.channel = VoxelBuffer.CHANNEL_TYPE
 	setup_done.emit()
 
 
@@ -27,7 +37,42 @@ func is_ready_for_play() -> bool:
 	return shape != null
 
 
+static func is_inside_world(pos: Vector3i) -> bool:
+	return pos.x >= 0 and pos.z >= 0 and pos.y >= 0 \
+		and pos.x < WS.WORLD_SIZE and pos.z < WS.WORLD_SIZE and pos.y < WS.WORLD_HEIGHT
+
+
 ## Vrai si le terrain autour de `pos` est chargé et maillé (collisions prêtes).
 func is_area_loaded(pos: Vector3, radius: int = 2) -> bool:
 	var r := Vector3(radius, radius, radius)
 	return is_area_meshed(AABB(pos - r, r * 2.0))
+
+
+## Vrai si le voxel est chargé en mémoire (on peut le lire et le modifier).
+func is_block_loaded(pos: Vector3i) -> bool:
+	return _tool != null and _tool.is_area_editable(AABB(Vector3(pos), Vector3.ONE))
+
+
+## Bloc en `pos`. S'il n'est pas chargé, on le déduit de la seed et des
+## modifications (toujours juste, juste plus lent).
+func get_block(pos: Vector3i) -> int:
+	if not is_inside_world(pos) or shape == null:
+		return Blocks.AIR
+	if is_block_loaded(pos):
+		return _tool.get_voxel(pos)
+	var edited := edits.get_block(pos)
+	return edited if edited >= 0 else shape.block_at(pos.x, pos.y, pos.z)
+
+
+## Change un bloc : enregistre la modification (pour la sauvegarde et les
+## chunks rechargés plus tard) puis met à jour le terrain affiché.
+## N'effectue AUCUNE validation : c'est le rôle du serveur.
+func apply_block_change(pos: Vector3i, block_id: int) -> void:
+	if not is_inside_world(pos) or shape == null:
+		return
+	# D'abord le registre : si le chunk est en cours de génération dans un
+	# thread, il lira déjà la nouvelle valeur.
+	edits.set_block(pos, block_id, shape.block_at(pos.x, pos.y, pos.z))
+	if is_block_loaded(pos):
+		_tool.set_voxel(pos, block_id)
+	block_changed.emit(pos, block_id)

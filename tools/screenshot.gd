@@ -21,6 +21,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(_out)
+	_remove_world() # captures reproductibles : on repart d'un monde neuf
 	var session: Node = root.get_node("Session")
 	session.start_solo(WORLD, _seed)
 	var game: Node = load("res://scenes/game.tscn").instantiate()
@@ -34,9 +35,30 @@ func _run() -> void:
 	await _settle(120)
 	await _shot("1_sol_vue_joueur")
 
+	# Jalon 2 : construire un petit mur devant le joueur, en passant par le
+	# serveur, puis viser un bloc (contour + barre de blocs visibles).
+	var server: GameServer = game.server
+	var me := WS.SERVER_PEER_ID
+	server.get_player(me).inventory.add(Blocks.STONE, 30)
+	server.get_player(me).inventory.add(Blocks.SAND, 12)
+	var base := Vector3i(player.global_position.floor())
+	var forward := Vector3i(0, 0, -3) # la caméra regarde vers -Z
+	for dx in range(-2, 3):
+		for dy in range(0, 3):
+			var pos := base + forward + Vector3i(dx, dy, 0)
+			while game.world.get_block(pos + Vector3i.DOWN) == Blocks.AIR and pos.y > 1:
+				pos += Vector3i.DOWN
+			server.handle_place(me, pos, Blocks.STONE if dy < 2 else Blocks.SAND)
+	server.handle_break(me, base + forward + Vector3i(0, 1, 0)) # une fenêtre
+	player.head.rotation.x = -0.12
+	player.interaction.select_slot(Blocks.PLACEABLE.find(Blocks.STONE))
+	await _settle(90)
+	await _shot("1b_construction")
+
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
 	player.flying = true
 	player.set_physics_process(false)
+	player.interaction.set_physics_process(false)
 	player.global_position += Vector3(0, 40, 0)
 	player.head.rotation.x = -0.6
 	await _settle(240)
@@ -46,15 +68,16 @@ func _run() -> void:
 	await _settle(120)
 	await _shot("3_vue_aerienne_retour")
 
-	# Près d'un bord du monde : océan profond et brume.
+	# Vers un bord du monde : océan profond, brume qui s'épaissit.
 	var spawn := player.global_position
-	player.global_position = Vector3(WS.EDGE_FALLOFF, WS.SEA_LEVEL + 30, spawn.z)
+	player.global_position = Vector3(WS.EDGE_FALLOFF / 2.0, WS.SEA_LEVEL + 20, spawn.z)
 	player.rotation.y = PI / 2.0 # regarde vers -X (le bord)
 	player.head.rotation.x = -0.25
 	await _settle(400)
 	await _shot("4_bord_du_monde")
 
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
+	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
 	quit(0)
 
@@ -73,7 +96,14 @@ func _shot(shot_name: String) -> void:
 
 
 func _remove_world() -> void:
-	var dir := WS.SAVES_DIR.path_join(WORLD)
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD))
+
+
+func _remove_dir(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for sub in DirAccess.get_directories_at(dir):
+		_remove_dir(dir.path_join(sub))
 	for f in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(f))
 	DirAccess.remove_absolute(dir)

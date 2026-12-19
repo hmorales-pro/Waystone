@@ -7,10 +7,13 @@ extends VoxelGeneratorScript
 const _CHANNEL := VoxelBuffer.CHANNEL_TYPE
 
 var shape: WorldShape
+## Modifications des joueurs, réappliquées sur chaque chunk généré (peut être null).
+var edits: ChunkEdits
 
 
-func _init(p_shape: WorldShape = null) -> void:
+func _init(p_shape: WorldShape = null, p_edits: ChunkEdits = null) -> void:
 	shape = p_shape
+	edits = p_edits
 
 
 func _get_used_channels_mask() -> int:
@@ -21,6 +24,15 @@ func _generate_block(buffer: VoxelBuffer, origin: Vector3i, lod: int) -> void:
 	# VoxelTerrain (sans LOD) demande toujours lod = 0.
 	if lod != 0 or shape == null:
 		return
+	_generate_natural(buffer, origin)
+	# Les constructions des joueurs peuvent être n'importe où, même en plein
+	# ciel : on les applique après le terrain naturel, sans condition.
+	if edits != null:
+		edits.apply_to_buffer(buffer, origin, _CHANNEL)
+
+
+## Terrain d'origine, calculé à partir de la seed uniquement.
+func _generate_natural(buffer: VoxelBuffer, origin: Vector3i) -> void:
 	var size := buffer.get_size()
 	var oy := origin.y
 

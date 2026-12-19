@@ -13,8 +13,8 @@ out="$("$GODOT" --headless --path . -s tests/run_tests.gd 2>&1)"
 code=$?
 echo "$out"
 
-if echo "$out" | grep -qE "SCRIPT ERROR|Parse Error|Compile Error"; then
-	echo "Erreur de script détectée dans la sortie de Godot." >&2
+if echo "$out" | grep -qE "SCRIPT ERROR|Parse Error|Compile Error|^ERROR:"; then
+	echo "Erreur détectée dans la sortie de Godot." >&2
 	exit 1
 fi
 exit $code

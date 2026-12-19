@@ -24,6 +24,8 @@ const CHUNK_SIZE := 16
 const SEA_LEVEL := 64
 
 # --- Relief -----------------------------------------------------------------
+# ATTENTION : changer une valeur de cette section (ou WORLD_SIZE) change le
+# terrain de tous les mondes existants. Incrémenter alors WORLDGEN_VERSION.
 
 ## Hauteur du fond de l'océan profond (bords du monde).
 const OCEAN_FLOOR := 28
@@ -41,11 +43,49 @@ const DIRT_DEPTH := 4
 const BEACH_HEIGHT := 1
 ## Plus haut point possible du terrain (sert à remplir l'air sans calcul).
 const TERRAIN_MAX_Y := LAND_BASE + HILLS_AMPLITUDE + MOUNTAIN_AMPLITUDE + 4
+## Au-dessus de cette hauteur, la surface est de la pierre nue (sommets).
+const STONE_PEAK_Y := LAND_BASE + HILLS_AMPLITUDE + int(MOUNTAIN_AMPLITUDE * 0.45)
+
+## Bruits (fréquence = 1 / taille caractéristique en blocs).
+const CONTINENT_FREQUENCY := 1.0 / 700.0
+const CONTINENT_OCTAVES := 3
+## Décalage de la continentalité : plus il est grand, plus il y a de terre.
+const CONTINENT_BIAS := 0.3
+const CONTINENT_SCALE := 0.75
+const HILLS_FREQUENCY := 1.0 / 110.0
+const HILLS_OCTAVES := 4
+const MOUNTAINS_FREQUENCY := 1.0 / 380.0
+const MOUNTAINS_OCTAVES := 4
+## Seuil du bruit « crêtes » à partir duquel les montagnes apparaissent.
+const MOUNTAINS_THRESHOLD := 0.15
+## Pente du fond marin : plus c'est grand, plus il plonge vite au large.
+const OCEAN_SLOPE := 2.5
+## Zone de transition de la côte, en valeur de continentalité.
+const COAST_START := -0.06
+const COAST_END := 0.12
+## Continentalité à partir de laquelle on est « en pleine terre » (relief complet).
+const INLAND_START := 0.05
+const INLAND_FULL := 0.6
+## Les collines près des côtes sont atténuées à cette fraction.
+const COAST_HILLS_FACTOR := 0.35
+
+# --- Point d'apparition --------------------------------------------------------
+
+## Pas de la recherche en spirale du point d'apparition.
+const SPAWN_SEARCH_STEP := 8
+## Écart de hauteur max autour du point d'apparition (terrain pas trop pentu).
+const SPAWN_MAX_SLOPE := 2
+## Distance des voisins testés pour la pente.
+const SPAWN_SLOPE_PROBE := 3
 
 # --- Affichage ---------------------------------------------------------------
 
 ## Distance d'affichage du joueur local (en blocs).
 const VIEW_DISTANCE := 160
+## Brume normale, et brume maximale au bord du monde (elle s'épaissit à
+## l'approche du bord pour cacher la fin du monde).
+const FOG_DENSITY := 0.0035
+const EDGE_FOG_DENSITY := 0.012
 
 # --- Joueur ------------------------------------------------------------------
 
@@ -55,16 +95,51 @@ const PLAYER_FLY_SPEED := 18.0
 const PLAYER_JUMP_VELOCITY := 7.5 # saute un peu plus d'un bloc
 const PLAYER_GRAVITY := 22.0
 const PLAYER_MOUSE_SENSITIVITY := 0.0025
+## Nage : gravité réduite, vitesse de chute plafonnée, remontée avec Espace.
+const SWIM_GRAVITY_FACTOR := 0.25
+const SWIM_MAX_SINK_SPEED := 2.0
+const SWIM_UP_SPEED := 4.0
+const SWIM_SPEED_FACTOR := 0.6
 ## Hauteur des yeux au-dessus des pieds.
 const PLAYER_EYE_HEIGHT := 1.6
 ## Le joueur ne peut pas sortir du monde : marge par rapport aux bords.
 const PLAYER_BORDER_MARGIN := 0.5
-## Délai max (s) d'attente du terrain sous le joueur avant de le lâcher.
-const SPAWN_WAIT_TIMEOUT := 20.0
+## Si le joueur passe sous ce y (sous le monde), on le remonte à la surface.
+const FALL_RESCUE_Y := -16.0
+## Le joueur ne peut pas monter plus haut que WORLD_HEIGHT + cette marge.
+const PLAYER_MAX_ABOVE_WORLD := 32.0
+## Rayon de la capsule du joueur et hauteur totale (collisions, validation serveur).
+const PLAYER_RADIUS := 0.3
+const PLAYER_HEIGHT := 1.75
+
+# --- Interaction avec les blocs ------------------------------------------------
+
+## Portée pour casser / poser, en blocs, depuis les yeux.
+const PLAYER_REACH := 6.0
+## Tolérance du serveur sur la portée (latence, position un peu en retard).
+const REACH_TOLERANCE := 2.0
+## Intervalle (s) entre deux actions quand on garde le bouton enfoncé.
+const BLOCK_ACTION_REPEAT := 0.22
+## Les blocs en dessous de ce y ne peuvent pas être cassés (fond du monde).
+const MIN_BREAKABLE_Y := 1
+## Nombre maximum d'un même bloc dans l'inventaire.
+const STACK_MAX := 999
+## Fréquence (Hz) d'envoi de la position du joueur au serveur.
+const POSITION_REPORT_RATE := 10.0
+## Au-delà de cette vitesse (blocs/s), le serveur ignore un saut de position.
+const MAX_REPORTED_SPEED := 60.0
+
+# --- Sauvegarde automatique ------------------------------------------------------
+
+## Intervalle (s) entre deux sauvegardes automatiques côté serveur.
+const AUTOSAVE_INTERVAL := 30.0
 
 # --- Réseau ------------------------------------------------------------------
 
 const DEFAULT_PORT := 24680
+const DEFAULT_ADDRESS := "127.0.0.1"
+## Délai max (s) de connexion à un hôte avant d'abandonner.
+const CONNECT_TIMEOUT := 8.0
 const MAX_PLAYERS := 8
 ## Identifiant réseau du serveur (convention Godot).
 const SERVER_PEER_ID := 1

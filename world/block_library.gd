@@ -58,7 +58,10 @@ static func _make_model(id: int, opaque: Material, transparent: Material) -> Vox
 	else:
 		cube.set_material_override(0, opaque)
 	if not def["solid"]:
-		# Pas de boîte de collision : on traverse l'eau (la nage viendra plus tard).
+		# On traverse l'eau. VoxelTerrain construit les collisions à partir du
+		# maillage : il faut couper la collision de la surface. Les boîtes
+		# (collision_aabbs) servent, elles, au raycast de visée.
+		cube.set_mesh_collision_enabled(0, false)
 		cube.collision_aabbs = []
 	return cube
 
