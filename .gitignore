@@ -1,0 +1,20 @@
+# Cache de Godot (régénéré automatiquement). Les fichiers .import, eux, se committent.
+.godot/
+
+# Sauvegardes de test éventuelles dans le projet (les vraies sont dans user://saves)
+saves/
+
+# Voxel Tools : binaires natifs, à installer depuis les releases (voir README)
+addons/zylann.voxel/
+
+# Exports
+build/
+*.dmg
+*.zip
+
+# Système
+.DS_Store
+Thumbs.db
+
+# Réglages locaux de Claude Code
+.claude/settings.local.json

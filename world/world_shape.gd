@@ -1,0 +1,152 @@
+class_name WorldShape
+extends RefCounted
+## Forme du monde, calculée uniquement à partir de la seed.
+##
+## C'est la « vérité » du terrain non modifié : le générateur de voxels,
+## le calcul du point d'apparition et les tests l'utilisent tous. Même seed
+## (et même WS.WORLDGEN_VERSION) = même monde.
+##
+## Thread-safe en lecture : le générateur l'appelle depuis plusieurs threads.
+
+var world_seed: int
+
+var _continent := FastNoiseLite.new()
+var _hills := FastNoiseLite.new()
+var _mountains := FastNoiseLite.new()
+
+
+func _init(p_seed: int) -> void:
+	world_seed = p_seed
+
+	# Chaque couche de bruit a sa propre sous-seed, dérivée de la seed du monde.
+	_continent.seed = derive_seed(p_seed, 1)
+	_continent.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_continent.frequency = 1.0 / 700.0
+	_continent.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_continent.fractal_octaves = 3
+
+	_hills.seed = derive_seed(p_seed, 2)
+	_hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_hills.frequency = 1.0 / 110.0
+	_hills.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_hills.fractal_octaves = 4
+
+	_mountains.seed = derive_seed(p_seed, 3)
+	_mountains.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_mountains.frequency = 1.0 / 380.0
+	_mountains.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_mountains.fractal_octaves = 4
+
+
+## Dérive une sous-seed 32 bits stable à partir de la seed du monde.
+static func derive_seed(p_seed: int, salt: int) -> int:
+	# Mélange inspiré de splitmix64 : stable, sans dépendre de hash() de Godot.
+	# Constantes < 2^63 car les entiers GDScript sont signés sur 64 bits ;
+	# les multiplications débordent (modulo 2^64), ce qui est voulu.
+	var z := p_seed + salt * 0x7E3779B97F4A7C15
+	z = (z ^ (z >> 30)) * 0x3F58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x14D049BB133111EB
+	z = z ^ (z >> 31)
+	return z & 0x7FFFFFFF
+
+
+## Vrai si (x, z) est dans le monde.
+static func is_inside(x: int, z: int) -> bool:
+	return x >= 0 and z >= 0 and x < WS.WORLD_SIZE and z < WS.WORLD_SIZE
+
+
+## Facteur de bord : 0 au bord du monde, 1 à l'intérieur (au-delà de EDGE_FALLOFF).
+static func edge_factor(x: int, z: int) -> float:
+	var d: int = mini(mini(x, z), mini(WS.WORLD_SIZE - 1 - x, WS.WORLD_SIZE - 1 - z))
+	return smoothstep(0.0, 1.0, clampf(float(d) / WS.EDGE_FALLOFF, 0.0, 1.0))
+
+
+## « Continentalité » : < 0 océan, > 0 terre. Tend vers -1 aux bords du monde.
+func continentalness(x: int, z: int) -> float:
+	var c := _continent.get_noise_2d(x, z) * 0.75 + 0.3
+	return lerpf(-1.0, c, edge_factor(x, z))
+
+
+## Nombre de blocs pleins dans la colonne (x, z) : le bloc le plus haut est en
+## y = surface_height - 1. Hors du monde : 0.
+func surface_height(x: int, z: int) -> int:
+	if not is_inside(x, z):
+		return 0
+	var c := continentalness(x, z)
+
+	# Fond marin : de juste sous la mer près des côtes jusqu'à l'océan profond.
+	var ocean_h := lerpf(WS.SEA_LEVEL - 3, WS.OCEAN_FLOOR, clampf(-c * 2.5, 0.0, 1.0))
+
+	# Terre : collines + montagnes (bruit « ridged » qui forme des crêtes).
+	var hills := _hills.get_noise_2d(x, z)
+	var ridge := clampf((_mountains.get_noise_2d(x, z) - 0.15) / 0.85, 0.0, 1.0)
+	var inland := smoothstep(0.05, 0.6, c)
+	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(0.35, 1.0, inland) \
+		+ ridge * ridge * WS.MOUNTAIN_AMPLITUDE * inland
+
+	# Transition côte : on adoucit autour de c = 0 pour former des plages.
+	var land_t := smoothstep(-0.06, 0.12, c)
+	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(-0.06, 0.0, c))
+	var h := lerpf(coast_h, land_h, land_t)
+	return clampi(int(floor(h)), 1, WS.TERRAIN_MAX_Y)
+
+
+## Type du bloc de surface d'une colonne de hauteur h (bloc en y = h - 1).
+static func surface_block_for_height(h: int) -> int:
+	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT:
+		return Blocks.SAND
+	if h > WS.LAND_BASE + WS.HILLS_AMPLITUDE + WS.MOUNTAIN_AMPLITUDE * 0.45:
+		return Blocks.STONE
+	return Blocks.GRASS
+
+
+## Type du bloc en (x, y, z) dans le monde non modifié.
+## Lent (recalcule la hauteur) : réservé aux tests et aux requêtes ponctuelles.
+func block_at(x: int, y: int, z: int) -> int:
+	if y < 0 or y >= WS.WORLD_HEIGHT or not is_inside(x, z):
+		return Blocks.AIR
+	var h := surface_height(x, z)
+	return column_block(h, y)
+
+
+## Type du bloc à la hauteur y d'une colonne de hauteur h.
+static func column_block(h: int, y: int) -> int:
+	if y >= h:
+		return Blocks.WATER if y < WS.SEA_LEVEL else Blocks.AIR
+	var top := surface_block_for_height(h)
+	if y == h - 1:
+		return top
+	if y >= h - 1 - WS.DIRT_DEPTH:
+		return Blocks.SAND if top == Blocks.SAND else (Blocks.STONE if top == Blocks.STONE else Blocks.DIRT)
+	return Blocks.STONE
+
+
+## Cherche un point d'apparition sur la terre ferme, en spirale autour du centre.
+## Renvoie la position des pieds (au-dessus du bloc de surface).
+func find_spawn_point() -> Vector3:
+	var center := WS.WORLD_SIZE / 2
+	var step := 8
+	var max_radius := WS.WORLD_SIZE / 2 - WS.EDGE_FALLOFF / 2
+	var r := 0
+	while r <= max_radius:
+		# Parcours du carré de rayon r (périmètre uniquement).
+		for i in range(-r, r + 1, step):
+			for p: Vector2i in [Vector2i(i, -r), Vector2i(i, r), Vector2i(-r, i), Vector2i(r, i)]:
+				var x := center + p.x
+				var z := center + p.y
+				if _is_good_spawn(x, z):
+					return Vector3(x + 0.5, surface_height(x, z) + 0.05, z + 0.5)
+		r += step
+	# Monde entièrement sous l'eau (très improbable) : on apparaît sur l'eau.
+	return Vector3(center + 0.5, WS.SEA_LEVEL + 2, center + 0.5)
+
+
+func _is_good_spawn(x: int, z: int) -> bool:
+	var h := surface_height(x, z)
+	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT or surface_block_for_height(h) != Blocks.GRASS:
+		return false
+	# Terrain pas trop pentu autour.
+	for d: Vector2i in [Vector2i(3, 0), Vector2i(-3, 0), Vector2i(0, 3), Vector2i(0, -3)]:
+		if absi(surface_height(x + d.x, z + d.y) - h) > 2:
+			return false
+	return true

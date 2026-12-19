@@ -1,0 +1,4 @@
+# Fins de ligne normalisées (Godot écrit en LF)
+* text=auto eol=lf
+*.png binary
+*.svg text
