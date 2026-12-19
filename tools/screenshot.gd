@@ -3,11 +3,37 @@ extends SceneTree
 ## points de vue. Utile pour vérifier le rendu sans jouer :
 ##   godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/shots
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
+## --time=0.95 fixe l'heure du monde (en jours : 0 = minuit, 0,5 = midi) de
+## toutes les captures de jour ; le crépuscule et la nuit ont les leurs.
 
 const WORLD := "__captures"
+## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles
+## soient reproductibles (sinon l'heure avance pendant les captures).
+const DAY_TIME := 0.42
+## Crépuscule (le soleil vient de se coucher) et pleine nuit.
+const DUSK_TIME := 0.785
+const NIGHT_TIME := 0.95
+## Images à attendre après un changement d'heure (reflet du ciel recalculé).
+const SKY_SETTLE_FRAMES := 30
+## Boue vue de près : demi-côté du carré de colonnes de boue cherché, et
+## caméra (hauteur au-dessus du sol, recul) ; le bas de l'image n'est alors
+## que de la boue.
+const MUD_PATCH_HALF := 3
+const MUD_EYE_HEIGHT := 3.2
+const MUD_EYE_BACK := 3.0
+## Bande de l'image mesurée (fractions de la hauteur) : sous l'horizon,
+## au-dessus de la barre de blocs.
+const MEASURE_TOP := 0.5
+const MEASURE_BOTTOM := 0.85
 
 var _seed := 123456789
 var _out := "user://captures"
+var _time := DAY_TIME
+var _game: Node
+## Vérifications échouées (le script se termine alors avec le code 1).
+var _failures := 0
+## Dernière capture prise.
+var _last_shot: Image
 
 
 func _initialize() -> void:
@@ -16,6 +42,8 @@ func _initialize() -> void:
 			_seed = arg.trim_prefix("--seed=").to_int()
 		elif arg.begins_with("--out="):
 			_out = arg.trim_prefix("--out=")
+		elif arg.begins_with("--time="):
+			_time = DayCycle.sanitize(arg.trim_prefix("--time=").to_float(), DAY_TIME)
 	_run.call_deferred()
 
 
@@ -25,6 +53,7 @@ func _run() -> void:
 	var session: Node = root.get_node("Session")
 	session.start_solo(WORLD, _seed)
 	var game: Node = load("res://scenes/game.tscn").instantiate()
+	_game = game
 	root.add_child(game)
 	while game.local_player == null:
 		await process_frame
@@ -160,6 +189,10 @@ func _run() -> void:
 	player.head.rotation.x = -0.3
 	await _settle(60)
 	await _shot("1j_blocs_fabriques")
+	# Les mêmes au crépuscule puis de nuit : le totem, le feu de camp et la
+	# lanterne éclairent, la nuit reste claire.
+	await _shot("1l_crepuscule", DUSK_TIME)
+	await _shot("1m_nuit", NIGHT_TIME)
 	# Loin de tout établi : les recettes à l'établi le disent.
 	var here := player.global_position
 	_place(server, player, Vector3(tx + 40.5, shape.surface_height(tx + 40, tz) + 3.0, tz + 0.5))
@@ -209,6 +242,31 @@ func _run() -> void:
 	if islet != Vector2i(-1, -1):
 		await _view(game, shape, islet, 26.0)
 		await _shot("5_ilot")
+	# Le marais de nuit : la mousse luisante brille.
+	var marsh := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.z == Blocks.GLOWMOSS, 0)
+	if marsh != Vector2i(-1, -1):
+		await _view(game, shape, marsh, 16.0)
+		await _shot("5_marais_nuit", NIGHT_TIME)
+	# La boue (le sol le plus sombre) de près, de jour, au crépuscule et de
+	# nuit : elle doit rester lisible (luminance au moins
+	# WS.NIGHT_MIN_LUMINANCE), crépuscule compris.
+	var mud: Variant = _find_mud_patch(shape, spawn)
+	if mud != null:
+		var m: Vector2i = mud
+		var mh := float(shape.surface_height(m.x, m.y))
+		var top := Vector3(m.x + 0.5, mh, m.y + 0.5)
+		await _look(game, top + Vector3(0, WS.PLAYER_EYE_HEIGHT + MUD_EYE_HEIGHT, MUD_EYE_BACK), top)
+		await _shot("5_boue_jour")
+		print("  boue de jour : luminance %.3f" % _ground_luminance())
+		for dark: Array in [["5_boue_crepuscule", DUSK_TIME], ["5_boue_nuit", NIGHT_TIME]]:
+			await _shot(dark[0], dark[1])
+			var lum := _ground_luminance()
+			print("  %s : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
+			if lum < WS.NIGHT_MIN_LUMINANCE:
+				_failures += 1
+				push_error("%s trop sombre : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
+	else:
+		push_warning("pas de boue près du point de départ")
 
 	# Jalon 6 : arbres de près, au-dessus des couronnes, et charbon sur une falaise.
 	var grove := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.y == Biomes.FOREST, 24)
@@ -235,7 +293,7 @@ func _run() -> void:
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
-	quit(0)
+	quit(1 if _failures > 0 else 0)
 
 
 ## Colonne la plus proche de `from` (recherche en carrés de pas 8) qui vérifie
@@ -258,6 +316,43 @@ func _find_biome(shape: WorldShape, from: Vector3, pred: Callable, margin: int) 
 				if ok:
 					return p
 	return Vector2i(-1, -1)
+
+
+## Colonne de boue la plus proche de `from` (pas de 8) entourée d'un carré de
+## boue de demi-côté MUD_PATCH_HALF, ou null à plus de 1 200 blocs.
+func _find_mud_patch(shape: WorldShape, from: Vector3) -> Variant:
+	var cx := floori(from.x)
+	var cz := floori(from.z)
+	for r in range(0, 1200, 8):
+		for i in range(-r, r + 1, 8):
+			for p: Vector2i in [Vector2i(cx + i, cz - r), Vector2i(cx + i, cz + r), Vector2i(cx - r, cz + i), Vector2i(cx + r, cz + i)]:
+				if _is_mud_patch(shape, p):
+					return p
+	return null
+
+
+func _is_mud_patch(shape: WorldShape, p: Vector2i) -> bool:
+	for dx in range(-MUD_PATCH_HALF, MUD_PATCH_HALF + 1):
+		for dz in range(-MUD_PATCH_HALF, MUD_PATCH_HALF + 1):
+			var col := shape.column(p.x + dx, p.y + dz)
+			if col.z != Blocks.MUD or col.x != shape.surface_height(p.x, p.y):
+				return false
+	return true
+
+
+## Luminance moyenne (0 à 1) de la bande MEASURE_TOP – MEASURE_BOTTOM de la
+## dernière capture (le sol devant le joueur, sans la barre de blocs).
+func _ground_luminance() -> float:
+	var img := _last_shot
+	var w := img.get_width()
+	var h := img.get_height()
+	var sum := 0.0
+	var n := 0
+	for y in range(int(h * MEASURE_TOP), int(h * MEASURE_BOTTOM)):
+		for x in w:
+			sum += img.get_pixel(x, y).get_luminance()
+			n += 1
+	return sum / maxi(n, 1)
 
 
 ## Caméra à `dist` blocs au sud de la colonne visée et au-dessus, qui la regarde.
@@ -351,9 +446,17 @@ func _settle(frames: int) -> void:
 		await process_frame
 
 
-func _shot(shot_name: String) -> void:
+## Capture d'écran à l'heure `t` (par défaut celle des captures de jour).
+func _shot(shot_name: String, t: float = -1.0) -> void:
+	var wanted := t if t >= 0.0 else _time
+	var jump := absf(_game.sky.time - wanted) > WS.TIME_SNAP
+	_game.server.set_world_time(wanted)
+	# Ciel, lune et lumières des blocs à jour ; après un saut d'heure, le
+	# reflet du ciel (calculé sur plusieurs images) aussi.
+	await _settle(SKY_SETTLE_FRAMES if jump else 3)
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
+	_last_shot = img
 	var path := _out.path_join(shot_name + ".png")
 	img.save_png(path)
 	print("  ", path)

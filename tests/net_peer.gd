@@ -16,7 +16,10 @@ extends SceneTree
 ## retrouve à son retour. Artisanat : l'hôte donne des troncs au client, qui
 ## fabrique des planches (request_craft) ; ses demandes refusées (établi
 ## manquant, nombre invalide) lui sont expliquées, et il retrouve ses planches
-## après reconnexion. Code de sortie 0 = réussi.
+## après reconnexion. Heure du monde : l'hôte la règle sur la nuit avant
+## l'arrivée du client, qui la reçoit avec le monde (sans annonce « La nuit
+## tombe ») ; son horloge, déréglée exprès, est recalée par l'envoi régulier
+## du serveur (receive_time). Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -37,6 +40,13 @@ const CLIENT_LOGS := 2
 ## Images attendues après la reconnexion avant de vérifier qu'aucune recette
 ## n'est annoncée (l'inventaire peut être renvoyé juste après l'arrivée).
 const RECONNECT_NOTICE_FRAMES := 30
+## Heure réglée par l'hôte avant l'arrivée du client (3e jour, 21 h 36 : la
+## nuit), et avance tolérée (jours) pendant que le client se connecte.
+const HOST_TIME := 2.9
+const HOST_TIME_TOLERANCE := 0.05
+## Décalage imposé à l'horloge du client (jours) : l'envoi régulier de
+## l'heure doit le corriger.
+const CLIENT_CLOCK_OFFSET := 0.3
 
 var _role := ""
 var _session: Node
@@ -114,6 +124,8 @@ func _run_host() -> void:
 	if host_base_id == 0:
 		return _fail("l'hôte n'a pas pu fonder de base")
 	_log("base %d fondée ; en attente du client…" % host_base_id)
+	_game.server.set_world_time(HOST_TIME)
+	_log("heure du monde : %s" % DayCycle.clock_text(HOST_TIME))
 
 	var t0 := Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -227,6 +239,17 @@ func _run_client() -> void:
 		return _fail("empreinte du relief différente de celle de l'hôte")
 	_log("relief identique à celui de l'hôte (empreinte)")
 
+	# Heure du monde : reçue avec le monde, puis envoyée régulièrement.
+	var sky: SkyController = _game.sky
+	if not sky.running or sky.time < HOST_TIME or sky.time > HOST_TIME + HOST_TIME_TOLERANCE:
+		return _fail("heure reçue %f au lieu de %f" % [sky.time, HOST_TIME])
+	if not sky.is_night() or sky.daylight != 0.0:
+		return _fail("il devrait faire nuit chez le client (jour : %f)" % sky.daylight)
+	for text in _game.hud.get_notification_texts():
+		if text == SkyController.NIGHTFALL_TEXT or text == SkyController.DAWN_TEXT:
+			return _fail("annonce « %s » à l'arrivée" % text)
+	_log("heure reçue avec le monde : %s, la nuit, sans annonce" % sky.clock_text())
+
 	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)
 	if host_avatar == null or host_avatar.get_label_text() != HOST_NICK:
 		return _fail("le client ne voit pas l'hôte avec son pseudo")
@@ -251,6 +274,17 @@ func _run_client() -> void:
 	if raft.global_position.distance_to(raft_seen) < 2.0:
 		return _fail("le radeau de l'hôte ne bouge pas côté client")
 	_log("le client voit le radeau de l'hôte avancer")
+
+	# L'horloge, déréglée exprès, est recalée par l'envoi régulier de l'heure.
+	var wrong := sky.time + CLIENT_CLOCK_OFFSET
+	sky.time = wrong
+	t0 = Time.get_ticks_msec()
+	while sky.time > wrong - CLIENT_CLOCK_OFFSET / 2.0 \
+			and Time.get_ticks_msec() - t0 < int(3.0 * WS.TIME_SYNC_INTERVAL * 1000.0):
+		await process_frame
+	if sky.time > wrong - CLIENT_CLOCK_OFFSET / 2.0:
+		return _fail("horloge du client pas recalée par le serveur (%f)" % sky.time)
+	_log("horloge déréglée recalée par receive_time : %s" % sky.clock_text())
 
 	var mine := client_target(world.shape)
 	var before := world.get_block(mine)

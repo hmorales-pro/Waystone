@@ -23,6 +23,8 @@ const SLOT_FONT_SIZE := 13
 var player: Player
 var world: World
 var inventory: Inventory
+## Ciel (heure du monde), pour l'horloge du debug.
+var sky: SkyController
 var _slots: Array[Dictionary] = [] # { panel, swatch, count }
 ## Nom du bloc choisi, affiché un moment au-dessus de la barre.
 var _slot_label: Label
@@ -453,6 +455,8 @@ func _debug_text() -> String:
 		var col := world.shape.column(floori(p.x), floori(p.z))
 		lines.append("Hauteur du sol : %d — biome : %s" % [col.x, Biomes.get_display_name(col.y)])
 		lines.append("Blocs modifiés : %d" % world.edits.get_edit_count())
+	if sky != null:
+		lines.append("Heure : %s" % sky.clock_text())
 	var t: Variant = player.interaction.target
 	if t != null:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])

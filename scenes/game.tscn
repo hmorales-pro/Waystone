@@ -1,9 +1,11 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scenes/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://world/world.gd" id="2_world"]
 [ext_resource type="Script" path="res://server/game_server.gd" id="3_server"]
 [ext_resource type="PackedScene" path="res://client/hud.tscn" id="4_hud"]
+[ext_resource type="Script" path="res://client/sky_controller.gd" id="5_sky"]
+[ext_resource type="Script" path="res://client/block_lights.gd" id="6_lights"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.32, 0.55, 0.85, 1)
@@ -39,6 +41,19 @@ light_energy = 1.0
 shadow_enabled = true
 directional_shadow_max_distance = 120.0
 
+[node name="Moon" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.866025, 0.353553, -0.353553, 0, 0.707107, 0.707107, 0.5, 0.612372, -0.612372, 0, 100, 0)
+visible = false
+light_color = Color(0.615686, 0.705882, 1, 1)
+light_energy = 0.0
+shadow_enabled = false
+
+[node name="Sky" type="Node" parent="." node_paths=PackedStringArray("sun", "moon", "world_environment")]
+script = ExtResource("5_sky")
+sun = NodePath("../Sun")
+moon = NodePath("../Moon")
+world_environment = NodePath("../WorldEnvironment")
+
 [node name="World" type="VoxelTerrain" parent="."]
 script = ExtResource("2_world")
 
@@ -47,6 +62,11 @@ script = ExtResource("2_world")
 [node name="Vehicles" type="Node3D" parent="."]
 
 [node name="Bases" type="Node3D" parent="."]
+
+[node name="BlockLights" type="Node3D" parent="." node_paths=PackedStringArray("world", "sky")]
+script = ExtResource("6_lights")
+world = NodePath("../World")
+sky = NodePath("../Sky")
 
 [node name="Server" type="Node" parent="." node_paths=PackedStringArray("game", "world")]
 script = ExtResource("3_server")

@@ -10,6 +10,7 @@ extends Node
 ## - Gère les bases (BaseManager) : totems, zones protégées, réapparition.
 ## - Valide chaque action (casser, poser) puis la diffuse à tous.
 ## - Valide et applique l'artisanat (recettes, établi ou totem à portée).
+## - Fait avancer l'heure du monde (cycle jour/nuit) et l'envoie aux joueurs.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -38,6 +39,10 @@ var vehicles: VehicleManager
 var bases: BaseManager
 var _autosave_timer: Timer
 var _sync_timer: Timer
+var _time_timer: Timer
+## Heure du monde en jours écoulés (voir DayCycle) : avance dans
+## _physics_process, sauvegardée dans world.json.
+var world_time: float = WS.NEW_WORLD_TIME
 
 
 ## Charge (ou crée) le monde `world_name`. `requested_seed` ne sert que pour
@@ -49,6 +54,7 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 		return ERR_CANT_CREATE
 	var edits := save.load_chunk_edits()
 	world.setup(save.world_seed, edits)
+	world_time = save.world_time
 	spawn_point = world.shape.find_spawn_point()
 	fingerprint = world.shape.fingerprint()
 	vehicles = VehicleManager.new(world)
@@ -79,6 +85,12 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	_sync_timer.timeout.connect(_broadcast_player_states)
 	add_child(_sync_timer)
 	_sync_timer.start()
+
+	_time_timer = Timer.new()
+	_time_timer.wait_time = WS.TIME_SYNC_INTERVAL
+	_time_timer.timeout.connect(_broadcast_time)
+	add_child(_time_timer)
+	_time_timer.start()
 	world_ready.emit(save)
 
 	return OK
@@ -211,7 +223,17 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 	players[peer_id] = p
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
-	game.receive_world_info.rpc_id(peer_id, {
+	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
+	for id: int in players:
+		if id != peer_id:
+			game.receive_player_joined.rpc_id(id, peer_id, p.nickname, p.network_state())
+
+
+## Ce que reçoit un joueur qui arrive (receive_world_info) : de quoi générer
+## le monde, son état à lui, les autres joueurs (`roster`), les radeaux, les
+## bases et l'heure du monde.
+func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
+	return {
 		# En texte : un entier 64 bits survit ainsi à tous les encodages.
 		"seed": str(save.world_seed),
 		# Version du générateur de ce programme (pas celle notée à la création
@@ -227,11 +249,8 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		"rafts": _raft_entries(),
 		"bases": _base_entries(),
 		"home_base": p.home_base,
-	})
-	for id: int in players:
-		if id != peer_id:
-			game.receive_player_joined.rpc_id(id, peer_id, p.nickname, p.network_state())
-
+		"time": world_time,
+	}
 
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
@@ -305,8 +324,24 @@ func _broadcast_player_states() -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_running():
+		world_time += delta / WS.DAY_LENGTH
 		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
+
+
+# --- Heure du monde -------------------------------------------------------------------
+
+## Envoie l'heure du monde à tous les joueurs (toutes les WS.TIME_SYNC_INTERVAL
+## secondes) : leur horloge avance seule et se recale dessus.
+func _broadcast_time() -> void:
+	for id: int in players:
+		game.receive_time.rpc_id(id, world_time)
+
+
+## Change l'heure du monde (tests, captures d'écran) et la diffuse tout de suite.
+func set_world_time(t: float) -> void:
+	world_time = DayCycle.sanitize(t, world_time)
+	_broadcast_time()
 
 
 ## Un barreur doit rester sur son radeau : s'il en reste éloigné plus de
@@ -829,6 +864,7 @@ func save_all() -> void:
 	if save == null or not is_instance_valid(world):
 		return
 	save.last_played_at = Time.get_datetime_string_from_system(true)
+	save.world_time = world_time
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits),
 		save.store_rafts(vehicles.to_save())]
@@ -849,7 +885,7 @@ func save_all() -> void:
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde
 ## automatique. À appeler après save_all().
 func shutdown() -> void:
-	for t in [_autosave_timer, _sync_timer]:
+	for t in [_autosave_timer, _sync_timer, _time_timer]:
 		if t != null:
 			t.stop()
 	players.clear()

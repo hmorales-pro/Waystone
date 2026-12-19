@@ -121,6 +121,17 @@ static func light_of(id: int) -> Dictionary:
 	return get_def(id).get("light", {}) if is_valid(id) else {}
 
 
+## Ids des blocs qui éclairent une fois posés (lanterne, feu de camp, totem).
+## Le relief n'en génère jamais : ce sont toujours des blocs posés par des
+## joueurs, donc des modifications (ChunkEdits), où on les cherche.
+static func light_sources() -> Array[int]:
+	var out: Array[int] = []
+	for id in COUNT:
+		if DEFS[id].has("light"):
+			out.append(id)
+	return out
+
+
 ## Blocs que le joueur peut avoir dans l'inventaire et poser, dans l'ordre
 ## d'affichage : tous sauf l'air, l'eau et le totem (illimité).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,

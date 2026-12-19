@@ -4,6 +4,7 @@ extends RefCounted
 ##
 ## Structure (dans WS.SAVES_DIR/<nom du monde>/) :
 ##   world.json          seed, taille, versions, dates   (jalon 1)
+##                       heure du monde                  (jalon 6)
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
@@ -19,6 +20,9 @@ var last_played_at: String = ""
 ## Identifiant aléatoire du monde. Les joueurs s'y identifient par une preuve
 ## propre à ce monde (PlayerToken.proof) : un hôte n'apprend jamais leur jeton.
 var uid: String = ""
+## Heure du monde en jours écoulés (voir DayCycle). Champ facultatif de
+## world.json : un monde d'avant le cycle jour/nuit commence au matin.
+var world_time: float = WS.NEW_WORLD_TIME
 
 
 func _init(p_world_name: String) -> void:
@@ -88,6 +92,7 @@ func to_dict() -> Dictionary:
 		"created_at": created_at,
 		"last_played_at": last_played_at,
 		"uid": uid,
+		"world_time": world_time,
 	}
 
 
@@ -104,6 +109,7 @@ func from_dict(d: Dictionary) -> Error:
 	uid = str(d.get("uid", ""))
 	if not PlayerToken.is_valid(uid):
 		uid = ""
+	world_time = DayCycle.sanitize(d.get("world_time"))
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])
@@ -131,7 +137,8 @@ func store_to_disk() -> Error:
 	var f := FileAccess.open(get_dir().path_join("world.json"), FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify(to_dict(), "\t"))
+	# Pleine précision : l'heure (flottant) est relue à l'identique.
+	f.store_string(JSON.stringify(to_dict(), "\t", true, true))
 	f.close()
 	return OK
 

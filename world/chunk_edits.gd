@@ -16,6 +16,12 @@ const _CS := WS.CHUNK_SIZE
 var _mutex := Mutex.new()
 var _chunks := {} # Vector3i (coord. du chunk) -> Dictionary { index local (int) -> id de bloc (int) }
 var _dirty := {}  # Vector3i -> true : chunks modifiés depuis la dernière sauvegarde
+## Index des sources de lumière posées (lanterne, feu de camp, totem) :
+## Vector3i (chunk) -> { index local -> id de bloc }, tenu à jour avec
+## _chunks. BlockLights y cherche les sources sans parcourir toutes les
+## modifications (un grand chantier en compte des dizaines de milliers).
+var _lights := {}
+var _light_ids: Array[int] = Blocks.light_sources()
 
 
 static func chunk_of(pos: Vector3i) -> Vector3i:
@@ -64,6 +70,15 @@ func set_block(pos: Vector3i, block_id: int, natural_id: int) -> void:
 		_chunks.erase(chunk)
 	else:
 		_chunks[chunk] = entries
+	var lights: Dictionary = _lights.get(chunk, {})
+	if block_id != natural_id and _light_ids.has(block_id):
+		lights[index] = block_id
+	else:
+		lights.erase(index)
+	if lights.is_empty():
+		_lights.erase(chunk)
+	else:
+		_lights[chunk] = lights
 	_dirty[chunk] = true
 	_mutex.unlock()
 
@@ -155,6 +170,42 @@ func find_blocks_near(center: Vector3i, radius: int, ids: Array[int]) -> Array[V
 	return out
 
 
+## Sources de lumière posées (Blocks.light_sources) dans le cube de côté
+## 2 × radius + 1 centré sur `center`, comme find_blocks_near(center, radius,
+## Blocks.light_sources()), mais en ne parcourant que l'index des sources :
+## le coût dépend du nombre de sources, pas du nombre de modifications.
+func find_lights_near(center: Vector3i, radius: int) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	if radius < 0:
+		return out
+	var lo := center - Vector3i(radius, radius, radius)
+	var hi := center + Vector3i(radius, radius, radius)
+	var c_lo := chunk_of(lo)
+	var c_hi := chunk_of(hi)
+	_mutex.lock()
+	for c: Vector3i in _lights:
+		if c.x < c_lo.x or c.x > c_hi.x or c.y < c_lo.y or c.y > c_hi.y or c.z < c_lo.z or c.z > c_hi.z:
+			continue
+		var origin := c * _CS
+		for index: int in _lights[c]:
+			var pos := origin + index_to_local(index)
+			if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
+					and pos.z >= lo.z and pos.z <= hi.z:
+				out.append(pos)
+	_mutex.unlock()
+	return out
+
+
+## Nombre de sources de lumière dans l'index (pour les tests).
+func get_light_count() -> int:
+	_mutex.lock()
+	var n := 0
+	for c in _lights:
+		n += _lights[c].size()
+	_mutex.unlock()
+	return n
+
+
 ## Applique les modifications d'un chunk à un buffer fraîchement généré.
 ## Appelé depuis les threads du générateur. `origin` doit être aligné sur 16.
 func apply_to_buffer(buffer: VoxelBuffer, origin: Vector3i, channel: int) -> void:
@@ -205,11 +256,19 @@ func decode_chunk(chunk: Vector3i, data: PackedByteArray) -> bool:
 		if index >= _CS * _CS * _CS or not Blocks.is_valid(block):
 			return false
 		entries[index] = block
+	var lights := {}
+	for index: int in entries:
+		if _light_ids.has(entries[index]):
+			lights[index] = entries[index]
 	_mutex.lock()
 	if entries.is_empty():
 		_chunks.erase(chunk)
 	else:
 		_chunks[chunk] = entries
+	if lights.is_empty():
+		_lights.erase(chunk)
+	else:
+		_lights[chunk] = lights
 	_mutex.unlock()
 	return true
 

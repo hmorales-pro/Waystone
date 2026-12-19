@@ -51,9 +51,12 @@ func _run() -> void:
 	_test("inventaire", _test_inventory)
 	_test("recettes : données, refus, tout ou rien", _test_recipes)
 	_test("modifications : blocs posés autour d'un point (établi)", _test_find_blocks_near)
+	_test("modifications : index des sources de lumière", _test_light_index)
 	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
+	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
+	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
@@ -80,6 +83,8 @@ func _run() -> void:
 	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
+	await _test_async("cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde", _test_solo_time)
+	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
 	_stop_game()
 
 	print("")
@@ -769,6 +774,22 @@ func _test_world_save() -> void:
 	var recovered: Variant = s2.load_bases()
 	check(recovered is Dictionary and int(recovered["next_id"]) == 4 and FileAccess.file_exists(bases_path)
 		and not FileAccess.file_exists(bases_path + ".tmp"), "bases.json repris depuis le fichier temporaire")
+	# Heure du monde : celle d'un monde neuf, puis relue à l'identique.
+	check(s1.world_time == WS.NEW_WORLD_TIME, "monde neuf : heure du matin (%f)" % s1.world_time)
+	s2.world_time = 12.345678901234567
+	s2.store_to_disk()
+	var s4 := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(s4.world_time == 12.345678901234567, "heure relue à l'identique (%.17f)" % s4.world_time)
+	# Un world.json d'avant le cycle jour/nuit, ou à l'heure illisible.
+	for bad: Variant in [null, "midi", -3.0, []]:
+		var d := s4.to_dict()
+		if typeof(bad) == TYPE_NIL:
+			d.erase("world_time")
+		else:
+			d["world_time"] = bad
+		var old := WorldSave.new(TEST_WORLD)
+		check(old.from_dict(d) == OK and old.world_time == WS.NEW_WORLD_TIME,
+			"world.json sans heure valide (%s) : heure d'un monde neuf" % [bad])
 	var s3 := WorldSave.load_or_create(TEST_WORLD + "_aleatoire", null)
 	check(s3 != null and s3.world_seed >= 0, "seed aléatoire")
 	_remove_world(TEST_WORLD + "_aleatoire")
@@ -940,6 +961,108 @@ func _test_world_version_notice() -> void:
 	check(newer.contains("plus récente") and not newer.contains("ancienne"), "monde plus récent : son propre message")
 
 
+# --- Cycle jour/nuit (jalon 6) -------------------------------------------------------
+
+func _test_day_cycle() -> void:
+	check(DayCycle.daylight(0.5) == 1.0 and DayCycle.daylight(7.5) == 1.0, "midi : plein jour")
+	check(DayCycle.daylight(0.0) == 0.0 and DayCycle.daylight(3.0) == 0.0, "minuit : nuit pleine")
+	check(is_equal_approx(DayCycle.sun_elevation(0.25), 0.0) and is_equal_approx(DayCycle.sun_elevation(0.75), 0.0)
+		and is_equal_approx(DayCycle.sun_elevation(0.5), 1.0), "lever à 0,25, midi à 0,5, coucher à 0,75")
+	# Continu partout, y compris au passage d'un jour à l'autre.
+	var samples := 4000
+	var max_jump := 0.0
+	var night := 0
+	var full_day := 0
+	var ambient_ok := true
+	var dusk_max := 0.0
+	var day_sky_without_sun := 0
+	var moon_min_height := 1.0
+	var direct_min := INF
+	var max_up_dot := 0.0
+	var sun_below_horizon := 0
+	var prev := DayCycle.daylight(0.0)
+	for i in range(1, 2 * samples + 1):
+		var t := float(i) / samples
+		var d := DayCycle.daylight(t)
+		max_jump = maxf(max_jump, absf(d - prev))
+		prev = d
+		if i <= samples:
+			night += 1 if d == 0.0 else 0
+			full_day += 1 if d == 1.0 else 0
+			var a := DayCycle.ambient_energy(t)
+			ambient_ok = ambient_ok and a >= WS.NIGHT_AMBIENT and a <= WS.DAY_AMBIENT
+			var sun := DayCycle.sun_energy(t)
+			# La lune éclaire d'en haut dès qu'elle brille, crépuscule compris.
+			var to_moon := DayCycle.moon_direction(t)
+			if DayCycle.moon_energy(t) > 0.0:
+				moon_min_height = minf(moon_min_height, to_moon.y)
+			# Toujours une lumière directe : le soleil prend le relais de la lune.
+			direct_min = minf(direct_min, sun / WS.SUN_ENERGY + DayCycle.moon_energy(t) / WS.MOON_ENERGY)
+			max_up_dot = maxf(max_up_dot, maxf(absf(to_moon.dot(DayCycle.sky_up())),
+				absf(DayCycle.sun_direction(t).dot(DayCycle.sky_up()))))
+			# Ciel de plein jour seulement avec le soleil à pleine énergie.
+			if d == 1.0 and sun < WS.SUN_ENERGY:
+				day_sky_without_sun += 1
+			# Jamais de soleil sous l'horizon (il éclairerait par en dessous).
+			if DayCycle.sun_elevation(t) < 0.0 and sun > 0.0:
+				sun_below_horizon += 1
+			dusk_max = maxf(dusk_max, DayCycle.dusk_weight(t))
+	check(max_jump < 0.02, "niveau de jour continu (plus grand saut : %.4f)" % max_jump)
+	check(absf(DayCycle.daylight(0.99999) - DayCycle.daylight(1.00001)) < 1e-4
+		and absf(DayCycle.sun_elevation(0.99999) - DayCycle.sun_elevation(1.00001)) < 1e-3, "continu de 1 à 0")
+	var night_part := float(night) / samples
+	check(night_part >= 0.30 and night_part <= 0.40, "nuit pleine : %.1f %% du cycle (30 à 40 %%)" % (night_part * 100.0))
+	check(full_day > night, "le jour dure plus que la nuit (%d contre %d)" % [full_day, night])
+	check(ambient_ok, "ambiance toujours entre NIGHT_AMBIENT et DAY_AMBIENT : la nuit reste claire")
+	check(DayCycle.ambient_energy(0.0) == WS.NIGHT_AMBIENT and DayCycle.ambient_energy(0.5) == WS.DAY_AMBIENT,
+		"ambiance de nuit et de jour")
+	check(DayCycle.sun_energy(0.0) == 0.0 and DayCycle.sun_energy(0.5) == WS.SUN_ENERGY, "soleil : nuit 0, midi plein")
+	check(day_sky_without_sun == 0, "plein jour (ciel, ambiance) seulement soleil levé (%d échantillons sans)" % day_sky_without_sun)
+	check(sun_below_horizon == 0, "le soleil n'éclaire jamais de sous l'horizon (%d échantillons)" % sun_below_horizon)
+	check(is_equal_approx(direct_min, 1.0), "toujours le soleil ou la lune : relais sans creux (%.3f)" % direct_min)
+	check(moon_min_height > 0.35, "la lune éclaire toujours d'en haut (hauteur minimale %.2f)" % moon_min_height)
+	check(max_up_dot < 0.99, "soleil et lune jamais parallèles au « haut » du ciel (%.3f)" % max_up_dot)
+	check(DayCycle.sun_direction(0.5).y > 0.8 and DayCycle.sun_direction(0.0).y < -0.8
+		and DayCycle.sun_direction(0.25).x > 0.99, "soleil : levé à l'est, haut à midi, sous l'horizon à minuit")
+	check(DayCycle.sun_energy(0.24) == 0.0 and DayCycle.sun_energy(0.76) == 0.0, "soleil éteint juste avant le lever et après le coucher")
+	check(DayCycle.moon_energy(0.0) == WS.MOON_ENERGY and DayCycle.moon_energy(0.5) == 0.0, "lune : seulement la nuit")
+	check(DayCycle.dusk_weight(0.5) == 0.0 and DayCycle.dusk_weight(0.0) == 0.0 and dusk_max > 0.99,
+		"crépuscule : seulement entre le jour et la nuit")
+	check(DayCycle.clock_text(3.6) == "Jour 4, 14:24", "horloge : %s" % DayCycle.clock_text(3.6))
+	check(DayCycle.clock_text(WS.NEW_WORLD_TIME) == "Jour 1, 07:12", "monde neuf : %s" % DayCycle.clock_text(WS.NEW_WORLD_TIME))
+	check(DayCycle.clock_text(0.0) == "Jour 1, 00:00" and DayCycle.clock_text(0.99999) == "Jour 2, 00:00",
+		"minuit (arrondi à la minute)")
+	check(DayCycle.day_number(0.0) == 1 and DayCycle.day_number(2.5) == 3, "numéro du jour")
+	check(DayCycle.sanitize(2) == 2.0 and DayCycle.sanitize(1.5) == 1.5, "heure valide gardée")
+	for bad: Variant in ["midi", -0.1, NAN, INF, null, [1.0]]:
+		check(DayCycle.sanitize(bad, 0.7) == 0.7, "heure invalide (%s) remplacée" % [bad])
+	check(WS.DAY_LIGHT_FACTOR <= 1.0 and WS.LIGHT_HIDE_DAYLIGHT < 1.0 and WS.MAX_BLOCK_LIGHTS > 0, "réglages des lumières")
+
+
+## Les sources de lumière sont toujours posées par des joueurs : le relief
+## (dessus, sous-sol, arbres, charbon) n'en génère jamais. Elles sont donc
+## toutes dans les modifications, où BlockLights les cherche.
+func _test_light_sources() -> void:
+	check(Blocks.light_sources() == ([Blocks.TOTEM, Blocks.LANTERN, Blocks.CAMPFIRE] as Array[int]),
+		"sources : totem, lanterne, feu de camp (%s)" % [Blocks.light_sources()])
+	for id in Blocks.light_sources():
+		var light := Blocks.light_of(id)
+		check(light["energy"] > 0.0 and light["range"] > 0.0, "%s : énergie et portée" % Blocks.get_display_name(id))
+		check(Biomes.biome_of_resource(id) == -1, "%s : ressource d'aucun biome" % Blocks.get_display_name(id))
+	var shape := WorldShape.new(TEST_SEED)
+	var generated := 0
+	var step := WS.WORLD_SIZE / 48
+	for gx in 48:
+		for gz in 48:
+			var x := gx * step + 7
+			var z := gz * step + 3
+			var h := shape.surface_height(x, z)
+			for y in range(maxi(0, h - WS.ORE_MAX_DEPTH - 2), mini(WS.WORLD_HEIGHT, WS.FEATURE_MAX_Y)):
+				if Blocks.light_sources().has(shape.block_at(x, y, z)):
+					generated += 1
+	check(generated == 0, "aucune source de lumière dans le relief généré (%d)" % generated)
+
+
 func _test_inventory() -> void:
 	var inv := Inventory.new()
 	check(inv.is_empty() and not inv.has(Blocks.DIRT), "vide au départ")
@@ -1097,6 +1220,63 @@ func _test_recipes() -> void:
 	check(Recipes.station_near(edits, eye), "totem à 4 blocs au-dessus : à portée")
 	edits.set_block(Vector3i(100, 74, 200), Blocks.AIR, Blocks.AIR)
 	check(not Recipes.station_near(edits, eye), "totem retiré : plus d'établi")
+
+
+## L'index des sources de lumière (ChunkEdits.find_lights_near, utilisé par
+## BlockLights) donne toujours les mêmes positions que find_blocks_near, après
+## des poses, des casses, des remplacements et un rechargement.
+func _test_light_index() -> void:
+	var edits := ChunkEdits.new()
+	var sources := Blocks.light_sources()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var corner := Vector3i(48, 70, -16)
+	var kinds: Array[int] = [Blocks.STONE, Blocks.PLANKS, Blocks.AIR]
+	kinds.append_array(sources)
+	for i in 3000:
+		var pos := corner + Vector3i(rng.randi_range(-40, 40), rng.randi_range(-20, 20), rng.randi_range(-40, 40))
+		# Air sur de l'air : retour au bloc d'origine (l'entrée disparaît).
+		edits.set_block(pos, kinds[rng.randi() % kinds.size()], Blocks.AIR)
+	var compare := func(e: ChunkEdits) -> bool:
+		for center: Vector3i in [corner, corner + Vector3i(17, -5, 30), Vector3i(-1, 64, -1)]:
+			for radius in [0, 3, 20, WS.BLOCK_LIGHT_VIEW]:
+				var a := e.find_lights_near(center, radius)
+				var b := e.find_blocks_near(center, radius, sources)
+				a.sort()
+				b.sort()
+				if a != b:
+					printerr("    centre %s, rayon %d : %d dans l'index, %d attendu(s)" % [center, radius, a.size(), b.size()])
+					return false
+		return true
+	var total := edits.find_blocks_near(corner, 64, sources).size()
+	check(total > 0 and edits.get_light_count() == total, "index : %d source(s) sur %d" % [edits.get_light_count(), total])
+	check(compare.call(edits), "index = recherche dans toutes les modifications (poses, casses, remplacements)")
+	# Une lanterne remplacée par de la pierre, puis cassée (retour à l'air).
+	var lamp := corner + Vector3i(0, 30, 0)
+	edits.set_block(lamp, Blocks.LANTERN, Blocks.AIR)
+	check(edits.find_lights_near(lamp, 0) == ([lamp] as Array[Vector3i]), "lanterne posée : dans l'index")
+	edits.set_block(lamp, Blocks.STONE, Blocks.AIR)
+	check(edits.find_lights_near(lamp, 0).is_empty(), "remplacée par de la pierre : plus dans l'index")
+	edits.set_block(lamp, Blocks.CAMPFIRE, Blocks.AIR)
+	edits.set_block(lamp, Blocks.AIR, Blocks.AIR)
+	check(edits.find_lights_near(lamp, 0).is_empty(), "cassée : plus dans l'index")
+	# Rechargement (réseau, sauvegarde : decode_chunk).
+	var copy := ChunkEdits.new()
+	check(copy.load_network(edits.to_network()), "rechargement")
+	check(copy.get_light_count() == edits.get_light_count() and compare.call(copy), "index reconstruit au rechargement")
+	# Un chunk rechargé sans source les retire de l'index.
+	var c := ChunkEdits.chunk_of(corner)
+	var empty := ChunkEdits.new()
+	empty.set_block(c * WS.CHUNK_SIZE, Blocks.STONE, Blocks.AIR)
+	var before := copy.get_light_count()
+	var in_chunk := 0
+	for pos in copy.find_lights_near(c * WS.CHUNK_SIZE, WS.CHUNK_SIZE):
+		in_chunk += 1 if ChunkEdits.chunk_of(pos) == c else 0
+	check(copy.decode_chunk(c, empty.encode_chunk(c)), "chunk remplacé")
+	check(in_chunk > 0 and copy.get_light_count() == before - in_chunk and compare.call(copy),
+		"chunk remplacé : ses %d source(s) quittent l'index" % in_chunk)
+	check(edits.find_lights_near(corner, -1).is_empty() and ChunkEdits.new().find_lights_near(corner, 48).is_empty(),
+		"rayon négatif ou aucune modification : rien")
 
 
 func _test_find_blocks_near() -> void:
@@ -2895,6 +3075,194 @@ class KeyProbe extends Node:
 	func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey:
 			seen += 1
+
+
+# --- Cycle jour/nuit et lumières en partie solo (jalon 6) ------------------------------
+
+func _test_solo_time() -> void:
+	var server: GameServer = _game.server
+	var sky: SkyController = _game.sky
+	var hud: Hud = _game.hud
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	# L'heure avance côté serveur : DAY_LENGTH secondes par jour.
+	var t0 := server.world_time
+	var steps := 30
+	await _frames(steps)
+	var advanced := server.world_time - t0
+	var expected := steps / float(Engine.physics_ticks_per_second) / WS.DAY_LENGTH
+	check(absf(advanced - expected) < 2.0 / Engine.physics_ticks_per_second / WS.DAY_LENGTH,
+		"l'heure avance de %.7f jour en %d pas (attendu %.7f)" % [advanced, steps, expected])
+	check(server.world_info_for(sp, []).get("time") == server.world_time, "world_info contient l'heure")
+	check(sky.running and absf(sky.time - server.world_time) < WS.TIME_SNAP,
+		"l'horloge du client suit le serveur (%f / %f)" % [sky.time, server.world_time])
+
+	# La nuit : le serveur change l'heure, le client se recale d'un coup.
+	var night := floorf(server.world_time) + 0.95
+	var falls := _count_notifications(SkyController.NIGHTFALL_TEXT)
+	server.set_world_time(night)
+	await _frames(2)
+	check(absf(sky.time - night) < 1e-3, "recalage immédiat sur un grand écart (%f)" % sky.time)
+	check(sky.daylight == 0.0 and sky.is_night(), "nuit pleine")
+	check(not _game.get_node("Sun").visible and _game.get_node("Moon").visible
+		and is_equal_approx(_game.get_node("Moon").light_energy, WS.MOON_ENERGY), "soleil couché, lune levée")
+	var env: Environment = _game.get_node("WorldEnvironment").environment
+	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
+	var mat := env.sky.sky_material as ProceduralSkyMaterial
+	check(mat.sky_top_color.get_luminance() < WS.SKY_DAY_TOP.get_luminance() * 0.5
+		and env.fog_light_color == mat.sky_horizon_color, "ciel de nuit, brouillard de la couleur de l'horizon")
+	check(_count_notifications(SkyController.NIGHTFALL_TEXT) == falls + 1, "« La nuit tombe » annoncé une fois")
+	check(hud._debug_text().contains("Heure : " + DayCycle.clock_text(sky.time)), "debug : « %s »" % DayCycle.clock_text(sky.time))
+	# Petit écart : rattrapé en douceur, sans saut.
+	sky.time -= WS.TIME_SNAP * 0.5
+	var behind := sky.time
+	_game.receive_time(server.world_time)
+	check(sky.time == behind, "petit écart : pas de saut")
+	var t_start := Time.get_ticks_msec()
+	while absf(sky.time - (server.world_time)) > WS.TIME_SNAP * 0.1 and Time.get_ticks_msec() - t_start < 10000:
+		await process_frame
+	check(absf(sky.time - server.world_time) <= WS.TIME_SNAP * 0.1, "petit écart rattrapé (%f / %f)" % [sky.time, server.world_time])
+	check(_count_notifications(SkyController.NIGHTFALL_TEXT) == falls + 1, "pas de nouvelle annonce en se recalant")
+	# Une heure envoyée par le serveur (toutes les TIME_SYNC_INTERVAL secondes).
+	sky.time += 0.3
+	server._broadcast_time()
+	await _frames(1)
+	check(absf(sky.time - server.world_time) < WS.TIME_SNAP, "heure reçue par receive_time (%f)" % sky.time)
+	check(server._time_timer.wait_time == WS.TIME_SYNC_INTERVAL and not server._time_timer.is_stopped(),
+		"envoi régulier de l'heure")
+
+	# Le jour revient.
+	var rises := _count_notifications(SkyController.DAWN_TEXT)
+	server.set_world_time(floorf(server.world_time) + 1.5)
+	await _frames(2)
+	check(sky.daylight == 1.0 and not sky.is_night() and _game.get_node("Sun").visible
+		and not _game.get_node("Moon").visible, "plein jour : soleil, pas de lune")
+	check(_count_notifications(SkyController.DAWN_TEXT) == rises + 1, "« Le soleil se lève » annoncé une fois")
+	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT), "ambiance de jour")
+	server.set_world_time(-5.0)
+	check(server.world_time >= 0.0, "heure négative refusée")
+
+	# Sauvegardée avec le monde, relue au rechargement.
+	server.set_world_time(5.25)
+	server.save_all()
+	var stored: Variant = JSON.parse_string(FileAccess.get_file_as_string(server.save.get_dir().path_join("world.json")))
+	check(stored is Dictionary and absf(float(stored.get("world_time", -1.0)) - 5.25) < 1e-3,
+		"heure écrite dans world.json (%s)" % [stored.get("world_time") if stored is Dictionary else null])
+	var saved: float = server.save.world_time
+	_stop_game()
+	await process_frame
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	check(_game.server.save.world_time == saved, "heure relue (%f)" % _game.server.save.world_time)
+	check(_game.server.world_time >= saved and _game.server.world_time - saved < 0.01,
+		"le monde reprend à son heure (%f)" % _game.server.world_time)
+	check(absf(_game.sky.time - _game.server.world_time) < WS.TIME_SNAP, "le client la reçoit à l'arrivée")
+
+
+func _test_block_lights() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var me := WS.SERVER_PEER_ID
+	var lights: BlockLights = _game.block_lights
+	var sources := Blocks.light_sources()
+	check(lights.get_light_count() == WS.MAX_BLOCK_LIGHTS, "réserve de %d lumières" % WS.MAX_BLOCK_LIGHTS)
+	var row := WS.MAX_BLOCK_LIGHTS + 3
+	# Une rangée de terre ferme loin de toute source et de toute base.
+	var s := server.spawn_point
+	var start := Vector3i(-1, -1, -1)
+	for dx in range(WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 8, 800, 7):
+		for c: Vector2i in [Vector2i(floori(s.x) + dx, floori(s.z) - 40), Vector2i(floori(s.x) - dx, floori(s.z) + 40)]:
+			if start.x >= 0:
+				continue
+			var ok := true
+			for i in row:
+				var cell := _ground_cell(c + Vector2i(i, 0))
+				if not WorldShape.is_inside(cell.x, cell.z) or world.shape.surface_height(c.x + i, c.y) <= WS.SEA_LEVEL + 1 \
+						or server.bases.base_at(cell.x, cell.z) != null:
+					ok = false
+					break
+			var first := _ground_cell(c)
+			if ok and world.edits.find_blocks_near(first, 2 * WS.BLOCK_LIGHT_VIEW, sources).is_empty():
+				start = first
+	check(start.x >= 0, "un endroit sans lumière")
+	if start.x < 0:
+		return
+	server.set_world_time(floorf(server.world_time) + 0.95)
+	player.flying = true
+	_teleport(player, Vector3(start) + Vector3(0.5, 2.0, 2.5))
+	await _frames(3)
+	check(lights.get_sources().is_empty() and lights.get_visible_count() == 0, "aucune source autour : aucune lumière")
+
+	# Une lanterne posée (par le serveur) éclaire, cassée elle s'éteint.
+	_set_inventory({Blocks.LANTERN: row})
+	check(server.handle_place(me, start, Blocks.LANTERN) == "", "lanterne posée")
+	await _frames(2)
+	check(lights.get_sources() == ([start] as Array[Vector3i]) and lights.get_visible_count() == 1,
+		"la lanterne éclaire (%s)" % [lights.get_sources()])
+	var lamp: OmniLight3D = null
+	for c in lights.get_children():
+		if c is OmniLight3D and c.visible:
+			lamp = c
+	var def := Blocks.light_of(Blocks.LANTERN)
+	check(lamp != null and lamp.position.is_equal_approx(Vector3(start) + Vector3(0.5, 0.5, 0.5))
+		and lamp.light_color.is_equal_approx(def["color"]) and is_equal_approx(lamp.omni_range, def["range"])
+		and is_equal_approx(lamp.light_energy, def["energy"]) and not lamp.shadow_enabled,
+		"lumière au centre du bloc, couleur, portée et énergie de la lanterne, sans ombres")
+	check(server.handle_break(me, start) == "", "lanterne cassée")
+	await _frames(2)
+	check(lights.get_sources().is_empty() and lights.get_visible_count() == 0, "lanterne cassée : plus de lumière")
+
+	# Plus de sources que de lumières : les plus proches sont éclairées.
+	for i in row:
+		var cell := _ground_cell(Vector2i(start.x + i, start.z))
+		_teleport(player, Vector3(cell) + Vector3(0.5, 2.0, 2.5))
+		check(server.handle_place(me, cell, Blocks.LANTERN) == "", "lanterne %d posée" % i)
+	_teleport(player, Vector3(start) + Vector3(0.5, 2.0, 2.5))
+	await _frames(2)
+	lights.refresh()
+	var lit := lights.get_sources()
+	check(lit.size() == WS.MAX_BLOCK_LIGHTS and lights.get_visible_count() == WS.MAX_BLOCK_LIGHTS,
+		"%d sources : %d lumières (au plus %d)" % [row, lights.get_visible_count(), WS.MAX_BLOCK_LIGHTS])
+	var eye := player.global_position
+	var farthest_lit := 0.0
+	var sorted := true
+	for i in lit.size():
+		var d := (Vector3(lit[i]) - eye).length()
+		sorted = sorted and d >= farthest_lit - 1e-4
+		farthest_lit = maxf(farthest_lit, d)
+	var closer_unlit := 0
+	for pos in world.edits.find_blocks_near(Vector3i(eye.floor()), WS.BLOCK_LIGHT_VIEW, sources):
+		if not lit.has(pos) and (Vector3(pos) - eye).length() < farthest_lit - 1e-4:
+			closer_unlit += 1
+	check(sorted and closer_unlit == 0, "les plus proches d'abord (%d source(s) plus proche(s) sans lumière)" % closer_unlit)
+
+	# Le jour, elles s'éteignent.
+	server.set_world_time(floorf(server.world_time) + 1.5)
+	await _frames(2)
+	check(lights.get_visible_count() == 0 and lights.get_sources().size() == WS.MAX_BLOCK_LIGHTS,
+		"plein jour : lumières cachées (sources gardées)")
+	server.set_world_time(floorf(server.world_time) + 0.8)
+	await _frames(2)
+	var dusk_energy := 0.0
+	for c in lights.get_children():
+		if c is OmniLight3D and c.visible:
+			dusk_energy = maxf(dusk_energy, c.light_energy)
+	check(lights.get_visible_count() == WS.MAX_BLOCK_LIGHTS and dusk_energy > 0.0 and dusk_energy < def["energy"],
+		"au crépuscule : allumées, moins fort (%.2f)" % dusk_energy)
+
+	# Loin des sources : plus rien (relevé quand le joueur s'est déplacé).
+	_teleport(player, Vector3(start) + Vector3(0.5 - 3 * WS.BLOCK_LIGHT_VIEW, 40.0, 0.5))
+	var t0 := Time.get_ticks_msec()
+	while not lights.get_sources().is_empty() and Time.get_ticks_msec() - t0 < 5000:
+		await process_frame
+	check(lights.get_sources().is_empty() and lights.get_visible_count() == 0, "loin des lanternes : aucune lumière")
+	_teleport(player, Vector3(start) + Vector3(0.5, 2.0, 2.5))
+	t0 = Time.get_ticks_msec()
+	while lights.get_sources().is_empty() and Time.get_ticks_msec() - t0 < 5000:
+		await process_frame
+	check(lights.get_sources().size() == WS.MAX_BLOCK_LIGHTS, "de retour : elles se rallument")
 
 
 ## Clic gauche (pressé puis relâché) à la position `pos` de l'écran.

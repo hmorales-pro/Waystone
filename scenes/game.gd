@@ -1,8 +1,8 @@
 extends Node
 ## Scène de partie. Côté serveur, démarre GameServer (qui prépare le monde).
 ## Côté client (y compris le joueur local du serveur), reçoit du serveur les
-## infos du monde, l'inventaire, les changements de blocs et la position des
-## autres joueurs.
+## infos du monde, l'inventaire, les changements de blocs, la position des
+## autres joueurs et l'heure du monde (ciel, lumières des blocs).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -15,6 +15,8 @@ signal local_player_spawned(player: Player)
 @onready var bases_root: Node3D = $Bases
 @onready var server: GameServer = $Server
 @onready var hud: Hud = $Hud
+@onready var sky: SkyController = $Sky
+@onready var block_lights: BlockLights = $BlockLights
 
 var local_player: Player
 ## Copie locale de l'inventaire (le serveur fait foi).
@@ -38,6 +40,7 @@ var _leaving := false
 func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.quit_requested.connect(quit_to_menu)
+	sky.announced.connect(hud.notify)
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed)
 		if err != OK:
@@ -98,6 +101,7 @@ func receive_world_info(info: Dictionary) -> void:
 			push_warning("Modifications du monde partiellement illisibles")
 		world.setup(str(info["seed"]).to_int(), edits)
 	print("[Client] Monde reçu : seed %d" % world.shape.world_seed)
+	sky.sync_time(DayCycle.sanitize(info.get("time")))
 	inventory.load_dict(info.get("inventory", {}))
 	_spawn_local_player(info["spawn"])
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
@@ -283,6 +287,14 @@ func receive_inventory(data: Dictionary) -> void:
 	inventory.load_dict(data)
 
 
+## Heure du monde, envoyée régulièrement par le serveur (voir SkyController).
+## Avant world_info, rien à régler : elle arrive aussi avec le monde.
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_time(t: float) -> void:
+	if local_player != null:
+		sky.sync_time(t)
+
+
 func _process(_delta: float) -> void:
 	_update_edge_fog()
 
@@ -311,6 +323,8 @@ func _spawn_local_player(at: Vector3) -> void:
 	players.add_child(local_player)
 	local_player.global_position = at
 	hud.setup(local_player, world, inventory)
+	hud.sky = sky
+	block_lights.player = local_player
 	hud.nickname = Session.get_nickname()
 	hud.bases = bases
 	hud.home_base_getter = func() -> int: return home_base

@@ -14,8 +14,9 @@ const WORLDGEN_VERSION := 2
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change, ou quand les données échangées changent de sens (jalon 6 : relief
 ## v2 et blocs 8 à 20 dans les RPC ; 7 : barre de blocs réglable,
-## request_set_hotbar et world_info["hotbar"] ; 8 : artisanat, request_craft).
-const PROTOCOL_VERSION := 8
+## request_set_hotbar et world_info["hotbar"] ; 8 : artisanat, request_craft ;
+## 9 : heure du monde, world_info["time"] et receive_time).
+const PROTOCOL_VERSION := 9
 
 # --- Monde ------------------------------------------------------------------
 
@@ -306,6 +307,104 @@ const CRAFT_BATCH_BUTTON := 5
 ## Sac ouvert : intervalle (s) entre deux vérifications de l'établi à portée
 ## (un autre joueur peut le casser).
 const CRAFT_STATION_CHECK_INTERVAL := 0.5
+
+# --- Cycle jour/nuit (jalon 6) ---------------------------------------------------
+# L'heure du monde se compte en jours écoulés (un flottant : 3,6 = 4e jour,
+# 14 h 24). Phase = partie décimale : 0 = minuit, 0,25 = lever du soleil,
+# 0,5 = midi, 0,75 = coucher. Voir core/day_cycle.gd.
+
+## Durée d'un jour complet (s) : 20 minutes.
+const DAY_LENGTH := 1200.0
+## Heure d'un monde neuf (et d'un world.json sans heure) : le matin, 7 h 12.
+const NEW_WORLD_TIME := 0.30
+## Jour (daylight) en fonction de la hauteur du soleil (sinus, de -1 à 1) :
+## nuit pleine sous DAY_BIAS - TWILIGHT, plein jour au-dessus de
+## DAY_BIAS + TWILIGHT. Le centre sous l'horizon allonge le jour : la nuit
+## pleine dure environ 39 % du cycle (vérifié par les tests : 30 à 40 %).
+const DAY_BIAS := -0.1
+const TWILIGHT := 0.25
+## Lumière ambiante en plein jour et en pleine nuit (jamais en dessous : la
+## nuit reste claire, on voit toujours où l'on marche).
+const DAY_AMBIENT := 0.7
+const NIGHT_AMBIENT := 0.6
+## Couleur de l'ambiance de jour (noire : toute l'ambiance vient alors du
+## ciel) et de nuit (mêlée à celle du ciel nocturne, très sombre). Réglées,
+## avec MOON_ENERGY, pour que la boue du marais (le sol le plus sombre) reste
+## lisible de nuit : voir NIGHT_MIN_LUMINANCE.
+const DAY_AMBIENT_COLOR := Color.BLACK
+const NIGHT_AMBIENT_COLOR := Color("9aaee0")
+## Part du ciel dans la lumière ambiante, de jour et de nuit (le reste vient
+## de la couleur d'ambiance).
+const DAY_SKY_CONTRIBUTION := 0.5
+const NIGHT_SKY_CONTRIBUTION := 0.2
+## Énergie du soleil (montée de SUN_RISE_START à SUN_RISE_FULL de hauteur
+## du soleil) et de la lune (en pleine nuit). Le soleil n'éclaire jamais de
+## sous l'horizon (SUN_RISE_START = 0), et le ciel n'est celui du plein jour
+## que quand le soleil est à pleine énergie (SUN_RISE_FULL = DAY_BIAS +
+## TWILIGHT) : pas de ciel de jour au-dessus d'un sol sans soleil.
+const SUN_ENERGY := 1.0
+const SUN_RISE_START := 0.0
+const SUN_RISE_FULL := DAY_BIAS + TWILIGHT
+const MOON_ENERGY := 0.45
+## Luminance moyenne minimale (0 à 1, couleurs de l'écran) de la boue du
+## marais vue de près au crépuscule et en pleine nuit : vérifiée par
+## tools/screenshot.gd (captures 5_boue_crepuscule et 5_boue_nuit), qui
+## échoue en dessous. Avec l'ambiance de nuit 0,45 et la lune 0,22, elle
+## tombait vers 0,08 (sol presque noir).
+const NIGHT_MIN_LUMINANCE := 0.11
+## Le soleil (et la lune) ne passent pas au zénith : leur course est inclinée
+## de cet angle (rad) vers le sud.
+const SUN_TILT := 0.45
+## La lune est à l'opposé du soleil, mais relevée vers le zénith (direction
+## + MOON_LIFT × haut) : même au crépuscule, elle éclaire le sol d'au moins
+## 0,4 de hauteur. Doit rester sous 1 / cos(SUN_TILT) (sinon sa direction
+## peut devenir parallèle à DayCycle.sky_up()).
+const MOON_LIFT := 0.6
+## Sous ce niveau de jour, le soleil ne projette plus d'ombres.
+const SHADOW_MIN_DAYLIGHT := 0.05
+## Couleurs du soleil près de l'horizon et haut dans le ciel (à partir de
+## SUN_WHITE_ELEVATION de hauteur), et de la lune.
+const SUN_LOW_COLOR := Color("ffb36b")
+const SUN_HIGH_COLOR := Color("ffffff")
+const SUN_WHITE_ELEVATION := 0.5
+const MOON_COLOR := Color("9db4ff")
+## Palettes du ciel (haut, horizon) : jour, crépuscule (au milieu de la
+## transition), nuit. Le brouillard prend la couleur de l'horizon.
+const SKY_DAY_TOP := Color("5290d9")
+const SKY_DAY_HORIZON := Color("b8d1eb")
+const SKY_DUSK_TOP := Color("3a4f8a")
+const SKY_DUSK_HORIZON := Color("f2a07b")
+const SKY_NIGHT_TOP := Color("0d1430")
+const SKY_NIGHT_HORIZON := Color("26335c")
+## Le serveur envoie l'heure à tous les joueurs à cet intervalle (s).
+const TIME_SYNC_INTERVAL := 5.0
+## Écart (en jours, ~12 s) au-delà duquel l'horloge d'un client se recale
+## d'un coup ; en dessous, elle rattrape en douceur en TIME_CATCHUP s.
+const TIME_SNAP := 0.01
+const TIME_CATCHUP := 2.0
+## Annonces « Le soleil se lève » / « La nuit tombe » : passage de ce niveau
+## de jour, avec une marge pour ne pas annoncer deux fois de suite.
+const DAWN_DAYLIGHT := 0.5
+const DAYLIGHT_HYSTERESIS := 0.1
+
+# --- Lumières des blocs (jalon 6) --------------------------------------------------
+# Voxel Tools ne propage pas la lumière : chaque source posée (lanterne, feu de
+# camp, totem : toujours posées par des joueurs, donc dans les modifications)
+# reçoit une OmniLight3D, prise dans une réserve fixe.
+
+## Les sources sont cherchées à cette distance (blocs, Tchebychev) du joueur.
+const BLOCK_LIGHT_VIEW := 48
+## Nombre maximal de lumières allumées (les sources les plus proches).
+const MAX_BLOCK_LIGHTS := 12
+## Intervalle (s) entre deux vérifications ; on ne cherche à nouveau que si
+## le joueur a bougé de plus de LIGHT_REFRESH_DISTANCE blocs (ou si une
+## source a été posée ou cassée).
+const LIGHT_UPDATE_INTERVAL := 0.5
+const LIGHT_REFRESH_DISTANCE := 4.0
+## Part de l'énergie des lumières gardée en plein jour (0 : éteintes), et
+## niveau de jour au-dessus duquel elles sont cachées.
+const DAY_LIGHT_FACTOR := 0.0
+const LIGHT_HIDE_DAYLIGHT := 0.95
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 
