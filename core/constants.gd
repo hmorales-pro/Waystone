@@ -125,6 +125,45 @@ const ISLAND_THRESHOLD := 0.15
 const ISLAND_HEIGHT := 5
 const ISLAND_FLANK := 45.0
 
+# --- Éléments générés (jalon 6) : arbres et charbon ----------------------------
+# Section « Relief » elle aussi : tout changement change le monde.
+# Règle : chaque élément tient dans sa cellule (une colonne ne dépend que d'une
+# cellule d'arbre et d'une cellule de gisement) et WorldShape.block_at le
+# reproduit exactement (voir world/features.gd).
+
+## Arbres : un au plus par cellule de TREE_CELL × TREE_CELL colonnes. Le tronc
+## est à TREE_TRUNK_MARGIN + (0 à TREE_TRUNK_SPREAD - 1) du coin de la cellule ;
+## la couronne s'étend à TREE_CROWN_RADIUS colonnes autour (elle reste dans la
+## cellule : vérifié par les tests).
+const TREE_CELL := 6
+const TREE_TRUNK_MARGIN := 2
+const TREE_TRUNK_SPREAD := 2
+const TREE_CROWN_RADIUS := 2
+## Hauteur du tronc (blocs de bois), de TREE_TRUNK_MIN à TREE_TRUNK_MAX.
+const TREE_TRUNK_MIN := 4
+const TREE_TRUNK_MAX := 6
+## Les feuilles autour du tronc commencent à TREE_CROWN_DROP blocs sous son sommet.
+const TREE_CROWN_DROP := 2
+## Pas d'arbre au-dessus de la limite des neiges (pied du tronc plus haut).
+const TREE_MAX_GROUND_Y := SNOW_Y
+## Plus haut y (exclu) d'un élément généré : sommet du plus grand arbre au pied
+## le plus haut. Doit rester <= TERRAIN_MAX_Y (sortie anticipée du générateur).
+const FEATURE_MAX_Y := TREE_MAX_GROUND_Y + TREE_TRUNK_MAX + 1
+## Charbon : au plus un gisement par cellule de ORE_CELL × ORE_CELL colonnes
+## (ORE_CELL divise CHUNK_SIZE), dans ORE_CELL_PER_MILLE cellules sur mille dont
+## la colonne centrale est en montagne. Centre à ORE_CENTER_MARGIN + (0 à
+## ORE_CENTER_SPREAD - 1) du coin de la cellule, rayon (distance de Manhattan)
+## de ORE_RADIUS_MIN à ORE_RADIUS_MAX, à moins de ORE_MAX_DEPTH blocs sous la
+## surface au centre. Le charbon ne remplace que de la pierre, et seulement
+## dans les colonnes de montagne (un gisement au bord s'arrête au biome).
+const ORE_CELL := 8
+const ORE_CELL_PER_MILLE := 450
+const ORE_CENTER_MARGIN := 2
+const ORE_CENTER_SPREAD := 4
+const ORE_RADIUS_MIN := 1
+const ORE_RADIUS_MAX := 2
+const ORE_MAX_DEPTH := 8
+
 # --- Point d'apparition --------------------------------------------------------
 
 ## Pas de la recherche en spirale du point d'apparition.

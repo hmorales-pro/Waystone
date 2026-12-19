@@ -158,6 +158,28 @@ func _run() -> void:
 		await _view(game, shape, islet, 26.0)
 		await _shot("5_ilot")
 
+	# Jalon 6 : arbres de près, au-dessus des couronnes, et charbon sur une falaise.
+	var grove := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.y == Biomes.FOREST, 24)
+	if grove != Vector2i(-1, -1):
+		var gh := shape.surface_height(grove.x, grove.y)
+		var eye := Vector3(grove.x + 0.5, gh + WS.TREE_TRUNK_MAX + 5.0, grove.y + 14.5)
+		await _look(game, eye, Vector3(grove.x + 0.5, gh + 2.0, grove.y + 0.5))
+		await _shot("6_foret_arbres")
+	var coal: Variant = _find_coal_face(shape, spawn)
+	if coal != null:
+		var face: Vector3i = coal[0]
+		var dir: Vector3i = coal[1]
+		var target := Vector3(face) + Vector3(0.5, 0.5, 0.5)
+		var eye := target + Vector3(dir) * 7.0 + Vector3(0, 2.0, 0)
+		# Recule dans l'air libre : pas de caméra dans la roche.
+		while game.world.shape.block_at(floori(eye.x), floori(eye.y), floori(eye.z)) != Blocks.AIR \
+				or game.world.shape.block_at(floori(eye.x), floori(eye.y) + 1, floori(eye.z)) != Blocks.AIR:
+			eye.y += 1.0
+		await _look(game, eye, target)
+		await _shot("6_montagne_charbon")
+	else:
+		push_warning("pas de charbon visible près du point de départ")
+
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -207,6 +229,50 @@ func _view(game: Node, shape: WorldShape, target: Vector2i, dist: float) -> void
 		await process_frame
 		waited += 1
 	await _settle(240)
+
+
+## Caméra (yeux du joueur) en `eye`, qui regarde `target` ; attend le terrain.
+func _look(game: Node, eye: Vector3, target: Vector3) -> void:
+	var player: Player = game.local_player
+	player.global_position = eye - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	var d := target - eye
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await _settle(30)
+	var waited := 0
+	while not game.world.is_area_loaded(target, 4) and waited < 1200:
+		await process_frame
+		waited += 1
+	await _settle(240)
+
+
+## Un bloc de charbon qui affleure (de l'air à côté, et devant sur quelques
+## blocs) près de `from` : [position, direction de l'air], ou null.
+func _find_coal_face(shape: WorldShape, from: Vector3) -> Variant:
+	var c0 := WorldFeatures.cell_of(floori(from.x), WS.ORE_CELL)
+	var c1 := WorldFeatures.cell_of(floori(from.z), WS.ORE_CELL)
+	for r in range(0, 150):
+		for i in range(-r, r + 1):
+			for c: Vector2i in [Vector2i(c0 + i, c1 - r), Vector2i(c0 + i, c1 + r), Vector2i(c0 - r, c1 + i), Vector2i(c0 + r, c1 + i)]:
+				var cell := WorldFeatures.ore_cell(shape, c.x, c.y)
+				if cell.z == 0:
+					continue
+				for dx in range(-cell.z, cell.z + 1):
+					for dz in range(-cell.z, cell.z + 1):
+						var x := cell.x + dx
+						var z := cell.y + dz
+						var col := shape.column(x, z)
+						var span := WorldFeatures.ore_span_in(cell, x, z, col.x, col.y, col.z)
+						for y in range(span.x, span.y):
+							for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+								var open := true
+								for k in range(1, 4):
+									if shape.block_at(x + d.x * k, y, z + d.z * k) != Blocks.AIR:
+										open = false
+										break
+								if open:
+									return [Vector3i(x, y, z), d]
+	return null
 
 
 ## Place le joueur d'un coup, côté affichage et côté serveur.

@@ -255,11 +255,13 @@ func _is_in_water() -> bool:
 
 
 ## Le monde est fini : on bloque le joueur aux bords. S'il passe sous le
-## monde, on le remonte à la surface et on attend que le terrain y soit chargé.
+## monde, on le remonte à la surface (à une place libre) et on attend que le
+## terrain y soit chargé.
 func _keep_inside_world() -> void:
 	var p := WorldShape.clamp_to_world(global_position)
 	if p.y < WS.FALL_RESCUE_Y and world != null and world.is_ready_for_play():
-		p.y = world.shape.surface_height(floori(p.x), floori(p.z)) + 1.0
+		# Au-dessus de la surface, hors des troncs et feuillages (arbres générés).
+		p.y = world.standing_y(floori(p.x), floori(p.z))
 		velocity = Vector3.ZERO
 		waiting_for_terrain = true
 	if p != global_position:

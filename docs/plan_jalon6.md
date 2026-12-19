@@ -237,9 +237,9 @@ Un élément est une fonction pure de `(seed, coordonnées entières)`. Il n'y a
   - centre en `(cx*8 + 2 + r % 4, cz*8 + 2 + (r >> 3) % 4)` ;
   - rayon `1 + (r >> 6) % 2` ;
   - hauteur `cy = h_centre - 1 - (r >> 8) % WS.ORE_MAX_DEPTH (8)`.
-- **Par colonne.** À une distance de Manhattan `m <= rayon`, la tranche est `[cy-(rayon-m), cy+(rayon-m)+1)`, bornée à `[0, stone_top(h_col, top_col))`.
+- **Par colonne.** À une distance de Manhattan `m <= rayon`, la tranche est `[cy-(rayon-m), cy+(rayon-m)+1)`, bornée à `[0, stone_top(h_col, top_col))`, et vide si la colonne n'est pas en MOUNTAINS (un gisement au bord de la montagne s'arrête à la limite du biome).
 - **Visibilité.** Le gisement affleure sur les falaises de pierre, au-dessus de 123. Ailleurs, il reste à moins de 8 blocs sous la surface.
-- **Fonction pure.** `WorldFeatures.ore_span(shape, x, z, h_col, top_col) -> Vector2i`.
+- **Fonction pure.** `WorldFeatures.ore_span(shape, x, z, h_col, biome_col, top_col) -> Vector2i`.
 
 ### Générateur (`world/world_generator.gd`)
 
@@ -482,7 +482,7 @@ Mesures de « tech » : 868 µs par chunk de terre, 1,17 µs par colonne, 0,1 µ
 3. `_test_biome_continuity` : hors montagne, l'écart de hauteur entre colonnes voisines reste ≤ `WS.MAX_BIOME_STEP = 4` ; le fond des mares est ≤ `SEA_LEVEL - 1`.
 4. `_test_features_match_shape` : on cherche un chunk de forêt avec un arbre à cheval sur deux chunks, un chunk de montagne avec du charbon, un marais avec mares et mousse, et un îlot. On compare chaque voxel du générateur à `block_at`, et on vérifie la présence de LOG, LEAVES, COAL_ORE, GLOWMOSS, CLAY, MUD et SNOW.
 5. `_test_trees` : la couronne reste dans sa cellule, aucun arbre ne remplace du terrain ou de l'eau, aucun arbre sur le sable ou la pierre, et `FEATURE_MAX_Y <= TERRAIN_MAX_Y`.
-6. `_test_ores` : du charbon seulement en biome MONTAGNE, seulement dans la pierre, à moins de `ORE_MAX_DEPTH + 2` blocs sous la surface.
+6. `_test_ores` : du charbon seulement en biome MONTAGNE (biome vérifié pour chaque colonne de charbon, pas seulement le centre), seulement dans la pierre, à moins de `ORE_MAX_DEPTH + 2` blocs sous la surface.
 7. `_test_hash_stable` : valeurs de `hash2` codées en dur.
 8. `_test_spawn` étendu : biome PLAINS ou FOREST, pas dans un tronc.
 9. `_test_fingerprint` : l'empreinte contient le biome et change avec la version.

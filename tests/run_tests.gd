@@ -31,6 +31,10 @@ func _run() -> void:
 	_test("biomes : transitions sans falaise, mares", _test_biome_continuity)
 	_test("biomes : colonnes (dessus, sous-sol, pierre)", _test_column_layers)
 	_test("générateur : chunk = WorldShape", _test_generator_matches_shape)
+	_test("éléments générés : hachage figé", _test_hash_stable)
+	_test("éléments générés : chunks = block_at (arbres, charbon)", _test_features_match_shape)
+	_test("arbres : dans leur cellule, sur l'herbe, dans l'air", _test_trees)
+	_test("charbon : en montagne, dans la pierre, près de la surface", _test_ores)
 	_test("générateur : hors du monde = vide", _test_generator_outside)
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
@@ -51,6 +55,7 @@ func _run() -> void:
 	_test("carte : image du relief", _test_map_image)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
+	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
 	await _test_async("partie solo : le serveur refuse les actions invalides", _test_solo_refusals)
 	await _test_async("partie solo : inventaire plein, position à jour, chunk en génération", _test_solo_edge_cases)
@@ -167,6 +172,19 @@ func _test_spawn() -> void:
 			"seed %d : apparition en %s (plaine ou forêt attendue)" % [s, Biomes.get_display_name(biome)])
 		check(shape.block_at(floori(p.x), h, floori(p.z)) == Blocks.AIR
 			and shape.block_at(floori(p.x), h + 1, floori(p.z)) == Blocks.AIR, "seed %d : place pour se tenir" % s)
+		var tree := WorldFeatures.tree_span(shape, floori(p.x), floori(p.z), h)
+		check(tree.x == tree.y, "seed %d : apparition dans un tronc" % s)
+	# Le point d'apparition évite les troncs : une colonne de tronc n'est
+	# jamais un bon point d'apparition.
+	var shape := WorldShape.new(TEST_SEED)
+	var trunks := 0
+	for cx in range(100, 140):
+		for cz in range(100, 140):
+			var cell := WorldFeatures.tree_cell(shape, cx, cz)
+			if cell.w > 0:
+				trunks += 1
+				check(not shape._is_good_spawn(cell.x, cell.y), "apparition possible sur le tronc %s" % cell)
+	check(trunks > 0, "des arbres pour tester le point d'apparition")
 
 
 ## Sur 3 seeds : chaque biome terrestre couvre entre 3 % et 60 % de la terre,
@@ -341,6 +359,256 @@ func _test_generator_matches_shape() -> void:
 	for b in [Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.WATER, Blocks.CLAY, Blocks.MUD,
 			Blocks.GLOWMOSS, Blocks.SNOW]:
 		check(seen.has(b), "le générateur produit : %s" % Blocks.get_display_name(b))
+
+
+## Valeurs de référence : le hachage des éléments générés ne doit jamais changer
+## (sinon les arbres et le charbon bougent dans les mondes existants).
+func _test_hash_stable() -> void:
+	check(WorldFeatures.hash2(0, 0, 0) == 0, "hash2(0, 0, 0)")
+	check(WorldFeatures.hash2(1, 2, 3) == 1567065411, "hash2(1, 2, 3)")
+	check(WorldFeatures.hash2(123456, -7, 42) == 44102720, "hash2(123456, -7, 42)")
+	check(WorldFeatures.hash2(0x7FFFFFFF, 1000, -1000) == 926885914, "hash2(0x7FFFFFFF, 1000, -1000)")
+	var shape := WorldShape.new(TEST_SEED)
+	check(shape.tree_seed == WorldShape.derive_seed(TEST_SEED, 10) and shape.ore_seed == WorldShape.derive_seed(TEST_SEED, 11)
+		and shape.tree_seed != shape.ore_seed, "sous-seeds des arbres et du charbon")
+	check(WorldFeatures.cell_of(-1, WS.TREE_CELL) == -1 and WorldFeatures.cell_of(0, WS.TREE_CELL) == 0
+		and WorldFeatures.cell_of(WS.TREE_CELL - 1, WS.TREE_CELL) == 0 and WorldFeatures.cell_of(WS.TREE_CELL, WS.TREE_CELL) == 1,
+		"cellules (aussi en négatif)")
+
+
+## Le générateur et WorldShape.block_at donnent exactement les mêmes blocs,
+## arbres et charbon compris, sur des chunks de tous les biomes : un arbre à
+## cheval sur deux chunks (en largeur et en hauteur), des gisements de charbon,
+## et plusieurs chunks de surface par biome.
+func _test_features_match_shape() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var gen := WorldGenerator.new(shape)
+	var origins: Array[Vector3i] = []
+	# Arbres dont la couronne déborde sur le chunk voisin (en x) : les deux
+	# chunks, et ceux du dessus (le sommet passe souvent dans le chunk suivant).
+	var crossing := 0
+	for cx in range(120, 220):
+		for cz in range(120, 140):
+			var cell := WorldFeatures.tree_cell(shape, cx, cz)
+			if cell.w == 0 or crossing >= 3:
+				continue
+			var lx := posmod(cell.x, WS.CHUNK_SIZE)
+			if lx >= WS.TREE_CROWN_RADIUS and lx < WS.CHUNK_SIZE - WS.TREE_CROWN_RADIUS:
+				continue
+			crossing += 1
+			for dx in [-WS.TREE_CROWN_RADIUS, WS.TREE_CROWN_RADIUS]:
+				for y in [cell.z, cell.w]:
+					origins.append(Vector3i((cell.x + dx) & ~15, y & ~15, cell.y & ~15))
+	check(crossing == 3, "arbres à cheval sur deux chunks trouvés (%d)" % crossing)
+	# Gisements de charbon : le chunk de leur centre.
+	var deposits := 0
+	for cx in range(0, WS.WORLD_SIZE / WS.ORE_CELL, 3):
+		for cz in range(0, WS.WORLD_SIZE / WS.ORE_CELL, 3):
+			if deposits >= 4:
+				break
+			var ore := WorldFeatures.ore_cell(shape, cx, cz)
+			if ore.z > 0:
+				deposits += 1
+				origins.append(Vector3i(ore.x & ~15, ore.w & ~15, ore.y & ~15))
+				origins.append(Vector3i(ore.x & ~15, (ore.w + WS.CHUNK_SIZE / 2) & ~15, ore.y & ~15))
+	check(deposits == 4, "gisements de charbon trouvés (%d)" % deposits)
+	# Deux chunks de surface (et celui du dessus, pour les arbres) par biome.
+	for b in Biomes.COUNT:
+		var n := 0
+		for i in 400:
+			if n >= 2:
+				break
+			var x := (i * 7919 + 13) % WS.WORLD_SIZE
+			var z := (i * 104729 + 7) % WS.WORLD_SIZE
+			var col := shape.column(x, z)
+			if col.y != b:
+				continue
+			n += 1
+			origins.append(Vector3i(x & ~15, (col.x - 1) & ~15, z & ~15))
+			origins.append(Vector3i(x & ~15, ((col.x - 1) & ~15) + WS.CHUNK_SIZE, z & ~15))
+		check(n == 2, "chunks de surface du biome %s" % Biomes.get_display_name(b))
+	var snow := _find_column(shape, func(col: Vector3i, _c: float) -> bool: return col.z == Blocks.SNOW)
+	origins.append(Vector3i(snow.x & ~15, (shape.surface_height(snow.x, snow.y) - 1) & ~15, snow.y & ~15))
+	var seen := {}
+	for origin in origins:
+		var buf := VoxelBuffer.new()
+		buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
+		gen.generate_block(buf, Vector3(origin), 0)
+		var mismatches := 0
+		var first := ""
+		for z in WS.CHUNK_SIZE:
+			for x in WS.CHUNK_SIZE:
+				for y in WS.CHUNK_SIZE:
+					var expected := shape.block_at(origin.x + x, origin.y + y, origin.z + z)
+					var got := buf.get_voxel(x, y, z, VoxelBuffer.CHANNEL_TYPE)
+					if got != expected:
+						if mismatches == 0:
+							first = " (%s : %d au lieu de %d)" % [origin + Vector3i(x, y, z), got, expected]
+						mismatches += 1
+					seen[got] = true
+		check(mismatches == 0, "chunk %s : %d voxels différents de block_at%s" % [origin, mismatches, first])
+	for b in [Blocks.LOG, Blocks.LEAVES, Blocks.COAL_ORE, Blocks.GLOWMOSS, Blocks.CLAY, Blocks.MUD, Blocks.SNOW]:
+		check(seen.has(b), "le générateur produit : %s" % Blocks.get_display_name(b))
+
+
+## Arbres : la couronne reste dans la cellule du tronc, l'arbre pousse sur
+## l'herbe ou la boue (jamais sur le sable, la pierre ou la neige), ne remplace
+## que l'air (ni terrain ni eau), et reste sous FEATURE_MAX_Y, lui-même sous
+## TERRAIN_MAX_Y (sortie anticipée du générateur). Beaucoup d'arbres en forêt,
+## peu en plaine.
+func _test_trees() -> void:
+	check(WS.FEATURE_MAX_Y <= WS.TERRAIN_MAX_Y, "FEATURE_MAX_Y (%d) <= TERRAIN_MAX_Y (%d)" % [WS.FEATURE_MAX_Y, WS.TERRAIN_MAX_Y])
+	check(WS.TREE_TRUNK_MARGIN >= WS.TREE_CROWN_RADIUS
+		and WS.TREE_TRUNK_MARGIN + WS.TREE_TRUNK_SPREAD - 1 + WS.TREE_CROWN_RADIUS <= WS.TREE_CELL - 1,
+		"la couronne tient dans la cellule (constantes)")
+	check(WS.SEA_LEVEL + WS.BEACH_HEIGHT + 1 + WS.TREE_TRUNK_MIN - WS.TREE_CROWN_DROP > WS.SEA_LEVEL,
+		"les feuilles ne descendent jamais sous la mer")
+	for s in [TEST_SEED, 42]:
+		var shape := WorldShape.new(s)
+		var trees := {}
+		var cells := {}
+		var bad_ground := 0
+		var bad_cell := 0
+		var bad_span := 0
+		var too_high := 0
+		for cx in range(60, 300, 2):
+			for cz in range(60, 300, 2):
+				var b := shape.biome_at(cx * WS.TREE_CELL + WS.TREE_CELL / 2, cz * WS.TREE_CELL + WS.TREE_CELL / 2)
+				cells[b] = cells.get(b, 0) + 1
+				var cell := WorldFeatures.tree_cell(shape, cx, cz)
+				if cell.w == 0:
+					continue
+				trees[b] = trees.get(b, 0) + 1
+				var ground := shape.column(cell.x, cell.y)
+				if (ground.z != Blocks.GRASS and ground.z != Blocks.MUD) or ground.x != cell.z \
+						or cell.z <= WS.SEA_LEVEL + WS.BEACH_HEIGHT:
+					bad_ground += 1
+				if cell.w + 1 > WS.FEATURE_MAX_Y:
+					too_high += 1
+				var r := WS.TREE_CROWN_RADIUS + 1
+				for dx in range(-r, r + 1):
+					for dz in range(-r, r + 1):
+						var x := cell.x + dx
+						var z := cell.y + dz
+						var h := shape.surface_height(x, z)
+						var span := WorldFeatures.tree_span_in(cell, x, z, h)
+						var has := span.x < span.y or span.z < span.w
+						if not has:
+							continue
+						if WorldFeatures.cell_of(x, WS.TREE_CELL) != cx or WorldFeatures.cell_of(z, WS.TREE_CELL) != cz:
+							bad_cell += 1
+						# Seulement dans l'air : au-dessus du terrain et de la mer.
+						if (span.x < span.y and span.x < maxi(h, WS.SEA_LEVEL)) \
+								or (span.z < span.w and span.z < maxi(h, WS.SEA_LEVEL)):
+							bad_span += 1
+						if span.x < span.y and (dx != 0 or dz != 0):
+							bad_span += 1 # du bois hors du tronc
+		check(bad_ground == 0, "seed %d : %d arbres hors de l'herbe ou de la boue" % [s, bad_ground])
+		check(bad_cell == 0, "seed %d : %d colonnes d'arbre hors de leur cellule" % [s, bad_cell])
+		check(bad_span == 0, "seed %d : %d tranches d'arbre hors de l'air" % [s, bad_span])
+		check(too_high == 0, "seed %d : %d arbres au-dessus de FEATURE_MAX_Y" % [s, too_high])
+		var forest := float(trees.get(Biomes.FOREST, 0)) / maxi(cells.get(Biomes.FOREST, 0), 1)
+		var plains := float(trees.get(Biomes.PLAINS, 0)) / maxi(cells.get(Biomes.PLAINS, 0), 1)
+		check(forest > 0.5 and plains < 0.15 and plains > 0.0,
+			"seed %d : forêt dense (%.2f arbre par cellule), plaine clairsemée (%.2f)" % [s, forest, plains])
+		check(not trees.has(Biomes.OCEAN), "seed %d : pas d'arbre en mer" % s)
+	# Dans block_at, un tronc posé sur l'herbe, du bois puis une feuille au sommet.
+	var shape := WorldShape.new(TEST_SEED)
+	var cell := Vector4i.ZERO
+	var cx := 150
+	while cell.w == 0:
+		cell = WorldFeatures.tree_cell(shape, cx, 150)
+		cx += 1
+	check(shape.block_at(cell.x, cell.z - 1, cell.y) == Blocks.GRASS or shape.block_at(cell.x, cell.z - 1, cell.y) == Blocks.MUD,
+		"le tronc pousse sur le sol")
+	check(shape.block_at(cell.x, cell.z, cell.y) == Blocks.LOG and shape.block_at(cell.x, cell.w - 1, cell.y) == Blocks.LOG,
+		"du bois du pied au sommet")
+	check(shape.block_at(cell.x, cell.w, cell.y) == Blocks.LEAVES and shape.block_at(cell.x, cell.w + 1, cell.y) == Blocks.AIR,
+		"une feuille au-dessus du tronc")
+	check(cell.w - cell.z >= WS.TREE_TRUNK_MIN and cell.w - cell.z <= WS.TREE_TRUNK_MAX, "hauteur du tronc")
+
+
+## Charbon : seulement dans les colonnes de montagne (centre compris), et
+## seulement à la place de
+## la pierre, à moins de ORE_MAX_DEPTH + ORE_RADIUS_MAX blocs sous la surface
+## du centre ; le gisement tient dans sa cellule. Environ ORE_CELL_PER_MILLE
+## cellules de montagne sur mille ont un gisement.
+func _test_ores() -> void:
+	check(WS.CHUNK_SIZE % WS.ORE_CELL == 0, "ORE_CELL divise CHUNK_SIZE")
+	check(WS.ORE_CENTER_MARGIN >= WS.ORE_RADIUS_MAX
+		and WS.ORE_CENTER_MARGIN + WS.ORE_CENTER_SPREAD - 1 + WS.ORE_RADIUS_MAX <= WS.ORE_CELL - 1,
+		"le gisement tient dans la cellule (constantes)")
+	for s in [TEST_SEED, 42]:
+		var shape := WorldShape.new(s)
+		var deposits := 0
+		var mountain_cells := 0
+		var coal := 0
+		var outcrops := 0
+		var border_cols := 0
+		var bad := 0
+		var n := WS.WORLD_SIZE / WS.ORE_CELL
+		for cx in range(0, n, 2):
+			for cz in range(0, n, 2):
+				var cell := WorldFeatures.ore_cell(shape, cx, cz)
+				if cell.z == 0:
+					if shape.biome_at(cx * WS.ORE_CELL + WS.ORE_CELL / 2, cz * WS.ORE_CELL + WS.ORE_CELL / 2) == Biomes.MOUNTAINS:
+						mountain_cells += 1
+					continue
+				deposits += 1
+				mountain_cells += 1
+				var center := shape.column(cell.x, cell.y)
+				if center.y != Biomes.MOUNTAINS:
+					bad += 1
+				if cell.z < WS.ORE_RADIUS_MIN or cell.z > WS.ORE_RADIUS_MAX:
+					bad += 1
+				var r := WS.ORE_RADIUS_MAX + 1
+				for dx in range(-r, r + 1):
+					for dz in range(-r, r + 1):
+						var x := cell.x + dx
+						var z := cell.y + dz
+						var col := shape.column(x, z)
+						# Biome de chaque colonne : pas de charbon hors de la
+						# montagne, même au bord d'un gisement centré en montagne.
+						if col.y != Biomes.MOUNTAINS:
+							if absi(dx) + absi(dz) <= cell.z:
+								border_cols += 1
+							for y in range(maxi(cell.w - r, 0), cell.w + r + 1):
+								if shape.block_at(x, y, z) == Blocks.COAL_ORE:
+									bad += 1
+						var span := WorldFeatures.ore_span_in(cell, x, z, col.x, col.y, col.z)
+						if span.x >= span.y:
+							continue
+						if col.y != Biomes.MOUNTAINS:
+							bad += 1
+						if WorldFeatures.cell_of(x, WS.ORE_CELL) != cx or WorldFeatures.cell_of(z, WS.ORE_CELL) != cz:
+							bad += 1
+						if span.x < center.x - 1 - (WS.ORE_MAX_DEPTH - 1) - WS.ORE_RADIUS_MAX:
+							bad += 1 # trop profond
+						for y in range(span.x, span.y):
+							coal += 1
+							if WorldShape.column_block(col.x, col.z, y) != Blocks.STONE \
+									or shape.block_at(x, y, z) != Blocks.COAL_ORE:
+								bad += 1
+							# Affleure : de l'air à côté (falaise).
+							for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+								if shape.block_at(x + d.x, y, z + d.y) == Blocks.AIR:
+									outcrops += 1
+		check(bad == 0, "seed %d : %d erreurs de gisement (hors montagne, hors pierre, trop profond ou hors cellule)" % [s, bad])
+		var part := float(deposits) / maxi(mountain_cells, 1)
+		check(deposits > 0 and coal > 0, "seed %d : du charbon (%d gisements, %d blocs)" % [s, deposits, coal])
+		check(absf(part - WS.ORE_CELL_PER_MILLE / 1000.0) < 0.1,
+			"seed %d : %.2f des cellules de montagne ont un gisement" % [s, part])
+		check(outcrops > 0, "seed %d : du charbon visible sur les falaises (%d faces)" % [s, outcrops])
+		check(border_cols > 0, "seed %d : des gisements au bord de la montagne, coupés à la limite du biome (%d colonnes)" % [s, border_cols])
+	# Pas de charbon hors de la montagne : la pierre sous une forêt reste de la pierre.
+	var shape := WorldShape.new(TEST_SEED)
+	var p := _find_column(shape, func(col: Vector3i, _c: float) -> bool: return col.y == Biomes.FOREST)
+	var col := shape.column(p.x, p.y)
+	var stone := 0
+	for y in range(0, WorldShape.stone_top(col.x, col.z)):
+		if shape.block_at(p.x, y, p.y) == Blocks.STONE:
+			stone += 1
+	check(stone == WorldShape.stone_top(col.x, col.z), "pierre sans charbon en forêt")
 
 
 ## Première colonne (grille de pas 8, tout le monde) qui satisfait `pred(col, c)`,
@@ -783,6 +1051,51 @@ func _test_solo_spawn() -> void:
 	check(player.is_on_floor(), "le joueur touche le sol")
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
+
+
+## Sous WS.FALL_RESCUE_Y, le joueur remonte à une place libre de sa colonne
+## (World.standing_y) : jamais dans un tronc ni dans un feuillage généré.
+func _test_solo_fall_rescue() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var shape := world.shape
+	var home := player.global_position
+	# Arbre le plus proche de l'apparition.
+	var c0 := WorldFeatures.cell_of(floori(home.x), WS.TREE_CELL)
+	var c1 := WorldFeatures.cell_of(floori(home.z), WS.TREE_CELL)
+	var tree := WorldFeatures.NONE
+	for r in range(0, 20):
+		for i in range(-r, r + 1):
+			for c: Vector2i in [Vector2i(c0 + i, c1 - r), Vector2i(c0 + i, c1 + r), Vector2i(c0 - r, c1 + i), Vector2i(c0 + r, c1 + i)]:
+				if tree.w == 0:
+					tree = WorldFeatures.tree_cell(shape, c.x, c.y)
+		if tree.w > 0:
+			break
+	check(tree.w > 0, "un arbre près de l'apparition")
+	if tree.w == 0:
+		return
+	# Tronc, puis colonne sous le feuillage (distance 1).
+	for col: Vector2i in [Vector2i(tree.x, tree.y), Vector2i(tree.x + 1, tree.y)]:
+		var y := world.standing_y(col.x, col.y)
+		var h := shape.surface_height(col.x, col.y)
+		check(y >= h, "standing_y au-dessus de la surface en %s" % col)
+		check(not Blocks.is_solid(world.get_block(Vector3i(col.x, y, col.y)))
+			and not Blocks.is_solid(world.get_block(Vector3i(col.x, y + 1, col.y))),
+			"standing_y : pieds et tête libres en %s (y=%d)" % [col, y])
+	check(world.standing_y(tree.x, tree.y) > tree.w, "sur le tronc : au-dessus du feuillage")
+	# Chute sous le monde, au-dessus du tronc.
+	player.global_position = Vector3(tree.x + 0.5, WS.FALL_RESCUE_Y - 4.0, tree.y + 0.5)
+	player.velocity = Vector3.ZERO
+	await _frames(240)
+	var feet := Vector3i(player.global_position.floor())
+	check(player.global_position.y > shape.surface_height(tree.x, tree.y),
+		"remonté au-dessus de la surface (y=%.2f)" % player.global_position.y)
+	check(not Blocks.is_solid(world.get_block(feet)) and not Blocks.is_solid(world.get_block(feet + Vector3i.UP)),
+		"pas coincé dans l'arbre (pieds en %s : %d)" % [feet, world.get_block(feet)])
+	player.global_position = home
+	player.velocity = Vector3.ZERO
+	player.waiting_for_terrain = true
+	await _frames(60)
 
 
 func _test_solo_water() -> void:

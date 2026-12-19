@@ -9,6 +9,10 @@ extends RefCounted
 ## Thread-safe en lecture : le générateur l'appelle depuis plusieurs threads.
 
 var world_seed: int
+## Sous-seeds des éléments générés (arbres, charbon) : voir world/features.gd.
+## Lecture seule après _init.
+var tree_seed: int
+var ore_seed: int
 
 var _continent := FastNoiseLite.new()
 var _hills := FastNoiseLite.new()
@@ -20,6 +24,8 @@ var _islands := FastNoiseLite.new()
 
 func _init(p_seed: int) -> void:
 	world_seed = p_seed
+	tree_seed = derive_seed(p_seed, 10)
+	ore_seed = derive_seed(p_seed, 11)
 
 	# Chaque couche de bruit a sa propre sous-seed, dérivée de la seed du monde.
 	_continent.seed = derive_seed(p_seed, 1)
@@ -229,16 +235,30 @@ static func stone_top(h: int, top: int) -> int:
 	return maxi(0, h - 1 - WS.DIRT_DEPTH)
 
 
-## Type du bloc en (x, y, z) dans le monde non modifié.
-## Lent (recalcule la colonne) : réservé aux tests et aux requêtes ponctuelles.
+## Type du bloc en (x, y, z) dans le monde non modifié, arbres et charbon
+## compris : toujours exactement ce que donne le générateur (vérifié par les
+## tests). Lent (jusqu'à trois calculs de colonne) : réservé aux requêtes
+## ponctuelles (modifications, blocs des chunks non chargés, tests).
 func block_at(x: int, y: int, z: int) -> int:
 	if y < 0 or y >= WS.WORLD_HEIGHT or not is_inside(x, z):
 		return Blocks.AIR
 	var col := column(x, z)
-	return column_block(col.x, col.z, y)
+	var b := column_block(col.x, col.z, y)
+	if b == Blocks.STONE:
+		var o := WorldFeatures.ore_span(self, x, z, col.x, col.y, col.z)
+		if y >= o.x and y < o.y:
+			return Blocks.COAL_ORE
+	elif b == Blocks.AIR and y < WS.FEATURE_MAX_Y:
+		var s := WorldFeatures.tree_span(self, x, z, col.x)
+		if y >= s.x and y < s.y:
+			return Blocks.LOG
+		if y >= s.z and y < s.w:
+			return Blocks.LEAVES
+	return b
 
 
-## Type du bloc à la hauteur y d'une colonne de hauteur h et de dessus `top`.
+## Type du bloc à la hauteur y d'une colonne de hauteur h et de dessus `top`,
+## sans les éléments générés (arbres, charbon).
 static func column_block(h: int, top: int, y: int) -> int:
 	if y >= h:
 		return Blocks.WATER if y < WS.SEA_LEVEL else Blocks.AIR
@@ -308,7 +328,8 @@ func find_spawn_point() -> Vector3:
 	return Vector3(center + 0.5, WS.SEA_LEVEL + 2, center + 0.5)
 
 
-## On apparaît en plaine ou en forêt, sur l'herbe, avec de la place pour se tenir.
+## On apparaît en plaine ou en forêt, sur l'herbe, avec de la place pour se
+## tenir (block_at compte les arbres : jamais dans un tronc ni sous une branche).
 func _is_good_spawn(x: int, z: int) -> bool:
 	var col := column(x, z)
 	var h := col.x

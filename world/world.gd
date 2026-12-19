@@ -46,6 +46,20 @@ static func is_inside_world(pos: Vector3i) -> bool:
 		and pos.x < WS.WORLD_SIZE and pos.z < WS.WORLD_SIZE and pos.y < WS.WORLD_HEIGHT
 
 
+## Hauteur des pieds pour se tenir dans la colonne (x, z) : premier y, en
+## partant de la surface, avec deux blocs non solides (pieds et tête). Évite
+## les troncs et feuillages générés et les constructions. Les blocs non chargés
+## sont déduits de la seed et des modifications (get_block).
+func standing_y(x: int, z: int) -> int:
+	var y := shape.surface_height(x, z)
+	while y < WS.WORLD_HEIGHT - 1:
+		var feet := Vector3i(x, y, z)
+		if not Blocks.is_solid(get_block(feet)) and not Blocks.is_solid(get_block(feet + Vector3i.UP)):
+			return y
+		y += 1
+	return WS.WORLD_HEIGHT - 1
+
+
 ## Vrai si le terrain autour de `pos` est chargé et maillé (collisions prêtes).
 func is_area_loaded(pos: Vector3, radius: int = 2) -> bool:
 	var r := Vector3(radius, radius, radius)
