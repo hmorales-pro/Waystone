@@ -159,6 +159,14 @@ func decode_chunk(chunk: Vector3i, data: PackedByteArray) -> bool:
 	return true
 
 
+## Remarque de nouveau des chunks à sauvegarder (après un échec d'écriture).
+func mark_dirty(chunks: Array[Vector3i]) -> void:
+	_mutex.lock()
+	for c in chunks:
+		_dirty[c] = true
+	_mutex.unlock()
+
+
 ## Liste des chunks modifiés depuis la dernière sauvegarde, et remise à zéro.
 func take_dirty_chunks() -> Array[Vector3i]:
 	_mutex.lock()

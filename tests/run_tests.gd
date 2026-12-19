@@ -38,6 +38,7 @@ func _run() -> void:
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
 	await _test_async("partie solo : le serveur refuse les actions invalides", _test_solo_refusals)
+	await _test_async("partie solo : inventaire plein, position à jour, chunk en génération", _test_solo_edge_cases)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	_stop_game()
@@ -236,13 +237,17 @@ func _test_inventory() -> void:
 	var copy := Inventory.new()
 	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_dict())))
 	check(copy.get_count(Blocks.STONE) == WS.STACK_MAX, "aller-retour JSON")
+	check(not copy.can_add(Blocks.STONE) and copy.can_add(Blocks.DIRT, 5) and not copy.can_add(Blocks.WATER), "can_add")
 	copy.load_dict({"999": 5, "abc": 2, str(Blocks.SAND): -3, str(Blocks.WATER): 4})
 	check(copy.is_empty(), "données invalides ignorées")
 
 
 func _test_reported_position() -> void:
 	var p := ServerPlayer.new(2, "test")
-	check(p.accept_reported_position(Vector3(100, 70, 100), 1000), "première position acceptée")
+	check(not p.accept_reported_position(Vector3(1000, 70, 1000), 1000), "première position sans passe-droit")
+	p.position = Vector3(100, 70, 100) # point de départ fixé par le serveur
+	p.start_tracking(900)
+	check(p.accept_reported_position(Vector3(100, 70, 100), 1000), "position de départ acceptée")
 	check(p.accept_reported_position(Vector3(101, 70, 100), 1100), "petit déplacement accepté")
 	check(not p.accept_reported_position(Vector3(900, 70, 100), 1200), "téléportation bridée")
 	check(p.position.x > 101.0 and p.position.x < 900.0, "la position avance quand même vers la cible")
@@ -252,9 +257,25 @@ func _test_reported_position() -> void:
 		p.accept_reported_position(Vector3(900, 70, 100), t)
 	check(is_equal_approx(p.position.x, 900.0), "et finit par la rejoindre (pas de blocage)")
 	check(not p.accept_reported_position(Vector3(NAN, 0, 0), t + 100), "valeur invalide rejetée")
+	var before := p.position
 	p.accept_reported_position(Vector3(900, 70, 99999), t + 200000)
 	check(p.position.z <= WS.WORLD_SIZE, "position bornée au monde")
-	check(ServerPlayer.key_for_peer(1) == "hote" and ServerPlayer.key_for_peer(7) == "joueur_7", "clés de sauvegarde")
+	check(p.position.distance_to(before) <= WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP + 0.01,
+		"se taire longtemps ne permet pas un grand saut")
+	check(ServerPlayer.key_for(1, "abcdef12") == "hote", "clé de l'hôte")
+	check(ServerPlayer.key_for(7, "abcdef12") == "joueur_abcdef12", "clé stable par jeton")
+	check(ServerPlayer.key_for(7, "") == "invite_7" and ServerPlayer.key_for(7, "../../x") == "invite_7"
+		and ServerPlayer.key_for(7, "ABCDEFGH") == "invite_7", "jeton absent ou dangereux : n° de connexion")
+	# Rafale de messages au même instant : pas plus loin que la réserve.
+	var q := ServerPlayer.new(3, "rafale")
+	q.position = Vector3(100, 70, 100)
+	q.start_tracking(5000)
+	for i in 50:
+		q.accept_reported_position(Vector3(1000, 70, 100), 5100)
+	check(q.position.x <= 100.0 + WS.MAX_REPORTED_SPEED * 0.1 + 0.01,
+		"une rafale de positions n'avance pas plus vite (%.1f)" % q.position.x)
+	var tok := PlayerToken.generate()
+	check(PlayerToken.is_valid(tok) and tok != PlayerToken.generate(), "jeton généré valide et aléatoire")
 
 
 func _test_chunk_edits() -> void:
@@ -340,6 +361,16 @@ func _test_chunk_save() -> void:
 	check(DirAccess.get_files_at(save.chunks_dir()).size() == 1, "chunk revenu à l'origine : fichier supprimé")
 	check(save.store_player("hote", {"position": [1.5, 2.0, 3.0]}) == OK and save.load_player("hote")["position"] == [1.5, 2.0, 3.0], "joueur")
 	check(save.load_player("inconnu").is_empty(), "joueur inconnu = vide")
+	# Échec d'écriture (ici « chunks » est un fichier) : rien n'est perdu, les
+	# chunks restent à sauvegarder.
+	for f in DirAccess.get_files_at(save.chunks_dir()):
+		DirAccess.remove_absolute(save.chunks_dir().path_join(f))
+	DirAccess.remove_absolute(save.chunks_dir())
+	FileAccess.open(save.chunks_dir(), FileAccess.WRITE).store_string("bloque")
+	e.set_block(a, Blocks.SAND, Blocks.AIR)
+	check(save.store_chunk_edits(e) != OK, "erreur d'écriture signalée")
+	check(e.take_dirty_chunks() == [ChunkEdits.chunk_of(a)], "le chunk reste à sauvegarder après l'échec")
+	DirAccess.remove_absolute(save.chunks_dir())
 	_cleanup_test_world()
 
 
@@ -447,7 +478,7 @@ func _test_solo_break_place() -> void:
 	check(Blocks.is_breakable(original), "bloc cassable sous les pieds (%d)" % original)
 
 	# Casser par le vrai chemin RPC (appel local au serveur, peer 1).
-	server.request_break.rpc_id(WS.SERVER_PEER_ID, below)
+	server.request_break.rpc_id(WS.SERVER_PEER_ID, below, player.global_position)
 	await _frames(2)
 	check(world.get_block(below) == Blocks.AIR, "bloc cassé")
 	check(world.edits.get_block(below) == Blocks.AIR, "cassure enregistrée dans les modifications")
@@ -459,7 +490,7 @@ func _test_solo_break_place() -> void:
 	check(spot != null, "emplacement libre trouvé pour poser")
 	if spot == null:
 		return
-	server.request_place.rpc_id(WS.SERVER_PEER_ID, spot, Blocks.drop_of(original))
+	server.request_place.rpc_id(WS.SERVER_PEER_ID, spot, Blocks.drop_of(original), player.global_position)
 	await _frames(2)
 	check(world.get_block(spot) == Blocks.drop_of(original), "bloc posé")
 	check(_game.inventory.get_count(Blocks.drop_of(original)) == 0, "bloc retiré de l'inventaire")
@@ -516,6 +547,80 @@ func _test_solo_refusals() -> void:
 	check(server.get_player(me).inventory.get_count(Blocks.SAND) == 2, "aucune action refusée n'a consommé l'inventaire")
 	var bottom := Vector3i(feet.x, 0, feet.z)
 	check(server.handle_break(me, bottom) != "", "le fond du monde est protégé")
+
+
+func _test_solo_edge_cases() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp := server.get_player(me)
+	var feet := Vector3i(player.global_position.floor())
+	var edits_before := world.edits.get_edit_count()
+	# Les envois réguliers de position sont coupés : on contrôle celle du serveur.
+	player.set_physics_process(false)
+
+	# 1. Inventaire plein : le serveur refuse de casser (le bloc serait perdu).
+	var solid := feet + Vector3i.DOWN
+	while solid.y > WS.MIN_BREAKABLE_Y and not Blocks.is_breakable(world.get_block(solid)):
+		solid += Vector3i.DOWN
+	var drop := Blocks.drop_of(world.get_block(solid))
+	var had := sp.inventory.get_count(drop)
+	sp.inventory.add(drop, WS.STACK_MAX)
+	check(server.handle_break(me, solid) == "inventaire plein", "inventaire plein : refus")
+	check(Blocks.is_breakable(world.get_block(solid)), "le bloc est toujours là")
+	sp.inventory.remove(drop, WS.STACK_MAX - had)
+
+	# 2. La demande porte la position du joueur : une position du serveur en
+	# retard ne fait plus refuser une action légitime.
+	var target := solid + Vector3i(-4, 0, 0)
+	while target.y > WS.MIN_BREAKABLE_Y and not Blocks.is_breakable(world.get_block(target)):
+		target += Vector3i.DOWN
+	var real := player.global_position
+	var stale := real + Vector3(5.0, 2.0, 0) # vue en retard (moins de 6 blocs/0,1 s)
+	sp.position = stale
+	check(server.handle_break(me, target) == "trop loin", "avec la position en retard : refus")
+	sp.position = stale
+	await create_timer(0.15).timeout # comme un envoi de position en retard de 0,15 s
+	server.request_break.rpc_id(me, target, real)
+	await process_frame
+	await process_frame
+	check(sp.position.distance_to(real) < 0.01, "la demande met la position du serveur à jour")
+	check(world.get_block(target) == Blocks.AIR, "et l'action est acceptée")
+	world.apply_block_change(target, world.shape.block_at(target.x, target.y, target.z)) # remet en place
+	sp.inventory.remove(Blocks.drop_of(world.shape.block_at(target.x, target.y, target.z)))
+	_game.receive_inventory(sp.inventory.to_dict())
+
+	# 3. Bloc changé pendant la génération de son chunk : réappliqué ensuite.
+	var air := feet + Vector3i(2, 4, 0)
+	var natural := world.shape.block_at(air.x, air.y, air.z)
+	check(world.is_block_loaded(air), "zone chargée autour du joueur")
+	world.edits.set_block(air, Blocks.STONE, natural) # chunk arrivé sans le changement
+	world._pending[air] = Time.get_ticks_msec()
+	world._apply_pending()
+	check(world.get_voxel_tool().get_voxel(air) == Blocks.STONE, "changement réappliqué au chargement")
+	check(world.get_pending_count() == 0, "plus rien en attente")
+	world.apply_block_change(air, natural)
+	var far := Vector3i(WS.WORLD_SIZE - 5, 100, WS.WORLD_SIZE - 5)
+	check(not world.is_block_loaded(far), "zone lointaine non chargée")
+	world.apply_block_change(far, Blocks.STONE)
+	check(world.get_pending_count() == 1 and world.get_block(far) == Blocks.STONE, "changement hors zone : mis en attente, lu dans le registre")
+	world.apply_block_change(far, world.shape.block_at(far.x, far.y, far.z))
+	world._pending.clear()
+	check(world.edits.get_edit_count() == edits_before, "état du monde inchangé après ce test")
+
+	# 4. Retour d'un joueur dont l'ancienne connexion n'est pas encore vue
+	# comme partie : la nouvelle prend sa place et retrouve son état.
+	var ghost := ServerPlayer.new(4242, "joueur_abcdef12")
+	ghost.inventory.add(Blocks.SAND, 7)
+	server.players[4242] = ghost
+	check(server._take_over_key("joueur_abcdef12") == 4242, "ancienne connexion remplacée")
+	check(not server.players.has(4242), "et retirée des joueurs")
+	var reloaded := ServerPlayer.new(5, "joueur_abcdef12")
+	reloaded.load_dict(server.save.load_player("joueur_abcdef12"))
+	check(reloaded.inventory.get_count(Blocks.SAND) == 7, "son inventaire a été sauvegardé pour la nouvelle")
+	check(server._take_over_key("joueur_inconnu") == 0, "clé libre : rien à remplacer")
+	player.set_physics_process(true)
 
 
 func _test_solo_aim_and_break() -> void:

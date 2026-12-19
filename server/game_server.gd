@@ -65,12 +65,14 @@ func _on_peer_connected(peer_id: int) -> void:
 
 
 ## Le client a chargé la scène de partie et demande les infos du monde.
+## `player_token` identifie le joueur d'une connexion à l'autre (voir
+## Session.get_player_token) pour retrouver son inventaire et sa position.
 ## Le joueur local du serveur (peer 1) passe par le même chemin.
 @rpc("any_peer", "call_local", "reliable")
-func request_join() -> void:
+func request_join(player_token: String = "") -> void:
 	var peer_id := _sender()
 	if is_running() and not players.has(peer_id):
-		_add_player(peer_id)
+		_add_player(peer_id, player_token)
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
@@ -81,13 +83,16 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		players.erase(peer_id)
 
 
-func _add_player(peer_id: int) -> void:
-	var p := ServerPlayer.new(peer_id, ServerPlayer.key_for_peer(peer_id))
+func _add_player(peer_id: int, player_token: String = "") -> void:
+	var key := ServerPlayer.key_for(peer_id, player_token)
+	_take_over_key(key)
+	var p := ServerPlayer.new(peer_id, key)
 	var data := save.load_player(p.key)
 	if data.is_empty():
 		p.position = spawn_point
 	else:
 		p.load_dict(data)
+	p.start_tracking(Time.get_ticks_msec())
 	players[peer_id] = p
 	game.receive_world_info.rpc_id(peer_id, {
 		# En texte : un entier 64 bits survit ainsi à tous les encodages.
@@ -101,24 +106,53 @@ func _add_player(peer_id: int) -> void:
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
 
-## Le joueur `sender` veut casser le bloc en `pos`.
+## Le joueur `sender` veut casser le bloc en `pos`. `player_pos` est sa
+## position au moment du clic : les envois réguliers (report_position) ne sont
+## pas ordonnés avec cette demande et peuvent avoir jusqu'à 1/10 s de retard,
+## ce qui ferait refuser à tort une action au bord de la portée ou un bloc posé
+## sous ses pieds en sautant. Elle reste bridée comme les autres envois.
 @rpc("any_peer", "call_local", "reliable")
-func request_break(pos: Vector3i) -> void:
+func request_break(pos: Vector3i, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
 	handle_break(_sender(), pos)
 
 
-## Le joueur veut poser `block_id` en `pos`.
+## Le joueur veut poser `block_id` en `pos` (voir request_break pour `player_pos`).
 @rpc("any_peer", "call_local", "reliable")
-func request_place(pos: Vector3i, block_id: int) -> void:
+func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
 	handle_place(_sender(), pos, block_id)
 
 
 ## Position du joueur, envoyée régulièrement (pour la portée et les collisions).
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func report_position(pos: Vector3) -> void:
-	var p := get_player(_sender())
+	_update_position(_sender(), pos)
+
+
+func _update_position(peer_id: int, pos: Vector3) -> void:
+	var p := get_player(peer_id)
 	if p != null:
 		p.accept_reported_position(pos, Time.get_ticks_msec())
+
+
+## Un joueur revient avec un jeton déjà en jeu : en général son ancienne
+## connexion est morte (plantage, réseau coupé) sans que le serveur l'ait encore
+## vue partir. La nouvelle connexion prend la place : l'ancienne est
+## sauvegardée (son état sera rechargé) puis déconnectée. Revient l'id de
+## l'ancienne connexion, ou 0.
+func _take_over_key(key: String) -> int:
+	for id: int in players.keys():
+		var old: ServerPlayer = players[id]
+		if old.key != key:
+			continue
+		save.store_player(old.key, old.to_dict())
+		players.erase(id)
+		if id != WS.SERVER_PEER_ID and multiplayer.get_peers().has(id):
+			multiplayer.multiplayer_peer.disconnect_peer(id)
+		print("[Serveur] « %s » revient : l'ancienne connexion %d est remplacée" % [key, id])
+		return id
+	return 0
 
 
 func _sender() -> int:
@@ -138,6 +172,8 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			refusal = "fond du monde"
 		elif not Blocks.is_breakable(current):
 			refusal = "rien à casser"
+		elif not p.inventory.can_add(Blocks.drop_of(current)):
+			refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
 		_set_block(pos, Blocks.AIR)
 		p.inventory.add(Blocks.drop_of(current))
@@ -181,8 +217,11 @@ func _check_common(p: ServerPlayer, pos: Vector3i) -> String:
 		return "joueur inconnu"
 	if not World.is_inside_world(pos):
 		return "hors du monde"
-	var center := Vector3(pos) + Vector3.ONE * 0.5
-	if p.eye_position().distance_to(center) > WS.PLAYER_REACH + WS.REACH_TOLERANCE:
+	# Distance au point le plus proche du bloc, comme le rayon du client qui
+	# s'arrête sur la face touchée (le centre peut être 0,87 plus loin).
+	var eye := p.eye_position()
+	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
+	if eye.distance_to(nearest) > WS.PLAYER_REACH + WS.REACH_TOLERANCE:
 		return "trop loin"
 	return ""
 
@@ -230,13 +269,16 @@ func save_all() -> void:
 	if save == null or not is_instance_valid(world):
 		return
 	save.last_played_at = Time.get_datetime_string_from_system(true)
-	var err := save.store_to_disk()
-	if err == OK:
-		err = save.store_chunk_edits(world.edits)
+	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
+	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits)]
 	for id: int in players:
 		var p: ServerPlayer = players[id]
-		if err == OK:
-			err = save.store_player(p.key, p.to_dict())
+		errors.append(save.store_player(p.key, p.to_dict()))
+	var err := OK
+	for e in errors:
+		if e != OK:
+			err = e
+			break
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
 

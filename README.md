@@ -24,7 +24,7 @@ Ce qui existe :
 - Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire et la position dans `players/`. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
 - Menu : nom du monde, seed (vide = aléatoire, nombre, ou texte), Solo / Héberger / Rejoindre.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
-- Identité des joueurs provisoire : l'hôte est « hote », les autres « joueur_<n° de connexion> » (un joueur qui revient ne retrouve pas encore son inventaire). Les pseudos arrivent au jalon 3.
+- Identité des joueurs provisoire : l'hôte est « hote » ; chaque autre joueur garde un jeton aléatoire (`user://player_token.txt`) qui lui fait retrouver inventaire et position en revenant, même juste après un plantage (la nouvelle connexion remplace l'ancienne). Deux clients lancés sur la même machine partagent ce jeton : le second remplace le premier. Les pseudos arrivent au jalon 3.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
 ## Contrôles

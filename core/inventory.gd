@@ -16,6 +16,11 @@ func has(block_id: int, amount: int = 1) -> bool:
 	return get_count(block_id) >= amount
 
 
+## Vrai si `amount` blocs peuvent être ajoutés sans dépasser WS.STACK_MAX.
+func can_add(block_id: int, amount: int = 1) -> bool:
+	return Blocks.is_placeable(block_id) and get_count(block_id) + amount <= WS.STACK_MAX
+
+
 ## Ajoute des blocs. Renvoie la quantité réellement ajoutée (limite WS.STACK_MAX).
 func add(block_id: int, amount: int = 1) -> int:
 	if not Blocks.is_placeable(block_id) or amount <= 0:

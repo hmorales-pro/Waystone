@@ -101,8 +101,10 @@ func try_break() -> bool:
 	var pos: Vector3i = target
 	if pos.y < WS.MIN_BREAKABLE_Y:
 		return false
+	if not player.inventory.can_add(Blocks.drop_of(_world().get_block(pos))):
+		return false # inventaire plein : le serveur refuserait
 	_predict(pos, Blocks.AIR)
-	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos)
+	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	return true
 
 
@@ -117,7 +119,7 @@ func try_place() -> bool:
 	if player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
 		return false # on ne s'emmure pas soi-même
 	_predict(pos, block)
-	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block)
+	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
 	return true
 
 

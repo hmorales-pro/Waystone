@@ -29,7 +29,7 @@ func _ready() -> void:
 			quit_to_menu()
 			return
 	# La scène est prête : on demande au serveur d'entrer dans la partie.
-	server.request_join.rpc_id(WS.SERVER_PEER_ID)
+	server.request_join.rpc_id(WS.SERVER_PEER_ID, Session.get_player_token())
 
 
 func _notification(what: int) -> void:

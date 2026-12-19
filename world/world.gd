@@ -11,6 +11,10 @@ signal block_changed(pos: Vector3i, block_id: int)
 var shape: WorldShape
 var edits := ChunkEdits.new()
 var _tool: VoxelTool
+## Blocs modifiés alors que leur chunk n'était pas chargé : s'il était en cours
+## de génération (le thread a déjà copié les modifications), il arrive sans ce
+## changement. On le réapplique quand le chunk apparaît. pos -> heure (ms).
+var _pending := {}
 
 
 func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
@@ -75,4 +79,32 @@ func apply_block_change(pos: Vector3i, block_id: int) -> void:
 	edits.set_block(pos, block_id, shape.block_at(pos.x, pos.y, pos.z))
 	if is_block_loaded(pos):
 		_tool.set_voxel(pos, block_id)
+		_pending.erase(pos)
+	else:
+		_pending[pos] = Time.get_ticks_msec()
 	block_changed.emit(pos, block_id)
+
+
+func _process(_delta: float) -> void:
+	if not _pending.is_empty():
+		_apply_pending()
+
+
+## Réapplique les modifications faites pendant la génération de leur chunk.
+## Un chunk qui ne se charge pas : la génération lira le registre, on oublie.
+func _apply_pending() -> void:
+	var now := Time.get_ticks_msec()
+	for pos: Vector3i in _pending.keys():
+		if is_block_loaded(pos):
+			var wanted := edits.get_block(pos)
+			if wanted < 0:
+				wanted = shape.block_at(pos.x, pos.y, pos.z)
+			if _tool.get_voxel(pos) != wanted:
+				_tool.set_voxel(pos, wanted)
+			_pending.erase(pos)
+		elif now - int(_pending[pos]) > int(WS.PENDING_EDIT_TIMEOUT * 1000.0):
+			_pending.erase(pos)
+
+
+func get_pending_count() -> int:
+	return _pending.size()

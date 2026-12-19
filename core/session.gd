@@ -17,6 +17,26 @@ var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
 var last_error := ""
+var _player_token := ""
+
+const PLAYER_TOKEN_FILE := "user://player_token.txt"
+
+
+## Jeton aléatoire qui identifie ce joueur auprès des serveurs qu'il rejoint
+## (pour retrouver son inventaire). Créé une fois puis gardé dans user://.
+## Provisoire : le jalon 3 le remplacera par un pseudo.
+func get_player_token() -> String:
+	if not _player_token.is_empty():
+		return _player_token
+	var stored := FileAccess.get_file_as_string(PLAYER_TOKEN_FILE).strip_edges()
+	if PlayerToken.is_valid(stored):
+		_player_token = stored
+		return _player_token
+	_player_token = PlayerToken.generate()
+	var f := FileAccess.open(PLAYER_TOKEN_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(_player_token)
+	return _player_token
 
 
 func is_server() -> bool:

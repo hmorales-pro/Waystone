@@ -138,18 +138,29 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 		return OK
 	var err := DirAccess.make_dir_recursive_absolute(chunks_dir())
 	if err != OK:
+		edits.mark_dirty(dirty) # on réessaiera à la prochaine sauvegarde
 		return err
-	for chunk in dirty:
+	for i in dirty.size():
+		var chunk := dirty[i]
 		var path := chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
 		if not edits.has_chunk(chunk):
 			if FileAccess.file_exists(path):
-				DirAccess.remove_absolute(path)
+				err = DirAccess.remove_absolute(path)
+				if err != OK:
+					edits.mark_dirty(dirty.slice(i))
+					return err
 			continue
 		var f := FileAccess.open(path, FileAccess.WRITE)
 		if f == null:
+			# Les chunks pas encore écrits restent à sauvegarder.
+			edits.mark_dirty(dirty.slice(i))
 			return FileAccess.get_open_error()
 		f.store_buffer(edits.encode_chunk(chunk))
+		err = f.get_error() # disque plein, etc.
 		f.close()
+		if err != OK:
+			edits.mark_dirty(dirty.slice(i))
+			return err
 	return OK
 
 

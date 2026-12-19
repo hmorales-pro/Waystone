@@ -126,7 +126,15 @@ const MIN_BREAKABLE_Y := 1
 const STACK_MAX := 999
 ## Fréquence (Hz) d'envoi de la position du joueur au serveur.
 const POSITION_REPORT_RATE := 10.0
-## Au-delà de cette vitesse (blocs/s), le serveur ignore un saut de position.
+## Temps maximal pris en compte entre deux positions reçues (s).
+const MAX_REPORT_GAP := 1.0
+## Jeton d'identité du client (sauvegarde du joueur) : longueur autorisée.
+const PLAYER_TOKEN_MIN_LENGTH := 8
+const PLAYER_TOKEN_MAX_LENGTH := 32
+## Un bloc modifié pendant que son chunk se génère est réappliqué au chargement,
+## pendant au plus ce délai (s).
+const PENDING_EDIT_TIMEOUT := 30.0
+## Au-delà de cette vitesse (blocs/s), le serveur bride un saut de position.
 const MAX_REPORTED_SPEED := 60.0
 
 # --- Sauvegarde automatique ------------------------------------------------------

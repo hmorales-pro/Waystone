@@ -4,7 +4,8 @@ extends SceneTree
 ##   godot --headless --path . -s tests/net_peer.gd -- --role=client
 ## L'hôte casse un bloc avant l'arrivée du client ; le client doit le voir
 ## cassé (modifications envoyées avec la seed), puis casse un bloc à son tour,
-## que l'hôte doit voir. Code de sortie 0 = réussi.
+## que l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
+## retrouver son inventaire (même jeton = même joueur). Code de sortie 0 = réussi.
 
 const WORLD := "__test_reseau"
 const SEED := 424242
@@ -92,6 +93,24 @@ func _run_host() -> void:
 			client_inv = _game.server.players[id].inventory
 	if client_inv == null or client_inv.is_empty():
 		return _fail("l'inventaire du client côté serveur est vide")
+	var client_key := ""
+	for id: int in _game.server.players:
+		if id != WS.SERVER_PEER_ID:
+			client_key = _game.server.players[id].key
+	# Le client part puis revient.
+	t0 = Time.get_ticks_msec()
+	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.server.players.size() != 1:
+		return _fail("le départ du client n'a pas été vu")
+	_log("le client est parti (clé %s)" % client_key)
+	t0 = Time.get_ticks_msec()
+	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	for id: int in _game.server.players:
+		if id != WS.SERVER_PEER_ID and _game.server.players[id].key != client_key:
+			return _fail("le client revenu a la clé %s au lieu de %s" % [_game.server.players[id].key, client_key])
+	_log("le client est revenu avec la même clé")
 	# Laisser au client le temps de finir ses vérifications.
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < 10000:
@@ -104,14 +123,9 @@ func _run_host() -> void:
 
 
 func _run_client() -> void:
-	if _session.join(WS.DEFAULT_ADDRESS, PORT) != OK:
-		return _fail("connexion impossible")
-	var t0 := Time.get_ticks_msec()
-	while root.multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED \
-			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
-		await process_frame
-	if root.multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+	if not await _connect():
 		return _fail("pas connecté à l'hôte")
+	var t0: int
 	_log("connecté (peer %d)" % root.multiplayer.get_unique_id())
 	var player := await _start_game()
 	if player == null or player.waiting_for_terrain:
@@ -126,7 +140,7 @@ func _run_client() -> void:
 
 	var mine := client_target(world.shape)
 	var before := world.get_block(mine)
-	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, mine)
+	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, mine, _game.local_player.global_position)
 	if world.get_block(mine) != before:
 		return _fail("pas de prédiction attendue avant la réponse (appel direct au serveur)")
 	t0 = Time.get_ticks_msec()
@@ -136,10 +150,34 @@ func _run_client() -> void:
 		return _fail("inventaire non reçu du serveur")
 	if world.get_block(mine) != Blocks.AIR:
 		return _fail("le bloc cassé n'a pas été confirmé côté client")
-	_log("bloc cassé et inventaire reçu : RÉUSSI")
+	_log("bloc cassé et inventaire reçu")
+	_game.free()
+	_session.stop()
+
+	# Reconnexion : nouveau n° de connexion, mais même jeton.
+	await process_frame
+	if not await _connect():
+		return _fail("reconnexion impossible")
+	_log("reconnecté (peer %d)" % root.multiplayer.get_unique_id())
+	player = await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur n'a pas atterri après reconnexion")
+	if _game.inventory.get_count(Blocks.drop_of(before)) != 1:
+		return _fail("inventaire perdu à la reconnexion")
+	_log("inventaire retrouvé après reconnexion : RÉUSSI")
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+func _connect() -> bool:
+	if _session.join(WS.DEFAULT_ADDRESS, PORT) != OK:
+		return false
+	var t0 := Time.get_ticks_msec()
+	while root.multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	return root.multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
 
 
 func _remove_world() -> void:
