@@ -7,7 +7,9 @@ extends SceneTree
 ## identique (empreinte). Chacun voit l'autre avec son pseudo ; l'hôte se
 ## déplace, le client voit son personnage suivre. Le client casse un bloc, que
 ## l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
-## retrouver son inventaire (même pseudo et même jeton). Code de sortie 0 = réussi.
+## retrouver son inventaire (même pseudo et même jeton). L'hôte appelle aussi
+## un radeau avant l'arrivée du client puis le fait naviguer : le client doit le
+## voir à son arrivée, puis le voir bouger. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -19,10 +21,14 @@ const WORLD := "__test_reseau"
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
+## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
+const FAKE_DRIVER := 4242
 
 var _role := ""
 var _session: Node
 var _game: Node
+## Vrai une fois que le barreur simulé de l'hôte a fini.
+var _raft_drive_done := false
 
 
 func _initialize() -> void:
@@ -85,7 +91,11 @@ func _run_host() -> void:
 	var mine := host_target(world.shape)
 	if _game.server.handle_break(WS.SERVER_PEER_ID, mine) != "":
 		return _fail("l'hôte ne peut pas casser %s" % mine)
-	_log("bloc cassé par l'hôte : %s ; en attente du client…" % mine)
+	_log("bloc cassé par l'hôte : %s" % mine)
+	var raft_id := _summon_host_raft(player)
+	if raft_id == 0:
+		return _fail("l'hôte n'a pas pu appeler de radeau")
+	_log("radeau %d appelé ; en attente du client…" % raft_id)
 
 	var t0 := Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -93,10 +103,10 @@ func _run_host() -> void:
 	if _game.server.players.size() < 2:
 		return _fail("le client n'est pas entré dans la partie")
 	# L'hôte s'envole un peu plus loin : le client doit voir son personnage suivre.
-	player.flying = true
-	player.velocity = Vector3.ZERO
-	player.global_position = world.shape.find_spawn_point() + HOST_MOVE
+	_teleport_host(player, world.shape.find_spawn_point() + HOST_MOVE)
 	_log("l'hôte s'est déplacé en %s" % player.global_position)
+	# Un barreur simulé fait avancer le radeau, en parallèle de la suite.
+	_drive_host_raft(raft_id)
 
 	var theirs := client_target(world.shape)
 	t0 = Time.get_ticks_msec()
@@ -146,6 +156,8 @@ func _run_host() -> void:
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < 10000:
 		await process_frame
+	while not _raft_drive_done:
+		await process_frame
 	_log("RÉUSSI")
 	_game.free()
 	_session.stop()
@@ -183,6 +195,20 @@ func _run_client() -> void:
 		return _fail("le personnage de l'hôte n'a pas suivi (%s au lieu de %s)" % [host_avatar.position, expected])
 	_log("le client voit « %s » se déplacer" % HOST_NICK)
 
+	# Le radeau de l'hôte, reçu à l'arrivée, puis qui avance.
+	if _game.rafts.size() != 1:
+		return _fail("le client devrait voir 1 radeau, il en voit %d" % _game.rafts.size())
+	var raft: Raft = _game.rafts.values()[0]
+	if raft.owner_name != HOST_NICK:
+		return _fail("radeau au nom de « %s »" % raft.owner_name)
+	var raft_seen := raft.global_position
+	t0 = Time.get_ticks_msec()
+	while raft.global_position.distance_to(raft_seen) < 2.0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if raft.global_position.distance_to(raft_seen) < 2.0:
+		return _fail("le radeau de l'hôte ne bouge pas côté client")
+	_log("le client voit le radeau de l'hôte avancer")
+
 	var mine := client_target(world.shape)
 	var before := world.get_block(mine)
 	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, mine, _game.local_player.global_position)
@@ -213,6 +239,47 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Appelle le radeau de l'hôte sur l'eau la plus proche du point d'apparition
+## (en passant par le serveur, comme un vrai joueur). Renvoie son numéro, ou 0.
+func _summon_host_raft(player: Player) -> int:
+	var server: GameServer = _game.server
+	var spot: Variant = server.vehicles.find_open_water(player.global_position, 6.0)
+	if spot == null:
+		return 0
+	_teleport_host(player, spot + Vector3(0, 4, 4))
+	if server.handle_summon_raft(WS.SERVER_PEER_ID, spot, 0.0) != "":
+		return 0
+	return server.vehicles.raft_of_owner(server.get_player(WS.SERVER_PEER_ID).key).id
+
+
+## Un barreur simulé fait avancer le radeau pendant deux secondes (lancé sans
+## attendre : le reste du test continue pendant ce temps).
+func _drive_host_raft(raft_id: int) -> void:
+	var vm: VehicleManager = _game.server.vehicles
+	var raft_data: VehicleManager.RaftData = vm.rafts[raft_id]
+	var raft_start := raft_data.position
+	raft_data.driver_peer = FAKE_DRIVER
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 2000:
+		vm.set_input(FAKE_DRIVER, 1.0, 0.0, Time.get_ticks_msec())
+		await physics_frame
+	vm.stop_driving(FAKE_DRIVER)
+	if raft_data.position.distance_to(raft_start) < 2.0:
+		return _fail("le radeau de l'hôte n'a pas avancé")
+	_log("le radeau a avancé de %.1f blocs" % raft_data.position.distance_to(raft_start))
+	_raft_drive_done = true
+
+
+## Déplace l'hôte d'un coup (en vol), côté affichage et côté serveur.
+func _teleport_host(player: Player, pos: Vector3) -> void:
+	player.flying = true
+	player.velocity = Vector3.ZERO
+	player.global_position = pos
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	sp.position = pos
+	sp.start_tracking(Time.get_ticks_msec())
 
 
 func _connect() -> bool:

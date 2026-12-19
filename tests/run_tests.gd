@@ -45,6 +45,8 @@ func _run() -> void:
 	await _test_async("partie solo : affichage des autres joueurs", _test_solo_remote_players)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
+	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
+	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
 	_stop_game()
 
 	print("")
@@ -756,6 +758,180 @@ func _test_solo_reload() -> void:
 		check(Blocks.is_solid(w2.get_block(_placed_spot)), "le bloc posé est toujours là")
 	check(_game.inventory.to_dict() == expected_inv, "inventaire restauré")
 	check(p2.global_position.distance_to(last_pos) < 1.0, "le joueur réapparaît où il était (%s vs %s)" % [p2.global_position, last_pos])
+
+
+var _raft_spot := Vector3.ZERO
+
+
+## Cherche, en spirale autour du point d'apparition, un endroit où un radeau
+## flotte et peut avancer (vers -Z) d'au moins `run` blocs.
+## Place le joueur (et sa position côté serveur) d'un coup.
+func _teleport(player: Player, pos: Vector3) -> void:
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	sp.position = pos
+	sp.start_tracking(Time.get_ticks_msec())
+
+
+func _test_solo_raft() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var vm := server.vehicles
+	var me := WS.SERVER_PEER_ID
+	var spot: Variant = vm.find_open_water(player.global_position, 12.0)
+	check(spot != null, "de l'eau navigable trouvée près du point d'apparition")
+	if spot == null:
+		return
+	_raft_spot = spot
+	check(not vm.can_float_at(server.spawn_point, 0.0), "pas de radeau sur la terre ferme")
+	player.flying = true
+	_teleport(player, spot + Vector3(0, 4, 5))
+	await _frames(5)
+
+	# Appeler le radeau.
+	check(server.handle_summon_raft(me, spot + Vector3(40, 0, 0), 0.0) == "trop loin", "trop loin : refus")
+	check(server.handle_summon_raft(me, Vector3(NAN, 0, 0), 0.0) != "", "position invalide : refus")
+	check(server.handle_summon_raft(me, spot, 0.0) == "", "radeau appelé sur l'eau")
+	await _frames(2)
+	check(vm.rafts.size() == 1 and _game.rafts.size() == 1, "un radeau, côté serveur et affiché")
+	var raft: Raft = _game.rafts.values()[0]
+	check(raft.global_position.distance_to(Vector3(spot.x, Raft.float_height(), spot.z)) < 0.01, "posé à fleur d'eau")
+	check(raft.structure.get_block_count() == WS.RAFT_WIDTH * WS.RAFT_LENGTH, "pont de planches")
+	check(raft.get_child_count() > WS.RAFT_WIDTH * WS.RAFT_LENGTH, "maillage et collisions construits")
+	var deck_mesh: MeshInstance3D = null
+	for child in raft.get_children():
+		if child is MeshInstance3D:
+			deck_mesh = child
+	if deck_mesh != null:
+		var box: AABB = deck_mesh.get_global_transform() * deck_mesh.mesh.get_aabb()
+		check(box.position.y > WS.SEA_LEVEL - 1.0 and box.end.y > WS.SEA_LEVEL + 0.5,
+			"le pont dépasse de l'eau (maillage de %.2f à %.2f)" % [box.position.y, box.end.y])
+		check(box.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)), "maillage aux dimensions du radeau")
+		check(box.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.01, "maillage centré sur le radeau")
+	check(server.handle_summon_raft(me, spot + Vector3(0, 0, -1), 0.0) == "", "le rappeler le déplace")
+	check(vm.rafts.size() == 1, "toujours un seul radeau par joueur")
+	var other := VehicleManager.RaftData.new()
+	other.id = 9998
+	other.owner_key = "j_quelqu_un"
+	other.position = spot + Vector3(0, 0, -(WS.RAFT_MIN_SPACING - 1.0))
+	vm.rafts[other.id] = other
+	check(server.handle_summon_raft(me, spot, 0.0)
+		== "trop près d'un autre radeau", "pas d'appel collé à un autre radeau")
+	vm.rafts.erase(other.id)
+	server.handle_summon_raft(me, spot, 0.0)
+	await _frames(2)
+
+	# Prendre la barre (trop loin, puis à côté).
+	_teleport(player, spot + Vector3(0, 4, 9))
+	check(server.handle_drive(me, raft.raft_id) == "trop loin du radeau", "barre : trop loin")
+	check(server.handle_drive(me, 999) == "radeau inconnu", "barre : radeau inconnu")
+	player.flying = false
+	_teleport(player, raft.seat_global_position())
+	check(server.handle_drive(me, raft.raft_id) == "", "on prend la barre")
+	await _frames(2)
+	check(player.driving_raft == raft, "le joueur sait qu'il tient la barre")
+	check(server.handle_summon_raft(me, spot, 0.0) != "", "pas d'appel pendant qu'on tient la barre")
+
+	# Naviguer : la touche « avancer » devient une consigne pour le radeau.
+	var start: Vector3 = vm.rafts[raft.raft_id].position
+	Input.action_press("move_forward")
+	await _frames(150)
+	Input.action_release("move_forward")
+	var data: VehicleManager.RaftData = vm.rafts[raft.raft_id]
+	check(start.z - data.position.z > 3.0, "le radeau avance vers l'avant (%.1f blocs)" % (start.z - data.position.z))
+	check(absf(data.position.y - Raft.float_height()) < 0.001, "et reste à fleur d'eau")
+	# Une fois le radeau arrêté (la décélération prend moins de deux secondes).
+	await _frames(150)
+	check(raft.global_position.distance_to(data.position) < 0.5, "l'affichage suit le serveur")
+	check(player.global_position.distance_to(raft.seat_global_position()) < 0.05, "le barreur reste à sa place")
+	Input.action_press("move_left")
+	await _frames(40)
+	Input.action_release("move_left")
+	check(data.yaw > 0.2, "Q fait tourner à gauche (%.2f rad)" % data.yaw)
+
+	# Lâcher la barre.
+	server.request_stop_driving.rpc_id(me)
+	await _frames(2)
+	check(player.driving_raft == null and data.driver_peer == 0, "barre lâchée")
+	await _frames(int(WS.RAFT_INPUT_TIMEOUT * 60) + 120)
+	check(absf(data.speed) < 0.05, "sans barreur, le radeau s'arrête")
+
+	# Échouer : la simulation refuse d'entrer sur la terre.
+	var beach := RaftDataProbe.new()
+	check(beach.run(vm, server.spawn_point), "un radeau poussé vers la terre s'arrête au bord")
+
+	# Passager : debout sur le pont pendant qu'un autre (simulé) barre.
+	_teleport(player, data.position + Vector3(0, 1.2, 0))
+	await _frames(30)
+	check(player.is_on_floor(), "le joueur tient debout sur le pont")
+	var before_player := player.global_position
+	var before_raft := data.position
+	data.driver_peer = 4242
+	for i in 90:
+		vm.set_input(4242, 1.0, 0.0, Time.get_ticks_msec())
+		await physics_frame
+	vm.stop_driving(4242)
+	await _frames(30)
+	var raft_moved := data.position - before_raft
+	var player_moved := player.global_position - before_player
+	check(raft_moved.length() > 1.0, "le radeau a bougé (%.1f)" % raft_moved.length())
+	check(Vector2(player_moved.x, player_moved.z).distance_to(Vector2(raft_moved.x, raft_moved.z)) < 0.6,
+		"le passager est emporté avec lui (%s / %s)" % [player_moved, raft_moved])
+
+
+## Sonde : un radeau placé dans l'eau la plus proche d'un point de terre, poussé
+## vers la terre, doit s'arrêter avant.
+class RaftDataProbe:
+	func run(vm: VehicleManager, land: Vector3) -> bool:
+		# Partir de la terre et reculer vers l'eau le long de +Z (puis des autres axes).
+		for dir: Vector3 in [Vector3.BACK, Vector3.FORWARD, Vector3.LEFT, Vector3.RIGHT]:
+			var p := Vector3(land.x, Raft.float_height(), land.z)
+			for i in 600:
+				p += dir
+				if vm.can_float_at(p, 0.0):
+					break
+			if not vm.can_float_at(p, 0.0):
+				continue
+			# S'éloigner un peu du bord pour avoir de l'élan.
+			for i in 8:
+				if not vm.can_float_at(p + dir, 0.0):
+					break
+				p += dir
+			var r := VehicleManager.RaftData.new()
+			r.id = 9999
+			r.position = p
+			# Le cap qui pointe vers la terre (direction -dir).
+			r.yaw = atan2(dir.x, dir.z)
+			r.driver_peer = 4243
+			vm.rafts[r.id] = r
+			for i in 600:
+				vm.set_input(4243, 1.0, 0.0, Time.get_ticks_msec())
+				vm.step(1.0 / 30.0, Time.get_ticks_msec())
+			var ok := vm.can_float_at(r.position, r.yaw) and r.speed == 0.0 \
+				and r.position.distance_to(p) > 2.0
+			vm.rafts.erase(r.id)
+			return ok
+		return false
+
+
+func _test_solo_raft_reload() -> void:
+	var raft_count: int = _game.server.vehicles.rafts.size()
+	check(raft_count == 1, "un radeau avant de quitter")
+	var pos: Vector3 = _game.server.vehicles.rafts.values()[0].position
+	_stop_game()
+	await process_frame
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	await _frames(2)
+	check(_game.server.vehicles.rafts.size() == 1, "radeau rechargé côté serveur")
+	check(_game.rafts.size() == 1, "et affiché")
+	if _game.rafts.size() == 1:
+		var r: Raft = _game.rafts.values()[0]
+		check(r.global_position.distance_to(pos) < 0.01, "à la même place")
+		check(r.driver_peer == 0, "sans barreur")
 
 
 # --- Utilitaires -------------------------------------------------------------

@@ -13,7 +13,7 @@ const WORLDGEN_VERSION := 1
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change.
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 
 # --- Monde ------------------------------------------------------------------
 
@@ -141,6 +141,31 @@ const PENDING_EDIT_TIMEOUT := 30.0
 ## Au-delà de cette vitesse (blocs/s), le serveur bride un saut de position.
 const MAX_REPORTED_SPEED := 60.0
 
+# --- Radeau (jalon 4) -------------------------------------------------------------
+## Taille du pont en blocs : largeur (x) et longueur (z, vers l'avant = -z).
+const RAFT_WIDTH := 3
+const RAFT_LENGTH := 4
+## Partie du radeau sous l'eau (blocs) : le dessous est à SEA_LEVEL - RAFT_DRAFT.
+const RAFT_DRAFT := 0.35
+## Vitesse maximale (blocs/s), accélération (blocs/s²), rotation (rad/s).
+const RAFT_SPEED := 5.0
+const RAFT_ACCELERATION := 3.0
+const RAFT_TURN_SPEED := 1.0
+## Distance max (depuis les yeux) pour appeler son radeau sur l'eau visée.
+const RAFT_SUMMON_REACH := 10.0
+## Distance max (joueur → centre du radeau) pour prendre la barre.
+const RAFT_BOARD_DISTANCE := 3.5
+## Sans consigne du barreur pendant ce délai (s), le radeau lâche les gaz.
+const RAFT_INPUT_TIMEOUT := 0.5
+## Écart minimal entre les centres de deux radeaux (blocs).
+const RAFT_MIN_SPACING := 5.0
+## Pas (blocs) des points testés sous le radeau pour vérifier qu'il flotte.
+const RAFT_FOOTPRINT_STEP := 0.5
+## Place du barreur : à l'arrière du pont (distance au centre, blocs).
+const RAFT_SEAT_BACK := 1.2
+## Lissage de l'affichage du radeau (plus grand = suit plus vite).
+const RAFT_SMOOTHING := 10.0
+
 # --- Sauvegarde automatique ------------------------------------------------------
 
 ## Intervalle (s) entre deux sauvegardes automatiques côté serveur.
@@ -175,6 +200,8 @@ const NOTIFICATION_DURATION := 5.0
 const NOTIFICATION_WIDTH := 420.0
 ## Marge de l'interface par rapport aux bords de l'écran (px).
 const HUD_MARGIN := 16.0
+## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
+const HINT_BOTTOM_OFFSET := 120.0
 
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2

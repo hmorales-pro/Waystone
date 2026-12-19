@@ -1,0 +1,107 @@
+class_name Raft
+extends AnimatableBody3D
+## Un radeau : structure de blocs (BlockStructure) qui flotte et se déplace.
+## Ce nœud sert à l'affichage et aux collisions, chez tous les joueurs (hôte
+## compris). C'est le serveur (VehicleManager) qui calcule où il est ; ici on
+## suit en douceur l'état reçu. Comme c'est un AnimatableBody3D déplacé dans
+## _physics_process, les joueurs debout dessus sont emportés.
+##
+## Origine du nœud : centre du pont, au niveau du dessous des planches.
+## Avant du radeau : -Z local (comme le joueur).
+
+var raft_id := 0
+var owner_name := ""
+## Joueur à la barre (peer id), 0 si personne.
+var driver_peer := 0
+var structure: BlockStructure
+var _target_position := Vector3.ZERO
+var _target_yaw := 0.0
+var _has_state := false
+
+
+func setup(p_id: int, p_owner_name: String) -> void:
+	raft_id = p_id
+	owner_name = p_owner_name
+	name = "Radeau_%d" % raft_id
+	sync_to_physics = true
+	structure = make_structure()
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.mesh = structure.build_mesh()
+	mesh_instance.position = structure.mesh_offset() + local_offset()
+	add_child(mesh_instance)
+	for cs in structure.build_collision_shapes():
+		cs.position += local_offset()
+		add_child(cs)
+
+
+## Les blocs du radeau simple : un pont de planches.
+static func make_structure() -> BlockStructure:
+	var s := BlockStructure.new()
+	for x in WS.RAFT_WIDTH:
+		for z in WS.RAFT_LENGTH:
+			s.set_block(Vector3i(x, 0, z), Blocks.PLANKS)
+	return s
+
+
+## Décalage des cellules pour que l'origine soit au centre du pont.
+static func local_offset() -> Vector3:
+	return Vector3(-WS.RAFT_WIDTH / 2.0, 0.0, -WS.RAFT_LENGTH / 2.0)
+
+
+## Hauteur de l'origine d'un radeau qui flotte.
+static func float_height() -> float:
+	return WS.SEA_LEVEL - WS.RAFT_DRAFT
+
+
+## Direction de l'avant pour un cap `yaw`.
+static func forward_of(yaw: float) -> Vector3:
+	return Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+
+## Points (dans le monde, en x/z) sous le radeau placé en `pos` avec le cap
+## `yaw` : on vérifie qu'il y a de l'eau sous chacun.
+static func footprint(pos: Vector3, yaw: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var basis := Basis(Vector3.UP, yaw)
+	var hw := WS.RAFT_WIDTH / 2.0
+	var hl := WS.RAFT_LENGTH / 2.0
+	var x := -hw
+	while x <= hw + 0.001:
+		var z := -hl
+		while z <= hl + 0.001:
+			var p := pos + basis * Vector3(x, 0.0, z)
+			out.append(Vector2(p.x, p.z))
+			z += WS.RAFT_FOOTPRINT_STEP
+		x += WS.RAFT_FOOTPRINT_STEP
+	return out
+
+
+## Place du barreur (pieds), dans le monde.
+func seat_global_position() -> Vector3:
+	return global_transform * Vector3(0.0, 1.0, WS.RAFT_SEAT_BACK)
+
+
+## Nouvel état reçu du serveur : [id, position, yaw, driver_peer].
+func set_state(state: Array, snap: bool = false) -> void:
+	if state.size() < 4:
+		return
+	_target_position = state[1]
+	_target_yaw = state[2]
+	driver_peer = state[3]
+	if snap or not _has_state:
+		# Avec sync_to_physics, une position donnée par le code n'est appliquée
+		# qu'au pas de physique suivant : pour placer d'un coup, on coupe la
+		# synchronisation le temps de l'affectation.
+		sync_to_physics = false
+		global_transform = Transform3D(Basis(Vector3.UP, _target_yaw), _target_position)
+		sync_to_physics = true
+	_has_state = true
+
+
+func _physics_process(delta: float) -> void:
+	if not _has_state:
+		return
+	var t := 1.0 - exp(-WS.RAFT_SMOOTHING * delta)
+	var yaw := lerp_angle(global_rotation.y, _target_yaw, t)
+	var pos := global_position.lerp(_target_position, t)
+	global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)

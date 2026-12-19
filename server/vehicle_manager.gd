@@ -1,0 +1,218 @@
+class_name VehicleManager
+extends RefCounted
+## Radeaux côté serveur : c'est ici qu'ils existent vraiment (position, cap,
+## barreur). Les nœuds Raft chez les joueurs ne font qu'afficher l'état envoyé.
+##
+## Règles :
+## - un radeau par joueur pour l'instant (pas encore de fabrication) : l'appeler
+##   à nouveau le déplace ;
+## - il ne se pose et n'avance que sur l'eau (sous tout son pont) ;
+## - un seul barreur, qui doit être à côté pour prendre la barre.
+
+class RaftData:
+	var id := 0
+	var owner_key := ""
+	var owner_name := ""
+	var position := Vector3.ZERO
+	var yaw := 0.0
+	var speed := 0.0
+	var throttle := 0.0
+	var turn := 0.0
+	var driver_peer := 0
+	var last_input_ms := 0
+
+	func state() -> Array:
+		return [id, position, yaw, driver_peer]
+
+
+var world: World
+var rafts := {} # id -> RaftData
+var _next_id := 1
+
+
+func _init(p_world: World) -> void:
+	world = p_world
+
+
+func get_raft(id: int) -> RaftData:
+	return rafts.get(id)
+
+
+func raft_of_owner(owner_key: String) -> RaftData:
+	for id: int in rafts:
+		if rafts[id].owner_key == owner_key:
+			return rafts[id]
+	return null
+
+
+func raft_driven_by(peer_id: int) -> RaftData:
+	for id: int in rafts:
+		if rafts[id].driver_peer == peer_id:
+			return rafts[id]
+	return null
+
+
+func states() -> Array:
+	var out: Array = []
+	for id: int in rafts:
+		out.append(rafts[id].state())
+	return out
+
+
+## Vrai si un radeau placé là flotte : de l'eau sous chaque point du pont, et
+## rien de solide au niveau du pont.
+func can_float_at(pos: Vector3, yaw: float) -> bool:
+	for p in Raft.footprint(pos, yaw):
+		var x := floori(p.x)
+		var z := floori(p.y)
+		if not WorldShape.is_inside(x, z):
+			return false
+		if world.get_block(Vector3i(x, WS.SEA_LEVEL - 1, z)) != Blocks.WATER:
+			return false
+		if Blocks.is_solid(world.get_block(Vector3i(x, WS.SEA_LEVEL, z))):
+			return false
+	return true
+
+
+## Cherche, en spirale autour de `center`, un point d'eau où un radeau tient
+## cap au nord et peut avancer de `run` blocs. Renvoie null si rien trouvé.
+## Sert aux tests et aux captures d'écran.
+func find_open_water(center: Vector3, run: float) -> Variant:
+	var step := 8
+	for r in range(0, WS.WORLD_SIZE / 2, step):
+		for i in range(-r, r + 1, step):
+			for c: Vector2i in [Vector2i(i, -r), Vector2i(i, r), Vector2i(-r, i), Vector2i(r, i)]:
+				var p := Vector3(floorf(center.x) + 0.5 + c.x, Raft.float_height(), floorf(center.z) + 0.5 + c.y)
+				if can_float_at(p, 0.0) and can_float_at(p + Vector3(0, 0, -run), 0.0) \
+						and can_float_at(p + Vector3(0, 0, -run / 2.0), 0.0):
+					return p
+	return null
+
+
+func _too_close_to_another(pos: Vector3, except_id: int) -> bool:
+	for id: int in rafts:
+		if id != except_id and Vector2(pos.x, pos.z).distance_to(
+				Vector2(rafts[id].position.x, rafts[id].position.z)) < WS.RAFT_MIN_SPACING:
+			return true
+	return false
+
+
+## Le joueur appelle son radeau sur l'eau en `point` (cap `yaw`). Renvoie ""
+## et le radeau, ou la raison du refus.
+func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
+	if not point.is_finite() or not is_finite(yaw):
+		return ["position invalide", null]
+	var pos := Vector3(point.x, Raft.float_height(), point.z)
+	if player.eye_position().distance_to(Vector3(point.x, WS.SEA_LEVEL, point.z)) > WS.RAFT_SUMMON_REACH:
+		return ["trop loin", null]
+	var raft := raft_of_owner(player.key)
+	if raft != null and raft.driver_peer != 0 and raft.driver_peer != player.peer_id:
+		return ["ton radeau est à la barre de quelqu'un d'autre", null]
+	if not can_float_at(pos, yaw):
+		return ["pas assez d'eau ici pour le radeau", null]
+	if _too_close_to_another(pos, raft.id if raft != null else 0):
+		return ["trop près d'un autre radeau", null]
+	if raft == null:
+		raft = RaftData.new()
+		raft.id = _next_id
+		_next_id += 1
+		raft.owner_key = player.key
+		raft.owner_name = player.nickname
+		rafts[raft.id] = raft
+	raft.position = pos
+	raft.yaw = wrapf(yaw, -PI, PI)
+	raft.speed = 0.0
+	return ["", raft]
+
+
+## Le joueur prend la barre du radeau `raft_id`.
+func start_driving(player: ServerPlayer, raft_id: int) -> String:
+	var raft := get_raft(raft_id)
+	if raft == null:
+		return "radeau inconnu"
+	if raft.driver_peer != 0 and raft.driver_peer != player.peer_id:
+		return "quelqu'un est déjà à la barre"
+	if Vector2(player.position.x, player.position.z).distance_to(Vector2(raft.position.x, raft.position.z)) \
+			> WS.RAFT_BOARD_DISTANCE or absf(player.position.y - raft.position.y) > WS.RAFT_BOARD_DISTANCE:
+		return "trop loin du radeau"
+	stop_driving(player.peer_id)
+	raft.driver_peer = player.peer_id
+	raft.throttle = 0.0
+	raft.turn = 0.0
+	raft.last_input_ms = Time.get_ticks_msec()
+	return ""
+
+
+## Lâche la barre. Renvoie l'id du radeau lâché, ou 0.
+func stop_driving(peer_id: int) -> int:
+	var raft := raft_driven_by(peer_id)
+	if raft == null:
+		return 0
+	raft.driver_peer = 0
+	raft.throttle = 0.0
+	raft.turn = 0.0
+	return raft.id
+
+
+## Consignes du barreur : avancer/reculer et tourner, entre -1 et 1.
+func set_input(peer_id: int, throttle: float, turn: float, now_ms: int) -> void:
+	var raft := raft_driven_by(peer_id)
+	if raft == null or not is_finite(throttle) or not is_finite(turn):
+		return
+	raft.throttle = clampf(throttle, -1.0, 1.0)
+	raft.turn = clampf(turn, -1.0, 1.0)
+	raft.last_input_ms = now_ms
+
+
+## Avance la simulation. Renvoie vrai si un radeau a bougé.
+func step(delta: float, now_ms: int) -> bool:
+	var moved := false
+	for id: int in rafts:
+		var r: RaftData = rafts[id]
+		if r.driver_peer == 0 or now_ms - r.last_input_ms > int(WS.RAFT_INPUT_TIMEOUT * 1000.0):
+			r.throttle = 0.0
+			r.turn = 0.0
+		r.speed = move_toward(r.speed, r.throttle * WS.RAFT_SPEED, WS.RAFT_ACCELERATION * delta)
+		if r.turn != 0.0:
+			var new_yaw := wrapf(r.yaw + r.turn * WS.RAFT_TURN_SPEED * delta, -PI, PI)
+			if can_float_at(r.position, new_yaw):
+				r.yaw = new_yaw
+				moved = true
+		if absf(r.speed) > 0.001:
+			var new_pos := r.position + Raft.forward_of(r.yaw) * r.speed * delta
+			if can_float_at(new_pos, r.yaw):
+				r.position = new_pos
+				moved = true
+			else:
+				r.speed = 0.0 # échoué contre la rive : on s'arrête
+	return moved
+
+
+## Pour la sauvegarde (rafts.json).
+func to_save() -> Array:
+	var out: Array = []
+	for id: int in rafts:
+		var r: RaftData = rafts[id]
+		out.append({"id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
+			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw})
+	return out
+
+
+func load_save(data: Array) -> void:
+	rafts.clear()
+	for entry in data:
+		if not entry is Dictionary:
+			continue
+		var p: Array = entry.get("position", [])
+		if p.size() != 3:
+			continue
+		var r := RaftData.new()
+		r.id = int(entry.get("id", 0))
+		r.owner_key = str(entry.get("owner_key", ""))
+		r.owner_name = str(entry.get("owner_name", ""))
+		r.position = Vector3(float(p[0]), Raft.float_height(), float(p[2]))
+		r.yaw = float(entry.get("yaw", 0.0))
+		if r.id <= 0 or r.owner_key.is_empty() or rafts.has(r.id):
+			continue
+		rafts[r.id] = r
+		_next_id = maxi(_next_id, r.id + 1)

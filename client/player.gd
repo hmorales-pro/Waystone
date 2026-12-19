@@ -12,6 +12,10 @@ signal landed_first_time
 var server: GameServer
 ## Copie locale de l'inventaire (le serveur fait foi).
 var inventory: Inventory
+## Nœud qui contient les radeaux (pour trouver le plus proche).
+var vehicles_root: Node3D
+## Radeau dont on tient la barre (confirmé par le serveur), sinon null.
+var driving_raft: Raft
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -23,6 +27,10 @@ var in_water := false
 var waiting_for_terrain := true
 var _landed_once := false
 var _report_timer := 0.0
+## Dernières consignes envoyées au serveur quand on tient la barre.
+var _sent_throttle := 0.0
+var _sent_turn := 0.0
+var _input_resend_timer := 0.0
 
 
 func _ready() -> void:
@@ -43,6 +51,61 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
 	elif event.is_action_pressed("toggle_fly") and is_mouse_captured():
 		flying = not flying
+	elif event.is_action_pressed("interact") and is_mouse_captured():
+		toggle_helm()
+	elif event.is_action_pressed("summon_raft") and is_mouse_captured():
+		summon_raft()
+
+
+## E : prendre la barre du radeau le plus proche, ou la lâcher.
+func toggle_helm() -> void:
+	if server == null:
+		return
+	if driving_raft != null:
+		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
+		return
+	var raft := nearest_raft()
+	if raft != null:
+		server.request_drive.rpc_id(WS.SERVER_PEER_ID, raft.raft_id)
+
+
+## B : appeler son radeau sur l'eau visée.
+func summon_raft() -> void:
+	if server != null:
+		server.request_summon_raft.rpc_id(WS.SERVER_PEER_ID, summon_point(), rotation.y)
+
+
+## Radeau assez proche pour prendre la barre, ou null.
+func nearest_raft() -> Raft:
+	if vehicles_root == null:
+		return null
+	var best: Raft = null
+	var best_d := INF
+	for child in vehicles_root.get_children():
+		var raft := child as Raft
+		if raft == null:
+			continue
+		var d := Vector2(global_position.x, global_position.z).distance_to(
+			Vector2(raft.global_position.x, raft.global_position.z))
+		if d <= WS.RAFT_BOARD_DISTANCE and absf(global_position.y - raft.global_position.y) <= WS.RAFT_BOARD_DISTANCE \
+				and d < best_d:
+			best = raft
+			best_d = d
+	return best
+
+
+## Point de la surface de l'eau visé (là où le regard croise le niveau de la
+## mer), ou à défaut un peu devant soi.
+func summon_point() -> Vector3:
+	var origin := camera.global_position
+	var dir := -camera.global_transform.basis.z
+	if dir.y < -0.01:
+		var t := (WS.SEA_LEVEL - origin.y) / dir.y
+		if t > 0.0 and t <= WS.RAFT_SUMMON_REACH:
+			return origin + dir * t
+	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
+	var p := global_position + flat * (WS.RAFT_LENGTH + 1.0)
+	return Vector3(p.x, WS.SEA_LEVEL, p.z)
 
 
 func is_mouse_captured() -> bool:
@@ -69,6 +132,10 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var captured := is_mouse_captured() or DisplayServer.get_name() == "headless"
+	if driving_raft != null:
+		_drive(captured, delta)
+		_report_position(delta)
+		return
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var jump := captured and Input.is_action_pressed("jump")
@@ -119,6 +186,26 @@ func _keep_inside_world() -> void:
 		waiting_for_terrain = true
 	if p != global_position:
 		global_position = p
+
+
+## À la barre : le joueur reste à sa place à l'arrière du radeau, et ses
+## touches de déplacement deviennent les consignes envoyées au serveur.
+func _drive(captured: bool, delta: float) -> void:
+	if not is_instance_valid(driving_raft):
+		driving_raft = null
+		return
+	velocity = Vector3.ZERO
+	global_position = driving_raft.seat_global_position()
+	var throttle := Input.get_axis("move_back", "move_forward") if captured else 0.0
+	var turn := Input.get_axis("move_right", "move_left") if captured else 0.0
+	# Envoyées à chaque changement, et répétées régulièrement : sans nouvelle
+	# consigne pendant WS.RAFT_INPUT_TIMEOUT, le serveur coupe les gaz.
+	_input_resend_timer -= delta
+	if throttle != _sent_throttle or turn != _sent_turn or _input_resend_timer <= 0.0:
+		_input_resend_timer = 1.0 / WS.POSITION_REPORT_RATE
+		_sent_throttle = throttle
+		_sent_turn = turn
+		server.request_raft_input.rpc_id(WS.SERVER_PEER_ID, throttle, turn)
 
 
 func _report_position(delta: float) -> void:

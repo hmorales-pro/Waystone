@@ -6,6 +6,7 @@ extends Node
 ## - Accueille les joueurs (pseudo + jeton) ou refuse en expliquant pourquoi.
 ## - Envoie à chaque joueur la seed et les modifications (pas le terrain).
 ## - Diffuse la position de chaque joueur à tous les autres.
+## - Fait vivre les radeaux (VehicleManager) et diffuse leur état.
 ## - Valide chaque action (casser, poser) puis la diffuse à tous.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
@@ -27,6 +28,7 @@ var spawn_point := Vector3.ZERO
 var players := {} # peer_id (int) -> ServerPlayer
 ## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
 var fingerprint := ""
+var vehicles: VehicleManager
 var _autosave_timer: Timer
 var _sync_timer: Timer
 
@@ -42,6 +44,8 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	world.setup(save.world_seed, edits)
 	spawn_point = world.shape.find_spawn_point()
 	fingerprint = world.shape.fingerprint()
+	vehicles = VehicleManager.new(world)
+	vehicles.load_save(save.load_rafts())
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point])
 
@@ -152,6 +156,7 @@ func _remove_player(peer_id: int) -> bool:
 		return false
 	save.store_player(p.key, p.to_dict())
 	players.erase(peer_id)
+	vehicles.stop_driving(peer_id)
 	for id: int in players:
 		game.receive_player_left.rpc_id(id, peer_id)
 	return true
@@ -191,6 +196,7 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		"look": [p.yaw, p.pitch],
 		"inventory": p.inventory.to_dict(),
 		"players": roster,
+		"rafts": _raft_entries(),
 	})
 	for id: int in players:
 		if id != peer_id:
@@ -254,6 +260,10 @@ func _take_over_key(key: String) -> int:
 
 ## Envoie à chaque joueur la position et le regard de tous les joueurs.
 func _broadcast_player_states() -> void:
+	if not vehicles.rafts.is_empty():
+		var raft_states := vehicles.states()
+		for id: int in players:
+			game.receive_rafts_state.rpc_id(id, raft_states)
 	if players.size() < 2:
 		return
 	var states: Array = []
@@ -261,6 +271,78 @@ func _broadcast_player_states() -> void:
 		states.append(players[id].network_state())
 	for id: int in players:
 		game.receive_players_state.rpc_id(id, states)
+
+
+func _physics_process(delta: float) -> void:
+	if is_running():
+		vehicles.step(delta, Time.get_ticks_msec())
+
+
+# --- Radeaux (RPC client -> serveur) ---------------------------------------------------
+
+## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
+@rpc("any_peer", "call_local", "reliable")
+func request_summon_raft(point: Vector3, yaw: float) -> void:
+	handle_summon_raft(_sender(), point, yaw)
+
+
+func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	if vehicles.raft_driven_by(peer_id) != null:
+		return _raft_refusal(peer_id, "lâche d'abord la barre")
+	var result := vehicles.summon(p, point, yaw)
+	if result[0] != "":
+		return _raft_refusal(peer_id, result[0])
+	var raft: VehicleManager.RaftData = result[1]
+	for id: int in players:
+		game.receive_raft_placed.rpc_id(id, raft.state(), raft.owner_name)
+	return ""
+
+
+## Le joueur prend la barre du radeau `raft_id`.
+@rpc("any_peer", "call_local", "reliable")
+func request_drive(raft_id: int) -> void:
+	handle_drive(_sender(), raft_id)
+
+
+func handle_drive(peer_id: int, raft_id: int) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := vehicles.start_driving(p, raft_id)
+	if refusal != "":
+		return _raft_refusal(peer_id, refusal)
+	game.receive_drive_status.rpc_id(peer_id, raft_id)
+	return ""
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_stop_driving() -> void:
+	var peer_id := _sender()
+	if vehicles.stop_driving(peer_id) != 0 and players.has(peer_id):
+		game.receive_drive_status.rpc_id(peer_id, 0)
+
+
+## Consignes du barreur (avancer/reculer, tourner), entre -1 et 1.
+@rpc("any_peer", "call_local", "unreliable_ordered")
+func request_raft_input(throttle: float, turn: float) -> void:
+	vehicles.set_input(_sender(), throttle, turn, Time.get_ticks_msec())
+
+
+func _raft_refusal(peer_id: int, reason: String) -> String:
+	if players.has(peer_id):
+		game.receive_message.rpc_id(peer_id, "Radeau : %s." % reason)
+	return reason
+
+
+func _raft_entries() -> Array:
+	var out: Array = []
+	for id: int in vehicles.rafts:
+		var r: VehicleManager.RaftData = vehicles.rafts[id]
+		out.append({"state": r.state(), "owner_name": r.owner_name})
+	return out
 
 
 func _sender() -> int:
@@ -378,7 +460,8 @@ func save_all() -> void:
 		return
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
-	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits)]
+	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits),
+		save.store_rafts(vehicles.to_save())]
 	for id: int in players:
 		var p: ServerPlayer = players[id]
 		errors.append(save.store_player(p.key, p.to_dict()))

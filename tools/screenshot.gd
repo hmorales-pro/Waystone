@@ -65,6 +65,33 @@ func _run() -> void:
 	await _shot("1c_autre_joueur")
 	player.rotate_y(PI / 2.0)
 
+	# Jalon 4 : le radeau, appelé sur l'eau la plus proche, vu de derrière.
+	var land_pos := player.global_position
+	var water: Variant = server.vehicles.find_open_water(land_pos, 6.0)
+	if water != null:
+		player.flying = true
+		_place(server, player, water + Vector3(0, 4.5, 7.5))
+		server.handle_summon_raft(me, water, 0.0)
+		player.head.rotation.x = -0.45
+		await _settle(240)
+		await _shot("1d_radeau")
+		# À la barre : vue depuis le siège, consignes de pilotage affichées.
+		var raft: Raft = game.rafts.values()[0]
+		player.flying = false
+		_place(server, player, raft.seat_global_position())
+		server.handle_drive(me, raft.raft_id)
+		player.head.rotation.x = -0.3
+		await _settle(60)
+		await _shot("1e_a_la_barre")
+		server.request_stop_driving.rpc_id(me)
+		await _settle(5)
+		player.flying = true
+		_place(server, player, land_pos)
+		player.flying = false
+		await _settle(30)
+	else:
+		push_warning("pas d'eau près du point d'apparition : pas de capture du radeau")
+
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
 	player.flying = true
 	player.set_physics_process(false)
@@ -90,6 +117,15 @@ func _run() -> void:
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
 	quit(0)
+
+
+## Place le joueur d'un coup, côté affichage et côté serveur.
+func _place(server: GameServer, player: Player, pos: Vector3) -> void:
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	sp.position = pos
+	sp.start_tracking(Time.get_ticks_msec())
 
 
 func _settle(frames: int) -> void:

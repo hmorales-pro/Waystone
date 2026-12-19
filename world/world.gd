@@ -24,7 +24,7 @@ func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
 	generator = WorldGenerator.new(shape, edits)
 
 	var mesher_blocky := VoxelMesherBlocky.new()
-	mesher_blocky.library = BlockLibrary.build_library()
+	mesher_blocky.library = BlockLibrary.get_shared_library()
 	mesher = mesher_blocky
 
 	# Monde fini : rien n'est généré en dehors de ces bornes.

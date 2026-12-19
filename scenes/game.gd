@@ -11,6 +11,7 @@ signal local_player_spawned(player: Player)
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
+@onready var vehicles: Node3D = $Vehicles
 @onready var server: GameServer = $Server
 @onready var hud: Hud = $Hud
 
@@ -19,6 +20,8 @@ var local_player: Player
 var inventory := Inventory.new()
 ## Autres joueurs affichés : peer_id -> RemotePlayer.
 var remote_players := {}
+## Radeaux affichés : id -> Raft.
+var rafts := {}
 ## Faux si le relief calculé ici diffère de celui de l'hôte (voir
 ## WorldShape.fingerprint).
 var terrain_matches_host := true
@@ -92,6 +95,8 @@ func receive_world_info(info: Dictionary) -> void:
 		local_player.rotation.y = float(look[0])
 	for entry: Dictionary in info.get("players", []):
 		_add_remote_player(int(entry["id"]), str(entry["nickname"]), entry["state"])
+	for entry: Dictionary in info.get("rafts", []):
+		receive_raft_placed(entry["state"], str(entry["owner_name"]))
 	if not multiplayer.is_server():
 		_check_terrain(info)
 
@@ -141,6 +146,44 @@ func receive_players_state(states: Array) -> void:
 			rp.set_state(state)
 
 
+# --- Radeaux ------------------------------------------------------------------------
+
+## Un radeau apparaît ou a été déplacé (appelé par son propriétaire).
+@rpc("authority", "call_local", "reliable")
+func receive_raft_placed(state: Array, owner_name: String) -> void:
+	if state.size() < 4:
+		return
+	var id := int(state[0])
+	var raft: Raft = rafts.get(id)
+	if raft == null:
+		raft = Raft.new()
+		raft.setup(id, owner_name)
+		vehicles.add_child(raft)
+		rafts[id] = raft
+	raft.set_state(state, true)
+
+
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_rafts_state(states: Array) -> void:
+	for state: Array in states:
+		var raft: Raft = rafts.get(int(state[0])) if state.size() >= 4 else null
+		if raft != null:
+			raft.set_state(state)
+
+
+## Le serveur confirme que ce joueur tient (raft_id) ou lâche (0) la barre.
+@rpc("authority", "call_local", "reliable")
+func receive_drive_status(raft_id: int) -> void:
+	if local_player != null:
+		local_player.driving_raft = rafts.get(raft_id)
+
+
+## Message du serveur à afficher (refus d'une action, etc.).
+@rpc("authority", "call_local", "reliable")
+func receive_message(text: String) -> void:
+	hud.notify(text)
+
+
 func _add_remote_player(peer_id: int, nickname: String, state: Array) -> void:
 	if peer_id == multiplayer.get_unique_id() or remote_players.has(peer_id):
 		return
@@ -185,6 +228,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	local_player.world = world
 	local_player.server = server
 	local_player.inventory = inventory
+	local_player.vehicles_root = vehicles
 	players.add_child(local_player)
 	local_player.global_position = at
 	hud.setup(local_player, world, inventory)

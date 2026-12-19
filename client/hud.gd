@@ -22,6 +22,8 @@ var _slots: Array[Dictionary] = [] # { panel, swatch, count }
 var _notifications: VBoxContainer
 ## Pseudo du joueur local (affiché dans les infos de debug).
 var nickname := ""
+## Aide contextuelle au-dessus de la barre de blocs (radeau…).
+var _hint: Label
 
 
 func _ready() -> void:
@@ -41,6 +43,16 @@ func _ready() -> void:
 	_notifications.offset_top = WS.HUD_MARGIN
 	_notifications.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_notifications)
+	_hint = Label.new()
+	_hint.name = "Hint"
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	_hint.add_theme_constant_override("outline_size", 6)
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hint)
 
 
 ## Affiche un message quelques secondes, puis il s'efface.
@@ -109,6 +121,7 @@ func _process(_delta: float) -> void:
 	loading.visible = waiting
 	crosshair.visible = not waiting
 	hotbar.visible = not waiting
+	_hint.text = hint_text()
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 
@@ -156,6 +169,15 @@ func _refresh_hotbar() -> void:
 			style.border_color = SLOT_SELECTED_COLOR
 			style.set_border_width_all(3)
 		s["panel"].add_theme_stylebox_override("panel", style)
+
+
+## Aide affichée selon la situation du joueur.
+func hint_text() -> String:
+	if player.driving_raft != null:
+		return "Z / S : avancer, reculer — Q / D : tourner — E : lâcher la barre"
+	if player.nearest_raft() != null:
+		return "E : prendre la barre du radeau"
+	return ""
 
 
 # --- Debug ---------------------------------------------------------------------

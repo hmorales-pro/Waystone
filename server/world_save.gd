@@ -173,6 +173,25 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 	return OK
 
 
+# --- Radeaux -------------------------------------------------------------------------
+
+func load_rafts() -> Array:
+	var path := get_dir().path_join("rafts.json")
+	if not FileAccess.file_exists(path):
+		return []
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return data if data is Array else []
+
+
+func store_rafts(data: Array) -> Error:
+	var f := FileAccess.open(get_dir().path_join("rafts.json"), FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+	return OK
+
+
 # --- Joueurs -----------------------------------------------------------------------
 
 func players_dir() -> String:

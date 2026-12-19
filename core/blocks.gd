@@ -11,8 +11,9 @@ const DIRT := 2
 const GRASS := 3
 const SAND := 4
 const WATER := 5
+const PLANKS := 6
 
-const COUNT := 6
+const COUNT := 7
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -27,6 +28,7 @@ const DEFS := [
 	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false},
 	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
 	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true},
+	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false},
 ]
 
 

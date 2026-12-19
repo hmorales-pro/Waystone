@@ -24,6 +24,27 @@ static func top_tile(block_id: int) -> Vector2i:
 	return Vector2i(block_id, 2)
 
 
+static var _shared_library: VoxelBlockyLibrary
+static var _shared_materials: Array[Material] = []
+
+
+## Bibliothèque partagée (terrain et structures mobiles), construite une fois.
+static func get_shared_library() -> VoxelBlockyLibrary:
+	if _shared_library == null:
+		_shared_library = build_library()
+	return _shared_library
+
+
+## Matériaux de la bibliothèque partagée, dans l'ordre des index de matériau
+## utilisés par les modèles (pour VoxelMesher.build_mesh).
+static func get_shared_materials() -> Array[Material]:
+	if _shared_materials.is_empty():
+		var lib := get_shared_library()
+		for i in lib.get_materials().size():
+			_shared_materials.append(lib.get_materials()[i])
+	return _shared_materials
+
+
 static func build_library() -> VoxelBlockyLibrary:
 	var atlas := ImageTexture.create_from_image(build_atlas_image())
 	var opaque := _make_material(atlas, false)

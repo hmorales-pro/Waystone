@@ -27,6 +27,7 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 - Jouer : `godot --path .`
 
 ## Jalon en cours
-Jalons 1 à 3 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés ; multi : pseudos + jeton, autres joueurs affichés, empreinte du relief).
-Prochain : **Jalon 4** — premier transport : radeau sur l'eau, monter / descendre, synchronisé en multi (structure mobile, `vehicles/`).
+Jalons 1 à 4 terminés (monde par seed ; casser/poser via RPC serveur, inventaire, sauvegarde des chunks modifiés ; multi : pseudos + jeton, autres joueurs affichés, empreinte du relief ; radeau : structure mobile `vehicles/`, simulée par le serveur dans `server/vehicle_manager.gd`).
+Prochain : **Jalon 5** — bases : totem, zone revendiquée, point de réapparition, repères sur la carte (voir `docs/cadrage.md`).
+Structures mobiles : le serveur seul simule (position, cap, vitesse) ; les clients affichent un `AnimatableBody3D` lissé vers l'état reçu (10 Hz). Le barreur n'envoie que des consignes (gaz, barre), jamais de position.
 Tout RPC modifié : incrémenter `WS.PROTOCOL_VERSION`. Ne JAMAIS changer la signature de `request_hello`, `receive_hello` et `request_join` (un RPC au mauvais nombre d'arguments est ignoré sans message : le contrôle de version ne marcherait plus) ; ajouter des champs dans leur dictionnaire. Tests réseau : `tools/run_net_test.sh`.
