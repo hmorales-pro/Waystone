@@ -5,7 +5,8 @@ extends RefCounted
 ## Structure (dans WS.SAVES_DIR/<nom du monde>/) :
 ##   world.json          seed, taille, versions, dates   (jalon 1)
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
-##   bases.json          bases                            (jalon 5)
+##   rafts.json          radeaux                          (jalon 4)
+##   bases.json          bases (totems, zones, invités)   (jalon 5)
 ##   players/<id>.json   inventaire, position
 
 var world_name: String
@@ -184,7 +185,25 @@ func load_rafts() -> Array:
 
 
 func store_rafts(data: Array) -> Error:
-	var f := FileAccess.open(get_dir().path_join("rafts.json"), FileAccess.WRITE)
+	return _store_json_array("rafts.json", data)
+
+
+# --- Bases -------------------------------------------------------------------------
+
+func load_bases() -> Array:
+	var path := get_dir().path_join("bases.json")
+	if not FileAccess.file_exists(path):
+		return []
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return data if data is Array else []
+
+
+func store_bases(data: Array) -> Error:
+	return _store_json_array("bases.json", data)
+
+
+func _store_json_array(file_name: String, data: Array) -> Error:
+	var f := FileAccess.open(get_dir().path_join(file_name), FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
 	f.store_string(JSON.stringify(data, "\t"))

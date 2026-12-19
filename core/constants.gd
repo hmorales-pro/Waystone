@@ -13,7 +13,7 @@ const WORLDGEN_VERSION := 1
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change.
-const PROTOCOL_VERSION := 3
+const PROTOCOL_VERSION := 4
 
 # --- Monde ------------------------------------------------------------------
 
@@ -167,6 +167,33 @@ const RAFT_FOOTPRINT_STEP := 0.5
 const RAFT_SEAT_BACK := 1.2
 ## Lissage de l'affichage du radeau (plus grand = suit plus vite).
 const RAFT_SMOOTHING := 10.0
+
+# --- Bases (jalon 5) -------------------------------------------------------------
+
+## Une base revendique un carré de (2 × BASE_ZONE_HALF + 1) blocs de côté centré
+## sur son totem, sur toute la hauteur du monde.
+const BASE_ZONE_HALF := 16
+## Nombre de bases par joueur (limite douce, cadrage §4).
+const BASE_MAX_PER_PLAYER := 16
+## Invités par base.
+const BASE_MAX_GUESTS := 16
+## Longueur max du nom d'une base.
+const BASE_NAME_MAX_LENGTH := 24
+## Rayon (blocs) de recherche d'une place libre près du totem pour réapparaître.
+const BASE_RESPAWN_SEARCH := 3
+## Hauteur (au-dessus du totem) de l'étiquette affichant le nom de la base.
+const BASE_LABEL_HEIGHT := 2.2
+## Taille de cette étiquette (mètres par pixel de texte).
+const BASE_LABEL_PIXEL_SIZE := 0.005
+
+# --- Carte (jalon 5) -------------------------------------------------------------
+
+## Blocs par pixel de la carte (le monde fait WORLD_SIZE / MAP_SCALE pixels de côté).
+const MAP_SCALE := 4
+## Taille d'affichage de la carte (fraction de la hauteur de l'écran).
+const MAP_SCREEN_FRACTION := 0.9
+## Ombrage du relief sur la carte (par bloc de différence avec le voisin).
+const MAP_RELIEF_SHADING := 0.06
 
 # --- Sauvegarde automatique ------------------------------------------------------
 

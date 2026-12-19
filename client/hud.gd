@@ -1,6 +1,7 @@
 class_name Hud
 extends CanvasLayer
-## Interface en jeu : viseur, barre de blocs, chargement, pause, debug (F3).
+## Interface en jeu : viseur, barre de blocs, chargement, pause, debug (F3),
+## panneau de base (E sur un totem), carte (M).
 
 signal quit_requested
 
@@ -24,6 +25,13 @@ var _notifications: VBoxContainer
 var nickname := ""
 ## Aide contextuelle au-dessus de la barre de blocs (radeau…).
 var _hint: Label
+## Bases connues (même dictionnaire que la partie) et base de réapparition.
+var bases: Dictionary = {}
+var home_base_getter: Callable
+var base_panel: BasePanel
+var map_view: MapView
+## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
+var _current_base_id := 0
 
 
 func _ready() -> void:
@@ -53,6 +61,30 @@ func _ready() -> void:
 	_hint.add_theme_constant_override("outline_size", 6)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
+	map_view = MapView.new()
+	map_view.name = "Map"
+	map_view.visible = false
+	add_child(map_view)
+	base_panel = BasePanel.new()
+	base_panel.name = "BasePanel"
+	add_child(base_panel)
+	base_panel.closed.connect(func() -> void:
+		if player != null and not pause_panel.visible and not map_view.visible:
+			player.set_mouse_captured(true))
+	base_panel.rename_requested.connect(func(id: int, n: String) -> void:
+		player.server.request_base_rename.rpc_id(WS.SERVER_PEER_ID, id, n))
+	base_panel.guest_requested.connect(func(id: int, n: String, add: bool) -> void:
+		player.server.request_base_guest.rpc_id(WS.SERVER_PEER_ID, id, n, add))
+	base_panel.home_requested.connect(func(id: int) -> void:
+		player.server.request_set_home.rpc_id(WS.SERVER_PEER_ID, id))
+	var home_button := Button.new()
+	home_button.name = "HomeButton"
+	home_button.text = "Retourner à ma base (H)"
+	%QuitButton.get_parent().add_child(home_button)
+	%QuitButton.get_parent().move_child(home_button, %QuitButton.get_index())
+	home_button.pressed.connect(func() -> void:
+		close_pause()
+		player.go_home())
 
 
 ## Affiche un message quelques secondes, puis il s'efface.
@@ -87,11 +119,23 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory.changed.connect(_refresh_hotbar)
 	player.interaction.selection_changed.connect(func(_s: int) -> void: _refresh_hotbar())
 	_refresh_hotbar()
+	player.base_panel_requested.connect(open_base_panel)
+	map_view.player = player
+	if world != null and world.shape != null:
+		map_view.start_building(world.shape)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_debug"):
 		debug_label.visible = not debug_label.visible
+	elif event.is_action_pressed("toggle_map") and player != null and not base_panel.visible \
+			and not pause_panel.visible:
+		set_map_visible(not map_view.visible)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("pause") and player != null and (base_panel.visible or map_view.visible):
+		base_panel.close_panel()
+		set_map_visible(false)
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause") and player != null:
 		if pause_panel.visible:
 			close_pause()
@@ -99,9 +143,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			open_pause()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and player != null \
-			and not pause_panel.visible and not player.is_mouse_captured():
+			and not pause_panel.visible and not base_panel.visible and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
+
+
+## Panneau de la base `base_id` (E en visant son totem).
+func open_base_panel(base_id: int) -> void:
+	if not bases.has(base_id):
+		return
+	set_map_visible(false)
+	_refresh_base_panel(base_id)
+	player.set_mouse_captured(false)
+
+
+func _refresh_base_panel(base_id: int) -> void:
+	var base: Dictionary = bases[base_id]
+	base_panel.show_base(base, player.is_owner_of(base), player.is_member_of(base),
+		base_id == _home_base())
+
+
+func _home_base() -> int:
+	return home_base_getter.call() if home_base_getter.is_valid() else 0
+
+
+func set_map_visible(on: bool) -> void:
+	map_view.visible = on
+	if player != null and not pause_panel.visible and not base_panel.visible:
+		player.set_mouse_captured(not on)
 
 
 func open_pause() -> void:
@@ -122,6 +191,7 @@ func _process(_delta: float) -> void:
 	crosshair.visible = not waiting
 	hotbar.visible = not waiting
 	_hint.text = hint_text()
+	_update_base_ui()
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 
@@ -132,8 +202,8 @@ func _build_hotbar() -> void:
 	for c in hotbar.get_children():
 		c.queue_free()
 	_slots.clear()
-	for i in Blocks.PLACEABLE.size():
-		var id: int = Blocks.PLACEABLE[i]
+	for i in Blocks.HOTBAR.size():
+		var id: int = Blocks.HOTBAR[i]
 		var panel := PanelContainer.new()
 		panel.custom_minimum_size = SLOT_SIZE
 		var box := VBoxContainer.new()
@@ -159,9 +229,10 @@ func _refresh_hotbar() -> void:
 		return
 	for i in _slots.size():
 		var s := _slots[i]
+		var unlimited := Blocks.is_unlimited(s["id"])
 		var n := inventory.get_count(s["id"])
-		s["count"].text = "%s\n%d" % [Blocks.get_display_name(s["id"]), n]
-		s["swatch"].modulate.a = 1.0 if n > 0 else 0.3
+		s["count"].text = "%s\n%s" % [Blocks.get_display_name(s["id"]), "∞" if unlimited else str(n)]
+		s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else 0.3
 		var style := StyleBoxFlat.new()
 		style.bg_color = SLOT_COLOR
 		style.set_corner_radius_all(6)
@@ -175,9 +246,35 @@ func _refresh_hotbar() -> void:
 func hint_text() -> String:
 	if player.driving_raft != null:
 		return "Z / S : avancer, reculer — Q / D : tourner — E : lâcher la barre"
+	var totem := player.targeted_base()
+	if not totem.is_empty():
+		if player.is_member_of(totem):
+			return "E : gérer la base « %s »" % totem["name"]
+		return "E : base « %s » de %s" % [totem["name"], totem["owner_name"]]
 	if player.nearest_raft() != null:
 		return "E : prendre la barre du radeau"
+	if player.interaction.get_selected_block() == Blocks.TOTEM:
+		return "Clic droit : poser un totem pour fonder une base (zone de %d × %d blocs)" \
+			% [2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1]
 	return ""
+
+
+## Annonce l'entrée et la sortie d'une zone de base ; garde le panneau de base
+## à jour (ou le ferme si la base a disparu).
+func _update_base_ui() -> void:
+	var here := player.current_base()
+	var here_id := int(here.get("id", 0))
+	if here_id != _current_base_id:
+		if here_id != 0:
+			notify("Tu entres dans « %s » (%s)." % [here["name"], here["owner_name"]])
+		elif bases.has(_current_base_id):
+			notify("Tu quittes « %s »." % bases[_current_base_id]["name"])
+		_current_base_id = here_id
+	if base_panel.visible:
+		if bases.has(base_panel.base_id):
+			_refresh_base_panel(base_panel.base_id)
+		else:
+			base_panel.close_panel()
 
 
 # --- Debug ---------------------------------------------------------------------

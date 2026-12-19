@@ -9,7 +9,9 @@ extends SceneTree
 ## l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
 ## retrouver son inventaire (même pseudo et même jeton). L'hôte appelle aussi
 ## un radeau avant l'arrivée du client puis le fait naviguer : le client doit le
-## voir à son arrivée, puis le voir bouger. Code de sortie 0 = réussi.
+## voir à son arrivée, puis le voir bouger. Bases : l'hôte fonde la sienne et
+## y invite le client ; le client fonde la sienne, y rentre (H) et la retrouve
+## après reconnexion. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -95,7 +97,11 @@ func _run_host() -> void:
 	var raft_id := _summon_host_raft(player)
 	if raft_id == 0:
 		return _fail("l'hôte n'a pas pu appeler de radeau")
-	_log("radeau %d appelé ; en attente du client…" % raft_id)
+	_log("radeau %d appelé" % raft_id)
+	var host_base_id := _found_host_base(player)
+	if host_base_id == 0:
+		return _fail("l'hôte n'a pas pu fonder de base")
+	_log("base %d fondée ; en attente du client…" % host_base_id)
 
 	var t0 := Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -105,6 +111,8 @@ func _run_host() -> void:
 	# L'hôte s'envole un peu plus loin : le client doit voir son personnage suivre.
 	_teleport_host(player, world.shape.find_spawn_point() + HOST_MOVE)
 	_log("l'hôte s'est déplacé en %s" % player.global_position)
+	if _game.server.handle_base_guest(WS.SERVER_PEER_ID, host_base_id, CLIENT_NICK, true) != "":
+		return _fail("l'hôte ne peut pas inviter le client")
 	# Un barreur simulé fait avancer le radeau, en parallèle de la suite.
 	_drive_host_raft(raft_id)
 
@@ -142,6 +150,13 @@ func _run_host() -> void:
 	if _game.server.players.size() != 1:
 		return _fail("le départ du client n'a pas été vu")
 	_log("le client est parti (clé %s)" % client_key)
+	var client_bases := 0
+	for id: int in _game.server.bases.bases:
+		if _game.server.bases.bases[id].owner_key == client_key:
+			client_bases += 1
+	if client_bases != 1:
+		return _fail("la base du client devrait exister côté serveur (%d)" % client_bases)
+	_log("la base du client est enregistrée par l'hôte")
 	var stored: Dictionary = _game.server.save.load_player(client_key)
 	if stored.has("token") or not PlayerToken.is_valid_proof(str(stored.get("proof", ""))):
 		return _fail("la sauvegarde du client devrait contenir une preuve, jamais son jeton")
@@ -222,6 +237,39 @@ func _run_client() -> void:
 	if world.get_block(mine) != Blocks.AIR:
 		return _fail("le bloc cassé n'a pas été confirmé côté client")
 	_log("bloc cassé et inventaire reçu")
+
+	# Bases : celle de l'hôte (où il nous invite), puis la nôtre.
+	var host_base := _base_of(HOST_NICK)
+	if host_base.is_empty():
+		return _fail("le client ne voit pas la base de l'hôte")
+	t0 = Time.get_ticks_msec()
+	while not player.is_member_of(_base_of(HOST_NICK)) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not player.is_member_of(_base_of(HOST_NICK)):
+		return _fail("l'invitation de l'hôte n'est pas arrivée")
+	_log("le client voit la base de l'hôte et y est invité")
+	var s := world.shape.find_spawn_point()
+	var totem := Vector3i(floori(s.x) - 3, 0, floori(s.z))
+	totem.y = world.shape.surface_height(totem.x, totem.z)
+	while world.get_block(totem) != Blocks.AIR:
+		totem += Vector3i.UP
+	_game.server.request_place.rpc_id(WS.SERVER_PEER_ID, totem, Blocks.TOTEM, player.global_position)
+	t0 = Time.get_ticks_msec()
+	while _base_of(CLIENT_NICK).is_empty() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var own := _base_of(CLIENT_NICK)
+	if own.is_empty() or _game.home_base != int(own["id"]):
+		return _fail("base du client non fondée (ou pas son point de réapparition)")
+	_log("base du client fondée : « %s »" % own["name"])
+	player.go_home()
+	t0 = Time.get_ticks_msec()
+	while Vector2(player.global_position.x - totem.x, player.global_position.z - totem.z).length() > 5.0 \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if Vector2(player.global_position.x - totem.x, player.global_position.z - totem.z).length() > 5.0:
+		return _fail("retour à la base : le client n'a pas été replacé près du totem")
+	_log("retour à la base (H) : le client est près de son totem")
+	var own_id := int(own["id"])
 	_game.free()
 	_session.stop()
 
@@ -235,6 +283,8 @@ func _run_client() -> void:
 		return _fail("le joueur n'a pas atterri après reconnexion")
 	if _game.inventory.get_count(Blocks.drop_of(before)) != 1:
 		return _fail("inventaire perdu à la reconnexion")
+	if not _game.bases.has(own_id) or _game.home_base != own_id:
+		return _fail("base ou point de réapparition perdus à la reconnexion")
 	_log("inventaire retrouvé après reconnexion : RÉUSSI")
 	_game.free()
 	_session.stop()
@@ -270,6 +320,33 @@ func _drive_host_raft(raft_id: int) -> void:
 		return _fail("le radeau de l'hôte n'a pas avancé")
 	_log("le radeau a avancé de %.1f blocs" % raft_data.position.distance_to(raft_start))
 	_raft_drive_done = true
+
+
+## Fonde la base de l'hôte sur la terre ferme, à l'est du point d'apparition
+## (assez loin pour que le client construise librement près du départ).
+## Renvoie son numéro, ou 0.
+func _found_host_base(player: Player) -> int:
+	var world: World = _game.world
+	var s := world.shape.find_spawn_point()
+	var z := floori(s.z)
+	for x in range(floori(s.x) + 4 * WS.BASE_ZONE_HALF, floori(s.x) + 400):
+		var h := world.shape.surface_height(x, z)
+		if h <= WS.SEA_LEVEL + 1:
+			continue
+		var cell := Vector3i(x, h, z)
+		_teleport_host(player, Vector3(cell) + Vector3(0.5, 2.0, 2.5))
+		if _game.server.handle_place(WS.SERVER_PEER_ID, cell, Blocks.TOTEM) != "":
+			return 0
+		return _game.server.bases.base_with_totem(cell).id
+	return 0
+
+
+## Base (côté client) dont le propriétaire est `owner_name`, ou {}.
+func _base_of(owner_name: String) -> Dictionary:
+	for id: int in _game.bases:
+		if _game.bases[id]["owner_name"] == owner_name:
+			return _game.bases[id]
+	return {}
 
 
 ## Déplace l'hôte d'un coup (en vol), côté affichage et côté serveur.

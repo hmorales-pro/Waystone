@@ -14,6 +14,9 @@ var position := Vector3.ZERO
 var yaw := 0.0
 var pitch := 0.0
 var inventory := Inventory.new()
+## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
+## du monde.
+var home_base := 0
 var _last_report_ms := 0
 ## Distance que le joueur a le droit de parcourir d'ici la prochaine position
 ## (blocs) : elle se remplit avec le temps réel écoulé, pas par message.
@@ -102,6 +105,7 @@ func to_dict() -> Dictionary:
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
 		"inventory": inventory.to_dict(),
+		"home_base": home_base,
 	}
 
 
@@ -113,3 +117,4 @@ func load_dict(d: Dictionary) -> void:
 	var inv: Variant = d.get("inventory", {})
 	if inv is Dictionary:
 		inventory.load_dict(inv)
+	home_base = maxi(int(d.get("home_base", 0)), 0)

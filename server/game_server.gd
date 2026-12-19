@@ -7,6 +7,7 @@ extends Node
 ## - Envoie à chaque joueur la seed et les modifications (pas le terrain).
 ## - Diffuse la position de chaque joueur à tous les autres.
 ## - Fait vivre les radeaux (VehicleManager) et diffuse leur état.
+## - Gère les bases (BaseManager) : totems, zones protégées, réapparition.
 ## - Valide chaque action (casser, poser) puis la diffuse à tous.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
@@ -29,6 +30,7 @@ var players := {} # peer_id (int) -> ServerPlayer
 ## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
 var fingerprint := ""
 var vehicles: VehicleManager
+var bases: BaseManager
 var _autosave_timer: Timer
 var _sync_timer: Timer
 
@@ -46,6 +48,8 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	fingerprint = world.shape.fingerprint()
 	vehicles = VehicleManager.new(world)
 	vehicles.load_save(save.load_rafts())
+	bases = BaseManager.new()
+	bases.load_save(save.load_bases())
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point])
 
@@ -197,6 +201,8 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		"inventory": p.inventory.to_dict(),
 		"players": roster,
 		"rafts": _raft_entries(),
+		"bases": _base_entries(),
+		"home_base": p.home_base,
 	})
 	for id: int in players:
 		if id != peer_id:
@@ -384,6 +390,187 @@ func _raft_entries() -> Array:
 	return out
 
 
+# --- Bases ---------------------------------------------------------------------------
+
+## Refus d'une action sur un bloc qui méritent une explication (zones
+## protégées, totems) : les autres (trop loin…) se comprennent d'eux-mêmes.
+const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà"]
+
+
+func _block_refusal_message(peer_id: int, refusal: String) -> void:
+	for prefix: String in _EXPLAINED_PREFIXES:
+		if refusal.begins_with(prefix) and players.has(peer_id):
+			game.receive_message.rpc_id(peer_id, "Refusé : %s." % refusal)
+			return
+
+
+func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
+	var base := bases.create(p, totem)
+	print("[Serveur] « %s » fonde « %s » en %s" % [p.nickname, base.name, totem])
+	_broadcast_base(base)
+	game.receive_message.rpc_id(p.peer_id, "Base « %s » fondée : zone de %d × %d blocs protégée."
+		% [base.name, 2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1])
+	# Première base (ou l'ancienne a disparu) : elle devient le point de réapparition.
+	if bases.get_base(p.home_base) == null:
+		_set_home(p, base.id)
+
+
+func _remove_base(base: BaseManager.BaseData) -> void:
+	bases.remove(base.id)
+	print("[Serveur] Base « %s » retirée" % base.name)
+	for id: int in players:
+		game.receive_base_removed.rpc_id(id, base.id)
+		var other: ServerPlayer = players[id]
+		if other.home_base == base.id:
+			_set_home(other, 0)
+			game.receive_message.rpc_id(id, "La base « %s » n'existe plus : tu réapparaîtras au point de départ." % base.name)
+
+
+func _broadcast_base(base: BaseManager.BaseData) -> void:
+	var data := base.to_network()
+	for id: int in players:
+		game.receive_base.rpc_id(id, data)
+
+
+func _set_home(p: ServerPlayer, base_id: int) -> void:
+	p.home_base = base_id
+	game.receive_home.rpc_id(p.peer_id, base_id)
+
+
+func _base_entries() -> Array:
+	var out: Array = []
+	for id: int in bases.bases:
+		out.append(bases.bases[id].to_network())
+	return out
+
+
+func _base_refusal(peer_id: int, reason: String) -> String:
+	if players.has(peer_id):
+		game.receive_message.rpc_id(peer_id, "Base : %s." % reason)
+	return reason
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_base_rename(base_id: int, new_name: String) -> void:
+	handle_base_rename(_sender(), base_id, new_name)
+
+
+func handle_base_rename(peer_id: int, base_id: int, new_name: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := bases.rename(p, base_id, new_name)
+	if refusal != "":
+		return _base_refusal(peer_id, refusal)
+	_broadcast_base(bases.get_base(base_id))
+	return ""
+
+
+## Ajoute (add = true) ou retire un invité de la base.
+@rpc("any_peer", "call_local", "reliable")
+func request_base_guest(base_id: int, nickname: String, add: bool) -> void:
+	handle_base_guest(_sender(), base_id, nickname, add)
+
+
+func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := bases.set_guest(p, base_id, nickname, add)
+	if refusal != "":
+		return _base_refusal(peer_id, refusal)
+	var base := bases.get_base(base_id)
+	_broadcast_base(base)
+	var key := Nickname.key_of(Nickname.normalize(nickname))
+	for id: int in players:
+		var other: ServerPlayer = players[id]
+		if other.key != key:
+			continue
+		if add:
+			game.receive_message.rpc_id(id, "%s t'invite dans sa base « %s »." % [p.nickname, base.name])
+		elif other.home_base == base_id:
+			# L'invité qui perd l'accès perd aussi ce point de réapparition.
+			_set_home(other, 0)
+	return ""
+
+
+## Choisir la base où réapparaître (il faut en être membre).
+@rpc("any_peer", "call_local", "reliable")
+func request_set_home(base_id: int) -> void:
+	handle_set_home(_sender(), base_id)
+
+
+func handle_set_home(peer_id: int, base_id: int) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var base := bases.get_base(base_id)
+	if base == null:
+		return _base_refusal(peer_id, "base inconnue")
+	if not base.is_member(p.key):
+		return _base_refusal(peer_id, "tu n'es pas invité dans cette base")
+	_set_home(p, base_id)
+	game.receive_message.rpc_id(peer_id, "Tu réapparaîtras à « %s »." % base.name)
+	return ""
+
+
+## Rentrer : le joueur réapparaît à sa base (ou au point de départ du monde).
+@rpc("any_peer", "call_local", "reliable")
+func request_go_home() -> void:
+	handle_go_home(_sender())
+
+
+func handle_go_home(peer_id: int) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var base := bases.get_base(p.home_base)
+	if base != null and not base.is_member(p.key):
+		_set_home(p, 0)
+		base = null
+	var target := home_position(base)
+	if vehicles.stop_driving(peer_id) != 0:
+		game.receive_drive_status.rpc_id(peer_id, 0)
+	p.position = target
+	p.start_tracking(Time.get_ticks_msec())
+	game.receive_teleport.rpc_id(peer_id, target)
+	return ""
+
+
+## Où réapparaître à une base : la place libre (sol solide, deux blocs d'air,
+## pas dans l'eau) la plus proche du totem, sinon dessus. Sans base : le point
+## d'apparition du monde.
+func home_position(base: BaseManager.BaseData) -> Vector3:
+	if base == null:
+		return spawn_point
+	var t := base.totem
+	var best := Vector3.ZERO
+	var best_d := INF
+	var r := WS.BASE_RESPAWN_SEARCH
+	for dx in range(-r, r + 1):
+		for dz in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				var c := t + Vector3i(dx, dy, dz)
+				if (dx == 0 and dz == 0) or not _can_stand_at(c):
+					continue
+				# On préfère rester au niveau du totem.
+				var d := Vector3(dx, dy * 2, dz).length()
+				if d < best_d:
+					best_d = d
+					best = Vector3(c) + Vector3(0.5, 0.0, 0.5)
+	if best_d < INF:
+		return best
+	return Vector3(t) + Vector3(0.5, 1.0, 0.5)
+
+
+func _can_stand_at(c: Vector3i) -> bool:
+	if not World.is_inside_world(c) or not World.is_inside_world(c + Vector3i.UP):
+		return false
+	var feet := world.get_block(c)
+	return Blocks.is_solid(world.get_block(c + Vector3i.DOWN)) and feet == Blocks.AIR \
+		and world.get_block(c + Vector3i.UP) == Blocks.AIR
+
+
 func _sender() -> int:
 	var id := multiplayer.get_remote_sender_id()
 	# Appel local (solo / hôte) : l'expéditeur est le serveur lui-même.
@@ -396,19 +583,30 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 	var p := get_player(peer_id)
 	var refusal := _check_common(p, pos)
 	var current := world.get_block(pos) if refusal.is_empty() else Blocks.AIR
+	var totem_base: BaseManager.BaseData = null
 	if refusal.is_empty():
+		totem_base = bases.base_with_totem(pos) if current == Blocks.TOTEM else null
 		if pos.y < WS.MIN_BREAKABLE_Y:
 			refusal = "fond du monde"
 		elif not Blocks.is_breakable(current):
 			refusal = "rien à casser"
-		elif not p.inventory.can_add(Blocks.drop_of(current)):
-			refusal = "inventaire plein" # sinon le bloc serait perdu
+		elif totem_base != null and totem_base.owner_key != p.key:
+			refusal = "seul %s peut retirer ce totem" % totem_base.owner_name
+		elif totem_base == null:
+			refusal = bases.build_refusal(p.key, pos)
+			if refusal.is_empty() and not Blocks.is_unlimited(current) \
+					and not p.inventory.can_add(Blocks.drop_of(current)):
+				refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
 		_set_block(pos, Blocks.AIR)
-		p.inventory.add(Blocks.drop_of(current))
-		_send_inventory(p)
+		if totem_base != null:
+			_remove_base(totem_base)
+		elif not Blocks.is_unlimited(current):
+			p.inventory.add(Blocks.drop_of(current))
+			_send_inventory(p)
 	else:
 		_reject(peer_id, pos)
+		_block_refusal_message(peer_id, refusal)
 	block_action.emit(peer_id, "casser", pos, refusal)
 	return refusal
 
@@ -419,9 +617,10 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 	var p := get_player(peer_id)
 	var refusal := _check_common(p, pos)
 	if refusal.is_empty():
-		if not Blocks.is_placeable(block_id):
+		var unlimited := Blocks.is_unlimited(block_id)
+		if not Blocks.is_placeable(block_id) and not unlimited:
 			refusal = "bloc non posable"
-		elif not p.inventory.has(block_id):
+		elif not unlimited and not p.inventory.has(block_id):
 			refusal = "pas dans l'inventaire"
 		elif not Blocks.is_replaceable(world.get_block(pos)):
 			refusal = "emplacement occupé"
@@ -431,12 +630,22 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			refusal = "un joueur est là"
 		elif vehicles.occupies_block(pos):
 			refusal = "un radeau est là"
+		elif block_id == Blocks.TOTEM:
+			refusal = bases.creation_refusal(p, pos)
+		else:
+			refusal = bases.build_refusal(p.key, pos)
 	if refusal.is_empty():
-		p.inventory.remove(block_id)
-		_set_block(pos, block_id)
-		_send_inventory(p)
+		if Blocks.is_unlimited(block_id):
+			_set_block(pos, block_id)
+		else:
+			p.inventory.remove(block_id)
+			_set_block(pos, block_id)
+			_send_inventory(p)
+		if block_id == Blocks.TOTEM:
+			_create_base(p, pos)
 	else:
 		_reject(peer_id, pos)
+		_block_refusal_message(peer_id, refusal)
 		if p != null:
 			_send_inventory(p) # annule une éventuelle prédiction côté client
 	block_action.emit(peer_id, "poser", pos, refusal)
@@ -502,7 +711,7 @@ func save_all() -> void:
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits),
-		save.store_rafts(vehicles.to_save())]
+		save.store_rafts(vehicles.to_save()), save.store_bases(bases.to_save())]
 	for id: int in players:
 		var p: ServerPlayer = players[id]
 		errors.append(save.store_player(p.key, p.to_dict()))

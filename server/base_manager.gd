@@ -1,0 +1,180 @@
+class_name BaseManager
+extends RefCounted
+## Bases des joueurs, côté serveur uniquement (cadrage §4).
+##
+## Une base naît quand un joueur pose un totem. Elle revendique une zone carrée
+## (BaseZone) où seuls son propriétaire et ses invités peuvent casser et poser.
+## Elle sert de point de réapparition et apparaît sur la carte. Les zones de
+## deux bases ne se chevauchent jamais. Retirer le totem (propriétaire
+## seulement) supprime la base. Sauvegarde : bases.json.
+
+
+class BaseData:
+	var id := 0
+	var owner_key := ""
+	var owner_name := ""
+	var name := ""
+	var totem := Vector3i.ZERO
+	## Invités : clé de pseudo -> pseudo affiché.
+	var guests := {}
+
+	func is_member(player_key: String) -> bool:
+		return player_key == owner_key or guests.has(player_key)
+
+	## Format envoyé aux clients.
+	func to_network() -> Dictionary:
+		return {"id": id, "owner_name": owner_name, "name": name, "totem": totem,
+			"guests": guests.values()}
+
+	func to_save() -> Dictionary:
+		return {"id": id, "owner_key": owner_key, "owner_name": owner_name, "name": name,
+			"totem": [totem.x, totem.y, totem.z], "guests": guests}
+
+
+var bases := {} # id -> BaseData
+var _next_id := 1
+
+
+func get_base(id: int) -> BaseData:
+	return bases.get(id)
+
+
+## Base dont la zone contient la colonne (x, z), ou null.
+func base_at(x: int, z: int) -> BaseData:
+	for id: int in bases:
+		if BaseZone.contains(bases[id].totem, x, z):
+			return bases[id]
+	return null
+
+
+## Base dont le totem est en `cell`, ou null.
+func base_with_totem(cell: Vector3i) -> BaseData:
+	for id: int in bases:
+		if bases[id].totem == cell:
+			return bases[id]
+	return null
+
+
+func count_of(owner_key: String) -> int:
+	var n := 0
+	for id: int in bases:
+		if bases[id].owner_key == owner_key:
+			n += 1
+	return n
+
+
+## Raison pour laquelle le joueur `player_key` ne peut pas modifier le bloc
+## `cell` (zone d'un autre), ou "".
+func build_refusal(player_key: String, cell: Vector3i) -> String:
+	var base := base_at(cell.x, cell.z)
+	if base == null or base.is_member(player_key):
+		return ""
+	return "zone de la base « %s » (%s)" % [base.name, base.owner_name]
+
+
+## Le joueur pose un totem en `cell` : vérifie qu'une base peut naître là.
+## Renvoie "" ou la raison du refus. Ne crée rien (voir create).
+func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
+	if not WorldShape.is_inside(cell.x, cell.z):
+		return "hors du monde"
+	if count_of(player.key) >= WS.BASE_MAX_PER_PLAYER:
+		return "tu as déjà %d bases (retire un totem)" % WS.BASE_MAX_PER_PLAYER
+	for id: int in bases:
+		var other: BaseData = bases[id]
+		if BaseZone.overlaps(other.totem, cell):
+			if other.owner_key == player.key:
+				return "trop près de ta base « %s »" % other.name
+			return "trop près de la base « %s » (%s)" % [other.name, other.owner_name]
+	return ""
+
+
+## Crée la base (après creation_refusal). Nom par défaut : « Base de X »,
+## numérotée s'il en a déjà une.
+func create(player: ServerPlayer, cell: Vector3i) -> BaseData:
+	var base := BaseData.new()
+	base.id = _next_id
+	_next_id += 1
+	base.owner_key = player.key
+	base.owner_name = player.nickname
+	base.totem = cell
+	var n := count_of(player.key) + 1
+	base.name = BaseZone.clean_name("Base de %s" % player.nickname if n == 1 else "Base de %s %d" % [player.nickname, n])
+	bases[base.id] = base
+	return base
+
+
+func remove(id: int) -> void:
+	bases.erase(id)
+
+
+## Renomme la base. Renvoie "" ou la raison du refus.
+func rename(player: ServerPlayer, id: int, new_name: String) -> String:
+	var base := get_base(id)
+	if base == null:
+		return "base inconnue"
+	if base.owner_key != player.key:
+		return "seul le propriétaire peut la renommer"
+	var clean := BaseZone.clean_name(new_name)
+	if clean.is_empty():
+		return "nom vide"
+	base.name = clean
+	return ""
+
+
+## Ajoute (add) ou retire un invité. Renvoie "" ou la raison du refus.
+func set_guest(player: ServerPlayer, id: int, nickname: String, add: bool) -> String:
+	var base := get_base(id)
+	if base == null:
+		return "base inconnue"
+	if base.owner_key != player.key:
+		return "seul le propriétaire choisit les invités"
+	var nick := Nickname.normalize(nickname)
+	if nick.is_empty():
+		return "pseudo invalide"
+	var key := Nickname.key_of(nick)
+	if not add:
+		if not base.guests.has(key):
+			return "%s n'est pas invité" % nick
+		base.guests.erase(key)
+		return ""
+	if key == base.owner_key:
+		return "c'est ta base"
+	if base.guests.has(key):
+		return "%s est déjà invité" % base.guests[key]
+	if base.guests.size() >= WS.BASE_MAX_GUESTS:
+		return "%d invités au plus" % WS.BASE_MAX_GUESTS
+	base.guests[key] = nick
+	return ""
+
+
+func to_save() -> Array:
+	var out: Array = []
+	for id: int in bases:
+		out.append(bases[id].to_save())
+	return out
+
+
+func load_save(data: Array) -> void:
+	bases.clear()
+	for entry in data:
+		if not entry is Dictionary:
+			continue
+		var t: Variant = entry.get("totem", [])
+		if not t is Array or t.size() != 3:
+			continue
+		var base := BaseData.new()
+		base.id = int(entry.get("id", 0))
+		base.owner_key = str(entry.get("owner_key", ""))
+		base.owner_name = str(entry.get("owner_name", ""))
+		base.name = BaseZone.clean_name(str(entry.get("name", "")))
+		base.totem = Vector3i(int(t[0]), int(t[1]), int(t[2]))
+		var guests: Variant = entry.get("guests", {})
+		if guests is Dictionary:
+			for k in guests:
+				base.guests[str(k)] = str(guests[k])
+		if base.id <= 0 or base.owner_key.is_empty() or bases.has(base.id):
+			continue
+		if base.name.is_empty():
+			base.name = "Base de %s" % base.owner_name
+		bases[base.id] = base
+		_next_id = maxi(_next_id, base.id + 1)

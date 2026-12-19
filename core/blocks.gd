@@ -12,8 +12,9 @@ const GRASS := 3
 const SAND := 4
 const WATER := 5
 const PLANKS := 6
+const TOTEM := 7
 
-const COUNT := 7
+const COUNT := 8
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -29,6 +30,7 @@ const DEFS := [
 	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
 	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true},
 	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false},
+	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false},
 ]
 
 
@@ -55,6 +57,19 @@ const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND]
 
 static func is_placeable(id: int) -> bool:
 	return PLACEABLE.has(id)
+
+
+## Blocs que l'on pose sans les avoir dans l'inventaire (on en a toujours) :
+## le totem, qui fonde une base (jalon 5).
+const UNLIMITED: Array[int] = [TOTEM]
+
+
+static func is_unlimited(id: int) -> bool:
+	return UNLIMITED.has(id)
+
+
+## Barre de blocs : ce que l'on peut choisir de poser (touches 1 à 5).
+const HOTBAR: Array[int] = [STONE, DIRT, GRASS, SAND, TOTEM]
 
 
 ## Vrai si on peut casser ce bloc (ni l'air, ni l'eau).

@@ -1,7 +1,7 @@
 class_name BlockInteraction
 extends Node3D
 ## Visée et actions sur les blocs (clic gauche = casser, clic droit = poser,
-## 1 à 4 ou molette = choisir le bloc). Attaché à la caméra.
+## 1 à 5 ou molette = choisir le bloc, le 5 étant le totem). Attaché à la caméra.
 ##
 ## Le client ne modifie jamais le monde de lui-même : il demande au serveur
 ## (RPC). Un client distant applique quand même le changement tout de suite
@@ -10,7 +10,7 @@ extends Node3D
 signal selection_changed(slot: int)
 
 var player: Player
-## Index dans Blocks.PLACEABLE du bloc à poser.
+## Index dans Blocks.HOTBAR du bloc à poser.
 var selected_slot := 0
 ## Bloc visé (position) et case libre devant lui, ou null.
 var target: Variant = null
@@ -29,18 +29,18 @@ func _ready() -> void:
 
 
 func get_selected_block() -> int:
-	return Blocks.PLACEABLE[selected_slot]
+	return Blocks.HOTBAR[selected_slot]
 
 
 func select_slot(slot: int) -> void:
-	selected_slot = posmod(slot, Blocks.PLACEABLE.size())
+	selected_slot = posmod(slot, Blocks.HOTBAR.size())
 	selection_changed.emit(selected_slot)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if player == null or not player.is_mouse_captured():
 		return
-	for i in Blocks.PLACEABLE.size():
+	for i in Blocks.HOTBAR.size():
 		if event.is_action_pressed("slot_%d" % (i + 1)):
 			select_slot(i)
 	if event.is_action_pressed("hotbar_next"):
@@ -101,7 +101,8 @@ func try_break() -> bool:
 	var pos: Vector3i = target
 	if pos.y < WS.MIN_BREAKABLE_Y:
 		return false
-	if not player.inventory.can_add(Blocks.drop_of(_world().get_block(pos))):
+	var current := _world().get_block(pos)
+	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
 		return false # inventaire plein : le serveur refuserait
 	_predict(pos, Blocks.AIR)
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
@@ -114,7 +115,7 @@ func try_place() -> bool:
 		return false
 	var pos: Vector3i = target_place
 	var block := get_selected_block()
-	if not player.inventory.has(block):
+	if not Blocks.is_unlimited(block) and not player.inventory.has(block):
 		return false
 	if player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
 		return false # on ne s'emmure pas soi-même

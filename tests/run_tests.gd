@@ -36,6 +36,8 @@ func _run() -> void:
 	_test("modifications : encodage binaire et réseau", _test_chunk_edits_encoding)
 	_test("générateur : réapplique les modifications", _test_generator_applies_edits)
 	_test("sauvegarde des chunks modifiés", _test_chunk_save)
+	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
+	_test("carte : image du relief", _test_map_image)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
@@ -47,6 +49,8 @@ func _run() -> void:
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
+	await _test_async("bases : totem, zone protégée, panneau, retour à la base, carte", _test_solo_bases)
+	await _test_async("bases : sauvegardées avec le monde", _test_solo_bases_reload)
 	_stop_game()
 
 	print("")
@@ -1003,6 +1007,274 @@ func _test_solo_raft_reload() -> void:
 		var r: Raft = _game.rafts.values()[0]
 		check(r.global_position.distance_to(pos) < 0.01, "à la même place")
 		check(r.driver_peer == 0, "sans barreur")
+
+
+func _test_base_rules() -> void:
+	var t := Vector3i(100, 70, 100)
+	var h := WS.BASE_ZONE_HALF
+	check(BaseZone.contains(t, 100 + h, 100 - h) and not BaseZone.contains(t, 101 + h, 100),
+		"zone : carré de %d blocs centré sur le totem" % (2 * h + 1))
+	check(BaseZone.overlaps(t, t + Vector3i(2 * h, 0, 0)) and not BaseZone.overlaps(t, t + Vector3i(2 * h + 1, 0, 0)),
+		"zones : chevauchement détecté au bloc près")
+	check(BaseZone.rect(t).size == Vector2i(2 * h + 1, 2 * h + 1), "zone : rectangle pour la carte")
+	check(BaseZone.clean_name("  Mon\tport  ") == "Monport", "nom de base nettoyé")
+	check(BaseZone.clean_name("x".repeat(100)).length() == WS.BASE_NAME_MAX_LENGTH, "nom de base tronqué")
+	check(BaseZone.clean_name("   ") == "", "nom vide refusé")
+
+	var proof := PlayerToken.proof("jeton-alice-123", "monde")
+	var alice := ServerPlayer.new(10, "Alice", proof)
+	var bob := ServerPlayer.new(11, "Bob", PlayerToken.proof("jeton-bob-12345", "monde"))
+	var bm := BaseManager.new()
+	check(bm.creation_refusal(alice, t) == "", "première base acceptée")
+	var a1 := bm.create(alice, t)
+	check(a1.name == "Base de Alice" and a1.owner_key == alice.key and a1.totem == t, "nom par défaut")
+	check(bm.creation_refusal(alice, t + Vector3i(10, 0, 0)).begins_with("trop près de ta base"),
+		"pas deux bases qui se chevauchent (les siennes)")
+	check(bm.creation_refusal(bob, t + Vector3i(0, 0, 2 * h)) == "trop près de la base « Base de Alice » (Alice)",
+		"ni celle d'un autre (message clair)")
+	check(bm.creation_refusal(alice, Vector3i(-5, 70, 5)) == "hors du monde", "pas hors du monde")
+	var a2 := bm.create(alice, t + Vector3i(200, 0, 0))
+	check(a2.name == "Base de Alice 2" and a2.id != a1.id, "deuxième base numérotée")
+	check(bm.base_at(t.x + h, t.z) == a1 and bm.base_at(t.x + h + 1, t.z) == null, "base_at")
+	check(bm.base_with_totem(t) == a1 and bm.base_with_totem(t + Vector3i.UP) == null, "base_with_totem")
+
+	# Droits : seuls le propriétaire et ses invités construisent dans la zone.
+	var inside := t + Vector3i(5, -3, -5)
+	check(bm.build_refusal(alice.key, inside) == "", "le propriétaire construit chez lui")
+	check(bm.build_refusal(bob.key, inside) == "zone de la base « Base de Alice » (Alice)", "un autre non")
+	check(bm.build_refusal(bob.key, Vector3i(500, 70, 500)) == "", "hors des zones : libre")
+	check(bm.set_guest(bob, a1.id, "Bob", true) == "seul le propriétaire choisit les invités", "Bob ne s'invite pas")
+	check(bm.set_guest(alice, a1.id, "bob", true) == "", "Alice invite Bob")
+	check(bm.build_refusal(bob.key, inside) == "" and a1.is_member(bob.key), "l'invité construit")
+	check(bm.build_refusal(bob.key, a2.totem) != "", "mais seulement dans la base où il est invité")
+	check(bm.set_guest(alice, a1.id, "BOB", true).ends_with("déjà invité"), "pas deux fois (sans tenir compte des majuscules)")
+	check(bm.set_guest(alice, a1.id, "Alice", true) == "c'est ta base", "pas soi-même")
+	check(bm.set_guest(alice, a1.id, "!", true) == "pseudo invalide", "pseudo invalide")
+	check(bm.set_guest(alice, 999, "Léa", true) == "base inconnue", "base inconnue")
+	check(bm.rename(bob, a1.id, "Chez Bob") == "seul le propriétaire peut la renommer", "Bob ne renomme pas")
+	check(bm.rename(alice, a1.id, "  Le Port ") == "" and a1.name == "Le Port", "Alice renomme")
+	check(bm.rename(alice, a1.id, " ") == "nom vide", "pas de nom vide")
+	for i in WS.BASE_MAX_GUESTS - 1:
+		bm.set_guest(alice, a1.id, "Invite %d" % i, true)
+	check(bm.set_guest(alice, a1.id, "Encore un", true).ends_with("invités au plus"), "nombre d'invités limité")
+
+	# Sauvegarde et rechargement.
+	var reloaded := BaseManager.new()
+	reloaded.load_save(JSON.parse_string(JSON.stringify(bm.to_save())))
+	var r1 := reloaded.get_base(a1.id)
+	check(reloaded.bases.size() == 2 and r1 != null and r1.name == "Le Port" and r1.totem == t
+		and r1.is_member(bob.key) and r1.guests[bob.key] == "bob", "bases relues de bases.json")
+	var r3 := reloaded.create(bob, Vector3i(900, 70, 900))
+	check(r3.id > a2.id, "les numéros de base reprennent après le rechargement")
+	reloaded.load_save([{"id": 0, "owner_key": "j_x", "totem": [1, 2, 3]}, {"id": 5, "totem": [1, 2]}, "n'importe quoi"])
+	check(reloaded.bases.is_empty(), "entrées invalides de bases.json ignorées")
+	check(bm.set_guest(alice, a1.id, "bob", false) == "" and not a1.is_member(bob.key), "retirer un invité")
+	check(bm.set_guest(alice, a1.id, "bob", false).ends_with("n'est pas invité"), "pas deux fois")
+
+	# Limite douce du nombre de bases.
+	var many := BaseManager.new()
+	for i in WS.BASE_MAX_PER_PLAYER:
+		many.create(alice, Vector3i(50 + i * 40, 70, 50))
+	check(many.creation_refusal(alice, Vector3i(50, 70, 1500)).begins_with("tu as déjà"), "nombre de bases limité")
+	check(many.creation_refusal(bob, Vector3i(50, 70, 1500)) == "", "par joueur")
+
+	# Point de réapparition sauvegardé avec le joueur.
+	alice.home_base = a1.id
+	var copy := ServerPlayer.new(10, "Alice", proof)
+	copy.load_dict(JSON.parse_string(JSON.stringify(alice.to_dict())))
+	check(copy.home_base == a1.id, "base de réapparition sauvegardée avec le joueur")
+
+	# Totem : posé sans inventaire, jamais ramassé.
+	check(Blocks.is_unlimited(Blocks.TOTEM) and not Blocks.is_placeable(Blocks.TOTEM)
+		and Blocks.HOTBAR.has(Blocks.TOTEM), "le totem est dans la barre, sans compter")
+	check(not Inventory.new().can_add(Blocks.TOTEM), "on ne ramasse pas de totem")
+
+
+func _test_map_image() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var img := MapView.build_image(shape)
+	var n := WS.WORLD_SIZE / WS.MAP_SCALE
+	check(img.get_width() == n and img.get_height() == n, "carte : %d × %d pixels" % [n, n])
+	var corner := img.get_pixel(0, 0)
+	check(corner.b > corner.r and corner.b > corner.g, "carte : océan bleu au bord")
+	var s := shape.find_spawn_point()
+	var land := img.get_pixel(int(s.x) / WS.MAP_SCALE, int(s.z) / WS.MAP_SCALE)
+	check(not (land.b > land.r and land.b > land.g), "carte : terre au point d'apparition")
+	check(MapView.build_image(shape).get_data() == img.get_data(), "carte : même seed, même image")
+
+
+func _test_solo_bases() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var shape: WorldShape = _game.world.shape
+	var sp: ServerPlayer = server.get_player(me)
+	var s := server.spawn_point
+	player.flying = false
+	_teleport(player, s)
+	await _frames(20)
+	var cx := floori(s.x) + 2
+	var cz := floori(s.z)
+	var totem := Vector3i(cx, shape.surface_height(cx, cz), cz)
+	while _game.world.get_block(totem) != Blocks.AIR:
+		totem += Vector3i.UP
+	while not Blocks.is_solid(_game.world.get_block(totem + Vector3i.DOWN)):
+		totem += Vector3i.DOWN
+	var stone_before := sp.inventory.get_count(Blocks.STONE)
+
+	# Fonder une base en posant un totem.
+	check(server.handle_place(me, totem, Blocks.TOTEM) == "", "totem posé")
+	await _frames(3)
+	check(_game.world.get_block(totem) == Blocks.TOTEM, "le totem est dans le monde")
+	check(server.bases.bases.size() == 1, "une base côté serveur")
+	var base: BaseManager.BaseData = server.bases.bases.values()[0]
+	var nick: String = sp.nickname
+	check(base.owner_key == sp.key and base.name == "Base de %s" % nick, "à mon nom")
+	check(_game.bases.has(base.id) and _game.bases[base.id]["totem"] == totem, "connue du client")
+	check(sp.home_base == base.id and _game.home_base == base.id, "première base = point de réapparition")
+	check(sp.inventory.get_count(Blocks.STONE) == stone_before and sp.inventory.get_count(Blocks.TOTEM) == 0,
+		"le totem ne coûte rien")
+	check(_game.bases_root.get_child_count() == 1, "étiquette au-dessus du totem")
+	check(_has_notification("fondée"), "message de fondation")
+	await _frames(2)
+	check(_has_notification("Tu entres dans"), "entrée dans la zone annoncée")
+	check(server.handle_place(me, totem + Vector3i(3, 0, 3), Blocks.TOTEM).begins_with("trop près"),
+		"pas de deuxième totem dans la zone")
+
+	# Viser le totem : aide et panneau.
+	player.interaction.target = totem
+	check(int(player.targeted_base().get("id", 0)) == base.id, "totem visé reconnu")
+	check(_game.hud.hint_text().begins_with("E : gérer la base"), "aide : gérer la base")
+	check(server.handle_base_rename(me, base.id, "Le Port") == "", "renommer")
+	check(server.handle_base_guest(me, base.id, "Léa", true) == "", "inviter Léa")
+	await _frames(2)
+	check(_game.bases[base.id]["name"] == "Le Port" and _game.bases[base.id]["guests"] == ["Léa"],
+		"changements reçus par le client")
+	check(_game.bases_root.get_child(0).text.begins_with("Le Port"), "étiquette à jour")
+	_game.hud.open_base_panel(base.id)
+	var texts: PackedStringArray = _game.hud.base_panel.get_texts()
+	check(_game.hud.base_panel.visible and "Le Port" in texts and "  Léa" in texts and "Inviter" in texts
+		and "Renommer" in texts, "panneau de base : nom, invités, actions (%s)" % ", ".join(texts))
+	check(texts.has("C'est ton point de réapparition (H pour y revenir)."), "panneau : point de réapparition")
+	server.handle_base_guest(me, base.id, "Léa", false)
+	await _frames(2)
+	check(not "  Léa" in _game.hud.base_panel.get_texts(), "le panneau suit les changements")
+	_game.hud.base_panel.close_panel()
+
+	# Zone d'un autre joueur (simulé) : on n'y touche pas sans invitation.
+	var bob := ServerPlayer.new(4301, "Bob", PlayerToken.proof("jeton-bob-12345", "monde"))
+	var bx := cx + 4 * WS.BASE_ZONE_HALF
+	var bob_totem := Vector3i(bx, shape.surface_height(bx, cz), cz)
+	check(server.bases.creation_refusal(bob, bob_totem) == "", "place pour la base de Bob")
+	var bob_base := server.bases.create(bob, bob_totem)
+	server._set_block(bob_totem, Blocks.TOTEM)
+	server._broadcast_base(bob_base)
+	player.flying = true
+	_teleport(player, Vector3(bob_totem) + Vector3(2.5, 1.0, 2.5))
+	await _frames(3)
+	var bob_cell := bob_totem + Vector3i(1, 0, 0)
+	while _game.world.get_block(bob_cell) != Blocks.AIR:
+		bob_cell += Vector3i.UP
+	sp.inventory.add(Blocks.STONE, 5)
+	check(server.handle_place(me, bob_cell, Blocks.STONE).begins_with("zone de la base"), "poser chez Bob : refusé")
+	check(server.handle_break(me, bob_cell + Vector3i.DOWN).begins_with("zone de la base"), "casser chez Bob : refusé")
+	check(server.handle_break(me, bob_totem) == "seul Bob peut retirer ce totem", "son totem non plus")
+	check(server.handle_set_home(me, bob_base.id) == "tu n'es pas invité dans cette base", "pas de réapparition chez Bob")
+	await _frames(2)
+	check(_has_notification("Refusé : zone de la base"), "le refus est expliqué")
+	player.interaction.target = bob_totem
+	check(_game.hud.hint_text() == "E : base « Base de Bob » de Bob", "aide sur le totem d'un autre")
+	check(server.bases.set_guest(bob, bob_base.id, nick, true) == "", "Bob m'invite")
+	server._broadcast_base(bob_base)
+	await _frames(2)
+	check(player.is_member_of(_game.bases[bob_base.id]), "le client sait qu'il est invité")
+	check(server.handle_place(me, bob_cell, Blocks.STONE) == "", "invité : je construis chez Bob")
+	check(server.handle_set_home(me, bob_base.id) == "", "et peux y réapparaître")
+	check(sp.home_base == bob_base.id, "réapparition chez Bob")
+	check(server.handle_break(me, bob_totem) == "seul Bob peut retirer ce totem", "mais pas retirer son totem")
+	server.handle_break(me, bob_cell)
+
+	# Bob retire sa base : je reviens au point de départ du monde.
+	server._set_block(bob_totem, Blocks.AIR)
+	server._remove_base(bob_base)
+	await _frames(2)
+	check(not _game.bases.has(bob_base.id) and sp.home_base == 0 and _game.home_base == 0,
+		"base disparue : plus de réapparition là-bas")
+	server.handle_set_home(me, base.id)
+
+	# Rentrer à la base (H).
+	_teleport(player, Vector3(totem) + Vector3(60, 20, 60))
+	check(server.handle_go_home(me) == "", "rentrer à la base")
+	await _frames(3)
+	var home := server.home_position(base)
+	check(Vector2(home.x - totem.x - 0.5, home.z - totem.z - 0.5).length() <= WS.BASE_RESPAWN_SEARCH * 1.5,
+		"réapparition à côté du totem")
+	check(player.global_position.distance_to(home) < 0.6 and sp.position.distance_to(home) < 0.01,
+		"le joueur y est (client et serveur)")
+	var feet := Vector3i(home.floor())
+	check(_game.world.get_block(feet) == Blocks.AIR and Blocks.is_solid(_game.world.get_block(feet + Vector3i.DOWN)),
+		"debout sur le sol, pas dans un bloc")
+	player.flying = false
+
+	# Carte.
+	_game.hud.set_map_visible(true)
+	var t0 := Time.get_ticks_msec()
+	while not _game.hud.map_view.is_ready() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	check(_game.hud.map_view.is_ready(), "carte prête")
+	var mv: MapView = _game.hud.map_view
+	var r := mv.map_rect()
+	check(mv.world_to_screen(0, 0).is_equal_approx(r.position)
+		and mv.world_to_screen(WS.WORLD_SIZE, WS.WORLD_SIZE).is_equal_approx(r.end), "carte : coordonnées")
+	_game.hud.set_map_visible(false)
+
+	# Retirer son totem : la base disparaît.
+	var keep := base.id
+	check(server.handle_break(me, totem) == "", "retirer son totem")
+	await _frames(2)
+	check(server.bases.bases.is_empty() and not _game.bases.has(keep), "la base disparaît")
+	check(sp.home_base == 0 and _game.home_base == 0, "plus de point de réapparition")
+	check(sp.inventory.get_count(Blocks.TOTEM) == 0, "le totem ne va pas dans l'inventaire")
+	check(_game.bases_root.get_child_count() == 0 or _game.bases_root.get_child(0).is_queued_for_deletion(),
+		"étiquette retirée")
+	check(server.handle_go_home(me) == "" and sp.position.distance_to(server.spawn_point) < 0.01,
+		"sans base, on rentre au point de départ du monde")
+	await _frames(3)
+
+	# Base pour le test de rechargement.
+	_teleport(player, s)
+	check(server.handle_place(me, totem, Blocks.TOTEM) == "", "nouveau totem")
+	server.handle_base_guest(me, server.bases.bases.keys()[0], "Léa", true)
+	_bases_reload_totem = totem
+
+
+var _bases_reload_totem := Vector3i.ZERO
+
+
+func _test_solo_bases_reload() -> void:
+	var before: BaseManager.BaseData = _game.server.bases.bases.values()[0]
+	var id := before.id
+	_stop_game()
+	await process_frame
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	await _frames(2)
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	var after: BaseManager.BaseData = _game.server.bases.get_base(id)
+	check(after != null and after.totem == _bases_reload_totem and after.guests.values() == ["Léa"],
+		"base rechargée (totem, invités)")
+	check(sp.home_base == id and _game.home_base == id, "point de réapparition rechargé")
+	check(_game.bases.has(id), "base envoyée au client à l'arrivée")
+	check(_game.world.get_block(_bases_reload_totem) == Blocks.TOTEM, "totem toujours là")
+
+
+func _has_notification(part: String) -> bool:
+	for text in _game.hud.get_notification_texts():
+		if part in text:
+			return true
+	return false
 
 
 # --- Utilitaires -------------------------------------------------------------

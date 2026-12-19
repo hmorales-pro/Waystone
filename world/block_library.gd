@@ -10,6 +10,10 @@ extends RefCounted
 const TILE_PX := 16
 const ATLAS_TILES := 16 # l'atlas fait 16 × 16 tuiles
 
+## Bandes sombres du totem (lignes de pixels [début, fin[ dans sa tuile).
+const TOTEM_BANDS: Array[Vector2i] = [Vector2i(2, 4), Vector2i(7, 9), Vector2i(12, 14)]
+const TOTEM_BAND_DARKEN := 0.45
+
 ## Tuiles spéciales (au-delà des couleurs de base, une par bloc).
 const TILE_GRASS_SIDE := Vector2i(0, 1)
 
@@ -117,6 +121,10 @@ static func build_atlas_image() -> Image:
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_paint_tile(img, rng, TILE_GRASS_SIDE, grass["color"])
 	_paint_rect(img, rng, TILE_GRASS_SIDE, grass["top_color"], 0, 4)
+	# Totem : bandes sculptées sombres, pour le reconnaître de loin.
+	var totem_dark: Color = Blocks.get_def(Blocks.TOTEM)["color"].darkened(TOTEM_BAND_DARKEN)
+	for band: Vector2i in TOTEM_BANDS:
+		_paint_rect(img, rng, base_tile(Blocks.TOTEM), totem_dark, band.x, band.y)
 	return img
 
 

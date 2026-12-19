@@ -12,6 +12,7 @@ signal local_player_spawned(player: Player)
 @onready var world: World = $World
 @onready var players: Node3D = $Players
 @onready var vehicles: Node3D = $Vehicles
+@onready var bases_root: Node3D = $Bases
 @onready var server: GameServer = $Server
 @onready var hud: Hud = $Hud
 
@@ -22,6 +23,12 @@ var inventory := Inventory.new()
 var remote_players := {}
 ## Radeaux affichés : id -> Raft.
 var rafts := {}
+## Bases connues : id -> {id, owner_name, name, totem (Vector3i), guests}.
+## Toujours modifié sur place (le joueur et le HUD en gardent la référence).
+var bases := {}
+## Base où l'on réapparaît (0 = point de départ du monde).
+var home_base := 0
+var _base_labels := {} # id -> Label3D
 ## Faux si le relief calculé ici diffère de celui de l'hôte (voir
 ## WorldShape.fingerprint).
 var terrain_matches_host := true
@@ -97,6 +104,9 @@ func receive_world_info(info: Dictionary) -> void:
 		_add_remote_player(int(entry["id"]), str(entry["nickname"]), entry["state"])
 	for entry: Dictionary in info.get("rafts", []):
 		receive_raft_placed(entry["state"], str(entry["owner_name"]))
+	for entry: Dictionary in info.get("bases", []):
+		receive_base(entry)
+	receive_home(int(info.get("home_base", 0)))
 	if not multiplayer.is_server():
 		_check_terrain(info)
 
@@ -178,6 +188,57 @@ func receive_drive_status(raft_id: int) -> void:
 		local_player.driving_raft = rafts.get(raft_id)
 
 
+# --- Bases --------------------------------------------------------------------------
+
+## Une base apparaît ou change (nom, invités).
+@rpc("authority", "call_local", "reliable")
+func receive_base(data: Dictionary) -> void:
+	var id := int(data.get("id", 0))
+	var totem: Variant = data.get("totem")
+	if id <= 0 or not totem is Vector3i:
+		return
+	var guests: Array = []
+	for g in data.get("guests", []):
+		guests.append(str(g))
+	bases[id] = {"id": id, "owner_name": str(data.get("owner_name", "")),
+		"name": str(data.get("name", "")), "totem": totem, "guests": guests}
+	var label: Label3D = _base_labels.get(id)
+	if label == null:
+		label = Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.fixed_size = false
+		label.pixel_size = WS.BASE_LABEL_PIXEL_SIZE
+		label.outline_size = 12
+		label.no_depth_test = false
+		bases_root.add_child(label)
+		_base_labels[id] = label
+	label.text = "%s\n(%s)" % [bases[id]["name"], bases[id]["owner_name"]]
+	label.position = Vector3(totem) + Vector3(0.5, WS.BASE_LABEL_HEIGHT, 0.5)
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_base_removed(base_id: int) -> void:
+	bases.erase(base_id)
+	var label: Label3D = _base_labels.get(base_id)
+	if label != null:
+		label.queue_free()
+		_base_labels.erase(base_id)
+	if home_base == base_id:
+		home_base = 0
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_home(base_id: int) -> void:
+	home_base = base_id
+
+
+## Le serveur replace le joueur (retour à la base).
+@rpc("authority", "call_local", "reliable")
+func receive_teleport(pos: Vector3) -> void:
+	if local_player != null:
+		local_player.teleport(pos)
+
+
 ## Message du serveur à afficher (refus d'une action, etc.).
 @rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:
@@ -230,10 +291,15 @@ func _spawn_local_player(at: Vector3) -> void:
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
+	local_player.bases = bases
 	players.add_child(local_player)
 	local_player.global_position = at
 	hud.setup(local_player, world, inventory)
 	hud.nickname = Session.get_nickname()
+	hud.bases = bases
+	hud.home_base_getter = func() -> int: return home_base
+	hud.map_view.remote_players = remote_players
+	hud.map_view.home_base_getter = hud.home_base_getter
 	local_player_spawned.emit(local_player)
 
 

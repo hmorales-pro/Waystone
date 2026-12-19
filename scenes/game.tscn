@@ -46,6 +46,8 @@ script = ExtResource("2_world")
 
 [node name="Vehicles" type="Node3D" parent="."]
 
+[node name="Bases" type="Node3D" parent="."]
+
 [node name="Server" type="Node" parent="." node_paths=PackedStringArray("game", "world")]
 script = ExtResource("3_server")
 game = NodePath("..")

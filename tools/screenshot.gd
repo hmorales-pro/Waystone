@@ -92,6 +92,27 @@ func _run() -> void:
 	else:
 		push_warning("pas d'eau près du point d'apparition : pas de capture du radeau")
 
+	# Jalon 5 : un totem derrière le joueur fonde une base ; on se retourne
+	# pour le viser (nom de la base, aide « E : gérer la base »), puis la carte.
+	var shape: WorldShape = game.world.shape
+	var tx := floori(player.global_position.x)
+	var tz := floori(player.global_position.z) + 4
+	var totem := Vector3i(tx, shape.surface_height(tx, tz), tz)
+	while game.world.get_block(totem) != Blocks.AIR:
+		totem += Vector3i.UP
+	server.handle_place(me, totem, Blocks.TOTEM)
+	player.rotate_y(PI) # regarde vers +Z
+	player.head.rotation.x = -0.08
+	await _settle(90)
+	await _shot("1f_base")
+	game.hud.set_map_visible(true)
+	while not game.hud.map_view.is_ready():
+		await process_frame
+	await _settle(10)
+	await _shot("1g_carte")
+	game.hud.set_map_visible(false)
+	player.rotate_y(PI)
+
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
 	player.flying = true
 	player.set_physics_process(false)

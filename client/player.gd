@@ -18,6 +18,11 @@ var vehicles_root: Node3D
 var nickname := ""
 ## Radeau dont on tient la barre (confirmé par le serveur), sinon null.
 var driving_raft: Raft
+## Bases connues (même dictionnaire que la scène de partie) : id -> données.
+var bases: Dictionary = {}
+
+## E en visant un totem : ouvrir le panneau de sa base.
+signal base_panel_requested(base_id: int)
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -54,9 +59,72 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_fly") and is_mouse_captured():
 		flying = not flying
 	elif event.is_action_pressed("interact") and is_mouse_captured():
-		toggle_helm()
+		interact()
 	elif event.is_action_pressed("summon_raft") and is_mouse_captured():
 		summon_raft()
+	elif event.is_action_pressed("go_home") and is_mouse_captured():
+		go_home()
+
+
+## E : lâcher la barre, sinon gérer la base du totem visé, sinon prendre la
+## barre du radeau le plus proche.
+func interact() -> void:
+	if driving_raft == null:
+		var base := targeted_base()
+		if not base.is_empty():
+			base_panel_requested.emit(int(base["id"]))
+			return
+	toggle_helm()
+
+
+## Base dont on vise le totem, ou {}.
+func targeted_base() -> Dictionary:
+	var t: Variant = interaction.target
+	if t == null:
+		return {}
+	for id: int in bases:
+		if bases[id]["totem"] == t:
+			return bases[id]
+	return {}
+
+
+## Base dont la zone contient la position du joueur, ou {}.
+func current_base() -> Dictionary:
+	var x := floori(global_position.x)
+	var z := floori(global_position.z)
+	for id: int in bases:
+		if BaseZone.contains(bases[id]["totem"], x, z):
+			return bases[id]
+	return {}
+
+
+## Vrai si le joueur local est propriétaire ou invité de la base `base`.
+func is_member_of(base: Dictionary) -> bool:
+	if is_owner_of(base):
+		return true
+	var key := Nickname.key_of(nickname)
+	for g: String in base.get("guests", []):
+		if Nickname.key_of(g) == key:
+			return true
+	return false
+
+
+func is_owner_of(base: Dictionary) -> bool:
+	return Nickname.key_of(str(base.get("owner_name", ""))) == Nickname.key_of(nickname)
+
+
+## H : retourner à sa base (le serveur nous y replace).
+func go_home() -> void:
+	if server != null:
+		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
+
+
+## Replacé par le serveur : on attend que le terrain soit chargé là-bas.
+func teleport(pos: Vector3) -> void:
+	driving_raft = null
+	velocity = Vector3.ZERO
+	global_position = pos
+	waiting_for_terrain = true
 
 
 ## E : prendre la barre du radeau le plus proche, ou la lâcher.
