@@ -63,6 +63,7 @@ func receive_hello(info: Dictionary) -> void:
 	var proof := PlayerToken.proof(Session.get_player_token(), str(info.get("world_uid", "")))
 	server.request_join.rpc_id(WS.SERVER_PEER_ID, {
 		"protocol": WS.PROTOCOL_VERSION,
+		"worldgen_version": WS.WORLDGEN_VERSION,
 		"nickname": Session.get_nickname(),
 		"proof": proof,
 	})
@@ -111,15 +112,27 @@ func receive_world_info(info: Dictionary) -> void:
 		_check_terrain(info)
 
 
-## Compare le relief calculé ici à celui de l'hôte.
+## Compare le relief calculé ici à celui de l'hôte. Une autre version du
+## générateur est normalement refusée à l'entrée (check_join) : on garde le
+## cas par prudence, avec son propre message.
 func _check_terrain(info: Dictionary) -> void:
-	if int(info.get("worldgen_version", WS.WORLDGEN_VERSION)) != WS.WORLDGEN_VERSION:
-		terrain_matches_host = false
-	elif str(info.get("fingerprint", "")) != world.shape.fingerprint():
-		terrain_matches_host = false
+	var notice := terrain_notice(info, world.shape.fingerprint())
+	terrain_matches_host = notice.is_empty()
 	if not terrain_matches_host:
 		push_warning("Le relief généré ici diffère de celui de l'hôte.")
-		hud.notify("Attention : ton terrain diffère un peu de celui de l'hôte (machines différentes ?). Des blocs peuvent ne pas correspondre.")
+		hud.notify(notice)
+
+
+## Message à afficher si le relief de l'hôte (world_info) diffère de celui
+## calculé ici (empreinte `own_fingerprint`), "" s'il est identique.
+static func terrain_notice(info: Dictionary, own_fingerprint: String) -> String:
+	var v := int(info.get("worldgen_version", WS.WORLDGEN_VERSION))
+	if v != WS.WORLDGEN_VERSION:
+		return "Attention : l'hôte utilise une autre version du monde (hôte : %d, toi : %d). Mettez le jeu à jour." \
+			% [v, WS.WORLDGEN_VERSION]
+	if str(info.get("fingerprint", "")) != own_fingerprint:
+		return "Attention : ton terrain diffère un peu de celui de l'hôte (machines différentes ?). Des blocs peuvent ne pas correspondre."
+	return ""
 
 
 ## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).

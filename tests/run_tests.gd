@@ -6,6 +6,9 @@ extends SceneTree
 
 const TEST_WORLD := "__test_monde"
 const TEST_SEED := 123456789
+## Banc d'essai du générateur : plafond volontairement large (CI, rendu logiciel).
+const GEN_BENCH_MAX_MS := 5.0
+const GEN_BENCH_CHUNKS := 64
 
 var _failures := 0
 var _checks := 0
@@ -23,12 +26,20 @@ func _run() -> void:
 	_test("forme du monde : bords = océan profond", _test_shape_edges)
 	_test("forme du monde : terre et mer équilibrées", _test_shape_land_ratio)
 	_test("forme du monde : point d'apparition", _test_spawn)
+	_test("biomes : répartition, îlots, déterminisme", _test_biomes_distribution)
+	_test("biomes : tous à portée du point d'apparition", _test_biome_travel)
+	_test("biomes : transitions sans falaise, mares", _test_biome_continuity)
+	_test("biomes : colonnes (dessus, sous-sol, pierre)", _test_column_layers)
 	_test("générateur : chunk = WorldShape", _test_generator_matches_shape)
 	_test("générateur : hors du monde = vide", _test_generator_outside)
+	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
+	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
+	_test("barre : tout bloc du relief se choisit", _test_hotbar_terrain_blocks)
+	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
@@ -151,6 +162,140 @@ func _test_spawn() -> void:
 		check(h > WS.SEA_LEVEL, "seed %d : apparition dans l'eau (h=%d)" % [s, h])
 		check(absf(p.y - h) < 1.0, "seed %d : apparition pas au niveau du sol" % s)
 		check(shape.block_at(floori(p.x), h - 1, floori(p.z)) == Blocks.GRASS, "seed %d : apparition pas sur l'herbe" % s)
+		var biome := shape.biome_at(floori(p.x), floori(p.z))
+		check(biome == Biomes.PLAINS or biome == Biomes.FOREST,
+			"seed %d : apparition en %s (plaine ou forêt attendue)" % [s, Biomes.get_display_name(biome)])
+		check(shape.block_at(floori(p.x), h, floori(p.z)) == Blocks.AIR
+			and shape.block_at(floori(p.x), h + 1, floori(p.z)) == Blocks.AIR, "seed %d : place pour se tenir" % s)
+
+
+## Sur 3 seeds : chaque biome terrestre couvre entre 3 % et 60 % de la terre,
+## il y a des îlots, et le calcul ne dépend que de la seed.
+func _test_biomes_distribution() -> void:
+	for s in [TEST_SEED, 42, 2026]:
+		var shape := WorldShape.new(s)
+		var twin := WorldShape.new(s)
+		var counts := {}
+		var land := 0
+		var islands := 0
+		var step := WS.WORLD_SIZE / 64
+		for gx in 64:
+			for gz in 64:
+				var x := gx * step + step / 2
+				var z := gz * step + step / 2
+				var col := shape.column(x, z)
+				if (gx * 64 + gz) % 37 == 0:
+					check(twin.column(x, z) == col, "seed %d : même seed, même colonne en %d,%d" % [s, x, z])
+				if col.y == Biomes.OCEAN:
+					continue
+				land += 1
+				counts[col.y] = counts.get(col.y, 0) + 1
+		# Îlots : terre au large (continentalité sous le début de la côte).
+		for x in range(0, WS.WORLD_SIZE, 8):
+			for z in range(0, WS.WORLD_SIZE, 8):
+				if shape.continentalness(x, z) < WS.COAST_START and shape.surface_height(x, z) > WS.SEA_LEVEL:
+					islands += 1
+		for b in Biomes.LAND:
+			var part := float(counts.get(b, 0)) / maxi(land, 1)
+			check(part >= 0.03 and part <= 0.6, "seed %d : %s couvre %.1f %% de la terre (3 à 60 %% attendus)"
+				% [s, Biomes.get_display_name(b), part * 100.0])
+		check(islands > 0, "seed %d : aucun îlot" % s)
+		check(not counts.has(Biomes.OCEAN), "seed %d : l'océan n'est pas de la terre" % s)
+	check(Biomes.biome_of_resource(Blocks.GLOWMOSS) == Biomes.MARSH and Biomes.biome_of_resource(Blocks.DIRT) == -1,
+		"ressource → biome")
+
+
+## Chaque biome terrestre (donc sa ressource) est à moins de
+## WS.BIOME_MAX_TRAVEL blocs du point d'apparition (recherche grossière).
+func _test_biome_travel() -> void:
+	for s in [TEST_SEED, 1, -999]:
+		var shape := WorldShape.new(s)
+		var sp := shape.find_spawn_point()
+		var c := Vector2i(floori(sp.x), floori(sp.z))
+		var r := WS.BIOME_MAX_TRAVEL
+		var found := {}
+		for x in range(c.x - r, c.x + r + 1, 16):
+			for z in range(c.y - r, c.y + r + 1, 16):
+				if Vector2(x - c.x, z - c.y).length() <= r and WorldShape.is_inside(x, z):
+					found[shape.biome_at(x, z)] = true
+		for b in Biomes.LAND:
+			check(found.has(b), "seed %d : pas de %s à moins de %d blocs du départ" % [s, Biomes.get_display_name(b), r])
+
+
+## Hors montagne, pas de marche de plus de WS.MAX_BIOME_STEP blocs entre deux
+## colonnes voisines visibles (au moins l'une près de la surface de l'eau ou
+## au-dessus) de biomes différents, ni dans la plaine et le marais : les
+## transitions entre biomes sont continues. Les mares du
+## marais ont un fond de boue et au moins deux blocs d'eau au cœur ; la mousse
+## n'est jamais sous l'eau.
+func _test_biome_continuity() -> void:
+	var visible_y := WS.SEA_LEVEL - 2
+	for s in [TEST_SEED, 42]:
+		var shape := WorldShape.new(s)
+		var worst := 0
+		var worst_at := Vector2i.ZERO
+		var pools := 0
+		var deep_pools := 0
+		var bad_pool := 0
+		var wet_moss := 0
+		for x in range(1, WS.WORLD_SIZE - 1, 3):
+			for z in range(1, WS.WORLD_SIZE - 1, 7):
+				var col := shape.column(x, z)
+				if col.y == Biomes.MARSH and col.x < WS.SEA_LEVEL:
+					pools += 1
+					if col.x <= WS.SEA_LEVEL - 2:
+						deep_pools += 1
+					if col.z != Blocks.MUD:
+						bad_pool += 1
+				if col.z == Blocks.GLOWMOSS and col.x < WS.SEA_LEVEL:
+					wet_moss += 1
+				if col.y == Biomes.MOUNTAINS:
+					continue
+				for n: Vector2i in [Vector2i(x + 1, z), Vector2i(x, z + 1)]:
+					var other := shape.column(n.x, n.y)
+					if other.y == Biomes.MOUNTAINS or maxi(other.x, col.x) < visible_y:
+						continue
+					# Frontières entre biomes, et biomes plats (plaine, marais).
+					# Dans la forêt, les pentes des collines restent celles du
+					# relief d'origine.
+					if other.y == col.y and col.y != Biomes.PLAINS and col.y != Biomes.MARSH:
+						continue
+					var step := absi(other.x - col.x)
+					if step > worst:
+						worst = step
+						worst_at = Vector2i(x, z)
+		check(worst <= WS.MAX_BIOME_STEP, "seed %d : marche de %d blocs en %s" % [s, worst, worst_at])
+		check(pools > 0 and deep_pools > 0, "seed %d : des mares dans les marais (%d, %d profondes)" % [s, pools, deep_pools])
+		check(bad_pool == 0, "seed %d : %d fonds de mare sans boue" % [s, bad_pool])
+		check(wet_moss == 0, "seed %d : %d mousses sous l'eau" % [s, wet_moss])
+
+
+## Dessus, sous-sol et pierre de chaque sorte de colonne.
+func _test_column_layers() -> void:
+	var h := 90
+	check(WorldShape.column_block(h, Blocks.GRASS, h - 1) == Blocks.GRASS, "dessus d'herbe")
+	check(WorldShape.column_block(h, Blocks.GRASS, h - 2) == Blocks.DIRT, "terre sous l'herbe")
+	check(WorldShape.column_block(h, Blocks.GRASS, h - 1 - WS.DIRT_DEPTH) == Blocks.DIRT, "terre sur DIRT_DEPTH blocs")
+	check(WorldShape.column_block(h, Blocks.GRASS, h - 2 - WS.DIRT_DEPTH) == Blocks.STONE, "puis pierre")
+	check(WorldShape.column_block(h, Blocks.CLAY, h - 1 - WS.CLAY_DEPTH) == Blocks.CLAY
+		and WorldShape.column_block(h, Blocks.CLAY, h - 2 - WS.CLAY_DEPTH) == Blocks.DIRT, "argile puis terre")
+	check(WorldShape.column_block(h, Blocks.GLOWMOSS, h - 1 - WS.MUD_DEPTH) == Blocks.MUD
+		and WorldShape.column_block(h, Blocks.GLOWMOSS, h - 2 - WS.MUD_DEPTH) == Blocks.DIRT, "boue sous la mousse")
+	check(WorldShape.column_block(h, Blocks.SNOW, h - 2) == Blocks.STONE
+		and WorldShape.stone_top(h, Blocks.SNOW) == h - 1, "pierre sous la neige")
+	check(WorldShape.column_block(h, Blocks.SAND, h - 1 - WS.DIRT_DEPTH) == Blocks.SAND, "sable sous le sable")
+	check(WorldShape.column_block(WS.SEA_LEVEL - 3, Blocks.SAND, WS.SEA_LEVEL - 1) == Blocks.WATER
+		and WorldShape.column_block(WS.SEA_LEVEL - 3, Blocks.SAND, WS.SEA_LEVEL) == Blocks.AIR, "eau jusqu'au niveau de la mer")
+	check(WorldShape.stone_top(2, Blocks.GRASS) == 0, "pierre bornée à 0")
+	var shape := WorldShape.new(TEST_SEED)
+	check(shape.column(-1, 5) == Vector3i(0, Biomes.OCEAN, Blocks.AIR), "hors du monde")
+	for i in 50:
+		var x := (i * 7919) % WS.WORLD_SIZE
+		var z := (i * 104729) % WS.WORLD_SIZE
+		var col := shape.column(x, z)
+		check(col.x == shape.surface_height(x, z) and col.y == shape.biome_at(x, z)
+			and shape.block_at(x, col.x - 1, z) == col.z, "column, surface_height, biome_at et block_at d'accord")
+		check(col.y != Biomes.MOUNTAINS or col.x > WS.SEA_LEVEL, "pas de montagne sous l'eau")
 
 
 func _test_generator_matches_shape() -> void:
@@ -164,6 +309,21 @@ func _test_generator_matches_shape() -> void:
 		origins.append(Vector3i(floori(spawn.x) & ~15, (sy + dy) & ~15, floori(spawn.z) & ~15))
 	origins.append(Vector3i(64, 48, 64)) # près du bord : océan
 	origins.append(Vector3i(64, 16, 64))
+	# Un chunk de surface par biome et par bloc de dessus particulier.
+	var wanted := {}
+	for b in Biomes.COUNT:
+		wanted["biome %s" % Biomes.DEFS[b]["key"]] = func(col: Vector3i, _c: float) -> bool: return col.y == b
+	for t in [Blocks.CLAY, Blocks.MUD, Blocks.GLOWMOSS, Blocks.SNOW, Blocks.STONE]:
+		wanted["dessus %s" % Blocks.DEFS[t]["key"]] = func(col: Vector3i, _c: float) -> bool: return col.z == t
+	wanted["îlot"] = func(col: Vector3i, c: float) -> bool: return col.x > WS.SEA_LEVEL and c < WS.COAST_START
+	wanted["mare"] = func(col: Vector3i, _c: float) -> bool: return col.y == Biomes.MARSH and col.x < WS.SEA_LEVEL
+	for what: String in wanted:
+		var found := _find_column(shape, wanted[what])
+		check(found != Vector2i(-1, -1), "trouvé : %s" % what)
+		if found != Vector2i(-1, -1):
+			var h := shape.surface_height(found.x, found.y)
+			origins.append(Vector3i(found.x & ~15, (h - 1) & ~15, found.y & ~15))
+	var seen := {}
 	for origin in origins:
 		var buf := VoxelBuffer.new()
 		buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
@@ -176,7 +336,21 @@ func _test_generator_matches_shape() -> void:
 					var got := buf.get_voxel(x, y, z, VoxelBuffer.CHANNEL_TYPE)
 					if got != expected:
 						mismatches += 1
+					seen[got] = true
 		check(mismatches == 0, "chunk %s : %d voxels différents de WorldShape" % [origin, mismatches])
+	for b in [Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.WATER, Blocks.CLAY, Blocks.MUD,
+			Blocks.GLOWMOSS, Blocks.SNOW]:
+		check(seen.has(b), "le générateur produit : %s" % Blocks.get_display_name(b))
+
+
+## Première colonne (grille de pas 8, tout le monde) qui satisfait `pred(col, c)`,
+## ou (-1, -1).
+func _find_column(shape: WorldShape, pred: Callable) -> Vector2i:
+	for x in range(0, WS.WORLD_SIZE, 8):
+		for z in range(0, WS.WORLD_SIZE, 8):
+			if pred.call(shape.column(x, z), shape.continentalness(x, z)):
+				return Vector2i(x, z)
+	return Vector2i(-1, -1)
 
 
 func _test_generator_outside() -> void:
@@ -194,6 +368,31 @@ func _test_generator_outside() -> void:
 		check(non_air == 0, "chunk %s hors du monde non vide (%d)" % [origin, non_air])
 
 
+## Génère 64 chunks de surface répartis sur une grille au centre du monde
+## (toutes sortes de terrains) et affiche le temps moyen par chunk.
+func _test_generation_benchmark() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var gen := WorldGenerator.new(shape)
+	var origins: Array[Vector3i] = []
+	var side := int(sqrt(GEN_BENCH_CHUNKS))
+	var spacing := WS.WORLD_SIZE / 2 / side
+	for gz in side:
+		for gx in side:
+			var x := WS.WORLD_SIZE / 4 + gx * spacing
+			var z := WS.WORLD_SIZE / 4 + gz * spacing
+			var h := maxi(shape.surface_height(x, z), WS.SEA_LEVEL)
+			origins.append(Vector3i(x & ~15, (h - 1) & ~15, z & ~15))
+	var buf := VoxelBuffer.new()
+	buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
+	var t0 := Time.get_ticks_usec()
+	for origin in origins:
+		buf.fill(Blocks.AIR, VoxelBuffer.CHANNEL_TYPE)
+		gen.generate_block(buf, Vector3(origin), 0)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0 / origins.size()
+	print("    génération : %.3f ms par chunk de surface (%d chunks)" % [ms, origins.size()])
+	check(ms < GEN_BENCH_MAX_MS, "génération trop lente : %.3f ms par chunk" % ms)
+
+
 func _test_block_library() -> void:
 	check(Blocks.DEFS.size() == Blocks.COUNT, "Blocks.DEFS et Blocks.COUNT cohérents")
 	var lib := BlockLibrary.build_library()
@@ -206,7 +405,60 @@ func _test_block_library() -> void:
 		check(m.is_mesh_collision_enabled(0) == Blocks.is_solid(id), "collision physique du bloc %d cohérente" % id)
 	var img := BlockLibrary.build_atlas_image()
 	check(img.get_width() == BlockLibrary.TILE_PX * BlockLibrary.ATLAS_TILES, "taille de l'atlas")
-	check(img.get_pixel(Blocks.GRASS * BlockLibrary.TILE_PX + 3, 2 * BlockLibrary.TILE_PX + 3).g > 0.5, "dessus de l'herbe vert")
+	var grass_top := BlockLibrary.top_tile(Blocks.GRASS) * BlockLibrary.TILE_PX
+	check(img.get_pixel(grass_top.x + 3, grass_top.y + 3).g > 0.5, "dessus de l'herbe vert")
+
+
+func _test_block_ids() -> void:
+	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
+	for id in first.size():
+		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 21, "21 blocs")
+	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
+	var keys := {}
+	var tiles := {}
+	var limit := BlockLibrary.ATLAS_TILES
+	for id in Blocks.COUNT:
+		var def := Blocks.get_def(id)
+		check(not keys.has(def["key"]), "clé %s unique" % def["key"])
+		keys[def["key"]] = true
+		for t: Vector2i in [BlockLibrary.base_tile(id), BlockLibrary.top_tile(id)]:
+			check(not tiles.has(t), "tuile %s unique (bloc %d)" % [t, id])
+			check(t.x >= 0 and t.y >= 0 and t.x < limit and t.y < BlockLibrary.SPECIAL_ROW, "tuile %s dans l'atlas" % t)
+			tiles[t] = true
+		var light := Blocks.light_of(id)
+		if not light.is_empty():
+			check(light.get("color") is Color and float(light.get("energy", 0.0)) > 0.0
+				and float(light.get("range", 0.0)) > 0.0, "lumière complète pour %s" % def["key"])
+	for t in [BlockLibrary.TILE_GRASS_SIDE, BlockLibrary.TILE_LOG_SIDE]:
+		check(not tiles.has(t) and t.y >= BlockLibrary.SPECIAL_ROW and t.y < limit, "tuile spéciale %s à part" % t)
+	check(BlockLibrary.side_tile(Blocks.GRASS) == BlockLibrary.TILE_GRASS_SIDE
+		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
+	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
+	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
+	# Posables : tout sauf l'air, l'eau et le totem ; les planches en font partie.
+	for id in Blocks.COUNT:
+		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM
+		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
+	var inv := Inventory.new()
+	check(inv.add(Blocks.PLANKS, 3) == 3 and inv.add(Blocks.CLAY, 2) == 2, "planches et argile vont dans l'inventaire")
+	# Mouchetures du charbon, matériau émissif de la mousse.
+	var img := BlockLibrary.build_atlas_image()
+	var coal := BlockLibrary.base_tile(Blocks.COAL_ORE) * BlockLibrary.TILE_PX
+	var dark := 0
+	for py in BlockLibrary.TILE_PX:
+		for px in BlockLibrary.TILE_PX:
+			if img.get_pixel(coal.x + px, coal.y + py).get_luminance() < 0.25:
+				dark += 1
+	check(dark > 0, "mouchetures sur le charbon")
+	var lib := BlockLibrary.get_shared_library()
+	check(lib.models.size() == Blocks.COUNT, "un modèle par bloc")
+	var moss_mat := lib.models[Blocks.GLOWMOSS].get_material_override(0) as StandardMaterial3D
+	var grass_mat := lib.models[Blocks.GRASS].get_material_override(0) as StandardMaterial3D
+	check(moss_mat != null and moss_mat.emission_enabled and not grass_mat.emission_enabled, "matériau émissif")
+	var glass_mat := lib.models[Blocks.GLASS].get_material_override(0) as StandardMaterial3D
+	check(glass_mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and Blocks.is_solid(Blocks.GLASS),
+		"verre transparent et solide")
 
 
 func _test_world_save() -> void:
@@ -269,6 +521,48 @@ func _test_fingerprint() -> void:
 	check(a.length() == 64, "SHA-256 en hexadécimal")
 	check(a == WorldShape.new(TEST_SEED).fingerprint(), "même seed : même empreinte")
 	check(a != WorldShape.new(TEST_SEED + 1).fingerprint(), "seed différente : empreinte différente")
+	var shape := WorldShape.new(TEST_SEED)
+	var values := shape.fingerprint_values()
+	var points := WorldShape.fingerprint_points()
+	check(values[0] == WS.WORLDGEN_VERSION, "l'empreinte contient la version du générateur")
+	check(values.size() == 1 + 3 * points.size(), "hauteur, biome et dessus par colonne")
+	var biomes := {}
+	for i in points.size():
+		biomes[values[2 + 3 * i]] = true
+		if i % 97 == 0:
+			check(values[2 + 3 * i] == shape.biome_at(points[i].x, points[i].y), "biome dans l'empreinte")
+	check(biomes.size() == Biomes.COUNT, "tous les biomes dans l'empreinte (%d)" % biomes.size())
+
+
+## Tout bloc que le relief peut donner (dessus, sous-couche, terre, pierre) se
+## ramasse et a sa case dans la barre : sinon il remplirait l'inventaire sans
+## que le joueur puisse le voir ni le poser.
+func _test_hotbar_terrain_blocks() -> void:
+	var found := {}
+	for b in Biomes.COUNT:
+		for h in range(WS.OCEAN_FLOOR, WS.WORLD_HEIGHT):
+			for d: float in [-1.0, 0.0, 0.5, 1.0]:
+				var top := WorldShape._top_block(b, h, d)
+				found[top] = true
+				found[WorldShape.subsoil_of(top)] = true
+	found[Blocks.DIRT] = true
+	found[Blocks.STONE] = true
+	var missing: Array[String] = []
+	for id: int in found:
+		if not (Blocks.is_placeable(id) and Blocks.HOTBAR.has(id)):
+			missing.append(Blocks.get_display_name(id))
+	check(missing.is_empty(), "blocs du relief ramassables et dans la barre (manquants : %s)" % ", ".join(missing))
+	check(Blocks.HOTBAR.size() <= WS.HOTBAR_SIZE, "barre de %d cases au plus" % WS.HOTBAR_SIZE)
+	for i in Blocks.HOTBAR.size():
+		check(InputMap.has_action("slot_%d" % (i + 1)), "touche de la case %d" % (i + 1))
+	check(Blocks.HOTBAR[-1] == Blocks.TOTEM, "le totem en dernière case")
+
+
+func _test_world_version_notice() -> void:
+	check(WorldSave.version_notice(WS.WORLDGEN_VERSION) == "", "même version : rien")
+	check(WorldSave.version_notice(WS.WORLDGEN_VERSION - 1).contains("ancienne version"), "monde plus ancien")
+	var newer: String = WorldSave.version_notice(WS.WORLDGEN_VERSION + 1)
+	check(newer.contains("plus récente") and not newer.contains("ancienne"), "monde plus récent : son propre message")
 
 
 func _test_inventory() -> void:
@@ -700,6 +994,17 @@ func _test_solo_join_rules() -> void:
 	server.save.store_player(Nickname.key_of("Proprio"), {"proof": PlayerToken.proof(PlayerToken.generate(), uid)})
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Proprio") != "", "pseudo appartenant à un autre refusé")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu") == "", "nouveau pseudo accepté")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION - 1)
+		.begins_with("Version du monde"), "autre version du générateur refusée")
+	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION) == "",
+		"même version du générateur acceptée")
+	var fp := _game.world.shape.fingerprint() as String
+	check(_game.terrain_notice({"worldgen_version": WS.WORLDGEN_VERSION, "fingerprint": fp}, fp) == "",
+		"même relief : pas d'avertissement")
+	check(_game.terrain_notice({"worldgen_version": WS.WORLDGEN_VERSION - 1, "fingerprint": fp}, fp)
+		.contains("autre version du monde"), "autre version du monde : message dédié")
+	check(_game.terrain_notice({"worldgen_version": WS.WORLDGEN_VERSION, "fingerprint": "x"}, fp)
+		.contains("machines différentes"), "empreinte différente : message machines")
 	var saved := server.save.load_player(server.get_player(me).key)
 	check(saved.get("proof", "") == host_proof and not saved.has("token"),
 		"le pseudo de l'hôte lui est réservé dans la sauvegarde, sans son jeton")
@@ -1039,21 +1344,29 @@ func _test_solo_raft() -> void:
 ## Sonde : un radeau placé dans l'eau la plus proche d'un point de terre, poussé
 ## vers la terre, doit s'arrêter avant.
 class RaftDataProbe:
+	const RUN_UP := 8
+
+	func _open_water(vm: VehicleManager, p: Vector3, dir: Vector3) -> bool:
+		for k in RUN_UP + 1:
+			if not vm.can_float_at(p + dir * k, 0.0):
+				return false
+		return true
+
 	func run(vm: VehicleManager, land: Vector3) -> bool:
 		# Partir de la terre et reculer vers l'eau le long de +Z (puis des autres axes).
 		for dir: Vector3 in [Vector3.BACK, Vector3.FORWARD, Vector3.LEFT, Vector3.RIGHT]:
+			# Première eau assez large pour s'éloigner du bord de 8 blocs et
+			# prendre de l'élan (on passe les mares).
 			var p := Vector3(land.x, Raft.float_height(), land.z)
+			var found := false
 			for i in 600:
 				p += dir
-				if vm.can_float_at(p, 0.0):
+				if _open_water(vm, p, dir):
+					found = true
 					break
-			if not vm.can_float_at(p, 0.0):
+			if not found:
 				continue
-			# S'éloigner un peu du bord pour avoir de l'élan.
-			for i in 8:
-				if not vm.can_float_at(p + dir, 0.0):
-					break
-				p += dir
+			p += dir * RUN_UP
 			var r := VehicleManager.RaftData.new()
 			r.id = 9999
 			r.position = p
@@ -1209,6 +1522,40 @@ func _test_map_image() -> void:
 	var land := img.get_pixel(int(s.x) / WS.MAP_SCALE, int(s.z) / WS.MAP_SCALE)
 	check(not (land.b > land.r and land.b > land.g), "carte : terre au point d'apparition")
 	check(MapView.build_image(shape).get_data() == img.get_data(), "carte : même seed, même image")
+	# Teinte des biomes : la forêt est plus verte et plus sombre que la plaine.
+	var forest := MapView.land_color(Biomes.FOREST, Blocks.GRASS)
+	var plains := MapView.land_color(Biomes.PLAINS, Blocks.GRASS)
+	check(forest.get_luminance() < plains.get_luminance(), "carte : forêt plus sombre que la plaine")
+	check(forest.g / (forest.r + forest.g + forest.b) > plains.g / (plains.r + plains.g + plains.b),
+		"carte : forêt plus verte que la plaine")
+	# Sur l'image même : un pixel de forêt et un de plaine (terrain plat autour).
+	var px := {}
+	for z in range(1, n):
+		for x in range(1, n):
+			var col := shape.column(x * WS.MAP_SCALE, z * WS.MAP_SCALE)
+			if (col.y == Biomes.FOREST or col.y == Biomes.PLAINS) and col.z == Blocks.GRASS and not px.has(col.y) \
+					and shape.surface_height((x - 1) * WS.MAP_SCALE, z * WS.MAP_SCALE) == col.x:
+				px[col.y] = img.get_pixel(x, z)
+	check(px.size() == 2 and px[Biomes.FOREST].is_equal_approx(Color(forest.to_html(false)))
+		and px[Biomes.PLAINS].is_equal_approx(Color(plains.to_html(false))), "carte : pixels teintés par biome")
+	var legend := MapView.legend_entries()
+	check(legend.size() == 5, "carte : légende de 5 biomes")
+	check(legend[0]["text"] == "Forêt — bois" and legend[2]["text"] == "Marais — mousse luisante", "carte : textes de légende")
+	# La légende ne cache pas la carte quand l'écran a de la marge ; sinon elle
+	# passe dans le coin bas droit, sur un fond.
+	var view := MapView.new()
+	var font := ThemeDB.fallback_font
+	view.size = Vector2(1280, 720)
+	var r := view.map_rect()
+	var box := view.legend_rect(font, r, legend)
+	check(not box.intersects(r) and box.end.x <= view.size.x and box.end.y <= r.end.y + 0.01,
+		"carte : légende dans la marge, hors de l'image")
+	view.size = Vector2(720, 720)
+	r = view.map_rect()
+	box = view.legend_rect(font, r, legend)
+	check(r.encloses(box) and is_equal_approx(box.end.x, r.end.x) and is_equal_approx(box.end.y, r.end.y),
+		"carte : écran étroit, légende dans le coin bas droit")
+	view.free()
 
 
 func _test_solo_bases() -> void:
@@ -1253,8 +1600,8 @@ func _test_solo_bases() -> void:
 	check(_has_notification("fondée"), "message de fondation")
 	await _frames(2)
 	check(_has_notification("Tu entres dans"), "entrée dans la zone annoncée")
-	check(server.handle_place(me, totem + Vector3i(3, 0, 3), Blocks.TOTEM).begins_with("trop près"),
-		"pas de deuxième totem dans la zone")
+	var second := server.handle_place(me, _ground_cell(Vector2i(totem.x + 3, totem.z + 3)), Blocks.TOTEM)
+	check(second.begins_with("trop près"), "pas de deuxième totem dans la zone (%s)" % second)
 
 	# Viser le totem : aide et panneau.
 	player.interaction.target = totem

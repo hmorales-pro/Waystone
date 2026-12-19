@@ -51,7 +51,7 @@ func _run() -> void:
 			server.handle_place(me, pos, Blocks.STONE if dy < 2 else Blocks.SAND)
 	server.handle_break(me, base + forward + Vector3i(0, 1, 0)) # une fenêtre
 	player.head.rotation.x = -0.12
-	player.interaction.select_slot(Blocks.PLACEABLE.find(Blocks.STONE))
+	player.interaction.select_slot(Blocks.HOTBAR.find(Blocks.STONE))
 	await _settle(90)
 	await _shot("1b_construction")
 
@@ -141,10 +141,72 @@ func _run() -> void:
 	await _settle(400)
 	await _shot("4_bord_du_monde")
 
+	# Jalon 6 : une vue par biome (le plus proche du point de départ), et un îlot.
+	for b in Biomes.LAND:
+		# Montagne : on vise un sommet enneigé.
+		var target := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.z == Blocks.SNOW, 0) \
+			if b == Biomes.MOUNTAINS \
+			else _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.y == b, 16)
+		if target == Vector2i(-1, -1):
+			push_warning("biome %s introuvable" % Biomes.get_display_name(b))
+			continue
+		await _view(game, shape, target, 22.0 if b != Biomes.MOUNTAINS else 45.0)
+		await _shot("5_biome_%s" % Biomes.DEFS[b]["key"])
+	var islet := _find_biome(shape, spawn, func(col: Vector3i, c: float) -> bool:
+		return c < WS.COAST_START and col.x > WS.SEA_LEVEL + 2, 0)
+	if islet != Vector2i(-1, -1):
+		await _view(game, shape, islet, 26.0)
+		await _shot("5_ilot")
+
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
 	quit(0)
+
+
+## Colonne la plus proche de `from` (recherche en carrés de pas 8) qui vérifie
+## `pred(col, c)`, ainsi que les quatre colonnes à `margin` blocs autour
+## (on vise le cœur du biome). (-1, -1) si rien à moins de 1 200 blocs.
+func _find_biome(shape: WorldShape, from: Vector3, pred: Callable, margin: int) -> Vector2i:
+	var cx := floori(from.x)
+	var cz := floori(from.z)
+	for r in range(0, 1200, 8):
+		for i in range(-r, r + 1, 8):
+			for p: Vector2i in [Vector2i(cx + i, cz - r), Vector2i(cx + i, cz + r), Vector2i(cx - r, cz + i), Vector2i(cx + r, cz + i)]:
+				if not WorldShape.is_inside(p.x, p.y) or not pred.call(shape.column(p.x, p.y), shape.continentalness(p.x, p.y)):
+					continue
+				var ok := true
+				for d: Vector2i in [Vector2i(margin, 0), Vector2i(-margin, 0), Vector2i(0, margin), Vector2i(0, -margin)]:
+					var q := p + d
+					if not pred.call(shape.column(q.x, q.y), shape.continentalness(q.x, q.y)):
+						ok = false
+						break
+				if ok:
+					return p
+	return Vector2i(-1, -1)
+
+
+## Caméra à `dist` blocs au sud de la colonne visée et au-dessus, qui la regarde.
+func _view(game: Node, shape: WorldShape, target: Vector2i, dist: float) -> void:
+	var player: Player = game.local_player
+	var th := float(shape.surface_height(target.x, target.y))
+	var cam := Vector3(target.x + 0.5, 0.0, target.y + 0.5 + dist)
+	cam.y = maxf(th + dist * 0.5, shape.surface_height(floori(cam.x), floori(cam.z)) + 4.0)
+	cam.y = maxf(cam.y, WS.SEA_LEVEL + 4.0)
+	# Rien entre la caméra et la cible : au-dessus du relief sur tout le trajet.
+	for i in range(1, int(dist)):
+		var q := Vector2(target.x, target.y).lerp(Vector2(cam.x, cam.z), float(i) / dist)
+		cam.y = maxf(cam.y, shape.surface_height(floori(q.x), floori(q.y)) + 3.0)
+	player.global_position = cam
+	var d := Vector3(target.x + 0.5, th, target.y + 0.5) - (cam + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0))
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await _settle(30)
+	var waited := 0
+	while not game.world.is_area_loaded(Vector3(target.x, th, target.y), 4) and waited < 1200:
+		await process_frame
+		waited += 1
+	await _settle(240)
 
 
 ## Place le joueur d'un coup, côté affichage et côté serveur.

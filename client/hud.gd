@@ -32,6 +32,12 @@ var base_panel: BasePanel
 var map_view: MapView
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
 var _current_base_id := 0
+## Annonce du biome : dernier biome relevé sous le joueur, depuis combien de
+## temps (s), et dernier biome annoncé (-1 : aucun).
+var _biome_seen := -1
+var _biome_seen_time := 0.0
+var _biome_announced := -1
+var _biome_check_timer := 0.0
 
 
 func _ready() -> void:
@@ -188,7 +194,7 @@ func close_pause() -> void:
 	player.set_mouse_captured(true)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	var waiting := player.waiting_for_terrain
@@ -197,6 +203,7 @@ func _process(_delta: float) -> void:
 	hotbar.visible = not waiting
 	_hint.text = hint_text()
 	_update_base_ui()
+	_update_biome(delta)
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 
@@ -282,6 +289,27 @@ func _update_base_ui() -> void:
 			base_panel.close_panel()
 
 
+## Relève le biome sous le joueur deux fois par seconde ; s'il reste le même
+## pendant WS.BIOME_ANNOUNCE_DELAY, on l'annonce (« Marais — on y trouve : … »).
+func _update_biome(delta: float) -> void:
+	if world == null or not is_instance_valid(world) or world.shape == null or player.waiting_for_terrain:
+		return
+	_biome_check_timer -= delta
+	if _biome_check_timer > 0.0:
+		return
+	_biome_check_timer = WS.BIOME_CHECK_INTERVAL
+	var p := player.global_position
+	var biome := world.shape.biome_at(floori(p.x), floori(p.z))
+	if biome != _biome_seen:
+		_biome_seen = biome
+		_biome_seen_time = 0.0
+		return
+	_biome_seen_time += WS.BIOME_CHECK_INTERVAL
+	if biome != _biome_announced and _biome_seen_time >= WS.BIOME_ANNOUNCE_DELAY:
+		_biome_announced = biome
+		notify(Biomes.announce_text(biome))
+
+
 # --- Debug ---------------------------------------------------------------------
 
 func _debug_text() -> String:
@@ -293,7 +321,8 @@ func _debug_text() -> String:
 	lines.append("Chunk : %s" % str(ChunkEdits.chunk_of(Vector3i(p.floor()))))
 	if world != null and is_instance_valid(world) and world.shape != null:
 		lines.append("Seed : %d" % world.shape.world_seed)
-		lines.append("Hauteur du sol : %d" % world.shape.surface_height(floori(p.x), floori(p.z)))
+		var col := world.shape.column(floori(p.x), floori(p.z))
+		lines.append("Hauteur du sol : %d — biome : %s" % [col.x, Biomes.get_display_name(col.y)])
 		lines.append("Blocs modifiés : %d" % world.edits.get_edit_count())
 	var t: Variant = player.interaction.target
 	if t != null:

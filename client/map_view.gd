@@ -14,6 +14,13 @@ const BACKGROUND_COLOR := Color(0, 0, 0, 0.6)
 const MARKER_SIZE := 7.0
 const ZONE_LINE_WIDTH := 2.0
 const LABEL_FONT_SIZE := 14
+## Légende des biomes, à droite de la carte, hors de l'image (px).
+const LEGEND_SWATCH := 12.0
+const LEGEND_LINE := 20.0
+const LEGEND_MARGIN := 10.0
+const LEGEND_TEXT_GAP := 6.0
+## Fond de la légende quand elle doit passer sur la carte (écran trop étroit).
+const LEGEND_BACKGROUND := Color(0, 0, 0, 0.7)
 
 var player: Player
 ## Autres joueurs affichés (peer_id -> RemotePlayer), même dictionnaire que la partie.
@@ -60,8 +67,8 @@ func _exit_tree() -> void:
 
 
 ## Image du relief : un pixel pour WS.MAP_SCALE × WS.MAP_SCALE blocs. Couleur
-## du bloc de surface, ombrée selon la pente ; l'eau fonce avec la profondeur.
-## N'utilise que la seed (appelable depuis un thread).
+## du bloc de surface teintée par le biome, ombrée selon la pente ; l'eau fonce
+## avec la profondeur. N'utilise que la seed (appelable depuis un thread).
 static func build_image(shape: WorldShape) -> Image:
 	var n := WS.WORLD_SIZE / WS.MAP_SCALE
 	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
@@ -70,19 +77,37 @@ static func build_image(shape: WorldShape) -> Image:
 	for z in n:
 		var west := shape.surface_height(0, z * WS.MAP_SCALE)
 		for x in n:
-			var h := shape.surface_height(x * WS.MAP_SCALE, z * WS.MAP_SCALE)
+			var col := shape.column(x * WS.MAP_SCALE, z * WS.MAP_SCALE)
+			var h := col.x
 			var c: Color
 			if h < WS.SEA_LEVEL:
 				var depth := clampf(float(WS.SEA_LEVEL - h) / float(WS.SEA_LEVEL - WS.OCEAN_FLOOR), 0.0, 1.0)
 				c = water.lerp(DEEP_WATER_COLOR, depth)
 			else:
-				var def := Blocks.get_def(WorldShape.surface_block_for_height(h))
-				c = def.get("top_color", def["color"])
+				c = land_color(col.y, col.z)
 				c = c.lightened(clampf((h - west) * WS.MAP_RELIEF_SHADING, 0.0, 0.5)) if h >= west \
 					else c.darkened(clampf((west - h) * WS.MAP_RELIEF_SHADING, 0.0, 0.5))
 			img.set_pixel(x, z, c)
 			west = h
 	return img
+
+
+## Couleur d'une colonne de terre : bloc du dessus mêlé à la teinte du biome.
+static func land_color(biome: int, top: int) -> Color:
+	var def := Blocks.get_def(top)
+	var c: Color = def.get("top_color", def["color"])
+	c = c.lerp(Biomes.get_map_color(biome), WS.MAP_BIOME_TINT)
+	if biome == Biomes.FOREST:
+		c = c.darkened(WS.MAP_FOREST_DARKEN)
+	return c
+
+
+## Entrées de la légende : [{color, text}], un par biome terrestre.
+static func legend_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for b in Biomes.LAND:
+		out.append({"color": Biomes.get_map_color(b), "text": Biomes.legend_text(b)})
+	return out
 
 
 func _process(_delta: float) -> void:
@@ -113,6 +138,7 @@ func _draw() -> void:
 	draw_texture_rect(_texture, r, false)
 	_draw_label(font, r.position + Vector2(8, LABEL_FONT_SIZE + 6),
 		"Carte du monde — M ou Échap pour fermer — H : retourner à sa base", Color.WHITE)
+	_draw_legend(font, r)
 	if player == null or not is_instance_valid(player):
 		return
 	var home_id: int = home_base_getter.call() if home_base_getter.is_valid() else 0
@@ -136,6 +162,38 @@ func _draw() -> void:
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
 			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
+
+
+## Légende biome → ressource. Elle se place dans la marge à droite de la
+## carte pour ne cacher ni la terre ni les repères ; si l'écran est trop
+## étroit, elle passe en bas à droite de la carte, sur un fond opaque.
+func _draw_legend(font: Font, r: Rect2) -> void:
+	var entries := legend_entries()
+	var box := legend_rect(font, r, entries)
+	if box.intersects(r):
+		draw_rect(box, LEGEND_BACKGROUND)
+	var y := box.position.y + LEGEND_MARGIN + LEGEND_SWATCH
+	for e in entries:
+		var at := Vector2(box.position.x + LEGEND_MARGIN, y)
+		var sw := Rect2(at - Vector2(0, LEGEND_SWATCH), Vector2(LEGEND_SWATCH, LEGEND_SWATCH))
+		draw_rect(sw, e["color"])
+		draw_rect(sw, Color.BLACK, false, 1.0)
+		_draw_label(font, at + Vector2(LEGEND_SWATCH + LEGEND_TEXT_GAP, 0), e["text"], Color.WHITE)
+		y += LEGEND_LINE
+
+
+## Rectangle (écran) occupé par la légende : collé au bas de la carte, à sa
+## droite s'il y a la place, sinon dans son coin bas droit.
+func legend_rect(font: Font, r: Rect2, entries: Array[Dictionary]) -> Rect2:
+	var text_w := 0.0
+	for e in entries:
+		text_w = maxf(text_w, font.get_string_size(e["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE).x)
+	var w := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_TEXT_GAP + text_w
+	var h := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_LINE * (entries.size() - 1)
+	var x := r.end.x + LEGEND_MARGIN
+	if x + w > size.x:
+		x = r.end.x - w
+	return Rect2(x, r.end.y - h, w, h)
 
 
 func _draw_label(font: Font, at: Vector2, text: String, color: Color) -> void:

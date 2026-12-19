@@ -9,11 +9,12 @@ extends RefCounted
 const SAVE_FORMAT_VERSION := 1
 ## Version du générateur de monde. Une même seed avec une autre version peut
 ## donner un autre monde : on la stocke dans world.json pour le détecter.
-const WORLDGEN_VERSION := 1
+const WORLDGEN_VERSION := 2
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
-## change.
-const PROTOCOL_VERSION := 5
+## change, ou quand les données échangées changent de sens (jalon 6 : relief
+## v2 et blocs 8 à 20 dans les RPC).
+const PROTOCOL_VERSION := 6
 
 # --- Monde ------------------------------------------------------------------
 
@@ -47,8 +48,8 @@ const DIRT_DEPTH := 4
 const BEACH_HEIGHT := 1
 ## Plus haut point possible du terrain (sert à remplir l'air sans calcul).
 const TERRAIN_MAX_Y := LAND_BASE + HILLS_AMPLITUDE + MOUNTAIN_AMPLITUDE + 4
-## Au-dessus de cette hauteur, la surface est de la pierre nue (sommets).
-const STONE_PEAK_Y := LAND_BASE + HILLS_AMPLITUDE + int(MOUNTAIN_AMPLITUDE * 0.45)
+## En montagne, au-dessus de cette hauteur, la surface est de la pierre nue.
+const STONE_PEAK_Y := LAND_BASE + HILLS_AMPLITUDE + int(MOUNTAIN_AMPLITUDE * 0.12)
 
 ## Bruits (fréquence = 1 / taille caractéristique en blocs).
 const CONTINENT_FREQUENCY := 1.0 / 700.0
@@ -73,6 +74,57 @@ const INLAND_FULL := 0.6
 ## Les collines près des côtes sont atténuées à cette fraction.
 const COAST_HILLS_FACTOR := 0.35
 
+# --- Biomes (jalon 6) : relief v2 ---------------------------------------------------
+# Section « Relief » elle aussi : tout changement change le terrain.
+
+## Humidité : grandes zones (plaine sèche, forêt, marais humide).
+const HUMIDITY_FREQUENCY := 1.0 / 520.0
+const HUMIDITY_OCTAVES := 2
+## Détail local : mares du marais, plaques d'argile de la plaine.
+const DETAIL_FREQUENCY := 1.0 / 22.0
+## Îlots au large des côtes.
+const ISLAND_FREQUENCY := 1.0 / 70.0
+## Demi-largeur (en humidité) des transitions entre biomes.
+const BIOME_BLEND := 0.08
+## Plaine : humidité sous ce seuil ; ses collines sont aplaties à cette fraction.
+const PLAINS_HUM_MAX := -0.10
+const PLAINS_HILLS_FACTOR := 0.35
+## Marais : humidité au-dessus de ce seuil, assez loin dans les terres, et
+## jamais en montagne (poids de montagne au-delà duquel il disparaît).
+const MARSH_HUM_MIN := 0.30
+const MARSH_INLAND_FULL := 0.25
+const MARSH_MOUNTAIN_CUTOFF := 0.15
+## Sol du marais : SEA_LEVEL + MARSH_RISE, creusé de mares là où le détail
+## dépasse MARSH_POOL_THRESHOLD, jusqu'à MARSH_POOL_DEPTH blocs plus bas quand
+## il atteint MARSH_POOL_FULL.
+const MARSH_RISE := 1
+const MARSH_POOL_DEPTH := 3.0
+const MARSH_POOL_THRESHOLD := 0.30
+const MARSH_POOL_FULL := 0.45
+## Anneau de mousse luisante autour des mares : détail au-dessus de ce seuil,
+## hors de l'eau.
+const MOSS_RING_MIN := 0.15
+## Épaisseur de boue sous le dessus du marais, d'argile sous les plaques d'argile.
+const MUD_DEPTH := 2
+const CLAY_PATCH_THRESHOLD := 0.45
+const CLAY_DEPTH := 2
+## Poids de montagne à partir duquel le biome est « Montagne ».
+const MOUNTAIN_BIOME_MIN := 0.20
+## Au-dessus de cette hauteur, les montagnes sont enneigées.
+const SNOW_Y := LAND_BASE + HILLS_AMPLITUDE + int(MOUNTAIN_AMPLITUDE * 0.36)
+## Plage : sable jusqu'à cette hauteur au-dessus de la mer, près des côtes.
+const BEACH_BIOME_SAND_HEIGHT := 3
+## Îlots : bande de continentalité où ils apparaissent (montée, plein, arrêt
+## avant la côte) et seuil du bruit. Un îlot monte du fond marin d'au plus
+## ISLAND_FLANK blocs (pente douce), et son sommet est arasé à
+## SEA_LEVEL + ISLAND_HEIGHT.
+const ISLAND_C_MIN := -0.45
+const ISLAND_C_FULL := -0.30
+const ISLAND_C_STOP := -0.22
+const ISLAND_THRESHOLD := 0.15
+const ISLAND_HEIGHT := 5
+const ISLAND_FLANK := 45.0
+
 # --- Point d'apparition --------------------------------------------------------
 
 ## Pas de la recherche en spirale du point d'apparition.
@@ -81,6 +133,11 @@ const SPAWN_SEARCH_STEP := 8
 const SPAWN_MAX_SLOPE := 2
 ## Distance des voisins testés pour la pente.
 const SPAWN_SLOPE_PROBE := 3
+## Chaque biome terrestre doit se trouver à moins de cette distance (blocs) du
+## point d'apparition : le voyage compte, mais reste à portée.
+const BIOME_MAX_TRAVEL := 900
+## Hors montagne, écart de hauteur maximal entre deux colonnes voisines.
+const MAX_BIOME_STEP := 4
 
 # --- Affichage ---------------------------------------------------------------
 
@@ -128,6 +185,8 @@ const BLOCK_ACTION_REPEAT := 0.22
 const MIN_BREAKABLE_Y := 1
 ## Nombre maximum d'un même bloc dans l'inventaire.
 const STACK_MAX := 999
+## Nombre de cases (et de touches, actions slot_1 à slot_9) de la barre de blocs.
+const HOTBAR_SIZE := 9
 ## Fréquence (Hz) d'envoi de la position du joueur au serveur.
 const POSITION_REPORT_RATE := 10.0
 ## Temps maximal pris en compte entre deux positions reçues (s).
@@ -200,6 +259,9 @@ const MAP_SCALE := 4
 const MAP_SCREEN_FRACTION := 0.9
 ## Ombrage du relief sur la carte (par bloc de différence avec le voisin).
 const MAP_RELIEF_SHADING := 0.06
+## Part de la couleur du biome mêlée à celle du sol, et assombrissement des forêts.
+const MAP_BIOME_TINT := 0.45
+const MAP_FOREST_DARKEN := 0.15
 
 # --- Sauvegarde automatique ------------------------------------------------------
 
@@ -237,6 +299,13 @@ const NOTIFICATION_WIDTH := 420.0
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
 const HINT_BOTTOM_OFFSET := 120.0
+## Annonce du biome : relevé sous le joueur (s), et durée pendant laquelle il
+## doit rester le même avant d'être annoncé (s).
+const BIOME_CHECK_INTERVAL := 0.5
+const BIOME_ANNOUNCE_DELAY := 3.0
+## Énergie d'émission des blocs lumineux (mousse luisante, lanterne…) : assez
+## pour les voir la nuit, pas assez pour les blanchir en plein jour.
+const EMISSIVE_ENERGY := 0.3
 
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2

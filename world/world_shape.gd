@@ -13,6 +13,9 @@ var world_seed: int
 var _continent := FastNoiseLite.new()
 var _hills := FastNoiseLite.new()
 var _mountains := FastNoiseLite.new()
+var _humidity := FastNoiseLite.new()
+var _detail := FastNoiseLite.new()
+var _islands := FastNoiseLite.new()
 
 
 func _init(p_seed: int) -> void:
@@ -36,6 +39,22 @@ func _init(p_seed: int) -> void:
 	_mountains.frequency = WS.MOUNTAINS_FREQUENCY
 	_mountains.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	_mountains.fractal_octaves = WS.MOUNTAINS_OCTAVES
+
+	_humidity.seed = derive_seed(p_seed, 4)
+	_humidity.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_humidity.frequency = WS.HUMIDITY_FREQUENCY
+	_humidity.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_humidity.fractal_octaves = WS.HUMIDITY_OCTAVES
+
+	_detail.seed = derive_seed(p_seed, 5)
+	_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_detail.frequency = WS.DETAIL_FREQUENCY
+	_detail.fractal_type = FastNoiseLite.FRACTAL_NONE
+
+	_islands.seed = derive_seed(p_seed, 6)
+	_islands.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_islands.frequency = WS.ISLAND_FREQUENCY
+	_islands.fractal_type = FastNoiseLite.FRACTAL_NONE
 
 
 ## Dérive une sous-seed 32 bits stable à partir de la seed du monde.
@@ -67,86 +86,209 @@ func continentalness(x: int, z: int) -> float:
 	return lerpf(-1.0, c, edge_factor(x, z))
 
 
-## Nombre de blocs pleins dans la colonne (x, z) : le bloc le plus haut est en
-## y = surface_height - 1. Hors du monde : 0.
-func surface_height(x: int, z: int) -> int:
+## Tout le calcul d'une colonne : Vector3i(hauteur, biome, bloc du dessus).
+## La hauteur est le nombre de blocs pleins : le plus haut est en y = h - 1.
+## Hors du monde : (0, OCEAN, AIR).
+func column(x: int, z: int) -> Vector3i:
 	if not is_inside(x, z):
-		return 0
-	var c := continentalness(x, z)
+		return Vector3i(0, Biomes.OCEAN, Blocks.AIR)
+	# continentalness(), recopiée ici : la fonction est appelée pour chaque colonne.
+	var c := lerpf(-1.0, _continent.get_noise_2d(x, z) * WS.CONTINENT_SCALE + WS.CONTINENT_BIAS,
+		edge_factor(x, z))
 
 	# Fond marin : de juste sous la mer près des côtes jusqu'à l'océan profond.
 	var ocean_h := lerpf(WS.SEA_LEVEL - 3, WS.OCEAN_FLOOR, clampf(-c * WS.OCEAN_SLOPE, 0.0, 1.0))
+	if c < WS.COAST_START:
+		# Au large : ni collines, ni montagnes, ni marais (leurs poids y sont
+		# nuls), seulement des îlots : des bosses dans une bande avant la côte,
+		# de sable, avec l'herbe de la plaine ou de la forêt quand ils
+		# dépassent la plage.
+		var band := smoothstep(WS.ISLAND_C_MIN, WS.ISLAND_C_FULL, c) \
+			* (1.0 - smoothstep(WS.ISLAND_C_STOP, WS.COAST_START, c))
+		if band > 0.0:
+			var bump := clampf((_islands.get_noise_2d(x, z) - WS.ISLAND_THRESHOLD)
+				/ (1.0 - WS.ISLAND_THRESHOLD), 0.0, 1.0) * band
+			ocean_h = minf(ocean_h + bump * WS.ISLAND_FLANK, float(WS.SEA_LEVEL + WS.ISLAND_HEIGHT))
+		var oh := clampi(int(floor(ocean_h)), 1, WS.TERRAIN_MAX_Y)
+		if oh < WS.SEA_LEVEL:
+			return Vector3i(oh, Biomes.OCEAN, Blocks.SAND)
+		if oh <= WS.SEA_LEVEL + WS.BEACH_BIOME_SAND_HEIGHT:
+			return Vector3i(oh, Biomes.BEACH, Blocks.SAND)
+		var dry := _humidity.get_noise_2d(x, z) <= WS.PLAINS_HUM_MAX
+		var ob := Biomes.PLAINS if dry else Biomes.FOREST
+		return Vector3i(oh, ob, _top_block(ob, oh, _detail.get_noise_2d(x, z) if dry else 0.0))
 
 	# Terre : collines + montagnes (bruit « ridged » qui forme des crêtes).
 	var hills := _hills.get_noise_2d(x, z)
 	var ridge := clampf((_mountains.get_noise_2d(x, z) - WS.MOUNTAINS_THRESHOLD)
 		/ (1.0 - WS.MOUNTAINS_THRESHOLD), 0.0, 1.0)
 	var inland := smoothstep(WS.INLAND_START, WS.INLAND_FULL, c)
-	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(WS.COAST_HILLS_FACTOR, 1.0, inland) \
-		+ ridge * ridge * WS.MOUNTAIN_AMPLITUDE * inland
+	var mountain_w := ridge * ridge * inland
+	# Humidité : plaine (sèche, aplatie), forêt, marais (humide, au ras de l'eau).
+	var hum := _humidity.get_noise_2d(x, z)
+	var w_plain := 1.0 - smoothstep(WS.PLAINS_HUM_MAX - WS.BIOME_BLEND, WS.PLAINS_HUM_MAX + WS.BIOME_BLEND, hum)
+	var w_marsh := smoothstep(WS.MARSH_HUM_MIN - WS.BIOME_BLEND, WS.MARSH_HUM_MIN + WS.BIOME_BLEND, hum) \
+		* smoothstep(WS.INLAND_START, WS.MARSH_INLAND_FULL, c) \
+		* (1.0 - smoothstep(0.0, WS.MARSH_MOUNTAIN_CUTOFF, mountain_w))
+	var hills_f := lerpf(1.0, WS.PLAINS_HILLS_FACTOR, w_plain)
+	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(WS.COAST_HILLS_FACTOR, 1.0, inland) * hills_f \
+		+ mountain_w * WS.MOUNTAIN_AMPLITUDE
+	# Détail local (mares, argile) : calculé seulement là où il sert.
+	var d := 0.0
+	if w_marsh > 0.0:
+		d = _detail.get_noise_2d(x, z)
+		# Sol du marais juste au-dessus de l'eau, creusé de mares (continues).
+		var marsh_h := (WS.SEA_LEVEL + WS.MARSH_RISE) \
+			- WS.MARSH_POOL_DEPTH * smoothstep(WS.MARSH_POOL_THRESHOLD, WS.MARSH_POOL_FULL, d)
+		land_h = lerpf(land_h, marsh_h, w_marsh)
 
 	# Transition côte : on adoucit autour de c = 0 pour former des plages.
 	var land_t := smoothstep(WS.COAST_START, WS.COAST_END, c)
 	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(WS.COAST_START, 0.0, c))
-	var h := lerpf(coast_h, land_h, land_t)
-	return clampi(int(floor(h)), 1, WS.TERRAIN_MAX_Y)
+	var h := clampi(int(floor(lerpf(coast_h, land_h, land_t))), 1, WS.TERRAIN_MAX_Y)
+
+	# Biome, puis bloc du dessus.
+	var biome: int
+	if h <= WS.SEA_LEVEL + WS.BEACH_BIOME_SAND_HEIGHT and c < WS.COAST_END:
+		biome = Biomes.BEACH
+	elif mountain_w > WS.MOUNTAIN_BIOME_MIN:
+		biome = Biomes.MOUNTAINS
+	elif w_marsh >= 0.5:
+		biome = Biomes.MARSH
+	elif w_plain >= 0.5:
+		biome = Biomes.PLAINS
+		if w_marsh <= 0.0:
+			d = _detail.get_noise_2d(x, z)
+	else:
+		biome = Biomes.FOREST
+	return Vector3i(h, biome, _top_block(biome, h, d))
 
 
-## Type du bloc de surface d'une colonne de hauteur h (bloc en y = h - 1).
-static func surface_block_for_height(h: int) -> int:
-	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT:
-		return Blocks.SAND
-	if h > WS.STONE_PEAK_Y:
-		return Blocks.STONE
-	return Blocks.GRASS
+## Bloc du dessus d'une colonne selon son biome, sa hauteur et le détail local.
+static func _top_block(biome: int, h: int, d: float) -> int:
+	var shore := h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT
+	match biome:
+		Biomes.PLAINS:
+			if d > WS.CLAY_PATCH_THRESHOLD or h < WS.SEA_LEVEL:
+				return Blocks.CLAY
+			return Blocks.SAND if shore else Blocks.GRASS
+		Biomes.FOREST:
+			return Blocks.SAND if shore else Blocks.GRASS
+		Biomes.MARSH:
+			if h >= WS.SEA_LEVEL and d > WS.MOSS_RING_MIN:
+				return Blocks.GLOWMOSS
+			return Blocks.MUD
+		Biomes.MOUNTAINS:
+			if h > WS.SNOW_Y:
+				return Blocks.SNOW
+			if h > WS.STONE_PEAK_Y:
+				return Blocks.STONE
+			return Blocks.SAND if shore else Blocks.GRASS
+	return Blocks.SAND # océan, plage et îlots
+
+
+## Nombre de blocs pleins dans la colonne (x, z) : le bloc le plus haut est en
+## y = surface_height - 1. Hors du monde : 0.
+func surface_height(x: int, z: int) -> int:
+	return column(x, z).x
+
+
+func biome_at(x: int, z: int) -> int:
+	return column(x, z).y
+
+
+## Bloc juste sous le dessus, sur subsoil_depth(top) blocs.
+static func subsoil_of(top: int) -> int:
+	match top:
+		Blocks.SAND:
+			return Blocks.SAND
+		Blocks.CLAY:
+			return Blocks.CLAY
+		Blocks.MUD, Blocks.GLOWMOSS:
+			return Blocks.MUD
+		Blocks.STONE, Blocks.SNOW:
+			return Blocks.STONE
+	return Blocks.DIRT
+
+
+## Épaisseur de subsoil_of(top) sous le dessus ; plus bas, de la terre
+## jusqu'à la pierre.
+static func subsoil_depth(top: int) -> int:
+	match top:
+		Blocks.CLAY:
+			return WS.CLAY_DEPTH
+		Blocks.MUD, Blocks.GLOWMOSS:
+			return WS.MUD_DEPTH
+	return WS.DIRT_DEPTH
+
+
+## Premier y qui n'est plus de la pierre (la pierre occupe [0, stone_top[).
+static func stone_top(h: int, top: int) -> int:
+	if top == Blocks.STONE or top == Blocks.SNOW:
+		return maxi(0, h - 1)
+	return maxi(0, h - 1 - WS.DIRT_DEPTH)
 
 
 ## Type du bloc en (x, y, z) dans le monde non modifié.
-## Lent (recalcule la hauteur) : réservé aux tests et aux requêtes ponctuelles.
+## Lent (recalcule la colonne) : réservé aux tests et aux requêtes ponctuelles.
 func block_at(x: int, y: int, z: int) -> int:
 	if y < 0 or y >= WS.WORLD_HEIGHT or not is_inside(x, z):
 		return Blocks.AIR
-	var h := surface_height(x, z)
-	return column_block(h, y)
+	var col := column(x, z)
+	return column_block(col.x, col.z, y)
 
 
-## Type du bloc à la hauteur y d'une colonne de hauteur h.
-static func column_block(h: int, y: int) -> int:
+## Type du bloc à la hauteur y d'une colonne de hauteur h et de dessus `top`.
+static func column_block(h: int, top: int, y: int) -> int:
 	if y >= h:
 		return Blocks.WATER if y < WS.SEA_LEVEL else Blocks.AIR
-	var top := surface_block_for_height(h)
 	if y == h - 1:
 		return top
-	if y >= h - 1 - WS.DIRT_DEPTH:
-		return Blocks.SAND if top == Blocks.SAND else (Blocks.STONE if top == Blocks.STONE else Blocks.DIRT)
-	return Blocks.STONE
+	if y < stone_top(h, top):
+		return Blocks.STONE
+	if y >= h - 1 - subsoil_depth(top):
+		return subsoil_of(top)
+	return Blocks.DIRT
 
 
-## Cherche un point d'apparition sur la terre ferme, en spirale autour du centre.
-## Renvoie la position des pieds (au-dessus du bloc de surface).
-## Empreinte du relief : hauteur et bloc de surface sur une grille couvrant
-## tout le monde, résumés en SHA-256. Le client la compare à celle de l'hôte :
-## si elles diffèrent, les deux machines ne génèrent pas le même terrain
-## (bruit en virgule flottante différent entre processeurs, par ex. Mac ARM et
-## PC x86) et les joueurs ne verraient pas les mêmes blocs.
+## Empreinte du relief : version du générateur, puis hauteur, biome et bloc
+## de surface sur une grille couvrant tout le monde, résumés en SHA-256. Le
+## client la compare à celle de l'hôte : si elles diffèrent, les deux machines
+## ne génèrent pas le même terrain (bruit en virgule flottante différent entre
+## processeurs, par ex. Mac ARM et PC x86) et les joueurs ne verraient pas les
+## mêmes blocs.
 func fingerprint() -> String:
-	var values := PackedInt32Array()
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(fingerprint_values().to_byte_array())
+	return ctx.finish().hex_encode()
+
+
+## Valeurs résumées par fingerprint() : [version, puis (h, biome, dessus) par case].
+func fingerprint_values() -> PackedInt32Array:
+	var values := PackedInt32Array([WS.WORLDGEN_VERSION])
+	for p in fingerprint_points():
+		var col := column(p.x, p.y)
+		values.append(col.x)
+		values.append(col.y)
+		values.append(col.z)
+	return values
+
+
+## Colonnes échantillonnées par l'empreinte, une par case de la grille.
+static func fingerprint_points() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
 	var step := WS.WORLD_SIZE / WS.FINGERPRINT_GRID
 	for gz in WS.FINGERPRINT_GRID:
 		for gx in WS.FINGERPRINT_GRID:
 			# Décalage qui varie d'une case à l'autre : on ne tombe pas toujours
 			# sur la même position relative.
-			var x := gx * step + (gz * 7 + gx * 13) % step
-			var z := gz * step + (gx * 11 + gz * 5) % step
-			var h := surface_height(x, z)
-			values.append(h)
-			values.append(block_at(x, h, z))
-	var ctx := HashingContext.new()
-	ctx.start(HashingContext.HASH_SHA256)
-	ctx.update(values.to_byte_array())
-	return ctx.finish().hex_encode()
+			out.append(Vector2i(gx * step + (gz * 7 + gx * 13) % step, gz * step + (gx * 11 + gz * 5) % step))
+	return out
 
 
+## Cherche un point d'apparition sur la terre ferme, en spirale autour du centre.
+## Renvoie la position des pieds (au-dessus du bloc de surface).
 func find_spawn_point() -> Vector3:
 	var center := WS.WORLD_SIZE / 2
 	var step := WS.SPAWN_SEARCH_STEP
@@ -166,9 +308,15 @@ func find_spawn_point() -> Vector3:
 	return Vector3(center + 0.5, WS.SEA_LEVEL + 2, center + 0.5)
 
 
+## On apparaît en plaine ou en forêt, sur l'herbe, avec de la place pour se tenir.
 func _is_good_spawn(x: int, z: int) -> bool:
-	var h := surface_height(x, z)
-	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT or surface_block_for_height(h) != Blocks.GRASS:
+	var col := column(x, z)
+	var h := col.x
+	if h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT or col.z != Blocks.GRASS:
+		return false
+	if col.y != Biomes.PLAINS and col.y != Biomes.FOREST:
+		return false
+	if block_at(x, h, z) != Blocks.AIR or block_at(x, h + 1, z) != Blocks.AIR:
 		return false
 	# Terrain pas trop pentu autour.
 	var k := WS.SPAWN_SLOPE_PROBE

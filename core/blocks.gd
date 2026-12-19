@@ -13,8 +13,23 @@ const SAND := 4
 const WATER := 5
 const PLANKS := 6
 const TOTEM := 7
+# Jalon 6 : tous les ids sont réservés d'un coup (ressources des biomes,
+# blocs fabriqués). Ne jamais les renuméroter.
+const LOG := 8
+const LEAVES := 9
+const CLAY := 10
+const MUD := 11
+const GLOWMOSS := 12
+const COAL_ORE := 13
+const SNOW := 14
+const WORKBENCH := 15
+const GLASS := 16
+const BRICKS := 17
+const CUT_STONE := 18
+const LANTERN := 19
+const CAMPFIRE := 20
 
-const COUNT := 8
+const COUNT := 21
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -22,6 +37,9 @@ const COUNT := 8
 ## - top_color : couleur de la face du dessus si différente (ex. herbe)
 ## - solid : on entre en collision avec
 ## - transparent : laisse voir les faces derrière lui
+## - speckle : couleur de mouchetures sur la tuile (minerai)
+## - emissive : brille dans le noir (matériau émissif)
+## - light : lumière émise une fois posé {color, energy, range}
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
@@ -30,7 +48,24 @@ const DEFS := [
 	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
 	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true},
 	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false},
-	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false},
+	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false,
+		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
+	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false},
+	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false},
+	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
+	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false},
+	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
+		"transparent": false, "emissive": true},
+	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
+	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false},
+	{"key": "workbench", "name": "Établi", "color": Color("a7773f"), "top_color": Color("7a5530"), "solid": true, "transparent": false},
+	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true},
+	{"key": "bricks", "name": "Briques", "color": Color("b5523b"), "solid": true, "transparent": false},
+	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "solid": true, "transparent": false},
+	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "solid": true, "transparent": false, "emissive": true,
+		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
+	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
+		"transparent": false, "emissive": true, "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
 ]
 
 
@@ -51,8 +86,20 @@ static func is_solid(id: int) -> bool:
 	return is_valid(id) and get_def(id)["solid"]
 
 
-## Blocs que le joueur peut avoir dans l'inventaire et poser (ordre de la barre).
-const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND]
+## Vrai si le bloc brille dans le noir (matériau émissif).
+static func is_emissive(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("emissive", false)
+
+
+## Lumière émise par le bloc posé ({color, energy, range}), vide s'il n'éclaire pas.
+static func light_of(id: int) -> Dictionary:
+	return get_def(id).get("light", {}) if is_valid(id) else {}
+
+
+## Blocs que le joueur peut avoir dans l'inventaire et poser, dans l'ordre
+## d'affichage : tous sauf l'air, l'eau et le totem (illimité).
+const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
+	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE]
 
 
 static func is_placeable(id: int) -> bool:
@@ -68,8 +115,11 @@ static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
 
 
-## Barre de blocs : ce que l'on peut choisir de poser (touches 1 à 5).
-const HOTBAR: Array[int] = [STONE, DIRT, GRASS, SAND, TOTEM]
+## Barre de blocs : ce que l'on peut choisir de poser (touches 1 à 9).
+## Provisoire : tous les blocs que l'on ramasse dans le relief y sont, pour
+## qu'aucun ne reste invisible dans l'inventaire ; la barre réglable de 9
+## cases (core/hotbar.gd) la remplacera. Le totem reste en dernière case.
+const HOTBAR: Array[int] = [STONE, DIRT, GRASS, SAND, CLAY, MUD, GLOWMOSS, SNOW, TOTEM]
 
 
 ## Vrai si on peut casser ce bloc (ni l'air, ni l'eau).

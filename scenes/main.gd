@@ -39,6 +39,11 @@ func _world_name() -> String:
 func _refresh_status() -> void:
 	if WorldSave.exists(_world_name()):
 		status_label.text = "Le monde « %s » existe : il sera repris (la seed saisie est ignorée)." % _world_name()
+		var v := WorldSave.stored_worldgen_version(_world_name())
+		if v >= 0:
+			var notice := WorldSave.version_notice(v)
+			if not notice.is_empty():
+				status_label.text += "\n" + notice
 	else:
 		status_label.text = "Nouveau monde. Seed vide = aléatoire."
 

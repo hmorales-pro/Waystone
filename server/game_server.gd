@@ -111,7 +111,8 @@ func request_hello() -> void:
 		game.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
 
 
-## 2. Le client demande à entrer : {protocol, nickname, proof}. `proof`
+## 2. Le client demande à entrer : {protocol, worldgen_version, nickname,
+## proof}. `proof`
 ## (PlayerToken.proof) prouve qu'il est le propriétaire de ce pseudo sur ce
 ## monde. Le joueur local du serveur (peer 1) passe par le même chemin.
 @rpc("any_peer", "call_local", "reliable")
@@ -122,7 +123,8 @@ func request_join(data: Dictionary) -> void:
 	var protocol := int(data.get("protocol", 0))
 	var proof := str(data.get("proof", ""))
 	var nickname := str(data.get("nickname", ""))
-	var refusal := check_join(peer_id, protocol, proof, nickname)
+	var worldgen := int(data.get("worldgen_version", -1))
+	var refusal := check_join(peer_id, protocol, proof, nickname, worldgen)
 	if not refusal.is_empty():
 		print("[Serveur] Entrée refusée à %d (%s) : %s" % [peer_id, nickname, refusal])
 		game.receive_join_refused.rpc_id(peer_id, refusal)
@@ -136,10 +138,16 @@ func request_join(data: Dictionary) -> void:
 
 
 ## Renvoie "" si le joueur peut entrer, sinon la raison (affichée au joueur).
-func check_join(peer_id: int, protocol: int, proof: String, nickname: String) -> String:
+## `worldgen` : WS.WORLDGEN_VERSION du client (sinon il verrait un autre relief
+## que celui que le serveur valide).
+func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
+		worldgen: int = WS.WORLDGEN_VERSION) -> String:
 	if protocol != WS.PROTOCOL_VERSION:
 		return "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
 			% [WS.PROTOCOL_VERSION, protocol]
+	if worldgen != WS.WORLDGEN_VERSION:
+		return "Version du monde différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
+			% [WS.WORLDGEN_VERSION, worldgen]
 	if not PlayerToken.is_valid_proof(proof):
 		return "Identité du joueur invalide."
 	var nick := Nickname.normalize(nickname)

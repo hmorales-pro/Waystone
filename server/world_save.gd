@@ -33,6 +33,26 @@ static func exists(p_world_name: String) -> bool:
 	return FileAccess.file_exists(world_dir(p_world_name).path_join("world.json"))
 
 
+## Version du générateur avec laquelle le monde a été créé (sans le charger
+## ni afficher d'avertissement), ou -1 s'il est absent ou illisible.
+static func stored_worldgen_version(p_world_name: String) -> int:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+		world_dir(p_world_name).path_join("world.json")))
+	if not data is Dictionary:
+		return -1
+	return int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
+
+
+## Avertissement pour un monde créé avec une autre version du générateur
+## (`v` : version stockée dans world.json). "" si c'est la version actuelle.
+static func version_notice(v: int) -> String:
+	if v < WS.WORLDGEN_VERSION:
+		return "Il vient d'une ancienne version : le relief a changé autour de tes constructions."
+	if v > WS.WORLDGEN_VERSION:
+		return "Il a été créé par une version plus récente du jeu : le relief sera celui de cette version-ci, différent autour de tes constructions. Mets le jeu à jour."
+	return ""
+
+
 func get_dir() -> String:
 	return world_dir(world_name)
 

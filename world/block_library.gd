@@ -9,23 +9,45 @@ extends RefCounted
 
 const TILE_PX := 16
 const ATLAS_TILES := 16 # l'atlas fait 16 × 16 tuiles
+## Lignes de l'atlas : couleurs de base (lignes 0 à 3), dessus (4 à 7), puis
+## tuiles spéciales (8 et plus). Assez pour 64 blocs.
+const TOP_ROW := 4
+const SPECIAL_ROW := 8
 
 ## Bandes sombres du totem (lignes de pixels [début, fin[ dans sa tuile).
 const TOTEM_BANDS: Array[Vector2i] = [Vector2i(2, 4), Vector2i(7, 9), Vector2i(12, 14)]
 const TOTEM_BAND_DARKEN := 0.45
 
+## Écorce du tronc : rayures verticales sombres (colonnes de pixels).
+const BARK_STRIPE_EVERY := 4
+const BARK_DARKEN := 0.3
+## Mouchetures (minerai) : nombre de taches par tuile et taille en pixels.
+const SPECKLE_COUNT := 7
+const SPECKLE_SIZE := 2
+
 ## Tuiles spéciales (au-delà des couleurs de base, une par bloc).
-const TILE_GRASS_SIDE := Vector2i(0, 1)
+const TILE_GRASS_SIDE := Vector2i(0, SPECIAL_ROW)
+const TILE_LOG_SIDE := Vector2i(1, SPECIAL_ROW)
 
 
-## Tuile de base d'un bloc : ligne 0, colonne = id du bloc.
+## Tuile de base d'un bloc : lignes 0 à 3, 16 blocs par ligne.
 static func base_tile(block_id: int) -> Vector2i:
-	return Vector2i(block_id, 0)
+	return Vector2i(block_id % ATLAS_TILES, block_id / ATLAS_TILES)
 
 
-## Tuile du dessus (couleur top_color), ligne 2.
+## Tuile du dessus (couleur top_color), lignes 4 à 7.
 static func top_tile(block_id: int) -> Vector2i:
-	return Vector2i(block_id, 2)
+	return Vector2i(block_id % ATLAS_TILES, TOP_ROW + block_id / ATLAS_TILES)
+
+
+## Tuile des côtés (herbe et tronc), ou base_tile pour les autres blocs.
+static func side_tile(block_id: int) -> Vector2i:
+	match block_id:
+		Blocks.GRASS:
+			return TILE_GRASS_SIDE
+		Blocks.LOG:
+			return TILE_LOG_SIDE
+	return base_tile(block_id)
 
 
 static var _shared_library: VoxelBlockyLibrary
@@ -53,17 +75,18 @@ static func build_library() -> VoxelBlockyLibrary:
 	var atlas := ImageTexture.create_from_image(build_atlas_image())
 	var opaque := _make_material(atlas, false)
 	var transparent := _make_material(atlas, true)
+	var emissive := _make_emissive_material(opaque, atlas)
 
 	var lib := VoxelBlockyLibrary.new()
 	var models: Array[VoxelBlockyModel] = []
 	for id in Blocks.COUNT:
-		models.append(_make_model(id, opaque, transparent))
+		models.append(_make_model(id, opaque, transparent, emissive))
 	lib.models = models
 	lib.bake()
 	return lib
 
 
-static func _make_model(id: int, opaque: Material, transparent: Material) -> VoxelBlockyModel:
+static func _make_model(id: int, opaque: Material, transparent: Material, emissive: Material) -> VoxelBlockyModel:
 	if id == Blocks.AIR:
 		return VoxelBlockyModelEmpty.new()
 	var def := Blocks.get_def(id)
@@ -72,14 +95,18 @@ static func _make_model(id: int, opaque: Material, transparent: Material) -> Vox
 	cube.atlas_size_in_tiles = Vector2i(ATLAS_TILES, ATLAS_TILES)
 	for side in VoxelBlockyModel.SIDE_COUNT:
 		cube.set_tile(side, base_tile(id))
+	for side in [VoxelBlockyModel.SIDE_NEGATIVE_X, VoxelBlockyModel.SIDE_POSITIVE_X,
+			VoxelBlockyModel.SIDE_NEGATIVE_Z, VoxelBlockyModel.SIDE_POSITIVE_Z]:
+		cube.set_tile(side, side_tile(id))
 	if def.has("top_color"):
 		cube.set_tile(VoxelBlockyModel.SIDE_POSITIVE_Y, top_tile(id))
-		for side in [VoxelBlockyModel.SIDE_NEGATIVE_X, VoxelBlockyModel.SIDE_POSITIVE_X,
-				VoxelBlockyModel.SIDE_NEGATIVE_Z, VoxelBlockyModel.SIDE_POSITIVE_Z]:
-			cube.set_tile(side, TILE_GRASS_SIDE)
+		if id == Blocks.LOG: # les cernes, aux deux bouts
+			cube.set_tile(VoxelBlockyModel.SIDE_NEGATIVE_Y, top_tile(id))
 	if def["transparent"]:
 		cube.set_material_override(0, transparent)
 		cube.transparency_index = 1
+	elif Blocks.is_emissive(id):
+		cube.set_material_override(0, emissive)
 	else:
 		cube.set_material_override(0, opaque)
 	if not def["solid"]:
@@ -105,6 +132,15 @@ static func _make_material(atlas: Texture2D, transparent: bool) -> StandardMater
 	return mat
 
 
+## Copie du matériau opaque qui brille de la couleur de l'atlas, même la nuit.
+static func _make_emissive_material(opaque: StandardMaterial3D, atlas: Texture2D) -> StandardMaterial3D:
+	var mat := opaque.duplicate() as StandardMaterial3D
+	mat.emission_enabled = true
+	mat.emission_texture = atlas
+	mat.emission_energy_multiplier = WS.EMISSIVE_ENERGY
+	return mat
+
+
 ## Atlas généré : une tuile unie (avec grain) par bloc, plus quelques tuiles
 ## spéciales. Le grain est tiré d'un RNG à seed fixe : l'image est toujours la même.
 static func build_atlas_image() -> Image:
@@ -117,10 +153,19 @@ static func build_atlas_image() -> Image:
 		_paint_tile(img, rng, base_tile(id), def["color"])
 		if def.has("top_color"):
 			_paint_tile(img, rng, top_tile(id), def["top_color"])
+		if def.has("speckle"):
+			_paint_speckles(img, rng, base_tile(id), def["speckle"])
 	# Côté de l'herbe : terre avec une bande d'herbe en haut.
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_paint_tile(img, rng, TILE_GRASS_SIDE, grass["color"])
 	_paint_rect(img, rng, TILE_GRASS_SIDE, grass["top_color"], 0, 4)
+	# Écorce : base du tronc, rayée de bandes verticales plus sombres.
+	var bark: Color = Blocks.get_def(Blocks.LOG)["color"]
+	_paint_tile(img, rng, TILE_LOG_SIDE, bark)
+	for px in range(0, TILE_PX, BARK_STRIPE_EVERY):
+		for py in TILE_PX:
+			img.set_pixel(TILE_LOG_SIDE.x * TILE_PX + px, TILE_LOG_SIDE.y * TILE_PX + py,
+				bark.darkened(BARK_DARKEN * rng.randf_range(0.7, 1.0)))
 	# Totem : bandes sculptées sombres, pour le reconnaître de loin.
 	var totem_dark: Color = Blocks.get_def(Blocks.TOTEM)["color"].darkened(TOTEM_BAND_DARKEN)
 	for band: Vector2i in TOTEM_BANDS:
@@ -130,6 +175,16 @@ static func build_atlas_image() -> Image:
 
 static func _paint_tile(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color) -> void:
 	_paint_rect(img, rng, tile, color, 0, TILE_PX)
+
+
+## Taches carrées de SPECKLE_SIZE pixels, placées au hasard (RNG à seed fixe).
+static func _paint_speckles(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color) -> void:
+	for i in SPECKLE_COUNT:
+		var sx := rng.randi_range(0, TILE_PX - SPECKLE_SIZE)
+		var sy := rng.randi_range(0, TILE_PX - SPECKLE_SIZE)
+		for py in SPECKLE_SIZE:
+			for px in SPECKLE_SIZE:
+				img.set_pixel(tile.x * TILE_PX + sx + px, tile.y * TILE_PX + sy + py, color)
 
 
 static func _paint_rect(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color,
