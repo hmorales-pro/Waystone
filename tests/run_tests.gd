@@ -42,7 +42,8 @@ func _run() -> void:
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
-	_test("barre : tout bloc du relief se choisit", _test_hotbar_terrain_blocks)
+	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
+	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("pseudos", _test_nicknames)
@@ -67,6 +68,8 @@ func _run() -> void:
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
 	await _test_async("bases : totem, zone protégée, panneau, retour à la base, carte", _test_solo_bases)
 	await _test_async("bases : sauvegardées avec le monde", _test_solo_bases_reload)
+	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
+	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	_stop_game()
 
 	print("")
@@ -803,8 +806,8 @@ func _test_fingerprint() -> void:
 
 
 ## Tout bloc que le relief peut donner (dessus, sous-couche, terre, pierre) se
-## ramasse et a sa case dans la barre : sinon il remplirait l'inventaire sans
-## que le joueur puisse le voir ni le poser.
+## ramasse : il apparaît alors dans le sac (Tab), d'où on le met dans la barre.
+## Sinon il remplirait l'inventaire sans que le joueur puisse le voir ni le poser.
 func _test_hotbar_terrain_blocks() -> void:
 	var found := {}
 	for b in Biomes.COUNT:
@@ -813,17 +816,92 @@ func _test_hotbar_terrain_blocks() -> void:
 				var top := WorldShape._top_block(b, h, d)
 				found[top] = true
 				found[WorldShape.subsoil_of(top)] = true
-	found[Blocks.DIRT] = true
-	found[Blocks.STONE] = true
+	for id: int in [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.LEAVES, Blocks.COAL_ORE]:
+		found[id] = true # sous-sol, arbres et charbon
 	var missing: Array[String] = []
 	for id: int in found:
-		if not (Blocks.is_placeable(id) and Blocks.HOTBAR.has(id)):
+		if not Blocks.is_placeable(id):
 			missing.append(Blocks.get_display_name(id))
-	check(missing.is_empty(), "blocs du relief ramassables et dans la barre (manquants : %s)" % ", ".join(missing))
-	check(Blocks.HOTBAR.size() <= WS.HOTBAR_SIZE, "barre de %d cases au plus" % WS.HOTBAR_SIZE)
-	for i in Blocks.HOTBAR.size():
+	check(missing.is_empty(), "blocs du relief ramassables (manquants : %s)" % ", ".join(missing))
+	for i in WS.HOTBAR_SIZE:
 		check(InputMap.has_action("slot_%d" % (i + 1)), "touche de la case %d" % (i + 1))
-	check(Blocks.HOTBAR[-1] == Blocks.TOTEM, "le totem en dernière case")
+	check(InputMap.has_action("toggle_bag"), "touche du sac")
+
+
+func _test_hotbar() -> void:
+	var bar := Hotbar.new()
+	check(bar.slots.size() == WS.HOTBAR_SIZE and bar.slots == PackedInt32Array(Hotbar.DEFAULT), "barre par défaut")
+	check(Hotbar.DEFAULT.size() == WS.HOTBAR_SIZE and Hotbar.TOTEM_SLOT == WS.HOTBAR_SIZE - 1
+		and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM, "le totem en dernière case")
+	# Remplissage automatique.
+	var inv := Inventory.new()
+	check(not bar.auto_fill(inv), "inventaire vide : la barre ne change pas")
+	inv.add(Blocks.CLAY, 1)
+	inv.add(Blocks.STONE, 3)
+	inv.add(Blocks.LOG, 2)
+	check(bar.auto_fill(inv), "nouveaux blocs : la barre change")
+	check(bar.slots[4] == Blocks.LOG and bar.slots[5] == Blocks.CLAY,
+		"rangés dans les premières cases vides, dans l'ordre du sac (%s)" % bar.slots)
+	check(bar.slots.count(Blocks.STONE) == 1, "un bloc déjà dans la barre n'est pas ajouté deux fois")
+	check(not bar.auto_fill(inv), "rien de nouveau : rien ne change")
+	inv.remove(Blocks.LOG, 2)
+	check(not bar.auto_fill(inv) and bar.slots[4] == Blocks.LOG, "une case retombée à 0 garde son bloc")
+	inv.add(Blocks.LOG, 1)
+	check(not bar.auto_fill(inv) and bar.slots.count(Blocks.LOG) == 1, "et le retrouve sans doublon")
+	for id: int in Blocks.PLACEABLE:
+		inv.add(id)
+	bar.auto_fill(inv)
+	check(not bar.slots.has(Blocks.AIR) and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
+		"barre pleine : le reste va au sac, le totem reste")
+	# Réglage depuis le sac.
+	var b2 := Hotbar.new()
+	check(b2.assign(4, Blocks.GLOWMOSS) and b2.slots[4] == Blocks.GLOWMOSS, "mettre un bloc dans une case vide")
+	check(b2.assign(0, Blocks.GLOWMOSS) and b2.slots[0] == Blocks.GLOWMOSS and b2.slots[4] == Blocks.STONE,
+		"bloc déjà dans une autre case : les deux cases s'échangent")
+	check(not b2.assign(0, Blocks.GLOWMOSS), "même bloc : rien ne change")
+	check(not b2.assign(Hotbar.TOTEM_SLOT, Blocks.DIRT) and not b2.assign(2, Blocks.TOTEM)
+		and not b2.assign(2, Blocks.WATER) and not b2.assign(-1, Blocks.DIRT)
+		and not b2.assign(WS.HOTBAR_SIZE, Blocks.DIRT) and not b2.assign(2, 999),
+		"refusés : case du totem, totem, eau, case ou bloc inconnus")
+	check(b2.assign(1, Blocks.AIR) and b2.slots[1] == Blocks.AIR and b2.slots.count(Blocks.AIR) == 4, "vider une case")
+	check(not b2.assign(1, Blocks.AIR), "case déjà vide : rien ne change")
+	# Validation (données d'un client ou d'une sauvegarde).
+	var raw := [Blocks.TOTEM, Blocks.SAND, Blocks.SAND, 999, -3, Blocks.WATER, "x", float(Blocks.CLAY), Blocks.STONE, Blocks.DIRT]
+	var expected := PackedInt32Array([Blocks.AIR, Blocks.SAND, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR,
+		Blocks.AIR, Blocks.CLAY, Blocks.TOTEM])
+	check(Hotbar.sanitize(raw) == expected, "totem forcé en case 9, doublons et ids invalides vidés (%s)" % Hotbar.sanitize(raw))
+	check(Hotbar.sanitize(PackedInt32Array([Blocks.DIRT])) == PackedInt32Array([Blocks.DIRT, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]),
+		"barre trop courte complétée")
+	check(Hotbar.sanitize([]).count(Blocks.AIR) == Hotbar.TOTEM_SLOT, "barre vide : reste vide (choix du joueur)")
+	for bad: Variant in [null, "abc", {}, 42]:
+		check(Hotbar.sanitize(bad) == PackedInt32Array(Hotbar.DEFAULT), "pas un tableau (%s) : barre par défaut" % [bad])
+	check(Hotbar.sanitize(bar.slots) == bar.slots, "une barre valide ne change pas")
+	# Sauvegarde avec le joueur.
+	var proof := PlayerToken.proof("jeton-barre-12345", "monde")
+	var p := ServerPlayer.new(7, "Barre", proof)
+	check(p.hotbar == PackedInt32Array(Hotbar.DEFAULT), "nouveau joueur : barre par défaut")
+	p.hotbar = Hotbar.sanitize([Blocks.LOG, Blocks.AIR, Blocks.MUD])
+	var copy := ServerPlayer.new(8, "Barre", proof)
+	copy.load_dict(JSON.parse_string(JSON.stringify(p.to_dict())))
+	check(copy.hotbar == p.hotbar, "barre sauvegardée avec le joueur (aller-retour JSON)")
+	var old := p.to_dict()
+	old.erase("hotbar")
+	old["inventory"] = {str(Blocks.CLAY): 4, str(Blocks.STONE): 1}
+	var legacy := ServerPlayer.new(9, "Barre", proof)
+	legacy.load_dict(JSON.parse_string(JSON.stringify(old)))
+	check(legacy.hotbar[0] == Blocks.STONE and legacy.hotbar[4] == Blocks.CLAY
+		and legacy.hotbar[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
+		"fichier joueur d'avant la barre : barre par défaut complétée par l'inventaire (%s)" % legacy.hotbar)
+	var garbled := p.to_dict()
+	garbled["hotbar"] = "n'importe quoi"
+	legacy.load_dict(garbled)
+	check(legacy.hotbar == PackedInt32Array(Hotbar.DEFAULT), "barre illisible : barre par défaut")
+	# Pastilles de l'interface : chaque bloc posable a la sienne, distincte.
+	var colors := {}
+	for id: int in Blocks.PLACEABLE:
+		colors[Blocks.swatch_color(id).to_html()] = true
+	check(colors.size() == Blocks.PLACEABLE.size() and Blocks.swatch_color(Blocks.GRASS) == Blocks.get_def(Blocks.GRASS)["top_color"],
+		"pastilles distinctes (le charbon ne ressemble pas à la pierre)")
 
 
 func _test_world_version_notice() -> void:
@@ -1820,7 +1898,7 @@ func _test_base_rules() -> void:
 
 	# Totem : posé sans inventaire, jamais ramassé.
 	check(Blocks.is_unlimited(Blocks.TOTEM) and not Blocks.is_placeable(Blocks.TOTEM)
-		and Blocks.HOTBAR.has(Blocks.TOTEM), "le totem est dans la barre, sans compter")
+		and Hotbar.DEFAULT[Hotbar.TOTEM_SLOT] == Blocks.TOTEM, "le totem est dans la barre, sans compter")
 	check(not Inventory.new().can_add(Blocks.TOTEM), "on ne ramasse pas de totem")
 
 
@@ -2113,6 +2191,230 @@ func _test_solo_bases_reload() -> void:
 		"bases.json illisible : pas de base, mais les points de réapparition sont gardés")
 	_game.server.save_all()
 	check(FileAccess.get_file_as_string(bases_path) == "[{\"id\": ", "et le fichier n'est pas écrasé")
+
+
+func _test_solo_hotbar_bag() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var hud: Hud = _game.hud
+	var inter := player.interaction
+	var bag := hud.bag_panel
+	inter.flush_hotbar_sync()
+	check(sp.hotbar == inter.hotbar.slots, "barre du client = barre gardée par le serveur")
+	# Départ connu : inventaire vide, barre par défaut.
+	sp.inventory.load_dict({})
+	server._send_inventory(sp)
+	inter.setup_hotbar(Hotbar.DEFAULT, _game.inventory)
+	check(not inter.is_hotbar_sync_pending(), "barre par défaut, inventaire vide : rien à envoyer")
+	check(hud.get_hotbar_counts().size() == WS.HOTBAR_SIZE, "le HUD montre %d cases" % WS.HOTBAR_SIZE)
+
+	# Un bloc ramassé va dans la première case vide.
+	sp.inventory.add(Blocks.GLOWMOSS, 3)
+	sp.inventory.add(Blocks.STONE, 2)
+	server._send_inventory(sp)
+	await _frames(1)
+	check(inter.hotbar.slots[4] == Blocks.GLOWMOSS, "bloc ramassé rangé dans la première case vide")
+	var counts := hud.get_hotbar_counts()
+	check(counts[0] == "2" and counts[1] == "0" and counts[4] == "3" and counts[5] == "" and counts[8] == "∞",
+		"HUD : nombres, case à 0, case vide, totem (%s)" % ", ".join(counts))
+	check(inter.is_hotbar_sync_pending() and sp.hotbar[4] != Blocks.GLOWMOSS,
+		"pas envoyée tout de suite au serveur (au plus une fois par %.1f s)" % WS.HOTBAR_SYNC_DELAY)
+	inter.select_slot(4)
+	check(inter.get_selected_block() == Blocks.GLOWMOSS and hud.get_slot_label_text() == "Mousse luisante",
+		"case choisie : nom du bloc au-dessus de la barre")
+	var start := Time.get_ticks_msec()
+	while inter.is_hotbar_sync_pending() and Time.get_ticks_msec() - start < 3000:
+		await process_frame
+	var waited := (Time.get_ticks_msec() - start) / 1000.0
+	check(sp.hotbar == inter.hotbar.slots and waited >= WS.HOTBAR_SYNC_DELAY * 0.8,
+		"barre envoyée au serveur après %.1f s" % waited)
+	while hud.get_slot_label_text() != "" and Time.get_ticks_msec() - start < 4000:
+		await process_frame
+	check(hud.get_slot_label_text() == "", "le nom du bloc s'efface")
+	# Case vide ou bloc à 0 : rien à poser.
+	for slot in [6, 1]:
+		inter.select_slot(slot)
+		inter.target_place = Vector3i(player.global_position.floor()) + Vector3i(2, 0, 0)
+		check(not inter.try_place(), "case %d (%s) : rien à poser" % [slot + 1, hud.slot_name(slot)])
+	check(hud.slot_name(6) == "case vide (Tab : sac)", "nom d'une case vide")
+
+	# Le sac (Tab).
+	root.push_input(_key(KEY_TAB))
+	await process_frame
+	check(bag.visible, "Tab ouvre le sac")
+	check(bag.item_ids() == [Blocks.STONE, Blocks.GLOWMOSS], "le sac montre les blocs possédés (%s)" % [bag.item_ids()])
+	# Sac ouvert (souris libre) : un clic sur une case de la barre la choisit,
+	# au milieu (pastille) comme au bord. Sans affichage, la fenêtre fait 64 px :
+	# on lui donne la taille du jeu le temps de ces vérifications.
+	var headless_size := root.size
+	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
+		ProjectSettings.get_setting("display/window/size/viewport_height"))
+	await process_frame
+	var slot_rect: Rect2 = hud._slots[5]["panel"].get_global_rect()
+	_click(slot_rect.get_center())
+	await process_frame
+	check(inter.selected_slot == 5, "sac ouvert : clic au milieu de la case 6 (case choisie : %d)" % (inter.selected_slot + 1))
+	_click(hud._slots[7]["panel"].get_global_rect().position + Vector2(3, 3))
+	await process_frame
+	check(inter.selected_slot == 7, "sac ouvert : clic au bord de la case 8 (case choisie : %d)" % (inter.selected_slot + 1))
+	var texts := bag.get_texts()
+	check("Mousse luisante" in texts and "3 — case 5" in texts and "2 — case 1" in texts,
+		"sac : nom, nombre et case de la barre (%s)" % ", ".join(texts))
+	bag.hover(Blocks.GLOWMOSS)
+	check("Mousse luisante — 3 — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
+	check(BagPanel.info_text(Blocks.CLAY, 2) == "Argile — 2 — se trouve : plaine"
+		and BagPanel.info_text(Blocks.LOG, 1) == "Tronc — 1 — se trouve : forêt"
+		and BagPanel.info_text(Blocks.DIRT, 5) == "Terre — 5", "textes « se trouve »")
+	# Les touches ne vont pas au jeu : M n'ouvre pas la carte, E rien ; 1 à 9
+	# choisissent la case.
+	var probe := KeyProbe.new()
+	root.add_child(probe)
+	for k: Key in [KEY_M, KEY_E, KEY_W, KEY_B, KEY_H, KEY_SPACE, KEY_F]:
+		root.push_input(_key(k))
+	await process_frame
+	check(not hud.map_view.visible and bag.visible, "sac ouvert : M n'ouvre pas la carte")
+	check(probe.seen == 0, "sac ouvert : aucune touche ne va au jeu (%d reçue(s))" % probe.seen)
+	root.push_input(_key(KEY_3))
+	await process_frame
+	check(inter.selected_slot == 2, "sac ouvert : la touche 3 choisit la case 3")
+	check(bag.click_item(Blocks.GLOWMOSS) and inter.hotbar.slots[2] == Blocks.GLOWMOSS
+		and inter.hotbar.slots[4] == Blocks.GRASS, "clic : le bloc va dans la case choisie (échange)")
+	await process_frame
+	check("3 — case 3" in bag.get_texts() and hud.get_hotbar_counts()[2] == "3", "sac et barre à jour")
+	inter.select_slot(Hotbar.TOTEM_SLOT)
+	await process_frame
+	check(not bag.click_item(Blocks.STONE) and inter.hotbar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
+		"la case 9 garde le totem")
+	check(bag.get_texts()[1].begins_with("La case 9 garde le totem"), "et le sac le dit")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(not bag.visible and not hud.pause_panel.visible, "Échap ferme le sac (sans ouvrir la pause)")
+	root.push_input(_key(KEY_TAB))
+	await process_frame
+	root.push_input(_key(KEY_TAB))
+	await process_frame
+	check(not bag.visible, "Tab ferme le sac")
+	var seen := probe.seen
+	root.push_input(_key(KEY_E))
+	await process_frame
+	check(probe.seen == seen + 1, "sac fermé : les touches vont de nouveau au jeu")
+	probe.free()
+	hud.set_map_visible(true)
+	hud.open_bag()
+	check(not hud.map_view.visible and bag.visible, "ouvrir le sac ferme la carte")
+	bag.close_bag()
+	# Sac vide.
+	var inv_before := sp.inventory.to_dict()
+	sp.inventory.load_dict({})
+	server._send_inventory(sp)
+	hud.open_bag()
+	await process_frame
+	check(bag.item_ids().is_empty() and "Ton sac est vide : casse des blocs pour les ramasser." in bag.get_texts(),
+		"sac vide : message")
+	bag.close_bag()
+	# Tous les blocs posables : le sac reste au-dessus du nom du bloc et de la
+	# barre ; sur un écran trop bas, la grille défile.
+	for id: int in Blocks.PLACEABLE:
+		sp.inventory.add(id, 1)
+	server._send_inventory(sp)
+	hud.open_bag()
+	await process_frame
+	await process_frame
+	var screen := root.get_visible_rect()
+	var bag_rect := bag.get_panel_rect()
+	var label_top: float = screen.size.y - WS.HOTBAR_LABEL_BOTTOM_OFFSET
+	check(bag.item_ids().size() == Blocks.PLACEABLE.size(), "sac plein : %d blocs" % bag.item_ids().size())
+	check(bag_rect.position.y >= 0.0 and bag_rect.end.y <= label_top
+		and bag_rect.end.y <= hud.hotbar.get_global_rect().position.y,
+		"sac plein : au-dessus du nom du bloc (sac %s, nom à y=%.0f, écran %s)" % [bag_rect, label_top, screen.size])
+	if screen.size.y >= float(ProjectSettings.get_setting("display/window/size/viewport_height")):
+		check(not bag.is_grid_scrolling(), "sac plein : la grille tient sans défiler en %s" % screen.size)
+	bag.offset_top = screen.size.y - WS.BAG_BOTTOM_OFFSET - 300.0 # écran bas
+	await process_frame
+	await process_frame
+	bag_rect = bag.get_panel_rect()
+	var room := Rect2(0.0, bag.offset_top, screen.size.x, screen.size.y - bag.offset_top - WS.BAG_BOTTOM_OFFSET)
+	check(bag.is_grid_scrolling() and room.encloses(bag_rect),
+		"écran bas : la grille défile et le sac tient (sac %s, place %s)" % [bag_rect, room])
+	var slot_before := inter.selected_slot
+	var wheel_at: Vector2 = bag._scroll.get_global_rect().get_center()
+	for pressed in [true, false]:
+		var wheel := InputEventMouseButton.new()
+		wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		wheel.position = wheel_at
+		wheel.global_position = wheel_at
+		wheel.pressed = pressed
+		root.push_input(wheel)
+	await process_frame
+	check(inter.selected_slot == slot_before and bag._scroll.scroll_vertical > 0,
+		"écran bas : la molette sur la grille la fait défiler (case %d, défilement %d)"
+		% [inter.selected_slot + 1, bag._scroll.scroll_vertical])
+	bag.offset_top = WS.HUD_MARGIN
+	bag.close_bag()
+	root.size = headless_size
+	sp.inventory.load_dict(inv_before)
+	server._send_inventory(sp)
+	inter.select_slot(0)
+
+
+func _test_hotbar_saved() -> void:
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	_game.local_player.interaction.flush_hotbar_sync()
+	# Le serveur ne garde qu'une barre valide.
+	var sent := PackedInt32Array([Blocks.GLOWMOSS, Blocks.TOTEM, Blocks.GLOWMOSS, 999, Blocks.STONE])
+	var expected := PackedInt32Array([Blocks.GLOWMOSS, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.STONE,
+		Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM])
+	check(server.handle_set_hotbar(4999, sent) == "joueur inconnu", "joueur inconnu : refusé")
+	server.request_set_hotbar.rpc_id(me, sent)
+	check(sp.hotbar == expected, "request_set_hotbar : barre rendue valide (%s)" % sp.hotbar)
+	server.save_all()
+	var stored: Variant = server.save.load_player(sp.key).get("hotbar")
+	check(stored is Array and Hotbar.sanitize(stored) == expected, "barre écrite dans le fichier du joueur")
+	_stop_game()
+	await process_frame
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	check(_game.server.get_player(me).hotbar == expected, "barre relue par le serveur")
+	check(p2.interaction.hotbar.slots == expected, "barre reçue à l'arrivée (world_info) : %s" % p2.interaction.hotbar.slots)
+
+
+## Compte les touches qui arrivent jusqu'au jeu (_unhandled_input).
+class KeyProbe extends Node:
+	var seen := 0
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey:
+			seen += 1
+
+
+## Clic gauche (pressé puis relâché) à la position `pos` de l'écran.
+func _click(pos: Vector2) -> void:
+	var move := InputEventMouseMotion.new()
+	move.position = pos
+	move.global_position = pos
+	root.push_input(move)
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = pos
+		e.global_position = pos
+		e.pressed = pressed
+		root.push_input(e)
+
+
+## Touche pressée, telle que l'envoie le clavier (code et touche physique).
+func _key(key: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = key
+	e.physical_keycode = key
+	e.pressed = true
+	return e
 
 
 func _has_notification(part: String) -> bool:

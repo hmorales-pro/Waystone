@@ -1,13 +1,17 @@
 class_name Hud
 extends CanvasLayer
-## Interface en jeu : viseur, barre de blocs, chargement, pause, debug (F3),
-## panneau de base (E sur un totem), carte (M).
+## Interface en jeu : viseur, barre de blocs (9 cases), chargement, pause,
+## debug (F3), panneau de base (E sur un totem), carte (M), sac (Tab).
 
 signal quit_requested
 
 const SLOT_SIZE := Vector2(64, 64)
 const SLOT_COLOR := Color(0, 0, 0, 0.45)
 const SLOT_SELECTED_COLOR := Color(1, 1, 1, 0.85)
+const SLOT_SWATCH_SIZE := Vector2(32, 24)
+const SLOT_EMPTY_ALPHA := 0.3
+const SLOT_KEY_COLOR := Color(1, 1, 1, 0.6)
+const SLOT_FONT_SIZE := 13
 
 @onready var crosshair: Label = $Crosshair
 @onready var loading: Label = $Loading
@@ -19,6 +23,9 @@ var player: Player
 var world: World
 var inventory: Inventory
 var _slots: Array[Dictionary] = [] # { panel, swatch, count }
+## Nom du bloc choisi, affiché un moment au-dessus de la barre.
+var _slot_label: Label
+var _slot_label_time := 0.0
 ## Messages éphémères (« X a rejoint la partie »), en haut à droite.
 var _notifications: VBoxContainer
 ## Pseudo du joueur local (affiché dans les infos de debug).
@@ -30,6 +37,7 @@ var bases: Dictionary = {}
 var home_base_getter: Callable
 var base_panel: BasePanel
 var map_view: MapView
+var bag_panel: BagPanel
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
 var _current_base_id := 0
 ## Annonce du biome : dernier biome relevé sous le joueur, depuis combien de
@@ -67,6 +75,17 @@ func _ready() -> void:
 	_hint.add_theme_constant_override("outline_size", 6)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
+	_slot_label = Label.new()
+	_slot_label.name = "SlotLabel"
+	_slot_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_slot_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_slot_label.offset_top = -WS.HOTBAR_LABEL_BOTTOM_OFFSET
+	_slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_slot_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_slot_label.add_theme_constant_override("outline_size", 6)
+	_slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_slot_label.visible = false
+	add_child(_slot_label)
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -74,9 +93,11 @@ func _ready() -> void:
 	base_panel = BasePanel.new()
 	base_panel.name = "BasePanel"
 	add_child(base_panel)
-	base_panel.closed.connect(func() -> void:
-		if player != null and not pause_panel.visible and not map_view.visible:
-			player.set_mouse_captured(true))
+	base_panel.closed.connect(_on_panel_closed)
+	bag_panel = BagPanel.new()
+	bag_panel.name = "BagPanel"
+	add_child(bag_panel)
+	bag_panel.closed.connect(_on_panel_closed)
 	base_panel.rename_requested.connect(func(id: int, n: String) -> void:
 		player.server.request_base_rename.rpc_id(WS.SERVER_PEER_ID, id, n))
 	base_panel.guest_requested.connect(func(id: int, n: String, add: bool) -> void:
@@ -123,8 +144,12 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory = p_inventory
 	_build_hotbar()
 	inventory.changed.connect(_refresh_hotbar)
-	player.interaction.selection_changed.connect(func(_s: int) -> void: _refresh_hotbar())
+	player.interaction.hotbar_changed.connect(_refresh_hotbar)
+	player.interaction.selection_changed.connect(func(_s: int) -> void:
+		_refresh_hotbar()
+		_show_slot_label())
 	_refresh_hotbar()
+	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	map_view.player = player
 	if world != null and world.shape != null:
@@ -135,11 +160,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_debug"):
 		debug_label.visible = not debug_label.visible
 	elif event.is_action_pressed("toggle_map") and player != null and not base_panel.visible \
-			and not pause_panel.visible:
+			and not pause_panel.visible and not bag_panel.visible:
 		set_map_visible(not map_view.visible)
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("pause") and player != null and (base_panel.visible or map_view.visible):
+	elif event.is_action_pressed("toggle_bag") and player != null and not base_panel.visible \
+			and not pause_panel.visible and not player.waiting_for_terrain:
+		open_bag() # le sac se ferme lui-même (il garde les touches tant qu'il est ouvert)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("pause") and player != null \
+			and (base_panel.visible or map_view.visible or bag_panel.visible):
 		base_panel.close_panel()
+		bag_panel.close_bag()
 		set_map_visible(false)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause") and player != null:
@@ -154,7 +185,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		player.go_home()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and player != null and not pause_panel.visible \
-			and not base_panel.visible and not map_view.visible and not player.is_mouse_captured():
+			and not base_panel.visible and not map_view.visible and not bag_panel.visible \
+			and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
 
@@ -164,6 +196,7 @@ func open_base_panel(base_id: int) -> void:
 	if not bases.has(base_id):
 		return
 	set_map_visible(false)
+	bag_panel.close_bag()
 	_refresh_base_panel(base_id)
 	player.set_mouse_captured(false)
 
@@ -180,8 +213,23 @@ func _home_base() -> int:
 
 func set_map_visible(on: bool) -> void:
 	map_view.visible = on
-	if player != null and not pause_panel.visible and not base_panel.visible:
+	if player != null and not pause_panel.visible and not base_panel.visible and not bag_panel.visible:
 		player.set_mouse_captured(not on)
+
+
+## Sac (Tab) : la carte se ferme, la souris est libérée pour cliquer.
+func open_bag() -> void:
+	if map_view.visible:
+		set_map_visible(false)
+	bag_panel.open_bag()
+	player.set_mouse_captured(false)
+
+
+## Un panneau se ferme : on reprend la souris si plus rien n'est ouvert.
+func _on_panel_closed() -> void:
+	if player != null and not pause_panel.visible and not map_view.visible and not base_panel.visible \
+			and not bag_panel.visible:
+		player.set_mouse_captured(true)
 
 
 func open_pause() -> void:
@@ -202,6 +250,9 @@ func _process(delta: float) -> void:
 	crosshair.visible = not waiting
 	hotbar.visible = not waiting
 	_hint.text = hint_text()
+	if _slot_label.visible:
+		_slot_label_time -= delta
+		_slot_label.visible = _slot_label_time > 0.0
 	_update_base_ui()
 	_update_biome(delta)
 	if debug_label.visible:
@@ -214,37 +265,60 @@ func _build_hotbar() -> void:
 	for c in hotbar.get_children():
 		c.queue_free()
 	_slots.clear()
-	for i in Blocks.HOTBAR.size():
-		var id: int = Blocks.HOTBAR[i]
+	for i in WS.HOTBAR_SIZE:
 		var panel := PanelContainer.new()
 		panel.custom_minimum_size = SLOT_SIZE
+		# Sac ouvert (souris libre) : un clic sur une case la choisit.
+		panel.gui_input.connect(func(e: InputEvent) -> void:
+			if bag_panel.visible and e is InputEventMouseButton and e.pressed \
+					and e.button_index == MOUSE_BUTTON_LEFT:
+				player.interaction.select_slot(i)
+				panel.accept_event())
 		var box := VBoxContainer.new()
 		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.add_theme_constant_override("separation", 2)
+		var key := Label.new()
+		key.text = str(i + 1)
+		key.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
+		key.add_theme_color_override("font_color", SLOT_KEY_COLOR)
+		key.position = Vector2(4, 0)
 		var swatch := ColorRect.new()
-		var def := Blocks.get_def(id)
-		swatch.color = def.get("top_color", def["color"])
-		swatch.custom_minimum_size = Vector2(32, 24)
+		swatch.custom_minimum_size = SLOT_SWATCH_SIZE
 		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE # le clic va à la case
 		var count := Label.new()
+		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		count.add_theme_font_size_override("font_size", 13)
+		count.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
 		box.add_child(swatch)
 		box.add_child(count)
 		panel.add_child(box)
-		panel.tooltip_text = "%d : %s" % [i + 1, Blocks.get_display_name(id)]
+		# Numéro de la touche dans le coin (hors du conteneur, qui le centrerait).
+		var corner := Control.new()
+		corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		corner.add_child(key)
+		panel.add_child(corner)
 		hotbar.add_child(panel)
-		_slots.append({"panel": panel, "swatch": swatch, "count": count, "id": id})
+		_slots.append({"panel": panel, "swatch": swatch, "count": count})
 
 
 func _refresh_hotbar() -> void:
 	if player == null or not is_instance_valid(player):
 		return
+	var slots := player.interaction.hotbar.slots
 	for i in _slots.size():
 		var s := _slots[i]
-		var unlimited := Blocks.is_unlimited(s["id"])
-		var n := inventory.get_count(s["id"])
-		s["count"].text = "%s\n%s" % [Blocks.get_display_name(s["id"]), "∞" if unlimited else str(n)]
-		s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else 0.3
+		var id := slots[i]
+		var unlimited := Blocks.is_unlimited(id)
+		var n := inventory.get_count(id)
+		if id == Blocks.AIR:
+			s["swatch"].color = Color.TRANSPARENT
+			s["count"].text = ""
+		else:
+			s["swatch"].color = Blocks.swatch_color(id)
+			s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else SLOT_EMPTY_ALPHA
+			s["count"].text = "∞" if unlimited else str(n)
+		s["panel"].tooltip_text = "%d : %s" % [i + 1, slot_name(i)]
 		var style := StyleBoxFlat.new()
 		style.bg_color = SLOT_COLOR
 		style.set_corner_radius_all(6)
@@ -252,6 +326,31 @@ func _refresh_hotbar() -> void:
 			style.border_color = SLOT_SELECTED_COLOR
 			style.set_border_width_all(3)
 		s["panel"].add_theme_stylebox_override("panel", style)
+
+
+## Nom affiché pour la case `i` de la barre.
+func slot_name(i: int) -> String:
+	var id := player.interaction.hotbar.slots[i]
+	return "case vide (Tab : sac)" if id == Blocks.AIR else Blocks.get_display_name(id)
+
+
+## Textes des cases de la barre (pour les tests) : nombre de blocs ou "".
+func get_hotbar_counts() -> PackedStringArray:
+	var out := PackedStringArray()
+	for s in _slots:
+		out.append(s["count"].text)
+	return out
+
+
+## Nom du bloc choisi au-dessus de la barre, pendant WS.HOTBAR_LABEL_TIME.
+func _show_slot_label() -> void:
+	_slot_label.text = slot_name(player.interaction.selected_slot)
+	_slot_label.visible = true
+	_slot_label_time = WS.HOTBAR_LABEL_TIME
+
+
+func get_slot_label_text() -> String:
+	return _slot_label.text if _slot_label.visible else ""
 
 
 ## Aide affichée selon la situation du joueur.

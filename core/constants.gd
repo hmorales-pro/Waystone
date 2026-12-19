@@ -13,8 +13,9 @@ const WORLDGEN_VERSION := 2
 ## Version du protocole réseau : un client et un hôte de versions différentes
 ## ne peuvent pas jouer ensemble (RPC incompatibles). À incrémenter quand un RPC
 ## change, ou quand les données échangées changent de sens (jalon 6 : relief
-## v2 et blocs 8 à 20 dans les RPC).
-const PROTOCOL_VERSION := 6
+## v2 et blocs 8 à 20 dans les RPC ; 7 : barre de blocs réglable,
+## request_set_hotbar et world_info["hotbar"]).
+const PROTOCOL_VERSION := 7
 
 # --- Monde ------------------------------------------------------------------
 
@@ -226,6 +227,9 @@ const MIN_BREAKABLE_Y := 1
 const STACK_MAX := 999
 ## Nombre de cases (et de touches, actions slot_1 à slot_9) de la barre de blocs.
 const HOTBAR_SIZE := 9
+## Après un changement de la barre, le client l'envoie au serveur (qui la
+## sauvegarde) au plus une fois par ce délai (s).
+const HOTBAR_SYNC_DELAY := 1.0
 ## Fréquence (Hz) d'envoi de la position du joueur au serveur.
 const POSITION_REPORT_RATE := 10.0
 ## Temps maximal pris en compte entre deux positions reçues (s).
@@ -337,7 +341,13 @@ const NOTIFICATION_WIDTH := 420.0
 ## Marge de l'interface par rapport aux bords de l'écran (px).
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
-const HINT_BOTTOM_OFFSET := 120.0
+const HINT_BOTTOM_OFFSET := 150.0
+## Nom du bloc choisi, affiché juste au-dessus de la barre (px depuis le bas)
+## pendant HOTBAR_LABEL_TIME secondes après un changement de case.
+const HOTBAR_LABEL_BOTTOM_OFFSET := 120.0
+const HOTBAR_LABEL_TIME := 1.5
+## Le sac (Tab) reste au-dessus du nom du bloc et de la barre (px depuis le bas).
+const BAG_BOTTOM_OFFSET := HOTBAR_LABEL_BOTTOM_OFFSET
 ## Annonce du biome : relevé sous le joueur (s), et durée pendant laquelle il
 ## doit rester le même avant d'être annoncé (s).
 const BIOME_CHECK_INTERVAL := 0.5

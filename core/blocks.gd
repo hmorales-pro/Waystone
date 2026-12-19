@@ -86,6 +86,14 @@ static func is_solid(id: int) -> bool:
 	return is_valid(id) and get_def(id)["solid"]
 
 
+## Couleur de la pastille d'un bloc dans l'interface (barre, sac) : sa face du
+## dessus, ou ses mouchetures pour un minerai (sinon on le confondrait avec la
+## pierre).
+static func swatch_color(id: int) -> Color:
+	var def := get_def(id)
+	return def.get("speckle", def.get("top_color", def["color"]))
+
+
 ## Vrai si le bloc brille dans le noir (matériau émissif).
 static func is_emissive(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("emissive", false)
@@ -113,13 +121,6 @@ const UNLIMITED: Array[int] = [TOTEM]
 
 static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
-
-
-## Barre de blocs : ce que l'on peut choisir de poser (touches 1 à 9).
-## Provisoire : tous les blocs que l'on ramasse dans le relief y sont, pour
-## qu'aucun ne reste invisible dans l'inventaire ; la barre réglable de 9
-## cases (core/hotbar.gd) la remplacera. Le totem reste en dernière case.
-const HOTBAR: Array[int] = [STONE, DIRT, GRASS, SAND, CLAY, MUD, GLOWMOSS, SNOW, TOTEM]
 
 
 ## Vrai si on peut casser ce bloc (ni l'air, ni l'eau).

@@ -14,6 +14,9 @@ var position := Vector3.ZERO
 var yaw := 0.0
 var pitch := 0.0
 var inventory := Inventory.new()
+## Barre de blocs choisie par le joueur (Hotbar.sanitize) : le serveur la
+## garde seulement pour la sauvegarder, elle ne décide de rien.
+var hotbar := PackedInt32Array(Hotbar.DEFAULT)
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
@@ -105,6 +108,7 @@ func to_dict() -> Dictionary:
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
 		"inventory": inventory.to_dict(),
+		"hotbar": Array(hotbar),
 		"home_base": home_base,
 	}
 
@@ -117,4 +121,12 @@ func load_dict(d: Dictionary) -> void:
 	var inv: Variant = d.get("inventory", {})
 	if inv is Dictionary:
 		inventory.load_dict(inv)
+	if d.has("hotbar"):
+		hotbar = Hotbar.sanitize(d["hotbar"])
+	else:
+		# Joueur d'avant la barre réglable : barre par défaut, complétée par
+		# ce qu'il possède déjà.
+		var bar := Hotbar.new()
+		bar.auto_fill(inventory)
+		hotbar = bar.slots
 	home_base = maxi(int(d.get("home_base", 0)), 0)

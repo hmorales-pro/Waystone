@@ -51,7 +51,7 @@ func _run() -> void:
 			server.handle_place(me, pos, Blocks.STONE if dy < 2 else Blocks.SAND)
 	server.handle_break(me, base + forward + Vector3i(0, 1, 0)) # une fenêtre
 	player.head.rotation.x = -0.12
-	player.interaction.select_slot(Blocks.HOTBAR.find(Blocks.STONE))
+	player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.STONE))
 	await _settle(90)
 	await _shot("1b_construction")
 
@@ -118,6 +118,20 @@ func _run() -> void:
 	await _settle(10)
 	await _shot("1g_carte")
 	game.hud.set_map_visible(false)
+
+	# Jalon 6 : le sac (Tab), avec des ressources de plusieurs biomes ; la
+	# mousse luisante survolée dit où la trouver.
+	var sp: ServerPlayer = server.get_player(me)
+	for id: int in [Blocks.LOG, Blocks.CLAY, Blocks.GLOWMOSS, Blocks.COAL_ORE, Blocks.MUD, Blocks.LEAVES,
+			Blocks.PLANKS, Blocks.SNOW, Blocks.DIRT, Blocks.GRASS]:
+		sp.inventory.add(id, 3 + id)
+	server._send_inventory(sp)
+	player.interaction.select_slot(5)
+	game.hud.open_bag()
+	game.hud.bag_panel.hover(Blocks.GLOWMOSS)
+	await _settle(10)
+	await _shot("1h_sac")
+	game.hud.bag_panel.close_bag()
 	player.rotate_y(PI)
 
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.

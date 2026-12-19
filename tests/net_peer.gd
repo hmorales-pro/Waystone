@@ -11,7 +11,9 @@ extends SceneTree
 ## un radeau avant l'arrivée du client puis le fait naviguer : le client doit le
 ## voir à son arrivée, puis le voir bouger. Bases : l'hôte fonde la sienne et
 ## y invite le client ; le client fonde la sienne, y rentre (H) et la retrouve
-## après reconnexion. Code de sortie 0 = réussi.
+## après reconnexion. Barre de blocs : le client envoie une barre mal formée
+## (request_set_hotbar) ; l'hôte la sauvegarde rendue valide, et le client la
+## retrouve à son retour. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -25,6 +27,8 @@ const PORT := 24699
 const TIMEOUT_MS := 60000
 ## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
 const FAKE_DRIVER := 4242
+## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
+const SENT_HOTBAR: Array[int] = [Blocks.SAND, Blocks.TOTEM, Blocks.SAND, 999, Blocks.CLAY, Blocks.LOG]
 
 var _role := ""
 var _session: Node
@@ -160,6 +164,11 @@ func _run_host() -> void:
 	var stored: Dictionary = _game.server.save.load_player(client_key)
 	if stored.has("token") or not PlayerToken.is_valid_proof(str(stored.get("proof", ""))):
 		return _fail("la sauvegarde du client devrait contenir une preuve, jamais son jeton")
+	var stored_bar: Variant = stored.get("hotbar")
+	if not stored_bar is Array or Hotbar.sanitize(stored_bar) != Hotbar.sanitize(SENT_HOTBAR) \
+			or Hotbar.sanitize(stored_bar)[Hotbar.TOTEM_SLOT] != Blocks.TOTEM:
+		return _fail("barre du client mal sauvegardée : %s" % [stored_bar])
+	_log("barre du client sauvegardée, rendue valide : %s" % [stored_bar])
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -274,6 +283,16 @@ func _run_client() -> void:
 	if Vector2(player.global_position.x - totem.x, player.global_position.z - totem.z).length() > 5.0:
 		return _fail("retour à la base : le client n'a pas été replacé près du totem")
 	_log("retour à la base (H) : le client est près de son totem")
+	# Barre de blocs : la sienne d'abord (bloc ramassé rangé dans une case),
+	# puis une barre mal formée envoyée telle quelle.
+	var interaction := player.interaction
+	if not interaction.hotbar.slots.has(Blocks.drop_of(before)):
+		return _fail("le bloc ramassé n'est pas dans la barre du client")
+	interaction.flush_hotbar_sync()
+	_game.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, PackedInt32Array(SENT_HOTBAR))
+	if interaction.is_hotbar_sync_pending():
+		return _fail("un envoi de la barre est encore en attente")
+	_log("barre envoyée au serveur")
 	var own_id := int(own["id"])
 	_game.free()
 	_session.stop()
@@ -290,6 +309,14 @@ func _run_client() -> void:
 		return _fail("inventaire perdu à la reconnexion")
 	if not _game.bases.has(own_id) or _game.home_base != own_id:
 		return _fail("base ou point de réapparition perdus à la reconnexion")
+	# La barre revient du serveur, rendue valide, puis complétée par le bloc
+	# ramassé s'il n'y est pas.
+	var expected_bar := Hotbar.new()
+	expected_bar.slots = Hotbar.sanitize(SENT_HOTBAR)
+	expected_bar.auto_fill(_game.inventory)
+	if player.interaction.hotbar.slots != expected_bar.slots:
+		return _fail("barre retrouvée %s au lieu de %s" % [player.interaction.hotbar.slots, expected_bar.slots])
+	_log("barre retrouvée après reconnexion : %s" % [player.interaction.hotbar.slots])
 	_log("inventaire retrouvé après reconnexion : RÉUSSI")
 	_game.free()
 	_session.stop()

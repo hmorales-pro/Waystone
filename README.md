@@ -46,7 +46,8 @@ Ce qui existe :
 | F | vol libre on/off |
 | Clic gauche | casser un bloc (maintenir pour enchaîner) |
 | Clic droit | poser le bloc choisi |
-| 1 à 5, molette | choisir le bloc (5 : totem) |
+| 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
+| Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie |
 | E (en visant un totem) | gérer la base |
 | H | retourner à sa base |
 | M | carte |

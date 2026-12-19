@@ -1,16 +1,21 @@
 class_name BlockInteraction
 extends Node3D
 ## Visée et actions sur les blocs (clic gauche = casser, clic droit = poser,
-## 1 à 5 ou molette = choisir le bloc, le 5 étant le totem). Attaché à la caméra.
+## 1 à 9 ou molette = choisir la case de la barre, la 9 étant le totem).
+## Attaché à la caméra. Porte aussi la barre de blocs (Hotbar), que le joueur
+## arrange depuis le sac et que le serveur sauvegarde.
 ##
 ## Le client ne modifie jamais le monde de lui-même : il demande au serveur
 ## (RPC). Un client distant applique quand même le changement tout de suite
 ## (prédiction) pour que ce soit fluide ; le serveur le corrige s'il refuse.
 
 signal selection_changed(slot: int)
+## La barre a changé (bloc ajouté, case réglée depuis le sac, barre reçue).
+signal hotbar_changed
 
 var player: Player
-## Index dans Blocks.HOTBAR du bloc à poser.
+## Barre de blocs (WS.HOTBAR_SIZE cases) et case choisie.
+var hotbar := Hotbar.new()
 var selected_slot := 0
 ## Bloc visé (position) et case libre devant lui, ou null.
 var target: Variant = null
@@ -18,6 +23,10 @@ var target_place: Variant = null
 
 var _highlight: MeshInstance3D
 var _repeat_timer := 0.0
+var _inventory: Inventory
+## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
+var _hotbar_dirty := false
+var _hotbar_sync_timer := 0.0
 
 
 func _ready() -> void:
@@ -28,19 +37,77 @@ func _ready() -> void:
 	add_child(_highlight)
 
 
+## Barre reçue du serveur à l'arrivée (world_info["hotbar"]), complétée par
+## les blocs possédés ; puis complétée à chaque changement de l'inventaire.
+func setup_hotbar(slots: Variant, inventory: Inventory) -> void:
+	hotbar.slots = Hotbar.sanitize(slots)
+	_inventory = inventory
+	if not _inventory.changed.is_connected(_on_inventory_changed):
+		_inventory.changed.connect(_on_inventory_changed)
+	if hotbar.auto_fill(_inventory):
+		_mark_hotbar_dirty()
+	hotbar_changed.emit()
+
+
 func get_selected_block() -> int:
-	return Blocks.HOTBAR[selected_slot]
+	return hotbar.slots[selected_slot]
 
 
 func select_slot(slot: int) -> void:
-	selected_slot = posmod(slot, Blocks.HOTBAR.size())
+	selected_slot = posmod(slot, WS.HOTBAR_SIZE)
 	selection_changed.emit(selected_slot)
+
+
+## Met le bloc `id` (ou AIR pour vider) dans la case choisie (depuis le sac).
+## Renvoie false si rien n'a changé (case du totem, bloc non posable…).
+func assign_to_selected(id: int) -> bool:
+	if not hotbar.assign(selected_slot, id):
+		return false
+	_mark_hotbar_dirty()
+	hotbar_changed.emit()
+	return true
+
+
+## Envoie tout de suite au serveur un changement de la barre en attente
+## (avant de quitter la partie).
+func flush_hotbar_sync() -> void:
+	if not _hotbar_dirty or player == null or player.server == null:
+		return
+	var peer := multiplayer.multiplayer_peer
+	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return # connexion perdue : plus rien à envoyer
+	_hotbar_dirty = false
+	player.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, hotbar.slots)
+
+
+## Vrai si un changement de la barre attend d'être envoyé au serveur.
+func is_hotbar_sync_pending() -> bool:
+	return _hotbar_dirty
+
+
+func _on_inventory_changed() -> void:
+	if hotbar.auto_fill(_inventory):
+		_mark_hotbar_dirty()
+		hotbar_changed.emit()
+
+
+func _mark_hotbar_dirty() -> void:
+	if not _hotbar_dirty:
+		_hotbar_dirty = true
+		_hotbar_sync_timer = WS.HOTBAR_SYNC_DELAY
+
+
+func _process(delta: float) -> void:
+	if _hotbar_dirty:
+		_hotbar_sync_timer -= delta
+		if _hotbar_sync_timer <= 0.0:
+			flush_hotbar_sync()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if player == null or not player.is_mouse_captured():
 		return
-	for i in Blocks.HOTBAR.size():
+	for i in WS.HOTBAR_SIZE:
 		if event.is_action_pressed("slot_%d" % (i + 1)):
 			select_slot(i)
 	if event.is_action_pressed("hotbar_next"):
@@ -115,8 +182,10 @@ func try_place() -> bool:
 		return false
 	var pos: Vector3i = target_place
 	var block := get_selected_block()
+	if block == Blocks.AIR:
+		return false # case vide
 	if not Blocks.is_unlimited(block) and not player.inventory.has(block):
-		return false
+		return false # bloc à 0 : la case le garde, grisé
 	if player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
 		return false # on ne s'emmure pas soi-même
 	_predict(pos, block)

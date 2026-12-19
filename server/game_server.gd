@@ -219,6 +219,7 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		"spawn": p.position,
 		"look": [p.yaw, p.pitch],
 		"inventory": p.inventory.to_dict(),
+		"hotbar": p.hotbar,
 		"players": roster,
 		"rafts": _raft_entries(),
 		"bases": _base_entries(),
@@ -572,6 +573,22 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 		return _base_refusal(peer_id, "tu n'es pas invité dans cette base")
 	_set_home(p, base_id)
 	game.receive_message.rpc_id(peer_id, "Tu réapparaîtras à « %s »." % base.name)
+	return ""
+
+
+## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
+## préférence d'affichage : on la rend valide et on la garde pour la
+## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
+@rpc("any_peer", "call_local", "reliable")
+func request_set_hotbar(slots: PackedInt32Array) -> void:
+	handle_set_hotbar(_sender(), slots)
+
+
+func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	p.hotbar = Hotbar.sanitize(slots)
 	return ""
 
 

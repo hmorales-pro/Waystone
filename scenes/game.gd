@@ -77,8 +77,10 @@ func _on_join_timeout() -> void:
 
 func _notification(what: int) -> void:
 	# Fermeture de la fenêtre : on sauvegarde avant de quitter.
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and multiplayer.is_server():
-		server.save_all()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_flush_hotbar()
+		if multiplayer.is_server():
+			server.save_all()
 
 
 # --- RPC serveur -> client ---------------------------------------------------------
@@ -98,6 +100,7 @@ func receive_world_info(info: Dictionary) -> void:
 	print("[Client] Monde reçu : seed %d" % world.shape.world_seed)
 	inventory.load_dict(info.get("inventory", {}))
 	_spawn_local_player(info["spawn"])
+	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
 	if look.size() == 2:
 		local_player.rotation.y = float(look[0])
@@ -318,6 +321,13 @@ func _spawn_local_player(at: Vector3) -> void:
 
 # --- Sortie --------------------------------------------------------------------
 
+## Envoie au serveur un réglage de la barre pas encore transmis (sinon il
+## serait perdu en quittant juste après).
+func _flush_hotbar() -> void:
+	if local_player != null and is_instance_valid(local_player):
+		local_player.interaction.flush_hotbar_sync()
+
+
 func _on_server_disconnected() -> void:
 	Session.last_error = "La connexion avec l'hôte a été perdue."
 	quit_to_menu()
@@ -328,6 +338,7 @@ func quit_to_menu() -> void:
 	if _leaving:
 		return
 	_leaving = true
+	_flush_hotbar()
 	if multiplayer.is_server():
 		server.save_all()
 		server.shutdown()
