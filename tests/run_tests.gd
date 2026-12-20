@@ -67,6 +67,8 @@ func _run() -> void:
 	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
+	_test("style mid-poly : apparences des blocs, atlas du style sans grain", _test_block_looks)
+	_test("style mid-poly : pierres de minerai lisibles, icônes des blocs", _test_ore_stones_and_icons)
 	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -756,13 +758,20 @@ func _test_midpoly_materials() -> void:
 	# Paramètres par tuile : les côtés d'herbe ondulent, les feuilles et la roche
 	# ont leur sorte, les blocs à motif le gardent, les blocs construits sont biseautés.
 	var params := MidPolyStyle.build_tile_params()
-	check(params.get_width() == BlockLibrary.ATLAS_TILES, "une texel par tuile")
+	check(params.get_width() == BlockLibrary.ATLAS_TILES and params.get_height() == 2 * BlockLibrary.ATLAS_TILES,
+		"une texel par tuile, deux grilles")
 	var kind_of := func(t: Vector2i) -> int: return roundi(params.get_pixelv(t).b * 255.0)
 	check(kind_of.call(BlockLibrary.TILE_GRASS_SIDE) == MidPolyStyle.KIND_GRASS_SIDE, "côté d'herbe")
 	check(kind_of.call(BlockLibrary.base_tile(Blocks.LEAVES)) == MidPolyStyle.KIND_LEAVES, "feuillage")
 	check(kind_of.call(BlockLibrary.base_tile(Blocks.STONE)) == MidPolyStyle.KIND_ROCK, "roche")
-	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.COAL_ORE)).r > 0.5, "le charbon garde ses mouchetures")
-	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.GRASS)).r < 0.5, "l'herbe perd le grain")
+	# Minerai : part des cellules à pierre (canal r) et couleur (grille du bas).
+	var coal := BlockLibrary.base_tile(Blocks.COAL_ORE)
+	var ore_lin := Blocks.ore_color(Blocks.COAL_ORE).srgb_to_linear()
+	check(is_equal_approx(snappedf(params.get_pixelv(coal).r, 1.0 / 255.0), snappedf(WS.ORE_STONE_SHARE, 1.0 / 255.0))
+		and _color_gap(params.get_pixelv(coal + Vector2i(0, BlockLibrary.ATLAS_TILES)),
+			Color(ore_lin.r, ore_lin.g, ore_lin.b, 1.0)) < 2.0 / 255.0, "le charbon a ses pierres, de sa couleur")
+	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.GRASS)).r == 0.0
+		and params.get_pixelv(BlockLibrary.base_tile(Blocks.STONE)).r == 0.0, "pas de minerai sur l'herbe ni la pierre")
 	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.BRICKS)).g >= 0.5
 		and params.get_pixelv(BlockLibrary.base_tile(Blocks.DIRT)).g < 0.5, "biseau : construit partout, relief sur les côtés")
 	# Les matériaux du radeau suivent son maillage (pas le monde), sans effacement ;
@@ -782,6 +791,148 @@ func _test_midpoly_materials() -> void:
 	var crown := WS.TREE_CROWN_RADIUS * sqrt(2.0) + 1.0
 	check(WS.LEAF_HIDE_DISTANCE + crown <= WS.PROPS_RADIUS * WS.PROPS_CHUNK, "zone effacée < carrés calculés")
 	check(WS.LEAF_HIDE_DISTANCE < WS.PROPS_TREE_VISIBILITY, "boules visibles au-delà de la zone effacée")
+
+
+func _test_block_looks() -> void:
+	# Chaque bloc a une apparence connue ; l'eau est liquide, le verre du verre
+	# (les seuls transparents), les feuilles du feuillage, les blocs fabriqués
+	# par l'artisanat (et le totem) sont « fabriqués », le relief est naturel.
+	for id in Blocks.COUNT:
+		var look := Blocks.look_of(id)
+		check(Blocks.LOOKS.has(look), "apparence connue pour %s" % Blocks.get_def(id)["key"])
+		if id != Blocks.AIR:
+			check(Blocks.get_def(id)["transparent"] == (look == Blocks.LOOK_GLASS or look == Blocks.LOOK_LIQUID),
+				"transparent si et seulement si verre ou liquide (%s)" % Blocks.get_def(id)["key"])
+	check(Blocks.look_of(Blocks.WATER) == Blocks.LOOK_LIQUID and Blocks.look_of(Blocks.GLASS) == Blocks.LOOK_GLASS
+		and Blocks.look_of(Blocks.LEAVES) == Blocks.LOOK_FOLIAGE, "eau, verre, feuillage")
+	for id: int in [Blocks.PLANKS, Blocks.TOTEM, Blocks.WORKBENCH, Blocks.BRICKS, Blocks.CUT_STONE, Blocks.LANTERN,
+			Blocks.CAMPFIRE]:
+		check(Blocks.look_of(id) == Blocks.LOOK_CRAFTED, "%s : fabriqué" % Blocks.get_def(id)["key"])
+	for id: int in [Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.LOG, Blocks.COAL_ORE, Blocks.SNOW]:
+		check(Blocks.look_of(id) == Blocks.LOOK_NATURAL, "%s : naturel" % Blocks.get_def(id)["key"])
+	check(Blocks.ore_color(Blocks.COAL_ORE).a > 0.0 and Blocks.ore_color(Blocks.STONE).a == 0.0, "minerai : le charbon seul")
+	# Biseau et variations suivent l'apparence : un mur fabriqué se lit bloc par bloc.
+	var params := MidPolyStyle.build_tile_params()
+	for id in range(1, Blocks.COUNT):
+		var c := params.get_pixelv(BlockLibrary.base_tile(id))
+		var crafted := Blocks.look_of(id) == Blocks.LOOK_CRAFTED
+		check((c.g >= 0.5) == crafted, "biseau sur toutes les faces si fabriqué (%s)" % Blocks.get_def(id)["key"])
+	# Faces : cernes aux deux bouts du tronc, dessus propre au totem (visage
+	# sur les côtés seulement), côtés d'herbe.
+	var log_tiles := BlockLibrary.face_tiles(Blocks.LOG)
+	check(log_tiles["top"] == BlockLibrary.top_tile(Blocks.LOG) and log_tiles["bottom"] == log_tiles["top"]
+		and log_tiles["side"] == BlockLibrary.TILE_LOG_SIDE, "tronc : cernes aux deux bouts, écorce autour")
+	var totem_tiles := BlockLibrary.face_tiles(Blocks.TOTEM)
+	check(totem_tiles["top"] == BlockLibrary.TILE_TOTEM_TOP and totem_tiles["side"] == BlockLibrary.base_tile(Blocks.TOTEM),
+		"totem : dessus à part")
+	var lib := BlockLibrary.build_library()
+	var totem_model := lib.models[Blocks.TOTEM] as VoxelBlockyModelCube
+	check(totem_model.get_tile(VoxelBlockyModel.SIDE_POSITIVE_Y) == BlockLibrary.TILE_TOTEM_TOP
+		and totem_model.get_tile(VoxelBlockyModel.SIDE_POSITIVE_X) == BlockLibrary.base_tile(Blocks.TOTEM),
+		"totem : le modèle utilise ces tuiles")
+	# Atlas du style : tuiles plus fines, aplats sans grain pour les blocs
+	# naturels (le minerai est dessiné par le shader, pas en pixels), motif
+	# net (au moins deux couleurs) pour les blocs fabriqués, joint sur le bord
+	# des planches, briques et pierres taillées (la grille reste lisible).
+	var t := WS.STYLE_TILE_PX
+	var atlas := BlockLibrary.build_atlas_image(true)
+	check(atlas.get_width() == t * BlockLibrary.ATLAS_TILES and atlas.get_height() == t * BlockLibrary.ATLAS_TILES,
+		"atlas du style : %d pixels par tuile" % t)
+	var tile_colors := func(tile: Vector2i) -> Dictionary:
+		var seen := {}
+		for py in t:
+			for px in t:
+				seen[atlas.get_pixel(tile.x * t + px, tile.y * t + py).to_html()] = true
+		return seen
+	for id in range(1, Blocks.COUNT):
+		var def := Blocks.get_def(id)
+		var look := Blocks.look_of(id)
+		var tiles := BlockLibrary.face_tiles(id)
+		if look == Blocks.LOOK_CRAFTED or look == Blocks.LOOK_GLASS:
+			check((tile_colors.call(tiles["side"]) as Dictionary).size() >= 2, "motif sur %s" % def["key"])
+		elif id != Blocks.GRASS and id != Blocks.LOG:
+			var seen: Dictionary = tile_colors.call(tiles["side"])
+			check(seen.size() == 1 and seen.has((def["color"] as Color).to_html()), "aplat sans grain : %s" % def["key"])
+			if def.has("top_color"):
+				var top: Dictionary = tile_colors.call(tiles["top"])
+				check(top.size() == 1, "dessus sans grain : %s" % def["key"])
+	for id: int in [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]:
+		var o := BlockLibrary.base_tile(id) * t
+		var body := atlas.get_pixel(o.x + t / 2 - 3, o.y + 2)
+		check(atlas.get_pixel(o.x + t / 2 - 3, o.y + t - 1) != body and atlas.get_pixel(o.x + t - 1, o.y + 2) != body,
+			"joint au bord de la tuile : %s" % Blocks.get_def(id)["key"])
+	# L'ancien style garde ses tuiles de 16 pixels et ses mouchetures.
+	check(BlockLibrary.build_atlas_image().get_width() == BlockLibrary.TILE_PX * BlockLibrary.ATLAS_TILES,
+		"ancien atlas inchangé")
+
+
+func _test_ore_stones_and_icons() -> void:
+	# Pierres de minerai : au moins une par face, une part raisonnable de la
+	# face (lisibles, sans la couvrir), des facettes claires et sombres, une
+	# ombre portée ; toujours les mêmes pour une même face.
+	var samples := 24
+	var min_cover := 1.0
+	var max_cover := 0.0
+	var shades := {}
+	var shadow := false
+	for f in 40:
+		var seed := Vector3(f * 13 % 7, f * 5, f) * Vector3(1.0, 57.0, 113.0)
+		var inside := 0
+		for y in samples:
+			for x in samples:
+				var st := MidPolyStyle.ore_stone(Vector2((x + 0.5) / samples, (y + 0.5) / samples), seed, WS.ORE_STONE_SHARE)
+				if st["inside"]:
+					inside += 1
+					if not st["table"]:
+						shades[snappedf(st["shade"], 0.25)] = true
+				shadow = shadow or st["shadow"]
+		var cover := float(inside) / (samples * samples)
+		min_cover = minf(min_cover, cover)
+		max_cover = maxf(max_cover, cover)
+	check(min_cover > 0.02 and max_cover < 0.5, "minerai : au moins une pierre par face, sans la couvrir (%.2f à %.2f)"
+		% [min_cover, max_cover])
+	check(shades.size() >= 3 and shadow, "minerai : facettes claires et sombres, ombre portée")
+	var a := MidPolyStyle.ore_stone(Vector2(0.5, 0.5), Vector3(4, 5, 6), WS.ORE_STONE_SHARE)
+	check(a == MidPolyStyle.ore_stone(Vector2(0.5, 0.5), Vector3(4, 5, 6), WS.ORE_STONE_SHARE), "minerai : déterministe")
+	var rock_lum: float = Blocks.get_def(Blocks.STONE)["color"].get_luminance()
+	check(WS.ORE_STONE_HIGHLIGHT.get_luminance() > Blocks.ore_color(Blocks.COAL_ORE).get_luminance() * 2.0
+		and WS.ORE_STONE_HIGHLIGHT.get_luminance() < rock_lum,
+		"minerai : facettes claires (pas des trous noirs), pierres plus sombres que la roche")
+	# Icônes : une par bloc posable (et le totem), toutes différentes, coins
+	# transparents ; l'herbe a un dessus vert et des côtés de terre ; le charbon
+	# montre ses pierres sombres sur la pierre ; le feuillage est une boule.
+	var seen := {}
+	var shown: Array[int] = Blocks.PLACEABLE.duplicate()
+	shown.append_array(Blocks.UNLIMITED)
+	for id in shown:
+		var img := BlockIcons.build_image(id)
+		check(img.get_width() == WS.ICON_PX and img.get_height() == WS.ICON_PX and img.get_pixel(0, 0).a == 0.0,
+			"icône de %s : taille, fond transparent" % Blocks.get_def(id)["key"])
+		var key := Marshalls.raw_to_base64(img.get_data()).sha256_text()
+		check(not seen.has(key), "icône de %s distincte" % Blocks.get_def(id)["key"])
+		seen[key] = true
+	var grass := BlockIcons.build_image(Blocks.GRASS)
+	var s := WS.ICON_PX
+	var top_px := grass.get_pixel(s / 2, int(s * 0.25))
+	var side_px := grass.get_pixel(int(s * 0.3), int(s * 0.8))
+	check(top_px.g > top_px.r and top_px.g > top_px.b and side_px.r > side_px.g, "icône de l'herbe : dessus vert, côtés de terre")
+	var coal := BlockIcons.build_image(Blocks.COAL_ORE)
+	var stone := BlockIcons.build_image(Blocks.STONE)
+	var darker := 0
+	for y in s:
+		for x in s:
+			if coal.get_pixel(x, y).a > 0.0 and coal.get_pixel(x, y).get_luminance() < stone.get_pixel(x, y).get_luminance() * 0.6:
+				darker += 1
+	check(darker > s * s / 50, "icône du charbon : pierres sombres sur la pierre")
+	var leaves := BlockIcons.build_image(Blocks.LEAVES)
+	check(leaves.get_pixel(s / 2, s / 2).a > 0.0 and leaves.get_pixel(s / 2, 1).a == 0.0, "icône du feuillage : une boule")
+	if WS.MIDPOLY_STYLE:
+		var sw := BlockSwatch.create(Blocks.BRICKS, Vector2(32, 32))
+		check(sw.get_icon() == BlockIcons.icon(Blocks.BRICKS) and sw.get_fill_color() == Blocks.swatch_color(Blocks.BRICKS),
+			"pastille : l'icône du bloc")
+		sw.set_block(Blocks.AIR)
+		check(sw.get_icon() == null, "pastille vide : pas d'icône")
+		sw.free()
 
 
 func _test_midpoly_ambience() -> void:

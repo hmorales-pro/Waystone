@@ -1,7 +1,8 @@
 // Terrain « mid-poly » (jalon 7, approche C) : les blocs gardent leur forme,
 // le shader leur donne une peinture plus douce.
-// - couleur de base : la tuile de l'atlas, sans le grain (le centre de la
-//   tuile), sauf pour les blocs à motif (charbon, établi, écorce…) ;
+// - couleur de base : la tuile de l'atlas du style (aplats sans grain ;
+//   motifs nets des blocs fabriqués : planches, briques, établi, lanterne…) ;
+// - minerai : pierres à facettes dessinées ici (pas en pixels) ;
 // - variations de couleur peintes dans l'espace du monde (taches larges et
 //   fines, projection triplanaire) : plus de grille de pixels ;
 // - côtés d'herbe : la bordure d'herbe ondule et déborde sur la terre ;

@@ -683,6 +683,45 @@ const HALO_FORWARD := 0.9
 const HALO_FALLOFF := 2.2
 const HALO_STRENGTH := 0.55
 
+## Blocs à motif dans le style (jalon 7) : l'atlas mid-poly a des tuiles de
+## STYLE_TILE_PX pixels (motifs nets : joints, cadres, sans grain) ; il est
+## lu avec ses mipmaps (pas de scintillement des joints au loin).
+const STYLE_TILE_PX := 32
+## Minerai (charbon) : pierres à facettes dessinées par le shader du terrain
+## (terrain.gdshaderinc) et, à l'identique, par les icônes (BlockIcons).
+## Grille de ORE_STONE_GRID × ORE_STONE_GRID cellules par face ; part des cellules qui
+## portent une pierre (au moins une par face) ; rayon des pierres (fraction de
+## la cellule, min et max) ; côtés du polygone et leur irrégularité (angles
+## et distances au centre, fraction) ; part du rayon occupée par le plateau
+## central.
+const ORE_STONE_GRID := 3
+const ORE_STONE_SHARE := 0.4
+const ORE_STONE_RADIUS_MIN := 0.34
+const ORE_STONE_RADIUS_MAX := 0.46
+const ORE_STONE_SIDES := 6
+const ORE_STONE_IRREGULAR := 0.35
+const ORE_STONE_TABLE := 0.45
+## Teinte des facettes : couleur de la facette la plus éclairée (mêlée à celle
+## du minerai), part de cette couleur sur le plateau ; ombre portée sur la
+## roche (décalage, fraction du rayon ; assombrissement) ; pente des facettes
+## pour la lumière du soleil ; direction (dans la face, normée) d'où vient la
+## lumière peinte (en haut à gauche).
+const ORE_STONE_HIGHLIGHT := Color(0.42, 0.44, 0.49)
+const ORE_STONE_TABLE_LIGHT := 0.45
+const ORE_STONE_SHADOW_OFFSET := 0.35
+const ORE_STONE_SHADOW_DARKEN := 0.3
+const ORE_STONE_FACET_TILT := 0.6
+const ORE_STONE_LIGHT_DIR := Vector2(-0.6, 0.8)
+## Icônes des blocs (barre, sac, recettes) en style mid-poly : petit cube vu
+## en perspective isométrique, peint avec l'atlas du style. Côté de l'image
+## (pixels), suréchantillonnage (bords lisses), teinte des trois faces visibles
+## (dessus, côté gauche, côté droit).
+const ICON_PX := 64
+const ICON_SUPERSAMPLE := 2
+const ICON_SHADE_TOP := 1.0
+const ICON_SHADE_LEFT := 0.82
+const ICON_SHADE_RIGHT := 0.64
+
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2
 const NICKNAME_MAX_LENGTH := 16

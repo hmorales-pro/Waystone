@@ -43,18 +43,23 @@ const COUNT := 21
 ##   planches ; pierre taillée : avec la pierre)
 ## - emissive : brille dans le noir (matériau émissif)
 ## - light : lumière émise une fois posé {color, energy, range}
+## - look : apparence dans le style mid-poly (une des LOOKS, LOOK_NATURAL si
+##   absent) : relief naturel, feuillage, bloc fabriqué, verre ou liquide
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
 	{"key": "dirt", "name": "Terre", "color": Color("7a5533"), "solid": true, "transparent": false},
 	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false},
 	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
-	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true},
-	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false},
-	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false,
+	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
+		"look": "liquid"},
+	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false,
+		"look": "crafted"},
+	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false},
-	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false},
+	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false,
+		"look": "foliage"},
 	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
 	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false},
 	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
@@ -62,17 +67,33 @@ const DEFS := [
 	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
 	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false},
 	{"key": "workbench", "name": "Établi", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
-		"solid": true, "transparent": false},
-	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true},
-	{"key": "bricks", "name": "Briques", "color": Color("b5523b"), "solid": true, "transparent": false},
+		"solid": true, "transparent": false, "look": "crafted"},
+	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
+		"look": "glass"},
+	{"key": "bricks", "name": "Briques", "color": Color("b5523b"), "solid": true, "transparent": false,
+		"look": "crafted"},
 	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
-		"transparent": false},
+		"transparent": false, "look": "crafted"},
 	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
-		"transparent": false, "emissive": true,
+		"transparent": false, "emissive": true, "look": "crafted",
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
 	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
-		"transparent": false, "emissive": true, "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
+		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
 ]
+
+
+## Apparences du style mid-poly (jalon 7, clé « look » de DEFS) :
+## - naturel : le relief (variations de couleur fortes, biseau sur les côtés) ;
+## - feuillage : le naturel, effacé près du joueur (boules de feuillage) ;
+## - fabriqué : motif net (planches, briques…), biseau sur chaque face, peu de
+##   variations : un mur se lit bloc par bloc ;
+## - verre et liquide : leur propre matériau (transparent, eau à facettes).
+const LOOK_NATURAL := "natural"
+const LOOK_FOLIAGE := "foliage"
+const LOOK_CRAFTED := "crafted"
+const LOOK_GLASS := "glass"
+const LOOK_LIQUID := "liquid"
+const LOOKS: Array[String] = [LOOK_NATURAL, LOOK_FOLIAGE, LOOK_CRAFTED, LOOK_GLASS, LOOK_LIQUID]
 
 
 static func is_valid(id: int) -> bool:
@@ -109,6 +130,17 @@ static func swatch_border(id: int) -> Color:
 	if def.has("top_color"):
 		return def["color"]
 	return def.get("frame", Color.TRANSPARENT)
+
+
+## Apparence du bloc dans le style mid-poly (une des LOOKS).
+static func look_of(id: int) -> String:
+	return get_def(id).get("look", LOOK_NATURAL)
+
+
+## Couleur du minerai d'un bloc (pierres dessinées sur ses faces), transparente
+## s'il n'en a pas.
+static func ore_color(id: int) -> Color:
+	return get_def(id).get("speckle", Color.TRANSPARENT)
 
 
 ## Vrai si le bloc brille dans le noir (matériau émissif).

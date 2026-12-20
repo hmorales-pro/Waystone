@@ -18,7 +18,7 @@ signal closed
 
 const COLUMNS := 5
 const ITEM_SIZE := Vector2(104, 84)
-const SWATCH_SIZE := Vector2(32, 24)
+const SWATCH_SIZE := Vector2(36, 36)
 const SLOT_TAG_COLOR := Color(1.0, 0.85, 0.45)
 const MARGIN := 16
 const SEPARATION := 8
@@ -33,7 +33,7 @@ const TITLE_FONT_SIZE := 22
 const HEADER_FONT_SIZE := 17
 const RECIPE_FONT_SIZE := 14
 const INGREDIENT_FONT_SIZE := 13
-const RECIPE_SWATCH_SIZE := Vector2(24, 24)
+const RECIPE_SWATCH_SIZE := Vector2(30, 30)
 const RECIPE_BUTTON_WIDTH := 46.0
 const RECIPE_PADDING := 6
 const RECIPE_SEPARATION := 4

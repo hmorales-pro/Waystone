@@ -21,17 +21,9 @@ const KIND_LEAVES := 3
 const KIND_MUD := 4
 const KIND_SAND := 5
 
-## Blocs dont le motif de l'atlas est gardé (sinon : couleur unie, le grain
-## de l'ancien style disparaît). Sans motif, on les confondrait (charbon et
-## pierre, établi et planches, pierre taillée et pierre…).
-const PATTERNED: Array[int] = [Blocks.COAL_ORE, Blocks.WORKBENCH, Blocks.CUT_STONE, Blocks.LANTERN,
-	Blocks.TOTEM, Blocks.LOG]
-## Blocs construits : biseau simulé sur chaque bloc, moins de variations.
-const BUILT: Array[int] = [Blocks.PLANKS, Blocks.TOTEM, Blocks.WORKBENCH, Blocks.GLASS, Blocks.BRICKS,
-	Blocks.CUT_STONE, Blocks.LANTERN, Blocks.CAMPFIRE]
 ## Roche : strates sur les côtés.
 const ROCKY: Array[int] = [Blocks.STONE, Blocks.COAL_ORE, Blocks.CLAY]
-## Biseau des blocs construits (0,5 à 1 : toutes les faces) et, plus léger
+## Biseau des blocs fabriqués (0,5 à 1 : toutes les faces) et, plus léger
 ## (moins de 0,5 : côtés seulement), du relief.
 const BEVEL_BUILT := 1.0
 const BEVEL_NATURAL_LIGHT := 0.3
@@ -63,36 +55,100 @@ static func noise_texture() -> Texture2D:
 	return _noise_texture
 
 
-## Paramètres par tuile de l'atlas (une texel par tuile), lus par terrain.gdshader.
+## Paramètres par tuile de l'atlas, lus par terrain.gdshader, en deux grilles
+## comme celle de l'atlas, l'une sous l'autre (une texel par tuile) :
+## - en haut : r = part des cellules qui portent une pierre de minerai (0 :
+##   aucune), g = force du biseau, b = sorte (KIND_*), a = force des variations ;
+## - en bas : couleur du minerai (rgb, en linéaire : le shader la lit telle
+##   quelle, alors que l'atlas est converti depuis le sRGB).
+## Biseau et variations suivent l'apparence du bloc (Blocks.look_of).
 static func build_tile_params() -> Image:
 	var n := BlockLibrary.ATLAS_TILES
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	img.fill(_params(false, 0.0, KIND_PLAIN, WS.STYLE_VARIATION_NATURAL))
+	var img := Image.create(n, n * 2, false, Image.FORMAT_RGBA8)
+	img.fill(_params(0.0, 0.0, KIND_PLAIN, WS.STYLE_VARIATION_NATURAL))
+	img.fill_rect(Rect2i(0, n, n, n), Color(0, 0, 0, 0))
 	for id in range(1, Blocks.COUNT):
-		var built := BUILT.has(id)
-		var variation := WS.STYLE_VARIATION_BUILT if built else WS.STYLE_VARIATION_NATURAL
+		var crafted := Blocks.look_of(id) == Blocks.LOOK_CRAFTED
+		var variation := WS.STYLE_VARIATION_BUILT if crafted else WS.STYLE_VARIATION_NATURAL
 		if id == Blocks.SNOW:
 			variation = WS.STYLE_VARIATION_SNOW
-		var bevel := BEVEL_BUILT if built else BEVEL_NATURAL_LIGHT
+		var bevel := BEVEL_BUILT if crafted else BEVEL_NATURAL_LIGHT
 		var kind := KIND_PLAIN
 		if ROCKY.has(id):
 			kind = KIND_ROCK
-		elif id == Blocks.LEAVES:
+		elif Blocks.look_of(id) == Blocks.LOOK_FOLIAGE:
 			kind = KIND_LEAVES
 		elif id == Blocks.MUD:
 			kind = KIND_MUD
 		elif id == Blocks.SAND:
 			kind = KIND_SAND
-		var c := _params(PATTERNED.has(id), bevel, kind, variation)
-		for t: Vector2i in [BlockLibrary.base_tile(id), BlockLibrary.top_tile(id), BlockLibrary.side_tile(id)]:
+		var ore := Blocks.ore_color(id)
+		var c := _params(WS.ORE_STONE_SHARE if ore.a > 0.0 else 0.0, bevel, kind, variation)
+		var tiles := BlockLibrary.face_tiles(id)
+		for t: Vector2i in [BlockLibrary.base_tile(id), BlockLibrary.top_tile(id), tiles["top"], tiles["side"]]:
 			img.set_pixelv(t, c)
-	img.set_pixelv(BlockLibrary.TILE_GRASS_SIDE, _params(false, BEVEL_NATURAL_LIGHT, KIND_GRASS_SIDE, WS.STYLE_VARIATION_NATURAL))
-	img.set_pixelv(BlockLibrary.TILE_LOG_SIDE, _params(true, BEVEL_NATURAL_LIGHT, KIND_PLAIN, WS.STYLE_VARIATION_NATURAL))
+			if ore.a > 0.0:
+				var lin := ore.srgb_to_linear()
+				img.set_pixelv(t + Vector2i(0, n), Color(lin.r, lin.g, lin.b, 1.0))
+	img.set_pixelv(BlockLibrary.TILE_GRASS_SIDE, _params(0.0, BEVEL_NATURAL_LIGHT, KIND_GRASS_SIDE, WS.STYLE_VARIATION_NATURAL))
 	return img
 
 
-static func _params(patterned: bool, bevel: float, kind: int, variation: float) -> Color:
-	return Color(1.0 if patterned else 0.0, bevel, kind / 255.0, variation)
+static func _params(ore_share: float, bevel: float, kind: int, variation: float) -> Color:
+	return Color(ore_share, bevel, kind / 255.0, variation)
+
+
+## Hachage dans [0, 1[ d'un point (le même que hash13 de terrain.gdshaderinc) :
+## pas de RNG, même résultat partout.
+static func hash13(p: Vector3) -> float:
+	var q := Vector3(fposmod(p.x * 0.1031, 1.0), fposmod(p.y * 0.1031, 1.0), fposmod(p.z * 0.1031, 1.0))
+	var d := q.dot(Vector3(q.z, q.y, q.x) + Vector3.ONE * 31.32)
+	q += Vector3.ONE * d
+	return fposmod((q.x + q.y) * q.z, 1.0)
+
+
+## Pierre de minerai au point `uv` d'une face ([0, 1[², même calcul que
+## ore_stone de terrain.gdshaderinc). `seed` désigne la face (bloc et côté),
+## `share` est la part des cellules qui portent une pierre (au moins une par
+## face). Rend {inside : dans une pierre, shade : 0 (facette à l'ombre) à 1
+## (facette éclairée), table : sur le plateau central, shadow : dans l'ombre
+## portée d'une pierre}.
+static func ore_stone(uv: Vector2, seed: Vector3, share: float) -> Dictionary:
+	var out := {"inside": false, "shade": 0.0, "table": false, "shadow": false}
+	var grid := float(WS.ORE_STONE_GRID)
+	var cell := (uv * grid).floor()
+	var local := uv * grid - cell - Vector2(0.5, 0.5)
+	var forced := floorf(hash13(seed) * grid * grid)
+	var c := Vector3(cell.x, cell.y, 0.0) + seed * 7.0
+	if hash13(c) >= share and cell.y * grid + cell.x != forced:
+		return out
+	var r := lerpf(WS.ORE_STONE_RADIUS_MIN, WS.ORE_STONE_RADIUS_MAX, hash13(c + Vector3(1, 0, 0)))
+	var room := 0.5 - r
+	var center := Vector2(hash13(c + Vector3(2, 0, 0)) - 0.5, hash13(c + Vector3(3, 0, 0)) - 0.5) * 2.0 * room
+	var rot := hash13(c + Vector3(4, 0, 0)) * TAU
+	var q := local - center
+	var best := _ore_polygon(q, rot, r, c)
+	var light := WS.ORE_STONE_LIGHT_DIR.normalized()
+	if best.x < 0.0:
+		out["inside"] = true
+		out["table"] = best.x < -r * (1.0 - WS.ORE_STONE_TABLE)
+		out["shade"] = clampf(0.5 + 0.5 * Vector2(cos(best.y), sin(best.y)).dot(light), 0.0, 1.0)
+	elif _ore_polygon(q + light * r * WS.ORE_STONE_SHADOW_OFFSET, rot, r, c).x < 0.0:
+		out["shadow"] = true
+	return out
+
+
+## Écart de q au bord d'un polygone irrégulier (négatif dedans) et angle de la
+## normale du côté retenu (même calcul que ore_polygon du shader).
+static func _ore_polygon(q: Vector2, rot: float, r: float, c: Vector3) -> Vector2:
+	var best := Vector2(-INF, 0.0)
+	for k in WS.ORE_STONE_SIDES:
+		var jitter := hash13(c + Vector3(5.0 + k, 0.0, 0.0))
+		var a := rot + (k + (jitter - 0.5) * WS.ORE_STONE_IRREGULAR) * TAU / WS.ORE_STONE_SIDES
+		var dk := q.dot(Vector2(cos(a), sin(a))) - r * (1.0 - WS.ORE_STONE_IRREGULAR * jitter)
+		if dk > best.x:
+			best = Vector2(dk, a)
+	return best
 
 
 ## Matériau des blocs opaques (emission : énergie d'émission, 0 pour un bloc
@@ -139,6 +195,18 @@ static func terrain_material(atlas: Texture2D, params: Texture2D, emission: floa
 	mat.set_shader_parameter("ao_strength", WS.STYLE_AO_STRENGTH)
 	mat.set_shader_parameter("roughness_value", WS.STYLE_ROUGHNESS)
 	mat.set_shader_parameter("specular_value", WS.STYLE_SPECULAR)
+	mat.set_shader_parameter("ore_grid", float(WS.ORE_STONE_GRID))
+	mat.set_shader_parameter("ore_radius_min", WS.ORE_STONE_RADIUS_MIN)
+	mat.set_shader_parameter("ore_radius_max", WS.ORE_STONE_RADIUS_MAX)
+	mat.set_shader_parameter("ore_sides", WS.ORE_STONE_SIDES)
+	mat.set_shader_parameter("ore_irregular", WS.ORE_STONE_IRREGULAR)
+	mat.set_shader_parameter("ore_table", WS.ORE_STONE_TABLE)
+	mat.set_shader_parameter("ore_highlight", WS.ORE_STONE_HIGHLIGHT)
+	mat.set_shader_parameter("ore_table_light", WS.ORE_STONE_TABLE_LIGHT)
+	mat.set_shader_parameter("ore_shadow_offset", WS.ORE_STONE_SHADOW_OFFSET)
+	mat.set_shader_parameter("ore_shadow_darken", WS.ORE_STONE_SHADOW_DARKEN)
+	mat.set_shader_parameter("ore_facet_tilt", WS.ORE_STONE_FACET_TILT)
+	mat.set_shader_parameter("ore_light_dir", WS.ORE_STONE_LIGHT_DIR.normalized())
 	mat.set_shader_parameter("emission_energy", emission)
 	mat.set_shader_parameter("saturation", saturation)
 	mat.set_shader_parameter("use_model_space", model_space)

@@ -9,7 +9,7 @@ signal quit_requested
 const SLOT_SIZE := Vector2(64, 64)
 const SLOT_COLOR := Color(0, 0, 0, 0.45)
 const SLOT_SELECTED_COLOR := Color(1, 1, 1, 0.85)
-const SLOT_SWATCH_SIZE := Vector2(32, 24)
+const SLOT_SWATCH_SIZE := Vector2(34, 34)
 const SLOT_EMPTY_ALPHA := 0.3
 const SLOT_KEY_COLOR := Color(1, 1, 1, 0.6)
 const SLOT_FONT_SIZE := 13

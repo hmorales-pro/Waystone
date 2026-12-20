@@ -35,6 +35,14 @@ const MEASURE_BOTTOM := 0.85
 const UNDERWATER_EYE_DEPTH := 1.3
 const UNDERWATER_EYE_MIN := 4
 const UNDERWATER_EYE_MAX := 12
+## Mur des blocs à motif (1n_murs_fabriques) : une colonne par bloc, hauteur,
+## recul de la caméra (blocs), hauteur des yeux au-dessus du sol, inclinaison.
+const PATTERN_WALL: Array[int] = [Blocks.PLANKS, Blocks.PLANKS, Blocks.BRICKS, Blocks.BRICKS, Blocks.CUT_STONE,
+	Blocks.CUT_STONE, Blocks.GLASS, Blocks.GLASS, Blocks.LOG, Blocks.COAL_ORE, Blocks.COAL_ORE, Blocks.LEAVES]
+const PATTERN_WALL_HEIGHT := 3
+const PATTERN_WALL_DISTANCE := 6
+const PATTERN_WALL_EYE := 3.6
+const PATTERN_WALL_PITCH := -0.22
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -238,6 +246,13 @@ func _run() -> void:
 	await _settle_for(["1k_fabrication_sans_etabli"], 10)
 	await _shot("1k_fabrication_sans_etabli")
 	game.hud.bag_panel.close_bag()
+	# Jalon 7 : murs des blocs à motif (planches, briques, pierre taillée,
+	# verre, tronc, charbon, feuillage), pour juger leur motif et la grille des
+	# blocs. Le joueur se déplace près de chaque colonne (portée du serveur).
+	if _wants(["1n_murs_fabriques"]):
+		await _build_pattern_wall(server, player, Vector2i(tx + 40, tz))
+		await _settle_for(["1n_murs_fabriques"], 60)
+		await _shot("1n_murs_fabriques")
 	_place(server, player, here)
 	player.flying = false
 	player.rotate_y(PI)
@@ -472,6 +487,28 @@ func _ground_cell(world: World, c: Vector2i) -> Vector3i:
 	while not Blocks.is_solid(world.get_block(cell + Vector3i.DOWN)):
 		cell += Vector3i.DOWN
 	return cell
+
+
+## Mur de PATTERN_WALL_HEIGHT blocs de haut devant `center` (vers -Z), une
+## colonne par entrée de PATTERN_WALL, posé par le serveur ; la caméra se
+## place ensuite face au mur, à PATTERN_WALL_DISTANCE blocs.
+func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -> void:
+	var game_world: World = _game.world
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	for id: int in PATTERN_WALL:
+		sp.inventory.add(id, PATTERN_WALL_HEIGHT)
+	var z := center.y - PATTERN_WALL_DISTANCE
+	var x0 := center.x - PATTERN_WALL.size() / 2
+	for i in PATTERN_WALL.size():
+		var cell := _ground_cell(game_world, Vector2i(x0 + i, z))
+		_place(server, player, Vector3(cell) + Vector3(0.5, 1.0, PATTERN_WALL_DISTANCE / 2.0))
+		for dy in PATTERN_WALL_HEIGHT:
+			server.handle_place(WS.SERVER_PEER_ID, cell + Vector3i(0, dy, 0), PATTERN_WALL[i])
+	var ground := game_world.shape.surface_height(center.x, z)
+	_place(server, player, Vector3(center.x + 0.5, ground + PATTERN_WALL_EYE, center.y + 0.5))
+	player.rotation.y = 0.0 # regarde vers -Z
+	player.head.rotation.x = PATTERN_WALL_PITCH
+	await _settle(5)
 
 
 ## Place le joueur d'un coup, côté affichage et côté serveur.
