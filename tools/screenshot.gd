@@ -48,6 +48,45 @@ const PATTERN_WALL_PITCH := -0.22
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
+## Le Passeur (jalon 7), vu de près (positions par rapport au joueur, qui
+## regarde vers +X) : inclinaison du regard ; trajet de la marche (vers nous,
+## de biais) ; où l'on creuse (cap, regard vers le sol, moment du geste
+## capturé : bras levé) ; où l'on montre son bloc (cap) ; le groupe de trois
+## (centre, écart) ; l'ombre du soir (heure : soleil bas, regard vers le pont).
+const PASSEUR_PITCH := -0.12
+const PASSEUR_WALK_FROM := Vector3(4.2, 0.0, 4.5)
+const PASSEUR_WALK_TO := Vector3(2.4, 0.0, -1.5)
+const PASSEUR_POSE_AT := Vector3(3.0, 0.0, 0.3)
+const PASSEUR_DIG_YAW := PI / 2.0 + 0.9
+const PASSEUR_DIG_PITCH := -0.7
+const PASSEUR_DIG_SHOT_T := 0.34
+const PASSEUR_HOLD_AT := Vector3(2.4, 0.0, 0.2)
+const PASSEUR_HOLD_YAW := PI / 2.0 + 0.25
+const PASSEUR_GROUP_AT := Vector3(4.2, 0.0, 0.0)
+const PASSEUR_GROUP_GAP := 1.3
+const PASSEUR_SHADOW_TIME := 0.65
+const PASSEUR_SHADOW_PITCH := -0.5
+## Ombre du soir sur le pont du radeau : hauteur du pont (au-dessus de
+## l'origine du radeau), recul du joueur depuis le centre (dos au soleil).
+const PASSEUR_DECK_HEIGHT := 1.0
+const PASSEUR_SHADOW_BACK := 1.6
+## Regard tourné de côté par rapport à l'ombre (elle part en biais).
+const PASSEUR_SHADOW_TURN := 0.45
+## Nage le long du radeau : écart au radeau, longueur, pieds sous le niveau
+## de la mer ; caméra (écart, hauteur, avance par rapport au nageur).
+const PASSEUR_SWIM_SIDE := 3.5
+const PASSEUR_SWIM_LENGTH := 8.0
+const PASSEUR_SWIM_DEPTH := 0.8
+const PASSEUR_SWIM_VIEW := Vector3(3.5, 2.0, 1.5)
+## À la barre : caméra (à droite, en haut, en avant du siège), regard du barreur.
+const PASSEUR_HELM_VIEW := Vector3(2.4, 1.5, 2.4)
+const PASSEUR_HELM_LOOK := 0.0
+## Capture au grand pas : attente minimale, maximale (ms), tolérance de phase.
+const PASSEUR_STRIDE_MIN_MS := 700
+const PASSEUR_STRIDE_WAIT_MS := 3000
+const PASSEUR_STRIDE_TOLERANCE := 0.2
+const PASSEUR_SHOTS := ["7a_passeur_marche", "7b_passeur_nage", "7c_passeur_barre", "7d_passeur_creuse",
+	"7e_passeur_bloc_en_main", "7f_ombre_du_soir", "7g_trois_passeurs"]
 
 var _seed := 123456789
 var _out := "user://captures"
@@ -59,6 +98,8 @@ var _game: Node
 var _failures := 0
 ## Dernière capture prise.
 var _last_shot: Image
+## Vrai tant qu'un joueur simulé marche (_walk_remote).
+var _walking := false
 
 
 func _initialize() -> void:
@@ -362,10 +403,206 @@ func _run() -> void:
 	elif _wants(["6_montagne_charbon"]):
 		push_warning("pas de charbon visible près du point de départ")
 
+	if _wants(PASSEUR_SHOTS):
+		await _passeur_shots(game, land_pos)
+
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
 	quit(1 if _failures > 0 else 0)
+
+
+# --- Le Passeur (jalon 7) -------------------------------------------------------
+
+## Autres joueurs simulés, vus de près : marche, nage, barre, creuse, bloc
+## en main, trois pseudos différents ; puis l'ombre du joueur local au soir.
+## Tout se passe près du point de départ (et du radeau), après les autres
+## captures : elles ne changent pas.
+func _passeur_shots(game: Node, land_pos: Vector3) -> void:
+	var server: GameServer = game.server
+	var player: Player = game.local_player
+	var world: World = game.world
+	player.flying = true
+	_place(server, player, land_pos + Vector3(0, 1, 0))
+	await _settle(30)
+	var waited := 0
+	while not world.is_area_loaded(land_pos, 4) and waited < 1200:
+		await process_frame
+		waited += 1
+	player.flying = false
+	_place(server, player, Vector3(_ground_cell(world, Vector2i(floori(land_pos.x), floori(land_pos.z)))) + Vector3(0.5, 0, 0.5))
+	player.rotation.y = -PI / 2.0 # regarde vers +X
+	player.head.rotation.x = PASSEUR_PITCH
+	await _settle(60)
+	var me := player.global_position
+	game.receive_player_left(42) # Léa (1c) : on la refait venir ici
+	await _settle(2)
+
+	# Léa marche vers nous, de biais ; capture au grand pas.
+	if _wants(["7a_passeur_marche"]):
+		var from := me + PASSEUR_WALK_FROM
+		var to := me + PASSEUR_WALK_TO
+		game.receive_player_joined(42, "Léa", [42, _on_ground(world, from), 0.0, 0.0, Blocks.AIR])
+		var rp: RemotePlayer = game.remote_players[42]
+		_walking = true
+		_walk_remote(game, 42, from, to, WS.PLAYER_WALK_SPEED, Blocks.AIR)
+		await _wait_stride(rp)
+		rp.set_process(false)
+		await _shot("7a_passeur_marche")
+		rp.set_process(true)
+		_walking = false
+		await _settle(2)
+		game.receive_player_left(42)
+		await _settle(2)
+
+	# Léa creuse le sol devant elle (geste reçu du serveur), bras levé.
+	if _wants(["7d_passeur_creuse"]):
+		var at := _on_ground(world, me + PASSEUR_POSE_AT)
+		game.receive_player_joined(42, "Léa", [42, at, PASSEUR_DIG_YAW, PASSEUR_DIG_PITCH, Blocks.AIR])
+		var rp: RemotePlayer = game.remote_players[42]
+		await _settle(60)
+		for attempt in 12:
+			game.receive_player_gesture(42, WS.GESTURE_DIG)
+			while rp.avatar._gesture_t < PASSEUR_DIG_SHOT_T:
+				await process_frame
+			if rp.avatar._gesture_t < PASSEUR_DIG_SHOT_T + 0.15:
+				break
+			await _settle(30)
+		rp.set_process(false)
+		await _shot("7d_passeur_creuse")
+		rp.set_process(true)
+		game.receive_player_left(42)
+		await _settle(2)
+
+	# Léa, au repos, nous montre le bloc qu'elle tient (5e valeur de son état).
+	if _wants(["7e_passeur_bloc_en_main"]):
+		var at := _on_ground(world, me + PASSEUR_HOLD_AT)
+		game.receive_player_joined(42, "Léa", [42, at, PASSEUR_HOLD_YAW, 0.1, Blocks.PLANKS])
+		await _settle(90)
+		await _shot("7e_passeur_bloc_en_main")
+		game.receive_player_left(42)
+		await _settle(2)
+
+	# Trois joueurs aux pseudos différents : trois allures, trois écharpes.
+	if _wants(["7g_trois_passeurs"]):
+		var group := [[42, "Léa", Blocks.AIR], [44, "Bastien", Blocks.LANTERN], [45, "Yuki", Blocks.PLANKS]]
+		for i in group.size():
+			var entry: Array = group[i]
+			var at := _on_ground(world, me + PASSEUR_GROUP_AT + Vector3(0, 0, (i - 1) * PASSEUR_GROUP_GAP))
+			game.receive_player_joined(entry[0], entry[1], [entry[0], at, PI / 2.0 + (i - 1) * 0.35, 0.0, entry[2]])
+		await _settle(90)
+		await _shot("7g_trois_passeurs")
+		for entry: Array in group:
+			game.receive_player_left(entry[0])
+		await _settle(2)
+
+	# Au radeau : Bastien nage à côté, puis tient la barre (driver_peer).
+	if game.rafts.is_empty() or not _wants(["7b_passeur_nage", "7c_passeur_barre", "7f_ombre_du_soir"]):
+		return
+	var raft: Raft = game.rafts.values()[0]
+	var fwd := Raft.forward_of(raft.global_rotation.y)
+	var right := fwd.cross(Vector3.UP)
+	player.flying = true
+	if _wants(["7b_passeur_nage"]):
+		# Du côté du radeau où il y a de l'eau sur tout le trajet.
+		var side := right
+		for s: Vector3 in [right, -right]:
+			var open := true
+			for k in range(0, int(PASSEUR_SWIM_LENGTH) + 1):
+				var q := raft.global_position + s * PASSEUR_SWIM_SIDE + fwd * (k - PASSEUR_SWIM_LENGTH * 0.5)
+				open = open and world.get_block(Vector3i(floori(q.x), WS.SEA_LEVEL - 1, floori(q.z))) == Blocks.WATER
+			if open:
+				side = s
+				break
+		var start := raft.global_position + side * PASSEUR_SWIM_SIDE - fwd * PASSEUR_SWIM_LENGTH * 0.5
+		start.y = WS.SEA_LEVEL - PASSEUR_SWIM_DEPTH
+		var end := start + fwd * PASSEUR_SWIM_LENGTH
+		var mid := (start + end) * 0.5
+		var eye := mid + side * PASSEUR_SWIM_VIEW.x + fwd * PASSEUR_SWIM_VIEW.z + Vector3(0, PASSEUR_SWIM_VIEW.y, 0)
+		_aim(server, player, eye, mid + Vector3(0, 0.6, 0))
+		await _settle(60)
+		game.receive_player_joined(43, "Bastien", [43, start, 0.0, 0.0, Blocks.AIR])
+		var rp: RemotePlayer = game.remote_players[43]
+		_walking = true
+		_walk_remote(game, 43, start, end, WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR, Blocks.AIR, false)
+		await _wait_stride(rp)
+		rp.set_process(false)
+		await _shot("7b_passeur_nage")
+		rp.set_process(true)
+		_walking = false
+		await _settle(2)
+		game.receive_player_left(43)
+		await _settle(2)
+	if _wants(["7c_passeur_barre"]):
+		var data: VehicleManager.RaftData = server.vehicles.rafts[raft.raft_id]
+		data.driver_peer = 43
+		var seat := raft.seat_global_position()
+		game.receive_player_joined(43, "Bastien", [43, seat, raft.global_rotation.y + PASSEUR_HELM_LOOK, -0.1, Blocks.AIR])
+		var eye := seat + right * PASSEUR_HELM_VIEW.x + fwd * PASSEUR_HELM_VIEW.z + Vector3(0, PASSEUR_HELM_VIEW.y, 0)
+		_aim(server, player, eye, seat + Vector3(0, 0.7, 0))
+		await _settle(90)
+		await _shot("7c_passeur_barre")
+		data.driver_peer = 0
+		game.receive_player_left(43)
+		await _settle(2)
+	# Son ombre en fin d'après-midi : on ne se voit pas (vue subjective), mais
+	# son ombre, bloc en main, s'allonge devant soi sur le pont du radeau
+	# (rien autour pour la cacher). Dos au soleil.
+	if _wants(["7f_ombre_du_soir"]):
+		server.set_world_time(PASSEUR_SHADOW_TIME)
+		await _settle(SKY_SETTLE_FRAMES)
+		var travel: Vector3 = -game.sky.sun.global_basis.z
+		var flat := Vector3(travel.x, 0.0, travel.z).normalized()
+		player.flying = false
+		_place(server, player, raft.global_position + Vector3(0, PASSEUR_DECK_HEIGHT, 0) - flat * PASSEUR_SHADOW_BACK)
+		player.rotation.y = atan2(-flat.x, -flat.z) + PASSEUR_SHADOW_TURN
+		player.head.rotation.x = PASSEUR_SHADOW_PITCH
+		player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.STONE))
+		await _settle(60)
+		await _shot("7f_ombre_du_soir", PASSEUR_SHADOW_TIME)
+
+
+## Pieds de quelqu'un debout au-dessus de `p` (sol, constructions comprises).
+func _on_ground(world: World, p: Vector3) -> Vector3:
+	var cell := _ground_cell(world, Vector2i(floori(p.x), floori(p.z)))
+	return Vector3(p.x, cell.y, p.z)
+
+
+## Le joueur (en vol) regarde `target` depuis `eye`.
+func _aim(server: GameServer, player: Player, eye: Vector3, target: Vector3) -> void:
+	_place(server, player, eye - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0))
+	var d := target - eye
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+
+
+## Le joueur simulé `peer` va de `from` à `to` à `speed` blocs/s (sur le sol
+## si `on_ground`), tant que _walking est vrai : son état arrive à chaque
+## image, comme celui d'un vrai joueur (lissé, animé par RemotePlayer).
+func _walk_remote(game: Node, peer: int, from: Vector3, to: Vector3, speed: float, held: int,
+		on_ground: bool = true) -> void:
+	var d := to - from
+	var yaw := atan2(-d.x, -d.z)
+	var t0 := Time.get_ticks_msec()
+	while _walking:
+		var k := minf((Time.get_ticks_msec() - t0) / 1000.0 * speed / d.length(), 1.0)
+		var p := from.lerp(to, k)
+		if on_ground:
+			p = _on_ground(game.world, p)
+		game.receive_players_state([[peer, p, yaw, 0.0, held]])
+		await process_frame
+
+
+## Attend PASSEUR_STRIDE_MIN_MS (allure établie), puis que `rp` soit au plus
+## grand de son pas (phase 1/4 ou 3/4), au plus PASSEUR_STRIDE_WAIT_MS.
+func _wait_stride(rp: RemotePlayer) -> void:
+	var t0 := Time.get_ticks_msec()
+	await _settle(2)
+	while Time.get_ticks_msec() - t0 < PASSEUR_STRIDE_WAIT_MS:
+		var ph: float = fmod(rp.avatar._phase * 2.0, 1.0)
+		if Time.get_ticks_msec() - t0 > PASSEUR_STRIDE_MIN_MS and absf(ph - 0.5) < PASSEUR_STRIDE_TOLERANCE:
+			return
+		await process_frame
 
 
 ## Colonne la plus proche de `from` (recherche en carrés de pas 8) qui vérifie

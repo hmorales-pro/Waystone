@@ -28,6 +28,10 @@ signal base_panel_requested(base_id: int)
 @onready var camera: Camera3D = $Head/Camera3D
 @onready var interaction: BlockInteraction = $Head/Camera3D/BlockInteraction
 
+## Son propre Passeur : invisible en vue subjective, il ne projette que son
+## ombre (on se voit à l'ombre du soir). Animé comme les autres, d'après le
+## mouvement du joueur ; ses gestes partent dès la demande au serveur.
+var avatar: Passeur
 var flying := false
 var in_water := false
 ## Tant que le terrain sous le joueur n'est pas chargé, il reste figé en l'air.
@@ -38,6 +42,10 @@ var _report_timer := 0.0
 var _sent_throttle := 0.0
 var _sent_turn := 0.0
 var _input_resend_timer := 0.0
+## Cap du radeau à la barre à l'image précédente, et virage lissé (avatar).
+var _helm_last_yaw := 0.0
+var _helm_turn := 0.0
+var _was_at_helm := false
 
 
 func _ready() -> void:
@@ -48,7 +56,43 @@ func _ready() -> void:
 	capsule.height = WS.PLAYER_HEIGHT
 	$CollisionShape3D.position.y = WS.PLAYER_HEIGHT / 2.0
 	interaction.player = self
+	avatar = Passeur.new()
+	avatar.name = "Passeur"
+	avatar.setup(Appearance.from_nickname(nickname))
+	avatar.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	add_child(avatar)
+	interaction.action_sent.connect(avatar.play_gesture)
 	set_mouse_captured(true)
+
+
+## Anime son Passeur (ombre seule) d'après son propre mouvement.
+func _process(delta: float) -> void:
+	if avatar == null or delta <= 0.0:
+		return
+	var at_helm := driving_raft != null and is_instance_valid(driving_raft)
+	var body_yaw := 0.0
+	if at_helm:
+		var raft_yaw := driving_raft.global_rotation.y
+		if not _was_at_helm:
+			_helm_last_yaw = raft_yaw
+		_helm_turn = lerpf(_helm_turn, clampf(angle_difference(_helm_last_yaw, raft_yaw) / delta
+			/ WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), 1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta))
+		_helm_last_yaw = raft_yaw
+		body_yaw = angle_difference(rotation.y, raft_yaw)
+	else:
+		_helm_turn = 0.0
+	_was_at_helm = at_helm
+	avatar.set_held(interaction.held_block())
+	avatar.update_motion(delta, {
+		"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
+		"on_ground": waiting_for_terrain or is_on_floor(),
+		"in_water": in_water,
+		"at_helm": at_helm,
+		"look_pitch": head.rotation.x,
+		"body_yaw": body_yaw,
+		"head_yaw": -body_yaw,
+		"turn": _helm_turn,
+	})
 
 
 func _unhandled_input(event: InputEvent) -> void:

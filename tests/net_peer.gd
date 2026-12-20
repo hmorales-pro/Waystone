@@ -19,7 +19,9 @@ extends SceneTree
 ## après reconnexion. Heure du monde : l'hôte la règle sur la nuit avant
 ## l'arrivée du client, qui la reçoit avec le monde (sans annonce « La nuit
 ## tombe ») ; son horloge, déréglée exprès, est recalée par l'envoi régulier
-## du serveur (receive_time). Code de sortie 0 = réussi.
+## du serveur (receive_time). Le Passeur : l'hôte voit le client creuser
+## (geste relayé par le serveur) puis tenir le bloc ramassé ; le client voit
+## l'hôte tenir des planches et creuser. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -47,6 +49,10 @@ const HOST_TIME_TOLERANCE := 0.05
 ## Décalage imposé à l'horloge du client (jours) : l'envoi régulier de
 ## l'heure doit le corriger.
 const CLIENT_CLOCK_OFFSET := 0.3
+## Planches données à l'hôte pour qu'il en tienne en main (le Passeur), et
+## d'où il creuse le bloc sous son premier trou (à portée).
+const HOST_PLANKS := 2
+const HOST_DIG_FROM := Vector3(0.5, 3.0, 2.5)
 
 var _role := ""
 var _session: Node
@@ -174,6 +180,34 @@ func _run_host() -> void:
 	if avatar.position.distance_to(_game.server.players[client_id].position) > 1.0:
 		return _fail("le personnage du client n'est pas à sa position")
 	_log("l'hôte voit « %s »" % CLIENT_NICK)
+	# Le Passeur : le geste du client (il a creusé), puis le bloc ramassé
+	# qu'il prend en main, relayés par le serveur.
+	if int(avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
+		return _fail("l'hôte n'a pas vu le client creuser (geste)")
+	var client_drop := Blocks.drop_of(world.shape.block_at(theirs.x, theirs.y, theirs.z))
+	t0 = Time.get_ticks_msec()
+	while avatar.held_block != client_drop and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if avatar.held_block != client_drop:
+		return _fail("le client devrait tenir %d, l'hôte voit %d" % [client_drop, avatar.held_block])
+	_log("l'hôte voit le client creuser puis tenir le bloc %d" % client_drop)
+	# À son tour, l'hôte prend des planches en main (par sa barre, comme un
+	# joueur) et creuse : le client doit le voir.
+	var host_sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	host_sp.inventory.add(Blocks.PLANKS, HOST_PLANKS)
+	_game.server._send_inventory(host_sp)
+	player.interaction.assign_to_selected(Blocks.PLANKS)
+	t0 = Time.get_ticks_msec()
+	while host_sp.held_block() != Blocks.PLANKS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if host_sp.held_block() != Blocks.PLANKS:
+		return _fail("le serveur ne voit pas les planches dans la main de l'hôte")
+	var dig := host_target(world.shape) + Vector3i.DOWN
+	_teleport_host(player, Vector3(dig) + HOST_DIG_FROM)
+	var refusal: String = _game.server.handle_break(WS.SERVER_PEER_ID, dig)
+	if refusal != "":
+		return _fail("l'hôte ne peut pas creuser %s : %s" % [dig, refusal])
+	_log("l'hôte tient des planches et creuse %s" % dig)
 	# Le client part puis revient.
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -299,6 +333,24 @@ func _run_client() -> void:
 	if world.get_block(mine) != Blocks.AIR:
 		return _fail("le bloc cassé n'a pas été confirmé côté client")
 	_log("bloc cassé et inventaire reçu")
+
+	# Le Passeur : on prend en main le bloc ramassé (l'hôte le verra) ; l'hôte,
+	# lui, prend des planches et creuse : on doit voir les deux.
+	var drop_slot := player.interaction.hotbar.slots.find(Blocks.drop_of(before))
+	if drop_slot < 0:
+		return _fail("le bloc ramassé n'est pas dans la barre du client")
+	player.interaction.select_slot(drop_slot)
+	t0 = Time.get_ticks_msec()
+	while (host_avatar.held_block != Blocks.PLANKS or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if host_avatar.held_block != Blocks.PLANKS:
+		return _fail("le client ne voit pas les planches dans la main de l'hôte (%d)" % host_avatar.held_block)
+	if int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
+		return _fail("le client n'a pas vu l'hôte creuser (geste)")
+	if host_avatar.gesture_counts.size() != 1:
+		return _fail("gestes inattendus de l'hôte : %s" % host_avatar.gesture_counts)
+	_log("le client voit l'hôte tenir des planches et creuser")
 
 	# Artisanat : l'hôte nous donne des troncs ; on en fait des planches.
 	t0 = Time.get_ticks_msec()

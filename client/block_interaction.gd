@@ -12,6 +12,9 @@ extends Node3D
 signal selection_changed(slot: int)
 ## La barre a changé (bloc ajouté, case réglée depuis le sac, barre reçue).
 signal hotbar_changed
+## Une action vient d'être demandée au serveur : geste du Passeur (WS.GESTURES),
+## joué tout de suite par son ombre (les autres le voient si le serveur accepte).
+signal action_sent(gesture: int)
 
 var player: Player
 ## Barre de blocs (WS.HOTBAR_SIZE cases) et case choisie.
@@ -27,6 +30,10 @@ var _inventory: Inventory
 ## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
 var _hotbar_dirty := false
 var _hotbar_sync_timer := 0.0
+## Bloc tenu (case choisie) déjà envoyé au serveur (-1 : rien encore), délai
+## avant le prochain envoi permis.
+var _held_sent := -1
+var _held_timer := 0.0
 
 
 func _ready() -> void:
@@ -102,6 +109,31 @@ func _process(delta: float) -> void:
 		_hotbar_sync_timer -= delta
 		if _hotbar_sync_timer <= 0.0:
 			flush_hotbar_sync()
+	_held_timer -= delta
+	if _held_timer <= 0.0 and get_selected_block() != _held_sent:
+		_send_held()
+
+
+## Bloc vu dans la main de son Passeur : la case choisie si on en a (ou s'il
+## est illimité), sinon rien ; même règle que le serveur (ServerPlayer.held_block).
+func held_block() -> int:
+	var id := get_selected_block()
+	if id == Blocks.AIR or _inventory == null:
+		return Blocks.AIR
+	return id if Blocks.is_unlimited(id) or _inventory.has(id) else Blocks.AIR
+
+
+## Envoie au serveur la case choisie (au plus une fois par WS.HELD_SYNC_DELAY) :
+## les autres verront ce bloc en main, si on l'a.
+func _send_held() -> void:
+	if player == null or player.server == null or _inventory == null:
+		return
+	var peer := multiplayer.multiplayer_peer
+	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	_held_sent = get_selected_block()
+	_held_timer = WS.HELD_SYNC_DELAY
+	player.server.request_hold.rpc_id(WS.SERVER_PEER_ID, _held_sent)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -173,6 +205,7 @@ func try_break() -> bool:
 		return false # inventaire plein : le serveur refuserait
 	_predict(pos, Blocks.AIR)
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
+	action_sent.emit(WS.GESTURE_DIG)
 	return true
 
 
@@ -190,6 +223,7 @@ func try_place() -> bool:
 		return false # on ne s'emmure pas soi-même
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
+	action_sent.emit(WS.GESTURE_PLACE)
 	return true
 
 

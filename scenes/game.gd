@@ -171,7 +171,17 @@ func receive_player_left(peer_id: int) -> void:
 	rp.queue_free()
 
 
-## Position et regard de tous les joueurs (le sien est ignoré).
+## Geste d'un autre joueur (WS.GESTURES), envoyé par le serveur seulement
+## après une action qu'il a acceptée (casser, poser). Purement visuel : perdu,
+## il ne manque qu'un mouvement de bras.
+@rpc("authority", "call_local", "unreliable")
+func receive_player_gesture(peer_id: int, gesture: int) -> void:
+	var rp: RemotePlayer = remote_players.get(peer_id)
+	if rp != null:
+		rp.play_gesture(gesture)
+
+
+## Position, regard et bloc tenu de tous les joueurs (le sien est ignoré).
 @rpc("authority", "call_local", "unreliable_ordered")
 func receive_players_state(states: Array) -> void:
 	for state: Array in states:
@@ -275,7 +285,7 @@ func _add_remote_player(peer_id: int, nickname: String, state: Array) -> void:
 	if peer_id == multiplayer.get_unique_id() or remote_players.has(peer_id):
 		return
 	var rp := RemotePlayer.new()
-	rp.setup(peer_id, nickname)
+	rp.setup(peer_id, nickname, world, rafts)
 	players.add_child(rp)
 	rp.set_state(state)
 	remote_players[peer_id] = rp

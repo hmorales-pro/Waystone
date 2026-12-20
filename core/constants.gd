@@ -15,8 +15,10 @@ const WORLDGEN_VERSION := 2
 ## change, ou quand les données échangées changent de sens (jalon 6 : relief
 ## v2 et blocs 8 à 20 dans les RPC ; 7 : barre de blocs réglable,
 ## request_set_hotbar et world_info["hotbar"] ; 8 : artisanat, request_craft ;
-## 9 : heure du monde, world_info["time"] et receive_time).
-const PROTOCOL_VERSION := 9
+## 9 : heure du monde, world_info["time"] et receive_time ; 10 : le Passeur,
+## objet tenu (request_hold, 5e valeur de l'état d'un joueur) et gestes
+## acceptés par le serveur (receive_player_gesture)).
+const PROTOCOL_VERSION := 10
 
 # --- Monde ------------------------------------------------------------------
 
@@ -522,6 +524,10 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   éléments projettent leur ombre en détail ; au-delà, les boules de
 ##   feuillage projettent celle de leur version simple, les roseaux et les
 ##   troncs à pans aucune (voir SurfaceProps.update_shadows) ;
+## - avatar_lod_distance : au-delà (blocs), les autres joueurs passent à la
+##   version simplifiée du Passeur (PasseurMesh, moins de triangles) ;
+## - avatar_shadow_distance : seuls les personnages plus proches (blocs)
+##   projettent leur ombre (le sien est toujours à distance nulle) ;
 ## - edge_samples : points lus autour de chaque pixel par la passe des arêtes
 ##   (0 : pas de passe, 4 : en croix, 8 : en étoile) ;
 ## - ssao_quality : occlusion ambiante d'écran (-1 : aucune, sinon
@@ -533,7 +539,7 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
-	"shadow_atlas", "soft_shadow_quality"]
+	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -541,6 +547,7 @@ const QUALITY_PRESETS := {
 		"leaf_lod_distance": 24.0, "props_shadow_chunks": 1, "edge_samples": 0, "ssao_quality": -1,
 		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -549,6 +556,7 @@ const QUALITY_PRESETS := {
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
 		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -557,6 +565,7 @@ const QUALITY_PRESETS := {
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
 		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des
@@ -811,6 +820,91 @@ const ICON_SUPERSAMPLE := 2
 const ICON_SHADE_TOP := 1.0
 const ICON_SHADE_LEFT := 0.82
 const ICON_SHADE_RIGHT := 0.64
+
+# --- Le Passeur : avatar des joueurs (jalon 7) -----------------------------------
+# Un corps mid-poly en pièces rigides (client/avatar/), sans squelette.
+# Purement visuel : ni la collision, ni la portée, ni le serveur ne changent.
+# Les animations de déplacement sont déduites du mouvement sur chaque machine
+# (AvatarMotion) ; seuls l'objet tenu et les gestes acceptés par le serveur
+# passent par le réseau.
+
+## Budget de triangles d'un personnage complet (toutes ses pièces) : version
+## détaillée (entre min et max) et version simplifiée, au-delà de
+## avatar_lod_distance (QUALITY_PRESETS). Vérifiés par les tests.
+const AVATAR_TRIANGLES_MIN := 1000
+const AVATAR_TRIANGLES_MAX := 1500
+const AVATAR_FAR_TRIANGLES_MAX := 450
+## Marge (blocs) autour des seuils de version simplifiée et d'ombre, pour ne
+## pas basculer sans cesse quand un joueur reste à la limite.
+const AVATAR_LOD_HYSTERESIS := 2.0
+## Choix de l'animation (AvatarMotion.choose_state), vitesses en blocs/s :
+## sous AVATAR_WALK_MIN_SPEED, on est au repos ; à partir de
+## AVATAR_RUN_MIN_SPEED, on court (entre la marche, PLAYER_WALK_SPEED, et la
+## course, PLAYER_SPRINT_SPEED) ; au-dessus de AVATAR_RISE_MIN_SPEED de
+## vitesse verticale, on saute même si le sol est encore sous les pieds.
+const AVATAR_WALK_MIN_SPEED := 0.6
+const AVATAR_RUN_MIN_SPEED := 6.0
+const AVATAR_RISE_MIN_SPEED := 1.5
+## Sous AVATAR_SWIM_MIN_SPEED dans l'eau, on fait du surplace (sinon on nage).
+const AVATAR_SWIM_MIN_SPEED := 0.8
+## Un autre joueur est au sol si un bloc solide (ou un radeau) est à moins de
+## cette profondeur sous ses pieds.
+const AVATAR_GROUND_PROBE := 0.3
+## Distance parcourue (blocs) pendant un cycle de pas (deux pas) : marche,
+## course ; et pendant un cycle de brasse (nage).
+const AVATAR_STRIDE_WALK := 2.0
+const AVATAR_STRIDE_RUN := 2.9
+const AVATAR_STRIDE_SWIM := 1.7
+## Fondu entre deux animations (par seconde ; ~0,25 s pour changer d'allure).
+const AVATAR_STATE_BLEND := 9.0
+## Lissage de la vitesse déduite des positions reçues (par seconde).
+const AVATAR_VELOCITY_SMOOTHING := 10.0
+## Vitesse de virage du radeau (rad/s) qui fait pousser la barre à fond.
+const AVATAR_HELM_FULL_TURN := 1.0
+## Durée des gestes (s) : creuser (un coup) et poser.
+const AVATAR_DIG_TIME := 0.32
+const AVATAR_PLACE_TIME := 0.36
+## Côté (blocs) du bloc tenu en main.
+const AVATAR_HELD_SIZE := 0.13
+## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
+## vitesse (blocs/s) qui les soulève à l'horizontale.
+const AVATAR_SCARF_STIFFNESS := 60.0
+const AVATAR_SCARF_DAMPING := 9.0
+const AVATAR_SCARF_FULL_SPEED := 8.0
+## Gestes des joueurs, relayés par le serveur seulement après une action
+## acceptée (receive_player_gesture) : casser (creuser) et poser.
+const GESTURE_DIG := 1
+const GESTURE_PLACE := 2
+const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE]
+## Le client envoie le bloc qu'il tient (request_hold) au plus une fois par
+## ce délai (s) : tourner la molette n'inonde pas le serveur.
+const HELD_SYNC_DELAY := 0.15
+## Apparence (Appearance) : tirée du pseudo en attendant la personnalisation.
+## Palette fixe de 16 couleurs pour les vêtements et l'écharpe (ne jamais
+## réordonner : les indices seront enregistrés dans le profil des joueurs).
+const AVATAR_PALETTE: Array[Color] = [
+	Color("b5452f"), Color("e07a5f"), Color("e0a43a"), Color("e8cf6a"),
+	Color("6f8f3e"), Color("2f6b4f"), Color("2f8f8c"), Color("6fa8dc"),
+	Color("2c4a7a"), Color("5b4a8f"), Color("8e4466"), Color("d98cab"),
+	Color("7a5233"), Color("cdb592"), Color("5d6470"), Color("eee4cf"),
+]
+## Couleurs vives de la palette, parmi lesquelles l'écharpe prend celle dont
+## la teinte est la plus proche de la couleur du pseudo (Nickname.color_of).
+const AVATAR_SCARF_CHOICES: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+## Couleurs de la palette pour le manteau et pour le pantalon.
+const AVATAR_COAT_CHOICES: Array[int] = [0, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]
+const AVATAR_TROUSERS_CHOICES: Array[int] = [5, 8, 12, 13, 14, 15]
+## Teintes de peau et couleurs de cheveux.
+const AVATAR_SKIN_TONES: Array[Color] = [Color("f3d2b5"), Color("e5b48f"), Color("c98e66"),
+	Color("a26b47"), Color("7a4c32"), Color("5a3726")]
+const AVATAR_HAIR_COLORS: Array[Color] = [Color("2b2019"), Color("5a3a22"), Color("8a5a2b"),
+	Color("c9a066"), Color("a0452a"), Color("d8d4cc")]
+## Carrures neutres (largeur des épaules et du tronc, épaisseur des membres) et
+## coupes : texte, enregistrables tels quels.
+const AVATAR_BUILDS: Array[String] = ["fine", "moyenne", "robuste"]
+const AVATAR_HAIRCUTS: Array[String] = ["courte", "queue", "bonnet"]
+## Clés du dictionnaire d'apparence (Appearance) : couleurs (indices) et choix (texte).
+const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers"]
 
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2

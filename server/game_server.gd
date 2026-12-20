@@ -8,7 +8,8 @@ extends Node
 ## - Diffuse la position de chaque joueur à tous les autres.
 ## - Fait vivre les radeaux (VehicleManager) et diffuse leur état.
 ## - Gère les bases (BaseManager) : totems, zones protégées, réapparition.
-## - Valide chaque action (casser, poser) puis la diffuse à tous.
+## - Valide chaque action (casser, poser) puis la diffuse à tous, avec le
+##   geste du joueur (le Passeur creuse, pose) ; garde le bloc tenu de chacun.
 ## - Valide et applique l'artisanat (recettes, établi ou totem à portée).
 ## - Fait avancer l'heure du monde (cycle jour/nuit) et l'envoie aux joueurs.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
@@ -18,6 +19,8 @@ signal world_ready(save: WorldSave)
 signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String)
 ## Émis après chaque demande de fabrication, réussie (refusal = "") ou refusée.
 signal craft_action(peer_id: int, key: String, refusal: String)
+## Émis quand le geste d'une action acceptée est diffusé (tests).
+signal gesture_relayed(peer_id: int, gesture: int)
 
 ## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
 ## Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -614,6 +617,38 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 	return ""
 
 
+## Bloc que le joueur tient en main (case choisie de sa barre), montré aux
+## autres avec sa position (ServerPlayer.network_state) s'il l'a vraiment.
+@rpc("any_peer", "call_local", "reliable")
+func request_hold(block_id: int) -> void:
+	handle_hold(_sender(), block_id)
+
+
+func handle_hold(peer_id: int, block_id: Variant) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	p.set_held_choice(block_id)
+	return ""
+
+
+## Joueurs qui voient le geste `peer_id` : tous les autres (celui qui agit
+## joue le sien tout seul, sans attendre le serveur).
+func gesture_recipients(peer_id: int) -> Array[int]:
+	var out: Array[int] = []
+	for id: int in players:
+		if id != peer_id:
+			out.append(id)
+	return out
+
+
+## Diffuse le geste d'une action acceptée (jamais d'une action refusée).
+func _broadcast_gesture(peer_id: int, gesture: int) -> void:
+	for id in gesture_recipients(peer_id):
+		game.receive_player_gesture.rpc_id(id, peer_id, gesture)
+	gesture_relayed.emit(peer_id, gesture)
+
+
 ## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
 ## préférence d'affichage : on la rend valide et on la garde pour la
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
@@ -754,6 +789,7 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 				refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
 		_set_block(pos, Blocks.AIR)
+		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
 		if totem_base != null:
 			_remove_base(totem_base)
 		elif not Blocks.is_unlimited(current):
@@ -796,6 +832,7 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			p.inventory.remove(block_id)
 			_set_block(pos, block_id)
 			_send_inventory(p)
+		_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
 		if block_id == Blocks.TOTEM:
 			_create_base(p, pos)
 	else:

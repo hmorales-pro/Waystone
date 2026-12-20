@@ -72,6 +72,10 @@ func _run() -> void:
 	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
+	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
+	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
+	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
+	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -80,6 +84,7 @@ func _run() -> void:
 	await _test_async("partie solo : inventaire plein, position à jour, chunk en génération", _test_solo_edge_cases)
 	await _test_async("partie solo : accueil des joueurs (pseudo, jeton, version)", _test_solo_join_rules)
 	await _test_async("partie solo : affichage des autres joueurs", _test_solo_remote_players)
+	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -851,6 +856,12 @@ func _test_quality_presets() -> void:
 		check([0, 4, MidPolyStyle.EDGE_SAMPLES_MAX].has(int(q["edge_samples"])), "%s : passe des arêtes" % level)
 		check(int(q["ssao_quality"]) < RenderingServer.ENV_SSAO_QUALITY_ULTRA
 			and int(q["soft_shadow_quality"]) <= RenderingServer.SHADOW_QUALITY_SOFT_ULTRA, "%s : SSAO et ombres valides" % level)
+		# Le Passeur : ombre seulement de près (jamais plus loin que la version
+		# détaillée ni que les ombres du soleil), marge de bascule plus petite.
+		check(float(q["avatar_shadow_distance"]) <= float(q["avatar_lod_distance"])
+			and float(q["avatar_shadow_distance"]) <= float(q["sun_shadow_distance"])
+			and float(q["avatar_shadow_distance"]) > 2.0 * WS.AVATAR_LOD_HYSTERESIS,
+			"%s : ombre et version détaillée du Passeur" % level)
 	# Le réglage le plus bas coupe les effets plein écran et le halo.
 	var low: Dictionary = WS.QUALITY_PRESETS[WS.QUALITY_LOW]
 	check(int(low["edge_samples"]) == 0 and int(low["ssao_quality"]) < 0 and not low["halo"] and not low["glow"],
@@ -944,6 +955,221 @@ func _test_quality_presets() -> void:
 			for kind: int in SurfaceProps.TREE_KINDS:
 				trees_same = trees_same and a.get(kind, PackedFloat32Array()) == c.get(kind, PackedFloat32Array())
 	check(trees_same, "densité : arbres habillés gardés")
+
+
+func _test_avatar_mesh() -> void:
+	# Budget de triangles par version, pour toutes les carrures et coupes
+	# (avec les couleurs du premier pseudo : elles ne changent pas la forme).
+	var base := Appearance.from_nickname("Léa")
+	var near_min := 1 << 30
+	var near_max := 0
+	var far_max := 0
+	for build: String in WS.AVATAR_BUILDS:
+		for haircut: String in WS.AVATAR_HAIRCUTS:
+			var a := base.duplicate()
+			a["build"] = build
+			a["haircut"] = haircut
+			var near := PasseurMesh.triangle_count(a, false)
+			var far := PasseurMesh.triangle_count(a, true)
+			near_min = mini(near_min, near)
+			near_max = maxi(near_max, near)
+			far_max = maxi(far_max, far)
+			check(far * 2 < near, "%s/%s : la version lointaine est bien plus légère (%d / %d)" % [build, haircut, far, near])
+			check(PasseurMesh.parts(a, false).keys() == PasseurMesh.parts(a, true).keys(),
+				"%s/%s : mêmes pièces dans les deux versions" % [build, haircut])
+	check(near_min >= WS.AVATAR_TRIANGLES_MIN and near_max <= WS.AVATAR_TRIANGLES_MAX,
+		"de près : %d à %d triangles (budget %d à %d)" % [near_min, near_max, WS.AVATAR_TRIANGLES_MIN, WS.AVATAR_TRIANGLES_MAX])
+	check(far_max <= WS.AVATAR_FAR_TRIANGLES_MAX, "au loin : au plus %d triangles (%d)" % [WS.AVATAR_FAR_TRIANGLES_MAX, far_max])
+	check(PasseurMesh.parts(base, false) == PasseurMesh.parts(base, false), "maillages mis en cache (même apparence)")
+	# Pièces rigides : toutes les pièces sont rattachées à un pivot connu.
+	var joints := ["hips", "oar", "tail_c_s"] + AvatarMotion.JOINTS
+	var attached := true
+	for joint: String in PasseurMesh.LAYOUT:
+		attached = attached and (joint in joints or joint.begins_with("tail_"))
+	check(attached, "chaque pièce suit un pivot (pas de peau, pas de squelette)")
+	# Bloc tenu : petit, et de la bonne couleur pour chaque bloc posable.
+	var held := PasseurMesh.held_mesh(Blocks.PLANKS)
+	check(held != null and PasseurMesh.mesh_triangles(held) == PasseurMesh.HELD_TRIANGLES, "bloc tenu : un petit cube")
+	check(held.get_aabb().size.x <= WS.AVATAR_HELD_SIZE + 0.001, "bloc tenu : petit (%s)" % held.get_aabb().size)
+	check(held.surface_get_material(0) != null and PasseurMesh.held_mesh(Blocks.LANTERN).surface_get_material(0) != null,
+		"bloc tenu : avec un matériau (couleurs du bloc, lueur de la lanterne)")
+	# Un Passeur monté : triangles affichés selon la version, bloc en main.
+	var p := Passeur.new()
+	p.setup(base)
+	root.add_child(p)
+	# Rame (à la barre) et bloc tenu ne s'affichent jamais ensemble : le
+	# budget compte les deux (pire cas), l'affichage au repos ni l'un ni l'autre.
+	var oar_near := PasseurMesh.mesh_triangles(PasseurMesh.parts(base, false)["oar"])
+	var oar_far := PasseurMesh.mesh_triangles(PasseurMesh.parts(base, true)["oar"])
+	var near_shown := p.triangle_count()
+	check(near_shown == PasseurMesh.triangle_count(base, false) - oar_near - PasseurMesh.HELD_TRIANGLES,
+		"affiché de près : %d triangles" % near_shown)
+	p.set_far(true)
+	check(p.triangle_count() == PasseurMesh.triangle_count(base, true) - oar_far - PasseurMesh.HELD_TRIANGLES,
+		"affiché au loin : %d triangles" % p.triangle_count())
+	p.set_far(false)
+	p.set_held(Blocks.PLANKS)
+	p.update_motion(0.016, {})
+	check(p.triangle_count() == near_shown + PasseurMesh.HELD_TRIANGLES, "le bloc tenu s'affiche")
+	p.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	check(p.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "mode d'ombre appliqué")
+	p.free()
+
+
+func _test_appearance() -> void:
+	var a := Appearance.from_nickname("Léa")
+	check(a == Appearance.from_nickname("Léa"), "fonction pure du pseudo")
+	check(a == Appearance.from_nickname("LÉA") and a == Appearance.from_nickname("léa"), "insensible à la casse")
+	check(a.keys() == WS.AVATAR_KEYS, "clés texte connues, dans l'ordre (%s)" % [a.keys()])
+	# Valeurs figées : la même apparence d'une version à l'autre (hachage FNV).
+	check(Appearance.cache_key(a) == Appearance.cache_key(Appearance.sanitize(a, "Léa")), "apparence valide gardée telle quelle")
+	var scarves := {}
+	var coats := {}
+	var all_valid := true
+	var distinct := true
+	var nicks := ["Léa", "Berthe", "Ami", "Hôte", "Invité", "Marin", "Zoé", "Paul", "Nina", "Hugo", "Inès", "Jules",
+		"Lina", "Tom", "Emma", "Louis", "Chloé", "Noah", "Jade", "Yann"]
+	for i in 40:
+		nicks.append("Joueur%d" % i)
+	for nick: String in nicks:
+		var b := Appearance.from_nickname(nick)
+		all_valid = all_valid and Appearance.sanitize(b, "autre") == b
+		distinct = distinct and b["coat"] != b["scarf"] and b["trousers"] != b["coat"] and b["trousers"] != b["scarf"]
+		scarves[b["scarf"]] = true
+		coats[b["coat"]] = true
+		all_valid = all_valid and WS.AVATAR_SCARF_CHOICES.has(b["scarf"]) and WS.AVATAR_COAT_CHOICES.has(b["coat"]) \
+			and WS.AVATAR_TROUSERS_CHOICES.has(b["trousers"])
+	check(all_valid, "toujours des choix connus")
+	check(distinct, "manteau, écharpe et pantalon de couleurs différentes")
+	check(scarves.size() >= 6 and coats.size() >= 6, "des joueurs variés (%d écharpes, %d manteaux)" % [scarves.size(), coats.size()])
+	# L'écharpe a la teinte du pseudo (sa couleur sur la carte).
+	var hue := Nickname.color_of("Léa").h
+	var d := absf(WS.AVATAR_PALETTE[a["scarf"]].h - hue)
+	check(minf(d, 1.0 - d) <= 0.125, "écharpe à la couleur du pseudo")
+	# Nettoyage : seules les clés et valeurs connues passent.
+	var bad := {"build": "géant", "haircut": "bonnet", "skin": 99, "hair": -1, "coat": 3.0, "scarf": "rouge",
+		"trousers": 2.5, "chapeau": 1}
+	var s := Appearance.sanitize(bad, "Léa")
+	check(s["haircut"] == "bonnet" and s["coat"] == 3, "valeurs valides gardées")
+	check(s["build"] == a["build"] and s["skin"] == a["skin"] and s["hair"] == a["hair"] and s["scarf"] == a["scarf"]
+		and s["trousers"] == a["trousers"], "valeurs invalides remplacées par celles du pseudo")
+	check(not s.has("chapeau") and s.size() == WS.AVATAR_KEYS.size(), "clés inconnues ignorées")
+	check(Appearance.sanitize("n'importe quoi", "Léa") == a, "valeur qui n'est pas un dictionnaire")
+	var colors := Appearance.colors_of(a)
+	check(colors["scarf"] == WS.AVATAR_PALETTE[a["scarf"]] and colors.size() == 5, "couleurs de l'apparence")
+
+
+func _test_avatar_motion() -> void:
+	var S := AvatarMotion.State
+	# Allure : fonction pure du mouvement, par priorité (barre, eau, air, vitesse).
+	var cases := [
+		[0.0, 0.0, true, false, false, S.IDLE],
+		[WS.AVATAR_WALK_MIN_SPEED * 0.5, 0.0, true, false, false, S.IDLE],
+		[WS.PLAYER_WALK_SPEED, 0.0, true, false, false, S.WALK],
+		[WS.AVATAR_RUN_MIN_SPEED + 1.0, 0.0, true, false, false, S.RUN],
+		[WS.PLAYER_WALK_SPEED, -5.0, false, false, false, S.AIR],
+		[0.0, WS.AVATAR_RISE_MIN_SPEED + 1.0, true, false, false, S.AIR],
+		[WS.PLAYER_WALK_SPEED, 0.0, false, true, false, S.SWIM],
+		[0.0, 0.0, true, true, false, S.SWIM],
+		[3.0, 2.0, false, true, true, S.HELM],
+	]
+	var ok := true
+	for c: Array in cases:
+		var got := AvatarMotion.choose_state(c[0], c[1], c[2], c[3], c[4])
+		if got != c[5]:
+			ok = false
+			printerr("      %s -> %s" % [c, got])
+	check(ok, "allure déduite de la vitesse, du sol, de l'eau et de la barre")
+	check(AvatarMotion.stride_of(S.WALK) > 0.0 and AvatarMotion.stride_of(S.RUN) > AvatarMotion.stride_of(S.WALK)
+		and AvatarMotion.stride_of(S.IDLE) == 0.0, "longueur des pas")
+	# Repère des jambes : droit devant, en crabe (hanches tournées, bornées),
+	# à reculons (pas inversés).
+	var f: Array = AvatarMotion.stride_frame(Vector3(0, 0, -4))
+	check(is_zero_approx(f[0]) and f[1] == 1.0, "droit devant")
+	f = AvatarMotion.stride_frame(Vector3(4, 0, 0))
+	check(absf(f[0]) == AvatarMotion.STRAFE_MAX and f[1] == 1.0, "de côté : hanches tournées, bornées")
+	f = AvatarMotion.stride_frame(Vector3(0, 0, 4))
+	check(is_zero_approx(f[0]) and f[1] == -1.0, "à reculons")
+	# Poses : finies, pures, jambes et bras opposés en marchant.
+	var finite := true
+	for s: int in S.values():
+		for ph in [0.0, 0.25, 0.5, 0.75]:
+			var params := {"phase": ph, "time": 1.3, "speed": 4.0, "vspeed": -3.0, "turn": 0.5, "holding": true}
+			var pz := AvatarMotion.pose(s as AvatarMotion.State, params)
+			finite = finite and pz == AvatarMotion.pose(s as AvatarMotion.State, params)
+			for key: String in pz:
+				var v: Vector3 = pz[key]
+				finite = finite and v.is_finite()
+	check(finite, "poses finies et fonctions pures de leurs entrées")
+	var w := AvatarMotion.pose(S.WALK, {"phase": 0.25, "speed": WS.PLAYER_WALK_SPEED})
+	check(w["hip_l"].x * w["hip_r"].x < 0.0 and absf(w["hip_l"].x + w["hip_r"].x) < 0.01, "marche : jambes opposées")
+	check(w["shoulder_l"].x * w["hip_l"].x < 0.0, "marche : bras opposé à la jambe")
+	var r := AvatarMotion.pose(S.RUN, {"phase": 0.25, "speed": 8.0})
+	check(absf(r["hip_l"].x) > absf(w["hip_l"].x) and r["spine"].x < w["spine"].x, "course : plus ample, penché en avant")
+	var i1 := AvatarMotion.pose(S.IDLE, {"time": 0.0})
+	var i2 := AvatarMotion.pose(S.IDLE, {"time": WS.AVATAR_STRIDE_WALK})
+	check(i1 != i2, "repos : il respire (la pose bouge)")
+	var h := AvatarMotion.pose(S.HELM, {"time": 0.0})
+	check(h["root"].y < -0.5 and h["hip_l"].x > 1.5, "barre : assis")
+	var sw := AvatarMotion.pose(S.SWIM, {"speed": 3.0, "phase": 0.1})
+	check(sw["root_rot"].x < -1.0, "nage : allongé")
+	# Mélange : poids 1 = la pose, deux poses à 50 % = la moyenne.
+	check(AvatarMotion.blend([w], [1.0]) == w, "mélange d'une seule pose")
+	var mix := AvatarMotion.blend([w, r], [0.5, 0.5])
+	check(mix["hip_l"].is_equal_approx((w["hip_l"] + r["hip_l"]) * 0.5), "mélange de deux poses")
+	# Gestes : présents au milieu, absents au début et à la fin, inconnus ignorés.
+	for g: int in WS.GESTURES:
+		check(AvatarMotion.gesture_time(g) > 0.0, "geste %d : durée" % g)
+		check(AvatarMotion.gesture_pose(g, 0.0, 0.0)["weight"] == 0.0 and AvatarMotion.gesture_pose(g, 1.0, 0.0)["weight"] == 0.0
+			and AvatarMotion.gesture_pose(g, 0.5, 0.0)["weight"] > 0.9, "geste %d : fondu d'entrée et de sortie" % g)
+	check(AvatarMotion.gesture_time(99) == 0.0 and AvatarMotion.gesture_pose(99, 0.5, 0.0)["weight"] == 0.0, "geste inconnu")
+	var dig_up := AvatarMotion.gesture_pose(WS.GESTURE_DIG, AvatarMotion.DIG_KEYS.x, 0.0)
+	var dig_down := AvatarMotion.gesture_pose(WS.GESTURE_DIG, AvatarMotion.DIG_KEYS.y, -0.8)
+	check(dig_up["shoulder_r"].x > dig_down["shoulder_r"].x, "creuser : le bras monte puis frappe vers le bloc visé")
+	# Écharpe : pend au repos, se soulève en courant, jamais dans le dos.
+	var rest := AvatarMotion.scarf_target(Vector3.ZERO, 0.0, 0.0, 0, 1)
+	var run := AvatarMotion.scarf_target(Vector3(0, 0, -8), 0.0, 0.0, 0, 1)
+	check(run.x < rest.x - 0.2, "écharpe soulevée par la course (%s / %s)" % [rest, run])
+	var any_inside := false
+	for t in 40:
+		for seg in PasseurMesh.SCARF_SEGMENTS:
+			any_inside = any_inside or AvatarMotion.scarf_target(Vector3(1, -3, -6), 0.4, t * 0.1, t % 2, seg).x > 0.0
+	check(not any_inside, "écharpe : jamais vers l'avant (dans le corps)")
+
+
+func _test_avatar_network_rules() -> void:
+	check(WS.PROTOCOL_VERSION == 10, "version du protocole : 10 (bloc tenu, gestes)")
+	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE] and WS.GESTURE_DIG != 0 and WS.GESTURE_PLACE != 0,
+		"gestes connus (0 : aucun)")
+	# Serveur : choix du bloc tenu validé, montré seulement s'il l'a.
+	var sp := ServerPlayer.new(5, "Essai", "")
+	check(sp.network_state().size() == 5 and sp.network_state()[4] == Blocks.AIR, "état réseau : 5 valeurs, main vide")
+	sp.set_held_choice(Blocks.PLANKS)
+	check(sp.held_choice == Blocks.PLANKS and sp.held_block() == Blocks.AIR, "bloc choisi mais pas dans l'inventaire : main vide")
+	sp.inventory.add(Blocks.PLANKS, 1)
+	check(sp.held_block() == Blocks.PLANKS and sp.network_state()[4] == Blocks.PLANKS, "bloc dans l'inventaire : en main")
+	sp.inventory.remove(Blocks.PLANKS)
+	check(sp.held_block() == Blocks.AIR, "dernier posé : la main se vide")
+	sp.set_held_choice(Blocks.TOTEM)
+	check(sp.held_block() == Blocks.TOTEM, "totem (illimité) : toujours en main")
+	for bad: Variant in [Blocks.WATER, Blocks.COUNT, -3, 1 << 40, "6", null, 6.5]:
+		sp.set_held_choice(Blocks.PLANKS)
+		sp.set_held_choice(bad)
+		check(sp.held_choice == Blocks.AIR, "choix invalide refusé (%s)" % [bad])
+	sp.set_held_choice(float(Blocks.SAND))
+	check(sp.held_choice == Blocks.SAND, "nombre entier venu en flottant accepté")
+	# Client : bloc reçu vérifié avant d'être affiché.
+	check(RemotePlayer.is_valid_held(Blocks.AIR) and RemotePlayer.is_valid_held(Blocks.PLANKS)
+		and RemotePlayer.is_valid_held(Blocks.TOTEM), "blocs tenus valides")
+	check(not RemotePlayer.is_valid_held(Blocks.WATER) and not RemotePlayer.is_valid_held(-1)
+		and not RemotePlayer.is_valid_held(Blocks.COUNT), "blocs tenus invalides")
+	# Destinataires d'un geste : tous les autres, jamais celui qui agit.
+	var server := GameServer.new()
+	for id in [1, 7, 9]:
+		server.players[id] = ServerPlayer.new(id, "J%d" % id, "")
+	var expected: Array[int] = [1, 9]
+	check(server.gesture_recipients(7) == expected, "geste : envoyé aux autres joueurs seulement")
+	server.free()
 
 
 func _test_block_looks() -> void:
@@ -2461,6 +2687,95 @@ func _test_solo_remote_players() -> void:
 	check("Ami a quitté la partie." in hud.get_notification_texts(), "message de départ")
 	await _frames(2)
 	check(not is_instance_valid(rp), "son personnage est supprimé")
+
+
+func _test_solo_avatars() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	# Son propre Passeur : invisible en vue subjective, mais son ombre est là.
+	var own := player.avatar
+	check(own != null and own.is_inside_tree(), "le joueur local a son Passeur")
+	check(own != null and own.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
+		"il ne projette que son ombre (ne bouche pas la vue)")
+	check(own.appearance == Appearance.from_nickname(player.nickname), "son apparence vient de son pseudo")
+	# Bloc tenu : envoyé au serveur (case choisie), vu en main s'il l'a.
+	await _frames(int(WS.HELD_SYNC_DELAY * 60.0) + 10)
+	var sp := server.get_player(me)
+	check(sp.held_choice == player.interaction.get_selected_block() or sp.held_choice == Blocks.AIR,
+		"le serveur connaît le bloc choisi (%d / %d)" % [sp.held_choice, player.interaction.get_selected_block()])
+	check(sp.held_block() == player.interaction.held_block(), "même bloc en main pour le serveur et pour soi")
+	check(own.held == player.interaction.held_block(), "son Passeur le tient")
+	# Geste joué tout de suite par son ombre, dès la demande.
+	player.interaction.action_sent.emit(WS.GESTURE_PLACE)
+	check(own.current_gesture() == WS.GESTURE_PLACE, "son ombre pose le bloc")
+
+	# Un autre joueur : bloc tenu et gestes reçus, vérifiés.
+	var spot := player.global_position
+	_game.receive_player_joined(78, "Berthe", [78, spot, 0.0, 0.0, Blocks.PLANKS])
+	var rp: RemotePlayer = _game.remote_players.get(78)
+	check(rp != null and rp.avatar != null, "un autre joueur a son Passeur")
+	if rp == null:
+		return
+	check(rp.avatar.appearance == Appearance.from_nickname("Berthe"), "apparence tirée de son pseudo")
+	check(rp.held_block == Blocks.PLANKS and rp.avatar.held == Blocks.PLANKS, "bloc tenu reçu et affiché")
+	_game.receive_players_state([[78, spot, 0.0, 0.0, Blocks.WATER]])
+	check(rp.held_block == Blocks.AIR, "bloc tenu invalide : main vide")
+	_game.receive_players_state([[78, spot, 0.0, 0.0]])
+	check(rp.held_block == Blocks.AIR, "ancien état (4 valeurs) accepté")
+	_game.receive_player_gesture(78, WS.GESTURE_DIG)
+	check(int(rp.gesture_counts.get(WS.GESTURE_DIG, 0)) == 1 and rp.avatar.current_gesture() == WS.GESTURE_DIG,
+		"geste reçu : il creuse")
+	_game.receive_player_gesture(78, 99)
+	_game.receive_player_gesture(4321, WS.GESTURE_DIG)
+	check(rp.gesture_counts.size() == 1, "geste inconnu ou d'un joueur inconnu ignoré")
+	# Animations déduites de ses positions : il marche, puis s'arrête.
+	await _frames(30)
+	var seen := {}
+	var start := spot
+	for i in 60:
+		var t := float(i) / 60.0
+		_game.receive_players_state([[78, start + Vector3(WS.PLAYER_WALK_SPEED * t * 0.5, 0, 0), -PI / 2.0, 0.0]])
+		await process_frame
+		seen[rp.avatar.state] = true
+	check(seen.has(AvatarMotion.State.WALK), "il marche quand sa position avance (%s)" % [seen.keys()])
+	_game.receive_players_state([[78, spot, 0.0, 0.0]])
+	await _frames(90)
+	check(rp.avatar.state == AvatarMotion.State.IDLE, "arrêté sur le sol : au repos (%d)" % rp.avatar.state)
+	# Loin : version simplifiée, sans ombre ; de retour près : détaillé, ombre.
+	var away := spot + Vector3(WS.QUALITY_PRESETS[WS.QUALITY_HIGH]["avatar_lod_distance"] + 10.0, 0, 0)
+	_game.receive_players_state([[78, away, 0.0, 0.0]])
+	await _frames(3)
+	check(rp.avatar.far and rp.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"au loin : version simplifiée, sans ombre")
+	check(rp.avatar.triangle_count() <= WS.AVATAR_FAR_TRIANGLES_MAX + PasseurMesh.HELD_TRIANGLES, "au loin : peu de triangles")
+	_game.receive_players_state([[78, spot + Vector3(2, 0, 0), 0.0, 0.0]])
+	await _frames(3)
+	check(not rp.avatar.far and rp.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"de près : détaillé, avec son ombre")
+	_game.receive_player_left(78)
+
+	# Serveur : le geste n'est diffusé qu'après une action acceptée.
+	var relayed: Array = []
+	var on_gesture := func(peer: int, g: int) -> void: relayed.append([peer, g])
+	server.gesture_relayed.connect(on_gesture)
+	var feet := Vector3i(player.global_position.floor())
+	server.handle_break(me, feet + Vector3i(40, 0, 0))
+	server.handle_place(me, feet + Vector3i(2, 5, 0), Blocks.SAND)
+	check(relayed.is_empty(), "action refusée : pas de geste")
+	sp.inventory.add(Blocks.SAND, 1)
+	var placed := false
+	for d: Vector3i in [Vector3i(2, 0, 0), Vector3i(-2, 0, 0), Vector3i(0, 0, 2), Vector3i(0, 0, -2), Vector3i(2, 1, 0),
+			Vector3i(-2, 1, 0), Vector3i(0, 1, 2), Vector3i(0, 1, -2), Vector3i(2, -1, 0), Vector3i(-2, -1, 0)]:
+		if server.handle_place(me, feet + d, Blocks.SAND) == "":
+			placed = true
+			check(relayed == [[me, WS.GESTURE_PLACE]], "bloc posé : geste « poser » diffusé (%s)" % [relayed])
+			check(server.handle_break(me, feet + d) == "", "on le recasse")
+			check(relayed.size() == 2 and relayed[1] == [me, WS.GESTURE_DIG], "bloc cassé : geste « creuser » diffusé")
+			break
+	check(placed, "un emplacement pour poser autour du joueur")
+	server.gesture_relayed.disconnect(on_gesture)
 
 
 func _test_solo_aim_and_break() -> void:

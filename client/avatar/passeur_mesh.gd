@@ -1,0 +1,537 @@
+class_name PasseurMesh
+extends RefCounted
+## Maillages du Passeur (jalon 7) : un corps mid-poly en pièces rigides,
+## construites par code (comme PropMeshes), sans squelette ni peau qui se
+## déforme. Chaque pièce est un maillage à facettes (normales plates) dont
+## l'origine est son articulation ; Passeur les accroche à des pivots que
+## AvatarMotion fait tourner.
+##
+## Deux versions : détaillée (WS.AVATAR_TRIANGLES_MIN à MAX triangles) et
+## simplifiée (au plus WS.AVATAR_FAR_TRIANGLES_MAX), au-delà de
+## avatar_lod_distance (WS.QUALITY_PRESETS). Mêmes pivots : les animations ne
+## changent pas d'une version à l'autre.
+##
+## Conventions : unité = bloc, pieds à y = 0, avant vers -Z (comme le joueur),
+## couleurs dans les sommets (sRGB), un seul matériau partagé.
+
+# --- Carrures neutres (WS.AVATAR_BUILDS) : largeur du tronc et des épaules,
+# épaisseur des membres. La taille ne change pas (collisions identiques).
+const BUILD_WIDTH := {"fine": 0.9, "moyenne": 1.0, "robuste": 1.13}
+const BUILD_THICKNESS := {"fine": 0.88, "moyenne": 1.0, "robuste": 1.16}
+
+# --- Articulations (blocs), relatives au pivot parent.
+## Bassin au-dessus des pieds ; taille au-dessus du bassin ; tête au-dessus de
+## la taille (les yeux tombent à WS.PLAYER_EYE_HEIGHT).
+const HIPS_HEIGHT := 0.92
+const SPINE_UP := 0.07
+const HEAD_UP := 0.47
+## Tête un peu plus grande que nature : lisible de loin, plus douce.
+const HEAD_SCALE := 1.1
+## Épaule (x : demi-largeur avant carrure, y : depuis la taille), longueur du
+## bras et de l'avant-bras (jusqu'au creux de la main).
+const SHOULDER := Vector2(0.205, 0.375)
+const UPPER_ARM := 0.27
+const FOREARM := 0.255
+## Hanche (x : demi-écart avant carrure, y : depuis le bassin), cuisse, jambe
+## (jusqu'à la semelle).
+const HIP_JOINT := Vector2(0.095, -0.05)
+const THIGH := 0.41
+const SHIN := 0.46
+## Écharpe : attaches des deux pans (dans le repère de la taille, à l'arrière
+## du cou), longueur, largeur (haut, bas) et épaisseur d'un segment.
+const SCARF_ANCHORS: Array[Vector3] = [Vector3(-0.045, 0.415, 0.115), Vector3(0.04, 0.42, 0.12)]
+const SCARF_SEGMENTS := 3
+const SCARF_SEGMENT := 0.125
+const SCARF_WIDTH := Vector2(0.085, 0.06)
+const SCARF_THICKNESS := 0.022
+## Sacoche, dans le repère du bassin (côté droit, un peu en arrière), et son
+## inclinaison (rad, autour de Y).
+const BAG_AT := Vector3(0.2, -0.06, 0.05)
+const BAG_YAW := -0.35
+const BAG_SIZE := Vector3(0.055, 0.15, 0.17)
+## Rame du barreur : longueur au-dessus et au-dessous de la poignée, pale
+## (largeur, longueur, épaisseur), rayon du manche.
+const OAR_ABOVE := 0.3
+const OAR_BELOW := 1.75
+const OAR_BLADE := Vector3(0.15, 0.42, 0.03)
+const OAR_RADIUS := 0.024
+
+# --- Côtés des pièces tournées : version détaillée, version simplifiée.
+const SIDES_BODY := Vector2i(10, 6)
+const SIDES_LIMB := Vector2i(8, 5)
+const SIDES_HAND := Vector2i(6, 4)
+
+# --- Couleurs fixes (sRGB) et ombrage peint.
+const BOOT_COLOR := Color("4a3324")
+const SOLE_COLOR := Color("261a12")
+const BELT_COLOR := Color("3b2a1e")
+const BAG_COLOR := Color("8a6038")
+const BUCKLE_COLOR := Color("d9b75e")
+const EYE_COLOR := Color("1f1a17")
+const OAR_COLOR := Color("9a6a3a")
+## Assombrissement du bas de chaque pièce (occlusion peinte), des poignets et
+## de l'ourlet du manteau.
+const LOW_SHADE := 0.2
+const CUFF_SHADE := 0.25
+## Le bonnet reprend la couleur de l'écharpe, un peu plus sombre.
+const BONNET_SHADE := 0.15
+
+## Pièces accrochées à chaque pivot (pivot -> maillages), dans l'ordre de
+## construction de Passeur. Les pans de l'écharpe : "tail_<pan>_<segment>".
+const LAYOUT := {
+	"hips": ["pelvis", "bag"],
+	"spine": ["torso", "scarf"],
+	"head": ["head", "hair"],
+	"shoulder_l": ["upper_arm"], "shoulder_r": ["upper_arm"],
+	"elbow_l": ["forearm"], "elbow_r": ["forearm"],
+	"hip_l": ["thigh"], "hip_r": ["thigh"],
+	"knee_l": ["shin"], "knee_r": ["shin"],
+	"tail_0_0": ["tail_0"], "tail_0_1": ["tail_1"], "tail_0_2": ["tail_2"],
+	"tail_1_0": ["tail_0"], "tail_1_1": ["tail_1"], "tail_1_2": ["tail_2"],
+	"oar": ["oar"],
+}
+## Triangles du bloc tenu en main (un cube).
+const HELD_TRIANGLES := 12
+
+static var _cache := {}
+static var _held_cache := {}
+static var _material: StandardMaterial3D
+static var _glow_material: StandardMaterial3D
+
+
+## Position de chaque pivot par rapport à son parent (voir Passeur).
+static func skeleton(a: Dictionary) -> Dictionary:
+	var w: float = BUILD_WIDTH.get(a.get("build", ""), 1.0)
+	var out := {
+		"hips": Vector3(0.0, HIPS_HEIGHT, 0.0),
+		"spine": Vector3(0.0, SPINE_UP, 0.0),
+		"head": Vector3(0.0, HEAD_UP, 0.0),
+		"shoulder_l": Vector3(-SHOULDER.x * w, SHOULDER.y, 0.0),
+		"shoulder_r": Vector3(SHOULDER.x * w, SHOULDER.y, 0.0),
+		"elbow_l": Vector3(0.0, -UPPER_ARM, 0.0),
+		"elbow_r": Vector3(0.0, -UPPER_ARM, 0.0),
+		"hand_l": Vector3(0.0, -FOREARM, 0.0),
+		"hand_r": Vector3(0.0, -FOREARM, 0.0),
+		"hip_l": Vector3(-HIP_JOINT.x * w, HIP_JOINT.y, 0.0),
+		"hip_r": Vector3(HIP_JOINT.x * w, HIP_JOINT.y, 0.0),
+		"knee_l": Vector3(0.0, -THIGH, 0.0),
+		"knee_r": Vector3(0.0, -THIGH, 0.0),
+	}
+	for c in SCARF_ANCHORS.size():
+		out["tail_%d_0" % c] = Vector3(SCARF_ANCHORS[c].x * w, SCARF_ANCHORS[c].y, SCARF_ANCHORS[c].z)
+		for s in range(1, SCARF_SEGMENTS):
+			out["tail_%d_%d" % [c, s]] = Vector3(0.0, -SCARF_SEGMENT, 0.0)
+	return out
+
+
+## Maillages de toutes les pièces (nom -> ArrayMesh) pour l'apparence `a`,
+## version simplifiée si `far`. Construits une fois par apparence.
+static func parts(a: Dictionary, far: bool) -> Dictionary:
+	var key := "%s|%s" % [Appearance.cache_key(a), far]
+	if not _cache.has(key):
+		_cache[key] = _build_parts(a, far)
+	return _cache[key]
+
+
+## Triangles d'un personnage complet (toutes ses pièces, rame et bloc tenu
+## compris : le pire cas).
+static func triangle_count(a: Dictionary, far: bool) -> int:
+	var meshes := parts(a, far)
+	var n := HELD_TRIANGLES
+	for joint: String in LAYOUT:
+		for part: String in LAYOUT[joint]:
+			n += mesh_triangles(meshes[part])
+	return n
+
+
+static func mesh_triangles(mesh: ArrayMesh) -> int:
+	var n := 0
+	for s in mesh.get_surface_count():
+		n += (mesh.surface_get_array_index_len(s) if mesh.surface_get_array_index_len(s) > 0
+			else mesh.surface_get_array_len(s)) / 3
+	return n
+
+
+## Matériau partagé de toutes les pièces : couleurs des sommets, mat.
+static func material() -> StandardMaterial3D:
+	if _material == null:
+		_material = _make_material(false)
+	return _material
+
+
+## Petit cube du bloc `id` tenu en main (couleurs du bloc, dessus compris).
+static func held_mesh(id: int) -> ArrayMesh:
+	if not _held_cache.has(id):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var side := Blocks.swatch_color(id)
+		side.a = 1.0
+		var top: Color = Blocks.get_def(id).get("top_color", side)
+		top.a = 1.0
+		_box(st, Vector3.ZERO, Vector3.ONE * WS.AVATAR_HELD_SIZE, top, side, side.darkened(LOW_SHADE))
+		var mesh := st.commit()
+		# Couleurs des sommets : le matériau du Passeur (lumineux si le bloc
+		# éclaire, comme la lanterne).
+		if Blocks.is_emissive(id):
+			if _glow_material == null:
+				_glow_material = _make_material(true)
+			mesh.surface_set_material(0, _glow_material)
+		else:
+			mesh.surface_set_material(0, material())
+		_held_cache[id] = mesh
+	return _held_cache[id]
+
+
+static func _make_material(glow: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 0.85
+	mat.metallic_specular = 0.3
+	mat.rim_enabled = true
+	mat.rim = 0.25
+	mat.rim_tint = 0.6
+	if glow:
+		mat.emission_enabled = true
+		mat.emission = Color.WHITE
+		mat.emission_energy_multiplier = WS.EMISSIVE_ENERGY
+		mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	return mat
+
+
+# --- Construction ----------------------------------------------------------
+
+static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
+	var w: float = BUILD_WIDTH.get(a.get("build", ""), 1.0)
+	var t: float = BUILD_THICKNESS.get(a.get("build", ""), 1.0)
+	var c := Appearance.colors_of(a)
+	var lod := 1 if far else 0
+	var body_sides := SIDES_BODY[lod]
+	var limb_sides := SIDES_LIMB[lod]
+	var hand_sides := SIDES_HAND[lod]
+	var coat: Color = c["coat"]
+	var out := {}
+
+	# Bassin : pans du manteau (évasés, ourlet replié vers les jambes), ceinture.
+	var st := _begin()
+	# Profils toujours du bas vers le haut, par l'extérieur (normales sortantes).
+	var skirt: Array = [
+		_ring(-0.19, 0.12 * w, 0.095), _ring(-0.21, 0.205 * w, 0.15), _ring(-0.08, 0.19 * w, 0.14),
+		_ring(0.1, 0.17 * w, 0.125)]
+	if far:
+		skirt = [skirt[0], skirt[1], skirt[3]]
+	_lathe(st, skirt, body_sides, _shades(coat, skirt.size(), CUFF_SHADE), false, false)
+	if not far:
+		_lathe(st, [_ring(0.06, 0.182 * w, 0.134), _ring(0.11, 0.18 * w, 0.132)], body_sides,
+			[BELT_COLOR, BELT_COLOR], false, false)
+	out["pelvis"] = st.commit()
+
+	# Tronc : manteau, épaules larges, base du cou ; bandoulière de la sacoche.
+	st = _begin()
+	var torso: Array = [
+		_ring(0.0, 0.165 * w, 0.12), _ring(0.13, 0.17 * w, 0.122), _ring(0.26, 0.19 * w, 0.13),
+		_ring(0.35, 0.205 * w, 0.128), _ring(0.41, 0.168 * w, 0.115), _ring(0.455, 0.08, 0.075)]
+	if far:
+		torso = [torso[0], torso[3], torso[5]]
+	_lathe(st, torso, body_sides, _shades(coat, torso.size(), LOW_SHADE), false, true)
+	if not far:
+		var strap := Transform3D(Basis(Vector3.BACK, -0.6), Vector3(0.0, 0.24, 0.0))
+		_lathe(st, [_ring(-0.018, 0.2 * w, 0.138), _ring(0.018, 0.2 * w, 0.138)], body_sides,
+			[BAG_COLOR.darkened(0.2), BAG_COLOR.darkened(0.2)], false, false, strap)
+	out["torso"] = st.commit()
+
+	# Écharpe : épais tour de cou, nœud à l'arrière.
+	st = _begin()
+	var scarf_color: Color = c["scarf"]
+	var wrap: Array = [
+		_ring(0.37, 0.075, 0.065), _ring(0.395, 0.118 * w, 0.1), _ring(0.445, 0.13 * w, 0.11),
+		_ring(0.49, 0.112, 0.094), _ring(0.505, 0.066, 0.06)]
+	if far:
+		wrap = [wrap[0], wrap[2], wrap[4]]
+	_lathe(st, wrap, body_sides, _shades(scarf_color, wrap.size(), LOW_SHADE), false, false)
+	if not far:
+		_box(st, Vector3(0.0, 0.425, 0.125), Vector3(0.09, 0.07, 0.05), scarf_color, scarf_color.darkened(0.08),
+			scarf_color.darkened(0.2))
+	out["scarf"] = st.commit()
+	for s in SCARF_SEGMENTS:
+		st = _begin()
+		var k0 := float(s) / SCARF_SEGMENTS
+		var k1 := float(s + 1) / SCARF_SEGMENTS
+		var w0 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, k0)
+		var w1 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, k1)
+		if not far or s == 0:
+			# Version simplifiée : un seul segment, aussi long que le pan.
+			var length := SCARF_SEGMENT * (SCARF_SEGMENTS if far else 1)
+			_ribbon(st, w0, w1 if not far else SCARF_WIDTH.y, length, SCARF_THICKNESS,
+				scarf_color.darkened(0.1 * s), scarf_color.darkened(0.1 * (s + 1)))
+		out["tail_%d" % s] = st.commit() if not far or s == 0 else _empty_mesh()
+
+	# Tête : cou, mâchoire, crâne ; yeux, sourcils, nez.
+	st = _begin()
+	var skin: Color = c["skin"]
+	var head: Array = [
+		_ring(-0.06, 0.05, 0.05), _ring(0.02, 0.052, 0.05), _ring(0.06, 0.088, 0.094, -0.012),
+		_ring(0.11, 0.112, 0.122, -0.01), _ring(0.155, 0.118, 0.127, -0.01), _ring(0.2, 0.117, 0.126, -0.005),
+		_ring(0.26, 0.1, 0.108), _ring(0.3, 0.055, 0.06)]
+	if far:
+		head = [head[0], head[3], head[5], head[7]]
+	var head_shades: Array = []
+	for i in head.size():
+		head_shades.append(skin.darkened(LOW_SHADE * (1.0 - float(i) / (head.size() - 1)) * 0.5))
+	_lathe(st, head, body_sides, head_shades, false, true, Transform3D.IDENTITY, PI / body_sides)
+	if not far:
+		_face_details(st, head[4], head[3], body_sides, c["hair"], skin)
+	out["head"] = st.commit()
+
+	# Cheveux ou bonnet.
+	st = _begin()
+	var hair: Color = c["hair"]
+	match str(a.get("haircut", "")):
+		"bonnet":
+			var knit := scarf_color.darkened(BONNET_SHADE)
+			var cap: Array = [
+				_ring(0.125, 0.128, 0.138, 0.0, 0.07), _ring(0.19, 0.134, 0.144, 0.0, 0.05),
+				_ring(0.2, 0.126, 0.136, 0.0, 0.04), _ring(0.29, 0.11, 0.118), _ring(0.355, 0.055, 0.06)]
+			if far:
+				cap = [cap[0], cap[3], cap[4]]
+			_lathe(st, cap, body_sides, _shades(knit, cap.size(), LOW_SHADE), false, true)
+		_:
+			var cap: Array = [
+				_ring(0.12, 0.124, 0.134, 0.006, 0.08), _ring(0.21, 0.127, 0.137, 0.0, 0.03),
+				_ring(0.275, 0.107, 0.115), _ring(0.318, 0.058, 0.064)]
+			if far:
+				cap = [cap[0], cap[2], cap[3]]
+			_lathe(st, cap, body_sides, _shades(hair, cap.size(), LOW_SHADE), false, true)
+			if str(a.get("haircut", "")) == "queue":
+				var tail := Transform3D(Basis(Vector3.RIGHT, -0.45), Vector3(0.0, 0.17, 0.125))
+				var tail_rings: Array = [_ring(-0.19, 0.012, 0.012), _ring(-0.1, 0.032, 0.027), _ring(0.02, 0.034, 0.03)]
+				_lathe(st, tail_rings, hand_sides, _shades(hair, 3, LOW_SHADE), false, false, tail)
+	out["hair"] = st.commit()
+
+	# Bras : manche du manteau, épaule arrondie.
+	st = _begin()
+	var arm: Array = [
+		_ring(-0.29, 0.058 * t, 0.057 * t), _ring(-0.2, 0.064 * t, 0.062 * t), _ring(-0.06, 0.074 * t, 0.072 * t),
+		_ring(0.02, 0.073 * t, 0.071 * t), _ring(0.05, 0.045 * t, 0.045 * t)]
+	if far:
+		arm = [arm[0], arm[3]]
+	_lathe(st, arm, limb_sides, _shades(coat, arm.size(), LOW_SHADE * 0.5), false, true)
+	out["upper_arm"] = st.commit()
+
+	# Avant-bras : manche, revers plus sombre, main en moufle.
+	st = _begin()
+	var cuff := coat.darkened(CUFF_SHADE)
+	var sleeve: Array = [
+		_ring(-0.215, 0.052 * t, 0.05 * t), _ring(-0.195, 0.057 * t, 0.055 * t), _ring(-0.185, 0.051 * t, 0.049 * t),
+		_ring(-0.12, 0.053 * t, 0.051 * t), _ring(0.03, 0.057 * t, 0.056 * t)]
+	var sleeve_colors: Array = [cuff, cuff, coat.darkened(LOW_SHADE * 0.5), coat.darkened(LOW_SHADE * 0.3), coat]
+	if far:
+		sleeve = [sleeve[0], sleeve[4]]
+		sleeve_colors = [cuff, coat]
+	_lathe(st, sleeve, limb_sides, sleeve_colors, true, false)
+	var hand: Array = [
+		_ring(-0.318, 0.02 * t, 0.015 * t), _ring(-0.295, 0.037 * t, 0.025 * t),
+		_ring(-0.255, 0.043 * t, 0.029 * t), _ring(-0.21, 0.034 * t, 0.026 * t)]
+	if far:
+		hand = [hand[1], hand[3]]
+	_lathe(st, hand, hand_sides, _shades(skin, hand.size(), LOW_SHADE * 0.5),
+		true, false, Transform3D.IDENTITY, PI / hand_sides)
+	out["forearm"] = st.commit()
+
+	# Cuisse : pantalon.
+	st = _begin()
+	var trousers: Color = c["trousers"]
+	var thigh: Array = [
+		_ring(-0.41, 0.062 * t, 0.064 * t), _ring(-0.2, 0.078 * t, 0.08 * t), _ring(0.0, 0.088 * t, 0.09 * t),
+		_ring(0.045, 0.06 * t, 0.064 * t)]
+	if far:
+		thigh = [thigh[0], thigh[2]]
+	_lathe(st, thigh, limb_sides, _shades(trousers, thigh.size(), LOW_SHADE * 0.5), false, true)
+	out["thigh"] = st.commit()
+
+	# Jambe : pantalon, botte à revers, semelle.
+	st = _begin()
+	var shin: Array = [
+		_ring(-SHIN, 0.062 * t, 0.1, -0.04), _ring(-0.42, 0.064 * t, 0.1, -0.035),
+		_ring(-0.37, 0.058 * t, 0.066 * t, -0.005), _ring(-0.22, 0.062 * t, 0.066 * t),
+		_ring(-0.22, 0.054 * t, 0.056 * t), _ring(0.03, 0.064 * t, 0.066 * t)]
+	var shin_colors: Array = [SOLE_COLOR, BOOT_COLOR.darkened(0.1), BOOT_COLOR, BOOT_COLOR.lightened(0.08),
+		trousers.darkened(LOW_SHADE * 0.5), trousers]
+	if far:
+		shin = [shin[0], shin[3], shin[5]]
+		shin_colors = [SOLE_COLOR, BOOT_COLOR, trousers]
+	_lathe(st, shin, limb_sides, shin_colors, true, false)
+	out["shin"] = st.commit()
+
+	# Sacoche : cuir, rabat, boucle.
+	st = _begin()
+	_box(st, Vector3.ZERO, BAG_SIZE, BAG_COLOR.lightened(0.05), BAG_COLOR, BAG_COLOR.darkened(LOW_SHADE))
+	if not far:
+		var flap := BAG_SIZE * Vector3(1.15, 0.45, 1.05)
+		_box(st, Vector3(0.006, BAG_SIZE.y * 0.3, 0.0), flap, BAG_COLOR.darkened(0.1), BAG_COLOR.darkened(0.12),
+			BAG_COLOR.darkened(0.25))
+		_box(st, Vector3(BAG_SIZE.x * 0.6, BAG_SIZE.y * 0.12, 0.0), Vector3(0.012, 0.03, 0.03), BUCKLE_COLOR,
+			BUCKLE_COLOR, BUCKLE_COLOR.darkened(0.2))
+	out["bag"] = st.commit()
+
+	# Rame du barreur : manche (le long de -Y depuis la poignée), pale.
+	st = _begin()
+	_lathe(st, [_ring(-OAR_BELOW, OAR_RADIUS, OAR_RADIUS), _ring(OAR_ABOVE, OAR_RADIUS, OAR_RADIUS)],
+		SIDES_HAND[lod], [OAR_COLOR, OAR_COLOR.lightened(0.1)], false, true)
+	_box(st, Vector3(0.0, -OAR_BELOW + OAR_BLADE.y * 0.5, 0.0), OAR_BLADE, OAR_COLOR, OAR_COLOR.darkened(0.05),
+		OAR_COLOR.darkened(0.2))
+	out["oar"] = st.commit()
+	return out
+
+
+static func _begin() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+
+static func _empty_mesh() -> ArrayMesh:
+	return ArrayMesh.new()
+
+
+## Un anneau d'une pièce tournée : hauteur, demi-axes (x, z), décalage vers
+## l'arrière (z) et inclinaison (l'avant monte de `tilt`, l'arrière descend).
+static func _ring(y: float, rx: float, rz: float, cz: float = 0.0, tilt: float = 0.0) -> PackedFloat32Array:
+	return PackedFloat32Array([y, rx, rz, cz, tilt])
+
+
+## `n` teintes de `color`, du bas (assombri de `shade`) vers le haut.
+static func _shades(color: Color, n: int, shade: float) -> Array:
+	var out: Array = []
+	for i in n:
+		out.append(color.darkened(shade * (1.0 - float(i) / maxf(n - 1, 1))))
+	return out
+
+
+static func _ring_point(r: PackedFloat32Array, angle: float) -> Vector3:
+	var s := sin(angle)
+	return Vector3(r[1] * cos(angle), r[0] + r[4] * -s, r[3] + r[2] * s)
+
+
+## Pièce tournée : anneaux du bas vers le haut, `sides` pans à facettes,
+## couvercles facultatifs, transformée par `xf`.
+static func _lathe(st: SurfaceTool, rings: Array, sides: int, colors: Array, cap_bottom: bool, cap_top: bool,
+		xf: Transform3D = Transform3D.IDENTITY, angle0: float = 0.0) -> void:
+	var pts: Array = []
+	for r: PackedFloat32Array in rings:
+		var ring: Array[Vector3] = []
+		for k in sides:
+			ring.append(xf * _ring_point(r, angle0 + TAU * k / sides))
+		pts.append(ring)
+	for i in rings.size() - 1:
+		var lo: Array[Vector3] = pts[i]
+		var hi: Array[Vector3] = pts[i + 1]
+		var c0: Color = colors[i]
+		var c1: Color = colors[i + 1]
+		for k in sides:
+			var k1 := (k + 1) % sides
+			_quad_tri(st, lo[k], lo[k1], hi[k1], c0, c0, c1)
+			_quad_tri(st, lo[k], hi[k1], hi[k], c0, c1, c1)
+	if cap_top:
+		var top: Array[Vector3] = pts[-1]
+		var ct: Color = colors[-1]
+		for k in range(1, sides - 1):
+			_quad_tri(st, top[0], top[k], top[k + 1], ct, ct, ct)
+	if cap_bottom:
+		var bottom: Array[Vector3] = pts[0]
+		var cb: Color = colors[0]
+		for k in range(1, sides - 1):
+			_quad_tri(st, bottom[0], bottom[k + 1], bottom[k], cb, cb, cb)
+
+
+## Triangle d'une pièce tournée : sommets dans le sens de Godot (horaire vu
+## de l'extérieur), normale plate sortante. Les triangles dégénérés (anneaux
+## confondus) sont sautés.
+static func _quad_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+	var n := (c - a).cross(b - a)
+	if n.length_squared() < 1e-12:
+		return
+	n = n.normalized()
+	for v: Array in [[a, ca], [b, cb], [c, cc]]:
+		st.set_color(v[1])
+		st.set_normal(n)
+		st.add_vertex(v[0])
+
+
+## Triangle orienté vers l'extérieur de `center` (petites pièces).
+static func _tri_out(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color, center: Vector3) -> void:
+	var n := (c - a).cross(b - a)
+	if n.dot((a + b + c) / 3.0 - center) < 0.0:
+		_quad_tri(st, a, c, b, col, col, col)
+	else:
+		_quad_tri(st, a, b, c, col, col, col)
+
+
+## Pavé centré en `center`, de côtés `size` : dessus, côtés, dessous.
+static func _box(st: SurfaceTool, center: Vector3, size: Vector3, top: Color, side: Color, bottom: Color) -> void:
+	var h := size * 0.5
+	var p: Array[Vector3] = []
+	for i in 8:
+		p.append(center + Vector3(h.x if i & 1 else -h.x, h.y if i & 2 else -h.y, h.z if i & 4 else -h.z))
+	# Faces : indices des quatre coins, couleur.
+	var faces := [[[2, 3, 7, 6], top], [[0, 1, 5, 4], bottom], [[0, 2, 6, 4], side], [[1, 3, 7, 5], side],
+		[[0, 1, 3, 2], side], [[4, 5, 7, 6], side]]
+	for f: Array in faces:
+		var q: Array = f[0]
+		var col: Color = f[1]
+		_tri_out(st, p[q[0]], p[q[1]], p[q[2]], col, center)
+		_tri_out(st, p[q[0]], p[q[2]], p[q[3]], col, center)
+
+
+## Ruban (pan d'écharpe) qui pend sous son attache : largeur en haut et en
+## bas, longueur, épaisseur.
+static func _ribbon(st: SurfaceTool, w0: float, w1: float, length: float, thick: float, c0: Color, c1: Color) -> void:
+	var h := thick * 0.5
+	var p: Array[Vector3] = [
+		Vector3(-w0 * 0.5, 0.0, -h), Vector3(w0 * 0.5, 0.0, -h), Vector3(w0 * 0.5, 0.0, h), Vector3(-w0 * 0.5, 0.0, h),
+		Vector3(-w1 * 0.5, -length, -h), Vector3(w1 * 0.5, -length, -h), Vector3(w1 * 0.5, -length, h),
+		Vector3(-w1 * 0.5, -length, h)]
+	var center := Vector3(0.0, -length * 0.5, 0.0)
+	var quads := [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+	for q: Array in quads:
+		_tri_out(st, p[q[0]], p[q[1]], p[q[2]], c0.lerp(c1, 0.5), center)
+		_tri_out(st, p[q[0]], p[q[2]], p[q[3]], c0.lerp(c1, 0.5), center)
+	_tri_out(st, p[4], p[5], p[6], c1, center)
+	_tri_out(st, p[4], p[6], p[7], c1, center)
+
+
+## Yeux, sourcils et nez sur les deux pans avant de la tête (sommet à l'avant :
+## angle0 = PI / sides), entre l'anneau `upper` (yeux) et `lower` (nez).
+static func _face_details(st: SurfaceTool, upper: PackedFloat32Array, lower: PackedFloat32Array, sides: int,
+		brow: Color, skin: Color) -> void:
+	var step := TAU / sides
+	var front := 1.5 * PI # -Z (sin = -1) : un sommet, l'arête du nez
+	var center := Vector3(0.0, upper[0], upper[3])
+	for side in [-1, 1]:
+		var a := _ring_point(upper, front)
+		var b := _ring_point(upper, front + side * step)
+		var face_mid := (a + b) * 0.5
+		var along := (b - a).normalized()
+		var out := (face_mid - center)
+		out.y = 0.0
+		out = out.normalized()
+		var eye := face_mid - along * 0.004 + out * 0.004
+		var ex := along * 0.011
+		var ey := Vector3.UP * 0.016
+		_tri_out(st, eye - ex - ey, eye + ex - ey, eye + ex + ey, EYE_COLOR, center)
+		_tri_out(st, eye - ex - ey, eye + ex + ey, eye - ex + ey, EYE_COLOR, center)
+		var brow_at := eye + Vector3.UP * 0.032 + out * 0.003
+		var bx := along * 0.02
+		var by := Vector3.UP * 0.006
+		_tri_out(st, brow_at - bx - by, brow_at + bx - by * 2.0, brow_at + bx + by, brow, center)
+		_tri_out(st, brow_at - bx - by, brow_at + bx + by, brow_at - bx + by, brow, center)
+	var tip := _ring_point(lower, front)
+	var nose_top := Vector3(0.0, lerpf(lower[0], upper[0], 0.75), tip.z)
+	var nose_l := Vector3(-0.017, lower[0] - 0.012, tip.z + 0.006)
+	var nose_r := Vector3(0.017, lower[0] - 0.012, tip.z + 0.006)
+	var nose_tip := Vector3(0.0, lower[0] - 0.006, tip.z - 0.03)
+	var nose := skin.darkened(0.05)
+	var c := Vector3(0.0, lower[0], tip.z + 0.05)
+	_tri_out(st, nose_top, nose_l, nose_tip, nose, c)
+	_tri_out(st, nose_top, nose_tip, nose_r, nose.lightened(0.05), c)
+	_tri_out(st, nose_l, nose_r, nose_tip, nose.darkened(0.15), c)

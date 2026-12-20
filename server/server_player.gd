@@ -17,6 +17,9 @@ var inventory := Inventory.new()
 ## Barre de blocs choisie par le joueur (Hotbar.sanitize) : le serveur la
 ## garde seulement pour la sauvegarder, elle ne décide de rien.
 var hotbar := PackedInt32Array(Hotbar.DEFAULT)
+## Bloc que le joueur a choisi de tenir en main (request_hold) ; ce que les
+## autres voient est held_block() : seulement s'il l'a vraiment.
+var held_choice := Blocks.AIR
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
@@ -50,9 +53,27 @@ func set_look(p_yaw: float, p_pitch: float) -> void:
 		pitch = clampf(p_pitch, -PI / 2.0, PI / 2.0)
 
 
-## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch].
+## Choix du bloc tenu, reçu du client : un bloc posable (ou illimité, comme
+## le totem) ou AIR ; toute autre valeur vide la main.
+func set_held_choice(id: Variant) -> void:
+	var whole: bool = id is int or (id is float and is_finite(id) and id == floorf(id))
+	var v := int(id) if whole else Blocks.AIR
+	held_choice = v if Blocks.is_valid(v) and (Blocks.is_placeable(v) or Blocks.is_unlimited(v)) else Blocks.AIR
+
+
+## Bloc vu dans sa main par les autres : le bloc choisi s'il en a au moins
+## un (ou s'il est illimité), sinon rien. Le dernier posé, la main se vide.
+func held_block() -> int:
+	if held_choice == Blocks.AIR:
+		return Blocks.AIR
+	if Blocks.is_unlimited(held_choice) or inventory.has(held_choice):
+		return held_choice
+	return Blocks.AIR
+
+
+## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu].
 func network_state() -> Array:
-	return [peer_id, position, yaw, pitch]
+	return [peer_id, position, yaw, pitch, held_block()]
 
 
 ## Position des yeux (pour la portée).
