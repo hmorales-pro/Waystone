@@ -243,7 +243,7 @@ func _run_host() -> void:
 		return _fail("barre du client mal sauvegardée : %s" % [stored_bar])
 	_log("barre du client sauvegardée, rendue valide : %s" % [stored_bar])
 	var stored_inv: Dictionary = stored.get("inventory", {})
-	if int(stored_inv.get(str(Blocks.PLANKS), 0)) != 4 or int(stored_inv.get(str(Blocks.LOG), 0)) != CLIENT_LOGS - 1:
+	if int(stored_inv.get(Blocks.text_key(Blocks.PLANKS), 0)) != 4 or int(stored_inv.get(Blocks.text_key(Blocks.LOG), 0)) != CLIENT_LOGS - 1:
 		return _fail("inventaire du client après fabrication mal sauvegardé : %s" % stored_inv)
 	_log("planches fabriquées par le client sauvegardées : %s" % stored_inv)
 	t0 = Time.get_ticks_msec()
@@ -381,7 +381,7 @@ func _run_client() -> void:
 	while _game.inventory.get_count(Blocks.PLANKS) == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
-		return _fail("planches non fabriquées (%s)" % _game.inventory.to_dict())
+		return _fail("planches non fabriquées (%s)" % _game.inventory.to_network())
 	_log("planches fabriquées par le serveur, inventaire reçu")
 	player.craft("glass", 1)
 	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION):
@@ -390,7 +390,7 @@ func _run_client() -> void:
 	if not await _wait_notification("Fabrication : nombre de fabrications invalide"):
 		return _fail("refus d'un nombre énorme non expliqué")
 	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
-		return _fail("un refus a changé l'inventaire (%s)" % _game.inventory.to_dict())
+		return _fail("un refus a changé l'inventaire (%s)" % _game.inventory.to_network())
 	_log("fabrications refusées expliquées, inventaire intact")
 
 	# Bases : celle de l'hôte (où il nous invite), puis la nôtre.
@@ -452,13 +452,13 @@ func _run_client() -> void:
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur n'a pas atterri après reconnexion")
 	if _game.inventory.get_count(Blocks.drop_of(before)) != 1 or _game.inventory.get_count(Blocks.PLANKS) != 4:
-		return _fail("inventaire perdu à la reconnexion (%s)" % _game.inventory.to_dict())
+		return _fail("inventaire perdu à la reconnexion (%s)" % _game.inventory.to_network())
 	if not _game.bases.has(own_id) or _game.home_base != own_id:
 		return _fail("base ou point de réapparition perdus à la reconnexion")
 	# Ce que l'inventaire retrouvé permet déjà (des planches : il reste un
 	# tronc) n'est pas annoncé comme une nouvelle recette.
 	if not Recipes.keys_with_ingredients(_game.inventory).has("planks"):
-		return _fail("après reconnexion, les planches devraient être possibles (%s)" % _game.inventory.to_dict())
+		return _fail("après reconnexion, les planches devraient être possibles (%s)" % _game.inventory.to_network())
 	for i in RECONNECT_NOTICE_FRAMES:
 		await process_frame
 	for text in _game.hud.get_notification_texts():

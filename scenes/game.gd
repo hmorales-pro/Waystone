@@ -50,7 +50,8 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed)
 		if err != OK:
-			Session.last_error = "Impossible de démarrer le monde (erreur %d)." % err
+			Session.last_error = server.start_error if not server.start_error.is_empty() \
+				else "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
 	# La scène est prête : on se présente au serveur (voir receive_hello).

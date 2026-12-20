@@ -284,11 +284,11 @@ func _refresh() -> void:
 			% (slot + 1)
 	_clear_button.text = "Vider la case %d" % (slot + 1)
 	_clear_button.disabled = slot == Hotbar.TOTEM_SLOT or block == Blocks.AIR
-	var key := str([inventory.to_dict(), interaction.hotbar.slots, slot])
+	var key := str([inventory.to_network(), interaction.hotbar.slots, slot])
 	if key != _shown:
 		_shown = key
 		_rebuild_grid()
-	var recipes_key := str([inventory.to_dict(), _station_ok])
+	var recipes_key := str([inventory.to_network(), _station_ok])
 	if recipes_key != _shown_recipes:
 		_shown_recipes = recipes_key
 		_rebuild_recipes()

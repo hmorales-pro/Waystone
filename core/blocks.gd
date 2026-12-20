@@ -123,20 +123,44 @@ static func shown(id: int) -> int:
 
 
 ## Bloc connu désigné par une valeur lue dans une sauvegarde : son id (entier,
-## ou nombre entier relu de JSON) ou sa clé texte WS.BASE_NAMESPACE + « key »
-## de DEFS (« waystone:stone », format d'une version suivante du jeu). -1 si
-## ce n'est pas un bloc connu de ce jeu (id inconnu, pack absent, autre valeur).
+## ou nombre entier relu de JSON, format 1) ou sa clé texte (text_key,
+## « waystone:stone », format 2). -1 si ce n'est pas un bloc connu de ce jeu
+## (id inconnu, pack absent, autre valeur).
 static func id_of_saved(v: Variant) -> int:
 	if v is int or (v is float and is_finite(v) and v == floorf(v)):
 		return int(v) if is_valid(int(v)) else -1
 	if v is String or v is StringName:
-		var text := str(v)
-		if text.begins_with(WS.BASE_NAMESPACE):
-			var key := text.substr(WS.BASE_NAMESPACE.length())
-			for id in COUNT:
-				if DEFS[id]["key"] == key:
-					return id
+		return id_of(str(v))
 	return -1
+
+
+## Clé texte du bloc `id` dans les sauvegardes : WS.BASE_NAMESPACE + « key »
+## de DEFS (« waystone:stone », « waystone:air », « waystone:unknown »). ""
+## pour un id que ce jeu ne connaît pas.
+static func text_key(id: int) -> String:
+	return WS.BASE_NAMESPACE + DEFS[id]["key"] if is_valid(id) else ""
+
+
+## Clé texte -> id des blocs de ce jeu, construit une fois (voir id_of).
+static var _ids_by_text := {}
+
+
+## Id du bloc de clé texte `text` (« waystone:stone »), -1 si ce jeu ne le
+## connaît pas (bloc d'une version plus récente, d'un pack, ou clé sans
+## espace de noms comme « stone »).
+static func id_of(text: String) -> int:
+	if _ids_by_text.is_empty():
+		_ids_by_text = name_table()
+	return _ids_by_text.get(text, -1)
+
+
+## Table des blocs de ce jeu : { clé texte -> id } pour chaque bloc de DEFS
+## (écrite dans world.json, voir BlockTable).
+static func name_table() -> Dictionary:
+	var table := {}
+	for id in COUNT:
+		table[text_key(id)] = id
+	return table
 
 
 ## D'où vient probablement un id inconnu (message au joueur) : une version

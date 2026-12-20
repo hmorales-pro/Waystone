@@ -156,8 +156,9 @@ func to_dict() -> Dictionary:
 		"proof": proof,
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
-		"inventory": inventory.to_dict(),
-		"hotbar": Hotbar.with_unknown(hotbar, hotbar_unknown),
+		# Blocs par clé texte (format 2) ; les entrées inconnues lues restent.
+		"inventory": inventory.to_save(),
+		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
 		"home_base": home_base,
 	}, true)
 	return d

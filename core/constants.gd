@@ -6,7 +6,13 @@ extends RefCounted
 # --- Version ---------------------------------------------------------------
 
 ## Version du format de sauvegarde. À incrémenter si le format change.
-const SAVE_FORMAT_VERSION := 1
+## Format 2 (jalon 8) : world.json porte la table des blocs (« blocks » :
+## clé texte « waystone:stone » -> id, voir BlockTable), et les fichiers des
+## joueurs désignent les blocs de l'inventaire et de la barre par leur clé
+## texte, plus par leur id. Les fichiers du format 1 (ids) se lisent toujours
+## et passent au format 2 à leur première écriture. Un monde d'un format plus
+## récent garde son numéro (on ne le rabaisse jamais).
+const SAVE_FORMAT_VERSION := 2
 ## Version du générateur de monde. Une même seed avec une autre version peut
 ## donner un autre monde : on la stocke dans world.json pour le détecter.
 const WORLDGEN_VERSION := 2
@@ -34,8 +40,9 @@ const BASE_BLOCK_IDS := 1024
 ## (vérifié par les tests). Un id inconnu reste gardé tel quel, jusqu'à celui-ci.
 const BLOCK_ID_MAX := 65535
 ## Préfixe des clés texte du jeu de base (« waystone:stone ») ; les packs ont
-## le leur. Les sauvegardes d'une version suivante désigneront les blocs ainsi
-## (inventaire, barre) : celle-ci les reconnaît déjà (Blocks.id_of_saved).
+## le leur. Les sauvegardes désignent les blocs ainsi (table des blocs,
+## inventaire, barre : Blocks.text_key) ; les ids des anciens fichiers se
+## lisent toujours (Blocks.id_of_saved).
 const BASE_NAMESPACE := "waystone:"
 
 # --- Monde ------------------------------------------------------------------

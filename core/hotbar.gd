@@ -69,7 +69,7 @@ static func sanitize(value: Variant) -> PackedInt32Array:
 	return out
 
 
-## Barre au format JSON (sauvegarde du joueur).
+## Barre en ids (tableau).
 func to_array() -> Array:
 	return Array(slots)
 
@@ -78,7 +78,7 @@ func to_array() -> Array:
 ## blocs inconnus (version plus récente, pack absent, valeur illisible) et
 ## toute case au-delà de WS.HOTBAR_SIZE, même un bloc connu (barre plus
 ## longue d'une version plus récente) : { case (int) -> valeur lue }. Le
-## serveur les garde à part et les remet à la sauvegarde (with_unknown) :
+## serveur les garde à part et les remet à la sauvegarde (to_save) :
 ## rien de ce qu'on ne sait pas lire n'est perdu. Ce qui n'est pas un tableau
 ## n'a pas d'entrée.
 static func unknown_entries(value: Variant) -> Dictionary:
@@ -93,29 +93,46 @@ static func unknown_entries(value: Variant) -> Dictionary:
 	return out
 
 
-## Barre à sauvegarder : `bar` (valide), avec les entrées inconnues
-## (unknown_entries) remises dans leur case si elle est toujours vide, sinon
-## dans la première case vide (hors totem), sinon après la dernière case
-## (sanitize ignore ce qui dépasse). Toujours le même résultat pour les mêmes
-## données.
+## Barre `bar` (valide) en ids, avec les entrées inconnues (unknown_entries)
+## remises dans leur case si elle est toujours vide, sinon dans la première
+## case vide (hors totem), sinon après la dernière case (sanitize ignore ce
+## qui dépasse). Toujours le même résultat pour les mêmes données.
 static func with_unknown(bar: PackedInt32Array, unknown: Dictionary) -> Array:
-	var out := Array(bar)
+	return _merge_unknown(Array(bar), unknown, Blocks.AIR)
+
+
+## Barre à sauvegarder (fichier du joueur, format 2) : comme with_unknown,
+## mais chaque bloc connu écrit par sa clé texte (Blocks.text_key). Une case
+## vide s'écrit « waystone:air », relu comme AIR, qui n'est pas posable : la
+## case reste vide sans cas particulier ; la dernière est « waystone:totem ».
+static func to_save(bar: PackedInt32Array, unknown: Dictionary) -> Array:
+	var out := []
+	for id in bar:
+		out.append(Blocks.text_key(id))
+	return _merge_unknown(out, unknown, Blocks.text_key(Blocks.AIR))
+
+
+## Remet les entrées inconnues dans `out` (voir with_unknown) ; `empty` est
+## la valeur d'une case vide dans `out` (AIR ou sa clé texte). Une entrée
+## inconnue d'une case de la barre n'est jamais un bloc connu : elle ne peut
+## pas être prise pour une case vide.
+static func _merge_unknown(out: Array, unknown: Dictionary, empty: Variant) -> Array:
 	var homeless := []
 	var keys := unknown.keys()
 	keys.sort()
 	for i: int in keys:
 		if i >= out.size():
 			while out.size() < i:
-				out.append(Blocks.AIR)
+				out.append(empty)
 			out.append(unknown[i])
-		elif i < TOTEM_SLOT and out[i] is int and out[i] == Blocks.AIR:
+		elif i < TOTEM_SLOT and _is_empty(out[i], empty):
 			out[i] = unknown[i]
 		else:
 			homeless.append(unknown[i])
 	for v: Variant in homeless:
 		var free := -1
 		for i in TOTEM_SLOT:
-			if out[i] is int and out[i] == Blocks.AIR:
+			if _is_empty(out[i], empty):
 				free = i
 				break
 		if free >= 0:
@@ -123,3 +140,7 @@ static func with_unknown(bar: PackedInt32Array, unknown: Dictionary) -> Array:
 		else:
 			out.append(v)
 	return out
+
+
+static func _is_empty(v: Variant, empty: Variant) -> bool:
+	return typeof(v) == typeof(empty) and v == empty

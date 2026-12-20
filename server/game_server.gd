@@ -32,6 +32,9 @@ signal gesture_relayed(peer_id: int, gesture: int)
 const LEGACY_HOST_KEY := "hote"
 
 var save: WorldSave
+## Pourquoi start a échoué, en clair pour le joueur ("" sinon) : le menu
+## l'affiche (WorldSave.last_open_error).
+var start_error := ""
 ## bases.json existait mais n'a pas pu être lu (voir start).
 var _bases_unreadable := false
 var spawn_point := Vector3.ZERO
@@ -54,6 +57,7 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
 	save = WorldSave.load_or_create(world_name, requested_seed)
 	if save == null:
+		start_error = WorldSave.last_open_error
 		return ERR_CANT_CREATE
 	var edits := save.load_chunk_edits()
 	world.setup(save.world_seed, edits)
@@ -250,7 +254,7 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"edits": world.edits.to_network(),
 		"spawn": p.position,
 		"look": [p.yaw, p.pitch],
-		"inventory": p.inventory.to_dict(false),
+		"inventory": p.inventory.to_network(),
 		"hotbar": p.hotbar,
 		"players": roster,
 		"rafts": _raft_entries(),
@@ -920,7 +924,7 @@ func _reject(peer_id: int, pos: Vector3i) -> void:
 
 
 func _send_inventory(p: ServerPlayer) -> void:
-	game.receive_inventory.rpc_id(p.peer_id, p.inventory.to_dict(false))
+	game.receive_inventory.rpc_id(p.peer_id, p.inventory.to_network())
 
 
 # --- Sauvegarde -----------------------------------------------------------------

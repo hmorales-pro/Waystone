@@ -335,7 +335,7 @@ func _run() -> void:
 	if _wants(["1n_murs_fabriques"]):
 		var yaw := player.rotation.y
 		var pitch := player.head.rotation.x
-		var inventory := sp.inventory.to_dict()
+		var inventory := sp.inventory.to_save()
 		var bar := player.interaction.hotbar.slots.duplicate()
 		var wall := await _build_pattern_wall(server, player, Vector2i(tx + 40, tz))
 		await _settle_for(["1n_murs_fabriques"], 60)

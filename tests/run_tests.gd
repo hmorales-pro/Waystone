@@ -72,6 +72,10 @@ func _run() -> void:
 	_test("sauvegardes : fichiers coupés repris ou gardés (joueurs, chunks, world.json)", _test_interrupted_saves)
 	_test("sauvegardes : chunk d'un format plus récent verrouillé, jamais réécrit", _test_newer_chunk_locked)
 	_test("inventaire et barre : clés texte « waystone:… » reconnues, barre plus longue gardée", _test_saved_block_keys)
+	_test("blocs : clés texte (text_key, id_of, table)", _test_block_text_keys)
+	_test("table des blocs : identité, conflit, blocs inconnus gardés", _test_block_table)
+	_test("world.json format 2 : table des blocs écrite, conflit refusé, format jamais rabaissé", _test_world_save_format2)
+	_test("joueurs format 2 : inventaire et barre par clé texte", _test_player_save_text_keys)
 	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
@@ -2072,12 +2076,12 @@ func _test_inventory() -> void:
 	inv.add(Blocks.STONE, WS.STACK_MAX + 50)
 	check(inv.get_count(Blocks.STONE) == WS.STACK_MAX, "plafond STACK_MAX")
 	var copy := Inventory.new()
-	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_dict())))
+	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_save())))
 	check(copy.get_count(Blocks.STONE) == WS.STACK_MAX, "aller-retour JSON")
 	check(not copy.can_add(Blocks.STONE) and copy.can_add(Blocks.DIRT, 5) and not copy.can_add(Blocks.WATER), "can_add")
 	copy.load_dict({"999": 5, "abc": 2, str(Blocks.SAND): -3, str(Blocks.WATER): 4})
 	check(copy.is_empty(), "données invalides ignorées")
-	check(copy.to_dict() == {"999": 5, "abc": 2}, "mais les clés inconnues sont gardées telles quelles (%s)" % copy.to_dict())
+	check(copy.to_save() == {"999": 5, "abc": 2}, "mais les clés inconnues sont gardées telles quelles (%s)" % copy.to_save())
 
 
 ## Biomes dont dépend un bloc : celui dont il est la ressource, ou ceux de
@@ -2140,17 +2144,17 @@ func _test_recipes() -> void:
 	inv.add(Blocks.PLANKS, 5)
 	check(Recipes.refusal(inv, lantern, 1, true) == "il manque : 1 Mousse luisante", "il manque : un seul ingrédient")
 	check(Recipes.missing(inv, lantern, 3) == {Blocks.GLASS: 2, Blocks.GLOWMOSS: 3}, "missing() : nombres manquants")
-	var before := inv.to_dict()
-	check(not Recipes.apply(inv, lantern, 1) and inv.to_dict() == before, "ingrédient manquant : rien ne change")
+	var before := inv.to_save()
+	check(not Recipes.apply(inv, lantern, 1) and inv.to_save() == before, "ingrédient manquant : rien ne change")
 	inv.add(Blocks.GLOWMOSS, 1)
 	inv.add(Blocks.LANTERN, WS.STACK_MAX - 1)
-	before = inv.to_dict()
+	before = inv.to_save()
 	check(Recipes.refusal(inv, lantern, 1, true) == Recipes.REFUSAL_FULL, "inventaire plein : refusé")
-	check(not Recipes.apply(inv, lantern, 1) and inv.to_dict() == before, "inventaire plein : rien ne change")
+	check(not Recipes.apply(inv, lantern, 1) and inv.to_save() == before, "inventaire plein : rien ne change")
 	inv.remove(Blocks.LANTERN, WS.STACK_MAX - 1)
 	check(Recipes.refusal(inv, lantern, 1, true) == "" and Recipes.apply(inv, lantern, 1), "lanterne fabriquée")
 	check(inv.get_count(Blocks.LANTERN) == 2 and inv.get_count(Blocks.GLASS) == 0 and inv.get_count(Blocks.GLOWMOSS) == 0
-		and inv.get_count(Blocks.PLANKS) == 4, "ingrédients retirés, 2 lanternes ajoutées (%s)" % inv.to_dict())
+		and inv.get_count(Blocks.PLANKS) == 4, "ingrédients retirés, 2 lanternes ajoutées (%s)" % inv.to_save())
 	check(not Recipes.apply(inv, Recipes.find("inconnue"), 1), "apply : recette inconnue refusée")
 
 	# Chaque recette, une fois, avec juste ce qu'il faut.
@@ -2159,8 +2163,8 @@ func _test_recipes() -> void:
 		for id: int in r["in"]:
 			one.add(id, r["in"][id])
 		check(Recipes.has_ingredients(one, r) and Recipes.apply(one, r, 1)
-			and one.get_count(r["out"]) == r["n"] and one.to_dict().size() == 1,
-			"%s : fabriquée avec juste ses ingrédients (%s)" % [r["key"], one.to_dict()])
+			and one.get_count(r["out"]) == r["n"] and one.to_save().size() == 1,
+			"%s : fabriquée avec juste ses ingrédients (%s)" % [r["key"], one.to_save()])
 	# Lots : 64 d'un coup, pas 65 ; ×5 demande 5 fois les ingrédients.
 	var planks := Recipes.find("planks")
 	var logs := Inventory.new()
@@ -2515,8 +2519,8 @@ func _test_block_id_ranges() -> void:
 	var e2 := ChunkEdits.new()
 	check(e2.decode_chunk(ChunkEdits.chunk_of(p), e.encode_chunk(ChunkEdits.chunk_of(p)))
 		and e2.get_raw_block(p) == WS.BLOCK_ID_MAX, "id %d gardé par l'encodage des modifications" % WS.BLOCK_ID_MAX)
-	check(WS.PROTOCOL_VERSION == 12, "version du protocole : 12 (bloc inconnu)")
-	check(WS.SAVE_FORMAT_VERSION == 1, "format de sauvegarde inchangé (1)")
+	check(WS.PROTOCOL_VERSION >= 12, "version du protocole : au moins 12 (bloc inconnu)")
+	check(WS.SAVE_FORMAT_VERSION >= 2, "format de sauvegarde : au moins 2 (table des blocs, clés texte)")
 
 
 ## Données d'un chunk écrites à la main (format de ChunkEdits) : { index -> id }.
@@ -2679,18 +2683,18 @@ func _test_unknown_player_entries() -> void:
 	inv.load_dict(JSON.parse_string(text))
 	check(inv.get_count(Blocks.STONE) == 12 and inv.get_count(Blocks.WATER) == 0 and inv.get_count(Blocks.UNKNOWN) == 0,
 		"blocs connus lus comme avant (eau et bloc inconnu non stockables)")
-	var expected := {str(Blocks.STONE): 12, "500": 7, "waystone:marble": 3}
-	check(inv.to_dict() == expected, "entrées inconnues gardées (%s)" % inv.to_dict())
-	check(inv.to_dict(false) == {str(Blocks.STONE): 12}, "le joueur ne reçoit que les blocs connus")
+	var expected := {Blocks.text_key(Blocks.STONE): 12, "500": 7, "waystone:marble": 3}
+	check(inv.to_save() == expected, "entrées inconnues gardées, blocs connus par clé texte (%s)" % inv.to_save())
+	check(inv.to_network() == {str(Blocks.STONE): 12}, "le joueur ne reçoit que les blocs connus")
 	check(inv.get_unknown() == {"500": 7, "waystone:marble": 3}, "get_unknown")
-	check("\"500\": 7" in JSON.stringify(inv.to_dict(), "", false) or "\"500\":7" in JSON.stringify(inv.to_dict()),
-		"réécrites en entiers (%s)" % JSON.stringify(inv.to_dict()))
+	check("\"500\": 7" in JSON.stringify(inv.to_save(), "", false) or "\"500\":7" in JSON.stringify(inv.to_save()),
+		"réécrites en entiers (%s)" % JSON.stringify(inv.to_save()))
 	inv.add(Blocks.DIRT, 2)
 	inv.remove(Blocks.STONE, 12)
 	check(inv.get_unknown() == {"500": 7, "waystone:marble": 3}, "ajouts et retraits ne les touchent pas")
 	var copy := Inventory.new()
-	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_dict())))
-	check(copy.to_dict() == inv.to_dict(), "aller-retour JSON à l'identique")
+	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_save())))
+	check(copy.to_save() == inv.to_save(), "aller-retour JSON à l'identique")
 
 	# Barre : entrées inconnues gardées à leur place, vidées pour l'affichage.
 	var bar := [Blocks.STONE, 500, Blocks.AIR, "waystone:marble", Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM]
@@ -2722,7 +2726,12 @@ func _test_unknown_player_entries() -> void:
 	p.load_dict(stored)
 	check(p.hotbar == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "barre du joueur affichée sans inconnu")
 	var out: Dictionary = JSON.parse_string(JSON.stringify(p.to_dict()))
-	check(out["hotbar"] == stored["hotbar"], "barre réécrite à l'identique (%s)" % [out["hotbar"]])
+	var air := Blocks.text_key(Blocks.AIR)
+	var bar_keys := [Blocks.text_key(Blocks.STONE), 500.0, air, "waystone:marble", air, air, air, air, Blocks.text_key(Blocks.TOTEM)]
+	check(out["hotbar"] == bar_keys, "barre réécrite en clés texte, inconnues à leur place (%s)" % [out["hotbar"]])
+	var again := ServerPlayer.new(8, "Curieux", proof)
+	again.load_dict(out)
+	check(JSON.parse_string(JSON.stringify(again.to_dict())) == out, "puis relue et réécrite à l'identique")
 	var inv_out: Dictionary = out["inventory"]
 	check(inv_out.get("500") == 7.0 and inv_out.get("waystone:marble") == 3.0 and not inv_out.has(str(Blocks.WATER)),
 		"inventaire réécrit avec ses entrées inconnues (%s)" % inv_out)
@@ -2772,8 +2781,8 @@ func _test_unknown_save_fields() -> void:
 	var stored: Dictionary = JSON.parse_string(player_text)
 	check(stored.get("waystone:futur") == future_read and not "3.0" in player_text,
 		"joueur : champ inconnu réécrit à l'identique (%s)" % [stored.get("waystone:futur")])
-	check(int(stored["inventory"][str(Blocks.DIRT)]) == 2 and int(stored["inventory"][str(Blocks.STONE)]) == 4,
-		"joueur : inventaire à jour")
+	check(int(stored["inventory"][Blocks.text_key(Blocks.DIRT)]) == 2 and int(stored["inventory"][Blocks.text_key(Blocks.STONE)]) == 4
+		and stored["inventory"].size() == 2, "joueur : inventaire à jour, réécrit en clés texte (%s)" % [stored["inventory"]])
 	# Le jeton d'une sauvegarde du jalon 3 est lu (preuve) mais jamais réécrit.
 	var old := ServerPlayer.new(4, "Ancien", proof)
 	old.load_dict({"nickname": "Ancien", "token": "jeton-secret"})
@@ -2885,8 +2894,8 @@ func _test_saved_block_keys() -> void:
 	var inv := Inventory.new()
 	inv.load_dict(JSON.parse_string('{"1": 5, "waystone:stone": 12, "waystone:planks": 3, "waystone:marble": 2}'))
 	check(inv.get_count(Blocks.STONE) == 17 and inv.get_count(Blocks.PLANKS) == 3, "deux formes additionnées")
-	check(inv.to_dict() == {str(Blocks.STONE): 17, str(Blocks.PLANKS): 3, "waystone:marble": 2},
-		"réécrit sous une seule forme, l'inconnu gardé (%s)" % inv.to_dict())
+	check(inv.to_save() == {ns + "stone": 17, ns + "planks": 3, "waystone:marble": 2},
+		"réécrit sous une seule forme, l'inconnu gardé (%s)" % inv.to_save())
 	# Barre : clé texte reconnue ; cases au-delà de la barre gardées, même connues.
 	var bar := [ns + "dirt", Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM, Blocks.GRASS, "pack:x"]
 	var slots := Hotbar.sanitize(bar)
@@ -2899,6 +2908,161 @@ func _test_saved_block_keys() -> void:
 	var reported := [1, 1500, "pack:x", 2, 0, 0, 0, 0, 7, 3]
 	check(Hotbar.with_unknown(Hotbar.sanitize(reported), Hotbar.unknown_entries(reported)) == reported,
 		"cas de la relecture : la 10e case reste")
+
+
+func _test_block_text_keys() -> void:
+	var seen := {}
+	for id in Blocks.COUNT:
+		var key := Blocks.text_key(id)
+		check(key == WS.BASE_NAMESPACE + Blocks.DEFS[id]["key"] and Blocks.id_of(key) == id,
+			"aller-retour clé texte de l'id %d (%s)" % [id, key])
+		seen[key] = true
+	check(seen.size() == Blocks.COUNT, "clés texte uniques")
+	check(Blocks.text_key(Blocks.AIR) == "waystone:air" and Blocks.text_key(Blocks.UNKNOWN) == "waystone:unknown"
+		and Blocks.text_key(Blocks.STONE) == "waystone:stone", "exemples (air, inconnu, pierre)")
+	check(Blocks.text_key(-1) == "" and Blocks.text_key(Blocks.COUNT) == "", "id inconnu : pas de clé")
+	check(Blocks.id_of("stone") == -1 and Blocks.id_of("waystone:marbre") == -1 and Blocks.id_of("") == -1,
+		"sans espace de noms ou bloc absent : -1")
+	var table := Blocks.name_table()
+	check(table.size() == Blocks.COUNT and table["waystone:stone"] == Blocks.STONE
+		and table["waystone:unknown"] == Blocks.UNKNOWN, "name_table : %d entrées" % table.size())
+	check(Blocks.id_of_saved("waystone:lantern") == Blocks.LANTERN, "id_of_saved passe par id_of")
+
+
+func _test_block_table() -> void:
+	var r := BlockTable.check(null)
+	check(r["ok"] and r["conflicts"].is_empty() and r["unknown"].is_empty(), "pas de table (format 1) : identité")
+	# Table relue de JSON (ids en flottants).
+	var exact: Dictionary = JSON.parse_string(JSON.stringify(Blocks.name_table()))
+	r = BlockTable.check(exact)
+	check(r["ok"] and r["unknown"].is_empty(), "table exacte : ok")
+	var clash := exact.duplicate()
+	clash["waystone:stone"] = 7
+	r = BlockTable.check(clash)
+	check(not r["ok"] and r["conflicts"].size() == 1 and "waystone:stone" in r["conflicts"][0],
+		"bloc connu sous un autre id : conflit (%s)" % [r["conflicts"]])
+	var stolen := {"monmod:marbre": float(Blocks.STONE)}
+	check(not BlockTable.check(stolen)["ok"], "bloc inconnu sous un id du jeu : conflit")
+	check(not BlockTable.check({"monmod:a": 1500, "monmod:b": 1500})["ok"], "deux blocs inconnus sous le même id : conflit")
+	var newer := exact.duplicate()
+	newer["monmod:marbre"] = 1500.0
+	newer["waystone:marble"] = float(Blocks.COUNT)
+	r = BlockTable.check(newer)
+	check(r["ok"] and r["unknown"] == {"monmod:marbre": 1500, "waystone:marble": Blocks.COUNT},
+		"blocs inconnus (pack, version plus récente) gardés (%s)" % [r["unknown"]])
+	var merged := BlockTable.merged(newer)
+	check(merged.size() == Blocks.COUNT + 2 and merged["monmod:marbre"] == 1500 and merged["waystone:stone"] == Blocks.STONE,
+		"merged : table du jeu plus les inconnus, rien d'écrasé")
+	check(BlockTable.merged(null) == Blocks.name_table(), "merged sans table : celle du jeu")
+	var odd := {"waystone:stone": "un", "monmod:x": 2.5, "monmod:y": -4}
+	r = BlockTable.check(odd)
+	check(r["ok"] and r["unknown"].is_empty(), "ids illisibles ignorés (avertissement)")
+	check(BlockTable.merged(odd) == Blocks.name_table(), "et pas réécrits")
+
+
+## world.json du monde de test, relu.
+func _read_world_json() -> Dictionary:
+	var path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	return JSON.parse_string(FileAccess.get_file_as_string(path))
+
+
+func _write_world_json(d: Dictionary) -> void:
+	var f := FileAccess.open(WorldSave.world_dir(TEST_WORLD).path_join("world.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(d, "\t"))
+	f.close()
+
+
+func _test_world_save_format2() -> void:
+	_cleanup_test_world()
+	var created := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	check(created != null and created.format_version == WS.SAVE_FORMAT_VERSION, "nouveau monde au format %d" % WS.SAVE_FORMAT_VERSION)
+	var d := _read_world_json()
+	check(int(d["format_version"]) == 2 and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
+		"nouveau monde : format 2 et table des blocs écrits")
+	# Monde du format 1 (jalon 7) : ni table, ni format 2.
+	d.erase("blocks")
+	d["format_version"] = 1
+	_write_world_json(d)
+	var old := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(old != null and old.world_seed == TEST_SEED, "monde du format 1 ouvert")
+	d = _read_world_json()
+	check(int(d["format_version"]) == 2 and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
+		"réécrit au format 2 avec la table complète (%s)" % [d.get("blocks")])
+	# Entrée inconnue de la table (pack) : gardée à la réécriture.
+	d["blocks"]["monmod:marbre"] = 1500
+	_write_world_json(d)
+	var with_pack := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(with_pack != null and with_pack.blocks_unknown == {"monmod:marbre": 1500}, "entrée inconnue lue")
+	with_pack.world_time = 2.0
+	check(with_pack.store_to_disk() == OK, "monde enregistré")
+	d = _read_world_json()
+	check(int(d["blocks"]["monmod:marbre"]) == 1500 and d["blocks"].size() == Blocks.COUNT + 1,
+		"entrée inconnue gardée à la réécriture")
+	# Conflit : monde refusé, rien n'est écrit.
+	d["blocks"]["waystone:stone"] = 7
+	_write_world_json(d)
+	var world_path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var bytes := FileAccess.get_file_as_bytes(world_path)
+	var refused := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(refused == null, "table en conflit : monde non ouvert")
+	check(FileAccess.get_file_as_bytes(world_path) == bytes and not FileAccess.file_exists(world_path + ".tmp"),
+		"world.json identique octet pour octet")
+	check(TEST_WORLD in WorldSave.last_open_error and "table de blocs incompatible" in WorldSave.last_open_error,
+		"message lisible pour le menu (%s)" % WorldSave.last_open_error)
+	var direct := WorldSave.new(TEST_WORLD)
+	check(direct.from_dict(d) == ERR_INVALID_DATA and not direct.block_conflicts.is_empty(), "from_dict : ERR_INVALID_DATA")
+	# Format plus récent : jamais rabaissé.
+	d["blocks"]["waystone:stone"] = Blocks.STONE
+	d["format_version"] = 9
+	_write_world_json(d)
+	var newer := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(newer != null and newer.format_version == 9 and WorldSave.last_open_error.is_empty(), "format 9 relu")
+	check(int(_read_world_json()["format_version"]) == 9, "format 9 réécrit tel quel")
+	_cleanup_test_world()
+
+
+func _test_player_save_text_keys() -> void:
+	var ns := WS.BASE_NAMESPACE
+	# Inventaire.
+	var inv := Inventory.new()
+	inv.load_dict(JSON.parse_string('{"1": 12}'))
+	check(inv.to_save() == {ns + "stone": 12}, "ancien inventaire (ids) réécrit en clés texte (%s)" % inv.to_save())
+	inv.load_dict(JSON.parse_string('{"1": 12, "500": 7, "waystone:marbre": 3}'))
+	check(inv.to_save() == {ns + "stone": 12, "500": 7, "waystone:marbre": 3}, "entrées inconnues gardées (%s)" % inv.to_save())
+	check(inv.to_network() == {str(Blocks.STONE): 12}, "réseau : ids des seuls blocs connus (%s)" % inv.to_network())
+	inv.load_dict(JSON.parse_string('{"1": 5, "waystone:stone": 12}'))
+	check(inv.get_count(Blocks.STONE) == 17 and inv.to_save() == {ns + "stone": 17}, "les deux formes additionnées")
+	var copy := Inventory.new()
+	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_save())))
+	check(copy.to_save() == inv.to_save(), "aller-retour JSON")
+	# Barre : ancienne barre en ids réécrite en clés texte.
+	var air := Blocks.text_key(Blocks.AIR)
+	var old_bar := [Blocks.STONE, Blocks.DIRT, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]
+	var keys := Hotbar.to_save(Hotbar.sanitize(old_bar), Hotbar.unknown_entries(old_bar))
+	check(keys == [ns + "stone", ns + "dirt", air, air, air, air, air, air, ns + "totem"],
+		"barre en ids réécrite en clés texte (%s)" % [keys])
+	check(Hotbar.sanitize(keys) == Hotbar.sanitize(old_bar) and Hotbar.unknown_entries(keys).is_empty(),
+		"« waystone:air » relu comme case vide, pas comme inconnu")
+	var bar: Array = JSON.parse_string(JSON.stringify([ns + "stone", "pack:fougere", air, 1500, air, air, air, air,
+		ns + "totem", ns + "planks"]))
+	var saved := Hotbar.to_save(Hotbar.sanitize(bar), Hotbar.unknown_entries(bar))
+	check(saved == SaveData.as_read(bar), "barre texte avec inconnues : réécrite à l'identique (%s)" % [saved])
+	check(Hotbar.to_save(Hotbar.sanitize(saved), Hotbar.unknown_entries(saved)) == saved, "stable d'une sauvegarde à l'autre")
+	# Fichier complet d'un joueur : aller-retour JSON à l'identique.
+	var proof := PlayerToken.proof("jeton-cles-12345", "monde")
+	var p := ServerPlayer.new(5, "Cles", proof)
+	p.position = Vector3(100.5, 70.0, 200.25) # dans le monde (relue telle quelle)
+	p.inventory.load_dict({"1": 3, "waystone:log": 4, "monmod:x": 2})
+	p.hotbar = Hotbar.sanitize([Blocks.LOG, Blocks.AIR, Blocks.STONE])
+	p.hotbar_unknown = {1: "monmod:x"}
+	var text := JSON.stringify(p.to_dict())
+	var q := ServerPlayer.new(6, "Cles", proof)
+	q.load_dict(JSON.parse_string(text))
+	check(JSON.stringify(q.to_dict()) == text, "joueur relu puis réécrit à l'identique")
+	var d: Dictionary = JSON.parse_string(text)
+	check(d["inventory"] == {ns + "stone": 3.0, ns + "log": 4.0, "monmod:x": 2.0}
+		and d["hotbar"][0] == ns + "log" and d["hotbar"][1] == "monmod:x" and d["hotbar"][2] == ns + "stone",
+		"fichier du joueur en clés texte (%s)" % text)
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
@@ -3161,7 +3325,7 @@ func _test_solo_edge_cases() -> void:
 	check(world.get_block(target) == Blocks.AIR, "et l'action est acceptée")
 	world.apply_block_change(target, world.shape.block_at(target.x, target.y, target.z)) # remet en place
 	sp.inventory.remove(Blocks.drop_of(world.shape.block_at(target.x, target.y, target.z)))
-	_game.receive_inventory(sp.inventory.to_dict())
+	_game.receive_inventory(sp.inventory.to_network())
 
 	# 3. Bloc changé pendant la génération de son chunk : réappliqué ensuite.
 	var air := feet + Vector3i(2, 4, 0)
@@ -3501,7 +3665,7 @@ func _test_solo_reload() -> void:
 	var player: Player = _game.local_player
 	var world: World = _game.world
 	var expected_edits := world.edits.get_edit_count()
-	var expected_inv: Dictionary = _game.inventory.to_dict()
+	var expected_inv: Dictionary = _game.inventory.to_network()
 	# Entrées inconnues dans le fichier du joueur (barre et inventaire).
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	var with_unknown := sp.to_dict()
@@ -3524,13 +3688,13 @@ func _test_solo_reload() -> void:
 		check(w2.get_block(_broken_spot) == Blocks.AIR, "le bloc cassé l'est toujours")
 	if _placed_spot != null:
 		check(Blocks.is_solid(w2.get_block(_placed_spot)), "le bloc posé est toujours là")
-	check(_game.inventory.to_dict() == expected_inv, "inventaire restauré")
+	check(_game.inventory.to_network() == expected_inv, "inventaire restauré")
 	var sp2: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
-	check(sp2.inventory.get_unknown() == {"777": 5} and not _game.inventory.to_dict().has("777"),
+	check(sp2.inventory.get_unknown() == {"777": 5} and not _game.inventory.to_network().has("777"),
 		"entrée inconnue de l'inventaire gardée par le serveur, jamais envoyée au joueur")
 	check(sp2.hotbar_unknown.values() == ["pack:fougere"] and sp2.to_dict()["hotbar"].has("pack:fougere"),
 		"entrée inconnue de la barre gardée")
-	sp2.inventory.load_dict(sp2.inventory.to_dict(false))
+	sp2.inventory.load_dict(sp2.inventory.to_network())
 	sp2.hotbar_unknown = {}
 	if _unknown_spot != null:
 		var u: Vector3i = _unknown_spot
@@ -4418,7 +4582,7 @@ func _test_solo_hotbar_bag() -> void:
 	check(not hud.map_view.visible and bag.visible, "ouvrir le sac ferme la carte")
 	bag.close_bag()
 	# Sac vide.
-	var inv_before := sp.inventory.to_dict()
+	var inv_before := sp.inventory.to_save()
 	sp.inventory.load_dict({})
 	server._send_inventory(sp)
 	hud.open_bag()
@@ -4486,6 +4650,10 @@ func _test_hotbar_saved() -> void:
 	server.save_all()
 	var stored: Variant = server.save.load_player(sp.key).get("hotbar")
 	check(stored is Array and Hotbar.sanitize(stored) == expected, "barre écrite dans le fichier du joueur")
+	var as_keys: Array = []
+	for id in expected:
+		as_keys.append(Blocks.text_key(id))
+	check(stored == as_keys, "barre écrite en clés texte sur le disque (%s)" % [stored])
 	_stop_game()
 	await process_frame
 	var p2: Player = await _start_game()
@@ -4550,7 +4718,7 @@ func _test_solo_craft() -> void:
 	var results: Array = []
 	var on_craft := func(peer: int, key: String, refusal: String) -> void: results.append([peer, key, refusal])
 	server.craft_action.connect(on_craft)
-	var inv_start := sp.inventory.to_dict()
+	var inv_start := sp.inventory.to_save()
 
 	# Un coin de terre ferme loin du départ, sans établi ni totem autour, où une
 	# base pourrait naître (pour le totem plus bas).
@@ -4583,9 +4751,9 @@ func _test_solo_craft() -> void:
 		and sp.inventory.get_count(Blocks.PLANKS) == 0, "établi fabriqué avec 4 planches")
 	# Le verre demande un établi.
 	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.LOG: 1})
-	var before := sp.inventory.to_dict()
+	var before := sp.inventory.to_save()
 	check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "verre sans établi : refusé")
-	check(sp.inventory.to_dict() == before, "refus : inventaire intact")
+	check(sp.inventory.to_save() == before, "refus : inventaire intact")
 	await _frames(1)
 	check(_has_notification("Fabrication : %s." % Recipes.REFUSAL_STATION), "le refus est expliqué au joueur")
 	check(hud._notifications.get_index() > bag.get_index(), "les messages s'affichent devant le sac")
@@ -4637,22 +4805,22 @@ func _test_solo_craft() -> void:
 	for r: Dictionary in Recipes.LIST:
 		_set_inventory(r["in"])
 		var refusal := server.handle_craft(me, r["key"], 1)
-		check(refusal == "" and sp.inventory.get_count(r["out"]) == r["n"] and sp.inventory.to_dict().size() == 1,
-			"%s : fabriqué(e) (%s, %s)" % [r["key"], refusal, sp.inventory.to_dict()])
+		check(refusal == "" and sp.inventory.get_count(r["out"]) == r["n"] and sp.inventory.to_save().size() == 1,
+			"%s : fabriqué(e) (%s, %s)" % [r["key"], refusal, sp.inventory.to_save()])
 	# Lots : 64 d'un coup, pas 65 ; inventaire plein.
 	_set_inventory({Blocks.LOG: WS.CRAFT_MAX_BATCH + 1})
 	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH) == ""
 		and sp.inventory.get_count(Blocks.PLANKS) == 4 * WS.CRAFT_MAX_BATCH, "%d fabrications d'un coup" % WS.CRAFT_MAX_BATCH)
-	before = sp.inventory.to_dict()
-	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH + 1) != "" and sp.inventory.to_dict() == before,
+	before = sp.inventory.to_save()
+	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH + 1) != "" and sp.inventory.to_save() == before,
 		"%d fabrications : refusé, rien ne change" % (WS.CRAFT_MAX_BATCH + 1))
 	_set_inventory({Blocks.LOG: 1, Blocks.PLANKS: WS.STACK_MAX - 1})
-	before = sp.inventory.to_dict()
-	check(server.handle_craft(me, "planks", 1) == Recipes.REFUSAL_FULL and sp.inventory.to_dict() == before,
+	before = sp.inventory.to_save()
+	check(server.handle_craft(me, "planks", 1) == Recipes.REFUSAL_FULL and sp.inventory.to_save() == before,
 		"inventaire plein : refusé, le tronc reste")
 	# Demandes hostiles, comme un client modifié les enverrait (RPC).
 	_set_inventory({Blocks.LOG: 3, Blocks.SAND: 3, Blocks.COAL_ORE: 1})
-	before = sp.inventory.to_dict()
+	before = sp.inventory.to_save()
 	var n_results := results.size()
 	var hostile := [["", 1], ["inconnue", 1], ["PLANKS", 1], ["x".repeat(10000), 1], ["planks", 0], ["planks", -3],
 		["planks", 1 << 62], ["planks", -(1 << 62)], ["planks", WS.CRAFT_MAX_BATCH + 1], ["planks", 3 + 1]]
@@ -4662,7 +4830,7 @@ func _test_solo_craft() -> void:
 	for i in range(n_results, results.size()):
 		if results[i][2] == "":
 			all_refused = false
-	check(all_refused and sp.inventory.to_dict() == before,
+	check(all_refused and sp.inventory.to_save() == before,
 		"clé inconnue, 0, négatif, énorme, trop d'un coup, pas assez : refusés, inventaire intact")
 	check(results[n_results][2] == Recipes.REFUSAL_UNKNOWN and results[n_results + 5][2].begins_with("nombre"),
 		"raisons : %s / %s" % [results[n_results][2], results[n_results + 5][2]])

@@ -5,6 +5,7 @@ extends RefCounted
 ## Structure (dans WS.SAVES_DIR/<nom du monde>/) :
 ##   world.json          seed, taille, versions, dates   (jalon 1)
 ##                       heure du monde                  (jalon 6)
+##                       table des blocs (format 2)      (jalon 8)
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
@@ -28,13 +29,24 @@ var uid: String = ""
 ## Heure du monde en jours écoulés (voir DayCycle). Champ facultatif de
 ## world.json : un monde d'avant le cycle jour/nuit commence au matin.
 var world_time: float = WS.NEW_WORLD_TIME
+## Entrées de la table des blocs lue (« blocks ») que ce jeu ne connaît pas
+## (bloc d'une version plus récente, d'un pack absent) : { clé -> id },
+## réécrites avec la table de ce jeu (BlockTable.merged).
+var blocks_unknown := {}
+## Conflits de la table des blocs lue avec ce jeu (BlockTable.check), en
+## clair : le monde n'est pas ouvert s'il y en a.
+var block_conflicts: Array[String] = []
 ## Champs de world.json que cette version ne connaît pas (version plus
-## récente du jeu : règles du monde, table des blocs…) : réécrits tels quels.
+## récente du jeu : règles du monde…) : réécrits tels quels.
 var _extra := {}
 
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
-	"created_at", "last_played_at", "uid", "world_time"]
+	"created_at", "last_played_at", "uid", "world_time", "blocks"]
+
+## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
+## s'il a réussi) : affiché dans le menu (voir GameServer.start).
+static var last_open_error := ""
 
 
 func _init(p_world_name: String) -> void:
@@ -80,12 +92,20 @@ func get_dir() -> String:
 
 ## Charge le monde s'il existe, sinon le crée avec la seed donnée
 ## (ou une seed aléatoire si p_seed est null).
+## Un monde qu'on ne peut pas ouvrir (illisible, table des blocs en
+## conflit) n'est jamais réécrit : null, et la raison dans last_open_error.
 static func load_or_create(p_world_name: String, p_seed: Variant) -> WorldSave:
+	last_open_error = ""
 	var save := WorldSave.new(p_world_name)
 	if exists(p_world_name):
 		var err := save.load_from_disk()
+		if not save.block_conflicts.is_empty():
+			# Table des blocs en conflit (déjà signalée par from_dict).
+			last_open_error = "Le monde « %s » a une table de blocs incompatible avec cette version du jeu : il n'a pas été ouvert, rien n'a été modifié." % p_world_name
+			return null
 		if err != OK:
 			push_error("Monde « %s » illisible (erreur %d)" % [p_world_name, err])
+			last_open_error = "Le monde « %s » est illisible (erreur %d)." % [p_world_name, err]
 			return null
 	else:
 		save.world_seed = p_seed if p_seed != null else SeedUtil.random_seed()
@@ -113,18 +133,35 @@ func to_dict() -> Dictionary:
 		"last_played_at": last_played_at,
 		"uid": uid,
 		"world_time": world_time,
+		"blocks": BlockTable.merged(blocks_unknown),
 	}, true)
 	return d
 
 
+## Lit world.json. ERR_INVALID_DATA s'il est inutilisable : pas de seed, ou
+## table des blocs qui contredit ce jeu (block_conflicts, voir
+## BlockTable.check) ; le monde ne doit alors pas être ouvert.
 func from_dict(d: Dictionary) -> Error:
 	if not d.has("seed") or not str(d["seed"]).is_valid_int():
 		return ERR_INVALID_DATA
+	var table := BlockTable.check(d.get("blocks"))
+	block_conflicts = table["conflicts"]
+	if not table["ok"]:
+		push_warning("Monde « %s » : table des blocs incompatible avec cette version du jeu (%s). Monde non ouvert."
+			% [world_name, "; ".join(block_conflicts)])
+		return ERR_INVALID_DATA
+	blocks_unknown = table["unknown"]
 	_extra = SaveData.unknown_fields(d, KNOWN_KEYS)
 	world_seed = str(d["seed"]).to_int()
 	var s: Array = d.get("size", [WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE])
 	size = Vector3i(int(s[0]), int(s[1]), int(s[2]))
-	format_version = int(d.get("format_version", WS.SAVE_FORMAT_VERSION))
+	# Format 1 : sans table, ids dans les joueurs ; il passe au format 2 à
+	# la première écriture. Un format plus récent n'est jamais rabaissé.
+	var read_format := int(d.get("format_version", 1))
+	format_version = maxi(read_format, WS.SAVE_FORMAT_VERSION)
+	if read_format > WS.SAVE_FORMAT_VERSION:
+		push_warning("Monde « %s » au format de sauvegarde %d, jeu au format %d : ce qu'il a de plus récent est gardé tel quel."
+			% [world_name, read_format, WS.SAVE_FORMAT_VERSION])
 	worldgen_version = int(d.get("worldgen_version", WS.WORLDGEN_VERSION))
 	created_at = str(d.get("created_at", ""))
 	last_played_at = str(d.get("last_played_at", ""))

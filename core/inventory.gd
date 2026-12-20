@@ -59,11 +59,20 @@ func get_unknown() -> Dictionary:
 	return _unknown.duplicate()
 
 
-## Format d'échange (RPC et JSON) : clés en texte, car JSON n'a pas de clés
-## entières. Avec `with_unknown` (sauvegarde), les entrées inconnues lues
-## sont rendues telles quelles ; sans (envoi au joueur), seuls les blocs connus.
-func to_dict(with_unknown := true) -> Dictionary:
-	var d := _unknown.duplicate() if with_unknown else {}
+## Contenu à sauvegarder (fichier du joueur, format 2) : chaque bloc par sa
+## clé texte (« "waystone:stone": 12 », Blocks.text_key), plus les entrées
+## inconnues lues, intactes.
+func to_save() -> Dictionary:
+	var d := _unknown.duplicate()
+	for id: int in _counts:
+		d[Blocks.text_key(id)] = _counts[id]
+	return d
+
+
+## Contenu envoyé au joueur (RPC) : ids en texte (« "1": 12 »), seulement les
+## blocs connus. Inchangé depuis le jalon 2 : le réseau garde les ids.
+func to_network() -> Dictionary:
+	var d := {}
 	for id: int in _counts:
 		d[str(id)] = _counts[id]
 	return d
@@ -71,10 +80,10 @@ func to_dict(with_unknown := true) -> Dictionary:
 
 ## Remplace le contenu. Un bloc connu mais non stockable (eau, air…) ou une
 ## quantité nulle ou négative sont des données invalides : ignorés. Un bloc
-## s'écrit par son id (« "1": 5 ») ou par sa clé texte (« "waystone:stone":
-## 12 », format prévu pour une version suivante, voir Blocks.id_of_saved) :
-## si les deux formes sont là, on les additionne. Une clé qui n'est pas un
-## bloc connu (id inconnu, pack absent) est gardée telle quelle (voir to_dict).
+## s'écrit par son id (« "1": 5 », réseau et format 1) ou par sa clé texte
+## (« "waystone:stone": 12 », format 2, voir Blocks.id_of_saved) : si les deux
+## formes sont là, on les additionne. Une clé qui n'est pas un bloc connu (id
+## inconnu, pack absent) est gardée telle quelle (voir to_save).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
 	_unknown.clear()
