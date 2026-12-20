@@ -193,12 +193,8 @@ func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 			# qui est derrière (troncs) apparaîtraient à travers.
 			node.add_child(_make_instances(kind, kind, buffer, 0.0, _lod_distance, false))
 			node.add_child(_make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, _lod_distance, end))
-			# Ombre seule des boules proches, en version simple : remplace celle
-			# des boules fines loin du joueur (voir _set_chunk_shadows).
-			var proxy := _make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, 0.0, _lod_distance, false)
-			proxy.set_meta("shadow_proxy", true)
-			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-			node.add_child(proxy)
+			# L'ombre seule des boules proches (version simple) n'est ajoutée
+			# que dans les carrés où elle peut servir : voir _set_chunk_shadows.
 		else:
 			node.add_child(_make_instances(kind, kind, buffer, 0.0, end))
 	return node
@@ -240,15 +236,51 @@ func update_shadows() -> void:
 
 
 func _set_chunk_shadows(key: Vector2i, node: Node3D) -> void:
-	var near := _chebyshev(key, _shadow_center) <= _shadow_chunks
+	var ring := _chebyshev(key, _shadow_center)
+	var near := ring <= _shadow_chunks
 	var far_blob := PropMeshes.get_mesh(Kind.LEAF_BLOB_FAR)
+	var proxy: MultiMeshInstance3D = null
+	var far_blobs: MultiMeshInstance3D = null
 	for mmi: MultiMeshInstance3D in node.get_children():
 		if mmi.has_meta("shadow_proxy"):
-			mmi.visible = not near
+			proxy = mmi
 		elif SHADOW_KINDS.has(mmi.get_meta("kind")):
 			var on := near or mmi.multimesh.mesh == far_blob
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on \
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mmi.get_meta("kind") == Kind.LEAF_BLOB and mmi.multimesh.mesh == far_blob:
+				far_blobs = mmi
+	# Ombre seule des boules fines encore dessinées dans un carré éloigné : la
+	# version simple, entre 0 et leaf_lod_distance. Elle partage le MultiMesh
+	# des boules simples (pas de copie du tampon) et n'existe que dans les
+	# carrés où ces boules fines peuvent être à portée (shadow_proxy_needed).
+	var needed := far_blobs != null and shadow_proxy_needed(ring, _shadow_chunks, _lod_distance)
+	if needed and proxy == null:
+		proxy = MultiMeshInstance3D.new()
+		proxy.set_meta("kind", Kind.LEAF_BLOB)
+		proxy.set_meta("shadow_proxy", true)
+		proxy.multimesh = far_blobs.multimesh
+		proxy.material_override = far_blobs.material_override
+		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		proxy.visibility_range_begin = 0.0
+		proxy.visibility_range_end = _lod_distance
+		proxy.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		node.add_child(proxy)
+	elif not needed and proxy != null:
+		node.remove_child(proxy)
+		proxy.queue_free()
+
+
+## Vrai si, dans un carré à `ring` carrés (Tchebychev) de celui du joueur,
+## des boules fines peuvent être dessinées sans projeter d'ombre détaillée :
+## le carré est au-delà de `shadow_chunks` et le centre de la boîte de ses
+## boules (ce que Godot compare à leaf_lod_distance) peut être plus près que
+## `lod_distance`. Ce centre est au moins à (ring - 1) carrés du joueur, moins
+## le débord d'une couronne (WS.PROPS_CROWN_OVERHANG).
+static func shadow_proxy_needed(ring: int, shadow_chunks: int, lod_distance: float) -> bool:
+	if ring <= shadow_chunks:
+		return false
+	return float((ring - 1) * WS.PROPS_CHUNK) - WS.PROPS_CROWN_OVERHANG < lod_distance
 
 
 ## Nombre d'éléments affichés par sorte (PropMeshes.Kind -> nombre).

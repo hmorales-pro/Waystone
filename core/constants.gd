@@ -708,6 +708,11 @@ const LEAF_BLOB_RADIUS := 0.95
 const LEAF_BLOB_SCALE_MIN := 0.9
 const LEAF_BLOB_SCALE_MAX := 1.15
 const LEAF_BLOB_JITTER := 0.12
+## Débord (blocs) des boules de feuillage d'un carré hors de ses colonnes :
+## couronne d'un arbre dont le pied est au bord, plus un bloc (centre de la
+## boule et décalage). Sert à savoir jusqu'où des boules fines restent à
+## portée (SurfaceProps.shadow_proxy_needed).
+const PROPS_CROWN_OVERHANG := TREE_CROWN_RADIUS + 1.0
 ## Les blocs de feuilles s'effacent à moins de leaf_hide_distance blocs du
 ## joueur (QUALITY_PRESETS ; fondu tramé sur LEAF_HIDE_FADE blocs) : les
 ## boules de feuillage les remplacent. Doit rester sous props_radius ×

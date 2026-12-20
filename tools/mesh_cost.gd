@@ -116,7 +116,9 @@ func _measure_props(shape: WorldShape) -> void:
 						var d := eye.distance_to(_center(buffer))
 						var t := _drawn_triangles(kind, n, d, q, tri)
 						drawn += t
-						if not SurfaceProps.SHADOW_KINDS.has(kind):
+						# Au-delà de la portée des ombres du soleil, Godot ne garde pas
+						# l'élément dans la passe d'ombre.
+						if not SurfaceProps.SHADOW_KINDS.has(kind) or d > float(q["sun_shadow_distance"]):
 							continue
 						if near:
 							shadow += t

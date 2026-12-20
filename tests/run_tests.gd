@@ -843,6 +843,19 @@ func _test_quality_presets() -> void:
 	var low: Dictionary = WS.QUALITY_PRESETS[WS.QUALITY_LOW]
 	check(int(low["edge_samples"]) == 0 and int(low["ssao_quality"]) < 0 and not low["halo"] and not low["glow"],
 		"basse : ni arêtes, ni SSAO, ni halo, ni lueur")
+	# Ombre seule des boules (version simple) : seulement dans les carrés au-delà
+	# de props_shadow_chunks où des boules fines peuvent encore être à moins de
+	# leaf_lod_distance (centre de leur boîte au plus près : (anneau - 1)
+	# carrés moins le débord d'une couronne). Jamais en haute : les ombres
+	# détaillées couvrent déjà toute la portée des boules fines.
+	var expected_rings := {WS.QUALITY_LOW: [2], WS.QUALITY_MEDIUM: [3], WS.QUALITY_HIGH: []}
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		var rings := []
+		for ring in range(0, int(q["props_radius"]) + 2):
+			if SurfaceProps.shadow_proxy_needed(ring, int(q["props_shadow_chunks"]), float(q["leaf_lod_distance"])):
+				rings.append(ring)
+		check(rings == expected_rings[level], "%s : ombre seule des boules dans les anneaux %s" % [level, rings])
 	# Arguments de lancement : style et qualité ; valeur inconnue ignorée
 	# (avertissement), jamais d'erreur.
 	var d := VisualSettings.parse_args(PackedStringArray())
@@ -3757,19 +3770,44 @@ func _test_solo_surface_props() -> void:
 	var shadow_chunks: int = VisualSettings.get_value("props_shadow_chunks")
 	var here := SurfaceProps.chunk_key(floori(player.global_position.x), floori(player.global_position.z))
 	var far_mesh := PropMeshes.get_mesh(PropMeshes.Kind.LEAF_BLOB_FAR)
-	var counts := {"near": 0, "far": 0, "proxy": 0}
+	var lod: float = VisualSettings.get_value("leaf_lod_distance")
+	var eye: Vector3 = player.camera.global_position
+	var counts := {"near": 0, "far": 0, "proxy": 0, "proxy_in_range": 0}
 	var shadow_wrong := 0
+	# Carrés dont les boules fines, au-delà des ombres détaillées, sont à
+	# portée de dessin (centre de leur boîte à moins de leaf_lod_distance de
+	# la caméra) : chacun doit avoir son ombre seule.
+	var fine_in_range := {}
+	var proxy_keys := {}
+	var fine_blobs := 0
+	var bound_wrong := 0
 	for mmi in props.find_children("*", "MultiMeshInstance3D", true, false):
 		var k: Vector2i = mmi.get_parent().get_meta("key")
-		var near := maxi(absi(k.x - here.x), absi(k.y - here.y)) <= shadow_chunks
+		var ring := maxi(absi(k.x - here.x), absi(k.y - here.y))
+		var near := ring <= shadow_chunks
 		var casts: bool = mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var expected := false
+		var in_range: bool = (mmi.global_transform * mmi.get_aabb().get_center()).distance_to(eye) < lod
 		if mmi.has_meta("shadow_proxy"):
-			expected = not near
-			casts = mmi.visible and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			expected = SurfaceProps.shadow_proxy_needed(ring, shadow_chunks, lod)
+			casts = mmi.visible and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
+				and mmi.multimesh.mesh == far_mesh
+			proxy_keys[k] = true
 			if casts:
 				counts["proxy"] += 1
-		elif SurfaceProps.SHADOW_KINDS.has(mmi.get_meta("kind")):
+				if in_range:
+					counts["proxy_in_range"] += 1
+		elif mmi.get_meta("kind") == PropMeshes.Kind.LEAF_BLOB and mmi.multimesh.mesh != far_mesh:
+			fine_blobs += 1
+			if not near and in_range:
+				fine_in_range[k] = true
+			# Borne de shadow_proxy_needed : centre de la boîte au moins à
+			# (anneau - 1) carrés du joueur, moins le débord d'une couronne.
+			var c: Vector3 = mmi.global_transform * mmi.get_aabb().get_center()
+			var flat := Vector2(c.x - player.global_position.x, c.z - player.global_position.z).length()
+			if flat < float((ring - 1) * WS.PROPS_CHUNK) - WS.PROPS_CROWN_OVERHANG:
+				bound_wrong += 1
+		if not mmi.has_meta("shadow_proxy") and SurfaceProps.SHADOW_KINDS.has(mmi.get_meta("kind")):
 			expected = near or mmi.multimesh.mesh == far_mesh
 			if casts:
 				counts["near" if near else "far"] += 1
@@ -3777,6 +3815,14 @@ func _test_solo_surface_props() -> void:
 			shadow_wrong += 1
 	check(counts["near"] > 0 and counts["proxy"] > 0 and shadow_wrong == 0,
 		"ombres : détaillées près du joueur, simples au-delà (%s, %d erreurs)" % [counts, shadow_wrong])
+	var missing := 0
+	for k: Vector2i in fine_in_range:
+		if not proxy_keys.has(k):
+			missing += 1
+	check(missing == 0, "ombre seule là où des boules fines sont à portée hors des ombres détaillées"
+		+ " (%d à portée, %d manquantes)" % [counts["proxy_in_range"], missing])
+	check(fine_blobs > 0 and bound_wrong == 0,
+		"boules fines : centre de la boîte au-delà de la borne de l'ombre seule (%d/%d)" % [bound_wrong, fine_blobs])
 	# Une colonne avec un élément, à portée, hors de toute base.
 	var me := WS.SERVER_PEER_ID
 	var p := Vector3i(player.global_position.floor())

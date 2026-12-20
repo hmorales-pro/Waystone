@@ -102,9 +102,15 @@ le réglage bas si l'image saccade.
 **Ombres des éléments au-delà de quelques carrés.** À moins de
 `props_shadow_chunks` carrés du joueur, les éléments projettent leur ombre en
 détail (`SurfaceProps.update_shadows`, par carré). Au-delà, les boules de
-feuillage projettent celle de leur version simple (20 faces au lieu de 80,
-un `MultiMesh` en « ombre seule »), les roseaux et les troncs à pans aucune
-(le bloc de bois a déjà la sienne). La boule simple est à l'intérieur de la
+feuillage projettent celle de leur version simple (20 faces au lieu de 80),
+les roseaux et les troncs à pans aucune (le bloc de bois a déjà la sienne).
+Les boules fines (à moins de `leaf_lod_distance` du centre de la boîte de
+leur carré) n'ont alors pas d'ombre : une « ombre seule » de la version
+simple les remplace, qui partage le `MultiMesh` des boules simples, et
+seulement dans l'anneau de carrés où ce cas peut arriver
+(`SurfaceProps.shadow_proxy_needed` : l'anneau 2 en basse, 3 en moyenne,
+aucun en haute, où les ombres détaillées couvrent toute la portée des boules
+fines). La boule simple est à l'intérieur de la
 boule fine : son ombre ne la tache pas. Essai écarté : laisser les blocs de
 feuilles (cubes) projeter l'ombre au loin ; leurs coins dépassent des boules
 et y faisaient des taches sombres.
@@ -168,14 +174,15 @@ godot --headless --path . -s tools/mesh_cost.gd -- --seed=123456789
 **Éléments décoratifs** (moyenne sur 12 points de vue sur la terre ferme,
 tous les carrés calculés autour du joueur ; triangles dessinés selon les
 distances de dessin, sur un tour complet : la caméra n'en voit qu'une
-partie) :
+partie ; dans la passe d'ombre, seulement ceux à portée des ombres du
+soleil, `sun_shadow_distance`) :
 
 | | basse | moyenne | haute |
 |---|---|---|---|
 | Carrés calculés | 81 | 121 | 169 |
 | Éléments | 10 979 | 19 802 | 33 466 |
 | Triangles dessinés | 197 000 | 384 000 | 598 000 |
-| Triangles dans la passe d'ombre | 113 000 | 216 000 | 362 000 |
+| Triangles dans la passe d'ombre | 87 000 | 216 000 | 360 000 |
 | Calcul d'un carré (thread, un cœur) | 2,6 ms | 3,5 ms | 3,8 ms |
 
 Lecture :
