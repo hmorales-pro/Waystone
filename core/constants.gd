@@ -518,7 +518,7 @@ const STYLE_RIPPLE_STRENGTH := 0.035
 ## Boue : flaques (échelle du bruit, seuil, assombrissement, rugosité).
 const STYLE_WET_SCALE := 0.12
 const STYLE_WET_THRESHOLD := 0.55
-const STYLE_WET_DARKEN := 0.35
+const STYLE_WET_DARKEN := 0.25
 const STYLE_WET_ROUGHNESS := 0.25
 ## Biseau simulé des blocs construits : largeur (fraction du bloc) et pente.
 const STYLE_BEVEL_WIDTH := 0.12
