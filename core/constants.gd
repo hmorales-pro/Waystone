@@ -468,6 +468,169 @@ const BIOME_ANNOUNCE_DELAY := 3.0
 ## pour les voir la nuit, pas assez pour les blanchir en plein jour.
 const EMISSIVE_ENERGY := 0.3
 
+# --- Style mid-poly (jalon 7, approche C « détails et végétation ») -------------
+# Purement visuel, côté client : les blocs, les collisions, la visée, le
+# serveur et la génération ne changent pas. Désactiver MIDPOLY_STYLE rend
+# l'ancien style (couleurs unies à grain), pour comparer.
+
+## Active le style mid-poly (shaders du terrain et de l'eau, éléments
+## décoratifs, arêtes adoucies, lumière).
+const MIDPOLY_STYLE := true
+## Éléments décoratifs (herbes, fougères, roseaux, cailloux, feuillage arrondi).
+const MIDPOLY_PROPS := true
+## Arêtes du relief soulignées à l'écran (passe plein écran).
+const MIDPOLY_EDGES := true
+
+## Texture de bruit partagée (variations de couleur) : côté en pixels, graine
+## fixe (même image partout), fréquence et octaves.
+const STYLE_NOISE_SIZE := 256
+const STYLE_NOISE_SEED := 7
+const STYLE_NOISE_FREQUENCY := 0.02
+const STYLE_NOISE_OCTAVES := 3
+## Échelles du bruit dans le monde (répétitions par bloc) : grandes taches de
+## teinte (~40 blocs) et petites taches claires / sombres (~4 blocs).
+const STYLE_LARGE_SCALE := 0.025
+const STYLE_SMALL_SCALE := 0.23
+## Force des variations : luminosité (±) et teinte (mélange vers les teintes
+## chaude et froide).
+const STYLE_VALUE_VARIATION := 0.09
+const STYLE_HUE_VARIATION := 0.35
+const STYLE_WARM_TINT := Color(0.56, 0.52, 0.40)
+const STYLE_COOL_TINT := Color(0.44, 0.50, 0.52)
+## Force des variations par sorte de bloc : naturel, construit, neige.
+const STYLE_VARIATION_NATURAL := 1.0
+const STYLE_VARIATION_BUILT := 0.35
+const STYLE_VARIATION_SNOW := 0.4
+## Bordure d'herbe sur les côtés : hauteur moyenne (fraction du bloc), ondulation,
+## fréquence le long de la face.
+const STYLE_GRASS_BAND := 0.3
+const STYLE_GRASS_WAVE := 0.22
+const STYLE_GRASS_WAVE_SCALE := 0.9
+## Strates de la roche : fréquence (radians par bloc) et contraste.
+const STYLE_STRATA_SCALE := 5.0
+const STYLE_STRATA_STRENGTH := 0.06
+## Feuillage : taches claires / sombres (fréquence, contraste).
+const STYLE_LEAF_SCALE := 0.6
+const STYLE_LEAF_STRENGTH := 0.18
+## Sable : rides (radians par bloc, contraste).
+const STYLE_RIPPLE_FREQUENCY := 9.0
+const STYLE_RIPPLE_STRENGTH := 0.035
+## Boue : flaques (échelle du bruit, seuil, assombrissement, rugosité).
+const STYLE_WET_SCALE := 0.12
+const STYLE_WET_THRESHOLD := 0.55
+const STYLE_WET_DARKEN := 0.35
+const STYLE_WET_ROUGHNESS := 0.25
+## Biseau simulé des blocs construits : largeur (fraction du bloc) et pente.
+const STYLE_BEVEL_WIDTH := 0.12
+const STYLE_BEVEL_TILT := 0.8
+## Occlusion ambiante du mesher gardée (0 : aucune, 1 : toute).
+const STYLE_AO_STRENGTH := 0.85
+const STYLE_ROUGHNESS := 0.92
+const STYLE_SPECULAR := 0.25
+
+## Eau : couleurs (rive, large, écume), opacités, épaisseur (blocs) où la
+## couleur atteint celle du large, largeur de l'écume (blocs).
+const WATER_SHALLOW_COLOR := Color("4fc4c0")
+const WATER_DEEP_COLOR := Color("1d4f8c")
+const WATER_FOAM_COLOR := Color("eaf6f5")
+const WATER_SHALLOW_ALPHA := 0.45
+const WATER_DEEP_ALPHA := 0.88
+const WATER_DEPTH_FADE := 6.0
+const WATER_FOAM_WIDTH := 0.35
+## Vaguelettes (normales) : échelle (répétitions par bloc), vitesse, force.
+const WATER_WAVE_SCALE := 0.06
+const WATER_WAVE_SPEED := 0.02
+const WATER_NORMAL_STRENGTH := 0.6
+## Relief des cartes de normales des vaguelettes (Image.bump_map_to_normal_map).
+const WATER_BUMP_SCALE := 6.0
+## Houle des faces du dessus : hauteur (blocs), échelle, vitesse.
+const WATER_SWELL_HEIGHT := 0.05
+const WATER_SWELL_SCALE := 0.35
+const WATER_SWELL_SPEED := 1.2
+const WATER_FRESNEL_POWER := 4.0
+const WATER_ROUGHNESS := 0.06
+const WATER_SPECULAR := 0.6
+
+## Arêtes à l'écran : largeur (blocs), plafond (pixels), éclaircissement des
+## arêtes saillantes, assombrissement des creux, seuil d'écart des normales
+## (cosinus), distance où l'effet s'éteint, atténuation sous l'eau.
+const EDGE_WIDTH := 0.14
+const EDGE_MAX_PIXELS := 14.0
+const EDGE_CONVEX_LIGHT := 0.35
+const EDGE_CONCAVE_DARK := 0.25
+const EDGE_NORMAL_THRESHOLD := 0.8
+const EDGE_FADE_DISTANCE := 90.0
+const EDGE_UNDERWATER_FACTOR := 0.3
+
+## Éléments décoratifs : chunks de PROPS_CHUNK colonnes de côté, gardés à
+## moins de PROPS_RADIUS chunks (Tchebychev) du joueur, au plus
+## PROPS_BUILDS_PER_FRAME calculs lancés par image, retirés au-delà de
+## PROPS_RADIUS + 1.
+const PROPS_CHUNK := 16
+const PROPS_RADIUS := 6
+const PROPS_BUILDS_PER_FRAME := 2
+## Distances (blocs) au-delà desquelles les éléments ne sont plus dessinés :
+## petits (herbes, fleurs, champignons, cailloux de plage), moyens (fougères,
+## roseaux, rochers) et arbres habillés (boules de feuillage, troncs).
+const PROPS_SMALL_VISIBILITY := 40.0
+const PROPS_MEDIUM_VISIBILITY := 64.0
+const PROPS_TREE_VISIBILITY := 112.0
+## Au-delà de cette distance (blocs), les boules de feuillage passent à leur
+## version simple (20 faces au lieu de 80).
+const PROPS_LOD_DISTANCE := 32.0
+## Graine dérivée pour les éléments décoratifs (sel de WorldShape.derive_seed).
+const PROPS_SEED_SALT := 7001
+## Densités (pour mille colonnes) par sol.
+const PROPS_GRASS_TUFT_PER_MILLE := 420
+const PROPS_FLOWER_PER_MILLE := 45
+const PROPS_FERN_PER_MILLE := 220
+const PROPS_ROCK_PER_MILLE := 25
+const PROPS_MOUNTAIN_ROCK_PER_MILLE := 90
+const PROPS_PEBBLE_PER_MILLE := 40
+const PROPS_REED_PER_MILLE := 300
+const PROPS_MUSHROOM_PER_MILLE := 18
+## Décalage maximal d'un élément dans sa colonne (blocs) et échelle (min, max).
+const PROPS_JITTER := 0.3
+const PROPS_SCALE_MIN := 0.75
+const PROPS_SCALE_MAX := 1.25
+## Boules de feuillage autour de chaque bloc de feuilles naturel : rayon (blocs)
+## et variation d'échelle, décalage maximal.
+const LEAF_BLOB_RADIUS := 0.95
+const LEAF_BLOB_SCALE_MIN := 0.9
+const LEAF_BLOB_SCALE_MAX := 1.15
+const LEAF_BLOB_JITTER := 0.12
+## Les blocs de feuilles s'effacent à moins de LEAF_HIDE_DISTANCE blocs du
+## joueur (fondu tramé sur LEAF_HIDE_FADE blocs) : les boules de feuillage
+## les remplacent. Doit rester sous PROPS_RADIUS × PROPS_CHUNK moins le rayon
+## d'une couronne (l'arbre est alors toujours calculé).
+const LEAF_HIDE_DISTANCE := 88.0
+const LEAF_HIDE_FADE := 4.0
+## Vent : amplitude (blocs, à la pointe), vitesse, échelle spatiale.
+const PROPS_SWAY_AMOUNT := 0.06
+const PROPS_SWAY_SPEED := 1.6
+const PROPS_SWAY_SCALE := 0.35
+const PROPS_HUE_VARIATION := 0.3
+const PROPS_UP_NORMAL_BLEND := 0.6
+const PROPS_SPECULAR := 0.05
+## Luminosité par instance (min, max) : chaque touffe un peu différente.
+const PROPS_BRIGHTNESS_MIN := 0.85
+const PROPS_BRIGHTNESS_MAX := 1.12
+
+## Lumière du style : couleur du soleil haut (chaude), occlusion ambiante
+## d'écran (rayon en blocs, intensité), lueur (seuil, intensité), exposition.
+const MIDPOLY_SUN_HIGH_COLOR := Color("fff0d6")
+const MIDPOLY_SSAO_RADIUS := 1.2
+const MIDPOLY_SSAO_INTENSITY := 1.6
+const MIDPOLY_GLOW_THRESHOLD := 1.1
+const MIDPOLY_GLOW_INTENSITY := 0.35
+const MIDPOLY_EXPOSURE := 0.95
+const MIDPOLY_SHADOW_BLUR := 1.5
+## Lumière ambiante (ciel) renforcée : les ombres restent colorées, pas noires.
+const MIDPOLY_AMBIENT_FACTOR := 1.25
+## Ambiance de jour : couleur propre (chaude) et part du ciel (bleu) réduite.
+const MIDPOLY_DAY_AMBIENT_COLOR := Color("a39d8f")
+const MIDPOLY_DAY_SKY_CONTRIBUTION := 0.35
+
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2
 const NICKNAME_MAX_LENGTH := 16

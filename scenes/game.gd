@@ -35,12 +35,16 @@ var _base_labels := {} # id -> Label3D
 ## WorldShape.fingerprint).
 var terrain_matches_host := true
 var _leaving := false
+## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
+var surface_props: SurfaceProps
 
 
 func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
+	if WS.MIDPOLY_STYLE:
+		_setup_midpoly()
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed)
 		if err != OK:
@@ -309,6 +313,16 @@ func _update_edge_fog() -> void:
 	env.fog_density = lerpf(WS.EDGE_FOG_DENSITY, WS.FOG_DENSITY, edge)
 
 
+## Style mid-poly (jalon 7) : lumière, éléments décoratifs. Purement visuel.
+func _setup_midpoly() -> void:
+	MidPolyStyle.apply_environment($WorldEnvironment.environment, $Sun)
+	if WS.MIDPOLY_PROPS:
+		surface_props = SurfaceProps.new()
+		surface_props.name = "SurfaceProps"
+		surface_props.world = world
+		add_child(surface_props)
+
+
 # --- Joueur local -----------------------------------------------------------------
 
 func _spawn_local_player(at: Vector3) -> void:
@@ -325,6 +339,10 @@ func _spawn_local_player(at: Vector3) -> void:
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
 	block_lights.player = local_player
+	if surface_props != null:
+		surface_props.player = local_player
+	if WS.MIDPOLY_STYLE and WS.MIDPOLY_EDGES:
+		local_player.camera.add_child(MidPolyStyle.make_edge_overlay())
 	hud.nickname = Session.get_nickname()
 	hud.bases = bases
 	hud.home_base_getter = func() -> int: return home_base

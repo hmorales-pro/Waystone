@@ -51,7 +51,7 @@ func build_mesh() -> Mesh:
 		buffer.set_voxel(_blocks[c], p.x, p.y, p.z, VoxelBuffer.CHANNEL_TYPE)
 	var mesher := VoxelMesherBlocky.new()
 	mesher.library = BlockLibrary.get_shared_library()
-	var mesh := mesher.build_mesh(buffer, BlockLibrary.get_shared_materials())
+	var mesh := mesher.build_mesh(buffer, BlockLibrary.get_structure_materials())
 	return mesh
 
 

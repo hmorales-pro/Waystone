@@ -75,7 +75,8 @@ func apply() -> void:
 		sun.light_energy = energy
 		sun.visible = energy > 0.0
 		sun.shadow_enabled = daylight >= WS.SHADOW_MIN_DAYLIGHT
-		sun.light_color = WS.SUN_LOW_COLOR.lerp(WS.SUN_HIGH_COLOR,
+		var high := WS.MIDPOLY_SUN_HIGH_COLOR if WS.MIDPOLY_STYLE else WS.SUN_HIGH_COLOR
+		sun.light_color = WS.SUN_LOW_COLOR.lerp(high,
 			clampf(elevation / WS.SUN_WHITE_ELEVATION, 0.0, 1.0))
 	if moon != null:
 		var moon_energy := DayCycle.moon_energy(time)
@@ -99,12 +100,21 @@ func _apply_environment(env: Environment) -> void:
 		mat.ground_bottom_color = top
 		mat.ground_horizon_color = horizon
 	env.fog_light_color = horizon
-	env.ambient_light_energy = DayCycle.ambient_energy(time)
+	env.ambient_light_energy = DayCycle.ambient_energy(time) * ambient_factor()
 	# Couleur d'ambiance de nuit tant que le soleil n'éclaire pas : le sol
 	# reste lisible au crépuscule (le ciel y est déjà presque celui du jour).
 	var night := DayCycle.night_factor(time)
-	env.ambient_light_color = WS.DAY_AMBIENT_COLOR.lerp(WS.NIGHT_AMBIENT_COLOR, night)
-	env.ambient_light_sky_contribution = lerpf(WS.DAY_SKY_CONTRIBUTION, WS.NIGHT_SKY_CONTRIBUTION, night)
+	# Style mid-poly : ambiance de jour plus chaude et moins tirée du ciel
+	# (sinon les ombres virent au bleu).
+	var day_color := WS.MIDPOLY_DAY_AMBIENT_COLOR if WS.MIDPOLY_STYLE else WS.DAY_AMBIENT_COLOR
+	var day_sky := WS.MIDPOLY_DAY_SKY_CONTRIBUTION if WS.MIDPOLY_STYLE else WS.DAY_SKY_CONTRIBUTION
+	env.ambient_light_color = day_color.lerp(WS.NIGHT_AMBIENT_COLOR, night)
+	env.ambient_light_sky_contribution = lerpf(day_sky, WS.NIGHT_SKY_CONTRIBUTION, night)
+
+
+## Renfort de la lumière ambiante (style mid-poly, jalon 7 ; 1 sinon).
+static func ambient_factor() -> float:
+	return WS.MIDPOLY_AMBIENT_FACTOR if WS.MIDPOLY_STYLE else 1.0
 
 
 ## Annonce le lever du soleil et la tombée de la nuit, une fois par passage

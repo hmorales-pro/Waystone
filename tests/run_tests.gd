@@ -66,6 +66,8 @@ func _run() -> void:
 	_test("sauvegarde des chunks modifiés", _test_chunk_save)
 	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
 	_test("carte : image du relief", _test_map_image)
+	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
+	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -85,6 +87,7 @@ func _run() -> void:
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
 	await _test_async("cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde", _test_solo_time)
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
+	await _test_async("style mid-poly : l'élément disparaît quand on casse le bloc dessous", _test_solo_surface_props)
 	_stop_game()
 
 	print("")
@@ -739,12 +742,132 @@ func _test_block_ids() -> void:
 	check(dark > 0, "mouchetures sur le charbon")
 	var lib := BlockLibrary.get_shared_library()
 	check(lib.models.size() == Blocks.COUNT, "un modèle par bloc")
-	var moss_mat := lib.models[Blocks.GLOWMOSS].get_material_override(0) as StandardMaterial3D
-	var grass_mat := lib.models[Blocks.GRASS].get_material_override(0) as StandardMaterial3D
-	check(moss_mat != null and moss_mat.emission_enabled and not grass_mat.emission_enabled, "matériau émissif")
+	var moss_mat := lib.models[Blocks.GLOWMOSS].get_material_override(0)
+	var grass_mat := lib.models[Blocks.GRASS].get_material_override(0)
+	check(moss_mat != null and MidPolyStyle.material_glows(moss_mat) and not MidPolyStyle.material_glows(grass_mat),
+		"matériau émissif")
 	var glass_mat := lib.models[Blocks.GLASS].get_material_override(0) as StandardMaterial3D
 	check(glass_mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and Blocks.is_solid(Blocks.GLASS),
 		"verre transparent et solide")
+
+
+func _test_midpoly_materials() -> void:
+	# Paramètres par tuile : les côtés d'herbe ondulent, les feuilles et la roche
+	# ont leur sorte, les blocs à motif le gardent, les blocs construits sont biseautés.
+	var params := MidPolyStyle.build_tile_params()
+	check(params.get_width() == BlockLibrary.ATLAS_TILES, "une texel par tuile")
+	var kind_of := func(t: Vector2i) -> int: return roundi(params.get_pixelv(t).b * 255.0)
+	check(kind_of.call(BlockLibrary.TILE_GRASS_SIDE) == MidPolyStyle.KIND_GRASS_SIDE, "côté d'herbe")
+	check(kind_of.call(BlockLibrary.base_tile(Blocks.LEAVES)) == MidPolyStyle.KIND_LEAVES, "feuillage")
+	check(kind_of.call(BlockLibrary.base_tile(Blocks.STONE)) == MidPolyStyle.KIND_ROCK, "roche")
+	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.COAL_ORE)).r > 0.5, "le charbon garde ses mouchetures")
+	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.GRASS)).r < 0.5, "l'herbe perd le grain")
+	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.BRICKS)).g >= 0.5
+		and params.get_pixelv(BlockLibrary.base_tile(Blocks.DIRT)).g < 0.5, "biseau : construit partout, relief sur les côtés")
+	# Les matériaux du radeau suivent son maillage (pas le monde), sans effacement.
+	for mat in BlockLibrary.get_structure_materials():
+		if mat is ShaderMaterial and (mat as ShaderMaterial).shader != MidPolyStyle.WATER_SHADER:
+			check((mat as ShaderMaterial).get_shader_parameter("use_model_space") == true
+				and (mat as ShaderMaterial).shader != MidPolyStyle.LEAVES_SHADER, "radeau : motif attaché au maillage")
+	# Les feuilles effacées près du joueur sont toujours remplacées : la zone
+	# effacée (plus une couronne) tient dans les carrés calculés.
+	var crown := WS.TREE_CROWN_RADIUS * sqrt(2.0) + 1.0
+	check(WS.LEAF_HIDE_DISTANCE + crown <= WS.PROPS_RADIUS * WS.PROPS_CHUNK, "zone effacée < carrés calculés")
+	check(WS.LEAF_HIDE_DISTANCE < WS.PROPS_TREE_VISIBILITY, "boules visibles au-delà de la zone effacée")
+
+
+func _test_surface_props() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var prop_seed := WorldShape.derive_seed(TEST_SEED, WS.PROPS_SEED_SALT)
+	var spawn := shape.find_spawn_point()
+	var key := SurfaceProps.chunk_key(floori(spawn.x), floori(spawn.z))
+	# Déterministe : deux calculs donnent les mêmes tampons.
+	var found_tree := false
+	var keys: Array[Vector2i] = []
+	for dz in range(-4, 5):
+		for dx in range(-4, 5):
+			keys.append(key + Vector2i(dx, dz) * 3)
+	var total := 0
+	var bad_support := 0
+	var tree_key := Vector2i.ZERO
+	for k in keys:
+		var a := SurfaceProps.plan_chunk(shape, edits, prop_seed, k)
+		var b := SurfaceProps.plan_chunk(shape, edits, prop_seed, k)
+		check(a == b, "carré %s : même résultat deux fois" % k)
+		if a.has(PropMeshes.Kind.LEAF_BLOB) and not found_tree:
+			found_tree = true
+			tree_key = k
+		# Chaque élément au sol est posé sur le dessus d'origine, avec de l'air au-dessus.
+		for z in range(k.y * WS.PROPS_CHUNK, (k.y + 1) * WS.PROPS_CHUNK):
+			for x in range(k.x * WS.PROPS_CHUNK, (k.x + 1) * WS.PROPS_CHUNK):
+				var p := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+				if p.is_empty():
+					continue
+				total += 1
+				var col := shape.column(x, z)
+				var t: Transform3D = p["transform"]
+				if shape.block_at(x, col.x - 1, z) != col.z or shape.block_at(x, col.x, z) != Blocks.AIR \
+						or not is_equal_approx(t.origin.y, float(col.x)) or floori(t.origin.x) != x or floori(t.origin.z) != z:
+					bad_support += 1
+	check(total > 100, "des éléments au sol (%d)" % total)
+	check(bad_support == 0, "%d élément(s) mal posé(s)" % bad_support)
+	check(found_tree, "au moins un arbre habillé")
+	# Casser le bloc dessous, ou poser un bloc dessus, retire l'élément.
+	var removed := 0
+	var tried := 0
+	for x in range(floori(spawn.x) - 20, floori(spawn.x) + 20):
+		if tried >= 6:
+			break
+		var z := floori(spawn.z)
+		if SurfaceProps.plan_column(shape, edits, prop_seed, x, z).is_empty():
+			continue
+		tried += 1
+		var col := shape.column(x, z)
+		var ground := Vector3i(x, col.x - 1, z)
+		if tried % 2 == 0:
+			edits.set_block(ground, Blocks.AIR, col.z)
+		else:
+			edits.set_block(ground + Vector3i.UP, Blocks.STONE, Blocks.AIR)
+		if SurfaceProps.plan_column(shape, edits, prop_seed, x, z).is_empty():
+			removed += 1
+	check(tried > 0 and removed == tried, "éléments retirés : %d / %d" % [removed, tried])
+	# Arbre : casser une feuille retire sa boule ; casser le tronc, ses pans.
+	if found_tree:
+		var before := SurfaceProps.plan_chunk(shape, edits, prop_seed, tree_key)
+		var x0 := tree_key.x * WS.PROPS_CHUNK
+		var z0 := tree_key.y * WS.PROPS_CHUNK
+		var broken := 0
+		for cz in range(WorldFeatures.cell_of(z0, WS.TREE_CELL), WorldFeatures.cell_of(z0 + WS.PROPS_CHUNK - 1, WS.TREE_CELL) + 1):
+			for cx in range(WorldFeatures.cell_of(x0, WS.TREE_CELL), WorldFeatures.cell_of(x0 + WS.PROPS_CHUNK - 1, WS.TREE_CELL) + 1):
+				var cell := WorldFeatures.tree_cell(shape, cx, cz)
+				if cell.w == 0 or cell.x < x0 or cell.x >= x0 + WS.PROPS_CHUNK or cell.y < z0 or cell.y >= z0 + WS.PROPS_CHUNK:
+					continue
+				# Tout l'arbre : bois et feuilles.
+				for y in range(cell.z, cell.w + 1):
+					for dz in range(-WS.TREE_CROWN_RADIUS, WS.TREE_CROWN_RADIUS + 1):
+						for dx in range(-WS.TREE_CROWN_RADIUS, WS.TREE_CROWN_RADIUS + 1):
+							var pos := Vector3i(cell.x + dx, y, cell.y + dz)
+							var natural := shape.block_at(pos.x, pos.y, pos.z)
+							if natural == Blocks.LEAVES or natural == Blocks.LOG:
+								edits.set_block(pos, Blocks.AIR, natural)
+								broken += 1
+		var after := SurfaceProps.plan_chunk(shape, edits, prop_seed, tree_key)
+		check(broken > 0 and not after.has(PropMeshes.Kind.LEAF_BLOB) and not after.has(PropMeshes.Kind.TRUNK)
+			and before.has(PropMeshes.Kind.TRUNK_BASE) and not after.has(PropMeshes.Kind.TRUNK_BASE),
+			"arbres abattus : plus de feuillage ni de tronc décoratifs")
+		# Une feuille posée par un joueur reçoit sa boule.
+		var placed := Vector3i(x0 + 3, WS.SEA_LEVEL + 40, z0 + 3)
+		edits.set_block(placed, Blocks.LEAVES, shape.block_at(placed.x, placed.y, placed.z))
+		var with_leaf := SurfaceProps.plan_chunk(shape, edits, prop_seed, tree_key)
+		check(with_leaf.get(PropMeshes.Kind.LEAF_BLOB, PackedFloat32Array()).size() == SurfaceProps.FLOATS_PER_INSTANCE,
+			"feuille posée : une boule")
+	# Les nœuds construits n'ont aucune collision (purement visuels).
+	var props := SurfaceProps.new()
+	var node := props._make_chunk_node(key, SurfaceProps.plan_chunk(shape, ChunkEdits.new(), prop_seed, key))
+	var colliders := node.find_children("*", "CollisionObject3D", true, false)
+	check(node.get_child_count() > 0 and colliders.is_empty(), "éléments sans collision")
+	props.free()
 
 
 func _test_world_save() -> void:
@@ -3106,7 +3229,7 @@ func _test_solo_time() -> void:
 	check(not _game.get_node("Sun").visible and _game.get_node("Moon").visible
 		and is_equal_approx(_game.get_node("Moon").light_energy, WS.MOON_ENERGY), "soleil couché, lune levée")
 	var env: Environment = _game.get_node("WorldEnvironment").environment
-	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
+	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT * SkyController.ambient_factor()), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
 	var mat := env.sky.sky_material as ProceduralSkyMaterial
 	check(mat.sky_top_color.get_luminance() < WS.SKY_DAY_TOP.get_luminance() * 0.5
 		and env.fog_light_color == mat.sky_horizon_color, "ciel de nuit, brouillard de la couleur de l'horizon")
@@ -3137,7 +3260,7 @@ func _test_solo_time() -> void:
 	check(sky.daylight == 1.0 and not sky.is_night() and _game.get_node("Sun").visible
 		and not _game.get_node("Moon").visible, "plein jour : soleil, pas de lune")
 	check(_count_notifications(SkyController.DAWN_TEXT) == rises + 1, "« Le soleil se lève » annoncé une fois")
-	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT), "ambiance de jour")
+	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor()), "ambiance de jour")
 	server.set_world_time(-5.0)
 	check(server.world_time >= 0.0, "heure négative refusée")
 
@@ -3158,6 +3281,48 @@ func _test_solo_time() -> void:
 	check(_game.server.world_time >= saved and _game.server.world_time - saved < 0.01,
 		"le monde reprend à son heure (%f)" % _game.server.world_time)
 	check(absf(_game.sky.time - _game.server.world_time) < WS.TIME_SNAP, "le client la reçoit à l'arrivée")
+
+
+func _test_solo_surface_props() -> void:
+	if not (WS.MIDPOLY_STYLE and WS.MIDPOLY_PROPS):
+		return
+	var props: SurfaceProps = _game.surface_props
+	check(props != null, "éléments décoratifs actifs")
+	if props == null:
+		return
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var waited := 0
+	while (props.get_chunk_count() < 9 or not props.is_idle()) and waited < 600:
+		await process_frame
+		waited += 1
+	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	# Une colonne avec un élément, à portée, hors de toute base.
+	var me := WS.SERVER_PEER_ID
+	var p := Vector3i(player.global_position.floor())
+	var target := Vector3i(-1, -1, -1)
+	for r in range(1, 5):
+		for dx in range(-r, r + 1):
+			for dz: int in [-r, r]:
+				if target.x >= 0:
+					continue
+				var x := p.x + dx
+				var z := p.z + dz
+				if props.has_ground_prop_at(x, z) and server.bases.base_at(x, z) == null:
+					target = Vector3i(x, world.shape.surface_height(x, z) - 1, z)
+	check(target.x >= 0, "un élément près du joueur")
+	if target.x < 0:
+		return
+	server.handle_break(me, target)
+	await _frames(2)
+	check(world.get_block(target) == Blocks.AIR, "bloc dessous cassé")
+	waited = 0
+	while props.has_ground_prop_at(target.x, target.z) and waited < 120:
+		await process_frame
+		waited += 1
+	check(not props.has_ground_prop_at(target.x, target.z), "l'élément a disparu (%d images)" % waited)
+	check(waited <= 10, "et vite (%d images)" % waited)
 
 
 func _test_block_lights() -> void:

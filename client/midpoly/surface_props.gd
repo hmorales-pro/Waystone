@@ -1,0 +1,440 @@
+class_name SurfaceProps
+extends Node3D
+## Éléments décoratifs mid-poly autour du joueur local (jalon 7, approche C) :
+## touffes d'herbe, fleurs, fougères, champignons, roseaux, cailloux, et
+## arbres habillés (boules de feuillage autour des feuilles, tronc à pans).
+##
+## Purement visuel et côté client : ni collision, ni visée (le raycast de
+## Voxel Tools ne voit que les blocs), ni serveur. Chaque élément est une
+## fonction pure de la seed et des coordonnées entières (WorldFeatures.hash2),
+## comme le relief : tous les joueurs voient les mêmes.
+##
+## Un élément n'existe que sur un bloc NATUREL intact : le dessus d'origine de
+## la colonne, avec de l'air au-dessus (et, pour les arbres, leurs blocs de
+## bois et de feuilles encore en place). Les modifications du monde
+## (ChunkEdits) sont lues à chaque construction : casser le bloc dessous, ou
+## poser un bloc dessus, fait disparaître l'élément (le chunk est reconstruit).
+##
+## Le monde est découpé en carrés de WS.PROPS_CHUNK colonnes ; chacun reçoit
+## un MultiMeshInstance3D par sorte d'élément. Le calcul (plan_chunk) tourne
+## dans un thread (WorkerThreadPool) : il ne lit que la seed et les
+## modifications (thread-safe), jamais les nœuds.
+
+const Kind := PropMeshes.Kind
+## Floats par instance dans le tampon d'un MultiMesh : transformation 3 × 4,
+## puis donnée personnalisée (couleur de l'instance, luminosité).
+const FLOATS_PER_INSTANCE := 16
+## Sortes dessinées seulement de près (WS.PROPS_SMALL_VISIBILITY ; les arbres
+## habillés jusqu'à WS.PROPS_TREE_VISIBILITY, le reste WS.PROPS_MEDIUM_VISIBILITY).
+const SMALL_KINDS: Array[int] = [Kind.GRASS, Kind.FLOWER, Kind.MUSHROOM, Kind.PEBBLES]
+## Sortes qui projettent une ombre.
+const SHADOW_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE, Kind.REED]
+## Sortes qui habillent les arbres (pas posées au sol d'une colonne).
+const TREE_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE]
+## Couleurs possibles des pétales et des chapeaux de champignons.
+const FLOWER_COLORS: Array[Color] = [Color("f2f0ea"), Color("e86a8c"), Color("f5c542"), Color("9b7be0"),
+	Color("f08a4b")]
+const MUSHROOM_COLORS: Array[Color] = [Color("c8452f"), Color("a8743e"), Color("d9b98a")]
+
+@export var world: World
+## Joueur local (posé par la partie à son apparition).
+var player: Node3D
+
+## Carrés affichés : Vector2i -> Node3D (un MultiMeshInstance3D par sorte).
+var _chunks := {}
+## Calculs en cours : Vector2i -> [id de tâche, Dictionary résultat].
+var _jobs := {}
+## Carrés à recalculer (modification du monde) : Vector2i -> true.
+var _dirty := {}
+var _seed := 0
+## Coût mesuré : temps de calcul cumulé (µs) et nombre de carrés calculés.
+var plan_usec_total := 0
+var plan_count := 0
+
+
+func _ready() -> void:
+	if world != null:
+		world.block_changed.connect(_on_block_changed)
+
+
+func _exit_tree() -> void:
+	if MidPolyStyle.leaves_material != null:
+		MidPolyStyle.leaves_material.set_shader_parameter("hide_center", Vector3.ONE * -WS.WORLD_SIZE)
+	for key: Vector2i in _jobs:
+		WorkerThreadPool.wait_for_task_completion(_jobs[key][0])
+	_jobs.clear()
+
+
+## Un bloc a changé : les carrés qui peuvent porter un élément touché
+## (couronne d'arbre comprise) seront recalculés.
+func _on_block_changed(pos: Vector3i, _block_id: int) -> void:
+	var r := WS.TREE_CROWN_RADIUS
+	for dx: int in [-r, r]:
+		for dz: int in [-r, r]:
+			var key := chunk_key(pos.x + dx, pos.z + dz)
+			if _chunks.has(key) or _jobs.has(key):
+				_dirty[key] = true
+
+
+static func chunk_key(x: int, z: int) -> Vector2i:
+	return Vector2i(WorldFeatures.cell_of(x, WS.PROPS_CHUNK), WorldFeatures.cell_of(z, WS.PROPS_CHUNK))
+
+
+func _process(_delta: float) -> void:
+	if player == null or not is_instance_valid(player) or world == null or not world.is_ready_for_play():
+		return
+	if _seed == 0:
+		_seed = WorldShape.derive_seed(world.shape.world_seed, WS.PROPS_SEED_SALT)
+	if MidPolyStyle.leaves_material != null:
+		MidPolyStyle.leaves_material.set_shader_parameter("hide_center", player.global_position)
+	_collect_jobs()
+	var center := chunk_key(floori(player.global_position.x), floori(player.global_position.z))
+	# Retire les carrés trop loin.
+	for key: Vector2i in _chunks.keys():
+		if _chebyshev(key, center) > WS.PROPS_RADIUS + 1:
+			_chunks[key].queue_free()
+			_chunks.erase(key)
+			_dirty.erase(key)
+	# Lance les calculs manquants, les plus proches d'abord.
+	var wanted: Array[Vector2i] = []
+	for dz in range(-WS.PROPS_RADIUS, WS.PROPS_RADIUS + 1):
+		for dx in range(-WS.PROPS_RADIUS, WS.PROPS_RADIUS + 1):
+			var key := center + Vector2i(dx, dz)
+			if _jobs.has(key):
+				continue
+			if not _chunks.has(key) or _dirty.has(key):
+				wanted.append(key)
+	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		# Les modifications passent avant tout : l'élément cassé disparaît vite.
+		var da := 0 if _dirty.has(a) else 1
+		var db := 0 if _dirty.has(b) else 1
+		if da != db:
+			return da < db
+		return (a - center).length_squared() < (b - center).length_squared())
+	var started := 0
+	for key in wanted:
+		if started >= WS.PROPS_BUILDS_PER_FRAME and not _dirty.has(key):
+			break
+		_start_job(key)
+		started += 1
+
+
+static func _chebyshev(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+
+func _start_job(key: Vector2i) -> void:
+	_dirty.erase(key)
+	var result := {}
+	var shape := world.shape
+	var edits := world.edits
+	var prop_seed := _seed
+	var task := WorkerThreadPool.add_task(func() -> void:
+		var t0 := Time.get_ticks_usec()
+		result["plan"] = plan_chunk(shape, edits, prop_seed, key)
+		result["usec"] = Time.get_ticks_usec() - t0)
+	_jobs[key] = [task, result]
+
+
+## Applique les calculs terminés.
+func _collect_jobs() -> void:
+	for key: Vector2i in _jobs.keys():
+		var task: int = _jobs[key][0]
+		if not WorkerThreadPool.is_task_completed(task):
+			continue
+		WorkerThreadPool.wait_for_task_completion(task)
+		var result: Dictionary = _jobs[key][1]
+		_jobs.erase(key)
+		plan_usec_total += int(result["usec"])
+		plan_count += 1
+		if _chunks.has(key):
+			_chunks[key].queue_free()
+			_chunks.erase(key)
+		var center := chunk_key(floori(player.global_position.x), floori(player.global_position.z))
+		if _chebyshev(key, center) > WS.PROPS_RADIUS + 1:
+			continue
+		_chunks[key] = _make_chunk_node(key, result["plan"])
+
+
+func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
+	var node := Node3D.new()
+	node.name = "Props_%d_%d" % [key.x, key.y]
+	add_child(node)
+	for kind: int in plan:
+		var buffer: PackedFloat32Array = plan[kind]
+		if buffer.is_empty():
+			continue
+		var end := WS.PROPS_MEDIUM_VISIBILITY
+		if SMALL_KINDS.has(kind):
+			end = WS.PROPS_SMALL_VISIBILITY
+		elif TREE_KINDS.has(kind):
+			end = WS.PROPS_TREE_VISIBILITY
+		if kind == Kind.LEAF_BLOB:
+			# Niveau de détail : boules fines de près, simples au loin.
+			node.add_child(_make_instances(kind, kind, buffer, 0.0, WS.PROPS_LOD_DISTANCE))
+			node.add_child(_make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, WS.PROPS_LOD_DISTANCE, end))
+		else:
+			node.add_child(_make_instances(kind, kind, buffer, 0.0, end))
+	return node
+
+
+## MultiMeshInstance3D des instances `buffer` de la sorte `kind`, dessinées
+## avec le maillage `mesh_kind` entre les distances `begin` et `end`.
+func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begin: float, end: float) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = PropMeshes.get_mesh(mesh_kind)
+	mm.instance_count = buffer.size() / FLOATS_PER_INSTANCE
+	mm.buffer = buffer
+	var mmi := MultiMeshInstance3D.new()
+	mmi.set_meta("kind", kind)
+	mmi.multimesh = mm
+	mmi.material_override = MidPolyStyle.props_material()
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if SHADOW_KINDS.has(kind) \
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_begin = begin
+	mmi.visibility_range_end = end
+	mmi.visibility_range_end_margin = WS.PROPS_CHUNK
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	return mmi
+
+
+## Nombre d'éléments affichés par sorte (PropMeshes.Kind -> nombre).
+func get_instance_counts() -> Dictionary:
+	var out := {}
+	for key: Vector2i in _chunks:
+		for mmi: MultiMeshInstance3D in _chunks[key].get_children():
+			var k: int = mmi.get_meta("kind")
+			if mmi.multimesh.mesh == PropMeshes.get_mesh(PropMeshes.Kind.LEAF_BLOB_FAR):
+				continue # même instances que les boules fines
+			out[k] = int(out.get(k, 0)) + mmi.multimesh.instance_count
+	return out
+
+
+## Vrai si un élément au sol (pas un arbre) est affiché dans la colonne (x, z).
+func has_ground_prop_at(x: int, z: int) -> bool:
+	var key := chunk_key(x, z)
+	if not _chunks.has(key):
+		return false
+	for mmi: MultiMeshInstance3D in _chunks[key].get_children():
+		var kind: int = mmi.get_meta("kind")
+		if TREE_KINDS.has(kind):
+			continue
+		var buf := mmi.multimesh.buffer
+		for i in mmi.multimesh.instance_count:
+			var o := i * FLOATS_PER_INSTANCE
+			# Origine : 4e, 8e et 12e floats de la transformation.
+			if floori(buf[o + 3]) == x and floori(buf[o + 11]) == z:
+				return true
+	return false
+
+
+func get_chunk_count() -> int:
+	return _chunks.size()
+
+
+func is_idle() -> bool:
+	return _jobs.is_empty() and _dirty.is_empty()
+
+
+# --- Calcul (fonctions pures, appelées depuis un thread) ------------------------
+
+## Bloc en `pos` d'après la seed et les modifications (comme World.get_block
+## pour un bloc non chargé). `col` : WorldShape.column de la colonne.
+static func _block(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> int:
+	var e := edits.get_block(pos)
+	return e if e >= 0 else shape.block_at(pos.x, pos.y, pos.z)
+
+
+## Éléments du carré `key` : sorte -> tampon de MultiMesh (FLOATS_PER_INSTANCE
+## floats par instance). Fonction pure de la seed, des modifications et de
+## `prop_seed` : appelable depuis un thread.
+static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key: Vector2i) -> Dictionary:
+	var out := {}
+	var x0 := key.x * WS.PROPS_CHUNK
+	var z0 := key.y * WS.PROPS_CHUNK
+	# Troncs des arbres dont le pied est dans le carré (cache local des cellules).
+	var trunks := {}
+	var cells := {}
+	for cz in range(WorldFeatures.cell_of(z0, WS.TREE_CELL), WorldFeatures.cell_of(z0 + WS.PROPS_CHUNK - 1, WS.TREE_CELL) + 1):
+		for cx in range(WorldFeatures.cell_of(x0, WS.TREE_CELL), WorldFeatures.cell_of(x0 + WS.PROPS_CHUNK - 1, WS.TREE_CELL) + 1):
+			var cell := WorldFeatures.tree_cell(shape, cx, cz)
+			cells[Vector2i(cx, cz)] = cell
+			if cell.w != 0:
+				trunks[Vector2i(cell.x, cell.y)] = true
+				if cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
+					_plan_tree(shape, edits, prop_seed, cell, out)
+	for z in range(z0, z0 + WS.PROPS_CHUNK):
+		for x in range(x0, x0 + WS.PROPS_CHUNK):
+			if trunks.has(Vector2i(x, z)):
+				continue
+			var p := plan_column(shape, edits, prop_seed, x, z)
+			if p.is_empty():
+				continue
+			_append(out, p["kind"], p["transform"], p["custom"])
+	# Feuilles posées par les joueurs : une boule chacune (le bloc est effacé
+	# près du joueur, il faut le remplacer).
+	_plan_placed_leaves(edits, prop_seed, x0, z0, out)
+	# Tableaux de travail -> tampons de MultiMesh.
+	for kind: int in out:
+		out[kind] = PackedFloat32Array(out[kind])
+	return out
+
+
+## Élément de la colonne (x, z) : {kind, transform, custom}, ou vide. Seulement
+## sur le dessus d'origine de la colonne, intact, avec de l'air au-dessus
+## (pas sous l'eau, pas sous une construction, pas au pied d'un tronc).
+static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int) -> Dictionary:
+	if not WorldShape.is_inside(x, z):
+		return {}
+	var col := shape.column(x, z)
+	var h := col.x
+	var top := col.z
+	var ground := Vector3i(x, h - 1, z)
+	if h < WS.SEA_LEVEL:
+		return {}
+	# Dessus intact (le bloc d'origine, pas un bloc posé à sa place) et air au-dessus.
+	var e := edits.get_block(ground)
+	if e >= 0 and e != top:
+		return {}
+	var above := edits.get_block(ground + Vector3i.UP)
+	if above < 0:
+		above = shape.block_at(x, h, z)
+	if above != Blocks.AIR:
+		return {}
+	var r := WorldFeatures.hash2(prop_seed, x, z)
+	var roll := r % 1000
+	var kind := -1
+	var custom := Color(0.0, 0.0, 0.0, 1.0)
+	match top:
+		Blocks.GRASS:
+			if col.y == Biomes.FOREST:
+				if roll < WS.PROPS_FERN_PER_MILLE:
+					kind = Kind.FERN
+				elif roll < WS.PROPS_FERN_PER_MILLE + WS.PROPS_MUSHROOM_PER_MILLE:
+					kind = Kind.MUSHROOM
+					custom = MUSHROOM_COLORS[(r >> 20) % MUSHROOM_COLORS.size()]
+				elif roll < WS.PROPS_FERN_PER_MILLE + WS.PROPS_GRASS_TUFT_PER_MILLE:
+					kind = Kind.GRASS
+			elif col.y == Biomes.MOUNTAINS and roll < WS.PROPS_MOUNTAIN_ROCK_PER_MILLE:
+				kind = Kind.ROCK
+			elif roll < WS.PROPS_FLOWER_PER_MILLE:
+				kind = Kind.FLOWER
+				custom = FLOWER_COLORS[(r >> 20) % FLOWER_COLORS.size()]
+			elif roll < WS.PROPS_FLOWER_PER_MILLE + WS.PROPS_ROCK_PER_MILLE:
+				kind = Kind.ROCK
+			elif roll < WS.PROPS_FLOWER_PER_MILLE + WS.PROPS_ROCK_PER_MILLE + WS.PROPS_GRASS_TUFT_PER_MILLE:
+				kind = Kind.GRASS
+		Blocks.MUD:
+			if roll < WS.PROPS_REED_PER_MILLE:
+				kind = Kind.REED
+		Blocks.GLOWMOSS:
+			if roll < WS.PROPS_REED_PER_MILLE / 2:
+				kind = Kind.REED
+		Blocks.SAND, Blocks.CLAY:
+			if roll < WS.PROPS_PEBBLE_PER_MILLE:
+				kind = Kind.PEBBLES
+		Blocks.STONE, Blocks.SNOW:
+			if roll < WS.PROPS_MOUNTAIN_ROCK_PER_MILLE:
+				kind = Kind.ROCK
+	if kind < 0:
+		return {}
+	custom.a = lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((r >> 13) & 0xFF) / 255.0)
+	var jx := (float((r >> 4) & 0xFF) / 255.0 - 0.5) * 2.0 * WS.PROPS_JITTER
+	var jz := (float((r >> 24) & 0x3F) / 63.0 - 0.5) * 2.0 * WS.PROPS_JITTER
+	var angle := float((r >> 10) & 0x3FF) / 1024.0 * TAU
+	var scale := lerpf(WS.PROPS_SCALE_MIN, WS.PROPS_SCALE_MAX, float((r >> 16) & 0xF) / 15.0)
+	var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
+	return {"kind": kind, "custom": custom,
+		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, h, z + 0.5 + jz))}
+
+
+## Arbre `cell` (WorldFeatures.tree_cell) : un pan de tronc par bloc de bois
+## encore en place, une boule de feuillage par bloc de feuilles en place qui
+## touche l'air (les feuilles cachées au cœur de la couronne n'en ont pas).
+static func _plan_tree(shape: WorldShape, edits: ChunkEdits, prop_seed: int, cell: Vector4i, out: Dictionary) -> void:
+	# Cases pleines de l'arbre (bois et feuilles encore en place).
+	var filled := {}
+	for y in range(cell.z, cell.w):
+		var pos := Vector3i(cell.x, y, cell.y)
+		if _block(shape, edits, pos) != Blocks.LOG:
+			continue
+		filled[pos] = Blocks.LOG
+		var t := Transform3D(Basis.IDENTITY, Vector3(cell.x + 0.5, y, cell.y + 0.5))
+		_append(out, Kind.TRUNK_BASE if y == cell.z else Kind.TRUNK, t, Color(0.0, 0.0, 0.0, 1.0))
+	var r := WS.TREE_CROWN_RADIUS
+	for dz in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var x := cell.x + dx
+			var z := cell.y + dz
+			# Hauteur de colonne 0 : la tranche n'est pas bornée par le sol ;
+			# _block dit ensuite si la feuille est vraiment là.
+			var span := WorldFeatures.tree_span_in(cell, x, z, 0)
+			for y in range(span.z, span.w):
+				var pos := Vector3i(x, y, z)
+				if _block(shape, edits, pos) == Blocks.LEAVES:
+					filled[pos] = Blocks.LEAVES
+	for pos: Vector3i in filled:
+		if _block_is_trunk(cell, pos):
+			continue
+		var exposed := false
+		for d: Vector3i in [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			if not filled.has(pos + d):
+				exposed = true
+				break
+		if _wants_blob(pos, exposed, filled):
+			_append_blob(prop_seed, pos, out)
+
+
+## Une feuille sur deux (en damier) porte une boule, plus grosse : moins de
+## bosses, une couronne plus lisible. Les feuilles paires en ont toujours une ;
+## une feuille impaire seulement si elle touche l'air sans voisine paire (sinon
+## une feuille isolée resterait sans boule, donc invisible près du joueur).
+static func _wants_blob(pos: Vector3i, exposed: bool, filled: Dictionary) -> bool:
+	if (pos.x + pos.y + pos.z) % 2 == 0:
+		return true
+	if not exposed:
+		return false
+	for d: Vector3i in [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+		if filled.get(pos + d, Blocks.AIR) == Blocks.LEAVES:
+			return false
+	return true
+
+
+## Feuilles posées (modifications) dont la colonne est dans le carré.
+static func _plan_placed_leaves(edits: ChunkEdits, prop_seed: int, x0: int, z0: int, out: Dictionary) -> void:
+	var half := WS.PROPS_CHUNK / 2
+	var ids: Array[int] = [Blocks.LEAVES]
+	for cy in range(half, WS.WORLD_HEIGHT + half, WS.PROPS_CHUNK + 1):
+		for pos in edits.find_blocks_near(Vector3i(x0 + half, cy, z0 + half), half, ids):
+			if pos.x >= x0 and pos.x < x0 + WS.PROPS_CHUNK and pos.z >= z0 and pos.z < z0 + WS.PROPS_CHUNK:
+				_append_blob(prop_seed, pos, out)
+
+
+## Boule de feuillage autour du bloc de feuilles `pos`.
+static func _append_blob(prop_seed: int, pos: Vector3i, out: Dictionary) -> void:
+	var h := WorldFeatures.hash2(prop_seed, pos.x * 31 + pos.y, pos.z)
+	var jitter := Vector3(float(h & 0xFF), float((h >> 8) & 0xFF), float((h >> 16) & 0xFF)) / 255.0 - Vector3.ONE * 0.5
+	var scale := WS.LEAF_BLOB_RADIUS * lerpf(WS.LEAF_BLOB_SCALE_MIN, WS.LEAF_BLOB_SCALE_MAX, float((h >> 24) & 0x3F) / 63.0)
+	var basis := Basis.from_euler(Vector3(jitter.x, jitter.y * TAU, jitter.z)).scaled(Vector3.ONE * scale)
+	var center := Vector3(pos) + Vector3.ONE * 0.5 + jitter * 2.0 * WS.LEAF_BLOB_JITTER
+	var bright := lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((h >> 4) & 0xFF) / 255.0)
+	_append(out, Kind.LEAF_BLOB, Transform3D(basis, center), Color(0.0, 0.0, 0.0, bright))
+
+
+static func _block_is_trunk(cell: Vector4i, pos: Vector3i) -> bool:
+	return pos.x == cell.x and pos.z == cell.y and pos.y >= cell.z and pos.y < cell.w
+
+
+## Ajoute une instance (transformation 3 × 4 par lignes, puis donnée
+## personnalisée) au tableau de travail de `kind`.
+static func _append(out: Dictionary, kind: int, t: Transform3D, custom: Color) -> void:
+	if not out.has(kind):
+		out[kind] = []
+	var buf: Array = out[kind]
+	var b := t.basis
+	buf.append_array([b.x.x, b.y.x, b.z.x, t.origin.x,
+		b.x.y, b.y.y, b.z.y, t.origin.y,
+		b.x.z, b.y.z, b.z.z, t.origin.z,
+		custom.r, custom.g, custom.b, custom.a])

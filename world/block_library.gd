@@ -3,9 +3,10 @@ extends RefCounted
 ## Construit, à partir de core/blocks.gd, la VoxelBlockyLibrary utilisée par le
 ## mesher de Voxel Tools, ainsi qu'un atlas de textures généré par code.
 ##
-## Style visuel provisoire : couleurs unies avec un léger grain. Pour passer à
-## des textures pixel 16 × 16, il suffira de remplacer build_atlas_image() par
-## le chargement d'une image (mêmes positions de tuiles).
+## Ancien style : couleurs unies avec un léger grain. Style mid-poly (jalon 7,
+## WS.MIDPOLY_STYLE) : mêmes tuiles, peintes par les shaders de client/midpoly/
+## (couleur unie de la tuile, variations dans l'espace du monde, eau animée,
+## feuillage remplacé près du joueur par des boules décoratives).
 
 const TILE_PX := 16
 const ATLAS_TILES := 16 # l'atlas fait 16 × 16 tuiles
@@ -73,16 +74,40 @@ static func get_shared_materials() -> Array[Material]:
 	return _shared_materials
 
 
+## Matériaux pour les structures mobiles (radeau) : ceux de la bibliothèque,
+## avec, en style mid-poly, un motif attaché au maillage et non au monde.
+static func get_structure_materials() -> Array[Material]:
+	var out: Array[Material] = []
+	for mat in get_shared_materials():
+		out.append(MidPolyStyle.model_space_copy(mat) if WS.MIDPOLY_STYLE else mat)
+	return out
+
+
 static func build_library() -> VoxelBlockyLibrary:
 	var atlas := ImageTexture.create_from_image(build_atlas_image())
-	var opaque := _make_material(atlas, false)
 	var transparent := _make_material(atlas, true)
-	var emissive := _make_emissive_material(opaque, atlas)
+	var opaque: Material
+	var emissive: Material
+	var water: Material = transparent
+	var leaves: Material = null
+	if WS.MIDPOLY_STYLE:
+		# Style mid-poly (jalon 7) : mêmes tuiles, autre peinture.
+		var params := ImageTexture.create_from_image(MidPolyStyle.build_tile_params())
+		opaque = MidPolyStyle.terrain_material(atlas, params, false, false)
+		emissive = MidPolyStyle.terrain_material(atlas, params, true, false)
+		water = MidPolyStyle.water_material()
+		if WS.MIDPOLY_PROPS:
+			# Feuillage effacé près du joueur (des boules de feuillage le remplacent).
+			leaves = MidPolyStyle.terrain_material(atlas, params, false, false, true)
+	else:
+		opaque = _make_material(atlas, false)
+		emissive = _make_emissive_material(opaque, atlas)
 
 	var lib := VoxelBlockyLibrary.new()
 	var models: Array[VoxelBlockyModel] = []
 	for id in Blocks.COUNT:
-		models.append(_make_model(id, opaque, transparent, emissive))
+		var own_opaque: Material = leaves if id == Blocks.LEAVES and leaves != null else opaque
+		models.append(_make_model(id, own_opaque, transparent if id != Blocks.WATER else water, emissive))
 	lib.models = models
 	lib.bake()
 	return lib
