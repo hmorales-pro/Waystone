@@ -120,6 +120,12 @@ static func ambient_factor() -> float:
 	return WS.MIDPOLY_AMBIENT_FACTOR if WS.MIDPOLY_STYLE else 1.0
 
 
+## Luminance minimale du sol le plus sombre (la boue) au crépuscule et la
+## nuit, selon le style (vérifiée par tools/screenshot.gd).
+static func night_min_luminance() -> float:
+	return WS.MIDPOLY_NIGHT_MIN_LUMINANCE if WS.MIDPOLY_STYLE else WS.NIGHT_MIN_LUMINANCE
+
+
 ## Annonce le lever du soleil et la tombée de la nuit, une fois par passage
 ## (avec une marge : un léger recalage ne la répète pas).
 func _update_period() -> void:

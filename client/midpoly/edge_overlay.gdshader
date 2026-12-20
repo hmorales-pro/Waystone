@@ -17,7 +17,10 @@ uniform float concave_dark;
 uniform float normal_threshold;
 uniform float fade_distance;
 uniform float water_level;
+// Atténuation juste sous la surface, et épaisseur d'eau (blocs) où l'effet
+// s'éteint tout à fait.
 uniform float underwater_factor;
+uniform float underwater_fade_depth;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
@@ -65,9 +68,17 @@ void fragment() {
 		convex = clamp(convex / 2.0, 0.0, 1.0);
 		concave = clamp(concave / 2.0, 0.0, 1.0);
 		float fade = 1.0 - smoothstep(fade_distance * 0.5, fade_distance, dist);
-		// Sous l'eau (vu à travers elle) : effet atténué.
+		// Vu à travers la surface de l'eau (l'œil et le point de part et
+		// d'autre) : effet atténué, puis éteint avec l'épaisseur d'eau. L'eau
+		// n'écrit pas la profondeur : sans cela, les marches du fond seraient
+		// dessinées par-dessus la surface.
 		vec3 wpos = (INV_VIEW_MATRIX * vec4(p0, 1.0)).xyz;
-		float under = wpos.y < water_level ? underwater_factor : 1.0;
+		float eye_y = INV_VIEW_MATRIX[3].y;
+		float under = 1.0;
+		if ((wpos.y < water_level) != (eye_y < water_level)) {
+			float across = abs(water_level - wpos.y);
+			under = underwater_factor * (1.0 - clamp(across / underwater_fade_depth, 0.0, 1.0));
+		}
 		shade = 1.0 + (convex * convex_light - concave * concave_dark) * fade * under;
 	}
 	ALBEDO = vec3(shade);

@@ -350,8 +350,14 @@ const MOON_ENERGY := 0.45
 ## marais vue de près au crépuscule et en pleine nuit : vérifiée par
 ## tools/screenshot.gd (captures 5_boue_crepuscule et 5_boue_nuit), qui
 ## échoue en dessous. Avec l'ambiance de nuit 0,45 et la lune 0,22, elle
-## tombait vers 0,08 (sol presque noir).
+## tombait vers 0,08 (sol presque noir). Ancien style cubique ; pour le
+## style mid-poly, voir MIDPOLY_NIGHT_MIN_LUMINANCE.
 const NIGHT_MIN_LUMINANCE := 0.11
+## La même pour le style mid-poly (boue éclaircie, flaques sans
+## assombrissement la nuit) : mesurée vers 0,14 au crépuscule comme la nuit
+## (l'ancien style est vers 0,115). Plus haute : un réglage de l'ambiance, de
+## la brume ou de la boue qui la ferait redescendre se voit.
+const MIDPOLY_NIGHT_MIN_LUMINANCE := 0.13
 ## Le soleil (et la lune) ne passent pas au zénith : leur course est inclinée
 ## de cet angle (rad) vers le sud.
 const SUN_TILT := 0.45
@@ -521,7 +527,7 @@ const STYLE_WET_THRESHOLD := 0.55
 const STYLE_WET_DARKEN := 0.25
 const STYLE_WET_ROUGHNESS := 0.25
 ## La nuit, les flaques reflètent le ciel : assombrissement (de nuit) nul.
-## Boue éclaircie (fraction) : lisible la nuit (voir NIGHT_MIN_LUMINANCE).
+## Boue éclaircie (fraction) : lisible la nuit (voir MIDPOLY_NIGHT_MIN_LUMINANCE).
 const STYLE_WET_DARKEN_NIGHT := 0.0
 const STYLE_MUD_LIGHTEN := 0.12
 ## Biseau simulé des blocs construits : largeur (fraction du bloc) et pente.
@@ -537,6 +543,11 @@ const STYLE_SPECULAR := 0.25
 ## (exponentielle : 63 % du chemin à WATER_DEPTH_FADE blocs).
 const WATER_SHALLOW_COLOR := Color(0.30, 0.66, 0.72, 0.55)
 const WATER_DEEP_COLOR := Color(0.10, 0.30, 0.55, 0.88)
+## Les mêmes en pleine nuit (mêlées selon DayCycle.night_factor) : plus
+## sombres et moins saturées, l'ambiance de nuit bleue suffit à les teinter
+## (sinon l'eau devient un aplat bleu électrique, sans facettes).
+const WATER_SHALLOW_COLOR_NIGHT := Color(0.24, 0.36, 0.40, 0.6)
+const WATER_DEEP_COLOR_NIGHT := Color(0.08, 0.13, 0.20, 0.9)
 const WATER_FOAM_COLOR := Color(0.93, 0.97, 1.0)
 const WATER_DEPTH_FADE := 4.0
 ## Écume : épaisseur d'eau (blocs) sous laquelle elle apparaît, force (part de
@@ -554,10 +565,22 @@ const WATER_WAVE_DETAIL_SCALE := 2.3
 const WATER_WAVE_DETAIL_WEIGHT := 0.4
 const WATER_ROUGHNESS := 0.08
 const WATER_SPECULAR := 0.6
+## Reflet de nuit (moins fort : le ciel nocturne uniforme, reflété, ferait de
+## l'eau un aplat bleu vif).
+const WATER_SPECULAR_NIGHT := 0.15
+## Ombrage des facettes peint dans la couleur de l'eau (fraction, de jour et
+## de nuit) et direction (xz, normée) d'où il semble venir : de jour, les
+## reflets du ciel suffisent ; de nuit, sans eux, l'eau serait un aplat.
+const WATER_FACET_SHADE_DAY := 0.0
+const WATER_FACET_SHADE_NIGHT := 0.5
+const WATER_FACET_SHADE_DIR := Vector2(0.6, 0.8)
 
 ## Arêtes à l'écran : largeur (blocs), plafond (pixels), éclaircissement des
 ## arêtes saillantes, assombrissement des creux, seuil d'écart des normales
-## (cosinus), distance où l'effet s'éteint, atténuation sous l'eau.
+## (cosinus), distance où l'effet s'éteint ; vu à travers la surface de
+## l'eau : atténuation juste sous la surface, épaisseur d'eau (blocs) où il
+## s'éteint (l'eau n'écrit pas la profondeur : sans cela, les marches du fond
+## seraient dessinées par-dessus les facettes).
 const EDGE_WIDTH := 0.14
 const EDGE_MAX_PIXELS := 14.0
 const EDGE_CONVEX_LIGHT := 0.35
@@ -565,6 +588,7 @@ const EDGE_CONCAVE_DARK := 0.25
 const EDGE_NORMAL_THRESHOLD := 0.8
 const EDGE_FADE_DISTANCE := 90.0
 const EDGE_UNDERWATER_FACTOR := 0.3
+const EDGE_UNDERWATER_FADE_DEPTH := 1.0
 
 ## Éléments décoratifs : chunks de PROPS_CHUNK colonnes de côté, gardés à
 ## moins de PROPS_RADIUS chunks (Tchebychev) du joueur, au plus

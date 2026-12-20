@@ -25,6 +25,11 @@ uniform float wave_detail_scale;
 uniform float wave_detail_weight;
 uniform float roughness_value;
 uniform float specular_value;
+// Ombrage des facettes peint dans la couleur (0 : aucun ; réglé la nuit, où
+// ni le ciel ni le soleil ne les font ressortir) et direction (xz) d'où il
+// semble éclairé.
+uniform float facet_shade;
+uniform vec2 facet_shade_dir;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -76,11 +81,17 @@ void fragment() {
 	vec2 tilt = wave_tilt(p + TIME * wave_speed * vec2(1.0, 0.6)) * (1.0 - wave_detail_weight)
 		+ wave_tilt(p * wave_detail_scale - TIME * wave_speed * vec2(0.4, 1.0)) * wave_detail_weight;
 	vec3 wn = normalize(v_world_normal + vec3(tilt.x, 0.0, tilt.y) * wave_strength * top);
+	// Surface vue de dessous (nage) : normale retournée, comme Godot le fait
+	// pour les faces arrière (sinon éclairée comme vue de dessus).
+	if (!FRONT_FACING) {
+		wn = -wn;
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 
 	// Écume : bande nette là où l'eau est mince (rives, bord du radeau).
 	float foam = (1.0 - smoothstep(0.0, foam_width, thickness)) * top;
-	ALBEDO = mix(col.rgb, foam_color, foam * foam_strength);
+	float shade = 1.0 + dot(tilt, facet_shade_dir) * facet_shade * top;
+	ALBEDO = mix(col.rgb * shade, foam_color, foam * foam_strength);
 	ALPHA = clamp(mix(col.a, foam_alpha, foam * foam_strength), 0.0, 1.0);
 	ROUGHNESS = mix(roughness_value, 1.0, foam);
 	SPECULAR = specular_value;

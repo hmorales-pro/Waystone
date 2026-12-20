@@ -43,7 +43,8 @@ static var _halo_material: ShaderMaterial
 ## sont actifs : SurfaceProps y règle le centre de la zone effacée.
 static var leaves_material: ShaderMaterial
 ## Paramètres qui suivent le jour et la nuit : [matériau, paramètre, valeur
-## de jour, valeur de nuit] (voir set_night_factor).
+## de jour, valeur de nuit] (nombres ou couleurs, voir set_night_factor).
+## Remplie une fois par matériau partagé (BlockLibrary garde les siens).
 static var _night_params: Array = []
 
 
@@ -161,12 +162,20 @@ static func light_block_material(atlas: Texture2D, params: Texture2D) -> ShaderM
 
 
 ## Réglages qui suivent l'heure (night : 0 de jour, 1 de nuit, voir
-## DayCycle.night_factor) : lueur des blocs lumineux, flaques de boue.
-## Appelé par SkyController.
+## DayCycle.night_factor) : lueur des blocs lumineux, flaques de boue,
+## couleur de l'eau. Appelé par SkyController.
 static func set_night_factor(night: float) -> void:
+	var t := clampf(night, 0.0, 1.0)
 	for entry: Array in _night_params:
-		(entry[0] as ShaderMaterial).set_shader_parameter(entry[1],
-			lerpf(entry[2], entry[3], clampf(night, 0.0, 1.0)))
+		var value: Variant = (entry[2] as Color).lerp(entry[3], t) if entry[2] is Color \
+			else lerpf(entry[2], entry[3], t)
+		(entry[0] as ShaderMaterial).set_shader_parameter(entry[1], value)
+
+
+## Nombre de paramètres qui suivent le jour et la nuit (tests : il ne doit pas
+## grandir à chaque radeau).
+static func night_param_count() -> int:
+	return _night_params.size()
 
 
 ## Vrai si le matériau (ancien ou mid-poly) brille dans le noir.
@@ -200,6 +209,9 @@ static func water_material() -> ShaderMaterial:
 	mat.shader = WATER_SHADER
 	mat.set_shader_parameter("shallow_color", WS.WATER_SHALLOW_COLOR)
 	mat.set_shader_parameter("deep_color", WS.WATER_DEEP_COLOR)
+	# La nuit : couleurs plus sombres et moins saturées (sinon un aplat bleu vif).
+	_night_params.append([mat, "shallow_color", WS.WATER_SHALLOW_COLOR, WS.WATER_SHALLOW_COLOR_NIGHT])
+	_night_params.append([mat, "deep_color", WS.WATER_DEEP_COLOR, WS.WATER_DEEP_COLOR_NIGHT])
 	mat.set_shader_parameter("foam_color", WS.WATER_FOAM_COLOR)
 	mat.set_shader_parameter("depth_fade", WS.WATER_DEPTH_FADE)
 	mat.set_shader_parameter("foam_width", WS.WATER_FOAM_WIDTH)
@@ -212,6 +224,11 @@ static func water_material() -> ShaderMaterial:
 	mat.set_shader_parameter("wave_detail_weight", WS.WATER_WAVE_DETAIL_WEIGHT)
 	mat.set_shader_parameter("roughness_value", WS.WATER_ROUGHNESS)
 	mat.set_shader_parameter("specular_value", WS.WATER_SPECULAR)
+	mat.set_shader_parameter("facet_shade", WS.WATER_FACET_SHADE_DAY)
+	mat.set_shader_parameter("facet_shade_dir", WS.WATER_FACET_SHADE_DIR)
+	_night_params.append([mat, "facet_shade", WS.WATER_FACET_SHADE_DAY, WS.WATER_FACET_SHADE_NIGHT])
+	# Moins de reflet la nuit : le ciel nocturne, uniforme, en ferait un aplat bleu.
+	_night_params.append([mat, "specular_value", WS.WATER_SPECULAR, WS.WATER_SPECULAR_NIGHT])
 	return mat
 
 
@@ -278,6 +295,7 @@ static func make_edge_overlay() -> MeshInstance3D:
 	mat.set_shader_parameter("fade_distance", WS.EDGE_FADE_DISTANCE)
 	mat.set_shader_parameter("water_level", float(WS.SEA_LEVEL))
 	mat.set_shader_parameter("underwater_factor", WS.EDGE_UNDERWATER_FACTOR)
+	mat.set_shader_parameter("underwater_fade_depth", WS.EDGE_UNDERWATER_FADE_DEPTH)
 	quad.material = mat
 	var mi := MeshInstance3D.new()
 	mi.name = "AretesMidPoly"

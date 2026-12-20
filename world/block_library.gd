@@ -55,6 +55,10 @@ static func side_tile(block_id: int) -> Vector2i:
 
 static var _shared_library: VoxelBlockyLibrary
 static var _shared_materials: Array[Material] = []
+## Matériaux des structures mobiles, calculés une fois et partagés par tous
+## les radeaux (en style mid-poly, chaque copie suit aussi le jour et la nuit :
+## en refaire à chaque radeau ferait grandir cette liste sans fin).
+static var _structure_materials: Array[Material] = []
 
 
 ## Bibliothèque partagée (terrain et structures mobiles), construite une fois.
@@ -77,10 +81,10 @@ static func get_shared_materials() -> Array[Material]:
 ## Matériaux pour les structures mobiles (radeau) : ceux de la bibliothèque,
 ## avec, en style mid-poly, un motif attaché au maillage et non au monde.
 static func get_structure_materials() -> Array[Material]:
-	var out: Array[Material] = []
-	for mat in get_shared_materials():
-		out.append(MidPolyStyle.model_space_copy(mat) if WS.MIDPOLY_STYLE else mat)
-	return out
+	if _structure_materials.is_empty():
+		for mat in get_shared_materials():
+			_structure_materials.append(MidPolyStyle.model_space_copy(mat) if WS.MIDPOLY_STYLE else mat)
+	return _structure_materials
 
 
 static func build_library() -> VoxelBlockyLibrary:

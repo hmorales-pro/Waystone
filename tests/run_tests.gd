@@ -765,7 +765,14 @@ func _test_midpoly_materials() -> void:
 	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.GRASS)).r < 0.5, "l'herbe perd le grain")
 	check(params.get_pixelv(BlockLibrary.base_tile(Blocks.BRICKS)).g >= 0.5
 		and params.get_pixelv(BlockLibrary.base_tile(Blocks.DIRT)).g < 0.5, "biseau : construit partout, relief sur les côtés")
-	# Les matériaux du radeau suivent son maillage (pas le monde), sans effacement.
+	# Les matériaux du radeau suivent son maillage (pas le monde), sans effacement ;
+	# calculés une fois, partagés par tous les radeaux (la liste des réglages
+	# jour/nuit ne grandit pas à chaque radeau).
+	var structure_first := BlockLibrary.get_structure_materials()
+	var night_count := MidPolyStyle.night_param_count()
+	var structure_again := BlockLibrary.get_structure_materials()
+	check(structure_again == structure_first and structure_again[0] == structure_first[0]
+		and MidPolyStyle.night_param_count() == night_count, "radeau : matériaux partagés, rien de plus à suivre")
 	for mat in BlockLibrary.get_structure_materials():
 		if mat is ShaderMaterial and (mat as ShaderMaterial).shader != MidPolyStyle.WATER_SHADER:
 			check((mat as ShaderMaterial).get_shader_parameter("use_model_space") == true
@@ -790,6 +797,19 @@ func _test_midpoly_ambience() -> void:
 	check(WS.WATER_SHALLOW_COLOR.get_luminance() > WS.WATER_DEEP_COLOR.get_luminance(), "eau : plus sombre au large")
 	check(WS.WATER_WAVE_DETAIL_WEIGHT > 0.0 and WS.WATER_WAVE_DETAIL_WEIGHT < 1.0, "eau : deux couches de facettes")
 	check(not water.shader.code.contains("VERTEX.y"), "eau : surface fixe (le radeau et la nage n'en dépendent pas)")
+	check(water.shader.code.contains("FRONT_FACING"), "eau : vue de dessous, normale retournée")
+	# Arêtes à l'écran : vues à travers l'eau, atténuées puis éteintes dès un
+	# bloc d'eau (les marches du fond ne se dessinent pas sur la surface).
+	var edges := MidPolyStyle.make_edge_overlay()
+	var edge_mat := edges.mesh.surface_get_material(0) as ShaderMaterial
+	check(WS.EDGE_UNDERWATER_FACTOR < 1.0 and WS.EDGE_UNDERWATER_FADE_DEPTH > 0.0
+		and WS.EDGE_UNDERWATER_FADE_DEPTH <= 1.0
+		and float(edge_mat.get_shader_parameter("underwater_fade_depth")) == WS.EDGE_UNDERWATER_FADE_DEPTH,
+		"arêtes : éteintes sous un bloc d'eau")
+	edges.free()
+	# Boue : la marge de lisibilité de nuit du style mid-poly est plus haute.
+	check(SkyController.night_min_luminance() == WS.MIDPOLY_NIGHT_MIN_LUMINANCE
+		and WS.MIDPOLY_NIGHT_MIN_LUMINANCE >= WS.NIGHT_MIN_LUMINANCE, "boue : marge de luminance du mid-poly")
 	# Lueurs : la lanterne et le feu de camp ont leur matériau (halo la nuit),
 	# la mousse luisante le sien (éteinte, discrète le jour) ; le totem
 	# éclaire sans briller.
@@ -805,6 +825,15 @@ func _test_midpoly_ambience() -> void:
 	var moss_day := float(moss.get_shader_parameter("emission_energy"))
 	var lantern_day := float(lantern.get_shader_parameter("emission_energy"))
 	MidPolyStyle.set_night_factor(1.0)
+	# Eau de nuit : plus sombre et moins saturée qu'au jour (pas d'aplat bleu vif).
+	var deep_night := water.get_shader_parameter("deep_color") as Color
+	check(deep_night.is_equal_approx(WS.WATER_DEEP_COLOR_NIGHT) and deep_night.s < WS.WATER_DEEP_COLOR.s
+		and deep_night.get_luminance() < WS.WATER_DEEP_COLOR.get_luminance()
+		and WS.WATER_SHALLOW_COLOR_NIGHT.s < WS.WATER_SHALLOW_COLOR.s, "eau : sombre et éteinte la nuit")
+	check(is_equal_approx(float(water.get_shader_parameter("facet_shade")), WS.WATER_FACET_SHADE_NIGHT)
+		and WS.WATER_FACET_SHADE_NIGHT > WS.WATER_FACET_SHADE_DAY and WS.WATER_FACET_SHADE_NIGHT < 1.0,
+		"eau : facettes ombrées la nuit")
+	check(float(water.get_shader_parameter("specular_value")) < WS.WATER_SPECULAR, "eau : moins de reflet la nuit")
 	var moss_night := float(moss.get_shader_parameter("emission_energy"))
 	var lantern_night := float(lantern.get_shader_parameter("emission_energy"))
 	check(float(mud.get_shader_parameter("wet_darken")) < puddles_day and float(mud.get_shader_parameter("mud_lighten")) > 0.0,
@@ -821,6 +850,7 @@ func _test_midpoly_ambience() -> void:
 	halo.free()
 	check(WS.HALO_SIZE / 2.0 < Blocks.light_of(Blocks.LANTERN)["range"] and WS.HALO_STRENGTH <= 1.0, "halo discret")
 	MidPolyStyle.set_night_factor(0.0)
+	check((water.get_shader_parameter("deep_color") as Color).is_equal_approx(WS.WATER_DEEP_COLOR), "eau : couleur du jour revenue")
 	# Ambiance : jour chaud (ombres moins bleues), brume teintée, tonemapping filmique.
 	check(WS.MIDPOLY_DAY_AMBIENT_COLOR.r > WS.MIDPOLY_DAY_AMBIENT_COLOR.b, "ambiance de jour chaude")
 	check(WS.MIDPOLY_DAY_SKY_CONTRIBUTION < WS.DAY_SKY_CONTRIBUTION, "moins de bleu du ciel dans les ombres")

@@ -28,6 +28,13 @@ const MUD_EYE_BACK := 3.0
 ## au-dessus de la barre de blocs.
 const MEASURE_TOP := 0.5
 const MEASURE_BOTTOM := 0.85
+## Eau vue de dessous : yeux à UNDERWATER_EYE_DEPTH blocs sous la surface,
+## devant le radeau (vers le large), à la première distance d'au moins
+## UNDERWATER_EYE_MIN blocs (au plus UNDERWATER_EYE_MAX) où il y a assez
+## d'eau ; ils regardent le radeau.
+const UNDERWATER_EYE_DEPTH := 1.3
+const UNDERWATER_EYE_MIN := 4
+const UNDERWATER_EYE_MAX := 12
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -125,6 +132,25 @@ func _run() -> void:
 		server.request_stop_driving.rpc_id(me)
 		await _settle(5)
 		player.flying = true
+		# Sous la surface, devant le radeau : l'eau vue de dessous (nage).
+		if _wants(["1e_sous_l_eau"]):
+			var eye := Vector3.INF
+			for k in range(UNDERWATER_EYE_MIN, UNDERWATER_EYE_MAX + 1):
+				var e := raft.global_position + Vector3(0, 0, -k)
+				e.y = WS.SEA_LEVEL - UNDERWATER_EYE_DEPTH
+				var cell := Vector3i(e.floor())
+				if game.world.get_block(cell) == Blocks.WATER and game.world.get_block(cell + Vector3i.DOWN) == Blocks.WATER:
+					eye = e
+					break
+			if eye.is_finite():
+				_place(server, player, eye - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0))
+				var d := raft.global_position - eye
+				player.rotation.y = atan2(-d.x, -d.z)
+				player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+				await _settle(60)
+				await _shot("1e_sous_l_eau")
+			else:
+				push_warning("pas assez d'eau devant le radeau : pas de capture sous l'eau")
 		_place(server, player, land_pos)
 		player.flying = false
 		await _settle(30)
@@ -262,7 +288,7 @@ func _run() -> void:
 		await _shot("5_marais_nuit", NIGHT_TIME)
 	# La boue (le sol le plus sombre) de près, de jour, au crépuscule et de
 	# nuit : elle doit rester lisible (luminance au moins
-	# WS.NIGHT_MIN_LUMINANCE), crépuscule compris.
+	# SkyController.night_min_luminance()), crépuscule compris.
 	var mud: Variant = _find_mud_patch(shape, spawn)
 	if mud != null and _wants(["5_boue_jour", "5_boue_crepuscule", "5_boue_nuit"]):
 		var m: Vector2i = mud
@@ -273,13 +299,14 @@ func _run() -> void:
 		# celles du crépuscule et de la nuit, comme dans la série complète.
 		await _shot("5_boue_jour", -1.0, true)
 		print("  boue de jour : luminance %.3f" % _ground_luminance())
+		var min_lum := SkyController.night_min_luminance()
 		for dark: Array in [["5_boue_crepuscule", DUSK_TIME], ["5_boue_nuit", NIGHT_TIME]]:
 			await _shot(dark[0], dark[1], true)
 			var lum := _ground_luminance()
-			print("  %s : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
-			if lum < WS.NIGHT_MIN_LUMINANCE:
+			print("  %s : luminance %.3f (minimum %.3f)" % [dark[0], lum, min_lum])
+			if lum < min_lum:
 				_failures += 1
-				push_error("%s trop sombre : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
+				push_error("%s trop sombre : luminance %.3f (minimum %.3f)" % [dark[0], lum, min_lum])
 	elif mud == null:
 		push_warning("pas de boue près du point de départ")
 
