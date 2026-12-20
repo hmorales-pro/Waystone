@@ -21,8 +21,9 @@ const CRESCENT_POINTS := 10
 ## Heure du monde affichée (jours écoulés, voir DayCycle).
 var time := WS.NEW_WORLD_TIME:
 	set(v):
-		time = v
-		queue_redraw()
+		if v != time:
+			time = v
+			queue_redraw()
 
 
 func _init() -> void:

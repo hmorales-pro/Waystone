@@ -2058,6 +2058,8 @@ func _test_day_counter() -> void:
 	for e: Array in expected:
 		check(DayCycle.moment_name(e[0]) == e[1], "moment à %.2f : « %s » (attendu « %s »)"
 			% [e[0], DayCycle.moment_name(e[0]), e[1]])
+	check(DayCycle.total_minutes(0.3) == 432 and DayCycle.total_minutes(-1.0) == 0,
+		"minutes de jeu écoulées (le HUD ne refait la ligne du jour qu'à chaque minute)")
 	check(DayCycle.day_line_text(3.6) == "Jour 4 · après-midi", "ligne du jour : %s" % DayCycle.day_line_text(3.6))
 	check(DayCycle.day_line_text(WS.NEW_WORLD_TIME) == "Jour 1 · matin", "monde neuf : %s" % DayCycle.day_line_text(WS.NEW_WORLD_TIME))
 	var prev := -1.0
@@ -2112,6 +2114,9 @@ func _test_world_rules() -> void:
 	check(f.preset == "waystone:pelerinage" and not f.is_known_preset() and f.free_flight(),
 		"préréglage inconnu gardé, appliqué comme Balade")
 	check(f.display_name() == "waystone:pelerinage", "nom affiché d'un préréglage inconnu : sa clé")
+	# Lecture pour le menu (sans avertissement) : mêmes règles.
+	var quiet := WorldRules.from_dict(future, false)
+	check(quiet.preset == f.preset and quiet.to_dict() == f.to_dict(), "lecture sans avertissement : mêmes règles")
 	check(JSON.stringify(f.to_dict(), "", true) == JSON.stringify(future, "", true),
 		"préréglage, réglages et champs inconnus réécrits à l'identique (%s)" % JSON.stringify(f.to_dict()))
 	# Réglage explicite : prime sur le préréglage ; valeur illisible ignorée.
@@ -3345,6 +3350,16 @@ func _test_menu_rules() -> void:
 	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre)." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
+	# world.json illisible : règles inconnues, aucune carte cochée.
+	var world_json := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var f := FileAccess.open(world_json, FileAccess.WRITE)
+	f.store_string("{ pas du json")
+	f.close()
+	name_edit.text_changed.emit(TEST_WORLD)
+	check(balade.disabled and voyage.disabled and not balade.button_pressed and not voyage.button_pressed,
+		"monde illisible : choix désactivé, aucune carte cochée")
+	check(status.text.contains("illisible") and status.text.contains("règles inconnues"), "statut : « %s »" % status.text)
+	check(menu.selected_rules() == WS.RULES_BALADE, "monde illisible : le choix pour un nouveau monde n'a pas changé")
 	name_edit.text = TEST_WORLD + "_neuf"
 	name_edit.text_changed.emit(name_edit.text)
 	check(not balade.disabled and balade.button_pressed and not voyage.button_pressed, "nouveau nom : choix rendu")

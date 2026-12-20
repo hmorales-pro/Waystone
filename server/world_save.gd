@@ -82,6 +82,8 @@ static func stored_worldgen_version(p_world_name: String) -> int:
 
 ## Règles d'un monde existant, lues sans le charger (menu), ou null s'il
 ## est absent ou illisible. Un monde d'avant les règles est en Balade.
+## Sans avertissement pour un préréglage inconnu (le menu relit à chaque
+## frappe) : il est émis au chargement réel du monde.
 static func stored_rules(p_world_name: String) -> WorldRules:
 	var path := world_dir(p_world_name).path_join("world.json")
 	var data: Variant = _parse_json_file(path)
@@ -89,7 +91,7 @@ static func stored_rules(p_world_name: String) -> WorldRules:
 		data = _parse_json_file(path + ".tmp")
 	if not data is Dictionary:
 		return null
-	return WorldRules.from_dict((data as Dictionary).get("rules"))
+	return WorldRules.from_dict((data as Dictionary).get("rules"), false)
 
 
 ## Avertissement pour un monde créé avec une autre version du générateur

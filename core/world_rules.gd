@@ -35,8 +35,9 @@ static func with_preset(p_preset: String) -> WorldRules:
 
 ## Règles lues d'une sauvegarde (champ « rules » de world.json) : absent,
 ## null ou illisible = Balade. Préréglage inconnu : gardé, appliqué comme
-## Balade (avec un avertissement). Réglages et champs inconnus : gardés.
-static func from_dict(v: Variant) -> WorldRules:
+## Balade (avec un avertissement, sauf `warn` faux : lecture pour le menu,
+## refaite à chaque frappe). Réglages et champs inconnus : gardés.
+static func from_dict(v: Variant, warn := true) -> WorldRules:
 	var r := WorldRules.new()
 	if not v is Dictionary:
 		return r
@@ -50,7 +51,8 @@ static func from_dict(v: Variant) -> WorldRules:
 	var o: Variant = d.get("overrides")
 	if o is Dictionary:
 		r.overrides = (o as Dictionary).duplicate(true)
-	r._warn_if_unknown()
+	if warn:
+		r._warn_if_unknown()
 	return r
 
 

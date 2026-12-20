@@ -61,6 +61,9 @@ var _recipes_known := {}
 var top_left: VBoxContainer
 var _day_icon: DayIcon
 var _day_label: Label
+## Minute de jeu affichée par la ligne du jour (-1 : rien encore) : texte et
+## icône ne sont refaits que quand elle change (environ 0,8 s réelle).
+var _day_line_minute := -1
 ## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
 var _dawn_card: VBoxContainer
 var _dawn_title: Label
@@ -392,9 +395,11 @@ func _update_day_line(waiting: bool) -> void:
 	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible
 	if not top_left.visible:
 		return
-	var text := DayCycle.day_line_text(sky.time)
-	if _day_label.text != text:
-		_day_label.text = text
+	var minute := DayCycle.total_minutes(sky.time)
+	if minute == _day_line_minute:
+		return
+	_day_line_minute = minute
+	_day_label.text = DayCycle.day_line_text(sky.time)
 	_day_icon.time = sky.time
 
 

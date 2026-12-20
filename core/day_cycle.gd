@@ -85,18 +85,18 @@ static func dusk_weight(t: float) -> float:
 
 ## Minutes écoulées depuis le début du monde, arrondies (0,3 jour donne bien
 ## 7 h 12 et non 7 h 11, malgré l'arrondi des flottants).
-static func _total_minutes(t: float) -> int:
+static func total_minutes(t: float) -> int:
 	return roundi(maxf(t, 0.0) * HOURS_PER_DAY * MINUTES_PER_HOUR)
 
 
 ## Numéro du jour, à partir de 1 (un monde neuf est au jour 1).
 static func day_number(t: float) -> int:
-	return _total_minutes(t) / (HOURS_PER_DAY * MINUTES_PER_HOUR) + 1
+	return total_minutes(t) / (HOURS_PER_DAY * MINUTES_PER_HOUR) + 1
 
 
 ## Texte de l'horloge : « Jour 4, 14:24 ».
 static func clock_text(t: float) -> String:
-	var minutes := _total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
+	var minutes := total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
 	return "Jour %d, %02d:%02d" % [day_number(t), minutes / MINUTES_PER_HOUR, minutes % MINUTES_PER_HOUR]
 
 
@@ -105,7 +105,7 @@ static func clock_text(t: float) -> String:
 ## Compté en minutes arrondies, comme l'horloge : 3,30 est bien le matin
 ## (fposmod(3,30, 1) donne 0,2999…), et le moment change avec le jour.
 static func moment_name(t: float) -> String:
-	var minutes := _total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
+	var minutes := total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
 	var moment := WS.DAY_MOMENT_NIGHT
 	for m: Array in WS.DAY_MOMENTS:
 		if minutes >= roundi(float(m[0]) * HOURS_PER_DAY * MINUTES_PER_HOUR):

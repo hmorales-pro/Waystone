@@ -77,14 +77,18 @@ func selected_rules() -> String:
 	return _chosen_rules
 
 
-## Choix des règles : actif pour un nouveau monde ; pour un monde existant,
-## désactivé et montrant ses règles (`stored`, lues sans charger le monde).
-func _set_rules_choice(stored: WorldRules) -> void:
-	var editable := stored == null
+## Choix des règles : actif pour un nouveau monde (`existing` faux) ; pour
+## un monde existant, désactivé et montrant ses règles (`stored`, lues sans
+## charger le monde), ou aucune carte cochée si elles sont inconnues
+## (`stored` null : world.json illisible).
+func _set_rules_choice(existing: bool, stored: WorldRules = null) -> void:
 	for choice: CheckBox in [balade_choice, voyage_choice]:
-		choice.disabled = not editable
-	%Rules.modulate.a = 1.0 if editable else RULES_DISABLED_ALPHA
-	_show_rules(stored.preset if stored != null else _chosen_rules)
+		choice.disabled = existing
+	%Rules.modulate.a = RULES_DISABLED_ALPHA if existing else 1.0
+	if not existing:
+		_show_rules(_chosen_rules)
+	else:
+		_show_rules(stored.preset if stored != null else "")
 
 
 ## Coche la carte du préréglage `preset` (aucune s'il est inconnu : monde
@@ -113,19 +117,19 @@ func _style_cards() -> void:
 func _refresh_status() -> void:
 	if WorldSave.exists(_world_name()):
 		var stored := WorldSave.stored_rules(_world_name())
-		_set_rules_choice(stored if stored != null else WorldRules.new())
+		_set_rules_choice(true, stored)
 		if stored != null:
 			status_label.text = "Le monde « %s » existe : il sera repris (règles : %s, %s)." \
 				% [_world_name(), stored.display_name(), stored.summary()]
 		else:
-			status_label.text = "Le monde « %s » existe : il sera repris (la seed saisie est ignorée)." % _world_name()
+			status_label.text = "Le monde « %s » existe, mais son fichier world.json est illisible : il ne pourra pas être ouvert (règles inconnues)." % _world_name()
 		var v := WorldSave.stored_worldgen_version(_world_name())
 		if v >= 0:
 			var notice := WorldSave.version_notice(v)
 			if not notice.is_empty():
 				status_label.text += "\n" + notice
 	else:
-		_set_rules_choice(null)
+		_set_rules_choice(false)
 		status_label.text = "Nouveau monde. Seed vide = aléatoire."
 
 
