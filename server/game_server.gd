@@ -277,13 +277,28 @@ func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
 
 
 ## Position et regard du joueur, envoyés régulièrement (portée, collisions,
-## affichage chez les autres).
+## affichage chez les autres). Debout sur un radeau (ou à sa barre), il envoie
+## aussi son id et sa position dans le repère du radeau qu'il voit : les
+## autres l'y affichent, même si sa position dans le monde est en retard sur
+## le radeau (elle l'est toujours quand le radeau avance).
 @rpc("any_peer", "call_local", "unreliable_ordered")
-func report_position(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
+func report_position(pos: Vector3, yaw: float, pitch: float, raft_id: int, raft_local: Vector3) -> void:
 	_update_position(_sender(), pos)
 	var p := get_player(_sender())
 	if p != null:
 		p.set_look(yaw, pitch)
+		p.set_raft_position(raft_id if raft_position_valid(p, raft_id, raft_local) else 0, raft_local)
+
+
+## Vrai si le joueur `p` peut être sur le pont du radeau `raft_id`, à
+## `local` dans son repère : le radeau existe, `local` est sur son pont, et
+## à moins de WS.RAFT_PASSENGER_TOLERANCE de la position du joueur.
+func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
+	var raft := vehicles.get_raft(raft_id) if raft_id != 0 and vehicles != null else null
+	if raft == null or not Raft.deck_contains(local):
+		return false
+	var at := Raft.transform_at(raft.position, raft.yaw) * local
+	return at.distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
 
 
 func _update_position(peer_id: int, pos: Vector3) -> void:

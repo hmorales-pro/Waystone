@@ -76,6 +76,7 @@ func _run() -> void:
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
+	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -85,6 +86,7 @@ func _run() -> void:
 	await _test_async("partie solo : accueil des joueurs (pseudo, jeton, version)", _test_solo_join_rules)
 	await _test_async("partie solo : affichage des autres joueurs", _test_solo_remote_players)
 	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
+	await _test_async("le Passeur : tenu au radeau qui avance, vitesse à 10 Hz, corps qui traîne", _test_solo_avatar_motion)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -1013,7 +1015,23 @@ func _test_avatar_mesh() -> void:
 	check(p.triangle_count() == near_shown + PasseurMesh.HELD_TRIANGLES, "le bloc tenu s'affiche")
 	p.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	check(p.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "mode d'ombre appliqué")
+	# Appels de dessin : pièces d'un même pivot fusionnées ; au loin, moins encore.
+	check(p.part_count <= WS.AVATAR_PARTS_MAX, "de près : %d pièces affichées (au plus %d)" % [p.part_count, WS.AVATAR_PARTS_MAX])
+	p.set_far(true)
+	check(p.part_count <= WS.AVATAR_FAR_PARTS_MAX, "au loin : %d pièces affichées (au plus %d)" % [p.part_count, WS.AVATAR_FAR_PARTS_MAX])
 	p.free()
+	# Maillages gardés tant qu'un Passeur les utilise, oubliés ensuite.
+	var odd := base.duplicate()
+	odd["coat"] = "waystone:paille" if base["coat"] != "waystone:paille" else "waystone:ocre"
+	var p1 := Passeur.new()
+	p1.setup(odd)
+	var p2 := Passeur.new()
+	p2.setup(odd)
+	check(PasseurMesh.is_cached(odd), "maillages d'une apparence utilisée : gardés")
+	p1.free()
+	check(PasseurMesh.is_cached(odd), "encore utilisée par un autre Passeur : gardés")
+	p2.free()
+	check(not PasseurMesh.is_cached(odd), "plus utilisée (joueur parti) : oubliés")
 
 
 func _test_appearance() -> void:
@@ -1040,19 +1058,40 @@ func _test_appearance() -> void:
 		all_valid = all_valid and WS.AVATAR_SCARF_CHOICES.has(b["scarf"]) and WS.AVATAR_COAT_CHOICES.has(b["coat"]) \
 			and WS.AVATAR_TROUSERS_CHOICES.has(b["trousers"])
 	check(all_valid, "toujours des choix connus")
+	# Clés texte avec espace de noms, jamais d'indice : c'est ce qui sera
+	# enregistré dans le profil.
+	var namespaced := true
+	for nick: String in nicks:
+		for v: Variant in Appearance.from_nickname(nick).values():
+			namespaced = namespaced and v is String and (v as String).begins_with("waystone:")
+	check(namespaced, "toute valeur est une clé texte « waystone:… »")
+	# L'écharpe se détache toujours du manteau (teinte ou luminance), pour
+	# un grand lot de pseudos ; chaque écharpe garde plusieurs manteaux.
+	var contrast := true
+	for i in 500:
+		var b := Appearance.from_nickname("Passeur%d" % i)
+		contrast = contrast and Appearance.contrasts(WS.AVATAR_PALETTE[b["coat"]], WS.AVATAR_PALETTE[b["scarf"]])
+	check(contrast, "manteau et écharpe bien distincts (500 pseudos)")
+	var choices_ok := true
+	for scarf: String in WS.AVATAR_SCARF_CHOICES:
+		var n := WS.AVATAR_COAT_CHOICES.filter(func(c: String) -> bool:
+			return c != scarf and Appearance.contrasts(WS.AVATAR_PALETTE[c], WS.AVATAR_PALETTE[scarf])).size()
+		choices_ok = choices_ok and n >= 3
+	check(choices_ok, "au moins 3 manteaux pour chaque écharpe")
+	check(not Appearance.contrasts(WS.AVATAR_PALETTE["waystone:marine"], WS.AVATAR_PALETTE["waystone:ciel"]),
+		"bleu marine et bleu ciel : trop proches")
 	check(distinct, "manteau, écharpe et pantalon de couleurs différentes")
 	check(scarves.size() >= 6 and coats.size() >= 6, "des joueurs variés (%d écharpes, %d manteaux)" % [scarves.size(), coats.size()])
 	# L'écharpe a la teinte du pseudo (sa couleur sur la carte).
 	var hue := Nickname.color_of("Léa").h
-	var d := absf(WS.AVATAR_PALETTE[a["scarf"]].h - hue)
-	check(minf(d, 1.0 - d) <= 0.125, "écharpe à la couleur du pseudo")
+	check(Appearance.hue_distance((WS.AVATAR_PALETTE[a["scarf"]] as Color).h, hue) <= 0.125, "écharpe à la couleur du pseudo")
 	# Nettoyage : seules les clés et valeurs connues passent.
-	var bad := {"build": "géant", "haircut": "bonnet", "skin": 99, "hair": -1, "coat": 3.0, "scarf": "rouge",
-		"trousers": 2.5, "chapeau": 1}
+	var bad := {"build": "géant", "haircut": "waystone:bonnet", "skin": 3, "hair": "waystone:ocre",
+		"coat": "waystone:prune", "scarf": "rouge", "trousers": 2.5, "chapeau": 1}
 	var s := Appearance.sanitize(bad, "Léa")
-	check(s["haircut"] == "bonnet" and s["coat"] == 3, "valeurs valides gardées")
+	check(s["haircut"] == "waystone:bonnet" and s["coat"] == "waystone:prune", "valeurs valides gardées")
 	check(s["build"] == a["build"] and s["skin"] == a["skin"] and s["hair"] == a["hair"] and s["scarf"] == a["scarf"]
-		and s["trousers"] == a["trousers"], "valeurs invalides remplacées par celles du pseudo")
+		and s["trousers"] == a["trousers"], "valeurs invalides (indices, clés d'un autre choix) remplacées")
 	check(not s.has("chapeau") and s.size() == WS.AVATAR_KEYS.size(), "clés inconnues ignorées")
 	check(Appearance.sanitize("n'importe quoi", "Léa") == a, "valeur qui n'est pas un dictionnaire")
 	var colors := Appearance.colors_of(a)
@@ -1080,6 +1119,53 @@ func _test_avatar_motion() -> void:
 			ok = false
 			printerr("      %s -> %s" % [c, got])
 	check(ok, "allure déduite de la vitesse, du sol, de l'eau et de la barre")
+	# Marge aux seuils : on reste dans l'allure tant qu'on ne repasse pas
+	# franchement de l'autre côté.
+	var mid_run := (WS.AVATAR_RUN_MIN_SPEED + WS.AVATAR_RUN_STOP_SPEED) * 0.5
+	var mid_walk := (WS.AVATAR_WALK_MIN_SPEED + WS.AVATAR_WALK_STOP_SPEED) * 0.5
+	check(WS.AVATAR_RUN_STOP_SPEED < WS.AVATAR_RUN_MIN_SPEED and WS.AVATAR_RUN_STOP_SPEED > WS.PLAYER_WALK_SPEED
+		and WS.AVATAR_RUN_MIN_SPEED < WS.PLAYER_SPRINT_SPEED and WS.AVATAR_WALK_STOP_SPEED < WS.AVATAR_WALK_MIN_SPEED,
+		"seuils : marche < arrêt de la course < course < sprint")
+	check(AvatarMotion.choose_state(mid_run, 0.0, true, false, false, S.RUN) == S.RUN
+		and AvatarMotion.choose_state(mid_run, 0.0, true, false, false, S.WALK) == S.WALK,
+		"entre les deux seuils de course : on garde son allure")
+	check(AvatarMotion.choose_state(WS.AVATAR_RUN_STOP_SPEED - 0.1, 0.0, true, false, false, S.RUN) == S.WALK,
+		"sous le seuil d'arrêt : on repasse à la marche")
+	check(AvatarMotion.choose_state(mid_walk, 0.0, true, false, false, S.WALK) == S.WALK
+		and AvatarMotion.choose_state(mid_walk, 0.0, true, false, false, S.IDLE) == S.IDLE,
+		"entre les deux seuils de marche : on garde son allure")
+	# Corps qui traîne derrière le regard : la tête prend l'écart, le corps
+	# ne rattrape qu'au-delà du seuil (ou en marchant), sans jamais laisser la
+	# tête tourner plus que Passeur.HEAD_YAW_MAX.
+	var small := WS.AVATAR_BODY_TURN_THRESHOLD * 0.6
+	var fl := AvatarMotion.follow_look(0.0, small, false, false, 0.016, Passeur.HEAD_YAW_MAX)
+	check(fl.x == 0.0 and fl.y == 0.0, "petit regard de côté : le corps ne bouge pas, la tête tourne")
+	fl = AvatarMotion.follow_look(0.0, small, true, false, 0.016, Passeur.HEAD_YAW_MAX)
+	check(fl.x > 0.0 and fl.y == 1.0, "en marchant : le corps suit le regard")
+	var body := 0.0
+	var look := WS.AVATAR_BODY_TURN_THRESHOLD + 0.3
+	var catching := false
+	var gaps_ok := true
+	var started := false
+	for i in 120:
+		var g := AvatarMotion.follow_look(body, look, false, catching, 1.0 / 60.0, Passeur.HEAD_YAW_MAX)
+		body = g.x
+		catching = g.y > 0.5
+		started = started or catching
+		gaps_ok = gaps_ok and absf(angle_difference(body, look)) <= Passeur.HEAD_YAW_MAX + 0.0001
+	check(started and not catching and absf(angle_difference(body, look)) < WS.AVATAR_BODY_TURN_DONE,
+		"grand écart : le corps rattrape le regard, puis s'arrête")
+	fl = AvatarMotion.follow_look(0.0, PI * 0.9, false, false, 0.016, Passeur.HEAD_YAW_MAX)
+	check(gaps_ok and absf(angle_difference(fl.x, PI * 0.9)) <= Passeur.HEAD_YAW_MAX + 0.0001,
+		"la tête ne tourne jamais plus que HEAD_YAW_MAX (demi-tour d'un coup)")
+	# Vitesse d'un autre joueur : d'après les positions reçues et leurs heures
+	# d'arrivée (un état perdu ne fausse rien), nulle sans état récent.
+	var est := RemotePlayer.estimate_velocity([[Vector3.ZERO, 0.0], [Vector3(0.75, 0, 0), 0.1],
+		[Vector3(2.25, 0, 0), 0.3]], 0.3)
+	check(est.is_equal_approx(Vector3(7.5, 0, 0)), "vitesse : écart sur temps d'arrivée (état perdu) (%s)" % est)
+	check(RemotePlayer.estimate_velocity([[Vector3.ZERO, 0.0], [Vector3(1, 0, 0), 0.1]],
+		0.1 + WS.AVATAR_SPEED_STALE_TIME + 0.01) == Vector3.ZERO, "sans état récent : arrêté")
+	check(RemotePlayer.estimate_velocity([[Vector3.ZERO, 0.0]], 0.0) == Vector3.ZERO, "un seul état : arrêté")
 	check(AvatarMotion.stride_of(S.WALK) > 0.0 and AvatarMotion.stride_of(S.RUN) > AvatarMotion.stride_of(S.WALK)
 		and AvatarMotion.stride_of(S.IDLE) == 0.0, "longueur des pas")
 	# Repère des jambes : droit devant, en crabe (hanches tournées, bornées),
@@ -1138,12 +1224,13 @@ func _test_avatar_motion() -> void:
 
 
 func _test_avatar_network_rules() -> void:
-	check(WS.PROTOCOL_VERSION == 10, "version du protocole : 10 (bloc tenu, gestes)")
+	check(WS.PROTOCOL_VERSION == 11, "version du protocole : 11 (position sur un radeau)")
 	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE] and WS.GESTURE_DIG != 0 and WS.GESTURE_PLACE != 0,
 		"gestes connus (0 : aucun)")
 	# Serveur : choix du bloc tenu validé, montré seulement s'il l'a.
 	var sp := ServerPlayer.new(5, "Essai", "")
-	check(sp.network_state().size() == 5 and sp.network_state()[4] == Blocks.AIR, "état réseau : 5 valeurs, main vide")
+	check(sp.network_state().size() == 7 and sp.network_state()[4] == Blocks.AIR and sp.network_state()[5] == 0,
+		"état réseau : 7 valeurs, main vide, sur aucun radeau")
 	sp.set_held_choice(Blocks.PLANKS)
 	check(sp.held_choice == Blocks.PLANKS and sp.held_block() == Blocks.AIR, "bloc choisi mais pas dans l'inventaire : main vide")
 	sp.inventory.add(Blocks.PLANKS, 1)
@@ -1169,7 +1256,62 @@ func _test_avatar_network_rules() -> void:
 		server.players[id] = ServerPlayer.new(id, "J%d" % id, "")
 	var expected: Array[int] = [1, 9]
 	check(server.gesture_recipients(7) == expected, "geste : envoyé aux autres joueurs seulement")
+	# Position sur un radeau : relayée seulement si elle est sur son pont et
+	# près de la position du joueur dans le monde.
+	var passenger: ServerPlayer = server.players[7]
+	check(not server.raft_position_valid(passenger, 3, Raft.seat_local()), "sans radeaux : refusée")
+	server.vehicles = VehicleManager.new(null)
+	var data := VehicleManager.RaftData.new()
+	data.id = 3
+	data.position = Vector3(100, Raft.float_height(), 100)
+	data.yaw = 0.7
+	server.vehicles.rafts[3] = data
+	var on_deck := Vector3(0.6, WS.RAFT_DECK_HEIGHT, -0.9)
+	passenger.position = Raft.transform_at(data.position, data.yaw) * on_deck + Vector3(1.5, 0, 0)
+	check(server.raft_position_valid(passenger, 3, on_deck), "sur le pont, près de sa position (en retard) : acceptée")
+	check(not server.raft_position_valid(passenger, 4, on_deck), "radeau inconnu : refusée")
+	check(not server.raft_position_valid(passenger, 3, on_deck + Vector3(0, 2, 0)), "au-dessus du pont : refusée")
+	check(not server.raft_position_valid(passenger, 3, Vector3(WS.RAFT_WIDTH, WS.RAFT_DECK_HEIGHT, 0)),
+		"hors du pont : refusée")
+	check(not server.raft_position_valid(passenger, 3, Vector3(NAN, 1, 0)), "valeur non finie : refusée")
+	passenger.position += Vector3(WS.RAFT_PASSENGER_TOLERANCE + 1.0, 0, 0)
+	check(not server.raft_position_valid(passenger, 3, on_deck), "loin de sa position : refusée")
+	passenger.set_raft_position(3, on_deck)
+	check(passenger.network_state()[5] == 3 and passenger.network_state()[6] == on_deck, "relayée dans son état")
+	passenger.set_raft_position(0, on_deck)
+	check(passenger.network_state()[5] == 0 and passenger.network_state()[6] == Vector3.ZERO, "effacée")
 	server.free()
+
+
+func _test_avatar_oar() -> void:
+	var p := Passeur.new()
+	p.setup(Appearance.from_nickname("Bastien"))
+	root.add_child(p)
+	var stern := WS.RAFT_LENGTH / 2.0 - WS.RAFT_SEAT_BACK
+	var water := WS.RAFT_DRAFT - WS.RAFT_DECK_HEIGHT # surface de l'eau sous le pont (pieds à 0)
+	var hands_ok := true
+	var worst := 0.0
+	for turn: float in [0.0, 1.0, -1.0, 0.4]:
+		for i in 90:
+			p.update_motion(1.0 / 60.0, {"at_helm": true, "turn": turn})
+		var u := Passeur.oar_direction(turn)
+		var rest := Passeur.oar_rest()
+		for side: String in ["l", "r"]:
+			var h := p.joint_transform("hand_" + side).origin
+			var off := h - rest
+			var dist := (off - u * off.dot(u)).length()
+			worst = maxf(worst, dist)
+			hands_ok = hands_ok and dist < 0.05
+		var oar := p.get_oar()
+		var tip := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD, 0.0)
+		check(oar.visible and tip.z > stern and tip.y < water,
+			"virage %.1f : pale derrière la poupe et dans l'eau (bout %s)" % [turn, tip])
+		check(oar.transform.origin.is_equal_approx(rest) and is_equal_approx(rest.z, stern) and rest.y > 0.0 and u.y > 0.0,
+			"virage %.1f : le manche repose sur la poupe et monte vers les mains (au-dessus du pont)" % turn)
+	check(hands_ok, "les deux mains sur le manche (écart max %.3f bloc)" % worst)
+	check(p.state == AvatarMotion.State.HELM and not p.get_pivot("hand_r").get_child(0).visible,
+		"à la barre : pas de bloc en main")
+	p.free()
 
 
 func _test_block_looks() -> void:
@@ -2776,6 +2918,121 @@ func _test_solo_avatars() -> void:
 			break
 	check(placed, "un emplacement pour poser autour du joueur")
 	server.gesture_relayed.disconnect(on_gesture)
+
+
+func _test_solo_avatar_motion() -> void:
+	var player: Player = _game.local_player
+	var spot := player.global_position + Vector3(0, 30, 0)
+	# Un radeau affiché qui avance à RAFT_SPEED (états à 10 Hz), loin au-dessus
+	# du joueur ; un barreur et un passager distants, dont les positions dans
+	# le monde ont le retard du réseau (0,4 s).
+	var raft := Raft.new()
+	raft.setup(990, "Essai")
+	_game.vehicles.add_child(raft)
+	_game.rafts[990] = raft
+	var yaw := 0.6
+	var fwd := Raft.forward_of(yaw)
+	var lag := 0.4
+	var deck := Vector3(0.6, WS.RAFT_DECK_HEIGHT, -0.9)
+	var raft_at := func(t: float) -> Vector3: return spot + fwd * WS.RAFT_SPEED * maxf(t, 0.0)
+	raft.set_state([990, raft_at.call(0.0), yaw, 79, 0], true)
+	_game.receive_player_joined(79, "Bastien", [79, raft.seat_global_position(), yaw, 0.0, Blocks.AIR, 990,
+		Raft.seat_local()])
+	_game.receive_player_joined(80, "Yuki", [80, Raft.transform_at(raft_at.call(0.0), yaw) * deck, yaw, 0.0,
+		Blocks.AIR, 990, deck])
+	var driver: RemotePlayer = _game.remote_players[79]
+	var passenger: RemotePlayer = _game.remote_players[80]
+	var t0 := driver.clock()
+	var next := 0.0
+	var seat_ok := true
+	var helm_ok := true
+	var deck_ok := true
+	var stand_ok := true
+	var worst := 0.0
+	while driver.clock() - t0 < 2.5:
+		var t := driver.clock() - t0
+		if t >= next:
+			next += 1.0 / WS.PLAYER_SYNC_RATE
+			raft.set_state([990, raft_at.call(t), yaw, 79, 0])
+			var late := Raft.transform_at(raft_at.call(t - lag), yaw)
+			_game.receive_players_state([
+				[79, late * Raft.seat_local(), yaw, 0.0, Blocks.AIR, 990, Raft.seat_local()],
+				[80, late * deck, yaw + 0.3, 0.0, Blocks.AIR, 990, deck]])
+		await process_frame
+		if t > 0.5:
+			var d := driver.position.distance_to(raft.seat_global_position())
+			worst = maxf(worst, d)
+			seat_ok = seat_ok and d < 0.2
+			helm_ok = helm_ok and driver.avatar.state == AvatarMotion.State.HELM
+			var pd := passenger.position.distance_to(raft.global_transform * deck)
+			deck_ok = deck_ok and pd < 0.2
+			stand_ok = stand_ok and passenger.avatar.state == AvatarMotion.State.IDLE
+	check(raft.global_position.distance_to(spot) > WS.RAFT_SPEED, "le radeau a avancé")
+	check(seat_ok, "barreur : assis à la barre du radeau qui avance (écart max %.2f)" % worst)
+	check(helm_ok, "barreur : toujours dans l'allure « à la barre »")
+	check(deck_ok and passenger.get_carrier() == raft, "passager : tenu au pont du radeau qui avance")
+	check(stand_ok, "passager : debout au repos sur le pont (ni chute, ni marche)")
+	# Un état sans radeau : il redevient libre.
+	_game.receive_players_state([[80, passenger.position, yaw, 0.0, Blocks.AIR, 0, Vector3.ZERO]])
+	check(passenger.get_carrier() == null, "état sans radeau : plus porté")
+	_game.receive_player_left(79)
+	_game.receive_player_left(80)
+	_game.rafts.erase(990)
+	raft.queue_free()
+
+	# Vitesse à 10 Hz avec un état perdu, puis un état répété suivi d'un pas
+	# double : l'allure ne change pas.
+	for case: Array in [[WS.PLAYER_SPRINT_SPEED, AvatarMotion.State.RUN], [WS.PLAYER_WALK_SPEED, AvatarMotion.State.WALK]]:
+		var speed: float = case[0]
+		var start := player.global_position + Vector3(0, 30, 0)
+		_game.receive_player_joined(81, "Coureur", [81, start, -PI / 2.0, 0.0, Blocks.AIR])
+		var rp: RemotePlayer = _game.remote_players[81]
+		rp.world = null # sol plat (pas de relief sous ses pieds)
+		var c0 := rp.clock()
+		var tick := 0
+		var last := start
+		var same := true
+		while rp.clock() - c0 < 2.5:
+			var t := rp.clock() - c0
+			if t >= tick / WS.PLAYER_SYNC_RATE:
+				var p := start + Vector3(speed * tick / WS.PLAYER_SYNC_RATE, 0, 0)
+				if tick == 9:
+					pass # état perdu
+				elif tick == 14:
+					_game.receive_players_state([[81, last, -PI / 2.0, 0.0, Blocks.AIR]]) # rien de neuf
+				else:
+					_game.receive_players_state([[81, p, -PI / 2.0, 0.0, Blocks.AIR]])
+					last = p
+				tick += 1
+			await process_frame
+			if t > 0.6:
+				same = same and rp.avatar.state == case[1]
+		check(same, "%.1f blocs/s, états à 10 Hz (un perdu, un répété) : allure stable (%d)" % [speed, rp.avatar.state])
+		_game.receive_player_left(81)
+		await _frames(2)
+
+	# Corps qui traîne : regarder un peu de côté ne fait tourner que la tête.
+	var at := player.global_position + Vector3(2, 30, 0)
+	_game.receive_player_joined(82, "Curieux", [82, at, 0.0, 0.0, Blocks.AIR])
+	var rp2: RemotePlayer = _game.remote_players[82]
+	rp2.world = null
+	await _frames(30)
+	var glance := WS.AVATAR_BODY_TURN_THRESHOLD * 0.6
+	for i in 60:
+		_game.receive_players_state([[82, at, glance, 0.0, Blocks.AIR]])
+		await process_frame
+	check(absf(rp2.avatar.head_turn() - glance) < 0.05, "petit regard de côté : la tête seule tourne (%.2f)"
+		% rp2.avatar.head_turn())
+	var seen_step := false
+	for i in 90:
+		_game.receive_players_state([[82, at, glance + 1.2, 0.0, Blocks.AIR]])
+		await process_frame
+		seen_step = seen_step or rp2.avatar.state == AvatarMotion.State.WALK
+	check(absf(rp2.avatar.head_turn()) < WS.AVATAR_BODY_TURN_DONE + 0.02, "grand écart : le corps a rattrapé le regard")
+	check(seen_step, "il a tourné d'un petit pas sur place")
+	check(rp2.avatar.state == AvatarMotion.State.IDLE, "puis il est au repos")
+	_game.receive_player_left(82)
+	await _frames(2)
 
 
 func _test_solo_aim_and_break() -> void:

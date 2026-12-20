@@ -83,9 +83,29 @@ static func footprint(pos: Vector3, yaw: float) -> Array[Vector2]:
 	return out
 
 
+## Place du barreur (pieds), dans le repère du radeau.
+static func seat_local() -> Vector3:
+	return Vector3(0.0, WS.RAFT_DECK_HEIGHT, WS.RAFT_SEAT_BACK)
+
+
 ## Place du barreur (pieds), dans le monde.
 func seat_global_position() -> Vector3:
-	return global_transform * Vector3(0.0, 1.0, WS.RAFT_SEAT_BACK)
+	return global_transform * seat_local()
+
+
+## Vrai si des pieds en `local` (repère du radeau) sont sur son pont : au-dessus
+## des planches (au plus PLAYER_RADIUS du bord), à WS.RAFT_DECK_TOLERANCE près
+## de leur dessus.
+static func deck_contains(local: Vector3) -> bool:
+	var r := WS.PLAYER_RADIUS
+	return local.is_finite() and absf(local.x) <= WS.RAFT_WIDTH / 2.0 + r \
+		and absf(local.z) <= WS.RAFT_LENGTH / 2.0 + r \
+		and absf(local.y - WS.RAFT_DECK_HEIGHT) <= WS.RAFT_DECK_TOLERANCE
+
+
+## Transformation d'un radeau placé en `pos` avec le cap `yaw`.
+static func transform_at(pos: Vector3, yaw: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw), pos)
 
 
 ## Nouvel état reçu du serveur : [id, position, yaw, driver_peer, placement].

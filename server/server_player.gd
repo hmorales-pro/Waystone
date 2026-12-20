@@ -20,6 +20,10 @@ var hotbar := PackedInt32Array(Hotbar.DEFAULT)
 ## Bloc que le joueur a choisi de tenir en main (request_hold) ; ce que les
 ## autres voient est held_block() : seulement s'il l'a vraiment.
 var held_choice := Blocks.AIR
+## Radeau sous ses pieds (id, 0 si aucun) et sa position dans le repère de
+## ce radeau (pieds), relayés aux autres pour l'y afficher (set_raft_position).
+var raft_id := 0
+var raft_local := Vector3.ZERO
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
@@ -71,9 +75,17 @@ func held_block() -> int:
 	return Blocks.AIR
 
 
-## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu].
+## Position sur un radeau reçue du client (id, pieds dans son repère), déjà
+## vérifiée par le serveur (GameServer.raft_position_valid) ; sinon id 0.
+func set_raft_position(id: int, local: Vector3) -> void:
+	raft_id = id
+	raft_local = local if id != 0 else Vector3.ZERO
+
+
+## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu,
+## radeau sous ses pieds (0 : aucun), position dans le repère du radeau].
 func network_state() -> Array:
-	return [peer_id, position, yaw, pitch, held_block()]
+	return [peer_id, position, yaw, pitch, held_block(), raft_id, raft_local]
 
 
 ## Position des yeux (pour la portée).

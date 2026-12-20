@@ -10,6 +10,9 @@ extends Node3D
 ## chaque machine. Seuls l'objet tenu (set_held) et les gestes acceptés par le
 ## serveur (play_gesture) viennent du réseau.
 ##
+## Le propriétaire tourne avec le regard ; le corps (ce nœud) traîne derrière
+## (AvatarMotion.follow_look) et la tête prend l'écart.
+##
 ## Origine : entre les pieds ; avant vers -Z.
 
 ## Parent de chaque pivot ("" : le corps).
@@ -22,12 +25,25 @@ const PARENTS := {
 ## Bloc tenu : position dans la main droite (devant la paume) et inclinaison.
 const HELD_OFFSET := Vector3(0.0, -0.075, -0.07)
 const HELD_TILT := Vector3(0.2, 0.5, 0.0)
-## Rame du barreur, dans le repère des pieds : poignée, orientation (le
-## manche descend vers l'arrière et la droite jusque dans l'eau), balayage
-## (rad) selon le virage.
-const OAR_GRIP := Vector3(0.3, 0.47, -0.22)
-const OAR_ROTATION := Vector3(-0.85, 0.0, 0.32)
-const OAR_SWEEP := 0.35
+## Rame de gouverne du barreur, dans le repère des pieds (assis à la barre ;
+## z > 0 vers l'arrière) : elle s'appuie sur la poupe (x, hauteur au-dessus
+## du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK derrière le
+## siège), son manche monte vers les mains (inclinaison, rad), vers la gauche
+## (cap, rad) ; il balaie selon le virage (rad). Les mains la tiennent à ces
+## distances de l'appui, le long du manche.
+const OAR_REST := Vector2(0.5, 0.05)
+const OAR_PITCH := 0.45
+const OAR_YAW := 0.25
+const OAR_SWEEP := 0.08
+const OAR_HAND_R := 0.65
+const OAR_HAND_L := 1.1
+## Vers où pointent les coudes quand les mains tiennent la rame (repère des
+## pieds) : le droit en bas et en arrière, le gauche en bas.
+const ELBOW_POLE_R := Vector3(1.0, -1.0, 0.6)
+const ELBOW_POLE_L := Vector3(-0.3, -1.0, -0.3)
+## Part de la longueur du bras qu'une main tend au plus pour tenir la rame
+## (un bras jamais tout à fait raide).
+const ARM_REACH := 0.97
 ## Part de l'allure « à la barre » à partir de laquelle la rame paraît (et
 ## le bloc tenu disparaît : les mains sont sur la rame).
 const OAR_SHOW_WEIGHT := 0.5
@@ -40,12 +56,15 @@ const LOOK_SPINE_SHARE := 0.2
 const GESTURE_RESTART := 0.55
 ## Pas de temps maximal du ressort de l'écharpe (s) : stable même à 20 i/s.
 const SCARF_MAX_STEP := 1.0 / 60.0
+## Pas de temps maximal pris d'un coup (s) : un Passeur qui n'a pas été animé
+## un moment (hors de l'écran) reprend sans à-coup.
+const MAX_STEP := 0.25
 
 var appearance := {}
 var state: AvatarMotion.State = AvatarMotion.State.IDLE
 var held := Blocks.AIR
 var far := false
-## Nombre de pièces affichées et triangles (mesures et tests).
+## Nombre de pièces affichées (appels de dessin, hors rame et bloc tenu).
 var part_count := 0
 
 var _body: Node3D
@@ -58,18 +77,43 @@ var _phase := 0.0
 var _time := 0.0
 var _gesture := 0
 var _gesture_t := 1.0
-var _scarf_angle := {}
-var _scarf_speed := {}
+## Pans de l'écharpe : pivots, pan et segment de chacun, angle et vitesse.
+var _scarf_pivots: Array[Node3D] = []
+var _scarf_chain := PackedInt32Array()
+var _scarf_segment := PackedInt32Array()
+var _scarf_angle := PackedVector2Array()
+var _scarf_speed := PackedVector2Array()
 var _shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+## Cap du corps (monde), s'il rattrape le regard.
+var _body_yaw := 0.0
+var _body_yaw_set := false
+var _catching := false
+var _retained := false
+## Dictionnaires réutilisés d'une image à l'autre (pas d'allocation).
 var _pose := {}
+var _params := {}
+var _state_poses := {}
+var _pose_list: Array = []
+var _weight_list: Array = []
 
 
 func setup(a: Dictionary) -> void:
 	appearance = a
+	PasseurMesh.retain(appearance)
+	_retained = true
 	for s in AvatarMotion.State.values():
 		_weights[s] = 1.0 if s == AvatarMotion.State.IDLE else 0.0
+		_state_poses[s] = {}
+		_pose_list.append({})
+		_weight_list.append(0.0)
 	_build()
 	update_motion(0.0, {})
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _retained:
+		_retained = false
+		PasseurMesh.release(appearance)
 
 
 func _build() -> void:
@@ -91,23 +135,20 @@ func _build() -> void:
 		for s in PasseurMesh.SCARF_SEGMENTS:
 			var joint := "tail_%d_%d" % [c, s]
 			_add_pivot(joint, "spine" if s == 0 else "tail_%d_%d" % [c, s - 1], skel[joint])
-			_scarf_angle[joint] = Vector2.ZERO
-			_scarf_speed[joint] = Vector2.ZERO
+			_scarf_pivots.append(_pivots[joint])
+			_scarf_chain.append(c)
+			_scarf_segment.append(s)
+			_scarf_angle.append(Vector2.ZERO)
+			_scarf_speed.append(Vector2.ZERO)
 	_oar = Node3D.new()
 	_oar.name = "oar"
-	_oar.position = OAR_GRIP
-	_oar.rotation = OAR_ROTATION
 	add_child(_oar)
 	_pivots["oar"] = _oar
-	var bag := PasseurMesh.BAG_AT * Vector3(PasseurMesh.BUILD_WIDTH.get(appearance.get("build", ""), 1.0), 1.0, 1.0)
 	for joint: String in PasseurMesh.LAYOUT:
 		for part: String in PasseurMesh.LAYOUT[joint]:
 			var mi := MeshInstance3D.new()
 			mi.name = part
 			mi.material_override = PasseurMesh.material()
-			if part == "bag":
-				mi.position = bag
-				mi.rotation.y = PasseurMesh.BAG_YAW
 			_pivots[joint].add_child(mi)
 			_parts.append([mi, part])
 	_held = MeshInstance3D.new()
@@ -134,7 +175,9 @@ func _apply_meshes() -> void:
 		var mi: MeshInstance3D = entry[0]
 		mi.mesh = meshes[entry[1]]
 		mi.cast_shadow = _shadow
-		if mi.mesh.get_surface_count() > 0:
+		# Pièce vide (pans de l'écharpe au loin) : masquée, pas d'appel de dessin.
+		mi.visible = mi.mesh.get_surface_count() > 0
+		if mi.visible and entry[1] != "oar":
 			part_count += 1
 
 
@@ -208,17 +251,74 @@ func get_pivot(joint: String) -> Node3D:
 	return _pivots.get(joint)
 
 
+## Écart (rad) entre le corps et le regard : ce que la tête a tourné.
+func head_turn() -> float:
+	return -rotation.y
+
+
+## Transformation du pivot `joint` dans le repère de ce nœud (les pieds).
+func joint_transform(joint: String) -> Transform3D:
+	var n: Node3D = _pivots[joint]
+	var xf := Transform3D.IDENTITY
+	while n != self:
+		xf = n.transform * xf
+		n = n.get_parent()
+	return xf
+
+
+## Direction du manche de la rame (de l'appui vers les mains, repère des
+## pieds) pour le virage `turn` (-1 à 1).
+static func oar_direction(turn: float) -> Vector3:
+	var yaw := OAR_YAW - OAR_SWEEP * clampf(turn, -1.0, 1.0)
+	return Vector3(-sin(yaw) * cos(OAR_PITCH), sin(OAR_PITCH), -cos(yaw) * cos(OAR_PITCH))
+
+
+## Appui de la rame sur la poupe (repère des pieds du barreur).
+static func oar_rest() -> Vector3:
+	return Vector3(OAR_REST.x, OAR_REST.y, WS.RAFT_LENGTH / 2.0 - WS.RAFT_SEAT_BACK)
+
+
+## Rame affichée : nœud (origine à l'appui, +Y vers les mains).
+func get_oar() -> Node3D:
+	return _oar
+
+
 ## Une image d'animation. `m` : velocity (Vector3, monde), on_ground,
-## in_water, at_helm, look_pitch (rad), head_yaw et body_yaw (rad, par
-## rapport au parent), turn (virage du radeau, -1 à 1).
+## in_water, at_helm, look_yaw (cap du regard, monde : celui du parent),
+## helm_yaw (cap du radeau à la barre), look_pitch (rad), turn (virage du
+## radeau, -1 à 1).
 func update_motion(delta: float, m: Dictionary) -> void:
+	delta = clampf(delta, 0.0, MAX_STEP)
 	_time += delta
-	rotation.y = float(m.get("body_yaw", 0.0))
 	var velocity: Vector3 = m.get("velocity", Vector3.ZERO)
-	var local := global_basis.orthonormalized().inverse() * velocity if is_inside_tree() else velocity
+	var at_helm: bool = m.get("at_helm", false)
+	var on_ground: bool = m.get("on_ground", true)
+	var in_water: bool = m.get("in_water", false)
+	var turn: float = m.get("turn", 0.0)
+	var look_yaw: float = m.get("look_yaw", 0.0)
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	# Corps : face à l'avant du radeau à la barre ; sinon il traîne derrière
+	# le regard et le rattrape d'un petit pas sur place.
+	if not _body_yaw_set:
+		_body_yaw = look_yaw
+		_body_yaw_set = true
+	var old_body := _body_yaw
+	if at_helm:
+		_body_yaw = float(m.get("helm_yaw", look_yaw))
+		_catching = false
+	else:
+		var f := AvatarMotion.follow_look(_body_yaw, look_yaw, flat_speed >= WS.AVATAR_WALK_STOP_SPEED, _catching,
+			delta, HEAD_YAW_MAX)
+		_body_yaw = f.x
+		_catching = f.y > 0.5
+	var turn_speed := absf(angle_difference(old_body, _body_yaw)) / delta if delta > 0.0 and not at_helm else 0.0
+	rotation.y = angle_difference(look_yaw, _body_yaw)
+	var local := global_basis.orthonormalized().inverse() * velocity if is_inside_tree() \
+		else Basis(Vector3.UP, rotation.y).inverse() * velocity
 	var speed := Vector2(local.x, local.z).length()
-	state = AvatarMotion.choose_state(speed, velocity.y, m.get("on_ground", true), m.get("in_water", false),
-		m.get("at_helm", false))
+	if on_ground and not in_water:
+		speed = maxf(speed, turn_speed * WS.AVATAR_TURN_STEP)
+	state = AvatarMotion.choose_state(speed, velocity.y, on_ground, in_water, at_helm, state)
 	# Fondu des allures : poids qui glissent vers l'allure choisie.
 	var k := 1.0 - exp(-WS.AVATAR_STATE_BLEND * delta) if delta > 0.0 else 1.0
 	var total := 0.0
@@ -229,30 +329,34 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	var stride := AvatarMotion.stride_of(state)
 	if stride > 0.0:
 		_phase = fposmod(_phase + frame[1] * speed * delta / stride, 1.0)
-	var params := {"phase": _phase, "time": _time, "speed": speed, "vspeed": velocity.y,
-		"turn": m.get("turn", 0.0), "holding": held != Blocks.AIR, "hip_yaw": frame[0]}
-	var poses: Array = []
-	var weights: Array = []
+	_params["phase"] = _phase
+	_params["time"] = _time
+	_params["speed"] = speed
+	_params["vspeed"] = velocity.y
+	_params["turn"] = turn
+	_params["holding"] = held != Blocks.AIR
+	_params["hip_yaw"] = frame[0]
+	var count := 0
 	for s: int in _weights:
 		if _weights[s] > 0.001:
-			poses.append(AvatarMotion.pose(s as AvatarMotion.State, params))
-			weights.append(_weights[s] / total)
-	var pose := AvatarMotion.blend(poses, weights)
+			AvatarMotion.pose_into(_state_poses[s], s as AvatarMotion.State, _params)
+			_pose_list[count] = _state_poses[s]
+			_weight_list[count] = _weights[s] / total
+			count += 1
+	AvatarMotion.blend_into(_pose, _pose_list, _weight_list, count)
+	var pose := _pose
 	var helm: float = _weights[AvatarMotion.State.HELM] / total
-	_apply_gesture(pose, delta, float(m.get("look_pitch", 0.0)), helm)
 	var pitch: float = m.get("look_pitch", 0.0)
+	_apply_gesture(pose, delta, pitch, helm)
 	pose["spine"].x += pitch * LOOK_SPINE_SHARE
-	pose["head"] += Vector3(pitch * (1.0 - LOOK_SPINE_SHARE),
-		clampf(float(m.get("head_yaw", 0.0)), -HEAD_YAW_MAX, HEAD_YAW_MAX), 0.0)
-	_pose = pose
+	pose["head"] += Vector3(pitch * (1.0 - LOOK_SPINE_SHARE), clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX), 0.0)
 	_body.position = Vector3(0.0, PasseurMesh.HIPS_HEIGHT, 0.0) + pose["root"]
 	_body.rotation = pose["root_rot"]
 	for joint: String in AvatarMotion.JOINTS:
 		var r: Vector3 = pose[joint]
 		_pivots[joint].rotation = Vector3(r.x, -r.y, -r.z) if joint.ends_with("_l") else r
 	_update_scarf(delta, local, pose)
-	_oar.visible = helm >= OAR_SHOW_WEIGHT
-	_oar.rotation = OAR_ROTATION + Vector3(0.0, -OAR_SWEEP * clampf(float(m.get("turn", 0.0)), -1.0, 1.0), 0.0)
+	_hold_oar(helm, turn)
 	_held.visible = held != Blocks.AIR and helm < OAR_SHOW_WEIGHT
 
 
@@ -269,23 +373,83 @@ func _apply_gesture(pose: Dictionary, delta: float, look_pitch: float, helm: flo
 	pose["spine"] += g["spine"] * w
 
 
+## À la barre (part `helm` de l'allure) : la rame s'appuie sur la poupe, et
+## les deux mains sont posées sur son manche (bras calculés à partir des
+## mains), en fondu avec la pose d'entrée.
+func _hold_oar(helm: float, turn: float) -> void:
+	_oar.visible = helm >= OAR_SHOW_WEIGHT
+	if helm <= 0.001:
+		return
+	var u := oar_direction(turn)
+	var rest := oar_rest()
+	var across := Vector3.UP.cross(u).normalized()
+	_oar.transform = Transform3D(Basis(across, u, across.cross(u)), rest)
+	var spine := joint_transform("spine")
+	var reach := (PasseurMesh.UPPER_ARM + PasseurMesh.FOREARM) * ARM_REACH
+	for side: String in ["r", "l"]:
+		var shoulder := spine * (_pivots["shoulder_" + side] as Node3D).position
+		var along := grip_along(rest, u, OAR_HAND_R if side == "r" else OAR_HAND_L, shoulder, reach)
+		_reach(side, rest + u * along, ELBOW_POLE_R if side == "r" else ELBOW_POLE_L, spine, helm)
+
+
+## Où la main tient le manche (distance à l'appui `rest`, le long de `u`) :
+## à `wanted` si l'épaule `shoulder` l'atteint (bras de longueur `reach`),
+## sinon au point atteignable du manche le plus proche (au pire, le plus
+## proche de l'épaule) : la main glisse sur le manche, elle ne le lâche pas.
+static func grip_along(rest: Vector3, u: Vector3, wanted: float, shoulder: Vector3, reach: float) -> float:
+	var q := rest - shoulder
+	if (q + u * wanted).length() <= reach:
+		return wanted
+	var b := q.dot(u)
+	var disc := b * b - (q.length_squared() - reach * reach)
+	if disc < 0.0:
+		return -b
+	var t0 := -b - sqrt(disc)
+	var t1 := -b + sqrt(disc)
+	return t0 if absf(t0 - wanted) < absf(t1 - wanted) else t1
+
+
+## Place la main `side` ("l", "r") sur `target` (repère des pieds) : bras à
+## deux segments, coude du côté de `pole`, mélangé à la pose actuelle selon
+## `weight`. `spine` : repère du tronc (parent des épaules).
+func _reach(side: String, target: Vector3, pole: Vector3, spine: Transform3D, weight: float) -> void:
+	var shoulder: Node3D = _pivots["shoulder_" + side]
+	var elbow: Node3D = _pivots["elbow_" + side]
+	var a := PasseurMesh.UPPER_ARM
+	var b := PasseurMesh.FOREARM
+	var s := spine * shoulder.position
+	var to := target - s
+	var d := clampf(to.length(), absf(a - b) + 0.001, a + b - 0.001)
+	var dir := to.normalized()
+	var x := (a * a - b * b + d * d) / (2.0 * d)
+	var bend := (pole - dir * pole.dot(dir)).normalized()
+	var e := s + dir * x + bend * sqrt(maxf(a * a - x * x, 0.0))
+	var y_axis := (s - e).normalized()
+	var v := s + dir * d - e
+	var v_perp := v - y_axis * v.dot(y_axis)
+	var z_axis := -v_perp.normalized()
+	var upper := Basis(y_axis.cross(z_axis), y_axis, z_axis)
+	var local := (spine.basis.inverse() * upper).orthonormalized()
+	shoulder.basis = shoulder.basis.orthonormalized().slerp(local, weight)
+	var angle := atan2(v_perp.length(), -v.dot(y_axis))
+	elbow.rotation = Vector3(lerpf(elbow.rotation.x, angle, weight), 0.0, 0.0)
+
+
 ## Pans de l'écharpe : chaque segment suit l'angle voulu par un ressort amorti
 ## (ils traînent, rebondissent et flottent au lieu de suivre d'un bloc).
 func _update_scarf(delta: float, local_velocity: Vector3, pose: Dictionary) -> void:
 	var parent_pitch: float = pose["root_rot"].x + pose["hips"].x + pose["spine"].x
 	var steps := maxi(ceili(delta / SCARF_MAX_STEP), 1)
 	var dt := delta / steps
-	for c in PasseurMesh.SCARF_ANCHORS.size():
-		for s in PasseurMesh.SCARF_SEGMENTS:
-			var joint := "tail_%d_%d" % [c, s]
-			var target := AvatarMotion.scarf_target(local_velocity, parent_pitch, _time, c, s)
-			var angle: Vector2 = _scarf_angle[joint]
-			var speed: Vector2 = _scarf_speed[joint]
-			if delta <= 0.0:
-				angle = target
-			for i in steps:
-				speed += ((target - angle) * WS.AVATAR_SCARF_STIFFNESS - speed * WS.AVATAR_SCARF_DAMPING) * dt
-				angle += speed * dt
-			_scarf_angle[joint] = angle
-			_scarf_speed[joint] = speed
-			_pivots[joint].rotation = Vector3(angle.x, 0.0, angle.y)
+	for i in _scarf_pivots.size():
+		var target := AvatarMotion.scarf_target(local_velocity, parent_pitch, _time, _scarf_chain[i], _scarf_segment[i])
+		var angle := _scarf_angle[i]
+		var speed := _scarf_speed[i]
+		if delta <= 0.0:
+			angle = target
+		for j in steps:
+			speed += ((target - angle) * WS.AVATAR_SCARF_STIFFNESS - speed * WS.AVATAR_SCARF_DAMPING) * dt
+			angle += speed * dt
+		_scarf_angle[i] = angle
+		_scarf_speed[i] = speed
+		_scarf_pivots[i].rotation = Vector3(angle.x, 0.0, angle.y)

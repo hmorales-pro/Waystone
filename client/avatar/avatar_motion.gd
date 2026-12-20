@@ -99,8 +99,10 @@ const TREAD_ELBOW := 0.8
 const TREAD_LEG := Vector2(0.45, 0.35)
 const TREAD_KNEE := Vector2(0.9, 0.45)
 
-# --- À la barre : assis sur le pont, genoux relevés, la rame à droite ;
-# elle balaie selon le virage du radeau.
+# --- À la barre : assis sur le pont, genoux relevés, tourné vers la rame
+# de gouverne (à droite, posée sur la poupe) qui balaie selon le virage du
+# radeau. Les mains sont placées sur le manche par Passeur (bras calculés à
+# partir des mains) ; les bras ci-dessous ne servent qu'au fondu d'entrée.
 const SIT_DROP := -0.79
 const SIT_HIP := 2.05
 const SIT_KNEE := -1.2
@@ -111,6 +113,8 @@ const HELM_ARM_L := Vector3(1.15, 0.0, -0.45)
 const HELM_ELBOW := Vector2(1.0, 0.75)
 const HELM_SWEEP := 0.3
 const HELM_TWIST := 0.25
+## Torsion du tronc vers la rame, sans virage.
+const HELM_TWIST_BASE := -0.4
 const HELM_BREATH := 0.03
 
 # --- Gestes (bras droit) : creuser (on lève, on frappe vers le bloc visé),
@@ -144,20 +148,43 @@ const STRAFE_MAX := 0.75
 const BACKWARD_ANGLE := 1.9
 
 
-## Allure d'un personnage d'après son mouvement (vitesses en blocs/s).
+## Allure d'un personnage d'après son mouvement (vitesses en blocs/s) et son
+## allure précédente `previous` : marcher, courir et s'arrêter ont chacun leur
+## seuil (WS.AVATAR_WALK_MIN_SPEED…), avec une marge pour ne pas osciller.
 static func choose_state(speed: float, vertical_speed: float, on_ground: bool, in_water: bool,
-		at_helm: bool) -> State:
+		at_helm: bool, previous: State = State.IDLE) -> State:
 	if at_helm:
 		return State.HELM
 	if in_water:
 		return State.SWIM
 	if not on_ground or vertical_speed > WS.AVATAR_RISE_MIN_SPEED:
 		return State.AIR
-	if speed >= WS.AVATAR_RUN_MIN_SPEED:
+	var run_from := WS.AVATAR_RUN_STOP_SPEED if previous == State.RUN else WS.AVATAR_RUN_MIN_SPEED
+	if speed >= run_from:
 		return State.RUN
-	if speed >= WS.AVATAR_WALK_MIN_SPEED:
+	var walking := previous == State.WALK or previous == State.RUN
+	if speed >= (WS.AVATAR_WALK_STOP_SPEED if walking else WS.AVATAR_WALK_MIN_SPEED):
 		return State.WALK
 	return State.IDLE
+
+
+## Le corps traîne derrière le regard (caps en rad, monde) : il ne bouge pas
+## tant que l'écart reste sous WS.AVATAR_BODY_TURN_THRESHOLD et qu'on ne se
+## déplace pas (`moving`) ; sinon il rattrape le regard (`catching`) jusqu'à
+## WS.AVATAR_BODY_TURN_DONE près. L'écart ne dépasse jamais `max_gap` (ce que
+## la tête peut tourner). Rend Vector2(nouveau cap du corps, 1 s'il rattrape
+## encore, 0 sinon).
+static func follow_look(body: float, look: float, moving: bool, catching: bool, delta: float,
+		max_gap: float) -> Vector2:
+	var gap := angle_difference(body, look)
+	if moving or absf(gap) > WS.AVATAR_BODY_TURN_THRESHOLD:
+		catching = true
+	if catching:
+		gap *= exp(-WS.AVATAR_BODY_TURN_SMOOTHING * delta)
+		if absf(gap) < WS.AVATAR_BODY_TURN_DONE and not moving:
+			catching = false
+	gap = clampf(gap, -max_gap, max_gap)
+	return Vector2(wrapf(look - gap, -PI, PI), 1.0 if catching else 0.0)
 
 
 ## Distance d'un cycle (pas ou brasse) pour l'allure `state`, 0 si l'allure ne
@@ -192,7 +219,15 @@ static func stride_frame(local_velocity: Vector3) -> Array:
 ## speed (blocs/s), vspeed (blocs/s, > 0 en montant), turn (-1 à 1, virage du
 ## radeau), holding (un bloc en main), hip_yaw (stride_frame).
 static func pose(state: State, p: Dictionary) -> Dictionary:
-	var out := _rest()
+	var out := {}
+	pose_into(out, state, p)
+	return out
+
+
+## Comme pose, mais écrite dans `out` (réutilisé d'une image à l'autre : pas
+## de nouveau dictionnaire).
+static func pose_into(out: Dictionary, state: State, p: Dictionary) -> void:
+	_reset(out)
 	var phase: float = p.get("phase", 0.0)
 	var time: float = p.get("time", 0.0)
 	var speed: float = p.get("speed", 0.0)
@@ -225,18 +260,23 @@ static func pose(state: State, p: Dictionary) -> Dictionary:
 		out["hips"].y += hip_yaw
 		out["spine"].y -= hip_yaw * 0.7
 		out["head"].y -= hip_yaw * 0.3
+
+
+## Mélange de poses pondérées (poids de somme 1).
+static func blend(poses: Array, weights: Array) -> Dictionary:
+	var out := {}
+	blend_into(out, poses, weights, poses.size())
 	return out
 
 
-## Mélange de poses pondérées ({state: poids}, poids de somme 1).
-static func blend(poses: Array, weights: Array) -> Dictionary:
-	var out := _rest()
-	for i in poses.size():
+## Comme blend, dans `out`, avec les `count` premières poses seulement.
+static func blend_into(out: Dictionary, poses: Array, weights: Array, count: int) -> void:
+	_reset(out)
+	for i in count:
 		var w: float = weights[i]
 		var pose_i: Dictionary = poses[i]
 		for key: String in out:
 			out[key] += pose_i[key] * w
-	return out
 
 
 ## Bras droit (et tronc) d'un geste `gesture` (WS.GESTURES) arrivé à `t`
@@ -311,11 +351,12 @@ static func scarf_target(local_velocity: Vector3, parent_pitch: float, time: flo
 
 
 
-static func _rest() -> Dictionary:
-	var out := {"root": Vector3.ZERO, "root_rot": Vector3.ZERO}
+## Remet `out` à la pose de repos (toutes les rotations nulles).
+static func _reset(out: Dictionary) -> void:
+	out["root"] = Vector3.ZERO
+	out["root_rot"] = Vector3.ZERO
 	for j in JOINTS:
 		out[j] = Vector3.ZERO
-	return out
 
 
 static func _idle(out: Dictionary, time: float) -> void:
@@ -423,8 +464,8 @@ static func _helm(out: Dictionary, turn: float, time: float) -> void:
 	out["hip_r"] = Vector3(SIT_HIP, 0.0, SIT_SPLAY)
 	out["knee_l"] = Vector3(SIT_KNEE, 0.0, 0.0)
 	out["knee_r"] = Vector3(SIT_KNEE, 0.0, 0.0)
-	out["spine"] = Vector3(SIT_LEAN + HELM_BREATH * breath, HELM_TWIST * turn, 0.0)
-	out["head"] = Vector3(-SIT_LEAN * 0.5, -HELM_TWIST * turn * 0.5, 0.0)
+	out["spine"] = Vector3(SIT_LEAN + HELM_BREATH * breath, HELM_TWIST_BASE - HELM_TWIST * turn, 0.0)
+	out["head"] = Vector3(-SIT_LEAN * 0.5, -(HELM_TWIST_BASE - HELM_TWIST * turn) * 0.8, 0.0)
 	out["shoulder_r"] = HELM_ARM_R + Vector3(-HELM_SWEEP * turn, 0.0, 0.0)
 	out["shoulder_l"] = HELM_ARM_L + Vector3(HELM_SWEEP * 0.6 * turn, 0.0, 0.0)
 	out["elbow_r"] = Vector3(HELM_ELBOW.x, 0.0, 0.0)

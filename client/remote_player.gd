@@ -8,8 +8,18 @@ extends Node3D
 ## vitesse (positions reçues), le sol sous ses pieds et l'eau (le monde
 ## local), la barre d'un radeau (driver_peer des radeaux). Rien de plus ne
 ## passe par le réseau pour marcher, sauter ou nager. Seuls le bloc qu'il tient
-## (5e valeur de son état) et ses gestes acceptés par le serveur
-## (play_gesture) arrivent en plus.
+## (5e valeur de son état), le radeau sur lequel il se tient (6e et 7e) et ses
+## gestes acceptés par le serveur (play_gesture) arrivent en plus.
+##
+## Sur un radeau, il est tenu au radeau tel qu'on le voit : à la barre, à la
+## place du barreur ; passager, à sa position dans le repère du radeau. Sa
+## position dans le monde a toujours du retard sur le radeau (elle fait
+## l'aller-retour par le serveur) : la suivre le laisserait derrière.
+
+## Points sondés sous ses pieds (fois WS.PLAYER_RADIUS * PROBE_SPREAD) : le
+## centre et le bord de son corps.
+const PROBE_DIRS: Array[Vector3] = [Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+const PROBE_SPREAD := 0.8
 
 var peer_id := 0
 var nickname := ""
@@ -28,14 +38,36 @@ var _pitch := 0.0
 var _label: Label3D
 var _has_state := false
 var _velocity := Vector3.ZERO
-var _last_position := Vector3.ZERO
-## Radeau sous ses pieds ou à sa barre : dernière position et cap vus (pour
-## retirer sa vitesse et lire son virage), virage lissé.
-var _support: Raft
-var _support_last := Transform3D.IDENTITY
+## Horloge locale (s) et positions reçues pour estimer sa vitesse :
+## [position, heure d'arrivée], dans le repère du radeau qui le porte s'il y
+## en a un. Une position répétée une fois (le serveur n'avait rien de neuf)
+## est sautée : la suivante rattrape l'écart.
+var _clock := 0.0
+var _samples: Array = []
+var _repeated := false
+## Radeau qui le porte (passager) : position visée et affichée dans son repère.
+var _carrier: Raft
+var _local_target := Vector3.ZERO
+var _local_pos := Vector3.ZERO
+## Radeau à sa barre : dernier cap vu, virage lissé.
+var _helm: Raft
+var _helm_last_yaw := 0.0
 var _turn := 0.0
 var _far := false
 var _shadow := true
+## Sol et eau sous ses pieds : cellules sondées et résultat, sondés de nouveau
+## quand elles changent ou qu'un état arrive (un bloc a pu changer).
+var _probe_valid := false
+var _probe_center := Vector3i.ZERO
+var _probe_box := Vector4i.ZERO
+var _probe_water_y := 0
+var _ground := true
+var _ground_blocks := true
+var _water := false
+var _notifier: VisibleOnScreenNotifier3D
+## Temps écoulé depuis sa dernière image d'animation (cadence réduite).
+var _anim_wait := 0.0
+var _motion := {}
 
 
 func setup(p_peer_id: int, p_nickname: String, p_world: World = null, p_rafts: Dictionary = {}) -> void:
@@ -53,6 +85,12 @@ func _build() -> void:
 	avatar.setup(Appearance.from_nickname(nickname))
 	add_child(avatar)
 
+	# Boîte assez grande pour la rame de gouverne et l'ombre portée proche.
+	_notifier = VisibleOnScreenNotifier3D.new()
+	var reach := PasseurMesh.OAR_INBOARD + PasseurMesh.OAR_OUTBOARD
+	_notifier.aabb = AABB(Vector3(-reach, -reach, -reach), Vector3(reach, WS.PLAYER_HEIGHT + reach, reach) * 2.0)
+	add_child(_notifier)
+
 	_label = Label3D.new()
 	_label.text = nickname
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -65,23 +103,89 @@ func _build() -> void:
 	add_child(_label)
 
 
-## Nouvel état reçu : [peer_id, position, yaw, pitch, bloc tenu].
+## Nouvel état reçu : [peer_id, position, yaw, pitch, bloc tenu, radeau sous
+## ses pieds, position dans le repère de ce radeau] (les trois derniers
+## facultatifs).
 func set_state(state: Array) -> void:
-	if state.size() < 4:
+	if state.size() < 4 or not state[1] is Vector3 or not (state[1] as Vector3).is_finite():
 		return
 	_target_position = state[1]
-	_target_yaw = state[2]
-	_target_pitch = state[3]
+	_target_yaw = float(state[2])
+	_target_pitch = float(state[3])
 	if state.size() >= 5:
 		set_held(int(state[4]))
+	var carrier := _carrier_of(state)
+	if carrier != _carrier:
+		_samples.clear()
+		_repeated = false
+		if carrier != null:
+			_local_pos = carrier.global_transform.affine_inverse() * position
+		_carrier = carrier
+	if carrier != null:
+		_local_target = state[6]
+	var shown := carrier.global_transform * _local_target if carrier != null else _target_position
 	# Premier état, ou saut trop grand (téléportation) : on y va directement.
-	if not _has_state or position.distance_to(_target_position) > WS.REMOTE_PLAYER_SNAP_DISTANCE:
-		position = _target_position
+	if not _has_state or position.distance_to(shown) > WS.REMOTE_PLAYER_SNAP_DISTANCE:
+		position = shown
+		_local_pos = _local_target
 		rotation.y = _target_yaw
 		_pitch = _target_pitch
 		_velocity = Vector3.ZERO
-		_last_position = position
+		_samples.clear()
 	_has_state = true
+	_add_sample(_local_target if carrier != null else _target_position)
+	_probe_valid = false
+
+
+## Radeau affiché sur le pont duquel l'état `state` le place (6e et 7e
+## valeurs, vérifiées), ou null.
+func _carrier_of(state: Array) -> Raft:
+	if state.size() < 7 or not state[5] is int or not state[6] is Vector3:
+		return null
+	var id: int = state[5]
+	if id == 0 or not Raft.deck_contains(state[6]):
+		return null
+	var raft: Raft = rafts.get(id)
+	return raft if is_instance_valid(raft) else null
+
+
+func _add_sample(p: Vector3) -> void:
+	if not _samples.is_empty() and _samples[-1][0] == p:
+		if not _repeated:
+			_repeated = true
+			return
+		# Répétée deux fois : il est arrêté, on oublie son élan.
+		var last: Array = _samples[-1]
+		_samples.clear()
+		_samples.append(last)
+	_repeated = false
+	_samples.append([p, _clock])
+	if _samples.size() > WS.AVATAR_SPEED_SAMPLES:
+		_samples.pop_front()
+
+
+## Vitesse d'après les positions reçues `samples` ([position, heure]) à
+## l'heure `now` : écart entre la première et la dernière divisé par le temps
+## entre leurs arrivées ; nulle sans position récente (WS.AVATAR_SPEED_STALE_TIME).
+static func estimate_velocity(samples: Array, now: float) -> Vector3:
+	if samples.size() < 2:
+		return Vector3.ZERO
+	var first: Array = samples[0]
+	var last: Array = samples[-1]
+	var dt: float = last[1] - first[1]
+	if now - float(last[1]) > WS.AVATAR_SPEED_STALE_TIME or dt <= 0.0:
+		return Vector3.ZERO
+	return (last[0] - first[0]) / dt
+
+
+## Vitesse estimée (lissée), pour les tests.
+func get_velocity() -> Vector3:
+	return _velocity
+
+
+## Horloge locale (s), pour les tests.
+func clock() -> float:
+	return _clock
 
 
 ## Bloc tenu, s'il est valide (sinon main vide) : ce qui arrive du réseau
@@ -108,46 +212,80 @@ func get_label_text() -> String:
 	return _label.text if _label != null else ""
 
 
+## Radeau qui le porte (passager), ou null.
+func get_carrier() -> Raft:
+	return _carrier
+
+
 func _process(delta: float) -> void:
 	if not _has_state or delta <= 0.0:
 		return
+	_clock += delta
 	var t := 1.0 - exp(-WS.REMOTE_PLAYER_SMOOTHING * delta)
-	position = position.lerp(_target_position, t)
+	var helm := _driven_raft()
+	if _carrier != null and not is_instance_valid(_carrier):
+		_carrier = null
+		_samples.clear()
+	if helm != null:
+		position = helm.seat_global_position()
+	elif _carrier != null:
+		_local_pos = _local_pos.lerp(_local_target, t)
+		position = _carrier.global_transform * _local_pos
+	else:
+		position = position.lerp(_target_position, t)
 	rotation.y = lerp_angle(rotation.y, _target_yaw, t)
 	_pitch = lerpf(_pitch, _target_pitch, t)
 
-	var helm := _driven_raft()
-	var support := helm if helm != null else _raft_under()
-	# Vitesse propre : celle que l'on voit, moins celle du radeau qui le porte.
-	var carried := Vector3.ZERO
-	var yaw_rate := 0.0
-	if support != null and support == _support:
-		var last := _support_last
-		carried = (support.global_position - last.origin) / delta
-		yaw_rate = angle_difference(last.basis.get_euler().y, support.global_rotation.y) / delta
-	_support = support
-	_support_last = support.global_transform if support != null else Transform3D.IDENTITY
-	var raw := (position - _last_position) / delta - carried
-	_last_position = position
-	_velocity = _velocity.lerp(raw, 1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta))
-	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0),
-		1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta))
-
-	var body_yaw := 0.0
+	# Vitesse propre (celle du radeau qui le porte n'y est pas : ses positions
+	# sont dans le repère du radeau).
+	var k := 1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta)
 	if helm != null:
-		# Assis face à l'avant du radeau ; la tête suit le regard.
-		body_yaw = angle_difference(rotation.y, helm.global_rotation.y)
-	avatar.update_motion(delta, {
-		"velocity": _velocity,
-		"on_ground": support != null or _on_ground(position),
-		"in_water": _in_water(position),
-		"at_helm": helm != null,
-		"look_pitch": _pitch,
-		"body_yaw": body_yaw,
-		"head_yaw": -body_yaw,
-		"turn": _turn,
-	})
+		_velocity = Vector3.ZERO
+	else:
+		var raw := estimate_velocity(_samples, _clock)
+		if _carrier != null:
+			raw = _carrier.global_basis * raw
+		_velocity = _velocity.lerp(raw, k)
+	var yaw_rate := 0.0
+	if helm != null:
+		if helm == _helm:
+			yaw_rate = angle_difference(_helm_last_yaw, helm.global_rotation.y) / delta
+		_helm_last_yaw = helm.global_rotation.y
+	_helm = helm
+	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), k)
+	if helm == null and _carrier == null:
+		_probe(position)
 	_update_detail()
+	_animate(helm)
+
+
+## Anime son Passeur : à chaque image de près et à l'écran ; au loin, ou
+## hors de l'écran mais avec son ombre, WS.AVATAR_FAR_UPDATE_RATE fois par
+## seconde ; hors de l'écran sans ombre, pas du tout.
+func _animate(helm: Raft) -> void:
+	_anim_wait += get_process_delta_time()
+	var on_screen := _is_on_screen()
+	if not on_screen and not _shadow:
+		return
+	if (_far or not on_screen) and _anim_wait < 1.0 / WS.AVATAR_FAR_UPDATE_RATE:
+		return
+	var step := _anim_wait
+	_anim_wait = 0.0
+	var carried := helm != null or _carrier != null
+	_motion["velocity"] = _velocity
+	_motion["on_ground"] = carried or _ground
+	_motion["in_water"] = not carried and _water
+	_motion["at_helm"] = helm != null
+	_motion["look_pitch"] = _pitch
+	_motion["look_yaw"] = rotation.y
+	_motion["helm_yaw"] = helm.global_rotation.y if helm != null else 0.0
+	_motion["turn"] = _turn
+	avatar.update_motion(step, _motion)
+
+
+func _is_on_screen() -> bool:
+	# Sans affichage (tests), rien n'est jamais « à l'écran » : tout est animé.
+	return DisplayServer.get_name() == "headless" or _notifier.is_on_screen()
 
 
 ## Version simplifiée au loin, ombre seulement de près (réglage de qualité),
@@ -178,35 +316,30 @@ func _driven_raft() -> Raft:
 	return null
 
 
-## Radeau sous ses pieds (debout sur le pont), ou null.
-func _raft_under() -> Raft:
+## Sol (bloc solide, ou pont d'un radeau) et eau sous ses pieds en `p`. Le
+## monde n'est lu que si les cellules sondées ont changé ou qu'un état est
+## arrivé depuis. Sans monde (tests), toujours au sol.
+func _probe(p: Vector3) -> void:
+	if world == null or not world.is_ready_for_play():
+		_ground = true
+		_water = false
+		return
+	var r := WS.PLAYER_RADIUS * PROBE_SPREAD
+	var foot := p - Vector3(0.0, WS.AVATAR_GROUND_PROBE, 0.0)
+	var center := Vector3i(foot.floor())
+	var box := Vector4i(floori(foot.x - r), floori(foot.x + r), floori(foot.z - r), floori(foot.z + r))
+	var water_y := floori(p.y + WS.PLAYER_HEIGHT * 0.4)
+	var on_raft := false
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
-		if not is_instance_valid(raft):
-			continue
-		var p := raft.to_local(position)
-		var r := WS.PLAYER_RADIUS
-		if absf(p.x) <= WS.RAFT_WIDTH / 2.0 + r and absf(p.z) <= WS.RAFT_LENGTH / 2.0 + r \
-				and p.y >= 1.0 - WS.AVATAR_GROUND_PROBE and p.y <= 1.0 + WS.AVATAR_GROUND_PROBE:
-			return raft
-	return null
-
-
-## Vrai si un bloc solide est juste sous ses pieds (au centre ou sous le bord
-## de son corps). Sans monde (tests), toujours au sol.
-func _on_ground(p: Vector3) -> bool:
-	if world == null or not world.is_ready_for_play():
-		return true
-	var r := WS.PLAYER_RADIUS * 0.8
-	for o: Vector3 in [Vector3.ZERO, Vector3(r, 0, 0), Vector3(-r, 0, 0), Vector3(0, 0, r), Vector3(0, 0, -r)]:
-		var cell := Vector3i((p + o - Vector3(0.0, WS.AVATAR_GROUND_PROBE, 0.0)).floor())
-		if Blocks.is_solid(world.get_block(cell)):
-			return true
-	return false
-
-
-## Vrai si son corps (à mi-hauteur) est dans l'eau, comme Player._is_in_water.
-func _in_water(p: Vector3) -> bool:
-	if world == null or not world.is_ready_for_play():
-		return false
-	return world.get_block(Vector3i((p + Vector3.UP * (WS.PLAYER_HEIGHT * 0.4)).floor())) == Blocks.WATER
+		on_raft = on_raft or is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * p)
+	if not _probe_valid or center != _probe_center or box != _probe_box or water_y != _probe_water_y:
+		_probe_valid = true
+		_probe_center = center
+		_probe_box = box
+		_probe_water_y = water_y
+		_ground_blocks = false
+		for dir: Vector3 in PROBE_DIRS:
+			_ground_blocks = _ground_blocks or Blocks.is_solid(world.get_block(Vector3i((foot + dir * r).floor())))
+		_water = world.get_block(Vector3i(center.x, water_y, center.z)) == Blocks.WATER
+	_ground = _ground_blocks or on_raft

@@ -9,15 +9,21 @@ extends RefCounted
 ## Deux versions : détaillée (WS.AVATAR_TRIANGLES_MIN à MAX triangles) et
 ## simplifiée (au plus WS.AVATAR_FAR_TRIANGLES_MAX), au-delà de
 ## avatar_lod_distance (WS.QUALITY_PRESETS). Mêmes pivots : les animations ne
-## changent pas d'une version à l'autre.
+## changent pas d'une version à l'autre. Les pièces d'un même pivot sont
+## fusionnées en un seul maillage (un appel de dessin) : bassin et sacoche,
+## tronc et tour de cou, tête et cheveux ; la version simplifiée n'a pas les
+## pans de l'écharpe (pièces vides, masquées par Passeur).
+##
+## Les maillages sont gardés par apparence tant qu'un Passeur l'utilise
+## (retain / release) : un joueur parti ne laisse rien derrière lui.
 ##
 ## Conventions : unité = bloc, pieds à y = 0, avant vers -Z (comme le joueur),
 ## couleurs dans les sommets (sRGB), un seul matériau partagé.
 
 # --- Carrures neutres (WS.AVATAR_BUILDS) : largeur du tronc et des épaules,
 # épaisseur des membres. La taille ne change pas (collisions identiques).
-const BUILD_WIDTH := {"fine": 0.9, "moyenne": 1.0, "robuste": 1.13}
-const BUILD_THICKNESS := {"fine": 0.88, "moyenne": 1.0, "robuste": 1.16}
+const BUILD_WIDTH := {"waystone:fine": 0.9, "waystone:moyenne": 1.0, "waystone:robuste": 1.13}
+const BUILD_THICKNESS := {"waystone:fine": 0.88, "waystone:moyenne": 1.0, "waystone:robuste": 1.16}
 
 # --- Articulations (blocs), relatives au pivot parent.
 ## Bassin au-dessus des pieds ; taille au-dessus du bassin ; tête au-dessus de
@@ -49,11 +55,17 @@ const SCARF_THICKNESS := 0.022
 const BAG_AT := Vector3(0.2, -0.06, 0.05)
 const BAG_YAW := -0.35
 const BAG_SIZE := Vector3(0.055, 0.15, 0.17)
-## Rame du barreur : longueur au-dessus et au-dessous de la poignée, pale
-## (largeur, longueur, épaisseur), rayon du manche.
-const OAR_ABOVE := 0.3
-const OAR_BELOW := 1.75
-const OAR_BLADE := Vector3(0.15, 0.42, 0.03)
+## Queue de cheveux : nœud (repère de la tête, bas de la nuque) et
+## inclinaison (rad : elle tombe en suivant la nuque).
+const PONYTAIL_AT := Vector3(0.0, 0.125, 0.112)
+const PONYTAIL_TILT := -0.22
+## Rame du barreur (une rame de gouverne, posée sur la poupe) : longueur du
+## manche vers les mains (+Y) et vers la pale (-Y) depuis l'appui sur la
+## poupe, pale (épaisseur, longueur, largeur : à plat dans le plan vertical),
+## rayon du manche.
+const OAR_INBOARD := 1.3
+const OAR_OUTBOARD := 2.1
+const OAR_BLADE := Vector3(0.03, 0.42, 0.15)
 const OAR_RADIUS := 0.024
 
 # --- Côtés des pièces tournées : version détaillée, version simplifiée.
@@ -79,9 +91,9 @@ const BONNET_SHADE := 0.15
 ## Pièces accrochées à chaque pivot (pivot -> maillages), dans l'ordre de
 ## construction de Passeur. Les pans de l'écharpe : "tail_<pan>_<segment>".
 const LAYOUT := {
-	"hips": ["pelvis", "bag"],
-	"spine": ["torso", "scarf"],
-	"head": ["head", "hair"],
+	"hips": ["pelvis"],
+	"spine": ["torso"],
+	"head": ["head"],
 	"shoulder_l": ["upper_arm"], "shoulder_r": ["upper_arm"],
 	"elbow_l": ["forearm"], "elbow_r": ["forearm"],
 	"hip_l": ["thigh"], "hip_r": ["thigh"],
@@ -93,7 +105,11 @@ const LAYOUT := {
 ## Triangles du bloc tenu en main (un cube).
 const HELD_TRIANGLES := 12
 
+## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
+## qui l'utilisent (cache_key). Les blocs tenus (au plus un par bloc posable,
+## 12 triangles chacun) restent : leur nombre est borné.
 static var _cache := {}
+static var _users := {}
 static var _held_cache := {}
 static var _material: StandardMaterial3D
 static var _glow_material: StandardMaterial3D
@@ -131,6 +147,30 @@ static func parts(a: Dictionary, far: bool) -> Dictionary:
 	if not _cache.has(key):
 		_cache[key] = _build_parts(a, far)
 	return _cache[key]
+
+
+## Un Passeur de plus utilise l'apparence `a` (ses maillages restent gardés).
+static func retain(a: Dictionary) -> void:
+	var key := Appearance.cache_key(a)
+	_users[key] = int(_users.get(key, 0)) + 1
+
+
+## Un Passeur de moins utilise `a` ; plus aucun : ses maillages sont oubliés.
+static func release(a: Dictionary) -> void:
+	var key := Appearance.cache_key(a)
+	var n := int(_users.get(key, 0)) - 1
+	if n > 0:
+		_users[key] = n
+		return
+	_users.erase(key)
+	_cache.erase("%s|%s" % [key, false])
+	_cache.erase("%s|%s" % [key, true])
+
+
+## Vrai si les maillages de l'apparence `a` sont gardés (tests).
+static func is_cached(a: Dictionary) -> bool:
+	var key := Appearance.cache_key(a)
+	return _cache.has("%s|%s" % [key, false]) or _cache.has("%s|%s" % [key, true])
 
 
 ## Triangles d'un personnage complet (toutes ses pièces, rame et bloc tenu
@@ -224,6 +264,15 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	if not far:
 		_lathe(st, [_ring(0.06, 0.182 * w, 0.134), _ring(0.11, 0.18 * w, 0.132)], body_sides,
 			[BELT_COLOR, BELT_COLOR], false, false)
+	# Sacoche (même pivot : même maillage) : cuir, rabat, boucle.
+	var bag := Transform3D(Basis(Vector3.UP, BAG_YAW), BAG_AT * Vector3(w, 1.0, 1.0))
+	_box(st, Vector3.ZERO, BAG_SIZE, BAG_COLOR.lightened(0.05), BAG_COLOR, BAG_COLOR.darkened(LOW_SHADE), bag)
+	if not far:
+		var flap := BAG_SIZE * Vector3(1.15, 0.45, 1.05)
+		_box(st, Vector3(0.006, BAG_SIZE.y * 0.3, 0.0), flap, BAG_COLOR.darkened(0.1), BAG_COLOR.darkened(0.12),
+			BAG_COLOR.darkened(0.25), bag)
+		_box(st, Vector3(BAG_SIZE.x * 0.6, BAG_SIZE.y * 0.12, 0.0), Vector3(0.012, 0.03, 0.03), BUCKLE_COLOR,
+			BUCKLE_COLOR, BUCKLE_COLOR.darkened(0.2), bag)
 	out["pelvis"] = st.commit()
 
 	# Tronc : manteau, épaules larges, base du cou ; bandoulière de la sacoche.
@@ -238,10 +287,8 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 		var strap := Transform3D(Basis(Vector3.BACK, -0.6), Vector3(0.0, 0.24, 0.0))
 		_lathe(st, [_ring(-0.018, 0.2 * w, 0.138), _ring(0.018, 0.2 * w, 0.138)], body_sides,
 			[BAG_COLOR.darkened(0.2), BAG_COLOR.darkened(0.2)], false, false, strap)
-	out["torso"] = st.commit()
 
-	# Écharpe : épais tour de cou, nœud à l'arrière.
-	st = _begin()
+	# Écharpe : épais tour de cou, nœud à l'arrière (avec le tronc).
 	var scarf_color: Color = c["scarf"]
 	var wrap: Array = [
 		_ring(0.37, 0.075, 0.065), _ring(0.395, 0.118 * w, 0.1), _ring(0.445, 0.13 * w, 0.11),
@@ -252,19 +299,18 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	if not far:
 		_box(st, Vector3(0.0, 0.425, 0.125), Vector3(0.09, 0.07, 0.05), scarf_color, scarf_color.darkened(0.08),
 			scarf_color.darkened(0.2))
-	out["scarf"] = st.commit()
+	out["torso"] = st.commit()
+	# Pans de l'écharpe : de près seulement (au loin, ils ne se lisent plus).
 	for s in SCARF_SEGMENTS:
+		if far:
+			out["tail_%d" % s] = _empty_mesh()
+			continue
 		st = _begin()
-		var k0 := float(s) / SCARF_SEGMENTS
-		var k1 := float(s + 1) / SCARF_SEGMENTS
-		var w0 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, k0)
-		var w1 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, k1)
-		if not far or s == 0:
-			# Version simplifiée : un seul segment, aussi long que le pan.
-			var length := SCARF_SEGMENT * (SCARF_SEGMENTS if far else 1)
-			_ribbon(st, w0, w1 if not far else SCARF_WIDTH.y, length, SCARF_THICKNESS,
-				scarf_color.darkened(0.1 * s), scarf_color.darkened(0.1 * (s + 1)))
-		out["tail_%d" % s] = st.commit() if not far or s == 0 else _empty_mesh()
+		var w0 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, float(s) / SCARF_SEGMENTS)
+		var w1 := lerpf(SCARF_WIDTH.x, SCARF_WIDTH.y, float(s + 1) / SCARF_SEGMENTS)
+		_ribbon(st, w0, w1, SCARF_SEGMENT, SCARF_THICKNESS, scarf_color.darkened(0.1 * s),
+			scarf_color.darkened(0.1 * (s + 1)))
+		out["tail_%d" % s] = st.commit()
 
 	# Tête : cou, mâchoire, crâne ; yeux, sourcils, nez.
 	st = _begin()
@@ -281,13 +327,11 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	_lathe(st, head, body_sides, head_shades, false, true, Transform3D.IDENTITY, PI / body_sides)
 	if not far:
 		_face_details(st, head[4], head[3], body_sides, c["hair"], skin)
-	out["head"] = st.commit()
 
-	# Cheveux ou bonnet.
-	st = _begin()
+	# Cheveux ou bonnet (même pivot que la tête : même maillage).
 	var hair: Color = c["hair"]
 	match str(a.get("haircut", "")):
-		"bonnet":
+		"waystone:bonnet":
 			var knit := scarf_color.darkened(BONNET_SHADE)
 			var cap: Array = [
 				_ring(0.125, 0.128, 0.138, 0.0, 0.07), _ring(0.19, 0.134, 0.144, 0.0, 0.05),
@@ -298,15 +342,20 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 		_:
 			var cap: Array = [
 				_ring(0.12, 0.124, 0.134, 0.006, 0.08), _ring(0.21, 0.127, 0.137, 0.0, 0.03),
-				_ring(0.275, 0.107, 0.115), _ring(0.318, 0.058, 0.064)]
+				_ring(0.265, 0.112, 0.12), _ring(0.3, 0.084, 0.09), _ring(0.32, 0.042, 0.046)]
 			if far:
-				cap = [cap[0], cap[2], cap[3]]
+				cap = [cap[0], cap[2], cap[4]]
 			_lathe(st, cap, body_sides, _shades(hair, cap.size(), LOW_SHADE), false, true)
-			if str(a.get("haircut", "")) == "queue":
-				var tail := Transform3D(Basis(Vector3.RIGHT, -0.45), Vector3(0.0, 0.17, 0.125))
-				var tail_rings: Array = [_ring(-0.19, 0.012, 0.012), _ring(-0.1, 0.032, 0.027), _ring(0.02, 0.034, 0.03)]
-				_lathe(st, tail_rings, hand_sides, _shades(hair, 3, LOW_SHADE), false, false, tail)
-	out["hair"] = st.commit()
+			if str(a.get("haircut", "")) == "waystone:queue":
+				# Queue courte et ronde, nouée bas sur la nuque et qui tombe
+				# contre elle : de profil, rien ne dépasse au-dessus du crâne.
+				var tail := Transform3D(Basis(Vector3.RIGHT, PONYTAIL_TILT), PONYTAIL_AT)
+				var tail_rings: Array = [_ring(-0.15, 0.014, 0.012), _ring(-0.1, 0.034, 0.028),
+					_ring(-0.035, 0.038, 0.032), _ring(0.015, 0.026, 0.024)]
+				if far:
+					tail_rings = [tail_rings[0], tail_rings[2], tail_rings[3]]
+				_lathe(st, tail_rings, hand_sides, _shades(hair, tail_rings.size(), LOW_SHADE), false, true, tail)
+	out["head"] = st.commit()
 
 	# Bras : manche du manteau, épaule arrondie.
 	st = _begin()
@@ -363,23 +412,13 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	_lathe(st, shin, limb_sides, shin_colors, true, false)
 	out["shin"] = st.commit()
 
-	# Sacoche : cuir, rabat, boucle.
+	# Rame du barreur : manche (de la pale vers les mains, le long de +Y
+	# depuis l'appui sur la poupe), pale au bout.
 	st = _begin()
-	_box(st, Vector3.ZERO, BAG_SIZE, BAG_COLOR.lightened(0.05), BAG_COLOR, BAG_COLOR.darkened(LOW_SHADE))
-	if not far:
-		var flap := BAG_SIZE * Vector3(1.15, 0.45, 1.05)
-		_box(st, Vector3(0.006, BAG_SIZE.y * 0.3, 0.0), flap, BAG_COLOR.darkened(0.1), BAG_COLOR.darkened(0.12),
-			BAG_COLOR.darkened(0.25))
-		_box(st, Vector3(BAG_SIZE.x * 0.6, BAG_SIZE.y * 0.12, 0.0), Vector3(0.012, 0.03, 0.03), BUCKLE_COLOR,
-			BUCKLE_COLOR, BUCKLE_COLOR.darkened(0.2))
-	out["bag"] = st.commit()
-
-	# Rame du barreur : manche (le long de -Y depuis la poignée), pale.
-	st = _begin()
-	_lathe(st, [_ring(-OAR_BELOW, OAR_RADIUS, OAR_RADIUS), _ring(OAR_ABOVE, OAR_RADIUS, OAR_RADIUS)],
+	_lathe(st, [_ring(-OAR_OUTBOARD, OAR_RADIUS, OAR_RADIUS), _ring(OAR_INBOARD, OAR_RADIUS, OAR_RADIUS)],
 		SIDES_HAND[lod], [OAR_COLOR, OAR_COLOR.lightened(0.1)], false, true)
-	_box(st, Vector3(0.0, -OAR_BELOW + OAR_BLADE.y * 0.5, 0.0), OAR_BLADE, OAR_COLOR, OAR_COLOR.darkened(0.05),
-		OAR_COLOR.darkened(0.2))
+	_box(st, Vector3(0.0, -OAR_OUTBOARD + OAR_BLADE.y * 0.5, 0.0), OAR_BLADE, OAR_COLOR,
+		OAR_COLOR.darkened(0.05), OAR_COLOR.darkened(0.2))
 	out["oar"] = st.commit()
 	return out
 
@@ -467,12 +506,15 @@ static func _tri_out(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: C
 		_quad_tri(st, a, b, c, col, col, col)
 
 
-## Pavé centré en `center`, de côtés `size` : dessus, côtés, dessous.
-static func _box(st: SurfaceTool, center: Vector3, size: Vector3, top: Color, side: Color, bottom: Color) -> void:
+## Pavé centré en `center`, de côtés `size` : dessus, côtés, dessous ;
+## transformé par `xf`.
+static func _box(st: SurfaceTool, center: Vector3, size: Vector3, top: Color, side: Color, bottom: Color,
+		xf: Transform3D = Transform3D.IDENTITY) -> void:
 	var h := size * 0.5
 	var p: Array[Vector3] = []
 	for i in 8:
-		p.append(center + Vector3(h.x if i & 1 else -h.x, h.y if i & 2 else -h.y, h.z if i & 4 else -h.z))
+		p.append(xf * (center + Vector3(h.x if i & 1 else -h.x, h.y if i & 2 else -h.y, h.z if i & 4 else -h.z)))
+	center = xf * center
 	# Faces : indices des quatre coins, couleur.
 	var faces := [[[2, 3, 7, 6], top], [[0, 1, 5, 4], bottom], [[0, 2, 6, 4], side], [[1, 3, 7, 5], side],
 		[[0, 1, 3, 2], side], [[4, 5, 7, 6], side]]

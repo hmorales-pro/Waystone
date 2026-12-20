@@ -18,6 +18,9 @@ var vehicles_root: Node3D
 var nickname := ""
 ## Radeau dont on tient la barre (confirmé par le serveur), sinon null.
 var driving_raft: Raft
+## Radeaux affichés (id -> Raft), ceux de la partie : on dit au serveur sur
+## lequel on se tient (les autres nous y affichent).
+var rafts: Dictionary = {}
 ## Bases connues (même dictionnaire que la scène de partie) : id -> données.
 var bases: Dictionary = {}
 
@@ -70,15 +73,14 @@ func _process(delta: float) -> void:
 	if avatar == null or delta <= 0.0:
 		return
 	var at_helm := driving_raft != null and is_instance_valid(driving_raft)
-	var body_yaw := 0.0
+	var raft_yaw := 0.0
 	if at_helm:
-		var raft_yaw := driving_raft.global_rotation.y
+		raft_yaw = driving_raft.global_rotation.y
 		if not _was_at_helm:
 			_helm_last_yaw = raft_yaw
 		_helm_turn = lerpf(_helm_turn, clampf(angle_difference(_helm_last_yaw, raft_yaw) / delta
 			/ WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), 1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta))
 		_helm_last_yaw = raft_yaw
-		body_yaw = angle_difference(rotation.y, raft_yaw)
 	else:
 		_helm_turn = 0.0
 	_was_at_helm = at_helm
@@ -89,8 +91,8 @@ func _process(delta: float) -> void:
 		"in_water": in_water,
 		"at_helm": at_helm,
 		"look_pitch": head.rotation.x,
-		"body_yaw": body_yaw,
-		"head_yaw": -body_yaw,
+		"look_yaw": rotation.y,
+		"helm_yaw": raft_yaw,
 		"turn": _helm_turn,
 	})
 
@@ -353,7 +355,19 @@ func _report_position(delta: float) -> void:
 	if _report_timer > 0.0 or server == null:
 		return
 	_report_timer = 1.0 / WS.POSITION_REPORT_RATE
-	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, rotation.y, head.rotation.x)
+	var raft := driving_raft if driving_raft != null and is_instance_valid(driving_raft) else raft_under()
+	var local := raft.global_transform.affine_inverse() * global_position if raft != null else Vector3.ZERO
+	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, rotation.y, head.rotation.x,
+		raft.raft_id if raft != null else 0, local)
+
+
+## Radeau sur le pont duquel on se tient (Raft.deck_contains), ou null.
+func raft_under() -> Raft:
+	for id: int in rafts:
+		var raft: Raft = rafts[id]
+		if is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * global_position):
+			return raft
+	return null
 
 
 ## Boîte englobante du corps (pour ne pas poser un bloc sur soi).

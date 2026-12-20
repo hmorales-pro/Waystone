@@ -17,8 +17,10 @@ const WORLDGEN_VERSION := 2
 ## request_set_hotbar et world_info["hotbar"] ; 8 : artisanat, request_craft ;
 ## 9 : heure du monde, world_info["time"] et receive_time ; 10 : le Passeur,
 ## objet tenu (request_hold, 5e valeur de l'état d'un joueur) et gestes
-## acceptés par le serveur (receive_player_gesture)).
-const PROTOCOL_VERSION := 10
+## acceptés par le serveur (receive_player_gesture) ; 11 : position d'un
+## passager dans le repère de son radeau (report_position, 6e et 7e valeurs de
+## l'état d'un joueur)).
+const PROTOCOL_VERSION := 11
 
 # --- Monde ------------------------------------------------------------------
 
@@ -273,6 +275,16 @@ const RAFT_MIN_SPACING := 5.0
 const RAFT_FOOTPRINT_STEP := 0.5
 ## Place du barreur : à l'arrière du pont (distance au centre, blocs).
 const RAFT_SEAT_BACK := 1.2
+## Hauteur du dessus du pont au-dessus de l'origine du radeau (dessous des
+## planches), en blocs : là où se tiennent les pieds de ceux qui sont dessus.
+const RAFT_DECK_HEIGHT := 1.0
+## Un passager est « sur le pont » si ses pieds sont à moins de cette hauteur
+## (blocs) du dessus du pont, et au plus à PLAYER_RADIUS du bord.
+const RAFT_DECK_TOLERANCE := 0.3
+## Le serveur ne relaie la position d'un passager dans le repère de son radeau
+## que si elle tombe à moins de cette distance (blocs) de sa position dans le
+## monde : sa position a toujours un peu de retard sur le radeau.
+const RAFT_PASSENGER_TOLERANCE := 6.0
 ## Lissage de l'affichage du radeau (plus grand = suit plus vite).
 const RAFT_SMOOTHING := 10.0
 
@@ -446,8 +458,7 @@ const PLAYER_SYNC_RATE := 10.0
 const REMOTE_PLAYER_SMOOTHING := 12.0
 ## Au-delà de cet écart (blocs), un autre joueur est replacé d'un coup.
 const REMOTE_PLAYER_SNAP_DISTANCE := 8.0
-## Apparence des autres joueurs.
-const REMOTE_HEAD_SIZE := 0.5
+## Pseudo au-dessus des autres joueurs.
 const REMOTE_LABEL_OFFSET := 0.35
 const REMOTE_LABEL_FONT_SIZE := 32
 const REMOTE_LABEL_PIXEL_SIZE := 0.0012
@@ -834,17 +845,32 @@ const ICON_SHADE_RIGHT := 0.64
 const AVATAR_TRIANGLES_MIN := 1000
 const AVATAR_TRIANGLES_MAX := 1500
 const AVATAR_FAR_TRIANGLES_MAX := 450
+## Pièces affichées d'un personnage (un appel de dessin chacune, doublé par
+## la passe d'ombre), hors rame et bloc tenu : de près, au loin.
+const AVATAR_PARTS_MAX := 17
+const AVATAR_FAR_PARTS_MAX := 11
 ## Marge (blocs) autour des seuils de version simplifiée et d'ombre, pour ne
 ## pas basculer sans cesse quand un joueur reste à la limite.
 const AVATAR_LOD_HYSTERESIS := 2.0
-## Choix de l'animation (AvatarMotion.choose_state), vitesses en blocs/s :
-## sous AVATAR_WALK_MIN_SPEED, on est au repos ; à partir de
-## AVATAR_RUN_MIN_SPEED, on court (entre la marche, PLAYER_WALK_SPEED, et la
-## course, PLAYER_SPRINT_SPEED) ; au-dessus de AVATAR_RISE_MIN_SPEED de
-## vitesse verticale, on saute même si le sol est encore sous les pieds.
+## Choix de l'animation (AvatarMotion.choose_state), vitesses en blocs/s,
+## avec une marge pour ne pas osciller entre deux allures au seuil : on se
+## met à marcher au-dessus de AVATAR_WALK_MIN_SPEED et on revient au repos
+## sous AVATAR_WALK_STOP_SPEED ; on se met à courir au-dessus de
+## AVATAR_RUN_MIN_SPEED (entre la marche, PLAYER_WALK_SPEED, et la course,
+## PLAYER_SPRINT_SPEED) et on revient à la marche sous AVATAR_RUN_STOP_SPEED.
+## Au-dessus de AVATAR_RISE_MIN_SPEED de vitesse verticale, on saute même si
+## le sol est encore sous les pieds.
 const AVATAR_WALK_MIN_SPEED := 0.6
+const AVATAR_WALK_STOP_SPEED := 0.4
 const AVATAR_RUN_MIN_SPEED := 6.0
+const AVATAR_RUN_STOP_SPEED := 5.2
 const AVATAR_RISE_MIN_SPEED := 1.5
+## Vitesse d'un autre joueur : écart entre la première et la dernière des
+## AVATAR_SPEED_SAMPLES positions reçues du serveur, divisé par le temps
+## écoulé entre leurs arrivées (jamais d'après la position affichée, lissée).
+## Sans nouvelle position pendant AVATAR_SPEED_STALE_TIME (s), il est arrêté.
+const AVATAR_SPEED_SAMPLES := 4
+const AVATAR_SPEED_STALE_TIME := 0.35
 ## Sous AVATAR_SWIM_MIN_SPEED dans l'eau, on fait du surplace (sinon on nage).
 const AVATAR_SWIM_MIN_SPEED := 0.8
 ## Un autre joueur est au sol si un bloc solide (ou un radeau) est à moins de
@@ -859,6 +885,20 @@ const AVATAR_STRIDE_SWIM := 1.7
 const AVATAR_STATE_BLEND := 9.0
 ## Lissage de la vitesse déduite des positions reçues (par seconde).
 const AVATAR_VELOCITY_SMOOTHING := 10.0
+## Le corps traîne derrière le regard : la tête tourne seule tant que l'écart
+## reste sous AVATAR_BODY_TURN_THRESHOLD (rad, moins que Passeur.HEAD_YAW_MAX) ;
+## au-delà, ou dès qu'on se déplace, le corps rattrape le regard (lissage par
+## seconde) jusqu'à moins de AVATAR_BODY_TURN_DONE (rad), d'un petit pas sur
+## place : chaque radian tourné fait avancer le pas comme AVATAR_TURN_STEP
+## blocs de marche.
+const AVATAR_BODY_TURN_THRESHOLD := 0.85
+const AVATAR_BODY_TURN_SMOOTHING := 7.0
+const AVATAR_BODY_TURN_DONE := 0.06
+const AVATAR_TURN_STEP := 0.5
+## Les autres joueurs au-delà de avatar_lod_distance, ou hors de l'écran mais
+## dont l'ombre peut s'y voir, ne sont animés que AVATAR_FAR_UPDATE_RATE fois
+## par seconde ; hors de l'écran et sans ombre, pas du tout.
+const AVATAR_FAR_UPDATE_RATE := 15.0
 ## Vitesse de virage du radeau (rad/s) qui fait pousser la barre à fond.
 const AVATAR_HELM_FULL_TURN := 1.0
 ## Durée des gestes (s) : creuser (un coup) et poser.
@@ -880,30 +920,56 @@ const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE]
 ## ce délai (s) : tourner la molette n'inonde pas le serveur.
 const HELD_SYNC_DELAY := 0.15
 ## Apparence (Appearance) : tirée du pseudo en attendant la personnalisation.
-## Palette fixe de 16 couleurs pour les vêtements et l'écharpe (ne jamais
-## réordonner : les indices seront enregistrés dans le profil des joueurs).
-const AVATAR_PALETTE: Array[Color] = [
-	Color("b5452f"), Color("e07a5f"), Color("e0a43a"), Color("e8cf6a"),
-	Color("6f8f3e"), Color("2f6b4f"), Color("2f8f8c"), Color("6fa8dc"),
-	Color("2c4a7a"), Color("5b4a8f"), Color("8e4466"), Color("d98cab"),
-	Color("7a5233"), Color("cdb592"), Color("5d6470"), Color("eee4cf"),
-]
+## Tous les choix sont désignés (et seront enregistrés dans le profil des
+## joueurs) par une clé texte avec espace de noms, jamais par un indice : on
+## peut en ajouter (ou un mod) sans rien renuméroter.
+## Palette fixe de 16 couleurs pour les vêtements et l'écharpe.
+const AVATAR_PALETTE := {
+	"waystone:rouille": Color("b5452f"), "waystone:corail": Color("e07a5f"),
+	"waystone:ocre": Color("e0a43a"), "waystone:paille": Color("e8cf6a"),
+	"waystone:mousse": Color("6f8f3e"), "waystone:sapin": Color("2f6b4f"),
+	"waystone:lagon": Color("2f8f8c"), "waystone:ciel": Color("6fa8dc"),
+	"waystone:marine": Color("2c4a7a"), "waystone:iris": Color("5b4a8f"),
+	"waystone:prune": Color("8e4466"), "waystone:rose": Color("d98cab"),
+	"waystone:noisette": Color("7a5233"), "waystone:lin": Color("cdb592"),
+	"waystone:ardoise": Color("5d6470"), "waystone:ecru": Color("eee4cf"),
+}
 ## Couleurs vives de la palette, parmi lesquelles l'écharpe prend celle dont
 ## la teinte est la plus proche de la couleur du pseudo (Nickname.color_of).
-const AVATAR_SCARF_CHOICES: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+const AVATAR_SCARF_CHOICES: Array[String] = ["waystone:rouille", "waystone:corail", "waystone:ocre",
+	"waystone:paille", "waystone:mousse", "waystone:sapin", "waystone:lagon", "waystone:ciel", "waystone:marine",
+	"waystone:iris", "waystone:prune", "waystone:rose"]
 ## Couleurs de la palette pour le manteau et pour le pantalon.
-const AVATAR_COAT_CHOICES: Array[int] = [0, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]
-const AVATAR_TROUSERS_CHOICES: Array[int] = [5, 8, 12, 13, 14, 15]
+const AVATAR_COAT_CHOICES: Array[String] = ["waystone:rouille", "waystone:ocre", "waystone:mousse",
+	"waystone:sapin", "waystone:lagon", "waystone:marine", "waystone:iris", "waystone:prune", "waystone:noisette",
+	"waystone:lin", "waystone:ardoise"]
+const AVATAR_TROUSERS_CHOICES: Array[String] = ["waystone:sapin", "waystone:marine", "waystone:noisette",
+	"waystone:lin", "waystone:ardoise", "waystone:ecru"]
+## L'écharpe, signe du Passeur, doit se détacher du manteau : leurs teintes
+## s'écartent d'au moins AVATAR_CONTRAST_HUE (sur le cercle des teintes, de 0
+## à 0,5) si les deux sont assez colorées (saturation d'au moins
+## AVATAR_CONTRAST_SATURATION), et leurs luminances d'au moins
+## AVATAR_CONTRAST_LUMA dans tous les cas (Appearance.contrasts).
+const AVATAR_CONTRAST_HUE := 0.1
+const AVATAR_CONTRAST_SATURATION := 0.3
+const AVATAR_CONTRAST_LUMA := 0.12
 ## Teintes de peau et couleurs de cheveux.
-const AVATAR_SKIN_TONES: Array[Color] = [Color("f3d2b5"), Color("e5b48f"), Color("c98e66"),
-	Color("a26b47"), Color("7a4c32"), Color("5a3726")]
-const AVATAR_HAIR_COLORS: Array[Color] = [Color("2b2019"), Color("5a3a22"), Color("8a5a2b"),
-	Color("c9a066"), Color("a0452a"), Color("d8d4cc")]
+const AVATAR_SKIN_TONES := {
+	"waystone:peau_claire": Color("f3d2b5"), "waystone:peau_doree": Color("e5b48f"),
+	"waystone:peau_miel": Color("c98e66"), "waystone:peau_cuivree": Color("a26b47"),
+	"waystone:peau_brune": Color("7a4c32"), "waystone:peau_ebene": Color("5a3726"),
+}
+const AVATAR_HAIR_COLORS := {
+	"waystone:cheveux_noirs": Color("2b2019"), "waystone:cheveux_chatains": Color("5a3a22"),
+	"waystone:cheveux_cuivre": Color("8a5a2b"), "waystone:cheveux_blonds": Color("c9a066"),
+	"waystone:cheveux_roux": Color("a0452a"), "waystone:cheveux_gris": Color("d8d4cc"),
+}
 ## Carrures neutres (largeur des épaules et du tronc, épaisseur des membres) et
-## coupes : texte, enregistrables tels quels.
-const AVATAR_BUILDS: Array[String] = ["fine", "moyenne", "robuste"]
-const AVATAR_HAIRCUTS: Array[String] = ["courte", "queue", "bonnet"]
-## Clés du dictionnaire d'apparence (Appearance) : couleurs (indices) et choix (texte).
+## coupes.
+const AVATAR_BUILDS: Array[String] = ["waystone:fine", "waystone:moyenne", "waystone:robuste"]
+const AVATAR_HAIRCUTS: Array[String] = ["waystone:courte", "waystone:queue", "waystone:bonnet"]
+## Clés du dictionnaire d'apparence (Appearance) ; chaque valeur est une clé
+## texte d'un des choix ci-dessus.
 const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers"]
 
 # --- Pseudos -----------------------------------------------------------------

@@ -345,6 +345,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	local_player.name = str(multiplayer.get_unique_id())
 	local_player.world = world
 	local_player.server = server
+	local_player.rafts = rafts
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
