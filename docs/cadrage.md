@@ -1,6 +1,6 @@
 # Jeu voxel chill : document de cadrage
 
-Nom de travail : à définir
+Nom du jeu : **Waystone**
 Date : 19 décembre 2026
 
 ## 1. Le concept en une phrase
@@ -119,8 +119,23 @@ Totem, zone revendiquée, réapparition, marqueurs sur une carte simple.
 ### Jalon 6 : boucle de jeu (2 semaines)
 Biomes, ressources réparties, craft de base, cycle jour/nuit.
 
+### Jalon 7 : style visuel mid-poly
+Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adoucies, facettes, variations de couleur, végétation), sans changer les règles (on creuse et construit toujours en blocs). Prototypes comparés en captures avant de choisir.
+
+### Jalon 8 : animaux et combat
+Animaux par biome (simulés par le serveur), actions sur eux (frapper, chasser, ressources), combat simple.
+
+### Jalon 9 : transports avancés
+Radeau agrandissable (base mobile), puis chariot ou monture, puis montgolfière ou voilier.
+
+### Jalon 10 : ambiance sonore
+Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit.
+
+### Jalon 11 : serveur dédié
+Serveur sans affichage sur un VPS, administration simple.
+
 ### Ensuite
-Serveur dédié sur VPS, transports avancés, ambiance sonore, polish.
+Polish.
 
 ## 9. Installation sur Mac
 
@@ -189,7 +204,7 @@ Jalon 0 : terrain plat en blocs affiché, joueur qui se déplace.
 ## 11. Questions ouvertes
 
 - Taille finale du monde et distance d'affichage sur un Mac moyen
-- Style visuel : textures pixel 16 × 16 ou couleurs unies low-poly ?
+- Style visuel : **mid-poly** (décidé), approche exacte choisie au jalon 7 sur prototypes
 - Nombre de joueurs visé en multi (2 à 4 ? 8 ? plus ?)
-- Combat : aucun, créatures passives seulement, ou menace légère la nuit ?
-- Nom du jeu
+- Combat : **oui** (décidé), au minimum les actions sur les animaux (jalon 8)
+- ~~Nom du jeu~~ : **Waystone** (décidé)
