@@ -9,6 +9,11 @@ extends RefCounted
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
 ##   players/<id>.json   inventaire, position
+##
+## Tout fichier est écrit dans un « .tmp » puis renommé par-dessus l'ancien :
+## un arrêt brutal ne laisse jamais un fichier coupé. Un fichier illisible est
+## gardé en « .corrompu » avant d'être réécrit. Les champs inconnus (version
+## plus récente du jeu) sont relus et réécrits tels quels.
 
 var world_name: String
 var world_seed: int = 0
@@ -23,6 +28,13 @@ var uid: String = ""
 ## Heure du monde en jours écoulés (voir DayCycle). Champ facultatif de
 ## world.json : un monde d'avant le cycle jour/nuit commence au matin.
 var world_time: float = WS.NEW_WORLD_TIME
+## Champs de world.json que cette version ne connaît pas (version plus
+## récente du jeu : règles du monde, table des blocs…) : réécrits tels quels.
+var _extra := {}
+
+## Champs de world.json lus par cette version (les autres vont dans _extra).
+const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
+	"created_at", "last_played_at", "uid", "world_time"]
 
 
 func _init(p_world_name: String) -> void:
@@ -33,15 +45,20 @@ static func world_dir(p_world_name: String) -> String:
 	return WS.SAVES_DIR.path_join(p_world_name)
 
 
+## Vrai si le monde existe (world.json, ou son « .tmp » si l'écriture a été
+## coupée pendant le renommage : load_from_disk le reprend).
 static func exists(p_world_name: String) -> bool:
-	return FileAccess.file_exists(world_dir(p_world_name).path_join("world.json"))
+	var path := world_dir(p_world_name).path_join("world.json")
+	return FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp")
 
 
 ## Version du générateur avec laquelle le monde a été créé (sans le charger
 ## ni afficher d'avertissement), ou -1 s'il est absent ou illisible.
 static func stored_worldgen_version(p_world_name: String) -> int:
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(
-		world_dir(p_world_name).path_join("world.json")))
+	var path := world_dir(p_world_name).path_join("world.json")
+	var data: Variant = _parse_json_file(path)
+	if not data is Dictionary:
+		data = _parse_json_file(path + ".tmp")
 	if not data is Dictionary:
 		return -1
 	return int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
@@ -81,8 +98,11 @@ static func load_or_create(p_world_name: String, p_seed: Variant) -> WorldSave:
 	return save
 
 
+## Contenu de world.json : les champs inconnus lus (_extra), puis les champs
+## connus par-dessus.
 func to_dict() -> Dictionary:
-	return {
+	var d := _extra.duplicate(true)
+	d.merge({
 		# La seed est stockée en texte : JSON lit les nombres en flottants et
 		# perdrait la précision d'un entier 64 bits.
 		"seed": str(world_seed),
@@ -93,12 +113,14 @@ func to_dict() -> Dictionary:
 		"last_played_at": last_played_at,
 		"uid": uid,
 		"world_time": world_time,
-	}
+	}, true)
+	return d
 
 
 func from_dict(d: Dictionary) -> Error:
 	if not d.has("seed") or not str(d["seed"]).is_valid_int():
 		return ERR_INVALID_DATA
+	_extra = SaveData.unknown_fields(d, KNOWN_KEYS)
 	world_seed = str(d["seed"]).to_int()
 	var s: Array = d.get("size", [WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE])
 	size = Vector3i(int(s[0]), int(s[1]), int(s[2]))
@@ -120,11 +142,7 @@ func from_dict(d: Dictionary) -> Error:
 
 
 func load_from_disk() -> Error:
-	var path := get_dir().path_join("world.json")
-	var text := FileAccess.get_file_as_string(path)
-	if text.is_empty():
-		return FileAccess.get_open_error()
-	var data: Variant = JSON.parse_string(text)
+	var data: Variant = _load_json("world.json")
 	if not data is Dictionary:
 		return ERR_PARSE_ERROR
 	return from_dict(data)
@@ -134,13 +152,8 @@ func store_to_disk() -> Error:
 	var err := DirAccess.make_dir_recursive_absolute(get_dir())
 	if err != OK:
 		return err
-	var f := FileAccess.open(get_dir().path_join("world.json"), FileAccess.WRITE)
-	if f == null:
-		return FileAccess.get_open_error()
 	# Pleine précision : l'heure (flottant) est relue à l'identique.
-	f.store_string(JSON.stringify(to_dict(), "\t", true, true))
-	f.close()
-	return OK
+	return _store_json("world.json", to_dict(), true)
 
 
 # --- Chunks modifiés ----------------------------------------------------------------
@@ -151,22 +164,23 @@ func chunks_dir() -> String:
 
 ## Charge toutes les modifications (chunks/x_y_z.bin). Les blocs inconnus de
 ## ce jeu (version plus récente, pack absent) sont gardés tels quels (voir
-## ChunkEdits). Les fichiers illisibles sont signalés et ignorés, et on en
-## garde une copie « .corrompu » avant qu'une modification du chunk ne les
-## écrase.
+## ChunkEdits). Un chunk d'un format plus récent est « verrouillé » : ni
+## chargé, ni modifiable, ni réécrit (ChunkEdits.lock_chunk). Si l'écriture a
+## été coupée, on reprend le « .bin.tmp » complet. Les fichiers illisibles
+## sont signalés et ignorés, et on en garde une copie « .corrompu » avant
+## qu'une modification du chunk ne les écrase.
 func load_chunk_edits() -> ChunkEdits:
 	var edits := ChunkEdits.new()
 	var dir := chunks_dir()
 	if not DirAccess.dir_exists_absolute(dir):
 		return edits
-	for f in DirAccess.get_files_at(dir):
-		if not f.ends_with(".bin"):
-			continue
-		var chunk: Variant = ChunkEdits.parse_chunk_key(f.get_basename())
-		var data := FileAccess.get_file_as_bytes(dir.path_join(f))
-		if chunk == null or not edits.decode_chunk(chunk, data):
-			push_warning("Chunk sauvegardé illisible, ignoré (copie gardée en .corrompu) : %s" % f)
-			DirAccess.copy_absolute(dir.path_join(f), dir.path_join(f) + ".corrompu")
+	var files := DirAccess.get_files_at(dir)
+	for f in files:
+		if f.ends_with(".bin"):
+			_load_chunk_file(edits, f)
+		elif f.ends_with(".bin.tmp") and not files.has(f.trim_suffix(".tmp")):
+			# Coupure pendant le renommage (Windows efface l'ancien d'abord).
+			_load_chunk_file(edits, f.trim_suffix(".tmp"))
 	edits.take_dirty_chunks() # tout vient d'être chargé : rien à réécrire
 	var unknown := edits.get_unknown_count()
 	if unknown > 0:
@@ -175,8 +189,36 @@ func load_chunk_edits() -> ChunkEdits:
 	return edits
 
 
-## Écrit les chunks modifiés depuis la dernière sauvegarde. Un chunk revenu à
-## son état d'origine voit son fichier supprimé.
+func _load_chunk_file(edits: ChunkEdits, file_name: String) -> void:
+	var path := chunks_dir().path_join(file_name)
+	var chunk: Variant = ChunkEdits.parse_chunk_key(file_name.get_basename())
+	if chunk == null:
+		push_warning("Fichier de chunk au nom inattendu, ignoré : %s" % file_name)
+		return
+	var data := FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else PackedByteArray()
+	if edits.decode_chunk(chunk, data):
+		return
+	if ChunkEdits.is_newer_format(data):
+		edits.lock_chunk(chunk)
+		push_warning("Chunk %s d'une version plus récente du jeu (format %d) : gardé tel quel, sans modification possible dans cette version."
+			% [file_name, data[0]])
+		return
+	var tmp := path + ".tmp"
+	var from_tmp := FileAccess.get_file_as_bytes(tmp) if FileAccess.file_exists(tmp) else PackedByteArray()
+	if edits.decode_chunk(chunk, from_tmp):
+		push_warning("Chunk repris depuis %s.tmp" % file_name)
+		if FileAccess.file_exists(path):
+			DirAccess.copy_absolute(path, path + ".corrompu")
+		DirAccess.rename_absolute(tmp, path)
+		return
+	push_warning("Chunk sauvegardé illisible, ignoré (copie gardée en .corrompu) : %s" % file_name)
+	if FileAccess.file_exists(path):
+		DirAccess.copy_absolute(path, path + ".corrompu")
+
+
+## Écrit les chunks modifiés depuis la dernière sauvegarde (dans un « .tmp »
+## puis renommé). Un chunk revenu à son état d'origine voit son fichier
+## supprimé. Un chunk verrouillé (format plus récent) n'est jamais touché.
 func store_chunk_edits(edits: ChunkEdits) -> Error:
 	var dirty := edits.take_dirty_chunks()
 	if dirty.is_empty():
@@ -187,15 +229,20 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 		return err
 	for i in dirty.size():
 		var chunk := dirty[i]
-		var path := chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
-		if not edits.has_chunk(chunk):
-			if FileAccess.file_exists(path):
-				err = DirAccess.remove_absolute(path)
-				if err != OK:
-					edits.mark_dirty(dirty.slice(i))
-					return err
+		if edits.is_locked(chunk):
 			continue
-		var f := FileAccess.open(path, FileAccess.WRITE)
+		var path := chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
+		var tmp := path + ".tmp"
+		if not edits.has_chunk(chunk):
+			# Le « .tmp » aussi : sinon il serait repris au prochain chargement.
+			for file in [tmp, path]:
+				if FileAccess.file_exists(file):
+					err = DirAccess.remove_absolute(file)
+					if err != OK:
+						edits.mark_dirty(dirty.slice(i))
+						return err
+			continue
+		var f := FileAccess.open(tmp, FileAccess.WRITE)
 		if f == null:
 			# Les chunks pas encore écrits restent à sauvegarder.
 			edits.mark_dirty(dirty.slice(i))
@@ -203,6 +250,10 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 		f.store_buffer(edits.encode_chunk(chunk))
 		err = f.get_error() # disque plein, etc.
 		f.close()
+		if err == OK:
+			err = DirAccess.rename_absolute(tmp, path)
+		else:
+			DirAccess.remove_absolute(tmp) # l'ancien fichier reste intact
 		if err != OK:
 			edits.mark_dirty(dirty.slice(i))
 			return err
@@ -267,13 +318,14 @@ static func _parse_json_file(path: String) -> Variant:
 
 ## Écrit un fichier JSON du monde d'un coup : dans un fichier temporaire, puis
 ## renommé par-dessus l'ancien (un arrêt brutal ne laisse pas un fichier coupé).
-func _store_json(file_name: String, data: Variant) -> Error:
+## `full_precision` : flottants relus à l'identique (heure du monde).
+func _store_json(file_name: String, data: Variant, full_precision := false) -> Error:
 	var path := get_dir().path_join(file_name)
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
-	var written := f.store_string(JSON.stringify(data, "\t"))
+	var written := f.store_string(JSON.stringify(data, "\t", true, full_precision))
 	var err := f.get_error()
 	f.close()
 	if not written or err != OK:
@@ -289,18 +341,38 @@ func players_dir() -> String:
 	return get_dir().path_join("players")
 
 
+## Fichier d'un joueur, relatif au dossier du monde.
+static func player_file(key: String) -> String:
+	return "players".path_join(key.validate_filename() + ".json")
+
+
+## Sauvegarde d'un joueur : {} si elle est absente, ou illisible (voir
+## is_player_unreadable, à vérifier avant : un joueur illisible n'est pas un
+## nouveau joueur).
 func load_player(key: String) -> Dictionary:
-	var path := players_dir().path_join(key.validate_filename() + ".json")
-	if not FileAccess.file_exists(path):
-		return {}
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var data: Variant = _load_json(player_file(key))
 	return data if data is Dictionary else {}
+
+
+## Vrai si la sauvegarde du joueur existe mais ne se lit pas (fichier coupé,
+## abîmé) : une copie « .corrompu » en est gardée. Le serveur refuse alors
+## l'entrée sous ce pseudo plutôt que de repartir de zéro et d'écraser le
+## fichier (et n'importe qui pourrait prendre ce pseudo).
+func is_player_unreadable(key: String) -> bool:
+	var file := player_file(key)
+	if not has_file(file) and not has_file(file + ".tmp"):
+		return false
+	var data: Variant = _load_json(file)
+	if data != null and not data is Dictionary:
+		push_warning("Sauvegarde de joueur inattendue : %s (copie gardée en .corrompu)" % file)
+		DirAccess.copy_absolute(get_dir().path_join(file), get_dir().path_join(file) + ".corrompu")
+	return not data is Dictionary
 
 
 ## Met de côté la sauvegarde d'un joueur (players/<clé>.json →
 ## <clé>.migre.json) : elle ne sera plus chargée.
 func archive_player(key: String) -> Error:
-	var path := players_dir().path_join(key.validate_filename() + ".json")
+	var path := get_dir().path_join(player_file(key))
 	if not FileAccess.file_exists(path):
 		return OK
 	return DirAccess.rename_absolute(path, path.get_basename() + ".migre.json")
@@ -310,9 +382,4 @@ func store_player(key: String, data: Dictionary) -> Error:
 	var err := DirAccess.make_dir_recursive_absolute(players_dir())
 	if err != OK:
 		return err
-	var f := FileAccess.open(players_dir().path_join(key.validate_filename() + ".json"), FileAccess.WRITE)
-	if f == null:
-		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify(data, "\t"))
-	f.close()
-	return OK
+	return _store_json(player_file(key), data)

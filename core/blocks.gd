@@ -122,6 +122,23 @@ static func shown(id: int) -> int:
 	return id if is_valid(id) else UNKNOWN
 
 
+## Bloc connu désigné par une valeur lue dans une sauvegarde : son id (entier,
+## ou nombre entier relu de JSON) ou sa clé texte WS.BASE_NAMESPACE + « key »
+## de DEFS (« waystone:stone », format d'une version suivante du jeu). -1 si
+## ce n'est pas un bloc connu de ce jeu (id inconnu, pack absent, autre valeur).
+static func id_of_saved(v: Variant) -> int:
+	if v is int or (v is float and is_finite(v) and v == floorf(v)):
+		return int(v) if is_valid(int(v)) else -1
+	if v is String or v is StringName:
+		var text := str(v)
+		if text.begins_with(WS.BASE_NAMESPACE):
+			var key := text.substr(WS.BASE_NAMESPACE.length())
+			for id in COUNT:
+				if DEFS[id]["key"] == key:
+					return id
+	return -1
+
+
 ## D'où vient probablement un id inconnu (message au joueur) : une version
 ## plus récente du jeu (ids réservés au jeu de base) ou un pack absent.
 static func unknown_origin(id: int) -> String:

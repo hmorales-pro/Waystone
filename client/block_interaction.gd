@@ -29,7 +29,8 @@ var _repeat_timer := 0.0
 var _inventory: Inventory
 ## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
 var _hotbar_dirty := false
-## Dernier bloc inconnu dont on a demandé au serveur l'explication du refus.
+## Dernier bloc inconnu dont on a demandé au serveur l'explication du refus
+## pendant ce clic (remis à zéro à chaque nouvel appui).
 var _explained_unknown: Variant = null
 var _hotbar_sync_timer := 0.0
 ## Bloc tenu (case choisie) déjà envoyé au serveur (-1 : rien encore), délai
@@ -149,7 +150,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("hotbar_prev"):
 		select_slot(selected_slot - 1)
 	elif event.is_action_pressed("break_block"):
-		try_break()
+		press_break()
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
 		try_place()
@@ -193,6 +194,13 @@ func _update_target() -> void:
 	_highlight.visible = target != null
 	if target != null:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+
+
+## Nouvel appui sur « casser » : l'explication d'un bloc inconnu peut être
+## redemandée (l'anti-répétition ne vaut que pendant un clic maintenu).
+func press_break() -> bool:
+	_explained_unknown = null
+	return try_break()
 
 
 ## Demande au serveur de casser le bloc visé. Renvoie false si rien à casser.

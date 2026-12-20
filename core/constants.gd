@@ -33,6 +33,10 @@ const BASE_BLOCK_IDS := 1024
 ## (ChunkEdits) et le canal TYPE des voxels de Voxel Tools est en 16 bits
 ## (vérifié par les tests). Un id inconnu reste gardé tel quel, jusqu'à celui-ci.
 const BLOCK_ID_MAX := 65535
+## Préfixe des clés texte du jeu de base (« waystone:stone ») ; les packs ont
+## le leur. Les sauvegardes d'une version suivante désigneront les blocs ainsi
+## (inventaire, barre) : celle-ci les reconnaît déjà (Blocks.id_of_saved).
+const BASE_NAMESPACE := "waystone:"
 
 # --- Monde ------------------------------------------------------------------
 

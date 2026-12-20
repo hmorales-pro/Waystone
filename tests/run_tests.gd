@@ -68,6 +68,10 @@ func _run() -> void:
 	_test("blocs inconnus : gardés dans les modifications, montrés en caisse fantôme", _test_unknown_blocks)
 	_test("blocs inconnus : monde rechargé puis réécrit à l'identique", _test_unknown_blocks_save)
 	_test("inventaire et barre : entrées inconnues gardées", _test_unknown_player_entries)
+	_test("sauvegardes : champs inconnus de world.json et des joueurs gardés", _test_unknown_save_fields)
+	_test("sauvegardes : fichiers coupés repris ou gardés (joueurs, chunks, world.json)", _test_interrupted_saves)
+	_test("sauvegardes : chunk d'un format plus récent verrouillé, jamais réécrit", _test_newer_chunk_locked)
+	_test("inventaire et barre : clés texte « waystone:… » reconnues, barre plus longue gardée", _test_saved_block_keys)
 	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
@@ -2659,7 +2663,7 @@ func _test_unknown_blocks_save() -> void:
 	# Un fichier vraiment illisible est ignoré mais copié avant d'être écrasé.
 	var broken := save.chunks_dir().path_join("9_9_9.bin")
 	f = FileAccess.open(broken, FileAccess.WRITE)
-	f.store_buffer(PackedByteArray([7, 7]))
+	f.store_buffer(PackedByteArray([ChunkEdits.FORMAT_VERSION, 7]))
 	f.close()
 	var with_broken := save.load_chunk_edits()
 	check(not with_broken.has_chunk(Vector3i(9, 9, 9)) and FileAccess.file_exists(broken + ".corrompu"),
@@ -2726,6 +2730,175 @@ func _test_unknown_player_entries() -> void:
 	p.hotbar = Hotbar.sanitize([Blocks.STONE, Blocks.DIRT, Blocks.SAND])
 	var after: Array = p.to_dict()["hotbar"]
 	check(after.has(500) and after.has("waystone:marble"), "barre changée : entrées inconnues toujours là (%s)" % [after])
+
+
+## Le champ qu'une version plus récente aurait ajouté (règles du monde, carnet…).
+const FUTURE_FIELD := {"regles": "voyage", "n": 3, "liste": [1, 2.5, "x", {"k": 4}]}
+
+
+func _test_unknown_save_fields() -> void:
+	check(SaveData.as_read(JSON.parse_string('{"a": [1, {"b": 2}], "c": 2.5}')) == {"a": [1, {"b": 2}], "c": 2.5}
+		and typeof(SaveData.as_read(JSON.parse_string("[3]"))[0]) == TYPE_INT, "nombres entiers relus en entiers, jusque dans les tableaux")
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var world_path := save.get_dir().path_join("world.json")
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(world_path))
+	d["waystone:futur"] = FUTURE_FIELD
+	var f := FileAccess.open(world_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(d, "\t"))
+	f.close()
+	# Ouvrir le monde le réécrit (load_or_create), puis une partie l'enregistre.
+	var opened := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(opened != null and opened.world_seed == TEST_SEED, "monde rouvert")
+	opened.world_time = 3.5
+	check(opened.store_to_disk() == OK, "enregistré")
+	var text := FileAccess.get_file_as_string(world_path)
+	var reread: Dictionary = JSON.parse_string(text)
+	var future_read: Variant = JSON.parse_string(JSON.stringify(FUTURE_FIELD)) # nombres en flottants, comme relus
+	check(reread.get("waystone:futur") == future_read and not "3.0" in text and not "4.0" in text,
+		"world.json : champ inconnu réécrit à l'identique (%s)" % [reread.get("waystone:futur")])
+	check(float(reread["world_time"]) == 3.5 and str(reread["seed"]) == str(TEST_SEED), "champs connus à jour")
+	check(not FileAccess.file_exists(world_path + ".tmp"), "world.json : pas de fichier temporaire laissé")
+	# Joueur : fichier écrit à la main avec un champ d'une version plus récente.
+	var key := Nickname.key_of("Voyageur")
+	var proof := PlayerToken.proof(PlayerToken.generate(), opened.uid)
+	var pd := {"nickname": "Voyageur", "proof": proof, "inventory": {"1": 4}, "waystone:futur": FUTURE_FIELD}
+	opened.store_player(key, pd)
+	var p := ServerPlayer.new(3, "Voyageur", proof)
+	p.load_dict(opened.load_player(key))
+	p.inventory.add(Blocks.DIRT, 2)
+	check(opened.store_player(key, p.to_dict()) == OK, "joueur enregistré")
+	var player_text := FileAccess.get_file_as_string(opened.get_dir().path_join(WorldSave.player_file(key)))
+	var stored: Dictionary = JSON.parse_string(player_text)
+	check(stored.get("waystone:futur") == future_read and not "3.0" in player_text,
+		"joueur : champ inconnu réécrit à l'identique (%s)" % [stored.get("waystone:futur")])
+	check(int(stored["inventory"][str(Blocks.DIRT)]) == 2 and int(stored["inventory"][str(Blocks.STONE)]) == 4,
+		"joueur : inventaire à jour")
+	# Le jeton d'une sauvegarde du jalon 3 est lu (preuve) mais jamais réécrit.
+	var old := ServerPlayer.new(4, "Ancien", proof)
+	old.load_dict({"nickname": "Ancien", "token": "jeton-secret"})
+	check(not old.to_dict().has("token"), "l'ancien jeton n'est pas gardé")
+	_cleanup_test_world()
+
+
+func _test_interrupted_saves() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	# --- Joueur : écrit d'un coup ; illisible = gardé, pas « nouveau joueur ».
+	var key := Nickname.key_of("Abime")
+	var path := save.get_dir().path_join(WorldSave.player_file(key))
+	check(save.store_player(key, {"nickname": "Abime", "inventory": {"1": 40}}) == OK
+		and not FileAccess.file_exists(path + ".tmp"), "joueur écrit, pas de fichier temporaire laissé")
+	check(not save.is_player_unreadable(key) and not save.is_player_unreadable("personne"), "lisible / absent")
+	var full := FileAccess.get_file_as_string(path)
+	var cut := full.substr(0, full.length() / 2)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(cut)
+	f.close()
+	check(save.is_player_unreadable(key) and FileAccess.file_exists(path + ".corrompu")
+		and FileAccess.get_file_as_string(path + ".corrompu") == cut, "joueur coupé : illisible, copie .corrompu")
+	check(save.load_player(key).is_empty(), "rien à charger")
+	# Écriture coupée entre l'effacement de l'ancien fichier et le renommage.
+	DirAccess.remove_absolute(path)
+	f = FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	f.store_string(full)
+	f.close()
+	check(not save.is_player_unreadable(key) and int(save.load_player(key)["inventory"]["1"]) == 40
+		and FileAccess.file_exists(path), "joueur repris depuis le fichier temporaire")
+	# --- Chunks : écrits dans un .tmp puis renommés ; .tmp repris.
+	var edits := ChunkEdits.new()
+	var c := Vector3i(2, 3, 4)
+	var pos := c * WS.CHUNK_SIZE + Vector3i(1, 2, 3)
+	edits.set_block(pos, Blocks.BRICKS, Blocks.AIR)
+	check(save.store_chunk_edits(edits) == OK, "chunk écrit")
+	var bin := save.chunks_dir().path_join(ChunkEdits.chunk_key(c) + ".bin")
+	var good := FileAccess.get_file_as_bytes(bin)
+	check(not good.is_empty() and not FileAccess.file_exists(bin + ".tmp"), "chunk : pas de fichier temporaire laissé")
+	f = FileAccess.open(bin + ".tmp", FileAccess.WRITE)
+	f.store_buffer(good)
+	f.close()
+	f = FileAccess.open(bin, FileAccess.WRITE)
+	f.store_buffer(good.slice(0, good.size() - 3))
+	f.close()
+	var loaded := save.load_chunk_edits()
+	check(loaded.get_block(pos) == Blocks.BRICKS, "chunk coupé : repris depuis .bin.tmp")
+	check(FileAccess.get_file_as_bytes(bin) == good and not FileAccess.file_exists(bin + ".tmp")
+		and FileAccess.file_exists(bin + ".corrompu"), "fichier remis en place, copie de l'abîmé gardée")
+	# .bin effacé avant le renommage : le .bin.tmp seul est repris.
+	DirAccess.rename_absolute(bin, bin + ".tmp")
+	check(save.load_chunk_edits().get_block(pos) == Blocks.BRICKS and FileAccess.file_exists(bin),
+		"chunk seul en .bin.tmp : repris")
+	# Chunk revenu à l'état d'origine : son .bin et un vieux .tmp disparaissent.
+	DirAccess.copy_absolute(bin, bin + ".tmp")
+	edits.set_block(pos, Blocks.AIR, Blocks.AIR)
+	check(save.store_chunk_edits(edits) == OK and not FileAccess.file_exists(bin)
+		and not FileAccess.file_exists(bin + ".tmp"), "chunk d'origine : fichiers supprimés (pas de .tmp repris ensuite)")
+	# --- world.json : écrit d'un coup ; coupé, repris depuis son .tmp.
+	var world_path := save.get_dir().path_join("world.json")
+	var world_text := FileAccess.get_file_as_string(world_path)
+	DirAccess.rename_absolute(world_path, world_path + ".tmp")
+	check(WorldSave.exists(TEST_WORLD), "world.json seul en .tmp : le monde existe")
+	check(WorldSave.stored_worldgen_version(TEST_WORLD) == WS.WORLDGEN_VERSION, "version lue dans le .tmp")
+	f = FileAccess.open(world_path, FileAccess.WRITE)
+	f.store_string(world_text.substr(0, world_text.length() / 2))
+	f.close()
+	var reopened := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(reopened != null and reopened.world_seed == TEST_SEED and FileAccess.file_exists(world_path + ".corrompu"),
+		"world.json coupé : repris depuis son .tmp, copie gardée")
+	_cleanup_test_world()
+
+
+func _test_newer_chunk_locked() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	DirAccess.make_dir_recursive_absolute(save.chunks_dir())
+	var c := Vector3i(6, 2, 6)
+	var newer := _chunk_bytes({10: Blocks.PLANKS})
+	newer[0] = ChunkEdits.FORMAT_VERSION + 1
+	check(ChunkEdits.is_newer_format(newer) and not ChunkEdits.is_newer_format(_chunk_bytes({}))
+		and not ChunkEdits.is_newer_format(PackedByteArray()), "format plus récent reconnu")
+	var bin := save.chunks_dir().path_join(ChunkEdits.chunk_key(c) + ".bin")
+	var f := FileAccess.open(bin, FileAccess.WRITE)
+	f.store_buffer(newer)
+	f.close()
+	var edits := save.load_chunk_edits()
+	check(edits.is_locked(c) and not edits.has_chunk(c) and edits.is_locked_at(c * WS.CHUNK_SIZE + Vector3i(15, 15, 15))
+		and not edits.is_locked(c + Vector3i.RIGHT), "chunk verrouillé (lui seul)")
+	check(not FileAccess.file_exists(bin + ".corrompu"), "pas traité comme un fichier abîmé")
+	# Même si on le modifie (le serveur le refuse), son fichier n'est jamais réécrit.
+	edits.set_block(c * WS.CHUNK_SIZE, Blocks.STONE, Blocks.AIR)
+	check(save.store_chunk_edits(edits) == OK and FileAccess.get_file_as_bytes(bin) == newer, "jamais réécrit")
+	edits.set_block(c * WS.CHUNK_SIZE, Blocks.AIR, Blocks.AIR)
+	check(save.store_chunk_edits(edits) == OK and FileAccess.get_file_as_bytes(bin) == newer, "jamais supprimé")
+	_cleanup_test_world()
+
+
+func _test_saved_block_keys() -> void:
+	var ns := WS.BASE_NAMESPACE
+	check(Blocks.id_of_saved(ns + "stone") == Blocks.STONE and Blocks.id_of_saved(Blocks.DIRT) == Blocks.DIRT
+		and Blocks.id_of_saved(float(Blocks.SAND)) == Blocks.SAND, "id ou clé texte d'un bloc connu")
+	check(Blocks.id_of_saved(ns + "marble") == -1 and Blocks.id_of_saved("stone") == -1 and Blocks.id_of_saved(500) == -1
+		and Blocks.id_of_saved(2.5) == -1 and Blocks.id_of_saved(null) == -1, "le reste n'est pas un bloc connu")
+	for id in Blocks.COUNT:
+		check(Blocks.id_of_saved(ns + Blocks.DEFS[id]["key"]) == id, "clé de %s" % Blocks.DEFS[id]["key"])
+	# Inventaire d'une version suivante (clés texte), mêlé à l'ancienne forme.
+	var inv := Inventory.new()
+	inv.load_dict(JSON.parse_string('{"1": 5, "waystone:stone": 12, "waystone:planks": 3, "waystone:marble": 2}'))
+	check(inv.get_count(Blocks.STONE) == 17 and inv.get_count(Blocks.PLANKS) == 3, "deux formes additionnées")
+	check(inv.to_dict() == {str(Blocks.STONE): 17, str(Blocks.PLANKS): 3, "waystone:marble": 2},
+		"réécrit sous une seule forme, l'inconnu gardé (%s)" % inv.to_dict())
+	# Barre : clé texte reconnue ; cases au-delà de la barre gardées, même connues.
+	var bar := [ns + "dirt", Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM, Blocks.GRASS, "pack:x"]
+	var slots := Hotbar.sanitize(bar)
+	check(slots == PackedInt32Array([Blocks.DIRT, Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "clé texte lue dans la barre")
+	var unknown := Hotbar.unknown_entries(bar)
+	check(unknown == {9: Blocks.GRASS, 10: "pack:x"}, "cases en trop gardées (%s)" % unknown)
+	var tail := Array(PackedInt32Array(Hotbar.DEFAULT)) + [Blocks.GRASS]
+	check(Hotbar.with_unknown(Hotbar.sanitize(tail), Hotbar.unknown_entries(tail)) == tail,
+		"barre plus longue : aller-retour identique")
+	var reported := [1, 1500, "pack:x", 2, 0, 0, 0, 0, 7, 3]
+	check(Hotbar.with_unknown(Hotbar.sanitize(reported), Hotbar.unknown_entries(reported)) == reported,
+		"cas de la relecture : la 10e case reste")
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
@@ -3041,6 +3214,16 @@ func _test_solo_join_rules() -> void:
 	server.save.store_player(Nickname.key_of("Proprio"), {"proof": PlayerToken.proof(PlayerToken.generate(), uid)})
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Proprio") != "", "pseudo appartenant à un autre refusé")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu") == "", "nouveau pseudo accepté")
+	# Sauvegarde abîmée : ni nouveau joueur (elle serait écrasée), ni pseudo libre.
+	var hurt_key := Nickname.key_of("Abime")
+	var hurt_path := server.save.get_dir().path_join(WorldSave.player_file(hurt_key))
+	server.save.store_player(hurt_key, {"inventory": {"1": 40}})
+	var hurt := FileAccess.open(hurt_path, FileAccess.WRITE)
+	hurt.store_string('{"inventory": {"1": 4')
+	hurt.close()
+	var hurt_refusal := server.check_join(9, WS.PROTOCOL_VERSION, tok, "Abime")
+	check("illisible" in hurt_refusal and FileAccess.get_file_as_string(hurt_path) == '{"inventory": {"1": 4'
+		and FileAccess.file_exists(hurt_path + ".corrompu"), "sauvegarde illisible : entrée refusée, fichier intact (%s)" % hurt_refusal)
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION - 1)
 		.begins_with("Version du monde"), "autre version du générateur refusée")
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION) == "",
@@ -3396,6 +3579,14 @@ func _test_solo_unknown_block() -> void:
 	check(interaction.try_break(), "le clic part au serveur (pour l'explication)")
 	check(world.get_block(pos) == Blocks.UNKNOWN, "aucune prédiction locale")
 	check(not interaction.try_break(), "clic maintenu : une seule explication")
+	check(interaction.press_break(), "nouveau clic : explication redemandée")
+	# Chunk d'un format plus récent (verrouillé) : rien n'y change.
+	var c := ChunkEdits.chunk_of(pos)
+	world.edits.lock_chunk(c)
+	var locked := server.handle_break(me, pos)
+	check("version plus récente" in locked and "morceau de monde" in locked, "chunk verrouillé : casser refusé (%s)" % locked)
+	check("morceau de monde" in server.handle_place(me, pos, Blocks.STONE), "chunk verrouillé : poser refusé")
+	world.edits._locked.erase(c) # (test seulement : un vrai verrou dure toute la partie)
 	_unknown_spot = pos
 
 

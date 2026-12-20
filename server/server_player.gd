@@ -30,10 +30,20 @@ var raft_local := Vector3.ZERO
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
+## Champs de la sauvegarde que cette version ne connaît pas (version plus
+## récente : carnet, apparence…) : réécrits tels quels (to_dict).
+var _extra := {}
 var _last_report_ms := 0
 ## Distance que le joueur a le droit de parcourir d'ici la prochaine position
 ## (blocs) : elle se remplit avec le temps réel écoulé, pas par message.
 var _move_budget := 0.0
+
+
+## Champs de la sauvegarde lus par cette version (les autres vont dans
+## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
+## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
+const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
+	"inventory", "hotbar", "home_base"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -137,8 +147,11 @@ func accept_reported_position(p: Vector3, now_ms: int) -> bool:
 	return false
 
 
+## Sauvegarde du joueur : les champs inconnus lus (_extra), puis les champs
+## connus par-dessus.
 func to_dict() -> Dictionary:
-	return {
+	var d := _extra.duplicate(true)
+	d.merge({
 		"nickname": nickname,
 		"proof": proof,
 		"position": [position.x, position.y, position.z],
@@ -146,10 +159,12 @@ func to_dict() -> Dictionary:
 		"inventory": inventory.to_dict(),
 		"hotbar": Hotbar.with_unknown(hotbar, hotbar_unknown),
 		"home_base": home_base,
-	}
+	}, true)
+	return d
 
 
 func load_dict(d: Dictionary) -> void:
+	_extra = SaveData.unknown_fields(d, KNOWN_KEYS)
 	var p: Array = d.get("position", [])
 	if p.size() == 3:
 		position = WorldShape.clamp_to_world(Vector3(float(p[0]), float(p[1]), float(p[2])))

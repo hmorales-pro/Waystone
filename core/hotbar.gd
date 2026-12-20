@@ -51,7 +51,8 @@ func assign(slot: int, id: int) -> bool:
 
 ## Barre reçue d'un client ou lue dans une sauvegarde, rendue valide : taille
 ## WS.HOTBAR_SIZE, des ids posables ou AIR (le reste devient AIR), aucun
-## doublon (on garde le premier) et le totem dans la dernière case. Ce qui
+## doublon (on garde le premier) et le totem dans la dernière case. Un bloc
+## peut être écrit par son id ou sa clé texte (Blocks.id_of_saved). Ce qui
 ## n'est pas un tableau donne la barre par défaut.
 static func sanitize(value: Variant) -> PackedInt32Array:
 	if not (value is Array or value is PackedInt32Array or value is PackedInt64Array):
@@ -62,11 +63,8 @@ static func sanitize(value: Variant) -> PackedInt32Array:
 	out[TOTEM_SLOT] = Blocks.TOTEM
 	var n := mini(value.size(), TOTEM_SLOT)
 	for i in n:
-		var v: Variant = value[i]
-		if not (v is int or v is float):
-			continue
-		var id := int(v)
-		if Blocks.is_placeable(id) and not out.has(id):
+		var id := Blocks.id_of_saved(value[i])
+		if id >= 0 and Blocks.is_placeable(id) and not out.has(id):
 			out[i] = id
 	return out
 
@@ -76,19 +74,20 @@ func to_array() -> Array:
 	return Array(slots)
 
 
-## Entrées d'une barre lue dans une sauvegarde qui ne sont pas des blocs
-## connus (bloc d'une version plus récente ou d'un pack absent, clé texte
-## d'une autre version) : { case (int) -> valeur lue }, cases au-delà de la
-## barre comprises. sanitize les vide ; le serveur les garde à part et les
-## remet à la sauvegarde (with_unknown) : rien de ce qu'on ne sait pas lire
-## n'est perdu. Ce qui n'est pas un tableau n'a pas d'entrée.
+## Entrées d'une barre lue dans une sauvegarde que sanitize ne garde pas :
+## blocs inconnus (version plus récente, pack absent, valeur illisible) et
+## toute case au-delà de WS.HOTBAR_SIZE, même un bloc connu (barre plus
+## longue d'une version plus récente) : { case (int) -> valeur lue }. Le
+## serveur les garde à part et les remet à la sauvegarde (with_unknown) :
+## rien de ce qu'on ne sait pas lire n'est perdu. Ce qui n'est pas un tableau
+## n'a pas d'entrée.
 static func unknown_entries(value: Variant) -> Dictionary:
 	var out := {}
 	if not (value is Array or value is PackedInt32Array or value is PackedInt64Array):
 		return out
 	for i in value.size():
 		var v: Variant = value[i]
-		if (v is int or v is float) and v == floorf(v) and Blocks.is_valid(int(v)):
+		if i < WS.HOTBAR_SIZE and Blocks.id_of_saved(v) >= 0:
 			continue
 		out[i] = Inventory.as_read(v)
 	return out

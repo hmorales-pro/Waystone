@@ -177,6 +177,10 @@ func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
 		var other: ServerPlayer = players[id]
 		if other.key == key and (other.proof != proof or id == WS.SERVER_PEER_ID or peer_id == WS.SERVER_PEER_ID):
 			return "Le pseudo « %s » est déjà utilisé dans cette partie." % other.nickname
+	if save.is_player_unreadable(key):
+		# Ni nouveau joueur (il perdrait tout, fichier écrasé), ni pseudo libre.
+		return "La sauvegarde de « %s » sur ce monde est illisible (copie gardée : %s.corrompu). Répare-la, ou choisis un autre pseudo." \
+			% [nick, WorldSave.player_file(key)]
 	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid):
 		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
 	return ""
@@ -876,6 +880,10 @@ func _check_common(p: ServerPlayer, pos: Vector3i) -> String:
 	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
 	if eye.distance_to(nearest) > WS.PLAYER_REACH + WS.REACH_TOLERANCE:
 		return "trop loin"
+	if world.edits.is_locked_at(pos):
+		# Sauvegardé par une version plus récente : on ne sait pas le lire,
+		# on ne le réécrit donc jamais (voir WorldSave.load_chunk_edits).
+		return "morceau de monde d'une version plus récente : gardé tel quel"
 	return ""
 
 

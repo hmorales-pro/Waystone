@@ -70,27 +70,26 @@ func to_dict(with_unknown := true) -> Dictionary:
 
 
 ## Remplace le contenu. Un bloc connu mais non stockable (eau, air…) ou une
-## quantité nulle ou négative sont des données invalides : ignorés. Une clé
-## qui n'est pas un bloc connu (id inconnu, clé texte d'une autre version)
-## est gardée telle quelle (voir to_dict).
+## quantité nulle ou négative sont des données invalides : ignorés. Un bloc
+## s'écrit par son id (« "1": 5 ») ou par sa clé texte (« "waystone:stone":
+## 12 », format prévu pour une version suivante, voir Blocks.id_of_saved) :
+## si les deux formes sont là, on les additionne. Une clé qui n'est pas un
+## bloc connu (id inconnu, pack absent) est gardée telle quelle (voir to_dict).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
 	_unknown.clear()
 	for key in d:
 		var text := str(key)
-		if not (text.is_valid_int() and Blocks.is_valid(text.to_int())):
+		var id := Blocks.id_of_saved(text.to_int() if text.is_valid_int() else text)
+		if id < 0:
 			_unknown[text] = as_read(d[key])
 			continue
-		var id := text.to_int()
 		var n := int(d[key]) if (d[key] is int or d[key] is float) else 0
 		if Blocks.is_placeable(id) and n > 0:
-			_counts[id] = mini(n, WS.STACK_MAX)
+			_counts[id] = mini(get_count(id) + n, WS.STACK_MAX)
 	changed.emit()
 
 
-## Valeur gardée telle quelle ; un nombre entier relu de JSON (flottant)
-## redevient entier, pour être réécrit à l'identique (« 12 », pas « 12.0 »).
+## Valeur gardée telle quelle (voir SaveData.as_read).
 static func as_read(v: Variant) -> Variant:
-	if v is float and is_finite(v) and v == floorf(v) and absf(v) <= float(1 << 53):
-		return int(v)
-	return v
+	return SaveData.as_read(v)

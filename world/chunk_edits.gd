@@ -27,6 +27,10 @@ var _dirty := {}  # Vector3i -> true : chunks modifiés depuis la dernière sauv
 ## modifications (un grand chantier en compte des dizaines de milliers).
 var _lights := {}
 var _light_ids: Array[int] = Blocks.light_sources()
+## Chunks sauvegardés dans un format plus récent que celui-ci (Vector3i ->
+## true) : on ne sait pas les lire, on les garde donc tels quels. Le serveur
+## y refuse toute modification et ne réécrit jamais leur fichier.
+var _locked := {}
 
 
 static func chunk_of(pos: Vector3i) -> Vector3i:
@@ -119,6 +123,26 @@ func get_unknown_count() -> int:
 				n += 1
 	_mutex.unlock()
 	return n
+
+
+## Verrouille un chunk qu'on ne sait pas lire (format plus récent) : voir
+## _locked.
+func lock_chunk(chunk: Vector3i) -> void:
+	_mutex.lock()
+	_locked[chunk] = true
+	_mutex.unlock()
+
+
+func is_locked(chunk: Vector3i) -> bool:
+	_mutex.lock()
+	var r := _locked.has(chunk)
+	_mutex.unlock()
+	return r
+
+
+## Vrai si le bloc en `pos` est dans un chunk verrouillé.
+func is_locked_at(pos: Vector3i) -> bool:
+	return is_locked(chunk_of(pos))
 
 
 func has_chunk(chunk: Vector3i) -> bool:
@@ -269,6 +293,13 @@ func encode_chunk(chunk: Vector3i) -> PackedByteArray:
 		buf.put_u16(index)
 		buf.put_u16(entries[index])
 	return buf.data_array
+
+
+## Vrai si les données d'un chunk sont d'un format plus récent que celui de
+## ce jeu (decode_chunk les refuse) : à garder telles quelles, pas à traiter
+## comme un fichier abîmé.
+static func is_newer_format(data: PackedByteArray) -> bool:
+	return data.size() >= 1 and data[0] > FORMAT_VERSION
 
 
 ## Remplace le contenu d'un chunk par les données encodées. Renvoie false si
