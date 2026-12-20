@@ -242,8 +242,12 @@ func _run_host() -> void:
 			or Hotbar.sanitize(stored_bar)[Hotbar.TOTEM_SLOT] != Blocks.TOTEM:
 		return _fail("barre du client mal sauvegardée : %s" % [stored_bar])
 	_log("barre du client sauvegardée, rendue valide : %s" % [stored_bar])
+	# Relu par Inventory, quelle que soit la forme des clés (ids ou clés
+	# texte) : ce test ne dépend pas du format de sauvegarde.
 	var stored_inv: Dictionary = stored.get("inventory", {})
-	if int(stored_inv.get(Blocks.text_key(Blocks.PLANKS), 0)) != 4 or int(stored_inv.get(Blocks.text_key(Blocks.LOG), 0)) != CLIENT_LOGS - 1:
+	var reread := Inventory.new()
+	reread.load_dict(stored_inv)
+	if reread.get_count(Blocks.PLANKS) != 4 or reread.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
 		return _fail("inventaire du client après fabrication mal sauvegardé : %s" % stored_inv)
 	_log("planches fabriquées par le client sauvegardées : %s" % stored_inv)
 	t0 = Time.get_ticks_msec()

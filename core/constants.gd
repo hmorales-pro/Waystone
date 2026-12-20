@@ -9,10 +9,13 @@ extends RefCounted
 ## Format 2 (jalon 8) : world.json porte la table des blocs (« blocks » :
 ## clé texte « waystone:stone » -> id, voir BlockTable), et les fichiers des
 ## joueurs désignent les blocs de l'inventaire et de la barre par leur clé
-## texte, plus par leur id. Les fichiers du format 1 (ids) se lisent toujours
+## texte, et non plus par leur id. Les fichiers du format 1 (ids) se lisent toujours
 ## et passent au format 2 à leur première écriture. Un monde d'un format plus
 ## récent garde son numéro (on ne le rabaisse jamais).
 const SAVE_FORMAT_VERSION := 2
+## Format des sauvegardes d'avant la table des blocs (world.json sans
+## « format_version » ni « blocks », ids dans les fichiers des joueurs).
+const SAVE_FORMAT_LEGACY := 1
 ## Version du générateur de monde. Une même seed avec une autre version peut
 ## donner un autre monde : on la stocke dans world.json pour le détecter.
 const WORLDGEN_VERSION := 2

@@ -157,7 +157,7 @@ func from_dict(d: Dictionary) -> Error:
 	size = Vector3i(int(s[0]), int(s[1]), int(s[2]))
 	# Format 1 : sans table, ids dans les joueurs ; il passe au format 2 à
 	# la première écriture. Un format plus récent n'est jamais rabaissé.
-	var read_format := int(d.get("format_version", 1))
+	var read_format := int(d.get("format_version", WS.SAVE_FORMAT_LEGACY))
 	format_version = maxi(read_format, WS.SAVE_FORMAT_VERSION)
 	if read_format > WS.SAVE_FORMAT_VERSION:
 		push_warning("Monde « %s » au format de sauvegarde %d, jeu au format %d : ce qu'il a de plus récent est gardé tel quel."

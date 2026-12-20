@@ -2977,17 +2977,17 @@ func _test_world_save_format2() -> void:
 	var created := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
 	check(created != null and created.format_version == WS.SAVE_FORMAT_VERSION, "nouveau monde au format %d" % WS.SAVE_FORMAT_VERSION)
 	var d := _read_world_json()
-	check(int(d["format_version"]) == 2 and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
-		"nouveau monde : format 2 et table des blocs écrits")
+	check(int(d["format_version"]) == WS.SAVE_FORMAT_VERSION and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
+		"nouveau monde : format du jeu et table des blocs écrits")
 	# Monde du format 1 (jalon 7) : ni table, ni format 2.
 	d.erase("blocks")
-	d["format_version"] = 1
+	d["format_version"] = WS.SAVE_FORMAT_LEGACY
 	_write_world_json(d)
 	var old := WorldSave.load_or_create(TEST_WORLD, 1)
 	check(old != null and old.world_seed == TEST_SEED, "monde du format 1 ouvert")
 	d = _read_world_json()
-	check(int(d["format_version"]) == 2 and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
-		"réécrit au format 2 avec la table complète (%s)" % [d.get("blocks")])
+	check(int(d["format_version"]) == WS.SAVE_FORMAT_VERSION and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
+		"réécrit au format du jeu avec la table complète (%s)" % [d.get("blocks")])
 	# Entrée inconnue de la table (pack) : gardée à la réécriture.
 	d["blocks"]["monmod:marbre"] = 1500
 	_write_world_json(d)
