@@ -316,6 +316,9 @@ func _update_edge_fog() -> void:
 ## Style mid-poly (jalon 7) : lumière, éléments décoratifs. Purement visuel.
 func _setup_midpoly() -> void:
 	MidPolyStyle.apply_environment($WorldEnvironment.environment, $Sun)
+	# Icônes de la barre, du sac et des recettes : calculées pendant le
+	# chargement, pas à la première ouverture (sinon un à-coup visible).
+	BlockIcons.warm_up()
 	if WS.MIDPOLY_PROPS:
 		surface_props = SurfaceProps.new()
 		surface_props.name = "SurfaceProps"

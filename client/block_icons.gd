@@ -6,7 +6,8 @@ extends RefCounted
 ## et teintées comme sous le soleil (dessus clair, côtés plus sombres). Les
 ## pierres de minerai sont celles du shader du terrain (MidPolyStyle.ore_stone) ;
 ## le feuillage, comme dans le monde, est une boule à facettes. L'icône a donc
-## l'allure du bloc posé. Calculées une fois, à la demande.
+## l'allure du bloc posé. Calculées une fois : toutes au chargement de la
+## partie (warm_up, en parallèle), sinon à la demande.
 
 ## Taille du cube dans l'image (arête, fraction du côté de l'image) : le cube
 ## isométrique fait deux arêtes de haut et √3 arêtes de large.
@@ -35,19 +36,63 @@ static func icon(id: int) -> Texture2D:
 	return _icons[id]
 
 
+## Calcule d'avance les icônes de tous les blocs que l'interface peut montrer
+## (posables et illimités), chacune sur un fil de WorkerThreadPool : la barre,
+## le sac et les recettes s'ouvrent ensuite sans à-coup. À appeler pendant le
+## chargement de la partie.
+static func warm_up() -> void:
+	var ids: Array[int] = []
+	for id: int in Blocks.PLACEABLE + Blocks.UNLIMITED:
+		if not _icons.has(id) and not ids.has(id):
+			ids.append(id)
+	var images := build_images(ids)
+	for i in ids.size():
+		_icons[ids[i]] = ImageTexture.create_from_image(images[i])
+
+
+## Images des icônes des blocs `ids` (comme build_image), calculées en
+## parallèle. Chaque tâche ne touche que son image, créée ici ; l'atlas et les
+## définitions des blocs ne sont que lus.
+static func build_images(ids: Array[int]) -> Array[Image]:
+	_ensure_atlas()
+	var images: Array[Image] = []
+	for id in ids:
+		images.append(_blank())
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _render(ids[i], images[i]), ids.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	return images
+
+
 ## Image de l'icône du bloc `id` (WS.ICON_PX de côté, fond transparent).
 static func build_image(id: int) -> Image:
+	_ensure_atlas()
+	var img := _blank()
+	_render(id, img)
+	return img
+
+
+static func _ensure_atlas() -> void:
 	if _atlas == null:
 		_atlas = BlockLibrary.build_atlas_image(true)
+
+
+## Image transparente de WS.ICON_PX × WS.ICON_SUPERSAMPLE pixels de côté.
+static func _blank() -> Image:
 	var size := WS.ICON_PX * WS.ICON_SUPERSAMPLE
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
+	return img
+
+
+## Peint l'icône du bloc `id` dans `img` (vierge, sur-échantillonnée), puis la
+## réduit à WS.ICON_PX (bords adoucis). Ne lit que l'atlas : sans risque
+## depuis un autre fil.
+static func _render(id: int, img: Image) -> void:
 	if Blocks.look_of(id) == Blocks.LOOK_FOLIAGE:
 		_paint_ball(img, id)
 	else:
 		_paint_cube(img, id)
 	img.resize(WS.ICON_PX, WS.ICON_PX, Image.INTERPOLATE_LANCZOS)
-	return img
 
 
 ## Cube isométrique : sommet du dessus en haut, axe x vers la droite et le
@@ -98,6 +143,8 @@ static func _face_color(tile: Vector2i, uv: Vector2, ore: Color, side: Vector3) 
 			var lit := ore.lerp(WS.ORE_STONE_HIGHLIGHT, stone["shade"])
 			var plate := ore.lerp(WS.ORE_STONE_HIGHLIGHT, WS.ORE_STONE_TABLE_LIGHT)
 			c = plate if stone["table"] else lit
+			if stone["rim"]:
+				c = WS.ORE_STONE_RIM_COLOR
 		elif stone["shadow"]:
 			c = c.darkened(WS.ORE_STONE_SHADOW_DARKEN)
 	return c

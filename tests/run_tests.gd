@@ -862,8 +862,55 @@ func _test_block_looks() -> void:
 		check(atlas.get_pixel(o.x + t / 2 - 3, o.y + t - 1) != body and atlas.get_pixel(o.x + t - 1, o.y + 2) != body,
 			"joint au bord de la tuile : %s" % Blocks.get_def(id)["key"])
 	# L'ancien style garde ses tuiles de 16 pixels et ses mouchetures.
-	check(BlockLibrary.build_atlas_image().get_width() == BlockLibrary.TILE_PX * BlockLibrary.ATLAS_TILES,
-		"ancien atlas inchangé")
+	var old_atlas := BlockLibrary.build_atlas_image()
+	check(old_atlas.get_width() == BlockLibrary.TILE_PX * BlockLibrary.ATLAS_TILES, "ancien atlas inchangé")
+	# Lanterne : un couvercle dessus et dessous (pas de vitre ni de flamme vue
+	# d'en haut) ; l'ancien style y recopie ses côtés.
+	var lantern_tiles := BlockLibrary.face_tiles(Blocks.LANTERN)
+	check(lantern_tiles["top"] == BlockLibrary.TILE_LANTERN_TOP and lantern_tiles["bottom"] == BlockLibrary.TILE_LANTERN_TOP
+		and lantern_tiles["side"] == BlockLibrary.base_tile(Blocks.LANTERN), "lanterne : couvercle dessus et dessous")
+	var lantern := Blocks.get_def(Blocks.LANTERN)
+	var flame := (lantern["color"] as Color).lightened(BlockLibrary.STYLE_FLAME_LIGHTEN).to_html()
+	var lid: Dictionary = tile_colors.call(BlockLibrary.TILE_LANTERN_TOP)
+	var lantern_side: Dictionary = tile_colors.call(lantern_tiles["side"])
+	check(lid.size() >= 2 and not lid.has(flame) and lantern_side.has(flame), "lanterne : flamme sur les côtés, pas sur le couvercle")
+	var lo := BlockLibrary.TILE_LANTERN_TOP * t
+	check(atlas.get_pixel(lo.x + t / 2, lo.y + t / 2).get_luminance() < (lantern["color"] as Color).get_luminance(),
+		"lanterne : couvercle sombre au milieu")
+	var tp := BlockLibrary.TILE_PX
+	check(old_atlas.get_region(Rect2i(BlockLibrary.TILE_LANTERN_TOP * tp, Vector2i.ONE * tp)).get_data()
+		== old_atlas.get_region(Rect2i(BlockLibrary.base_tile(Blocks.LANTERN) * tp, Vector2i.ONE * tp)).get_data(),
+		"ancien style : dessus de la lanterne = ses côtés")
+	# Motifs dessinés sur une grille fixe et remis à l'échelle de la tuile :
+	# en tuiles de deux fois la grille, chaque pixel est doublé (même image
+	# une fois réduite) ; en tuiles de la moitié, les motifs et les joints de
+	# bord restent là.
+	var d := BlockLibrary.STYLE_DESIGN_PX
+	var big := BlockLibrary.build_atlas_image(true, d * 2)
+	var ref := BlockLibrary.build_atlas_image(true, d)
+	big.resize(ref.get_width(), ref.get_height(), Image.INTERPOLATE_NEAREST)
+	check(big.get_data() == ref.get_data(), "atlas du style : tuiles de %d pixels = tuiles de %d agrandies" % [d * 2, d])
+	var half := d / 2
+	var small := BlockLibrary.build_atlas_image(true, half)
+	check(small.get_width() == half * BlockLibrary.ATLAS_TILES, "atlas du style : tuiles de %d pixels" % half)
+	for id in range(1, Blocks.COUNT):
+		var look := Blocks.look_of(id)
+		if look != Blocks.LOOK_CRAFTED and look != Blocks.LOOK_GLASS:
+			continue
+		var seen_small := {}
+		var o: Vector2i = BlockLibrary.face_tiles(id)["side"] * half
+		for py in half:
+			for px in half:
+				seen_small[small.get_pixel(o.x + px, o.y + py).to_html()] = true
+		check(seen_small.size() >= 2, "motif sur %s en tuiles de %d pixels" % [Blocks.get_def(id)["key"], half])
+	for id: int in [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]:
+		var o := BlockLibrary.base_tile(id) * half
+		# Mêmes points que plus haut (grille de dessin), remis à l'échelle.
+		var bx := (d / 2 - 3) * half / d
+		var by := 2 * half / d
+		var body := small.get_pixel(o.x + bx, o.y + by)
+		check(small.get_pixel(o.x + bx, o.y + half - 1) != body and small.get_pixel(o.x + half - 1, o.y + by) != body,
+			"joint au bord de la tuile de %d pixels : %s" % [half, Blocks.get_def(id)["key"]])
 
 
 func _test_ore_stones_and_icons() -> void:
@@ -875,6 +922,10 @@ func _test_ore_stones_and_icons() -> void:
 	var max_cover := 0.0
 	var shades := {}
 	var shadow := false
+	var rims := 0
+	var rim_outside := false
+	var rim_away := false
+	var light := WS.ORE_STONE_LIGHT_DIR.normalized()
 	for f in 40:
 		var seed := Vector3(f * 13 % 7, f * 5, f) * Vector3(1.0, 57.0, 113.0)
 		var inside := 0
@@ -886,12 +937,21 @@ func _test_ore_stones_and_icons() -> void:
 					if not st["table"]:
 						shades[snappedf(st["shade"], 0.25)] = true
 				shadow = shadow or st["shadow"]
+				if st["rim"]:
+					rims += 1
+					rim_outside = rim_outside or not st["inside"] or st["table"]
+					rim_away = rim_away or st["shade"] < 0.5
 		var cover := float(inside) / (samples * samples)
 		min_cover = minf(min_cover, cover)
 		max_cover = maxf(max_cover, cover)
 	check(min_cover > 0.02 and max_cover < 0.5, "minerai : au moins une pierre par face, sans la couvrir (%.2f à %.2f)"
 		% [min_cover, max_cover])
 	check(shades.size() >= 3 and shadow, "minerai : facettes claires et sombres, ombre portée")
+	# Liseré clair : sur le bord des pierres, du côté de la lumière seulement,
+	# plus clair que la roche (les pierres se détachent même à l'ombre).
+	check(rims > 0 and not rim_outside and not rim_away, "minerai : liseré sur les arêtes éclairées des pierres")
+	check(WS.ORE_STONE_RIM_COLOR.get_luminance() > (Blocks.get_def(Blocks.STONE)["color"] as Color).get_luminance(),
+		"minerai : liseré plus clair que la roche")
 	var a := MidPolyStyle.ore_stone(Vector2(0.5, 0.5), Vector3(4, 5, 6), WS.ORE_STONE_SHARE)
 	check(a == MidPolyStyle.ore_stone(Vector2(0.5, 0.5), Vector3(4, 5, 6), WS.ORE_STONE_SHARE), "minerai : déterministe")
 	var rock_lum: float = Blocks.get_def(Blocks.STONE)["color"].get_luminance()
@@ -926,6 +986,16 @@ func _test_ore_stones_and_icons() -> void:
 	check(darker > s * s / 50, "icône du charbon : pierres sombres sur la pierre")
 	var leaves := BlockIcons.build_image(Blocks.LEAVES)
 	check(leaves.get_pixel(s / 2, s / 2).a > 0.0 and leaves.get_pixel(s / 2, 1).a == 0.0, "icône du feuillage : une boule")
+	# Préchargement (au lancement de la partie, en parallèle) : toutes les
+	# icônes de l'interface prêtes, identiques à celles calculées une à une.
+	BlockIcons.warm_up()
+	var all_ready := true
+	for id in shown:
+		all_ready = all_ready and BlockIcons._icons.has(id)
+	check(all_ready, "icônes : toutes prêtes après le préchargement")
+	var parallel := BlockIcons.build_images([Blocks.COAL_ORE, Blocks.LEAVES] as Array[int])
+	check(parallel[0].get_data() == coal.get_data() and parallel[1].get_data() == leaves.get_data(),
+		"icônes : calculées en parallèle = calculées une à une")
 	if WS.MIDPOLY_STYLE:
 		var sw := BlockSwatch.create(Blocks.BRICKS, Vector2(32, 32))
 		check(sw.get_icon() == BlockIcons.icon(Blocks.BRICKS) and sw.get_fill_color() == Blocks.swatch_color(Blocks.BRICKS),

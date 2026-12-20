@@ -42,7 +42,9 @@ uniform float emission_energy;
 // (fraction de la cellule), côtés du polygone et leur irrégularité, plateau central (part du
 // rayon), couleur de la facette éclairée, part de celle-ci sur le plateau,
 // ombre portée (décalage en part du rayon, assombrissement), pente des
-// facettes pour la lumière, direction (dans la face) de la lumière peinte.
+// facettes pour la lumière, direction (dans la face) de la lumière peinte ;
+// liseré clair sur les arêtes tournées vers cette lumière (largeur en part de
+// la cellule, couleur) : la pierre se détache de la roche même à l'ombre.
 uniform float ore_grid;
 uniform float ore_radius_min;
 uniform float ore_radius_max;
@@ -55,6 +57,8 @@ uniform float ore_shadow_offset;
 uniform float ore_shadow_darken;
 uniform float ore_facet_tilt;
 uniform vec2 ore_light_dir;
+uniform float ore_rim;
+uniform vec3 ore_rim_color : source_color;
 // Saturation de la couleur (1 : celle de l'atlas ; moins : plus éteinte).
 uniform float saturation = 1.0;
 // Structures mobiles (radeau) : le motif suit le maillage, pas le monde.
@@ -116,11 +120,15 @@ vec2 ore_polygon(vec2 q, float rot, float r, vec3 c) {
 // Pierre de minerai au point uv ([0, 1[²) d'une face (même calcul que
 // MidPolyStyle.ore_stone, qui peint les icônes) : une grille ore_grid ×
 // ore_grid, une pierre (polygone irrégulier taillé en facettes) dans une part
-// `share` des cellules, au moins une par face. Rend x = couverture (bord
+// `share` des cellules, au moins une par face. `aa` : largeur de l'adoucissement
+// des bords (unités de la cellule), calculée par l'appelant hors de tout
+// branchement (les dérivées n'y sont pas définies). Rend x = couverture (bord
 // adouci), y = éclairage de la facette (0 à 1), z = 1 sur le plateau central,
-// w = ombre portée sur la roche ; facet = direction de la facette.
-vec4 ore_stone(vec2 uv, vec3 seed, float share, out vec2 facet) {
+// w = ombre portée sur la roche ; facet = direction de la facette ; rim = part
+// du liseré clair (arêtes tournées vers la lumière).
+vec4 ore_stone(vec2 uv, vec3 seed, float share, float aa, out vec2 facet, out float rim) {
 	facet = vec2(0.0);
+	rim = 0.0;
 	vec2 cell = floor(uv * ore_grid);
 	vec2 local = uv * ore_grid - cell - 0.5;
 	float forced = floor(hash13(seed) * ore_grid * ore_grid);
@@ -134,10 +142,11 @@ vec4 ore_stone(vec2 uv, vec3 seed, float share, out vec2 facet) {
 	float rot = hash13(c + vec3(4.0, 0.0, 0.0)) * TAU;
 	vec2 q = local - center;
 	vec2 best = ore_polygon(q, rot, r, c);
-	float aa = max(fwidth(best.x), 1e-4);
 	float cover = 1.0 - smoothstep(-aa, aa, best.x);
 	facet = vec2(cos(best.y), sin(best.y));
-	float shade = clamp(0.5 + 0.5 * dot(facet, ore_light_dir), 0.0, 1.0);
+	float facing = dot(facet, ore_light_dir);
+	float shade = clamp(0.5 + 0.5 * facing, 0.0, 1.0);
+	rim = smoothstep(-ore_rim - aa, -ore_rim + aa, best.x) * cover * step(0.0, facing);
 	float table = best.x < -r * (1.0 - ore_table) ? 1.0 : 0.0;
 	float shadow = ore_polygon(q + ore_light_dir * r * ore_shadow_offset, rot, r, c).x < 0.0 ? 1.0 : 0.0;
 	return vec4(cover, shade, table, shadow * (1.0 - cover));
@@ -240,13 +249,18 @@ void fragment() {
 
 	// Minerai : pierres à facettes, claires du côté de la lumière, avec leur
 	// ombre portée sur la roche (lisibles de loin, pas des trous noirs).
+	// Largeur de l'adoucissement des bords des pierres : dérivées prises ici,
+	// hors du branchement (un quad peut être à cheval sur une face de minerai).
 	vec2 ore_facet = vec2(0.0);
+	float ore_rim_part = 0.0;
 	vec4 ore = vec4(0.0);
+	float ore_aa = max((length(dFdx(fc)) + length(dFdy(fc))) * ore_grid, 1e-4);
 	if (params.r > 0.0) {
 		vec3 block = floor(p - n * 0.5);
-		ore = ore_stone(fract(fc), block * vec3(1.0, 57.0, 113.0) + n * 3.0, params.r, ore_facet);
+		ore = ore_stone(fract(fc), block * vec3(1.0, 57.0, 113.0) + n * 3.0, params.r, ore_aa, ore_facet, ore_rim_part);
 		vec3 lit = mix(ore_color, ore_highlight, ore.y);
 		vec3 stone = mix(lit, mix(ore_color, ore_highlight, ore_table_light), ore.z);
+		stone = mix(stone, ore_rim_color, ore_rim_part);
 		col *= 1.0 - ore.w * ore_shadow_darken;
 		col = mix(col, stone, ore.x);
 	}

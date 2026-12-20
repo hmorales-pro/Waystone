@@ -249,10 +249,23 @@ func _run() -> void:
 	# Jalon 7 : murs des blocs à motif (planches, briques, pierre taillée,
 	# verre, tronc, charbon, feuillage), pour juger leur motif et la grille des
 	# blocs. Le joueur se déplace près de chaque colonne (portée du serveur).
+	# Tout est remis comme avant (regard, inventaire, barre, monde) : les
+	# captures suivantes restent celles des séries précédentes.
 	if _wants(["1n_murs_fabriques"]):
-		await _build_pattern_wall(server, player, Vector2i(tx + 40, tz))
+		var yaw := player.rotation.y
+		var pitch := player.head.rotation.x
+		var inventory := sp.inventory.to_dict()
+		var bar := player.interaction.hotbar.slots.duplicate()
+		var wall := await _build_pattern_wall(server, player, Vector2i(tx + 40, tz))
 		await _settle_for(["1n_murs_fabriques"], 60)
 		await _shot("1n_murs_fabriques")
+		_remove_pattern_wall(server, player, wall)
+		sp.inventory.load_dict(inventory)
+		server._send_inventory(sp)
+		player.interaction.hotbar.slots = bar
+		player.interaction.hotbar_changed.emit()
+		player.rotation.y = yaw
+		player.head.rotation.x = pitch
 	_place(server, player, here)
 	player.flying = false
 	player.rotate_y(PI)
@@ -491,8 +504,10 @@ func _ground_cell(world: World, c: Vector2i) -> Vector3i:
 
 ## Mur de PATTERN_WALL_HEIGHT blocs de haut devant `center` (vers -Z), une
 ## colonne par entrée de PATTERN_WALL, posé par le serveur ; la caméra se
-## place ensuite face au mur, à PATTERN_WALL_DISTANCE blocs.
-func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -> void:
+## place ensuite face au mur, à PATTERN_WALL_DISTANCE blocs. Rend le pied de
+## chaque colonne (pour _remove_pattern_wall).
+func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -> Array[Vector3i]:
+	var feet: Array[Vector3i] = []
 	var game_world: World = _game.world
 	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
 	for id: int in PATTERN_WALL:
@@ -501,6 +516,7 @@ func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -
 	var x0 := center.x - PATTERN_WALL.size() / 2
 	for i in PATTERN_WALL.size():
 		var cell := _ground_cell(game_world, Vector2i(x0 + i, z))
+		feet.append(cell)
 		_place(server, player, Vector3(cell) + Vector3(0.5, 1.0, PATTERN_WALL_DISTANCE / 2.0))
 		for dy in PATTERN_WALL_HEIGHT:
 			server.handle_place(WS.SERVER_PEER_ID, cell + Vector3i(0, dy, 0), PATTERN_WALL[i])
@@ -509,6 +525,18 @@ func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -
 	player.rotation.y = 0.0 # regarde vers -Z
 	player.head.rotation.x = PATTERN_WALL_PITCH
 	await _settle(5)
+	return feet
+
+
+## Casse (par le serveur) les colonnes posées par _build_pattern_wall, en
+## s'approchant de chacune (portée du serveur).
+func _remove_pattern_wall(server: GameServer, player: Player, feet: Array[Vector3i]) -> void:
+	for cell in feet:
+		_place(server, player, Vector3(cell) + Vector3(0.5, 1.0, PATTERN_WALL_DISTANCE / 2.0))
+		for dy in range(PATTERN_WALL_HEIGHT - 1, -1, -1):
+			var refusal := server.handle_break(WS.SERVER_PEER_ID, cell + Vector3i(0, dy, 0))
+			if not refusal.is_empty():
+				push_warning("mur des blocs à motif : %s" % refusal)
 
 
 ## Place le joueur d'un coup, côté affichage et côté serveur.

@@ -36,10 +36,17 @@ const TILE_GRASS_SIDE := Vector2i(0, SPECIAL_ROW)
 const TILE_LOG_SIDE := Vector2i(1, SPECIAL_ROW)
 ## Dessus et dessous du totem (ses côtés portent un visage).
 const TILE_TOTEM_TOP := Vector2i(2, SPECIAL_ROW)
+## Dessus et dessous de la lanterne (chapeau, ses côtés portent les vitres).
+const TILE_LANTERN_TOP := Vector2i(3, SPECIAL_ROW)
 
-# --- Motifs du style mid-poly (pixels d'une tuile de WS.STYLE_TILE_PX) ---------
+# --- Motifs du style mid-poly ------------------------------------------------------
 # Les motifs sont des rectangles alignés sur la tuile : nets de près, sans
-# escalier ni grain. Assombrissements et éclaircissements en fraction.
+# escalier ni grain. Ils sont dessinés sur une grille de STYLE_DESIGN_PX
+# pixels par côté (toutes les positions et tailles ci-dessous, en pixels de
+# cette grille) puis remis à l'échelle de la tuile réelle (WS.STYLE_TILE_PX)
+# par _fill : un trait d'un pixel garde au moins un pixel. Assombrissements
+# et éclaircissements en fraction.
+const STYLE_DESIGN_PX := 32
 ## Joints (planches, briques, pierre taillée) : un pixel, toujours sur la
 ## dernière ligne et la dernière colonne de la tuile (la grille des blocs reste
 ## lisible sur un mur).
@@ -68,29 +75,77 @@ const STYLE_BARK_RIDGE_LIGHTEN := 0.1
 const STYLE_RING_EVERY := 4
 const STYLE_RING_DARKEN := 0.18
 const STYLE_BARK_RIM_PX := 3
-## Établi : pieds et ceinture sombres, tiroir ; plateau à liseré clair, outils.
+## Établi : pieds et ceinture sombres, tiroir (et sa poignée) ; plateau à
+## liseré clair, joint au milieu, un marteau (manche, tête) et une équerre
+## (lame, talon).
 const STYLE_BENCH_LEG_PX := 4
 const STYLE_BENCH_APRON_PX := 5
+const STYLE_BENCH_DRAWER := Rect2i(10, 8, 12, 8)
+const STYLE_BENCH_KNOB := Vector2i(4, 2)
 const STYLE_BENCH_DRAWER_DARKEN := 0.25
 const STYLE_BENCH_RIM_LIGHTEN := 0.22
-## Lanterne : chapeau, socle et montants sombres, vitre lumineuse, flamme.
+const STYLE_BENCH_TOP_RIM_PX := 2
+const STYLE_HAMMER_HANDLE := Rect2i(8, 9, 3, 16)
+const STYLE_HAMMER_HEAD := Rect2i(5, 6, 9, 5)
+const STYLE_SQUARE_BLADE := Rect2i(18, 22, 9, 3)
+const STYLE_SQUARE_STOCK := Rect2i(24, 8, 3, 17)
+## Lanterne : chapeau, socle et montants sombres, vitre lumineuse, flamme
+## (corps et pointe), deux meneaux (colonnes et largeur).
 const STYLE_LANTERN_CAP_PX := 4
 const STYLE_LANTERN_POST_PX := 3
 const STYLE_FLAME_LIGHTEN := 0.55
-## Totem : bandes sculptées (haut et bas), visage.
+const STYLE_LANTERN_FLAME := Rect2i(12, 10, 8, 12)
+const STYLE_LANTERN_FLAME_TIP := Rect2i(14, 7, 4, 3)
+const STYLE_LANTERN_MULLIONS: Array[int] = [8, 22]
+const STYLE_LANTERN_MULLION_PX := 2
+## Dessus de la lanterne : couvercle sombre (bord, plateau un peu plus clair),
+## une fente lumineuse d'un pixel entre le bord et le plateau, un anneau
+## (côté, épaisseur) au milieu pour la porter.
+const STYLE_LANTERN_LID_LIGHTEN := 0.12
+const STYLE_LANTERN_RING_PX := 12
+const STYLE_LANTERN_RING_WIDTH_PX := 2
+const STYLE_LANTERN_RING_LIGHTEN := 0.3
+## Totem : bandes sculptées (haut et bas) soulignées d'un liseré clair (écart
+## sous la bande), visage (yeux, nez, bouche).
 const STYLE_TOTEM_BAND_PX := 4
+const STYLE_TOTEM_CAP_GAP_PX := 2
 const STYLE_TOTEM_NOSE_DARKEN := 0.2
 const STYLE_TOTEM_CAP_LIGHTEN := 0.25
-## Feu de camp : braises plus sombres, cœur des flammes plus clair.
+const STYLE_TOTEM_EYES: Array[Rect2i] = [Rect2i(7, 9, 6, 5), Rect2i(19, 9, 6, 5)]
+const STYLE_TOTEM_NOSE := Rect2i(14, 13, 4, 7)
+const STYLE_TOTEM_MOUTH := Rect2i(9, 22, 14, 3)
+## Feu de camp : braises plus sombres, cœur des flammes plus clair, suie.
+## Côté : langues de flamme (base), leur pointe et leur cœur (décalage depuis
+## le bord gauche de la langue, côté) ; bûche (haut, hauteur) et ses bouts
+## (retrait depuis le bord, côté) ; rangée de pierres sous la bûche.
+## Dessus : couronne de pierres (épaisseur), bûches en croix (retrait du bord,
+## largeur), flamme et son cœur (côté).
 const STYLE_EMBER_DARKEN := 0.25
 const STYLE_FIRE_CORE_LIGHTEN := 0.4
 const STYLE_FIRE_SOOT_DARKEN := 0.3
-## Verre : opacité du fond, du cadre (et éclaircissement), du reflet.
+const STYLE_FIRE_TONGUES: Array[Rect2i] = [Rect2i(4, 8, 8, 8), Rect2i(12, 5, 8, 11), Rect2i(20, 9, 8, 7)]
+const STYLE_FIRE_TIP_INSET := 2
+const STYLE_FIRE_TIP_PX := 4
+const STYLE_FIRE_LOG_Y := 16
+const STYLE_FIRE_LOG_PX := 8
+const STYLE_FIRE_LOG_END_INSET := 2
+const STYLE_FIRE_LOG_END_PX := 6
+const STYLE_FIRE_STONE_COUNT := 4
+const STYLE_FIRE_RING_PX := 4
+const STYLE_FIRE_CROSS_INSET := 6
+const STYLE_FIRE_CROSS_PX := 6
+const STYLE_FIRE_FLAME_PX := 12
+const STYLE_FIRE_FLAME_CORE_PX := 6
+## Verre : opacité du fond, du cadre (et éclaircissement), du reflet ; reflets
+## en équerre (retrait depuis le coin, longueur, épaisseur).
 const STYLE_GLASS_FILL_ALPHA := 0.16
 const STYLE_GLASS_FRAME_PX := 2
 const STYLE_GLASS_FRAME_ALPHA := 0.75
 const STYLE_GLASS_FRAME_LIGHTEN := 0.4
 const STYLE_GLASS_GLINT_ALPHA := 0.6
+const STYLE_GLASS_GLINT_INSET := 5
+const STYLE_GLASS_GLINT_LEN := 8
+const STYLE_GLASS_GLINT_PX := 2
 
 
 ## Tuile de base d'un bloc : lignes 0 à 3, 16 blocs par ligne.
@@ -124,6 +179,9 @@ static func face_tiles(block_id: int) -> Dictionary:
 	if block_id == Blocks.TOTEM:
 		tiles["top"] = TILE_TOTEM_TOP
 		tiles["bottom"] = TILE_TOTEM_TOP
+	elif block_id == Blocks.LANTERN:
+		tiles["top"] = TILE_LANTERN_TOP
+		tiles["bottom"] = TILE_LANTERN_TOP
 	return tiles
 
 
@@ -255,10 +313,11 @@ static func _make_emissive_material(opaque: StandardMaterial3D, atlas: Texture2D
 
 ## Atlas généré. Ancien style : une tuile unie (avec grain) par bloc, plus
 ## quelques tuiles spéciales ; le grain est tiré d'un RNG à seed fixe (l'image
-## est toujours la même). Style mid-poly (`midpoly`) : voir _build_style_atlas.
-static func build_atlas_image(midpoly := false) -> Image:
+## est toujours la même). Style mid-poly (`midpoly`) : voir _build_style_atlas
+## (`style_tile_px` pixels par tuile).
+static func build_atlas_image(midpoly := false, style_tile_px := WS.STYLE_TILE_PX) -> Image:
 	if midpoly:
-		return _build_style_atlas()
+		return _build_style_atlas(style_tile_px)
 	var size := TILE_PX * ATLAS_TILES
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
@@ -290,20 +349,25 @@ static func build_atlas_image(midpoly := false) -> Image:
 		_paint_rect(img, rng, base_tile(Blocks.TOTEM), totem_dark, band.x, band.y)
 	var totem_tile := img.get_region(Rect2i(base_tile(Blocks.TOTEM) * TILE_PX, Vector2i.ONE * TILE_PX))
 	img.blit_rect(totem_tile, Rect2i(Vector2i.ZERO, Vector2i.ONE * TILE_PX), TILE_TOTEM_TOP * TILE_PX)
+	# Lanterne : son dessus reste celui de ses côtés dans l'ancien style.
+	var lantern_tile := img.get_region(Rect2i(base_tile(Blocks.LANTERN) * TILE_PX, Vector2i.ONE * TILE_PX))
+	img.blit_rect(lantern_tile, Rect2i(Vector2i.ZERO, Vector2i.ONE * TILE_PX), TILE_LANTERN_TOP * TILE_PX)
 	return img
 
 
 # --- Atlas du style mid-poly ----------------------------------------------------
 
-## Atlas du style mid-poly : mêmes positions de tuiles, WS.STYLE_TILE_PX
-## pixels par tuile, aplats sans grain. Les blocs naturels restent unis (le
-## shader y peint les variations et, pour le minerai, les pierres) ; les blocs
-## fabriqués ont un motif net fait de rectangles : planches, briques, pierre
-## taillée, établi, lanterne, totem, feu de camp, verre ; le tronc a son écorce
-## et ses cernes. Les icônes (BlockIcons) peignent leurs faces avec le même atlas.
-static func _build_style_atlas() -> Image:
-	var t := WS.STYLE_TILE_PX
-	var img := Image.create(t * ATLAS_TILES, t * ATLAS_TILES, false, Image.FORMAT_RGBA8)
+## Atlas du style mid-poly : mêmes positions de tuiles, `tile_px` pixels par
+## tuile (WS.STYLE_TILE_PX en jeu ; les tests en essaient d'autres), aplats
+## sans grain. Les blocs naturels restent unis (le shader y peint les
+## variations et, pour le minerai, les pierres) ; les blocs fabriqués ont un
+## motif net fait de rectangles dessinés sur la grille STYLE_DESIGN_PX :
+## planches, briques, pierre taillée, établi, lanterne (et son couvercle),
+## totem, feu de camp, verre ; le tronc a son écorce et ses cernes. Les icônes
+## (BlockIcons) peignent leurs faces avec le même atlas.
+static func _build_style_atlas(tile_px: int) -> Image:
+	var t := STYLE_DESIGN_PX
+	var img := Image.create(tile_px * ATLAS_TILES, tile_px * ATLAS_TILES, false, Image.FORMAT_RGBA8)
 	for id in Blocks.COUNT:
 		var def := Blocks.get_def(id)
 		_fill(img, base_tile(id), Rect2i(0, 0, t, t), def["color"])
@@ -323,6 +387,7 @@ static func _build_style_atlas() -> Image:
 	_style_bench_top(img, top_tile(Blocks.WORKBENCH), bench["top_color"], bench["color"])
 	var lantern := Blocks.get_def(Blocks.LANTERN)
 	_style_lantern(img, base_tile(Blocks.LANTERN), lantern["color"], lantern["frame"])
+	_style_lantern_top(img, TILE_LANTERN_TOP, lantern["color"], lantern["frame"])
 	var totem: Color = Blocks.get_def(Blocks.TOTEM)["color"]
 	_style_totem_side(img, base_tile(Blocks.TOTEM), totem)
 	_style_totem_top(img, TILE_TOTEM_TOP, totem)
@@ -333,12 +398,20 @@ static func _build_style_atlas() -> Image:
 	return img
 
 
-## Rectangle `r` (pixels de la tuile, coupé au bord de la tuile) de la tuile
-## `tile`, couleur unie.
+## Rectangle `r` de la tuile `tile`, couleur unie. `r` est en pixels de la
+## grille de dessin (STYLE_DESIGN_PX), coupé au bord de la tuile, puis remis
+## à l'échelle de la tuile de l'image (largeur de l'image / ATLAS_TILES) :
+## les bords tombent sur des pixels entiers et un trait garde au moins un
+## pixel de large.
 static func _fill(img: Image, tile: Vector2i, r: Rect2i, color: Color) -> void:
-	var inside := r.intersection(Rect2i(0, 0, WS.STYLE_TILE_PX, WS.STYLE_TILE_PX))
-	if inside.has_area():
-		img.fill_rect(Rect2i(tile * WS.STYLE_TILE_PX + inside.position, inside.size), color)
+	var d := STYLE_DESIGN_PX
+	var inside := r.intersection(Rect2i(0, 0, d, d))
+	if not inside.has_area():
+		return
+	var px := img.get_width() / ATLAS_TILES
+	var from := inside.position * px / d
+	var to := (inside.end * px / d).max(from + Vector2i.ONE)
+	img.fill_rect(Rect2i(tile * px + from, to - from), color)
 
 
 ## Couleur éclaircie (tone > 0) ou assombrie (tone < 0).
@@ -348,7 +421,7 @@ static func _tone(color: Color, tone: float) -> Color:
 
 ## Joints sur la dernière ligne et la dernière colonne de la tuile.
 static func _edge_joints(img: Image, tile: Vector2i, color: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	_fill(img, tile, Rect2i(0, t - 1, t, 1), color)
 	_fill(img, tile, Rect2i(t - 1, 0, 1, t), color)
 
@@ -356,7 +429,7 @@ static func _edge_joints(img: Image, tile: Vector2i, color: Color) -> void:
 ## Côté de l'herbe : terre, bande d'herbe en haut (WS.STYLE_GRASS_BAND, celle
 ## du shader) qui retombe en quelques coulures.
 static func _style_grass_side(img: Image, tile: Vector2i, dirt: Color, grass: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var band := roundi(t * WS.STYLE_GRASS_BAND)
 	_fill(img, tile, Rect2i(0, 0, t, t), dirt)
 	_fill(img, tile, Rect2i(0, 0, t, band), grass)
@@ -367,7 +440,7 @@ static func _style_grass_side(img: Image, tile: Vector2i, dirt: Color, grass: Co
 
 ## Écorce : côtes verticales, sillons sombres (un sur deux interrompu).
 static func _style_bark(img: Image, tile: Vector2i, bark: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), bark)
 	var groove := bark.darkened(BARK_DARKEN)
 	var ridge := bark.lightened(STYLE_BARK_RIDGE_LIGHTEN)
@@ -382,23 +455,27 @@ static func _style_bark(img: Image, tile: Vector2i, bark: Color) -> void:
 
 ## Bout du tronc : cernes carrés autour du cœur, écorce autour.
 static func _style_rings(img: Image, tile: Vector2i, wood: Color, bark: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), bark)
 	_fill(img, tile, Rect2i(STYLE_BARK_RIM_PX, STYLE_BARK_RIM_PX, t - 2 * STYLE_BARK_RIM_PX,
 		t - 2 * STYLE_BARK_RIM_PX), wood)
 	var ring := wood.darkened(STYLE_RING_DARKEN)
 	for inset in range(STYLE_BARK_RIM_PX + STYLE_RING_EVERY, t / 2, STYLE_RING_EVERY):
-		var side := t - 2 * inset
-		_fill(img, tile, Rect2i(inset, inset, side, 1), ring)
-		_fill(img, tile, Rect2i(inset, inset + side - 1, side, 1), ring)
-		_fill(img, tile, Rect2i(inset, inset, 1, side), ring)
-		_fill(img, tile, Rect2i(inset + side - 1, inset, 1, side), ring)
+		_frame(img, tile, Rect2i(inset, inset, t - 2 * inset, t - 2 * inset), 1, ring)
+
+
+## Cadre de `width` pixels (grille de dessin) sur le pourtour du rectangle `r`.
+static func _frame(img: Image, tile: Vector2i, r: Rect2i, width: int, color: Color) -> void:
+	_fill(img, tile, Rect2i(r.position.x, r.position.y, r.size.x, width), color)
+	_fill(img, tile, Rect2i(r.position.x, r.end.y - width, r.size.x, width), color)
+	_fill(img, tile, Rect2i(r.position.x, r.position.y, width, r.size.y), color)
+	_fill(img, tile, Rect2i(r.end.x - width, r.position.y, width, r.size.y), color)
 
 
 ## Planches posées à plat : une teinte par planche, joints entre elles et
 ## joint de bout décalé d'une planche à l'autre.
 static func _style_planks(img: Image, tile: Vector2i, wood: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var joint := wood.darkened(STYLE_JOINT_DARKEN)
 	var board := 0
 	for y in range(0, t, STYLE_BOARD_PX):
@@ -412,7 +489,7 @@ static func _style_planks(img: Image, tile: Vector2i, wood: Color) -> void:
 ## Appareil de briques : rangs décalés d'une demi-brique, une teinte par
 ## brique, mortier clair.
 static func _style_bricks(img: Image, tile: Vector2i, brick: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var mortar := brick.lightened(STYLE_MORTAR_LIGHTEN)
 	var n := 0
 	for y in range(0, t, STYLE_BRICK_COURSE_PX):
@@ -427,9 +504,10 @@ static func _style_bricks(img: Image, tile: Vector2i, brick: Color) -> void:
 
 
 ## Pierre taillée : grandes pierres en rangs décalés, chacune chanfreinée
-## (arête claire en haut à gauche, sombre en bas à droite), joints sombres.
+## (arête claire en haut à gauche, sombre en bas à droite, juste avant le
+## joint), joints sombres.
 static func _style_ashlar(img: Image, tile: Vector2i, stone: Color, joint: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	for y in range(0, t, STYLE_ASHLAR_COURSE_PX):
 		var shift := 0 if (y / STYLE_ASHLAR_COURSE_PX) % 2 == 0 else STYLE_ASHLAR_PX / 2
 		for x in range(-shift, t, STYLE_ASHLAR_PX):
@@ -437,71 +515,85 @@ static func _style_ashlar(img: Image, tile: Vector2i, stone: Color, joint: Color
 			_fill(img, tile, r, stone)
 			_fill(img, tile, Rect2i(r.position.x, r.position.y, r.size.x, 1), stone.lightened(STYLE_CHAMFER_LIGHT))
 			_fill(img, tile, Rect2i(r.position.x, r.position.y, 1, r.size.y), stone.lightened(STYLE_CHAMFER_LIGHT))
-			_fill(img, tile, Rect2i(r.position.x, r.end.y - 2, r.size.x, 1), stone.darkened(STYLE_CHAMFER_DARK))
-			_fill(img, tile, Rect2i(r.end.x - 2, r.position.y, 1, r.size.y), stone.darkened(STYLE_CHAMFER_DARK))
+			var inner := r.grow_individual(0, 0, -1, -1) # sans le joint
+			_fill(img, tile, Rect2i(inner.position.x, inner.end.y - 1, inner.size.x, 1), stone.darkened(STYLE_CHAMFER_DARK))
+			_fill(img, tile, Rect2i(inner.end.x - 1, inner.position.y, 1, inner.size.y), stone.darkened(STYLE_CHAMFER_DARK))
 			_fill(img, tile, Rect2i(r.position.x, r.end.y - 1, r.size.x, 1), joint)
 			_fill(img, tile, Rect2i(r.end.x - 1, r.position.y, 1, r.size.y), joint)
 
 
 ## Côté de l'établi : une table (pieds et ceinture sombres) et son tiroir.
 static func _style_bench_side(img: Image, tile: Vector2i, wood: Color, dark: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	_style_planks(img, tile, wood)
 	_fill(img, tile, Rect2i(0, 0, t, STYLE_BENCH_APRON_PX), dark)
 	_fill(img, tile, Rect2i(0, 0, STYLE_BENCH_LEG_PX, t), dark)
 	_fill(img, tile, Rect2i(t - STYLE_BENCH_LEG_PX, 0, STYLE_BENCH_LEG_PX, t), dark)
-	var drawer := Rect2i(t / 4 + 2, STYLE_BENCH_APRON_PX + 3, t / 2 - 4, t / 4)
-	_fill(img, tile, drawer, wood.darkened(STYLE_BENCH_DRAWER_DARKEN))
-	_fill(img, tile, Rect2i(drawer.get_center().x - 2, drawer.get_center().y - 1, 4, 2), dark)
+	_fill(img, tile, STYLE_BENCH_DRAWER, wood.darkened(STYLE_BENCH_DRAWER_DARKEN))
+	_fill(img, tile, Rect2i(STYLE_BENCH_DRAWER.get_center() - STYLE_BENCH_KNOB / 2, STYLE_BENCH_KNOB), dark)
 
 
 ## Plateau de l'établi : liseré clair, deux planches, un marteau et une équerre.
 static func _style_bench_top(img: Image, tile: Vector2i, top: Color, handle: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
+	var rim := STYLE_BENCH_TOP_RIM_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), top.lightened(STYLE_BENCH_RIM_LIGHTEN))
-	_fill(img, tile, Rect2i(2, 2, t - 4, t - 4), top)
-	_fill(img, tile, Rect2i(2, t / 2, t - 4, 1), top.darkened(STYLE_JOINT_DARKEN))
+	_fill(img, tile, Rect2i(rim, rim, t - 2 * rim, t - 2 * rim), top)
+	_fill(img, tile, Rect2i(rim, t / 2, t - 2 * rim, 1), top.darkened(STYLE_JOINT_DARKEN))
 	var metal: Color = Blocks.get_def(Blocks.STONE)["color"]
 	# Marteau : manche clair, tête de pierre.
-	_fill(img, tile, Rect2i(8, 9, 3, 16), handle)
-	_fill(img, tile, Rect2i(5, 6, 9, 5), metal)
+	_fill(img, tile, STYLE_HAMMER_HANDLE, handle)
+	_fill(img, tile, STYLE_HAMMER_HEAD, metal)
 	# Équerre.
-	_fill(img, tile, Rect2i(18, 22, 9, 3), metal.lightened(STYLE_BENCH_RIM_LIGHTEN))
-	_fill(img, tile, Rect2i(24, 8, 3, 17), metal.lightened(STYLE_BENCH_RIM_LIGHTEN))
+	_fill(img, tile, STYLE_SQUARE_BLADE, metal.lightened(STYLE_BENCH_RIM_LIGHTEN))
+	_fill(img, tile, STYLE_SQUARE_STOCK, metal.lightened(STYLE_BENCH_RIM_LIGHTEN))
 
 
 ## Lanterne : chapeau, socle et montants sombres, trois vitres lumineuses,
 ## flamme claire au milieu.
 static func _style_lantern(img: Image, tile: Vector2i, glow: Color, frame: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var c := STYLE_LANTERN_CAP_PX
 	var p := STYLE_LANTERN_POST_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), frame)
 	_fill(img, tile, Rect2i(p, c, t - 2 * p, t - 2 * c), glow)
-	_fill(img, tile, Rect2i(t / 2 - 4, t / 2 - 6, 8, 12), glow.lightened(STYLE_FLAME_LIGHTEN))
-	_fill(img, tile, Rect2i(t / 2 - 2, t / 2 - 9, 4, 3), glow.lightened(STYLE_FLAME_LIGHTEN))
-	_fill(img, tile, Rect2i(t / 2 - 8, c, 2, t - 2 * c), frame)
-	_fill(img, tile, Rect2i(t / 2 + 6, c, 2, t - 2 * c), frame)
+	_fill(img, tile, STYLE_LANTERN_FLAME, glow.lightened(STYLE_FLAME_LIGHTEN))
+	_fill(img, tile, STYLE_LANTERN_FLAME_TIP, glow.lightened(STYLE_FLAME_LIGHTEN))
+	for x: int in STYLE_LANTERN_MULLIONS:
+		_fill(img, tile, Rect2i(x, c, STYLE_LANTERN_MULLION_PX, t - 2 * c), frame)
+
+
+## Dessus (et dessous) de la lanterne : couvercle sombre, plateau un peu plus
+## clair, fente lumineuse d'un pixel tout autour du plateau, anneau au milieu.
+static func _style_lantern_top(img: Image, tile: Vector2i, glow: Color, frame: Color) -> void:
+	var t := STYLE_DESIGN_PX
+	var c := STYLE_LANTERN_CAP_PX
+	var ring := STYLE_LANTERN_RING_PX
+	_fill(img, tile, Rect2i(0, 0, t, t), frame)
+	_frame(img, tile, Rect2i(c - 1, c - 1, t - 2 * c + 2, t - 2 * c + 2), 1, glow)
+	_fill(img, tile, Rect2i(c, c, t - 2 * c, t - 2 * c), frame.lightened(STYLE_LANTERN_LID_LIGHTEN))
+	_frame(img, tile, Rect2i((t - ring) / 2, (t - ring) / 2, ring, ring), STYLE_LANTERN_RING_WIDTH_PX,
+		frame.lightened(STYLE_LANTERN_RING_LIGHTEN))
 
 
 ## Côté du totem : bandes sculptées en haut et en bas, un visage entre elles.
 static func _style_totem_side(img: Image, tile: Vector2i, wood: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var dark := wood.darkened(TOTEM_BAND_DARKEN)
 	var b := STYLE_TOTEM_BAND_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), wood)
 	_fill(img, tile, Rect2i(0, 0, t, b), dark)
 	_fill(img, tile, Rect2i(0, t - b, t, b), dark)
-	_fill(img, tile, Rect2i(0, b + 2, t, 1), wood.lightened(STYLE_TOTEM_CAP_LIGHTEN))
-	_fill(img, tile, Rect2i(7, 9, 6, 5), dark) # yeux
-	_fill(img, tile, Rect2i(19, 9, 6, 5), dark)
-	_fill(img, tile, Rect2i(14, 13, 4, 7), wood.darkened(STYLE_TOTEM_NOSE_DARKEN)) # nez
-	_fill(img, tile, Rect2i(9, 22, 14, 3), dark) # bouche
+	_fill(img, tile, Rect2i(0, b + STYLE_TOTEM_CAP_GAP_PX, t, 1), wood.lightened(STYLE_TOTEM_CAP_LIGHTEN))
+	for eye: Rect2i in STYLE_TOTEM_EYES:
+		_fill(img, tile, eye, dark)
+	_fill(img, tile, STYLE_TOTEM_NOSE, wood.darkened(STYLE_TOTEM_NOSE_DARKEN))
+	_fill(img, tile, STYLE_TOTEM_MOUTH, dark)
 
 
 ## Dessus du totem : bord sculpté sombre, plateau clair, cœur sombre.
 static func _style_totem_top(img: Image, tile: Vector2i, wood: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var b := STYLE_TOTEM_BAND_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), wood.darkened(TOTEM_BAND_DARKEN))
 	_fill(img, tile, Rect2i(b, b, t - 2 * b, t - 2 * b), wood)
@@ -510,23 +602,29 @@ static func _style_totem_top(img: Image, tile: Vector2i, wood: Color) -> void:
 
 ## Côté du feu de camp : flammes sur fond de suie, une bûche, des pierres.
 static func _style_fire_side(img: Image, tile: Vector2i, wood: Color, flame: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var stone: Color = Blocks.get_def(Blocks.STONE)["color"]
 	var bark: Color = Blocks.get_def(Blocks.LOG)["color"]
 	var core := flame.lightened(STYLE_FIRE_CORE_LIGHTEN)
+	var tip := STYLE_FIRE_TIP_PX
 	_fill(img, tile, Rect2i(0, 0, t, t), wood.darkened(STYLE_FIRE_SOOT_DARKEN))
-	# Trois langues de flamme (base large, pointe étroite), cœur clair.
-	for tongue: Rect2i in [Rect2i(4, 8, 8, 8), Rect2i(12, 5, 8, 11), Rect2i(20, 9, 8, 7)]:
+	# Langues de flamme (base large, pointe étroite), cœur clair.
+	for tongue: Rect2i in STYLE_FIRE_TONGUES:
+		var x := tongue.position.x + STYLE_FIRE_TIP_INSET
 		_fill(img, tile, tongue, flame)
-		_fill(img, tile, Rect2i(tongue.position.x + 2, tongue.position.y - 4, 4, 4), flame)
-		_fill(img, tile, Rect2i(tongue.position.x + 2, tongue.position.y + 4, 4, tongue.size.y - 4), core)
-	# Bûche (bouts clairs) puis pierres.
-	_fill(img, tile, Rect2i(0, 16, t, 8), bark)
+		_fill(img, tile, Rect2i(x, tongue.position.y - tip, tip, tip), flame)
+		_fill(img, tile, Rect2i(x, tongue.position.y + tip, tip, tongue.size.y - tip), core)
+	# Bûche (bouts clairs, centrés sur sa hauteur) puis pierres jusqu'en bas.
+	_fill(img, tile, Rect2i(0, STYLE_FIRE_LOG_Y, t, STYLE_FIRE_LOG_PX), bark)
 	var end_wood: Color = Blocks.get_def(Blocks.LOG)["top_color"]
-	_fill(img, tile, Rect2i(2, 17, 6, 6), end_wood)
-	_fill(img, tile, Rect2i(t - 8, 17, 6, 6), end_wood)
-	for i in 4:
-		var r := Rect2i(i * t / 4, 24, t / 4, t - 24)
+	var end := STYLE_FIRE_LOG_END_PX
+	var end_y := STYLE_FIRE_LOG_Y + (STYLE_FIRE_LOG_PX - end) / 2
+	_fill(img, tile, Rect2i(STYLE_FIRE_LOG_END_INSET, end_y, end, end), end_wood)
+	_fill(img, tile, Rect2i(t - STYLE_FIRE_LOG_END_INSET - end, end_y, end, end), end_wood)
+	var stones_y := STYLE_FIRE_LOG_Y + STYLE_FIRE_LOG_PX
+	var n := STYLE_FIRE_STONE_COUNT
+	for i in n:
+		var r := Rect2i(i * t / n, stones_y, t / n, t - stones_y)
 		_fill(img, tile, r, stone if i % 2 == 0 else stone.darkened(STYLE_CHAMFER_DARK))
 		_fill(img, tile, Rect2i(r.end.x - 1, r.position.y, 1, r.size.y), stone.darkened(STYLE_JOINT_DARKEN))
 
@@ -534,24 +632,31 @@ static func _style_fire_side(img: Image, tile: Vector2i, wood: Color, flame: Col
 ## Dessus du feu de camp : cercle de pierres, braises, bûches en croix,
 ## flamme au centre.
 static func _style_fire_top(img: Image, tile: Vector2i, flame: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var stone: Color = Blocks.get_def(Blocks.STONE)["color"]
 	var bark: Color = Blocks.get_def(Blocks.LOG)["color"]
+	var ring := STYLE_FIRE_RING_PX
+	var n := STYLE_FIRE_STONE_COUNT
 	_fill(img, tile, Rect2i(0, 0, t, t), stone)
-	for i in 4:
-		_fill(img, tile, Rect2i(i * t / 4 + t / 4 - 1, 0, 1, 4), stone.darkened(STYLE_JOINT_DARKEN))
-		_fill(img, tile, Rect2i(i * t / 4 + t / 4 - 1, t - 4, 1, 4), stone.darkened(STYLE_JOINT_DARKEN))
-	_fill(img, tile, Rect2i(4, 4, t - 8, t - 8), flame.darkened(STYLE_EMBER_DARKEN))
-	_fill(img, tile, Rect2i(6, t / 2 - 3, t - 12, 6), bark)
-	_fill(img, tile, Rect2i(t / 2 - 3, 6, 6, t - 12), bark)
-	_fill(img, tile, Rect2i(t / 2 - 6, t / 2 - 6, 12, 12), flame)
-	_fill(img, tile, Rect2i(t / 2 - 3, t / 2 - 3, 6, 6), flame.lightened(STYLE_FIRE_CORE_LIGHTEN))
+	for i in n:
+		var x := (i + 1) * t / n - 1
+		_fill(img, tile, Rect2i(x, 0, 1, ring), stone.darkened(STYLE_JOINT_DARKEN))
+		_fill(img, tile, Rect2i(x, t - ring, 1, ring), stone.darkened(STYLE_JOINT_DARKEN))
+	_fill(img, tile, Rect2i(ring, ring, t - 2 * ring, t - 2 * ring), flame.darkened(STYLE_EMBER_DARKEN))
+	var inset := STYLE_FIRE_CROSS_INSET
+	var w := STYLE_FIRE_CROSS_PX
+	_fill(img, tile, Rect2i(inset, (t - w) / 2, t - 2 * inset, w), bark)
+	_fill(img, tile, Rect2i((t - w) / 2, inset, w, t - 2 * inset), bark)
+	var f := STYLE_FIRE_FLAME_PX
+	var fc := STYLE_FIRE_FLAME_CORE_PX
+	_fill(img, tile, Rect2i((t - f) / 2, (t - f) / 2, f, f), flame)
+	_fill(img, tile, Rect2i((t - fc) / 2, (t - fc) / 2, fc, fc), flame.lightened(STYLE_FIRE_CORE_LIGHTEN))
 
 
 ## Verre : presque clair, cadre clair et opaque, reflet en équerre dans deux
 ## coins opposés.
 static func _style_glass(img: Image, tile: Vector2i, glass: Color) -> void:
-	var t := WS.STYLE_TILE_PX
+	var t := STYLE_DESIGN_PX
 	var f := STYLE_GLASS_FRAME_PX
 	var frame := glass.lightened(STYLE_GLASS_FRAME_LIGHTEN)
 	frame.a = STYLE_GLASS_FRAME_ALPHA
@@ -560,10 +665,13 @@ static func _style_glass(img: Image, tile: Vector2i, glass: Color) -> void:
 	fill.a = STYLE_GLASS_FILL_ALPHA
 	_fill(img, tile, Rect2i(0, 0, t, t), frame)
 	_fill(img, tile, Rect2i(f, f, t - 2 * f, t - 2 * f), fill)
-	_fill(img, tile, Rect2i(5, 5, 8, 2), glint)
-	_fill(img, tile, Rect2i(5, 5, 2, 8), glint)
-	_fill(img, tile, Rect2i(t - 13, t - 7, 8, 2), glint)
-	_fill(img, tile, Rect2i(t - 7, t - 13, 2, 8), glint)
+	var i := STYLE_GLASS_GLINT_INSET
+	var l := STYLE_GLASS_GLINT_LEN
+	var w := STYLE_GLASS_GLINT_PX
+	_fill(img, tile, Rect2i(i, i, l, w), glint)
+	_fill(img, tile, Rect2i(i, i, w, l), glint)
+	_fill(img, tile, Rect2i(t - i - l, t - i - w, l, w), glint)
+	_fill(img, tile, Rect2i(t - i - w, t - i - l, w, l), glint)
 
 
 static func _paint_tile(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color) -> void:

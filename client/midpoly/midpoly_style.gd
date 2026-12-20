@@ -111,10 +111,11 @@ static func hash13(p: Vector3) -> float:
 ## ore_stone de terrain.gdshaderinc). `seed` désigne la face (bloc et côté),
 ## `share` est la part des cellules qui portent une pierre (au moins une par
 ## face). Rend {inside : dans une pierre, shade : 0 (facette à l'ombre) à 1
-## (facette éclairée), table : sur le plateau central, shadow : dans l'ombre
-## portée d'une pierre}.
+## (facette éclairée), table : sur le plateau central, rim : sur le liseré
+## clair (arête tournée vers la lumière, WS.ORE_STONE_RIM), shadow : dans
+## l'ombre portée d'une pierre}.
 static func ore_stone(uv: Vector2, seed: Vector3, share: float) -> Dictionary:
-	var out := {"inside": false, "shade": 0.0, "table": false, "shadow": false}
+	var out := {"inside": false, "shade": 0.0, "table": false, "rim": false, "shadow": false}
 	var grid := float(WS.ORE_STONE_GRID)
 	var cell := (uv * grid).floor()
 	var local := uv * grid - cell - Vector2(0.5, 0.5)
@@ -132,7 +133,9 @@ static func ore_stone(uv: Vector2, seed: Vector3, share: float) -> Dictionary:
 	if best.x < 0.0:
 		out["inside"] = true
 		out["table"] = best.x < -r * (1.0 - WS.ORE_STONE_TABLE)
-		out["shade"] = clampf(0.5 + 0.5 * Vector2(cos(best.y), sin(best.y)).dot(light), 0.0, 1.0)
+		var facing := Vector2(cos(best.y), sin(best.y)).dot(light)
+		out["shade"] = clampf(0.5 + 0.5 * facing, 0.0, 1.0)
+		out["rim"] = best.x > -WS.ORE_STONE_RIM and facing >= 0.0
 	elif _ore_polygon(q + light * r * WS.ORE_STONE_SHADOW_OFFSET, rot, r, c).x < 0.0:
 		out["shadow"] = true
 	return out
@@ -207,6 +210,8 @@ static func terrain_material(atlas: Texture2D, params: Texture2D, emission: floa
 	mat.set_shader_parameter("ore_shadow_darken", WS.ORE_STONE_SHADOW_DARKEN)
 	mat.set_shader_parameter("ore_facet_tilt", WS.ORE_STONE_FACET_TILT)
 	mat.set_shader_parameter("ore_light_dir", WS.ORE_STONE_LIGHT_DIR.normalized())
+	mat.set_shader_parameter("ore_rim", WS.ORE_STONE_RIM)
+	mat.set_shader_parameter("ore_rim_color", WS.ORE_STONE_RIM_COLOR)
 	mat.set_shader_parameter("emission_energy", emission)
 	mat.set_shader_parameter("saturation", saturation)
 	mat.set_shader_parameter("use_model_space", model_space)

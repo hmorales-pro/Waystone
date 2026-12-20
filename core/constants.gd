@@ -712,6 +712,11 @@ const ORE_STONE_SHADOW_OFFSET := 0.35
 const ORE_STONE_SHADOW_DARKEN := 0.3
 const ORE_STONE_FACET_TILT := 0.6
 const ORE_STONE_LIGHT_DIR := Vector2(-0.6, 0.8)
+## Liseré clair des pierres sur leurs arêtes tournées vers la lumière peinte :
+## largeur (fraction de la cellule) et couleur, plus claire que la roche, pour
+## que les pierres se détachent même sur une face à l'ombre.
+const ORE_STONE_RIM := 0.07
+const ORE_STONE_RIM_COLOR := Color(0.8, 0.82, 0.86)
 ## Icônes des blocs (barre, sac, recettes) en style mid-poly : petit cube vu
 ## en perspective isométrique, peint avec l'atlas du style. Côté de l'image
 ## (pixels), suréchantillonnage (bords lisses), teinte des trois faces visibles
