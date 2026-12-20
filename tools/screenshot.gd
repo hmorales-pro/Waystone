@@ -8,6 +8,8 @@ extends SceneTree
 ## --only=1d_radeau,1m_nuit ne prend que ces captures (noms séparés par des
 ## virgules) : le monde est préparé de la même façon (constructions, radeau,
 ## base…), mais les attentes des autres captures sont sautées.
+## --qualite=basse|moyenne|haute et --style=blocs|midpoly (lus par
+## VisualSettings) : réglage d'affichage des captures.
 
 const WORLD := "__captures"
 ## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles

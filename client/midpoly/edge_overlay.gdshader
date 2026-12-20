@@ -10,6 +10,8 @@ render_mode unshaded, blend_mul, depth_test_disabled, depth_draw_never, cull_dis
 
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest;
 uniform sampler2D normal_texture : hint_normal_roughness_texture, filter_nearest;
+// Points lus autour du pixel : 4 (en croix, réglage moyen) ou 8 (en étoile).
+uniform int sample_count;
 uniform float edge_width;
 uniform float max_pixels;
 uniform float convex_light;
@@ -50,7 +52,7 @@ void fragment() {
 		float concave = 0.0;
 		vec2 dirs[8] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1),
 			vec2(0.7, 0.7), vec2(-0.7, 0.7), vec2(0.7, -0.7), vec2(-0.7, -0.7));
-		for (int i = 0; i < 8; i++) {
+		for (int i = 0; i < sample_count; i++) {
 			vec2 suv = uv + dirs[i] * px * r;
 			vec3 pi = view_pos(suv, INV_PROJECTION_MATRIX);
 			vec3 ni = view_normal(suv);
@@ -65,8 +67,10 @@ void fragment() {
 				concave += 1.0;
 			}
 		}
-		convex = clamp(convex / 2.0, 0.0, 1.0);
-		concave = clamp(concave / 2.0, 0.0, 1.0);
+		// Une arête franche touche environ un point sur quatre de chaque côté.
+		float full = float(sample_count) * 0.25;
+		convex = clamp(convex / full, 0.0, 1.0);
+		concave = clamp(concave / full, 0.0, 1.0);
 		float fade = 1.0 - smoothstep(fade_distance * 0.5, fade_distance, dist);
 		// Vu à travers la surface de l'eau (l'œil et le point de part et
 		// d'autre) : effet atténué, puis éteint avec l'épaisseur d'eau. L'eau

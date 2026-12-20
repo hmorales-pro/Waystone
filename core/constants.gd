@@ -476,16 +476,102 @@ const EMISSIVE_ENERGY := 0.3
 
 # --- Style mid-poly (jalon 7, approche C « détails et végétation ») -------------
 # Purement visuel, côté client : les blocs, les collisions, la visée, le
-# serveur et la génération ne changent pas. Désactiver MIDPOLY_STYLE rend
-# l'ancien style (couleurs unies à grain), pour comparer.
+# serveur et la génération ne changent pas. Désactiver MIDPOLY_STYLE (ou
+# lancer avec -- --style=blocs) rend l'ancien style (couleurs unies à grain).
+# Le style et la qualité choisis au lancement : client/visual_settings.gd.
 
-## Active le style mid-poly (shaders du terrain et de l'eau, éléments
-## décoratifs, arêtes adoucies, lumière).
+## Style mid-poly par défaut (shaders du terrain et de l'eau, éléments
+## décoratifs, arêtes adoucies, lumière) ; --style=blocs ou --style=midpoly
+## au lancement le remplace.
 const MIDPOLY_STYLE := true
 ## Éléments décoratifs (herbes, fougères, roseaux, cailloux, feuillage arrondi).
 const MIDPOLY_PROPS := true
-## Arêtes du relief soulignées à l'écran (passe plein écran).
+## Arêtes du relief soulignées à l'écran (passe plein écran, Forward+ seulement).
 const MIDPOLY_EDGES := true
+## Arguments de lancement (après --) : style et qualité.
+const STYLE_ARG := "--style="
+const STYLE_BLOCKS := "blocs"
+const STYLE_MIDPOLY := "midpoly"
+const QUALITY_ARG := "--qualite="
+
+## Réglages de qualité (jalon 7), pour les GPU modestes (Mac : Metal par
+## MoltenVK). Rien ne change hors de l'affichage. Du moins coûteux au plus
+## coûteux ; chaque valeur d'un réglage coûte au moins autant que celle du
+## réglage précédent (vérifié par les tests).
+const QUALITY_LOW := "basse"
+const QUALITY_MEDIUM := "moyenne"
+const QUALITY_HIGH := "haute"
+const QUALITY_LEVELS: Array[String] = [QUALITY_LOW, QUALITY_MEDIUM, QUALITY_HIGH]
+const QUALITY_DEFAULT := QUALITY_MEDIUM
+## Contenu de chaque réglage :
+## - props_radius : éléments décoratifs gardés à moins de ce nombre de carrés
+##   (de PROPS_CHUNK colonnes, Tchebychev) du joueur ;
+## - props_density : part (pour mille) des éléments au sol gardés (herbes,
+##   fleurs, fougères, roseaux, cailloux ; jamais les arbres habillés) ;
+## - props_small_visibility, props_medium_visibility, props_tree_visibility :
+##   distances (blocs) où ils ne sont plus dessinés : petits (herbes, fleurs,
+##   champignons, cailloux de plage), moyens (fougères, roseaux, rochers),
+##   arbres habillés (boules de feuillage, troncs) ;
+## - leaf_hide_distance : les blocs de feuilles s'effacent à moins de cette
+##   distance (blocs) du joueur, les boules de feuillage les remplacent (au
+##   delà, cubes et boules se mêlent jusqu'à props_tree_visibility : assez
+##   loin pour que la brume l'adoucisse, même en basse) ;
+## - leaf_lod_distance : au-delà (blocs, jusqu'au carré entier), les boules
+##   passent à leur version simple (20 faces au lieu de 80), d'un coup ;
+## - props_shadow_chunks : à moins de ce nombre de carrés du joueur, les
+##   éléments projettent leur ombre en détail ; au-delà, les boules de
+##   feuillage projettent celle de leur version simple, les roseaux et les
+##   troncs à pans aucune (voir SurfaceProps.update_shadows) ;
+## - edge_samples : points lus autour de chaque pixel par la passe des arêtes
+##   (0 : pas de passe, 4 : en croix, 8 : en étoile) ;
+## - ssao_quality : occlusion ambiante d'écran (-1 : aucune, sinon
+##   RenderingServer.EnvironmentSSAOQuality) ;
+## - glow : lueur des zones très claires ; halo : halo des blocs qui éclairent ;
+## - sun_shadow_distance : portée des ombres du soleil (blocs) ;
+## - shadow_atlas : côté (pixels) de la carte des ombres du soleil ;
+## - soft_shadow_quality : douceur des ombres (RenderingServer.ShadowQuality).
+const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
+	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
+	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
+	"shadow_atlas", "soft_shadow_quality"]
+const QUALITY_PRESETS := {
+	QUALITY_LOW: {
+		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
+		"props_medium_visibility": 40.0, "props_tree_visibility": 72.0, "leaf_hide_distance": 56.0,
+		"leaf_lod_distance": 24.0, "props_shadow_chunks": 1, "edge_samples": 0, "ssao_quality": -1,
+		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
+		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+	},
+	QUALITY_MEDIUM: {
+		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
+		"props_medium_visibility": 52.0, "props_tree_visibility": 96.0, "leaf_hide_distance": 72.0,
+		"leaf_lod_distance": 36.0, "props_shadow_chunks": 2, "edge_samples": 4,
+		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
+		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
+		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+	},
+	QUALITY_HIGH: {
+		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
+		"props_medium_visibility": 64.0, "props_tree_visibility": 112.0, "leaf_hide_distance": 88.0,
+		"leaf_lod_distance": 48.0, "props_shadow_chunks": 6, "edge_samples": 8,
+		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
+		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
+		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+	},
+}
+## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des
+## normales) : ailleurs (Mobile, Compatibility), elles sont sautées.
+const RENDERER_FORWARD_PLUS := "forward_plus"
+## Moteur de rendu Compatibility (OpenGL) : les shaders du style mid-poly n'y
+## sont pas justes (éléments noirs, eau blanche) ; l'ancien style le remplace.
+const RENDERER_COMPATIBILITY := "gl_compatibility"
+## Réglages de la SSAO gardés (ceux du projet par défaut) : demi-résolution,
+## cible adaptative, passes de flou, fondu (distances en blocs).
+const SSAO_HALF_SIZE := true
+const SSAO_ADAPTIVE_TARGET := 0.5
+const SSAO_BLUR_PASSES := 2
+const SSAO_FADEOUT_FROM := 50.0
+const SSAO_FADEOUT_TO := 300.0
 
 ## Texture de bruit partagée (variations de couleur) : côté en pixels, graine
 ## fixe (même image partout), fréquence et octaves.
@@ -591,22 +677,16 @@ const EDGE_UNDERWATER_FACTOR := 0.3
 const EDGE_UNDERWATER_FADE_DEPTH := 1.0
 
 ## Éléments décoratifs : chunks de PROPS_CHUNK colonnes de côté, gardés à
-## moins de PROPS_RADIUS chunks (Tchebychev) du joueur, au plus
-## PROPS_BUILDS_PER_FRAME calculs lancés par image, retirés au-delà de
-## PROPS_RADIUS + 1.
+## moins de props_radius chunks (Tchebychev, voir QUALITY_PRESETS) du joueur,
+## au plus PROPS_BUILDS_PER_FRAME calculs lancés par image, retirés au-delà
+## de props_radius + 1. Distances de dessin, niveau de détail des boules de
+## feuillage et ombres : QUALITY_PRESETS.
 const PROPS_CHUNK := 16
-const PROPS_RADIUS := 6
 const PROPS_BUILDS_PER_FRAME := 2
-## Distances (blocs) au-delà desquelles les éléments ne sont plus dessinés :
-## petits (herbes, fleurs, champignons, cailloux de plage), moyens (fougères,
-## roseaux, rochers) et arbres habillés (boules de feuillage, troncs).
-const PROPS_SMALL_VISIBILITY := 40.0
-const PROPS_MEDIUM_VISIBILITY := 64.0
-const PROPS_TREE_VISIBILITY := 112.0
-## Au-delà de cette distance (blocs, mesurée jusqu'au carré entier), les
-## boules de feuillage passent à leur version simple (20 faces au lieu de 80),
-## d'un coup : sans fondu (voir SurfaceProps._make_chunk_node).
-const PROPS_LOD_DISTANCE := 48.0
+## Densités et parts exprimées pour mille.
+const PER_MILLE := 1000
+## Sel du hachage qui éclaircit les éléments au sol (props_density).
+const PROPS_DENSITY_SALT := 7013
 ## Graine dérivée pour les éléments décoratifs (sel de WorldShape.derive_seed).
 const PROPS_SEED_SALT := 7001
 ## Densités (pour mille colonnes) par sol.
@@ -628,11 +708,11 @@ const LEAF_BLOB_RADIUS := 0.95
 const LEAF_BLOB_SCALE_MIN := 0.9
 const LEAF_BLOB_SCALE_MAX := 1.15
 const LEAF_BLOB_JITTER := 0.12
-## Les blocs de feuilles s'effacent à moins de LEAF_HIDE_DISTANCE blocs du
-## joueur (fondu tramé sur LEAF_HIDE_FADE blocs) : les boules de feuillage
-## les remplacent. Doit rester sous PROPS_RADIUS × PROPS_CHUNK moins le rayon
-## d'une couronne (l'arbre est alors toujours calculé).
-const LEAF_HIDE_DISTANCE := 88.0
+## Les blocs de feuilles s'effacent à moins de leaf_hide_distance blocs du
+## joueur (QUALITY_PRESETS ; fondu tramé sur LEAF_HIDE_FADE blocs) : les
+## boules de feuillage les remplacent. Doit rester sous props_radius ×
+## PROPS_CHUNK moins le rayon d'une couronne (l'arbre est alors toujours
+## calculé).
 const LEAF_HIDE_FADE := 4.0
 ## Vent : amplitude (blocs, à la pointe), vitesse, échelle spatiale.
 const PROPS_SWAY_AMOUNT := 0.06

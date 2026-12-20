@@ -43,7 +43,7 @@ func _ready() -> void:
 		light.visible = false
 		add_child(light)
 		_lights.append(light)
-		if WS.MIDPOLY_STYLE:
+		if VisualSettings.midpoly() and VisualSettings.get_value("halo"):
 			var halo := MidPolyStyle.make_halo()
 			light.add_child(halo)
 			_halos.append(halo)

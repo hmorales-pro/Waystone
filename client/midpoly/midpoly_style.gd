@@ -4,7 +4,8 @@ extends RefCounted
 ## l'eau et des éléments décoratifs, passe d'arêtes à l'écran, lumière.
 ##
 ## Tout est visuel : rien ici n'est lu par le serveur ni par la génération.
-## Activé par WS.MIDPOLY_STYLE (sinon BlockLibrary garde l'ancien style).
+## Activé par VisualSettings.midpoly() (sinon BlockLibrary garde l'ancien
+## style) ; réglages de qualité : VisualSettings.
 
 const TERRAIN_SHADER := preload("res://client/midpoly/terrain.gdshader")
 const LEAVES_SHADER := preload("res://client/midpoly/terrain_leaves.gdshader")
@@ -23,6 +24,8 @@ const KIND_SAND := 5
 
 ## Roche : strates sur les côtés.
 const ROCKY: Array[int] = [Blocks.STONE, Blocks.COAL_ORE, Blocks.CLAY]
+## Points lus au plus par la passe des arêtes (directions de edge_overlay.gdshader).
+const EDGE_SAMPLES_MAX := 8
 ## Biseau des blocs fabriqués (0,5 à 1 : toutes les faces) et, plus léger
 ## (moins de 0,5 : côtés seulement), du relief.
 const BEVEL_BUILT := 1.0
@@ -164,7 +167,7 @@ static func terrain_material(atlas: Texture2D, params: Texture2D, emission: floa
 	if leaves:
 		# Rien d'effacé tant que SurfaceProps n'a pas placé le joueur.
 		mat.set_shader_parameter("hide_center", Vector3.ONE * -WS.WORLD_SIZE)
-		mat.set_shader_parameter("hide_distance", WS.LEAF_HIDE_DISTANCE)
+		mat.set_shader_parameter("hide_distance", float(VisualSettings.get_value("leaf_hide_distance")))
 		mat.set_shader_parameter("hide_fade", WS.LEAF_HIDE_FADE)
 		leaves_material = mat
 	mat.set_shader_parameter("atlas", atlas)
@@ -354,12 +357,14 @@ static func set_halo(halo: MeshInstance3D, color: Color, strength: float) -> voi
 
 
 ## Quad plein écran (enfant de la caméra) qui souligne les arêtes du relief.
-static func make_edge_overlay() -> MeshInstance3D:
+## `samples` : points lus autour de chaque pixel (4 : en croix, 8 : en étoile).
+static func make_edge_overlay(samples: int = EDGE_SAMPLES_MAX) -> MeshInstance3D:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2.0, 2.0)
 	var mat := ShaderMaterial.new()
 	mat.shader = EDGE_SHADER
 	mat.render_priority = Material.RENDER_PRIORITY_MAX
+	mat.set_shader_parameter("sample_count", clampi(samples, 1, EDGE_SAMPLES_MAX))
 	mat.set_shader_parameter("edge_width", WS.EDGE_WIDTH)
 	mat.set_shader_parameter("max_pixels", WS.EDGE_MAX_PIXELS)
 	mat.set_shader_parameter("convex_light", WS.EDGE_CONVEX_LIGHT)
@@ -385,13 +390,14 @@ static func make_edge_overlay() -> MeshInstance3D:
 ## brume éclairée par le soleil et teintée par le ciel. Le cycle jour/nuit
 ## (SkyController) règle ensuite le ciel, l'ambiance, la couleur du soleil et
 ## celle de la brume, pas ces réglages-là.
+## SSAO et lueur selon le réglage de qualité (VisualSettings).
 static func apply_environment(env: Environment, sun: DirectionalLight3D) -> void:
-	env.ssao_enabled = true
+	env.ssao_enabled = VisualSettings.ssao_enabled()
 	env.ssao_radius = WS.MIDPOLY_SSAO_RADIUS
 	env.ssao_intensity = WS.MIDPOLY_SSAO_INTENSITY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = WS.MIDPOLY_EXPOSURE
-	env.glow_enabled = true
+	env.glow_enabled = VisualSettings.get_value("glow")
 	env.glow_hdr_threshold = WS.MIDPOLY_GLOW_THRESHOLD
 	env.glow_intensity = WS.MIDPOLY_GLOW_INTENSITY
 	env.glow_bloom = WS.MIDPOLY_GLOW_BLOOM

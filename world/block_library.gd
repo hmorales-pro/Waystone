@@ -4,7 +4,7 @@ extends RefCounted
 ## mesher de Voxel Tools, ainsi qu'un atlas de textures généré par code.
 ##
 ## Ancien style : couleurs unies avec un léger grain. Style mid-poly (jalon 7,
-## WS.MIDPOLY_STYLE) : mêmes positions de tuiles dans un atlas plus fin et sans
+## VisualSettings.midpoly()) : mêmes positions de tuiles dans un atlas plus fin et sans
 ## grain (build_atlas_image(true) : aplats et motifs nets, joints des planches
 ## et des briques, cadres…), peint par les shaders de client/midpoly/
 ## (variations dans l'espace du monde, pierres de minerai, eau à facettes,
@@ -215,13 +215,13 @@ static func get_shared_materials() -> Array[Material]:
 static func get_structure_materials() -> Array[Material]:
 	if _structure_materials.is_empty():
 		for mat in get_shared_materials():
-			_structure_materials.append(MidPolyStyle.model_space_copy(mat) if WS.MIDPOLY_STYLE else mat)
+			_structure_materials.append(MidPolyStyle.model_space_copy(mat) if VisualSettings.midpoly() else mat)
 	return _structure_materials
 
 
 static func build_library() -> VoxelBlockyLibrary:
-	var atlas_image := build_atlas_image(WS.MIDPOLY_STYLE)
-	if WS.MIDPOLY_STYLE:
+	var atlas_image := build_atlas_image(VisualSettings.midpoly())
+	if VisualSettings.midpoly():
 		atlas_image.generate_mipmaps()
 	var atlas := ImageTexture.create_from_image(atlas_image)
 	var transparent := _make_material(atlas, true)
@@ -230,7 +230,7 @@ static func build_library() -> VoxelBlockyLibrary:
 	var light: Material
 	var water: Material = transparent
 	var leaves: Material = null
-	if WS.MIDPOLY_STYLE:
+	if VisualSettings.midpoly():
 		# Style mid-poly (jalon 7) : mêmes tuiles, autre peinture.
 		(transparent as StandardMaterial3D).texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		var params := ImageTexture.create_from_image(MidPolyStyle.build_tile_params())
@@ -238,7 +238,7 @@ static func build_library() -> VoxelBlockyLibrary:
 		emissive = MidPolyStyle.glow_material(atlas, params)
 		light = MidPolyStyle.light_block_material(atlas, params)
 		water = MidPolyStyle.water_material()
-		if WS.MIDPOLY_PROPS:
+		if VisualSettings.props_enabled():
 			# Feuillage effacé près du joueur (des boules de feuillage le remplacent).
 			leaves = MidPolyStyle.terrain_material(atlas, params, 0.0, false, true)
 	else:

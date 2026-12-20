@@ -1,0 +1,169 @@
+extends SceneTree
+## Mesure le coût géométrique du style mid-poly (jalon 7, approche C) par
+## réglage de qualité, sur de vrais chunks générés :
+##   godot --headless --path . -s tools/mesh_cost.gd -- --seed=123456789
+## 1. Terrain : triangles du mesher blocky par colonne de chunks, ancien
+##    style et mid-poly (mêmes cubes : seuls les shaders changent), et temps
+##    du mesher. Échantillon : COLUMNS × COLUMNS colonnes de chunks réparties
+##    sur le monde, de y = 0 jusqu'au sommet du relief.
+## 2. Éléments décoratifs (SurfaceProps) : pour VIEWERS points de vue sur la
+##    terre ferme, les carrés calculés autour du joueur pour chaque réglage :
+##    éléments, triangles dessinés (distances de dessin et niveau de détail
+##    des boules de feuillage, mesurées comme Godot au centre de chaque
+##    MultiMesh), triangles qui projettent une ombre (SurfaceProps.update_shadows),
+##    temps de calcul.
+## Les passes plein écran (arêtes, SSAO) coûtent par pixel : voir
+## docs/plan_jalon7.md.
+
+const COLUMNS := 8
+const CHUNK := WS.CHUNK_SIZE
+## Points de vue : grille de VIEWER_GRID × VIEWER_GRID points sur le centre du
+## monde (VIEWER_SPAN blocs de côté), gardés s'ils sont sur la terre ferme,
+## au plus VIEWERS.
+const VIEWER_GRID := 6
+const VIEWER_SPAN := 1200
+const VIEWERS := 12
+## Hauteur des yeux au-dessus du sol (blocs).
+const EYE_HEIGHT := 1.6
+
+var _seed := 123456789
+
+
+func _initialize() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seed="):
+			_seed = arg.trim_prefix("--seed=").to_int()
+	var shape := WorldShape.new(_seed)
+	_measure_terrain(shape)
+	_measure_props(shape)
+	quit()
+
+
+func _measure_terrain(shape: WorldShape) -> void:
+	var generator := WorldGenerator.new(shape, null)
+	var buffers: Array[VoxelBuffer] = []
+	var step := WS.WORLD_SIZE / COLUMNS
+	var top_chunk := ceili(float(WS.TERRAIN_MAX_Y) / CHUNK)
+	for i in COLUMNS:
+		for j in COLUMNS:
+			var cx := (i * step + step / 2) / CHUNK * CHUNK
+			var cz := (j * step + step / 2) / CHUNK * CHUNK
+			for cy in top_chunk:
+				# Le mesher demande une bordure d'un voxel autour du chunk.
+				var buf := VoxelBuffer.new()
+				buf.create(CHUNK + 2, CHUNK + 2, CHUNK + 2)
+				generator._generate_block(buf, Vector3i(cx - 1, cy * CHUNK - 1, cz - 1), 0)
+				buffers.append(buf)
+	print("Terrain : %d chunks (%d colonnes de %d chunks)" % [buffers.size(), COLUMNS * COLUMNS, top_chunk])
+	for midpoly in [false, true]:
+		VisualSettings.configure(midpoly, WS.QUALITY_DEFAULT)
+		var mesher := VoxelMesherBlocky.new()
+		mesher.library = BlockLibrary.build_library()
+		var tris := 0
+		var non_empty := 0
+		var worst := 0
+		var start := Time.get_ticks_usec()
+		for buf in buffers:
+			var t := _triangles(mesher.build_mesh(buf, []))
+			tris += t
+			worst = maxi(worst, t)
+			if t > 0:
+				non_empty += 1
+		var elapsed := Time.get_ticks_usec() - start
+		print("  %s : %d triangles par colonne de chunks, %.0f par chunk non vide (max %d), %.2f ms par chunk" % [
+			"mid-poly" if midpoly else "blocs", tris / (COLUMNS * COLUMNS), float(tris) / maxi(1, non_empty),
+			worst, elapsed / 1000.0 / buffers.size()])
+
+
+func _measure_props(shape: WorldShape) -> void:
+	var prop_seed := WorldShape.derive_seed(_seed, WS.PROPS_SEED_SALT)
+	var edits := ChunkEdits.new()
+	var viewers: Array[Vector3] = []
+	var origin := (WS.WORLD_SIZE - VIEWER_SPAN) / 2
+	for i in VIEWER_GRID:
+		for j in VIEWER_GRID:
+			var x := origin + i * VIEWER_SPAN / (VIEWER_GRID - 1)
+			var z := origin + j * VIEWER_SPAN / (VIEWER_GRID - 1)
+			var h := shape.surface_height(x, z)
+			if h > WS.SEA_LEVEL and viewers.size() < VIEWERS:
+				viewers.append(Vector3(x + 0.5, h + EYE_HEIGHT, z + 0.5))
+	var tri := {}
+	for kind: int in PropMeshes.Kind.values():
+		tri[kind] = PropMeshes.triangle_count(kind)
+	print("Éléments décoratifs : %d points de vue sur la terre ferme" % viewers.size())
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		var radius: int = q["props_radius"]
+		var instances := 0
+		var drawn := 0
+		var shadow := 0
+		var chunks := 0
+		var usec := 0
+		for eye in viewers:
+			var center := SurfaceProps.chunk_key(floori(eye.x), floori(eye.z))
+			for dz in range(-radius, radius + 1):
+				for dx in range(-radius, radius + 1):
+					var key := center + Vector2i(dx, dz)
+					var t0 := Time.get_ticks_usec()
+					var plan := SurfaceProps.plan_chunk(shape, edits, prop_seed, key, q["props_density"])
+					usec += Time.get_ticks_usec() - t0
+					chunks += 1
+					var near := maxi(absi(dx), absi(dz)) <= int(q["props_shadow_chunks"])
+					for kind: int in plan:
+						var buffer: PackedFloat32Array = plan[kind]
+						var n := buffer.size() / SurfaceProps.FLOATS_PER_INSTANCE
+						instances += n
+						var d := eye.distance_to(_center(buffer))
+						var t := _drawn_triangles(kind, n, d, q, tri)
+						drawn += t
+						if not SurfaceProps.SHADOW_KINDS.has(kind):
+							continue
+						if near:
+							shadow += t
+						elif kind == PropMeshes.Kind.LEAF_BLOB and t > 0:
+							# Loin du joueur : l'ombre de la boule simple.
+							shadow += n * tri[PropMeshes.Kind.LEAF_BLOB_FAR]
+		var v := maxi(1, viewers.size())
+		print("  %s (%d carrés) : %d éléments, %d triangles dessinés, %d dans l'ombre, %.2f ms par carré" % [
+			level, (2 * radius + 1) * (2 * radius + 1), instances / v, drawn / v, shadow / v,
+			usec / 1000.0 / maxi(1, chunks)])
+
+
+## Triangles dessinés pour `n` instances de `kind` dont le MultiMesh est à
+## `d` blocs de la caméra (même découpage que SurfaceProps._make_chunk_node).
+func _drawn_triangles(kind: int, n: int, d: float, q: Dictionary, tri: Dictionary) -> int:
+	var end: float = q["props_medium_visibility"]
+	if SurfaceProps.SMALL_KINDS.has(kind):
+		end = q["props_small_visibility"]
+	elif SurfaceProps.TREE_KINDS.has(kind):
+		end = q["props_tree_visibility"]
+	if kind == PropMeshes.Kind.LEAF_BLOB:
+		if d < float(q["leaf_lod_distance"]):
+			return n * tri[kind]
+		if d < end:
+			return n * tri[PropMeshes.Kind.LEAF_BLOB_FAR]
+		return 0
+	# Les autres s'effacent en fondu sur un carré au-delà de `end`.
+	return n * tri[kind] if d < end + WS.PROPS_CHUNK else 0
+
+
+## Centre de la boîte des origines des instances (centre du MultiMesh).
+func _center(buffer: PackedFloat32Array) -> Vector3:
+	var lo := Vector3.INF
+	var hi := -Vector3.INF
+	for o in range(0, buffer.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+		var p := Vector3(buffer[o + 3], buffer[o + 7], buffer[o + 11])
+		lo = lo.min(p)
+		hi = hi.max(p)
+	return (lo + hi) * 0.5
+
+
+func _triangles(mesh: Mesh) -> int:
+	if mesh == null:
+		return 0
+	var n := 0
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		n += indices.size() / 3
+	return n

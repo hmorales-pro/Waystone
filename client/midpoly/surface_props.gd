@@ -24,10 +24,11 @@ const Kind := PropMeshes.Kind
 ## Floats par instance dans le tampon d'un MultiMesh : transformation 3 × 4,
 ## puis donnée personnalisée (couleur de l'instance, luminosité).
 const FLOATS_PER_INSTANCE := 16
-## Sortes dessinées seulement de près (WS.PROPS_SMALL_VISIBILITY ; les arbres
-## habillés jusqu'à WS.PROPS_TREE_VISIBILITY, le reste WS.PROPS_MEDIUM_VISIBILITY).
+## Sortes dessinées seulement de près (props_small_visibility ; les arbres
+## habillés jusqu'à props_tree_visibility, le reste props_medium_visibility :
+## voir WS.QUALITY_PRESETS).
 const SMALL_KINDS: Array[int] = [Kind.GRASS, Kind.FLOWER, Kind.MUSHROOM, Kind.PEBBLES]
-## Sortes qui projettent une ombre.
+## Sortes qui projettent une ombre (près du joueur, voir update_shadows).
 const SHADOW_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE, Kind.REED]
 ## Sortes qui habillent les arbres (pas posées au sol d'une colonne).
 const TREE_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE]
@@ -47,6 +48,16 @@ var _jobs := {}
 ## Carrés à recalculer (modification du monde) : Vector2i -> true.
 var _dirty := {}
 var _seed := 0
+## Réglage de qualité (WS.QUALITY_PRESETS, lu une fois au départ).
+var _radius: int = VisualSettings.get_value("props_radius")
+var _density: int = VisualSettings.get_value("props_density")
+var _small_visibility: float = VisualSettings.get_value("props_small_visibility")
+var _medium_visibility: float = VisualSettings.get_value("props_medium_visibility")
+var _tree_visibility: float = VisualSettings.get_value("props_tree_visibility")
+var _lod_distance: float = VisualSettings.get_value("leaf_lod_distance")
+var _shadow_chunks: int = VisualSettings.get_value("props_shadow_chunks")
+## Carré du joueur à la dernière mise à jour des ombres.
+var _shadow_center := Vector2i(-WS.WORLD_SIZE, -WS.WORLD_SIZE)
 ## Coût mesuré : temps de calcul cumulé (µs) et nombre de carrés calculés.
 var plan_usec_total := 0
 var plan_count := 0
@@ -89,16 +100,19 @@ func _process(_delta: float) -> void:
 		MidPolyStyle.leaves_material.set_shader_parameter("hide_center", player.global_position)
 	_collect_jobs()
 	var center := chunk_key(floori(player.global_position.x), floori(player.global_position.z))
+	if center != _shadow_center:
+		_shadow_center = center
+		update_shadows()
 	# Retire les carrés trop loin.
 	for key: Vector2i in _chunks.keys():
-		if _chebyshev(key, center) > WS.PROPS_RADIUS + 1:
+		if _chebyshev(key, center) > _radius + 1:
 			_chunks[key].queue_free()
 			_chunks.erase(key)
 			_dirty.erase(key)
 	# Lance les calculs manquants, les plus proches d'abord.
 	var wanted: Array[Vector2i] = []
-	for dz in range(-WS.PROPS_RADIUS, WS.PROPS_RADIUS + 1):
-		for dx in range(-WS.PROPS_RADIUS, WS.PROPS_RADIUS + 1):
+	for dz in range(-_radius, _radius + 1):
+		for dx in range(-_radius, _radius + 1):
 			var key := center + Vector2i(dx, dz)
 			if _jobs.has(key):
 				continue
@@ -129,9 +143,10 @@ func _start_job(key: Vector2i) -> void:
 	var shape := world.shape
 	var edits := world.edits
 	var prop_seed := _seed
+	var density := _density
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var t0 := Time.get_ticks_usec()
-		result["plan"] = plan_chunk(shape, edits, prop_seed, key)
+		result["plan"] = plan_chunk(shape, edits, prop_seed, key, density)
 		result["usec"] = Time.get_ticks_usec() - t0)
 	_jobs[key] = [task, result]
 
@@ -151,31 +166,39 @@ func _collect_jobs() -> void:
 			_chunks[key].queue_free()
 			_chunks.erase(key)
 		var center := chunk_key(floori(player.global_position.x), floori(player.global_position.z))
-		if _chebyshev(key, center) > WS.PROPS_RADIUS + 1:
+		if _chebyshev(key, center) > _radius + 1:
 			continue
 		_chunks[key] = _make_chunk_node(key, result["plan"])
+		_set_chunk_shadows(key, _chunks[key])
 
 
 func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 	var node := Node3D.new()
 	node.name = "Props_%d_%d" % [key.x, key.y]
+	node.set_meta("key", key)
 	add_child(node)
 	for kind: int in plan:
 		var buffer: PackedFloat32Array = plan[kind]
 		if buffer.is_empty():
 			continue
-		var end := WS.PROPS_MEDIUM_VISIBILITY
+		var end := _medium_visibility
 		if SMALL_KINDS.has(kind):
-			end = WS.PROPS_SMALL_VISIBILITY
+			end = _small_visibility
 		elif TREE_KINDS.has(kind):
-			end = WS.PROPS_TREE_VISIBILITY
+			end = _tree_visibility
 		if kind == Kind.LEAF_BLOB:
 			# Niveau de détail : boules fines de près, simples au loin. Passage
 			# franc (sans fondu) : une boule en fondu est dessinée transparente,
 			# hors des tampons de profondeur et de normales, et les arêtes de ce
 			# qui est derrière (troncs) apparaîtraient à travers.
-			node.add_child(_make_instances(kind, kind, buffer, 0.0, WS.PROPS_LOD_DISTANCE, false))
-			node.add_child(_make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, WS.PROPS_LOD_DISTANCE, end))
+			node.add_child(_make_instances(kind, kind, buffer, 0.0, _lod_distance, false))
+			node.add_child(_make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, _lod_distance, end))
+			# Ombre seule des boules proches, en version simple : remplace celle
+			# des boules fines loin du joueur (voir _set_chunk_shadows).
+			var proxy := _make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, 0.0, _lod_distance, false)
+			proxy.set_meta("shadow_proxy", true)
+			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			node.add_child(proxy)
 		else:
 			node.add_child(_make_instances(kind, kind, buffer, 0.0, end))
 	return node
@@ -196,8 +219,7 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	mmi.set_meta("kind", kind)
 	mmi.multimesh = mm
 	mmi.material_override = MidPolyStyle.props_material()
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if SHADOW_KINDS.has(kind) \
-		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # voir _set_chunk_shadows
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end
 	# Sans fondu, pas de marge : le niveau de détail suivant commence pile à `end`.
@@ -205,6 +227,28 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if fade \
 		else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	return mmi
+
+
+## Ombres des éléments selon la distance du carré au joueur (Tchebychev) : à
+## moins de props_shadow_chunks carrés, toutes en détail ; au-delà, les
+## boules de feuillage projettent celle de leur version simple (20 faces au
+## lieu de 80 : à l'intérieur de la boule fine, elle ne la tache pas), les
+## roseaux et les troncs à pans aucune (le bloc de bois a la sienne).
+func update_shadows() -> void:
+	for key: Vector2i in _chunks:
+		_set_chunk_shadows(key, _chunks[key])
+
+
+func _set_chunk_shadows(key: Vector2i, node: Node3D) -> void:
+	var near := _chebyshev(key, _shadow_center) <= _shadow_chunks
+	var far_blob := PropMeshes.get_mesh(Kind.LEAF_BLOB_FAR)
+	for mmi: MultiMeshInstance3D in node.get_children():
+		if mmi.has_meta("shadow_proxy"):
+			mmi.visible = not near
+		elif SHADOW_KINDS.has(mmi.get_meta("kind")):
+			var on := near or mmi.multimesh.mesh == far_blob
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on \
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Nombre d'éléments affichés par sorte (PropMeshes.Kind -> nombre).
@@ -257,7 +301,10 @@ static func _block(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> int:
 ## Éléments du carré `key` : sorte -> tampon de MultiMesh (FLOATS_PER_INSTANCE
 ## floats par instance). Fonction pure de la seed, des modifications et de
 ## `prop_seed` : appelable depuis un thread.
-static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key: Vector2i) -> Dictionary:
+## `density` : part (pour mille) des éléments au sol gardés (WS.QUALITY_PRESETS,
+## props_density) ; un réglage plus bas garde une partie de ceux d'un plus haut.
+static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key: Vector2i,
+		density: int = WS.PER_MILLE) -> Dictionary:
 	var out := {}
 	var x0 := key.x * WS.PROPS_CHUNK
 	var z0 := key.y * WS.PROPS_CHUNK
@@ -276,7 +323,7 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 		for x in range(x0, x0 + WS.PROPS_CHUNK):
 			if trunks.has(Vector2i(x, z)):
 				continue
-			var p := plan_column(shape, edits, prop_seed, x, z)
+			var p := plan_column(shape, edits, prop_seed, x, z, density)
 			if p.is_empty():
 				continue
 			_append(out, p["kind"], p["transform"], p["custom"])
@@ -292,8 +339,13 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 ## Élément de la colonne (x, z) : {kind, transform, custom}, ou vide. Seulement
 ## sur le dessus d'origine de la colonne, intact, avec de l'air au-dessus
 ## (pas sous l'eau, pas sous une construction, pas au pied d'un tronc).
-static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int) -> Dictionary:
+static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int,
+		density: int = WS.PER_MILLE) -> Dictionary:
 	if not WorldShape.is_inside(x, z):
+		return {}
+	# Éclaircie (réglage de qualité) : un tirage à part, toujours le même pour
+	# la colonne.
+	if density < WS.PER_MILLE and WorldFeatures.hash2(prop_seed + WS.PROPS_DENSITY_SALT, x, z) % WS.PER_MILLE >= density:
 		return {}
 	var col := shape.column(x, z)
 	var h := col.x
@@ -311,7 +363,7 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 	if above != Blocks.AIR:
 		return {}
 	var r := WorldFeatures.hash2(prop_seed, x, z)
-	var roll := r % 1000
+	var roll := r % WS.PER_MILLE
 	var kind := -1
 	var custom := Color(0.0, 0.0, 0.0, 1.0)
 	match top:

@@ -71,6 +71,7 @@ func _run() -> void:
 	_test("style mid-poly : pierres de minerai lisibles, icônes des blocs", _test_ore_stones_and_icons)
 	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
+	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -788,9 +789,125 @@ func _test_midpoly_materials() -> void:
 				and (mat as ShaderMaterial).shader != MidPolyStyle.LEAVES_SHADER, "radeau : motif attaché au maillage")
 	# Les feuilles effacées près du joueur sont toujours remplacées : la zone
 	# effacée (plus une couronne) tient dans les carrés calculés.
+	# (Pour chaque réglage de qualité : voir _test_quality_presets.)
+
+
+func _test_quality_presets() -> void:
+	# Trois réglages, le défaut en fait partie, chacun complet (ni clé en
+	# trop, ni clé manquante).
+	check(WS.QUALITY_LEVELS.size() == 3 and WS.QUALITY_LEVELS.has(WS.QUALITY_DEFAULT)
+		and WS.QUALITY_DEFAULT == WS.QUALITY_MEDIUM, "trois réglages, moyenne par défaut")
+	check(WS.QUALITY_PRESETS.size() == WS.QUALITY_LEVELS.size(), "un réglage par niveau")
+	for level in WS.QUALITY_LEVELS:
+		var preset: Dictionary = WS.QUALITY_PRESETS.get(level, {})
+		var complete := preset.size() == WS.QUALITY_KEYS.size()
+		for key in WS.QUALITY_KEYS:
+			complete = complete and preset.has(key)
+		check(complete, "%s : réglage complet" % level)
+	# Ordonnés : chaque valeur coûte au moins autant que celle du réglage
+	# précédent (vrai > faux), et au moins une coûte plus.
+	for i in range(1, WS.QUALITY_LEVELS.size()):
+		var lo: Dictionary = WS.QUALITY_PRESETS[WS.QUALITY_LEVELS[i - 1]]
+		var hi: Dictionary = WS.QUALITY_PRESETS[WS.QUALITY_LEVELS[i]]
+		var ordered := true
+		var dearer := false
+		for key in WS.QUALITY_KEYS:
+			var a := float(lo[key])
+			var b := float(hi[key])
+			if a > b:
+				ordered = false
+				printerr("      %s : %s > %s" % [key, lo[key], hi[key]])
+			dearer = dearer or b > a
+		check(ordered and dearer, "%s ≤ %s en coût" % [WS.QUALITY_LEVELS[i - 1], WS.QUALITY_LEVELS[i]])
+	# Cohérence de chaque réglage : les feuilles effacées sont toujours
+	# remplacées (zone effacée plus une couronne dans les carrés calculés,
+	# boules visibles au-delà), distances de dessin croissantes, ombres des
+	# éléments dans les carrés calculés, passe d'arêtes connue.
 	var crown := WS.TREE_CROWN_RADIUS * sqrt(2.0) + 1.0
-	check(WS.LEAF_HIDE_DISTANCE + crown <= WS.PROPS_RADIUS * WS.PROPS_CHUNK, "zone effacée < carrés calculés")
-	check(WS.LEAF_HIDE_DISTANCE < WS.PROPS_TREE_VISIBILITY, "boules visibles au-delà de la zone effacée")
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		check(float(q["leaf_hide_distance"]) + crown <= int(q["props_radius"]) * WS.PROPS_CHUNK,
+			"%s : zone effacée < carrés calculés" % level)
+		check(float(q["leaf_hide_distance"]) < float(q["props_tree_visibility"])
+			and float(q["leaf_hide_distance"]) > WS.LEAF_HIDE_FADE, "%s : boules visibles au-delà de la zone effacée" % level)
+		check(float(q["props_small_visibility"]) <= float(q["props_medium_visibility"])
+			and float(q["props_medium_visibility"]) <= float(q["props_tree_visibility"])
+			and float(q["leaf_lod_distance"]) < float(q["props_tree_visibility"]), "%s : distances de dessin" % level)
+		check(int(q["props_shadow_chunks"]) >= 1 and int(q["props_shadow_chunks"]) <= int(q["props_radius"]),
+			"%s : ombres des éléments près du joueur" % level)
+		check(int(q["props_density"]) > 0 and int(q["props_density"]) <= WS.PER_MILLE, "%s : densité" % level)
+		check([0, 4, MidPolyStyle.EDGE_SAMPLES_MAX].has(int(q["edge_samples"])), "%s : passe des arêtes" % level)
+		check(int(q["ssao_quality"]) < RenderingServer.ENV_SSAO_QUALITY_ULTRA
+			and int(q["soft_shadow_quality"]) <= RenderingServer.SHADOW_QUALITY_SOFT_ULTRA, "%s : SSAO et ombres valides" % level)
+	# Le réglage le plus bas coupe les effets plein écran et le halo.
+	var low: Dictionary = WS.QUALITY_PRESETS[WS.QUALITY_LOW]
+	check(int(low["edge_samples"]) == 0 and int(low["ssao_quality"]) < 0 and not low["halo"] and not low["glow"],
+		"basse : ni arêtes, ni SSAO, ni halo, ni lueur")
+	# Arguments de lancement : style et qualité ; valeur inconnue ignorée
+	# (avertissement), jamais d'erreur.
+	var d := VisualSettings.parse_args(PackedStringArray())
+	check(d["midpoly"] == WS.MIDPOLY_STYLE and d["quality"] == WS.QUALITY_DEFAULT and d["warnings"].is_empty(),
+		"sans argument : style et qualité par défaut")
+	var b := VisualSettings.parse_args(PackedStringArray(["--profil=deux", "--style=blocs", "--qualite=basse"]))
+	check(b["midpoly"] == false and b["quality"] == WS.QUALITY_LOW and b["warnings"].is_empty(), "--style=blocs --qualite=basse")
+	var m := VisualSettings.parse_args(PackedStringArray(["--style=blocs", "--style=midpoly", "--qualite=haute"]))
+	check(m["midpoly"] == true and m["quality"] == WS.QUALITY_HIGH, "--style=midpoly --qualite=haute (le dernier gagne)")
+	var u := VisualSettings.parse_args(PackedStringArray(["--style=voxel", "--qualite=ultra"]))
+	check(u["midpoly"] == WS.MIDPOLY_STYLE and u["quality"] == WS.QUALITY_DEFAULT and u["warnings"].size() == 2,
+		"valeurs inconnues : ignorées, avec un avertissement chacune")
+	var launched := VisualSettings.parse_args(OS.get_cmdline_user_args())
+	check(VisualSettings.quality() == launched["quality"] and VisualSettings.midpoly() == launched["midpoly"],
+		"réglage du lancement (%s, %s)" % [VisualSettings.quality(), "mid-poly" if VisualSettings.midpoly() else "blocs"])
+	# Passe des arêtes et SSAO : Forward+ seulement (sautées ailleurs, sans erreur).
+	check(VisualSettings.screen_effects_supported(WS.RENDERER_FORWARD_PLUS)
+		and not VisualSettings.screen_effects_supported("mobile")
+		and not VisualSettings.screen_effects_supported(WS.RENDERER_COMPATIBILITY), "arêtes et SSAO : Forward+ seulement")
+	check(VisualSettings.midpoly_supported(WS.RENDERER_FORWARD_PLUS) and VisualSettings.midpoly_supported("mobile")
+		and not VisualSettings.midpoly_supported(WS.RENDERER_COMPATIBILITY), "mid-poly : Forward+ et Mobile, ancien style en Compatibility")
+	var expected_edges := int(VisualSettings.get_value("edge_samples")) if VisualSettings.midpoly() and WS.MIDPOLY_EDGES else 0
+	check(VisualSettings.edge_samples() == expected_edges, "arêtes : réglage actif (Forward+), aucune en style blocs")
+	var edges := MidPolyStyle.make_edge_overlay(4)
+	check(int((edges.mesh.surface_get_material(0) as ShaderMaterial).get_shader_parameter("sample_count")) == 4,
+		"arêtes : points lus selon le réglage")
+	edges.free()
+	# Le feuillage est effacé selon le réglage.
+	if VisualSettings.props_enabled():
+		var leaves := MidPolyStyle.leaves_material
+		check(leaves != null and is_equal_approx(float(leaves.get_shader_parameter("hide_distance")),
+			float(VisualSettings.get_value("leaf_hide_distance"))), "feuillage : zone effacée selon le réglage")
+	# Densité : un réglage plus bas garde une partie des éléments au sol d'un
+	# plus haut (jamais d'autres), environ dans la proportion demandée.
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var prop_seed := WorldShape.derive_seed(TEST_SEED, WS.PROPS_SEED_SALT)
+	var spawn := shape.find_spawn_point()
+	var full := 0
+	var kept := 0
+	var foreign := 0
+	var half := WS.PER_MILLE / 2
+	for z in range(floori(spawn.z) - 40, floori(spawn.z) + 40):
+		for x in range(floori(spawn.x) - 40, floori(spawn.x) + 40):
+			var all := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+			var some := SurfaceProps.plan_column(shape, edits, prop_seed, x, z, half)
+			if not all.is_empty():
+				full += 1
+			if not some.is_empty():
+				kept += 1
+				if all.is_empty() or some["kind"] != all["kind"] or some["transform"] != all["transform"]:
+					foreign += 1
+	check(full > 200 and foreign == 0, "densité : sous-ensemble du réglage plein (%d / %d)" % [kept, full])
+	check(absf(float(kept) / full - 0.5) < 0.08, "densité : environ la moitié (%d / %d)" % [kept, full])
+	# Les arbres habillés ne sont jamais éclaircis (leurs feuilles sont effacées).
+	var key := SurfaceProps.chunk_key(floori(spawn.x), floori(spawn.z))
+	var trees_same := true
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var k := key + Vector2i(dx, dz) * 2
+			var a := SurfaceProps.plan_chunk(shape, edits, prop_seed, k)
+			var c := SurfaceProps.plan_chunk(shape, edits, prop_seed, k, 1)
+			for kind: int in SurfaceProps.TREE_KINDS:
+				trees_same = trees_same and a.get(kind, PackedFloat32Array()) == c.get(kind, PackedFloat32Array())
+	check(trees_same, "densité : arbres habillés gardés")
 
 
 func _test_block_looks() -> void:
@@ -996,7 +1113,7 @@ func _test_ore_stones_and_icons() -> void:
 	var parallel := BlockIcons.build_images([Blocks.COAL_ORE, Blocks.LEAVES] as Array[int])
 	check(parallel[0].get_data() == coal.get_data() and parallel[1].get_data() == leaves.get_data(),
 		"icônes : calculées en parallèle = calculées une à une")
-	if WS.MIDPOLY_STYLE:
+	if VisualSettings.midpoly():
 		var sw := BlockSwatch.create(Blocks.BRICKS, Vector2(32, 32))
 		check(sw.get_icon() == BlockIcons.icon(Blocks.BRICKS) and sw.get_fill_color() == Blocks.swatch_color(Blocks.BRICKS),
 			"pastille : l'icône du bloc")
@@ -1006,7 +1123,7 @@ func _test_ore_stones_and_icons() -> void:
 
 
 func _test_midpoly_ambience() -> void:
-	if not WS.MIDPOLY_STYLE:
+	if not VisualSettings.midpoly():
 		return
 	# Eau à facettes : claire et transparente au bord, plus opaque au large,
 	# écume plus opaque que l'eau du bord ; la surface ne bouge pas (pas de houle).
@@ -1078,8 +1195,10 @@ func _test_midpoly_ambience() -> void:
 	var env := Environment.new()
 	var sun := DirectionalLight3D.new()
 	MidPolyStyle.apply_environment(env, sun)
-	check(env.tonemap_mode == Environment.TONE_MAPPER_ACES and env.ssao_enabled and env.glow_enabled,
-		"environnement : ACES, SSAO, lueur")
+	check(env.tonemap_mode == Environment.TONE_MAPPER_ACES
+		and env.ssao_enabled == (int(VisualSettings.get_value("ssao_quality")) >= 0)
+		and env.glow_enabled == VisualSettings.get_value("glow"),
+		"environnement : ACES, SSAO et lueur selon la qualité")
 	check(is_equal_approx(env.fog_aerial_perspective, WS.MIDPOLY_FOG_AERIAL)
 		and is_equal_approx(env.fog_sun_scatter, WS.MIDPOLY_FOG_SUN_SCATTER),
 		"brume éclairée par le soleil et teintée par le ciel")
@@ -3607,7 +3726,7 @@ func _test_solo_time() -> void:
 
 
 func _test_solo_surface_props() -> void:
-	if not (WS.MIDPOLY_STYLE and WS.MIDPOLY_PROPS):
+	if not VisualSettings.props_enabled():
 		return
 	var props: SurfaceProps = _game.surface_props
 	check(props != null, "éléments décoratifs actifs")
@@ -3632,6 +3751,32 @@ func _test_solo_surface_props() -> void:
 					or mmi.visibility_range_end_margin != 0.0:
 				faded_near += 1
 	check(near_blobs > 0 and faded_near == 0, "boules proches sans fondu (%d/%d)" % [faded_near, near_blobs])
+	# Ombres des éléments : en détail à moins de props_shadow_chunks carrés du
+	# joueur ; au-delà, celle de la boule simple (ombre seule), aucune pour
+	# les roseaux et les troncs à pans ; les boules lointaines ont toujours la leur.
+	var shadow_chunks: int = VisualSettings.get_value("props_shadow_chunks")
+	var here := SurfaceProps.chunk_key(floori(player.global_position.x), floori(player.global_position.z))
+	var far_mesh := PropMeshes.get_mesh(PropMeshes.Kind.LEAF_BLOB_FAR)
+	var counts := {"near": 0, "far": 0, "proxy": 0}
+	var shadow_wrong := 0
+	for mmi in props.find_children("*", "MultiMeshInstance3D", true, false):
+		var k: Vector2i = mmi.get_parent().get_meta("key")
+		var near := maxi(absi(k.x - here.x), absi(k.y - here.y)) <= shadow_chunks
+		var casts: bool = mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var expected := false
+		if mmi.has_meta("shadow_proxy"):
+			expected = not near
+			casts = mmi.visible and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			if casts:
+				counts["proxy"] += 1
+		elif SurfaceProps.SHADOW_KINDS.has(mmi.get_meta("kind")):
+			expected = near or mmi.multimesh.mesh == far_mesh
+			if casts:
+				counts["near" if near else "far"] += 1
+		if casts != expected:
+			shadow_wrong += 1
+	check(counts["near"] > 0 and counts["proxy"] > 0 and shadow_wrong == 0,
+		"ombres : détaillées près du joueur, simples au-delà (%s, %d erreurs)" % [counts, shadow_wrong])
 	# Une colonne avec un élément, à portée, hors de toute base.
 	var me := WS.SERVER_PEER_ID
 	var p := Vector3i(player.global_position.floor())
@@ -3709,7 +3854,7 @@ func _test_block_lights() -> void:
 		and lamp.light_color.is_equal_approx(def["color"]) and is_equal_approx(lamp.omni_range, def["range"])
 		and is_equal_approx(lamp.light_energy, def["energy"]) and not lamp.shadow_enabled,
 		"lumière au centre du bloc, couleur, portée et énergie de la lanterne, sans ombres")
-	if WS.MIDPOLY_STYLE:
+	if VisualSettings.midpoly() and VisualSettings.get_value("halo"):
 		check(lights.get_halo_count() == 1, "style mid-poly : la lanterne a son halo la nuit")
 	check(server.handle_break(me, start) == "", "lanterne cassée")
 	await _frames(2)

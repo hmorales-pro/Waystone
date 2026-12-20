@@ -43,7 +43,9 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
-	if WS.MIDPOLY_STYLE:
+	# Réglage de qualité (--qualite=…) : ombres du soleil, SSAO (les deux styles).
+	VisualSettings.apply_rendering($Sun)
+	if VisualSettings.midpoly():
 		_setup_midpoly()
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed)
@@ -319,7 +321,7 @@ func _setup_midpoly() -> void:
 	# Icônes de la barre, du sac et des recettes : calculées pendant le
 	# chargement, pas à la première ouverture (sinon un à-coup visible).
 	BlockIcons.warm_up()
-	if WS.MIDPOLY_PROPS:
+	if VisualSettings.props_enabled():
 		surface_props = SurfaceProps.new()
 		surface_props.name = "SurfaceProps"
 		surface_props.world = world
@@ -344,8 +346,9 @@ func _spawn_local_player(at: Vector3) -> void:
 	block_lights.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player
-	if WS.MIDPOLY_STYLE and WS.MIDPOLY_EDGES:
-		local_player.camera.add_child(MidPolyStyle.make_edge_overlay())
+	var edge_samples := VisualSettings.edge_samples()
+	if edge_samples > 0:
+		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
 	hud.nickname = Session.get_nickname()
 	hud.bases = bases
 	hud.home_base_getter = func() -> int: return home_base

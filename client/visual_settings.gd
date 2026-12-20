@@ -1,0 +1,124 @@
+class_name VisualSettings
+extends RefCounted
+## Style et qualité de l'affichage choisis au lancement (jalon 7) :
+##   godot --path . -- --style=blocs        ancien style cubique
+##   godot --path . -- --qualite=basse      réglage pour GPU modeste
+## Purement visuel : ni le serveur, ni la génération, ni les règles, ni le
+## réseau ne les lisent (deux joueurs de styles différents jouent ensemble).
+## Décidés une fois pour toute la partie (la bibliothèque de blocs est
+## construite une fois) : lus au premier appel, depuis les arguments.
+
+static var _known := false
+static var _midpoly := WS.MIDPOLY_STYLE
+static var _quality := WS.QUALITY_DEFAULT
+
+
+## Lit les arguments de lancement (après --) : {midpoly : bool, quality :
+## nom du réglage, warnings : messages pour les valeurs inconnues, ignorées}.
+## Fonction pure (testée).
+static func parse_args(args: PackedStringArray) -> Dictionary:
+	var out := {"midpoly": WS.MIDPOLY_STYLE, "quality": WS.QUALITY_DEFAULT, "warnings": PackedStringArray()}
+	for arg in args:
+		if arg.begins_with(WS.STYLE_ARG):
+			var style := arg.trim_prefix(WS.STYLE_ARG)
+			if style == WS.STYLE_BLOCKS:
+				out["midpoly"] = false
+			elif style == WS.STYLE_MIDPOLY:
+				out["midpoly"] = true
+			else:
+				out["warnings"].append("Style inconnu « %s » (%s ou %s) : ignoré." % [style, WS.STYLE_BLOCKS, WS.STYLE_MIDPOLY])
+		elif arg.begins_with(WS.QUALITY_ARG):
+			var quality := arg.trim_prefix(WS.QUALITY_ARG)
+			if WS.QUALITY_LEVELS.has(quality):
+				out["quality"] = quality
+			else:
+				out["warnings"].append("Qualité inconnue « %s » (%s) : ignorée." % [quality, ", ".join(WS.QUALITY_LEVELS)])
+	return out
+
+
+static func _ensure() -> void:
+	if _known:
+		return
+	_known = true
+	var parsed := parse_args(OS.get_cmdline_user_args())
+	_midpoly = parsed["midpoly"]
+	_quality = parsed["quality"]
+	for w: String in parsed["warnings"]:
+		push_warning(w)
+	var method := RenderingServer.get_current_rendering_method()
+	if _midpoly and not midpoly_supported(method):
+		push_warning("Style mid-poly : moteur de rendu « %s » non pris en charge, ancien style cubique à la place." % method)
+		_midpoly = false
+
+
+## Impose le style et la qualité (outils de mesure ; avant toute
+## construction de la bibliothèque de blocs).
+static func configure(midpoly: bool, quality: String) -> void:
+	_known = true
+	_midpoly = midpoly
+	_quality = quality if WS.QUALITY_LEVELS.has(quality) else WS.QUALITY_DEFAULT
+
+
+## Vrai si le style mid-poly est actif (faux : ancien style cubique).
+static func midpoly() -> bool:
+	_ensure()
+	return _midpoly
+
+
+## Vrai si les éléments décoratifs (herbes, boules de feuillage…) sont actifs.
+static func props_enabled() -> bool:
+	return midpoly() and WS.MIDPOLY_PROPS
+
+
+## Nom du réglage de qualité (WS.QUALITY_LEVELS).
+static func quality() -> String:
+	_ensure()
+	return _quality
+
+
+## Valeur `key` (WS.QUALITY_KEYS) du réglage de qualité actif.
+static func get_value(key: String) -> Variant:
+	return WS.QUALITY_PRESETS[quality()][key]
+
+
+## Vrai si le moteur de rendu `method` (RenderingServer.get_current_rendering_method)
+## fournit le tampon des normales lu par la passe des arêtes et la SSAO.
+static func screen_effects_supported(method: String) -> bool:
+	return method == WS.RENDERER_FORWARD_PLUS
+
+
+## Vrai si le style mid-poly s'affiche correctement avec le moteur de rendu
+## `method` (Forward+ ou Mobile ; pas Compatibility).
+static func midpoly_supported(method: String) -> bool:
+	return method != WS.RENDERER_COMPATIBILITY
+
+
+## Points lus par la passe des arêtes (0 : pas de passe). Hors Forward+, la
+## passe est sautée avec un avertissement (pas d'erreur).
+static func edge_samples() -> int:
+	if not midpoly() or not WS.MIDPOLY_EDGES:
+		return 0
+	var samples: int = get_value("edge_samples")
+	if samples > 0 and not screen_effects_supported(RenderingServer.get_current_rendering_method()):
+		push_warning("Arêtes du style mid-poly : moteur de rendu « %s » sans tampon des normales, passe sautée (Forward+ requis)."
+			% RenderingServer.get_current_rendering_method())
+		return 0
+	return samples
+
+
+## Réglages de rendu du réglage de qualité (les deux styles) : ombres du
+## soleil (portée, carte, douceur), occlusion ambiante d'écran.
+static func apply_rendering(sun: DirectionalLight3D) -> void:
+	if sun != null:
+		sun.directional_shadow_max_distance = get_value("sun_shadow_distance")
+	RenderingServer.directional_shadow_atlas_set_size(get_value("shadow_atlas"), true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(get_value("soft_shadow_quality"))
+	if ssao_enabled():
+		RenderingServer.environment_set_ssao_quality(get_value("ssao_quality"), WS.SSAO_HALF_SIZE,
+			WS.SSAO_ADAPTIVE_TARGET, WS.SSAO_BLUR_PASSES, WS.SSAO_FADEOUT_FROM, WS.SSAO_FADEOUT_TO)
+
+
+## Vrai si la SSAO est demandée et possible avec ce moteur de rendu.
+static func ssao_enabled() -> bool:
+	return int(get_value("ssao_quality")) >= 0 \
+		and screen_effects_supported(RenderingServer.get_current_rendering_method())

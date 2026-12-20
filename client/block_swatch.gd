@@ -4,7 +4,7 @@ extends Panel
 ## - Ancien style : la couleur du dessus (Blocks.swatch_color) bordée de
 ##   Blocks.swatch_border. La bordure distingue les blocs de teinte voisine
 ##   (lanterne et sable, feu de camp et totem, établi et terre).
-## - Style mid-poly (WS.MIDPOLY_STYLE) : l'icône du bloc (BlockIcons), un petit
+## - Style mid-poly (VisualSettings.midpoly()) : l'icône du bloc (BlockIcons), un petit
 ##   cube peint comme le bloc posé ; couleur et bordure restent connues (tests).
 
 const BORDER_PX := 3
@@ -33,7 +33,7 @@ func set_block(id: int) -> void:
 	if id != Blocks.AIR and Blocks.is_valid(id):
 		_fill = Blocks.swatch_color(id)
 		_border = Blocks.swatch_border(id)
-		if WS.MIDPOLY_STYLE:
+		if VisualSettings.midpoly():
 			_icon = BlockIcons.icon(id)
 	if _icon != null:
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())

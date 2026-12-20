@@ -15,6 +15,8 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 4. Premier transport : le radeau | fait : appeler son radeau sur l'eau, prendre la barre, naviguer, passagers, synchronisé en multi |
 | 5. Les bases | fait : totem, zone protégée, invités, point de réapparition, carte avec les bases |
 | 6. Boucle de jeu | fait : biomes et leurs ressources, arbres et charbon, barre de 9 cases et sac, artisanat, cycle jour/nuit et lumières |
+| 7. Style visuel mid-poly | fait : terrain peint par shaders, végétation et cailloux décoratifs, arbres arrondis, eau à facettes, ambiance chaude, blocs fabriqués à motif, réglages de qualité ([`docs/plan_jalon7.md`](docs/plan_jalon7.md)) |
+| 8. Animaux et combat | prochain |
 
 Ce qui existe :
 
@@ -31,7 +33,8 @@ Ce qui existe :
   | Plage et îlots | sable |
 
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).
-- Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp). Style couleurs unies (atlas généré par code, facile à remplacer par des textures 16 × 16).
+- Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp). Atlas généré par code.
+- Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
 - Joueur à la première personne avec collisions, saut, course, vol libre, nage.
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé. Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
 - Barre de 9 cases (touches 1 à 9, molette) : chaque nouveau bloc ramassé va dans la première case vide, une case épuisée garde son bloc (grisé) ; la case 9 est toujours le totem. Elle est sauvegardée avec le joueur.
@@ -84,6 +87,22 @@ Ce qui existe :
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |
 | Échap | pause : reprendre, ou sauvegarder et revenir au menu |
 
+## Options de lancement
+
+Après `--` sur la ligne de commande (elles peuvent se combiner) :
+
+| Option | Effet |
+|---|---|
+| `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` pour un GPU modeste (Mac ancien) : moins de végétation et moins loin, ni arêtes soulignées, ni occlusion d'écran, ni halo. `haute` : toute la végétation, ombres de tous les arbres |
+| `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
+| `--profil=nom` | pseudo et jeton séparés (deux joueurs sur la même machine) |
+
+```bash
+/Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse
+```
+
+Le style et la qualité ne concernent que l'affichage : deux joueurs avec des réglages différents jouent ensemble normalement. Détail des réglages et coûts mesurés : [`docs/plan_jalon7.md`](docs/plan_jalon7.md) (`tools/mesh_cost.gd` mesure les triangles par réglage).
+
 ## Installation sur Mac
 
 1. **Godot 4.8** (ou plus récent) :
@@ -116,7 +135,7 @@ Ce qui existe :
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_tests.sh
 ```
 
-Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), les modifications de blocs (encodage, sauvegarde, application par le générateur), l'inventaire, et lancent une vraie partie solo : atterrir, nager, casser et poser via le serveur, refus du serveur (trop loin, pas dans l'inventaire…), viser et casser à la souris, puis recharger le monde et retrouver ses modifications. Pour le radeau : refus (terre, trop loin, autre radeau trop près), prendre la barre, naviguer au clavier, tourner, s'arrêter sans barreur, s'échouer au bord, passager emporté, et radeau retrouvé après rechargement. Pour les bases : zones, droits (propriétaire, invités), refus expliqués, panneau, retour à la base (place libre près du totem), retrait du totem, carte (image du relief), sauvegarde et rechargement. Pour le jalon 6 : répartition des biomes et distance au point de départ, transitions sans falaise, arbres et charbon identiques entre le générateur et `block_at`, banc d'essai du générateur, barre de 9 cases et sac, recettes (refus, tout ou rien, établi à portée), cycle jour/nuit (durée de la nuit, continuité, soleil levé pour le plein jour et jamais sous l'horizon, relais du soleil et de la lune, horloge, heure sauvegardée, recalage du client, annonces) et lumières des blocs (posées, cassées, les plus proches, éteintes le jour, index des sources).
+Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), les modifications de blocs (encodage, sauvegarde, application par le générateur), l'inventaire, et lancent une vraie partie solo : atterrir, nager, casser et poser via le serveur, refus du serveur (trop loin, pas dans l'inventaire…), viser et casser à la souris, puis recharger le monde et retrouver ses modifications. Pour le radeau : refus (terre, trop loin, autre radeau trop près), prendre la barre, naviguer au clavier, tourner, s'arrêter sans barreur, s'échouer au bord, passager emporté, et radeau retrouvé après rechargement. Pour les bases : zones, droits (propriétaire, invités), refus expliqués, panneau, retour à la base (place libre près du totem), retrait du totem, carte (image du relief), sauvegarde et rechargement. Pour le jalon 6 : répartition des biomes et distance au point de départ, transitions sans falaise, arbres et charbon identiques entre le générateur et `block_at`, banc d'essai du générateur, barre de 9 cases et sac, recettes (refus, tout ou rien, établi à portée), cycle jour/nuit (durée de la nuit, continuité, soleil levé pour le plein jour et jamais sous l'horizon, relais du soleil et de la lune, horloge, heure sauvegardée, recalage du client, annonces) et lumières des blocs (posées, cassées, les plus proches, éteintes le jour, index des sources). Pour le jalon 7 : matériaux du style, apparences des blocs, pierres de minerai et icônes, éléments décoratifs déterministes, posés seulement sur un sol intact et retirés quand on casse dessous (aussi en partie solo), eau et ambiance de jour et de nuit, réglages de qualité (complets, ordonnés du moins au plus coûteux, cohérents), arguments `--style` et `--qualite`, passe des arêtes sautée hors Forward+ et ancien style en Compatibility, ombres des éléments détaillées près du joueur seulement. Les tests se lancent aussi avec un réglage : `godot --headless --path . -s tests/run_tests.gd -- --qualite=basse` (ou `--style=blocs`).
 
 Test réseau à deux processus (un hôte et un client sur la même machine) :
 
@@ -138,7 +157,7 @@ Captures d'écran automatiques (vue joueur, construction, autre joueur, radeau, 
 /Applications/Godot.app/Contents/MacOS/Godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures
 ```
 
-`--time=0.95` règle l'heure des captures de jour (en jours : 0 = minuit, 0,25 = lever, 0,5 = midi, 0,75 = coucher).
+`--time=0.95` règle l'heure des captures de jour (en jours : 0 = minuit, 0,25 = lever, 0,5 = midi, 0,75 = coucher). `--only=1_sol_vue_joueur,1m_nuit` ne prend que ces captures (le monde est préparé de la même façon). `--qualite=…` et `--style=…` s'appliquent aussi aux captures.
 Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous `WS.NIGHT_MIN_LUMINANCE` au crépuscule ou de nuit : la nuit doit rester lisible.
 
 ## Organisation
@@ -146,13 +165,14 @@ Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous `WS.NIG
 ```
 core/      constantes (WS), blocs, recettes, barre, cycle jour/nuit, session   partagé
 server/    serveur autoritaire, sauvegarde, radeaux, bases, heure du monde    serveur
-client/    joueur, interface, carte, sac, ciel, lumières des blocs            client
+client/    joueur, interface, carte, sac, ciel, lumières des blocs, style       client
+           mid-poly (client/midpoly/), réglages d'affichage
 world/     forme du monde (seed), générateur voxel, blocs      les deux
 vehicles/  structures mobiles : blocs hors terrain, radeau         client (simulation dans server/)
 scenes/    menu principal, partie
 tests/     tests automatiques
-tools/     scripts (tests, captures)
-docs/      cadrage
+tools/     scripts (tests, captures, coût des maillages)
+docs/      cadrage, plans des jalons
 ```
 
 ## Points d'attention
