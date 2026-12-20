@@ -4,7 +4,9 @@
 // - couleur : couleur des sommets, teintée comme le terrain (mêmes grandes
 //   taches de bruit) et par instance (INSTANCE_CUSTOM.rgb, a = luminosité) ;
 // - UV.x : souplesse au vent (0 au pied, 1 à la pointe) ;
-// - UV.y : 1 pour les pétales, qui prennent la couleur de l'instance.
+// - UV.y : 1 pour les pétales, qui prennent la couleur de l'instance ;
+// - COLOR.a : 1 pour la végétation (normales vers le haut, teinte des
+//   taches), 0 pour le bois des troncs (vraies normales, couleur gardée).
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
@@ -29,11 +31,12 @@ void vertex() {
 	vec2 wind = vec2(sin(TIME * sway_speed + phase), cos(TIME * sway_speed * 0.77 + phase * 1.7)) * sway_amount;
 	wp.xz += wind * UV.x * UV.x;
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
-	NORMAL = normalize(mix(NORMAL, (inverse(MODEL_MATRIX) * vec4(0.0, 1.0, 0.0, 0.0)).xyz, up_normal_blend));
+	float plant = COLOR.a;
+	NORMAL = normalize(mix(NORMAL, (inverse(MODEL_MATRIX) * vec4(0.0, 1.0, 0.0, 0.0)).xyz, up_normal_blend * plant));
 
 	float large = texture(variation_noise, origin.xz * large_scale + origin.y * large_scale * 0.5).r;
 	vec3 tint = mix(cool_tint, warm_tint, smoothstep(0.3, 0.7, large));
-	vec3 col = mix(COLOR.rgb, COLOR.rgb * tint * 2.0, hue_variation) * INSTANCE_CUSTOM.a;
+	vec3 col = mix(COLOR.rgb, COLOR.rgb * tint * 2.0, hue_variation * plant) * INSTANCE_CUSTOM.a;
 	COLOR.rgb = mix(col, INSTANCE_CUSTOM.rgb, UV.y);
 }
 

@@ -9,7 +9,8 @@ extends Node3D
 ## cherche dans l'index des sources des modifications du monde
 ## (ChunkEdits.find_lights_near), jamais dans le relief généré. Elles
 ## s'éteignent le jour. La mousse luisante n'a que son matériau émissif, pas
-## de lumière.
+## de lumière. En style mid-poly, les blocs qui brillent et éclairent
+## (lanterne, feu de camp) ont en plus un halo la nuit.
 
 @export var world: World
 @export var sky: SkyController
@@ -17,6 +18,10 @@ extends Node3D
 var player: Node3D
 
 var _lights: Array[OmniLight3D] = []
+## Halo de chaque lumière (style mid-poly), et s'il est allumé avec elle
+## (blocs qui brillent : pas le totem).
+var _halos: Array[MeshInstance3D] = []
+var _halo_on: Array[bool] = []
 ## Énergie de chaque lumière en pleine nuit (selon son bloc).
 var _base_energy: PackedFloat32Array = []
 ## Sources éclairées, dans l'ordre des lumières (les plus proches d'abord).
@@ -38,6 +43,11 @@ func _ready() -> void:
 		light.visible = false
 		add_child(light)
 		_lights.append(light)
+		if WS.MIDPOLY_STYLE:
+			var halo := MidPolyStyle.make_halo()
+			light.add_child(halo)
+			_halos.append(halo)
+			_halo_on.append(false)
 	_base_energy.resize(WS.MAX_BLOCK_LIGHTS)
 	if world != null:
 		world.block_changed.connect(_on_block_changed)
@@ -82,7 +92,10 @@ func refresh() -> void:
 		if i >= _sources.size():
 			light.visible = false
 			continue
-		var def := Blocks.light_of(world.edits.get_block(_sources[i]))
+		var id := world.edits.get_block(_sources[i])
+		var def := Blocks.light_of(id)
+		if i < _halo_on.size():
+			_halo_on[i] = Blocks.is_emissive(id)
 		light.position = Vector3(_sources[i]) + Vector3(0.5, 0.5, 0.5)
 		light.light_color = def["color"]
 		light.omni_range = def["range"]
@@ -100,6 +113,9 @@ func _update_energy() -> void:
 		_lights[i].visible = on
 		if on:
 			_lights[i].light_energy = _base_energy[i] * factor
+		if i < _halos.size():
+			MidPolyStyle.set_halo(_halos[i], _lights[i].light_color,
+				WS.HALO_STRENGTH * factor if on and _halo_on[i] else 0.0)
 
 
 func _hide_all() -> void:
@@ -110,6 +126,15 @@ func _hide_all() -> void:
 ## Sources éclairées (au plus WS.MAX_BLOCK_LIGHTS), les plus proches d'abord.
 func get_sources() -> Array[Vector3i]:
 	return _sources.duplicate()
+
+
+## Nombre de halos allumés en ce moment (style mid-poly).
+func get_halo_count() -> int:
+	var n := 0
+	for halo in _halos:
+		if halo.visible:
+			n += 1
+	return n
 
 
 ## Nombre de lumières allumées et visibles en ce moment.

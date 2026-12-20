@@ -5,6 +5,9 @@ extends SceneTree
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
 ## --time=0.95 fixe l'heure du monde (en jours : 0 = minuit, 0,5 = midi) de
 ## toutes les captures de jour ; le crépuscule et la nuit ont les leurs.
+## --only=1d_radeau,1m_nuit ne prend que ces captures (noms séparés par des
+## virgules) : le monde est préparé de la même façon (constructions, radeau,
+## base…), mais les attentes des autres captures sont sautées.
 
 const WORLD := "__captures"
 ## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles
@@ -25,10 +28,15 @@ const MUD_EYE_BACK := 3.0
 ## au-dessus de la barre de blocs.
 const MEASURE_TOP := 0.5
 const MEASURE_BOTTOM := 0.85
+## --only : images attendues à la place de celles d'une capture sautée (le
+## temps que le serveur local et l'affichage suivent).
+const SKIP_SETTLE_FRAMES := 5
 
 var _seed := 123456789
 var _out := "user://captures"
 var _time := DAY_TIME
+## Captures demandées par --only (vide : toutes).
+var _only := PackedStringArray()
 var _game: Node
 ## Vérifications échouées (le script se termine alors avec le code 1).
 var _failures := 0
@@ -42,6 +50,8 @@ func _initialize() -> void:
 			_seed = arg.trim_prefix("--seed=").to_int()
 		elif arg.begins_with("--out="):
 			_out = arg.trim_prefix("--out=")
+		elif arg.begins_with("--only="):
+			_only = arg.trim_prefix("--only=").split(",", false)
 		elif arg.begins_with("--time="):
 			_time = DayCycle.sanitize(arg.trim_prefix("--time=").to_float(), DAY_TIME)
 	_run.call_deferred()
@@ -61,7 +71,7 @@ func _run() -> void:
 	var cam: Camera3D = player.camera
 	while player.waiting_for_terrain:
 		await process_frame
-	await _settle(120)
+	await _settle_for(["1_sol_vue_joueur"], 120)
 	await _shot("1_sol_vue_joueur")
 
 	# Jalon 2 : construire un petit mur devant le joueur, en passant par le
@@ -81,7 +91,7 @@ func _run() -> void:
 	server.handle_break(me, base + forward + Vector3i(0, 1, 0)) # une fenêtre
 	player.head.rotation.x = -0.12
 	player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.STONE))
-	await _settle(90)
+	await _settle_for(["1b_construction"], 90)
 	await _shot("1b_construction")
 
 	# Jalon 3 : un autre joueur (simulé), en face, avec son pseudo.
@@ -90,7 +100,7 @@ func _run() -> void:
 	other_pos.y = game.world.shape.surface_height(floori(other_pos.x), floori(other_pos.z)) + 1
 	game.receive_player_joined(42, "Léa", [42, other_pos, PI / 2.0 + 0.3, 0.15]) # tournée vers nous
 	player.head.rotation.x = -0.1
-	await _settle(30)
+	await _settle_for(["1c_autre_joueur"], 30)
 	await _shot("1c_autre_joueur")
 	player.rotate_y(PI / 2.0)
 
@@ -102,7 +112,7 @@ func _run() -> void:
 		_place(server, player, water + Vector3(0, 4.5, 7.5))
 		server.handle_summon_raft(me, water, 0.0)
 		player.head.rotation.x = -0.45
-		await _settle(240)
+		await _settle_for(["1d_radeau"], 240)
 		await _shot("1d_radeau")
 		# À la barre : vue depuis le siège, consignes de pilotage affichées.
 		var raft: Raft = game.rafts.values()[0]
@@ -110,7 +120,7 @@ func _run() -> void:
 		_place(server, player, raft.seat_global_position())
 		server.handle_drive(me, raft.raft_id)
 		player.head.rotation.x = -0.3
-		await _settle(60)
+		await _settle_for(["1e_a_la_barre"], 60)
 		await _shot("1e_a_la_barre")
 		server.request_stop_driving.rpc_id(me)
 		await _settle(5)
@@ -139,14 +149,15 @@ func _run() -> void:
 	server.handle_place(me, totem, Blocks.TOTEM)
 	player.rotation.y = PI # regarde vers +Z
 	player.head.rotation.x = -0.08
-	await _settle(90)
+	await _settle_for(["1f_base"], 90)
 	await _shot("1f_base")
-	game.hud.set_map_visible(true)
-	while not game.hud.map_view.is_ready():
-		await process_frame
-	await _settle(10)
-	await _shot("1g_carte")
-	game.hud.set_map_visible(false)
+	if _wants(["1g_carte"]):
+		game.hud.set_map_visible(true)
+		while not game.hud.map_view.is_ready():
+			await process_frame
+		await _settle(10)
+		await _shot("1g_carte")
+		game.hud.set_map_visible(false)
 
 	# Jalon 6 : le sac (Tab), avec des ressources de plusieurs biomes ; la
 	# mousse luisante survolée dit où la trouver.
@@ -158,7 +169,7 @@ func _run() -> void:
 	player.interaction.select_slot(5)
 	game.hud.open_bag()
 	game.hud.bag_panel.hover(Blocks.GLOWMOSS)
-	await _settle(10)
+	await _settle_for(["1h_sac"], 10)
 	await _shot("1h_sac")
 	game.hud.bag_panel.close_bag()
 
@@ -180,14 +191,14 @@ func _run() -> void:
 	server.handle_place(me, bench + Vector3i.UP, Blocks.LANTERN)
 	player.interaction.select_slot(0)
 	game.hud.open_bag()
-	await _settle(10)
+	await _settle_for(["1i_fabrication"], 10)
 	await _shot("1i_fabrication")
 	game.hud.bag_panel.close_bag()
 	# Les blocs fabriqués, posés devant le totem, vus d'un peu plus loin.
 	player.flying = true
 	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 7) + 2.0, tz - 6.5))
 	player.head.rotation.x = -0.3
-	await _settle(60)
+	await _settle_for(["1j_blocs_fabriques", "1l_crepuscule", "1m_nuit"], 60)
 	await _shot("1j_blocs_fabriques")
 	# Les mêmes au crépuscule puis de nuit : le totem, le feu de camp et la
 	# lanterne éclairent, la nuit reste claire.
@@ -198,7 +209,7 @@ func _run() -> void:
 	_place(server, player, Vector3(tx + 40.5, shape.surface_height(tx + 40, tz) + 3.0, tz + 0.5))
 	await _settle(5)
 	game.hud.open_bag()
-	await _settle(10)
+	await _settle_for(["1k_fabrication_sans_etabli"], 10)
 	await _shot("1k_fabrication_sans_etabli")
 	game.hud.bag_panel.close_bag()
 	_place(server, player, here)
@@ -211,11 +222,11 @@ func _run() -> void:
 	player.interaction.set_physics_process(false)
 	player.global_position += Vector3(0, 40, 0)
 	player.head.rotation.x = -0.6
-	await _settle(240)
+	await _settle_for(["2_vue_aerienne"], 240)
 	await _shot("2_vue_aerienne")
 
 	player.rotate_y(PI)
-	await _settle(120)
+	await _settle_for(["3_vue_aerienne_retour"], 120)
 	await _shot("3_vue_aerienne_retour")
 
 	# Vers un bord du monde : océan profond, brume qui s'épaissit.
@@ -223,7 +234,7 @@ func _run() -> void:
 	player.global_position = Vector3(WS.EDGE_FALLOFF / 2.0, WS.SEA_LEVEL + 20, spawn.z)
 	player.rotation.y = PI / 2.0 # regarde vers -X (le bord)
 	player.head.rotation.x = -0.25
-	await _settle(400)
+	await _settle_for(["4_bord_du_monde"], 400)
 	await _shot("4_bord_du_monde")
 
 	# Jalon 6 : une vue par biome (le plus proche du point de départ), et un îlot.
@@ -235,47 +246,51 @@ func _run() -> void:
 		if target == Vector2i(-1, -1):
 			push_warning("biome %s introuvable" % Biomes.get_display_name(b))
 			continue
-		await _view(game, shape, target, 22.0 if b != Biomes.MOUNTAINS else 45.0)
-		await _shot("5_biome_%s" % Biomes.DEFS[b]["key"])
+		var biome_shot := "5_biome_%s" % Biomes.DEFS[b]["key"]
+		if _wants([biome_shot]):
+			await _view(game, shape, target, 22.0 if b != Biomes.MOUNTAINS else 45.0)
+			await _shot(biome_shot)
 	var islet := _find_biome(shape, spawn, func(col: Vector3i, c: float) -> bool:
 		return c < WS.COAST_START and col.x > WS.SEA_LEVEL + 2, 0)
-	if islet != Vector2i(-1, -1):
+	if islet != Vector2i(-1, -1) and _wants(["5_ilot"]):
 		await _view(game, shape, islet, 26.0)
 		await _shot("5_ilot")
 	# Le marais de nuit : la mousse luisante brille.
 	var marsh := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.z == Blocks.GLOWMOSS, 0)
-	if marsh != Vector2i(-1, -1):
+	if marsh != Vector2i(-1, -1) and _wants(["5_marais_nuit"]):
 		await _view(game, shape, marsh, 16.0)
 		await _shot("5_marais_nuit", NIGHT_TIME)
 	# La boue (le sol le plus sombre) de près, de jour, au crépuscule et de
 	# nuit : elle doit rester lisible (luminance au moins
 	# WS.NIGHT_MIN_LUMINANCE), crépuscule compris.
 	var mud: Variant = _find_mud_patch(shape, spawn)
-	if mud != null:
+	if mud != null and _wants(["5_boue_jour", "5_boue_crepuscule", "5_boue_nuit"]):
 		var m: Vector2i = mud
 		var mh := float(shape.surface_height(m.x, m.y))
 		var top := Vector3(m.x + 0.5, mh, m.y + 0.5)
 		await _look(game, top + Vector3(0, WS.PLAYER_EYE_HEIGHT + MUD_EYE_HEIGHT, MUD_EYE_BACK), top)
-		await _shot("5_boue_jour")
+		# Toujours prise (même avec --only) : elle met l'heure du jour avant
+		# celles du crépuscule et de la nuit, comme dans la série complète.
+		await _shot("5_boue_jour", -1.0, true)
 		print("  boue de jour : luminance %.3f" % _ground_luminance())
 		for dark: Array in [["5_boue_crepuscule", DUSK_TIME], ["5_boue_nuit", NIGHT_TIME]]:
-			await _shot(dark[0], dark[1])
+			await _shot(dark[0], dark[1], true)
 			var lum := _ground_luminance()
 			print("  %s : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
 			if lum < WS.NIGHT_MIN_LUMINANCE:
 				_failures += 1
 				push_error("%s trop sombre : luminance %.3f (minimum %.3f)" % [dark[0], lum, WS.NIGHT_MIN_LUMINANCE])
-	else:
+	elif mud == null:
 		push_warning("pas de boue près du point de départ")
 
 	# Jalon 6 : arbres de près, au-dessus des couronnes, et charbon sur une falaise.
 	var grove := _find_biome(shape, spawn, func(col: Vector3i, _c: float) -> bool: return col.y == Biomes.FOREST, 24)
-	if grove != Vector2i(-1, -1):
+	if grove != Vector2i(-1, -1) and _wants(["6_foret_arbres"]):
 		var gh := shape.surface_height(grove.x, grove.y)
 		var eye := Vector3(grove.x + 0.5, gh + WS.TREE_TRUNK_MAX + 5.0, grove.y + 14.5)
 		await _look(game, eye, Vector3(grove.x + 0.5, gh + 2.0, grove.y + 0.5))
 		await _shot("6_foret_arbres")
-	var coal: Variant = _find_coal_face(shape, spawn)
+	var coal: Variant = _find_coal_face(shape, spawn) if _wants(["6_montagne_charbon"]) else null
 	if coal != null:
 		var face: Vector3i = coal[0]
 		var dir: Vector3i = coal[1]
@@ -287,7 +302,7 @@ func _run() -> void:
 			eye.y += 1.0
 		await _look(game, eye, target)
 		await _shot("6_montagne_charbon")
-	else:
+	elif _wants(["6_montagne_charbon"]):
 		push_warning("pas de charbon visible près du point de départ")
 
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
@@ -446,8 +461,27 @@ func _settle(frames: int) -> void:
 		await process_frame
 
 
+## Vrai si l'une des captures `names` est demandée (toutes sans --only).
+func _wants(names: Array) -> bool:
+	if _only.is_empty():
+		return true
+	for n: String in names:
+		if _only.has(n):
+			return true
+	return false
+
+
+## Attend `frames` images si l'une des captures `names` est demandée, au plus
+## SKIP_SETTLE_FRAMES sinon (--only : on prépare le monde sans attendre).
+func _settle_for(names: Array, frames: int) -> void:
+	await _settle(frames if _wants(names) else mini(frames, SKIP_SETTLE_FRAMES))
+
+
 ## Capture d'écran à l'heure `t` (par défaut celle des captures de jour).
-func _shot(shot_name: String, t: float = -1.0) -> void:
+## Sautée si elle n'est pas demandée par --only, sauf `always` (mesures).
+func _shot(shot_name: String, t: float = -1.0, always: bool = false) -> void:
+	if not always and not _wants([shot_name]):
+		return
 	var wanted := t if t >= 0.0 else _time
 	var jump := absf(_game.sky.time - wanted) > WS.TIME_SNAP
 	_game.server.set_world_time(wanted)

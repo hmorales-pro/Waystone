@@ -25,6 +25,8 @@ uniform float ripple_strength;
 uniform float wet_scale;
 uniform float wet_threshold;
 uniform float wet_darken;
+// Boue : éclaircie (fraction), sinon illisible la nuit.
+uniform float mud_lighten;
 uniform float wet_roughness;
 uniform float bevel_width;
 uniform float bevel_tilt;
@@ -32,6 +34,8 @@ uniform float ao_strength;
 uniform float roughness_value;
 uniform float specular_value;
 uniform float emission_energy;
+// Saturation de la couleur (1 : celle de l'atlas ; moins : plus éteinte).
+uniform float saturation = 1.0;
 // Structures mobiles (radeau) : le motif suit le maillage, pas le monde.
 uniform bool use_model_space = false;
 #ifdef HIDE_NEAR
@@ -105,6 +109,7 @@ void fragment() {
 		sample_f = vec2(0.5);
 	}
 	vec3 base = texture(atlas, (tile + sample_f) / atlas_tiles).rgb;
+	base = mix(vec3(dot(base, vec3(0.299, 0.587, 0.114))), base, saturation);
 
 	// Variations de couleur : grandes taches (teinte chaude ou froide) et
 	// petites taches (clair / sombre), dans l'espace du monde.
@@ -134,6 +139,9 @@ void fragment() {
 
 	// Boue : flaques sombres et luisantes sur le dessus.
 	float wet = 0.0;
+	if (kind == KIND_MUD) {
+		col *= 1.0 + mud_lighten;
+	}
 	if (kind == KIND_MUD && n.y > 0.5) {
 		wet = smoothstep(wet_threshold, wet_threshold + 0.06, noise2(fc * wet_scale + vec2(0.53, 0.29)));
 		col *= 1.0 - wet * wet_darken;

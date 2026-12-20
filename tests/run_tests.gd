@@ -68,6 +68,7 @@ func _run() -> void:
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
 	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
+	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -774,6 +775,77 @@ func _test_midpoly_materials() -> void:
 	var crown := WS.TREE_CROWN_RADIUS * sqrt(2.0) + 1.0
 	check(WS.LEAF_HIDE_DISTANCE + crown <= WS.PROPS_RADIUS * WS.PROPS_CHUNK, "zone effacée < carrés calculés")
 	check(WS.LEAF_HIDE_DISTANCE < WS.PROPS_TREE_VISIBILITY, "boules visibles au-delà de la zone effacée")
+
+
+func _test_midpoly_ambience() -> void:
+	if not WS.MIDPOLY_STYLE:
+		return
+	# Eau à facettes : claire et transparente au bord, plus opaque au large,
+	# écume plus opaque que l'eau du bord ; la surface ne bouge pas (pas de houle).
+	var lib := BlockLibrary.get_shared_library()
+	var water := lib.models[Blocks.WATER].get_material_override(0) as ShaderMaterial
+	check(water != null and water.shader == MidPolyStyle.WATER_SHADER, "eau : shader à facettes")
+	check(WS.WATER_SHALLOW_COLOR.a < WS.WATER_DEEP_COLOR.a and WS.WATER_FOAM_ALPHA > WS.WATER_SHALLOW_COLOR.a,
+		"eau : transparente au bord, opaque au large, écume visible")
+	check(WS.WATER_SHALLOW_COLOR.get_luminance() > WS.WATER_DEEP_COLOR.get_luminance(), "eau : plus sombre au large")
+	check(WS.WATER_WAVE_DETAIL_WEIGHT > 0.0 and WS.WATER_WAVE_DETAIL_WEIGHT < 1.0, "eau : deux couches de facettes")
+	check(not water.shader.code.contains("VERTEX.y"), "eau : surface fixe (le radeau et la nage n'en dépendent pas)")
+	# Lueurs : la lanterne et le feu de camp ont leur matériau (halo la nuit),
+	# la mousse luisante le sien (éteinte, discrète le jour) ; le totem
+	# éclaire sans briller.
+	var moss := lib.models[Blocks.GLOWMOSS].get_material_override(0) as ShaderMaterial
+	var lantern := lib.models[Blocks.LANTERN].get_material_override(0) as ShaderMaterial
+	var fire := lib.models[Blocks.CAMPFIRE].get_material_override(0) as ShaderMaterial
+	check(moss != null and lantern != null and lantern == fire and lantern != moss, "lueurs : deux matériaux")
+	check(not MidPolyStyle.material_glows(lib.models[Blocks.TOTEM].get_material_override(0)), "le totem ne brille pas")
+	check(float(moss.get_shader_parameter("saturation")) < 1.0, "mousse luisante : couleur éteinte")
+	var mud := lib.models[Blocks.MUD].get_material_override(0) as ShaderMaterial
+	MidPolyStyle.set_night_factor(0.0)
+	var puddles_day := float(mud.get_shader_parameter("wet_darken"))
+	var moss_day := float(moss.get_shader_parameter("emission_energy"))
+	var lantern_day := float(lantern.get_shader_parameter("emission_energy"))
+	MidPolyStyle.set_night_factor(1.0)
+	var moss_night := float(moss.get_shader_parameter("emission_energy"))
+	var lantern_night := float(lantern.get_shader_parameter("emission_energy"))
+	check(float(mud.get_shader_parameter("wet_darken")) < puddles_day and float(mud.get_shader_parameter("mud_lighten")) > 0.0,
+		"boue : éclaircie, flaques moins sombres la nuit (lisible)")
+	check(moss_day > 0.0 and moss_day < moss_night and moss_night == WS.EMISSIVE_ENERGY,
+		"mousse : lueur discrète le jour, pleine la nuit")
+	check(lantern_day < lantern_night and lantern_night > moss_night, "lanterne : plus forte la nuit, plus que la mousse")
+	# Halo (allumé par BlockLights) : éteint à force nulle, ne s'étend pas au-delà
+	# de la portée des lumières.
+	var halo := MidPolyStyle.make_halo()
+	check(not halo.visible, "halo éteint au départ")
+	MidPolyStyle.set_halo(halo, Color.ORANGE, WS.HALO_STRENGTH)
+	check(halo.visible and halo.get_instance_shader_parameter("halo_color") == Color.ORANGE, "halo allumé, coloré")
+	halo.free()
+	check(WS.HALO_SIZE / 2.0 < Blocks.light_of(Blocks.LANTERN)["range"] and WS.HALO_STRENGTH <= 1.0, "halo discret")
+	MidPolyStyle.set_night_factor(0.0)
+	# Ambiance : jour chaud (ombres moins bleues), brume teintée, tonemapping filmique.
+	check(WS.MIDPOLY_DAY_AMBIENT_COLOR.r > WS.MIDPOLY_DAY_AMBIENT_COLOR.b, "ambiance de jour chaude")
+	check(WS.MIDPOLY_DAY_SKY_CONTRIBUTION < WS.DAY_SKY_CONTRIBUTION, "moins de bleu du ciel dans les ombres")
+	var env := Environment.new()
+	var sun := DirectionalLight3D.new()
+	MidPolyStyle.apply_environment(env, sun)
+	check(env.tonemap_mode == Environment.TONE_MAPPER_ACES and env.ssao_enabled and env.glow_enabled,
+		"environnement : ACES, SSAO, lueur")
+	check(is_equal_approx(env.fog_aerial_perspective, WS.MIDPOLY_FOG_AERIAL)
+		and is_equal_approx(env.fog_sun_scatter, WS.MIDPOLY_FOG_SUN_SCATTER),
+		"brume éclairée par le soleil et teintée par le ciel")
+	check(is_equal_approx(sun.shadow_blur, WS.MIDPOLY_SHADOW_BLUR) and WS.MIDPOLY_SHADOW_BLUR > 1.0, "ombres adoucies")
+	sun.free()
+	# Troncs : bois brun chaud (rouge > vert > bleu), vraies normales (alpha 0) ;
+	# l'herbe garde ses normales tournées vers le haut (alpha 1).
+	for kind: int in [PropMeshes.Kind.TRUNK, PropMeshes.Kind.TRUNK_BASE, PropMeshes.Kind.GRASS]:
+		var colors: PackedColorArray = PropMeshes.get_mesh(kind).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		var wood := kind != PropMeshes.Kind.GRASS
+		var ok := not colors.is_empty()
+		for c in colors:
+			if wood:
+				ok = ok and c.a == 0.0 and c.r > c.g and c.g > c.b
+			else:
+				ok = ok and c.a == 1.0
+		check(ok, "maillage %d : %s" % [kind, "bois brun, normales vraies" if wood else "végétation, normales vers le haut"])
 
 
 func _test_surface_props() -> void:
@@ -3298,6 +3370,17 @@ func _test_solo_surface_props() -> void:
 		await process_frame
 		waited += 1
 	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	# Boules de feuillage de près : sans fondu (une boule en fondu est
+	# transparente, les arêtes des troncs derrière apparaîtraient à travers).
+	var near_blobs := 0
+	var faded_near := 0
+	for mmi in props.find_children("*", "MultiMeshInstance3D", true, false):
+		if mmi.get_meta("kind") == PropMeshes.Kind.LEAF_BLOB and mmi.visibility_range_begin == 0.0:
+			near_blobs += 1
+			if mmi.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED \
+					or mmi.visibility_range_end_margin != 0.0:
+				faded_near += 1
+	check(near_blobs > 0 and faded_near == 0, "boules proches sans fondu (%d/%d)" % [faded_near, near_blobs])
 	# Une colonne avec un élément, à portée, hors de toute base.
 	var me := WS.SERVER_PEER_ID
 	var p := Vector3i(player.global_position.floor())
@@ -3375,6 +3458,8 @@ func _test_block_lights() -> void:
 		and lamp.light_color.is_equal_approx(def["color"]) and is_equal_approx(lamp.omni_range, def["range"])
 		and is_equal_approx(lamp.light_energy, def["energy"]) and not lamp.shadow_enabled,
 		"lumière au centre du bloc, couleur, portée et énergie de la lanterne, sans ombres")
+	if WS.MIDPOLY_STYLE:
+		check(lights.get_halo_count() == 1, "style mid-poly : la lanterne a son halo la nuit")
 	check(server.handle_break(me, start) == "", "lanterne cassée")
 	await _frames(2)
 	check(lights.get_sources().is_empty() and lights.get_visible_count() == 0, "lanterne cassée : plus de lumière")
@@ -3406,8 +3491,8 @@ func _test_block_lights() -> void:
 	# Le jour, elles s'éteignent.
 	server.set_world_time(floorf(server.world_time) + 1.5)
 	await _frames(2)
-	check(lights.get_visible_count() == 0 and lights.get_sources().size() == WS.MAX_BLOCK_LIGHTS,
-		"plein jour : lumières cachées (sources gardées)")
+	check(lights.get_visible_count() == 0 and lights.get_sources().size() == WS.MAX_BLOCK_LIGHTS
+		and lights.get_halo_count() == 0, "plein jour : lumières et halos cachés (sources gardées)")
 	server.set_world_time(floorf(server.world_time) + 0.8)
 	await _frames(2)
 	var dusk_energy := 0.0

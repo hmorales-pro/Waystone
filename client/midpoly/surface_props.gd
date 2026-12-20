@@ -170,8 +170,11 @@ func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 		elif TREE_KINDS.has(kind):
 			end = WS.PROPS_TREE_VISIBILITY
 		if kind == Kind.LEAF_BLOB:
-			# Niveau de détail : boules fines de près, simples au loin.
-			node.add_child(_make_instances(kind, kind, buffer, 0.0, WS.PROPS_LOD_DISTANCE))
+			# Niveau de détail : boules fines de près, simples au loin. Passage
+			# franc (sans fondu) : une boule en fondu est dessinée transparente,
+			# hors des tampons de profondeur et de normales, et les arêtes de ce
+			# qui est derrière (troncs) apparaîtraient à travers.
+			node.add_child(_make_instances(kind, kind, buffer, 0.0, WS.PROPS_LOD_DISTANCE, false))
 			node.add_child(_make_instances(kind, Kind.LEAF_BLOB_FAR, buffer, WS.PROPS_LOD_DISTANCE, end))
 		else:
 			node.add_child(_make_instances(kind, kind, buffer, 0.0, end))
@@ -179,8 +182,10 @@ func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 
 
 ## MultiMeshInstance3D des instances `buffer` de la sorte `kind`, dessinées
-## avec le maillage `mesh_kind` entre les distances `begin` et `end`.
-func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begin: float, end: float) -> MultiMeshInstance3D:
+## avec le maillage `mesh_kind` entre les distances `begin` et `end` (fondu
+## au-delà de `end` si `fade`, sinon passage franc).
+func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begin: float, end: float,
+		fade: bool = true) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
@@ -195,8 +200,10 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end
-	mmi.visibility_range_end_margin = WS.PROPS_CHUNK
-	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	# Sans fondu, pas de marge : le niveau de détail suivant commence pile à `end`.
+	mmi.visibility_range_end_margin = WS.PROPS_CHUNK if fade else 0.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if fade \
+		else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	return mmi
 
 

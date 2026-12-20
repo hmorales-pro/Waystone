@@ -520,6 +520,10 @@ const STYLE_WET_SCALE := 0.12
 const STYLE_WET_THRESHOLD := 0.55
 const STYLE_WET_DARKEN := 0.25
 const STYLE_WET_ROUGHNESS := 0.25
+## La nuit, les flaques reflètent le ciel : assombrissement (de nuit) nul.
+## Boue éclaircie (fraction) : lisible la nuit (voir NIGHT_MIN_LUMINANCE).
+const STYLE_WET_DARKEN_NIGHT := 0.0
+const STYLE_MUD_LIGHTEN := 0.12
 ## Biseau simulé des blocs construits : largeur (fraction du bloc) et pente.
 const STYLE_BEVEL_WIDTH := 0.12
 const STYLE_BEVEL_TILT := 0.8
@@ -528,27 +532,27 @@ const STYLE_AO_STRENGTH := 0.85
 const STYLE_ROUGHNESS := 0.92
 const STYLE_SPECULAR := 0.25
 
-## Eau : couleurs (rive, large, écume), opacités, épaisseur (blocs) où la
-## couleur atteint celle du large, largeur de l'écume (blocs).
-const WATER_SHALLOW_COLOR := Color("4fc4c0")
-const WATER_DEEP_COLOR := Color("1d4f8c")
-const WATER_FOAM_COLOR := Color("eaf6f5")
-const WATER_SHALLOW_ALPHA := 0.45
-const WATER_DEEP_ALPHA := 0.88
-const WATER_DEPTH_FADE := 6.0
+## Eau à facettes (greffée du prototype A) : couleurs avec opacité (rive,
+## large), écume, épaisseur d'eau (blocs) qui fait passer de l'une à l'autre
+## (exponentielle : 63 % du chemin à WATER_DEPTH_FADE blocs).
+const WATER_SHALLOW_COLOR := Color(0.30, 0.66, 0.72, 0.55)
+const WATER_DEEP_COLOR := Color(0.10, 0.30, 0.55, 0.88)
+const WATER_FOAM_COLOR := Color(0.93, 0.97, 1.0)
+const WATER_DEPTH_FADE := 4.0
+## Écume : épaisseur d'eau (blocs) sous laquelle elle apparaît, force (part de
+## sa couleur) et opacité.
 const WATER_FOAM_WIDTH := 0.35
-## Vaguelettes (normales) : échelle (répétitions par bloc), vitesse, force.
-const WATER_WAVE_SCALE := 0.06
-const WATER_WAVE_SPEED := 0.02
-const WATER_NORMAL_STRENGTH := 0.6
-## Relief des cartes de normales des vaguelettes (Image.bump_map_to_normal_map).
-const WATER_BUMP_SCALE := 6.0
-## Houle des faces du dessus : hauteur (blocs), échelle, vitesse.
-const WATER_SWELL_HEIGHT := 0.05
-const WATER_SWELL_SCALE := 0.35
-const WATER_SWELL_SPEED := 1.2
-const WATER_FRESNEL_POWER := 4.0
-const WATER_ROUGHNESS := 0.06
+const WATER_FOAM_STRENGTH := 0.8
+const WATER_FOAM_ALPHA := 0.92
+## Vagues à facettes : cellules par bloc, pente des facettes, vitesse de
+## glissement (cellules par seconde) ; seconde couche plus fine (échelle
+## relative, poids).
+const WATER_WAVE_SCALE := 0.18
+const WATER_WAVE_STRENGTH := 0.22
+const WATER_WAVE_SPEED := 0.35
+const WATER_WAVE_DETAIL_SCALE := 2.3
+const WATER_WAVE_DETAIL_WEIGHT := 0.4
+const WATER_ROUGHNESS := 0.08
 const WATER_SPECULAR := 0.6
 
 ## Arêtes à l'écran : largeur (blocs), plafond (pixels), éclaircissement des
@@ -575,9 +579,10 @@ const PROPS_BUILDS_PER_FRAME := 2
 const PROPS_SMALL_VISIBILITY := 40.0
 const PROPS_MEDIUM_VISIBILITY := 64.0
 const PROPS_TREE_VISIBILITY := 112.0
-## Au-delà de cette distance (blocs), les boules de feuillage passent à leur
-## version simple (20 faces au lieu de 80).
-const PROPS_LOD_DISTANCE := 32.0
+## Au-delà de cette distance (blocs, mesurée jusqu'au carré entier), les
+## boules de feuillage passent à leur version simple (20 faces au lieu de 80),
+## d'un coup : sans fondu (voir SurfaceProps._make_chunk_node).
+const PROPS_LOD_DISTANCE := 48.0
 ## Graine dérivée pour les éléments décoratifs (sel de WorldShape.derive_seed).
 const PROPS_SEED_SALT := 7001
 ## Densités (pour mille colonnes) par sol.
@@ -616,20 +621,43 @@ const PROPS_SPECULAR := 0.05
 const PROPS_BRIGHTNESS_MIN := 0.85
 const PROPS_BRIGHTNESS_MAX := 1.12
 
-## Lumière du style : couleur du soleil haut (chaude), occlusion ambiante
-## d'écran (rayon en blocs, intensité), lueur (seuil, intensité), exposition.
+## Lumière du style (ambiance chaude, greffée du prototype A) : couleur du
+## soleil haut (chaude), occlusion ambiante d'écran (rayon en blocs,
+## intensité), lueur (seuil HDR, intensité, part de toute l'image),
+## exposition, flou des ombres (plus doux).
 const MIDPOLY_SUN_HIGH_COLOR := Color("fff0d6")
 const MIDPOLY_SSAO_RADIUS := 1.2
 const MIDPOLY_SSAO_INTENSITY := 1.6
 const MIDPOLY_GLOW_THRESHOLD := 1.1
-const MIDPOLY_GLOW_INTENSITY := 0.35
+const MIDPOLY_GLOW_INTENSITY := 0.5
+const MIDPOLY_GLOW_BLOOM := 0.0
 const MIDPOLY_EXPOSURE := 0.95
-const MIDPOLY_SHADOW_BLUR := 1.5
+const MIDPOLY_SHADOW_BLUR := 2.0
 ## Lumière ambiante (ciel) renforcée : les ombres restent colorées, pas noires.
 const MIDPOLY_AMBIENT_FACTOR := 1.25
-## Ambiance de jour : couleur propre (chaude) et part du ciel (bleu) réduite.
-const MIDPOLY_DAY_AMBIENT_COLOR := Color("a39d8f")
-const MIDPOLY_DAY_SKY_CONTRIBUTION := 0.35
+## Ambiance de jour : couleur propre (chaude) et part du ciel (bleu) réduite :
+## les ombres ne virent pas au bleu.
+const MIDPOLY_DAY_AMBIENT_COLOR := Color("9c8a70")
+const MIDPOLY_DAY_SKY_CONTRIBUTION := 0.3
+## Brume (greffée du prototype B) : éclairée par le soleil quand on le regarde,
+## et teintée par le ciel au loin (perspective aérienne, 0 à 1).
+const MIDPOLY_FOG_SUN_SCATTER := 0.25
+const MIDPOLY_FOG_AERIAL := 0.35
+## Blocs qui brillent sans éclairer (mousse luisante) : couleur éteinte
+## (saturation, 1 : celle de l'atlas) et lueur de jour (la nuit :
+## EMISSIVE_ENERGY).
+const MIDPOLY_GLOW_SATURATION := 0.7
+const MIDPOLY_GLOW_DAY_ENERGY := 0.1
+## Blocs qui éclairent (lanterne, feu de camp) : émission de jour et de nuit.
+const MIDPOLY_LIGHT_DAY_ENERGY := 0.3
+const MIDPOLY_LIGHT_NIGHT_ENERGY := 0.6
+## Leur halo la nuit (idée du prototype B, client/midpoly/halo.gdshader) :
+## diamètre (blocs), avancée vers la caméra (blocs, pour sortir du bloc),
+## courbe de décroissance, force en pleine nuit (suit la lumière du bloc).
+const HALO_SIZE := 3.0
+const HALO_FORWARD := 0.9
+const HALO_FALLOFF := 2.2
+const HALO_STRENGTH := 0.55
 
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2

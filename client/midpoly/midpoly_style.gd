@@ -11,6 +11,7 @@ const LEAVES_SHADER := preload("res://client/midpoly/terrain_leaves.gdshader")
 const WATER_SHADER := preload("res://client/midpoly/water.gdshader")
 const PROPS_SHADER := preload("res://client/midpoly/props.gdshader")
 const EDGE_SHADER := preload("res://client/midpoly/edge_overlay.gdshader")
+const HALO_SHADER := preload("res://client/midpoly/halo.gdshader")
 
 ## Sortes de tuiles (canal b de la texture des paramètres, voir terrain.gdshader).
 const KIND_PLAIN := 0
@@ -36,11 +37,14 @@ const BEVEL_BUILT := 1.0
 const BEVEL_NATURAL_LIGHT := 0.3
 
 static var _noise_texture: Texture2D
-static var _wave_textures: Array[Texture2D] = []
 static var _props_material: ShaderMaterial
+static var _halo_material: ShaderMaterial
 ## Matériau du feuillage (effacé près du joueur), si les éléments décoratifs
 ## sont actifs : SurfaceProps y règle le centre de la zone effacée.
 static var leaves_material: ShaderMaterial
+## Paramètres qui suivent le jour et la nuit : [matériau, paramètre, valeur
+## de jour, valeur de nuit] (voir set_night_factor).
+static var _night_params: Array = []
 
 
 ## Texture de bruit partagée, sans couture, calculée tout de suite (pas de
@@ -56,22 +60,6 @@ static func noise_texture() -> Texture2D:
 		img.generate_mipmaps()
 		_noise_texture = ImageTexture.create_from_image(img)
 	return _noise_texture
-
-
-## Deux cartes de normales de vaguelettes (graines différentes).
-static func wave_textures() -> Array[Texture2D]:
-	if _wave_textures.is_empty():
-		for i in 2:
-			var noise := FastNoiseLite.new()
-			noise.seed = WS.STYLE_NOISE_SEED + 1 + i
-			noise.frequency = WS.STYLE_NOISE_FREQUENCY * 2.0
-			noise.fractal_octaves = WS.STYLE_NOISE_OCTAVES
-			var img := noise.get_seamless_image(WS.STYLE_NOISE_SIZE, WS.STYLE_NOISE_SIZE)
-			img.convert(Image.FORMAT_RGBA8)
-			img.bump_map_to_normal_map(WS.WATER_BUMP_SCALE)
-			img.generate_mipmaps()
-			_wave_textures.append(ImageTexture.create_from_image(img))
-	return _wave_textures
 
 
 ## Paramètres par tuile de l'atlas (une texel par tuile), lus par terrain.gdshader.
@@ -106,10 +94,11 @@ static func _params(patterned: bool, bevel: float, kind: int, variation: float) 
 	return Color(1.0 if patterned else 0.0, bevel, kind / 255.0, variation)
 
 
-## Matériau des blocs opaques (emissive : brille la nuit, comme l'ancien
-## matériau émissif ; model_space : motif attaché au maillage, pour le radeau).
-static func terrain_material(atlas: Texture2D, params: Texture2D, emissive: bool, model_space: bool,
-		leaves: bool = false) -> ShaderMaterial:
+## Matériau des blocs opaques (emission : énergie d'émission, 0 pour un bloc
+## qui ne brille pas ; model_space : motif attaché au maillage, pour le
+## radeau ; saturation : 1 pour la couleur de l'atlas, moins pour l'éteindre).
+static func terrain_material(atlas: Texture2D, params: Texture2D, emission: float, model_space: bool,
+		leaves: bool = false, saturation: float = 1.0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = LEAVES_SHADER if leaves else TERRAIN_SHADER
 	if leaves:
@@ -140,15 +129,44 @@ static func terrain_material(atlas: Texture2D, params: Texture2D, emissive: bool
 	mat.set_shader_parameter("wet_scale", WS.STYLE_WET_SCALE)
 	mat.set_shader_parameter("wet_threshold", WS.STYLE_WET_THRESHOLD)
 	mat.set_shader_parameter("wet_darken", WS.STYLE_WET_DARKEN)
+	# La nuit, les flaques reflètent le ciel : plus d'assombrissement.
+	_night_params.append([mat, "wet_darken", WS.STYLE_WET_DARKEN, WS.STYLE_WET_DARKEN_NIGHT])
+	mat.set_shader_parameter("mud_lighten", WS.STYLE_MUD_LIGHTEN)
 	mat.set_shader_parameter("wet_roughness", WS.STYLE_WET_ROUGHNESS)
 	mat.set_shader_parameter("bevel_width", WS.STYLE_BEVEL_WIDTH)
 	mat.set_shader_parameter("bevel_tilt", WS.STYLE_BEVEL_TILT)
 	mat.set_shader_parameter("ao_strength", WS.STYLE_AO_STRENGTH)
 	mat.set_shader_parameter("roughness_value", WS.STYLE_ROUGHNESS)
 	mat.set_shader_parameter("specular_value", WS.STYLE_SPECULAR)
-	mat.set_shader_parameter("emission_energy", WS.EMISSIVE_ENERGY if emissive else 0.0)
+	mat.set_shader_parameter("emission_energy", emission)
+	mat.set_shader_parameter("saturation", saturation)
 	mat.set_shader_parameter("use_model_space", model_space)
 	return mat
+
+
+## Matériau des blocs qui brillent sans éclairer (mousse luisante) : couleur
+## un peu éteinte, lueur discrète le jour, pleine la nuit.
+static func glow_material(atlas: Texture2D, params: Texture2D) -> ShaderMaterial:
+	var mat := terrain_material(atlas, params, WS.EMISSIVE_ENERGY, false, false, WS.MIDPOLY_GLOW_SATURATION)
+	_night_params.append([mat, "emission_energy", WS.MIDPOLY_GLOW_DAY_ENERGY, WS.EMISSIVE_ENERGY])
+	return mat
+
+
+## Matériau des blocs qui éclairent (lanterne, feu de camp) : émission plus
+## forte la nuit (leur halo, lui, est posé par BlockLights : make_halo).
+static func light_block_material(atlas: Texture2D, params: Texture2D) -> ShaderMaterial:
+	var mat := terrain_material(atlas, params, WS.MIDPOLY_LIGHT_NIGHT_ENERGY, false)
+	_night_params.append([mat, "emission_energy", WS.MIDPOLY_LIGHT_DAY_ENERGY, WS.MIDPOLY_LIGHT_NIGHT_ENERGY])
+	return mat
+
+
+## Réglages qui suivent l'heure (night : 0 de jour, 1 de nuit, voir
+## DayCycle.night_factor) : lueur des blocs lumineux, flaques de boue.
+## Appelé par SkyController.
+static func set_night_factor(night: float) -> void:
+	for entry: Array in _night_params:
+		(entry[0] as ShaderMaterial).set_shader_parameter(entry[1],
+			lerpf(entry[2], entry[3], clampf(night, 0.0, 1.0)))
 
 
 ## Vrai si le matériau (ancien ou mid-poly) brille dans le noir.
@@ -169,31 +187,29 @@ static func model_space_copy(mat: Material) -> Material:
 		copy.set_shader_parameter("use_model_space", true)
 		if copy.shader == LEAVES_SHADER:
 			copy.shader = TERRAIN_SHADER # pas d'effacement sur un radeau
+		for entry: Array in _night_params.duplicate():
+			if entry[0] == mat: # la copie suit aussi le jour et la nuit
+				_night_params.append([copy, entry[1], entry[2], entry[3]])
 		return copy
 	return mat
 
 
+## Eau à facettes (voir water.gdshader).
 static func water_material() -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = WATER_SHADER
-	var waves := wave_textures()
-	mat.set_shader_parameter("wave_normal_a", waves[0])
-	mat.set_shader_parameter("wave_normal_b", waves[1])
-	mat.set_shader_parameter("variation_noise", noise_texture())
 	mat.set_shader_parameter("shallow_color", WS.WATER_SHALLOW_COLOR)
 	mat.set_shader_parameter("deep_color", WS.WATER_DEEP_COLOR)
 	mat.set_shader_parameter("foam_color", WS.WATER_FOAM_COLOR)
-	mat.set_shader_parameter("shallow_alpha", WS.WATER_SHALLOW_ALPHA)
-	mat.set_shader_parameter("deep_alpha", WS.WATER_DEEP_ALPHA)
 	mat.set_shader_parameter("depth_fade", WS.WATER_DEPTH_FADE)
 	mat.set_shader_parameter("foam_width", WS.WATER_FOAM_WIDTH)
+	mat.set_shader_parameter("foam_strength", WS.WATER_FOAM_STRENGTH)
+	mat.set_shader_parameter("foam_alpha", WS.WATER_FOAM_ALPHA)
 	mat.set_shader_parameter("wave_scale", WS.WATER_WAVE_SCALE)
+	mat.set_shader_parameter("wave_strength", WS.WATER_WAVE_STRENGTH)
 	mat.set_shader_parameter("wave_speed", WS.WATER_WAVE_SPEED)
-	mat.set_shader_parameter("normal_strength", WS.WATER_NORMAL_STRENGTH)
-	mat.set_shader_parameter("swell_height", WS.WATER_SWELL_HEIGHT)
-	mat.set_shader_parameter("swell_scale", WS.WATER_SWELL_SCALE)
-	mat.set_shader_parameter("swell_speed", WS.WATER_SWELL_SPEED)
-	mat.set_shader_parameter("fresnel_power", WS.WATER_FRESNEL_POWER)
+	mat.set_shader_parameter("wave_detail_scale", WS.WATER_WAVE_DETAIL_SCALE)
+	mat.set_shader_parameter("wave_detail_weight", WS.WATER_WAVE_DETAIL_WEIGHT)
 	mat.set_shader_parameter("roughness_value", WS.WATER_ROUGHNESS)
 	mat.set_shader_parameter("specular_value", WS.WATER_SPECULAR)
 	return mat
@@ -217,6 +233,34 @@ static func props_material() -> ShaderMaterial:
 		mat.set_shader_parameter("up_normal_blend", WS.PROPS_UP_NORMAL_BLEND)
 		_props_material = mat
 	return _props_material
+
+
+## Halo d'un bloc qui éclaire (voir halo.gdshader), éteint : BlockLights
+## règle sa couleur et sa force (set_halo).
+static func make_halo() -> MeshInstance3D:
+	if _halo_material == null:
+		_halo_material = ShaderMaterial.new()
+		_halo_material.shader = HALO_SHADER
+		_halo_material.set_shader_parameter("halo_size", WS.HALO_SIZE)
+		_halo_material.set_shader_parameter("halo_forward", WS.HALO_FORWARD)
+		_halo_material.set_shader_parameter("halo_falloff", WS.HALO_FALLOFF)
+	var quad := QuadMesh.new()
+	quad.material = _halo_material
+	var mi := MeshInstance3D.new()
+	mi.name = "Halo"
+	mi.mesh = quad
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Le disque est dessiné autour du centre, face à la caméra, plus grand que le quad.
+	mi.extra_cull_margin = WS.HALO_SIZE + WS.HALO_FORWARD
+	set_halo(mi, Color.WHITE, 0.0)
+	return mi
+
+
+## Couleur et force (0 : éteint) d'un halo.
+static func set_halo(halo: MeshInstance3D, color: Color, strength: float) -> void:
+	halo.set_instance_shader_parameter("halo_color", color)
+	halo.set_instance_shader_parameter("halo_strength", strength)
+	halo.visible = strength > 0.0
 
 
 ## Quad plein écran (enfant de la caméra) qui souligne les arêtes du relief.
@@ -245,14 +289,22 @@ static func make_edge_overlay() -> MeshInstance3D:
 	return mi
 
 
-## Réglages de lumière du style : occlusion d'écran, lueur, ombres douces.
+## Réglages de lumière du style (une fois, au départ) : occlusion d'écran,
+## tonemapping filmique, lueur des zones très claires, ombres adoucies,
+## brume éclairée par le soleil et teintée par le ciel. Le cycle jour/nuit
+## (SkyController) règle ensuite le ciel, l'ambiance, la couleur du soleil et
+## celle de la brume, pas ces réglages-là.
 static func apply_environment(env: Environment, sun: DirectionalLight3D) -> void:
 	env.ssao_enabled = true
 	env.ssao_radius = WS.MIDPOLY_SSAO_RADIUS
 	env.ssao_intensity = WS.MIDPOLY_SSAO_INTENSITY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = WS.MIDPOLY_EXPOSURE
 	env.glow_enabled = true
 	env.glow_hdr_threshold = WS.MIDPOLY_GLOW_THRESHOLD
 	env.glow_intensity = WS.MIDPOLY_GLOW_INTENSITY
-	env.tonemap_exposure = WS.MIDPOLY_EXPOSURE
+	env.glow_bloom = WS.MIDPOLY_GLOW_BLOOM
+	env.fog_sun_scatter = WS.MIDPOLY_FOG_SUN_SCATTER
+	env.fog_aerial_perspective = WS.MIDPOLY_FOG_AERIAL
 	if sun != null:
 		sun.shadow_blur = WS.MIDPOLY_SHADOW_BLUR

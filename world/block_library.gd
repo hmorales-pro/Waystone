@@ -88,26 +88,31 @@ static func build_library() -> VoxelBlockyLibrary:
 	var transparent := _make_material(atlas, true)
 	var opaque: Material
 	var emissive: Material
+	var light: Material
 	var water: Material = transparent
 	var leaves: Material = null
 	if WS.MIDPOLY_STYLE:
 		# Style mid-poly (jalon 7) : mêmes tuiles, autre peinture.
 		var params := ImageTexture.create_from_image(MidPolyStyle.build_tile_params())
-		opaque = MidPolyStyle.terrain_material(atlas, params, false, false)
-		emissive = MidPolyStyle.terrain_material(atlas, params, true, false)
+		opaque = MidPolyStyle.terrain_material(atlas, params, 0.0, false)
+		emissive = MidPolyStyle.glow_material(atlas, params)
+		light = MidPolyStyle.light_block_material(atlas, params)
 		water = MidPolyStyle.water_material()
 		if WS.MIDPOLY_PROPS:
 			# Feuillage effacé près du joueur (des boules de feuillage le remplacent).
-			leaves = MidPolyStyle.terrain_material(atlas, params, false, false, true)
+			leaves = MidPolyStyle.terrain_material(atlas, params, 0.0, false, true)
 	else:
 		opaque = _make_material(atlas, false)
 		emissive = _make_emissive_material(opaque, atlas)
+		light = emissive
 
 	var lib := VoxelBlockyLibrary.new()
 	var models: Array[VoxelBlockyModel] = []
 	for id in Blocks.COUNT:
 		var own_opaque: Material = leaves if id == Blocks.LEAVES and leaves != null else opaque
-		models.append(_make_model(id, own_opaque, transparent if id != Blocks.WATER else water, emissive))
+		# Blocs qui éclairent (lanterne, feu de camp) : leur propre matériau (halo).
+		var own_emissive := light if not Blocks.light_of(id).is_empty() else emissive
+		models.append(_make_model(id, own_opaque, transparent if id != Blocks.WATER else water, own_emissive))
 	lib.models = models
 	lib.bake()
 	return lib

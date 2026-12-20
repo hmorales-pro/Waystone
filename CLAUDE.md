@@ -23,7 +23,7 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 
 ## Commandes
 - Tests : `tools/run_tests.sh` (variable `GODOT` pour le chemin du binaire)
-- Captures d'écran : `godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures`
+- Captures d'écran : `godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures` (`--only=1d_radeau,1m_nuit` : seulement ces captures, monde préparé pareil)
 - Jouer : `godot --path .`
 
 ## Jalon en cours

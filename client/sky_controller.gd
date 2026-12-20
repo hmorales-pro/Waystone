@@ -110,6 +110,9 @@ func _apply_environment(env: Environment) -> void:
 	var day_sky := WS.MIDPOLY_DAY_SKY_CONTRIBUTION if WS.MIDPOLY_STYLE else WS.DAY_SKY_CONTRIBUTION
 	env.ambient_light_color = day_color.lerp(WS.NIGHT_AMBIENT_COLOR, night)
 	env.ambient_light_sky_contribution = lerpf(day_sky, WS.NIGHT_SKY_CONTRIBUTION, night)
+	if WS.MIDPOLY_STYLE:
+		# Lueur des blocs lumineux : discrète le jour, pleine la nuit.
+		MidPolyStyle.set_night_factor(night)
 
 
 ## Renfort de la lumière ambiante (style mid-poly, jalon 7 ; 1 sinon).

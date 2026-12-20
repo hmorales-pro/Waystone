@@ -6,7 +6,10 @@ extends RefCounted
 ## Conventions (lues par props.gdshader) :
 ## - couleur des sommets : couleur de base ;
 ## - UV.x : souplesse au vent (0 au pied, 1 en haut) ;
-## - UV.y : 1 pour les pétales et chapeaux (couleur de l'instance).
+## - UV.y : 1 pour les pétales et chapeaux (couleur de l'instance) ;
+## - alpha des sommets : 1 pour la végétation et les cailloux (normales
+##   tournées vers le haut, teinte des grandes taches), 0 pour le bois des
+##   troncs (vraies normales, couleur gardée : brun chaud de jour comme de nuit).
 ## Origine du maillage : au ras du sol, au centre de l'élément.
 
 enum Kind { GRASS, FLOWER, FERN, REED, ROCK, PEBBLES, MUSHROOM, LEAF_BLOB, TRUNK, TRUNK_BASE, LEAF_BLOB_FAR }
@@ -71,8 +74,9 @@ const TRUNK_SIDES := 8
 const TRUNK_RADIUS := 0.74
 const TRUNK_FLARE_RADIUS := 0.98
 const TRUNK_FLARE_HEIGHT := 0.45
-const TRUNK_COLOR := Color("5e4128")
-const TRUNK_DARK := 0.22
+# Couleur du bois (alpha 0 : voir plus haut), assombrissement d'un pan sur deux.
+const TRUNK_COLOR := Color(0.37, 0.22, 0.10, 0.0)
+const TRUNK_DARK := 0.18
 
 static var _cache := {}
 
@@ -354,7 +358,7 @@ static func _trunk(st: SurfaceTool, r0: float, r1: float, y0: float, y1: float) 
 		var a1 := TAU * (i + 1) / TRUNK_SIDES
 		var d0 := Vector3(cos(a0), 0.0, sin(a0))
 		var d1 := Vector3(cos(a1), 0.0, sin(a1))
-		var col := TRUNK_COLOR.darkened(TRUNK_DARK * float(i % 2))
+		var col := TRUNK_COLOR.darkened(TRUNK_DARK * float(i % 2)) # garde l'alpha
 		var low := col.darkened(TRUNK_DARK * 0.5)
 		_solid_tri(st, d0 * r0 + Vector3.UP * y0, d1 * r1 + Vector3.UP * y1, d0 * r1 + Vector3.UP * y1, low, col, col)
 		_solid_tri(st, d0 * r0 + Vector3.UP * y0, d1 * r0 + Vector3.UP * y0, d1 * r1 + Vector3.UP * y1, low, low, col)
