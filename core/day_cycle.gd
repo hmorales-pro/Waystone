@@ -9,6 +9,10 @@ extends RefCounted
 
 const HOURS_PER_DAY := 24
 const MINUTES_PER_HOUR := 60
+## Pas de la recherche de la tombée de la nuit (précision 2^-40 jour).
+const NIGHTFALL_SEARCH_STEPS := 40
+
+static var _nightfall_phase := -1.0
 
 
 ## Moment de la journée, de 0 à 1 : 0 = minuit, 0,25 = lever, 0,5 = midi,
@@ -126,6 +130,32 @@ static func dawn_crossed(t_prev: float, t_now: float) -> bool:
 	if not (t_now > t_prev):
 		return false
 	return floorf(t_now - WS.DAWN_PHASE) > floorf(t_prev - WS.DAWN_PHASE)
+
+
+## Phase de la tombée de la nuit : le niveau de jour passe sous
+## WS.DAWN_DAYLIGHT en descendant (entre midi et minuit). Calculée une fois.
+static func nightfall_phase() -> float:
+	if _nightfall_phase < 0.0:
+		var lo := 0.5
+		var hi := 1.0
+		for i in NIGHTFALL_SEARCH_STEPS:
+			var mid := (lo + hi) / 2.0
+			if daylight(mid) >= WS.DAWN_DAYLIGHT:
+				lo = mid
+			else:
+				hi = mid
+		_nightfall_phase = hi
+	return _nightfall_phase
+
+
+## Vrai si la nuit est tombée (nightfall_phase) entre `t_prev` (exclu) et
+## `t_now` (inclus) : une seule fois même après un saut de plusieurs jours,
+## jamais si l'heure recule (comme dawn_crossed).
+static func nightfall_crossed(t_prev: float, t_now: float) -> bool:
+	if not (t_now > t_prev):
+		return false
+	var p := nightfall_phase()
+	return floorf(t_now - p) > floorf(t_prev - p)
 
 
 ## Heure valide lue d'une sauvegarde ou reçue du réseau : un nombre fini et

@@ -1,0 +1,257 @@
+class_name JournalKeeper
+extends Node
+## Le carnet de route (jalon 8), tenu par le serveur seul : nœud enfant de
+## GameServer, qui l'appelle à chaque événement accepté (voir le tableau du
+## plan, docs/plan_jalon8.md §5.3). Logique pure dans core/journal.gd.
+##
+## - Chaque joueur a son carnet (ServerPlayer.journal, dans players/<clé>.json).
+## - Le monde garde « découvert d'abord par… » (WorldSave.discoveries, dans
+##   world.json) et « had_guests » (un second pseudo est entré).
+## - Chaque nouvelle entrée est envoyée au joueur (receive_journal_entry) ;
+##   la première découverte du monde, à tous (receive_discovery).
+## - La contrée sous chaque joueur est relevée au plus une fois par
+##   WS.JOURNAL_SAMPLE_INTERVAL, et notée quand elle reste la même pendant
+##   WS.JOURNAL_REGION_DWELL.
+
+## Émis à chaque nouvelle entrée (`first` : première découverte du monde).
+signal noted(peer_id: int, category: String, key: String, first: bool)
+
+var server: GameServer
+## Relevés de contrée faits depuis le démarrage (tests : au plus un par
+## intervalle et par joueur).
+var samples_taken := 0
+## peer_id -> RegionWatch.
+var _watches := {}
+
+
+## Relevé de la contrée d'un joueur : temps depuis le dernier relevé,
+## contrée vue au dernier relevé, et depuis combien de temps (s).
+class RegionWatch:
+	var timer := 0.0
+	var candidate := ""
+	var dwell := 0.0
+
+
+func _day() -> int:
+	return DayCycle.day_number(server.world_time)
+
+
+# --- Arrivée et départ -------------------------------------------------------------------
+
+## Un joueur entre (sa sauvegarde est chargée, il est dans server.players,
+## world_info pas encore envoyé : ce qui est noté ici lui arrive avec).
+## Joueur d'avant le carnet : son carnet est repris de ce qu'il a déjà.
+## Puis le jour de voyage est compté, et « had_guests » mis à jour.
+func player_joined(p: ServerPlayer) -> void:
+	_watches[p.peer_id] = RegionWatch.new()
+	if p.journal_missing:
+		migrate_veteran(p)
+		p.journal_missing = false
+	count_day(p, false)
+	_check_guests(p)
+
+
+func player_left(peer_id: int) -> void:
+	_watches.erase(peer_id)
+
+
+## Joueur d'avant le carnet (sauvegarde sans « journal », avec une
+## position) : matières de son inventaire, base fondée s'il en possède une,
+## contrée où il se trouve ; plus de pistes. Aucune découverte n'est
+## réclamée (elles commencent à la mise à jour), rien n'est annoncé.
+func migrate_veteran(p: ServerPlayer) -> void:
+	var day := _day()
+	var entry := {Journal.ENTRY_DAY: day}
+	var held := p.inventory.to_network()
+	for id_text: String in held:
+		var id := int(id_text)
+		if int(held[id_text]) > 0 and Journal.is_material(id):
+			p.journal.note(Journal.MATIERES, Blocks.text_key(id), entry)
+	if server.bases != null and server.bases.count_of(p.key) > 0:
+		p.journal.note(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE, entry)
+	var region := region_at(p.position)
+	if not region.is_empty():
+		var at := {Journal.ENTRY_AT: [floori(p.position.x), floori(p.position.z)]}
+		at.merge(entry)
+		p.journal.note(Journal.CONTREES, region, at)
+	p.journal.pistes_done = true
+	print("[Serveur] Carnet de « %s » repris de sa partie d'avant le carnet" % p.nickname)
+
+
+## Compte un jour de voyage si le joueur n'a pas encore été là ce jour du
+## monde (1 à sa première arrivée) ; « Une semaine sur l'île » au
+## WS.JOURNAL_WEEK_DAYS-ième. `send` : l'étape lui est envoyée tout de suite.
+func count_day(p: ServerPlayer, send := true) -> void:
+	var day := _day()
+	if p.journal.last_day >= day:
+		return
+	p.journal.last_day = day
+	p.journal.add_stat(Journal.STAT_DAYS, 1)
+	if p.journal.stat(Journal.STAT_DAYS) >= WS.JOURNAL_WEEK_DAYS:
+		note(p, Journal.ETAPES, Journal.ONE_WEEK, {}, send)
+
+
+## « had_guests » passe à vrai dès qu'un second pseudo entre dans le monde.
+func _check_guests(p: ServerPlayer) -> void:
+	var save := server.save
+	if save.had_guests:
+		return
+	var own := p.key.validate_filename()
+	for key in save.player_keys():
+		if key != own:
+			save.had_guests = true
+			return
+	for id: int in server.players:
+		if (server.players[id] as ServerPlayer).key != p.key:
+			save.had_guests = true
+			return
+
+
+# --- Noter -------------------------------------------------------------------------------
+
+## Note `key` dans la catégorie `cat` du carnet de `p` (jour du monde,
+## champs de `extra`). Nouvelle : réclamée comme découverte du monde,
+## envoyée au joueur (sauf `send` faux : elle lui arrivera avec world_info),
+## et la première découverte est annoncée à tous. Vrai si elle est nouvelle.
+func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, send := true) -> bool:
+	if p.journal.has(cat, key):
+		return false
+	var day := _day()
+	var entry := extra.duplicate(true)
+	entry[Journal.ENTRY_DAY] = day
+	if not p.journal.note(cat, key, entry):
+		return false
+	var first := server.save.discoveries.claim(cat, key, p.nickname, day)
+	var present: bool = server.players.get(p.peer_id) == p
+	if send and present and CarnetContent.has_entry(cat, key):
+		server.game.receive_journal_entry.rpc_id(p.peer_id, cat, key, entry)
+	if first:
+		for id: int in server.players:
+			server.game.receive_discovery.rpc_id(id, cat, key, p.nickname, day)
+	noted.emit(p.peer_id, cat, key, first)
+	if cat == Journal.CONTREES and p.journal.has_all_land_regions():
+		note(p, Journal.ETAPES, Journal.ALL_REGIONS, {}, send)
+	return true
+
+
+## Savoir-faire d'un geste accepté (Journal.FOUND_BASE…).
+func gesture(p: ServerPlayer, key: String) -> void:
+	note(p, Journal.SAVOIR_FAIRE, key)
+
+
+## Bloc cassé, ramassé dans l'inventaire : la matière, et « ramassés » +1.
+func block_gathered(p: ServerPlayer, block_id: int) -> void:
+	var drop := Blocks.drop_of(block_id)
+	p.journal.add_stat(Journal.STAT_GATHERED, 1)
+	if Journal.is_material(drop):
+		note(p, Journal.MATIERES, Blocks.text_key(drop))
+
+
+## Bloc posé : « posés » +1 ; un bloc qui éclaire (hors totem) : « Allumer
+## la nuit ».
+func block_placed(p: ServerPlayer, block_id: int) -> void:
+	p.journal.add_stat(Journal.STAT_PLACED, 1)
+	if block_id != Blocks.TOTEM and not Blocks.light_of(block_id).is_empty():
+		note(p, Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT)
+
+
+## Fabrication réussie : le savoir-faire de la recette, et la matière du
+## produit s'il en est une.
+func crafted(p: ServerPlayer, recipe: Dictionary) -> void:
+	note(p, Journal.SAVOIR_FAIRE, Journal.recipe_key(recipe["key"]))
+	var out: int = recipe["out"]
+	if Journal.is_material(out):
+		note(p, Journal.MATIERES, Blocks.text_key(out))
+
+
+## Position acceptée par le serveur (`from` : la précédente). Distance à
+## pied ou en radeau (`by_raft` : passager ou barreur) seulement si la
+## position a été acceptée telle quelle (`accepted`) : un retour à la base
+## (H) ou une position bridée n'en ajoutent pas. Puis hauteur, éloignement
+## du point d'apparition, et étapes de lieu.
+func moved(p: ServerPlayer, from: Vector3, accepted: bool, by_raft: bool) -> void:
+	var pos := p.position
+	var j := p.journal
+	if accepted:
+		var flat := Vector2(pos.x - from.x, pos.z - from.z).length()
+		if flat > 0.0:
+			if by_raft:
+				j.add_stat(Journal.STAT_BY_RAFT, flat)
+				if j.stat(Journal.STAT_BY_RAFT) >= WS.JOURNAL_KM:
+					note(p, Journal.ETAPES, Journal.LONG_VOYAGE)
+			else:
+				j.add_stat(Journal.STAT_ON_FOOT, flat)
+				if j.stat(Journal.STAT_ON_FOOT) >= WS.JOURNAL_KM:
+					note(p, Journal.ETAPES, Journal.ONE_KM)
+	j.max_stat(Journal.STAT_HIGHEST, floori(pos.y))
+	var spawn := server.spawn_point
+	j.max_stat(Journal.STAT_FARTHEST, roundi(Vector2(pos.x - spawn.x, pos.z - spawn.z).length()))
+	var x := floori(pos.x)
+	var z := floori(pos.z)
+	if WorldShape.edge_factor(x, z) <= WS.WORLD_EDGE_FACTOR:
+		note(p, Journal.ETAPES, Journal.WORLD_EDGE)
+	if pos.y < WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH and not j.has(Journal.ETAPES, Journal.UNDERGROUND) \
+			and is_underground(server.world.shape.surface_height(x, z), pos.y):
+		note(p, Journal.ETAPES, Journal.UNDERGROUND)
+
+
+## Vrai si des pieds à `foot_y` sont « sous la terre » : à
+## WS.UNDERGROUND_DEPTH sous la mer, avec au moins WS.UNDERGROUND_COVER blocs
+## de terrain au-dessus de la tête (`ground_h` : hauteur du terrain).
+static func is_underground(ground_h: int, foot_y: float) -> bool:
+	return foot_y < WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH \
+		and ground_h - ceili(foot_y + WS.PLAYER_HEIGHT) >= WS.UNDERGROUND_COVER
+
+
+# --- Temps ---------------------------------------------------------------------------------
+
+## Relevé des contrées (appelé à chaque pas physique du serveur).
+func tick(delta: float) -> void:
+	for id: int in server.players:
+		var w: RegionWatch = _watches.get(id)
+		if w == null:
+			w = RegionWatch.new()
+			_watches[id] = w
+		w.timer += delta
+		if w.timer < WS.JOURNAL_SAMPLE_INTERVAL:
+			continue
+		var elapsed := w.timer
+		w.timer = 0.0
+		var p: ServerPlayer = server.players[id]
+		_sample_region(p, w, elapsed)
+
+
+func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
+	samples_taken += 1
+	var region := region_at(p.position)
+	if region != w.candidate:
+		w.candidate = region
+		w.dwell = 0.0
+		return
+	w.dwell += elapsed
+	if not region.is_empty() and w.dwell >= WS.JOURNAL_REGION_DWELL and not p.journal.has(Journal.CONTREES, region):
+		note(p, Journal.CONTREES, region, {Journal.ENTRY_AT: [floori(p.position.x), floori(p.position.z)]})
+
+
+## Contrée sous la position `pos` (Journal.region_of), "" s'il n'y en a pas.
+func region_at(pos: Vector3) -> String:
+	var shape := server.world.shape
+	var x := floori(pos.x)
+	var z := floori(pos.z)
+	var col := shape.column(x, z)
+	return Journal.region_of(col.y, shape.continentalness(x, z), pos.y, col.x)
+
+
+## L'heure du monde passe de `t_prev` à `t_now` : la nuit tombe (première
+## nuit des présents), un nouveau jour commence (jour de voyage des présents).
+func time_changed(t_prev: float, t_now: float) -> void:
+	var nightfall := DayCycle.nightfall_crossed(t_prev, t_now)
+	var new_day := DayCycle.day_number(t_now) > DayCycle.day_number(t_prev)
+	if not nightfall and not new_day:
+		return
+	for id: int in server.players.keys():
+		var p: ServerPlayer = server.players[id]
+		if nightfall:
+			note(p, Journal.ETAPES, Journal.FIRST_NIGHT)
+		if new_day:
+			count_day(p)

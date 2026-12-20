@@ -94,6 +94,12 @@ func _run() -> void:
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
 	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
+	_test("carnet : noté une fois, inconnues gardées, plafond, réseau", _test_journal)
+	_test("carnet : contrée d'une position (îlots, large, cimes, côte)", _test_region_of)
+	_test("carnet : découvert d'abord par… (le premier seulement)", _test_discoveries)
+	_test("carnet : pistes (ordre, sauts, soir, fin)", _test_next_piste)
+	_test("carnet : content/waystone/carnet.json complet et en clés texte", _test_carnet_content)
+	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
@@ -119,6 +125,7 @@ func _run() -> void:
 	await _test_async("règles du monde et compteur de jours en partie (Balade)", _test_solo_rules_and_days)
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
 	await _test_async("style mid-poly : l'élément disparaît quand on casse le bloc dessous", _test_solo_surface_props)
+	await _test_async("carnet de route : tenu par le serveur, copie du client, pistes", _test_solo_journal)
 	_stop_game()
 
 	print("")
@@ -3285,6 +3292,290 @@ func _test_player_save_text_keys() -> void:
 		"fichier du joueur en clés texte (%s)" % text)
 
 
+# --- Carnet de route (jalon 8) : logique pure ---------------------------------------
+
+func _test_journal() -> void:
+	var j := Journal.new()
+	check(j.count(Journal.MATIERES) == 0 and not j.pistes_done and j.version == WS.JOURNAL_VERSION, "carnet neuf : vide")
+	check(j.note(Journal.MATIERES, "waystone:log", {"day": 1}), "première fois : notée")
+	check(not j.note(Journal.MATIERES, "waystone:log", {"day": 5}), "deuxième fois : rien")
+	check(j.entry_of(Journal.MATIERES, "waystone:log") == {"day": 1}, "une entrée n'est jamais réécrite")
+	check(not j.note("inconnue", "waystone:x") and not j.note(Journal.MATIERES, ""), "catégorie inconnue, clé vide : refusées")
+	j.add_stat(Journal.STAT_GATHERED, 1)
+	j.add_stat(Journal.STAT_GATHERED, 1)
+	j.add_stat(Journal.STAT_ON_FOOT, 2.5)
+	check(j.stat(Journal.STAT_GATHERED) == 2.0 and j.stat(Journal.STAT_ON_FOOT) == 2.5, "statistiques additionnées")
+	check(j.max_stat(Journal.STAT_HIGHEST, 80) and not j.max_stat(Journal.STAT_HIGHEST, 70)
+		and j.stat(Journal.STAT_HIGHEST) == 80.0, "maximum gardé")
+	check(typeof(j.stats[Journal.STAT_GATHERED]) == TYPE_INT, "compteur entier écrit en entier")
+	# Plafond par catégorie.
+	var big := Journal.new()
+	for i in WS.JOURNAL_MAX_ENTRIES:
+		big.note(Journal.CONTREES, "waystone:c%d" % i)
+	check(big.count(Journal.CONTREES) == WS.JOURNAL_MAX_ENTRIES and not big.note(Journal.CONTREES, "waystone:de_trop"),
+		"au plus %d entrées par catégorie" % WS.JOURNAL_MAX_ENTRIES)
+	var swollen := {"entries": {Journal.CONTREES: {}}}
+	for i in WS.JOURNAL_MAX_ENTRIES + 20:
+		swollen["entries"][Journal.CONTREES]["waystone:c%d" % i] = {"day": 1}
+	big.load_save(swollen)
+	check(big.count(Journal.CONTREES) == WS.JOURNAL_MAX_ENTRIES, "fichier gonflé : le reste est ignoré à la lecture")
+	# Inconnues gardées, aller-retour JSON, réseau sans inconnues.
+	var saved := {
+		"version": 1,
+		"entries": {
+			Journal.CONTREES: {"waystone:forest": {"day": 1, "at": [1024, 980]}, "waystone:volcan": {"day": 2}},
+			Journal.MATIERES: {"waystone:log": {"day": 1, "note": "futur"}, "waystone:sand": "abîmée", "": {"day": 1}},
+			Journal.SAVOIR_FAIRE: {"waystone:planks": {"day": 1}},
+			Journal.ETAPES: {},
+			"souvenirs": {"waystone:coquillage": {"day": 3}},
+		},
+		"stats": {Journal.STAT_ON_FOOT: 1834.5, Journal.STAT_DAYS: 3, "waystone:nage": 12, "waystone:bizarre": "x"},
+		"pistes_done": true,
+		"last_day": 3,
+		"waystone:futur": FUTURE_FIELD,
+	}
+	var r := Journal.new()
+	r.load_save(JSON.parse_string(JSON.stringify(saved)))
+	check(r.has(Journal.CONTREES, "waystone:forest") and r.entry_of(Journal.CONTREES, "waystone:forest")["at"] == [1024, 980],
+		"contrée relue, lieu en entiers")
+	check(r.pistes_done and r.last_day == 3 and r.stat(Journal.STAT_DAYS) == 3.0, "pistes, dernier jour, jours relus")
+	check(not r.has(Journal.MATIERES, "waystone:sand") and r.count(Journal.MATIERES) == 1, "entrée mal formée : pas utilisée")
+	var out: Dictionary = JSON.parse_string(JSON.stringify(r.to_save()))
+	var expected: Dictionary = JSON.parse_string(JSON.stringify(saved))
+	check(out == expected, "aller-retour à l'identique, inconnues comprises (%s)" % [out])
+	var again := Journal.new()
+	again.load_save(out)
+	check(JSON.stringify(again.to_save()) == JSON.stringify(r.to_save()), "et stable")
+	var net := r.to_network()
+	check(not net.has("waystone:futur") and not net["entries"].has("souvenirs") and not net.has("last_day"),
+		"réseau : ni champ, ni catégorie inconnus")
+	check(not net["entries"][Journal.CONTREES].has("waystone:volcan") and net["entries"][Journal.CONTREES].has("waystone:forest"),
+		"réseau : entrée sans données du carnet non envoyée")
+	check(not net["stats"].has("waystone:nage") and not net["stats"].has("waystone:bizarre")
+		and net["stats"][Journal.STAT_ON_FOOT] == 1834.5, "réseau : statistiques connues seulement")
+	var client := Journal.new()
+	client.load_save(JSON.parse_string(JSON.stringify(net)))
+	check(client.has(Journal.SAVOIR_FAIRE, "waystone:planks") and client.pistes_done, "copie du client relue")
+	# Version plus récente : jamais rabaissée ; valeur illisible : carnet vide.
+	var newer := Journal.new()
+	newer.load_save({"version": 7})
+	check(newer.to_save()["version"] == 7, "version plus récente gardée")
+	var empty := Journal.new()
+	empty.load_save(null)
+	check(empty.count(Journal.MATIERES) == 0 and not empty.pistes_done, "absent : carnet vide")
+	# Matières : blocs du relief, pas les ouvrages fabriqués.
+	check(Journal.is_material(Blocks.LOG) and Journal.is_material(Blocks.SNOW) and Journal.is_material(Blocks.GRASS),
+		"tronc, neige, herbe : matières")
+	check(not Journal.is_material(Blocks.PLANKS) and not Journal.is_material(Blocks.LANTERN)
+		and not Journal.is_material(Blocks.TOTEM) and not Journal.is_material(Blocks.AIR)
+		and not Journal.is_material(Blocks.WATER) and not Journal.is_material(Blocks.UNKNOWN), "ouvrages, totem, air, eau : non")
+	# Sous la terre.
+	check(JournalKeeper.is_underground(WS.SEA_LEVEL, WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH - 1.0),
+		"loin sous la mer, sous le terrain : sous la terre")
+	check(not JournalKeeper.is_underground(WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH - 2, WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH - 1.0),
+		"au fond de la mer, sans terrain au-dessus : non")
+	check(not JournalKeeper.is_underground(WS.SEA_LEVEL + 20, WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH + 1.0), "pas assez profond : non")
+
+
+func _test_region_of() -> void:
+	var land := WS.COAST_END + 0.1
+	check(Journal.region_of(Biomes.FOREST, land, 80.0, 79) == "waystone:forest", "forêt")
+	check(Journal.region_of(Biomes.MARSH, land, 66.0, 65) == "waystone:marsh", "marais")
+	check(Journal.region_of(Biomes.BEACH, WS.COAST_START + 0.01, 66.0, 65) == "waystone:beach", "plage près de la côte")
+	check(Journal.region_of(Biomes.BEACH, WS.COAST_START - 0.01, 66.0, 65) == Journal.REGION_ISLETS, "îlot au large")
+	check(Journal.region_of(Biomes.OCEAN, -0.5, WS.SEA_LEVEL, WS.SEA_LEVEL - WS.OPEN_SEA_DEPTH) == Journal.REGION_OPEN_SEA,
+		"océan profond : le large")
+	check(Journal.region_of(Biomes.OCEAN, -0.05, WS.SEA_LEVEL, WS.SEA_LEVEL - WS.OPEN_SEA_DEPTH + 1) == "",
+		"océan côtier : rien")
+	check(Journal.region_of(Biomes.MOUNTAINS, land, WS.SNOW_Y, WS.SNOW_Y - 1) == Journal.REGION_PEAKS, "montagne au-dessus de la neige : cimes")
+	check(Journal.region_of(Biomes.MOUNTAINS, land, WS.SNOW_Y - 1.0, WS.SNOW_Y - 2) == "waystone:mountains", "en dessous : montagne")
+	check(Journal.region_of(-1, 0.0, 0.0, 0) == "" and Journal.region_of(Biomes.COUNT, 0.0, 0.0, 0) == "", "biome invalide : rien")
+	for b in Biomes.LAND:
+		check(CarnetContent.has_entry(Journal.CONTREES, Journal.region_of(b, land, WS.SEA_LEVEL + 2.0, WS.SEA_LEVEL + 1)),
+			"%s : contrée décrite par le carnet" % Biomes.get_display_name(b))
+	check(WS.JOURNAL_LAND_REGIONS.size() == Biomes.LAND.size(), "cinq contrées terrestres")
+	# Dans un vrai monde : une contrée de chaque sorte, au fil d'une grille.
+	var shape := WorldShape.new(TEST_SEED)
+	var seen := {}
+	for x in range(0, WS.WORLD_SIZE, 16):
+		for z in range(0, WS.WORLD_SIZE, 16):
+			var col := shape.column(x, z)
+			seen[Journal.region_of(col.y, shape.continentalness(x, z), maxf(col.x, WS.SEA_LEVEL), col.x)] = true
+	for key in CarnetContent.keys_of(Journal.CONTREES):
+		if key != Journal.REGION_PEAKS:
+			check(seen.has(key), "contrée « %s » trouvée dans le monde de test" % key)
+
+
+func _test_discoveries() -> void:
+	var d := Discoveries.new()
+	check(d.claim(Journal.MATIERES, "waystone:log", "Léa", 1), "Léa la première")
+	check(not d.claim(Journal.MATIERES, "waystone:log", "Tom", 2), "Tom ensuite : rien")
+	check(d.by_of(Journal.MATIERES, "waystone:log") == "Léa" and d.day_of(Journal.MATIERES, "waystone:log") == 1,
+		"le premier seulement, jamais réécrit")
+	check(d.by_of(Journal.MATIERES, "waystone:sand") == "" and d.day_of(Journal.MATIERES, "waystone:sand") == 0, "personne")
+	check(d.claim(Journal.CONTREES, "waystone:marsh", "Tom", 3), "autre entrée : à Tom")
+	var saved := d.to_save()
+	saved["souvenirs"] = "futur"
+	saved[Journal.MATIERES]["waystone:clay"] = {"par": "Zoé"}
+	var r := Discoveries.new()
+	r.load_save(JSON.parse_string(JSON.stringify(saved)))
+	check(r.by_of(Journal.CONTREES, "waystone:marsh") == "Tom" and r.day_of(Journal.CONTREES, "waystone:marsh") == 3,
+		"relues")
+	check(not r.claim(Journal.MATIERES, "waystone:clay", "Tom", 4), "mal formée mais présente : pas réclamée à nouveau")
+	var out: Dictionary = JSON.parse_string(JSON.stringify(r.to_save()))
+	check(out == JSON.parse_string(JSON.stringify(saved)), "inconnues gardées, aller-retour à l'identique (%s)" % [out])
+	check(not r.to_network().has("souvenirs") and not r.to_network()[Journal.MATIERES].has("waystone:clay"),
+		"réseau : bien formées seulement")
+
+
+func _test_next_piste() -> void:
+	var day := 0.4
+	var evening := WS.PISTE_EVENING_PHASE + 0.01
+	var j := Journal.new()
+	var keys := func(phase: float) -> String: return str(Journal.next_piste(j, phase).get("key", ""))
+	check(keys.call(day) == "waystone:piste.break", "carnet vide : première piste")
+	check(keys.call(evening) == "waystone:piste.evening" and keys.call(0.1) == "waystone:piste.evening",
+		"le soir et la nuit : la piste du soir passe devant")
+	j.note(Journal.MATIERES, "waystone:stone")
+	check(keys.call(day) == "waystone:piste.wood", "une matière : piste du bois")
+	# Faites dans le désordre : sautées.
+	j.note(Journal.SAVOIR_FAIRE, "waystone:found_base")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:summon_raft")
+	j.note(Journal.MATIERES, "waystone:log")
+	check(keys.call(day) == "waystone:piste.planks", "bois noté : planches")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:planks")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:workbench")
+	check(keys.call(day) == "waystone:piste.helm", "totem et radeau déjà faits : sautés")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:take_helm")
+	check(keys.call(day) == "waystone:piste.elsewhere", "le jour, la piste du soir attend")
+	j.note(Journal.MATIERES, "waystone:sand")
+	check(keys.call(day) == "waystone:piste.journal", "deux matières d'autres contrées (bois et sable)")
+	check(keys.call(evening) == "waystone:piste.evening", "le soir : la piste du soir")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:light_night")
+	check(keys.call(evening) == "waystone:piste.journal", "feu posé : plus de piste du soir")
+	j.pistes_done = true
+	check(Journal.next_piste(j, day).is_empty() and Journal.next_piste(j, evening).is_empty(), "pistes_done : plus rien")
+	# Conditions : formes connues ; une forme inconnue ne bloque jamais.
+	var k := Journal.new()
+	check(not Journal.condition_met(k, {"cat": Journal.MATIERES, "any": true}), "any : rien noté")
+	check(Journal.condition_met(k, {"forme": "future"}) and not Journal.is_known_condition({"forme": "future"}),
+		"forme inconnue : tenue pour faite")
+	check(not Journal.condition_met(k, {"ui": "journal"}), "carnet pas encore ouvert")
+	var odd := [{"key": "pack:piste", "text": "…", "done": {"forme": "future"}, "evening": false},
+		{"key": "waystone:piste.x", "text": "Abats un tronc.", "done": {"cat": Journal.MATIERES, "key": "waystone:log"}, "evening": false}]
+	check(Journal.next_piste(k, day, odd).get("key") == "waystone:piste.x", "piste à condition inconnue : sautée")
+	check(Journal.next_piste(null, day).is_empty(), "sans carnet : rien")
+
+
+## content/waystone/carnet.json : lisible hors de l'éditeur, complet, en clés
+## texte, touches de l'InputMap.
+func _test_carnet_content() -> void:
+	var text := FileAccess.get_file_as_string(WS.CARNET_CONTENT_PATH)
+	check(not text.is_empty(), "carnet.json lu par FileAccess (%s)" % WS.CARNET_CONTENT_PATH)
+	var data := CarnetContent.parse(text)
+	check(not data.is_empty() and CarnetContent.data().size() == data.size(), "carnet.json lisible")
+	check(CarnetContent.parse("{pas du json").is_empty() and CarnetContent.parse("[1]").is_empty(), "texte illisible : {}")
+	# Chaque clé n'apparaît qu'une fois comme entrée (JSON garderait la dernière).
+	var re := RegEx.create_from_string("\"([a-z0-9_]+:[a-z0-9_.]+)\"\\s*:\\s*\\{")
+	var seen := {}
+	var dup := PackedStringArray()
+	for m in re.search_all(text):
+		if seen.has(m.get_string(1)):
+			dup.append(m.get_string(1))
+		seen[m.get_string(1)] = true
+	check(dup.is_empty() and seen.size() > 0, "clés uniques (doublons : %s)" % ", ".join(dup))
+	var expected := {
+		Journal.CONTREES: ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:mountains", "waystone:beach",
+			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
+		Journal.MATIERES: [],
+		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
+			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST],
+		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
+			Journal.ALL_REGIONS, Journal.ONE_WEEK],
+	}
+	for id in Blocks.COUNT:
+		if Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and id != Blocks.UNKNOWN \
+				and Recipes.LIST.all(func(rr: Dictionary) -> bool: return rr["out"] != id):
+			expected[Journal.MATIERES].append(Blocks.text_key(id))
+	for rr: Dictionary in Recipes.LIST:
+		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
+	check(expected[Journal.MATIERES].size() == 11 and expected[Journal.SAVOIR_FAIRE].size() == 13,
+		"11 matières, 7 recettes et 6 gestes attendus")
+	for cat: String in expected:
+		var have := CarnetContent.keys_of(cat)
+		var want: Array = expected[cat]
+		var missing := want.filter(func(k: String) -> bool: return not have.has(k))
+		var extra := have.filter(func(k: String) -> bool: return not want.has(k))
+		check(missing.is_empty() and extra.is_empty(), "%s : %d entrées couvertes (manque %s, en trop %s)"
+			% [cat, want.size(), missing, extra])
+	check(data.size() == Journal.CATEGORIES.size() + 1, "quatre catégories et les pistes, rien d'autre")
+	# Textes : nom, texte et indice ; clés en « waystone: » ; touches connues.
+	var all_texts := PackedStringArray()
+	var all_ok := true
+	for cat in Journal.CATEGORIES:
+		for key in CarnetContent.keys_of(cat):
+			all_ok = all_ok and key.begins_with(WS.BASE_NAMESPACE)
+			for f: String in [CarnetContent.FIELD_NAME, CarnetContent.FIELD_TEXT, CarnetContent.FIELD_HINT]:
+				var v: Variant = data[cat][key].get(f)
+				all_ok = all_ok and v is String and not (v as String).is_empty()
+				all_texts.append(str(v))
+	check(all_ok, "chaque entrée a un nom, un texte et un indice ; clés « waystone:… »")
+	check(CarnetContent.name_of(Journal.MATIERES, "waystone:log") == "Tronc"
+		and CarnetContent.text_of(Journal.CONTREES, "waystone:marsh").begins_with("L'eau dort entre les roseaux")
+		and CarnetContent.hint_of(Journal.SAVOIR_FAIRE, "waystone:lantern") == "Une mousse qui luit, enfermée dans du verre…",
+		"textes du plan")
+	check(CarnetContent.name_of(Journal.MATIERES, "monpack:fougere_bleue") == "Fougere bleue"
+		and CarnetContent.text_of(Journal.MATIERES, "monpack:x") == CarnetContent.GENERIC_TEXT
+		and CarnetContent.hint_of("inconnue", "x") == CarnetContent.GENERIC_HINT, "entrée sans données : texte générique")
+	var zone := 2 * WS.BASE_ZONE_HALF + 1
+	check(("%d × %d" % [zone, zone]) in CarnetContent.text_of(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE),
+		"la taille de zone citée est celle du jeu")
+	# Pistes.
+	var pistes := CarnetContent.pistes()
+	check(pistes.size() == 10, "10 pistes (%d)" % pistes.size())
+	var piste_keys := {}
+	var evenings := 0
+	var conds_ok := true
+	for p: Dictionary in pistes:
+		piste_keys[p["key"]] = true
+		all_texts.append(p["text"])
+		conds_ok = conds_ok and (p["key"] as String).begins_with(WS.BASE_NAMESPACE + "piste.") \
+			and Journal.is_known_condition(p["done"])
+		var cond: Dictionary = p["done"]
+		if cond.has("cat"):
+			conds_ok = conds_ok and Journal.CATEGORIES.has(cond["cat"])
+			for k: Variant in ([cond["key"]] if cond.has("key") else cond.get("keys", [])):
+				conds_ok = conds_ok and CarnetContent.has_entry(cond["cat"], k)
+		if p["evening"]:
+			evenings += 1
+	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
+	check(evenings == 1 and pistes[7]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
+		and pistes[9]["key"] == "waystone:piste.journal", "ordre du plan, une seule piste du soir")
+	var unknown_actions := PackedStringArray()
+	for t in all_texts:
+		for action in KeyLabels.placeholders(t):
+			if not InputMap.has_action(action):
+				unknown_actions.append(action)
+	check(unknown_actions.is_empty(), "touches entre accolades : des actions de l'InputMap (%s)" % ", ".join(unknown_actions))
+
+
+func _test_key_labels() -> void:
+	check(KeyLabels.of("break_block") == "clic gauche" and KeyLabels.of("place_block") == "clic droit", "souris")
+	check(KeyLabels.of("interact") == "E" and KeyLabels.of("toggle_bag") == "Tab" and KeyLabels.of("jump") == "Espace",
+		"clavier (sans affichage : disposition QWERTY) : %s, %s, %s" % [KeyLabels.of("interact"), KeyLabels.of("toggle_bag"), KeyLabels.of("jump")])
+	check(KeyLabels.of("action_inconnue") == KeyLabels.NONE, "action inconnue")
+	check(KeyLabels.fill("{interact} : prendre la barre, {pas_une_action}, {}") == "E : prendre la barre, {pas_une_action}, {}",
+		"fill : actions remplacées, le reste tel quel")
+	check(KeyLabels.capitalized("clic droit") == "Clic droit" and KeyLabels.capitalized("") == "", "majuscule")
+	# Tombée de la nuit (première nuit) : le jour passe sous DAWN_DAYLIGHT.
+	var p := DayCycle.nightfall_phase()
+	check(p > 0.5 and p < 1.0 and DayCycle.daylight(p - 0.001) >= WS.DAWN_DAYLIGHT
+		and DayCycle.daylight(p + 0.001) < WS.DAWN_DAYLIGHT, "tombée de la nuit à la phase %.4f" % p)
+	check(DayCycle.nightfall_crossed(2.5, 2.9) and not DayCycle.nightfall_crossed(2.9, 3.5)
+		and DayCycle.nightfall_crossed(2.5, 6.9) and not DayCycle.nightfall_crossed(2.9, 2.5),
+		"franchie une fois, pas en reculant")
+
+
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
 
 var _game: Node
@@ -5568,6 +5859,353 @@ func _test_block_lights() -> void:
 	while lights.get_sources().is_empty() and Time.get_ticks_msec() - t0 < 5000:
 		await process_frame
 	check(lights.get_sources().size() == WS.MAX_BLOCK_LIGHTS, "de retour : elles se rallument")
+
+# --- Carnet de route en partie solo (jalon 8) ------------------------------------------
+
+## Remet à zéro le carnet du joueur local (serveur et copie du client) et les
+## découvertes du monde, de jour (jour de voyage déjà compté).
+func _reset_journal() -> void:
+	var server: GameServer = _game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	sp.journal = Journal.new()
+	sp.journal.last_day = DayCycle.day_number(server.world_time)
+	_game.journal.load_save(null)
+	server.save.discoveries = Discoveries.new()
+	_game.discoveries.load_save(null)
+	server.journal_keeper._watches[WS.SERVER_PEER_ID] = JournalKeeper.RegionWatch.new()
+
+
+## Attend que le HUD montre le coin du jour (terrain chargé, F3 fermé), et
+## qu'une piste faite juste avant ait fini de s'effacer.
+func _wait_day_line() -> void:
+	var t0 := Time.get_ticks_msec()
+	while (_game.hud.day_line_text() == "" or _game.local_player.waiting_for_terrain
+			or _game.hud.is_piste_finishing()) and Time.get_ticks_msec() - t0 < 30000:
+		await process_frame
+	await _frames(3)
+
+
+## Messages du carnet (« Carnet : … ✎ ») qui nomment `entry_name`.
+func _carnet_notifications(entry_name: String) -> int:
+	var n := 0
+	for text in _game.hud.get_notification_texts():
+		if text.begins_with("Carnet : ") and entry_name in text:
+			n += 1
+	return n
+
+
+## Le serveur tient le carnet : chaque événement accepté (et seulement
+## accepté) y est noté, envoyé au joueur, gardé à la sauvegarde ; pistes du
+## HUD calculées de la copie du client.
+func _test_solo_journal() -> void:
+	var server: GameServer = _game.server
+	var keeper: JournalKeeper = server.journal_keeper
+	var hud: Hud = _game.hud
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	check(WS.PROTOCOL_VERSION >= 14, "protocole 14 ou plus (carnet de route)")
+	check(keeper != null and keeper.get_parent() == server, "le serveur tient le carnet (JournalKeeper)")
+	var s := server.spawn_point
+	player.flying = true
+	_teleport(player, s + Vector3(0, 1, 0)) # au-dessus du bloc à casser
+	server.set_world_time(floorf(server.world_time) + 1.4)
+	_reset_journal()
+	hud.set_pistes_shown(true)
+	await _wait_day_line()
+
+	# Nouveau joueur : carnet vide, première piste « casser ».
+	var info := server.world_info_for(sp, [])
+	check(info.get("journal") is Dictionary and info["journal"].get("entries") is Dictionary
+		and info.get("discoveries") is Dictionary and info.get("had_guests") is bool,
+		"world_info : journal, discoveries, had_guests")
+	check(hud.piste_key() == "waystone:piste.break", "première piste : casser (%s)" % hud.piste_key())
+	check(hud.piste_text().contains("clic gauche") and not hud.piste_text().contains("{"),
+		"touche réelle dans la piste : « %s »" % hud.piste_text())
+	var piste_line := hud.top_left.get_node_or_null("PisteLine")
+	check(piste_line != null and piste_line.get_index() > hud.top_left.get_node("DayLine").get_index(),
+		"la piste est sous la ligne du jour")
+	# Le soir : la piste du soir passe devant ; le jour revenu, elle attend.
+	server.set_world_time(floorf(server.world_time) + WS.PISTE_EVENING_PHASE + 0.04)
+	await _wait_day_line()
+	check(hud.piste_key() == "waystone:piste.evening", "le soir : piste du soir (%s)" % hud.piste_key())
+	server.set_world_time(floorf(server.world_time) + 1.4)
+	await _wait_day_line()
+	check(hud.piste_key() == "waystone:piste.break", "le jour revenu : de nouveau « casser »")
+	_reset_journal()
+
+	# Casser : la matière, « ramassés » +1, copie du client, notification.
+	_set_inventory({})
+	var below := _ground_cell(Vector2i(floori(s.x), floori(s.z))) + Vector3i.DOWN
+	var original := world.get_block(below)
+	var drop := Blocks.drop_of(original)
+	var drop_key := Blocks.text_key(drop)
+	check(Blocks.is_breakable(original) and Journal.is_material(drop), "bloc cassable sous les pieds (%s)" % drop_key)
+	server.request_break.rpc_id(me, below, sp.position)
+	await _frames(2)
+	check(sp.journal.has(Journal.MATIERES, drop_key), "serveur : matière notée (%s)" % drop_key)
+	check(sp.journal.stat(Journal.STAT_GATHERED) == 1.0, "serveur : un bloc ramassé")
+	check(_game.journal.has(Journal.MATIERES, drop_key), "client : copie à jour")
+	var drop_name := CarnetContent.name_of(Journal.MATIERES, drop_key)
+	check(_carnet_notifications(drop_name) == 1, "notification « Carnet : %s ✎ » (%s)" % [drop_name, hud.get_notification_texts()])
+	check(server.save.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname
+		and _game.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname,
+		"découvert d'abord par %s (serveur et client)" % sp.nickname)
+	await _frames(2)
+	check(hud.is_piste_finishing() and hud.piste_key() == "waystone:piste.break", "piste faite : trait d'encre")
+	var t_fade := Time.get_ticks_msec()
+	while hud.is_piste_finishing() and Time.get_ticks_msec() - t_fade < 5000:
+		await process_frame
+	await _frames(3)
+	check(hud.piste_key() == "waystone:piste.wood", "puis la suivante : le bois (%s)" % hud.piste_key())
+	check(_carnet_notifications(drop_name) == 1, "une seule notification pour cette matière")
+	# Le même bloc reposé puis recassé : rien de nouveau, mais compté.
+	check(server.handle_place(me, below, drop) == "", "bloc reposé")
+	check(sp.journal.stat(Journal.STAT_PLACED) == 1.0, "serveur : un bloc posé")
+	check(not sp.journal.has(Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT), "un bloc qui n'éclaire pas : pas de « Allumer la nuit »")
+	check(server.handle_break(me, below) == "", "recassé")
+	await _frames(2)
+	check(sp.journal.stat(Journal.STAT_GATHERED) == 2.0 and _carnet_notifications(drop_name) == 1,
+		"déjà notée : pas de nouvelle notification")
+	server.handle_place(me, below, drop)
+	# Refusé : rien.
+	var far_cell := below + Vector3i(40, 0, 0)
+	check(server.handle_break(me, far_cell) == "trop loin" and sp.journal.stat(Journal.STAT_GATHERED) == 2.0,
+		"cassure refusée : rien de noté")
+
+	# Entrées qui se suivent de près : un seul message.
+	await create_timer(WS.JOURNAL_NOTIFY_GROUP + 0.2).timeout
+	var carnet_before := _count_notifications("Carnet : ")
+	_game.receive_journal_entry(Journal.ETAPES, Journal.ONE_KM, {Journal.ENTRY_DAY: 1})
+	_game.receive_journal_entry(Journal.ETAPES, Journal.LONG_VOYAGE, {Journal.ENTRY_DAY: 1})
+	var grouped := Hud.carnet_notice(PackedStringArray([CarnetContent.name_of(Journal.ETAPES, Journal.ONE_KM),
+		CarnetContent.name_of(Journal.ETAPES, Journal.LONG_VOYAGE)]))
+	check(_count_notifications("Carnet : ") == carnet_before + 1 and _has_notification(grouped),
+		"deux entrées de suite : « %s »" % grouped)
+	_game.journal.load_save(sp.journal.to_network()) # la copie suit le serveur
+
+	# Fabriquer : la recette ; refusée : rien ; produit d'une recette : pas une matière.
+	_set_inventory(Recipes.find("planks")["in"])
+	check(server.handle_craft(me, "planks", 1) == "", "planches fabriquées")
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks"), "savoir-faire : planches")
+	check(not sp.journal.has(Journal.MATIERES, Blocks.text_key(Blocks.PLANKS)), "les planches ne sont pas une matière")
+	_set_inventory({})
+	check(server.handle_craft(me, "workbench", 1) != "", "établi refusé (pas de planches)")
+	check(not sp.journal.has(Journal.SAVOIR_FAIRE, "waystone:workbench"), "fabrication refusée : rien de noté")
+	await _frames(2)
+	check(_game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks"), "client : planches notées")
+
+	# Fonder une base (totem) : « Fonder sa base », pas « Allumer la nuit » ;
+	# une lanterne : « Allumer la nuit ».
+	var shape: WorldShape = world.shape
+	var cz := floori(s.z)
+	var cx := floori(s.x) - (WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1)
+	while shape.surface_height(cx, cz) <= WS.SEA_LEVEL + 1:
+		cx -= 1
+	var totem := _ground_cell(Vector2i(cx, cz))
+	_teleport(player, Vector3(totem) + Vector3(0.5, 3.0, 3.5))
+	await _frames(3)
+	var bases_before := server.bases.bases.size()
+	var refusal := server.handle_place(me, totem, Blocks.TOTEM)
+	check(refusal == "", "totem posé (%s)" % refusal)
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE), "savoir-faire : fonder sa base")
+	check(not sp.journal.has(Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT), "le totem n'allume pas la nuit")
+	var lamp := _ground_cell(Vector2i(totem.x + 1, totem.z + 1))
+	_set_inventory({Blocks.LANTERN: 1})
+	refusal = server.handle_place(me, lamp, Blocks.LANTERN)
+	check(refusal == "", "lanterne posée (%s)" % refusal)
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT), "savoir-faire : allumer la nuit")
+	check(not sp.journal.has(Journal.MATIERES, Blocks.text_key(Blocks.LANTERN)), "la lanterne n'est pas une matière")
+	server.handle_break(me, lamp)
+	server.handle_break(me, totem)
+	check(server.bases.bases.size() == bases_before, "(base de l'essai retirée)")
+	_set_inventory({})
+
+	# Radeau : appeler, prendre la barre ; aide aux touches réelles ; distance en radeau.
+	if _raft_spot != null:
+		var spot: Vector3 = _raft_spot
+		_teleport(player, spot + Vector3(0, 4, 5))
+		await _frames(3)
+		check(server.handle_summon_raft(me, spot, 0.0) == "", "radeau appelé")
+		check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT), "savoir-faire : appeler le radeau")
+		var raft := server.vehicles.raft_of_owner(sp.key)
+		await _frames(3)
+		var raft_node: Raft = _game.rafts.get(raft.id)
+		player.flying = false
+		_teleport(player, raft_node.seat_global_position())
+		await _frames(2)
+		check(server.handle_drive(me, raft.id) == "", "à la barre")
+		check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.TAKE_HELM), "savoir-faire : prendre la barre")
+		await _frames(3)
+		var hint := hud.hint_text()
+		check(hint.contains("lâcher la barre") and hint.contains(KeyLabels.of("interact"))
+			and hint.contains(KeyLabels.of("move_forward")) and not hint.contains("{"),
+			"aide de la barre aux touches réelles : « %s »" % hint)
+		var raft_before := sp.journal.stat(Journal.STAT_BY_RAFT)
+		var foot_before := sp.journal.stat(Journal.STAT_ON_FOOT)
+		sp.start_tracking(Time.get_ticks_msec() - 1000)
+		server._update_position(me, sp.position + Vector3(3, 0, 0))
+		check(is_equal_approx(sp.journal.stat(Journal.STAT_BY_RAFT) - raft_before, 3.0)
+			and sp.journal.stat(Journal.STAT_ON_FOOT) == foot_before,
+			"à la barre : 3 blocs comptés en radeau (%.2f)" % (sp.journal.stat(Journal.STAT_BY_RAFT) - raft_before))
+		server.request_stop_driving()
+		player.flying = true
+		await _frames(3)
+	else:
+		check(false, "pas d'eau trouvée pour l'essai du radeau")
+
+	# À pied : la distance acceptée seulement ; un retour à la base (H) n'en
+	# ajoute pas, ni la position périmée envoyée juste après.
+	_teleport(player, s + Vector3(0, 1, 0))
+	await _frames(5)
+	var t_off := Time.get_ticks_msec()
+	while sp.raft_id != 0 and Time.get_ticks_msec() - t_off < 3000:
+		await physics_frame
+	check(sp.raft_id == 0, "descendu du radeau")
+	player.set_physics_process(false)
+	sp.position = s
+	sp.start_tracking(Time.get_ticks_msec() - 1000)
+	var foot := sp.journal.stat(Journal.STAT_ON_FOOT)
+	server._update_position(me, s + Vector3(5, 0, 0))
+	check(is_equal_approx(sp.journal.stat(Journal.STAT_ON_FOOT) - foot, 5.0), "5 blocs à pied")
+	foot = sp.journal.stat(Journal.STAT_ON_FOOT)
+	var before_home := sp.position
+	server.handle_go_home(me)
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.GO_HOME), "savoir-faire : rentrer")
+	server._update_position(me, before_home + Vector3(30, 0, 0))
+	check(sp.journal.stat(Journal.STAT_ON_FOOT) == foot, "retour à la base et position refusée : rien ajouté")
+	check(sp.journal.stat(Journal.STAT_HIGHEST) >= floori(s.y) and sp.journal.stat(Journal.STAT_FARTHEST) >= 5.0,
+		"plus haut point et plus loin du départ relevés")
+	sp.journal.stats[Journal.STAT_ON_FOOT] = WS.JOURNAL_KM - 1.0
+	sp.position = s
+	sp.start_tracking(Time.get_ticks_msec() - 1000)
+	server._update_position(me, s + Vector3(2, 0, 0))
+	check(sp.journal.has(Journal.ETAPES, Journal.ONE_KM), "étape : un kilomètre à pied")
+	player.set_physics_process(true)
+	_teleport(player, s)
+	await _frames(3)
+
+	# La nuit tombe : première nuit ; un nouveau jour : un jour de voyage.
+	var t := floorf(server.world_time) + 0.4
+	server.set_world_time(t)
+	var days := sp.journal.stat(Journal.STAT_DAYS)
+	server.set_world_time(floorf(t) + DayCycle.nightfall_phase() + 0.01)
+	check(sp.journal.has(Journal.ETAPES, Journal.FIRST_NIGHT), "étape : première nuit")
+	server.set_world_time(floorf(t) + 1.4)
+	check(sp.journal.stat(Journal.STAT_DAYS) == days + 1.0
+		and sp.journal.last_day == DayCycle.day_number(server.world_time), "nouveau jour : un jour de voyage de plus")
+	server.set_world_time(floorf(t) + 1.5)
+	check(sp.journal.stat(Journal.STAT_DAYS) == days + 1.0, "même jour : pas compté deux fois")
+
+	# Contrées : un relevé par seconde au plus ; notée après 3 s au même endroit.
+	server.set_physics_process(false)
+	var region := keeper.region_at(sp.position)
+	check(not region.is_empty(), "contrée au point de départ (%s)" % region)
+	sp.journal.entries[Journal.CONTREES].clear()
+	keeper._watches[me] = JournalKeeper.RegionWatch.new()
+	var samples := keeper.samples_taken
+	for i in 4:
+		keeper.tick(0.25)
+	check(keeper.samples_taken == samples + 1, "4 × 0,25 s : un seul relevé")
+	for i in 11:
+		keeper.tick(0.25)
+	check(not sp.journal.has(Journal.CONTREES, region), "pas encore notée après 3,75 s")
+	keeper.tick(0.25)
+	check(sp.journal.has(Journal.CONTREES, region) and keeper.samples_taken == samples + 4,
+		"notée après 4 s (4 relevés)")
+	check(sp.journal.entry_of(Journal.CONTREES, region).get(Journal.ENTRY_AT) == [floori(sp.position.x), floori(sp.position.z)],
+		"avec l'endroit")
+	var noted_count := sp.journal.count(Journal.CONTREES)
+	for i in 20:
+		keeper.tick(0.25)
+	check(sp.journal.count(Journal.CONTREES) == noted_count, "une seule fois")
+	server.set_physics_process(true)
+
+	# Un autre joueur qui trouve la même chose ne prend pas la découverte.
+	var other := ServerPlayer.new(4322, "Autre", "")
+	var firsts: Array = []
+	var on_noted := func(_id: int, _cat: String, _key: String, first: bool) -> void: firsts.append(first)
+	keeper.noted.connect(on_noted)
+	check(keeper.note(other, Journal.MATIERES, drop_key), "noté dans le carnet de l'autre")
+	keeper.noted.disconnect(on_noted)
+	check(firsts == [false] and server.save.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname,
+		"découvert d'abord par : inchangé (%s)" % server.save.discoveries.by_of(Journal.MATIERES, drop_key))
+	var newcomer := ServerPlayer.new(4323, "Nouveau", "")
+	check(newcomer.journal.count(Journal.MATIERES) == 0
+		and Journal.next_piste(newcomer.journal, 0.4).get("key") == "waystone:piste.break", "nouveau venu : carnet vide")
+
+	# Joueur d'avant le carnet : repris de son inventaire, de sa base, de sa contrée.
+	var saved := sp.to_dict()
+	saved.erase("journal")
+	var veteran := ServerPlayer.new(4321, sp.nickname, sp.proof)
+	veteran.load_dict(saved)
+	check(veteran.journal_missing, "sauvegarde sans carnet repérée")
+	var held := {}
+	held[str(Blocks.STONE)] = 3
+	held[str(Blocks.PLANKS)] = 2
+	veteran.inventory.load_dict(held)
+	var discoveries_before := server.save.discoveries.to_save()
+	keeper.player_joined(veteran)
+	keeper.player_left(veteran.peer_id)
+	var vj := veteran.journal
+	check(vj.has(Journal.MATIERES, Blocks.text_key(Blocks.STONE)) and not vj.has(Journal.MATIERES, Blocks.text_key(Blocks.PLANKS)),
+		"ancien : matières de l'inventaire (%s)" % [vj.keys_of(Journal.MATIERES)])
+	check(vj.has(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE) == (server.bases.count_of(veteran.key) > 0), "ancien : base fondée s'il en a une")
+	var vregion := keeper.region_at(veteran.position)
+	check(vregion.is_empty() or vj.has(Journal.CONTREES, vregion), "ancien : sa contrée (%s)" % vregion)
+	check(vj.pistes_done and vj.stat(Journal.STAT_DAYS) == 1.0 and not veteran.journal_missing, "ancien : plus de pistes, un jour")
+	check(server.save.discoveries.to_save() == discoveries_before, "ancien : aucune découverte réclamée")
+
+	# Pistes masquées depuis le menu pause, retenu dans le profil.
+	var keep_profile: String = _session.profile
+	_session.profile = "__test_pistes"
+	var profile_path := "user://profil___test_pistes.cfg"
+	hud.set_pistes_shown(true)
+	check(hud.get_pistes_button_text() == "Pistes : affichées", "bouton : « %s »" % hud.get_pistes_button_text())
+	var pistes_button: Button = hud.find_child("PistesButton", true, false)
+	pistes_button.pressed.emit()
+	await _frames(2)
+	check(not hud.pistes_shown and hud.get_pistes_button_text() == "Pistes : masquées" and hud.piste_text() == "",
+		"masquées : « %s »" % hud.get_pistes_button_text())
+	var cfg := ConfigFile.new()
+	check(cfg.load(profile_path) == OK and cfg.get_value("options", "pistes", true) == false
+		and not FileAccess.file_exists(profile_path + ".tmp"), "retenu dans le profil ([options] pistes)")
+	check(_session.get_pistes_shown() == false, "relu du profil")
+	pistes_button.pressed.emit()
+	check(hud.pistes_shown and _session.get_pistes_shown(), "de nouveau affichées")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path))
+	_session.profile = keep_profile
+
+	# Sauvegardé avec le joueur et le monde, relu au rechargement (serveur et client).
+	var journal_saved := sp.journal.to_save()
+	var discoveries_saved := server.save.discoveries.to_save()
+	server.save_all()
+	var pfile := server.save.get_dir().path_join(WorldSave.player_file(sp.key))
+	var pdata: Variant = JSON.parse_string(FileAccess.get_file_as_string(pfile))
+	check(pdata is Dictionary and pdata.get("journal") is Dictionary, "carnet écrit dans %s" % WorldSave.player_file(sp.key))
+	var wdata := _read_world_json()
+	check(wdata.get("discoveries") is Dictionary and wdata.has("had_guests"), "découvertes écrites dans world.json")
+	_stop_game()
+	await process_frame
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	var sp2: ServerPlayer = _game.server.get_player(me)
+	var all_kept := true
+	for cat: String in Journal.CATEGORIES:
+		for key: String in journal_saved["entries"][cat]:
+			if not sp2.journal.has(cat, key):
+				all_kept = false
+			if CarnetContent.has_entry(cat, key) and not _game.journal.has(cat, key):
+				all_kept = false
+	check(all_kept and sp2.journal.count(Journal.MATIERES) > 0, "carnet relu (serveur et client)")
+	check(is_equal_approx(sp2.journal.stat(Journal.STAT_ON_FOOT), float(journal_saved["stats"][Journal.STAT_ON_FOOT]))
+		and _game.journal.stat(Journal.STAT_ON_FOOT) == sp2.journal.stat(Journal.STAT_ON_FOOT), "statistiques relues")
+	check(_game.server.save.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname
+		and _game.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname, "découvertes relues (serveur et client)")
+	check(_game.server.save.discoveries.to_save().size() == discoveries_saved.size(), "toutes les catégories de découvertes")
 
 
 ## Clic gauche (pressé puis relâché) à la position `pos` de l'écran.

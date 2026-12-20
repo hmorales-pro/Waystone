@@ -30,8 +30,10 @@ const WORLDGEN_VERSION := 2
 ## passager dans le repère de son radeau (report_position, 6e et 7e valeurs de
 ## l'état d'un joueur) ; 12 : bloc inconnu (id 21) et ids de blocs inconnus
 ## gardés tels quels dans les modifications envoyées aux joueurs ; 13 : règles
-## du monde, world_info["rules"]).
-const PROTOCOL_VERSION := 13
+## du monde, world_info["rules"] ; 14 : carnet de route, world_info["journal"],
+## ["discoveries"] et ["had_guests"], receive_journal_entry et
+## receive_discovery).
+const PROTOCOL_VERSION := 14
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -493,6 +495,61 @@ const RULES_DEFAULT := RULES_BALADE
 ## PLAYER_FLY_SPEED (18). Les chutes ne sont jamais bridées ; ni les
 ## passagers d'un radeau, ni le barreur.
 const VOYAGE_MAX_HORIZONTAL_SPEED := 11.0
+
+# --- Carnet de route (jalon 8) -----------------------------------------------------
+# Tenu par le serveur seul (server/journal_keeper.gd), logique pure dans
+# core/journal.gd, textes dans content/waystone/carnet.json (CarnetContent).
+# Aucun pourcentage, aucune récompense : on note, on ne débloque rien.
+
+## Contenu du carnet (noms, textes, indices, pistes), lu une fois.
+const CARNET_CONTENT_PATH := "res://content/waystone/carnet.json"
+## Version du format du carnet dans players/<clé>.json (« journal »). Un
+## carnet d'une version plus récente garde son numéro.
+const JOURNAL_VERSION := 1
+## Le serveur relève la contrée sous chaque joueur à cet intervalle (s), au
+## plus ; elle est notée quand elle reste la même pendant JOURNAL_REGION_DWELL (s).
+const JOURNAL_SAMPLE_INTERVAL := 1.0
+const JOURNAL_REGION_DWELL := 3.0
+## Entrées au plus par catégorie du carnet (un fichier gonflé ne coûte rien
+## de plus : le reste est ignoré à la lecture).
+const JOURNAL_MAX_ENTRIES := 512
+## Distance (blocs, à l'horizontale) des étapes « Un kilomètre » (à pied) et
+## « Au long cours » (en radeau).
+const JOURNAL_KM := 1000.0
+## Contrée « Le large » : océan dont le fond est à au moins OPEN_SEA_DEPTH
+## blocs sous le niveau de la mer (les eaux côtières ne comptent pas).
+const OPEN_SEA_DEPTH := 24
+## Étape « Sous la terre » : pieds à UNDERGROUND_DEPTH blocs sous le niveau de
+## la mer, avec au moins UNDERGROUND_COVER blocs de terrain au-dessus de la
+## tête (plonger en mer ne compte pas).
+const UNDERGROUND_DEPTH := 16
+const UNDERGROUND_COVER := 4
+## Étape « Le bord du monde » : facteur de bord (WorldShape.edge_factor) à
+## partir duquel la brume se referme.
+const WORLD_EDGE_FACTOR := 0.15
+## Étape « Une semaine sur l'île » : jours de voyage.
+const JOURNAL_WEEK_DAYS := 7
+## Contrées terrestres de l'étape « Le tour des contrées ».
+const JOURNAL_LAND_REGIONS: Array[String] = ["waystone:forest", "waystone:plains", "waystone:marsh",
+	"waystone:mountains", "waystone:beach"]
+## Notifications « Carnet : Tronc ✎ » : celles qui arrivent à moins de cet
+## écart (s) de la précédente la rejoignent (« Carnet : Tronc, Feuillage ✎ »).
+const JOURNAL_NOTIFY_GROUP := 1.0
+## Pistes (une seule ligne, sous « Jour N · moment ») : la piste du soir passe
+## devant les autres à partir de cette phase du jour (DayCycle.phase) et la
+## nuit (avant DAWN_PHASE).
+const PISTE_EVENING_PHASE := 0.66
+## Piste faite : trait d'encre puis effacement, en tout PISTE_DONE_FADE s ;
+## le trait prend PISTE_STROKE_PART de ce temps. La suivante apparaît en
+## PISTE_FADE_IN s.
+const PISTE_DONE_FADE := 1.5
+const PISTE_STROKE_PART := 0.4
+const PISTE_FADE_IN := 0.4
+## Ligne de piste : taille du texte, opacité, couleur et épaisseur du trait.
+const PISTE_FONT_SIZE := 16
+const PISTE_ALPHA := 0.9
+const PISTE_INK_COLOR := Color("f2e6c8")
+const PISTE_INK_WIDTH := 2.0
 
 # --- Lumières des blocs (jalon 6) --------------------------------------------------
 # Voxel Tools ne propage pas la lumière : chaque source posée (lanterne, feu de

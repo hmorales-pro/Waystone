@@ -2,7 +2,8 @@ extends Node
 ## Scène de partie. Côté serveur, démarre GameServer (qui prépare le monde).
 ## Côté client (y compris le joueur local du serveur), reçoit du serveur les
 ## infos du monde, l'inventaire, les changements de blocs, la position des
-## autres joueurs et l'heure du monde (ciel, lumières des blocs).
+## autres joueurs et l'heure du monde (ciel, lumières des blocs), et une copie
+## de son carnet de route (jalon 8 : pistes, notifications « Carnet : … ✎ »).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -41,6 +42,13 @@ var surface_props: SurfaceProps
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
 var world_rules_received := {}
+## Copie du carnet de route (le serveur le tient) : world_info["journal"],
+## puis chaque nouvelle entrée (receive_journal_entry). Affichage seulement.
+var journal := Journal.new()
+## « Découvert d'abord par… » du monde (world_info, receive_discovery).
+var discoveries := Discoveries.new()
+## Vrai si un second pseudo est déjà venu dans ce monde.
+var had_guests := false
 
 
 func _ready() -> void:
@@ -118,6 +126,9 @@ func receive_world_info(info: Dictionary) -> void:
 	world_rules = WorldRules.from_network(received_rules)
 	sky.sync_time(DayCycle.sanitize(info.get("time")))
 	inventory.load_dict(info.get("inventory", {}))
+	journal.load_save(info.get("journal"))
+	discoveries.load_save(info.get("discoveries"))
+	had_guests = info.get("had_guests") == true
 	_spawn_local_player(info["spawn"])
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
@@ -286,6 +297,22 @@ func receive_teleport(pos: Vector3) -> void:
 		local_player.teleport(pos)
 
 
+# --- Carnet de route (jalon 8) -------------------------------------------------------
+
+## Nouvelle entrée de son carnet, notée par le serveur (au seul joueur) :
+## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste se met à jour.
+@rpc("authority", "call_local", "reliable")
+func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
+	if journal.note(category, key, entry) and local_player != null:
+		hud.journal_noted(category, key)
+
+
+## Première découverte d'une entrée dans ce monde (à tous les joueurs).
+@rpc("authority", "call_local", "reliable")
+func receive_discovery(category: String, key: String, by: String, day: int) -> void:
+	discoveries.claim(category, key, by, day)
+
+
 ## Message du serveur à afficher (refus d'une action, etc.).
 @rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:
@@ -367,6 +394,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
 	hud.set_rules(world_rules)
+	hud.journal = journal
 	block_lights.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player

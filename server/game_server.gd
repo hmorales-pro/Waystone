@@ -14,6 +14,8 @@ extends Node
 ## - Fait avancer l'heure du monde (cycle jour/nuit) et l'envoie aux joueurs.
 ## - Applique les règles du monde (WorldRules, jalon 8) : sans vol libre, la
 ##   vitesse horizontale acceptée d'un joueur à pied est bridée.
+## - Tient le carnet de route de chaque joueur (JournalKeeper, jalon 8) :
+##   chaque action acceptée y est notée, puis envoyée au joueur.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -45,6 +47,8 @@ var players := {} # peer_id (int) -> ServerPlayer
 var fingerprint := ""
 var vehicles: VehicleManager
 var bases: BaseManager
+## Carnet de route (jalon 8) : nœud enfant, appelé à chaque action acceptée.
+var journal_keeper: JournalKeeper
 var _autosave_timer: Timer
 var _sync_timer: Timer
 var _time_timer: Timer
@@ -78,6 +82,10 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 			+ " (réparer le fichier, une copie est en bases.json.corrompu)")
 	bases.load_save(saved_bases)
 	_drop_bases_without_totem()
+	journal_keeper = JournalKeeper.new()
+	journal_keeper.name = "JournalKeeper"
+	journal_keeper.server = self
+	add_child(journal_keeper)
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s, règles : %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point, save.rules.display_name()])
 
@@ -211,6 +219,7 @@ func _remove_player(peer_id: int) -> bool:
 		return false
 	save.store_player(p.key, p.to_dict())
 	players.erase(peer_id)
+	journal_keeper.player_left(peer_id)
 	vehicles.stop_driving(peer_id)
 	for id: int in players:
 		game.receive_player_left.rpc_id(id, peer_id)
@@ -240,6 +249,9 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 		var other: ServerPlayer = players[id]
 		roster.append({"id": id, "nickname": other.nickname, "state": other.network_state()})
 	players[peer_id] = p
+	# Carnet : reprise d'un joueur d'avant le carnet, jour de voyage (avant
+	# world_info, qui envoie le carnet).
+	journal_keeper.player_joined(p)
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
@@ -250,7 +262,8 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 
 ## Ce que reçoit un joueur qui arrive (receive_world_info) : de quoi générer
 ## le monde, son état à lui, les autres joueurs (`roster`), les radeaux, les
-## bases et l'heure du monde.
+## bases, l'heure du monde, les règles, son carnet de route et les
+## découvertes du monde.
 func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 	return {
 		# En texte : un entier 64 bits survit ainsi à tous les encodages.
@@ -271,6 +284,12 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"time": world_time,
 		# Préréglage et valeurs résolues (jalon 8, protocole 13).
 		"rules": rules().to_network(),
+		# Carnet de route (jalon 8, protocole 14) : le sien (sans ce que ce
+		# jeu ne connaît pas), « découvert d'abord par… », et si un second
+		# pseudo est déjà venu.
+		"journal": p.journal.to_network(),
+		"discoveries": save.discoveries.to_network(),
+		"had_guests": save.had_guests,
 	}
 
 
@@ -325,7 +344,9 @@ func _update_position(peer_id: int, pos: Vector3) -> void:
 	var p := get_player(peer_id)
 	if p != null:
 		var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null
-		p.accept_reported_position(pos, Time.get_ticks_msec(), rules(), at_helm)
+		var from := p.position
+		var accepted := p.accept_reported_position(pos, Time.get_ticks_msec(), rules(), at_helm)
+		journal_keeper.moved(p, from, accepted, p.raft_id != 0 or at_helm)
 
 
 ## Un joueur revient (même pseudo, même jeton, vérifié par check_join) alors
@@ -363,7 +384,10 @@ func _broadcast_player_states() -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_running():
+		var before := world_time
 		world_time += delta / WS.DAY_LENGTH
+		journal_keeper.tick(delta)
+		journal_keeper.time_changed(before, world_time)
 		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
 
@@ -379,7 +403,10 @@ func _broadcast_time() -> void:
 
 ## Change l'heure du monde (tests, captures d'écran) et la diffuse tout de suite.
 func set_world_time(t: float) -> void:
+	var before := world_time
 	world_time = DayCycle.sanitize(t, world_time)
+	if journal_keeper != null:
+		journal_keeper.time_changed(before, world_time)
 	_broadcast_time()
 
 
@@ -441,6 +468,7 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 		_release_helm(raft, "%s a rappelé son radeau" % p.nickname)
 	for id: int in players:
 		game.receive_raft_placed.rpc_id(id, raft.state(), raft.owner_name)
+	journal_keeper.gesture(p, Journal.SUMMON_RAFT)
 	return ""
 
 
@@ -464,6 +492,7 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 		game.receive_drive_status.rpc_id(previous_driver, 0)
 		_raft_refusal(previous_driver, "%s a repris la barre de son radeau" % p.nickname)
 	game.receive_drive_status.rpc_id(peer_id, raft_id)
+	journal_keeper.gesture(p, Journal.TAKE_HELM)
 	return ""
 
 
@@ -523,6 +552,7 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 	if not _is_member_of(p, p.home_base):
 		_set_home(p, base.id)
 	_store_bases_now()
+	journal_keeper.gesture(p, Journal.FOUND_BASE)
 
 
 ## Une base naît ou disparaît : on l'écrit tout de suite, avec les blocs
@@ -631,6 +661,8 @@ func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) 
 		elif other.home_base == base_id:
 			# L'invité qui perd l'accès perd aussi ce point de réapparition.
 			_set_home(other, 0)
+	if add:
+		journal_keeper.gesture(p, Journal.WELCOME_GUEST)
 	return ""
 
 
@@ -731,6 +763,7 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
 	if refusal.is_empty():
 		_send_inventory(p)
+		journal_keeper.crafted(p, r)
 	elif p != null:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
 	craft_action.emit(peer_id, key, refusal)
@@ -757,6 +790,7 @@ func handle_go_home(peer_id: int) -> String:
 	p.position = target
 	p.start_tracking(Time.get_ticks_msec())
 	game.receive_teleport.rpc_id(peer_id, target)
+	journal_keeper.gesture(p, Journal.GO_HOME)
 	return ""
 
 
@@ -837,6 +871,7 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		elif not Blocks.is_unlimited(current):
 			p.inventory.add(Blocks.drop_of(current))
 			_send_inventory(p)
+			journal_keeper.block_gathered(p, current)
 	else:
 		_reject(peer_id, pos)
 		_block_refusal_message(peer_id, refusal)
@@ -875,6 +910,7 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			_set_block(pos, block_id)
 			_send_inventory(p)
 		_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
+		journal_keeper.block_placed(p, block_id)
 		if block_id == Blocks.TOTEM:
 			_create_base(p, pos)
 	else:

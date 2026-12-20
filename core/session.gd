@@ -64,8 +64,38 @@ func set_nickname(text: String) -> bool:
 	var cfg := ConfigFile.new()
 	cfg.load(_profile_path(PROFILE_FILE))
 	cfg.set_value("joueur", "pseudo", n)
-	cfg.save(_profile_path(PROFILE_FILE))
+	_save_profile(cfg)
 	return true
+
+
+## Pistes des premières minutes affichées (préférence du profil local,
+## [options] pistes ; vrai par défaut). Purement d'affichage.
+func get_pistes_shown() -> bool:
+	var cfg := ConfigFile.new()
+	cfg.load(_profile_path(PROFILE_FILE))
+	return cfg.get_value("options", "pistes", true) != false
+
+
+func set_pistes_shown(shown: bool) -> Error:
+	var cfg := ConfigFile.new()
+	cfg.load(_profile_path(PROFILE_FILE))
+	cfg.set_value("options", "pistes", shown)
+	return _save_profile(cfg)
+
+
+## Écrit le profil d'un coup : dans un « .tmp », puis renommé par-dessus
+## l'ancien (un arrêt brutal ne laisse jamais un profil coupé).
+func _save_profile(cfg: ConfigFile) -> Error:
+	var path := _profile_path(PROFILE_FILE)
+	var tmp := path + ".tmp"
+	var err := cfg.save(tmp)
+	if err == OK:
+		err = DirAccess.rename_absolute(tmp, path)
+	else:
+		DirAccess.remove_absolute(tmp)
+	if err != OK:
+		push_warning("Profil %s non enregistré : %s" % [path, error_string(err)])
+	return err
 
 
 ## Jeton aléatoire, secret, créé une fois puis gardé dans user://. Il prouve

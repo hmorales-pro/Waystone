@@ -1,0 +1,128 @@
+class_name CarnetContent
+extends RefCounted
+## Contenu du carnet de route (jalon 8) : noms, textes et indices de chaque
+## entrée, par catégorie, et les pistes des premières minutes. Tout vient de
+## content/waystone/carnet.json (WS.CARNET_CONTENT_PATH), lu une seule fois
+## puis figé ; c'est déjà le modèle des packs (jalon 14).
+##
+## Une entrée absente des données (pack absent, version plus récente) reçoit
+## un texte générique calculé : son nom est sa clé sans espace de noms.
+## Les textes gardent leurs touches entre accolades ({interact}) : l'affichage
+## les remplace selon le clavier (KeyLabels.fill).
+
+## Champs d'une entrée.
+const FIELD_NAME := "name"
+const FIELD_TEXT := "text"
+const FIELD_HINT := "hint"
+## Texte et indice d'une entrée sans données.
+const GENERIC_TEXT := "Noté en chemin."
+const GENERIC_HINT := "Quelque part sur l'île…"
+
+## Données lues : {catégorie: {clé: {name, text, hint}}, "pistes": [...]},
+## {} tant qu'elles ne sont pas chargées (ou si le fichier est illisible).
+static var _data := {}
+static var _loaded := false
+
+
+## Les données, lues au premier appel. Fichier absent ou illisible :
+## avertissement, et carnet sans textes (tout reste noté, avec des textes
+## génériques).
+static func data() -> Dictionary:
+	if not _loaded:
+		_loaded = true
+		_data = parse(FileAccess.get_file_as_string(WS.CARNET_CONTENT_PATH))
+		if _data.is_empty():
+			push_warning("Carnet de route : %s illisible, textes génériques" % WS.CARNET_CONTENT_PATH)
+		_data.make_read_only()
+	return _data
+
+
+## Contenu d'un texte JSON (celui de carnet.json), ou {} s'il est illisible.
+## Les catégories qui ne sont pas des dictionnaires, les entrées qui ne sont
+## pas des dictionnaires de textes et les pistes mal formées sont ignorées.
+static func parse(text: String) -> Dictionary:
+	var json := JSON.new()
+	if text.is_empty() or json.parse(text) != OK or not json.data is Dictionary:
+		return {}
+	var src: Dictionary = json.data
+	var out := {}
+	for cat: Variant in src:
+		if cat == "pistes" or not src[cat] is Dictionary:
+			continue
+		var entries := {}
+		var raw: Dictionary = src[cat]
+		for key: Variant in raw:
+			if key is String and raw[key] is Dictionary:
+				var fields := {}
+				for f: String in [FIELD_NAME, FIELD_TEXT, FIELD_HINT]:
+					if (raw[key] as Dictionary).get(f) is String:
+						fields[f] = raw[key][f]
+				entries[key] = fields
+		out[str(cat)] = entries
+	var pistes: Array = []
+	var raw_pistes: Variant = src.get("pistes", [])
+	if raw_pistes is Array:
+		for p: Variant in raw_pistes:
+			if p is Dictionary and (p as Dictionary).get("key") is String and (p as Dictionary).get("text") is String:
+				pistes.append({
+					"key": p["key"],
+					"text": p["text"],
+					"done": p.get("done") if p.get("done") is Dictionary else {},
+					"evening": p.get("evening") == true,
+				})
+	out["pistes"] = pistes
+	return out
+
+
+## Vrai si les données décrivent l'entrée `key` de la catégorie `cat`.
+static func has_entry(cat: String, key: String) -> bool:
+	var entries: Variant = data().get(cat)
+	return cat != "pistes" and entries is Dictionary and (entries as Dictionary).has(key)
+
+
+## Clés des entrées d'une catégorie, dans l'ordre des données.
+static func keys_of(cat: String) -> Array[String]:
+	var out: Array[String] = []
+	var entries: Variant = data().get(cat)
+	if cat != "pistes" and entries is Dictionary:
+		for k: String in entries:
+			out.append(k)
+	return out
+
+
+## Nom affiché d'une entrée ; sans données : la clé sans son espace de noms
+## (« pack:fougere_bleue » → « Fougere bleue »).
+static func name_of(cat: String, key: String) -> String:
+	return _field(cat, key, FIELD_NAME, generic_name(key))
+
+
+## Texte d'une entrée notée (touches entre accolades non remplacées).
+static func text_of(cat: String, key: String) -> String:
+	return _field(cat, key, FIELD_TEXT, GENERIC_TEXT)
+
+
+## Indice d'une entrée pas encore notée.
+static func hint_of(cat: String, key: String) -> String:
+	return _field(cat, key, FIELD_HINT, GENERIC_HINT)
+
+
+## Nom générique d'une clé : sans espace de noms, « _ » en espaces, première
+## lettre en majuscule.
+static func generic_name(key: String) -> String:
+	var bare := key.get_slice(":", key.get_slice_count(":") - 1).replace("_", " ").strip_edges()
+	if bare.is_empty():
+		return key
+	return bare.left(1).to_upper() + bare.substr(1)
+
+
+## Pistes, dans l'ordre : [{key, text, done (condition), evening}].
+static func pistes() -> Array:
+	var p: Variant = data().get("pistes", [])
+	return p if p is Array else []
+
+
+static func _field(cat: String, key: String, field: String, fallback: String) -> String:
+	if not has_entry(cat, key):
+		return fallback
+	var v: Variant = data()[cat][key].get(field)
+	return v if v is String and not (v as String).is_empty() else fallback

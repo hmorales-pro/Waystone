@@ -7,10 +7,11 @@ extends RefCounted
 ##                       heure du monde                  (jalon 6)
 ##                       table des blocs (format 2)      (jalon 8)
 ##                       règles du monde (« rules »)     (jalon 8)
+##                       découvertes, « had_guests »     (jalon 8, carnet)
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
-##   players/<id>.json   inventaire, position
+##   players/<id>.json   inventaire, position, carnet de route (« journal »)
 ##
 ## Tout fichier est écrit dans un « .tmp » puis renommé par-dessus l'ancien :
 ## un arrêt brutal ne laisse jamais un fichier coupé. Un fichier illisible est
@@ -40,13 +41,18 @@ var block_conflicts: Array[String] = []
 ## Règles du monde (jalon 8), choisies à la création ; un monde d'avant les
 ## règles est en Balade (WorldRules.from_dict).
 var rules := WorldRules.new()
+## « Découvert d'abord par… » (jalon 8, carnet de route).
+var discoveries := Discoveries.new()
+## Vrai dès qu'un second pseudo est entré dans ce monde (le carnet montre
+## alors « Accueillir quelqu'un »).
+var had_guests := false
 ## Champs de world.json que cette version ne connaît pas (version plus
 ## récente du jeu : carnet…) : réécrits tels quels.
 var _extra := {}
 
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
-	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules"]
+	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules", "discoveries", "had_guests"]
 
 ## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
 ## s'il a réussi) : affiché dans le menu (voir GameServer.start).
@@ -156,6 +162,8 @@ func to_dict() -> Dictionary:
 		"world_time": world_time,
 		"blocks": BlockTable.merged(blocks_unknown),
 		"rules": rules.to_dict(),
+		"discoveries": discoveries.to_save(),
+		"had_guests": had_guests,
 	}, true)
 	return d
 
@@ -192,6 +200,8 @@ func from_dict(d: Dictionary) -> Error:
 		uid = ""
 	world_time = DayCycle.sanitize(d.get("world_time"))
 	rules = WorldRules.from_dict(d.get("rules"))
+	discoveries.load_save(d.get("discoveries"))
+	had_guests = d.get("had_guests") == true
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])
@@ -427,6 +437,18 @@ func is_player_unreadable(key: String) -> bool:
 		push_warning("Sauvegarde de joueur inattendue : %s (copie gardée en .corrompu)" % file)
 		DirAccess.copy_absolute(get_dir().path_join(file), get_dir().path_join(file) + ".corrompu")
 	return not data is Dictionary
+
+
+## Clés des joueurs sauvegardés dans ce monde (players/<clé>.json ; les
+## sauvegardes mises de côté, temporaires ou abîmées ne comptent pas).
+func player_keys() -> Array[String]:
+	var out: Array[String] = []
+	if not DirAccess.dir_exists_absolute(players_dir()):
+		return out
+	for f in DirAccess.get_files_at(players_dir()):
+		if f.ends_with(".json") and not f.ends_with(".migre.json"):
+			out.append(f.trim_suffix(".json"))
+	return out
 
 
 ## Met de côté la sauvegarde d'un joueur (players/<clé>.json →

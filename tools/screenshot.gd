@@ -20,6 +20,15 @@ const WORLD_VOYAGE := "__captures_voyage"
 const DAWN_SHOT_TIME := 2.27
 const DAY_LINE_SHOT_TIME := 2.6
 const DAWN_CARD_MAX_FRAMES := 600
+## Pistes (jalon 8) : masquées dans toutes les captures sauf les leurs.
+## Heure de la piste du soir (1er jour, 16 h 48), écart (blocs, vers -Z) du
+## bloc cassé pour la note du carnet, trait d'encre attendu sur la capture
+## (part de la largeur), images au plus pour attendre une piste.
+const PISTE_SHOTS := ["8e_piste_debut", "8g_note_carnet", "8f_piste_soir"]
+const PISTE_EVENING_SHOT_TIME := 0.70
+const PISTE_BREAK_AHEAD := 3
+const PISTE_STROKE_SHOT := 0.7
+const PISTE_MAX_FRAMES := 600
 ## Menu (8a_menu_regles) : images avant la capture (mise en page).
 const MENU_SETTLE_FRAMES := 10
 ## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles
@@ -189,8 +198,11 @@ func _run() -> void:
 	var cam: Camera3D = player.camera
 	while player.waiting_for_terrain:
 		await process_frame
+	game.hud.set_pistes_shown(false) # sauf dans leurs captures (préférence non retenue)
 	await _settle_for(["1_sol_vue_joueur"], 120)
 	await _shot("1_sol_vue_joueur")
+	if _wants(PISTE_SHOTS):
+		await _piste_shots(game, player)
 	# Jalon 8 : la carte de l'aube (le 3e jour se lève), puis la ligne du
 	# jour seule l'après-midi. Les captures suivantes reprennent leur heure.
 	if _wants(["8c_aube_jour", "8b_jour_hud"]):
@@ -737,6 +749,60 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 		player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.STONE))
 		await _settle(90)
 		await _shot("7f_ombre_du_soir", PASSEUR_SHADOW_TIME)
+
+
+## Jalon 8 : les pistes, sous la ligne du jour. La première (« casser ») ;
+## un bloc cassé : la note du carnet et le trait d'encre sur la piste ; le
+## soir, la piste du soir. Le bloc, l'inventaire et la barre sont ensuite
+## remis comme avant (les captures suivantes n'en dépendent pas).
+func _piste_shots(game: Node, player: Player) -> void:
+	var hud: Hud = game.hud
+	var server: GameServer = game.server
+	var me := WS.SERVER_PEER_ID
+	hud.set_pistes_shown(true)
+	server.set_world_time(_time)
+	await _wait_piste(hud, "waystone:piste.break")
+	await _shot("8e_piste_debut")
+	var feet := Vector3i(player.global_position.floor())
+	var cell := _ground_cell(game.world, Vector2i(feet.x, feet.z - PISTE_BREAK_AHEAD)) + Vector3i.DOWN
+	var original: int = game.world.get_block(cell)
+	var bar_before := PackedInt32Array(player.interaction.hotbar.slots)
+	var refusal := server.handle_break(me, cell)
+	if refusal != "":
+		_failures += 1
+		push_error("8g_note_carnet : bloc %s non cassé (%s)" % [cell, refusal])
+	var waited := 0
+	while (not hud.is_piste_finishing() or hud._piste_line.stroke < PISTE_STROKE_SHOT) and waited < PISTE_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	if not hud.is_piste_finishing():
+		_failures += 1
+		push_error("8g_note_carnet : la piste n'est pas barrée")
+	await _shot_ui("8g_note_carnet")
+	# Remis comme avant.
+	server._set_block(cell, original)
+	var sp: ServerPlayer = server.get_player(me)
+	sp.inventory.remove(Blocks.drop_of(original))
+	server._send_inventory(sp)
+	player.interaction.setup_hotbar(bar_before, game.inventory)
+	server.handle_set_hotbar(me, bar_before)
+	server.set_world_time(PISTE_EVENING_SHOT_TIME)
+	await _wait_piste(hud, "waystone:piste.evening")
+	await _shot("8f_piste_soir", PISTE_EVENING_SHOT_TIME)
+	hud.set_pistes_shown(false)
+	server.set_world_time(_time)
+
+
+## Attend que la piste `key` soit affichée en entier (fondu terminé).
+func _wait_piste(hud: Hud, key: String) -> void:
+	var waited := 0
+	while (hud.piste_key() != key or hud.piste_text() == "" or hud._piste_line.modulate.a < WS.PISTE_ALPHA - 0.01) \
+			and waited < PISTE_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	if hud.piste_key() != key:
+		_failures += 1
+		push_error("piste « %s » attendue, « %s » affichée" % [key, hud.piste_key()])
 
 
 ## Vrai si les colonnes à `half` blocs autour de `center` sont de l'eau à la

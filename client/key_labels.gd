@@ -1,0 +1,86 @@
+class_name KeyLabels
+extends RefCounted
+## Libellés des touches à l'écran (jalon 8), selon la disposition du clavier :
+## une action liée à la touche physique W s'affiche « Z » sur un clavier
+## AZERTY, « W » sur un QWERTY. Jamais de touche écrite en dur dans un texte :
+## « {interact} » est remplacé par le libellé de l'action (fill).
+
+## Libellés des boutons de la souris.
+const MOUSE_LABELS := {
+	MOUSE_BUTTON_LEFT: "clic gauche",
+	MOUSE_BUTTON_RIGHT: "clic droit",
+	MOUSE_BUTTON_MIDDLE: "clic du milieu",
+	MOUSE_BUTTON_WHEEL_UP: "molette vers le haut",
+	MOUSE_BUTTON_WHEEL_DOWN: "molette vers le bas",
+}
+## Noms français de quelques touches (sinon, celui de Godot).
+const KEY_NAMES := {
+	"Space": "Espace",
+	"Shift": "Maj",
+	"Escape": "Échap",
+	"Enter": "Entrée",
+	"Backspace": "Retour arrière",
+	"Up": "Haut",
+	"Down": "Bas",
+	"Left": "Gauche",
+	"Right": "Droite",
+}
+## Action inconnue ou sans touche.
+const NONE := "?"
+
+static var _placeholder: RegEx
+
+
+## Libellé de la (première) touche de l'action `action`, selon le clavier.
+static func of(action: StringName) -> String:
+	if not InputMap.has_action(action):
+		return NONE
+	for e in InputMap.action_get_events(action):
+		if e is InputEventKey:
+			return key_name(e as InputEventKey)
+		if e is InputEventMouseButton:
+			return MOUSE_LABELS.get((e as InputEventMouseButton).button_index, NONE)
+	return NONE
+
+
+## Nom d'une touche : celui de la touche physique dans la disposition du
+## clavier (sans affichage, ou si le système ne le dit pas : celui de la
+## touche physique en QWERTY).
+static func key_name(e: InputEventKey) -> String:
+	var physical := e.physical_keycode if e.physical_keycode != KEY_NONE else e.keycode
+	var label := physical
+	# Le serveur d'affichage « headless » (tests) ne connaît pas le clavier.
+	if physical != KEY_NONE and DisplayServer.get_name() != "headless":
+		var from_layout := DisplayServer.keyboard_get_label_from_physical(physical)
+		if from_layout != KEY_NONE:
+			label = from_layout
+	var text := OS.get_keycode_string(label)
+	return KEY_NAMES.get(text, text) if not text.is_empty() else NONE
+
+
+## `text` dont chaque « {action} » (action de l'InputMap) est remplacé par
+## le libellé de sa touche ; les autres accolades restent telles quelles.
+static func fill(text: String) -> String:
+	if _placeholder == null:
+		_placeholder = RegEx.create_from_string("\\{([a-z0-9_]+)\\}")
+	var out := text
+	for m in _placeholder.search_all(text):
+		var action := m.get_string(1)
+		if InputMap.has_action(action):
+			out = out.replace(m.get_string(), of(action))
+	return out
+
+
+## Noms d'actions cités entre accolades dans `text` (tests du contenu).
+static func placeholders(text: String) -> PackedStringArray:
+	if _placeholder == null:
+		_placeholder = RegEx.create_from_string("\\{([a-z0-9_]+)\\}")
+	var out := PackedStringArray()
+	for m in _placeholder.search_all(text):
+		out.append(m.get_string(1))
+	return out
+
+
+## Première lettre en majuscule (« Clic droit : … » en début de phrase).
+static func capitalized(text: String) -> String:
+	return text.left(1).to_upper() + text.substr(1) if not text.is_empty() else text

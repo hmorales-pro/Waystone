@@ -1,0 +1,374 @@
+class_name Journal
+extends RefCounted
+## Carnet de route d'un joueur dans un monde (jalon 8). Logique pure,
+## partagée : le serveur le tient (server/journal_keeper.gd) et le sauvegarde
+## dans players/<clé>.json (« journal ») ; le client en garde une copie pour
+## l'affichage (pistes, notifications, et le carnet lui-même).
+##
+## Format (sauvegarde) :
+##   {"version": 1,
+##    "entries": {"contrees": {"waystone:forest": {"day": 1, "at": [1024, 980]}},
+##                "matieres": {"waystone:log": {"day": 1}}, "savoir_faire": {…}, "etapes": {…}},
+##    "stats": {"waystone:on_foot": 1834.2, …},
+##    "pistes_done": false,
+##    "last_day": 3}
+## « last_day » : dernier jour du monde compté dans « waystone:days ».
+##
+## Un journal de voyage, pas une liste de tâches : rien n'est débloqué,
+## aucune proportion n'est calculée. Tout est désigné par clé texte
+## (« waystone:… ») ; ce que cette version ne connaît pas (catégorie,
+## entrée mal formée, statistique, champ) est gardé tel quel et réécrit, mais
+## jamais envoyé au joueur (to_network). Au plus WS.JOURNAL_MAX_ENTRIES
+## entrées par catégorie.
+
+## Catégories du carnet (fixées par le jeu, texte simple).
+const CONTREES := "contrees"
+const MATIERES := "matieres"
+const SAVOIR_FAIRE := "savoir_faire"
+const ETAPES := "etapes"
+const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES]
+
+## Savoir-faire : gestes (les recettes sont « waystone: » + clé de la recette).
+const FOUND_BASE := "waystone:found_base"
+const SUMMON_RAFT := "waystone:summon_raft"
+const TAKE_HELM := "waystone:take_helm"
+const GO_HOME := "waystone:go_home"
+const LIGHT_NIGHT := "waystone:light_night"
+const WELCOME_GUEST := "waystone:welcome_guest"
+
+## Étapes.
+const FIRST_NIGHT := "waystone:first_night"
+const ONE_KM := "waystone:one_km"
+const LONG_VOYAGE := "waystone:long_voyage"
+const UNDERGROUND := "waystone:underground"
+const WORLD_EDGE := "waystone:world_edge"
+const ALL_REGIONS := "waystone:all_regions"
+const ONE_WEEK := "waystone:one_week"
+
+## Contrées qui ne sont pas un biome.
+const REGION_ISLETS := "waystone:islets"
+const REGION_OPEN_SEA := "waystone:open_sea"
+const REGION_PEAKS := "waystone:peaks"
+
+## Statistiques.
+const STAT_ON_FOOT := "waystone:on_foot"
+const STAT_BY_RAFT := "waystone:by_raft"
+const STAT_HIGHEST := "waystone:highest"
+const STAT_FARTHEST := "waystone:farthest"
+const STAT_PLACED := "waystone:placed"
+const STAT_GATHERED := "waystone:gathered"
+const STAT_DAYS := "waystone:days"
+const STATS: Array[String] = [STAT_ON_FOOT, STAT_BY_RAFT, STAT_HIGHEST, STAT_FARTHEST, STAT_PLACED,
+	STAT_GATHERED, STAT_DAYS]
+
+## Champs d'une entrée : jour du monde où elle a été notée, et lieu (contrées).
+const ENTRY_DAY := "day"
+const ENTRY_AT := "at"
+
+## Champs connus du carnet sauvegardé.
+const KNOWN_KEYS: Array[String] = ["version", "entries", "stats", "pistes_done", "last_day"]
+
+var version: int = WS.JOURNAL_VERSION
+## {catégorie: {clé: entrée (Dictionary)}} pour les catégories connues.
+var entries := {}
+## {clé: nombre} : statistiques (connues ou non, tant que ce sont des nombres).
+var stats := {}
+## Vrai : plus de pistes (vétéran, ou dernière piste faite).
+var pistes_done := false
+## Dernier jour du monde compté dans STAT_DAYS (0 : aucun).
+var last_day := 0
+## Gardés tels quels : catégories inconnues, entrées mal formées (par
+## catégorie), statistiques qui ne sont pas des nombres, champs inconnus.
+var _unknown_categories := {}
+var _bad_entries := {}
+var _unknown_stats := {}
+var _extra := {}
+
+
+func _init() -> void:
+	for cat in CATEGORIES:
+		entries[cat] = {}
+
+
+# --- Entrées et statistiques ---------------------------------------------------------
+
+## Note l'entrée `key` dans la catégorie `cat`. Vrai seulement si elle est
+## nouvelle (une entrée n'est jamais réécrite) ; faux aussi pour une
+## catégorie inconnue, une clé vide ou une catégorie pleine.
+func note(cat: String, key: String, entry: Dictionary = {}) -> bool:
+	if not entries.has(cat) or key.is_empty() or has(cat, key):
+		return false
+	var in_cat: Dictionary = entries[cat]
+	if in_cat.size() >= WS.JOURNAL_MAX_ENTRIES:
+		return false
+	in_cat[key] = entry.duplicate(true)
+	return true
+
+
+func has(cat: String, key: String) -> bool:
+	return entries.has(cat) and (entries[cat] as Dictionary).has(key)
+
+
+## Entrée notée (copie), {} si elle ne l'est pas.
+func entry_of(cat: String, key: String) -> Dictionary:
+	return (entries[cat][key] as Dictionary).duplicate(true) if has(cat, key) else {}
+
+
+## Nombre d'entrées notées dans la catégorie.
+func count(cat: String) -> int:
+	return (entries[cat] as Dictionary).size() if entries.has(cat) else 0
+
+
+func keys_of(cat: String) -> Array[String]:
+	var out: Array[String] = []
+	if entries.has(cat):
+		for k: String in entries[cat]:
+			out.append(k)
+	return out
+
+
+func stat(key: String) -> float:
+	var v: Variant = stats.get(key, 0.0)
+	return float(v) if v is float or v is int else 0.0
+
+
+## Ajoute `amount` à une statistique (compteur, distance).
+func add_stat(key: String, amount: float) -> void:
+	if is_finite(amount):
+		stats[key] = _number(stat(key) + amount)
+
+
+## Garde le plus grand de la statistique et de `value`. Vrai si elle change.
+func max_stat(key: String, value: float) -> bool:
+	if not is_finite(value) or (stats.has(key) and stat(key) >= value):
+		return false
+	stats[key] = _number(value)
+	return true
+
+
+## Un nombre entier reste entier (réécrit « 12 », pas « 12.0 »).
+static func _number(v: float) -> Variant:
+	return int(v) if v == floorf(v) and absf(v) <= float(1 << 53) else v
+
+
+# --- Sauvegarde et réseau -------------------------------------------------------------
+
+## Carnet écrit dans players/<clé>.json : tout ce qui a été lu, connu ou non.
+func to_save() -> Dictionary:
+	var d := _extra.duplicate(true)
+	var out_entries := _unknown_categories.duplicate(true)
+	for cat in CATEGORIES:
+		var e: Dictionary = (_bad_entries.get(cat, {}) as Dictionary).duplicate(true)
+		e.merge((entries[cat] as Dictionary).duplicate(true), true)
+		out_entries[cat] = e
+	var out_stats := _unknown_stats.duplicate(true)
+	out_stats.merge(stats.duplicate(true), true)
+	d.merge({
+		"version": version,
+		"entries": out_entries,
+		"stats": out_stats,
+		"pistes_done": pistes_done,
+		"last_day": last_day,
+	}, true)
+	return d
+
+
+## Ce que reçoit le joueur : entrées décrites par le contenu du carnet
+## (CarnetContent), statistiques connues ; rien de ce qui est inconnu.
+func to_network() -> Dictionary:
+	var out_entries := {}
+	for cat in CATEGORIES:
+		var e := {}
+		for key: String in entries[cat]:
+			if CarnetContent.has_entry(cat, key):
+				e[key] = (entries[cat][key] as Dictionary).duplicate(true)
+		out_entries[cat] = e
+	var out_stats := {}
+	for key in STATS:
+		if stats.has(key):
+			out_stats[key] = stats[key]
+	return {"version": version, "entries": out_entries, "stats": out_stats, "pistes_done": pistes_done}
+
+
+## Relit un carnet (sauvegarde ou réseau). Types vérifiés : ce qui n'a pas la
+## bonne forme est gardé à part (réécrit tel quel), jamais utilisé.
+func load_save(v: Variant) -> void:
+	_init_empty()
+	if v == null:
+		return
+	if not v is Dictionary:
+		push_warning("Carnet de route illisible (%s) : carnet vide" % type_string(typeof(v)))
+		return
+	var d: Dictionary = v
+	_extra = SaveData.unknown_fields(d, KNOWN_KEYS)
+	var read_version: Variant = d.get("version", WS.JOURNAL_VERSION)
+	if read_version is float or read_version is int:
+		version = maxi(int(read_version), WS.JOURNAL_VERSION)
+	pistes_done = d.get("pistes_done") == true
+	var day: Variant = d.get("last_day", 0)
+	last_day = maxi(int(day), 0) if day is float or day is int else 0
+	var read_entries: Variant = d.get("entries", {})
+	if read_entries is Dictionary:
+		for cat: Variant in read_entries:
+			var raw: Variant = read_entries[cat]
+			if not CATEGORIES.has(cat) or not raw is Dictionary:
+				_unknown_categories[cat] = SaveData.as_read(raw)
+				continue
+			var good: Dictionary = entries[cat]
+			var bad := {}
+			for key: Variant in raw:
+				if good.size() + bad.size() >= WS.JOURNAL_MAX_ENTRIES:
+					break # le reste d'un fichier gonflé est ignoré
+				if key is String and not (key as String).is_empty() and raw[key] is Dictionary:
+					good[key] = SaveData.as_read(raw[key])
+				else:
+					bad[key] = SaveData.as_read(raw[key])
+			if not bad.is_empty():
+				_bad_entries[cat] = bad
+	var read_stats: Variant = d.get("stats", {})
+	if read_stats is Dictionary:
+		for key: Variant in read_stats:
+			var s: Variant = read_stats[key]
+			if key is String and (s is float or s is int) and is_finite(float(s)):
+				stats[key] = _number(float(s))
+			else:
+				_unknown_stats[key] = SaveData.as_read(s)
+
+
+func _init_empty() -> void:
+	version = WS.JOURNAL_VERSION
+	entries = {}
+	for cat in CATEGORIES:
+		entries[cat] = {}
+	stats = {}
+	pistes_done = false
+	last_day = 0
+	_unknown_categories = {}
+	_bad_entries = {}
+	_unknown_stats = {}
+	_extra = {}
+
+
+# --- Contrées --------------------------------------------------------------------------
+
+## Contrée d'une position (clé « waystone:… »), ou "" (océan près des côtes) :
+## `biome` (Biomes), continentalité de la colonne, hauteur des pieds et
+## hauteur du terrain (WorldShape.surface_height : nombre de blocs pleins).
+## - montagne, pieds à WS.SNOW_Y ou plus haut : les cimes enneigées ;
+## - plage au large (continentalité < WS.COAST_START) : les îlots ;
+## - océan au fond à au moins WS.OPEN_SEA_DEPTH sous la mer : le large ;
+## - sinon la clé du biome.
+static func region_of(biome: int, continentalness: float, foot_y: float, ground_h: int) -> String:
+	if not Biomes.is_valid(biome):
+		return ""
+	if biome == Biomes.MOUNTAINS and foot_y >= WS.SNOW_Y:
+		return REGION_PEAKS
+	if biome == Biomes.BEACH and continentalness < WS.COAST_START:
+		return REGION_ISLETS
+	if biome == Biomes.OCEAN:
+		return REGION_OPEN_SEA if ground_h <= WS.SEA_LEVEL - WS.OPEN_SEA_DEPTH else ""
+	return WS.BASE_NAMESPACE + str(Biomes.DEFS[biome]["key"])
+
+
+## Vrai si le carnet a vu les cinq contrées terrestres.
+func has_all_land_regions() -> bool:
+	for key in WS.JOURNAL_LAND_REGIONS:
+		if not has(CONTREES, key):
+			return false
+	return true
+
+
+# --- Matières -------------------------------------------------------------------------
+
+## Vrai si le bloc `id` est une matière (notée à sa première entrée dans
+## l'inventaire) : décrite comme telle par le contenu du carnet, ou bloc
+## posable qu'aucune recette ne produit (bloc d'un pack). Les ouvrages
+## fabriqués (planches, établi…) vont dans Savoir-faire.
+static func is_material(id: int) -> bool:
+	if not Blocks.is_valid(id) or id == Blocks.AIR or id == Blocks.UNKNOWN:
+		return false
+	if CarnetContent.has_entry(MATIERES, Blocks.text_key(id)):
+		return true
+	if not Blocks.is_placeable(id) or Blocks.is_unlimited(id):
+		return false
+	for r: Dictionary in Recipes.LIST:
+		if r["out"] == id:
+			return false
+	return true
+
+
+## Clé du savoir-faire d'une recette (« waystone:planks ») ; les RPC gardent
+## la clé courte.
+static func recipe_key(recipe_key_short: String) -> String:
+	return WS.BASE_NAMESPACE + recipe_key_short
+
+
+# --- Pistes ---------------------------------------------------------------------------
+
+## Piste à montrer (une seule) : {key, text, done, evening}, ou {} s'il n'y
+## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
+## piste du soir passe devant les autres le soir (phase ≥
+## WS.PISTE_EVENING_PHASE) et la nuit (avant WS.DAWN_PHASE), et attend le soir
+## le reste du temps. `phase` : DayCycle.phase de l'heure du monde.
+static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetContent.pistes()) -> Dictionary:
+	if journal == null or journal.pistes_done:
+		return {}
+	var evening := is_evening(phase)
+	if evening:
+		for p: Dictionary in pistes:
+			if p.get("evening", false) and not piste_done(journal, p):
+				return p
+	for p: Dictionary in pistes:
+		if p.get("evening", false) or piste_done(journal, p):
+			continue
+		return p
+	return {}
+
+
+## Vrai le soir et la nuit (voir next_piste).
+static func is_evening(phase: float) -> bool:
+	return phase >= WS.PISTE_EVENING_PHASE or phase < WS.DAWN_PHASE
+
+
+static func piste_done(journal: Journal, piste: Dictionary) -> bool:
+	var cond: Variant = piste.get("done", {})
+	return condition_met(journal, cond if cond is Dictionary else {})
+
+
+## Condition d'une piste (données) :
+## - {"cat": c, "any": true} : au moins une entrée dans la catégorie c ;
+## - {"cat": c, "key": k} : l'entrée k est notée ;
+## - {"cat": c, "keys": [...], "min": n} : au moins n de ces entrées ;
+## - {"ui": "journal"} : le carnet a été ouvert (jalon 8, commit suivant) ;
+## une forme inconnue est tenue pour faite (la piste est sautée, rien ne
+## bloque).
+static func condition_met(journal: Journal, cond: Dictionary) -> bool:
+	if not is_known_condition(cond):
+		return true
+	if cond.has("ui"):
+		return false
+	var cat: String = cond["cat"]
+	if cond.get("any") == true:
+		return journal.count(cat) > 0
+	if cond.has("key"):
+		return journal.has(cat, cond["key"])
+	var n := 0
+	for k: Variant in cond["keys"]:
+		if k is String and journal.has(cat, k):
+			n += 1
+	return n >= int(cond["min"])
+
+
+## Vrai si la condition a une des formes connues (voir condition_met).
+static func is_known_condition(cond: Dictionary) -> bool:
+	if cond.get("ui") is String:
+		return true
+	if not cond.get("cat") is String:
+		return false
+	if cond.get("any") == true:
+		return true
+	if cond.get("key") is String:
+		return true
+	var keys: Variant = cond.get("keys")
+	var n: Variant = cond.get("min")
+	return keys is Array and (n is int or n is float)

@@ -3,7 +3,8 @@ extends CanvasLayer
 ## Interface en jeu : viseur, barre de blocs (9 cases), chargement, pause,
 ## debug (F3), panneau de base (E sur un totem), carte (M), sac et
 ## fabrication (Tab), annonce des nouvelles recettes possibles, compteur de
-## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause).
+## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause),
+## pistes des premières minutes et notifications du carnet de route (jalon 8).
 
 signal quit_requested
 
@@ -72,6 +73,25 @@ var _dawn_tween: Tween
 var dawn_cards_shown := 0
 ## Ligne « Règles du monde : Voyage » du menu pause.
 var _rules_label: Label
+## Copie du carnet de route du joueur (scenes/game.gd) : la piste affichée
+## en est calculée (Journal.next_piste), rien d'autre.
+var journal: Journal
+## Pistes affichées (préférence du profil local, bouton du menu pause).
+var pistes_shown := true
+## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
+## données) ; vrai pendant le trait d'encre et l'effacement.
+var _piste_line: PisteLine
+var _piste_key := ""
+var _piste := {}
+var _piste_finishing := false
+var _piste_tween: Tween
+var _pistes_button: Button
+## Notification du carnet en cours (« Carnet : Tronc, Feuillage ✎ ») : on
+## y ajoute les entrées notées à moins de WS.JOURNAL_NOTIFY_GROUP l'une de
+## l'autre.
+var _carnet_label: Label
+var _carnet_names := PackedStringArray()
+var _carnet_last_ms := 0
 
 
 func _ready() -> void:
@@ -113,6 +133,7 @@ func _ready() -> void:
 	_slot_label.visible = false
 	add_child(_slot_label)
 	_build_day_line()
+	_build_piste_line()
 	_build_dawn_card()
 	_rules_label = Label.new()
 	_rules_label.name = "RulesLine"
@@ -121,6 +142,14 @@ func _ready() -> void:
 	var pause_box := %ResumeButton.get_parent()
 	pause_box.add_child(_rules_label)
 	pause_box.move_child(_rules_label, %ResumeButton.get_index())
+	var session := _session()
+	pistes_shown = session == null or session.get_pistes_shown()
+	_pistes_button = Button.new()
+	_pistes_button.name = "PistesButton"
+	pause_box.add_child(_pistes_button)
+	pause_box.move_child(_pistes_button, %QuitButton.get_index())
+	_pistes_button.pressed.connect(func() -> void: set_pistes_shown(not pistes_shown, true))
+	_refresh_pistes_button()
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -152,8 +181,9 @@ func _ready() -> void:
 		player.go_home())
 
 
-## Affiche un message quelques secondes, puis il s'efface.
-func notify(text: String) -> void:
+## Affiche un message quelques secondes, puis il s'efface. Revient le
+## message (son texte peut encore changer : voir journal_noted).
+func notify(text: String) -> Label:
 	print("[HUD] ", text)
 	var label := Label.new()
 	label.text = text
@@ -163,10 +193,148 @@ func notify(text: String) -> void:
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 6)
 	_notifications.add_child(label)
+	_start_fade(label)
+	return label
+
+
+## Le message reste WS.NOTIFICATION_DURATION secondes (à partir de
+## maintenant), puis s'efface.
+func _start_fade(label: Label) -> void:
+	if label.has_meta("fade"):
+		(label.get_meta("fade") as Tween).kill()
+	label.modulate.a = 1.0
 	var tween := label.create_tween()
 	tween.tween_interval(WS.NOTIFICATION_DURATION)
 	tween.tween_property(label, "modulate:a", 0.0, 1.0)
 	tween.tween_callback(label.queue_free)
+	label.set_meta("fade", tween)
+
+
+# --- Carnet de route et pistes (jalon 8) ---------------------------------------------
+
+## Une entrée vient d'être notée dans le carnet (receive_journal_entry) :
+## « Carnet : Tronc ✎ ». Celles qui suivent de près (WS.JOURNAL_NOTIFY_GROUP)
+## rejoignent le même message : « Carnet : Tronc, Feuillage ✎ ».
+func journal_noted(category: String, key: String) -> void:
+	var entry_name := CarnetContent.name_of(category, key)
+	var now := Time.get_ticks_msec()
+	var grouped := _carnet_label != null and is_instance_valid(_carnet_label) \
+		and not _carnet_label.is_queued_for_deletion() \
+		and now - _carnet_last_ms <= int(WS.JOURNAL_NOTIFY_GROUP * 1000.0)
+	_carnet_last_ms = now
+	if grouped:
+		_carnet_names.append(entry_name)
+		_carnet_label.text = carnet_notice(_carnet_names)
+		print("[HUD] ", _carnet_label.text)
+		_start_fade(_carnet_label)
+	else:
+		_carnet_names = PackedStringArray([entry_name])
+		_carnet_label = notify(carnet_notice(_carnet_names))
+
+
+## Texte de la notification du carnet pour les entrées `names`.
+static func carnet_notice(names: PackedStringArray) -> String:
+	return "Carnet : %s ✎" % ", ".join(names)
+
+
+func _build_piste_line() -> void:
+	_piste_line = PisteLine.new()
+	_piste_line.name = "PisteLine"
+	_piste_line.add_theme_font_size_override("font_size", WS.PISTE_FONT_SIZE)
+	_piste_line.add_theme_color_override("font_outline_color", Color.BLACK)
+	_piste_line.add_theme_constant_override("outline_size", 6)
+	_piste_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_piste_line.visible = false
+	top_left.add_child(_piste_line)
+
+
+## Montre ou masque les pistes ; `remember` : préférence enregistrée dans le
+## profil local (bouton du menu pause).
+func set_pistes_shown(shown: bool, remember := false) -> void:
+	pistes_shown = shown
+	var session := _session()
+	if remember and session != null:
+		session.set_pistes_shown(shown)
+	_refresh_pistes_button()
+
+
+## L'autoload Session (profil local) ; null hors du jeu.
+func _session() -> Node:
+	return get_node_or_null("/root/Session")
+
+
+func _refresh_pistes_button() -> void:
+	_pistes_button.text = "Pistes : %s" % ("affichées" if pistes_shown else "masquées")
+
+
+func get_pistes_button_text() -> String:
+	return _pistes_button.text
+
+
+## Texte de la piste affichée, "" s'il n'y en a pas (ou pendant son
+## effacement).
+func piste_text() -> String:
+	return _piste_line.text if _piste_line.visible and top_left.visible and not _piste_finishing else ""
+
+
+## Clé de la piste affichée (ou qui s'efface), "" sinon.
+func piste_key() -> String:
+	return _piste_key
+
+
+## Vrai pendant le trait d'encre et l'effacement d'une piste faite.
+func is_piste_finishing() -> bool:
+	return _piste_finishing
+
+
+## Une seule piste à la fois, calculée à partir de la copie du carnet
+## (Journal.next_piste) : aucune règle de jeu ici. Quand la piste affichée
+## est faite : trait d'encre, effacement, puis la suivante.
+func _update_piste() -> void:
+	var shown := top_left.visible and pistes_shown and journal != null
+	if not shown:
+		_piste_line.visible = false
+		return
+	if _piste_finishing:
+		_piste_line.visible = true
+		return
+	var next := Journal.next_piste(journal, DayCycle.phase(sky.time))
+	var next_key := str(next.get("key", ""))
+	if next_key != _piste_key:
+		if not _piste_key.is_empty() and Journal.piste_done(journal, _piste):
+			_finish_piste()
+			return
+		_show_piste(next)
+	_piste_line.visible = not _piste_key.is_empty()
+
+
+func _show_piste(p: Dictionary) -> void:
+	if _piste_tween != null:
+		_piste_tween.kill()
+	_piste = p
+	_piste_key = str(p.get("key", ""))
+	_piste_line.text = KeyLabels.fill(str(p.get("text", "")))
+	_piste_line.stroke = 0.0
+	_piste_line.modulate.a = 0.0
+	_piste_tween = _piste_line.create_tween()
+	_piste_tween.tween_property(_piste_line, "modulate:a", WS.PISTE_ALPHA, WS.PISTE_FADE_IN)
+
+
+## La piste affichée est faite : un trait d'encre la barre, puis elle
+## s'efface (WS.PISTE_DONE_FADE en tout) ; la suivante vient ensuite.
+func _finish_piste() -> void:
+	_piste_finishing = true
+	if _piste_tween != null:
+		_piste_tween.kill()
+	_piste_line.modulate.a = WS.PISTE_ALPHA
+	var stroke_time := WS.PISTE_DONE_FADE * WS.PISTE_STROKE_PART
+	_piste_tween = _piste_line.create_tween()
+	_piste_tween.tween_property(_piste_line, "stroke", 1.0, stroke_time)
+	_piste_tween.tween_property(_piste_line, "modulate:a", 0.0, WS.PISTE_DONE_FADE - stroke_time)
+	_piste_tween.tween_callback(func() -> void:
+		_piste_finishing = false
+		_piste_key = ""
+		_piste = {})
 
 
 ## Texte d'un HUD avec l'ombre (contour noir) des autres textes.
@@ -385,6 +553,7 @@ func _process(delta: float) -> void:
 	_update_base_ui()
 	_update_biome(delta)
 	_update_day_line(waiting)
+	_update_piste()
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 
@@ -520,17 +689,19 @@ func get_slot_label_text() -> String:
 
 ## Aide affichée selon la situation du joueur.
 func hint_text() -> String:
+	# Touches selon la disposition du clavier (KeyLabels), jamais en dur.
 	if player.driving_raft != null:
-		return "Z / S : avancer, reculer — Q / D : tourner — E : lâcher la barre"
+		return KeyLabels.fill("{move_forward} / {move_back} : avancer, reculer — {move_left} / {move_right} : tourner — {interact} : lâcher la barre")
 	var totem := player.targeted_base()
 	if not totem.is_empty():
 		if player.is_member_of(totem):
-			return "E : gérer la base « %s »" % totem["name"]
-		return "E : base « %s » de %s" % [totem["name"], totem["owner_name"]]
+			return "%s : gérer la base « %s »" % [KeyLabels.of("interact"), totem["name"]]
+		return "%s : base « %s » de %s" % [KeyLabels.of("interact"), totem["name"], totem["owner_name"]]
 	if player.nearest_raft() != null:
-		return "E : prendre la barre du radeau"
+		return KeyLabels.fill("{interact} : prendre la barre du radeau")
 	if player.interaction.get_selected_block() == Blocks.TOTEM:
-		return "Clic droit : poser un totem pour fonder une base (zone de %d × %d blocs)" \
+		return KeyLabels.capitalized(KeyLabels.of("place_block")) \
+			+ " : poser un totem pour fonder une base (zone de %d × %d blocs)" \
 			% [2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1]
 	return ""
 

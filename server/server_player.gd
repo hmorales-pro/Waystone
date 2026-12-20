@@ -30,6 +30,12 @@ var raft_local := Vector3.ZERO
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
+## Carnet de route (jalon 8), tenu par le serveur (JournalKeeper).
+var journal := Journal.new()
+## Vrai si la sauvegarde lue n'avait pas de carnet alors que le joueur avait
+## déjà joué ici (une position) : joueur d'avant le carnet, à reprendre
+## (JournalKeeper.player_joined).
+var journal_missing := false
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -47,7 +53,7 @@ var _walk_budget := 0.0
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base"]
+	"inventory", "hotbar", "home_base", "journal"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -184,6 +190,7 @@ func to_dict() -> Dictionary:
 		"inventory": inventory.to_save(),
 		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
 		"home_base": home_base,
+		"journal": journal.to_save(),
 	}, true)
 	return d
 
@@ -208,3 +215,5 @@ func load_dict(d: Dictionary) -> void:
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
 	home_base = maxi(int(d.get("home_base", 0)), 0)
+	journal.load_save(d.get("journal"))
+	journal_missing = not d.has("journal") and d.has("position")

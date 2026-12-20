@@ -23,7 +23,11 @@ extends SceneTree
 ## (geste relayé par le serveur) puis tenir le bloc ramassé ; le client voit
 ## l'hôte tenir des planches et creuser. Bloc inconnu : l'hôte a dans son
 ## monde un bloc d'un pack absent ; le client le reçoit avec son id d'origine
-## et le voit en bloc inconnu. Code de sortie 0 = réussi.
+## et le voit en bloc inconnu. Carnet de route : le client reçoit avec le
+## monde les découvertes (la base de l'hôte) et « had_guests » ; le bloc qu'il
+## casse est noté dans son carnet (notification « Carnet : … ») ; l'hôte voit
+## arriver la découverte des planches du client (receive_discovery) ; après
+## reconnexion, le client retrouve son carnet. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -227,6 +231,17 @@ func _run_host() -> void:
 	if refusal != "":
 		return _fail("l'hôte ne peut pas creuser %s : %s" % [dig, refusal])
 	_log("l'hôte tient des planches et creuse %s" % dig)
+	# Carnet : « had_guests », et la découverte des planches par le client,
+	# annoncée à tous (receive_discovery).
+	if not _game.server.save.had_guests:
+		return _fail("le monde devrait savoir qu'un invité est venu (had_guests)")
+	t0 = Time.get_ticks_msec()
+	while _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks") != CLIENT_NICK \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks") != CLIENT_NICK:
+		return _fail("l'hôte n'a pas reçu la découverte des planches par le client")
+	_log("l'hôte sait que « %s » a découvert les planches" % CLIENT_NICK)
 	# Le client part puis revient.
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -304,6 +319,14 @@ func _run_client() -> void:
 	if not _game.terrain_matches_host:
 		return _fail("empreinte du relief différente de celle de l'hôte")
 	_log("relief identique à celui de l'hôte (empreinte)")
+	# Carnet : les découvertes du monde et « had_guests » arrivent avec lui.
+	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE) != HOST_NICK:
+		return _fail("découverte de la base de l'hôte non reçue (%s)" % [_game.discoveries.to_network()])
+	if not _game.had_guests:
+		return _fail("had_guests non reçu avec le monde")
+	if _game.journal.stat(Journal.STAT_DAYS) != 1.0 or _game.journal.count(Journal.SAVOIR_FAIRE) != 0:
+		return _fail("carnet du nouveau venu inattendu : %s" % [_game.journal.to_network()])
+	_log("carnet : découvertes du monde et had_guests reçus, carnet du nouveau venu vierge")
 
 	# Heure du monde : reçue avec le monde, puis envoyée régulièrement.
 	var sky: SkyController = _game.sky
@@ -367,6 +390,16 @@ func _run_client() -> void:
 	if world.get_block(mine) != Blocks.AIR:
 		return _fail("le bloc cassé n'a pas été confirmé côté client")
 	_log("bloc cassé et inventaire reçu")
+	var drop_key := Blocks.text_key(Blocks.drop_of(before))
+	if Journal.is_material(Blocks.drop_of(before)):
+		t0 = Time.get_ticks_msec()
+		while not _game.journal.has(Journal.MATIERES, drop_key) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+			await process_frame
+		if not _game.journal.has(Journal.MATIERES, drop_key):
+			return _fail("matière %s absente du carnet du client" % drop_key)
+		if not await _wait_notification("Carnet : %s" % CarnetContent.name_of(Journal.MATIERES, drop_key)):
+			return _fail("pas de notification du carnet pour %s" % drop_key)
+		_log("carnet : %s noté, notification affichée" % drop_key)
 
 	# Le Passeur : on prend en main le bloc ramassé (l'hôte le verra) ; l'hôte,
 	# lui, prend des planches et creuse : on doit voir les deux.
@@ -401,6 +434,12 @@ func _run_client() -> void:
 	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
 		return _fail("planches non fabriquées (%s)" % _game.inventory.to_network())
 	_log("planches fabriquées par le serveur, inventaire reçu")
+	t0 = Time.get_ticks_msec()
+	while not _game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks") and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks") != CLIENT_NICK:
+		return _fail("planches absentes du carnet ou des découvertes du client")
+	_log("carnet : planches notées, découvertes par le client")
 	player.craft("glass", 1)
 	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION):
 		return _fail("refus du verre (pas d'établi) non expliqué")
@@ -483,6 +522,10 @@ func _run_client() -> void:
 		if text.contains("recette possible") or text.contains("recettes possibles"):
 			return _fail("recette annoncée à l'arrivée alors qu'elle était déjà possible : « %s »" % text)
 	_log("aucune « nouvelle recette » annoncée pour l'inventaire retrouvé")
+	if not _game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks") \
+			or (Journal.is_material(Blocks.drop_of(before)) and not _game.journal.has(Journal.MATIERES, drop_key)):
+		return _fail("carnet perdu à la reconnexion (%s)" % [_game.journal.to_network()])
+	_log("carnet retrouvé après reconnexion")
 	# La barre revient du serveur, rendue valide, puis complétée par le bloc
 	# ramassé s'il n'y est pas.
 	var expected_bar := Hotbar.new()
