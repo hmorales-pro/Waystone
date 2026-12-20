@@ -16,7 +16,8 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 5. Les bases | fait : totem, zone protégée, invités, point de réapparition, carte avec les bases |
 | 6. Boucle de jeu | fait : biomes et leurs ressources, arbres et charbon, barre de 9 cases et sac, artisanat, cycle jour/nuit et lumières |
 | 7. Style visuel mid-poly | fait : terrain peint par shaders, végétation et cailloux décoratifs, arbres arrondis, eau à facettes, ambiance chaude, blocs fabriqués à motif, réglages de qualité ([`docs/plan_jalon7.md`](docs/plan_jalon7.md)) |
-| 8. Animaux et combat | prochain |
+| Sauvegardes sûres | prochain |
+| 8. Le Passeur et son carnet | à venir |
 
 Ce qui existe :
 
@@ -158,7 +159,7 @@ Captures d'écran automatiques (vue joueur, construction, autre joueur, radeau, 
 ```
 
 `--time=0.95` règle l'heure des captures de jour (en jours : 0 = minuit, 0,25 = lever, 0,5 = midi, 0,75 = coucher). `--only=1_sol_vue_joueur,1m_nuit` ne prend que ces captures (le monde est préparé de la même façon). `--qualite=…` et `--style=…` s'appliquent aussi aux captures.
-Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous `WS.NIGHT_MIN_LUMINANCE` au crépuscule ou de nuit : la nuit doit rester lisible.
+Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous le seuil du style (`WS.MIDPOLY_NIGHT_MIN_LUMINANCE` en mid-poly, `WS.NIGHT_MIN_LUMINANCE` en style blocs) au crépuscule ou de nuit : la nuit doit rester lisible.
 
 ## Organisation
 

@@ -109,28 +109,41 @@ func _process(_delta: float) -> void:
 			_chunks[key].queue_free()
 			_chunks.erase(key)
 			_dirty.erase(key)
-	# Lance les calculs manquants, les plus proches d'abord.
-	var wanted: Array[Vector2i] = []
-	for dz in range(-_radius, _radius + 1):
-		for dx in range(-_radius, _radius + 1):
-			var key := center + Vector2i(dx, dz)
-			if _jobs.has(key):
-				continue
-			if not _chunks.has(key) or _dirty.has(key):
-				wanted.append(key)
-	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		# Les modifications passent avant tout : l'élément cassé disparaît vite.
-		var da := 0 if _dirty.has(a) else 1
-		var db := 0 if _dirty.has(b) else 1
-		if da != db:
-			return da < db
-		return (a - center).length_squared() < (b - center).length_squared())
+	# Lance les calculs manquants, les modifiés et les plus proches d'abord.
+	var wanted := keys_to_build(center, _radius, _chunks, _jobs, _dirty)
 	var started := 0
 	for key in wanted:
 		if started >= WS.PROPS_BUILDS_PER_FRAME and not _dirty.has(key):
 			break
 		_start_job(key)
 		started += 1
+
+
+## Carrés à calculer autour du carré `center` : ceux qui manquent à moins de
+## `radius` carrés, et ceux à recalculer (`dirty`) encore affichés jusqu'à
+## l'anneau radius + 1 où ils sont gardés (sinon un élément périmé, une boule
+## de feuillage d'un arbre abattu par un autre joueur, resterait affiché au
+## bord). Sans les carrés déjà en calcul (`jobs`). Triés : modifiés d'abord,
+## puis du plus proche au plus loin. Fonction pure (testée).
+static func keys_to_build(center: Vector2i, radius: int, chunks: Dictionary, jobs: Dictionary,
+		dirty: Dictionary) -> Array[Vector2i]:
+	var wanted: Array[Vector2i] = []
+	for dz in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			var key := center + Vector2i(dx, dz)
+			if not jobs.has(key) and (not chunks.has(key) or dirty.has(key)):
+				wanted.append(key)
+	for key: Vector2i in dirty:
+		if _chebyshev(key, center) == radius + 1 and chunks.has(key) and not jobs.has(key):
+			wanted.append(key)
+	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		# Les modifications passent avant tout : l'élément cassé disparaît vite.
+		var da := 0 if dirty.has(a) else 1
+		var db := 0 if dirty.has(b) else 1
+		if da != db:
+			return da < db
+		return (a - center).length_squared() < (b - center).length_squared())
+	return wanted
 
 
 static func _chebyshev(a: Vector2i, b: Vector2i) -> int:

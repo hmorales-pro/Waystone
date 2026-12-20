@@ -792,6 +792,18 @@ func _test_midpoly_materials() -> void:
 	# (Pour chaque réglage de qualité : voir _test_quality_presets.)
 
 
+## Portée des ombres du soleil enregistrée dans scenes/game.tscn (nœud Sun).
+func _scene_sun_shadow_distance() -> float:
+	var state := (load("res://scenes/game.tscn") as PackedScene).get_state()
+	for i in state.get_node_count():
+		if state.get_node_name(i) != &"Sun":
+			continue
+		for p in state.get_node_property_count(i):
+			if state.get_node_property_name(i, p) == &"directional_shadow_max_distance":
+				return float(state.get_node_property_value(i, p))
+	return -1.0
+
+
 func _test_quality_presets() -> void:
 	# Trois réglages, le défaut en fait partie, chacun complet (ni clé en
 	# trop, ni clé manquante).
@@ -868,6 +880,17 @@ func _test_quality_presets() -> void:
 	var u := VisualSettings.parse_args(PackedStringArray(["--style=voxel", "--qualite=ultra"]))
 	check(u["midpoly"] == WS.MIDPOLY_STYLE and u["quality"] == WS.QUALITY_DEFAULT and u["warnings"].size() == 2,
 		"valeurs inconnues : ignorées, avec un avertissement chacune")
+	check(not d["quality_explicit"] and b["quality_explicit"] and not u["quality_explicit"],
+		"--qualite= donné : réglage explicite (valeur inconnue : non)")
+	# Style blocs sans --qualite= : l'ancien aspect (ombres du soleil de
+	# scenes/game.tscn, sur 120 blocs ; pastilles d'avant le jalon 7).
+	check(VisualSettings.shadows_from_quality(true, false) and VisualSettings.shadows_from_quality(false, true)
+		and not VisualSettings.shadows_from_quality(false, false), "style blocs : ombres du réglage seulement si --qualite= est donné")
+	check(is_equal_approx(_scene_sun_shadow_distance(), 120.0), "style blocs : ombre du soleil sur 120 blocs par défaut")
+	check(Hud.slot_swatch_size(false) == Vector2(32, 24) and BagPanel.swatch_size(false) == Vector2(32, 24)
+		and BagPanel.recipe_swatch_size(false) == Vector2(24, 24), "style blocs : pastilles aux anciennes tailles")
+	check(Hud.slot_swatch_size(true) == Hud.SLOT_SWATCH_SIZE and BagPanel.swatch_size(true) == BagPanel.SWATCH_SIZE
+		and BagPanel.recipe_swatch_size(true) == BagPanel.RECIPE_SWATCH_SIZE, "mid-poly : pastilles carrées")
 	var launched := VisualSettings.parse_args(OS.get_cmdline_user_args())
 	check(VisualSettings.quality() == launched["quality"] and VisualSettings.midpoly() == launched["midpoly"],
 		"réglage du lancement (%s, %s)" % [VisualSettings.quality(), "mid-poly" if VisualSettings.midpoly() else "blocs"])
@@ -1323,6 +1346,25 @@ func _test_surface_props() -> void:
 	var colliders := node.find_children("*", "CollisionObject3D", true, false)
 	check(node.get_child_count() > 0 and colliders.is_empty(), "éléments sans collision")
 	props.free()
+	# Carré modifié dans l'anneau radius + 1 (encore affiché) : recalculé, en
+	# premier ; au-delà (retiré) ou déjà en calcul : non.
+	var center := Vector2i(10, 10)
+	var radius := 2
+	var shown := {}
+	for dz in range(-radius - 1, radius + 2):
+		for dx in range(-radius - 1, radius + 2):
+			shown[center + Vector2i(dx, dz)] = true
+	var edge := center + Vector2i(radius + 1, 0)
+	var corner := center + Vector2i(-radius - 1, radius + 1)
+	var busy := center + Vector2i(0, radius + 1)
+	var far := center + Vector2i(radius + 2, 0)
+	var dirty := {edge: true, corner: true, busy: true, far: true}
+	var todo := SurfaceProps.keys_to_build(center, radius, shown, {busy: true}, dirty)
+	check(todo.size() == 2 and todo.has(edge) and todo.has(corner),
+		"carré modifié au bord (anneau radius + 1) : recalculé, pas celui en calcul ni au-delà (%s)" % [todo])
+	shown.erase(center)
+	var with_missing := SurfaceProps.keys_to_build(center, radius, shown, {}, {edge: true})
+	check(with_missing == ([edge, center] as Array[Vector2i]), "modifiés d'abord, puis les manquants")
 
 
 func _test_world_save() -> void:

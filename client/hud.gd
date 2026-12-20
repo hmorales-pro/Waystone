@@ -9,7 +9,10 @@ signal quit_requested
 const SLOT_SIZE := Vector2(64, 64)
 const SLOT_COLOR := Color(0, 0, 0, 0.45)
 const SLOT_SELECTED_COLOR := Color(1, 1, 1, 0.85)
+## Pastille d'une case : carrée en mid-poly (motif du bloc), comme avant le
+## jalon 7 en style blocs (couleur unie).
 const SLOT_SWATCH_SIZE := Vector2(34, 34)
+const SLOT_SWATCH_SIZE_BLOCKS := Vector2(32, 24)
 const SLOT_EMPTY_ALPHA := 0.3
 const SLOT_KEY_COLOR := Color(1, 1, 1, 0.6)
 const SLOT_FONT_SIZE := 13
@@ -293,7 +296,7 @@ func _build_hotbar() -> void:
 		key.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
 		key.add_theme_color_override("font_color", SLOT_KEY_COLOR)
 		key.position = Vector2(4, 0)
-		var swatch := BlockSwatch.create(Blocks.AIR, SLOT_SWATCH_SIZE) # le clic va à la case
+		var swatch := BlockSwatch.create(Blocks.AIR, slot_swatch_size(VisualSettings.midpoly())) # le clic va à la case
 		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		var count := Label.new()
 		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -462,3 +465,8 @@ func _debug_text() -> String:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])
 	lines.append("Vol : %s (F)%s" % ["oui" if player.flying else "non", " — dans l'eau" if player.in_water else ""])
 	return "\n".join(lines)
+
+
+## Taille de la pastille d'une case de la barre selon le style.
+static func slot_swatch_size(midpoly: bool) -> Vector2:
+	return SLOT_SWATCH_SIZE if midpoly else SLOT_SWATCH_SIZE_BLOCKS

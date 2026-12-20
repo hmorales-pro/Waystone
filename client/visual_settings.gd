@@ -11,13 +11,18 @@ extends RefCounted
 static var _known := false
 static var _midpoly := WS.MIDPOLY_STYLE
 static var _quality := WS.QUALITY_DEFAULT
+## Vrai si --qualite= a été donné (sinon le style blocs garde les ombres
+## d'avant le jalon 7, celles de scenes/game.tscn).
+static var _quality_explicit := false
 
 
 ## Lit les arguments de lancement (après --) : {midpoly : bool, quality :
-## nom du réglage, warnings : messages pour les valeurs inconnues, ignorées}.
+## nom du réglage, quality_explicit : vrai si --qualite= valide est donné,
+## warnings : messages pour les valeurs inconnues, ignorées}.
 ## Fonction pure (testée).
 static func parse_args(args: PackedStringArray) -> Dictionary:
-	var out := {"midpoly": WS.MIDPOLY_STYLE, "quality": WS.QUALITY_DEFAULT, "warnings": PackedStringArray()}
+	var out := {"midpoly": WS.MIDPOLY_STYLE, "quality": WS.QUALITY_DEFAULT, "quality_explicit": false,
+		"warnings": PackedStringArray()}
 	for arg in args:
 		if arg.begins_with(WS.STYLE_ARG):
 			var style := arg.trim_prefix(WS.STYLE_ARG)
@@ -31,6 +36,7 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			var quality := arg.trim_prefix(WS.QUALITY_ARG)
 			if WS.QUALITY_LEVELS.has(quality):
 				out["quality"] = quality
+				out["quality_explicit"] = true
 			else:
 				out["warnings"].append("Qualité inconnue « %s » (%s) : ignorée." % [quality, ", ".join(WS.QUALITY_LEVELS)])
 	return out
@@ -43,6 +49,7 @@ static func _ensure() -> void:
 	var parsed := parse_args(OS.get_cmdline_user_args())
 	_midpoly = parsed["midpoly"]
 	_quality = parsed["quality"]
+	_quality_explicit = parsed["quality_explicit"]
 	for w: String in parsed["warnings"]:
 		push_warning(w)
 	var method := RenderingServer.get_current_rendering_method()
@@ -57,6 +64,7 @@ static func configure(midpoly: bool, quality: String) -> void:
 	_known = true
 	_midpoly = midpoly
 	_quality = quality if WS.QUALITY_LEVELS.has(quality) else WS.QUALITY_DEFAULT
+	_quality_explicit = true
 
 
 ## Vrai si le style mid-poly est actif (faux : ancien style cubique).
@@ -106,9 +114,19 @@ static func edge_samples() -> int:
 	return samples
 
 
-## Réglages de rendu du réglage de qualité (les deux styles) : ombres du
-## soleil (portée, carte, douceur), occlusion ambiante d'écran.
+## Vrai si le réglage de qualité règle les ombres du soleil (portée, carte,
+## douceur) : toujours en mid-poly ; en style blocs, seulement si --qualite=
+## est donné (sinon l'ancien aspect : réglages de scenes/game.tscn et du
+## projet). Fonction pure (testée).
+static func shadows_from_quality(is_midpoly: bool, quality_explicit: bool) -> bool:
+	return is_midpoly or quality_explicit
+
+
+## Réglages de rendu du réglage de qualité : ombres du soleil (portée, carte,
+## douceur ; voir shadows_from_quality), occlusion ambiante d'écran.
 static func apply_rendering(sun: DirectionalLight3D) -> void:
+	if not shadows_from_quality(midpoly(), _quality_explicit):
+		return
 	if sun != null:
 		sun.directional_shadow_max_distance = get_value("sun_shadow_distance")
 	RenderingServer.directional_shadow_atlas_set_size(get_value("shadow_atlas"), true)
