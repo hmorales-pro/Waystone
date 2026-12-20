@@ -9,9 +9,13 @@ extends Node
 ## WS.TIME_SNAP, sinon elle rattrape en douceur. Rien de tout cela ne change
 ## une règle de jeu : la nuit est seulement plus sombre (mais reste claire).
 
-## Annonces « Le soleil se lève » et « La nuit tombe » (affichées par le HUD).
+## Annonce « La nuit tombe » (notification du HUD).
 signal announced(text: String)
+## Le soleil se lève (lever franchi par l'horloge, une fois même après un
+## saut de plusieurs jours) : le HUD montre la carte de l'aube (jalon 8).
+signal dawn(day: int)
 
+## Ligne de la carte de l'aube, sous « Jour N ».
 const DAWN_TEXT := "Le soleil se lève."
 const NIGHTFALL_TEXT := "La nuit tombe."
 
@@ -30,6 +34,9 @@ var _catch_up := 0.0
 ## Nuit en cours (pour les annonces) ; inconnu avant la première heure.
 var _is_night := false
 var _period_known := false
+## Heure jusqu'où l'aube a été cherchée (DayCycle.dawn_crossed) ; ne recule
+## pas quand l'horloge se recale un peu en arrière (pas de seconde carte).
+var _dawn_checked := 0.0
 
 
 ## Heure reçue du serveur.
@@ -37,6 +44,9 @@ func sync_time(t: float) -> void:
 	t = DayCycle.sanitize(t, time)
 	var gap := t - time
 	if not running or absf(gap) > WS.TIME_SNAP:
+		if not running or gap < 0.0:
+			# Première heure reçue, ou grand retour en arrière : pas d'aube.
+			_dawn_checked = t
 		time = t
 		_catch_up = 0.0
 	else:
@@ -87,6 +97,16 @@ func apply() -> void:
 	if world_environment != null and world_environment.environment != null:
 		_apply_environment(world_environment.environment)
 	_update_period()
+	_check_dawn()
+
+
+## Carte de l'aube : une fois par lever franchi depuis la dernière vérification.
+func _check_dawn() -> void:
+	if not running:
+		return
+	if DayCycle.dawn_crossed(_dawn_checked, time):
+		dawn.emit(DayCycle.day_number(time))
+	_dawn_checked = maxf(_dawn_checked, time)
 
 
 func _apply_environment(env: Environment) -> void:
@@ -126,8 +146,8 @@ static func night_min_luminance() -> float:
 	return WS.MIDPOLY_NIGHT_MIN_LUMINANCE if VisualSettings.midpoly() else WS.NIGHT_MIN_LUMINANCE
 
 
-## Annonce le lever du soleil et la tombée de la nuit, une fois par passage
-## (avec une marge : un léger recalage ne la répète pas).
+## Annonce la tombée de la nuit, une fois par passage (avec une marge : un
+## léger recalage ne la répète pas). Le lever du soleil a sa carte (dawn).
 func _update_period() -> void:
 	if not _period_known:
 		_is_night = daylight < WS.DAWN_DAYLIGHT
@@ -135,7 +155,6 @@ func _update_period() -> void:
 		return
 	if _is_night and daylight > WS.DAWN_DAYLIGHT + WS.DAYLIGHT_HYSTERESIS:
 		_is_night = false
-		announced.emit(DAWN_TEXT)
 	elif not _is_night and daylight < WS.DAWN_DAYLIGHT - WS.DAYLIGHT_HYSTERESIS:
 		_is_night = true
 		announced.emit(NIGHTFALL_TEXT)

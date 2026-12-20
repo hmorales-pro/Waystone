@@ -128,6 +128,13 @@ func _run_host() -> void:
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur hôte n'a pas atterri")
 	var world: World = _game.world
+	# Règles du monde : le monde de test est en Balade, l'hôte vole toujours.
+	if _game.server.rules().preset != WS.RULES_BALADE or not player.rules.free_flight():
+		return _fail("le monde de test devrait être en Balade (vol libre permis)")
+	if not player.toggle_fly() or not player.flying:
+		return _fail("l'hôte ne peut pas voler en Balade")
+	player.toggle_fly()
+	_log("règles du monde : Balade, l'hôte vole (F)")
 	var mine := host_target(world.shape)
 	if _game.server.handle_break(WS.SERVER_PEER_ID, mine) != "":
 		return _fail("l'hôte ne peut pas casser %s" % mine)
@@ -279,6 +286,11 @@ func _run_client() -> void:
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur client n'a pas atterri")
 	var world: World = _game.world
+	var rules_info: Dictionary = _game.world_rules_received
+	if rules_info.get("preset") != WS.RULES_BALADE or not rules_info.get("values", {}).get(WS.RULE_FREE_FLIGHT, false) \
+			or not player.rules.free_flight():
+		return _fail("règles du monde mal reçues : %s" % [rules_info])
+	_log("règles du monde reçues : %s" % [rules_info])
 	if world.shape.world_seed != SEED:
 		return _fail("seed reçue %d au lieu de %d" % [world.shape.world_seed, SEED])
 	var host_block := host_target(world.shape)
@@ -302,6 +314,8 @@ func _run_client() -> void:
 	for text in _game.hud.get_notification_texts():
 		if text == SkyController.NIGHTFALL_TEXT or text == SkyController.DAWN_TEXT:
 			return _fail("annonce « %s » à l'arrivée" % text)
+	if _game.hud.dawn_cards_shown != 0:
+		return _fail("carte de l'aube à l'arrivée (la nuit)")
 	_log("heure reçue avec le monde : %s, la nuit, sans annonce" % sky.clock_text())
 
 	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)

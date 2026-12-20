@@ -1,15 +1,30 @@
 extends Control
-## Menu principal : Solo, Héberger, Rejoindre.
+## Menu principal : Solo, Héberger, Rejoindre ; règles d'un nouveau monde
+## (Balade ou Voyage, choisies à la création, puis fixes).
 
 const GAME_SCENE := "res://scenes/game.tscn"
+## Opacité des cartes de règles quand le monde existe (choix désactivé).
+const RULES_DISABLED_ALPHA := 0.55
+## Cartes des règles : fond, bordure (choisie ou non), marge intérieure,
+## arrondi.
+const CARD_COLOR := Color(0, 0, 0, 0.22)
+const CARD_BORDER := Color(1, 1, 1, 0.12)
+const CARD_BORDER_SELECTED := Color(1, 1, 1, 0.75)
+const CARD_MARGIN := 10.0
+const CARD_RADIUS := 6
 
 @onready var nickname_edit: LineEdit = %Nickname
 @onready var world_name_edit: LineEdit = %WorldName
 @onready var seed_edit: LineEdit = %Seed
 @onready var address_edit: LineEdit = %Address
 @onready var status_label: Label = %Status
+@onready var balade_choice: CheckBox = %BaladeChoice
+@onready var voyage_choice: CheckBox = %VoyageChoice
 
 var _connecting := false
+## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
+## par un monde existant, dont le choix montre alors les règles).
+var _chosen_rules: String = WS.RULES_DEFAULT
 
 
 func _ready() -> void:
@@ -19,6 +34,27 @@ func _ready() -> void:
 	world_name_edit.text = WS.DEFAULT_WORLD_NAME
 	address_edit.text = Session.address
 	world_name_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
+	var group := ButtonGroup.new()
+	balade_choice.button_group = group
+	voyage_choice.button_group = group
+	_show_rules(WS.RULES_DEFAULT)
+	balade_choice.toggled.connect(func(on: bool) -> void:
+		if on and not balade_choice.disabled:
+			_chosen_rules = WS.RULES_BALADE
+		_style_cards())
+	voyage_choice.toggled.connect(func(on: bool) -> void:
+		if on and not voyage_choice.disabled:
+			_chosen_rules = WS.RULES_VOYAGE
+		_style_cards())
+	# Un clic n'importe où sur une carte la choisit.
+	for pair: Array in [[%BaladeCard, balade_choice], [%VoyageCard, voyage_choice]]:
+		var card: Control = pair[0]
+		var choice: CheckBox = pair[1]
+		card.gui_input.connect(func(e: InputEvent) -> void:
+			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT \
+					and not choice.disabled:
+				choice.button_pressed = true
+				card.accept_event())
 	%SoloButton.pressed.connect(_on_solo)
 	%HostButton.pressed.connect(_on_host)
 	%JoinButton.pressed.connect(_on_join)
@@ -36,15 +72,60 @@ func _world_name() -> String:
 	return n if not n.is_empty() else WS.DEFAULT_WORLD_NAME
 
 
+## Préréglage des règles choisi pour un nouveau monde.
+func selected_rules() -> String:
+	return _chosen_rules
+
+
+## Choix des règles : actif pour un nouveau monde ; pour un monde existant,
+## désactivé et montrant ses règles (`stored`, lues sans charger le monde).
+func _set_rules_choice(stored: WorldRules) -> void:
+	var editable := stored == null
+	for choice: CheckBox in [balade_choice, voyage_choice]:
+		choice.disabled = not editable
+	%Rules.modulate.a = 1.0 if editable else RULES_DISABLED_ALPHA
+	_show_rules(stored.preset if stored != null else _chosen_rules)
+
+
+## Coche la carte du préréglage `preset` (aucune s'il est inconnu : monde
+## d'une version plus récente).
+func _show_rules(preset: String) -> void:
+	var group := balade_choice.button_group
+	group.allow_unpress = true
+	balade_choice.set_pressed_no_signal(preset == WS.RULES_BALADE)
+	voyage_choice.set_pressed_no_signal(preset == WS.RULES_VOYAGE)
+	group.allow_unpress = false
+	_style_cards()
+
+
+## Fond et bordure des cartes de règles : la carte cochée est soulignée.
+func _style_cards() -> void:
+	for pair: Array in [[%BaladeCard, balade_choice], [%VoyageCard, voyage_choice]]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = CARD_COLOR
+		style.border_color = CARD_BORDER_SELECTED if (pair[1] as CheckBox).button_pressed else CARD_BORDER
+		style.set_border_width_all(2)
+		style.set_corner_radius_all(CARD_RADIUS)
+		style.set_content_margin_all(CARD_MARGIN)
+		(pair[0] as PanelContainer).add_theme_stylebox_override("panel", style)
+
+
 func _refresh_status() -> void:
 	if WorldSave.exists(_world_name()):
-		status_label.text = "Le monde « %s » existe : il sera repris (la seed saisie est ignorée)." % _world_name()
+		var stored := WorldSave.stored_rules(_world_name())
+		_set_rules_choice(stored if stored != null else WorldRules.new())
+		if stored != null:
+			status_label.text = "Le monde « %s » existe : il sera repris (règles : %s, %s)." \
+				% [_world_name(), stored.display_name(), stored.summary()]
+		else:
+			status_label.text = "Le monde « %s » existe : il sera repris (la seed saisie est ignorée)." % _world_name()
 		var v := WorldSave.stored_worldgen_version(_world_name())
 		if v >= 0:
 			var notice := WorldSave.version_notice(v)
 			if not notice.is_empty():
 				status_label.text += "\n" + notice
 	else:
+		_set_rules_choice(null)
 		status_label.text = "Nouveau monde. Seed vide = aléatoire."
 
 
@@ -66,14 +147,14 @@ func _apply_nickname() -> bool:
 func _on_solo() -> void:
 	if not _apply_nickname():
 		return
-	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text))
+	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text), selected_rules())
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _on_host() -> void:
 	if not _apply_nickname():
 		return
-	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text))
+	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules())
 	if err != OK:
 		status_label.text = "Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err]
 		return

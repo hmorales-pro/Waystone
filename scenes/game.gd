@@ -37,18 +37,23 @@ var terrain_matches_host := true
 var _leaving := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
+## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
+var world_rules := WorldRules.new()
+## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
+var world_rules_received := {}
 
 
 func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
+	sky.dawn.connect(hud.show_dawn_card)
 	# Réglage de qualité (--qualite=…) : ombres du soleil, SSAO (les deux styles).
 	VisualSettings.apply_rendering($Sun)
 	if VisualSettings.midpoly():
 		_setup_midpoly()
 	if multiplayer.is_server():
-		var err := server.start(Session.world_name, Session.requested_seed)
+		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules)
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
 				else "Impossible de démarrer le monde (erreur %d)." % err
@@ -108,6 +113,9 @@ func receive_world_info(info: Dictionary) -> void:
 			push_warning("Modifications du monde partiellement illisibles")
 		world.setup(str(info["seed"]).to_int(), edits)
 	print("[Client] Monde reçu : seed %d" % world.shape.world_seed)
+	var received_rules: Variant = info.get("rules")
+	world_rules_received = received_rules if received_rules is Dictionary else {}
+	world_rules = WorldRules.from_network(received_rules)
 	sky.sync_time(DayCycle.sanitize(info.get("time")))
 	inventory.load_dict(info.get("inventory", {}))
 	_spawn_local_player(info["spawn"])
@@ -122,6 +130,8 @@ func receive_world_info(info: Dictionary) -> void:
 	for entry: Dictionary in info.get("bases", []):
 		receive_base(entry)
 	receive_home(int(info.get("home_base", 0)))
+	# Une fois par session : les règles de ce monde.
+	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	if not multiplayer.is_server():
 		_check_terrain(info)
 
@@ -353,8 +363,10 @@ func _spawn_local_player(at: Vector3) -> void:
 	local_player.bases = bases
 	players.add_child(local_player)
 	local_player.global_position = at
+	local_player.set_rules(world_rules)
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
+	hud.set_rules(world_rules)
 	block_lights.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player

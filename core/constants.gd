@@ -29,8 +29,9 @@ const WORLDGEN_VERSION := 2
 ## acceptés par le serveur (receive_player_gesture) ; 11 : position d'un
 ## passager dans le repère de son radeau (report_position, 6e et 7e valeurs de
 ## l'état d'un joueur) ; 12 : bloc inconnu (id 21) et ids de blocs inconnus
-## gardés tels quels dans les modifications envoyées aux joueurs).
-const PROTOCOL_VERSION := 12
+## gardés tels quels dans les modifications envoyées aux joueurs ; 13 : règles
+## du monde, world_info["rules"]).
+const PROTOCOL_VERSION := 13
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -432,6 +433,66 @@ const TIME_CATCHUP := 2.0
 ## de jour, avec une marge pour ne pas annoncer deux fois de suite.
 const DAWN_DAYLIGHT := 0.5
 const DAYLIGHT_HYSTERESIS := 0.1
+
+# --- Compteur de jours (jalon 8) ---------------------------------------------------
+
+## Moments de la journée affichés en haut à gauche (« Jour 4 · matin ») :
+## [phase de début (voir DayCycle.phase), nom], dans l'ordre. Avant la
+## première phase (et après la dernière, qui y revient), c'est la nuit.
+const DAY_MOMENTS: Array = [
+	[0.22, "aube"],
+	[0.30, "matin"],
+	[0.45, "midi"],
+	[0.55, "après-midi"],
+	[0.70, "soir"],
+	[0.80, "nuit"],
+]
+## Nom du moment de la nuit (avant la première phase de DAY_MOMENTS).
+const DAY_MOMENT_NIGHT := "nuit"
+## Phase du lever du soleil (hauteur du soleil nulle) : la carte de l'aube
+## (« Jour 4 — Le soleil se lève. ») s'affiche quand l'horloge la franchit.
+const DAWN_PHASE := 0.25
+## Carte de l'aube : apparition, maintien, effacement (s).
+const DAWN_CARD_FADE_IN := 0.8
+const DAWN_CARD_HOLD := 2.5
+const DAWN_CARD_FADE_OUT := 1.2
+## Taille du texte de la carte de l'aube (« Jour 4 ») et de sa ligne du dessous.
+const DAWN_CARD_FONT_SIZE := 34
+const DAWN_CARD_SUBTITLE_FONT_SIZE := 18
+## Hauteur de la carte de l'aube (fraction de la hauteur de l'écran, depuis
+## le haut) : au tiers supérieur.
+const DAWN_CARD_TOP := 0.22
+## Ligne « Jour N · moment » : taille du texte, opacité du blanc, taille de
+## l'icône dessinée (soleil ou lune sur un petit arc), écart icône-texte.
+const DAY_LINE_FONT_SIZE := 15
+const DAY_LINE_ALPHA := 0.85
+const DAY_ICON_SIZE := Vector2(30, 18)
+const DAY_ICON_GAP := 6
+
+# --- Règles du monde (jalon 8) -----------------------------------------------------
+# Choisies à la création du monde (menu), stockées dans world.json
+# (« rules » : {"preset": …, "overrides": {…}}). On stocke le préréglage, pas
+# les valeurs : un monde Voyage recevra les règles qu'on ajoutera à Voyage
+# (santé et appétit doux au jalon 10). Voir core/world_rules.gd.
+
+## Préréglages : Balade (aucun besoin, vol libre permis) et Voyage (le voyage
+## compte : à pied et en radeau, sans vol libre).
+const RULES_BALADE := "waystone:balade"
+const RULES_VOYAGE := "waystone:voyage"
+## Réglage : vol libre (F) permis.
+const RULE_FREE_FLIGHT := "waystone:free_flight"
+## Valeur de chaque réglage selon le préréglage.
+const RULES_PRESETS := {
+	RULES_BALADE: {RULE_FREE_FLIGHT: true},
+	RULES_VOYAGE: {RULE_FREE_FLIGHT: false},
+}
+## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
+const RULES_DEFAULT := RULES_BALADE
+## Sans vol libre, le serveur bride la vitesse HORIZONTALE acceptée d'un
+## joueur à pied (blocs/s) : la course fait PLAYER_SPRINT_SPEED (7,5), le vol
+## PLAYER_FLY_SPEED (18). Les chutes ne sont jamais bridées ; ni les
+## passagers d'un radeau, ni le barreur.
+const VOYAGE_MAX_HORIZONTAL_SPEED := 11.0
 
 # --- Lumières des blocs (jalon 6) --------------------------------------------------
 # Voxel Tools ne propage pas la lumière : chaque source posée (lanterne, feu de

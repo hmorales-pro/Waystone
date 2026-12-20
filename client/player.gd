@@ -2,10 +2,12 @@ class_name Player
 extends CharacterBody3D
 ## Joueur local, vue à la première personne.
 ## Contrôles : ZQSD/WASD (touches physiques), espace = sauter / nager vers le
-## haut, Maj = courir, F = vol libre (espace/Ctrl pour monter/descendre),
-## Échap = pause.
+## haut, Maj = courir, F = vol libre (espace/Ctrl pour monter/descendre ;
+## seulement si les règles du monde le permettent), Échap = pause.
 
 signal landed_first_time
+## Message à afficher au joueur (le HUD s'y abonne) : vol refusé…
+signal notice_requested(text: String)
 
 @export var world: World
 ## Serveur à qui envoyer la position (même nœud sur tous les pairs).
@@ -36,6 +38,11 @@ signal base_panel_requested(base_id: int)
 ## mouvement du joueur ; ses gestes partent dès la demande au serveur.
 var avatar: Passeur
 var flying := false
+## Règles du monde reçues du serveur (set_rules) : Balade tant qu'on ne les
+## connaît pas. Le serveur fait foi (il bride aussi la vitesse sans vol libre).
+var rules := WorldRules.new()
+## Dernier refus du vol affiché (ms) : pas un message par appui sur F.
+var _fly_refused_ms := -1
 var in_water := false
 ## Tant que le terrain sous le joueur n'est pas chargé, il reste figé en l'air.
 var waiting_for_terrain := true
@@ -103,13 +110,40 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotate_x(-event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY)
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
 	elif event.is_action_pressed("toggle_fly") and is_mouse_captured():
-		flying = not flying
+		toggle_fly()
 	elif event.is_action_pressed("interact") and is_mouse_captured():
 		interact()
 	elif event.is_action_pressed("summon_raft") and is_mouse_captured():
 		summon_raft()
 	elif event.is_action_pressed("go_home") and is_mouse_captured():
 		go_home()
+
+
+## Règles du monde reçues : sans vol libre, on se pose.
+func set_rules(r: WorldRules) -> void:
+	rules = r if r != null else WorldRules.new()
+	if not rules.free_flight():
+		flying = false
+
+
+## F : vol libre, si les règles du monde le permettent ; sinon un message
+## (au plus un par WS.NOTIFICATION_DURATION). Renvoie vrai si le vol a changé.
+func toggle_fly() -> bool:
+	if not rules.free_flight():
+		flying = false
+		var now := Time.get_ticks_msec()
+		if _fly_refused_ms < 0 or now - _fly_refused_ms >= WS.NOTIFICATION_DURATION * 1000.0:
+			_fly_refused_ms = now
+			notice_requested.emit(flight_refused_text(rules))
+		return false
+	flying = not flying
+	return true
+
+
+## Message quand F est refusé : « Le vol libre n'est pas permis dans ce
+## monde (règles : Voyage). »
+static func flight_refused_text(r: WorldRules) -> String:
+	return "Le vol libre n'est pas permis dans ce monde (règles : %s)." % r.display_name()
 
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon prendre la

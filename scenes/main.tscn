@@ -29,7 +29,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Panel" type="VBoxContainer" parent="Center"]
-custom_minimum_size = Vector2(420, 0)
+custom_minimum_size = Vector2(600, 0)
 layout_mode = 2
 theme_override_constants/separation = 10
 
@@ -44,51 +44,126 @@ layout_mode = 2
 text = "Explorer, récolter, construire. À ton rythme."
 horizontal_alignment = 1
 
-[node name="NicknameLabel" type="Label" parent="Center/Panel"]
+[node name="NicknameBox" type="VBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+
+[node name="NicknameLabel" type="Label" parent="Center/Panel/NicknameBox"]
 layout_mode = 2
 text = "Pseudo"
 
-[node name="Nickname" type="LineEdit" parent="Center/Panel"]
+[node name="Nickname" type="LineEdit" parent="Center/Panel/NicknameBox"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="WorldLabel" type="Label" parent="Center/Panel"]
+[node name="WorldRow" type="HBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="WorldBox" type="VBoxContainer" parent="Center/Panel/WorldRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="WorldLabel" type="Label" parent="Center/Panel/WorldRow/WorldBox"]
 layout_mode = 2
 text = "Nom du monde"
 
-[node name="WorldName" type="LineEdit" parent="Center/Panel"]
+[node name="WorldName" type="LineEdit" parent="Center/Panel/WorldRow/WorldBox"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="SeedLabel" type="Label" parent="Center/Panel"]
+[node name="SeedBox" type="VBoxContainer" parent="Center/Panel/WorldRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="SeedLabel" type="Label" parent="Center/Panel/WorldRow/SeedBox"]
 layout_mode = 2
 text = "Seed (nouveau monde)"
 
-[node name="Seed" type="LineEdit" parent="Center/Panel"]
+[node name="Seed" type="LineEdit" parent="Center/Panel/WorldRow/SeedBox"]
 unique_name_in_owner = true
 layout_mode = 2
 placeholder_text = "vide = aléatoire, nombre ou texte"
 
-[node name="SoloButton" type="Button" parent="Center/Panel"]
+[node name="RulesLabel" type="Label" parent="Center/Panel"]
+layout_mode = 2
+text = "Règles du monde"
+
+[node name="Rules" type="HBoxContainer" parent="Center/Panel"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BaladeCard" type="PanelContainer" parent="Center/Panel/Rules"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Box" type="VBoxContainer" parent="Center/Panel/Rules/BaladeCard"]
+layout_mode = 2
+
+[node name="BaladeChoice" type="CheckBox" parent="Center/Panel/Rules/BaladeCard/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "Balade"
+
+[node name="Description" type="Label" parent="Center/Panel/Rules/BaladeCard/Box"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+text = "Explorer et bâtir sans aucun besoin. Vol libre permis (F)."
+autowrap_mode = 3
+
+[node name="VoyageCard" type="PanelContainer" parent="Center/Panel/Rules"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Box" type="VBoxContainer" parent="Center/Panel/Rules/VoyageCard"]
+layout_mode = 2
+
+[node name="VoyageChoice" type="CheckBox" parent="Center/Panel/Rules/VoyageCard/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Voyage"
+
+[node name="Description" type="Label" parent="Center/Panel/Rules/VoyageCard/Box"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+text = "Le voyage compte : à pied et en radeau, sans vol libre."
+autowrap_mode = 3
+
+[node name="PlayRow" type="HBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SoloButton" type="Button" parent="Center/Panel/PlayRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 text = "Solo"
 
-[node name="HostButton" type="Button" parent="Center/Panel"]
+[node name="HostButton" type="Button" parent="Center/Panel/PlayRow"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
 text = "Héberger"
 
-[node name="AddressLabel" type="Label" parent="Center/Panel"]
+[node name="JoinRow" type="HBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="AddressLabel" type="Label" parent="Center/Panel/JoinRow"]
 layout_mode = 2
 text = "Adresse IP de l'hôte"
 
-[node name="Address" type="LineEdit" parent="Center/Panel"]
+[node name="Address" type="LineEdit" parent="Center/Panel/JoinRow"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
 
-[node name="JoinButton" type="Button" parent="Center/Panel"]
+[node name="JoinButton" type="Button" parent="Center/Panel/JoinRow"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 0)
 layout_mode = 2
 text = "Rejoindre"
 
@@ -99,6 +174,7 @@ text = "Quitter"
 
 [node name="Status" type="Label" parent="Center/Panel"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 autowrap_mode = 3
 horizontal_alignment = 1

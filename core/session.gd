@@ -13,6 +13,9 @@ var mode: Mode = Mode.NONE
 var world_name: String = WS.DEFAULT_WORLD_NAME
 ## Seed demandée pour un nouveau monde (null = aléatoire). Ignorée si le monde existe.
 var requested_seed: Variant = null
+## Préréglage des règles demandé pour un nouveau monde (WS.RULES_BALADE…).
+## Ignoré si le monde existe (ses règles ne changent pas).
+var requested_rules: String = WS.RULES_DEFAULT
 var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
@@ -87,17 +90,19 @@ func is_server() -> bool:
 
 
 ## Prépare une partie solo : serveur local invisible, sans socket réseau.
-func start_solo(p_world_name: String, p_seed: Variant = null) -> Error:
+func start_solo(p_world_name: String, p_seed: Variant = null, p_rules: String = WS.RULES_DEFAULT) -> Error:
 	mode = Mode.SOLO
 	world_name = p_world_name
 	requested_seed = p_seed
+	requested_rules = p_rules
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	return OK
 
 
 ## Ouvre la partie aux autres joueurs (jalon 3 : les autres joueurs ne sont
 ## pas encore affichés, mais la connexion et l'envoi de la seed fonctionnent).
-func start_host(p_world_name: String, p_seed: Variant = null, p_port: int = WS.DEFAULT_PORT) -> Error:
+func start_host(p_world_name: String, p_seed: Variant = null, p_port: int = WS.DEFAULT_PORT,
+		p_rules: String = WS.RULES_DEFAULT) -> Error:
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(p_port, WS.MAX_PLAYERS)
 	if err != OK:
@@ -105,6 +110,7 @@ func start_host(p_world_name: String, p_seed: Variant = null, p_port: int = WS.D
 	mode = Mode.HOST
 	world_name = p_world_name
 	requested_seed = p_seed
+	requested_rules = p_rules
 	port = p_port
 	multiplayer.multiplayer_peer = peer
 	return OK

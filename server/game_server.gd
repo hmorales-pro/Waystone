@@ -12,6 +12,8 @@ extends Node
 ##   geste du joueur (le Passeur creuse, pose) ; garde le bloc tenu de chacun.
 ## - Valide et applique l'artisanat (recettes, établi ou totem à portée).
 ## - Fait avancer l'heure du monde (cycle jour/nuit) et l'envoie aux joueurs.
+## - Applique les règles du monde (WorldRules, jalon 8) : sans vol libre, la
+##   vitesse horizontale acceptée d'un joueur à pied est bridée.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -51,11 +53,12 @@ var _time_timer: Timer
 var world_time: float = WS.NEW_WORLD_TIME
 
 
-## Charge (ou crée) le monde `world_name`. `requested_seed` ne sert que pour
-## un nouveau monde (null = aléatoire).
-func start(world_name: String, requested_seed: Variant) -> Error:
+## Charge (ou crée) le monde `world_name`. `requested_seed` et
+## `rules_preset` (règles du monde) ne servent que pour un nouveau monde
+## (seed null = aléatoire).
+func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
-	save = WorldSave.load_or_create(world_name, requested_seed)
+	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset)
 	if save == null:
 		start_error = WorldSave.last_open_error
 		return ERR_CANT_CREATE
@@ -75,8 +78,8 @@ func start(world_name: String, requested_seed: Variant) -> Error:
 			+ " (réparer le fichier, une copie est en bases.json.corrompu)")
 	bases.load_save(saved_bases)
 	_drop_bases_without_totem()
-	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s"
-		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point])
+	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s, règles : %s"
+		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point, save.rules.display_name()])
 
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -109,6 +112,11 @@ func is_running() -> bool:
 
 func get_player(peer_id: int) -> ServerPlayer:
 	return players.get(peer_id)
+
+
+## Règles du monde (choisies à la création, fixes pendant la partie).
+func rules() -> WorldRules:
+	return save.rules if save != null else WorldRules.new()
 
 
 # --- Connexions ------------------------------------------------------------------
@@ -261,6 +269,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"bases": _base_entries(),
 		"home_base": p.home_base,
 		"time": world_time,
+		# Préréglage et valeurs résolues (jalon 8, protocole 13).
+		"rules": rules().to_network(),
 	}
 
 
@@ -309,10 +319,13 @@ func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 	return at.distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
 
 
+## Position reçue d'un joueur, bridée selon les règles du monde (voir
+## ServerPlayer.accept_reported_position) : la barre d'un radeau compte.
 func _update_position(peer_id: int, pos: Vector3) -> void:
 	var p := get_player(peer_id)
 	if p != null:
-		p.accept_reported_position(pos, Time.get_ticks_msec())
+		var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null
+		p.accept_reported_position(pos, Time.get_ticks_msec(), rules(), at_helm)
 
 
 ## Un joueur revient (même pseudo, même jeton, vérifié par check_join) alors

@@ -2,7 +2,8 @@ class_name Hud
 extends CanvasLayer
 ## Interface en jeu : viseur, barre de blocs (9 cases), chargement, pause,
 ## debug (F3), panneau de base (E sur un totem), carte (M), sac et
-## fabrication (Tab), annonce des nouvelles recettes possibles.
+## fabrication (Tab), annonce des nouvelles recettes possibles, compteur de
+## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause).
 
 signal quit_requested
 
@@ -55,6 +56,19 @@ var _biome_check_timer := 0.0
 ## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
 ## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
 var _recipes_known := {}
+## En haut à gauche : la ligne du jour (icône dessinée et « Jour N ·
+## moment ») ; la place juste dessous est gardée pour d'autres lignes.
+var top_left: VBoxContainer
+var _day_icon: DayIcon
+var _day_label: Label
+## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
+var _dawn_card: VBoxContainer
+var _dawn_title: Label
+var _dawn_tween: Tween
+## Nombre de cartes de l'aube montrées (tests).
+var dawn_cards_shown := 0
+## Ligne « Règles du monde : Voyage » du menu pause.
+var _rules_label: Label
 
 
 func _ready() -> void:
@@ -95,6 +109,15 @@ func _ready() -> void:
 	_slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slot_label.visible = false
 	add_child(_slot_label)
+	_build_day_line()
+	_build_dawn_card()
+	_rules_label = Label.new()
+	_rules_label.name = "RulesLine"
+	_rules_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rules_label.modulate = Color(1, 1, 1, WS.DAY_LINE_ALPHA)
+	var pause_box := %ResumeButton.get_parent()
+	pause_box.add_child(_rules_label)
+	pause_box.move_child(_rules_label, %ResumeButton.get_index())
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -143,6 +166,94 @@ func notify(text: String) -> void:
 	tween.tween_callback(label.queue_free)
 
 
+## Texte d'un HUD avec l'ombre (contour noir) des autres textes.
+static func _outlined_label(font_size: int) -> Label:
+	var label := Label.new()
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 6)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+func _build_day_line() -> void:
+	top_left = VBoxContainer.new()
+	top_left.name = "TopLeft"
+	top_left.position = Vector2(WS.HUD_MARGIN, WS.HUD_MARGIN)
+	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_left.visible = false
+	add_child(top_left)
+	var line := HBoxContainer.new()
+	line.name = "DayLine"
+	line.add_theme_constant_override("separation", WS.DAY_ICON_GAP)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_left.add_child(line)
+	_day_icon = DayIcon.new()
+	_day_icon.name = "DayIcon"
+	_day_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(_day_icon)
+	_day_label = _outlined_label(WS.DAY_LINE_FONT_SIZE)
+	_day_label.name = "DayLabel"
+	_day_label.add_theme_color_override("font_color", Color(1, 1, 1, WS.DAY_LINE_ALPHA))
+	line.add_child(_day_label)
+
+
+func _build_dawn_card() -> void:
+	_dawn_card = VBoxContainer.new()
+	_dawn_card.name = "DawnCard"
+	_dawn_card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_dawn_card.anchor_top = WS.DAWN_CARD_TOP
+	_dawn_card.anchor_bottom = WS.DAWN_CARD_TOP
+	_dawn_card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_dawn_card.alignment = BoxContainer.ALIGNMENT_CENTER
+	_dawn_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dawn_card.visible = false
+	add_child(_dawn_card)
+	_dawn_title = _outlined_label(WS.DAWN_CARD_FONT_SIZE)
+	_dawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_dawn_card.add_child(_dawn_title)
+	var sub := _outlined_label(WS.DAWN_CARD_SUBTITLE_FONT_SIZE)
+	sub.text = SkyController.DAWN_TEXT
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_dawn_card.add_child(sub)
+
+
+## Carte de l'aube : « Jour N » en grand, « Le soleil se lève. » dessous ;
+## apparaît, reste, puis s'efface (WS.DAWN_CARD_*).
+func show_dawn_card(day: int) -> void:
+	print("[HUD] Jour %d — %s" % [day, SkyController.DAWN_TEXT])
+	dawn_cards_shown += 1
+	_dawn_title.text = "Jour %d" % day
+	if _dawn_tween != null:
+		_dawn_tween.kill()
+	_dawn_card.modulate.a = 0.0
+	_dawn_card.visible = true
+	_dawn_tween = _dawn_card.create_tween()
+	_dawn_tween.tween_property(_dawn_card, "modulate:a", 1.0, WS.DAWN_CARD_FADE_IN)
+	_dawn_tween.tween_interval(WS.DAWN_CARD_HOLD)
+	_dawn_tween.tween_property(_dawn_card, "modulate:a", 0.0, WS.DAWN_CARD_FADE_OUT)
+	_dawn_tween.tween_callback(func() -> void: _dawn_card.visible = false)
+
+
+## Titre de la carte de l'aube affichée (« Jour 4 »), "" si elle est cachée.
+func dawn_card_text() -> String:
+	return _dawn_title.text if _dawn_card.visible else ""
+
+
+## Ligne du jour affichée (« Jour 4 · matin »), "" si elle est cachée.
+func day_line_text() -> String:
+	return _day_label.text if top_left.visible else ""
+
+
+## Règles du monde reçues : ligne du menu pause.
+func set_rules(rules: WorldRules) -> void:
+	_rules_label.text = "Règles du monde : %s" % rules.display_name()
+
+
+func get_rules_line() -> String:
+	return _rules_label.text
+
+
 func get_notification_texts() -> PackedStringArray:
 	var out := PackedStringArray()
 	for c in _notifications.get_children():
@@ -165,6 +276,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory.changed.connect(_check_new_recipes)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
+	player.notice_requested.connect(notify)
 	map_view.player = player
 	if world != null and world.shape != null:
 		map_view.start_building(world.shape)
@@ -269,8 +381,21 @@ func _process(delta: float) -> void:
 		_slot_label.visible = _slot_label_time > 0.0
 	_update_base_ui()
 	_update_biome(delta)
+	_update_day_line(waiting)
 	if debug_label.visible:
 		debug_label.text = _debug_text()
+
+
+## « Jour N · moment » et l'icône ; cachés pendant le chargement et quand
+## l'écran F3 (même coin) est ouvert.
+func _update_day_line(waiting: bool) -> void:
+	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible
+	if not top_left.visible:
+		return
+	var text := DayCycle.day_line_text(sky.time)
+	if _day_label.text != text:
+		_day_label.text = text
+	_day_icon.time = sky.time
 
 
 # --- Barre de blocs ----------------------------------------------------------------

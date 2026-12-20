@@ -100,6 +100,34 @@ static func clock_text(t: float) -> String:
 	return "Jour %d, %02d:%02d" % [day_number(t), minutes / MINUTES_PER_HOUR, minutes % MINUTES_PER_HOUR]
 
 
+## Moment de la journée en clair (« aube », « matin », « midi »,
+## « après-midi », « soir », « nuit »), d'après la phase et WS.DAY_MOMENTS.
+## Compté en minutes arrondies, comme l'horloge : 3,30 est bien le matin
+## (fposmod(3,30, 1) donne 0,2999…), et le moment change avec le jour.
+static func moment_name(t: float) -> String:
+	var minutes := _total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
+	var moment := WS.DAY_MOMENT_NIGHT
+	for m: Array in WS.DAY_MOMENTS:
+		if minutes >= roundi(float(m[0]) * HOURS_PER_DAY * MINUTES_PER_HOUR):
+			moment = str(m[1])
+	return moment
+
+
+## Texte du compteur de jours : « Jour 4 · matin » (pas d'heure exacte).
+static func day_line_text(t: float) -> String:
+	return "Jour %d · %s" % [day_number(t), moment_name(t)]
+
+
+## Vrai si le lever du soleil (phase WS.DAWN_PHASE) a été franchi entre
+## `t_prev` (exclu) et `t_now` (inclus). Une seule réponse même si plusieurs
+## jours ont passé d'un coup : la carte de l'aube ne s'affiche qu'une fois.
+## Faux si l'heure recule.
+static func dawn_crossed(t_prev: float, t_now: float) -> bool:
+	if not (t_now > t_prev):
+		return false
+	return floorf(t_now - WS.DAWN_PHASE) > floorf(t_prev - WS.DAWN_PHASE)
+
+
 ## Heure valide lue d'une sauvegarde ou reçue du réseau : un nombre fini et
 ## positif, sinon `fallback`.
 static func sanitize(value: Variant, fallback: float = WS.NEW_WORLD_TIME) -> float:

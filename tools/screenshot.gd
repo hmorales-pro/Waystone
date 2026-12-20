@@ -12,6 +12,16 @@ extends SceneTree
 ## VisualSettings) : réglage d'affichage des captures.
 
 const WORLD := "__captures"
+## Monde en règles Voyage (8d_vol_refuse), créé puis effacé à la fin.
+const WORLD_VOYAGE := "__captures_voyage"
+## Jalon 8 : heure de la carte de l'aube (juste après le lever du 3e jour ;
+## l'horloge saute deux jours, une seule carte) et de la ligne du jour (3e
+## jour, après-midi). Images au plus pour attendre la carte bien visible.
+const DAWN_SHOT_TIME := 2.27
+const DAY_LINE_SHOT_TIME := 2.6
+const DAWN_CARD_MAX_FRAMES := 600
+## Menu (8a_menu_regles) : images avant la capture (mise en page).
+const MENU_SETTLE_FRAMES := 10
 ## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles
 ## soient reproductibles (sinon l'heure avance pendant les captures).
 const DAY_TIME := 0.42
@@ -156,6 +166,18 @@ func _initialize() -> void:
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(_out)
 	_remove_world() # captures reproductibles : on repart d'un monde neuf
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
+	# Jalon 8 : le menu principal seul (scène Control), nouveau monde : le
+	# choix des règles (Balade, Voyage) est visible.
+	if _wants(["8a_menu_regles"]):
+		var menu: Control = load("res://scenes/main.tscn").instantiate()
+		root.add_child(menu)
+		var name_edit: LineEdit = menu.get_node("%WorldName")
+		name_edit.text = WORLD
+		name_edit.text_changed.emit(WORLD)
+		await _settle(MENU_SETTLE_FRAMES)
+		await _shot_ui("8a_menu_regles")
+		menu.free()
 	var session: Node = root.get_node("Session")
 	session.start_solo(WORLD, _seed)
 	var game: Node = load("res://scenes/game.tscn").instantiate()
@@ -169,6 +191,23 @@ func _run() -> void:
 		await process_frame
 	await _settle_for(["1_sol_vue_joueur"], 120)
 	await _shot("1_sol_vue_joueur")
+	# Jalon 8 : la carte de l'aube (le 3e jour se lève), puis la ligne du
+	# jour seule l'après-midi. Les captures suivantes reprennent leur heure.
+	if _wants(["8c_aube_jour", "8b_jour_hud"]):
+		game.server.set_world_time(DAWN_SHOT_TIME)
+		var waited := 0
+		while (game.hud._dawn_card.modulate.a < 0.99 or not game.hud._dawn_card.visible) and waited < DAWN_CARD_MAX_FRAMES:
+			await process_frame
+			waited += 1
+		if game.hud.dawn_card_text() == "":
+			_failures += 1
+			push_error("8c_aube_jour : pas de carte de l'aube")
+		elif _wants(["8c_aube_jour"]):
+			await _shot_ui("8c_aube_jour")
+		while game.hud.dawn_card_text() != "" and waited < 2 * DAWN_CARD_MAX_FRAMES:
+			await process_frame
+			waited += 1
+		await _shot("8b_jour_hud", DAY_LINE_SHOT_TIME)
 
 	# Jalon 2 : construire un petit mur devant le joueur, en passant par le
 	# serveur, puis viser un bloc (contour + barre de blocs visibles).
@@ -461,10 +500,37 @@ func _run() -> void:
 	if _wants(PASSEUR_SHOTS):
 		await _passeur_shots(game, land_pos)
 
-	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
+	if _wants(["8d_vol_refuse"]):
+		await _voyage_shots(session)
+	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	quit(1 if _failures > 0 else 0)
+
+
+# --- Règles du monde (jalon 8) -------------------------------------------------
+
+## Un second monde, en règles Voyage : F (vol libre) est refusé, avec son
+## message (et celui des règles à l'entrée). Le monde est effacé ensuite.
+func _voyage_shots(session: Node) -> void:
+	session.stop()
+	session.start_solo(WORLD_VOYAGE, _seed, WS.RULES_VOYAGE)
+	var game: Node = load("res://scenes/game.tscn").instantiate()
+	_game = game
+	root.add_child(game)
+	while game.local_player == null:
+		await process_frame
+	var player: Player = game.local_player
+	while player.waiting_for_terrain:
+		await process_frame
+	await _settle(60)
+	if player.toggle_fly() or player.flying:
+		_failures += 1
+		push_error("8d_vol_refuse : le vol devrait être refusé en Voyage")
+	await _settle(5)
+	await _shot("8d_vol_refuse")
+	game.free()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
 
 
 # --- Le Passeur (jalon 7) -------------------------------------------------------
@@ -995,6 +1061,16 @@ func _shot(shot_name: String, t: float = -1.0, always: bool = false) -> void:
 	# Ciel, lune et lumières des blocs à jour ; après un saut d'heure, le
 	# reflet du ciel (calculé sur plusieurs images) aussi.
 	await _settle(SKY_SETTLE_FRAMES if jump else 3)
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	_last_shot = img
+	var path := _out.path_join(shot_name + ".png")
+	img.save_png(path)
+	print("  ", path)
+
+
+## Capture de l'écran tel quel (sans changer l'heure) : menus, cartes.
+func _shot_ui(shot_name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
 	_last_shot = img

@@ -6,6 +6,7 @@ extends RefCounted
 ##   world.json          seed, taille, versions, dates   (jalon 1)
 ##                       heure du monde                  (jalon 6)
 ##                       table des blocs (format 2)      (jalon 8)
+##                       règles du monde (« rules »)     (jalon 8)
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
@@ -36,13 +37,16 @@ var blocks_unknown := {}
 ## Conflits de la table des blocs lue avec ce jeu (BlockTable.check), en
 ## clair : le monde n'est pas ouvert s'il y en a.
 var block_conflicts: Array[String] = []
+## Règles du monde (jalon 8), choisies à la création ; un monde d'avant les
+## règles est en Balade (WorldRules.from_dict).
+var rules := WorldRules.new()
 ## Champs de world.json que cette version ne connaît pas (version plus
-## récente du jeu : règles du monde…) : réécrits tels quels.
+## récente du jeu : carnet…) : réécrits tels quels.
 var _extra := {}
 
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
-	"created_at", "last_played_at", "uid", "world_time", "blocks"]
+	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules"]
 
 ## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
 ## s'il a réussi) : affiché dans le menu (voir GameServer.start).
@@ -76,6 +80,18 @@ static func stored_worldgen_version(p_world_name: String) -> int:
 	return int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
 
 
+## Règles d'un monde existant, lues sans le charger (menu), ou null s'il
+## est absent ou illisible. Un monde d'avant les règles est en Balade.
+static func stored_rules(p_world_name: String) -> WorldRules:
+	var path := world_dir(p_world_name).path_join("world.json")
+	var data: Variant = _parse_json_file(path)
+	if not data is Dictionary:
+		data = _parse_json_file(path + ".tmp")
+	if not data is Dictionary:
+		return null
+	return WorldRules.from_dict((data as Dictionary).get("rules"))
+
+
 ## Avertissement pour un monde créé avec une autre version du générateur
 ## (`v` : version stockée dans world.json). "" si c'est la version actuelle.
 static func version_notice(v: int) -> String:
@@ -91,10 +107,12 @@ func get_dir() -> String:
 
 
 ## Charge le monde s'il existe, sinon le crée avec la seed donnée
-## (ou une seed aléatoire si p_seed est null).
+## (ou une seed aléatoire si p_seed est null) et le préréglage de règles
+## `rules_preset` (ignoré pour un monde existant : ses règles ne changent pas).
 ## Un monde qu'on ne peut pas ouvrir (illisible, table des blocs en
 ## conflit) n'est jamais réécrit : null, et la raison dans last_open_error.
-static func load_or_create(p_world_name: String, p_seed: Variant) -> WorldSave:
+static func load_or_create(p_world_name: String, p_seed: Variant,
+		rules_preset: String = WS.RULES_DEFAULT) -> WorldSave:
 	last_open_error = ""
 	var save := WorldSave.new(p_world_name)
 	if exists(p_world_name):
@@ -110,6 +128,7 @@ static func load_or_create(p_world_name: String, p_seed: Variant) -> WorldSave:
 	else:
 		save.world_seed = p_seed if p_seed != null else SeedUtil.random_seed()
 		save.created_at = Time.get_datetime_string_from_system(true)
+		save.rules = WorldRules.with_preset(rules_preset)
 	if save.uid.is_empty(): # nouveau monde, ou monde d'avant les identifiants
 		save.uid = PlayerToken.generate()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
@@ -134,6 +153,7 @@ func to_dict() -> Dictionary:
 		"uid": uid,
 		"world_time": world_time,
 		"blocks": BlockTable.merged(blocks_unknown),
+		"rules": rules.to_dict(),
 	}, true)
 	return d
 
@@ -169,6 +189,7 @@ func from_dict(d: Dictionary) -> Error:
 	if not PlayerToken.is_valid(uid):
 		uid = ""
 	world_time = DayCycle.sanitize(d.get("world_time"))
+	rules = WorldRules.from_dict(d.get("rules"))
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])

@@ -56,6 +56,11 @@ func _run() -> void:
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
+	_test("compteur de jours : moments, aube franchie une seule fois", _test_day_counter)
+	_test("règles du monde : préréglages, inconnus gardés, réseau", _test_world_rules)
+	_test("règles du monde : world.json (absentes = Balade, Voyage relu, fixes)", _test_world_rules_save)
+	_test("règles du monde : vitesse horizontale bridée sans vol libre (serveur)", _test_voyage_speed_guard)
+	_test("règles du monde : F refusé sans vol libre (joueur)", _test_flight_refused)
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("pseudos", _test_nicknames)
@@ -89,6 +94,7 @@ func _run() -> void:
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
 	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
+	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -110,6 +116,7 @@ func _run() -> void:
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
 	await _test_async("cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde", _test_solo_time)
+	await _test_async("règles du monde et compteur de jours en partie (Balade)", _test_solo_rules_and_days)
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
 	await _test_async("style mid-poly : l'élément disparaît quand on casse le bloc dessous", _test_solo_surface_props)
 	_stop_game()
@@ -2042,6 +2049,214 @@ func _test_day_cycle() -> void:
 	check(WS.DAY_LIGHT_FACTOR <= 1.0 and WS.LIGHT_HIDE_DAYLIGHT < 1.0 and WS.MAX_BLOCK_LIGHTS > 0, "réglages des lumières")
 
 
+## Compteur de jours (jalon 8) : « Jour N · moment », et l'aube (carte de
+## l'aube) franchie une seule fois même après un saut de plusieurs jours.
+func _test_day_counter() -> void:
+	var expected := [[0.0, "nuit"], [0.21, "nuit"], [0.22, "aube"], [0.29, "aube"], [0.30, "matin"],
+		[0.45, "midi"], [0.55, "après-midi"], [0.70, "soir"], [0.79, "soir"], [0.80, "nuit"], [0.99, "nuit"],
+		[3.30, "matin"], [7.80, "nuit"]]
+	for e: Array in expected:
+		check(DayCycle.moment_name(e[0]) == e[1], "moment à %.2f : « %s » (attendu « %s »)"
+			% [e[0], DayCycle.moment_name(e[0]), e[1]])
+	check(DayCycle.day_line_text(3.6) == "Jour 4 · après-midi", "ligne du jour : %s" % DayCycle.day_line_text(3.6))
+	check(DayCycle.day_line_text(WS.NEW_WORLD_TIME) == "Jour 1 · matin", "monde neuf : %s" % DayCycle.day_line_text(WS.NEW_WORLD_TIME))
+	var prev := -1.0
+	for m: Array in WS.DAY_MOMENTS:
+		check(float(m[0]) > prev and float(m[0]) < 1.0, "seuils des moments croissants (%s)" % [m])
+		prev = float(m[0])
+	check(DayCycle.dawn_crossed(0.95, 1.3), "aube franchie (nuit -> matin)")
+	check(DayCycle.dawn_crossed(2.24, 2.25), "aube franchie pile au lever")
+	check(not DayCycle.dawn_crossed(2.25, 2.26), "juste après le lever : rien")
+	check(not DayCycle.dawn_crossed(0.3, 0.9), "dans la journée : pas d'aube")
+	check(not DayCycle.dawn_crossed(0.8, 1.2), "nuit, lever pas encore atteint : pas d'aube")
+	check(DayCycle.dawn_crossed(0.5, 3.5), "saut de 3 jours : aube franchie (vrai une fois, pas trois)")
+	check(not DayCycle.dawn_crossed(1.3, 0.95) and not DayCycle.dawn_crossed(1.3, 1.3), "l'heure qui recule ou reste : rien")
+	# Une horloge qui avance par petits pas n'en voit qu'une par jour.
+	var count := 0
+	var t := 0.4
+	while t < 3.4:
+		var nt := t + 0.003
+		if DayCycle.dawn_crossed(t, nt):
+			count += 1
+		t = nt
+	check(count == 3, "trois aubes en trois jours (%d)" % count)
+	check(DayIcon.arc_progress(0.25)[1] and is_equal_approx(DayIcon.arc_progress(0.5)[0], 0.5)
+		and not DayIcon.arc_progress(0.0)[1] and is_equal_approx(DayIcon.arc_progress(0.0)[0], 0.5),
+		"icône : soleil au milieu de l'arc à midi, lune au milieu à minuit")
+	check(WS.DAWN_CARD_FADE_IN > 0.0 and WS.DAWN_CARD_HOLD > 0.0 and WS.DAWN_CARD_FADE_OUT > 0.0, "durées de la carte de l'aube")
+
+
+## Règles du monde (jalon 8) : on stocke le préréglage ; ce qu'on ne connaît
+## pas est gardé et réécrit tel quel, un préréglage inconnu s'applique comme
+## Balade.
+func _test_world_rules() -> void:
+	var def := WorldRules.new()
+	check(def.preset == WS.RULES_DEFAULT and WS.RULES_DEFAULT == WS.RULES_BALADE and def.free_flight(),
+		"par défaut : Balade, vol libre permis")
+	for v: Variant in [null, "balade", 3, [], {}]:
+		var r := WorldRules.from_dict(v)
+		check(r.preset == WS.RULES_BALADE and r.free_flight(), "règles absentes ou illisibles (%s) : Balade" % [v])
+	var balade := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {}})
+	var voyage := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {}})
+	check(balade.free_flight() and balade.display_name() == "Balade" and balade.summary() == "vol libre permis",
+		"Balade : vol libre permis")
+	check(not voyage.free_flight() and voyage.display_name() == "Voyage" and voyage.summary() == "sans vol libre",
+		"Voyage : sans vol libre")
+	check(voyage.value(WS.RULE_FREE_FLIGHT) == false and voyage.value("monmod:inconnu") == null, "valeurs du préréglage")
+	check(WorldRules.with_preset(WS.RULES_VOYAGE).to_dict() == {"preset": WS.RULES_VOYAGE, "overrides": {}},
+		"on stocke le préréglage, pas les valeurs")
+	# Préréglage d'une version plus récente : gardé, appliqué comme Balade.
+	var future := {"preset": "waystone:pelerinage", "overrides": {"waystone:appetite": 0.5, "monmod:x": [1, 2]},
+		"waystone:notes": "plus tard"}
+	var f := WorldRules.from_dict(future)
+	check(f.preset == "waystone:pelerinage" and not f.is_known_preset() and f.free_flight(),
+		"préréglage inconnu gardé, appliqué comme Balade")
+	check(f.display_name() == "waystone:pelerinage", "nom affiché d'un préréglage inconnu : sa clé")
+	check(JSON.stringify(f.to_dict(), "", true) == JSON.stringify(future, "", true),
+		"préréglage, réglages et champs inconnus réécrits à l'identique (%s)" % JSON.stringify(f.to_dict()))
+	# Réglage explicite : prime sur le préréglage ; valeur illisible ignorée.
+	var o := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_FREE_FLIGHT: true}})
+	check(o.free_flight(), "réglage explicite : prime sur le préréglage")
+	var bad := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_FREE_FLIGHT: "oui"}})
+	check(bad.free_flight() == true and bad.overrides[WS.RULE_FREE_FLIGHT] == "oui",
+		"réglage illisible : valeur de Balade, gardé tel quel")
+	# Réseau : préréglage et valeurs résolues.
+	var net := voyage.to_network()
+	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false}}, "to_network (%s)" % [net])
+	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
+	var back := WorldRules.from_network(net)
+	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
+		"règles reçues du serveur")
+	var unknown_net := WorldRules.from_network({"preset": "waystone:pelerinage", "values": {WS.RULE_FREE_FLIGHT: false}})
+	check(not unknown_net.free_flight(), "client : applique les valeurs résolues par le serveur, même d'un préréglage inconnu")
+	check(WorldRules.from_network(null).free_flight() and WorldRules.from_network({}).preset == WS.RULES_BALADE,
+		"rien reçu (hôte plus ancien) : Balade")
+	check(WS.RULES_PRESETS.has(WS.RULES_BALADE) and WS.RULES_PRESETS.has(WS.RULES_VOYAGE)
+		and WS.RULES_BALADE.begins_with("waystone:") and WS.RULE_FREE_FLIGHT.begins_with("waystone:"),
+		"clés texte avec espace de noms")
+	check(WS.VOYAGE_MAX_HORIZONTAL_SPEED > WS.PLAYER_SPRINT_SPEED
+		and WS.VOYAGE_MAX_HORIZONTAL_SPEED < WS.PLAYER_FLY_SPEED, "bride : entre la course et le vol")
+	check(WS.PROTOCOL_VERSION >= 13, "version du protocole : au moins 13 (règles du monde)")
+
+
+## world.json : un monde sans règles est en Balade ; un monde Voyage est
+## relu Voyage ; le préréglage passé à load_or_create ne change pas un monde
+## existant ; le menu lit les règles sans charger le monde.
+func _test_world_rules_save() -> void:
+	_cleanup_test_world()
+	var s := WorldSave.load_or_create(TEST_WORLD, 5)
+	check(s != null and s.rules.preset == WS.RULES_BALADE, "nouveau monde par défaut : Balade")
+	check(WorldSave.stored_rules(TEST_WORLD + "_absent") == null, "règles d'un monde absent : null")
+	# Monde d'avant les règles (pas de champ « rules ») : Balade.
+	var path := s.get_dir().path_join("world.json")
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(d.get("rules") == {"preset": WS.RULES_BALADE, "overrides": {}}, "règles écrites dans world.json (%s)" % [d.get("rules")])
+	d.erase("rules")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(d))
+	f.close()
+	check(WorldSave.stored_rules(TEST_WORLD).preset == WS.RULES_BALADE, "menu : monde sans règles = Balade")
+	var old := WorldSave.load_or_create(TEST_WORLD, 5, WS.RULES_VOYAGE)
+	check(old != null and old.rules.preset == WS.RULES_BALADE and old.rules.free_flight(),
+		"monde existant sans règles : Balade, même si Voyage est demandé")
+	_cleanup_test_world()
+	# Monde Voyage : aller-retour.
+	var v := WorldSave.load_or_create(TEST_WORLD, 5, WS.RULES_VOYAGE)
+	check(v != null and v.rules.preset == WS.RULES_VOYAGE and not v.rules.free_flight(), "nouveau monde Voyage")
+	check(WorldSave.stored_rules(TEST_WORLD).preset == WS.RULES_VOYAGE, "menu : règles lues sans charger le monde")
+	var again := WorldSave.load_or_create(TEST_WORLD, 5, WS.RULES_BALADE)
+	check(again.rules.preset == WS.RULES_VOYAGE, "rechargé Voyage (le préréglage demandé est ignoré)")
+	var text := FileAccess.get_file_as_string(path)
+	var d2: Dictionary = JSON.parse_string(text)
+	check(d2["rules"] == {"preset": WS.RULES_VOYAGE, "overrides": {}}, "world.json : préréglage seul (%s)" % [d2["rules"]])
+	# Préréglage inconnu (version plus récente) : relu, réécrit tel quel.
+	d2["rules"] = {"preset": "waystone:pelerinage", "overrides": {"monmod:x": 1}}
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(d2))
+	f.close()
+	var newer := WorldSave.load_or_create(TEST_WORLD, 5)
+	check(newer.rules.preset == "waystone:pelerinage" and newer.rules.free_flight(), "préréglage inconnu : Balade appliquée")
+	var d3: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(d3["rules"]["preset"] == "waystone:pelerinage" and d3["rules"]["overrides"].has("monmod:x"),
+		"préréglage inconnu réécrit tel quel (%s)" % [d3["rules"]])
+	_cleanup_test_world()
+
+
+## Garde-fou du serveur (jalon 8) : sans vol libre, à pied, la vitesse
+## horizontale acceptée est bridée à WS.VOYAGE_MAX_HORIZONTAL_SPEED ; les
+## chutes, les passagers et le barreur ne le sont pas ; Balade inchangé.
+func _test_voyage_speed_guard() -> void:
+	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
+	var balade := WorldRules.with_preset(WS.RULES_BALADE)
+	var proof := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var step_ms := int(1000.0 / WS.POSITION_REPORT_RATE)
+	var seconds := 3
+	var steps := seconds * int(WS.POSITION_REPORT_RATE)
+	# Avance de `speed` blocs/s (horizontal) et `fall` blocs/s (vers le bas)
+	# pendant `seconds` ; renvoie [distance horizontale acceptée, chute
+	# acceptée, toutes les positions acceptées].
+	var run := func(rules: WorldRules, speed: float, fall: float, raft: int, helm: bool) -> Array:
+		var p := ServerPlayer.new(2, "Garde", proof)
+		var start := Vector3(500, 120, 500)
+		p.position = start
+		p.raft_id = raft
+		p.start_tracking(1000)
+		var all_ok := true
+		for i in range(1, steps + 1):
+			var target := start + Vector3(speed, -fall, 0.0) * (i * step_ms / 1000.0)
+			all_ok = p.accept_reported_position(target, 1000 + i * step_ms, rules, helm) and all_ok
+		return [p.position.x - start.x, start.y - p.position.y, all_ok]
+	var fly: Array = run.call(voyage, WS.PLAYER_FLY_SPEED, 0.0, 0, false)
+	check(not fly[2] and fly[0] <= WS.VOYAGE_MAX_HORIZONTAL_SPEED * seconds + 0.01,
+		"Voyage : vol à 18 blocs/s bridé (%.1f blocs en %d s)" % [fly[0], seconds])
+	check(fly[0] >= WS.VOYAGE_MAX_HORIZONTAL_SPEED * seconds * 0.9, "bridé, pas bloqué (%.1f blocs)" % fly[0])
+	var sprint: Array = run.call(voyage, WS.PLAYER_SPRINT_SPEED, 0.0, 0, false)
+	check(sprint[2] and is_equal_approx(sprint[0], WS.PLAYER_SPRINT_SPEED * seconds), "Voyage : la course est acceptée")
+	var fall: Array = run.call(voyage, WS.PLAYER_WALK_SPEED, 40.0 / seconds, 0, false)
+	check(fall[2] and is_equal_approx(fall[1], 40.0), "Voyage : chute de 40 blocs acceptée (%.1f)" % fall[1])
+	var straight_down: Array = run.call(voyage, 0.0, 40.0, 0, false)
+	check(straight_down[2], "Voyage : chute rapide verticale jamais bridée par la règle")
+	var passenger: Array = run.call(voyage, WS.PLAYER_FLY_SPEED, 0.0, 7, false)
+	check(passenger[2] and is_equal_approx(passenger[0], WS.PLAYER_FLY_SPEED * seconds), "Voyage : passager non bridé")
+	var helm: Array = run.call(voyage, WS.PLAYER_FLY_SPEED, 0.0, 0, true)
+	check(helm[2] and is_equal_approx(helm[0], WS.PLAYER_FLY_SPEED * seconds), "Voyage : barreur non bridé")
+	var free: Array = run.call(balade, WS.PLAYER_FLY_SPEED, 0.0, 0, false)
+	check(free[2] and is_equal_approx(free[0], WS.PLAYER_FLY_SPEED * seconds), "Balade : vol inchangé")
+	var no_rules: Array = run.call(null, WS.PLAYER_FLY_SPEED, 0.0, 0, false)
+	check(no_rules[2], "sans règles (appel d'avant le jalon 8) : inchangé")
+	# Téléportation (H, entrée) : start_tracking remet la réserve à zéro.
+	var p := ServerPlayer.new(3, "Retour", proof)
+	p.position = Vector3(100, 70, 100)
+	p.start_tracking(0)
+	p.accept_reported_position(Vector3(100, 70, 100), 5000, voyage) # réserve pleine
+	p.position = Vector3(300, 70, 300) # replacé par le serveur (H)
+	p.start_tracking(5000)
+	check(not p.accept_reported_position(Vector3(305, 70, 300), 5000, voyage) and p.position.x == 300.0,
+		"après start_tracking : pas de reliquat de réserve")
+	check(p.accept_reported_position(Vector3(300.5, 70, 300), 5100, voyage), "puis on repart à pied")
+
+
+## F (vol libre) : refusé sans vol libre, avec un message ; permis en Balade.
+func _test_flight_refused() -> void:
+	var player: Player = load("res://client/player.tscn").instantiate()
+	var messages: Array[String] = []
+	player.notice_requested.connect(func(t: String) -> void: messages.append(t))
+	check(player.rules.free_flight(), "joueur : Balade tant que les règles ne sont pas reçues")
+	check(player.toggle_fly() and player.flying and player.toggle_fly() and not player.flying,
+		"Balade : F active puis coupe le vol")
+	player.flying = true
+	player.set_rules(WorldRules.with_preset(WS.RULES_VOYAGE))
+	check(not player.flying, "règles Voyage reçues : on se pose")
+	check(not player.toggle_fly() and not player.flying, "Voyage : F refusé, le joueur reste au sol")
+	check(messages.size() == 1 and messages[0] == "Le vol libre n'est pas permis dans ce monde (règles : Voyage).",
+		"Voyage : message (%s)" % [messages])
+	player.toggle_fly()
+	check(messages.size() == 1 and not player.flying, "pas un message par appui répété")
+	player.set_rules(WorldRules.with_preset(WS.RULES_BALADE))
+	check(player.toggle_fly() and player.flying, "Balade : F permis de nouveau")
+	player.free()
+
+
 ## Les sources de lumière sont toujours posées par des joueurs : le relief
 ## (dessus, sous-sol, arbres, charbon) n'en génère jamais. Elles sont donc
 ## toutes dans les modifications, où BlockLights les cherche.
@@ -3103,6 +3318,40 @@ func _frames(n: int) -> void:
 		await physics_frame
 
 
+## Menu principal : nouveau monde, Balade choisie par défaut (Voyage au
+## choix) ; monde existant, choix désactivé montrant ses règles.
+func _test_menu_rules() -> void:
+	_cleanup_test_world()
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var name_edit: LineEdit = menu.get_node("%WorldName")
+	var balade: CheckBox = menu.get_node("%BaladeChoice")
+	var voyage: CheckBox = menu.get_node("%VoyageChoice")
+	var status: Label = menu.get_node("%Status")
+	name_edit.text = TEST_WORLD
+	name_edit.text_changed.emit(TEST_WORLD)
+	check(not balade.disabled and not voyage.disabled and balade.button_pressed and not voyage.button_pressed
+		and menu.selected_rules() == WS.RULES_BALADE, "nouveau monde : Balade choisie par défaut")
+	check(status.text.begins_with("Nouveau monde"), "statut : « %s »" % status.text)
+	voyage.button_pressed = true
+	check(menu.selected_rules() == WS.RULES_VOYAGE and not balade.button_pressed, "Voyage au choix")
+	balade.button_pressed = true
+	# Un monde Voyage existe sous ce nom.
+	WorldSave.load_or_create(TEST_WORLD, 5, WS.RULES_VOYAGE)
+	name_edit.text_changed.emit(TEST_WORLD)
+	check(balade.disabled and voyage.disabled and voyage.button_pressed and not balade.button_pressed,
+		"monde existant : choix désactivé, ses règles cochées")
+	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre)." % TEST_WORLD,
+		"statut : « %s »" % status.text)
+	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
+	name_edit.text = TEST_WORLD + "_neuf"
+	name_edit.text_changed.emit(name_edit.text)
+	check(not balade.disabled and balade.button_pressed and not voyage.button_pressed, "nouveau nom : choix rendu")
+	menu.free()
+	_cleanup_test_world()
+
+
 func _test_solo_spawn() -> void:
 	_cleanup_test_world()
 	var start := Time.get_ticks_msec()
@@ -3111,6 +3360,8 @@ func _test_solo_spawn() -> void:
 	if player == null:
 		return
 	print("    terrain chargé en %d ms" % (Time.get_ticks_msec() - start))
+	check(_count_notifications("Règles du monde : Balade — vol libre permis.") == 1,
+		"à l'entrée : une notification des règles du monde (%s)" % [_game.hud.get_notification_texts()])
 	var shape := WorldShape.new(TEST_SEED)
 	check(player.global_position.distance_to(shape.find_spawn_point()) < 0.01, "apparition au point calculé par le serveur")
 	check(_game.world.shape.world_seed == TEST_SEED, "le monde est construit avec la seed du serveur")
@@ -4938,6 +5189,59 @@ func _test_solo_craft() -> void:
 	player.flying = false
 
 
+## Règles du monde et compteur de jours dans la partie solo (monde de test
+## en Balade) : règles reçues, ligne du pause, ligne du jour, carte de
+## l'aube, garde-fou du serveur appliqué selon les règles.
+func _test_solo_rules_and_days() -> void:
+	var server: GameServer = _game.server
+	var sky: SkyController = _game.sky
+	var hud: Hud = _game.hud
+	var player: Player = _game.local_player
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var info := server.world_info_for(sp, [])
+	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true}},
+		"world_info : règles du monde (%s)" % [info.get("rules")])
+	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
+	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())
+	# Ligne du jour, en haut à gauche ; cachée quand F3 est ouvert.
+	server.set_world_time(floorf(server.world_time) + 0.5)
+	await _frames(2)
+	check(hud.day_line_text() == DayCycle.day_line_text(sky.time) and hud.day_line_text().ends_with("· midi"),
+		"ligne du jour : « %s »" % hud.day_line_text())
+	hud.debug_label.visible = true
+	await _frames(2)
+	check(hud.day_line_text() == "", "cachée quand F3 est ouvert")
+	hud.debug_label.visible = false
+	await _frames(2)
+	check(hud.day_line_text() != "", "de retour quand F3 se ferme")
+	# Plusieurs jours sautés d'un coup : une seule carte de l'aube.
+	var cards := hud.dawn_cards_shown
+	server.set_world_time(floorf(server.world_time) + 3.4)
+	await _frames(2)
+	check(hud.dawn_cards_shown == cards + 1, "saut de trois jours : une seule carte (%d)" % (hud.dawn_cards_shown - cards))
+	check(hud.dawn_card_text() == "Jour %d" % DayCycle.day_number(server.world_time), "carte : « %s »" % hud.dawn_card_text())
+	# L'heure qui recule (commande d'administration) : pas de carte.
+	server.set_world_time(server.world_time - 1.0)
+	await _frames(2)
+	check(hud.dawn_cards_shown == cards + 1, "l'heure qui recule ne montre pas de carte")
+	# Garde-fou : en Balade, rien n'est bridé ; en Voyage, le serveur bride.
+	var far := sp.position + Vector3(WS.PLAYER_FLY_SPEED, 0, 0)
+	var keep_rules := server.save.rules
+	var keep_pos := sp.position
+	for rules_case: Array in [[WS.RULES_BALADE, true], [WS.RULES_VOYAGE, false]]:
+		server.save.rules = WorldRules.with_preset(rules_case[0])
+		sp.position = keep_pos
+		sp.start_tracking(Time.get_ticks_msec() - 1000)
+		server._update_position(me, far)
+		var moved := Vector2(sp.position.x - keep_pos.x, sp.position.z - keep_pos.z).length()
+		check((moved > WS.VOYAGE_MAX_HORIZONTAL_SPEED + 0.5) == rules_case[1],
+			"serveur, %s : %.1f blocs acceptés en 1 s" % [rules_case[0], moved])
+	server.save.rules = keep_rules
+	sp.position = player.global_position
+	sp.start_tracking(Time.get_ticks_msec())
+
+
 ## Compte les touches qui arrivent jusqu'au jeu (_unhandled_input).
 class KeyProbe extends Node:
 	var seen := 0
@@ -5000,13 +5304,15 @@ func _test_solo_time() -> void:
 	check(server._time_timer.wait_time == WS.TIME_SYNC_INTERVAL and not server._time_timer.is_stopped(),
 		"envoi régulier de l'heure")
 
-	# Le jour revient.
-	var rises := _count_notifications(SkyController.DAWN_TEXT)
+	# Le jour revient : la carte de l'aube (et plus de notification).
+	var rises := hud.dawn_cards_shown
 	server.set_world_time(floorf(server.world_time) + 1.5)
 	await _frames(2)
 	check(sky.daylight == 1.0 and not sky.is_night() and _game.get_node("Sun").visible
 		and not _game.get_node("Moon").visible, "plein jour : soleil, pas de lune")
-	check(_count_notifications(SkyController.DAWN_TEXT) == rises + 1, "« Le soleil se lève » annoncé une fois")
+	check(hud.dawn_cards_shown == rises + 1 and hud.dawn_card_text() == "Jour %d" % DayCycle.day_number(sky.time),
+		"carte de l'aube montrée une fois (« %s »)" % hud.dawn_card_text())
+	check(_count_notifications(SkyController.DAWN_TEXT) == 0, "« Le soleil se lève » n'est plus une notification")
 	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor()), "ambiance de jour")
 	server.set_world_time(-5.0)
 	check(server.world_time >= 0.0, "heure négative refusée")

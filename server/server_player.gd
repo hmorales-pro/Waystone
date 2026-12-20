@@ -37,6 +37,10 @@ var _last_report_ms := 0
 ## Distance que le joueur a le droit de parcourir d'ici la prochaine position
 ## (blocs) : elle se remplit avec le temps réel écoulé, pas par message.
 var _move_budget := 0.0
+## Distance HORIZONTALE que le joueur a le droit de parcourir d'ici la
+## prochaine position, dans un monde sans vol libre (blocs) : se remplit à
+## WS.VOYAGE_MAX_HORIZONTAL_SPEED (voir accept_reported_position).
+var _walk_budget := 0.0
 
 
 ## Champs de la sauvegarde lus par cette version (les autres vont dans
@@ -117,6 +121,13 @@ func body_aabb() -> AABB:
 func start_tracking(now_ms: int) -> void:
 	_last_report_ms = now_ms
 	_move_budget = 0.0
+	_walk_budget = 0.0
+
+
+## Vrai si la vitesse horizontale du joueur est bridée : monde sans vol libre
+## (`rules`), et ni passager d'un radeau (`raft_id` ≠ 0) ni à sa barre.
+static func horizontal_limited(rules: WorldRules, p_raft_id: int, at_helm: bool) -> bool:
+	return rules != null and not rules.free_flight() and p_raft_id == 0 and not at_helm
 
 
 ## Met à jour la position envoyée par le client. Un déplacement trop rapide
@@ -128,8 +139,14 @@ func start_tracking(now_ms: int) -> void:
 ## WS.MAX_REPORT_GAP secondes : se taire un moment ne donne pas le droit de
 ## sauter loin d'un coup. La première position n'a pas de passe-droit : le
 ## serveur a déjà fixé le point de départ (start_tracking).
+## Garde-fou des règles (jalon 8) : dans un monde sans vol libre (`rules`), à
+## pied (ni passager, ni à la barre : `at_helm`), le déplacement HORIZONTAL
+## est en plus bridé de la même façon à WS.VOYAGE_MAX_HORIZONTAL_SPEED : voler
+## ne fait pas voyager plus vite qu'en courant. La composante verticale (une
+## chute) n'est jamais bridée par ce garde-fou. Pas de remise au sol, pas de
+## message : la position du serveur avance seulement moins vite.
 ## Renvoie false si la valeur a été bridée ou rejetée.
-func accept_reported_position(p: Vector3, now_ms: int) -> bool:
+func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null, at_helm := false) -> bool:
 	if not p.is_finite():
 		return false
 	var target := WorldShape.clamp_to_world(p)
@@ -137,14 +154,21 @@ func accept_reported_position(p: Vector3, now_ms: int) -> bool:
 	_last_report_ms = maxi(now_ms, _last_report_ms)
 	var cap := WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP
 	_move_budget = minf(_move_budget + WS.MAX_REPORTED_SPEED * elapsed, cap)
-	var dist := position.distance_to(target)
-	if dist <= _move_budget:
-		_move_budget -= dist
-		position = target
-		return true
-	position = position.move_toward(target, _move_budget)
-	_move_budget = 0.0
-	return false
+	_walk_budget = minf(_walk_budget + WS.VOYAGE_MAX_HORIZONTAL_SPEED * elapsed,
+		WS.VOYAGE_MAX_HORIZONTAL_SPEED * WS.MAX_REPORT_GAP)
+	var accepted := position.distance_to(target) <= _move_budget
+	var next := target if accepted else position.move_toward(target, _move_budget)
+	if horizontal_limited(rules, raft_id, at_helm):
+		var flat := Vector2(next.x - position.x, next.z - position.z)
+		var flat_len := flat.length()
+		if flat_len > _walk_budget:
+			flat *= _walk_budget / flat_len
+			next = Vector3(position.x + flat.x, next.y, position.z + flat.y)
+			accepted = false
+		_walk_budget = maxf(_walk_budget - flat.length(), 0.0)
+	_move_budget = maxf(_move_budget - position.distance_to(next), 0.0)
+	position = next
+	return accepted
 
 
 ## Sauvegarde du joueur : les champs inconnus lus (_extra), puis les champs
