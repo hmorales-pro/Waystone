@@ -74,3 +74,53 @@ static func sanitize(value: Variant) -> PackedInt32Array:
 ## Barre au format JSON (sauvegarde du joueur).
 func to_array() -> Array:
 	return Array(slots)
+
+
+## Entrées d'une barre lue dans une sauvegarde qui ne sont pas des blocs
+## connus (bloc d'une version plus récente ou d'un pack absent, clé texte
+## d'une autre version) : { case (int) -> valeur lue }, cases au-delà de la
+## barre comprises. sanitize les vide ; le serveur les garde à part et les
+## remet à la sauvegarde (with_unknown) : rien de ce qu'on ne sait pas lire
+## n'est perdu. Ce qui n'est pas un tableau n'a pas d'entrée.
+static func unknown_entries(value: Variant) -> Dictionary:
+	var out := {}
+	if not (value is Array or value is PackedInt32Array or value is PackedInt64Array):
+		return out
+	for i in value.size():
+		var v: Variant = value[i]
+		if (v is int or v is float) and v == floorf(v) and Blocks.is_valid(int(v)):
+			continue
+		out[i] = Inventory.as_read(v)
+	return out
+
+
+## Barre à sauvegarder : `bar` (valide), avec les entrées inconnues
+## (unknown_entries) remises dans leur case si elle est toujours vide, sinon
+## dans la première case vide (hors totem), sinon après la dernière case
+## (sanitize ignore ce qui dépasse). Toujours le même résultat pour les mêmes
+## données.
+static func with_unknown(bar: PackedInt32Array, unknown: Dictionary) -> Array:
+	var out := Array(bar)
+	var homeless := []
+	var keys := unknown.keys()
+	keys.sort()
+	for i: int in keys:
+		if i >= out.size():
+			while out.size() < i:
+				out.append(Blocks.AIR)
+			out.append(unknown[i])
+		elif i < TOTEM_SLOT and out[i] is int and out[i] == Blocks.AIR:
+			out[i] = unknown[i]
+		else:
+			homeless.append(unknown[i])
+	for v: Variant in homeless:
+		var free := -1
+		for i in TOTEM_SLOT:
+			if out[i] is int and out[i] == Blocks.AIR:
+				free = i
+				break
+		if free >= 0:
+			out[free] = v
+		else:
+			out.append(v)
+	return out

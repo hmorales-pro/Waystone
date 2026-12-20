@@ -64,6 +64,10 @@ func _run() -> void:
 	_test("modifications : encodage binaire et réseau", _test_chunk_edits_encoding)
 	_test("générateur : réapplique les modifications", _test_generator_applies_edits)
 	_test("sauvegarde des chunks modifiés", _test_chunk_save)
+	_test("ids de blocs : 0 à 1023 réservés au jeu de base, voxels en 16 bits", _test_block_id_ranges)
+	_test("blocs inconnus : gardés dans les modifications, montrés en caisse fantôme", _test_unknown_blocks)
+	_test("blocs inconnus : monde rechargé puis réécrit à l'identique", _test_unknown_blocks_save)
+	_test("inventaire et barre : entrées inconnues gardées", _test_unknown_player_entries)
 	_test("bases : zones, droits, invités, sauvegarde", _test_base_rules)
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
@@ -88,6 +92,7 @@ func _run() -> void:
 	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
 	await _test_async("le Passeur : tenu au radeau qui avance, vitesse à 10 Hz, corps qui traîne", _test_solo_avatar_motion)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
+	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -713,7 +718,8 @@ func _test_block_ids() -> void:
 	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
 	for id in first.size():
 		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
-	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 21, "21 blocs")
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 22, "22 blocs")
+	check(Blocks.UNKNOWN == 21 and Blocks.DEFS[Blocks.UNKNOWN]["key"] == "unknown", "bloc inconnu : id 21 figé")
 	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
 	var keys := {}
 	var tiles := {}
@@ -736,9 +742,10 @@ func _test_block_ids() -> void:
 		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
-	# Posables : tout sauf l'air, l'eau et le totem ; les planches en font partie.
+	# Posables : tout sauf l'air, l'eau, le totem et le bloc inconnu ; les
+	# planches en font partie.
 	for id in Blocks.COUNT:
-		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM
+		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM and id != Blocks.UNKNOWN
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
 	var inv := Inventory.new()
 	check(inv.add(Blocks.PLANKS, 3) == 3 and inv.add(Blocks.CLAY, 2) == 2, "planches et argile vont dans l'inventaire")
@@ -1224,7 +1231,7 @@ func _test_avatar_motion() -> void:
 
 
 func _test_avatar_network_rules() -> void:
-	check(WS.PROTOCOL_VERSION == 11, "version du protocole : 11 (position sur un radeau)")
+	check(WS.PROTOCOL_VERSION >= 11, "version du protocole : au moins 11 (position sur un radeau)")
 	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE] and WS.GESTURE_DIG != 0 and WS.GESTURE_PLACE != 0,
 		"gestes connus (0 : aucun)")
 	# Serveur : choix du bloc tenu validé, montré seulement s'il l'a.
@@ -2066,6 +2073,7 @@ func _test_inventory() -> void:
 	check(not copy.can_add(Blocks.STONE) and copy.can_add(Blocks.DIRT, 5) and not copy.can_add(Blocks.WATER), "can_add")
 	copy.load_dict({"999": 5, "abc": 2, str(Blocks.SAND): -3, str(Blocks.WATER): 4})
 	check(copy.is_empty(), "données invalides ignorées")
+	check(copy.to_dict() == {"999": 5, "abc": 2}, "mais les clés inconnues sont gardées telles quelles (%s)" % copy.to_dict())
 
 
 ## Biomes dont dépend un bloc : celui dont il est la ressource, ou ceux de
@@ -2182,7 +2190,7 @@ func _test_recipes() -> void:
 		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
 				.is_equal_approx(Blocks.get_def(id)["frame"]):
 			framed += 1
-	check(framed == 3, "cadre peint pour la lanterne, l'établi et la pierre taillée (%d)" % framed)
+	check(framed == 4, "cadre peint pour la lanterne, l'établi, la pierre taillée et le bloc inconnu (%d)" % framed)
 	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
 	# on le reconnaît dans un mur de planches.
 	var bench_def := Blocks.get_def(Blocks.WORKBENCH)
@@ -2468,6 +2476,256 @@ func _test_chunk_save() -> void:
 	check(e.take_dirty_chunks() == [ChunkEdits.chunk_of(a)], "le chunk reste à sauvegarder après l'échec")
 	DirAccess.remove_absolute(save.chunks_dir())
 	_cleanup_test_world()
+
+
+# --- Sauvegardes sûres : ids réservés, blocs inconnus ----------------------------
+
+func _test_block_id_ranges() -> void:
+	check(WS.BASE_BLOCK_IDS == 1024 and Blocks.COUNT <= WS.BASE_BLOCK_IDS, "ids 0 à 1023 réservés au jeu de base")
+	for id in Blocks.COUNT:
+		check(id < WS.BASE_BLOCK_IDS, "bloc de base %s sous la limite" % Blocks.DEFS[id]["key"])
+	for id: int in Blocks.PLACEABLE + Blocks.UNLIMITED + Blocks.light_sources():
+		check(Blocks.is_valid(id) and id < WS.BASE_BLOCK_IDS, "id %d de base" % id)
+	# Canal TYPE des voxels (terrain, générateur, radeaux) : 16 bits, donc des
+	# ids bien au-delà de 255, jusqu'à WS.BLOCK_ID_MAX.
+	var buf := VoxelBuffer.new()
+	buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
+	check(buf.get_channel_depth(VoxelBuffer.CHANNEL_TYPE) == VoxelBuffer.DEPTH_16_BIT,
+		"canal TYPE en 16 bits (%d)" % buf.get_channel_depth(VoxelBuffer.CHANNEL_TYPE))
+	var ids := [255, 256, WS.BASE_BLOCK_IDS - 1, WS.BASE_BLOCK_IDS, WS.BLOCK_ID_MAX]
+	for i in ids.size():
+		buf.set_voxel(ids[i], i, 0, 0, VoxelBuffer.CHANNEL_TYPE)
+	var read := []
+	for i in ids.size():
+		read.append(buf.get_voxel(i, 0, 0, VoxelBuffer.CHANNEL_TYPE))
+	check(read == ids, "ids au-delà de 255 relus à l'identique (%s)" % [read])
+	buf.set_voxel(WS.BLOCK_ID_MAX + 1, 0, 1, 0, VoxelBuffer.CHANNEL_TYPE)
+	check(buf.get_voxel(0, 1, 0, VoxelBuffer.CHANNEL_TYPE) != WS.BLOCK_ID_MAX + 1, "au-delà de BLOCK_ID_MAX : hors du canal")
+	# Le générateur écrit dans un buffer de même profondeur.
+	var gen := WorldGenerator.new(WorldShape.new(TEST_SEED), ChunkEdits.new())
+	check(gen._get_used_channels_mask() == 1 << VoxelBuffer.CHANNEL_TYPE, "le générateur n'utilise que le canal TYPE")
+	# Modifications : ids sur 16 bits, jusqu'à BLOCK_ID_MAX.
+	var e := ChunkEdits.new()
+	var p := Vector3i(40, 90, 40)
+	e.set_block(p, WS.BLOCK_ID_MAX, Blocks.AIR)
+	var e2 := ChunkEdits.new()
+	check(e2.decode_chunk(ChunkEdits.chunk_of(p), e.encode_chunk(ChunkEdits.chunk_of(p)))
+		and e2.get_raw_block(p) == WS.BLOCK_ID_MAX, "id %d gardé par l'encodage des modifications" % WS.BLOCK_ID_MAX)
+	check(WS.PROTOCOL_VERSION == 12, "version du protocole : 12 (bloc inconnu)")
+	check(WS.SAVE_FORMAT_VERSION == 1, "format de sauvegarde inchangé (1)")
+
+
+## Données d'un chunk écrites à la main (format de ChunkEdits) : { index -> id }.
+func _chunk_bytes(entries: Dictionary) -> PackedByteArray:
+	var buf := StreamPeerBuffer.new()
+	buf.big_endian = false
+	buf.put_u8(ChunkEdits.FORMAT_VERSION)
+	buf.put_u16(entries.size())
+	var keys := entries.keys()
+	keys.sort()
+	for index: int in keys:
+		buf.put_u16(index)
+		buf.put_u16(entries[index])
+	return buf.data_array
+
+
+func _test_unknown_blocks() -> void:
+	# Le bloc inconnu : jamais posé, fabriqué, cassé ni généré.
+	var u := Blocks.UNKNOWN
+	check(u == Blocks.COUNT - 1, "bloc inconnu ajouté à la fin")
+	check(not Blocks.is_placeable(u) and not Blocks.is_unlimited(u) and not Blocks.is_breakable(u)
+		and not Blocks.is_replaceable(u) and Blocks.is_solid(u) and Blocks.light_of(u).is_empty()
+		and not Blocks.is_emissive(u), "bloc inconnu : solide, ni posable, ni cassable, ni remplaçable, n'éclaire pas")
+	for r: Dictionary in Recipes.LIST:
+		check(r["out"] != u and not r["in"].has(u), "recette %s sans bloc inconnu" % r["key"])
+	check(Biomes.biome_of_resource(u) < 0, "aucun biome ne le fournit")
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := Vector3i(shape.find_spawn_point())
+	var generated := 0
+	for x in range(spawn.x - 24, spawn.x + 24, 3):
+		for z in range(spawn.z - 24, spawn.z + 24, 3):
+			for y in range(WS.SEA_LEVEL - 8, WS.SEA_LEVEL + 40, 2):
+				if shape.block_at(x, y, z) == u:
+					generated += 1
+	check(generated == 0, "jamais généré par le relief")
+	check(Blocks.shown(Blocks.STONE) == Blocks.STONE and Blocks.shown(u) == u and Blocks.shown(30) == u
+		and Blocks.shown(500) == u and Blocks.shown(WS.BLOCK_ID_MAX) == u and Blocks.shown(-2) == u, "Blocks.shown")
+	check("version" in Blocks.unknown_origin(30) and "pack" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS),
+		"origine probable : version plus récente (ids de base) ou pack absent")
+	# Caisse fantôme : cadre et « ? » (réglages « frame » et « mark »), dans
+	# les deux styles.
+	var def := Blocks.get_def(u)
+	var px := WS.STYLE_TILE_PX
+	var style := BlockLibrary.build_atlas_image(true, px)
+	var o := BlockLibrary.base_tile(u) * px
+	var d := BlockLibrary.STYLE_DESIGN_PX
+	var dot: Rect2i = BlockLibrary.STYLE_MARKS["?"][-1]
+	check(style.get_pixelv(o).is_equal_approx(def["frame"])
+		and style.get_pixelv(o + dot.get_center() * px / d).is_equal_approx(def["frame"])
+		and style.get_pixelv(o + Vector2i(px * 5 / 6, px / 2)).v > def["frame"].v + 0.2,
+		"style mid-poly : cadre, point du « ? » et panneau clair")
+	var plain := BlockLibrary.build_atlas_image()
+	check(plain.get_pixelv(BlockLibrary.base_tile(u) * BlockLibrary.TILE_PX).is_equal_approx(def["frame"]), "ancien style : cadre")
+
+	# Un chunk qui contient des ids inconnus : lu, gardé, montré.
+	var c := Vector3i(5, 5, 5)
+	var origin := c * WS.CHUNK_SIZE
+	var raw := {0: Blocks.STONE, 1: 30, 2: 500, 3: WS.BASE_BLOCK_IDS + 7, 4: WS.BLOCK_ID_MAX, 5: Blocks.LANTERN}
+	var data := _chunk_bytes(raw)
+	var e := ChunkEdits.new()
+	check(e.decode_chunk(c, data), "chunk avec des ids inconnus accepté (plus ignoré en entier)")
+	check(e.get_edit_count() == raw.size() and e.get_unknown_count() == 4, "toutes les entrées gardées (4 inconnues)")
+	var shown_ok := true
+	var raw_ok := true
+	for index: int in raw:
+		var pos := origin + ChunkEdits.index_to_local(index)
+		if e.get_block(pos) != Blocks.shown(raw[index]):
+			shown_ok = false
+		if e.get_raw_block(pos) != raw[index]:
+			raw_ok = false
+	check(shown_ok, "montrés : connus tels quels, inconnus en bloc inconnu")
+	check(raw_ok, "ids d'origine gardés")
+	check(e.get_light_count() == 1, "seule la lanterne éclaire")
+	check(e.encode_chunk(c) == data, "réencodé à l'identique")
+	# Le terrain généré montre la caisse fantôme.
+	var buf := VoxelBuffer.new()
+	buf.create(WS.CHUNK_SIZE, WS.CHUNK_SIZE, WS.CHUNK_SIZE)
+	e.apply_to_buffer(buf, origin, VoxelBuffer.CHANNEL_TYPE)
+	var buf_ok := true
+	for index: int in raw:
+		var l := ChunkEdits.index_to_local(index)
+		if buf.get_voxel(l.x, l.y, l.z, VoxelBuffer.CHANNEL_TYPE) != Blocks.shown(raw[index]):
+			buf_ok = false
+	check(buf_ok, "terrain : ids inconnus remplacés par le bloc inconnu")
+	# Écrire « bloc inconnu » par-dessus (écho du serveur chez un client) ne
+	# change pas l'id d'origine ; un vrai bloc, si.
+	var p2 := origin + ChunkEdits.index_to_local(2)
+	e.set_block(p2, u, Blocks.AIR)
+	check(e.get_raw_block(p2) == 500 and e.encode_chunk(c) == data, "« bloc inconnu » écrit dessus : id d'origine gardé")
+	# Réseau : un joueur qui rejoint reçoit les ids d'origine.
+	var net := ChunkEdits.new()
+	check(net.load_network(e.to_network()) and net.encode_chunk(c) == data, "aller-retour réseau à l'identique")
+	# Monde : le bloc montré, même hors du terrain chargé.
+	var w := World.new()
+	w.setup(TEST_SEED, e)
+	check(w.get_block(p2) == u and w.get_block(origin) == Blocks.STONE, "World.get_block montre le bloc inconnu")
+	w.apply_block_change(origin + Vector3i(9, 9, 9), 777)
+	check(w.edits.get_raw_block(origin + Vector3i(9, 9, 9)) == 777 and w.get_block(origin + Vector3i(9, 9, 9)) == u,
+		"World.apply_block_change : id inconnu gardé, montré en bloc inconnu")
+	w.free()
+	# Toujours refusé : index hors du chunk, données tronquées.
+	check(not ChunkEdits.new().decode_chunk(c, _chunk_bytes({5000: Blocks.STONE})), "index hors du chunk refusé")
+	check(not ChunkEdits.new().decode_chunk(c, data.slice(0, data.size() - 2)), "données tronquées refusées")
+
+
+func _test_unknown_blocks_save() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	DirAccess.make_dir_recursive_absolute(save.chunks_dir())
+	var c := Vector3i(3, 5, 7)
+	var origin := c * WS.CHUNK_SIZE
+	var data := _chunk_bytes({10: Blocks.PLANKS, 11: 500, 12: WS.BASE_BLOCK_IDS + 3, 300: 40})
+	var path := save.chunks_dir().path_join(ChunkEdits.chunk_key(c) + ".bin")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(data)
+	f.close()
+	# Un chunk ordinaire à côté (ancienne sauvegarde) : lu comme avant.
+	var c2 := Vector3i(4, 5, 7)
+	var plain := _chunk_bytes({0: Blocks.STONE, 1: Blocks.DIRT})
+	f = FileAccess.open(save.chunks_dir().path_join(ChunkEdits.chunk_key(c2) + ".bin"), FileAccess.WRITE)
+	f.store_buffer(plain)
+	f.close()
+	var edits := save.load_chunk_edits()
+	check(edits.has_chunk(c) and edits.get_edit_count() == 6, "monde chargé : le chunk aux ids inconnus est gardé")
+	check(edits.get_block(origin + ChunkEdits.index_to_local(11)) == Blocks.UNKNOWN
+		and edits.get_block(origin + ChunkEdits.index_to_local(10)) == Blocks.PLANKS, "montré : caisse fantôme et planches")
+	check(edits.encode_chunk(c2) == plain, "chunk ordinaire inchangé")
+	# Sauvegarde sans changement : rien n'est réécrit.
+	check(save.store_chunk_edits(edits) == OK and FileAccess.get_file_as_bytes(path) == data, "rien à réécrire")
+	# On modifie un autre voxel du chunk : les ids inconnus restent dans le fichier.
+	var other := origin + ChunkEdits.index_to_local(20)
+	edits.set_block(other, Blocks.GLASS, Blocks.AIR)
+	check(save.store_chunk_edits(edits) == OK, "réécriture")
+	var again := ChunkEdits.new()
+	check(again.decode_chunk(c, FileAccess.get_file_as_bytes(path)) and again.get_unknown_count() == 3
+		and again.get_raw_block(origin + ChunkEdits.index_to_local(12)) == WS.BASE_BLOCK_IDS + 3,
+		"fichier réécrit : les ids inconnus y sont toujours")
+	# Retour à l'état d'avant : le fichier redevient identique à l'original.
+	edits.set_block(other, Blocks.AIR, Blocks.AIR)
+	save.store_chunk_edits(edits)
+	check(FileAccess.get_file_as_bytes(path) == data, "réécrit à l'identique (octet pour octet)")
+	# Rechargé une deuxième fois : toujours là.
+	check(save.load_chunk_edits().get_unknown_count() == 3, "toujours là au chargement suivant")
+	# Un fichier vraiment illisible est ignoré mais copié avant d'être écrasé.
+	var broken := save.chunks_dir().path_join("9_9_9.bin")
+	f = FileAccess.open(broken, FileAccess.WRITE)
+	f.store_buffer(PackedByteArray([7, 7]))
+	f.close()
+	var with_broken := save.load_chunk_edits()
+	check(not with_broken.has_chunk(Vector3i(9, 9, 9)) and FileAccess.file_exists(broken + ".corrompu"),
+		"chunk illisible : ignoré, copie gardée en .corrompu")
+	_cleanup_test_world()
+
+
+func _test_unknown_player_entries() -> void:
+	# Inventaire : clés inconnues (id d'une autre version, d'un pack, clé texte)
+	# gardées telles quelles, jamais montrées ni utilisées.
+	var text := '{"%d": 12, "500": 7, "waystone:marble": 3, "%d": 4, "%d": 2}' % [Blocks.STONE, Blocks.WATER, Blocks.UNKNOWN]
+	var inv := Inventory.new()
+	inv.load_dict(JSON.parse_string(text))
+	check(inv.get_count(Blocks.STONE) == 12 and inv.get_count(Blocks.WATER) == 0 and inv.get_count(Blocks.UNKNOWN) == 0,
+		"blocs connus lus comme avant (eau et bloc inconnu non stockables)")
+	var expected := {str(Blocks.STONE): 12, "500": 7, "waystone:marble": 3}
+	check(inv.to_dict() == expected, "entrées inconnues gardées (%s)" % inv.to_dict())
+	check(inv.to_dict(false) == {str(Blocks.STONE): 12}, "le joueur ne reçoit que les blocs connus")
+	check(inv.get_unknown() == {"500": 7, "waystone:marble": 3}, "get_unknown")
+	check("\"500\": 7" in JSON.stringify(inv.to_dict(), "", false) or "\"500\":7" in JSON.stringify(inv.to_dict()),
+		"réécrites en entiers (%s)" % JSON.stringify(inv.to_dict()))
+	inv.add(Blocks.DIRT, 2)
+	inv.remove(Blocks.STONE, 12)
+	check(inv.get_unknown() == {"500": 7, "waystone:marble": 3}, "ajouts et retraits ne les touchent pas")
+	var copy := Inventory.new()
+	copy.load_dict(JSON.parse_string(JSON.stringify(inv.to_dict())))
+	check(copy.to_dict() == inv.to_dict(), "aller-retour JSON à l'identique")
+
+	# Barre : entrées inconnues gardées à leur place, vidées pour l'affichage.
+	var bar := [Blocks.STONE, 500, Blocks.AIR, "waystone:marble", Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM]
+	var slots := Hotbar.sanitize(bar)
+	check(slots == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "affichées vides")
+	var unknown := Hotbar.unknown_entries(bar)
+	check(unknown == {1: 500, 3: "waystone:marble"}, "entrées inconnues relevées (%s)" % unknown)
+	check(Hotbar.with_unknown(slots, unknown) == bar, "remises à leur place à la sauvegarde")
+	check(Hotbar.unknown_entries(JSON.parse_string(JSON.stringify(bar))) == unknown, "relevées aussi après JSON (entiers)")
+	# Case reprise par le joueur : l'entrée va dans la première case vide,
+	# sinon après la barre.
+	slots[1] = Blocks.DIRT
+	var moved := Hotbar.with_unknown(slots, unknown)
+	check(moved[1] == Blocks.DIRT and moved[2] == 500 and moved[3] == "waystone:marble", "case reprise : première case vide (%s)" % [moved])
+	var full := PackedInt32Array([1, 2, 3, 4, 6, 8, 9, 10, Blocks.TOTEM])
+	var kept := Hotbar.with_unknown(full, unknown)
+	check(kept.size() == WS.HOTBAR_SIZE + 2 and kept.slice(WS.HOTBAR_SIZE) == [500, "waystone:marble"]
+		and Hotbar.sanitize(kept) == full, "barre pleine : gardées après la dernière case (%s)" % [kept])
+	check(Hotbar.with_unknown(Hotbar.sanitize(kept), Hotbar.unknown_entries(kept)) == kept, "stable d'une sauvegarde à l'autre")
+	check(Hotbar.unknown_entries("abc").is_empty() and Hotbar.with_unknown(full, {}) == Array(full), "rien d'inconnu : rien ne change")
+
+	# Fichier du joueur : relu puis réécrit à l'identique.
+	var proof := PlayerToken.proof("jeton-inconnu-12345", "monde")
+	var p := ServerPlayer.new(7, "Curieux", proof)
+	var d := p.to_dict()
+	d["inventory"] = JSON.parse_string(text)
+	d["hotbar"] = bar
+	var stored: Dictionary = JSON.parse_string(JSON.stringify(d))
+	p.load_dict(stored)
+	check(p.hotbar == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "barre du joueur affichée sans inconnu")
+	var out: Dictionary = JSON.parse_string(JSON.stringify(p.to_dict()))
+	check(out["hotbar"] == stored["hotbar"], "barre réécrite à l'identique (%s)" % [out["hotbar"]])
+	var inv_out: Dictionary = out["inventory"]
+	check(inv_out.get("500") == 7.0 and inv_out.get("waystone:marble") == 3.0 and not inv_out.has(str(Blocks.WATER)),
+		"inventaire réécrit avec ses entrées inconnues (%s)" % inv_out)
+	# Le joueur change sa barre : les entrées inconnues ne sont pas perdues.
+	p.hotbar = Hotbar.sanitize([Blocks.STONE, Blocks.DIRT, Blocks.SAND])
+	var after: Array = p.to_dict()["hotbar"]
+	check(after.has(500) and after.has("waystone:marble"), "barre changée : entrées inconnues toujours là (%s)" % [after])
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
@@ -3061,6 +3319,13 @@ func _test_solo_reload() -> void:
 	var world: World = _game.world
 	var expected_edits := world.edits.get_edit_count()
 	var expected_inv: Dictionary = _game.inventory.to_dict()
+	# Entrées inconnues dans le fichier du joueur (barre et inventaire).
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	var with_unknown := sp.to_dict()
+	with_unknown["inventory"]["777"] = 5
+	with_unknown["hotbar"].append("pack:fougere")
+	sp.inventory.load_dict(with_unknown["inventory"])
+	sp.hotbar_unknown = Hotbar.unknown_entries(with_unknown["hotbar"])
 	await _frames(15) # dernière position envoyée au serveur
 	var last_pos := player.global_position
 	_stop_game() # sauvegarde, puis libère tout
@@ -3077,7 +3342,61 @@ func _test_solo_reload() -> void:
 	if _placed_spot != null:
 		check(Blocks.is_solid(w2.get_block(_placed_spot)), "le bloc posé est toujours là")
 	check(_game.inventory.to_dict() == expected_inv, "inventaire restauré")
+	var sp2: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	check(sp2.inventory.get_unknown() == {"777": 5} and not _game.inventory.to_dict().has("777"),
+		"entrée inconnue de l'inventaire gardée par le serveur, jamais envoyée au joueur")
+	check(sp2.hotbar_unknown.values() == ["pack:fougere"] and sp2.to_dict()["hotbar"].has("pack:fougere"),
+		"entrée inconnue de la barre gardée")
+	sp2.inventory.load_dict(sp2.inventory.to_dict(false))
+	sp2.hotbar_unknown = {}
+	if _unknown_spot != null:
+		var u: Vector3i = _unknown_spot
+		check(w2.edits.get_raw_block(u) == UNKNOWN_TEST_ID and w2.get_block(u) == Blocks.UNKNOWN,
+			"bloc inconnu toujours là après rechargement, id d'origine intact")
+		w2.apply_block_change(u, w2.shape.block_at(u.x, u.y, u.z)) # nettoyage (test)
+		_unknown_spot = null
 	check(p2.global_position.distance_to(last_pos) < 1.0, "le joueur réapparaît où il était (%s vs %s)" % [p2.global_position, last_pos])
+
+
+## Bloc inconnu placé par le test (id d'origine UNKNOWN_TEST_ID), vérifié au
+## rechargement puis retiré.
+const UNKNOWN_TEST_ID := 500
+var _unknown_spot: Variant = null
+
+
+func _test_solo_unknown_block() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var spot: Variant = _find_place_spot(world, player)
+	check(spot != null, "emplacement trouvé")
+	if spot == null:
+		return
+	var pos: Vector3i = spot
+	# Comme un monde ouvert par une version plus ancienne du jeu.
+	world.apply_block_change(pos, UNKNOWN_TEST_ID)
+	await _frames(2)
+	check(world.get_block(pos) == Blocks.UNKNOWN, "montré comme bloc inconnu (%d)" % world.get_block(pos))
+	check(world.edits.get_raw_block(pos) == UNKNOWN_TEST_ID, "id d'origine gardé")
+	var refusal := server.handle_break(me, pos)
+	check(refusal.begins_with("bloc inconnu") and "%d" % UNKNOWN_TEST_ID in refusal and "version" in refusal,
+		"casser : refusé, avec son origine probable (%s)" % refusal)
+	await _frames(2)
+	check(_count_notifications("bloc inconnu") >= 1, "le joueur voit pourquoi")
+	var sp: ServerPlayer = server.get_player(me)
+	sp.inventory.add(Blocks.STONE, 1)
+	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
+	check(not server.handle_place(me, pos, Blocks.UNKNOWN).is_empty(), "poser un bloc inconnu : refusé")
+	check(world.edits.get_raw_block(pos) == UNKNOWN_TEST_ID and world.get_block(pos) == Blocks.UNKNOWN,
+		"toujours là, id d'origine intact")
+	# Côté client : pas de prédiction (il ne disparaît pas un instant).
+	var interaction := player.interaction
+	interaction.target = pos
+	check(interaction.try_break(), "le clic part au serveur (pour l'explication)")
+	check(world.get_block(pos) == Blocks.UNKNOWN, "aucune prédiction locale")
+	check(not interaction.try_break(), "clic maintenu : une seule explication")
+	_unknown_spot = pos
 
 
 var _raft_spot := Vector3.ZERO

@@ -21,7 +21,9 @@ extends SceneTree
 ## tombe ») ; son horloge, déréglée exprès, est recalée par l'envoi régulier
 ## du serveur (receive_time). Le Passeur : l'hôte voit le client creuser
 ## (geste relayé par le serveur) puis tenir le bloc ramassé ; le client voit
-## l'hôte tenir des planches et creuser. Code de sortie 0 = réussi.
+## l'hôte tenir des planches et creuser. Bloc inconnu : l'hôte a dans son
+## monde un bloc d'un pack absent ; le client le reçoit avec son id d'origine
+## et le voit en bloc inconnu. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -53,6 +55,10 @@ const CLIENT_CLOCK_OFFSET := 0.3
 ## d'où il creuse le bloc sous son premier trou (à portée).
 const HOST_PLANKS := 2
 const HOST_DIG_FROM := Vector3(0.5, 3.0, 2.5)
+## Bloc d'un pack absent dans le monde de l'hôte (id d'origine), en plein
+## ciel, loin du chemin de l'hôte (décalage depuis le point d'apparition).
+const UNKNOWN_NET_ID := 1500
+const UNKNOWN_OFFSET := Vector3i(-6, 30, -6)
 
 var _role := ""
 var _session: Node
@@ -82,6 +88,10 @@ func _fail(msg: String) -> void:
 static func host_target(shape: WorldShape) -> Vector3i:
 	var s := shape.find_spawn_point()
 	return Vector3i(floori(s.x) + 1, shape.surface_height(floori(s.x) + 1, floori(s.z)) - 1, floori(s.z))
+
+
+static func unknown_spot(shape: WorldShape) -> Vector3i:
+	return Vector3i(shape.find_spawn_point().floor()) + UNKNOWN_OFFSET
 
 
 static func client_target(shape: WorldShape) -> Vector3i:
@@ -122,6 +132,8 @@ func _run_host() -> void:
 	if _game.server.handle_break(WS.SERVER_PEER_ID, mine) != "":
 		return _fail("l'hôte ne peut pas casser %s" % mine)
 	_log("bloc cassé par l'hôte : %s" % mine)
+	# Comme un monde sauvegardé avec un pack que ce jeu n'a pas.
+	world.apply_block_change(unknown_spot(world.shape), UNKNOWN_NET_ID)
 	var raft_id := _summon_host_raft(player)
 	if raft_id == 0:
 		return _fail("l'hôte n'a pas pu appeler de radeau")
@@ -269,6 +281,10 @@ func _run_client() -> void:
 	if world.get_block(host_block) != Blocks.AIR:
 		return _fail("le bloc cassé par l'hôte avant l'arrivée (%s) n'est pas cassé côté client" % host_block)
 	_log("le bloc cassé par l'hôte est bien absent")
+	var ghost := unknown_spot(world.shape)
+	if world.edits.get_raw_block(ghost) != UNKNOWN_NET_ID or world.get_block(ghost) != Blocks.UNKNOWN:
+		return _fail("bloc inconnu de l'hôte mal reçu (%d, montré %d)" % [world.edits.get_raw_block(ghost), world.get_block(ghost)])
+	_log("bloc inconnu reçu avec son id d'origine, montré en bloc inconnu")
 	if not _game.terrain_matches_host:
 		return _fail("empreinte du relief différente de celle de l'hôte")
 	_log("relief identique à celui de l'hôte (empreinte)")

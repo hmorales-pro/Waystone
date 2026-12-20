@@ -4,6 +4,12 @@ extends RefCounted
 ## données voxel (canal TYPE de Voxel Tools) et son index dans la
 ## VoxelBlockyLibrary : l'ordre ci-dessous ne doit donc jamais changer une fois
 ## des mondes sauvegardés. On ajoute les nouveaux blocs à la fin.
+## Les ids 0 à WS.BASE_BLOCK_IDS - 1 sont réservés au jeu de base (les packs
+## prendront la suite).
+##
+## Id inconnu (monde ouvert par une version plus ancienne du jeu, ou sans un
+## de ses packs) : il est gardé tel quel dans les sauvegardes et montré comme
+## le bloc UNKNOWN (voir shown, ChunkEdits).
 
 const AIR := 0
 const STONE := 1
@@ -28,8 +34,11 @@ const BRICKS := 17
 const CUT_STONE := 18
 const LANTERN := 19
 const CAMPFIRE := 20
+# Étape « sauvegardes sûres » : remplace à l'affichage un id que ce jeu ne
+# connaît pas (jamais généré, posé ni fabriqué ; ne se casse pas).
+const UNKNOWN := 21
 
-const COUNT := 21
+const COUNT := 22
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -45,6 +54,8 @@ const COUNT := 21
 ## - light : lumière émise une fois posé {color, energy, range}
 ## - look : apparence dans le style mid-poly (une des LOOKS, LOOK_NATURAL si
 ##   absent) : relief naturel, feuillage, bloc fabriqué, verre ou liquide
+## - mark : signe peint sur ses côtés dans le style mid-poly, de la couleur du
+##   cadre (une clé de BlockLibrary.STYLE_MARKS : « ? » pour le bloc inconnu)
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
@@ -79,6 +90,11 @@ const DEFS := [
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
 	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
 		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
+	# Caisse fantôme : un bloc que ce jeu ne connaît pas (gris lilas, cadre,
+	# point d'interrogation sur les côtés ; dessus à part, sans le signe, qui y
+	# serait vu à l'envers). Solide : un plancher inconnu porte toujours.
+	{"key": "unknown", "name": "Bloc inconnu", "color": Color("b9b3c9"), "top_color": Color("b9b3c9"),
+		"frame": Color("6d6680"), "mark": "?", "solid": true, "transparent": false, "look": "crafted"},
 ]
 
 
@@ -98,6 +114,20 @@ const LOOKS: Array[String] = [LOOK_NATURAL, LOOK_FOLIAGE, LOOK_CRAFTED, LOOK_GLA
 
 static func is_valid(id: int) -> bool:
 	return id >= 0 and id < COUNT
+
+
+## Bloc montré pour l'id `id` : lui-même s'il est connu, sinon UNKNOWN.
+## L'id d'origine reste, lui, dans les sauvegardes (ChunkEdits).
+static func shown(id: int) -> int:
+	return id if is_valid(id) else UNKNOWN
+
+
+## D'où vient probablement un id inconnu (message au joueur) : une version
+## plus récente du jeu (ids réservés au jeu de base) ou un pack absent.
+static func unknown_origin(id: int) -> String:
+	if id >= 0 and id < WS.BASE_BLOCK_IDS:
+		return "d'une version plus récente du jeu"
+	return "d'un pack absent"
 
 
 static func get_def(id: int) -> Dictionary:
@@ -165,7 +195,8 @@ static func light_sources() -> Array[int]:
 
 
 ## Blocs que le joueur peut avoir dans l'inventaire et poser, dans l'ordre
-## d'affichage : tous sauf l'air, l'eau et le totem (illimité).
+## d'affichage : tous sauf l'air, l'eau, le totem (illimité) et le bloc
+## inconnu.
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
 	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE]
 
@@ -183,9 +214,11 @@ static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
 
 
-## Vrai si on peut casser ce bloc (ni l'air, ni l'eau).
+## Vrai si on peut casser ce bloc (ni l'air, ni l'eau, ni le bloc inconnu :
+## le casser effacerait son id d'origine, qu'une version plus récente ou le
+## pack absent saura de nouveau lire).
 static func is_breakable(id: int) -> bool:
-	return is_solid(id)
+	return is_solid(id) and id != UNKNOWN
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

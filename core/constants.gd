@@ -19,8 +19,20 @@ const WORLDGEN_VERSION := 2
 ## objet tenu (request_hold, 5e valeur de l'état d'un joueur) et gestes
 ## acceptés par le serveur (receive_player_gesture) ; 11 : position d'un
 ## passager dans le repère de son radeau (report_position, 6e et 7e valeurs de
-## l'état d'un joueur)).
-const PROTOCOL_VERSION := 11
+## l'état d'un joueur) ; 12 : bloc inconnu (id 21) et ids de blocs inconnus
+## gardés tels quels dans les modifications envoyées aux joueurs).
+const PROTOCOL_VERSION := 12
+
+# --- Ids de blocs -------------------------------------------------------------
+
+## Les ids de blocs 0 à BASE_BLOCK_IDS - 1 sont réservés au jeu de base
+## (core/blocks.gd) ; les blocs des futurs packs auront des ids au-delà. Un
+## bloc de base ne dépassera jamais cette limite (vérifié par les tests).
+const BASE_BLOCK_IDS := 1024
+## Plus grand id de bloc possible : les modifications l'écrivent sur 16 bits
+## (ChunkEdits) et le canal TYPE des voxels de Voxel Tools est en 16 bits
+## (vérifié par les tests). Un id inconnu reste gardé tel quel, jusqu'à celui-ci.
+const BLOCK_ID_MAX := 65535
 
 # --- Monde ------------------------------------------------------------------
 

@@ -148,8 +148,9 @@ Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adouc
 
 Plus, si le style est fini à temps : l'avatar mid-poly animé (sinon au début du jalon 8).
 
-### Étape « sauvegardes sûres » (1,5 jour)
+### Étape « sauvegardes sûres » (1,5 jour) — faite
 Blocs inconnus conservés (chunks, inventaire, barre) au lieu d'être ignorés ; ids 0 à 1023 réservés au jeu de base, avec un test.
+Fait : un id de bloc inconnu (monde d'une version plus récente, pack absent) est gardé tel quel dans les chunks modifiés, réécrit à l'identique et envoyé tel quel aux joueurs ; il est montré en « caisse fantôme » (`Blocks.UNKNOWN`, cadre lilas et « ? »), que le serveur refuse de casser ou de remplacer en disant pourquoi. Les entrées inconnues de l'inventaire et de la barre sont gardées dans la sauvegarde du joueur, sans être montrées. Un chunk vraiment illisible est copié en `.corrompu` avant de pouvoir être écrasé. Le canal des voxels et les fichiers de chunks sont en 16 bits (ids jusqu'à 65 535). Format de sauvegarde inchangé (1) ; protocole 12.
 
 ### Jalon 8 : le Passeur et son carnet (2 à 2,5 semaines)
 Carnet de route et pistes des 10 premières minutes, compteur de jours, règles du monde (Balade / Voyage, vol libre comme règle), troisième personne, bras en vue subjective, mode photo, personnalisation réduite, émotes ; table « nom → id » dans `world.json` et inventaire par clé texte.

@@ -29,6 +29,8 @@ var _repeat_timer := 0.0
 var _inventory: Inventory
 ## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
 var _hotbar_dirty := false
+## Dernier bloc inconnu dont on a demandé au serveur l'explication du refus.
+var _explained_unknown: Variant = null
 var _hotbar_sync_timer := 0.0
 ## Bloc tenu (case choisie) déjà envoyé au serveur (-1 : rien encore), délai
 ## avant le prochain envoi permis.
@@ -201,6 +203,14 @@ func try_break() -> bool:
 	if pos.y < WS.MIN_BREAKABLE_Y:
 		return false
 	var current := _world().get_block(pos)
+	if current == Blocks.UNKNOWN:
+		# Refusé par le serveur, qui explique pourquoi (une fois par bloc,
+		# pas à chaque répétition du clic maintenu) : rien à prédire.
+		if _explained_unknown == pos:
+			return false
+		_explained_unknown = pos
+		player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
+		return true
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
 		return false # inventaire plein : le serveur refuserait
 	_predict(pos, Blocks.AIR)

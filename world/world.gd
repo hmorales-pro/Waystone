@@ -84,19 +84,21 @@ func get_block(pos: Vector3i) -> int:
 
 ## Change un bloc : enregistre la modification (pour la sauvegarde et les
 ## chunks rechargés plus tard) puis met à jour le terrain affiché.
-## N'effectue AUCUNE validation : c'est le rôle du serveur.
+## N'effectue AUCUNE validation : c'est le rôle du serveur. Un id inconnu est
+## gardé tel quel dans le registre et montré comme Blocks.UNKNOWN.
 func apply_block_change(pos: Vector3i, block_id: int) -> void:
 	if not is_inside_world(pos) or shape == null:
 		return
 	# D'abord le registre : si le chunk est en cours de génération dans un
 	# thread, il lira déjà la nouvelle valeur.
 	edits.set_block(pos, block_id, shape.block_at(pos.x, pos.y, pos.z))
+	var shown := Blocks.shown(block_id)
 	if is_block_loaded(pos):
-		_tool.set_voxel(pos, block_id)
+		_tool.set_voxel(pos, shown)
 		_pending.erase(pos)
 	else:
 		_pending[pos] = Time.get_ticks_msec()
-	block_changed.emit(pos, block_id)
+	block_changed.emit(pos, shown)
 
 
 func _process(_delta: float) -> void:

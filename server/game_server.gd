@@ -246,7 +246,7 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"edits": world.edits.to_network(),
 		"spawn": p.position,
 		"look": [p.yaw, p.pitch],
-		"inventory": p.inventory.to_dict(),
+		"inventory": p.inventory.to_dict(false),
 		"hotbar": p.hotbar,
 		"players": roster,
 		"rafts": _raft_entries(),
@@ -480,8 +480,9 @@ func _raft_entries() -> Array:
 # --- Bases ---------------------------------------------------------------------------
 
 ## Refus d'une action sur un bloc qui méritent une explication (zones
-## protégées, totems) : les autres (trop loin…) se comprennent d'eux-mêmes.
-const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà"]
+## protégées, totems, blocs inconnus) : les autres (trop loin…) se
+## comprennent d'eux-mêmes.
+const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu"]
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
@@ -793,6 +794,11 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		totem_base = bases.base_with_totem(pos) if current == Blocks.TOTEM else null
 		if pos.y < WS.MIN_BREAKABLE_Y:
 			refusal = "fond du monde"
+		elif current == Blocks.UNKNOWN:
+			# Son id d'origine reste dans la sauvegarde pour la version ou le
+			# pack qui sait le lire : on ne le casse pas.
+			var raw := world.edits.get_raw_block(pos)
+			refusal = "bloc inconnu (n° %d, %s) : gardé tel quel" % [raw, Blocks.unknown_origin(raw)]
 		elif not Blocks.is_breakable(current):
 			refusal = "rien à casser"
 		elif totem_base != null and totem_base.owner_key != p.key:
@@ -906,7 +912,7 @@ func _reject(peer_id: int, pos: Vector3i) -> void:
 
 
 func _send_inventory(p: ServerPlayer) -> void:
-	game.receive_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
+	game.receive_inventory.rpc_id(p.peer_id, p.inventory.to_dict(false))
 
 
 # --- Sauvegarde -----------------------------------------------------------------

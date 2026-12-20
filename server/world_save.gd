@@ -149,8 +149,11 @@ func chunks_dir() -> String:
 	return get_dir().path_join("chunks")
 
 
-## Charge toutes les modifications (chunks/x_y_z.bin). Les fichiers illisibles
-## sont signalés et ignorés.
+## Charge toutes les modifications (chunks/x_y_z.bin). Les blocs inconnus de
+## ce jeu (version plus récente, pack absent) sont gardés tels quels (voir
+## ChunkEdits). Les fichiers illisibles sont signalés et ignorés, et on en
+## garde une copie « .corrompu » avant qu'une modification du chunk ne les
+## écrase.
 func load_chunk_edits() -> ChunkEdits:
 	var edits := ChunkEdits.new()
 	var dir := chunks_dir()
@@ -162,8 +165,13 @@ func load_chunk_edits() -> ChunkEdits:
 		var chunk: Variant = ChunkEdits.parse_chunk_key(f.get_basename())
 		var data := FileAccess.get_file_as_bytes(dir.path_join(f))
 		if chunk == null or not edits.decode_chunk(chunk, data):
-			push_warning("Chunk sauvegardé illisible, ignoré : %s" % f)
+			push_warning("Chunk sauvegardé illisible, ignoré (copie gardée en .corrompu) : %s" % f)
+			DirAccess.copy_absolute(dir.path_join(f), dir.path_join(f) + ".corrompu")
 	edits.take_dirty_chunks() # tout vient d'être chargé : rien à réécrire
+	var unknown := edits.get_unknown_count()
+	if unknown > 0:
+		push_warning("Monde « %s » : %d bloc(s) inconnu(s) de cette version (version plus récente du jeu ou pack absent), gardés tels quels."
+			% [world_name, unknown])
 	return edits
 
 

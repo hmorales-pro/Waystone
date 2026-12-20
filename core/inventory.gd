@@ -2,10 +2,15 @@ class_name Inventory
 extends RefCounted
 ## Inventaire minimal : un nombre par type de bloc.
 ## Le serveur fait foi ; le client en garde une copie pour l'affichage.
+##
+## Entrées inconnues d'une sauvegarde (bloc d'une version plus récente ou d'un
+## pack absent, clé qu'on ne sait pas lire) : gardées telles quelles, à part,
+## et réécrites à la sauvegarde. On ne les montre pas et on ne s'en sert pas.
 
 signal changed
 
 var _counts := {} # id de bloc (int) -> quantité (int)
+var _unknown := {} # clé lue (String) -> valeur lue, intacte
 
 
 func get_count(block_id: int) -> int:
@@ -44,23 +49,48 @@ func remove(block_id: int, amount: int = 1) -> bool:
 	return true
 
 
+## Vrai s'il n'y a aucun bloc connu (les entrées inconnues ne comptent pas).
 func is_empty() -> bool:
 	return _counts.is_empty()
 
 
-## Format d'échange (RPC et JSON) : clés en texte, car JSON n'a pas de clés entières.
-func to_dict() -> Dictionary:
-	var d := {}
+## Entrées inconnues gardées telles quelles (clé lue -> valeur lue).
+func get_unknown() -> Dictionary:
+	return _unknown.duplicate()
+
+
+## Format d'échange (RPC et JSON) : clés en texte, car JSON n'a pas de clés
+## entières. Avec `with_unknown` (sauvegarde), les entrées inconnues lues
+## sont rendues telles quelles ; sans (envoi au joueur), seuls les blocs connus.
+func to_dict(with_unknown := true) -> Dictionary:
+	var d := _unknown.duplicate() if with_unknown else {}
 	for id: int in _counts:
 		d[str(id)] = _counts[id]
 	return d
 
 
+## Remplace le contenu. Un bloc connu mais non stockable (eau, air…) ou une
+## quantité nulle ou négative sont des données invalides : ignorés. Une clé
+## qui n'est pas un bloc connu (id inconnu, clé texte d'une autre version)
+## est gardée telle quelle (voir to_dict).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
+	_unknown.clear()
 	for key in d:
-		var id := str(key).to_int()
-		var n := int(d[key])
+		var text := str(key)
+		if not (text.is_valid_int() and Blocks.is_valid(text.to_int())):
+			_unknown[text] = as_read(d[key])
+			continue
+		var id := text.to_int()
+		var n := int(d[key]) if (d[key] is int or d[key] is float) else 0
 		if Blocks.is_placeable(id) and n > 0:
 			_counts[id] = mini(n, WS.STACK_MAX)
 	changed.emit()
+
+
+## Valeur gardée telle quelle ; un nombre entier relu de JSON (flottant)
+## redevient entier, pour être réécrit à l'identique (« 12 », pas « 12.0 »).
+static func as_read(v: Variant) -> Variant:
+	if v is float and is_finite(v) and v == floorf(v) and absf(v) <= float(1 << 53):
+		return int(v)
+	return v

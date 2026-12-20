@@ -45,6 +45,18 @@ const PATTERN_WALL_HEIGHT := 3
 const PATTERN_WALL_DISTANCE := 6
 const PATTERN_WALL_EYE := 3.6
 const PATTERN_WALL_PITCH := -0.22
+## Blocs inconnus (1o_blocs_inconnus) : colonnes de deux blocs, ids d'origine
+## (planches et pierre taillée connues autour ; 30 : version plus récente du
+## jeu ; 1500 et 4000 : packs absents), recul de la caméra, hauteur des yeux,
+## inclinaison. Images entre la demande de casser et la capture (message).
+const UNKNOWN_SHOT_IDS: Array[int] = [Blocks.PLANKS, 30, 1500, 4000, Blocks.CUT_STONE]
+const UNKNOWN_SHOT_HEIGHT := 2
+const UNKNOWN_SHOT_DISTANCE := 4
+const UNKNOWN_SHOT_EYE := 2.4
+const UNKNOWN_SHOT_PITCH := -0.25
+const UNKNOWN_SHOT_MESSAGE_FRAMES := 5
+## Où (blocs vers +X depuis la base) : sur la plage, sans buisson devant.
+const UNKNOWN_SHOT_SHIFT := 44
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -333,6 +345,23 @@ func _run() -> void:
 		server._send_inventory(sp)
 		player.interaction.hotbar.slots = bar
 		player.interaction.hotbar_changed.emit()
+		player.rotation.y = yaw
+		player.head.rotation.x = pitch
+	# Sauvegardes sûres : blocs d'une version plus récente ou d'un pack absent,
+	# gardés avec leur id d'origine et montrés en caisses fantômes ; casser
+	# est refusé, avec l'explication. Tout est remis comme avant.
+	if _wants(["1o_blocs_inconnus"]):
+		var yaw := player.rotation.y
+		var pitch := player.head.rotation.x
+		var ghosts := _build_unknown_blocks(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz))
+		await _settle_for(["1o_blocs_inconnus"], 60)
+		server.handle_break(WS.SERVER_PEER_ID, ghosts[2])
+		await _settle_for(["1o_blocs_inconnus"], UNKNOWN_SHOT_MESSAGE_FRAMES)
+		await _shot("1o_blocs_inconnus")
+		for cell in ghosts:
+			for dy in UNKNOWN_SHOT_HEIGHT:
+				var p := cell + Vector3i(0, dy, 0)
+				_game.world.apply_block_change(p, _game.world.shape.block_at(p.x, p.y, p.z))
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	_place(server, player, here)
@@ -891,6 +920,26 @@ func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -
 	player.rotation.y = 0.0 # regarde vers -Z
 	player.head.rotation.x = PATTERN_WALL_PITCH
 	await _settle(5)
+	return feet
+
+
+## Colonnes de UNKNOWN_SHOT_IDS devant `center` (vers -Z), écrites dans le
+## monde comme si on l'avait chargé d'une sauvegarde (ids inconnus gardés tels
+## quels) ; la caméra se place face à elles. Rend le pied de chaque colonne.
+func _build_unknown_blocks(player: Player, center: Vector2i) -> Array[Vector3i]:
+	var feet: Array[Vector3i] = []
+	var game_world: World = _game.world
+	var z := center.y - UNKNOWN_SHOT_DISTANCE
+	var x0 := center.x - UNKNOWN_SHOT_IDS.size() / 2
+	for i in UNKNOWN_SHOT_IDS.size():
+		var cell := _ground_cell(game_world, Vector2i(x0 + i, z))
+		feet.append(cell)
+		for dy in UNKNOWN_SHOT_HEIGHT:
+			game_world.apply_block_change(cell + Vector3i(0, dy, 0), UNKNOWN_SHOT_IDS[i])
+	var ground := game_world.shape.surface_height(center.x, z)
+	_place(_game.server, player, Vector3(center.x + 0.5, ground + UNKNOWN_SHOT_EYE, center.y + 0.5))
+	player.rotation.y = 0.0 # regarde vers -Z
+	player.head.rotation.x = UNKNOWN_SHOT_PITCH
 	return feet
 
 

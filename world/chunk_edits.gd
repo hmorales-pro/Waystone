@@ -9,12 +9,17 @@ extends RefCounted
 ## - Un joueur qui rejoint les reçoit avec la seed.
 ##
 ## Thread-safe : le générateur lit depuis ses threads pendant que le jeu écrit.
+##
+## Ids inconnus (monde d'une version plus récente, pack absent) : gardés tels
+## quels (get_raw_block, sauvegarde, réseau), montrés comme Blocks.UNKNOWN
+## (get_block, terrain généré). Le serveur refuse de les casser ou de les
+## remplacer : ils ne disparaissent jamais d'une sauvegarde.
 
 const FORMAT_VERSION := 1
 const _CS := WS.CHUNK_SIZE
 
 var _mutex := Mutex.new()
-var _chunks := {} # Vector3i (coord. du chunk) -> Dictionary { index local (int) -> id de bloc (int) }
+var _chunks := {} # Vector3i (coord. du chunk) -> Dictionary { index local (int) -> id de bloc d'origine (int) }
 var _dirty := {}  # Vector3i -> true : chunks modifiés depuis la dernière sauvegarde
 ## Index des sources de lumière posées (lanterne, feu de camp, totem) :
 ## Vector3i (chunk) -> { index local -> id de bloc }, tenu à jour avec
@@ -57,11 +62,16 @@ static func parse_chunk_key(key: String) -> Variant:
 ## Enregistre le bloc `block_id` en `pos`. Si c'est le bloc d'origine du monde
 ## (`natural_id`), l'entrée est supprimée : la sauvegarde ne garde que les
 ## vraies différences.
+## Écrire Blocks.UNKNOWN sur un id inconnu ne change rien : l'id d'origine
+## reste (un client qui reçoit « bloc inconnu » du serveur ne l'oublie pas).
 func set_block(pos: Vector3i, block_id: int, natural_id: int) -> void:
 	var chunk := chunk_of(pos)
 	var index := local_index(pos)
 	_mutex.lock()
 	var entries: Dictionary = _chunks.get(chunk, {})
+	if block_id == Blocks.UNKNOWN and not Blocks.is_valid(entries.get(index, Blocks.AIR)):
+		_mutex.unlock()
+		return
 	if block_id == natural_id:
 		entries.erase(index)
 	else:
@@ -83,13 +93,32 @@ func set_block(pos: Vector3i, block_id: int, natural_id: int) -> void:
 	_mutex.unlock()
 
 
-## Bloc modifié en `pos`, ou -1 si ce voxel n'a pas été modifié.
+## Bloc modifié en `pos` tel qu'on le montre (Blocks.UNKNOWN pour un id
+## inconnu), ou -1 si ce voxel n'a pas été modifié.
 func get_block(pos: Vector3i) -> int:
+	var v := get_raw_block(pos)
+	return v if v < 0 else Blocks.shown(v)
+
+
+## Id d'origine du bloc modifié en `pos` (même inconnu de ce jeu), ou -1.
+func get_raw_block(pos: Vector3i) -> int:
 	_mutex.lock()
 	var entries: Dictionary = _chunks.get(chunk_of(pos), {})
 	var v: int = entries.get(local_index(pos), -1)
 	_mutex.unlock()
 	return v
+
+
+## Nombre de blocs dont l'id est inconnu de ce jeu (gardés tels quels).
+func get_unknown_count() -> int:
+	_mutex.lock()
+	var n := 0
+	for c in _chunks:
+		for index: int in _chunks[c]:
+			if not Blocks.is_valid(_chunks[c][index]):
+				n += 1
+	_mutex.unlock()
+	return n
 
 
 func has_chunk(chunk: Vector3i) -> bool:
@@ -115,7 +144,8 @@ func get_edit_count() -> int:
 	return n
 
 
-## Positions des blocs modifiés dont l'id est dans `ids`, dans le cube de
+## Positions des blocs modifiés dont l'id est dans `ids` (des blocs connus :
+## un id inconnu n'y est jamais), dans le cube de
 ## côté 2 × radius + 1 centré sur `center` (distance de Tchebychev ≤ radius).
 ## Ne trouve que des blocs posés par des joueurs (établi, totem, lanterne…),
 ## jamais ceux du relief généré. Un seul verrouillage ; on ne regarde que les
@@ -206,8 +236,10 @@ func get_light_count() -> int:
 	return n
 
 
-## Applique les modifications d'un chunk à un buffer fraîchement généré.
-## Appelé depuis les threads du générateur. `origin` doit être aligné sur 16.
+## Applique les modifications d'un chunk à un buffer fraîchement généré (un
+## id inconnu y devient Blocks.UNKNOWN : le terrain n'a de modèle que pour les
+## blocs connus). Appelé depuis les threads du générateur. `origin` doit être
+## aligné sur 16.
 func apply_to_buffer(buffer: VoxelBuffer, origin: Vector3i, channel: int) -> void:
 	var chunk := chunk_of(origin)
 	_mutex.lock()
@@ -215,13 +247,14 @@ func apply_to_buffer(buffer: VoxelBuffer, origin: Vector3i, channel: int) -> voi
 	_mutex.unlock()
 	for index: int in entries:
 		var l := index_to_local(index)
-		buffer.set_voxel(entries[index], l.x, l.y, l.z, channel)
+		buffer.set_voxel(Blocks.shown(entries[index]), l.x, l.y, l.z, channel)
 
 
 # --- Sérialisation ---------------------------------------------------------------
 
 ## Format binaire d'un chunk : u8 version, u16 nombre d'entrées, puis pour
-## chaque entrée u16 index local et u16 id de bloc (petit-boutiste).
+## chaque entrée u16 index local et u16 id de bloc (petit-boutiste). Les ids
+## inconnus sont écrits tels qu'ils ont été lus.
 func encode_chunk(chunk: Vector3i) -> PackedByteArray:
 	_mutex.lock()
 	var entries: Dictionary = _chunks.get(chunk, {}).duplicate()
@@ -239,7 +272,10 @@ func encode_chunk(chunk: Vector3i) -> PackedByteArray:
 
 
 ## Remplace le contenu d'un chunk par les données encodées. Renvoie false si
-## les données sont invalides (rien n'est modifié dans ce cas).
+## les données sont invalides (rien n'est modifié dans ce cas). Un id de bloc
+## inconnu ne les rend pas invalides : il est gardé tel quel (avant l'étape
+## « sauvegardes sûres », tout le chunk était ignoré, puis écrasé à la
+## modification suivante).
 func decode_chunk(chunk: Vector3i, data: PackedByteArray) -> bool:
 	var buf := StreamPeerBuffer.new()
 	buf.big_endian = false
@@ -253,7 +289,7 @@ func decode_chunk(chunk: Vector3i, data: PackedByteArray) -> bool:
 	for i in count:
 		var index := buf.get_u16()
 		var block := buf.get_u16()
-		if index >= _CS * _CS * _CS or not Blocks.is_valid(block):
+		if index >= _CS * _CS * _CS:
 			return false
 		entries[index] = block
 	var lights := {}

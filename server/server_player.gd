@@ -17,6 +17,9 @@ var inventory := Inventory.new()
 ## Barre de blocs choisie par le joueur (Hotbar.sanitize) : le serveur la
 ## garde seulement pour la sauvegarder, elle ne décide de rien.
 var hotbar := PackedInt32Array(Hotbar.DEFAULT)
+## Entrées de la barre sauvegardée que ce jeu ne sait pas lire
+## (Hotbar.unknown_entries) : jamais montrées, remises à la sauvegarde.
+var hotbar_unknown := {}
 ## Bloc que le joueur a choisi de tenir en main (request_hold) ; ce que les
 ## autres voient est held_block() : seulement s'il l'a vraiment.
 var held_choice := Blocks.AIR
@@ -141,7 +144,7 @@ func to_dict() -> Dictionary:
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
 		"inventory": inventory.to_dict(),
-		"hotbar": Array(hotbar),
+		"hotbar": Hotbar.with_unknown(hotbar, hotbar_unknown),
 		"home_base": home_base,
 	}
 
@@ -154,8 +157,10 @@ func load_dict(d: Dictionary) -> void:
 	var inv: Variant = d.get("inventory", {})
 	if inv is Dictionary:
 		inventory.load_dict(inv)
+	hotbar_unknown = {}
 	if d.has("hotbar"):
 		hotbar = Hotbar.sanitize(d["hotbar"])
+		hotbar_unknown = Hotbar.unknown_entries(d["hotbar"])
 	else:
 		# Joueur d'avant la barre réglable : barre par défaut, complétée par
 		# ce qu'il possède déjà.

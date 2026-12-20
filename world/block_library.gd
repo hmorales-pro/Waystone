@@ -146,6 +146,17 @@ const STYLE_GLASS_GLINT_ALPHA := 0.6
 const STYLE_GLASS_GLINT_INSET := 5
 const STYLE_GLASS_GLINT_LEN := 8
 const STYLE_GLASS_GLINT_PX := 2
+## Cadre (réglage « frame » d'un bloc sans motif à lui) : épaisseur, et
+## panneau intérieur un peu plus clair.
+const STYLE_FRAME_PX := 3
+const STYLE_FRAME_PANEL_LIGHTEN := 0.12
+## Signes peints sur les côtés d'un bloc, de la couleur de son cadre (réglage
+## « mark » de Blocks.DEFS) : « ? » (arc, crochet, flanc, retour, tige, point)
+## pour le bloc inconnu.
+const STYLE_MARKS := {
+	"?": [Rect2i(11, 7, 10, 3), Rect2i(9, 9, 3, 4), Rect2i(20, 9, 3, 6),
+		Rect2i(15, 14, 6, 3), Rect2i(15, 16, 3, 4), Rect2i(15, 22, 3, 3)],
+}
 
 
 ## Tuile de base d'un bloc : lignes 0 à 3, 16 blocs par ligne.
@@ -373,6 +384,14 @@ static func _build_style_atlas(tile_px: int) -> Image:
 		_fill(img, base_tile(id), Rect2i(0, 0, t, t), def["color"])
 		if def.has("top_color"):
 			_fill(img, top_tile(id), Rect2i(0, 0, t, t), def["top_color"])
+		# Réglages génériques (un bloc qui a son propre motif le peint
+		# par-dessus, plus bas) : cadre, signe.
+		if def.has("frame"):
+			_style_frame(img, base_tile(id), def["color"], def["frame"])
+			if def.has("top_color"):
+				_style_frame(img, top_tile(id), def["top_color"], def["frame"])
+		for r: Rect2i in STYLE_MARKS.get(def.get("mark", ""), []):
+			_fill(img, base_tile(id), r, def.get("frame", def["color"].darkened(STYLE_JOINT_DARKEN)))
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_style_grass_side(img, TILE_GRASS_SIDE, grass["color"], grass["top_color"])
 	var log_def := Blocks.get_def(Blocks.LOG)
@@ -672,6 +691,14 @@ static func _style_glass(img: Image, tile: Vector2i, glass: Color) -> void:
 	_fill(img, tile, Rect2i(i, i, w, l), glint)
 	_fill(img, tile, Rect2i(t - i - l, t - i - w, l, w), glint)
 	_fill(img, tile, Rect2i(t - i - w, t - i - l, w, l), glint)
+
+
+## Cadre générique : bord de la couleur du cadre, panneau un peu plus clair.
+static func _style_frame(img: Image, tile: Vector2i, color: Color, frame: Color) -> void:
+	var t := STYLE_DESIGN_PX
+	var f := STYLE_FRAME_PX
+	_fill(img, tile, Rect2i(0, 0, t, t), frame)
+	_fill(img, tile, Rect2i(f, f, t - 2 * f, t - 2 * f), color.lightened(STYLE_FRAME_PANEL_LIGHTEN))
 
 
 static func _paint_tile(img: Image, rng: RandomNumberGenerator, tile: Vector2i, color: Color) -> void:
