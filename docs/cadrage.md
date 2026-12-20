@@ -7,6 +7,8 @@ Date : 19 décembre 2026
 
 Un monde de blocs façon Minecraft, fini et généré par seed, où l'on explore, récolte et construit à son rythme, avec un moyen de transport et la liberté de créer une ou plusieurs bases. Jouable en solo ou à plusieurs, façon Project Zomboid.
 
+> *Tu es un Passeur, arrivé par la mer sur une île inconnue. Tu poses ton totem où tu veux, tu explores à pied et en radeau, et ton carnet de route se remplit. Dans chaque contrée dort une pierre de chemin : rallume-les avec ce que tu rapportes d'ailleurs, et la Pierre-Mère s'embrasera. Seul ou à plusieurs, à ton rythme, sans jamais rien perdre.*
+
 ## 2. Les piliers
 
 - **Chill** : pas de pression, peu ou pas de combat, faim et fatigue légères ou désactivables.
@@ -40,6 +42,28 @@ Progression envisagée :
 4. Montgolfière ou voilier pour les longues distances
 
 **Point technique à prototyper tôt** : une structure de blocs qui se déplace (le radeau) est un cas différent du terrain fixe. C'est le chantier le plus risqué du projet, à tester dès le jalon 4.
+
+## 5 bis. But du jeu, personnage et mods (décidé le 20 décembre 2026)
+
+Détail complet, options écartées et réponses aux décisions fines : `docs/but_personnage_mods.md` (options recommandées retenues partout).
+
+**But du jeu : les pierres de chemin.** Un but doux et facultatif ; sans le suivre, le jeu reste un bac à sable.
+- **Carnet de route** tenu par le serveur (contrées, matières, savoir-faire, voyages, « découvert d'abord par… ») et **pistes** discrètes pour les 10 premières minutes. Pas de pourcentage ni de récompense.
+- Environ **30 pierres de chemin** (*waystones*), emplacements tirés de la seed (un candidat par carré de 256 × 256, sur la terre ferme), **posées par le serveur** et non générées avec le relief : pas de changement de `WORLDGEN_VERSION`, les mondes existants les reçoivent hors des bases et des constructions. Incassables ; un totem ne peut pas englober une pierre.
+- On rallume une pierre avec une **offrande de 4 à 8 blocs d'un autre biome** (tirée de la seed). Allumée, elle luit, sert de repère de nuit (rayon visible de loin) et apparaît sur la carte ; un court **fragment** de texte s'ajoute au carnet.
+- **Dénouement doux** : une pierre rallumée dans chacun des cinq biomes terrestres embrase la **Pierre-Mère** près du point d'apparition (aurore, épilogue dans le carnet), puis la partie continue. Récompense : la recette d'une pierre de passage qui relie ses propres totems.
+- Progression **partagée** par tout le serveur, carnet personnel. **Pas de téléportation** entre pierres par défaut (option du monde). Le retour à la base (H) reste tel quel. La carte reste entièrement visible, avec des zones floues pour les pierres non trouvées.
+
+**Personnage : le Passeur**, voyageur arrivé par la mer (le totem garde son nom).
+- **Avatar mid-poly** en pièces rigides animées par le code (sans squelette), léger pour le Mac : environ 1 000 à 1 500 triangles, version simplifiée au loin. Animations déduites du mouvement (rien de plus sur le réseau pour marcher ou nager).
+- Première personne par défaut, **troisième personne** en option (touche V, automatique à la barre), bras en vue subjective, mode photo, émotes.
+- **Personnalisation réduite** : palette fixe de 16 couleurs, 3 carrures neutres, quelques coupes. Apparence et **souvenirs par biome** gardés dans le profil du joueur (même apparence dans tous les mondes), vérifiés par le serveur.
+- **Règles du monde** : *Balade* (défaut, aucun besoin, vol libre permis ; les mondes existants sont en Balade) et *Voyage* (santé, chutes non mortelles, appétit doux, pas de vol libre). On ne meurt pas : on **s'évanouit et on revient à sa base avec tout son inventaire**. Recettes toutes visibles ; outils facultatifs qui accélèrent sans ralentir la main.
+
+**Mods : données d'abord, code serveur ensuite.**
+- **Préparation** (juste après le jalon 7) : blocs inconnus conservés au lieu de perdre le chunk, ids 0 à 1023 réservés au jeu de base, table « nom → id » dans `world.json`, inventaire par clé texte.
+- **Packs de contenu** (jalon Packs) : dossier de données à formats inertes seulement (JSON, PNG, plus tard glTF et OGG ; jamais de `.tscn`/`.tres`, qui peuvent contenir du code), ids avec espace de noms (`monmod:marbre`), choisis à la création du monde, envoyés par l'hôte aux invités, caisses fantômes si un pack manque. Packs « monde » identiques chez tous et inclus dans l'empreinte du relief.
+- **Mods serveur en GDScript** avec le serveur dédié : installés par l'hôte seul, avec avertissement, via une petite interface stable et versionnée. **Jamais de code envoyé chez les joueurs.**
 
 ## 6. Choix techniques
 
@@ -122,20 +146,34 @@ Biomes, ressources réparties, craft de base, cycle jour/nuit.
 ### Jalon 7 : style visuel mid-poly
 Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adoucies, facettes, variations de couleur, végétation), sans changer les règles (on creuse et construit toujours en blocs). Prototypes comparés en captures avant de choisir.
 
-### Jalon 8 : animaux et combat
-Animaux par biome (simulés par le serveur), actions sur eux (frapper, chasser, ressources), combat simple.
+Plus, si le style est fini à temps : l'avatar mid-poly animé (sinon au début du jalon 8).
 
-### Jalon 9 : transports avancés
+### Étape « sauvegardes sûres » (1,5 jour)
+Blocs inconnus conservés (chunks, inventaire, barre) au lieu d'être ignorés ; ids 0 à 1023 réservés au jeu de base, avec un test.
+
+### Jalon 8 : le Passeur et son carnet (2 à 2,5 semaines)
+Carnet de route et pistes des 10 premières minutes, compteur de jours, règles du monde (Balade / Voyage, vol libre comme règle), troisième personne, bras en vue subjective, mode photo, personnalisation réduite, émotes ; table « nom → id » dans `world.json` et inventaire par clé texte.
+
+### Jalon 9 : les pierres de chemin (2,5 semaines)
+Pierres posées par le serveur, rallumage avec offrande d'un autre biome, repères et rayon visible de loin, carte, fragments, souvenirs par biome, Pierre-Mère et dénouement doux. Aucun changement du relief.
+
+### Jalon 10 : animaux, corps et combat léger (3 semaines environ)
+Animaux par biome décrits en données et simulés par le serveur, actions sur eux (frapper, chasser, ressources), onglet « Bêtes » du carnet ; selon les règles du monde : santé, chutes non mortelles, évanouissement avec tout l'inventaire, appétit doux, outils facultatifs.
+
+### Jalon 11 : transports avancés
 Radeau agrandissable (base mobile), puis chariot ou monture, puis montgolfière ou voilier.
 
-### Jalon 10 : ambiance sonore
-Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit.
+### Jalon 12 : ambiance sonore
+Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit ; chant des pierres de chemin.
 
-### Jalon 11 : serveur dédié
-Serveur sans affichage sur un VPS, administration simple.
+### Jalon 13 : serveur dédié et mods serveur
+Serveur sans affichage sur un VPS, administration écrite avec l'interface des mods serveur (petite, stable, versionnée).
+
+### Jalon 14 : packs
+Atlas agrandi et réglages du rendu dans la définition des blocs, registre de contenu, packs de contenu (caisses fantômes, formats inertes, téléchargement depuis l'hôte), puis packs « monde ».
 
 ### Ensuite
-Polish.
+Polish ; code de mod côté joueur seulement si un besoin réel apparaît.
 
 ## 9. Installation sur Mac
 
@@ -204,7 +242,9 @@ Jalon 0 : terrain plat en blocs affiché, joueur qui se déplace.
 ## 11. Questions ouvertes
 
 - Taille finale du monde et distance d'affichage sur un Mac moyen
-- Style visuel : **mid-poly** (décidé), approche exacte choisie au jalon 7 sur prototypes
+- Style visuel : **mid-poly** (décidé), approche retenue au jalon 7 : prototype C « détails et végétation » avec l'eau de A et les blocs à motif de B
 - Nombre de joueurs visé en multi (2 à 4 ? 8 ? plus ?)
-- Combat : **oui** (décidé), au minimum les actions sur les animaux (jalon 8)
+- Combat : **oui** (décidé), au minimum les actions sur les animaux (jalon 10)
+- But du jeu, personnage et mods : **décidés** (§5 bis et `docs/but_personnage_mods.md`)
+- Distribution des mods (dossier, itch.io, Steam Workshop, mod.io), code source et licence : à décider au jalon 14
 - ~~Nom du jeu~~ : **Waystone** (décidé)
