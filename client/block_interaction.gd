@@ -27,8 +27,16 @@ var selected_slot := 0
 var target: Variant = null
 var target_place: Variant = null
 
+## Action gardée (bouton maintenu) : seule celle dont l'appui est arrivé ici
+## (_unhandled_input) se répète. Un clic pris par la roue des émotes ne
+## casse ni ne pose rien, même gardé après sa fermeture.
+const HELD_NONE := ""
+const HELD_BREAK := "break"
+const HELD_PLACE := "place"
+
 var _highlight: MeshInstance3D
 var _repeat_timer := 0.0
+var _held_action := HELD_NONE
 var _inventory: Inventory
 ## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
 var _hotbar_dirty := false
@@ -143,7 +151,10 @@ func _send_held() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player == null or not player.is_mouse_captured() or player.is_photo_mode():
+	if event.is_action_released("break_block") and _held_action == HELD_BREAK \
+			or event.is_action_released("place_block") and _held_action == HELD_PLACE:
+		_held_action = HELD_NONE
+	if player == null or not player.takes_game_input():
 		return
 	for i in WS.HOTBAR_SIZE:
 		if event.is_action_pressed("slot_%d" % (i + 1)):
@@ -154,20 +165,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		select_slot(selected_slot - 1)
 	elif event.is_action_pressed("break_block"):
 		press_break()
+		_held_action = HELD_BREAK
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
 		try_place()
+		_held_action = HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
 
 func _physics_process(delta: float) -> void:
 	_update_target()
-	if player == null or not player.is_mouse_captured() or player.is_photo_mode():
+	if player == null or not player.takes_game_input():
+		# Roue des émotes, panneau, mode photo : un bouton gardé ne fait rien,
+		# ni pendant, ni après (il faut cliquer de nouveau).
+		_held_action = HELD_NONE
+		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 		return
-	# Bouton maintenu : on répète l'action à intervalle régulier.
-	var holding_break := Input.is_action_pressed("break_block")
-	var holding_place := Input.is_action_pressed("place_block")
-	if holding_break or holding_place:
+	# Bouton maintenu (appui reçu ici) : on répète l'action à intervalle régulier.
+	var holding_break := _held_action == HELD_BREAK and Input.is_action_pressed("break_block")
+	var holding_place := _held_action == HELD_PLACE and Input.is_action_pressed("place_block")
+	if not holding_break and not holding_place:
+		_held_action = HELD_NONE
+	else:
 		_repeat_timer -= delta
 		if _repeat_timer <= 0.0:
 			_repeat_timer = WS.BLOCK_ACTION_REPEAT
@@ -248,6 +267,8 @@ func try_break() -> bool:
 		if _explained_unknown == pos:
 			return false
 		_explained_unknown = pos
+		if player.avatar != null:
+			player.avatar.stop_emote() # le serveur y met fin aussi (GameServer._end_emote)
 		player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 		return true
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):

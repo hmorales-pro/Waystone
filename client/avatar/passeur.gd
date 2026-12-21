@@ -92,6 +92,11 @@ var _shot_t := 0.0
 ## rame à la barre : _hold_oar).
 var _shot_weight := 0.0
 var _shot_both_arms := false
+## Hauteur de la tête debout, au repos (repère des pieds), et de combien
+## l'émote en boucle la baisse à cette image (0 ou négatif) : le pseudo d'un
+## joueur assis ou allongé descend d'autant (RemotePlayer).
+var _rest_head_y := 0.0
+var _emote_drop := 0.0
 ## Pans de l'écharpe : pivots, pan et segment de chacun, angle et vitesse.
 var _scarf_pivots: Array[Node3D] = []
 var _scarf_chain := PackedInt32Array()
@@ -175,6 +180,7 @@ func _build() -> void:
 	_held.visible = false
 	_pivots["hand_r"].add_child(_held)
 	_apply_meshes()
+	_rest_head_y = joint_transform("head").origin.y
 
 
 func _add_pivot(joint: String, parent: String, offset: Vector3) -> void:
@@ -299,6 +305,17 @@ func current_emote() -> String:
 	if _shot_emote != "":
 		return _shot_emote
 	return current_loop_emote()
+
+
+## De combien l'émote en boucle baisse la tête (0 ou négatif, en blocs) :
+## assis, allongé ; suit les fondus d'entrée et de sortie.
+func emote_drop() -> float:
+	return _emote_drop
+
+
+## Vrai si le bloc tenu est affiché dans la main.
+func is_held_shown() -> bool:
+	return _held.visible
 
 
 ## Geste en cours (0 : aucun).
@@ -445,7 +462,9 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_pivots[joint].rotation = Vector3(r.x, -r.y, -r.z) if joint.ends_with("_l") else r
 	_update_scarf(delta, local, pose)
 	_hold_oar(helm, turn)
-	_held.visible = held != Blocks.AIR and helm < OAR_SHOW_WEIGHT
+	# Mains sur la rame, ou posées (assis, allongé) : rien en main.
+	_held.visible = held != Blocks.AIR and helm < OAR_SHOW_WEIGHT and lying < 0.5
+	_emote_drop = minf(joint_transform("head").origin.y - _rest_head_y, 0.0) if _loop_emote != "" else 0.0
 
 
 ## Mêle les émotes en cours à la pose : celle en boucle (tout le corps), puis

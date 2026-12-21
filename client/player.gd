@@ -73,6 +73,8 @@ var _was_at_helm := false
 ## Dernière émote jouée (ms ; -1 : aucune) : au plus une par
 ## WS.EMOTE_MIN_INTERVAL, comme le vérifie le serveur.
 var _last_emote_ms := -1
+## Roue des émotes du HUD (Hud.setup) : ouverte, ni casser ni poser.
+var emote_wheel: EmoteWheel
 
 
 func _ready() -> void:
@@ -371,6 +373,14 @@ func summon_point() -> Vector3:
 	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
 	var p := global_position + flat * (WS.RAFT_LENGTH + 1.0)
 	return Vector3(p.x, WS.SEA_LEVEL, p.z)
+
+
+## Vrai si les touches et clics du jeu agissent (casser, poser, barre) :
+## souris prise (toujours, sans affichage : tests), hors du mode photo, roue
+## des émotes fermée (elle garde la souris et les touches 1 à 5).
+func takes_game_input() -> bool:
+	var captured := is_mouse_captured() or DisplayServer.get_name() == "headless"
+	return captured and not is_photo_mode() and not (emote_wheel != null and emote_wheel.visible)
 
 
 func is_mouse_captured() -> bool:

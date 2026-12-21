@@ -120,6 +120,7 @@ func _run() -> void:
 	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
 	await _test_async("Mon Passeur et émotes en partie : profil, serveur, arrivants, relais, vue", _test_solo_passeur_emotes)
 	await _test_async("le Passeur : tenu au radeau qui avance, vitesse à 10 Hz, corps qui traîne", _test_solo_avatar_motion)
+	await _test_async("roue des émotes : un clic dessus ne casse ni ne pose rien", _test_solo_emote_wheel_clicks)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("caméras en partie : V, mur, visée en troisième personne, bras, mode photo", _test_solo_cameras)
 	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
@@ -1469,6 +1470,36 @@ func _test_emotes() -> void:
 	check(sp.emote_moved(), "éloigné : elle s'arrête")
 	sp.clear_emote()
 	check(sp.network_entry()["emote"] == "", "effacée")
+	# Sur le pont d'un radeau qui avance : seule la position dans son repère compte.
+	sp.set_raft_position(7, Vector3(1, 0, 1))
+	sp.start_emote("waystone:sit", 5000)
+	sp.position += Vector3(10, 0, 0)
+	check(not sp.emote_moved(), "assis sur le radeau qui avance : elle continue")
+	sp.set_raft_position(7, Vector3(1, 0, 1) + Vector3(0, 0, WS.EMOTE_LOOP_STOP_DISTANCE + 0.1))
+	check(sp.emote_moved(), "déplacé sur le pont : elle s'arrête")
+	sp.set_raft_position(7, Vector3(1, 0, 1))
+	check(not sp.emote_moved(), "revenu à sa place sur le pont : elle continue")
+	sp.set_raft_position(0, Vector3.ZERO)
+	check(sp.emote_moved(), "descendu du radeau : elle s'arrête")
+	sp.clear_emote()
+	# Le Passeur assis ou allongé : rien en main, la tête (et le pseudo) plus bas.
+	var pa := Passeur.new()
+	pa.setup(Appearance.from_nickname("Essai"))
+	pa.set_held(Blocks.STONE)
+	for i in 10:
+		pa.update_motion(0.1, {})
+	check(pa.is_held_shown() and pa.emote_drop() == 0.0, "debout : la pierre en main, la tête à sa hauteur")
+	for key: String in ["waystone:sit", "waystone:stargaze"]:
+		pa.play_emote(key)
+		for i in 20:
+			pa.update_motion(0.1, {})
+		check(not pa.is_held_shown(), "%s : plus rien en main" % key)
+		check(pa.emote_drop() < -0.5, "%s : la tête plus bas (%.2f)" % [key, pa.emote_drop()])
+		pa.stop_emote()
+		for i in 20:
+			pa.update_motion(0.1, {})
+		check(pa.is_held_shown() and pa.emote_drop() == 0.0, "%s fini : la pierre de nouveau en main" % key)
+	pa.free()
 
 
 func _test_avatar_oar() -> void:
@@ -4880,6 +4911,13 @@ func _test_solo_passeur_emotes() -> void:
 	var rp3: RemotePlayer = _game.remote_players.get(85)
 	check(rp3 != null and rp3.avatar.appearance == Appearance.from_nickname("Hugo") and rp3.avatar.current_emote() == "",
 		"sans apparence : allure du pseudo ; émote ponctuelle ancienne : pas rejouée")
+	# Le pseudo de celui qui est assis descend avec lui.
+	rp2.world = null # sol plat : il reste assis
+	await _frames(10)
+	var standing_label := WS.PLAYER_HEIGHT + WS.REMOTE_LABEL_OFFSET
+	check(rp2.avatar.current_loop_emote() == "waystone:sit" and rp2.get_label_height() < standing_label - 0.5,
+		"assis : son pseudo descend avec lui (%.2f, debout %.2f)" % [rp2.get_label_height(), standing_label])
+	check(is_equal_approx(rp.get_label_height(), standing_label), "debout : pseudo au-dessus de la tête")
 	_game.receive_player_emote(83, "waystone:wave")
 	check(int(rp.emote_counts.get("waystone:wave", 0)) == 1 and rp.avatar.current_emote() == "waystone:wave",
 		"émote reçue : il salue")
@@ -4921,6 +4959,36 @@ func _test_solo_passeur_emotes() -> void:
 	check(result == "" and relayed.back() == [83, "waystone:clap"], "émote d'un autre relayée")
 	check(not recipients.has(83) and recipients.has(me), "aux autres seulement")
 	check(int(rp.emote_counts.get("waystone:clap", 0)) == counted + 1, "reçue par l'hôte : son Passeur applaudit")
+	# Le serveur met fin à son émote en boucle (action, barre, base) : clé vide
+	# relayée, l'hôte le voit se lever.
+	server.players[83] = other
+	other.last_emote_ms = -1
+	check(server.handle_emote(83, "waystone:sit") == "" and rp.avatar.current_loop_emote() == "waystone:sit",
+		"il s'assoit, vu par l'hôte")
+	server._end_emote(other)
+	server.players.erase(83)
+	check(other.emote == "" and rp.avatar.current_loop_emote() == "", "fin annoncée par le serveur : il se lève chez l'hôte")
+	_game.receive_player_emote(83, "")
+	check(rp.avatar.current_loop_emote() == "", "clé vide sans émote en cours : rien")
+	# Casser, poser ou fabriquer, même refusé, met fin à l'émote en boucle
+	# (son écran l'a déjà levé) ; un déplacement aussi, sans message.
+	var ended: Array = []
+	var on_end := func(peer: int) -> void: ended.append(peer)
+	server.emote_ended.connect(on_end)
+	var far := Vector3i(sp.position.floor()) + Vector3i(0, 40, 0)
+	var actions := {
+		"fabriquer (refusé)": func() -> String: return server.handle_craft(me, "waystone:inexistante", 1),
+		"casser (refusé)": func() -> String: return server.handle_break(me, far),
+		"poser (refusé)": func() -> String: return server.handle_place(me, far, Blocks.STONE),
+	}
+	for what: String in actions:
+		sp.last_emote_ms = -1
+		server.handle_emote(me, "waystone:sit")
+		var count := ended.size()
+		var refusal: String = (actions[what] as Callable).call()
+		check(not refusal.is_empty() and sp.emote == "" and ended.size() == count + 1 and ended.back() == me,
+			"%s : il se lève, annoncé aux autres" % what)
+	server.emote_ended.disconnect(on_end)
 	# Émote en boucle : montrée à un arrivant, effacée après un déplacement.
 	sp.last_emote_ms = -1
 	check(server.handle_emote(me, "waystone:sit") == "" and sp.emote == "waystone:sit", "assis (serveur)")
@@ -4981,9 +5049,16 @@ func _test_solo_avatar_motion() -> void:
 	var helm_ok := true
 	var deck_ok := true
 	var stand_ok := true
+	var sat := false
+	var seated_ok := true
 	var worst := 0.0
 	while driver.clock() - t0 < 2.5:
 		var t := driver.clock() - t0
+		if t > 0.5 and not sat:
+			sat = true
+			_game.receive_player_emote(80, "waystone:sit") # il s'assoit sur le pont
+		elif sat:
+			seated_ok = seated_ok and passenger.avatar.current_loop_emote() == "waystone:sit"
 		if t >= next:
 			next += 1.0 / WS.PLAYER_SYNC_RATE
 			raft.set_state([990, raft_at.call(t), yaw, 79, 0])
@@ -5005,6 +5080,7 @@ func _test_solo_avatar_motion() -> void:
 	check(helm_ok, "barreur : toujours dans l'allure « à la barre »")
 	check(deck_ok and passenger.get_carrier() == raft, "passager : tenu au pont du radeau qui avance")
 	check(stand_ok, "passager : debout au repos sur le pont (ni chute, ni marche)")
+	check(sat and seated_ok, "passager : assis sur le pont du radeau qui avance, il le reste")
 	# Un état sans radeau : il redevient libre.
 	_game.receive_players_state([[80, passenger.position, yaw, 0.0, Blocks.AIR, 0, Vector3.ZERO]])
 	check(passenger.get_carrier() == null, "état sans radeau : plus porté")
@@ -5087,6 +5163,119 @@ func _test_solo_aim_and_break() -> void:
 	check(world.edits.get_edit_count() == before + 1, "une modification de plus")
 	player.head.rotation.x = 0.0
 	await _frames(90) # le joueur tombe dans le trou
+
+
+## Roue des émotes ouverte : un clic (gardé ou non) ne casse ni ne pose
+## rien, pendant comme après ; un bouton gardé avant de l'ouvrir ne répète
+## plus l'action derrière elle. Les clics passent par Input (comme la souris).
+func _test_solo_emote_wheel_clicks() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var wheel: EmoteWheel = _game.hud.emote_wheel
+	var actions: Array = []
+	var on_action := func(peer: int, action: String, _pos: Vector3i, _refusal: String) -> void:
+		actions.append([peer, action])
+	server.block_action.connect(on_action)
+	# Fenêtre de jeu ordinaire (sans affichage, elle est minuscule : la barre
+	# de blocs y couvrirait le réticule et prendrait les clics).
+	var window_size := root.size
+	root.size = Vector2i(1280, 720)
+	# Une pierre posée en l'air devant l'œil, sous le réticule (remise à
+	# chaque coup) : le terrain reste tel quel. On se tourne vers un côté
+	# dégagé.
+	var yaw0 := player.rotation.y
+	player.head.rotation.x = 0.3
+	var stone := Vector3i.ZERO
+	var clear := false
+	for side in 8:
+		player.rotation.y = yaw0 + (side % 4) * PI / 2.0
+		player.head.rotation.x = 0.3 if side < 4 else 0.9
+		await _frames(2)
+		var cam := root.get_camera_3d()
+		var fwd := -cam.global_transform.basis.z
+		var ray := BlockInteraction.aim_ray(cam.global_position, fwd, player.camera.global_position)
+		clear = true
+		for k in 11:
+			var c := Vector3i((ray[0] as Vector3 + fwd * (0.3 + 0.22 * k)).floor())
+			clear = clear and _game.world.get_block(c) == Blocks.AIR
+		if clear:
+			stone = Vector3i((ray[0] as Vector3 + fwd * 2.5).floor())
+			break
+	check(clear, "un côté dégagé devant l'œil")
+	var original: int = _game.world.get_block(stone)
+	server._set_block(stone, Blocks.STONE)
+	await _frames(3)
+	check(player.interaction.target == stone, "la pierre est visée (%s, pierre %s)" % [player.interaction.target, stone])
+	# Témoin : sans la roue, un clic casse (une fois).
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(2)
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(2)
+	check(actions.size() == 1 and actions[0][1] == "casser", "sans la roue : un clic casse (%s)" % [actions])
+	await _frames(30)
+	actions.clear()
+	server._set_block(stone, Blocks.STONE)
+	await _frames(2)
+	# Un clic sur « S'asseoir », gardé 0,3 s après la fermeture de la roue.
+	player._last_emote_ms = -1
+	var sit := Emotes.keys().find("waystone:sit")
+	wheel.open()
+	await _frames(1)
+	var step := TAU / Emotes.keys().size()
+	wheel.move_cursor(Vector2(sin(step * sit), -cos(step * sit)) * EmoteWheel.RADIUS * 0.7)
+	check(wheel.selected == sit, "roue : « S'asseoir » choisi")
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(2)
+	check(not wheel.visible and player.avatar.current_loop_emote() == "waystone:sit", "le clic joue l'émote et ferme la roue")
+	await _frames(int(0.3 * 60.0))
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(2)
+	check(actions.is_empty(), "clic sur la roue gardé : rien de cassé (%s)" % [actions])
+	check(player.avatar.current_loop_emote() == "waystone:sit", "toujours assis")
+	# Clic droit sur la roue (au centre) : rien de posé, la roue reste ouverte.
+	wheel.open()
+	await _frames(1)
+	_mouse_button(MOUSE_BUTTON_RIGHT, true)
+	await _frames(int(0.3 * 60.0))
+	_mouse_button(MOUSE_BUTTON_RIGHT, false)
+	await _frames(2)
+	check(actions.is_empty() and wheel.visible, "clic droit sur la roue : rien de posé (%s)" % [actions])
+	wheel.close()
+	# Bouton gardé, puis roue ouverte : plus de coups derrière elle, ni après.
+	player.avatar.stop_emote() # debout : de nouveau en première personne
+	await _frames(60)
+	server._set_block(stone, Blocks.STONE)
+	await _frames(2)
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(3)
+	check(actions.size() == 1, "l'appui casse")
+	wheel.open()
+	await _frames(int(WS.BLOCK_ACTION_REPEAT * 60.0 * 3.0))
+	wheel.close()
+	await _frames(int(WS.BLOCK_ACTION_REPEAT * 60.0 * 2.0))
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(2)
+	check(actions.size() == 1, "bouton gardé pendant la roue : un seul coup, l'appui (%d)" % actions.size())
+	server.block_action.disconnect(on_action)
+	root.size = window_size
+	server._set_block(stone, original)
+	player.head.rotation.x = 0.0
+	player.rotation.y = yaw0
+	player.avatar.stop_emote()
+	await _frames(30)
+
+
+## Appui ou relâchement d'un bouton de la souris, comme s'il venait d'elle
+## (par Input : l'état « bouton gardé » des actions suit).
+func _mouse_button(button: MouseButton, pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	ev.pressed = pressed
+	ev.button_mask = (MOUSE_BUTTON_MASK_LEFT if button == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_RIGHT) if pressed else 0
+	# Au centre de l'écran (sous le réticule), comme avec la souris prise.
+	ev.position = root.get_visible_rect().size / 2.0
+	ev.global_position = ev.position
+	Input.parse_input_event(ev)
 
 
 ## Caméras en partie (jalon 8) : V, la caméra contre un mur, la visée en
@@ -5655,12 +5844,26 @@ func _test_solo_raft() -> void:
 	check(player.is_on_floor(), "le joueur tient debout sur le pont")
 	var before_player := player.global_position
 	var before_raft := data.position
+	# Il s'assoit sur le pont : il le reste pendant que le radeau avance (chez
+	# lui comme sur le serveur).
+	player._last_emote_ms = -1
+	server.get_player(me).last_emote_ms = -1
+	check(player.emote("waystone:sit") == "", "passager : il s'assoit sur le pont")
+	await _frames(2)
+	var seated_ok := true
 	data.driver_peer = 4242
 	for i in 90:
 		vm.set_input(4242, 1.0, 0.0, Time.get_ticks_msec())
 		await physics_frame
+		seated_ok = seated_ok and player.avatar.current_loop_emote() == "waystone:sit" \
+			and server.get_player(me).emote == "waystone:sit"
 	vm.stop_driving(4242)
 	await _frames(30)
+	check(seated_ok and player.avatar.current_loop_emote() == "waystone:sit"
+		and server.get_player(me).emote == "waystone:sit",
+		"passager assis sur le radeau qui avance : il le reste (joueur et serveur)")
+	player.avatar.stop_emote()
+	server.get_player(me).clear_emote()
 	var raft_moved := data.position - before_raft
 	var player_moved := player.global_position - before_player
 	check(raft_moved.length() > 1.0, "le radeau a bougé (%.1f)" % raft_moved.length())

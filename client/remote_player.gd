@@ -217,12 +217,23 @@ func play_gesture(gesture: int) -> void:
 
 ## Émote relayée par le serveur (clé texte de WS.EMOTES) ; une clé inconnue
 ## est ignorée. `already` : une émote en boucle déjà en cours à son arrivée
-## (on le voit tout de suite assis, sans transition).
+## (on le voit tout de suite assis, sans transition). Clé vide : il se lève
+## (le serveur a mis fin à son émote en boucle : action, barre, retour à la
+## base ; GameServer._end_emote).
 func play_emote(key: String, already := false) -> void:
+	if key.is_empty():
+		avatar.stop_emote()
+		return
 	if not Emotes.is_known(key):
 		return
 	emote_counts[key] = int(emote_counts.get(key, 0)) + 1
 	avatar.play_emote(key, already)
+
+
+## Hauteur du pseudo au-dessus de ses pieds : au-dessus de sa tête, plus
+## bas quand il est assis ou allongé (Passeur.emote_drop).
+func get_label_height() -> float:
+	return _label.position.y
 
 
 ## Pseudo affiché ou masqué (mode photo, N).
@@ -283,6 +294,7 @@ func _process(delta: float) -> void:
 		_probe(position)
 	_update_detail()
 	_animate(helm)
+	_label.position.y = WS.PLAYER_HEIGHT + WS.REMOTE_LABEL_OFFSET + avatar.emote_drop()
 
 
 ## Anime son Passeur : à chaque image de près et à l'écran ; au loin, ou

@@ -29,6 +29,8 @@ signal craft_action(peer_id: int, key: String, refusal: String)
 signal gesture_relayed(peer_id: int, gesture: int)
 ## Émis quand une émote acceptée est relayée aux autres joueurs (tests).
 signal emote_relayed(peer_id: int, key: String)
+## Fin d'une émote en boucle annoncée aux autres (_end_emote), pour les tests.
+signal emote_ended(peer_id: int)
 
 ## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
 ## Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -528,7 +530,7 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 		game.receive_drive_status.rpc_id(previous_driver, 0)
 		_raft_refusal(previous_driver, "%s a repris la barre de son radeau" % p.nickname)
 	game.receive_drive_status.rpc_id(peer_id, raft_id)
-	p.clear_emote()
+	_end_emote(p)
 	journal_keeper.gesture(p, Journal.TAKE_HELM)
 	return ""
 
@@ -785,6 +787,20 @@ func handle_emote(peer_id: int, key: Variant) -> String:
 	return ""
 
 
+## Fin de l'émote en boucle du joueur `p` pour une autre raison qu'un
+## déplacement (casser, poser ou fabriquer, même refusé ; la barre ; le
+## retour à la base) : effacée, et les autres le voient se lever
+## (receive_player_emote avec une clé vide). Au premier pas, chacun le voit
+## de lui-même : rien n'est envoyé (handle_report_position).
+func _end_emote(p: ServerPlayer) -> void:
+	if p == null or p.emote == "":
+		return
+	p.clear_emote()
+	for id in gesture_recipients(p.peer_id):
+		game.receive_player_emote.rpc_id(id, p.peer_id, "")
+	emote_ended.emit(p.peer_id)
+
+
 ## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
 ## préférence d'affichage : on la rend valide et on la garde pour la
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
@@ -819,6 +835,8 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 	var p := get_player(peer_id)
 	var refusal := ""
 	var r := Recipes.find(key)
+	if p != null:
+		_end_emote(p) # il s'est levé pour fabriquer (Player.craft), même si c'est refusé
 	if p == null:
 		refusal = "joueur inconnu"
 	elif r.is_empty():
@@ -830,7 +848,6 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
 	if refusal.is_empty():
 		_send_inventory(p)
-		p.clear_emote()
 		journal_keeper.crafted(p, r)
 	elif p != null:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
@@ -891,7 +908,7 @@ func handle_go_home(peer_id: int) -> String:
 		game.receive_drive_status.rpc_id(peer_id, 0)
 	p.position = target
 	p.start_tracking(Time.get_ticks_msec())
-	p.clear_emote()
+	_end_emote(p)
 	game.receive_teleport.rpc_id(peer_id, target)
 	journal_keeper.gesture(p, Journal.GO_HOME)
 	return ""
@@ -945,6 +962,7 @@ func _sender() -> int:
 ## raison du refus.
 func handle_break(peer_id: int, pos: Vector3i) -> String:
 	var p := get_player(peer_id)
+	_end_emote(p) # il s'est levé pour creuser (geste joué chez lui), même si c'est refusé
 	var refusal := _check_common(p, pos)
 	var current := world.get_block(pos) if refusal.is_empty() else Blocks.AIR
 	var totem_base: BaseManager.BaseData = null
@@ -968,7 +986,6 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 				refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
 		_set_block(pos, Blocks.AIR)
-		p.clear_emote()
 		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
 		if totem_base != null:
 			_remove_base(totem_base)
@@ -987,6 +1004,7 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 ## raison du refus.
 func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 	var p := get_player(peer_id)
+	_end_emote(p) # il s'est levé pour poser (geste joué chez lui), même si c'est refusé
 	var refusal := _check_common(p, pos)
 	if refusal.is_empty():
 		var unlimited := Blocks.is_unlimited(block_id)
@@ -1013,7 +1031,6 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			p.inventory.remove(block_id)
 			_set_block(pos, block_id)
 			_send_inventory(p)
-		p.clear_emote()
 		_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
 		journal_keeper.block_placed(p, block_id)
 		if block_id == Blocks.TOTEM:

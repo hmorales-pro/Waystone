@@ -225,7 +225,8 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 
 
 ## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
-## après vérification. Une clé inconnue est ignorée (RemotePlayer.play_emote).
+## après vérification. Une clé inconnue est ignorée ; une clé vide : il se
+## lève (RemotePlayer.play_emote).
 @rpc("authority", "call_local", "reliable")
 func receive_player_emote(peer_id: int, key: String) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)

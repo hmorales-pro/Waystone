@@ -37,7 +37,8 @@ const WORLDGEN_VERSION := 2
 ## world_info["arrival"] ; 16 : Mon Passeur et émotes, "appearance" dans le
 ## dictionnaire de request_join, world_info["appearance"], "appearance" et
 ## "emote" dans chaque entrée de la liste des joueurs, receive_player_joined
-## qui reçoit une entrée (dictionnaire), request_emote et receive_player_emote).
+## qui reçoit une entrée (dictionnaire), request_emote et receive_player_emote,
+## dont la clé vide annonce la fin d'une émote en boucle).
 const PROTOCOL_VERSION := 16
 
 # --- Ids de blocs -------------------------------------------------------------

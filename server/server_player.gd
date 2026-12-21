@@ -43,7 +43,8 @@ var appearance := {}
 ## Émote en boucle en cours (clé texte, "" : aucune), envoyée aux joueurs qui
 ## arrivent ; où elle a commencé (repère du radeau `emote_raft` s'il était
 ## sur son pont, sinon le monde). Elle prend fin au premier déplacement
-## (emote_moved), à une action ou à la barre (clear_emote).
+## (emote_moved), à une action, à la barre ou au retour à la base (clear_emote ;
+## GameServer._end_emote l'annonce aux autres).
 var emote := ""
 var emote_origin := Vector3.ZERO
 var emote_raft := 0

@@ -511,6 +511,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	_refresh_arms_button()
 	map_view.player = player
 	emote_wheel.player = player
+	player.emote_wheel = emote_wheel
 	if world != null and world.shape != null:
 		map_view.start_building(world.shape)
 
