@@ -1289,6 +1289,9 @@ const FP_ARMS_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX
 const FP_ARMS_SWITCH_TIME := 0.15
 ## Bras dessiné (manche et main), bloc tenu compris : triangles au plus.
 const ARMS_MAX_TRIANGLES := 400
+## Bras en vue subjective discret : au repos, bloc tenu, il couvre au plus
+## cette part de l'écran (pixels, écran 16:9, focale du jeu, toutes carrures).
+const FP_ARMS_MAX_SCREEN_SHARE := 0.03
 ## Lumière du bras en vue subjective : il ne reçoit pas les ombres (collé à
 ## l'œil, il serait dans celle de la tête du Passeur), il les imite. Si un
 ## bloc cache le soleil à l'œil (rayon vers le soleil d'au plus

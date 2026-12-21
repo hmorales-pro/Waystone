@@ -1766,6 +1766,57 @@ func _test_fp_arms_pose() -> void:
 		"bloc tenu : le cube du monde, calculé une fois")
 	check(planks.get_aabb().position.is_equal_approx(Vector3.ZERO) and planks.get_aabb().size.is_equal_approx(Vector3.ONE),
 		"bloc tenu : de 0 à 1 sur chaque axe")
+	# Discret : au repos, bloc tenu, pas plus d'écran qu'un petit coin, pour
+	# toutes les carrures.
+	var share_view := Vector2(1280, 720)
+	arms.apply_layout(WS.FP_VIEW_FOV, share_view)
+	arms._show_held(Blocks.PLANKS)
+	var widest := 0.0
+	for build: String in WS.AVATAR_BUILDS:
+		var a := Appearance.from_nickname("Yuki")
+		a["build"] = build
+		arms.setup(a)
+		arms._apply_pose(FirstPersonArms.pose(0, 1.0, {}))
+		widest = maxf(widest, _covered_pixels(arms.screen_triangles(share_view, WS.FP_VIEW_FOV), share_view)
+			/ (share_view.x * share_view.y))
+	check(widest > 0.0 and widest <= WS.FP_ARMS_MAX_SCREEN_SHARE, "bras discret : %.1f %% de l'écran (au plus %.1f %%)"
+		% [widest * 100.0, WS.FP_ARMS_MAX_SCREEN_SHARE * 100.0])
+	arms.setup(Appearance.from_nickname("Yuki"))
+	# Volume de la manche (style) : section à pans coupés (grands pans et
+	# biseaux éclaircis), revers à la couleur de la tenue
+	# (Appearance.cuff_color), creux sous le revers et plis plus sombres, et
+	# un dégradé qui s'assombrit vers le coude ; le poignet se détache de la
+	# main (plus sombre que la paume et le dos de la main).
+	for nick: String in ["Yuki", "Tom", "Inès", "Léa"]:
+		var look := Appearance.from_nickname(nick)
+		var lc := Appearance.colors_of(look)
+		var coat: Color = lc["coat"]
+		var skin: Color = lc["skin"]
+		var cuff := Appearance.cuff_color(coat, skin, PasseurMesh.CUFF_SHADE)
+		var tone := func(i: int) -> Color: return PasseurMesh.fp_sleeve_tone(i, coat, cuff)
+		check(tone.call(1) == cuff and tone.call(6) == coat, "%s : revers à la couleur de la tenue, manche au manteau" % nick)
+		check(tone.call(3).get_luminance() < tone.call(6).get_luminance()
+			and tone.call(5).get_luminance() < tone.call(4).get_luminance()
+			and tone.call(7).get_luminance() < tone.call(6).get_luminance(),
+			"%s : creux sous le revers, plis et coude plus sombres (dégradé le long du bras)" % nick)
+		var sleeve := PasseurMesh.first_person_parts(look)["sleeve"] as Mesh
+		var arrays := sleeve.surface_get_arrays(0)
+		var normals := {}
+		var lighter_bevel := false
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for n: Vector3 in arrays[Mesh.ARRAY_NORMAL]:
+			if absf(n.y) < 0.3: # pans du tour de la manche (pas les marches)
+				normals[Vector2i(roundi(n.x * 4.0), roundi(n.z * 4.0))] = true
+		for c: Color in colors:
+			lighter_bevel = lighter_bevel or _same_color(c, coat.lightened(PasseurMesh.FP_SLEEVE_BEVEL_LIGHT))
+		check(normals.size() >= 8 and lighter_bevel, "%s : manche à pans coupés, biseaux éclaircis (%d pans)"
+			% [nick, normals.size()])
+		var hand := PasseurMesh.first_person_parts(look)["hand_rest"] as Mesh
+		var wrist := skin.darkened(PasseurMesh.FP_WRIST_SHADE)
+		var has_wrist := false
+		for c: Color in hand.surface_get_arrays(0)[Mesh.ARRAY_COLOR]:
+			has_wrist = has_wrist or _same_color(c, wrist)
+		check(has_wrist and wrist.get_luminance() < skin.get_luminance(), "%s : poignet plus sombre que la main" % nick)
 
 	# Place à l'écran : pour toutes les formes d'écran et focales, toutes les
 	# poses, main vide ou bloc tenu, aucun triangle sur la barre de blocs ni
@@ -2106,6 +2157,33 @@ func _test_face_contrast() -> void:
 		return false
 	check(has_cuff.call(PasseurMesh.parts(look, false)["forearm"]) and has_cuff.call(PasseurMesh.first_person_parts(look)["sleeve"]),
 		"lin sur peau claire : même revers contrasté au Passeur et au bras en vue subjective")
+
+## Mêmes couleurs, à un pas de 8 bits près (couleurs des sommets).
+func _same_color(a: Color, b: Color) -> bool:
+	return maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b))) < 1.0 / 255.0
+
+
+## Pixels de l'écran `view` couverts par des triangles (trois points par
+## triangle, pixels ; un pixel compte une fois).
+func _covered_pixels(tris: PackedVector2Array, view: Vector2) -> int:
+	var w := int(view.x)
+	var h := int(view.y)
+	var seen := PackedByteArray()
+	seen.resize(w * h)
+	var n := 0
+	for k in range(0, tris.size(), 3):
+		var a := tris[k]
+		var b := tris[k + 1]
+		var c := tris[k + 2]
+		var lo := a.min(b).min(c).floor()
+		var hi := a.max(b).max(c).ceil()
+		for y in range(maxi(int(lo.y), 0), mini(int(hi.y), h)):
+			for x in range(maxi(int(lo.x), 0), mini(int(hi.x), w)):
+				if seen[y * w + x] == 0 and Geometry2D.point_is_inside_triangle(Vector2(x + 0.5, y + 0.5), a, b, c):
+					seen[y * w + x] = 1
+					n += 1
+	return n
+
 
 func _test_block_looks() -> void:
 	# Chaque bloc a une apparence connue ; l'eau est liquide, le verre du verre

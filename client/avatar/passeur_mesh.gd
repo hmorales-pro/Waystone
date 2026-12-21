@@ -134,6 +134,34 @@ const FP_THUMB_LENGTH := 0.04
 const FP_HOLD_CURL := 1.0
 const FP_HOLD_THUMB_DIR := Vector3(-0.18, 0.9, -0.3)
 const FP_HOLD_THUMB_TIP_DIR := Vector3(-0.6, 0.6, -0.5)
+## Manche en vue subjective : section à pans coupés (un carré de demi-côté s
+## dont les quatre coins sont abattus de FP_SLEEVE_BEVEL × s : quatre grands
+## pans et quatre biseaux étroits, qui accrochent la lumière), profil du
+## poignet (d = 0) vers le coude (d = FP_SLEEVE), en blocs, [d, s, teinte] :
+## le revers retourné (lèvre, bord, haut du revers replié sur la manche), le
+## creux sous le revers, puis deux plis (bosse, creux) et la manche qui
+## s'élargit vers le coude. Teintes (FP_SLEEVE_TONES) : 0 lèvre du revers, 1
+## revers, 2 arête du revers, 3 creux sous le revers, 4 bosse d'un pli, 5
+## creux d'un pli, 6 manche, 7 vers le coude.
+const FP_SLEEVE_BEVEL := 0.42
+const FP_SLEEVE_PROFILE := [
+	[0.0, 0.036, 0], [0.004, 0.046, 1], [0.038, 0.048, 1], [0.044, 0.045, 2], [0.049, 0.04, 3],
+	[0.095, 0.043, 4], [0.125, 0.041, 5], [0.185, 0.045, 6], [FP_SLEEVE, 0.052, 7]]
+## Teintes du profil (FP_SLEEVE_PROFILE) : [revers (true) ou manteau (false),
+## éclairci (positif) ou assombri (négatif)]. La manche s'assombrit vers le
+## coude (occlusion peinte, près du corps) : un léger dégradé le long du bras.
+const FP_SLEEVE_TONES := [[true, -0.2], [true, 0.0], [true, 0.08], [false, -0.28], [false, 0.04],
+	[false, -0.1], [false, 0.0], [false, -0.16]]
+## Éclaircissement des biseaux de la manche (arêtes peintes, comme le liseré
+## des blocs du style mid-poly).
+const FP_SLEEVE_BEVEL_LIGHT := 0.07
+## Main en vue subjective : poignet plus étroit que la paume (part de sa
+## largeur) et assombri (dans l'ombre du revers) ; jointures en relief sur le
+## dos de la main (épaisseur, profondeur, blocs ; éclaircies).
+const FP_WRIST_WIDTH := 0.72
+const FP_WRIST_SHADE := 0.14
+const FP_KNUCKLES := Vector2(0.007, 0.013)
+const FP_KNUCKLE_LIGHT := 0.07
 
 ## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
 ## qui l'utilisent (cache_key). Les blocs tenus (au plus un par bloc posable,
@@ -244,19 +272,61 @@ static func _build_first_person(a: Dictionary) -> Dictionary:
 	var coat: Color = c["coat"]
 	var skin: Color = c["skin"]
 	var out := {}
-	# Manche : celle du Passeur (même épaisseur), revers au poignet.
+	# Manche : à pans coupés, revers retourné au poignet (même couleur que
+	# celui du Passeur), plis, dégradé vers le coude.
 	var st := _begin()
-	var cuff := Appearance.cuff_color(coat, skin, CUFF_SHADE)
-	var sleeve: Array = [
-		_ring(-FP_SLEEVE, 0.046 * t, 0.044 * t), _ring(-FP_SLEEVE + 0.02, 0.057 * t, 0.055 * t),
-		_ring(-FP_SLEEVE + 0.03, 0.051 * t, 0.049 * t), _ring(-FP_SLEEVE + 0.12, 0.053 * t, 0.051 * t),
-		_ring(0.0, 0.066 * t, 0.064 * t)]
-	_lathe(st, sleeve, SIDES_LIMB[0], [cuff.darkened(LOW_SHADE), cuff, coat.darkened(LOW_SHADE * 0.5),
-		coat.darkened(LOW_SHADE * 0.3), coat], true, false)
+	_fp_sleeve(st, t, coat, Appearance.cuff_color(coat, skin, CUFF_SHADE))
 	out["sleeve"] = st.commit()
 	out["hand_hold"] = _fp_hand(skin, t, true)
 	out["hand_rest"] = _fp_hand(skin, t, false)
 	return out
+
+
+## Couleur d'un anneau de la manche en vue subjective (FP_SLEEVE_TONES).
+static func fp_sleeve_tone(tone: int, coat: Color, cuff: Color) -> Color:
+	var entry: Array = FP_SLEEVE_TONES[tone]
+	var base: Color = cuff if entry[0] else coat
+	var k: float = entry[1]
+	return base.lightened(k) if k > 0.0 else base.darkened(-k)
+
+
+## Coins d'un anneau à pans coupés de la manche (demi-côté `half`, à la
+## hauteur `y`), dans l'ordre des angles : un grand pan, puis un biseau.
+static func _bevel_ring(y: float, half: float) -> Array[Vector3]:
+	var cut := half * (1.0 - FP_SLEEVE_BEVEL)
+	var out: Array[Vector3] = []
+	for corner in 4:
+		var a := TAU * corner / 4.0
+		var u := Vector3(cos(a), 0.0, sin(a))
+		var v := Vector3(-sin(a), 0.0, cos(a))
+		out.append(u * half + v * -cut + Vector3(0.0, y, 0.0))
+		out.append(u * half + v * cut + Vector3(0.0, y, 0.0))
+	return out
+
+
+## Manche en vue subjective (FP_SLEEVE_PROFILE), du poignet en y = -FP_SLEEVE
+## au coude en y = 0, fermée côté poignet (au fond du revers).
+static func _fp_sleeve(st: SurfaceTool, t: float, coat: Color, cuff: Color) -> void:
+	var rings: Array = []
+	var colors: Array[Color] = []
+	for p: Array in FP_SLEEVE_PROFILE:
+		rings.append(_bevel_ring(float(p[0]) - FP_SLEEVE, float(p[1]) * t))
+		colors.append(fp_sleeve_tone(int(p[2]), coat, cuff))
+	var sides: int = (rings[0] as Array).size()
+	for i in rings.size() - 1:
+		var lo: Array[Vector3] = rings[i]
+		var hi: Array[Vector3] = rings[i + 1]
+		for k in sides:
+			var k1 := (k + 1) % sides
+			# Pans impairs : les biseaux, éclaircis.
+			var light := FP_SLEEVE_BEVEL_LIGHT if k % 2 == 1 else 0.0
+			var c0 := colors[i].lightened(light)
+			var c1 := colors[i + 1].lightened(light)
+			_quad_tri(st, lo[k], lo[k1], hi[k1], c0, c0, c1)
+			_quad_tri(st, lo[k], hi[k1], hi[k], c0, c1, c1)
+	var bottom: Array[Vector3] = rings[0]
+	for k in range(1, sides - 1):
+		_quad_tri(st, bottom[0], bottom[k + 1], bottom[k], colors[0], colors[0], colors[0])
 
 
 ## Main droite en vue subjective (voir first_person_parts) : poignet, paume,
@@ -270,9 +340,15 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 	var back := skin
 	var under := skin.darkened(LOW_SHADE)
 	var w := FP_PALM.x * t
-	# Poignet (sort du revers) et paume.
-	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * 0.8, FP_PALM.y * t, 0.04), palm_side, back, under)
+	# Poignet (sort du revers), plus étroit et plus sombre que la main, et
+	# paume ; jointures en relief sur le dos de la main (-Y).
+	var wrist := skin.darkened(FP_WRIST_SHADE)
+	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * FP_WRIST_WIDTH, FP_PALM.y * t * 0.9, 0.04), wrist, wrist,
+		wrist.darkened(LOW_SHADE))
 	_box(st, Vector3(0.0, 0.0, -FP_PALM.z * 0.5), Vector3(w, FP_PALM.y * t, FP_PALM.z), palm_side, back, under)
+	var knuckles := skin.lightened(FP_KNUCKLE_LIGHT)
+	_box(st, Vector3(0.0, -FP_PALM.y * t * 0.5, -FP_PALM.z + FP_KNUCKLES.y * 0.5),
+		Vector3(w * 0.94, FP_KNUCKLES.x * 2.0, FP_KNUCKLES.y), knuckles, knuckles, knuckles)
 	var finger := w / 4.0
 	for i in 4:
 		var x := -w * 0.5 + finger * (i + 0.5)

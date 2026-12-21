@@ -2,8 +2,10 @@ class_name FirstPersonArms
 extends Node3D
 ## Bras droit du joueur en vue subjective (jalon 8, client seul) : une vue
 ## discrète dans le coin en bas à droite de l'écran, comme dans les bons jeux
-## à la première personne. La manche à la couleur de son manteau (mêmes
-## pièces que son Passeur), une main à doigts à sa peau
+## à la première personne (au plus WS.FP_ARMS_MAX_SCREEN_SHARE de l'écran). La
+## manche à la couleur de son manteau, à pans coupés et plis, avec le revers
+## de sa tenue (Appearance.cuff_color, comme son Passeur), une main à doigts
+## à sa peau
 ## (PasseurMesh.first_person_parts) et le bloc qu'il tient, posé dans la
 ## paume, avec l'allure du bloc posé dans le monde (même atlas, même
 ## peinture : held_block_mesh).
