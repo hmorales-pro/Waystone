@@ -136,8 +136,6 @@ static func unknown_spot(shape: WorldShape) -> Vector3i:
 	return Vector3i(shape.find_spawn_point().floor()) + UNKNOWN_OFFSET
 
 
-## La pierre que rallume le client : endormie, d'offrande connue, la plus
-## proche du point d'apparition (mêmes données chez l'hôte et le client).
 ## Constante de scenes/game.gd (pas de class_name).
 func _game_const(name: String) -> Variant:
 	return (_game.get_script() as Script).get_script_constant_map()[name]
@@ -154,6 +152,8 @@ func _card_seen(title: String) -> bool:
 	return false
 
 
+## La pierre que rallume le client : endormie, d'offrande connue, la plus
+## proche du point d'apparition (mêmes données chez l'hôte et le client).
 static func offering_stone(ws: Waystones, shape: WorldShape) -> Waystones.Stone:
 	var spawn := shape.find_spawn_point()
 	var best: Waystones.Stone = null
@@ -408,7 +408,11 @@ func _run_host() -> void:
 		return _fail("le témoin n'a pas le fragment ou la pierre dans son carnet (%s)" % [_game.journal.to_network()["entries"]])
 	if _game.journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE):
 		return _fail("le témoin a reçu « Rallumer une pierre » (le geste est au donneur)")
-	# (+ 2 : la carte de l'embrasement, après celle du fragment.)
+	# La carte du fragment passe par la file (montrée à l'image suivante, ou
+	# après celle qui est affichée) ; + 2 : celle de l'embrasement, ensuite.
+	t0 = Time.get_ticks_msec()
+	while _game.hud.text_cards_shown < cards_before + 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
 	if _game.hud.text_cards_shown < cards_before + 1 or _game.hud.text_cards_shown > cards_before + 2:
 		return _fail("le fragment ne s'est pas affiché en carte chez le témoin")
 	if not await _wait_notification("%s a rallumé la pierre de chemin" % CLIENT_NICK, notice_mark):

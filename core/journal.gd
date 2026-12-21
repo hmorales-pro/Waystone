@@ -83,10 +83,11 @@ const ENTRY_AT := "at"
 const ENTRY_STONE := "stone"
 ## Étape MOTHER_LIT : l'épilogue, valeurs calculées par le serveur quand le
 ## joueur l'apprend (le texte vient des données du carnet) : jour de
-## l'embrasement (ENTRY_DAY est celui où il l'apprend), contrées où les
-## pierres brûlent (clés), pierres rallumées dans le monde (jamais
-## affichées), distances à pied et en radeau (blocs), pseudos de ceux qui
-## ont rallumé une pierre, et s'il était absent ce soir-là.
+## l'embrasement (ENTRY_DAY aussi, même pour un absent qui l'apprend à son
+## retour), contrées où les pierres brûlent (clés), pierres rallumées dans
+## le monde (jamais affichées), distances à pied et en radeau (blocs),
+## pseudos de ceux qui ont rallumé une pierre, et s'il était absent ce
+## soir-là.
 const ENTRY_LIT_DAY := "lit_day"
 const ENTRY_REGIONS := "regions"
 const ENTRY_LIT_COUNT := "lit_count"

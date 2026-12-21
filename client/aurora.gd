@@ -2,9 +2,10 @@ class_name Aurora
 extends Node3D
 ## L'aurore (jalon 9, étape 7, plan §8.6) : quand la Pierre-Mère s'embrase,
 ## des voiles vert-turquoise et or ondulent très haut au nord, la nuit de
-## l'embrasement s'il a lieu de nuit, sinon la suivante (de la tombée de la
-## nuit au lever). Purement visuel : ni règle, ni réseau ; l'heure est celle
-## de l'horloge locale du ciel (SkyController, recalée par receive_time), la
+## l'embrasement s'il a lieu de nuit (pas trop près du lever :
+## WS.AURORA_MIN_NIGHT), sinon la suivante (de la tombée de la nuit au
+## lever). Purement visuel : ni règle, ni réseau ; l'heure est celle de
+## l'horloge locale du ciel (SkyController, recalée par receive_time), la
 ## Pierre-Mère celle de la copie reçue (Waystones.mother : lit_time).
 ##
 ## « Revoir l'aurore » (carnet, replay) : WS.AURORA_REPLAY_SECONDS s chez
@@ -114,16 +115,21 @@ func replay_part() -> float:
 ## Nuit de l'aurore d'un embrasement à l'heure `lit_time` (jours du monde) :
 ## [début, fin) (en 64 bits : un Vector2 arrondirait l'heure). Embrasée la
 ## nuit (après la tombée de la nuit, DayCycle.nightfall_phase, ou avant le
-## lever, WS.DAWN_PHASE) : de cet instant au lever ; le jour : de la tombée
-## de la nuit suivante au lever.
+## lever, WS.DAWN_PHASE) : de cet instant au lever, s'il reste au moins
+## WS.AURORA_MIN_NIGHT jour d'ici là ; le jour, ou trop près du lever : de la
+## tombée de la nuit suivante au lever.
 static func window(lit_time: float) -> PackedFloat64Array:
 	var day0 := floorf(lit_time)
 	var p := lit_time - day0
 	var nightfall := DayCycle.nightfall_phase()
 	if p < WS.DAWN_PHASE:
-		return PackedFloat64Array([lit_time, day0 + WS.DAWN_PHASE])
+		if day0 + WS.DAWN_PHASE - lit_time >= WS.AURORA_MIN_NIGHT:
+			return PackedFloat64Array([lit_time, day0 + WS.DAWN_PHASE])
+		return PackedFloat64Array([day0 + nightfall, day0 + 1.0 + WS.DAWN_PHASE])
 	if p >= nightfall:
-		return PackedFloat64Array([lit_time, day0 + 1.0 + WS.DAWN_PHASE])
+		if day0 + 1.0 + WS.DAWN_PHASE - lit_time >= WS.AURORA_MIN_NIGHT:
+			return PackedFloat64Array([lit_time, day0 + 1.0 + WS.DAWN_PHASE])
+		return PackedFloat64Array([day0 + 1.0 + nightfall, day0 + 2.0 + WS.DAWN_PHASE])
 	return PackedFloat64Array([day0 + nightfall, day0 + 1.0 + WS.DAWN_PHASE])
 
 

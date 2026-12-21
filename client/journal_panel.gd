@@ -75,7 +75,7 @@ const GROUP_ELSEWHERE := "Ailleurs"
 const NO_STONES_TEXT := "Pas de pierres de chemin dans ce monde."
 ## La Pierre-Mère embrasée (étape 7) : l'épilogue (étape « La Pierre-Mère »
 ## du carnet), ou la ligne de qui est venu après ; le bouton de l'aurore
-## (Entrée aussi).
+## (la touche Entrée aussi, jamais Espace : c'est le saut).
 const EPILOGUE_TITLE := "Épilogue"
 const MOTHER_BEFORE_TEXT := "Elle brûlait déjà à ton arrivée."
 const AURORA_BUTTON_TEXT := "Revoir l'aurore"
@@ -328,10 +328,21 @@ func _input(event: InputEvent) -> void:
 		scroll_detail(-1)
 	elif event.is_action_pressed("ui_page_down", true):
 		scroll_detail(1)
-	elif event.is_action_pressed("ui_accept") and _aurora_button != null:
+	elif is_enter_key(event) and _aurora_button != null:
 		aurora_requested.emit()
 	if handled:
 		get_viewport().set_input_as_handled()
+
+
+## Vrai pour la touche Entrée (ou celle du pavé numérique) pressée. Pas
+## l'action ui_accept : elle comprend Espace, le saut, qu'on presse par
+## réflexe en ouvrant le carnet.
+static func is_enter_key(event: InputEvent) -> bool:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo:
+		return false
+	var code := k.keycode if k.keycode != KEY_NONE else k.physical_keycode
+	return code == KEY_ENTER or code == KEY_KP_ENTER
 
 
 ## ↑ ↓ : entrée précédente ou suivante ; sur Voyages (pas d'entrées), la
@@ -402,6 +413,8 @@ static func _group_entries(cat: String, keys: Array[String], j: Journal, group: 
 
 ## Onglet Pierres : [{group, cat, key, noted, order, day, hint?}] —
 ## - la Pierre-Mère (notée, ou au crayon si le monde a des pierres) ;
+##   embrasée, elle est à l'encre pour tous, même sans l'avoir approchée
+##   (sa page porte l'épilogue et « Revoir l'aurore ») ;
 ## - les pierres de chemin du carnet, par contrée (terrestres dans l'ordre
 ##   de WS.JOURNAL_LAND_REGIONS, puis îlots, cimes, les autres, et celles
 ##   que la liste reçue ne connaît pas en dernier), puis par jour ; une
@@ -418,8 +431,11 @@ static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
 	var cat := Journal.PIERRES
 	var world := ws != null and ws.has_any()
 	var noted_mother := j != null and j.has(cat, WS.MOTHER_KEY)
+	var lit_mother := ws != null and ws.mother != null and ws.mother.lit
 	if noted_mother or (world and ws.mother != null):
-		out.append(_entry("", cat, WS.MOTHER_KEY, j, 0))
+		var e := _entry("", cat, WS.MOTHER_KEY, j, 0)
+		e["noted"] = e["noted"] or lit_mother
+		out.append(e)
 	# Pierres vues, rangées par contrée.
 	var by_region := {}
 	if j != null:
@@ -1119,9 +1135,22 @@ func _build_numbers(j: Journal) -> void:
 	_detail.add_child(_label(STAMPS_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
 	var stamps := VBoxContainer.new()
 	stamps.add_theme_constant_override("separation", STAMP_GAP)
-	for key in CarnetContent.keys_of(Journal.ETAPES):
+	for key in stamp_keys(j, waystones):
 		stamps.add_child(_stamp_cell(j, key))
 	_detail.add_child(stamps)
+
+
+## Étapes dont Voyages montre le tampon : toutes celles des données, sauf
+## « La Pierre-Mère » pour qui ne l'a pas alors qu'elle brûle déjà (venu
+## après : ce tampon lui est impossible, son indice au futur mentirait).
+static func stamp_keys(j: Journal, ws: Waystones) -> Array[String]:
+	var out: Array[String] = []
+	var burning := ws != null and ws.mother != null and ws.mother.lit
+	for key in CarnetContent.keys_of(Journal.ETAPES):
+		if key == Journal.MOTHER_LIT and burning and (j == null or not j.has(Journal.ETAPES, key)):
+			continue
+		out.append(key)
+	return out
 
 
 ## Un tampon (une ligne, toute la largeur de la page) : franchi, à l'encre

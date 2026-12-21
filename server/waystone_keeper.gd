@@ -882,15 +882,15 @@ func epilogue_entry(p: ServerPlayer, absent: bool) -> Dictionary:
 ## Un joueur vient d'entrer (GameServer._add_player, APRÈS world_info) : s'il
 ## était absent quand la Pierre-Mère s'est embrasée (absent_keys), il reçoit
 ## l'étape et l'épilogue « absent » (receive_journal_entry : « Pendant ton
-## absence… » chez lui), une seule fois (le carnet ne réécrit jamais une
-## entrée), sauvegardé tout de suite. Un joueur venu après, ou présent ce
-## soir-là, ne reçoit rien.
+## absence… » chez lui), datée du jour de l'embrasement, une seule fois (le
+## carnet ne réécrit jamais une entrée), sauvegardé tout de suite. Un joueur
+## venu après, ou présent ce soir-là, ne reçoit rien.
 func player_entered(p: ServerPlayer) -> void:
 	if not is_active():
 		return
 	var m := state.mother
 	if not m.lit or not m.absent_keys.has(p.key.validate_filename()):
 		return
-	if server.journal_keeper.note(p, Journal.ETAPES, Journal.MOTHER_LIT, epilogue_entry(p, true)):
+	if server.journal_keeper.note(p, Journal.ETAPES, Journal.MOTHER_LIT, epilogue_entry(p, true), true, m.lit_day):
 		server.save.store_player(p.key, p.to_dict())
 		print("[Serveur] « %s » apprend l'embrasement de la Pierre-Mère (absent le jour %d)" % [p.nickname, m.lit_day])

@@ -873,6 +873,11 @@ const AURORA_CURTAIN_STEP := 0.07
 ## Apparition au début de la nuit, effacement avant le lever (jours du monde :
 ## 0,02 jour, soit 24 s réelles).
 const AURORA_FADE := 0.02
+## Embrasée de nuit moins de AURORA_MIN_NIGHT jour avant le lever (0,1 jour,
+## soit 2 min réelles) : l'aurore attend la nuit suivante (quelques secondes
+## avant l'aube, elle passerait inaperçue, et la carte de l'aube la suivrait
+## aussitôt).
+const AURORA_MIN_NIGHT := 0.1
 ## Aspect (client/aurora.gdshader) : couleur du bas (vert-turquoise) et du
 ## haut (or), intensité, ondulation (vitesse, amplitude en radians), rais
 ## verticaux (nombre sur la largeur d'une voile, vitesse).

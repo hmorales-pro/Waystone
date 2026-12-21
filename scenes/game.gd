@@ -365,14 +365,15 @@ func receive_teleport(pos: Vector3) -> void:
 ## Nouvelle entrée de son carnet, notée par le serveur (au seul joueur) :
 ## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste et le carnet
 ## affiché se mettent à jour.
-## Un fragment gravé (jalon 9) se lit tout de suite, sur une carte de texte.
+## Un fragment gravé (jalon 9) se lit sur une carte de texte, tout de suite
+## ou après celle qui est affichée (jamais coupée).
 @rpc("authority", "call_local", "reliable")
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
 		hud.journal_updated()
 		if category == Journal.FRAGMENTS:
-			hud.show_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
+			hud.queue_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
 		elif category == Journal.ETAPES and key == Journal.MOTHER_LIT and entry.get(Journal.ENTRY_ABSENT) == true:
 			# Absent ce soir-là : il l'apprend à son retour, une fois (le
 			# serveur ne la note qu'une fois ; jamais tirée de world_info).

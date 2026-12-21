@@ -366,7 +366,8 @@ static func veteran_notice_due(j: Journal, ws: Waystones) -> bool:
 
 
 ## Une fois par session, WS.VETERAN_NOTICE_DELAY s après l'arrivée du
-## terrain : l'annonce aux anciens, en carte de texte, si elle est à faire.
+## terrain : l'annonce aux anciens, en carte de texte, si elle est à faire
+## (dans la file : elle ne coupe pas « Pendant ton absence… »).
 func _update_veteran_notice(delta: float, waiting: bool) -> void:
 	if veteran_notice_checked or waiting:
 		return
@@ -376,7 +377,7 @@ func _update_veteran_notice(delta: float, waiting: bool) -> void:
 	veteran_notice_checked = true
 	if veteran_notice_due(journal, waystones):
 		veteran_notice_shown = true
-		show_text_card(VETERAN_NOTICE_TITLE, KeyLabels.fill(VETERAN_NOTICE_TEXT))
+		queue_text_card(VETERAN_NOTICE_TITLE, KeyLabels.fill(VETERAN_NOTICE_TEXT))
 
 
 ## Texte de la notification du carnet pour les entrées `names`.
@@ -576,9 +577,12 @@ func _build_text_card() -> void:
 	_text_card.add_child(_text_body)
 
 
-## Carte de texte (fragment gravé, relecture d'une pierre, écoute de la
-## Pierre-Mère) : le titre, puis le texte ; apparaît, reste, s'efface
-## (WS.FRAGMENT_CARD_*), plus tôt dès le premier pas.
+## Carte de texte : le titre, puis le texte ; apparaît, reste, s'efface
+## (WS.FRAGMENT_CARD_*), plus tôt dès le premier pas. Tout de suite, en
+## coupant celle qui est affichée : seulement ce que le joueur vient de
+## demander (relire une pierre, écouter la Pierre-Mère, touche E) ; ce qui
+## arrive de lui-même (fragment lu, embrasement, absence, annonce aux
+## anciens) passe par queue_text_card.
 func show_text_card(title: String, text: String) -> void:
 	print("[HUD] %s — %s" % [title, text])
 	text_cards_shown += 1

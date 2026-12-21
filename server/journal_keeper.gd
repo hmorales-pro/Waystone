@@ -134,11 +134,16 @@ func _has_other_player(p: ServerPlayer) -> bool:
 ## Note `key` dans la catégorie `cat` du carnet de `p` (jour du monde,
 ## champs de `extra`). Nouvelle : réclamée comme découverte du monde (la
 ## première est annoncée à tous), puis envoyée au joueur (sauf `send` faux :
-## elle lui arrivera avec world_info). Vrai si elle est nouvelle.
-func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, send := true) -> bool:
+## elle lui arrivera avec world_info). Vrai si elle est nouvelle. `on_day` :
+## jour à inscrire s'il est passé (> 0), sinon aujourd'hui (l'étape « La
+## Pierre-Mère » d'un absent porte le jour de l'embrasement, pas celui de
+## son retour : tampon, journal daté et épilogue disent le même jour).
+func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, send := true, on_day := 0) -> bool:
 	if p.journal.has(cat, key):
 		return false
 	var day := _day()
+	if on_day > 0:
+		day = mini(on_day, day)
 	var entry := extra.duplicate(true)
 	entry[Journal.ENTRY_DAY] = day
 	if not p.journal.note(cat, key, entry):

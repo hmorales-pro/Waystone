@@ -1887,6 +1887,12 @@ func _test_mother_pure() -> void:
 	var dawn_lit := 3.1
 	check(Aurora.visible_at(3.2, dawn_lit) and not Aurora.visible_at(3.0 + nf, dawn_lit) and Aurora.dawn_day(dawn_lit) == 4,
 		"embrasée avant le lever : jusqu'à ce lever-là")
+	var just_lit := 3.0 + WS.DAWN_PHASE - WS.AURORA_MIN_NIGHT - 0.001
+	var late_lit := 3.0 + WS.DAWN_PHASE - WS.AURORA_MIN_NIGHT / 2.0
+	check(Aurora.visible_at(just_lit, just_lit) and Aurora.dawn_day(just_lit) == 4
+		and not Aurora.visible_at(late_lit, late_lit) and not Aurora.visible_at(3.0 + WS.DAWN_PHASE - 0.001, late_lit)
+		and Aurora.visible_at(3.0 + nf, late_lit) and Aurora.visible_at(4.2, late_lit) and Aurora.dawn_day(late_lit) == 5
+		and Aurora.strength(4.0, late_lit) == 1.0, "embrasée moins de %s jour avant le lever : la nuit suivante" % WS.AURORA_MIN_NIGHT)
 	check(Aurora.strength(day_lit, day_lit) == 0.0 and Aurora.strength(3.0 + nf, day_lit) == 0.0
 		and is_equal_approx(Aurora.strength(3.0 + nf + WS.AURORA_FADE / 2.0, day_lit), 0.5)
 		and Aurora.strength(3.95, day_lit) == 1.0 and Aurora.strength(4.0 + WS.DAWN_PHASE, day_lit) == 0.0,
@@ -1943,6 +1949,60 @@ func _test_mother_pure() -> void:
 		"présent ou absent ce soir-là : pas cette ligne")
 	check(JournalPanel.entry_text(Journal.PIERRES, WS.MOTHER_KEY, ws).contains("brûle")
 		and JournalPanel.entry_text(Journal.PIERRES, WS.MOTHER_KEY, Waystones.new()).contains("dort"), "texte de la Mère : endormie, embrasée")
+	# Embrasée, la Mère est à l'encre même pour qui ne l'a jamais approchée
+	# (absent revenu ailleurs, venu après) ; endormie, au crayon.
+	var far := Journal.new()
+	var mother_row: Dictionary = JournalPanel.stone_entries(far, ws)[0]
+	check(mother_row["key"] == WS.MOTHER_KEY and mother_row["noted"] and mother_row["day"] == 0,
+		"embrasée, jamais approchée : à l'encre")
+	var asleep_row: Dictionary = JournalPanel.stone_entries(far, Waystones.from_network(
+		{"stones": [], "mother": {"pos": Vector3i(100, 70, 100)}}))[0]
+	check(asleep_row["key"] == WS.MOTHER_KEY and not asleep_row["noted"], "endormie, jamais approchée : au crayon")
+	# Le tampon « La Pierre-Mère » : caché à qui ne peut plus l'avoir (venu
+	# après) ; montré à qui l'a, et tant qu'elle dort.
+	var all_stamps := CarnetContent.keys_of(Journal.ETAPES)
+	check(JournalPanel.stamp_keys(far, ws).size() == all_stamps.size() - 1 and not JournalPanel.stamp_keys(far, ws).has(Journal.MOTHER_LIT)
+		and JournalPanel.stamp_keys(j, ws) == all_stamps and JournalPanel.stamp_keys(far, Waystones.new()) == all_stamps
+		and JournalPanel.stamp_keys(null, null) == all_stamps, "venu après : pas de tampon « La Pierre-Mère » impossible")
+	# Inès, absente ce soir-là, revenue sans approcher la Mère : sa page à
+	# l'encre, l'épilogue et le bouton ; Espace (le saut) ne lance rien,
+	# Entrée oui.
+	var ines := Journal.new()
+	ines.note(Journal.ETAPES, Journal.MOTHER_LIT, entry)
+	var panel := JournalPanel.new()
+	root.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	panel.size = Vector2(1280, 720)
+	panel.setup(ines, Discoveries.new(), func() -> bool: return false, Vector3(100, 70, 100), "Inès")
+	panel.waystones = ws
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.STONES)
+	var page := "\n".join(panel.get_detail_texts())
+	check(panel.selected_key() == WS.MOTHER_KEY and page.contains(JournalPanel.EPILOGUE_TITLE) and page.contains("Tu n'étais pas là")
+		and page.contains(JournalPanel.AURORA_BUTTON_TEXT) and panel.aurora_button() != null and not page.contains("Page encore blanche")
+		and not page.contains(JournalPanel.MOTHER_BEFORE_TEXT), "absente, jamais approchée : l'épilogue et le bouton (%s)" % page)
+	var asked := [0]
+	panel.aurora_requested.connect(func() -> void: asked[0] += 1)
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	space.physical_keycode = KEY_SPACE
+	space.pressed = true
+	check(InputMap.event_is_action(space, "ui_accept") and not JournalPanel.is_enter_key(space), "Espace est ui_accept, pas Entrée")
+	panel._input(space)
+	check(asked[0] == 0, "Espace (le saut) : pas d'aurore")
+	for code: Key in [KEY_ENTER, KEY_KP_ENTER]:
+		var enter := InputEventKey.new()
+		enter.physical_keycode = code
+		enter.pressed = true
+		panel._input(enter)
+	check(asked[0] == 2, "Entrée, Entrée du pavé : revoir l'aurore (%d)" % asked[0])
+	panel.journal = far
+	panel.select_tab(JournalPanel.Tab.TRAVELS)
+	var travels := "\n".join(panel.get_detail_texts())
+	check(not travels.contains(CarnetContent.hint_of(Journal.ETAPES, Journal.MOTHER_LIT))
+		and not travels.contains(CarnetContent.name_of(Journal.ETAPES, Journal.MOTHER_LIT)), "Voyages, venu après : pas ce tampon")
+	panel.close_journal()
+	panel.free()
 
 
 ## Modifications : y en a-t-il près d'un point (pose dans un monde existant),
@@ -2730,11 +2790,14 @@ func _test_waystones_mother_server() -> void:
 	k.relight(later, tom)
 	check(not later.is_empty() and (k.state.stones[later] as Waystones.Stone).lit and fired[0] == 1 and m.lit_day == 4
 		and m.lit_time == 3.5, "rallumer après : la pierre brûle, la Mère reste comme elle est")
-	# L'absente revient : l'étape et son épilogue « absent », une seule fois,
-	# sauvegardés tout de suite ; un joueur venu après : rien.
+	# L'absente revient (jour 6) : l'étape et son épilogue « absent », datée
+	# du jour de l'embrasement (4 : tampon, journal daté et épilogue disent
+	# le même jour), une seule fois, sauvegardés tout de suite ; un joueur
+	# venu après : rien.
 	k.player_entered(ines)
 	var e := ines.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
-	check(e.get(Journal.ENTRY_ABSENT) == true and e.get(Journal.ENTRY_LIT_DAY) == 4 and Journal.entry_day(e) == 6
+	check(DayCycle.day_number(server.world_time) == 6 and e.get(Journal.ENTRY_ABSENT) == true
+		and e.get(Journal.ENTRY_LIT_DAY) == 4 and Journal.entry_day(e) == 4
 		and e.get(Journal.ENTRY_PARTICIPANTS) == ["Tom", "Léa"] and (e.get(Journal.ENTRY_REGIONS) as Array).size() >= 5
 		and e.get(Journal.ENTRY_LIT_COUNT) == k.state.lit_count(), "l'absente apprend l'embrasement : %s" % e)
 	check(FileAccess.get_file_as_string(WorldSave.world_dir(TEST_WORLD).path_join(WorldSave.player_file(ines.key)))
@@ -11723,6 +11786,8 @@ func _test_solo_mother() -> void:
 	_ws_store_file(JSON.stringify(ws_data))
 	var pd: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(host_file))
 	(pd["journal"]["entries"][Journal.ETAPES] as Dictionary).erase(Journal.MOTHER_LIT)
+	# (Et la Mère jamais approchée : sa page reste à l'encre, épilogue compris.)
+	(pd["journal"]["entries"][Journal.PIERRES] as Dictionary).erase(WS.MOTHER_KEY)
 	var pf := FileAccess.open(host_file, FileAccess.WRITE)
 	pf.store_string(JSON.stringify(pd))
 	pf.close()
@@ -11742,6 +11807,20 @@ func _test_solo_mother() -> void:
 	var back: Dictionary = _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
 	check(back.get(Journal.ENTRY_ABSENT) == true and back.get(Journal.ENTRY_LIT_DAY) == lit_day
 		and JournalPanel.epilogue_of(_game.journal).contains("Tu n'étais pas là"), "l'épilogue « absent » au carnet")
+	check(Journal.entry_day(back) == lit_day and DayCycle.day_number(_game.server.world_time) > lit_day,
+		"revenu le jour %d : l'étape datée du jour de l'embrasement (%d), comme l'épilogue"
+		% [DayCycle.day_number(_game.server.world_time), Journal.entry_day(back)])
+	# Pas coupée : l'annonce aux anciens attend la fin de « Pendant ton absence… ».
+	hud.queue_text_card(Hud.VETERAN_NOTICE_TITLE, "…")
+	await _frames(3)
+	check(hud.text_card().size() == 2 and hud.text_card()[1] == absent_text and hud.queued_text_cards().size() == 1,
+		"une carte venue ensuite attend son tour")
+	hud._text_queue.clear()
+	detail = await _open_mother_page()
+	check(detail.contains(JournalPanel.EPILOGUE_TITLE) and detail.contains("Tu n'étais pas là")
+		and detail.contains(JournalPanel.AURORA_BUTTON_TEXT) and not detail.contains("Page encore blanche"),
+		"sa page de la Mère : l'épilogue « absent » et le bouton")
+	hud.journal_panel.close_journal()
 	_stop_game()
 	await process_frame
 	await _start_game()
@@ -11763,11 +11842,12 @@ func _test_solo_mother() -> void:
 	var sp3: ServerPlayer = _game.server.get_player(me)
 	check(sp3 != null and sp3.nickname == "Nouvelle" and not sp3.journal.has(Journal.ETAPES, Journal.MOTHER_LIT)
 		and not _game.journal.has(Journal.ETAPES, Journal.MOTHER_LIT), "venue après : pas d'étape")
-	_game.server.journal_keeper.note(sp3, Journal.PIERRES, WS.MOTHER_KEY)
-	await _frames(2)
+	check(not JournalPanel.stamp_keys(_game.journal, _game.waystones).has(Journal.MOTHER_LIT), "venue après : pas ce tampon")
+	# (Approchée ou non : la page est à l'encre.)
 	detail = await _open_mother_page()
 	check(detail.contains(JournalPanel.MOTHER_BEFORE_TEXT) and detail.contains(JournalPanel.AURORA_BUTTON_TEXT)
-		and not detail.contains(JournalPanel.EPILOGUE_TITLE), "venue après : « %s » et le bouton" % JournalPanel.MOTHER_BEFORE_TEXT)
+		and not detail.contains(JournalPanel.EPILOGUE_TITLE) and not detail.contains("Page encore blanche"),
+		"venue après : « %s » et le bouton" % JournalPanel.MOTHER_BEFORE_TEXT)
 	hud.journal_panel.close_journal()
 	_session._nickname = nick
 
