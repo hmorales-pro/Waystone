@@ -1222,12 +1222,16 @@ const THIRD_PERSON_MARGIN := 0.25
 ## En dessous de ce recul (blocs), la caméra est trop près : la tête du
 ## Passeur se cache (elle boucherait la vue).
 const THIRD_PERSON_MIN_DISTANCE := 0.8
-## Caméra poussée par un mur : le Passeur s'efface en fondu quand la caméra
-## s'approche de son corps (distance au segment des pieds à l'œil, blocs) :
-## opaque à THIRD_PERSON_FADE_START, effacé (son ombre reste) à
-## THIRD_PERSON_FADE_END.
-const THIRD_PERSON_FADE_START := 2.2
-const THIRD_PERSON_FADE_END := 1.0
+## Caméra poussée par un mur : le Passeur s'efface (son ombre reste) selon
+## la place qu'il prend à l'écran (CameraRig.avatar_fade) : effacé dès qu'il
+## toucherait la barre de blocs ou dépasserait THIRD_PERSON_FADE_HEIGHT de
+## la hauteur de l'écran ; le fondu commence à THIRD_PERSON_FADE_FROM du
+## chemin entre le cadrage libre (opaque) et ces limites.
+const THIRD_PERSON_FADE_HEIGHT := 0.45
+const THIRD_PERSON_FADE_FROM := 0.5
+## Un coin du corps à moins de cette profondeur devant la caméra (blocs) :
+## le Passeur couvrirait tout l'écran.
+const THIRD_PERSON_NEAR_BODY := 0.05
 ## Vitesse (blocs/s) à laquelle la caméra repart en arrière une fois le mur
 ## passé (elle se rapproche, elle, tout de suite).
 const THIRD_PERSON_RETURN_SPEED := 4.0

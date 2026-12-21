@@ -1864,6 +1864,18 @@ func _test_fp_arms_pose() -> void:
 		"à l'ombre : le matériau le sait")
 	arms.set_light(Vector3.UP, 1.0, 1.0, 0.1)
 	check(is_equal_approx(arms.light_state()["sun"], 0.1), "retour au soleil en fondu")
+	# Lumière inchangée : rien n'est renvoyé aux matériaux (pas à chaque image).
+	arms.set_light(Vector3.UP, 1.0, 1.0)
+	mat.set_shader_parameter("sun_visibility", -1.0)
+	arms.set_light(Vector3.UP, 1.0, 1.0)
+	arms.set_light(Vector3.UP.rotated(Vector3.RIGHT, 0.001), 1.0, 1.0)
+	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), -1.0), "même lumière : matériaux inchangés")
+	arms.set_light(Vector3.UP, 0.5, 1.0)
+	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), 0.5), "lumière changée : renvoyée")
+	mat.set_shader_parameter("sun_visibility", -1.0)
+	arms._show_held(arms.held)
+	arms.set_light(Vector3.UP, 0.5, 1.0)
+	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), 0.5), "bloc tenu changé : lumière renvoyée")
 	# Ancien style (ou verre) : la couleur s'assombrit à l'ombre.
 	var classic := StandardMaterial3D.new()
 	classic.albedo_color = Color(0.8, 0.6, 0.4)
@@ -1939,20 +1951,51 @@ func _test_third_person_framing() -> void:
 				var r := CameraRig.avatar_screen_rect(deg_to_rad(deg), helm, view, WS.FP_VIEW_FOV)
 				var c := r.get_center()
 				var fine := r.end.y < bar.position.y and c.x > view.x / 3.0 and c.x < view.x * 2.0 / 3.0 \
-					and c.y > view.y * 0.45 and c.y < view.y * 0.8 and r.position.y > 0.0
+					and c.y > view.y * 0.45 and c.y < view.y * 0.8 and r.position.y > 0.0 \
+					and CameraRig.avatar_fade(r, r, view) == 0.0
 				if not fine:
 					worst = "%d° : %s" % [deg, r]
 				ok = ok and fine
-			check(ok, "%dx%d%s : le Passeur au milieu, en bas, au-dessus de la barre %s"
+			check(ok, "%dx%d%s : le Passeur au milieu, en bas, au-dessus de la barre, opaque %s"
 				% [view.x, view.y, " (barre)" if helm else "", worst])
-	# Caméra poussée contre lui par un mur : il s'efface (son ombre reste).
-	var feet := Vector3(0, 10, 0)
-	var eye := feet + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
-	check(CameraRig.avatar_fade(eye + Vector3(0.7, 0, WS.THIRD_PERSON_DISTANCE), feet, eye) == 0.0, "recul entier : opaque")
-	check(CameraRig.avatar_fade(eye + Vector3(0, 0, WS.THIRD_PERSON_FADE_END * 0.9), feet, eye) == 1.0, "tout près : effacé")
-	var mid := CameraRig.avatar_fade(eye + Vector3(0, 0, (WS.THIRD_PERSON_FADE_START + WS.THIRD_PERSON_FADE_END) * 0.5),
-		feet, eye)
-	check(mid > 0.2 and mid < 0.8, "entre les deux : fondu (%.2f)" % mid)
+	# Caméra poussée contre lui par un mur (de THIRD_PERSON_MIN_DISTANCE au
+	# recul entier) : il s'efface avant de toucher la barre de blocs ou de
+	# dépasser THIRD_PERSON_FADE_HEIGHT de l'écran, en fondu, de plus en plus
+	# à mesure que la caméra s'approche (son ombre reste).
+	var faded_ok := true
+	var monotone := true
+	var gradual := false
+	var faded_worst := ""
+	for view: Vector2 in [Vector2(1280, 720), Vector2(960, 720), Vector2(1680, 720), Vector2(854, 480)]:
+		var bar := Hud.hotbar_rect(view)
+		for helm: bool in [false, true]:
+			var full := WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE
+			for deg: float in [-60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0]:
+				var free := CameraRig.avatar_screen_rect(deg_to_rad(deg), helm, view, WS.FP_VIEW_FOV)
+				var last := 1.0
+				var steps := 60
+				for i in steps + 1:
+					var d := lerpf(WS.THIRD_PERSON_MIN_DISTANCE, full, float(i) / steps)
+					var r := CameraRig.body_screen_rect(CameraRig.free_camera(deg_to_rad(deg), helm, d),
+						Transform3D.IDENTITY, view, WS.FP_VIEW_FOV)
+					var f := CameraRig.avatar_fade(r, free, view)
+					if f < 1.0 and (r.intersects(bar) or r.size.y > WS.THIRD_PERSON_FADE_HEIGHT * view.y):
+						faded_ok = false
+						faded_worst = "%dx%d%s %d° recul %.2f : %s, fondu %.2f" % [view.x, view.y,
+							" (barre)" if helm else "", deg, d, r, f]
+					monotone = monotone and f <= last + 0.0001
+					gradual = gradual or (f > 0.1 and f < 0.9)
+					last = f
+				monotone = monotone and last == 0.0
+	check(faded_ok, "caméra poussée par un mur : le Passeur effacé avant de couvrir la barre ou l'écran %s"
+		% faded_worst)
+	check(monotone, "effacé de plus en plus à mesure que la caméra s'approche, opaque au recul entier")
+	check(gradual, "en fondu (pas d'un coup)")
+	var view_1 := Vector2(1280, 720)
+	var inside := CameraRig.body_screen_rect(Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)), Transform3D.IDENTITY,
+		view_1, WS.FP_VIEW_FOV)
+	check(CameraRig.avatar_fade(inside, CameraRig.avatar_screen_rect(0.0, false, view_1, WS.FP_VIEW_FOV), view_1)
+		== 1.0, "caméra dans le corps : effacé")
 	var p := Passeur.new()
 	p.setup(Appearance.from_nickname("Yuki"))
 	p.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)

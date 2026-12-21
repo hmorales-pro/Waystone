@@ -117,6 +117,18 @@ const FP_PALM := Vector3(0.075, 0.032, 0.07)
 const FP_FINGER_LENGTHS: Array[float] = [0.022, 0.028, 0.03, 0.027]
 const FP_FINGER_TIP := 0.032
 const FP_THUMB_LENGTH := 0.04
+## Main qui tient un bloc (repère de la main, voir first_person_parts) : le
+## bloc s'y pose penché (FirstPersonArms : de trois quarts face à l'œil), son
+## arête basse du fond juste au bout des premières phalanges. Les secondes
+## phalanges remontent le long de sa face du fond (inclinaison de
+## FP_HOLD_CURL, rad, depuis l'axe des doigts vers la paume) et en dépassent
+## l'arête basse : on les voit à gauche du bloc. Le pouce se dresse le long de
+## son flanc (direction FP_HOLD_THUMB_DIR, puis la dernière phalange se
+## recourbe vers le bloc selon FP_HOLD_THUMB_TIP_DIR) : on le voit à droite
+## du bloc, la peau se lit ainsi des deux côtés du cube.
+const FP_HOLD_CURL := 1.0
+const FP_HOLD_THUMB_DIR := Vector3(-0.18, 0.9, -0.3)
+const FP_HOLD_THUMB_TIP_DIR := Vector3(-0.6, 0.6, -0.5)
 
 ## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
 ## qui l'utilisent (cache_key). Les blocs tenus (au plus un par bloc posable,
@@ -244,8 +256,9 @@ static func _build_first_person(a: Dictionary) -> Dictionary:
 
 ## Main droite en vue subjective (voir first_person_parts) : poignet, paume,
 ## quatre doigts à deux phalanges et le pouce, en pavés à facettes. `hold` :
-## doigts tendus puis relevés devant le bloc posé sur la paume, pouce dressé
-## contre son flanc ; sinon doigts repliés vers la paume (main au repos).
+## bloc posé sur la paume, doigts recourbés par-dessus son arête basse du
+## fond, pouce dressé contre son flanc (FP_HOLD_CURL, FP_HOLD_THUMB_DIR) ;
+## sinon doigts repliés vers la paume (main au repos).
 static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 	var st := _begin()
 	var palm_side := skin.lightened(0.04)
@@ -266,9 +279,11 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 		var tip := Vector3(finger * 0.84, FP_FINGER_TIP, seg.y)
 		var tip_z := -FP_PALM.z - reach - seg.y * 0.5
 		if hold:
-			# Relevé devant le bloc (vers +Y, la paume).
-			_box(st, Vector3(x, FP_FINGER_TIP * 0.5 - seg.y * 0.5, tip_z), tip, tone, tone.lightened(0.03),
-				tone.darkened(LOW_SHADE))
+			# Recourbé par-dessus l'arête basse du fond du bloc, le long de
+			# sa face du fond (vers +Y, la paume, et -Z).
+			var curl := Transform3D(Basis(Vector3.RIGHT, FP_HOLD_CURL), Vector3(x, 0.0, -FP_PALM.z - reach))
+			_box(st, Vector3(0.0, 0.0, -FP_FINGER_TIP * 0.5), Vector3(tip.x, seg.y, FP_FINGER_TIP), tone,
+				tone.lightened(0.03), tone.darkened(LOW_SHADE), curl)
 		else:
 			# Replié vers la paume (+Y) : un poing lâche.
 			_box(st, Vector3(x, FP_FINGER_TIP * 0.5 - seg.y * 0.5, tip_z + seg.y), tip, tone, tone,
@@ -278,12 +293,27 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 	var thumb := Vector3(finger * 1.1, FP_PALM.y * t * 0.85, FP_THUMB_LENGTH)
 	_box(st, Vector3(w * 0.5 + thumb.x * 0.3, FP_PALM.y * 0.2, -FP_PALM.z * 0.3), thumb, palm_side, back, under)
 	if hold:
-		_box(st, Vector3(w * 0.5 + thumb.x * 0.45, FP_FINGER_TIP * 0.6, -FP_PALM.z * 0.3 - FP_THUMB_LENGTH * 0.35),
-			Vector3(thumb.x * 0.9, FP_FINGER_TIP * 1.1, thumb.y), back, back, under)
+		# Dressé le long du flanc du bloc, la dernière phalange recourbée
+		# vers lui (deux pavés orientés : leur longueur suit -Z).
+		var root := Vector3(w * 0.5 + thumb.x * 0.2, FP_PALM.y * 0.3, FP_PALM.z * 0.12)
+		var up := _along(FP_HOLD_THUMB_DIR, root)
+		_box(st, Vector3(0.0, 0.0, -FP_THUMB_LENGTH * 0.5), Vector3(thumb.x * 0.9, thumb.y * 0.8, FP_THUMB_LENGTH),
+			back, palm_side, under, up)
+		var tip_root := up * Vector3(0.0, 0.0, -FP_THUMB_LENGTH)
+		_box(st, Vector3(0.0, 0.0, -FP_FINGER_TIP * 0.4), Vector3(thumb.x * 0.8, thumb.y * 0.7, FP_FINGER_TIP * 0.8),
+			back, palm_side, under, _along(FP_HOLD_THUMB_TIP_DIR, tip_root))
 	else:
 		_box(st, Vector3(w * 0.25, FP_PALM.y * 0.9, -FP_PALM.z - thumb.y * 0.5),
 			Vector3(thumb.x * 1.2, thumb.y, thumb.x), back, back, under)
 	return st.commit()
+
+
+## Repère d'un pavé dont la longueur (-Z) suit `dir`, posé en `origin` ; sa
+## largeur (+X) reste à l'horizontale.
+static func _along(dir: Vector3, origin: Vector3) -> Transform3D:
+	var z := -dir.normalized()
+	var x := Vector3.UP.cross(z).normalized() if absf(z.y) < 0.99 else Vector3.RIGHT
+	return Transform3D(Basis(x, z.cross(x), z), origin)
 
 
 ## Matériau partagé de toutes les pièces : couleurs des sommets, mat.

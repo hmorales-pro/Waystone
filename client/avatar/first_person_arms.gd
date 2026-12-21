@@ -88,6 +88,9 @@ const HELD_VIEW_PITCH := 0.45
 const HELD_VIEW_YAW := PI / 4.0
 ## Allure lissée (par seconde) : balancement et nage qui s'installent.
 const BLEND := 8.0
+## Lumière reçue : la direction du soleil n'est renvoyée aux matériaux que si
+## elle a tourné de plus que cela (produit scalaire avec la dernière envoyée).
+const LIGHT_DIRECTION_DOT := 0.99999
 
 var appearance := {}
 ## Bloc affiché dans la main (Blocks.AIR : main vide).
@@ -117,6 +120,10 @@ var _swim := 0.0
 var _sun := 1.0
 var _sky := 1.0
 var _sun_direction := Vector3.UP
+## Matériaux du bras et du bloc tenu (refaits avec le bloc tenu) et lumière
+## qui leur a été envoyée en dernier ({} : à envoyer).
+var _mats: Array[Material] = []
+var _sent_light := {}
 var _bob := {}
 ## Focale et taille de l'écran de la dernière mise en place (layout).
 var _layout_fov := 0.0
@@ -168,6 +175,7 @@ func _init() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for mi: MeshInstance3D in [_fore, _hand_mesh]:
 		mi.material_override = _material
+	_collect_materials()
 	apply_layout(WS.FP_VIEW_FOV, Vector2(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height")))
 	_apply_pose(pose(0, 1.0, {}))
@@ -291,6 +299,16 @@ func _show_held(id: int) -> void:
 		_hand_mesh.mesh = _fp_parts["hand_hold" if id != Blocks.AIR else "hand_rest"]
 	if id != Blocks.AIR:
 		_held.mesh = held_block_mesh(id)
+	_collect_materials()
+
+
+## Matériaux du bras et du bloc tenu ; la lumière leur sera renvoyée.
+func _collect_materials() -> void:
+	_mats = [_material]
+	if _held.mesh != null:
+		for s in _held.mesh.get_surface_count():
+			_mats.append(_held.mesh.surface_get_material(s))
+	_sent_light = {}
 
 
 # --- Gestes et mouvement ----------------------------------------------------------
@@ -347,16 +365,18 @@ func update_motion(delta: float, m: Dictionary) -> void:
 
 ## Lumière reçue : direction du soleil (monde), soleil visible (0 à 1) et
 ## ambiance du ciel (0 à 1) visées, rejointes d'au plus `step` (1 : tout de
-## suite). Réglée sur le matériau du bras et ceux du bloc tenu.
+## suite). Réglée sur le matériau du bras et ceux du bloc tenu, seulement
+## si elle a changé depuis le dernier envoi (ou si le bloc tenu a changé).
 func set_light(sun_direction: Vector3, sun: float, sky: float, step: float = 1.0) -> void:
 	_sun_direction = sun_direction.normalized() if sun_direction.length_squared() > 0.0 else Vector3.UP
 	_sun = move_toward(_sun, sun, step)
 	_sky = move_toward(_sky, sky, step)
-	var mats: Array[Material] = [_material]
-	if _held.mesh != null:
-		for s in _held.mesh.get_surface_count():
-			mats.append(_held.mesh.surface_get_material(s))
-	for mat in mats:
+	if not _sent_light.is_empty() and is_equal_approx(_sent_light["sun"], _sun) \
+			and is_equal_approx(_sent_light["sky"], _sky) \
+			and (_sent_light["sun_direction"] as Vector3).dot(_sun_direction) >= LIGHT_DIRECTION_DOT:
+		return
+	_sent_light = {"sun": _sun, "sky": _sky, "sun_direction": _sun_direction}
+	for mat in _mats:
 		if mat is ShaderMaterial:
 			var sm := mat as ShaderMaterial
 			sm.set_shader_parameter("sun_direction", _sun_direction)
@@ -567,8 +587,4 @@ func hand_unscaled_position() -> Vector3:
 
 ## Matériaux du bras et du bloc tenu (tests).
 func materials() -> Array[Material]:
-	var out: Array[Material] = [_material]
-	if _held.mesh != null:
-		for s in _held.mesh.get_surface_count():
-			out.append(_held.mesh.surface_get_material(s))
-	return out
+	return _mats.duplicate()

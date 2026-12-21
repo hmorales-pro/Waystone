@@ -254,8 +254,8 @@ func is_head_shown() -> bool:
 
 ## Effacement (0 : opaque, 1 : effacé, son ombre reste) : son propre
 ## Passeur, quand la caméra de la troisième personne est poussée contre lui
-## par un mur (CameraRig.avatar_fade). Fondu par la transparence de chaque
-## pièce.
+## par un mur, avant qu'il ne couvre la barre de blocs (CameraRig.avatar_fade).
+## Fondu par la transparence de chaque pièce.
 func set_fade(f: float) -> void:
 	f = clampf(f, 0.0, 1.0)
 	if is_equal_approx(f, _fade):

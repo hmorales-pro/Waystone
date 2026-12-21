@@ -220,9 +220,17 @@ func _update_avatar() -> void:
 		var too_close := not first and camera.global_position.distance_to(player.head.global_position) \
 			< WS.THIRD_PERSON_MIN_DISTANCE
 		player.avatar.set_head_shown(not too_close)
-		# Caméra poussée contre le corps par un mur : le Passeur s'efface.
-		player.avatar.set_fade(0.0 if first or mode == Mode.PHOTO
-			else avatar_fade(camera.global_position, player.global_position, player.head.global_position))
+		# Caméra poussée contre le corps par un mur : le Passeur s'efface
+		# avant de couvrir l'écran ou la barre de blocs.
+		var fade := 0.0
+		if not first and mode != Mode.PHOTO:
+			var view := camera.get_viewport().get_visible_rect().size
+			var pitch := asin(clampf(-camera.global_basis.z.normalized().y, -1.0, 1.0))
+			var helm := player.driving_raft != null and is_instance_valid(player.driving_raft)
+			fade = avatar_fade(body_screen_rect(camera.global_transform,
+				Transform3D(Basis(Vector3.UP, player.rotation.y), player.global_position), view, camera.fov),
+				avatar_screen_rect(pitch, helm, view, camera.fov), view)
+		player.avatar.set_fade(fade)
 	if player.arms != null:
 		player.arms.visible = first and arms_shown and not player.waiting_for_terrain \
 			and player.driving_raft == null
@@ -254,28 +262,34 @@ func _follow(delta: float) -> void:
 	camera.global_transform = Transform3D(look, pos)
 
 
-## Effacement du Passeur (0 : opaque, 1 : effacé) selon la distance de la
-## caméra `camera_pos` à son corps (segment des pieds `feet` à l'œil `eye`) :
-## fondu de WS.THIRD_PERSON_FADE_START à WS.THIRD_PERSON_FADE_END.
-static func avatar_fade(camera_pos: Vector3, feet: Vector3, eye: Vector3) -> float:
-	var d := camera_pos.distance_to(Geometry3D.get_closest_point_to_segment(camera_pos, feet, eye))
-	return clampf((WS.THIRD_PERSON_FADE_START - d) / (WS.THIRD_PERSON_FADE_START - WS.THIRD_PERSON_FADE_END),
-		0.0, 1.0)
+## Effacement du Passeur (0 : opaque, 1 : effacé, son ombre reste) selon la
+## place qu'il prend sur un écran de `view_size` pixels (`rect` :
+## body_screen_rect ; `free` : la même au cadrage libre, sans mur, pour ce
+## regard : avatar_screen_rect). Il est effacé dès qu'il toucherait la barre
+## de blocs (Hud.hotbar_rect) ou dépasserait WS.THIRD_PERSON_FADE_HEIGHT de
+## la hauteur de l'écran ; le fondu commence à WS.THIRD_PERSON_FADE_FROM du
+## chemin entre le cadrage libre (opaque) et ces limites, quelle que soit la
+## taille de l'écran.
+static func avatar_fade(rect: Rect2, free: Rect2, view_size: Vector2) -> float:
+	var limit_h := WS.THIRD_PERSON_FADE_HEIGHT * view_size.y
+	var by_height := (rect.size.y - free.size.y) / maxf(limit_h - free.size.y, 1.0)
+	var by_bar := 0.0
+	var bar := Hud.hotbar_rect(view_size)
+	if rect.position.x < bar.end.x and rect.end.x > bar.position.x:
+		by_bar = (rect.end.y - free.end.y) / maxf(bar.position.y - free.end.y, 1.0)
+	var u := maxf(by_height, by_bar)
+	return clampf((u - WS.THIRD_PERSON_FADE_FROM) / (1.0 - WS.THIRD_PERSON_FADE_FROM), 0.0, 1.0)
 
 
 ## Rectangle de l'écran (pixels, écran de `view_size`, focale `fov` en
 ## degrés) où se tient le Passeur (boîte des pieds au sommet de la tête,
-## largeur des épaules) en troisième personne, sans mur, pour un regard de
-## tangage `pitch` (rad, positif vers le haut) ; `helm` : à la barre (tests).
-static func avatar_screen_rect(pitch: float, helm: bool, view_size: Vector2, fov: float) -> Rect2:
-	var eye := Vector3(0.0, WS.PLAYER_EYE_HEIGHT, 0.0)
-	var look := Basis(Vector3.RIGHT, pitch)
-	var offset := WS.THIRD_PERSON_HELM_OFFSET if helm else WS.THIRD_PERSON_SHOULDER
-	var d := WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE
-	var cam := Transform3D(look, third_person_position(eye + offset, look, INF, -INF, d))
-	var inv := cam.affine_inverse()
+## largeur des épaules ; `body` : ses pieds et son cap) vu par une caméra
+## placée en `cam` (elle regarde vers -Z). Un coin derrière la caméra (ou
+## presque) : plus grand que l'écran.
+static func body_screen_rect(cam: Transform3D, body: Transform3D, view_size: Vector2, fov: float) -> Rect2:
+	var inv := cam.affine_inverse() * body
 	var t := tan(deg_to_rad(fov) * 0.5)
-	var aspect := view_size.x / view_size.y
+	var aspect := view_size.x / maxf(view_size.y, 1.0)
 	var lo := Vector2(INF, INF)
 	var hi := -lo
 	var half := WS.PLAYER_RADIUS
@@ -283,11 +297,31 @@ static func avatar_screen_rect(pitch: float, helm: bool, view_size: Vector2, fov
 		for y: float in [0.0, WS.PLAYER_HEIGHT]:
 			for z: float in [-half, half]:
 				var p := inv * Vector3(x, y, z)
+				if -p.z < WS.THIRD_PERSON_NEAR_BODY:
+					return Rect2(-view_size, view_size * 3.0)
 				var ndc := Vector2(p.x / (-p.z * t * aspect), p.y / (-p.z * t))
 				var px := Vector2((ndc.x + 1.0) * 0.5 * view_size.x, (1.0 - ndc.y) * 0.5 * view_size.y)
 				lo = lo.min(px)
 				hi = hi.max(px)
 	return Rect2(lo, hi - lo)
+
+
+## Caméra de troisième personne, sans mur, au recul `distance` (blocs ;
+## défaut : le recul entier), pour un regard de tangage `pitch` (rad,
+## positif vers le haut), le Passeur aux pieds à l'origine, de cap nul ;
+## `helm` : à la barre (tests).
+static func free_camera(pitch: float, helm: bool, distance := -1.0) -> Transform3D:
+	var eye := Vector3(0.0, WS.PLAYER_EYE_HEIGHT, 0.0)
+	var look := Basis(Vector3.RIGHT, pitch)
+	var offset := WS.THIRD_PERSON_HELM_OFFSET if helm else WS.THIRD_PERSON_SHOULDER
+	var d := distance if distance >= 0.0 else (WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE)
+	return Transform3D(look, third_person_position(eye + offset, look, INF, -INF, d))
+
+
+## Rectangle de l'écran où se tient le Passeur en troisième personne, sans
+## mur (free_camera ; body_screen_rect) (tests).
+static func avatar_screen_rect(pitch: float, helm: bool, view_size: Vector2, fov: float) -> Rect2:
+	return body_screen_rect(free_camera(pitch, helm), Transform3D.IDENTITY, view_size, fov)
 
 
 ## Recul permis (blocs) : `wanted`, ou moins si un bloc est touché à
