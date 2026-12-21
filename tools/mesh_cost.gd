@@ -12,6 +12,9 @@ extends SceneTree
 ##    des boules de feuillage, mesurées comme Godot au centre de chaque
 ##    MultiMesh), triangles qui projettent une ombre (SurfaceProps.update_shadows),
 ##    temps de calcul.
+## 3. Pierres de chemin (jalon 9) : triangles des habillages (menhir, Pierre-
+##    Mère et ses éclats) face à leur plafond, et des rayons (un prisme par
+##    pierre rallumée et la Mère, un seul appel de dessin).
 ## Les passes plein écran (arêtes, SSAO) coûtent par pixel : voir
 ## docs/plan_jalon7.md.
 
@@ -36,7 +39,21 @@ func _initialize() -> void:
 	var shape := WorldShape.new(_seed)
 	_measure_terrain(shape)
 	_measure_props(shape)
+	_measure_waystones()
 	quit()
+
+
+func _measure_waystones() -> void:
+	print("Pierres de chemin :")
+	var dresses := {PropMeshes.Kind.WAYSTONE_DRESS: WS.DRESS_WAYSTONE_TRIANGLES_MAX,
+		PropMeshes.Kind.MOTHER_DRESS: WS.DRESS_MOTHER_TRIANGLES_MAX}
+	for kind: int in dresses:
+		print("  habillage %s : %d triangles (plafond %d)" % [PropMeshes.Kind.find_key(kind),
+			PropMeshes.triangle_count(kind), dresses[kind]])
+	var prism := _triangles(WaystoneBeams.prism_mesh())
+	var beams := WS.WAYSTONE_TARGET + 1
+	print("  rayons : %d triangles par prisme, au plus %d rayons (%d triangles), 1 appel de dessin" % [
+		prism, beams, prism * beams])
 
 
 func _measure_terrain(shape: WorldShape) -> void:

@@ -11,8 +11,16 @@ extends RefCounted
 ##   tournées vers le haut, teinte des grandes taches), 0 pour le bois des
 ##   troncs (vraies normales, couleur gardée : brun chaud de jour comme de nuit).
 ## Origine du maillage : au ras du sol, au centre de l'élément.
+##
+## Habillages des pierres de chemin (jalon 9, réglage « dress » des blocs,
+## lus par dress.gdshader) : l'origine est au centre du bas du bloc habillé
+## (en haut de la colonne), la colonne descend jusqu'à y = 1 - dress_span ;
+## couleur des sommets : couleur de la pierre, en linéaire (comme l'atlas des
+## cubes une fois lu : même teinte que le bloc) ; alpha des sommets : 1 pour
+## ce qui luit quand elle est rallumée (dessus, pointe des éclats), 0 sinon.
 
-enum Kind { GRASS, FLOWER, FERN, REED, ROCK, PEBBLES, MUSHROOM, LEAF_BLOB, TRUNK, TRUNK_BASE, LEAF_BLOB_FAR }
+enum Kind { GRASS, FLOWER, FERN, REED, ROCK, PEBBLES, MUSHROOM, LEAF_BLOB, TRUNK, TRUNK_BASE, LEAF_BLOB_FAR,
+	WAYSTONE_DRESS, MOTHER_DRESS }
 
 ## Graine fixe du RNG de construction (les formes ne dépendent pas du monde).
 const MESH_SEED := 4242
@@ -77,6 +85,48 @@ const TRUNK_FLARE_HEIGHT := 0.45
 # Couleur du bois (alpha 0 : voir plus haut), assombrissement d'un pan sur deux.
 const TRUNK_COLOR := Color(0.37, 0.22, 0.10, 0.0)
 const TRUNK_DARK := 0.18
+# Habillages (jalon 9). Coupe de la colonne : octogone aux coins abattus,
+# (x, z) dans l'ordre des angles croissants, qui contient le carré du bloc
+# (chaque coin à 0,03 bloc au moins de ses pans) ; chaque anneau en est une
+# copie agrandie, sommet par sommet, d'un facteur au moins 1 (il contient
+# donc toujours les cubes) et au plus DRESS_PLINTH_SCALE.y (il reste à
+# WS.DRESS_OVERHANG des cubes ; testé).
+const DRESS_SECTION: Array[Vector2] = [Vector2(0.56, 0.48), Vector2(0.48, 0.58), Vector2(-0.47, 0.57),
+	Vector2(-0.58, 0.47), Vector2(-0.56, -0.49), Vector2(-0.49, -0.57), Vector2(0.47, -0.58),
+	Vector2(0.57, -0.49)]
+# Pied (enfoncé de DRESS_SINK dans le sol) : plinthe large jusqu'à
+# DRESS_PLINTH_HEIGHT, retrait jusqu'à DRESS_STEP_HEIGHT ; échelles (min,
+# max) de la plinthe et du fût.
+const DRESS_SINK := 0.05
+const DRESS_PLINTH_HEIGHT := 0.35
+const DRESS_STEP_HEIGHT := 0.41
+const DRESS_PLINTH_SCALE := Vector2(1.07, 1.1)
+const DRESS_BODY_SCALE := Vector2(1.0, 1.05)
+# Dessus : bord penché (hauteur au-dessus du cube, min et max), anneau
+# intérieur (hauteur, échelle), pointe (décalage).
+const DRESS_CAP_RIM := Vector2(0.035, 0.09)
+const DRESS_CAP_INNER_HEIGHT := 0.115
+const DRESS_CAP_INNER_SCALE := 0.6
+const DRESS_CAP_APEX := Vector2(0.04, -0.03)
+# Couleurs : socle gravé (pierre claire), pierre de chemin (ardoise), cœur
+# de la Pierre-Mère (noir), lichen au pied (part des facettes du pied),
+# éclaircissement du dessus, variation par facette.
+const DRESS_FOOT_COLOR := Color("b9b4a8")
+const DRESS_WAYSTONE_COLOR := Color("4d5866")
+const DRESS_MOTHER_COLOR := Color("2a2c33")
+const DRESS_LICHEN_COLORS: Array[Color] = [Color("8f9a45"), Color("b7b45f")]
+const DRESS_LICHEN_SHARE := 0.35
+const DRESS_CAP_LIGHTEN := 0.08
+const DRESS_FACET_DARK := 0.08
+# Éclats autour de la Pierre-Mère, posés sur son socle 3 × 3 : nombre,
+# distance à l'axe, demi-côté du pied, hauteur, inclinaison vers
+# l'extérieur (blocs, min et max), couleur.
+const MOTHER_SHARDS := 5
+const MOTHER_SHARD_DISTANCE := Vector2(0.95, 1.15)
+const MOTHER_SHARD_HALF := Vector2(0.11, 0.16)
+const MOTHER_SHARD_HEIGHT := Vector2(0.55, 1.0)
+const MOTHER_SHARD_LEAN := Vector2(0.12, 0.28)
+const MOTHER_SHARD_COLOR := Color("3a3d46")
 
 static var _cache := {}
 
@@ -132,8 +182,24 @@ static func _build(kind: Kind) -> ArrayMesh:
 		Kind.TRUNK_BASE:
 			_trunk(st, TRUNK_FLARE_RADIUS, TRUNK_RADIUS, 0.0, TRUNK_FLARE_HEIGHT)
 			_trunk(st, TRUNK_RADIUS, TRUNK_RADIUS, TRUNK_FLARE_HEIGHT, 1.0)
+		Kind.WAYSTONE_DRESS:
+			_dress_column(st, rng, Blocks.dress_span(Blocks.DRESS_WAYSTONE), DRESS_WAYSTONE_COLOR)
+		Kind.MOTHER_DRESS:
+			var span := Blocks.dress_span(Blocks.DRESS_MOTHER)
+			_dress_column(st, rng, span, DRESS_MOTHER_COLOR)
+			_shards(st, rng, 1.0 - span)
 	st.index()
 	return st.commit()
+
+
+## Sorte d'élément de l'habillage `dress` (Blocks.DRESSES), -1 s'il n'en a pas.
+static func dress_kind(dress: String) -> int:
+	match dress:
+		Blocks.DRESS_WAYSTONE:
+			return Kind.WAYSTONE_DRESS
+		Blocks.DRESS_MOTHER:
+			return Kind.MOTHER_DRESS
+	return -1
 
 
 ## Un sommet : couleur, souplesse (UV.x), drapeau pétale (UV.y), normale.
@@ -362,3 +428,104 @@ static func _trunk(st: SurfaceTool, r0: float, r1: float, y0: float, y1: float) 
 		var low := col.darkened(TRUNK_DARK * 0.5)
 		_solid_tri(st, d0 * r0 + Vector3.UP * y0, d1 * r1 + Vector3.UP * y1, d0 * r1 + Vector3.UP * y1, low, col, col)
 		_solid_tri(st, d0 * r0 + Vector3.UP * y0, d1 * r0 + Vector3.UP * y0, d1 * r1 + Vector3.UP * y1, low, low, col)
+
+
+## Colonne habillée (menhir à facettes) : du sol sous le pied de la colonne
+## (y = 1 - span, enfoncé de DRESS_SINK) jusqu'au-dessus du bloc habillé
+## (y = 1 + WS.DRESS_OVERHANG au plus). Anneaux : plinthe, retrait, une
+## limite par bloc (couleur du socle en dessous du bloc habillé, `color`
+## au-dessus), mi-hauteur du bloc habillé, puis le dessus penché. Chaque
+## sommet d'un anneau est celui de DRESS_SECTION agrandi d'un facteur tiré
+## dans les bornes de l'anneau.
+static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int, color: Color) -> void:
+	var bottom := 1.0 - span - DRESS_SINK
+	var specs: Array = [[bottom, DRESS_PLINTH_SCALE], [bottom + DRESS_PLINTH_HEIGHT, DRESS_PLINTH_SCALE],
+		[bottom + DRESS_STEP_HEIGHT, DRESS_BODY_SCALE]]
+	for y in range(2 - span, 1):
+		specs.append([float(y), DRESS_BODY_SCALE])
+	specs.append([0.5, DRESS_BODY_SCALE])
+	var rings: Array = []
+	for spec: Array in specs:
+		var range_scale: Vector2 = spec[1]
+		var ring: Array[Vector3] = []
+		for p in DRESS_SECTION:
+			var k := rng.randf_range(range_scale.x, range_scale.y)
+			ring.append(Vector3(p.x * k, spec[0], p.y * k))
+		rings.append(ring)
+	# Bord du dessus, penché d'un côté (au-dessus du cube partout).
+	var tilt := rng.randf() * TAU
+	var rim: Array[Vector3] = []
+	for p in DRESS_SECTION:
+		var lean := 0.5 + 0.5 * cos(atan2(p.y, p.x) - tilt)
+		var k := rng.randf_range(DRESS_BODY_SCALE.x, DRESS_BODY_SCALE.y)
+		rim.append(Vector3(p.x * k, 1.0 + lerpf(DRESS_CAP_RIM.x, DRESS_CAP_RIM.y, lean), p.y * k))
+	rings.append(rim)
+	var n := DRESS_SECTION.size()
+	for r in range(rings.size() - 1):
+		var lo: Array[Vector3] = rings[r]
+		var hi: Array[Vector3] = rings[r + 1]
+		var top_y: float = specs[r + 1][0] if r + 1 < specs.size() else 1.0
+		var foot := top_y <= 0.0
+		for i in n:
+			var j := (i + 1) % n
+			var col := (DRESS_FOOT_COLOR if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
+			var col2 := (DRESS_FOOT_COLOR if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
+			# Lichen sur le pied : plinthe et bas du fût.
+			if foot and r <= 2 and rng.randf() < DRESS_LICHEN_SHARE:
+				col = DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()]
+			if foot and r <= 2 and rng.randf() < DRESS_LICHEN_SHARE:
+				col2 = DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()]
+			col = _linear(col, 0.0)
+			col2 = _linear(col2, 0.0)
+			_solid_tri(st, lo[i], hi[j], hi[i], col, col, col)
+			_solid_tri(st, lo[i], lo[j], hi[j], col2, col2, col2)
+	# Dessus : anneau intérieur puis pointe (ce qui luit, alpha 1).
+	var cap := color.lightened(DRESS_CAP_LIGHTEN)
+	var inner: Array[Vector3] = []
+	for p in DRESS_SECTION:
+		inner.append(Vector3(p.x * DRESS_CAP_INNER_SCALE, 1.0 + DRESS_CAP_INNER_HEIGHT, p.y * DRESS_CAP_INNER_SCALE))
+	var apex := Vector3(DRESS_CAP_APEX.x, 1.0 + WS.DRESS_OVERHANG, DRESS_CAP_APEX.y)
+	for i in n:
+		var j := (i + 1) % n
+		var c := _linear(cap.darkened(rng.randf_range(0.0, DRESS_FACET_DARK)), 1.0)
+		var tip := _linear(cap, 1.0)
+		_solid_tri(st, rim[i], inner[j], inner[i], c, c, c)
+		_solid_tri(st, rim[i], rim[j], inner[j], c, c, c)
+		_solid_tri(st, inner[i], inner[j], apex, tip, tip, tip)
+
+
+## Éclats de pierre autour de la Pierre-Mère, posés sur son socle (y =
+## `ground`), penchés vers l'extérieur ; pointe qui luit (alpha 1). Chacun
+## est fermé (dessous compris).
+static func _shards(st: SurfaceTool, rng: RandomNumberGenerator, ground: float) -> void:
+	for s in MOTHER_SHARDS:
+		var a := TAU * (float(s) + rng.randf_range(-0.2, 0.2)) / MOTHER_SHARDS
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var at := out * rng.randf_range(MOTHER_SHARD_DISTANCE.x, MOTHER_SHARD_DISTANCE.y) \
+			+ Vector3.UP * (ground - DRESS_SINK)
+		var half := rng.randf_range(MOTHER_SHARD_HALF.x, MOTHER_SHARD_HALF.y)
+		var height := rng.randf_range(MOTHER_SHARD_HEIGHT.x, MOTHER_SHARD_HEIGHT.y)
+		var tip := at + Vector3.UP * height + out * rng.randf_range(MOTHER_SHARD_LEAN.x, MOTHER_SHARD_LEAN.y)
+		var spin := rng.randf() * TAU
+		var base: Array[Vector3] = []
+		var mid: Array[Vector3] = []
+		for i in 4:
+			var d := Vector3(cos(spin + TAU * i / 4.0), 0.0, sin(spin + TAU * i / 4.0)) * half
+			base.append(at + d)
+			mid.append(at.lerp(tip, 0.55) + d * 0.75)
+		var col := _linear(MOTHER_SHARD_COLOR.darkened(rng.randf_range(0.0, DRESS_FACET_DARK)), 0.0)
+		var glow := _linear(MOTHER_SHARD_COLOR.lightened(DRESS_CAP_LIGHTEN), 1.0)
+		for i in 4:
+			var j := (i + 1) % 4
+			_solid_tri(st, base[i], mid[j], mid[i], col, col, col)
+			_solid_tri(st, base[i], base[j], mid[j], col, col, col)
+			_solid_tri(st, mid[i], mid[j], tip, col, col, glow)
+		_solid_tri(st, base[1], base[0], base[2], col, col, col)
+		_solid_tri(st, base[2], base[0], base[3], col, col, col)
+
+
+## Couleur `c` (sRGB) en linéaire, d'alpha `glow` (1 : luit, rallumée).
+static func _linear(c: Color, glow: float) -> Color:
+	var out := c.srgb_to_linear()
+	out.a = glow
+	return out

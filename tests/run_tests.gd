@@ -144,6 +144,8 @@ func _run() -> void:
 		_test_journal_stones_tab)
 	_test("pierres de chemin : piste sans pierres sautée, annonce aux anciens", _test_waystone_pistes)
 	_test("pierres de chemin : carte (zones des pierres révélées, losanges, étoile, survol, légende)", _test_map_waystones)
+	_test("pierres de chemin : rayons (jour, distance, rapprochés), allumage, habillage (menhir, retiré)",
+		_test_waystone_display)
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -164,6 +166,7 @@ func _run() -> void:
 	await _test_async("blocs incassables : refus expliqué, rien de prédit (pierre de chemin)", _test_solo_unbreakable_block)
 	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
 	await _test_async("pierres de chemin en partie : trouvée, offrande, fragment, témoins, aide", _test_solo_waystone_offer)
+	await _test_async("pierres de chemin en partie : rayon de nuit, allumage, menhir allumé", _test_solo_waystone_display)
 	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -949,6 +952,229 @@ func _test_waystone_blocks() -> void:
 		check((at.call(Blocks.WAYSTONE_FOOT, Vector2i.ZERO) as Color).is_equal_approx(Blocks.get_def(Blocks.WAYSTONE_FOOT)["frame"]),
 			"style %s : socle encadré" % style)
 
+
+# --- Pierres de chemin : rayons, habillage, allumage (jalon 9, étape 6) ---------
+
+## Fonctions pures de l'affichage des pierres : rayons (jour et nuit,
+## distance, rapprochés au-delà de la caméra), allumage, habillages (triangles,
+## débord, cubes enveloppés), plan des habillages (posés, allumés, retirés),
+## signes et lueur de l'habillage.
+func _test_waystone_display() -> void:
+	# Distance des rayons (ordre en coût : _test_quality_presets) : au-delà du
+	# relief dessiné ; l'île entière en qualité haute.
+	for level in WS.QUALITY_LEVELS:
+		var cap := float(WS.QUALITY_PRESETS[level]["beam_distance"])
+		check(cap >= WS.VIEW_DISTANCE + WS.BEAM_DISTANCE_FADE, "%s : rayons au-delà du relief dessiné (%d)" % [level, cap])
+	check(float(WS.QUALITY_PRESETS[WS.QUALITY_HIGH]["beam_distance"]) >= WS.WORLD_SIZE * sqrt(2.0),
+		"haute : les rayons de toute l'île")
+	check(WS.BEAM_PROXY_FAR_PART < 1.0 and WS.BEAM_NIGHT_DAYLIGHT < WS.BEAM_HIDE_DAYLIGHT
+		and WS.BEAM_DAY_STRENGTH > 0.0 and WS.BEAM_DAY_STRENGTH < 1.0, "bornes des rayons")
+	# Jour et nuit : francs la nuit, en fondu au crépuscule, cachés le jour ;
+	# la Mère (always) plus pâle le jour, jamais cachée.
+	check(is_equal_approx(WaystoneBeams.strength(0.0, false), 1.0)
+		and is_equal_approx(WaystoneBeams.strength(WS.BEAM_NIGHT_DAYLIGHT, false), 1.0), "nuit : rayon franc")
+	check(WaystoneBeams.strength(WS.BEAM_HIDE_DAYLIGHT, false) == 0.0 and WaystoneBeams.strength(1.0, false) == 0.0,
+		"plein jour : rayon caché")
+	var dusk := (WS.BEAM_NIGHT_DAYLIGHT + WS.BEAM_HIDE_DAYLIGHT) / 2.0
+	check(WaystoneBeams.strength(dusk, false) > 0.0 and WaystoneBeams.strength(dusk, false) < 1.0, "crépuscule : en fondu")
+	var falling := true
+	for i in 20:
+		falling = falling and WaystoneBeams.strength(i / 20.0, false) >= WaystoneBeams.strength((i + 1) / 20.0, false)
+	check(falling, "plus il fait jour, moins le rayon se voit")
+	check(is_equal_approx(WaystoneBeams.strength(1.0, true), WS.BEAM_DAY_STRENGTH)
+		and is_equal_approx(WaystoneBeams.strength(0.0, true), 1.0), "Mère : visible de jour, plus pâle")
+	# Distance : plafond, fondu avant, ignoré par la Mère.
+	var cap_mid := float(WS.QUALITY_PRESETS[WS.QUALITY_MEDIUM]["beam_distance"])
+	check(WaystoneBeams.distance_factor(0.0, cap_mid, false) == 1.0
+		and WaystoneBeams.distance_factor(cap_mid - WS.BEAM_DISTANCE_FADE, cap_mid, false) == 1.0, "en deçà : entier")
+	check(is_equal_approx(WaystoneBeams.distance_factor(cap_mid - WS.BEAM_DISTANCE_FADE / 2.0, cap_mid, false), 0.5),
+		"fondu avant le plafond")
+	check(WaystoneBeams.distance_factor(cap_mid, cap_mid, false) == 0.0
+		and WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, false) == 0.0, "au-delà du plafond : rien")
+	check(WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, true) == 1.0, "la Mère ignore le plafond")
+	# Rapproché : un rayon proche reste où il est ; un rayon lointain garde sa
+	# direction et sa taille à l'écran, ses deux bouts en deçà de la portée.
+	var eye := Vector3(100.0, 70.0, 100.0)
+	var near_base := Vector3(130.5, 64.0, 90.5)
+	var t := WaystoneBeams.placement(eye, near_base, WS.BEAM_HEIGHT, WS.BEAM_WIDTH, WS.BEAM_PROXY_DISTANCE)
+	check(t.origin.is_equal_approx(near_base) and t.basis.get_scale().is_equal_approx(
+		Vector3(WS.BEAM_WIDTH, WS.BEAM_HEIGHT, WS.BEAM_WIDTH)), "rayon proche : à sa place")
+	for far_base: Vector3 in [Vector3(1500.5, 64.0, 400.5), Vector3(-700.5, 90.0, 1900.5), Vector3(100.5, 40.0, 640.5)]:
+		var top := far_base + Vector3.UP * WS.BEAM_HEIGHT
+		t = WaystoneBeams.placement(eye, far_base, WS.BEAM_HEIGHT, WS.BEAM_WIDTH, WS.BEAM_PROXY_DISTANCE)
+		var drawn_top := t.origin + t.basis.y
+		var k := (t.origin - eye).length() / (far_base - eye).length()
+		check(k < 1.0 and (t.origin - eye).normalized().dot((far_base - eye).normalized()) > 0.999999
+			and (drawn_top - eye).normalized().dot((top - eye).normalized()) > 0.999999,
+			"rayon lointain %s : même direction (pied et sommet)" % far_base)
+		check(is_equal_approx(t.basis.x.length() / (t.origin - eye).length(), WS.BEAM_WIDTH / (far_base - eye).length())
+			and is_equal_approx(t.basis.y.length() / (t.origin - eye).length(), WS.BEAM_HEIGHT / (far_base - eye).length()),
+			"rayon lointain %s : même taille à l'écran" % far_base)
+		check(maxf((t.origin - eye).length(), (drawn_top - eye).length()) <= WS.BEAM_PROXY_DISTANCE + 0.01,
+			"rayon lointain %s : dessiné en deçà de la portée" % far_base)
+	# Allumage : la spirale, puis le rayon.
+	check(WaystoneBeams.ignition(0.0) == Vector2.ZERO and WaystoneBeams.ignition(-1.0) == Vector2.ZERO, "allumage : rien")
+	check(WaystoneBeams.ignition(WS.IGNITE_SPIRAL_SECONDS / 2.0).is_equal_approx(Vector2(0.5, 0.0)), "la spirale monte")
+	check(WaystoneBeams.ignition(WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS / 2.0).is_equal_approx(Vector2(1.0, 0.5)),
+		"puis le rayon")
+	check(WaystoneBeams.ignition(WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS + 5.0) == Vector2.ONE, "allumée")
+	# Rayons de la copie des pierres : pierres rallumées et Mère embrasée.
+	var copy := Waystones.from_network({"stones": [
+		{"key": "waystone:stone.1_1", "pos": Vector3i(300, 40, 300), "lit": true},
+		{"key": "waystone:stone.0_1", "pos": Vector3i(20, 50, 300), "lit": false}],
+		"mother": {"pos": Vector3i(10, 40, 10), "lit": true}})
+	var beams := WaystoneBeams.beams_of(copy)
+	check(beams.size() == 2 and beams[0]["cell"] == Vector3i(300, 40 + WS.WAYSTONE_HEIGHT - 1, 300)
+		and beams[0]["color"] == WS.WAYSTONE_LIGHT_COLOR and beams[0]["always"] == false
+		and is_equal_approx(beams[0]["width"], WS.BEAM_WIDTH), "rayon de la pierre rallumée seulement")
+	check(beams[1]["cell"] == copy.mother.heart() and beams[1]["always"] == true
+		and beams[1]["color"] == WS.MOTHER_LIGHT_COLOR and is_equal_approx(beams[1]["width"], WS.MOTHER_BEAM_WIDTH),
+		"rayon doré de la Mère embrasée")
+	copy.mother.lit = false
+	check(WaystoneBeams.beams_of(copy).size() == 1 and WaystoneBeams.beams_of(null).is_empty()
+		and WaystoneBeams.beams_of(Waystones.from_network(null)).is_empty(), "Mère endormie, copie vide : pas de rayon")
+	var prism := WaystoneBeams.prism_mesh()
+	var pb := prism.get_aabb()
+	check(prism.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() / 3 == WS.BEAM_SIDES * 2
+		and is_equal_approx(pb.position.y, 0.0) and is_equal_approx(pb.end.y, 1.0) and pb.size.x <= 1.0 + 0.001,
+		"prisme ouvert de %d pans, de hauteur 1" % WS.BEAM_SIDES)
+
+	# Habillages : triangles bornés, débord borné, cubes de la colonne
+	# enveloppés (collisions et visée restent les cubes).
+	check(PropMeshes.dress_kind(Blocks.DRESS_WAYSTONE) == PropMeshes.Kind.WAYSTONE_DRESS
+		and PropMeshes.dress_kind(Blocks.DRESS_MOTHER) == PropMeshes.Kind.MOTHER_DRESS
+		and PropMeshes.dress_kind("monpack:obelisque") == -1, "une sorte d'élément par habillage")
+	check(Blocks.dressed_blocks() == ([Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT,
+		Blocks.MOTHER_LIT] as Array[int]) and Blocks.is_dress_base(Blocks.WAYSTONE_FOOT) and not Blocks.is_dress_base(Blocks.STONE)
+		and not Blocks.is_dress_base(WS.BLOCK_ID_MAX), "blocs habillés, socle")
+	check(Blocks.dress_span(Blocks.DRESS_WAYSTONE) == WS.WAYSTONE_HEIGHT and Blocks.dress_span(Blocks.DRESS_MOTHER) == WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y
+		and Blocks.dress_span("monpack:obelisque") == 1, "hauteur des habillages")
+	var limits := {PropMeshes.Kind.WAYSTONE_DRESS: WS.DRESS_WAYSTONE_TRIANGLES_MAX,
+		PropMeshes.Kind.MOTHER_DRESS: WS.DRESS_MOTHER_TRIANGLES_MAX}
+	for kind: int in limits:
+		var span := Blocks.dress_span(Blocks.DRESS_WAYSTONE if kind == PropMeshes.Kind.WAYSTONE_DRESS else Blocks.DRESS_MOTHER)
+		var tris := PropMeshes.triangle_count(kind)
+		check(tris > 0 and tris <= limits[kind], "habillage %d : %d triangles (au plus %d)" % [kind, tris, limits[kind]])
+		var arrays := PropMeshes.get_mesh(kind).surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		# Débord : la colonne à DRESS_OVERHANG au plus des cubes ; les éclats de
+		# la Mère sur son socle 3 × 3, sous son cœur.
+		var over := 0
+		for v in verts:
+			var column := absf(v.x) <= 0.5 + WS.DRESS_OVERHANG and absf(v.z) <= 0.5 + WS.DRESS_OVERHANG
+			var on_base := kind == PropMeshes.Kind.MOTHER_DRESS and absf(v.x) <= 1.5 and absf(v.z) <= 1.5 and v.y <= 0.0
+			if v.y < 1.0 - span - WS.DRESS_OVERHANG or v.y > 1.0 + WS.DRESS_OVERHANG or not (column or on_base):
+				over += 1
+		check(over == 0, "habillage %d : débord borné (%d sommets au-delà)" % [kind, over])
+		# Chaque coin de chaque cube de la colonne est dedans (nombre impair de
+		# faces traversées, dans trois directions).
+		var outside := 0
+		for y in range(1 - span, 1):
+			for corner: Vector3 in [Vector3(-0.499, 0.001, -0.499), Vector3(0.499, 0.999, -0.499),
+					Vector3(0.499, 0.001, 0.499), Vector3(-0.499, 0.999, 0.499), Vector3(0.0, 0.5, 0.0)]:
+				var p := corner + Vector3(0.0, y, 0.0)
+				for dir: Vector3 in [Vector3(1.0, 0.0001, 0.0002), Vector3(-0.0001, 1.0, 0.0003), Vector3(0.0002, 0.0001, -1.0)]:
+					var hits := 0
+					for i in range(0, idx.size(), 3):
+						if Geometry3D.ray_intersects_triangle(p, dir, verts[idx[i]], verts[idx[i + 1]], verts[idx[i + 2]]) != null:
+							hits += 1
+					if hits % 2 == 0:
+						outside += 1
+		check(outside == 0, "habillage %d : cubes de la colonne enveloppés (%d coins dehors)" % [kind, outside])
+
+	# Plan : une colonne posée (par le serveur, dans les modifications) porte
+	# un menhir, allumée il luit ; socle remplacé ou haut retiré : plus rien
+	# (on voit les cubes). En l'air, sur un plateau posé pour le test.
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var prop_seed := WorldShape.derive_seed(TEST_SEED, WS.PROPS_SEED_SALT)
+	var spawn := shape.find_spawn_point()
+	var foot := Vector3i(floori(spawn.x), WS.WORLD_HEIGHT - 12, floori(spawn.z))
+	var top := foot + Vector3i.UP
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			edits.set_block(foot + Vector3i(dx, -1, dz), Blocks.STONE, Blocks.AIR)
+	edits.set_block(foot, Blocks.WAYSTONE_FOOT, Blocks.AIR)
+	edits.set_block(top, Blocks.WAYSTONE_DORMANT, Blocks.AIR)
+	var key := SurfaceProps.chunk_key(top.x, top.z)
+	var dress_of := func() -> PackedFloat32Array:
+		return SurfaceProps.plan_chunk(shape, edits, prop_seed, key).get(PropMeshes.Kind.WAYSTONE_DRESS, PackedFloat32Array())
+	var buf: PackedFloat32Array = dress_of.call()
+	var n := SurfaceProps.FLOATS_PER_INSTANCE
+	check(buf.size() == n and Vector3(buf[3], buf[7], buf[11]).is_equal_approx(Vector3(top.x + 0.5, top.y, top.z + 0.5)),
+		"pierre posée : un menhir, au pied de son haut")
+	var dormant_code := int(buf[n - 1])
+	check(dormant_code % 2 == 0 and dormant_code / 2 - 1 == BlockLibrary.STYLE_MARKS.keys().find("spiral")
+		and Color(buf[n - 4], buf[n - 3], buf[n - 2]).is_equal_approx(Blocks.mark_color(Blocks.WAYSTONE_DORMANT).srgb_to_linear()),
+		"endormie : spirale éteinte, sans lueur")
+	check(SurfaceProps.plan_chunk(shape, edits, prop_seed, key) == SurfaceProps.plan_chunk(shape, edits, prop_seed, key),
+		"habillage déterministe")
+	edits.set_block(top, Blocks.WAYSTONE_LIT, Blocks.AIR)
+	buf = dress_of.call()
+	var lit_code := int(buf[n - 1]) if buf.size() == n else 0
+	check(buf.size() == n and lit_code % 2 == 1 and lit_code / 2 - 1 == BlockLibrary.STYLE_MARKS.keys().find("spiral_lit")
+		and Color(buf[n - 4], buf[n - 3], buf[n - 2]).is_equal_approx(WS.WAYSTONE_LIGHT_COLOR.srgb_to_linear()),
+		"rallumée : spirale pleine (une autre forme), qui luit")
+	# Pierres tombées : sur un côté de plain-pied ; un bloc posé à côté la retire.
+	var parts := SurfaceProps.plan_dress(shape, edits, prop_seed, top)
+	var rocks := parts.filter(func(e: Dictionary) -> bool: return e["kind"] == PropMeshes.Kind.ROCK)
+	var placed_ok := true
+	for r: Dictionary in rocks:
+		var o: Vector3 = (r["transform"] as Transform3D).origin
+		placed_ok = placed_ok and absf(o.y - foot.y) < 0.001 and absf(
+			Vector2(o.x - top.x - 0.5, o.z - top.z - 0.5).length() - WS.DRESS_DEBRIS_DISTANCE) < 0.001
+	check(parts.size() == rocks.size() + 1 and rocks.size() <= 4 and placed_ok, "pierres tombées au pied (%d)" % rocks.size())
+	var other_seed := prop_seed
+	var tries := 0
+	while rocks.is_empty() and tries < 50:
+		other_seed += 1
+		tries += 1
+		rocks = SurfaceProps.plan_dress(shape, edits, other_seed, top).filter(
+			func(e: Dictionary) -> bool: return e["kind"] == PropMeshes.Kind.ROCK)
+	if not rocks.is_empty():
+		var o: Vector3 = (rocks[0]["transform"] as Transform3D).origin
+		var side := Vector3i(floori(o.x), foot.y, floori(o.z))
+		edits.set_block(side, Blocks.PLANKS, Blocks.AIR)
+		check(SurfaceProps.plan_dress(shape, edits, other_seed, top).size() == rocks.size(), "côté bâti : pas de pierre tombée")
+		edits.set_block(side, Blocks.AIR, Blocks.AIR)
+	edits.set_block(foot, Blocks.STONE, Blocks.AIR)
+	check(dress_of.call().is_empty(), "socle remplacé : plus de menhir (les cubes)")
+	edits.set_block(foot, Blocks.WAYSTONE_FOOT, Blocks.AIR)
+	edits.set_block(top, Blocks.AIR, Blocks.AIR)
+	check(dress_of.call().is_empty(), "haut retiré : plus de menhir")
+	# Pierre-Mère : cœur sur deux socles ; un seul : rien.
+	edits.set_block(foot + Vector3i.UP, Blocks.WAYSTONE_FOOT, Blocks.AIR)
+	var heart := foot + Vector3i(0, 2, 0)
+	edits.set_block(heart, Blocks.MOTHER_LIT, Blocks.AIR)
+	var plan := SurfaceProps.plan_chunk(shape, edits, prop_seed, key)
+	var mb: PackedFloat32Array = plan.get(PropMeshes.Kind.MOTHER_DRESS, PackedFloat32Array())
+	check(mb.size() == n and Vector3(mb[3], mb[7], mb[11]).is_equal_approx(Vector3(heart.x + 0.5, heart.y, heart.z + 0.5))
+		and int(mb[n - 1]) % 2 == 1 and not plan.has(PropMeshes.Kind.WAYSTONE_DRESS), "Pierre-Mère : son habillage, qui luit")
+	edits.set_block(foot, Blocks.AIR, Blocks.AIR)
+	check(not SurfaceProps.plan_chunk(shape, edits, prop_seed, key).has(PropMeshes.Kind.MOTHER_DRESS),
+		"Pierre-Mère sur un seul socle : les cubes")
+	# Signes de l'habillage : spirale éteinte et pleine, deux formes ;
+	# lueur qui suit le jour et la nuit, un seul matériau.
+	var marks := MidPolyStyle.mark_texture().get_image()
+	var d := BlockLibrary.STYLE_DESIGN_PX
+	var keys := BlockLibrary.STYLE_MARKS.keys()
+	check(marks.get_width() == d * keys.size() and marks.get_height() == d, "une tuile par signe")
+	var ray: Rect2i = BlockLibrary.STYLE_MARKS["spiral_lit"][7]
+	var lit_tile := keys.find("spiral_lit") * d
+	var dormant_tile := keys.find("spiral") * d
+	check(marks.get_pixel(lit_tile + ray.position.x, ray.position.y).r > 0.5
+		and marks.get_pixel(dormant_tile + ray.position.x, ray.position.y).r < 0.5, "habillage : rayons sur l'allumée seulement")
+	var mat := MidPolyStyle.dress_material()
+	var params := MidPolyStyle.night_param_count()
+	check(MidPolyStyle.dress_material() == mat and MidPolyStyle.night_param_count() == params, "un seul matériau d'habillage")
+	MidPolyStyle.set_night_factor(1.0)
+	var night_glow := float(mat.get_shader_parameter("glow_energy"))
+	MidPolyStyle.set_night_factor(0.0)
+	check(is_equal_approx(night_glow, WS.DRESS_GLOW_NIGHT_ENERGY)
+		and is_equal_approx(float(mat.get_shader_parameter("glow_energy")), WS.DRESS_GLOW_DAY_ENERGY), "lueur de jour et de nuit")
+	check(int(MidPolyStyle.dress_custom(Blocks.WAYSTONE_FOOT).a) == 0 and int(MidPolyStyle.dress_custom(Blocks.MOTHER_DORMANT).a) % 2 == 0
+		and int(MidPolyStyle.dress_custom(Blocks.MOTHER_LIT).a) % 2 == 1, "lueur par le réglage emissive")
 
 # --- Pierres de chemin : emplacements (jalon 9, étape 2) ----------------------------
 
@@ -8108,6 +8334,118 @@ func _test_solo_waystone_offer() -> void:
 	player.flying = was_flying
 	await _frames(5)
 
+
+## Rayons, allumage et habillage en partie (après _test_solo_waystone_offer,
+## qui a rallumé une pierre) : le rayon de nuit, caché le jour ; l'allumage
+## (lueur, lumière du bloc, puis le rayon) ; le menhir allumé en mid-poly.
+func _test_solo_waystone_display() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var beams: WaystoneBeams = _game.waystone_beams
+	var lights: BlockLights = _game.block_lights
+	check(beams != null and beams.waystones == _game.waystones and lights.beams == beams, "rayons : copie des pierres, lumières")
+	check((_game.surface_props != null) == VisualSettings.props_enabled(), "habillage seulement avec les éléments mid-poly")
+	check(WS.BEAM_PROXY_DISTANCE < player.camera.far, "rayon rapproché en deçà de la portée de la caméra (%d)" % player.camera.far)
+	check(is_equal_approx(beams.max_distance, float(VisualSettings.get_value("beam_distance"))), "plafond du réglage de qualité")
+	var lit: Waystones.Stone = null
+	var keys: Array = _game.waystones.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		if (_game.waystones.stones[key] as Waystones.Stone).lit and lit == null:
+			lit = _game.waystones.stones[key]
+	check(lit != null, "une pierre rallumée")
+	if lit == null:
+		return
+	var top := lit.top()
+	var start := player.global_position
+	var was_flying := player.flying
+	var hour := server.world_time - floorf(server.world_time)
+	player.flying = true
+	_teleport(player, Vector3(lit.pos.x + 6.5, lit.pos.y + 3.0, lit.pos.z + 0.5))
+	# Les allumages du test précédent, finis.
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS
+	await _frames(1)
+	beams.freeze_elapsed = -1.0
+	# Rayons attendus : ceux de la copie, selon l'heure et la distance.
+	var expected := func(daylight: float) -> int:
+		var eye: Vector3 = player.camera.global_position
+		var n := 0
+		for b: Dictionary in WaystoneBeams.beams_of(_game.waystones):
+			var c: Vector3i = b["cell"]
+			var dist := Vector2(c.x + 0.5 - eye.x, c.z + 0.5 - eye.z).length()
+			if WaystoneBeams.strength(daylight, b["always"]) * WaystoneBeams.distance_factor(dist, beams.max_distance, b["always"]) > 0.0:
+				n += 1
+		return n
+	server.set_world_time(floorf(server.world_time) + 1.95)
+	await _frames(3)
+	var night: int = expected.call(_game.sky.daylight)
+	check(_game.sky.daylight < WS.BEAM_NIGHT_DAYLIGHT and night >= 1 and beams.get_drawn_count() == night,
+		"nuit : %d rayon(s) dessiné(s) (%d attendu(s))" % [beams.get_drawn_count(), night])
+	var at_stone := -1
+	for i in beams.get_drawn_count():
+		var t: Transform3D = beams.get_drawn(i)["transform"]
+		if t.origin.is_equal_approx(Vector3(top.x + 0.5, top.y + 1.0, top.z + 0.5)):
+			at_stone = i
+	check(at_stone >= 0 and is_equal_approx((beams.get_drawn(at_stone)["transform"] as Transform3D).basis.y.length(), WS.BEAM_HEIGHT)
+		and (beams.get_drawn(at_stone)["custom"] as Color).a > 0.99, "le rayon franc sur la pierre rallumée")
+	server.set_world_time(floorf(server.world_time) + 1.42)
+	await _frames(3)
+	check(_game.sky.daylight >= WS.BEAM_HIDE_DAYLIGHT and beams.get_drawn_count() == expected.call(_game.sky.daylight),
+		"plein jour : rayons cachés, sauf la Mère embrasée (%d)" % beams.get_drawn_count())
+	# Allumage (comme à receive_waystone « lit ») : la lueur et la lumière du
+	# bloc montent, puis le rayon ; figé pour le vérifier.
+	server.set_world_time(floorf(server.world_time) + 0.95)
+	await _frames(3)
+	lights.refresh()
+	check(lights.get_sources().has(top), "la pierre rallumée éclaire")
+	var visible_before := lights.get_visible_count()
+	beams.ignite(top)
+	check(beams.is_igniting(top) and beams.glow_part(top) < 0.5, "allumage : la lueur commence")
+	beams.freeze_elapsed = 0.0
+	await _frames(2)
+	check(beams.get_drawn_count() == night - 1 and lights.get_visible_count() == visible_before - 1,
+		"début : ni rayon ni lumière")
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS / 2.0
+	await _frames(2)
+	check(lights.get_visible_count() == visible_before and beams.get_drawn_count() == night - 1
+		and is_equal_approx(beams.glow_part(top), 0.5), "la spirale et la lumière montent, pas encore le rayon")
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS / 2.0
+	await _frames(2)
+	var rising := -1
+	for i in beams.get_drawn_count():
+		if (beams.get_drawn(i)["transform"] as Transform3D).origin.is_equal_approx(Vector3(top.x + 0.5, top.y + 1.0, top.z + 0.5)):
+			rising = i
+	check(beams.get_drawn_count() == night and rising >= 0
+		and is_equal_approx((beams.get_drawn(rising)["transform"] as Transform3D).basis.y.length(), WS.BEAM_HEIGHT / 2.0),
+		"puis le rayon monte")
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS
+	await _frames(2)
+	beams.freeze_elapsed = -1.0
+	check(not beams.is_igniting(top) and beams.glow_part(top) == 1.0 and beams.get_drawn_count() == night, "allumée")
+	# Habillage (style mid-poly) : le menhir de la pierre, allumé, sans ombre à lui.
+	var props: SurfaceProps = _game.surface_props
+	if props != null:
+		var waited := 0
+		while not props.is_idle() and waited < 600:
+			await process_frame
+			waited += 1
+		var found := 0
+		for mmi in props.find_children("*", "MultiMeshInstance3D", true, false):
+			if mmi.get_meta("kind") != PropMeshes.Kind.WAYSTONE_DRESS:
+				continue
+			var buf: PackedFloat32Array = mmi.multimesh.buffer
+			for i in mmi.multimesh.instance_count:
+				var o: int = i * SurfaceProps.FLOATS_PER_INSTANCE
+				if floori(buf[o + 3]) == top.x and int(buf[o + 7]) == top.y and floori(buf[o + 11]) == top.z \
+						and int(buf[o + 15]) % 2 == 1 and mmi.material_override == MidPolyStyle.dress_material() \
+						and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					found += 1
+		check(found == 1, "le menhir allumé de la pierre (%d)" % found)
+	# Le lendemain, à l'heure d'avant (les tests suivants comptent les nuits).
+	server.set_world_time(floorf(server.world_time) + 1.0 + hour)
+	_teleport(player, start)
+	player.flying = was_flying
+	await _frames(3)
 
 ## La Pierre-Mère s'écoute chez soi : une offrande qui lui arrive quand même
 ## (socle, fondation sous le socle) n'a pas de réponse ; la fondation

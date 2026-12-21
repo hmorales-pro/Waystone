@@ -656,6 +656,67 @@ const MOTHER_LIGHT_COLOR := Color("ffe9a8")
 const BEAM_WIDTH := 0.6
 const MOTHER_BEAM_WIDTH := 1.4
 const BEAM_HEIGHT := 160.0
+## Rayons à l'écran (client/waystone_beams.gd, les deux styles) : francs la
+## nuit (niveau de jour DayCycle.daylight à BEAM_NIGHT_DAYLIGHT ou moins),
+## en fondu au crépuscule, cachés en plein jour (à partir de
+## BEAM_HIDE_DAYLIGHT). Un rayon « always » (la Pierre-Mère embrasée) reste
+## visible le jour, à BEAM_DAY_STRENGTH de sa force de nuit, et à toute
+## distance. Les autres ne sont dessinés qu'à beam_distance blocs ou moins
+## de la caméra (WS.QUALITY_PRESETS) et s'effacent sur les
+## BEAM_DISTANCE_FADE derniers blocs.
+const BEAM_NIGHT_DAYLIGHT := 0.3
+const BEAM_HIDE_DAYLIGHT := 0.9
+const BEAM_DAY_STRENGTH := 0.5
+const BEAM_DISTANCE_FADE := 96.0
+## Un rayon dont un bout est à plus de BEAM_PROXY_DISTANCE blocs de la
+## caméra (portée far : 600, client/player.tscn) est dessiné rapproché à
+## cette distance, dans la même direction et réduit d'autant : même taille à
+## l'écran (comme le soleil). Jamais au-delà de BEAM_PROXY_FAR_PART de la
+## portée d'une caméra plus courte.
+const BEAM_PROXY_DISTANCE := 500.0
+const BEAM_PROXY_FAR_PART := 0.9
+## Aspect d'un rayon (client/waystone_beam.gdshader) : intensité de sa
+## couleur (ses deux faces s'ajoutent : au-delà, son cœur tourne au blanc),
+## décroissance vers le haut, bords adoucis (face à la caméra : plein ;
+## de biais : effacé), scintillement (part de la force, vitesse, vagues sur
+## la hauteur), largeur apparente minimale (radians : environ deux pixels
+## en 720 lignes ; plus fin, un rayon lointain clignoterait).
+const BEAM_INTENSITY := 0.8
+const BEAM_TOP_FALLOFF := 1.8
+const BEAM_EDGE_SOFTNESS := 1.5
+const BEAM_SHIMMER := 0.12
+const BEAM_SHIMMER_SPEED := 1.3
+const BEAM_SHIMMER_SCALE := 9.0
+const BEAM_MIN_ANGLE := 0.004
+## Prisme d'un rayon : nombre de pans.
+const BEAM_SIDES := 6
+## Allumage (client seul, à une pierre rallumée reçue du serveur) : la
+## spirale de l'habillage s'éclaire de bas en haut et la lumière du bloc
+## monte en IGNITE_SPIRAL_SECONDS, puis le rayon monte en
+## IGNITE_BEAM_SECONDS. Aucune règle n'en dépend.
+const IGNITE_SPIRAL_SECONDS := 1.5
+const IGNITE_BEAM_SECONDS := 2.0
+## Habillage mid-poly des pierres (réglage « dress » des blocs,
+## client/midpoly/surface_props.gd et prop_meshes.gd) : le menhir enveloppe
+## la colonne en débordant d'au plus DRESS_OVERHANG bloc hors des cubes (les
+## collisions et la visée restent les cubes) ; au plus ce nombre de
+## triangles par habillage ; lueur de la spirale rallumée et du dessus, de
+## jour et de nuit (part du dessus).
+const DRESS_OVERHANG := 0.15
+const DRESS_WAYSTONE_TRIANGLES_MAX := 160
+const DRESS_MOTHER_TRIANGLES_MAX := 320
+const DRESS_GLOW_DAY_ENERGY := 0.7
+const DRESS_GLOW_NIGHT_ENERGY := 2.4
+const DRESS_CAP_GLOW := 0.35
+## Pierres tombées au pied d'un habillage (cailloux du style, réduits) : sur
+## les côtés de plain-pied, échelle, part des côtés qui en ont une (pour
+## mille) et distance à l'axe de la colonne (blocs). Tirages : sel
+## DRESS_SALT ajouté à la seed des éléments décoratifs (quart de tour du
+## menhir, pierres tombées).
+const DRESS_SALT := 9173
+const DRESS_DEBRIS_SCALE := 0.45
+const DRESS_DEBRIS_PER_MILLE := 600
+const DRESS_DEBRIS_DISTANCE := 0.86
 
 # Emplacements (world/waystone_sites.gd, logique pure) : la seed propose, le
 # serveur décide une fois (étape 3), la sauvegarde fait foi. Rien de tout cela
@@ -919,11 +980,14 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ## - glow : lueur des zones très claires ; halo : halo des blocs qui éclairent ;
 ## - sun_shadow_distance : portée des ombres du soleil (blocs) ;
 ## - shadow_atlas : côté (pixels) de la carte des ombres du soleil ;
-## - soft_shadow_quality : douceur des ombres (RenderingServer.ShadowQuality).
+## - soft_shadow_quality : douceur des ombres (RenderingServer.ShadowQuality) ;
+## - beam_distance : les rayons des pierres de chemin rallumées (jalon 9) ne
+##   sont dessinés qu'à cette distance (blocs) ou moins ; celui de la
+##   Pierre-Mère embrasée ignore ce plafond. Haute : l'île entière.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
-	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance"]
+	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -931,7 +995,7 @@ const QUALITY_PRESETS := {
 		"leaf_lod_distance": 24.0, "props_shadow_chunks": 1, "edge_samples": 0, "ssao_quality": -1,
 		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0,
+		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -940,7 +1004,7 @@ const QUALITY_PRESETS := {
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
 		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
-		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0,
+		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -949,7 +1013,7 @@ const QUALITY_PRESETS := {
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
 		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0,
+		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des

@@ -16,6 +16,9 @@ extends Node3D
 @export var sky: SkyController
 ## Joueur local (posé par la partie à son apparition).
 var player: Node3D
+## Rayons et allumages des pierres de chemin (posés par la partie) : la
+## lumière d'une pierre qui s'allume monte avec sa spirale.
+var beams: WaystoneBeams
 
 var _lights: Array[OmniLight3D] = []
 ## Halo de chaque lumière (style mid-poly), et s'il est allumé avec elle
@@ -110,12 +113,13 @@ func _update_energy() -> void:
 	var shown := daylight <= WS.LIGHT_HIDE_DAYLIGHT
 	for i in _lights.size():
 		var on := shown and i < _sources.size()
-		_lights[i].visible = on
+		var part := beams.glow_part(_sources[i]) if on and beams != null else 1.0
+		_lights[i].visible = on and part > 0.0
 		if on:
-			_lights[i].light_energy = _base_energy[i] * factor
+			_lights[i].light_energy = _base_energy[i] * factor * part
 		if i < _halos.size():
 			MidPolyStyle.set_halo(_halos[i], _lights[i].light_color,
-				WS.HALO_STRENGTH * factor if on and _halo_on[i] else 0.0)
+				WS.HALO_STRENGTH * factor * part if on and _halo_on[i] else 0.0)
 
 
 func _hide_all() -> void:

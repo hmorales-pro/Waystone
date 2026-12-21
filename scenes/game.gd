@@ -44,6 +44,8 @@ var terrain_matches_host := true
 var _leaving := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
+## Rayons des pierres rallumées et animation d'allumage (les deux styles).
+var waystone_beams: WaystoneBeams
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
@@ -75,6 +77,11 @@ func _ready() -> void:
 	VisualSettings.apply_rendering($Sun)
 	if VisualSettings.midpoly():
 		_setup_midpoly()
+	waystone_beams = WaystoneBeams.new()
+	waystone_beams.name = "WaystoneBeams"
+	waystone_beams.sky = sky
+	add_child(waystone_beams)
+	block_lights.beams = waystone_beams
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules)
 		if err != OK:
@@ -380,16 +387,21 @@ func receive_had_guests() -> void:
 ## Une pierre de chemin a changé (protocole 18) : trouvée pour la première
 ## fois dans le monde ("found"), zone floue révélée ("revealed"), rallumée
 ## ("lit"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
-## la référence). Rallumée par soi : le Passeur et ses bras posent (le geste
-## d'une offrande acceptée, jamais d'un refus). Le bloc allumé arrive à part
-## (receive_block_change), comme pour toute action.
+## la référence). Rallumée : son allumage commence (WaystoneBeams : spirale
+## et lumière, puis le rayon ; client seul). Rallumée par soi : le Passeur et
+## ses bras posent (le geste d'une offrande acceptée, jamais d'un refus). Le
+## bloc allumé arrive à part (receive_block_change), comme pour toute action.
 @rpc("authority", "call_local", "reliable")
 func receive_waystone(entry: Dictionary, event: String) -> void:
 	var key := waystones.apply_network_entry(entry)
 	if key.is_empty():
 		return
+	var stone: Waystones.Stone = waystones.stones[key]
+	if event == "lit":
+		# Allumage (client seul) : spirale et lumière, puis le rayon.
+		waystone_beams.ignite(stone.top())
 	if event == "lit" and local_player != null \
-			and Nickname.key_of((waystones.stones[key] as Waystones.Stone).lit_by) == Nickname.key_of(local_player.nickname):
+			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
 	if local_player != null:
 		hud.journal_updated() # onglet Pierres ouvert : la pierre change d'état
@@ -504,6 +516,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.journal = journal
 	hud.waystones = waystones
 	block_lights.player = local_player
+	waystone_beams.waystones = waystones
 	if surface_props != null:
 		surface_props.player = local_player
 	var edge_samples := VisualSettings.edge_samples()

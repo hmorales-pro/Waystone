@@ -72,8 +72,11 @@ const COUNT := 27
 ##   serveur refuse en le disant (« ne se casse pas (nom) »)
 ## - dress : habillage du style mid-poly autour de la colonne (une des
 ##   DRESSES : menhir de la pierre de chemin, éclats de la Pierre-Mère)
+## - dress_base : peut porter un habillage (les blocs sous le bloc habillé,
+##   sur la hauteur de l'habillage, dress_span : le socle gravé) ; sinon on
+##   voit les cubes et leurs signes
 ## - beam : rayon visible de loin quand il est posé {color, width, height,
-##   always} (always : visible aussi le jour)
+##   always} (always : visible aussi le jour, et à toute distance)
 ## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
 ##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
 ##   anse et lueur), sinon on la prendrait pour une caisse
@@ -119,7 +122,7 @@ const DEFS := [
 		"unbreakable": true},
 	# Pierres de chemin (jalon 9). Socle : pierre claire encadrée.
 	{"key": "waystone_foot", "name": "Socle gravé", "color": Color("b9b4a8"), "frame": Color("75705f"),
-		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true},
+		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true, "dress_base": true},
 	# Endormie : ardoise, spirale éteinte (gris pâle, froid), dessus compris.
 	{"key": "waystone_dormant", "name": "Pierre de chemin", "color": Color("4d5866"), "frame": Color("2c333c"),
 		"mark": "spiral", "mark_color": Color("98a2ad"), "solid": true, "transparent": false, "look": "crafted",
@@ -350,6 +353,34 @@ static func mark_color(id: int) -> Color:
 ## Habillage mid-poly du bloc (une des DRESSES), "" s'il n'en a pas.
 static func dress_of(id: int) -> String:
 	return get_def(id).get("dress", "") if is_valid(id) else ""
+
+
+## Blocs qui portent un habillage (réglage « dress »).
+static func dressed_blocks() -> Array[int]:
+	var out: Array[int] = []
+	for id in COUNT:
+		if DEFS[id].has("dress"):
+			out.append(id)
+	return out
+
+
+## Vrai si le bloc peut porter un habillage (réglage « dress_base » : le
+## socle gravé sous une pierre de chemin ou sous le cœur de la Pierre-Mère).
+static func is_dress_base(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("dress_base", false)
+
+
+## Hauteur (blocs) couverte par l'habillage `dress`, le bloc habillé compris
+## (en haut) : la colonne d'une pierre de chemin (son socle, puis elle), ou
+## celle de la Pierre-Mère au-dessus de son socle 3 × 3 (deux socles, puis
+## le cœur). 1 pour un habillage inconnu.
+static func dress_span(dress: String) -> int:
+	match dress:
+		DRESS_WAYSTONE:
+			return WS.WAYSTONE_HEIGHT
+		DRESS_MOTHER:
+			return WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y
+	return 1
 
 
 ## Rayon visible de loin du bloc posé ({color, width, height, always}), vide

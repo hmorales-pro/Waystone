@@ -32,6 +32,12 @@ const SMALL_KINDS: Array[int] = [Kind.GRASS, Kind.FLOWER, Kind.MUSHROOM, Kind.PE
 const SHADOW_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE, Kind.REED]
 ## Sortes qui habillent les arbres (pas posées au sol d'une colonne).
 const TREE_KINDS: Array[int] = [Kind.LEAF_BLOB, Kind.TRUNK, Kind.TRUNK_BASE]
+## Habillages des pierres de chemin (réglage « dress » des blocs, jalon 9) :
+## leur propre matériau (MidPolyStyle.dress_material), dessinés jusqu'à
+## props_tree_visibility, sans ombre à eux (les cubes ont la leur).
+const DRESS_KINDS: Array[int] = [Kind.WAYSTONE_DRESS, Kind.MOTHER_DRESS]
+## Côtés du pied d'un habillage où peuvent tomber des pierres.
+const DRESS_SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]
 ## Couleurs possibles des pétales et des chapeaux de champignons.
 const FLOWER_COLORS: Array[Color] = [Color("f2f0ea"), Color("e86a8c"), Color("f5c542"), Color("9b7be0"),
 	Color("f08a4b")]
@@ -197,7 +203,7 @@ func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 		var end := _medium_visibility
 		if SMALL_KINDS.has(kind):
 			end = _small_visibility
-		elif TREE_KINDS.has(kind):
+		elif TREE_KINDS.has(kind) or DRESS_KINDS.has(kind):
 			end = _tree_visibility
 		if kind == Kind.LEAF_BLOB:
 			# Niveau de détail : boules fines de près, simples au loin. Passage
@@ -227,7 +233,7 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	var mmi := MultiMeshInstance3D.new()
 	mmi.set_meta("kind", kind)
 	mmi.multimesh = mm
-	mmi.material_override = MidPolyStyle.props_material()
+	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) else MidPolyStyle.props_material()
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # voir _set_chunk_shadows
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end
@@ -375,6 +381,8 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 	# Feuilles posées par les joueurs : une boule chacune (le bloc est effacé
 	# près du joueur, il faut le remplacer).
 	_plan_placed_leaves(edits, prop_seed, x0, z0, out)
+	# Pierres de chemin (toujours posées par le serveur : dans les modifications).
+	_plan_dressed_blocks(shape, edits, prop_seed, x0, z0, out)
 	# Tableaux de travail -> tampons de MultiMesh.
 	for kind: int in out:
 		out[kind] = PackedFloat32Array(out[kind])
@@ -514,6 +522,55 @@ static func _plan_placed_leaves(edits: ChunkEdits, prop_seed: int, x0: int, z0: 
 		for pos in edits.find_blocks_near(Vector3i(x0 + half, cy, z0 + half), half, ids):
 			if pos.x >= x0 and pos.x < x0 + WS.PROPS_CHUNK and pos.z >= z0 and pos.z < z0 + WS.PROPS_CHUNK:
 				_append_blob(prop_seed, pos, out)
+
+
+## Blocs habillés (réglage « dress ») dont la colonne est dans le carré.
+static func _plan_dressed_blocks(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x0: int, z0: int,
+		out: Dictionary) -> void:
+	var half := WS.PROPS_CHUNK / 2
+	var ids := Blocks.dressed_blocks()
+	for cy in range(half, WS.WORLD_HEIGHT + half, WS.PROPS_CHUNK + 1):
+		for pos in edits.find_blocks_near(Vector3i(x0 + half, cy, z0 + half), half, ids):
+			if pos.x >= x0 and pos.x < x0 + WS.PROPS_CHUNK and pos.z >= z0 and pos.z < z0 + WS.PROPS_CHUNK:
+				for e: Dictionary in plan_dress(shape, edits, prop_seed, pos):
+					_append(out, e["kind"], e["transform"], e["custom"])
+
+
+## Habillage du bloc `pos` : [{kind, transform, custom}], vide s'il n'en a
+## pas ou si les Blocks.dress_span - 1 blocs dessous ne peuvent pas le
+## porter (dress_base) : on voit alors les cubes et leurs signes. Le menhir
+## (ou la Pierre-Mère et ses éclats) tourné d'un quart de tour tiré de la
+## seed, et des pierres tombées (cailloux réduits) au pied, sur les côtés de
+## plain-pied (de l'air, un bloc plein dessous). Fonction pure de la seed et
+## des modifications.
+static func plan_dress(shape: WorldShape, edits: ChunkEdits, prop_seed: int, pos: Vector3i) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var id := _block(shape, edits, pos)
+	var dress := Blocks.dress_of(id)
+	var kind := PropMeshes.dress_kind(dress)
+	if kind < 0:
+		return out
+	var span := Blocks.dress_span(dress)
+	for dy in range(1, span):
+		if not Blocks.is_dress_base(_block(shape, edits, pos - Vector3i(0, dy, 0))):
+			return out
+	var h := WorldFeatures.hash2(prop_seed + WS.DRESS_SALT, pos.x * 31 + pos.y, pos.z)
+	var turn := Basis(Vector3.UP, float(h & 3) * PI / 2.0)
+	out.append({"kind": kind, "custom": MidPolyStyle.dress_custom(id),
+		"transform": Transform3D(turn, Vector3(pos.x + 0.5, pos.y, pos.z + 0.5))})
+	var foot := pos - Vector3i(0, span - 1, 0)
+	for d in DRESS_SIDES:
+		var side := foot + d
+		var r := WorldFeatures.hash2(prop_seed + WS.DRESS_SALT, side.x * 31 + side.y, side.z)
+		if r % WS.PER_MILLE >= WS.DRESS_DEBRIS_PER_MILLE:
+			continue
+		if _block(shape, edits, side) != Blocks.AIR or not Blocks.is_solid(_block(shape, edits, side + Vector3i.DOWN)):
+			continue
+		var basis := Basis(Vector3.UP, float((r >> 10) & 0x3FF) / 1024.0 * TAU).scaled(Vector3.ONE * WS.DRESS_DEBRIS_SCALE)
+		var at := Vector3(pos.x + 0.5, foot.y, pos.z + 0.5) + Vector3(d) * WS.DRESS_DEBRIS_DISTANCE
+		var bright := lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((r >> 13) & 0xFF) / 255.0)
+		out.append({"kind": Kind.ROCK, "custom": Color(0.0, 0.0, 0.0, bright), "transform": Transform3D(basis, at)})
+	return out
 
 
 ## Boule de feuillage autour du bloc de feuilles `pos`.

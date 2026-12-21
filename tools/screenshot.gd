@@ -140,6 +140,28 @@ const WAYSTONE_VIEW_EYE := 1.0
 ## l'affichage.
 const WAYSTONE_LOAD_MAX_FRAMES := 1200
 const WAYSTONE_SETTLE_FRAMES := 60
+## Rayons, habillage et allumage (jalon 9, étape 6). Les rayons au loin :
+## copie du client factice où toutes les pierres sont rallumées (remise
+## ensuite ; le serveur n'en sait rien), de nuit. 9m : la pierre la plus
+## proche de l'arrivée vue à BEAM_FAR_VIEW blocs (direction la plus dégagée
+## parmi WAYSTONE_VIEW_DIRECTIONS, yeux à BEAM_FAR_EYE blocs au-dessus du
+## sol, visée BEAM_FAR_LOOK_UP blocs au-dessus de son pied). 9n et 9o : l'île
+## vue d'en haut (BEAMS_ISLAND_HEIGHT), d'un coin du monde sans le brouillard
+## du bord (BEAMS_ISLAND_CORNERS : part du côté du monde, la première hors du
+## bord), vers le centre ; plafond des rayons du réglage haut, puis bas
+## (seul ce plafond change : les autres réglages restent ceux du lancement).
+## 9p : la pierre endormie la plus proche de l'arrivée, de jour, de près
+## (MENHIR_VIEW blocs) ; 9q : la même rallumée (vraie offrande), de nuit, au
+## milieu de son allumage (figé), vue à IGNITE_VIEW blocs.
+const WAYSTONE_DISPLAY_SHOTS := ["9m_rayon_au_loin", "9n_rayons_ile", "9o_rayons_qualite_basse", "9p_menhir",
+	"9q_allumage"]
+const BEAM_FAR_VIEW := 400
+const BEAM_FAR_EYE := 6.0
+const BEAM_FAR_LOOK_UP := 60.0
+const BEAMS_ISLAND_HEIGHT := 140.0
+const BEAMS_ISLAND_CORNERS: Array[float] = [0.12, 0.16, 0.2, 0.25, 0.3]
+const MENHIR_VIEW := 4
+const IGNITE_VIEW := 8
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -607,6 +629,8 @@ func _run() -> void:
 		await _waystone_shots(game, player)
 	if _wants(WAYSTONE_CARNET_SHOTS):
 		await _waystone_carnet_shots(game, player)
+	if _wants(WAYSTONE_DISPLAY_SHOTS):
+		await _waystone_display_shots(game, player)
 	_place(server, player, here)
 	player.flying = false
 	player.rotate_y(PI)
@@ -1757,16 +1781,9 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 	if id < 0:
 		push_warning("9e à 9h : l'offrande de %s est inconnue de ce jeu" % s.key)
 		return
-	# Devant la pierre, à deux blocs, côté libre, à portée du haut.
 	var top := s.top()
-	var spot := Vector3(top.x + 2.5, top.y + 1, top.z + 0.5)
-	for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
-		var y := world.standing_y(top.x + d.x, top.z + d.y)
-		if y <= top.y + 1:
-			spot = Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
-			break
 	player.flying = true
-	_place(server, player, spot)
+	_place(server, player, _offer_spot(world, s))
 	await _wait_loaded(world, Vector3(s.pos))
 	_look_at(player, Vector3(top) + Vector3(0.5, 0.5, 0.5))
 	sp.inventory.remove(id, sp.inventory.get_count(id))
@@ -1807,6 +1824,131 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 	await _wait_text_card()
 	print("  9h : %s" % [game.hud.text_card()])
 	await _shot("9h_ecouter_mere")
+
+
+## Devant la pierre `s`, à deux blocs, côté libre, à portée de son haut.
+static func _offer_spot(world: World, s: Waystones.Stone) -> Vector3:
+	var top := s.top()
+	for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+		var y := world.standing_y(top.x + d.x, top.z + d.y)
+		if y <= top.y + 1:
+			return Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
+	return Vector3(top.x + 2.5, top.y + 1, top.z + 0.5)
+
+
+## Rayons, habillage et allumage (WAYSTONE_DISPLAY_SHOTS).
+func _waystone_display_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var beams: WaystoneBeams = game.waystone_beams
+	var real: Waystones = game.waystones
+	var st := server.waystone_keeper.state
+	if real == null or real.stones.is_empty() or not server.waystone_keeper.is_active():
+		_failures += 1
+		push_error("9m à 9q : pas de pierres de chemin dans ce monde")
+		return
+	var spawn := server.spawn_point
+	player.flying = true
+	if _wants(["9m_rayon_au_loin", "9n_rayons_ile", "9o_rayons_qualite_basse"]):
+		var fake := Waystones.from_network(real.to_network())
+		for key: String in fake.stones:
+			(fake.stones[key] as Waystones.Stone).lit = true
+		beams.waystones = fake
+		var s := _nearest_stone(real, spawn, "")
+		var base := Vector3(s.top()) + Vector3(0.5, 1.0, 0.5)
+		if _wants(["9m_rayon_au_loin"]):
+			var eye := _far_view(world.shape, base, BEAM_FAR_VIEW)
+			_place(server, player, eye)
+			await _wait_loaded(world, eye)
+			_look_at(player, base + Vector3(0.0, BEAM_FAR_LOOK_UP, 0.0))
+			await _settle(WAYSTONE_SETTLE_FRAMES)
+			await _shot("9m_rayon_au_loin", NIGHT_TIME)
+			print("  9m : rayon de %s vu de %s (%.0f blocs), %d rayons dessinés" % [s.key, eye,
+				Vector2(eye.x - base.x, eye.z - base.z).length(), beams.get_drawn_count()])
+		if _wants(["9n_rayons_ile", "9o_rayons_qualite_basse"]):
+			var corner := BEAMS_ISLAND_CORNERS[BEAMS_ISLAND_CORNERS.size() - 1]
+			for f: float in BEAMS_ISLAND_CORNERS:
+				var c := roundi(WS.WORLD_SIZE * f)
+				if WorldShape.edge_factor(c, c) >= 1.0:
+					corner = f
+					break
+			var eye := Vector3(WS.WORLD_SIZE * corner, BEAMS_ISLAND_HEIGHT, WS.WORLD_SIZE * corner)
+			_place(server, player, eye)
+			await _wait_loaded(world, eye)
+			_look_at(player, Vector3(WS.WORLD_SIZE / 2.0, WS.SEA_LEVEL, WS.WORLD_SIZE / 2.0))
+			for shot: Array in [["9n_rayons_ile", WS.QUALITY_HIGH], ["9o_rayons_qualite_basse", WS.QUALITY_LOW]]:
+				if not _wants([shot[0]]):
+					continue
+				beams.max_distance = float(WS.QUALITY_PRESETS[shot[1]]["beam_distance"])
+				await _settle(WAYSTONE_SETTLE_FRAMES)
+				await _shot(shot[0], NIGHT_TIME)
+				print("  %s : vu de %s, plafond %.0f, %d rayons dessinés" % [shot[0], eye, beams.max_distance,
+					beams.get_drawn_count()])
+			beams.max_distance = VisualSettings.get_value("beam_distance")
+		beams.waystones = real
+	if not _wants(["9p_menhir", "9q_allumage"]):
+		return
+	# La pierre endormie la plus proche de l'arrivée (la copie du serveur).
+	var dormant: Waystones.Stone = null
+	var keys := st.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var c: Waystones.Stone = st.stones[key]
+		if not c.lit and Waystones.offering_id(c) >= 0 and (dormant == null
+				or Vector2(c.pos.x - spawn.x, c.pos.z - spawn.z).length() < Vector2(dormant.pos.x - spawn.x, dormant.pos.z - spawn.z).length()):
+			dormant = c
+	if dormant == null:
+		_failures += 1
+		push_error("9p, 9q : aucune pierre endormie")
+		return
+	if _wants(["9p_menhir"]):
+		await _view_stone(server, player, dormant, MENHIR_VIEW, "9p_menhir")
+	if _wants(["9q_allumage"]):
+		var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+		var id := Waystones.offering_id(dormant)
+		_place(server, player, _offer_spot(world, dormant))
+		await _wait_loaded(world, Vector3(dormant.pos))
+		sp.inventory.add(id, dormant.amount)
+		server._send_inventory(sp)
+		server.set_world_time(NIGHT_TIME)
+		var refusal := server.handle_offer(WS.SERVER_PEER_ID, dormant.top())
+		if refusal != "":
+			_failures += 1
+			push_error("9q : offrande refusée à %s (%s)" % [dormant.key, refusal])
+			return
+		# Milieu de l'allumage, figé ; ni carte de texte ni messages devant.
+		beams.freeze_elapsed = (WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS) / 2.0
+		await _settle(3)
+		game.hud._text_card.visible = false
+		game.hud.clear_notifications()
+		await _view_stone(server, player, dormant, IGNITE_VIEW, "9q_allumage", NIGHT_TIME)
+		print("  9q : allumage de %s figé à %.2f s (%s)" % [dormant.key, beams.freeze_elapsed,
+			WaystoneBeams.ignition(beams.freeze_elapsed)])
+		beams.freeze_elapsed = -1.0
+
+
+## Yeux à `dist` blocs (à plat) du point `target`, dans le monde, dans la
+## direction la plus dégagée (le relief sur la ligne de visée, lu dans la
+## seed), à BEAM_FAR_EYE blocs au-dessus du sol (ou de la mer).
+static func _far_view(shape: WorldShape, target: Vector3, dist: int) -> Vector3:
+	var best := Vector3(target.x, BEAMS_ISLAND_HEIGHT, target.z)
+	var best_blocked := INF
+	for i in WAYSTONE_VIEW_DIRECTIONS:
+		var a := TAU * i / WAYSTONE_VIEW_DIRECTIONS
+		var x := roundi(target.x + cos(a) * dist)
+		var z := roundi(target.z + sin(a) * dist)
+		if not WorldShape.is_inside(x, z):
+			continue
+		var eye := Vector3(x + 0.5, maxi(shape.surface_height(x, z), WS.SEA_LEVEL) + BEAM_FAR_EYE, z + 0.5)
+		var blocked := 0
+		for k in range(1, dist):
+			var p := eye.lerp(target, float(k) / dist)
+			if shape.surface_height(floori(p.x), floori(p.z)) > p.y:
+				blocked += 1
+		if blocked < best_blocked:
+			best_blocked = blocked
+			best = eye
+	return best
 
 
 ## Les pierres à l'écran (WAYSTONE_CARNET_SHOTS) : copies du client

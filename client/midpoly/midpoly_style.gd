@@ -14,6 +14,7 @@ const PROPS_SHADER := preload("res://client/midpoly/props.gdshader")
 const EDGE_SHADER := preload("res://client/midpoly/edge_overlay.gdshader")
 const HALO_SHADER := preload("res://client/midpoly/halo.gdshader")
 const VIEWMODEL_BLOCK_SHADER := preload("res://client/midpoly/viewmodel_block.gdshader")
+const DRESS_SHADER := preload("res://client/midpoly/dress.gdshader")
 
 ## Sortes de tuiles (canal b de la texture des paramètres, voir terrain.gdshader).
 const KIND_PLAIN := 0
@@ -35,6 +36,8 @@ const BEVEL_NATURAL_LIGHT := 0.3
 static var _noise_texture: Texture2D
 static var _props_material: ShaderMaterial
 static var _halo_material: ShaderMaterial
+static var _dress_material: ShaderMaterial
+static var _mark_texture: Texture2D
 ## Matériau du feuillage (effacé près du joueur), si les éléments décoratifs
 ## sont actifs : SurfaceProps y règle le centre de la zone effacée.
 static var leaves_material: ShaderMaterial
@@ -359,6 +362,61 @@ static func props_material() -> ShaderMaterial:
 		mat.set_shader_parameter("up_normal_blend", WS.PROPS_UP_NORMAL_BLEND)
 		_props_material = mat
 	return _props_material
+
+
+## Matériau partagé des habillages des pierres (voir dress.gdshader) ; sa
+## lueur suit le jour et la nuit.
+static func dress_material() -> ShaderMaterial:
+	if _dress_material == null:
+		var mat := ShaderMaterial.new()
+		mat.shader = DRESS_SHADER
+		mat.set_shader_parameter("marks", mark_texture())
+		mat.set_shader_parameter("mark_count", float(BlockLibrary.STYLE_MARKS.size()))
+		mat.set_shader_parameter("glow_energy", WS.DRESS_GLOW_DAY_ENERGY)
+		mat.set_shader_parameter("cap_glow", WS.DRESS_CAP_GLOW)
+		mat.set_shader_parameter("top_height", 1.0 + WS.DRESS_OVERHANG)
+		mat.set_shader_parameter("ignite_origin", Vector3.ONE * -WS.WORLD_SIZE)
+		mat.set_shader_parameter("roughness_value", WS.STYLE_ROUGHNESS)
+		mat.set_shader_parameter("specular_value", WS.PROPS_SPECULAR)
+		_night_params.append([mat, "glow_energy", WS.DRESS_GLOW_DAY_ENERGY, WS.DRESS_GLOW_NIGHT_ENERGY])
+		_dress_material = mat
+	return _dress_material
+
+
+## Signes des blocs (BlockLibrary.STYLE_MARKS, dans l'ordre de leurs clés)
+## côte à côte, une tuile de BlockLibrary.STYLE_DESIGN_PX pixels chacun :
+## blanc sur le signe, noir ailleurs.
+static func mark_texture() -> Texture2D:
+	if _mark_texture == null:
+		var t := BlockLibrary.STYLE_DESIGN_PX
+		var keys := BlockLibrary.STYLE_MARKS.keys()
+		var img := Image.create(t * keys.size(), t, false, Image.FORMAT_L8)
+		for i in keys.size():
+			for r: Rect2i in BlockLibrary.STYLE_MARKS[keys[i]]:
+				var inside := r.intersection(Rect2i(0, 0, t, t))
+				if inside.has_area():
+					img.fill_rect(Rect2i(inside.position + Vector2i(i * t, 0), inside.size), Color.WHITE)
+		_mark_texture = ImageTexture.create_from_image(img)
+	return _mark_texture
+
+
+## Donnée d'instance de l'habillage du bloc `id` (dress.gdshader) : couleur
+## de son signe (en linéaire), et code (rang du signe + 1) × 2 + 1 s'il
+## brille (0 × 2 : sans signe). Fonction pure (appelée depuis un thread).
+static func dress_custom(id: int) -> Color:
+	var c := Blocks.mark_color(id).srgb_to_linear()
+	var rank := BlockLibrary.STYLE_MARKS.keys().find(Blocks.mark_of(id))
+	c.a = float((rank + 1) * 2 + (1 if Blocks.is_emissive(id) else 0))
+	return c
+
+
+## Allumage d'un habillage (WaystoneBeams) : celui dont l'origine est
+## `origin` ne luit que jusqu'à la hauteur `progress` (0 à 1).
+static func set_dress_ignition(origin: Vector3, progress: float) -> void:
+	if _dress_material == null:
+		return
+	_dress_material.set_shader_parameter("ignite_origin", origin)
+	_dress_material.set_shader_parameter("ignite_progress", progress)
 
 
 ## Halo d'un bloc qui éclaire (voir halo.gdshader), éteint : BlockLights
