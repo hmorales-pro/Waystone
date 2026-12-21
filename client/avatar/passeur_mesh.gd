@@ -491,7 +491,8 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	_lathe(st, arm, limb_sides, _shades(coat, arm.size(), LOW_SHADE * 0.5), false, true)
 	out["upper_arm"] = st.commit()
 
-	# Avant-bras : manche, revers plus sombre, main en moufle.
+	# Avant-bras : manche, revers contrasté avec la peau (Appearance.cuff_color),
+	# main en moufle.
 	st = _begin()
 	var cuff := Appearance.cuff_color(coat, skin, CUFF_SHADE)
 	var sleeve: Array = [
