@@ -160,6 +160,7 @@ func _run() -> void:
 	await _test_async("blocs incassables : refus expliqué, rien de prédit (pierre de chemin)", _test_solo_unbreakable_block)
 	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
 	await _test_async("pierres de chemin en partie : trouvée, offrande, fragment, témoins, aide", _test_solo_waystone_offer)
+	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -1537,6 +1538,17 @@ func _test_waystone_relight_pure() -> void:
 	check(worded and Waystones.of_region("waystone:beach") == "de la plage", "chaque contrée : « de… » et « où » écrits")
 	check(Waystones.is_stone_block(Blocks.WAYSTONE_DORMANT) and Waystones.is_stone_block(Blocks.MOTHER_DORMANT)
 		and not Waystones.is_stone_block(Blocks.STONE), "blocs d'une pierre")
+	# Sous le socle de la Mère, au-dessus de son sol : sa fondation possible.
+	var mw := Waystones.new()
+	mw.mother.placed = true
+	mw.mother.pos = Vector3i(100, 70, 100)
+	mw.mother.ground = 67
+	check(mw.is_under_mother(Vector3i(101, 69, 99)) and mw.is_under_mother(Vector3i(100, 68, 100))
+		and not mw.is_under_mother(Vector3i(101, 67, 99)) and not mw.is_under_mother(Vector3i(102, 69, 100))
+		and not mw.is_under_mother(Vector3i(100, 70, 100)) and not mw.is_mother_block(Vector3i(101, 69, 99)),
+		"fondation de la Mère : sous le socle, au-dessus du sol, pas ailleurs")
+	mw.mother.placed = false
+	check(not mw.is_under_mother(Vector3i(101, 69, 99)), "Mère sans bloc : pas de fondation")
 
 	# La Pierre-Mère parle en mots, jamais en nombres.
 	var quiet := ws.mother_words()
@@ -1898,6 +1910,8 @@ func _test_waystones_reconcile() -> void:
 	var a: Waystones.Stone = st.stones[keys[0]]
 	var b: Waystones.Stone = st.stones[keys[1]]
 	var c_key: String = keys[2]
+	var u: Waystones.Stone = st.stones[keys[3]]
+	var f_key: String = keys[4]
 	var heart := st.mother.heart()
 	_stop_server_only()
 	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
@@ -1906,6 +1920,9 @@ func _test_waystones_reconcile() -> void:
 	for cell: Vector3i in [a.pos, a.top(), heart]:
 		edits.set_block(cell, shape.block_at(cell.x, cell.y, cell.z), shape.block_at(cell.x, cell.y, cell.z))
 	edits.set_block(b.top(), Blocks.PLANKS, shape.block_at(b.top().x, b.top().y, b.top().z))
+	# Un bloc inconnu (version plus récente) posé à la place d'un haut.
+	var unknown_id := Blocks.COUNT + 13
+	edits.set_block(u.top(), unknown_id, shape.block_at(u.top().x, u.top().y, u.top().z))
 	save.store_chunk_edits(edits)
 	save.discoveries.claim(Waystones.JOURNAL_CATEGORY, c_key, "Tom", 4)
 	save.store_to_disk()
@@ -1913,6 +1930,11 @@ func _test_waystones_reconcile() -> void:
 	data["pack_field"] = {"x": 1}
 	data["stones"][c_key]["glow"] = 3
 	data["stones"]["monpack:stone.1"] = {"pos": [10, 80, 10], "power": 2}
+	# Trouvée (waystones.json écrit tout de suite), mais arrêt brutal avant
+	# la sauvegarde de world.json : la découverte du monde manque.
+	data["stones"][f_key]["found"] = true
+	data["stones"][f_key]["found_by"] = "Léa"
+	data["stones"][f_key]["found_day"] = 3
 	_ws_store_file(JSON.stringify(data))
 	server = _start_server_only()
 	var k := server.waystone_keeper
@@ -1920,15 +1942,34 @@ func _test_waystones_reconcile() -> void:
 	check(k.restored_cells.size() == 3 and we.get_raw_block(a.pos) == Blocks.WAYSTONE_FOOT
 		and we.get_raw_block(a.top()) == Blocks.WAYSTONE_DORMANT and we.get_raw_block(heart) == Blocks.MOTHER_DORMANT,
 		"blocs manquants reposés (%d)" % k.restored_cells.size())
-	check(k.conflict_cells.size() == 1 and k.conflict_cells[0] == b.top() and we.get_raw_block(b.top()) == Blocks.PLANKS, "bloc posé à la place : gardé")
+	check(k.conflict_cells.size() == 2 and b.top() in k.conflict_cells and u.top() in k.conflict_cells
+		and we.get_raw_block(b.top()) == Blocks.PLANKS
+		and we.get_raw_block(u.top()) == unknown_id, "bloc posé ou inconnu à la place : gardé (%s)" % [k.conflict_cells])
+	# Offrande à une pierre dont le haut porte un autre bloc : refusée, rien
+	# d'écrasé (pas même par la fonction interne de rallumage).
+	var giver := ServerPlayer.new(5, "Zoé", "")
+	var refused_ok := true
+	for cs: Waystones.Stone in [k.state.stones[b.key], k.state.stones[u.key]]:
+		giver.inventory.add(Waystones.offering_id(cs), cs.amount)
+		refused_ok = refused_ok and k.offer_refusal(giver, cs.key) == WaystoneKeeper.OFFER_CONFLICT
+		k.relight(cs.key, giver)
+		refused_ok = refused_ok and not cs.lit and cs.fragment.is_empty()
+	check(refused_ok and we.get_raw_block(b.top()) == Blocks.PLANKS and we.get_raw_block(u.top()) == unknown_id
+		and k.state.next_fragment_index == 1, "haut en conflit : offrande refusée, bloc gardé")
 	var c: Waystones.Stone = k.state.stones[c_key]
 	check(c.found and c.found_by == "Tom" and c.found_day == 4, "découverte du monde : pierre trouvée")
+	var disc := server.save.discoveries
+	check(disc.by_of(Waystones.JOURNAL_CATEGORY, f_key) == "Léa" and disc.day_of(Waystones.JOURNAL_CATEGORY, f_key) == 3
+		and not disc.claim(Waystones.JOURNAL_CATEGORY, f_key, "Zoé", 9), "trouvée dans waystones.json : « trouvée d'abord par » repris")
 	check(k.state.guard_contains(Vector3i(10, 80, 10)), "pierre d'un pack absent : toujours protégée")
 	_stop_server_only()
 	var again: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
 	# Relu du JSON : les nombres sont des flottants.
 	check(again["pack_field"] == {"x": 1.0} and again["stones"][c_key]["glow"] == 3 and again["stones"][c_key]["found"] == true
 		and again["stones"]["monpack:stone.1"] == {"pos": [10.0, 80.0, 10.0], "power": 2.0}, "champs et pierres inconnus gardés")
+	var reread := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	check(reread.discoveries.by_of(Waystones.JOURNAL_CATEGORY, f_key) == "Léa"
+		and reread.load_chunk_edits().get_raw_block(u.top()) == unknown_id, "world.json et chunks : découverte écrite, bloc inconnu gardé")
 	_cleanup_test_world()
 
 
@@ -5919,11 +5960,23 @@ func _test_carnet_content() -> void:
 				all_texts.append(str(v))
 	check(all_ok, "chaque entrée a un nom, un texte et un indice ; clés « waystone:… »")
 	var logs_ok := true
+	var seen_logs := {}
+	var doubled_logs: Array[String] = []
 	for cat in Journal.CATEGORIES:
 		for key in CarnetContent.keys_of(cat):
 			var line: Variant = data[cat][key].get(CarnetContent.FIELD_LOG)
 			logs_ok = logs_ok and line is String and (line as String).ends_with(".")
+			if line is String and (seen_logs.has(line) or (line as String).count("«") > 1):
+				doubled_logs.append(line)
+			seen_logs[line] = true
 	check(logs_ok, "chaque entrée a sa ligne du journal daté (« log »)")
+	check(doubled_logs.is_empty(), "lignes du journal daté toutes différentes, sans guillemets imbriqués (%s)" % [doubled_logs])
+	# Le premier rallumage note le savoir-faire et l'étape le même jour : deux
+	# lignes qui ne répètent pas le rallumage (ligne calculée, étape 5).
+	var relight_log := CarnetContent.log_of(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE)
+	var first_log := CarnetContent.log_of(Journal.ETAPES, Journal.FIRST_STONE)
+	check(not relight_log.begins_with("Rallumé") and not first_log.begins_with("Rallumé"),
+		"rallumage : « %s » et « %s »" % [relight_log, first_log])
 	check(CarnetContent.log_of(Journal.CONTREES, "waystone:marsh") == "Arrivé dans le marais."
 		and CarnetContent.log_of(Journal.SAVOIR_FAIRE, "waystone:lantern") == "Fabriqué la première lanterne."
 		and CarnetContent.log_of(Journal.MATIERES, "monpack:fougere_bleue") == "Noté : Fougere bleue.",
@@ -7929,7 +7982,6 @@ func _test_solo_waystone_offer() -> void:
 	too_far.position = witness.position + Vector3(1, 0, 0)
 	var rival := ServerPlayer.new(84, "Rivale", "")
 	rival.position = spot + Vector3(0, 0, 1)
-	rival.inventory.add(id, s.amount)
 	var absent := ServerPlayer.new(87, "Absent", "")
 	absent.position = Vector3(s.pos.x + 0.5, s.pos.y + 1.0, s.pos.z + 0.5 + WS.WAYSTONE_FOUND_DISTANCE)
 	ks.see_stone(absent, key) # il l'a vue endormie, puis il est parti
@@ -7944,9 +7996,10 @@ func _test_solo_waystone_offer() -> void:
 	ks.relit.connect(on_relit)
 	var cards := hud.text_cards_shown
 	events.clear()
-	# Témoins : les présents à 32 blocs ou moins, sauf le donneur (des faux
-	# joueurs ne reçoivent pas de RPC : ils sont retirés avant l'offrande ;
-	# le chemin complet est dans tools/run_net_test.sh).
+	# Qui est témoin : les présents à 32 blocs ou moins, sauf le donneur (des
+	# faux joueurs ne reçoivent pas de RPC : ils sont retirés avant
+	# l'offrande ; le carnet des témoins est vérifié plus bas, par relight
+	# lui-même, l'hôte étant le témoin).
 	for p: ServerPlayer in [witness, too_far, rival]:
 		server.players[p.peer_id] = p
 	var seen_by := ks.witnesses(key, sp)
@@ -7964,9 +8017,6 @@ func _test_solo_waystone_offer() -> void:
 		and relit == [[key, sp.nickname]], "rallumée par lui")
 	check(second == WaystoneKeeper.OFFER_LIT and sp.inventory.get_count(id) == 2,
 		"deux offrandes à la suite : la seconde trouve la pierre allumée, rien retiré")
-	for w in seen_by:
-		ks.see_stone(w, key, false)
-		ks.read_fragment(w, key)
 	check(sp.inventory.get_count(id) == 2, "offrande retirée, au bloc près")
 	check(sp.emote == "", "l'offrande le lève")
 	check(s.fragment == expected_fragment, "le fragment suivant du fil (%s)" % s.fragment)
@@ -7986,11 +8036,7 @@ func _test_solo_waystone_offer() -> void:
 		and sj.entry_of(Journal.FRAGMENTS, expected_fragment).get(Journal.ENTRY_STONE) == key
 		and sj.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE) and sj.has(Journal.ETAPES, Journal.FIRST_STONE),
 		"carnet du donneur : la pierre, le fragment, le geste, l'étape")
-	check(witness.journal.has(Journal.FRAGMENTS, expected_fragment) and witness.journal.has(Journal.PIERRES, key)
-		and witness.journal.entry_of(Journal.PIERRES, key).get(Journal.ENTRY_AT) == [s.pos.x, s.pos.z]
-		and rival.journal.has(Journal.FRAGMENTS, expected_fragment), "témoin : la pierre et le fragment")
 	check(not absent.journal.has(Journal.FRAGMENTS, expected_fragment), "parti : rien")
-	check(not witness.journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE), "le geste reste au donneur")
 	absent.position.z -= 200.0
 	ks.player_sampled(absent)
 	check(absent.journal.has(Journal.FRAGMENTS, expected_fragment), "revenu près d'elle : il lit le fragment")
@@ -8023,12 +8069,176 @@ func _test_solo_waystone_offer() -> void:
 		check(hud.text_card()[0] == CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY)
 			and hud.text_card()[1].begins_with("Brûlent déjà : "), "la Mère : « %s »" % hud.text_card()[1])
 		check(sp.journal.has(Journal.PIERRES, WS.MOTHER_KEY), "la Mère est dans son carnet")
+		await _test_offer_mother_blocks(m)
+	await _test_offer_witnesses(s)
 	_game.waystone_received.disconnect(on_waystone)
 	server.set_physics_process(true)
 	interaction.target = null
 	_teleport(player, start)
 	player.flying = was_flying
 	await _frames(5)
+
+
+## La Pierre-Mère s'écoute chez soi : une offrande qui lui arrive quand même
+## (socle, fondation sous le socle) n'a pas de réponse ; la fondation
+## s'écoute comme le reste de la Mère. Un bloc de pierre qui n'est la colonne
+## d'aucune pierre connue (pierre d'un pack absent) : expliqué.
+func _test_offer_mother_blocks(m: Waystones.Mother) -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var me := WS.SERVER_PEER_ID
+	hud.clear_notifications()
+	check(server.handle_offer(me, m.pos + Vector3i(1, 0, 0)) == WaystoneKeeper.OFFER_NOT_A_STONE, "socle de la Mère : pas une offrande")
+	# Une fondation (sous le socle, au-dessus du sol), posée pour le test si
+	# le socle est à plat.
+	var under := m.pos + Vector3i(1, -1, 1)
+	var under_block := world.get_block(under)
+	var cm: Waystones.Mother = _game.waystones.mother
+	var grounds := [m.ground, cm.ground]
+	m.ground = mini(m.ground, under.y - 1)
+	cm.ground = m.ground
+	world.apply_block_change(under, Blocks.WAYSTONE_FOOT)
+	player.interaction.target = under
+	check(player.targeted_stone() == WS.MOTHER_KEY and hud.hint_text() == "%s : écouter la Pierre-Mère" % KeyLabels.of("interact"),
+		"fondation de la Mère : on l'écoute aussi")
+	var sent := player.offers_sent
+	player.interact()
+	check(player.offers_sent == sent and hud.text_card()[0] == CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY),
+		"E sur la fondation : la Mère écoutée, rien envoyé")
+	check(server.handle_offer(me, under) == WaystoneKeeper.OFFER_NOT_A_STONE, "fondation : pas une offrande")
+	world.apply_block_change(under, under_block)
+	m.ground = grounds[0]
+	cm.ground = grounds[1]
+	# Un haut de pierre seul, hors de toute colonne connue.
+	var stray := m.pos + Vector3i(WS.MOTHER_GUARD_HALF + 3, 2, 0)
+	var stray_block := world.get_block(stray)
+	world.apply_block_change(stray, Blocks.WAYSTONE_DORMANT)
+	var foreign := server.handle_offer(me, stray)
+	world.apply_block_change(stray, stray_block)
+	await _frames(2)
+	check(foreign == WaystoneKeeper.OFFER_FOREIGN and _count_notifications(WaystoneKeeper.OFFER_FOREIGN) == 1,
+		"bloc de pierre inconnue : expliqué (« %s »)" % foreign)
+	check(_count_notifications(WaystoneKeeper.OFFER_NOT_A_STONE) == 0, "la Mère : aucun message")
+	player.interaction.target = null
+
+
+## Les témoins d'un rallumage, par la boucle de WaystoneKeeper.relight
+## elle-même : Léa (absente de server.players : aucun RPC vers elle) rallume
+## une pierre, l'hôte à 32 blocs en est témoin (la pierre et le fragment, pas
+## le geste) ; elle en rallume une autre, l'hôte à 33 blocs ne reçoit rien.
+## Deux offrandes à la même pierre : l'hôte arrive second, garde ses blocs, et
+## il a déjà le fragment comme témoin. Un haut de pierre en conflit (un autre
+## bloc posé) refuse l'offrande sans rien écraser. `done` : la pierre déjà
+## rallumée par l'hôte.
+func _test_offer_witnesses(done: Waystones.Stone) -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var me := WS.SERVER_PEER_ID
+	var ks := server.waystone_keeper
+	var sp: ServerPlayer = server.get_player(me)
+	var picked: Array[Waystones.Stone] = []
+	var keys := ks.state.stones.keys()
+	keys.sort()
+	for k: String in keys:
+		var c: Waystones.Stone = ks.state.stones[k]
+		if c != done and not c.lit and Waystones.offering_id(c) >= 0 and not sp.journal.has(Journal.PIERRES, k):
+			picked.append(c)
+		if picked.size() == 2:
+			break
+	check(picked.size() == 2, "deux autres pierres endormies")
+	if picked.size() < 2:
+		return
+	var near := picked[0]
+	var far := picked[1]
+	var lea := ServerPlayer.new(88, "Léa", "")
+	lea.position = Vector3(near.pos.x + 1.5, near.pos.y + 1.0, near.pos.z + 0.5)
+	hud.clear_notifications()
+
+	# L'hôte à 32 blocs : témoin.
+	_teleport(player, Vector3(near.pos.x + 0.5 + WS.WAYSTONE_WITNESS_DISTANCE, near.pos.y + 3.0, near.pos.z + 0.5))
+	check(Waystones.horizontal_distance(sp.position, near.pos) == WS.WAYSTONE_WITNESS_DISTANCE, "l'hôte à 32 blocs")
+	var frag := ks.state.next_fragment(near.region)
+	ks.relight(near.key, lea)
+	check(near.lit and near.lit_by == "Léa" and lea.journal.has(Journal.FRAGMENTS, frag)
+		and lea.journal.has(Journal.ETAPES, Journal.FIRST_STONE), "rallumée par Léa, son carnet")
+	var sj := sp.journal
+	check(sj.has(Journal.FRAGMENTS, frag) and sj.entry_of(Journal.FRAGMENTS, frag).get(Journal.ENTRY_STONE) == near.key
+		and sj.has(Journal.PIERRES, near.key) and sj.entry_of(Journal.PIERRES, near.key).get(Journal.ENTRY_AT) == [near.pos.x, near.pos.z],
+		"témoin à 32 blocs : la pierre et le fragment, par relight")
+	check(server.save.discoveries.by_of(Journal.PIERRES, near.key) == "Léa"
+		and server.save.discoveries.by_of(Journal.FRAGMENTS, frag) == "Léa", "le donneur d'abord : « trouvée d'abord par » Léa")
+	# L'hôte arrive second à la même pierre, son offrande en main : refusée,
+	# rien retiré.
+	var id := Waystones.offering_id(near)
+	_teleport(player, Vector3(near.pos.x + 2.5, near.pos.y + 1.0, near.pos.z + 0.5))
+	sp.inventory.add(id, near.amount)
+	var have := sp.inventory.get_count(id)
+	check(server.handle_offer(me, near.top()) == WaystoneKeeper.OFFER_LIT and sp.inventory.get_count(id) == have,
+		"seconde offrande à la même pierre : « brûle déjà », blocs gardés")
+	sp.inventory.remove(id, near.amount)
+
+	# Haut en conflit (un autre bloc posé là, gardé au démarrage) : refusée.
+	var top := far.top()
+	world.apply_block_change(top, Blocks.PLANKS)
+	_teleport(player, Vector3(far.pos.x + 2.5, far.pos.y + 1.0, far.pos.z + 0.5))
+	id = Waystones.offering_id(far)
+	sp.inventory.add(id, far.amount)
+	have = sp.inventory.get_count(id)
+	var conflict := server.handle_offer(me, far.pos)
+	check(conflict == WaystoneKeeper.OFFER_CONFLICT and not far.lit and world.edits.get_raw_block(top) == Blocks.PLANKS
+		and sp.inventory.get_count(id) == have, "haut en conflit : refusée (« %s »), planche gardée" % conflict)
+	sp.inventory.remove(id, far.amount)
+	world.apply_block_change(top, Blocks.WAYSTONE_DORMANT)
+
+	# L'hôte à 33 blocs : rien.
+	_teleport(player, Vector3(far.pos.x + 0.5 + WS.WAYSTONE_WITNESS_DISTANCE + 1.0, far.pos.y + 3.0, far.pos.z + 0.5))
+	frag = ks.state.next_fragment(far.region)
+	ks.relight(far.key, lea)
+	check(far.lit and lea.journal.has(Journal.FRAGMENTS, frag) and not sj.has(Journal.FRAGMENTS, frag)
+		and not sj.has(Journal.PIERRES, far.key), "à 33 blocs : rien dans son carnet")
+	await _frames(3)
+	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
+		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
+	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+
+
+## La carte de texte d'un fragment reçu en marchant (lu en passant à 20
+## blocs, témoin qui court) reste lisible tant que le joueur ne s'arrête pas ;
+## arrêté, elle s'efface au premier pas (après le temps de lecture minimal).
+func _test_solo_text_card_steps() -> void:
+	var player: Player = _game.local_player
+	var hud: Hud = _game.hud
+	var start := player.global_position
+	var was_flying := player.flying
+	player.flying = true
+	_teleport(player, start + Vector3(0, 6, 0))
+	await _frames(2)
+	hud.show_text_card("Entre deux pierres", "Une pierre seule ne sert à rien.")
+	# Déjà là depuis un moment : seul le premier pas compte.
+	hud._text_since_ms -= int((WS.FRAGMENT_CARD_MIN_READ + 1.0) * 1000.0)
+	for i in 12:
+		_teleport(player, player.global_position + Vector3(0.5, 0, 0))
+		await _frames(1)
+	check(hud.text_card().size() == 2 and not hud._text_leaving and not hud._text_settled,
+		"reçue en marchant : la carte reste (6 blocs parcourus)")
+	# Il s'arrête pour lire, puis repart.
+	await _frames(2)
+	hud._text_still_ms -= int(WS.FRAGMENT_CARD_STILL_TIME * 1000.0) + 1
+	await _frames(2)
+	check(hud._text_settled and not hud._text_leaving and hud.text_card().size() == 2, "arrêté : la carte reste")
+	_teleport(player, player.global_position + Vector3(0.4, 0, 0))
+	await _frames(2)
+	check(not hud._text_leaving, "un pas de moins d'un bloc : elle reste")
+	_teleport(player, player.global_position + Vector3(WS.FRAGMENT_CARD_STEP, 0, 0))
+	await _frames(2)
+	check(hud._text_leaving, "premier pas après l'arrêt : elle s'efface")
+	_teleport(player, start)
+	player.flying = was_flying
+	await _frames(3)
 
 
 var _raft_spot := Vector3.ZERO

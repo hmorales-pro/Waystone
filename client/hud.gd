@@ -120,14 +120,17 @@ var waystones: Waystones:
 		if journal_panel != null:
 			journal_panel.waystones = v
 ## Carte de texte (fragment, relecture, écoute de la Pierre-Mère), sous la
-## carte de l'aube : titre, texte ; où était le joueur quand elle est
-## apparue (effacée au premier pas) et depuis quand (ms).
+## carte de l'aube : titre, texte ; depuis quand elle est là (ms) ; où le
+## joueur s'est arrêté pour la lire (effacée au premier pas), `_text_settled`
+## faux tant qu'il bouge (le repère le suit, depuis `_text_still_ms`).
 var _text_card: VBoxContainer
 var _text_title: Label
 var _text_body: Label
 var _text_tween: Tween
 var _text_from := Vector3.ZERO
 var _text_since_ms := 0
+var _text_settled := false
+var _text_still_ms := 0
 ## Vrai quand la carte s'efface déjà (premier pas).
 var _text_leaving := false
 ## Cartes de texte montrées (tests).
@@ -522,6 +525,8 @@ func show_text_card(title: String, text: String) -> void:
 	if player != null and is_instance_valid(player):
 		_text_from = player.global_position
 	_text_since_ms = Time.get_ticks_msec()
+	_text_still_ms = _text_since_ms
+	_text_settled = false
 	_text_leaving = false
 	if _text_tween != null:
 		_text_tween.kill()
@@ -539,12 +544,24 @@ func _fade_text_card(tween: Tween) -> void:
 
 
 ## La carte de texte s'efface au premier pas (après un court temps de
-## lecture), pas seulement à la fin de sa tenue.
+## lecture), pas seulement à la fin de sa tenue. Le premier pas se compte
+## depuis l'endroit où le joueur s'est arrêté : une carte reçue en marchant
+## (fragment lu en passant, témoin en mouvement) reste lisible tant qu'il ne
+## s'arrête pas (WS.FRAGMENT_CARD_STILL_*), jusqu'à la fin de sa tenue.
 func _update_text_card() -> void:
 	if not _text_card.visible or _text_leaving or player == null or not is_instance_valid(player):
 		return
-	var moved := Vector2(player.global_position.x - _text_from.x, player.global_position.z - _text_from.z).length()
-	if moved < WS.FRAGMENT_CARD_STEP or Time.get_ticks_msec() - _text_since_ms < int(WS.FRAGMENT_CARD_MIN_READ * 1000.0):
+	var now := Time.get_ticks_msec()
+	var here := player.global_position
+	var moved := Vector2(here.x - _text_from.x, here.z - _text_from.z).length()
+	if not _text_settled:
+		if moved > WS.FRAGMENT_CARD_STILL_RADIUS:
+			_text_from = here
+			_text_still_ms = now
+		elif now - _text_still_ms >= int(WS.FRAGMENT_CARD_STILL_TIME * 1000.0):
+			_text_settled = true
+		return
+	if moved < WS.FRAGMENT_CARD_STEP or now - _text_since_ms < int(WS.FRAGMENT_CARD_MIN_READ * 1000.0):
 		return
 	_text_leaving = true
 	if _text_tween != null:

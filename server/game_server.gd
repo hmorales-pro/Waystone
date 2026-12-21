@@ -912,7 +912,9 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 		key = waystone_keeper.stone_at(pos)
 		var common := _check_common(p, pos)
 		if key.is_empty():
-			refusal = WaystoneKeeper.OFFER_NOT_A_STONE
+			# Un bloc de pierre d'une pierre gardée telle quelle (pack absent) :
+			# expliqué ; la Pierre-Mère (écoutée chez le client) : rien.
+			refusal = waystone_keeper.stray_offer_refusal(pos)
 		elif common == "trop loin":
 			refusal = WaystoneKeeper.OFFER_TOO_FAR
 		elif common != "" or world.edits.is_locked_at(waystone_keeper.state.stones[key].top()):

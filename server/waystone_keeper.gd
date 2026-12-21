@@ -42,8 +42,14 @@ const OFFER_UNKNOWN := Waystones.OFFERING_UNKNOWN_TEXT
 const OFFER_TOO_FAR := "Approche-toi de la pierre pour lui faire ton offrande."
 const OFFER_LOCKED := "Cette pierre est dans un morceau de monde d'une version plus récente : gardée telle quelle."
 const OFFER_NEED := "Il faut %s."
-## Refus sans message : ce qui est visé n'est pas une pierre de chemin
-## (jamais envoyé par le jeu : son écran ne le propose pas).
+## Le haut de la pierre porte un autre bloc posé (case en conflit au
+## démarrage, voir _restore) : il n'est jamais remplacé, même inconnu.
+const OFFER_CONFLICT := "Un autre bloc a pris la place de cette pierre : elle reste telle quelle."
+## Un bloc de pierre qui n'est la colonne d'aucune pierre de ce jeu (pierre
+## d'un pack absent : gardée et protégée, mais pas envoyée aux joueurs).
+const OFFER_FOREIGN := "Cette pierre vient d'une autre version du jeu : elle reste telle quelle."
+## Refus sans message : ce qui est visé n'est pas une pierre de chemin, ou
+## c'est la Pierre-Mère (on l'écoute chez soi, le serveur n'en sait rien).
 const OFFER_NOT_A_STONE := "pas une pierre de chemin"
 ## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
 const LIT_SELF := "Pierre de chemin rallumée."
@@ -521,19 +527,32 @@ func _restore(cell: Vector3i, expected: int, same_stone: Array, key: String) -> 
 	push_warning("Pierre de chemin %s : la case %s porte un autre bloc posé (n° %d), rien n'est écrasé" % [key, cell, raw])
 
 
-## Une pierre notée dans les découvertes du monde (world.json) mais pas
-## trouvée dans waystones.json (les deux fichiers ne s'écrivent pas au même
-## moment) devient trouvée. Vrai si quelque chose a changé.
+## Les deux fichiers ne s'écrivent pas au même moment (waystones.json tout
+## de suite, world.json à la sauvegarde régulière) : après un arrêt brutal,
+## ils sont remis d'accord dans les deux sens.
+## - Une pierre notée dans les découvertes du monde mais pas trouvée dans
+##   waystones.json devient trouvée (par ce découvreur, ce jour-là).
+## - Une pierre trouvée dans waystones.json mais absente des découvertes y
+##   est notée au nom de son découvreur : sinon le prochain à la voir
+##   deviendrait « trouvée d'abord par… » à sa place. world.json s'écrit à la
+##   prochaine sauvegarde (rejoué à chaque démarrage d'ici là).
+## Vrai si waystones.json a changé.
 func _reconcile_discoveries() -> bool:
 	var disc := server.save.discoveries
+	var cat := Waystones.JOURNAL_CATEGORY
 	var changed := false
 	for key: String in state.stones:
 		var s: Waystones.Stone = state.stones[key]
-		if s.found or not disc.has(Waystones.JOURNAL_CATEGORY, key):
+		if s.found:
+			if not s.found_by.is_empty() and disc.claim(cat, key, s.found_by, s.found_day):
+				print("[Serveur] Pierre de chemin %s : trouvée d'abord par « %s » (découverte du monde reprise de %s)"
+					% [key, s.found_by, WorldSave.WAYSTONES_FILE])
+			continue
+		if not disc.has(cat, key):
 			continue
 		s.found = true
-		s.found_by = disc.by_of(Waystones.JOURNAL_CATEGORY, key)
-		s.found_day = disc.day_of(Waystones.JOURNAL_CATEGORY, key)
+		s.found_by = disc.by_of(cat, key)
+		s.found_day = disc.day_of(cat, key)
 		changed = true
 	return changed
 
@@ -660,6 +679,8 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 		return OFFER_NOT_A_STONE
 	if s.lit:
 		return OFFER_LIT
+	if not _top_dormant(s):
+		return OFFER_CONFLICT
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return OFFER_UNKNOWN
@@ -668,8 +689,29 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 	return ""
 
 
+## Réponse à une offrande faite à `cell`, qui n'est la colonne d'aucune
+## pierre de ce jeu : un bloc de pierre d'une pierre gardée telle quelle
+## (pack absent) est expliqué ; la Pierre-Mère (socle, fondation, cœur :
+## écoutée chez le client) et le reste ne sont pas une pierre, sans message.
+func stray_offer_refusal(cell: Vector3i) -> String:
+	if not is_active() or not Waystones.is_stone_block(_world().get_block(cell)):
+		return OFFER_NOT_A_STONE
+	if state.is_mother_block(cell) or state.is_under_mother(cell):
+		return OFFER_NOT_A_STONE
+	return OFFER_FOREIGN
+
+
+## Vrai si le haut de la pierre `s` porte bien son bloc endormi. Une case en
+## conflit (un autre bloc posé, gardé au démarrage, voir _restore) n'est
+## jamais remplacée : un bloc posé ou inconnu n'est jamais perdu.
+func _top_dormant(s: Waystones.Stone) -> bool:
+	return _world().edits.get_raw_block(s.top()) == Blocks.WAYSTONE_DORMANT
+
+
 ## Rallume la pierre `key` au nom de `p` (l'offrande, s'il y en a une, est
-## déjà retirée : c'est la fonction interne de GameServer.handle_offer) :
+## déjà retirée : c'est la fonction interne de GameServer.handle_offer ;
+## rien si elle brûle déjà ou si son haut porte un autre bloc, voir
+## offer_refusal) :
 ## - état : rallumée, par qui, quel jour, son fragment (le suivant du fil
 ##   du monde), trouvée si elle ne l'était pas, et la voisine révélée ;
 ## - le haut de la pierre s'allume (diffusé), waystones.json puis les chunks
@@ -682,6 +724,9 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 func relight(key: String, p: ServerPlayer) -> void:
 	var s: Waystones.Stone = state.stones.get(key)
 	if s == null or s.lit:
+		return
+	if not _top_dormant(s):
+		push_warning("Pierre de chemin %s : son haut porte un autre bloc, pas rallumée (rien n'est écrasé)" % key)
 		return
 	s.lit = true
 	s.lit_by = p.nickname

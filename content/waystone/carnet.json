@@ -217,7 +217,7 @@
 			"name": "Rallumer une pierre",
 			"text": "Une offrande venue d'ailleurs, et la pierre se souvient.",
 			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
-			"log": "Rallumé une pierre de chemin."
+			"log": "Compris ce qu'attendent les pierres de chemin."
 		}
 	},
 	"etapes": {
@@ -267,7 +267,7 @@
 			"name": "Première lueur",
 			"text": "Une pierre brûle de nouveau, et c'est toi qui l'as rallumée.",
 			"hint": "Quelque part, une pierre attend qu'on la rallume.",
-			"log": "Rallumé une première pierre de chemin."
+			"log": "Une première pierre brûle de nouveau."
 		}
 	},
 	"pierres": {
@@ -356,7 +356,7 @@
 			"name": "« Ici »",
 			"text": "Nous n'avons jamais su le nom de l'île. Nous l'appelions « ici », et cela suffisait.",
 			"hint": "Une pierre rallumée garde quelques mots gravés.",
-			"log": "Lu un fragment gravé : « « Ici » »."
+			"log": "Lu un fragment gravé : « Ici »."
 		},
 		"waystone:fragment.13": {
 			"name": "D'autres viendraient",

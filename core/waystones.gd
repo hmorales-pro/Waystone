@@ -461,6 +461,15 @@ func is_mother_block(cell: Vector3i) -> bool:
 	return WS.MOTHER_SHAPE.has(cell - mother.pos)
 
 
+## Vrai si `cell` est sous le socle de la Pierre-Mère, au-dessus de son sol :
+## là où sa fondation comble un creux (WaystoneKeeper.mother_cells). Avec un
+## bloc de socle, c'est la Mère ; sinon, c'est le relief.
+func is_under_mother(cell: Vector3i) -> bool:
+	if mother == null or not mother.placed or cell.y >= mother.pos.y or cell.y <= mother.ground:
+		return false
+	return WS.MOTHER_SHAPE.has(Vector3i(cell.x - mother.pos.x, 0, cell.z - mother.pos.z))
+
+
 # --- Progression -------------------------------------------------------------------
 
 ## Clés des biomes terrestres (« waystone:marsh »…), dans l'ordre de Biomes.LAND.

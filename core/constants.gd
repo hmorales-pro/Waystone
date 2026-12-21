@@ -767,13 +767,19 @@ const WAYSTONE_WITNESS_DISTANCE := 32.0
 ## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
 ## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
 ## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de
-## FRAGMENT_CARD_STEP blocs de l'endroit où il l'a reçue (« au premier pas »),
-## mais pas avant FRAGMENT_CARD_MIN_READ secondes.
+## FRAGMENT_CARD_STEP blocs de l'endroit où il s'est arrêté pour la lire
+## (« au premier pas »), mais pas avant FRAGMENT_CARD_MIN_READ secondes.
+## Arrêté = resté à FRAGMENT_CARD_STILL_RADIUS blocs ou moins d'un point
+## pendant FRAGMENT_CARD_STILL_TIME secondes : une carte reçue en marchant
+## (fragment lu en passant à 20 blocs, témoin qui court) tient jusqu'au bout
+## tant qu'il ne s'arrête pas.
 const FRAGMENT_CARD_FADE_IN := 0.8
 const FRAGMENT_CARD_HOLD := 7.0
 const FRAGMENT_CARD_FADE_OUT := 1.2
 const FRAGMENT_CARD_STEP := 1.0
 const FRAGMENT_CARD_MIN_READ := 1.0
+const FRAGMENT_CARD_STILL_RADIUS := 0.25
+const FRAGMENT_CARD_STILL_TIME := 0.3
 const FRAGMENT_CARD_TITLE_SIZE := 26
 const FRAGMENT_CARD_TEXT_SIZE := 18
 const FRAGMENT_CARD_WIDTH := 620.0

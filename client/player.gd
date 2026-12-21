@@ -285,13 +285,15 @@ func interact() -> void:
 
 
 ## Pierre de chemin dont on vise la colonne (socle compris) : sa clé ;
-## WS.MOTHER_KEY pour un bloc de la Pierre-Mère ; "" sinon.
+## WS.MOTHER_KEY pour un bloc de la Pierre-Mère (fondation sous le socle
+## comprise) ; "" sinon.
 func targeted_stone() -> String:
 	var t: Variant = interaction.target
 	if t == null or waystones == null:
 		return ""
 	var key := waystones.stone_at_column(t)
-	if key.is_empty() and waystones.is_mother_block(t):
+	if key.is_empty() and (waystones.is_mother_block(t) or (waystones.is_under_mother(t)
+			and world != null and world.get_block(t) == Blocks.WAYSTONE_FOOT)):
 		return WS.MOTHER_KEY
 	return key
 
@@ -299,8 +301,8 @@ func targeted_stone() -> String:
 ## E sur une pierre visée : endormie, l'offrande (demandée au serveur, rien
 ## de prédit) ; rallumée, relire son fragment ; la Pierre-Mère, l'écouter
 ## (cartes de texte, chez soi seulement). Un bloc de pierre absent de la
-## liste reçue (pierres sans état chez l'hôte) part aussi au serveur, qui
-## explique. Vrai si une pierre était visée.
+## liste reçue (pierres sans état chez l'hôte, pierre d'un pack absent) part
+## aussi au serveur, qui explique. Vrai si une pierre était visée.
 func interact_with_stone() -> bool:
 	var t: Variant = interaction.target
 	if t == null:
