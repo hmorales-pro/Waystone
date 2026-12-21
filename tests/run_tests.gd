@@ -9,6 +9,15 @@ const TEST_SEED := 123456789
 ## Banc d'essai du générateur : plafond volontairement large (CI, rendu logiciel).
 const GEN_BENCH_MAX_MS := 5.0
 const GEN_BENCH_CHUNKS := 64
+## Pierres de chemin : graines contrôlées (en parallèle ; 50 et plus avec
+## tools/waystone_sites_check.gd, trop long ici), plafond du calcul
+## des emplacements d'un monde (visé : 1 s ; large pour la CI), valeurs
+## figées de TEST_SEED.
+const WAYSTONE_SITES_SEEDS := 12
+const WAYSTONE_SITES_BENCH_MAX_MS := 3000.0
+const WAYSTONE_FROZEN_COUNT := 30
+const WAYSTONE_FROZEN_FIRSTS := '[["waystone:stone.4_4", (1184, 67, 1120), 1, "waystone:log"], ["waystone:stone.3_3", (808, 67, 920), 1, "waystone:clay"], ["waystone:stone.5_3", (1320, 83, 912), 5, "waystone:sand"]]'
+const WAYSTONE_FROZEN_MOTHER := Vector3i(1018, 68, 1041)
 ## Artisanat : plafond (ms) de la recherche d'un établi autour du joueur dans
 ## des chunks remplis de blocs posés (budget visé : 1 ms ; large pour la CI).
 const CRAFT_BENCH_MAX_MS := 5.0
@@ -49,6 +58,11 @@ func _run() -> void:
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
+	_test("pierres de chemin : emplacements purs (fils, valeurs figées, banc)", _test_waystone_sites_pure)
+	_test("pierres de chemin : emplacements sur %d graines (équilibre, proximité, sites, offrandes, Mère)" % WAYSTONE_SITES_SEEDS,
+		_test_waystone_sites_seeds)
+	_test("pierres de chemin : secours d'un biome sans site (pente relâchée, spirale)", _test_waystone_sites_rescue)
+	_test("pierres de chemin : bornes de la Pierre-Mère, zone floue", _test_waystone_mother_and_hint)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
@@ -913,6 +927,376 @@ func _test_waystone_blocks() -> void:
 				"style %s : rayon sur l'allumée seulement (%s)" % [style, Blocks.get_def(pair[1])["key"]])
 		check((at.call(Blocks.WAYSTONE_FOOT, Vector2i.ZERO) as Color).is_equal_approx(Blocks.get_def(Blocks.WAYSTONE_FOOT)["frame"]),
 			"style %s : socle encadré" % style)
+
+
+# --- Pierres de chemin : emplacements (jalon 9, étape 2) ----------------------------
+
+## Graines du contrôle des emplacements : celles des autres tests, puis des
+## graines tirées d'un texte (grandes, négatives).
+static func _waystone_test_seeds(count := WAYSTONE_SITES_SEEDS) -> Array[int]:
+	var seeds: Array[int] = [TEST_SEED, 1, -999, 42, 7, 2026, 123, 424242]
+	var i := 0
+	while seeds.size() < count:
+		seeds.append(SeedUtil.hash_text("pierres-%d" % i))
+		i += 1
+	return seeds
+
+
+## Problème d'un site (texte vide s'il n'y en a pas), vérifié avec
+## WorldShape.block_at, la vérité du terrain : bord, eau, sol, place pour la
+## colonne, volume protégé sans bloc généré, pente, distance, carré, contrée.
+static func _waystone_site_problem(shape: WorldShape, spawn: Vector2i, site: Dictionary, slope_bonus: int) -> String:
+	var p: Vector3i = site["pos"]
+	var at := "%s en %s" % [site.get("key", "?"), p]
+	if not WorldShape.is_inside(p.x, p.z) or WorldShape.edge_factor(p.x, p.z) < 1.0:
+		return "%s : au bord du monde" % at
+	var col := shape.column(p.x, p.z)
+	var biome: int = site["biome"]
+	if col.x != p.y or col.y != biome or not Biomes.LAND.has(biome):
+		return "%s : colonne %s (biome %d attendu)" % [at, col, biome]
+	var ground := shape.block_at(p.x, p.y - 1, p.z)
+	if ground != col.z or not Blocks.is_solid(ground) or ground == Blocks.LOG or ground == Blocks.LEAVES:
+		return "%s : sol %s" % [at, Blocks.text_key(ground)]
+	if p.y - 1 < WS.SEA_LEVEL + WS.WAYSTONE_MIN_ABOVE_SEA:
+		return "%s : trop près de la mer" % at
+	for y in [p.y, WaystoneSites.stone_top_y(p.y)]:
+		if shape.block_at(p.x, y, p.z) != Blocks.AIR:
+			return "%s : pas de place en y=%d (%s)" % [at, y, Blocks.text_key(shape.block_at(p.x, y, p.z))]
+	var g := WS.WAYSTONE_GUARD_HALF
+	var slope := WaystoneSites.max_slope(biome, slope_bonus)
+	for dz in range(-g, g + 1):
+		for dx in range(-g, g + 1):
+			var hc := shape.surface_height(p.x + dx, p.z + dz)
+			if absi(hc - p.y) > slope:
+				return "%s : pente %d à côté" % [at, hc - p.y]
+			for y in range(maxi(p.y, hc), WaystoneSites.stone_guard_top_y(p.y) + 1):
+				var b := shape.block_at(p.x + dx, y, p.z + dz)
+				if Blocks.is_solid(b):
+					return "%s : %s généré dans la zone protégée (%d, %d, %d)" % [at, Blocks.text_key(b), p.x + dx, y, p.z + dz]
+	var k := WS.WAYSTONE_SLOPE_PROBE
+	for d: Vector2i in [Vector2i(k, 0), Vector2i(-k, 0), Vector2i(0, k), Vector2i(0, -k)]:
+		if absi(shape.surface_height(p.x + d.x, p.z + d.y) - p.y) > slope:
+			return "%s : pente vers %s" % [at, d]
+	var dist := Vector2(p.x - spawn.x, p.z - spawn.y).length()
+	if dist <= WS.WAYSTONE_SPAWN_CLEARANCE or absf(dist - float(site["distance"])) > 0.01:
+		return "%s : distance %.1f (notée %.1f)" % [at, dist, site["distance"]]
+	if site["cell"] != Vector2i(WorldFeatures.cell_of(p.x, WS.WAYSTONE_CELL), WorldFeatures.cell_of(p.z, WS.WAYSTONE_CELL)):
+		return "%s : hors de son carré %s" % [at, site["cell"]]
+	var region: String = site["region"]
+	var c := shape.continentalness(p.x, p.z)
+	if region != Journal.region_of(biome, c, float(p.y), p.y) or region.is_empty():
+		return "%s : contrée %s" % [at, region]
+	return ""
+
+
+## Calcule et contrôle les pierres de la graine report["seed"] (dans un fil :
+## aucun check ici ; chaque critère reçoit un texte, vide s'il est respecté).
+static func _waystone_seed_report(report: Dictionary) -> void:
+	var s: int = report["seed"]
+	var shape := WorldShape.new(s)
+	var sp := shape.find_spawn_point()
+	var sc := WaystoneSites.spawn_column(sp)
+	var t0 := Time.get_ticks_usec()
+	var stones := WaystoneSites.plan(shape, sp)
+	var mothers := WaystoneSites.mother_candidates(shape, sp)
+	report["ms"] = (Time.get_ticks_usec() - t0) / 1000.0
+	var errors := {}
+	# Nombre, équilibre, proximité.
+	var n := stones.size()
+	errors["nombre"] = "" if n >= 25 and n <= 32 else "%d pierres" % n
+	var per := {}
+	for st: Dictionary in stones:
+		per[st["biome"]] = per.get(st["biome"], 0) + 1
+	var low: Array = []
+	var far: Array = []
+	for b: int in Biomes.LAND:
+		if per.get(b, 0) < WS.WAYSTONE_MIN_PER_BIOME:
+			low.append("%s : %d" % [Biomes.get_display_name(b), per.get(b, 0)])
+		var near := 0
+		for st: Dictionary in stones:
+			var p: Vector3i = st["pos"]
+			if st["biome"] == b and Vector2(p.x - sc.x, p.z - sc.y).length() <= WS.BIOME_MAX_TRAVEL \
+					and (b != Biomes.BEACH or st["region"] == WaystoneSites.biome_key(Biomes.BEACH)):
+				near += 1
+		if near < WS.WAYSTONE_NEAR_MIN or near != WaystoneSites.near_count(stones, b):
+			far.append("%s : %d" % [Biomes.get_display_name(b), near])
+	errors["par biome"] = ", ".join(low)
+	errors["proches"] = ", ".join(far)
+	report["per_biome"] = per
+	# Sites (premier et repli) : tous valides, du même biome et du même carré.
+	var bad := ""
+	var keys := {}
+	var cells := {}
+	for st: Dictionary in stones:
+		var sites: Array = st["sites"]
+		if sites.is_empty() or sites[0]["pos"] != st["pos"] or sites[0]["key"] != st["key"]:
+			bad = "%s : premier site différent de la pierre" % st["key"]
+		var coast_done := false
+		for site: Dictionary in sites:
+			var problem := _waystone_site_problem(shape, sc, site, 1 if st["rescue"] else 0)
+			if problem.is_empty() and (site["biome"] != st["biome"] or site["cell"] != st["cell"]):
+				problem = "%s : site de repli d'un autre biome ou carré" % st["key"]
+			if problem.is_empty() and st["biome"] == Biomes.BEACH:
+				var coast := WaystoneSites.is_coastal_beach(site)
+				if coast and coast_done:
+					problem = "%s : plage de côte après un îlot" % st["key"]
+				coast_done = coast_done or not coast
+			if not problem.is_empty() and bad.is_empty():
+				bad = problem
+		if sites.size() > (2 if st["biome"] == Biomes.BEACH else 1) * WS.WAYSTONE_SITES_KEPT:
+			bad = "%s : %d sites gardés" % [st["key"], sites.size()]
+		if keys.has(st["key"]):
+			bad = "clé en double : %s" % st["key"]
+		keys[st["key"]] = true
+		if not st["rescue"]:
+			if cells.has(st["cell"]):
+				errors["un par carré"] = "deux pierres dans le carré %s" % [st["cell"]]
+			cells[st["cell"]] = true
+			if st["key"] != WaystoneSites.cell_key(st["cell"]):
+				bad = "%s : clé d'un autre carré" % st["key"]
+		elif not str(st["key"]).begins_with(WaystoneSites.cell_key(st["cell"])):
+			bad = "%s : clé de secours" % st["key"]
+	errors["sites"] = bad
+	if not errors.has("un par carré"):
+		errors["un par carré"] = ""
+	# Offrandes : d'un autre biome, chaque ressource au moins 3 fois ; quantités
+	# dans [4, 8] (Balade et Voyage), une de moins pour les ressources rares.
+	var offers := {}
+	var bad_offer := ""
+	var bad_amount := ""
+	var balade := WorldRules.with_preset(WS.RULES_BALADE).offering_range()
+	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE).offering_range()
+	for st: Dictionary in stones:
+		var o: String = st["offering"]
+		offers[o] = offers.get(o, 0) + 1
+		var own := Blocks.text_key(Biomes.resource_of(st["biome"]))
+		if o == own or not WaystoneSites.offerings_for(st["biome"]).has(o) or Blocks.id_of(o) < 0 \
+				or Blocks.id_of(o) >= Blocks.WAYSTONE_FOOT:
+			bad_offer = "%s (%s) demande %s" % [st["key"], Biomes.get_display_name(st["biome"]), o]
+		var rare: int = WS.OFFERING_RARITY.get(o, 0)
+		for r: Vector2i in [balade, voyage]:
+			var a := WaystoneSites.amount_of(s, st["key"], o, r)
+			if a < WS.WAYSTONE_OFFERING_FLOOR or a > WS.WAYSTONE_OFFERING_CEIL \
+					or a < maxi(r.x + rare, WS.WAYSTONE_OFFERING_FLOOR) or a > r.y + rare:
+				bad_amount = "%s : %d × %s pour %s" % [st["key"], a, o, r]
+	errors["offrandes"] = bad_offer
+	errors["quantités"] = bad_amount
+	var few: Array = []
+	for b: int in Biomes.LAND:
+		var res := Blocks.text_key(Biomes.resource_of(b))
+		if offers.get(res, 0) < 3:
+			few.append("%s : %d" % [res, offers.get(res, 0)])
+	errors["ressources"] = ", ".join(few)
+	report["offers"] = offers
+	# Pierre-Mère : dans l'anneau (secours jusqu'à MOTHER_FALLBACK_MAX), loin
+	# de la colonne d'arrivée, socle sur la terre ferme, volume protégé libre.
+	var mother_bad := ""
+	if mothers.is_empty():
+		mother_bad = "aucune place"
+	var any_flat_ring := false
+	for m: Dictionary in mothers:
+		if m["flat"] and m["leaves"] == 0 and m["ring"] <= WS.MOTHER_RING_MAX:
+			any_flat_ring = true
+	for i in mini(3, mothers.size()):
+		var m: Dictionary = mothers[i]
+		var p: Vector3i = m["pos"]
+		var ring := maxi(absi(p.x - sc.x), absi(p.z - sc.y))
+		if ring != m["ring"] or ring < WS.MOTHER_RING_MIN or ring > WS.MOTHER_FALLBACK_MAX:
+			mother_bad = "place %d à %d du départ" % [i, ring]
+		if i == 0 and (ring > WS.MOTHER_RING_MAX or not m["flat"]) and any_flat_ring:
+			mother_bad = "secours pris alors que l'anneau a une place plate"
+		var g := WS.MOTHER_GUARD_HALF
+		if absi(p.x - sc.x) <= g and absi(p.z - sc.y) <= g:
+			mother_bad = "zone sur la colonne d'arrivée"
+		var foot := 0
+		var lo := 1 << 30
+		var hi := 0
+		for dz in range(-g, g + 1):
+			for dx in range(-g, g + 1):
+				var c := shape.column(p.x + dx, p.z + dz)
+				lo = mini(lo, c.x)
+				hi = maxi(hi, c.x)
+				if absi(dx) <= 1 and absi(dz) <= 1:
+					foot = maxi(foot, c.x)
+					if not Biomes.LAND.has(c.y) or c.x - 1 < WS.SEA_LEVEL + WS.WAYSTONE_MIN_ABOVE_SEA:
+						mother_bad = "socle %d dans l'eau ou hors des terres" % i
+		if foot != p.y or hi - lo != m["spread"] or m["flat"] != (hi - lo <= WS.MOTHER_MAX_SLOPE):
+			mother_bad = "place %d : socle en %d (%d), écart %d (%d)" % [i, p.y, foot, m["spread"], hi - lo]
+		var top: int = p.y + WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y + WS.WAYSTONE_GUARD_ABOVE
+		var leaves := 0
+		for dz in range(-g, g + 1):
+			for dx in range(-g, g + 1):
+				for y in range(maxi(p.y, shape.surface_height(p.x + dx, p.z + dz)), top + 1):
+					var bb := shape.block_at(p.x + dx, y, p.z + dz)
+					if not Blocks.is_solid(bb):
+						continue
+					leaves += 1
+					if bb != Blocks.LEAVES or (absi(dx) <= 1 and absi(dz) <= 1):
+						mother_bad = "place %d : %s généré au-dessus du socle" % [i, Blocks.text_key(bb)]
+		if leaves != m["leaves"]:
+			mother_bad = "place %d : %d feuilles dans la zone (%d notées)" % [i, leaves, m["leaves"]]
+		if i == 0 and m["leaves"] > 0 and mothers.any(func(o: Dictionary) -> bool: return o["leaves"] == 0):
+			mother_bad = "feuillage pris alors qu'une place dégagée existe"
+	errors["Mère"] = mother_bad
+	report["mother_leaves"] = mothers[0]["leaves"] if not mothers.is_empty() else -1
+	report["errors"] = errors
+	report["stones"] = stones
+
+
+## Emplacements purs : deux WorldShape, deux appels, un autre fil = même
+## résultat ; valeurs figées pour TEST_SEED ; banc (algorithme complet).
+func _test_waystone_sites_pure() -> void:
+	var a := WorldShape.new(TEST_SEED)
+	var b := WorldShape.new(TEST_SEED)
+	var sp := a.find_spawn_point()
+	var t0 := Time.get_ticks_usec()
+	var plan_a := WaystoneSites.plan(a, sp)
+	var mother_a := WaystoneSites.mother_candidates(a, sp)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var plan_b := WaystoneSites.plan(b, sp)
+	check(plan_a == plan_b and WaystoneSites.mother_candidates(b, sp) == mother_a, "deux WorldShape : même plan")
+	check(WaystoneSites.plan(a, sp) == plan_a, "deux appels : même plan")
+	var out := {}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		var shape := WorldShape.new(TEST_SEED)
+		out["plan"] = WaystoneSites.plan(shape, sp)
+		out["mother"] = WaystoneSites.mother_candidates(shape, sp))
+	WorkerThreadPool.wait_for_task_completion(task)
+	check(out.get("plan") == plan_a and out.get("mother") == mother_a, "dans un autre fil : même plan")
+	check(WaystoneSites.plan(WorldShape.new(TEST_SEED + 1), WorldShape.new(TEST_SEED + 1).find_spawn_point()) != plan_a,
+		"autre seed : autre plan")
+	# Valeurs figées (tout changement de l'algorithme les change : les mondes
+	# déjà servis gardent leurs pierres, sauvegardées, mais le signaler).
+	var firsts: Array = []
+	for i in mini(3, plan_a.size()):
+		firsts.append([plan_a[i]["key"], plan_a[i]["pos"], plan_a[i]["biome"], plan_a[i]["offering"]])
+	print("    (pierres de TEST_SEED : %d, %s ; Mère %s)" % [plan_a.size(), firsts, mother_a[0]["pos"] if not mother_a.is_empty() else null])
+	check(plan_a.size() == WAYSTONE_FROZEN_COUNT, "valeurs figées : %d pierres" % plan_a.size())
+	check(str(firsts) == WAYSTONE_FROZEN_FIRSTS, "valeurs figées : premières pierres %s" % [firsts])
+	check(not mother_a.is_empty() and mother_a[0]["pos"] == WAYSTONE_FROZEN_MOTHER, "valeurs figées : Mère")
+	# Banc : plan et places de la Mère, volume protégé et repli compris.
+	print("    (emplacements de TEST_SEED : %.0f ms ; visé : moins de 1 s)" % ms)
+	if ms > 1000.0:
+		print("    ATTENTION : emplacements plus lents que 1 s (%.0f ms)" % ms)
+	check(ms < WAYSTONE_SITES_BENCH_MAX_MS, "emplacements trop lents : %.0f ms" % ms)
+
+
+## Les emplacements sur WAYSTONE_SITES_SEEDS graines, calculées en parallèle.
+func _test_waystone_sites_seeds() -> void:
+	var reports: Array = []
+	for s in _waystone_test_seeds():
+		reports.append({"seed": s})
+	var t0 := Time.get_ticks_msec()
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _waystone_seed_report(reports[i]), reports.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var slowest := 0.0
+	var fewest := {}
+	var leafy := 0
+	for r: Dictionary in reports:
+		slowest = maxf(slowest, r.get("ms", 0.0))
+		if r.get("mother_leaves", 0) > 0:
+			leafy += 1
+		var errors: Dictionary = r.get("errors", {"calcul": "rien calculé"})
+		for crit: String in errors:
+			check((errors[crit] as String).is_empty(), "seed %d, %s : %s" % [r["seed"], crit, errors[crit]])
+		for b: int in Biomes.LAND:
+			fewest[b] = mini(fewest.get(b, 99), r.get("per_biome", {}).get(b, 0))
+	var seeds := _waystone_test_seeds()
+	check(reports.size() == WAYSTONE_SITES_SEEDS and seeds.has(TEST_SEED) and seeds.has(1) and seeds.has(-999),
+		"%d graines contrôlées, dont TEST_SEED, 1 et -999" % reports.size())
+	print("    (%d graines en %d ms en parallèle, la plus lente %.0f ms ; minimum par biome %s ; Mère dans le feuillage : %d)"
+		% [reports.size(), Time.get_ticks_msec() - t0, slowest, fewest, leafy])
+
+
+## Secours : un biome retiré à la main des sites possibles garde ses pierres
+## proches, par la pente relâchée ou par la spirale (clés « ….s<n> »).
+func _test_waystone_sites_rescue() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var sp := shape.find_spawn_point()
+	var sc := WaystoneSites.spawn_column(sp)
+	var cells := WaystoneSites.all_candidates(shape, sc)
+	check(WaystoneSites.plan_from(shape, sc, cells).all(func(st: Dictionary) -> bool: return not st["rescue"]),
+		"TEST_SEED : aucun secours sans retrait")
+	for removed: int in [Biomes.MOUNTAINS, Biomes.BEACH]:
+		var name := Biomes.get_display_name(removed)
+		var stripped := cells.duplicate(true)
+		for cell: Vector2i in stripped:
+			stripped[cell].erase(removed)
+		for relax: bool in [true, false]:
+			var stones := WaystoneSites.plan_from(shape, sc, stripped, relax)
+			var rescued := stones.filter(func(st: Dictionary) -> bool: return st["biome"] == removed)
+			check(WaystoneSites.near_count(stones, removed) >= WS.WAYSTONE_NEAR_MIN
+				and rescued.size() >= WS.WAYSTONE_NEAR_MIN and rescued.all(func(st: Dictionary) -> bool: return st["rescue"]),
+				"%s retirée (pente relâchée : %s) : %d pierres de secours" % [name, relax, rescued.size()])
+			for st: Dictionary in rescued:
+				var problem := _waystone_site_problem(shape, sc, st, 1 if relax else 0)
+				check(problem.is_empty(), "secours : %s" % problem)
+				if not relax:
+					var key: String = st["key"]
+					check(key.begins_with(WaystoneSites.cell_key(st["cell"]) + WS.WAYSTONE_RESCUE_SUFFIX),
+						"spirale : clé de secours (%s)" % key)
+					for other: Dictionary in stones:
+						var p: Vector3i = st["pos"]
+						var q: Vector3i = other["pos"]
+						if other != st:
+							check(Vector2(p.x - q.x, p.z - q.z).length() > WS.WAYSTONE_CELL / 2.0,
+								"spirale : %s trop près de %s" % [key, other["key"]])
+			for b: int in Biomes.LAND:
+				check(WaystoneSites.near_count(stones, b) >= WS.WAYSTONE_NEAR_MIN,
+					"%s retirée : %s garde ses pierres proches" % [name, Biomes.get_display_name(b)])
+	var keys := {}
+	for st: Dictionary in WaystoneSites.plan_from(shape, sc, {}, false):
+		keys[st["key"]] = true
+	check(keys.size() == Biomes.LAND.size() * WS.WAYSTONE_NEAR_MIN, "aucun site connu : la spirale trouve tout (%d)" % keys.size())
+
+
+## Pierre-Mère et zone floue : bornes des constantes (zones de base, cibles
+## du test réseau), forme, zone floue stable qui contient la pierre.
+func _test_waystone_mother_and_hint() -> void:
+	var net_peer: GDScript = load("res://tests/net_peer.gd")
+	var unknown_offset: Vector3i = net_peer.get_script_constant_map()["UNKNOWN_OFFSET"]
+	check(WS.MOTHER_FALLBACK_MAX + WS.MOTHER_GUARD_HALF <= WS.BASE_SPAWN_CLEARANCE,
+		"la Mère et sa zone ne touchent aucune zone de base")
+	check(WS.MOTHER_RING_MIN - WS.MOTHER_GUARD_HALF > maxi(absi(unknown_offset.x), absi(unknown_offset.z))
+		and WS.MOTHER_RING_MIN - WS.MOTHER_GUARD_HALF > 1, "la zone de la Mère évite les cibles du test réseau")
+	check(WS.MOTHER_RING_MIN <= WS.MOTHER_RING_MAX and WS.MOTHER_RING_MAX <= WS.MOTHER_FALLBACK_MAX, "anneaux ordonnés")
+	var socle := 0
+	for o: Vector3i in WS.MOTHER_SHAPE:
+		check(absi(o.x) <= 1 and absi(o.z) <= 1 and o.y >= 0, "forme de la Mère : %s dans le socle 3 × 3" % o)
+		if o.y == 0:
+			socle += 1
+	var heart: Vector3i = WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1]
+	check(socle == 9 and heart == Vector3i(0, 3, 0), "socle 3 × 3, cœur en dernier, au-dessus du centre")
+	check(WS.WAYSTONE_SPAWN_CLEARANCE > WS.MOTHER_FALLBACK_MAX + WS.MOTHER_GUARD_HALF + WS.WAYSTONE_GUARD_HALF,
+		"les pierres de chemin restent loin de la Mère")
+	check(WS.WAYSTONE_SALT == 12 and WaystoneSites.salt_seed(TEST_SEED) == WorldShape.derive_seed(TEST_SEED, 12)
+		and WaystoneSites.salt_seed(TEST_SEED) != WorldShape.new(TEST_SEED).tree_seed, "sel propre aux pierres")
+	check(WaystoneSites.cell_key(Vector2i(3, 5)) == "waystone:stone.3_5", "clé d'une pierre : son carré")
+	check(WaystoneSites.biome_key(Biomes.MARSH) == "waystone:marsh" and WS.MOTHER_KEY == "waystone:mother", "clés texte")
+	check(not WaystoneSites.offerings_for(Biomes.BEACH).has("waystone:sand")
+		and str(WaystoneSites.offerings_for(Biomes.FOREST)) == str(["waystone:clay", "waystone:glowmoss", "waystone:coal_ore", "waystone:sand"])
+		and WaystoneSites.offerings_for(Biomes.MARSH).has("waystone:log"),
+		"offrandes : les ressources des autres biomes (bois = tronc)")
+	check(WaystoneSites.amount_of(1, "waystone:stone.1_1", "waystone:glowmoss", Vector2i(4, 4)) == 4
+		and WaystoneSites.amount_of(1, "waystone:stone.1_1", "waystone:clay", Vector2i(9, 20)) == 8
+		and WaystoneSites.amount_of(1, "waystone:stone.1_1", "waystone:clay", Vector2i(0, 1)) == 4,
+		"quantité toujours dans [4, 8], jamais sous 4")
+	# Zone floue : la pierre est dedans, jamais au milieu, toujours au même endroit.
+	var shape := WorldShape.new(TEST_SEED)
+	var stones := WaystoneSites.plan(shape, shape.find_spawn_point())
+	var dirs := {}
+	for st: Dictionary in stones:
+		var p: Vector3i = st["pos"]
+		var c := WaystoneSites.hint_center(TEST_SEED, st["key"], p)
+		var d := c.distance_to(Vector2(p.x + 0.5, p.z + 0.5))
+		check(d < WS.WAYSTONE_HINT_RADIUS and d <= WS.WAYSTONE_HINT_OFFSET * WS.WAYSTONE_HINT_RADIUS + 0.01
+			and d >= WS.WAYSTONE_HINT_OFFSET_MIN * WS.WAYSTONE_HINT_RADIUS - 0.01,
+			"zone floue de %s : pierre à %.1f du centre" % [st["key"], d])
+		check(WaystoneSites.hint_center(TEST_SEED, st["key"], p) == c, "zone floue stable")
+		dirs[snappedf((c - Vector2(p.x + 0.5, p.z + 0.5)).angle(), 0.1)] = true
+	check(dirs.size() > stones.size() / 2, "zones floues décalées dans des directions variées (%d)" % dirs.size())
+	check(WaystoneSites.hint_center(TEST_SEED + 1, "waystone:stone.3_5", Vector3i(800, 70, 1300))
+		!= WaystoneSites.hint_center(TEST_SEED, "waystone:stone.3_5", Vector3i(800, 70, 1300)), "zone floue : dépend de la seed")
 
 
 func _test_midpoly_materials() -> void:
@@ -3247,7 +3631,8 @@ func _test_world_rules() -> void:
 		"réglage illisible : valeur de Balade, gardé tel quel")
 	# Réseau : préréglage et valeurs résolues.
 	var net := voyage.to_network()
-	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false}}, "to_network (%s)" % [net])
+	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
+		WS.RULE_OFFERING_RANGE: [5, 8]}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -3259,6 +3644,40 @@ func _test_world_rules() -> void:
 	check(WS.RULES_PRESETS.has(WS.RULES_BALADE) and WS.RULES_PRESETS.has(WS.RULES_VOYAGE)
 		and WS.RULES_BALADE.begins_with("waystone:") and WS.RULE_FREE_FLIGHT.begins_with("waystone:"),
 		"clés texte avec espace de noms")
+	# Pierres de chemin (jalon 9) : accesseurs typés ; un override mal typé
+	# compte comme le préréglage, la plage est toujours dans [4, 8].
+	check(balade.waystones_enabled() and voyage.waystones_enabled() and f.waystones_enabled(),
+		"pierres de chemin : permises en Balade, en Voyage et pour un préréglage inconnu")
+	check(balade.offering_range() == Vector2i(4, 6) and voyage.offering_range() == Vector2i(5, 8)
+		and f.offering_range() == Vector2i(4, 6), "offrande : 4 à 6 en Balade, 5 à 8 en Voyage, Balade sinon")
+	var no_stones := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: false}})
+	check(not no_stones.waystones_enabled() and no_stones.to_network()["values"][WS.RULE_WAYSTONES] == false,
+		"override faux : monde sans pierres")
+	for bad_v: Variant in ["non", 0, 1, null, [true]]:
+		var rb := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: bad_v}})
+		check(rb.waystones_enabled() and rb.overrides[WS.RULE_WAYSTONES] == bad_v,
+			"pierres : override mal typé (%s) = préréglage, gardé tel quel" % [bad_v])
+	var ranges := [
+		[[5.0, 7.0], WS.RULES_BALADE, Vector2i(5, 7), "nombres relus du JSON"],
+		[[6, 6], WS.RULES_BALADE, Vector2i(6, 6), "plage d'un seul point"],
+		[[7, 5], WS.RULES_VOYAGE, Vector2i(5, 8), "min > max : préréglage"],
+		[[4.5, 6], WS.RULES_BALADE, Vector2i(4, 6), "nombre non entier : préréglage"],
+		["4-6", WS.RULES_VOYAGE, Vector2i(5, 8), "texte : préréglage"],
+		[[4, 6, 8], WS.RULES_BALADE, Vector2i(4, 6), "trois valeurs : préréglage"],
+		[[1, 20], WS.RULES_BALADE, Vector2i(4, 8), "bornée à [4, 8]"],
+		[[1, 2], WS.RULES_BALADE, Vector2i(4, 4), "jamais sous 4"],
+		[[12, 40], WS.RULES_BALADE, Vector2i(8, 8), "jamais au-dessus de 8"],
+		[{"min": 4}, "waystone:pelerinage", Vector2i(4, 6), "préréglage inconnu : Balade"],
+	]
+	for e: Array in ranges:
+		var rr := WorldRules.from_dict({"preset": e[1], "overrides": {WS.RULE_OFFERING_RANGE: e[0]}}, false)
+		check(rr.offering_range() == e[2], "offrande %s (%s) : %s au lieu de %s" % [e[3], e[0], rr.offering_range(), e[2]])
+	var net_range: Variant = WorldRules.from_dict({"preset": WS.RULES_BALADE,
+		"overrides": {WS.RULE_OFFERING_RANGE: [1, 20]}}).to_network()["values"][WS.RULE_OFFERING_RANGE]
+	check(net_range == [4, 8], "réseau : plage résolue et bornée (%s)" % [net_range])
+	check(WS.RULE_WAYSTONES.begins_with("waystone:") and WS.RULE_OFFERING_RANGE.begins_with("waystone:")
+		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and not WS.RULES_PRESETS[WS.RULES_BALADE].has(WS.RULE_WAYSTONE_TRAVEL),
+		"réglages des pierres : clés texte ; le voyage entre pierres est réservé, sans valeur")
 	check(WS.VOYAGE_MAX_HORIZONTAL_SPEED > WS.PLAYER_SPRINT_SPEED
 		and WS.VOYAGE_MAX_HORIZONTAL_SPEED < WS.PLAYER_FLY_SPEED, "bride : entre la course et le vol")
 	check(WS.PROTOCOL_VERSION >= 13, "version du protocole : au moins 13 (règles du monde)")
@@ -7711,7 +8130,8 @@ func _test_solo_rules_and_days() -> void:
 	var me := WS.SERVER_PEER_ID
 	var sp: ServerPlayer = server.get_player(me)
 	var info := server.world_info_for(sp, [])
-	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true}},
+	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
+		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6]}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())

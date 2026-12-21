@@ -519,10 +519,20 @@ const RULES_BALADE := "waystone:balade"
 const RULES_VOYAGE := "waystone:voyage"
 ## Réglage : vol libre (F) permis.
 const RULE_FREE_FLIGHT := "waystone:free_flight"
+## Réglage (jalon 9) : pierres de chemin dans ce monde (lu tant qu'elles ne
+## sont pas posées ; sans interface : un override faux donne un monde sans
+## pierres).
+const RULE_WAYSTONES := "waystone:waystones"
+## Réglage (jalon 9) : quantité demandée par une offrande, [min, max], fixée à
+## la pose (WorldRules.offering_range, bornée à WAYSTONE_OFFERING_FLOOR..CEIL).
+const RULE_OFFERING_RANGE := "waystone:offering_range"
+## Réservé (jalon 11) : voyager d'une pierre rallumée à l'autre. Aucun code,
+## aucune valeur dans les préréglages (pas de réglage sans effet).
+const RULE_WAYSTONE_TRAVEL := "waystone:waystone_travel"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
-	RULES_BALADE: {RULE_FREE_FLIGHT: true},
-	RULES_VOYAGE: {RULE_FREE_FLIGHT: false},
+	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6]},
+	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8]},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -643,6 +653,86 @@ const MOTHER_LIGHT_COLOR := Color("ffe9a8")
 const BEAM_WIDTH := 0.6
 const MOTHER_BEAM_WIDTH := 1.4
 const BEAM_HEIGHT := 160.0
+
+# Emplacements (world/waystone_sites.gd, logique pure) : la seed propose, le
+# serveur décide une fois (étape 3), la sauvegarde fait foi. Rien de tout cela
+# ne change le relief : WORLDGEN_VERSION reste le même.
+
+## Sel de WorldShape.derive_seed pour les pierres (1 à 6, 10, 11, 7001 et
+## 7013 sont pris par le relief, les arbres, le charbon et les décors).
+const WAYSTONE_SALT := 12
+## Le monde est découpé en carrés de WAYSTONE_CELL blocs : une pierre au plus
+## par carré (hors secours). La clé d'une pierre est celle de son carré.
+const WAYSTONE_CELL := 256
+## Dans un carré, on essaie une grille de pas WAYSTONE_SEARCH_STEP, à
+## WAYSTONE_CELL_MARGIN blocs des bords.
+const WAYSTONE_SEARCH_STEP := 8
+const WAYSTONE_CELL_MARGIN := 24
+## Sites gardés par contrée et par carré : le premier, puis ceux de repli
+## (un monde existant où le premier est pris par une base ou une maison).
+const WAYSTONE_SITES_KEPT := 8
+## Le dessus naturel du sol sous le socle (y = surface_height - 1) est au
+## moins en SEA_LEVEL + WAYSTONE_MIN_ABOVE_SEA : jamais au bord de l'eau.
+const WAYSTONE_MIN_ABOVE_SEA := 2
+## Pente : écart de hauteur maximal entre la colonne et les colonnes à
+## WAYSTONE_SLOPE_PROBE blocs (4 directions) ; la montagne en permet plus.
+const WAYSTONE_MAX_SLOPE := 1
+const WAYSTONE_MAX_SLOPE_MOUNTAIN := 2
+const WAYSTONE_SLOPE_PROBE := 2
+## Aucune pierre à moins de cette distance (blocs) du point d'arrivée.
+const WAYSTONE_SPAWN_CLEARANCE := 64
+## Nombre de pierres visé, et minimum attendu par biome terrestre.
+const WAYSTONE_TARGET := 30
+const WAYSTONE_MIN_PER_BIOME := 4
+## Garantie de proximité : chaque biome terrestre a au moins ce nombre de
+## pierres à moins de BIOME_MAX_TRAVEL du point d'arrivée (plage : de côte).
+const WAYSTONE_NEAR_MIN := 2
+## Secours (biome sans ses pierres proches) : recherche en spirale autour de
+## l'arrivée, de pas WAYSTONE_RESCUE_STEP, à plus de WAYSTONE_CELL / 2 de
+## toute autre pierre.
+const WAYSTONE_RESCUE_STEP := 16
+## Clés des pierres (« waystone:stone.<cx>_<cz> », secours « ….s<n> ») et
+## de la Pierre-Mère.
+const WAYSTONE_KEY_PREFIX := "waystone:stone."
+const WAYSTONE_RESCUE_SUFFIX := ".s"
+const MOTHER_KEY := "waystone:mother"
+## Pierre de chemin : colonne de 2 blocs (socle, puis le haut) posée sur le
+## sol ; zone protégée de (2 × WAYSTONE_GUARD_HALF + 1)² colonnes, jusqu'à
+## WAYSTONE_GUARD_ABOVE blocs au-dessus du haut.
+const WAYSTONE_HEIGHT := 2
+const WAYSTONE_GUARD_HALF := 1
+const WAYSTONE_GUARD_ABOVE := 3
+## Pierre-Mère : premier site d'un anneau (distance de Tchebychev au point
+## d'arrivée) de MOTHER_RING_MIN à MOTHER_RING_MAX, puis jusqu'à
+## MOTHER_FALLBACK_MAX. Socle 3 × 3 (MOTHER_SHAPE : décalages depuis le centre
+## du socle, le cœur en dernier), zone protégée de 5 × 5. Elle et sa zone
+## restent à BASE_SPAWN_CLEARANCE ou moins de l'arrivée (aucune base ne les
+## touche) et à plus de 6 blocs (cibles du test réseau) : bornes testées.
+const MOTHER_RING_MIN := 9
+const MOTHER_RING_MAX := 12
+const MOTHER_FALLBACK_MAX := 14
+const MOTHER_GUARD_HALF := 2
+## Pente du socle de la Mère : écart maximal avec le centre sur sa zone (5 × 5).
+const MOTHER_MAX_SLOPE := 1
+const MOTHER_SHAPE: Array[Vector3i] = [
+	Vector3i(-1, 0, -1), Vector3i(0, 0, -1), Vector3i(1, 0, -1),
+	Vector3i(-1, 0, 0), Vector3i(0, 0, 0), Vector3i(1, 0, 0),
+	Vector3i(-1, 0, 1), Vector3i(0, 0, 1), Vector3i(1, 0, 1),
+	Vector3i(0, 1, 0), Vector3i(0, 2, 0), Vector3i(0, 3, 0),
+]
+## Offrande : jamais moins de WAYSTONE_OFFERING_FLOOR, jamais plus de
+## WAYSTONE_OFFERING_CEIL ; les ressources rares en demandent moins (clé
+## texte du bloc → écart).
+const WAYSTONE_OFFERING_FLOOR := 4
+const WAYSTONE_OFFERING_CEIL := 8
+const OFFERING_RARITY := {"waystone:glowmoss": -1, "waystone:coal_ore": -1}
+## Zone floue de la carte : cercle de WAYSTONE_HINT_RADIUS blocs dont le
+## centre est décalé de la pierre d'une fraction du rayon entre
+## WAYSTONE_HINT_OFFSET_MIN et WAYSTONE_HINT_OFFSET (jamais au milieu, toujours
+## dedans).
+const WAYSTONE_HINT_RADIUS := 64.0
+const WAYSTONE_HINT_OFFSET := 0.6
+const WAYSTONE_HINT_OFFSET_MIN := 0.2
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

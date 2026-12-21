@@ -90,6 +90,57 @@ func free_flight() -> bool:
 	return bool(WS.RULES_PRESETS[WS.RULES_DEFAULT][WS.RULE_FREE_FLIGHT])
 
 
+## Pierres de chemin dans ce monde (jalon 9) ? Une valeur explicite qui
+## n'est pas un booléen compte comme celle du préréglage.
+func waystones_enabled() -> bool:
+	var v: Variant = value(WS.RULE_WAYSTONES)
+	if v is bool:
+		return v
+	return bool(_preset_value(WS.RULE_WAYSTONES))
+
+
+## Quantité demandée par une offrande (jalon 9) : Vector2i(min, max). Une
+## valeur explicite qui n'est pas une liste de deux entiers min ≤ max compte
+## comme celle du préréglage ; le résultat est toujours borné à
+## [WAYSTONE_OFFERING_FLOOR, WAYSTONE_OFFERING_CEIL].
+func offering_range() -> Vector2i:
+	var r: Variant = _range_of(value(WS.RULE_OFFERING_RANGE))
+	if r == null:
+		r = _range_of(_preset_value(WS.RULE_OFFERING_RANGE))
+	if r == null:
+		r = _range_of(WS.RULES_PRESETS[WS.RULES_DEFAULT][WS.RULE_OFFERING_RANGE])
+	var lo := WS.WAYSTONE_OFFERING_FLOOR
+	var hi := WS.WAYSTONE_OFFERING_CEIL
+	var v: Vector2i = r
+	return Vector2i(clampi(v.x, lo, hi), clampi(v.y, lo, hi))
+
+
+## Liste [a, b] de deux entiers (les nombres relus du JSON sont des flottants
+## entiers) avec a ≤ b : Vector2i(a, b) ; sinon null.
+static func _range_of(v: Variant) -> Variant:
+	if not (v is Array or v is PackedInt32Array or v is PackedInt64Array or v is PackedFloat64Array) \
+			or v.size() != 2:
+		return null
+	var out: Array[int] = []
+	for x: Variant in v:
+		if x is int:
+			out.append(x)
+		elif x is float and is_finite(x) and x == floorf(x) and absf(x) < 1e9:
+			out.append(int(x))
+		else:
+			return null
+	if out[0] > out[1]:
+		return null
+	return Vector2i(out[0], out[1])
+
+
+## Valeur du préréglage (sans les réglages explicites), celle de Balade pour
+## un préréglage inconnu.
+func _preset_value(key: String) -> Variant:
+	var values: Dictionary = WS.RULES_PRESETS.get(preset, WS.RULES_PRESETS[WS.RULES_DEFAULT])
+	return values.get(key, WS.RULES_PRESETS[WS.RULES_DEFAULT].get(key))
+
+
 ## Envoyé aux joueurs (world_info["rules"]) : le préréglage et la valeur
 ## résolue de chaque réglage connu.
 func to_network() -> Dictionary:
@@ -97,6 +148,9 @@ func to_network() -> Dictionary:
 	for key: String in WS.RULES_PRESETS[WS.RULES_DEFAULT]:
 		values[key] = value(key)
 	values[WS.RULE_FREE_FLIGHT] = free_flight()
+	values[WS.RULE_WAYSTONES] = waystones_enabled()
+	var r := offering_range()
+	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}
 
 
