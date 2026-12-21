@@ -1,7 +1,8 @@
 extends SceneTree
 ## Test réseau à deux processus (lancé par tools/run_net_test.sh) :
-##   godot --headless --path . -s tests/net_peer.gd -- --role=host
-##   godot --headless --path . -s tests/net_peer.gd -- --role=client
+##   godot --headless --path . -s tests/net_peer.gd -- --role=host --profil=test_hote
+##   godot --headless --path . -s tests/net_peer.gd -- --role=client --profil=test_client
+## Le profil (--profil=…, obligatoire) est effacé au départ : jamais le vrai.
 ## L'hôte casse un bloc avant l'arrivée du client ; le client doit le voir
 ## cassé (modifications envoyées avec la seed) et vérifier que son relief est
 ## identique (empreinte). Chacun voit l'autre avec son pseudo ; l'hôte se
@@ -33,7 +34,10 @@ extends SceneTree
 ## son apparence dans son profil ; l'hôte voit celle du client (vérifiée par
 ## le serveur), souvenir porté compris (collier de coquillages, rapporté
 ## dans le profil du client), et le client celle de l'hôte ; chaque contrée
-## terrestre notée dans le carnet du client lui a donné son souvenir. Émotes : le client salue, l'hôte
+## terrestre notée dans le carnet du client en chemin lui a donné son
+## souvenir (receive_journal_entry), et après reconnexion, ceux qu'on a
+## retirés de son profil lui reviennent d'après son carnet (vétéran,
+## world_info), d'un seul message. Émotes : le client salue, l'hôte
 ## voit la salutation relayée une seule fois ; une émote inconnue envoyée par
 ## le client n'est jamais relayée. Pierres de chemin : l'hôte donne au client
 ## l'offrande de la pierre endormie la plus proche du départ et se place en
@@ -190,6 +194,9 @@ static func client_target(shape: WorldShape) -> Vector3i:
 func _run() -> void:
 	_session = root.get_node("Session")
 	# Profil repris de zéro (souvenirs des essais précédents) ; le jeton reste.
+	# Toujours un profil de test : sans --profil, ce serait le vrai du joueur.
+	if _session.profile.is_empty():
+		return _fail("--profil=… attendu (le test efface son profil : jamais le vrai)")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(_session._profile_path(_session.PROFILE_FILE)))
 	_session.set_nickname(HOST_NICK if _role == "host" else CLIENT_NICK)
 	if _session.set_appearance(HOST_LOOK if _role == "host" else CLIENT_LOOK) != OK:
@@ -585,12 +592,10 @@ func _run_client() -> void:
 	if player.appearance != CLIENT_LOOK or player.avatar.appearance != CLIENT_LOOK:
 		return _fail("apparence du client renvoyée par le serveur : %s" % [player.appearance])
 	_log("le client voit l'hôte avec l'apparence qu'il a choisie, et la sienne lui revient")
-	# Souvenirs : chaque contrée terrestre de son carnet lui a donné le sien
-	# (gardé dans son profil, d'un monde à l'autre).
-	var missing := Souvenirs.missing(_game.journal, _session.get_souvenirs())
-	if not missing.is_empty():
-		return _fail("souvenirs des contrées du carnet pas rapportés : %s" % [missing])
-	_log("le client a rapporté les souvenirs des contrées de son carnet : %s" % [_session.get_souvenirs().keys()])
+	# Souvenirs : le collier mis dans son profil au départ (porté, vu par
+	# l'hôte) ; ceux des contrées notées en chemin sont vérifiés plus bas.
+	if not _session.get_souvenirs().has(WS.SOUVENIR_SHELL_NECKLACE):
+		return _fail("collier perdu du profil à l'arrivée : %s" % [_session.get_souvenirs()])
 	# Émotes : on salue (joué tout de suite, relayé par le serveur) ; puis une
 	# émote inconnue, envoyée directement : le serveur doit la refuser.
 	if player.emote(WAVE) != "" or player.avatar.current_emote() != WAVE:
@@ -840,6 +845,21 @@ func _run_client() -> void:
 	if not _game.journal.has(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE):
 		return _fail("carnet reçu sans la base fondée")
 	_log("carnet à jour reçu : %.0f blocs à pied" % _game.journal.stat(Journal.STAT_ON_FOOT))
+	# Souvenirs : chaque contrée terrestre notée en chemin (receive_journal_entry)
+	# lui a donné le sien, dans son profil, annoncé (« Souvenir : … »).
+	var regions := _souvenir_regions(_game.journal)
+	if regions.is_empty():
+		return _fail("aucune contrée terrestre notée en chemin : souvenirs pas vérifiés (%s)"
+			% [_game.journal.to_network().get(Journal.CONTREES)])
+	var owned: Dictionary = _session.get_souvenirs()
+	for region: String in regions:
+		var souvenir := Souvenirs.of_region(region)
+		if not owned.has(souvenir):
+			return _fail("contrée %s notée, souvenir %s pas rapporté (%s)" % [region, souvenir, owned])
+		# Le collier était déjà dans le profil : pas regagné, pas annoncé.
+		if souvenir != WS.SOUVENIR_SHELL_NECKLACE and not await _wait_notification(Souvenirs.name_in_text(souvenir)):
+			return _fail("souvenir %s pas annoncé" % souvenir)
+	_log("souvenirs rapportés en chemin (%s) : %s" % [", ".join(regions), owned.keys()])
 	# Barre de blocs : la sienne d'abord (bloc ramassé rangé dans une case),
 	# puis une barre mal formée envoyée telle quelle.
 	var interaction := player.interaction
@@ -853,6 +873,19 @@ func _run_client() -> void:
 	var own_id := int(own["id"])
 	_game.free()
 	_session.stop()
+	# Profil changé entre deux parties (autre machine, souvenirs effacés) :
+	# on retire du sien ceux des contrées notées ; à l'arrivée, ils doivent
+	# lui revenir d'après son carnet (vétéran, world_info).
+	var profile_cfg := ConfigFile.new()
+	var profile_path: String = _session._profile_path(_session.PROFILE_FILE)
+	if profile_cfg.load(profile_path) != OK:
+		return _fail("profil du client illisible avant la reconnexion")
+	for region: String in regions:
+		profile_cfg.erase_section_key(_session.SOUVENIRS_SECTION, Souvenirs.of_region(region))
+	profile_cfg.save(profile_path)
+	var kept: Dictionary = _session.get_souvenirs()
+	if Souvenirs.missing(_journal_of(regions), kept).size() != regions.size():
+		return _fail("souvenirs pas retirés du profil : %s" % [kept])
 
 	# Reconnexion : nouveau n° de connexion, mais même jeton.
 	await process_frame
@@ -881,6 +914,18 @@ func _run_client() -> void:
 			or not _game.journal.has(Journal.MATIERES, drop_key):
 		return _fail("carnet perdu à la reconnexion (%s)" % [_game.journal.to_network()])
 	_log("carnet retrouvé après reconnexion")
+	# Vétéran : les souvenirs retirés reviennent d'après le carnet reçu avec
+	# le monde, d'un seul message.
+	var back_missing := Souvenirs.missing(_game.journal, _session.get_souvenirs())
+	var regained := Souvenirs.missing(_game.journal, kept)
+	if not back_missing.is_empty() or regained.size() != regions.size() \
+			or not _session.get_souvenirs().has(WS.SOUVENIR_SHELL_NECKLACE):
+		return _fail("souvenirs pas revenus après reconnexion : manquent %s (profil %s)"
+			% [back_missing, _session.get_souvenirs()])
+	var expected_notice := Souvenirs.notice(Souvenirs.ordered(regained))
+	if not await _wait_notification(expected_notice):
+		return _fail("pas de message « %s » à la reconnexion" % expected_notice)
+	_log("vétéran : souvenirs revenus d'après le carnet, un message (« %s »)" % expected_notice)
 	# La Pierre-Mère embrasée, avec son heure ; présent ce soir-là : pas de
 	# « Pendant ton absence… ».
 	var back_ws: Waystones = _game.waystones
@@ -903,6 +948,23 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Contrées terrestres (qui donnent un souvenir) notées dans `journal`.
+static func _souvenir_regions(journal: Journal) -> PackedStringArray:
+	var out := PackedStringArray()
+	for region: String in WS.SOUVENIRS:
+		if journal.has(Journal.CONTREES, region):
+			out.append(region)
+	return out
+
+
+## Carnet où seules les contrées `regions` sont notées (jour 1).
+static func _journal_of(regions: PackedStringArray) -> Journal:
+	var j := Journal.new()
+	for region: String in regions:
+		j.note(Journal.CONTREES, region, {Journal.ENTRY_DAY: 1})
+	return j
 
 
 ## Attend un message affiché par le HUD qui contient `part`, apparu depuis

@@ -46,6 +46,7 @@ static func missing(journal: Journal, owned: Dictionary) -> Dictionary:
 ## Souvenirs connus du profil `owned` (clé -> jour), du plus ancien au plus
 ## récent (à jour égal, dans l'ordre de WS.SOUVENIRS) ; les clés inconnues
 ## (pack absent, version plus récente) restent dans le profil mais pas ici.
+## Ordre du message des souvenirs gagnés d'un coup (Game._check_souvenirs).
 static func ordered(owned: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	for region: String in WS.SOUVENIRS:

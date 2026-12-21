@@ -16,16 +16,19 @@ extends RefCounted
 ##
 ## Le souvenir porté (jalon 9, clé d'apparence « souvenir ») est fusionné
 ## dans le maillage de son pivot (tête : chapeau, plume ; tronc : gland,
-## brin de mousse, collier), de près seulement : au loin, il est caché. Le
-## brin de mousse luisante brille : une seconde surface du tronc, avec son
-## propre matériau (chaque surface porte le sien, set_surface_materials).
+## brin de mousse, collier), de près seulement : au loin, il est caché (le
+## chapeau remplace le bonnet dans les deux versions). Le brin de mousse
+## luisante brille sans surface de plus (un appel de dessin par pièce) : le
+## tronc qui le porte prend souvenir_glow_material, dont la lueur se lit
+## dans une texture par les UV des sommets (chaque surface porte son
+## matériau, set_surface_materials).
 ##
 ## Les maillages sont gardés par apparence tant qu'un Passeur l'utilise
 ## (retain / release) : un joueur parti ne laisse rien derrière lui.
 ##
 ## Conventions : unité = bloc, pieds à y = 0, avant vers -Z (comme le joueur),
 ## couleurs dans les sommets (sRGB), un seul matériau partagé (material(),
-## porté par chaque surface ; seul le brin de mousse a le sien).
+## porté par chaque surface ; seul le tronc au brin de mousse a le sien).
 
 # --- Carrures neutres (WS.AVATAR_BUILDS) : largeur du tronc et des épaules,
 # épaisseur des membres. La taille ne change pas (collisions identiques).
@@ -135,12 +138,16 @@ const ACORN_COLOR := Color("c98f4a")
 const ACORN_CAP_COLOR := Color("5a3d24")
 ## Brin de mousse luisante (repère du tronc), épinglé à l'écharpe, devant à
 ## droite : feuilles (direction, longueur) en losanges plats ; couleur (et
-## lueur : le même vert, émis, WS.SOUVENIR_GLOW_ENERGY).
+## lueur : le même vert, émis, WS.SOUVENIR_GLOW_ENERGY). Lueur par sommet :
+## UV du tronc qui le porte (texel sombre) et du brin (texel vert) dans la
+## texture de souvenir_glow_material.
 const SPRIG_AT := Vector3(0.07, 0.43, -0.098)
 const SPRIG_LEAVES := [[Vector3(-0.5, 1.0, -0.15), 0.05], [Vector3(0.05, 1.0, -0.2), 0.058],
 	[Vector3(0.6, 0.9, -0.15), 0.048], [Vector3(0.2, -0.6, -0.4), 0.036]]
 const SPRIG_WIDTH := 0.01
 const SPRIG_COLOR := Color("5fd6ae")
+const SPRIG_UV_DARK := Vector2(0.25, 0.5)
+const SPRIG_UV_GLOW := Vector2(0.75, 0.5)
 ## Collier de coquillages (repère du tronc) : cordon posé sur le manteau,
 ## des épaules (sous l'écharpe) au creux de la poitrine ; demi-largeur (avant
 ## carrure), hauteurs du creux et des bouts, écart au manteau, épaisseur ;
@@ -491,14 +498,25 @@ static func held_mesh(id: int) -> ArrayMesh:
 	return _held_cache[id]
 
 
-## Matériau des souvenirs qui brillent sans éclairer (brin de mousse
-## luisante) : celui du Passeur, plus une lueur verte.
+## Matériau du tronc qui porte un souvenir brillant sans éclairer (brin de
+## mousse luisante) : celui du Passeur, plus une lueur lue par les UV des
+## sommets dans une texture de deux texels (SPRIG_UV_DARK : aucune, le
+## reste du tronc a le même rendu qu'avec material() ; SPRIG_UV_GLOW : le
+## vert du brin). Une seule surface : pas d'appel de dessin de plus.
 static func souvenir_glow_material() -> StandardMaterial3D:
 	if _souvenir_glow_material == null:
-		_souvenir_glow_material = _make_material(false)
-		_souvenir_glow_material.emission_enabled = true
-		_souvenir_glow_material.emission = SPRIG_COLOR
-		_souvenir_glow_material.emission_energy_multiplier = WS.SOUVENIR_GLOW_ENERGY
+		var img := Image.create(2, 1, false, Image.FORMAT_RGB8)
+		img.set_pixel(0, 0, Color.BLACK)
+		img.set_pixel(1, 0, SPRIG_COLOR)
+		var mat := _make_material(false)
+		mat.emission_enabled = true
+		mat.emission = Color.BLACK
+		mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+		mat.emission_texture = ImageTexture.create_from_image(img)
+		mat.emission_energy_multiplier = WS.SOUVENIR_GLOW_ENERGY
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		mat.texture_repeat = false
+		_souvenir_glow_material = mat
 	return _souvenir_glow_material
 
 
@@ -540,8 +558,11 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	var limb_sides := SIDES_LIMB[lod]
 	var hand_sides := SIDES_HAND[lod]
 	var coat: Color = c["coat"]
-	# Souvenir porté (de près seulement : au loin, il ne se lit plus).
-	var souvenir: String = WS.SOUVENIR_NONE if far else str(a.get("souvenir", WS.SOUVENIR_NONE))
+	# Souvenir porté, dessiné de près seulement (au loin, il ne se lit plus) ;
+	# mais le chapeau remplace le bonnet dans les deux versions (la coiffure
+	# ne change pas en passant avatar_lod_distance).
+	var worn := str(a.get("souvenir", WS.SOUVENIR_NONE))
+	var souvenir: String = WS.SOUVENIR_NONE if far else worn
 	var out := {}
 
 	# Bassin : pans du manteau (évasés, ourlet replié vers les jambes), ceinture.
@@ -569,6 +590,8 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 
 	# Tronc : manteau, épaules larges, base du cou ; bandoulière de la sacoche.
 	st = _begin()
+	if souvenir == WS.SOUVENIR_GLOWMOSS_SPRIG:
+		st.set_uv(SPRIG_UV_DARK) # avant le premier sommet (souvenir_glow_material)
 	var torso: Array = [
 		_ring(0.0, 0.165 * w, 0.12), _ring(0.13, 0.17 * w, 0.122), _ring(0.26, 0.19 * w, 0.13),
 		_ring(0.35, 0.205 * w, 0.128), _ring(0.41, 0.168 * w, 0.115), _ring(0.455, 0.08, 0.075)]
@@ -591,19 +614,20 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	if not far:
 		_box(st, Vector3(0.0, 0.425, 0.125), Vector3(0.09, 0.07, 0.05), scarf_color, scarf_color.darkened(0.08),
 			scarf_color.darkened(0.2))
-	# Souvenirs du tronc : gland à la bandoulière, collier sur le manteau.
+	# Souvenirs du tronc : gland à la bandoulière, collier sur le manteau,
+	# brin de mousse à l'écharpe (il brille : ses sommets lisent le texel vert
+	# de souvenir_glow_material, porté par tout le tronc ; même surface).
 	match souvenir:
 		WS.SOUVENIR_ACORN:
 			_acorn(st, w)
 		WS.SOUVENIR_SHELL_NECKLACE:
 			_necklace(st, torso, w)
+		WS.SOUVENIR_GLOWMOSS_SPRIG:
+			st.set_uv(SPRIG_UV_GLOW)
+			_sprig(st, w)
 	out["torso"] = st.commit()
 	if souvenir == WS.SOUVENIR_GLOWMOSS_SPRIG:
-		# Le brin brille : une seconde surface, avec sa lueur.
-		var glow := _begin()
-		_sprig(glow, w)
-		glow.commit(out["torso"])
-		(out["torso"] as ArrayMesh).surface_set_material(1, souvenir_glow_material())
+		(out["torso"] as ArrayMesh).surface_set_material(0, souvenir_glow_material())
 	# Pans de l'écharpe : de près seulement (au loin, ils ne se lisent plus).
 	for s in SCARF_SEGMENTS:
 		if far:
@@ -635,8 +659,8 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	# Cheveux ou bonnet (même pivot que la tête : même maillage).
 	var hair: Color = c["hair"]
 	var haircut := str(a.get("haircut", ""))
-	if souvenir == WS.SOUVENIR_STRAW_HAT and haircut == "waystone:bonnet":
-		haircut = "waystone:courte" # le chapeau remplace le bonnet à l'écran
+	if worn == WS.SOUVENIR_STRAW_HAT and haircut == "waystone:bonnet":
+		haircut = "waystone:courte" # le chapeau remplace le bonnet à l'écran, même au loin
 	match haircut:
 		"waystone:bonnet":
 			var knit := scarf_color.darkened(BONNET_SHADE)
@@ -777,7 +801,8 @@ static func _acorn(st: SurfaceTool, w: float) -> void:
 
 
 ## Brin de mousse luisante (SPRIG_LEAVES) épinglé à l'écharpe : des
-## feuilles en losanges plats (4 pans), sur leur propre surface (lueur).
+## feuilles en losanges plats (4 pans) ; leur lueur vient des UV (voir
+## souvenir_glow_material), posés par l'appelant.
 static func _sprig(st: SurfaceTool, w: float) -> void:
 	var at := SPRIG_AT * Vector3(w, 1.0, 1.0)
 	for leaf: Array in SPRIG_LEAVES:

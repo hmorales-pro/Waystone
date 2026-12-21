@@ -55,16 +55,18 @@ func get_nickname() -> String:
 	return _nickname
 
 
-## Change le pseudo s'il est valide. Renvoie false sinon.
+## Change le pseudo s'il est valide. Renvoie false sinon. Un profil qui ne
+## se lit pas garde le pseudo le temps de la partie, sans être réécrit
+## (_load_for_edit).
 func set_nickname(text: String) -> bool:
 	var n := Nickname.normalize(text)
 	if n.is_empty():
 		return false
 	_nickname = n
 	var cfg := ConfigFile.new()
-	_load_profile(cfg)
-	cfg.set_value("joueur", "pseudo", n)
-	_save_profile(cfg)
+	if _load_for_edit(cfg) == OK:
+		cfg.set_value("joueur", "pseudo", n)
+		_save_profile(cfg)
 	return true
 
 
@@ -78,7 +80,9 @@ func get_pistes_shown() -> bool:
 
 func set_pistes_shown(shown: bool) -> Error:
 	var cfg := ConfigFile.new()
-	_load_profile(cfg)
+	var err := _load_for_edit(cfg)
+	if err != OK:
+		return err
 	cfg.set_value("options", "pistes", shown)
 	return _save_profile(cfg)
 
@@ -93,7 +97,9 @@ func get_option(key: String, default: Variant) -> Variant:
 
 func set_option(key: String, value: Variant) -> Error:
 	var cfg := ConfigFile.new()
-	_load_profile(cfg)
+	var err := _load_for_edit(cfg)
+	if err != OK:
+		return err
 	cfg.set_value("options", key, value)
 	return _save_profile(cfg)
 
@@ -131,7 +137,9 @@ func has_appearance() -> bool:
 func set_appearance(a: Dictionary) -> Error:
 	var clean := Appearance.sanitize(a, get_nickname())
 	var cfg := ConfigFile.new()
-	_load_profile(cfg)
+	var err := _load_for_edit(cfg)
+	if err != OK:
+		return err
 	for key: String in WS.AVATAR_KEYS:
 		cfg.set_value(APPEARANCE_SECTION, key, clean[key])
 	return _save_profile(cfg)
@@ -154,8 +162,8 @@ func get_souvenirs() -> Dictionary:
 ## (OK), ni si le profil existe mais ne se lit pas (il n'est jamais écrasé).
 func add_souvenirs(gained: Dictionary) -> Error:
 	var cfg := ConfigFile.new()
-	var err := _load_profile(cfg)
-	if err != OK and err != ERR_FILE_NOT_FOUND:
+	var err := _load_for_edit(cfg)
+	if err != OK:
 		return err
 	var changed := false
 	for key: Variant in gained:
@@ -177,8 +185,17 @@ func _load_profile(cfg: ConfigFile) -> Error:
 	var err := cfg.load(path)
 	Engine.print_error_messages = loud
 	if err != OK:
-		push_warning("Profil %s illisible (%s) : valeurs par défaut." % [path, error_string(err)])
+		push_warning("Profil %s illisible (%s) : valeurs par défaut, il n'est pas réécrit." % [path, error_string(err)])
 	return err
+
+
+## Lit le profil pour le modifier : OK s'il se lit ou n'existe pas encore.
+## Sinon, l'erreur : toute écriture y renonce, car un profil qui ne se lit
+## pas n'est jamais écrasé (on perdrait ce qui suit l'erreur : souvenirs
+## rapportés, apparence…) ; au joueur de le réparer ou de l'effacer.
+func _load_for_edit(cfg: ConfigFile) -> Error:
+	var err := _load_profile(cfg)
+	return OK if err == ERR_FILE_NOT_FOUND else err
 
 
 ## Écrit le profil d'un coup : dans un « .tmp », puis renommé par-dessus

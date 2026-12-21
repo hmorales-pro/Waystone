@@ -1346,8 +1346,9 @@ const ICON_SHADE_RIGHT := 0.64
 const AVATAR_TRIANGLES_MIN := 1000
 const AVATAR_TRIANGLES_MAX := 1500
 const AVATAR_FAR_TRIANGLES_MAX := 450
-## Pièces affichées d'un personnage (un appel de dessin chacune, doublé par
-## la passe d'ombre), hors rame et bloc tenu : de près, au loin.
+## Pièces affichées d'un personnage (une seule surface, donc un appel de
+## dessin chacune, doublé par la passe d'ombre ; comptées en surfaces), hors
+## rame et bloc tenu : de près, au loin. Un souvenir n'en ajoute aucune.
 const AVATAR_PARTS_MAX := 17
 const AVATAR_FAR_PARTS_MAX := 11
 ## Marge (blocs) autour des seuils de version simplifiée et d'ombre, pour ne

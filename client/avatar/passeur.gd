@@ -74,7 +74,8 @@ var appearance := {}
 var state: AvatarMotion.State = AvatarMotion.State.IDLE
 var held := Blocks.AIR
 var far := false
-## Nombre de pièces affichées (appels de dessin, hors rame et bloc tenu).
+## Appels de dessin des pièces affichées (une surface chacun, hors rame et
+## bloc tenu) : comparé à WS.AVATAR_PARTS_MAX par les tests.
 var part_count := 0
 
 var _body: Node3D
@@ -180,7 +181,7 @@ func _build() -> void:
 		for part: String in PasseurMesh.LAYOUT[joint]:
 			var mi := MeshInstance3D.new()
 			# Matériaux portés par les surfaces (PasseurMesh.set_surface_materials) :
-			# le brin de mousse luisante a le sien.
+			# le tronc au brin de mousse luisante a le sien.
 			mi.name = part
 			_pivots[joint].add_child(mi)
 			_parts.append([mi, part])
@@ -212,7 +213,7 @@ func _apply_meshes() -> void:
 		# Pièce vide (pans de l'écharpe au loin) : masquée, pas d'appel de dessin.
 		mi.visible = mi.mesh.get_surface_count() > 0
 		if mi.visible and entry[1] != "oar":
-			part_count += 1
+			part_count += mi.mesh.get_surface_count()
 
 
 ## Version simplifiée (loin) ou détaillée.

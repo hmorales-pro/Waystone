@@ -388,16 +388,18 @@ func receive_journal_entry(category: String, key: String, entry: Dictionary) -> 
 
 ## Souvenirs par contrée (jalon 9) : chaque contrée terrestre de son carnet
 ## donne le sien, gardé dans son profil local (Session, d'un monde à l'autre)
-## et annoncé d'un seul message (« Souvenir : gland de bois (Mon Passeur). »,
-## sauté comme les annonces du carnet : Hud.carnet_notices_shown) ; rien de
-## nouveau, ou profil illisible : rien. Le client seul : aucune règle
-## de jeu n'en dépend, le serveur ne vérifie que l'apparence (sanitize).
+## avec le jour où la contrée a été notée, et annoncé d'un seul message
+## (« Souvenir : gland de bois (Mon Passeur). », plusieurs dans l'ordre où
+## les contrées ont été notées : Souvenirs.ordered ; sauté comme les
+## annonces du carnet : Hud.carnet_notices_shown) ; rien de nouveau, ou
+## profil illisible : rien. Le client seul : aucune règle de jeu n'en
+## dépend, le serveur ne vérifie que l'apparence (sanitize).
 func _check_souvenirs() -> void:
 	var gained := Souvenirs.missing(journal, Session.get_souvenirs())
 	if gained.is_empty() or Session.add_souvenirs(gained) != OK:
 		return
 	if hud.carnet_notices_shown:
-		hud.notify(Souvenirs.notice(gained.keys()))
+		hud.notify(Souvenirs.notice(Souvenirs.ordered(gained)))
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).

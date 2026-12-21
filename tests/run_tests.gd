@@ -7202,14 +7202,27 @@ func _test_souvenir_profile() -> void:
 	check(session.get_souvenirs().is_empty(), "profil illisible : aucun souvenir")
 	check(session.add_souvenirs({WS.SOUVENIR_SHELL_NECKLACE: 1}) != OK and FileAccess.get_file_as_string(path) == before,
 		"profil illisible : jamais écrasé")
+	# Ni par les autres écritures (pseudo au clic sur Solo, vue, pistes,
+	# apparence) : le pseudo vaut pour la partie, rien n'est réécrit.
+	var keep_nick: String = session._nickname
+	check(session.set_nickname("Réparé") and session.get_nickname() == "Réparé"
+		and session.set_option("vue", "troisieme") != OK and session.set_pistes_shown(false) != OK
+		and session.set_appearance(Appearance.from_nickname("Léa")) != OK
+		and FileAccess.get_file_as_string(path) == before and not FileAccess.file_exists(path + ".tmp"),
+		"profil illisible : ni le pseudo, ni les options, ni l'apparence ne l'écrasent")
+	session._nickname = keep_nick
+	DirAccess.remove_absolute(path)
+	check(session.set_option("vue", "troisieme") == OK and session.get_option("vue", "") == "troisieme",
+		"pas encore de profil : créé à la première écriture")
 	DirAccess.remove_absolute(path)
 	session.profile = keep_profile
 
 
 ## Souvenirs sur le Passeur : fondus dans la tête ou le torse (pas de pièce
-## de plus), dans le budget, rien au loin ; le chapeau remplace le bonnet ;
-## le brin de mousse luit (sa surface, son matériau) ; chaque surface a un
-## matériau (le Passeur n'en impose plus un seul).
+## ni de surface de plus : pas d'appel de dessin de plus), dans le budget,
+## rien au loin ; le chapeau remplace le bonnet, de près comme au loin ; le
+## brin de mousse luit (UV de ses sommets, matériau du torse) ; chaque
+## surface a un matériau (le Passeur n'en impose plus un seul).
 func _test_souvenir_mesh() -> void:
 	var base := Appearance.from_nickname("Léa")
 	var budget_ok := true
@@ -7234,17 +7247,23 @@ func _test_souvenir_mesh() -> void:
 					plain_hat["haircut"] = "waystone:courte"
 				var extra := near - PasseurMesh.triangle_count(plain_hat, false)
 				small_ok = small_ok and extra > 0 and extra <= WS.SOUVENIR_TRIANGLES_MAX
-				far_same = far_same and PasseurMesh.triangle_count(a, true) == PasseurMesh.triangle_count(plain, true)
+				# Au loin : la version légère de la même coiffure (le bonnet
+				# déjà remplacé sous le chapeau), sans le souvenir.
+				var far_parts := PasseurMesh.parts(a, true)
+				var far_plain := PasseurMesh.parts(plain_hat, true)
+				for part: String in far_parts:
+					far_same = far_same and PasseurMesh.mesh_triangles(far_parts[part]) \
+						== PasseurMesh.mesh_triangles(far_plain[part]) \
+						and (far_parts[part] as ArrayMesh).get_aabb() == (far_plain[part] as ArrayMesh).get_aabb()
 				for part: String in parts:
 					var m: ArrayMesh = parts[part]
 					for i in m.get_surface_count():
 						materials_ok = materials_ok and m.surface_get_material(i) != null
-					if not (souvenir == WS.SOUVENIR_GLOWMOSS_SPRIG and part == "torso"):
-						one_surface = one_surface and m.get_surface_count() <= 1
+					one_surface = one_surface and m.get_surface_count() <= 1
 	check(budget_ok, "toutes carrures et coupes : dans le budget (%d), aucune pièce de plus" % WS.AVATAR_TRIANGLES_MAX)
 	check(small_ok, "chaque souvenir : au plus %d triangles" % WS.SOUVENIR_TRIANGLES_MAX)
-	check(far_same, "au loin : pas de souvenir (version légère inchangée)")
-	check(materials_ok and one_surface, "chaque surface a son matériau ; une seule, sauf le torse à la mousse")
+	check(far_same, "au loin : pas de souvenir, même coiffure que de près (version légère)")
+	check(materials_ok and one_surface, "chaque surface a son matériau ; une seule par pièce, mousse comprise")
 	# Le chapeau de paille remplace le bonnet (cheveux courts dessous) ; il
 	# couvre la tête, la plume la dépasse.
 	var hat := base.duplicate()
@@ -7256,6 +7275,12 @@ func _test_souvenir_mesh() -> void:
 	check(head_of.call(hat).get_aabb() == head_of.call(hat_short).get_aabb()
 		and PasseurMesh.mesh_triangles(head_of.call(hat)) == PasseurMesh.mesh_triangles(head_of.call(hat_short)),
 		"chapeau sur un bonnet : le chapeau seul, cheveux courts dessous")
+	var bonnet := base.duplicate()
+	bonnet["haircut"] = "waystone:bonnet"
+	var far_head := func(a: Dictionary) -> ArrayMesh: return PasseurMesh.parts(a, true)["head"]
+	check(far_head.call(hat).get_aabb() == far_head.call(hat_short).get_aabb()
+		and far_head.call(hat).get_aabb() != far_head.call(bonnet).get_aabb(),
+		"au loin aussi, chapeau sur un bonnet : cheveux courts, pas de bonnet")
 	var bare := base.duplicate()
 	bare["haircut"] = "waystone:courte"
 	var feather := bare.duplicate()
@@ -7263,23 +7288,43 @@ func _test_souvenir_mesh() -> void:
 	var bare_box: AABB = head_of.call(bare).get_aabb()
 	check(head_of.call(hat_short).get_aabb().size.x > bare_box.size.x
 		and head_of.call(feather).get_aabb().end.y > bare_box.end.y, "le chapeau couvre la tête, la plume la dépasse")
-	# Brin de mousse : une surface à lui, qui luit (comme la mousse luisante).
+	# Brin de mousse : il luit (comme la mousse luisante) sans surface de
+	# plus : ses sommets lisent le texel vert, ceux du torse le texel sombre
+	# (aucune lueur) du matériau du torse.
 	var sprig := base.duplicate()
 	sprig["souvenir"] = WS.SOUVENIR_GLOWMOSS_SPRIG
 	var torso: ArrayMesh = PasseurMesh.parts(sprig, false)["torso"]
-	var glow := torso.surface_get_material(1) as BaseMaterial3D
-	check(torso.get_surface_count() == 2 and glow == PasseurMesh.souvenir_glow_material() and glow.emission_enabled
-		and glow.emission_energy_multiplier > 0.0 and torso.surface_get_material(0) == PasseurMesh.material(),
-		"brin de mousse : sa surface luit, le torse garde le matériau du Passeur")
-	# Monté : pas plus de pièces, matériaux des surfaces (pas d'override).
-	var p := Passeur.new()
-	p.setup(sprig)
-	root.add_child(p)
-	var override_free := true
-	for mi: MeshInstance3D in p.find_children("*", "MeshInstance3D", true, false):
-		override_free = override_free and mi.material_override == null
-	check(p.part_count <= WS.AVATAR_PARTS_MAX and override_free, "Passeur monté : %d pièces, matériaux des surfaces" % p.part_count)
-	p.free()
+	var glow := torso.surface_get_material(0) as BaseMaterial3D
+	var glow_tex: Image = glow.emission_texture.get_image() if glow.emission_texture != null else null
+	var uvs: PackedVector2Array = torso.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV] if torso.get_surface_count() == 1 \
+		else PackedVector2Array()
+	var lit := 0
+	var dark := 0
+	for uv in uvs:
+		lit += int(uv == PasseurMesh.SPRIG_UV_GLOW)
+		dark += int(uv == PasseurMesh.SPRIG_UV_DARK)
+	var texel := func(uv: Vector2) -> Color:
+		return glow_tex.get_pixelv(Vector2i(uv * Vector2(glow_tex.get_size())))
+	check(torso.get_surface_count() == 1 and glow == PasseurMesh.souvenir_glow_material() and glow.emission_enabled
+		and glow.emission_energy_multiplier > 0.0 and glow.emission == Color.BLACK and glow_tex != null
+		and texel.call(PasseurMesh.SPRIG_UV_DARK) == Color.BLACK
+		and texel.call(PasseurMesh.SPRIG_UV_GLOW).is_equal_approx(PasseurMesh.SPRIG_COLOR)
+		and lit > 0 and dark > lit and lit + dark == uvs.size(),
+		"brin de mousse : ses sommets luisent, pas le reste du torse, sur une seule surface (%d / %d)" % [lit, uvs.size()])
+	# Monté : pas plus d'appels de dessin (surfaces comptées), matériaux des
+	# surfaces (pas d'override).
+	for worn: String in WS.SOUVENIRS.values():
+		var with_souvenir := base.duplicate()
+		with_souvenir["souvenir"] = worn
+		var p := Passeur.new()
+		p.setup(with_souvenir)
+		root.add_child(p)
+		var override_free := true
+		for mi: MeshInstance3D in p.find_children("*", "MeshInstance3D", true, false):
+			override_free = override_free and mi.material_override == null
+		check(p.part_count <= WS.AVATAR_PARTS_MAX and override_free,
+			"Passeur monté (%s) : %d appels de dessin, matériaux des surfaces" % [Appearance.name_of(worn), p.part_count])
+		p.free()
 
 
 ## En partie : un vétéran (contrées déjà au carnet) les reçoit d'un coup à
@@ -7295,16 +7340,16 @@ func _test_solo_souvenirs() -> void:
 	DirAccess.remove_absolute(path)
 	var keep_journal: Journal = _game.journal
 	var j := Journal.new()
-	j.note(Journal.CONTREES, "waystone:forest", {Journal.ENTRY_DAY: 2})
-	j.note(Journal.CONTREES, "waystone:beach", {Journal.ENTRY_DAY: 5})
+	j.note(Journal.CONTREES, "waystone:forest", {Journal.ENTRY_DAY: 5})
+	j.note(Journal.CONTREES, "waystone:beach", {Journal.ENTRY_DAY: 2})
 	j.note(Journal.CONTREES, Journal.REGION_ISLETS, {Journal.ENTRY_DAY: 6})
 	_game.journal = j
 	hud.clear_notifications()
 	_game._check_souvenirs()
-	check(_session.get_souvenirs() == {WS.SOUVENIR_ACORN: 2, WS.SOUVENIR_SHELL_NECKLACE: 5},
+	check(_session.get_souvenirs() == {WS.SOUVENIR_ACORN: 5, WS.SOUVENIR_SHELL_NECKLACE: 2},
 		"vétéran : les souvenirs de ses contrées, avec leur jour (%s)" % _session.get_souvenirs())
-	check(_count_notifications("Souvenirs : gland de bois et collier de coquillages (Mon Passeur).") == 1
-		and _count_notifications("Souvenir") == 1, "un seul message pour tous")
+	check(_count_notifications("Souvenirs : collier de coquillages et gland de bois (Mon Passeur).") == 1
+		and _count_notifications("Souvenir") == 1, "un seul message pour tous, dans l'ordre où les contrées ont été notées")
 	_game._check_souvenirs()
 	check(_count_notifications("Souvenir") == 1, "déjà rapportés : rien de plus")
 	_game.receive_journal_entry(Journal.CONTREES, "waystone:marsh", {Journal.ENTRY_DAY: 7})
