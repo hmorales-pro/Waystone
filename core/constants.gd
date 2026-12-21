@@ -643,6 +643,9 @@ const NOTIFICATION_WIDTH := 420.0
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
 const HINT_BOTTOM_OFFSET := 150.0
+## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
+## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
+const HINT_THIRD_PERSON_TOP := 0.12
 ## Nom du bloc choisi, affiché juste au-dessus de la barre (px depuis le bas)
 ## pendant HOTBAR_LABEL_TIME secondes après un changement de case.
 const HOTBAR_LABEL_BOTTOM_OFFSET := 120.0
@@ -1179,6 +1182,10 @@ const THIRD_PERSON_HELM_HEIGHT := 2.0
 ## de l'œil (dans le corps, de rayon PLAYER_RADIUS) : il ne rentre jamais dans
 ## un mur. Rien de plus près que le plan proche de la caméra n'est dessiné.
 const FP_ARMS_SCALE := 0.3
+## Ordre de dessin (passe transparente) : le voile des arêtes du relief, puis
+## les bras en vue subjective, tout à la fin (ils sont devant tout).
+const EDGE_OVERLAY_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX - 1
+const FP_ARMS_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX
 ## Changement de case : la main s'abaisse puis remonte (s), le nouveau bloc
 ## arrive au plus bas.
 const FP_ARMS_SWITCH_TIME := 0.15

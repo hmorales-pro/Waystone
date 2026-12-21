@@ -1442,6 +1442,18 @@ func _test_camera_math() -> void:
 	for f: String in [first, second]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	check(CameraRig.save_photo(Image.new()) == "", "image vide : rien d'enregistré")
+	# Souris libre en mode photo : un clic la reprend seulement (pas de photo).
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	check(CameraRig.click_only_recaptures(click, false), "souris libre : le clic reprend la souris, sans photo")
+	check(not CameraRig.click_only_recaptures(click, true), "souris prise : le clic prend la photo")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	check(not CameraRig.click_only_recaptures(wheel, false), "la molette reste la focale")
+	click.pressed = false
+	check(not CameraRig.click_only_recaptures(click, false), "bouton relâché : rien")
 
 
 ## Le rayon [origine, longueur] (aim_ray), vers -Z, traverse-t-il le bloc
@@ -4793,6 +4805,7 @@ func _test_solo_cameras() -> void:
 	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
 		"troisième personne : le Passeur se voit, avec son ombre")
 	check(not player.arms.visible, "troisième personne : bras cachés")
+	check(hud.hint_top_fraction() <= WS.HINT_THIRD_PERSON_TOP, "troisième personne : l'aide passe en haut de l'écran")
 	eye = player.head.global_position
 	var wanted := eye + Vector3(WS.THIRD_PERSON_SHOULDER.x, WS.THIRD_PERSON_SHOULDER.y, WS.THIRD_PERSON_DISTANCE)
 	check(rig.camera.global_position.distance_to(wanted) < 0.05, "à l'épaule, %.1f blocs en arrière (%s)"
@@ -4858,6 +4871,11 @@ func _test_solo_cameras() -> void:
 	root.push_input(_key(KEY_V))
 	await _frames(3)
 	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current and player.arms.visible, "V : retour à la première personne")
+	check(hud.hint_top_fraction() > 0.5, "première personne : l'aide revient au-dessus de la barre")
+	var arm_mat := player.arms._material
+	check(arm_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and arm_mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS
+		and arm_mat.albedo_color.a == 1.0 and arm_mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY,
+		"bras pleins, hors de l'occlusion d'écran, dessinés après le voile des arêtes")
 	var arms := player.arms
 	var headless_size := root.size
 	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
@@ -4980,6 +4998,16 @@ func _test_solo_cameras() -> void:
 	check(is_equal_approx(rig.camera.fov, player.camera.fov), "focale rendue")
 	check(rp.is_label_shown(), "pseudos de nouveau affichés")
 	check(_has_notification("Photo enregistrée."), "« Photo enregistrée. » au retour")
+	# P ou Échap pendant l'enregistrement : la sortie attend la photo.
+	rig.enter_photo()
+	rig._capturing = true
+	rig.leave_photo()
+	check(rig.mode == CameraRig.Mode.PHOTO and not hud.visible, "sortie pendant la capture : interface encore masquée")
+	var late: String = rig._finish_photo(Image.create(8, 8, false, Image.FORMAT_RGB8))
+	check(late != "" and rig.mode == CameraRig.Mode.FIRST and hud.visible and rig.photos_taken == 1,
+		"photo enregistrée, puis retour au jeu (comptée)")
+	if late != "":
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(late))
 	var photo_button: Button = hud.pause_panel.find_child("PhotoButton", true, false)
 	hud.open_pause()
 	photo_button.pressed.emit()
@@ -5224,6 +5252,14 @@ func _test_solo_raft() -> void:
 	check(helm_cam.length() > WS.THIRD_PERSON_DISTANCE and helm_cam.y > 0.5,
 		"à la barre : plus haut et plus loin (%s)" % helm_cam)
 	check(server.handle_summon_raft(me, spot, 0.0) != "", "pas d'appel pendant qu'on tient la barre")
+	check(not player.arms.visible, "à la barre : pas de bras en vue subjective")
+	player.camera_rig.toggle_view()
+	await process_frame
+	check(player.camera_rig.mode == CameraRig.Mode.FIRST and not player.arms.visible,
+		"V à la barre : première personne, bras cachés (les mains sont sur la rame)")
+	player.camera_rig.toggle_view()
+	await process_frame
+	check(player.camera_rig.mode == CameraRig.Mode.THIRD, "V encore : retour à la troisième personne")
 
 	# Naviguer : la touche « avancer » devient une consigne pour le radeau.
 	var start: Vector3 = vm.rafts[raft.raft_id].position

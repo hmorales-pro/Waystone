@@ -363,7 +363,7 @@ static func make_edge_overlay(samples: int = EDGE_SAMPLES_MAX) -> MeshInstance3D
 	quad.size = Vector2(2.0, 2.0)
 	var mat := ShaderMaterial.new()
 	mat.shader = EDGE_SHADER
-	mat.render_priority = Material.RENDER_PRIORITY_MAX
+	mat.render_priority = WS.EDGE_OVERLAY_RENDER_PRIORITY
 	mat.set_shader_parameter("sample_count", clampi(samples, 1, EDGE_SAMPLES_MAX))
 	mat.set_shader_parameter("edge_width", WS.EDGE_WIDTH)
 	mat.set_shader_parameter("max_pixels", WS.EDGE_MAX_PIXELS)

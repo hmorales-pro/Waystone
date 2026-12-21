@@ -112,12 +112,20 @@ func _init() -> void:
 
 
 ## Copie de `m` pour les bras : sans ombres reçues (ils seraient dans celle de
-## la tête du Passeur). Ils restent opaques : en matériau transparent (hors
-## du tampon de profondeur, donc sans halo d'occlusion ambiante contre un
-## mur), le feuillage transparaît à travers le bloc tenu.
+## la tête du Passeur), et dessinés dans la passe transparente (alpha 1, donc
+## pleins) : hors du prépassage de profondeur, le bras n'entre pas dans le
+## calcul de l'occlusion ambiante d'écran (SSAO), qui dessinerait sinon un
+## halo sombre autour de la main collée à un mur (0,1 bloc d'écart de
+## profondeur). Il écrit quand même sa profondeur (ses faces se cachent les
+## unes les autres) et passe en dernier, après le voile des arêtes
+## (MidpolyStyle.make_edge_overlay), qui sinon y reporterait les arêtes du
+## relief caché derrière.
 static func _first_person(m: Material) -> StandardMaterial3D:
 	var fp := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
 	fp.disable_receive_shadows = true
+	fp.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fp.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	fp.render_priority = WS.FP_ARMS_RENDER_PRIORITY
 	return fp
 
 

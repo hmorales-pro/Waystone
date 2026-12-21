@@ -60,6 +60,9 @@ var _pivot := Vector3.INF
 var _photo_yaw := 0.0
 var _photo_pitch := 0.0
 var _capturing := false
+## P ou Échap pendant l'enregistrement d'une photo : on sort une fois la
+## photo enregistrée (sans interface sur l'image, et comptée au retour).
+var _leave_pending := false
 var _flash_layer: CanvasLayer
 var _flash: ColorRect
 var _flash_tween: Tween
@@ -205,7 +208,8 @@ func _process(delta: float) -> void:
 
 ## Le Passeur local : ombre seule en première personne, visible avec son
 ## ombre sinon ; tête cachée si la caméra en est trop près. Les bras en vue
-## subjective : seulement en première personne, hors chargement, si réglés.
+## subjective : seulement en première personne, hors chargement, si réglés,
+## et pas à la barre (le Passeur y tient la rame à deux mains).
 func _update_avatar() -> void:
 	if player == null:
 		return
@@ -217,7 +221,8 @@ func _update_avatar() -> void:
 			< WS.THIRD_PERSON_MIN_DISTANCE
 		player.avatar.set_head_shown(not too_close)
 	if player.arms != null:
-		player.arms.visible = first and arms_shown and not player.waiting_for_terrain
+		player.arms.visible = first and arms_shown and not player.waiting_for_terrain \
+			and player.driving_raft == null
 
 
 ## Troisième personne : pivot lissé (épaule, ou au-dessus du barreur),
@@ -317,10 +322,15 @@ func enter_photo() -> void:
 	_apply_mode()
 
 
-## P ou Échap : retour au jeu (pseudos de nouveau affichés).
+## P ou Échap : retour au jeu (pseudos de nouveau affichés). Pendant
+## l'enregistrement d'une photo, la sortie attend qu'elle soit faite.
 func leave_photo() -> void:
 	if not _photo:
 		return
+	if _capturing:
+		_leave_pending = true
+		return
+	_leave_pending = false
 	_photo = false
 	_sync_lens()
 	if not names_shown:
@@ -409,6 +419,7 @@ func take_photo() -> String:
 	if not _photo or _capturing:
 		return ""
 	_capturing = true
+	_leave_pending = false
 	var img: Image
 	if DisplayServer.get_name() == "headless":
 		# Sans affichage, rien n'est dessiné (frame_post_draw n'arrive jamais,
@@ -422,14 +433,21 @@ func take_photo() -> String:
 			await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		img = get_viewport().get_texture().get_image()
+	return _finish_photo(img)
+
+
+## Fin de l'enregistrement : `img` en PNG, flash, puis la sortie du mode photo
+## demandée entre-temps (P ou Échap pendant la capture). Rend le chemin.
+func _finish_photo(img: Image) -> String:
 	var path := save_photo(img)
 	_capturing = false
-	if path.is_empty():
-		return ""
-	photos_taken += 1
-	last_photo_path = path
-	print("[Photo] ", ProjectSettings.globalize_path(path))
-	_flash_once()
+	if not path.is_empty():
+		photos_taken += 1
+		last_photo_path = path
+		print("[Photo] ", ProjectSettings.globalize_path(path))
+		_flash_once()
+	if _leave_pending:
+		leave_photo()
 	return path
 
 
@@ -500,10 +518,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## Vrai si `event` est un clic (pas la molette) alors que la souris est libre
+## (`has_focus` faux) : en mode photo, il reprend la souris sans photo.
+static func click_only_recaptures(event: InputEvent, has_focus: bool) -> bool:
+	var click := event as InputEventMouseButton
+	return click != null and click.pressed and not has_focus and click.button_index not in [
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]
+
+
 ## En mode photo, toutes les touches du jeu sont gardées ici : aucun panneau
-## ne s'ouvre, le Passeur ne bouge plus.
+## ne s'ouvre, le Passeur ne bouge plus. Souris libre : le premier clic la
+## reprend seulement (pas de photo).
 func _photo_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and player.is_mouse_captured():
+	if click_only_recaptures(event, _has_focus()):
+		player.set_mouse_captured(true)
+	elif event is InputEventMouseMotion and player.is_mouse_captured():
 		look_photo(_photo_pitch - event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY,
 			_photo_yaw - event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
 	elif event.is_action_pressed("photo_mode") or event.is_action_pressed("pause"):
@@ -516,7 +545,5 @@ func _photo_input(event: InputEvent) -> void:
 		zoom(-1)
 	elif event.is_action_pressed("hotbar_next"):
 		zoom(1)
-	elif event is InputEventMouseButton and event.pressed and not player.is_mouse_captured():
-		player.set_mouse_captured(true)
 	if not event is InputEventMouseMotion:
 		get_viewport().set_input_as_handled()

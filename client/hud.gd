@@ -124,9 +124,7 @@ func _ready() -> void:
 	add_child(_notifications)
 	_hint = Label.new()
 	_hint.name = "Hint"
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
+	place_hint(CameraRig.Mode.FIRST)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hint.add_theme_constant_override("outline_size", 6)
@@ -501,6 +499,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	player.notice_requested.connect(notify)
 	player.camera_rig.mode_changed.connect(_on_camera_mode_changed)
 	player.camera_rig.photo_mode_left.connect(_on_photo_mode_left)
+	place_hint(player.camera_rig.mode)
 	_refresh_arms_button()
 	map_view.player = player
 	if world != null and world.shape != null:
@@ -650,6 +649,28 @@ func get_arms_button_text() -> String:
 ## au retour.
 func _on_camera_mode_changed(mode: CameraRig.Mode) -> void:
 	visible = mode != CameraRig.Mode.PHOTO
+	place_hint(mode)
+
+
+## Aide contextuelle : au-dessus de la barre en première personne ; en
+## troisième personne, en haut de l'écran (WS.HINT_THIRD_PERSON_TOP), pour ne
+## pas couvrir le Passeur, qui est sous le centre de l'image (le barreur
+## surtout, vu de haut et de loin).
+func place_hint(mode: CameraRig.Mode) -> void:
+	if mode == CameraRig.Mode.FIRST:
+		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
+	else:
+		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_hint.anchor_top = WS.HINT_THIRD_PERSON_TOP
+		_hint.anchor_bottom = WS.HINT_THIRD_PERSON_TOP
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+
+
+## Hauteur de l'aide contextuelle (fraction de la hauteur de l'écran, depuis
+## le haut, du bord haut du texte), pour les tests.
+func hint_top_fraction() -> float:
+	return _hint.anchor_top
 
 
 ## Retour du mode photo : « Photo enregistrée. » s'il y en a eu.
