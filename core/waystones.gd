@@ -11,7 +11,9 @@ extends RefCounted
 ##
 ## Tout ce que ce jeu ne comprend pas est gardé tel quel et réécrit :
 ## champs inconnus du fichier, d'une pierre ou de la Mère (KNOWN_KEYS,
-## SaveData.unknown_fields), pierres d'un autre espace de noms (pack absent).
+## SaveData.unknown_fields), pierres d'un autre espace de noms (pack absent),
+## valeurs illisibles de « stones », « skipped », « mother » et de la
+## position de la Mère.
 ## Une pierre d'un autre espace de noms dont la position se lit garde sa zone
 ## protégée (le serveur la protège), mais n'est pas envoyée aux joueurs.
 
@@ -103,6 +105,9 @@ class Mother:
 	var participants: Array[String] = []
 	var absent_keys: Array[String] = []
 	var extra := {}
+	## « pos » lue mais illisible (version plus récente ?) : réécrite telle
+	## quelle tant que la Mère n'a pas de bloc connu (jamais reposée).
+	var unread_pos: Variant = null
 
 	## Cœur (le bloc qui s'embrase).
 	func heart() -> Vector3i:
@@ -114,7 +119,7 @@ class Mother:
 	func to_save() -> Dictionary:
 		var d := extra.duplicate(true)
 		d.merge({
-			"pos": [pos.x, pos.y, pos.z] if placed else null, "ground": ground, "lit": lit,
+			"pos": [pos.x, pos.y, pos.z] if placed else unread_pos, "ground": ground, "lit": lit,
 			"lit_day": lit_day, "lit_time": lit_time, "participants": participants.duplicate(),
 			"absent_keys": absent_keys.duplicate(),
 		}, true)
@@ -146,6 +151,11 @@ var next_fragment_index := 1
 var _extra := {}
 ## Valeur de « stones » qui n'est pas un dictionnaire : réécrite telle quelle.
 var _stones_unreadable: Variant = null
+## Valeurs de « skipped » (pas un tableau) et de « mother » (pas un
+## dictionnaire) illisibles : réécrites telles quelles. Une Mère illisible
+## n'a pas de bloc connu : elle n'est jamais reposée.
+var _skipped_unreadable: Variant = null
+var _mother_unreadable: Variant = null
 
 
 # --- Lecture et écriture -----------------------------------------------------------
@@ -173,7 +183,12 @@ static func from_save(d: Dictionary) -> Waystones:
 	if sk is Array:
 		for k: Variant in sk:
 			w.skipped.append(str(k))
-	w.mother = _mother_from(d.get("mother"))
+	else:
+		w._skipped_unreadable = SaveData.as_read(sk)
+	var md: Variant = d.get("mother")
+	w.mother = _mother_from(md)
+	if md != null and not md is Dictionary:
+		w._mother_unreadable = SaveData.as_read(md)
 	return w
 
 
@@ -215,6 +230,8 @@ static func _mother_from(v: Variant) -> Mother:
 	m.placed = p != null
 	if m.placed:
 		m.pos = p
+	elif d.get("pos") != null:
+		m.unread_pos = SaveData.as_read(d["pos"])
 	m.ground = _int(d.get("ground"), m.pos.y - 1)
 	m.lit = d.get("lit") == true
 	m.lit_day = _int(d.get("lit_day"), 0)
@@ -245,10 +262,21 @@ func to_save() -> Dictionary:
 		"layout_version": maxi(layout_version, WS.WAYSTONE_LAYOUT_VERSION),
 		"placed_day": placed_day,
 		"stones": out_stones,
-		"skipped": skipped.duplicate(),
-		"mother": mother.to_save() if mother != null else null,
+		"skipped": _skipped_unreadable if _skipped_unreadable != null and skipped.is_empty() else skipped.duplicate(),
+		"mother": _mother_to_save(),
 		"next_fragment": next_fragment_index,
 	}, true)
+	return d
+
+
+## « mother » écrite : la valeur illisible lue telle quelle tant que rien ne
+## l'a remplacée (Mère toujours vide), sinon la Mère.
+func _mother_to_save() -> Variant:
+	if mother == null:
+		return _mother_unreadable
+	var d := mother.to_save()
+	if _mother_unreadable != null and d == Mother.new().to_save():
+		return _mother_unreadable
 	return d
 
 

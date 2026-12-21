@@ -10,7 +10,8 @@ extends Node
 ##   au démarrage (avant toute arrivée), hors des bases, des constructions,
 ##   des joueurs sauvegardés, des radeaux et des chunks verrouillés ; les
 ##   pierres déjà présentes dans les modifications (fichier perdu) sont
-##   adoptées, jamais reposées ;
+##   adoptées, jamais reposées (même règle « pierres » fausse : rien n'est
+##   alors posé, mais celles qui sont là restent protégées) ;
 ## - waystones.json présent : rien n'est déplacé ; les blocs qui manquent
 ##   (arrêt brutal entre le fichier et les chunks) sont reposés, sans jamais
 ##   écraser un bloc posé ;
@@ -94,13 +95,16 @@ func setup() -> void:
 		status = Status.DEFERRED
 		push_warning("bases.json illisible : les pierres de chemin seront posées à une prochaine ouverture"
 			+ " (une pierre ne doit pas tomber dans une base inconnue)")
-	elif not server.rules().waystones_enabled():
+	elif not server.rules().waystones_enabled() and not _has_stone_blocks():
 		status = Status.DISABLED
 		print("[Serveur] Pas de pierres de chemin dans ce monde (règle %s)" % WS.RULE_WAYSTONES)
 	else:
+		# Règle fausse mais des pierres déjà là (fichier perdu) : l'état est
+		# reconstruit depuis leurs blocs (elles restent protégées), rien n'est
+		# posé (docs/plan_jalon9.md §4.2-4 et 5).
 		state = Waystones.new()
 		status = Status.ACTIVE
-		_lay_out()
+		_lay_out(server.rules().waystones_enabled())
 	var rects: Array[Rect2i] = []
 	if state != null:
 		rects = state.guard_rects()
@@ -108,9 +112,10 @@ func setup() -> void:
 
 
 ## Monde sans waystones.json : adopte les pierres déjà dans les
-## modifications, pose celles du plan qui manquent et la Mère, révèle les
-## zones du départ, puis écrit waystones.json et les chunks (dans cet ordre).
-func _lay_out() -> void:
+## modifications, pose (si `place`, règle vraie) celles du plan qui manquent
+## et la Mère, révèle les zones du départ, puis écrit waystones.json et les
+## chunks (dans cet ordre).
+func _lay_out(place := true) -> void:
 	var t0 := Time.get_ticks_msec()
 	var shape := _world().shape
 	var spawn := server.spawn_point
@@ -118,9 +123,10 @@ func _lay_out() -> void:
 	var plan := WaystoneSites.plan(shape, spawn)
 	_load_player_positions()
 	_adopt(plan)
-	_place_plan(plan)
-	if not state.mother.placed:
-		_place_mother(WaystoneSites.mother_candidates(shape, spawn))
+	if place:
+		_place_plan(plan)
+		if not state.mother.placed:
+			_place_mother(WaystoneSites.mother_candidates(shape, spawn))
 	state.reveal_initial(spawn)
 	_compute_zones()
 	store_now()
@@ -154,12 +160,19 @@ func _compute_zones() -> void:
 
 # --- Adoption : waystones.json perdu, blocs présents ---------------------------------
 
+const _STONE_IDS: Array[int] = [Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+
+
+## Vrai si des hauts de pierres ou des cœurs de Mère sont dans les modifications.
+func _has_stone_blocks() -> bool:
+	return not _world().edits.find_blocks_of(_STONE_IDS).is_empty()
+
+
 ## Reconstruit l'état depuis les blocs des pierres déjà posés (fichier
 ## supprimé, ou arrêt brutal avant sa première écriture), sans rien reposer.
 func _adopt(plan: Array[Dictionary]) -> void:
 	var edits := _world().edits
-	var ids: Array[int] = [Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
-	var cells := edits.find_blocks_of(ids)
+	var cells := edits.find_blocks_of(_STONE_IDS)
 	if cells.is_empty():
 		return
 	var shape := _world().shape
@@ -221,41 +234,70 @@ func _adopt(plan: Array[Dictionary]) -> void:
 # --- Pose ---------------------------------------------------------------------------
 
 ## Pose les pierres du plan qui ne sont pas déjà là : la première place libre
-## de chacune (premier site, puis repli), sinon un autre biome du même carré
-## s'il reste équilibré, sinon on renonce (« skipped », jamais retenté).
+## de chacune (premier site, puis repli) ; ensuite, pour celles qui n'en ont
+## pas, un autre biome du même carré s'il reste équilibré, sinon on renonce
+## (« skipped », jamais retenté). L'équilibre se juge sur les pierres
+## réellement là (adoptées ou posées), pas sur le plan : une pierre sans place
+## ne compte plus pour son biome.
 func _place_plan(plan: Array[Dictionary]) -> void:
-	var counts := {}
+	var counts := {} # biome -> pierres là
+	var near := {} # biome -> pierres là à moins de BIOME_MAX_TRAVEL de l'arrivée
+	var ranks := {} # biome -> rang de la prochaine offrande (celles du plan d'abord)
 	for b: int in Biomes.LAND:
 		counts[b] = 0
+		near[b] = 0
+		ranks[b] = 0
 	for st: Dictionary in plan:
-		counts[st["biome"]] = int(counts.get(st["biome"], 0)) + 1
-	var amounts := server.rules().offering_range()
+		ranks[st["biome"]] = int(ranks.get(st["biome"], 0)) + 1
 	var seed_value := server.save.world_seed
+	var homeless: Array[Dictionary] = []
 	for st: Dictionary in plan:
 		var key: String = st["key"]
 		if state.stones.has(key):
+			_count_stone(st, counts, near)
 			continue
-		var offering: String = st["offering"]
 		var site := _first_free(st["sites"])
-		if site.is_empty() and not st["rescue"]:
-			site = _other_biome_site(st, counts, plan)
-			if not site.is_empty():
-				offering = WaystoneSites.offering_of(seed_value, site["biome"], int(counts[site["biome"]]) - 1)
+		if site.is_empty():
+			homeless.append(st)
+			continue
+		_lay_stone(key, site, st["offering"])
+		_count_stone(st, counts, near)
+	for st: Dictionary in homeless:
+		var key: String = st["key"]
+		var site := {}
+		if not st["rescue"]:
+			site = _other_biome_site(st, counts, near)
 		if site.is_empty():
 			state.skipped.append(key)
 			print("[Serveur] Pierre de chemin %s : aucune place libre, pas posée" % key)
 			continue
-		var s := Waystones.Stone.new()
-		s.key = key
-		s.pos = site["pos"]
-		s.biome = WaystoneSites.biome_key(site["biome"])
-		s.region = site["region"]
-		s.offering = offering
-		s.amount = WaystoneSites.amount_of(seed_value, key, offering, amounts)
-		_put(s.pos, Blocks.WAYSTONE_FOOT)
-		_put(s.top(), Blocks.WAYSTONE_DORMANT)
-		state.stones[key] = s
-		placed_keys.append(key)
+		var b: int = site["biome"]
+		_lay_stone(key, site, WaystoneSites.offering_of(seed_value, b, int(ranks[b])))
+		ranks[b] = int(ranks[b]) + 1
+		counts[b] = int(counts[b]) + 1
+
+
+## Compte une pierre du plan qui est là (pour l'équilibre des biomes).
+func _count_stone(st: Dictionary, counts: Dictionary, near: Dictionary) -> void:
+	var b: int = st["biome"]
+	counts[b] = int(counts.get(b, 0)) + 1
+	if WaystoneSites.keeps_near(st):
+		near[b] = int(near.get(b, 0)) + 1
+
+
+## Pose la pierre `key` sur `site` (socle et haut endormi) et la note.
+func _lay_stone(key: String, site: Dictionary, offering: String) -> void:
+	var s := Waystones.Stone.new()
+	s.key = key
+	s.pos = site["pos"]
+	s.biome = WaystoneSites.biome_key(site["biome"])
+	s.region = site["region"]
+	s.offering = offering
+	s.amount = WaystoneSites.amount_of(server.save.world_seed, key, offering, server.rules().offering_range())
+	_put(s.pos, Blocks.WAYSTONE_FOOT)
+	_put(s.top(), Blocks.WAYSTONE_DORMANT)
+	state.stones[key] = s
+	placed_keys.append(key)
 
 
 ## Pose d'un bloc au démarrage. Le terrain n'est pas encore chargé : le
@@ -278,14 +320,16 @@ func _first_free(sites: Array) -> Dictionary:
 	return {}
 
 
-## Place libre d'un autre biome du même carré, si l'équilibre le permet : le
-## biome perdu garde au moins WS.WAYSTONE_MIN_PER_BIOME pierres (et ses
-## pierres proches), le biome gagné en a moins que lui. Met `counts` à jour.
-func _other_biome_site(st: Dictionary, counts: Dictionary, plan: Array[Dictionary]) -> Dictionary:
+## Place libre d'un autre biome du même carré pour la pierre du plan `st`,
+## qui n'a pas de place dans le sien, si l'équilibre le permet (`counts`,
+## `near` : pierres réellement là, sans elle) : son biome garde au moins
+## WS.WAYSTONE_MIN_PER_BIOME pierres (et WS.WAYSTONE_NEAR_MIN pierres proches
+## si elle en était une), le biome gagné n'en a pas plus que lui. Rend {} sinon.
+func _other_biome_site(st: Dictionary, counts: Dictionary, near: Dictionary) -> Dictionary:
 	var orig: int = st["biome"]
-	if int(counts[orig]) - 1 < WS.WAYSTONE_MIN_PER_BIOME:
+	if int(counts[orig]) < WS.WAYSTONE_MIN_PER_BIOME:
 		return {}
-	if WaystoneSites.keeps_near(st) and WaystoneSites.near_count(plan, orig) - 1 < WS.WAYSTONE_NEAR_MIN:
+	if WaystoneSites.keeps_near(st) and int(near[orig]) < WS.WAYSTONE_NEAR_MIN:
 		return {}
 	var spawn_col := WaystoneSites.spawn_column(server.spawn_point)
 	var cands := WaystoneSites.candidates_in_cell(_world().shape, st["cell"], spawn_col)
@@ -293,12 +337,10 @@ func _other_biome_site(st: Dictionary, counts: Dictionary, plan: Array[Dictionar
 	order.sort_custom(func(a: int, b: int) -> bool:
 		return int(counts[a]) < int(counts[b]) or (counts[a] == counts[b] and Biomes.LAND.find(a) < Biomes.LAND.find(b)))
 	for b: int in order:
-		if b == orig or not cands.has(b) or int(counts[b]) >= int(counts[orig]):
+		if b == orig or not cands.has(b) or int(counts[b]) > int(counts[orig]):
 			continue
 		var site := _first_free(cands[b])
 		if not site.is_empty():
-			counts[orig] = int(counts[orig]) - 1
-			counts[b] = int(counts[b]) + 1
 			return site
 	return {}
 
@@ -368,7 +410,8 @@ func _place_mother(candidates: Array[Dictionary]) -> void:
 		m.pos = pos
 		m.ground = ground
 		if int(c.get("leaves", 0)) > 0:
-			_clear_generated(guard)
+			for cell in _generated_cells(guard):
+				_put(cell, Blocks.AIR)
 		for cell: Vector3i in mother_cells(pos):
 			_put(cell, Blocks.WAYSTONE_FOOT)
 		_put(m.heart(), m.heart_block())
@@ -393,15 +436,26 @@ func mother_cells(pos: Vector3i) -> Array[Vector3i]:
 	return out
 
 
-## Feuillage généré dans la zone protégée de la Mère (forêt dense, aucune
-## place dégagée) : retiré, sinon il resterait coincé là où l'on ne casse rien.
-func _clear_generated(guard: Array[Vector3i]) -> void:
+## Blocs générés au-dessus du sol (feuillage) dans la zone protégée `guard`
+## de la Mère : retirés à sa pose en forêt dense (aucune place dégagée),
+## sinon ils resteraient coincés là où l'on ne casse rien.
+func _generated_cells(guard: Array[Vector3i]) -> Array[Vector3i]:
 	var shape := _world().shape
+	var out: Array[Vector3i] = []
 	for x in range(guard[0].x, guard[1].x + 1):
 		for z in range(guard[0].z, guard[1].z + 1):
 			for y in range(maxi(guard[0].y, shape.surface_height(x, z)), guard[1].y + 1):
 				if Blocks.is_solid(shape.block_at(x, y, z)):
-					_put(Vector3i(x, y, z), Blocks.AIR)
+					out.append(Vector3i(x, y, z))
+	return out
+
+
+## Vrai si la Mère de centre `pos` a été posée dans du feuillage (même calcul
+## que WaystoneSites.mother_candidates, fonction pure de la seed).
+func _mother_in_leaves(pos: Vector3i) -> bool:
+	var heart_dy: int = WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y
+	return WaystoneSites.generated_in_volume(_world().shape, pos.x, pos.z, WS.MOTHER_GUARD_HALF, 1, pos.y,
+		pos.y + heart_dy + WS.WAYSTONE_GUARD_ABOVE) > 0
 
 
 # --- Réconciliation : waystones.json présent -----------------------------------------
@@ -420,6 +474,14 @@ func _reconcile() -> void:
 		for cell in mother_cells(m.pos):
 			_restore(cell, Blocks.WAYSTONE_FOOT, [], WS.MOTHER_KEY)
 		_restore(m.heart(), m.heart_block(), [Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT], WS.MOTHER_KEY)
+		# Feuillage retiré à la pose : les cases d'air sont des modifications,
+		# écrites avec les chunks. Sans modification, le générateur le remet.
+		if _mother_in_leaves(m.pos):
+			var edits := _world().edits
+			for cell in _generated_cells(Waystones.mother_guard(m.pos, m.ground)):
+				if edits.get_raw_block(cell) < 0 and not edits.is_locked_at(cell):
+					_put(cell, Blocks.AIR)
+					restored_cells.append(cell)
 	if not restored_cells.is_empty():
 		print("[Serveur] Pierres de chemin : %d bloc(s) reposé(s) (arrêt brutal avant l'écriture des chunks ?)"
 			% restored_cells.size())

@@ -72,6 +72,8 @@ func _run() -> void:
 	_test("pierres de chemin : fichier perdu, pierres reconstruites depuis les blocs", _test_waystones_adoption)
 	_test("pierres de chemin : blocs manquants reposés, découvertes, champs inconnus", _test_waystones_reconcile)
 	_test("pierres de chemin : règle fausse puis retirée", _test_waystones_rule_off)
+	_test("pierres de chemin : sans place, un autre biome du même carré s'il reste équilibré", _test_waystones_other_biome)
+	_test("pierres de chemin : Pierre-Mère dans le feuillage (pose, réconciliation)", _test_waystones_mother_leaves)
 	_test("pierres de chemin : refus du serveur, totem, joueur coincé", _test_waystones_server_rules)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
@@ -1368,6 +1370,18 @@ func _test_waystones_state() -> void:
 		"champs inconnus d'une pierre et de la Mère gardés")
 	var unreadable := Waystones.from_save({"stones": "abîmé", "mother": null})
 	check(unreadable.to_save()["stones"] == "abîmé" and not unreadable.mother.placed, "« stones » illisible gardé tel quel")
+	# « mother », sa position et « skipped » illisibles (version plus récente) :
+	# gardés tels quels, jamais remplacés par une Mère vide ni null.
+	var odd := Waystones.from_save({"mother": "plus tard", "skipped": {"n": 2}})
+	check(not odd.mother.placed and odd.to_save()["mother"] == "plus tard" and odd.to_save()["skipped"] == {"n": 2},
+		"« mother » et « skipped » illisibles gardés tels quels")
+	odd.mother.lit = true
+	check(odd.to_save()["mother"] is Dictionary and odd.to_save()["mother"]["lit"] == true, "Mère changée depuis : écrite")
+	var future_pos := {"x": 1031, "y": 66, "z": 998}
+	var odd_pos := Waystones.from_save({"mother": {"pos": future_pos, "ground": 64, "aura": 1}})
+	var odd_saved := Waystones.from_save(JSON.parse_string(JSON.stringify(odd_pos.to_save()))).to_save()
+	check(not odd_pos.mother.placed and odd_pos.guard_rects().is_empty() and odd_saved["mother"]["pos"] == future_pos
+		and odd_saved["mother"]["aura"] == 1, "position illisible de la Mère gardée telle quelle (aller-retour)")
 	# Zones protégées : 3 × 3 de la pierre, du sol sous le socle au haut + 3 ;
 	# 5 × 5 pour la Mère ; celle d'une pierre d'un autre espace de noms aussi.
 	var top_guard := s.top().y + WS.WAYSTONE_GUARD_ABOVE
@@ -1690,6 +1704,28 @@ func _test_waystones_unreadable() -> void:
 		and server.world_info_for(ServerPlayer.new(5, "Zoe", ""), [])["waystones"]["stones"].is_empty(), "rien de posé")
 	_stop_server_only()
 	check(not FileAccess.file_exists(_ws_file()), "pas de waystones.json écrit")
+	# bases.json réparé : la pose reportée se fait à l'ouverture suivante, hors
+	# de la base retrouvée.
+	var shape := WorldShape.new(TEST_SEED)
+	var first: Dictionary = WaystoneSites.plan(shape, shape.find_spawn_point())[0]
+	var p0: Vector3i = first["sites"][0]["pos"]
+	var totem := Vector3i(p0.x + 6, shape.surface_height(p0.x + 6, p0.z), p0.z)
+	var edits := save.load_chunk_edits()
+	edits.set_block(totem, Blocks.TOTEM, shape.block_at(totem.x, totem.y, totem.z))
+	save.store_chunk_edits(edits)
+	_ws_store_file(JSON.stringify({"next_id": 2, "bases": [{"id": 1, "owner_key": "tom", "owner_name": "Tom",
+		"name": "Chez Tom", "totem": [totem.x, totem.y, totem.z], "guests": []}]}), "bases.json")
+	server = _start_server_only()
+	var k := server.waystone_keeper
+	var outside := true
+	for key: String in k.state.stones:
+		var g := Waystones.stone_guard((k.state.stones[key] as Waystones.Stone).pos)
+		outside = outside and not Rect2i(g[0].x, g[0].z, g[1].x - g[0].x + 1, g[1].z - g[0].z + 1).intersects(BaseZone.rect(totem))
+	check(k.status == WaystoneKeeper.Status.ACTIVE and k.placed_keys.size() >= 20 and outside
+		and server.bases.bases.size() == 1 and server.bases.waystone_guards.size() == k.state.stones.size() + 1,
+		"bases.json réparé : pose reportée faite à l'ouverture suivante, hors de la base")
+	_stop_server_only()
+	check(FileAccess.file_exists(_ws_file()), "pose reportée : waystones.json écrit")
 	# waystones.json illisible : rien posé, rien réécrit, copie .corrompu.
 	for text in ["{pas du json", "[1, 2]"]:
 		_cleanup_test_world()
@@ -1805,6 +1841,157 @@ func _test_waystones_rule_off() -> void:
 	server = _start_server_only()
 	check(server.waystone_keeper.status == WaystoneKeeper.Status.ACTIVE and server.waystone_keeper.placed_keys.size() > 0,
 		"règle retirée : pierres posées à l'ouverture suivante")
+	var count := server.waystone_keeper.state.stones.size()
+	var some: Waystones.Stone = server.waystone_keeper.state.stones.values()[0]
+	_stop_server_only()
+	# Puis waystones.json perdu et règle fausse : les pierres déjà là sont
+	# reconstruites depuis leurs blocs (toujours protégées), rien n'est posé.
+	DirAccess.remove_absolute(_ws_file())
+	save = WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	save.rules.overrides[WS.RULE_WAYSTONES] = false
+	save.store_to_disk()
+	server = _start_server_only()
+	var k := server.waystone_keeper
+	check(k.status == WaystoneKeeper.Status.ACTIVE and k.placed_keys.is_empty() and k.adopted_keys.size() == count
+		and k.state.mother.placed and server.bases.waystone_guards.size() == count + 1
+		and k.build_refusal(some.top() + Vector3i.UP) == WaystoneKeeper.GUARD_REFUSAL
+		and server.world_info_for(ServerPlayer.new(5, "Zoe", ""), [])["waystones"]["stones"].size() == count,
+		"fichier perdu, règle fausse : pierres reconstruites et protégées, rien de posé")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Pierre du plan sans place libre dans son biome : posée dans un autre biome
+## du même carré si l'équilibre le permet, jugé sur les pierres réellement
+## posées (une pierre sans place ne compte plus pour son biome).
+func _test_waystones_other_biome() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var sc := WaystoneSites.spawn_column(spawn)
+	var plan := WaystoneSites.plan(shape, spawn)
+	var counts := {}
+	for st: Dictionary in plan:
+		counts[st["biome"]] = int(counts.get(st["biome"], 0)) + 1
+	var big := -1
+	for b: int in counts:
+		if big < 0 or int(counts[b]) > int(counts[big]):
+			big = b
+	# Les pierres du biome le plus servi dont le carré offre un autre biome.
+	var movable: Array[Dictionary] = []
+	for st: Dictionary in plan:
+		if st["biome"] != big or st["rescue"]:
+			continue
+		var cands := WaystoneSites.candidates_in_cell(shape, st["cell"], sc)
+		if cands.keys().any(func(b: int) -> bool: return b != big and int(counts.get(b, 0)) < int(counts[big])):
+			movable.append(st)
+	var k_skip: int = int(counts[big]) - WS.WAYSTONE_MIN_PER_BIOME + 1
+	check(int(counts[big]) > WS.WAYSTONE_MIN_PER_BIOME and movable.size() >= k_skip,
+		"seed de test : un biome assez servi (%d pierres, %d déplaçables)" % [counts[big], movable.size()])
+	if movable.size() < k_skip:
+		return
+	# Toutes les places de `stones` occupées par une construction.
+	var start_with_blocked := func(stones: Array) -> GameServer:
+		_cleanup_test_world()
+		var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+		var edits := ChunkEdits.new()
+		for st: Dictionary in stones:
+			for site: Dictionary in st["sites"]:
+				var cell: Vector3i = site["pos"] + Vector3i(0, 2, 0)
+				edits.set_block(cell, Blocks.PLANKS, shape.block_at(cell.x, cell.y, cell.z))
+		save.store_chunk_edits(edits)
+		return _start_server_only()
+	# Une seule pierre sans place : déplacée dans le biome le moins servi de
+	# son carré, avec l'offrande suivante de ce biome.
+	var one: Dictionary = movable[0]
+	var server: GameServer = start_with_blocked.call([one])
+	var st := server.waystone_keeper.state
+	var moved: Waystones.Stone = st.stones.get(one["key"])
+	var ok := moved != null and moved.biome != WaystoneSites.biome_key(big)
+	var nb := -1
+	if ok:
+		for b: int in Biomes.LAND:
+			if WaystoneSites.biome_key(b) == moved.biome:
+				nb = b
+		var cands := WaystoneSites.candidates_in_cell(shape, one["cell"], sc)
+		ok = cands.has(nb) and cands[nb].any(func(site: Dictionary) -> bool: return site["pos"] == moved.pos) \
+			and int(counts.get(nb, 0)) <= int(counts[big]) - 1 \
+			and moved.offering == WaystoneSites.offering_of(TEST_SEED, nb, int(counts.get(nb, 0))) \
+			and server.world.edits.get_raw_block(moved.top()) == Blocks.WAYSTONE_DORMANT
+	check(ok and not st.skipped.has(one["key"]), "sans place : posée dans un autre biome du même carré (%s)" % [moved.biome if moved != null else "aucune"])
+	_stop_server_only()
+	# Assez de pierres sans place pour que leur biome tombe sous le minimum :
+	# aucune n'est déplacée (avant, les premières l'étaient : le plan comptait
+	# encore celles qui n'avaient pas de place).
+	var blocked := movable.slice(0, k_skip)
+	server = start_with_blocked.call(blocked)
+	st = server.waystone_keeper.state
+	var all_skipped := true
+	for b_st: Dictionary in blocked:
+		all_skipped = all_skipped and st.skipped.has(b_st["key"]) and not st.stones.has(b_st["key"])
+	var left := 0
+	for key: String in st.stones:
+		if (st.stones[key] as Waystones.Stone).biome == WaystoneSites.biome_key(big):
+			left += 1
+	check(all_skipped and left == int(counts[big]) - k_skip, "biome sous le minimum : rien de déplacé (%d restent)" % left)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Pierre-Mère posée en forêt dense : le feuillage généré de sa zone protégée
+## est retiré, et retiré de nouveau par la réconciliation si un arrêt brutal
+## a perdu les chunks (seul waystones.json écrit).
+func _test_waystones_mother_leaves() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	var shape := server.world.shape
+	# Une place de Mère feuillue, loin des pierres posées : celles d'un
+	# « départ » pris en forêt.
+	var site := {}
+	var step := 48
+	for gz in range(step, WS.WORLD_SIZE - step, step):
+		for gx in range(step, WS.WORLD_SIZE - step, step):
+			if not site.is_empty() or shape.column(gx, gz).y != Biomes.FOREST:
+				continue
+			for c: Dictionary in WaystoneSites.mother_candidates(shape, Vector3(gx, 0, gz)):
+				var p: Vector3i = c["pos"]
+				if int(c["leaves"]) > 0 and not server.world.edits.has_edits_in(p - Vector3i(12, 40, 12), p + Vector3i(12, 40, 12)):
+					site = c
+					break
+	check(not site.is_empty(), "seed de test : une place de Mère dans le feuillage")
+	if site.is_empty():
+		_stop_server_only()
+		return
+	k.state.mother = Waystones.Mother.new()
+	k._place_mother([site])
+	var m := k.state.mother
+	var edits := server.world.edits
+	var guard := Waystones.mother_guard(m.pos, m.ground)
+	var leaves := k._generated_cells(guard)
+	var structure := k.mother_cells(m.pos)
+	structure.append(m.heart())
+	var cleared := true
+	for cell in leaves:
+		var raw := edits.get_raw_block(cell)
+		cleared = cleared and (raw == Blocks.AIR or (structure.has(cell) and raw >= 0))
+	check(m.placed and m.pos == site["pos"] and leaves.size() > 0 and cleared,
+		"Mère dans le feuillage : feuillage de sa zone retiré (%d blocs)" % leaves.size())
+	k.store_now()
+	_stop_server_only()
+	# Arrêt brutal entre waystones.json et les chunks : ni la Mère ni l'air.
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var saved := save.load_chunk_edits()
+	for cell in leaves + structure:
+		saved.set_block(cell, shape.block_at(cell.x, cell.y, cell.z), shape.block_at(cell.x, cell.y, cell.z))
+	save.store_chunk_edits(saved)
+	server = _start_server_only()
+	k = server.waystone_keeper
+	edits = server.world.edits
+	cleared = true
+	for cell in leaves:
+		cleared = cleared and (edits.get_raw_block(cell) == Blocks.AIR or structure.has(cell))
+	check(k.state.mother.pos == m.pos and edits.get_raw_block(m.heart()) == Blocks.MOTHER_DORMANT and cleared
+		and k.restored_cells.size() >= leaves.size(), "réconciliation : Mère reposée, feuillage retiré de nouveau")
 	_stop_server_only()
 	_cleanup_test_world()
 
@@ -7472,6 +7659,30 @@ func _test_solo_waystones() -> void:
 	check(placed == "", "poser juste à côté : permis (%s)" % placed)
 	if placed == "":
 		check(server.handle_break(me, outside) == "", "et le reprendre")
+	await _frames(2)
+	# Base fondée autour de la Mère par une version plus ancienne (§4.4) :
+	# gardée, mais la zone protégée se juge avant la base, pour les autres
+	# comme pour son propriétaire ; juste au-delà, la base reprend la main.
+	var base := BaseManager.BaseData.new()
+	base.id = 9999
+	base.owner_key = "berthe"
+	base.owner_name = "Berthe"
+	base.name = "Chez Berthe"
+	base.totem = Vector3i(m.pos.x + WS.MOTHER_GUARD_HALF + 4, m.pos.y, m.pos.z)
+	server.bases.bases[base.id] = base
+	check(server.bases.base_at(gx, gz) == base and server.bases.base_at(ox, gz) == base, "base autour de la Mère (ancienne version)")
+	check(server.handle_break(me, ground) == WaystoneKeeper.GUARD_REFUSAL
+		and server.handle_place(me, outside, Blocks.STONE).begins_with("zone de la base"),
+		"base d'un autre : zone de la pierre d'abord, puis la base")
+	base.owner_key = sp.key
+	check(server.handle_break(me, ground) == WaystoneKeeper.GUARD_REFUSAL
+		and server.handle_place(me, above, Blocks.STONE) == WaystoneKeeper.GUARD_REFUSAL,
+		"sa propre base : la zone de la pierre reste à tous")
+	placed = server.handle_place(me, outside, Blocks.STONE)
+	check(placed == "", "sa propre base, hors de la zone : permis (%s)" % placed)
+	if placed == "":
+		server.handle_break(me, outside)
+	server.bases.remove(base.id)
 	await _frames(2)
 
 
