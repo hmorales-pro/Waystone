@@ -788,10 +788,12 @@ func _test_block_ids() -> void:
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
 	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu et les
-	# pierres de chemin (posées par le serveur seul, ids après le bloc
-	# inconnu) ; les planches en font partie.
+	# cinq blocs des pierres de chemin (posés par le serveur seul) ; les
+	# planches en font partie.
+	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
+		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
 	for id in Blocks.COUNT:
-		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM and id < Blocks.UNKNOWN
+		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
 	var inv := Inventory.new()
 	check(inv.add(Blocks.PLANKS, 3) == 3 and inv.add(Blocks.CLAY, 2) == 2, "planches et argile vont dans l'inventaire")
@@ -856,6 +858,12 @@ func _test_waystone_blocks() -> void:
 				and float(beam.get("height", 0.0)) > 0.0 and beam.get("always") is bool,
 				"rayon complet, sur un bloc qui éclaire (%d)" % id)
 	check(Blocks.mark_color(Blocks.UNKNOWN) == Blocks.get_def(Blocks.UNKNOWN)["frame"], "sans mark_color : couleur du cadre")
+	# Id brut d'une sauvegarde (pack absent, version plus récente) : ni signe,
+	# ni habillage, ni rayon, sans erreur (comme light_of).
+	for raw: int in [Blocks.COUNT, 500, WS.BLOCK_ID_MAX, -1]:
+		check(Blocks.mark_of(raw) == "" and Blocks.mark_color(raw) == Color.TRANSPARENT
+			and Blocks.dress_of(raw) == "" and Blocks.beam_of(raw).is_empty() and Blocks.light_of(raw).is_empty(),
+			"id %d hors de la table : rien à peindre" % raw)
 	# Habillage : le haut des colonnes, pas le socle.
 	check(Blocks.dress_of(Blocks.WAYSTONE_DORMANT) == Blocks.DRESS_WAYSTONE
 		and Blocks.dress_of(Blocks.WAYSTONE_LIT) == Blocks.DRESS_WAYSTONE
@@ -6422,11 +6430,20 @@ func _test_solo_unbreakable_block() -> void:
 	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
 	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
 	# Côté client : pas de prédiction, une explication par clic.
+	# En solo, _predict ne fait rien (le joueur est le serveur) : on vérifie
+	# donc qu'aucun geste de creuser ne part (il suit la prédiction dans
+	# try_break) ; la prédiction elle-même est vérifiée par le client de
+	# tools/run_net_test.sh sur le bloc inconnu.
 	var interaction := player.interaction
+	var gestures: Array[int] = []
+	var on_gesture := func(g: int) -> void: gestures.append(g)
+	interaction.action_sent.connect(on_gesture)
 	interaction.target = pos
 	check(interaction.press_break(), "le clic part au serveur (pour l'explication)")
-	check(world.get_block(pos) == Blocks.WAYSTONE_DORMANT, "aucune prédiction locale")
+	check(world.get_block(pos) == Blocks.WAYSTONE_DORMANT, "bloc toujours là (refusé par le serveur)")
 	check(not interaction.try_break(), "clic maintenu : une seule explication")
+	interaction.action_sent.disconnect(on_gesture)
+	check(gestures.is_empty(), "aucun geste de creuser (pas de prédiction) : %s" % [gestures])
 	await _frames(2)
 	check(world.get_block(pos) == Blocks.WAYSTONE_DORMANT, "toujours là après la réponse du serveur")
 	world.apply_block_change(pos, natural) # nettoyage (test)

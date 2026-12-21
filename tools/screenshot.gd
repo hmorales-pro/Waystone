@@ -528,13 +528,16 @@ func _run() -> void:
 		var pitch := player.head.rotation.x
 		var columns := []
 		for id: int in UNKNOWN_SHOT_IDS:
-			columns.append([id, id])
+			var column := []
+			column.resize(UNKNOWN_SHOT_HEIGHT)
+			column.fill(id)
+			columns.append(column)
 		var ghosts := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), columns)
 		await _settle_for(["1o_blocs_inconnus"], 60)
 		server.handle_break(WS.SERVER_PEER_ID, ghosts[2])
 		await _settle_for(["1o_blocs_inconnus"], UNKNOWN_SHOT_MESSAGE_FRAMES)
 		await _shot("1o_blocs_inconnus")
-		_clear_block_columns(ghosts, UNKNOWN_SHOT_HEIGHT)
+		_clear_block_columns(ghosts, columns)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	# Pierres de chemin (jalon 9) : les cinq blocs, une prise par style.
@@ -547,7 +550,7 @@ func _run() -> void:
 		server.handle_break(WS.SERVER_PEER_ID, stones[1] + Vector3i.UP)
 		await _settle_for([shot_name], UNKNOWN_SHOT_MESSAGE_FRAMES)
 		await _shot(shot_name)
-		_clear_block_columns(stones, UNKNOWN_SHOT_HEIGHT)
+		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	_place(server, player, here)
@@ -1612,11 +1615,12 @@ func _build_block_columns(player: Player, center: Vector2i, columns: Array) -> A
 	return feet
 
 
-## Rend au relief les `height` blocs de chaque colonne posée par
-## _build_block_columns.
-func _clear_block_columns(feet: Array[Vector3i], height: int) -> void:
-	for cell in feet:
-		for dy in height:
+## Rend au relief les blocs de chaque colonne posée par _build_block_columns
+## (`columns` : les mêmes colonnes, chacune nettoyée sur sa hauteur).
+func _clear_block_columns(feet: Array[Vector3i], columns: Array) -> void:
+	for i in feet.size():
+		var cell := feet[i]
+		for dy in (columns[i] as Array).size():
 			var p := cell + Vector3i(0, dy, 0)
 			_game.world.apply_block_change(p, _game.world.shape.block_at(p.x, p.y, p.z))
 

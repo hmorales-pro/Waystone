@@ -227,6 +227,11 @@ const VIEW_DISTANCE := 160
 ## l'approche du bord pour cacher la fin du monde).
 const FOG_DENSITY := 0.0035
 const EDGE_FOG_DENSITY := 0.012
+## Signe peint d'un bloc (réglage « mark », Blocks.mark_color) qui n'a ni
+## « mark_color » ni cadre : sa couleur assombrie de cette fraction, dans les
+## deux styles. Réglage à part des joints du style mid-poly
+## (BlockLibrary.STYLE_JOINT_DARKEN), qui ne règlent que l'atlas mid-poly.
+const MARK_DARKEN := 0.35
 
 # --- Joueur ------------------------------------------------------------------
 

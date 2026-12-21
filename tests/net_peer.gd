@@ -379,6 +379,19 @@ func _run_client() -> void:
 	if world.edits.get_raw_block(ghost) != UNKNOWN_NET_ID or world.get_block(ghost) != Blocks.UNKNOWN:
 		return _fail("bloc inconnu de l'hôte mal reçu (%d, montré %d)" % [world.edits.get_raw_block(ghost), world.get_block(ghost)])
 	_log("bloc inconnu reçu avec son id d'origine, montré en bloc inconnu")
+	# Bloc incassable (réglage « unbreakable ») : le clic part au serveur
+	# (pour l'explication) sans prédiction locale ni geste de creuser.
+	var gestures: Array[int] = []
+	var on_gesture := func(g: int) -> void: gestures.append(g)
+	player.interaction.action_sent.connect(on_gesture)
+	player.interaction.target = ghost
+	var sent := player.interaction.try_break()
+	player.interaction.action_sent.disconnect(on_gesture)
+	player.interaction.target = null
+	if not sent or not gestures.is_empty() or world.edits.get_raw_block(ghost) != UNKNOWN_NET_ID:
+		return _fail("bloc incassable prédit côté client (envoyé %s, gestes %s, id %d)"
+			% [sent, gestures, world.edits.get_raw_block(ghost)])
+	_log("bloc incassable : demande envoyée, ni prédiction ni geste")
 	if not _game.terrain_matches_host:
 		return _fail("empreinte du relief différente de celle de l'hôte")
 	_log("relief identique à celui de l'hôte (empreinte)")

@@ -167,9 +167,6 @@ const ICON_SHAPES: Array[String] = [ICON_CUBE, ICON_LANTERN]
 const DRESS_WAYSTONE := "waystone"
 const DRESS_MOTHER := "mother"
 const DRESSES: Array[String] = [DRESS_WAYSTONE, DRESS_MOTHER]
-## Assombrissement du signe (« mark ») d'un bloc qui n'a ni « mark_color » ni
-## cadre.
-const MARK_DARKEN := 0.35
 
 
 static func is_valid(id: int) -> bool:
@@ -336,14 +333,18 @@ static func is_breakable(id: int) -> bool:
 
 
 ## Signe peint sur les côtés du bloc (clé de BlockLibrary.STYLE_MARKS), ""
-## s'il n'en a pas, et sa couleur (celle du cadre si « mark_color » manque).
+## s'il n'en a pas, et sa couleur (celle du cadre si « mark_color » manque,
+## sinon sa couleur assombrie de WS.MARK_DARKEN). Un id hors de la table (id
+## brut d'une sauvegarde : pack absent) n'a pas de signe.
 static func mark_of(id: int) -> String:
-	return get_def(id).get("mark", "")
+	return get_def(id).get("mark", "") if is_valid(id) else ""
 
 
 static func mark_color(id: int) -> Color:
+	if not is_valid(id):
+		return Color.TRANSPARENT
 	var def := get_def(id)
-	return def.get("mark_color", def.get("frame", (def["color"] as Color).darkened(MARK_DARKEN)))
+	return def.get("mark_color", def.get("frame", (def["color"] as Color).darkened(WS.MARK_DARKEN)))
 
 
 ## Habillage mid-poly du bloc (une des DRESSES), "" s'il n'en a pas.
