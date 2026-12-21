@@ -10,6 +10,11 @@ extends CanvasLayer
 signal quit_requested
 
 const SLOT_SIZE := Vector2(64, 64)
+## Barre de blocs (hud.tscn) : écart entre les cases, haut et bas de la barre
+## comptés depuis le bas de l'écran (pixels).
+const HOTBAR_SEPARATION := 6.0
+const HOTBAR_TOP := 90.0
+const HOTBAR_BOTTOM := 16.0
 const SLOT_COLOR := Color(0, 0, 0, 0.45)
 const SLOT_SELECTED_COLOR := Color(1, 1, 1, 0.85)
 ## Pastille d'une case : carrée en mid-poly (motif du bloc), comme avant le
@@ -749,6 +754,13 @@ func _update_day_line(waiting: bool) -> void:
 
 
 # --- Barre de blocs ----------------------------------------------------------------
+
+## Rectangle de la barre de blocs (pixels) sur un écran de `view_size` :
+## centrée en bas (mêmes mesures que hud.tscn, vérifié par les tests).
+static func hotbar_rect(view_size: Vector2) -> Rect2:
+	var w := WS.HOTBAR_SIZE * SLOT_SIZE.x + (WS.HOTBAR_SIZE - 1) * HOTBAR_SEPARATION
+	return Rect2(Vector2((view_size.x - w) * 0.5, view_size.y - HOTBAR_TOP), Vector2(w, HOTBAR_TOP - HOTBAR_BOTTOM))
+
 
 func _build_hotbar() -> void:
 	for c in hotbar.get_children():

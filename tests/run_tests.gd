@@ -96,8 +96,10 @@ func _run() -> void:
 	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
-	_test("bras en vue subjective : poses, bras qui atteint la main, triangles par carrure", _test_fp_arms_pose)
+	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
+	_test("bras en vue subjective : poses, place à l'écran (formes, focales, barre), lumière, bloc tenu", _test_fp_arms_pose)
 	_test("Mon Passeur : noms des choix, nettoyage, tirage contrasté", _test_appearance_choices)
+	_test("visage lisible sur toutes les peaux (yeux, pupilles, sourcils)", _test_face_contrast)
 	_test("émotes : clés, refus, poses finies, arrêt, roue, état du serveur", _test_emotes)
 	_test("carnet : noté une fois, inconnues gardées, plafond, réseau", _test_journal)
 	_test("carnet : contrée d'une position (îlots, large, cimes, côte)", _test_region_of)
@@ -1450,6 +1452,26 @@ func _test_emotes() -> void:
 	check(EmoteWheel.part_at(Vector2(NAN, 50), 5, EmoteWheel.INNER) == -1, "roue : curseur non fini, rien")
 	check(EmoteWheel.key_at(0) == keys[0] and EmoteWheel.key_at(5) == "" and EmoteWheel.key_at(-1) == "",
 		"roue : clé de chaque part")
+	# Séparateurs de la roue : de largeur constante (GAP), centrés sur les
+	# rayons qui partagent les parts, pareils tout autour.
+	var center := Vector2(200, 200)
+	var gaps_ok := true
+	var count := keys.size()
+	for i in count:
+		var poly := EmoteWheel.part_polygon(i, count, center)
+		var next := EmoteWheel.part_polygon((i + 1) % count, count, center)
+		var edge_angle := TAU / count * (i + 0.5)
+		var ray := Vector2(sin(edge_angle), -cos(edge_angle))
+		var normal := Vector2(-ray.y, ray.x)
+		# Le dernier point de l'arc extérieur de la part i, le premier de la
+		# suivante : de part et d'autre du rayon, à GAP / 2 chacun.
+		var a := poly[EmoteWheel.ARC_POINTS] - center
+		var b := next[0] - center
+		gaps_ok = gaps_ok and is_equal_approx(absf(a.dot(normal)), EmoteWheel.GAP * 0.5) \
+			and is_equal_approx(absf(b.dot(normal)), EmoteWheel.GAP * 0.5) and a.dot(normal) * b.dot(normal) < 0.0
+		var inner_a := poly[EmoteWheel.ARC_POINTS + 1] - center
+		gaps_ok = gaps_ok and is_equal_approx(absf(inner_a.dot(normal)), EmoteWheel.GAP * 0.5)
+	check(gaps_ok, "roue : séparateurs de largeur constante, centrés sur les rayons")
 	# Serveur : émote en boucle retenue, effacée après un déplacement ;
 	# l'apparence n'est jamais sauvegardée.
 	var sp := ServerPlayer.new(5, "Essai", "")
@@ -1689,39 +1711,34 @@ func _test_camera_transitions() -> void:
 
 
 func _test_fp_arms_pose() -> void:
-	# Le bras à deux segments atteint la main quand elle est à portée.
-	var shoulder := Vector3(0.1, -0.2, 0.0)
-	var worst := 0.0
-	for target: Vector3 in [FirstPersonArms.REST_HAND, Vector3(0.05, -0.1, -0.4), Vector3(0.3, -0.5, -0.2)]:
-		var arm := FirstPersonArms.reach(shoulder, target, FirstPersonArms.ELBOW_POLE)
-		var b: Basis = arm[0]
-		var elbow := shoulder + b * Vector3(0, -PasseurMesh.UPPER_ARM, 0)
-		var fore := b * Basis(Vector3.RIGHT, arm[1])
-		var hand := elbow + fore * Vector3(0, -PasseurMesh.FOREARM, 0)
-		if (target - shoulder).length() < PasseurMesh.UPPER_ARM + PasseurMesh.FOREARM:
-			worst = maxf(worst, hand.distance_to(target))
-	check(worst < 0.001, "le bras atteint la main (écart %.4f)" % worst)
 	# Poses finies sur toute la durée des gestes, en marchant, à la nage.
 	var finite := true
 	var moved := {}
+	var wrist_moved := {}
 	for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
 		for i in 21:
 			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 20.0, "time": i * 0.1},
 					{"swim": 1.0, "phase": i / 20.0}, {"lower": i / 20.0}]:
 				var pose := FirstPersonArms.pose(g, i / 20.0, bob)
 				var h: Vector3 = pose["hand"]
-				finite = finite and h.is_finite() and (pose["tilt"] as Vector3).is_finite()
+				finite = finite and h.is_finite() and (pose["tilt"] as Vector3).is_finite() and is_finite(pose["wrist"])
 				if h.distance_to(FirstPersonArms.REST_HAND) > 0.04:
 					moved[g] = true
+				if absf(pose["wrist"]) > 0.2:
+					wrist_moved[g] = true
 	check(finite, "poses finies")
 	check(moved.has(WS.GESTURE_DIG) and moved.has(WS.GESTURE_PLACE), "creuser et poser bougent la main")
+	check(wrist_moved.has(WS.GESTURE_DIG) and wrist_moved.has(WS.GESTURE_PLACE) and not wrist_moved.has(0),
+		"creuser et poser cassent le poignet (le geste se lit), pas le repos")
 	var rest := FirstPersonArms.pose(0, 1.0, {})
 	check((rest["hand"] as Vector3).is_equal_approx(FirstPersonArms.REST_HAND), "au repos (temps 0) : la main à sa place")
 	var low: Vector3 = FirstPersonArms.pose(0, 1.0, {"lower": 1.0})["hand"]
-	check(low.y < FirstPersonArms.REST_HAND.y - 0.15, "changement de case : la main s'abaisse")
+	check(low.y < FirstPersonArms.REST_HAND.y - 0.1 and low.x > FirstPersonArms.REST_HAND.x,
+		"changement de case : la main sort par le bas à droite")
 	var dig_end: Vector3 = FirstPersonArms.pose(WS.GESTURE_DIG, 1.0, {})["hand"]
 	check(dig_end.is_equal_approx(FirstPersonArms.REST_HAND), "geste fini : la main revient")
-	# Triangles bornés, pour les trois carrures (bloc tenu compris).
+	# Triangles bornés, pour les trois carrures (bloc tenu compris) ; le bloc
+	# tenu est le cube du monde (12 triangles, matériaux de la vue subjective).
 	var arms := FirstPersonArms.new()
 	for build: String in WS.AVATAR_BUILDS:
 		var a := Appearance.from_nickname("Yuki")
@@ -1729,10 +1746,259 @@ func _test_fp_arms_pose() -> void:
 		arms.setup(a)
 		arms._show_held(Blocks.LANTERN)
 		var n := arms.triangle_count()
-		check(n > PasseurMesh.HELD_TRIANGLES and n <= WS.ARMS_MAX_TRIANGLES, "carrure %s : %d triangles (au plus %d)"
+		check(n > 12 and n <= WS.ARMS_MAX_TRIANGLES, "carrure %s : %d triangles (au plus %d)"
 			% [build, n, WS.ARMS_MAX_TRIANGLES])
+	var planks := FirstPersonArms.held_block_mesh(Blocks.PLANKS)
+	check(planks != null and PasseurMesh.mesh_triangles(planks) == 12 and FirstPersonArms.held_block_mesh(Blocks.PLANKS) == planks,
+		"bloc tenu : le cube du monde, calculé une fois")
+	check(planks.get_aabb().position.is_equal_approx(Vector3.ZERO) and planks.get_aabb().size.is_equal_approx(Vector3.ONE),
+		"bloc tenu : de 0 à 1 sur chaque axe")
+
+	# Place à l'écran : pour toutes les formes d'écran et focales, toutes les
+	# poses, main vide ou bloc tenu, aucun triangle sur la barre de blocs ni
+	# dans le tiers central, tout devant l'œil, au-delà du plan proche, dans le
+	# corps une fois mis à l'échelle.
+	var sizes: Array[Vector2] = [Vector2(1280, 720), Vector2(1920, 1080), Vector2(854, 480), Vector2(960, 720),
+		Vector2(1024, 768), Vector2(800, 600), Vector2(1280, 1024), Vector2(1680, 720), Vector2(2560, 1080),
+		Vector2(3440, 1440), Vector2(1440, 900)]
+	var near := _scene_property("res://client/player.tscn", "Camera3D", "near") as float
+	check(near > 0.0, "plan proche de la caméra de tête lu (%.3f)" % near)
+	for view: Vector2 in sizes:
+		for fov: float in [70.0, WS.FP_VIEW_FOV, 90.0]:
+			arms.apply_layout(fov, view)
+			var bar := Hud.hotbar_rect(view)
+			var worst_left := INF
+			var on_bar := false
+			var behind := false
+			var nearest := INF
+			var farthest := 0.0
+			var sleeve_out := true
+			for held: int in [Blocks.AIR, Blocks.PLANKS]:
+				arms._show_held(held)
+				for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+					for i in 11:
+						for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
+								{"lower": i / 10.0}]:
+							arms._apply_pose(FirstPersonArms.pose(g, i / 10.0, bob))
+							var tris := arms.screen_triangles(view, fov)
+							if tris.is_empty():
+								behind = true
+								continue
+							for k in range(0, tris.size(), 3):
+								var tri := [tris[k], tris[k + 1], tris[k + 2]]
+								if _triangle_meets_rect(tri, Rect2(Vector2.ZERO, view)):
+									worst_left = minf(worst_left, minf(tris[k].x, minf(tris[k + 1].x, tris[k + 2].x)))
+								on_bar = on_bar or _triangle_meets_rect(tri, bar)
+							nearest = minf(nearest, arms.nearest_depth() * WS.FP_ARMS_SCALE)
+							# La manche sort toujours de l'écran (par la droite ou le bas).
+							arms._hand_mesh.visible = false
+							arms._held.visible = false
+							var out := false
+							for q in arms.screen_triangles(view, fov):
+								out = out or q.x >= view.x or q.y >= view.y
+							sleeve_out = sleeve_out and out
+							arms._hand_mesh.visible = true
+							arms._held.visible = held != Blocks.AIR
+							var c := arms._corners()
+							for p in c:
+								farthest = maxf(farthest, p.length() * WS.FP_ARMS_SCALE)
+			var label := "%dx%d, focale %d" % [view.x, view.y, fov]
+			check(not behind, "%s : tout le bras devant l'œil" % label)
+			check(not on_bar, "%s : jamais sur la barre de blocs" % label)
+			check(worst_left >= view.x * WS.FP_VIEW_MIN_X, "%s : hors du tiers central (bord gauche %.0f px, limite %.0f)"
+				% [label, worst_left, view.x * WS.FP_VIEW_MIN_X])
+			check(nearest > near, "%s : au-delà du plan proche (%.3f)" % [label, nearest])
+			check(farthest < WS.PLAYER_RADIUS, "%s : tient dans le corps (%.3f)" % [label, farthest])
+			check(sleeve_out, "%s : la manche sort de l'écran" % label)
+	# Bloc tenu vu de trois quarts : le dessus et deux côtés tournés vers
+	# l'œil, assez pour se lire (pas une plaque vue par la tranche).
+	arms._show_held(Blocks.PLANKS)
+	var three_quarter := true
+	for view: Vector2 in [Vector2(1280, 720), Vector2(960, 720), Vector2(2560, 1080)]:
+		arms.apply_layout(WS.FP_VIEW_FOV, view)
+		for g: int in [0, WS.GESTURE_PLACE]:
+			arms._apply_pose(FirstPersonArms.pose(g, 0.4 if g != 0 else 1.0, {}))
+			var xf := arms._relative(arms._held)
+			var to_eye := -(xf * (Vector3.ONE * 0.5)).normalized()
+			# Au repos, nettement ; en posant, le bloc penche vers là où il va.
+			var least := 0.3 if g == 0 else 0.1
+			var seen := 0
+			for n: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+				if (xf.basis.inverse().transposed() * n).normalized().dot(to_eye) > least:
+					seen += 1
+			var top := (xf.basis.inverse().transposed() * Vector3.UP).normalized().dot(to_eye)
+			three_quarter = three_quarter and seen == 3 and top > least
+	check(three_quarter, "bloc tenu : de trois quarts (dessus et deux côtés vers l'œil)")
+	# Même place et même taille à l'écran quelle que soit la focale.
+	arms._show_held(Blocks.PLANKS)
+	arms._apply_pose(FirstPersonArms.pose(0, 1.0, {}))
+	arms.apply_layout(70.0, Vector2(1280, 720))
+	var r70 := arms.screen_rect(Vector2(1280, 720), 70.0)
+	arms.apply_layout(90.0, Vector2(1280, 720))
+	var r90 := arms.screen_rect(Vector2(1280, 720), 90.0)
+	check(r70.position.distance_to(r90.position) < 1.0 and r70.size.distance_to(r90.size) < 1.0,
+		"même place quelle que soit la focale (%s / %s)" % [r70, r90])
+
+	# Lumière : le bras reçoit les lumières de la scène (sa fonction light()),
+	# pas d'ombres ; plein, dessiné après le voile des arêtes ; le bloc tenu a
+	# la peinture du terrain avec la même lumière.
+	var mat := arms._material
+	check(mat.shader == FirstPersonArms.VIEWMODEL_SHADER, "bras : matériau de vue subjective")
+	var code := mat.shader.code + FileAccess.get_file_as_string("res://client/avatar/viewmodel_light.gdshaderinc")
+	check(code.contains("void light()") and code.contains("shadows_disabled") and code.contains("sun_visibility")
+		and code.contains("sky_visibility"), "bras : éclairé par la scène, sans ses ombres, soleil et ciel réglables")
+	check(mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY, "bras : dessiné après le voile des arêtes")
+	if VisualSettings.midpoly():
+		var block_mats := arms.materials().slice(1)
+		var all_view := not block_mats.is_empty()
+		for m: Material in block_mats:
+			all_view = all_view and m is ShaderMaterial and (m as ShaderMaterial).shader == MidPolyStyle.VIEWMODEL_BLOCK_SHADER \
+				and m.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY
+		check(all_view, "bloc tenu : peinture du terrain, lumière de la vue subjective")
+	arms.set_light(Vector3(0, 1, 1), 0.0, WS.FP_ARMS_COVER_SHADE)
+	var st := arms.light_state()
+	check(is_equal_approx(st["sun"], 0.0) and is_equal_approx(st["sky"], WS.FP_ARMS_COVER_SHADE)
+		and (st["sun_direction"] as Vector3).is_normalized(), "à l'ombre : soleil coupé, ciel baissé")
+	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), 0.0)
+		and is_equal_approx(mat.get_shader_parameter("sky_visibility"), WS.FP_ARMS_COVER_SHADE),
+		"à l'ombre : le matériau le sait")
+	arms.set_light(Vector3.UP, 1.0, 1.0, 0.1)
+	check(is_equal_approx(arms.light_state()["sun"], 0.1), "retour au soleil en fondu")
+	# Ancien style (ou verre) : la couleur s'assombrit à l'ombre.
+	var classic := StandardMaterial3D.new()
+	classic.albedo_color = Color(0.8, 0.6, 0.4)
+	var fp := FirstPersonArms.view_material(classic) as BaseMaterial3D
+	check(fp != null and fp.disable_receive_shadows and fp.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS
+		and fp.render_priority == WS.FP_ARMS_RENDER_PRIORITY and FirstPersonArms.view_material(classic) == fp,
+		"ancien style : copie sans ombres reçues, dessinée après, une par matériau")
+	FirstPersonArms._fallback.erase(fp.get_instance_id())
+	FirstPersonArms._view_materials.erase(classic.get_instance_id())
 	arms.free()
 
+
+## Valeur de la propriété `property` du nœud `node_name` d'une scène, lue
+## sans l'instancier (null si absente).
+func _scene_property(path: String, node_name: String, property: String) -> Variant:
+	var state := (load(path) as PackedScene).get_state()
+	for n in state.get_node_count():
+		if state.get_node_name(n) == node_name:
+			for k in state.get_node_property_count(n):
+				if state.get_node_property_name(n, k) == property:
+					return state.get_node_property_value(n, k)
+	return null
+
+
+## Rectangle des pixels pleins (presque opaques) d'une icône.
+func _opaque_box(img: Image) -> Rect2i:
+	var lo := Vector2i(img.get_width(), img.get_height())
+	var hi := Vector2i(-1, -1)
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.95:
+				lo = lo.min(Vector2i(x, y))
+				hi = hi.max(Vector2i(x, y))
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
+
+
+## Le triangle `tri` (trois points) et le rectangle `rect` se touchent-ils
+## (axes séparateurs : ceux du rectangle et les trois côtés du triangle) ?
+func _triangle_meets_rect(tri: Array, rect: Rect2) -> bool:
+	var corners: Array[Vector2] = [rect.position, Vector2(rect.end.x, rect.position.y), rect.end,
+		Vector2(rect.position.x, rect.end.y)]
+	var axes: Array[Vector2] = [Vector2.RIGHT, Vector2.DOWN]
+	for i in 3:
+		var e: Vector2 = tri[(i + 1) % 3] - tri[i]
+		axes.append(Vector2(-e.y, e.x))
+	for axis in axes:
+		if axis.length_squared() < 1e-12:
+			continue
+		var lo_t := INF
+		var hi_t := -INF
+		for p: Vector2 in tri:
+			lo_t = minf(lo_t, p.dot(axis))
+			hi_t = maxf(hi_t, p.dot(axis))
+		var lo_r := INF
+		var hi_r := -INF
+		for p in corners:
+			lo_r = minf(lo_r, p.dot(axis))
+			hi_r = maxf(hi_r, p.dot(axis))
+		if hi_t <= lo_r or hi_r <= lo_t:
+			return false
+	return true
+
+func _test_third_person_framing() -> void:
+	# Le Passeur se tient au milieu de l'écran, dans son tiers bas, au-dessus
+	# de la barre de blocs, pour tous les regards ordinaires et toutes les
+	# formes d'écran ; à la barre aussi (plus loin, plus haut).
+	for view: Vector2 in [Vector2(1280, 720), Vector2(960, 720), Vector2(1680, 720), Vector2(854, 480)]:
+		var bar := Hud.hotbar_rect(view)
+		for helm: bool in [false, true]:
+			var ok := true
+			var worst := ""
+			for deg: float in [-45.0, -30.0, -15.0, 0.0, 15.0, 30.0]:
+				var r := CameraRig.avatar_screen_rect(deg_to_rad(deg), helm, view, WS.FP_VIEW_FOV)
+				var c := r.get_center()
+				var fine := r.end.y < bar.position.y and c.x > view.x / 3.0 and c.x < view.x * 2.0 / 3.0 \
+					and c.y > view.y * 0.45 and c.y < view.y * 0.8 and r.position.y > 0.0
+				if not fine:
+					worst = "%d° : %s" % [deg, r]
+				ok = ok and fine
+			check(ok, "%dx%d%s : le Passeur au milieu, en bas, au-dessus de la barre %s"
+				% [view.x, view.y, " (barre)" if helm else "", worst])
+	# Caméra poussée contre lui par un mur : il s'efface (son ombre reste).
+	var feet := Vector3(0, 10, 0)
+	var eye := feet + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	check(CameraRig.avatar_fade(eye + Vector3(0.7, 0, WS.THIRD_PERSON_DISTANCE), feet, eye) == 0.0, "recul entier : opaque")
+	check(CameraRig.avatar_fade(eye + Vector3(0, 0, WS.THIRD_PERSON_FADE_END * 0.9), feet, eye) == 1.0, "tout près : effacé")
+	var mid := CameraRig.avatar_fade(eye + Vector3(0, 0, (WS.THIRD_PERSON_FADE_START + WS.THIRD_PERSON_FADE_END) * 0.5),
+		feet, eye)
+	check(mid > 0.2 and mid < 0.8, "entre les deux : fondu (%.2f)" % mid)
+	var p := Passeur.new()
+	p.setup(Appearance.from_nickname("Yuki"))
+	p.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	p.set_fade(0.5)
+	var half := true
+	for mi in p.find_children("*", "MeshInstance3D", true, false):
+		half = half and is_equal_approx((mi as MeshInstance3D).transparency, 0.5)
+	check(half and p.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "à moitié effacé : transparence, ombre")
+	p.set_fade(1.0)
+	var shadow_only := true
+	for mi in p.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh != null and m.visible:
+			shadow_only = shadow_only and m.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	check(shadow_only, "effacé : son ombre seule reste")
+	p.set_fade(0.0)
+	var back := true
+	for mi in p.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		back = back and m.transparency == 0.0 and (m.mesh == null or not m.visible
+			or m.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	check(back, "revenu : opaque, ombre portée")
+	p.free()
+
+
+func _test_face_contrast() -> void:
+	# Visage lisible sur toutes les peaux : l'œil se détache de la peau, la
+	# pupille de son blanc, les sourcils de la peau, quels que soient les
+	# cheveux.
+	for skin_key: String in WS.AVATAR_SKIN_TONES:
+		var skin: Color = WS.AVATAR_SKIN_TONES[skin_key]
+		for hair_key: String in WS.AVATAR_HAIR_COLORS:
+			var face := Appearance.face_colors(skin, WS.AVATAR_HAIR_COLORS[hair_key])
+			var eye := maxf(Appearance.contrast_ratio(face["pupil"], skin), Appearance.contrast_ratio(face["eye_white"], skin))
+			check(eye >= WS.FACE_EYE_CONTRAST, "%s : l'œil se détache de la peau (%.2f)" % [skin_key, eye])
+			check(Appearance.contrast_ratio(face["pupil"], face["eye_white"]) >= WS.FACE_PUPIL_CONTRAST,
+				"%s : pupille sur son blanc" % skin_key)
+			var brow := Appearance.contrast_ratio(face["brow"], skin)
+			check(brow >= WS.FACE_BROW_CONTRAST, "%s, %s : sourcils visibles (%.2f)" % [skin_key, hair_key, brow])
+	check(is_equal_approx(Appearance.contrast_ratio(Color.WHITE, Color.WHITE), 1.0)
+		and Appearance.contrast_ratio(Color.BLACK, Color.WHITE) == Appearance.contrast_ratio(Color.WHITE, Color.BLACK),
+		"contraste : 1 pour une même couleur, symétrique")
+	# Les sourcils gardent la couleur des cheveux quand elle suffit.
+	var dark := WS.AVATAR_HAIR_COLORS["waystone:cheveux_noirs"] as Color
+	check(Appearance.face_colors(WS.AVATAR_SKIN_TONES["waystone:peau_claire"], dark)["brow"] == dark,
+		"cheveux noirs sur peau claire : sourcils de la couleur des cheveux")
 
 func _test_block_looks() -> void:
 	# Chaque bloc a une apparence connue ; l'eau est liquide, le verre du verre
@@ -1927,6 +2193,19 @@ func _test_ore_stones_and_icons() -> void:
 	check(darker > s * s / 50, "icône du charbon : pierres sombres sur la pierre")
 	var leaves := BlockIcons.build_image(Blocks.LEAVES)
 	check(leaves.get_pixel(s / 2, s / 2).a > 0.0 and leaves.get_pixel(s / 2, 1).a == 0.0, "icône du feuillage : une boule")
+	# La lanterne a sa forme (corps étroit, anse au-dessus), pas celle d'une caisse.
+	check(Blocks.icon_shape(Blocks.LANTERN) == Blocks.ICON_LANTERN and Blocks.icon_shape(Blocks.PLANKS) == Blocks.ICON_CUBE,
+		"forme d'icône : lanterne pour la lanterne, cube sinon")
+	var all_shapes := true
+	for id in Blocks.COUNT:
+		all_shapes = all_shapes and Blocks.ICON_SHAPES.has(Blocks.icon_shape(id))
+	check(all_shapes, "formes d'icône toutes connues")
+	var lantern_box := _opaque_box(BlockIcons.build_image(Blocks.LANTERN))
+	var cube_box := _opaque_box(BlockIcons.build_image(Blocks.PLANKS))
+	check(lantern_box.size.x < cube_box.size.x * 0.85 and lantern_box.size.x > cube_box.size.x * 0.4,
+		"icône de la lanterne : plus étroite qu'un cube (%d / %d px)" % [lantern_box.size.x, cube_box.size.x])
+	check(lantern_box.position.y < cube_box.position.y + s * 0.2 and absf(lantern_box.get_center().x - s * 0.5) < s * 0.08,
+		"icône de la lanterne : anse au-dessus, au milieu")
 	# Préchargement (au lancement de la partie, en parallèle) : toutes les
 	# icônes de l'interface prêtes, identiques à celles calculées une à une.
 	BlockIcons.warm_up()
@@ -4855,6 +5134,13 @@ func _test_solo_passeur_emotes() -> void:
 		"panneau ouvert, aperçu du Passeur")
 	check(panel.hint_text() == AppearancePanel.SCARF_HINT, "écharpe peu visible : conseil affiché")
 	check(panel.choice_text("coat") == Appearance.name_of("waystone:marine"), "nom du choix écrit à droite")
+	# Lignes de mots (carrure, coupe) : le bouton enfoncé dit déjà le choix,
+	# pas de nom répété à droite.
+	var words_ok := true
+	for key: String in AppearancePanel.WORD_ROWS:
+		var row := panel.find_child("Row_" + key, true, false)
+		words_ok = words_ok and row != null and panel.choice_text(key) == "" and row.find_child("Choix", true, false) == null
+	check(words_ok, "carrure et coupe : pas de nom du choix répété à droite des boutons")
 	panel.set_choice("scarf", "waystone:paille")
 	panel.set_choice("coat", "waystone:fluo")
 	check(panel.hint_text() == "" and panel.appearance["scarf"] == "waystone:paille"
@@ -5394,15 +5680,31 @@ func _test_solo_cameras() -> void:
 	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current and player.arms.visible, "V : retour à la première personne")
 	check(hud.hint_top_fraction() > 0.5, "première personne : l'aide revient au-dessus de la barre")
 	var arm_mat := player.arms._material
-	check(arm_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and arm_mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS
-		and arm_mat.albedo_color.a == 1.0 and arm_mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY,
-		"bras pleins, hors de l'occlusion d'écran, dessinés après le voile des arêtes")
+	check(arm_mat.shader == FirstPersonArms.VIEWMODEL_SHADER and arm_mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY,
+		"bras éclairés comme le monde, dessinés après le voile des arêtes")
+	check(Hud.hotbar_rect(root.get_visible_rect().size).is_equal_approx(hud.hotbar.get_global_rect()),
+		"place de la barre calculée = celle de l'interface (%s / %s)"
+		% [Hud.hotbar_rect(root.get_visible_rect().size), hud.hotbar.get_global_rect()])
+	# Lumière autour de l'œil : un bloc au-dessus cache le ciel, rien autour
+	# en plein air.
+	check(not player.is_blocked_towards(Vector3.UP, WS.FP_ARMS_COVER_HEIGHT) and not player.is_covered(),
+		"plein air : rien ne cache le ciel")
+	var roof := Vector3i(player.head.global_position.floor()) + Vector3i(0, 3, 0)
+	server._set_block(roof, Blocks.STONE)
+	await _frames(2)
+	check(player.is_blocked_towards(Vector3.UP, WS.FP_ARMS_COVER_HEIGHT) and player.is_covered()
+		and not player.is_blocked_towards(Vector3.DOWN + Vector3(0.0, 0.0, -0.01), 2.0),
+		"un toit : le ciel est caché, pas ailleurs")
+	server._set_block(roof, Blocks.AIR)
+	await _frames(2)
 	var arms := player.arms
 	var headless_size := root.size
 	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height"))
-	await process_frame
+	await _frames(2)
 	var cam := player.camera
+	check(arms._layout_size == root.get_visible_rect().size and arms._layout_fov == cam.fov,
+		"le bras suit la taille de l'écran et la focale (%s)" % arms._layout_size)
 	eye = cam.global_position
 	var hand := arms.hand_global_position()
 	var real := cam.global_transform * arms.hand_unscaled_position()

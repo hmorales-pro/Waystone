@@ -302,4 +302,11 @@ void fragment() {
 	ROUGHNESS = mix(roughness_value, wet_roughness, wet);
 	SPECULAR = mix(specular_value, 0.5, wet);
 	EMISSION = col * emission_energy;
+#ifdef VIEWMODEL
+	// Vue subjective : plein, dans la passe transparente ; ambiance du ciel
+	// réduite sous un toit (voir viewmodel_light).
+	ALPHA = 1.0;
+	AO = sky_visibility;
+	AO_LIGHT_AFFECT = 0.0;
+#endif
 }

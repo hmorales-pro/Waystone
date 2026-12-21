@@ -158,6 +158,31 @@ static func colors_of(a: Dictionary) -> Dictionary:
 	}
 
 
+## Rapport de contraste entre deux couleurs (luminances relatives, comme
+## pour la lisibilité d'un texte : 1 pour deux couleurs égales, 21 pour le
+## noir sur le blanc).
+static func contrast_ratio(a: Color, b: Color) -> float:
+	var la := a.srgb_to_linear().get_luminance()
+	var lb := b.srgb_to_linear().get_luminance()
+	return (maxf(la, lb) + WS.FACE_CONTRAST_FLARE) / (minf(la, lb) + WS.FACE_CONTRAST_FLARE)
+
+
+## Couleurs du visage pour une peau `skin` et des cheveux `hair` : pupille,
+## blanc de l'œil et sourcils. Lisibles sur toutes les peaux : l'œil (pupille
+## sur son blanc) se détache de la peau d'au moins WS.FACE_EYE_CONTRAST par
+## l'un des deux, la pupille de son blanc d'au moins WS.FACE_PUPIL_CONTRAST ;
+## les sourcils (la couleur des cheveux) sont assombris jusqu'à se détacher
+## de la peau d'au moins WS.FACE_BROW_CONTRAST (cheveux gris sur peau claire,
+## cheveux noirs sur peau ébène).
+static func face_colors(skin: Color, hair: Color) -> Dictionary:
+	var brow := hair
+	var k := 0.0
+	while contrast_ratio(brow, skin) < WS.FACE_BROW_CONTRAST and k < 1.0:
+		k += WS.FACE_BROW_STEP
+		brow = hair.darkened(k)
+	return {"pupil": WS.FACE_PUPIL_COLOR, "eye_white": WS.FACE_EYE_WHITE, "brow": brow}
+
+
 ## Texte stable qui identifie l'apparence (cache des maillages).
 static func cache_key(a: Dictionary) -> String:
 	var parts := PackedStringArray()

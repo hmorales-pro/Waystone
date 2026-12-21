@@ -22,6 +22,16 @@ const BALL_SHADE_MAX := 1.12
 const BALL_CENTER_SHIFT := 0.3
 ## Face du minerai dessinée dans l'icône (graine fixe : toujours la même icône).
 const ORE_ICON_SEED := Vector3(1.0, 2.0, 3.0)
+## Lanterne (Blocks.ICON_LANTERN), en arêtes du cube : corps vitré plus
+## étroit qu'un bloc (largeur, hauteur), chapeau et socle sombres plus larges
+## (largeur, épaisseur), anse dressée sur le chapeau (demi-largeur, hauteur,
+## épaisseur ; en arêtes), lueur derrière (rayon, en part de l'image ;
+## opacité au centre).
+const LANTERN_BODY := Vector2(0.6, 0.62)
+const LANTERN_CAP := Vector2(0.78, 0.11)
+const LANTERN_HANDLE := Vector3(0.2, 0.32, 0.08)
+const LANTERN_GLOW_RADIUS := 0.5
+const LANTERN_GLOW_ALPHA := 0.75
 
 static var _atlas: Image
 static var _icons := {}
@@ -90,6 +100,8 @@ static func _blank() -> Image:
 static func _render(id: int, img: Image) -> void:
 	if Blocks.look_of(id) == Blocks.LOOK_FOLIAGE:
 		_paint_ball(img, id)
+	elif Blocks.icon_shape(id) == Blocks.ICON_LANTERN:
+		_paint_lantern(img, id)
 	else:
 		_paint_cube(img, id)
 	img.resize(WS.ICON_PX, WS.ICON_PX, Image.INTERPOLATE_LANCZOS)
@@ -127,6 +139,84 @@ static func _paint_cube(img: Image, id: int) -> void:
 			if _inside(wv):
 				_put(img, px, py, _face_color(tiles["side"], Vector2(1.0 - wv.x, wv.y), ore, Vector3.RIGHT),
 					WS.ICON_SHADE_RIGHT)
+
+
+## Lanterne : lueur chaude derrière, socle, corps vitré étroit (les tuiles
+## de la lanterne : cadre, vitres, flamme), chapeau et son anse. Même cube
+## isométrique que _paint_cube, posé au même endroit (le bas au même point).
+static func _paint_lantern(img: Image, id: int) -> void:
+	var size := float(img.get_width())
+	var s := size * CUBE_EDGE
+	var cos30 := sqrt(3.0) / 2.0
+	var ax := Vector2(cos30, 0.5) * s
+	var az := Vector2(-cos30, 0.5) * s
+	var down := Vector2(0.0, s)
+	# Milieu du bas du cube de _paint_cube : le socle de la lanterne y est posé.
+	var bottom := Vector2(size / 2.0, (size - 2.0 * s) / 2.0) + (ax + az) * 0.5 + down
+	var def := Blocks.get_def(id)
+	var glow: Color = Blocks.light_of(id).get("color", def["color"])
+	var frame: Color = def.get("frame", def["color"])
+	var tiles := BlockLibrary.face_tiles(id)
+	# Lueur : halo rond, plus fort au centre du corps.
+	var center := bottom - down * LANTERN_BODY.y * 0.5
+	var radius := size * LANTERN_GLOW_RADIUS
+	for py in img.get_height():
+		for px in img.get_width():
+			var k := 1.0 - Vector2(px + 0.5, py + 0.5).distance_to(center) / radius
+			if k > 0.0:
+				img.set_pixel(px, py, Color(glow.r, glow.g, glow.b, LANTERN_GLOW_ALPHA * k * k))
+	var cap_h := LANTERN_CAP.y
+	var body_bottom := bottom - down * cap_h
+	var body_top := body_bottom - down * LANTERN_BODY.y
+	var flat := func(_face: int, _uv: Vector2) -> Color: return frame
+	_paint_box(img, bottom, Vector3(LANTERN_CAP.x, cap_h, LANTERN_CAP.x), ax, az, down, flat)
+	_paint_box(img, body_bottom, Vector3(LANTERN_BODY.x, LANTERN_BODY.y, LANTERN_BODY.x), ax, az, down,
+		func(face: int, uv: Vector2) -> Color:
+			return _face_color(tiles["top"] if face == 0 else tiles["side"], uv, Color.TRANSPARENT, Vector3.UP))
+	_paint_box(img, body_top, Vector3(LANTERN_CAP.x, cap_h, LANTERN_CAP.x), ax, az, down, flat)
+	# Anse : un arceau dressé au milieu du chapeau.
+	var lid := body_top - down * cap_h
+	var rx := s * LANTERN_HANDLE.x
+	var ry := s * LANTERN_HANDLE.y
+	for py in img.get_height():
+		for px in img.get_width():
+			var q := (Vector2(px + 0.5, py + 0.5) - lid) / Vector2(rx, ry)
+			if q.y <= 0.0 and absf(q.length() - 1.0) * minf(rx, ry) < s * LANTERN_HANDLE.z * 0.5:
+				_put(img, px, py, frame.lightened(BlockLibrary.STYLE_LANTERN_RING_LIGHTEN), WS.ICON_SHADE_LEFT)
+
+
+## Pavé isométrique (mêmes axes que _paint_cube) dont le milieu du bas est en
+## `bottom`, de dimensions `dims` (en arêtes : x, hauteur, z). `color` rend la
+## couleur d'une face (0 : dessus, 1 : côté gauche, 2 : côté droit) au point
+## uv de la face ; elle est ensuite teintée comme sous le soleil.
+static func _paint_box(img: Image, bottom: Vector2, dims: Vector3, ax: Vector2, az: Vector2, down: Vector2,
+		color: Callable) -> void:
+	var bx := ax * dims.x
+	var bz := az * dims.z
+	var bd := down * dims.y
+	var top := bottom - bd - (bx + bz) * 0.5
+	var shades := [WS.ICON_SHADE_TOP, WS.ICON_SHADE_LEFT, WS.ICON_SHADE_RIGHT]
+	for py in img.get_height():
+		for px in img.get_width():
+			var p := Vector2(px + 0.5, py + 0.5)
+			var face := -1
+			var uv := Vector2.ZERO
+			var a := _solve(p - top, bx, bz)
+			if _inside(a):
+				face = 0
+				uv = a
+			else:
+				a = _solve(p - top - bz, bx, bd)
+				if _inside(a):
+					face = 1
+					uv = a
+				else:
+					a = _solve(p - top - bx, bz, bd)
+					if _inside(a):
+						face = 2
+						uv = Vector2(1.0 - a.x, a.y)
+			if face >= 0:
+				_put(img, px, py, color.call(face, uv), shades[face])
 
 
 ## Couleur d'une face au point `uv` de sa tuile (y vers le bas), minerai compris.

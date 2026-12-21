@@ -1137,6 +1137,19 @@ const AVATAR_SKIN_TONES := {
 	"waystone:peau_miel": Color("c98e66"), "waystone:peau_cuivree": Color("a26b47"),
 	"waystone:peau_brune": Color("7a4c32"), "waystone:peau_ebene": Color("5a3726"),
 }
+## Visage du Passeur (Appearance.face_colors) : pupille sombre sur un blanc
+## de l'œil, lisibles sur toutes les peaux, à l'ombre aussi. Contrastes
+## minimaux (rapports de luminance, Appearance.contrast_ratio) : l'œil sur la
+## peau (pupille ou blanc), la pupille sur son blanc, les sourcils sur la
+## peau ; pas d'assombrissement des sourcils ; lumière parasite ajoutée aux
+## deux luminances.
+const FACE_PUPIL_COLOR := Color("1f1a17")
+const FACE_EYE_WHITE := Color("f2ece2")
+const FACE_EYE_CONTRAST := 3.0
+const FACE_PUPIL_CONTRAST := 4.5
+const FACE_BROW_CONTRAST := 1.6
+const FACE_BROW_STEP := 0.05
+const FACE_CONTRAST_FLARE := 0.05
 const AVATAR_HAIR_COLORS := {
 	"waystone:cheveux_noirs": Color("2b2019"), "waystone:cheveux_chatains": Color("5a3a22"),
 	"waystone:cheveux_cuivre": Color("8a5a2b"), "waystone:cheveux_blonds": Color("c9a066"),
@@ -1196,17 +1209,25 @@ const EMOTE_LOOP_STOP_DISTANCE := 0.75
 # visée et la portée restent celles de l'œil (le serveur vérifie depuis là).
 
 ## Troisième personne (V ; automatique à la barre). Pivot : l'œil, décalé
-## au-dessus de l'épaule droite (x à droite, y vers le haut, dans le repère
-## du regard à plat) ; la caméra recule derrière le pivot, dans l'axe du
-## regard (blocs).
-const THIRD_PERSON_SHOULDER := Vector3(0.5, 0.3, 0.0)
-const THIRD_PERSON_DISTANCE := 3.2
+## à droite de l'épaule (x à droite, y vers le haut, dans le repère du regard
+## à plat) ; la caméra recule derrière le pivot, dans l'axe du regard
+## (blocs). Le Passeur se tient ainsi dans le tiers bas du milieu de l'écran,
+## au-dessus de la barre de blocs, à gauche du réticule, quel que soit le
+## regard (vérifié par les tests : CameraRig.avatar_screen_rect).
+const THIRD_PERSON_SHOULDER := Vector3(0.7, 0.0, 0.0)
+const THIRD_PERSON_DISTANCE := 3.8
 ## Marge gardée entre la caméra et le premier bloc touché par le rayon tiré
 ## du pivot vers l'arrière (blocs) : elle ne regarde jamais à travers la roche.
 const THIRD_PERSON_MARGIN := 0.25
 ## En dessous de ce recul (blocs), la caméra est trop près : la tête du
 ## Passeur se cache (elle boucherait la vue).
 const THIRD_PERSON_MIN_DISTANCE := 0.8
+## Caméra poussée par un mur : le Passeur s'efface en fondu quand la caméra
+## s'approche de son corps (distance au segment des pieds à l'œil, blocs) :
+## opaque à THIRD_PERSON_FADE_START, effacé (son ombre reste) à
+## THIRD_PERSON_FADE_END.
+const THIRD_PERSON_FADE_START := 2.2
+const THIRD_PERSON_FADE_END := 1.0
 ## Vitesse (blocs/s) à laquelle la caméra repart en arrière une fois le mur
 ## passé (elle se rapproche, elle, tout de suite).
 const THIRD_PERSON_RETURN_SPEED := 4.0
@@ -1217,17 +1238,40 @@ const THIRD_PERSON_WATER_CLEARANCE := 0.4
 ## et retard maximal sur l'œil (blocs).
 const THIRD_PERSON_FOLLOW_SMOOTHING := 20.0
 const THIRD_PERSON_FOLLOW_MAX_LAG := 0.5
-## À la barre : recul plus grand et pivot plus haut au-dessus de l'œil (on
-## voit le radeau et l'eau devant), dans l'axe du joueur (sans épaule).
-const THIRD_PERSON_HELM_DISTANCE := 5.5
-const THIRD_PERSON_HELM_HEIGHT := 2.0
+## À la barre : recul plus grand, pivot au-dessus de l'œil et décalé vers la
+## gauche (repère du regard à plat) : le barreur se tient au milieu de
+## l'écran, au-dessus de la barre de blocs, et sa rame part vers la droite
+## sans le couvrir ; on voit le radeau et l'eau devant.
+const THIRD_PERSON_HELM_DISTANCE := 6.0
+const THIRD_PERSON_HELM_OFFSET := Vector3(-0.6, 1.1, 0.0)
 
 ## Bras droit en vue subjective (FirstPersonArms) : le bras, construit à
 ## taille réelle devant l'œil, est mis à cette échelle autour de l'œil. La
-## caméra en voit exactement la même image, mais il tient à moins de 0,2 bloc
-## de l'œil (dans le corps, de rayon PLAYER_RADIUS) : il ne rentre jamais dans
-## un mur. Rien de plus près que le plan proche de la caméra n'est dessiné.
-const FP_ARMS_SCALE := 0.3
+## caméra en voit exactement la même image, mais il tient à moins de 0,26 bloc
+## de l'œil (dans le corps, de rayon PLAYER_RADIUS, même sur un écran très
+## large) : il ne rentre jamais dans un mur. Rien de plus près que le plan
+## proche de la caméra n'est dessiné.
+const FP_ARMS_SCALE := 0.15
+## Place du bras à l'écran : le poignet au repos est à FP_VIEW_ANCHOR (x :
+## distance au bord droit, y : distance au haut, en hauteurs d'écran), à
+## FP_VIEW_DEPTH blocs devant l'œil (taille réelle), et le bras garde la
+## taille qu'il a avec la focale FP_VIEW_FOV (degrés, celle du jeu) quelle que
+## soit la focale. Il reste au-dessus de la barre de blocs (Hud.hotbar_rect) :
+## si l'écran est bas, le poignet remonte pour que le bras (qui descend au
+## plus de FP_VIEW_REACH_BELOW hauteurs d'écran sous le poignet, main sortie
+## comprise) reste au-dessus ; si l'écran est étroit et que la barre passe
+## sous le poignet, il remonte encore de FP_VIEW_BAR_SLOPE fois ce qu'elle
+## dépasse (la manche descend en biais vers la droite). Le bras ne va jamais
+## dans le tiers central de l'écran (FP_VIEW_MIN_X : sa limite gauche, part
+## de la largeur), ni au-dessus de FP_VIEW_HIGHEST (part de la hauteur depuis
+## le haut : fenêtre minuscule).
+const FP_VIEW_ANCHOR := Vector2(0.24, 0.68)
+const FP_VIEW_DEPTH := 0.7
+const FP_VIEW_FOV := 80.0
+const FP_VIEW_REACH_BELOW := 0.21
+const FP_VIEW_BAR_SLOPE := 0.6
+const FP_VIEW_HIGHEST := 0.5
+const FP_VIEW_MIN_X := 2.0 / 3.0
 ## Ordre de dessin (passe transparente) : le voile des arêtes du relief, puis
 ## les bras en vue subjective, tout à la fin (ils sont devant tout).
 const EDGE_OVERLAY_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX - 1
@@ -1237,15 +1281,20 @@ const FP_ARMS_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX
 const FP_ARMS_SWITCH_TIME := 0.15
 ## Bras dessiné (manche et main), bloc tenu compris : triangles au plus.
 const ARMS_MAX_TRIANGLES := 400
-## Sous un toit, une voûte ou des feuilles (un bloc plein au-dessus de l'œil,
-## au plus à FP_ARMS_COVER_HEIGHT blocs), le bras s'assombrit de
-## FP_ARMS_COVER_SHADE : il ne reçoit pas les ombres (trop petit et collé à la
-## tête du Passeur, qui lui en ferait), il les imite. Relevé toutes les
-## FP_ARMS_COVER_INTERVAL s, fondu à FP_ARMS_SHADE_SPEED (par seconde).
+## Lumière du bras en vue subjective : il ne reçoit pas les ombres (collé à
+## l'œil, il serait dans celle de la tête du Passeur), il les imite. Si un
+## bloc cache le soleil à l'œil (rayon vers le soleil d'au plus
+## FP_ARMS_COVER_HEIGHT blocs), le soleil ne l'éclaire plus ; sous un toit,
+## une voûte ou des feuilles (un bloc plein au-dessus de l'œil, au plus à
+## FP_ARMS_COVER_HEIGHT blocs), l'ambiance du ciel baisse à
+## FP_ARMS_COVER_SHADE. Relevé toutes les FP_ARMS_COVER_INTERVAL s, fondu à
+## FP_ARMS_SHADE_SPEED (par seconde).
 const FP_ARMS_COVER_HEIGHT := 24
 const FP_ARMS_COVER_SHADE := 0.55
 const FP_ARMS_COVER_INTERVAL := 0.25
 const FP_ARMS_SHADE_SPEED := 4.0
+## Pas (blocs) du rayon tiré de l'œil vers le soleil (Player.is_blocked_towards).
+const FP_ARMS_RAY_STEP := 0.25
 
 ## Mode photo (P) : caméra libre autour du joueur, au plus à cette distance
 ## de l'œil (blocs), jamais dans un bloc plein ni de l'autre côté du terrain

@@ -79,7 +79,10 @@ const SOLE_COLOR := Color("261a12")
 const BELT_COLOR := Color("3b2a1e")
 const BAG_COLOR := Color("8a6038")
 const BUCKLE_COLOR := Color("d9b75e")
-const EYE_COLOR := Color("1f1a17")
+## Œil : demi-tailles du blanc et de la pupille (le long du visage, en
+## hauteur ; blocs).
+const EYE_WHITE_SIZE := Vector2(0.014, 0.017)
+const EYE_PUPIL_SIZE := Vector2(0.0085, 0.014)
 const OAR_COLOR := Color("9a6a3a")
 ## Assombrissement du bas de chaque pièce (occlusion peinte), des poignets et
 ## de l'ourlet du manteau.
@@ -104,6 +107,16 @@ const LAYOUT := {
 }
 ## Triangles du bloc tenu en main (un cube).
 const HELD_TRIANGLES := 12
+## Bras en vue subjective (first_person_parts) : longueur de la manche
+## montrée (du bord de l'écran au poignet), paume (largeur, épaisseur, longueur), longueur de la
+## première phalange de chaque doigt (de l'auriculaire, côté -X, à l'index,
+## côté du pouce), hauteur de la seconde (relevée ou repliée), longueur du
+## pouce (blocs).
+const FP_SLEEVE := 0.3
+const FP_PALM := Vector3(0.075, 0.032, 0.07)
+const FP_FINGER_LENGTHS: Array[float] = [0.022, 0.028, 0.03, 0.027]
+const FP_FINGER_TIP := 0.032
+const FP_THUMB_LENGTH := 0.04
 
 ## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
 ## qui l'utilisent (cache_key). Les blocs tenus (au plus un par bloc posable,
@@ -165,6 +178,7 @@ static func release(a: Dictionary) -> void:
 	_users.erase(key)
 	_cache.erase("%s|%s" % [key, false])
 	_cache.erase("%s|%s" % [key, true])
+	_cache.erase("%s|fp" % key)
 
 
 ## Vrai si les maillages de l'apparence `a` sont gardés (tests).
@@ -190,6 +204,86 @@ static func mesh_triangles(mesh: ArrayMesh) -> int:
 		n += (mesh.surface_get_array_index_len(s) if mesh.surface_get_array_index_len(s) > 0
 			else mesh.surface_get_array_len(s)) / 3
 	return n
+
+
+## Pièces du bras en vue subjective (FirstPersonArms) pour l'apparence `a` :
+## "sleeve" (avant-bras : manche et revers, sans la main, du coude en y = 0
+## jusqu'au poignet en y = -FP_SLEEVE ; plus longue que celle du Passeur,
+## elle sort de l'écran), et deux
+## mains à doigts : "hand_hold" (paume vers le haut, doigts relevés autour du
+## bloc tenu) et "hand_rest" (main vide, doigts repliés). Repère des mains :
+## le poignet à l'origine, les doigts vers -Z, la paume vers +Y, le pouce
+## vers +X (main droite). Gardées avec les autres pièces de l'apparence.
+static func first_person_parts(a: Dictionary) -> Dictionary:
+	var key := "%s|fp" % Appearance.cache_key(a)
+	if not _cache.has(key):
+		_cache[key] = _build_first_person(a)
+	return _cache[key]
+
+
+static func _build_first_person(a: Dictionary) -> Dictionary:
+	var t: float = BUILD_THICKNESS.get(a.get("build", ""), 1.0)
+	var c := Appearance.colors_of(a)
+	var coat: Color = c["coat"]
+	var skin: Color = c["skin"]
+	var out := {}
+	# Manche : celle du Passeur (même épaisseur), revers au poignet.
+	var st := _begin()
+	var cuff := coat.darkened(CUFF_SHADE)
+	var sleeve: Array = [
+		_ring(-FP_SLEEVE, 0.046 * t, 0.044 * t), _ring(-FP_SLEEVE + 0.02, 0.057 * t, 0.055 * t),
+		_ring(-FP_SLEEVE + 0.03, 0.051 * t, 0.049 * t), _ring(-FP_SLEEVE + 0.12, 0.053 * t, 0.051 * t),
+		_ring(0.0, 0.066 * t, 0.064 * t)]
+	_lathe(st, sleeve, SIDES_LIMB[0], [cuff.darkened(LOW_SHADE), cuff, coat.darkened(LOW_SHADE * 0.5),
+		coat.darkened(LOW_SHADE * 0.3), coat], true, false)
+	out["sleeve"] = st.commit()
+	out["hand_hold"] = _fp_hand(skin, t, true)
+	out["hand_rest"] = _fp_hand(skin, t, false)
+	return out
+
+
+## Main droite en vue subjective (voir first_person_parts) : poignet, paume,
+## quatre doigts à deux phalanges et le pouce, en pavés à facettes. `hold` :
+## doigts tendus puis relevés devant le bloc posé sur la paume, pouce dressé
+## contre son flanc ; sinon doigts repliés vers la paume (main au repos).
+static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
+	var st := _begin()
+	var palm_side := skin.lightened(0.04)
+	var back := skin
+	var under := skin.darkened(LOW_SHADE)
+	var w := FP_PALM.x * t
+	# Poignet (sort du revers) et paume.
+	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * 0.8, FP_PALM.y * t, 0.04), palm_side, back, under)
+	_box(st, Vector3(0.0, 0.0, -FP_PALM.z * 0.5), Vector3(w, FP_PALM.y * t, FP_PALM.z), palm_side, back, under)
+	var finger := w / 4.0
+	for i in 4:
+		var x := -w * 0.5 + finger * (i + 0.5)
+		# Doigts alternés un peu plus sombres : ils se lisent un à un.
+		var tone := skin.darkened(0.06 * (i % 2))
+		var reach := FP_FINGER_LENGTHS[i]
+		var seg := Vector3(finger * 0.86, FP_PALM.y * t * 0.8, reach)
+		_box(st, Vector3(x, 0.0, -FP_PALM.z - reach * 0.5), seg, tone.lightened(0.04), tone, tone.darkened(LOW_SHADE))
+		var tip := Vector3(finger * 0.84, FP_FINGER_TIP, seg.y)
+		var tip_z := -FP_PALM.z - reach - seg.y * 0.5
+		if hold:
+			# Relevé devant le bloc (vers +Y, la paume).
+			_box(st, Vector3(x, FP_FINGER_TIP * 0.5 - seg.y * 0.5, tip_z), tip, tone, tone.lightened(0.03),
+				tone.darkened(LOW_SHADE))
+		else:
+			# Replié vers la paume (+Y) : un poing lâche.
+			_box(st, Vector3(x, FP_FINGER_TIP * 0.5 - seg.y * 0.5, tip_z + seg.y), tip, tone, tone,
+				tone.darkened(LOW_SHADE))
+	# Pouce : à la base de la paume, côté +X, dressé (bloc tenu) ou couché
+	# le long de l'index replié.
+	var thumb := Vector3(finger * 1.1, FP_PALM.y * t * 0.85, FP_THUMB_LENGTH)
+	_box(st, Vector3(w * 0.5 + thumb.x * 0.3, FP_PALM.y * 0.2, -FP_PALM.z * 0.3), thumb, palm_side, back, under)
+	if hold:
+		_box(st, Vector3(w * 0.5 + thumb.x * 0.45, FP_FINGER_TIP * 0.6, -FP_PALM.z * 0.3 - FP_THUMB_LENGTH * 0.35),
+			Vector3(thumb.x * 0.9, FP_FINGER_TIP * 1.1, thumb.y), back, back, under)
+	else:
+		_box(st, Vector3(w * 0.25, FP_PALM.y * 0.9, -FP_PALM.z - thumb.y * 0.5),
+			Vector3(thumb.x * 1.2, thumb.y, thumb.x), back, back, under)
+	return st.commit()
 
 
 ## Matériau partagé de toutes les pièces : couleurs des sommets, mat.
@@ -543,9 +637,12 @@ static func _ribbon(st: SurfaceTool, w0: float, w1: float, length: float, thick:
 
 
 ## Yeux, sourcils et nez sur les deux pans avant de la tête (sommet à l'avant :
-## angle0 = PI / sides), entre l'anneau `upper` (yeux) et `lower` (nez).
+## angle0 = PI / sides), entre l'anneau `upper` (yeux) et `lower` (nez). L'œil
+## est une pupille sombre sur un blanc (Appearance.face_colors) : lisible sur
+## toutes les peaux.
 static func _face_details(st: SurfaceTool, upper: PackedFloat32Array, lower: PackedFloat32Array, sides: int,
-		brow: Color, skin: Color) -> void:
+		hair: Color, skin: Color) -> void:
+	var face := Appearance.face_colors(skin, hair)
 	var step := TAU / sides
 	var front := 1.5 * PI # -Z (sin = -1) : un sommet, l'arête du nez
 	var center := Vector3(0.0, upper[0], upper[3])
@@ -558,13 +655,20 @@ static func _face_details(st: SurfaceTool, upper: PackedFloat32Array, lower: Pac
 		out.y = 0.0
 		out = out.normalized()
 		var eye := face_mid - along * 0.004 + out * 0.004
-		var ex := along * 0.011
-		var ey := Vector3.UP * 0.016
-		_tri_out(st, eye - ex - ey, eye + ex - ey, eye + ex + ey, EYE_COLOR, center)
-		_tri_out(st, eye - ex - ey, eye + ex + ey, eye - ex + ey, EYE_COLOR, center)
+		# Blanc de l'œil, puis la pupille un peu devant, côté du nez.
+		var wx := along * EYE_WHITE_SIZE.x
+		var wy := Vector3.UP * EYE_WHITE_SIZE.y
+		_tri_out(st, eye - wx - wy, eye + wx - wy, eye + wx + wy, face["eye_white"], center)
+		_tri_out(st, eye - wx - wy, eye + wx + wy, eye - wx + wy, face["eye_white"], center)
+		var pupil := eye - along * EYE_WHITE_SIZE.x * 0.25 + out * 0.0015
+		var ex := along * EYE_PUPIL_SIZE.x
+		var ey := Vector3.UP * EYE_PUPIL_SIZE.y
+		_tri_out(st, pupil - ex - ey, pupil + ex - ey, pupil + ex + ey, face["pupil"], center)
+		_tri_out(st, pupil - ex - ey, pupil + ex + ey, pupil - ex + ey, face["pupil"], center)
 		var brow_at := eye + Vector3.UP * 0.032 + out * 0.003
 		var bx := along * 0.02
 		var by := Vector3.UP * 0.006
+		var brow: Color = face["brow"]
 		_tri_out(st, brow_at - bx - by, brow_at + bx - by * 2.0, brow_at + bx + by, brow, center)
 		_tri_out(st, brow_at - bx - by, brow_at + bx + by, brow_at - bx + by, brow, center)
 	var tip := _ring_point(lower, front)

@@ -461,6 +461,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
 	local_player.bases = bases
+	local_player.sky = sky
 	players.add_child(local_player)
 	local_player.global_position = at
 	local_player.set_rules(world_rules)

@@ -106,6 +106,8 @@ var _scarf_speed := PackedVector2Array()
 var _shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 ## Tête affichée (cachée quand la caméra de son propre joueur en est trop près).
 var _head_shown := true
+## Effacement en fondu (set_fade).
+var _fade := 0.0
 ## Cap du corps (monde), s'il rattrape le regard.
 var _body_yaw := 0.0
 var _body_yaw_set := false
@@ -220,7 +222,7 @@ func set_shadow_mode(mode: GeometryInstance3D.ShadowCastingSetting) -> void:
 	_shadow = mode
 	for entry: Array in _parts:
 		(entry[0] as MeshInstance3D).cast_shadow = _part_shadow(entry[1])
-	_held.cast_shadow = mode
+	_held.cast_shadow = _part_shadow("held")
 
 
 func get_shadow_mode() -> GeometryInstance3D.ShadowCastingSetting:
@@ -240,13 +242,37 @@ func set_head_shown(shown: bool) -> void:
 
 ## Ombre de la pièce `part` : celle du Passeur, sauf la tête cachée (ombre seule).
 func _part_shadow(part: String) -> GeometryInstance3D.ShadowCastingSetting:
-	if part == "head" and not _head_shown and _shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+	if _shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and (_fade >= 1.0
+			or (part == "head" and not _head_shown)):
 		return GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	return _shadow
 
 
 func is_head_shown() -> bool:
 	return _head_shown
+
+
+## Effacement (0 : opaque, 1 : effacé, son ombre reste) : son propre
+## Passeur, quand la caméra de la troisième personne est poussée contre lui
+## par un mur (CameraRig.avatar_fade). Fondu par la transparence de chaque
+## pièce.
+func set_fade(f: float) -> void:
+	f = clampf(f, 0.0, 1.0)
+	if is_equal_approx(f, _fade):
+		return
+	var hidden_changed := (f >= 1.0) != (_fade >= 1.0)
+	_fade = f
+	for entry: Array in _parts:
+		(entry[0] as MeshInstance3D).transparency = f
+	_held.transparency = f
+	if hidden_changed:
+		for entry: Array in _parts:
+			(entry[0] as MeshInstance3D).cast_shadow = _part_shadow(entry[1])
+		_held.cast_shadow = _part_shadow("held")
+
+
+func get_fade() -> float:
+	return _fade
 
 
 ## Bloc tenu en main droite (Blocks.AIR : main vide).
@@ -256,7 +282,7 @@ func set_held(id: int) -> void:
 	held = id
 	if id != Blocks.AIR:
 		_held.mesh = PasseurMesh.held_mesh(id)
-		_held.cast_shadow = _shadow
+		_held.cast_shadow = _part_shadow("held")
 
 
 ## Geste `gesture` (WS.GESTURES), joué sur le bras droit. Il met fin à une

@@ -23,10 +23,13 @@ signal chosen(key: String)
 const RADIUS := 175.0
 const INNER := 48.0
 const LABEL_AT := 0.63
-## Largeur des noms (px), points par arc, écart entre deux parts (rad).
+## Largeur des noms (px), points par arc, largeur du séparateur entre deux
+## parts (px : une bande de largeur constante, centrée sur le rayon qui les
+## sépare), rayon intérieur des parts (au-delà du centre).
 const LABEL_WIDTH := 130.0
 const ARC_POINTS := 20
-const GAP := 0.035
+const GAP := 6.0
+const PART_INNER := INNER + 6.0
 ## Couleurs : part, part choisie, part grisée (à la barre), centre, curseur.
 const COLOR_PART := Color(0.07, 0.09, 0.11, 0.78)
 const COLOR_SELECTED := Color(0.93, 0.74, 0.38, 0.92)
@@ -186,20 +189,29 @@ func _layout() -> void:
 	_help.position = Vector2(0.0, center.y + RADIUS + 14.0)
 
 
+## Contour de la part `index` sur `count` autour de `center` (pixels) : arc
+## extérieur puis arc intérieur. Ses bords sont parallèles aux rayons qui la
+## séparent de ses voisines, à GAP / 2 de chacun (séparateurs de largeur
+## constante, centrés).
+static func part_polygon(index: int, count: int, center: Vector2) -> PackedVector2Array:
+	var step := TAU / maxf(count, 1)
+	var points := PackedVector2Array()
+	for r: float in [RADIUS, PART_INNER]:
+		var margin := asin(clampf(GAP * 0.5 / r, 0.0, 1.0))
+		var from := step * (index - 0.5) + margin
+		var to := step * (index + 0.5) - margin
+		for k in ARC_POINTS + 1:
+			var u := float(k) / ARC_POINTS
+			var a := lerpf(from, to, u if r == RADIUS else 1.0 - u)
+			points.append(center + Vector2(sin(a), -cos(a)) * r)
+	return points
+
+
 func _draw() -> void:
 	var center := size / 2.0
 	var keys := Emotes.keys()
-	var step := TAU / maxf(keys.size(), 1)
 	for i in keys.size():
-		var from := step * (i - 0.5) + GAP
-		var to := step * (i + 0.5) - GAP
-		var points := PackedVector2Array()
-		for k in ARC_POINTS + 1:
-			var a := lerpf(from, to, float(k) / ARC_POINTS)
-			points.append(center + Vector2(sin(a), -cos(a)) * RADIUS)
-		for k in range(ARC_POINTS, -1, -1):
-			var a := lerpf(from, to, float(k) / ARC_POINTS)
-			points.append(center + Vector2(sin(a), -cos(a)) * (INNER + 6.0))
+		var points := part_polygon(i, keys.size(), center)
 		var color := COLOR_SELECTED if i == selected else COLOR_PART
 		if is_off(keys[i]) and i != selected:
 			color = COLOR_OFF

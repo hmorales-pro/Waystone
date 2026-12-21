@@ -188,7 +188,8 @@ func _build_preview() -> Control:
 
 
 ## Une ligne : son nom, ses choix (mots ou pastilles, chacun nommé au
-## survol), et le nom du choix courant à droite.
+## survol), et, pour les pastilles seulement, le nom du choix courant à
+## droite (les mots se lisent déjà sur le bouton enfoncé : pas de doublon).
 func _build_row(key: String, title: String) -> Control:
 	var row := HBoxContainer.new()
 	row.name = "Row_" + key
@@ -212,6 +213,8 @@ func _build_row(key: String, title: String) -> Control:
 		row.add_child(b)
 		buttons[choice] = b
 	_choice_buttons[key] = buttons
+	if key in WORD_ROWS:
+		return row
 	var spacer := Control.new()
 	spacer.custom_minimum_size.x = 8.0
 	row.add_child(spacer)
@@ -282,7 +285,8 @@ func hint_text() -> String:
 	return _hint.text
 
 
-## Nom du choix courant écrit à droite de la ligne `key`.
+## Nom du choix courant écrit à droite de la ligne `key` ("" : ligne de mots,
+## sans nom à droite).
 func choice_text(key: String) -> String:
 	var l: Label = _choice_names.get(key)
 	return l.text if l != null else ""
@@ -298,7 +302,8 @@ func _refresh() -> void:
 		var buttons: Dictionary = _choice_buttons[key]
 		for choice: String in buttons:
 			_style_choice(key, choice, buttons[choice], choice == appearance[key])
-		(_choice_names[key] as Label).text = Appearance.name_of(appearance[key])
+		if _choice_names.has(key):
+			(_choice_names[key] as Label).text = Appearance.name_of(appearance[key])
 	_hint.text = "" if Appearance.scarf_visible(appearance) else SCARF_HINT
 	_rebuild_passeur()
 

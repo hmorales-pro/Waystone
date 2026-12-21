@@ -47,9 +47,11 @@ var avatar: Passeur
 var camera_rig: CameraRig
 ## Bras droit en vue subjective (enfant de la caméra de tête).
 var arms: FirstPersonArms
-## Un bloc au-dessus de l'œil (toit, voûte, feuillage) : relevé de temps en
-## temps pour assombrir les bras, qui ne reçoivent pas d'ombre.
-var _covered := false
+## Ciel du joueur (soleil, lune) : lu pour la lumière des bras.
+var sky: SkyController
+## Lumière autour de l'œil (light_exposure) : relevée de temps en temps pour
+## éclairer les bras, qui ne reçoivent pas d'ombre.
+var _exposure := {"sun_visible": true, "covered": false}
 var _cover_timer := 0.0
 var flying := false
 ## Règles du monde reçues du serveur (set_rules) : Balade tant qu'on ne les
@@ -146,15 +148,53 @@ func _process(delta: float) -> void:
 		_cover_timer -= delta
 		if _cover_timer <= 0.0:
 			_cover_timer = WS.FP_ARMS_COVER_INTERVAL
-			_covered = is_covered()
+			_exposure = light_exposure()
 		arms.set_held(interaction.held_block())
 		arms.update_motion(delta, {
 			"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
 			"on_ground": waiting_for_terrain or is_on_floor(),
 			"in_water": in_water,
 			"flying": flying,
-			"covered": _covered,
+			"sun_direction": sun_direction(),
+			"sun_visible": _exposure["sun_visible"],
+			"covered": _exposure["covered"],
 		})
+
+
+## Direction vers le soleil (monde) : celle de la lumière du ciel.
+func sun_direction() -> Vector3:
+	if sky != null and sky.sun != null:
+		return sky.sun.global_basis.z.normalized()
+	return Vector3.UP
+
+
+## Lumière que le monde reçoit à l'œil, pour les bras : sun_visible (aucun
+## bloc ne cache le soleil à l'œil, ou le soleil ne fait pas d'ombre en ce
+## moment : le sol non plus n'en reçoit pas) et covered (is_covered).
+func light_exposure() -> Dictionary:
+	var sun_visible := true
+	if sky != null and sky.sun != null and sky.sun.visible and sky.sun.shadow_enabled:
+		sun_visible = not is_blocked_towards(sun_direction(), WS.FP_ARMS_COVER_HEIGHT)
+	return {"sun_visible": sun_visible, "covered": is_covered()}
+
+
+## Vrai si un bloc qui fait de l'ombre (plein, pas transparent) est sur le
+## rayon partant de l'œil dans la direction `dir`, à moins de `length` blocs.
+func is_blocked_towards(dir: Vector3, length: float) -> bool:
+	if world == null or not world.is_ready_for_play() or dir.length_squared() < 0.000001:
+		return false
+	var eye := head.global_position
+	var step := dir.normalized() * WS.FP_ARMS_RAY_STEP
+	var last := Vector3i(eye.floor())
+	for i in range(1, int(length / WS.FP_ARMS_RAY_STEP) + 1):
+		var cell := Vector3i((eye + step * i).floor())
+		if cell == last:
+			continue
+		last = cell
+		var id := world.get_block(cell)
+		if Blocks.is_solid(id) and not Blocks.get_def(id)["transparent"]:
+			return true
+	return false
 
 
 ## Vrai si un bloc plein est au-dessus de l'œil (au plus

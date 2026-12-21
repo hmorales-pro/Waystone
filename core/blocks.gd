@@ -56,6 +56,9 @@ const COUNT := 22
 ##   absent) : relief naturel, feuillage, bloc fabriqué, verre ou liquide
 ## - mark : signe peint sur ses côtés dans le style mid-poly, de la couleur du
 ##   cadre (une clé de BlockLibrary.STYLE_MARKS : « ? » pour le bloc inconnu)
+## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
+##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
+##   anse et lueur), sinon on la prendrait pour une caisse
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
@@ -86,7 +89,7 @@ const DEFS := [
 	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
 		"transparent": false, "look": "crafted"},
 	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
-		"transparent": false, "emissive": true, "look": "crafted",
+		"transparent": false, "emissive": true, "look": "crafted", "icon": "lantern",
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
 	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
 		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
@@ -110,6 +113,11 @@ const LOOK_CRAFTED := "crafted"
 const LOOK_GLASS := "glass"
 const LOOK_LIQUID := "liquid"
 const LOOKS: Array[String] = [LOOK_NATURAL, LOOK_FOLIAGE, LOOK_CRAFTED, LOOK_GLASS, LOOK_LIQUID]
+## Formes d'icône (clé « icon » de DEFS, BlockIcons) : un cube isométrique, ou
+## une lanterne.
+const ICON_CUBE := "cube"
+const ICON_LANTERN := "lantern"
+const ICON_SHAPES: Array[String] = [ICON_CUBE, ICON_LANTERN]
 
 
 static func is_valid(id: int) -> bool:
@@ -201,6 +209,11 @@ static func swatch_border(id: int) -> Color:
 	if def.has("top_color"):
 		return def["color"]
 	return def.get("frame", Color.TRANSPARENT)
+
+
+## Forme de l'icône du bloc (une des ICON_SHAPES).
+static func icon_shape(id: int) -> String:
+	return get_def(id).get("icon", ICON_CUBE)
 
 
 ## Apparence du bloc dans le style mid-poly (une des LOOKS).
