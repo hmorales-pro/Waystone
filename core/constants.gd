@@ -391,6 +391,14 @@ const NIGHT_LIGHT_MAX_SATURATION := 0.2
 ## NIGHT_LIGHT_CONTRAST fois la lumière de la nuit (ambiance, renforcée en
 ## mid-poly, plus lune) : ils ressortent (1,3 fois avant la fin du jalon 8).
 const NIGHT_LIGHT_CONTRAST := 2.0
+## En mid-poly, la lueur propre de ces blocs la nuit (MIDPOLY_LIGHT_NIGHT_ENERGY,
+## émission de leur couleur) et le centre de leur halo (HALO_STRENGTH, ajouté
+## à l'image) valent au moins ces multiples de la lumière de la nuit qui
+## tombe sur une surface (la même : ambiance renforcée plus lune) : le bloc
+## et son halo sont plus clairs que le sol voisin éclairé par la nuit seule
+## (0,6 et 0,55 avant la fin du jalon 8 : en dessous).
+const NIGHT_EMISSION_CONTRAST := 1.25
+const NIGHT_HALO_CONTRAST := 1.0
 ## Part du ciel dans la lumière ambiante, de jour et de nuit (le reste vient
 ## de la couleur d'ambiance).
 const DAY_SKY_CONTRIBUTION := 0.5
@@ -837,8 +845,10 @@ const STYLE_BEVEL_TILT := 0.8
 const STYLE_AO_STRENGTH := 0.85
 const STYLE_ROUGHNESS := 0.92
 const STYLE_SPECULAR := 0.25
-## Relief lointain (affichage seul, relief naturel : ni radeau ni bloc
-## construit) : entre STYLE_FAR_START et STYLE_FAR_END blocs de l'œil, les
+## Relief lointain (affichage seul, blocs d'aspect naturel : ni radeau ni
+## bloc Blocks.LOOK_CRAFTED ; le shader ne distingue pas un bloc posé d'un
+## bloc généré, un mur de joueur en pierre ou en troncs s'estompe donc
+## aussi) : entre STYLE_FAR_START et STYLE_FAR_END blocs de l'œil, les
 ## marches de cubes s'estompent : la normale des côtés penche vers le haut
 ## (part, les flancs prennent la lumière des dessus), la bordure d'herbe
 ## couvre tout le côté (part), l'occlusion du mesher faiblit (part retirée)

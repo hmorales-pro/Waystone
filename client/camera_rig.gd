@@ -209,7 +209,7 @@ func _process(delta: float) -> void:
 ## Le Passeur local : ombre seule en première personne, visible avec son
 ## ombre sinon ; tête cachée si la caméra en est trop près. Les bras en vue
 ## subjective : seulement en première personne, hors chargement, si réglés,
-## et pas à la barre (le Passeur y tient la rame à deux mains).
+## et pas à la barre (le Passeur y tient la rame, l'autre main sur le genou).
 func _update_avatar() -> void:
 	if player == null:
 		return

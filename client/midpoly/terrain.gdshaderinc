@@ -63,11 +63,15 @@ uniform vec3 ore_rim_color : source_color;
 uniform float saturation = 1.0;
 // Structures mobiles (radeau) : le motif suit le maillage, pas le monde.
 uniform bool use_model_space = false;
-// Lointain (relief naturel seulement, ni radeau ni bloc construit) : entre
-// far_start et far_end blocs de l'œil, les marches s'estompent — la normale
-// des côtés penche vers le haut (part far_flank_normal : les flancs prennent
-// la lumière des dessus), la bordure d'herbe couvre le côté (far_grass_side)
-// et l'occlusion du mesher (creux des marches) faiblit (far_ao). Affichage seul.
+// Lointain (blocs d'aspect naturel : tout bloc qui n'est pas LOOK_CRAFTED,
+// biseau des blocs naturels dans tile_params.g ; ni radeau ni bloc d'aspect
+// construit) : entre far_start et far_end blocs de l'œil, les marches
+// s'estompent — la normale des côtés penche vers le haut (part
+// far_flank_normal : les flancs prennent la lumière des dessus), la bordure
+// d'herbe couvre le côté (far_grass_side) et l'occlusion du mesher (creux des
+// marches) faiblit (far_ao). Le shader ne sait pas si un bloc a été posé : un
+// mur de joueur en pierre ou en troncs s'estompe aussi au loin, comme le
+// relief. Affichage seul.
 uniform float far_start = 1e9;
 uniform float far_end = 2e9;
 uniform float far_flank_normal;
@@ -205,7 +209,8 @@ void fragment() {
 	vec3 p = use_model_space ? v_model_pos : v_world_pos;
 	vec3 n = normalize(v_model_normal);
 	vec2 fc = face_coords(p, n);
-	// Part du lointain (0 : proche, rien ne change), relief naturel seulement.
+	// Part du lointain (0 : proche, rien ne change), blocs d'aspect naturel
+	// seulement (posés ou non : voir far_start).
 	float far = 0.0;
 #ifndef VIEWMODEL
 	if (!use_model_space && params.g < 0.5) {

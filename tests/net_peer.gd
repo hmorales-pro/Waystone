@@ -85,12 +85,17 @@ var _session: Node
 var _game: Node
 ## Vrai une fois que le barreur simulé de l'hôte a fini.
 var _raft_drive_done := false
-## Messages du HUD vus depuis le début de la partie en cours (texte → vrai),
-## relevés à chaque image : un message s'efface au bout de
-## WS.NOTIFICATION_DURATION, et une machine chargée peut n'arriver à sa
-## vérification qu'après (ex. « Nouvelle recette possible », affiché dès
-## l'arrivée des troncs, vérifié bien plus tard).
-var _seen_notices := {}
+## Messages du HUD apparus depuis le début de la partie en cours, dans
+## l'ordre (un nouveau message, ou le texte changé d'un message affiché :
+## entrées du carnet regroupées), relevés à chaque image : un message
+## s'efface au bout de WS.NOTIFICATION_DURATION, et une machine chargée peut
+## n'arriver à sa vérification qu'après (ex. « Nouvelle recette possible »,
+## affiché dès l'arrivée des troncs, vérifié bien plus tard). Une attente
+## qui suit une requête ne lit que les messages apparus après elle
+## (_notice_mark).
+var _notice_log := PackedStringArray()
+## Dernier texte relevé de chaque message affiché (id de son Label → texte).
+var _notice_labels := {}
 
 
 func _initialize() -> void:
@@ -140,7 +145,8 @@ func _run() -> void:
 
 
 func _start_game() -> Player:
-	_seen_notices.clear()
+	_notice_log.clear()
+	_notice_labels.clear()
 	_game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(_game)
 	var t0 := Time.get_ticks_msec()
@@ -391,7 +397,7 @@ func _run_client() -> void:
 		return _fail("heure reçue %f au lieu de %f" % [sky.time, HOST_TIME])
 	if not sky.is_night() or sky.daylight != 0.0:
 		return _fail("il devrait faire nuit chez le client (jour : %f)" % sky.daylight)
-	for text: String in _seen_notices:
+	for text: String in _notice_log:
 		if text == SkyController.NIGHTFALL_TEXT or text == SkyController.DAWN_TEXT:
 			return _fail("annonce « %s » à l'arrivée" % text)
 	if _game.hud.dawn_cards_shown != 0:
@@ -515,11 +521,13 @@ func _run_client() -> void:
 	if planks_by != CLIENT_NICK:
 		return _fail("planches dans le carnet du client sans leur découverte (« %s ») : reçue après l'entrée ?" % planks_by)
 	_log("carnet : planches notées, découvertes par le client (découverte reçue avant l'entrée)")
+	var mark := _notice_mark()
 	player.craft("glass", 1)
-	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION):
+	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION, mark):
 		return _fail("refus du verre (pas d'établi) non expliqué")
+	mark = _notice_mark()
 	player.craft("planks", 1 << 40)
-	if not await _wait_notification("Fabrication : nombre de fabrications invalide"):
+	if not await _wait_notification("Fabrication : nombre de fabrications invalide", mark):
 		return _fail("refus d'un nombre énorme non expliqué")
 	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
 		return _fail("un refus a changé l'inventaire (%s)" % _game.inventory.to_network())
@@ -609,7 +617,8 @@ func _run_client() -> void:
 		return _fail("après reconnexion, les planches devraient être possibles (%s)" % _game.inventory.to_network())
 	for i in RECONNECT_NOTICE_FRAMES:
 		await process_frame
-	for text in _game.hud.get_notification_texts():
+	_watch_notices()
+	for text in _notice_log: # depuis l'arrivée, même effacés entre-temps
 		if text.contains("recette possible") or text.contains("recettes possibles"):
 			return _fail("recette annoncée à l'arrivée alors qu'elle était déjà possible : « %s »" % text)
 	_log("aucune « nouvelle recette » annoncée pour l'inventaire retrouvé")
@@ -631,14 +640,15 @@ func _run_client() -> void:
 	quit(0)
 
 
-## Attend un message affiché par le HUD qui contient `part` (affiché
-## maintenant ou plus tôt dans cette partie : _seen_notices).
-func _wait_notification(part: String) -> bool:
+## Attend un message affiché par le HUD qui contient `part`, apparu depuis
+## la marque `since` (_notice_mark ; 0 : depuis le début de la partie, même
+## effacé depuis).
+func _wait_notification(part: String, since := 0) -> bool:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		_watch_notices()
-		for text: String in _seen_notices:
-			if part in text:
+		for i in range(since, _notice_log.size()):
+			if part in _notice_log[i]:
 				return true
 		await process_frame
 	return false
@@ -650,7 +660,7 @@ func _wait_carnet_notice(entry_name: String) -> bool:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		_watch_notices()
-		for text: String in _seen_notices:
+		for text: String in _notice_log:
 			if _carnet_names(text).has(entry_name):
 				return true
 		await process_frame
@@ -666,11 +676,26 @@ static func _carnet_names(text: String) -> PackedStringArray:
 	return text.trim_prefix(around[0]).trim_suffix(around[1]).split(", ")
 
 
-## Relève les messages du HUD affichés maintenant (voir _seen_notices).
+## Relève les messages du HUD affichés maintenant (voir _notice_log) : ceux
+## qui viennent d'apparaître et ceux dont le texte a changé.
 func _watch_notices() -> void:
-	if is_instance_valid(_game) and _game.is_node_ready() and _game.hud != null:
-		for text in _game.hud.get_notification_texts():
-			_seen_notices[text] = true
+	if not is_instance_valid(_game) or not _game.is_node_ready() or _game.hud == null:
+		return
+	var box: Node = _game.hud.get_node_or_null("Notifications")
+	if box == null:
+		return
+	for label in box.get_children():
+		var text: String = (label as Label).text
+		var id := label.get_instance_id()
+		if not _notice_labels.has(id) or _notice_labels[id] != text:
+			_notice_labels[id] = text
+			_notice_log.append(text)
+
+
+## Marque pour _wait_notification : les messages apparus après ce point.
+func _notice_mark() -> int:
+	_watch_notices()
+	return _notice_log.size()
 
 
 ## Le client vole jusqu'à `target` à vitesse raisonnable (le serveur refuse

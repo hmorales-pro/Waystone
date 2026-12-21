@@ -107,8 +107,9 @@ const TREAD_KNEE := Vector2(0.9, 0.45)
 
 # --- À la barre : assis sur le pont, genoux relevés, tourné vers la rame
 # de gouverne (à droite, posée sur la poupe) qui balaie selon le virage du
-# radeau. Les mains sont placées sur le manche par Passeur (bras calculés à
-# partir des mains) ; les bras ci-dessous ne servent qu'au fondu d'entrée.
+# radeau. Passeur place la main droite sur le manche et la gauche sur le
+# genou (bras calculés à partir des mains) ; les bras ci-dessous ne servent
+# qu'au fondu d'entrée.
 const SIT_DROP := -0.79
 const SIT_HIP := 2.05
 const SIT_KNEE := -1.2

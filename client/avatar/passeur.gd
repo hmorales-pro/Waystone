@@ -28,23 +28,29 @@ const PARENTS := {
 const HELD_OFFSET := Vector3(0.0, -0.075, -0.07)
 const HELD_TILT := Vector3(0.2, 0.5, 0.0)
 ## Rame de gouverne du barreur, dans le repère des pieds (assis à la barre ;
-## z > 0 vers l'arrière) : elle s'appuie sur la poupe (x, hauteur au-dessus
-## du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK derrière le
-## siège), son manche monte vers les mains (inclinaison, rad : assez raide
-## pour que la pale plonge juste derrière la poupe), vers la gauche (cap,
-## rad) ; il balaie selon le virage (rad). Les mains la tiennent à ces
-## distances de l'appui, le long du manche (avant son bout,
-## PasseurMesh.OAR_INBOARD).
-const OAR_REST := Vector2(0.25, 0.05)
+## z > 0 vers l'arrière) : elle s'appuie sur la poupe, à droite (x, hauteur
+## au-dessus du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK
+## derrière le siège), son manche monte vers l'avant (inclinaison, rad :
+## assez raide pour que la pale plonge juste derrière la poupe), à peine vers
+## la gauche (cap, rad) : il passe le long de la hanche droite, à l'écart du
+## tronc ; il balaie selon le virage (rad). La main droite le tient à cette
+## distance de l'appui, le long du manche (avant son bout,
+## PasseurMesh.OAR_INBOARD). La rame, à peine plus longue qu'un adulte, ne
+## remonte pas jusqu'à l'avant du corps (son bout reste derrière les
+## hanches) : la main gauche ne la tient pas (elle passerait derrière le
+## dos), elle se pose sur le genou gauche (KNEE_HAND).
+const OAR_REST := Vector2(0.5, 0.05)
 const OAR_PITCH := 0.8
-const OAR_YAW := 0.4
+const OAR_YAW := 0.1
 const OAR_SWEEP := 0.08
-const OAR_HAND_R := 0.6
-const OAR_HAND_L := 0.85
-## Vers où pointent les coudes quand les mains tiennent la rame (repère des
-## pieds) : le droit en bas et en arrière, le gauche en bas.
-const ELBOW_POLE_R := Vector3(1.0, -1.0, 0.6)
-const ELBOW_POLE_L := Vector3(-0.3, -1.0, -0.3)
+const OAR_HAND_R := 0.62
+## Main gauche du barreur : posée au-dessus du genou gauche (décalage depuis
+## le genou, repère des pieds).
+const KNEE_HAND := Vector3(0.0, 0.08, 0.0)
+## Vers où pointent les coudes à la barre (repère des pieds) : le droit en
+## bas et en dehors, le gauche en arrière et un peu en dehors.
+const ELBOW_POLE_R := Vector3(1.0, -1.0, 0.3)
+const ELBOW_POLE_L := Vector3(-0.5, -0.4, 1.0)
 ## Part de la longueur du bras qu'une main tend au plus pour tenir la rame
 ## (un bras jamais tout à fait raide).
 const ARM_REACH := 0.97
@@ -546,9 +552,9 @@ func _apply_gesture(pose: Dictionary, delta: float, look_pitch: float, helm: flo
 	pose["spine"] += g["spine"] * w
 
 
-## À la barre (part `helm` de l'allure) : la rame s'appuie sur la poupe, et
-## les deux mains sont posées sur son manche (bras calculés à partir des
-## mains), en fondu avec la pose d'entrée.
+## À la barre (part `helm` de l'allure) : la rame s'appuie sur la poupe, la
+## main droite tient son manche, la gauche se pose sur le genou (bras
+## calculés à partir des mains), en fondu avec la pose d'entrée.
 func _hold_oar(helm: float, turn: float) -> void:
 	_oar.visible = helm >= OAR_SHOW_WEIGHT
 	if helm <= 0.001:
@@ -559,12 +565,13 @@ func _hold_oar(helm: float, turn: float) -> void:
 	_oar.transform = Transform3D(Basis(across, u, across.cross(u)), rest)
 	var spine := joint_transform("spine")
 	var reach := (PasseurMesh.UPPER_ARM + PasseurMesh.FOREARM) * ARM_REACH
-	for side: String in ["r", "l"]:
-		var shoulder := spine * (_pivots["shoulder_" + side] as Node3D).position
-		var along := grip_along(rest, u, OAR_HAND_R if side == "r" else OAR_HAND_L, shoulder, reach)
-		# Une émote permise à la barre (saluer…) lève la main de la rame.
-		var free := _shot_weight if side == "r" or _shot_both_arms else 0.0
-		_reach(side, rest + u * along, ELBOW_POLE_R if side == "r" else ELBOW_POLE_L, spine, helm * (1.0 - free))
+	var shoulder := spine * (_pivots["shoulder_r"] as Node3D).position
+	var along := grip_along(rest, u, OAR_HAND_R, shoulder, reach)
+	# Une émote permise à la barre (saluer…) lève la main de la rame (ou du
+	# genou, si elle prend les deux bras).
+	_reach("r", rest + u * along, ELBOW_POLE_R, spine, helm * (1.0 - _shot_weight))
+	var knee := joint_transform("knee_l").origin + KNEE_HAND
+	_reach("l", knee, ELBOW_POLE_L, spine, helm * (1.0 - (_shot_weight if _shot_both_arms else 0.0)))
 
 
 ## Où la main tient le manche (distance à l'appui `rest`, le long de `u`) :

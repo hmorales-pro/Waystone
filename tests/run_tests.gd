@@ -95,7 +95,7 @@ func _run() -> void:
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
-	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
+	_test("le Passeur : rame de gouverne en main, sur le côté, pale dans l'eau", _test_avatar_oar)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
@@ -841,17 +841,20 @@ func _test_midpoly_materials() -> void:
 				and (mat as ShaderMaterial).shader != MidPolyStyle.LEAVES_SHADER, "radeau : motif attaché au maillage")
 	# Relief lointain (marches estompées) : réglé sur le terrain, il commence
 	# bien au-delà de la portée de visée (le proche ne change pas), finit
-	# avant la distance de vue, parts entre 0 et 1.
+	# avant la distance de vue, parts entre 0 (exclu : effet coupé) et 1.
 	var terrain_mat := BlockLibrary.get_shared_library().models[Blocks.GRASS].get_material_override(0) as ShaderMaterial
-	check(terrain_mat != null and float(terrain_mat.get_shader_parameter("far_start")) == WS.STYLE_FAR_START
-		and float(terrain_mat.get_shader_parameter("far_end")) == WS.STYLE_FAR_END
-		and float(terrain_mat.get_shader_parameter("far_flank_normal")) == WS.STYLE_FAR_FLANK_NORMAL,
-		"relief lointain : réglages du terrain")
+	# Les cinq réglages transmis (sans réglage, un uniforme vaut null ici et 0
+	# dans le shader : l'effet serait coupé sans bruit).
+	var far_params := {"far_start": WS.STYLE_FAR_START, "far_end": WS.STYLE_FAR_END,
+		"far_flank_normal": WS.STYLE_FAR_FLANK_NORMAL, "far_grass_side": WS.STYLE_FAR_GRASS_SIDE, "far_ao": WS.STYLE_FAR_AO}
+	for name: String in far_params:
+		var got: Variant = terrain_mat.get_shader_parameter(name) if terrain_mat != null else null
+		check(got is float and is_equal_approx(got, far_params[name]), "relief lointain : %s réglé sur le terrain (%s)" % [name, got])
 	check(WS.STYLE_FAR_START > 3.0 * (WS.PLAYER_REACH + WS.REACH_TOLERANCE)
 		and WS.STYLE_FAR_START < WS.STYLE_FAR_END and WS.STYLE_FAR_END < WS.VIEW_DISTANCE,
 		"relief lointain : loin de la visée, avant l'horizon")
 	for part: float in [WS.STYLE_FAR_FLANK_NORMAL, WS.STYLE_FAR_GRASS_SIDE, WS.STYLE_FAR_AO]:
-		check(part >= 0.0 and part <= 1.0, "relief lointain : part entre 0 et 1")
+		check(part > 0.0 and part <= 1.0, "relief lointain : part entre 0 (exclu) et 1")
 	# Les feuilles effacées près du joueur sont toujours remplacées : la zone
 	# effacée (plus une couronne) tient dans les carrés calculés.
 	# (Pour chaque réglage de qualité : voir _test_quality_presets.)
@@ -1540,9 +1543,6 @@ func _test_emotes() -> void:
 
 
 func _test_avatar_oar() -> void:
-	var p := Passeur.new()
-	p.setup(Appearance.from_nickname("Bastien"))
-	root.add_child(p)
 	var stern := WS.RAFT_LENGTH / 2.0 - WS.RAFT_SEAT_BACK
 	var water := WS.RAFT_DRAFT - WS.RAFT_DECK_HEIGHT # surface de l'eau sous le pont (pieds à 0)
 	# Une longueur crédible : à peu près la taille d'un adulte (le pont est
@@ -1550,35 +1550,92 @@ func _test_avatar_oar() -> void:
 	check(is_equal_approx(PasseurMesh.OAR_INBOARD + PasseurMesh.OAR_OUTBOARD, PasseurMesh.OAR_LENGTH)
 		and PasseurMesh.OAR_LENGTH >= WS.PLAYER_HEIGHT and PasseurMesh.OAR_LENGTH <= WS.PLAYER_HEIGHT * 1.3,
 		"rame à peu près de la taille d'un adulte (%.2f bloc)" % PasseurMesh.OAR_LENGTH)
-	check(Passeur.OAR_HAND_R < PasseurMesh.OAR_INBOARD and Passeur.OAR_HAND_L < PasseurMesh.OAR_INBOARD
-		and PasseurMesh.OAR_BLADE.y < PasseurMesh.OAR_OUTBOARD,
-		"les prises des mains sont sur le manche, la pale sur la partie dans l'eau")
+	check(Passeur.OAR_HAND_R < PasseurMesh.OAR_INBOARD and PasseurMesh.OAR_BLADE.y < PasseurMesh.OAR_OUTBOARD,
+		"la prise de la main est sur le manche, la pale sur la partie dans l'eau")
 	var hands_ok := true
+	var knee_ok := true
 	var worst := 0.0
-	for turn: float in [0.0, 1.0, -1.0, 0.4]:
-		for i in 90:
-			p.update_motion(1.0 / 60.0, {"at_helm": true, "turn": turn})
-		var u := Passeur.oar_direction(turn)
-		var rest := Passeur.oar_rest()
-		for side: String in ["l", "r"]:
-			var h := p.joint_transform("hand_" + side).origin
+	# Sur le côté : le manche et la main droite restent à droite des épaules
+	# (repère des pieds, celui du siège : jamais derrière le dos ni la nuque)
+	# et hors de la tête, pour toutes les carrures.
+	var clearance := INF
+	var head_clearance := INF
+	var head_seen := true
+	for build: String in WS.AVATAR_BUILDS:
+		var p := Passeur.new()
+		var look := Appearance.from_nickname("Bastien")
+		look["build"] = build
+		p.setup(look)
+		root.add_child(p)
+		var shoulder_half: float = PasseurMesh.SHOULDER.x * float(PasseurMesh.BUILD_WIDTH[build])
+		for turn: float in [0.0, 1.0, -1.0, 0.4]:
+			for i in 90:
+				p.update_motion(1.0 / 60.0, {"at_helm": true, "turn": turn})
+			var u := Passeur.oar_direction(turn)
+			var rest := Passeur.oar_rest()
+			var h := p.joint_transform("hand_r").origin
 			var off := h - rest
 			var dist := (off - u * off.dot(u)).length()
 			worst = maxf(worst, dist)
 			# Sur le manche : près de son axe, entre l'appui et son bout.
 			hands_ok = hands_ok and dist < 0.05 and off.dot(u) > 0.0 and off.dot(u) < PasseurMesh.OAR_INBOARD
-		var oar := p.get_oar()
-		var tip := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD, 0.0)
-		var blade := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD + PasseurMesh.OAR_BLADE.y * 0.5, 0.0)
-		check(oar.visible and tip.z > stern and tip.z < stern + 1.0 and tip.y < water and blade.y < water,
-			"virage %.1f : pale juste derrière la poupe (à moins d'un bloc) et dans l'eau (bout %s, milieu %s)"
-			% [turn, tip, blade])
-		check(oar.transform.origin.is_equal_approx(rest) and is_equal_approx(rest.z, stern) and rest.y > 0.0 and u.y > 0.0,
-			"virage %.1f : le manche repose sur la poupe et monte vers les mains (au-dessus du pont)" % turn)
-	check(hands_ok, "les deux mains sur le manche (écart max %.3f bloc)" % worst)
-	check(p.state == AvatarMotion.State.HELM and not p.get_pivot("hand_r").get_child(0).visible,
-		"à la barre : pas de bloc en main")
-	p.free()
+			# La gauche sur le genou gauche, devant le bassin.
+			var hl := p.joint_transform("hand_l").origin
+			knee_ok = knee_ok and hl.distance_to(p.joint_transform("knee_l").origin + Passeur.KNEE_HAND) < 0.05 \
+				and hl.z < p.joint_transform("hips").origin.z
+			var head_xf := p.joint_transform("head")
+			var head_box := _meshes_aabb(p.get_pivot("head"))
+			head_seen = head_seen and head_box.has_volume()
+			var points: Array[Vector3] = [h]
+			for k in 21:
+				points.append(rest + u * PasseurMesh.OAR_INBOARD * k / 20.0)
+			for q in points:
+				clearance = minf(clearance, q.x - shoulder_half)
+				head_clearance = minf(head_clearance, _aabb_distance(head_box, head_xf.affine_inverse() * q))
+			if build == WS.AVATAR_BUILDS[0]:
+				var oar := p.get_oar()
+				var tip := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD, 0.0)
+				var blade := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD + PasseurMesh.OAR_BLADE.y * 0.5, 0.0)
+				check(oar.visible and tip.z > stern and tip.z < stern + 1.0 and tip.y < water and blade.y < water,
+					"virage %.1f : pale juste derrière la poupe (à moins d'un bloc) et dans l'eau (bout %s, milieu %s)"
+					% [turn, tip, blade])
+				check(oar.transform.origin.is_equal_approx(rest) and is_equal_approx(rest.z, stern) and rest.y > 0.0 and u.y > 0.0,
+					"virage %.1f : le manche repose sur la poupe et monte vers les mains (au-dessus du pont)" % turn)
+		if build == WS.AVATAR_BUILDS[0]:
+			check(p.state == AvatarMotion.State.HELM and not p.get_pivot("hand_r").get_child(0).visible,
+				"à la barre : pas de bloc en main")
+		p.free()
+	check(hands_ok, "main droite sur le manche (écart max %.3f bloc)" % worst)
+	check(knee_ok, "main gauche posée sur le genou gauche, devant le corps")
+	check(clearance > 0.0, "manche et main droite sur le côté, à droite des épaules (marge %.3f bloc)" % clearance)
+	check(head_seen and head_clearance > 0.0, "manche et main droite hors de la tête (cheveux compris, marge %.3f bloc)" % head_clearance)
+
+
+## Boîte englobant les maillages sous `node` (tête : cheveux, queue…), dans
+## son repère.
+func _meshes_aabb(node: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	var stack: Array = [[node, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		for c in (item[0] as Node).get_children():
+			if c is Node3D and not c.name.begins_with("tail_"):
+				var xf: Transform3D = item[1] * (c as Node3D).transform
+				if c is MeshInstance3D and (c as MeshInstance3D).mesh != null:
+					var b := xf * (c as MeshInstance3D).mesh.get_aabb()
+					box = b if first else box.merge(b)
+					first = false
+				stack.append([c, xf])
+	return box
+
+
+## Distance de `point` à la boîte `box` (0 dedans).
+static func _aabb_distance(box: AABB, point: Vector3) -> float:
+	var c := box.get_center()
+	var half := box.size * 0.5
+	var d := ((point - c).abs() - half).max(Vector3.ZERO)
+	return d.length()
 
 
 # --- Caméras, bras et mode photo (jalon 8) ----------------------------------------------
@@ -1806,24 +1863,80 @@ func _test_fp_arms_pose() -> void:
 		var coat: Color = lc["coat"]
 		var skin: Color = lc["skin"]
 		var cuff := Appearance.cuff_color(coat, skin, PasseurMesh.CUFF_SHADE)
-		var tone := func(i: int) -> Color: return PasseurMesh.fp_sleeve_tone(i, coat, cuff)
-		check(tone.call(1) == cuff and tone.call(6) == coat, "%s : revers à la couleur de la tenue, manche au manteau" % nick)
-		check(tone.call(3).get_luminance() < tone.call(6).get_luminance()
-			and tone.call(5).get_luminance() < tone.call(4).get_luminance()
-			and tone.call(7).get_luminance() < tone.call(6).get_luminance(),
-			"%s : creux sous le revers, plis et coude plus sombres (dégradé le long du bras)" % nick)
+		# Lu sur le maillage : couleur de chaque anneau du profil (celle des
+		# grands pans : les biseaux sont éclaircis), du poignet au coude, et
+		# sa forme (demi-côté) ; les rôles se déduisent de la forme, pas des
+		# indices de teinte du profil.
 		var sleeve := PasseurMesh.first_person_parts(look)["sleeve"] as Mesh
 		var arrays := sleeve.surface_get_arrays(0)
-		var normals := {}
-		var lighter_bevel := false
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-		for n: Vector3 in arrays[Mesh.ARRAY_NORMAL]:
-			if absf(n.y) < 0.3: # pans du tour de la manche (pas les marches)
-				normals[Vector2i(roundi(n.x * 4.0), roundi(n.z * 4.0))] = true
-		for c: Color in colors:
-			lighter_bevel = lighter_bevel or _same_color(c, coat.lightened(PasseurMesh.FP_SLEEVE_BEVEL_LIGHT))
-		check(normals.size() >= 8 and lighter_bevel, "%s : manche à pans coupés, biseaux éclaircis (%d pans)"
-			% [nick, normals.size()])
+		var ring_color: Array[Color] = []
+		var ring_size: Array[float] = []
+		var lighter_bevel := false
+		for p: Array in PasseurMesh.FP_SLEEVE_PROFILE:
+			var y := float(p[0]) - PasseurMesh.FP_SLEEVE
+			var at_ring: Array[Color] = []
+			for i in verts.size():
+				if absf(verts[i].y - y) < 0.0001:
+					at_ring.append(colors[i])
+			var darkest: Color = at_ring[0]
+			for c in at_ring:
+				if c.get_luminance() < darkest.get_luminance():
+					darkest = c
+			for c in at_ring:
+				lighter_bevel = lighter_bevel or _same_color(c, darkest.lightened(PasseurMesh.FP_SLEEVE_BEVEL_LIGHT))
+			ring_color.append(darkest)
+			ring_size.append(float(p[1]))
+		var n := ring_size.size()
+		# Creux sous le revers : premier rétrécissement ; le revers est
+		# l'anneau le plus large avant lui, la lèvre le tout premier.
+		var hollow := -1
+		for i in range(1, n - 1):
+			if hollow < 0 and ring_size[i] < ring_size[i - 1] and ring_size[i] <= ring_size[i + 1]:
+				hollow = i
+		var cuff_ring := 0
+		for i in range(maxi(hollow, 0)):
+			if ring_size[i] > ring_size[cuff_ring]:
+				cuff_ring = i
+		# Pli : la bosse (plus large) qui suit le creux, puis son creux.
+		var bump := hollow + 1
+		var fold := bump + 1
+		check(hollow > 1 and fold < n - 1 and ring_size[fold] < ring_size[bump],
+			"%s : revers, creux sous le revers puis un pli (forme du profil)" % nick)
+		check(_same_color(ring_color[cuff_ring], cuff) and ring_color[0].get_luminance() < cuff.get_luminance(),
+			"%s : revers à la couleur de la tenue, lèvre plus sombre" % nick)
+		check(ring_color[hollow].get_luminance() < coat.get_luminance()
+			and ring_color[hollow].get_luminance() < ring_color[bump].get_luminance(),
+			"%s : creux sous le revers plus sombre que la manche" % nick)
+		check(ring_color[fold].get_luminance() < ring_color[bump].get_luminance(), "%s : creux du pli plus sombre que sa bosse" % nick)
+		var coat_ring := -1
+		for i in range(fold + 1, n - 1):
+			if _same_color(ring_color[i], coat):
+				coat_ring = i
+		check(coat_ring > 0 and ring_color[n - 1].get_luminance() < coat.get_luminance(),
+			"%s : manche au manteau, plus sombre vers le coude (dégradé le long du bras)" % nick)
+		# Section à pans coupés : sur un anneau, côtés alternés longs (grands
+		# pans) et courts (biseaux), là où une manche tournée a des côtés égaux.
+		var ring: Array[Vector3] = []
+		var mid_y := float(PasseurMesh.FP_SLEEVE_PROFILE[coat_ring if coat_ring > 0 else n - 1][0]) - PasseurMesh.FP_SLEEVE
+		for v in verts:
+			if absf(v.y - mid_y) < 0.0001 and not ring.any(func(o: Vector3) -> bool: return o.is_equal_approx(v)):
+				ring.append(v)
+		ring.sort_custom(func(a: Vector3, b: Vector3) -> bool: return atan2(a.z, a.x) < atan2(b.z, b.x))
+		var long_sides := 0
+		var short_sides := 0
+		var longest := 0.0
+		for i in ring.size():
+			longest = maxf(longest, ring[i].distance_to(ring[(i + 1) % ring.size()]))
+		for i in ring.size():
+			var side := ring[i].distance_to(ring[(i + 1) % ring.size()])
+			if side > longest * 0.9:
+				long_sides += 1
+			elif side < longest * 0.7:
+				short_sides += 1
+		check(ring.size() == 8 and long_sides == 4 and short_sides == 4 and lighter_bevel,
+			"%s : manche à pans coupés (4 grands pans, 4 biseaux éclaircis ; %d sommets)" % [nick, ring.size()])
 		var hand := PasseurMesh.first_person_parts(look)["hand_rest"] as Mesh
 		var wrist := skin.darkened(PasseurMesh.FP_WRIST_SHADE)
 		var has_wrist := false
@@ -2925,7 +3038,16 @@ func _test_day_cycle() -> void:
 	for id in Blocks.light_sources():
 		if Blocks.is_emissive(id):
 			lights_stand_out = lights_stand_out and Blocks.light_of(id)["energy"] >= WS.NIGHT_LIGHT_CONTRAST * night_light
-	check(lights_stand_out, "nuit : les lanternes ressortent (lumière de la nuit %.2f)" % night_light)
+	check(lights_stand_out, "nuit : les lanternes éclairent nettement plus que la nuit, près d'elles (lumière de la nuit %.2f)"
+		% night_light)
+	# Le bloc lui-même et son halo (mid-poly) : plus clairs que le sol voisin
+	# éclairé par la nuit seule.
+	check(WS.MIDPOLY_LIGHT_NIGHT_ENERGY >= WS.NIGHT_EMISSION_CONTRAST * night_light
+		and WS.MIDPOLY_LIGHT_NIGHT_ENERGY > WS.MIDPOLY_LIGHT_DAY_ENERGY and WS.NIGHT_EMISSION_CONTRAST > 1.0,
+		"nuit : la lanterne luit plus que la nuit n'éclaire (émission %.2f, au moins %.2f)"
+		% [WS.MIDPOLY_LIGHT_NIGHT_ENERGY, WS.NIGHT_EMISSION_CONTRAST * night_light])
+	check(WS.HALO_STRENGTH >= WS.NIGHT_HALO_CONTRAST * night_light and WS.NIGHT_HALO_CONTRAST >= 1.0,
+		"nuit : le halo des lanternes ressort (force %.2f, au moins %.2f)" % [WS.HALO_STRENGTH, WS.NIGHT_HALO_CONTRAST * night_light])
 	check(DayCycle.dusk_weight(0.5) == 0.0 and DayCycle.dusk_weight(0.0) == 0.0 and dusk_max > 0.99,
 		"crépuscule : seulement entre le jour et la nuit")
 	check(DayCycle.clock_text(3.6) == "Jour 4, 14:24", "horloge : %s" % DayCycle.clock_text(3.6))
@@ -7933,6 +8055,10 @@ func _test_solo_journal() -> void:
 	# Fabriquer : la recette ; refusée : rien ; produit d'une recette : pas une matière.
 	# La découverte du monde part avant l'entrée du carnet (même canal fiable) :
 	# quand le message « Carnet : Planches » s'affiche, elle est déjà connue.
+	# Messages effacés juste avant : l'entrée ne peut pas être regroupée avec
+	# un message du carnet encore affiché (Hud.journal_noted), elle crée son
+	# propre message, quelles que soient les étapes d'avant.
+	hud.clear_notifications()
 	var by_at_notice := []
 	var on_notice := func(node: Node) -> void:
 		if node is Label and (node as Label).text.begins_with("Carnet : "):

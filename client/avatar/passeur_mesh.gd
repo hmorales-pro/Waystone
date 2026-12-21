@@ -155,12 +155,15 @@ const FP_SLEEVE_TONES := [[true, -0.2], [true, 0.0], [true, 0.08], [false, -0.28
 ## Éclaircissement des biseaux de la manche (arêtes peintes, comme le liseré
 ## des blocs du style mid-poly).
 const FP_SLEEVE_BEVEL_LIGHT := 0.07
-## Main en vue subjective : poignet plus étroit que la paume (part de sa
-## largeur) et assombri (dans l'ombre du revers) ; jointures en relief sur le
-## dos de la main (épaisseur, profondeur, blocs ; éclaircies).
+## Main en vue subjective : poignet plus étroit et plus mince que la paume
+## (parts de sa largeur et de son épaisseur) et assombri (dans l'ombre du
+## revers) ; jointures en relief sur le dos de la main (épaisseur,
+## profondeur, blocs ; largeur : part de celle de la paume ; éclaircies).
 const FP_WRIST_WIDTH := 0.72
+const FP_WRIST_THICKNESS := 0.9
 const FP_WRIST_SHADE := 0.14
 const FP_KNUCKLES := Vector2(0.007, 0.013)
+const FP_KNUCKLES_WIDTH := 0.94
 const FP_KNUCKLE_LIGHT := 0.07
 
 ## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
@@ -343,12 +346,12 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 	# Poignet (sort du revers), plus étroit et plus sombre que la main, et
 	# paume ; jointures en relief sur le dos de la main (-Y).
 	var wrist := skin.darkened(FP_WRIST_SHADE)
-	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * FP_WRIST_WIDTH, FP_PALM.y * t * 0.9, 0.04), wrist, wrist,
+	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * FP_WRIST_WIDTH, FP_PALM.y * t * FP_WRIST_THICKNESS, 0.04), wrist, wrist,
 		wrist.darkened(LOW_SHADE))
 	_box(st, Vector3(0.0, 0.0, -FP_PALM.z * 0.5), Vector3(w, FP_PALM.y * t, FP_PALM.z), palm_side, back, under)
 	var knuckles := skin.lightened(FP_KNUCKLE_LIGHT)
 	_box(st, Vector3(0.0, -FP_PALM.y * t * 0.5, -FP_PALM.z + FP_KNUCKLES.y * 0.5),
-		Vector3(w * 0.94, FP_KNUCKLES.x * 2.0, FP_KNUCKLES.y), knuckles, knuckles, knuckles)
+		Vector3(w * FP_KNUCKLES_WIDTH, FP_KNUCKLES.x * 2.0, FP_KNUCKLES.y), knuckles, knuckles, knuckles)
 	var finger := w / 4.0
 	for i in 4:
 		var x := -w * 0.5 + finger * (i + 0.5)
