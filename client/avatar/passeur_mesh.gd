@@ -59,13 +59,18 @@ const BAG_SIZE := Vector3(0.055, 0.15, 0.17)
 ## inclinaison (rad : elle tombe en suivant la nuque).
 const PONYTAIL_AT := Vector3(0.0, 0.125, 0.112)
 const PONYTAIL_TILT := -0.22
-## Rame du barreur (une rame de gouverne, posée sur la poupe) : longueur du
-## manche vers les mains (+Y) et vers la pale (-Y) depuis l'appui sur la
-## poupe, pale (épaisseur, longueur, largeur : à plat dans le plan vertical),
-## rayon du manche.
-const OAR_INBOARD := 1.3
-const OAR_OUTBOARD := 2.1
-const OAR_BLADE := Vector3(0.03, 0.42, 0.15)
+## Rame du barreur (une rame de gouverne, posée sur la poupe) : longueur
+## totale (blocs : à peu près la taille d'un adulte, WS.PLAYER_HEIGHT ; le
+## pont est haut sur l'eau, il en faut un peu plus pour que la pale y
+## plonge), part de cette longueur entre l'appui et le bout du manche (vers
+## les mains, +Y ; le reste descend vers la pale, -Y), pale (épaisseur, part
+## de la longueur, largeur : à plat dans le plan vertical), rayon du manche.
+const OAR_LENGTH := 2.15
+const OAR_INBOARD_SHARE := 0.44
+const OAR_INBOARD := OAR_LENGTH * OAR_INBOARD_SHARE
+const OAR_OUTBOARD := OAR_LENGTH - OAR_INBOARD
+const OAR_BLADE_SHARE := 0.17
+const OAR_BLADE := Vector3(0.03, OAR_LENGTH * OAR_BLADE_SHARE, 0.15)
 const OAR_RADIUS := 0.024
 
 # --- Côtés des pièces tournées : version détaillée, version simplifiée.

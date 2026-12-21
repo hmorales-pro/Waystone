@@ -1532,6 +1532,14 @@ func _test_avatar_oar() -> void:
 	root.add_child(p)
 	var stern := WS.RAFT_LENGTH / 2.0 - WS.RAFT_SEAT_BACK
 	var water := WS.RAFT_DRAFT - WS.RAFT_DECK_HEIGHT # surface de l'eau sous le pont (pieds à 0)
+	# Une longueur crédible : à peu près la taille d'un adulte (le pont est
+	# haut sur l'eau : un peu plus, jamais le double), manche et pale bornés.
+	check(is_equal_approx(PasseurMesh.OAR_INBOARD + PasseurMesh.OAR_OUTBOARD, PasseurMesh.OAR_LENGTH)
+		and PasseurMesh.OAR_LENGTH >= WS.PLAYER_HEIGHT and PasseurMesh.OAR_LENGTH <= WS.PLAYER_HEIGHT * 1.3,
+		"rame à peu près de la taille d'un adulte (%.2f bloc)" % PasseurMesh.OAR_LENGTH)
+	check(Passeur.OAR_HAND_R < PasseurMesh.OAR_INBOARD and Passeur.OAR_HAND_L < PasseurMesh.OAR_INBOARD
+		and PasseurMesh.OAR_BLADE.y < PasseurMesh.OAR_OUTBOARD,
+		"les prises des mains sont sur le manche, la pale sur la partie dans l'eau")
 	var hands_ok := true
 	var worst := 0.0
 	for turn: float in [0.0, 1.0, -1.0, 0.4]:
@@ -1544,11 +1552,14 @@ func _test_avatar_oar() -> void:
 			var off := h - rest
 			var dist := (off - u * off.dot(u)).length()
 			worst = maxf(worst, dist)
-			hands_ok = hands_ok and dist < 0.05
+			# Sur le manche : près de son axe, entre l'appui et son bout.
+			hands_ok = hands_ok and dist < 0.05 and off.dot(u) > 0.0 and off.dot(u) < PasseurMesh.OAR_INBOARD
 		var oar := p.get_oar()
 		var tip := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD, 0.0)
-		check(oar.visible and tip.z > stern and tip.y < water,
-			"virage %.1f : pale derrière la poupe et dans l'eau (bout %s)" % [turn, tip])
+		var blade := oar.transform * Vector3(0.0, -PasseurMesh.OAR_OUTBOARD + PasseurMesh.OAR_BLADE.y * 0.5, 0.0)
+		check(oar.visible and tip.z > stern and tip.z < stern + 1.0 and tip.y < water and blade.y < water,
+			"virage %.1f : pale juste derrière la poupe (à moins d'un bloc) et dans l'eau (bout %s, milieu %s)"
+			% [turn, tip, blade])
 		check(oar.transform.origin.is_equal_approx(rest) and is_equal_approx(rest.z, stern) and rest.y > 0.0 and u.y > 0.0,
 			"virage %.1f : le manche repose sur la poupe et monte vers les mains (au-dessus du pont)" % turn)
 	check(hands_ok, "les deux mains sur le manche (écart max %.3f bloc)" % worst)

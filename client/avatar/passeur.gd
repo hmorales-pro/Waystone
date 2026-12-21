@@ -30,15 +30,17 @@ const HELD_TILT := Vector3(0.2, 0.5, 0.0)
 ## Rame de gouverne du barreur, dans le repère des pieds (assis à la barre ;
 ## z > 0 vers l'arrière) : elle s'appuie sur la poupe (x, hauteur au-dessus
 ## du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK derrière le
-## siège), son manche monte vers les mains (inclinaison, rad), vers la gauche
-## (cap, rad) ; il balaie selon le virage (rad). Les mains la tiennent à ces
-## distances de l'appui, le long du manche.
-const OAR_REST := Vector2(0.5, 0.05)
-const OAR_PITCH := 0.45
-const OAR_YAW := 0.25
+## siège), son manche monte vers les mains (inclinaison, rad : assez raide
+## pour que la pale plonge juste derrière la poupe), vers la gauche (cap,
+## rad) ; il balaie selon le virage (rad). Les mains la tiennent à ces
+## distances de l'appui, le long du manche (avant son bout,
+## PasseurMesh.OAR_INBOARD).
+const OAR_REST := Vector2(0.25, 0.05)
+const OAR_PITCH := 0.8
+const OAR_YAW := 0.4
 const OAR_SWEEP := 0.08
-const OAR_HAND_R := 0.65
-const OAR_HAND_L := 1.1
+const OAR_HAND_R := 0.6
+const OAR_HAND_L := 0.85
 ## Vers où pointent les coudes quand les mains tiennent la rame (repère des
 ## pieds) : le droit en bas et en arrière, le gauche en bas.
 const ELBOW_POLE_R := Vector3(1.0, -1.0, 0.6)
