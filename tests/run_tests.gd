@@ -1012,14 +1012,26 @@ static func _waystone_seed_report(report: Dictionary) -> void:
 	for b: int in Biomes.LAND:
 		if per.get(b, 0) < WS.WAYSTONE_MIN_PER_BIOME:
 			low.append("%s : %d" % [Biomes.get_display_name(b), per.get(b, 0)])
+		# Proches, et proches « tenues » : la pierre et tous ses sites de repli
+		# (une place de repli ne doit pas l'emporter au loin ni sur un îlot).
 		var near := 0
+		var firm := 0
 		for st: Dictionary in stones:
+			if st["biome"] != b:
+				continue
+			var all_near := true
+			for site: Dictionary in st["sites"]:
+				var q: Vector3i = site["pos"]
+				all_near = all_near and Vector2(q.x - sc.x, q.z - sc.y).length() <= WS.BIOME_MAX_TRAVEL \
+					and (b != Biomes.BEACH or site["region"] == WaystoneSites.biome_key(Biomes.BEACH))
 			var p: Vector3i = st["pos"]
-			if st["biome"] == b and Vector2(p.x - sc.x, p.z - sc.y).length() <= WS.BIOME_MAX_TRAVEL \
+			if Vector2(p.x - sc.x, p.z - sc.y).length() <= WS.BIOME_MAX_TRAVEL \
 					and (b != Biomes.BEACH or st["region"] == WaystoneSites.biome_key(Biomes.BEACH)):
 				near += 1
-		if near < WS.WAYSTONE_NEAR_MIN or near != WaystoneSites.near_count(stones, b):
-			far.append("%s : %d" % [Biomes.get_display_name(b), near])
+				if all_near:
+					firm += 1
+		if near < WS.WAYSTONE_NEAR_MIN or near != WaystoneSites.near_count(stones, b) or firm < WS.WAYSTONE_NEAR_MIN:
+			far.append("%s : %d (%d avec tous leurs sites de repli)" % [Biomes.get_display_name(b), near, firm])
 	errors["par biome"] = ", ".join(low)
 	errors["proches"] = ", ".join(far)
 	report["per_biome"] = per
@@ -1062,6 +1074,9 @@ static func _waystone_seed_report(report: Dictionary) -> void:
 	# Offrandes : d'un autre biome, chaque ressource au moins 3 fois ; quantités
 	# dans [4, 8] (Balade et Voyage), une de moins pour les ressources rares.
 	var offers := {}
+	# Table locale : Blocks.id_of remplit un cache statique sans verrou, et
+	# cette fonction tourne dans plusieurs fils à la fois.
+	var ids := Blocks.name_table()
 	var bad_offer := ""
 	var bad_amount := ""
 	var balade := WorldRules.with_preset(WS.RULES_BALADE).offering_range()
@@ -1070,8 +1085,8 @@ static func _waystone_seed_report(report: Dictionary) -> void:
 		var o: String = st["offering"]
 		offers[o] = offers.get(o, 0) + 1
 		var own := Blocks.text_key(Biomes.resource_of(st["biome"]))
-		if o == own or not WaystoneSites.offerings_for(st["biome"]).has(o) or Blocks.id_of(o) < 0 \
-				or Blocks.id_of(o) >= Blocks.WAYSTONE_FOOT:
+		var oid: int = ids.get(o, -1)
+		if o == own or not WaystoneSites.offerings_for(st["biome"]).has(o) or oid < 0 or oid >= Blocks.WAYSTONE_FOOT:
 			bad_offer = "%s (%s) demande %s" % [st["key"], Biomes.get_display_name(st["biome"]), o]
 		var rare: int = WS.OFFERING_RARITY.get(o, 0)
 		for r: Vector2i in [balade, voyage]:
@@ -1224,6 +1239,8 @@ func _test_waystone_sites_rescue() -> void:
 			stripped[cell].erase(removed)
 		for relax: bool in [true, false]:
 			var stones := WaystoneSites.plan_from(shape, sc, stripped, relax)
+			check(stones.size() <= WS.WAYSTONE_TARGET,
+				"%s retirée : le secours reste dans WAYSTONE_TARGET (%d pierres)" % [name, stones.size()])
 			var rescued := stones.filter(func(st: Dictionary) -> bool: return st["biome"] == removed)
 			check(WaystoneSites.near_count(stones, removed) >= WS.WAYSTONE_NEAR_MIN
 				and rescued.size() >= WS.WAYSTONE_NEAR_MIN and rescued.all(func(st: Dictionary) -> bool: return st["rescue"]),

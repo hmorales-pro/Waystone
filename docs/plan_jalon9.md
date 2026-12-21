@@ -365,16 +365,22 @@ contrée (`Journal.region_of` : îlots, cimes) et sa distance au départ.
    terrestre, les `WAYSTONE_NEAR_MIN` (2) carrés **les plus proches du
    départ** qui offrent ce biome à moins de `BIOME_MAX_TRAVEL` (900) le
    prennent. Pour la plage, seule une **plage de côte** compte : un îlot
-   demande le radeau, il vient en plus.
+   demande le radeau, il vient en plus. Les sites de repli de ces pierres
+   (et de celles du secours) sont **filtrés** de la même façon (à moins de
+   900, plage de côte) : à l'étape 3, la « première place libre » d'un monde
+   existant tient encore la garantie.
 2. **Équilibre** (idée de *technique*) : les autres carrés, dans un ordre tiré
    de la seed, prennent le biome disponible **le moins servi** jusque-là
-   (égalité : `hash2`), jusqu'à `WAYSTONE_TARGET` = 30 pierres. Attendu :
+   (égalité : `hash2`), jusqu'à `WAYSTONE_TARGET` = 30 pierres, moins la
+   place gardée pour les pierres proches qui manquent encore après
+   l'étape 1 (elles viendront du secours ; le total reste ≤ 30). Attendu :
    environ 6 par contrée, au moins `WAYSTONE_MIN_PER_BIOME` = 4.
 3. **Secours** : si un biome n'a toujours pas ses 2 pierres à moins de 900,
    on relâche la pente de 1 pour ce biome seul. Sinon on cherche en spirale
    depuis le départ (pas `WAYSTONE_RESCUE_STEP`), à plus de `WAYSTONE_CELL / 2`
    de toute autre pierre (clé `….s<n>`). Sur le banc, ce cas n'arrive jamais ;
-   le test sur 50 seeds le surveille.
+   le test sur 50 seeds le surveille. Si la spirale elle-même échoue :
+   `push_warning` (seed, biome, nombre manquant).
 
 ### 3.3 Offrande et quantité (fonction pure, fixée à la pose)
 - **Matière** : la ressource d'un des **4 autres** biomes terrestres (sable,

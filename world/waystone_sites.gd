@@ -286,7 +286,11 @@ static func _cell_can_reach_inside(cell: Vector2i) -> bool:
 ## - les champs du premier site ("key", "cell", "pos", "biome", "region",
 ##   "distance") ;
 ## - "sites" : le premier site puis ceux de repli, du même biome et du même
-##   carré (étape 3 : un monde existant prend la première place libre) ;
+##   carré (étape 3 : un monde existant prend la première place libre). Pour
+##   une pierre de la garantie de proximité (étape 1 et secours), seulement
+##   les sites qui la tiennent aussi (keeps_near : à moins de
+##   BIOME_MAX_TRAVEL, plage de côte) : une place de repli ne l'emporte
+##   jamais au-delà de 900 blocs ni sur un îlot ;
 ## - "offering" : clé texte du bloc demandé (offering_of) ;
 ## - "rescue" : vrai pour une pierre de secours (pente relâchée ou spirale).
 ## Fonction pure de la seed et du point d'arrivée.
@@ -338,8 +342,15 @@ static func plan_from(shape: WorldShape, spawn: Vector2i, cells: Dictionary, rel
 			var cell: Vector2i = e[1]
 			if taken.has(cell):
 				continue
-			_take(stones, taken, counts, cells[cell][b], false)
+			_take(stones, taken, counts, cells[cell][b], false, true)
 			got += 1
+
+	# Les pierres proches qui manquent encore viendront du secours (l'étape 2
+	# n'en ajoute aucune : un carré qui offre un biome proche est dans near et
+	# a déjà été pris) ; on leur garde leur place dans WAYSTONE_TARGET.
+	var reserve := 0
+	for b: int in Biomes.LAND:
+		reserve += maxi(0, WS.WAYSTONE_NEAR_MIN - near_count(stones, b))
 
 	# 2. Équilibre : les autres carrés, dans un ordre tiré de la seed, prennent
 	# le biome offert le moins servi jusque-là (égalité : tirage).
@@ -352,7 +363,7 @@ static func plan_from(shape: WorldShape, spawn: Vector2i, cells: Dictionary, rel
 		var hb := WorldFeatures.hash2(salt, b.x, b.y)
 		return ha < hb or (ha == hb and (a.y < b.y or (a.y == b.y and a.x < b.x))))
 	for cell: Vector2i in rest:
-		if stones.size() >= WS.WAYSTONE_TARGET:
+		if stones.size() >= WS.WAYSTONE_TARGET - reserve:
 			break
 		var best := -1
 		var best_tie := 0
@@ -387,10 +398,13 @@ static func plan_from(shape: WorldShape, spawn: Vector2i, cells: Dictionary, rel
 			for e: Array in found:
 				if missing <= 0:
 					break
-				_take(stones, taken, counts, e[1], true)
+				_take(stones, taken, counts, e[1], true, true)
 				missing -= 1
 		if missing > 0:
-			_rescue_spiral(shape, spawn, b, stones, counts, missing, 1 if relax else 0)
+			missing = _rescue_spiral(shape, spawn, b, stones, counts, missing, 1 if relax else 0)
+		if missing > 0:
+			push_warning("Pierres de chemin : seed %d, %d pierre(s) de %s manquent à moins de %d blocs de l'arrivée"
+				% [shape.world_seed, missing, biome_key(b), WS.BIOME_MAX_TRAVEL])
 
 	# Offrandes : rotation par biome (chaque ressource demandée à peu près
 	# autant), dans l'ordre des pierres.
@@ -410,15 +424,26 @@ static func _all_cells() -> Array[Vector2i]:
 	return out
 
 
+## Ajoute la pierre du premier de `sites` ; `near` : pierre de la garantie
+## de proximité, ses sites de repli qui ne la tiennent pas sont écartés (le
+## premier la tient toujours).
 static func _take(stones: Array[Dictionary], taken: Dictionary, counts: Dictionary, sites: Array,
-		rescue: bool) -> void:
+		rescue: bool, near := false) -> void:
 	var first: Dictionary = sites[0]
 	var stone := first.duplicate()
-	stone["sites"] = sites.duplicate()
+	stone["sites"] = sites.filter(keeps_near) if near else sites.duplicate()
 	stone["rescue"] = rescue
 	stones.append(stone)
 	taken[first["cell"]] = true
 	counts[first["biome"]] = counts.get(first["biome"], 0) + 1
+
+
+## Vrai si le site compte pour la garantie de proximité : à moins de
+## BIOME_MAX_TRAVEL du point d'arrivée, et de côte pour une plage.
+static func keeps_near(site: Dictionary) -> bool:
+	if site["distance"] > WS.BIOME_MAX_TRAVEL:
+		return false
+	return site["biome"] != Biomes.BEACH or is_coastal_beach(site)
 
 
 ## Pierres du biome `biome` à moins de BIOME_MAX_TRAVEL du point d'arrivée
@@ -426,20 +451,18 @@ static func _take(stones: Array[Dictionary], taken: Dictionary, counts: Dictiona
 static func near_count(stones: Array[Dictionary], biome: int) -> int:
 	var n := 0
 	for s: Dictionary in stones:
-		if s["biome"] != biome or s["distance"] > WS.BIOME_MAX_TRAVEL:
-			continue
-		if biome == Biomes.BEACH and not is_coastal_beach(s):
-			continue
-		n += 1
+		if s["biome"] == biome and keeps_near(s):
+			n += 1
 	return n
 
 
 ## Secours en spirale (carrés de Tchebychev croissants, pas
 ## WAYSTONE_RESCUE_STEP) depuis l'arrivée : `missing` sites du biome à moins
 ## de BIOME_MAX_TRAVEL, à plus de WAYSTONE_CELL / 2 de toute autre pierre.
-## Clé : celle du carré, suivie de « .s<n> ».
+## Clé : celle du carré, suivie de « .s<n> ». Rend le nombre de pierres qui
+## manquent encore (0 : toutes trouvées).
 static func _rescue_spiral(shape: WorldShape, spawn: Vector2i, biome: int, stones: Array[Dictionary],
-		counts: Dictionary, missing: int, slope_bonus: int) -> void:
+		counts: Dictionary, missing: int, slope_bonus: int) -> int:
 	var step := WS.WAYSTONE_RESCUE_STEP
 	var apart := WS.WAYSTONE_CELL / 2
 	var r := step
@@ -447,7 +470,7 @@ static func _rescue_spiral(shape: WorldShape, spawn: Vector2i, biome: int, stone
 		for i in range(-r, r, step):
 			for p: Vector2i in [Vector2i(i, -r), Vector2i(r, i), Vector2i(-i, r), Vector2i(-r, -i)]:
 				if missing <= 0:
-					return
+					return 0
 				var x := spawn.x + p.x
 				var z := spawn.y + p.y
 				if Vector2(p).length() > WS.BIOME_MAX_TRAVEL:
@@ -475,6 +498,7 @@ static func _rescue_spiral(shape: WorldShape, spawn: Vector2i, biome: int, stone
 				counts[biome] = counts.get(biome, 0) + 1
 				missing -= 1
 		r += step
+	return missing
 
 
 # --- Offrande ----------------------------------------------------------------------
