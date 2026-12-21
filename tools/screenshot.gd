@@ -140,6 +140,15 @@ const PASSEUR_HELM_MIN_TRAVEL := 2.0
 const PASSEUR_STRIDE_MIN := 0.7
 const PASSEUR_STRIDE_WAIT := 3.0
 const PASSEUR_STRIDE_TOLERANCE := 0.2
+## Le carnet à l'écran (jalon 8) : captures, carnet factice (la copie du
+## client, remise ensuite comme avant) ; heure du monde affichée dans
+## l'en-tête (6e jour) ; découvreur factice d'une contrée ; images avant la
+## capture (mise en page).
+const CARNET_SHOTS := ["8l_carnet_vide", "8h_carnet_contrees", "8i_carnet_matieres", "8j_carnet_savoir_faire",
+	"8k_carnet_voyages"]
+const CARNET_WORLD_TIME := 5.42
+const CARNET_OTHER_FINDER := "Tom"
+const CARNET_SETTLE_FRAMES := 8
 const PASSEUR_SHOTS := ["7a_passeur_marche", "7b_passeur_nage", "7c_passeur_barre", "7d_passeur_creuse",
 	"7e_passeur_bloc_en_main", "7f_ombre_du_soir", "7g_trois_passeurs"]
 
@@ -342,6 +351,8 @@ func _run() -> void:
 	await _settle_for(["1h_sac"], 10)
 	await _shot("1h_sac")
 	game.hud.bag_panel.close_bag()
+	if _wants(CARNET_SHOTS):
+		await _carnet_shots(game)
 
 	# Jalon 6 : artisanat. On fabrique (par le serveur) un établi, un feu de
 	# camp et une lanterne, on les pose devant le totem, puis le sac montre la
@@ -799,6 +810,87 @@ func _piste_shots(game: Node, player: Player) -> void:
 	hud.set_pistes_shown(false)
 	hud.clear_notifications()
 	server.set_world_time(_time)
+
+
+## Le carnet à l'écran : vide (premier jour), puis un carnet de quelques
+## jours (contrées dont une découverte d'abord par un autre, matières,
+## savoir-faire avec recettes au crayon, voyages). C'est la copie du client
+## qui est montrée : elle est remise comme avant ensuite (le serveur n'a rien
+## noté de tout ça). Le panneau est ouvert directement (sans demander le
+## carnet au serveur, qui remplacerait la copie factice).
+func _carnet_shots(game: Node) -> void:
+	var hud: Hud = game.hud
+	var panel := hud.journal_panel
+	var j: Journal = game.journal
+	var disc: Discoveries = game.discoveries
+	var saved: Dictionary = j.to_save()
+	var saved_disc: Variant = disc.to_save()
+	var saved_guests: bool = game.had_guests
+	# Premier jour : rien de noté.
+	j.load_save({"stats": {Journal.STAT_DAYS: 1}})
+	disc.load_save(null)
+	panel.mark_all_seen()
+	panel.world_time = DAY_TIME
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.REGIONS)
+	await _settle(CARNET_SETTLE_FRAMES)
+	if _wants(["8l_carnet_vide"]):
+		await _shot_ui("8l_carnet_vide")
+	panel.close_journal()
+	# Quelques jours de voyage.
+	var me: String = game.local_player.nickname
+	var at := func(dx: int, dz: int) -> Array:
+		return [floori(game.arrival.x) + dx, floori(game.arrival.z) + dz]
+	var noted := {
+		Journal.CONTREES: [["waystone:forest", 1, at.call(40, -30)], ["waystone:plains", 1, at.call(-120, 60)],
+			["waystone:beach", 2, at.call(210, 150)], ["waystone:marsh", 4, at.call(-380, 480)]],
+		Journal.MATIERES: [["waystone:dirt", 1], ["waystone:log", 1], ["waystone:leaves", 1], ["waystone:stone", 1],
+			["waystone:sand", 2], ["waystone:clay", 3]],
+		Journal.SAVOIR_FAIRE: [["waystone:planks", 1], ["waystone:workbench", 1], [Journal.FOUND_BASE, 1],
+			["waystone:campfire", 2], [Journal.SUMMON_RAFT, 2], [Journal.TAKE_HELM, 2], [Journal.LIGHT_NIGHT, 2],
+			["waystone:glass", 3]],
+		Journal.ETAPES: [[Journal.FIRST_NIGHT, 1], [Journal.ONE_KM, 3]],
+	}
+	j.load_save(null)
+	for cat: String in noted:
+		for e: Array in noted[cat]:
+			var entry := {Journal.ENTRY_DAY: e[1]}
+			if e.size() > 2:
+				entry[Journal.ENTRY_AT] = e[2]
+			j.note(cat, e[0], entry)
+			disc.claim(cat, e[0], me, e[1])
+	# Découverte d'abord par un autre : le marais (Tom, la veille).
+	disc.entries[Journal.CONTREES].erase("waystone:marsh")
+	disc.claim(Journal.CONTREES, "waystone:marsh", CARNET_OTHER_FINDER, 3)
+	game.had_guests = true
+	panel.mark_all_seen()
+	# Notés depuis la dernière ouverture : ✦.
+	j.note(Journal.MATIERES, "waystone:glowmoss", {Journal.ENTRY_DAY: 4})
+	j.note(Journal.SAVOIR_FAIRE, "waystone:lantern", {Journal.ENTRY_DAY: 4})
+	j.note(Journal.ETAPES, Journal.UNDERGROUND, {Journal.ENTRY_DAY: 4})
+	j.stats = {Journal.STAT_ON_FOOT: 3214.0, Journal.STAT_BY_RAFT: 1388.0, Journal.STAT_HIGHEST: WS.SEA_LEVEL + 61,
+		Journal.STAT_FARTHEST: 940, Journal.STAT_PLACED: 1204, Journal.STAT_GATHERED: 310, Journal.STAT_DAYS: 4}
+	panel.world_time = CARNET_WORLD_TIME
+	panel.open_journal()
+	for step: Array in [["8h_carnet_contrees", JournalPanel.Tab.REGIONS, "waystone:marsh"],
+			["8i_carnet_matieres", JournalPanel.Tab.MATERIALS, "waystone:sand"],
+			["8j_carnet_savoir_faire", JournalPanel.Tab.SKILLS, "waystone:lantern"],
+			["8k_carnet_voyages", JournalPanel.Tab.TRAVELS, ""]]:
+		panel.select_tab(step[1])
+		for i in panel.entry_count():
+			panel.select_entry(i)
+			if panel.selected_key() == step[2]:
+				break
+		await _settle(CARNET_SETTLE_FRAMES)
+		if _wants([step[0]]):
+			await _shot_ui(step[0])
+	panel.close_journal()
+	# Remis comme avant.
+	j.load_save(saved)
+	disc.load_save(saved_disc)
+	game.had_guests = saved_guests
+	panel.mark_all_seen()
+	await _settle(SKIP_SETTLE_FRAMES)
 
 
 ## Attend que la piste `key` soit affichée en entier (fondu terminé).

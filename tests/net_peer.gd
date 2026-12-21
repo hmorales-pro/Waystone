@@ -258,6 +258,8 @@ func _run_host() -> void:
 	if _game.server.players.size() != 1:
 		return _fail("le départ du client n'a pas été vu")
 	_log("le client est parti (clé %s)" % client_key)
+	if _game.journals_received != 0:
+		return _fail("le carnet demandé par le client est arrivé chez l'hôte (%d)" % _game.journals_received)
 	var client_bases := 0
 	for id: int in _game.server.bases.bases:
 		if _game.server.bases.bases[id].owner_key == client_key:
@@ -273,6 +275,10 @@ func _run_host() -> void:
 			or Hotbar.sanitize(stored_bar)[Hotbar.TOTEM_SLOT] != Blocks.TOTEM:
 		return _fail("barre du client mal sauvegardée : %s" % [stored_bar])
 	_log("barre du client sauvegardée, rendue valide : %s" % [stored_bar])
+	var stored_journal: Variant = stored.get("journal")
+	if not stored_journal is Dictionary or stored_journal.get("pistes_done") != true:
+		return _fail("pistes du client pas terminées dans sa sauvegarde (request_pistes_done)")
+	_log("carnet du client : demandé par lui seul, pistes terminées")
 	# Relu par Inventory, quelle que soit la forme des clés (ids ou clés
 	# texte) : ce test ne dépend pas du format de sauvegarde.
 	var stored_inv: Dictionary = stored.get("inventory", {})
@@ -496,6 +502,22 @@ func _run_client() -> void:
 	if Vector2(player.global_position.x - totem.x, player.global_position.z - totem.z).length() > 5.0:
 		return _fail("retour à la base : le client n'a pas été replacé près du totem")
 	_log("retour à la base (H) : le client est près de son totem")
+	# Carnet à l'écran : le carnet à jour, demandé à l'ouverture (au seul
+	# demandeur), avec la distance parcourue à pied depuis l'arrivée ; puis la
+	# dernière piste faite (request_pistes_done).
+	var journals_before: int = _game.journals_received
+	_game.server.request_journal.rpc_id(WS.SERVER_PEER_ID)
+	_game.server.request_pistes_done.rpc_id(WS.SERVER_PEER_ID)
+	t0 = Time.get_ticks_msec()
+	while _game.journals_received == journals_before and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.journals_received != journals_before + 1:
+		return _fail("carnet à jour non reçu (request_journal)")
+	if _game.journal.stat(Journal.STAT_ON_FOOT) <= 0.0:
+		return _fail("distance à pied nulle après les déplacements (%s)" % [_game.journal.to_network()["stats"]])
+	if not _game.journal.has(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE):
+		return _fail("carnet reçu sans la base fondée")
+	_log("carnet à jour reçu : %.0f blocs à pied" % _game.journal.stat(Journal.STAT_ON_FOOT))
 	# Barre de blocs : la sienne d'abord (bloc ramassé rangé dans une case),
 	# puis une barre mal formée envoyée telle quelle.
 	var interaction := player.interaction

@@ -1,0 +1,944 @@
+class_name JournalPanel
+extends Control
+## Le carnet de route à l'écran (touche J, jalon 8) : une double page de
+## papier écru, à l'encre brun-noir. Affichage seulement : le carnet est tenu
+## par le serveur, on en montre la copie du client (scenes/game.gd), remise à
+## jour à l'ouverture (request_journal).
+##
+## - En-tête : « Carnet de route de Léa » (page de gauche) ; « Jour 12 du
+##   monde · 6 jours de voyage » (page de droite).
+## - Quatre onglets en rubans sur le bord droit, chacun avec son nom :
+##   Contrées, Matières, Savoir-faire, Voyages.
+## - Page de gauche : la liste ; page de droite : le détail de l'entrée
+##   choisie. Une entrée notée : icône, nom, « jour N » ; une page encore
+##   vide : « …… » puis son indice entre guillemets, au crayon (gris ET
+##   italique ET « …… » : jamais d'information par la couleur seule). Aucun
+##   pourcentage, aucun « x/y ».
+## - Voyages : le journal daté (calculé à partir des jours des entrées), les
+##   chiffres, et les tampons des étapes.
+## - Les entrées notées depuis la dernière ouverture portent ✦ (mémoire du
+##   client seulement).
+## - Clavier : ← → onglet, ↑ ↓ entrée ; J ou Échap ferme. Tant qu'il est
+##   ouvert, il garde les touches (comme le sac) ; Tab et M le ferment et
+##   laissent passer la touche (le sac ou la carte s'ouvre à sa place).
+## Entrées et catégories inconnues (pack absent, version plus récente) :
+## ignorées à l'affichage.
+
+signal closed
+
+enum Tab { REGIONS, MATERIALS, SKILLS, TRAVELS }
+const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Voyages"]
+## Catégorie du carnet listée par chaque onglet ("" : Voyages).
+const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, ""]
+## Couleur de chaque ruban, et de la couverture (palette du Passeur).
+const TAB_COLOR_KEYS: Array[String] = ["waystone:rouille", "waystone:sapin", "waystone:marine", "waystone:ocre"]
+const COVER_COLOR_KEY := "waystone:noisette"
+## Geste du savoir-faire -> bloc qui le représente (son icône).
+const GESTURE_ICONS := {
+	Journal.FOUND_BASE: Blocks.TOTEM,
+	Journal.SUMMON_RAFT: Blocks.PLANKS,
+	Journal.TAKE_HELM: Blocks.LOG,
+	Journal.GO_HOME: Blocks.CAMPFIRE,
+	Journal.LIGHT_NIGHT: Blocks.LANTERN,
+	Journal.WELCOME_GUEST: Blocks.WORKBENCH,
+}
+
+## Textes fixes.
+const BLANK := "……"
+const NEW_MARK := "✦"
+const GROUP_RECIPES := "Recettes"
+const GROUP_GESTURES := "Gestes"
+const NUMBERS_TITLE := "En chiffres"
+const STAMPS_TITLE := "Étapes"
+const EMPTY_LOG_HINT := "Le voyage commence à peine."
+const FOOTER_LEFT := "← → : onglet    ↑ ↓ : parcourir"
+const FOOTER_RIGHT := "{toggle_journal} ou Échap : fermer"
+## Espace insécable des milliers (« 1 204 »).
+const NBSP := "\u00a0"
+
+## Mise en page (px).
+const SCREEN_MARGIN := 16.0
+const COVER_BORDER := 10.0
+const PAGE_MARGIN_X := 28
+const PAGE_MARGIN_TOP := 18
+const PAGE_MARGIN_BOTTOM := 12
+const HEADER_HEIGHT := 34.0
+const SPINE_SHADE_WIDTH := 30.0
+const SPINE_SHADE := 0.13
+const SHADOW_OFFSET := Vector2(6, 8)
+const SHADOW_COLOR := Color(0, 0, 0, 0.4)
+const BACKDROP_COLOR := Color(0, 0, 0, 0.35)
+const COVER_RADIUS := 8
+const RIBBON_WIDTH := 132.0
+const RIBBON_SELECTED_EXTRA := 16.0
+const RIBBON_HEIGHT := 40.0
+const RIBBON_GAP := 8.0
+const RIBBON_TOP := 64.0
+const RIBBON_RADIUS := 6
+const RIBBON_PADDING := 14
+const ROW_GAP := 2
+const ROW_PADDING := 4
+const ROW_ICON := 26.0
+const DETAIL_ICON := 48.0
+const STAMP_SIDE := 50.0
+const PARAGRAPH_GAP := 10
+const RULE_HEIGHT := 1.0
+const RULE_ALPHA := 0.35
+const SELECTED_BG_ALPHA := 0.08
+const SELECTED_BORDER := 3
+const META_ALPHA := 0.75
+## Tailles du texte (le corps : WS.JOURNAL_BODY_FONT_SIZE).
+const TITLE_FONT_SIZE := 24
+const HEADER_FONT_SIZE := 18
+const HEADING_FONT_SIZE := 19
+const SMALL_FONT_SIZE := 16
+const DETAIL_TITLE_FONT_SIZE := 26
+const RIBBON_FONT_SIZE := 17
+## Italique et gras simulés (police par défaut).
+const ITALIC_SLANT := 0.2
+const BOLD_EMBOLDEN := 0.7
+
+## Copie du carnet (le serveur fait foi), découvertes du monde, « un second
+## pseudo est venu ? », point d'arrivée, pseudo du joueur, heure du monde.
+var journal: Journal
+var discoveries: Discoveries
+var had_guests_getter: Callable
+var arrival := Vector3.ZERO
+var nickname := ""
+var world_time := 0.0
+## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
+var tab: int = Tab.REGIONS
+var selected := 0
+## Entrées déjà vues à une ouverture précédente (« catégorie|clé ») : les
+## autres portent ✦.
+var _seen := {}
+## Entrées de l'onglet (sans les intertitres) et leurs lignes à l'écran.
+var _entries: Array[Dictionary] = []
+var _rows: Array[Control] = []
+var _book := Rect2()
+var _ribbons: Array[Button] = []
+var _left: VBoxContainer
+var _right: VBoxContainer
+var _title_label: Label
+var _day_label: Label
+var _tab_heading: Label
+var _list_scroll: ScrollContainer
+var _list: VBoxContainer
+var _detail_scroll: ScrollContainer
+var _detail: VBoxContainer
+var _footer_left: Label
+var _footer_right: Label
+var _italic: FontVariation
+var _bold: FontVariation
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	visible = false
+	var base := get_theme_default_font()
+	_italic = FontVariation.new()
+	_italic.base_font = base
+	_italic.variation_transform = Transform2D(Vector2(1.0, ITALIC_SLANT), Vector2(0.0, 1.0), Vector2.ZERO)
+	_bold = FontVariation.new()
+	_bold.base_font = base
+	_bold.variation_embolden = BOLD_EMBOLDEN
+	for i in TAB_NAMES.size():
+		var b := Button.new()
+		b.name = "Ribbon_%d" % i
+		b.text = TAB_NAMES[i]
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_font_size_override("font_size", RIBBON_FONT_SIZE)
+		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(state, _paper())
+		b.pressed.connect(func() -> void: select_tab(i))
+		add_child(b)
+		_ribbons.append(b)
+	_left = _page_box("LeftPage")
+	_right = _page_box("RightPage")
+	_title_label = _label("", TITLE_FONT_SIZE, _ink(), _bold)
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_title_label.custom_minimum_size.y = HEADER_HEIGHT
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_left.add_child(_title_label)
+	_left.add_child(_rule())
+	_tab_heading = _label("", HEADING_FONT_SIZE, _ink(META_ALPHA), _bold)
+	_left.add_child(_tab_heading)
+	_list_scroll = _scroll()
+	_list = _scroll_box(_list_scroll, ROW_GAP)
+	_left.add_child(_list_scroll)
+	_footer_left = _label(FOOTER_LEFT, SMALL_FONT_SIZE, _pencil())
+	_footer_left.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_left.add_child(_footer_left)
+	_day_label = _label("", HEADER_FONT_SIZE, _ink())
+	_day_label.custom_minimum_size.y = HEADER_HEIGHT
+	_day_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_day_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_right.add_child(_day_label)
+	_right.add_child(_rule())
+	_detail_scroll = _scroll()
+	_detail = _scroll_box(_detail_scroll, PARAGRAPH_GAP)
+	_right.add_child(_detail_scroll)
+	_footer_right = _label("", SMALL_FONT_SIZE, _pencil())
+	_footer_right.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_footer_right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_right.add_child(_footer_right)
+	resized.connect(_layout)
+	_layout()
+
+
+# --- Ouvrir, fermer, naviguer ----------------------------------------------------------
+
+## À appeler une fois (arrivée dans le monde) : copie du carnet, découvertes,
+## « had_guests », point d'arrivée, pseudo. Ce qui est déjà noté ne porte
+## pas ✦.
+func setup(p_journal: Journal, p_discoveries: Discoveries, p_had_guests: Callable, p_arrival: Vector3,
+		p_nickname: String) -> void:
+	journal = p_journal
+	discoveries = p_discoveries
+	had_guests_getter = p_had_guests
+	arrival = p_arrival
+	nickname = p_nickname
+	mark_all_seen()
+
+
+func open_journal() -> void:
+	visible = true
+	refresh()
+
+
+func close_journal() -> void:
+	if visible:
+		visible = false
+		mark_all_seen()
+		closed.emit()
+
+
+## Tout ce qui est noté devient « déjà vu » (plus de ✦).
+func mark_all_seen() -> void:
+	if journal == null:
+		return
+	for cat in Journal.CATEGORIES:
+		for key in journal.keys_of(cat):
+			_seen[_id(cat, key)] = true
+
+
+## Vrai si l'entrée est notée et pas encore vue à une ouverture précédente.
+func is_new(cat: String, key: String) -> bool:
+	return journal != null and journal.has(cat, key) and not _seen.has(_id(cat, key))
+
+
+func select_tab(t: int) -> void:
+	tab = posmod(t, TAB_NAMES.size())
+	selected = 0
+	refresh()
+
+
+func select_entry(i: int) -> void:
+	if _entries.is_empty():
+		selected = 0
+		return
+	selected = clampi(i, 0, _entries.size() - 1)
+	_update_selection()
+
+
+## Clé de l'entrée choisie ("" : aucune).
+func selected_key() -> String:
+	return str(_entries[selected]["key"]) if selected < _entries.size() else ""
+
+
+func entry_count() -> int:
+	return _entries.size()
+
+
+## Le carnet garde toutes les touches tant qu'il est ouvert. J ou Échap le
+## ferment ; Tab (sac) et M (carte) le ferment et passent au HUD, qui ouvre
+## l'autre panneau ; ← → changent d'onglet, ↑ ↓ d'entrée. La molette fait
+## défiler la page qu'elle survole (événement souris : pas gardé).
+func _input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event.is_action_pressed("toggle_bag") or event.is_action_pressed("toggle_map"):
+		close_journal()
+		return
+	var handled := event is InputEventKey
+	if event.is_action_pressed("toggle_journal") or event.is_action_pressed("pause"):
+		close_journal()
+	elif event.is_action_pressed("ui_left", true):
+		select_tab(tab - 1)
+	elif event.is_action_pressed("ui_right", true):
+		select_tab(tab + 1)
+	elif event.is_action_pressed("ui_up", true):
+		_step(-1)
+	elif event.is_action_pressed("ui_down", true):
+		_step(1)
+	if handled:
+		get_viewport().set_input_as_handled()
+
+
+## ↑ ↓ : entrée précédente ou suivante ; sur Voyages (pas d'entrées), la
+## page de gauche défile.
+func _step(delta: int) -> void:
+	if _entries.is_empty():
+		_list_scroll.scroll_vertical += delta * int(_list_scroll.size.y / 3.0)
+		return
+	select_entry(selected + delta)
+
+
+# --- Contenu (fonctions pures, testées sans affichage) ---------------------------------
+
+## Entrées de l'onglet `t` : [{group, cat, key, noted, day}] — dans chaque
+## groupe, les entrées notées (par jour, puis dans l'ordre des données), puis
+## les pages encore vides. Savoir-faire : les recettes, puis les gestes ;
+## « Accueillir quelqu'un » n'a pas de page vide tant qu'aucun second pseudo
+## n'est venu. Les entrées notées que le contenu du carnet ne décrit pas
+## sont ignorées.
+static func page_entries(t: int, j: Journal, had_guests: bool) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if t < 0 or t >= TAB_CATEGORIES.size() or TAB_CATEGORIES[t].is_empty():
+		return out
+	var cat := TAB_CATEGORIES[t]
+	if cat != Journal.SAVOIR_FAIRE:
+		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
+		return out
+	var recipes: Array[String] = []
+	for r: Dictionary in Recipes.LIST:
+		recipes.append(Journal.recipe_key(r["key"]))
+	var gestures: Array[String] = []
+	for key in CarnetContent.keys_of(cat):
+		if not recipes.has(key) and (key != Journal.WELCOME_GUEST or had_guests or (j != null and j.has(cat, key))):
+			gestures.append(key)
+	out.append_array(_group_entries(cat, recipes, j, GROUP_RECIPES))
+	out.append_array(_group_entries(cat, gestures, j, GROUP_GESTURES))
+	return out
+
+
+static func _group_entries(cat: String, keys: Array[String], j: Journal, group: String) -> Array[Dictionary]:
+	var noted: Array[Dictionary] = []
+	var blank: Array[Dictionary] = []
+	for i in keys.size():
+		var key := keys[i]
+		var has := j != null and j.has(cat, key)
+		var e := {"group": group, "cat": cat, "key": key, "noted": has, "order": i,
+			"day": Journal.entry_day(j.entries[cat][key]) if has else 0}
+		(noted if has else blank).append(e)
+	noted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["day"] < b["day"] or (a["day"] == b["day"] and a["order"] < b["order"]))
+	return noted + blank
+
+
+## Nom d'une entrée : celui des données du carnet ; une recette sans données
+## (pack) : le nom du bloc qu'elle donne.
+static func entry_name(cat: String, key: String) -> String:
+	if not CarnetContent.has_entry(cat, key):
+		var r := recipe_of(key)
+		if not r.is_empty():
+			return Recipes.get_display_name(r)
+	return CarnetContent.name_of(cat, key)
+
+
+## Recette d'un savoir-faire (« waystone:planks »), {} si ce n'en est pas une.
+static func recipe_of(key: String) -> Dictionary:
+	return Recipes.find(key.trim_prefix(WS.BASE_NAMESPACE)) if key.begins_with(WS.BASE_NAMESPACE) else {}
+
+
+## Indice d'une page vide : celui des données, sinon (recette) l'indice
+## calculé (Journal.recipe_hint).
+static func hint_text(cat: String, key: String) -> String:
+	var r := recipe_of(key) if cat == Journal.SAVOIR_FAIRE else {}
+	var data_hint: Variant = CarnetContent.data().get(cat, {}).get(key, {}).get(CarnetContent.FIELD_HINT) \
+		if CarnetContent.has_entry(cat, key) else null
+	if data_hint is String and not (data_hint as String).is_empty():
+		return data_hint
+	return Journal.recipe_hint(r) if not r.is_empty() else CarnetContent.hint_of(cat, key)
+
+
+## Couleur de carte d'une contrée : celle de son biome ; îlots = plage,
+## le large = océan, les cimes = la neige.
+static func region_color(key: String) -> Color:
+	match key:
+		Journal.REGION_ISLETS:
+			return Biomes.get_map_color(Biomes.BEACH)
+		Journal.REGION_OPEN_SEA:
+			return Biomes.get_map_color(Biomes.OCEAN)
+		Journal.REGION_PEAKS:
+			return Blocks.get_def(Blocks.SNOW)["color"]
+	var b := region_biome(key)
+	return Biomes.get_map_color(b) if b >= 0 else WS.JOURNAL_PENCIL_COLOR
+
+
+## Biome dont la contrée `key` porte le nom (« waystone:marsh »), -1 sinon.
+static func region_biome(key: String) -> int:
+	for b in Biomes.COUNT:
+		if key == WS.BASE_NAMESPACE + str(Biomes.DEFS[b]["key"]):
+			return b
+	return -1
+
+
+## « On y trouve : mousse luisante » pour les contrées terrestres, "" sinon.
+static func region_resource_text(key: String) -> String:
+	var b := region_biome(key)
+	if b < 0 or not Biomes.LAND.has(b) or str(Biomes.DEFS[b]["resource_name"]).is_empty():
+		return ""
+	return "On y trouve : %s." % Biomes.DEFS[b]["resource_name"]
+
+
+## « Se trouve : marais. » d'après la ressource des biomes, "" sinon.
+static func material_found_text(block_id: int) -> String:
+	var region := Journal.region_of_resource(block_id)
+	return "" if region.is_empty() \
+		else "Se trouve : %s." % CarnetContent.name_of(Journal.CONTREES, region).to_lower()
+
+
+## « Sert à : verre et lanterne. », CALCULÉ à partir de Recipes.LIST.
+static func material_uses_text(block_id: int) -> String:
+	var names := PackedStringArray()
+	for r in Journal.recipes_using(block_id):
+		names.append(Recipes.get_display_name(r).to_lower())
+	return "Sert à : %s." % (Journal.join_and(names) if not names.is_empty() else "bâtir, tout simplement")
+
+
+## Ligne « découvert d'abord par » : « Découvert d'abord par Tom, jour 3. »
+## si c'est un autre ; « Tu es le premier Passeur à l'avoir vu. » si c'est
+## soi et qu'un second pseudo est déjà venu ; "" sinon (en solo, rien).
+static func discovery_line(d: Discoveries, cat: String, key: String, own: String, had_guests: bool) -> String:
+	if d == null or not d.has(cat, key):
+		return ""
+	var by := d.by_of(cat, key)
+	if by != own:
+		return "Découvert d'abord par %s, jour %d." % [by, d.day_of(cat, key)]
+	return "Tu es le premier Passeur à l'avoir vu." if had_guests else ""
+
+
+## « Jour 12 du monde · 6 jours de voyage ».
+static func day_header(world_day: int, travel_days: int) -> String:
+	return "Jour %d du monde · %d %s de voyage" % [world_day, travel_days, "jour" if travel_days <= 1 else "jours"]
+
+
+## Distance en kilomètres, une décimale avec virgule (« 3,2 km »).
+static func format_km(blocks: float) -> String:
+	var tenths := roundi(maxf(blocks, 0.0) / 100.0)
+	if tenths == 0:
+		return "0 km"
+	return "%s,%d km" % [format_count(tenths / 10), tenths % 10]
+
+
+## Nombre entier, milliers séparés par une espace insécable (« 1 204 »).
+static func format_count(n: int) -> String:
+	var digits := str(absi(n))
+	var out := ""
+	while digits.length() > 3:
+		out = NBSP + digits.right(3) + out
+		digits = digits.left(digits.length() - 3)
+	return ("-" if n < 0 else "") + digits + out
+
+
+## Lignes « En chiffres » : [[libellé, valeur]].
+static func number_lines(j: Journal) -> Array:
+	var highest := int(j.stat(Journal.STAT_HIGHEST)) - WS.SEA_LEVEL if j.stats.has(Journal.STAT_HIGHEST) else 0
+	return [
+		["À pied", format_km(j.stat(Journal.STAT_ON_FOOT))],
+		["En radeau", format_km(j.stat(Journal.STAT_BY_RAFT))],
+		["Plus haut", "%s m au-dessus de la mer" % format_count(maxi(highest, 0))],
+		["Plus loin", "%s m du point d'arrivée" % format_count(int(j.stat(Journal.STAT_FARTHEST)))],
+		["Blocs posés", format_count(int(j.stat(Journal.STAT_PLACED)))],
+		["Blocs ramassés", format_count(int(j.stat(Journal.STAT_GATHERED)))],
+		["Jours de voyage", format_count(int(j.stat(Journal.STAT_DAYS)))],
+	]
+
+
+## Journal daté en texte : [{"day": "Jour 4", "lines": ["Arrivé dans le marais.", …]}],
+## plus récent en haut (Journal.dated_log).
+static func dated_log_texts(j: Journal) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for d in Journal.dated_log(j):
+		var lines := PackedStringArray()
+		for e: Array in d["entries"]:
+			lines.append(KeyLabels.fill(CarnetContent.log_of(e[0], e[1])))
+		out.append({"day": "Jour %d" % d["day"], "lines": lines})
+	return out
+
+
+# --- Affichage -------------------------------------------------------------------------
+
+## Reconstruit les deux pages (ouverture, onglet, carnet mis à jour).
+func refresh() -> void:
+	if _left == null:
+		return
+	var keep := selected_key()
+	var j := journal if journal != null else Journal.new()
+	_title_label.text = "Carnet de route de %s" % nickname
+	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
+	_tab_heading.text = TAB_NAMES[tab].to_upper()
+	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
+	_entries = page_entries(tab, j, _had_guests())
+	for i in _entries.size():
+		if _entries[i]["key"] == keep:
+			selected = i
+	selected = clampi(selected, 0, maxi(_entries.size() - 1, 0))
+	_clear(_list)
+	_rows.clear()
+	if tab == Tab.TRAVELS:
+		_build_log(j)
+	else:
+		var group := ""
+		for i in _entries.size():
+			var e := _entries[i]
+			if e["group"] != group:
+				group = e["group"]
+				_list.add_child(_spacer())
+				_list.add_child(_label(group, HEADING_FONT_SIZE - 1, _ink(META_ALPHA), _bold))
+			var row := _make_row(e, i)
+			_rows.append(row)
+			_list.add_child(row)
+	_layout_ribbons()
+	_update_selection()
+
+
+func _update_selection() -> void:
+	for i in _rows.size():
+		_rows[i].add_theme_stylebox_override("panel", _row_style(i == selected))
+	_clear(_detail)
+	var j := journal if journal != null else Journal.new()
+	if tab == Tab.TRAVELS:
+		_build_numbers(j)
+	elif selected < _entries.size():
+		_build_detail(_entries[selected], j)
+		_ensure_visible.call_deferred(selected)
+
+
+func _ensure_visible(i: int) -> void:
+	if i < _rows.size() and is_instance_valid(_rows[i]) and _list_scroll.is_inside_tree():
+		_list_scroll.ensure_control_visible(_rows[i])
+
+
+func _make_row(e: Dictionary, index: int) -> PanelContainer:
+	var cat: String = e["cat"]
+	var key: String = e["key"]
+	var row := PanelContainer.new()
+	row.name = "Row_%s" % key.replace(":", "_")
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", PARAGRAPH_GAP)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(line)
+	row.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			select_entry(index)
+			row.accept_event())
+	if e["noted"]:
+		line.add_child(_icon(cat, key, ROW_ICON))
+		var title := entry_name(cat, key)
+		if is_new(cat, key):
+			title += "  " + NEW_MARK
+		var name_label := _label(title, WS.JOURNAL_BODY_FONT_SIZE, _ink())
+		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(name_label)
+		if int(e["day"]) > 0:
+			var day := _label("jour %d" % e["day"], SMALL_FONT_SIZE, _ink(META_ALPHA))
+			day.autowrap_mode = TextServer.AUTOWRAP_OFF
+			line.add_child(day)
+	else:
+		line.add_child(JournalMark.create(JournalMark.Kind.PENCIL_SQUARE, ROW_ICON))
+		var hint := _label("%s  « %s »" % [BLANK, KeyLabels.fill(hint_text(cat, key))], WS.JOURNAL_BODY_FONT_SIZE,
+			_pencil(), _italic)
+		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(hint)
+	return row
+
+
+## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc
+## (matière, recette, geste).
+func _icon(cat: String, key: String, side: float) -> Control:
+	if cat == Journal.CONTREES:
+		return JournalMark.create(JournalMark.Kind.COLOR_SQUARE, side, region_color(key))
+	var id := -1
+	if cat == Journal.MATIERES:
+		id = Blocks.id_of(key)
+	elif not recipe_of(key).is_empty():
+		id = recipe_of(key)["out"]
+	else:
+		id = GESTURE_ICONS.get(key, -1)
+	if id < 0 or not Blocks.is_valid(id):
+		return JournalMark.create(JournalMark.Kind.PENCIL_SQUARE, side)
+	var s := BlockSwatch.create(id, Vector2(side, side))
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return s
+
+
+func _build_detail(e: Dictionary, j: Journal) -> void:
+	var cat: String = e["cat"]
+	var key: String = e["key"]
+	if not e["noted"]:
+		var head := HBoxContainer.new()
+		head.add_theme_constant_override("separation", PARAGRAPH_GAP)
+		head.add_child(JournalMark.create(JournalMark.Kind.PENCIL_SQUARE, DETAIL_ICON))
+		var blank := _label(BLANK, DETAIL_TITLE_FONT_SIZE, _pencil(), _italic)
+		blank.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		blank.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		head.add_child(blank)
+		_detail.add_child(head)
+		_detail.add_child(_label("« %s »" % KeyLabels.fill(hint_text(cat, key)), WS.JOURNAL_BODY_FONT_SIZE,
+			_pencil(), _italic))
+		_detail.add_child(_label("Page encore blanche.", SMALL_FONT_SIZE, _pencil(), _italic))
+		return
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", PARAGRAPH_GAP)
+	head.add_child(_icon(cat, key, DETAIL_ICON))
+	var title := _label(entry_name(cat, key), DETAIL_TITLE_FONT_SIZE, _ink(), _bold)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(title)
+	_detail.add_child(head)
+	var text := CarnetContent.text_of(cat, key)
+	if cat == Journal.SAVOIR_FAIRE:
+		text = KeyLabels.fill(text)
+	_detail.add_child(_label("« %s »" % text, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+	var day := int(e["day"])
+	var r := recipe_of(key) if cat == Journal.SAVOIR_FAIRE else {}
+	match cat:
+		Journal.CONTREES:
+			var res := region_resource_text(key)
+			if not res.is_empty():
+				_detail.add_child(_label(res, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			if day > 0:
+				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		Journal.MATIERES:
+			var id := Blocks.id_of(key)
+			var found := material_found_text(id)
+			if not found.is_empty():
+				_detail.add_child(_label(found, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			if id >= 0:
+				_detail.add_child(_label(material_uses_text(id), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			if day > 0:
+				_detail.add_child(_label("Ramassé pour la première fois : jour %d." % day, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		_:
+			if not r.is_empty():
+				_detail.add_child(_ingredients(r))
+				if r["station"]:
+					_detail.add_child(_label("À l'établi ou au totem.", WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			if day > 0:
+				var what := "Fabriqué pour la première fois" if not r.is_empty() else "Noté"
+				_detail.add_child(_label("%s : jour %d." % [what, day], WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+	var disc := discovery_line(discoveries, cat, key, nickname, _had_guests())
+	if not disc.is_empty():
+		_detail.add_child(_label(disc, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+
+
+## « Vu pour la première fois : jour 4, à 610 m du point d'arrivée. »
+func _first_seen_text(entry: Dictionary, day: int) -> String:
+	var at: Variant = entry.get(Journal.ENTRY_AT)
+	if at is Array and (at as Array).size() == 2 and (at[0] is int or at[0] is float) and (at[1] is int or at[1] is float):
+		var d := roundi(Vector2(float(at[0]) - arrival.x, float(at[1]) - arrival.z).length())
+		return "Vu pour la première fois : jour %d, à %s m du point d'arrivée." % [day, format_count(d)]
+	return "Vu pour la première fois : jour %d." % day
+
+
+## « Il faut : » puis chaque ingrédient avec son icône (« Argile ×3 »).
+func _ingredients(r: Dictionary) -> Control:
+	var box := VBoxContainer.new()
+	box.add_child(_label("Il faut :", WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", PARAGRAPH_GAP * 2)
+	var ingredients: Dictionary = r["in"]
+	for id: int in ingredients:
+		var item := HBoxContainer.new()
+		var s := BlockSwatch.create(id, Vector2(ROW_ICON, ROW_ICON))
+		s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		item.add_child(s)
+		var l := _label("%s ×%d" % [Blocks.get_display_name(id), ingredients[id]], WS.JOURNAL_BODY_FONT_SIZE, _ink())
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+		item.add_child(l)
+		flow.add_child(item)
+	box.add_child(flow)
+	return box
+
+
+## Voyages, page de gauche : le journal daté, plus récent en haut.
+func _build_log(j: Journal) -> void:
+	var days := dated_log_texts(j)
+	if days.is_empty():
+		_list.add_child(_label("%s  « %s »" % [BLANK, EMPTY_LOG_HINT], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
+		return
+	for d in days:
+		_list.add_child(_spacer())
+		_list.add_child(_label(d["day"], WS.JOURNAL_BODY_FONT_SIZE + 1, _ink(), _bold))
+		for line: String in d["lines"]:
+			_list.add_child(_label("·  " + line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+
+
+## Voyages, page de droite : les chiffres, puis les tampons des étapes.
+func _build_numbers(j: Journal) -> void:
+	_detail.add_child(_label(NUMBERS_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", PARAGRAPH_GAP * 2)
+	for line: Array in number_lines(j):
+		var l := _label(line[0], WS.JOURNAL_BODY_FONT_SIZE, _ink(META_ALPHA))
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+		grid.add_child(l)
+		var v := _label(line[1], WS.JOURNAL_BODY_FONT_SIZE, _ink(), _bold)
+		v.autowrap_mode = TextServer.AUTOWRAP_OFF
+		grid.add_child(v)
+	_detail.add_child(grid)
+	_detail.add_child(_spacer())
+	_detail.add_child(_label(STAMPS_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
+	var stamps := GridContainer.new()
+	stamps.columns = 2
+	stamps.add_theme_constant_override("h_separation", PARAGRAPH_GAP * 2)
+	stamps.add_theme_constant_override("v_separation", PARAGRAPH_GAP)
+	for key in CarnetContent.keys_of(Journal.ETAPES):
+		stamps.add_child(_stamp_cell(j, key))
+	_detail.add_child(stamps)
+
+
+## Un tampon : franchi, à l'encre avec son jour et son nom ; sinon cercle en
+## pointillés, « …… » et l'indice au crayon.
+func _stamp_cell(j: Journal, key: String) -> Control:
+	var cell := HBoxContainer.new()
+	cell.name = "Stamp_%s" % key.replace(":", "_")
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cell.add_theme_constant_override("separation", PARAGRAPH_GAP)
+	var text := VBoxContainer.new()
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.add_theme_constant_override("separation", 0)
+	if j.has(Journal.ETAPES, key):
+		var day := Journal.entry_day(j.entries[Journal.ETAPES][key])
+		cell.add_child(JournalMark.create(JournalMark.Kind.STAMP, STAMP_SIDE, WS.JOURNAL_STAMP_COLOR, day))
+		var stamp_name := CarnetContent.name_of(Journal.ETAPES, key)
+		if is_new(Journal.ETAPES, key):
+			stamp_name += "  " + NEW_MARK
+		text.add_child(_label(stamp_name, SMALL_FONT_SIZE, _ink(), _bold))
+		if day > 0:
+			text.add_child(_label("jour %d" % day, SMALL_FONT_SIZE, _ink(META_ALPHA)))
+	else:
+		cell.add_child(JournalMark.create(JournalMark.Kind.STAMP_EMPTY, STAMP_SIDE))
+		text.add_child(_label(BLANK, SMALL_FONT_SIZE, _pencil(), _italic))
+		text.add_child(_label("« %s »" % CarnetContent.hint_of(Journal.ETAPES, key), SMALL_FONT_SIZE, _pencil(), _italic))
+	cell.add_child(text)
+	return cell
+
+
+# --- Textes affichés (tests) -----------------------------------------------------------
+
+## Textes visibles du carnet (en-têtes, liste, détail, rubans).
+func get_texts() -> PackedStringArray:
+	var out := PackedStringArray()
+	_collect_texts(self, out)
+	return out
+
+
+## Textes de la page de gauche, puis de la page de droite.
+func get_list_texts() -> PackedStringArray:
+	var out := PackedStringArray()
+	_collect_texts(_list, out)
+	return out
+
+
+func get_detail_texts() -> PackedStringArray:
+	var out := PackedStringArray()
+	_collect_texts(_detail, out)
+	return out
+
+
+func _collect_texts(node: Node, out: PackedStringArray) -> void:
+	for c in node.get_children():
+		if c.is_queued_for_deletion():
+			continue
+		if c is Label and c.visible:
+			out.append(c.text)
+		elif c is Button and not c.text.is_empty():
+			out.append(c.text)
+		_collect_texts(c, out)
+
+
+## Rectangle du livre (couverture comprise) et des rubans, à l'écran.
+func get_book_rect() -> Rect2:
+	return _book
+
+
+func get_ribbon_rect(i: int) -> Rect2:
+	return _ribbons[i].get_global_rect()
+
+
+# --- Mise en page et dessin --------------------------------------------------------------
+
+func _layout() -> void:
+	if _left == null:
+		return
+	var view := size
+	var height := view.y * WS.JOURNAL_HEIGHT_FRACTION
+	var width := minf(WS.JOURNAL_MAX_WIDTH, view.x - 2.0 * SCREEN_MARGIN - RIBBON_WIDTH - RIBBON_SELECTED_EXTRA)
+	width = maxf(width, 0.0)
+	var x := (view.x - width - RIBBON_WIDTH) / 2.0
+	_book = Rect2(Vector2(x, (view.y - height) / 2.0), Vector2(width, height))
+	var pages := _book.grow(-COVER_BORDER)
+	var half := pages.size.x / 2.0
+	_place(_left, Rect2(pages.position, Vector2(half, pages.size.y)))
+	_place(_right, Rect2(pages.position + Vector2(half, 0.0), Vector2(half, pages.size.y)))
+	_layout_ribbons()
+	queue_redraw()
+
+
+func _place(page: Control, r: Rect2) -> void:
+	var margin := page.get_parent() as MarginContainer
+	margin.position = r.position
+	margin.size = r.size
+
+
+func _layout_ribbons() -> void:
+	for i in _ribbons.size():
+		var b := _ribbons[i]
+		var on := i == tab
+		var w := RIBBON_WIDTH + (RIBBON_SELECTED_EXTRA if on else 0.0)
+		b.position = Vector2(_book.end.x - COVER_BORDER / 2.0, _book.position.y + RIBBON_TOP + i * (RIBBON_HEIGHT + RIBBON_GAP))
+		b.size = Vector2(w, RIBBON_HEIGHT)
+		var color: Color = WS.AVATAR_PALETTE[TAB_COLOR_KEYS[i]]
+		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			var st := StyleBoxFlat.new()
+			st.bg_color = color.lightened(0.08) if state.begins_with("hover") else color
+			st.corner_radius_top_right = RIBBON_RADIUS
+			st.corner_radius_bottom_right = RIBBON_RADIUS
+			st.content_margin_left = COVER_BORDER + RIBBON_PADDING
+			st.content_margin_right = RIBBON_PADDING
+			if on:
+				st.border_color = _paper()
+				st.border_width_left = 0
+				st.border_width_right = SELECTED_BORDER
+			b.add_theme_stylebox_override(state, st)
+		b.add_theme_font_override("font", _bold if on else get_theme_default_font())
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), BACKDROP_COLOR)
+	if _book.size.x <= 0.0:
+		return
+	var cover: Color = WS.AVATAR_PALETTE[COVER_COLOR_KEY]
+	var shadow := StyleBoxFlat.new()
+	shadow.bg_color = SHADOW_COLOR
+	shadow.set_corner_radius_all(COVER_RADIUS)
+	draw_style_box(shadow, Rect2(_book.position + SHADOW_OFFSET, _book.size))
+	var cover_box := StyleBoxFlat.new()
+	cover_box.bg_color = cover
+	cover_box.set_corner_radius_all(COVER_RADIUS)
+	draw_style_box(cover_box, _book)
+	var pages := _book.grow(-COVER_BORDER)
+	var paper := _paper()
+	draw_rect(pages, paper)
+	# Ombre de la reliure : le papier fonce vers le pli, des deux côtés.
+	var spine := pages.position.x + pages.size.x / 2.0
+	var dark := paper.darkened(SPINE_SHADE)
+	var top := pages.position.y
+	var bottom := pages.end.y
+	draw_polygon(PackedVector2Array([Vector2(spine - SPINE_SHADE_WIDTH, top), Vector2(spine, top),
+		Vector2(spine, bottom), Vector2(spine - SPINE_SHADE_WIDTH, bottom)]),
+		PackedColorArray([paper, dark, dark, paper]))
+	draw_polygon(PackedVector2Array([Vector2(spine, top), Vector2(spine + SPINE_SHADE_WIDTH, top),
+		Vector2(spine + SPINE_SHADE_WIDTH, bottom), Vector2(spine, bottom)]),
+		PackedColorArray([dark, paper, paper, dark]))
+	draw_line(Vector2(spine, top), Vector2(spine, bottom), _ink(RULE_ALPHA), RULE_HEIGHT)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and visible:
+		_layout()
+
+
+# --- Petites briques ---------------------------------------------------------------------
+
+func _page_box(node_name: String) -> VBoxContainer:
+	var margin := MarginContainer.new()
+	margin.name = node_name
+	margin.add_theme_constant_override("margin_left", PAGE_MARGIN_X)
+	margin.add_theme_constant_override("margin_right", PAGE_MARGIN_X)
+	margin.add_theme_constant_override("margin_top", PAGE_MARGIN_TOP)
+	margin.add_theme_constant_override("margin_bottom", PAGE_MARGIN_BOTTOM)
+	add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", PARAGRAPH_GAP)
+	margin.add_child(box)
+	return box
+
+
+func _scroll() -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	s.custom_minimum_size.y = HEADER_HEIGHT
+	return s
+
+
+func _scroll_box(s: ScrollContainer, gap: int) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", gap)
+	s.add_child(box)
+	return box
+
+
+func _rule() -> ColorRect:
+	var r := ColorRect.new()
+	r.color = _ink(RULE_ALPHA)
+	r.custom_minimum_size.y = RULE_HEIGHT
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+
+func _spacer() -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = PARAGRAPH_GAP / 2.0
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
+func _label(text: String, font_size: int, color: Color, font: Font = null) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	if font != null:
+		l.add_theme_font_override("font", font)
+	return l
+
+
+func _row_style(on: bool) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = _ink(SELECTED_BG_ALPHA) if on else Color.TRANSPARENT
+	st.content_margin_left = ROW_PADDING + SELECTED_BORDER
+	st.content_margin_right = ROW_PADDING
+	st.content_margin_top = ROW_PADDING
+	st.content_margin_bottom = ROW_PADDING
+	if on:
+		st.border_color = _ink()
+		st.border_width_left = SELECTED_BORDER
+	return st
+
+
+func _clear(box: Node) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free() # pas free() : on peut être appelé depuis une de ses lignes
+
+
+func _had_guests() -> bool:
+	return had_guests_getter.is_valid() and had_guests_getter.call() == true
+
+
+static func _id(cat: String, key: String) -> String:
+	return cat + "|" + key
+
+
+static func _paper() -> Color:
+	return WS.AVATAR_PALETTE[WS.JOURNAL_PAPER_KEY]
+
+
+static func _ink(alpha: float = 1.0) -> Color:
+	return Color(WS.JOURNAL_INK_COLOR, alpha)
+
+
+static func _pencil() -> Color:
+	return WS.JOURNAL_PENCIL_COLOR

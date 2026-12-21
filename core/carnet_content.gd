@@ -1,7 +1,7 @@
 class_name CarnetContent
 extends RefCounted
-## Contenu du carnet de route (jalon 8) : noms, textes et indices de chaque
-## entrée, par catégorie, et les pistes des premières minutes. Tout vient de
+## Contenu du carnet de route (jalon 8) : noms, textes, indices et ligne du
+## journal daté de chaque entrée, par catégorie, et les pistes des premières minutes. Tout vient de
 ## content/waystone/carnet.json (WS.CARNET_CONTENT_PATH), lu une seule fois
 ## puis figé ; c'est déjà le modèle des packs (jalon 14).
 ##
@@ -14,9 +14,13 @@ extends RefCounted
 const FIELD_NAME := "name"
 const FIELD_TEXT := "text"
 const FIELD_HINT := "hint"
+## Ligne du journal daté (onglet Voyages : « Arrivé dans le marais. »).
+const FIELD_LOG := "log"
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"
+## Ligne du journal daté d'une entrée sans données (« Noté : Fougere bleue. »).
+const GENERIC_LOG := "Noté : %s."
 
 ## Données lues : {catégorie: {clé: {name, text, hint}}, "pistes": [...]},
 ## {} tant qu'elles ne sont pas chargées (ou si le fichier est illisible).
@@ -59,7 +63,7 @@ static func parse(text: String) -> Dictionary:
 		for key: Variant in raw:
 			if key is String and raw[key] is Dictionary:
 				var fields := {}
-				for f: String in [FIELD_NAME, FIELD_TEXT, FIELD_HINT]:
+				for f: String in [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG]:
 					if (raw[key] as Dictionary).get(f) is String:
 						fields[f] = raw[key][f]
 				entries[key] = fields
@@ -109,6 +113,11 @@ static func text_of(cat: String, key: String) -> String:
 ## Indice d'une entrée pas encore notée.
 static func hint_of(cat: String, key: String) -> String:
 	return _field(cat, key, FIELD_HINT, GENERIC_HINT)
+
+
+## Ligne du journal daté d'une entrée notée (« Arrivé dans le marais. »).
+static func log_of(cat: String, key: String) -> String:
+	return _field(cat, key, FIELD_LOG, GENERIC_LOG % name_of(cat, key))
 
 
 ## Nom générique d'une clé : sans espace de noms, « _ » en espaces, première

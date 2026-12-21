@@ -61,6 +61,9 @@ const STAT_DAYS := "waystone:days"
 const STATS: Array[String] = [STAT_ON_FOOT, STAT_BY_RAFT, STAT_HIGHEST, STAT_FARTHEST, STAT_PLACED,
 	STAT_GATHERED, STAT_DAYS]
 
+## Condition de piste « le carnet a été ouvert » ({"ui": "journal"}).
+const UI_JOURNAL := "journal"
+
 ## Champs d'une entrée : jour du monde où elle a été notée, et lieu (contrées).
 const ENTRY_DAY := "day"
 const ENTRY_AT := "at"
@@ -303,6 +306,98 @@ static func recipe_key(recipe_key_short: String) -> String:
 	return WS.BASE_NAMESPACE + recipe_key_short
 
 
+## Contrée (clé « waystone:… ») où se trouve la matière `block_id` : celle
+## du biome dont elle est la ressource dominante, "" s'il n'y en a pas.
+static func region_of_resource(block_id: int) -> String:
+	var biome := Biomes.biome_of_resource(block_id)
+	return WS.BASE_NAMESPACE + str(Biomes.DEFS[biome]["key"]) if biome >= 0 else ""
+
+
+## Recettes qui utilisent le bloc `block_id` (« Sert à : … »), dans l'ordre de
+## Recipes.LIST : calculé, donc juste aussi pour les recettes des packs.
+static func recipes_using(block_id: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for r: Dictionary in Recipes.LIST:
+		if (r["in"] as Dictionary).has(block_id):
+			out.append(r)
+	return out
+
+
+## Vrai si une recette produit le bloc `block_id`.
+static func is_crafted(block_id: int) -> bool:
+	for r: Dictionary in Recipes.LIST:
+		if r["out"] == block_id:
+			return true
+	return false
+
+
+## Indice calculé d'une recette jamais fabriquée (quand les données du carnet
+## n'en donnent pas) : ses ingrédients, la contrée de chaque matière de
+## contrée, « se fabrique » pour le produit d'une autre recette, et l'établi
+## ou le totem s'il en faut un. Fonction pure.
+## « Il faut : argile ×3 (plaine) et charbon ×1 (montagne), à l'établi ou au totem. »
+static func recipe_hint(recipe: Dictionary) -> String:
+	var parts := PackedStringArray()
+	var ingredients: Variant = recipe.get("in", {})
+	if ingredients is Dictionary:
+		for id: Variant in ingredients:
+			if not id is int:
+				continue
+			var part := "%s ×%d" % [Blocks.get_display_name(id).to_lower(), int(ingredients[id])]
+			var region := region_of_resource(id)
+			if not region.is_empty():
+				part += " (%s)" % CarnetContent.name_of(CONTREES, region).to_lower()
+			elif is_crafted(id):
+				part += " (se fabrique)"
+			parts.append(part)
+	var text := "Il faut : %s" % join_and(parts) if not parts.is_empty() else "Il faut un peu de tout"
+	if recipe.get("station") == true:
+		text += ", à l'établi ou au totem"
+	return text + "."
+
+
+## « a », « a et b », « a, b et c ».
+static func join_and(parts: PackedStringArray) -> String:
+	if parts.size() <= 1:
+		return "".join(parts)
+	return "%s et %s" % [", ".join(parts.slice(0, parts.size() - 1)), parts[parts.size() - 1]]
+
+
+# --- Journal daté (onglet Voyages) ----------------------------------------------------
+
+## Jour du monde d'une entrée (0 s'il manque ou n'est pas un nombre).
+static func entry_day(entry: Dictionary) -> int:
+	var d: Variant = entry.get(ENTRY_DAY)
+	return maxi(int(d), 0) if (d is int or d is float) and is_finite(float(d)) else 0
+
+
+## Journal daté, CALCULÉ à partir des jours des entrées (rien de plus n'est
+## stocké) : [{"day": N, "entries": [[catégorie, clé], …]}], le jour le plus
+## récent en premier ; dans un jour, catégories dans l'ordre de CATEGORIES et
+## entrées dans l'ordre des données du carnet. Seules les entrées décrites par
+## le contenu du carnet, avec un jour, y figurent.
+static func dated_log(journal: Journal) -> Array[Dictionary]:
+	var by_day := {}
+	if journal != null:
+		for cat in CATEGORIES:
+			for key in CarnetContent.keys_of(cat):
+				if not journal.has(cat, key):
+					continue
+				var day := entry_day(journal.entries[cat][key])
+				if day <= 0:
+					continue
+				if not by_day.has(day):
+					by_day[day] = []
+				(by_day[day] as Array).append([cat, key])
+	var days := by_day.keys()
+	days.sort()
+	days.reverse()
+	var out: Array[Dictionary] = []
+	for day: int in days:
+		out.append({"day": day, "entries": by_day[day]})
+	return out
+
+
 # --- Pistes ---------------------------------------------------------------------------
 
 ## Piste à montrer (une seule) : {key, text, done, evening}, ou {} s'il n'y
@@ -339,14 +434,15 @@ static func piste_done(journal: Journal, piste: Dictionary) -> bool:
 ## - {"cat": c, "any": true} : au moins une entrée dans la catégorie c ;
 ## - {"cat": c, "key": k} : l'entrée k est notée ;
 ## - {"cat": c, "keys": [...], "min": n} : au moins n de ces entrées ;
-## - {"ui": "journal"} : le carnet a été ouvert (jalon 8, commit suivant) ;
+## - {"ui": "journal"} : le carnet a été ouvert (c'est la dernière piste : le
+##   client le dit au serveur, request_pistes_done, qui met pistes_done) ;
 ## une forme inconnue est tenue pour faite (la piste est sautée, rien ne
 ## bloque).
 static func condition_met(journal: Journal, cond: Dictionary) -> bool:
 	if not is_known_condition(cond):
 		return true
 	if cond.has("ui"):
-		return false
+		return journal.pistes_done
 	var cat: String = cond["cat"]
 	if cond.get("any") == true:
 		return journal.count(cat) > 0
@@ -361,8 +457,8 @@ static func condition_met(journal: Journal, cond: Dictionary) -> bool:
 
 ## Vrai si la condition a une des formes connues (voir condition_met).
 static func is_known_condition(cond: Dictionary) -> bool:
-	if cond.get("ui") is String:
-		return true
+	if cond.has("ui"):
+		return cond["ui"] == UI_JOURNAL
 	if not cond.get("cat") is String:
 		return false
 	if cond.get("any") == true:

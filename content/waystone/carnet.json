@@ -1,206 +1,245 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes et indices de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
 			"text": "Des troncs larges comme des tours, une lumière verte qui tombe en flaques. Le bois y est partout.",
-			"hint": "Là où les arbres se serrent, le bois ne manque pas."
+			"hint": "Là où les arbres se serrent, le bois ne manque pas.",
+			"log": "Arrivé en forêt."
 		},
 		"waystone:plains": {
 			"name": "Plaine",
 			"text": "L'herbe rase file jusqu'à l'horizon. Sous les plaques grises, l'argile attend.",
-			"hint": "Dans les terres sèches et plates, une terre grise colle aux doigts."
+			"hint": "Dans les terres sèches et plates, une terre grise colle aux doigts.",
+			"log": "Arrivé dans la plaine."
 		},
 		"waystone:marsh": {
 			"name": "Marais",
 			"text": "L'eau dort entre les roseaux. Au bord des mares, une mousse luit doucement, même à midi.",
-			"hint": "Quelque part, une mousse luit au bord de mares tranquilles."
+			"hint": "Quelque part, une mousse luit au bord de mares tranquilles.",
+			"log": "Arrivé dans le marais."
 		},
 		"waystone:mountains": {
 			"name": "Montagne",
 			"text": "La roche nue, le vent, et des veines noires dans la pierre : du charbon.",
-			"hint": "Les veines noires se cachent dans la roche des hauteurs."
+			"hint": "Les veines noires se cachent dans la roche des hauteurs.",
+			"log": "Monté dans la montagne."
 		},
 		"waystone:beach": {
 			"name": "Plage",
 			"text": "Le sable chaud, l'écume, et la mer qui t'a déposé ici.",
-			"hint": "Le long de la côte, le sable attend le verrier."
+			"hint": "Le long de la côte, le sable attend le verrier.",
+			"log": "Marché sur la plage."
 		},
 		"waystone:islets": {
 			"name": "Îlots",
 			"text": "Un bout de sable et deux arbres au milieu de l'eau. On n'y vient qu'en radeau.",
-			"hint": "Au large, de petites terres attendent un radeau."
+			"hint": "Au large, de petites terres attendent un radeau.",
+			"log": "Abordé les îlots."
 		},
 		"waystone:open_sea": {
 			"name": "Le large",
 			"text": "Plus de rivage en vue. Rien que l'eau, le ciel et ton radeau.",
-			"hint": "Loin des côtes, l'eau devient profonde et sombre."
+			"hint": "Loin des côtes, l'eau devient profonde et sombre.",
+			"log": "Parti au large."
 		},
 		"waystone:peaks": {
 			"name": "Les cimes enneigées",
 			"text": "Si haut que la neige ne fond jamais. D'ici, on voit presque toute l'île.",
-			"hint": "Tout là-haut, au-dessus des pentes de pierre, il neige."
+			"hint": "Tout là-haut, au-dessus des pentes de pierre, il neige.",
+			"log": "Atteint les cimes enneigées."
 		}
 	},
 	"matieres": {
 		"waystone:stone": {
 			"name": "Pierre",
 			"text": "Partout sous tes pieds, et à nu sur les hauteurs.",
-			"hint": "Il suffit de creuser un peu."
+			"hint": "Il suffit de creuser un peu.",
+			"log": "Ramassé la première pierre."
 		},
 		"waystone:dirt": {
 			"name": "Terre",
 			"text": "Brune et meuble, juste sous l'herbe.",
-			"hint": "Sous l'herbe, presque partout."
+			"hint": "Sous l'herbe, presque partout.",
+			"log": "Ramassé de la terre."
 		},
 		"waystone:grass": {
 			"name": "Herbe",
 			"text": "On la ramasse en motte entière, telle quelle, pour décorer.",
-			"hint": "Une motte d'herbe se prend telle quelle."
+			"hint": "Une motte d'herbe se prend telle quelle.",
+			"log": "Ramassé une motte d'herbe."
 		},
 		"waystone:sand": {
 			"name": "Sable",
 			"text": "Fin et chaud. Fondu, il devient verre.",
-			"hint": "Le long des côtes, et sur les îlots."
+			"hint": "Le long des côtes, et sur les îlots.",
+			"log": "Ramassé du sable."
 		},
 		"waystone:log": {
 			"name": "Tronc",
 			"text": "Du bois franc, qui sent la résine.",
-			"hint": "Les arbres en donnent, surtout en forêt."
+			"hint": "Les arbres en donnent, surtout en forêt.",
+			"log": "Abattu le premier tronc."
 		},
 		"waystone:leaves": {
 			"name": "Feuillage",
 			"text": "Doux à poser : haies, toits, cachettes.",
-			"hint": "En haut des arbres, à portée de main."
+			"hint": "En haut des arbres, à portée de main.",
+			"log": "Ramassé du feuillage."
 		},
 		"waystone:clay": {
 			"name": "Argile",
 			"text": "Grise et lourde. Cuite, elle fait de belles briques.",
-			"hint": "En plaques grises, dans les plaines."
+			"hint": "En plaques grises, dans les plaines.",
+			"log": "Trouvé de l'argile."
 		},
 		"waystone:mud": {
 			"name": "Boue",
 			"text": "Sombre, lourde, elle garde la trace des pas.",
-			"hint": "Au bord des mares, là où le sol est mou."
+			"hint": "Au bord des mares, là où le sol est mou.",
+			"log": "Ramassé de la boue."
 		},
 		"waystone:glowmoss": {
 			"name": "Mousse luisante",
 			"text": "Elle luit sans chaleur, même cueillie.",
-			"hint": "Autour des mares tranquilles du marais."
+			"hint": "Autour des mares tranquilles du marais.",
+			"log": "Cueilli de la mousse luisante."
 		},
 		"waystone:coal_ore": {
 			"name": "Charbon",
 			"text": "De la pierre veinée de noir. Il chauffe le four de l'établi.",
-			"hint": "Dans la roche nue des montagnes."
+			"hint": "Dans la roche nue des montagnes.",
+			"log": "Trouvé du charbon."
 		},
 		"waystone:snow": {
 			"name": "Neige",
 			"text": "Elle ne fond pas, même posée au soleil.",
-			"hint": "Tout en haut des montagnes."
+			"hint": "Tout en haut des montagnes.",
+			"log": "Ramassé de la neige."
 		}
 	},
 	"savoir_faire": {
 		"waystone:planks": {
 			"name": "Planches",
 			"text": "Un tronc donne quatre planches. Tout commence là.",
-			"hint": "Un tronc, quatre planches : c'est le premier geste."
+			"hint": "Un tronc, quatre planches : c'est le premier geste.",
+			"log": "Fabriqué les premières planches."
 		},
 		"waystone:workbench": {
 			"name": "Établi",
 			"text": "Quatre planches, et l'on peut tailler, cuire, assembler.",
-			"hint": "Avec quatre planches, on se fait un plan de travail."
+			"hint": "Avec quatre planches, on se fait un plan de travail.",
+			"log": "Fabriqué un établi."
 		},
 		"waystone:campfire": {
 			"name": "Feu de camp",
 			"text": "Deux troncs, trois pierres : de quoi passer la nuit au chaud.",
-			"hint": "Du bois, des pierres, et la nuit est moins noire."
+			"hint": "Du bois, des pierres, et la nuit est moins noire.",
+			"log": "Fabriqué un feu de camp."
 		},
 		"waystone:cut_stone": {
 			"name": "Pierre taillée",
 			"text": "À l'établi, la pierre brute devient un bloc net.",
-			"hint": "La pierre se taille près d'un établi ou d'un totem."
+			"hint": "La pierre se taille près d'un établi ou d'un totem.",
+			"log": "Taillé la pierre."
 		},
 		"waystone:bricks": {
 			"name": "Briques",
 			"text": "L'argile des plaines, cuite au charbon des montagnes.",
-			"hint": "L'argile cuit bien, si l'on rapporte du charbon."
+			"hint": "L'argile cuit bien, si l'on rapporte du charbon.",
+			"log": "Cuit les premières briques."
 		},
 		"waystone:glass": {
 			"name": "Verre",
 			"text": "Le sable du rivage, fondu au charbon : on y voit à travers.",
-			"hint": "Le sable et le charbon, réunis à l'établi…"
+			"hint": "Le sable et le charbon, réunis à l'établi…",
+			"log": "Fondu le premier verre."
 		},
 		"waystone:lantern": {
 			"name": "Lanterne",
 			"text": "Un peu de verre, un brin de mousse luisante, une planche : une lumière qui ne s'éteint pas.",
-			"hint": "Une mousse qui luit, enfermée dans du verre…"
+			"hint": "Une mousse qui luit, enfermée dans du verre…",
+			"log": "Fabriqué la première lanterne."
 		},
 		"waystone:found_base": {
 			"name": "Fonder une base",
 			"text": "Pose ton totem où tu veux : une zone de 33 × 33 blocs devient la tienne.",
-			"hint": "La dernière case de ta barre garde toujours un totem."
+			"hint": "La dernière case de ta barre garde toujours un totem.",
+			"log": "Fondé une base."
 		},
 		"waystone:summon_raft": {
 			"name": "Appeler son radeau",
 			"text": "Face à l'eau, {summon_raft} : ton radeau arrive.",
-			"hint": "Face à l'eau, ton radeau n'est jamais loin."
+			"hint": "Face à l'eau, ton radeau n'est jamais loin.",
+			"log": "Appelé le radeau."
 		},
 		"waystone:take_helm": {
 			"name": "Tenir la barre",
 			"text": "{interact} près du radeau. {move_forward}/{move_back} pour avancer, {move_left}/{move_right} pour tourner.",
-			"hint": "Un radeau se mène à la barre."
+			"hint": "Un radeau se mène à la barre.",
+			"log": "Pris la barre."
 		},
 		"waystone:go_home": {
 			"name": "Rentrer chez soi",
 			"text": "{go_home}, de n'importe où : retour au totem où tu réapparais.",
-			"hint": "Où que tu sois, une touche te ramène au totem."
+			"hint": "Où que tu sois, une touche te ramène au totem.",
+			"log": "Rentré au totem."
 		},
 		"waystone:light_night": {
 			"name": "Allumer la nuit",
 			"text": "Une lanterne ou un feu de camp posé repousse un peu la nuit.",
-			"hint": "Quand le soir vient, un feu posé réchauffe le coin."
+			"hint": "Quand le soir vient, un feu posé réchauffe le coin.",
+			"log": "Allumé la nuit."
 		},
 		"waystone:welcome_guest": {
 			"name": "Accueillir quelqu'un",
 			"text": "Invite un compagnon dans ta base : il pourra y bâtir et y réapparaître.",
-			"hint": "Ta base peut accueillir des compagnons."
+			"hint": "Ta base peut accueillir des compagnons.",
+			"log": "Accueilli quelqu'un à la base."
 		}
 	},
 	"etapes": {
 		"waystone:first_night": {
 			"name": "Première nuit",
 			"text": "La nuit est tombée, claire et calme. Rien à craindre.",
-			"hint": "Reste jusqu'au soir : la nuit est douce, ici."
+			"hint": "Reste jusqu'au soir : la nuit est douce, ici.",
+			"log": "Passé la première nuit."
 		},
 		"waystone:one_km": {
 			"name": "Un kilomètre",
 			"text": "Mille pas, un peu plus. Les jambes connaissent l'île.",
-			"hint": "Marche, simplement. Les jambes font le reste."
+			"hint": "Marche, simplement. Les jambes font le reste.",
+			"log": "Marché un kilomètre."
 		},
 		"waystone:long_voyage": {
 			"name": "Au long cours",
 			"text": "Un kilomètre sur l'eau, la barre en main.",
-			"hint": "Prends la barre, et laisse filer la côte."
+			"hint": "Prends la barre, et laisse filer la côte.",
+			"log": "Navigué un kilomètre."
 		},
 		"waystone:underground": {
 			"name": "Sous la terre",
 			"text": "Seize mètres sous le niveau de la mer. Il fait frais, ici.",
-			"hint": "Loin sous le niveau de la mer, la roche se tait."
+			"hint": "Loin sous le niveau de la mer, la roche se tait.",
+			"log": "Descendu sous la terre."
 		},
 		"waystone:world_edge": {
 			"name": "Le bord du monde",
 			"text": "La brume se referme. Au-delà, il n'y a que la mer.",
-			"hint": "Quelque part, la brume se referme…"
+			"hint": "Quelque part, la brume se referme…",
+			"log": "Atteint le bord du monde."
 		},
 		"waystone:all_regions": {
 			"name": "Le tour des contrées",
 			"text": "Forêt, plaine, marais, montagne, plage : tu as tout vu une fois.",
-			"hint": "Chaque contrée a sa matière : va les voir toutes."
+			"hint": "Chaque contrée a sa matière : va les voir toutes.",
+			"log": "Fait le tour des contrées."
 		},
 		"waystone:one_week": {
 			"name": "Une semaine sur l'île",
 			"text": "Sept jours. L'île commence à te ressembler.",
-			"hint": "Les jours passent, l'île reste."
+			"hint": "Les jours passent, l'île reste.",
+			"log": "Une semaine sur l'île."
 		}
 	},
 	"pistes": [

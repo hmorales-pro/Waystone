@@ -3,7 +3,8 @@ extends Node
 ## Côté client (y compris le joueur local du serveur), reçoit du serveur les
 ## infos du monde, l'inventaire, les changements de blocs, la position des
 ## autres joueurs et l'heure du monde (ciel, lumières des blocs), et une copie
-## de son carnet de route (jalon 8 : pistes, notifications « Carnet : … ✎ »).
+## de son carnet de route (jalon 8 : pistes, notifications « Carnet : … ✎ »,
+## et le carnet à l'écran, touche J, remis à jour à l'ouverture).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -49,6 +50,11 @@ var journal := Journal.new()
 var discoveries := Discoveries.new()
 ## Vrai si un second pseudo est déjà venu dans ce monde.
 var had_guests := false
+## Point d'arrivée du monde (world_info["arrival"]), pour les distances du
+## carnet à l'écran.
+var arrival := Vector3.ZERO
+## Carnets à jour reçus (receive_journal), pour les tests.
+var journals_received := 0
 
 
 func _ready() -> void:
@@ -129,6 +135,9 @@ func receive_world_info(info: Dictionary) -> void:
 	journal.load_save(info.get("journal"))
 	discoveries.load_save(info.get("discoveries"))
 	had_guests = info.get("had_guests") == true
+	var received_arrival: Variant = info.get("arrival")
+	arrival = received_arrival if received_arrival is Vector3 and (received_arrival as Vector3).is_finite() \
+		else world.shape.find_spawn_point()
 	_spawn_local_player(info["spawn"])
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
@@ -300,17 +309,30 @@ func receive_teleport(pos: Vector3) -> void:
 # --- Carnet de route (jalon 8) -------------------------------------------------------
 
 ## Nouvelle entrée de son carnet, notée par le serveur (au seul joueur) :
-## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste se met à jour.
+## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste et le carnet
+## affiché se mettent à jour.
 @rpc("authority", "call_local", "reliable")
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
+		hud.journal_updated()
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).
 @rpc("authority", "call_local", "reliable")
 func receive_discovery(category: String, key: String, by: String, day: int) -> void:
-	discoveries.claim(category, key, by, day)
+	if discoveries.claim(category, key, by, day) and local_player != null:
+		hud.journal_updated()
+
+
+## Le carnet à jour, en réponse à request_journal (carnet ouvert, touche J) :
+## la copie est remplacée (le serveur fait foi), le carnet affiché suit.
+@rpc("authority", "call_local", "reliable")
+func receive_journal(data: Dictionary) -> void:
+	journals_received += 1
+	journal.load_save(data)
+	if local_player != null:
+		hud.journal_updated()
 
 
 ## Un second pseudo vient d'entrer dans le monde (à ceux qui étaient déjà
@@ -409,6 +431,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	if edge_samples > 0:
 		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
 	hud.nickname = Session.get_nickname()
+	hud.setup_journal(journal, discoveries, func() -> bool: return had_guests, arrival)
 	hud.bases = bases
 	hud.home_base_getter = func() -> int: return home_base
 	hud.map_view.remote_players = remote_players

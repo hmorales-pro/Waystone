@@ -290,6 +290,9 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"journal": p.journal.to_network(),
 		"discoveries": save.discoveries.to_network(),
 		"had_guests": save.had_guests,
+		# Point d'arrivée du monde (protocole 15) : « vu pour la première
+		# fois à 610 m du point d'arrivée » dans le carnet à l'écran.
+		"arrival": spawn_point,
 	}
 
 
@@ -768,6 +771,40 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
 	craft_action.emit(peer_id, key, refusal)
 	return refusal
+
+
+## Le carnet de route à l'écran (jalon 8, protocole 15) : le joueur l'ouvre
+## et demande son carnet à jour (distances, compteurs : ils ne lui sont pas
+## envoyés en continu). Réponse au seul demandeur, au plus une par
+## WS.JOURNAL_REQUEST_INTERVAL.
+@rpc("any_peer", "call_local", "reliable")
+func request_journal() -> void:
+	handle_journal_request(_sender())
+
+
+## Vrai si le carnet a été envoyé (joueur connu, pas trop tôt).
+func handle_journal_request(peer_id: int) -> bool:
+	var p := get_player(peer_id)
+	if p == null or not journal_keeper.allow_request(peer_id, Time.get_ticks_msec()):
+		return false
+	game.receive_journal.rpc_id(peer_id, p.journal.to_network())
+	return true
+
+
+## La dernière piste est faite (le carnet a été ouvert) : plus de pistes pour
+## ce joueur. Purement d'affichage, rien d'autre ne change.
+@rpc("any_peer", "call_local", "reliable")
+func request_pistes_done() -> void:
+	handle_pistes_done(_sender())
+
+
+## Vrai si le joueur est connu (pistes_done mis).
+func handle_pistes_done(peer_id: int) -> bool:
+	var p := get_player(peer_id)
+	if p == null:
+		return false
+	p.journal.pistes_done = true
+	return true
 
 
 ## Rentrer : le joueur réapparaît à sa base (ou au point de départ du monde).

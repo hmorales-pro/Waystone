@@ -4,7 +4,8 @@ extends CanvasLayer
 ## debug (F3), panneau de base (E sur un totem), carte (M), sac et
 ## fabrication (Tab), annonce des nouvelles recettes possibles, compteur de
 ## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause),
-## pistes des premières minutes et notifications du carnet de route (jalon 8).
+## pistes des premières minutes, notifications du carnet de route et le
+## carnet lui-même (J) (jalon 8).
 
 signal quit_requested
 
@@ -46,6 +47,10 @@ var home_base_getter: Callable
 var base_panel: BasePanel
 var map_view: MapView
 var bag_panel: BagPanel
+## Le carnet de route à l'écran (J).
+var journal_panel: JournalPanel
+## Nombre de demandes du carnet envoyées au serveur (tests).
+var journal_requests := 0
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
 var _current_base_id := 0
 ## Annonce du biome : dernier biome relevé sous le joueur, depuis combien de
@@ -166,6 +171,10 @@ func _ready() -> void:
 	bag_panel.name = "BagPanel"
 	add_child(bag_panel)
 	bag_panel.closed.connect(_on_panel_closed)
+	journal_panel = JournalPanel.new()
+	journal_panel.name = "JournalPanel"
+	add_child(journal_panel)
+	journal_panel.closed.connect(_on_panel_closed)
 	# Les messages passent devant les panneaux : le sac, large, occupe le coin
 	# où ils s'affichent (refus d'une fabrication, nouvelle recette possible).
 	move_child(_notifications, get_child_count() - 1)
@@ -183,6 +192,14 @@ func _ready() -> void:
 	home_button.pressed.connect(func() -> void:
 		close_pause()
 		player.go_home())
+	var journal_button := Button.new()
+	journal_button.name = "JournalButton"
+	journal_button.text = "Carnet de route (%s)" % KeyLabels.of("toggle_journal")
+	%QuitButton.get_parent().add_child(journal_button)
+	%QuitButton.get_parent().move_child(journal_button, home_button.get_index())
+	journal_button.pressed.connect(func() -> void:
+		close_pause()
+		open_journal())
 
 
 ## Affiche un message quelques secondes, puis il s'efface. Revient le
@@ -474,12 +491,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_debug"):
 		debug_label.visible = not debug_label.visible
 	elif event.is_action_pressed("toggle_map") and player != null and not base_panel.visible \
-			and not pause_panel.visible and not bag_panel.visible:
+			and not pause_panel.visible and not bag_panel.visible and not journal_panel.visible:
 		set_map_visible(not map_view.visible)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("toggle_bag") and player != null and not base_panel.visible \
 			and not pause_panel.visible and not player.waiting_for_terrain:
 		open_bag() # le sac se ferme lui-même (il garde les touches tant qu'il est ouvert)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_journal") and player != null and not base_panel.visible \
+			and not pause_panel.visible and not player.waiting_for_terrain:
+		open_journal() # le carnet se ferme lui-même (il garde les touches tant qu'il est ouvert)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause") and player != null \
 			and (base_panel.visible or map_view.visible or bag_panel.visible):
@@ -500,7 +521,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and player != null and not pause_panel.visible \
 			and not base_panel.visible and not map_view.visible and not bag_panel.visible \
-			and not player.is_mouse_captured():
+			and not journal_panel.visible and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
 
@@ -511,6 +532,7 @@ func open_base_panel(base_id: int) -> void:
 		return
 	set_map_visible(false)
 	bag_panel.close_bag()
+	journal_panel.close_journal()
 	_refresh_base_panel(base_id)
 	player.set_mouse_captured(false)
 
@@ -526,8 +548,11 @@ func _home_base() -> int:
 
 
 func set_map_visible(on: bool) -> void:
+	if on:
+		journal_panel.close_journal()
 	map_view.visible = on
-	if player != null and not pause_panel.visible and not base_panel.visible and not bag_panel.visible:
+	if player != null and not pause_panel.visible and not base_panel.visible and not bag_panel.visible \
+			and not journal_panel.visible:
 		player.set_mouse_captured(not on)
 
 
@@ -535,14 +560,52 @@ func set_map_visible(on: bool) -> void:
 func open_bag() -> void:
 	if map_view.visible:
 		set_map_visible(false)
+	journal_panel.close_journal()
 	bag_panel.open_bag()
 	player.set_mouse_captured(false)
+
+
+## Le carnet de route (J) : le sac et la carte se ferment (jamais deux
+## panneaux à la fois), la souris est libérée. On demande au serveur le
+## carnet à jour (request_journal : distances et compteurs ne sont pas
+## envoyés en continu) ; si la piste du moment est « ouvre ton carnet »,
+## elle est faite (request_pistes_done, et la copie suit tout de suite).
+func open_journal() -> void:
+	if map_view.visible:
+		set_map_visible(false)
+	bag_panel.close_bag()
+	journal_panel.world_time = sky.time if sky != null else 0.0
+	journal_panel.open_journal()
+	player.set_mouse_captured(false)
+	if journal != null and sky != null:
+		var piste := Journal.next_piste(journal, DayCycle.phase(sky.time))
+		var cond: Variant = piste.get("done")
+		if cond is Dictionary and (cond as Dictionary).get("ui") == Journal.UI_JOURNAL:
+			journal.pistes_done = true
+			player.server.request_pistes_done.rpc_id(WS.SERVER_PEER_ID)
+	journal_requests += 1
+	player.server.request_journal.rpc_id(WS.SERVER_PEER_ID)
+
+
+## Copie du carnet, découvertes, « un second pseudo est venu ? » et point
+## d'arrivée, pour le carnet à l'écran (scenes/game.gd, à l'arrivée).
+func setup_journal(p_journal: Journal, p_discoveries: Discoveries, had_guests: Callable, arrival: Vector3) -> void:
+	journal = p_journal
+	journal_panel.setup(p_journal, p_discoveries, had_guests, arrival, nickname)
+
+
+## Le carnet a changé (entrée notée, carnet à jour reçu, découverte) : le
+## carnet affiché suit.
+func journal_updated() -> void:
+	if journal_panel.visible:
+		journal_panel.world_time = sky.time if sky != null else journal_panel.world_time
+		journal_panel.refresh()
 
 
 ## Un panneau se ferme : on reprend la souris si plus rien n'est ouvert.
 func _on_panel_closed() -> void:
 	if player != null and not pause_panel.visible and not map_view.visible and not base_panel.visible \
-			and not bag_panel.visible:
+			and not bag_panel.visible and not journal_panel.visible:
 		player.set_mouse_captured(true)
 
 
@@ -561,9 +624,13 @@ func _process(delta: float) -> void:
 		return
 	var waiting := player.waiting_for_terrain
 	loading.visible = waiting
-	crosshair.visible = not waiting
-	hotbar.visible = not waiting
-	_hint.text = hint_text()
+	# Le carnet ouvert couvre presque tout l'écran : barre, viseur, aide et
+	# messages (qui passeraient sur ses onglets) reviennent à sa fermeture.
+	var reading := journal_panel.visible
+	_notifications.visible = not reading
+	crosshair.visible = not waiting and not reading
+	hotbar.visible = not waiting and not reading
+	_hint.text = "" if reading else hint_text()
 	if _slot_label.visible:
 		_slot_label_time -= delta
 		_slot_label.visible = _slot_label_time > 0.0
@@ -578,7 +645,8 @@ func _process(delta: float) -> void:
 ## « Jour N · moment » et l'icône ; cachés pendant le chargement et quand
 ## l'écran F3 (même coin) est ouvert.
 func _update_day_line(waiting: bool) -> void:
-	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible
+	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible \
+		and not journal_panel.visible
 	if not top_left.visible:
 		return
 	var minute := DayCycle.total_minutes(sky.time)

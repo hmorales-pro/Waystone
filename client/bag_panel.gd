@@ -12,7 +12,8 @@ extends CenterContainer
 ## Tab ou Échap ferme.
 ##
 ## Tant que le sac est ouvert, les touches ne vont pas au jeu (il les garde
-## toutes) ; la souris est libérée par le HUD.
+## toutes, sauf J : le carnet s'ouvre à sa place) ; la souris est libérée par
+## le HUD.
 
 signal closed
 
@@ -213,6 +214,9 @@ func close_bag() -> void:
 ## carte… derrière le sac).
 func _input(event: InputEvent) -> void:
 	if not visible or interaction == null:
+		return
+	if event.is_action_pressed("toggle_journal"):
+		close_bag() # J passe au HUD, qui ouvre le carnet à la place du sac
 		return
 	var handled := event is InputEventKey
 	if event.is_action_pressed("toggle_bag") or event.is_action_pressed("pause"):

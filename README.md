@@ -84,6 +84,7 @@ Ce qui existe :
 | E (en visant un totem) | gérer la base |
 | H | retourner à sa base |
 | M | carte |
+| J | carnet de route : contrées, matières, savoir-faire, voyages (← → : onglet, ↑ ↓ : entrée) |
 | B | appeler son radeau sur l'eau visée |
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |

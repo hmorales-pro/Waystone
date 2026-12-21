@@ -22,6 +22,8 @@ var server: GameServer
 var samples_taken := 0
 ## peer_id -> RegionWatch.
 var _watches := {}
+## peer_id -> instant (ms) de la dernière réponse à request_journal.
+var _last_request := {}
 
 
 ## Relevé de la contrée d'un joueur : temps depuis le dernier relevé,
@@ -53,6 +55,16 @@ func player_joined(p: ServerPlayer) -> void:
 
 func player_left(peer_id: int) -> void:
 	_watches.erase(peer_id)
+	_last_request.erase(peer_id)
+
+
+## Vrai si le joueur `peer_id` peut recevoir son carnet maintenant (`now_ms`) :
+## au plus une fois par WS.JOURNAL_REQUEST_INTERVAL. Retient l'instant si oui.
+func allow_request(peer_id: int, now_ms: int) -> bool:
+	if _last_request.has(peer_id) and now_ms - int(_last_request[peer_id]) < int(WS.JOURNAL_REQUEST_INTERVAL * 1000.0):
+		return false
+	_last_request[peer_id] = now_ms
+	return true
 
 
 ## Joueur d'avant le carnet (sauvegarde sans « journal », avec une

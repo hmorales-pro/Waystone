@@ -65,10 +65,11 @@ static func _label_of(action: StringName) -> String:
 
 ## Nom d'une touche : celui de la touche physique dans la disposition du
 ## clavier (sans affichage, ou si le système ne le dit pas : celui de la
-## touche physique en QWERTY).
+## touche physique en QWERTY). Une action liée à une touche logique (M de la
+## carte, J du carnet : la lettre, où qu'elle soit) : cette lettre.
 static func key_name(e: InputEventKey) -> String:
-	var physical := e.physical_keycode if e.physical_keycode != KEY_NONE else e.keycode
-	var label := physical
+	var physical := e.physical_keycode
+	var label := physical if physical != KEY_NONE else e.keycode
 	# Le serveur d'affichage « headless » (tests) ne connaît pas le clavier.
 	if physical != KEY_NONE and DisplayServer.get_name() != "headless":
 		var from_layout := DisplayServer.keyboard_get_label_from_physical(physical)

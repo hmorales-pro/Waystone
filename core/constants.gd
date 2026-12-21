@@ -32,8 +32,10 @@ const WORLDGEN_VERSION := 2
 ## gardés tels quels dans les modifications envoyées aux joueurs ; 13 : règles
 ## du monde, world_info["rules"] ; 14 : carnet de route, world_info["journal"],
 ## ["discoveries"] et ["had_guests"], receive_journal_entry,
-## receive_discovery et receive_had_guests).
-const PROTOCOL_VERSION := 14
+## receive_discovery et receive_had_guests ; 15 : le carnet à l'écran,
+## request_journal et receive_journal, request_pistes_done,
+## world_info["arrival"]).
+const PROTOCOL_VERSION := 15
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -538,6 +540,24 @@ const JOURNAL_NOTIFY_GROUP := 1.0
 ## Au plus ce nombre de noms par notification du carnet : au-delà, un nouveau
 ## message (une longue suite de fabrications ne fait pas une ligne sans fin).
 const JOURNAL_NOTIFY_MAX_NAMES := 3
+## Le carnet à l'écran (J) demande au serveur le carnet à jour
+## (request_journal) : au plus une réponse par JOURNAL_REQUEST_INTERVAL (s) et
+## par joueur ; le reste du temps, les entrées arrivent une à une.
+const JOURNAL_REQUEST_INTERVAL := 1.0
+## Le carnet à l'écran : encre brun-noir du texte, gris « au crayon » des
+## pages encore vides (toujours en italique et précédées de « …… » : jamais
+## d'information par la couleur seule), encre des tampons d'étape. Le papier
+## est l'écru de la palette du Passeur (AVATAR_PALETTE « waystone:ecru »).
+const JOURNAL_INK_COLOR := Color("2c2a26")
+const JOURNAL_PENCIL_COLOR := Color("8a8378")
+const JOURNAL_STAMP_COLOR := Color("8c3b2f")
+const JOURNAL_PAPER_KEY := "waystone:ecru"
+## Le carnet occupe JOURNAL_HEIGHT_FRACTION de la hauteur de l'écran et au
+## plus JOURNAL_MAX_WIDTH px de large (rubans des onglets en plus) ; texte
+## courant de JOURNAL_BODY_FONT_SIZE px (16 au moins : lisible en 1280 × 720).
+const JOURNAL_HEIGHT_FRACTION := 0.9
+const JOURNAL_MAX_WIDTH := 1040.0
+const JOURNAL_BODY_FONT_SIZE := 17
 ## Textes à touches (« {interact} : … ») gardés remplis par KeyLabels.fill :
 ## au-delà, la mémoire est vidée (les textes du jeu sont bien moins nombreux).
 const KEY_LABELS_MAX_TEXTS := 256
