@@ -48,6 +48,7 @@ func _run() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
+	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
@@ -128,6 +129,7 @@ func _run() -> void:
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("caméras en partie : V, mur, visée en troisième personne, bras, mode photo", _test_solo_cameras)
 	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
+	await _test_async("blocs incassables : refus expliqué, rien de prédit (pierre de chemin)", _test_solo_unbreakable_block)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -756,8 +758,13 @@ func _test_block_ids() -> void:
 	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
 	for id in first.size():
 		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
-	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 22, "22 blocs")
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 27, "27 blocs")
 	check(Blocks.UNKNOWN == 21 and Blocks.DEFS[Blocks.UNKNOWN]["key"] == "unknown", "bloc inconnu : id 21 figé")
+	var stones := ["waystone_foot", "waystone_dormant", "waystone_lit", "mother_dormant", "mother_lit"]
+	for i in stones.size():
+		check(Blocks.DEFS[22 + i]["key"] == stones[i], "id %d toujours « %s » (jalon 9)" % [22 + i, stones[i]])
+	check(Blocks.WAYSTONE_FOOT == 22 and Blocks.WAYSTONE_DORMANT == 23 and Blocks.WAYSTONE_LIT == 24
+		and Blocks.MOTHER_DORMANT == 25 and Blocks.MOTHER_LIT == 26, "ids des pierres de chemin figés")
 	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
 	var keys := {}
 	var tiles := {}
@@ -780,10 +787,11 @@ func _test_block_ids() -> void:
 		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
-	# Posables : tout sauf l'air, l'eau, le totem et le bloc inconnu ; les
-	# planches en font partie.
+	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu et les
+	# pierres de chemin (posées par le serveur seul, ids après le bloc
+	# inconnu) ; les planches en font partie.
 	for id in Blocks.COUNT:
-		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM and id != Blocks.UNKNOWN
+		var expected := id != Blocks.AIR and id != Blocks.WATER and id != Blocks.TOTEM and id < Blocks.UNKNOWN
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
 	var inv := Inventory.new()
 	check(inv.add(Blocks.PLANKS, 3) == 3 and inv.add(Blocks.CLAY, 2) == 2, "planches et argile vont dans l'inventaire")
@@ -805,6 +813,98 @@ func _test_block_ids() -> void:
 	var glass_mat := lib.models[Blocks.GLASS].get_material_override(0) as StandardMaterial3D
 	check(glass_mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and Blocks.is_solid(Blocks.GLASS),
 		"verre transparent et solide")
+
+
+## Jalon 9, étape 1 : les cinq blocs des pierres de chemin (ids 22 à 26).
+## Jamais posés par un joueur, fabriqués ni générés ; incassables par un
+## réglage de leur définition (comme le bloc inconnu) ; signes peints dans
+## les deux atlas (l'état endormi / allumé se lit sans les couleurs) ;
+## habillage et rayon en réglages.
+func _test_waystone_blocks() -> void:
+	var stones: Array[int] = [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT,
+		Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+	# Incassables : le bloc inconnu et les pierres, par le réglage seul.
+	for id in Blocks.COUNT:
+		var unbreakable := id == Blocks.UNKNOWN or stones.has(id)
+		check(Blocks.is_unbreakable(id) == unbreakable, "bloc %d incassable : %s" % [id, unbreakable])
+		check(Blocks.is_breakable(id) == (Blocks.is_solid(id) and not unbreakable),
+			"bloc %d cassable si et seulement si solide et pas incassable" % id)
+	check(not Blocks.is_unbreakable(-1) and not Blocks.is_unbreakable(Blocks.COUNT) and not Blocks.is_breakable(500),
+		"id inconnu : ni incassable ni cassable (montré en bloc inconnu)")
+	for id: int in stones:
+		var key: String = Blocks.get_def(id)["key"]
+		check(Blocks.is_solid(id) and not Blocks.is_placeable(id) and not Blocks.is_unlimited(id)
+			and not Blocks.is_replaceable(id) and not Journal.is_material(id), "%s : solide, ni posable ni matière" % key)
+		check(Biomes.biome_of_resource(id) < 0, "%s : ressource d'aucun biome" % key)
+		check(Blocks.look_of(id) == Blocks.LOOK_CRAFTED, "%s : bloc fabriqué (biseau, motif net)" % key)
+		check(id < WS.BASE_BLOCK_IDS and Blocks.id_of(Blocks.text_key(id)) == id, "%s : id de base, clé texte" % key)
+		for r: Dictionary in Recipes.LIST:
+			check(r["out"] != id and not r["in"].has(id), "recette %s sans %s" % [r["key"], key])
+	# Signes : spirale éteinte endormie, spirale pleine allumée (autre forme).
+	check(Blocks.mark_of(Blocks.WAYSTONE_DORMANT) == "spiral" and Blocks.mark_of(Blocks.MOTHER_DORMANT) == "spiral"
+		and Blocks.mark_of(Blocks.WAYSTONE_LIT) == "spiral_lit" and Blocks.mark_of(Blocks.MOTHER_LIT) == "spiral_lit"
+		and Blocks.mark_of(Blocks.WAYSTONE_FOOT) == "" and Blocks.mark_of(Blocks.UNKNOWN) == "?", "signes des blocs")
+	check(BlockLibrary.STYLE_MARKS["spiral"] != BlockLibrary.STYLE_MARKS["spiral_lit"], "allumée : une autre forme")
+	for id in Blocks.COUNT:
+		var mark := Blocks.mark_of(id)
+		check(mark.is_empty() or BlockLibrary.STYLE_MARKS.has(mark), "signe connu pour le bloc %d (%s)" % [id, mark])
+		var dress := Blocks.dress_of(id)
+		check(dress.is_empty() or Blocks.DRESSES.has(dress), "habillage connu pour le bloc %d (%s)" % [id, dress])
+		var beam := Blocks.beam_of(id)
+		if not beam.is_empty():
+			check(not Blocks.light_of(id).is_empty() and beam.get("color") is Color and float(beam.get("width", 0.0)) > 0.0
+				and float(beam.get("height", 0.0)) > 0.0 and beam.get("always") is bool,
+				"rayon complet, sur un bloc qui éclaire (%d)" % id)
+	check(Blocks.mark_color(Blocks.UNKNOWN) == Blocks.get_def(Blocks.UNKNOWN)["frame"], "sans mark_color : couleur du cadre")
+	# Habillage : le haut des colonnes, pas le socle.
+	check(Blocks.dress_of(Blocks.WAYSTONE_DORMANT) == Blocks.DRESS_WAYSTONE
+		and Blocks.dress_of(Blocks.WAYSTONE_LIT) == Blocks.DRESS_WAYSTONE
+		and Blocks.dress_of(Blocks.MOTHER_DORMANT) == Blocks.DRESS_MOTHER and Blocks.dress_of(Blocks.MOTHER_LIT) == Blocks.DRESS_MOTHER
+		and Blocks.dress_of(Blocks.WAYSTONE_FOOT) == "" and Blocks.dress_of(Blocks.STONE) == "", "habillages")
+	# Un seul bloc éclaire par pierre (le haut allumé) ; rayon de nuit pour la
+	# pierre, de jour aussi pour la Mère. Code froid / chaud.
+	for id: int in [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.MOTHER_DORMANT]:
+		check(Blocks.light_of(id).is_empty() and Blocks.beam_of(id).is_empty() and not Blocks.is_emissive(id),
+			"%s : ni lumière ni rayon" % Blocks.get_def(id)["key"])
+	var stone_beam := Blocks.beam_of(Blocks.WAYSTONE_LIT)
+	var mother_beam := Blocks.beam_of(Blocks.MOTHER_LIT)
+	check(Blocks.is_emissive(Blocks.WAYSTONE_LIT) and Blocks.is_emissive(Blocks.MOTHER_LIT)
+		and Blocks.light_of(Blocks.WAYSTONE_LIT)["color"] == WS.WAYSTONE_LIGHT_COLOR
+		and Blocks.light_of(Blocks.MOTHER_LIT)["color"] == WS.MOTHER_LIGHT_COLOR, "allumées : lueur et lumière")
+	check(not stone_beam["always"] and mother_beam["always"] and mother_beam["width"] > stone_beam["width"],
+		"rayon : la Mère, plus large, se voit aussi le jour")
+	check(WS.WAYSTONE_LIGHT_COLOR.b > WS.WAYSTONE_LIGHT_COLOR.r and WS.MOTHER_LIGHT_COLOR.r > WS.MOTHER_LIGHT_COLOR.b,
+		"turquoise froid pour les pierres, or blanc chaud pour la Mère")
+	# Signes peints dans les deux atlas (le style blocs aussi : réglage
+	# générique), de leur couleur ; endormie et allumée diffèrent aussi en
+	# niveaux de gris, et par la forme (un rayon de l'allumée).
+	var d := BlockLibrary.STYLE_DESIGN_PX
+	var ray: Rect2i = BlockLibrary.STYLE_MARKS["spiral_lit"][7]
+	for midpoly: bool in [false, true]:
+		var style := "mid-poly" if midpoly else "blocs"
+		var atlas := BlockLibrary.build_atlas_image(midpoly)
+		var px := atlas.get_width() / BlockLibrary.ATLAS_TILES
+		var at := func(id: int, design: Vector2i) -> Color:
+			return atlas.get_pixelv(BlockLibrary.base_tile(id) * px + design * px / d)
+		for id: int in [Blocks.UNKNOWN, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]:
+			var first: Rect2i = BlockLibrary.STYLE_MARKS[Blocks.mark_of(id)][0]
+			check((at.call(id, first.position) as Color).is_equal_approx(Blocks.mark_color(id)),
+				"style %s : signe « %s » peint sur %s" % [style, Blocks.mark_of(id), Blocks.get_def(id)["key"]])
+		for pair: Array in [[Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT], [Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]]:
+			var differ := 0
+			for y in px:
+				for x in px:
+					var a: Color = at.call(pair[0], Vector2i(x, y) * d / px)
+					var b: Color = at.call(pair[1], Vector2i(x, y) * d / px)
+					if absf(a.get_luminance() - b.get_luminance()) > 0.1:
+						differ += 1
+			check(differ >= px, "style %s : %s et %s diffèrent en niveaux de gris (%d pixels)"
+				% [style, Blocks.get_def(pair[0])["key"], Blocks.get_def(pair[1])["key"], differ])
+			check((at.call(pair[1], ray.position) as Color).is_equal_approx(Blocks.mark_color(pair[1]))
+				and not (at.call(pair[0], ray.position) as Color).is_equal_approx(Blocks.mark_color(pair[0])),
+				"style %s : rayon sur l'allumée seulement (%s)" % [style, Blocks.get_def(pair[1])["key"]])
+		check((at.call(Blocks.WAYSTONE_FOOT, Vector2i.ZERO) as Color).is_equal_approx(Blocks.get_def(Blocks.WAYSTONE_FOOT)["frame"]),
+			"style %s : socle encadré" % style)
 
 
 func _test_midpoly_materials() -> void:
@@ -3278,8 +3378,9 @@ func _test_flight_refused() -> void:
 ## (dessus, sous-sol, arbres, charbon) n'en génère jamais. Elles sont donc
 ## toutes dans les modifications, où BlockLights les cherche.
 func _test_light_sources() -> void:
-	check(Blocks.light_sources() == ([Blocks.TOTEM, Blocks.LANTERN, Blocks.CAMPFIRE] as Array[int]),
-		"sources : totem, lanterne, feu de camp (%s)" % [Blocks.light_sources()])
+	check(Blocks.light_sources() == ([Blocks.TOTEM, Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WAYSTONE_LIT,
+		Blocks.MOTHER_LIT] as Array[int]),
+		"sources : totem, lanterne, feu de camp, pierre rallumée, Pierre-Mère embrasée (%s)" % [Blocks.light_sources()])
 	for id in Blocks.light_sources():
 		var light := Blocks.light_of(id)
 		check(light["energy"] > 0.0 and light["range"] > 0.0, "%s : énergie et portée" % Blocks.get_display_name(id))
@@ -3430,7 +3531,8 @@ func _test_recipes() -> void:
 		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
 				.is_equal_approx(Blocks.get_def(id)["frame"]):
 			framed += 1
-	check(framed == 4, "cadre peint pour la lanterne, l'établi, la pierre taillée et le bloc inconnu (%d)" % framed)
+	check(framed == 9, "cadre peint pour la lanterne, l'établi, la pierre taillée, le bloc inconnu et les 5 blocs des pierres de chemin (%d)"
+		% framed)
 	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
 	# on le reconnaît dans un mur de planches.
 	var bench_def := Blocks.get_def(Blocks.WORKBENCH)
@@ -3772,7 +3874,7 @@ func _chunk_bytes(entries: Dictionary) -> PackedByteArray:
 func _test_unknown_blocks() -> void:
 	# Le bloc inconnu : jamais posé, fabriqué, cassé ni généré.
 	var u := Blocks.UNKNOWN
-	check(u == Blocks.COUNT - 1, "bloc inconnu ajouté à la fin")
+	check(u == 21, "bloc inconnu : id 21, jamais déplacé (les blocs suivants viennent après lui)")
 	check(not Blocks.is_placeable(u) and not Blocks.is_unlimited(u) and not Blocks.is_breakable(u)
 		and not Blocks.is_replaceable(u) and Blocks.is_solid(u) and Blocks.light_of(u).is_empty()
 		and not Blocks.is_emissive(u), "bloc inconnu : solide, ni posable, ni cassable, ni remplaçable, n'éclaire pas")
@@ -4211,6 +4313,9 @@ func _test_world_save_format2() -> void:
 	var d := _read_world_json()
 	check(int(d["format_version"]) == WS.SAVE_FORMAT_VERSION and SaveData.as_read(d["blocks"]) == Blocks.name_table(),
 		"nouveau monde : format du jeu et table des blocs écrits")
+	var table := SaveData.as_read(d["blocks"]) as Dictionary
+	for id in range(Blocks.WAYSTONE_FOOT, Blocks.MOTHER_LIT + 1):
+		check(int(table.get(Blocks.text_key(id), -1)) == id, "table des blocs : %s (%d)" % [Blocks.text_key(id), id])
 	# Monde du format 1 (jalon 7) : ni table, ni format 2.
 	d.erase("blocks")
 	d["format_version"] = WS.SAVE_FORMAT_LEGACY
@@ -6287,6 +6392,45 @@ func _test_solo_unknown_block() -> void:
 	check("morceau de monde" in server.handle_place(me, pos, Blocks.STONE), "chunk verrouillé : poser refusé")
 	world.edits._locked.erase(c) # (test seulement : un vrai verrou dure toute la partie)
 	_unknown_spot = pos
+
+
+## Un bloc incassable posé (pierre de chemin) : le serveur refuse de le
+## casser et dit pourquoi, par un message tiré du nom du bloc ; rien ne
+## change (inventaire, bloc). Le client n'en prédit pas la disparition.
+func _test_solo_unbreakable_block() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var spot: Variant = _find_place_spot(world, player)
+	check(spot != null, "emplacement trouvé")
+	if spot == null:
+		return
+	var pos: Vector3i = spot
+	var natural := world.shape.block_at(pos.x, pos.y, pos.z)
+	world.apply_block_change(pos, Blocks.WAYSTONE_DORMANT) # posé comme le fera le serveur (étape 3)
+	await _frames(2)
+	var sp: ServerPlayer = server.get_player(me)
+	var before := sp.inventory.to_network()
+	var refusal := server.handle_break(me, pos)
+	check(refusal == "ne se casse pas (Pierre de chemin)", "casser : refusé, message tiré du nom du bloc (%s)" % refusal)
+	await _frames(2)
+	check(_count_notifications("Refusé : ne se casse pas (Pierre de chemin)") >= 1, "le joueur voit pourquoi")
+	check(sp.inventory.to_network() == before and world.get_block(pos) == Blocks.WAYSTONE_DORMANT,
+		"inventaire et bloc inchangés")
+	sp.inventory.add(Blocks.STONE, 1)
+	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
+	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
+	# Côté client : pas de prédiction, une explication par clic.
+	var interaction := player.interaction
+	interaction.target = pos
+	check(interaction.press_break(), "le clic part au serveur (pour l'explication)")
+	check(world.get_block(pos) == Blocks.WAYSTONE_DORMANT, "aucune prédiction locale")
+	check(not interaction.try_break(), "clic maintenu : une seule explication")
+	await _frames(2)
+	check(world.get_block(pos) == Blocks.WAYSTONE_DORMANT, "toujours là après la réponse du serveur")
+	world.apply_block_change(pos, natural) # nettoyage (test)
+	await _frames(2)
 
 
 var _raft_spot := Vector3.ZERO

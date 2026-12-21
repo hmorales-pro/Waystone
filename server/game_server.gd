@@ -569,9 +569,9 @@ func _raft_entries() -> Array:
 # --- Bases ---------------------------------------------------------------------------
 
 ## Refus d'une action sur un bloc qui méritent une explication (zones
-## protégées, totems, blocs inconnus) : les autres (trop loin…) se
-## comprennent d'eux-mêmes.
-const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu"]
+## protégées, totems, blocs inconnus, blocs incassables) : les autres (trop
+## loin…) se comprennent d'eux-mêmes.
+const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "ne se casse pas"]
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
@@ -975,6 +975,10 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			# pack qui sait le lire : on ne le casse pas.
 			var raw := world.edits.get_raw_block(pos)
 			refusal = "bloc inconnu (n° %d, %s) : gardé tel quel" % [raw, Blocks.unknown_origin(raw)]
+		elif Blocks.is_unbreakable(current):
+			# Réglage « unbreakable » (pierres de chemin, blocs d'un pack) :
+			# message tiré de la définition, jamais propre à un bloc.
+			refusal = "ne se casse pas (%s)" % Blocks.get_display_name(current)
 		elif not Blocks.is_breakable(current):
 			refusal = "rien à casser"
 		elif totem_base != null and totem_base.owner_key != p.key:

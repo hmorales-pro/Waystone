@@ -86,6 +86,15 @@ const UNKNOWN_SHOT_PITCH := -0.25
 const UNKNOWN_SHOT_MESSAGE_FRAMES := 5
 ## Où (blocs vers +X depuis la base) : sur la plage, sans buisson devant.
 const UNKNOWN_SHOT_SHIFT := 44
+## Blocs des pierres de chemin (jalon 9, 9a en mid-poly, 9b en style blocs,
+## selon --style) : au même endroit que 1o, colonnes de deux blocs (de bas en
+## haut) : deux socles, puis un socle sous chacun des hauts (pierre endormie,
+## rallumée, Pierre-Mère endormie, embrasée). Le serveur refuse de casser la
+## pierre endormie (message à l'écran).
+const WAYSTONE_BLOCK_SHOTS := ["9a_blocs_pierres", "9b_blocs_pierres_style_blocs"]
+const WAYSTONE_SHOT_COLUMNS := [[Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_FOOT],
+	[Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT], [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_LIT],
+	[Blocks.WAYSTONE_FOOT, Blocks.MOTHER_DORMANT], [Blocks.WAYSTONE_FOOT, Blocks.MOTHER_LIT]]
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -517,15 +526,28 @@ func _run() -> void:
 	if _wants(["1o_blocs_inconnus"]):
 		var yaw := player.rotation.y
 		var pitch := player.head.rotation.x
-		var ghosts := _build_unknown_blocks(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz))
+		var columns := []
+		for id: int in UNKNOWN_SHOT_IDS:
+			columns.append([id, id])
+		var ghosts := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), columns)
 		await _settle_for(["1o_blocs_inconnus"], 60)
 		server.handle_break(WS.SERVER_PEER_ID, ghosts[2])
 		await _settle_for(["1o_blocs_inconnus"], UNKNOWN_SHOT_MESSAGE_FRAMES)
 		await _shot("1o_blocs_inconnus")
-		for cell in ghosts:
-			for dy in UNKNOWN_SHOT_HEIGHT:
-				var p := cell + Vector3i(0, dy, 0)
-				_game.world.apply_block_change(p, _game.world.shape.block_at(p.x, p.y, p.z))
+		_clear_block_columns(ghosts, UNKNOWN_SHOT_HEIGHT)
+		player.rotation.y = yaw
+		player.head.rotation.x = pitch
+	# Pierres de chemin (jalon 9) : les cinq blocs, une prise par style.
+	if _wants(WAYSTONE_BLOCK_SHOTS):
+		var yaw := player.rotation.y
+		var pitch := player.head.rotation.x
+		var stones := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), WAYSTONE_SHOT_COLUMNS)
+		var shot_name: String = WAYSTONE_BLOCK_SHOTS[0 if VisualSettings.midpoly() else 1]
+		await _settle_for([shot_name], 60)
+		server.handle_break(WS.SERVER_PEER_ID, stones[1] + Vector3i.UP)
+		await _settle_for([shot_name], UNKNOWN_SHOT_MESSAGE_FRAMES)
+		await _shot(shot_name)
+		_clear_block_columns(stones, UNKNOWN_SHOT_HEIGHT)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	_place(server, player, here)
@@ -1569,24 +1591,34 @@ func _build_pattern_wall(server: GameServer, player: Player, center: Vector2i) -
 	return feet
 
 
-## Colonnes de UNKNOWN_SHOT_IDS devant `center` (vers -Z), écrites dans le
-## monde comme si on l'avait chargé d'une sauvegarde (ids inconnus gardés tels
-## quels) ; la caméra se place face à elles. Rend le pied de chaque colonne.
-func _build_unknown_blocks(player: Player, center: Vector2i) -> Array[Vector3i]:
+## Colonnes de blocs (`columns` : ids de bas en haut) devant `center` (vers
+## -Z), écrites dans le monde comme si on l'avait chargé d'une sauvegarde (ids
+## inconnus gardés tels quels) ou comme le serveur pose les pierres de chemin ;
+## la caméra se place face à elles. Rend le pied de chaque colonne.
+func _build_block_columns(player: Player, center: Vector2i, columns: Array) -> Array[Vector3i]:
 	var feet: Array[Vector3i] = []
 	var game_world: World = _game.world
 	var z := center.y - UNKNOWN_SHOT_DISTANCE
-	var x0 := center.x - UNKNOWN_SHOT_IDS.size() / 2
-	for i in UNKNOWN_SHOT_IDS.size():
+	var x0 := center.x - columns.size() / 2
+	for i in columns.size():
 		var cell := _ground_cell(game_world, Vector2i(x0 + i, z))
 		feet.append(cell)
-		for dy in UNKNOWN_SHOT_HEIGHT:
-			game_world.apply_block_change(cell + Vector3i(0, dy, 0), UNKNOWN_SHOT_IDS[i])
+		for dy in (columns[i] as Array).size():
+			game_world.apply_block_change(cell + Vector3i(0, dy, 0), columns[i][dy])
 	var ground := game_world.shape.surface_height(center.x, z)
 	_place(_game.server, player, Vector3(center.x + 0.5, ground + UNKNOWN_SHOT_EYE, center.y + 0.5))
 	player.rotation.y = 0.0 # regarde vers -Z
 	player.head.rotation.x = UNKNOWN_SHOT_PITCH
 	return feet
+
+
+## Rend au relief les `height` blocs de chaque colonne posée par
+## _build_block_columns.
+func _clear_block_columns(feet: Array[Vector3i], height: int) -> void:
+	for cell in feet:
+		for dy in height:
+			var p := cell + Vector3i(0, dy, 0)
+			_game.world.apply_block_change(p, _game.world.shape.block_at(p.x, p.y, p.z))
 
 
 ## Casse (par le serveur) les colonnes posées par _build_pattern_wall, en

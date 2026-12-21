@@ -150,12 +150,22 @@ const STYLE_GLASS_GLINT_PX := 2
 ## panneau intérieur un peu plus clair.
 const STYLE_FRAME_PX := 3
 const STYLE_FRAME_PANEL_LIGHTEN := 0.12
-## Signes peints sur les côtés d'un bloc, de la couleur de son cadre (réglage
-## « mark » de Blocks.DEFS) : « ? » (arc, crochet, flanc, retour, tige, point)
-## pour le bloc inconnu.
+## Signes peints sur les côtés d'un bloc (réglage « mark » de Blocks.DEFS,
+## couleur Blocks.mark_color), dans les deux styles (l'ancien les ramène de
+## STYLE_DESIGN_PX à TILE_PX) : « ? » (arc, crochet, flanc, retour, tige,
+## point) pour le bloc inconnu ; spirale carrée (de l'extérieur vers le
+## cœur) pour une pierre endormie ; pour une pierre allumée, la même spirale,
+## cœur plein et rayons vers le cadre : une autre forme, lisible sans les
+## couleurs.
 const STYLE_MARKS := {
 	"?": [Rect2i(11, 7, 10, 3), Rect2i(9, 9, 3, 4), Rect2i(20, 9, 3, 6),
 		Rect2i(15, 14, 6, 3), Rect2i(15, 16, 3, 4), Rect2i(15, 22, 3, 3)],
+	"spiral": [Rect2i(8, 8, 16, 2), Rect2i(22, 8, 2, 16), Rect2i(12, 22, 12, 2), Rect2i(12, 12, 2, 12),
+		Rect2i(12, 12, 8, 2), Rect2i(18, 12, 2, 6), Rect2i(16, 16, 4, 2)],
+	"spiral_lit": [Rect2i(8, 8, 16, 2), Rect2i(22, 8, 2, 16), Rect2i(12, 22, 12, 2), Rect2i(12, 12, 2, 12),
+		Rect2i(12, 12, 8, 2), Rect2i(18, 12, 2, 6), Rect2i(14, 14, 6, 4),
+		Rect2i(15, 4, 2, 4), Rect2i(15, 24, 2, 4), Rect2i(4, 15, 4, 2), Rect2i(24, 15, 4, 2),
+		Rect2i(4, 4, 3, 3), Rect2i(25, 4, 3, 3), Rect2i(4, 25, 3, 3), Rect2i(25, 25, 3, 3)],
 }
 
 
@@ -342,6 +352,7 @@ static func build_atlas_image(midpoly := false, style_tile_px := WS.STYLE_TILE_P
 			_paint_speckles(img, rng, base_tile(id), def["speckle"])
 		if def.has("frame"):
 			_paint_frame(img, base_tile(id), def["frame"])
+		_paint_mark(img, id)
 	# Côté de l'herbe : terre avec une bande d'herbe en haut.
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_paint_tile(img, rng, TILE_GRASS_SIDE, grass["color"])
@@ -390,8 +401,7 @@ static func _build_style_atlas(tile_px: int) -> Image:
 			_style_frame(img, base_tile(id), def["color"], def["frame"])
 			if def.has("top_color"):
 				_style_frame(img, top_tile(id), def["top_color"], def["frame"])
-		for r: Rect2i in STYLE_MARKS.get(def.get("mark", ""), []):
-			_fill(img, base_tile(id), r, def.get("frame", def["color"].darkened(STYLE_JOINT_DARKEN)))
+		_paint_mark(img, id)
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_style_grass_side(img, TILE_GRASS_SIDE, grass["color"], grass["top_color"])
 	var log_def := Blocks.get_def(Blocks.LOG)
@@ -691,6 +701,13 @@ static func _style_glass(img: Image, tile: Vector2i, glass: Color) -> void:
 	_fill(img, tile, Rect2i(i, i, w, l), glint)
 	_fill(img, tile, Rect2i(t - i - l, t - i - w, l, w), glint)
 	_fill(img, tile, Rect2i(t - i - w, t - i - l, w, l), glint)
+
+
+## Signe du bloc (réglage « mark ») sur sa tuile de base, dans l'un ou
+## l'autre atlas : _fill ramène la grille de dessin à la taille des tuiles.
+static func _paint_mark(img: Image, id: int) -> void:
+	for r: Rect2i in STYLE_MARKS.get(Blocks.mark_of(id), []):
+		_fill(img, base_tile(id), r, Blocks.mark_color(id))
 
 
 ## Cadre générique : bord de la couleur du cadre, panneau un peu plus clair.

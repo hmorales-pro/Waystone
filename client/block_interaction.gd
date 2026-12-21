@@ -40,9 +40,9 @@ var _held_action := HELD_NONE
 var _inventory: Inventory
 ## Changement de la barre pas encore envoyé au serveur, et délai avant l'envoi.
 var _hotbar_dirty := false
-## Dernier bloc inconnu dont on a demandé au serveur l'explication du refus
-## pendant ce clic (remis à zéro à chaque nouvel appui).
-var _explained_unknown: Variant = null
+## Dernier bloc incassable dont on a demandé au serveur l'explication du
+## refus pendant ce clic (remis à zéro à chaque nouvel appui).
+var _explained_block: Variant = null
 var _hotbar_sync_timer := 0.0
 ## Bloc tenu (case choisie) déjà envoyé au serveur (-1 : rien encore), délai
 ## avant le prochain envoi permis.
@@ -246,10 +246,10 @@ static func within_reach(eye: Vector3, pos: Vector3i) -> bool:
 	return eye.distance_to(nearest) <= WS.PLAYER_REACH
 
 
-## Nouvel appui sur « casser » : l'explication d'un bloc inconnu peut être
+## Nouvel appui sur « casser » : l'explication d'un bloc incassable peut être
 ## redemandée (l'anti-répétition ne vaut que pendant un clic maintenu).
 func press_break() -> bool:
-	_explained_unknown = null
+	_explained_block = null
 	return try_break()
 
 
@@ -261,12 +261,13 @@ func try_break() -> bool:
 	if pos.y < WS.MIN_BREAKABLE_Y:
 		return false
 	var current := _world().get_block(pos)
-	if current == Blocks.UNKNOWN:
-		# Refusé par le serveur, qui explique pourquoi (une fois par bloc,
-		# pas à chaque répétition du clic maintenu) : rien à prédire.
-		if _explained_unknown == pos:
+	if Blocks.is_unbreakable(current):
+		# Bloc incassable (bloc inconnu, pierre de chemin) : refusé par le
+		# serveur, qui explique pourquoi (une fois par bloc, pas à chaque
+		# répétition du clic maintenu) : rien à prédire.
+		if _explained_block == pos:
 			return false
-		_explained_unknown = pos
+		_explained_block = pos
 		if player.avatar != null:
 			player.avatar.stop_emote() # le serveur y met fin aussi (GameServer._end_emote)
 		player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)

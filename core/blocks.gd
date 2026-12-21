@@ -37,8 +37,17 @@ const CAMPFIRE := 20
 # Étape « sauvegardes sûres » : remplace à l'affichage un id que ce jeu ne
 # connaît pas (jamais généré, posé ni fabriqué ; ne se casse pas).
 const UNKNOWN := 21
+# Jalon 9 : pierres de chemin, posées par le serveur seul (jamais générées,
+# posées par un joueur ni fabriquées ; ne se cassent pas). Une pierre est une
+# colonne : socle gravé, puis la pierre (endormie ou rallumée). La
+# Pierre-Mère : socle 3 × 3, colonne de socles, cœur (endormi ou embrasé).
+const WAYSTONE_FOOT := 22
+const WAYSTONE_DORMANT := 23
+const WAYSTONE_LIT := 24
+const MOTHER_DORMANT := 25
+const MOTHER_LIT := 26
 
-const COUNT := 22
+const COUNT := 27
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -54,8 +63,17 @@ const COUNT := 22
 ## - light : lumière émise une fois posé {color, energy, range}
 ## - look : apparence dans le style mid-poly (une des LOOKS, LOOK_NATURAL si
 ##   absent) : relief naturel, feuillage, bloc fabriqué, verre ou liquide
-## - mark : signe peint sur ses côtés dans le style mid-poly, de la couleur du
-##   cadre (une clé de BlockLibrary.STYLE_MARKS : « ? » pour le bloc inconnu)
+## - mark : signe peint sur ses côtés (et son dessus s'il n'a pas de
+##   top_color), dans les deux styles (une clé de BlockLibrary.STYLE_MARKS :
+##   « ? » pour le bloc inconnu, spirale éteinte ou pleine pour les pierres de
+##   chemin) : un état d'un bloc ne se lit jamais par la couleur seule
+## - mark_color : couleur du signe (celle du cadre si absente)
+## - unbreakable : ne se casse pas (bloc inconnu, pierres de chemin) ; le
+##   serveur refuse en le disant (« ne se casse pas (nom) »)
+## - dress : habillage du style mid-poly autour de la colonne (une des
+##   DRESSES : menhir de la pierre de chemin, éclats de la Pierre-Mère)
+## - beam : rayon visible de loin quand il est posé {color, width, height,
+##   always} (always : visible aussi le jour)
 ## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
 ##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
 ##   anse et lueur), sinon on la prendrait pour une caisse
@@ -97,7 +115,33 @@ const DEFS := [
 	# point d'interrogation sur les côtés ; dessus à part, sans le signe, qui y
 	# serait vu à l'envers). Solide : un plancher inconnu porte toujours.
 	{"key": "unknown", "name": "Bloc inconnu", "color": Color("b9b3c9"), "top_color": Color("b9b3c9"),
-		"frame": Color("6d6680"), "mark": "?", "solid": true, "transparent": false, "look": "crafted"},
+		"frame": Color("6d6680"), "mark": "?", "solid": true, "transparent": false, "look": "crafted",
+		"unbreakable": true},
+	# Pierres de chemin (jalon 9). Socle : pierre claire encadrée.
+	{"key": "waystone_foot", "name": "Socle gravé", "color": Color("b9b4a8"), "frame": Color("75705f"),
+		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true},
+	# Endormie : ardoise, spirale éteinte (gris pâle, froid), dessus compris.
+	{"key": "waystone_dormant", "name": "Pierre de chemin", "color": Color("4d5866"), "frame": Color("2c333c"),
+		"mark": "spiral", "mark_color": Color("98a2ad"), "solid": true, "transparent": false, "look": "crafted",
+		"unbreakable": true, "dress": "waystone"},
+	# Rallumée : spirale pleine avec ses rayons, turquoise, et dessus turquoise.
+	{"key": "waystone_lit", "name": "Pierre de chemin rallumée", "color": Color("4d5866"),
+		"top_color": WS.WAYSTONE_LIGHT_COLOR, "frame": Color("2c333c"), "mark": "spiral_lit",
+		"mark_color": WS.WAYSTONE_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
+		"unbreakable": true, "dress": "waystone",
+		"light": {"color": WS.WAYSTONE_LIGHT_COLOR, "energy": 1.4, "range": 10.0},
+		"beam": {"color": WS.WAYSTONE_LIGHT_COLOR, "width": WS.BEAM_WIDTH, "height": WS.BEAM_HEIGHT, "always": false}},
+	# Pierre-Mère : cœur noir, spirale éteinte (pierre pâle).
+	{"key": "mother_dormant", "name": "Pierre-Mère", "color": Color("24262c"), "frame": Color("4a4538"),
+		"mark": "spiral", "mark_color": Color("8f8a7c"), "solid": true, "transparent": false, "look": "crafted",
+		"unbreakable": true, "dress": "mother"},
+	# Embrasée : spirale pleine et dessus or blanc ; son rayon se voit aussi le jour.
+	{"key": "mother_lit", "name": "Pierre-Mère embrasée", "color": Color("24262c"),
+		"top_color": WS.MOTHER_LIGHT_COLOR, "frame": Color("4a4538"), "mark": "spiral_lit",
+		"mark_color": WS.MOTHER_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
+		"unbreakable": true, "dress": "mother",
+		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
+		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "width": WS.MOTHER_BEAM_WIDTH, "height": WS.BEAM_HEIGHT, "always": true}},
 ]
 
 
@@ -118,6 +162,14 @@ const LOOKS: Array[String] = [LOOK_NATURAL, LOOK_FOLIAGE, LOOK_CRAFTED, LOOK_GLA
 const ICON_CUBE := "cube"
 const ICON_LANTERN := "lantern"
 const ICON_SHAPES: Array[String] = [ICON_CUBE, ICON_LANTERN]
+## Habillages du style mid-poly (clé « dress » de DEFS, jalon 9) : menhir à
+## facettes d'une pierre de chemin, éclats autour de la Pierre-Mère.
+const DRESS_WAYSTONE := "waystone"
+const DRESS_MOTHER := "mother"
+const DRESSES: Array[String] = [DRESS_WAYSTONE, DRESS_MOTHER]
+## Assombrissement du signe (« mark ») d'un bloc qui n'a ni « mark_color » ni
+## cadre.
+const MARK_DARKEN := 0.35
 
 
 static func is_valid(id: int) -> bool:
@@ -237,9 +289,11 @@ static func light_of(id: int) -> Dictionary:
 	return get_def(id).get("light", {}) if is_valid(id) else {}
 
 
-## Ids des blocs qui éclairent une fois posés (lanterne, feu de camp, totem).
-## Le relief n'en génère jamais : ce sont toujours des blocs posés par des
-## joueurs, donc des modifications (ChunkEdits), où on les cherche.
+## Ids des blocs qui éclairent une fois posés (totem, lanterne, feu de camp,
+## pierre de chemin rallumée, Pierre-Mère embrasée). Le relief n'en génère
+## jamais : ce sont toujours des blocs posés par des joueurs ou par le
+## serveur (pierres de chemin), donc des modifications (ChunkEdits), où on
+## les cherche.
 static func light_sources() -> Array[int]:
 	var out: Array[int] = []
 	for id in COUNT:
@@ -249,8 +303,8 @@ static func light_sources() -> Array[int]:
 
 
 ## Blocs que le joueur peut avoir dans l'inventaire et poser, dans l'ordre
-## d'affichage : tous sauf l'air, l'eau, le totem (illimité) et le bloc
-## inconnu.
+## d'affichage : tous sauf l'air, l'eau, le totem (illimité), le bloc
+## inconnu et les pierres de chemin (posées par le serveur seul).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
 	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE]
 
@@ -268,11 +322,39 @@ static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
 
 
-## Vrai si on peut casser ce bloc (ni l'air, ni l'eau, ni le bloc inconnu :
-## le casser effacerait son id d'origine, qu'une version plus récente ou le
-## pack absent saura de nouveau lire).
+## Vrai si le bloc ne se casse pas (réglage « unbreakable ») : le bloc
+## inconnu (le casser effacerait son id d'origine, qu'une version plus
+## récente ou le pack absent saura de nouveau lire) et les pierres de chemin
+## (elles restent à tous).
+static func is_unbreakable(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("unbreakable", false)
+
+
+## Vrai si on peut casser ce bloc (ni l'air, ni l'eau, ni un bloc incassable).
 static func is_breakable(id: int) -> bool:
-	return is_solid(id) and id != UNKNOWN
+	return is_solid(id) and not is_unbreakable(id)
+
+
+## Signe peint sur les côtés du bloc (clé de BlockLibrary.STYLE_MARKS), ""
+## s'il n'en a pas, et sa couleur (celle du cadre si « mark_color » manque).
+static func mark_of(id: int) -> String:
+	return get_def(id).get("mark", "")
+
+
+static func mark_color(id: int) -> Color:
+	var def := get_def(id)
+	return def.get("mark_color", def.get("frame", (def["color"] as Color).darkened(MARK_DARKEN)))
+
+
+## Habillage mid-poly du bloc (une des DRESSES), "" s'il n'en a pas.
+static func dress_of(id: int) -> String:
+	return get_def(id).get("dress", "") if is_valid(id) else ""
+
+
+## Rayon visible de loin du bloc posé ({color, width, height, always}), vide
+## s'il n'en a pas.
+static func beam_of(id: int) -> Dictionary:
+	return get_def(id).get("beam", {}) if is_valid(id) else {}
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

@@ -625,6 +625,20 @@ const LIGHT_REFRESH_DISTANCE := 4.0
 const DAY_LIGHT_FACTOR := 0.0
 const LIGHT_HIDE_DAYLIGHT := 0.95
 
+# --- Pierres de chemin (jalon 9) ---------------------------------------------------
+# Blocs 22 à 26 (core/blocks.gd) : socle gravé, pierre de chemin endormie et
+# rallumée, Pierre-Mère endormie et embrasée. Code froid / chaud : turquoise
+# pour les pierres, or blanc pour la Mère, ambre pour les lumières des Passeurs.
+
+## Lumière d'une pierre de chemin rallumée et de la Pierre-Mère embrasée.
+const WAYSTONE_LIGHT_COLOR := Color("9fe8d8")
+const MOTHER_LIGHT_COLOR := Color("ffe9a8")
+## Rayon visible de loin (réglage « beam » des blocs allumés, dessiné par le
+## client) : largeur et hauteur en blocs ; celui de la Mère est plus large.
+const BEAM_WIDTH := 0.6
+const MOTHER_BEAM_WIDTH := 1.4
+const BEAM_HEIGHT := 160.0
+
 # --- Carte (jalon 5) -------------------------------------------------------------
 
 ## Blocs par pixel de la carte (le monde fait WORLD_SIZE / MAP_SCALE pixels de côté).
