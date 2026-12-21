@@ -6196,7 +6196,12 @@ func _test_solo_bases() -> void:
 	check(int(player.targeted_base().get("id", 0)) == base.id, "totem visé reconnu")
 	check(_game.hud.hint_text().begins_with("E : gérer la base"), "aide : gérer la base")
 	check(server.handle_base_rename(me, base.id, "Le Port") == "", "renommer")
+	(sp.journal.entries[Journal.SAVOIR_FAIRE] as Dictionary).erase(Journal.WELCOME_GUEST)
+	check(server.handle_base_guest(me, base.id, "", true) != ""
+		and not sp.journal.has(Journal.SAVOIR_FAIRE, Journal.WELCOME_GUEST),
+		"invitation refusée : pas de « Accueillir » au carnet")
 	check(server.handle_base_guest(me, base.id, "Léa", true) == "", "inviter Léa")
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.WELCOME_GUEST), "savoir-faire : accueillir un invité")
 	await _frames(2)
 	check(_game.bases[base.id]["name"] == "Le Port" and _game.bases[base.id]["guests"] == ["Léa"],
 		"changements reçus par le client")
@@ -7466,6 +7471,35 @@ func _test_solo_journal() -> void:
 	sp.start_tracking(Time.get_ticks_msec() - 1000)
 	server._update_position(me, s + Vector3(2, 0, 0))
 	check(sp.journal.has(Journal.ETAPES, Journal.ONE_KM), "étape : un kilomètre à pied")
+	# Un kilomètre en radeau : « Long voyage », sans toucher la distance à pied.
+	check(not sp.journal.has(Journal.ETAPES, Journal.LONG_VOYAGE), "pas encore de long voyage")
+	sp.journal.stats[Journal.STAT_BY_RAFT] = WS.JOURNAL_KM - 1.0
+	foot = sp.journal.stat(Journal.STAT_ON_FOOT)
+	var from := sp.position
+	sp.position = from + Vector3(2, 0, 0)
+	keeper.moved(sp, from, true, true)
+	check(sp.journal.has(Journal.ETAPES, Journal.LONG_VOYAGE) and sp.journal.stat(Journal.STAT_ON_FOOT) == foot,
+		"étape : un kilomètre en radeau (à pied inchangé)")
+	# Le bord du monde : pas au point de départ, oui à deux blocs du bord.
+	sp.position = s
+	keeper.moved(sp, sp.position, true, false)
+	check(not sp.journal.has(Journal.ETAPES, Journal.WORLD_EDGE), "pas de bord du monde au point de départ")
+	sp.position = Vector3(WS.PLAYER_BORDER_MARGIN + 2.0, s.y, WS.WORLD_SIZE * 0.5)
+	check(WorldShape.edge_factor(floori(sp.position.x), floori(sp.position.z)) <= WS.WORLD_EDGE_FACTOR,
+		"(deux blocs du bord : facteur de bord assez bas)")
+	keeper.moved(sp, sp.position, true, false)
+	check(sp.journal.has(Journal.ETAPES, Journal.WORLD_EDGE), "étape : le bord du monde")
+	sp.position = s
+	# Une semaine : au WS.JOURNAL_WEEK_DAYS-ième jour de voyage, pas avant.
+	var today := DayCycle.day_number(server.world_time)
+	sp.journal.stats[Journal.STAT_DAYS] = float(WS.JOURNAL_WEEK_DAYS - 2)
+	sp.journal.last_day = today - 1
+	keeper.count_day(sp)
+	check(not sp.journal.has(Journal.ETAPES, Journal.ONE_WEEK), "six jours : pas encore une semaine")
+	sp.journal.last_day = today - 1
+	keeper.count_day(sp)
+	check(sp.journal.stat(Journal.STAT_DAYS) == float(WS.JOURNAL_WEEK_DAYS)
+		and sp.journal.has(Journal.ETAPES, Journal.ONE_WEEK), "étape : une semaine sur l'île")
 	player.set_physics_process(true)
 	_teleport(player, s)
 	await _frames(3)
@@ -7515,6 +7549,16 @@ func _test_solo_journal() -> void:
 	keeper.noted.disconnect(on_noted)
 	check(firsts == [false] and server.save.discoveries.by_of(Journal.MATIERES, drop_key) == sp.nickname,
 		"découvert d'abord par : inchangé (%s)" % server.save.discoveries.by_of(Journal.MATIERES, drop_key))
+	# Le tour des contrées : à la cinquième contrée terrestre, pas avant.
+	var walker := ServerPlayer.new(4324, "Marcheur", "")
+	check(WS.JOURNAL_LAND_REGIONS.size() == 5, "cinq contrées terrestres")
+	for i in 4:
+		keeper.note(walker, Journal.CONTREES, WS.JOURNAL_LAND_REGIONS[i])
+	check(not walker.journal.has_all_land_regions() and not walker.journal.has(Journal.ETAPES, Journal.ALL_REGIONS),
+		"quatre contrées : pas encore le tour")
+	keeper.note(walker, Journal.CONTREES, WS.JOURNAL_LAND_REGIONS[4])
+	check(walker.journal.has_all_land_regions() and walker.journal.has(Journal.ETAPES, Journal.ALL_REGIONS),
+		"étape : le tour des contrées")
 	var newcomer := ServerPlayer.new(4323, "Nouveau", "")
 	check(newcomer.journal.count(Journal.MATIERES) == 0
 		and Journal.next_piste(newcomer.journal, 0.4).get("key") == "waystone:piste.break", "nouveau venu : carnet vide")
