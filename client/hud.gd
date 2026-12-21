@@ -108,8 +108,9 @@ var _piste := {}
 var _piste_finishing := false
 var _piste_tween: Tween
 var _pistes_button: Button
-## Annonces « Carnet : … ✎ » affichées (faux : l'entrée est notée dans la
-## copie du carnet, l'annonce seule est sautée ; tools/screenshot.gd, pour
+## Annonces « Carnet : … ✎ » et des souvenirs rapportés affichées (faux :
+## l'entrée est notée dans la copie du carnet, le souvenir dans le profil,
+## l'annonce seule est sautée ; tools/screenshot.gd, pour
 ## garder les captures comparables d'un jalon à l'autre).
 var carnet_notices_shown := true
 ## Notification du carnet en cours (« Carnet : Tronc, Feuillage ✎ ») : on

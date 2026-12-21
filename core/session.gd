@@ -99,9 +99,12 @@ func set_option(key: String, value: Variant) -> Error:
 
 
 ## Section du profil local où « Mon Passeur » garde l'apparence choisie
-## (une clé texte par clé de WS.AVATAR_KEYS). Section [souvenirs] réservée
-## au jalon 9.
+## (une clé texte par clé de WS.AVATAR_KEYS, souvenir porté compris).
 const APPEARANCE_SECTION := "apparence"
+## Section des souvenirs rapportés (jalon 9) : une clé texte par souvenir,
+## avec le jour du monde où il a été gagné (pour l'ordre). Jamais effacée ni
+## réécrite : une clé inconnue (pack absent, version plus récente) y reste.
+const SOUVENIRS_SECTION := "souvenirs"
 
 
 ## Apparence du joueur, la même dans tous les mondes : celle du profil local
@@ -132,6 +135,34 @@ func set_appearance(a: Dictionary) -> Error:
 	for key: String in WS.AVATAR_KEYS:
 		cfg.set_value(APPEARANCE_SECTION, key, clean[key])
 	return _save_profile(cfg)
+
+
+## Souvenirs rapportés (clé texte -> jour du monde du gain), clés inconnues
+## comprises ; {} sans profil (ou profil illisible).
+func get_souvenirs() -> Dictionary:
+	var cfg := ConfigFile.new()
+	var out := {}
+	if _load_profile(cfg) == OK and cfg.has_section(SOUVENIRS_SECTION):
+		for key: String in cfg.get_section_keys(SOUVENIRS_SECTION):
+			out[key] = cfg.get_value(SOUVENIRS_SECTION, key)
+	return out
+
+
+## Ajoute au profil les souvenirs `gained` (clé -> jour) qu'il n'a pas
+## encore, d'un coup (_save_profile) ; ceux qu'il a gardent leur jour, le
+## reste du profil ne change pas. Rien n'est écrit s'il n'y a rien de neuf
+## (OK), ni si le profil existe mais ne se lit pas (il n'est jamais écrasé).
+func add_souvenirs(gained: Dictionary) -> Error:
+	var cfg := ConfigFile.new()
+	var err := _load_profile(cfg)
+	if err != OK and err != ERR_FILE_NOT_FOUND:
+		return err
+	var changed := false
+	for key: Variant in gained:
+		if key is String and Souvenirs.is_known(key) and not cfg.has_section_key(SOUVENIRS_SECTION, key):
+			cfg.set_value(SOUVENIRS_SECTION, key, maxi(int(gained[key]), 0) if gained[key] is int else 0)
+			changed = true
+	return _save_profile(cfg) if changed else OK
 
 
 ## Lit le profil dans cfg. Un profil abîmé (fichier coupé, retouché à la

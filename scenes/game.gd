@@ -192,6 +192,8 @@ func receive_world_info(info: Dictionary) -> void:
 	receive_home(int(info.get("home_base", 0)))
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
+	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
+	_check_souvenirs()
 	if not multiplayer.is_server():
 		_check_terrain(info)
 
@@ -372,7 +374,9 @@ func receive_journal_entry(category: String, key: String, entry: Dictionary) -> 
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
 		hud.journal_updated()
-		if category == Journal.FRAGMENTS:
+		if category == Journal.CONTREES:
+			_check_souvenirs()
+		elif category == Journal.FRAGMENTS:
 			hud.queue_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
 		elif category == Journal.ETAPES and key == Journal.MOTHER_LIT and entry.get(Journal.ENTRY_ABSENT) == true:
 			# Absent ce soir-là : il l'apprend à son retour, une fois (le
@@ -380,6 +384,20 @@ func receive_journal_entry(category: String, key: String, entry: Dictionary) -> 
 			var lit_day: Variant = entry.get(Journal.ENTRY_LIT_DAY)
 			hud.queue_text_card(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY),
 				MOTHER_ABSENT_TEXT % (int(lit_day) if lit_day is int or lit_day is float else Journal.entry_day(entry)))
+
+
+## Souvenirs par contrée (jalon 9) : chaque contrée terrestre de son carnet
+## donne le sien, gardé dans son profil local (Session, d'un monde à l'autre)
+## et annoncé d'un seul message (« Souvenir : gland de bois (Mon Passeur). »,
+## sauté comme les annonces du carnet : Hud.carnet_notices_shown) ; rien de
+## nouveau, ou profil illisible : rien. Le client seul : aucune règle
+## de jeu n'en dépend, le serveur ne vérifie que l'apparence (sanitize).
+func _check_souvenirs() -> void:
+	var gained := Souvenirs.missing(journal, Session.get_souvenirs())
+	if gained.is_empty() or Session.add_souvenirs(gained) != OK:
+		return
+	if hud.carnet_notices_shown:
+		hud.notify(Souvenirs.notice(gained.keys()))
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).

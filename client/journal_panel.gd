@@ -904,6 +904,9 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 			var stones := region_stone_text(key, j, waystones)
 			if not stones.is_empty():
 				_detail.add_child(_label(stones, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			var souvenir := Souvenirs.region_text(key)
+			if not souvenir.is_empty():
+				_detail.add_child(_label(souvenir, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.PIERRES:

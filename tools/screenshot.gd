@@ -26,6 +26,10 @@ const DAWN_CARD_MAX_FRAMES := 600
 ## Pseudo du joueur local pendant les captures (son allure : manteau de lin,
 ## peau claire).
 const CAPTURE_NICKNAME := "Voyageur 225"
+## Profil local des captures (Session.profile), effacé au début et à la fin :
+## les souvenirs gagnés en chemin et les options ne touchent jamais le vrai
+## profil, et les captures n'en dépendent pas.
+const CAPTURE_PROFILE := "__captures"
 ## Horizon chargé avant la carte de l'aube (_wait_horizon) : rayon et
 ## demi-hauteur (blocs) autour de l'œil, attente maximale (images).
 const HORIZON_LOAD_RADIUS := 96.0
@@ -321,6 +325,19 @@ const NIGHT_FRIEND_AT := Vector3(2.4, 0.0, 1.0)
 const NIGHT_FRIEND_YAW := 0.3
 const NIGHT_PITCH := -0.3
 const NIGHT_SHOT_TIME := 0.93
+## Souvenirs (jalon 9) : cinq Passeurs côte à côte, chacun avec le sien
+## (milieu du rang depuis le joueur, qui le regarde : à droite des branches
+## qui pendent à gauche de 8t ; rang face à lui, écart, tour vers nous) ; « Mon Passeur » avec
+## trois souvenirs rapportés, le chapeau de paille porté sur un bonnet.
+const SOUVENIR_SHOTS := ["9w_souvenirs", "9x_mon_passeur_souvenir"]
+const SOUVENIR_NAMES := ["Aya", "Bruno", "Maëlle", "Tom", "Inès"]
+const SOUVENIR_AT := Vector3(3.2, 0.0, 1.5)
+const SOUVENIR_GAP := 0.9
+const SOUVENIR_TURN := 0.2
+## Tenue de chacun (index de CUSTOM_LOOKS) : son souvenir s'y détache (gland
+## sur le prune, plume sur des cheveux roux, mousse sur l'écharpe marine…).
+const SOUVENIR_LOOK_OF := [2, 1, 0, 1, 2]
+const SOUVENIR_OWNED := [WS.SOUVENIR_ACORN, WS.SOUVENIR_STRAW_HAT, WS.SOUVENIR_SHELL_NECKLACE]
 const PASSEUR_SHOTS := ["7a_passeur_marche", "7b_passeur_nage", "7c_passeur_barre", "7d_passeur_creuse",
 	"7e_passeur_bloc_en_main", "7f_ombre_du_soir", "7g_trois_passeurs"]
 
@@ -361,6 +378,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(_out)
+	root.get_node("Session").profile = CAPTURE_PROFILE
+	_remove_capture_profile()
 	_remove_world() # captures reproductibles : on repart d'un monde neuf
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
 	# Jalon 8 : le menu principal seul (scène Control), nouveau monde : le
@@ -383,6 +402,17 @@ func _run() -> void:
 		panel.open(CUSTOM_LOOKS[1], CUSTOM_NAMES[1])
 		await _settle(APPEARANCE_PANEL_FRAMES)
 		await _shot_ui("8s_mon_passeur")
+		menu.free()
+	if _wants(["9x_mon_passeur_souvenir"]):
+		var menu: Control = load("res://scenes/main.tscn").instantiate()
+		root.add_child(menu)
+		await _settle(MENU_SETTLE_FRAMES)
+		var panel: AppearancePanel = menu.appearance_panel
+		var look: Dictionary = CUSTOM_LOOKS[2].duplicate()
+		look["souvenir"] = WS.SOUVENIR_STRAW_HAT
+		panel.open(look, CUSTOM_NAMES[2], SOUVENIR_OWNED)
+		await _settle(APPEARANCE_PANEL_FRAMES)
+		await _shot_ui("9x_mon_passeur_souvenir")
 		menu.free()
 	var session: Node = root.get_node("Session")
 	# Même Passeur d'une capture à l'autre (pseudo par défaut tiré au hasard
@@ -769,7 +799,7 @@ func _run() -> void:
 
 	if _wants(PASSEUR_SHOTS):
 		await _passeur_shots(game, land_pos)
-	if _wants(EMOTE_SHOTS):
+	if _wants(EMOTE_SHOTS + ["9w_souvenirs"]):
 		await _emote_shots(game, land_pos)
 	if _wants(CAMERA_SHOTS):
 		await _camera_shots(game, land_pos)
@@ -780,6 +810,7 @@ func _run() -> void:
 	_remove_world()
 	if _wants(["8d_vol_refuse"]):
 		await _voyage_shots(session)
+	_remove_capture_profile()
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	quit(1 if _failures > 0 else 0)
 
@@ -1038,6 +1069,26 @@ func _emote_shots(game: Node, land_pos: Vector3) -> void:
 		await _shot("8t_trois_passeurs_perso")
 		for i in 3:
 			game.receive_player_left(50 + i)
+		await _settle(2)
+		game.hud.clear_notifications()
+
+	if _wants(["9w_souvenirs"]):
+		var souvenirs: Array = WS.SOUVENIRS.values()
+		var turn := atan2(SOUVENIR_AT.z, SOUVENIR_AT.x)
+		for i in souvenirs.size():
+			var id := 60 + i
+			var look: Dictionary = CUSTOM_LOOKS[SOUVENIR_LOOK_OF[i]].duplicate()
+			look["souvenir"] = souvenirs[i]
+			var across := Vector3(-SOUVENIR_AT.z, 0.0, SOUVENIR_AT.x).normalized() * (i - 2) * SOUVENIR_GAP
+			var at := _on_ground(world, me + SOUVENIR_AT + across)
+			game.receive_player_joined({"id": id, "nickname": SOUVENIR_NAMES[i], "appearance": look,
+				"state": [id, at, PI / 2.0 - turn + (2 - i) * SOUVENIR_TURN, 0.05, Blocks.AIR]})
+		player.rotation.y = -PI / 2.0 - turn
+		await _settle(90)
+		await _shot("9w_souvenirs")
+		player.rotation.y = -PI / 2.0
+		for i in souvenirs.size():
+			game.receive_player_left(60 + i)
 		await _settle(2)
 		game.hud.clear_notifications()
 
@@ -2472,6 +2523,16 @@ func _shot_ui(shot_name: String) -> void:
 
 func _remove_world() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD))
+
+
+## Fichiers du profil des captures (CAPTURE_PROFILE) : profil et jeton.
+func _remove_capture_profile() -> void:
+	var session: Node = root.get_node("Session")
+	for base: String in [session.PROFILE_FILE, session.PLAYER_TOKEN_FILE]:
+		var path := ProjectSettings.globalize_path(session._profile_path(base))
+		for p: String in [path, path + ".tmp"]:
+			if FileAccess.file_exists(p):
+				DirAccess.remove_absolute(p)
 
 
 func _remove_dir(dir: String) -> void:

@@ -43,8 +43,10 @@ const WORLDGEN_VERSION := 2
 ## 18 : rallumer une pierre, request_offer et receive_waystone, catégories
 ## « pierres » et « fragments » du carnet ; 19 : la Pierre-Mère s'embrase,
 ## receive_mother, « mother » complet dans world_info["waystones"], avec
-## « lit_time », et l'étape « waystone:mother_lit » et son épilogue).
-const PROTOCOL_VERSION := 19
+## « lit_time », et l'étape « waystone:mother_lit » et son épilogue ; 20 :
+## souvenirs, clé « souvenir » dans l'apparence du dictionnaire de
+## request_join, de world_info["appearance"] et des entrées de joueurs).
+const PROTOCOL_VERSION := 20
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1485,9 +1487,37 @@ const AVATAR_HAIR_COLORS := {
 ## coupes.
 const AVATAR_BUILDS: Array[String] = ["waystone:fine", "waystone:moyenne", "waystone:robuste"]
 const AVATAR_HAIRCUTS: Array[String] = ["waystone:courte", "waystone:queue", "waystone:bonnet"]
+## Souvenirs (jalon 9) : une petite pièce rapportée de chaque contrée
+## terrestre (contrée -> clé du souvenir), gagnée chez le client quand la
+## contrée entre dans son carnet, gardée dans son profil local (section
+## [souvenirs], d'un monde à l'autre) ; un seul porté (clé d'apparence
+## « souvenir », SOUVENIR_NONE : aucun, jamais tiré du pseudo). Îlots, cimes
+## et large n'en donnent pas (plus tard).
+const SOUVENIR_NONE := "waystone:none"
+const SOUVENIR_ACORN := "waystone:souvenir.acorn"
+const SOUVENIR_STRAW_HAT := "waystone:souvenir.straw_hat"
+const SOUVENIR_GLOWMOSS_SPRIG := "waystone:souvenir.glowmoss_sprig"
+const SOUVENIR_GREY_FEATHER := "waystone:souvenir.grey_feather"
+const SOUVENIR_SHELL_NECKLACE := "waystone:souvenir.shell_necklace"
+const SOUVENIRS := {
+	"waystone:forest": SOUVENIR_ACORN, "waystone:plains": SOUVENIR_STRAW_HAT,
+	"waystone:marsh": SOUVENIR_GLOWMOSS_SPRIG, "waystone:mountains": SOUVENIR_GREY_FEATHER,
+	"waystone:beach": SOUVENIR_SHELL_NECKLACE,
+}
+## Mot court de chaque souvenir sur son bouton de « Mon Passeur » (le nom
+## entier, AVATAR_CHOICE_NAMES, est écrit à droite de la ligne).
+const SOUVENIR_LABELS := {
+	SOUVENIR_NONE: "Aucun", SOUVENIR_ACORN: "Gland", SOUVENIR_STRAW_HAT: "Chapeau",
+	SOUVENIR_GLOWMOSS_SPRIG: "Mousse", SOUVENIR_GREY_FEATHER: "Plume", SOUVENIR_SHELL_NECKLACE: "Collier",
+}
+## Triangles d'un souvenir porté (version détaillée seulement : au loin, il
+## est caché). Le Passeur qui le porte reste dans AVATAR_TRIANGLES_MAX.
+const SOUVENIR_TRIANGLES_MAX := 60
+## Le brin de mousse luisante brille (sans éclairer) : énergie d'émission.
+const SOUVENIR_GLOW_ENERGY := 0.6
 ## Clés du dictionnaire d'apparence (Appearance) ; chaque valeur est une clé
 ## texte d'un des choix ci-dessus.
-const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers"]
+const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers", "souvenir"]
 ## Nom français de chaque choix (clé texte -> nom), écrit à côté des pastilles
 ## de « Mon Passeur » (on ne choisit jamais par la couleur seule).
 const AVATAR_CHOICE_NAMES := {
@@ -1504,6 +1534,9 @@ const AVATAR_CHOICE_NAMES := {
 	"waystone:cheveux_roux": "Roux", "waystone:cheveux_gris": "Gris",
 	"waystone:fine": "Fine", "waystone:moyenne": "Moyenne", "waystone:robuste": "Robuste",
 	"waystone:courte": "Courte", "waystone:queue": "Queue de cheval", "waystone:bonnet": "Bonnet",
+	SOUVENIR_NONE: "Aucun", SOUVENIR_ACORN: "Gland de bois", SOUVENIR_STRAW_HAT: "Chapeau de paille",
+	SOUVENIR_GLOWMOSS_SPRIG: "Brin de mousse luisante", SOUVENIR_GREY_FEATHER: "Plume de crête",
+	SOUVENIR_SHELL_NECKLACE: "Collier de coquillages",
 }
 
 # --- Émotes (jalon 8, touche G) -----------------------------------------------------

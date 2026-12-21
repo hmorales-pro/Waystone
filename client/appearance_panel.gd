@@ -4,7 +4,10 @@ extends Control
 ## de son Passeur, la même dans tous les mondes. Personnalisation réduite :
 ## exactement les choix d'Appearance.choices_of (3 carrures, 3 coupes, 6
 ## peaux, 6 couleurs de cheveux, les 16 couleurs de la palette pour le
-## manteau, l'écharpe et le pantalon).
+## manteau, l'écharpe et le pantalon), plus le souvenir porté (jalon 9,
+## WS.SOUVENIRS) : seulement parmi ceux rapportés dans le profil (Session,
+## section [souvenirs]) ; les autres boutons sont grisés, avec la contrée
+## d'où on le rapporte au survol.
 ##
 ## - Aperçu 3D : un vrai Passeur dans un SubViewport qui a son propre monde
 ##   (lumière, environnement, sol), qui tourne lentement ; glisser pour le
@@ -14,7 +17,8 @@ extends Control
 ## - Conseil, sans blocage, si l'écharpe se voit peu sur le manteau
 ##   (Appearance.scarf_visible).
 ## - « Au hasard » (combinaisons contrastées seulement), « Allure de mon
-##   pseudo » (Appearance.from_nickname), « Annuler », « Valider ».
+##   pseudo » (Appearance.from_nickname), « Annuler », « Valider ». Ni le
+##   hasard ni le pseudo ne changent le souvenir porté.
 ##
 ## Rien n'est écrit tant que le joueur ne valide pas : alors Session
 ## l'enregistre dans son profil local (section [apparence], écriture sûre).
@@ -25,9 +29,13 @@ signal closed(validated: bool)
 
 ## Lignes : clé d'apparence, nom affiché.
 const ROWS := [["build", "Carrure"], ["haircut", "Coupe"], ["skin", "Peau"], ["hair", "Cheveux"],
-	["coat", "Manteau"], ["scarf", "Écharpe"], ["trousers", "Pantalon"]]
+	["coat", "Manteau"], ["scarf", "Écharpe"], ["trousers", "Pantalon"], ["souvenir", "Souvenir"]]
 ## Lignes dont les choix sont des mots (les autres : des pastilles de couleur).
-const WORD_ROWS := ["build", "haircut"]
+const WORD_ROWS := ["build", "haircut", "souvenir"]
+## Lignes de mots trop longs pour un bouton : mot court sur le bouton
+## (WS.SOUVENIR_LABELS), nom complet à droite comme pour les pastilles.
+const SHORT_ROWS := ["souvenir"]
+const NOT_BROUGHT_BACK := "%s — pas encore rapporté (%s)"
 const SCARF_HINT := "L'écharpe se voit peu sur ce manteau."
 ## Mise en page (px) : aperçu, pastille, épaisseur du contour du choix,
 ## largeur des noms de ligne et du choix courant, marges.
@@ -77,6 +85,8 @@ var _yaw := START_YAW
 var _dragging := false
 var _choice_names := {} # clé d'apparence -> Label
 var _choice_buttons := {} # clé d'apparence -> {choix: Button}
+## Souvenirs rapportés (clés), les seuls qu'on peut porter (avec « aucun »).
+var _owned_souvenirs: Array = []
 var _hint: Label
 var _rng := RandomNumberGenerator.new()
 
@@ -201,10 +211,13 @@ func _build_row(key: String, title: String) -> Control:
 	var buttons := {}
 	for choice: String in Appearance.choices_of(key):
 		var b := Button.new()
-		b.name = choice.replace(":", "_")
+		b.name = choice.validate_node_name()
 		b.tooltip_text = Appearance.name_of(choice)
 		b.focus_mode = Control.FOCUS_NONE
-		if key in WORD_ROWS:
+		if key in SHORT_ROWS:
+			b.text = str(WS.SOUVENIR_LABELS.get(choice, Appearance.name_of(choice)))
+			b.toggle_mode = true
+		elif key in WORD_ROWS:
 			b.text = Appearance.name_of(choice)
 			b.toggle_mode = true
 		else:
@@ -213,7 +226,7 @@ func _build_row(key: String, title: String) -> Control:
 		row.add_child(b)
 		buttons[choice] = b
 	_choice_buttons[key] = buttons
-	if key in WORD_ROWS:
+	if key in WORD_ROWS and key not in SHORT_ROWS:
 		return row
 	var spacer := Control.new()
 	spacer.custom_minimum_size.x = 8.0
@@ -227,10 +240,15 @@ func _build_row(key: String, title: String) -> Control:
 
 
 ## Ouvre le panneau sur l'apparence `a` (rendue valide), pour le pseudo
-## `p_nickname` (« Allure de mon pseudo »).
-func open(a: Dictionary, p_nickname: String) -> void:
+## `p_nickname` (« Allure de mon pseudo ») ; `owned` : souvenirs rapportés
+## (Session.get_souvenirs().keys()), un souvenir porté mais pas rapporté
+## redevient « aucun ».
+func open(a: Dictionary, p_nickname: String, owned: Array = []) -> void:
 	nickname = p_nickname
+	_owned_souvenirs = owned.duplicate()
 	appearance = Appearance.sanitize(a, nickname)
+	if not can_wear(appearance["souvenir"]):
+		appearance["souvenir"] = WS.SOUVENIR_NONE
 	_yaw = START_YAW
 	visible = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -247,24 +265,34 @@ func _close(validated: bool) -> void:
 	closed.emit(validated)
 
 
-## Change un choix (clé d'apparence, choix de choices_of) ; un choix inconnu
-## ne change rien.
+## Change un choix (clé d'apparence, choix de choices_of) ; un choix inconnu,
+## ou un souvenir pas encore rapporté, ne change rien.
 func set_choice(key: String, choice: String) -> void:
-	if not Appearance.choices_of(key).has(choice):
+	if not Appearance.choices_of(key).has(choice) or (key == "souvenir" and not can_wear(choice)):
 		return
 	appearance[key] = choice
 	_refresh()
 
 
-## « Au hasard » : une combinaison contrastée (l'écharpe se voit).
+## Vrai si le souvenir `key` peut être porté : « aucun », ou rapporté.
+func can_wear(key: String) -> bool:
+	return key == WS.SOUVENIR_NONE or _owned_souvenirs.has(key)
+
+
+## « Au hasard » : une combinaison contrastée (l'écharpe se voit), le même
+## souvenir.
 func randomize_look() -> void:
-	appearance = Appearance.random_contrasted(_rng)
-	_refresh()
+	_keep_souvenir(Appearance.random_contrasted(_rng))
 
 
-## « Allure de mon pseudo » : l'apparence tirée du pseudo.
+## « Allure de mon pseudo » : l'apparence tirée du pseudo, le même souvenir.
 func use_nickname_look() -> void:
-	appearance = Appearance.from_nickname(nickname)
+	_keep_souvenir(Appearance.from_nickname(nickname))
+
+
+func _keep_souvenir(a: Dictionary) -> void:
+	a["souvenir"] = appearance.get("souvenir", WS.SOUVENIR_NONE)
+	appearance = a
 	_refresh()
 
 
@@ -285,8 +313,8 @@ func hint_text() -> String:
 	return _hint.text
 
 
-## Nom du choix courant écrit à droite de la ligne `key` ("" : ligne de mots,
-## sans nom à droite).
+## Nom du choix courant écrit à droite de la ligne `key` ("" : ligne de mots
+## courts, sans nom à droite).
 func choice_text(key: String) -> String:
 	var l: Label = _choice_names.get(key)
 	return l.text if l != null else ""
@@ -309,6 +337,10 @@ func _refresh() -> void:
 
 
 func _style_choice(key: String, choice: String, b: Button, selected: bool) -> void:
+	if key == "souvenir":
+		b.disabled = not can_wear(choice)
+		b.tooltip_text = Appearance.name_of(choice) if can_wear(choice) else NOT_BROUGHT_BACK % [
+			Appearance.name_of(choice), CarnetContent.name_of(Journal.CONTREES, Souvenirs.region_of(choice))]
 	if key in WORD_ROWS:
 		b.set_pressed_no_signal(selected)
 		return

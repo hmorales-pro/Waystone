@@ -14,11 +14,18 @@ extends RefCounted
 ## tronc et tour de cou, tête et cheveux ; la version simplifiée n'a pas les
 ## pans de l'écharpe (pièces vides, masquées par Passeur).
 ##
+## Le souvenir porté (jalon 9, clé d'apparence « souvenir ») est fusionné
+## dans le maillage de son pivot (tête : chapeau, plume ; tronc : gland,
+## brin de mousse, collier), de près seulement : au loin, il est caché. Le
+## brin de mousse luisante brille : une seconde surface du tronc, avec son
+## propre matériau (chaque surface porte le sien, set_surface_materials).
+##
 ## Les maillages sont gardés par apparence tant qu'un Passeur l'utilise
 ## (retain / release) : un joueur parti ne laisse rien derrière lui.
 ##
 ## Conventions : unité = bloc, pieds à y = 0, avant vers -Z (comme le joueur),
-## couleurs dans les sommets (sRGB), un seul matériau partagé.
+## couleurs dans les sommets (sRGB), un seul matériau partagé (material(),
+## porté par chaque surface ; seul le brin de mousse a le sien).
 
 # --- Carrures neutres (WS.AVATAR_BUILDS) : largeur du tronc et des épaules,
 # épaisseur des membres. La taille ne change pas (collisions identiques).
@@ -95,6 +102,59 @@ const LOW_SHADE := 0.2
 const CUFF_SHADE := 0.25
 ## Le bonnet reprend la couleur de l'écharpe, un peu plus sombre.
 const BONNET_SHADE := 0.15
+
+# --- Souvenirs (jalon 9) : pièces fusionnées dans la tête ou le tronc, de près.
+## Côtés des pièces tournées des souvenirs (chapeau, gland).
+const SOUVENIR_SIDES := 8
+## Chapeau de paille (repère de la tête) : anneaux [y, demi-axes x et z] du
+## dessous du bord (contre la calotte), du bord, du dessus du bord, du haut de
+## la calotte (fermée) ; assez large pour couvrir les cheveux entre ses pans.
+## Il remplace le bonnet à l'écran (cheveux courts dessous).
+const HAT_RINGS := [[0.215, 0.15, 0.16], [0.2, 0.26, 0.27], [0.228, 0.155, 0.165], [0.35, 0.13, 0.14]]
+const STRAW_COLOR := Color("dcbc68")
+## Plume de crête (repère de la tête) : pied dans les cheveux, au-dessus de
+## l'oreille droite, direction (vers le haut, le dehors, un peu l'arrière),
+## face tournée de biais (vue de face comme de côté) ; anneaux [distance
+## depuis le pied, demi-largeur, demi-épaisseur] (4 pans : une plume plate),
+## couleurs du tuyau à la pointe sombre.
+const FEATHER_AT := Vector3(0.12, 0.19, 0.03)
+const FEATHER_DIR := Vector3(0.45, 1.0, 0.25)
+const FEATHER_FACE := Vector3(1.0, 0.0, -1.0)
+const FEATHER_RINGS := [[0.0, 0.004, 0.004], [0.045, 0.022, 0.004], [0.12, 0.028, 0.004], [0.2, 0.012, 0.003],
+	[0.235, 0.0, 0.0]]
+const FEATHER_COLORS: Array[Color] = [Color("6e6a64"), Color("a3a6a8"), Color("c4c6c7"), Color("8d9093"),
+	Color("3c3d40")]
+## Gland de bois (repère du tronc) : pendu à la bandoulière de la sacoche,
+## sur la poitrine ; anneaux [y, rayon] de la noix (de la pointe à la
+## cupule) et de la cupule (fermée dessous), inclinaison (rad, autour de Z).
+const ACORN_AT := Vector3(-0.06, 0.232, -0.158)
+const ACORN_TILT := 0.25
+const ACORN_NUT := [[-0.05, 0.0], [-0.03, 0.025], [-0.006, 0.026]]
+const ACORN_CAP := [[-0.01, 0.031], [0.008, 0.028], [0.018, 0.0]]
+const ACORN_COLOR := Color("c98f4a")
+const ACORN_CAP_COLOR := Color("5a3d24")
+## Brin de mousse luisante (repère du tronc), épinglé à l'écharpe, devant à
+## droite : feuilles (direction, longueur) en losanges plats ; couleur (et
+## lueur : le même vert, émis, WS.SOUVENIR_GLOW_ENERGY).
+const SPRIG_AT := Vector3(0.07, 0.43, -0.098)
+const SPRIG_LEAVES := [[Vector3(-0.5, 1.0, -0.15), 0.05], [Vector3(0.05, 1.0, -0.2), 0.058],
+	[Vector3(0.6, 0.9, -0.15), 0.048], [Vector3(0.2, -0.6, -0.4), 0.036]]
+const SPRIG_WIDTH := 0.01
+const SPRIG_COLOR := Color("5fd6ae")
+## Collier de coquillages (repère du tronc) : cordon posé sur le manteau,
+## des épaules (sous l'écharpe) au creux de la poitrine ; demi-largeur (avant
+## carrure), hauteurs du creux et des bouts, écart au manteau, épaisseur ;
+## coquillages (part du cordon où chacun pend, taille), couleurs.
+const NECKLACE_HALF := 0.1
+const NECKLACE_LOW := 0.33
+const NECKLACE_HIGH := 0.43
+const NECKLACE_GAP := 0.009
+const NECKLACE_POINTS := 7
+const NECKLACE_CORD := 0.006
+const NECKLACE_SHELLS: Array[float] = [-0.66, -0.33, 0.0, 0.33, 0.66]
+const SHELL_SIZE := Vector2(0.018, 0.02)
+const CORD_COLOR := Color("4a3324")
+const SHELL_COLORS: Array[Color] = [Color("f1e6d0"), Color("e8b8a8"), Color("f6efe4")]
 
 ## Pièces accrochées à chaque pivot (pivot -> maillages), dans l'ordre de
 ## construction de Passeur. Les pans de l'écharpe : "tail_<pan>_<segment>".
@@ -174,6 +234,7 @@ static var _users := {}
 static var _held_cache := {}
 static var _material: StandardMaterial3D
 static var _glow_material: StandardMaterial3D
+static var _souvenir_glow_material: StandardMaterial3D
 
 
 ## Position de chaque pivot par rapport à son parent (voir Passeur).
@@ -430,6 +491,27 @@ static func held_mesh(id: int) -> ArrayMesh:
 	return _held_cache[id]
 
 
+## Matériau des souvenirs qui brillent sans éclairer (brin de mousse
+## luisante) : celui du Passeur, plus une lueur verte.
+static func souvenir_glow_material() -> StandardMaterial3D:
+	if _souvenir_glow_material == null:
+		_souvenir_glow_material = _make_material(false)
+		_souvenir_glow_material.emission_enabled = true
+		_souvenir_glow_material.emission = SPRIG_COLOR
+		_souvenir_glow_material.emission_energy_multiplier = WS.SOUVENIR_GLOW_ENERGY
+	return _souvenir_glow_material
+
+
+## Chaque surface sans matériau des pièces `parts` prend celui du Passeur
+## (material) ; celles qui ont le leur (lueur d'un souvenir) le gardent.
+static func set_surface_materials(parts: Dictionary) -> void:
+	for part: String in parts:
+		var mesh: ArrayMesh = parts[part]
+		for i in mesh.get_surface_count():
+			if mesh.surface_get_material(i) == null:
+				mesh.surface_set_material(i, material())
+
+
 static func _make_material(glow: bool) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
@@ -458,6 +540,8 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	var limb_sides := SIDES_LIMB[lod]
 	var hand_sides := SIDES_HAND[lod]
 	var coat: Color = c["coat"]
+	# Souvenir porté (de près seulement : au loin, il ne se lit plus).
+	var souvenir: String = WS.SOUVENIR_NONE if far else str(a.get("souvenir", WS.SOUVENIR_NONE))
 	var out := {}
 
 	# Bassin : pans du manteau (évasés, ourlet replié vers les jambes), ceinture.
@@ -507,7 +591,19 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	if not far:
 		_box(st, Vector3(0.0, 0.425, 0.125), Vector3(0.09, 0.07, 0.05), scarf_color, scarf_color.darkened(0.08),
 			scarf_color.darkened(0.2))
+	# Souvenirs du tronc : gland à la bandoulière, collier sur le manteau.
+	match souvenir:
+		WS.SOUVENIR_ACORN:
+			_acorn(st, w)
+		WS.SOUVENIR_SHELL_NECKLACE:
+			_necklace(st, torso, w)
 	out["torso"] = st.commit()
+	if souvenir == WS.SOUVENIR_GLOWMOSS_SPRIG:
+		# Le brin brille : une seconde surface, avec sa lueur.
+		var glow := _begin()
+		_sprig(glow, w)
+		glow.commit(out["torso"])
+		(out["torso"] as ArrayMesh).surface_set_material(1, souvenir_glow_material())
 	# Pans de l'écharpe : de près seulement (au loin, ils ne se lisent plus).
 	for s in SCARF_SEGMENTS:
 		if far:
@@ -538,7 +634,10 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 
 	# Cheveux ou bonnet (même pivot que la tête : même maillage).
 	var hair: Color = c["hair"]
-	match str(a.get("haircut", "")):
+	var haircut := str(a.get("haircut", ""))
+	if souvenir == WS.SOUVENIR_STRAW_HAT and haircut == "waystone:bonnet":
+		haircut = "waystone:courte" # le chapeau remplace le bonnet à l'écran
+	match haircut:
 		"waystone:bonnet":
 			var knit := scarf_color.darkened(BONNET_SHADE)
 			var cap: Array = [
@@ -554,7 +653,7 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 			if far:
 				cap = [cap[0], cap[2], cap[4]]
 			_lathe(st, cap, body_sides, _shades(hair, cap.size(), LOW_SHADE), false, true)
-			if str(a.get("haircut", "")) == "waystone:queue":
+			if haircut == "waystone:queue":
 				# Queue courte et ronde, nouée bas sur la nuque et qui tombe
 				# contre elle : de profil, rien ne dépasse au-dessus du crâne.
 				var tail := Transform3D(Basis(Vector3.RIGHT, PONYTAIL_TILT), PONYTAIL_AT)
@@ -563,6 +662,12 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 				if far:
 					tail_rings = [tail_rings[0], tail_rings[2], tail_rings[3]]
 				_lathe(st, tail_rings, hand_sides, _shades(hair, tail_rings.size(), LOW_SHADE), false, true, tail)
+	# Souvenirs de la tête : chapeau de paille, plume de crête.
+	match souvenir:
+		WS.SOUVENIR_STRAW_HAT:
+			_straw_hat(st)
+		WS.SOUVENIR_GREY_FEATHER:
+			_feather(st)
 	out["head"] = st.commit()
 
 	# Bras : manche du manteau, épaule arrondie.
@@ -629,7 +734,124 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	_box(st, Vector3(0.0, -OAR_OUTBOARD + OAR_BLADE.y * 0.5, 0.0), OAR_BLADE, OAR_COLOR,
 		OAR_COLOR.darkened(0.05), OAR_COLOR.darkened(0.2))
 	out["oar"] = st.commit()
+	set_surface_materials(out)
 	return out
+
+
+# --- Souvenirs (jalon 9) -----------------------------------------------------
+
+## Chapeau de paille (HAT_RINGS) : dessous du bord, bord, dessus, calotte
+## fermée ; plus clair en haut, ombré sous le bord.
+static func _straw_hat(st: SurfaceTool) -> void:
+	var rings: Array = []
+	for r: Array in HAT_RINGS:
+		rings.append(_ring(r[0], r[1], r[2]))
+	var colors: Array = [STRAW_COLOR.darkened(0.3), STRAW_COLOR.darkened(0.08), STRAW_COLOR.darkened(0.15),
+		STRAW_COLOR.lightened(0.06)]
+	_lathe(st, rings, SOUVENIR_SIDES, colors, false, true, Transform3D.IDENTITY, PI / SOUVENIR_SIDES)
+
+
+## Plume de crête (FEATHER_RINGS), plantée dans les cheveux : une plume
+## plate (4 pans), face vers le dehors.
+static func _feather(st: SurfaceTool) -> void:
+	var rings: Array = []
+	for r: Array in FEATHER_RINGS:
+		rings.append(_ring(r[0], r[1], r[2]))
+	_lathe(st, rings, 4, Array(FEATHER_COLORS), true, false, _y_along(FEATHER_DIR, FEATHER_FACE, FEATHER_AT))
+
+
+## Gland de bois (ACORN_NUT, ACORN_CAP) pendu à la bandoulière, sur la
+## poitrine (carrure `w`).
+static func _acorn(st: SurfaceTool, w: float) -> void:
+	var xf := Transform3D(Basis(Vector3.BACK, ACORN_TILT), ACORN_AT * Vector3(w, 1.0, 1.0))
+	var nut: Array = []
+	for r: Array in ACORN_NUT:
+		nut.append(_ring(r[0], r[1], r[1]))
+	_lathe(st, nut, SOUVENIR_SIDES, [ACORN_COLOR.darkened(0.25), ACORN_COLOR, ACORN_COLOR.lightened(0.08)],
+		false, false, xf)
+	var cap: Array = []
+	for r: Array in ACORN_CAP:
+		cap.append(_ring(r[0], r[1], r[1]))
+	_lathe(st, cap, SOUVENIR_SIDES, [ACORN_CAP_COLOR.darkened(0.2), ACORN_CAP_COLOR, ACORN_CAP_COLOR.lightened(0.1)],
+		true, false, xf)
+
+
+## Brin de mousse luisante (SPRIG_LEAVES) épinglé à l'écharpe : des
+## feuilles en losanges plats (4 pans), sur leur propre surface (lueur).
+static func _sprig(st: SurfaceTool, w: float) -> void:
+	var at := SPRIG_AT * Vector3(w, 1.0, 1.0)
+	for leaf: Array in SPRIG_LEAVES:
+		var length: float = leaf[1]
+		var rings: Array = [_ring(0.0, 0.0, 0.0), _ring(length * 0.45, SPRIG_WIDTH, SPRIG_WIDTH * 0.25),
+			_ring(length, 0.0, 0.0)]
+		_lathe(st, rings, 4, [SPRIG_COLOR.darkened(0.35), SPRIG_COLOR, SPRIG_COLOR.lightened(0.15)], false, false,
+			_y_along(leaf[0], Vector3.FORWARD, at))
+
+
+## Collier de coquillages : un cordon de NECKLACE_POINTS points posé sur le
+## manteau (anneaux `torso` du tronc, carrure `w`), en creux sur la
+## poitrine ; les coquillages (NECKLACE_SHELLS) y pendent, petites
+## pyramides tournées vers le dehors.
+static func _necklace(st: SurfaceTool, torso: Array, w: float) -> void:
+	var points: Array[Vector3] = []
+	for i in NECKLACE_POINTS:
+		var u := lerpf(-1.0, 1.0, float(i) / (NECKLACE_POINTS - 1))
+		points.append(_necklace_point(torso, w, u))
+	for i in points.size() - 1:
+		# Cordon : un ruban étroit, face vers le dehors.
+		var a := points[i]
+		var b := points[i + 1]
+		var side := Vector3.UP * NECKLACE_CORD
+		var c := Vector3(0.0, (a.y + b.y) * 0.5, 0.0)
+		_tri_out(st, a - side, b - side, b + side, CORD_COLOR, c)
+		_tri_out(st, a - side, b + side, a + side, CORD_COLOR, c)
+	for k in NECKLACE_SHELLS.size():
+		var hinge := _necklace_point(torso, w, NECKLACE_SHELLS[k])
+		var out := Vector3(hinge.x, 0.0, hinge.z).normalized()
+		var across := Vector3.UP.cross(out).normalized() * SHELL_SIZE.x * 0.5
+		var low := hinge + Vector3.DOWN * SHELL_SIZE.y
+		var mid := hinge + Vector3.DOWN * SHELL_SIZE.y * 0.6
+		var apex := mid + out * SHELL_SIZE.x * 0.35
+		var col: Color = SHELL_COLORS[k % SHELL_COLORS.size()]
+		var c := Vector3(0.0, mid.y, 0.0)
+		_tri_out(st, hinge, mid + across, apex, col, c)
+		_tri_out(st, mid + across, low, apex, col.darkened(0.08), c)
+		_tri_out(st, low, mid - across, apex, col.darkened(0.12), c)
+		_tri_out(st, mid - across, hinge, apex, col.lightened(0.04), c)
+
+
+## Point du cordon du collier, de -1 (épaule gauche) à 1 (épaule droite) :
+## sur le manteau (anneaux `torso`, interpolés à sa hauteur), écarté de
+## NECKLACE_GAP, plus bas au milieu (NECKLACE_LOW) qu'aux bouts.
+static func _necklace_point(torso: Array, w: float, u: float) -> Vector3:
+	var y := lerpf(NECKLACE_LOW, NECKLACE_HIGH, u * u)
+	var r := _surface_at(torso, y)
+	var x := u * NECKLACE_HALF * w
+	var along := clampf(x / r.x, -1.0, 1.0)
+	var z := -r.y * sqrt(1.0 - along * along)
+	var out := Vector3(x / r.x / r.x, 0.0, z / r.y / r.y).normalized() # normale de l'ellipse
+	return Vector3(x, y, z) + out * NECKLACE_GAP
+
+
+## Demi-axes (x, z) d'une pièce tournée (anneaux du bas vers le haut) à la
+## hauteur `y`, interpolés entre ses deux anneaux voisins.
+static func _surface_at(rings: Array, y: float) -> Vector2:
+	for i in rings.size() - 1:
+		var lo: PackedFloat32Array = rings[i]
+		var hi: PackedFloat32Array = rings[i + 1]
+		if y <= hi[0] or i == rings.size() - 2:
+			var t := clampf(inverse_lerp(lo[0], hi[0], y), 0.0, 1.0)
+			return Vector2(lerpf(lo[1], hi[1], t), lerpf(lo[2], hi[2], t))
+	return Vector2.ZERO
+
+
+## Repère d'une pièce tournée dont l'axe (+Y) suit `dir`, posée en
+## `origin` ; son épaisseur (z de l'anneau) va vers `thickness_dir` (rendu
+## perpendiculaire à l'axe), sa largeur (x) en travers.
+static func _y_along(dir: Vector3, thickness_dir: Vector3, origin: Vector3) -> Transform3D:
+	var y := dir.normalized()
+	var x := y.cross(thickness_dir).normalized()
+	return Transform3D(Basis(x, y, x.cross(y)), origin)
 
 
 static func _begin() -> SurfaceTool:

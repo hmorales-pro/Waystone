@@ -179,8 +179,9 @@ func _build() -> void:
 	for joint: String in PasseurMesh.LAYOUT:
 		for part: String in PasseurMesh.LAYOUT[joint]:
 			var mi := MeshInstance3D.new()
+			# Matériaux portés par les surfaces (PasseurMesh.set_surface_materials) :
+			# le brin de mousse luisante a le sien.
 			mi.name = part
-			mi.material_override = PasseurMesh.material()
 			_pivots[joint].add_child(mi)
 			_parts.append([mi, part])
 	_held = MeshInstance3D.new()

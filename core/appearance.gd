@@ -11,7 +11,10 @@ extends RefCounted
 ##   haircut  : coupe, dans WS.AVATAR_HAIRCUTS ;
 ##   skin     : teinte de peau, clé de WS.AVATAR_SKIN_TONES ;
 ##   hair     : couleur des cheveux, clé de WS.AVATAR_HAIR_COLORS ;
-##   coat, scarf, trousers : couleurs, clés de la palette WS.AVATAR_PALETTE.
+##   coat, scarf, trousers : couleurs, clés de la palette WS.AVATAR_PALETTE ;
+##   souvenir : souvenir porté (jalon 9), WS.SOUVENIR_NONE ou une valeur de
+##   WS.SOUVENIRS ; jamais tiré du pseudo (on le rapporte d'une contrée,
+##   Souvenirs) ; le serveur vérifie seulement que c'est un choix connu.
 ##
 ## Tant que le joueur n'a rien choisi (« Mon Passeur », menu principal),
 ## l'apparence est une fonction pure du pseudo (from_nickname), comme la
@@ -50,6 +53,7 @@ static func from_nickname(nickname: String) -> Dictionary:
 		"coat": coat,
 		"scarf": scarf,
 		"trousers": trousers_choices[_pick(key, _SALT_TROUSERS, trousers_choices.size())],
+		"souvenir": WS.SOUVENIR_NONE,
 	}
 
 
@@ -111,6 +115,8 @@ static func choices_of(key: String) -> Array:
 			return WS.AVATAR_HAIR_COLORS.keys()
 		"coat", "scarf", "trousers":
 			return WS.AVATAR_PALETTE.keys()
+		"souvenir":
+			return [WS.SOUVENIR_NONE] + WS.SOUVENIRS.values()
 	return []
 
 
@@ -122,10 +128,14 @@ static func name_of(choice: String) -> String:
 
 ## Apparence tirée au hasard parmi tous les choix (choices_of), avec une
 ## écharpe qui se détache du manteau (contrasts) et un pantalon d'une autre
-## couleur que l'un et l'autre (« Au hasard » de Mon Passeur).
+## couleur que l'un et l'autre (« Au hasard » de Mon Passeur). Le souvenir
+## n'est pas tiré (aucun) : on ne porte que ce qu'on a rapporté.
 static func random_contrasted(rng: RandomNumberGenerator) -> Dictionary:
 	var out := {}
 	for key: String in WS.AVATAR_KEYS:
+		if key == "souvenir":
+			out[key] = WS.SOUVENIR_NONE
+			continue
 		var choices := choices_of(key)
 		out[key] = choices[rng.randi_range(0, choices.size() - 1)]
 	var palette: Array = choices_of("coat")

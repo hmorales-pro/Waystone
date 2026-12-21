@@ -78,12 +78,13 @@ func _ready() -> void:
 
 
 ## « Mon Passeur… » : le panneau s'ouvre sur l'apparence du profil (ou
-## l'allure du pseudo saisi, s'il n'y en a pas encore).
+## l'allure du pseudo saisi, s'il n'y en a pas encore), avec les souvenirs
+## rapportés du profil.
 func open_appearance() -> void:
 	var typed := Nickname.normalize(nickname_edit.text)
 	var nick := typed if not typed.is_empty() else Session.get_nickname()
 	var a := Session.get_appearance() if Session.has_appearance() else Appearance.from_nickname(nick)
-	appearance_panel.open(a, nick)
+	appearance_panel.open(a, nick, Session.get_souvenirs().keys())
 
 
 func _world_name() -> String:

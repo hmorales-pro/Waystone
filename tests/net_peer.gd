@@ -31,7 +31,9 @@ extends SceneTree
 ## apprend qu'un invité est venu (receive_had_guests) ; après
 ## reconnexion, le client retrouve son carnet. Mon Passeur : chacun a choisi
 ## son apparence dans son profil ; l'hôte voit celle du client (vérifiée par
-## le serveur) et le client celle de l'hôte. Émotes : le client salue, l'hôte
+## le serveur), souvenir porté compris (collier de coquillages, rapporté
+## dans le profil du client), et le client celle de l'hôte ; chaque contrée
+## terrestre notée dans le carnet du client lui a donné son souvenir. Émotes : le client salue, l'hôte
 ## voit la salutation relayée une seule fois ; une émote inconnue envoyée par
 ## le client n'est jamais relayée. Pierres de chemin : l'hôte donne au client
 ## l'offrande de la pierre endormie la plus proche du départ et se place en
@@ -79,9 +81,11 @@ const UNKNOWN_OFFSET := Vector3i(-6, 30, -6)
 
 ## Apparences choisies dans « Mon Passeur » (profils test_hote, test_client).
 const HOST_LOOK := {"build": "waystone:robuste", "haircut": "waystone:courte", "skin": "waystone:peau_brune",
-	"hair": "waystone:cheveux_gris", "coat": "waystone:rouille", "scarf": "waystone:ciel", "trousers": "waystone:noisette"}
+	"hair": "waystone:cheveux_gris", "coat": "waystone:rouille", "scarf": "waystone:ciel", "trousers": "waystone:noisette",
+	"souvenir": WS.SOUVENIR_NONE}
 const CLIENT_LOOK := {"build": "waystone:fine", "haircut": "waystone:bonnet", "skin": "waystone:peau_claire",
-	"hair": "waystone:cheveux_roux", "coat": "waystone:sapin", "scarf": "waystone:paille", "trousers": "waystone:ecru"}
+	"hair": "waystone:cheveux_roux", "coat": "waystone:sapin", "scarf": "waystone:paille", "trousers": "waystone:ecru",
+	"souvenir": WS.SOUVENIR_SHELL_NECKLACE}
 ## Où se place l'hôte, témoin du rallumage : à mi-chemin entre la distance
 ## où l'on trouve une pierre et celle où l'on en est témoin.
 const WITNESS_OFFSET := (WS.WAYSTONE_FOUND_DISTANCE + WS.WAYSTONE_WITNESS_DISTANCE) / 2.0
@@ -185,9 +189,14 @@ static func client_target(shape: WorldShape) -> Vector3i:
 
 func _run() -> void:
 	_session = root.get_node("Session")
+	# Profil repris de zéro (souvenirs des essais précédents) ; le jeton reste.
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(_session._profile_path(_session.PROFILE_FILE)))
 	_session.set_nickname(HOST_NICK if _role == "host" else CLIENT_NICK)
 	if _session.set_appearance(HOST_LOOK if _role == "host" else CLIENT_LOOK) != OK:
 		return _fail("apparence non enregistrée dans le profil")
+	if _role == "client" and (_session.add_souvenirs({WS.SOUVENIR_SHELL_NECKLACE: 1}) != OK
+			or not _session.get_souvenirs().has(WS.SOUVENIR_SHELL_NECKLACE)):
+		return _fail("souvenir non enregistré dans le profil")
 	if _role == "host":
 		await _run_host()
 	elif _role == "client":
@@ -294,6 +303,9 @@ func _run_host() -> void:
 	if _game.server.players[client_id].appearance != CLIENT_LOOK or avatar.avatar.appearance != CLIENT_LOOK:
 		return _fail("apparence du client mal reçue : %s" % [avatar.avatar.appearance])
 	_log("l'hôte voit le client avec l'apparence qu'il a choisie")
+	if avatar.avatar.appearance["souvenir"] != WS.SOUVENIR_SHELL_NECKLACE:
+		return _fail("l'hôte ne voit pas le souvenir du client")
+	_log("l'hôte voit le souvenir du profil test_client (collier de coquillages)")
 	# Émotes : le client a salué ; reçu une fois, et rien d'inconnu.
 	t0 = Time.get_ticks_msec()
 	while int(avatar.emote_counts.get(WAVE, 0)) < 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -573,6 +585,12 @@ func _run_client() -> void:
 	if player.appearance != CLIENT_LOOK or player.avatar.appearance != CLIENT_LOOK:
 		return _fail("apparence du client renvoyée par le serveur : %s" % [player.appearance])
 	_log("le client voit l'hôte avec l'apparence qu'il a choisie, et la sienne lui revient")
+	# Souvenirs : chaque contrée terrestre de son carnet lui a donné le sien
+	# (gardé dans son profil, d'un monde à l'autre).
+	var missing := Souvenirs.missing(_game.journal, _session.get_souvenirs())
+	if not missing.is_empty():
+		return _fail("souvenirs des contrées du carnet pas rapportés : %s" % [missing])
+	_log("le client a rapporté les souvenirs des contrées de son carnet : %s" % [_session.get_souvenirs().keys()])
 	# Émotes : on salue (joué tout de suite, relayé par le serveur) ; puis une
 	# émote inconnue, envoyée directement : le serveur doit la refuser.
 	if player.emote(WAVE) != "" or player.avatar.current_emote() != WAVE:

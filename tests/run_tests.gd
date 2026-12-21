@@ -5,6 +5,9 @@ extends SceneTree
 ## Code de sortie 0 = tout passe.
 
 const TEST_WORLD := "__test_monde"
+## Profil local des tests (Session.profile) : les souvenirs gagnés en partie,
+## les options et l'apparence n'y touchent jamais le vrai profil du joueur.
+const TEST_PROFILE := "__test_jeu"
 const TEST_SEED := 123456789
 ## Banc d'essai du générateur : plafond volontairement large (CI, rendu logiciel).
 const GEN_BENCH_MAX_MS := 5.0
@@ -39,6 +42,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
+	_use_test_profile()
 	_test("seed : parse et hash stables", _test_seed_util)
 	_test("forme du monde : déterminisme", _test_shape_determinism)
 	_test("forme du monde : bords = océan profond", _test_shape_edges)
@@ -134,6 +138,9 @@ func _run() -> void:
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
 	_test("bras en vue subjective : poses, place à l'écran (formes, focales, barre), lumière, bloc tenu", _test_fp_arms_pose)
 	_test("Mon Passeur : noms des choix, nettoyage, tirage contrasté", _test_appearance_choices)
+	_test("souvenirs : un par contrée terrestre, choix jamais tiré, gagnés d'après le carnet", _test_souvenirs)
+	_test("souvenirs : profil local (ajout, premier jour, clés inconnues, profil illisible)", _test_souvenir_profile)
+	_test("souvenirs sur le Passeur : budget, rien au loin, chapeau, mousse qui luit", _test_souvenir_mesh)
 	_test("visage lisible sur toutes les peaux (yeux, pupilles, sourcils)", _test_face_contrast)
 	_test("émotes : clés, refus, poses finies, arrêt, roue, état du serveur", _test_emotes)
 	_test("carnet : noté une fois, inconnues gardées, plafond, réseau", _test_journal)
@@ -187,6 +194,7 @@ func _run() -> void:
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
 	await _test_async("style mid-poly : l'élément disparaît quand on casse le bloc dessous", _test_solo_surface_props)
 	await _test_async("carnet de route : tenu par le serveur, copie du client, pistes", _test_solo_journal)
+	await _test_async("souvenirs en partie : gagnés à la contrée, vétéran, profil, Mon Passeur, serveur", _test_solo_souvenirs)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
 	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
 	_stop_game()
@@ -194,6 +202,7 @@ func _run() -> void:
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
 	_cleanup_test_world()
+	_remove_profile(TEST_PROFILE)
 	quit(1 if _failures > 0 else 0)
 
 
@@ -3406,7 +3415,7 @@ func _test_appearance_choices() -> void:
 	var base := Appearance.from_nickname(nick)
 	var valid := {"build": "waystone:robuste", "haircut": "waystone:queue", "skin": Appearance.choices_of("skin")[5],
 		"hair": Appearance.choices_of("hair")[2], "coat": "waystone:prune", "scarf": "waystone:paille",
-		"trousers": "waystone:marine"}
+		"trousers": "waystone:marine", "souvenir": WS.SOUVENIR_GREY_FEATHER}
 	var all_known := true
 	for key: String in valid:
 		all_known = all_known and Appearance.choices_of(key).has(valid[key])
@@ -6939,7 +6948,8 @@ func _test_journal_panel_build() -> void:
 	check(panel.entry_count() == 8 and panel.selected_key() == "waystone:forest", "contrées : 8 entrées, la première choisie")
 	var detail := "\n".join(panel.get_detail_texts())
 	check(detail.contains("Forêt") and detail.contains("On y trouve : bois.")
-		and detail.contains("à 276 m du point d'arrivée") and detail.contains("Découvert d'abord par Tom, jour 3."),
+		and detail.contains("à 276 m du point d'arrivée") and detail.contains("Découvert d'abord par Tom, jour 3.")
+		and detail.contains("Souvenir rapporté : gland de bois."),
 		"détail d'une contrée : %s" % detail)
 	check(not "\n".join(panel.get_list_texts()).contains("……"), "tout est noté : plus de page vide")
 	panel.select_tab(JournalPanel.Tab.MATERIALS)
@@ -7059,6 +7069,311 @@ func _test_journal_panel_scroll() -> void:
 	check(panel.detail_scroll_position() == 0, "autre entrée : son détail commence en haut")
 	panel.close_journal()
 	panel.free()
+
+
+# --- Souvenirs par contrée (jalon 9) -------------------------------------------------
+
+## Profil des tests : pseudo et jeton lus d'abord (gardés en mémoire par
+## Session), puis un profil à part, vide.
+func _use_test_profile() -> void:
+	var session := root.get_node("Session")
+	session.get_nickname()
+	session.get_player_token()
+	session.profile = TEST_PROFILE
+	_remove_profile(TEST_PROFILE)
+
+
+func _remove_profile(profile_name: String) -> void:
+	var session := root.get_node("Session")
+	var keep: String = session.profile
+	session.profile = profile_name
+	var path := ProjectSettings.globalize_path(session._profile_path(session.PROFILE_FILE))
+	session.profile = keep
+	for p in [path, path + ".tmp"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+
+
+## Un souvenir par contrée terrestre (îlots, cimes, le large : aucun), clés
+## texte, noms et mots courts ; jamais tiré du pseudo ni au hasard, gardé
+## par le serveur s'il est connu ; gagnés d'après le carnet, annoncés d'un
+## message ; la page de la contrée le dit.
+func _test_souvenirs() -> void:
+	check(str(WS.SOUVENIRS.keys()) == str(WS.JOURNAL_LAND_REGIONS),
+		"un souvenir par contrée terrestre, dans l'ordre (%s)" % [WS.SOUVENIRS.keys()])
+	var keys_ok := true
+	for region: String in WS.SOUVENIRS:
+		var key: String = WS.SOUVENIRS[region]
+		keys_ok = keys_ok and key.begins_with("waystone:souvenir.") and Souvenirs.of_region(region) == key \
+			and Souvenirs.region_of(key) == region and Souvenirs.is_known(key) and WS.SOUVENIR_LABELS.has(key) \
+			and Appearance.name_of(key) != key
+	check(keys_ok, "clés texte waystone:souvenir.…, contrée d'origine, nom, mot court")
+	check(WS.SOUVENIR_LABELS.size() == WS.SOUVENIRS.size() + 1 and WS.SOUVENIR_LABELS.has(WS.SOUVENIR_NONE)
+		and Appearance.name_of(WS.SOUVENIR_NONE) == "Aucun", "« aucun » : nommé, mot court")
+	check(Souvenirs.of_region(Journal.REGION_ISLETS) == "" and Souvenirs.of_region(Journal.REGION_PEAKS) == ""
+		and Souvenirs.of_region(Journal.REGION_OPEN_SEA) == "" and Souvenirs.of_region("pack:volcan") == "",
+		"îlots, cimes, le large, contrée d'un pack : pas de souvenir")
+	check(not Souvenirs.is_known(WS.SOUVENIR_NONE) and not Souvenirs.is_known("pack:souvenir.dent")
+		and Souvenirs.region_of("pack:souvenir.dent") == "", "« aucun » ou clé inconnue : pas un souvenir du jeu")
+	check(str(Appearance.choices_of("souvenir")) == str([WS.SOUVENIR_NONE] + WS.SOUVENIRS.values()),
+		"choix : aucun, puis les cinq")
+	# Jamais tiré du pseudo ni au hasard : on ne porte que ce qu'on a rapporté.
+	var none_ok := true
+	for nick: String in ["Léa", "Tom", "Voyageur 225", "Zoé", "Ana", "Berthe"]:
+		none_ok = none_ok and Appearance.from_nickname(nick)["souvenir"] == WS.SOUVENIR_NONE
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for i in 50:
+		none_ok = none_ok and Appearance.random_contrasted(rng)["souvenir"] == WS.SOUVENIR_NONE
+	check(none_ok, "jamais tiré du pseudo ni au hasard")
+	# Serveur (sanitize) : un souvenir connu passe, un inconnu ou absent
+	# (apparence d'avant le jalon 9) redevient « aucun ».
+	var worn := Appearance.from_nickname("Léa")
+	worn["souvenir"] = WS.SOUVENIR_GREY_FEATHER
+	check(Appearance.sanitize(worn, "Léa") == worn, "souvenir connu : gardé")
+	check(Appearance.cache_key(worn) != Appearance.cache_key(Appearance.from_nickname("Léa")),
+		"maillages : un par souvenir porté")
+	var odd := worn.duplicate()
+	odd["souvenir"] = "pack:souvenir.dent"
+	var old := worn.duplicate()
+	old.erase("souvenir")
+	check(Appearance.sanitize(odd, "Léa")["souvenir"] == WS.SOUVENIR_NONE
+		and Appearance.sanitize(old, "Léa") == Appearance.from_nickname("Léa"), "souvenir inconnu ou absent : aucun")
+	# Gagnés d'après le carnet : les contrées terrestres notées, avec leur jour.
+	var j := Journal.new()
+	check(Souvenirs.missing(j, {}).is_empty() and Souvenirs.missing(null, {}).is_empty(), "carnet vide : rien")
+	j.note(Journal.CONTREES, "waystone:beach", {Journal.ENTRY_DAY: 4})
+	j.note(Journal.CONTREES, "waystone:forest", {Journal.ENTRY_DAY: 6})
+	j.note(Journal.CONTREES, Journal.REGION_ISLETS, {Journal.ENTRY_DAY: 7})
+	j.note(Journal.CONTREES, Journal.REGION_PEAKS, {Journal.ENTRY_DAY: 7})
+	j.note(Journal.MATIERES, "waystone:log", {Journal.ENTRY_DAY: 1})
+	var gained := Souvenirs.missing(j, {})
+	check(gained.size() == 2 and gained.get(WS.SOUVENIR_ACORN) == 6 and gained.get(WS.SOUVENIR_SHELL_NECKLACE) == 4
+		and gained.keys()[0] == WS.SOUVENIR_ACORN, "forêt et plage notées : gland (jour 6), collier (jour 4)")
+	var rest := Souvenirs.missing(j, {WS.SOUVENIR_ACORN: 1, "pack:souvenir.dent": 3})
+	check(rest.size() == 1 and rest.has(WS.SOUVENIR_SHELL_NECKLACE), "déjà rapporté : pas regagné")
+	var expected: Array[String] = [WS.SOUVENIR_GREY_FEATHER, WS.SOUVENIR_STRAW_HAT, WS.SOUVENIR_SHELL_NECKLACE,
+		WS.SOUVENIR_ACORN]
+	check(Souvenirs.ordered({WS.SOUVENIR_SHELL_NECKLACE: 4, WS.SOUVENIR_ACORN: 6, WS.SOUVENIR_STRAW_HAT: 4,
+		"pack:souvenir.dent": 1, WS.SOUVENIR_GREY_FEATHER: "x"}) == expected,
+		"rangés par jour du gain (puis par contrée), clés inconnues à part")
+	check(Souvenirs.notice([]) == "" and Souvenirs.notice([WS.SOUVENIR_SHELL_NECKLACE])
+		== "Souvenir : collier de coquillages (Mon Passeur)." and Souvenirs.notice([WS.SOUVENIR_ACORN,
+		WS.SOUVENIR_STRAW_HAT, WS.SOUVENIR_GREY_FEATHER])
+		== "Souvenirs : gland de bois, chapeau de paille et plume de crête (Mon Passeur).",
+		"message : un seul pour les souvenirs gagnés d'un coup")
+	check(Souvenirs.region_text("waystone:marsh") == "Souvenir rapporté : brin de mousse luisante."
+		and Souvenirs.region_text(Journal.REGION_ISLETS) == "", "page d'une contrée : le souvenir qu'on en rapporte")
+
+
+## Profil local (Session, section [souvenirs]) : ajoutés sans réécrire ceux
+## qu'on a (premier jour gardé), clés inconnues gardées, l'apparence ne les
+## efface pas, un profil illisible n'est jamais écrasé.
+func _test_souvenir_profile() -> void:
+	var session := root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_souvenirs"
+	var path := ProjectSettings.globalize_path(session._profile_path(session.PROFILE_FILE))
+	DirAccess.remove_absolute(path)
+	check(session.get_souvenirs().is_empty(), "sans profil : aucun souvenir")
+	check(session.add_souvenirs({}) == OK and not FileAccess.file_exists(path), "rien de neuf : rien d'écrit")
+	check(session.add_souvenirs({WS.SOUVENIR_ACORN: 3, "pack:souvenir.dent": 2, WS.SOUVENIR_NONE: 1, 7: 1}) == OK
+		and session.get_souvenirs() == {WS.SOUVENIR_ACORN: 3}, "seuls les souvenirs du jeu s'ajoutent")
+	session.add_souvenirs({WS.SOUVENIR_ACORN: 9, WS.SOUVENIR_STRAW_HAT: 5})
+	check(session.get_souvenirs() == {WS.SOUVENIR_ACORN: 3, WS.SOUVENIR_STRAW_HAT: 5}, "déjà rapporté : son premier jour reste")
+	# Clé d'un pack absent (autre version) : gardée ; l'apparence enregistrée
+	# (souvenir porté compris) ne touche pas aux souvenirs.
+	var cfg := ConfigFile.new()
+	cfg.load(path)
+	cfg.set_value(session.SOUVENIRS_SECTION, "pack:souvenir.dent", 4)
+	cfg.save(path)
+	var look := Appearance.from_nickname("Léa")
+	look["souvenir"] = WS.SOUVENIR_ACORN
+	check(session.set_appearance(look) == OK and session.get_appearance()["souvenir"] == WS.SOUVENIR_ACORN,
+		"souvenir porté : dans l'apparence du profil")
+	session.add_souvenirs({WS.SOUVENIR_GREY_FEATHER: 6})
+	check(session.get_souvenirs() == {WS.SOUVENIR_ACORN: 3, WS.SOUVENIR_STRAW_HAT: 5, "pack:souvenir.dent": 4,
+		WS.SOUVENIR_GREY_FEATHER: 6}, "clé inconnue gardée, apparence enregistrée sans les effacer")
+	# Profil illisible : aucun souvenir, sans erreur, et jamais écrasé.
+	var hurt := FileAccess.open(path, FileAccess.WRITE)
+	hurt.store_string("[souvenirs]\n\"waystone:souvenir.acorn\" = {{{ [[\n")
+	hurt.close()
+	var before := FileAccess.get_file_as_string(path)
+	check(session.get_souvenirs().is_empty(), "profil illisible : aucun souvenir")
+	check(session.add_souvenirs({WS.SOUVENIR_SHELL_NECKLACE: 1}) != OK and FileAccess.get_file_as_string(path) == before,
+		"profil illisible : jamais écrasé")
+	DirAccess.remove_absolute(path)
+	session.profile = keep_profile
+
+
+## Souvenirs sur le Passeur : fondus dans la tête ou le torse (pas de pièce
+## de plus), dans le budget, rien au loin ; le chapeau remplace le bonnet ;
+## le brin de mousse luit (sa surface, son matériau) ; chaque surface a un
+## matériau (le Passeur n'en impose plus un seul).
+func _test_souvenir_mesh() -> void:
+	var base := Appearance.from_nickname("Léa")
+	var budget_ok := true
+	var small_ok := true
+	var far_same := true
+	var materials_ok := true
+	var one_surface := true
+	for souvenir: String in WS.SOUVENIRS.values():
+		for build: String in WS.AVATAR_BUILDS:
+			for haircut: String in WS.AVATAR_HAIRCUTS:
+				var plain := base.duplicate()
+				plain["build"] = build
+				plain["haircut"] = haircut
+				var a := plain.duplicate()
+				a["souvenir"] = souvenir
+				var parts := PasseurMesh.parts(a, false)
+				var near := PasseurMesh.triangle_count(a, false)
+				budget_ok = budget_ok and near <= WS.AVATAR_TRIANGLES_MAX \
+					and parts.keys() == PasseurMesh.parts(plain, false).keys()
+				var plain_hat := plain.duplicate()
+				if souvenir == WS.SOUVENIR_STRAW_HAT and haircut == "waystone:bonnet":
+					plain_hat["haircut"] = "waystone:courte"
+				var extra := near - PasseurMesh.triangle_count(plain_hat, false)
+				small_ok = small_ok and extra > 0 and extra <= WS.SOUVENIR_TRIANGLES_MAX
+				far_same = far_same and PasseurMesh.triangle_count(a, true) == PasseurMesh.triangle_count(plain, true)
+				for part: String in parts:
+					var m: ArrayMesh = parts[part]
+					for i in m.get_surface_count():
+						materials_ok = materials_ok and m.surface_get_material(i) != null
+					if not (souvenir == WS.SOUVENIR_GLOWMOSS_SPRIG and part == "torso"):
+						one_surface = one_surface and m.get_surface_count() <= 1
+	check(budget_ok, "toutes carrures et coupes : dans le budget (%d), aucune pièce de plus" % WS.AVATAR_TRIANGLES_MAX)
+	check(small_ok, "chaque souvenir : au plus %d triangles" % WS.SOUVENIR_TRIANGLES_MAX)
+	check(far_same, "au loin : pas de souvenir (version légère inchangée)")
+	check(materials_ok and one_surface, "chaque surface a son matériau ; une seule, sauf le torse à la mousse")
+	# Le chapeau de paille remplace le bonnet (cheveux courts dessous) ; il
+	# couvre la tête, la plume la dépasse.
+	var hat := base.duplicate()
+	hat["souvenir"] = WS.SOUVENIR_STRAW_HAT
+	hat["haircut"] = "waystone:bonnet"
+	var hat_short := hat.duplicate()
+	hat_short["haircut"] = "waystone:courte"
+	var head_of := func(a: Dictionary) -> ArrayMesh: return PasseurMesh.parts(a, false)["head"]
+	check(head_of.call(hat).get_aabb() == head_of.call(hat_short).get_aabb()
+		and PasseurMesh.mesh_triangles(head_of.call(hat)) == PasseurMesh.mesh_triangles(head_of.call(hat_short)),
+		"chapeau sur un bonnet : le chapeau seul, cheveux courts dessous")
+	var bare := base.duplicate()
+	bare["haircut"] = "waystone:courte"
+	var feather := bare.duplicate()
+	feather["souvenir"] = WS.SOUVENIR_GREY_FEATHER
+	var bare_box: AABB = head_of.call(bare).get_aabb()
+	check(head_of.call(hat_short).get_aabb().size.x > bare_box.size.x
+		and head_of.call(feather).get_aabb().end.y > bare_box.end.y, "le chapeau couvre la tête, la plume la dépasse")
+	# Brin de mousse : une surface à lui, qui luit (comme la mousse luisante).
+	var sprig := base.duplicate()
+	sprig["souvenir"] = WS.SOUVENIR_GLOWMOSS_SPRIG
+	var torso: ArrayMesh = PasseurMesh.parts(sprig, false)["torso"]
+	var glow := torso.surface_get_material(1) as BaseMaterial3D
+	check(torso.get_surface_count() == 2 and glow == PasseurMesh.souvenir_glow_material() and glow.emission_enabled
+		and glow.emission_energy_multiplier > 0.0 and torso.surface_get_material(0) == PasseurMesh.material(),
+		"brin de mousse : sa surface luit, le torse garde le matériau du Passeur")
+	# Monté : pas plus de pièces, matériaux des surfaces (pas d'override).
+	var p := Passeur.new()
+	p.setup(sprig)
+	root.add_child(p)
+	var override_free := true
+	for mi: MeshInstance3D in p.find_children("*", "MeshInstance3D", true, false):
+		override_free = override_free and mi.material_override == null
+	check(p.part_count <= WS.AVATAR_PARTS_MAX and override_free, "Passeur monté : %d pièces, matériaux des surfaces" % p.part_count)
+	p.free()
+
+
+## En partie : un vétéran (contrées déjà au carnet) les reçoit d'un coup à
+## l'arrivée, une contrée nouvelle donne le sien (une fois, un message), les
+## îlots rien ; gardés dans le profil local ; « Mon Passeur » ne propose que
+## ceux rapportés ; le serveur et les autres voient celui qu'on porte.
+func _test_solo_souvenirs() -> void:
+	var server: GameServer = _game.server
+	var hud = _game.hud
+	var keep_profile: String = _session.profile
+	_session.profile = "__test_souvenirs_jeu"
+	var path := ProjectSettings.globalize_path(_session._profile_path(_session.PROFILE_FILE))
+	DirAccess.remove_absolute(path)
+	var keep_journal: Journal = _game.journal
+	var j := Journal.new()
+	j.note(Journal.CONTREES, "waystone:forest", {Journal.ENTRY_DAY: 2})
+	j.note(Journal.CONTREES, "waystone:beach", {Journal.ENTRY_DAY: 5})
+	j.note(Journal.CONTREES, Journal.REGION_ISLETS, {Journal.ENTRY_DAY: 6})
+	_game.journal = j
+	hud.clear_notifications()
+	_game._check_souvenirs()
+	check(_session.get_souvenirs() == {WS.SOUVENIR_ACORN: 2, WS.SOUVENIR_SHELL_NECKLACE: 5},
+		"vétéran : les souvenirs de ses contrées, avec leur jour (%s)" % _session.get_souvenirs())
+	check(_count_notifications("Souvenirs : gland de bois et collier de coquillages (Mon Passeur).") == 1
+		and _count_notifications("Souvenir") == 1, "un seul message pour tous")
+	_game._check_souvenirs()
+	check(_count_notifications("Souvenir") == 1, "déjà rapportés : rien de plus")
+	_game.receive_journal_entry(Journal.CONTREES, "waystone:marsh", {Journal.ENTRY_DAY: 7})
+	check(_session.get_souvenirs().get(WS.SOUVENIR_GLOWMOSS_SPRIG) == 7
+		and _count_notifications("Souvenir : brin de mousse luisante (Mon Passeur).") == 1, "contrée nouvelle : son souvenir")
+	_game.receive_journal_entry(Journal.CONTREES, "waystone:marsh", {Journal.ENTRY_DAY: 9})
+	_game.receive_journal_entry(Journal.CONTREES, Journal.REGION_PEAKS, {Journal.ENTRY_DAY: 9})
+	check(_session.get_souvenirs().size() == 3 and _session.get_souvenirs()[WS.SOUVENIR_GLOWMOSS_SPRIG] == 7
+		and _count_notifications("Souvenir") == 2, "contrée déjà notée, cimes : rien")
+	# Annonces du carnet masquées (captures) : gagné quand même, sans message.
+	hud.carnet_notices_shown = false
+	_game.receive_journal_entry(Journal.CONTREES, "waystone:mountains", {Journal.ENTRY_DAY: 9})
+	hud.carnet_notices_shown = true
+	check(_session.get_souvenirs().get(WS.SOUVENIR_GREY_FEATHER) == 9 and _count_notifications("Souvenir") == 2,
+		"annonces masquées : souvenir gagné, sans message")
+	# Profil illisible : rien d'écrit, rien d'annoncé.
+	var hurt := FileAccess.open(path, FileAccess.WRITE)
+	hurt.store_string("[souvenirs]\n= {{{ [[\n")
+	hurt.close()
+	var before := FileAccess.get_file_as_string(path)
+	_game.receive_journal_entry(Journal.CONTREES, "waystone:plains", {Journal.ENTRY_DAY: 10})
+	check(FileAccess.get_file_as_string(path) == before and _count_notifications("Souvenir") == 2,
+		"profil illisible : ni écrit ni annoncé")
+	DirAccess.remove_absolute(path)
+	_game.journal = keep_journal
+	# « Mon Passeur » : seulement les souvenirs rapportés.
+	var panel := AppearancePanel.new()
+	root.add_child(panel)
+	var look := Appearance.from_nickname("Léa")
+	look["souvenir"] = WS.SOUVENIR_GREY_FEATHER
+	panel.open(look, "Léa", [WS.SOUVENIR_ACORN])
+	await _frames(2)
+	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE, "porté mais pas rapporté : aucun")
+	var row := panel.find_child("Row_souvenir", true, false)
+	var acorn_b: Button = row.find_child(WS.SOUVENIR_ACORN.validate_node_name(), true, false) if row != null else null
+	var hat_b: Button = row.find_child(WS.SOUVENIR_STRAW_HAT.validate_node_name(), true, false) if row != null else null
+	check(acorn_b != null and not acorn_b.disabled and acorn_b.text == "Gland" and acorn_b.tooltip_text == "Gland de bois"
+		and hat_b != null and hat_b.disabled and hat_b.tooltip_text == "Chapeau de paille — pas encore rapporté (Plaine)",
+		"boutons : mot court, nom au survol ; pas rapporté : grisé, avec sa contrée")
+	panel.set_choice("souvenir", WS.SOUVENIR_STRAW_HAT)
+	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE and panel.choice_text("souvenir") == "Aucun",
+		"pas encore rapporté : refusé")
+	panel.set_choice("souvenir", WS.SOUVENIR_ACORN)
+	await _frames(1)
+	check(panel.appearance["souvenir"] == WS.SOUVENIR_ACORN and acorn_b.button_pressed
+		and panel.choice_text("souvenir") == "Gland de bois"
+		and panel.preview_passeur().appearance["souvenir"] == WS.SOUVENIR_ACORN, "porté : nom entier à droite, aperçu")
+	panel.randomize_look()
+	var kept: bool = panel.appearance["souvenir"] == WS.SOUVENIR_ACORN
+	panel.use_nickname_look()
+	check(kept and panel.appearance["souvenir"] == WS.SOUVENIR_ACORN, "au hasard, allure du pseudo : même souvenir")
+	panel.validate()
+	check(_session.get_appearance()["souvenir"] == WS.SOUVENIR_ACORN, "Valider : souvenir porté enregistré")
+	panel.free()
+	DirAccess.remove_absolute(path)
+	_session.profile = keep_profile
+	# Serveur et autres joueurs : le souvenir porté passe, un inconnu non.
+	var worn := Appearance.from_nickname("Plume")
+	worn["souvenir"] = WS.SOUVENIR_GREY_FEATHER
+	check(server.new_player(86, "", "Plume", worn).appearance == worn, "serveur : souvenir porté gardé")
+	var forged := worn.duplicate()
+	forged["souvenir"] = "waystone:souvenir.couronne"
+	check(server.new_player(87, "", "Plume", forged).appearance["souvenir"] == WS.SOUVENIR_NONE,
+		"serveur : souvenir inconnu, aucun")
+	var spot: Vector3 = _game.local_player.global_position + Vector3(3, 0, 0)
+	_game.receive_player_joined({"id": 88, "nickname": "Plume", "state": [88, spot, 0.0, 0.0], "appearance": worn})
+	var rp: RemotePlayer = _game.remote_players.get(88)
+	check(rp != null and rp.avatar.appearance["souvenir"] == WS.SOUVENIR_GREY_FEATHER, "autre joueur : avec son souvenir")
+	_game.receive_player_left(88)
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
@@ -7599,7 +7914,7 @@ func _test_solo_passeur_emotes() -> void:
 		"profil sans apparence : allure du pseudo")
 	var mine := {"build": "waystone:fine", "haircut": "waystone:bonnet", "skin": Appearance.choices_of("skin")[4],
 		"hair": Appearance.choices_of("hair")[1], "coat": "waystone:ardoise", "scarf": "waystone:corail",
-		"trousers": "waystone:ecru"}
+		"trousers": "waystone:ecru", "souvenir": WS.SOUVENIR_NONE}
 	check(_session.set_appearance(mine) == OK and _session.has_appearance(), "apparence enregistrée dans le profil")
 	check(_session.get_appearance() == mine, "relue à l'identique")
 	var odd := mine.duplicate()
@@ -7636,6 +7951,8 @@ func _test_solo_passeur_emotes() -> void:
 	# pas de nom répété à droite.
 	var words_ok := true
 	for key: String in AppearancePanel.WORD_ROWS:
+		if key in AppearancePanel.SHORT_ROWS:
+			continue
 		var row := panel.find_child("Row_" + key, true, false)
 		words_ok = words_ok and row != null and panel.choice_text(key) == "" and row.find_child("Choix", true, false) == null
 	check(words_ok, "carrure et coupe : pas de nom du choix répété à droite des boutons")
