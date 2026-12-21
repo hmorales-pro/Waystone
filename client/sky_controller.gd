@@ -130,9 +130,19 @@ func _apply_environment(env: Environment) -> void:
 	var day_sky := WS.MIDPOLY_DAY_SKY_CONTRIBUTION if VisualSettings.midpoly() else WS.DAY_SKY_CONTRIBUTION
 	env.ambient_light_color = day_color.lerp(WS.NIGHT_AMBIENT_COLOR, night)
 	env.ambient_light_sky_contribution = lerpf(day_sky, WS.NIGHT_SKY_CONTRIBUTION, night)
+	# Couleurs un peu éteintes la nuit (l'œil voit moins les couleurs dans le
+	# noir) : l'herbe n'y a plus le vert franc du jour.
+	env.adjustment_enabled = true
+	env.adjustment_saturation = night_saturation(night)
 	if VisualSettings.midpoly():
 		# Lueur des blocs lumineux : discrète le jour, pleine la nuit.
 		MidPolyStyle.set_night_factor(night)
+
+
+## Saturation de l'image (réglage de l'environnement) : 1 de jour,
+## WS.NIGHT_SATURATION en pleine nuit (night : DayCycle.night_factor).
+static func night_saturation(night: float) -> float:
+	return lerpf(1.0, WS.NIGHT_SATURATION, clampf(night, 0.0, 1.0))
 
 
 ## Renfort de la lumière ambiante (style mid-poly, jalon 7 ; 1 sinon).

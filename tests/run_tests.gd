@@ -2898,6 +2898,21 @@ func _test_day_cycle() -> void:
 		and DayCycle.sun_direction(0.25).x > 0.99, "soleil : levé à l'est, haut à midi, sous l'horizon à minuit")
 	check(DayCycle.sun_energy(0.24) == 0.0 and DayCycle.sun_energy(0.76) == 0.0, "soleil éteint juste avant le lever et après le coucher")
 	check(DayCycle.moon_energy(0.0) == WS.MOON_ENERGY and DayCycle.moon_energy(0.5) == 0.0, "lune : seulement la nuit")
+	# Nuit nocturne (fin du jalon 8) : lune et ambiance bleu-gris doux (pas de
+	# bloc ni de Passeur bleu marine), couleurs un peu éteintes, plus sombre
+	# que le jour, et les blocs qui brillent ressortent nettement sur la
+	# lumière de la nuit (ambiance renforcée du style comprise).
+	check(WS.MOON_COLOR.s <= WS.NIGHT_LIGHT_MAX_SATURATION and WS.NIGHT_AMBIENT_COLOR.s <= WS.NIGHT_LIGHT_MAX_SATURATION,
+		"nuit : lune et ambiance bleu-gris doux (saturations %.2f, %.2f)" % [WS.MOON_COLOR.s, WS.NIGHT_AMBIENT_COLOR.s])
+	check(WS.MOON_COLOR.b >= WS.MOON_COLOR.r and WS.NIGHT_AMBIENT_COLOR.b >= WS.NIGHT_AMBIENT_COLOR.r, "nuit : lumière froide")
+	check(SkyController.night_saturation(0.0) == 1.0 and SkyController.night_saturation(1.0) == WS.NIGHT_SATURATION
+		and WS.NIGHT_SATURATION > 0.5 and WS.NIGHT_SATURATION < 1.0, "nuit : couleurs un peu éteintes, jour intact")
+	var night_light := WS.NIGHT_AMBIENT * WS.MIDPOLY_AMBIENT_FACTOR + WS.MOON_ENERGY
+	var lights_stand_out := WS.NIGHT_AMBIENT < WS.DAY_AMBIENT
+	for id in Blocks.light_sources():
+		if Blocks.is_emissive(id):
+			lights_stand_out = lights_stand_out and Blocks.light_of(id)["energy"] >= WS.NIGHT_LIGHT_CONTRAST * night_light
+	check(lights_stand_out, "nuit : les lanternes ressortent (lumière de la nuit %.2f)" % night_light)
 	check(DayCycle.dusk_weight(0.5) == 0.0 and DayCycle.dusk_weight(0.0) == 0.0 and dusk_max > 0.99,
 		"crépuscule : seulement entre le jour et la nuit")
 	check(DayCycle.clock_text(3.6) == "Jour 4, 14:24", "horloge : %s" % DayCycle.clock_text(3.6))
@@ -7481,6 +7496,8 @@ func _test_solo_time() -> void:
 		and is_equal_approx(_game.get_node("Moon").light_energy, WS.MOON_ENERGY), "soleil couché, lune levée")
 	var env: Environment = _game.get_node("WorldEnvironment").environment
 	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT * SkyController.ambient_factor()), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
+	check(env.adjustment_enabled and is_equal_approx(env.adjustment_saturation, WS.NIGHT_SATURATION)
+		and env.ambient_light_color.s <= WS.NIGHT_LIGHT_MAX_SATURATION, "nuit : couleurs éteintes, ambiance bleu-gris")
 	var mat := env.sky.sky_material as ProceduralSkyMaterial
 	check(mat.sky_top_color.get_luminance() < WS.SKY_DAY_TOP.get_luminance() * 0.5
 		and env.fog_light_color == mat.sky_horizon_color, "ciel de nuit, brouillard de la couleur de l'horizon")
@@ -7513,7 +7530,8 @@ func _test_solo_time() -> void:
 	check(hud.dawn_cards_shown == rises + 1 and hud.dawn_card_text() == "Jour %d" % DayCycle.day_number(sky.time),
 		"carte de l'aube montrée une fois (« %s »)" % hud.dawn_card_text())
 	check(_count_notifications(SkyController.DAWN_TEXT) == 0, "« Le soleil se lève » n'est plus une notification")
-	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor()), "ambiance de jour")
+	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor())
+		and env.adjustment_saturation == 1.0, "ambiance de jour, couleurs du jour")
 	server.set_world_time(-5.0)
 	check(server.world_time >= 0.0, "heure négative refusée")
 

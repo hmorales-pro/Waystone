@@ -100,7 +100,7 @@ const SKIP_SETTLE_FRAMES := 5
 ## (caméra posée devant le joueur, hauteur, regard). Les photos prises sont
 ## effacées ensuite.
 const CAMERA_SHOTS := ["8m_troisieme_personne", "8n_barre_auto", "8o_3p_contre_falaise", "8p_bras_bloc_en_main",
-	"8q_bras_contre_mur", "8r_mode_photo"]
+	"8p_bras_bloc_nuit", "8q_bras_contre_mur", "8r_mode_photo"]
 const CAMERA_PITCH := -0.15
 const CLIFF_MIN_RISE := 4
 const CLIFF_SEARCH := 160
@@ -649,6 +649,10 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 	if _wants(["8p_bras_bloc_en_main"]):
 		await _settle(60)
 		await _shot("8p_bras_bloc_en_main")
+	# Le même bloc en main la nuit : sa teinte reste lisible (pas d'aplat bleu).
+	if _wants(["8p_bras_bloc_nuit"]):
+		await _settle(60)
+		await _shot("8p_bras_bloc_nuit", NIGHT_TIME)
 
 	if _wants(["8m_troisieme_personne"]):
 		rig.set_preferred(CameraRig.Mode.THIRD)

@@ -372,41 +372,58 @@ const NEW_WORLD_TIME := 0.30
 ## pleine dure environ 39 % du cycle (vérifié par les tests : 30 à 40 %).
 const DAY_BIAS := -0.1
 const TWILIGHT := 0.25
-## Lumière ambiante en plein jour et en pleine nuit (jamais en dessous : la
-## nuit reste claire, on voit toujours où l'on marche).
+## Lumière ambiante en plein jour et en pleine nuit (jamais en dessous : on
+## voit toujours où l'on marche ; mais la nuit est une vraie nuit, où les
+## lanternes ressortent : 0,6 avant la fin du jalon 8, trop clair).
 const DAY_AMBIENT := 0.7
-const NIGHT_AMBIENT := 0.6
+const NIGHT_AMBIENT := 0.32
 ## Couleur de l'ambiance de jour (noire : toute l'ambiance vient alors du
 ## ciel) et de nuit (mêlée à celle du ciel nocturne, très sombre). Réglées,
 ## avec MOON_ENERGY, pour que la boue du marais (le sol le plus sombre) reste
-## lisible de nuit : voir NIGHT_MIN_LUMINANCE.
+## lisible de nuit : voir NIGHT_MIN_LUMINANCE. Celle de la nuit, comme la
+## lune, est un bleu-gris doux (saturation au plus NIGHT_LIGHT_MAX_SATURATION) :
+## un bleu vif (9aaee0) teignait les blocs gris, le bloc tenu et le Passeur
+## en bleu marine.
 const DAY_AMBIENT_COLOR := Color.BLACK
-const NIGHT_AMBIENT_COLOR := Color("9aaee0")
+const NIGHT_AMBIENT_COLOR := Color("a6aec0")
+const NIGHT_LIGHT_MAX_SATURATION := 0.2
+## Les blocs qui brillent et éclairent (lanterne, feu de camp) ont au moins
+## NIGHT_LIGHT_CONTRAST fois la lumière de la nuit (ambiance, renforcée en
+## mid-poly, plus lune) : ils ressortent (1,3 fois avant la fin du jalon 8).
+const NIGHT_LIGHT_CONTRAST := 2.0
 ## Part du ciel dans la lumière ambiante, de jour et de nuit (le reste vient
 ## de la couleur d'ambiance).
 const DAY_SKY_CONTRIBUTION := 0.5
 const NIGHT_SKY_CONTRIBUTION := 0.2
+## Saturation de l'image en pleine nuit (1 : celle du jour), voir
+## SkyController.night_saturation.
+const NIGHT_SATURATION := 0.75
 ## Énergie du soleil (montée de SUN_RISE_START à SUN_RISE_FULL de hauteur
 ## du soleil) et de la lune (en pleine nuit). Le soleil n'éclaire jamais de
 ## sous l'horizon (SUN_RISE_START = 0), et le ciel n'est celui du plein jour
 ## que quand le soleil est à pleine énergie (SUN_RISE_FULL = DAY_BIAS +
-## TWILIGHT) : pas de ciel de jour au-dessus d'un sol sans soleil.
+## TWILIGHT) : pas de ciel de jour au-dessus d'un sol sans soleil. Lune
+## à 0,45 avant la fin du jalon 8 (nuit trop claire).
 const SUN_ENERGY := 1.0
 const SUN_RISE_START := 0.0
 const SUN_RISE_FULL := DAY_BIAS + TWILIGHT
-const MOON_ENERGY := 0.45
+const MOON_ENERGY := 0.28
 ## Luminance moyenne minimale (0 à 1, couleurs de l'écran) de la boue du
 ## marais vue de près au crépuscule et en pleine nuit : vérifiée par
 ## tools/screenshot.gd (captures 5_boue_crepuscule et 5_boue_nuit), qui
-## échoue en dessous. Avec l'ambiance de nuit 0,45 et la lune 0,22, elle
-## tombait vers 0,08 (sol presque noir). Ancien style cubique ; pour le
-## style mid-poly, voir MIDPOLY_NIGHT_MIN_LUMINANCE.
-const NIGHT_MIN_LUMINANCE := 0.11
+## échoue en dessous. Avec l'ambiance de nuit 0,45 et la lune 0,22 (ancienne
+## couleur), elle tombait vers 0,08 (sol presque noir). Nuit assombrie à la
+## fin du jalon 8 (ambiance 0,32, lune 0,28) : mesurée vers 0,10 la nuit
+## (0,115 avant), boue et flaques encore bien lisibles ; le minimum suit, en
+## gardant la marge. Ancien style cubique ; pour le style mid-poly, voir
+## MIDPOLY_NIGHT_MIN_LUMINANCE.
+const NIGHT_MIN_LUMINANCE := 0.095
 ## La même pour le style mid-poly (boue éclaircie, flaques sans
-## assombrissement la nuit) : mesurée vers 0,14 au crépuscule comme la nuit
-## (l'ancien style est vers 0,115). Plus haute : un réglage de l'ambiance, de
-## la brume ou de la boue qui la ferait redescendre se voit.
-const MIDPOLY_NIGHT_MIN_LUMINANCE := 0.13
+## assombrissement la nuit) : mesurée vers 0,11 au crépuscule comme la nuit
+## (0,14 avant la nuit assombrie). Au moins celle de l'ancien style : un
+## réglage de l'ambiance, de la brume ou de la boue qui la ferait
+## redescendre se voit.
+const MIDPOLY_NIGHT_MIN_LUMINANCE := 0.1
 ## Le soleil (et la lune) ne passent pas au zénith : leur course est inclinée
 ## de cet angle (rad) vers le sud.
 const SUN_TILT := 0.45
@@ -422,7 +439,7 @@ const SHADOW_MIN_DAYLIGHT := 0.05
 const SUN_LOW_COLOR := Color("ffb36b")
 const SUN_HIGH_COLOR := Color("ffffff")
 const SUN_WHITE_ELEVATION := 0.5
-const MOON_COLOR := Color("9db4ff")
+const MOON_COLOR := Color("b6c1d9")
 ## Palettes du ciel (haut, horizon) : jour, crépuscule (au milieu de la
 ## transition), nuit. Le brouillard prend la couleur de l'horizon.
 const SKY_DAY_TOP := Color("5290d9")
@@ -954,16 +971,18 @@ const MIDPOLY_FOG_AERIAL := 0.35
 ## EMISSIVE_ENERGY).
 const MIDPOLY_GLOW_SATURATION := 0.7
 const MIDPOLY_GLOW_DAY_ENERGY := 0.1
-## Blocs qui éclairent (lanterne, feu de camp) : émission de jour et de nuit.
+## Blocs qui éclairent (lanterne, feu de camp) : émission de jour et de nuit
+## (0,6 la nuit avant la fin du jalon 8 : la lanterne ressort davantage dans
+## la nuit assombrie).
 const MIDPOLY_LIGHT_DAY_ENERGY := 0.3
-const MIDPOLY_LIGHT_NIGHT_ENERGY := 0.6
+const MIDPOLY_LIGHT_NIGHT_ENERGY := 0.9
 ## Leur halo la nuit (idée du prototype B, client/midpoly/halo.gdshader) :
 ## diamètre (blocs), avancée vers la caméra (blocs, pour sortir du bloc),
 ## courbe de décroissance, force en pleine nuit (suit la lumière du bloc).
 const HALO_SIZE := 3.0
 const HALO_FORWARD := 0.9
 const HALO_FALLOFF := 2.2
-const HALO_STRENGTH := 0.55
+const HALO_STRENGTH := 0.7
 
 ## Blocs à motif dans le style (jalon 7) : l'atlas mid-poly a des tuiles de
 ## STYLE_TILE_PX pixels (motifs nets : joints, cadres, sans grain) ; il est
