@@ -91,20 +91,29 @@ func count_day(p: ServerPlayer, send := true) -> void:
 		note(p, Journal.ETAPES, Journal.ONE_WEEK, {}, send)
 
 
-## « had_guests » passe à vrai dès qu'un second pseudo entre dans le monde.
+## « had_guests » passe à vrai dès qu'un second pseudo entre dans le monde ;
+## les joueurs déjà là l'apprennent (receive_had_guests), celui qui entre le
+## recevra avec world_info.
 func _check_guests(p: ServerPlayer) -> void:
 	var save := server.save
-	if save.had_guests:
+	if save.had_guests or not _has_other_player(p):
 		return
+	save.had_guests = true
+	for id: int in server.players:
+		if id != p.peer_id:
+			server.game.receive_had_guests.rpc_id(id)
+
+
+## Vrai si un autre pseudo que celui de `p` est déjà venu ou est là.
+func _has_other_player(p: ServerPlayer) -> bool:
 	var own := p.key.validate_filename()
-	for key in save.player_keys():
+	for key in server.save.player_keys():
 		if key != own:
-			save.had_guests = true
-			return
+			return true
 	for id: int in server.players:
 		if (server.players[id] as ServerPlayer).key != p.key:
-			save.had_guests = true
-			return
+			return true
+	return false
 
 
 # --- Noter -------------------------------------------------------------------------------

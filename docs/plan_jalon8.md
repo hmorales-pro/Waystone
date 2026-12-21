@@ -595,7 +595,7 @@ de la liste (`{id, nickname, state, appearance, emote}`).
 |---|---|---|---|
 | (aucun : R2, R4 ; inventaire réseau toujours en ids) | — | 1 | 12 |
 | `world_info["rules"]` = `{preset, values}` | serveur → client | 2 | **13** |
-| `world_info["journal"]`, `["discoveries"]`, `["had_guests"]` ; `receive_journal_entry(category: String, key: String, entry: Dictionary)` au joueur ; `receive_discovery(category: String, key: String, by: String, day: int)` à tous | serveur → client | 3 | **14** |
+| `world_info["journal"]`, `["discoveries"]`, `["had_guests"]` ; `receive_journal_entry(category: String, key: String, entry: Dictionary)` au joueur ; `receive_discovery(category: String, key: String, by: String, day: int)` à tous ; `receive_had_guests()` aux joueurs déjà là quand un second pseudo entre | serveur → client | 3 | **14** |
 | `request_journal()` → `receive_journal(journal: Dictionary)` (bridé, `WS.JOURNAL_REQUEST_INTERVAL`) ; `request_pistes_done()` | aller-retour | 4 | **15** |
 | `request_join` : `"appearance"` (dans le dictionnaire) ; `world_info["appearance"]` ; entrées de la liste `appearance`, `emote` ; `receive_player_joined(entry: Dictionary)` ; `request_emote(key: String)` → `receive_player_emote(peer_id: int, key: String)` | les deux | 6 | **16** |
 

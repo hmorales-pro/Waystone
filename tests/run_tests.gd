@@ -3414,7 +3414,7 @@ func _test_discoveries() -> void:
 		"le premier seulement, jamais réécrit")
 	check(d.by_of(Journal.MATIERES, "waystone:sand") == "" and d.day_of(Journal.MATIERES, "waystone:sand") == 0, "personne")
 	check(d.claim(Journal.CONTREES, "waystone:marsh", "Tom", 3), "autre entrée : à Tom")
-	var saved := d.to_save()
+	var saved: Dictionary = d.to_save()
 	saved["souvenirs"] = "futur"
 	saved[Journal.MATIERES]["waystone:clay"] = {"par": "Zoé"}
 	var r := Discoveries.new()
@@ -3426,6 +3426,14 @@ func _test_discoveries() -> void:
 	check(out == JSON.parse_string(JSON.stringify(saved)), "inconnues gardées, aller-retour à l'identique (%s)" % [out])
 	check(not r.to_network().has("souvenirs") and not r.to_network()[Journal.MATIERES].has("waystone:clay"),
 		"réseau : bien formées seulement")
+	# Pas un dictionnaire : réécrit tel quel tant que rien n'est découvert.
+	var odd := Discoveries.new()
+	odd.load_save(JSON.parse_string(JSON.stringify(5)))
+	check(JSON.stringify(odd.to_save()) == "5" and odd.to_network().is_empty(), "« discoveries »: 5 gardé tel quel")
+	check(odd.claim(Journal.MATIERES, "waystone:log", "Léa", 1), "puis une découverte")
+	var after: Variant = JSON.parse_string(JSON.stringify(odd.to_save()))
+	check(after is Dictionary and str(after[Journal.MATIERES]["waystone:log"][Discoveries.FIELD_BY]) == "Léa",
+		"elle remplace la valeur illisible (%s)" % [after])
 
 
 func _test_next_piste() -> void:
@@ -3567,6 +3575,23 @@ func _test_key_labels() -> void:
 	check(KeyLabels.fill("{interact} : prendre la barre, {pas_une_action}, {}") == "E : prendre la barre, {pas_une_action}, {}",
 		"fill : actions remplacées, le reste tel quel")
 	check(KeyLabels.capitalized("clic droit") == "Clic droit" and KeyLabels.capitalized("") == "", "majuscule")
+	# Libellés gardés en mémoire (aide du HUD refaite à chaque image), oubliés
+	# au retour du focus (KeyLabels.forget).
+	var action := &"test_touche_gardee"
+	InputMap.add_action(action)
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_F
+	InputMap.action_add_event(action, ev)
+	check(KeyLabels.of(action) == "F" and KeyLabels.fill("{test_touche_gardee} : essai") == "F : essai", "libellé lu")
+	ev.physical_keycode = KEY_G
+	check(KeyLabels.of(action) == "F" and KeyLabels.fill("{test_touche_gardee} : essai") == "F : essai",
+		"libellé gardé en mémoire")
+	KeyLabels.forget()
+	check(KeyLabels.of(action) == "G" and KeyLabels.fill("{test_touche_gardee} : essai") == "G : essai",
+		"oublié (focus) : relu (%s)" % KeyLabels.of(action))
+	InputMap.erase_action(action)
+	KeyLabels.forget()
+	check(KeyLabels.of(action) == KeyLabels.NONE, "action retirée")
 	# Tombée de la nuit (première nuit) : le jour passe sous DAWN_DAYLIGHT.
 	var p := DayCycle.nightfall_phase()
 	check(p > 0.5 and p < 1.0 and DayCycle.daylight(p - 0.001) >= WS.DAWN_DAYLIGHT
@@ -5983,6 +6008,26 @@ func _test_solo_journal() -> void:
 		CarnetContent.name_of(Journal.ETAPES, Journal.LONG_VOYAGE)]))
 	check(_count_notifications("Carnet : ") == carnet_before + 1 and _has_notification(grouped),
 		"deux entrées de suite : « %s »" % grouped)
+	# Au plus WS.JOURNAL_NOTIFY_MAX_NAMES noms par message : au-delà, un nouveau.
+	var more: Array[String] = [Journal.ONE_WEEK, Journal.ALL_REGIONS, Journal.UNDERGROUND, Journal.WORLD_EDGE]
+	var names := PackedStringArray([CarnetContent.name_of(Journal.ETAPES, Journal.ONE_KM),
+		CarnetContent.name_of(Journal.ETAPES, Journal.LONG_VOYAGE)])
+	for key in more:
+		_game.receive_journal_entry(Journal.ETAPES, key, {Journal.ENTRY_DAY: 1})
+		names.append(CarnetContent.name_of(Journal.ETAPES, key))
+	var first_group := Hud.carnet_notice(names.slice(0, WS.JOURNAL_NOTIFY_MAX_NAMES))
+	var next_group := Hud.carnet_notice(names.slice(WS.JOURNAL_NOTIFY_MAX_NAMES, 2 * WS.JOURNAL_NOTIFY_MAX_NAMES))
+	check(WS.JOURNAL_NOTIFY_MAX_NAMES == 3 and _count_notifications("Carnet : ") == carnet_before + 2
+		and _has_notification(first_group) and _has_notification(next_group),
+		"six entrées de suite : deux messages de trois noms (%s)" % [hud.get_notification_texts()])
+	# Annonces masquées (captures) : noté quand même, sans message.
+	hud.carnet_notices_shown = false
+	_game.receive_journal_entry(Journal.ETAPES, Journal.FIRST_NIGHT, {Journal.ENTRY_DAY: 1})
+	check(_game.journal.has(Journal.ETAPES, Journal.FIRST_NIGHT) and _count_notifications("Carnet : ") == carnet_before + 2,
+		"annonces masquées : noté, sans message")
+	hud.carnet_notices_shown = true
+	hud.clear_notifications()
+	check(hud.get_notification_texts().is_empty(), "messages effacés")
 	_game.journal.load_save(sp.journal.to_network()) # la copie suit le serveur
 
 	# Fabriquer : la recette ; refusée : rien ; produit d'une recette : pas une matière.
@@ -6145,7 +6190,7 @@ func _test_solo_journal() -> void:
 	held[str(Blocks.STONE)] = 3
 	held[str(Blocks.PLANKS)] = 2
 	veteran.inventory.load_dict(held)
-	var discoveries_before := server.save.discoveries.to_save()
+	var discoveries_before: Dictionary = server.save.discoveries.to_save()
 	keeper.player_joined(veteran)
 	keeper.player_left(veteran.peer_id)
 	var vj := veteran.journal
@@ -6179,7 +6224,7 @@ func _test_solo_journal() -> void:
 
 	# Sauvegardé avec le joueur et le monde, relu au rechargement (serveur et client).
 	var journal_saved := sp.journal.to_save()
-	var discoveries_saved := server.save.discoveries.to_save()
+	var discoveries_saved: Dictionary = server.save.discoveries.to_save()
 	server.save_all()
 	var pfile := server.save.get_dir().path_join(WorldSave.player_file(sp.key))
 	var pdata: Variant = JSON.parse_string(FileAccess.get_file_as_string(pfile))

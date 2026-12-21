@@ -30,9 +30,14 @@ static var _loaded := false
 static func data() -> Dictionary:
 	if not _loaded:
 		_loaded = true
-		_data = parse(FileAccess.get_file_as_string(WS.CARNET_CONTENT_PATH))
-		if _data.is_empty():
-			push_warning("Carnet de route : %s illisible, textes génériques" % WS.CARNET_CONTENT_PATH)
+		# Absent (export sans content/*.json) : prévu, donc un avertissement,
+		# sans laisser le moteur écrire son erreur « Can't open file ».
+		if not FileAccess.file_exists(WS.CARNET_CONTENT_PATH):
+			push_warning("Carnet de route : %s absent, textes génériques" % WS.CARNET_CONTENT_PATH)
+		else:
+			_data = parse(FileAccess.get_file_as_string(WS.CARNET_CONTENT_PATH))
+			if _data.is_empty():
+				push_warning("Carnet de route : %s illisible, textes génériques" % WS.CARNET_CONTENT_PATH)
 		_data.make_read_only()
 	return _data
 

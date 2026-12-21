@@ -174,10 +174,13 @@ vehicles/  structures mobiles : blocs hors terrain, radeau         client (simul
 scenes/    menu principal, partie
 tests/     tests automatiques
 tools/     scripts (tests, captures, coût des maillages)
+content/   contenu du jeu en données (content/waystone/carnet.json : textes du carnet de route et pistes)
 docs/      cadrage, plans des jalons
 ```
 
 ## Points d'attention
+
+- **Exporter le jeu** : les fichiers `content/**/*.json` ne sont pas des ressources Godot et ne partent pas dans l'export par défaut. Dans le préréglage d'export (onglet Ressources), ajouter `content/*.json` au « Filtre pour exporter les fichiers/dossiers non-ressources ». Sans eux, le jeu tourne mais le carnet de route n'a que des textes génériques (un avertissement le dit au premier accès).
 
 - **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. L'hôte envoie une empreinte du relief (`WorldShape.fingerprint`, 2 304 colonnes réparties sur tout le monde) : si celle du client diffère, un message l'avertit. Pas encore vérifié sur un vrai couple Mac / PC. En cas d'écart, le secours prévu est l'envoi des chunks par le serveur (pas encore fait).
 - **Mise à jour du relief** : changer `world/world_shape.gd` change tous les mondes existants. Incrémenter `WS.WORLDGEN_VERSION` (un avertissement s'affiche au chargement d'un ancien monde).

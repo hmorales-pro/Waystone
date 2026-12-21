@@ -313,6 +313,13 @@ func receive_discovery(category: String, key: String, by: String, day: int) -> v
 	discoveries.claim(category, key, by, day)
 
 
+## Un second pseudo vient d'entrer dans le monde (à ceux qui étaient déjà
+## là ; les suivants le reçoivent avec world_info).
+@rpc("authority", "call_local", "reliable")
+func receive_had_guests() -> void:
+	had_guests = true
+
+
 ## Message du serveur à afficher (refus d'une action, etc.).
 @rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:

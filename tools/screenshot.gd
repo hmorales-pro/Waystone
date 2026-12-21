@@ -198,7 +198,11 @@ func _run() -> void:
 	var cam: Camera3D = player.camera
 	while player.waiting_for_terrain:
 		await process_frame
-	game.hud.set_pistes_shown(false) # sauf dans leurs captures (préférence non retenue)
+	# Pistes et annonces du carnet masquées, sauf dans leurs captures
+	# (préférence non retenue) : les autres restent comparables d'un jalon à
+	# l'autre.
+	game.hud.set_pistes_shown(false)
+	game.hud.carnet_notices_shown = false
 	await _settle_for(["1_sol_vue_joueur"], 120)
 	await _shot("1_sol_vue_joueur")
 	if _wants(PISTE_SHOTS):
@@ -760,6 +764,7 @@ func _piste_shots(game: Node, player: Player) -> void:
 	var server: GameServer = game.server
 	var me := WS.SERVER_PEER_ID
 	hud.set_pistes_shown(true)
+	hud.carnet_notices_shown = true
 	server.set_world_time(_time)
 	await _wait_piste(hud, "waystone:piste.break")
 	await _shot("8e_piste_debut")
@@ -779,6 +784,8 @@ func _piste_shots(game: Node, player: Player) -> void:
 		_failures += 1
 		push_error("8g_note_carnet : la piste n'est pas barrée")
 	await _shot_ui("8g_note_carnet")
+	hud.carnet_notices_shown = false
+	hud.clear_notifications() # la note de 8g ne passe pas dans 8f
 	# Remis comme avant.
 	server._set_block(cell, original)
 	var sp: ServerPlayer = server.get_player(me)
@@ -790,6 +797,7 @@ func _piste_shots(game: Node, player: Player) -> void:
 	await _wait_piste(hud, "waystone:piste.evening")
 	await _shot("8f_piste_soir", PISTE_EVENING_SHOT_TIME)
 	hud.set_pistes_shown(false)
+	hud.clear_notifications()
 	server.set_world_time(_time)
 
 

@@ -29,10 +29,30 @@ const KEY_NAMES := {
 const NONE := "?"
 
 static var _placeholder: RegEx
+## Gardés en mémoire (le texte d'aide du HUD est refait à chaque image) :
+## libellé par action, et texte rempli par texte source. Vidés par forget()
+## quand la fenêtre reprend le focus (la disposition du clavier a pu changer).
+static var _labels := {}
+static var _filled := {}
+
+
+## Oublie les libellés gardés (disposition du clavier changée).
+static func forget() -> void:
+	_labels.clear()
+	_filled.clear()
 
 
 ## Libellé de la (première) touche de l'action `action`, selon le clavier.
 static func of(action: StringName) -> String:
+	var known: Variant = _labels.get(action)
+	if known != null:
+		return known
+	var label := _label_of(action)
+	_labels[action] = label
+	return label
+
+
+static func _label_of(action: StringName) -> String:
 	if not InputMap.has_action(action):
 		return NONE
 	for e in InputMap.action_get_events(action):
@@ -61,6 +81,9 @@ static func key_name(e: InputEventKey) -> String:
 ## `text` dont chaque « {action} » (action de l'InputMap) est remplacé par
 ## le libellé de sa touche ; les autres accolades restent telles quelles.
 static func fill(text: String) -> String:
+	var known: Variant = _filled.get(text)
+	if known != null:
+		return known
 	if _placeholder == null:
 		_placeholder = RegEx.create_from_string("\\{([a-z0-9_]+)\\}")
 	var out := text
@@ -68,6 +91,9 @@ static func fill(text: String) -> String:
 		var action := m.get_string(1)
 		if InputMap.has_action(action):
 			out = out.replace(m.get_string(), of(action))
+	if _filled.size() >= WS.KEY_LABELS_MAX_TEXTS:
+		_filled.clear()
+	_filled[text] = out
 	return out
 
 

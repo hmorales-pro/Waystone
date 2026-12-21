@@ -86,9 +86,13 @@ var _piste := {}
 var _piste_finishing := false
 var _piste_tween: Tween
 var _pistes_button: Button
+## Annonces « Carnet : … ✎ » affichées (faux : l'entrée est notée dans la
+## copie du carnet, l'annonce seule est sautée ; tools/screenshot.gd, pour
+## garder les captures comparables d'un jalon à l'autre).
+var carnet_notices_shown := true
 ## Notification du carnet en cours (« Carnet : Tronc, Feuillage ✎ ») : on
 ## y ajoute les entrées notées à moins de WS.JOURNAL_NOTIFY_GROUP l'une de
-## l'autre.
+## l'autre, jusqu'à WS.JOURNAL_NOTIFY_MAX_NAMES noms.
 var _carnet_label: Label
 var _carnet_names := PackedStringArray()
 var _carnet_last_ms := 0
@@ -214,12 +218,16 @@ func _start_fade(label: Label) -> void:
 
 ## Une entrée vient d'être notée dans le carnet (receive_journal_entry) :
 ## « Carnet : Tronc ✎ ». Celles qui suivent de près (WS.JOURNAL_NOTIFY_GROUP)
-## rejoignent le même message : « Carnet : Tronc, Feuillage ✎ ».
+## rejoignent le même message : « Carnet : Tronc, Feuillage ✎ », jusqu'à
+## WS.JOURNAL_NOTIFY_MAX_NAMES noms (au-delà, un nouveau message).
 func journal_noted(category: String, key: String) -> void:
+	if not carnet_notices_shown:
+		return
 	var entry_name := CarnetContent.name_of(category, key)
 	var now := Time.get_ticks_msec()
 	var grouped := _carnet_label != null and is_instance_valid(_carnet_label) \
 		and not _carnet_label.is_queued_for_deletion() \
+		and _carnet_names.size() < WS.JOURNAL_NOTIFY_MAX_NAMES \
 		and now - _carnet_last_ms <= int(WS.JOURNAL_NOTIFY_GROUP * 1000.0)
 	_carnet_last_ms = now
 	if grouped:
@@ -423,6 +431,15 @@ func set_rules(rules: WorldRules) -> void:
 
 func get_rules_line() -> String:
 	return _rules_label.text
+
+
+## Efface tout de suite les messages affichés (tools/screenshot.gd).
+func clear_notifications() -> void:
+	for c in _notifications.get_children():
+		_notifications.remove_child(c)
+		c.queue_free()
+	_carnet_label = null
+	_carnet_names = PackedStringArray()
 
 
 func get_notification_texts() -> PackedStringArray:
@@ -687,7 +704,14 @@ func get_slot_label_text() -> String:
 	return _slot_label.text if _slot_label.visible else ""
 
 
-## Aide affichée selon la situation du joueur.
+func _notification(what: int) -> void:
+	# Retour dans le jeu : la disposition du clavier a pu changer entre-temps.
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		KeyLabels.forget()
+
+
+## Aide affichée selon la situation du joueur (libellés des touches gardés
+## en mémoire par KeyLabels : rien n'est recalculé d'une image à l'autre).
 func hint_text() -> String:
 	# Touches selon la disposition du clavier (KeyLabels), jamais en dur.
 	if player.driving_raft != null:

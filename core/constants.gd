@@ -31,8 +31,8 @@ const WORLDGEN_VERSION := 2
 ## l'état d'un joueur) ; 12 : bloc inconnu (id 21) et ids de blocs inconnus
 ## gardés tels quels dans les modifications envoyées aux joueurs ; 13 : règles
 ## du monde, world_info["rules"] ; 14 : carnet de route, world_info["journal"],
-## ["discoveries"] et ["had_guests"], receive_journal_entry et
-## receive_discovery).
+## ["discoveries"] et ["had_guests"], receive_journal_entry,
+## receive_discovery et receive_had_guests).
 const PROTOCOL_VERSION := 14
 
 # --- Ids de blocs -------------------------------------------------------------
@@ -535,6 +535,12 @@ const JOURNAL_LAND_REGIONS: Array[String] = ["waystone:forest", "waystone:plains
 ## Notifications « Carnet : Tronc ✎ » : celles qui arrivent à moins de cet
 ## écart (s) de la précédente la rejoignent (« Carnet : Tronc, Feuillage ✎ »).
 const JOURNAL_NOTIFY_GROUP := 1.0
+## Au plus ce nombre de noms par notification du carnet : au-delà, un nouveau
+## message (une longue suite de fabrications ne fait pas une ligne sans fin).
+const JOURNAL_NOTIFY_MAX_NAMES := 3
+## Textes à touches (« {interact} : … ») gardés remplis par KeyLabels.fill :
+## au-delà, la mémoire est vidée (les textes du jeu sont bien moins nombreux).
+const KEY_LABELS_MAX_TEXTS := 256
 ## Pistes (une seule ligne, sous « Jour N · moment ») : la piste du soir passe
 ## devant les autres à partir de cette phase du jour (DayCycle.phase) et la
 ## nuit (avant DAWN_PHASE).

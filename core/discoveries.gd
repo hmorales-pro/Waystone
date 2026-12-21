@@ -7,7 +7,10 @@ extends RefCounted
 ##
 ## Format : {catégorie: {clé: {"by": pseudo, "day": jour}}}. Le premier
 ## seulement : une découverte n'est jamais réécrite. Ce qui n'a pas la bonne
-## forme (version plus récente…) est gardé tel quel et réécrit.
+## forme (version plus récente…) est gardé tel quel et réécrit ; une valeur
+## qui n'est même pas un dictionnaire est réécrite telle quelle tant
+## qu'aucune découverte n'a été faite (ensuite, on ne peut pas garder les
+## deux : les découvertes la remplacent).
 
 const FIELD_BY := "by"
 const FIELD_DAY := "day"
@@ -16,6 +19,9 @@ const FIELD_DAY := "day"
 var entries := {}
 ## Gardés tels quels : catégories et entrées mal formées.
 var _unknown := {}
+## Valeur lue qui n'est pas un dictionnaire (null sinon) : réécrite telle
+## quelle tant que `entries` est vide.
+var _unreadable: Variant = null
 
 
 ## Note que `nickname` a découvert `key` (catégorie `cat`) le jour `day`.
@@ -48,8 +54,11 @@ func day_of(cat: String, key: String) -> int:
 	return int(entries[cat][key][FIELD_DAY]) if has(cat, key) else 0
 
 
-## Contenu écrit dans world.json : tout ce qui a été lu, connu ou non.
-func to_save() -> Dictionary:
+## Contenu écrit dans world.json : tout ce qui a été lu, connu ou non (une
+## valeur illisible, telle quelle tant qu'aucune découverte n'est faite).
+func to_save() -> Variant:
+	if _unreadable != null and entries.is_empty():
+		return _unreadable
 	var d := _unknown.duplicate(true)
 	for cat: String in entries:
 		var odd: Variant = d.get(cat)
@@ -68,10 +77,13 @@ func to_network() -> Dictionary:
 func load_save(v: Variant) -> void:
 	entries = {}
 	_unknown = {}
+	_unreadable = null
 	if v == null:
 		return
 	if not v is Dictionary:
-		push_warning("Découvertes du monde illisibles (%s) : gardées telles quelles" % type_string(typeof(v)))
+		push_warning("Découvertes du monde illisibles (%s) : gardées telles quelles jusqu'à la première découverte, qui les remplacera"
+			% type_string(typeof(v)))
+		_unreadable = SaveData.as_read(v)
 		return
 	for cat: Variant in v:
 		var raw: Variant = v[cat]
