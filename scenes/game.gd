@@ -391,6 +391,8 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 	if event == "lit" and local_player != null \
 			and Nickname.key_of((waystones.stones[key] as Waystones.Stone).lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
+	if local_player != null:
+		hud.journal_updated() # onglet Pierres ouvert : la pierre change d'état
 	waystone_received.emit(key, event)
 
 

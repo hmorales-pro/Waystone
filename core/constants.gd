@@ -785,6 +785,9 @@ const FRAGMENT_CARD_TEXT_SIZE := 18
 const FRAGMENT_CARD_WIDTH := 620.0
 ## Haut de la carte de texte (fraction de la hauteur de l'écran).
 const FRAGMENT_CARD_TOP := 0.2
+## Annonce aux anciens (« Des pierres de chemin dorment… », étape 5) : une
+## fois par session, ce temps (s) après l'arrivée du terrain.
+const VETERAN_NOTICE_DELAY := 3.0
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 
@@ -797,6 +800,13 @@ const MAP_RELIEF_SHADING := 0.06
 ## Part de la couleur du biome mêlée à celle du sol, et assombrissement des forêts.
 const MAP_BIOME_TINT := 0.45
 const MAP_FOREST_DARKEN := 0.15
+## Pierres de chemin sur la carte (jalon 9) : demi-hauteur des losanges et
+## rayon de l'étoile de la Mère (px), épaisseur de leur trait ; le nom d'une
+## pierre s'affiche quand la souris passe à MAP_HOVER_DISTANCE px ou moins.
+const MAP_STONE_RADIUS := 8.0
+const MAP_MOTHER_RADIUS := 11.0
+const MAP_STONE_LINE := 1.6
+const MAP_HOVER_DISTANCE := 12.0
 
 # --- Sauvegarde automatique ------------------------------------------------------
 

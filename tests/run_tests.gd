@@ -140,6 +140,10 @@ func _run() -> void:
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
 	_test("carnet à l'écran : construit et rempli sans affichage (vide, complet, inconnues)", _test_journal_panel_build)
+	_test("pierres de chemin : onglet Pierres (Mère en mots, pages au crayon, fragments, rallumage daté)",
+		_test_journal_stones_tab)
+	_test("pierres de chemin : piste sans pierres sautée, annonce aux anciens", _test_waystone_pistes)
+	_test("pierres de chemin : carte (zones des pierres révélées, losanges, étoile, survol, légende)", _test_map_waystones)
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -5879,10 +5883,26 @@ func _test_next_piste() -> void:
 	j.note(Journal.SAVOIR_FAIRE, "waystone:take_helm")
 	check(keys.call(day) == "waystone:piste.elsewhere", "le jour, la piste du soir attend")
 	j.note(Journal.MATIERES, "waystone:sand")
-	check(keys.call(day) == "waystone:piste.journal", "deux matières d'autres contrées (bois et sable)")
+	check(keys.call(day) == "waystone:piste.waystones", "deux matières d'autres contrées (bois et sable) : les pierres")
 	check(keys.call(evening) == "waystone:piste.evening", "le soir : la piste du soir")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:light_night")
-	check(keys.call(evening) == "waystone:piste.journal", "feu posé : plus de piste du soir")
+	check(keys.call(evening) == "waystone:piste.waystones", "feu posé : plus de piste du soir")
+	# Jalon 9 : la piste des pierres, faite par une pierre de chemin (préfixe),
+	# pas par la Pierre-Mère ; elle passe avant celle du carnet.
+	j.note(Journal.PIERRES, WS.MOTHER_KEY)
+	check(keys.call(day) == "waystone:piste.waystones", "la Pierre-Mère ne fait pas la piste des pierres")
+	j.note(Journal.PIERRES, "waystone:stone.4_4")
+	check(keys.call(day) == "waystone:piste.journal", "une pierre de chemin vue : la piste du carnet")
+	var prefix := {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+	check(Journal.is_known_condition(prefix) and Journal.condition_met(j, prefix)
+		and not Journal.condition_met(Journal.new(), prefix), "condition {cat, prefix}")
+	check(not Journal.is_known_condition({"cat": Journal.PIERRES, "prefix": ""})
+		and not Journal.is_known_condition({"cat": Journal.PIERRES, "prefix": 3}), "préfixe vide ou pas un texte : forme inconnue")
+	var mother_only := Journal.new()
+	mother_only.note(Journal.PIERRES, WS.MOTHER_KEY)
+	mother_only.note(Journal.PIERRES, "monpack:stone.1_1")
+	check(not Journal.condition_met(mother_only, prefix) and not Journal.has_prefix(null, Journal.PIERRES, "x"),
+		"la Mère et une pierre d'un autre espace de noms ne comptent pas")
 	j.pistes_done = true
 	check(Journal.next_piste(j, day).is_empty() and Journal.next_piste(j, evening).is_empty(), "pistes_done : plus rien")
 	# Conditions : formes connues ; une forme inconnue ne bloque jamais.
@@ -5993,7 +6013,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 10, "10 pistes (%d)" % pistes.size())
+	check(pistes.size() == 11, "11 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -6011,7 +6031,16 @@ func _test_carnet_content() -> void:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
 	check(evenings == 1 and pistes[7]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
-		and pistes[9]["key"] == "waystone:piste.journal", "ordre du plan, une seule piste du soir")
+		and pistes[9]["key"] == "waystone:piste.waystones" and pistes[10]["key"] == "waystone:piste.journal",
+		"ordre du plan (les pierres avant le carnet), une seule piste du soir")
+	check(pistes[9]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+		and "{toggle_map}" in str(pistes[9]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
+	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
+	var region_hint := CarnetContent.field_of(Journal.PIERRES, "waystone:stone", CarnetContent.FIELD_HINT_REGION)
+	var lit_log := CarnetContent.field_of(Journal.PIERRES, "waystone:stone.3_5", CarnetContent.FIELD_LOG_LIT)
+	check(KeyLabels.placeholders(region_hint) == PackedStringArray(["dans_contree"])
+		and lit_log.begins_with("Rallumé") and KeyLabels.placeholders(lit_log) == PackedStringArray(["de_contree"]),
+		"pierres : « %s », « %s »" % [region_hint, lit_log])
 	var unknown_actions := PackedStringArray()
 	for t in all_texts:
 		for action in KeyLabels.placeholders(t):
@@ -6211,7 +6240,8 @@ func _test_journal_panel_build() -> void:
 		and joined.contains(JournalPanel.EMPTY_LOG_HINT) and not joined.contains("%"), "carnet vide : pages au crayon")
 	var book := panel.get_book_rect()
 	check(book.size.x <= WS.JOURNAL_MAX_WIDTH and is_equal_approx(book.size.y, 720.0 * WS.JOURNAL_HEIGHT_FRACTION)
-		and Rect2(Vector2.ZERO, panel.size).encloses(book) and Rect2(Vector2.ZERO, panel.size).encloses(panel.get_ribbon_rect(3)),
+		and Rect2(Vector2.ZERO, panel.size).encloses(book)
+		and Rect2(Vector2.ZERO, panel.size).encloses(panel.get_ribbon_rect(JournalPanel.TAB_NAMES.size() - 1)),
 		"en 1280 × 720 : 90 %% de la hauteur, 1 040 px au plus, rubans dans l'écran (%s)" % [book])
 	# Complet : toutes les entrées notées, des chiffres, des découvertes.
 	var full := Journal.new()
@@ -8773,6 +8803,327 @@ func _test_map_image() -> void:
 	view.free()
 
 
+# --- Pierres de chemin à l'écran (jalon 9, étape 5) ---------------------------------------
+
+## Pierres d'un monde pour les tests de l'écran : 6 pierres (une par contrée
+## terrestre, plus un îlot), dont une trouvée par Tom (marais), une rallumée
+## par Léa (forêt), une rallumée par Tom (plaine) ; la Mère posée. Copie du
+## client (comme reçue du serveur).
+func _screen_waystones() -> Waystones:
+	var stone := func(region: String, biome: String, pos: Array, offering: String, amount: int) -> Dictionary:
+		return {"pos": pos, "biome": biome, "region": region, "offering": offering, "amount": amount}
+	var d := {"stones": {
+		"waystone:stone.3_5": stone.call("waystone:marsh", "waystone:marsh", [842, 71, 1360], "waystone:clay", 6),
+		"waystone:stone.4_4": stone.call("waystone:forest", "waystone:forest", [1184, 67, 1120], "waystone:sand", 5),
+		"waystone:stone.2_2": stone.call("waystone:plains", "waystone:plains", [600, 66, 610], "waystone:log", 5),
+		"waystone:stone.5_3": stone.call("waystone:beach", "waystone:beach", [1320, 64, 912], "waystone:glowmoss", 4),
+		"waystone:stone.6_6": stone.call("waystone:mountains", "waystone:mountains", [1600, 98, 1650], "waystone:clay", 5),
+		"waystone:stone.1_7": stone.call("waystone:islets", "waystone:beach", [300, 64, 1800], "waystone:coal_ore", 4),
+	}, "mother": {"pos": [1018, 68, 1041], "ground": 67}}
+	var ws := Waystones.from_save(d)
+	var marsh: Waystones.Stone = ws.stones["waystone:stone.3_5"]
+	marsh.found = true
+	marsh.found_by = "Tom"
+	marsh.found_day = 3
+	var forest: Waystones.Stone = ws.stones["waystone:stone.4_4"]
+	forest.found = true
+	forest.found_by = "Léa"
+	forest.found_day = 4
+	forest.lit = true
+	forest.lit_by = "Léa"
+	forest.lit_day = 5
+	forest.fragment = "waystone:fragment.01"
+	var plains: Waystones.Stone = ws.stones["waystone:stone.2_2"]
+	plains.found = true
+	plains.found_by = "Tom"
+	plains.found_day = 6
+	plains.lit = true
+	plains.lit_by = "Tom"
+	plains.lit_day = 6
+	plains.fragment = "waystone:fragment.02"
+	var beach: Waystones.Stone = ws.stones["waystone:stone.5_3"]
+	beach.revealed = true
+	beach.zone = Vector2(1290.0, 940.0)
+	return Waystones.from_network(ws.to_network())
+
+
+func _test_journal_stones_tab() -> void:
+	var ws := _screen_waystones()
+	var tab := JournalPanel.Tab.STONES
+	check(JournalPanel.TAB_NAMES[tab] == "Pierres" and JournalPanel.TAB_CATEGORIES[tab] == Journal.PIERRES
+		and JournalPanel.TAB_NAMES[JournalPanel.Tab.TRAVELS] == "Voyages" and JournalPanel.TAB_NAMES.size() == 5
+		and JournalPanel.TAB_COLOR_KEYS.size() == 5, "cinquième onglet « Pierres », entre Savoir-faire et Voyages")
+	# Monde sans pierres : rien à remplir.
+	check(JournalPanel.page_entries(tab, Journal.new(), false).is_empty()
+		and JournalPanel.page_entries(tab, Journal.new(), false, Waystones.from_network(null)).is_empty(),
+		"monde sans pierres : onglet vide")
+	# Carnet vide, monde avec pierres : la Mère au crayon, une page au crayon
+	# par contrée terrestre qui a une pierre, un fragment au crayon.
+	var empty := JournalPanel.page_entries(tab, Journal.new(), false, ws)
+	var keys: Array = empty.map(func(e: Dictionary) -> String: return e["key"])
+	var hints := PackedStringArray()
+	for e in empty:
+		check(not e["noted"], "carnet vide : %s au crayon" % e["key"])
+		hints.append(JournalPanel.entry_hint(e))
+	check(keys[0] == WS.MOTHER_KEY and empty[0]["group"] == "" and keys.slice(1, 6) == WS.JOURNAL_LAND_REGIONS
+		and empty[empty.size() - 1]["group"] == JournalPanel.GROUP_FRAGMENTS and empty.size() == 7,
+		"la Mère, cinq contrées, un fragment (%s)" % [keys])
+	check(hints[1] == "Quelque part en forêt, une pierre dort." and hints[2] == "Quelque part dans les plaines, une pierre dort."
+		and hints[5] == "Quelque part sur les plages, une pierre dort."
+		and hints[0] == CarnetContent.hint_of(Journal.PIERRES, WS.MOTHER_KEY), "pages au crayon : %s" % [hints])
+	var digits := RegEx.create_from_string("[0-9%/]")
+	check(digits.search("\n".join(hints)) == null, "jamais le nombre de pierres du monde")
+	# Le carnet de Léa : la Mère, la pierre du marais (trouvée d'abord par
+	# Tom), celle de la forêt (rallumée par elle), un fragment.
+	var j := Journal.new()
+	j.note(Journal.PIERRES, WS.MOTHER_KEY, {"day": 1})
+	j.note(Journal.PIERRES, "waystone:stone.3_5", {"day": 4})
+	j.note(Journal.PIERRES, "waystone:stone.4_4", {"day": 4})
+	j.note(Journal.PIERRES, "waystone:stone.1_7", {"day": 2})
+	j.note(Journal.FRAGMENTS, "waystone:fragment.01", {"day": 5, Journal.ENTRY_STONE: "waystone:stone.4_4"})
+	j.note(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE, {"day": 5})
+	var full := JournalPanel.page_entries(tab, j, false, ws)
+	var groups := PackedStringArray()
+	var fkeys := PackedStringArray()
+	for e in full:
+		fkeys.append(e["key"])
+		if groups.is_empty() or groups[groups.size() - 1] != e["group"]:
+			groups.append(e["group"])
+	check(fkeys == PackedStringArray([WS.MOTHER_KEY, "waystone:stone.4_4", "waystone:plains", "waystone:stone.3_5",
+		"waystone:mountains", "waystone:beach", "waystone:stone.1_7", "waystone:fragment.01"]),
+		"Mère, pierres par contrée (crayon pour les autres), îlots, fragment (%s)" % [fkeys])
+	check(groups == PackedStringArray(["", "Forêt", "Plaine", "Marais", "Montagne", "Plage", "Îlots", JournalPanel.GROUP_FRAGMENTS]),
+		"intertitres : %s" % [groups])
+	check(JournalPanel.entry_name(Journal.PIERRES, "waystone:stone.3_5", ws) == "Pierre de chemin du marais"
+		and JournalPanel.entry_name(Journal.PIERRES, "waystone:stone.9_9", ws) == "Pierre de chemin lointaine"
+		and JournalPanel.entry_name(Journal.PIERRES, WS.MOTHER_KEY, ws) == "La Pierre-Mère", "noms remplis")
+	check(JournalPanel.stone_mark_kind("waystone:stone.4_4", ws) == JournalMark.Kind.DIAMOND_LIT
+		and JournalPanel.stone_mark_kind("waystone:stone.3_5", ws) == JournalMark.Kind.DIAMOND
+		and JournalPanel.stone_mark_kind("waystone:stone.9_9", null) == JournalMark.Kind.DIAMOND
+		and JournalPanel.stone_mark_kind(WS.MOTHER_KEY, ws) == JournalMark.Kind.STAR, "symboles : losange vide, plein, étoile")
+	var asleep := JournalPanel.entry_text(Journal.PIERRES, "waystone:stone.3_5", ws)
+	var lit := JournalPanel.entry_text(Journal.PIERRES, "waystone:stone.4_4", ws)
+	check("6 × Argile" in asleep and "dans les plaines" in asleep and lit.begins_with("Rallumée par Léa, le jour 5")
+		and JournalPanel.entry_text(Journal.PIERRES, "waystone:stone.9_9", ws) == "",
+		"texte : endormie « %s », rallumée « %s »" % [asleep, lit])
+	var lines := JournalPanel.stone_detail_lines("waystone:stone.4_4", j, ws, 4)
+	check(lines == PackedStringArray(["Elle brûle de nouveau.", "Elle garde un fragment : « La pierre t'a reconnu ».",
+		"Trouvée pour la première fois : jour 4."]), "détail d'une pierre rallumée : %s" % [lines])
+	# La Mère : en mots, les cinq contrées nommées, jamais un compte.
+	var status := ws.mother_status()
+	check(status == "Elle attend encore — Brûlent : forêt, plaine. Dorment : marais, montagne, plage."
+		and RegEx.create_from_string("[0-9]").search(status) == null, "la Mère : « %s »" % status)
+	var mother_lines := JournalPanel.stone_detail_lines(WS.MOTHER_KEY, j, ws, 1)
+	check(mother_lines[0] == status and mother_lines[1] == "Vue pour la première fois : jour 1.", "détail de la Mère : %s" % [mother_lines])
+	var quiet := Waystones.from_network({"stones": [], "mother": {"pos": Vector3i(1, 2, 3)}})
+	check(quiet.mother_status() == "Elle attend encore — Dorment : forêt, plaine, marais, montagne, plage."
+		and Waystones.from_network(null).mother_status() == "", "aucune ne brûle ; sans Mère : rien")
+	# « Trouvée d'abord par » (pierres), « Lu d'abord par » (fragments).
+	var disc := Discoveries.new()
+	disc.claim(Journal.PIERRES, "waystone:stone.3_5", "Tom", 3)
+	disc.claim(Journal.FRAGMENTS, "waystone:fragment.01", "Léa", 5)
+	check(JournalPanel.discovery_line(disc, Journal.PIERRES, "waystone:stone.3_5", "Léa", false) == "Trouvée d'abord par Tom, jour 3."
+		and JournalPanel.discovery_line(disc, Journal.FRAGMENTS, "waystone:fragment.01", "Léa", true)
+			== "Tu es le premier Passeur à l'avoir lu.", "trouvée, lu : au féminin, au masculin")
+	check(JournalPanel.fragment_read_text(j.entry_of(Journal.FRAGMENTS, "waystone:fragment.01"), 5, ws)
+		== "Lu le jour 5, sur la pierre de chemin de la forêt.", "fragment : où on l'a lu")
+	# Page d'une contrée : l'état de ses pierres, sans nombre.
+	check(JournalPanel.region_stone_text("waystone:marsh", j, ws) == "Pierre de chemin : endormie."
+		and JournalPanel.region_stone_text("waystone:forest", j, ws) == "Pierre de chemin : rallumée."
+		and JournalPanel.region_stone_text("waystone:plains", j, ws) == "", "contrée : « Pierre de chemin : endormie. »")
+	# Journal daté : le rallumage par soi, calculé, après les pierres et avant
+	# les fragments ; celui d'un autre, non.
+	var log := JournalPanel.dated_log_texts(j, ws, "léa")
+	check(log[0]["day"] == "Jour 5" and log[0]["lines"][0] == CarnetContent.log_of(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE)
+		and log[0]["lines"][1] == "Rallumé la pierre de chemin de la forêt."
+		and str(log[0]["lines"][2]).begins_with("Lu un fragment gravé"), "jour 5 : %s" % [log[0]])
+	var all_lines := ""
+	for d in log:
+		all_lines += "\n".join(d["lines"]) + "\n"
+	check(not "Rallumé la pierre de chemin de la plaine" in all_lines, "le rallumage d'un autre n'est pas dans mon journal")
+	var tom := Journal.new()
+	tom.note(Journal.PIERRES, "waystone:stone.2_2", {"day": 2})
+	var tom_log := JournalPanel.dated_log_texts(tom, ws, "Tom")
+	check(tom_log.size() == 2 and tom_log[0]["day"] == "Jour 6" and tom_log[0]["lines"] == PackedStringArray(
+		["Rallumé la pierre de chemin de la plaine."]), "un jour de rallumage sans autre entrée : ajouté (%s)" % [tom_log])
+	# Le panneau : construit sans erreur (vide, plein, pierres d'un autre monde),
+	# aucun total ni pourcentage.
+	var panel := JournalPanel.new()
+	root.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	panel.size = Vector2(1280, 720)
+	panel.setup(Journal.new(), disc, func() -> bool: return false, Vector3(1024, 70, 1024), "Léa")
+	panel.open_journal()
+	panel.select_tab(tab)
+	check(JournalPanel.NO_STONES_TEXT in "\n".join(panel.get_list_texts()), "sans pierres : « %s »" % JournalPanel.NO_STONES_TEXT)
+	panel.waystones = ws
+	panel.select_tab(tab)
+	var texts := "\n".join(panel.get_texts())
+	check("……  « Quelque part dans le marais, une pierre dort. »" in texts and "La Pierre-Mère" not in texts,
+		"carnet vide : pages au crayon")
+	panel.journal = j
+	var all_texts := PackedStringArray()
+	panel.select_tab(tab)
+	for i in panel.entry_count():
+		panel.select_entry(i)
+		all_texts.append_array(panel.get_texts())
+	var joined := "\n".join(all_texts)
+	check("La Pierre-Mère" in joined and "Brûlent : forêt, plaine." in joined and "Trouvée d'abord par Tom, jour 3." in joined
+		and "Pierre de chemin de la forêt" in joined and "La pierre t'a reconnu" in joined and "Îlots" in joined,
+		"carnet de Léa : Mère, pierres, fragment")
+	check(not "%" in joined and not "/" in joined and not " sur 5" in joined and not "30" in joined, "aucun total ni pourcentage")
+	var other := Journal.new()
+	other.note(Journal.PIERRES, "waystone:stone.77_77", {"day": 1})
+	other.note(Journal.PIERRES, "monpack:stone.1_1", {"day": 1})
+	other.note(Journal.FRAGMENTS, "waystone:fragment.99", {"day": 1})
+	panel.journal = other
+	panel.select_tab(tab)
+	var other_texts := PackedStringArray()
+	for i in panel.entry_count():
+		panel.select_entry(i)
+		other_texts.append_array(panel.get_texts())
+	check("Pierre de chemin lointaine" in "\n".join(other_texts) and JournalPanel.GROUP_ELSEWHERE in "\n".join(other_texts)
+		and not "monpack" in "\n".join(other_texts), "pierre d'un autre monde : « lointaine », sous « Ailleurs »")
+	panel.close_journal()
+	panel.free()
+
+
+func _test_waystone_pistes() -> void:
+	var ws := _screen_waystones()
+	var none := Waystones.from_network({"stones": [], "mother": null})
+	var all := CarnetContent.pistes()
+	var keys_of := func(list: Array) -> Array: return list.map(func(p: Dictionary) -> String: return p["key"])
+	check("waystone:piste.waystones" in keys_of.call(Hud.pistes_for_world(all, ws))
+		and not "waystone:piste.waystones" in keys_of.call(Hud.pistes_for_world(all, none))
+		and not "waystone:piste.waystones" in keys_of.call(Hud.pistes_for_world(all, null))
+		and Hud.pistes_for_world(all, none).size() == all.size() - 1, "monde sans pierres : la piste des pierres est sautée")
+	var j := Journal.new()
+	for cat_key: Array in [[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"],
+			[Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"],
+			[Journal.SAVOIR_FAIRE, Journal.FOUND_BASE], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT],
+			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
+		j.note(cat_key[0], cat_key[1])
+	check(Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, ws)).get("key") == "waystone:piste.waystones"
+		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.journal",
+		"avec des pierres : la piste des pierres ; sans : celle du carnet")
+	# Annonce aux anciens : pistes finies, aucune pierre de chemin au carnet,
+	# un monde avec des pierres.
+	var vet := Journal.new()
+	vet.pistes_done = true
+	check(Hud.veteran_notice_due(vet, ws) and not Hud.veteran_notice_due(vet, none) and not Hud.veteran_notice_due(vet, null)
+		and not Hud.veteran_notice_due(Journal.new(), ws) and not Hud.veteran_notice_due(null, ws), "ancien, monde avec pierres")
+	vet.note(Journal.PIERRES, WS.MOTHER_KEY)
+	check(Hud.veteran_notice_due(vet, ws), "la Pierre-Mère seule : l'annonce quand même")
+	vet.note(Journal.PIERRES, "waystone:stone.3_5")
+	check(not Hud.veteran_notice_due(vet, ws), "déjà une pierre au carnet : jamais")
+	check(KeyLabels.placeholders(Hud.VETERAN_NOTICE_TEXT) == PackedStringArray(["toggle_map"])
+		and WS.VETERAN_NOTICE_DELAY > 0.0, "l'annonce cite la touche de la carte")
+
+
+func _test_map_waystones() -> void:
+	# 0 pierre : rien ; monde sans état : rien, pas de légende des pierres.
+	check(MapView.waystone_layer(null).is_empty() and MapView.waystone_layer(Waystones.from_network(null)).is_empty(),
+		"sans pierres : rien sur la carte")
+	check(MapView.legend_entries().size() == 5 and MapView.legend_entries(true).size() == 5 + MapView.LEGEND_STONES.size(),
+		"légende : les biomes, puis les symboles des pierres")
+	var symbols: Array = MapView.legend_entries(true).slice(5).map(func(e: Dictionary) -> String: return e["symbol"])
+	check(symbols == [MapView.LAYER_STONE, MapView.LAYER_STONE_LIT, MapView.LAYER_MOTHER, MapView.LAYER_ZONE],
+		"légende : losange, losange plein, étoile, zone tramée")
+	# 1 pierre, seulement révélée : sa zone, jamais la pierre ; la Mère.
+	var one := Waystones.from_network({"stones": [{"key": "waystone:stone.3_5", "pos": Vector3i(842, 71, 1360),
+		"region": "waystone:marsh", "biome": "waystone:marsh", "offering": Blocks.CLAY, "amount": 6,
+		"zone": Vector2(870.0, 1330.0), "revealed": true}], "mother": {"pos": Vector3i(1018, 68, 1041)}})
+	var layer := MapView.waystone_layer(one)
+	check(layer.size() == 2 and layer[0]["kind"] == MapView.LAYER_ZONE and is_equal_approx(layer[0]["x"], 870.0)
+		and is_equal_approx(layer[0]["z"], 1330.0) and layer[1]["kind"] == MapView.LAYER_MOTHER,
+		"une pierre révélée : sa zone (centre de la zone, pas la pierre), et la Mère (%s)" % [layer])
+	check(MapView.hover_text(layer[0], one) == "" and MapView.hover_text(layer[1], one) == "La Pierre-Mère — attend encore",
+		"survol : la zone n'a pas de nom ; la Mère attend")
+	(one.stones["waystone:stone.3_5"] as Waystones.Stone).revealed = false
+	check(MapView.waystone_layer(one).size() == 1, "ni révélée ni trouvée : rien (seulement la Mère)")
+	one.mother.placed = false
+	check(MapView.waystone_layer(one).is_empty(), "Mère sans bloc : pas d'étoile")
+	# Le monde de l'écran : zones, losanges vides et pleins, étoile.
+	var ws := _screen_waystones()
+	layer = MapView.waystone_layer(ws)
+	var kinds := {}
+	for e in layer:
+		kinds[e["kind"]] = (kinds.get(e["kind"], []) as Array) + [e["key"]]
+	check(kinds[MapView.LAYER_ZONE] == ["waystone:stone.5_3"] and kinds[MapView.LAYER_STONE] == ["waystone:stone.3_5"]
+		and kinds[MapView.LAYER_STONE_LIT] == ["waystone:stone.2_2", "waystone:stone.4_4"]
+		and kinds[MapView.LAYER_MOTHER] == [WS.MOTHER_KEY] and layer[0]["kind"] == MapView.LAYER_ZONE,
+		"zones dessous, puis losanges, puis l'étoile (%s)" % [kinds])
+	var by_key := {}
+	for e in layer:
+		by_key[e["key"]] = e
+	check(MapView.hover_text(by_key["waystone:stone.4_4"], ws) == "Pierre de chemin de la forêt — rallumée par Léa, jour 5"
+		and MapView.hover_text(by_key["waystone:stone.3_5"], ws) == "Pierre de chemin du marais — attend 6 × Argile",
+		"survol : « %s »" % MapView.hover_text(by_key["waystone:stone.3_5"], ws))
+	ws.mother.lit = true
+	ws.mother.lit_day = 30
+	check(MapView.waystone_layer(ws).back()["kind"] == MapView.LAYER_MOTHER_LIT
+		and MapView.hover_text(MapView.waystone_layer(ws).back(), ws) == "La Pierre-Mère — embrasée, jour 30", "Mère embrasée : étoile pleine")
+	# 31 pierres (une contrée de plus que le monde de test) : seules les
+	# révélées (ni trouvées ni rallumées) ont une zone, la liste est entière.
+	var list: Array = []
+	for i in 31:
+		var e := {"key": "waystone:stone.%d_%d" % [i % 8, i / 8], "pos": Vector3i(64 + i * 60, 70, 100 + (i % 7) * 250),
+			"region": "waystone:plains", "biome": "waystone:plains", "offering": Blocks.LOG, "amount": 5,
+			"zone": Vector2(80 + i * 60, 120 + (i % 7) * 250), "revealed": i % 3 == 0, "found": i % 5 == 0, "lit": i % 10 == 0}
+		list.append(e)
+	var many := Waystones.from_network({"stones": list, "mother": {"pos": Vector3i(1018, 68, 1041)}})
+	layer = MapView.waystone_layer(many)
+	var zones := 0
+	var marks := 0
+	var zone_ok := true
+	for e in layer:
+		if e["kind"] == MapView.LAYER_ZONE:
+			zones += 1
+			var s: Waystones.Stone = many.stones[e["key"]]
+			zone_ok = zone_ok and s.revealed and not s.found and not s.lit
+		elif e["kind"] != MapView.LAYER_MOTHER:
+			marks += 1
+	var want_zones := 0
+	var want_marks := 0
+	for i in 31:
+		if i % 5 == 0 or i % 10 == 0:
+			want_marks += 1
+		elif i % 3 == 0:
+			want_zones += 1
+	check(many.stones.size() == 31 and zone_ok and zones == want_zones and marks == want_marks
+		and layer.size() == want_zones + want_marks + 1, "31 pierres : %d zones, %d losanges, la Mère" % [zones, marks])
+	# Dessin sans erreur (Control hors écran) ; survol épinglé.
+	var view := MapView.new()
+	root.add_child(view)
+	view.set_anchors_preset(Control.PRESET_TOP_LEFT) # sans affichage, la fenêtre fait 64 px
+	view.size = Vector2(1280, 720)
+	view.pinned_hover = "waystone:stone.3_5"
+	check(view.hovered_entry(MapView.waystone_layer(_screen_waystones()))["key"] == "waystone:stone.3_5", "survol épinglé")
+	view.pinned_hover = WS.MOTHER_KEY
+	check(view.hovered_entry([{"kind": MapView.LAYER_ZONE, "key": WS.MOTHER_KEY, "x": 1.0, "z": 1.0}]).is_empty(),
+		"une zone ne se survole pas")
+	view.pinned_hover = ""
+	# Sous la souris : nommée, mais pas tant qu'elle n'a pas bougé depuis
+	# l'ouverture (libérée au milieu de l'écran, sur la Mère).
+	var mouse := view.get_local_mouse_position()
+	var mr := view.map_rect()
+	var under := (mouse - mr.position) / mr.size * float(WS.WORLD_SIZE)
+	var at_mouse: Array[Dictionary] = [{"kind": MapView.LAYER_MOTHER, "key": WS.MOTHER_KEY, "x": under.x, "z": under.y}]
+	view.visible = false
+	view.visible = true
+	check(view.hovered_entry(at_mouse).is_empty(), "la souris n'a pas bougé depuis l'ouverture : aucun nom")
+	view._open_mouse = mouse + Vector2(5, 5)
+	check(view.hovered_entry(at_mouse).get("key") == WS.MOTHER_KEY, "la souris a bougé : la Mère survolée")
+	var font := ThemeDB.fallback_font
+	var r := view.map_rect()
+	var box := view.legend_rect(font, r, MapView.legend_entries(true))
+	check(not box.intersects(r) and box.end.x <= view.size.x and box.position.y >= 0.0,
+		"légende avec les pierres : dans la marge, dans l'écran (%s)" % [box])
+	check(not "{" in KeyLabels.fill(MapView.TITLE) and KeyLabels.fill(MapView.TITLE).contains(KeyLabels.of("toggle_map")),
+		"titre : touches selon le clavier (%s)" % KeyLabels.fill(MapView.TITLE))
+	view.free()
+
+
 func _test_solo_bases() -> void:
 	var player: Player = _game.local_player
 	var server: GameServer = _game.server
@@ -10388,6 +10739,22 @@ func _test_solo_journal_panel() -> void:
 	hud.set_pistes_shown(true)
 	server.set_world_time(floorf(server.world_time) + 1.4)
 	await _wait_day_line()
+	# Jalon 9 : dans un monde avec des pierres, celle des pierres d'abord ; la
+	# Pierre-Mère ne la fait pas, une pierre de chemin si.
+	check(hud.piste_key() == "waystone:piste.waystones" and hud.piste_text().contains("(%s)" % KeyLabels.of("toggle_map")),
+		"piste des pierres affichée (%s : %s)" % [hud.piste_key(), hud.piste_text()])
+	all_done["entries"][Journal.PIERRES] = {WS.MOTHER_KEY: {"day": 1}}
+	_game.journal.load_save(all_done)
+	await _frames(3)
+	check(hud.piste_key() == "waystone:piste.waystones" and not hud.is_piste_finishing(), "la Pierre-Mère vue : pas encore")
+	all_done["entries"][Journal.PIERRES]["waystone:stone.4_4"] = {"day": 1}
+	_game.journal.load_save(all_done)
+	await _frames(3)
+	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
+	var t_stone := Time.get_ticks_msec()
+	while hud.is_piste_finishing() and Time.get_ticks_msec() - t_stone < 5000:
+		await process_frame
+	await _frames(3)
 	check(hud.piste_key() == "waystone:piste.journal", "piste du carnet affichée (%s)" % hud.piste_key())
 	await create_timer(WS.JOURNAL_REQUEST_INTERVAL + 0.1).timeout
 	hud.open_journal()
@@ -10401,6 +10768,22 @@ func _test_solo_journal_panel() -> void:
 		await process_frame
 	await _frames(3)
 	check(hud.piste_key() == "" and hud.piste_text() == "", "plus de piste ensuite")
+	# Annonce aux anciens (jalon 9) : regardée une fois par session ; un
+	# nouveau monde n'y a pas droit. Pistes finies sans pierre au carnet :
+	# une carte de texte, une seule fois.
+	check(hud.veteran_notice_checked and not hud.veteran_notice_shown, "début de partie : pas d'annonce aux anciens")
+	var kept: Dictionary = _game.journal.to_save()
+	var cards: int = hud.text_cards_shown
+	_game.journal.load_save({"entries": {Journal.PIERRES: {WS.MOTHER_KEY: {"day": 1}}}, "pistes_done": true})
+	hud.veteran_notice_checked = false
+	hud._veteran_wait = 0.0
+	await create_timer(WS.VETERAN_NOTICE_DELAY + 0.3).timeout
+	check(hud.veteran_notice_shown and hud.text_cards_shown == cards + 1
+		and hud.text_card()[0] == Hud.VETERAN_NOTICE_TITLE and hud.text_card()[1].contains("(%s)" % KeyLabels.of("toggle_map")),
+		"ancien sans pierre : l'annonce (%s)" % [hud.text_card()])
+	await create_timer(WS.VETERAN_NOTICE_DELAY + 0.3).timeout
+	check(hud.text_cards_shown == cards + 1, "une seule fois par session")
+	_game.journal.load_save(kept)
 	# Monde : point d'arrivée reçu.
 	check(_game.arrival.is_equal_approx(server.spawn_point), "point d'arrivée reçu avec le monde")
 

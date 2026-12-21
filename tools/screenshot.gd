@@ -115,6 +115,15 @@ const RELIGHT_SHOT_HAVE := 2
 const TEXT_CARD_MARGIN := 0.3
 const TEXT_CARD_MIN_FRAMES := 5
 const WAYSTONE_SITE_PREFIX := "9s_site_"
+## Les pierres à l'écran (jalon 9, étape 5) : l'onglet Pierres du carnet,
+## vide puis rempli, la carte des pierres, la piste des pierres. Carnet,
+## découvertes et pierres factices (copies du client, remises comme avant
+## ensuite ; le serveur n'en sait rien) : une pierre rallumée par soi le
+## 3e jour, une trouvée d'abord par un autre (endormie), une rallumée par
+## lui ; dans le carnet, la Pierre-Mère choisie ; sur la carte, la pierre
+## rallumée par soi porte son nom (survol épinglé). Vue de l'arrivée, vers
+## la Pierre-Mère.
+const WAYSTONE_CARNET_SHOTS := ["9j_carnet_pierres_vide", "9i_carnet_pierres", "9k_carte_pierres", "9l_piste_pierres"]
 const WAYSTONE_NEAR_VIEW := 6
 const WAYSTONE_SITE_VIEW := 10
 const WAYSTONE_VIEW_SAMPLES := 12
@@ -596,6 +605,8 @@ func _run() -> void:
 		player.head.rotation.x = pitch
 	if _wants(WAYSTONE_SHOTS + _waystone_site_shots()):
 		await _waystone_shots(game, player)
+	if _wants(WAYSTONE_CARNET_SHOTS):
+		await _waystone_carnet_shots(game, player)
 	_place(server, player, here)
 	player.flying = false
 	player.rotate_y(PI)
@@ -1796,6 +1807,149 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 	await _wait_text_card()
 	print("  9h : %s" % [game.hud.text_card()])
 	await _shot("9h_ecouter_mere")
+
+
+## Les pierres à l'écran (WAYSTONE_CARNET_SHOTS) : copies du client
+## factices, remises comme avant ensuite.
+func _waystone_carnet_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var hud: Hud = game.hud
+	var panel := hud.journal_panel
+	var real: Waystones = game.waystones
+	if real == null or real.stones.size() < 3:
+		_failures += 1
+		push_error("9i à 9l : pas assez de pierres de chemin dans ce monde")
+		return
+	var j: Journal = game.journal
+	var disc: Discoveries = game.discoveries
+	var saved: Dictionary = j.to_save()
+	var saved_disc: Variant = disc.to_save()
+	var saved_guests: bool = game.had_guests
+	var me: String = player.nickname
+	# Vue de l'arrivée, vers la Pierre-Mère (ou vers le nord sans elle).
+	var spawn := server.spawn_point
+	player.flying = true
+	_place(server, player, spawn)
+	if real.mother != null and real.mother.placed:
+		await _wait_loaded(game.world, Vector3(real.mother.pos))
+		_look_at(player, Vector3(real.mother.pos) + Vector3(0.5, 2.0, 0.5))
+	await _settle_for(WAYSTONE_CARNET_SHOTS, WAYSTONE_SETTLE_FRAMES)
+	# Copie factice : trois pierres de trois contrées terrestres, les plus
+	# proches de l'arrivée.
+	var fake := Waystones.from_network(real.to_network())
+	var picked: Array[Waystones.Stone] = []
+	var regions := {}
+	var keys := fake.stones.keys()
+	keys.sort_custom(func(a: String, b: String) -> bool:
+		var sa: Waystones.Stone = fake.stones[a]
+		var sb: Waystones.Stone = fake.stones[b]
+		return Vector2(sa.pos.x - spawn.x, sa.pos.z - spawn.z).length() < Vector2(sb.pos.x - spawn.x, sb.pos.z - spawn.z).length())
+	for key: String in keys:
+		var st: Waystones.Stone = fake.stones[key]
+		st.found = false
+		st.lit = false
+		if picked.size() < 3 and WS.JOURNAL_LAND_REGIONS.has(st.region) and not regions.has(st.region):
+			regions[st.region] = true
+			picked.append(st)
+	if picked.size() < 3:
+		_failures += 1
+		push_error("9i à 9l : moins de trois contrées terrestres avec une pierre")
+		return
+	var mine := picked[0]
+	var toms := picked[1]
+	var toms_lit := picked[2]
+	for e: Array in [[mine, me, 2, me, 3, "waystone:fragment.01"], [toms, CARNET_OTHER_FINDER, 3, "", 0, ""],
+			[toms_lit, CARNET_OTHER_FINDER, 4, CARNET_OTHER_FINDER, 4, "waystone:fragment.02"]]:
+		var st: Waystones.Stone = e[0]
+		st.found = true
+		st.found_by = e[1]
+		st.found_day = e[2]
+		st.lit = not str(e[3]).is_empty()
+		st.lit_by = e[3]
+		st.lit_day = e[4]
+		st.fragment = e[5]
+	# Une voisine révélée par rallumage (comme le serveur).
+	for st: Waystones.Stone in [mine, toms_lit]:
+		var n := fake.neighbor_to_reveal(st.key)
+		if n != "":
+			(fake.stones[n] as Waystones.Stone).revealed = true
+	hud.waystones = fake
+	player.waystones = fake
+	# 9j : carnet vide (premier jour), onglet Pierres.
+	j.load_save({"stats": {Journal.STAT_DAYS: 1}})
+	disc.load_save(null)
+	panel.mark_all_seen()
+	panel.world_time = DAY_TIME
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.STONES)
+	await _settle(CARNET_SETTLE_FRAMES)
+	if _wants(["9j_carnet_pierres_vide"]):
+		await _shot_ui("9j_carnet_pierres_vide")
+	panel.close_journal()
+	# 9i : le carnet de quelques jours ; la pierre trouvée d'abord par Tom.
+	# [catégorie, clé, jour noté, découvert d'abord par, jour de la découverte] ;
+	# les deux dernières notées depuis la dernière ouverture (✦).
+	j.load_save(null)
+	var noted := [[Journal.PIERRES, WS.MOTHER_KEY, 1, me, 1], [Journal.PIERRES, mine.key, 2, me, 2],
+		[Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE, 3, me, 3], [Journal.ETAPES, Journal.FIRST_STONE, 3, me, 3],
+		[Journal.FRAGMENTS, "waystone:fragment.01", 3, me, 3], [Journal.PIERRES, toms.key, 4, CARNET_OTHER_FINDER, 3],
+		[Journal.PIERRES, toms_lit.key, 4, CARNET_OTHER_FINDER, 4],
+		[Journal.FRAGMENTS, "waystone:fragment.02", 4, CARNET_OTHER_FINDER, 4]]
+	for i in noted.size():
+		var e: Array = noted[i]
+		if i == noted.size() - 2:
+			panel.mark_all_seen()
+		var entry := {Journal.ENTRY_DAY: e[2]}
+		if e[0] == Journal.FRAGMENTS:
+			entry[Journal.ENTRY_STONE] = mine.key if e[1] == "waystone:fragment.01" else toms_lit.key
+		j.note(e[0], e[1], entry)
+		disc.claim(e[0], e[1], e[3], e[4])
+	j.stats = {Journal.STAT_DAYS: 4}
+	game.had_guests = true
+	panel.world_time = CARNET_WORLD_TIME
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.STONES)
+	panel.select_entry(0) # la Pierre-Mère, en tête : son état en mots
+	await _settle(CARNET_SETTLE_FRAMES)
+	if _wants(["9i_carnet_pierres"]):
+		print("  9i : %s" % [panel.get_detail_texts()])
+		await _shot_ui("9i_carnet_pierres")
+	panel.close_journal()
+	# 9k : la carte (zones floues, losanges, étoile, légende), la pierre
+	# rallumée par soi survolée.
+	if _wants(["9k_carte_pierres"]):
+		hud.set_map_visible(true)
+		while not hud.map_view.is_ready():
+			await process_frame
+		hud.map_view.pinned_hover = mine.key
+		await _settle(10)
+		await _shot("9k_carte_pierres")
+		hud.map_view.pinned_hover = ""
+		hud.set_map_visible(false)
+	# 9l : la piste des pierres (toutes les pistes d'avant faites).
+	if _wants(["9l_piste_pierres"]):
+		j.load_save(null)
+		for e: Array in [[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"],
+				[Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"],
+				[Journal.SAVOIR_FAIRE, Journal.FOUND_BASE], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT],
+				[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT],
+				[Journal.PIERRES, WS.MOTHER_KEY]]:
+			j.note(e[0], e[1], {Journal.ENTRY_DAY: 1})
+		hud.clear_notifications()
+		hud.set_pistes_shown(true)
+		server.set_world_time(_time)
+		await _wait_piste(hud, "waystone:piste.waystones")
+		print("  9l : « %s »" % hud.piste_text())
+		await _shot("9l_piste_pierres")
+		hud.set_pistes_shown(false)
+	# Remis comme avant.
+	hud.waystones = real
+	player.waystones = real
+	j.load_save(saved)
+	disc.load_save(saved_disc)
+	game.had_guests = saved_guests
+	panel.mark_all_seen()
+	await _settle(SKIP_SETTLE_FRAMES)
 
 
 ## Attend qu'une carte de texte qui vient de s'ouvrir soit apparue en entier

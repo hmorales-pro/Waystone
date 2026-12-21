@@ -23,9 +23,15 @@ const FIELD_LOG := "log"
 ## « en forêt » (« on en trouve en forêt »).
 const FIELD_OF := "of"
 const FIELD_WHERE := "where"
-## Pierres de chemin : texte d'une pierre rallumée (« text » : endormie).
+## Pierres de chemin : texte d'une pierre rallumée (« text » : endormie),
+## page au crayon d'une contrée sans pierre vue (« Quelque part dans le
+## marais, une pierre dort. ») et ligne du journal daté d'un rallumage
+## (calculée : « Rallumé la pierre de chemin du marais. »).
 const FIELD_TEXT_LIT := "text_lit"
-const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT]
+const FIELD_HINT_REGION := "hint_region"
+const FIELD_LOG_LIT := "log_lit"
+const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
+	FIELD_HINT_REGION, FIELD_LOG_LIT]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"

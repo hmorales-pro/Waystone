@@ -7,15 +7,20 @@ extends Control
 ##
 ## - En-tête : « Carnet de route de Léa » (page de gauche) ; « Jour 12 du
 ##   monde · 6 jours de voyage » (page de droite).
-## - Quatre onglets en rubans sur le bord droit, chacun avec son nom :
-##   Contrées, Matières, Savoir-faire, Voyages.
+## - Cinq onglets en rubans sur le bord droit, chacun avec son nom :
+##   Contrées, Matières, Savoir-faire, Pierres, Voyages.
 ## - Page de gauche : la liste ; page de droite : le détail de l'entrée
 ##   choisie. Une entrée notée : icône, nom, « jour N » ; une page encore
 ##   vide : « …… » puis son indice entre guillemets, au crayon (gris ET
 ##   italique ET « …… » : jamais d'information par la couleur seule). Aucun
 ##   pourcentage, aucun « x/y ».
-## - Voyages : le journal daté (calculé à partir des jours des entrées), les
-##   chiffres, et les tampons des étapes.
+## - Pierres (jalon 9) : la Pierre-Mère en tête (son état en mots, jamais un
+##   compte), puis les pierres de chemin vues, par contrée puis par jour ;
+##   une page au crayon par contrée terrestre sans pierre vue ; puis les
+##   fragments lus, dans l'ordre du fil. Jamais le nombre de pierres du monde.
+##   Monde sans pierres : rien à remplir.
+## - Voyages : le journal daté (calculé à partir des jours des entrées, et
+##   des pierres rallumées par soi), les chiffres, et les tampons des étapes.
 ## - Les entrées notées depuis la dernière ouverture portent ✦ (mémoire du
 ##   client seulement).
 ## - Clavier : ← → onglet, ↑ ↓ entrée (Voyages : la page de gauche défile),
@@ -27,13 +32,20 @@ extends Control
 
 signal closed
 
-enum Tab { REGIONS, MATERIALS, SKILLS, TRAVELS }
-const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Voyages"]
-## Catégorie du carnet listée par chaque onglet ("" : Voyages).
-const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, ""]
-## Couleur de chaque ruban, et de la couverture (palette du Passeur).
-const TAB_COLOR_KEYS: Array[String] = ["waystone:rouille", "waystone:sapin", "waystone:marine", "waystone:ocre"]
+enum Tab { REGIONS, MATERIALS, SKILLS, STONES, TRAVELS }
+const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Voyages"]
+## Catégorie du carnet listée par chaque onglet ("" : Voyages ; Pierres :
+## les pierres, puis les fragments).
+const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, Journal.PIERRES, ""]
+## Couleur de chaque ruban, et de la couverture (palette du Passeur). Pierres :
+## le turquoise des pierres de chemin.
+const TAB_COLOR_KEYS: Array[String] = ["waystone:rouille", "waystone:sapin", "waystone:marine", "waystone:lagon",
+	"waystone:ocre"]
 const COVER_COLOR_KEY := "waystone:noisette"
+## Plein des symboles d'une pierre rallumée et de la Mère embrasée (le code
+## froid / chaud des pierres, assez foncé pour le papier).
+const STONE_LIT_COLOR_KEY := "waystone:lagon"
+const MOTHER_LIT_COLOR_KEY := "waystone:ocre"
 ## Geste du savoir-faire -> bloc qui le représente (son icône).
 const GESTURE_ICONS := {
 	Journal.FOUND_BASE: Blocks.TOTEM,
@@ -53,6 +65,17 @@ const GROUP_GESTURES := "Gestes"
 const NUMBERS_TITLE := "En chiffres"
 const STAMPS_TITLE := "Étapes"
 const EMPTY_LOG_HINT := "Le voyage commence à peine."
+## Onglet Pierres : intertitre des fragments, des pierres d'une contrée que
+## ce jeu ne connaît pas, et la ligne d'un monde sans pierres.
+const GROUP_FRAGMENTS := "Fragments gravés"
+const GROUP_ELSEWHERE := "Ailleurs"
+const NO_STONES_TEXT := "Pas de pierres de chemin dans ce monde."
+## Mots de « découvert d'abord par » selon la catégorie : [un autre, soi].
+const DISCOVERY_WORDS := {
+	Journal.PIERRES: ["Trouvée d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir trouvée."],
+	Journal.FRAGMENTS: ["Lu d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir lu."],
+}
+const DISCOVERY_DEFAULT: Array[String] = ["Découvert d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir vu."]
 const FOOTER_LEFT := "← → : onglet    ↑ ↓ : parcourir"
 const FOOTER_RIGHT := "Page ↑ ↓ : défiler    {toggle_journal} ou Échap : fermer"
 ## Espace insécable des milliers (« 1 204 »).
@@ -111,8 +134,8 @@ var discoveries: Discoveries
 var had_guests_getter: Callable
 var arrival := Vector3.ZERO
 var nickname := ""
-## Pierres de chemin reçues (même objet que la partie, Hud.waystones) : noms
-## des pierres dans le journal daté.
+## Pierres de chemin reçues (même objet que la partie, Hud.waystones) : onglet
+## Pierres, noms des pierres dans le journal daté.
 var waystones: Waystones
 var world_time := 0.0
 ## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
@@ -326,13 +349,15 @@ func detail_scroll_position() -> int:
 ## groupe, les entrées notées (par jour, puis dans l'ordre des données), puis
 ## les pages encore vides. Savoir-faire : les recettes, puis les gestes ;
 ## « Accueillir quelqu'un » n'a pas de page vide tant qu'aucun second pseudo
-## n'est venu. Les entrées notées que le contenu du carnet ne décrit pas
-## sont ignorées.
-static func page_entries(t: int, j: Journal, had_guests: bool) -> Array[Dictionary]:
+## n'est venu. Pierres : stone_entries (`ws` : les pierres reçues). Les
+## entrées notées que le contenu du carnet ne décrit pas sont ignorées.
+static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = null) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if t < 0 or t >= TAB_CATEGORIES.size() or TAB_CATEGORIES[t].is_empty():
 		return out
 	var cat := TAB_CATEGORIES[t]
+	if cat == Journal.PIERRES:
+		return stone_entries(j, ws)
 	if cat != Journal.SAVOIR_FAIRE:
 		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
 		return out
@@ -362,9 +387,97 @@ static func _group_entries(cat: String, keys: Array[String], j: Journal, group: 
 	return noted + blank
 
 
+## Onglet Pierres : [{group, cat, key, noted, order, day, hint?}] —
+## - la Pierre-Mère (notée, ou au crayon si le monde a des pierres) ;
+## - les pierres de chemin du carnet, par contrée (terrestres dans l'ordre
+##   de WS.JOURNAL_LAND_REGIONS, puis îlots, cimes, les autres, et celles
+##   que la liste reçue ne connaît pas en dernier), puis par jour ; une
+##   contrée terrestre qui a une pierre mais aucune de vue : une page au
+##   crayon (« Quelque part dans le marais, une pierre dort. », champ
+##   « hint ») ;
+## - les fragments lus, dans l'ordre du fil (celui des données) ; aucun : une
+##   page au crayon.
+## Jamais le nombre de pierres ni de fragments du monde. Sans pierres dans
+## le monde (`ws` null ou vide) : seulement ce qui est noté.
+static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var cat := Journal.PIERRES
+	var world := ws != null and ws.has_any()
+	var noted_mother := j != null and j.has(cat, WS.MOTHER_KEY)
+	if noted_mother or (world and ws.mother != null):
+		out.append(_entry("", cat, WS.MOTHER_KEY, j, 0))
+	# Pierres vues, rangées par contrée.
+	var by_region := {}
+	if j != null:
+		for key in j.keys_of(cat):
+			if key == WS.MOTHER_KEY or not CarnetContent.has_entry(cat, key):
+				continue
+			var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
+			var region := s.region if s != null else ""
+			if not by_region.has(region):
+				by_region[region] = []
+			(by_region[region] as Array).append(_entry("", cat, key, j, 0))
+	var regions: Array[String] = []
+	regions.append_array(WS.JOURNAL_LAND_REGIONS)
+	for r: String in [Journal.REGION_ISLETS, Journal.REGION_PEAKS]:
+		regions.append(r)
+	var others: Array = by_region.keys().filter(func(r: String) -> bool: return not regions.has(r) and r != "")
+	others.sort()
+	for r: String in others:
+		regions.append(r)
+	regions.append("")
+	for region in regions:
+		var group := CarnetContent.name_of(Journal.CONTREES, region) if region != "" else GROUP_ELSEWHERE
+		var seen: Array = by_region.get(region, [])
+		if seen.is_empty():
+			if world and WS.JOURNAL_LAND_REGIONS.has(region) and _region_has_stone(ws, region):
+				var family := WS.WAYSTONE_KEY_PREFIX.trim_suffix(".")
+				var hint := CarnetContent.field_of(cat, family, CarnetContent.FIELD_HINT_REGION,
+					CarnetContent.hint_of(cat, family))
+				var e := _entry(group, cat, region, null, 0)
+				e["hint"] = hint.format({"dans_contree": Waystones.in_region(region)})
+				out.append(e)
+			continue
+		seen.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a["day"] < b["day"] or (a["day"] == b["day"] and str(a["key"]) < str(b["key"])))
+		for e: Dictionary in seen:
+			e["group"] = group
+			out.append(e)
+	# Fragments lus, dans l'ordre du fil.
+	var fcat := Journal.FRAGMENTS
+	var fragments: Array[Dictionary] = []
+	var data_keys := CarnetContent.keys_of(fcat)
+	for i in data_keys.size():
+		if j != null and j.has(fcat, data_keys[i]):
+			fragments.append(_entry(GROUP_FRAGMENTS, fcat, data_keys[i], j, i))
+	if fragments.is_empty() and world and not data_keys.is_empty():
+		fragments.append(_entry(GROUP_FRAGMENTS, fcat, data_keys[0], null, 0))
+	out.append_array(fragments)
+	return out
+
+
+static func _entry(group: String, cat: String, key: String, j: Journal, order: int) -> Dictionary:
+	var has := j != null and j.has(cat, key)
+	return {"group": group, "cat": cat, "key": key, "noted": has, "order": order,
+		"day": Journal.entry_day(j.entries[cat][key]) if has else 0}
+
+
+## Vrai si une pierre de la liste reçue est dans la contrée `region`.
+static func _region_has_stone(ws: Waystones, region: String) -> bool:
+	for key: String in ws.stones:
+		if (ws.stones[key] as Waystones.Stone).region == region:
+			return true
+	return false
+
+
 ## Nom d'une entrée : celui des données du carnet ; une recette sans données
-## (pack) : le nom du bloc qu'elle donne.
-static func entry_name(cat: String, key: String) -> String:
+## (pack) : le nom du bloc qu'elle donne ; une pierre de chemin : rempli
+## d'après la liste reçue `ws` (« Pierre de chemin du marais » ; absente :
+## « … lointaine »).
+static func entry_name(cat: String, key: String, ws: Waystones = null) -> String:
+	if cat == Journal.PIERRES and key != WS.MOTHER_KEY:
+		var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
+		return Waystones.stone_name(s) if s != null else Waystones.fill(CarnetContent.name_of(cat, key), null)
 	if not CarnetContent.has_entry(cat, key):
 		var r := recipe_of(key)
 		if not r.is_empty():
@@ -436,13 +549,59 @@ static func material_uses_text(block_id: int) -> String:
 ## Ligne « découvert d'abord par » : « Découvert d'abord par Tom, jour 3. »
 ## si c'est un autre ; « Tu es le premier Passeur à l'avoir vu. » si c'est
 ## soi et qu'un second pseudo est déjà venu ; "" sinon (en solo, rien).
+## Pierres : « Trouvée d'abord par… », fragments : « Lu d'abord par… »
+## (DISCOVERY_WORDS).
 static func discovery_line(d: Discoveries, cat: String, key: String, own: String, had_guests: bool) -> String:
 	if d == null or not d.has(cat, key):
 		return ""
+	var words: Array = DISCOVERY_WORDS.get(cat, DISCOVERY_DEFAULT)
 	var by := d.by_of(cat, key)
 	if Nickname.key_of(by) != Nickname.key_of(own): # même joueur, quelle que soit la casse
-		return "Découvert d'abord par %s, jour %d." % [by, d.day_of(cat, key)]
-	return "Tu es le premier Passeur à l'avoir vu." if had_guests else ""
+		return words[0] % [by, d.day_of(cat, key)]
+	return words[1] if had_guests else ""
+
+
+## Contrées, page d'une contrée : l'état des pierres de chemin qu'on y a
+## vues (« Pierre de chemin : rallumée. »), en mots, sans nombre ; "" si
+## aucune.
+static func region_stone_text(region: String, j: Journal, ws: Waystones) -> String:
+	if j == null or ws == null:
+		return ""
+	var lit := 0
+	var asleep := 0
+	for key in j.keys_of(Journal.PIERRES):
+		var s: Waystones.Stone = ws.stones.get(key)
+		if s != null and s.region == region:
+			if s.lit:
+				lit += 1
+			else:
+				asleep += 1
+	if lit + asleep == 0:
+		return ""
+	if lit + asleep == 1:
+		return "Pierre de chemin : %s." % ("rallumée" if lit > 0 else "endormie")
+	if asleep == 0:
+		return "Pierres de chemin : rallumées."
+	if lit == 0:
+		return "Pierres de chemin : endormies."
+	return "Pierres de chemin : certaines rallumées, d'autres endormies."
+
+
+## Pierres : l'état d'une pierre vue (« Elle brûle de nouveau. » / « Elle
+## dort. »).
+static func stone_state_text(s: Waystones.Stone) -> String:
+	if s == null:
+		return ""
+	return "Elle brûle de nouveau." if s.lit else "Elle dort."
+
+
+## Fragment lu : « Lu le jour 5, sur la pierre de chemin du marais. ».
+static func fragment_read_text(entry: Dictionary, day: int, ws: Waystones) -> String:
+	var key: Variant = entry.get(Journal.ENTRY_STONE)
+	var where := ""
+	if key is String and ws != null and ws.stones.has(key):
+		where = ", sur la %s" % Waystones.stone_name(ws.stones[key]).to_lower()
+	return "Lu le jour %d%s." % [day, where] if day > 0 else ""
 
 
 ## « Jour 12 du monde · 6 jours de voyage ».
@@ -485,17 +644,59 @@ static func number_lines(j: Journal) -> Array:
 ## Journal daté en texte : [{"day": "Jour 4", "lines": ["Arrivé dans le marais.", …]}],
 ## plus récent en haut (Journal.dated_log). Les lignes des pierres de chemin
 ## sont remplies d'après la liste reçue `ws` (« … la pierre de chemin du
+## marais. ») ; les pierres de son carnet rallumées par `own` ajoutent leur
+## ligne, CALCULÉE (rien de plus n'est stocké), au jour du rallumage, après
+## les pierres et avant les fragments (« Rallumé la pierre de chemin du
 ## marais. »).
-static func dated_log_texts(j: Journal, ws: Waystones = null) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
+static func dated_log_texts(j: Journal, ws: Waystones = null, own := "") -> Array[Dictionary]:
+	var relit := relit_by_day(j, ws, own)
+	var by_day := {}
 	for d in Journal.dated_log(j):
+		var day: int = d["day"]
 		var lines := PackedStringArray()
+		var relit_done := false
 		for e: Array in d["entries"]:
+			if e[0] == Journal.FRAGMENTS and not relit_done:
+				lines.append_array(relit.get(day, PackedStringArray()))
+				relit_done = true
 			var text := CarnetContent.log_of(e[0], e[1])
 			if e[0] == Journal.PIERRES:
 				text = Waystones.fill(text, ws.stones.get(e[1]) if ws != null else null)
 			lines.append(KeyLabels.fill(text))
-		out.append({"day": "Jour %d" % d["day"], "lines": lines})
+		if not relit_done:
+			lines.append_array(relit.get(day, PackedStringArray()))
+		by_day[day] = lines
+	for day: int in relit:
+		if not by_day.has(day):
+			by_day[day] = relit[day]
+	var days := by_day.keys()
+	days.sort()
+	days.reverse()
+	var out: Array[Dictionary] = []
+	for day: int in days:
+		out.append({"day": "Jour %d" % day, "lines": by_day[day]})
+	return out
+
+
+## Lignes « Rallumé la pierre de chemin du marais. » par jour : les pierres
+## du carnet `j` que `own` a rallumées (liste reçue `ws`), par clé.
+static func relit_by_day(j: Journal, ws: Waystones, own: String) -> Dictionary:
+	var out := {}
+	if j == null or ws == null or own.is_empty():
+		return out
+	var keys := ws.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = ws.stones[key]
+		if not s.lit or s.lit_day <= 0 or not j.has(Journal.PIERRES, key) \
+				or Nickname.key_of(s.lit_by) != Nickname.key_of(own):
+			continue
+		var text := CarnetContent.field_of(Journal.PIERRES, key, CarnetContent.FIELD_LOG_LIT)
+		if text.is_empty():
+			continue
+		var lines: PackedStringArray = out.get(s.lit_day, PackedStringArray())
+		lines.append(Waystones.fill(text, s)) # tableau compact : une copie, remise en place
+		out[s.lit_day] = lines
 	return out
 
 
@@ -511,7 +712,7 @@ func refresh() -> void:
 	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
 	_tab_heading.text = TAB_NAMES[tab].to_upper()
 	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
-	_entries = page_entries(tab, j, _had_guests())
+	_entries = page_entries(tab, j, _had_guests(), waystones)
 	for i in _entries.size():
 		if _entries[i]["key"] == keep:
 			selected = i
@@ -520,6 +721,8 @@ func refresh() -> void:
 	_rows.clear()
 	if tab == Tab.TRAVELS:
 		_build_log(j)
+	elif tab == Tab.STONES and _entries.is_empty():
+		_list.add_child(_label("%s  « %s »" % [BLANK, NO_STONES_TEXT], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
 	else:
 		var group := ""
 		for i in _entries.size():
@@ -568,7 +771,7 @@ func _make_row(e: Dictionary, index: int) -> PanelContainer:
 			row.accept_event())
 	if e["noted"]:
 		line.add_child(_icon(cat, key, ROW_ICON))
-		var title := entry_name(cat, key)
+		var title := entry_name(cat, key, waystones)
 		if is_new(cat, key):
 			title += "  " + NEW_MARK
 		var name_label := _label(title, WS.JOURNAL_BODY_FONT_SIZE, _ink())
@@ -580,18 +783,30 @@ func _make_row(e: Dictionary, index: int) -> PanelContainer:
 			line.add_child(day)
 	else:
 		line.add_child(JournalMark.create(JournalMark.Kind.PENCIL_SQUARE, ROW_ICON))
-		var hint := _label("%s  « %s »" % [BLANK, KeyLabels.fill(hint_text(cat, key))], WS.JOURNAL_BODY_FONT_SIZE,
-			_pencil(), _italic)
+		var hint := _label("%s  « %s »" % [BLANK, entry_hint(e)], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic)
 		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(hint)
 	return row
 
 
+## Indice d'une page vide (touches remplies) : le sien (« hint » : page au
+## crayon d'une contrée, onglet Pierres), sinon celui des données.
+static func entry_hint(e: Dictionary) -> String:
+	var h: Variant = e.get("hint")
+	return KeyLabels.fill(h if h is String else hint_text(e["cat"], e["key"]))
+
+
 ## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc
-## (matière, recette, geste).
+## (matière, recette, geste), losange (pierre de chemin, plein si elle est
+## rallumée), étoile (Pierre-Mère), spirale (fragment).
 func _icon(cat: String, key: String, side: float) -> Control:
 	if cat == Journal.CONTREES:
 		return JournalMark.create(JournalMark.Kind.COLOR_SQUARE, side, region_color(key))
+	if cat == Journal.FRAGMENTS:
+		return JournalMark.create(JournalMark.Kind.SPIRAL, side)
+	if cat == Journal.PIERRES:
+		return JournalMark.create(stone_mark_kind(key, waystones), side,
+			WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY if key == WS.MOTHER_KEY else STONE_LIT_COLOR_KEY])
 	var id := -1
 	if cat == Journal.MATIERES:
 		id = Blocks.id_of(key)
@@ -606,6 +821,16 @@ func _icon(cat: String, key: String, side: float) -> Control:
 	return s
 
 
+## Symbole d'une pierre du carnet : étoile (Mère), losange ; plein si elle
+## brûle (liste reçue `ws` ; absente : vide).
+static func stone_mark_kind(key: String, ws: Waystones) -> JournalMark.Kind:
+	if key == WS.MOTHER_KEY:
+		var lit := ws != null and ws.mother != null and ws.mother.lit
+		return JournalMark.Kind.STAR_LIT if lit else JournalMark.Kind.STAR
+	var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
+	return JournalMark.Kind.DIAMOND_LIT if s != null and s.lit else JournalMark.Kind.DIAMOND
+
+
 func _build_detail(e: Dictionary, j: Journal) -> void:
 	var cat: String = e["cat"]
 	var key: String = e["key"]
@@ -618,22 +843,20 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 		blank.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(blank)
 		_detail.add_child(head)
-		_detail.add_child(_label("« %s »" % KeyLabels.fill(hint_text(cat, key)), WS.JOURNAL_BODY_FONT_SIZE,
-			_pencil(), _italic))
+		_detail.add_child(_label("« %s »" % entry_hint(e), WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
 		_detail.add_child(_label("Page encore blanche.", SMALL_FONT_SIZE, _pencil(), _italic))
 		return
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", PARAGRAPH_GAP)
 	head.add_child(_icon(cat, key, DETAIL_ICON))
-	var title := _label(entry_name(cat, key), DETAIL_TITLE_FONT_SIZE, _ink(), _bold)
+	var title := _label(entry_name(cat, key, waystones), DETAIL_TITLE_FONT_SIZE, _ink(), _bold)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(title)
 	_detail.add_child(head)
-	var text := CarnetContent.text_of(cat, key)
-	if cat == Journal.SAVOIR_FAIRE:
-		text = KeyLabels.fill(text)
-	_detail.add_child(_label("« %s »" % text, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+	var text := entry_text(cat, key, waystones)
+	if not text.is_empty():
+		_detail.add_child(_label("« %s »" % text, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
 	var day := int(e["day"])
 	var r := recipe_of(key) if cat == Journal.SAVOIR_FAIRE else {}
 	match cat:
@@ -641,8 +864,18 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 			var res := region_resource_text(key)
 			if not res.is_empty():
 				_detail.add_child(_label(res, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			var stones := region_stone_text(key, j, waystones)
+			if not stones.is_empty():
+				_detail.add_child(_label(stones, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		Journal.PIERRES:
+			for line in stone_detail_lines(key, j, waystones, day):
+				_detail.add_child(_label(line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		Journal.FRAGMENTS:
+			var read := fragment_read_text(j.entry_of(cat, key), day, waystones)
+			if not read.is_empty():
+				_detail.add_child(_label(read, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.MATIERES:
 			var id := Blocks.id_of(key)
 			var found := material_found_text(id)
@@ -663,6 +896,41 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 	var disc := discovery_line(discoveries, cat, key, nickname, _had_guests())
 	if not disc.is_empty():
 		_detail.add_child(_label(disc, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+
+
+## Texte d'une entrée notée (touches remplies). Pierre de chemin : rempli
+## d'après la liste reçue (endormie : ce qu'elle attend ; rallumée : par
+## qui) ; absente de la liste : aucun.
+static func entry_text(cat: String, key: String, ws: Waystones) -> String:
+	if cat == Journal.PIERRES and key != WS.MOTHER_KEY:
+		var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
+		if s == null:
+			return ""
+		var field := CarnetContent.FIELD_TEXT_LIT if s.lit else CarnetContent.FIELD_TEXT
+		return Waystones.fill(CarnetContent.field_of(cat, key, field, CarnetContent.text_of(cat, key)), s)
+	return KeyLabels.fill(CarnetContent.text_of(cat, key))
+
+
+## Lignes du détail d'une pierre du carnet : la Mère, son état en mots ;
+## une pierre de chemin, son état, le fragment qu'on y a lu, le jour où on
+## l'a trouvée.
+static func stone_detail_lines(key: String, j: Journal, ws: Waystones, day: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	if key == WS.MOTHER_KEY:
+		var status := ws.mother_status() if ws != null else ""
+		if not status.is_empty():
+			out.append(status)
+		if day > 0:
+			out.append("Vue pour la première fois : jour %d." % day)
+		return out
+	var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
+	if s != null:
+		out.append(stone_state_text(s))
+		if s.lit and not s.fragment.is_empty() and j != null and j.has(Journal.FRAGMENTS, s.fragment):
+			out.append("Elle garde un fragment : « %s »." % CarnetContent.name_of(Journal.FRAGMENTS, s.fragment))
+	if day > 0:
+		out.append("Trouvée pour la première fois : jour %d." % day)
+	return out
 
 
 ## « Vu pour la première fois : jour 4, à 610 m du point d'arrivée. »
@@ -696,7 +964,7 @@ func _ingredients(r: Dictionary) -> Control:
 
 ## Voyages, page de gauche : le journal daté, plus récent en haut.
 func _build_log(j: Journal) -> void:
-	var days := dated_log_texts(j, waystones)
+	var days := dated_log_texts(j, waystones, nickname)
 	if days.is_empty():
 		_list.add_child(_label("%s  « %s »" % [BLANK, EMPTY_LOG_HINT], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
 		return

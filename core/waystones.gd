@@ -353,6 +353,13 @@ static func _stone_from_network(e: Variant) -> Stone:
 	return s
 
 
+## Vrai si le monde a des pierres de chemin (copie du client : état reçu
+## avec des pierres ou une Mère). Sans : ni onglet rempli, ni piste, ni
+## annonce aux anciens.
+func has_any() -> bool:
+	return not stones.is_empty() or mother != null
+
+
 ## Copie du client : une pierre reçue (receive_waystone) remplace la sienne
 ## ou s'ajoute, sur place (le joueur et le HUD gardent la référence de cet
 ## objet). Revient sa clé, "" si l'entrée est mal formée (rien ne change).
@@ -622,6 +629,11 @@ static func where_found(block_id: int) -> String:
 	var region := Journal.region_of_resource(block_id)
 	if region.is_empty():
 		return "ailleurs sur l'île"
+	return in_region(region)
+
+
+## « dans les plaines », « en forêt » (champ « where » de la contrée).
+static func in_region(region: String) -> String:
 	return CarnetContent.field_of(Journal.CONTREES, region, CarnetContent.FIELD_WHERE,
 		"en " + CarnetContent.name_of(Journal.CONTREES, region).to_lower())
 
@@ -666,6 +678,45 @@ static func stone_name(s: Stone) -> String:
 	return fill(CarnetContent.name_of(JOURNAL_CATEGORY, s.key), s)
 
 
+## Contrées terrestres (noms en minuscules, dans l'ordre de Biomes.LAND)
+## dont une pierre au moins brûle, puis celles qui dorment encore (c'est le
+## biome qui compte, comme pour mother_ready) : [brûlent, dorment].
+func land_words() -> Array[PackedStringArray]:
+	var lit := {}
+	for key: String in stones:
+		var s: Stone = stones[key]
+		if s.lit:
+			lit[s.biome] = true
+	var burning := PackedStringArray()
+	var sleeping := PackedStringArray()
+	for b: String in land_biome_keys():
+		var n := CarnetContent.name_of(Journal.CONTREES, b).to_lower()
+		if lit.has(b):
+			burning.append(n)
+		else:
+			sleeping.append(n)
+	var out: Array[PackedStringArray] = [burning, sleeping]
+	return out
+
+
+## État de la Pierre-Mère dans le carnet (onglet Pierres), en mots, jamais
+## un compte : « Elle attend encore — Brûlent : forêt, marais. Dorment :
+## plaine, montagne, plage. » ; embrasée : « Embrasée le jour 30. » ; ""
+## sans Mère.
+func mother_status() -> String:
+	if mother == null:
+		return ""
+	if mother.lit:
+		return "Embrasée le jour %d." % mother.lit_day if mother.lit_day > 0 else "Embrasée."
+	var words := land_words()
+	var parts := PackedStringArray()
+	if not words[0].is_empty():
+		parts.append("Brûlent : %s." % ", ".join(words[0]))
+	if not words[1].is_empty():
+		parts.append("Dorment : %s." % ", ".join(words[1]))
+	return "Elle attend encore — %s" % " ".join(parts)
+
+
 ## Ce que dit la Pierre-Mère qu'on écoute (en mots, jamais un compte) :
 ## avant toute pierre rallumée, elle attend ; ensuite, les contrées
 ## terrestres qui brûlent et celles qui dorment encore.
@@ -679,14 +730,9 @@ func mother_words() -> String:
 		return "Elle brûle. Chaque contrée lui a parlé."
 	if lit.is_empty():
 		return "Une pierre froide, couverte de spirales. Elle attend que chaque contrée lui parle."
-	var burning := PackedStringArray()
-	var sleeping := PackedStringArray()
-	for b: String in land_biome_keys():
-		var n := CarnetContent.name_of(Journal.CONTREES, b).to_lower()
-		if lit.has(b):
-			burning.append(n)
-		else:
-			sleeping.append(n)
+	var words := land_words()
+	var burning := words[0]
+	var sleeping := words[1]
 	var text := "Brûlent déjà : %s." % ", ".join(burning)
 	if not sleeping.is_empty():
 		text += " Dorment encore : %s." % ", ".join(sleeping)

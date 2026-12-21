@@ -7,7 +7,8 @@ extends CanvasLayer
 ## pistes des premières minutes, notifications du carnet de route et le
 ## carnet lui-même (J) (jalon 8). Jalon 9 : aide devant une pierre de chemin
 ## (offrande, relecture, écoute de la Pierre-Mère) et cartes de texte
-## (fragments, relecture, écoute). Masquée tout entière en mode photo (P).
+## (fragments, relecture, écoute) ; piste des pierres (pas dans un monde
+## sans pierres) et annonce aux anciens. Masquée tout entière en mode photo (P).
 
 signal quit_requested
 
@@ -26,6 +27,9 @@ const SLOT_SWATCH_SIZE_BLOCKS := Vector2(32, 24)
 const SLOT_EMPTY_ALPHA := 0.3
 const SLOT_KEY_COLOR := Color(1, 1, 1, 0.6)
 const SLOT_FONT_SIZE := 13
+## Annonce aux anciens (jalon 9) : carte de texte, une fois par session.
+const VETERAN_NOTICE_TITLE := "Pierres de chemin"
+const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. La carte ({toggle_map}) montre où chercher."
 
 @onready var crosshair: Label = $Crosshair
 @onready var loading: Label = $Loading
@@ -135,6 +139,11 @@ var _text_still_ms := 0
 var _text_leaving := false
 ## Cartes de texte montrées (tests).
 var text_cards_shown := 0
+## Annonce aux anciens (jalon 9) : regardée une fois par session, quand le
+## terrain est là depuis WS.VETERAN_NOTICE_DELAY s (veteran_notice_due).
+var veteran_notice_checked := false
+var veteran_notice_shown := false
+var _veteran_wait := 0.0
 
 
 func _ready() -> void:
@@ -314,9 +323,47 @@ func journal_noted(category: String, key: String) -> void:
 ## Nom d'une entrée du carnet : celui d'une pierre de chemin est rempli
 ## d'après la liste reçue (« Pierre de chemin du marais »).
 func entry_name_of(category: String, key: String) -> String:
-	if category == Journal.PIERRES and waystones != null and waystones.stones.has(key):
-		return Waystones.stone_name(waystones.stones[key])
-	return CarnetContent.name_of(category, key)
+	return JournalPanel.entry_name(category, key, waystones)
+
+
+## Pistes de ce monde (`pistes` : celles du carnet) : sans pierres de chemin
+## (`ws` vide), celles qui en parlent (condition dans la catégorie Pierres)
+## sont sautées.
+static func pistes_for_world(pistes: Array, ws: Waystones) -> Array:
+	if ws != null and ws.has_any():
+		return pistes
+	return pistes.filter(func(p: Dictionary) -> bool:
+		var cond: Variant = p.get("done")
+		return not (cond is Dictionary and (cond as Dictionary).get("cat") == Journal.PIERRES))
+
+
+## La piste du moment (Journal.next_piste, pistes de ce monde), {} sans.
+func current_piste() -> Dictionary:
+	if journal == null or sky == null:
+		return {}
+	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones))
+
+
+## Vrai si l'annonce aux anciens est à faire : les pistes sont finies (le
+## carnet a déjà été ouvert), aucune pierre de chemin n'est dans le carnet,
+## et le monde en a (calculé par le client seul : rien n'est stocké).
+static func veteran_notice_due(j: Journal, ws: Waystones) -> bool:
+	return j != null and j.pistes_done and ws != null and not ws.stones.is_empty() \
+		and not Journal.has_prefix(j, Journal.PIERRES, WS.WAYSTONE_KEY_PREFIX)
+
+
+## Une fois par session, WS.VETERAN_NOTICE_DELAY s après l'arrivée du
+## terrain : l'annonce aux anciens, en carte de texte, si elle est à faire.
+func _update_veteran_notice(delta: float, waiting: bool) -> void:
+	if veteran_notice_checked or waiting:
+		return
+	_veteran_wait += delta
+	if _veteran_wait < WS.VETERAN_NOTICE_DELAY:
+		return
+	veteran_notice_checked = true
+	if veteran_notice_due(journal, waystones):
+		veteran_notice_shown = true
+		show_text_card(VETERAN_NOTICE_TITLE, KeyLabels.fill(VETERAN_NOTICE_TEXT))
 
 
 ## Texte de la notification du carnet pour les entrées `names`.
@@ -385,7 +432,7 @@ func _update_piste() -> void:
 	if _piste_finishing:
 		_piste_line.visible = true
 		return
-	var next := Journal.next_piste(journal, DayCycle.phase(sky.time))
+	var next := current_piste()
 	var next_key := str(next.get("key", ""))
 	if next_key != _piste_key:
 		if not _piste_key.is_empty() and Journal.piste_done(journal, _piste):
@@ -742,7 +789,7 @@ func open_journal() -> void:
 	journal_panel.open_journal()
 	player.set_mouse_captured(false)
 	if journal != null and sky != null:
-		var piste := Journal.next_piste(journal, DayCycle.phase(sky.time))
+		var piste := current_piste()
 		var cond: Variant = piste.get("done")
 		if cond is Dictionary and (cond as Dictionary).get("ui") == Journal.UI_JOURNAL:
 			journal.pistes_done = true
@@ -852,6 +899,7 @@ func _process(delta: float) -> void:
 	_update_day_line(waiting)
 	_update_piste()
 	_update_text_card()
+	_update_veteran_notice(delta, waiting)
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 

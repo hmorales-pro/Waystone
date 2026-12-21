@@ -276,7 +276,9 @@
 			"text": "Une pierre levée, froide, couverte de spirales. Elle attend {amount} × {offrande}, rapportés d'ailleurs — on en trouve {lieu_offrande}.",
 			"text_lit": "Rallumée par {lit_by}, le jour {lit_day}. Sa lueur se voit de loin, la nuit.",
 			"hint": "Dans chaque contrée dort une pierre de chemin.",
-			"log": "Trouvé la pierre de chemin {de_contree}."
+			"hint_region": "Quelque part {dans_contree}, une pierre dort.",
+			"log": "Trouvé la pierre de chemin {de_contree}.",
+			"log_lit": "Rallumé la pierre de chemin {de_contree}."
 		},
 		"waystone:mother": {
 			"name": "La Pierre-Mère",
@@ -505,6 +507,15 @@
 					"waystone:coal_ore"
 				],
 				"min": 2
+			},
+			"evening": false
+		},
+		{
+			"key": "waystone:piste.waystones",
+			"text": "Dans chaque contrée dort une pierre de chemin. La carte ({toggle_map}) montre où chercher.",
+			"done": {
+				"cat": "pierres",
+				"prefix": "waystone:stone."
 			},
 			"evening": false
 		},

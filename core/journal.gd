@@ -453,6 +453,8 @@ static func piste_done(journal: Journal, piste: Dictionary) -> bool:
 ## - {"cat": c, "any": true} : au moins une entrée dans la catégorie c ;
 ## - {"cat": c, "key": k} : l'entrée k est notée ;
 ## - {"cat": c, "keys": [...], "min": n} : au moins n de ces entrées ;
+## - {"cat": c, "prefix": p} : au moins une entrée dont la clé commence par p
+##   (« waystone:stone. » : une pierre de chemin, pas la Pierre-Mère) ;
 ## - {"ui": "journal"} : le carnet a été ouvert (c'est la dernière piste : le
 ##   client le dit au serveur, request_pistes_done, qui met pistes_done) ;
 ## une forme inconnue est tenue pour faite (la piste est sautée, rien ne
@@ -467,6 +469,8 @@ static func condition_met(journal: Journal, cond: Dictionary) -> bool:
 		return journal.count(cat) > 0
 	if cond.has("key"):
 		return journal.has(cat, cond["key"])
+	if cond.has("prefix"):
+		return has_prefix(journal, cat, cond["prefix"])
 	var n := 0
 	for k: Variant in cond["keys"]:
 		if k is String and journal.has(cat, k):
@@ -484,6 +488,19 @@ static func is_known_condition(cond: Dictionary) -> bool:
 		return true
 	if cond.get("key") is String:
 		return true
+	if cond.has("prefix"):
+		return cond["prefix"] is String and not (cond["prefix"] as String).is_empty()
 	var keys: Variant = cond.get("keys")
 	var n: Variant = cond.get("min")
 	return keys is Array and (n is int or n is float)
+
+
+## Vrai si la catégorie `cat` a au moins une entrée dont la clé commence par
+## `prefix`.
+static func has_prefix(journal: Journal, cat: String, prefix: String) -> bool:
+	if journal == null:
+		return false
+	for key in journal.keys_of(cat):
+		if key.begins_with(prefix):
+			return true
+	return false

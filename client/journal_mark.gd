@@ -7,11 +7,14 @@ extends Control
 ## - PENCIL_SQUARE : carré en pointillés au crayon (page encore vide) ;
 ## - STAMP : tampon rond d'une étape franchie, à l'encre, double cercle et
 ##   jour au milieu ;
-## - STAMP_EMPTY : cercle en pointillés au crayon (étape pas encore franchie).
+## - STAMP_EMPTY : cercle en pointillés au crayon (étape pas encore franchie) ;
+## - DIAMOND, DIAMOND_LIT, STAR, STAR_LIT, SPIRAL : pierre de chemin endormie
+##   ou rallumée, Pierre-Mère endormie ou embrasée, fragment gravé (jalon 9,
+##   mêmes dessins que la carte : WaystoneMarks ; `color` : le plein).
 ## Une étape franchie se distingue d'une autre par la forme (trait plein,
 ## jour écrit), pas seulement par la couleur.
 
-enum Kind { COLOR_SQUARE, PENCIL_SQUARE, STAMP, STAMP_EMPTY }
+enum Kind { COLOR_SQUARE, PENCIL_SQUARE, STAMP, STAMP_EMPTY, DIAMOND, DIAMOND_LIT, STAR, STAR_LIT, SPIRAL }
 
 ## Pointillés : longueur d'un trait et d'un blanc (px), épaisseur.
 const DASH := 3.0
@@ -25,6 +28,10 @@ const STAMP_WORD_SIZE := 0.36
 const STAMP_DAY_SIZE := 0.62
 ## Segments d'un cercle en pointillés.
 const CIRCLE_DASHES := 18
+## Symboles des pierres : demi-hauteur (fraction du demi-côté) ; le losange
+## rallumé, plus bas, laisse la place à son trait de lueur.
+const STONE_MARK_SCALE := 0.82
+const STONE_LIT_SCALE := 0.62
 
 var kind := Kind.COLOR_SQUARE
 var color := Color.WHITE
@@ -57,6 +64,19 @@ func _draw() -> void:
 			_stamp(r.get_center(), side / 2.0 - LINE_WIDTH)
 		Kind.STAMP_EMPTY:
 			_dashed_circle(r.get_center(), side / 2.0 - LINE_WIDTH, WS.JOURNAL_PENCIL_COLOR)
+		Kind.DIAMOND:
+			WaystoneMarks.draw_diamond(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, false,
+				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+		Kind.DIAMOND_LIT:
+			var h := side / 2.0 * STONE_LIT_SCALE
+			WaystoneMarks.draw_diamond(self, r.get_center() + Vector2(0.0, side / 2.0 - h - LINE_WIDTH), h, true,
+				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+		Kind.STAR, Kind.STAR_LIT:
+			WaystoneMarks.draw_star(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, kind == Kind.STAR_LIT,
+				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+		Kind.SPIRAL:
+			WaystoneMarks.draw_spiral(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, WS.JOURNAL_INK_COLOR,
+				LINE_WIDTH)
 
 
 func _stamp(center: Vector2, radius: float) -> void:
