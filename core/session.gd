@@ -49,7 +49,7 @@ var _nickname := ""
 func get_nickname() -> String:
 	if _nickname.is_empty():
 		var cfg := ConfigFile.new()
-		cfg.load(_profile_path(PROFILE_FILE))
+		_load_profile(cfg)
 		var stored := Nickname.normalize(str(cfg.get_value("joueur", "pseudo", "")))
 		_nickname = stored if not stored.is_empty() else Nickname.random_default()
 	return _nickname
@@ -62,7 +62,7 @@ func set_nickname(text: String) -> bool:
 		return false
 	_nickname = n
 	var cfg := ConfigFile.new()
-	cfg.load(_profile_path(PROFILE_FILE))
+	_load_profile(cfg)
 	cfg.set_value("joueur", "pseudo", n)
 	_save_profile(cfg)
 	return true
@@ -72,13 +72,13 @@ func set_nickname(text: String) -> bool:
 ## [options] pistes ; vrai par défaut). Purement d'affichage.
 func get_pistes_shown() -> bool:
 	var cfg := ConfigFile.new()
-	cfg.load(_profile_path(PROFILE_FILE))
+	_load_profile(cfg)
 	return cfg.get_value("options", "pistes", true) != false
 
 
 func set_pistes_shown(shown: bool) -> Error:
 	var cfg := ConfigFile.new()
-	cfg.load(_profile_path(PROFILE_FILE))
+	_load_profile(cfg)
 	cfg.set_value("options", "pistes", shown)
 	return _save_profile(cfg)
 
@@ -87,15 +87,67 @@ func set_pistes_shown(shown: bool) -> Error:
 ## n'y est pas) : préférences d'affichage seulement (vue, bras…).
 func get_option(key: String, default: Variant) -> Variant:
 	var cfg := ConfigFile.new()
-	cfg.load(_profile_path(PROFILE_FILE))
+	_load_profile(cfg)
 	return cfg.get_value("options", key, default)
 
 
 func set_option(key: String, value: Variant) -> Error:
 	var cfg := ConfigFile.new()
-	cfg.load(_profile_path(PROFILE_FILE))
+	_load_profile(cfg)
 	cfg.set_value("options", key, value)
 	return _save_profile(cfg)
+
+
+## Section du profil local où « Mon Passeur » garde l'apparence choisie
+## (une clé texte par clé de WS.AVATAR_KEYS). Section [souvenirs] réservée
+## au jalon 9.
+const APPEARANCE_SECTION := "apparence"
+
+
+## Apparence du joueur, la même dans tous les mondes : celle du profil local
+## (section [apparence]) rendue valide par Appearance.sanitize ; sans
+## apparence enregistrée (ou valeur inconnue), l'allure de son pseudo. Le
+## serveur la vérifie à son tour (request_join).
+func get_appearance() -> Dictionary:
+	var cfg := ConfigFile.new()
+	var stored := {}
+	if _load_profile(cfg) == OK and cfg.has_section(APPEARANCE_SECTION):
+		for key: String in cfg.get_section_keys(APPEARANCE_SECTION):
+			stored[key] = cfg.get_value(APPEARANCE_SECTION, key)
+	return Appearance.sanitize(stored, get_nickname())
+
+
+## Vrai si le joueur a déjà validé une apparence (sinon elle suit son pseudo).
+func has_appearance() -> bool:
+	var cfg := ConfigFile.new()
+	return _load_profile(cfg) == OK and cfg.has_section(APPEARANCE_SECTION)
+
+
+## Enregistre l'apparence validée dans « Mon Passeur » (rendue valide
+## d'abord), d'un coup (_save_profile). Seulement quand le joueur valide.
+func set_appearance(a: Dictionary) -> Error:
+	var clean := Appearance.sanitize(a, get_nickname())
+	var cfg := ConfigFile.new()
+	_load_profile(cfg)
+	for key: String in WS.AVATAR_KEYS:
+		cfg.set_value(APPEARANCE_SECTION, key, clean[key])
+	return _save_profile(cfg)
+
+
+## Lit le profil dans cfg. Un profil abîmé (fichier coupé, retouché à la
+## main) ne bloque rien : ce qui manque reprend sa valeur par défaut, avec
+## un avertissement plutôt qu'une erreur (ConfigFile en écrirait une).
+func _load_profile(cfg: ConfigFile) -> Error:
+	var path := _profile_path(PROFILE_FILE)
+	if not FileAccess.file_exists(path):
+		return ERR_FILE_NOT_FOUND
+	var loud := Engine.print_error_messages
+	Engine.print_error_messages = false
+	var err := cfg.load(path)
+	Engine.print_error_messages = loud
+	if err != OK:
+		push_warning("Profil %s illisible (%s) : valeurs par défaut." % [path, error_string(err)])
+	return err
 
 
 ## Écrit le profil d'un coup : dans un « .tmp », puis renommé par-dessus

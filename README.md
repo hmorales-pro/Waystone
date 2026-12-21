@@ -16,8 +16,9 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 5. Les bases | fait : totem, zone protégée, invités, point de réapparition, carte avec les bases |
 | 6. Boucle de jeu | fait : biomes et leurs ressources, arbres et charbon, barre de 9 cases et sac, artisanat, cycle jour/nuit et lumières |
 | 7. Style visuel mid-poly | fait : terrain peint par shaders, végétation et cailloux décoratifs, arbres arrondis, eau à facettes, ambiance chaude, blocs fabriqués à motif, réglages de qualité ([`docs/plan_jalon7.md`](docs/plan_jalon7.md)) ; le Passeur, avatar mid-poly animé des joueurs |
-| Sauvegardes sûres | prochain |
-| 8. Le Passeur et son carnet | à venir |
+| Sauvegardes sûres | fait : blocs et entrées inconnus gardés, fichiers écrits d'un coup, ids 0 à 1023 réservés au jeu de base |
+| 8. Le Passeur et son carnet | fait : carnet de route (J) et pistes des premières minutes, compteur de jours, règles du monde (Balade / Voyage), troisième personne (V), bras en vue subjective, mode photo (P), « Mon Passeur » (apparence), émotes (G), blocs et inventaire sauvegardés par clé texte ([`docs/plan_jalon8.md`](docs/plan_jalon8.md)) |
+| 9. Les pierres de chemin | prochain |
 
 Ce qui existe :
 
@@ -37,7 +38,14 @@ Ce qui existe :
 - Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp). Atlas généré par code.
 - Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
 - Joueur à la première personne avec collisions, saut, course, vol libre, nage.
-- Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main et ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, passent en plus par le réseau. Pas encore de personnalisation : son allure (carrure, coupe, couleurs) découle de son pseudo, l'écharpe a la couleur du pseudo. En vue subjective, on ne voit de soi que son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
+- Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main, ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, son apparence et ses émotes passent en plus par le réseau. En vue subjective, on voit son bras droit (et le bloc tenu) et son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
+- **Mon Passeur** (bouton du menu, à côté du pseudo) : carrure (3), coupe (3), peau (6), cheveux (6), manteau, écharpe et pantalon (16 couleurs), avec un aperçu en 3D qui tourne (on le fait tourner à la souris). « Au hasard » ne tire que des tenues où l'écharpe se détache du manteau (sinon un simple avertissement le signale) ; « Allure de mon pseudo » revient à l'allure tirée du pseudo, celle de qui n'a rien choisi. L'apparence est gardée dans le profil (`user://profil.cfg`), envoyée en entrant dans un monde, vérifiée par le serveur (un choix inconnu reprend l'allure du pseudo) et jamais sauvegardée dans le monde : on a le même Passeur partout.
+- **Émotes** (maintenir **G**) : une roue de cinq émotes, Saluer, Montrer, Applaudir, S'asseoir, Regarder les étoiles ; la souris choisit (la vue ne tourne pas), relâcher **G** la joue, le centre annule, les touches 1 à 5 aussi. Jouée tout de suite chez soi, vérifiée par le serveur (une à la fois, pas assis à la barre) puis montrée aux autres. S'asseoir et regarder les étoiles durent jusqu'au premier pas (la vue passe en troisième personne en attendant) ; un joueur qui arrive voit ceux qui sont déjà assis.
+- **Carnet de route** (**J**) : tenu par le serveur, il note ce qu'on découvre (contrées traversées, matières ramassées, savoir-faire, voyages), avec une page par entrée, des indices pour les recettes et « découvert d'abord par… » le premier joueur du monde. Pas de pourcentage ni de récompense : c'est un journal de voyage. Les textes sont des données (`content/waystone/carnet.json`). Une notification « Carnet : … » s'affiche à chaque entrée nouvelle.
+- **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (ramasser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
+- **Compteur de jours** : « Jour N · moment » en haut à gauche ; à chaque lever du soleil, une carte « Jour N » au milieu de l'écran.
+- **Règles du monde**, choisies à la création (menu) et gardées dans `world.json` : *Balade* (par défaut, et pour les mondes d'avant le jalon 8) permet le vol libre ; *Voyage* ne le permet pas (F refusé, et le serveur ne laisse pas filer plus vite qu'en courant). Un monde existant montre ses règles dans le menu sans pouvoir les changer.
+- **Vues** : première personne, troisième personne (**V**, la caméra au-dessus de l'épaule s'arrête devant les murs ; automatique à la barre du radeau). On vise toujours depuis l'œil, avec la même portée. **Mode photo** (**P**) : interface masquée, caméra libre autour du joueur (16 blocs au plus, sans traverser le terrain ; Z Q S D, souris, Espace / Ctrl, molette pour la focale), **N** montre ou masque les pseudos, clic ou Entrée enregistre l'image dans le dossier `photos/` des données du jeu (`user://photos`), P ou Échap pour sortir.
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé. Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
 - Barre de 9 cases (touches 1 à 9, molette) : chaque nouveau bloc ramassé va dans la première case vide, une case épuisée garde son bloc (grisé) ; la case 9 est toujours le totem. Elle est sauvegardée avec le joueur.
 - Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la case choisie. À côté, la fabrication.
@@ -85,6 +93,9 @@ Ce qui existe :
 | H | retourner à sa base |
 | M | carte |
 | J | carnet de route : contrées, matières, savoir-faire, voyages (← → : onglet, ↑ ↓ : entrée) |
+| V | vue : première ou troisième personne |
+| G (maintenir) | roue des émotes : la souris choisit, relâcher joue l'émote (centre : annuler ; 1 à 5 aussi) |
+| P | mode photo (Z Q S D, souris, Espace / Ctrl : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
 | B | appeler son radeau sur l'eau visée |
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |
@@ -98,7 +109,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 |---|---|
 | `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` pour un GPU modeste (Mac ancien) : moins de végétation et moins loin, ni arêtes soulignées, ni occlusion d'écran, ni halo. `haute` : toute la végétation, ombres de tous les arbres |
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
-| `--profil=nom` | pseudo et jeton séparés (deux joueurs sur la même machine) |
+| `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse
@@ -166,10 +177,12 @@ Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous le seui
 ## Organisation
 
 ```
-core/      constantes (WS), blocs, recettes, barre, cycle jour/nuit, session   partagé
-server/    serveur autoritaire, sauvegarde, radeaux, bases, heure du monde    serveur
-client/    joueur, interface, carte, sac, ciel, lumières des blocs, style       client
-           mid-poly (client/midpoly/), avatar (client/avatar/), réglages
+core/      constantes (WS), blocs, recettes, barre, cycle jour/nuit, session,  partagé
+           carnet, règles du monde, apparence, émotes
+server/    serveur autoritaire, sauvegarde, radeaux, bases, heure, carnet      serveur
+client/    joueur, interface, carte, sac, carnet, caméras, ciel, lumières,      client
+           style mid-poly (client/midpoly/), avatar (client/avatar/),
+           Mon Passeur, roue des émotes, réglages
 world/     forme du monde (seed), générateur voxel, blocs      les deux
 vehicles/  structures mobiles : blocs hors terrain, radeau         client (simulation dans server/)
 scenes/    menu principal, partie
@@ -181,6 +194,7 @@ docs/      cadrage, plans des jalons
 
 ## Points d'attention
 
+- **Photos** : enregistrées dans le dossier `photos/` des données de Godot pour Waystone (`user://photos`, à côté de `saves/`), une image PNG datée par photo.
 - **Exporter le jeu** : les fichiers `content/**/*.json` ne sont pas des ressources Godot et ne partent pas dans l'export par défaut. Dans le préréglage d'export (onglet Ressources), ajouter `content/*.json` au « Filtre pour exporter les fichiers/dossiers non-ressources ». Sans eux, le jeu tourne mais le carnet de route n'a que des textes génériques (un avertissement le dit au premier accès).
 
 - **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. L'hôte envoie une empreinte du relief (`WorldShape.fingerprint`, 2 304 colonnes réparties sur tout le monde) : si celle du client diffère, un message l'avertit. Pas encore vérifié sur un vrai couple Mac / PC. En cas d'écart, le secours prévu est l'envoi des chunks par le serveur (pas encore fait).

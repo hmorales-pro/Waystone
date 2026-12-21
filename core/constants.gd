@@ -34,8 +34,11 @@ const WORLDGEN_VERSION := 2
 ## ["discoveries"] et ["had_guests"], receive_journal_entry,
 ## receive_discovery et receive_had_guests ; 15 : le carnet à l'écran,
 ## request_journal et receive_journal, request_pistes_done,
-## world_info["arrival"]).
-const PROTOCOL_VERSION := 15
+## world_info["arrival"] ; 16 : Mon Passeur et émotes, "appearance" dans le
+## dictionnaire de request_join, world_info["appearance"], "appearance" et
+## "emote" dans chaque entrée de la liste des joueurs, receive_player_joined
+## qui reçoit une entrée (dictionnaire), request_emote et receive_player_emote).
+const PROTOCOL_VERSION := 16
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1092,10 +1095,11 @@ const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE]
 ## Le client envoie le bloc qu'il tient (request_hold) au plus une fois par
 ## ce délai (s) : tourner la molette n'inonde pas le serveur.
 const HELD_SYNC_DELAY := 0.15
-## Apparence (Appearance) : tirée du pseudo en attendant la personnalisation.
-## Tous les choix sont désignés (et seront enregistrés dans le profil des
-## joueurs) par une clé texte avec espace de noms, jamais par un indice : on
-## peut en ajouter (ou un mod) sans rien renuméroter.
+## Apparence (Appearance) : choisie dans « Mon Passeur » (menu principal),
+## gardée dans le profil local du joueur, sinon tirée du pseudo. Tous les
+## choix sont désignés (et enregistrés dans le profil) par une clé texte
+## avec espace de noms, jamais par un indice : on peut en ajouter (ou un mod)
+## sans rien renuméroter.
 ## Palette fixe de 16 couleurs pour les vêtements et l'écharpe.
 const AVATAR_PALETTE := {
 	"waystone:rouille": Color("b5452f"), "waystone:corail": Color("e07a5f"),
@@ -1144,6 +1148,47 @@ const AVATAR_HAIRCUTS: Array[String] = ["waystone:courte", "waystone:queue", "wa
 ## Clés du dictionnaire d'apparence (Appearance) ; chaque valeur est une clé
 ## texte d'un des choix ci-dessus.
 const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers"]
+## Nom français de chaque choix (clé texte -> nom), écrit à côté des pastilles
+## de « Mon Passeur » (on ne choisit jamais par la couleur seule).
+const AVATAR_CHOICE_NAMES := {
+	"waystone:rouille": "Rouille", "waystone:corail": "Corail", "waystone:ocre": "Ocre",
+	"waystone:paille": "Paille", "waystone:mousse": "Mousse", "waystone:sapin": "Sapin",
+	"waystone:lagon": "Lagon", "waystone:ciel": "Ciel", "waystone:marine": "Marine",
+	"waystone:iris": "Iris", "waystone:prune": "Prune", "waystone:rose": "Rose",
+	"waystone:noisette": "Noisette", "waystone:lin": "Lin", "waystone:ardoise": "Ardoise",
+	"waystone:ecru": "Écru",
+	"waystone:peau_claire": "Claire", "waystone:peau_doree": "Dorée", "waystone:peau_miel": "Miel",
+	"waystone:peau_cuivree": "Cuivrée", "waystone:peau_brune": "Brune", "waystone:peau_ebene": "Ébène",
+	"waystone:cheveux_noirs": "Noirs", "waystone:cheveux_chatains": "Châtains",
+	"waystone:cheveux_cuivre": "Cuivre", "waystone:cheveux_blonds": "Blonds",
+	"waystone:cheveux_roux": "Roux", "waystone:cheveux_gris": "Gris",
+	"waystone:fine": "Fine", "waystone:moyenne": "Moyenne", "waystone:robuste": "Robuste",
+	"waystone:courte": "Courte", "waystone:queue": "Queue de cheval", "waystone:bonnet": "Bonnet",
+}
+
+# --- Émotes (jalon 8, touche G) -----------------------------------------------------
+# Désignées par leur clé texte (jamais un indice), relayées par le serveur
+# seulement après vérification (GameServer.handle_emote). Purement visuelles :
+# aucune règle de jeu n'en dépend.
+
+## Émotes connues, dans l'ordre de la roue (touches 1 à 5 quand elle est
+## ouverte) : nom affiché, durée (s ; 0 : en boucle jusqu'au premier pas),
+## en boucle ou non, permise à la barre d'un radeau.
+const EMOTES := {
+	"waystone:wave": {"name": "Saluer", "duration": 2.0, "loop": false, "helm": true},
+	"waystone:point": {"name": "Montrer", "duration": 2.5, "loop": false, "helm": true},
+	"waystone:clap": {"name": "Applaudir", "duration": 2.0, "loop": false, "helm": true},
+	"waystone:sit": {"name": "S'asseoir", "duration": 0.0, "loop": true, "helm": false},
+	"waystone:stargaze": {"name": "Regarder les étoiles", "duration": 0.0, "loop": true, "helm": false},
+}
+## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
+## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
+const EMOTE_MIN_INTERVAL := 1.0
+const EMOTE_INTERVAL_TOLERANCE := 0.15
+## Une émote en boucle prend fin (serveur) quand le joueur s'est éloigné de
+## plus de cette distance (blocs) de là où il l'a commencée (sur le pont d'un
+## radeau : dans le repère du radeau).
+const EMOTE_LOOP_STOP_DISTANCE := 0.75
 
 # --- Caméras, bras et mode photo (jalon 8) ------------------------------------------
 # Client seul : aucune règle de jeu, aucun RPC, aucune sauvegarde de monde. La

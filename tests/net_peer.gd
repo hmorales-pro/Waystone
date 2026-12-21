@@ -28,7 +28,11 @@ extends SceneTree
 ## casse est noté dans son carnet (notification « Carnet : … ») ; l'hôte voit
 ## arriver la découverte des planches du client (receive_discovery) et
 ## apprend qu'un invité est venu (receive_had_guests) ; après
-## reconnexion, le client retrouve son carnet. Code de sortie 0 = réussi.
+## reconnexion, le client retrouve son carnet. Mon Passeur : chacun a choisi
+## son apparence dans son profil ; l'hôte voit celle du client (vérifiée par
+## le serveur) et le client celle de l'hôte. Émotes : le client salue, l'hôte
+## voit la salutation relayée une seule fois ; une émote inconnue envoyée par
+## le client n'est jamais relayée. Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -65,7 +69,17 @@ const HOST_DIG_FROM := Vector3(0.5, 3.0, 2.5)
 const UNKNOWN_NET_ID := 1500
 const UNKNOWN_OFFSET := Vector3i(-6, 30, -6)
 
+## Apparences choisies dans « Mon Passeur » (profils test_hote, test_client).
+const HOST_LOOK := {"build": "waystone:robuste", "haircut": "waystone:courte", "skin": "waystone:peau_brune",
+	"hair": "waystone:cheveux_gris", "coat": "waystone:rouille", "scarf": "waystone:ciel", "trousers": "waystone:noisette"}
+const CLIENT_LOOK := {"build": "waystone:fine", "haircut": "waystone:bonnet", "skin": "waystone:peau_claire",
+	"hair": "waystone:cheveux_roux", "coat": "waystone:sapin", "scarf": "waystone:paille", "trousers": "waystone:ecru"}
+const WAVE := "waystone:wave"
+const UNKNOWN_EMOTE := "waystone:inexistante"
+
 var _role := ""
+## Émotes relayées par le serveur de l'hôte : [peer, clé].
+var _emotes_relayed: Array = []
 var _session: Node
 var _game: Node
 ## Vrai une fois que le barreur simulé de l'hôte a fini.
@@ -107,6 +121,8 @@ static func client_target(shape: WorldShape) -> Vector3i:
 func _run() -> void:
 	_session = root.get_node("Session")
 	_session.set_nickname(HOST_NICK if _role == "host" else CLIENT_NICK)
+	if _session.set_appearance(HOST_LOOK if _role == "host" else CLIENT_LOOK) != OK:
+		return _fail("apparence non enregistrée dans le profil")
 	if _role == "host":
 		await _run_host()
 	elif _role == "client":
@@ -133,6 +149,9 @@ func _run_host() -> void:
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur hôte n'a pas atterri")
 	var world: World = _game.world
+	_game.server.emote_relayed.connect(func(peer: int, key: String) -> void: _emotes_relayed.append([peer, key]))
+	if player.avatar.appearance != HOST_LOOK:
+		return _fail("l'hôte n'a pas l'apparence de son profil : %s" % [player.avatar.appearance])
 	# Règles du monde : le monde de test est en Balade, l'hôte vole toujours.
 	if _game.server.rules().preset != WS.RULES_BALADE or not player.rules.free_flight():
 		return _fail("le monde de test devrait être en Balade (vol libre permis)")
@@ -204,6 +223,17 @@ func _run_host() -> void:
 	if avatar.position.distance_to(_game.server.players[client_id].position) > 1.0:
 		return _fail("le personnage du client n'est pas à sa position")
 	_log("l'hôte voit « %s »" % CLIENT_NICK)
+	# Mon Passeur : l'apparence du client, reçue par le serveur puis relayée.
+	if _game.server.players[client_id].appearance != CLIENT_LOOK or avatar.avatar.appearance != CLIENT_LOOK:
+		return _fail("apparence du client mal reçue : %s" % [avatar.avatar.appearance])
+	_log("l'hôte voit le client avec l'apparence qu'il a choisie")
+	# Émotes : le client a salué ; reçu une fois, et rien d'inconnu.
+	t0 = Time.get_ticks_msec()
+	while int(avatar.emote_counts.get(WAVE, 0)) < 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if avatar.emote_counts != {WAVE: 1}:
+		return _fail("salut du client mal reçu : %s" % [avatar.emote_counts])
+	_log("l'hôte voit le client saluer")
 	# Le Passeur : le geste du client (il a creusé), puis le bloc ramassé
 	# qu'il prend en main, relayés par le serveur.
 	if int(avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
@@ -258,6 +288,9 @@ func _run_host() -> void:
 	if _game.server.players.size() != 1:
 		return _fail("le départ du client n'a pas été vu")
 	_log("le client est parti (clé %s)" % client_key)
+	if _emotes_relayed != [[client_id, WAVE]]:
+		return _fail("émotes relayées par le serveur : %s (un seul salut attendu)" % [_emotes_relayed])
+	_log("une seule émote relayée (le salut) ; l'émote inconnue ne l'a pas été")
 	if _game.journals_received != 0:
 		return _fail("le carnet demandé par le client est arrivé chez l'hôte (%d)" % _game.journals_received)
 	var client_bases := 0
@@ -366,6 +399,18 @@ func _run_client() -> void:
 	if host_avatar.position.distance_to(expected) > 0.3:
 		return _fail("le personnage de l'hôte n'a pas suivi (%s au lieu de %s)" % [host_avatar.position, expected])
 	_log("le client voit « %s » se déplacer" % HOST_NICK)
+	# Mon Passeur : chacun avec l'apparence de son profil.
+	if host_avatar.avatar.appearance != HOST_LOOK:
+		return _fail("le client voit l'hôte avec %s" % [host_avatar.avatar.appearance])
+	if player.appearance != CLIENT_LOOK or player.avatar.appearance != CLIENT_LOOK:
+		return _fail("apparence du client renvoyée par le serveur : %s" % [player.appearance])
+	_log("le client voit l'hôte avec l'apparence qu'il a choisie, et la sienne lui revient")
+	# Émotes : on salue (joué tout de suite, relayé par le serveur) ; puis une
+	# émote inconnue, envoyée directement : le serveur doit la refuser.
+	if player.emote(WAVE) != "" or player.avatar.current_emote() != WAVE:
+		return _fail("le client ne peut pas saluer")
+	_game.server.request_emote.rpc_id(WS.SERVER_PEER_ID, UNKNOWN_EMOTE)
+	_log("le client salue, puis envoie une émote inconnue")
 
 	# Le radeau de l'hôte, reçu à l'arrivée, puis qui avance.
 	if _game.rafts.size() != 1:

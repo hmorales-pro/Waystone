@@ -19,6 +19,9 @@ var inventory: Inventory
 var vehicles_root: Node3D
 ## Pseudo du joueur local (pour reconnaître son propre radeau).
 var nickname := ""
+## Apparence de son Passeur, vérifiée par le serveur (world_info, jalon 8) ;
+## vide : l'allure de son pseudo. À régler avant d'entrer dans l'arbre.
+var appearance := {}
 ## Radeau dont on tient la barre (confirmé par le serveur), sinon null.
 var driving_raft: Raft
 ## Radeaux affichés (id -> Raft), ceux de la partie : on dit au serveur sur
@@ -37,7 +40,7 @@ signal base_panel_requested(base_id: int)
 ## Son propre Passeur : invisible en vue subjective, il ne projette que son
 ## ombre (on se voit à l'ombre du soir) ; visible en troisième personne et en
 ## photo (CameraRig). Animé comme les autres, d'après le mouvement du joueur ;
-## ses gestes partent dès la demande au serveur.
+## ses gestes et ses émotes partent dès la demande au serveur.
 var avatar: Passeur
 ## Caméras : la caméra de tête (camera) reste l'œil ; CameraRig a la sienne
 ## pour la troisième personne et le mode photo.
@@ -67,6 +70,9 @@ var _input_resend_timer := 0.0
 var _helm_last_yaw := 0.0
 var _helm_turn := 0.0
 var _was_at_helm := false
+## Dernière émote jouée (ms ; -1 : aucune) : au plus une par
+## WS.EMOTE_MIN_INTERVAL, comme le vérifie le serveur.
+var _last_emote_ms := -1
 
 
 func _ready() -> void:
@@ -79,7 +85,7 @@ func _ready() -> void:
 	interaction.player = self
 	avatar = Passeur.new()
 	avatar.name = "Passeur"
-	avatar.setup(Appearance.from_nickname(nickname))
+	avatar.setup(Appearance.sanitize(appearance, nickname))
 	avatar.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	add_child(avatar)
 	interaction.action_sent.connect(avatar.play_gesture)
@@ -109,6 +115,9 @@ func _process(delta: float) -> void:
 		return
 	var at_helm := driving_raft != null and is_instance_valid(driving_raft)
 	camera_rig.set_reason(CameraRig.REASON_HELM, at_helm)
+	# Assis, allongé : on se voit, en troisième personne, jusqu'au premier pas
+	# (le Passeur arrête lui-même l'émote : AvatarMotion.emote_should_stop).
+	camera_rig.set_reason(CameraRig.REASON_EMOTE, avatar.current_loop_emote() != "")
 	var raft_yaw := 0.0
 	if at_helm:
 		raft_yaw = driving_raft.global_rotation.y
@@ -267,12 +276,38 @@ func is_near_craft_station() -> bool:
 ## Demande au serveur de fabriquer `times` fois la recette `key` (sac). Pas de
 ## prédiction : l'inventaire arrive du serveur (receive_inventory).
 func craft(key: String, times: int) -> void:
+	if avatar != null:
+		avatar.stop_emote()
 	if server != null:
 		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
 
 
+## G (roue des émotes) : joue l'émote `key` (WS.EMOTES) tout de suite sur
+## son Passeur, puis la demande au serveur (request_emote), qui la relaie
+## aux autres s'il l'accepte. Mêmes refus que le serveur (Emotes.refusal) :
+## une émote par WS.EMOTE_MIN_INTERVAL, pas d'émote en boucle à la barre
+## (expliqué). Revient "" si elle est jouée, sinon la raison du refus.
+func emote(key: String) -> String:
+	var now := Time.get_ticks_msec()
+	var since := INF if _last_emote_ms < 0 else (now - _last_emote_ms) / 1000.0
+	var at_helm := driving_raft != null and is_instance_valid(driving_raft)
+	var refusal := Emotes.refusal(key, since, at_helm, WS.EMOTE_MIN_INTERVAL)
+	if refusal == Emotes.REFUSAL_HELM:
+		notice_requested.emit("%s : %s." % [Emotes.name_of(key), refusal])
+	if not refusal.is_empty():
+		return refusal
+	_last_emote_ms = now
+	if avatar != null:
+		avatar.play_emote(key)
+	if server != null:
+		server.request_emote.rpc_id(WS.SERVER_PEER_ID, key)
+	return ""
+
+
 ## Replacé par le serveur : on attend que le terrain soit chargé là-bas.
 func teleport(pos: Vector3) -> void:
+	if avatar != null:
+		avatar.stop_emote()
 	driving_raft = null
 	velocity = Vector3.ZERO
 	global_position = pos

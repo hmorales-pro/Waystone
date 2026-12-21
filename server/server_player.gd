@@ -36,6 +36,19 @@ var journal := Journal.new()
 ## déjà joué ici (une position) : joueur d'avant le carnet, à reprendre
 ## (JournalKeeper.player_joined).
 var journal_missing := false
+## Apparence du Passeur (jalon 8) : celle du profil du joueur, envoyée dans
+## request_join et rendue valide (Appearance.sanitize) ; jamais sauvegardée
+## par le serveur (le profil du joueur fait foi).
+var appearance := {}
+## Émote en boucle en cours (clé texte, "" : aucune), envoyée aux joueurs qui
+## arrivent ; où elle a commencé (repère du radeau `emote_raft` s'il était
+## sur son pont, sinon le monde). Elle prend fin au premier déplacement
+## (emote_moved), à une action ou à la barre (clear_emote).
+var emote := ""
+var emote_origin := Vector3.ZERO
+var emote_raft := 0
+## Dernière émote acceptée (ms ; -1 : aucune), pour l'intervalle minimal.
+var last_emote_ms := -1
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -61,6 +74,48 @@ func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
 	nickname = Nickname.normalize(p_nickname)
 	key = Nickname.key_of(nickname)
 	proof = p_proof
+	appearance = Appearance.from_nickname(nickname)
+
+
+## Apparence reçue du joueur (request_join), rendue valide : clés connues
+## seulement, valeur hors des choix remplacée par l'allure du pseudo ; rien
+## n'est refusé.
+func set_appearance(value: Variant) -> void:
+	appearance = Appearance.sanitize(value, nickname)
+
+
+## Émote acceptée (GameServer.handle_emote) à l'heure `now_ms` : une émote en
+## boucle est retenue (avec d'où elle part), une autre ne change rien à
+## celle en cours (on salue assis).
+func start_emote(key: String, now_ms: int) -> void:
+	last_emote_ms = now_ms
+	if Emotes.is_loop(key):
+		emote = key
+		emote_raft = raft_id
+		emote_origin = raft_local if raft_id != 0 else position
+
+
+func clear_emote() -> void:
+	emote = ""
+	emote_raft = 0
+
+
+## Vrai si le joueur s'est éloigné de plus de WS.EMOTE_LOOP_STOP_DISTANCE de
+## là où son émote en boucle a commencé (sur le pont du même radeau : dans
+## son repère, le radeau peut avancer ; monté ou descendu d'un radeau :
+## déplacé).
+func emote_moved() -> bool:
+	if emote_raft != raft_id:
+		return true
+	var here := raft_local if raft_id != 0 else position
+	return here.distance_to(emote_origin) > WS.EMOTE_LOOP_STOP_DISTANCE
+
+
+## Entrée de ce joueur dans la liste envoyée aux autres (world_info["players"],
+## receive_player_joined) : {id, nickname, state, appearance, emote}.
+func network_entry() -> Dictionary:
+	return {"id": peer_id, "nickname": nickname, "state": network_state(), "appearance": appearance,
+		"emote": emote}
 
 
 ## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_proof`

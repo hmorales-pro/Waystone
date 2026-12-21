@@ -49,6 +49,8 @@ var map_view: MapView
 var bag_panel: BagPanel
 ## Le carnet de route à l'écran (J).
 var journal_panel: JournalPanel
+## Roue des émotes (G maintenu, jalon 8).
+var emote_wheel: EmoteWheel
 ## Nombre de demandes du carnet envoyées au serveur (tests).
 var journal_requests := 0
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
@@ -175,6 +177,12 @@ func _ready() -> void:
 	journal_panel.name = "JournalPanel"
 	add_child(journal_panel)
 	journal_panel.closed.connect(_on_panel_closed)
+	emote_wheel = EmoteWheel.new()
+	emote_wheel.name = "EmoteWheel"
+	add_child(emote_wheel)
+	emote_wheel.chosen.connect(func(key: String) -> void:
+		if player != null:
+			player.emote(key))
 	# Les messages passent devant les panneaux : le sac, large, occupe le coin
 	# où ils s'affichent (refus d'une fabrication, nouvelle recette possible).
 	move_child(_notifications, get_child_count() - 1)
@@ -502,6 +510,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	place_hint(player.camera_rig.mode)
 	_refresh_arms_button()
 	map_view.player = player
+	emote_wheel.player = player
 	if world != null and world.shape != null:
 		map_view.start_building(world.shape)
 
@@ -522,6 +531,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_journal") and player != null and not base_panel.visible \
 			and not pause_panel.visible and not player.waiting_for_terrain:
 		open_journal() # le carnet se ferme lui-même (il garde les touches tant qu'il est ouvert)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("emote_menu") and can_open_emote_wheel():
+		emote_wheel.open() # elle se ferme elle-même (G relâché, 1 à 5, Échap)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause") and player != null \
 			and (base_panel.visible or map_view.visible or bag_panel.visible):
@@ -545,6 +557,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			and not journal_panel.visible and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
+
+
+## La roue des émotes s'ouvre en jeu seulement : souris prise, aucun panneau
+## ni carte ni pause, terrain chargé (le mode photo garde ses touches).
+func can_open_emote_wheel() -> bool:
+	var captured := player != null and (player.is_mouse_captured() or DisplayServer.get_name() == "headless")
+	return captured and not player.waiting_for_terrain and not pause_panel.visible and not base_panel.visible \
+		and not map_view.visible and not bag_panel.visible and not journal_panel.visible
 
 
 ## Panneau de la base `base_id` (E en visant son totem).
@@ -691,6 +711,9 @@ func _process(delta: float) -> void:
 		return
 	var waiting := player.waiting_for_terrain
 	loading.visible = waiting
+	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
+	if emote_wheel.visible and not can_open_emote_wheel():
+		emote_wheel.close()
 	# Le carnet ouvert couvre presque tout l'écran : barre, viseur, aide et
 	# messages (qui passeraient sur ses onglets) reviennent à sa fermeture.
 	var reading := journal_panel.visible

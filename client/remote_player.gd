@@ -8,8 +8,9 @@ extends Node3D
 ## vitesse (positions reçues), le sol sous ses pieds et l'eau (le monde
 ## local), la barre d'un radeau (driver_peer des radeaux). Rien de plus ne
 ## passe par le réseau pour marcher, sauter ou nager. Seuls le bloc qu'il tient
-## (5e valeur de son état), le radeau sur lequel il se tient (6e et 7e) et ses
-## gestes acceptés par le serveur (play_gesture) arrivent en plus.
+## (5e valeur de son état), le radeau sur lequel il se tient (6e et 7e), ses
+## gestes acceptés par le serveur (play_gesture), son apparence (vérifiée par
+## le serveur, à son arrivée) et ses émotes (play_emote) arrivent en plus.
 ##
 ## Sur un radeau, il est tenu au radeau tel qu'on le voit : à la barre, à la
 ## place du barreur ; passager, à sa position dans le repère du radeau. Sa
@@ -31,6 +32,8 @@ var avatar: Passeur
 var held_block := Blocks.AIR
 ## Gestes reçus (geste -> nombre), pour les tests.
 var gesture_counts := {}
+## Émotes reçues (clé -> nombre), pour les tests.
+var emote_counts := {}
 var _target_position := Vector3.ZERO
 var _target_yaw := 0.0
 var _target_pitch := 0.0
@@ -70,19 +73,23 @@ var _anim_wait := 0.0
 var _motion := {}
 
 
-func setup(p_peer_id: int, p_nickname: String, p_world: World = null, p_rafts: Dictionary = {}) -> void:
+## `appearance` : reçue du serveur (son profil, déjà vérifié), vérifiée de
+## nouveau ici (Appearance.sanitize : l'allure de son pseudo pour ce qui
+## manque ou est inconnu).
+func setup(p_peer_id: int, p_nickname: String, p_world: World = null, p_rafts: Dictionary = {},
+		appearance: Variant = null) -> void:
 	peer_id = p_peer_id
 	nickname = p_nickname
 	world = p_world
 	rafts = p_rafts
 	name = "Distant_%d" % peer_id
-	_build()
+	_build(Appearance.sanitize(appearance, nickname))
 
 
-func _build() -> void:
+func _build(appearance: Dictionary) -> void:
 	avatar = Passeur.new()
 	avatar.name = "Passeur"
-	avatar.setup(Appearance.from_nickname(nickname))
+	avatar.setup(appearance)
 	add_child(avatar)
 
 	# Boîte assez grande pour la rame de gouverne et l'ombre portée proche.
@@ -206,6 +213,16 @@ func play_gesture(gesture: int) -> void:
 		return
 	gesture_counts[gesture] = int(gesture_counts.get(gesture, 0)) + 1
 	avatar.play_gesture(gesture)
+
+
+## Émote relayée par le serveur (clé texte de WS.EMOTES) ; une clé inconnue
+## est ignorée. `already` : une émote en boucle déjà en cours à son arrivée
+## (on le voit tout de suite assis, sans transition).
+func play_emote(key: String, already := false) -> void:
+	if not Emotes.is_known(key):
+		return
+	emote_counts[key] = int(emote_counts.get(key, 0)) + 1
+	avatar.play_emote(key, already)
 
 
 ## Pseudo affiché ou masqué (mode photo, N).

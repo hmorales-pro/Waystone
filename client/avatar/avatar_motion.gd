@@ -12,6 +12,12 @@ extends RefCounted
 ## genou plié est négatif, un coude plié positif ; le tronc penché en avant
 ## est négatif (comme le regard vers le bas). "out" (z) écarte un membre du
 ## corps : Passeur le reflète à gauche.
+##
+## Émotes (jalon 8, emote_pose) : poses amples, lisibles de loin, mêlées à
+## l'allure du moment. Celles qui ne bouclent pas (saluer, montrer,
+## applaudir) ne prennent que le haut du corps (on salue en marchant) ;
+## celles en boucle (s'asseoir, regarder les étoiles) prennent tout le corps,
+## jusqu'au premier pas (emote_should_stop).
 
 enum State { IDLE, WALK, RUN, AIR, SWIM, HELM }
 
@@ -132,6 +138,56 @@ const DIG_KEYS := Vector3(0.38, 0.62, 0.72)
 const PLACE_KEYS := Vector2(0.45, 0.6)
 ## Fondu d'entrée et de sortie du geste (fraction du geste).
 const GESTURE_FADE_IN := 0.1
+
+# --- Émotes : fondu d'entrée et de sortie (s).
+const EMOTE_FADE_IN := 0.3
+const EMOTE_FADE_OUT := 0.35
+## Saluer : bras levé haut sur le côté (x : vers l'avant, y : écarté, rad),
+## qui balance (rad, fois par seconde) ; coude un peu plié qui suit ; le
+## tronc penche de l'autre côté.
+const WAVE_RAISE := Vector2(0.3, 2.45)
+const WAVE_SWING := 0.32
+const WAVE_RATE := 2.0
+const WAVE_ELBOW := 0.45
+const WAVE_ELBOW_SWING := 0.2
+const WAVE_LEAN := 0.08
+## Montrer : bras tendu dans l'axe du regard (borné : jamais dans le corps),
+## tronc tourné pour avancer l'épaule ; le bras se tend en EMOTE_FADE_IN puis
+## pique un peu vers l'avant (POINT_JAB, rad, à POINT_JAB_AT s).
+const POINT_AIM_MARGIN := 0.3
+const POINT_TWIST := 0.2
+const POINT_ELBOW := Vector2(0.3, 0.04)
+const POINT_JAB := 0.12
+const POINT_JAB_AT := 0.5
+const POINT_JAB_TIME := 0.25
+## Applaudir : bras devant, coudes pliés, mains qui se rejoignent (rotation
+## des épaules vers le centre : écartées, jointes) CLAP_RATE fois par seconde.
+const CLAP_RAISE := 1.35
+const CLAP_APART := 0.08
+const CLAP_TOGETHER := 0.52
+const CLAP_ELBOW := 1.25
+const CLAP_RATE := 2.5
+## S'asseoir en tailleur : bassin presque au sol, cuisses à plat, écartées
+## sur le côté et vers l'avant (z : à l'horizontale ; y : vers l'avant),
+## genoux pliés à plat (la jambe revient sous l'autre), mains sur les genoux.
+const TAILOR_DROP := -0.8
+const TAILOR_HIP := Vector3(0.12, 0.72, 1.45)
+const TAILOR_KNEE := 2.35
+const TAILOR_KNEE_GAP := 0.12
+const TAILOR_ARM := Vector3(0.6, 0.0, 0.22)
+const TAILOR_ELBOW := 0.8
+const TAILOR_LEAN := -0.1
+## Regarder les étoiles : allongé sur le dos (corps basculé en arrière,
+## autour du bassin), une jambe repliée, mains croisées sous la tête (bras
+## vers la tête, coudes écartés et pliés), menton un peu levé.
+const STARGAZE_DROP := -0.8
+const STARGAZE_TILT := 1.5
+const STARGAZE_ARM := Vector3(2.7, 0.0, 0.6)
+const STARGAZE_ELBOW := 2.25
+const STARGAZE_KNEE_UP := Vector2(0.8, -1.5)
+const STARGAZE_CHIN := 0.15
+## Respiration des poses en boucle (rad).
+const EMOTE_BREATH := 0.03
 
 # --- Écharpe : pans qui pendent, se soulèvent avec la vitesse et flottent.
 const SCARF_LIFT := 1.25
@@ -325,6 +381,87 @@ static func gesture_time(gesture: int) -> float:
 		WS.GESTURE_PLACE:
 			return WS.AVATAR_PLACE_TIME
 	return 0.0
+
+
+## Pose de l'émote `key` (WS.EMOTES) `t` secondes après son début, le regard
+## incliné de `look_pitch` (rad) : {pivot: rotation, …, "weight": part de
+## l'émote dans la pose finale (fondus d'entrée et de sortie)}. Seuls les
+## pivots que l'émote anime y sont ; une émote en boucle a aussi "root" et
+## "root_rot" (tout le corps). Clé inconnue : weight 0, aucun pivot.
+## Toujours fini, quels que soient `t` et `look_pitch`.
+static func emote_pose(key: String, t: float, look_pitch: float) -> Dictionary:
+	var out := {"weight": 0.0}
+	if not Emotes.is_known(key):
+		return out
+	t = maxf(t, 0.0) if is_finite(t) else 0.0
+	look_pitch = clampf(look_pitch, -PI / 2.0, PI / 2.0) if is_finite(look_pitch) else 0.0
+	var w := smoothstep(0.0, EMOTE_FADE_IN, t)
+	var duration := Emotes.duration(key)
+	if not Emotes.is_loop(key):
+		w *= 1.0 - smoothstep(duration - EMOTE_FADE_OUT, duration, t)
+	out["weight"] = w
+	var breath := sin(TAU * t / IDLE_BREATH_PERIOD)
+	match key:
+		"waystone:wave":
+			var a := TAU * WAVE_RATE * t
+			out["shoulder_r"] = Vector3(WAVE_RAISE.x, 0.0, WAVE_RAISE.y + WAVE_SWING * sin(a))
+			out["elbow_r"] = Vector3(WAVE_ELBOW + WAVE_ELBOW_SWING * sin(a + 0.8), 0.0, 0.0)
+			out["spine"] = Vector3(0.02, 0.0, WAVE_LEAN)
+			out["head"] = Vector3(0.05, 0.0, -WAVE_LEAN * 0.5)
+		"waystone:point":
+			var aim := clampf(PI / 2.0 + look_pitch, POINT_AIM_MARGIN, PI - POINT_AIM_MARGIN)
+			var jab := exp(-pow((t - POINT_JAB_AT) / POINT_JAB_TIME, 2.0)) * POINT_JAB
+			var k := smoothstep(0.0, EMOTE_FADE_IN, t)
+			out["shoulder_r"] = Vector3(aim + jab, -POINT_TWIST, 0.06)
+			out["elbow_r"] = Vector3(lerpf(POINT_ELBOW.x, POINT_ELBOW.y, k), 0.0, 0.0)
+			out["spine"] = Vector3(-0.04, POINT_TWIST, 0.0)
+		"waystone:clap":
+			var together := pow(0.5 + 0.5 * cos(TAU * CLAP_RATE * t), 2.0)
+			for side: String in ["l", "r"]:
+				out["shoulder_" + side] = Vector3(CLAP_RAISE, lerpf(CLAP_APART, CLAP_TOGETHER, together), 0.1)
+				out["elbow_" + side] = Vector3(CLAP_ELBOW, 0.0, 0.0)
+			out["spine"] = Vector3(0.04, 0.0, 0.0)
+			out["head"] = Vector3(0.1, 0.0, 0.0)
+		"waystone:sit":
+			out["root"] = Vector3(0.0, TAILOR_DROP, 0.0)
+			out["root_rot"] = Vector3.ZERO
+			out["hips"] = Vector3.ZERO
+			out["spine"] = Vector3(TAILOR_LEAN + EMOTE_BREATH * breath, 0.0, 0.0)
+			out["head"] = Vector3(0.06 - EMOTE_BREATH * 0.5 * breath, 0.0, 0.0)
+			out["hip_r"] = TAILOR_HIP
+			out["hip_l"] = TAILOR_HIP - Vector3(TAILOR_KNEE_GAP, 0.0, 0.0)
+			out["knee_r"] = Vector3(TAILOR_KNEE, 0.0, 0.0)
+			out["knee_l"] = Vector3(TAILOR_KNEE - TAILOR_KNEE_GAP, 0.0, 0.0)
+			for side: String in ["l", "r"]:
+				out["shoulder_" + side] = TAILOR_ARM + Vector3(EMOTE_BREATH * 0.5 * breath, 0.0, 0.0)
+				out["elbow_" + side] = Vector3(TAILOR_ELBOW, 0.0, 0.0)
+		"waystone:stargaze":
+			out["root"] = Vector3(0.0, STARGAZE_DROP, 0.0)
+			out["root_rot"] = Vector3(STARGAZE_TILT, 0.0, 0.0)
+			out["hips"] = Vector3.ZERO
+			out["spine"] = Vector3(EMOTE_BREATH * breath, 0.0, 0.0)
+			out["head"] = Vector3(STARGAZE_CHIN, 0.0, 0.0)
+			out["hip_r"] = Vector3(0.06, 0.0, 0.06)
+			out["knee_r"] = Vector3(-0.08, 0.0, 0.0)
+			out["hip_l"] = Vector3(STARGAZE_KNEE_UP.x, 0.0, 0.08)
+			out["knee_l"] = Vector3(STARGAZE_KNEE_UP.y, 0.0, 0.0)
+			for side: String in ["l", "r"]:
+				out["shoulder_" + side] = STARGAZE_ARM
+				out["elbow_" + side] = Vector3(STARGAZE_ELBOW, 0.0, 0.0)
+	return out
+
+
+## Vrai si une émote en boucle doit s'arrêter : le personnage se déplace
+## (vitesse horizontale `speed` au-dessus du seuil de marche, ou verticale
+## `vertical_speed` d'un saut ou d'une chute), quitte le sol, est dans l'eau
+## ou prend la barre. Chaque machine en décide d'après ce qu'elle voit, sans
+## message « fin d'émote ».
+static func emote_should_stop(speed: float, vertical_speed: float, on_ground: bool, in_water: bool,
+		at_helm: bool) -> bool:
+	if not is_finite(speed) or not is_finite(vertical_speed):
+		return true
+	return speed >= WS.AVATAR_WALK_MIN_SPEED or absf(vertical_speed) > WS.AVATAR_RISE_MIN_SPEED \
+		or not on_ground or in_water or at_helm
 
 
 ## Angle visé d'un segment de pan d'écharpe (rotation x, z relative au

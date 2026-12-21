@@ -1,6 +1,7 @@
 extends Control
 ## Menu principal : Solo, Héberger, Rejoindre ; règles d'un nouveau monde
-## (Balade ou Voyage, choisies à la création, puis fixes).
+## (Balade ou Voyage, choisies à la création, puis fixes) ; « Mon Passeur… »
+## (jalon 8) : l'apparence de son Passeur, gardée dans le profil local.
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Opacité des cartes de règles quand le monde existe (choix désactivé).
@@ -21,6 +22,8 @@ const CARD_RADIUS := 6
 @onready var balade_choice: CheckBox = %BaladeChoice
 @onready var voyage_choice: CheckBox = %VoyageChoice
 
+## « Mon Passeur » (AppearancePanel), par-dessus le menu.
+var appearance_panel: AppearancePanel
 var _connecting := false
 ## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
 ## par un monde existant, dont le choix montre alors les règles).
@@ -59,12 +62,28 @@ func _ready() -> void:
 	%HostButton.pressed.connect(_on_host)
 	%JoinButton.pressed.connect(_on_join)
 	%QuitButton.pressed.connect(func() -> void: get_tree().quit())
+	appearance_panel = AppearancePanel.new()
+	appearance_panel.name = "AppearancePanel"
+	add_child(appearance_panel)
+	%PasseurButton.pressed.connect(open_appearance)
+	appearance_panel.closed.connect(func(validated: bool) -> void:
+		if validated:
+			status_label.text = "Ton Passeur est prêt : on le verra ainsi dans tous les mondes.")
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	_refresh_status()
 	if not Session.last_error.is_empty():
 		status_label.text = Session.last_error
 		Session.last_error = ""
+
+
+## « Mon Passeur… » : le panneau s'ouvre sur l'apparence du profil (ou
+## l'allure du pseudo saisi, s'il n'y en a pas encore).
+func open_appearance() -> void:
+	var typed := Nickname.normalize(nickname_edit.text)
+	var nick := typed if not typed.is_empty() else Session.get_nickname()
+	var a := Session.get_appearance() if Session.has_appearance() else Appearance.from_nickname(nick)
+	appearance_panel.open(a, nick)
 
 
 func _world_name() -> String:

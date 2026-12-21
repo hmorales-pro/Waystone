@@ -16,6 +16,8 @@ extends Node
 ##   vitesse horizontale acceptée d'un joueur à pied est bridée.
 ## - Tient le carnet de route de chaque joueur (JournalKeeper, jalon 8) :
 ##   chaque action acceptée y est notée, puis envoyée au joueur.
+## - Vérifie l'apparence de chaque joueur (Appearance.sanitize, jamais
+##   sauvegardée) et relaie les émotes acceptées (jalon 8).
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -25,6 +27,8 @@ signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String
 signal craft_action(peer_id: int, key: String, refusal: String)
 ## Émis quand le geste d'une action acceptée est diffusé (tests).
 signal gesture_relayed(peer_id: int, gesture: int)
+## Émis quand une émote acceptée est relayée aux autres joueurs (tests).
+signal emote_relayed(peer_id: int, key: String)
 
 ## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
 ## Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -150,9 +154,10 @@ func request_hello() -> void:
 
 
 ## 2. Le client demande à entrer : {protocol, worldgen_version, nickname,
-## proof}. `proof`
-## (PlayerToken.proof) prouve qu'il est le propriétaire de ce pseudo sur ce
-## monde. Le joueur local du serveur (peer 1) passe par le même chemin.
+## proof, appearance}. `proof` (PlayerToken.proof) prouve qu'il est le
+## propriétaire de ce pseudo sur ce monde ; `appearance` (protocole 16) vient
+## de son profil, elle est rendue valide (jamais refusée). Le joueur local du
+## serveur (peer 1) passe par le même chemin.
 @rpc("any_peer", "call_local", "reliable")
 func request_join(data: Dictionary) -> void:
 	var peer_id := _sender()
@@ -172,7 +177,7 @@ func request_join(data: Dictionary) -> void:
 				if multiplayer.multiplayer_peer != null and multiplayer.get_peers().has(peer_id):
 					multiplayer.multiplayer_peer.disconnect_peer(peer_id))
 		return
-	_add_player(peer_id, proof, Nickname.normalize(nickname))
+	_add_player(peer_id, proof, Nickname.normalize(nickname), data.get("appearance"))
 
 
 ## Renvoie "" si le joueur peut entrer, sinon la raison (affichée au joueur).
@@ -226,8 +231,12 @@ func _remove_player(peer_id: int) -> bool:
 	return true
 
 
-func _add_player(peer_id: int, proof: String, nickname: String) -> void:
+## Le joueur qui entre, prêt (sauvegarde reprise, apparence `appearance`
+## rendue valide ; une ancienne connexion du même pseudo est remplacée),
+## sans encore l'ajouter à la partie ni lui envoyer le monde.
+func new_player(peer_id: int, proof: String, nickname: String, appearance: Variant) -> ServerPlayer:
 	var p := ServerPlayer.new(peer_id, nickname, proof)
+	p.set_appearance(appearance)
 	_take_over_key(p.key)
 	var data := save.load_player(p.key)
 	if data.is_empty() and peer_id == WS.SERVER_PEER_ID:
@@ -244,10 +253,12 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
 	p.start_tracking(Time.get_ticks_msec())
-	var roster: Array = []
-	for id: int in players:
-		var other: ServerPlayer = players[id]
-		roster.append({"id": id, "nickname": other.nickname, "state": other.network_state()})
+	return p
+
+
+func _add_player(peer_id: int, proof: String, nickname: String, appearance: Variant) -> void:
+	var p := new_player(peer_id, proof, nickname, appearance)
+	var roster := roster_for(peer_id)
 	players[peer_id] = p
 	# Carnet : reprise d'un joueur d'avant le carnet, jour de voyage (avant
 	# world_info, qui envoie le carnet).
@@ -257,7 +268,17 @@ func _add_player(peer_id: int, proof: String, nickname: String) -> void:
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
 	for id: int in players:
 		if id != peer_id:
-			game.receive_player_joined.rpc_id(id, peer_id, p.nickname, p.network_state())
+			game.receive_player_joined.rpc_id(id, p.network_entry())
+
+
+## Les autres joueurs, tels que les voit `peer_id` qui arrive (entrées
+## ServerPlayer.network_entry : apparence, émote en boucle en cours…).
+func roster_for(peer_id: int) -> Array:
+	var roster: Array = []
+	for id: int in players:
+		if id != peer_id:
+			roster.append((players[id] as ServerPlayer).network_entry())
+	return roster
 
 
 ## Ce que reçoit un joueur qui arrive (receive_world_info) : de quoi générer
@@ -293,6 +314,9 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Point d'arrivée du monde (protocole 15) : « vu pour la première
 		# fois à 610 m du point d'arrivée » dans le carnet à l'écran.
 		"arrival": spawn_point,
+		# Son apparence vérifiée (protocole 16) : son ombre, ses bras et sa
+		# troisième personne montrent la même que les autres voient.
+		"appearance": p.appearance,
 	}
 
 
@@ -323,11 +347,20 @@ func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
 ## le radeau (elle l'est toujours quand le radeau avance).
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func report_position(pos: Vector3, yaw: float, pitch: float, raft_id: int, raft_local: Vector3) -> void:
-	_update_position(_sender(), pos)
-	var p := get_player(_sender())
+	handle_report_position(_sender(), pos, yaw, pitch, raft_id, raft_local)
+
+
+func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float, raft_id: int,
+		raft_local: Vector3) -> void:
+	_update_position(peer_id, pos)
+	var p := get_player(peer_id)
 	if p != null:
 		p.set_look(yaw, pitch)
 		p.set_raft_position(raft_id if raft_position_valid(p, raft_id, raft_local) else 0, raft_local)
+		# Émote en boucle : finie au premier déplacement (les arrivants ne le
+		# voient plus assis ; les autres l'ont déjà vu se lever).
+		if p.emote != "" and p.emote_moved():
+			p.clear_emote()
 
 
 ## Vrai si le joueur `p` peut être sur le pont du radeau `raft_id`, à
@@ -495,6 +528,7 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 		game.receive_drive_status.rpc_id(previous_driver, 0)
 		_raft_refusal(previous_driver, "%s a repris la barre de son radeau" % p.nickname)
 	game.receive_drive_status.rpc_id(peer_id, raft_id)
+	p.clear_emote()
 	journal_keeper.gesture(p, Journal.TAKE_HELM)
 	return ""
 
@@ -721,6 +755,36 @@ func _broadcast_gesture(peer_id: int, gesture: int) -> void:
 	gesture_relayed.emit(peer_id, gesture)
 
 
+## Émote du joueur (jalon 8, protocole 16), par sa clé texte (WS.EMOTES).
+## Il l'a déjà jouée chez lui ; on la relaie aux autres seulement si elle est
+## valide : clé connue, au plus une par WS.EMOTE_MIN_INTERVAL (personne
+## n'inonde le serveur), pas d'émote en boucle à la barre.
+@rpc("any_peer", "call_local", "reliable")
+func request_emote(key: String) -> void:
+	handle_emote(_sender(), key)
+
+
+## Renvoie "" si l'émote est relayée, sinon la raison du refus (seul le refus
+## à la barre est expliqué au joueur : son écran l'a déjà refusée).
+func handle_emote(peer_id: int, key: Variant) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var now := Time.get_ticks_msec()
+	var since := INF if p.last_emote_ms < 0 else (now - p.last_emote_ms) / 1000.0
+	var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null
+	var refusal := Emotes.refusal(key, since, at_helm, WS.EMOTE_MIN_INTERVAL - WS.EMOTE_INTERVAL_TOLERANCE)
+	if refusal == Emotes.REFUSAL_HELM and game != null:
+		game.receive_message.rpc_id(peer_id, "%s : %s." % [Emotes.name_of(key), refusal])
+	if not refusal.is_empty():
+		return refusal
+	p.start_emote(key, now)
+	for id in gesture_recipients(peer_id):
+		game.receive_player_emote.rpc_id(id, peer_id, key)
+	emote_relayed.emit(peer_id, key)
+	return ""
+
+
 ## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
 ## préférence d'affichage : on la rend valide et on la garde pour la
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
@@ -766,6 +830,7 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
 	if refusal.is_empty():
 		_send_inventory(p)
+		p.clear_emote()
 		journal_keeper.crafted(p, r)
 	elif p != null:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
@@ -826,6 +891,7 @@ func handle_go_home(peer_id: int) -> String:
 		game.receive_drive_status.rpc_id(peer_id, 0)
 	p.position = target
 	p.start_tracking(Time.get_ticks_msec())
+	p.clear_emote()
 	game.receive_teleport.rpc_id(peer_id, target)
 	journal_keeper.gesture(p, Journal.GO_HOME)
 	return ""
@@ -902,6 +968,7 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 				refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
 		_set_block(pos, Blocks.AIR)
+		p.clear_emote()
 		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
 		if totem_base != null:
 			_remove_base(totem_base)
@@ -946,6 +1013,7 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			p.inventory.remove(block_id)
 			_set_block(pos, block_id)
 			_send_inventory(p)
+		p.clear_emote()
 		_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
 		journal_keeper.block_placed(p, block_id)
 		if block_id == Blocks.TOTEM:

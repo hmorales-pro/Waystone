@@ -4,7 +4,9 @@ extends Node
 ## infos du monde, l'inventaire, les changements de blocs, la position des
 ## autres joueurs et l'heure du monde (ciel, lumières des blocs), et une copie
 ## de son carnet de route (jalon 8 : pistes, notifications « Carnet : … ✎ »,
-## et le carnet à l'écran, touche J, remis à jour à l'ouverture).
+## et le carnet à l'écran, touche J, remis à jour à l'ouverture). Jalon 8
+## aussi : l'apparence de chaque Passeur (vérifiée par le serveur) et les
+## émotes des autres joueurs (receive_player_emote).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -95,6 +97,9 @@ func receive_hello(info: Dictionary) -> void:
 		"worldgen_version": WS.WORLDGEN_VERSION,
 		"nickname": Session.get_nickname(),
 		"proof": proof,
+		# Mon Passeur (protocole 16) : l'apparence du profil local, vérifiée
+		# par le serveur (Appearance.sanitize), qui la renvoie dans world_info.
+		"appearance": Session.get_appearance(),
 	})
 
 
@@ -138,13 +143,16 @@ func receive_world_info(info: Dictionary) -> void:
 	var received_arrival: Variant = info.get("arrival")
 	arrival = received_arrival if received_arrival is Vector3 and (received_arrival as Vector3).is_finite() \
 		else world.shape.find_spawn_point()
-	_spawn_local_player(info["spawn"])
+	# Son apparence telle que le serveur l'a vérifiée (les autres voient la
+	# même) ; vérifiée ici aussi : rien de reçu n'est affiché sans contrôle.
+	_spawn_local_player(info["spawn"], Appearance.sanitize(info.get("appearance"), Session.get_nickname()))
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
 	if look.size() == 2:
 		local_player.rotation.y = float(look[0])
-	for entry: Dictionary in info.get("players", []):
-		_add_remote_player(int(entry["id"]), str(entry["nickname"]), entry["state"])
+	for entry: Variant in info.get("players", []):
+		if entry is Dictionary:
+			_add_remote_player(entry)
 	for entry: Dictionary in info.get("rafts", []):
 		receive_raft_placed(entry["state"], str(entry["owner_name"]))
 	for entry: Dictionary in info.get("bases", []):
@@ -186,10 +194,14 @@ func receive_join_refused(reason: String) -> void:
 	quit_to_menu()
 
 
+## Un joueur entre dans la partie : `entry` a la forme d'une entrée de
+## world_info["players"] ({id, nickname, state, appearance, emote} :
+## ServerPlayer.network_entry).
 @rpc("authority", "call_local", "reliable")
-func receive_player_joined(peer_id: int, nickname: String, state: Array) -> void:
-	_add_remote_player(peer_id, nickname, state)
-	hud.notify("%s a rejoint la partie." % nickname)
+func receive_player_joined(entry: Dictionary) -> void:
+	var rp := _add_remote_player(entry)
+	if rp != null:
+		hud.notify("%s a rejoint la partie." % rp.nickname)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -210,6 +222,15 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
 		rp.play_gesture(gesture)
+
+
+## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
+## après vérification. Une clé inconnue est ignorée (RemotePlayer.play_emote).
+@rpc("authority", "call_local", "reliable")
+func receive_player_emote(peer_id: int, key: String) -> void:
+	var rp: RemotePlayer = remote_players.get(peer_id)
+	if rp != null:
+		rp.play_emote(key)
 
 
 ## Position, regard et bloc tenu de tous les joueurs (le sien est ignoré).
@@ -348,16 +369,29 @@ func receive_message(text: String) -> void:
 	hud.notify(text)
 
 
-func _add_remote_player(peer_id: int, nickname: String, state: Array) -> void:
-	if peer_id == multiplayer.get_unique_id() or remote_players.has(peer_id):
-		return
+## Le seul chemin d'arrivée d'un autre joueur (liste de world_info, ou
+## receive_player_joined) : `entry` = {id, nickname, state, appearance,
+## emote}. Son apparence est rendue valide (allure de son pseudo pour ce qui
+## est inconnu) ; une émote en boucle en cours (assis…) est montrée tout de
+## suite. Revient son RemotePlayer, ou null (soi-même, déjà là, mal formée).
+func _add_remote_player(entry: Dictionary) -> RemotePlayer:
+	var peer_id := int(entry.get("id", 0)) if entry.get("id") is int else 0
+	var state: Variant = entry.get("state")
+	if peer_id == 0 or peer_id == multiplayer.get_unique_id() or remote_players.has(peer_id) \
+			or not state is Array:
+		return null
+	var nickname := str(entry.get("nickname", ""))
 	var rp := RemotePlayer.new()
-	rp.setup(peer_id, nickname, world, rafts)
+	rp.setup(peer_id, nickname, world, rafts, entry.get("appearance"))
 	players.add_child(rp)
 	rp.set_state(state)
+	var emote: Variant = entry.get("emote")
+	if emote is String and Emotes.is_loop(emote):
+		rp.play_emote(emote, true)
 	if local_player != null:
 		rp.set_label_shown(local_player.camera_rig.names_shown)
 	remote_players[peer_id] = rp
+	return rp
 
 
 ## Mode photo, N : pseudos des autres joueurs affichés ou masqués.
@@ -415,9 +449,10 @@ func _setup_midpoly() -> void:
 
 # --- Joueur local -----------------------------------------------------------------
 
-func _spawn_local_player(at: Vector3) -> void:
+func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player = PlayerScene.instantiate()
 	local_player.name = str(multiplayer.get_unique_id())
+	local_player.appearance = appearance
 	local_player.world = world
 	local_player.server = server
 	local_player.rafts = rafts

@@ -7,8 +7,10 @@ extends Node3D
 ## Le propriétaire (RemotePlayer pour les autres, Player pour son ombre) lui
 ## donne chaque image ce qu'il sait du mouvement (update_motion) : vitesse, au
 ## sol, dans l'eau, à la barre, regard. Tout le reste se déduit ici, sur
-## chaque machine. Seuls l'objet tenu (set_held) et les gestes acceptés par le
-## serveur (play_gesture) viennent du réseau.
+## chaque machine. Seuls l'objet tenu (set_held), les gestes acceptés par le
+## serveur (play_gesture) et les émotes (play_emote, jalon 8) viennent du
+## réseau. Une émote en boucle (assis…) s'arrête d'elle-même au premier pas
+## (AvatarMotion.emote_should_stop), sur chaque machine.
 ##
 ## Le propriétaire tourne avec le regard ; le corps (ce nœud) traîne derrière
 ## (AvatarMotion.follow_look) et la tête prend l'écart.
@@ -77,6 +79,19 @@ var _phase := 0.0
 var _time := 0.0
 var _gesture := 0
 var _gesture_t := 1.0
+## Émotes (jalon 8) : en boucle (tout le corps) et ponctuelle (haut du corps,
+## par-dessus : on salue assis), temps écoulé de chacune ; l'émote en boucle
+## qui s'arrête s'efface (fondu de sortie, _loop_fade de 1 à 0).
+var _loop_emote := ""
+var _loop_t := 0.0
+var _loop_fade := 1.0
+var _loop_stopping := false
+var _shot_emote := ""
+var _shot_t := 0.0
+## Part de l'émote ponctuelle dans la pose de cette image (bras levés de la
+## rame à la barre : _hold_oar).
+var _shot_weight := 0.0
+var _shot_both_arms := false
 ## Pans de l'écharpe : pivots, pan et segment de chacun, angle et vitesse.
 var _scarf_pivots: Array[Node3D] = []
 var _scarf_chain := PackedInt32Array()
@@ -238,14 +253,52 @@ func set_held(id: int) -> void:
 		_held.cast_shadow = _shadow
 
 
-## Geste `gesture` (WS.GESTURES), joué sur le bras droit.
+## Geste `gesture` (WS.GESTURES), joué sur le bras droit. Il met fin à une
+## émote en boucle (on se lève pour creuser).
 func play_gesture(gesture: int) -> void:
 	if AvatarMotion.gesture_time(gesture) <= 0.0:
 		return
+	stop_emote()
 	if gesture == _gesture and _gesture_t < GESTURE_RESTART:
 		return
 	_gesture = gesture
 	_gesture_t = 0.0
+
+
+## Émote `key` (WS.EMOTES) ; une clé inconnue est ignorée. Une émote en
+## boucle remplace celle en cours ; une émote ponctuelle se joue par-dessus.
+## `already` : en boucle déjà en cours (un joueur qui arrive voit l'autre
+## assis tout de suite, sans fondu).
+func play_emote(key: String, already := false) -> void:
+	if not Emotes.is_known(key):
+		return
+	if Emotes.is_loop(key):
+		_loop_emote = key
+		_loop_t = AvatarMotion.EMOTE_FADE_IN if already else 0.0
+		_loop_fade = 1.0
+		_loop_stopping = false
+	else:
+		_shot_emote = key
+		_shot_t = 0.0
+
+
+## Arrête l'émote en boucle en cours (fondu de sortie) ; rien sinon.
+func stop_emote() -> void:
+	if _loop_emote != "":
+		_loop_stopping = true
+
+
+## Émote en boucle en cours ("" : aucune, ou elle s'arrête).
+func current_loop_emote() -> String:
+	return _loop_emote if not _loop_stopping else ""
+
+
+## Émote en cours : la ponctuelle si elle se joue, sinon celle en boucle
+## ("" : aucune).
+func current_emote() -> String:
+	if _shot_emote != "":
+		return _shot_emote
+	return current_loop_emote()
 
 
 ## Geste en cours (0 : aucun).
@@ -327,12 +380,19 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_body_yaw = look_yaw
 		_body_yaw_set = true
 	var old_body := _body_yaw
+	if _loop_emote != "" and not _loop_stopping and AvatarMotion.emote_should_stop(flat_speed, velocity.y,
+			on_ground, in_water, at_helm):
+		stop_emote()
 	if at_helm:
 		_body_yaw = float(m.get("helm_yaw", look_yaw))
 		_catching = false
+	elif _loop_emote != "" and not _loop_stopping:
+		# Assis, allongé : le corps ne tourne pas, la tête suit le regard.
+		_catching = false
 	else:
-		var f := AvatarMotion.follow_look(_body_yaw, look_yaw, flat_speed >= WS.AVATAR_WALK_STOP_SPEED, _catching,
-			delta, HEAD_YAW_MAX)
+		# Une émote ponctuelle (montrer…) se fait face au regard.
+		var f := AvatarMotion.follow_look(_body_yaw, look_yaw, flat_speed >= WS.AVATAR_WALK_STOP_SPEED
+			or _shot_emote != "", _catching, delta, HEAD_YAW_MAX)
 		_body_yaw = f.x
 		_catching = f.y > 0.5
 	var turn_speed := absf(angle_difference(old_body, _body_yaw)) / delta if delta > 0.0 and not at_helm else 0.0
@@ -371,9 +431,13 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	var pose := _pose
 	var helm: float = _weights[AvatarMotion.State.HELM] / total
 	var pitch: float = m.get("look_pitch", 0.0)
+	var lying := _apply_emotes(pose, delta, pitch)
 	_apply_gesture(pose, delta, pitch, helm)
-	pose["spine"].x += pitch * LOOK_SPINE_SHARE
-	pose["head"] += Vector3(pitch * (1.0 - LOOK_SPINE_SHARE), clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX), 0.0)
+	# Le regard incline le tronc et la tête (moins quand on est assis ou
+	# allongé : la pose de l'émote garde le dessus).
+	var look := pitch * (1.0 - lying)
+	pose["spine"].x += look * LOOK_SPINE_SHARE
+	pose["head"] += Vector3(look * (1.0 - LOOK_SPINE_SHARE), clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX), 0.0)
 	_body.position = Vector3(0.0, PasseurMesh.HIPS_HEIGHT, 0.0) + pose["root"]
 	_body.rotation = pose["root_rot"]
 	for joint: String in AvatarMotion.JOINTS:
@@ -382,6 +446,44 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_update_scarf(delta, local, pose)
 	_hold_oar(helm, turn)
 	_held.visible = held != Blocks.AIR and helm < OAR_SHOW_WEIGHT
+
+
+## Mêle les émotes en cours à la pose : celle en boucle (tout le corps), puis
+## la ponctuelle (ses pivots seulement). Revient la part de l'émote en
+## boucle (0 à 1).
+func _apply_emotes(pose: Dictionary, delta: float, look_pitch: float) -> float:
+	var loop_weight := 0.0
+	if _loop_emote != "":
+		_loop_t += delta
+		if _loop_stopping:
+			_loop_fade = maxf(_loop_fade - delta / AvatarMotion.EMOTE_FADE_OUT, 0.0) \
+				if delta > 0.0 else _loop_fade
+		var e := AvatarMotion.emote_pose(_loop_emote, _loop_t, look_pitch)
+		loop_weight = float(e["weight"]) * _loop_fade
+		_blend_emote(pose, e, loop_weight)
+		if _loop_stopping and _loop_fade <= 0.0:
+			_loop_emote = ""
+			_loop_stopping = false
+	_shot_weight = 0.0
+	_shot_both_arms = false
+	if _shot_emote != "":
+		_shot_t += delta
+		if _shot_t >= Emotes.duration(_shot_emote):
+			_shot_emote = ""
+		else:
+			var e := AvatarMotion.emote_pose(_shot_emote, _shot_t, look_pitch)
+			_shot_weight = float(e["weight"])
+			_shot_both_arms = e.has("shoulder_l")
+			_blend_emote(pose, e, _shot_weight)
+	return loop_weight
+
+
+static func _blend_emote(pose: Dictionary, e: Dictionary, w: float) -> void:
+	if w <= 0.0:
+		return
+	for joint: String in e:
+		if joint != "weight" and pose.has(joint):
+			pose[joint] = (pose[joint] as Vector3).lerp(e[joint], w)
 
 
 func _apply_gesture(pose: Dictionary, delta: float, look_pitch: float, helm: float) -> void:
@@ -413,7 +515,9 @@ func _hold_oar(helm: float, turn: float) -> void:
 	for side: String in ["r", "l"]:
 		var shoulder := spine * (_pivots["shoulder_" + side] as Node3D).position
 		var along := grip_along(rest, u, OAR_HAND_R if side == "r" else OAR_HAND_L, shoulder, reach)
-		_reach(side, rest + u * along, ELBOW_POLE_R if side == "r" else ELBOW_POLE_L, spine, helm)
+		# Une émote permise à la barre (saluer…) lève la main de la rame.
+		var free := _shot_weight if side == "r" or _shot_both_arms else 0.0
+		_reach(side, rest + u * along, ELBOW_POLE_R if side == "r" else ELBOW_POLE_L, spine, helm * (1.0 - free))
 
 
 ## Où la main tient le manche (distance à l'appui `rest`, le long de `u`) :

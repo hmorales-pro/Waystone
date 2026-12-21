@@ -97,6 +97,8 @@ func _run() -> void:
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("bras en vue subjective : poses, bras qui atteint la main, triangles par carrure", _test_fp_arms_pose)
+	_test("Mon Passeur : noms des choix, nettoyage, tirage contrasté", _test_appearance_choices)
+	_test("émotes : clés, refus, poses finies, arrêt, roue, état du serveur", _test_emotes)
 	_test("carnet : noté une fois, inconnues gardées, plafond, réseau", _test_journal)
 	_test("carnet : contrée d'une position (îlots, large, cimes, côte)", _test_region_of)
 	_test("carnet : découvert d'abord par… (le premier seulement)", _test_discoveries)
@@ -116,6 +118,7 @@ func _run() -> void:
 	await _test_async("partie solo : accueil des joueurs (pseudo, jeton, version)", _test_solo_join_rules)
 	await _test_async("partie solo : affichage des autres joueurs", _test_solo_remote_players)
 	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
+	await _test_async("Mon Passeur et émotes en partie : profil, serveur, arrivants, relais, vue", _test_solo_passeur_emotes)
 	await _test_async("le Passeur : tenu au radeau qui avance, vitesse à 10 Hz, corps qui traîne", _test_solo_avatar_motion)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
 	await _test_async("caméras en partie : V, mur, visée en troisième personne, bras, mode photo", _test_solo_cameras)
@@ -1318,6 +1321,154 @@ func _test_avatar_network_rules() -> void:
 	passenger.set_raft_position(0, on_deck)
 	check(passenger.network_state()[5] == 0 and passenger.network_state()[6] == Vector3.ZERO, "effacée")
 	server.free()
+
+
+## Mon Passeur : chaque choix a un nom, le nettoyage ne laisse passer que des
+## choix connus (quelle que soit la forme reçue), le tirage « Au hasard » reste
+## contrasté.
+func _test_appearance_choices() -> void:
+	var named := true
+	for key: String in WS.AVATAR_KEYS:
+		check(Appearance.choices_of(key).size() >= 3, "des choix pour « %s »" % key)
+		for choice: String in Appearance.choices_of(key):
+			var n := Appearance.name_of(choice)
+			named = named and WS.AVATAR_CHOICE_NAMES.has(choice) and not n.is_empty() and n != choice
+	check(named, "chaque choix a un nom à l'écran")
+	var nick := "Léa"
+	var base := Appearance.from_nickname(nick)
+	var valid := {"build": "waystone:robuste", "haircut": "waystone:queue", "skin": Appearance.choices_of("skin")[5],
+		"hair": Appearance.choices_of("hair")[2], "coat": "waystone:prune", "scarf": "waystone:paille",
+		"trousers": "waystone:marine"}
+	var all_known := true
+	for key: String in valid:
+		all_known = all_known and Appearance.choices_of(key).has(valid[key])
+	check(all_known, "apparence d'essai faite de choix connus")
+	check(Appearance.sanitize(valid, nick) == valid, "apparence valide : identique")
+	var off := valid.duplicate()
+	off["coat"] = "waystone:fluo"
+	off["skin"] = "waystone:prune" # une couleur de vêtement, pas une peau
+	off["build"] = 2
+	off["scarf"] = ["waystone:paille"]
+	off["chapeau"] = "waystone:haut-de-forme"
+	var s := Appearance.sanitize(off, nick)
+	check(s.keys() == WS.AVATAR_KEYS, "clé inconnue retirée, clés dans l'ordre")
+	check(s["coat"] == base["coat"] and s["skin"] == base["skin"] and s["build"] == base["build"]
+		and s["scarf"] == base["scarf"], "hors palette ou mauvais type : allure du pseudo")
+	check(s["haircut"] == valid["haircut"] and s["trousers"] == valid["trousers"], "le reste est gardé")
+	var forms_ok := true
+	for bad: Variant in [null, 7, "waystone:prune", [valid], PackedByteArray([1, 2]), Vector3.ONE]:
+		forms_ok = forms_ok and Appearance.sanitize(bad, nick) == base
+	check(forms_ok, "pas un dictionnaire : allure du pseudo")
+	var giant := {}
+	for i in 20000:
+		giant["clé%d" % i] = "waystone:prune"
+	giant["coat"] = "waystone:prune"
+	var g := Appearance.sanitize(giant, nick)
+	check(g.size() == WS.AVATAR_KEYS.size() and g["coat"] == "waystone:prune", "dictionnaire géant : seules les clés connues")
+	# Au hasard : toujours valide, écharpe toujours visible sur le manteau.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8
+	var random_ok := true
+	var coats := {}
+	for i in 300:
+		var r := Appearance.random_contrasted(rng)
+		random_ok = random_ok and Appearance.sanitize(r, "x" + str(i)) == r and Appearance.scarf_visible(r) \
+			and r["trousers"] != r["coat"] and r["trousers"] != r["scarf"]
+		coats[r["coat"]] = true
+	check(random_ok, "au hasard : valide, contrasté (300 tirages)")
+	check(coats.size() >= 8, "au hasard : des manteaux variés (%d)" % coats.size())
+	var dull := valid.duplicate()
+	dull["coat"] = "waystone:marine"
+	dull["scarf"] = "waystone:ciel"
+	check(not Appearance.scarf_visible(dull) and Appearance.scarf_visible(valid), "écharpe peu visible repérée")
+
+
+## Émotes (G) : clés texte, refus (inconnue, trop rapprochée, en boucle à la
+## barre), poses finies sur toute leur durée, arrêt d'une émote en boucle,
+## roue (secteurs), état gardé par le serveur.
+func _test_emotes() -> void:
+	check(WS.PROTOCOL_VERSION >= 16, "version du protocole : au moins 16 (Mon Passeur, émotes)")
+	var keys := Emotes.keys()
+	check(keys.size() == 5, "cinq émotes (%d)" % keys.size())
+	var keys_ok := true
+	for key: String in keys:
+		keys_ok = keys_ok and key.begins_with("waystone:") and not Emotes.name_of(key).is_empty() \
+			and (Emotes.is_loop(key) or Emotes.duration(key) > 0.0)
+	check(keys_ok, "clés « waystone:… », nommées, durée connue")
+	check(Emotes.is_loop("waystone:sit") and Emotes.is_loop("waystone:stargaze") and not Emotes.is_loop("waystone:wave"),
+		"s'asseoir et regarder les étoiles : en boucle")
+	for bad: Variant in ["waystone:inexistante", "", 3, null, ["waystone:wave"]]:
+		check(Emotes.refusal(bad, INF, false, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_UNKNOWN,
+			"émote inconnue refusée (%s)" % [bad])
+	check(Emotes.refusal("waystone:wave", INF, false, WS.EMOTE_MIN_INTERVAL) == "", "première émote acceptée")
+	check(Emotes.refusal("waystone:wave", WS.EMOTE_MIN_INTERVAL * 0.5, false, WS.EMOTE_MIN_INTERVAL)
+		== Emotes.REFUSAL_TOO_SOON, "deux émotes trop rapprochées : refusée")
+	check(Emotes.refusal("waystone:wave", NAN, false, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_TOO_SOON,
+		"intervalle non fini : refusée")
+	check(Emotes.refusal("waystone:wave", WS.EMOTE_MIN_INTERVAL, false, WS.EMOTE_MIN_INTERVAL) == "",
+		"après l'intervalle : acceptée")
+	check(Emotes.refusal("waystone:sit", INF, true, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_HELM
+		and Emotes.refusal("waystone:stargaze", INF, true, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_HELM,
+		"émote en boucle à la barre : refusée")
+	check(Emotes.refusal("waystone:wave", INF, true, WS.EMOTE_MIN_INTERVAL) == "", "saluer à la barre : permis")
+	# Poses : finies (aucun NaN), poids entre 0 et 1, bien jouées au milieu.
+	var finite := true
+	var weights_ok := true
+	var full := true
+	for key: String in keys:
+		var length := 6.0 if Emotes.is_loop(key) else Emotes.duration(key)
+		for pitch: float in [-1.4, 0.0, 1.4, NAN]:
+			for i in 121:
+				var t := length * float(i) / 120.0
+				var pose := AvatarMotion.emote_pose(key, t, pitch)
+				var w: float = pose["weight"]
+				weights_ok = weights_ok and w >= 0.0 and w <= 1.0
+				for joint: String in pose:
+					var v: Variant = pose[joint]
+					finite = finite and ((v is float and is_finite(v)) or (v is Vector3 and (v as Vector3).is_finite()))
+		full = full and float(AvatarMotion.emote_pose(key, length * 0.5, 0.0)["weight"]) > 0.9
+		finite = finite and float(AvatarMotion.emote_pose(key, NAN, NAN)["weight"]) >= 0.0
+	check(finite, "poses des émotes : aucune valeur non finie")
+	check(weights_ok and full, "poids entre 0 et 1, pleine au milieu de l'émote")
+	check(AvatarMotion.emote_pose("waystone:inexistante", 1.0, 0.0) == {"weight": 0.0}, "émote inconnue : aucune pose")
+	check(AvatarMotion.emote_pose("waystone:wave", Emotes.duration("waystone:wave") + 0.5, 0.0)["weight"] == 0.0,
+		"émote finie : plus de pose")
+	# Arrêt d'une émote en boucle : un pas, un saut, l'eau, la barre.
+	check(not AvatarMotion.emote_should_stop(0.0, 0.0, true, false, false), "immobile au sol : elle continue")
+	check(AvatarMotion.emote_should_stop(WS.AVATAR_WALK_MIN_SPEED + 0.1, 0.0, true, false, false), "un pas : arrêtée")
+	check(AvatarMotion.emote_should_stop(0.0, WS.AVATAR_RISE_MIN_SPEED + 1.0, true, false, false), "un saut : arrêtée")
+	check(AvatarMotion.emote_should_stop(0.0, 0.0, false, false, false), "en l'air : arrêtée")
+	check(AvatarMotion.emote_should_stop(0.0, 0.0, true, true, false), "dans l'eau : arrêtée")
+	check(AvatarMotion.emote_should_stop(0.0, 0.0, true, false, true), "à la barre : arrêtée")
+	check(AvatarMotion.emote_should_stop(NAN, 0.0, true, false, false), "vitesse non finie : arrêtée")
+	# Roue : centre = annuler, en haut la première, dans le sens des aiguilles.
+	check(EmoteWheel.part_at(Vector2(3, 2), 5, EmoteWheel.INNER) == -1, "roue : centre, rien")
+	check(EmoteWheel.part_at(Vector2(0, -100), 5, EmoteWheel.INNER) == 0, "roue : en haut, la première")
+	check(EmoteWheel.part_at(Vector2(100, -30), 5, EmoteWheel.INNER) == 1, "roue : à droite, la deuxième")
+	check(EmoteWheel.part_at(Vector2(-100, -30), 5, EmoteWheel.INNER) == 4, "roue : à gauche, la dernière")
+	check(EmoteWheel.part_at(Vector2(NAN, 50), 5, EmoteWheel.INNER) == -1, "roue : curseur non fini, rien")
+	check(EmoteWheel.key_at(0) == keys[0] and EmoteWheel.key_at(5) == "" and EmoteWheel.key_at(-1) == "",
+		"roue : clé de chaque part")
+	# Serveur : émote en boucle retenue, effacée après un déplacement ;
+	# l'apparence n'est jamais sauvegardée.
+	var sp := ServerPlayer.new(5, "Essai", "")
+	sp.position = Vector3(10, 20, 30)
+	sp.set_appearance({"coat": "waystone:prune", "chapeau": 1})
+	check(sp.appearance["coat"] == "waystone:prune" and sp.appearance.size() == WS.AVATAR_KEYS.size(),
+		"apparence du joueur nettoyée")
+	check(not sp.to_dict().has("appearance") and not sp.to_dict().has("emote"), "apparence et émote jamais sauvegardées")
+	sp.start_emote("waystone:wave", 1000)
+	check(sp.emote == "" and sp.last_emote_ms == 1000, "émote ponctuelle : rien de retenu")
+	sp.start_emote("waystone:sit", 3000)
+	var entry := sp.network_entry()
+	check(entry["emote"] == "waystone:sit" and entry["appearance"] == sp.appearance and entry["nickname"] == "Essai"
+		and entry["id"] == 5, "entrée réseau : apparence et émote en boucle")
+	sp.position += Vector3(WS.EMOTE_LOOP_STOP_DISTANCE * 0.5, 0, 0)
+	check(not sp.emote_moved(), "bougé un peu : elle continue")
+	sp.position += Vector3(WS.EMOTE_LOOP_STOP_DISTANCE, 0, 0)
+	check(sp.emote_moved(), "éloigné : elle s'arrête")
+	sp.clear_emote()
+	check(sp.network_entry()["emote"] == "", "effacée")
 
 
 func _test_avatar_oar() -> void:
@@ -4510,12 +4661,12 @@ func _test_solo_remote_players() -> void:
 	var player: Player = _game.local_player
 	var hud: Hud = _game.hud
 	var start := player.global_position + Vector3(3, 0, 0)
-	_game.receive_player_joined(77, "Ami", [77, start, 0.0, 0.0])
+	_game.receive_player_joined({"id": 77, "nickname": "Ami", "state": [77, start, 0.0, 0.0]})
 	var rp: RemotePlayer = _game.remote_players.get(77)
 	check(rp != null and rp.get_label_text() == "Ami", "autre joueur affiché avec son pseudo")
 	check(rp != null and rp.position.distance_to(start) < 0.01, "à sa position")
 	check("Ami a rejoint la partie." in hud.get_notification_texts(), "message d'arrivée")
-	_game.receive_player_joined(WS.SERVER_PEER_ID, "Moi", [1, start, 0.0, 0.0])
+	_game.receive_player_joined({"id": WS.SERVER_PEER_ID, "nickname": "Moi", "state": [1, start, 0.0, 0.0]})
 	check(not _game.remote_players.has(WS.SERVER_PEER_ID), "on ne s'affiche pas soi-même")
 	var dest := start + Vector3(2, 0, 1)
 	_game.receive_players_state([[77, dest, 1.0, 0.3], [WS.SERVER_PEER_ID, Vector3.ZERO, 0.0, 0.0]])
@@ -4542,7 +4693,7 @@ func _test_solo_avatars() -> void:
 	check(own != null and own.is_inside_tree(), "le joueur local a son Passeur")
 	check(own != null and own.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
 		"il ne projette que son ombre (ne bouche pas la vue)")
-	check(own.appearance == Appearance.from_nickname(player.nickname), "son apparence vient de son pseudo")
+	check(own.appearance == _session.get_appearance(), "son apparence vient de son profil (vérifiée par le serveur)")
 	# Bloc tenu : envoyé au serveur (case choisie), vu en main s'il l'a.
 	await _frames(int(WS.HELD_SYNC_DELAY * 60.0) + 10)
 	var sp := server.get_player(me)
@@ -4556,7 +4707,7 @@ func _test_solo_avatars() -> void:
 
 	# Un autre joueur : bloc tenu et gestes reçus, vérifiés.
 	var spot := player.global_position
-	_game.receive_player_joined(78, "Berthe", [78, spot, 0.0, 0.0, Blocks.PLANKS])
+	_game.receive_player_joined({"id": 78, "nickname": "Berthe", "state": [78, spot, 0.0, 0.0, Blocks.PLANKS]})
 	var rp: RemotePlayer = _game.remote_players.get(78)
 	check(rp != null and rp.avatar != null, "un autre joueur a son Passeur")
 	if rp == null:
@@ -4621,6 +4772,187 @@ func _test_solo_avatars() -> void:
 	server.gesture_relayed.disconnect(on_gesture)
 
 
+## Mon Passeur et émotes en partie : profil (aller-retour, absent, abîmé),
+## apparence nettoyée par le serveur (liste des joueurs, world_info), autres
+## joueurs affichés avec la leur, émotes validées puis relayées aux autres,
+## émote en boucle montrée aux arrivants puis effacée, vue en troisième
+## personne pendant qu'on est assis.
+func _test_solo_passeur_emotes() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var nick: String = _session.get_nickname()
+	# Profil : absent → allure du pseudo ; aller-retour ; abîmé → par défaut.
+	var keep_profile: String = _session.profile
+	_session.profile = "__test_passeur"
+	var profile_path: String = _session._profile_path(_session.PROFILE_FILE)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path))
+	check(_session.get_appearance() == Appearance.from_nickname(nick) and not _session.has_appearance(),
+		"profil sans apparence : allure du pseudo")
+	var mine := {"build": "waystone:fine", "haircut": "waystone:bonnet", "skin": Appearance.choices_of("skin")[4],
+		"hair": Appearance.choices_of("hair")[1], "coat": "waystone:ardoise", "scarf": "waystone:corail",
+		"trousers": "waystone:ecru"}
+	check(_session.set_appearance(mine) == OK and _session.has_appearance(), "apparence enregistrée dans le profil")
+	check(_session.get_appearance() == mine, "relue à l'identique")
+	var odd := mine.duplicate()
+	odd["coat"] = "waystone:fluo"
+	_session.set_appearance(odd)
+	check(_session.get_appearance()["coat"] == Appearance.from_nickname(nick)["coat"]
+		and _session.get_appearance()["scarf"] == "waystone:corail", "valeur inconnue : jamais enregistrée")
+	var hurt := FileAccess.open(profile_path, FileAccess.WRITE)
+	hurt.store_string("[apparence]\nbuild=\"waystone:fine\"\ncoat = {{{ [[\n")
+	hurt.close()
+	check(_session.get_appearance() == Appearance.from_nickname(nick), "profil abîmé : allure du pseudo, sans erreur")
+	hurt = FileAccess.open(profile_path, FileAccess.WRITE)
+	hurt.store_string("[apparence]\nbuild=3\ncoat=\"waystone:prune\"\nchapeau=\"oui\"\n")
+	hurt.close()
+	var mixed: Dictionary = _session.get_appearance()
+	check(mixed["coat"] == "waystone:prune" and mixed["build"] == Appearance.from_nickname(nick)["build"]
+		and mixed.size() == WS.AVATAR_KEYS.size(), "profil retouché : valeurs connues gardées, le reste par défaut")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path))
+	# Panneau « Mon Passeur » : choix, noms écrits, conseil sur l'écharpe,
+	# au hasard (contrasté), allure du pseudo ; Annuler n'enregistre rien,
+	# Valider enregistre dans le profil.
+	var panel := AppearancePanel.new()
+	root.add_child(panel)
+	var dull := mine.duplicate()
+	dull["coat"] = "waystone:marine"
+	dull["scarf"] = "waystone:ciel"
+	panel.open(dull, nick)
+	await _frames(2)
+	check(panel.visible and panel.preview_passeur() != null and panel.preview_passeur().appearance == dull,
+		"panneau ouvert, aperçu du Passeur")
+	check(panel.hint_text() == AppearancePanel.SCARF_HINT, "écharpe peu visible : conseil affiché")
+	check(panel.choice_text("coat") == Appearance.name_of("waystone:marine"), "nom du choix écrit à droite")
+	panel.set_choice("scarf", "waystone:paille")
+	panel.set_choice("coat", "waystone:fluo")
+	check(panel.hint_text() == "" and panel.appearance["scarf"] == "waystone:paille"
+		and panel.appearance["coat"] == "waystone:marine", "écharpe visible : plus de conseil ; choix inconnu ignoré")
+	var random_ok := true
+	for i in 20:
+		panel.randomize_look()
+		random_ok = random_ok and Appearance.scarf_visible(panel.appearance) and panel.hint_text() == ""
+	check(random_ok, "au hasard : toujours une écharpe visible")
+	panel.use_nickname_look()
+	check(panel.appearance == Appearance.from_nickname(nick), "allure de mon pseudo")
+	panel.cancel()
+	check(not panel.visible and not _session.has_appearance(), "Annuler : rien d'enregistré")
+	panel.open(mine, nick)
+	panel.validate()
+	check(not panel.visible and _session.get_appearance() == mine, "Valider : enregistrée dans le profil")
+	panel.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path))
+	_session.profile = keep_profile
+
+	# Serveur : l'apparence reçue dans request_join est nettoyée, sinon
+	# l'allure du pseudo ; elle part dans la liste des joueurs et world_info.
+	var bad := {"coat": "waystone:fluo", "scarf": 12, "haircut": "waystone:bonnet", "chapeau": "x"}
+	var guest := server.new_player(81, "", "Invité", bad)
+	var clean := Appearance.sanitize(bad, "Invité")
+	check(guest.appearance == clean and guest.appearance["haircut"] == "waystone:bonnet"
+		and guest.appearance["coat"] == Appearance.from_nickname("Invité")["coat"], "apparence invalide nettoyée par le serveur")
+	check(server.new_player(82, "", "Sans Habit", null).appearance == Appearance.from_nickname("Sans Habit"),
+		"sans apparence : allure du pseudo")
+	var info := server.world_info_for(guest, server.roster_for(81))
+	check(info["appearance"] == clean, "world_info : son apparence nettoyée")
+	var host_seen := false
+	for entry: Dictionary in info["players"]:
+		host_seen = host_seen or (entry["id"] == me and entry["appearance"] == server.get_player(me).appearance)
+	check(host_seen, "world_info : les autres avec leur apparence")
+	server.players[81] = guest
+	var listed := false
+	for entry: Dictionary in server.roster_for(99):
+		listed = listed or (entry["id"] == 81 and entry["appearance"] == clean)
+	server.players.erase(81)
+	check(listed, "liste des joueurs : apparence nettoyée")
+
+	# Client : un arrivant affiché avec son apparence (vérifiée encore).
+	var spot := player.global_position + Vector3(3, 0, 0)
+	_game.receive_player_joined({"id": 83, "nickname": "Berthe", "state": [83, spot, 0.0, 0.0], "appearance": mine})
+	var rp: RemotePlayer = _game.remote_players.get(83)
+	check(rp != null and rp.avatar.appearance == mine, "autre joueur : son apparence choisie")
+	_game.receive_player_joined({"id": 84, "nickname": "Zoé", "state": [84, spot, 0.0, 0.0], "appearance": bad,
+		"emote": "waystone:sit"})
+	var rp2: RemotePlayer = _game.remote_players.get(84)
+	check(rp2 != null and rp2.avatar.appearance == Appearance.sanitize(bad, "Zoé"), "apparence reçue invalide : nettoyée")
+	check(rp2 != null and rp2.avatar.current_loop_emote() == "waystone:sit", "arrivé pendant qu'il est assis : assis")
+	_game.receive_player_joined({"id": 85, "nickname": "Hugo", "state": [85, spot, 0.0, 0.0], "emote": "waystone:wave"})
+	var rp3: RemotePlayer = _game.remote_players.get(85)
+	check(rp3 != null and rp3.avatar.appearance == Appearance.from_nickname("Hugo") and rp3.avatar.current_emote() == "",
+		"sans apparence : allure du pseudo ; émote ponctuelle ancienne : pas rejouée")
+	_game.receive_player_emote(83, "waystone:wave")
+	check(int(rp.emote_counts.get("waystone:wave", 0)) == 1 and rp.avatar.current_emote() == "waystone:wave",
+		"émote reçue : il salue")
+	_game.receive_player_emote(83, "waystone:inexistante")
+	_game.receive_player_emote(4321, "waystone:wave")
+	check(rp.emote_counts.size() == 1, "émote inconnue ou d'un joueur inconnu ignorée")
+
+	# Serveur : émotes validées, puis relayées aux autres seulement.
+	var relayed: Array = []
+	var on_emote := func(peer: int, key: String) -> void: relayed.append([peer, key])
+	server.emote_relayed.connect(on_emote)
+	var sp := server.get_player(me)
+	sp.last_emote_ms = -1
+	check(server.handle_emote(me, "waystone:inexistante") == Emotes.REFUSAL_UNKNOWN, "clé inconnue refusée")
+	check(server.handle_emote(me, 5) == Emotes.REFUSAL_UNKNOWN, "mauvais type refusé")
+	check(relayed.is_empty(), "rien de relayé")
+	check(server.handle_emote(me, "waystone:wave") == "" and relayed == [[me, "waystone:wave"]], "émote valide relayée")
+	check(server.handle_emote(me, "waystone:clap") == Emotes.REFUSAL_TOO_SOON and relayed.size() == 1,
+		"deux émotes trop rapprochées : la seconde refusée")
+	# À la barre : saluer oui, s'asseoir non.
+	var helm := VehicleManager.RaftData.new()
+	helm.id = 991
+	helm.driver_peer = me
+	server.vehicles.rafts[991] = helm
+	sp.last_emote_ms = -1
+	check(server.handle_emote(me, "waystone:sit") == Emotes.REFUSAL_HELM and relayed.size() == 1,
+		"émote en boucle à la barre refusée")
+	check(sp.emote == "", "rien de retenu")
+	server.vehicles.rafts.erase(991)
+	# Un autre joueur (83) salue : relayé à l'hôte (son Passeur salue chez lui),
+	# jamais à lui-même.
+	var other := ServerPlayer.new(83, "Berthe", "")
+	other.position = spot
+	server.players[83] = other
+	var recipients := server.gesture_recipients(83)
+	var counted := int(rp.emote_counts.get("waystone:clap", 0))
+	var result := server.handle_emote(83, "waystone:clap")
+	server.players.erase(83)
+	check(result == "" and relayed.back() == [83, "waystone:clap"], "émote d'un autre relayée")
+	check(not recipients.has(83) and recipients.has(me), "aux autres seulement")
+	check(int(rp.emote_counts.get("waystone:clap", 0)) == counted + 1, "reçue par l'hôte : son Passeur applaudit")
+	# Émote en boucle : montrée à un arrivant, effacée après un déplacement.
+	sp.last_emote_ms = -1
+	check(server.handle_emote(me, "waystone:sit") == "" and sp.emote == "waystone:sit", "assis (serveur)")
+	var host_entry := {}
+	for entry: Dictionary in server.roster_for(99):
+		if entry["id"] == me:
+			host_entry = entry
+	check(host_entry.get("emote", "") == "waystone:sit", "un arrivant le voit assis")
+	sp.start_tracking(Time.get_ticks_msec() - 1000)
+	server.handle_report_position(me, sp.position + Vector3(WS.EMOTE_LOOP_STOP_DISTANCE + 0.5, 0, 0), 0.0, 0.0, 0,
+		Vector3.ZERO)
+	check(sp.emote == "", "il se lève en marchant : effacée")
+	server.emote_relayed.disconnect(on_emote)
+	for id in [83, 84, 85]:
+		_game.receive_player_left(id)
+
+	# Joueur local : il s'assoit, la vue passe en troisième personne jusqu'au
+	# premier pas ; deux émotes trop rapprochées : la seconde n'est pas jouée.
+	await _frames(int(WS.EMOTE_MIN_INTERVAL * 60.0) + 5)
+	var rig := player.camera_rig
+	var was := rig.mode
+	check(player.emote("waystone:sit") == "" and player.avatar.current_loop_emote() == "waystone:sit", "il s'assoit")
+	check(player.emote("waystone:wave") == Emotes.REFUSAL_TOO_SOON, "trop tôt : refusée côté joueur aussi")
+	await _frames(3)
+	check(rig.has_reason(CameraRig.REASON_EMOTE) and rig.mode == CameraRig.Mode.THIRD, "assis : vu en troisième personne")
+	player.avatar.stop_emote()
+	await _frames(3)
+	check(not rig.has_reason(CameraRig.REASON_EMOTE) and rig.mode == was, "relevé : vue d'avant")
+	check(player.emote("waystone:inexistante") == Emotes.REFUSAL_UNKNOWN, "émote inconnue refusée par le joueur")
+	await _frames(30)
+
+
 func _test_solo_avatar_motion() -> void:
 	var player: Player = _game.local_player
 	var spot := player.global_position + Vector3(0, 30, 0)
@@ -4637,10 +4969,10 @@ func _test_solo_avatar_motion() -> void:
 	var deck := Vector3(0.6, WS.RAFT_DECK_HEIGHT, -0.9)
 	var raft_at := func(t: float) -> Vector3: return spot + fwd * WS.RAFT_SPEED * maxf(t, 0.0)
 	raft.set_state([990, raft_at.call(0.0), yaw, 79, 0], true)
-	_game.receive_player_joined(79, "Bastien", [79, raft.seat_global_position(), yaw, 0.0, Blocks.AIR, 990,
-		Raft.seat_local()])
-	_game.receive_player_joined(80, "Yuki", [80, Raft.transform_at(raft_at.call(0.0), yaw) * deck, yaw, 0.0,
-		Blocks.AIR, 990, deck])
+	_game.receive_player_joined({"id": 79, "nickname": "Bastien", "state": [79, raft.seat_global_position(), yaw, 0.0, Blocks.AIR, 990,
+		Raft.seat_local()]})
+	_game.receive_player_joined({"id": 80, "nickname": "Yuki", "state": [80, Raft.transform_at(raft_at.call(0.0), yaw) * deck, yaw, 0.0,
+		Blocks.AIR, 990, deck]})
 	var driver: RemotePlayer = _game.remote_players[79]
 	var passenger: RemotePlayer = _game.remote_players[80]
 	var t0 := driver.clock()
@@ -4686,7 +5018,7 @@ func _test_solo_avatar_motion() -> void:
 	for case: Array in [[WS.PLAYER_SPRINT_SPEED, AvatarMotion.State.RUN], [WS.PLAYER_WALK_SPEED, AvatarMotion.State.WALK]]:
 		var speed: float = case[0]
 		var start := player.global_position + Vector3(0, 30, 0)
-		_game.receive_player_joined(81, "Coureur", [81, start, -PI / 2.0, 0.0, Blocks.AIR])
+		_game.receive_player_joined({"id": 81, "nickname": "Coureur", "state": [81, start, -PI / 2.0, 0.0, Blocks.AIR]})
 		var rp: RemotePlayer = _game.remote_players[81]
 		rp.world = null # sol plat (pas de relief sous ses pieds)
 		var c0 := rp.clock()
@@ -4714,7 +5046,7 @@ func _test_solo_avatar_motion() -> void:
 
 	# Corps qui traîne : regarder un peu de côté ne fait tourner que la tête.
 	var at := player.global_position + Vector3(2, 30, 0)
-	_game.receive_player_joined(82, "Curieux", [82, at, 0.0, 0.0, Blocks.AIR])
+	_game.receive_player_joined({"id": 82, "nickname": "Curieux", "state": [82, at, 0.0, 0.0, Blocks.AIR]})
 	var rp2: RemotePlayer = _game.remote_players[82]
 	rp2.world = null
 	await _frames(30)
@@ -4937,7 +5269,7 @@ func _test_solo_cameras() -> void:
 	check(rig.preferred == CameraRig.Mode.FIRST and rig.arms_shown, "préférences relues du profil")
 
 	# Mode photo (P) : interface masquée, Passeur immobile, caméra libre bornée.
-	_game.receive_player_joined(77, "Noé", [77, player.global_position + Vector3(2, 0, 0), 0.0, 0.0])
+	_game.receive_player_joined({"id": 77, "nickname": "Noé", "state": [77, player.global_position + Vector3(2, 0, 0), 0.0, 0.0]})
 	var rp: RemotePlayer = _game.remote_players.get(77)
 	root.push_input(_key(KEY_P))
 	await _frames(2)

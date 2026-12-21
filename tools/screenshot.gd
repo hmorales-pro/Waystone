@@ -170,6 +170,36 @@ const CARNET_SHOTS := ["8l_carnet_vide", "8h_carnet_contrees", "8i_carnet_matier
 const CARNET_WORLD_TIME := 5.42
 const CARNET_OTHER_FINDER := "Tom"
 const CARNET_SETTLE_FRAMES := 8
+## Mon Passeur et émotes (jalon 8) : trois tenues choisies dans « Mon
+## Passeur », un salut vu de loin, une nuit à la lanterne (l'un assis, vu en
+## troisième personne, l'autre allongé à regarder les étoiles).
+const EMOTE_SHOTS := ["8t_trois_passeurs_perso", "8u_roue_emotes", "8v_emote_saluer", "8w_emotes_nuit"]
+const CUSTOM_LOOKS := [
+	{"build": "waystone:robuste", "haircut": "waystone:courte", "skin": "waystone:peau_ebene",
+		"hair": "waystone:cheveux_noirs", "coat": "waystone:ocre", "scarf": "waystone:marine", "trousers": "waystone:ardoise"},
+	{"build": "waystone:fine", "haircut": "waystone:queue", "skin": "waystone:peau_claire",
+		"hair": "waystone:cheveux_roux", "coat": "waystone:lagon", "scarf": "waystone:paille", "trousers": "waystone:ecru"},
+	{"build": "waystone:moyenne", "haircut": "waystone:bonnet", "skin": "waystone:peau_miel",
+		"hair": "waystone:cheveux_blonds", "coat": "waystone:prune", "scarf": "waystone:ciel", "trousers": "waystone:noisette"},
+]
+const CUSTOM_NAMES := ["Aya", "Bruno", "Maëlle"]
+## Les trois, côte à côte face à nous (décalage depuis le joueur, écart).
+const CUSTOM_AT := Vector3(3.6, 0.0, 0.9)
+const CUSTOM_GAP := 1.25
+const CUSTOM_TURN := 0.35
+## Frames d'attente du panneau « Mon Passeur » (aperçu rendu, qui tourne).
+const APPEARANCE_PANEL_FRAMES := 90
+## Où pointe la roue (vers la première part, Saluer).
+const WHEEL_POINT := Vector2(30.0, -120.0)
+## Salut vu de loin : où (depuis le joueur), à quel moment de l'émote.
+const WAVE_AT := Vector3(8.0, 0.0, 6.5)
+const WAVE_SHOT_T := 0.95
+## Nuit : la lanterne et l'ami allongé (depuis le joueur), sa direction.
+const NIGHT_LANTERN_AT := Vector3(1.6, 0.0, -1.4)
+const NIGHT_FRIEND_AT := Vector3(2.4, 0.0, 1.0)
+const NIGHT_FRIEND_YAW := 0.3
+const NIGHT_PITCH := -0.3
+const NIGHT_SHOT_TIME := 0.93
 const PASSEUR_SHOTS := ["7a_passeur_marche", "7b_passeur_nage", "7c_passeur_barre", "7d_passeur_creuse",
 	"7e_passeur_bloc_en_main", "7f_ombre_du_soir", "7g_trois_passeurs"]
 
@@ -216,6 +246,16 @@ func _run() -> void:
 		name_edit.text_changed.emit(WORLD)
 		await _settle(MENU_SETTLE_FRAMES)
 		await _shot_ui("8a_menu_regles")
+		menu.free()
+	# Mon Passeur : le panneau ouvert depuis le menu, l'aperçu qui tourne.
+	if _wants(["8s_mon_passeur"]):
+		var menu: Control = load("res://scenes/main.tscn").instantiate()
+		root.add_child(menu)
+		await _settle(MENU_SETTLE_FRAMES)
+		var panel: AppearancePanel = menu.appearance_panel
+		panel.open(CUSTOM_LOOKS[1], CUSTOM_NAMES[1])
+		await _settle(APPEARANCE_PANEL_FRAMES)
+		await _shot_ui("8s_mon_passeur")
 		menu.free()
 	var session: Node = root.get_node("Session")
 	session.start_solo(WORLD, _seed)
@@ -283,7 +323,7 @@ func _run() -> void:
 	player.rotate_y(-PI / 2.0) # regarde vers +X
 	var other_pos := player.global_position + Vector3(4.5, 0, 0.6)
 	other_pos.y = game.world.shape.surface_height(floori(other_pos.x), floori(other_pos.z)) + 1
-	game.receive_player_joined(42, "Léa", [42, other_pos, PI / 2.0 + 0.3, 0.15]) # tournée vers nous
+	game.receive_player_joined({"id": 42, "nickname": "Léa", "state": [42, other_pos, PI / 2.0 + 0.3, 0.15]}) # tournée vers nous
 	player.head.rotation.x = -0.1
 	await _settle_for(["1c_autre_joueur"], 30)
 	await _shot("1c_autre_joueur")
@@ -551,6 +591,8 @@ func _run() -> void:
 
 	if _wants(PASSEUR_SHOTS):
 		await _passeur_shots(game, land_pos)
+	if _wants(EMOTE_SHOTS):
+		await _emote_shots(game, land_pos)
 	if _wants(CAMERA_SHOTS):
 		await _camera_shots(game, land_pos)
 
@@ -737,6 +779,100 @@ func _find_cliff(shape: WorldShape, from: Vector3) -> Variant:
 						return [Vector3i(x, h, z), d]
 	return null
 
+# --- Mon Passeur et émotes (jalon 8) -------------------------------------------
+
+## Trois Passeurs habillés dans « Mon Passeur » (apparence reçue avec leur
+## arrivée) ; la roue des émotes ouverte ; un ami qui salue au loin ; la nuit,
+## assis (troisième personne) près d'un ami allongé qui regarde les étoiles.
+func _emote_shots(game: Node, land_pos: Vector3) -> void:
+	var server: GameServer = game.server
+	var player: Player = game.local_player
+	var world: World = game.world
+	player.flying = true
+	_place(server, player, land_pos + Vector3(0, 1, 0))
+	var waited := 0
+	while not world.is_area_loaded(land_pos, 4) and waited < 1200:
+		await process_frame
+		waited += 1
+	player.flying = false
+	_place(server, player, Vector3(_ground_cell(world, Vector2i(floori(land_pos.x), floori(land_pos.z)))) + Vector3(0.5, 0, 0.5))
+	player.rotation.y = -PI / 2.0 # regarde vers +X
+	player.head.rotation.x = PASSEUR_PITCH
+	game.receive_player_left(42) # Léa (1c)
+	await _settle(30)
+	game.hud.clear_notifications()
+	var me := player.global_position
+
+	if _wants(["8t_trois_passeurs_perso"]):
+		for i in 3:
+			var id := 50 + i
+			var at := _on_ground(world, me + CUSTOM_AT + Vector3(0, 0, (i - 1) * CUSTOM_GAP))
+			var held := Blocks.LANTERN if i == 2 else Blocks.AIR
+			game.receive_player_joined({"id": id, "nickname": CUSTOM_NAMES[i], "appearance": CUSTOM_LOOKS[i],
+				"state": [id, at, PI / 2.0 + (1 - i) * CUSTOM_TURN, 0.05, held]})
+		await _settle(90)
+		await _shot("8t_trois_passeurs_perso")
+		for i in 3:
+			game.receive_player_left(50 + i)
+		await _settle(2)
+		game.hud.clear_notifications()
+
+	if _wants(["8u_roue_emotes"]):
+		var wheel: EmoteWheel = game.hud.emote_wheel
+		wheel.open()
+		wheel.move_cursor(WHEEL_POINT)
+		await _settle(5)
+		await _shot("8u_roue_emotes")
+		wheel.close()
+		await _settle(2)
+
+	if _wants(["8v_emote_saluer"]):
+		var at := _on_ground(world, me + WAVE_AT)
+		var d := at - me
+		game.receive_player_joined({"id": 53, "nickname": CUSTOM_NAMES[0], "appearance": CUSTOM_LOOKS[0],
+			"state": [53, at, atan2(d.x, d.z), 0.0, Blocks.AIR]}) # tournée vers nous
+		var rp: RemotePlayer = game.remote_players[53]
+		player.rotation.y = atan2(-d.x, -d.z) # on la regarde
+		player.head.rotation.x = 0.0
+		await _settle(60)
+		game.receive_player_emote(53, "waystone:wave")
+		while rp.avatar.current_emote() == "waystone:wave" and rp.avatar._shot_t < WAVE_SHOT_T:
+			await process_frame
+		rp.set_process(false)
+		await _shot("8v_emote_saluer")
+		rp.set_process(true)
+		game.receive_player_left(53)
+		await _settle(2)
+		game.hud.clear_notifications()
+		player.rotation.y = -PI / 2.0
+
+	if _wants(["8w_emotes_nuit"]):
+		var lantern := Vector3i(_on_ground(world, me + NIGHT_LANTERN_AT).floor())
+		server._set_block(lantern, Blocks.LANTERN)
+		var at := _on_ground(world, me + NIGHT_FRIEND_AT)
+		game.receive_player_joined({"id": 54, "nickname": CUSTOM_NAMES[2], "appearance": CUSTOM_LOOKS[2],
+			"state": [54, at, NIGHT_FRIEND_YAW, 0.0, Blocks.AIR], "emote": "waystone:stargaze"})
+		player.head.rotation.x = NIGHT_PITCH
+		# Le joueur doit être posé au sol (physique coupée depuis les vues
+		# aériennes) : sinon l'émote en boucle s'arrête aussitôt.
+		player.set_physics_process(true)
+		await _settle(20)
+		if player.emote("waystone:sit") != "":
+			_failures += 1
+			push_error("8w : le joueur ne peut pas s'asseoir")
+		await _settle(90)
+		if player.camera_rig.mode != CameraRig.Mode.THIRD:
+			_failures += 1
+			push_error("8w : pas de troisième personne pendant l'émote")
+		await _shot("8w_emotes_nuit", NIGHT_SHOT_TIME)
+		player.avatar.stop_emote()
+		player.set_physics_process(false)
+		game.receive_player_left(54)
+		server._set_block(lantern, Blocks.AIR)
+		await _settle(10)
+	player.head.rotation.x = PASSEUR_PITCH
+
+
 # --- Règles du monde (jalon 8) -------------------------------------------------
 
 ## Un second monde, en règles Voyage : F (vol libre) est refusé, avec son
@@ -792,7 +928,7 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 	if _wants(["7a_passeur_marche"]):
 		var from := me + PASSEUR_WALK_FROM
 		var to := me + PASSEUR_WALK_TO
-		game.receive_player_joined(42, "Léa", [42, _on_ground(world, from), 0.0, 0.0, Blocks.AIR])
+		game.receive_player_joined({"id": 42, "nickname": "Léa", "state": [42, _on_ground(world, from), 0.0, 0.0, Blocks.AIR]})
 		var rp: RemotePlayer = game.remote_players[42]
 		_walking = true
 		_walk_remote(game, 42, from, to, WS.PLAYER_WALK_SPEED, Blocks.AIR)
@@ -808,7 +944,7 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 	# Léa creuse le sol devant elle (geste reçu du serveur), bras levé.
 	if _wants(["7d_passeur_creuse"]):
 		var at := _on_ground(world, me + PASSEUR_POSE_AT)
-		game.receive_player_joined(42, "Léa", [42, at, PASSEUR_DIG_YAW, PASSEUR_DIG_PITCH, Blocks.AIR])
+		game.receive_player_joined({"id": 42, "nickname": "Léa", "state": [42, at, PASSEUR_DIG_YAW, PASSEUR_DIG_PITCH, Blocks.AIR]})
 		var rp: RemotePlayer = game.remote_players[42]
 		await _settle(60)
 		for attempt in 12:
@@ -827,7 +963,7 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 	# Léa, au repos, nous montre le bloc qu'elle tient (5e valeur de son état).
 	if _wants(["7e_passeur_bloc_en_main"]):
 		var at := _on_ground(world, me + PASSEUR_HOLD_AT)
-		game.receive_player_joined(42, "Léa", [42, at, PASSEUR_HOLD_YAW, 0.1, Blocks.PLANKS])
+		game.receive_player_joined({"id": 42, "nickname": "Léa", "state": [42, at, PASSEUR_HOLD_YAW, 0.1, Blocks.PLANKS]})
 		await _settle(90)
 		await _shot("7e_passeur_bloc_en_main")
 		game.receive_player_left(42)
@@ -839,11 +975,11 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 	if _wants(["7g_trois_passeurs"]):
 		var base := me + PASSEUR_GROUP_AT
 		var walker := 44
-		game.receive_player_joined(45, PASSEUR_GROUP[1], [45, _on_ground(world, base), PI / 2.0, 0.0, Blocks.LANTERN])
+		game.receive_player_joined({"id": 45, "nickname": PASSEUR_GROUP[1], "state": [45, _on_ground(world, base), PI / 2.0, 0.0, Blocks.LANTERN]})
 		var dig_at := _on_ground(world, base + Vector3(0, 0, -PASSEUR_GROUP_GAP))
-		game.receive_player_joined(46, PASSEUR_GROUP[2], [46, dig_at, PASSEUR_DIG_YAW, PASSEUR_DIG_PITCH, Blocks.AIR])
+		game.receive_player_joined({"id": 46, "nickname": PASSEUR_GROUP[2], "state": [46, dig_at, PASSEUR_DIG_YAW, PASSEUR_DIG_PITCH, Blocks.AIR]})
 		var from := base + PASSEUR_GROUP_WALK
-		game.receive_player_joined(walker, PASSEUR_GROUP[0], [walker, _on_ground(world, from), 0.0, 0.0, Blocks.PLANKS])
+		game.receive_player_joined({"id": walker, "nickname": PASSEUR_GROUP[0], "state": [walker, _on_ground(world, from), 0.0, 0.0, Blocks.PLANKS]})
 		await _settle(60)
 		var digger: RemotePlayer = game.remote_players[46]
 		var rp: RemotePlayer = game.remote_players[walker]
@@ -894,7 +1030,7 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 		var eye := mid + side * PASSEUR_SWIM_VIEW.x + fwd * PASSEUR_SWIM_VIEW.z + Vector3(0, PASSEUR_SWIM_VIEW.y, 0)
 		_aim(server, player, eye, mid + Vector3(0, 0.6, 0))
 		await _settle(60)
-		game.receive_player_joined(43, "Bastien", [43, start, 0.0, 0.0, Blocks.AIR])
+		game.receive_player_joined({"id": 43, "nickname": "Bastien", "state": [43, start, 0.0, 0.0, Blocks.AIR]})
 		var rp: RemotePlayer = game.remote_players[43]
 		_walking = true
 		_walk_remote(game, 43, start, end, WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR, Blocks.AIR, false)
@@ -915,9 +1051,9 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 		if not server.vehicles.can_float_at(data.position + Raft.forward_of(data.yaw) * WS.RAFT_SPEED * PASSEUR_HELM_SAIL_TIME, data.yaw):
 			throttle = -throttle # la rive devant : il recule
 		data.driver_peer = 43
-		game.receive_player_joined(43, "Bastien", [43, raft.seat_global_position(), raft.global_rotation.y, -0.1, Blocks.AIR])
+		game.receive_player_joined({"id": 43, "nickname": "Bastien", "state": [43, raft.seat_global_position(), raft.global_rotation.y, -0.1, Blocks.AIR]})
 		var on_deck := raft.global_transform * PASSEUR_HELM_PASSENGER
-		game.receive_player_joined(44, "Yuki", [44, on_deck, raft.global_rotation.y, 0.0, Blocks.AIR, raft.raft_id, PASSEUR_HELM_PASSENGER])
+		game.receive_player_joined({"id": 44, "nickname": "Yuki", "state": [44, on_deck, raft.global_rotation.y, 0.0, Blocks.AIR, raft.raft_id, PASSEUR_HELM_PASSENGER]})
 		var start := data.position
 		_sailing = true
 		_sail(game, raft, throttle)

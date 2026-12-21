@@ -1,10 +1,11 @@
 class_name Appearance
 extends RefCounted
 ## Apparence du Passeur (avatar d'un joueur) : un dictionnaire à clés texte
-## (WS.AVATAR_KEYS), partagé par le client (qui l'affiche) et, plus tard, le
-## serveur (qui vérifiera celle choisie par le joueur dans son profil).
+## (WS.AVATAR_KEYS), partagé par le client (qui l'affiche) et le serveur (qui
+## vérifie celle choisie par le joueur dans son profil, sanitize).
 ## Chaque valeur est une clé texte avec espace de noms (« waystone:… »),
-## jamais un indice : c'est ce dictionnaire qui sera enregistré.
+## jamais un indice : c'est ce dictionnaire qui est enregistré dans le profil
+## local du joueur (section [apparence], Session.set_appearance).
 ##
 ##   build    : carrure neutre, dans WS.AVATAR_BUILDS ;
 ##   haircut  : coupe, dans WS.AVATAR_HAIRCUTS ;
@@ -12,10 +13,11 @@ extends RefCounted
 ##   hair     : couleur des cheveux, clé de WS.AVATAR_HAIR_COLORS ;
 ##   coat, scarf, trousers : couleurs, clés de la palette WS.AVATAR_PALETTE.
 ##
-## Pas encore de personnalisation : l'apparence est une fonction pure du
-## pseudo (from_nickname), comme la couleur d'un joueur sur la carte ;
-## l'écharpe est à la couleur de son pseudo. La personnalisation (jalon « Le
-## Passeur et son carnet ») passera par sanitize : seuls des choix connus.
+## Tant que le joueur n'a rien choisi (« Mon Passeur », menu principal),
+## l'apparence est une fonction pure du pseudo (from_nickname), comme la
+## couleur d'un joueur sur la carte ; l'écharpe est à la couleur de son
+## pseudo. Ce qu'il choisit passe toujours par sanitize : seuls des choix
+## connus (choices_of), le reste vient de son pseudo.
 
 ## Sels du hachage du pseudo, un par choix (indépendants les uns des autres).
 const _SALT_BUILD := 11
@@ -81,7 +83,7 @@ static func contrasts(a: Color, b: Color) -> bool:
 	return hue_distance(a.h, b.h) >= WS.AVATAR_CONTRAST_HUE
 
 
-## Apparence reçue (profil d'un joueur, plus tard) rendue valide : chaque clé
+## Apparence reçue (profil d'un joueur, request_join) rendue valide : chaque clé
 ## connue dont la valeur est un choix connu est gardée, le reste vient de
 ## l'apparence tirée de `nickname`. Les clés inconnues sont ignorées.
 static func sanitize(value: Variant, nickname: String) -> Dictionary:
@@ -110,6 +112,39 @@ static func choices_of(key: String) -> Array:
 		"coat", "scarf", "trousers":
 			return WS.AVATAR_PALETTE.keys()
 	return []
+
+
+## Nom français d'un choix (« Sapin »), d'après WS.AVATAR_CHOICE_NAMES ; la
+## clé elle-même si elle n'a pas de nom (choix d'un mod sans traduction).
+static func name_of(choice: String) -> String:
+	return str(WS.AVATAR_CHOICE_NAMES.get(choice, choice))
+
+
+## Apparence tirée au hasard parmi tous les choix (choices_of), avec une
+## écharpe qui se détache du manteau (contrasts) et un pantalon d'une autre
+## couleur que l'un et l'autre (« Au hasard » de Mon Passeur).
+static func random_contrasted(rng: RandomNumberGenerator) -> Dictionary:
+	var out := {}
+	for key: String in WS.AVATAR_KEYS:
+		var choices := choices_of(key)
+		out[key] = choices[rng.randi_range(0, choices.size() - 1)]
+	var palette: Array = choices_of("coat")
+	var scarves: Array = palette.filter(func(c: String) -> bool:
+		return c != out["coat"] and contrasts(WS.AVATAR_PALETTE[out["coat"]], WS.AVATAR_PALETTE[c]))
+	if scarves.is_empty(): # aucune couleur ne se détache : un manteau des choix sûrs
+		out["coat"] = WS.AVATAR_COAT_CHOICES[rng.randi_range(0, WS.AVATAR_COAT_CHOICES.size() - 1)]
+		scarves = palette.filter(func(c: String) -> bool:
+			return c != out["coat"] and contrasts(WS.AVATAR_PALETTE[out["coat"]], WS.AVATAR_PALETTE[c]))
+	out["scarf"] = scarves[rng.randi_range(0, scarves.size() - 1)]
+	var trousers: Array = palette.filter(func(c: String) -> bool: return c != out["coat"] and c != out["scarf"])
+	if not trousers.has(out["trousers"]):
+		out["trousers"] = trousers[rng.randi_range(0, trousers.size() - 1)]
+	return out
+
+
+## Vrai si l'écharpe de l'apparence `a` (valide) se détache de son manteau.
+static func scarf_visible(a: Dictionary) -> bool:
+	return contrasts(WS.AVATAR_PALETTE[a["coat"]], WS.AVATAR_PALETTE[a["scarf"]])
 
 
 ## Couleurs de l'apparence (déjà valide) : {skin, hair, coat, scarf, trousers}.
