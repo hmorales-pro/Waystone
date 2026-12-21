@@ -7,7 +7,9 @@ extends SceneTree
 ## toutes les captures de jour ; le crépuscule et la nuit ont les leurs.
 ## --only=1d_radeau,1m_nuit ne prend que ces captures (noms séparés par des
 ## virgules) : le monde est préparé de la même façon (constructions, radeau,
-## base…), mais les attentes des autres captures sont sautées.
+## base…), mais les attentes des autres captures sont sautées. Les captures
+## des caméras remettent Léa (1c) et le radeau (1d) à leur place, que les
+## captures du Passeur et des émotes aient été prises ou non.
 ## --qualite=basse|moyenne|haute et --style=blocs|midpoly (lus par
 ## VisualSettings) : réglage d'affichage des captures.
 
@@ -109,6 +111,14 @@ const CLIFF_WALL_HALF := 2
 const CLIFF_FACE_GAP := 0.32
 const CLIFF_BACK_GAP := 1
 const HELM_SHOT_PITCH := -0.32
+## Le radeau vu de derrière (1d) : où est la caméra par rapport au point où
+## il est appelé (le radeau pointe vers -Z).
+const RAFT_VIEW_OFFSET := Vector3(0, 4.5, 7.5)
+## 8n : images au plus pour que la caméra automatique se pose derrière le
+## barreur (là où CameraRig.free_camera la met, à HELM_CAMERA_TOLERANCE
+## bloc près : le pivot suit le radeau avec un peu de retard).
+const HELM_CAMERA_MAX_FRAMES := 240
+const HELM_CAMERA_TOLERANCE := 0.5
 const PHOTO_SHOT_AHEAD := 3.2
 const PHOTO_SHOT_SIDE := 1.4
 const PHOTO_SHOT_RISE := 0.4
@@ -225,6 +235,12 @@ var _last_shot: Image
 var _walking := false
 ## Vrai tant que le radeau de la capture 7c avance (_sail).
 var _sailing := false
+## Arrivée de Léa (1c), refaite avant les captures des caméras : elle y est
+## quelles que soient les captures prises avant (--only), à la même place.
+var _lea_entry := {}
+## Où le radeau a été appelé (1d) ; null sans eau. Il y est rappelé avant
+## 8n : 7c l'a déplacé, ou pas (--only).
+var _raft_water: Variant = null
 
 
 func _initialize() -> void:
@@ -338,7 +354,8 @@ func _run() -> void:
 	player.rotate_y(-PI / 2.0) # regarde vers +X
 	var other_pos := player.global_position + Vector3(4.5, 0, 0.6)
 	other_pos.y = game.world.shape.surface_height(floori(other_pos.x), floori(other_pos.z)) + 1
-	game.receive_player_joined({"id": 42, "nickname": "Léa", "state": [42, other_pos, PI / 2.0 + 0.3, 0.15]}) # tournée vers nous
+	_lea_entry = {"id": 42, "nickname": "Léa", "state": [42, other_pos, PI / 2.0 + 0.3, 0.15]} # tournée vers nous
+	game.receive_player_joined(_lea_entry)
 	player.head.rotation.x = -0.1
 	await _settle_for(["1c_autre_joueur"], 30)
 	await _shot("1c_autre_joueur")
@@ -347,9 +364,10 @@ func _run() -> void:
 	# Jalon 4 : le radeau, appelé sur l'eau la plus proche, vu de derrière.
 	var land_pos := player.global_position
 	var water: Variant = server.vehicles.find_open_water(land_pos, 6.0)
+	_raft_water = water
 	if water != null:
 		player.flying = true
-		_place(server, player, water + Vector3(0, 4.5, 7.5))
+		_place(server, player, water + RAFT_VIEW_OFFSET)
 		server.handle_summon_raft(me, water, 0.0)
 		player.head.rotation.x = -0.45
 		await _settle_for(["1d_radeau"], 240)
@@ -645,6 +663,14 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 	player.rotation.y = -PI / 2.0 # regarde vers +X
 	player.head.rotation.x = CAMERA_PITCH
 	player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.PLANKS))
+	# Léa revient à sa place de 1c (les captures du Passeur et des émotes,
+	# prises ou non selon --only, l'ont déplacée ou fait partir).
+	if not _lea_entry.is_empty():
+		game.receive_player_left(42)
+		await _settle(2)
+		game.receive_player_joined(_lea_entry)
+		await _settle(2)
+		game.hud.clear_notifications()
 
 	if _wants(["8p_bras_bloc_en_main"]):
 		await _settle(60)
@@ -737,6 +763,21 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 	if _wants(["8n_barre_auto"]) and not game.rafts.is_empty():
 		var raft: Raft = game.rafts.values()[0]
 		var data: VehicleManager.RaftData = server.vehicles.rafts[raft.raft_id]
+		# Rappelé là où 1d l'a posé, cap d'origine : la même scène que 7c
+		# l'ait déplacé ou non (--only). Sinon, la rive pouvait se trouver
+		# devant lui : il reculait et la caméra le prenait de face.
+		if _raft_water != null:
+			var water: Vector3 = _raft_water
+			player.flying = true
+			_place(server, player, water + RAFT_VIEW_OFFSET)
+			waited = 0
+			while not world.is_area_loaded(water, 4) and waited < 1200:
+				await process_frame
+				waited += 1
+			var refused := server.handle_summon_raft(me, water, 0.0)
+			if refused != "":
+				push_warning("8n : radeau non rappelé (%s)" % refused)
+			await _settle(5)
 		player.flying = true
 		_place(server, player, raft.seat_global_position() + Vector3(0, 1, 0))
 		waited = 0
@@ -751,25 +792,41 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 		if not server.vehicles.can_float_at(data.position + Raft.forward_of(data.yaw) * WS.RAFT_SPEED * PASSEUR_HELM_SAIL_TIME, data.yaw):
 			throttle = -throttle # la rive devant : il recule
 		var sailed := 0.0
+		var frames := 0
 		var start := data.position
 		# Comme le client à la barre (physique coupée ici) : consignes au
-		# serveur, joueur à sa place, regard dans l'axe du radeau.
-		while sailed < PASSEUR_HELM_SAIL_TIME + 0.5:
+		# serveur, joueur à sa place, regard dans l'axe du radeau, vers
+		# l'avant même s'il recule (le Passeur vu de dos). Puis on attend que
+		# la caméra se soit posée derrière lui.
+		while sailed < PASSEUR_HELM_SAIL_TIME + 0.5 \
+				or (not _helm_camera_behind(rig, player) and frames < HELM_CAMERA_MAX_FRAMES):
 			server.vehicles.set_input(me, throttle, PASSEUR_HELM_TURN, Time.get_ticks_msec())
 			player.global_position = raft.seat_global_position()
-			player.rotation.y = raft.global_rotation.y + (PI if throttle < 0.0 else 0.0)
+			player.rotation.y = raft.global_rotation.y
 			player.head.rotation.x = HELM_SHOT_PITCH
 			await process_frame
 			sailed += raft.get_process_delta_time()
-		print("  8n : mode %s, caméra à %.2f de l'œil, radeau à %.1f blocs du départ" % [
-			CameraRig.Mode.keys()[rig.mode], rig.camera.global_position.distance_to(player.head.global_position),
-			data.position.distance_to(start)])
+			frames += 1
+		print("  8n : mode %s, gaz %.1f, caméra à %.2f de l'œil%s, radeau à %.1f blocs du départ" % [
+			CameraRig.Mode.keys()[rig.mode], throttle, rig.camera.global_position.distance_to(player.head.global_position),
+			"" if _helm_camera_behind(rig, player) else " (pas derrière le barreur)", data.position.distance_to(start)])
 		if rig.mode != CameraRig.Mode.THIRD:
 			_failures += 1
 			push_error("8n : pas de troisième personne à la barre")
+		if not _helm_camera_behind(rig, player):
+			_failures += 1
+			push_error("8n : la caméra n'est pas derrière le barreur")
+		game.hud.clear_notifications() # contrée survolée ou atteinte en chemin
 		await _shot("8n_barre_auto")
 		server.request_stop_driving.rpc_id(me)
 		await _settle(5)
+
+
+## 8n : vrai si la caméra automatique est posée derrière le barreur, là où
+## CameraRig.free_camera la met à la barre (à HELM_CAMERA_TOLERANCE près).
+func _helm_camera_behind(rig: CameraRig, player: Player) -> bool:
+	var wanted := player.global_transform * CameraRig.free_camera(player.head.rotation.x, true).origin
+	return rig.camera.global_position.distance_to(wanted) <= HELM_CAMERA_TOLERANCE
 
 
 ## Pied d'une falaise près de `from` : une colonne de terre ferme dont la
