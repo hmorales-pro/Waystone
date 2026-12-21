@@ -11,6 +11,7 @@ extends RefCounted
 ##   chunks/x_y_z.bin    chunks modifiés seulement (voir ChunkEdits)
 ##   rafts.json          radeaux                          (jalon 4)
 ##   bases.json          bases (totems, zones, invités)   (jalon 5)
+##   waystones.json      pierres de chemin, Pierre-Mère   (jalon 9)
 ##   players/<id>.json   inventaire, position, carnet de route (« journal »)
 ##
 ## Tout fichier est écrit dans un « .tmp » puis renommé par-dessus l'ancien :
@@ -350,6 +351,26 @@ func load_bases() -> Variant:
 
 func store_bases(data: Dictionary) -> Error:
 	return _store_json("bases.json", data)
+
+
+# --- Pierres de chemin (jalon 9) -----------------------------------------------------
+
+const WAYSTONES_FILE := "waystones.json"
+
+
+## Contenu de waystones.json (voir Waystones.from_save), ou null : absent, ou
+## illisible (copie « .corrompu » gardée, voir _load_json ; le distinguer par
+## has_file(WAYSTONES_FILE)).
+func load_waystones() -> Variant:
+	return _load_json(WAYSTONES_FILE)
+
+
+## Pleine précision : l'heure de l'embrasement (flottant) est relue à l'identique.
+func store_waystones(data: Dictionary) -> Error:
+	var err := DirAccess.make_dir_recursive_absolute(get_dir())
+	if err != OK:
+		return err
+	return _store_json(WAYSTONES_FILE, data, true)
 
 
 ## Lit un fichier JSON du monde. Absent : null. Illisible (écriture

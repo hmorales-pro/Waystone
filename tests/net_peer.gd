@@ -556,13 +556,35 @@ func _run_client() -> void:
 	if not player.is_member_of(_base_of(HOST_NICK)):
 		return _fail("l'invitation de l'hôte n'est pas arrivée")
 	_log("le client voit la base de l'hôte et y est invité")
+	# Pierres de chemin : reçues avec le monde ; le cœur de la Pierre-Mère ne
+	# se casse pas (refus expliqué par le serveur, rien de prédit).
+	var ws: Waystones = _game.waystones
+	if ws.stones.is_empty() or ws.mother == null or not ws.mother.placed or player.waystones != ws:
+		return _fail("pierres de chemin non reçues (%d pierre(s), Mère %s)"
+			% [ws.stones.size(), ws.mother.pos if ws.mother != null else null])
+	var heart := ws.mother.heart()
+	if world.get_block(heart) != Blocks.MOTHER_DORMANT:
+		return _fail("cœur de la Pierre-Mère absent chez le client (%s : %d)" % [heart, world.get_block(heart)])
+	_log("pierres de chemin reçues : %d pierre(s), Pierre-Mère en %s" % [ws.stones.size(), ws.mother.pos])
+	var beside_z := heart.z - WS.MOTHER_GUARD_HALF - 2
+	await _fly_to(player, Vector3(heart.x + 0.5, maxi(heart.y, world.standing_y(heart.x, beside_z)), beside_z + 0.5))
+	var mother_mark := _notice_mark()
+	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, heart, player.global_position)
+	if not await _wait_notification("Refusé : ne se casse pas (Pierre-Mère)", mother_mark):
+		return _fail("casser la Pierre-Mère : refus non expliqué")
+	if world.get_block(heart) != Blocks.MOTHER_DORMANT:
+		return _fail("la Pierre-Mère a disparu chez le client")
+	_log("la Pierre-Mère ne se casse pas (refus expliqué)")
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
-	# (la base de l'hôte est à l'est), jusqu'à la terre ferme.
+	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
+	# des zones protégées des pierres (sinon le serveur refuse le totem).
 	var s := world.shape.find_spawn_point()
 	var totem := Vector3i(floori(s.x) - WS.BASE_ZONE_HALF - WS.BASE_SPAWN_CLEARANCE - 1, 0, floori(s.z))
-	while world.shape.surface_height(totem.x, totem.z) <= WS.SEA_LEVEL + 1 and totem.x > floori(s.x) - 400:
+	while (world.shape.surface_height(totem.x, totem.z) <= WS.SEA_LEVEL + 1 or _touches_waystone(ws, totem)) \
+			and totem.x > floori(s.x) - 400:
 		totem.x -= 1
 	totem.y = world.shape.surface_height(totem.x, totem.z)
+	_log("totem du client en %s" % totem)
 	await _fly_to(player, Vector3(totem) + Vector3(0.5, 4.0, 3.5))
 	while world.get_block(totem) != Blocks.AIR:
 		totem += Vector3i.UP
@@ -768,11 +790,26 @@ func _found_host_base(player: Player) -> int:
 		if h <= WS.SEA_LEVEL + 1:
 			continue
 		var cell := Vector3i(x, h, z)
+		# Zone qui toucherait celle d'une pierre de chemin : plus loin.
+		if _game.server.bases.creation_refusal(_game.server.get_player(WS.SERVER_PEER_ID), cell) != "":
+			continue
 		_teleport_host(player, Vector3(cell) + Vector3(0.5, 2.0, 2.5))
-		if _game.server.handle_place(WS.SERVER_PEER_ID, cell, Blocks.TOTEM) != "":
+		var refusal: String = _game.server.handle_place(WS.SERVER_PEER_ID, cell, Blocks.TOTEM)
+		if refusal != "":
+			_log("totem de l'hôte refusé en %s : %s" % [cell, refusal])
 			return 0
+		_log("totem de l'hôte en %s" % cell)
 		return _game.server.bases.base_with_totem(cell).id
 	return 0
+
+
+## Vrai si la zone d'une base de totem `totem` toucherait celle d'une pierre
+## de chemin (copie du client : le serveur refuserait le totem).
+static func _touches_waystone(ws: Waystones, totem: Vector3i) -> bool:
+	for r: Rect2i in ws.guard_rects():
+		if BaseZone.rect(totem).intersects(r):
+			return true
+	return false
 
 
 ## Base (côté client) dont le propriétaire est `owner_name`, ou {}.

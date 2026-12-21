@@ -63,6 +63,16 @@ func _run() -> void:
 		_test_waystone_sites_seeds)
 	_test("pierres de chemin : secours d'un biome sans site (pente relâchée, spirale)", _test_waystone_sites_rescue)
 	_test("pierres de chemin : bornes de la Pierre-Mère, zone floue", _test_waystone_mother_and_hint)
+	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
+	_test("pierres de chemin : modifications près d'un point, blocs d'un id", _test_edits_queries_for_waystones)
+	_test("pierres de chemin : aucune base ne touche une zone protégée", _test_base_waystone_guards)
+	_test("pierres de chemin : pose dans un nouveau monde, réouverture", _test_waystones_new_world)
+	_test("pierres de chemin : pose dans un monde existant", _test_waystones_existing_world)
+	_test("pierres de chemin : fichiers illisibles, rien de posé ni réécrit", _test_waystones_unreadable)
+	_test("pierres de chemin : fichier perdu, pierres reconstruites depuis les blocs", _test_waystones_adoption)
+	_test("pierres de chemin : blocs manquants reposés, découvertes, champs inconnus", _test_waystones_reconcile)
+	_test("pierres de chemin : règle fausse puis retirée", _test_waystones_rule_off)
+	_test("pierres de chemin : refus du serveur, totem, joueur coincé", _test_waystones_server_rules)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
@@ -144,6 +154,7 @@ func _run() -> void:
 	await _test_async("caméras en partie : V, mur, visée en troisième personne, bras, mode photo", _test_solo_cameras)
 	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
 	await _test_async("blocs incassables : refus expliqué, rien de prédit (pierre de chemin)", _test_solo_unbreakable_block)
+	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -1314,6 +1325,524 @@ func _test_waystone_mother_and_hint() -> void:
 	check(dirs.size() > stones.size() / 2, "zones floues décalées dans des directions variées (%d)" % dirs.size())
 	check(WaystoneSites.hint_center(TEST_SEED + 1, "waystone:stone.3_5", Vector3i(800, 70, 1300))
 		!= WaystoneSites.hint_center(TEST_SEED, "waystone:stone.3_5", Vector3i(800, 70, 1300)), "zone floue : dépend de la seed")
+
+
+
+## État des pierres (core/waystones.gd), logique pure : lecture et écriture
+## avec tout ce qui est inconnu gardé, zones protégées, réseau, progression.
+func _test_waystones_state() -> void:
+	var d := {
+		"version": 3, "layout_version": 1, "placed_day": 2, "next_fragment": 4,
+		"pack_field": {"a": 1, "b": [1, 2.5]},
+		"skipped": ["waystone:stone.6_1"],
+		"stones": {
+			"waystone:stone.3_5": {"pos": [842, 71, 1360], "biome": "waystone:marsh", "region": "waystone:marsh",
+				"offering": "waystone:sand", "amount": 5, "revealed": true, "found": true, "found_by": "Tom",
+				"found_day": 4, "lit": true, "lit_by": "Tom", "lit_day": 5, "fragment": "waystone:fragment.02",
+				"glow": 2},
+			"waystone:stone.4_5": {"pos": [1100, 70, 1350], "biome": "waystone:forest", "region": "waystone:forest",
+				"offering": "monpack:amber", "amount": 6, "revealed": false, "found": false, "found_by": "",
+				"found_day": 0, "lit": false, "lit_by": "", "lit_day": 0, "fragment": ""},
+			"monpack:stone.9_9": {"pos": [300, 80, 300], "power": 3},
+			"waystone:stone.bad": {"pos": "ici"},
+		},
+		"mother": {"pos": [1031, 66, 998], "ground": 64, "lit": false, "lit_day": 0, "lit_time": 0.25,
+			"participants": [], "absent_keys": ["tom"], "song": "x"},
+	}
+	var w := Waystones.from_save(d)
+	check(w.stones.size() == 2 and w.foreign.size() == 2, "pierres de ce jeu lues, les autres gardées telles quelles")
+	var s: Waystones.Stone = w.stones["waystone:stone.3_5"]
+	check(s.pos == Vector3i(842, 71, 1360) and s.amount == 5 and s.amount is int and s.lit and s.found_by == "Tom"
+		and s.found_day == 4 and s.top() == Vector3i(842, 72, 1360) and s.top_block() == Blocks.WAYSTONE_LIT,
+		"pierre relue (entiers en int)")
+	check(w.mother.placed and w.mother.pos == Vector3i(1031, 66, 998) and w.mother.ground == 64
+		and w.mother.heart() == Vector3i(1031, 69, 998) and w.mother.absent_keys == ["tom"], "Mère relue")
+	check(w.next_fragment_index == 4 and w.skipped == ["waystone:stone.6_1"] and w.placed_day == 2, "fil et pierres sans place")
+	# Aller-retour à l'identique, inconnus compris ; version jamais rabaissée.
+	var again := Waystones.from_save(JSON.parse_string(JSON.stringify(w.to_save()))).to_save()
+	check(JSON.stringify(again, "", true) == JSON.stringify(w.to_save(), "", true), "aller-retour stable")
+	check(again["pack_field"] == {"a": 1, "b": [1, 2.5]} and again["version"] == 3, "champs inconnus et version gardés")
+	check(again["stones"]["monpack:stone.9_9"] == {"pos": [300, 80, 300], "power": 3}
+		and again["stones"]["waystone:stone.bad"] == {"pos": "ici"}, "pierres d'un autre espace de noms gardées")
+	check(again["stones"]["waystone:stone.3_5"]["glow"] == 2 and again["mother"]["song"] == "x",
+		"champs inconnus d'une pierre et de la Mère gardés")
+	var unreadable := Waystones.from_save({"stones": "abîmé", "mother": null})
+	check(unreadable.to_save()["stones"] == "abîmé" and not unreadable.mother.placed, "« stones » illisible gardé tel quel")
+	# Zones protégées : 3 × 3 de la pierre, du sol sous le socle au haut + 3 ;
+	# 5 × 5 pour la Mère ; celle d'une pierre d'un autre espace de noms aussi.
+	var top_guard := s.top().y + WS.WAYSTONE_GUARD_ABOVE
+	check(w.guard_contains(s.pos + Vector3i(1, 0, -1)) and w.guard_contains(Vector3i(s.pos.x, s.pos.y - 1, s.pos.z))
+		and w.guard_contains(Vector3i(s.pos.x, top_guard, s.pos.z)), "zone d'une pierre")
+	check(not w.guard_contains(s.pos + Vector3i(2, 0, 0)) and not w.guard_contains(Vector3i(s.pos.x, s.pos.y - 2, s.pos.z))
+		and not w.guard_contains(Vector3i(s.pos.x, top_guard + 1, s.pos.z)), "à 2 blocs : libre")
+	check(w.guard_contains(Vector3i(302 - 1, 80, 300)) and not w.guard_contains(Vector3i(302, 80, 300)),
+		"pierre d'un autre espace de noms : zone protégée")
+	var m := w.mother
+	check(w.guard_contains(m.pos + Vector3i(2, 0, -2)) and w.guard_contains(Vector3i(m.pos.x, m.ground, m.pos.z))
+		and not w.guard_contains(m.pos + Vector3i(3, 0, 0)) and not w.guard_contains(Vector3i(m.pos.x, m.ground - 1, m.pos.z))
+		and w.guard_contains(m.heart() + Vector3i(0, WS.WAYSTONE_GUARD_ABOVE, 0)), "zone de la Mère : 5 × 5")
+	check(w.guard_rects().size() == 4 and w.guard_rects().has(Rect2i(841, 1359, 3, 3))
+		and w.guard_rects().has(Rect2i(1029, 996, 5, 5)), "colonnes des zones (refus du totem)")
+	check(w.stone_at_column(s.pos) == s.key and w.stone_at_column(s.top()) == s.key
+		and w.stone_at_column(s.top() + Vector3i.UP) == "" and w.stone_at_column(s.pos + Vector3i(1, 0, 0)) == "",
+		"colonne d'une pierre, socle compris")
+	check(w.is_mother_block(m.heart()) and w.is_mother_block(m.pos + Vector3i(-1, 0, 1)) and not w.is_mother_block(m.pos + Vector3i(2, 0, 0)),
+		"blocs de la Mère")
+	# Réseau : ni les pierres d'un autre espace de noms, ni absent_keys ;
+	# offrande par id (inconnue : Blocks.UNKNOWN).
+	var net := w.to_network()
+	check(net["stones"].size() == 2 and net["stones"][0]["key"] == "waystone:stone.3_5", "réseau : pierres de ce jeu seulement")
+	check(net["stones"][0]["offering"] == Blocks.SAND and net["stones"][1]["offering"] == Blocks.UNKNOWN
+		and net["stones"][0]["pos"] is Vector3i and net["stones"][0]["top"] == s.top(), "réseau : offrande par id")
+	check(not net["mother"].has("absent_keys") and net["mother"]["pos"] == m.pos, "réseau : Mère sans absent_keys")
+	var client := Waystones.from_network(net)
+	check(client.stones.size() == 2 and client.guard_contains(s.pos + Vector3i(1, 0, 1)) and client.mother.placed
+		and client.guard_contains(m.pos + Vector3i(2, 0, 2)), "copie du client : mêmes zones")
+	check(Waystones.from_network(null).stones.is_empty() and Waystones.from_network({"stones": [1, {"key": 3}]}).stones.is_empty()
+		and Waystones.from_network(null).mother == null and not Waystones.from_network(null).guard_contains(s.pos),
+		"copie du client : rien de mal formé")
+	# Progression : biomes couverts (un îlot compte comme plage), fragments,
+	# voisine à révéler.
+	var p := Waystones.new()
+	var biomes := Waystones.land_biome_keys()
+	for i in biomes.size():
+		var st := Waystones.Stone.new()
+		st.key = "waystone:stone.%d_0" % i
+		st.pos = Vector3i(100 * i, 70, 0)
+		st.biome = biomes[i]
+		st.region = "waystone:islets" if biomes[i] == "waystone:beach" else biomes[i]
+		st.lit = i < biomes.size() - 1
+		p.stones[st.key] = st
+	check(not p.mother_ready(), "quatre biomes : rien")
+	(p.stones["waystone:stone.%d_0" % (biomes.size() - 1)] as Waystones.Stone).lit = true
+	check(p.mother_ready() and p.regions_lit().has("waystone:islets"), "cinq biomes (îlot = plage) : la Mère est prête")
+	p.next_fragment_index = 2
+	check(p.next_fragment("waystone:marsh") == "waystone:fragment.02", "fragment k au k-ième rallumage")
+	p.next_fragment_index = WS.FRAGMENT_COUNT + 1
+	check(p.next_fragment("waystone:marsh") == "waystone:engraving.marsh", "au-delà : la gravure de la contrée")
+	var far := Waystones.Stone.new()
+	far.key = "waystone:stone.9_9"
+	far.pos = Vector3i(1000, 70, 0)
+	p.stones[far.key] = far
+	var near := Waystones.Stone.new()
+	near.key = "waystone:stone.8_8"
+	near.pos = Vector3i(50, 70, 30)
+	p.stones[near.key] = near
+	check(p.neighbor_to_reveal("waystone:stone.0_0") == near.key, "voisine : la plus proche ni révélée, ni trouvée, ni rallumée")
+	near.found = true
+	check(p.neighbor_to_reveal("waystone:stone.0_0") == far.key, "une pierre trouvée n'est plus à révéler")
+	# Zones du départ : une par biome terrestre, la plus proche (plage de côte d'abord).
+	var r := Waystones.new()
+	for e: Array in [["a", "waystone:beach", "waystone:islets", 10], ["b", "waystone:beach", "waystone:beach", 300],
+			["c", "waystone:marsh", "waystone:marsh", 200], ["d", "waystone:marsh", "waystone:marsh", 100]]:
+		var st := Waystones.Stone.new()
+		st.key = "waystone:stone." + e[0]
+		st.biome = e[1]
+		st.region = e[2]
+		st.pos = Vector3i(e[3], 70, 0)
+		r.stones[st.key] = st
+	var shown := r.reveal_initial(Vector3.ZERO)
+	check(shown == ["waystone:stone.d", "waystone:stone.b"], "zones du départ : une par contrée, la plus proche, de côte (%s)" % [shown])
+	check(r.reveal_initial(Vector3.ZERO).is_empty(), "déjà révélées : rien de plus")
+
+
+## Modifications : y en a-t-il près d'un point (pose dans un monde existant),
+## où sont les blocs d'un id (reconstruction).
+func _test_edits_queries_for_waystones() -> void:
+	var e := ChunkEdits.new()
+	var shape := WorldShape.new(TEST_SEED)
+	var at := Vector3i(500, 60, 500)
+	check(not e.has_edits_near(at, 4), "aucune modification")
+	e.set_block(at + Vector3i(4, -4, 4), Blocks.PLANKS, shape.block_at(504, 56, 504))
+	check(e.has_edits_near(at, 4) and not e.has_edits_near(at, 3), "cube de rayon 4 (Tchebychev)")
+	check(e.has_edits_in(at + Vector3i(4, -4, 4), at + Vector3i(9, 9, 9)) and not e.has_edits_in(at + Vector3i(5, -4, 4), at + Vector3i(9, 9, 9)),
+		"boîte comprise")
+	var far := Vector3i(30, 70, 1900)
+	e.set_block(far, Blocks.WAYSTONE_LIT, Blocks.AIR)
+	e.set_block(far + Vector3i(0, 0, 1), 3000, Blocks.AIR)
+	e.set_block(Vector3i(1800, 3, 20), Blocks.WAYSTONE_DORMANT, Blocks.STONE)
+	var ids: Array[int] = [Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT]
+	var expected: Array[Vector3i] = [far, Vector3i(1800, 3, 20)]
+	expected.sort()
+	check(e.find_blocks_of(ids) == expected, "blocs d'un id dans tout le monde (%s)" % [e.find_blocks_of(ids)])
+	check(e.has_edits_near(far + Vector3i(0, 0, 2), 1), "un id inconnu compte comme une modification")
+
+
+## Bases : un totem dont la zone toucherait une zone protégée est refusé, en
+## dernier (le départ garde son message) ; juste au-delà, permis.
+func _test_base_waystone_guards() -> void:
+	var bm := BaseManager.new()
+	bm.set_spawn(Vector3(1000.5, 70, 1000.5))
+	var alice := ServerPlayer.new(2, "Alice", "")
+	var stone := Vector3i(1200, 70, 1000)
+	var rects: Array[Rect2i] = [Rect2i(stone.x - WS.WAYSTONE_GUARD_HALF, stone.z - WS.WAYSTONE_GUARD_HALF,
+		2 * WS.WAYSTONE_GUARD_HALF + 1, 2 * WS.WAYSTONE_GUARD_HALF + 1)]
+	check(bm.creation_refusal(alice, stone + Vector3i(WS.BASE_ZONE_HALF + WS.WAYSTONE_GUARD_HALF, 0, 0)) == "", "sans zones : permis")
+	bm.set_waystone_guards(rects)
+	var touching := stone + Vector3i(WS.BASE_ZONE_HALF + WS.WAYSTONE_GUARD_HALF, 0, 0)
+	check(bm.creation_refusal(alice, touching) == "trop près d'une pierre de chemin : elle doit rester à tous",
+		"zone qui touche celle d'une pierre : refusé (%s)" % bm.creation_refusal(alice, touching))
+	check(bm.creation_refusal(alice, touching + Vector3i(1, 0, 0)) == "", "juste au-delà : permis")
+	check(bm.creation_refusal(alice, stone - Vector3i(WS.BASE_ZONE_HALF + WS.WAYSTONE_GUARD_HALF, 0, 0)).begins_with("trop près d'une pierre")
+		and bm.creation_refusal(alice, stone + Vector3i(0, 0, WS.BASE_ZONE_HALF + WS.WAYSTONE_GUARD_HALF + 1)) == "",
+		"de tous les côtés")
+	# Près du départ, la zone de la Mère est touchée aussi : le message du départ reste.
+	var mother_rects: Array[Rect2i] = [Rect2i(1008, 998, 5, 5)]
+	bm.set_waystone_guards(mother_rects)
+	check(bm.creation_refusal(alice, Vector3i(1002, 70, 1000)) == "trop près du point de départ du monde",
+		"ordre des refus : le départ d'abord")
+
+
+# --- Pierres de chemin : le serveur les pose (jalon 9, étape 3) ---------------------
+
+var _ws_server: GameServer
+var _ws_world: World
+
+
+## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
+## pierres se fait dans start().
+func _start_server_only(preset := WS.RULES_DEFAULT) -> GameServer:
+	_ws_world = World.new()
+	_ws_server = GameServer.new()
+	_ws_server.world = _ws_world
+	root.add_child(_ws_server)
+	if _ws_server.start(TEST_WORLD, TEST_SEED, preset) != OK:
+		check(false, "démarrage du serveur de test")
+	return _ws_server
+
+
+## Arrête le serveur : sa sortie de l'arbre sauvegarde tout (GameServer._exit_tree).
+func _stop_server_only() -> void:
+	if _ws_server != null and is_instance_valid(_ws_server):
+		_ws_server.free()
+	if _ws_world != null and is_instance_valid(_ws_world):
+		_ws_world.free()
+	_ws_server = null
+	_ws_world = null
+
+
+func _ws_file() -> String:
+	return WorldSave.world_dir(TEST_WORLD).path_join(WorldSave.WAYSTONES_FILE)
+
+
+func _ws_store_file(text: String, file := WorldSave.WAYSTONES_FILE) -> void:
+	DirAccess.make_dir_recursive_absolute(WorldSave.world_dir(TEST_WORLD))
+	var f := FileAccess.open(WorldSave.world_dir(TEST_WORLD).path_join(file), FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _count_stone_blocks(edits: ChunkEdits) -> int:
+	var ids: Array[int] = [Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+	return edits.find_blocks_of(ids).size()
+
+
+## Nouveau monde : les pierres et la Mère sont posées au démarrage, une fois ;
+## à la réouverture rien n'est reposé ni déplacé.
+func _test_waystones_new_world() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	check(k.status == WaystoneKeeper.Status.ACTIVE and FileAccess.file_exists(_ws_file()), "nouveau monde : pierres posées, fichier écrit")
+	var st := k.state
+	check(st.stones.size() >= 20 and k.placed_keys.size() == st.stones.size() and k.adopted_keys.is_empty(),
+		"pierres posées (%d, %d sans place)" % [st.stones.size(), st.skipped.size()])
+	var edits := server.world.edits
+	var ok := true
+	var amounts_ok := true
+	var revealed := {}
+	for key: String in st.stones:
+		var s: Waystones.Stone = st.stones[key]
+		ok = ok and edits.get_raw_block(s.pos) == Blocks.WAYSTONE_FOOT and edits.get_raw_block(s.top()) == Blocks.WAYSTONE_DORMANT \
+			and s.pos.y == server.world.shape.surface_height(s.pos.x, s.pos.z) and not s.lit and not s.found
+		amounts_ok = amounts_ok and s.amount >= WS.WAYSTONE_OFFERING_FLOOR and s.amount <= 6 \
+			and s.amount == WaystoneSites.amount_of(TEST_SEED, key, s.offering, Vector2i(4, 6))
+		if s.revealed:
+			check(not revealed.has(s.biome), "une zone du départ par biome (%s)" % s.biome)
+			revealed[s.biome] = true
+	check(ok, "socle et haut endormi posés sur le sol")
+	check(amounts_ok, "Balade : offrandes de 4 à 6 (une de moins pour mousse et charbon, jamais sous 4)")
+	check(revealed.size() == Biomes.LAND.size(), "zones floues du départ : une par biome terrestre (%d)" % revealed.size())
+	var m := st.mother
+	check(m.placed and edits.get_raw_block(m.heart()) == Blocks.MOTHER_DORMANT, "Pierre-Mère posée, cœur endormi")
+	var ring := maxi(absi(m.pos.x - floori(server.spawn_point.x)), absi(m.pos.z - floori(server.spawn_point.z)))
+	check(ring >= WS.MOTHER_RING_MIN and ring <= WS.MOTHER_FALLBACK_MAX, "Mère près de l'arrivée (%d blocs)" % ring)
+	var cells_ok := true
+	for cell in k.mother_cells(m.pos):
+		cells_ok = cells_ok and edits.get_raw_block(cell) == Blocks.WAYSTONE_FOOT
+	check(cells_ok and m.ground < m.pos.y, "socle de la Mère (fondation comprise)")
+	check(server.bases.waystone_guards.size() == st.stones.size() + 1, "zones protégées données aux bases")
+	var info := server.world_info_for(ServerPlayer.new(5, "Zoe", ""), [])
+	check(info.has("waystones") and info["waystones"]["stones"].size() == st.stones.size()
+		and info["waystones"]["mother"]["pos"] == m.pos, "world_info : pierres et Mère")
+	var before := JSON.stringify(st.to_save(), "", true)
+	var count := edits.get_edit_count()
+	_stop_server_only()
+	# Réouverture : rien de reposé, rien de déplacé.
+	server = _start_server_only()
+	k = server.waystone_keeper
+	check(k.placed_keys.is_empty() and k.adopted_keys.is_empty() and k.restored_cells.is_empty() and k.conflict_cells.is_empty(),
+		"réouverture : rien de reposé")
+	check(JSON.stringify(k.state.to_save(), "", true) == before and server.world.edits.get_edit_count() == count,
+		"réouverture : même état, mêmes blocs")
+	_stop_server_only()
+
+
+## Monde existant (d'avant le jalon 9) : aucune pierre dans une base, sur une
+## construction, sur un joueur sauvegardé, sur un radeau ni dans un chunk
+## verrouillé ; aucun bloc posé n'est écrasé ; la Mère sans place libre n'a
+## pas de bloc. Règles Voyage : offrandes de 5 à 8.
+func _test_waystones_existing_world() -> void:
+	_cleanup_test_world()
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var plan := WaystoneSites.plan(shape, spawn)
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED, WS.RULES_VOYAGE)
+	var edits := ChunkEdits.new()
+	var site := func(i: int) -> Vector3i: return plan[i]["sites"][0]["pos"]
+	# Base de Tom : totem à 10 blocs de la place de la pierre 0.
+	var p0: Vector3i = site.call(0)
+	var totem := Vector3i(p0.x + 10, shape.surface_height(p0.x + 10, p0.z), p0.z)
+	edits.set_block(totem, Blocks.TOTEM, shape.block_at(totem.x, totem.y, totem.z))
+	save.store_bases({"next_id": 2, "bases": [{"id": 1, "owner_key": "tom", "owner_name": "Tom", "name": "Chez Tom",
+		"totem": [totem.x, totem.y, totem.z], "guests": []}]})
+	# Une maison à côté de la place de la pierre 1.
+	var house: Vector3i = site.call(1) + Vector3i(2, 1, 2)
+	edits.set_block(house, Blocks.PLANKS, shape.block_at(house.x, house.y, house.z))
+	# Un joueur sauvegardé sur la place de la pierre 2.
+	var p2: Vector3i = site.call(2)
+	var tom := ServerPlayer.new(3, "Tom", "")
+	tom.position = Vector3(p2) + Vector3(0.5, 0, 0.5)
+	save.store_player(tom.key, tom.to_dict())
+	# Un radeau sur la place de la pierre 3 (rien ne les empêche ici).
+	var p3: Vector3i = site.call(3)
+	save.store_rafts([{"id": 1, "owner_key": "tom", "owner_name": "Tom", "position": [p3.x + 0.5, 0, p3.z + 0.5], "yaw": 0.0}])
+	# La Mère : une construction sur chacune de ses places.
+	for c: Dictionary in WaystoneSites.mother_candidates(shape, spawn):
+		var cell: Vector3i = c["pos"] + Vector3i(0, 1, 0)
+		edits.set_block(cell, Blocks.PLANKS, shape.block_at(cell.x, cell.y, cell.z))
+	# Le chunk de la place de la pierre 4 : d'une version plus récente.
+	var locked := ChunkEdits.chunk_of(site.call(4))
+	var expected := {}
+	check(save.store_chunk_edits(edits) == OK, "monde existant écrit")
+	var locked_path := save.chunks_dir().path_join(ChunkEdits.chunk_key(locked) + ".bin")
+	var locked_bytes := PackedByteArray([99, 1, 2, 3])
+	var lf := FileAccess.open(locked_path, FileAccess.WRITE)
+	lf.store_buffer(locked_bytes)
+	lf.close()
+	for pos in [totem, house]:
+		if ChunkEdits.chunk_of(pos) != locked:
+			expected[pos] = edits.get_raw_block(pos)
+	for c: Dictionary in WaystoneSites.mother_candidates(shape, spawn):
+		var cell: Vector3i = c["pos"] + Vector3i(0, 1, 0)
+		if ChunkEdits.chunk_of(cell) != locked:
+			expected[cell] = Blocks.PLANKS
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	var st := k.state
+	check(k.status == WaystoneKeeper.Status.ACTIVE and st.stones.size() >= 15, "monde existant : pierres posées (%d)" % st.stones.size())
+	var we := server.world.edits
+	var kept := true
+	for pos: Vector3i in expected:
+		kept = kept and we.get_raw_block(pos) == expected[pos]
+	check(kept, "aucun bloc posé écrasé")
+	check(FileAccess.get_file_as_bytes(locked_path) == locked_bytes, "chunk verrouillé : intact")
+	var base_rect := BaseZone.rect(totem)
+	var away := true
+	var amounts := true
+	for key: String in st.stones:
+		var s: Waystones.Stone = st.stones[key]
+		var g := Waystones.stone_guard(s.pos)
+		var rect := Rect2i(g[0].x, g[0].z, g[1].x - g[0].x + 1, g[1].z - g[0].z + 1)
+		away = away and not rect.intersects(base_rect)
+		away = away and maxi(absi(s.pos.x - house.x), absi(s.pos.z - house.z)) > WS.WAYSTONE_CLEAR_RADIUS
+		away = away and not AABB(Vector3(g[0]) - Vector3.ONE * 3, Vector3(g[1] - g[0] + Vector3i.ONE) + Vector3.ONE * 6).has_point(tom.position)
+		away = away and not server.vehicles.covers_columns(rect.grow(WS.WAYSTONE_PLAYER_CLEARANCE))
+		for cx in range(ChunkEdits.chunk_of(g[0]).x, ChunkEdits.chunk_of(g[1]).x + 1):
+			for cy in range(ChunkEdits.chunk_of(g[0]).y, ChunkEdits.chunk_of(g[1]).y + 1):
+				for cz in range(ChunkEdits.chunk_of(g[0]).z, ChunkEdits.chunk_of(g[1]).z + 1):
+					away = away and Vector3i(cx, cy, cz) != locked
+		amounts = amounts and s.amount == WaystoneSites.amount_of(TEST_SEED, key, s.offering, Vector2i(5, 8)) \
+			and s.amount >= WS.WAYSTONE_OFFERING_FLOOR and s.amount <= 8 \
+			and (s.amount >= 5 or WS.OFFERING_RARITY.has(s.offering))
+	check(away, "aucune pierre dans une base, sur une construction, un joueur, un radeau ou un chunk verrouillé")
+	for i in 5:
+		var key: String = plan[i]["key"]
+		check(st.skipped.has(key) or (st.stones.has(key) and (st.stones[key] as Waystones.Stone).pos != site.call(i)),
+			"pierre %s : pas sur sa première place, occupée" % key)
+	check(amounts, "Voyage : offrandes de 5 à 8 (4 pour mousse et charbon)")
+	check(not st.mother.placed and _count_stone_blocks(we) == st.stones.size(), "Mère sans place libre : pas de bloc")
+	check(server.world_info_for(tom, [])["waystones"]["mother"]["pos"] == null, "world_info : Mère sans position")
+	_stop_server_only()
+
+
+## Fichiers illisibles : rien n'est posé ni réécrit de la partie.
+func _test_waystones_unreadable() -> void:
+	# bases.json illisible : la pose est reportée (une pierre ne doit pas
+	# tomber dans une base inconnue).
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	_ws_store_file("{abîmé", "bases.json")
+	var server := _start_server_only()
+	check(server.waystone_keeper.status == WaystoneKeeper.Status.DEFERRED and server.waystone_keeper.state == null,
+		"bases.json illisible : pose reportée")
+	check(_count_stone_blocks(server.world.edits) == 0 and server.bases.waystone_guards.is_empty()
+		and server.world_info_for(ServerPlayer.new(5, "Zoe", ""), [])["waystones"]["stones"].is_empty(), "rien de posé")
+	_stop_server_only()
+	check(not FileAccess.file_exists(_ws_file()), "pas de waystones.json écrit")
+	# waystones.json illisible : rien posé, rien réécrit, copie .corrompu.
+	for text in ["{pas du json", "[1, 2]"]:
+		_cleanup_test_world()
+		save = WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+		_ws_store_file(text)
+		server = _start_server_only()
+		check(server.waystone_keeper.status == WaystoneKeeper.Status.UNREADABLE and server.bases.waystone_guards.is_empty()
+			and _count_stone_blocks(server.world.edits) == 0 and server.waystone_keeper.build_refusal(Vector3i(1000, 70, 1000)) == "",
+			"waystones.json illisible (%s) : rien de posé" % text)
+		_stop_server_only()
+		check(FileAccess.get_file_as_string(_ws_file()) == text and FileAccess.file_exists(_ws_file() + ".corrompu"),
+			"waystones.json illisible : gardé tel quel, copie .corrompu")
+	_cleanup_test_world()
+
+
+## waystones.json perdu, blocs présents : les pierres sont reconstruites
+## depuis les blocs (adoptées), jamais reposées en double ; le fil des
+## fragments continue. Un .tmp illisible seul : comme un fichier absent.
+func _test_waystones_adoption() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var st := server.waystone_keeper.state
+	var keys := st.stones.keys()
+	keys.sort()
+	var lit: Waystones.Stone = st.stones[keys[0]]
+	server.world.apply_block_change(lit.top(), Blocks.WAYSTONE_LIT)
+	var mother_pos := st.mother.pos
+	var positions := {}
+	for key: String in st.stones:
+		positions[key] = (st.stones[key] as Waystones.Stone).pos
+	var count := server.world.edits.get_edit_count()
+	_stop_server_only()
+	DirAccess.remove_absolute(_ws_file())
+	_ws_store_file("{coupé", WorldSave.WAYSTONES_FILE + ".tmp")
+	server = _start_server_only()
+	var k := server.waystone_keeper
+	st = k.state
+	check(k.status == WaystoneKeeper.Status.ACTIVE and k.placed_keys.is_empty() and k.adopted_keys.size() == positions.size(),
+		"pierres reconstruites depuis les blocs, aucune reposée (%d / %d)" % [k.adopted_keys.size(), positions.size()])
+	var same := true
+	for key: String in positions:
+		same = same and st.stones.has(key) and (st.stones[key] as Waystones.Stone).pos == positions[key]
+	check(same, "mêmes clés, mêmes places (offrande du plan)")
+	check((st.stones[lit.key] as Waystones.Stone).lit and st.next_fragment_index == 2, "pierre rallumée reconnue, fil des fragments continué")
+	check(st.mother.placed and st.mother.pos == mother_pos and server.world.edits.get_edit_count() == count, "Mère reconnue, aucun bloc de plus")
+	_stop_server_only()
+	check(FileAccess.file_exists(_ws_file()), "waystones.json réécrit")
+	_cleanup_test_world()
+
+
+## waystones.json présent : les blocs qui manquent (arrêt brutal entre le
+## fichier et les chunks) sont reposés, sans écraser un bloc posé ; une pierre
+## dans les découvertes du monde devient trouvée ; les champs inconnus sont
+## gardés.
+func _test_waystones_reconcile() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var st := server.waystone_keeper.state
+	var keys := st.stones.keys()
+	keys.sort()
+	var a: Waystones.Stone = st.stones[keys[0]]
+	var b: Waystones.Stone = st.stones[keys[1]]
+	var c_key: String = keys[2]
+	var heart := st.mother.heart()
+	_stop_server_only()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var edits := save.load_chunk_edits()
+	var shape := WorldShape.new(TEST_SEED)
+	for cell: Vector3i in [a.pos, a.top(), heart]:
+		edits.set_block(cell, shape.block_at(cell.x, cell.y, cell.z), shape.block_at(cell.x, cell.y, cell.z))
+	edits.set_block(b.top(), Blocks.PLANKS, shape.block_at(b.top().x, b.top().y, b.top().z))
+	save.store_chunk_edits(edits)
+	save.discoveries.claim(Waystones.JOURNAL_CATEGORY, c_key, "Tom", 4)
+	save.store_to_disk()
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	data["pack_field"] = {"x": 1}
+	data["stones"][c_key]["glow"] = 3
+	data["stones"]["monpack:stone.1"] = {"pos": [10, 80, 10], "power": 2}
+	_ws_store_file(JSON.stringify(data))
+	server = _start_server_only()
+	var k := server.waystone_keeper
+	var we := server.world.edits
+	check(k.restored_cells.size() == 3 and we.get_raw_block(a.pos) == Blocks.WAYSTONE_FOOT
+		and we.get_raw_block(a.top()) == Blocks.WAYSTONE_DORMANT and we.get_raw_block(heart) == Blocks.MOTHER_DORMANT,
+		"blocs manquants reposés (%d)" % k.restored_cells.size())
+	check(k.conflict_cells.size() == 1 and k.conflict_cells[0] == b.top() and we.get_raw_block(b.top()) == Blocks.PLANKS, "bloc posé à la place : gardé")
+	var c: Waystones.Stone = k.state.stones[c_key]
+	check(c.found and c.found_by == "Tom" and c.found_day == 4, "découverte du monde : pierre trouvée")
+	check(k.state.guard_contains(Vector3i(10, 80, 10)), "pierre d'un pack absent : toujours protégée")
+	_stop_server_only()
+	var again: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	# Relu du JSON : les nombres sont des flottants.
+	check(again["pack_field"] == {"x": 1.0} and again["stones"][c_key]["glow"] == 3 and again["stones"][c_key]["found"] == true
+		and again["stones"]["monpack:stone.1"] == {"pos": [10.0, 80.0, 10.0], "power": 2.0}, "champs et pierres inconnus gardés")
+	_cleanup_test_world()
+
+
+## Règle « pierres » fausse : rien n'est posé ; retirée, la pose se fait à
+## l'ouverture suivante.
+func _test_waystones_rule_off() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	save.rules.overrides[WS.RULE_WAYSTONES] = false
+	save.store_to_disk()
+	var server := _start_server_only()
+	check(server.waystone_keeper.status == WaystoneKeeper.Status.DISABLED and _count_stone_blocks(server.world.edits) == 0,
+		"règle fausse : pas de pierres")
+	_stop_server_only()
+	check(not FileAccess.file_exists(_ws_file()), "règle fausse : pas de fichier")
+	save = WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	save.rules.overrides.erase(WS.RULE_WAYSTONES)
+	save.store_to_disk()
+	server = _start_server_only()
+	check(server.waystone_keeper.status == WaystoneKeeper.Status.ACTIVE and server.waystone_keeper.placed_keys.size() > 0,
+		"règle retirée : pierres posées à l'ouverture suivante")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Règles d'une pierre côté serveur : zone protégée refusée (casser, poser),
+## refus du totem qui la toucherait, joueur sauvegardé dans une pierre remonté.
+func _test_waystones_server_rules() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	var spawn := server.spawn_point
+	# La pierre la plus proche du départ hors de sa zone sans bases.
+	var best: Waystones.Stone = null
+	var far_enough := WS.BASE_SPAWN_CLEARANCE + 3 * WS.BASE_ZONE_HALF
+	for key: String in k.state.stones:
+		var s: Waystones.Stone = k.state.stones[key]
+		var dist := Vector2(s.pos.x - spawn.x, s.pos.z - spawn.z).length()
+		if dist > far_enough and (best == null or dist < Vector2(best.pos.x - spawn.x, best.pos.z - spawn.z).length()):
+			best = s
+	check(k.build_refusal(best.top() + Vector3i(1, 2, -1)) == WaystoneKeeper.GUARD_REFUSAL
+		and k.build_refusal(best.pos + Vector3i(0, -1, 0)) == WaystoneKeeper.GUARD_REFUSAL
+		and k.build_refusal(best.pos + Vector3i(2, 0, 0)) == "", "zone protégée : refus du serveur")
+	var alice := ServerPlayer.new(2, "Alice", "")
+	var d := WS.BASE_ZONE_HALF + WS.WAYSTONE_GUARD_HALF
+	var near := best.pos + Vector3i(d, 0, 0)
+	check(server.bases.creation_refusal(alice, near) == "trop près d'une pierre de chemin : elle doit rester à tous",
+		"totem trop près d'une pierre : refusé")
+	# Joueur sauvegardé dans le socle d'une pierre posée depuis : remonté.
+	var zoe := ServerPlayer.new(5, "Zoe", "")
+	zoe.position = Vector3(best.pos) + Vector3(0.5, 0.2, 0.5)
+	server.save.store_player(zoe.key, zoe.to_dict())
+	var p := server.new_player(5, "", "Zoe", {})
+	check(p.position.y >= best.top().y + 1 and absf(p.position.x - zoe.position.x) < 0.01, "joueur dans une pierre : remonté (%s)" % p.position)
+	var free := ServerPlayer.new(6, "Libre", "")
+	free.position = Vector3(best.pos) + Vector3(3.5, 0, 0.5)
+	check(not k.unstick(free), "joueur à côté : pas déplacé")
+	_stop_server_only()
+	_cleanup_test_world()
 
 
 func _test_midpoly_materials() -> void:
@@ -6886,6 +7415,66 @@ func _test_solo_unbreakable_block() -> void:
 	await _frames(2)
 
 
+
+## Pierres de chemin en partie : le joueur reçoit les pierres et la Mère ; la
+## Mère ne se casse pas ; dans la zone protégée on ne casse ni ne pose rien
+## (refus expliqué, inventaire inchangé) ; juste à côté, si.
+func _test_solo_waystones() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var ks := server.waystone_keeper
+	check(ks.is_active() and ks.state.mother.placed, "pierres posées dans le monde de test")
+	if not ks.is_active() or not ks.state.mother.placed:
+		return
+	var client: Waystones = _game.waystones
+	check(client.stones.size() == ks.state.stones.size() and client.mother != null
+		and client.mother.pos == ks.state.mother.pos and player.waystones == client, "le joueur reçoit les pierres et la Mère")
+	var m := ks.state.mother
+	player.flying = true
+	var side_z := m.pos.z - WS.MOTHER_GUARD_HALF - 1 # hors de la zone protégée
+	_teleport(player, Vector3(m.pos.x + 0.5, world.standing_y(m.pos.x, side_z), side_z + 0.5))
+	await _frames(5)
+	var sp: ServerPlayer = server.get_player(me)
+	sp.inventory.add(Blocks.STONE, 2)
+	var before := sp.inventory.to_network()
+	check(server.handle_break(me, m.heart()) == "ne se casse pas (Pierre-Mère)", "le cœur de la Mère ne se casse pas")
+	await _frames(2)
+	check(_count_notifications("Refusé : ne se casse pas (Pierre-Mère)") >= 1, "le joueur voit pourquoi (Mère)")
+	# Le sol sous le bord de la zone protégée (hors du socle).
+	var gx := m.pos.x + WS.MOTHER_GUARD_HALF
+	var gz := m.pos.z
+	var ground := Vector3i(gx, world.shape.surface_height(gx, gz) - 1, gz)
+	var ground_block := world.get_block(ground)
+	check(server.handle_break(me, ground) == WaystoneKeeper.GUARD_REFUSAL, "casser dans la zone protégée : refusé")
+	var above := ground + Vector3i.UP
+	check(server.handle_place(me, above, Blocks.STONE) == WaystoneKeeper.GUARD_REFUSAL, "poser dans la zone protégée : refusé")
+	await _frames(2)
+	check(_count_notifications("Refusé : " + WaystoneKeeper.GUARD_REFUSAL) >= 2, "le joueur voit pourquoi (zone protégée)")
+	check(world.get_block(ground) == ground_block and Blocks.is_replaceable(world.get_block(above))
+		and sp.inventory.to_network() == before, "blocs et inventaire inchangés")
+	# Côté client : le clic part au serveur pour l'explication, sans prédiction.
+	var interaction := player.interaction
+	var gestures: Array[int] = []
+	var on_gesture := func(g: int) -> void: gestures.append(g)
+	interaction.action_sent.connect(on_gesture)
+	interaction.target = ground
+	check(interaction.press_break(), "clic dans la zone : envoyé au serveur")
+	interaction.action_sent.disconnect(on_gesture)
+	check(gestures.is_empty() and world.get_block(ground) == ground_block, "rien de prédit dans la zone protégée")
+	await _frames(2)
+	# Juste au-delà : permis.
+	var ox := m.pos.x + WS.MOTHER_GUARD_HALF + 1
+	var outside := Vector3i(ox, world.shape.surface_height(ox, gz), gz)
+	check(not ks.state.guard_contains(outside), "case hors de la zone")
+	var placed := server.handle_place(me, outside, Blocks.STONE)
+	check(placed == "", "poser juste à côté : permis (%s)" % placed)
+	if placed == "":
+		check(server.handle_break(me, outside) == "", "et le reprendre")
+	await _frames(2)
+
+
 var _raft_spot := Vector3.ZERO
 
 
@@ -7433,9 +8022,11 @@ func _test_solo_bases() -> void:
 	check(server.handle_place(me, near_spawn, Blocks.TOTEM) == "trop près du point de départ du monde",
 		"pas de base autour du point de départ du monde")
 	check(server.bases.bases.is_empty(), "(aucune base créée)")
-	# Première terre assez loin du point de départ.
+	# Première terre assez loin du point de départ (et dont la zone ne touche
+	# aucune pierre de chemin).
 	var cx := floori(s.x) + WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1
-	while shape.surface_height(cx, cz) <= WS.SEA_LEVEL + 1:
+	while shape.surface_height(cx, cz) <= WS.SEA_LEVEL + 1 \
+			or server.bases.creation_refusal(sp, _ground_cell(Vector2i(cx, cz))) != "":
 		cx += 1
 	var totem := _ground_cell(Vector2i(cx, cz))
 	var by_totem := Vector3(totem) + Vector3(0.5, 3.0, 3.5)
@@ -7491,6 +8082,8 @@ func _test_solo_bases() -> void:
 	# Zone d'un autre joueur (simulé) : on n'y touche pas sans invitation.
 	var bob := ServerPlayer.new(4301, "Bob", PlayerToken.proof("jeton-bob-12345", "monde"))
 	var bx := cx + 4 * WS.BASE_ZONE_HALF
+	while server.bases.creation_refusal(bob, Vector3i(bx, shape.surface_height(bx, cz), cz)) != "":
+		bx += 1
 	var bob_totem := Vector3i(bx, shape.surface_height(bx, cz), cz)
 	check(server.bases.creation_refusal(bob, bob_totem) == "", "place pour la base de Bob")
 	var bob_base := server.bases.create(bob, bob_totem)

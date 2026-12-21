@@ -38,8 +38,9 @@ const WORLDGEN_VERSION := 2
 ## dictionnaire de request_join, world_info["appearance"], "appearance" et
 ## "emote" dans chaque entrée de la liste des joueurs, receive_player_joined
 ## qui reçoit une entrée (dictionnaire), request_emote et receive_player_emote,
-## dont la clé vide annonce la fin d'une émote en boucle).
-const PROTOCOL_VERSION := 16
+## dont la clé vide annonce la fin d'une émote en boucle ; 17 : pierres de
+## chemin, blocs 22 à 26 dans les modifications et world_info["waystones"]).
+const PROTOCOL_VERSION := 17
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -733,6 +734,27 @@ const OFFERING_RARITY := {"waystone:glowmoss": -1, "waystone:coal_ore": -1}
 const WAYSTONE_HINT_RADIUS := 64.0
 const WAYSTONE_HINT_OFFSET := 0.6
 const WAYSTONE_HINT_OFFSET_MIN := 0.2
+
+# Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
+# fichier waystones.json) : il décide une fois, la sauvegarde fait foi.
+
+## Version de l'algorithme de pose : une version plus récente ne repose rien
+## dans un monde déjà servi (elle ne pourra qu'ajouter, jamais déplacer).
+const WAYSTONE_LAYOUT_VERSION := 1
+## Version du fichier waystones.json (jamais rabaissée à la relecture).
+const WAYSTONES_FILE_VERSION := 1
+## Monde existant : aucune modification (maison, trou) à WAYSTONE_CLEAR_RADIUS
+## blocs ou moins de la pierre (du socle de la Mère), aucun joueur sauvegardé
+## ni radeau à WAYSTONE_PLAYER_CLEARANCE blocs ou moins de sa zone protégée.
+const WAYSTONE_CLEAR_RADIUS := 4
+const WAYSTONE_PLAYER_CLEARANCE := 3
+## Fragments du carnet (étape 4) : « waystone:fragment.01 » à
+## FRAGMENT_COUNT, au k-ième rallumage du monde ; au-delà, la gravure de la
+## contrée (WAYSTONE_ENGRAVING_PREFIX + clé de la contrée sans son espace de
+## noms).
+const FRAGMENT_COUNT := 15
+const WAYSTONE_FRAGMENT_PREFIX := "waystone:fragment."
+const WAYSTONE_ENGRAVING_PREFIX := "waystone:engraving."
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

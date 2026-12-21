@@ -35,6 +35,9 @@ var bases := {} # id -> BaseData
 ## Colonne du point d'apparition du monde (voir set_spawn) : pas de base autour.
 var spawn_column := Vector2i.ZERO
 var has_spawn := false
+## Colonnes des zones protégées des pierres de chemin (jalon 9,
+## set_waystone_guards) : aucune zone de base ne les touche.
+var waystone_guards: Array[Rect2i] = []
 var _next_id := 1
 
 
@@ -42,6 +45,21 @@ var _next_id := 1
 func set_spawn(spawn: Vector3) -> void:
 	spawn_column = Vector2i(floori(spawn.x), floori(spawn.z))
 	has_spawn = true
+
+
+## Zones protégées des pierres de chemin et de la Pierre-Mère (colonnes),
+## données par WaystoneKeeper au démarrage : une pierre reste à tous.
+func set_waystone_guards(rects: Array[Rect2i]) -> void:
+	waystone_guards = rects.duplicate()
+
+
+## Vrai si la zone d'une base de totem `cell` toucherait une zone protégée.
+func touches_waystone_guard(cell: Vector3i) -> bool:
+	var zone := BaseZone.rect(cell)
+	for g: Rect2i in waystone_guards:
+		if zone.intersects(g):
+			return true
+	return false
 
 
 func get_base(id: int) -> BaseData:
@@ -96,6 +114,10 @@ func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 			if other.owner_key == player.key:
 				return "trop près de ta base « %s »" % other.name
 			return "trop près de la base « %s » (%s)" % [other.name, other.owner_name]
+	# En dernier : un totem près du départ garde son message, même si sa zone
+	# touche aussi celle de la Pierre-Mère.
+	if touches_waystone_guard(cell):
+		return "trop près d'une pierre de chemin : elle doit rester à tous"
 	return ""
 
 

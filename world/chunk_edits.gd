@@ -224,6 +224,50 @@ func find_blocks_near(center: Vector3i, radius: int, ids: Array[int]) -> Array[V
 	return out
 
 
+## Vrai si au moins un voxel modifié (bloc posé, trou, id inconnu) est dans
+## le cube de côté 2 × radius + 1 centré sur `center`.
+func has_edits_near(center: Vector3i, radius: int) -> bool:
+	return has_edits_in(center - Vector3i(radius, radius, radius), center + Vector3i(radius, radius, radius))
+
+
+## Vrai si au moins un voxel modifié est dans la boîte [lo, hi] (comprise).
+## Un seul verrouillage ; seuls les chunks qui recoupent la boîte sont lus.
+func has_edits_in(lo: Vector3i, hi: Vector3i) -> bool:
+	var c_lo := chunk_of(lo)
+	var c_hi := chunk_of(hi)
+	_mutex.lock()
+	var found := false
+	for c: Vector3i in _chunks:
+		if c.x < c_lo.x or c.x > c_hi.x or c.y < c_lo.y or c.y > c_hi.y or c.z < c_lo.z or c.z > c_hi.z:
+			continue
+		var origin := c * _CS
+		for index: int in _chunks[c]:
+			var pos := origin + index_to_local(index)
+			if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
+					and pos.z >= lo.z and pos.z <= hi.z:
+				found = true
+				break
+		if found:
+			break
+	_mutex.unlock()
+	return found
+
+
+## Positions de tous les blocs modifiés dont l'id d'origine est dans `ids`
+## (tout le monde : un parcours des seules modifications), triées.
+func find_blocks_of(ids: Array[int]) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	_mutex.lock()
+	for c: Vector3i in _chunks:
+		var origin := c * _CS
+		for index: int in _chunks[c]:
+			if ids.has(_chunks[c][index]):
+				out.append(origin + index_to_local(index))
+	_mutex.unlock()
+	out.sort()
+	return out
+
+
 ## Sources de lumière posées (Blocks.light_sources) dans le cube de côté
 ## 2 × radius + 1 centré sur `center`, comme find_blocks_near(center, radius,
 ## Blocks.light_sources()), mais en ne parcourant que l'index des sources :

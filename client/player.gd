@@ -29,6 +29,9 @@ var driving_raft: Raft
 var rafts: Dictionary = {}
 ## Bases connues (même dictionnaire que la scène de partie) : id -> données.
 var bases: Dictionary = {}
+## Pierres de chemin reçues du serveur (même objet que la scène de partie) :
+## pas de prédiction dans une zone protégée (le serveur y refuse tout).
+var waystones := Waystones.from_network(null)
 
 ## E en visant un totem : ouvrir le panneau de sa base.
 signal base_panel_requested(base_id: int)

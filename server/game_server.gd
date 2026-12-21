@@ -14,6 +14,8 @@ extends Node
 ## - Fait avancer l'heure du monde (cycle jour/nuit) et l'envoie aux joueurs.
 ## - Applique les règles du monde (WorldRules, jalon 8) : sans vol libre, la
 ##   vitesse horizontale acceptée d'un joueur à pied est bridée.
+## - Pose les pierres de chemin et la Pierre-Mère, une fois par monde, et
+##   protège leurs zones (WaystoneKeeper, jalon 9).
 ## - Tient le carnet de route de chaque joueur (JournalKeeper, jalon 8) :
 ##   chaque action acceptée y est notée, puis envoyée au joueur.
 ## - Vérifie l'apparence de chaque joueur (Appearance.sanitize, jamais
@@ -55,6 +57,8 @@ var vehicles: VehicleManager
 var bases: BaseManager
 ## Carnet de route (jalon 8) : nœud enfant, appelé à chaque action acceptée.
 var journal_keeper: JournalKeeper
+## Pierres de chemin (jalon 9) : nœud enfant, posées au démarrage.
+var waystone_keeper: WaystoneKeeper
 var _autosave_timer: Timer
 var _sync_timer: Timer
 var _time_timer: Timer
@@ -88,6 +92,13 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 			+ " (réparer le fichier, une copie est en bases.json.corrompu)")
 	bases.load_save(saved_bases)
 	_drop_bases_without_totem()
+	# Pierres de chemin : posées (ou relues) après les radeaux et les bases,
+	# avant toute arrivée de joueur ; elles partent avec world_info["edits"].
+	waystone_keeper = WaystoneKeeper.new()
+	waystone_keeper.name = "WaystoneKeeper"
+	waystone_keeper.server = self
+	add_child(waystone_keeper)
+	waystone_keeper.setup()
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -251,6 +262,9 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.position = spawn_point
 	else:
 		p.load_dict(data)
+		# Sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus.
+		if waystone_keeper != null:
+			waystone_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -319,6 +333,9 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Son apparence vérifiée (protocole 16) : son ombre, ses bras et sa
 		# troisième personne montrent la même que les autres voient.
 		"appearance": p.appearance,
+		# Pierres de chemin et Pierre-Mère (protocole 17) : la carte, le
+		# carnet et les refus prévus (zones protégées) ; vides sans état.
+		"waystones": waystone_keeper.network_state() if waystone_keeper != null else {"stones": [], "mother": null},
 	}
 
 
@@ -571,7 +588,8 @@ func _raft_entries() -> Array:
 ## Refus d'une action sur un bloc qui méritent une explication (zones
 ## protégées, totems, blocs inconnus, blocs incassables) : les autres (trop
 ## loin…) se comprennent d'eux-mêmes.
-const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "ne se casse pas"]
+const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "ne se casse pas",
+	"autour d'une pierre"]
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
@@ -984,7 +1002,11 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		elif totem_base != null and totem_base.owner_key != p.key:
 			refusal = "seul %s peut retirer ce totem" % totem_base.owner_name
 		elif totem_base == null:
-			refusal = bases.build_refusal(p.key, pos)
+			# Zone protégée d'une pierre de chemin d'abord : la pierre reste à
+			# tous, même dans une base fondée autour par une version plus ancienne.
+			refusal = waystone_keeper.build_refusal(pos)
+			if refusal.is_empty():
+				refusal = bases.build_refusal(p.key, pos)
 			if refusal.is_empty() and not Blocks.is_unlimited(current) \
 					and not p.inventory.can_add(Blocks.drop_of(current)):
 				refusal = "inventaire plein" # sinon le bloc serait perdu
@@ -1024,10 +1046,11 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			refusal = "un joueur est là"
 		elif vehicles.occupies_block(pos):
 			refusal = "un radeau est là"
-		elif block_id == Blocks.TOTEM:
-			refusal = bases.creation_refusal(p, pos)
 		else:
-			refusal = bases.build_refusal(p.key, pos)
+			# Zone protégée d'une pierre de chemin (totem compris), puis la base.
+			refusal = waystone_keeper.build_refusal(pos)
+			if refusal.is_empty():
+				refusal = bases.creation_refusal(p, pos) if block_id == Blocks.TOTEM else bases.build_refusal(p.key, pos)
 	if refusal.is_empty():
 		if Blocks.is_unlimited(block_id):
 			_set_block(pos, block_id)
@@ -1111,8 +1134,10 @@ func save_all() -> void:
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
-	var errors: Array[Error] = [save.store_to_disk(), save.store_chunk_edits(world.edits),
-		save.store_rafts(vehicles.to_save())]
+	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
+	var errors: Array[Error] = [save.store_to_disk(),
+		waystone_keeper.store_file() if waystone_keeper != null else OK,
+		save.store_chunk_edits(world.edits), save.store_rafts(vehicles.to_save())]
 	if not _bases_unreadable:
 		errors.append(save.store_bases(bases.to_save()))
 	for id: int in players:

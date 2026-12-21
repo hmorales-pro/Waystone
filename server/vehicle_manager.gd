@@ -194,6 +194,18 @@ func occupies_block(cell: Vector3i) -> bool:
 	return false
 
 
+## Vrai si un radeau a une partie au-dessus d'une colonne du rectangle
+## `rect` (x, z), quelle que soit la hauteur : un radeau échoué sur une plage
+## n'est jamais pris dans une pierre de chemin posée par le serveur.
+func covers_columns(rect: Rect2i) -> bool:
+	for id: int in rafts:
+		var r: RaftData = rafts[id]
+		for p in Raft.footprint(r.position, r.yaw):
+			if rect.has_point(Vector2i(floori(p.x), floori(p.y))):
+				return true
+	return false
+
+
 ## Vrai si le radeau `id` passant de `from` à `to` se rapprocherait d'un autre
 ## radeau déjà à moins de RAFT_MIN_SPACING (s'éloigner reste possible).
 func _move_blocked(id: int, from: Vector3, to: Vector3) -> bool:

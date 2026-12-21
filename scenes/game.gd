@@ -57,6 +57,10 @@ var had_guests := false
 var arrival := Vector3.ZERO
 ## Carnets à jour reçus (receive_journal), pour les tests.
 var journals_received := 0
+## Pierres de chemin et Pierre-Mère (jalon 9), copie reçue du serveur
+## (world_info["waystones"]) : affichage, et pas de prédiction dans une zone
+## protégée. Le joueur local en garde la référence.
+var waystones := Waystones.from_network(null)
 
 
 func _ready() -> void:
@@ -140,6 +144,7 @@ func receive_world_info(info: Dictionary) -> void:
 	journal.load_save(info.get("journal"))
 	discoveries.load_save(info.get("discoveries"))
 	had_guests = info.get("had_guests") == true
+	waystones = Waystones.from_network(info.get("waystones"))
 	var received_arrival: Variant = info.get("arrival")
 	arrival = received_arrival if received_arrival is Vector3 and (received_arrival as Vector3).is_finite() \
 		else world.shape.find_spawn_point()
@@ -461,6 +466,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
 	local_player.bases = bases
+	local_player.waystones = waystones
 	local_player.sky = sky
 	players.add_child(local_player)
 	local_player.global_position = at

@@ -1,0 +1,513 @@
+class_name Waystones
+extends RefCounted
+## État des pierres de chemin d'un monde (jalon 9) : logique pure, ni nœud,
+## ni fichier, ni réseau. Le serveur le tient (server/waystone_keeper.gd) et
+## le sauvegarde dans waystones.json ; chaque joueur en reçoit une copie
+## (world_info["waystones"], from_network), qui ne sert qu'à l'affichage et à
+## ne pas prédire une action que le serveur refusera.
+##
+## La seed propose (world/waystone_sites.gd), le serveur décide une fois, la
+## sauvegarde fait foi : une pierre posée n'est jamais déplacée.
+##
+## Tout ce que ce jeu ne comprend pas est gardé tel quel et réécrit :
+## champs inconnus du fichier, d'une pierre ou de la Mère (KNOWN_KEYS,
+## SaveData.unknown_fields), pierres d'un autre espace de noms (pack absent).
+## Une pierre d'un autre espace de noms dont la position se lit garde sa zone
+## protégée (le serveur la protège), mais n'est pas envoyée aux joueurs.
+
+## Catégorie du carnet et des découvertes du monde (« trouvée d'abord
+## par… ») des pierres (Journal.CATEGORIES l'accueille à l'étape 4).
+const JOURNAL_CATEGORY := "pierres"
+
+## Champs du fichier, d'une pierre et de la Mère lus par cette version (les
+## autres sont gardés tels quels).
+const KNOWN_KEYS: Array[String] = ["version", "layout_version", "placed_day", "stones", "skipped", "mother",
+	"next_fragment"]
+const STONE_KNOWN_KEYS: Array[String] = ["pos", "biome", "region", "offering", "amount", "revealed", "found",
+	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment"]
+const MOTHER_KNOWN_KEYS: Array[String] = ["pos", "ground", "lit", "lit_day", "lit_time", "participants",
+	"absent_keys"]
+
+
+## Une pierre de chemin : colonne de WS.WAYSTONE_HEIGHT blocs, le socle en
+## `pos`, le haut (endormi ou rallumé) au-dessus.
+class Stone:
+	var key := ""
+	## Socle (le haut est au-dessus : top()).
+	var pos := Vector3i.ZERO
+	## Clé du biome terrestre (pour le dénouement) et de la contrée.
+	var biome := ""
+	var region := ""
+	## Offrande : clé texte du bloc demandé (inconnue : pack absent) et quantité.
+	var offering := ""
+	var amount := 0
+	## Zone floue montrée sur la carte (étape 5).
+	var revealed := false
+	## Trouvée (partagé par le monde : losange sur la carte de chacun).
+	var found := false
+	var found_by := ""
+	var found_day := 0
+	var lit := false
+	var lit_by := ""
+	var lit_day := 0
+	## Fragment du carnet gravé à son rallumage (étape 4).
+	var fragment := ""
+	## Centre de la zone floue (calculé par le serveur, reçu par le client).
+	var zone := Vector2.ZERO
+	## Champs inconnus lus : réécrits tels quels.
+	var extra := {}
+
+	func top() -> Vector3i:
+		return pos + Vector3i(0, WS.WAYSTONE_HEIGHT - 1, 0)
+
+	## Bloc du haut selon son état.
+	func top_block() -> int:
+		return Blocks.WAYSTONE_LIT if lit else Blocks.WAYSTONE_DORMANT
+
+	func to_save() -> Dictionary:
+		var d := extra.duplicate(true)
+		d.merge({
+			"pos": [pos.x, pos.y, pos.z], "biome": biome, "region": region,
+			"offering": offering, "amount": amount, "revealed": revealed,
+			"found": found, "found_by": found_by, "found_day": found_day,
+			"lit": lit, "lit_by": lit_by, "lit_day": lit_day, "fragment": fragment,
+		}, true)
+		return d
+
+	## Entrée envoyée aux joueurs (offrande par id ; Blocks.UNKNOWN si ce jeu
+	## ne la connaît pas).
+	func to_network() -> Dictionary:
+		var offering_id := Blocks.id_of(offering)
+		return {
+			"key": key, "pos": pos, "top": top(), "region": region, "biome": biome,
+			"offering": offering_id if offering_id >= 0 else Blocks.UNKNOWN, "amount": amount,
+			"zone": zone, "revealed": revealed, "found": found, "found_by": found_by,
+			"found_day": found_day, "lit": lit, "lit_by": lit_by, "lit_day": lit_day,
+			"fragment": fragment,
+		}
+
+
+## La Pierre-Mère : socle 3 × 3 centré sur `pos`, colonne et cœur
+## (WS.MOTHER_SHAPE). Sans place libre près de l'arrivée, elle n'a pas de
+## bloc (`placed` faux) : le dénouement se fera par l'aurore et l'épilogue.
+class Mother:
+	var placed := false
+	## Centre du socle (si placed).
+	var pos := Vector3i.ZERO
+	## y du sol sous la colonne la plus basse du socle (fondation comprise) :
+	## bas de sa zone protégée.
+	var ground := 0
+	var lit := false
+	var lit_day := 0
+	var lit_time := 0.0
+	var participants: Array[String] = []
+	var absent_keys: Array[String] = []
+	var extra := {}
+
+	## Cœur (le bloc qui s'embrase).
+	func heart() -> Vector3i:
+		return pos + WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1]
+
+	func heart_block() -> int:
+		return Blocks.MOTHER_LIT if lit else Blocks.MOTHER_DORMANT
+
+	func to_save() -> Dictionary:
+		var d := extra.duplicate(true)
+		d.merge({
+			"pos": [pos.x, pos.y, pos.z] if placed else null, "ground": ground, "lit": lit,
+			"lit_day": lit_day, "lit_time": lit_time, "participants": participants.duplicate(),
+			"absent_keys": absent_keys.duplicate(),
+		}, true)
+		return d
+
+	## Envoyé aux joueurs : jamais absent_keys (clés des fichiers des joueurs).
+	func to_network() -> Dictionary:
+		return {"pos": pos if placed else null, "ground": ground, "lit": lit, "lit_day": lit_day,
+			"lit_time": lit_time, "participants": participants.duplicate()}
+
+
+## Version du fichier lu (jamais rabaissée) et de l'algorithme de pose.
+var version := WS.WAYSTONES_FILE_VERSION
+var layout_version := WS.WAYSTONE_LAYOUT_VERSION
+## Jour du monde de la pose.
+var placed_day := 0
+## Pierres de ce jeu : clé -> Stone.
+var stones := {}
+## Pierres gardées telles quelles (autre espace de noms, ou illisibles) :
+## clé -> valeur lue.
+var foreign := {}
+## Pierres proposées qui n'ont pas trouvé de place libre (jamais retentées).
+var skipped: Array[String] = []
+## La Pierre-Mère (null : aucune, état reçu sans Mère).
+var mother: Mother = Mother.new()
+## Numéro du prochain fragment (le k-ième rallumage du monde reçoit le k-ième).
+var next_fragment_index := 1
+## Champs inconnus du fichier : réécrits tels quels.
+var _extra := {}
+## Valeur de « stones » qui n'est pas un dictionnaire : réécrite telle quelle.
+var _stones_unreadable: Variant = null
+
+
+# --- Lecture et écriture -----------------------------------------------------------
+
+## État lu de waystones.json (un dictionnaire : sinon, illisible, voir
+## WaystoneKeeper).
+static func from_save(d: Dictionary) -> Waystones:
+	var w := Waystones.new()
+	w._extra = SaveData.unknown_fields(d, KNOWN_KEYS)
+	w.version = maxi(_int(d.get("version"), WS.WAYSTONES_FILE_VERSION), 1)
+	w.layout_version = maxi(_int(d.get("layout_version"), WS.WAYSTONE_LAYOUT_VERSION), 1)
+	w.placed_day = _int(d.get("placed_day"), 0)
+	w.next_fragment_index = maxi(_int(d.get("next_fragment"), 1), 1)
+	var raw: Variant = d.get("stones", {})
+	if raw is Dictionary:
+		for key: Variant in raw:
+			var s := _stone_from(key, raw[key])
+			if s != null:
+				w.stones[s.key] = s
+			else:
+				w.foreign[key] = SaveData.as_read(raw[key])
+	else:
+		w._stones_unreadable = SaveData.as_read(raw)
+	var sk: Variant = d.get("skipped", [])
+	if sk is Array:
+		for k: Variant in sk:
+			w.skipped.append(str(k))
+	w.mother = _mother_from(d.get("mother"))
+	return w
+
+
+## Pierre de ce jeu lue de la sauvegarde, ou null (autre espace de noms,
+## position illisible : gardée telle quelle).
+static func _stone_from(key: Variant, v: Variant) -> Stone:
+	if not key is String or not (key as String).begins_with(WS.BASE_NAMESPACE) or not v is Dictionary:
+		return null
+	var d: Dictionary = v
+	var p: Variant = vec3i_of(d.get("pos"))
+	if p == null:
+		return null
+	var s := Stone.new()
+	s.key = key
+	s.pos = p
+	s.biome = str(d.get("biome", ""))
+	s.region = str(d.get("region", ""))
+	s.offering = str(d.get("offering", ""))
+	s.amount = _int(d.get("amount"), WS.WAYSTONE_OFFERING_FLOOR)
+	s.revealed = d.get("revealed") == true
+	s.found = d.get("found") == true
+	s.found_by = str(d.get("found_by", ""))
+	s.found_day = _int(d.get("found_day"), 0)
+	s.lit = d.get("lit") == true
+	s.lit_by = str(d.get("lit_by", ""))
+	s.lit_day = _int(d.get("lit_day"), 0)
+	s.fragment = str(d.get("fragment", ""))
+	s.extra = SaveData.unknown_fields(d, STONE_KNOWN_KEYS)
+	return s
+
+
+static func _mother_from(v: Variant) -> Mother:
+	var m := Mother.new()
+	if not v is Dictionary:
+		return m
+	var d: Dictionary = v
+	m.extra = SaveData.unknown_fields(d, MOTHER_KNOWN_KEYS)
+	var p: Variant = vec3i_of(d.get("pos"))
+	m.placed = p != null
+	if m.placed:
+		m.pos = p
+	m.ground = _int(d.get("ground"), m.pos.y - 1)
+	m.lit = d.get("lit") == true
+	m.lit_day = _int(d.get("lit_day"), 0)
+	var t: Variant = d.get("lit_time", 0.0)
+	m.lit_time = float(t) if (t is float or t is int) and is_finite(float(t)) else 0.0
+	for key: String in ["participants", "absent_keys"]:
+		var list: Variant = d.get(key, [])
+		if list is Array:
+			for item: Variant in list:
+				(m.participants if key == "participants" else m.absent_keys).append(str(item))
+	return m
+
+
+## Contenu de waystones.json : les champs inconnus lus, puis les champs
+## connus ; les pierres gardées telles quelles avec celles de ce jeu.
+func to_save() -> Dictionary:
+	var d := _extra.duplicate(true)
+	var out_stones: Variant
+	if _stones_unreadable != null and stones.is_empty():
+		out_stones = _stones_unreadable
+	else:
+		var all := foreign.duplicate(true)
+		for key: String in stones:
+			all[key] = (stones[key] as Stone).to_save()
+		out_stones = all
+	d.merge({
+		"version": maxi(version, WS.WAYSTONES_FILE_VERSION),
+		"layout_version": maxi(layout_version, WS.WAYSTONE_LAYOUT_VERSION),
+		"placed_day": placed_day,
+		"stones": out_stones,
+		"skipped": skipped.duplicate(),
+		"mother": mother.to_save() if mother != null else null,
+		"next_fragment": next_fragment_index,
+	}, true)
+	return d
+
+
+## Ce que reçoivent les joueurs : les pierres de ce jeu (ni celles d'un autre
+## espace de noms, ni les « skipped »), triées par clé, et la Mère.
+func to_network() -> Dictionary:
+	var list: Array = []
+	var keys := stones.keys()
+	keys.sort()
+	for key: String in keys:
+		list.append((stones[key] as Stone).to_network())
+	return {"stones": list, "mother": mother.to_network() if mother != null else null}
+
+
+## État reçu du serveur (world_info["waystones"]) : vide (ni pierres ni Mère)
+## s'il est absent ou mal formé. Les entrées mal formées sont ignorées.
+static func from_network(v: Variant) -> Waystones:
+	var w := Waystones.new()
+	w.mother = null
+	if not v is Dictionary:
+		return w
+	var list: Variant = (v as Dictionary).get("stones", [])
+	if list is Array:
+		for e: Variant in list:
+			if not e is Dictionary:
+				continue
+			var d: Dictionary = e
+			var key: Variant = d.get("key")
+			var p: Variant = d.get("pos")
+			if not key is String or not p is Vector3i:
+				continue
+			var s := Stone.new()
+			s.key = key
+			s.pos = p
+			s.biome = str(d.get("biome", ""))
+			s.region = str(d.get("region", ""))
+			var off: Variant = d.get("offering", Blocks.UNKNOWN)
+			s.offering = Blocks.text_key(Blocks.shown(off) if off is int else Blocks.UNKNOWN)
+			s.amount = _int(d.get("amount"), 0)
+			var z: Variant = d.get("zone")
+			s.zone = z if z is Vector2 and (z as Vector2).is_finite() else Vector2(p.x + 0.5, p.z + 0.5)
+			s.revealed = d.get("revealed") == true
+			s.found = d.get("found") == true
+			s.found_by = str(d.get("found_by", ""))
+			s.found_day = _int(d.get("found_day"), 0)
+			s.lit = d.get("lit") == true
+			s.lit_by = str(d.get("lit_by", ""))
+			s.lit_day = _int(d.get("lit_day"), 0)
+			s.fragment = str(d.get("fragment", ""))
+			w.stones[s.key] = s
+	var md: Variant = (v as Dictionary).get("mother")
+	if md is Dictionary:
+		var m := Mother.new()
+		var mp: Variant = (md as Dictionary).get("pos")
+		m.placed = mp is Vector3i
+		if m.placed:
+			m.pos = mp
+		m.ground = _int((md as Dictionary).get("ground"), m.pos.y - 1)
+		m.lit = (md as Dictionary).get("lit") == true
+		m.lit_day = _int((md as Dictionary).get("lit_day"), 0)
+		var parts: Variant = (md as Dictionary).get("participants", [])
+		if parts is Array:
+			for item: Variant in parts:
+				m.participants.append(str(item))
+		w.mother = m
+	return w
+
+
+## Vector3i d'une position lue ([x, y, z], nombres entiers), sinon null.
+static func vec3i_of(v: Variant) -> Variant:
+	if v is Vector3i:
+		return v
+	if not v is Array or (v as Array).size() != 3:
+		return null
+	var out: Array[int] = []
+	for x: Variant in v:
+		if (x is int) or (x is float and is_finite(x) and x == floorf(x) and absf(x) < 1e9):
+			out.append(int(x))
+		else:
+			return null
+	return Vector3i(out[0], out[1], out[2])
+
+
+## Entier lu (les nombres relus du JSON sont des flottants), sinon `default`.
+static func _int(v: Variant, default: int) -> int:
+	if v is int:
+		return v
+	if v is float and is_finite(v) and absf(v) < 1e15:
+		return int(v)
+	return default
+
+
+# --- Zones protégées ---------------------------------------------------------------
+
+## Volume protégé d'une pierre dont le socle est en `pos` : [coin bas, coin
+## haut] (compris). Colonnes à WS.WAYSTONE_GUARD_HALF ou moins, du sol sous
+## le socle jusqu'à WS.WAYSTONE_GUARD_ABOVE au-dessus du haut.
+static func stone_guard(pos: Vector3i) -> Array[Vector3i]:
+	var h := WS.WAYSTONE_GUARD_HALF
+	var top_y := pos.y + WS.WAYSTONE_HEIGHT - 1 + WS.WAYSTONE_GUARD_ABOVE
+	return [Vector3i(pos.x - h, pos.y - 1, pos.z - h), Vector3i(pos.x + h, top_y, pos.z + h)]
+
+
+## Volume protégé de la Pierre-Mère de centre `pos` et de sol `ground`.
+static func mother_guard(pos: Vector3i, ground: int) -> Array[Vector3i]:
+	var h := WS.MOTHER_GUARD_HALF
+	var top_y: int = pos.y + WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y + WS.WAYSTONE_GUARD_ABOVE
+	return [Vector3i(pos.x - h, ground, pos.z - h), Vector3i(pos.x + h, top_y, pos.z + h)]
+
+
+## Tous les volumes protégés : pierres de ce jeu, pierres gardées telles
+## quelles dont la position se lit, et la Mère si elle a un bloc.
+func guards() -> Array:
+	var out: Array = []
+	for key: String in stones:
+		out.append(stone_guard((stones[key] as Stone).pos))
+	for key: Variant in foreign:
+		var v: Variant = foreign[key]
+		var p: Variant = vec3i_of((v as Dictionary).get("pos")) if v is Dictionary else null
+		if p != null:
+			out.append(stone_guard(p))
+	if mother != null and mother.placed:
+		out.append(mother_guard(mother.pos, mother.ground))
+	return out
+
+
+## Colonnes des zones protégées (x, z), pour le refus d'un totem.
+func guard_rects() -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	for g: Array in guards():
+		var lo: Vector3i = g[0]
+		var hi: Vector3i = g[1]
+		out.append(Rect2i(lo.x, lo.z, hi.x - lo.x + 1, hi.z - lo.z + 1))
+	return out
+
+
+## Vrai si `cell` est dans une zone protégée : on n'y casse ni n'y pose rien.
+func guard_contains(cell: Vector3i) -> bool:
+	for g: Array in guards():
+		if in_box(cell, g[0], g[1]):
+			return true
+	return false
+
+
+static func in_box(cell: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:
+	return cell.x >= lo.x and cell.x <= hi.x and cell.y >= lo.y and cell.y <= hi.y \
+		and cell.z >= lo.z and cell.z <= hi.z
+
+
+## Clé de la pierre dont la colonne (socle compris) contient `cell`, ou "".
+func stone_at_column(cell: Vector3i) -> String:
+	for key: String in stones:
+		var s: Stone = stones[key]
+		if cell.x == s.pos.x and cell.z == s.pos.z and cell.y >= s.pos.y and cell.y <= s.top().y:
+			return key
+	return ""
+
+
+## Vrai si `cell` est un bloc de la Pierre-Mère (WS.MOTHER_SHAPE).
+func is_mother_block(cell: Vector3i) -> bool:
+	if mother == null or not mother.placed:
+		return false
+	return WS.MOTHER_SHAPE.has(cell - mother.pos)
+
+
+# --- Progression -------------------------------------------------------------------
+
+## Clés des biomes terrestres (« waystone:marsh »…), dans l'ordre de Biomes.LAND.
+static func land_biome_keys() -> Array[String]:
+	var out: Array[String] = []
+	for b: int in Biomes.LAND:
+		out.append(WS.BASE_NAMESPACE + str(Biomes.DEFS[b]["key"]))
+	return out
+
+
+## Contrées des pierres rallumées (sans doublon, dans l'ordre des clés).
+func regions_lit() -> Array[String]:
+	var out: Array[String] = []
+	var keys := stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Stone = stones[key]
+		if s.lit and not out.has(s.region):
+			out.append(s.region)
+	return out
+
+
+## Vrai quand les biomes des pierres rallumées couvrent les cinq biomes
+## terrestres (un îlot compte comme plage, une cime comme montagne : c'est le
+## biome qui compte, pas la contrée).
+func mother_ready() -> bool:
+	var lit := {}
+	for key: String in stones:
+		var s: Stone = stones[key]
+		if s.lit:
+			lit[s.biome] = true
+	for b: String in land_biome_keys():
+		if not lit.has(b):
+			return false
+	return true
+
+
+## Fragment gravé au prochain rallumage d'une pierre de la contrée `region` :
+## « waystone:fragment.NN » jusqu'au WS.FRAGMENT_COUNT-ième, ensuite la
+## gravure de la contrée (sans son espace de noms).
+func next_fragment(region: String) -> String:
+	if next_fragment_index <= WS.FRAGMENT_COUNT:
+		return "%s%02d" % [WS.WAYSTONE_FRAGMENT_PREFIX, next_fragment_index]
+	return WS.WAYSTONE_ENGRAVING_PREFIX + region.trim_prefix(WS.BASE_NAMESPACE)
+
+
+## La pierre à révéler quand `key` se rallume : la plus proche (distance
+## horizontale) qui n'est ni révélée, ni trouvée, ni rallumée ; "" s'il n'y
+## en a plus. Égalité : la plus petite clé.
+func neighbor_to_reveal(key: String) -> String:
+	var from: Stone = stones.get(key)
+	if from == null:
+		return ""
+	var best := ""
+	var best_d := INF
+	var keys := stones.keys()
+	keys.sort()
+	for k: String in keys:
+		var s: Stone = stones[k]
+		if k == key or s.revealed or s.found or s.lit:
+			continue
+		var d := Vector2(s.pos.x - from.pos.x, s.pos.z - from.pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = k
+	return best
+
+
+## Zones floues du départ : pour chaque biome terrestre qui n'en a pas
+## encore, la pierre de ce biome la plus proche de `spawn` (pour la plage,
+## une plage de côte d'abord : un îlot demande le radeau). Rend les clés
+## révélées.
+func reveal_initial(spawn: Vector3) -> Array[String]:
+	var out: Array[String] = []
+	var keys := stones.keys()
+	keys.sort()
+	for b: String in land_biome_keys():
+		var best := ""
+		var best_rank := INF
+		var done := false
+		for k: String in keys:
+			var s: Stone = stones[k]
+			if s.biome != b:
+				continue
+			if s.revealed:
+				done = true
+				break
+			var rank := Vector2(s.pos.x - spawn.x, s.pos.z - spawn.z).length()
+			if s.region != b:
+				rank += WS.WORLD_SIZE # îlot, cime : seulement à défaut
+			if rank < best_rank:
+				best_rank = rank
+				best = k
+		if not done and best != "":
+			(stones[best] as Stone).revealed = true
+			out.append(best)
+	return out

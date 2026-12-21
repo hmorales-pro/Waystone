@@ -95,6 +95,30 @@ const WAYSTONE_BLOCK_SHOTS := ["9a_blocs_pierres", "9b_blocs_pierres_style_blocs
 const WAYSTONE_SHOT_COLUMNS := [[Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_FOOT],
 	[Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT], [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_LIT],
 	[Blocks.WAYSTONE_FOOT, Blocks.MOTHER_DORMANT], [Blocks.WAYSTONE_FOOT, Blocks.MOTHER_LIT]]
+## Pierres de chemin posées par le serveur (jalon 9, étape 3) : la Pierre-Mère
+## vue du point d'arrivée, la pierre la plus proche (vue à WAYSTONE_NEAR_VIEW
+## blocs), puis la plus proche de chaque biome terrestre (9s_site_<biome>, vue
+## à WAYSTONE_SITE_VIEW blocs : falaise, bord de l'eau, arbre devant ?). La vue
+## est prise du côté le plus dégagé (WAYSTONE_VIEW_SAMPLES points sur la ligne
+## de visée), l'œil au-dessus du sol (WAYSTONE_VIEW_EYE).
+const WAYSTONE_SHOTS := ["9c_arrivee_pierre_mere", "9d_pierre_endormie"]
+const WAYSTONE_SITE_PREFIX := "9s_site_"
+const WAYSTONE_NEAR_VIEW := 6
+const WAYSTONE_SITE_VIEW := 10
+const WAYSTONE_VIEW_SAMPLES := 12
+## Directions essayées, distances (part de la vue demandée) et marge de part
+## et d'autre de la ligne de visée (blocs).
+const WAYSTONE_VIEW_DIRECTIONS := 16
+const WAYSTONE_VIEW_RANGES := [1.0, 0.7, 0.5]
+const WAYSTONE_VIEW_MARGIN := 0.8
+## Blocs autour de l'œil (et jusqu'à deux fois plus haut) comptés pour ne pas
+## prendre la vue sous un arbre.
+const WAYSTONE_VIEW_CLEARANCE := 2
+const WAYSTONE_VIEW_EYE := 1.0
+## Attente du terrain autour d'une pierre vue (images au plus), puis de
+## l'affichage.
+const WAYSTONE_LOAD_MAX_FRAMES := 1200
+const WAYSTONE_SETTLE_FRAMES := 60
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -423,7 +447,10 @@ func _run() -> void:
 	var shape: WorldShape = game.world.shape
 	var tx := floori(server.spawn_point.x) + WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1
 	var tz := floori(server.spawn_point.z)
-	while shape.surface_height(tx, tz) <= WS.SEA_LEVEL + 1 or shape.surface_height(tx, tz - 4) <= WS.SEA_LEVEL + 1:
+	# Ni sur l'eau, ni là où le serveur refuserait le totem (zone d'une pierre
+	# de chemin).
+	while shape.surface_height(tx, tz) <= WS.SEA_LEVEL + 1 or shape.surface_height(tx, tz - 4) <= WS.SEA_LEVEL + 1 \
+			or server.bases.creation_refusal(server.get_player(me), Vector3i(tx, shape.surface_height(tx, tz), tz)) != "":
 		tx += 1
 	player.flying = true
 	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 4) + 1.0, tz - 3.5))
@@ -432,7 +459,9 @@ func _run() -> void:
 	var totem := Vector3i(tx, shape.surface_height(tx, tz), tz)
 	while game.world.get_block(totem) != Blocks.AIR:
 		totem += Vector3i.UP
-	server.handle_place(me, totem, Blocks.TOTEM)
+	var totem_refusal := server.handle_place(me, totem, Blocks.TOTEM)
+	if totem_refusal != "":
+		push_warning("1f_base : totem refusé en %s (%s)" % [totem, totem_refusal])
 	player.rotation.y = PI # regarde vers +Z
 	player.head.rotation.x = -0.08
 	await _settle_for(["1f_base"], 90)
@@ -553,6 +582,8 @@ func _run() -> void:
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
+	if _wants(WAYSTONE_SHOTS + _waystone_site_shots()):
+		await _waystone_shots(game, player)
 	_place(server, player, here)
 	player.flying = false
 	player.rotate_y(PI)
@@ -754,8 +785,9 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 			for dy in CLIFF_WALL_HEIGHT:
 				for k in range(-CLIFF_WALL_HALF, CLIFF_WALL_HALF + 1):
 					var c := foot + dir + Vector3i(dir.z, dy, dir.x) * Vector3i(k, 1, k)
-					wall.append(c)
-					server._set_block(c, Blocks.STONE)
+					if not _guarded(c):
+						wall.append(c)
+						server._set_block(c, Blocks.STONE)
 		player.flying = true
 		_place(server, player, Vector3(foot) + Vector3(0.5, 1, 0.5))
 		waited = 0
@@ -949,7 +981,9 @@ func _emote_shots(game: Node, land_pos: Vector3) -> void:
 
 	if _wants(["8w_emotes_nuit"]):
 		var lantern := Vector3i(_on_ground(world, me + NIGHT_LANTERN_AT).floor())
-		server._set_block(lantern, Blocks.LANTERN)
+		var lantern_set := not _guarded(lantern)
+		if lantern_set:
+			server._set_block(lantern, Blocks.LANTERN)
 		var at := _on_ground(world, me + NIGHT_FRIEND_AT)
 		game.receive_player_joined({"id": 54, "nickname": CUSTOM_NAMES[2], "appearance": CUSTOM_LOOKS[2],
 			"state": [54, at, NIGHT_FRIEND_YAW, 0.0, Blocks.AIR], "emote": "waystone:stargaze"})
@@ -969,7 +1003,8 @@ func _emote_shots(game: Node, land_pos: Vector3) -> void:
 		player.avatar.stop_emote()
 		player.set_physics_process(false)
 		game.receive_player_left(54)
-		server._set_block(lantern, Blocks.AIR)
+		if lantern_set:
+			server._set_block(lantern, Blocks.AIR)
 		await _settle(10)
 	player.head.rotation.x = PASSEUR_PITCH
 
@@ -1193,8 +1228,9 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 			return
 		for dx in range(-PASSEUR_SHADOW_ISLAND, PASSEUR_SHADOW_ISLAND + 1):
 			for dz in range(-PASSEUR_SHADOW_ISLAND, PASSEUR_SHADOW_ISLAND + 1):
-				server._set_block(center + Vector3i(dx, 0, dz), Blocks.SAND)
-				server._set_block(center + Vector3i(dx, 1, dz), Blocks.SAND)
+				for dy in 2:
+					if not _guarded(center + Vector3i(dx, dy, dz)):
+						server._set_block(center + Vector3i(dx, dy, dz), Blocks.SAND)
 		var top := Vector3(center.x + 0.5, center.y + 2, center.z + 0.5)
 		player.flying = false
 		_place(server, player, top - flat * PASSEUR_SHADOW_BACK)
@@ -1602,6 +1638,10 @@ func _build_block_columns(player: Player, center: Vector2i, columns: Array) -> A
 	var feet: Array[Vector3i] = []
 	var game_world: World = _game.world
 	var z := center.y - UNKNOWN_SHOT_DISTANCE
+	# Écrits sans passer par les règles du serveur : jamais dans la zone d'une
+	# pierre de chemin (plus loin vers +X).
+	while _columns_guarded(game_world, Vector2i(center.x - columns.size() / 2, z), columns):
+		center.x += columns.size() + 1
 	var x0 := center.x - columns.size() / 2
 	for i in columns.size():
 		var cell := _ground_cell(game_world, Vector2i(x0 + i, z))
@@ -1613,6 +1653,151 @@ func _build_block_columns(player: Player, center: Vector2i, columns: Array) -> A
 	player.rotation.y = 0.0 # regarde vers -Z
 	player.head.rotation.x = UNKNOWN_SHOT_PITCH
 	return feet
+
+
+## Vrai si une colonne de `columns` posée à partir de `start` (vers +X)
+## tomberait dans la zone protégée d'une pierre de chemin.
+func _columns_guarded(game_world: World, start: Vector2i, columns: Array) -> bool:
+	for i in columns.size():
+		var cell := _ground_cell(game_world, Vector2i(start.x + i, start.y))
+		for dy in (columns[i] as Array).size():
+			if _guarded(cell + Vector3i(0, dy, 0)):
+				return true
+	return false
+
+
+## Vrai si `cell` est dans la zone protégée d'une pierre de chemin : les
+## captures qui écrivent des blocs sans passer par les règles du serveur
+## (_set_block, apply_block_change) n'y touchent pas.
+func _guarded(cell: Vector3i) -> bool:
+	var keeper: WaystoneKeeper = _game.server.waystone_keeper
+	if keeper.build_refusal(cell) == "":
+		return false
+	push_warning("capture : %s est dans la zone d'une pierre de chemin, pas de bloc posé" % cell)
+	return true
+
+
+## Noms des captures des sites (9s_site_forest…), dans l'ordre de Biomes.LAND.
+static func _waystone_site_shots() -> Array:
+	var out := []
+	for b: int in Biomes.LAND:
+		out.append(WAYSTONE_SITE_PREFIX + str(Biomes.DEFS[b]["key"]))
+	return out
+
+
+## Captures des pierres posées par le serveur (WAYSTONE_SHOTS et les sites).
+func _waystone_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var keeper := server.waystone_keeper
+	if not keeper.is_active():
+		_failures += 1
+		push_error("9c, 9d, 9s : pas de pierres de chemin dans ce monde")
+		return
+	var st := keeper.state
+	var spawn := server.spawn_point
+	player.flying = true
+	if _wants(["9c_arrivee_pierre_mere"]):
+		if st.mother.placed:
+			_place(server, player, spawn)
+			await _wait_loaded(world, Vector3(st.mother.pos))
+			_look_at(player, Vector3(st.mother.heart()) + Vector3(0.5, 0.0, 0.5))
+			await _settle(WAYSTONE_SETTLE_FRAMES)
+			print("  9c : Pierre-Mère en %s, à %.1f blocs de l'arrivée"
+				% [st.mother.pos, Vector2(st.mother.pos.x + 0.5 - spawn.x, st.mother.pos.z + 0.5 - spawn.z).length()])
+			await _shot("9c_arrivee_pierre_mere")
+		else:
+			push_warning("9c : la Pierre-Mère n'a pas de bloc dans ce monde")
+	var nearest := _nearest_stone(st, spawn, "")
+	if _wants(["9d_pierre_endormie"]) and nearest != null:
+		await _view_stone(server, player, nearest, WAYSTONE_NEAR_VIEW, "9d_pierre_endormie")
+	for b: int in Biomes.LAND:
+		var shot_name: String = WAYSTONE_SITE_PREFIX + str(Biomes.DEFS[b]["key"])
+		if not _wants([shot_name]):
+			continue
+		var s := _nearest_stone(st, spawn, WaystoneSites.biome_key(b))
+		if s == null:
+			push_warning("%s : aucune pierre dans ce biome" % shot_name)
+			continue
+		await _view_stone(server, player, s, WAYSTONE_SITE_VIEW, shot_name)
+
+
+## Pierre la plus proche de `spawn` (de ce biome, ou toutes si "").
+static func _nearest_stone(st: Waystones, spawn: Vector3, biome: String) -> Waystones.Stone:
+	var best: Waystones.Stone = null
+	var best_d := INF
+	var keys := st.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = st.stones[key]
+		if biome != "" and s.biome != biome:
+			continue
+		var d := Vector2(s.pos.x + 0.5 - spawn.x, s.pos.z + 0.5 - spawn.z).length()
+		if d < best_d:
+			best_d = d
+			best = s
+	return best
+
+
+## Vue d'une pierre à `dist` blocs (ou plus près si rien n'est dégagé), du
+## côté le plus dégagé : moins de blocs sur la ligne de visée et à
+## WAYSTONE_VIEW_MARGIN autour (les troncs et les feuillages du style
+## mid-poly débordent de leur bloc), puis moins de blocs autour de l'œil
+## (WAYSTONE_VIEW_CLEARANCE : pas sous un arbre), puis la distance demandée,
+## puis le sol le plus proche du socle.
+func _view_stone(server: GameServer, player: Player, s: Waystones.Stone, dist: int, shot_name: String) -> void:
+	var world: World = server.world
+	var target := Vector3(s.pos) + Vector3(0.5, 1.0, 0.5)
+	var best := Vector3.ZERO
+	var best_score := INF
+	for r: float in WAYSTONE_VIEW_RANGES:
+		for i in WAYSTONE_VIEW_DIRECTIONS:
+			var a := TAU * i / WAYSTONE_VIEW_DIRECTIONS
+			var c := Vector2i(roundi(s.pos.x + cos(a) * dist * r), roundi(s.pos.z + sin(a) * dist * r))
+			var feet := Vector3(c.x + 0.5, world.standing_y(c.x, c.y), c.y + 0.5)
+			var eye := feet + Vector3(0, WS.PLAYER_EYE_HEIGHT + WAYSTONE_VIEW_EYE, 0)
+			var side := Vector3(-(target - eye).z, 0, (target - eye).x).normalized() * WAYSTONE_VIEW_MARGIN
+			var blocked := 0
+			for k in range(1, WAYSTONE_VIEW_SAMPLES):
+				var p := eye.lerp(target, float(k) / WAYSTONE_VIEW_SAMPLES)
+				for q: Vector3 in [p, p + side, p - side]:
+					if world.get_block(Vector3i(q.floor())) != Blocks.AIR:
+						blocked += 1
+			var around := 0
+			var e := Vector3i(eye.floor())
+			var cr := WAYSTONE_VIEW_CLEARANCE
+			for x in range(e.x - cr, e.x + cr + 1):
+				for z in range(e.z - cr, e.z + cr + 1):
+					for y in range(e.y, e.y + 2 * cr + 1):
+						if world.get_block(Vector3i(x, y, z)) != Blocks.AIR:
+							around += 1
+			var score := (blocked * 4 + around) * WS.WORLD_HEIGHT + (1.0 - r) * WS.WORLD_HEIGHT + absf(feet.y - s.pos.y)
+			if score < best_score:
+				best_score = score
+				best = feet + Vector3(0, WAYSTONE_VIEW_EYE, 0)
+	_place(server, player, best)
+	await _wait_loaded(world, Vector3(s.pos))
+	_look_at(player, target)
+	await _settle(WAYSTONE_SETTLE_FRAMES)
+	print("  %s : %s (%s, contrée %s) en %s, offrande %d × %s, vue de %s" % [shot_name, s.key, s.biome, s.region, s.pos,
+		s.amount, s.offering, best])
+	await _shot(shot_name)
+
+
+## Attend que le terrain soit chargé autour de `pos` et du joueur.
+func _wait_loaded(world: World, pos: Vector3) -> void:
+	var waited := 0
+	while (not world.is_area_loaded(pos, 4) or not world.is_area_loaded(_game.local_player.global_position, 4)) \
+			and waited < WAYSTONE_LOAD_MAX_FRAMES:
+		await process_frame
+		waited += 1
+
+
+## Tourne le joueur (corps et tête) vers `target`.
+static func _look_at(player: Player, target: Vector3) -> void:
+	var d := target - player.head.global_position
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 
 ## Rend au relief les blocs de chaque colonne posée par _build_block_columns

@@ -168,7 +168,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_held_action = HELD_BREAK
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
-		try_place()
+		press_place()
 		_held_action = HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
@@ -261,17 +261,13 @@ func try_break() -> bool:
 	if pos.y < WS.MIN_BREAKABLE_Y:
 		return false
 	var current := _world().get_block(pos)
-	if Blocks.is_unbreakable(current):
-		# Bloc incassable (bloc inconnu, pierre de chemin) : refusé par le
-		# serveur, qui explique pourquoi (une fois par bloc, pas à chaque
-		# répétition du clic maintenu) : rien à prédire.
-		if _explained_block == pos:
-			return false
-		_explained_block = pos
-		if player.avatar != null:
-			player.avatar.stop_emote() # le serveur y met fin aussi (GameServer._end_emote)
-		player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
-		return true
+	if Blocks.is_unbreakable(current) or player.waystones.guard_contains(pos):
+		# Bloc incassable (bloc inconnu, pierre de chemin) ou zone protégée
+		# d'une pierre : refusé par le serveur, qui explique pourquoi (une
+		# fois par bloc, pas à chaque répétition du clic maintenu) : rien à
+		# prédire.
+		return _ask_explanation(pos, func() -> void:
+			player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position))
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
 		return false # inventaire plein : le serveur refuserait
 	_predict(pos, Blocks.AIR)
@@ -292,10 +288,36 @@ func try_place() -> bool:
 		return false # bloc à 0 : la case le garde, grisé
 	if player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
 		return false # on ne s'emmure pas soi-même
+	if player.waystones.guard_contains(pos):
+		# Zone protégée d'une pierre de chemin : refusé et expliqué par le
+		# serveur, rien à prédire ni à retirer de l'inventaire.
+		return _ask_explanation(pos, func() -> void:
+			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
 	action_sent.emit(WS.GESTURE_PLACE)
 	return true
+
+
+## Demande (`send`) qu'on sait refusée, pour son explication : une fois par
+## case et par appui (pas à chaque répétition du clic maintenu), sans
+## prédiction ni geste. Le joueur se lève (son émote prend fin), comme le
+## serveur le fait aussi (GameServer._end_emote).
+func _ask_explanation(pos: Vector3i, send: Callable) -> bool:
+	if _explained_block == pos:
+		return false
+	_explained_block = pos
+	if player.avatar != null:
+		player.avatar.stop_emote()
+	send.call()
+	return true
+
+
+## Nouvel appui sur « poser » : l'explication d'une case protégée peut être
+## redemandée.
+func press_place() -> bool:
+	_explained_block = null
+	return try_place()
 
 
 ## Prédiction locale. Sur le serveur (solo, hôte) on ne prédit pas : le
