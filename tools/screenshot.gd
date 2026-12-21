@@ -1908,8 +1908,7 @@ func _waystone_carnet_shots(game: Node, player: Player) -> void:
 	game.had_guests = true
 	panel.world_time = CARNET_WORLD_TIME
 	panel.open_journal()
-	panel.select_tab(JournalPanel.Tab.STONES)
-	panel.select_entry(0) # la Pierre-Mère, en tête : son état en mots
+	panel.select_tab(JournalPanel.Tab.STONES) # en haut : la Pierre-Mère, son état en mots
 	await _settle(CARNET_SETTLE_FRAMES)
 	if _wants(["9i_carnet_pierres"]):
 		print("  9i : %s" % [panel.get_detail_texts()])

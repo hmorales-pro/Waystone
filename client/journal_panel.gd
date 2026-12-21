@@ -270,7 +270,7 @@ func select_tab(t: int) -> void:
 	selected = 0
 	_list_scroll.scroll_vertical = 0
 	_detail_scroll.scroll_vertical = 0
-	refresh()
+	refresh(false)
 
 
 func select_entry(i: int) -> void:
@@ -396,7 +396,8 @@ static func _group_entries(cat: String, keys: Array[String], j: Journal, group: 
 ##   crayon (« Quelque part dans le marais, une pierre dort. », champ
 ##   « hint ») ;
 ## - les fragments lus, dans l'ordre du fil (celui des données) ; aucun : une
-##   page au crayon.
+##   page au crayon, seulement si des pierres sont reçues (une Mère seule
+##   n'en donne pas).
 ## Jamais le nombre de pierres ni de fragments du monde. Sans pierres dans
 ## le monde (`ws` null ou vide) : seulement ce qui est noté.
 static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
@@ -450,7 +451,7 @@ static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
 	for i in data_keys.size():
 		if j != null and j.has(fcat, data_keys[i]):
 			fragments.append(_entry(GROUP_FRAGMENTS, fcat, data_keys[i], j, i))
-	if fragments.is_empty() and world and not data_keys.is_empty():
+	if fragments.is_empty() and ws != null and not ws.stones.is_empty() and not data_keys.is_empty():
 		fragments.append(_entry(GROUP_FRAGMENTS, fcat, data_keys[0], null, 0))
 	out.append_array(fragments)
 	return out
@@ -702,11 +703,16 @@ static func relit_by_day(j: Journal, ws: Waystones, own: String) -> Dictionary:
 
 # --- Affichage -------------------------------------------------------------------------
 
-## Reconstruit les deux pages (ouverture, onglet, carnet mis à jour).
-func refresh() -> void:
+## Reconstruit les deux pages (ouverture, onglet, carnet mis à jour). Avec
+## `keep_selection`, l'entrée choisie le reste si elle est encore là (même
+## catégorie et même clé : une ligne au crayon de l'onglet Pierres porte la
+## clé de sa contrée) ; sans (autre onglet), `selected` est gardé tel quel.
+func refresh(keep_selection := true) -> void:
 	if _left == null:
 		return
-	var keep := selected_key()
+	var keep := ""
+	if keep_selection and selected < _entries.size():
+		keep = _id(_entries[selected]["cat"], _entries[selected]["key"])
 	var j := journal if journal != null else Journal.new()
 	_title_label.text = "Carnet de route de %s" % nickname
 	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
@@ -714,8 +720,9 @@ func refresh() -> void:
 	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
 	_entries = page_entries(tab, j, _had_guests(), waystones)
 	for i in _entries.size():
-		if _entries[i]["key"] == keep:
+		if not keep.is_empty() and _id(_entries[i]["cat"], _entries[i]["key"]) == keep:
 			selected = i
+			break
 	selected = clampi(selected, 0, maxi(_entries.size() - 1, 0))
 	_clear(_list)
 	_rows.clear()

@@ -327,10 +327,11 @@ func entry_name_of(category: String, key: String) -> String:
 
 
 ## Pistes de ce monde (`pistes` : celles du carnet) : sans pierres de chemin
-## (`ws` vide), celles qui en parlent (condition dans la catégorie Pierres)
-## sont sautées.
+## reçues (`ws` sans pierres, même avec une Mère : places toutes sautées),
+## celles qui en parlent (condition dans la catégorie Pierres) sont sautées,
+## pour qu'aucune piste ne reste impossible à finir.
 static func pistes_for_world(pistes: Array, ws: Waystones) -> Array:
-	if ws != null and ws.has_any():
+	if ws != null and not ws.stones.is_empty():
 		return pistes
 	return pistes.filter(func(p: Dictionary) -> bool:
 		var cond: Variant = p.get("done")

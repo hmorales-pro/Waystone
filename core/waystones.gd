@@ -354,8 +354,10 @@ static func _stone_from_network(e: Variant) -> Stone:
 
 
 ## Vrai si le monde a des pierres de chemin (copie du client : état reçu
-## avec des pierres ou une Mère). Sans : ni onglet rempli, ni piste, ni
-## annonce aux anciens.
+## avec des pierres ou une Mère). Sans : ni onglet rempli, ni légende des
+## pierres sur la carte. La piste des pierres, l'annonce aux anciens et la
+## page au crayon des fragments demandent, elles, des pierres reçues
+## (`stones` non vide).
 func has_any() -> bool:
 	return not stones.is_empty() or mother != null
 

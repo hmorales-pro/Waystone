@@ -8918,6 +8918,9 @@ func _test_journal_stones_tab() -> void:
 	var quiet := Waystones.from_network({"stones": [], "mother": {"pos": Vector3i(1, 2, 3)}})
 	check(quiet.mother_status() == "Elle attend encore — Dorment : forêt, plaine, marais, montagne, plage."
 		and Waystones.from_network(null).mother_status() == "", "aucune ne brûle ; sans Mère : rien")
+	var quiet_keys: Array = JournalPanel.page_entries(tab, Journal.new(), false, quiet).map(
+		func(e: Dictionary) -> String: return e["key"])
+	check(quiet_keys == [WS.MOTHER_KEY], "une Mère sans pierres : elle seule, ni contrée ni fragment au crayon (%s)" % [quiet_keys])
 	# « Trouvée d'abord par » (pierres), « Lu d'abord par » (fragments).
 	var disc := Discoveries.new()
 	disc.claim(Journal.PIERRES, "waystone:stone.3_5", "Tom", 3)
@@ -8972,6 +8975,29 @@ func _test_journal_stones_tab() -> void:
 		and "Pierre de chemin de la forêt" in joined and "La pierre t'a reconnu" in joined and "Îlots" in joined,
 		"carnet de Léa : Mère, pierres, fragment")
 	check(not "%" in joined and not "/" in joined and not " sur 5" in joined and not "30" in joined, "aucun total ni pourcentage")
+	# Un autre onglet s'ouvre en haut : la ligne au crayon d'une contrée porte
+	# la clé de la contrée, mais l'entrée choisie dans Contrées ne la suit pas.
+	var travel := Journal.new()
+	travel.note(Journal.CONTREES, "waystone:forest", {"day": 1, "at": [1100, 1024]})
+	travel.note(Journal.CONTREES, "waystone:beach", {"day": 2, "at": [1300, 912]})
+	panel.journal = travel
+	panel.select_tab(JournalPanel.Tab.REGIONS)
+	check(panel.selected == 0 and panel.selected_key() == "waystone:forest", "Contrées : la forêt en tête")
+	panel.select_tab(tab)
+	check(panel.selected == 0 and panel.selected_key() == WS.MOTHER_KEY,
+		"depuis Contrées (forêt choisie) : Pierres s'ouvre sur la Mère (%d, %s)" % [panel.selected, panel.selected_key()])
+	var beach_row := -1
+	for i in panel.entry_count():
+		panel.select_entry(i)
+		if panel.selected_key() == "waystone:beach":
+			beach_row = i
+			break
+	panel.refresh()
+	check(beach_row > 0 and panel.selected == beach_row and panel.selected_key() == "waystone:beach",
+		"carnet mis à jour : la ligne au crayon choisie le reste")
+	panel.select_tab(JournalPanel.Tab.REGIONS)
+	check(panel.selected == 0 and panel.selected_key() == "waystone:forest",
+		"depuis Pierres (plage au crayon choisie) : Contrées s'ouvre en haut")
 	var other := Journal.new()
 	other.note(Journal.PIERRES, "waystone:stone.77_77", {"day": 1})
 	other.note(Journal.PIERRES, "monpack:stone.1_1", {"day": 1})
@@ -9006,11 +9032,18 @@ func _test_waystone_pistes() -> void:
 	check(Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, ws)).get("key") == "waystone:piste.waystones"
 		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.journal",
 		"avec des pierres : la piste des pierres ; sans : celle du carnet")
+	# Une Mère reçue mais aucune pierre (places toutes sautées) : la piste
+	# des pierres ne pourrait jamais être faite, elle est sautée aussi.
+	var mother_only := Waystones.from_network({"stones": [], "mother": {"pos": null}})
+	check(mother_only.has_any() and not "waystone:piste.waystones" in keys_of.call(Hud.pistes_for_world(all, mother_only))
+		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, mother_only)).get("key") == "waystone:piste.journal",
+		"une Mère sans pierres : la piste des pierres est sautée, celle du carnet vient")
 	# Annonce aux anciens : pistes finies, aucune pierre de chemin au carnet,
 	# un monde avec des pierres.
 	var vet := Journal.new()
 	vet.pistes_done = true
 	check(Hud.veteran_notice_due(vet, ws) and not Hud.veteran_notice_due(vet, none) and not Hud.veteran_notice_due(vet, null)
+		and not Hud.veteran_notice_due(vet, mother_only)
 		and not Hud.veteran_notice_due(Journal.new(), ws) and not Hud.veteran_notice_due(null, ws), "ancien, monde avec pierres")
 	vet.note(Journal.PIERRES, WS.MOTHER_KEY)
 	check(Hud.veteran_notice_due(vet, ws), "la Pierre-Mère seule : l'annonce quand même")
