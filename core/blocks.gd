@@ -383,6 +383,26 @@ static func dress_span(dress: String) -> int:
 	return 1
 
 
+## Couleur de la pierre de l'habillage `dress` (menhir du style mid-poly,
+## cuit une fois par habillage) : celle (« color ») du premier bloc qui le
+## porte ; tous ceux qui le portent ont la même (testé). Noir pour un
+## habillage qu'aucun bloc ne porte.
+static func dress_color(dress: String) -> Color:
+	for id in dressed_blocks():
+		if dress_of(id) == dress:
+			return get_def(id)["color"]
+	return Color.BLACK
+
+
+## Couleur du socle gravé sous les habillages : celle (« color ») du premier
+## bloc « dress_base » ; tous ont la même (testé).
+static func dress_base_color() -> Color:
+	for id in COUNT:
+		if is_dress_base(id):
+			return get_def(id)["color"]
+	return Color.BLACK
+
+
 ## Rayon visible de loin du bloc posé ({color, width, height, always}), vide
 ## s'il n'en a pas.
 static func beam_of(id: int) -> Dictionary:

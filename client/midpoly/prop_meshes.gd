@@ -16,8 +16,9 @@ extends RefCounted
 ## lus par dress.gdshader) : l'origine est au centre du bas du bloc habillé
 ## (en haut de la colonne), la colonne descend jusqu'à y = 1 - dress_span ;
 ## couleur des sommets : couleur de la pierre, en linéaire (comme l'atlas des
-## cubes une fois lu : même teinte que le bloc) ; alpha des sommets : 1 pour
-## ce qui luit quand elle est rallumée (dessus, pointe des éclats), 0 sinon.
+## cubes une fois lu : même teinte que le bloc, lue dans Blocks.DEFS par
+## Blocks.dress_color et dress_base_color) ; alpha des sommets : 1 pour ce
+## qui luit quand elle est rallumée (dessus, pointe des éclats), 0 sinon.
 
 enum Kind { GRASS, FLOWER, FERN, REED, ROCK, PEBBLES, MUSHROOM, LEAF_BLOB, TRUNK, TRUNK_BASE, LEAF_BLOB_FAR,
 	WAYSTONE_DRESS, MOTHER_DRESS }
@@ -108,12 +109,9 @@ const DRESS_CAP_RIM := Vector2(0.035, 0.09)
 const DRESS_CAP_INNER_HEIGHT := 0.115
 const DRESS_CAP_INNER_SCALE := 0.6
 const DRESS_CAP_APEX := Vector2(0.04, -0.03)
-# Couleurs : socle gravé (pierre claire), pierre de chemin (ardoise), cœur
-# de la Pierre-Mère (noir), lichen au pied (part des facettes du pied),
-# éclaircissement du dessus, variation par facette.
-const DRESS_FOOT_COLOR := Color("b9b4a8")
-const DRESS_WAYSTONE_COLOR := Color("4d5866")
-const DRESS_MOTHER_COLOR := Color("2a2c33")
+# Couleurs (le socle gravé et la pierre : celles des blocs, Blocks.DEFS) :
+# lichen au pied (part des facettes du pied), éclaircissement du dessus,
+# variation par facette.
 const DRESS_LICHEN_COLORS: Array[Color] = [Color("8f9a45"), Color("b7b45f")]
 const DRESS_LICHEN_SHARE := 0.35
 const DRESS_CAP_LIGHTEN := 0.08
@@ -183,10 +181,10 @@ static func _build(kind: Kind) -> ArrayMesh:
 			_trunk(st, TRUNK_FLARE_RADIUS, TRUNK_RADIUS, 0.0, TRUNK_FLARE_HEIGHT)
 			_trunk(st, TRUNK_RADIUS, TRUNK_RADIUS, TRUNK_FLARE_HEIGHT, 1.0)
 		Kind.WAYSTONE_DRESS:
-			_dress_column(st, rng, Blocks.dress_span(Blocks.DRESS_WAYSTONE), DRESS_WAYSTONE_COLOR)
+			_dress_column(st, rng, Blocks.dress_span(Blocks.DRESS_WAYSTONE), Blocks.dress_color(Blocks.DRESS_WAYSTONE))
 		Kind.MOTHER_DRESS:
 			var span := Blocks.dress_span(Blocks.DRESS_MOTHER)
-			_dress_column(st, rng, span, DRESS_MOTHER_COLOR)
+			_dress_column(st, rng, span, Blocks.dress_color(Blocks.DRESS_MOTHER))
 			_shards(st, rng, 1.0 - span)
 	st.index()
 	return st.commit()
@@ -433,10 +431,10 @@ static func _trunk(st: SurfaceTool, r0: float, r1: float, y0: float, y1: float) 
 ## Colonne habillée (menhir à facettes) : du sol sous le pied de la colonne
 ## (y = 1 - span, enfoncé de DRESS_SINK) jusqu'au-dessus du bloc habillé
 ## (y = 1 + WS.DRESS_OVERHANG au plus). Anneaux : plinthe, retrait, une
-## limite par bloc (couleur du socle en dessous du bloc habillé, `color`
-## au-dessus), mi-hauteur du bloc habillé, puis le dessus penché. Chaque
-## sommet d'un anneau est celui de DRESS_SECTION agrandi d'un facteur tiré
-## dans les bornes de l'anneau.
+## limite par bloc (couleur du socle, Blocks.dress_base_color, en dessous du
+## bloc habillé, `color` au-dessus), mi-hauteur du bloc habillé, puis le
+## dessus penché. Chaque sommet d'un anneau est celui de DRESS_SECTION
+## agrandi d'un facteur tiré dans les bornes de l'anneau.
 static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int, color: Color) -> void:
 	var bottom := 1.0 - span - DRESS_SINK
 	var specs: Array = [[bottom, DRESS_PLINTH_SCALE], [bottom + DRESS_PLINTH_HEIGHT, DRESS_PLINTH_SCALE],
@@ -461,6 +459,7 @@ static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int
 		rim.append(Vector3(p.x * k, 1.0 + lerpf(DRESS_CAP_RIM.x, DRESS_CAP_RIM.y, lean), p.y * k))
 	rings.append(rim)
 	var n := DRESS_SECTION.size()
+	var foot_color := Blocks.dress_base_color()
 	for r in range(rings.size() - 1):
 		var lo: Array[Vector3] = rings[r]
 		var hi: Array[Vector3] = rings[r + 1]
@@ -468,8 +467,8 @@ static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int
 		var foot := top_y <= 0.0
 		for i in n:
 			var j := (i + 1) % n
-			var col := (DRESS_FOOT_COLOR if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
-			var col2 := (DRESS_FOOT_COLOR if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
+			var col := (foot_color if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
+			var col2 := (foot_color if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
 			# Lichen sur le pied : plinthe et bas du fût.
 			if foot and r <= 2 and rng.randf() < DRESS_LICHEN_SHARE:
 				col = DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()]

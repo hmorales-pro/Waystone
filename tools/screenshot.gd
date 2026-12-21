@@ -7,7 +7,8 @@ extends SceneTree
 ## toutes les captures de jour ; le crépuscule et la nuit ont les leurs.
 ## --only=1d_radeau,1m_nuit ne prend que ces captures (noms séparés par des
 ## virgules) : le monde est préparé de la même façon (constructions, radeau,
-## base…), mais les attentes des autres captures sont sautées. Les captures
+## base, pierres rallumées par 9f et 9q…), mais les attentes des autres
+## captures sont sautées. Les captures
 ## des caméras remettent Léa (1c) et le radeau (1d) à leur place, que les
 ## captures du Passeur et des émotes aient été prises ou non.
 ## --qualite=basse|moyenne|haute et --style=blocs|midpoly (lus par
@@ -150,9 +151,11 @@ const WAYSTONE_SETTLE_FRAMES := 60
 ## du bord (BEAMS_ISLAND_CORNERS : part du côté du monde, la première hors du
 ## bord), vers le centre ; plafond des rayons du réglage haut, puis bas
 ## (seul ce plafond change : les autres réglages restent ceux du lancement).
-## 9p : la pierre endormie la plus proche de l'arrivée, de jour, de près
-## (MENHIR_VIEW blocs) ; 9q : la même rallumée (vraie offrande), de nuit, au
-## milieu de son allumage (figé), vue à IGNITE_VIEW blocs.
+## 9p : la pierre endormie la plus proche de l'arrivée, hors celle de 9d à
+## 9h (même pierre avec ou sans --only), de jour, de près (MENHIR_VIEW
+## blocs) ; 9q : la même rallumée (vraie offrande, faite même sans 9q : elle
+## reste rallumée pour la suite), de nuit, au milieu de son allumage (figé),
+## vue à IGNITE_VIEW blocs.
 const WAYSTONE_DISPLAY_SHOTS := ["9m_rayon_au_loin", "9n_rayons_ile", "9o_rayons_qualite_basse", "9p_menhir",
 	"9q_allumage"]
 const BEAM_FAR_VIEW := 400
@@ -162,6 +165,9 @@ const BEAMS_ISLAND_HEIGHT := 140.0
 const BEAMS_ISLAND_CORNERS: Array[float] = [0.12, 0.16, 0.2, 0.25, 0.3]
 const MENHIR_VIEW := 4
 const IGNITE_VIEW := 8
+## Attente de la fin d'un allumage (_wait_ignited) : sa durée, plus cette
+## marge (secondes).
+const IGNITE_WAIT_MARGIN := 1.0
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -625,14 +631,29 @@ func _run() -> void:
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
-	if _wants(WAYSTONE_SHOTS + _waystone_site_shots()):
-		await _waystone_shots(game, player)
+	# Pierres posées par le serveur : toujours (même avec --only), car 9f et
+	# 9q en rallument deux, qui le restent (leurs rayons se voient dans les
+	# captures de nuit suivantes) ; regard, inventaire et barre remis comme
+	# avant, rien de visé (pas d'aide d'une pierre restée en vue).
+	var waystone_yaw := player.rotation.y
+	var waystone_pitch := player.head.rotation.x
+	var waystone_inventory := sp.inventory.to_save()
+	var waystone_bar := player.interaction.hotbar.slots.duplicate()
+	await _waystone_shots(game, player)
 	if _wants(WAYSTONE_CARNET_SHOTS):
 		await _waystone_carnet_shots(game, player)
-	if _wants(WAYSTONE_DISPLAY_SHOTS):
-		await _waystone_display_shots(game, player)
+	await _waystone_display_shots(game, player)
 	_place(server, player, here)
 	player.flying = false
+	player.rotation.y = waystone_yaw
+	player.head.rotation.x = waystone_pitch
+	sp.inventory.load_dict(waystone_inventory)
+	server._send_inventory(sp)
+	player.interaction.hotbar.slots = waystone_bar
+	player.interaction.hotbar_changed.emit()
+	player.interaction.target = null
+	player.interaction.target_place = null
+	game.hud.clear_notifications()
 	player.rotate_y(PI)
 
 	# Vue du haut, en regardant vers le bas, puis vue lointaine.
@@ -1733,13 +1754,15 @@ static func _waystone_site_shots() -> Array:
 
 
 ## Captures des pierres posées par le serveur (WAYSTONE_SHOTS et les sites).
+## Le rallumage de 9e à 9h est fait même sans ces captures (--only).
 func _waystone_shots(game: Node, player: Player) -> void:
 	var server: GameServer = game.server
 	var world: World = game.world
 	var keeper := server.waystone_keeper
 	if not keeper.is_active():
-		_failures += 1
-		push_error("9c, 9d, 9s : pas de pierres de chemin dans ce monde")
+		if _wants(WAYSTONE_SHOTS + _waystone_site_shots()):
+			_failures += 1
+			push_error("9c, 9d, 9s : pas de pierres de chemin dans ce monde")
 		return
 	var st := keeper.state
 	var spawn := server.spawn_point
@@ -1758,7 +1781,7 @@ func _waystone_shots(game: Node, player: Player) -> void:
 	var nearest := _nearest_stone(st, spawn, "")
 	if _wants(["9d_pierre_endormie"]) and nearest != null:
 		await _view_stone(server, player, nearest, WAYSTONE_NEAR_VIEW, "9d_pierre_endormie")
-	if _wants(RELIGHT_SHOTS) and nearest != null:
+	if nearest != null:
 		await _relight_shots(game, player, nearest)
 	for b: int in Biomes.LAND:
 		var shot_name: String = WAYSTONE_SITE_PREFIX + str(Biomes.DEFS[b]["key"])
@@ -1771,7 +1794,10 @@ func _waystone_shots(game: Node, player: Player) -> void:
 		await _view_stone(server, player, s, WAYSTONE_SITE_VIEW, shot_name)
 
 
-## Rallumer la pierre `s` (RELIGHT_SHOTS).
+## Rallumer la pierre `s` (RELIGHT_SHOTS). L'offrande est toujours faite
+## (préparation du monde, comme avec --only) ; sans ces captures, ni
+## attente ni Pierre-Mère écoutée (rien côté serveur), et la carte de
+## texte est fermée.
 func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 	var server: GameServer = game.server
 	var world: World = game.world
@@ -1784,7 +1810,8 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 	var top := s.top()
 	player.flying = true
 	_place(server, player, _offer_spot(world, s))
-	await _wait_loaded(world, Vector3(s.pos))
+	if _wants(RELIGHT_SHOTS):
+		await _wait_loaded(world, Vector3(s.pos))
 	_look_at(player, Vector3(top) + Vector3(0.5, 0.5, 0.5))
 	sp.inventory.remove(id, sp.inventory.get_count(id))
 	sp.inventory.add(id, RELIGHT_SHOT_HAVE)
@@ -1801,12 +1828,19 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 		_failures += 1
 		push_error("9f : offrande refusée à %s (%s)" % [s.key, refusal])
 		return
-	await _wait_text_card()
-	print("  9f : fragment %s, carte %s" % [s.fragment, game.hud.text_card()])
-	await _shot("9f_fragment_carte")
+	if _wants(["9f_fragment_carte"]):
+		await _wait_text_card()
+		print("  9f : fragment %s, carte %s" % [s.fragment, game.hud.text_card()])
+		await _shot("9f_fragment_carte")
+	await _wait_ignited(top)
+	if not _wants(["9f_fragment_carte"]):
+		game.hud._text_card.visible = false
+		game.hud.clear_notifications()
 	if _wants(["9g_pierre_rallumee_nuit"]):
 		game.hud.clear_notifications()
 		await _view_stone(server, player, s, WAYSTONE_NEAR_VIEW, "9g_pierre_rallumee_nuit", NIGHT_TIME)
+	if not _wants(["9h_ecouter_mere"]):
+		return
 	var m := server.waystone_keeper.state.mother
 	if not m.placed:
 		push_warning("9h : la Pierre-Mère n'a pas de bloc dans ce monde")
@@ -1844,8 +1878,9 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 	var real: Waystones = game.waystones
 	var st := server.waystone_keeper.state
 	if real == null or real.stones.is_empty() or not server.waystone_keeper.is_active():
-		_failures += 1
-		push_error("9m à 9q : pas de pierres de chemin dans ce monde")
+		if _wants(WAYSTONE_DISPLAY_SHOTS):
+			_failures += 1
+			push_error("9m à 9q : pas de pierres de chemin dans ce monde")
 		return
 	var spawn := server.spawn_point
 	player.flying = true
@@ -1886,15 +1921,15 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 					beams.get_drawn_count()])
 			beams.max_distance = VisualSettings.get_value("beam_distance")
 		beams.waystones = real
-	if not _wants(["9p_menhir", "9q_allumage"]):
-		return
-	# La pierre endormie la plus proche de l'arrivée (la copie du serveur).
+	# La pierre endormie la plus proche de l'arrivée (la copie du serveur),
+	# hors celle de 9d à 9h : la même, que 9f l'ait rallumée ou non.
+	var relit := _nearest_stone(st, spawn, "")
 	var dormant: Waystones.Stone = null
 	var keys := st.stones.keys()
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = st.stones[key]
-		if not c.lit and Waystones.offering_id(c) >= 0 and (dormant == null
+		if c != relit and not c.lit and Waystones.offering_id(c) >= 0 and (dormant == null
 				or Vector2(c.pos.x - spawn.x, c.pos.z - spawn.z).length() < Vector2(dormant.pos.x - spawn.x, dormant.pos.z - spawn.z).length()):
 			dormant = c
 	if dormant == null:
@@ -1903,19 +1938,21 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 		return
 	if _wants(["9p_menhir"]):
 		await _view_stone(server, player, dormant, MENHIR_VIEW, "9p_menhir")
+	# 9q : l'offrande est faite même sans la capture (préparation du monde).
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var id := Waystones.offering_id(dormant)
+	_place(server, player, _offer_spot(world, dormant))
 	if _wants(["9q_allumage"]):
-		var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
-		var id := Waystones.offering_id(dormant)
-		_place(server, player, _offer_spot(world, dormant))
 		await _wait_loaded(world, Vector3(dormant.pos))
-		sp.inventory.add(id, dormant.amount)
-		server._send_inventory(sp)
-		server.set_world_time(NIGHT_TIME)
-		var refusal := server.handle_offer(WS.SERVER_PEER_ID, dormant.top())
-		if refusal != "":
-			_failures += 1
-			push_error("9q : offrande refusée à %s (%s)" % [dormant.key, refusal])
-			return
+	sp.inventory.add(id, dormant.amount)
+	server._send_inventory(sp)
+	server.set_world_time(NIGHT_TIME)
+	var refusal := server.handle_offer(WS.SERVER_PEER_ID, dormant.top())
+	if refusal != "":
+		_failures += 1
+		push_error("9q : offrande refusée à %s (%s)" % [dormant.key, refusal])
+		return
+	if _wants(["9q_allumage"]):
 		# Milieu de l'allumage, figé ; ni carte de texte ni messages devant.
 		beams.freeze_elapsed = (WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS) / 2.0
 		await _settle(3)
@@ -1925,6 +1962,9 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 		print("  9q : allumage de %s figé à %.2f s (%s)" % [dormant.key, beams.freeze_elapsed,
 			WaystoneBeams.ignition(beams.freeze_elapsed)])
 		beams.freeze_elapsed = -1.0
+	await _wait_ignited(dormant.top())
+	game.hud._text_card.visible = false
+	game.hud.clear_notifications()
 
 
 ## Yeux à `dist` blocs (à plat) du point `target`, dans le monde, dans la
@@ -2165,6 +2205,18 @@ func _view_stone(server: GameServer, player: Player, s: Waystones.Stone, dist: i
 	print("  %s : %s (%s, contrée %s) en %s, offrande %d × %s, vue de %s" % [shot_name, s.key, s.biome, s.region, s.pos,
 		s.amount, s.offering, best])
 	await _shot(shot_name, t)
+
+
+## Attend la fin de l'allumage du bloc `cell` (WaystoneBeams : spirale puis
+## rayon, en temps réel), au plus sa durée et IGNITE_WAIT_MARGIN : les
+## captures suivantes ne dépendent pas de --only.
+func _wait_ignited(cell: Vector3i) -> void:
+	var beams: WaystoneBeams = _game.waystone_beams
+	var t0 := Time.get_ticks_msec()
+	var limit := (WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS + IGNITE_WAIT_MARGIN) * 1000.0
+	await _settle(2) # la pierre rallumée reçue
+	while beams.is_igniting(cell) and Time.get_ticks_msec() - t0 < limit:
+		await process_frame
 
 
 ## Attend que le terrain soit chargé autour de `pos` et du joueur.

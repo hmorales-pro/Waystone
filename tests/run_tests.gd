@@ -146,6 +146,8 @@ func _run() -> void:
 	_test("pierres de chemin : carte (zones des pierres révélées, losanges, étoile, survol, légende)", _test_map_waystones)
 	_test("pierres de chemin : rayons (jour, distance, rapprochés), allumage, habillage (menhir, retiré)",
 		_test_waystone_display)
+	await _test_async("pierres de chemin : rayons et allumage hors partie (mid-poly, style blocs, fin de partie)",
+		_test_waystone_beams_styles)
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -992,6 +994,25 @@ func _test_waystone_display() -> void:
 	check(WaystoneBeams.distance_factor(cap_mid, cap_mid, false) == 0.0
 		and WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, false) == 0.0, "au-delà du plafond : rien")
 	check(WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, true) == 1.0, "la Mère ignore le plafond")
+	# Caméra dans la colonne d'un rayon (posée sur la pierre, en vol) : il
+	# s'efface autour de son prisme, pas au-dessous de son pied ni au-dessus
+	# de son sommet.
+	var foot_at := Vector3(300.5, 42.0, 300.5)
+	var half_w := WS.BEAM_WIDTH / 2.0
+	for inside: Vector3 in [Vector3(0.0, 1.6, 0.0), Vector3(half_w, 0.0, 0.0), Vector3(0.0, WS.BEAM_HEIGHT, -half_w * 0.5)]:
+		check(WaystoneBeams.outside_factor(foot_at + inside, foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 0.0,
+			"œil dans le rayon (%s) : rien" % inside)
+	# (Vector3 en simple précision : à quelques millièmes près.)
+	check(absf(WaystoneBeams.outside_factor(foot_at + Vector3(0.0, 1.6, half_w + WS.BEAM_INSIDE_FADE / 2.0),
+		foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) - 0.5) < 0.001, "œil tout près du rayon : en fondu")
+	check(WaystoneBeams.outside_factor(foot_at + Vector3(half_w + WS.BEAM_INSIDE_FADE + 0.01, 1.6, 0.0), foot_at,
+		WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 1.0 and WaystoneBeams.outside_factor(foot_at + Vector3(40.0, 10.0, 0.0), foot_at, WS.BEAM_HEIGHT,
+		WS.BEAM_WIDTH) == 1.0, "œil hors du rayon : entier")
+	check(WaystoneBeams.outside_factor(foot_at + Vector3(0.0, -0.4, 0.0), foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 1.0
+		and WaystoneBeams.outside_factor(foot_at + Vector3(0.0, WS.BEAM_HEIGHT / 2.0 + 1.0, 0.0), foot_at,
+		WS.BEAM_HEIGHT / 2.0, WS.BEAM_WIDTH) == 1.0, "œil sous le pied, ou au-dessus d'un rayon qui monte : entier")
+	check(WaystoneBeams.outside_factor(foot_at + Vector3(WS.MOTHER_BEAM_WIDTH / 2.0 - 0.05, 1.6, 0.0), foot_at,
+		WS.BEAM_HEIGHT, WS.MOTHER_BEAM_WIDTH) == 0.0, "dans le rayon plus large de la Mère : rien")
 	# Rapproché : un rayon proche reste où il est ; un rayon lointain garde sa
 	# direction et sa taille à l'écran, ses deux bouts en deçà de la portée.
 	var eye := Vector3(100.0, 70.0, 100.0)
@@ -1049,6 +1070,16 @@ func _test_waystone_display() -> void:
 		and not Blocks.is_dress_base(WS.BLOCK_ID_MAX), "blocs habillés, socle")
 	check(Blocks.dress_span(Blocks.DRESS_WAYSTONE) == WS.WAYSTONE_HEIGHT and Blocks.dress_span(Blocks.DRESS_MOTHER) == WS.MOTHER_SHAPE[WS.MOTHER_SHAPE.size() - 1].y
 		and Blocks.dress_span("monpack:obelisque") == 1, "hauteur des habillages")
+	# Couleurs du menhir (cuit une fois par habillage, PropMeshes) : celles
+	# des blocs (Blocks.DEFS), les mêmes pour tous les blocs d'un habillage
+	# et pour tous les socles.
+	for id: int in Blocks.dressed_blocks():
+		check(Blocks.get_def(id)["color"] == Blocks.dress_color(Blocks.dress_of(id)),
+			"habillage %s : couleur de son bloc %d" % [Blocks.dress_of(id), id])
+	for id in Blocks.COUNT:
+		if Blocks.is_dress_base(id):
+			check(Blocks.get_def(id)["color"] == Blocks.dress_base_color(), "socle %d : couleur du socle des habillages" % id)
+	check(Blocks.dress_color("monpack:obelisque") == Color.BLACK, "habillage sans bloc : noir")
 	var limits := {PropMeshes.Kind.WAYSTONE_DRESS: WS.DRESS_WAYSTONE_TRIANGLES_MAX,
 		PropMeshes.Kind.MOTHER_DRESS: WS.DRESS_MOTHER_TRIANGLES_MAX}
 	for kind: int in limits:
@@ -1175,6 +1206,72 @@ func _test_waystone_display() -> void:
 		and is_equal_approx(float(mat.get_shader_parameter("glow_energy")), WS.DRESS_GLOW_DAY_ENERGY), "lueur de jour et de nuit")
 	check(int(MidPolyStyle.dress_custom(Blocks.WAYSTONE_FOOT).a) == 0 and int(MidPolyStyle.dress_custom(Blocks.MOTHER_DORMANT).a) % 2 == 0
 		and int(MidPolyStyle.dress_custom(Blocks.MOTHER_LIT).a) % 2 == 1, "lueur par le réglage emissive")
+	MidPolyStyle.set_dress_ignition(Vector3(300.5, 41.0, 300.5), 0.4)
+	MidPolyStyle.clear_dress_ignition()
+	check(mat.get_shader_parameter("ignite_origin") == MidPolyStyle.DRESS_NO_IGNITION
+		and is_equal_approx(float(mat.get_shader_parameter("ignite_progress")), 1.0), "habillage : allumage effacé")
+
+
+## Rayons et allumage hors d'une partie, nœud seul (sans SurfaceProps) :
+## en mid-poly, l'allumage règle le matériau de l'habillage, qu'une fin de
+## partie (nœud retiré) remet ; en style blocs (et sous Compatibility, qui le
+## prend), il n'y touche pas et les rayons sont dessinés quand même ; une
+## caméra dans la colonne d'un rayon ne le voit pas.
+func _test_waystone_beams_styles() -> void:
+	var saved := [VisualSettings._known, VisualSettings._midpoly, VisualSettings._quality, VisualSettings._quality_explicit]
+	var mat := MidPolyStyle.dress_material()
+	MidPolyStyle.clear_dress_ignition()
+	var copy := Waystones.from_network({"stones": [{"key": "waystone:stone.1_1", "pos": Vector3i(300, 40, 300), "lit": true}],
+		"mother": {"pos": Vector3i(10, 40, 10), "lit": true}})
+	var top := (copy.stones["waystone:stone.1_1"] as Waystones.Stone).top()
+	var cam := Camera3D.new()
+	cam.position = Vector3(top.x + 8.5, top.y + 3.0, top.z + 0.5)
+	root.add_child(cam)
+	cam.current = true
+	var beams := WaystoneBeams.new()
+	beams.waystones = copy
+	# Mid-poly : la spirale qui monte règle le matériau ; nœud retiré au
+	# milieu (retour au menu, déconnexion) : remis.
+	VisualSettings.configure(true, str(saved[2]))
+	root.add_child(beams)
+	beams.ignite(top)
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS * 0.4
+	for i in 2:
+		await process_frame
+	check(mat.get_shader_parameter("ignite_origin") == Vector3(top.x + 0.5, top.y, top.z + 0.5)
+		and is_equal_approx(float(mat.get_shader_parameter("ignite_progress")), 0.4), "mid-poly : l'habillage s'allume")
+	root.remove_child(beams)
+	check(mat.get_shader_parameter("ignite_origin") == MidPolyStyle.DRESS_NO_IGNITION
+		and is_equal_approx(float(mat.get_shader_parameter("ignite_progress")), 1.0),
+		"fin de partie pendant l'allumage : l'habillage remis (pas de menhir à moitié éteint ensuite)")
+	# Style blocs : le même allumage ne touche pas au matériau ; rayons
+	# dessinés (la nuit, sans ciel) sans habillage ni SurfaceProps.
+	VisualSettings.configure(false, str(saved[2]))
+	root.add_child(beams)
+	for i in 2:
+		await process_frame
+	check(mat.get_shader_parameter("ignite_origin") == MidPolyStyle.DRESS_NO_IGNITION, "style blocs : habillage non touché")
+	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS
+	await process_frame
+	beams.freeze_elapsed = -1.0
+	await process_frame
+	check(not beams.is_igniting(top) and beams.get_drawn_count() == 2, "style blocs : rayons de la pierre et de la Mère (%d)"
+		% beams.get_drawn_count())
+	# Œil dans la colonne du rayon, sur la pierre : il n'est plus dessiné.
+	cam.position = Vector3(top.x + 0.5, top.y + 1.0 + WS.PLAYER_EYE_HEIGHT, top.z + 0.6)
+	await process_frame
+	var at_stone := false
+	for i in beams.get_drawn_count():
+		if (beams.get_drawn(i)["transform"] as Transform3D).origin.is_equal_approx(Vector3(top.x + 0.5, top.y + 1.0, top.z + 0.5)):
+			at_stone = true
+	check(beams.get_drawn_count() == 1 and not at_stone, "œil dans le rayon : seul celui de la Mère")
+	beams.queue_free()
+	cam.queue_free()
+	await process_frame
+	VisualSettings._known = saved[0]
+	VisualSettings._midpoly = saved[1]
+	VisualSettings._quality = saved[2]
+	VisualSettings._quality_explicit = saved[3]
 
 # --- Pierres de chemin : emplacements (jalon 9, étape 2) ----------------------------
 

@@ -2,7 +2,8 @@
 // (client/waystone_beams.gd), dans les deux styles : prisme vertical ouvert,
 // additif, sans lumière ni brouillard (visible de loin), sans écriture de
 // profondeur (le relief devant le cache quand même).
-// - INSTANCE_CUSTOM : rgb = couleur, a = force (jour et nuit, distance) ;
+// - INSTANCE_CUSTOM : rgb = couleur, a = force (jour et nuit, distance,
+//   effacé autour d'une caméra dans sa colonne) ;
 // - UV.y : 0 au pied, 1 en haut (le rayon s'efface en montant).
 // Au loin, le rayon garde une largeur apparente d'au moins min_angle radians
 // (sinon plus fin qu'un pixel, il clignoterait).

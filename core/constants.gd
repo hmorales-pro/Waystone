@@ -675,6 +675,10 @@ const BEAM_DISTANCE_FADE := 96.0
 ## portée d'une caméra plus courte.
 const BEAM_PROXY_DISTANCE := 500.0
 const BEAM_PROXY_FAR_PART := 0.9
+## Une caméra dans la colonne d'un rayon (sur la pierre, en vol) ne le voit
+## pas : il s'efface sur les BEAM_INSIDE_FADE blocs (à plat) autour de son
+## prisme (sans quoi l'intérieur, additif, teinterait tout l'écran).
+const BEAM_INSIDE_FADE := 1.0
 ## Aspect d'un rayon (client/waystone_beam.gdshader) : intensité de sa
 ## couleur (ses deux faces s'ajoutent : au-delà, son cœur tourne au blanc),
 ## décroissance vers le haut, bords adoucis (face à la caméra : plein ;

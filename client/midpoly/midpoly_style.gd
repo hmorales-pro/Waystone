@@ -32,6 +32,8 @@ const EDGE_SAMPLES_MAX := 8
 ## (moins de 0,5 : côtés seulement), du relief.
 const BEVEL_BUILT := 1.0
 const BEVEL_NATURAL_LIGHT := 0.3
+## Origine d'allumage de l'habillage hors du monde : aucun ne s'allume.
+const DRESS_NO_IGNITION := Vector3.ONE * -WS.WORLD_SIZE
 
 static var _noise_texture: Texture2D
 static var _props_material: ShaderMaterial
@@ -375,7 +377,7 @@ static func dress_material() -> ShaderMaterial:
 		mat.set_shader_parameter("glow_energy", WS.DRESS_GLOW_DAY_ENERGY)
 		mat.set_shader_parameter("cap_glow", WS.DRESS_CAP_GLOW)
 		mat.set_shader_parameter("top_height", 1.0 + WS.DRESS_OVERHANG)
-		mat.set_shader_parameter("ignite_origin", Vector3.ONE * -WS.WORLD_SIZE)
+		mat.set_shader_parameter("ignite_origin", DRESS_NO_IGNITION)
 		mat.set_shader_parameter("roughness_value", WS.STYLE_ROUGHNESS)
 		mat.set_shader_parameter("specular_value", WS.PROPS_SPECULAR)
 		_night_params.append([mat, "glow_energy", WS.DRESS_GLOW_DAY_ENERGY, WS.DRESS_GLOW_NIGHT_ENERGY])
@@ -411,12 +413,18 @@ static func dress_custom(id: int) -> Color:
 
 
 ## Allumage d'un habillage (WaystoneBeams) : celui dont l'origine est
-## `origin` ne luit que jusqu'à la hauteur `progress` (0 à 1).
+## `origin` ne luit que jusqu'à la hauteur `progress` (0 à 1). Le matériau
+## est gardé tant que le jeu tourne : remis par clear_dress_ignition.
 static func set_dress_ignition(origin: Vector3, progress: float) -> void:
 	if _dress_material == null:
 		return
 	_dress_material.set_shader_parameter("ignite_origin", origin)
 	_dress_material.set_shader_parameter("ignite_progress", progress)
+
+
+## Aucun habillage en cours d'allumage (tous luisent en entier).
+static func clear_dress_ignition() -> void:
+	set_dress_ignition(DRESS_NO_IGNITION, 1.0)
 
 
 ## Halo d'un bloc qui éclaire (voir halo.gdshader), éteint : BlockLights

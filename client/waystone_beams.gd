@@ -13,7 +13,10 @@ extends Node3D
 ## - distance : au-delà de beam_distance (WS.QUALITY_PRESETS) un rayon n'est
 ##   pas dessiné, il s'efface avant (« always » ignore ce plafond) ;
 ## - un rayon qui dépasse la portée de la caméra est dessiné rapproché, dans
-##   la même direction et réduit d'autant : même taille à l'écran.
+##   la même direction et réduit d'autant : même taille à l'écran ;
+## - une caméra dans la colonne d'un rayon (posée sur la pierre, en vol) ne
+##   le voit pas : il s'efface à son approche (sinon l'intérieur du prisme,
+##   additif et sans faces cachées, teinterait tout l'écran).
 ##
 ## Allumage (une pierre rallumée reçue du serveur, `ignite`) : la spirale de
 ## l'habillage (style mid-poly) et la lumière du bloc montent en
@@ -57,6 +60,14 @@ func _ready() -> void:
 	add_child(_instances)
 
 
+## Le matériau de l'habillage est partagé et gardé d'une partie à l'autre :
+## un allumage en cours n'y reste pas (retour au menu, déconnexion).
+func _exit_tree() -> void:
+	if _dress_igniting:
+		MidPolyStyle.clear_dress_ignition()
+		_dress_igniting = false
+
+
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	_prune_ignitions(now)
@@ -86,11 +97,14 @@ func _draw(cam: Camera3D, now: int) -> void:
 		var base := Vector3(cell.x + 0.5, cell.y + 1.0, cell.z + 0.5)
 		var always: bool = b["always"]
 		var dist := Vector2(base.x - eye.x, base.z - eye.z).length()
-		var s := strength(daylight, always) * distance_factor(dist, max_distance, always)
+		var height := float(b["height"]) * rise
+		var width := float(b["width"])
+		var s := strength(daylight, always) * distance_factor(dist, max_distance, always) \
+			* outside_factor(eye, base, height, width)
 		if s <= 0.0 or rise <= 0.0:
 			continue
 		var c: Color = (b["color"] as Color).srgb_to_linear() # le shader l'écrit telle quelle
-		var t := placement(eye, base, float(b["height"]) * rise, float(b["width"]), proxy)
+		var t := placement(eye, base, height, width, proxy)
 		var custom := Color(c.r, c.g, c.b, s)
 		mm.set_instance_transform(_drawn_transforms.size(), t)
 		mm.set_instance_custom_data(_drawn_transforms.size(), custom)
@@ -154,7 +168,7 @@ func _update_dress(now: int) -> void:
 			ignition(_elapsed(cell, now)).x)
 		_dress_igniting = true
 	elif _dress_igniting:
-		MidPolyStyle.set_dress_ignition(Vector3.ONE * -WS.WORLD_SIZE, 1.0)
+		MidPolyStyle.clear_dress_ignition()
 		_dress_igniting = false
 
 
@@ -176,6 +190,17 @@ static func distance_factor(dist: float, cap: float, always: bool) -> float:
 	if dist >= cap:
 		return 0.0
 	return clampf((cap - dist) / WS.BEAM_DISTANCE_FADE, 0.0, 1.0)
+
+
+## Part gardée d'un rayon de pied `base`, de hauteur `height` et de largeur
+## `width`, vu de `eye` : 0 l'œil dans sa colonne, fondu sur les
+## WS.BEAM_INSIDE_FADE blocs autour (à plat) ; 1 plus loin, ou l'œil plus
+## bas que son pied ou plus haut que son sommet.
+static func outside_factor(eye: Vector3, base: Vector3, height: float, width: float) -> float:
+	if eye.y < base.y or eye.y > base.y + height:
+		return 1.0
+	var gap := Vector2(eye.x - base.x, eye.z - base.z).length() - width / 2.0
+	return clampf(gap / WS.BEAM_INSIDE_FADE, 0.0, 1.0)
 
 
 ## Transformation du prisme (rayon 0,5, hauteur 1) d'un rayon de pied `base`,
