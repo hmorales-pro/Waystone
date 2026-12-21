@@ -11,6 +11,9 @@ extends CanvasLayer
 ## sans pierres) et annonce aux anciens. Masquée tout entière en mode photo (P).
 
 signal quit_requested
+## « Revoir l'aurore » choisi dans le carnet (jalon 9) : le carnet se ferme,
+## la partie fait passer l'aurore (client/aurora.gd).
+signal aurora_requested
 
 const SLOT_SIZE := Vector2(64, 64)
 ## Barre de blocs (hud.tscn) : écart entre les cases, haut et bas de la barre
@@ -86,6 +89,7 @@ var _day_line_minute := -1
 ## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
 var _dawn_card: VBoxContainer
 var _dawn_title: Label
+var _dawn_sub: Label
 var _dawn_tween: Tween
 ## Nombre de cartes de l'aube montrées (tests).
 var dawn_cards_shown := 0
@@ -137,6 +141,11 @@ var _text_settled := false
 var _text_still_ms := 0
 ## Vrai quand la carte s'efface déjà (premier pas).
 var _text_leaving := false
+## Cartes de texte en attente ([titre, texte]) : montrées l'une après
+## l'autre, quand la carte affichée s'est effacée et que le terrain est là
+## (l'embrasement après le fragment de la cinquième pierre, « Pendant ton
+## absence… » à l'arrivée).
+var _text_queue: Array[PackedStringArray] = []
 ## Cartes de texte montrées (tests).
 var text_cards_shown := 0
 ## Annonce aux anciens (jalon 9) : regardée une fois par session, quand le
@@ -217,6 +226,9 @@ func _ready() -> void:
 	journal_panel.name = "JournalPanel"
 	add_child(journal_panel)
 	journal_panel.closed.connect(_on_panel_closed)
+	journal_panel.aurora_requested.connect(func() -> void:
+		journal_panel.close_journal()
+		aurora_requested.emit())
 	emote_wheel = EmoteWheel.new()
 	emote_wheel.name = "EmoteWheel"
 	add_child(emote_wheel)
@@ -518,18 +530,20 @@ func _build_dawn_card() -> void:
 	_dawn_title = _outlined_label(WS.DAWN_CARD_FONT_SIZE)
 	_dawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_dawn_card.add_child(_dawn_title)
-	var sub := _outlined_label(WS.DAWN_CARD_SUBTITLE_FONT_SIZE)
-	sub.text = SkyController.DAWN_TEXT
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_dawn_card.add_child(sub)
+	_dawn_sub = _outlined_label(WS.DAWN_CARD_SUBTITLE_FONT_SIZE)
+	_dawn_sub.text = SkyController.DAWN_TEXT
+	_dawn_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_dawn_card.add_child(_dawn_sub)
 
 
-## Carte de l'aube : « Jour N » en grand, « Le soleil se lève. » dessous ;
-## apparaît, reste, puis s'efface (WS.DAWN_CARD_*).
-func show_dawn_card(day: int) -> void:
-	print("[HUD] Jour %d — %s" % [day, SkyController.DAWN_TEXT])
+## Carte de l'aube : « Jour N » en grand, `subtitle` dessous (« Le soleil se
+## lève. » ; après l'aurore : « La Pierre-Mère brûle. ») ; apparaît, reste,
+## puis s'efface (WS.DAWN_CARD_*).
+func show_dawn_card(day: int, subtitle: String = SkyController.DAWN_TEXT) -> void:
+	print("[HUD] Jour %d — %s" % [day, subtitle])
 	dawn_cards_shown += 1
 	_dawn_title.text = "Jour %d" % day
+	_dawn_sub.text = subtitle
 	if _dawn_tween != null:
 		_dawn_tween.kill()
 	_dawn_card.modulate.a = 0.0
@@ -591,6 +605,26 @@ func _fade_text_card(tween: Tween) -> void:
 	tween.tween_callback(func() -> void: _text_card.visible = false)
 
 
+## Carte de texte qui attend son tour : montrée tout de suite si aucune
+## carte n'est affichée et que le terrain est là, sinon après (une carte
+## affichée n'est jamais coupée).
+func queue_text_card(title: String, text: String) -> void:
+	print("[HUD] (en attente) %s — %s" % [title, text])
+	_text_queue.append(PackedStringArray([title, text]))
+
+
+## Cartes de texte en attente (tests).
+func queued_text_cards() -> Array[PackedStringArray]:
+	return _text_queue.duplicate()
+
+
+func _update_text_queue(waiting: bool) -> void:
+	if waiting or _text_queue.is_empty() or _text_card.visible:
+		return
+	var next: PackedStringArray = _text_queue.pop_front()
+	show_text_card(next[0], next[1])
+
+
 ## La carte de texte s'efface au premier pas (après un court temps de
 ## lecture), pas seulement à la fin de sa tenue. Le premier pas se compte
 ## depuis l'endroit où le joueur s'est arrêté : une carte reçue en marchant
@@ -626,6 +660,11 @@ func text_card() -> PackedStringArray:
 ## Titre de la carte de l'aube affichée (« Jour 4 »), "" si elle est cachée.
 func dawn_card_text() -> String:
 	return _dawn_title.text if _dawn_card.visible else ""
+
+
+## Ligne sous le jour de la carte de l'aube affichée, "" si elle est cachée.
+func dawn_card_subtitle() -> String:
+	return _dawn_sub.text if _dawn_card.visible else ""
 
 
 ## Ligne du jour affichée (« Jour 4 · matin »), "" si elle est cachée.
@@ -900,6 +939,7 @@ func _process(delta: float) -> void:
 	_update_day_line(waiting)
 	_update_piste()
 	_update_text_card()
+	_update_text_queue(waiting)
 	_update_veteran_notice(delta, waiting)
 	if debug_label.visible:
 		debug_label.text = _debug_text()

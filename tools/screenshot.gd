@@ -168,6 +168,27 @@ const IGNITE_VIEW := 8
 ## Attente de la fin d'un allumage (_wait_ignited) : sa durée, plus cette
 ## marge (secondes).
 const IGNITE_WAIT_MARGIN := 1.0
+## La Pierre-Mère s'embrase (jalon 9, étape 7), en dernier : ni l'aurore ni
+## le rayon doré ne paraissent dans les captures d'avant. Une pierre endormie
+## de chaque biome terrestre qui ne brûle pas encore est rallumée par
+## MOTHER_OTHER_GIVER (pas dans la partie), au crépuscule (l'aurore passe
+## donc cette nuit-là). 9r : la carte de texte et le rayon doré (allumage
+## fini), vus du sud à MOTHER_VIEW blocs (côté le plus dégagé à ±
+## MOTHER_VIEW_SPREAD du sud, yeux à MOTHER_VIEW_EYE blocs au-dessus du sol,
+## visée MOTHER_LOOK_UP blocs au-dessus du cœur) ; 9t : l'aurore, de nuit,
+## du même côté et plus haut (MOTHER_AURORA_EYE), regard levé
+## (MOTHER_AURORA_PITCH) vers le nord ; 9v : la Mère embrasée de jour, à
+## MOTHER_DAY_VIEW blocs ; 9u : le carnet sur la page de la Mère (épilogue,
+## « Revoir l'aurore »).
+const MOTHER_SHOTS := ["9r_embrasement", "9t_aurore", "9u_epilogue", "9v_pierre_mere_embrasee_jour"]
+const MOTHER_OTHER_GIVER := "Léa"
+const MOTHER_VIEW := 26
+const MOTHER_VIEW_SPREAD := PI / 3.0
+const MOTHER_VIEW_EYE := 3.0
+const MOTHER_LOOK_UP := 12.0
+const MOTHER_AURORA_EYE := 10.0
+const MOTHER_AURORA_PITCH := 0.3
+const MOTHER_DAY_VIEW := 10
 ## --only : images attendues à la place de celles d'une capture sautée (le
 ## temps que le serveur local et l'affichage suivent).
 const SKIP_SETTLE_FRAMES := 5
@@ -752,6 +773,8 @@ func _run() -> void:
 		await _emote_shots(game, land_pos)
 	if _wants(CAMERA_SHOTS):
 		await _camera_shots(game, land_pos)
+	if _wants(MOTHER_SHOTS):
+		await _mother_shots(game, player)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -1965,6 +1988,121 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 	await _wait_ignited(dormant.top())
 	game.hud._text_card.visible = false
 	game.hud.clear_notifications()
+
+
+## La Pierre-Mère s'embrase (MOTHER_SHOTS), en dernier.
+func _mother_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var hud: Hud = game.hud
+	var keeper := server.waystone_keeper
+	if not keeper.is_active() or not keeper.state.mother.placed:
+		_failures += 1
+		push_error("9r à 9v : pas de Pierre-Mère posée dans ce monde")
+		return
+	var st := keeper.state
+	var m := st.mother
+	var heart := m.heart()
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	player.flying = true
+	player.interaction.target = null
+	player.interaction.target_place = null
+	hud.visible = true
+	# La Mère au carnet (vue de l'arrivée), puis l'embrasement au crépuscule.
+	server.journal_keeper.note(sp, Journal.PIERRES, WS.MOTHER_KEY, {Journal.ENTRY_AT: [m.pos.x, m.pos.z]})
+	var eye := _mother_view(world, heart, MOTHER_VIEW)
+	_place(server, player, eye + Vector3(0, MOTHER_VIEW_EYE, 0))
+	await _wait_loaded(world, Vector3(heart))
+	_look_at(player, Vector3(heart) + Vector3(0.5, MOTHER_LOOK_UP, 0.5))
+	server.set_world_time(DUSK_TIME)
+	await _settle(SKY_SETTLE_FRAMES)
+	var burning := {}
+	for key: String in st.stones:
+		if (st.stones[key] as Waystones.Stone).lit:
+			burning[(st.stones[key] as Waystones.Stone).biome] = true
+	var giver := ServerPlayer.new(WS.SERVER_PEER_ID + 1000, MOTHER_OTHER_GIVER, "")
+	var keys := st.stones.keys()
+	keys.sort()
+	for b in Waystones.land_biome_keys():
+		if burning.has(b):
+			continue
+		for key: String in keys:
+			var s: Waystones.Stone = st.stones[key]
+			if s.biome == b and keeper._top_dormant(s):
+				keeper.relight(key, giver)
+				break
+	if not m.lit:
+		_failures += 1
+		push_error("9r à 9v : la Pierre-Mère ne s'est pas embrasée")
+		return
+	print("  Pierre-Mère embrasée (jour %d, heure %.3f), rallumées par %s" % [m.lit_day, m.lit_time, ", ".join(m.participants)])
+	await _wait_ignited(heart)
+	var consts := (game.get_script() as Script).get_script_constant_map()
+	# 9r : la carte (montrée de nouveau : l'allumage est plus long que son
+	# apparition) et le rayon doré, sans les messages des rallumages.
+	if _wants(["9r_embrasement"]):
+		server.set_world_time(DUSK_TIME)
+		await _settle(SKY_SETTLE_FRAMES)
+		hud.clear_notifications()
+		hud.show_text_card(consts["MOTHER_LIT_TITLE"], consts["MOTHER_LIT_TEXT"])
+		await _wait_text_card()
+		await _shot("9r_embrasement", DUSK_TIME)
+	hud._text_card.visible = false
+	hud.clear_notifications()
+	# 9t : l'aurore, la nuit même, vers le nord, regard levé.
+	if _wants(["9t_aurore"]):
+		_place(server, player, eye + Vector3(0, MOTHER_AURORA_EYE, 0))
+		_look_at(player, Vector3(heart) + Vector3(0.5, MOTHER_LOOK_UP, 0.5))
+		player.head.rotation.x = MOTHER_AURORA_PITCH
+		await _shot("9t_aurore", NIGHT_TIME)
+		print("  9t : aurore à %.2f, vue de %s" % [game.aurora.shown_strength, player.global_position])
+	# 9v : de jour, de près.
+	if _wants(["9v_pierre_mere_embrasee_jour"]):
+		var near := _mother_view(world, heart, MOTHER_DAY_VIEW)
+		_place(server, player, near + Vector3(0, MOTHER_VIEW_EYE, 0))
+		await _wait_loaded(world, Vector3(heart))
+		_look_at(player, Vector3(heart) + Vector3(0.5, 0.0, 0.5))
+		await _settle(WAYSTONE_SETTLE_FRAMES)
+		await _shot("9v_pierre_mere_embrasee_jour", DAY_TIME)
+	# 9u : le carnet, page de la Mère : l'épilogue et « Revoir l'aurore ».
+	if _wants(["9u_epilogue"]):
+		var panel := hud.journal_panel
+		hud.clear_notifications()
+		panel.mark_all_seen()
+		panel.world_time = server.world_time
+		panel.open_journal()
+		panel.select_tab(JournalPanel.Tab.STONES)
+		for i in panel.entry_count():
+			panel.select_entry(i)
+			if panel.selected_key() == WS.MOTHER_KEY:
+				break
+		await _settle(CARNET_SETTLE_FRAMES)
+		print("  9u : %s" % [panel.get_detail_texts()])
+		await _shot_ui("9u_epilogue")
+		panel.close_journal()
+
+
+## Côté le plus dégagé autour du cœur de la Pierre-Mère `heart`, à `dist`
+## blocs, à ± MOTHER_VIEW_SPREAD du sud (on regarde vers le nord, où passe
+## l'aurore) : pieds sur le sol (ou sur la mer).
+static func _mother_view(world: World, heart: Vector3i, dist: int) -> Vector3:
+	var target := Vector3(heart) + Vector3(0.5, 1.0, 0.5)
+	var best := Vector3(heart.x + 0.5, heart.y + 1.0, heart.z + 0.5 + dist)
+	var best_score := INF
+	for i in WAYSTONE_VIEW_DIRECTIONS + 1:
+		var a := lerpf(-MOTHER_VIEW_SPREAD, MOTHER_VIEW_SPREAD, float(i) / WAYSTONE_VIEW_DIRECTIONS)
+		var c := Vector2i(roundi(heart.x + sin(a) * dist), roundi(heart.z + cos(a) * dist))
+		var feet := Vector3(c.x + 0.5, maxi(world.standing_y(c.x, c.y), WS.SEA_LEVEL + 1), c.y + 0.5)
+		var eye := feet + Vector3(0, WS.PLAYER_EYE_HEIGHT + MOTHER_VIEW_EYE, 0)
+		var blocked := 0
+		for k in range(1, WAYSTONE_VIEW_SAMPLES):
+			if world.get_block(Vector3i(eye.lerp(target, float(k) / WAYSTONE_VIEW_SAMPLES).floor())) != Blocks.AIR:
+				blocked += 1
+		var score := blocked * WS.WORLD_HEIGHT + absf(feet.y - heart.y) + absf(a)
+		if score < best_score:
+			best_score = score
+			best = feet
+	return best
 
 
 ## Yeux à `dist` blocs (à plat) du point `target`, dans le monde, dans la

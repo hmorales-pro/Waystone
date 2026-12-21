@@ -66,6 +66,8 @@ func _run() -> void:
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
 		_test_waystone_relight_pure)
+	_test("pierres de chemin : la Pierre-Mère s'embrase (biomes, compagnons, épilogue, aurore, copie du client)",
+		_test_mother_pure)
 	_test("pierres de chemin : modifications près d'un point, blocs d'un id", _test_edits_queries_for_waystones)
 	_test("pierres de chemin : aucune base ne touche une zone protégée", _test_base_waystone_guards)
 	_test("pierres de chemin : pose dans un nouveau monde, réouverture", _test_waystones_new_world)
@@ -77,6 +79,8 @@ func _run() -> void:
 	_test("pierres de chemin : sans place, un autre biome du même carré s'il reste équilibré", _test_waystones_other_biome)
 	_test("pierres de chemin : Pierre-Mère dans le feuillage (pose, réconciliation)", _test_waystones_mother_leaves)
 	_test("pierres de chemin : refus du serveur, totem, joueur coincé", _test_waystones_server_rules)
+	_test("pierres de chemin : la Pierre-Mère s'embrase (cinq biomes, une fois, absents, réouverture)",
+		_test_waystones_mother_server)
 	_test("sauvegarde world.json", _test_world_save)
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
@@ -184,6 +188,7 @@ func _run() -> void:
 	await _test_async("style mid-poly : l'élément disparaît quand on casse le bloc dessous", _test_solo_surface_props)
 	await _test_async("carnet de route : tenu par le serveur, copie du client, pistes", _test_solo_journal)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
+	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
 	_stop_game()
 
 	print("")
@@ -1791,6 +1796,155 @@ func _test_waystones_state() -> void:
 	check(r.reveal_initial(Vector3.ZERO).is_empty(), "déjà révélées : rien de plus")
 
 
+## Jalon 9, étape 7 : règles pures du dénouement (biomes qui embrasent la
+## Mère, ceux qui étaient du voyage, contrées de l'épilogue, texte de
+## l'épilogue, nuit de l'aurore, carte de l'aube, copie du client).
+func _test_mother_pure() -> void:
+	# Cinq biomes terrestres : un îlot compte comme plage, une cime comme
+	# montagne ; deux pierres du même biome ne comptent qu'une fois.
+	var w := Waystones.new()
+	var rows: Array = [
+		["waystone:stone.1_1", "waystone:forest", "waystone:forest", "Tom", 1, "waystone:fragment.01"],
+		["waystone:stone.2_1", "waystone:plains", "waystone:plains", "Léa", 2, "waystone:fragment.03"],
+		["waystone:stone.3_1", "waystone:marsh", "waystone:marsh", "Tom", 2, "waystone:fragment.02"],
+		["waystone:stone.4_1", "waystone:forest", "waystone:forest", "léa", 3, "waystone:fragment.04"],
+		["waystone:stone.5_1", "waystone:mountains", "waystone:peaks", "Inès", 3, "waystone:engraving.peaks"],
+		["waystone:stone.6_1", "waystone:beach", "waystone:islets", "", 0, ""],
+		["waystone:stone.7_1", "monpack:biome", "monpack:region", "Zoé", 4, "waystone:fragment.05"],
+	]
+	for r: Array in rows:
+		var st := Waystones.Stone.new()
+		st.key = r[0]
+		st.biome = r[1]
+		st.region = r[2]
+		st.lit_by = r[3]
+		st.lit_day = r[4]
+		st.fragment = r[5]
+		w.stones[st.key] = st
+	var lit := func(keys: Array) -> void:
+		for k: String in w.stones:
+			(w.stones[k] as Waystones.Stone).lit = keys.has(k)
+	lit.call(["waystone:stone.1_1", "waystone:stone.2_1", "waystone:stone.3_1", "waystone:stone.5_1"])
+	check(not w.mother_ready(), "quatre biomes (une cime pour la montagne) : rien")
+	lit.call(["waystone:stone.1_1", "waystone:stone.2_1", "waystone:stone.3_1", "waystone:stone.4_1", "waystone:stone.5_1",
+		"waystone:stone.7_1"])
+	check(not w.mother_ready(), "deux pierres de la forêt et une d'un pack : toujours quatre biomes")
+	lit.call(w.stones.keys())
+	check(w.mother_ready(), "l'îlot (plage) : cinq biomes, la Mère est prête")
+	# Ceux qui étaient du voyage : sans doublon (casse comprise), dans l'ordre
+	# des rallumages (jour, puis fil, puis gravures) ; une pierre adoptée
+	# (sans donneur) ne compte pas.
+	check(w.participants() == ["Tom", "Léa", "Inès", "Zoé"], "compagnons : %s" % [w.participants()])
+	(w.stones["waystone:stone.5_1"] as Waystones.Stone).lit_day = 2
+	check(w.participants() == ["Tom", "Léa", "Inès", "Zoé"], "même jour : le fil d'abord, la gravure ensuite")
+	check(Waystones.fragment_rank("waystone:fragment.07") == 7 and Waystones.fragment_rank("waystone:engraving.marsh") == WS.FRAGMENT_COUNT + 1
+		and Waystones.fragment_rank("") == WS.FRAGMENT_COUNT + 2 and Waystones.fragment_rank("waystone:fragment.xx") == WS.FRAGMENT_COUNT + 2,
+		"rang d'un fragment dans le fil")
+	check(w.lit_regions() == ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:islets", "waystone:peaks",
+		"monpack:region"] and w.lit_count() == 7, "contrées de l'épilogue dans l'ordre du carnet (%s)" % [w.lit_regions()])
+
+	# Texte de l'épilogue : en contrées, jamais un nombre de pierres.
+	var entry := {Journal.ENTRY_DAY: 30, Journal.ENTRY_LIT_DAY: 23, Journal.ENTRY_LIT_COUNT: 17,
+		Journal.ENTRY_REGIONS: ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:mountains", "waystone:beach",
+			"waystone:islets"],
+		Journal.ENTRY_ON_FOOT: 3210.0, Journal.ENTRY_BY_RAFT: 1400.0, Journal.ENTRY_PARTICIPANTS: ["Léa", "Tom", "Inès"],
+		Journal.ENTRY_ABSENT: false}
+	var text := JournalPanel.epilogue_text(entry)
+	check(text == "Jour 23. La Pierre-Mère s'est embrasée. Les pierres brûlent en forêt, dans les plaines, dans le marais, "
+		+ "dans la montagne, sur les plages et sur les îlots. Tu avais marché 3,2 km et navigué 1,4 km. "
+		+ "Étaient du voyage : Léa, Tom et Inès. L'île ne s'arrête pas là.", "épilogue à plusieurs : « %s »" % text)
+	check(not "17" in text and not "{" in text, "pas de nombre de pierres, gabarits remplis")
+	entry[Journal.ENTRY_PARTICIPANTS] = ["Léa"]
+	entry[Journal.ENTRY_BY_RAFT] = 0.0
+	entry[Journal.ENTRY_ABSENT] = true
+	text = JournalPanel.epilogue_text(entry, "Léa")
+	check(text.ends_with("Tu avais marché 3,2 km. Tu n'étais pas là ce soir-là ; la lumière, elle, t'attendait. "
+		+ "L'île ne s'arrête pas là.") and not "Étaient du voyage" in text and not "navigué" in text,
+		"seule, sans radeau, absente ce soir-là : « %s »" % text)
+	check(not JournalPanel.epilogue_text(entry, "léa").contains("Étaient du voyage")
+		and JournalPanel.epilogue_text(entry, "Tom").contains("Étaient du voyage : Léa."),
+		"une seule à avoir rallumé : nommée, sauf pour elle-même")
+	check(JournalPanel.epilogue_text({Journal.ENTRY_DAY: 4}).begins_with("Jour 4. ")
+		and not "{" in JournalPanel.epilogue_text({Journal.ENTRY_REGIONS: "abîmé", Journal.ENTRY_PARTICIPANTS: [3, "Tom"]}),
+		"entrée incomplète ou abîmée : texte quand même")
+	var j := Journal.new()
+	check(JournalPanel.epilogue_of(j).is_empty() and JournalPanel.epilogue_of(null).is_empty(), "sans l'étape : pas d'épilogue")
+	j.note(Journal.ETAPES, Journal.MOTHER_LIT, entry)
+	check(JournalPanel.epilogue_of(j, "Léa") == text, "épilogue du carnet")
+
+	# Nuit de l'aurore (horloge du ciel) : embrasée la nuit, de là au lever ;
+	# le jour, la nuit suivante ; jamais la nuit d'avant.
+	var nf := DayCycle.nightfall_phase()
+	var night_lit := 3.0 + (nf + 1.0) / 2.0 # 4e jour, en pleine nuit avant minuit
+	check(Aurora.visible_at(night_lit, night_lit) and Aurora.visible_at(4.0 + WS.DAWN_PHASE - 0.001, night_lit)
+		and not Aurora.visible_at(4.0 + WS.DAWN_PHASE, night_lit) and not Aurora.visible_at(night_lit - 0.001, night_lit),
+		"embrasée de nuit : cette nuit-là, jusqu'au lever")
+	var day_lit := 3.5
+	check(not Aurora.visible_at(day_lit, day_lit) and not Aurora.visible_at(3.0 + nf - 0.001, day_lit)
+		and Aurora.visible_at(3.0 + nf, day_lit) and Aurora.visible_at(4.2, day_lit) and not Aurora.visible_at(4.3, day_lit)
+		and not Aurora.visible_at(3.1, day_lit) and not Aurora.visible_at(4.0 + nf, day_lit),
+		"embrasée le jour : la nuit suivante, ni celle d'avant ni celle d'après")
+	var dawn_lit := 3.1
+	check(Aurora.visible_at(3.2, dawn_lit) and not Aurora.visible_at(3.0 + nf, dawn_lit) and Aurora.dawn_day(dawn_lit) == 4,
+		"embrasée avant le lever : jusqu'à ce lever-là")
+	check(Aurora.strength(day_lit, day_lit) == 0.0 and Aurora.strength(3.0 + nf, day_lit) == 0.0
+		and is_equal_approx(Aurora.strength(3.0 + nf + WS.AURORA_FADE / 2.0, day_lit), 0.5)
+		and Aurora.strength(3.95, day_lit) == 1.0 and Aurora.strength(4.0 + WS.DAWN_PHASE, day_lit) == 0.0,
+		"force : apparition et effacement en %s jour" % WS.AURORA_FADE)
+	check(Aurora.dawn_day(day_lit) == 5 and Aurora.dawn_day(night_lit) == 5, "le lever qui suit : jour 5")
+	var m := Waystones.Mother.new()
+	m.lit = true
+	m.lit_day = 4
+	m.lit_time = day_lit
+	check(Aurora.dawn_text(m, 5) == Aurora.DAWN_TEXT and Aurora.dawn_text(m, 4) == SkyController.DAWN_TEXT
+		and Aurora.dawn_text(m, 6) == SkyController.DAWN_TEXT and Aurora.dawn_text(null, 5) == SkyController.DAWN_TEXT,
+		"carte de l'aube : « %s » au lever qui suit l'aurore seulement" % Aurora.DAWN_TEXT)
+	m.lit_day = 0
+	check(Aurora.dawn_text(m, 5) == SkyController.DAWN_TEXT, "Mère trouvée embrasée (adoptée) : pas d'aurore")
+	check(Aurora.replay_envelope(0.0) == 0.0 and is_equal_approx(Aurora.replay_envelope(WS.AURORA_REPLAY_FADE / 2.0), 0.5)
+		and Aurora.replay_envelope(WS.AURORA_REPLAY_SECONDS / 2.0) == 1.0 and Aurora.replay_envelope(WS.AURORA_REPLAY_SECONDS) == 0.0
+		and Aurora.replay_envelope(-1.0) == 0.0 and WS.AURORA_REPLAY_SECONDS == 30.0, "revoir : 30 s, en fondu")
+	# Les voiles : au nord (-Z), dans le ciel, sur la sphère de rayon 1.
+	var mesh := Aurora.curtain_mesh()
+	var verts: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var north := true
+	for v in verts:
+		north = north and v.z < 0.0 and v.y > sin(WS.AURORA_HEIGHT.x / 2.0) and is_equal_approx(v.length(), 1.0)
+	check(verts.size() == WS.AURORA_CURTAINS * WS.AURORA_SEGMENTS * 6 and north,
+		"voiles au nord, dans le ciel (%d sommets)" % verts.size())
+
+	# Copie du client : la Mère complète (heure de l'embrasement), jamais les
+	# absents ; remplacée sur place.
+	var srv := Waystones.new()
+	srv.mother.placed = true
+	srv.mother.pos = Vector3i(100, 70, 100)
+	srv.mother.lit = true
+	srv.mother.lit_day = 4
+	srv.mother.lit_time = day_lit
+	srv.mother.participants = ["Tom", "Léa"] as Array[String]
+	srv.mother.absent_keys = ["j_ines"] as Array[String]
+	var net: Dictionary = srv.to_network()["mother"]
+	check(not net.has("absent_keys") and net["lit_time"] == day_lit, "au réseau : l'heure, jamais les absents")
+	var client := Waystones.from_network({"stones": [], "mother": {"pos": Vector3i(100, 70, 100), "lit": false}})
+	var held := client.mother
+	check(client.apply_network_mother(net) and client.mother == held and held.lit and held.lit_day == 4
+		and held.lit_time == day_lit and held.participants == ["Tom", "Léa"], "Mère reçue : à jour, sur place")
+	check(not client.apply_network_mother("abîmé") and held.lit, "Mère mal formée : ignorée")
+	var bad := Waystones.from_network({"stones": [], "mother": {"pos": null, "lit": true, "lit_time": -3}})
+	check(bad.mother.lit and bad.mother.lit_time == 0.0 and not bad.mother.placed, "heure illisible : 0 ; Mère sans bloc")
+	var none := Waystones.from_network(null)
+	check(none.mother == null and none.apply_network_mother(net) and none.mother.lit, "sans Mère reçue : créée")
+
+	# Carnet à l'écran : embrasée, sans l'étape (venu après) : la ligne ; avec : non.
+	var ws := Waystones.from_network(srv.to_network())
+	var lines := JournalPanel.stone_detail_lines(WS.MOTHER_KEY, Journal.new(), ws, 3)
+	check(lines.has("Embrasée le jour 4.") and lines.has(JournalPanel.MOTHER_BEFORE_TEXT), "venu après : « %s »" % "  ".join(lines))
+	check(not JournalPanel.stone_detail_lines(WS.MOTHER_KEY, j, ws, 3).has(JournalPanel.MOTHER_BEFORE_TEXT),
+		"présent ou absent ce soir-là : pas cette ligne")
+	check(JournalPanel.entry_text(Journal.PIERRES, WS.MOTHER_KEY, ws).contains("brûle")
+		and JournalPanel.entry_text(Journal.PIERRES, WS.MOTHER_KEY, Waystones.new()).contains("dort"), "texte de la Mère : endormie, embrasée")
+
+
 ## Modifications : y en a-t-il près d'un point (pose dans un monde existant),
 ## où sont les blocs d'un id (reconstruction).
 ## Jalon 9, étape 4 : règles pures du rallumage (familles de clés du carnet,
@@ -2505,6 +2659,134 @@ func _test_waystones_server_rules() -> void:
 	var free := ServerPlayer.new(6, "Libre", "")
 	free.position = Vector3(best.pos) + Vector3(3.5, 0, 0.5)
 	check(not k.unstick(free), "joueur à côté : pas déplacé")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Jalon 9, étape 7 : la Pierre-Mère s'embrase au cinquième biome terrestre,
+## une seule fois ; les joueurs déjà venus qui ne sont pas là l'apprennent à
+## leur retour (une fois) ; un monde rouvert où chaque biome brûle mais où
+## elle dort (arrêt brutal) l'embrase au démarrage ; sans bloc, elle
+## s'embrase quand même.
+func _test_waystones_mother_server() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	var m := k.state.mother
+	# Une joueuse déjà venue dans ce monde (son fichier), absente ce soir-là.
+	var ines := ServerPlayer.new(7, "Inès", "")
+	server.save.store_player(ines.key, ines.to_dict())
+	# Une pierre endormie par biome terrestre, plus une deuxième du premier.
+	var by_biome := {}
+	var second := ""
+	var keys := k.state.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = k.state.stones[key]
+		if not k._top_dormant(s):
+			continue
+		if not by_biome.has(s.biome):
+			by_biome[s.biome] = key
+		elif second.is_empty() and s.biome == Waystones.land_biome_keys()[0]:
+			second = key
+	var land := Waystones.land_biome_keys()
+	var all_there := not second.is_empty() and m.placed
+	for b in land:
+		all_there = all_there and by_biome.has(b)
+	check(all_there, "monde de test : une pierre par biome terrestre, une deuxième, une Mère posée")
+	if not all_there:
+		_stop_server_only()
+		_cleanup_test_world()
+		return
+	var fired := [0]
+	k.mother_lit.connect(func() -> void: fired[0] += 1)
+	var tom := ServerPlayer.new(90, "Tom", "")
+	var lea := ServerPlayer.new(91, "Léa", "")
+	server.world_time = 3.5
+	for i in 4:
+		k.relight(by_biome[land[i]], tom if i < 2 else lea)
+	check(not m.lit and fired[0] == 0 and server.world.edits.get_raw_block(m.heart()) == Blocks.MOTHER_DORMANT,
+		"quatre biomes : elle dort encore")
+	k.relight(second, tom)
+	check(not m.lit and fired[0] == 0, "une deuxième pierre d'un biome déjà là : rien")
+	k.relight(by_biome[land[4]], lea)
+	check(m.lit and fired[0] == 1 and m.lit_day == 4 and m.lit_time == 3.5,
+		"cinquième biome : elle s'embrase, une fois (jour %d, heure %s)" % [m.lit_day, m.lit_time])
+	check(m.participants == ["Tom", "Léa"] and m.absent_keys == [ines.key.validate_filename()],
+		"ceux qui étaient du voyage (%s) ; absents : les joueurs déjà venus (%s)" % [m.participants, m.absent_keys])
+	check(server.world.edits.get_raw_block(m.heart()) == Blocks.MOTHER_LIT, "le cœur s'embrase")
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	var sm: Dictionary = saved["mother"]
+	check(sm["lit"] == true and int(sm["lit_day"]) == 4 and is_equal_approx(sm["lit_time"], 3.5)
+		and sm["participants"] == ["Tom", "Léa"] and sm["absent_keys"] == [ines.key.validate_filename()],
+		"waystones.json écrit tout de suite")
+	# Une pierre rallumée ensuite : elle brûle, la Mère ne s'embrase pas deux fois.
+	var later := ""
+	for key: String in keys:
+		if k._top_dormant(k.state.stones[key]):
+			later = key
+			break
+	server.world_time = 5.2
+	k.relight(later, tom)
+	check(not later.is_empty() and (k.state.stones[later] as Waystones.Stone).lit and fired[0] == 1 and m.lit_day == 4
+		and m.lit_time == 3.5, "rallumer après : la pierre brûle, la Mère reste comme elle est")
+	# L'absente revient : l'étape et son épilogue « absent », une seule fois,
+	# sauvegardés tout de suite ; un joueur venu après : rien.
+	k.player_entered(ines)
+	var e := ines.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
+	check(e.get(Journal.ENTRY_ABSENT) == true and e.get(Journal.ENTRY_LIT_DAY) == 4 and Journal.entry_day(e) == 6
+		and e.get(Journal.ENTRY_PARTICIPANTS) == ["Tom", "Léa"] and (e.get(Journal.ENTRY_REGIONS) as Array).size() >= 5
+		and e.get(Journal.ENTRY_LIT_COUNT) == k.state.lit_count(), "l'absente apprend l'embrasement : %s" % e)
+	check(FileAccess.get_file_as_string(WorldSave.world_dir(TEST_WORLD).path_join(WorldSave.player_file(ines.key)))
+		.contains(Journal.MOTHER_LIT), "son fichier écrit tout de suite")
+	ines.journal.entries[Journal.ETAPES][Journal.MOTHER_LIT][Journal.ENTRY_LIT_DAY] = 99
+	k.player_entered(ines)
+	check(ines.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT).get(Journal.ENTRY_LIT_DAY) == 99,
+		"une seule fois (jamais réécrite)")
+	var newcomer := ServerPlayer.new(8, "Nouveau", "")
+	k.player_entered(newcomer)
+	k.player_entered(tom)
+	check(not newcomer.journal.has(Journal.ETAPES, Journal.MOTHER_LIT) and not tom.journal.has(Journal.ETAPES, Journal.MOTHER_LIT),
+		"venu après ou pas parmi les absents : rien")
+	var heart := m.heart()
+	_stop_server_only()
+
+	# Réouverture : tout est gardé, rien ne se rejoue.
+	server = _start_server_only()
+	k = server.waystone_keeper
+	m = k.state.mother
+	check(m.lit and m.lit_day == 4 and m.lit_time == 3.5 and m.participants == ["Tom", "Léa"]
+		and m.absent_keys == [ines.key.validate_filename()] and server.world.edits.get_raw_block(heart) == Blocks.MOTHER_LIT,
+		"réouverture : embrasée, jour, heure, compagnons et absents gardés")
+	check(not k.check_mother(), "déjà embrasée : rien")
+	check(k.network_state()["mother"]["lit_time"] == 3.5 and not (k.network_state()["mother"] as Dictionary).has("absent_keys"),
+		"aux joueurs : l'heure, jamais les absents")
+	# Arrêt brutal entre deux écritures : chaque biome brûle, la Mère dort
+	# encore (fichier et cœur) : elle s'embrase au démarrage, sans personne.
+	server._set_block(heart, Blocks.MOTHER_DORMANT)
+	server.world_time = 7.6
+	_stop_server_only()
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	data["mother"]["lit"] = false
+	data["mother"]["lit_day"] = 0
+	data["mother"]["lit_time"] = 0.0
+	data["mother"]["participants"] = []
+	data["mother"]["absent_keys"] = []
+	_ws_store_file(JSON.stringify(data))
+	server = _start_server_only()
+	k = server.waystone_keeper
+	m = k.state.mother
+	check(m.lit and m.lit_day == 8 and is_equal_approx(m.lit_time, 7.6) and m.participants == ["Tom", "Léa"]
+		and server.world.edits.get_raw_block(heart) == Blocks.MOTHER_LIT,
+		"monde rouvert, chaque biome brûle : embrasée au démarrage (jour %d)" % m.lit_day)
+	check(m.absent_keys.has(ines.key.validate_filename()) and not m.absent_keys.has(newcomer.key.validate_filename()),
+		"au démarrage : tous ceux déjà venus l'apprendront à leur retour (%s)" % [m.absent_keys])
+	# Sans bloc (pas de place près de l'arrivée) : elle s'embrase quand même.
+	m.lit = false
+	m.placed = false
+	server._set_block(heart, Blocks.MOTHER_DORMANT)
+	check(k.check_mother() and m.lit and server.world.edits.get_raw_block(heart) == Blocks.MOTHER_DORMANT,
+		"Mère sans bloc : embrasée, aucun bloc touché")
 	_stop_server_only()
 	_cleanup_test_world()
 
@@ -6264,7 +6546,7 @@ func _test_carnet_content() -> void:
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
-			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_STONE],
+			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -6364,6 +6646,19 @@ func _test_carnet_content() -> void:
 	check(KeyLabels.placeholders(region_hint) == PackedStringArray(["dans_contree"])
 		and lit_log.begins_with("Rallumé") and KeyLabels.placeholders(lit_log) == PackedStringArray(["de_contree"]),
 		"pierres : « %s », « %s »" % [region_hint, lit_log])
+	# L'épilogue (étape « La Pierre-Mère ») : chaque morceau écrit, gabarits
+	# de l'épilogue seulement (jamais des touches) ; la Mère embrasée a son texte.
+	var epilogue_ok := true
+	for f: String in [CarnetContent.FIELD_EPILOGUE, CarnetContent.FIELD_EPILOGUE_TRAVEL, CarnetContent.FIELD_EPILOGUE_WALK,
+			CarnetContent.FIELD_EPILOGUE_WITH, CarnetContent.FIELD_EPILOGUE_ABSENT, CarnetContent.FIELD_EPILOGUE_END]:
+		var t := CarnetContent.field_of(Journal.ETAPES, Journal.MOTHER_LIT, f)
+		epilogue_ok = epilogue_ok and not t.is_empty()
+		for ph in KeyLabels.placeholders(t):
+			epilogue_ok = epilogue_ok and CarnetContent.EPILOGUE_FIELDS.has(ph)
+	check(epilogue_ok and CarnetContent.name_of(Journal.ETAPES, Journal.MOTHER_LIT) == "La Pierre-Mère"
+		and CarnetContent.text_of(Journal.ETAPES, Journal.MOTHER_LIT) == "Cinq contrées ont parlé. La Pierre-Mère a répondu."
+		and not CarnetContent.field_of(Journal.PIERRES, WS.MOTHER_KEY, CarnetContent.FIELD_TEXT_LIT).is_empty(),
+		"épilogue en morceaux, gabarits connus ; texte de la Mère embrasée")
 	var unknown_actions := PackedStringArray()
 	for t in all_texts:
 		for action in KeyLabels.placeholders(t):
@@ -11254,6 +11549,227 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(kept)
 	# Monde : point d'arrivée reçu.
 	check(_game.arrival.is_equal_approx(server.spawn_point), "point d'arrivée reçu avec le monde")
+
+
+## Constante de scenes/game.gd (pas de class_name : Session y est inconnu
+## avec -s).
+func _game_const(name: String) -> Variant:
+	return (_game.get_script() as Script).get_script_constant_map()[name]
+
+
+## Carte de texte `title` affichée, ou en attente.
+func _text_card_has(title: String, text := "") -> bool:
+	var hud: Hud = _game.hud
+	var cards: Array[PackedStringArray] = hud.queued_text_cards()
+	if not hud.text_card().is_empty():
+		cards.push_front(hud.text_card())
+	for c in cards:
+		if c[0] == title and (text.is_empty() or c[1] == text):
+			return true
+	return false
+
+
+## Ouvre le carnet sur la page de la Pierre-Mère (onglet Pierres) ; textes
+## de la page de droite.
+func _open_mother_page() -> String:
+	var hud: Hud = _game.hud
+	var panel := hud.journal_panel
+	await create_timer(WS.JOURNAL_REQUEST_INTERVAL + 0.1).timeout
+	hud.open_journal()
+	await _frames(3)
+	panel.select_tab(JournalPanel.Tab.STONES)
+	for i in panel.entry_count():
+		panel.select_entry(i)
+		if panel.selected_key() == WS.MOTHER_KEY:
+			break
+	await _frames(2)
+	return "\n".join(panel.get_detail_texts())
+
+
+## Jalon 9, étape 7, en partie : la Pierre-Mère s'embrase devant le joueur
+## (carte de texte après celle affichée, cœur et rayon, étape et épilogue),
+## l'aurore passe la nuit qui suit (jamais le jour, ni la nuit d'après), la
+## carte de l'aube d'après le dit ; le carnet montre l'épilogue et « Revoir
+## l'aurore » (ciel assombri chez soi, sans annonce de la nuit) ; un absent
+## l'apprend à son retour, une fois ; un joueur venu après voit la Mère
+## embrasée, sans épilogue.
+func _test_solo_mother() -> void:
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var k := server.waystone_keeper
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var m := k.state.mother if k != null and k.state != null else null
+	check(m != null and k.is_active() and m.placed and not m.lit, "partie : la Mère dort encore")
+	if m == null or m.lit or not m.placed:
+		return
+	var aurora: Aurora = _game.aurora
+	var sky: SkyController = _game.sky
+	var voiles: MeshInstance3D = aurora.get_node("Voiles")
+	# Le lendemain à midi : embrasée de jour, l'aurore la nuit qui suit.
+	var f := floorf(server.world_time) + 1.0
+	server.set_world_time(f + 0.5)
+	await _frames(3)
+	# Une pierre endormie de chaque biome terrestre qui ne brûle pas encore,
+	# rallumée par Léa (pas dans la partie : ni savoir-faire ni carte chez soi).
+	var burning := {}
+	var keys := k.state.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = k.state.stones[key]
+		if s.lit:
+			burning[s.biome] = true
+	var todo: Array[String] = []
+	for b in Waystones.land_biome_keys():
+		if burning.has(b):
+			continue
+		for key: String in keys:
+			var s: Waystones.Stone = k.state.stones[key]
+			if s.biome == b and k._top_dormant(s):
+				todo.append(key)
+				break
+	check(not todo.is_empty(), "des biomes dorment encore (%d)" % todo.size())
+	var events: Array[String] = []
+	var on_mother := func(ev: String) -> void: events.append(ev)
+	_game.mother_received.connect(on_mother)
+	var lea := ServerPlayer.new(88, "Léa", "")
+	var title: String = _game_const("MOTHER_LIT_TITLE")
+	for i in todo.size():
+		k.relight(todo[i], lea)
+		if i < todo.size() - 1:
+			check(not m.lit, "pas avant le cinquième biome")
+	await _frames(2)
+	_game.mother_received.disconnect(on_mother)
+	var cm: Waystones.Mother = _game.waystones.mother
+	check(m.lit and events == ["lit"] and cm.lit and cm.lit_day == m.lit_day and cm.lit_time == m.lit_time
+		and is_equal_approx(m.lit_time, f + 0.5) and m.participants.has("Léa"),
+		"embrasée : receive_mother « lit », copie à jour (jour %d)" % cm.lit_day)
+	check(_game.world.get_block(m.heart()) == Blocks.MOTHER_LIT and _game.waystone_beams.is_igniting(m.heart()),
+		"le cœur s'embrase chez soi, puis son rayon doré")
+	check(_text_card_has(title, _game_const("MOTHER_LIT_TEXT")), "carte « %s » (affichée ou après la carte en cours)" % title)
+	# Une carte déjà affichée (le fragment de la cinquième pierre) n'est pas
+	# coupée : celle de l'embrasement suit.
+	if hud.text_card().is_empty() or hud.text_card()[0] != title:
+		hud._text_card.visible = false
+		await _frames(3)
+	check(hud.text_card().size() == 2 and hud.text_card()[0] == title and hud.queued_text_cards().is_empty(),
+		"puis montrée : %s" % [hud.text_card()])
+	var e := sp.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
+	check(e.get(Journal.ENTRY_ABSENT) == false and e.get(Journal.ENTRY_LIT_DAY) == m.lit_day
+		and _game.journal.has(Journal.ETAPES, Journal.MOTHER_LIT)
+		and FileAccess.get_file_as_string(WorldSave.world_dir(TEST_WORLD).path_join(WorldSave.player_file(sp.key)))
+			.contains(Journal.MOTHER_LIT), "l'étape et son épilogue au carnet (serveur, copie, fichier)")
+	# L'aurore : pas de jour ; la nuit qui suit ; le lever : « La Pierre-Mère
+	# brûle. » ; pas la nuit d'après.
+	await _frames(2)
+	check(aurora.shown_strength == 0.0 and not voiles.visible, "de jour : pas d'aurore")
+	server.set_world_time(f + 0.9)
+	await _frames(3)
+	check(aurora.shown_strength > 0.8 and voiles.visible and voiles.global_position.is_equal_approx(
+		root.get_camera_3d().global_position), "la nuit : l'aurore (%.2f)" % aurora.shown_strength)
+	var cards := hud.dawn_cards_shown
+	server.set_world_time(f + 1.3)
+	await _frames(3)
+	check(hud.dawn_cards_shown == cards + 1 and hud.dawn_card_subtitle() == Aurora.DAWN_TEXT,
+		"le lever qui suit : « %s »" % hud.dawn_card_subtitle())
+	check(aurora.shown_strength == 0.0, "le jour revenu : plus d'aurore")
+	server.set_world_time(f + 1.9)
+	await _frames(3)
+	check(aurora.shown_strength == 0.0 and not voiles.visible, "la nuit d'après : pas d'aurore")
+	server.set_world_time(f + 2.3)
+	await _frames(3)
+	check(hud.dawn_cards_shown == cards + 2 and hud.dawn_card_subtitle() == SkyController.DAWN_TEXT,
+		"le lever d'après : comme tous les jours")
+	# Le carnet : page de la Mère, son épilogue et « Revoir l'aurore ».
+	var detail: String = await _open_mother_page()
+	var panel := hud.journal_panel
+	check(detail.contains(JournalPanel.EPILOGUE_TITLE) and detail.contains(JournalPanel.epilogue_of(_game.journal, _session.get_nickname()))
+		and detail.contains(JournalPanel.AURORA_BUTTON_TEXT) and not detail.contains(JournalPanel.MOTHER_BEFORE_TEXT)
+		and detail.contains("brûle") and panel.aurora_button() != null, "carnet : l'épilogue et « Revoir l'aurore »")
+	check(detail.contains("Étaient du voyage") and detail.contains("Léa") and not detail.contains("{"),
+		"épilogue rempli (compagnons : %s)" % [m.participants])
+	var replays := aurora.replays
+	var nightfalls := _count_notifications(SkyController.NIGHTFALL_TEXT)
+	panel.aurora_button().pressed.emit()
+	await _frames(2)
+	check(not panel.visible and aurora.replays == replays + 1 and aurora.is_replaying()
+		and _has_notification(_game_const("AURORA_REPLAY_NOTICE")), "« Revoir l'aurore » : le carnet se ferme, elle passe")
+	aurora.freeze_replay = WS.AURORA_REPLAY_SECONDS / 2.0
+	await _frames(3)
+	check(sky.dim == 1.0 and sky.daylight < 0.01 and aurora.shown_strength > 0.9 and voiles.visible,
+		"en plein jour : le ciel s'assombrit, l'aurore passe")
+	aurora.freeze_replay = -1.0
+	aurora._replay_start = -1
+	await _frames(3)
+	check(sky.dim == 0.0 and sky.daylight > 0.5 and aurora.shown_strength == 0.0 and not aurora.is_replaying()
+		and _count_notifications(SkyController.NIGHTFALL_TEXT) == nightfalls, "fini : le jour revient, sans « La nuit tombe. »")
+	# Entrée sur la page de la Mère : pareil.
+	await _open_mother_page()
+	root.push_input(_key(KEY_ENTER))
+	await _frames(2)
+	check(not panel.visible and aurora.replays == replays + 2, "Entrée : revoir l'aurore")
+	aurora._replay_start = -1
+	await _frames(2)
+
+	# Absent ce soir-là : il l'apprend à son retour (« Pendant ton absence… »),
+	# une fois.
+	var lit_day := m.lit_day
+	var host_key := sp.key
+	var host_file := WorldSave.world_dir(TEST_WORLD).path_join(WorldSave.player_file(host_key))
+	_stop_game()
+	await process_frame
+	var ws_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	ws_data["mother"]["absent_keys"] = [host_key.validate_filename()]
+	_ws_store_file(JSON.stringify(ws_data))
+	var pd: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(host_file))
+	(pd["journal"]["entries"][Journal.ETAPES] as Dictionary).erase(Journal.MOTHER_LIT)
+	var pf := FileAccess.open(host_file, FileAccess.WRITE)
+	pf.store_string(JSON.stringify(pd))
+	pf.close()
+	var p2: Player = await _start_game()
+	check(p2 != null, "la partie redémarre")
+	if p2 == null:
+		return
+	hud = _game.hud
+	var absent_text: String = _game_const("MOTHER_ABSENT_TEXT") % lit_day
+	var mother_name := CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY)
+	var waited := 0
+	while not (hud.text_card().size() == 2 and hud.text_card()[1] == absent_text) and waited < 120:
+		await process_frame
+		waited += 1
+	check(hud.text_card().size() == 2 and hud.text_card()[0] == mother_name and hud.text_card()[1] == absent_text,
+		"au retour : « %s »" % absent_text)
+	var back: Dictionary = _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
+	check(back.get(Journal.ENTRY_ABSENT) == true and back.get(Journal.ENTRY_LIT_DAY) == lit_day
+		and JournalPanel.epilogue_of(_game.journal).contains("Tu n'étais pas là"), "l'épilogue « absent » au carnet")
+	_stop_game()
+	await process_frame
+	await _start_game()
+	hud = _game.hud
+	await _frames(30)
+	check(not _text_card_has(mother_name, absent_text) and _game.journal.has(Journal.ETAPES, Journal.MOTHER_LIT),
+		"la fois d'après : plus rien")
+	check(_game.waystones.mother.lit and _game.waystones.mother.lit_time > 0.0
+		and _game.world.get_block(_game.waystones.mother.heart()) == Blocks.MOTHER_LIT, "rouverte : la Mère embrasée")
+
+	# Venu après : la Mère embrasée, pas d'épilogue, la ligne « Elle brûlait
+	# déjà à ton arrivée. » et le bouton.
+	var nick: String = _session._nickname
+	_stop_game()
+	await process_frame
+	_session._nickname = "Nouvelle"
+	await _start_game()
+	hud = _game.hud
+	var sp3: ServerPlayer = _game.server.get_player(me)
+	check(sp3 != null and sp3.nickname == "Nouvelle" and not sp3.journal.has(Journal.ETAPES, Journal.MOTHER_LIT)
+		and not _game.journal.has(Journal.ETAPES, Journal.MOTHER_LIT), "venue après : pas d'étape")
+	_game.server.journal_keeper.note(sp3, Journal.PIERRES, WS.MOTHER_KEY)
+	await _frames(2)
+	detail = await _open_mother_page()
+	check(detail.contains(JournalPanel.MOTHER_BEFORE_TEXT) and detail.contains(JournalPanel.AURORA_BUTTON_TEXT)
+		and not detail.contains(JournalPanel.EPILOGUE_TITLE), "venue après : « %s » et le bouton" % JournalPanel.MOTHER_BEFORE_TEXT)
+	hud.journal_panel.close_journal()
+	_session._nickname = nick
 
 
 ## Clic gauche (pressé puis relâché) à la position `pos` de l'écran.

@@ -25,8 +25,14 @@ const NIGHTFALL_TEXT := "La nuit tombe."
 
 ## Heure affichée, en jours écoulés (voir DayCycle).
 var time: float = WS.NEW_WORLD_TIME
-## Niveau de jour actuel (0 : nuit pleine, 1 : plein jour).
+## Niveau de jour affiché (0 : nuit pleine, 1 : plein jour) : celui de
+## l'heure, assombri par `dim`.
 var daylight := 1.0
+## Ciel assombri (0 à 1) : « Revoir l'aurore » (client/aurora.gd), chez soi
+## seulement, quelle que soit l'heure. Le niveau de jour affiché, le soleil, la
+## lune et l'ambiance vont vers ceux de la nuit ; l'heure, ses annonces et la
+## carte de l'aube n'en dépendent pas.
+var dim := 0.0
 ## Faux tant qu'aucune heure n'a été reçue du serveur.
 var running := false
 ## Écart restant à rattraper en douceur (jours).
@@ -74,13 +80,15 @@ func is_night() -> bool:
 	return _is_night
 
 
-## Règle le ciel, le soleil, la lune et l'ambiance pour l'heure `time`.
+## Règle le ciel, le soleil, la lune et l'ambiance pour l'heure `time`
+## (assombris par `dim`).
 func apply() -> void:
-	daylight = DayCycle.daylight(time)
+	var real := DayCycle.daylight(time)
+	daylight = lerpf(real, 0.0, dim)
 	var elevation := DayCycle.sun_elevation(time)
 	var up := DayCycle.sky_up()
 	if sun != null:
-		var energy := DayCycle.sun_energy(time)
+		var energy := DayCycle.sun_energy(time) * (1.0 - dim)
 		sun.basis = Basis.looking_at(-DayCycle.sun_direction(time), up)
 		sun.light_energy = energy
 		sun.visible = energy > 0.0
@@ -89,14 +97,16 @@ func apply() -> void:
 		sun.light_color = WS.SUN_LOW_COLOR.lerp(high,
 			clampf(elevation / WS.SUN_WHITE_ELEVATION, 0.0, 1.0))
 	if moon != null:
-		var moon_energy := DayCycle.moon_energy(time)
-		moon.basis = Basis.looking_at(-DayCycle.moon_direction(time), up)
+		var moon_energy := lerpf(DayCycle.moon_energy(time), WS.MOON_ENERGY, dim)
+		# Assombri : la lune de minuit (de jour, la vraie est sous l'horizon).
+		var moon_dir := DayCycle.moon_direction(time).lerp(DayCycle.moon_direction(floorf(time)), dim).normalized()
+		moon.basis = Basis.looking_at(-moon_dir, up)
 		moon.light_energy = moon_energy
 		moon.light_color = WS.MOON_COLOR
 		moon.visible = moon_energy > 0.0
 	if world_environment != null and world_environment.environment != null:
 		_apply_environment(world_environment.environment)
-	_update_period()
+	_update_period(real)
 	_check_dawn()
 
 
@@ -110,7 +120,7 @@ func _check_dawn() -> void:
 
 
 func _apply_environment(env: Environment) -> void:
-	var dusk := DayCycle.dusk_weight(time)
+	var dusk := DayCycle.dusk_weight(time) * (1.0 - dim)
 	var top := WS.SKY_NIGHT_TOP.lerp(WS.SKY_DAY_TOP, daylight).lerp(WS.SKY_DUSK_TOP, dusk)
 	var horizon := WS.SKY_NIGHT_HORIZON.lerp(WS.SKY_DAY_HORIZON, daylight).lerp(WS.SKY_DUSK_HORIZON, dusk)
 	var mat := env.sky.sky_material as ProceduralSkyMaterial if env.sky != null else null
@@ -120,10 +130,10 @@ func _apply_environment(env: Environment) -> void:
 		mat.ground_bottom_color = top
 		mat.ground_horizon_color = horizon
 	env.fog_light_color = horizon
-	env.ambient_light_energy = DayCycle.ambient_energy(time) * ambient_factor()
+	env.ambient_light_energy = lerpf(DayCycle.ambient_energy(time), WS.NIGHT_AMBIENT, dim) * ambient_factor()
 	# Couleur d'ambiance de nuit tant que le soleil n'éclaire pas : le sol
 	# reste lisible au crépuscule (le ciel y est déjà presque celui du jour).
-	var night := DayCycle.night_factor(time)
+	var night := lerpf(DayCycle.night_factor(time), 1.0, dim)
 	# Style mid-poly : ambiance de jour plus chaude et moins tirée du ciel
 	# (sinon les ombres virent au bleu).
 	var day_color := WS.MIDPOLY_DAY_AMBIENT_COLOR if VisualSettings.midpoly() else WS.DAY_AMBIENT_COLOR
@@ -158,13 +168,14 @@ static func night_min_luminance() -> float:
 
 ## Annonce la tombée de la nuit, une fois par passage (avec une marge : un
 ## léger recalage ne la répète pas). Le lever du soleil a sa carte (dawn).
-func _update_period() -> void:
+## `real` : niveau de jour de l'heure (un ciel assombri n'annonce rien).
+func _update_period(real: float) -> void:
 	if not _period_known:
-		_is_night = daylight < WS.DAWN_DAYLIGHT
+		_is_night = real < WS.DAWN_DAYLIGHT
 		_period_known = true
 		return
-	if _is_night and daylight > WS.DAWN_DAYLIGHT + WS.DAYLIGHT_HYSTERESIS:
+	if _is_night and real > WS.DAWN_DAYLIGHT + WS.DAYLIGHT_HYSTERESIS:
 		_is_night = false
-	elif not _is_night and daylight < WS.DAWN_DAYLIGHT - WS.DAYLIGHT_HYSTERESIS:
+	elif not _is_night and real < WS.DAWN_DAYLIGHT - WS.DAYLIGHT_HYSTERESIS:
 		_is_night = true
 		announced.emit(NIGHTFALL_TEXT)

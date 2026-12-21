@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -268,6 +268,18 @@
 			"text": "Une pierre brûle de nouveau, et c'est toi qui l'as rallumée.",
 			"hint": "Quelque part, une pierre attend qu'on la rallume.",
 			"log": "Une première pierre brûle de nouveau."
+		},
+		"waystone:mother_lit": {
+			"name": "La Pierre-Mère",
+			"text": "Cinq contrées ont parlé. La Pierre-Mère a répondu.",
+			"hint": "Quand chaque contrée aura parlé, la grande pierre répondra.",
+			"log": "La Pierre-Mère s'est embrasée.",
+			"epilogue": "Jour {day}. La Pierre-Mère s'est embrasée. Les pierres brûlent {regions}.",
+			"epilogue_travel": "Tu avais marché {on_foot} et navigué {by_raft}.",
+			"epilogue_walk": "Tu avais marché {on_foot}.",
+			"epilogue_with": "Étaient du voyage : {participants}.",
+			"epilogue_absent": "Tu n'étais pas là ce soir-là ; la lumière, elle, t'attendait.",
+			"epilogue_end": "L'île ne s'arrête pas là."
 		}
 	},
 	"pierres": {
@@ -283,6 +295,7 @@
 		"waystone:mother": {
 			"name": "La Pierre-Mère",
 			"text": "Près de l'arrivée, la plus grande des pierres dort. Elle attend que chaque contrée lui parle.",
+			"text_lit": "Près de l'arrivée, la plus grande des pierres brûle. Chaque contrée lui a parlé.",
 			"hint": "Près de l'arrivée, une grande pierre attend.",
 			"log": "Vu la Pierre-Mère."
 		}

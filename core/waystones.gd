@@ -306,20 +306,47 @@ static func from_network(v: Variant) -> Waystones:
 				w.stones[s.key] = s
 	var md: Variant = (v as Dictionary).get("mother")
 	if md is Dictionary:
-		var m := Mother.new()
-		var mp: Variant = (md as Dictionary).get("pos")
-		m.placed = mp is Vector3i
-		if m.placed:
-			m.pos = mp
-		m.ground = _int((md as Dictionary).get("ground"), m.pos.y - 1)
-		m.lit = (md as Dictionary).get("lit") == true
-		m.lit_day = _int((md as Dictionary).get("lit_day"), 0)
-		var parts: Variant = (md as Dictionary).get("participants", [])
-		if parts is Array:
-			for item: Variant in parts:
-				m.participants.append(str(item))
-		w.mother = m
+		w.mother = _mother_from_network(md)
 	return w
+
+
+## Pierre-Mère reçue du serveur (Mother.to_network : jamais absent_keys).
+static func _mother_from_network(md: Dictionary) -> Mother:
+	var m := Mother.new()
+	var mp: Variant = md.get("pos")
+	m.placed = mp is Vector3i
+	if m.placed:
+		m.pos = mp
+	m.ground = _int(md.get("ground"), m.pos.y - 1)
+	m.lit = md.get("lit") == true
+	m.lit_day = _int(md.get("lit_day"), 0)
+	var t: Variant = md.get("lit_time", 0.0)
+	m.lit_time = DayCycle.sanitize(t, 0.0)
+	var parts: Variant = md.get("participants", [])
+	if parts is Array:
+		for item: Variant in parts:
+			m.participants.append(str(item))
+	return m
+
+
+## La Pierre-Mère reçue du serveur (receive_mother, protocole 19) remplace sa
+## copie, sur place (le joueur, le HUD et l'aurore gardent la référence).
+## Faux si elle est mal formée (ignorée).
+func apply_network_mother(v: Variant) -> bool:
+	if not v is Dictionary:
+		return false
+	var m := _mother_from_network(v)
+	if mother == null:
+		mother = m
+		return true
+	mother.placed = m.placed
+	mother.pos = m.pos
+	mother.ground = m.ground
+	mother.lit = m.lit
+	mother.lit_day = m.lit_day
+	mother.lit_time = m.lit_time
+	mother.participants = m.participants
+	return true
 
 
 ## Pierre d'une entrée reçue du serveur (Stone.to_network), ou null si
@@ -514,6 +541,73 @@ func mother_ready() -> bool:
 		if not lit.has(b):
 			return false
 	return true
+
+
+## Contrées où brûle au moins une pierre, pour l'épilogue : les contrées
+## terrestres dans l'ordre du carnet (WS.JOURNAL_LAND_REGIONS), puis îlots et
+## cimes, puis les autres (triées).
+func lit_regions() -> Array[String]:
+	var found := regions_lit()
+	var order: Array[String] = []
+	order.append_array(WS.JOURNAL_LAND_REGIONS)
+	order.append_array([Journal.REGION_ISLETS, Journal.REGION_PEAKS])
+	var out: Array[String] = []
+	for r in order:
+		if found.has(r):
+			out.append(r)
+	var others := found.filter(func(r: String) -> bool: return not order.has(r) and not r.is_empty())
+	others.sort()
+	out.append_array(others)
+	return out
+
+
+## Nombre de pierres rallumées (gardé dans l'épilogue, jamais affiché).
+func lit_count() -> int:
+	var n := 0
+	for key: String in stones:
+		if (stones[key] as Stone).lit:
+			n += 1
+	return n
+
+
+## Ceux qui ont rallumé une pierre (pseudos, sans doublon : Nickname.key_of),
+## dans l'ordre des rallumages (jour, puis rang du fragment : le fil, puis
+## les gravures, puis les pierres sans fragment ; puis la clé). Les pierres
+## adoptées (rallumées par on ne sait qui) ne comptent pas.
+func participants() -> Array[String]:
+	var lit: Array[Stone] = []
+	for key: String in stones:
+		var s: Stone = stones[key]
+		if s.lit and not s.lit_by.is_empty():
+			lit.append(s)
+	lit.sort_custom(func(a: Stone, b: Stone) -> bool:
+		if a.lit_day != b.lit_day:
+			return a.lit_day < b.lit_day
+		var ra := fragment_rank(a.fragment)
+		var rb := fragment_rank(b.fragment)
+		if ra != rb:
+			return ra < rb
+		return a.key < b.key)
+	var seen := {}
+	var out: Array[String] = []
+	for s in lit:
+		var k := Nickname.key_of(s.lit_by)
+		if not seen.has(k):
+			seen[k] = true
+			out.append(s.lit_by)
+	return out
+
+
+## Rang d'un fragment dans le fil : 1 à WS.FRAGMENT_COUNT ; une gravure
+## (au-delà) WS.FRAGMENT_COUNT + 1 ; aucun ou illisible : WS.FRAGMENT_COUNT + 2.
+static func fragment_rank(fragment: String) -> int:
+	if fragment.begins_with(WS.WAYSTONE_FRAGMENT_PREFIX):
+		var n := fragment.trim_prefix(WS.WAYSTONE_FRAGMENT_PREFIX)
+		if n.is_valid_int():
+			return clampi(n.to_int(), 1, WS.FRAGMENT_COUNT)
+	if fragment.begins_with(WS.WAYSTONE_ENGRAVING_PREFIX):
+		return WS.FRAGMENT_COUNT + 1
+	return WS.FRAGMENT_COUNT + 2
 
 
 ## Fragment gravé au prochain rallumage d'une pierre de la contrée `region` :

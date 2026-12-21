@@ -31,6 +31,9 @@ extends Control
 ## ignorées à l'affichage.
 
 signal closed
+## « Revoir l'aurore » (Pierre-Mère embrasée, onglet Pierres) : le HUD ferme
+## le carnet et la partie fait passer l'aurore (client/aurora.gd).
+signal aurora_requested
 
 enum Tab { REGIONS, MATERIALS, SKILLS, STONES, TRAVELS }
 const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Voyages"]
@@ -70,6 +73,12 @@ const EMPTY_LOG_HINT := "Le voyage commence à peine."
 const GROUP_FRAGMENTS := "Fragments gravés"
 const GROUP_ELSEWHERE := "Ailleurs"
 const NO_STONES_TEXT := "Pas de pierres de chemin dans ce monde."
+## La Pierre-Mère embrasée (étape 7) : l'épilogue (étape « La Pierre-Mère »
+## du carnet), ou la ligne de qui est venu après ; le bouton de l'aurore
+## (Entrée aussi).
+const EPILOGUE_TITLE := "Épilogue"
+const MOTHER_BEFORE_TEXT := "Elle brûlait déjà à ton arrivée."
+const AURORA_BUTTON_TEXT := "Revoir l'aurore"
 ## Mots de « découvert d'abord par » selon la catégorie : [un autre, soi].
 const DISCOVERY_WORDS := {
 	Journal.PIERRES: ["Trouvée d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir trouvée."],
@@ -160,6 +169,8 @@ var _detail_scroll: ScrollContainer
 var _detail: VBoxContainer
 var _footer_left: Label
 var _footer_right: Label
+## Bouton « Revoir l'aurore » du détail affiché (null sans).
+var _aurora_button: Button
 var _italic: FontVariation
 var _bold: FontVariation
 
@@ -317,6 +328,8 @@ func _input(event: InputEvent) -> void:
 		scroll_detail(-1)
 	elif event.is_action_pressed("ui_page_down", true):
 		scroll_detail(1)
+	elif event.is_action_pressed("ui_accept") and _aurora_button != null:
+		aurora_requested.emit()
 	if handled:
 		get_viewport().set_input_as_handled()
 
@@ -749,6 +762,7 @@ func _update_selection() -> void:
 	for i in _rows.size():
 		_rows[i].add_theme_stylebox_override("panel", _row_style(i == selected))
 	_clear(_detail)
+	_aurora_button = null
 	var j := journal if journal != null else Journal.new()
 	if tab == Tab.TRAVELS:
 		_build_numbers(j)
@@ -903,12 +917,113 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 	var disc := discovery_line(discoveries, cat, key, nickname, _had_guests())
 	if not disc.is_empty():
 		_detail.add_child(_label(disc, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+	if cat == Journal.PIERRES and key == WS.MOTHER_KEY:
+		_build_mother_end(j)
+
+
+## La Pierre-Mère embrasée : la page Épilogue (si le carnet a l'étape « La
+## Pierre-Mère »), puis le bouton « Revoir l'aurore » (pour tous, aussi pour
+## qui est venu après).
+func _build_mother_end(j: Journal) -> void:
+	if waystones == null or waystones.mother == null or not waystones.mother.lit:
+		return
+	var epilogue := epilogue_of(j, nickname)
+	if not epilogue.is_empty():
+		_detail.add_child(_spacer())
+		_detail.add_child(_label(EPILOGUE_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
+		_detail.add_child(_label(epilogue, WS.JOURNAL_BODY_FONT_SIZE, _ink(), _italic))
+	var b := Button.new()
+	b.name = "AuroraButton"
+	b.text = AURORA_BUTTON_TEXT
+	b.focus_mode = Control.FOCUS_NONE
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.add_theme_font_size_override("font_size", WS.JOURNAL_BODY_FONT_SIZE)
+	var color: Color = WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY]
+	var text_color := ribbon_text_color(color)
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(state, text_color)
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		var st := StyleBoxFlat.new()
+		st.bg_color = color.lightened(0.08) if state.begins_with("hover") else color
+		st.set_corner_radius_all(RIBBON_RADIUS)
+		st.content_margin_left = RIBBON_PADDING
+		st.content_margin_right = RIBBON_PADDING
+		st.content_margin_top = ROW_PADDING
+		st.content_margin_bottom = ROW_PADDING
+		b.add_theme_stylebox_override(state, st)
+	b.pressed.connect(func() -> void: aurora_requested.emit())
+	_detail.add_child(b)
+	_aurora_button = b
+
+
+## Bouton « Revoir l'aurore » affiché (tests ; null sans).
+func aurora_button() -> Button:
+	return _aurora_button
+
+
+## L'épilogue du carnet `j` de `me` (étape « La Pierre-Mère »), "" s'il ne
+## l'a pas.
+static func epilogue_of(j: Journal, me := "") -> String:
+	if j == null or not j.has(Journal.ETAPES, Journal.MOTHER_LIT):
+		return ""
+	return epilogue_text(j.entry_of(Journal.ETAPES, Journal.MOTHER_LIT), me)
+
+
+## Texte de l'épilogue d'une entrée de l'étape « La Pierre-Mère » (valeurs
+## du serveur, morceaux du carnet : CarnetContent.FIELD_EPILOGUE…), en
+## contrées, jamais en nombre de pierres : « Jour 23. La Pierre-Mère s'est
+## embrasée. Les pierres brûlent en forêt, … et sur les plages. Tu avais
+## marché 3,2 km et navigué 1,4 km. Étaient du voyage : Léa et Tom. L'île ne
+## s'arrête pas là. » Sans radeau, la marche seule ; seul à avoir rallumé
+## des pierres (`me`, celui qui lit), pas de compagnons ; absent ce soir-là,
+## sa ligne avant la fin.
+static func epilogue_text(entry: Dictionary, me := "") -> String:
+	var lit_day: Variant = entry.get(Journal.ENTRY_LIT_DAY)
+	var day := maxi(int(lit_day), 0) if (lit_day is int or lit_day is float) and is_finite(float(lit_day)) \
+		else Journal.entry_day(entry)
+	var regions := PackedStringArray()
+	var raw_regions: Variant = entry.get(Journal.ENTRY_REGIONS)
+	if raw_regions is Array:
+		for r: Variant in raw_regions:
+			if r is String and not (r as String).is_empty():
+				regions.append(Waystones.in_region(r))
+	var people := PackedStringArray()
+	var raw_people: Variant = entry.get(Journal.ENTRY_PARTICIPANTS)
+	if raw_people is Array:
+		for n: Variant in raw_people:
+			if n is String and not (n as String).is_empty():
+				people.append(n)
+	var on_foot := format_km(_distance(entry.get(Journal.ENTRY_ON_FOOT)))
+	var by_raft := format_km(_distance(entry.get(Journal.ENTRY_BY_RAFT)))
+	var fields := [CarnetContent.FIELD_EPILOGUE,
+		CarnetContent.FIELD_EPILOGUE_WALK if by_raft == format_km(0.0) else CarnetContent.FIELD_EPILOGUE_TRAVEL]
+	if people.size() >= 2 or (people.size() == 1 and Nickname.key_of(people[0]) != Nickname.key_of(me)):
+		fields.append(CarnetContent.FIELD_EPILOGUE_WITH)
+	if entry.get(Journal.ENTRY_ABSENT) == true:
+		fields.append(CarnetContent.FIELD_EPILOGUE_ABSENT)
+	fields.append(CarnetContent.FIELD_EPILOGUE_END)
+	var parts := PackedStringArray()
+	for f: String in fields:
+		var t := CarnetContent.field_of(Journal.ETAPES, Journal.MOTHER_LIT, f)
+		if not t.is_empty():
+			parts.append(t)
+	# Les pseudos en dernier : ce qu'ils contiennent n'est jamais relu comme
+	# un gabarit.
+	return " ".join(parts).format({"day": day, "regions": Journal.join_and(regions), "on_foot": on_foot,
+		"by_raft": by_raft, "participants": Journal.join_and(people)})
+
+
+## Distance lue d'une entrée (blocs), 0 si ce n'est pas un nombre.
+static func _distance(v: Variant) -> float:
+	return maxf(float(v), 0.0) if (v is int or v is float) and is_finite(float(v)) else 0.0
 
 
 ## Texte d'une entrée notée (touches remplies). Pierre de chemin : rempli
 ## d'après la liste reçue (endormie : ce qu'elle attend ; rallumée : par
 ## qui) ; absente de la liste : aucun.
 static func entry_text(cat: String, key: String, ws: Waystones) -> String:
+	if cat == Journal.PIERRES and key == WS.MOTHER_KEY and ws != null and ws.mother != null and ws.mother.lit:
+		return KeyLabels.fill(CarnetContent.field_of(cat, key, CarnetContent.FIELD_TEXT_LIT, CarnetContent.text_of(cat, key)))
 	if cat == Journal.PIERRES and key != WS.MOTHER_KEY:
 		var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
 		if s == null:
@@ -927,6 +1042,10 @@ static func stone_detail_lines(key: String, j: Journal, ws: Waystones, day: int)
 		var status := ws.mother_status() if ws != null else ""
 		if not status.is_empty():
 			out.append(status)
+		# Embrasée sans qu'on l'ait vue (venu après, ou monde d'avant) : pas
+		# d'épilogue, cette ligne.
+		if ws != null and ws.mother != null and ws.mother.lit and (j == null or not j.has(Journal.ETAPES, Journal.MOTHER_LIT)):
+			out.append(MOTHER_BEFORE_TEXT)
 		if day > 0:
 			out.append("Vue pour la première fois : jour %d." % day)
 		return out

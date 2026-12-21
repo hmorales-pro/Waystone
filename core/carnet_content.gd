@@ -30,8 +30,21 @@ const FIELD_WHERE := "where"
 const FIELD_TEXT_LIT := "text_lit"
 const FIELD_HINT_REGION := "hint_region"
 const FIELD_LOG_LIT := "log_lit"
+## Étape « La Pierre-Mère » (étape 7) : l'épilogue, en morceaux remplis à
+## l'affichage (JournalPanel.epilogue_text, champs EPILOGUE_FIELDS) : le
+## début ({day}, {regions}), la route ({on_foot} et {by_raft}, ou {on_foot}
+## seul sans radeau), les compagnons ({participants} : pas quand le lecteur
+## est seul à avoir rallumé des pierres), la ligne de l'absent, la fin.
+const FIELD_EPILOGUE := "epilogue"
+const FIELD_EPILOGUE_TRAVEL := "epilogue_travel"
+const FIELD_EPILOGUE_WALK := "epilogue_walk"
+const FIELD_EPILOGUE_WITH := "epilogue_with"
+const FIELD_EPILOGUE_ABSENT := "epilogue_absent"
+const FIELD_EPILOGUE_END := "epilogue_end"
+const EPILOGUE_FIELDS: Array[String] = ["day", "regions", "on_foot", "by_raft", "participants"]
 const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
-	FIELD_HINT_REGION, FIELD_LOG_LIT]
+	FIELD_HINT_REGION, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
+	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"

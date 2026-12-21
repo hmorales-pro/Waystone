@@ -286,6 +286,10 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
+	# Absent quand la Pierre-Mère s'est embrasée : l'épilogue lui arrive
+	# maintenant, APRÈS world_info (« Pendant ton absence… », une fois).
+	if waystone_keeper != null:
+		waystone_keeper.player_entered(p)
 	for id: int in players:
 		if id != peer_id:
 			game.receive_player_joined.rpc_id(id, p.network_entry())
@@ -339,6 +343,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"appearance": p.appearance,
 		# Pierres de chemin et Pierre-Mère (protocole 17) : la carte, le
 		# carnet et les refus prévus (zones protégées) ; vides sans état.
+		# La Mère complète (protocole 19) : embrasée, quel jour, à quelle
+		# heure (l'aurore), par qui ; jamais les absents.
 		"waystones": waystone_keeper.network_state() if waystone_keeper != null else {"stones": [], "mother": null},
 	}
 

@@ -52,6 +52,10 @@ const WORLD_EDGE := "waystone:world_edge"
 const ALL_REGIONS := "waystone:all_regions"
 const ONE_WEEK := "waystone:one_week"
 const FIRST_STONE := "waystone:first_stone"
+## La Pierre-Mère s'embrase (jalon 9, étape 7) : notée à chaque présent,
+## puis aux absents de ce soir-là à leur retour ; jamais à un joueur venu
+## après (WaystoneKeeper). Son entrée porte l'épilogue (ENTRY_LIT_DAY…).
+const MOTHER_LIT := "waystone:mother_lit"
 
 ## Contrées qui ne sont pas un biome.
 const REGION_ISLETS := "waystone:islets"
@@ -77,6 +81,19 @@ const ENTRY_DAY := "day"
 const ENTRY_AT := "at"
 ## Fragment lu : la pierre où il est gravé (sa clé).
 const ENTRY_STONE := "stone"
+## Étape MOTHER_LIT : l'épilogue, valeurs calculées par le serveur quand le
+## joueur l'apprend (le texte vient des données du carnet) : jour de
+## l'embrasement (ENTRY_DAY est celui où il l'apprend), contrées où les
+## pierres brûlent (clés), pierres rallumées dans le monde (jamais
+## affichées), distances à pied et en radeau (blocs), pseudos de ceux qui
+## ont rallumé une pierre, et s'il était absent ce soir-là.
+const ENTRY_LIT_DAY := "lit_day"
+const ENTRY_REGIONS := "regions"
+const ENTRY_LIT_COUNT := "lit_count"
+const ENTRY_ON_FOOT := "on_foot"
+const ENTRY_BY_RAFT := "by_raft"
+const ENTRY_PARTICIPANTS := "participants"
+const ENTRY_ABSENT := "absent"
 
 ## Champs connus du carnet sauvegardé.
 const KNOWN_KEYS: Array[String] = ["version", "entries", "stats", "pistes_done", "last_day"]

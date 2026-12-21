@@ -74,6 +74,8 @@ var proximity_checks := 0
 
 ## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
 signal relit(key: String, by: String)
+## Émis quand la Pierre-Mère s'embrase (une fois par monde ; tests).
+signal mother_lit
 
 
 func _world() -> World:
@@ -108,6 +110,11 @@ func setup() -> void:
 		changed = _reconcile_discoveries() or changed
 		if changed:
 			store_now()
+		# Toutes les contrées brûlent mais la Mère dort (arrêt brutal entre
+		# deux écritures) : elle s'embrase maintenant, et chacun l'apprendra à
+		# son retour. Pas dans un monde d'une version plus récente de la pose.
+		if state.layout_version <= WS.WAYSTONE_LAYOUT_VERSION:
+			check_mother(true)
 	elif data != null or save.has_file(WorldSave.WAYSTONES_FILE):
 		status = Status.UNREADABLE
 		if data != null:
@@ -155,6 +162,7 @@ func _lay_out(place := true) -> void:
 	state.reveal_initial(spawn)
 	_compute_zones()
 	store_now()
+	check_mother(true)
 	print("[Serveur] Pierres de chemin : %d posée(s), %d adoptée(s), %d sans place, Pierre-Mère %s (%d ms)"
 		% [placed_keys.size(), adopted_keys.size(), state.skipped.size(),
 			str(state.mother.pos) if state.mother.placed else "sans bloc", Time.get_ticks_msec() - t0])
@@ -756,6 +764,7 @@ func relight(key: String, p: ServerPlayer) -> void:
 		see_stone(w, key, false)
 		read_fragment(w, key)
 	relit.emit(key, p.nickname)
+	check_mother()
 
 
 ## Les témoins d'un rallumage : les joueurs présents, sauf le donneur, à
@@ -784,3 +793,104 @@ func broadcast(key: String, event: String) -> void:
 	var entry := s.to_network()
 	for id: int in server.players:
 		server.game.receive_waystone.rpc_id(id, entry, event)
+
+
+# --- La Pierre-Mère s'embrase (étape 7) ---------------------------------------------
+
+## Embrase la Pierre-Mère si les pierres rallumées couvrent les cinq biomes
+## terrestres (Waystones.mother_ready) et qu'elle dort encore : une seule
+## fois par monde (une pierre rallumée ensuite n'y change rien). `startup` :
+## au démarrage (réconciliation d'un monde rouvert), avant toute arrivée.
+## Vrai si elle vient de s'embraser.
+## - état : embrasée, jour et heure du monde, ceux qui ont rallumé une pierre
+##   (Waystones.participants), et les absents : les joueurs déjà venus dans
+##   ce monde (fichiers des joueurs) qui ne sont pas là ;
+## - le cœur s'embrase (s'il porte bien le cœur endormi : un autre bloc posé
+##   n'est jamais écrasé ; sans bloc, le dénouement se fait sans) ;
+##   waystones.json puis les chunks écrits tout de suite ;
+## - receive_mother(…, "lit") à tous ; l'étape « La Pierre-Mère » et son
+##   épilogue dans le carnet de chaque présent (sauvegardé tout de suite).
+func check_mother(startup := false) -> bool:
+	if not is_active() or state.mother.lit or not state.mother_ready():
+		return false
+	var m := state.mother
+	m.lit = true
+	m.lit_day = _day()
+	m.lit_time = server.world_time
+	m.participants = state.participants()
+	m.absent_keys = absent_keys()
+	if m.placed:
+		var heart := m.heart()
+		var edits := _world().edits
+		var raw := edits.get_raw_block(heart)
+		# (Déjà embrasé : rien à faire.)
+		if raw != Blocks.MOTHER_LIT:
+			if edits.is_locked_at(heart) or raw != Blocks.MOTHER_DORMANT:
+				push_warning("Pierre-Mère : son cœur %s porte un autre bloc, il n'est pas remplacé (elle s'embrase quand même)"
+					% heart)
+			elif startup:
+				_put(heart, Blocks.MOTHER_LIT)
+			else:
+				server._set_block(heart, Blocks.MOTHER_LIT)
+	store_now()
+	var entry := m.to_network()
+	for id: int in server.players:
+		server.game.receive_mother.rpc_id(id, entry, "lit")
+	print("[Serveur] La Pierre-Mère s'embrase (jour %d) ; rallumées par %s ; %d absent(s)"
+		% [m.lit_day, ", ".join(m.participants), m.absent_keys.size()])
+	var ids := server.players.keys()
+	ids.sort()
+	for id: int in ids:
+		var p: ServerPlayer = server.players[id]
+		if server.journal_keeper.note(p, Journal.ETAPES, Journal.MOTHER_LIT, epilogue_entry(p, false)):
+			server.save.store_player(p.key, p.to_dict())
+	mother_lit.emit()
+	return true
+
+
+## Clés (noms de fichiers) des joueurs déjà venus dans ce monde qui ne sont
+## pas là maintenant.
+func absent_keys() -> Array[String]:
+	var present := {}
+	for id: int in server.players:
+		present[(server.players[id] as ServerPlayer).key.validate_filename()] = true
+	var out: Array[String] = []
+	for key in server.save.player_keys():
+		if not present.has(key):
+			out.append(key)
+	out.sort()
+	return out
+
+
+## L'épilogue de `p` (entrée de l'étape « La Pierre-Mère ») : jour de
+## l'embrasement, contrées où les pierres brûlent, pierres rallumées, ses
+## distances à pied et en radeau, ceux qui ont rallumé une pierre ; `absent` :
+## il n'était pas là ce soir-là.
+func epilogue_entry(p: ServerPlayer, absent: bool) -> Dictionary:
+	var m := state.mother
+	return {
+		Journal.ENTRY_LIT_DAY: m.lit_day,
+		Journal.ENTRY_REGIONS: state.lit_regions(),
+		Journal.ENTRY_LIT_COUNT: state.lit_count(),
+		Journal.ENTRY_ON_FOOT: p.journal.stat(Journal.STAT_ON_FOOT),
+		Journal.ENTRY_BY_RAFT: p.journal.stat(Journal.STAT_BY_RAFT),
+		Journal.ENTRY_PARTICIPANTS: m.participants.duplicate(),
+		Journal.ENTRY_ABSENT: absent,
+	}
+
+
+## Un joueur vient d'entrer (GameServer._add_player, APRÈS world_info) : s'il
+## était absent quand la Pierre-Mère s'est embrasée (absent_keys), il reçoit
+## l'étape et l'épilogue « absent » (receive_journal_entry : « Pendant ton
+## absence… » chez lui), une seule fois (le carnet ne réécrit jamais une
+## entrée), sauvegardé tout de suite. Un joueur venu après, ou présent ce
+## soir-là, ne reçoit rien.
+func player_entered(p: ServerPlayer) -> void:
+	if not is_active():
+		return
+	var m := state.mother
+	if not m.lit or not m.absent_keys.has(p.key.validate_filename()):
+		return
+	if server.journal_keeper.note(p, Journal.ETAPES, Journal.MOTHER_LIT, epilogue_entry(p, true)):
+		server.save.store_player(p.key, p.to_dict())
+		print("[Serveur] « %s » apprend l'embrasement de la Pierre-Mère (absent le jour %d)" % [p.nickname, m.lit_day])

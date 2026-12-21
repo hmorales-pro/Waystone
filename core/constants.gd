@@ -41,8 +41,10 @@ const WORLDGEN_VERSION := 2
 ## dont la clé vide annonce la fin d'une émote en boucle ; 17 : pierres de
 ## chemin, blocs 22 à 26 dans les modifications et world_info["waystones"] ;
 ## 18 : rallumer une pierre, request_offer et receive_waystone, catégories
-## « pierres » et « fragments » du carnet).
-const PROTOCOL_VERSION := 18
+## « pierres » et « fragments » du carnet ; 19 : la Pierre-Mère s'embrase,
+## receive_mother, « mother » complet dans world_info["waystones"], avec
+## « lit_time », et l'étape « waystone:mother_lit » et son épilogue).
+const PROTOCOL_VERSION := 19
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -853,6 +855,39 @@ const FRAGMENT_CARD_TOP := 0.2
 ## Annonce aux anciens (« Des pierres de chemin dorment… », étape 5) : une
 ## fois par session, ce temps (s) après l'arrivée du terrain.
 const VETERAN_NOTICE_DELAY := 3.0
+## L'aurore (client/aurora.gd, étape 7) : voiles vert-turquoise et or, très
+## hauts au nord (-Z), la nuit de l'embrasement de la Pierre-Mère s'il a lieu
+## de nuit, sinon la suivante (de la tombée de la nuit au lever). Affichage
+## seulement. Dessinés autour de la caméra, comme un rayon rapproché, à
+## AURORA_DISTANCE blocs (jamais au-delà de BEAM_PROXY_FAR_PART de sa portée) :
+## AURORA_HEIGHT = élévation (radians) du bas et du haut des voiles,
+## AURORA_SPAN = demi-largeur (radians) de part et d'autre du nord ;
+## AURORA_CURTAINS voiles de AURORA_SEGMENTS pans, décalées de
+## AURORA_CURTAIN_STEP (radians, en élévation et en azimut) l'une de l'autre.
+const AURORA_HEIGHT := Vector2(0.22, 0.8)
+const AURORA_SPAN := 1.2
+const AURORA_DISTANCE := 450.0
+const AURORA_CURTAINS := 3
+const AURORA_SEGMENTS := 96
+const AURORA_CURTAIN_STEP := 0.07
+## Apparition au début de la nuit, effacement avant le lever (jours du monde :
+## 0,02 jour, soit 24 s réelles).
+const AURORA_FADE := 0.02
+## Aspect (client/aurora.gdshader) : couleur du bas (vert-turquoise) et du
+## haut (or), intensité, ondulation (vitesse, amplitude en radians), rais
+## verticaux (nombre sur la largeur d'une voile, vitesse).
+const AURORA_LOW_COLOR := Color("4ff0bf")
+const AURORA_HIGH_COLOR := Color("ffcf66")
+const AURORA_INTENSITY := 0.6
+const AURORA_WAVE_SPEED := 0.35
+const AURORA_WAVE_AMOUNT := 0.025
+const AURORA_RAYS := 70.0
+const AURORA_RAY_SPEED := 0.6
+## « Revoir l'aurore » (carnet) : AURORA_REPLAY_SECONDS s chez soi, ciel
+## assombri, quelle que soit l'heure (apparition et effacement en
+## AURORA_REPLAY_FADE s). Aucune règle : l'heure des autres ne change pas.
+const AURORA_REPLAY_SECONDS := 30.0
+const AURORA_REPLAY_FADE := 3.0
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

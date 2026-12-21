@@ -15,6 +15,16 @@ signal local_player_spawned(player: Player)
 ## Une pierre de chemin reçue du serveur (receive_waystone) : sa clé et
 ## l'événement ("found", "revealed", "lit"), pour les tests.
 signal waystone_received(key: String, event: String)
+## La Pierre-Mère reçue du serveur (receive_mother : "lit"), pour les tests.
+signal mother_received(event: String)
+
+## La Pierre-Mère s'embrase (carte de texte chez tous les présents) ; un
+## absent ce soir-là l'apprend à son retour (étape « La Pierre-Mère » reçue
+## avec l'épilogue « absent ») ; « Revoir l'aurore » choisi dans le carnet.
+const MOTHER_LIT_TITLE := "La Pierre-Mère s'embrase."
+const MOTHER_LIT_TEXT := "Cette nuit, le ciel s'en souviendra."
+const MOTHER_ABSENT_TEXT := "Pendant ton absence, la Pierre-Mère s'est embrasée (jour %d). Ton carnet en parle."
+const AURORA_REPLAY_NOTICE := "L'aurore passe au nord."
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
@@ -46,6 +56,8 @@ var _leaving := false
 var surface_props: SurfaceProps
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
+## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
+var aurora: Aurora
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
@@ -72,7 +84,8 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
-	sky.dawn.connect(hud.show_dawn_card)
+	sky.dawn.connect(_on_dawn)
+	hud.aurora_requested.connect(_on_aurora_requested)
 	# Réglage de qualité (--qualite=…) : ombres du soleil, SSAO (les deux styles).
 	VisualSettings.apply_rendering($Sun)
 	if VisualSettings.midpoly():
@@ -82,6 +95,10 @@ func _ready() -> void:
 	waystone_beams.sky = sky
 	add_child(waystone_beams)
 	block_lights.beams = waystone_beams
+	aurora = Aurora.new()
+	aurora.name = "Aurora"
+	aurora.sky = sky
+	add_child(aurora)
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules)
 		if err != OK:
@@ -356,6 +373,12 @@ func receive_journal_entry(category: String, key: String, entry: Dictionary) -> 
 		hud.journal_updated()
 		if category == Journal.FRAGMENTS:
 			hud.show_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
+		elif category == Journal.ETAPES and key == Journal.MOTHER_LIT and entry.get(Journal.ENTRY_ABSENT) == true:
+			# Absent ce soir-là : il l'apprend à son retour, une fois (le
+			# serveur ne la note qu'une fois ; jamais tirée de world_info).
+			var lit_day: Variant = entry.get(Journal.ENTRY_LIT_DAY)
+			hud.queue_text_card(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY),
+				MOTHER_ABSENT_TEXT % (int(lit_day) if lit_day is int or lit_day is float else Journal.entry_day(entry)))
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).
@@ -406,6 +429,27 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 	if local_player != null:
 		hud.journal_updated() # onglet Pierres ouvert : la pierre change d'état
 	waystone_received.emit(key, event)
+
+
+## La Pierre-Mère a changé (protocole 19) : "lit", elle s'embrase (une fois
+## par monde). Sa copie est remplacée sur place ; son cœur s'allume (spirale
+## et lumière, puis le rayon doré) ; chez chaque présent, une carte de texte
+## (après celle qui est affichée : le fragment de la cinquième pierre). Le
+## bloc embrasé arrive à part (receive_block_change). L'aurore suit l'heure
+## de l'embrasement (Aurora, client seul).
+@rpc("authority", "call_local", "reliable")
+func receive_mother(state: Dictionary, event: String) -> void:
+	var was_lit := waystones.mother != null and waystones.mother.lit
+	if not waystones.apply_network_mother(state):
+		return
+	if event == "lit" and not was_lit and waystones.mother.lit:
+		if waystones.mother.placed:
+			waystone_beams.ignite(waystones.mother.heart())
+		if local_player != null:
+			hud.queue_text_card(MOTHER_LIT_TITLE, MOTHER_LIT_TEXT)
+	if local_player != null:
+		hud.journal_updated()
+	mother_received.emit(event)
 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
@@ -492,6 +536,18 @@ func _setup_midpoly() -> void:
 		add_child(surface_props)
 
 
+## Le soleil se lève (SkyController) : la carte de l'aube, et au lever qui
+## suit l'aurore, « La Pierre-Mère brûle. ».
+func _on_dawn(day: int) -> void:
+	hud.show_dawn_card(day, Aurora.dawn_text(waystones.mother, day))
+
+
+## « Revoir l'aurore » (carnet) : chez soi seulement, aucune règle.
+func _on_aurora_requested() -> void:
+	aurora.replay()
+	hud.notify(AURORA_REPLAY_NOTICE)
+
+
 # --- Joueur local -----------------------------------------------------------------
 
 func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
@@ -517,6 +573,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.waystones = waystones
 	block_lights.player = local_player
 	waystone_beams.waystones = waystones
+	aurora.waystones = waystones
 	if surface_props != null:
 		surface_props.player = local_player
 	var edge_samples := VisualSettings.edge_samples()

@@ -42,6 +42,8 @@ extends SceneTree
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
+## Rallume les autres pierres pour la Pierre-Mère (pas dans la partie).
+const TIERS_NICK := "Tiers"
 ## Où l'hôte va se placer (en vol) une fois le client arrivé, par rapport au
 ## point d'apparition.
 const HOST_MOVE := Vector3(3, 5, 2)
@@ -136,6 +138,22 @@ static func unknown_spot(shape: WorldShape) -> Vector3i:
 
 ## La pierre que rallume le client : endormie, d'offrande connue, la plus
 ## proche du point d'apparition (mêmes données chez l'hôte et le client).
+## Constante de scenes/game.gd (pas de class_name).
+func _game_const(name: String) -> Variant:
+	return (_game.get_script() as Script).get_script_constant_map()[name]
+
+
+## Carte de texte `title` affichée, ou en attente.
+func _card_seen(title: String) -> bool:
+	var hud: Hud = _game.hud
+	if hud.text_card().size() == 2 and hud.text_card()[0] == title:
+		return true
+	for c in hud.queued_text_cards():
+		if c[0] == title:
+			return true
+	return false
+
+
 static func offering_stone(ws: Waystones, shape: WorldShape) -> Waystones.Stone:
 	var spawn := shape.find_spawn_point()
 	var best: Waystones.Stone = null
@@ -336,6 +354,28 @@ func _run_host() -> void:
 	var stone := offering_stone(keeper.state, world.shape)
 	if stone == null:
 		return _fail("aucune pierre endormie à rallumer")
+	# La Pierre-Mère (étape 7) : un tiers (pas dans la partie) rallume une
+	# pierre de chaque autre biome terrestre ; celle du client sera la
+	# cinquième et l'embrasera devant les deux.
+	var mother_events: Array[String] = []
+	_game.mother_received.connect(func(event: String) -> void: mother_events.append(event))
+	var tiers := ServerPlayer.new(99, TIERS_NICK, "")
+	var ws_keys := keeper.state.stones.keys()
+	ws_keys.sort()
+	var by_tiers := 0
+	for b in Waystones.land_biome_keys():
+		if b == stone.biome:
+			continue
+		for key: String in ws_keys:
+			var s: Waystones.Stone = keeper.state.stones[key]
+			if s.biome == b and s != stone and keeper._top_dormant(s):
+				keeper.relight(key, tiers)
+				by_tiers += 1
+				break
+	if by_tiers != Waystones.land_biome_keys().size() - 1 or keeper.state.mother.lit or not keeper.state.mother.placed:
+		return _fail("préparation de la Pierre-Mère : %d pierre(s) rallumée(s) par « %s », Mère %s"
+			% [by_tiers, TIERS_NICK, "embrasée" if keeper.state.mother.lit else "endormie"])
+	_log("« %s » a rallumé %d pierre(s) d'autres biomes ; la Mère attend la cinquième" % [TIERS_NICK, by_tiers])
 	var stone_events: Array = []
 	_game.waystone_received.connect(func(k: String, event: String) -> void: stone_events.append([k, event]))
 	var cards_before: int = _game.hud.text_cards_shown
@@ -368,7 +408,8 @@ func _run_host() -> void:
 		return _fail("le témoin n'a pas le fragment ou la pierre dans son carnet (%s)" % [_game.journal.to_network()["entries"]])
 	if _game.journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE):
 		return _fail("le témoin a reçu « Rallumer une pierre » (le geste est au donneur)")
-	if _game.hud.text_cards_shown != cards_before + 1:
+	# (+ 2 : la carte de l'embrasement, après celle du fragment.)
+	if _game.hud.text_cards_shown < cards_before + 1 or _game.hud.text_cards_shown > cards_before + 2:
 		return _fail("le fragment ne s'est pas affiché en carte chez le témoin")
 	if not await _wait_notification("%s a rallumé la pierre de chemin" % CLIENT_NICK, notice_mark):
 		return _fail("l'hôte n'a pas été prévenu du rallumage")
@@ -376,6 +417,21 @@ func _run_host() -> void:
 		return _fail("l'hôte n'a pas vu le geste de l'offrande")
 	_log("témoin : fragment « %s » dans le carnet de l'hôte, carte affichée, geste vu"
 		% CarnetContent.name_of(Journal.FRAGMENTS, seen.fragment))
+	# La cinquième contrée : la Pierre-Mère s'embrase, chez l'hôte aussi.
+	t0 = Time.get_ticks_msec()
+	while not mother_events.has("lit") and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var hm: Waystones.Mother = _game.waystones.mother
+	if not mother_events.has("lit") or not hm.lit or not keeper.state.mother.lit:
+		return _fail("l'hôte n'a pas vu la Pierre-Mère s'embraser (%s)" % [mother_events])
+	if world.get_block(hm.heart()) != Blocks.MOTHER_LIT:
+		return _fail("le cœur de la Pierre-Mère n'est pas embrasé chez l'hôte")
+	if hm.participants != [TIERS_NICK, CLIENT_NICK] or hm.lit_time != keeper.state.mother.lit_time:
+		return _fail("Pierre-Mère mal reçue par l'hôte (%s)" % [hm.participants])
+	var host_step: Dictionary = _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
+	if host_step.get(Journal.ENTRY_ABSENT) != false or not _card_seen(_game_const("MOTHER_LIT_TITLE")):
+		return _fail("l'hôte n'a pas l'étape « La Pierre-Mère » ou sa carte (%s)" % [host_step])
+	_log("la Pierre-Mère s'embrase chez l'hôte : cœur, carte, étape (avec %s)" % ", ".join(hm.participants))
 	# Le client part puis revient.
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -703,6 +759,20 @@ func _run_client() -> void:
 		return _fail("le haut de la pierre n'est pas allumé chez le client")
 	_log("pierre %s rallumée : offrande retirée, fragment « %s » lu" % [stone.key,
 		CarnetContent.name_of(Journal.FRAGMENTS, lit_stone.fragment)])
+	# C'était la cinquième contrée : la Pierre-Mère s'embrase (receive_mother),
+	# son cœur aussi (receive_block_change) ; la carte et l'étape.
+	t0 = Time.get_ticks_msec()
+	while not (ws.mother.lit and world.get_block(heart) == Blocks.MOTHER_LIT and _game.journal.has(Journal.ETAPES, Journal.MOTHER_LIT)) \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not ws.mother.lit or world.get_block(heart) != Blocks.MOTHER_LIT:
+		return _fail("la Pierre-Mère ne s'est pas embrasée chez le client")
+	var step: Dictionary = _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT)
+	if step.get(Journal.ENTRY_ABSENT) != false or not (step.get(Journal.ENTRY_PARTICIPANTS) as Array).has(CLIENT_NICK):
+		return _fail("étape « La Pierre-Mère » mal reçue : %s" % [step])
+	if not _card_seen(_game_const("MOTHER_LIT_TITLE")) or ws.mother.lit_time <= 0.0:
+		return _fail("pas de carte de l'embrasement chez le client")
+	_log("la Pierre-Mère s'embrase chez le client : cœur, carte, épilogue (« %s »)" % JournalPanel.epilogue_of(_game.journal))
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
 	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
 	# des zones protégées des pierres (sinon le serveur refuse le totem).
@@ -789,6 +859,16 @@ func _run_client() -> void:
 			or not _game.journal.has(Journal.MATIERES, drop_key):
 		return _fail("carnet perdu à la reconnexion (%s)" % [_game.journal.to_network()])
 	_log("carnet retrouvé après reconnexion")
+	# La Pierre-Mère embrasée, avec son heure ; présent ce soir-là : pas de
+	# « Pendant ton absence… ».
+	var back_ws: Waystones = _game.waystones
+	if back_ws.mother == null or not back_ws.mother.lit or back_ws.mother.lit_time <= 0.0 \
+			or _game.world.get_block(back_ws.mother.heart()) != Blocks.MOTHER_LIT:
+		return _fail("Pierre-Mère pas embrasée à la reconnexion")
+	if _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT).get(Journal.ENTRY_ABSENT) != false \
+			or _card_seen(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY)):
+		return _fail("présent à l'embrasement : rien ne devrait lui être annoncé au retour")
+	_log("reconnexion : la Pierre-Mère embrasée, pas d'annonce d'absence")
 	# La barre revient du serveur, rendue valide, puis complétée par le bloc
 	# ramassé s'il n'y est pas.
 	var expected_bar := Hotbar.new()
