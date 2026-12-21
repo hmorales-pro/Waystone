@@ -355,7 +355,15 @@ func _add_remote_player(peer_id: int, nickname: String, state: Array) -> void:
 	rp.setup(peer_id, nickname, world, rafts)
 	players.add_child(rp)
 	rp.set_state(state)
+	if local_player != null:
+		rp.set_label_shown(local_player.camera_rig.names_shown)
 	remote_players[peer_id] = rp
+
+
+## Mode photo, N : pseudos des autres joueurs affichés ou masqués.
+func _on_names_shown_changed(shown: bool) -> void:
+	for id: int in remote_players:
+		(remote_players[id] as RemotePlayer).set_label_shown(shown)
 
 
 ## Un bloc a changé (action validée d'un joueur, ou correction d'une prédiction).
@@ -436,6 +444,7 @@ func _spawn_local_player(at: Vector3) -> void:
 	hud.home_base_getter = func() -> int: return home_base
 	hud.map_view.remote_players = remote_players
 	hud.map_view.home_base_getter = hud.home_base_getter
+	local_player.camera_rig.names_shown_changed.connect(_on_names_shown_changed)
 	local_player_spawned.emit(local_player)
 
 

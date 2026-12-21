@@ -5,7 +5,7 @@ extends CanvasLayer
 ## fabrication (Tab), annonce des nouvelles recettes possibles, compteur de
 ## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause),
 ## pistes des premières minutes, notifications du carnet de route et le
-## carnet lui-même (J) (jalon 8).
+## carnet lui-même (J) (jalon 8). Masquée tout entière en mode photo (P).
 
 signal quit_requested
 
@@ -101,6 +101,8 @@ var carnet_notices_shown := true
 var _carnet_label: Label
 var _carnet_names := PackedStringArray()
 var _carnet_last_ms := 0
+## Bouton « Bras visibles » du menu pause (réglage de CameraRig).
+var _arms_button: Button
 
 
 func _ready() -> void:
@@ -200,6 +202,21 @@ func _ready() -> void:
 	journal_button.pressed.connect(func() -> void:
 		close_pause()
 		open_journal())
+	var photo_button := Button.new()
+	photo_button.name = "PhotoButton"
+	photo_button.text = "Mode photo (%s)" % KeyLabels.of("photo_mode")
+	%QuitButton.get_parent().add_child(photo_button)
+	%QuitButton.get_parent().move_child(photo_button, home_button.get_index())
+	photo_button.pressed.connect(func() -> void:
+		close_pause()
+		player.camera_rig.enter_photo())
+	_arms_button = Button.new()
+	_arms_button.name = "ArmsButton"
+	pause_box.add_child(_arms_button)
+	pause_box.move_child(_arms_button, _pistes_button.get_index() + 1)
+	_arms_button.pressed.connect(func() -> void:
+		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
+		_refresh_arms_button())
 
 
 ## Affiche un message quelques secondes, puis il s'efface. Revient le
@@ -482,12 +499,17 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	player.notice_requested.connect(notify)
+	player.camera_rig.mode_changed.connect(_on_camera_mode_changed)
+	player.camera_rig.photo_mode_left.connect(_on_photo_mode_left)
+	_refresh_arms_button()
 	map_view.player = player
 	if world != null and world.shape != null:
 		map_view.start_building(world.shape)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if player != null and player.is_photo_mode():
+		return # mode photo : aucun panneau (CameraRig garde les touches)
 	if event.is_action_pressed("toggle_debug"):
 		debug_label.visible = not debug_label.visible
 	elif event.is_action_pressed("toggle_map") and player != null and not base_panel.visible \
@@ -611,7 +633,31 @@ func _on_panel_closed() -> void:
 
 func open_pause() -> void:
 	pause_panel.visible = true
+	_refresh_arms_button()
 	player.set_mouse_captured(false)
+
+
+func _refresh_arms_button() -> void:
+	if player != null:
+		_arms_button.text = "Bras visibles : %s" % ("oui" if player.camera_rig.arms_shown else "non")
+
+
+func get_arms_button_text() -> String:
+	return _arms_button.text
+
+
+## Mode photo : toute l'interface disparaît (réticule compris), et revient
+## au retour.
+func _on_camera_mode_changed(mode: CameraRig.Mode) -> void:
+	visible = mode != CameraRig.Mode.PHOTO
+
+
+## Retour du mode photo : « Photo enregistrée. » s'il y en a eu.
+func _on_photo_mode_left(photos: int) -> void:
+	if photos == 1:
+		notify("Photo enregistrée.")
+	elif photos > 1:
+		notify("%d photos enregistrées." % photos)
 
 
 func close_pause() -> void:

@@ -208,6 +208,15 @@ func play_gesture(gesture: int) -> void:
 	avatar.play_gesture(gesture)
 
 
+## Pseudo affiché ou masqué (mode photo, N).
+func set_label_shown(shown: bool) -> void:
+	_label.visible = shown
+
+
+func is_label_shown() -> bool:
+	return _label.visible
+
+
 func get_label_text() -> String:
 	return _label.text if _label != null else ""
 

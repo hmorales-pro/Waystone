@@ -83,6 +83,21 @@ func set_pistes_shown(shown: bool) -> Error:
 	return _save_profile(cfg)
 
 
+## Valeur `key` de la section [options] du profil local (`default` si elle
+## n'y est pas) : préférences d'affichage seulement (vue, bras…).
+func get_option(key: String, default: Variant) -> Variant:
+	var cfg := ConfigFile.new()
+	cfg.load(_profile_path(PROFILE_FILE))
+	return cfg.get_value("options", key, default)
+
+
+func set_option(key: String, value: Variant) -> Error:
+	var cfg := ConfigFile.new()
+	cfg.load(_profile_path(PROFILE_FILE))
+	cfg.set_value("options", key, value)
+	return _save_profile(cfg)
+
+
 ## Écrit le profil d'un coup : dans un « .tmp », puis renommé par-dessus
 ## l'ancien (un arrêt brutal ne laisse jamais un profil coupé).
 func _save_profile(cfg: ConfigFile) -> Error:

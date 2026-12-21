@@ -1,6 +1,7 @@
 class_name Player
 extends CharacterBody3D
-## Joueur local, vue à la première personne.
+## Joueur local. Vue à la première personne par défaut ; V : troisième
+## personne (automatique à la barre), P : mode photo (CameraRig).
 ## Contrôles : ZQSD/WASD (touches physiques), espace = sauter / nager vers le
 ## haut, Maj = courir, F = vol libre (espace/Ctrl pour monter/descendre ;
 ## seulement si les règles du monde le permettent), Échap = pause.
@@ -34,9 +35,19 @@ signal base_panel_requested(base_id: int)
 @onready var interaction: BlockInteraction = $Head/Camera3D/BlockInteraction
 
 ## Son propre Passeur : invisible en vue subjective, il ne projette que son
-## ombre (on se voit à l'ombre du soir). Animé comme les autres, d'après le
-## mouvement du joueur ; ses gestes partent dès la demande au serveur.
+## ombre (on se voit à l'ombre du soir) ; visible en troisième personne et en
+## photo (CameraRig). Animé comme les autres, d'après le mouvement du joueur ;
+## ses gestes partent dès la demande au serveur.
 var avatar: Passeur
+## Caméras : la caméra de tête (camera) reste l'œil ; CameraRig a la sienne
+## pour la troisième personne et le mode photo.
+var camera_rig: CameraRig
+## Bras droit en vue subjective (enfant de la caméra de tête).
+var arms: FirstPersonArms
+## Un bloc au-dessus de l'œil (toit, voûte, feuillage) : relevé de temps en
+## temps pour assombrir les bras, qui ne reçoivent pas d'ombre.
+var _covered := false
+var _cover_timer := 0.0
 var flying := false
 ## Règles du monde reçues du serveur (set_rules) : Balade tant qu'on ne les
 ## connaît pas. Le serveur fait foi (il bride aussi la vitesse sans vol libre).
@@ -72,14 +83,32 @@ func _ready() -> void:
 	avatar.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	add_child(avatar)
 	interaction.action_sent.connect(avatar.play_gesture)
+	arms = FirstPersonArms.new()
+	arms.setup(avatar.appearance)
+	camera.add_child(arms)
+	interaction.action_sent.connect(arms.play_gesture)
+	interaction.selection_changed.connect(func(_slot: int) -> void: arms.start_switch())
+	camera_rig = CameraRig.new()
+	camera_rig.name = "CameraRig"
+	camera_rig.player = self
+	add_child(camera_rig)
+	camera_rig.load_preferences()
 	set_mouse_captured(true)
 
 
-## Anime son Passeur (ombre seule) d'après son propre mouvement.
+## Vrai en mode photo : le Passeur ne bouge plus, les touches du jeu sont
+## gardées par CameraRig.
+func is_photo_mode() -> bool:
+	return camera_rig != null and camera_rig.mode == CameraRig.Mode.PHOTO
+
+
+## Anime son Passeur et ses bras d'après son propre mouvement ; à la barre,
+## la troisième personne est forcée.
 func _process(delta: float) -> void:
 	if avatar == null or delta <= 0.0:
 		return
 	var at_helm := driving_raft != null and is_instance_valid(driving_raft)
+	camera_rig.set_reason(CameraRig.REASON_HELM, at_helm)
 	var raft_yaw := 0.0
 	if at_helm:
 		raft_yaw = driving_raft.global_rotation.y
@@ -102,9 +131,36 @@ func _process(delta: float) -> void:
 		"helm_yaw": raft_yaw,
 		"turn": _helm_turn,
 	})
+	if arms.is_visible_in_tree():
+		_cover_timer -= delta
+		if _cover_timer <= 0.0:
+			_cover_timer = WS.FP_ARMS_COVER_INTERVAL
+			_covered = is_covered()
+		arms.set_held(interaction.held_block())
+		arms.update_motion(delta, {
+			"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
+			"on_ground": waiting_for_terrain or is_on_floor(),
+			"in_water": in_water,
+			"flying": flying,
+			"covered": _covered,
+		})
+
+
+## Vrai si un bloc plein est au-dessus de l'œil (au plus
+## WS.FP_ARMS_COVER_HEIGHT blocs) : toit, voûte, feuillage.
+func is_covered() -> bool:
+	if world == null or not world.is_ready_for_play():
+		return false
+	var eye := Vector3i(head.global_position.floor())
+	for dy in range(1, WS.FP_ARMS_COVER_HEIGHT + 1):
+		if Blocks.is_solid(world.get_block(eye + Vector3i(0, dy, 0))):
+			return true
+	return false
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_photo_mode():
+		return
 	if event is InputEventMouseMotion and is_mouse_captured():
 		rotate_y(-event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
 		head.rotate_x(-event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY)
@@ -305,7 +361,9 @@ func _physics_process(delta: float) -> void:
 				landed_first_time.emit()
 		return
 
-	var captured := is_mouse_captured() or DisplayServer.get_name() == "headless"
+	# En mode photo, le Passeur ne bouge plus (il retombe s'il était en
+	# l'air) mais sa position part toujours au serveur.
+	var captured := (is_mouse_captured() or DisplayServer.get_name() == "headless") and not is_photo_mode()
 	if driving_raft != null:
 		_drive(captured, delta)
 		_report_position(delta)

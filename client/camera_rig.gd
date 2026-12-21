@@ -1,0 +1,522 @@
+class_name CameraRig
+extends Node3D
+## Caméras du joueur local (jalon 8). Client seul : aucune règle de jeu,
+## aucun RPC, aucune sauvegarde de monde.
+##
+## - Première personne (par défaut) : la caméra de tête du joueur, l'« œil ».
+## - Troisième personne (V ; automatique à la barre) : la caméra de ce nœud,
+##   au-dessus de l'épaule, qui recule jusqu'au premier bloc (rayon voxel).
+## - Mode photo (P) : la même caméra, libre autour du joueur, interface
+##   masquée ; clic ou Entrée enregistrent l'image (WS.PHOTO_DIR).
+##
+## La caméra de tête reste toujours l'œil : la visée (BlockInteraction.aim_ray),
+## la portée et l'appel du radeau partent de là, quelle que soit la vue.
+##
+## Le mode choisi avec V est gardé dans le profil local ([options] vue).
+## Des « raisons » forcent la troisième personne (REASON_HELM à la barre,
+## REASON_EMOTE pendant une émote) ; V reste permis (il bascule la vue tant
+## qu'elles durent) et, quand la dernière cesse, on retrouve le mode choisi.
+
+signal mode_changed(mode: Mode)
+## Mode photo quitté : nombre de photos enregistrées pendant ce mode.
+signal photo_mode_left(photos: int)
+## N en mode photo : pseudos des autres joueurs affichés ou masqués.
+signal names_shown_changed(shown: bool)
+
+enum Mode { FIRST, THIRD, PHOTO }
+
+## Raisons de forcer la troisième personne.
+const REASON_HELM := "helm"
+const REASON_EMOTE := "emote"
+## Valeurs de [options] vue dans le profil.
+const VIEW_FIRST := "premiere"
+const VIEW_THIRD := "troisieme"
+## Marge (radians) avant la verticale de la caméra du mode photo, la même que
+## celle du regard du joueur (player.gd).
+const PHOTO_PITCH_MARGIN := 0.01
+
+var player: Player
+## Caméra de la troisième personne et du mode photo.
+var camera: Camera3D
+var mode: Mode = Mode.FIRST
+## Vue choisie avec V (FIRST ou THIRD).
+var preferred: Mode = Mode.FIRST
+## Bras en vue subjective affichés (réglage du menu pause, [options] bras).
+var arms_shown := true
+## Pseudos des autres joueurs affichés (N, en mode photo seulement).
+var names_shown := true
+## Photos enregistrées pendant le mode photo en cours, et la dernière.
+var photos_taken := 0
+var last_photo_path := ""
+## Recul de la caméra (blocs) tel qu'utilisé à cette image.
+var distance := 0.0
+
+var _reasons := {}
+## V appuyé pendant une troisième personne forcée : première personne
+## jusqu'à la fin des raisons.
+var _override := false
+var _photo := false
+var _pivot := Vector3.INF
+var _photo_yaw := 0.0
+var _photo_pitch := 0.0
+var _capturing := false
+var _flash_layer: CanvasLayer
+var _flash: ColorRect
+var _flash_tween: Tween
+
+
+## Préférences du profil local : vue choisie et bras (une fois dans l'arbre).
+func load_preferences() -> void:
+	var session := _session()
+	if session != null:
+		preferred = Mode.THIRD if str(session.get_option("vue", VIEW_FIRST)) == VIEW_THIRD else Mode.FIRST
+		arms_shown = session.get_option("bras", true) != false
+	_apply_mode()
+
+
+func _ready() -> void:
+	top_level = true
+	camera = Camera3D.new()
+	camera.name = "CameraRig"
+	camera.top_level = true
+	add_child(camera)
+	_flash_layer = CanvasLayer.new()
+	_flash_layer.name = "PhotoFlash"
+	_flash_layer.layer = 100
+	add_child(_flash_layer)
+	_flash = ColorRect.new()
+	_flash.color = Color.WHITE
+	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.visible = false
+	_flash_layer.add_child(_flash)
+	_sync_lens()
+	_apply_mode()
+
+
+## L'autoload Session (profil local) ; null hors du jeu.
+func _session() -> Node:
+	return get_node_or_null("/root/Session") if is_inside_tree() else null
+
+
+# --- Modes -----------------------------------------------------------------------
+
+## Mode qui s'applique : photo, sinon troisième personne forcée (sauf V), sinon
+## le mode choisi.
+func effective_mode() -> Mode:
+	if _photo:
+		return Mode.PHOTO
+	if not _reasons.is_empty():
+		return Mode.FIRST if _override else Mode.THIRD
+	return preferred
+
+
+## V : bascule entre première et troisième personne. Pendant une troisième
+## personne forcée (barre), la bascule ne dure que le temps de la raison ;
+## sinon c'est le mode choisi, retenu dans le profil si `remember`.
+func toggle_view(remember := true) -> void:
+	if _photo:
+		return
+	if not _reasons.is_empty():
+		_override = not _override
+	else:
+		set_preferred(Mode.FIRST if preferred == Mode.THIRD else Mode.THIRD, remember)
+		return
+	_apply_mode()
+
+
+## Choisit la vue (FIRST ou THIRD) ; `remember` : retenue dans le profil.
+func set_preferred(view: Mode, remember := false) -> void:
+	preferred = Mode.THIRD if view == Mode.THIRD else Mode.FIRST
+	var session := _session()
+	if remember and session != null:
+		session.set_option("vue", VIEW_THIRD if preferred == Mode.THIRD else VIEW_FIRST)
+	_apply_mode()
+
+
+## Une raison de forcer la troisième personne commence (`on`) ou cesse.
+func set_reason(reason: String, on: bool) -> void:
+	if on == _reasons.has(reason):
+		return
+	if on:
+		_reasons[reason] = true
+	else:
+		_reasons.erase(reason)
+		if _reasons.is_empty():
+			_override = false
+	_apply_mode()
+
+
+func has_reason(reason: String) -> bool:
+	return _reasons.has(reason)
+
+
+## Bras en vue subjective (bouton du menu pause) ; `remember` : retenu dans
+## le profil ([options] bras).
+func set_arms_shown(shown: bool, remember := false) -> void:
+	arms_shown = shown
+	var session := _session()
+	if remember and session != null:
+		session.set_option("bras", shown)
+
+
+func is_photo() -> bool:
+	return mode == Mode.PHOTO
+
+
+func _apply_mode() -> void:
+	var m := effective_mode()
+	if camera == null:
+		mode = m
+		return
+	var changed := m != mode
+	mode = m
+	if mode == Mode.FIRST:
+		if player != null and player.camera != null:
+			player.camera.make_current()
+	else:
+		camera.make_current()
+	if changed:
+		_pivot = Vector3.INF
+		mode_changed.emit(mode)
+	_update_avatar()
+
+
+## Focale et plans de la caméra de tête (hors focale du mode photo).
+func _sync_lens() -> void:
+	if player == null or player.camera == null:
+		return
+	camera.fov = player.camera.fov
+	camera.near = player.camera.near
+	camera.far = player.camera.far
+
+
+# --- Image par image --------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if player == null or camera == null:
+		return
+	if mode == Mode.THIRD:
+		_follow(delta)
+	elif mode == Mode.PHOTO:
+		_fly(delta)
+	_update_avatar()
+
+
+## Le Passeur local : ombre seule en première personne, visible avec son
+## ombre sinon ; tête cachée si la caméra en est trop près. Les bras en vue
+## subjective : seulement en première personne, hors chargement, si réglés.
+func _update_avatar() -> void:
+	if player == null:
+		return
+	var first := mode == Mode.FIRST
+	if player.avatar != null:
+		player.avatar.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if first
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		var too_close := not first and camera.global_position.distance_to(player.head.global_position) \
+			< WS.THIRD_PERSON_MIN_DISTANCE
+		player.avatar.set_head_shown(not too_close)
+	if player.arms != null:
+		player.arms.visible = first and arms_shown and not player.waiting_for_terrain
+
+
+## Troisième personne : pivot lissé (épaule, ou au-dessus du barreur),
+## recul jusqu'au premier bloc derrière lui, garde au-dessus de l'eau.
+func _follow(delta: float) -> void:
+	var eye := player.head.global_position
+	var look := player.camera.global_basis.orthonormalized()
+	var helm := player.driving_raft != null and is_instance_valid(player.driving_raft)
+	var wanted := WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE
+	var offset := Vector3(0.0, WS.THIRD_PERSON_HELM_HEIGHT, 0.0) if helm \
+		else Basis(Vector3.UP, player.rotation.y) * WS.THIRD_PERSON_SHOULDER
+	var first_frame := not _pivot.is_finite()
+	_pivot = smooth_pivot(_pivot, eye + offset, delta)
+	# Le pivot ne passe pas dans un mur (épaule contre une paroi).
+	var to_pivot := _pivot - eye
+	var reach := _ray_distance(eye, to_pivot.normalized(), to_pivot.length() + WS.THIRD_PERSON_MARGIN)
+	var pivot := eye + to_pivot.normalized() * clampf(reach - WS.THIRD_PERSON_MARGIN, 0.0, to_pivot.length()) \
+		if to_pivot.length() > 0.001 else eye
+	var hit := _ray_distance(pivot, look.z, wanted + WS.THIRD_PERSON_MARGIN)
+	var allowed := allowed_distance(wanted, hit)
+	distance = allowed if first_frame else follow_distance(distance, allowed, delta)
+	var water_min := -INF if eye.y < WS.SEA_LEVEL else WS.SEA_LEVEL + WS.THIRD_PERSON_WATER_CLEARANCE
+	var pos := third_person_position(pivot, look, hit, water_min, distance)
+	if water_min > -INF and _solid_at(pos):
+		pos = third_person_position(pivot, look, hit, -INF, distance) # relevée dans un bloc : non
+	camera.global_transform = Transform3D(look, pos)
+
+
+## Recul permis (blocs) : `wanted`, ou moins si un bloc est touché à
+## `hit_distance` derrière le pivot (moins la marge) ; jamais négatif.
+static func allowed_distance(wanted: float, hit_distance: float) -> float:
+	return clampf(hit_distance - WS.THIRD_PERSON_MARGIN, 0.0, wanted)
+
+
+## Recul suivi d'une image à l'autre : on se rapproche tout de suite, on
+## repart en douceur (WS.THIRD_PERSON_RETURN_SPEED).
+static func follow_distance(current: float, allowed: float, delta: float) -> float:
+	if allowed <= current:
+		return allowed
+	return move_toward(current, allowed, WS.THIRD_PERSON_RETURN_SPEED * delta)
+
+
+## Position de la caméra en troisième personne : derrière `pivot` dans l'axe
+## du regard (`look_basis`, la caméra regarde vers -Z), à `distance` blocs ou
+## moins si un bloc est touché à `hit_distance` (INF : rien), et au moins à
+## `water_y_min` de hauteur (-INF : pas de garde).
+static func third_person_position(pivot: Vector3, look_basis: Basis, hit_distance: float, water_y_min: float,
+		distance_wanted: float = WS.THIRD_PERSON_DISTANCE) -> Vector3:
+	var d := allowed_distance(distance_wanted, hit_distance)
+	var p := pivot + look_basis.z.normalized() * d
+	p.y = maxf(p.y, water_y_min)
+	return p
+
+
+## Pivot lissé vers `target` (WS.THIRD_PERSON_FOLLOW_SMOOTHING), jamais plus
+## de WS.THIRD_PERSON_FOLLOW_MAX_LAG en retard ; `current` non fini : `target`.
+static func smooth_pivot(current: Vector3, target: Vector3, delta: float) -> Vector3:
+	if not current.is_finite():
+		return target
+	var p := current.lerp(target, 1.0 - exp(-WS.THIRD_PERSON_FOLLOW_SMOOTHING * maxf(delta, 0.0)))
+	var lag := p - target
+	if lag.length() > WS.THIRD_PERSON_FOLLOW_MAX_LAG:
+		p = target + lag.normalized() * WS.THIRD_PERSON_FOLLOW_MAX_LAG
+	return p
+
+
+## Distance du premier bloc touché depuis `from` dans la direction `dir`
+## (rayon voxel, comme la visée : les radeaux sont ignorés), INF sinon.
+func _ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
+	var world := player.world
+	if world == null or not world.is_ready_for_play() or dir.length_squared() < 0.000001:
+		return INF
+	var hit := world.get_voxel_tool().raycast(from, dir.normalized(), length)
+	return hit.distance if hit != null else INF
+
+
+func _solid_at(p: Vector3) -> bool:
+	var world := player.world
+	return world != null and world.is_ready_for_play() and Blocks.is_solid(world.get_block(Vector3i(p.floor())))
+
+
+# --- Mode photo -------------------------------------------------------------------
+
+## P : mode photo (interface masquée, caméra libre). Part de la vue actuelle.
+func enter_photo() -> void:
+	if _photo or player == null or player.waiting_for_terrain:
+		return
+	var from := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var xf := from.global_transform if from != null else player.camera.global_transform
+	camera.global_transform = xf
+	var euler := xf.basis.orthonormalized().get_euler()
+	_photo_pitch = euler.x
+	_photo_yaw = euler.y
+	camera.fov = from.fov if from != null else player.camera.fov
+	photos_taken = 0
+	_photo = true
+	_apply_mode()
+
+
+## P ou Échap : retour au jeu (pseudos de nouveau affichés).
+func leave_photo() -> void:
+	if not _photo:
+		return
+	_photo = false
+	_sync_lens()
+	if not names_shown:
+		set_names_shown(true)
+	_apply_mode()
+	photo_mode_left.emit(photos_taken)
+
+
+func set_names_shown(shown: bool) -> void:
+	names_shown = shown
+	names_shown_changed.emit(shown)
+
+
+## Focale du mode photo : `steps` pas de WS.PHOTO_FOV_STEP, bornée.
+func zoom(steps: int) -> void:
+	camera.fov = clampf(camera.fov + steps * WS.PHOTO_FOV_STEP, WS.PHOTO_FOV_MIN, WS.PHOTO_FOV_MAX)
+
+
+## Oriente la caméra du mode photo (radians ; inclinaison bornée juste avant
+## la verticale, comme le regard du joueur).
+func look_photo(pitch: float, yaw: float) -> void:
+	_photo_pitch = clampf(pitch, -PI / 2.0 + PHOTO_PITCH_MARGIN, PI / 2.0 - PHOTO_PITCH_MARGIN)
+	_photo_yaw = yaw
+	camera.global_basis = Basis.from_euler(Vector3(_photo_pitch, _photo_yaw, 0.0))
+
+
+## Caméra libre : ZQSD dans l'axe du regard, Espace / Ctrl, dans le rayon
+## autorisé et jamais à travers le terrain.
+func _fly(delta: float) -> void:
+	var captured := _has_focus()
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
+	var vertical := Input.get_axis("descend", "jump") if captured else 0.0
+	var basis := Basis.from_euler(Vector3(_photo_pitch, _photo_yaw, 0.0))
+	var move := basis * Vector3(input.x, 0.0, input.y) + Vector3.UP * vertical
+	if move.length() > 1.0:
+		move = move.normalized()
+	move_photo_camera(camera.global_position + move * WS.PHOTO_MOVE_SPEED * delta)
+	camera.global_basis = basis
+
+
+## Déplace la caméra du mode photo vers `wanted`, autant que le permettent le
+## rayon autour de l'œil et le terrain (glisse le long d'un mur).
+func move_photo_camera(wanted: Vector3) -> void:
+	var eye := player.head.global_position
+	camera.global_position = photo_step(eye, camera.global_position, wanted, WS.PHOTO_MAX_DISTANCE, photo_clear.bind(eye))
+
+
+## Pas de la caméra libre : de `current` vers `wanted`, ramené dans le rayon
+## `max_distance` autour de `eye` ; refusé si `is_clear(position)` est faux,
+## en essayant alors chaque axe seul (on glisse le long des murs). Si même la
+## position actuelle n'est plus permise (le joueur s'est éloigné), la caméra
+## revient vers l'œil.
+static func photo_step(eye: Vector3, current: Vector3, wanted: Vector3, max_distance: float,
+		is_clear: Callable) -> Vector3:
+	var w := eye + (wanted - eye).limit_length(max_distance)
+	if is_clear.call(w):
+		return w
+	var p := eye + (current - eye).limit_length(max_distance)
+	if not is_clear.call(p):
+		return eye
+	for axis in 3:
+		var q := p
+		q[axis] = w[axis]
+		if is_clear.call(q):
+			p = q
+	return p
+
+
+## Vrai si la caméra peut être en `p` : pas dans un bloc plein (à
+## WS.PHOTO_WALL_MARGIN près) et rien entre l'œil et elle (rayon voxel).
+func photo_clear(p: Vector3, eye: Vector3) -> bool:
+	if _solid_at(p):
+		return false
+	var m := WS.PHOTO_WALL_MARGIN
+	for d: Vector3 in [Vector3(m, 0, 0), Vector3(-m, 0, 0), Vector3(0, m, 0), Vector3(0, -m, 0), Vector3(0, 0, m),
+			Vector3(0, 0, -m)]:
+		if _solid_at(p + d):
+			return false
+	var to := p - eye
+	return to.length() < 0.001 or _ray_distance(eye, to, to.length() + m) == INF
+
+
+## Clic ou Entrée : l'image (sans interface) en PNG dans WS.PHOTO_DIR, puis
+## un flash. Rend le chemin, "" si rien n'a été enregistré.
+func take_photo() -> String:
+	if not _photo or _capturing:
+		return ""
+	_capturing = true
+	var img: Image
+	if DisplayServer.get_name() == "headless":
+		# Sans affichage, rien n'est dessiné (frame_post_draw n'arrive jamais,
+		# la texture de l'écran n'existe pas) : image unie de la taille de
+		# l'écran, pour que l'enregistrement reste vérifiable par les tests.
+		var size := get_viewport().get_visible_rect().size
+		img = Image.create_empty(maxi(int(size.x), 1), maxi(int(size.y), 1), false, Image.FORMAT_RGB8)
+	else:
+		if _flash.visible:
+			_flash.visible = false
+			await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		img = get_viewport().get_texture().get_image()
+	var path := save_photo(img)
+	_capturing = false
+	if path.is_empty():
+		return ""
+	photos_taken += 1
+	last_photo_path = path
+	print("[Photo] ", ProjectSettings.globalize_path(path))
+	_flash_once()
+	return path
+
+
+func _flash_once() -> void:
+	if _flash_tween != null:
+		_flash_tween.kill()
+	_flash.visible = true
+	_flash.modulate.a = 0.6
+	_flash_tween = _flash.create_tween()
+	_flash_tween.tween_property(_flash, "modulate:a", 0.0, WS.PHOTO_FLASH_TIME)
+	_flash_tween.tween_callback(func() -> void: _flash.visible = false)
+
+
+## Enregistre `img` dans WS.PHOTO_DIR (créé au besoin) sous le nom de la date
+## `now` (Time.get_datetime_dict_from_system). Rend le chemin, "" en cas
+## d'échec (image vide, disque).
+static func save_photo(img: Image, now: Dictionary = {}) -> String:
+	if img == null or img.is_empty():
+		push_warning("Photo non enregistrée : image vide.")
+		return ""
+	var err := DirAccess.make_dir_recursive_absolute(WS.PHOTO_DIR)
+	if err != OK:
+		push_warning("Dossier des photos %s non créé : %s" % [WS.PHOTO_DIR, error_string(err)])
+		return ""
+	var path := photo_path(now if not now.is_empty() else Time.get_datetime_dict_from_system())
+	err = img.save_png(path)
+	if err != OK:
+		push_warning("Photo %s non enregistrée : %s" % [path, error_string(err)])
+		return ""
+	return path
+
+
+## Chemin d'une photo prise à la date `now` :
+## WS.PHOTO_DIR/waystone_AAAA-MM-JJ_HH-MM-SS.png (« _2 », « _3 »… si
+## plusieurs dans la même seconde).
+static func photo_path(now: Dictionary) -> String:
+	var base := "waystone_%04d-%02d-%02d_%02d-%02d-%02d" % [int(now.get("year", 0)), int(now.get("month", 0)),
+		int(now.get("day", 0)), int(now.get("hour", 0)), int(now.get("minute", 0)), int(now.get("second", 0))]
+	var path := WS.PHOTO_DIR.path_join(base + ".png")
+	var n := 2
+	while FileAccess.file_exists(path):
+		path = WS.PHOTO_DIR.path_join("%s_%d.png" % [base, n])
+		n += 1
+	return path
+
+
+# --- Touches ----------------------------------------------------------------------
+
+## Vrai si les touches vont au jeu (souris capturée ; toujours sans affichage,
+## pour les tests, comme Player._physics_process).
+func _has_focus() -> bool:
+	return player.is_mouse_captured() or DisplayServer.get_name() == "headless"
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if player == null:
+		return
+	if _photo:
+		_photo_input(event)
+		return
+	if not _has_focus() or player.waiting_for_terrain:
+		return
+	if event.is_action_pressed("toggle_view"):
+		toggle_view()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("photo_mode"):
+		enter_photo()
+		get_viewport().set_input_as_handled()
+
+
+## En mode photo, toutes les touches du jeu sont gardées ici : aucun panneau
+## ne s'ouvre, le Passeur ne bouge plus.
+func _photo_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and player.is_mouse_captured():
+		look_photo(_photo_pitch - event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY,
+			_photo_yaw - event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
+	elif event.is_action_pressed("photo_mode") or event.is_action_pressed("pause"):
+		leave_photo()
+	elif event.is_action_pressed("photo_names"):
+		set_names_shown(not names_shown)
+	elif event.is_action_pressed("break_block") or event.is_action_pressed("photo_capture"):
+		take_photo()
+	elif event.is_action_pressed("hotbar_prev"):
+		zoom(-1)
+	elif event.is_action_pressed("hotbar_next"):
+		zoom(1)
+	elif event is InputEventMouseButton and event.pressed and not player.is_mouse_captured():
+		player.set_mouse_captured(true)
+	if not event is InputEventMouseMotion:
+		get_viewport().set_input_as_handled()

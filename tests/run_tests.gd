@@ -94,6 +94,9 @@ func _run() -> void:
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
 	_test("le Passeur : rame de gouverne dans les mains, pale dans l'eau", _test_avatar_oar)
+	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
+	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
+	_test("bras en vue subjective : poses, bras qui atteint la main, triangles par carrure", _test_fp_arms_pose)
 	_test("carnet : noté une fois, inconnues gardées, plafond, réseau", _test_journal)
 	_test("carnet : contrée d'une position (îlots, large, cimes, côte)", _test_region_of)
 	_test("carnet : découvert d'abord par… (le premier seulement)", _test_discoveries)
@@ -115,6 +118,7 @@ func _run() -> void:
 	await _test_async("le Passeur : autres joueurs animés, détail, ombre du joueur local", _test_solo_avatars)
 	await _test_async("le Passeur : tenu au radeau qui avance, vitesse à 10 Hz, corps qui traîne", _test_solo_avatar_motion)
 	await _test_async("partie solo : casser en visant (raycast)", _test_solo_aim_and_break)
+	await _test_async("caméras en partie : V, mur, visée en troisième personne, bras, mode photo", _test_solo_cameras)
 	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -1345,6 +1349,195 @@ func _test_avatar_oar() -> void:
 	check(p.state == AvatarMotion.State.HELM and not p.get_pivot("hand_r").get_child(0).visible,
 		"à la barre : pas de bloc en main")
 	p.free()
+
+
+# --- Caméras, bras et mode photo (jalon 8) ----------------------------------------------
+
+## Fonctions pures de CameraRig et BlockInteraction.aim_ray.
+func _test_camera_math() -> void:
+	var pivot := Vector3(10.5, 40.3, 20.0)
+	var look := Basis() # regard vers -Z : la caméra recule vers +Z
+	var free := CameraRig.third_person_position(pivot, look, INF, -INF)
+	check(free.is_equal_approx(pivot + Vector3(0, 0, WS.THIRD_PERSON_DISTANCE)), "sans mur : recul complet (%s)" % free)
+	# Mur à 2 blocs derrière le pivot (faux résultat du rayon) : on s'arrête avant.
+	var walled := CameraRig.third_person_position(pivot, look, 2.0, -INF)
+	check(is_equal_approx(walled.z - pivot.z, 2.0 - WS.THIRD_PERSON_MARGIN), "mur à 2 blocs : la caméra s'arrête avant (%.2f)"
+		% (walled.z - pivot.z))
+	# Mur collé : jamais derrière lui, même sous la distance minimale.
+	for hit: float in [0.5, WS.THIRD_PERSON_MARGIN, 0.05, 0.0]:
+		var d := CameraRig.third_person_position(pivot, look, hit, -INF).z - pivot.z
+		check(d >= 0.0 and d <= maxf(hit - WS.THIRD_PERSON_MARGIN, 0.0) + 0.0001,
+			"mur à %.2f : la caméra reste devant (recul %.2f)" % [hit, d])
+	check(CameraRig.allowed_distance(WS.THIRD_PERSON_DISTANCE, 0.6) < WS.THIRD_PERSON_MIN_DISTANCE,
+		"mur proche : sous la distance minimale (la tête du Passeur se cachera)")
+	check(is_equal_approx(CameraRig.allowed_distance(WS.THIRD_PERSON_HELM_DISTANCE, INF), WS.THIRD_PERSON_HELM_DISTANCE),
+		"à la barre, sans mur : recul de la barre")
+	# Garde au-dessus de l'eau : regard vers le haut, la caméra descendrait sous la surface.
+	var up := Basis(Vector3.RIGHT, 0.9) # regard vers le haut : la caméra passe dessous
+	var low_pivot := Vector3(0.5, WS.SEA_LEVEL + 1.2, 0.5)
+	var dived := CameraRig.third_person_position(low_pivot, up, INF, -INF)
+	var kept := CameraRig.third_person_position(low_pivot, up, INF, WS.SEA_LEVEL + WS.THIRD_PERSON_WATER_CLEARANCE)
+	check(dived.y < WS.SEA_LEVEL and is_equal_approx(kept.y, WS.SEA_LEVEL + WS.THIRD_PERSON_WATER_CLEARANCE),
+		"au-dessus de l'eau : la caméra reste hors de l'eau (%.2f au lieu de %.2f)" % [kept.y, dived.y])
+	check(is_equal_approx(kept.x, dived.x) and is_equal_approx(kept.z, dived.z), "elle ne fait que monter")
+	# Se rapprocher tout de suite, repartir en douceur.
+	check(CameraRig.follow_distance(3.2, 1.0, 1.0 / 60.0) == 1.0, "mur : on se rapproche tout de suite")
+	var back := CameraRig.follow_distance(1.0, 3.2, 1.0 / 60.0)
+	check(back > 1.0 and back <= 1.0 + WS.THIRD_PERSON_RETURN_SPEED / 60.0 + 0.0001, "plus de mur : on repart en douceur")
+	# Pivot lissé, retard borné.
+	var target := Vector3(5, 5, 5)
+	check(CameraRig.smooth_pivot(Vector3.INF, target, 0.016) == target, "premier pas : au pivot")
+	var lag := CameraRig.smooth_pivot(Vector3.ZERO, Vector3(100, 0, 0), 0.016)
+	check(lag.distance_to(Vector3(100, 0, 0)) <= WS.THIRD_PERSON_FOLLOW_MAX_LAG + 0.0001, "retard borné (téléportation)")
+	var p := Vector3.ZERO
+	var worst := 0.0
+	for i in 120: # radeau à 10 blocs/s, images de 1/60 s
+		var t := Vector3(i * 10.0 / 60.0, 0, 0)
+		p = CameraRig.smooth_pivot(p, t, 1.0 / 60.0)
+		worst = maxf(worst, p.distance_to(t))
+	check(worst <= WS.THIRD_PERSON_FOLLOW_MAX_LAG + 0.0001 and worst > 0.0, "suit un radeau en marche, en retard borné (%.2f)" % worst)
+	check(CameraRig.smooth_pivot(target, target, 0.016) == target, "immobile : immobile")
+
+	# Visée depuis l'œil.
+	var eye := Vector3(10.5, 40.6, 20.5)
+	var r: Array = BlockInteraction.aim_ray(eye, Vector3(0, 0, -1), eye)
+	check(r[0] == eye and is_equal_approx(r[1], WS.PLAYER_REACH), "première personne : depuis l'œil, portée entière")
+	var cam := eye + Vector3(0.5, 0.3, WS.THIRD_PERSON_DISTANCE)
+	r = BlockInteraction.aim_ray(cam, Vector3(0, 0, -2), eye)
+	var origin: Vector3 = r[0]
+	check(origin.is_equal_approx(Vector3(eye.x + 0.5, eye.y + 0.3, eye.z)), "troisième personne : origine au plus près de l'œil (%s)" % origin)
+	var off := eye.distance_to(origin)
+	check(is_equal_approx(off * off + r[1] * r[1], WS.PLAYER_REACH * WS.PLAYER_REACH), "le rayon s'arrête au bord de la portée")
+	var five := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 5.0))
+	var seven := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 7.0))
+	var behind := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z + 1.5))
+	check(_ray_reaches(r, five) and BlockInteraction.within_reach(eye, five), "bloc à 5 de l'œil : visé")
+	check(not _ray_reaches(r, seven) and not BlockInteraction.within_reach(eye, seven), "bloc à 7 : hors de portée")
+	check(not _ray_reaches(r, behind) and _ray_reaches([cam, 10.0], behind), "bloc entre la caméra et le joueur : ignoré")
+	r = BlockInteraction.aim_ray(eye + Vector3(0, 0, -20), Vector3(0, 0, -1), eye)
+	check(r[1] == 0.0, "caméra loin devant l'œil : rien à viser")
+
+	# Caméra du mode photo : rayon borné, refusée dans le terrain (glisse).
+	var ground := func(q: Vector3) -> bool: return q.y > 30.0
+	var at := Vector3(0, 40, 0)
+	var stepped := CameraRig.photo_step(at, at, at + Vector3(50, 0, 0), WS.PHOTO_MAX_DISTANCE, ground)
+	check(is_equal_approx(stepped.distance_to(at), WS.PHOTO_MAX_DISTANCE), "photo : au plus %d blocs de l'œil" % int(WS.PHOTO_MAX_DISTANCE))
+	var slid := CameraRig.photo_step(at, at + Vector3(0, -9, 0), at + Vector3(3, -12, 0), WS.PHOTO_MAX_DISTANCE, ground)
+	check(slid == at + Vector3(3, -9, 0), "photo : refusée dans le terrain, elle glisse le long (%s)" % slid)
+	check(CameraRig.photo_step(at, at + Vector3(0, -20, 0), at + Vector3(0, -21, 0), WS.PHOTO_MAX_DISTANCE, ground) == at,
+		"photo : position plus permise du tout, retour à l'œil")
+	# Nom des photos.
+	var when := {"year": 2026, "month": 3, "day": 7, "hour": 9, "minute": 5, "second": 2}
+	var path := CameraRig.photo_path(when)
+	check(path == WS.PHOTO_DIR.path_join("waystone_2026-03-07_09-05-02.png"), "nom de la photo (%s)" % path)
+	var img := Image.create(16, 9, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.3, 0.5, 0.8))
+	var first := CameraRig.save_photo(img, when)
+	var second := CameraRig.save_photo(img, when)
+	check(first == path and FileAccess.file_exists(first), "PNG écrit dans %s" % WS.PHOTO_DIR)
+	check(second == WS.PHOTO_DIR.path_join("waystone_2026-03-07_09-05-02_2.png") and FileAccess.file_exists(second),
+		"deux photos dans la même seconde : la seconde ne remplace pas la première")
+	var back_img := Image.load_from_file(ProjectSettings.globalize_path(first))
+	check(back_img != null and back_img.get_size() == Vector2i(16, 9), "le PNG se relit")
+	for f: String in [first, second]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+	check(CameraRig.save_photo(Image.new()) == "", "image vide : rien d'enregistré")
+
+
+## Le rayon [origine, longueur] (aim_ray), vers -Z, traverse-t-il le bloc
+## `cell` ? (pas fins, comme un rayon voxel)
+func _ray_reaches(r: Array, cell: Vector3i) -> bool:
+	var origin: Vector3 = r[0]
+	var length: float = r[1]
+	var dir := Vector3(0, 0, -1)
+	var steps := int(length / 0.01)
+	for i in steps + 1:
+		var q := origin + dir * (i * 0.01)
+		if Vector3i(q.floor()) == cell:
+			return true
+	return false
+
+
+func _test_camera_transitions() -> void:
+	var rig := CameraRig.new()
+	check(rig.mode == CameraRig.Mode.FIRST and rig.effective_mode() == CameraRig.Mode.FIRST, "première personne par défaut")
+	rig.toggle_view(false)
+	check(rig.mode == CameraRig.Mode.THIRD and rig.preferred == CameraRig.Mode.THIRD, "V : troisième personne")
+	rig.toggle_view(false)
+	check(rig.mode == CameraRig.Mode.FIRST, "V encore : première personne")
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	check(rig.mode == CameraRig.Mode.THIRD, "prendre la barre : troisième personne")
+	rig.toggle_view(false)
+	check(rig.mode == CameraRig.Mode.FIRST and rig.preferred == CameraRig.Mode.FIRST, "V reste permis à la barre")
+	rig.toggle_view(false)
+	check(rig.mode == CameraRig.Mode.THIRD, "et rebascule")
+	rig.set_reason(CameraRig.REASON_HELM, false)
+	check(rig.mode == CameraRig.Mode.FIRST, "lâcher la barre : retour à la première personne")
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	rig.toggle_view(false)
+	rig.set_reason(CameraRig.REASON_HELM, false)
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	check(rig.mode == CameraRig.Mode.THIRD, "la bascule à la barre ne dure que le temps de la barre")
+	rig.set_reason(CameraRig.REASON_HELM, false)
+	rig.set_preferred(CameraRig.Mode.THIRD)
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	check(rig.mode == CameraRig.Mode.THIRD, "déjà en troisième personne : on y reste à la barre")
+	rig.set_reason(CameraRig.REASON_EMOTE, true)
+	rig.set_reason(CameraRig.REASON_HELM, false)
+	check(rig.mode == CameraRig.Mode.THIRD and rig.has_reason(CameraRig.REASON_EMOTE), "une autre raison la garde")
+	rig.set_reason(CameraRig.REASON_EMOTE, false)
+	check(rig.mode == CameraRig.Mode.THIRD, "lâcher : mode d'avant (troisième personne)")
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	rig.set_reason(CameraRig.REASON_HELM, true)
+	rig.set_reason(CameraRig.REASON_HELM, false)
+	check(rig.mode == CameraRig.Mode.THIRD and not rig.has_reason(CameraRig.REASON_HELM), "raison donnée deux fois, retirée une fois")
+	rig.free()
+
+
+func _test_fp_arms_pose() -> void:
+	# Le bras à deux segments atteint la main quand elle est à portée.
+	var shoulder := Vector3(0.1, -0.2, 0.0)
+	var worst := 0.0
+	for target: Vector3 in [FirstPersonArms.REST_HAND, Vector3(0.05, -0.1, -0.4), Vector3(0.3, -0.5, -0.2)]:
+		var arm := FirstPersonArms.reach(shoulder, target, FirstPersonArms.ELBOW_POLE)
+		var b: Basis = arm[0]
+		var elbow := shoulder + b * Vector3(0, -PasseurMesh.UPPER_ARM, 0)
+		var fore := b * Basis(Vector3.RIGHT, arm[1])
+		var hand := elbow + fore * Vector3(0, -PasseurMesh.FOREARM, 0)
+		if (target - shoulder).length() < PasseurMesh.UPPER_ARM + PasseurMesh.FOREARM:
+			worst = maxf(worst, hand.distance_to(target))
+	check(worst < 0.001, "le bras atteint la main (écart %.4f)" % worst)
+	# Poses finies sur toute la durée des gestes, en marchant, à la nage.
+	var finite := true
+	var moved := {}
+	for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+		for i in 21:
+			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 20.0, "time": i * 0.1},
+					{"swim": 1.0, "phase": i / 20.0}, {"lower": i / 20.0}]:
+				var pose := FirstPersonArms.pose(g, i / 20.0, bob)
+				var h: Vector3 = pose["hand"]
+				finite = finite and h.is_finite() and (pose["tilt"] as Vector3).is_finite()
+				if h.distance_to(FirstPersonArms.REST_HAND) > 0.04:
+					moved[g] = true
+	check(finite, "poses finies")
+	check(moved.has(WS.GESTURE_DIG) and moved.has(WS.GESTURE_PLACE), "creuser et poser bougent la main")
+	var rest := FirstPersonArms.pose(0, 1.0, {})
+	check((rest["hand"] as Vector3).is_equal_approx(FirstPersonArms.REST_HAND), "au repos (temps 0) : la main à sa place")
+	var low: Vector3 = FirstPersonArms.pose(0, 1.0, {"lower": 1.0})["hand"]
+	check(low.y < FirstPersonArms.REST_HAND.y - 0.15, "changement de case : la main s'abaisse")
+	var dig_end: Vector3 = FirstPersonArms.pose(WS.GESTURE_DIG, 1.0, {})["hand"]
+	check(dig_end.is_equal_approx(FirstPersonArms.REST_HAND), "geste fini : la main revient")
+	# Triangles bornés, pour les trois carrures (bloc tenu compris).
+	var arms := FirstPersonArms.new()
+	for build: String in WS.AVATAR_BUILDS:
+		var a := Appearance.from_nickname("Yuki")
+		a["build"] = build
+		arms.setup(a)
+		arms._show_held(Blocks.LANTERN)
+		var n := arms.triangle_count()
+		check(n > PasseurMesh.HELD_TRIANGLES and n <= WS.ARMS_MAX_TRIANGLES, "carrure %s : %d triangles (au plus %d)"
+			% [build, n, WS.ARMS_MAX_TRIANGLES])
+	arms.free()
 
 
 func _test_block_looks() -> void:
@@ -4552,6 +4745,258 @@ func _test_solo_aim_and_break() -> void:
 	await _frames(90) # le joueur tombe dans le trou
 
 
+## Caméras en partie (jalon 8) : V, la caméra contre un mur, la visée en
+## troisième personne (on casse le bloc du réticule), les bras en vue
+## subjective, le mode photo. Profil de test (préférences retenues).
+func _test_solo_cameras() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var rig := player.camera_rig
+	var me := WS.SERVER_PEER_ID
+	var keep_profile: String = _session.profile
+	_session.profile = "__test_cameras"
+	var profile_path := "user://profil___test_cameras.cfg"
+	check(rig != null and rig.is_inside_tree() and player.arms != null, "le joueur a ses caméras et ses bras")
+	rig.set_preferred(CameraRig.Mode.FIRST)
+	await _frames(2)
+	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current, "première personne : la caméra de tête")
+	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
+		"première personne : le Passeur en ombre seule")
+	check(player.arms.visible, "première personne : bras visibles")
+
+	# Dans l'air libre, au-dessus du point de départ, regard vers -Z.
+	var start := player.global_position
+	var top := maxi(world.shape.surface_height(floori(start.x), floori(start.z)), WS.SEA_LEVEL)
+	player.flying = true
+	_teleport(player, Vector3(floorf(start.x) + 0.5, top + 25.0, floorf(start.z) + 0.5))
+	player.rotation.y = 0.0
+	player.head.rotation.x = 0.0
+	await _frames(10)
+	var eye := player.head.global_position
+	var cells_free := true
+	for dx in range(-1, 3):
+		for dy in range(-2, 3):
+			for dz in range(-8, 5):
+				cells_free = cells_free and world.get_block(Vector3i(eye.floor()) + Vector3i(dx, dy, dz)) == Blocks.AIR
+	check(cells_free and world.is_area_loaded(eye, 4), "air libre et chargé autour du joueur")
+
+	# V (touche physique) : troisième personne.
+	root.push_input(_key(KEY_V))
+	await _frames(3)
+	check(rig.mode == CameraRig.Mode.THIRD and rig.camera.current and not player.camera.current,
+		"V : troisième personne (caméra de CameraRig)")
+	var cfg := ConfigFile.new()
+	check(cfg.load(profile_path) == OK and cfg.get_value("options", "vue", "") == CameraRig.VIEW_THIRD,
+		"vue retenue dans le profil ([options] vue)")
+	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"troisième personne : le Passeur se voit, avec son ombre")
+	check(not player.arms.visible, "troisième personne : bras cachés")
+	eye = player.head.global_position
+	var wanted := eye + Vector3(WS.THIRD_PERSON_SHOULDER.x, WS.THIRD_PERSON_SHOULDER.y, WS.THIRD_PERSON_DISTANCE)
+	check(rig.camera.global_position.distance_to(wanted) < 0.05, "à l'épaule, %.1f blocs en arrière (%s)"
+		% [WS.THIRD_PERSON_DISTANCE, rig.camera.global_position - eye])
+	check(player.avatar.is_head_shown(), "de loin, la tête du Passeur se voit")
+
+	# Un mur dans le dos : la caméra se rapproche aussitôt, sans le traverser ;
+	# trop près, la tête se cache ; mur ôté, elle repart en douceur.
+	var wall_z := floori(eye.z) + 1
+	var wall: Array[Vector3i] = []
+	for x in range(floori(eye.x) - 1, floori(eye.x) + 3):
+		for y in range(floori(eye.y) - 2, floori(eye.y) + 3):
+			wall.append(Vector3i(x, y, wall_z))
+	for c in wall:
+		server._set_block(c, Blocks.STONE)
+	await _frames(2)
+	var cam_pos := rig.camera.global_position
+	check(cam_pos.z < wall_z and cam_pos.z >= eye.z - 0.001, "mur dans le dos : la caméra reste devant (z %.2f, mur %d)"
+		% [cam_pos.z, wall_z])
+	check(not Blocks.is_solid(world.get_block(Vector3i(cam_pos.floor()))), "jamais dans un bloc")
+	check(not player.avatar.is_head_shown(), "trop près : la tête du Passeur se cache")
+	for c in wall:
+		server._set_block(c, Blocks.AIR)
+	await _frames(2)
+	var returning := rig.camera.global_position.z - eye.z
+	check(returning < WS.THIRD_PERSON_DISTANCE - 0.5, "mur ôté : elle repart en douceur (%.2f)" % returning)
+	await _frames(60)
+	check(rig.camera.global_position.distance_to(wanted) < 0.05 and player.avatar.is_head_shown(),
+		"puis retrouve son recul")
+
+	# Visée depuis l'œil : bloc à 5 de l'œil sous le réticule visé et cassé ; à 7, non.
+	var origin := Vector3(eye.x + WS.THIRD_PERSON_SHOULDER.x, eye.y + WS.THIRD_PERSON_SHOULDER.y, eye.z)
+	var five := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 5.0))
+	server._set_block(five, Blocks.STONE)
+	await _frames(2)
+	check(player.interaction.target == five, "troisième personne : le bloc du réticule est visé (%s, attendu %s)"
+		% [player.interaction.target, five])
+	var stones := player.inventory.get_count(Blocks.STONE)
+	check(player.interaction.try_break(), "casser en troisième personne")
+	await _frames(3)
+	check(world.get_block(five) == Blocks.AIR and player.inventory.get_count(Blocks.STONE) == stones + 1,
+		"le serveur casse ce bloc-là (pierre ramassée)")
+	var seven := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 7.0))
+	server._set_block(seven, Blocks.STONE)
+	await _frames(2)
+	check(player.interaction.target == null, "bloc à 7 de l'œil : hors de portée, rien de visé")
+	server._set_block(seven, Blocks.AIR)
+	# Un bloc entre la caméra (à 3,2 derrière) et le joueur n'est jamais visé.
+	var cam_h := origin + Vector3(0, 0, WS.THIRD_PERSON_DISTANCE)
+	var between := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z + 1.5))
+	server._set_block(between, Blocks.STONE)
+	server._set_block(five, Blocks.STONE)
+	var ray := BlockInteraction.aim_ray(cam_h, Vector3(0, 0, -1), eye)
+	var tool := world.get_voxel_tool()
+	var naive := tool.raycast(cam_h, Vector3(0, 0, -1), 10.0)
+	var aimed := tool.raycast(ray[0], Vector3(0, 0, -1), ray[1])
+	check(naive != null and naive.position == between, "(depuis la caméra, ce bloc serait touché)")
+	check(aimed != null and aimed.position == five, "visée depuis l'œil : il est ignoré, le bloc devant est visé")
+	server._set_block(between, Blocks.AIR)
+	server._set_block(five, Blocks.AIR)
+
+	# Bras en vue subjective (première personne).
+	root.push_input(_key(KEY_V))
+	await _frames(3)
+	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current and player.arms.visible, "V : retour à la première personne")
+	var arms := player.arms
+	var headless_size := root.size
+	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
+		ProjectSettings.get_setting("display/window/size/viewport_height"))
+	await process_frame
+	var cam := player.camera
+	eye = cam.global_position
+	var hand := arms.hand_global_position()
+	var real := cam.global_transform * arms.hand_unscaled_position()
+	check(hand.distance_to(real) > 0.2, "le bras est mis à l'échelle autour de l'œil (main à %.2f de sa vraie place)"
+		% hand.distance_to(real))
+	var px := cam.unproject_position(hand).distance_to(cam.unproject_position(real))
+	check(not cam.is_position_behind(hand) and px <= 1.0, "même image : la main au même pixel (écart %.2f px)" % px)
+	var far_ok := true
+	var near_ok := true
+	var widest := 0.0
+	for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+		for i in 11:
+			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
+					{"lower": i / 10.0}]:
+				arms._apply_pose(FirstPersonArms.pose(g, i / 10.0, bob))
+				var range_ := arms.distance_range(eye)
+				widest = maxf(widest, range_.y)
+				far_ok = far_ok and range_.y < WS.PLAYER_RADIUS
+				near_ok = near_ok and eye.distance_to(arms.hand_global_position()) > cam.near
+	check(far_ok, "le bras tient dans le corps : à moins de %.2f de l'œil (au plus %.3f)" % [WS.PLAYER_RADIUS, widest])
+	check(near_ok, "la main est au-delà du plan proche")
+	root.size = headless_size
+	await process_frame
+	player.interaction.action_sent.emit(WS.GESTURE_DIG)
+	check(arms.current_gesture() == WS.GESTURE_DIG, "creuser : le bras frappe")
+	var slot := player.interaction.selected_slot
+	player.interaction.select_slot(slot + 1)
+	check(arms._switch_t < 0.5, "changement de case : la main s'abaisse")
+	player.interaction.select_slot(slot)
+	await _frames(30)
+	check(arms.held == player.interaction.held_block(), "puis tient le bloc de la case (%d / %d)"
+		% [arms.held, player.interaction.held_block()])
+	check(arms.triangle_count() <= WS.ARMS_MAX_TRIANGLES, "triangles bornés")
+	player.waiting_for_terrain = true
+	rig._update_avatar()
+	check(not arms.visible, "bras cachés pendant le chargement")
+	player.waiting_for_terrain = false
+	rig._update_avatar()
+	hud.open_pause()
+	var arms_button: Button = hud.pause_panel.find_child("ArmsButton", true, false)
+	check(arms_button != null and hud.get_arms_button_text() == "Bras visibles : oui", "réglage des bras dans la pause")
+	arms_button.pressed.emit()
+	await _frames(2)
+	check(not rig.arms_shown and not arms.visible and hud.get_arms_button_text() == "Bras visibles : non", "bras coupés")
+	cfg = ConfigFile.new()
+	check(cfg.load(profile_path) == OK and cfg.get_value("options", "bras", true) == false, "retenu dans le profil ([options] bras)")
+	arms_button.pressed.emit()
+	hud.close_pause()
+	await _frames(2)
+	check(arms.visible, "bras de nouveau visibles")
+	rig.set_preferred(CameraRig.Mode.THIRD)
+	rig.load_preferences()
+	check(rig.preferred == CameraRig.Mode.FIRST and rig.arms_shown, "préférences relues du profil")
+
+	# Mode photo (P) : interface masquée, Passeur immobile, caméra libre bornée.
+	_game.receive_player_joined(77, "Noé", [77, player.global_position + Vector3(2, 0, 0), 0.0, 0.0])
+	var rp: RemotePlayer = _game.remote_players.get(77)
+	root.push_input(_key(KEY_P))
+	await _frames(2)
+	check(rig.mode == CameraRig.Mode.PHOTO and rig.camera.current, "P : mode photo")
+	check(not hud.visible and not player.arms.visible, "interface et bras masqués")
+	check(player.interaction.target == null and not player.interaction._highlight.visible, "rien n'est visé")
+	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "le Passeur se voit")
+	var feet := player.global_position
+	var cam0 := rig.camera.global_position
+	Input.action_press("move_forward")
+	await _frames(30)
+	Input.action_release("move_forward")
+	check(Vector2(player.global_position.x - feet.x, player.global_position.z - feet.z).length() < 0.01,
+		"le Passeur ne bouge plus")
+	check(rig.camera.global_position.distance_to(cam0) > 1.0, "la caméra libre, si")
+	check(server.get_player(me).position.distance_to(player.global_position) < 0.5, "sa position part toujours au serveur")
+	for k: Key in [KEY_TAB, KEY_M, KEY_J, KEY_E]:
+		root.push_input(_key(k))
+	await _frames(2)
+	check(not hud.bag_panel.visible and not hud.map_view.visible and not hud.journal_panel.visible
+		and not hud.pause_panel.visible and not hud.base_panel.visible, "aucun panneau ne s'ouvre")
+	root.push_input(_key(KEY_N))
+	await process_frame
+	check(rp != null and not rp.is_label_shown(), "N : pseudos masqués")
+	eye = player.head.global_position
+	rig.move_photo_camera(eye + Vector3(60, 0, 0))
+	check(rig.camera.global_position.distance_to(eye) <= WS.PHOTO_MAX_DISTANCE + 0.001, "photo : rayon borné")
+	var ground := Vector3(eye.x, top - 2.0, eye.z)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8
+	var inside_ok := true
+	var through_ok := true
+	for i in 60:
+		var want := ground + Vector3(rng.randf_range(-20, 20), rng.randf_range(-10, 30), rng.randf_range(-20, 20)) \
+			if i % 2 == 0 else eye + Vector3(rng.randf_range(-20, 20), rng.randf_range(-30, 5), rng.randf_range(-20, 20))
+		rig.move_photo_camera(want)
+		var c := rig.camera.global_position
+		inside_ok = inside_ok and not Blocks.is_solid(world.get_block(Vector3i(c.floor())))
+		var to := c - eye
+		through_ok = through_ok and (to.length() < 0.001 or tool.raycast(eye, to.normalized(), to.length()) == null)
+		inside_ok = inside_ok and c.distance_to(eye) <= WS.PHOTO_MAX_DISTANCE + 0.001
+	check(inside_ok, "photo : jamais dans un bloc, toujours dans le rayon")
+	check(through_ok, "photo : jamais de l'autre côté du terrain")
+	var fov := rig.camera.fov
+	for i in 20:
+		rig.zoom(-1)
+	check(is_equal_approx(rig.camera.fov, WS.PHOTO_FOV_MIN) and fov > WS.PHOTO_FOV_MIN, "molette : focale bornée")
+	# Photo prise (sans affichage : image unie de la taille de l'écran).
+	var shot: String = await rig.take_photo()
+	check(shot.begins_with(WS.PHOTO_DIR) and FileAccess.file_exists(shot) and shot.get_file().begins_with("waystone_")
+		and rig.photos_taken == 1, "photo enregistrée en PNG (%s)" % shot)
+	if shot != "":
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(shot))
+	root.push_input(_key(KEY_ESCAPE))
+	await _frames(2)
+	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current and hud.visible and not hud.pause_panel.visible,
+		"Échap : retour au jeu, sans ouvrir la pause")
+	check(is_equal_approx(rig.camera.fov, player.camera.fov), "focale rendue")
+	check(rp.is_label_shown(), "pseudos de nouveau affichés")
+	check(_has_notification("Photo enregistrée."), "« Photo enregistrée. » au retour")
+	var photo_button: Button = hud.pause_panel.find_child("PhotoButton", true, false)
+	hud.open_pause()
+	photo_button.pressed.emit()
+	await _frames(2)
+	check(rig.mode == CameraRig.Mode.PHOTO and not hud.pause_panel.visible, "bouton « Mode photo » de la pause")
+	root.push_input(_key(KEY_P))
+	await _frames(2)
+	check(rig.mode == CameraRig.Mode.FIRST, "P : sortie du mode photo")
+	_game.receive_player_left(77)
+
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path))
+	_session.profile = keep_profile
+	player.flying = false
+	_teleport(player, start)
+	await _frames(30)
+
+
 func _test_solo_reload() -> void:
 	var player: Player = _game.local_player
 	var world: World = _game.world
@@ -4771,6 +5216,13 @@ func _test_solo_raft() -> void:
 	check(vm.rafts[raft.raft_id].driver_peer == me, "c'est bien nous qui la tenons")
 	await _frames(2)
 	check(player.driving_raft == raft, "le joueur sait qu'il tient la barre")
+	await process_frame
+	check(player.camera_rig.mode == CameraRig.Mode.THIRD and player.camera_rig.camera.current,
+		"à la barre : troisième personne")
+	await _frames(5)
+	var helm_cam := player.camera_rig.camera.global_position - player.head.global_position
+	check(helm_cam.length() > WS.THIRD_PERSON_DISTANCE and helm_cam.y > 0.5,
+		"à la barre : plus haut et plus loin (%s)" % helm_cam)
 	check(server.handle_summon_raft(me, spot, 0.0) != "", "pas d'appel pendant qu'on tient la barre")
 
 	# Naviguer : la touche « avancer » devient une consigne pour le radeau.
@@ -4794,13 +5246,17 @@ func _test_solo_raft() -> void:
 	server.request_stop_driving.rpc_id(me)
 	await _frames(2)
 	check(player.driving_raft == null and data.driver_peer == 0, "barre lâchée")
+	await process_frame
+	check(player.camera_rig.mode == CameraRig.Mode.FIRST and player.camera.current, "barre lâchée : première personne")
 	await _frames(int(WS.RAFT_INPUT_TIMEOUT * 60) + 120)
 	check(absf(data.speed) < 0.05, "sans barreur, le radeau s'arrête")
 
 	# Un barreur qui s'éloigne lâche la barre.
 	_teleport(player, data.position + Vector3(0, 1.2, 0))
+	player.camera_rig.set_preferred(CameraRig.Mode.THIRD)
 	check(server.handle_drive(me, raft.raft_id) == "", "reprendre la barre")
 	await _frames(2)
+	check(player.camera_rig.mode == CameraRig.Mode.THIRD, "déjà en troisième personne : on y reste à la barre")
 	player.flying = true
 	# Côté client, le barreur est collé à sa place : on simule un client
 	# qui s'en est éloigné quand même (désynchronisé ou trafiqué).
@@ -4810,6 +5266,9 @@ func _test_solo_raft() -> void:
 	check(data.driver_peer == me, "un peu loin un instant : on garde la barre (retard des positions)")
 	await _frames(int(WS.RAFT_HELM_RELEASE_DELAY * 60) + 10)
 	check(data.driver_peer == 0 and player.driving_raft == null, "trop loin trop longtemps : barre lâchée")
+	check(player.camera_rig.mode == CameraRig.Mode.THIRD and not player.camera_rig.has_reason(CameraRig.REASON_HELM),
+		"barre lâchée : retour au mode d'avant (troisième personne)")
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
 	player.flying = false
 
 	# Pas de bloc posé dans un radeau (il serait bloqué pour de bon).

@@ -1142,6 +1142,74 @@ const AVATAR_HAIRCUTS: Array[String] = ["waystone:courte", "waystone:queue", "wa
 ## texte d'un des choix ci-dessus.
 const AVATAR_KEYS: Array[String] = ["build", "haircut", "skin", "hair", "coat", "scarf", "trousers"]
 
+# --- Caméras, bras et mode photo (jalon 8) ------------------------------------------
+# Client seul : aucune règle de jeu, aucun RPC, aucune sauvegarde de monde. La
+# visée et la portée restent celles de l'œil (le serveur vérifie depuis là).
+
+## Troisième personne (V ; automatique à la barre). Pivot : l'œil, décalé
+## au-dessus de l'épaule droite (x à droite, y vers le haut, dans le repère
+## du regard à plat) ; la caméra recule derrière le pivot, dans l'axe du
+## regard (blocs).
+const THIRD_PERSON_SHOULDER := Vector3(0.5, 0.3, 0.0)
+const THIRD_PERSON_DISTANCE := 3.2
+## Marge gardée entre la caméra et le premier bloc touché par le rayon tiré
+## du pivot vers l'arrière (blocs) : elle ne regarde jamais à travers la roche.
+const THIRD_PERSON_MARGIN := 0.25
+## En dessous de ce recul (blocs), la caméra est trop près : la tête du
+## Passeur se cache (elle boucherait la vue).
+const THIRD_PERSON_MIN_DISTANCE := 0.8
+## Vitesse (blocs/s) à laquelle la caméra repart en arrière une fois le mur
+## passé (elle se rapproche, elle, tout de suite).
+const THIRD_PERSON_RETURN_SPEED := 4.0
+## Au-dessus de l'eau, la caméra reste au moins à cette hauteur au-dessus du
+## niveau de la mer (blocs), sauf si le joueur est lui-même sous l'eau.
+const THIRD_PERSON_WATER_CLEARANCE := 0.4
+## Lissage du pivot (par seconde, dans _process : pas de saccade au radeau)
+## et retard maximal sur l'œil (blocs).
+const THIRD_PERSON_FOLLOW_SMOOTHING := 20.0
+const THIRD_PERSON_FOLLOW_MAX_LAG := 0.5
+## À la barre : recul plus grand et pivot plus haut au-dessus de l'œil (on
+## voit le radeau et l'eau devant), dans l'axe du joueur (sans épaule).
+const THIRD_PERSON_HELM_DISTANCE := 5.5
+const THIRD_PERSON_HELM_HEIGHT := 2.0
+
+## Bras droit en vue subjective (FirstPersonArms) : le bras, construit à
+## taille réelle devant l'œil, est mis à cette échelle autour de l'œil. La
+## caméra en voit exactement la même image, mais il tient à moins de 0,2 bloc
+## de l'œil (dans le corps, de rayon PLAYER_RADIUS) : il ne rentre jamais dans
+## un mur. Rien de plus près que le plan proche de la caméra n'est dessiné.
+const FP_ARMS_SCALE := 0.3
+## Changement de case : la main s'abaisse puis remonte (s), le nouveau bloc
+## arrive au plus bas.
+const FP_ARMS_SWITCH_TIME := 0.15
+## Bras dessiné (manche et main), bloc tenu compris : triangles au plus.
+const ARMS_MAX_TRIANGLES := 400
+## Sous un toit, une voûte ou des feuilles (un bloc plein au-dessus de l'œil,
+## au plus à FP_ARMS_COVER_HEIGHT blocs), le bras s'assombrit de
+## FP_ARMS_COVER_SHADE : il ne reçoit pas les ombres (trop petit et collé à la
+## tête du Passeur, qui lui en ferait), il les imite. Relevé toutes les
+## FP_ARMS_COVER_INTERVAL s, fondu à FP_ARMS_SHADE_SPEED (par seconde).
+const FP_ARMS_COVER_HEIGHT := 24
+const FP_ARMS_COVER_SHADE := 0.55
+const FP_ARMS_COVER_INTERVAL := 0.25
+const FP_ARMS_SHADE_SPEED := 4.0
+
+## Mode photo (P) : caméra libre autour du joueur, au plus à cette distance
+## de l'œil (blocs), jamais dans un bloc plein ni de l'autre côté du terrain
+## (rayon de l'œil à la caméra), à au moins PHOTO_WALL_MARGIN d'un bloc.
+const PHOTO_MAX_DISTANCE := 16.0
+const PHOTO_WALL_MARGIN := 0.2
+## Vitesse de la caméra libre (blocs/s).
+const PHOTO_MOVE_SPEED := 5.0
+## Focale (champ vertical, degrés) réglée à la molette, par pas.
+const PHOTO_FOV_MIN := 30.0
+const PHOTO_FOV_MAX := 100.0
+const PHOTO_FOV_STEP := 5.0
+## Dossier des photos (PNG « waystone_AAAA-MM-JJ_HH-MM-SS.png »), créé au
+## besoin ; flash blanc après une photo (s).
+const PHOTO_DIR := "user://photos"
+const PHOTO_FLASH_TIME := 0.3
+
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2
 const NICKNAME_MAX_LENGTH := 16

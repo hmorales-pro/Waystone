@@ -84,6 +84,8 @@ var _scarf_segment := PackedInt32Array()
 var _scarf_angle := PackedVector2Array()
 var _scarf_speed := PackedVector2Array()
 var _shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+## Tête affichée (cachée quand la caméra de son propre joueur en est trop près).
+var _head_shown := true
 ## Cap du corps (monde), s'il rattrape le regard.
 var _body_yaw := 0.0
 var _body_yaw_set := false
@@ -174,7 +176,7 @@ func _apply_meshes() -> void:
 	for entry: Array in _parts:
 		var mi: MeshInstance3D = entry[0]
 		mi.mesh = meshes[entry[1]]
-		mi.cast_shadow = _shadow
+		mi.cast_shadow = _part_shadow(entry[1])
 		# Pièce vide (pans de l'écharpe au loin) : masquée, pas d'appel de dessin.
 		mi.visible = mi.mesh.get_surface_count() > 0
 		if mi.visible and entry[1] != "oar":
@@ -196,12 +198,34 @@ func set_shadow_mode(mode: GeometryInstance3D.ShadowCastingSetting) -> void:
 		return
 	_shadow = mode
 	for entry: Array in _parts:
-		(entry[0] as MeshInstance3D).cast_shadow = mode
+		(entry[0] as MeshInstance3D).cast_shadow = _part_shadow(entry[1])
 	_held.cast_shadow = mode
 
 
 func get_shadow_mode() -> GeometryInstance3D.ShadowCastingSetting:
 	return _shadow
+
+
+## Tête (et cheveux) affichée ou cachée : son propre Passeur, quand la
+## caméra en est trop près (CameraRig). Son ombre reste.
+func set_head_shown(shown: bool) -> void:
+	if shown == _head_shown:
+		return
+	_head_shown = shown
+	for entry: Array in _parts:
+		if entry[1] == "head":
+			(entry[0] as MeshInstance3D).cast_shadow = _part_shadow("head")
+
+
+## Ombre de la pièce `part` : celle du Passeur, sauf la tête cachée (ombre seule).
+func _part_shadow(part: String) -> GeometryInstance3D.ShadowCastingSetting:
+	if part == "head" and not _head_shown and _shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		return GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	return _shadow
+
+
+func is_head_shown() -> bool:
+	return _head_shown
 
 
 ## Bloc tenu en main droite (Blocks.AIR : main vide).

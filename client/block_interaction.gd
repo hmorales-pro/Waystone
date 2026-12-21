@@ -2,8 +2,11 @@ class_name BlockInteraction
 extends Node3D
 ## Visée et actions sur les blocs (clic gauche = casser, clic droit = poser,
 ## 1 à 9 ou molette = choisir la case de la barre, la 9 étant le totem).
-## Attaché à la caméra. Porte aussi la barre de blocs (Hotbar), que le joueur
-## arrange depuis le sac et que le serveur sauvegarde.
+## Attaché à la caméra de tête (l'œil) ; en troisième personne, le réticule
+## vise le long du rayon de la caméra courante, la portée comptée depuis
+## l'œil (aim_ray). Rien n'est visé en mode photo. Porte aussi la barre de
+## blocs (Hotbar), que le joueur arrange depuis le sac et que le serveur
+## sauvegarde.
 ##
 ## Le client ne modifie jamais le monde de lui-même : il demande au serveur
 ## (RPC). Un client distant applique quand même le changement tout de suite
@@ -140,7 +143,7 @@ func _send_held() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player == null or not player.is_mouse_captured():
+	if player == null or not player.is_mouse_captured() or player.is_photo_mode():
 		return
 	for i in WS.HOTBAR_SIZE:
 		if event.is_action_pressed("slot_%d" % (i + 1)):
@@ -159,7 +162,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	_update_target()
-	if player == null or not player.is_mouse_captured():
+	if player == null or not player.is_mouse_captured() or player.is_photo_mode():
 		return
 	# Bouton maintenu : on répète l'action à intervalle régulier.
 	var holding_break := Input.is_action_pressed("break_block")
@@ -178,22 +181,50 @@ func _update_target() -> void:
 	target = null
 	target_place = null
 	var world := _world()
-	if world == null or player.waiting_for_terrain:
+	if world == null or player.waiting_for_terrain or player.is_photo_mode():
 		_highlight.visible = false
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		_highlight.visible = false
 		return
-	var origin := cam.global_position
+	# Le réticule (centre de l'écran) vise le long du rayon de la caméra
+	# courante ; la portée se mesure depuis l'œil (la caméra de tête), comme
+	# sur le serveur. En première personne, la caméra est l'œil.
+	var eye := player.camera.global_position
 	var forward := -cam.global_transform.basis.z
-	var hit := world.get_voxel_tool().raycast(origin, forward, WS.PLAYER_REACH)
-	if hit != null:
+	var ray := aim_ray(cam.global_position, forward, eye)
+	var hit: VoxelRaycastResult = null
+	if float(ray[1]) > 0.0:
+		hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
+	if hit != null and within_reach(eye, hit.position):
 		target = hit.position
 		target_place = hit.previous_position
 	_highlight.visible = target != null
 	if target != null:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+
+
+## Rayon de visée pour une caméra en `cam_pos` qui regarde vers `cam_dir`, la
+## portée comptée depuis l'œil `eye` : [origine, longueur]. L'origine est le
+## point du rayon de la caméra le plus proche de l'œil (rien entre la caméra
+## et le joueur n'est visé) ; la longueur s'arrête où le rayon sort de la
+## sphère de portée (WS.PLAYER_REACH autour de l'œil). En première personne
+## (caméra à l'œil) : [l'œil, WS.PLAYER_REACH], comme avant.
+static func aim_ray(cam_pos: Vector3, cam_dir: Vector3, eye: Vector3) -> Array:
+	var dir := cam_dir.normalized()
+	var along := maxf((eye - cam_pos).dot(dir), 0.0)
+	var origin := cam_pos + dir * along
+	var off := eye.distance_squared_to(origin)
+	var reach := WS.PLAYER_REACH
+	return [origin, sqrt(reach * reach - off) if off < reach * reach else 0.0]
+
+
+## Vrai si le bloc `pos` est à portée de l'œil `eye` : son point le plus
+## proche à au plus WS.PLAYER_REACH (même mesure que le serveur, _check_common).
+static func within_reach(eye: Vector3, pos: Vector3i) -> bool:
+	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
+	return eye.distance_to(nearest) <= WS.PLAYER_REACH
 
 
 ## Nouvel appui sur « casser » : l'explication d'un bloc inconnu peut être

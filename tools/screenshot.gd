@@ -84,6 +84,27 @@ const SKIP_SETTLE_FRAMES := 5
 ## de biais) ; où l'on creuse (cap, regard vers le sol, moment du geste
 ## capturé : bras levé) ; où l'on montre son bloc (cap) ; le groupe de trois
 ## (centre, écart) ; l'ombre du soir (heure : soleil bas, regard vers le sol).
+## Caméras (jalon 8) : troisième personne sur la terre ferme (regard), à la
+## barre d'un radeau qui avance (même cap et même durée que 7c), dos à une
+## falaise (dénivelé minimal cherché, rayon de recherche ; à défaut un mur
+## posé ; le joueur à CLIFF_BACK_GAP case devant), bras contre la falaise
+## (écart du corps à la paroi, un peu plus que son rayon), mode photo
+## (caméra posée devant le joueur, hauteur, regard). Les photos prises sont
+## effacées ensuite.
+const CAMERA_SHOTS := ["8m_troisieme_personne", "8n_barre_auto", "8o_3p_contre_falaise", "8p_bras_bloc_en_main",
+	"8q_bras_contre_mur", "8r_mode_photo"]
+const CAMERA_PITCH := -0.15
+const CLIFF_MIN_RISE := 4
+const CLIFF_SEARCH := 160
+const CLIFF_WALL_HEIGHT := 5
+const CLIFF_WALL_HALF := 2
+const CLIFF_FACE_GAP := 0.32
+const CLIFF_BACK_GAP := 1
+const HELM_SHOT_PITCH := -0.32
+const PHOTO_SHOT_AHEAD := 3.2
+const PHOTO_SHOT_SIDE := 1.4
+const PHOTO_SHOT_RISE := 0.4
+const PHOTO_SHOT_ZOOM := -2
 const PASSEUR_PITCH := -0.12
 const PASSEUR_WALK_FROM := Vector3(4.2, 0.0, 4.5)
 const PASSEUR_WALK_TO := Vector3(2.4, 0.0, -1.5)
@@ -207,6 +228,10 @@ func _run() -> void:
 	var cam: Camera3D = player.camera
 	while player.waiting_for_terrain:
 		await process_frame
+	# Vue subjective et bras visibles, quel que soit le profil (non retenu) :
+	# les captures restent comparables d'une machine à l'autre.
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.camera_rig.set_arms_shown(true)
 	# Pistes et annonces du carnet masquées, sauf dans leurs captures
 	# (préférence non retenue) : les autres restent comparables d'un jalon à
 	# l'autre.
@@ -526,6 +551,8 @@ func _run() -> void:
 
 	if _wants(PASSEUR_SHOTS):
 		await _passeur_shots(game, land_pos)
+	if _wants(CAMERA_SHOTS):
+		await _camera_shots(game, land_pos)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -534,6 +561,181 @@ func _run() -> void:
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	quit(1 if _failures > 0 else 0)
 
+
+
+# --- Caméras, bras et mode photo (jalon 8) ---------------------------------------
+
+## Troisième personne (V) sur la terre ferme, à la barre (automatique), dos à
+## une falaise (la caméra reste devant la paroi) ; bras en vue subjective, bloc
+## en main, puis tout contre la paroi ; mode photo, la caméra posée devant le
+## joueur (interface masquée), et une vraie photo enregistrée puis effacée.
+func _camera_shots(game: Node, land_pos: Vector3) -> void:
+	var server: GameServer = game.server
+	var player: Player = game.local_player
+	var world: World = game.world
+	var rig: CameraRig = player.camera_rig
+	var me := WS.SERVER_PEER_ID
+	server.set_world_time(_time)
+	player.flying = true
+	_place(server, player, land_pos + Vector3(0, 1, 0))
+	var waited := 0
+	while not world.is_area_loaded(land_pos, 4) and waited < 1200:
+		await process_frame
+		waited += 1
+	player.flying = false
+	var ground := Vector3(_ground_cell(world, Vector2i(floori(land_pos.x), floori(land_pos.z)))) + Vector3(0.5, 0, 0.5)
+	_place(server, player, ground)
+	player.rotation.y = -PI / 2.0 # regarde vers +X
+	player.head.rotation.x = CAMERA_PITCH
+	player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.PLANKS))
+
+	if _wants(["8p_bras_bloc_en_main"]):
+		await _settle(60)
+		await _shot("8p_bras_bloc_en_main")
+
+	if _wants(["8m_troisieme_personne"]):
+		rig.set_preferred(CameraRig.Mode.THIRD)
+		await _settle(60)
+		await _shot("8m_troisieme_personne")
+		rig.set_preferred(CameraRig.Mode.FIRST)
+		await _settle(2)
+
+	if _wants(["8r_mode_photo"]):
+		var eye := player.head.global_position
+		var fwd := -player.global_basis.z
+		var side := fwd.cross(Vector3.UP)
+		rig.enter_photo()
+		var at := eye + fwd * PHOTO_SHOT_AHEAD + side * PHOTO_SHOT_SIDE + Vector3(0, PHOTO_SHOT_RISE, 0)
+		for i in 30: # pas à pas, comme au clavier (glisse le long du relief)
+			rig.move_photo_camera(rig.camera.global_position.lerp(at, (i + 1) / 30.0))
+		var d := eye + Vector3(0, -0.5, 0) - rig.camera.global_position
+		rig.look_photo(atan2(d.y, Vector2(d.x, d.z).length()), atan2(-d.x, -d.z))
+		rig.zoom(PHOTO_SHOT_ZOOM)
+		await _settle(30)
+		await _shot("8r_mode_photo")
+		var path: String = await rig.take_photo()
+		if path.is_empty() or not FileAccess.file_exists(path):
+			_failures += 1
+			push_error("8r : photo non enregistrée")
+		else:
+			var img := Image.load_from_file(path)
+			print("  photo %s : %dx%d" % [ProjectSettings.globalize_path(path), img.get_width(), img.get_height()])
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		rig.leave_photo()
+		await _settle(5)
+
+	if _wants(["8o_3p_contre_falaise", "8q_bras_contre_mur"]):
+		var cliff: Variant = _find_cliff(world.shape, ground)
+		var wall: Array[Vector3i] = []
+		var foot: Vector3i
+		var dir: Vector3i
+		if cliff != null:
+			foot = cliff[0]
+			dir = cliff[1]
+		else:
+			push_warning("pas de falaise près du point de départ : mur posé")
+			# Terrain d'arrivée maillé d'abord (sinon le mur posé peut
+			# manquer à l'image).
+			await _settle(SKY_SETTLE_FRAMES)
+			foot = Vector3i(ground.floor())
+			dir = Vector3i(1, 0, 0)
+			for dy in CLIFF_WALL_HEIGHT:
+				for k in range(-CLIFF_WALL_HALF, CLIFF_WALL_HALF + 1):
+					var c := foot + dir + Vector3i(dir.z, dy, dir.x) * Vector3i(k, 1, k)
+					wall.append(c)
+					server._set_block(c, Blocks.STONE)
+		player.flying = true
+		_place(server, player, Vector3(foot) + Vector3(0.5, 1, 0.5))
+		waited = 0
+		while not world.is_area_loaded(Vector3(foot), 4) and waited < 1200:
+			await process_frame
+			waited += 1
+		player.flying = false
+		var dv := Vector3(dir)
+		# Dos à la paroi, CLIFF_BACK_GAP case devant elle : la caméra, derrière,
+		# est ramenée devant la paroi.
+		_place(server, player, Vector3(foot - dir * CLIFF_BACK_GAP) + Vector3(0.5, 0, 0.5))
+		player.rotation.y = atan2(dv.x, dv.z)
+		player.head.rotation.x = CAMERA_PITCH
+		if _wants(["8o_3p_contre_falaise"]):
+			rig.set_preferred(CameraRig.Mode.THIRD)
+			await _settle(60)
+			print("  8o : caméra à %.2f de l'œil" % rig.camera.global_position.distance_to(player.head.global_position))
+			await _shot("8o_3p_contre_falaise")
+			rig.set_preferred(CameraRig.Mode.FIRST)
+			await _settle(2)
+		# Face à la paroi, tout contre : les bras restent devant elle.
+		_place(server, player, Vector3(foot) + Vector3(0.5, 0, 0.5) + dv * (0.5 - CLIFF_FACE_GAP))
+		player.rotation.y = atan2(-dv.x, -dv.z)
+		player.head.rotation.x = 0.0
+		await _settle_for(["8q_bras_contre_mur"], 60)
+		await _shot("8q_bras_contre_mur")
+		for c in wall:
+			server._set_block(c, Blocks.AIR)
+
+	if _wants(["8n_barre_auto"]) and not game.rafts.is_empty():
+		var raft: Raft = game.rafts.values()[0]
+		var data: VehicleManager.RaftData = server.vehicles.rafts[raft.raft_id]
+		player.flying = true
+		_place(server, player, raft.seat_global_position() + Vector3(0, 1, 0))
+		waited = 0
+		while not world.is_area_loaded(raft.global_position, 4) and waited < 1200:
+			await process_frame
+			waited += 1
+		player.flying = false
+		_place(server, player, raft.seat_global_position())
+		server.handle_drive(me, raft.raft_id)
+		await _settle(5)
+		var throttle := PASSEUR_HELM_THROTTLE
+		if not server.vehicles.can_float_at(data.position + Raft.forward_of(data.yaw) * WS.RAFT_SPEED * PASSEUR_HELM_SAIL_TIME, data.yaw):
+			throttle = -throttle # la rive devant : il recule
+		var sailed := 0.0
+		var start := data.position
+		# Comme le client à la barre (physique coupée ici) : consignes au
+		# serveur, joueur à sa place, regard dans l'axe du radeau.
+		while sailed < PASSEUR_HELM_SAIL_TIME + 0.5:
+			server.vehicles.set_input(me, throttle, PASSEUR_HELM_TURN, Time.get_ticks_msec())
+			player.global_position = raft.seat_global_position()
+			player.rotation.y = raft.global_rotation.y + (PI if throttle < 0.0 else 0.0)
+			player.head.rotation.x = HELM_SHOT_PITCH
+			await process_frame
+			sailed += raft.get_process_delta_time()
+		print("  8n : mode %s, caméra à %.2f de l'œil, radeau à %.1f blocs du départ" % [
+			CameraRig.Mode.keys()[rig.mode], rig.camera.global_position.distance_to(player.head.global_position),
+			data.position.distance_to(start)])
+		if rig.mode != CameraRig.Mode.THIRD:
+			_failures += 1
+			push_error("8n : pas de troisième personne à la barre")
+		await _shot("8n_barre_auto")
+		server.request_stop_driving.rpc_id(me)
+		await _settle(5)
+
+
+## Pied d'une falaise près de `from` : une colonne de terre ferme dont la
+## voisine (direction rendue) est plus haute d'au moins CLIFF_MIN_RISE blocs,
+## et la suivante aussi (paroi, pas un pic isolé). Rend [pied (case d'air),
+## direction de la paroi], ou null.
+func _find_cliff(shape: WorldShape, from: Vector3) -> Variant:
+	var c0 := Vector2i(floori(from.x), floori(from.z))
+	for r in range(1, CLIFF_SEARCH):
+		for dx in range(-r, r + 1):
+			for dz in range(-r, r + 1):
+				if maxi(absi(dx), absi(dz)) != r:
+					continue
+				var x := c0.x + dx
+				var z := c0.y + dz
+				var h := shape.surface_height(x, z)
+				if h <= WS.SEA_LEVEL + 1:
+					continue
+				for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+					if shape.surface_height(x + d.x, z + d.z) >= h + CLIFF_MIN_RISE \
+							and shape.surface_height(x + 2 * d.x, z + 2 * d.z) >= h + CLIFF_MIN_RISE \
+							and shape.surface_height(x - d.x, z - d.z) == h \
+							and shape.block_at(x, h, z) == Blocks.AIR and shape.block_at(x, h + 1, z) == Blocks.AIR \
+							and shape.block_at(x - d.x, h, z - d.z) == Blocks.AIR \
+							and shape.block_at(x - d.x, h + 1, z - d.z) == Blocks.AIR:
+						return [Vector3i(x, h, z), d]
+	return null
 
 # --- Règles du monde (jalon 8) -------------------------------------------------
 
