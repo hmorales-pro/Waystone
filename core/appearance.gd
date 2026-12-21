@@ -183,6 +183,28 @@ static func face_colors(skin: Color, hair: Color) -> Dictionary:
 	return {"pupil": WS.FACE_PUPIL_COLOR, "eye_white": WS.FACE_EYE_WHITE, "brow": brow}
 
 
+## Couleur du revers de la manche, entre le manteau `coat` et la main
+## `skin` : le manteau assombri de `shade`, puis encore assombri ou éclairci
+## (du plus petit pas qui suffit) jusqu'à se détacher de la peau d'au moins
+## WS.AVATAR_CUFF_CONTRAST : la main ne se fond jamais dans la manche (manteau
+## de lin sur peau claire, manteau noisette sur peau ébène), en troisième
+## personne comme en vue subjective.
+static func cuff_color(coat: Color, skin: Color, shade: float) -> Color:
+	var base := coat.darkened(shade)
+	if contrast_ratio(base, skin) >= WS.AVATAR_CUFF_CONTRAST:
+		return base
+	var k := 0.0
+	while k < 1.0:
+		k = minf(k + WS.AVATAR_CUFF_STEP, 1.0)
+		var dark := base.darkened(k)
+		if contrast_ratio(dark, skin) >= WS.AVATAR_CUFF_CONTRAST:
+			return dark
+		var light := base.lightened(k)
+		if contrast_ratio(light, skin) >= WS.AVATAR_CUFF_CONTRAST:
+			return light
+	return base
+
+
 ## Texte stable qui identifie l'apparence (cache des maillages).
 static func cache_key(a: Dictionary) -> String:
 	var parts := PackedStringArray()

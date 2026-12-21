@@ -296,6 +296,10 @@ static func viewmodel_copy(mat: Material) -> ShaderMaterial:
 		if value != null:
 			copy.set_shader_parameter(u["name"], value)
 	copy.set_shader_parameter("use_model_space", true)
+	# Reflet de la lumière de la vue subjective : celui du bloc posé.
+	var spec: Variant = src.get_shader_parameter("specular_value")
+	if spec != null:
+		copy.set_shader_parameter("view_specular", spec)
 	copy.render_priority = WS.FP_ARMS_RENDER_PRIORITY
 	for entry: Array in _night_params.duplicate():
 		if entry[0] == mat:

@@ -103,8 +103,10 @@ var _hand: Node3D
 var _hand_mesh: MeshInstance3D
 var _held_pivot: Node3D
 var _held: MeshInstance3D
-## Matériau du bras (manche et main).
+## Matériaux du bras : la manche, et la main (la même lumière, plus l'ombre
+## du bloc tenu : held_shadow_transform).
 var _material: ShaderMaterial
+var _hand_material: ShaderMaterial
 var _fp_parts := {}
 var _wanted_held := Blocks.AIR
 var _gesture := 0
@@ -171,14 +173,27 @@ func _init() -> void:
 	_material = ShaderMaterial.new()
 	_material.shader = VIEWMODEL_SHADER
 	_material.render_priority = WS.FP_ARMS_RENDER_PRIORITY
+	match_material(_material, PasseurMesh.material())
+	_hand_material = _material.duplicate() as ShaderMaterial
+	_hand_material.set_shader_parameter("held_shadow", 0.0)
 	for mi: MeshInstance3D in [_fore, _hand_mesh, _held]:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for mi: MeshInstance3D in [_fore, _hand_mesh]:
-		mi.material_override = _material
+	_fore.material_override = _material
+	_hand_mesh.material_override = _hand_material
 	_collect_materials()
 	apply_layout(WS.FP_VIEW_FOV, Vector2(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height")))
 	_apply_pose(pose(0, 1.0, {}))
+
+
+## Règle le matériau de vue subjective `view` comme le matériau du Passeur
+## `src` (rugosité, spéculaire, liseré) : même lumière, même couleur que le
+## Passeur vu en troisième personne.
+static func match_material(view: ShaderMaterial, src: BaseMaterial3D) -> void:
+	view.set_shader_parameter("roughness_value", src.roughness)
+	view.set_shader_parameter("view_specular", src.metallic_specular)
+	view.set_shader_parameter("view_rim", src.rim if src.rim_enabled else 0.0)
+	view.set_shader_parameter("view_rim_tint", src.rim_tint)
 
 
 ## Pièces et couleurs de l'apparence `a` (celle du joueur local).
@@ -295,6 +310,7 @@ static func view_material(src: Material) -> Material:
 func _show_held(id: int) -> void:
 	held = id
 	_held.visible = id != Blocks.AIR
+	_hand_material.set_shader_parameter("held_shadow", 1.0 if id != Blocks.AIR else 0.0)
 	if not _fp_parts.is_empty():
 		_hand_mesh.mesh = _fp_parts["hand_hold" if id != Blocks.AIR else "hand_rest"]
 	if id != Blocks.AIR:
@@ -304,7 +320,7 @@ func _show_held(id: int) -> void:
 
 ## Matériaux du bras et du bloc tenu ; la lumière leur sera renvoyée.
 func _collect_materials() -> void:
-	_mats = [_material]
+	_mats = [_material, _hand_material]
 	if _held.mesh != null:
 		for s in _held.mesh.get_surface_count():
 			_mats.append(_held.mesh.surface_get_material(s))
@@ -466,6 +482,15 @@ func _apply_pose(p: Dictionary) -> void:
 	var facing := Basis(Vector3.RIGHT, wrist_turn) * Basis.looking_at(block_dir, Vector3.UP) \
 		* Basis(Vector3.RIGHT, HELD_VIEW_PITCH) * Basis(Vector3.UP, HELD_VIEW_YAW)
 	_held_pivot.basis = _hand.basis.inverse() * facing
+	if held != Blocks.AIR:
+		_hand_material.set_shader_parameter("held_from_model", held_shadow_transform())
+
+
+## Du repère du maillage de la main à celui du bloc tenu (cube de 0 à 1) :
+## la main est à l'ombre du bloc là où le rayon vers le soleil le traverse,
+## comme celle du Passeur (le bras ne reçoit pas les ombres de la scène).
+func held_shadow_transform() -> Transform3D:
+	return (_held_pivot.transform * _held.transform).affine_inverse() * _hand_mesh.transform
 
 
 # --- Mesures (tests) ---------------------------------------------------------------

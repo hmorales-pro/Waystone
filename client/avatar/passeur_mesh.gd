@@ -241,7 +241,7 @@ static func _build_first_person(a: Dictionary) -> Dictionary:
 	var out := {}
 	# Manche : celle du Passeur (même épaisseur), revers au poignet.
 	var st := _begin()
-	var cuff := coat.darkened(CUFF_SHADE)
+	var cuff := Appearance.cuff_color(coat, skin, CUFF_SHADE)
 	var sleeve: Array = [
 		_ring(-FP_SLEEVE, 0.046 * t, 0.044 * t), _ring(-FP_SLEEVE + 0.02, 0.057 * t, 0.055 * t),
 		_ring(-FP_SLEEVE + 0.03, 0.051 * t, 0.049 * t), _ring(-FP_SLEEVE + 0.12, 0.053 * t, 0.051 * t),
@@ -493,7 +493,7 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 
 	# Avant-bras : manche, revers plus sombre, main en moufle.
 	st = _begin()
-	var cuff := coat.darkened(CUFF_SHADE)
+	var cuff := Appearance.cuff_color(coat, skin, CUFF_SHADE)
 	var sleeve: Array = [
 		_ring(-0.215, 0.052 * t, 0.05 * t), _ring(-0.195, 0.057 * t, 0.055 * t), _ring(-0.185, 0.051 * t, 0.049 * t),
 		_ring(-0.12, 0.053 * t, 0.051 * t), _ring(0.03, 0.057 * t, 0.056 * t)]

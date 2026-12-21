@@ -124,6 +124,11 @@ func _process(delta: float) -> void:
 	camera_rig.set_reason(CameraRig.REASON_EMOTE, avatar.current_loop_emote() != "")
 	var raft_yaw := 0.0
 	if at_helm:
+		# Assis à la place du barreur, à chaque image, comme les autres le
+		# voient (RemotePlayer._process) : le radeau a pu bouger depuis le
+		# dernier pas de physique du joueur (_drive), et le Passeur, la
+		# caméra et son ombre resteraient en arrière, à l'eau derrière la poupe.
+		global_position = driving_raft.seat_global_position()
 		raft_yaw = driving_raft.global_rotation.y
 		if not _was_at_helm:
 			_helm_last_yaw = raft_yaw

@@ -1150,6 +1150,10 @@ const FACE_PUPIL_CONTRAST := 4.5
 const FACE_BROW_CONTRAST := 1.6
 const FACE_BROW_STEP := 0.05
 const FACE_CONTRAST_FLARE := 0.05
+## Revers de la manche (Appearance.cuff_color) : contraste minimal avec la
+## peau (même mesure que le visage), pas d'assombrissement ou d'éclaircissement.
+const AVATAR_CUFF_CONTRAST := 2.0
+const AVATAR_CUFF_STEP := 0.05
 const AVATAR_HAIR_COLORS := {
 	"waystone:cheveux_noirs": Color("2b2019"), "waystone:cheveux_chatains": Color("5a3a22"),
 	"waystone:cheveux_cuivre": Color("8a5a2b"), "waystone:cheveux_blonds": Color("c9a066"),

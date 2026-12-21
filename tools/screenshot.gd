@@ -20,6 +20,14 @@ const WORLD_VOYAGE := "__captures_voyage"
 const DAWN_SHOT_TIME := 2.27
 const DAY_LINE_SHOT_TIME := 2.6
 const DAWN_CARD_MAX_FRAMES := 600
+## Pseudo du joueur local pendant les captures (son allure : manteau de lin,
+## peau claire).
+const CAPTURE_NICKNAME := "Voyageur 225"
+## Horizon chargé avant la carte de l'aube (_wait_horizon) : rayon et
+## demi-hauteur (blocs) autour de l'œil, attente maximale (images).
+const HORIZON_LOAD_RADIUS := 96.0
+const HORIZON_LOAD_HEIGHT := 24.0
+const HORIZON_LOAD_MAX_FRAMES := 1800
 ## Pistes (jalon 8) : masquées dans toutes les captures sauf les leurs.
 ## Heure de la piste du soir (1er jour, 16 h 48), écart (blocs, vers -Z) du
 ## bloc cassé pour la note du carnet, trait d'encre attendu sur la capture
@@ -258,6 +266,11 @@ func _run() -> void:
 		await _shot_ui("8s_mon_passeur")
 		menu.free()
 	var session: Node = root.get_node("Session")
+	# Même Passeur d'une capture à l'autre (pseudo par défaut tiré au hasard
+	# sinon) : manteau de lin sur peau claire, le cas où la main se fondrait
+	# dans la manche. Pas enregistré dans le profil.
+	if not session.has_appearance():
+		session._nickname = CAPTURE_NICKNAME
 	session.start_solo(WORLD, _seed)
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	_game = game
@@ -284,6 +297,8 @@ func _run() -> void:
 	# Jalon 8 : la carte de l'aube (le 3e jour se lève), puis la ligne du
 	# jour seule l'après-midi. Les captures suivantes reprennent leur heure.
 	if _wants(["8c_aube_jour", "8b_jour_hud"]):
+		# Le large d'abord (îlots au loin) : la carte de l'aube n'attend pas.
+		await _wait_horizon(game.world, player.head.global_position)
 		game.server.set_world_time(DAWN_SHOT_TIME)
 		var waited := 0
 		while (game.hud._dawn_card.modulate.a < 0.99 or not game.hud._dawn_card.visible) and waited < DAWN_CARD_MAX_FRAMES:
@@ -1552,6 +1567,23 @@ func _wants(names: Array) -> bool:
 ## SKIP_SETTLE_FRAMES sinon (--only : on prépare le monde sans attendre).
 func _settle_for(names: Array, frames: int) -> void:
 	await _settle(frames if _wants(names) else mini(frames, SKIP_SETTLE_FRAMES))
+
+
+## Attend que le terrain soit chargé et maillé autour de `pos` (comme les
+## autres vues : is_area_loaded), puis jusqu'à HORIZON_LOAD_RADIUS blocs
+## (l'horizon : rives et îlots au loin), au plus HORIZON_LOAD_MAX_FRAMES
+## images en tout ; puis l'affichage se pose.
+func _wait_horizon(world: World, pos: Vector3) -> void:
+	var waited := 0
+	while not world.is_area_loaded(pos, 4) and waited < HORIZON_LOAD_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	var r := Vector3(HORIZON_LOAD_RADIUS, HORIZON_LOAD_HEIGHT, HORIZON_LOAD_RADIUS)
+	while not world.is_area_meshed(AABB(pos - r, r * 2.0)) and waited < HORIZON_LOAD_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	print("  horizon chargé en %d images%s" % [waited, " (délai dépassé)" if waited >= HORIZON_LOAD_MAX_FRAMES else ""])
+	await _settle(SKY_SETTLE_FRAMES)
 
 
 ## Capture d'écran à l'heure `t` (par défaut celle des captures de jour).

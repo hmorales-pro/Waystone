@@ -16,6 +16,8 @@ const CRAFT_BENCH_MAX_MS := 5.0
 ## confondent à l'œil (le sable et la lanterne : 0,08 ; les planches et les
 ## briques, que l'on distingue : 0,10).
 const SWATCH_CLOSE_GAP := 0.09
+## Priorité de traitement du nœud qui suit les _process de l'image (_after_process_probe).
+const AFTER_PROCESS_PRIORITY := 1000000
 
 var _failures := 0
 var _checks := 0
@@ -1848,8 +1850,36 @@ func _test_fp_arms_pose() -> void:
 	check(code.contains("void light()") and code.contains("shadows_disabled") and code.contains("sun_visibility")
 		and code.contains("sky_visibility"), "bras : éclairé par la scène, sans ses ombres, soleil et ciel réglables")
 	check(mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY, "bras : dessiné après le voile des arêtes")
+	# Même lumière que le Passeur vu en troisième personne : le calcul du
+	# moteur (Burley, GGX, liseré), avec la rugosité, le spéculaire et le
+	# liseré de son matériau (pas de reflet plus fort : main délavée).
+	var avatar_mat := PasseurMesh.material()
+	check(code.contains("fd90_minus_1") and code.contains("rim_light") and not code.contains("SPECULAR_POWER"),
+		"bras : diffus, reflet et liseré du moteur")
+	check(is_equal_approx(mat.get_shader_parameter("roughness_value"), avatar_mat.roughness)
+		and is_equal_approx(mat.get_shader_parameter("view_specular"), avatar_mat.metallic_specular)
+		and is_equal_approx(mat.get_shader_parameter("view_rim"), avatar_mat.rim)
+		and is_equal_approx(mat.get_shader_parameter("view_rim_tint"), avatar_mat.rim_tint),
+		"bras : rugosité, spéculaire et liseré du matériau du Passeur")
+	# Le bloc tenu fait de l'ombre à la main (comme sur le Passeur) : repère
+	# du maillage de la main -> cube du bloc ; rien sans bloc en main.
+	var hand_mat := arms._hand_mesh.material_override as ShaderMaterial
+	check(hand_mat != mat and hand_mat.shader == FirstPersonArms.VIEWMODEL_SHADER
+		and code.contains("HELD_SHADOW"), "main : son matériau, avec l'ombre du bloc tenu")
+	var held_was := arms.held
+	arms._show_held(Blocks.PLANKS)
+	arms._apply_pose(arms.pose(0, 1.0, {}))
+	var to_block := arms.held_shadow_transform()
+	var centre := (arms._relative(arms._hand_mesh).affine_inverse() * arms._relative(arms._held)) * (Vector3.ONE * 0.5)
+	check(is_equal_approx(hand_mat.get_shader_parameter("held_shadow"), 1.0)
+		and (to_block * centre).is_equal_approx(Vector3.ONE * 0.5)
+		and (hand_mat.get_shader_parameter("held_from_model") as Transform3D).is_equal_approx(to_block),
+		"bloc en main : la main sait où est le bloc (centre %s)" % (to_block * centre))
+	arms._show_held(Blocks.AIR)
+	check(is_equal_approx(hand_mat.get_shader_parameter("held_shadow"), 0.0), "main vide : pas d'ombre de bloc")
+	arms._show_held(held_was)
 	if VisualSettings.midpoly():
-		var block_mats := arms.materials().slice(1)
+		var block_mats := arms.materials().slice(2)
 		var all_view := not block_mats.is_empty()
 		for m: Material in block_mats:
 			all_view = all_view and m is ShaderMaterial and (m as ShaderMaterial).shader == MidPolyStyle.VIEWMODEL_BLOCK_SHADER \
@@ -2042,6 +2072,29 @@ func _test_face_contrast() -> void:
 	var dark := WS.AVATAR_HAIR_COLORS["waystone:cheveux_noirs"] as Color
 	check(Appearance.face_colors(WS.AVATAR_SKIN_TONES["waystone:peau_claire"], dark)["brow"] == dark,
 		"cheveux noirs sur peau claire : sourcils de la couleur des cheveux")
+	# Revers de la manche : la main se détache toujours de la manche, pour
+	# tous les manteaux et toutes les peaux ; même revers sur le Passeur et
+	# sur le bras en vue subjective (même couleur dans la même lumière).
+	var worst := INF
+	for skin_key: String in WS.AVATAR_SKIN_TONES:
+		var skin: Color = WS.AVATAR_SKIN_TONES[skin_key]
+		for coat_key: String in WS.AVATAR_COAT_CHOICES:
+			var cuff := Appearance.cuff_color(WS.AVATAR_PALETTE[coat_key], skin, PasseurMesh.CUFF_SHADE)
+			worst = minf(worst, Appearance.contrast_ratio(cuff, skin))
+	check(worst >= WS.AVATAR_CUFF_CONTRAST, "revers de la manche : se détache de la peau partout (%.2f)" % worst)
+	var marine := WS.AVATAR_PALETTE["waystone:marine"] as Color
+	check(Appearance.cuff_color(marine, WS.AVATAR_SKIN_TONES["waystone:peau_claire"], PasseurMesh.CUFF_SHADE)
+		== marine.darkened(PasseurMesh.CUFF_SHADE), "revers : le manteau assombri quand il suffit")
+	var look := Appearance.sanitize({"coat": "waystone:lin", "skin": "waystone:peau_claire"}, "Yuki")
+	var cuff_lin := Appearance.cuff_color(WS.AVATAR_PALETTE["waystone:lin"], WS.AVATAR_SKIN_TONES["waystone:peau_claire"],
+		PasseurMesh.CUFF_SHADE)
+	var has_cuff := func(mesh: Mesh) -> bool:
+		for c: Color in mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]:
+			if maxf(absf(c.r - cuff_lin.r), maxf(absf(c.g - cuff_lin.g), absf(c.b - cuff_lin.b))) < 1.0 / 255.0:
+				return true
+		return false
+	check(has_cuff.call(PasseurMesh.parts(look, false)["forearm"]) and has_cuff.call(PasseurMesh.first_person_parts(look)["sleeve"]),
+		"lin sur peau claire : même revers contrasté au Passeur et au bras en vue subjective")
 
 func _test_block_looks() -> void:
 	# Chaque bloc a une apparence connue ; l'eau est liquide, le verre du verre
@@ -4657,6 +4710,19 @@ func _frames(n: int) -> void:
 		await physics_frame
 
 
+## Nœud qui émet `done` après les _process de chaque image (priorité la plus
+## basse) : l'état affiché, avant le pas de physique suivant.
+func _after_process_probe() -> Node:
+	var script := GDScript.new()
+	script.source_code = "extends Node\nsignal done\nfunc _process(_delta: float) -> void:\n\tdone.emit()\n"
+	script.reload()
+	var probe := Node.new()
+	probe.set_script(script)
+	probe.process_priority = AFTER_PROCESS_PRIORITY
+	root.add_child(probe)
+	return probe
+
+
 ## Menu principal : nouveau monde, Balade choisie par défaut (Voyage au
 ## choix) ; monde existant, choix désactivé montrant ses règles.
 func _test_menu_rules() -> void:
@@ -6130,10 +6196,35 @@ func _test_solo_raft() -> void:
 	# Naviguer : la touche « avancer » devient une consigne pour le radeau.
 	var start: Vector3 = vm.rafts[raft.raft_id].position
 	Input.action_press("move_forward")
-	await _frames(150)
+	# Le Passeur local est assis là où les autres le voient (RemotePlayer :
+	# la place du barreur, Raft.seat_global_position), même radeau en marche :
+	# à l'image, pas en retard d'un pas de physique ; hanches au-dessus du pont.
+	var seat_gap := 0.0
+	var hips_ok := true
+	# Mesuré après les _process de l'image (ce que l'écran montre), avant le
+	# pas de physique suivant.
+	var shown := _after_process_probe()
+	var until := Engine.get_physics_frames() + 150
+	while Engine.get_physics_frames() < until:
+		await shown.done
+		var seat := raft.seat_global_position()
+		seat_gap = maxf(seat_gap, player.avatar.global_position.distance_to(seat))
+		hips_ok = hips_ok and (player.avatar.global_transform * player.avatar.joint_transform("hips")).origin.y \
+			> raft.global_position.y + WS.RAFT_DECK_HEIGHT
 	Input.action_release("move_forward")
 	var data: VehicleManager.RaftData = vm.rafts[raft.raft_id]
 	check(start.z - data.position.z > 3.0, "le radeau avance vers l'avant (%.1f blocs)" % (start.z - data.position.z))
+	# Même sans pas de physique du joueur après celui du radeau (image lente,
+	# outil de captures) : placé à l'image, pas au pas de physique.
+	player.set_physics_process(false)
+	for i in 30:
+		vm.set_input(me, 1.0, 0.0, Time.get_ticks_msec())
+		await shown.done
+		seat_gap = maxf(seat_gap, player.avatar.global_position.distance_to(raft.seat_global_position()))
+	player.set_physics_process(true)
+	shown.queue_free()
+	check(seat_gap < 0.02, "à la barre, radeau en marche : le Passeur local est sur la place du barreur (écart max %.3f)" % seat_gap)
+	check(hips_ok, "à la barre : ses hanches restent au-dessus du pont")
 	check(absf(data.position.y - Raft.float_height()) < 0.001, "et reste à fleur d'eau")
 	# Une fois le radeau arrêté (la décélération prend moins de deux secondes).
 	await _frames(150)
