@@ -8,7 +8,7 @@ extends Node
 ## - Le monde garde « découvert d'abord par… » (WorldSave.discoveries, dans
 ##   world.json) et « had_guests » (un second pseudo est entré).
 ## - Chaque nouvelle entrée est envoyée au joueur (receive_journal_entry) ;
-##   la première découverte du monde, à tous (receive_discovery).
+##   la première découverte du monde, à tous (receive_discovery), juste avant.
 ## - La contrée sous chaque joueur est relevée au plus une fois par
 ##   WS.JOURNAL_SAMPLE_INTERVAL, et notée quand elle reste la même pendant
 ##   WS.JOURNAL_REGION_DWELL.
@@ -131,9 +131,9 @@ func _has_other_player(p: ServerPlayer) -> bool:
 # --- Noter -------------------------------------------------------------------------------
 
 ## Note `key` dans la catégorie `cat` du carnet de `p` (jour du monde,
-## champs de `extra`). Nouvelle : réclamée comme découverte du monde,
-## envoyée au joueur (sauf `send` faux : elle lui arrivera avec world_info),
-## et la première découverte est annoncée à tous. Vrai si elle est nouvelle.
+## champs de `extra`). Nouvelle : réclamée comme découverte du monde (la
+## première est annoncée à tous), puis envoyée au joueur (sauf `send` faux :
+## elle lui arrivera avec world_info). Vrai si elle est nouvelle.
 func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, send := true) -> bool:
 	if p.journal.has(cat, key):
 		return false
@@ -143,12 +143,15 @@ func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, sen
 	if not p.journal.note(cat, key, entry):
 		return false
 	var first := server.save.discoveries.claim(cat, key, p.nickname, day)
-	var present: bool = server.players.get(p.peer_id) == p
-	if send and present and CarnetContent.has_entry(cat, key):
-		server.game.receive_journal_entry.rpc_id(p.peer_id, cat, key, entry)
+	# La découverte part avant l'entrée : sur le même canal fiable (donc
+	# ordonné), le joueur la reçoit au plus tard avec elle ; une entrée
+	# nouvelle n'est jamais montrée sans son « découvert d'abord par… ».
 	if first:
 		for id: int in server.players:
 			server.game.receive_discovery.rpc_id(id, cat, key, p.nickname, day)
+	var present: bool = server.players.get(p.peer_id) == p
+	if send and present and CarnetContent.has_entry(cat, key):
+		server.game.receive_journal_entry.rpc_id(p.peer_id, cat, key, entry)
 	noted.emit(p.peer_id, cat, key, first)
 	if cat == Journal.CONTREES and p.journal.has_all_land_regions():
 		note(p, Journal.ETAPES, Journal.ALL_REGIONS, {}, send)

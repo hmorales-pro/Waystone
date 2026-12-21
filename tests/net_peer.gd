@@ -26,7 +26,8 @@ extends SceneTree
 ## et le voit en bloc inconnu. Carnet de route : le client reçoit avec le
 ## monde les découvertes (la base de l'hôte) et « had_guests » ; le bloc qu'il
 ## casse est noté dans son carnet (notification « Carnet : … ») ; l'hôte voit
-## arriver la découverte des planches du client (receive_discovery) et
+## arriver la découverte des planches du client (receive_discovery), que le
+## client reçoit avant l'entrée de son carnet (même canal fiable), et
 ## apprend qu'un invité est venu (receive_had_guests) ; après
 ## reconnexion, le client retrouve son carnet. Mon Passeur : chacun a choisi
 ## son apparence dans son profil ; l'hôte voit celle du client (vérifiée par
@@ -84,12 +85,19 @@ var _session: Node
 var _game: Node
 ## Vrai une fois que le barreur simulé de l'hôte a fini.
 var _raft_drive_done := false
+## Messages du HUD vus depuis le début de la partie en cours (texte → vrai),
+## relevés à chaque image : un message s'efface au bout de
+## WS.NOTIFICATION_DURATION, et une machine chargée peut n'arriver à sa
+## vérification qu'après (ex. « Nouvelle recette possible », affiché dès
+## l'arrivée des troncs, vérifié bien plus tard).
+var _seen_notices := {}
 
 
 func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--role="):
 			_role = arg.trim_prefix("--role=")
+	process_frame.connect(_watch_notices)
 	_run.call_deferred()
 
 
@@ -132,6 +140,7 @@ func _run() -> void:
 
 
 func _start_game() -> Player:
+	_seen_notices.clear()
 	_game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(_game)
 	var t0 := Time.get_ticks_msec()
@@ -382,7 +391,7 @@ func _run_client() -> void:
 		return _fail("heure reçue %f au lieu de %f" % [sky.time, HOST_TIME])
 	if not sky.is_night() or sky.daylight != 0.0:
 		return _fail("il devrait faire nuit chez le client (jour : %f)" % sky.daylight)
-	for text in _game.hud.get_notification_texts():
+	for text: String in _seen_notices:
 		if text == SkyController.NIGHTFALL_TEXT or text == SkyController.DAWN_TEXT:
 			return _fail("annonce « %s » à l'arrivée" % text)
 	if _game.hud.dawn_cards_shown != 0:
@@ -458,7 +467,7 @@ func _run_client() -> void:
 		await process_frame
 	if not _game.journal.has(Journal.MATIERES, drop_key):
 		return _fail("matière %s absente du carnet du client" % drop_key)
-	if not await _wait_notification("Carnet : %s" % CarnetContent.name_of(Journal.MATIERES, drop_key)):
+	if not await _wait_carnet_notice(CarnetContent.name_of(Journal.MATIERES, drop_key)):
 		return _fail("pas de notification du carnet pour %s" % drop_key)
 	_log("carnet : %s noté, notification affichée" % drop_key)
 
@@ -495,12 +504,17 @@ func _run_client() -> void:
 	if _game.inventory.get_count(Blocks.PLANKS) != 4 or _game.inventory.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
 		return _fail("planches non fabriquées (%s)" % _game.inventory.to_network())
 	_log("planches fabriquées par le serveur, inventaire reçu")
+	# La découverte du monde part avant l'entrée du carnet, sur le même canal
+	# fiable : quand l'entrée est là, la découverte doit déjà y être.
 	t0 = Time.get_ticks_msec()
 	while not _game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks") and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks") != CLIENT_NICK:
-		return _fail("planches absentes du carnet ou des découvertes du client")
-	_log("carnet : planches notées, découvertes par le client")
+	if not _game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks"):
+		return _fail("planches absentes du carnet du client")
+	var planks_by: String = _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks")
+	if planks_by != CLIENT_NICK:
+		return _fail("planches dans le carnet du client sans leur découverte (« %s ») : reçue après l'entrée ?" % planks_by)
+	_log("carnet : planches notées, découvertes par le client (découverte reçue avant l'entrée)")
 	player.craft("glass", 1)
 	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION):
 		return _fail("refus du verre (pas d'établi) non expliqué")
@@ -617,15 +631,46 @@ func _run_client() -> void:
 	quit(0)
 
 
-## Attend un message affiché par le HUD qui contient `part`.
+## Attend un message affiché par le HUD qui contient `part` (affiché
+## maintenant ou plus tôt dans cette partie : _seen_notices).
 func _wait_notification(part: String) -> bool:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
-		for text in _game.hud.get_notification_texts():
+		_watch_notices()
+		for text: String in _seen_notices:
 			if part in text:
 				return true
 		await process_frame
 	return false
+
+
+## Attend un message du carnet qui nomme `entry_name` : « Carnet : … ✎ », seul
+## ou regroupé avec des entrées notées juste avant ou après (Hud.journal_noted).
+func _wait_carnet_notice(entry_name: String) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		_watch_notices()
+		for text: String in _seen_notices:
+			if _carnet_names(text).has(entry_name):
+				return true
+		await process_frame
+	return false
+
+
+## Noms d'un message du carnet (forme de Hud.carnet_notice) ; vide pour un
+## autre message.
+static func _carnet_names(text: String) -> PackedStringArray:
+	var around := Hud.carnet_notice(PackedStringArray(["|"])).split("|") # « Carnet : », « ✎ »
+	if not text.begins_with(around[0]) or not text.ends_with(around[1]):
+		return PackedStringArray()
+	return text.trim_prefix(around[0]).trim_suffix(around[1]).split(", ")
+
+
+## Relève les messages du HUD affichés maintenant (voir _seen_notices).
+func _watch_notices() -> void:
+	if is_instance_valid(_game) and _game.is_node_ready() and _game.hud != null:
+		for text in _game.hud.get_notification_texts():
+			_seen_notices[text] = true
 
 
 ## Le client vole jusqu'à `target` à vitesse raisonnable (le serveur refuse

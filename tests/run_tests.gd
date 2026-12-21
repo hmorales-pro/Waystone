@@ -7918,8 +7918,19 @@ func _test_solo_journal() -> void:
 	_game.journal.load_save(sp.journal.to_network()) # la copie suit le serveur
 
 	# Fabriquer : la recette ; refusée : rien ; produit d'une recette : pas une matière.
+	# La découverte du monde part avant l'entrée du carnet (même canal fiable) :
+	# quand le message « Carnet : Planches » s'affiche, elle est déjà connue.
+	var by_at_notice := []
+	var on_notice := func(node: Node) -> void:
+		if node is Label and (node as Label).text.begins_with("Carnet : "):
+			by_at_notice.append(_game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks"))
+	var notices := hud.get_node("Notifications")
+	notices.child_entered_tree.connect(on_notice)
 	_set_inventory(Recipes.find("planks")["in"])
 	check(server.handle_craft(me, "planks", 1) == "", "planches fabriquées")
+	notices.child_entered_tree.disconnect(on_notice)
+	check(by_at_notice == [sp.nickname],
+		"découverte des planches reçue avant l'entrée du carnet (%s)" % [by_at_notice])
 	check(sp.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks"), "savoir-faire : planches")
 	check(not sp.journal.has(Journal.MATIERES, Blocks.text_key(Blocks.PLANKS)), "les planches ne sont pas une matière")
 	_set_inventory({})
