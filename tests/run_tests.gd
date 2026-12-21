@@ -102,6 +102,7 @@ func _run() -> void:
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
 	_test("carnet à l'écran : construit et rempli sans affichage (vide, complet, inconnues)", _test_journal_panel_build)
+	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
@@ -3688,6 +3689,18 @@ func _test_journal_texts() -> void:
 		"soi, avec des invités")
 	check(JournalPanel.discovery_line(d, Journal.CONTREES, "waystone:forest", "Léa", false) == ""
 		and JournalPanel.discovery_line(d, Journal.CONTREES, "waystone:beach", "Léa", true) == "", "en solo, ou personne : rien")
+	# Le même joueur, quelle que soit la casse du pseudo (Nickname.key_of).
+	d.claim(Journal.CONTREES, "waystone:plains", "tom", 2)
+	check(JournalPanel.discovery_line(d, Journal.CONTREES, "waystone:plains", "Tom", false) == ""
+		and JournalPanel.discovery_line(d, Journal.CONTREES, "waystone:plains", "TOM", true) == "Tu es le premier Passeur à l'avoir vu.",
+		"« tom » revenu en « Tom » : c'est soi")
+	# Rubans : le nom se lit sur sa couleur (encre sur un ruban clair).
+	for i in JournalPanel.TAB_COLOR_KEYS.size():
+		var ribbon: Color = WS.AVATAR_PALETTE[JournalPanel.TAB_COLOR_KEYS[i]]
+		var ratio := JournalPanel.contrast_ratio(JournalPanel.ribbon_text_color(ribbon), ribbon)
+		check(ratio >= JournalPanel.RIBBON_MIN_CONTRAST, "ruban « %s » lisible (contraste %.1f:1)" % [JournalPanel.TAB_NAMES[i], ratio])
+	check(JournalPanel.ribbon_text_color(WS.AVATAR_PALETTE["waystone:ocre"]) == Color(WS.JOURNAL_INK_COLOR, 1.0)
+		and is_equal_approx(JournalPanel.contrast_ratio(Color.BLACK, Color.WHITE), 21.0), "ocre : à l'encre ; noir sur blanc 21:1")
 	# Journal daté : calculé, regroupé par jour, plus récent en haut ; entrées
 	# inconnues et jours absents ignorés.
 	var j := Journal.new()
@@ -3837,6 +3850,62 @@ func _test_journal_panel_build() -> void:
 		and not odd_joined.contains("Lune") and not odd_joined.contains("Coquillage") and not odd_joined.contains("Souvenirs"),
 		"entrées et catégories inconnues : ignorées")
 	check(odd_joined.contains("Marais") and odd_joined.contains("Planches"), "entrées connues aux champs bizarres : montrées sans jour")
+	panel.close_journal()
+	panel.free()
+
+
+## Un autre onglet s'ouvre en haut (Voyages : le jour le plus récent) ; une
+## autre entrée, en haut de son détail ; Page↓ fait défiler la page de droite
+## (Voyages : les tampons du bas) ; un tampon par ligne, le cercle en haut.
+func _test_journal_panel_scroll() -> void:
+	var panel := JournalPanel.new()
+	root.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	panel.size = Vector2(1280, 720)
+	var full := Journal.new()
+	var day := 1
+	for cat in Journal.CATEGORIES:
+		for key in CarnetContent.keys_of(cat):
+			full.note(cat, key, {"day": day})
+			day = day % 9 + 1
+	full.stats = {Journal.STAT_ON_FOOT: 3210.0, Journal.STAT_DAYS: 6}
+	panel.setup(full, Discoveries.new(), func() -> bool: return false, Vector3.ZERO, "Léa")
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.SKILLS)
+	panel.select_entry(panel.entry_count() - 1)
+	for i in 4:
+		await process_frame
+	check(panel.list_scroll_position() > 0, "dernière entrée de Savoir-faire : la liste a défilé (%d)" % panel.list_scroll_position())
+	panel.select_tab(JournalPanel.Tab.TRAVELS)
+	for i in 4:
+		await process_frame
+	check(panel.list_scroll_position() == 0 and panel.detail_scroll_position() == 0,
+		"Voyages s'ouvre en haut (%d, %d)" % [panel.list_scroll_position(), panel.detail_scroll_position()])
+	for i in 6:
+		panel.scroll_detail(1)
+	await process_frame
+	var scrolled := panel.detail_scroll_position()
+	check(scrolled > 0, "Page↓ : la page de droite défile (%d)" % scrolled)
+	var first: Control = panel.find_child("Stamp_*", true, false)
+	var stamps := first.get_parent() if first != null else null
+	var one_column := stamps is VBoxContainer and stamps.get_child_count() == CarnetContent.keys_of(Journal.ETAPES).size()
+	var top_aligned := true
+	if one_column:
+		for cell: Control in stamps.get_children():
+			var mark: Control = cell.get_child(0)
+			var text: Control = cell.get_child(1)
+			top_aligned = (top_aligned and is_equal_approx(mark.position.y, 0.0) and is_equal_approx(text.position.y, 0.0)
+				and is_equal_approx(cell.size.x, stamps.size.x))
+	check(one_column and top_aligned, "tampons : un par ligne, toute la largeur, cercle aligné en haut")
+	var last: Control = stamps.get_child(stamps.get_child_count() - 1) if one_column else null
+	var view: Rect2 = panel._detail_scroll.get_global_rect()
+	check(last != null and last.get_global_rect().end.y <= view.end.y + 1.0,
+		"Page↓ : le dernier tampon devient visible (%s dans %s)" % [last.get_global_rect() if last else Rect2(), view])
+	panel.select_tab(JournalPanel.Tab.MATERIALS)
+	panel.scroll_detail(3)
+	panel.select_entry(1)
+	await process_frame
+	check(panel.detail_scroll_position() == 0, "autre entrée : son détail commence en haut")
 	panel.close_journal()
 	panel.free()
 

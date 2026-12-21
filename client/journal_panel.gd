@@ -18,7 +18,8 @@ extends Control
 ##   chiffres, et les tampons des étapes.
 ## - Les entrées notées depuis la dernière ouverture portent ✦ (mémoire du
 ##   client seulement).
-## - Clavier : ← → onglet, ↑ ↓ entrée ; J ou Échap ferme. Tant qu'il est
+## - Clavier : ← → onglet, ↑ ↓ entrée (Voyages : la page de gauche défile),
+##   Page ↑ ↓ : la page de droite défile ; J ou Échap ferme. Tant qu'il est
 ##   ouvert, il garde les touches (comme le sac) ; Tab et M le ferment et
 ##   laissent passer la touche (le sac ou la carte s'ouvre à sa place).
 ## Entrées et catégories inconnues (pack absent, version plus récente) :
@@ -52,7 +53,7 @@ const NUMBERS_TITLE := "En chiffres"
 const STAMPS_TITLE := "Étapes"
 const EMPTY_LOG_HINT := "Le voyage commence à peine."
 const FOOTER_LEFT := "← → : onglet    ↑ ↓ : parcourir"
-const FOOTER_RIGHT := "{toggle_journal} ou Échap : fermer"
+const FOOTER_RIGHT := "Page ↑ ↓ : défiler    {toggle_journal} ou Échap : fermer"
 ## Espace insécable des milliers (« 1 204 »).
 const NBSP := "\u00a0"
 
@@ -80,13 +81,17 @@ const ROW_GAP := 2
 const ROW_PADDING := 4
 const ROW_ICON := 26.0
 const DETAIL_ICON := 48.0
-const STAMP_SIDE := 50.0
+const STAMP_SIDE := 40.0
+const STAMP_GAP := 6
 const PARAGRAPH_GAP := 10
 const RULE_HEIGHT := 1.0
 const RULE_ALPHA := 0.35
 const SELECTED_BG_ALPHA := 0.08
 const SELECTED_BORDER := 3
 const META_ALPHA := 0.75
+## Contraste minimal (WCAG, texte court et gras d'un bouton : 3:1) entre le
+## nom d'un ruban et sa couleur ; en pratique de 4,3:1 (rouille) à 7:1.
+const RIBBON_MIN_CONTRAST := 3.0
 ## Tailles du texte (le corps : WS.JOURNAL_BODY_FONT_SIZE).
 const TITLE_FONT_SIZE := 24
 const HEADER_FONT_SIZE := 18
@@ -150,8 +155,9 @@ func _ready() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", RIBBON_FONT_SIZE)
+		var text_color := ribbon_text_color(WS.AVATAR_PALETTE[TAB_COLOR_KEYS[i]])
 		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
-			b.add_theme_color_override(state, _paper())
+			b.add_theme_color_override(state, text_color)
 		b.pressed.connect(func() -> void: select_tab(i))
 		add_child(b)
 		_ribbons.append(b)
@@ -230,9 +236,13 @@ func is_new(cat: String, key: String) -> bool:
 	return journal != null and journal.has(cat, key) and not _seen.has(_id(cat, key))
 
 
+## Un autre onglet s'ouvre en haut de ses deux pages (Voyages : le jour le
+## plus récent).
 func select_tab(t: int) -> void:
 	tab = posmod(t, TAB_NAMES.size())
 	selected = 0
+	_list_scroll.scroll_vertical = 0
+	_detail_scroll.scroll_vertical = 0
 	refresh()
 
 
@@ -241,6 +251,7 @@ func select_entry(i: int) -> void:
 		selected = 0
 		return
 	selected = clampi(i, 0, _entries.size() - 1)
+	_detail_scroll.scroll_vertical = 0
 	_update_selection()
 
 
@@ -255,8 +266,9 @@ func entry_count() -> int:
 
 ## Le carnet garde toutes les touches tant qu'il est ouvert. J ou Échap le
 ## ferment ; Tab (sac) et M (carte) le ferment et passent au HUD, qui ouvre
-## l'autre panneau ; ← → changent d'onglet, ↑ ↓ d'entrée. La molette fait
-## défiler la page qu'elle survole (événement souris : pas gardé).
+## l'autre panneau ; ← → changent d'onglet, ↑ ↓ d'entrée, Page ↑ ↓ font
+## défiler la page de droite. La molette fait défiler la page qu'elle survole
+## (événement souris : pas gardé).
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
@@ -274,6 +286,10 @@ func _input(event: InputEvent) -> void:
 		_step(-1)
 	elif event.is_action_pressed("ui_down", true):
 		_step(1)
+	elif event.is_action_pressed("ui_page_up", true):
+		scroll_detail(-1)
+	elif event.is_action_pressed("ui_page_down", true):
+		scroll_detail(1)
 	if handled:
 		get_viewport().set_input_as_handled()
 
@@ -285,6 +301,19 @@ func _step(delta: int) -> void:
 		_list_scroll.scroll_vertical += delta * int(_list_scroll.size.y / 3.0)
 		return
 	select_entry(selected + delta)
+
+
+## Page ↑ ↓ : la page de droite défile d'un tiers de sa hauteur.
+func scroll_detail(delta: int) -> void:
+	_detail_scroll.scroll_vertical += delta * int(_detail_scroll.size.y / 3.0)
+
+
+func list_scroll_position() -> int:
+	return _list_scroll.scroll_vertical
+
+
+func detail_scroll_position() -> int:
+	return _detail_scroll.scroll_vertical
 
 
 # --- Contenu (fonctions pures, testées sans affichage) ---------------------------------
@@ -407,7 +436,7 @@ static func discovery_line(d: Discoveries, cat: String, key: String, own: String
 	if d == null or not d.has(cat, key):
 		return ""
 	var by := d.by_of(cat, key)
-	if by != own:
+	if Nickname.key_of(by) != Nickname.key_of(own): # même joueur, quelle que soit la casse
 		return "Découvert d'abord par %s, jour %d." % [by, d.day_of(cat, key)]
 	return "Tu es le premier Passeur à l'avoir vu." if had_guests else ""
 
@@ -685,17 +714,16 @@ func _build_numbers(j: Journal) -> void:
 	_detail.add_child(grid)
 	_detail.add_child(_spacer())
 	_detail.add_child(_label(STAMPS_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
-	var stamps := GridContainer.new()
-	stamps.columns = 2
-	stamps.add_theme_constant_override("h_separation", PARAGRAPH_GAP * 2)
-	stamps.add_theme_constant_override("v_separation", PARAGRAPH_GAP)
+	var stamps := VBoxContainer.new()
+	stamps.add_theme_constant_override("separation", STAMP_GAP)
 	for key in CarnetContent.keys_of(Journal.ETAPES):
 		stamps.add_child(_stamp_cell(j, key))
 	_detail.add_child(stamps)
 
 
-## Un tampon : franchi, à l'encre avec son jour et son nom ; sinon cercle en
-## pointillés, « …… » et l'indice au crayon.
+## Un tampon (une ligne, toute la largeur de la page) : franchi, à l'encre
+## avec son nom et son jour ; sinon cercle en pointillés, « …… » et l'indice
+## au crayon. Le cercle s'aligne sur la première ligne du texte.
 func _stamp_cell(j: Journal, key: String) -> Control:
 	var cell := HBoxContainer.new()
 	cell.name = "Stamp_%s" % key.replace(":", "_")
@@ -704,9 +732,10 @@ func _stamp_cell(j: Journal, key: String) -> Control:
 	var text := VBoxContainer.new()
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_theme_constant_override("separation", 0)
+	var mark: JournalMark
 	if j.has(Journal.ETAPES, key):
 		var day := Journal.entry_day(j.entries[Journal.ETAPES][key])
-		cell.add_child(JournalMark.create(JournalMark.Kind.STAMP, STAMP_SIDE, WS.JOURNAL_STAMP_COLOR, day))
+		mark = JournalMark.create(JournalMark.Kind.STAMP, STAMP_SIDE, WS.JOURNAL_STAMP_COLOR, day)
 		var stamp_name := CarnetContent.name_of(Journal.ETAPES, key)
 		if is_new(Journal.ETAPES, key):
 			stamp_name += "  " + NEW_MARK
@@ -714,9 +743,11 @@ func _stamp_cell(j: Journal, key: String) -> Control:
 		if day > 0:
 			text.add_child(_label("jour %d" % day, SMALL_FONT_SIZE, _ink(META_ALPHA)))
 	else:
-		cell.add_child(JournalMark.create(JournalMark.Kind.STAMP_EMPTY, STAMP_SIDE))
-		text.add_child(_label(BLANK, SMALL_FONT_SIZE, _pencil(), _italic))
-		text.add_child(_label("« %s »" % CarnetContent.hint_of(Journal.ETAPES, key), SMALL_FONT_SIZE, _pencil(), _italic))
+		mark = JournalMark.create(JournalMark.Kind.STAMP_EMPTY, STAMP_SIDE)
+		text.add_child(_label("%s  « %s »" % [BLANK, CarnetContent.hint_of(Journal.ETAPES, key)], SMALL_FONT_SIZE,
+			_pencil(), _italic))
+	mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	cell.add_child(mark)
 	cell.add_child(text)
 	return cell
 
@@ -930,6 +961,26 @@ func _had_guests() -> bool:
 
 static func _id(cat: String, key: String) -> String:
 	return cat + "|" + key
+
+
+## Couleur du nom d'un ruban : l'encre sur un ruban clair, le papier sur un
+## ruban foncé (celle des deux qui contraste le plus).
+static func ribbon_text_color(ribbon: Color) -> Color:
+	var ink := _ink()
+	var paper := _paper()
+	return ink if contrast_ratio(ink, ribbon) >= contrast_ratio(paper, ribbon) else paper
+
+
+## Rapport de contraste WCAG entre deux couleurs (1 à 21).
+static func contrast_ratio(a: Color, b: Color) -> float:
+	var la := _relative_luminance(a)
+	var lb := _relative_luminance(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+static func _relative_luminance(c: Color) -> float:
+	var l := c.srgb_to_linear()
+	return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
 
 
 static func _paper() -> Color:
