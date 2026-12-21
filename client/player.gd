@@ -35,6 +35,13 @@ var waystones := Waystones.from_network(null)
 
 ## E en visant un totem : ouvrir le panneau de sa base.
 signal base_panel_requested(base_id: int)
+## E en visant une pierre de chemin rallumée (relire son fragment) ou la
+## Pierre-Mère (l'écouter) : une carte de texte, chez soi seulement.
+signal text_card_requested(title: String, text: String)
+
+## Relecture d'une pierre rallumée autrefois (adoptée : son fragment n'est
+## pas connu).
+const FADED_FRAGMENT_TEXT := "Rallumée autrefois. Les mots gravés se sont effacés."
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -80,6 +87,8 @@ var _was_at_helm := false
 var _last_emote_ms := -1
 ## Roue des émotes du HUD (Hud.setup) : ouverte, ni casser ni poser.
 var emote_wheel: EmoteWheel
+## Offrandes demandées au serveur (tests).
+var offers_sent := 0
 
 
 func _ready() -> void:
@@ -261,15 +270,80 @@ static func flight_refused_text(r: WorldRules) -> String:
 	return "Le vol libre n'est pas permis dans ce monde (règles : %s)." % r.display_name()
 
 
-## E : lâcher la barre, sinon gérer la base du totem visé, sinon prendre la
-## barre du radeau le plus proche.
+## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
+## de chemin visée (offrande, relecture, écoute), sinon prendre la barre du
+## radeau le plus proche (même ordre que l'aide du HUD, Hud.hint_text).
 func interact() -> void:
 	if driving_raft == null:
 		var base := targeted_base()
 		if not base.is_empty():
 			base_panel_requested.emit(int(base["id"]))
 			return
+		if interact_with_stone():
+			return
 	toggle_helm()
+
+
+## Pierre de chemin dont on vise la colonne (socle compris) : sa clé ;
+## WS.MOTHER_KEY pour un bloc de la Pierre-Mère ; "" sinon.
+func targeted_stone() -> String:
+	var t: Variant = interaction.target
+	if t == null or waystones == null:
+		return ""
+	var key := waystones.stone_at_column(t)
+	if key.is_empty() and waystones.is_mother_block(t):
+		return WS.MOTHER_KEY
+	return key
+
+
+## E sur une pierre visée : endormie, l'offrande (demandée au serveur, rien
+## de prédit) ; rallumée, relire son fragment ; la Pierre-Mère, l'écouter
+## (cartes de texte, chez soi seulement). Un bloc de pierre absent de la
+## liste reçue (pierres sans état chez l'hôte) part aussi au serveur, qui
+## explique. Vrai si une pierre était visée.
+func interact_with_stone() -> bool:
+	var t: Variant = interaction.target
+	if t == null:
+		return false
+	var key := targeted_stone()
+	if key == WS.MOTHER_KEY:
+		text_card_requested.emit(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY), waystones.mother_words())
+		return true
+	if key.is_empty():
+		if world != null and Waystones.is_stone_block(world.get_block(t)):
+			offer(t)
+			return true
+		return false
+	var s: Waystones.Stone = waystones.stones[key]
+	if not s.lit:
+		offer(t)
+	elif s.fragment.is_empty():
+		text_card_requested.emit(Waystones.stone_name(s), FADED_FRAGMENT_TEXT)
+	else:
+		text_card_requested.emit(CarnetContent.name_of(Journal.FRAGMENTS, s.fragment),
+			CarnetContent.text_of(Journal.FRAGMENTS, s.fragment))
+	return true
+
+
+## Offrande à la pierre dont la colonne contient `cell` : on se lève (fin de
+## l'émote), puis le serveur décide. Pas de prédiction : l'inventaire et la
+## pierre changent à sa réponse ; le geste se joue s'il l'accepte
+## (play_offer_gesture).
+func offer(cell: Vector3i) -> void:
+	if avatar != null:
+		avatar.stop_emote()
+	offers_sent += 1
+	if server != null:
+		server.request_offer.rpc_id(WS.SERVER_PEER_ID, cell, global_position)
+
+
+## L'offrande est acceptée (receive_waystone(…, "lit") à son nom) : le
+## Passeur et ses bras posent.
+func play_offer_gesture() -> void:
+	if avatar != null:
+		avatar.play_gesture(WS.GESTURE_PLACE)
+	if arms != null:
+		arms.play_gesture(WS.GESTURE_PLACE)
 
 
 ## Base dont on vise le totem, ou {}.

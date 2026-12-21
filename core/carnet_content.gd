@@ -7,6 +7,9 @@ extends RefCounted
 ##
 ## Une entrée absente des données (pack absent, version plus récente) reçoit
 ## un texte générique calculé : son nom est sa clé sans espace de noms.
+## Familles de clés (jalon 9) : une clé « a.b » sans données propres prend
+## celles de « a » (entry_key) ; ainsi « waystone:stone.3_5 », clé d'une
+## pierre propre à chaque monde, prend les textes de « waystone:stone ».
 ## Les textes gardent leurs touches entre accolades ({interact}) : l'affichage
 ## les remplace selon le clavier (KeyLabels.fill).
 
@@ -16,6 +19,13 @@ const FIELD_TEXT := "text"
 const FIELD_HINT := "hint"
 ## Ligne du journal daté (onglet Voyages : « Arrivé dans le marais. »).
 const FIELD_LOG := "log"
+## Contrées : « de la forêt » (« la pierre de chemin de la forêt ») et
+## « en forêt » (« on en trouve en forêt »).
+const FIELD_OF := "of"
+const FIELD_WHERE := "where"
+## Pierres de chemin : texte d'une pierre rallumée (« text » : endormie).
+const FIELD_TEXT_LIT := "text_lit"
+const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"
@@ -63,7 +73,7 @@ static func parse(text: String) -> Dictionary:
 		for key: Variant in raw:
 			if key is String and raw[key] is Dictionary:
 				var fields := {}
-				for f: String in [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG]:
+				for f: String in FIELDS:
 					if (raw[key] as Dictionary).get(f) is String:
 						fields[f] = raw[key][f]
 				entries[key] = fields
@@ -83,10 +93,26 @@ static func parse(text: String) -> Dictionary:
 	return out
 
 
-## Vrai si les données décrivent l'entrée `key` de la catégorie `cat`.
+## Vrai si les données décrivent l'entrée `key` de la catégorie `cat`,
+## elle-même ou sa famille (entry_key).
 static func has_entry(cat: String, key: String) -> bool:
+	return not entry_key(cat, key).is_empty()
+
+
+## Clé des données qui décrit `key` : elle-même si les données l'ont, sinon
+## la plus proche de sa famille (« a.b.c » → « a.b » → « a » : on retire un
+## « .… » à la fois, jamais avant l'espace de noms), "" si aucune.
+static func entry_key(cat: String, key: String) -> String:
 	var entries: Variant = data().get(cat)
-	return cat != "pistes" and entries is Dictionary and (entries as Dictionary).has(key)
+	if cat == "pistes" or not entries is Dictionary:
+		return ""
+	var k := key
+	while not (entries as Dictionary).has(k):
+		var dot := k.rfind(".")
+		if dot <= k.find(":"):
+			return ""
+		k = k.left(dot)
+	return k
 
 
 ## Clés des entrées d'une catégorie, dans l'ordre des données.
@@ -135,8 +161,14 @@ static func pistes() -> Array:
 	return p if p is Array else []
 
 
+## Champ `field` d'une entrée (sa famille comprise), `fallback` sans données.
+static func field_of(cat: String, key: String, field: String, fallback: String = "") -> String:
+	return _field(cat, key, field, fallback)
+
+
 static func _field(cat: String, key: String, field: String, fallback: String) -> String:
-	if not has_entry(cat, key):
+	var k := entry_key(cat, key)
+	if k.is_empty():
 		return fallback
-	var v: Variant = data()[cat][key].get(field)
+	var v: Variant = data()[cat][k].get(field)
 	return v if v is String and not (v as String).is_empty() else fallback

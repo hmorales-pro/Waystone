@@ -64,6 +64,8 @@ func _run() -> void:
 	_test("pierres de chemin : secours d'un biome sans site (pente relâchée, spirale)", _test_waystone_sites_rescue)
 	_test("pierres de chemin : bornes de la Pierre-Mère, zone floue", _test_waystone_mother_and_hint)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
+	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
+		_test_waystone_relight_pure)
 	_test("pierres de chemin : modifications près d'un point, blocs d'un id", _test_edits_queries_for_waystones)
 	_test("pierres de chemin : aucune base ne touche une zone protégée", _test_base_waystone_guards)
 	_test("pierres de chemin : pose dans un nouveau monde, réouverture", _test_waystones_new_world)
@@ -157,6 +159,7 @@ func _run() -> void:
 	await _test_async("blocs inconnus : montrés, incassables, irremplaçables (serveur)", _test_solo_unknown_block)
 	await _test_async("blocs incassables : refus expliqué, rien de prédit (pierre de chemin)", _test_solo_unbreakable_block)
 	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
+	await _test_async("pierres de chemin en partie : trouvée, offrande, fragment, témoins, aide", _test_solo_waystone_offer)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -1462,6 +1465,112 @@ func _test_waystones_state() -> void:
 
 ## Modifications : y en a-t-il près d'un point (pose dans un monde existant),
 ## où sont les blocs d'un id (reconstruction).
+## Jalon 9, étape 4 : règles pures du rallumage (familles de clés du carnet,
+## fil des fragments, textes d'une pierre, distances, copie du client).
+func _test_waystone_relight_pure() -> void:
+	# Familles : « waystone:stone.3_5 » prend les textes de « waystone:stone ».
+	check(CarnetContent.entry_key(Journal.PIERRES, "waystone:stone.3_5") == "waystone:stone"
+		and CarnetContent.has_entry(Journal.PIERRES, "waystone:stone.3_5"), "famille : la pierre prend les textes de « waystone:stone »")
+	check(CarnetContent.entry_key(Journal.PIERRES, WS.MOTHER_KEY) == WS.MOTHER_KEY, "la Pierre-Mère a sa propre entrée")
+	check(not CarnetContent.has_entry(Journal.PIERRES, "monpack:stone.9_9")
+		and not CarnetContent.has_entry(Journal.PIERRES, "waystone:autre.1")
+		and not CarnetContent.has_entry(Journal.FRAGMENTS, "waystone:stone.3_5"), "pas de famille inventée ni hors de l'espace de noms")
+	check(CarnetContent.name_of(Journal.PIERRES, "waystone:stone.3_5") == "Pierre de chemin {de_contree}", "nom de la famille (gabarit)")
+	var j := Journal.new()
+	j.note(Journal.PIERRES, "waystone:stone.3_5", {Journal.ENTRY_AT: [842, 1360]})
+	j.note(Journal.PIERRES, "monpack:stone.9_9")
+	j.note(Journal.FRAGMENTS, "waystone:fragment.02", {Journal.ENTRY_STONE: "waystone:stone.3_5"})
+	j.note(Journal.FRAGMENTS, "waystone:fragment.99")
+	var net: Dictionary = j.to_network()["entries"]
+	check((net[Journal.PIERRES] as Dictionary).keys() == ["waystone:stone.3_5"]
+		and (net[Journal.FRAGMENTS] as Dictionary).keys() == ["waystone:fragment.02"],
+		"au joueur : les pierres (famille) et les fragments connus seulement (%s)" % [net])
+	var back := Journal.new()
+	back.load_save(JSON.parse_string(JSON.stringify(j.to_save())))
+	check(back.has(Journal.FRAGMENTS, "waystone:fragment.99") and back.has(Journal.PIERRES, "monpack:stone.9_9"),
+		"une entrée inconnue reste dans la sauvegarde")
+
+	# Fil des fragments : 01 à 15 dans l'ordre, puis la gravure de la contrée.
+	var w := Waystones.new()
+	var got: Array[String] = []
+	for i in WS.FRAGMENT_COUNT + 2:
+		got.append(w.take_fragment("waystone:marsh" if i <= WS.FRAGMENT_COUNT else "waystone:peaks"))
+	check(got[0] == "waystone:fragment.01" and got[1] == "waystone:fragment.02"
+		and got[WS.FRAGMENT_COUNT - 1] == "waystone:fragment.%02d" % WS.FRAGMENT_COUNT, "fragments dans l'ordre (%s)" % [got])
+	check(got[WS.FRAGMENT_COUNT] == "waystone:engraving.marsh" and got[WS.FRAGMENT_COUNT + 1] == "waystone:engraving.peaks"
+		and w.next_fragment_index == WS.FRAGMENT_COUNT + 3, "ensuite la gravure de la contrée")
+	var all_texts := true
+	for f in got:
+		all_texts = all_texts and CarnetContent.has_entry(Journal.FRAGMENTS, f) \
+			and not CarnetContent.text_of(Journal.FRAGMENTS, f).is_empty()
+	check(all_texts, "chaque fragment et chaque gravure a son texte")
+
+	# Textes d'une pierre (remplis à l'affichage, jamais des touches).
+	var d := {"stones": {
+		"waystone:stone.3_5": {"pos": [842, 71, 1360], "biome": "waystone:marsh", "region": "waystone:marsh",
+			"offering": "waystone:clay", "amount": 6},
+		"waystone:stone.4_5": {"pos": [1100, 70, 1350], "biome": "waystone:forest", "region": "waystone:forest",
+			"offering": "monpack:amber", "amount": 5},
+	}}
+	var ws := Waystones.from_save(d)
+	var s: Waystones.Stone = ws.stones["waystone:stone.3_5"]
+	var odd: Waystones.Stone = ws.stones["waystone:stone.4_5"]
+	check(Waystones.stone_name(s) == "Pierre de chemin du marais" and Waystones.stone_name(odd) == "Pierre de chemin de la forêt",
+		"nom : « %s »" % Waystones.stone_name(s))
+	check(Waystones.need_text(Blocks.CLAY, 6, 2) == "6 × Argile (tu en as 2) — on en trouve dans les plaines",
+		"ce qu'attend la pierre : « %s »" % Waystones.need_text(Blocks.CLAY, 6, 2))
+	check(Waystones.where_found(Blocks.STONE) == "ailleurs sur l'île", "bloc de nulle part : ailleurs sur l'île")
+	check(Waystones.offering_id(s) == Blocks.CLAY and Waystones.offering_id(odd) == -1, "offrande inconnue de ce jeu : -1")
+	var filled := Waystones.fill(CarnetContent.text_of(Journal.PIERRES, s.key), s)
+	check(not "{" in filled and "Argile" in filled, "texte de la pierre rempli : « %s »" % filled)
+	check(not "{" in Waystones.fill(CarnetContent.text_of(Journal.PIERRES, odd.key), odd), "offrande inconnue : texte rempli quand même")
+	var logged := Journal.new()
+	logged.note(Journal.PIERRES, s.key, {Journal.ENTRY_DAY: 2})
+	logged.note(Journal.PIERRES, "waystone:stone.9_9", {Journal.ENTRY_DAY: 2})
+	var log_lines: PackedStringArray = JournalPanel.dated_log_texts(logged, ws)[0]["lines"]
+	check(log_lines == PackedStringArray(["Trouvé la pierre de chemin du marais.", "Trouvé la pierre de chemin lointaine."]),
+		"journal daté : pierres nommées, même absente de la liste (%s)" % [log_lines])
+	var worded := true
+	for region: String in WS.JOURNAL_LAND_REGIONS + ["waystone:islets", "waystone:peaks", "waystone:open_sea"]:
+		worded = worded and not CarnetContent.field_of(Journal.CONTREES, region, CarnetContent.FIELD_OF).is_empty() \
+			and not CarnetContent.field_of(Journal.CONTREES, region, CarnetContent.FIELD_WHERE).is_empty()
+	check(worded and Waystones.of_region("waystone:beach") == "de la plage", "chaque contrée : « de… » et « où » écrits")
+	check(Waystones.is_stone_block(Blocks.WAYSTONE_DORMANT) and Waystones.is_stone_block(Blocks.MOTHER_DORMANT)
+		and not Waystones.is_stone_block(Blocks.STONE), "blocs d'une pierre")
+
+	# La Pierre-Mère parle en mots, jamais en nombres.
+	var quiet := ws.mother_words()
+	s.lit = true
+	s.biome = "waystone:marsh"
+	var some := ws.mother_words()
+	var digits := RegEx.create_from_string("[0-9]")
+	check(quiet.begins_with("Une pierre froide") and some.begins_with("Brûlent déjà : marais.") and "Dorment encore" in some
+		and digits.search(quiet + some) == null, "la Mère : « %s »" % some)
+	ws.mother.lit = true
+	check(ws.mother_words() == "Elle brûle. Chaque contrée lui a parlé.", "la Mère rallumée")
+	s.lit = false
+
+	# « Trouvée » à 20 blocs (horizontaux, depuis le milieu de la colonne), pas à 21.
+	var c := Vector3(842.5, 200.0, 1360.5)
+	check(ws.stones_within(c + Vector3(WS.WAYSTONE_FOUND_DISTANCE, 0, 0), WS.WAYSTONE_FOUND_DISTANCE) == ["waystone:stone.3_5"]
+		and ws.stones_within(c + Vector3(WS.WAYSTONE_FOUND_DISTANCE + 1.0, 0, 0), WS.WAYSTONE_FOUND_DISTANCE).is_empty(),
+		"à 20 blocs : vue ; à 21 : non")
+	check(WS.WAYSTONE_FOUND_DISTANCE == 20.0 and WS.WAYSTONE_WITNESS_DISTANCE == 32.0, "distances du plan (20 et 32)")
+
+	# Copie du client : une pierre reçue remplace la sienne, sur place.
+	var client := Waystones.from_network(ws.to_network())
+	s.lit = true
+	s.lit_by = "Tom"
+	s.fragment = "waystone:fragment.01"
+	check(client.apply_network_entry(s.to_network()) == s.key, "pierre reçue")
+	var cs: Waystones.Stone = client.stones[s.key]
+	check(cs.lit and cs.lit_by == "Tom" and cs.fragment == "waystone:fragment.01" and cs.offering == "waystone:clay", "à jour chez le client")
+	var count := client.stones.size()
+	check(client.apply_network_entry({"key": 3}) == "" and client.apply_network_entry("abîmé") == ""
+		and client.apply_network_entry({"key": "waystone:stone.1_1", "pos": [1, 2, 3]}) == ""
+		and client.stones.size() == count, "entrée mal formée : ignorée")
+
+
 func _test_edits_queries_for_waystones() -> void:
 	var e := ChunkEdits.new()
 	var shape := WorldShape.new(TEST_SEED)
@@ -5597,6 +5706,8 @@ func _test_journal() -> void:
 			Journal.MATIERES: {"waystone:log": {"day": 1, "note": "futur"}, "waystone:sand": "abîmée", "": {"day": 1}},
 			Journal.SAVOIR_FAIRE: {"waystone:planks": {"day": 1}},
 			Journal.ETAPES: {},
+			Journal.PIERRES: {},
+			Journal.FRAGMENTS: {},
 			"souvenirs": {"waystone:coquillage": {"day": 3}},
 		},
 		"stats": {Journal.STAT_ON_FOOT: 1834.5, Journal.STAT_DAYS: 3, "waystone:nage": 12, "waystone:bizarre": "x"},
@@ -5754,31 +5865,40 @@ func _test_carnet_content() -> void:
 	check(not data.is_empty() and CarnetContent.data().size() == data.size(), "carnet.json lisible")
 	check(CarnetContent.parse("{pas du json").is_empty() and CarnetContent.parse("[1]").is_empty(), "texte illisible : {}")
 	# Chaque clé n'apparaît qu'une fois comme entrée (JSON garderait la dernière).
+	# Une même clé peut servir dans deux catégories (« waystone:stone » : la
+	# matière et la famille des pierres de chemin), jamais deux fois dans une.
 	var re := RegEx.create_from_string("\"([a-z0-9_]+:[a-z0-9_.]+)\"\\s*:\\s*\\{")
-	var seen := {}
-	var dup := PackedStringArray()
-	for m in re.search_all(text):
-		if seen.has(m.get_string(1)):
-			dup.append(m.get_string(1))
-		seen[m.get_string(1)] = true
-	check(dup.is_empty() and seen.size() > 0, "clés uniques (doublons : %s)" % ", ".join(dup))
+	var written := re.search_all(text).size()
+	var read := 0
+	for cat in Journal.CATEGORIES:
+		read += (data.get(cat, {}) as Dictionary).size()
+	check(read > 0 and written == read, "clés uniques dans chaque catégorie (%d écrites, %d lues)" % [written, read])
 	var expected := {
 		Journal.CONTREES: ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:mountains", "waystone:beach",
 			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
-			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST],
+			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
-			Journal.ALL_REGIONS, Journal.ONE_WEEK],
+			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_STONE],
+		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
+		# puis une gravure par contrée terrestre, îlots et cimes compris.
+		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
+		Journal.FRAGMENTS: [],
 	}
+	for i in WS.FRAGMENT_COUNT:
+		expected[Journal.FRAGMENTS].append("%s%02d" % [WS.WAYSTONE_FRAGMENT_PREFIX, i + 1])
+	for region: String in WS.JOURNAL_LAND_REGIONS + [Journal.REGION_ISLETS, Journal.REGION_PEAKS]:
+		expected[Journal.FRAGMENTS].append(WS.WAYSTONE_ENGRAVING_PREFIX + region.trim_prefix(WS.BASE_NAMESPACE))
+	check(expected[Journal.FRAGMENTS].size() == 22, "15 fragments et 7 gravures attendus")
 	for id in Blocks.COUNT:
 		if Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and id != Blocks.UNKNOWN \
 				and Recipes.LIST.all(func(rr: Dictionary) -> bool: return rr["out"] != id):
 			expected[Journal.MATIERES].append(Blocks.text_key(id))
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 11 and expected[Journal.SAVOIR_FAIRE].size() == 13,
-		"11 matières, 7 recettes et 6 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 11 and expected[Journal.SAVOIR_FAIRE].size() == 14,
+		"11 matières, 7 recettes et 7 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -5786,7 +5906,7 @@ func _test_carnet_content() -> void:
 		var extra := have.filter(func(k: String) -> bool: return not want.has(k))
 		check(missing.is_empty() and extra.is_empty(), "%s : %d entrées couvertes (manque %s, en trop %s)"
 			% [cat, want.size(), missing, extra])
-	check(data.size() == Journal.CATEGORIES.size() + 1, "quatre catégories et les pistes, rien d'autre")
+	check(data.size() == Journal.CATEGORIES.size() + 1, "six catégories et les pistes, rien d'autre")
 	# Textes : nom, texte et indice ; clés en « waystone: » ; touches connues.
 	var all_texts := PackedStringArray()
 	var all_ok := true
@@ -5842,7 +5962,8 @@ func _test_carnet_content() -> void:
 	var unknown_actions := PackedStringArray()
 	for t in all_texts:
 		for action in KeyLabels.placeholders(t):
-			if not InputMap.has_action(action):
+			# Gabarits des pierres de chemin (remplis à l'affichage), jamais des touches.
+			if not InputMap.has_action(action) and not Waystones.TEMPLATE_FIELDS.has(action):
 				unknown_actions.append(action)
 	check(unknown_actions.is_empty(), "touches entre accolades : des actions de l'InputMap (%s)" % ", ".join(unknown_actions))
 
@@ -5995,11 +6116,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 5 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 6 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 6, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 7, "avec des invités : accueillir")
 	check(JournalPanel.page_entries(JournalPanel.Tab.TRAVELS, j, true).is_empty() and JournalPanel.page_entries(9, j, true).is_empty(),
 		"Voyages, onglet inconnu : pas d'entrées")
 	check(JournalPanel.hint_text(Journal.SAVOIR_FAIRE, "waystone:lantern") == CarnetContent.hint_of(Journal.SAVOIR_FAIRE, "waystone:lantern"),
@@ -7686,6 +7807,230 @@ func _test_solo_waystones() -> void:
 	await _frames(2)
 
 
+## Jalon 9, étape 4 : rallumer une pierre en partie (trouvée à 20 blocs,
+## refus sans « Refusé : », offrande tout ou rien, fragment, témoins à 32
+## blocs, voisine révélée, sauvegardes, aide et cartes de texte).
+func _test_solo_waystone_offer() -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var me := WS.SERVER_PEER_ID
+	var ks := server.waystone_keeper
+	var sp: ServerPlayer = server.get_player(me)
+	check(ks.is_active(), "pierres de chemin tenues")
+	if not ks.is_active():
+		return
+	# La pierre endormie, jamais vue, la plus proche du joueur.
+	var s: Waystones.Stone = null
+	var keys := ks.state.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var c: Waystones.Stone = ks.state.stones[key]
+		if c.lit or c.found or Waystones.offering_id(c) < 0:
+			continue
+		if s == null or Waystones.horizontal_distance(sp.position, c.pos) < Waystones.horizontal_distance(sp.position, s.pos):
+			s = c
+	check(s != null, "une pierre endormie à rallumer")
+	if s == null:
+		return
+	var key := s.key
+	var top := s.top()
+	var id := Waystones.offering_id(s)
+	var centre := Vector3(s.pos.x + 0.5, s.pos.y + WS.WAYSTONE_HEIGHT + 2.0, s.pos.z + 0.5)
+	var events: Array = []
+	var on_waystone := func(k: String, event: String) -> void: events.append([k, event])
+	_game.waystone_received.connect(on_waystone)
+	var start := player.global_position
+	var was_flying := player.flying
+	player.flying = true
+	server.set_physics_process(false) # les relevés du carnet, à la main
+
+	# « Trouvée » : à 21 blocs non, à 20 oui ; une seule fois.
+	_teleport(player, centre + Vector3(WS.WAYSTONE_FOUND_DISTANCE + 1.0, 0, 0))
+	ks.player_sampled(sp)
+	check(not s.found and not sp.journal.has(Journal.PIERRES, key), "à 21 blocs : pas trouvée")
+	_teleport(player, centre + Vector3(WS.WAYSTONE_FOUND_DISTANCE, 0, 0))
+	ks.player_sampled(sp)
+	await _frames(2)
+	check(s.found and s.found_by == sp.nickname and s.found_day == DayCycle.day_number(server.world_time)
+		and sp.journal.has(Journal.PIERRES, key), "à 20 blocs : trouvée, dans son carnet")
+	check(server.save.discoveries.by_of(Journal.PIERRES, key) == sp.nickname, "« trouvée d'abord par » lui")
+	check(events == [[key, "found"]] and (_game.waystones.stones[key] as Waystones.Stone).found, "la carte de chacun la montre")
+	var saved: Variant = server.save.load_waystones()
+	check(saved is Dictionary and saved["stones"][key]["found"] == true, "trouvée : waystones.json écrit tout de suite")
+	ks.player_sampled(sp)
+	check(events.size() == 1, "annoncée une seule fois")
+	check(_game.journal.has(Journal.PIERRES, key)
+		and hud.entry_name_of(Journal.PIERRES, key) == Waystones.stone_name(s), "carnet du joueur : « %s »" % Waystones.stone_name(s))
+	# Au même rythme que les contrées : un relevé par seconde au plus.
+	var checks := ks.proximity_checks
+	for i in 8:
+		server.journal_keeper.tick(0.25)
+	check(ks.proximity_checks - checks == 2, "deux relevés en 2 s (%d)" % (ks.proximity_checks - checks))
+
+	# Devant la pierre, à portée.
+	var spot := Vector3(s.pos.x + 2.5, s.pos.y + 1.0, s.pos.z + 0.5)
+	_teleport(player, spot)
+	check(server._check_common(sp, top) == "", "à portée de la pierre")
+	var interaction := player.interaction
+	sp.inventory.remove(id, sp.inventory.get_count(id))
+	sp.inventory.add(id, s.amount - 2)
+	server._send_inventory(sp)
+	await _frames(2)
+	interaction.target = top
+	check(player.targeted_stone() == key, "la pierre visée")
+	var hint := hud.hint_text()
+	check(hint == "Cette pierre attend %s." % Waystones.need_text(id, s.amount, s.amount - 2) and "tu en as %d" % (s.amount - 2) in hint,
+		"aide : « %s »" % hint)
+
+	# Refus : rien de retiré, un message clair sans « Refusé : ».
+	hud.clear_notifications()
+	var before := sp.inventory.to_network()
+	var refusals := {}
+	refusals[WaystoneKeeper.OFFER_NEED % Waystones.need_text(id, s.amount, s.amount - 2)] = server.handle_offer(me, top)
+	_teleport(player, spot + Vector3(WS.PLAYER_REACH + 3.0, 0, 0))
+	refusals[WaystoneKeeper.OFFER_TOO_FAR] = server.handle_offer(me, top)
+	_teleport(player, spot)
+	sp.inventory.add(id, 2)
+	var offering := s.offering
+	s.offering = "monpack:amber"
+	refusals[WaystoneKeeper.OFFER_UNKNOWN] = server.handle_offer(me, top)
+	s.offering = offering
+	var chunk := ChunkEdits.chunk_of(top)
+	world.edits.lock_chunk(chunk)
+	refusals[WaystoneKeeper.OFFER_LOCKED] = server.handle_offer(me, top)
+	world.edits._locked.erase(chunk)
+	ks.status = WaystoneKeeper.Status.UNREADABLE
+	refusals[WaystoneKeeper.OFFER_ASLEEP] = server.handle_offer(me, top)
+	ks.status = WaystoneKeeper.Status.ACTIVE
+	var ground := Vector3i(s.pos.x + 2, s.pos.y - 1, s.pos.z)
+	var not_a_stone := server.handle_offer(me, ground)
+	await _frames(2)
+	for expected: String in refusals:
+		check(refusals[expected] == expected and _count_notifications(expected) >= 1, "refus : « %s »" % refusals[expected])
+	check(not_a_stone == WaystoneKeeper.OFFER_NOT_A_STONE and _count_notifications(not_a_stone) == 0, "pas une pierre : aucun message")
+	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+	sp.inventory.remove(id, 2)
+	check(sp.inventory.to_network() == before and not s.lit and world.get_block(top) == Blocks.WAYSTONE_DORMANT,
+		"refusée : inventaire et pierre inchangés")
+
+	# Offrande acceptée (par E, le client n'en prédit rien), avec des témoins.
+	sp.inventory.add(id, 2 + 2)
+	server._send_inventory(sp)
+	await _frames(2)
+	interaction.target = top
+	hint = hud.hint_text()
+	check(hint == "%s : offrir %d × %s (tu en as %d)" % [KeyLabels.of("interact"), s.amount, Blocks.get_display_name(id), s.amount + 2],
+		"aide : « %s »" % hint)
+	var witness := ServerPlayer.new(85, "Témoin", "")
+	witness.position = Vector3(s.pos.x + 0.5 + WS.WAYSTONE_WITNESS_DISTANCE, s.pos.y + 1.0, s.pos.z + 0.5)
+	var too_far := ServerPlayer.new(86, "Lointain", "")
+	too_far.position = witness.position + Vector3(1, 0, 0)
+	var rival := ServerPlayer.new(84, "Rivale", "")
+	rival.position = spot + Vector3(0, 0, 1)
+	rival.inventory.add(id, s.amount)
+	var absent := ServerPlayer.new(87, "Absent", "")
+	absent.position = Vector3(s.pos.x + 0.5, s.pos.y + 1.0, s.pos.z + 0.5 + WS.WAYSTONE_FOUND_DISTANCE)
+	ks.see_stone(absent, key) # il l'a vue endormie, puis il est parti
+	absent.position.z += 200.0
+	var expected_fragment := ks.state.next_fragment(s.region)
+	var neighbor := ks.state.neighbor_to_reveal(key)
+	sp.last_emote_ms = -1
+	server.handle_emote(me, "waystone:sit")
+	check(sp.emote == "waystone:sit", "assis devant la pierre")
+	var relit: Array = []
+	var on_relit := func(k: String, by: String) -> void: relit.append([k, by])
+	ks.relit.connect(on_relit)
+	var cards := hud.text_cards_shown
+	events.clear()
+	# Témoins : les présents à 32 blocs ou moins, sauf le donneur (des faux
+	# joueurs ne reçoivent pas de RPC : ils sont retirés avant l'offrande ;
+	# le chemin complet est dans tools/run_net_test.sh).
+	for p: ServerPlayer in [witness, too_far, rival]:
+		server.players[p.peer_id] = p
+	var seen_by := ks.witnesses(key, sp)
+	var rival_seen := ks.witnesses(key, rival)
+	for p: ServerPlayer in [witness, too_far, rival]:
+		server.players.erase(p.peer_id)
+	check(seen_by == ([rival, witness] as Array[ServerPlayer]), "témoins : à 32 blocs oui, à 33 non, jamais le donneur")
+	check(sp in rival_seen and not rival in rival_seen, "le donneur est témoin de l'offrande d'un autre")
+	var sent := player.offers_sent
+	player.interact()
+	var second := server.handle_offer(me, top)
+	ks.relit.disconnect(on_relit)
+	check(player.offers_sent == sent + 1, "E sur la pierre : l'offrande part au serveur")
+	check(s.lit and s.lit_by == sp.nickname and s.lit_day == DayCycle.day_number(server.world_time)
+		and relit == [[key, sp.nickname]], "rallumée par lui")
+	check(second == WaystoneKeeper.OFFER_LIT and sp.inventory.get_count(id) == 2,
+		"deux offrandes à la suite : la seconde trouve la pierre allumée, rien retiré")
+	for w in seen_by:
+		ks.see_stone(w, key, false)
+		ks.read_fragment(w, key)
+	check(sp.inventory.get_count(id) == 2, "offrande retirée, au bloc près")
+	check(sp.emote == "", "l'offrande le lève")
+	check(s.fragment == expected_fragment, "le fragment suivant du fil (%s)" % s.fragment)
+	check(neighbor.is_empty() or (ks.state.stones[neighbor] as Waystones.Stone).revealed, "la voisine est révélée (%s)" % neighbor)
+	check(world.get_block(top) == Blocks.WAYSTONE_LIT and world.edits.get_block(top) == Blocks.WAYSTONE_LIT
+		and world.edits.find_lights_near(top, 0) == ([top] as Array[Vector3i]), "le haut s'allume (source de lumière)")
+	saved = server.save.load_waystones()
+	check(saved is Dictionary and saved["stones"][key]["lit"] == true and saved["stones"][key]["lit_by"] == sp.nickname
+		and saved["stones"][key]["fragment"] == expected_fragment
+		and int(saved["next_fragment"]) == ks.state.next_fragment_index, "waystones.json écrit tout de suite")
+	var reread := ServerPlayer.new(5, sp.nickname, sp.proof)
+	reread.load_dict(server.save.load_player(sp.key))
+	check(reread.inventory.get_count(id) == 2 and reread.journal.has(Journal.FRAGMENTS, expected_fragment),
+		"fichier du donneur écrit tout de suite")
+	var sj := sp.journal
+	check(sj.has(Journal.PIERRES, key) and sj.has(Journal.FRAGMENTS, expected_fragment)
+		and sj.entry_of(Journal.FRAGMENTS, expected_fragment).get(Journal.ENTRY_STONE) == key
+		and sj.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE) and sj.has(Journal.ETAPES, Journal.FIRST_STONE),
+		"carnet du donneur : la pierre, le fragment, le geste, l'étape")
+	check(witness.journal.has(Journal.FRAGMENTS, expected_fragment) and witness.journal.has(Journal.PIERRES, key)
+		and witness.journal.entry_of(Journal.PIERRES, key).get(Journal.ENTRY_AT) == [s.pos.x, s.pos.z]
+		and rival.journal.has(Journal.FRAGMENTS, expected_fragment), "témoin : la pierre et le fragment")
+	check(not absent.journal.has(Journal.FRAGMENTS, expected_fragment), "parti : rien")
+	check(not witness.journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE), "le geste reste au donneur")
+	absent.position.z -= 200.0
+	ks.player_sampled(absent)
+	check(absent.journal.has(Journal.FRAGMENTS, expected_fragment), "revenu près d'elle : il lit le fragment")
+	await _frames(3)
+	var cs: Waystones.Stone = _game.waystones.stones[key]
+	check(cs.lit and cs.fragment == expected_fragment and [key, "lit"] in events
+		and (neighbor.is_empty() or [neighbor, "revealed"] in events), "le client reçoit la pierre et la voisine (%s)" % [events])
+	check(player.inventory.get_count(id) == 2, "et son inventaire")
+	check(_count_notifications(WaystoneKeeper.LIT_SELF) >= 1 and _count_notifications(WaystoneKeeper.OFFER_LIT) >= 1,
+		"« Pierre de chemin rallumée. », puis « Cette pierre brûle déjà. »")
+	check(hud.text_cards_shown == cards + 1 and hud.text_card().size() == 2
+		and hud.text_card()[0] == CarnetContent.name_of(Journal.FRAGMENTS, expected_fragment)
+		and hud.text_card()[1] == CarnetContent.text_of(Journal.FRAGMENTS, expected_fragment), "le fragment s'affiche en carte")
+	check(_game.journal.has(Journal.FRAGMENTS, expected_fragment), "et dans son carnet à l'écran")
+
+	# Pierre rallumée : relire ; la Pierre-Mère : l'écouter.
+	interaction.target = top
+	check(hud.hint_text() == "%s : relire la pierre" % KeyLabels.of("interact"), "aide : relire la pierre")
+	sent = player.offers_sent
+	player.interact()
+	check(player.offers_sent == sent and hud.text_cards_shown == cards + 2
+		and hud.text_card()[0] == CarnetContent.name_of(Journal.FRAGMENTS, expected_fragment), "E : le fragment relu, rien envoyé")
+	var m := ks.state.mother
+	if m.placed:
+		_teleport(player, Vector3(m.pos.x + 0.5, m.pos.y + 8.0, m.pos.z + 0.5))
+		ks.player_sampled(sp)
+		interaction.target = m.heart()
+		check(hud.hint_text() == "%s : écouter la Pierre-Mère" % KeyLabels.of("interact"), "aide : écouter la Mère")
+		player.interact()
+		check(hud.text_card()[0] == CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY)
+			and hud.text_card()[1].begins_with("Brûlent déjà : "), "la Mère : « %s »" % hud.text_card()[1])
+		check(sp.journal.has(Journal.PIERRES, WS.MOTHER_KEY), "la Mère est dans son carnet")
+	_game.waystone_received.disconnect(on_waystone)
+	server.set_physics_process(true)
+	interaction.target = null
+	_teleport(player, start)
+	player.flying = was_flying
+	await _frames(5)
+
+
 var _raft_spot := Vector3.ZERO
 
 
@@ -9176,11 +9521,13 @@ func _test_solo_surface_props() -> void:
 		+ " (%d à portée, %d manquantes)" % [counts["proxy_in_range"], missing])
 	check(fine_blobs > 0 and bound_wrong == 0,
 		"boules fines : centre de la boîte au-delà de la borne de l'ombre seule (%d/%d)" % [bound_wrong, fine_blobs])
-	# Une colonne avec un élément, à portée, hors de toute base.
+	# Une colonne avec un élément, hors de toute base, la plus proche (le
+	# joueur s'en approche : l'endroit où l'a laissé le test précédent
+	# dépend des lumières déjà posées, pierres rallumées comprises).
 	var me := WS.SERVER_PEER_ID
 	var p := Vector3i(player.global_position.floor())
 	var target := Vector3i(-1, -1, -1)
-	for r in range(1, 5):
+	for r in range(1, 25):
 		for dx in range(-r, r + 1):
 			for dz: int in [-r, r]:
 				if target.x >= 0:
@@ -9189,10 +9536,12 @@ func _test_solo_surface_props() -> void:
 				var z := p.z + dz
 				if props.has_ground_prop_at(x, z) and server.bases.base_at(x, z) == null:
 					target = Vector3i(x, world.shape.surface_height(x, z) - 1, z)
-	check(target.x >= 0, "un élément près du joueur")
+	check(target.x >= 0, "un élément près du joueur (%s)" % p)
 	if target.x < 0:
 		return
-	server.handle_break(me, target)
+	player.flying = true
+	_teleport(player, Vector3(target.x + 0.5, target.y + 2.0, target.z + 2.5))
+	check(server.handle_break(me, target) == "", "à portée de l'élément")
 	await _frames(2)
 	check(world.get_block(target) == Blocks.AIR, "bloc dessous cassé")
 	waited = 0

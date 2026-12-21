@@ -18,8 +18,8 @@ extends RefCounted
 ## protégée (le serveur la protège), mais n'est pas envoyée aux joueurs.
 
 ## Catégorie du carnet et des découvertes du monde (« trouvée d'abord
-## par… ») des pierres (Journal.CATEGORIES l'accueille à l'étape 4).
-const JOURNAL_CATEGORY := "pierres"
+## par… ») des pierres.
+const JOURNAL_CATEGORY := Journal.PIERRES
 
 ## Champs du fichier, d'une pierre et de la Mère lus par cette version (les
 ## autres sont gardés tels quels).
@@ -301,32 +301,9 @@ static func from_network(v: Variant) -> Waystones:
 	var list: Variant = (v as Dictionary).get("stones", [])
 	if list is Array:
 		for e: Variant in list:
-			if not e is Dictionary:
-				continue
-			var d: Dictionary = e
-			var key: Variant = d.get("key")
-			var p: Variant = d.get("pos")
-			if not key is String or not p is Vector3i:
-				continue
-			var s := Stone.new()
-			s.key = key
-			s.pos = p
-			s.biome = str(d.get("biome", ""))
-			s.region = str(d.get("region", ""))
-			var off: Variant = d.get("offering", Blocks.UNKNOWN)
-			s.offering = Blocks.text_key(Blocks.shown(off) if off is int else Blocks.UNKNOWN)
-			s.amount = _int(d.get("amount"), 0)
-			var z: Variant = d.get("zone")
-			s.zone = z if z is Vector2 and (z as Vector2).is_finite() else Vector2(p.x + 0.5, p.z + 0.5)
-			s.revealed = d.get("revealed") == true
-			s.found = d.get("found") == true
-			s.found_by = str(d.get("found_by", ""))
-			s.found_day = _int(d.get("found_day"), 0)
-			s.lit = d.get("lit") == true
-			s.lit_by = str(d.get("lit_by", ""))
-			s.lit_day = _int(d.get("lit_day"), 0)
-			s.fragment = str(d.get("fragment", ""))
-			w.stones[s.key] = s
+			var s := _stone_from_network(e)
+			if s != null:
+				w.stones[s.key] = s
 	var md: Variant = (v as Dictionary).get("mother")
 	if md is Dictionary:
 		var m := Mother.new()
@@ -343,6 +320,48 @@ static func from_network(v: Variant) -> Waystones:
 				m.participants.append(str(item))
 		w.mother = m
 	return w
+
+
+## Pierre d'une entrée reçue du serveur (Stone.to_network), ou null si
+## elle est mal formée (ignorée).
+static func _stone_from_network(e: Variant) -> Stone:
+	if not e is Dictionary:
+		return null
+	var d: Dictionary = e
+	var key: Variant = d.get("key")
+	var p: Variant = d.get("pos")
+	if not key is String or (key as String).is_empty() or not p is Vector3i:
+		return null
+	var s := Stone.new()
+	s.key = key
+	s.pos = p
+	s.biome = str(d.get("biome", ""))
+	s.region = str(d.get("region", ""))
+	var off: Variant = d.get("offering", Blocks.UNKNOWN)
+	s.offering = Blocks.text_key(Blocks.shown(off) if off is int else Blocks.UNKNOWN)
+	s.amount = _int(d.get("amount"), 0)
+	var z: Variant = d.get("zone")
+	s.zone = z if z is Vector2 and (z as Vector2).is_finite() else Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
+	s.revealed = d.get("revealed") == true
+	s.found = d.get("found") == true
+	s.found_by = str(d.get("found_by", ""))
+	s.found_day = _int(d.get("found_day"), 0)
+	s.lit = d.get("lit") == true
+	s.lit_by = str(d.get("lit_by", ""))
+	s.lit_day = _int(d.get("lit_day"), 0)
+	s.fragment = str(d.get("fragment", ""))
+	return s
+
+
+## Copie du client : une pierre reçue (receive_waystone) remplace la sienne
+## ou s'ajoute, sur place (le joueur et le HUD gardent la référence de cet
+## objet). Revient sa clé, "" si l'entrée est mal formée (rien ne change).
+func apply_network_entry(e: Variant) -> String:
+	var s := _stone_from_network(e)
+	if s == null:
+		return ""
+	stones[s.key] = s
+	return s.key
 
 
 ## Vector3i d'une position lue ([x, y, z], nombres entiers), sinon null.
@@ -488,6 +507,30 @@ func next_fragment(region: String) -> String:
 	return WS.WAYSTONE_ENGRAVING_PREFIX + region.trim_prefix(WS.BASE_NAMESPACE)
 
 
+## Fragment de la pierre de la contrée `region` qui se rallume maintenant
+## (next_fragment) : le suivant passe au rang d'après.
+func take_fragment(region: String) -> String:
+	var f := next_fragment(region)
+	next_fragment_index += 1
+	return f
+
+
+## Clés des pierres dont la colonne est à `dist` blocs ou moins de `at`
+## (distance horizontale au milieu de la colonne), triées.
+func stones_within(at: Vector3, dist: float) -> Array[String]:
+	var out: Array[String] = []
+	for key: String in stones:
+		if horizontal_distance(at, (stones[key] as Stone).pos) <= dist:
+			out.append(key)
+	out.sort()
+	return out
+
+
+## Distance horizontale de `at` au milieu de la colonne de `cell`.
+static func horizontal_distance(at: Vector3, cell: Vector3i) -> float:
+	return Vector2(at.x - (cell.x + 0.5), at.z - (cell.z + 0.5)).length()
+
+
 ## La pierre à révéler quand `key` se rallume : la plus proche (distance
 ## horizontale) qui n'est ni révélée, ni trouvée, ni rallumée ; "" s'il n'y
 ## en a plus. Égalité : la plus petite clé.
@@ -539,3 +582,103 @@ func reveal_initial(spawn: Vector3) -> Array[String]:
 			(stones[best] as Stone).revealed = true
 			out.append(best)
 	return out
+
+
+# --- Textes (serveur et client) -------------------------------------------------------
+
+## Ce qu'on lit devant une pierre dont l'offrande vient d'une autre version
+## du jeu (pack absent) : elle ne peut pas être rallumée ici.
+const OFFERING_UNKNOWN_TEXT := "Cette pierre attend une offrande d'une autre version du jeu."
+
+## Champs des gabarits des textes d'une pierre (content/waystone/carnet.json,
+## « pierres ») : remplis à l'affichage par fill(), jamais des touches.
+const TEMPLATE_FIELDS: Array[String] = ["de_contree", "offrande", "amount", "lieu_offrande", "lit_by", "lit_day"]
+
+
+## Blocs d'une pierre de chemin ou de la Pierre-Mère (socle, haut, cœur).
+static func is_stone_block(id: int) -> bool:
+	return id in [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT,
+		Blocks.MOTHER_LIT]
+
+
+## « de la forêt », « du marais » (champ « of » de la contrée dans le carnet).
+static func of_region(region: String) -> String:
+	return CarnetContent.field_of(Journal.CONTREES, region, CarnetContent.FIELD_OF,
+		"de " + CarnetContent.name_of(Journal.CONTREES, region).to_lower())
+
+
+## Où trouver le bloc `block_id` : « dans les plaines » (champ « where » de
+## la contrée dont il est la ressource), sinon « ailleurs sur l'île ».
+static func where_found(block_id: int) -> String:
+	var region := Journal.region_of_resource(block_id)
+	if region.is_empty():
+		return "ailleurs sur l'île"
+	return CarnetContent.field_of(Journal.CONTREES, region, CarnetContent.FIELD_WHERE,
+		"en " + CarnetContent.name_of(Journal.CONTREES, region).to_lower())
+
+
+## Ce qu'attend une pierre : « 6 × Argile (tu en as 2) — on en trouve dans
+## les plaines » (`have` : ce qu'en a le joueur).
+static func need_text(offering_id: int, amount: int, have: int) -> String:
+	return "%d × %s (tu en as %d) — on en trouve %s" % [amount, Blocks.get_display_name(offering_id), have,
+		where_found(offering_id)]
+
+
+## Id du bloc demandé par la pierre (-1 : offrande inconnue de ce jeu).
+static func offering_id(s: Stone) -> int:
+	var id := Blocks.id_of(s.offering)
+	return id if id >= 0 and id != Blocks.UNKNOWN else -1
+
+
+## Un gabarit rempli pour une pierre que ce jeu ne connaît pas (absente de
+## la liste reçue : pack, autre version).
+const UNKNOWN_STONE_FIELDS := {"de_contree": "lointaine", "offrande": "une offrande", "amount": "",
+	"lieu_offrande": "ailleurs", "lit_by": "quelqu'un", "lit_day": "?"}
+
+
+## Un gabarit du carnet rempli pour la pierre `s` (TEMPLATE_FIELDS ; `s`
+## null : UNKNOWN_STONE_FIELDS).
+static func fill(text: String, s: Stone) -> String:
+	if s == null:
+		return text.format(UNKNOWN_STONE_FIELDS)
+	var id := offering_id(s)
+	return text.format({
+		"de_contree": of_region(s.region),
+		"offrande": Blocks.get_display_name(id) if id >= 0 else "une offrande d'une autre version du jeu",
+		"amount": s.amount,
+		"lieu_offrande": where_found(id) if id >= 0 else "ailleurs",
+		"lit_by": s.lit_by,
+		"lit_day": s.lit_day,
+	})
+
+
+## Nom d'une pierre : « Pierre de chemin du marais ».
+static func stone_name(s: Stone) -> String:
+	return fill(CarnetContent.name_of(JOURNAL_CATEGORY, s.key), s)
+
+
+## Ce que dit la Pierre-Mère qu'on écoute (en mots, jamais un compte) :
+## avant toute pierre rallumée, elle attend ; ensuite, les contrées
+## terrestres qui brûlent et celles qui dorment encore.
+func mother_words() -> String:
+	var lit := {}
+	for key: String in stones:
+		var s: Stone = stones[key]
+		if s.lit:
+			lit[s.biome] = true
+	if mother != null and mother.lit:
+		return "Elle brûle. Chaque contrée lui a parlé."
+	if lit.is_empty():
+		return "Une pierre froide, couverte de spirales. Elle attend que chaque contrée lui parle."
+	var burning := PackedStringArray()
+	var sleeping := PackedStringArray()
+	for b: String in land_biome_keys():
+		var n := CarnetContent.name_of(Journal.CONTREES, b).to_lower()
+		if lit.has(b):
+			burning.append(n)
+		else:
+			sleeping.append(n)
+	var text := "Brûlent déjà : %s." % ", ".join(burning)
+	if not sleeping.is_empty():
+		text += " Dorment encore : %s." % ", ".join(sleeping)
+	return text

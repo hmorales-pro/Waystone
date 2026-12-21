@@ -26,7 +26,13 @@ const CONTREES := "contrees"
 const MATIERES := "matieres"
 const SAVOIR_FAIRE := "savoir_faire"
 const ETAPES := "etapes"
-const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES]
+## Pierres de chemin (jalon 9) : les pierres vues (« waystone:stone.<x>_<z> »,
+## textes de la famille « waystone:stone ») et la Pierre-Mère ; les
+## fragments lus (« waystone:fragment.NN », puis les gravures). Une version
+## plus ancienne garde ces catégories telles quelles sans les comprendre.
+const PIERRES := "pierres"
+const FRAGMENTS := "fragments"
+const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS]
 
 ## Savoir-faire : gestes (les recettes sont « waystone: » + clé de la recette).
 const FOUND_BASE := "waystone:found_base"
@@ -35,6 +41,7 @@ const TAKE_HELM := "waystone:take_helm"
 const GO_HOME := "waystone:go_home"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
+const RELIGHT_STONE := "waystone:relight_stone"
 
 ## Étapes.
 const FIRST_NIGHT := "waystone:first_night"
@@ -44,6 +51,7 @@ const UNDERGROUND := "waystone:underground"
 const WORLD_EDGE := "waystone:world_edge"
 const ALL_REGIONS := "waystone:all_regions"
 const ONE_WEEK := "waystone:one_week"
+const FIRST_STONE := "waystone:first_stone"
 
 ## Contrées qui ne sont pas un biome.
 const REGION_ISLETS := "waystone:islets"
@@ -67,6 +75,8 @@ const UI_JOURNAL := "journal"
 ## Champs d'une entrée : jour du monde où elle a été notée, et lieu (contrées).
 const ENTRY_DAY := "day"
 const ENTRY_AT := "at"
+## Fragment lu : la pierre où il est gravé (sa clé).
+const ENTRY_STONE := "stone"
 
 ## Champs connus du carnet sauvegardé.
 const KNOWN_KEYS: Array[String] = ["version", "entries", "stats", "pistes_done", "last_day"]
@@ -374,21 +384,30 @@ static func entry_day(entry: Dictionary) -> int:
 ## Journal daté, CALCULÉ à partir des jours des entrées (rien de plus n'est
 ## stocké) : [{"day": N, "entries": [[catégorie, clé], …]}], le jour le plus
 ## récent en premier ; dans un jour, catégories dans l'ordre de CATEGORIES et
-## entrées dans l'ordre des données du carnet. Seules les entrées décrites par
-## le contenu du carnet, avec un jour, y figurent.
+## entrées dans l'ordre des données du carnet (les membres d'une famille,
+## « waystone:stone.3_5 », à la place de leur famille, triés). Seules les
+## entrées décrites par le contenu du carnet, avec un jour, y figurent.
 static func dated_log(journal: Journal) -> Array[Dictionary]:
 	var by_day := {}
 	if journal != null:
 		for cat in CATEGORIES:
-			for key in CarnetContent.keys_of(cat):
-				if not journal.has(cat, key):
-					continue
-				var day := entry_day(journal.entries[cat][key])
-				if day <= 0:
-					continue
-				if not by_day.has(day):
-					by_day[day] = []
-				(by_day[day] as Array).append([cat, key])
+			var members := {}
+			for key in journal.keys_of(cat):
+				var data_key := CarnetContent.entry_key(cat, key)
+				if not data_key.is_empty():
+					if not members.has(data_key):
+						members[data_key] = []
+					(members[data_key] as Array).append(key)
+			for data_key in CarnetContent.keys_of(cat):
+				var keys: Array = members.get(data_key, [])
+				keys.sort()
+				for key: String in keys:
+					var day := entry_day(journal.entries[cat][key])
+					if day <= 0:
+						continue
+					if not by_day.has(day):
+						by_day[day] = []
+					(by_day[day] as Array).append([cat, key])
 	var days := by_day.keys()
 	days.sort()
 	days.reverse()

@@ -11,7 +11,8 @@ extends Node
 ##   la première découverte du monde, à tous (receive_discovery), juste avant.
 ## - La contrée sous chaque joueur est relevée au plus une fois par
 ##   WS.JOURNAL_SAMPLE_INTERVAL, et notée quand elle reste la même pendant
-##   WS.JOURNAL_REGION_DWELL.
+##   WS.JOURNAL_REGION_DWELL ; les pierres de chemin proches aussi
+##   (WaystoneKeeper.player_sampled, jalon 9).
 
 ## Émis à chaque nouvelle entrée (`first` : première découverte du monde).
 signal noted(peer_id: int, category: String, key: String, first: bool)
@@ -247,6 +248,9 @@ func tick(delta: float) -> void:
 
 func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
 	samples_taken += 1
+	# Pierres de chemin à portée de vue (jalon 9) : au même rythme.
+	if server.waystone_keeper != null:
+		server.waystone_keeper.player_sampled(p)
 	var region := region_at(p.position)
 	if region != w.candidate:
 		w.candidate = region

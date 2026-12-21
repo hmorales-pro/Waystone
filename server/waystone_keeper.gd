@@ -33,8 +33,21 @@ enum Status {
 ## Refus d'une action dans une zone protégée (préfixe expliqué au joueur,
 ## GameServer._EXPLAINED_PREFIXES).
 const GUARD_REFUSAL := "autour d'une pierre de chemin, le sol reste libre"
-## Réponse à une offrande quand les pierres n'ont pas d'état (étape 4).
-const ASLEEP_TEXT := "les pierres de chemin dorment pour cette partie"
+## Réponses à une offrande (receive_message, sans « Refusé : » : le ton
+## reste doux). Celle qui manque de blocs est calculée (Waystones.need_text).
+## Pierres sans état (waystones.json illisible, pose reportée).
+const OFFER_ASLEEP := "Les pierres de chemin dorment pour cette partie."
+const OFFER_LIT := "Cette pierre brûle déjà."
+const OFFER_UNKNOWN := Waystones.OFFERING_UNKNOWN_TEXT
+const OFFER_TOO_FAR := "Approche-toi de la pierre pour lui faire ton offrande."
+const OFFER_LOCKED := "Cette pierre est dans un morceau de monde d'une version plus récente : gardée telle quelle."
+const OFFER_NEED := "Il faut %s."
+## Refus sans message : ce qui est visé n'est pas une pierre de chemin
+## (jamais envoyé par le jeu : son écran ne le propose pas).
+const OFFER_NOT_A_STONE := "pas une pierre de chemin"
+## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
+const LIT_SELF := "Pierre de chemin rallumée."
+const LIT_OTHERS := "%s a rallumé la %s."
 
 var server: GameServer
 ## État des pierres (null sauf en ACTIVE).
@@ -49,6 +62,12 @@ var restored_cells: Array[Vector3i] = []
 var conflict_cells: Array[Vector3i] = []
 ## Positions sauvegardées des joueurs (pose dans un monde existant).
 var _player_positions: Array[Vector3] = []
+## Relevés « pierres trouvées » faits (au plus un par seconde et par joueur,
+## avec la contrée : tests).
+var proximity_checks := 0
+
+## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
+signal relit(key: String, by: String)
 
 
 func _world() -> World:
@@ -572,3 +591,151 @@ func unstick(p: ServerPlayer) -> bool:
 			print("[Serveur] « %s » était dans une pierre de chemin : remonté en %s" % [p.nickname, p.position])
 			return true
 	return false
+
+
+
+# --- Trouver et rallumer (étape 4) ---------------------------------------------------
+
+## Clé de la pierre dont la colonne (socle compris) contient `cell`, "" sinon
+## (ou sans état).
+func stone_at(cell: Vector3i) -> String:
+	return state.stone_at_column(cell) if is_active() else ""
+
+
+## Relevé du joueur `p` (JournalKeeper, avec la contrée, au plus une fois
+## par seconde) : chaque pierre à WS.WAYSTONE_FOUND_DISTANCE ou moins est
+## trouvée (son carnet, le monde) et, rallumée, lui fait lire son fragment
+## s'il ne l'a pas encore (même s'il avait trouvé la pierre endormie avant
+## qu'un autre la rallume). La Pierre-Mère s'y note aussi ; sans bloc, dès
+## le premier relevé.
+func player_sampled(p: ServerPlayer) -> void:
+	if not is_active():
+		return
+	proximity_checks += 1
+	for key in state.stones_within(p.position, WS.WAYSTONE_FOUND_DISTANCE):
+		see_stone(p, key)
+		read_fragment(p, key)
+	var m := state.mother
+	if not m.placed or Waystones.horizontal_distance(p.position, m.pos) <= WS.WAYSTONE_FOUND_DISTANCE:
+		var at: Array = [m.pos.x, m.pos.z] if m.placed else []
+		server.journal_keeper.note(p, Journal.PIERRES, WS.MOTHER_KEY, {Journal.ENTRY_AT: at} if m.placed else {})
+
+
+## `p` voit la pierre `key` : notée dans son carnet (la première fois, « trouvée
+## d'abord par » s'il est le premier) ; la première fois pour le monde, elle
+## devient « trouvée » (waystones.json écrit tout de suite) et la carte de
+## chacun la montre (receive_waystone(…, "found")). `announce` faux : pas
+## d'annonce séparée (le rallumage en cours la porte).
+func see_stone(p: ServerPlayer, key: String, announce := true) -> void:
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null:
+		return
+	if not s.found:
+		s.found = true
+		s.found_by = p.nickname
+		s.found_day = _day()
+		store_file()
+		if announce:
+			broadcast(key, "found")
+	server.journal_keeper.note(p, Journal.PIERRES, key, {Journal.ENTRY_AT: [s.pos.x, s.pos.z]})
+
+
+## Fragment de la pierre `key` (rallumée) noté dans le carnet de `p`, s'il
+## ne l'a pas encore (une gravure partagée par deux pierres ne l'est qu'une
+## fois : à la première).
+func read_fragment(p: ServerPlayer, key: String) -> void:
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null or not s.lit or s.fragment.is_empty():
+		return
+	server.journal_keeper.note(p, Journal.FRAGMENTS, s.fragment, {Journal.ENTRY_STONE: key})
+
+
+## Raison du refus de l'offrande de `p` à la pierre `key` (texte montré tel
+## quel), "" si elle est acceptée. Rien n'est retiré ici.
+func offer_refusal(p: ServerPlayer, key: String) -> String:
+	if not is_active():
+		return OFFER_ASLEEP
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null:
+		return OFFER_NOT_A_STONE
+	if s.lit:
+		return OFFER_LIT
+	var id := Waystones.offering_id(s)
+	if id < 0:
+		return OFFER_UNKNOWN
+	if not p.inventory.has(id, s.amount):
+		return OFFER_NEED % Waystones.need_text(id, s.amount, p.inventory.get_count(id))
+	return ""
+
+
+## Rallume la pierre `key` au nom de `p` (l'offrande, s'il y en a une, est
+## déjà retirée : c'est la fonction interne de GameServer.handle_offer) :
+## - état : rallumée, par qui, quel jour, son fragment (le suivant du fil
+##   du monde), trouvée si elle ne l'était pas, et la voisine révélée ;
+## - le haut de la pierre s'allume (diffusé), waystones.json puis les chunks
+##   écrits tout de suite ;
+## - receive_waystone(…, "lit") à tous, et (…, "revealed") pour la voisine ;
+##   un message pour le donneur et un pour les autres ;
+## - carnet : le donneur d'abord (la pierre, son fragment, « Rallumer une
+##   pierre », « Première lueur »), puis les témoins à
+##   WS.WAYSTONE_WITNESS_DISTANCE ou moins (la pierre et le fragment).
+func relight(key: String, p: ServerPlayer) -> void:
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null or s.lit:
+		return
+	s.lit = true
+	s.lit_by = p.nickname
+	s.lit_day = _day()
+	s.fragment = state.take_fragment(s.region)
+	if not s.found:
+		s.found = true
+		s.found_by = p.nickname
+		s.found_day = s.lit_day
+	var neighbor := state.neighbor_to_reveal(key)
+	if neighbor != "":
+		(state.stones[neighbor] as Waystones.Stone).revealed = true
+	server._set_block(s.top(), Blocks.WAYSTONE_LIT)
+	store_now()
+	broadcast(key, "lit")
+	if neighbor != "":
+		broadcast(neighbor, "revealed")
+	var others := LIT_OTHERS % [p.nickname, Waystones.stone_name(s).to_lower()]
+	for id: int in server.players:
+		server.game.receive_message.rpc_id(id, LIT_SELF if id == p.peer_id else others)
+	print("[Serveur] « %s » rallume la pierre de chemin %s (%s)" % [p.nickname, key, s.fragment])
+	see_stone(p, key, false)
+	read_fragment(p, key)
+	server.journal_keeper.note(p, Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE)
+	server.journal_keeper.note(p, Journal.ETAPES, Journal.FIRST_STONE)
+	for w in witnesses(key, p):
+		see_stone(w, key, false)
+		read_fragment(w, key)
+	relit.emit(key, p.nickname)
+
+
+## Les témoins d'un rallumage : les joueurs présents, sauf le donneur, à
+## WS.WAYSTONE_WITNESS_DISTANCE blocs ou moins de la pierre (distance
+## horizontale au milieu de sa colonne), par ordre de connexion.
+func witnesses(key: String, donor: ServerPlayer) -> Array[ServerPlayer]:
+	var out: Array[ServerPlayer] = []
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null:
+		return out
+	var ids := server.players.keys()
+	ids.sort()
+	for id: int in ids:
+		var w: ServerPlayer = server.players[id]
+		if w != donor and Waystones.horizontal_distance(w.position, s.pos) <= WS.WAYSTONE_WITNESS_DISTANCE:
+			out.append(w)
+	return out
+
+
+## Diffuse l'entrée de la pierre `key` à tous les joueurs (événement
+## "found", "revealed" ou "lit").
+func broadcast(key: String, event: String) -> void:
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null:
+		return
+	var entry := s.to_network()
+	for id: int in server.players:
+		server.game.receive_waystone.rpc_id(id, entry, event)

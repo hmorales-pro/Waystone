@@ -39,8 +39,10 @@ const WORLDGEN_VERSION := 2
 ## "emote" dans chaque entrée de la liste des joueurs, receive_player_joined
 ## qui reçoit une entrée (dictionnaire), request_emote et receive_player_emote,
 ## dont la clé vide annonce la fin d'une émote en boucle ; 17 : pierres de
-## chemin, blocs 22 à 26 dans les modifications et world_info["waystones"]).
-const PROTOCOL_VERSION := 17
+## chemin, blocs 22 à 26 dans les modifications et world_info["waystones"] ;
+## 18 : rallumer une pierre, request_offer et receive_waystone, catégories
+## « pierres » et « fragments » du carnet).
+const PROTOCOL_VERSION := 18
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -755,6 +757,28 @@ const WAYSTONE_PLAYER_CLEARANCE := 3
 const FRAGMENT_COUNT := 15
 const WAYSTONE_FRAGMENT_PREFIX := "waystone:fragment."
 const WAYSTONE_ENGRAVING_PREFIX := "waystone:engraving."
+## Rallumer (étape 4) : une pierre est « trouvée » par un joueur à
+## WAYSTONE_FOUND_DISTANCE blocs ou moins (distance horizontale à sa
+## colonne, relevée avec la contrée, au plus une fois par seconde) ; à son
+## rallumage, les joueurs à WAYSTONE_WITNESS_DISTANCE ou moins en sont
+## témoins (la pierre et son fragment entrent dans leur carnet).
+const WAYSTONE_FOUND_DISTANCE := 20.0
+const WAYSTONE_WITNESS_DISTANCE := 32.0
+## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
+## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
+## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de
+## FRAGMENT_CARD_STEP blocs de l'endroit où il l'a reçue (« au premier pas »),
+## mais pas avant FRAGMENT_CARD_MIN_READ secondes.
+const FRAGMENT_CARD_FADE_IN := 0.8
+const FRAGMENT_CARD_HOLD := 7.0
+const FRAGMENT_CARD_FADE_OUT := 1.2
+const FRAGMENT_CARD_STEP := 1.0
+const FRAGMENT_CARD_MIN_READ := 1.0
+const FRAGMENT_CARD_TITLE_SIZE := 26
+const FRAGMENT_CARD_TEXT_SIZE := 18
+const FRAGMENT_CARD_WIDTH := 620.0
+## Haut de la carte de texte (fraction de la hauteur de l'écran).
+const FRAGMENT_CARD_TOP := 0.2
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

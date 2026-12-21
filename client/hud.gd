@@ -5,7 +5,9 @@ extends CanvasLayer
 ## fabrication (Tab), annonce des nouvelles recettes possibles, compteur de
 ## jours (« Jour 4 · matin ») et carte de l'aube, règles du monde (pause),
 ## pistes des premières minutes, notifications du carnet de route et le
-## carnet lui-même (J) (jalon 8). Masquée tout entière en mode photo (P).
+## carnet lui-même (J) (jalon 8). Jalon 9 : aide devant une pierre de chemin
+## (offrande, relecture, écoute de la Pierre-Mère) et cartes de texte
+## (fragments, relecture, écoute). Masquée tout entière en mode photo (P).
 
 signal quit_requested
 
@@ -110,6 +112,26 @@ var _carnet_names := PackedStringArray()
 var _carnet_last_ms := 0
 ## Bouton « Bras visibles » du menu pause (réglage de CameraRig).
 var _arms_button: Button
+## Pierres de chemin reçues (même objet que la partie) : noms des pierres
+## dans les annonces du carnet et son journal daté, aide devant une pierre.
+var waystones: Waystones:
+	set(v):
+		waystones = v
+		if journal_panel != null:
+			journal_panel.waystones = v
+## Carte de texte (fragment, relecture, écoute de la Pierre-Mère), sous la
+## carte de l'aube : titre, texte ; où était le joueur quand elle est
+## apparue (effacée au premier pas) et depuis quand (ms).
+var _text_card: VBoxContainer
+var _text_title: Label
+var _text_body: Label
+var _text_tween: Tween
+var _text_from := Vector3.ZERO
+var _text_since_ms := 0
+## Vrai quand la carte s'efface déjà (premier pas).
+var _text_leaving := false
+## Cartes de texte montrées (tests).
+var text_cards_shown := 0
 
 
 func _ready() -> void:
@@ -151,6 +173,7 @@ func _ready() -> void:
 	_build_day_line()
 	_build_piste_line()
 	_build_dawn_card()
+	_build_text_card()
 	_rules_label = Label.new()
 	_rules_label.name = "RulesLine"
 	_rules_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -268,7 +291,7 @@ func _start_fade(label: Label) -> void:
 func journal_noted(category: String, key: String) -> void:
 	if not carnet_notices_shown:
 		return
-	var entry_name := CarnetContent.name_of(category, key)
+	var entry_name := entry_name_of(category, key)
 	var now := Time.get_ticks_msec()
 	var grouped := _carnet_label != null and is_instance_valid(_carnet_label) \
 		and not _carnet_label.is_queued_for_deletion() \
@@ -283,6 +306,14 @@ func journal_noted(category: String, key: String) -> void:
 	else:
 		_carnet_names = PackedStringArray([entry_name])
 		_carnet_label = notify(carnet_notice(_carnet_names))
+
+
+## Nom d'une entrée du carnet : celui d'une pierre de chemin est rempli
+## d'après la liste reçue (« Pierre de chemin du marais »).
+func entry_name_of(category: String, key: String) -> String:
+	if category == Journal.PIERRES and waystones != null and waystones.stones.has(key):
+		return Waystones.stone_name(waystones.stones[key])
+	return CarnetContent.name_of(category, key)
 
 
 ## Texte de la notification du carnet pour les entrées `names`.
@@ -459,6 +490,74 @@ func show_dawn_card(day: int) -> void:
 	_dawn_tween.tween_callback(func() -> void: _dawn_card.visible = false)
 
 
+func _build_text_card() -> void:
+	_text_card = VBoxContainer.new()
+	_text_card.name = "TextCard"
+	_text_card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_text_card.anchor_top = WS.FRAGMENT_CARD_TOP
+	_text_card.anchor_bottom = WS.FRAGMENT_CARD_TOP
+	_text_card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_text_card.alignment = BoxContainer.ALIGNMENT_CENTER
+	_text_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_text_card.visible = false
+	add_child(_text_card)
+	_text_title = _outlined_label(WS.FRAGMENT_CARD_TITLE_SIZE)
+	_text_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_text_card.add_child(_text_title)
+	_text_body = _outlined_label(WS.FRAGMENT_CARD_TEXT_SIZE)
+	_text_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_text_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_text_body.custom_minimum_size.x = WS.FRAGMENT_CARD_WIDTH
+	_text_card.add_child(_text_body)
+
+
+## Carte de texte (fragment gravé, relecture d'une pierre, écoute de la
+## Pierre-Mère) : le titre, puis le texte ; apparaît, reste, s'efface
+## (WS.FRAGMENT_CARD_*), plus tôt dès le premier pas.
+func show_text_card(title: String, text: String) -> void:
+	print("[HUD] %s — %s" % [title, text])
+	text_cards_shown += 1
+	_text_title.text = title
+	_text_body.text = text
+	if player != null and is_instance_valid(player):
+		_text_from = player.global_position
+	_text_since_ms = Time.get_ticks_msec()
+	_text_leaving = false
+	if _text_tween != null:
+		_text_tween.kill()
+	_text_card.modulate.a = 0.0
+	_text_card.visible = true
+	_text_tween = _text_card.create_tween()
+	_text_tween.tween_property(_text_card, "modulate:a", 1.0, WS.FRAGMENT_CARD_FADE_IN)
+	_text_tween.tween_interval(WS.FRAGMENT_CARD_HOLD)
+	_fade_text_card(_text_tween)
+
+
+func _fade_text_card(tween: Tween) -> void:
+	tween.tween_property(_text_card, "modulate:a", 0.0, WS.FRAGMENT_CARD_FADE_OUT)
+	tween.tween_callback(func() -> void: _text_card.visible = false)
+
+
+## La carte de texte s'efface au premier pas (après un court temps de
+## lecture), pas seulement à la fin de sa tenue.
+func _update_text_card() -> void:
+	if not _text_card.visible or _text_leaving or player == null or not is_instance_valid(player):
+		return
+	var moved := Vector2(player.global_position.x - _text_from.x, player.global_position.z - _text_from.z).length()
+	if moved < WS.FRAGMENT_CARD_STEP or Time.get_ticks_msec() - _text_since_ms < int(WS.FRAGMENT_CARD_MIN_READ * 1000.0):
+		return
+	_text_leaving = true
+	if _text_tween != null:
+		_text_tween.kill()
+	_text_tween = _text_card.create_tween()
+	_fade_text_card(_text_tween)
+
+
+## Carte de texte affichée : [titre, texte], [] si elle est cachée.
+func text_card() -> PackedStringArray:
+	return PackedStringArray([_text_title.text, _text_body.text]) if _text_card.visible else PackedStringArray()
+
+
 ## Titre de la carte de l'aube affichée (« Jour 4 »), "" si elle est cachée.
 func dawn_card_text() -> String:
 	return _dawn_title.text if _dawn_card.visible else ""
@@ -510,6 +609,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	player.notice_requested.connect(notify)
+	player.text_card_requested.connect(show_text_card)
 	player.camera_rig.mode_changed.connect(_on_camera_mode_changed)
 	player.camera_rig.photo_mode_left.connect(_on_photo_mode_left)
 	place_hint(player.camera_rig.mode)
@@ -734,6 +834,7 @@ func _process(delta: float) -> void:
 	_update_biome(delta)
 	_update_day_line(waiting)
 	_update_piste()
+	_update_text_card()
 	if debug_label.visible:
 		debug_label.text = _debug_text()
 
@@ -892,6 +993,9 @@ func hint_text() -> String:
 		if player.is_member_of(totem):
 			return "%s : gérer la base « %s »" % [KeyLabels.of("interact"), totem["name"]]
 		return "%s : base « %s » de %s" % [KeyLabels.of("interact"), totem["name"], totem["owner_name"]]
+	var stone := stone_hint()
+	if not stone.is_empty():
+		return stone
 	if player.nearest_raft() != null:
 		return KeyLabels.fill("{interact} : prendre la barre du radeau")
 	if player.interaction.get_selected_block() == Blocks.TOTEM:
@@ -899,6 +1003,27 @@ func hint_text() -> String:
 			+ " : poser un totem pour fonder une base (zone de %d × %d blocs)" \
 			% [2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1]
 	return ""
+
+
+## Aide devant la pierre de chemin visée (même ordre que Player.interact :
+## après le totem, avant le radeau), "" si aucune.
+func stone_hint() -> String:
+	var key := player.targeted_stone()
+	if key.is_empty():
+		return ""
+	var interact_key := KeyLabels.of("interact")
+	if key == WS.MOTHER_KEY:
+		return "%s : écouter la Pierre-Mère" % interact_key
+	var s: Waystones.Stone = waystones.stones[key]
+	if s.lit:
+		return "%s : relire la pierre" % interact_key
+	var id := Waystones.offering_id(s)
+	if id < 0:
+		return Waystones.OFFERING_UNKNOWN_TEXT
+	var have := inventory.get_count(id) if inventory != null else 0
+	if have >= s.amount:
+		return "%s : offrir %d × %s (tu en as %d)" % [interact_key, s.amount, Blocks.get_display_name(id), have]
+	return "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have)
 
 
 ## Annonce l'entrée et la sortie d'une zone de base ; garde le panneau de base

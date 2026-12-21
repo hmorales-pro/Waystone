@@ -12,6 +12,9 @@ const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
 
 signal local_player_spawned(player: Player)
+## Une pierre de chemin reçue du serveur (receive_waystone) : sa clé et
+## l'événement ("found", "revealed", "lit"), pour les tests.
+signal waystone_received(key: String, event: String)
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
@@ -338,11 +341,14 @@ func receive_teleport(pos: Vector3) -> void:
 ## Nouvelle entrée de son carnet, notée par le serveur (au seul joueur) :
 ## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste et le carnet
 ## affiché se mettent à jour.
+## Un fragment gravé (jalon 9) se lit tout de suite, sur une carte de texte.
 @rpc("authority", "call_local", "reliable")
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
 		hud.journal_updated()
+		if category == Journal.FRAGMENTS:
+			hud.show_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).
@@ -367,6 +373,25 @@ func receive_journal(data: Dictionary) -> void:
 @rpc("authority", "call_local", "reliable")
 func receive_had_guests() -> void:
 	had_guests = true
+
+
+# --- Pierres de chemin (jalon 9) ----------------------------------------------------
+
+## Une pierre de chemin a changé (protocole 18) : trouvée pour la première
+## fois dans le monde ("found"), zone floue révélée ("revealed"), rallumée
+## ("lit"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
+## la référence). Rallumée par soi : le Passeur et ses bras posent (le geste
+## d'une offrande acceptée, jamais d'un refus). Le bloc allumé arrive à part
+## (receive_block_change), comme pour toute action.
+@rpc("authority", "call_local", "reliable")
+func receive_waystone(entry: Dictionary, event: String) -> void:
+	var key := waystones.apply_network_entry(entry)
+	if key.is_empty():
+		return
+	if event == "lit" and local_player != null \
+			and Nickname.key_of((waystones.stones[key] as Waystones.Stone).lit_by) == Nickname.key_of(local_player.nickname):
+		local_player.play_offer_gesture()
+	waystone_received.emit(key, event)
 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
@@ -475,6 +500,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.sky = sky
 	hud.set_rules(world_rules)
 	hud.journal = journal
+	hud.waystones = waystones
 	block_lights.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player

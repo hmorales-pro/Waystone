@@ -33,7 +33,12 @@ extends SceneTree
 ## son apparence dans son profil ; l'hôte voit celle du client (vérifiée par
 ## le serveur) et le client celle de l'hôte. Émotes : le client salue, l'hôte
 ## voit la salutation relayée une seule fois ; une émote inconnue envoyée par
-## le client n'est jamais relayée. Code de sortie 0 = réussi.
+## le client n'est jamais relayée. Pierres de chemin : l'hôte donne au client
+## l'offrande de la pierre endormie la plus proche du départ et se place en
+## témoin (entre 20 et 32 blocs, sans l'avoir trouvée) ; le client y vole et
+## la rallume (E, sans prédiction) ; il voit son offrande retirée, la pierre
+## allumée et son fragment ; l'hôte voit la pierre rallumée par le client, son
+## geste, et lit le fragment dans son carnet (témoin). Code de sortie 0 = réussi.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -75,6 +80,9 @@ const HOST_LOOK := {"build": "waystone:robuste", "haircut": "waystone:courte", "
 	"hair": "waystone:cheveux_gris", "coat": "waystone:rouille", "scarf": "waystone:ciel", "trousers": "waystone:noisette"}
 const CLIENT_LOOK := {"build": "waystone:fine", "haircut": "waystone:bonnet", "skin": "waystone:peau_claire",
 	"hair": "waystone:cheveux_roux", "coat": "waystone:sapin", "scarf": "waystone:paille", "trousers": "waystone:ecru"}
+## Où se place l'hôte, témoin du rallumage : à mi-chemin entre la distance
+## où l'on trouve une pierre et celle où l'on en est témoin.
+const WITNESS_OFFSET := (WS.WAYSTONE_FOUND_DISTANCE + WS.WAYSTONE_WITNESS_DISTANCE) / 2.0
 const WAVE := "waystone:wave"
 const UNKNOWN_EMOTE := "waystone:inexistante"
 
@@ -124,6 +132,32 @@ static func host_target(shape: WorldShape) -> Vector3i:
 
 static func unknown_spot(shape: WorldShape) -> Vector3i:
 	return Vector3i(shape.find_spawn_point().floor()) + UNKNOWN_OFFSET
+
+
+## La pierre que rallume le client : endormie, d'offrande connue, la plus
+## proche du point d'apparition (mêmes données chez l'hôte et le client).
+static func offering_stone(ws: Waystones, shape: WorldShape) -> Waystones.Stone:
+	var spawn := shape.find_spawn_point()
+	var best: Waystones.Stone = null
+	var keys := ws.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = ws.stones[key]
+		if s.lit or Waystones.offering_id(s) < 0:
+			continue
+		if best == null or Waystones.horizontal_distance(spawn, s.pos) < Waystones.horizontal_distance(spawn, best.pos):
+			best = s
+	return best
+
+
+## D'où le client fait son offrande : à deux blocs de la pierre, côté libre.
+static func offer_spot(world: World, stone: Waystones.Stone) -> Vector3:
+	var top := stone.top()
+	for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+		var y := world.standing_y(top.x + d.x, top.z + d.y)
+		if y <= top.y + 1:
+			return Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
+	return Vector3(top.x + 2.5, top.y + 2, top.z + 0.5)
 
 
 static func client_target(shape: WorldShape) -> Vector3i:
@@ -296,6 +330,52 @@ func _run_host() -> void:
 	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, "waystone:planks") != CLIENT_NICK:
 		return _fail("l'hôte n'a pas reçu la découverte des planches par le client")
 	_log("l'hôte sait que « %s » a découvert les planches" % CLIENT_NICK)
+	# Pierres de chemin : l'hôte se place en témoin de la pierre que le client
+	# va rallumer, puis lui donne son offrande (le client part à ce signal).
+	var keeper: WaystoneKeeper = _game.server.waystone_keeper
+	var stone := offering_stone(keeper.state, world.shape)
+	if stone == null:
+		return _fail("aucune pierre endormie à rallumer")
+	var stone_events: Array = []
+	_game.waystone_received.connect(func(k: String, event: String) -> void: stone_events.append([k, event]))
+	var cards_before: int = _game.hud.text_cards_shown
+	_teleport_host(player, Vector3(stone.pos.x + 0.5 + WITNESS_OFFSET, stone.pos.y + 10.0, stone.pos.z + 0.5))
+	var offer_id := Waystones.offering_id(stone)
+	var guest_sp: ServerPlayer = _game.server.players[client_id]
+	var guest_had := guest_sp.inventory.get_count(offer_id)
+	guest_sp.inventory.add(offer_id, stone.amount)
+	_game.server._send_inventory(guest_sp)
+	_log("offrande donnée au client : %d × %s pour %s ; l'hôte attend en témoin à %.0f blocs"
+		% [stone.amount, Blocks.text_key(offer_id), stone.key, WITNESS_OFFSET])
+	var notice_mark := _notice_mark()
+	t0 = Time.get_ticks_msec()
+	while not [stone.key, "lit"] in stone_events and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not [stone.key, "lit"] in stone_events:
+		return _fail("l'hôte n'a pas vu la pierre %s rallumée (%s)" % [stone.key, stone_events])
+	var seen: Waystones.Stone = _game.waystones.stones[stone.key]
+	if seen.lit_by != CLIENT_NICK or seen.fragment.is_empty() or not stone.lit:
+		return _fail("pierre rallumée mal reçue (par « %s », fragment « %s »)" % [seen.lit_by, seen.fragment])
+	if guest_sp.inventory.get_count(offer_id) != guest_had:
+		return _fail("offrande mal retirée côté serveur (%d au lieu de %d)" % [guest_sp.inventory.get_count(offer_id), guest_had])
+	if world.get_block(stone.top()) != Blocks.WAYSTONE_LIT:
+		return _fail("le haut de la pierre n'est pas allumé chez l'hôte")
+	_log("l'hôte voit la pierre %s rallumée par « %s » (%s)" % [stone.key, seen.lit_by, seen.fragment])
+	t0 = Time.get_ticks_msec()
+	while not _game.journal.has(Journal.FRAGMENTS, seen.fragment) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not _game.journal.has(Journal.FRAGMENTS, seen.fragment) or not _game.journal.has(Journal.PIERRES, stone.key):
+		return _fail("le témoin n'a pas le fragment ou la pierre dans son carnet (%s)" % [_game.journal.to_network()["entries"]])
+	if _game.journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE):
+		return _fail("le témoin a reçu « Rallumer une pierre » (le geste est au donneur)")
+	if _game.hud.text_cards_shown != cards_before + 1:
+		return _fail("le fragment ne s'est pas affiché en carte chez le témoin")
+	if not await _wait_notification("%s a rallumé la pierre de chemin" % CLIENT_NICK, notice_mark):
+		return _fail("l'hôte n'a pas été prévenu du rallumage")
+	if int(avatar.gesture_counts.get(WS.GESTURE_PLACE, 0)) < 1:
+		return _fail("l'hôte n'a pas vu le geste de l'offrande")
+	_log("témoin : fragment « %s » dans le carnet de l'hôte, carte affichée, geste vu"
+		% CarnetContent.name_of(Journal.FRAGMENTS, seen.fragment))
 	# Le client part puis revient.
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -575,6 +655,54 @@ func _run_client() -> void:
 	if world.get_block(heart) != Blocks.MOTHER_DORMANT:
 		return _fail("la Pierre-Mère a disparu chez le client")
 	_log("la Pierre-Mère ne se casse pas (refus expliqué)")
+	# Rallumer une pierre : l'hôte nous donne l'offrande de la pierre la plus
+	# proche du départ ; on y vole et on la rallume (E), sans prédiction.
+	var stone := offering_stone(ws, world.shape)
+	if stone == null:
+		return _fail("aucune pierre endormie à rallumer chez le client")
+	var offer_id := Waystones.offering_id(stone)
+	t0 = Time.get_ticks_msec()
+	while _game.inventory.get_count(offer_id) < stone.amount and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var have: int = _game.inventory.get_count(offer_id)
+	if have < stone.amount:
+		return _fail("offrande de l'hôte non reçue (%d × %s)" % [have, Blocks.text_key(offer_id)])
+	var spot := offer_spot(world, stone)
+	var fly_from := player.global_position
+	var t_fly := Time.get_ticks_msec()
+	await _fly_to(player, spot)
+	_log("vol vers la pierre %s : %.0f blocs en %d ms" % [stone.key, fly_from.distance_to(spot), Time.get_ticks_msec() - t_fly])
+	var offer_mark := _notice_mark()
+	player.interaction.target = stone.top()
+	if player.targeted_stone() != stone.key:
+		return _fail("la pierre visée n'est pas reconnue (%s)" % player.targeted_stone())
+	var offer_hint: String = _game.hud.hint_text()
+	if offer_hint != "%s : offrir %d × %s (tu en as %d)" % [KeyLabels.of("interact"), stone.amount, Blocks.get_display_name(offer_id), have]:
+		return _fail("aide devant la pierre : « %s »" % offer_hint)
+	player.interact()
+	player.interaction.target = null
+	if _game.inventory.get_count(offer_id) != have or ws.stones[stone.key].lit:
+		return _fail("offrande prédite par le client")
+	t0 = Time.get_ticks_msec()
+	while not (ws.stones[stone.key] as Waystones.Stone).lit and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var lit_stone: Waystones.Stone = ws.stones[stone.key]
+	if not lit_stone.lit or lit_stone.lit_by != CLIENT_NICK:
+		return _fail("pierre pas rallumée par le client (%s)" % [lit_stone.to_network()])
+	if _game.inventory.get_count(offer_id) != have - stone.amount:
+		return _fail("offrande mal retirée (%d au lieu de %d)" % [_game.inventory.get_count(offer_id), have - stone.amount])
+	if not await _wait_notification(WaystoneKeeper.LIT_SELF, offer_mark):
+		return _fail("pas de message « %s »" % WaystoneKeeper.LIT_SELF)
+	t0 = Time.get_ticks_msec()
+	while (not _game.journal.has(Journal.FRAGMENTS, lit_stone.fragment) or world.get_block(stone.top()) != Blocks.WAYSTONE_LIT) \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not _game.journal.has(Journal.FRAGMENTS, lit_stone.fragment) or not _game.journal.has(Journal.ETAPES, Journal.FIRST_STONE):
+		return _fail("fragment ou « Première lueur » absents du carnet du client")
+	if world.get_block(stone.top()) != Blocks.WAYSTONE_LIT:
+		return _fail("le haut de la pierre n'est pas allumé chez le client")
+	_log("pierre %s rallumée : offrande retirée, fragment « %s » lu" % [stone.key,
+		CarnetContent.name_of(Journal.FRAGMENTS, lit_stone.fragment)])
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
 	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
 	# des zones protégées des pierres (sinon le serveur refuse le totem).

@@ -42,6 +42,7 @@ const GESTURE_ICONS := {
 	Journal.GO_HOME: Blocks.CAMPFIRE,
 	Journal.LIGHT_NIGHT: Blocks.LANTERN,
 	Journal.WELCOME_GUEST: Blocks.WORKBENCH,
+	Journal.RELIGHT_STONE: Blocks.WAYSTONE_LIT,
 }
 
 ## Textes fixes.
@@ -110,6 +111,9 @@ var discoveries: Discoveries
 var had_guests_getter: Callable
 var arrival := Vector3.ZERO
 var nickname := ""
+## Pierres de chemin reçues (même objet que la partie, Hud.waystones) : noms
+## des pierres dans le journal daté.
+var waystones: Waystones
 var world_time := 0.0
 ## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
 var tab: int = Tab.REGIONS
@@ -479,13 +483,18 @@ static func number_lines(j: Journal) -> Array:
 
 
 ## Journal daté en texte : [{"day": "Jour 4", "lines": ["Arrivé dans le marais.", …]}],
-## plus récent en haut (Journal.dated_log).
-static func dated_log_texts(j: Journal) -> Array[Dictionary]:
+## plus récent en haut (Journal.dated_log). Les lignes des pierres de chemin
+## sont remplies d'après la liste reçue `ws` (« … la pierre de chemin du
+## marais. »).
+static func dated_log_texts(j: Journal, ws: Waystones = null) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for d in Journal.dated_log(j):
 		var lines := PackedStringArray()
 		for e: Array in d["entries"]:
-			lines.append(KeyLabels.fill(CarnetContent.log_of(e[0], e[1])))
+			var text := CarnetContent.log_of(e[0], e[1])
+			if e[0] == Journal.PIERRES:
+				text = Waystones.fill(text, ws.stones.get(e[1]) if ws != null else null)
+			lines.append(KeyLabels.fill(text))
 		out.append({"day": "Jour %d" % d["day"], "lines": lines})
 	return out
 
@@ -687,7 +696,7 @@ func _ingredients(r: Dictionary) -> Control:
 
 ## Voyages, page de gauche : le journal daté, plus récent en haut.
 func _build_log(j: Journal) -> void:
-	var days := dated_log_texts(j)
+	var days := dated_log_texts(j, waystones)
 	if days.is_empty():
 		_list.add_child(_label("%s  « %s »" % [BLANK, EMPTY_LOG_HINT], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
 		return

@@ -101,7 +101,19 @@ const WAYSTONE_SHOT_COLUMNS := [[Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_FOOT],
 ## à WAYSTONE_SITE_VIEW blocs : falaise, bord de l'eau, arbre devant ?). La vue
 ## est prise du côté le plus dégagé (WAYSTONE_VIEW_SAMPLES points sur la ligne
 ## de visée), l'œil au-dessus du sol (WAYSTONE_VIEW_EYE).
-const WAYSTONE_SHOTS := ["9c_arrivee_pierre_mere", "9d_pierre_endormie"]
+const WAYSTONE_SHOTS := ["9c_arrivee_pierre_mere", "9d_pierre_endormie", "9e_aide_offrande", "9f_fragment_carte",
+	"9g_pierre_rallumee_nuit", "9h_ecouter_mere"]
+## Rallumer une pierre (jalon 9, étape 4), la plus proche du point
+## d'arrivée : l'aide devant elle (RELIGHT_SHOT_HAVE offrandes en main, moins
+## que demandé), la carte du fragment après l'offrande (le serveur décide,
+## comme pour E), la pierre rallumée la nuit (vue à WAYSTONE_NEAR_VIEW
+## blocs), puis la Pierre-Mère écoutée (E, carte de texte). Une carte de
+## texte est prise une fois apparue en entier (WS.FRAGMENT_CARD_FADE_IN,
+## plus TEXT_CARD_MARGIN secondes), au moins TEXT_CARD_MIN_FRAMES images.
+const RELIGHT_SHOTS := ["9e_aide_offrande", "9f_fragment_carte", "9g_pierre_rallumee_nuit", "9h_ecouter_mere"]
+const RELIGHT_SHOT_HAVE := 2
+const TEXT_CARD_MARGIN := 0.3
+const TEXT_CARD_MIN_FRAMES := 5
 const WAYSTONE_SITE_PREFIX := "9s_site_"
 const WAYSTONE_NEAR_VIEW := 6
 const WAYSTONE_SITE_VIEW := 10
@@ -1711,6 +1723,8 @@ func _waystone_shots(game: Node, player: Player) -> void:
 	var nearest := _nearest_stone(st, spawn, "")
 	if _wants(["9d_pierre_endormie"]) and nearest != null:
 		await _view_stone(server, player, nearest, WAYSTONE_NEAR_VIEW, "9d_pierre_endormie")
+	if _wants(RELIGHT_SHOTS) and nearest != null:
+		await _relight_shots(game, player, nearest)
 	for b: int in Biomes.LAND:
 		var shot_name: String = WAYSTONE_SITE_PREFIX + str(Biomes.DEFS[b]["key"])
 		if not _wants([shot_name]):
@@ -1720,6 +1734,78 @@ func _waystone_shots(game: Node, player: Player) -> void:
 			push_warning("%s : aucune pierre dans ce biome" % shot_name)
 			continue
 		await _view_stone(server, player, s, WAYSTONE_SITE_VIEW, shot_name)
+
+
+## Rallumer la pierre `s` (RELIGHT_SHOTS).
+func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var id := Waystones.offering_id(s)
+	if id < 0:
+		push_warning("9e à 9h : l'offrande de %s est inconnue de ce jeu" % s.key)
+		return
+	# Devant la pierre, à deux blocs, côté libre, à portée du haut.
+	var top := s.top()
+	var spot := Vector3(top.x + 2.5, top.y + 1, top.z + 0.5)
+	for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+		var y := world.standing_y(top.x + d.x, top.z + d.y)
+		if y <= top.y + 1:
+			spot = Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
+			break
+	player.flying = true
+	_place(server, player, spot)
+	await _wait_loaded(world, Vector3(s.pos))
+	_look_at(player, Vector3(top) + Vector3(0.5, 0.5, 0.5))
+	sp.inventory.remove(id, sp.inventory.get_count(id))
+	sp.inventory.add(id, RELIGHT_SHOT_HAVE)
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
+	await _settle_for(["9e_aide_offrande"], WAYSTONE_SETTLE_FRAMES)
+	print("  9e : %s, aide « %s »" % [s.key, game.hud.hint_text()])
+	await _shot("9e_aide_offrande")
+	sp.inventory.add(id, s.amount - RELIGHT_SHOT_HAVE)
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
+	var refusal := server.handle_offer(me, top)
+	if refusal != "":
+		_failures += 1
+		push_error("9f : offrande refusée à %s (%s)" % [s.key, refusal])
+		return
+	await _wait_text_card()
+	print("  9f : fragment %s, carte %s" % [s.fragment, game.hud.text_card()])
+	await _shot("9f_fragment_carte")
+	if _wants(["9g_pierre_rallumee_nuit"]):
+		game.hud.clear_notifications()
+		await _view_stone(server, player, s, WAYSTONE_NEAR_VIEW, "9g_pierre_rallumee_nuit", NIGHT_TIME)
+	var m := server.waystone_keeper.state.mother
+	if not m.placed:
+		push_warning("9h : la Pierre-Mère n'a pas de bloc dans ce monde")
+		return
+	var heart := m.heart()
+	var beside_z := heart.z + WS.MOTHER_GUARD_HALF + 1
+	_place(server, player, Vector3(heart.x + 0.5, maxi(heart.y - 1, world.standing_y(heart.x, beside_z)), beside_z - 0.5))
+	await _wait_loaded(world, Vector3(heart))
+	_look_at(player, Vector3(heart) + Vector3(0.5, 0.5, 0.5))
+	await _settle_for(["9h_ecouter_mere"], WAYSTONE_SETTLE_FRAMES)
+	game.hud.clear_notifications()
+	if player.targeted_stone() != WS.MOTHER_KEY:
+		player.interaction.target = heart
+	player.interact()
+	await _wait_text_card()
+	print("  9h : %s" % [game.hud.text_card()])
+	await _shot("9h_ecouter_mere")
+
+
+## Attend qu'une carte de texte qui vient de s'ouvrir soit apparue en entier
+## (en temps, pas en images : elle ne reste que quelques secondes).
+func _wait_text_card() -> void:
+	var t0 := Time.get_ticks_msec()
+	var frames := 0
+	while frames < TEXT_CARD_MIN_FRAMES or Time.get_ticks_msec() - t0 < (WS.FRAGMENT_CARD_FADE_IN + TEXT_CARD_MARGIN) * 1000.0:
+		await process_frame
+		frames += 1
 
 
 ## Pierre la plus proche de `spawn` (de ce biome, ou toutes si "").
@@ -1744,8 +1830,10 @@ static func _nearest_stone(st: Waystones, spawn: Vector3, biome: String) -> Ways
 ## WAYSTONE_VIEW_MARGIN autour (les troncs et les feuillages du style
 ## mid-poly débordent de leur bloc), puis moins de blocs autour de l'œil
 ## (WAYSTONE_VIEW_CLEARANCE : pas sous un arbre), puis la distance demandée,
-## puis le sol le plus proche du socle.
-func _view_stone(server: GameServer, player: Player, s: Waystones.Stone, dist: int, shot_name: String) -> void:
+## puis le sol le plus proche du socle ; à l'heure `t` (-1 : celle des
+## captures de jour).
+func _view_stone(server: GameServer, player: Player, s: Waystones.Stone, dist: int, shot_name: String,
+		t: float = -1.0) -> void:
 	var world: World = server.world
 	var target := Vector3(s.pos) + Vector3(0.5, 1.0, 0.5)
 	var best := Vector3.ZERO
@@ -1781,7 +1869,7 @@ func _view_stone(server: GameServer, player: Player, s: Waystones.Stone, dist: i
 	await _settle(WAYSTONE_SETTLE_FRAMES)
 	print("  %s : %s (%s, contrée %s) en %s, offrande %d × %s, vue de %s" % [shot_name, s.key, s.biome, s.region, s.pos,
 		s.amount, s.offering, best])
-	await _shot(shot_name)
+	await _shot(shot_name, t)
 
 
 ## Attend que le terrain soit chargé autour de `pos` et du joueur.

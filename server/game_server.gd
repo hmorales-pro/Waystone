@@ -15,7 +15,8 @@ extends Node
 ## - Applique les règles du monde (WorldRules, jalon 8) : sans vol libre, la
 ##   vitesse horizontale acceptée d'un joueur à pied est bridée.
 ## - Pose les pierres de chemin et la Pierre-Mère, une fois par monde, et
-##   protège leurs zones (WaystoneKeeper, jalon 9).
+##   protège leurs zones ; valide les offrandes qui les rallument
+##   (WaystoneKeeper, jalon 9).
 ## - Tient le carnet de route de chaque joueur (JournalKeeper, jalon 8) :
 ##   chaque action acceptée y est notée, puis envoyée au joueur.
 ## - Vérifie l'apparence de chaque joueur (Appearance.sanitize, jamais
@@ -27,6 +28,9 @@ signal world_ready(save: WorldSave)
 signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String)
 ## Émis après chaque demande de fabrication, réussie (refusal = "") ou refusée.
 signal craft_action(peer_id: int, key: String, refusal: String)
+## Émis après chaque offrande à une pierre de chemin, acceptée (refusal = "")
+## ou refusée (tests).
+signal offer_action(peer_id: int, key: String, refusal: String)
 ## Émis quand le geste d'une action acceptée est diffusé (tests).
 signal gesture_relayed(peer_id: int, gesture: int)
 ## Émis quand une émote acceptée est relayée aux autres joueurs (tests).
@@ -870,6 +874,61 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 	elif p != null:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
 	craft_action.emit(peer_id, key, refusal)
+	return refusal
+
+
+# --- Pierres de chemin (jalon 9) ------------------------------------------------------
+
+## Le joueur fait son offrande à la pierre de chemin dont il vise la colonne
+## (`pos` : un de ses blocs, socle compris). `player_pos` : sa position au
+## moment de l'appui (voir request_break).
+@rpc("any_peer", "call_local", "reliable")
+func request_offer(pos: Vector3i, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
+	handle_offer(_sender(), pos)
+
+
+## Rallume la pierre visée si l'offrande est possible : renvoie "" si c'est
+## fait, sinon la raison du refus, envoyée au joueur telle quelle (sans
+## « Refusé : »). Tout ou rien, comme l'artisanat : un refus ne retire rien,
+## et le client ne prédit rien (il attend receive_inventory et
+## receive_waystone). Après l'offrande, waystones.json puis le fichier du
+## donneur sont écrits tout de suite (sinon, après un arrêt brutal, la
+## pierre resterait allumée et l'offrande reviendrait).
+func handle_offer(peer_id: int, pos: Vector3i) -> String:
+	var p := get_player(peer_id)
+	_end_emote(p) # il s'est levé pour son offrande, même si elle est refusée
+	var key := ""
+	var refusal := ""
+	if p == null:
+		refusal = "joueur inconnu"
+	elif not World.is_inside_world(pos):
+		refusal = WaystoneKeeper.OFFER_NOT_A_STONE
+	elif not waystone_keeper.is_active():
+		# Pierres sans état : seulement si c'est bien un bloc de pierre.
+		refusal = WaystoneKeeper.OFFER_ASLEEP if Waystones.is_stone_block(world.get_block(pos)) \
+			else WaystoneKeeper.OFFER_NOT_A_STONE
+	else:
+		key = waystone_keeper.stone_at(pos)
+		var common := _check_common(p, pos)
+		if key.is_empty():
+			refusal = WaystoneKeeper.OFFER_NOT_A_STONE
+		elif common == "trop loin":
+			refusal = WaystoneKeeper.OFFER_TOO_FAR
+		elif common != "" or world.edits.is_locked_at(waystone_keeper.state.stones[key].top()):
+			refusal = WaystoneKeeper.OFFER_LOCKED
+		else:
+			refusal = waystone_keeper.offer_refusal(p, key)
+	if refusal.is_empty():
+		var s: Waystones.Stone = waystone_keeper.state.stones[key]
+		p.inventory.remove(Waystones.offering_id(s), s.amount)
+		_send_inventory(p)
+		_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
+		waystone_keeper.relight(key, p)
+		save.store_player(p.key, p.to_dict())
+	elif p != null and refusal != WaystoneKeeper.OFFER_NOT_A_STONE:
+		game.receive_message.rpc_id(peer_id, refusal)
+	offer_action.emit(peer_id, key, refusal)
 	return refusal
 
 

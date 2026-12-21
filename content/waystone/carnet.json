@@ -1,53 +1,69 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
 			"text": "Des troncs larges comme des tours, une lumière verte qui tombe en flaques. Le bois y est partout.",
 			"hint": "Là où les arbres se serrent, le bois ne manque pas.",
-			"log": "Arrivé en forêt."
+			"log": "Arrivé en forêt.",
+			"of": "de la forêt",
+			"where": "en forêt"
 		},
 		"waystone:plains": {
 			"name": "Plaine",
 			"text": "L'herbe rase file jusqu'à l'horizon. Sous les plaques grises, l'argile attend.",
 			"hint": "Dans les terres sèches et plates, une terre grise colle aux doigts.",
-			"log": "Arrivé dans la plaine."
+			"log": "Arrivé dans la plaine.",
+			"of": "de la plaine",
+			"where": "dans les plaines"
 		},
 		"waystone:marsh": {
 			"name": "Marais",
 			"text": "L'eau dort entre les roseaux. Au bord des mares, une mousse luit doucement, même à midi.",
 			"hint": "Quelque part, une mousse luit au bord de mares tranquilles.",
-			"log": "Arrivé dans le marais."
+			"log": "Arrivé dans le marais.",
+			"of": "du marais",
+			"where": "dans le marais"
 		},
 		"waystone:mountains": {
 			"name": "Montagne",
 			"text": "La roche nue, le vent, et des veines noires dans la pierre : du charbon.",
 			"hint": "Les veines noires se cachent dans la roche des hauteurs.",
-			"log": "Monté dans la montagne."
+			"log": "Monté dans la montagne.",
+			"of": "de la montagne",
+			"where": "dans la montagne"
 		},
 		"waystone:beach": {
 			"name": "Plage",
 			"text": "Le sable chaud, l'écume, et la mer qui t'a déposé ici.",
 			"hint": "Le long de la côte, le sable attend le verrier.",
-			"log": "Marché sur la plage."
+			"log": "Marché sur la plage.",
+			"of": "de la plage",
+			"where": "sur les plages"
 		},
 		"waystone:islets": {
 			"name": "Îlots",
 			"text": "Un bout de sable et deux arbres au milieu de l'eau. On n'y vient qu'en radeau.",
 			"hint": "Au large, de petites terres attendent un radeau.",
-			"log": "Abordé les îlots."
+			"log": "Abordé les îlots.",
+			"of": "des îlots",
+			"where": "sur les îlots"
 		},
 		"waystone:open_sea": {
 			"name": "Le large",
 			"text": "Plus de rivage en vue. Rien que l'eau, le ciel et ton radeau.",
 			"hint": "Loin des côtes, l'eau devient profonde et sombre.",
-			"log": "Parti au large."
+			"log": "Parti au large.",
+			"of": "du large",
+			"where": "au large"
 		},
 		"waystone:peaks": {
 			"name": "Les cimes enneigées",
 			"text": "Si haut que la neige ne fond jamais. D'ici, on voit presque toute l'île.",
 			"hint": "Tout là-haut, au-dessus des pentes de pierre, il neige.",
-			"log": "Atteint les cimes enneigées."
+			"log": "Atteint les cimes enneigées.",
+			"of": "des cimes enneigées",
+			"where": "sur les cimes enneigées"
 		}
 	},
 	"matieres": {
@@ -196,6 +212,12 @@
 			"text": "Invite un compagnon dans ta base : il pourra y bâtir et y réapparaître.",
 			"hint": "Ta base peut accueillir des compagnons.",
 			"log": "Accueilli quelqu'un à la base."
+		},
+		"waystone:relight_stone": {
+			"name": "Rallumer une pierre",
+			"text": "Une offrande venue d'ailleurs, et la pierre se souvient.",
+			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
+			"log": "Rallumé une pierre de chemin."
 		}
 	},
 	"etapes": {
@@ -240,6 +262,161 @@
 			"text": "Sept jours. L'île commence à te ressembler.",
 			"hint": "Les jours passent, l'île reste.",
 			"log": "Une semaine sur l'île."
+		},
+		"waystone:first_stone": {
+			"name": "Première lueur",
+			"text": "Une pierre brûle de nouveau, et c'est toi qui l'as rallumée.",
+			"hint": "Quelque part, une pierre attend qu'on la rallume.",
+			"log": "Rallumé une première pierre de chemin."
+		}
+	},
+	"pierres": {
+		"waystone:stone": {
+			"name": "Pierre de chemin {de_contree}",
+			"text": "Une pierre levée, froide, couverte de spirales. Elle attend {amount} × {offrande}, rapportés d'ailleurs — on en trouve {lieu_offrande}.",
+			"text_lit": "Rallumée par {lit_by}, le jour {lit_day}. Sa lueur se voit de loin, la nuit.",
+			"hint": "Dans chaque contrée dort une pierre de chemin.",
+			"log": "Trouvé la pierre de chemin {de_contree}."
+		},
+		"waystone:mother": {
+			"name": "La Pierre-Mère",
+			"text": "Près de l'arrivée, la plus grande des pierres dort. Elle attend que chaque contrée lui parle.",
+			"hint": "Près de l'arrivée, une grande pierre attend.",
+			"log": "Vu la Pierre-Mère."
+		}
+	},
+	"fragments": {
+		"waystone:fragment.01": {
+			"name": "La pierre t'a reconnu",
+			"text": "Si tu lis ceci, la pierre t'a reconnu. Nous les avons levées pour ceux qui viendraient après nous.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « La pierre t'a reconnu »."
+		},
+		"waystone:fragment.02": {
+			"name": "Entre deux pierres",
+			"text": "Une pierre seule ne sert à rien. C'est le chemin entre deux pierres qui compte.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Entre deux pierres »."
+		},
+		"waystone:fragment.03": {
+			"name": "Arrivés par la mer",
+			"text": "Nous sommes arrivés par la mer, nous aussi. La première nuit, nous avons dormi contre cette pierre. Elle était tiède.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Arrivés par la mer »."
+		},
+		"waystone:fragment.04": {
+			"name": "Faim d'ailleurs",
+			"text": "Chaque pierre a faim d'ailleurs. Elle ne s'allume qu'avec ce qui vient de loin.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Faim d'ailleurs »."
+		},
+		"waystone:fragment.05": {
+			"name": "Deux barques",
+			"text": "Ici, quelqu'un a gravé une barque, puis une seconde, plus petite.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Deux barques »."
+		},
+		"waystone:fragment.06": {
+			"name": "Les lueurs des crêtes",
+			"text": "Le soir, nous comptions les lueurs sur les crêtes. Tant qu'il y en avait une, personne n'était perdu.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Les lueurs des crêtes »."
+		},
+		"waystone:fragment.07": {
+			"name": "La plus belle",
+			"text": "On s'est disputés pour savoir laquelle était la plus belle. Personne n'a gagné. Elles brillaient toutes.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « La plus belle »."
+		},
+		"waystone:fragment.08": {
+			"name": "La Pierre-Mère écoute",
+			"text": "La Pierre-Mère écoute les autres. Quand toutes les contrées lui parlent, elle répond.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « La Pierre-Mère écoute »."
+		},
+		"waystone:fragment.09": {
+			"name": "Un nom effacé",
+			"text": "Un nom est gravé là, effacé par la pluie. Il commence comme le tien.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Un nom effacé »."
+		},
+		"waystone:fragment.10": {
+			"name": "Une lueur partagée",
+			"text": "Si tu voyages à plusieurs, laisse les autres allumer aussi. Une lueur partagée dure plus longtemps.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Une lueur partagée »."
+		},
+		"waystone:fragment.11": {
+			"name": "L'ordre de tes pas",
+			"text": "Il n'y a pas de bon ordre. Il y a l'ordre dans lequel tu marches.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « L'ordre de tes pas »."
+		},
+		"waystone:fragment.12": {
+			"name": "« Ici »",
+			"text": "Nous n'avons jamais su le nom de l'île. Nous l'appelions « ici », et cela suffisait.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « « Ici » »."
+		},
+		"waystone:fragment.13": {
+			"name": "D'autres viendraient",
+			"text": "Quand la dernière s'est éteinte, nous sommes partis sans bruit. Nous savions que d'autres viendraient.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « D'autres viendraient »."
+		},
+		"waystone:fragment.14": {
+			"name": "Bienvenue",
+			"text": "Tu es de ceux-là. Bienvenue, Passeur.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Bienvenue »."
+		},
+		"waystone:fragment.15": {
+			"name": "Le tien commence",
+			"text": "Tu as presque fini notre chemin. Le tien commence où tu veux.",
+			"hint": "Une pierre rallumée garde quelques mots gravés.",
+			"log": "Lu un fragment gravé : « Le tien commence »."
+		},
+		"waystone:engraving.forest": {
+			"name": "Gravure de la forêt",
+			"text": "Sous les arbres, la pierre garde la fraîcheur du matin.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure de la forêt."
+		},
+		"waystone:engraving.plains": {
+			"name": "Gravure de la plaine",
+			"text": "Le vent passe ici sans jamais s'arrêter.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure de la plaine."
+		},
+		"waystone:engraving.marsh": {
+			"name": "Gravure du marais",
+			"text": "L'eau dort, la mousse veille.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure du marais."
+		},
+		"waystone:engraving.mountains": {
+			"name": "Gravure de la montagne",
+			"text": "Plus haut, toujours un peu plus haut.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure de la montagne."
+		},
+		"waystone:engraving.beach": {
+			"name": "Gravure de la plage",
+			"text": "La mer a apporté la pierre ; la pierre attend la mer.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure de la plage."
+		},
+		"waystone:engraving.islets": {
+			"name": "Gravure des îlots",
+			"text": "On ne vient ici qu'exprès.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure des îlots."
+		},
+		"waystone:engraving.peaks": {
+			"name": "Gravure des cimes",
+			"text": "D'ici, on voit toutes les lueurs.",
+			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
+			"log": "Lu la gravure des cimes."
 		}
 	},
 	"pistes": [
