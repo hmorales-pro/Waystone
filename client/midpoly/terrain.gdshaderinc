@@ -63,6 +63,16 @@ uniform vec3 ore_rim_color : source_color;
 uniform float saturation = 1.0;
 // Structures mobiles (radeau) : le motif suit le maillage, pas le monde.
 uniform bool use_model_space = false;
+// Lointain (relief naturel seulement, ni radeau ni bloc construit) : entre
+// far_start et far_end blocs de l'œil, les marches s'estompent — la normale
+// des côtés penche vers le haut (part far_flank_normal : les flancs prennent
+// la lumière des dessus), la bordure d'herbe couvre le côté (far_grass_side)
+// et l'occlusion du mesher (creux des marches) faiblit (far_ao). Affichage seul.
+uniform float far_start = 1e9;
+uniform float far_end = 2e9;
+uniform float far_flank_normal;
+uniform float far_grass_side;
+uniform float far_ao;
 #ifdef HIDE_NEAR
 // Centre (le joueur) et rayon de la zone où le bloc s'efface, largeur du fondu.
 uniform vec3 hide_center;
@@ -195,6 +205,13 @@ void fragment() {
 	vec3 p = use_model_space ? v_model_pos : v_world_pos;
 	vec3 n = normalize(v_model_normal);
 	vec2 fc = face_coords(p, n);
+	// Part du lointain (0 : proche, rien ne change), relief naturel seulement.
+	float far = 0.0;
+#ifndef VIEWMODEL
+	if (!use_model_space && params.g < 0.5) {
+		far = smoothstep(far_start, far_end, distance(v_world_pos, CAMERA_POSITION_WORLD));
+	}
+#endif
 
 	// Côté d'herbe : la limite herbe / terre ondule le long de la face.
 	vec2 sample_f = f;
@@ -203,6 +220,7 @@ void fragment() {
 		float wave = noise2(vec2(along * grass_wave_scale, 0.37)) - 0.5;
 		float drip = noise2(vec2(along * grass_wave_scale * 3.1, 0.71)) - 0.5;
 		float limit = grass_band + wave * grass_wave + max(drip, 0.0) * grass_wave;
+		limit = mix(limit, 1.0, far * far_grass_side);
 		// En haut de la tuile : l'herbe (lignes du haut), sinon la terre.
 		sample_f = vec2(0.5, f.y < limit ? 0.1 : 0.75);
 	}
@@ -266,12 +284,13 @@ void fragment() {
 	}
 
 	// Occlusion ambiante du mesher (couleur des sommets).
-	col *= mix(vec3(1.0), COLOR.rgb, ao_strength);
+	col *= mix(vec3(1.0), COLOR.rgb, ao_strength * (1.0 - far * far_ao));
 
 	// Biseau simulé : la normale penche vers l'extérieur près des arêtes.
 	// Blocs construits (g >= 0,5) : toutes les faces ; relief : les côtés
 	// seulement (les murs restent lisibles bloc par bloc, le sol reste uni).
-	float bevel = params.g;
+	// Le biseau du relief s'éteint au loin (il y dessinerait une maçonnerie).
+	float bevel = params.g * (1.0 - far);
 	vec3 bn = n;
 	bool tilted = false;
 	if (bevel > 0.0 && (bevel >= 0.5 || abs(n.y) < 0.5)) {
@@ -292,6 +311,11 @@ void fragment() {
 		vec3 av;
 		face_axes(n, au, av);
 		bn += (ore_facet.x * au + ore_facet.y * av) * ore_facet_tilt;
+		tilted = true;
+	}
+	// Lointain : les flancs prennent la lumière des dessus (marches estompées).
+	if (far > 0.0 && abs(n.y) < 0.5) {
+		bn = mix(normalize(bn), vec3(0.0, 1.0, 0.0), far * far_flank_normal);
 		tilted = true;
 	}
 	if (tilted) {

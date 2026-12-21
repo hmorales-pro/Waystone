@@ -839,6 +839,19 @@ func _test_midpoly_materials() -> void:
 		if mat is ShaderMaterial and (mat as ShaderMaterial).shader != MidPolyStyle.WATER_SHADER:
 			check((mat as ShaderMaterial).get_shader_parameter("use_model_space") == true
 				and (mat as ShaderMaterial).shader != MidPolyStyle.LEAVES_SHADER, "radeau : motif attaché au maillage")
+	# Relief lointain (marches estompées) : réglé sur le terrain, il commence
+	# bien au-delà de la portée de visée (le proche ne change pas), finit
+	# avant la distance de vue, parts entre 0 et 1.
+	var terrain_mat := BlockLibrary.get_shared_library().models[Blocks.GRASS].get_material_override(0) as ShaderMaterial
+	check(terrain_mat != null and float(terrain_mat.get_shader_parameter("far_start")) == WS.STYLE_FAR_START
+		and float(terrain_mat.get_shader_parameter("far_end")) == WS.STYLE_FAR_END
+		and float(terrain_mat.get_shader_parameter("far_flank_normal")) == WS.STYLE_FAR_FLANK_NORMAL,
+		"relief lointain : réglages du terrain")
+	check(WS.STYLE_FAR_START > 3.0 * (WS.PLAYER_REACH + WS.REACH_TOLERANCE)
+		and WS.STYLE_FAR_START < WS.STYLE_FAR_END and WS.STYLE_FAR_END < WS.VIEW_DISTANCE,
+		"relief lointain : loin de la visée, avant l'horizon")
+	for part: float in [WS.STYLE_FAR_FLANK_NORMAL, WS.STYLE_FAR_GRASS_SIDE, WS.STYLE_FAR_AO]:
+		check(part >= 0.0 and part <= 1.0, "relief lointain : part entre 0 et 1")
 	# Les feuilles effacées près du joueur sont toujours remplacées : la zone
 	# effacée (plus une couronne) tient dans les carrés calculés.
 	# (Pour chaque réglage de qualité : voir _test_quality_presets.)

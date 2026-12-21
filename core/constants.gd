@@ -837,6 +837,20 @@ const STYLE_BEVEL_TILT := 0.8
 const STYLE_AO_STRENGTH := 0.85
 const STYLE_ROUGHNESS := 0.92
 const STYLE_SPECULAR := 0.25
+## Relief lointain (affichage seul, relief naturel : ni radeau ni bloc
+## construit) : entre STYLE_FAR_START et STYLE_FAR_END blocs de l'œil, les
+## marches de cubes s'estompent : la normale des côtés penche vers le haut
+## (part, les flancs prennent la lumière des dessus), la bordure d'herbe
+## couvre tout le côté (part), l'occlusion du mesher faiblit (part retirée)
+## et le biseau des côtés s'éteint (il y dessinerait une maçonnerie).
+## Le début reste bien au-delà de la portée de visée (PLAYER_REACH) : le
+## proche ne change pas. Un calcul de distance par pixel : pas de réglage de
+## qualité.
+const STYLE_FAR_START := 32.0
+const STYLE_FAR_END := 110.0
+const STYLE_FAR_FLANK_NORMAL := 0.7
+const STYLE_FAR_GRASS_SIDE := 1.0
+const STYLE_FAR_AO := 0.9
 
 ## Eau à facettes (greffée du prototype A) : couleurs avec opacité (rive,
 ## large), écume, épaisseur d'eau (blocs) qui fait passer de l'une à l'autre

@@ -219,6 +219,11 @@ static func terrain_material(atlas: Texture2D, params: Texture2D, emission: floa
 	mat.set_shader_parameter("emission_energy", emission)
 	mat.set_shader_parameter("saturation", saturation)
 	mat.set_shader_parameter("use_model_space", model_space)
+	mat.set_shader_parameter("far_start", WS.STYLE_FAR_START)
+	mat.set_shader_parameter("far_end", WS.STYLE_FAR_END)
+	mat.set_shader_parameter("far_flank_normal", WS.STYLE_FAR_FLANK_NORMAL)
+	mat.set_shader_parameter("far_grass_side", WS.STYLE_FAR_GRASS_SIDE)
+	mat.set_shader_parameter("far_ao", WS.STYLE_FAR_AO)
 	return mat
 
 
