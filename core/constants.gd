@@ -896,6 +896,138 @@ const AURORA_RAY_SPEED := 0.6
 const AURORA_REPLAY_SECONDS := 30.0
 const AURORA_REPLAY_FADE := 3.0
 
+# --- Bêtes (jalon 10) : données et emplacements ------------------------------------
+# Espèces décrites en données (content/waystone/animals.json, core/animals.gd,
+# lues une fois puis figées), comportement par paramètres (tempérament,
+# allure, archétype de corps : clés texte), jamais par espèce. Troupeaux
+# proposés par la seed (world/herd_sites.gd, logique pure) : rien n'est
+# sauvegardé dans le monde, rien ne change le relief (WORLDGEN_VERSION reste
+# le même), les bêtes ne sont jamais des voxels.
+
+## Espèces du jeu (lues une fois, puis figées).
+const ANIMALS_CONTENT_PATH := "res://content/waystone/animals.json"
+## Sel de WorldShape.derive_seed des troupeaux (1 à 6, 10, 11, 12, 7001, 7013
+## et 9173 sont pris par le relief, les arbres, le charbon, les pierres et les
+## décors). GLEAN_SALT est réservé au glanage (étape 5 du jalon 10).
+const ANIMAL_SALT := 13
+const GLEAN_SALT := 14
+## Le monde est découpé en cellules de ANIMAL_CELL × ANIMAL_CELL blocs : au
+## plus un troupeau par cellule (« waystone:herd.<cx>_<cz> » ; une bête :
+## « <clé du troupeau>/<rang> »).
+const ANIMAL_CELL := 64
+const ANIMAL_HERD_KEY_PREFIX := "waystone:herd."
+const ANIMAL_BEAST_SEPARATOR := "/"
+## Ancres candidates d'une cellule : au plus ANIMAL_SITE_TRIES points tirés de
+## la seed, à ANIMAL_CELL_MARGIN blocs ou plus des bords de la cellule, à
+## ANIMAL_EDGE_MARGIN blocs ou plus du bord du monde, et à plus de
+## ANIMAL_SPAWN_CLEARANCE blocs (Tchebychev) du point d'arrivée (le troupeau
+## d'accueil, lui, est plus près : ANIMAL_WELCOME_MIN).
+const ANIMAL_SITE_TRIES := 4
+const ANIMAL_CELL_MARGIN := 8
+const ANIMAL_EDGE_MARGIN := 48
+const ANIMAL_SPAWN_CLEARANCE := 40
+## Garde du départ : aucune bête sur les colonnes à ANIMAL_SPAWN_KEEP_OUT
+## blocs ou moins (Tchebychev) du point d'arrivée (la Pierre-Mère et sa zone,
+## les actions du test réseau). Une place de réveil qui y tombe prend l'ancre.
+const ANIMAL_SPAWN_KEEP_OUT := 16
+## Ancre d'un troupeau terrestre : écart de hauteur d'au plus ANIMAL_MAX_SLOPE
+## blocs avec les 8 colonnes voisines.
+const ANIMAL_MAX_SLOPE := 2
+## Eau : une bête qui patauge (« wade ») a au plus ANIMAL_WADE_MAX_DEPTH bloc
+## d'eau aux pieds ; une bête qui nage (« swim ») au moins
+## ANIMAL_SWIM_MIN_DEPTH blocs, et ses pieds sont ANIMAL_SWIM_DROP bloc sous
+## la surface (y = SEA_LEVEL - ANIMAL_SWIM_DROP).
+const ANIMAL_WADE_MAX_DEPTH := 1
+const ANIMAL_SWIM_MIN_DEPTH := 3
+const ANIMAL_SWIM_DROP := 1
+## Troupeau d'accueil (visible dès l'arrivée, world/herd_sites.gd) : ancres
+## sur des anneaux de ANIMAL_WELCOME_MIN à ANIMAL_WELCOME_MAX blocs
+## (euclidien) du départ, de ANIMAL_WELCOME_RING_STEP en
+## ANIMAL_WELCOME_RING_STEP blocs, tous les ANIMAL_WELCOME_ANGLE_STEP degrés,
+## dans un ordre fixe (premier angle tiré de la seed), espèce curieuse ou
+## placide d'abord ; laisse ramenée à ANIMAL_WELCOME_LEASH ; aucune ancre
+## dans l'anneau : la plus proche jusqu'à ANIMAL_WELCOME_FALLBACK_MAX (repli).
+## Ses bêtes restent à ANIMAL_WELCOME_SEEN blocs ou moins du départ : la plus
+## petite distance d'affichage des bêtes (qualité basse, étape 8) ne descend
+## jamais en dessous (testé).
+const ANIMAL_WELCOME_MIN := 28
+const ANIMAL_WELCOME_MAX := 44
+const ANIMAL_WELCOME_RING_STEP := 4
+const ANIMAL_WELCOME_ANGLE_STEP := 15
+const ANIMAL_WELCOME_LEASH := 10
+const ANIMAL_WELCOME_FALLBACK_MAX := 96
+const ANIMAL_WELCOME_SEEN := 56
+## Au réveil (serveur, étape 3), aucune ancre à ANIMAL_CLEAR_RADIUS blocs ou
+## moins d'une modification du monde (une maison sans totem).
+const ANIMAL_CLEAR_RADIUS := 4
+## Laisse d'un troupeau autour de son ancre (blocs) : réglage « radius » de
+## l'espèce, de ANIMAL_RADIUS_MIN à ANIMAL_RADIUS_MAX, ANIMAL_RADIUS_DEFAULT
+## s'il manque.
+const ANIMAL_RADIUS_MIN := 4
+const ANIMAL_RADIUS_MAX := 16
+const ANIMAL_RADIUS_DEFAULT := 10
+## Une place de réveil (HerdSites.scatter) est tirée au plus
+## ANIMAL_SCATTER_TRIES fois dans le carré de la laisse, jusqu'à tomber dans
+## son disque (sinon l'ancre) : entiers seulement, même place sur toutes les
+## machines.
+const ANIMAL_SCATTER_TRIES := 8
+
+# Réglages d'une espèce (core/animals.gd) : bornes et valeurs par défaut. Une
+# valeur absente, mal typée ou inconnue prend le défaut, avec un avertissement.
+
+## Chances (pour mille) qu'une cellule de la contrée réclame un troupeau de
+## l'espèce (« density ») : de 0 à ANIMAL_DENSITY_MAX.
+const ANIMAL_DENSITY_MAX := 1000
+## Nombre de bêtes d'un troupeau (« herd » : [min, max]) : de 1 à ANIMAL_HERD_MAX.
+const ANIMAL_HERD_MAX := 6
+## Vitesses (blocs/s) au pas et en fuite (« speed » : walk, run), bornées.
+const ANIMAL_SPEED_MIN := 0.3
+const ANIMAL_SPEED_MAX := 8.0
+const ANIMAL_WALK_SPEED_DEFAULT := 1.2
+const ANIMAL_RUN_SPEED_DEFAULT := 5.0
+## Taille (« size » : largeur, hauteur, longueur, blocs) : boîte de visée et
+## place ; une bête de plus de ANIMAL_TALL_HEIGHT bloc demande deux blocs
+## d'air au-dessus du sol, sinon un seul.
+const ANIMAL_SIZE_DEFAULT := Vector3(0.6, 0.8, 0.8)
+const ANIMAL_SIZE_MIN := 0.1
+const ANIMAL_SIZE_MAX := 3.0
+const ANIMAL_TALL_HEIGHT := 1.0
+## Présent (« gift » : objet, nombre, jours entre deux présents).
+const ANIMAL_GIFT_COUNT_MAX := 4
+const ANIMAL_GIFT_DAYS_MAX := 16
+## Tempéraments (clés texte) et leurs distances (blocs), remplaçables par
+## espèce (« senses ») : craintif (fige puis fuit un joueur pas calme à moins
+## de « flee », tout joueur qui court à moins de « alarm »), curieux
+## (s'approche d'un joueur calme à moins de « approach », s'arrête à « stop »),
+## placide (s'écarte d'un pas à « bump »). Inconnu : ANIMAL_TEMPER_DEFAULT.
+const ANIMAL_TEMPERS := {
+	"waystone:shy": {"alarm": 4.0, "flee": 12.0},
+	"waystone:curious": {"approach": 16.0, "stop": 2.5},
+	"waystone:placid": {"bump": 1.5},
+}
+const ANIMAL_TEMPER_DEFAULT := "waystone:placid"
+## Une distance de « senses » est bornée à ANIMAL_SENSE_MAX blocs.
+const ANIMAL_SENSE_MAX := 32.0
+## Heures d'activité (« active » : comportement et image seulement, jamais une
+## règle de jeu), allures (« moves ») et archétypes de corps (« body ») ; le
+## premier de chaque liste est le défaut (toujours, au pas, quadrupède).
+const ANIMAL_ACTIVE := ["always", "day", "night"]
+const ANIMAL_MOVES := ["walk", "hop", "wade", "swim"]
+const ANIMAL_BODIES := ["waystone:quadruped", "waystone:walker_bird", "waystone:hopper", "waystone:crawler",
+	"waystone:swimmer"]
+## Éléments dessinés sur le corps (« look.features », petite liste codée ;
+## inconnu : ignoré). « gift_feature » : l'élément montré seulement quand le
+## présent est prêt pour soi.
+const ANIMAL_FEATURES := ["waystone:antlers", "waystone:moss_tufts", "waystone:crest", "waystone:whiskers",
+	"waystone:glow_spots", "waystone:throat_sac", "waystone:horns", "waystone:beard", "waystone:fleece_ruff",
+	"waystone:claws", "waystone:eyestalks", "waystone:loose_shell", "waystone:cap", "waystone:forked_tail",
+	"waystone:plume", "waystone:feather_feet", "waystone:dorsal_fin"]
+## Couleurs par défaut (« look » : pelage, ventre, accent) : gris neutre.
+const ANIMAL_COLOR_DEFAULT := Color("8c8a86")
+## Proportions (« look.proportions », de 0 à ANIMAL_PROPORTION_MAX) : défauts.
+const ANIMAL_PROPORTIONS_DEFAULT := {"legs": 0.5, "neck": 0.3, "head": 0.3, "tail": 0.1}
+const ANIMAL_PROPORTION_MAX := 2.0
+
 # --- Carte (jalon 5) -------------------------------------------------------------
 
 ## Blocs par pixel de la carte (le monde fait WORLD_SIZE / MAP_SCALE pixels de côté).

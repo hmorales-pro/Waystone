@@ -21,6 +21,16 @@ const WAYSTONE_SITES_BENCH_MAX_MS := 3000.0
 const WAYSTONE_FROZEN_COUNT := 30
 const WAYSTONE_FROZEN_FIRSTS := '[["waystone:stone.4_4", (1184, 67, 1120), 1, "waystone:log"], ["waystone:stone.3_3", (808, 67, 920), 1, "waystone:clay"], ["waystone:stone.5_3", (1320, 83, 912), 5, "waystone:sand"]]'
 const WAYSTONE_FROZEN_MOTHER := Vector3i(1018, 68, 1041)
+## Bêtes (jalon 10) : graines contrôlées (50 avec tools/herd_sites_check.gd),
+## plafond du calcul de tous les troupeaux d'un monde (visé : 0,1 s ; large
+## pour la CI), cellules et valeurs figées de la seed 123 (daguets, rainettes,
+## crabes, marsouins, puis le troupeau d'accueil), empreinte du relief de
+## TEST_SEED au jalon 9 (les bêtes ne touchent pas au relief).
+const HERD_SITES_SEEDS := 12
+const HERD_SITES_BENCH_MAX_MS := 2000.0
+const HERD_FROZEN_CELLS: Array[Vector2i] = [Vector2i(17, 10), Vector2i(14, 10), Vector2i(20, 10), Vector2i(7, 0)]
+const HERD_FROZEN_123 := '[["waystone:herd.17_10", "waystone:moss_deer", (1137, 71, 683), 2], ["waystone:herd.14_10", "waystone:glow_frog", (931, 65, 663), 6], ["waystone:herd.20_10", "waystone:sand_crab", (1294, 66, 658), 2], ["waystone:herd.7_0", "waystone:porpoise", (466, 63, 48), 4], ["waystone:herd.15_16", "waystone:bustard", (1017, 70, 1051), 4]]'
+const RELIEF_FINGERPRINT_J9 := "d55e9f70e7fcff92add9bb896e395528d1c096584aebf3ad38f5859fb1211001"
 ## Artisanat : plafond (ms) de la recherche d'un établi autour du joueur dans
 ## des chunks remplis de blocs posés (budget visé : 1 ms ; large pour la CI).
 const CRAFT_BENCH_MAX_MS := 5.0
@@ -67,6 +77,12 @@ func _run() -> void:
 		_test_waystone_sites_seeds)
 	_test("pierres de chemin : secours d'un biome sans site (pente relâchée, spirale)", _test_waystone_sites_rescue)
 	_test("pierres de chemin : bornes de la Pierre-Mère, zone floue", _test_waystone_mother_and_hint)
+	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
+		_test_animals_data)
+	_test("bêtes : troupeaux purs (FNV-1a, fils, valeurs figées, rendez-vous, places de réveil)", _test_herd_sites_pure)
+	_test("bêtes : troupeaux sur %d graines (sol, eau, pente, contrées, départ, troupeau d'accueil)" % HERD_SITES_SEEDS,
+		_test_herd_sites_seeds)
+	_test("bêtes : sels libres, relief et empreinte inchangés, bornes", _test_herd_salts_and_relief)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
 		_test_waystone_relight_pure)
@@ -1697,6 +1713,484 @@ func _test_waystone_mother_and_hint() -> void:
 	check(WaystoneSites.hint_center(TEST_SEED + 1, "waystone:stone.3_5", Vector3i(800, 70, 1300))
 		!= WaystoneSites.hint_center(TEST_SEED, "waystone:stone.3_5", Vector3i(800, 70, 1300)), "zone floue : dépend de la seed")
 
+
+# --- Bêtes : données et troupeaux tirés de la seed (jalon 10, étape 1) ---------------
+
+## Graines du contrôle des troupeaux (les mêmes que les pierres ; 50 avec
+## tools/herd_sites_check.gd).
+static func _herd_test_seeds(count := HERD_SITES_SEEDS) -> Array[int]:
+	return _waystone_test_seeds(count)
+
+
+## Problème d'un troupeau (texte vide s'il n'y en a pas), vérifié avec
+## WorldShape.block_at, la vérité du terrain : espèce, cellule, bord, contrée,
+## taille, laisse, départ, sol, eau, pente, place pour le corps.
+static func _herd_problem(shape: WorldShape, sc: Vector2i, h: Dictionary, reg: Dictionary) -> String:
+	var a: Vector3i = h["anchor"]
+	var at := "%s (%s) en %s" % [h["key"], h["species"], a]
+	var def := Animals.species(h["species"], reg)
+	if not def["known"]:
+		return "%s : espèce inconnue" % at
+	var p := Vector2i(a.x, a.z)
+	if not HerdSites.inside_margin(p):
+		return "%s : au bord du monde" % at
+	if h["cell"] != HerdSites.cell_of(a.x, a.z) or h["key"] != HerdSites.cell_key(h["cell"]):
+		return "%s : hors de sa cellule %s" % [at, h["cell"]]
+	var col := shape.column(a.x, a.z)
+	var region := Journal.region_of(col.y, shape.continentalness(a.x, a.z), float(col.x), col.x)
+	if region != h["region"] or not (def["regions"] as Array).has(region):
+		return "%s : contrée %s (notée %s)" % [at, region, h["region"]]
+	var range_n: Vector2i = def["herd"]
+	if h["size"] < range_n.x or h["size"] > range_n.y:
+		return "%s : %d bêtes" % [at, h["size"]]
+	var leash: int = mini(def["radius"], WS.ANIMAL_WELCOME_LEASH) if h["welcome"] else def["radius"]
+	if h["leash"] != leash:
+		return "%s : laisse %d" % [at, h["leash"]]
+	var cheb := HerdSites.chebyshev(p, sc)
+	var dist := Vector2(a.x - sc.x, a.z - sc.y).length()
+	if absf(dist - float(h["distance"])) > 0.01:
+		return "%s : distance %.1f (notée %.1f)" % [at, dist, h["distance"]]
+	if not h["welcome"] and cheb <= WS.ANIMAL_SPAWN_CLEARANCE:
+		return "%s : ancre ordinaire à %d (Tchebychev) du départ" % [at, cheb]
+	if h["welcome"] and (cheb <= WS.ANIMAL_SPAWN_KEEP_OUT or dist > WS.ANIMAL_WELCOME_FALLBACK_MAX + 1
+			or (not h["fallback"] and (dist < WS.ANIMAL_WELCOME_MIN - 1 or dist > WS.ANIMAL_WELCOME_MAX + 1))):
+		return "%s : troupeau d'accueil à %.1f du départ" % [at, dist]
+	if def["moves"] == "swim":
+		if a.y != WS.SEA_LEVEL - WS.ANIMAL_SWIM_DROP:
+			return "%s : nage à y=%d" % [at, a.y]
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				for k in range(1, WS.ANIMAL_SWIM_MIN_DEPTH + 1):
+					if shape.block_at(a.x + dx, WS.SEA_LEVEL - k, a.z + dz) != Blocks.WATER:
+						return "%s : moins de %d blocs d'eau" % [at, WS.ANIMAL_SWIM_MIN_DEPTH]
+		return ""
+	return _herd_spot_problem(shape, at, def, a, true)
+
+
+## Problème d'une place au sol (ancre ou place de réveil) d'une bête qui ne
+## nage pas : sol plein d'origine, ni tronc ni feuillage, eau qui convient à
+## l'allure, corps libre ; `slope` : pente des 8 voisines aussi.
+static func _herd_spot_problem(shape: WorldShape, at: String, def: Dictionary, a: Vector3i, slope: bool) -> String:
+	if a.y != shape.surface_height(a.x, a.z):
+		return "%s : pieds en %d, sol en %d" % [at, a.y, shape.surface_height(a.x, a.z)]
+	var ground := shape.block_at(a.x, a.y - 1, a.z)
+	if not Blocks.is_solid(ground) or ground == Blocks.LOG or ground == Blocks.LEAVES:
+		return "%s : sol %s" % [at, Blocks.text_key(ground)]
+	var water := 0
+	for k in Animals.body_blocks(def):
+		var b := shape.block_at(a.x, a.y + k, a.z)
+		if b == Blocks.WATER:
+			water += 1
+		elif b != Blocks.AIR:
+			return "%s : %s dans le corps (y=%d)" % [at, Blocks.text_key(b), a.y + k]
+	var depth := 0
+	while shape.block_at(a.x, a.y + depth, a.z) == Blocks.WATER:
+		depth += 1
+	if def["moves"] == "wade" and depth > WS.ANIMAL_WADE_MAX_DEPTH:
+		return "%s : %d blocs d'eau pour une bête qui patauge" % [at, depth]
+	if def["moves"] != "wade" and depth > 0:
+		return "%s : dans l'eau" % at
+	if slope:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				if absi(shape.surface_height(a.x + dx, a.z + dz) - a.y) > WS.ANIMAL_MAX_SLOPE:
+					return "%s : pente vers (%d, %d)" % [at, dx, dz]
+	return ""
+
+
+## Calcule et contrôle les troupeaux de la graine report["seed"] avec le
+## registre report["registry"] (dans un fil : aucun check ici ; chaque critère
+## reçoit un texte, vide s'il est respecté).
+static func _herd_seed_report(report: Dictionary) -> void:
+	var s: int = report["seed"]
+	var reg: Dictionary = report["registry"]
+	var shape := WorldShape.new(s)
+	var sp := shape.find_spawn_point()
+	var sc := HerdSites.spawn_column(sp)
+	var t0 := Time.get_ticks_usec()
+	var herds := HerdSites.all_herds(shape, sp, reg)
+	report["ms"] = (Time.get_ticks_usec() - t0) / 1000.0
+	var errors := {}
+	var per := {}
+	var nearest := {}
+	var bad := ""
+	var keys := {}
+	var welcome := {}
+	for h: Dictionary in herds:
+		per[h["region"]] = per.get(h["region"], 0) + 1
+		nearest[h["region"]] = minf(nearest.get(h["region"], INF), h["distance"])
+		if keys.has(h["key"]) and bad.is_empty():
+			bad = "deux troupeaux dans la cellule %s" % h["key"]
+		keys[h["key"]] = true
+		if h["welcome"]:
+			welcome = h
+		var problem := _herd_problem(shape, sc, h, reg)
+		if not problem.is_empty() and bad.is_empty():
+			bad = problem
+	errors["troupeaux"] = bad
+	report["count"] = herds.size()
+	report["per_region"] = per
+	report["nearest"] = nearest
+	# Troupeau d'accueil : le même par welcome_herd, à sa cellule, doux si
+	# possible ; au réveil (quatre jours), une bête au moins à
+	# ANIMAL_WELCOME_SEEN ou moins du départ, aucune dans la garde du départ,
+	# toutes dans la laisse et sur une place valable.
+	var w := HerdSites.welcome_herd(shape, sp, reg)
+	report["welcome"] = w
+	var wbad := ""
+	if w.is_empty():
+		wbad = "aucun troupeau d'accueil"
+	elif w != welcome:
+		wbad = "welcome_herd diffère du troupeau d'accueil de all_herds"
+	elif HerdSites.herd_in_cell(shape, sp, w["cell"].x, w["cell"].y, reg, w) != w \
+			or HerdSites.herd_in_cell(shape, sp, w["cell"].x, w["cell"].y, reg) != w:
+		wbad = "herd_in_cell ne rend pas le troupeau d'accueil à sa cellule"
+	report["seen"] = false
+	var min_cheb := 1 << 30
+	if wbad.is_empty():
+		var def := Animals.species(w["species"], reg)
+		var a: Vector3i = w["anchor"]
+		var seen_all := true
+		for day in 4:
+			var seen := false
+			for rank in w["size"]:
+				var spot := HerdSites.wake_spot(shape, sp, w, rank, day, reg)
+				var q := Vector2i(spot.x, spot.z)
+				min_cheb = mini(min_cheb, HerdSites.chebyshev(q, sc))
+				if Vector2(spot.x - sp.x, spot.z - sp.z).length() <= WS.ANIMAL_WELCOME_SEEN:
+					seen = true
+				var off := q - Vector2i(a.x, a.z)
+				if off.length_squared() > w["leash"] * w["leash"]:
+					wbad = "bête %d hors de la laisse (%s)" % [rank, off]
+				var at := "%s/%d le jour %d en %s" % [w["key"], rank, day, spot]
+				var problem := "" if def["moves"] == "swim" else _herd_spot_problem(shape, at, def, spot, false)
+				if not problem.is_empty():
+					wbad = problem
+			seen_all = seen_all and seen
+		report["seen"] = seen_all
+		if min_cheb <= WS.ANIMAL_SPAWN_KEEP_OUT:
+			wbad = "une bête à %d (Tchebychev) du départ" % min_cheb
+	report["min_cheb"] = min_cheb
+	errors["accueil"] = wbad
+	report["errors"] = errors
+
+
+## Données : le fichier du jeu de base (complet, sans avertissement, les huit
+## bêtes du plan), puis un fichier faux (défauts et avertissements), des
+## fichiers illisibles ou absents (registre vide, aucun troupeau), le
+## registre figé et les espèces inconnues.
+func _test_animals_data() -> void:
+	var warnings: Array = []
+	var reg := Animals.load_path(WS.ANIMALS_CONTENT_PATH, warnings)
+	check(warnings.is_empty(), "animals.json sans avertissement : %s" % [warnings])
+	# Contrée, tempérament, allure, corps, troupeau, présent (jours), heures : §3.1.
+	var expected := {
+		"waystone:moss_deer": [["waystone:forest"], "waystone:shy", "walk", "waystone:quadruped", Vector2i(2, 4), "waystone:shed_antler", 3, "day"],
+		"waystone:bustard": [["waystone:plains"], "waystone:curious", "walk", "waystone:walker_bird", Vector2i(3, 6), "waystone:egg", 1, "day"],
+		"waystone:glow_frog": [["waystone:marsh"], "waystone:placid", "wade", "waystone:hopper", Vector2i(3, 6), "", 0, "night"],
+		"waystone:crest_goat": [["waystone:mountains"], "waystone:curious", "walk", "waystone:quadruped", Vector2i(2, 5), "waystone:fleece", 2, "always"],
+		"waystone:sand_crab": [["waystone:beach"], "waystone:placid", "walk", "waystone:crawler", Vector2i(2, 5), "waystone:crab_shell", 2, "always"],
+		"waystone:tern": [["waystone:islets"], "waystone:shy", "walk", "waystone:walker_bird", Vector2i(3, 6), "waystone:feather", 1, "day"],
+		"waystone:ptarmigan": [["waystone:peaks", "waystone:mountains"], "waystone:shy", "walk", "waystone:walker_bird", Vector2i(2, 3), "waystone:feather", 2, "day"],
+		"waystone:porpoise": [["waystone:open_sea"], "waystone:curious", "swim", "waystone:swimmer", Vector2i(2, 4), "", 0, "always"],
+	}
+	check(Animals.keys(reg) == Animals.keys(expected), "les huit bêtes du plan : %s" % [Animals.keys(reg)])
+	var regions := {}
+	var names := {}
+	for key in Animals.keys(reg):
+		var d: Dictionary = reg[key]
+		check(Animals.is_namespaced(key) and key.begins_with(WS.BASE_NAMESPACE) and d["key"] == key, "%s : clé avec espace de noms" % key)
+		check(not names.has(d["name"]) and not (d["name"] as String).is_empty() and d["name"] != CarnetContent.generic_name(key),
+			"%s : nom propre et unique (%s)" % [key, d["name"]])
+		names[d["name"]] = true
+		check(d["key_hash"] == HerdSites.key_hash(key) and d["known"], "%s : hachage de la clé" % key)
+		for r: String in d["regions"]:
+			check(Animals.known_regions().has(r), "%s : contrée connue %s" % [key, r])
+			regions[r] = true
+		check(WS.ANIMAL_TEMPERS.has(d["temper"]) and WS.ANIMAL_MOVES.has(d["moves"]) and WS.ANIMAL_BODIES.has(d["body"])
+			and WS.ANIMAL_ACTIVE.has(d["active"]), "%s : tempérament, allure, corps et heures connus" % key)
+		var herd: Vector2i = d["herd"]
+		check(herd.x >= 1 and herd.x <= herd.y and herd.y <= WS.ANIMAL_HERD_MAX, "%s : troupeau %s" % [key, herd])
+		check(d["density"] > 0 and d["density"] <= WS.ANIMAL_DENSITY_MAX, "%s : densité %d" % [key, d["density"]])
+		check(d["radius"] >= WS.ANIMAL_RADIUS_MIN and d["radius"] <= WS.ANIMAL_RADIUS_MAX, "%s : laisse %d" % [key, d["radius"]])
+		var size: Vector3 = d["size"]
+		check(size.x > 0.0 and size.y > 0.0 and size.z > 0.0, "%s : taille %s" % [key, size])
+		var speed: Dictionary = d["speed"]
+		check(speed["walk"] >= WS.ANIMAL_SPEED_MIN and speed["run"] > speed["walk"] and speed["run"] < WS.PLAYER_SPRINT_SPEED,
+			"%s : vitesses %s (la fuite reste plus lente que la course du Passeur)" % [key, speed])
+		var gift: Dictionary = d["gift"]
+		if not gift.is_empty():
+			check(gift["days"] >= 1 and gift["days"] <= WS.ANIMAL_GIFT_DAYS_MAX and gift["n"] >= 1
+				and Animals.is_namespaced(gift["item"]), "%s : présent %s" % [key, gift])
+		var look: Dictionary = d["look"]
+		var gf: String = look["gift_feature"]
+		check(gf.is_empty() or (look["features"] as Array).has(gf), "%s : élément du présent dans les éléments" % key)
+		check(gf.is_empty() == gift.is_empty(), "%s : élément du présent seulement avec un présent" % key)
+		check(not (look["features"] as Array).is_empty(), "%s : au moins un élément dessiné" % key)
+		var e: Array = expected.get(key, [])
+		if e.is_empty():
+			continue
+		check(d["regions"] == e[0] and d["temper"] == e[1] and d["moves"] == e[2] and d["body"] == e[3] and d["herd"] == e[4]
+			and gift.get("item", "") == e[5] and gift.get("days", 0) == e[6] and d["active"] == e[7], "%s : comme au plan (§3.1)" % key)
+		# La lueur est un réglage (seule la rainette en a un), jamais un « si c'est la rainette ».
+		check((look["glow"] as Dictionary).is_empty() == (key != "waystone:glow_frog"), "%s : lueur" % key)
+	for r in Animals.known_regions():
+		check(regions.has(r), "une bête au moins dans la contrée %s" % r)
+	check(Animals.for_region("waystone:mountains", reg).map(func(d: Dictionary) -> String: return d["key"])
+		== ["waystone:crest_goat", "waystone:ptarmigan"], "espèces d'une contrée, par clé")
+	check(Animals.body_blocks(reg["waystone:moss_deer"]) == 2 and Animals.body_blocks(reg["waystone:sand_crab"]) == 1,
+		"place du corps : deux blocs pour le daguet, un pour le crabe")
+	check(Animals.is_gentle(reg["waystone:bustard"]) and Animals.is_gentle(reg["waystone:sand_crab"])
+		and not Animals.is_gentle(reg["waystone:moss_deer"]), "curieux et placides sont doux")
+	# L'ordre du fichier ne compte pas.
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(WS.ANIMALS_CONTENT_PATH))
+	var species: Dictionary = raw["species"]
+	var reversed := {}
+	var src_keys: Array = species.keys()
+	src_keys.reverse()
+	for k: String in src_keys:
+		reversed[k] = species[k]
+	raw["species"] = reversed
+	check(Animals.parse(JSON.stringify(raw), []) == reg, "fichier dans un autre ordre : même registre")
+
+	# Fichier faux : chaque valeur inconnue ou mal formée prend son défaut,
+	# avec un avertissement ; espèces sans espace de noms ou mal formées ignorées.
+	var odd_text := '{"version": 1, "species": {' \
+		+ '"pack:odd": {"name": 3, "regions": ["waystone:forest", "pack:caves", 7], "density": 5000, "herd": [9, 0],' \
+		+ ' "radius": 99, "temper": "pack:grumpy", "senses": {"flee": 80, "bump": 40}, "active": "dusk", "moves": "fly",' \
+		+ ' "speed": {"walk": 0, "run": "vite"}, "size": [0, 1, 2], "gift": {"item": "pas une clé", "n": 2},' \
+		+ ' "likes": ["pack:moss", 4], "body": "pack:dragon", "look": {"coat": "pas une couleur", "proportions": {"legs": 9},' \
+		+ ' "features": ["waystone:antlers", "pack:wings"], "gift_feature": "pack:wings", "glow": 3}},' \
+		+ '"sans_espace": {"density": 10}, "pack:not_dict": 4, "pack:minimal": {},' \
+		+ '"pack:shy": {"temper": "waystone:shy", "senses": {"flee": 20}, "gift": {"item": "pack:pearl", "n": 9, "days": 40}}}}'
+	warnings.clear()
+	var odd := Animals.parse(odd_text, warnings)
+	check(Animals.keys(odd) == ["pack:minimal", "pack:odd", "pack:shy"], "fichier faux : espèces gardées %s" % [Animals.keys(odd)])
+	check(warnings.size() >= 15, "fichier faux : un avertissement par valeur fausse (%d)" % warnings.size())
+	check(not warnings.any(func(w: String) -> bool: return w.contains("pack:minimal")), "réglages absents : défauts sans avertissement")
+	if odd.has("pack:odd"):
+		var o: Dictionary = odd["pack:odd"]
+		check(o["name"] == "Odd" and o["regions"] == ["waystone:forest"] and o["density"] == WS.ANIMAL_DENSITY_MAX
+			and o["herd"] == Vector2i(1, WS.ANIMAL_HERD_MAX) and o["radius"] == WS.ANIMAL_RADIUS_MAX, "fichier faux : nom, contrées, densité, troupeau, laisse")
+		check(o["temper"] == WS.ANIMAL_TEMPER_DEFAULT and o["senses"] == {"bump": WS.ANIMAL_SENSE_MAX} and o["active"] == "always"
+			and o["moves"] == "walk" and o["body"] == "waystone:quadruped", "fichier faux : tempérament, sens, heures, allure, corps par défaut")
+		check(is_equal_approx(o["speed"]["walk"], WS.ANIMAL_SPEED_MIN) and is_equal_approx(o["speed"]["run"], WS.ANIMAL_RUN_SPEED_DEFAULT)
+			and o["size"] == Vector3(WS.ANIMAL_SIZE_MIN, 1.0, 2.0), "fichier faux : vitesses et taille bornées")
+		check((o["gift"] as Dictionary).is_empty() and o["likes"] == ["pack:moss"], "fichier faux : présent illisible, goûts gardés")
+		var look: Dictionary = o["look"]
+		check(look["coat"] == WS.ANIMAL_COLOR_DEFAULT and is_equal_approx(look["proportions"]["legs"], WS.ANIMAL_PROPORTION_MAX)
+			and look["features"] == ["waystone:antlers"] and look["gift_feature"] == "" and (look["glow"] as Dictionary).is_empty(),
+			"fichier faux : couleur, proportions, éléments inconnus ignorés")
+	if odd.has("pack:minimal"):
+		var m: Dictionary = odd["pack:minimal"]
+		check(m["regions"].is_empty() and m["density"] == 0 and m["herd"] == Vector2i.ONE and m["radius"] == WS.ANIMAL_RADIUS_DEFAULT
+			and m["size"] == WS.ANIMAL_SIZE_DEFAULT and (m["gift"] as Dictionary).is_empty() and m["name"] == "Minimal"
+			and m["senses"] == WS.ANIMAL_TEMPERS[WS.ANIMAL_TEMPER_DEFAULT], "espèce vide : tous les défauts")
+	if odd.has("pack:shy"):
+		var sh: Dictionary = odd["pack:shy"]
+		check(is_equal_approx(sh["senses"]["flee"], 20.0) and is_equal_approx(sh["senses"]["alarm"], WS.ANIMAL_TEMPERS["waystone:shy"]["alarm"])
+			and sh["gift"] == {"item": "pack:pearl", "n": WS.ANIMAL_GIFT_COUNT_MAX, "days": WS.ANIMAL_GIFT_DAYS_MAX},
+			"sens remplacés un à un ; présent borné")
+	# Illisibles ou absents : registre vide, aucun troupeau, aucune erreur.
+	for text: String in ["", "{", "[]", "{\"species\": 3}", "{\"version\": 1}"]:
+		warnings.clear()
+		check(Animals.parse(text, warnings).is_empty() and not warnings.is_empty(), "illisible : %s" % text)
+	check(Animals.load_path("res://content/waystone/__absent.json").is_empty(), "fichier absent : registre vide")
+	var shape := WorldShape.new(TEST_SEED)
+	var sp := shape.find_spawn_point()
+	check(HerdSites.all_herds(shape, sp, {}).is_empty() and HerdSites.welcome_herd(shape, sp, {}).is_empty()
+		and HerdSites.herd_in_cell(shape, sp, 16, 16, {}).is_empty() and HerdSites.herds_near(shape, sp, sp, 500.0, {}).is_empty()
+		and HerdSites.ordinary_herd(shape, sp, Vector2i(16, 16), {}).is_empty(), "registre vide : aucun troupeau")
+	# Registre du jeu : lu une fois, figé jusque dans les réglages.
+	var game := Animals.registry()
+	check(is_same(game, Animals.registry()) and game == reg, "registre du jeu : lu une fois, le même à chaque appel")
+	check(game.is_read_only() and (game["waystone:moss_deer"] as Dictionary).is_read_only()
+		and (game["waystone:moss_deer"]["look"] as Dictionary).is_read_only()
+		and (game["waystone:moss_deer"]["look"]["features"] as Array).is_read_only(), "registre figé, jusque dans les réglages")
+	# Espèce inconnue (pack absent) : jamais une erreur, définition neutre.
+	var unknown := Animals.species("pack:absent")
+	check(not Animals.is_known("pack:absent") and Animals.is_known("waystone:tern") and not unknown["known"]
+		and unknown["name"] == "Absent" and unknown["body"] == WS.ANIMAL_BODIES[0] and unknown["regions"].is_empty()
+		and unknown["density"] == 0, "espèce inconnue : neutre, sans troupeau")
+	check(Animals.species("waystone:tern")["name"] == "Sterne des îlots", "espèce connue")
+
+
+## Troupeaux purs : FNV-1a figé, mêmes troupeaux à chaque appel, d'une
+## WorldShape à l'autre et dans un autre fil ; valeurs figées pour la seed
+## 123 ; banc ; tirage par rendez-vous (registre réordonné, espèce ajoutée ou
+## retirée) ; places de réveil dans la laisse.
+func _test_herd_sites_pure() -> void:
+	# FNV-1a 32 bits (référence : « a » → 0xe40c292c), UTF-8 compris.
+	check(HerdSites.key_hash("") == 0x811C9DC5 and HerdSites.key_hash("a") == 0xE40C292C, "FNV-1a 32 bits conforme")
+	check(HerdSites.key_hash("waystone:moss_deer") == 2311470728 and HerdSites.key_hash("waystone:porpoise") == 4192139998
+		and HerdSites.key_hash("waystone:chèvre") == 3919846456, "valeurs figées de key_hash")
+	check(HerdSites.cell_key(Vector2i(12, 30)) == "waystone:herd.12_30" and HerdSites.beast_key("waystone:herd.12_30", 2)
+		== "waystone:herd.12_30/2", "clés d'un troupeau et d'une bête")
+	check(HerdSites.cells_per_side() == 32 and HerdSites.cells_per_side() * WS.ANIMAL_CELL == WS.WORLD_SIZE, "1 024 cellules")
+	for cell: Vector2i in [Vector2i(0, 0), Vector2i(16, 7), Vector2i(31, 31)]:
+		var cands := HerdSites.candidates(TEST_SEED, cell)
+		check(cands.size() == WS.ANIMAL_SITE_TRIES and cands == HerdSites.candidates(TEST_SEED, cell), "candidates de %s" % cell)
+		for p in cands:
+			var lp := p - cell * WS.ANIMAL_CELL
+			check(lp.x >= WS.ANIMAL_CELL_MARGIN and lp.y >= WS.ANIMAL_CELL_MARGIN and lp.x < WS.ANIMAL_CELL - WS.ANIMAL_CELL_MARGIN
+				and lp.y < WS.ANIMAL_CELL - WS.ANIMAL_CELL_MARGIN, "candidate %s à la marge de sa cellule" % p)
+	var reg := Animals.registry()
+	var a := WorldShape.new(TEST_SEED)
+	var b := WorldShape.new(TEST_SEED)
+	var sp := a.find_spawn_point()
+	var t0 := Time.get_ticks_usec()
+	var herds_a := HerdSites.all_herds(a, sp)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	check(not herds_a.is_empty() and HerdSites.all_herds(b, sp) == herds_a and HerdSites.all_herds(a, sp, reg) == herds_a,
+		"deux WorldShape, deux appels : mêmes troupeaux")
+	var out := {}
+	var task := WorkerThreadPool.add_task(func() -> void: out["herds"] = HerdSites.all_herds(WorldShape.new(TEST_SEED), sp, reg))
+	WorkerThreadPool.wait_for_task_completion(task)
+	check(out.get("herds") == herds_a, "dans un autre fil : mêmes troupeaux")
+	check(HerdSites.all_herds(WorldShape.new(TEST_SEED + 1), sp) != herds_a, "autre seed : autres troupeaux")
+	var near := HerdSites.herds_near(a, sp, sp, 300.0)
+	var expect_near := herds_a.filter(func(h: Dictionary) -> bool:
+		return Vector2(h["anchor"].x - sp.x, h["anchor"].z - sp.z).length() <= 300.0)
+	check(near.size() == expect_near.size() and near.all(func(h: Dictionary) -> bool: return expect_near.has(h)),
+		"troupeaux proches : ceux de all_herds à 300 blocs (%d)" % near.size())
+	var sorted_ok := true
+	for i in range(1, near.size()):
+		var d0 := Vector2(near[i - 1]["anchor"].x - sp.x, near[i - 1]["anchor"].z - sp.z).length()
+		var d1 := Vector2(near[i]["anchor"].x - sp.x, near[i]["anchor"].z - sp.z).length()
+		sorted_ok = sorted_ok and d0 <= d1
+	check(sorted_ok, "troupeaux proches : du plus proche au plus loin")
+	print("    (troupeaux de TEST_SEED : %d en %.0f ms)" % [herds_a.size(), ms])
+	check(ms < HERD_SITES_BENCH_MAX_MS, "troupeaux trop lents : %.0f ms" % ms)
+	# Valeurs figées pour la seed 123 (tout changement de l'algorithme ou des
+	# données les change : les troupeaux ne sont pas sauvegardés, ils
+	# bougeraient dans les mondes existants).
+	var s123 := WorldShape.new(123)
+	var sp123 := s123.find_spawn_point()
+	var frozen: Array = []
+	for cell: Vector2i in HERD_FROZEN_CELLS:
+		var h := HerdSites.herd_in_cell(s123, sp123, cell.x, cell.y)
+		frozen.append([h.get("key"), h.get("species"), h.get("anchor"), h.get("size")])
+	var w := HerdSites.welcome_herd(s123, sp123)
+	frozen.append([w.get("key"), w.get("species"), w.get("anchor"), w.get("size")])
+	print("    (troupeaux figés de la seed 123 : %s)" % [frozen])
+	check(str(frozen) == HERD_FROZEN_123, "valeurs figées de la seed 123 : %s" % [frozen])
+
+	# Rendez-vous : l'ordre du registre ne compte pas ; une espèce ajoutée ne
+	# change que les cellules qu'elle prend, une espèce retirée que celles
+	# qu'elle avait (troupeaux ordinaires des 1 024 cellules).
+	var reordered := {}
+	var keys := Animals.keys(reg)
+	keys.reverse()
+	for k in keys:
+		reordered[k] = reg[k]
+	var added := reg.duplicate()
+	added["test:hare"] = Animals.species_def("test:hare", {"regions": ["waystone:forest", "waystone:plains"], "density": 600,
+		"temper": "waystone:curious", "herd": [2, 3], "size": [0.4, 0.5, 0.6]}, [])
+	var removed := reg.duplicate()
+	removed.erase("waystone:moss_deer")
+	var base := _ordinary_herds(a, sp, reg)
+	var same := 0
+	var won := 0
+	var lost := 0
+	var bad_add := ""
+	var bad_remove := ""
+	var other := _ordinary_herds(a, sp, reordered)
+	var with_hare := _ordinary_herds(a, sp, added)
+	var without_deer := _ordinary_herds(a, sp, removed)
+	for i in base.size():
+		if other[i] == base[i]:
+			same += 1
+		if with_hare[i] != base[i]:
+			if with_hare[i].get("species") == "test:hare":
+				won += 1
+			elif bad_add.is_empty():
+				bad_add = "%s : %s → %s" % [i, base[i].get("species"), with_hare[i].get("species")]
+		if without_deer[i] != base[i]:
+			if base[i].get("species") == "waystone:moss_deer":
+				lost += 1
+			elif bad_remove.is_empty():
+				bad_remove = "%s : %s → %s" % [i, base[i].get("species"), without_deer[i].get("species")]
+	check(base.size() == 1024 and same == base.size(), "registre réordonné : les %d cellules identiques (%d)" % [base.size(), same])
+	check(bad_add.is_empty() and won > 0, "espèce ajoutée : seules changent les %d cellules qu'elle prend %s" % [won, bad_add])
+	check(bad_remove.is_empty() and lost > 0, "espèce retirée : seules changent les %d cellules qu'elle avait %s" % [lost, bad_remove])
+
+	# Places de réveil : dans le disque de la laisse, entiers, le jour compte.
+	var moved := 0
+	for leash in [0, 1, 4, WS.ANIMAL_WELCOME_LEASH, WS.ANIMAL_RADIUS_MAX]:
+		for rank in 6:
+			for day in 5:
+				var off := HerdSites.scatter(TEST_SEED, "waystone:herd.3_4", rank, day, leash)
+				check(off.length_squared() <= leash * leash, "place de réveil dans la laisse %d : %s" % [leash, off])
+				check(off == HerdSites.scatter(TEST_SEED, "waystone:herd.3_4", rank, day, leash), "place de réveil stable")
+				if off != HerdSites.scatter(TEST_SEED, "waystone:herd.3_4", rank, day + 1, leash):
+					moved += 1
+	check(moved > 60, "d'un jour à l'autre, le troupeau change de place (%d)" % moved)
+
+
+## Troupeaux ordinaires des 1 024 cellules (ligne par ligne), {} sans troupeau.
+static func _ordinary_herds(shape: WorldShape, spawn: Vector3, reg: Dictionary) -> Array:
+	var out: Array = []
+	for cz in HerdSites.cells_per_side():
+		for cx in HerdSites.cells_per_side():
+			out.append(HerdSites.ordinary_herd(shape, spawn, Vector2i(cx, cz), reg))
+	return out
+
+
+## Les troupeaux sur HERD_SITES_SEEDS graines, calculés en parallèle.
+func _test_herd_sites_seeds() -> void:
+	var reg := Animals.registry()
+	var reports: Array = []
+	for s in _herd_test_seeds():
+		reports.append({"seed": s, "registry": reg})
+	var t0 := Time.get_ticks_msec()
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _herd_seed_report(reports[i]), reports.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var slowest := 0.0
+	var fewest := {}
+	var welcome_far := 0.0
+	for r: Dictionary in reports:
+		slowest = maxf(slowest, r.get("ms", 0.0))
+		var errors: Dictionary = r.get("errors", {"calcul": "rien calculé"})
+		for crit: String in errors:
+			check((errors[crit] as String).is_empty(), "seed %d, %s : %s" % [r["seed"], crit, errors[crit]])
+		var w: Dictionary = r.get("welcome", {})
+		check(r.get("seen", false) and not w.get("fallback", true), "seed %d : troupeau d'accueil vu dès l'arrivée (%s)"
+			% [r["seed"], w.get("anchor")])
+		check(Animals.is_gentle(Animals.species(w.get("species", ""), reg)), "seed %d : troupeau d'accueil doux (%s)"
+			% [r["seed"], w.get("species")])
+		welcome_far = maxf(welcome_far, w.get("distance", 0.0))
+		check(r.get("count", 0) >= 200 and r.get("count", 0) <= 600, "seed %d : %d troupeaux" % [r["seed"], r.get("count", 0)])
+		for region: String in WS.JOURNAL_LAND_REGIONS:
+			fewest[region] = mini(fewest.get(region, 1 << 30), r.get("per_region", {}).get(region, 0))
+	for region: String in WS.JOURNAL_LAND_REGIONS:
+		check(fewest[region] > 0, "chaque contrée terrestre a des troupeaux (%s : au moins %d)" % [region, fewest[region]])
+	check(reports.size() == HERD_SITES_SEEDS, "%d graines contrôlées" % reports.size())
+	print("    (%d graines en %d ms en parallèle, la plus lente %.0f ms ; minimum par contrée %s ; accueil au plus à %.1f)"
+		% [reports.size(), Time.get_ticks_msec() - t0, slowest, fewest, welcome_far])
+
+
+## Sels libres, relief inchangé : les bêtes ne touchent ni au générateur ni à
+## l'empreinte ; bornes des constantes des emplacements.
+func _test_herd_salts_and_relief() -> void:
+	var taken := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
+	check(WS.ANIMAL_SALT == 13 and WS.GLEAN_SALT == 14 and WS.ANIMAL_SALT != WS.GLEAN_SALT
+		and not taken.has(WS.ANIMAL_SALT) and not taken.has(WS.GLEAN_SALT), "sels des bêtes et du glanage libres")
+	check(HerdSites.salt_seed(TEST_SEED) == WorldShape.derive_seed(TEST_SEED, 13)
+		and HerdSites.salt_seed(TEST_SEED) != WaystoneSites.salt_seed(TEST_SEED), "graine propre aux troupeaux")
+	check(WS.WORLDGEN_VERSION == 2, "WORLDGEN_VERSION inchangé")
+	check(WorldShape.new(TEST_SEED).fingerprint() == RELIEF_FINGERPRINT_J9, "empreinte du relief identique au jalon 9")
+	check(WS.ANIMAL_WELCOME_MAX + WS.ANIMAL_WELCOME_LEASH <= WS.ANIMAL_WELCOME_SEEN
+		and WS.ANIMAL_WELCOME_MIN <= WS.ANIMAL_WELCOME_MAX and WS.ANIMAL_WELCOME_MAX < WS.ANIMAL_WELCOME_FALLBACK_MAX,
+		"troupeau d'accueil : ses bêtes restent à %d blocs ou moins du départ" % WS.ANIMAL_WELCOME_SEEN)
+	check(float(WS.ANIMAL_WELCOME_MIN) / sqrt(2.0) > WS.ANIMAL_SPAWN_KEEP_OUT
+		and WS.ANIMAL_SPAWN_CLEARANCE - WS.ANIMAL_RADIUS_MAX > WS.ANIMAL_SPAWN_KEEP_OUT, "ancres hors de la garde du départ")
+	check(WS.MOTHER_FALLBACK_MAX + WS.MOTHER_GUARD_HALF <= WS.ANIMAL_SPAWN_KEEP_OUT, "la Pierre-Mère et sa zone dans la garde du départ")
+	check(WS.ANIMAL_RADIUS_MIN <= WS.ANIMAL_RADIUS_DEFAULT and WS.ANIMAL_RADIUS_DEFAULT <= WS.ANIMAL_RADIUS_MAX
+		and WS.ANIMAL_WELCOME_LEASH <= WS.ANIMAL_RADIUS_MAX and 2 * WS.ANIMAL_CELL_MARGIN < WS.ANIMAL_CELL
+		and WS.WORLD_SIZE % WS.ANIMAL_CELL == 0, "bornes des laisses et des cellules")
+	check(WS.ANIMAL_WADE_MAX_DEPTH < WS.ANIMAL_SWIM_MIN_DEPTH and WS.ANIMAL_SWIM_DROP < WS.ANIMAL_SWIM_MIN_DEPTH,
+		"pataugeuses et nageuses ne se confondent pas")
+	check(360 % WS.ANIMAL_WELCOME_ANGLE_STEP == 0 and WS.ANIMAL_DENSITY_MAX == 1000, "angles de l'anneau, densité pour mille")
 
 
 ## État des pierres (core/waystones.gd), logique pure : lecture et écriture

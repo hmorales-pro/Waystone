@@ -1,0 +1,175 @@
+{
+	"_comment": "Bêtes du jeu de base (jalon 10), lues une fois par core/animals.gd puis figées. Clés texte avec espace de noms. Comportement par paramètres, jamais par espèce : « temper » (waystone:shy, waystone:curious, waystone:placid ; « senses » remplace ses distances), « moves » (walk, hop, wade, swim), « body » (archétype du maillage). « regions » : contrées du carnet (Journal.region_of). « density » : chances pour mille qu'une cellule de 64 × 64 de ces contrées réclame un troupeau de l'espèce (tirage par rendez-vous : l'ordre de ce fichier ne compte pas). « active » (day, night, always) ne change que le comportement et l'image, jamais une règle. « gift » : présent laissé quand on approche la main au pas (null : caresse seulement). « likes » : objets qu'on peut lui donner (étape 11). « look » : couleurs, proportions, éléments dessinés (« features », petite liste codée), « gift_feature » (montré seulement quand le présent est prêt pour soi), « glow » (matériau qui luit, jamais une lumière). Textes du carnet dans carnet.json (section betes, étape 9).",
+	"version": 1,
+	"species": {
+		"waystone:moss_deer": {
+			"name": "Daguet moussu",
+			"regions": ["waystone:forest"],
+			"density": 420,
+			"herd": [2, 4],
+			"radius": 14,
+			"temper": "waystone:shy",
+			"active": "day",
+			"moves": "walk",
+			"speed": {"walk": 1.4, "run": 6.5},
+			"size": [0.7, 1.45, 1.5],
+			"gift": {"item": "waystone:shed_antler", "n": 1, "days": 3},
+			"likes": ["waystone:berries"],
+			"body": "waystone:quadruped",
+			"look": {
+				"coat": "#8a5a3a", "belly": "#d9c2a0", "accent": "#5f8a4a",
+				"proportions": {"legs": 0.9, "neck": 0.6, "head": 0.35, "tail": 0.15},
+				"features": ["waystone:antlers", "waystone:moss_tufts"],
+				"gift_feature": "waystone:antlers"
+			}
+		},
+		"waystone:bustard": {
+			"name": "Outarde des prés",
+			"regions": ["waystone:plains"],
+			"density": 420,
+			"herd": [3, 6],
+			"radius": 12,
+			"temper": "waystone:curious",
+			"active": "day",
+			"moves": "walk",
+			"speed": {"walk": 1.2, "run": 5.5},
+			"size": [0.55, 1.0, 0.9],
+			"gift": {"item": "waystone:egg", "n": 1, "days": 1},
+			"likes": ["waystone:seeds"],
+			"body": "waystone:walker_bird",
+			"look": {
+				"coat": "#b08a5a", "belly": "#efe3c8", "accent": "#6b4a2e",
+				"proportions": {"legs": 0.7, "neck": 0.55, "head": 0.25, "tail": 0.2},
+				"features": ["waystone:crest", "waystone:whiskers"],
+				"gift_feature": "waystone:crest"
+			}
+		},
+		"waystone:glow_frog": {
+			"name": "Rainette luisante",
+			"regions": ["waystone:marsh"],
+			"density": 480,
+			"herd": [3, 6],
+			"radius": 8,
+			"temper": "waystone:placid",
+			"active": "night",
+			"moves": "wade",
+			"speed": {"walk": 0.8, "run": 3.0},
+			"size": [0.35, 0.3, 0.4],
+			"gift": null,
+			"likes": ["waystone:mushroom"],
+			"body": "waystone:hopper",
+			"look": {
+				"coat": "#4f8a5c", "belly": "#cfe3b0", "accent": "#a8e86a",
+				"proportions": {"legs": 0.5, "neck": 0.1, "head": 0.4, "tail": 0.0},
+				"features": ["waystone:glow_spots", "waystone:throat_sac"],
+				"gift_feature": "",
+				"glow": {"color": "#b9f58a", "night_only": true}
+			}
+		},
+		"waystone:crest_goat": {
+			"name": "Chèvre des crêtes",
+			"regions": ["waystone:mountains"],
+			"density": 700,
+			"herd": [2, 5],
+			"radius": 14,
+			"temper": "waystone:curious",
+			"active": "always",
+			"moves": "walk",
+			"speed": {"walk": 1.3, "run": 6.0},
+			"size": [0.6, 1.1, 1.1],
+			"gift": {"item": "waystone:fleece", "n": 1, "days": 2},
+			"likes": ["waystone:seeds"],
+			"body": "waystone:quadruped",
+			"look": {
+				"coat": "#d8d2c4", "belly": "#efe9dc", "accent": "#6e6458",
+				"proportions": {"legs": 0.7, "neck": 0.4, "head": 0.3, "tail": 0.1},
+				"features": ["waystone:horns", "waystone:beard", "waystone:fleece_ruff"],
+				"gift_feature": "waystone:fleece_ruff"
+			}
+		},
+		"waystone:sand_crab": {
+			"name": "Crabe des sables",
+			"regions": ["waystone:beach"],
+			"density": 700,
+			"herd": [2, 5],
+			"radius": 8,
+			"temper": "waystone:placid",
+			"active": "always",
+			"moves": "walk",
+			"speed": {"walk": 0.7, "run": 2.5},
+			"size": [0.5, 0.3, 0.4],
+			"gift": {"item": "waystone:crab_shell", "n": 1, "days": 2},
+			"likes": ["waystone:berries"],
+			"body": "waystone:crawler",
+			"look": {
+				"coat": "#d9864a", "belly": "#f0c9a0", "accent": "#8a5a34",
+				"proportions": {"legs": 0.5, "neck": 0.0, "head": 0.2, "tail": 0.0},
+				"features": ["waystone:claws", "waystone:eyestalks", "waystone:loose_shell"],
+				"gift_feature": "waystone:loose_shell"
+			}
+		},
+		"waystone:tern": {
+			"name": "Sterne des îlots",
+			"regions": ["waystone:islets"],
+			"density": 650,
+			"herd": [3, 6],
+			"radius": 10,
+			"temper": "waystone:shy",
+			"active": "day",
+			"moves": "walk",
+			"speed": {"walk": 1.0, "run": 5.0},
+			"size": [0.4, 0.5, 0.6],
+			"gift": {"item": "waystone:feather", "n": 1, "days": 1},
+			"likes": ["waystone:seeds"],
+			"body": "waystone:walker_bird",
+			"look": {
+				"coat": "#eeeee8", "belly": "#fbfbf7", "accent": "#2f3034",
+				"proportions": {"legs": 0.3, "neck": 0.3, "head": 0.25, "tail": 0.35},
+				"features": ["waystone:cap", "waystone:forked_tail", "waystone:plume"],
+				"gift_feature": "waystone:plume"
+			}
+		},
+		"waystone:ptarmigan": {
+			"name": "Lagopède",
+			"regions": ["waystone:peaks", "waystone:mountains"],
+			"density": 500,
+			"herd": [2, 3],
+			"radius": 10,
+			"temper": "waystone:shy",
+			"active": "day",
+			"moves": "walk",
+			"speed": {"walk": 1.0, "run": 5.0},
+			"size": [0.45, 0.55, 0.55],
+			"gift": {"item": "waystone:feather", "n": 1, "days": 2},
+			"likes": ["waystone:seeds"],
+			"body": "waystone:walker_bird",
+			"look": {
+				"coat": "#e9e4d8", "belly": "#fbfaf6", "accent": "#7a5a3a",
+				"proportions": {"legs": 0.3, "neck": 0.25, "head": 0.25, "tail": 0.2},
+				"features": ["waystone:feather_feet", "waystone:plume"],
+				"gift_feature": "waystone:plume"
+			}
+		},
+		"waystone:porpoise": {
+			"name": "Marsouin",
+			"regions": ["waystone:open_sea"],
+			"density": 150,
+			"herd": [2, 4],
+			"radius": 16,
+			"temper": "waystone:curious",
+			"active": "always",
+			"moves": "swim",
+			"speed": {"walk": 2.0, "run": 7.0},
+			"size": [0.6, 0.6, 1.6],
+			"gift": null,
+			"likes": [],
+			"body": "waystone:swimmer",
+			"look": {
+				"coat": "#5a6e7e", "belly": "#c9d3da", "accent": "#3a4a56",
+				"proportions": {"legs": 0.0, "neck": 0.0, "head": 0.35, "tail": 0.4},
+				"features": ["waystone:dorsal_fin"],
+				"gift_feature": ""
+			}
+		}
+	}
+}
