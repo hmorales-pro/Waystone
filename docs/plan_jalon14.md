@@ -819,6 +819,9 @@ sans perte, l'accord du joueur, l'identité au pixel sans pack.
 
 ## 12. Questions à trancher
 
+**Tranché le 22 décembre 2026 : les choix ★ sont retenus**
+(`docs/ordonnancement.md` §9).
+
 Chaque ★ permet de construire sans attendre la réponse.
 
 1. **Packs « monde » dans ce jalon ?** ★ Oui, en dernière étape, reportables sans rien casser (3,5 j). Sinon :

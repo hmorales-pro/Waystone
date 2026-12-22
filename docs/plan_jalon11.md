@@ -1159,6 +1159,9 @@ livré.
 
 ## 12. Questions à trancher
 
+**Tranché le 22 décembre 2026 : les choix ★ sont retenus**
+(`docs/ordonnancement.md` §9).
+
 Sans réponse, la construction suit l'option ★. Aucune n'exige de service payant ni de compte
 externe.
 

@@ -1103,6 +1103,9 @@ nom), les tests.
 
 ## 12. Questions à trancher
 
+**Tranché le 22 décembre 2026 : les choix ★ sont retenus**
+(`docs/ordonnancement.md` §9).
+
 Le choix ★ permet de construire sans attendre la réponse.
 
 | # | Question | Choix | Poids |

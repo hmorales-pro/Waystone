@@ -346,10 +346,13 @@ Ce que cela dit :
 - **Tout à la suite** : le plus simple et le plus sûr. 129 unités au lieu de
   90 à 97.
 
-## 9. Questions à l'utilisateur
+## 9. Questions à l'utilisateur (réglées)
 
 Tous les plans ont un choix par défaut (★) : on peut construire sans réponse. Ces six-là
 changent vraiment le résultat ou l'ordre.
+
+**Tranché le 22 décembre 2026 : les six choix ★ sont retenus.** L'ordre du §8 s'applique
+donc tel quel : socle commun, puis la ligne 11, 13, 15 et, à côté, la ligne 12, 14.
 
 1. **(12) D'où viennent les sons ?** ★ Fabriqués par le jeu, gratuit, et tu écoutes deux
    courtes séries d'extraits. Autres : sons libres trouvés en ligne ; service payant.
