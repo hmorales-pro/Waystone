@@ -263,6 +263,12 @@ static func _ordinary(shape: WorldShape, sc: Vector2i, cell: Vector2i, regions: 
 	return {}
 
 
+## Premier angle (en pas de WS.ANIMAL_WELCOME_ANGLE_STEP degrés) des anneaux
+## du troupeau d'accueil, tiré de la seed.
+static func ring_start(world_seed: int) -> int:
+	return WorldFeatures.hash2(salt_seed(world_seed), -1, -1) % (360 / WS.ANIMAL_WELCOME_ANGLE_STEP)
+
+
 ## Points d'un anneau de rayon `radius` (euclidien) autour de la colonne `c`,
 ## tous les WS.ANIMAL_WELCOME_ANGLE_STEP degrés, à partir de l'angle `start`
 ## (en pas).
@@ -277,11 +283,11 @@ static func ring_points(c: Vector2i, radius: int, start: int) -> Array[Vector2i]
 
 ## Troupeau d'accueil, visible dès l'arrivée : ancres sur les anneaux de
 ## WS.ANIMAL_WELCOME_MIN à WS.ANIMAL_WELCOME_MAX autour du départ (pas, angles
-## et ordre fixes ; premier angle tiré de la seed) ; espèce curieuse ou
-## placide de la contrée de l'ancre (Animals.is_gentle, tirage par rendez-vous
-## entre elles, sans la densité) ; si aucune ancre de l'anneau n'en a, la
-## première ancre valable d'une autre espèce ; sinon la plus proche jusqu'à
-## WS.ANIMAL_WELCOME_FALLBACK_MAX (« fallback »). Laisse ramenée à
+## et ordre fixes ; premier angle tiré de la seed : ring_start) ; espèce
+## curieuse ou placide de la contrée de l'ancre (Animals.is_gentle, tirage par
+## rendez-vous entre elles, sans la densité) ; si aucune ancre de l'anneau
+## n'en a, la première ancre valable d'une autre espèce ; sinon la plus proche
+## jusqu'à WS.ANIMAL_WELCOME_FALLBACK_MAX (« fallback »). Laisse ramenée à
 ## WS.ANIMAL_WELCOME_LEASH. {} si rien. `accept` : voir ordinary_herd (monde
 ## existant : bases, constructions, zones des pierres).
 static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null, accept := Callable()) -> Dictionary:
@@ -290,7 +296,7 @@ static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null,
 		return {}
 	var regions := by_region(r)
 	var sc := spawn_column(spawn)
-	var start := WorldFeatures.hash2(salt_seed(shape.world_seed), -1, -1) % (360 / WS.ANIMAL_WELCOME_ANGLE_STEP)
+	var start := ring_start(shape.world_seed)
 	var other := {}
 	var radius := WS.ANIMAL_WELCOME_MIN
 	while radius <= WS.ANIMAL_WELCOME_FALLBACK_MAX:

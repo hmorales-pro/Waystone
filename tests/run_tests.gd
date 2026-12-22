@@ -82,6 +82,8 @@ func _run() -> void:
 	_test("bêtes : troupeaux purs (FNV-1a, fils, valeurs figées, rendez-vous, places de réveil)", _test_herd_sites_pure)
 	_test("bêtes : troupeaux sur %d graines (sol, eau, pente, contrées, départ, troupeau d'accueil)" % HERD_SITES_SEEDS,
 		_test_herd_sites_seeds)
+	_test("bêtes : monde existant (accept), repli du troupeau d'accueil, accueil sans espèce douce",
+		_test_herd_accept_and_fallback)
 	_test("bêtes : sels libres, relief et empreinte inchangés, bornes", _test_herd_salts_and_relief)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
@@ -2013,6 +2015,34 @@ func _test_animals_data() -> void:
 		and unknown["name"] == "Absent" and unknown["body"] == WS.ANIMAL_BODIES[0] and unknown["regions"].is_empty()
 		and unknown["density"] == 0, "espèce inconnue : neutre, sans troupeau")
 	check(Animals.species("waystone:tern")["name"] == "Sterne des îlots", "espèce connue")
+	# Définition neutre faite une fois par clé, figée comme le registre, la
+	# même depuis plusieurs fils ; au plus WS.ANIMAL_UNKNOWN_CACHE_MAX clés.
+	check(is_same(Animals.species("pack:absent"), unknown) and is_same(Animals.unknown_species("pack:absent"), unknown)
+		and unknown.is_read_only() and (unknown["look"] as Dictionary).is_read_only()
+		and (unknown["look"]["features"] as Array).is_read_only() and (unknown["regions"] as Array).is_read_only(),
+		"espèce inconnue : définition gardée, figée jusque dans les réglages")
+	var threads := {}
+	var mutex := Mutex.new()
+	var ask := func(i: int) -> void:
+		var got: Array = []
+		for k in 40:
+			got.append(Animals.species("pack:fil_%d" % (k % 10)))
+		mutex.lock()
+		threads[i] = got
+		mutex.unlock()
+	var unknown_task := WorkerThreadPool.add_group_task(ask, 8)
+	WorkerThreadPool.wait_for_group_task_completion(unknown_task)
+	var threads_ok := threads.size() == 8
+	for i: int in threads:
+		for k in 40:
+			var got: Dictionary = threads[i][k]
+			threads_ok = threads_ok and is_same(got, Animals.species("pack:fil_%d" % (k % 10))) and got.is_read_only() \
+				and not got["known"] and got["key"] == "pack:fil_%d" % (k % 10)
+	check(threads_ok, "espèces inconnues demandées depuis plusieurs fils : une seule définition par clé")
+	for k in WS.ANIMAL_UNKNOWN_CACHE_MAX + 5:
+		Animals.species("pack:beaucoup_%d" % k)
+	check(Animals._unknown.size() <= WS.ANIMAL_UNKNOWN_CACHE_MAX and not Animals.species("pack:absent")["known"]
+		and Animals.species("pack:absent") == unknown, "espèces inconnues gardées : au plus %d clés" % WS.ANIMAL_UNKNOWN_CACHE_MAX)
 
 
 ## Troupeaux purs : FNV-1a figé, mêmes troupeaux à chaque appel, d'une
@@ -2077,7 +2107,10 @@ func _test_herd_sites_pure() -> void:
 
 	# Rendez-vous : l'ordre du registre ne compte pas ; une espèce ajoutée ne
 	# change que les cellules qu'elle prend, une espèce retirée que celles
-	# qu'elle avait (troupeaux ordinaires des 1 024 cellules).
+	# qu'elle avait (troupeaux ordinaires des 1 024 cellules). L'espèce
+	# ajoutée qui nage (forêt, plaine, marais) gagne souvent le tirage sans
+	# pouvoir s'ancrer sur la terre : la suivante du tirage garde la cellule
+	# (avec une gagnante fixée avant l'ancre, la cellule changerait).
 	var reordered := {}
 	var keys := Animals.keys(reg)
 	keys.reverse()
@@ -2086,17 +2119,25 @@ func _test_herd_sites_pure() -> void:
 	var added := reg.duplicate()
 	added["test:hare"] = Animals.species_def("test:hare", {"regions": ["waystone:forest", "waystone:plains"], "density": 600,
 		"temper": "waystone:curious", "herd": [2, 3], "size": [0.4, 0.5, 0.6]}, [])
+	var swim_added := reg.duplicate()
+	swim_added["test:newt"] = Animals.species_def("test:newt", {"regions": ["waystone:forest", "waystone:plains",
+		"waystone:marsh"], "density": WS.ANIMAL_DENSITY_MAX, "temper": "waystone:curious", "herd": [2, 3], "moves": "swim"}, [])
+	var swim_regions := HerdSites.by_region(swim_added)
 	var removed := reg.duplicate()
 	removed.erase("waystone:moss_deer")
 	var base := _ordinary_herds(a, sp, reg)
 	var same := 0
 	var won := 0
 	var lost := 0
+	var outranked := 0
 	var bad_add := ""
+	var bad_swim := ""
 	var bad_remove := ""
 	var other := _ordinary_herds(a, sp, reordered)
 	var with_hare := _ordinary_herds(a, sp, added)
+	var with_newt := _ordinary_herds(a, sp, swim_added)
 	var without_deer := _ordinary_herds(a, sp, removed)
+	var n := HerdSites.cells_per_side()
 	for i in base.size():
 		if other[i] == base[i]:
 			same += 1
@@ -2105,6 +2146,14 @@ func _test_herd_sites_pure() -> void:
 				won += 1
 			elif bad_add.is_empty():
 				bad_add = "%s : %s → %s" % [i, base[i].get("species"), with_hare[i].get("species")]
+		if with_newt[i] != base[i]:
+			if with_newt[i].get("species") != "test:newt" and bad_swim.is_empty():
+				bad_swim = "%s : %s → %s" % [i, base[i].get("species"), with_newt[i].get("species")]
+		elif not base[i].is_empty() and swim_regions.has(base[i]["region"]):
+			var ranked := HerdSites.claimants(HerdSites.cell_hash(TEST_SEED, Vector2i(i % n, i / n)),
+				swim_regions[base[i]["region"]])
+			if ranked[0]["key"] == "test:newt":
+				outranked += 1
 		if without_deer[i] != base[i]:
 			if base[i].get("species") == "waystone:moss_deer":
 				lost += 1
@@ -2112,6 +2161,8 @@ func _test_herd_sites_pure() -> void:
 				bad_remove = "%s : %s → %s" % [i, base[i].get("species"), without_deer[i].get("species")]
 	check(base.size() == 1024 and same == base.size(), "registre réordonné : les %d cellules identiques (%d)" % [base.size(), same])
 	check(bad_add.is_empty() and won > 0, "espèce ajoutée : seules changent les %d cellules qu'elle prend %s" % [won, bad_add])
+	check(bad_swim.is_empty() and outranked > 0, ("espèce ajoutée qui nage : aucune autre cellule ne change, même les %d où"
+		+ " elle gagne le tirage sans pouvoir s'ancrer %s") % [outranked, bad_swim])
 	check(bad_remove.is_empty() and lost > 0, "espèce retirée : seules changent les %d cellules qu'elle avait %s" % [lost, bad_remove])
 
 	# Places de réveil : dans le disque de la laisse, entiers, le jour compte.
@@ -2167,6 +2218,146 @@ func _test_herd_sites_seeds() -> void:
 	check(reports.size() == HERD_SITES_SEEDS, "%d graines contrôlées" % reports.size())
 	print("    (%d graines en %d ms en parallèle, la plus lente %.0f ms ; minimum par contrée %s ; accueil au plus à %.1f)"
 		% [reports.size(), Time.get_ticks_msec() - t0, slowest, fewest, welcome_far])
+
+
+## Points des anneaux du troupeau d'accueil (welcome_herd) dans l'ordre où
+## ils sont essayés, de WS.ANIMAL_WELCOME_MIN à WS.ANIMAL_WELCOME_FALLBACK_MAX :
+## colonne → [rang, rayon] (premier passage).
+static func _welcome_ring_order(world_seed: int, sc: Vector2i) -> Dictionary:
+	var out := {}
+	var start := HerdSites.ring_start(world_seed)
+	var i := 0
+	var radius := WS.ANIMAL_WELCOME_MIN
+	while radius <= WS.ANIMAL_WELCOME_FALLBACK_MAX:
+		for p in HerdSites.ring_points(sc, radius, start):
+			if not out.has(p):
+				out[p] = [i, radius]
+			i += 1
+		radius += WS.ANIMAL_WELCOME_RING_STEP
+	return out
+
+
+## Monde existant (`accept` : bases, constructions, zones des pierres, vérifiées
+## au réveil par le serveur) : une ancre refusée passe à la candidate suivante
+## de la cellule, l'anneau du troupeau d'accueil est parcouru dans le même
+## ordre ; tout le disque refusé : repli au-delà de WS.ANIMAL_WELCOME_MAX
+## (« fallback »), même d'une bête craintive ; aucune espèce douce dans le
+## disque : la première ancre valable d'une autre espèce.
+func _test_herd_accept_and_fallback() -> void:
+	var reg := Animals.registry()
+	var shape := WorldShape.new(TEST_SEED)
+	var sp := shape.find_spawn_point()
+	var sc := HerdSites.spawn_column(sp)
+	var refuse_all := func(_a: Vector3i) -> bool: return false
+	var asked: Array = []
+	var record := func(a: Vector3i) -> bool:
+		asked.append(a)
+		return true
+	var refused := {"column": Vector2i(-1, -1)}
+	var refuse_column := func(a: Vector3i) -> bool: return Vector2i(a.x, a.z) != refused["column"]
+	# Troupeaux ordinaires : `accept` reçoit l'ancre telle qu'elle serait
+	# rendue ; refusée, une candidate suivante (jamais une précédente) ; tout
+	# refusé, rien.
+	var moved := 0
+	var gone := 0
+	var bad := ""
+	for cz in HerdSites.cells_per_side():
+		for cx in HerdSites.cells_per_side():
+			var cell := Vector2i(cx, cz)
+			var h := HerdSites.ordinary_herd(shape, sp, cell, reg)
+			if h.is_empty():
+				continue
+			var at := "%s (%s)" % [h["key"], h["species"]]
+			asked.clear()
+			if HerdSites.ordinary_herd(shape, sp, cell, reg, record) != h or asked != [h["anchor"]]:
+				bad = "%s : tout accepté, autre troupeau ou autre ancre demandée %s" % [at, asked]
+			if not HerdSites.ordinary_herd(shape, sp, cell, reg, refuse_all).is_empty():
+				bad = "%s : tout refusé, un troupeau quand même" % at
+			refused["column"] = Vector2i(h["anchor"].x, h["anchor"].z)
+			var h2 := HerdSites.ordinary_herd(shape, sp, cell, reg, refuse_column)
+			if h2.is_empty():
+				gone += 1
+				continue
+			moved += 1
+			var cands := HerdSites.candidates(TEST_SEED, cell)
+			if cands.find(Vector2i(h2["anchor"].x, h2["anchor"].z)) <= cands.find(refused["column"]):
+				bad = "%s : ancre refusée, puis %s, qui n'est pas une candidate suivante" % [at, h2["anchor"]]
+			var problem := _herd_problem(shape, sc, h2, reg)
+			if not problem.is_empty():
+				bad = problem
+	check(bad.is_empty() and moved > 0, "monde existant : ancre refusée, la candidate suivante (%d troupeaux déplacés, %d sans place) %s"
+		% [moved, gone, bad])
+
+	# Troupeau d'accueil : l'anneau parcouru dans le même ordre fixe.
+	var order := _welcome_ring_order(TEST_SEED, sc)
+	var w := HerdSites.welcome_herd(shape, sp, reg)
+	var iw: int = order[Vector2i(w["anchor"].x, w["anchor"].z)][0]
+	var limit := {"rank": iw}
+	var from_rank := func(a: Vector3i) -> bool: return order[Vector2i(a.x, a.z)][0] >= limit["rank"]
+	check(HerdSites.welcome_herd(shape, sp, reg, from_rank) == w, "accueil : points d'avant refusés, le même troupeau")
+	limit["rank"] = iw + 1
+	var w2 := HerdSites.welcome_herd(shape, sp, reg, from_rank)
+	check(not w2.is_empty() and order[Vector2i(w2["anchor"].x, w2["anchor"].z)][0] > iw and w2["welcome"] and not w2["fallback"]
+		and _herd_problem(shape, sc, w2, reg).is_empty(), "accueil : ancre refusée, un point suivant de l'anneau (%s → %s)"
+		% [w["anchor"], w2.get("anchor")])
+	check(HerdSites.welcome_herd(shape, sp, reg, refuse_all).is_empty(), "accueil : tout refusé, aucun troupeau")
+
+	# Repli : tout le disque refusé, la première ancre valable au-delà, sur
+	# les anneaux suivants jusqu'à WS.ANIMAL_WELCOME_FALLBACK_MAX, de
+	# n'importe quel tempérament (toutes craintives : la même place).
+	var shy := {}
+	for k in Animals.keys(reg):
+		var d: Dictionary = (reg[k] as Dictionary).duplicate(true)
+		d["temper"] = "waystone:shy"
+		shy[k] = d
+	var beyond_disk := func(a: Vector3i) -> bool: return order[Vector2i(a.x, a.z)][1] > WS.ANIMAL_WELCOME_MAX
+	var far := HerdSites.welcome_herd(shape, sp, reg, beyond_disk)
+	var shy_far := HerdSites.welcome_herd(shape, sp, shy, beyond_disk)
+	check(not far.is_empty() and far["fallback"] and far["welcome"] and order[Vector2i(far["anchor"].x, far["anchor"].z)][1]
+		> WS.ANIMAL_WELCOME_MAX and far["distance"] > WS.ANIMAL_WELCOME_MAX and far["distance"] <= WS.ANIMAL_WELCOME_FALLBACK_MAX + 1
+		and _herd_problem(shape, sc, far, reg).is_empty()
+		and HerdSites.herd_in_cell(shape, sp, far["cell"].x, far["cell"].y, reg, far) == far,
+		"repli : tout le disque refusé, %s à %.1f blocs (au plus %d)" % [far.get("species"), far.get("distance", -1.0),
+		WS.ANIMAL_WELCOME_FALLBACK_MAX])
+	check(not shy_far.is_empty() and shy_far["fallback"] and not Animals.is_gentle(shy[shy_far["species"]])
+		and Vector2i(shy_far["anchor"].x, shy_far["anchor"].z) == Vector2i(far["anchor"].x, far["anchor"].z)
+		and _herd_problem(shape, sc, shy_far, shy).is_empty(), "repli : une bête craintive aussi, à la même place")
+
+	# Aucune espèce douce dans le disque : la première ancre valable d'une
+	# autre espèce, sans repli, même si une douce a une place plus loin. Une
+	# seule espèce douce : elle dans le disque, sinon la craintive.
+	var ws := HerdSites.welcome_herd(shape, sp, shy)
+	var kept := 0
+	var bad_kept := ""
+	for k in Animals.keys(reg):
+		var mixed := shy.duplicate()
+		var gentle: Dictionary = (shy[k] as Dictionary).duplicate()
+		gentle["temper"] = "waystone:curious"
+		mixed[k] = gentle
+		var wk := HerdSites.welcome_herd(shape, sp, mixed)
+		if wk == ws:
+			if ws["species"] != k:
+				kept += 1
+		elif wk.is_empty() or wk["species"] != k or wk["fallback"] \
+				or order[Vector2i(wk["anchor"].x, wk["anchor"].z)][1] > WS.ANIMAL_WELCOME_MAX:
+			bad_kept = "seule douce %s : %s en %s" % [k, wk.get("species"), wk.get("anchor")]
+	check(not ws.is_empty() and not ws["fallback"] and bad_kept.is_empty() and kept > 0,
+		"une seule espèce douce : elle dans le disque, sinon la craintive du disque (%d fois) %s" % [kept, bad_kept])
+	# Graine 1 : un daguet (craintif) passe avant la rainette de l'accueil ;
+	# avec des bêtes toutes craintives, c'est lui.
+	var s1 := WorldShape.new(1)
+	var sp1 := s1.find_spawn_point()
+	var sc1 := HerdSites.spawn_column(sp1)
+	var order1 := _welcome_ring_order(1, sc1)
+	var w1 := HerdSites.welcome_herd(s1, sp1, reg)
+	var ws1 := HerdSites.welcome_herd(s1, sp1, shy)
+	check(not w1.is_empty() and Animals.is_gentle(reg[w1["species"]]) and not ws1.is_empty()
+		and not Animals.is_gentle(shy[ws1["species"]]) and ws1["welcome"] and not ws1["fallback"]
+		and order1[Vector2i(ws1["anchor"].x, ws1["anchor"].z)][0] < order1[Vector2i(w1["anchor"].x, w1["anchor"].z)][0]
+		and _herd_problem(s1, sc1, ws1, shy).is_empty()
+		and HerdSites.herd_in_cell(s1, sp1, ws1["cell"].x, ws1["cell"].y, shy, ws1) == ws1,
+		"sans espèce douce : la première ancre valable du disque (%s en %s, avant %s en %s)"
+		% [ws1.get("species"), ws1.get("anchor"), w1.get("species"), w1.get("anchor")])
 
 
 ## Sels libres, relief inchangé : les bêtes ne touchent ni au générateur ni à

@@ -13,8 +13,9 @@ extends RefCounted
 ##
 ## Une espèce inconnue (pack absent, version plus récente) n'est jamais une
 ## erreur : species() rend une définition neutre (« known » faux : silhouette
-## de l'archétype par défaut, aucun troupeau), et ses clés restent gardées là
-## où elles sont écrites (carnet, mémoire des présents du fichier joueur).
+## de l'archétype par défaut, aucun troupeau), figée elle aussi et faite une
+## seule fois par clé, et ses clés restent gardées là où elles sont écrites
+## (carnet, mémoire des présents du fichier joueur).
 ##
 ## Définition normalisée d'une espèce (parse) :
 ## - "key" (clé texte), "key_hash" (HerdSites.key_hash), "known" (vrai) ;
@@ -31,6 +32,12 @@ extends RefCounted
 ## absent ou illisible).
 static var _registry := {}
 static var _loaded := false
+## Définitions neutres déjà faites (clé → définition figée), sous verrou :
+## species() est appelée depuis plusieurs fils et, plus tard, pour chaque bête
+## à chaque image. Au plus WS.ANIMAL_UNKNOWN_CACHE_MAX clés (vidées au-delà :
+## des clés venues d'un hôte ne font pas grossir la mémoire sans fin).
+static var _unknown := {}
+static var _unknown_lock := Mutex.new()
 
 
 ## Le registre du jeu, lu au premier appel puis figé. Fichier absent ou
@@ -123,9 +130,25 @@ static func species(key: String, reg: Variant = null) -> Dictionary:
 
 ## Définition neutre d'une espèce inconnue (« known » faux) : nom tiré de la
 ## clé, archétype et allure par défaut, gris, aucune contrée (aucun troupeau).
+## Figée comme le registre, faite une seule fois par clé (sûr depuis
+## plusieurs fils).
 static func unknown_species(key: String) -> Dictionary:
+	_unknown_lock.lock()
+	var kept: Variant = _unknown.get(key)
+	_unknown_lock.unlock()
+	if kept != null:
+		return kept
 	var d := species_def(key, {}, [])
 	d["known"] = false
+	freeze(d)
+	_unknown_lock.lock()
+	if _unknown.has(key):
+		d = _unknown[key] # faite entre-temps par un autre fil : la même pour tous
+	else:
+		if _unknown.size() >= WS.ANIMAL_UNKNOWN_CACHE_MAX:
+			_unknown.clear()
+		_unknown[key] = d
+	_unknown_lock.unlock()
 	return d
 
 

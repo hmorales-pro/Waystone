@@ -1027,6 +1027,9 @@ const ANIMAL_COLOR_DEFAULT := Color("8c8a86")
 ## Proportions (« look.proportions », de 0 à ANIMAL_PROPORTION_MAX) : défauts.
 const ANIMAL_PROPORTIONS_DEFAULT := {"legs": 0.5, "neck": 0.3, "head": 0.3, "tail": 0.1}
 const ANIMAL_PROPORTION_MAX := 2.0
+## Espèces inconnues (pack absent) : leurs définitions neutres sont gardées en
+## mémoire, au plus ANIMAL_UNKNOWN_CACHE_MAX clés (au-delà, on recommence).
+const ANIMAL_UNKNOWN_CACHE_MAX := 256
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 
