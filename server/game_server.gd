@@ -21,6 +21,9 @@ extends Node
 ##   chaque action acceptée y est notée, puis envoyée au joueur.
 ## - Vérifie l'apparence de chaque joueur (Appearance.sanitize, jamais
 ##   sauvegardée) et relaie les émotes acceptées (jalon 8).
+## - En Voyage, tient le corps de chaque Passeur (jalon 10) : chutes
+##   mesurées d'après les positions reçues, forces, évanouissement qui
+##   ramène chez soi avec tout le sac.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -37,6 +40,8 @@ signal gesture_relayed(peer_id: int, gesture: int)
 signal emote_relayed(peer_id: int, key: String)
 ## Fin d'une émote en boucle annoncée aux autres (_end_emote), pour les tests.
 signal emote_ended(peer_id: int)
+## Un joueur s'est évanoui (Voyage, jalon 10), pour les tests.
+signal fainted(peer_id: int)
 
 ## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
 ## Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -73,13 +78,18 @@ var world_time: float = WS.NEW_WORLD_TIME
 
 ## Charge (ou crée) le monde `world_name`. `requested_seed` et
 ## `rules_preset` (règles du monde) ne servent que pour un nouveau monde
-## (seed null = aléatoire).
-func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT) -> Error:
+## (seed null = aléatoire). `without_body` : choix unique de l'hôte pour un
+## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
+## une fois la question réglée.
+func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
+		without_body := false) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
 	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset)
 	if save == null:
 		start_error = WorldSave.last_open_error
 		return ERR_CANT_CREATE
+	if save.settle_body_choice(without_body):
+		save.store_to_disk()
 	var edits := save.load_chunk_edits()
 	world.setup(save.world_seed, edits)
 	world_time = save.world_time
@@ -272,6 +282,11 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
+	# Corps du Passeur (Voyage, jalon 10) : plein à la première entrée (carte
+	# d'annonce, une fois) ; jamais créé en Balade.
+	if p.body == null and rules().body_enabled():
+		p.body = Body.new()
+		p.body_new = true
 	p.start_tracking(Time.get_ticks_msec())
 	return p
 
@@ -286,6 +301,7 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
+	p.body_new = false # la carte d'annonce est partie avec world_info
 	# Absent quand la Pierre-Mère s'est embrasée : l'épilogue lui arrive
 	# maintenant, APRÈS world_info (« Pendant ton absence… », une fois).
 	if waystone_keeper != null:
@@ -346,7 +362,18 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# La Mère complète (protocole 19) : embrasée, quel jour, à quelle
 		# heure (l'aurore), par qui ; jamais les absents.
 		"waystones": waystone_keeper.network_state() if waystone_keeper != null else {"stones": [], "mother": null},
+		# Corps du Passeur (protocole 21) : forces, appétit, et « new » à la
+		# première entrée dans un monde Voyage ; null sans corps (Balade).
+		"body": body_info(p),
 	}
+
+
+## Corps du joueur envoyé avec le monde : {health, appetite, new}, ou null
+## sans corps actif (Balade, corps coupé par l'hôte).
+func body_info(p: ServerPlayer) -> Variant:
+	if p.body == null or not rules().body_enabled():
+		return null
+	return {"health": p.body.health, "appetite": p.body.appetite, "new": p.body_new}
 
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
@@ -390,6 +417,10 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		# voient plus assis ; les autres l'ont déjà vu se lever).
 		if p.emote != "" and p.emote_moved():
 			p.clear_emote()
+		# Corps (Voyage) : relevé ici seulement, après le radeau (sinon il
+		# aurait un rapport de retard) ; jamais sur les positions jointes aux
+		# actions (fiables, donc pas ordonnées avec ces rapports).
+		sample_body(p, Time.get_ticks_msec() / 1000.0)
 
 
 ## Vrai si le joueur `p` peut être sur le pont du radeau `raft_id`, à
@@ -455,6 +486,7 @@ func _physics_process(delta: float) -> void:
 		journal_keeper.time_changed(before, world_time)
 		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
+		body_tick(delta)
 
 
 # --- Heure du monde -------------------------------------------------------------------
@@ -984,19 +1016,147 @@ func handle_go_home(peer_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
+	var target := _send_home(p)
+	game.receive_teleport.rpc_id(peer_id, target)
+	journal_keeper.gesture(p, Journal.GO_HOME)
+	return ""
+
+
+## Ramène `p` à sa base (ou au point d'arrivée : sans base, base retirée ou
+## invitation retirée), sans rien lui envoyer d'autre que la barre lâchée :
+## position fixée, suivi repris de là (le corps attend les rapports de la
+## nouvelle place), émote finie. Renvoie le point de retour. Commun au
+## retour par H et au réveil d'un évanouissement.
+func _send_home(p: ServerPlayer) -> Vector3:
 	var base := bases.get_base(p.home_base)
 	if base != null and not base.is_member(p.key):
 		_set_home(p, 0)
 		base = null
 	var target := home_position(base)
-	if vehicles.stop_driving(peer_id) != 0:
-		game.receive_drive_status.rpc_id(peer_id, 0)
+	if vehicles.stop_driving(p.peer_id) != 0:
+		game.receive_drive_status.rpc_id(p.peer_id, 0)
 	p.position = target
 	p.start_tracking(Time.get_ticks_msec())
 	_end_emote(p)
-	game.receive_teleport.rpc_id(peer_id, target)
-	journal_keeper.gesture(p, Journal.GO_HOME)
-	return ""
+	return target
+
+
+# --- Le corps du Passeur (jalon 10, Voyage) -------------------------------------------
+
+## Relève le corps de `p` (position du serveur, à l'heure `now` en secondes) :
+## appui, chute mesurée, crans perdus, évanouissement à 0. Rien sans corps
+## actif (Balade, corps coupé), ni pendant l'attente qui suit un
+## repositionnement (Body.accepts). Appelé à la fin de handle_report_position.
+func sample_body(p: ServerPlayer, now: float) -> void:
+	if p.body == null or not rules().body_enabled() or not p.body.accepts(p.position, now):
+		return
+	var support := _support_at(p, p.body.vertical_speed(p.position.y, now))
+	var lost := p.body.on_sample(p.position, now, support, _cushion_below)
+	if lost <= 0:
+		return
+	print("[Serveur] « %s » perd %d cran(s) en tombant (forces %d)" % [p.nickname, lost, p.body.health])
+	if p.body.is_fainted():
+		_faint(p)
+	else:
+		_send_body(p, Body.CAUSE_FALL)
+
+
+## Le temps passe pour les corps (régénération) : un message au joueur
+## seulement quand un cran change.
+func body_tick(delta: float) -> void:
+	if not rules().body_enabled():
+		return
+	for id: int in players:
+		var p: ServerPlayer = players[id]
+		if p.body != null and p.body.regen(delta):
+			_send_body(p, Body.CAUSE_REGEN)
+
+
+func _send_body(p: ServerPlayer, cause: String) -> void:
+	game.receive_body.rpc_id(p.peer_id, p.body.to_network(cause))
+
+
+## Appui sous `p` (qui descend à `vertical_speed` blocs/s, négatif en
+## descente) : sur un radeau ou à sa barre, le pont (amorti 0) ; dans l'eau
+## (pieds ou corps), aucun dégât ; sur un bloc plein, sous un des cinq points
+## du pied, à au plus WS.BODY_GROUND_EPSILON de sa face du haut, ou à au plus
+## WS.BODY_NEAR_GROUND en descendant à WS.BODY_NEAR_GROUND_SPEED au plus
+## (amorti : le plus grand des blocs d'appui les plus hauts). null : en l'air.
+func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
+	var pos := p.position
+	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
+		return Body.Support.new(pos.y, 0.0)
+	var feet := Vector3i(pos.floor())
+	if world.get_block(feet) == Blocks.WATER or world.get_block(feet + Vector3i.UP) == Blocks.WATER:
+		return Body.Support.new(pos.y, 1.0)
+	var reach := WS.BODY_NEAR_GROUND if vertical_speed >= -WS.BODY_NEAR_GROUND_SPEED else WS.BODY_GROUND_EPSILON
+	var best_face := -INF
+	var cushion := 0.0
+	# Sous chaque point, le premier bloc plein dont la face du haut est sous
+	# les pieds (ou à leur niveau, marge des collisions), à `reach` au plus.
+	var below := floori(pos.y + WS.BODY_FALL_TOLERANCE) - 1
+	for point: Vector2 in _foot_points(pos):
+		for k in int(ceilf(reach)) + 1:
+			var cell := Vector3i(floori(point.x), below - k, floori(point.y))
+			var face := float(cell.y + 1)
+			if pos.y - face > reach:
+				break
+			var id := world.get_block(cell)
+			if not Blocks.is_solid(id):
+				continue
+			if face > best_face + WS.BODY_FALL_TOLERANCE:
+				best_face = face
+				cushion = Blocks.cushion_of(id)
+			elif face >= best_face - WS.BODY_FALL_TOLERANCE:
+				cushion = maxf(cushion, Blocks.cushion_of(id))
+			break
+	if best_face == -INF:
+		return null
+	return Body.Support.new(best_face, cushion)
+
+
+## Amorti sous la position `pos` (plus bas d'une chute vue à la remontée) :
+## l'eau compte pour 1 ; sinon le plus grand amorti des premiers blocs pleins
+## sous les cinq points du pied, jusqu'à WS.BODY_CUSHION_PROBE blocs plus bas.
+func _cushion_below(pos: Vector3) -> float:
+	var best := 0.0
+	var top := floori(pos.y + WS.BODY_FALL_TOLERANCE)
+	for point: Vector2 in _foot_points(pos):
+		for k in WS.BODY_CUSHION_PROBE + 1:
+			var id := world.get_block(Vector3i(floori(point.x), top - k, floori(point.y)))
+			if id == Blocks.WATER:
+				return 1.0
+			if Blocks.is_solid(id):
+				best = maxf(best, Blocks.cushion_of(id))
+				break
+	return best
+
+
+## Les cinq points du pied (x, z) : le centre et quatre coins à
+## WS.BODY_FOOT_SPREAD × WS.PLAYER_RADIUS.
+static func _foot_points(pos: Vector3) -> Array[Vector2]:
+	var r := WS.BODY_FOOT_SPREAD * WS.PLAYER_RADIUS
+	return [Vector2(pos.x, pos.z), Vector2(pos.x - r, pos.z - r), Vector2(pos.x + r, pos.z - r),
+		Vector2(pos.x - r, pos.z + r), Vector2(pos.x + r, pos.z + r)]
+
+
+## Les forces de `p` sont à 0 : il s'évanouit et se réveille chez lui (comme
+## par H), forces à WS.BODY_FAINT_HEALTH, appétit inchangé, sac, barre, bloc
+## tenu et carnet intacts. Lui seul est prévenu (receive_fainted, à la place
+## de receive_teleport) ; les autres le voient seulement partir. Barreur : il
+## lâche la barre, le radeau reste où il est (son propriétaire peut toujours
+## l'appeler).
+func _faint(p: ServerPlayer) -> void:
+	var where := p.position
+	var home := _send_home(p)
+	var base := bases.get_base(p.home_base)
+	var base_name := base.name if base != null else ""
+	p.body.wake()
+	print("[Serveur] « %s » s'est évanoui en %s : réveil en %s" % [p.nickname, where, home])
+	game.receive_fainted.rpc_id(p.peer_id, home, base_name, where)
+	_send_body(p, Body.CAUSE_FAINT)
+	journal_keeper.note(p, Journal.ETAPES, Journal.FIRST_FAINT)
+	fainted.emit(p.peer_id)
 
 
 ## Où réapparaître à une base : la place libre (sol solide, deux blocs d'air,

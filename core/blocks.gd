@@ -80,6 +80,10 @@ const COUNT := 27
 ## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
 ##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
 ##   anse et lueur), sinon on la prendrait pour une caisse
+## - cushion : amortit les chutes (jalon 10, corps du Passeur en Voyage), de
+##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
+##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
+##   neige : la moitié)
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
@@ -94,13 +98,14 @@ const DEFS := [
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false},
 	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false,
-		"look": "foliage"},
+		"look": "foliage", "cushion": 0.5},
 	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
 	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false},
 	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
 		"transparent": false, "emissive": true},
 	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
-	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false},
+	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false,
+		"cushion": 0.5},
 	{"key": "workbench", "name": "Établi", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
 		"solid": true, "transparent": false, "look": "crafted"},
 	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
@@ -407,6 +412,14 @@ static func dress_base_color() -> Color:
 ## s'il n'en a pas.
 static func beam_of(id: int) -> Dictionary:
 	return get_def(id).get("beam", {}) if is_valid(id) else {}
+
+
+## Amorti d'une chute sur ce bloc (réglage `cushion`), de 0 à 1 ; 0 pour un
+## id inconnu ou un bloc sans réglage.
+static func cushion_of(id: int) -> float:
+	if not is_valid(id):
+		return 0.0
+	return clampf(float(get_def(id).get("cushion", 0.0)), 0.0, 1.0)
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

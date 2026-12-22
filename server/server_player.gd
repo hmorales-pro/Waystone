@@ -50,6 +50,15 @@ var emote_origin := Vector3.ZERO
 var emote_raft := 0
 ## Dernière émote acceptée (ms ; -1 : aucune), pour l'intervalle minimal.
 var last_emote_ms := -1
+## Corps du Passeur (jalon 10) : forces, appétit, chute suivie. null tant
+## qu'il n'en a pas : en Balade, jamais (aucun champ « body » écrit) ; en
+## Voyage, créé plein à l'entrée (GameServer.new_player). Relu de la
+## sauvegarde s'il y était, et réécrit même si la règle est fausse (un
+## réglage changé à la main ne perd rien).
+var body: Body = null
+## Vrai si le corps vient d'être créé à cette entrée (sa sauvegarde n'en
+## avait pas) : world_info["body"]["new"], la carte d'annonce, une fois.
+var body_new := false
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -67,7 +76,7 @@ var _walk_budget := 0.0
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base", "journal"]
+	"inventory", "hotbar", "home_base", "journal", "body"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -178,12 +187,16 @@ func body_aabb() -> AABB:
 	return AABB(position - Vector3(r, 0.0, r), Vector3(r * 2.0, WS.PLAYER_HEIGHT, r * 2.0))
 
 
-## À appeler quand le serveur fixe la position (entrée dans la partie) : les
-## positions envoyées ensuite partent de là.
+## À appeler quand le serveur fixe la position (entrée dans la partie,
+## retour à la base, évanouissement) : les positions envoyées ensuite partent
+## de là. Le corps oublie la chute en cours et ignore les rapports encore en
+## route depuis l'ancienne place (Body.start_wait).
 func start_tracking(now_ms: int) -> void:
 	_last_report_ms = now_ms
 	_move_budget = 0.0
 	_walk_budget = 0.0
+	if body != null:
+		body.start_wait(position, now_ms / 1000.0)
 
 
 ## Vrai si la vitesse horizontale du joueur est bridée : monde sans vol libre
@@ -248,6 +261,8 @@ func to_dict() -> Dictionary:
 		"home_base": home_base,
 		"journal": journal.to_save(),
 	}, true)
+	if body != null:
+		d["body"] = body.to_save()
 	return d
 
 
@@ -273,3 +288,4 @@ func load_dict(d: Dictionary) -> void:
 	home_base = maxi(int(d.get("home_base", 0)), 0)
 	journal.load_save(d.get("journal"))
 	journal_missing = not d.has("journal") and d.has("position")
+	body = Body.from_save(d["body"]) if d.has("body") else null

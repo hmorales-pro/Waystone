@@ -99,6 +99,28 @@ func waystones_enabled() -> bool:
 	return bool(_preset_value(WS.RULE_WAYSTONES))
 
 
+## Corps du Passeur (jalon 10 : forces, chutes, évanouissement) ? Jamais
+## avec le vol libre. Une valeur explicite qui n'est pas un booléen compte
+## comme celle du préréglage.
+func body_enabled() -> bool:
+	return _bool_setting(WS.RULE_BODY) and not free_flight()
+
+
+## Appétit doux (jalon 10) ? Jamais sans le corps. Une valeur explicite qui
+## n'est pas un booléen compte comme celle du préréglage.
+func appetite_enabled() -> bool:
+	return _bool_setting(WS.RULE_APPETITE) and body_enabled()
+
+
+## Réglage booléen : la valeur explicite si c'est un booléen, sinon celle du
+## préréglage (de Balade pour un préréglage inconnu).
+func _bool_setting(key: String) -> bool:
+	var v: Variant = value(key)
+	if v is bool:
+		return v
+	return bool(_preset_value(key))
+
+
 ## Quantité demandée par une offrande (jalon 9) : Vector2i(min, max). Une
 ## valeur explicite qui n'est pas une liste de deux entiers min ≤ max compte
 ## comme celle du préréglage ; le résultat est toujours borné à
@@ -149,6 +171,8 @@ func to_network() -> Dictionary:
 		values[key] = value(key)
 	values[WS.RULE_FREE_FLIGHT] = free_flight()
 	values[WS.RULE_WAYSTONES] = waystones_enabled()
+	values[WS.RULE_BODY] = body_enabled()
+	values[WS.RULE_APPETITE] = appetite_enabled()
 	var r := offering_range()
 	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}
@@ -178,9 +202,13 @@ func display_name() -> String:
 	return DISPLAY_NAMES.get(preset, preset)
 
 
-## Résumé en clair : « vol libre permis » ou « sans vol libre ».
+## Résumé en clair, d'après les valeurs résolues (pas le nom du
+## préréglage) : « vol libre permis », « sans vol libre », ou « sans vol
+## libre · forces » avec le corps du Passeur (jalon 10).
 func summary() -> String:
-	return "vol libre permis" if free_flight() else "sans vol libre"
+	if free_flight():
+		return "vol libre permis"
+	return "sans vol libre · forces" if body_enabled() else "sans vol libre"
 
 
 func _warn_if_unknown() -> void:

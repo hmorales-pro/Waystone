@@ -47,13 +47,19 @@ var discoveries := Discoveries.new()
 ## Vrai dès qu'un second pseudo est entré dans ce monde (le carnet montre
 ## alors « Accueillir quelqu'un »).
 var had_guests := false
+## Vrai quand le corps du Passeur (jalon 10) est réglé pour ce monde : monde
+## créé au jalon 10, ou monde Voyage plus ancien dont l'hôte a fait son
+## choix unique dans le menu (garder les forces, ou Voyage sans forces ni
+## appétit, écrit comme réglage explicite). Écrit seulement s'il est vrai.
+var body_offered := false
 ## Champs de world.json que cette version ne connaît pas (version plus
 ## récente du jeu : carnet…) : réécrits tels quels.
 var _extra := {}
 
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
-	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules", "discoveries", "had_guests"]
+	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules", "discoveries", "had_guests",
+	"body_offered"]
 
 ## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
 ## s'il a réussi) : affiché dans le menu (voir GameServer.start).
@@ -101,6 +107,35 @@ static func stored_rules(p_world_name: String) -> WorldRules:
 	return WorldRules.from_dict((data as Dictionary).get("rules"), false)
 
 
+## Vrai si l'hôte doit d'abord choisir, une seule fois, si ce monde existant
+## garde le corps du Passeur (question 11 du jalon 10) : monde Voyage d'avant
+## le jalon 10 (corps actif d'après ses règles, sans « body_offered »). Lu
+## sans charger le monde (menu) ; faux pour un monde absent ou illisible.
+static func body_choice_due(p_world_name: String) -> bool:
+	var path := world_dir(p_world_name).path_join("world.json")
+	var data: Variant = _parse_json_file(path)
+	if not data is Dictionary:
+		data = _parse_json_file(path + ".tmp")
+	if not data is Dictionary:
+		return false
+	var d: Dictionary = data
+	return d.get("body_offered") != true and WorldRules.from_dict(d.get("rules"), false).body_enabled()
+
+
+## Choix unique de l'hôte pour un monde Voyage d'avant le jalon 10 (voir
+## body_choice_due) : `without_body` coupe le corps par un réglage explicite
+## (jamais un changement de préréglage) ; sans choix (outils, tests, monde
+## ouvert autrement que par le menu), le corps est gardé. Vrai si world.json
+## doit être réécrit (la question est alors réglée pour toujours).
+func settle_body_choice(without_body: bool) -> bool:
+	if body_offered or not rules.body_enabled():
+		return false
+	if without_body:
+		rules.overrides[WS.RULE_BODY] = false
+	body_offered = true
+	return true
+
+
 ## Avertissement pour un monde créé avec une autre version du générateur
 ## (`v` : version stockée dans world.json). "" si c'est la version actuelle.
 static func version_notice(v: int) -> String:
@@ -138,6 +173,7 @@ static func load_or_create(p_world_name: String, p_seed: Variant,
 		save.world_seed = p_seed if p_seed != null else SeedUtil.random_seed()
 		save.created_at = Time.get_datetime_string_from_system(true)
 		save.rules = WorldRules.with_preset(rules_preset)
+		save.body_offered = true # monde du jalon 10 : rien à choisir
 	if save.uid.is_empty(): # nouveau monde, ou monde d'avant les identifiants
 		save.uid = PlayerToken.generate()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
@@ -166,6 +202,8 @@ func to_dict() -> Dictionary:
 		"discoveries": discoveries.to_save(),
 		"had_guests": had_guests,
 	}, true)
+	if body_offered:
+		d["body_offered"] = true
 	return d
 
 
@@ -203,6 +241,7 @@ func from_dict(d: Dictionary) -> Error:
 	rules = WorldRules.from_dict(d.get("rules"))
 	discoveries.load_save(d.get("discoveries"))
 	had_guests = d.get("had_guests") == true
+	body_offered = d.get("body_offered") == true
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])

@@ -45,8 +45,11 @@ const WORLDGEN_VERSION := 2
 ## receive_mother, « mother » complet dans world_info["waystones"], avec
 ## « lit_time », et l'étape « waystone:mother_lit » et son épilogue ; 20 :
 ## souvenirs, clé « souvenir » dans l'apparence du dictionnaire de
-## request_join, de world_info["appearance"] et des entrées de joueurs).
-const PROTOCOL_VERSION := 20
+## request_join, de world_info["appearance"] et des entrées de joueurs ; 21 :
+## le corps du Passeur en Voyage, réglages « waystone:body » et
+## « waystone:appetite » dans les règles, world_info["body"], receive_body et
+## receive_fainted).
+const PROTOCOL_VERSION := 21
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -536,10 +539,22 @@ const RULE_OFFERING_RANGE := "waystone:offering_range"
 ## Réservé (jalon 11) : voyager d'une pierre rallumée à l'autre. Aucun code,
 ## aucune valeur dans les préréglages (pas de réglage sans effet).
 const RULE_WAYSTONE_TRAVEL := "waystone:waystone_travel"
+## Réglage (jalon 10) : le corps du Passeur (forces, chutes, évanouissement).
+## Jamais avec le vol libre (WorldRules.body_enabled). Un override faux (choix
+## unique de l'hôte pour un monde Voyage d'avant le jalon 10) le coupe.
+const RULE_BODY := "waystone:body"
+## Réglage (jalon 10) : l'appétit doux (jamais sans le corps :
+## WorldRules.appetite_enabled). Ses effets arrivent à l'étape 7.
+const RULE_APPETITE := "waystone:appetite"
+## Réservé : la chasse (aucun code, aucune valeur dans les préréglages : rien
+## ne meurt jamais).
+const RULE_HUNTING := "waystone:hunting"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
-	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6]},
-	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8]},
+	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
+		RULE_BODY: false, RULE_APPETITE: false},
+	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
+		RULE_BODY: true, RULE_APPETITE: true},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -1030,6 +1045,77 @@ const ANIMAL_PROPORTION_MAX := 2.0
 ## Espèces inconnues (pack absent) : leurs définitions neutres sont gardées en
 ## mémoire, au plus ANIMAL_UNKNOWN_CACHE_MAX clés (au-delà, on recommence).
 const ANIMAL_UNKNOWN_CACHE_MAX := 256
+
+# --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
+# Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir
+# des positions envoyées par report_position. En Balade : rien du tout.
+# Une chute fait mal mais ne tue jamais : à 0, on s'évanouit et on se
+# réveille chez soi, le sac au complet.
+
+## Forces : crans entiers, de 0 à BODY_HEALTH_MAX. Appétit : réel, de 0 à
+## BODY_APPETITE_MAX (affiché en crans ; ses effets arrivent à l'étape 7).
+const BODY_HEALTH_MAX := 10
+const BODY_APPETITE_MAX := 10.0
+## Chutes : rien jusqu'à BODY_FALL_SAFE blocs, puis un cran perdu par
+## BODY_FALL_BLOCKS_PER_POINT blocs de plus, arrondi vers le bas (8 blocs :
+## rien ; 12 : 2 crans ; 30 : 8 ; 36 depuis plein : évanouissement).
+const BODY_FALL_SAFE := 6.0
+const BODY_FALL_BLOCKS_PER_POINT := 3.0
+## Marge (blocs) ajoutée à une chute mesurée : le Passeur posé sur un bloc
+## flotte d'un poil au-dessus (marge des collisions) ; une chute de 12 blocs
+## mesurée 11,999 compte pour 12.
+const BODY_FALL_TOLERANCE := 0.05
+## Appui au sol : un des cinq points du pied (centre et quatre coins à
+## BODY_FOOT_SPREAD × PLAYER_RADIUS) à au plus BODY_GROUND_EPSILON bloc
+## au-dessus de la face du haut d'un bloc plein.
+const BODY_GROUND_EPSILON := 0.2
+const BODY_FOOT_SPREAD := 0.9
+## Appui proche : à au plus BODY_NEAR_GROUND bloc au-dessus d'un bloc plein, en
+## descendant à au plus BODY_NEAR_GROUND_SPEED blocs/s (une chute qui blesse
+## arrive toujours plus vite : cette règle ne raccourcit que des chutes sans
+## effet).
+const BODY_NEAR_GROUND := 1.5
+const BODY_NEAR_GROUND_SPEED := 16.0
+## Sans vol libre, on ne monte qu'en prenant appui : un échantillon en l'air
+## plus haut que le précédent de plus de BODY_RISE_EPSILON prouve un appui au
+## point le plus bas vu depuis le sommet. Une montée de plus de
+## BODY_RESET_RISE blocs entre deux échantillons est un repositionnement
+## (sauvetage sous le monde, position bridée qui rattrape) : aucun dégât.
+const BODY_RISE_EPSILON := 0.05
+const BODY_RESET_RISE := 4.0
+## Amorti cherché sous le point le plus bas d'une chute vue à la remontée :
+## jusqu'à BODY_CUSHION_PROBE blocs plus bas.
+const BODY_CUSHION_PROBE := 3
+## Régénération : +1 cran de forces toutes les BODY_REGEN_SECONDS secondes.
+const BODY_REGEN_SECONDS := 30.0
+## Forces au réveil d'un évanouissement (et d'un corps relu à 0 ou illisible).
+const BODY_FAINT_HEALTH := 6
+## Évanouissement, chez le joueur : écran noir avec la carte de texte pendant
+## BODY_FAINT_SCREEN_SECONDS, puis retour de l'image en BODY_FAINT_FADE_SECONDS.
+const BODY_FAINT_SCREEN_SECONDS := 2.5
+const BODY_FAINT_FADE_SECONDS := 1.0
+## Jauges : effacées BODY_GAUGES_HIDE_SECONDS après que tout est plein ; une
+## blessure les fait pulser, avec un léger voile sombre sur les bords
+## (BODY_HURT_SECONDS, opacité au plus BODY_HURT_VEIL_ALPHA), sans flash.
+const BODY_GAUGES_HIDE_SECONDS := 5.0
+const BODY_GAUGES_FADE_SECONDS := 0.6
+const BODY_HURT_SECONDS := 0.4
+const BODY_HURT_VEIL_ALPHA := 0.28
+## Après un repositionnement par le serveur (entrée, H, évanouissement,
+## dégagement), les rapports encore en route depuis l'ancienne place sont
+## ignorés jusqu'au premier à BODY_TELEPORT_ACK_DISTANCE blocs ou moins du
+## point fixé, et pendant BODY_TELEPORT_GRACE secondes au plus.
+const BODY_TELEPORT_ACK_DISTANCE := 2.0
+const BODY_TELEPORT_GRACE := 2.0
+## Repère de la carte « Là où tu as perdu connaissance » : effacé quand on y
+## revient (à FAINT_MARK_CLEAR_DISTANCE blocs ou moins, à l'horizontale).
+const FAINT_MARK_CLEAR_DISTANCE := 8.0
+## Jauges à l'écran : taille d'un cran (px), écart entre deux crans et entre
+## les deux jauges, hauteur au-dessus de la barre de blocs.
+const BODY_GAUGE_PIP_SIZE := 14.0
+const BODY_GAUGE_PIP_GAP := 4.0
+const BODY_GAUGE_ROW_GAP := 6.0
+const BODY_GAUGE_ABOVE_HOTBAR := 10.0
 
 # --- Carte (jalon 5) -------------------------------------------------------------
 

@@ -146,6 +146,9 @@ var nickname := ""
 ## Pierres de chemin reçues (même objet que la partie, Hud.waystones) : onglet
 ## Pierres, noms des pierres dans le journal daté.
 var waystones: Waystones
+## Règles du monde reçues (jalon 10) : sans corps, pas de tampon
+## « Réveillé chez soi » à attendre (null : tous les tampons).
+var world_rules: WorldRules
 var world_time := 0.0
 ## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
 var tab: int = Tab.REGIONS
@@ -1145,19 +1148,25 @@ func _build_numbers(j: Journal) -> void:
 	_detail.add_child(_label(STAMPS_TITLE, HEADING_FONT_SIZE, _ink(META_ALPHA), _bold))
 	var stamps := VBoxContainer.new()
 	stamps.add_theme_constant_override("separation", STAMP_GAP)
-	for key in stamp_keys(j, waystones):
+	for key in stamp_keys(j, waystones, world_rules):
 		stamps.add_child(_stamp_cell(j, key))
 	_detail.add_child(stamps)
 
 
 ## Étapes dont Voyages montre le tampon : toutes celles des données, sauf
 ## « La Pierre-Mère » pour qui ne l'a pas alors qu'elle brûle déjà (venu
-## après : ce tampon lui est impossible, son indice au futur mentirait).
-static func stamp_keys(j: Journal, ws: Waystones) -> Array[String]:
+## après : ce tampon lui est impossible, son indice au futur mentirait), et
+## « Réveillé chez soi » pas encore franchi dans un monde sans corps
+## (`rules` sans corps du Passeur : Balade ; null : on ne sait pas, montré).
+static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> Array[String]:
 	var out: Array[String] = []
 	var burning := ws != null and ws.mother != null and ws.mother.lit
+	var no_body := rules != null and not rules.body_enabled()
 	for key in CarnetContent.keys_of(Journal.ETAPES):
-		if key == Journal.MOTHER_LIT and burning and (j == null or not j.has(Journal.ETAPES, key)):
+		var noted := j != null and j.has(Journal.ETAPES, key)
+		if key == Journal.MOTHER_LIT and burning and not noted:
+			continue
+		if key == Journal.FIRST_FAINT and no_body and not noted:
 			continue
 		out.append(key)
 	return out

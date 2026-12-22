@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par »).",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -262,6 +262,12 @@
 			"text": "Sept jours. L'île commence à te ressembler.",
 			"hint": "Les jours passent, l'île reste.",
 			"log": "Une semaine sur l'île."
+		},
+		"waystone:first_faint": {
+			"name": "Réveillé chez soi",
+			"text": "Une chute de trop, un trou noir, puis le toit de chez soi. Rien ne manquait dans le sac.",
+			"hint": "En Voyage, une grande chute ne fait jamais que te ramener chez toi.",
+			"log": "Réveillé chez soi après une chute."
 		},
 		"waystone:first_stone": {
 			"name": "Première lueur",

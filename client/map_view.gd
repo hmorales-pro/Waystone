@@ -5,7 +5,9 @@ extends Control
 ## et les autres joueurs. Jalon 9 : les pierres de chemin, d'après la liste
 ## reçue du serveur (waystone_layer : zones floues des pierres révélées,
 ## losanges des pierres trouvées, vides ou pleins, étoile de la Pierre-Mère),
-## leur nom au survol de la souris, et leur légende.
+## leur nom au survol de la souris, et leur légende. Jalon 10 : le repère
+## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
+## seulement, effacée quand on y revient : scenes/game.gd).
 
 const BASE_OWN_COLOR := Color("f2c14e")
 const BASE_GUEST_COLOR := Color("7bd389")
@@ -59,7 +61,20 @@ const LEGEND_STONES: Array[Dictionary] = [
 	{"symbol": LAYER_ZONE, "text": "zone tramée : une pierre dort par là"},
 ]
 
+## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
+## pointillé (sole et talon), cerclée de clair pour se détacher du relief.
+const FAINT_MARK_TEXT := "Là où tu as perdu connaissance"
+const FAINT_MARK_INK := Color("15201f")
+const FAINT_MARK_HALO := Color(1, 1, 1, 0.85)
+const FAINT_MARK_SIZE := 12.0
+const FAINT_MARK_DASHES := 14
+
 var player: Player
+## Où le joueur a perdu connaissance (Vector3), null sans repère.
+var faint_mark: Variant = null:
+	set(v):
+		faint_mark = v
+		queue_redraw()
 ## Autres joueurs affichés (peer_id -> RemotePlayer), même dictionnaire que la partie.
 var remote_players: Dictionary = {}
 ## Base de réapparition (pour la signaler sur la carte).
@@ -272,6 +287,11 @@ func _draw() -> void:
 			var q := world_to_screen(rp.position.x, rp.position.z)
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
 			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
+	if faint_mark is Vector3:
+		var fm: Vector3 = faint_mark
+		var at := world_to_screen(fm.x, fm.z)
+		draw_faint_mark(self, at, FAINT_MARK_SIZE)
+		_draw_label(font, at + Vector2(FAINT_MARK_SIZE + 4.0, FAINT_MARK_SIZE * 0.5), FAINT_MARK_TEXT, Color.WHITE)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
 	# La Pierre-Mère par-dessus le joueur et les pseudos : elle est à
 	# quelques blocs de l'arrivée, là où l'on se trouve au début.
@@ -295,6 +315,26 @@ func _draw() -> void:
 		var baseline := box.position + Vector2(TOOLTIP_PADDING.x,
 			TOOLTIP_PADDING.y + font.get_ascent(LABEL_FONT_SIZE))
 		draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Color.WHITE)
+
+
+## Empreinte de pas en pointillé (sole et talon) centrée en `at`, de demi-
+## hauteur `r`, sur `canvas` (carte, captures) : un trait clair dessous, des
+## tirets sombres dessus, jamais pleine (c'est un repère, pas un lieu).
+static func draw_faint_mark(canvas: CanvasItem, at: Vector2, r: float) -> void:
+	var sole := _ellipse(at + Vector2(0.0, -r * 0.3), Vector2(r * 0.45, r * 0.65))
+	var heel := _ellipse(at + Vector2(r * 0.05, r * 0.68), Vector2(r * 0.32, r * 0.3))
+	for loop: PackedVector2Array in [sole, heel]:
+		canvas.draw_polyline(loop, FAINT_MARK_HALO, WS.MAP_STONE_LINE * 2.6, true)
+		for i in range(0, loop.size() - 1, 2):
+			canvas.draw_line(loop[i], loop[i + 1], FAINT_MARK_INK, WS.MAP_STONE_LINE, true)
+
+
+static func _ellipse(c: Vector2, radii: Vector2) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in FAINT_MARK_DASHES + 1:
+		var a := TAU * i / FAINT_MARK_DASHES
+		pts.append(c + Vector2(cos(a) * radii.x, sin(a) * radii.y))
+	return pts
 
 
 ## Cadre (écran) du nom d'un symbole de rayon `radius` en `at`, pour un

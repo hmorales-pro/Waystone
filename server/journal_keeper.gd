@@ -148,7 +148,7 @@ func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, sen
 	entry[Journal.ENTRY_DAY] = day
 	if not p.journal.note(cat, key, entry):
 		return false
-	var first := server.save.discoveries.claim(cat, key, p.nickname, day)
+	var first := not Journal.PRIVATE_KEYS.has(key) and server.save.discoveries.claim(cat, key, p.nickname, day)
 	# La découverte part avant l'entrée : sur le même canal fiable (donc
 	# ordonné), le joueur la reçoit au plus tard avec elle ; une entrée
 	# nouvelle n'est jamais montrée sans son « découvert d'abord par… ».

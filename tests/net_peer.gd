@@ -45,6 +45,12 @@ extends SceneTree
 ## la rallume (E, sans prédiction) ; il voit son offrande retirée, la pierre
 ## allumée et son fragment ; l'hôte voit la pierre rallumée par le client, son
 ## geste, et lit le fragment dans son carnet (témoin). Code de sortie 0 = réussi.
+## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
+## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
+## ses jauges et la carte d'annonce ; il envoie lui-même des positions
+## (12 blocs plus haut, puis au sol une seconde après) : 2 crans, reçus avec
+## la raison « fall » ; puis 40 blocs : évanoui (receive_fainted), forces à 6,
+## sac intact, étape du carnet ; l'hôte voit l'évanouissement de ce client.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -55,6 +61,12 @@ const TIERS_NICK := "Tiers"
 const HOST_MOVE := Vector3(3, 5, 2)
 
 const WORLD := "__test_reseau"
+const WORLD_VOYAGE := "__test_reseau_voyage"
+## Chutes envoyées par le client du scénario Voyage (blocs), et le temps entre
+## la position en l'air et celle au sol (ms).
+const VOYAGE_HURT_DROP := 12
+const VOYAGE_FAINT_DROP := 40
+const VOYAGE_DROP_MS := 1000
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
@@ -198,8 +210,9 @@ func _run() -> void:
 	if _session.profile.is_empty():
 		return _fail("--profil=… attendu (le test efface son profil : jamais le vrai)")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(_session._profile_path(_session.PROFILE_FILE)))
-	_session.set_nickname(HOST_NICK if _role == "host" else CLIENT_NICK)
-	if _session.set_appearance(HOST_LOOK if _role == "host" else CLIENT_LOOK) != OK:
+	var hosting := _role.ends_with("host")
+	_session.set_nickname(HOST_NICK if hosting else CLIENT_NICK)
+	if _session.set_appearance(HOST_LOOK if hosting else CLIENT_LOOK) != OK:
 		return _fail("apparence non enregistrée dans le profil")
 	if _role == "client" and (_session.add_souvenirs({WS.SOUVENIR_SHELL_NECKLACE: 1}) != OK
 			or not _session.get_souvenirs().has(WS.SOUVENIR_SHELL_NECKLACE)):
@@ -208,8 +221,12 @@ func _run() -> void:
 		await _run_host()
 	elif _role == "client":
 		await _run_client()
+	elif _role == "voyage_host":
+		await _run_voyage_host()
+	elif _role == "voyage_client":
+		await _run_voyage_client()
 	else:
-		_fail("--role=host ou --role=client attendu")
+		_fail("--role=host, client, voyage_host ou voyage_client attendu")
 
 
 func _start_game() -> Player:
@@ -948,6 +965,108 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Scénario Voyage, hôte : ouvre le monde, attend le client et son
+## évanouissement, puis son départ.
+func _run_voyage_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
+	if _session.start_host(WORLD_VOYAGE, SEED, PORT, WS.RULES_VOYAGE) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	if not _game.server.rules().body_enabled() or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX:
+		return _fail("monde Voyage sans corps chez l'hôte")
+	var fainted: Array[int] = []
+	_game.server.fainted.connect(func(peer: int) -> void: fainted.append(peer))
+	var t0 := Time.get_ticks_msec()
+	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.server.players.size() < 2:
+		return _fail("le client Voyage n'est pas venu")
+	var client_id := 0
+	for id: int in _game.server.players:
+		if id != WS.SERVER_PEER_ID:
+			client_id = id
+	var inv_before: Dictionary = _game.server.get_player(client_id).inventory.to_save()
+	t0 = Time.get_ticks_msec()
+	while fainted.is_empty() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var cp: ServerPlayer = _game.server.get_player(client_id)
+	if fainted != [client_id] or cp == null or cp.body.health != WS.BODY_FAINT_HEALTH or cp.inventory.to_save() != inv_before:
+		return _fail("évanouissement du client mal vu par l'hôte (%s, forces %s)" % [fainted, cp.body.health if cp != null else -1])
+	if _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX or _game.faints_received != 0:
+		return _fail("l'hôte ne devrait rien avoir senti")
+	_log("évanouissement du client vu par le serveur : forces %d, sac intact" % cp.body.health)
+	t0 = Time.get_ticks_msec()
+	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	_log("Voyage : RÉUSSI")
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
+	quit(0)
+
+
+## Scénario Voyage, client : sa propre physique arrêtée, il envoie ses
+## positions lui-même (en l'air, puis au sol une seconde après).
+func _run_voyage_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (Voyage)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (Voyage)")
+	if not _game.world_rules.body_enabled() or _game.body.get("health") != WS.BODY_HEALTH_MAX 			or not _game.hud.body_gauges.active:
+		return _fail("corps mal reçu : %s" % [_game.body])
+	if not _card_seen(_game_const("VOYAGE_NOTICE_TITLE")):
+		return _fail("carte d'annonce du Voyage absente")
+	_log("Voyage : corps plein, jauges, carte d'annonce")
+	await _frames_wait(30)
+	player.set_physics_process(false)
+	var ground := player.global_position
+	var inv_before: Dictionary = _game.inventory.to_network()
+	await _send_drop(ground, VOYAGE_HURT_DROP)
+	var t0 := Time.get_ticks_msec()
+	while _game.bodies_received == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.body.get("health") != WS.BODY_HEALTH_MAX - 2 or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX - 2:
+		return _fail("chute de %d blocs : forces %s au lieu de %d" % [VOYAGE_HURT_DROP, _game.body.get("health"), WS.BODY_HEALTH_MAX - 2])
+	_log("chute de %d blocs : 2 crans (receive_body)" % VOYAGE_HURT_DROP)
+	await _send_drop(ground, VOYAGE_FAINT_DROP)
+	t0 = Time.get_ticks_msec()
+	while _game.faints_received == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	await _frames_wait(5)
+	if _game.faints_received != 1 or _game.body.get("health") != WS.BODY_FAINT_HEALTH 			or _game.hud.faint_card().size() != 2 or _game.inventory.to_network() != inv_before 			or not _game.journal.has(Journal.ETAPES, Journal.FIRST_FAINT):
+		return _fail("évanouissement mal reçu (%d, %s, %s)" % [_game.faints_received, _game.body, _game.hud.faint_card()])
+	_log("chute de %d blocs : évanoui, réveillé à %s, sac intact, carnet noté" % [VOYAGE_FAINT_DROP, player.global_position])
+	player.set_physics_process(true)
+	_log("Voyage : RÉUSSI")
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+## Envoie au serveur, après VOYAGE_DROP_MS (budget de déplacement du
+## serveur refait), une position `height` blocs au-dessus de `ground`, puis
+## `ground` VOYAGE_DROP_MS plus tard (deux fois : rapports non fiables).
+func _send_drop(ground: Vector3, height: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
+		await process_frame
+	_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground + Vector3(0, height, 0), 0.0, 0.0, 0, Vector3.ZERO)
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
+		await process_frame
+	for i in 2:
+		_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground, 0.0, 0.0, 0, Vector3.ZERO)
+		await process_frame
+
+
+func _frames_wait(n: int) -> void:
+	for i in n:
+		await physics_frame
 
 
 ## Contrées terrestres (qui donnent un souvenir) notées dans `journal`.

@@ -2,6 +2,9 @@ extends Control
 ## Menu principal : Solo, Héberger, Rejoindre ; règles d'un nouveau monde
 ## (Balade ou Voyage, choisies à la création, puis fixes) ; « Mon Passeur… »
 ## (jalon 8) : l'apparence de son Passeur, gardée dans le profil local.
+## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
+## unique (garder les forces, ou Voyage sans forces ni appétit), réglé au
+## premier lancement (WorldSave.settle_body_choice).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Opacité des cartes de règles quand le monde existe (choix désactivé).
@@ -21,6 +24,9 @@ const CARD_RADIUS := 6
 @onready var status_label: Label = %Status
 @onready var balade_choice: CheckBox = %BaladeChoice
 @onready var voyage_choice: CheckBox = %VoyageChoice
+@onready var body_choice: Control = %BodyChoice
+@onready var keep_body_choice: CheckBox = %KeepBody
+@onready var no_body_choice: CheckBox = %NoBody
 
 ## « Mon Passeur » (AppearancePanel), par-dessus le menu.
 var appearance_panel: AppearancePanel
@@ -40,6 +46,9 @@ func _ready() -> void:
 	var group := ButtonGroup.new()
 	balade_choice.button_group = group
 	voyage_choice.button_group = group
+	var body_group := ButtonGroup.new()
+	keep_body_choice.button_group = body_group
+	no_body_choice.button_group = body_group
 	_show_rules(WS.RULES_DEFAULT)
 	balade_choice.toggled.connect(func(on: bool) -> void:
 		if on and not balade_choice.disabled:
@@ -97,6 +106,12 @@ func selected_rules() -> String:
 	return _chosen_rules
 
 
+## Vrai si l'hôte a choisi « Voyage sans forces ni appétit » pour un monde
+## Voyage d'avant les forces du Passeur (choix montré seulement alors).
+func without_body() -> bool:
+	return body_choice.visible and no_body_choice.button_pressed
+
+
 ## Choix des règles : actif pour un nouveau monde (`existing` faux) ; pour
 ## un monde existant, désactivé et montrant ses règles (`stored`, lues sans
 ## charger le monde), ou aucune carte cochée si elles sont inconnues
@@ -135,6 +150,7 @@ func _style_cards() -> void:
 
 
 func _refresh_status() -> void:
+	body_choice.visible = WorldSave.exists(_world_name()) and WorldSave.body_choice_due(_world_name())
 	if WorldSave.exists(_world_name()):
 		var stored := WorldSave.stored_rules(_world_name())
 		_set_rules_choice(true, stored)
@@ -171,14 +187,15 @@ func _apply_nickname() -> bool:
 func _on_solo() -> void:
 	if not _apply_nickname():
 		return
-	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text), selected_rules())
+	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text), selected_rules(), without_body())
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _on_host() -> void:
 	if not _apply_nickname():
 		return
-	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules())
+	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules(),
+		without_body())
 	if err != OK:
 		status_label.text = "Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err]
 		return

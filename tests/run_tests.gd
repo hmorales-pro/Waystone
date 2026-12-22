@@ -40,6 +40,21 @@ const CRAFT_BENCH_MAX_MS := 5.0
 const SWATCH_CLOSE_GAP := 0.09
 ## Priorité de traitement du nœud qui suit les _process de l'image (_after_process_probe).
 const AFTER_PROCESS_PRIORITY := 1000000
+## Corps du Passeur (jalon 10) : monde Voyage des tests en partie ; traces de
+## chute à 10 Hz (décalages de l'échantillonnage, pas de la physique, dalle
+## dans le ciel, demi-largeur des pieds de la physique, hauteur des pentes) ;
+## distance minimale de la colonne de chute à l'arrivée (repère de la carte
+## gardé).
+const TEST_WORLD_VOYAGE := "__test_monde_voyage"
+const BODY_TRACE_PHASES: Array[float] = [0.0, 0.013, 0.025, 0.04, 0.05, 0.066, 0.075, 0.09]
+const BODY_TRACE_DT := 1.0 / 60.0
+const BODY_TRACE_BASE_Y := 196
+const BODY_TRACE_FOOT := 0.25
+const BODY_TRACE_SLOPE := 30
+const BODY_DROP_MIN_DISTANCE := 12
+## Totem de la base des tests du corps : à l'est de l'arrivée (hors de la
+## zone de la Pierre-Mère).
+const BODY_BASE_OFFSET := 33
 
 var _failures := 0
 var _checks := 0
@@ -118,6 +133,10 @@ func _run() -> void:
 	_test("règles du monde : world.json (absentes = Balade, Voyage relu, fixes)", _test_world_rules_save)
 	_test("règles du monde : vitesse horizontale bridée sans vol libre (serveur)", _test_voyage_speed_guard)
 	_test("règles du monde : F refusé sans vol libre (joueur)", _test_flight_refused)
+	_test("corps du Passeur : chutes, amortis, remontée, attente, régénération, sauvegarde", _test_body_pure)
+	_test("corps du Passeur : Voyage seulement, jamais avec le vol libre", _test_body_rules)
+	_test("corps du Passeur : serveur (Balade sans rien, joueurs d'avant, appui, choix unique de l'hôte)", _test_body_server)
+	_test("corps du Passeur : traces à 10 Hz (falaises, amortis, pentes de 30 blocs)", _test_body_traces)
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("pseudos", _test_nicknames)
@@ -180,6 +199,7 @@ func _run() -> void:
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
@@ -215,6 +235,7 @@ func _run() -> void:
 	await _test_async("souvenirs en partie : gagnés à la contrée, vétéran, profil, Mon Passeur, serveur", _test_solo_souvenirs)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
 	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
+	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
 	_stop_game()
 
 	print("")
@@ -2902,12 +2923,12 @@ var _ws_world: World
 
 ## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
 ## pierres se fait dans start().
-func _start_server_only(preset := WS.RULES_DEFAULT) -> GameServer:
+func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false) -> GameServer:
 	_ws_world = World.new()
 	_ws_server = GameServer.new()
 	_ws_server.world = _ws_world
 	root.add_child(_ws_server)
-	if _ws_server.start(TEST_WORLD, TEST_SEED, preset) != OK:
+	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body) != OK:
 		check(false, "démarrage du serveur de test")
 	return _ws_server
 
@@ -5886,7 +5907,7 @@ func _test_world_rules() -> void:
 	var voyage := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {}})
 	check(balade.free_flight() and balade.display_name() == "Balade" and balade.summary() == "vol libre permis",
 		"Balade : vol libre permis")
-	check(not voyage.free_flight() and voyage.display_name() == "Voyage" and voyage.summary() == "sans vol libre",
+	check(not voyage.free_flight() and voyage.display_name() == "Voyage" and voyage.summary() == "sans vol libre · forces",
 		"Voyage : sans vol libre")
 	check(voyage.value(WS.RULE_FREE_FLIGHT) == false and voyage.value("monmod:inconnu") == null, "valeurs du préréglage")
 	check(WorldRules.with_preset(WS.RULES_VOYAGE).to_dict() == {"preset": WS.RULES_VOYAGE, "overrides": {}},
@@ -5912,7 +5933,7 @@ func _test_world_rules() -> void:
 	# Réseau : préréglage et valeurs résolues.
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
-		WS.RULE_OFFERING_RANGE: [5, 8]}}, "to_network (%s)" % [net])
+		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -7334,7 +7355,7 @@ func _test_carnet_content() -> void:
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
-			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -8137,15 +8158,557 @@ func _test_solo_souvenirs() -> void:
 	_game.receive_player_left(88)
 
 
+# --- Le corps du Passeur en Voyage (jalon 10, étape 2) ------------------------------
+
+## Corps du Passeur : règles pures (table des chutes, amortis, remontée,
+## attente après un repositionnement, régénération, sauvegarde).
+func _test_body_pure() -> void:
+	# Table des chutes (question 4) : rien jusqu'à 8 blocs, un cran par 3
+	# blocs au-delà de 6, évanoui à 36 depuis le plein.
+	var table := {0.0: 0, 6.0: 0, 8.0: 0, 8.9: 0, 9.0: 1, 10.0: 1, 12.0: 2, 20.0: 4, 30.0: 8, 36.0: 10, 40.0: 11}
+	for fall: float in table:
+		check(Body.damage_for(fall, 0.0) == table[fall], "chute de %.1f blocs : %d cran(s) (%d)" % [fall, table[fall], Body.damage_for(fall, 0.0)])
+	check(Body.damage_for(11.96, 0.0) == 2, "tolérance de mesure : 11,96 blocs comptent comme 12")
+	check(Body.damage_for(12.0, 0.5) == 1 and Body.damage_for(36.0, 0.5) == 5 and Body.damage_for(80.0, 1.0) == 0,
+		"amorti : feuillage et neige à moitié, l'eau à rien")
+	check(Body.damage_for(NAN, 0.0) == 0 and Body.damage_for(-5.0, 0.0) == 0, "chute illisible ou négative : rien")
+	check(Blocks.cushion_of(Blocks.LEAVES) == 0.5 and Blocks.cushion_of(Blocks.SNOW) == 0.5
+		and Blocks.cushion_of(Blocks.STONE) == 0.0 and Blocks.cushion_of(-1) == 0.0 and Blocks.cushion_of(99999) == 0.0,
+		"amorti des blocs : feuillage et neige 0,5, le reste 0")
+	# Échantillons : premier = départ ; appui = chute mesurée jusqu'à la face.
+	var b := Body.new()
+	check(b.health == WS.BODY_HEALTH_MAX and b.appetite == WS.BODY_APPETITE_MAX, "nouveau corps : plein")
+	check(b.on_sample(Vector3(0, 112, 0), 0.0, null) == 0 and b.tracked_fall() == 0.0, "premier échantillon : départ")
+	b.on_sample(Vector3(0, 106, 0), 0.1, null)
+	check(is_equal_approx(b.tracked_fall(), 6.0), "chute suivie (F3) : %.1f" % b.tracked_fall())
+	check(b.on_sample(Vector3(0, 100, 0), 0.2, Body.Support.new(100.0, 0.0)) == 2 and b.health == 8,
+		"12 blocs sur la pierre : 2 crans (forces %d)" % b.health)
+	check(b.on_sample(Vector3(0, 100, 0), 0.3, Body.Support.new(100.0, 0.0)) == 0, "debout : rien de plus")
+	# Dans l'eau : aucun dégât.
+	b.on_sample(Vector3(0, 140, 0), 0.4, null) # remontée de 40 : repositionnement, rien
+	check(b.health == 8, "remontée de plus de %d blocs : aucun dégât" % int(WS.BODY_RESET_RISE))
+	check(b.on_sample(Vector3(0, 100, 0), 0.5, Body.Support.new(100.0, 1.0)) == 0 and b.health == 8, "40 blocs dans l'eau : rien")
+	# Remontée sans appui (rebond, échelle d'eau) : mesurée au plus bas vu,
+	# amorti lu dessous.
+	b.on_sample(Vector3(0, 100, 0), 0.6, Body.Support.new(100.0, 0.0))
+	b.on_sample(Vector3(0, 120, 0), 0.7, null) # repositionnement
+	b.on_sample(Vector3(0, 110, 0), 0.8, null)
+	b.on_sample(Vector3(0, 106, 0), 0.9, null)
+	var under := func(_p: Vector3) -> float: return 0.5
+	check(b.on_sample(Vector3(0, 107, 0), 1.0, null, under) == 1 and b.health == 7,
+		"remontée sans appui : 14 blocs mesurés au plus bas, amorti 0,5 : 1 cran (forces %d)" % b.health)
+	# Jamais sous 0 : évanoui, puis réveil à WS.BODY_FAINT_HEALTH.
+	b.on_sample(Vector3(0, 190, 0), 1.1, null)
+	var y := 190.0
+	var t := 1.1
+	while y > 100.0: # chute de 90 blocs à 60 blocs/s (plafond du client)
+		y = maxf(y - 6.0, 100.0)
+		t += 0.1
+		b.on_sample(Vector3(0, y, 0), t, Body.Support.new(100.0, 0.0) if y <= 100.0 else null)
+	check(b.health == 0 and b.is_fainted(), "chute de 90 blocs : forces à 0, jamais en dessous")
+	b.wake()
+	check(b.health == WS.BODY_FAINT_HEALTH and not b.is_fainted() and b.tracked_fall() == 0.0, "réveil : forces à %d" % WS.BODY_FAINT_HEALTH)
+	# Attente après un repositionnement par le serveur.
+	b.on_sample(Vector3(0, 150, 0), 2.0, null)
+	b.start_wait(Vector3(5, 70, 5), 2.0)
+	check(b.is_waiting() and b.tracked_fall() == 0.0, "repositionné : chute oubliée, attente")
+	var stale := 0
+	for i in 3: # trois rapports périmés, 30 blocs plus bas
+		stale += 1 if b.accepts(Vector3(5, 40, 5), 2.05 + i * 0.01) else 0
+	check(stale == 0 and not b.accepts(Vector3(0, 140, 0), 2.1), "rapports encore en route depuis l'ancienne place : ignorés")
+	check(b.accepts(Vector3(5, 69.5, 5.5), 2.2) and not b.is_waiting(), "premier rapport près du point fixé : relevé")
+	# Placé en l'air par le serveur : la chute part du point fixé, même si le
+	# premier rapport arrive un peu plus bas.
+	var air := Body.new()
+	air.start_wait(Vector3(0, 120, 0), 0.0)
+	check(air.accepts(Vector3(0, 119.9, 0), 0.08), "placé en l'air : premier rapport près du point")
+	air.on_sample(Vector3(0, 119.9, 0), 0.08, null)
+	check(is_equal_approx(air.tracked_fall(), 0.1) and air.on_sample(Vector3(0, 108, 0), 1.0, Body.Support.new(108.0, 0.0)) == 2,
+		"placé 12 blocs au-dessus du sol : 2 crans (forces %d)" % air.health)
+	b.start_wait(Vector3(5, 70, 5), 3.0)
+	check(not b.accepts(Vector3(0, 140, 0), 3.0 + WS.BODY_TELEPORT_GRACE - 0.1)
+		and b.accepts(Vector3(0, 140, 0), 3.0 + WS.BODY_TELEPORT_GRACE), "attente bornée à %.0f s" % WS.BODY_TELEPORT_GRACE)
+	# Régénération : +1 cran toutes les WS.BODY_REGEN_SECONDS, jamais au-delà.
+	var r := Body.new()
+	r.health = 8
+	check(not r.regen(WS.BODY_REGEN_SECONDS - 0.5) and r.regen(0.5) and r.health == 9, "un cran regagné en %.0f s" % WS.BODY_REGEN_SECONDS)
+	check(r.regen(WS.BODY_REGEN_SECONDS) and r.health == 10 and not r.regen(WS.BODY_REGEN_SECONDS * 3.0) and r.health == 10,
+		"jamais au-dessus de %d" % WS.BODY_HEALTH_MAX)
+	r.health = 5
+	r.appetite = 0.0
+	check(not r.regen(WS.BODY_REGEN_SECONDS * 2.0) and r.health == 5, "appétit vide : rien ne revient")
+	# Sauvegarde : jamais 0, valeurs mal formées, champs inconnus gardés.
+	for v: Variant in [0, -3, 4.5, "x", null, [], {"health": 0}, {"health": NAN}]:
+		var h := Body.from_save(v if not v is Dictionary else v).health
+		check(h == WS.BODY_FAINT_HEALTH, "forces relues de %s : %d (%d)" % [v, WS.BODY_FAINT_HEALTH, h])
+	check(Body.from_save({"health": 15}).health == WS.BODY_HEALTH_MAX and Body.from_save({"health": 3.0}).health == 3,
+		"forces relues : plafonnées, entiers en flottant acceptés")
+	check(Body.from_save({"health": 4, "appetite": -2}).appetite == 0.0 and Body.from_save({"appetite": 50}).appetite == WS.BODY_APPETITE_MAX
+		and Body.from_save({"appetite": "x"}).appetite == WS.BODY_APPETITE_MAX, "appétit relu borné, plein s'il est illisible")
+	var saved := {"health": 4, "appetite": 7.5, "monmod:soif": [1, 2]}
+	check(Body.from_save(saved).to_save() == saved, "relu puis réécrit à l'identique, champ inconnu compris")
+	var zero := Body.new()
+	zero.health = 0
+	check(zero.to_save()["health"] == WS.BODY_FAINT_HEALTH, "jamais sauvegardé à 0")
+	check(Body.new().to_network(Body.CAUSE_FALL) == {"health": 10, "appetite": WS.BODY_APPETITE_MAX, "cause": "fall"}, "réseau : forces, appétit, raison")
+	check(ServerPlayer.KNOWN_KEYS.has("body") and WorldSave.KNOWN_KEYS.has("body_offered"), "clés connues des sauvegardes")
+	check(Journal.PRIVATE_KEYS.has(Journal.FIRST_FAINT) and WS.RULE_BODY.begins_with("waystone:")
+		and WS.RULE_APPETITE.begins_with("waystone:"), "clés texte ; l'évanouissement n'est pas une découverte")
+
+
+## Règles du corps : Voyage seulement, jamais avec le vol libre.
+func _test_body_rules() -> void:
+	var balade := WorldRules.with_preset(WS.RULES_BALADE)
+	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
+	var flying := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_FREE_FLIGHT: true}})
+	var off := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_BODY: false}})
+	var odd := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_BODY: "oui"}})
+	var forced := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_BODY: true}})
+	check(not balade.body_enabled() and not balade.appetite_enabled(), "Balade : ni forces ni appétit")
+	check(voyage.body_enabled() and voyage.appetite_enabled(), "Voyage : forces et appétit")
+	check(not flying.body_enabled() and not flying.appetite_enabled(), "vol libre permis : jamais de forces")
+	check(not forced.body_enabled(), "Balade avec forces demandées : vol libre, donc rien")
+	check(not off.body_enabled() and not off.appetite_enabled() and off.summary() == "sans vol libre",
+		"Voyage sans forces : « sans vol libre »")
+	check(odd.body_enabled(), "réglage illisible : valeur du préréglage")
+	check(voyage.summary() == "sans vol libre · forces" and balade.summary() == "vol libre permis", "résumés")
+	var net: Dictionary = flying.to_network()["values"]
+	check(net[WS.RULE_BODY] == false and net[WS.RULE_APPETITE] == false, "réseau : valeurs résolues (vol libre : pas de forces)")
+	check(WorldRules.from_network(voyage.to_network()).body_enabled()
+		and not WorldRules.from_network(off.to_network()).body_enabled(), "client : forces d'après les valeurs reçues")
+
+
+## Corps côté serveur, sans partie : Balade sans rien ; joueurs d'avant le
+## jalon 10 en Voyage (corps plein, annonce une fois) ; corps relu ; choix
+## unique de l'hôte pour un monde Voyage d'avant (question 11).
+func _test_body_server() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var p := server.new_player(5, "", "Zoe", {})
+	check(p.body == null and server.body_info(p) == null and not p.to_dict().has("body"), "Balade : aucun corps, rien d'envoyé ni d'écrit")
+	p.position = Vector3(600.5, 200, 600.5)
+	server.sample_body(p, 1.0)
+	p.position = Vector3(600.5, 100, 600.5)
+	server.sample_body(p, 2.0)
+	check(p.body == null, "Balade : une chute de 100 blocs ne fait rien")
+	_stop_server_only()
+	_cleanup_test_world()
+	# Voyage : un joueur d'avant (fichier sans corps) arrive avec un corps plein.
+	server = _start_server_only(WS.RULES_VOYAGE)
+	var old := ServerPlayer.new(6, "Ancien", "")
+	server.save.store_player(old.key, old.to_dict())
+	var hurt := ServerPlayer.new(7, "Blesse", "")
+	hurt.body = Body.from_save({"health": 4, "appetite": 6.0})
+	server.save.store_player(hurt.key, hurt.to_dict())
+	var a := server.new_player(6, "", "Ancien", {})
+	check(a.body != null and a.body.health == WS.BODY_HEALTH_MAX and a.body_new, "Voyage : joueur d'avant, corps plein, nouveau")
+	var info: Variant = server.body_info(a)
+	check(info is Dictionary and info["health"] == 10 and info["new"] == true, "world_info : corps et annonce (%s)" % [info])
+	a.body_new = false
+	check(server.body_info(a)["new"] == false, "annonce une seule fois")
+	var h := server.new_player(7, "", "Blesse", {})
+	check(h.body != null and h.body.health == 4 and h.body.appetite == 6.0 and not h.body_new, "corps relu (forces 4)")
+	check(h.to_dict()["body"] == {"health": 4, "appetite": 6.0}, "corps écrit avec le joueur")
+	# Appui : radeau, eau, bloc plein (cinq points), en l'air.
+	var base := Vector3i(640, 205, 640)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			check(not server.waystone_keeper.state.guard_contains(base + Vector3i(dx, 0, dz)), "hors des zones protégées")
+			server.world.edits.set_block(base + Vector3i(dx, -1, dz), Blocks.STONE, Blocks.AIR)
+	server.world.edits.set_block(base + Vector3i(3, -1, 0), Blocks.WATER, Blocks.AIR)
+	var tp := ServerPlayer.new(77, "Trace", "")
+	tp.position = Vector3(base) + Vector3(0.5, 0.0, 0.5)
+	var s := server._support_at(tp, -20.0)
+	check(s != null and s.floor_y == float(base.y) and s.cushion == 0.0, "sur la pierre : appui à sa face")
+	tp.position.y = base.y + 0.15
+	check(server._support_at(tp, -20.0) != null, "à %.2f de la face : appui" % WS.BODY_GROUND_EPSILON)
+	tp.position.y = base.y + 1.0
+	check(server._support_at(tp, -20.0) == null and server._support_at(tp, -5.0) != null,
+		"à 1 bloc : en l'air à pleine vitesse, appui en ralentissant")
+	tp.position = Vector3(base) + Vector3(1.45, 0.0, 0.5)
+	check(server._support_at(tp, 0.0) != null, "au bord : un des cinq points porte")
+	tp.position = Vector3(base) + Vector3(3.5, -1.0, 0.5)
+	var w := server._support_at(tp, -30.0)
+	check(w != null and w.cushion == 1.0, "dans l'eau : aucun dégât")
+	tp.position = Vector3(base) + Vector3(6.5, 3.0, 0.5)
+	check(server._support_at(tp, -30.0) == null, "en l'air : pas d'appui")
+	tp.raft_id = 3
+	var deck := server._support_at(tp, -30.0)
+	check(deck != null and deck.floor_y == tp.position.y and deck.cushion == 0.0, "sur un radeau : le pont")
+	# Saut de 12 blocs sur le pont : mesuré sur le premier rapport qui porte le radeau.
+	tp.raft_id = 0
+	tp.body = Body.new()
+	var deck_y := 230.0
+	var lost := 0
+	for i in 6:
+		tp.position = Vector3(base.x + 6.5, deck_y + 12.0 - i * i * 0.4, base.z + 0.5)
+		lost += tp.body.on_sample(tp.position, i * 0.1, server._support_at(tp, tp.body.vertical_speed(tp.position.y, i * 0.1)))
+	tp.raft_id = 3
+	tp.position.y = deck_y
+	lost += tp.body.on_sample(tp.position, 0.6, server._support_at(tp, tp.body.vertical_speed(deck_y, 0.6)))
+	check(lost == 2, "12 blocs sur le pont d'un radeau : 2 crans (%d)" % lost)
+	_stop_server_only()
+	# Question 11 : un monde Voyage d'avant le jalon 10.
+	var json_path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	check(d.get("body_offered") == true and not WorldSave.body_choice_due(TEST_WORLD), "monde du jalon 10 : rien à choisir")
+	d.erase("body_offered")
+	d["monmod:x"] = 1
+	_ws_store_file(JSON.stringify(d), "world.json")
+	check(WorldSave.body_choice_due(TEST_WORLD), "monde Voyage d'avant : choix à faire")
+	server = _start_server_only(WS.RULES_BALADE, true)
+	check(not server.rules().body_enabled() and server.rules().summary() == "sans vol libre"
+		and server.rules().overrides.get(WS.RULE_BODY) == false and server.save.body_offered,
+		"« Voyage sans forces ni appétit » : écrit dans les réglages du monde")
+	_stop_server_only()
+	d = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	check(d.get("body_offered") == true and d["rules"]["overrides"] == {WS.RULE_BODY: false} and d.get("monmod:x") == 1
+		and not WorldSave.body_choice_due(TEST_WORLD), "choix écrit une fois, champs inconnus gardés")
+	server = _start_server_only(WS.RULES_BALADE, false)
+	check(not server.rules().body_enabled(), "choix définitif")
+	_stop_server_only()
+	# Garder les forces (choix par défaut).
+	d.erase("body_offered")
+	d["rules"]["overrides"] = {}
+	_ws_store_file(JSON.stringify(d), "world.json")
+	server = _start_server_only()
+	check(server.rules().body_enabled() and server.rules().overrides.is_empty() and server.save.body_offered,
+		"« Garder les forces » : rien d'écrit dans les réglages")
+	_stop_server_only()
+	# Monde Balade d'avant : rien à choisir.
+	d.erase("body_offered")
+	d["rules"] = {"preset": WS.RULES_BALADE, "overrides": {}}
+	_ws_store_file(JSON.stringify(d), "world.json")
+	check(not WorldSave.body_choice_due(TEST_WORLD), "monde Balade : rien à choisir")
+	_cleanup_test_world()
+
+
+## Une trace de 10 Hz : le Passeur avance de `speed` blocs/s en +x au-dessus
+## du profil `heights` (hauteur de chaque colonne au-dessus de
+## BODY_TRACE_BASE_Y, à partir de x0), en sautant dès qu'il touche le sol si
+## `jump` ; échantillonné toutes les 0,1 s décalées de `phase`, relevé par le
+## vrai appui du serveur. Renvoie les crans perdus à chaque relevé non nul.
+func _body_trace(server: GameServer, x0: int, z: int, heights: Array[int], speed: float, jump: bool, phase: float,
+		start_health := WS.BODY_HEALTH_MAX) -> Array[int]:
+	var ground := func(x: float) -> float:
+		var g := -INF
+		for c in range(floori(x - BODY_TRACE_FOOT), floori(x + BODY_TRACE_FOOT) + 1):
+			var i := clampi(c - x0, 0, heights.size() - 1)
+			g = maxf(g, float(BODY_TRACE_BASE_Y + heights[i]))
+		return g
+	var tp := ServerPlayer.new(78, "Trace", "")
+	tp.body = Body.new()
+	tp.body.health = start_health
+	var x := x0 + 0.5
+	var y: float = ground.call(x)
+	var vy := 0.0
+	var on_floor := true
+	var t := 0.0
+	var next := phase
+	var lands: Array[int] = []
+	var end := x0 + heights.size() - 1.5
+	while x < end:
+		if on_floor and jump:
+			vy = WS.PLAYER_JUMP_VELOCITY
+			on_floor = false
+		x += speed * BODY_TRACE_DT
+		var g: float = ground.call(x)
+		if not on_floor or g < y:
+			vy -= WS.PLAYER_GRAVITY * BODY_TRACE_DT
+			y += vy * BODY_TRACE_DT
+			g = ground.call(x)
+			if y <= g:
+				y = g
+				vy = 0.0
+				on_floor = true
+			else:
+				on_floor = false
+		t += BODY_TRACE_DT
+		if t >= next - 0.000001:
+			next += 1.0 / WS.POSITION_REPORT_RATE
+			tp.position = Vector3(x, y, z + 0.5)
+			var support := server._support_at(tp, tp.body.vertical_speed(y, t))
+			var lost := tp.body.on_sample(tp.position, t, support, server._cushion_below)
+			if lost > 0:
+				lands.append(lost)
+	return lands
+
+
+## Bâtit le profil d'une trace (dalle sous tout, colonnes de pierre ou de
+## `top` en surface ; eau : `pool` blocs d'eau au pied), sur trois blocs de large.
+func _body_build(server: GameServer, x0: int, z: int, heights: Array[int], top := Blocks.STONE, pool := 0) -> void:
+	for i in heights.size():
+		for dz in range(-1, 2):
+			var col := Vector3i(x0 + i, 0, z + dz)
+			server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y - 1, col.z), Blocks.STONE, Blocks.AIR)
+			for k in heights[i]:
+				var id := top if k == heights[i] - 1 else Blocks.STONE
+				server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z), id, Blocks.AIR)
+			if heights[i] == 0:
+				for k in pool:
+					server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z), Blocks.WATER, Blocks.AIR)
+
+
+static func _body_cliff(h: int) -> Array[int]:
+	var out: Array[int] = [h, h, h]
+	for i in 22:
+		out.append(0)
+	return out
+
+
+static func _body_stairs(run: int) -> Array[int]:
+	var out: Array[int] = []
+	for step in range(BODY_TRACE_SLOPE, -1, -1):
+		for i in run:
+			out.append(step)
+	for i in 4:
+		out.append(0)
+	return out
+
+
+## Traces de §16 (étape 2), à 10 Hz et sous huit décalages d'échantillonnage,
+## sur des blocs posés dans le ciel du monde de test et relevées par l'appui du
+## serveur : falaises (8 blocs sans effet, 12 blocs 2 crans, 36 blocs
+## évanoui…), pentes de 30 blocs descendues en marchant ou en courant sans
+## aucun cran, en sautant sans jamais s'évanouir depuis la moitié des forces.
+func _test_body_traces() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	var x0 := 600
+	var z := 600
+	var cases := {8: 0, 10: 1, 12: 2, 20: 4, 30: 8}
+	for h: int in cases:
+		_body_build(server, x0, z, _body_cliff(h))
+		for ph in BODY_TRACE_PHASES:
+			var lands := _body_trace(server, x0, z, _body_cliff(h), WS.PLAYER_WALK_SPEED, false, ph)
+			var total := 0
+			for n in lands:
+				total += n
+			check(total == cases[h], "falaise de %d blocs (décalage %.3f s) : %d cran(s) (%s)" % [h, ph, cases[h], lands])
+		z += 8
+	for h: int in [36, 40]:
+		_body_build(server, x0, z, _body_cliff(h))
+		for ph in BODY_TRACE_PHASES:
+			var lands := _body_trace(server, x0, z, _body_cliff(h), WS.PLAYER_WALK_SPEED, false, ph)
+			check(lands == [10], "falaise de %d blocs (décalage %.3f s) : évanoui (%s)" % [h, ph, lands])
+		z += 8
+	# Amortis : feuillage au pied d'une falaise de 12 blocs, eau au pied de 36.
+	var leafy := _body_cliff(12)
+	_body_build(server, x0, z, leafy)
+	for i in range(3, leafy.size()):
+		for dz in range(-1, 2):
+			server.world.edits.set_block(Vector3i(x0 + i, BODY_TRACE_BASE_Y - 1, z + dz), Blocks.LEAVES, Blocks.AIR)
+	var leaf_lands := _body_trace(server, x0, z, leafy, WS.PLAYER_WALK_SPEED, false, 0.0)
+	check(leaf_lands == [1], "12 blocs sur le feuillage : 1 cran (%s)" % [leaf_lands])
+	z += 8
+	_body_build(server, x0, z, _body_cliff(36), Blocks.STONE, 2)
+	var wet := _body_trace(server, x0, z, _body_cliff(36), WS.PLAYER_WALK_SPEED, false, 0.05)
+	check(wet.is_empty(), "36 blocs dans l'eau : rien (%s)" % [wet])
+	z += 8
+	# Pentes de 30 blocs (1 pour 1, 1 pour 2).
+	for run in [1, 2]:
+		var slope := _body_stairs(run)
+		_body_build(server, x0, z, slope)
+		for speed in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED]:
+			for ph in BODY_TRACE_PHASES:
+				var lands := _body_trace(server, x0, z, slope, speed, false, ph)
+				check(lands.is_empty(), "pente 1 pour %d descendue à %.1f blocs/s (décalage %.3f s) : aucun cran (%s)" % [run, speed, ph, lands])
+				var hops := _body_trace(server, x0, z, slope, speed, true, ph, WS.BODY_HEALTH_MAX / 2)
+				var total := 0
+				for n in hops:
+					total += n
+				check(hops.all(func(n: int) -> bool: return n <= 2) and total < WS.BODY_HEALTH_MAX / 2,
+					"pente 1 pour %d en sautant à %.1f blocs/s (décalage %.3f s) : 2 crans par bond au plus, jamais évanoui depuis la moitié (%s)"
+					% [run, speed, ph, hops])
+		z += 8
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Colonne de chute près de `around` (à BODY_DROP_MIN_DISTANCE au moins, pour
+## que le repère de la carte reste) : sol de pierre, de terre ou d'herbe sous
+## les cinq points du pied, rien au-dessus sur `height` blocs. Le pied du
+## Passeur posé sur ce sol ; Vector3.INF sans colonne.
+func _body_drop_column(world: World, around: Vector3, height: int) -> Vector3:
+	var c := Vector2i(floori(around.x), floori(around.z))
+	for r in range(BODY_DROP_MIN_DISTANCE, BODY_DROP_MIN_DISTANCE + 20):
+		for i in range(-r, r + 1):
+			for col: Vector2i in [c + Vector2i(i, -r), c + Vector2i(i, r), c + Vector2i(-r, i), c + Vector2i(r, i)]:
+				var y := world.standing_y(col.x, col.y)
+				var under := world.get_block(Vector3i(col.x, y - 1, col.y))
+				if not [Blocks.STONE, Blocks.DIRT, Blocks.GRASS].has(under):
+					continue
+				var clear := true
+				for dx in range(-1, 2):
+					for dz in range(-1, 2):
+						var n := Vector3i(col.x + dx, y, col.y + dz)
+						if world.standing_y(n.x, n.z) > y:
+							clear = false
+						for k in height + 3:
+							if clear and world.get_block(n + Vector3i(0, k, 0)) != Blocks.AIR:
+								clear = false
+				if clear:
+					return Vector3(col.x + 0.5, y, col.y + 0.5)
+	return Vector3.INF
+
+
+## Le serveur place le Passeur `height` blocs au-dessus de `ground` (comme
+## un retour à la base), puis attend qu'un message du corps arrive.
+func _body_drop(player: Player, ground: Vector3, height: int, counter: String) -> bool:
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	var target := ground + Vector3(0, height, 0)
+	var before: int = _game.get(counter)
+	sp.position = target
+	sp.start_tracking(Time.get_ticks_msec())
+	_game.receive_teleport(target)
+	var t := 0
+	while t < 600 and _game.get(counter) == before:
+		await physics_frame
+		t += 1
+	return _game.get(counter) != before
+
+
+## Balade : une chute de 20 blocs ne fait rien (ni corps, ni jauge, ni message).
+func _test_solo_balade_no_body() -> void:
+	var player: Player = _game.local_player
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	var home := player.global_position
+	check(sp.body == null and _game.body.is_empty() and not _game.hud.body_gauges.active
+		and _game.server.world_info_for(sp, []).get("body") == null, "Balade : ni corps, ni jauge, rien dans world_info")
+	var ground := _body_drop_column(_game.world, home, 20)
+	check(ground.is_finite(), "une colonne dégagée près de l'arrivée")
+	if not ground.is_finite():
+		return
+	var got: bool = await _body_drop(player, ground, 20, "bodies_received")
+	check(not got and _game.bodies_received == 0 and sp.body == null and not sp.to_dict().has("body"),
+		"Balade : chute de 20 blocs, rien (aucun receive_body)")
+	sp.position = home
+	sp.start_tracking(Time.get_ticks_msec())
+	_game.receive_teleport(home)
+	await _frames(30)
+
+
+## Voyage en partie solo : jauges et annonce à l'arrivée ; 12 blocs : 2 crans,
+## jauge et message ; 40 blocs : évanoui (panneaux fermés, réveil au point
+## d'arrivée, rien de perdu, étape du carnet une fois, repère sur la carte) ;
+## régénération ; mode photo fermé ; à la reprise : forces gardées, pas
+## d'annonce.
+func _test_solo_body() -> void:
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+	var player: Player = await _start_game(TEST_WORLD_VOYAGE, WS.RULES_VOYAGE)
+	check(player != null, "partie Voyage lancée")
+	if player == null:
+		return
+	var hud: Hud = _game.hud
+	var server: GameServer = _game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	check(sp.body != null and not sp.body_new and _game.body == {"health": 10, "appetite": WS.BODY_APPETITE_MAX}
+		and hud.body_gauges.active and hud.body_gauges.health == 10, "Voyage : corps plein, jauges actives")
+	check(_count_notifications("Règles du monde : Voyage — sans vol libre · forces.") == 1, "notification des règles (%s)" % [hud.get_notification_texts()])
+	check(hud.get_rules_line() == "Règles du monde : Voyage — sans vol libre · forces", "menu pause : « %s »" % hud.get_rules_line())
+	var announced: bool = hud.text_card().size() > 0 and hud.text_card()[0] == _game.VOYAGE_NOTICE_TITLE
+	for card in hud.queued_text_cards():
+		announced = announced or card[0] == _game.VOYAGE_NOTICE_TITLE
+	check(announced, "carte d'annonce du Voyage à la première entrée")
+	await _frames(10)
+	var ground := _body_drop_column(_game.world, player.global_position, 40)
+	check(ground.is_finite(), "une colonne dégagée près de l'arrivée")
+	if not ground.is_finite():
+		return
+	# 12 blocs : 2 crans.
+	var got: bool = await _body_drop(player, ground, 12, "bodies_received")
+	check(got and sp.body.health == 8 and _game.body["health"] == 8 and hud.body_gauges.health == 8,
+		"12 blocs : 2 crans (serveur %d, client %s)" % [sp.body.health, _game.body])
+	check(_count_notifications(_game.HURT_NOTICE) == 1 and hud.body_gauges.hurts_shown == 1, "« %s », jauge et voile" % _game.HURT_NOTICE)
+	await _frames(20)
+	# Une action porte une position plus ancienne (30 blocs plus haut) : elle
+	# déplace le joueur côté serveur, mais seuls les rapports comptent.
+	server.request_break(Vector3i(0, 1, 0), player.global_position + Vector3(0, 30, 0))
+	await _frames(30)
+	check(sp.body.health == 8, "position jointe à une action : pas un échantillon (forces %d)" % sp.body.health)
+	# 40 blocs, sac ouvert : évanoui.
+	var inv_before := sp.inventory.to_save()
+	var bar_before := Hotbar.to_save(sp.hotbar, sp.hotbar_unknown)
+	hud.open_bag()
+	got = await _body_drop(player, ground, 40, "faints_received")
+	check(got and _game.faints_received == 1, "40 blocs : évanoui (receive_fainted)")
+	await _frames(2)
+	var card := hud.faint_card()
+	check(card.size() == 2 and card[0] == _game.FAINT_TITLE and card[1] == _game.FAINT_TEXT_ARRIVAL, "écran noir : %s" % [card])
+	check(not hud.bag_panel.visible, "le sac s'est fermé")
+	check(player.global_position.distance_to(server.spawn_point) < 1.0 and sp.position.distance_to(server.spawn_point) < 0.01,
+		"réveil au point d'arrivée (%s)" % player.global_position)
+	check(sp.body.health == WS.BODY_FAINT_HEALTH and _game.body["health"] == WS.BODY_FAINT_HEALTH, "forces à %d au réveil" % WS.BODY_FAINT_HEALTH)
+	check(sp.inventory.to_save() == inv_before and Hotbar.to_save(sp.hotbar, sp.hotbar_unknown) == bar_before, "rien ne manque dans le sac")
+	check(sp.journal.has(Journal.ETAPES, Journal.FIRST_FAINT) and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_FAINT),
+		"étape du carnet « Réveillé chez soi », sans découverte")
+	var mark: Variant = hud.map_view.faint_mark
+	check(mark is Vector3 and Vector2(mark.x - ground.x, mark.z - ground.z).length() < 1.0, "repère sur la carte (%s)" % [mark])
+	# Rapports encore en route depuis le lieu de la chute : ignorés.
+	server.sample_body(sp, Time.get_ticks_msec() / 1000.0)
+	check(sp.body.health == WS.BODY_FAINT_HEALTH, "rien de plus après le réveil")
+	# Régénération : un cran par WS.BODY_REGEN_SECONDS.
+	server.body_tick(WS.BODY_REGEN_SECONDS)
+	await _frames(2)
+	check(sp.body.health == 7 and _game.body["health"] == 7, "un cran regagné")
+	# Avec une base : réveil près de son totem, nommé ; carnet ouvert, fermé.
+	var tcol := Vector2i(floori(server.spawn_point.x) + BODY_BASE_OFFSET, floori(server.spawn_point.z))
+	var totem := Vector3i(tcol.x, _game.world.standing_y(tcol.x, tcol.y), tcol.y)
+	sp.position = Vector3(totem) + Vector3(1.5, 0.0, 0.5)
+	var refusal := server.handle_place(WS.SERVER_PEER_ID, totem, Blocks.TOTEM)
+	var base := server.bases.get_base(sp.home_base)
+	check(refusal == "" and base != null, "base fondée (%s)" % refusal)
+	sp.position = server.spawn_point
+	sp.start_tracking(Time.get_ticks_msec())
+	_game.receive_teleport(server.spawn_point)
+	await _frames(20)
+	if base != null:
+		sp.body.health = 1
+		hud.open_journal()
+		got = await _body_drop(player, ground, 12, "faints_received")
+		await _frames(2)
+		check(got and hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % base.name,
+			"réveil près du totem : %s" % [hud.faint_card()])
+		check(not hud.journal_panel.visible, "le carnet s'est fermé")
+		check(player.global_position.distance_to(server.home_position(base)) < 1.0, "réveil à la base")
+	# Mode photo : fermé avant l'écran noir ; texte avec le nom de la base.
+	player.camera_rig.enter_photo()
+	await _frames(2)
+	_game.receive_fainted(server.spawn_point, "Les Saules", ground)
+	await _frames(2)
+	check(player.camera_rig.mode != CameraRig.Mode.PHOTO, "mode photo fermé")
+	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Les Saules", "texte : %s" % [hud.faint_card()])
+	# Reprise : forces gardées, pas d'annonce.
+	_stop_game()
+	await process_frame
+	player = await _start_game(TEST_WORLD_VOYAGE, WS.RULES_VOYAGE)
+	check(player != null, "partie Voyage relancée")
+	if player == null:
+		return
+	sp = _game.server.get_player(WS.SERVER_PEER_ID)
+	var again := false
+	for c in _game.hud.queued_text_cards():
+		again = again or c[0] == _game.VOYAGE_NOTICE_TITLE
+	again = again or (_game.hud.text_card().size() > 0 and _game.hud.text_card()[0] == _game.VOYAGE_NOTICE_TITLE)
+	check(sp.body.health == WS.BODY_FAINT_HEALTH and _game.body["health"] == WS.BODY_FAINT_HEALTH and not again,
+		"forces gardées (%d), pas d'annonce la deuxième fois" % sp.body.health)
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+	await _start_game()
+
+
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
 
 var _game: Node
 var _session: Node
 
 
-func _start_game() -> Player:
+func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT) -> Player:
 	_session = root.get_node("Session") # autoload (pas connu à la compilation avec -s)
-	_session.start_solo(TEST_WORLD, TEST_SEED)
+	_session.start_solo(world_name, TEST_SEED, rules)
 	_game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(_game)
 	var t := 0
@@ -8212,9 +8775,27 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(balade.disabled and voyage.disabled and voyage.button_pressed and not balade.button_pressed,
 		"monde existant : choix désactivé, ses règles cochées")
-	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre)." % TEST_WORLD,
+	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre · forces)." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
+	# Jalon 10 (question 11) : un monde Voyage d'avant les forces du Passeur
+	# propose un choix unique ; un monde du jalon 10 ou Balade, rien.
+	var body_choice: Control = menu.get_node("%BodyChoice")
+	var keep_body: CheckBox = menu.get_node("%KeepBody")
+	var no_body: CheckBox = menu.get_node("%NoBody")
+	check(not body_choice.visible and not menu.without_body(), "monde du jalon 10 : aucun choix des forces")
+	var json_path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var wd: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	wd.erase("body_offered")
+	var wf := FileAccess.open(json_path, FileAccess.WRITE)
+	wf.store_string(JSON.stringify(wd))
+	wf.close()
+	name_edit.text_changed.emit(TEST_WORLD)
+	check(body_choice.visible and keep_body.button_pressed and not no_body.button_pressed and not menu.without_body(),
+		"monde Voyage d'avant : choix montré, « Garder les forces » par défaut")
+	no_body.button_pressed = true
+	check(menu.without_body() and not keep_body.button_pressed, "« Voyage sans forces ni appétit » au choix")
+	keep_body.button_pressed = true
 	# world.json illisible : règles inconnues, aucune carte cochée.
 	var world_json := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
 	var f := FileAccess.open(world_json, FileAccess.WRITE)
@@ -8228,6 +8809,7 @@ func _test_menu_rules() -> void:
 	name_edit.text = TEST_WORLD + "_neuf"
 	name_edit.text_changed.emit(name_edit.text)
 	check(not balade.disabled and balade.button_pressed and not voyage.button_pressed, "nouveau nom : choix rendu")
+	check(not body_choice.visible, "nouveau monde : aucun choix des forces")
 	menu.free()
 	_cleanup_test_world()
 
@@ -11781,7 +12363,7 @@ func _test_solo_rules_and_days() -> void:
 	var sp: ServerPlayer = server.get_player(me)
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
-		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6]}},
+		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())

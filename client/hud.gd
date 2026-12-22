@@ -147,6 +147,19 @@ var _text_leaving := false
 ## (l'embrasement après le fragment de la cinquième pierre, « Pendant ton
 ## absence… » à l'arrivée).
 var _text_queue: Array[PackedStringArray] = []
+## Corps du Passeur (jalon 10, Voyage) : jauges au-dessus de la barre, voile
+## sombre d'une blessure, écran de l'évanouissement.
+var body_gauges: BodyGauges
+var _gauge_box: Control
+var _hurt_veil: TextureRect
+var _faint_screen: ColorRect
+var _faint_title: Label
+var _faint_body: Label
+var _faint_tween: Tween
+## Écrans d'évanouissement montrés (tests).
+var faint_screens_shown := 0
+## Règles du monde reçues (ligne du menu pause, F3).
+var _rules: WorldRules
 ## Cartes de texte montrées (tests).
 var text_cards_shown := 0
 ## Annonce aux anciens (jalon 9) : regardée une fois par session, quand le
@@ -196,6 +209,7 @@ func _ready() -> void:
 	_build_piste_line()
 	_build_dawn_card()
 	_build_text_card()
+	_build_body_ui()
 	_rules_label = Label.new()
 	_rules_label.name = "RulesLine"
 	_rules_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -677,9 +691,14 @@ func day_line_text() -> String:
 	return _day_label.text if top_left.visible else ""
 
 
-## Règles du monde reçues : ligne du menu pause.
+## Règles du monde reçues : ligne du menu pause (« Voyage — sans vol libre ·
+## forces » avec le corps du Passeur ; le nom seul sinon).
 func set_rules(rules: WorldRules) -> void:
-	_rules_label.text = "Règles du monde : %s" % rules.display_name()
+	_rules = rules
+	if rules.body_enabled():
+		_rules_label.text = "Règles du monde : %s — %s" % [rules.display_name(), rules.summary()]
+	else:
+		_rules_label.text = "Règles du monde : %s" % rules.display_name()
 
 
 func get_rules_line() -> String:
@@ -935,6 +954,7 @@ func _process(delta: float) -> void:
 	_notifications.visible = not reading
 	crosshair.visible = not waiting and not reading
 	hotbar.visible = not waiting and not reading
+	_place_gauges(not waiting and not reading)
 	_hint.text = "" if reading else hint_text()
 	if _slot_label.visible:
 		_slot_label_time -= delta
@@ -963,6 +983,107 @@ func _update_day_line(waiting: bool) -> void:
 	_day_line_minute = minute
 	_day_label.text = DayCycle.day_line_text(sky.time)
 	_day_icon.time = sky.time
+
+
+# --- Corps du Passeur (jalon 10, Voyage) -------------------------------------------
+
+## Jauges, voile d'une blessure et écran de l'évanouissement (cachés).
+func _build_body_ui() -> void:
+	_hurt_veil = TextureRect.new()
+	_hurt_veil.name = "HurtVeil"
+	_hurt_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hurt_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_hurt_veil.stretch_mode = TextureRect.STRETCH_SCALE
+	_hurt_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gradient := Gradient.new()
+	gradient.set_color(0, Color(0, 0, 0, 0))
+	gradient.set_color(1, Color(0, 0, 0, 1))
+	gradient.add_point(0.55, Color(0, 0, 0, 0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = gradient
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 1.0)
+	_hurt_veil.texture = tex
+	_hurt_veil.visible = false
+	add_child(_hurt_veil)
+	_gauge_box = Control.new()
+	_gauge_box.name = "BodyGauges"
+	_gauge_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_gauge_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_gauge_box)
+	body_gauges = BodyGauges.new()
+	body_gauges.veil = _hurt_veil
+	_gauge_box.add_child(body_gauges)
+	_faint_screen = ColorRect.new()
+	_faint_screen.name = "FaintScreen"
+	_faint_screen.color = Color.BLACK
+	_faint_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_faint_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_faint_screen.visible = false
+	add_child(_faint_screen)
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 12)
+	_faint_screen.add_child(box)
+	_faint_title = _outlined_label(WS.FRAGMENT_CARD_TITLE_SIZE)
+	_faint_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_faint_title)
+	_faint_body = _outlined_label(WS.FRAGMENT_CARD_TEXT_SIZE)
+	_faint_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_faint_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_faint_body.custom_minimum_size.x = WS.FRAGMENT_CARD_WIDTH
+	box.add_child(_faint_body)
+
+
+## Les jauges suivent la barre (cachées avec elle : chargement, carnet
+## ouvert), au-dessus, à gauche.
+func _place_gauges(shown: bool) -> void:
+	_gauge_box.visible = shown
+	var rows := 2 if body_gauges.appetite_shown else 1
+	var gs := BodyGauges.gauge_size(rows)
+	var r := hotbar_rect(get_viewport().get_visible_rect().size)
+	body_gauges.size = gs
+	body_gauges.position = Vector2(r.position.x, r.position.y - WS.BODY_GAUGE_ABOVE_HOTBAR - gs.y)
+
+
+## Ferme tout ce qui couvre l'écran ou garde les touches (évanouissement) :
+## mode photo (une photo en cours finit d'abord), roue des émotes, sac,
+## carnet, carte, panneau de base.
+func close_everything() -> void:
+	if player != null and is_instance_valid(player):
+		player.camera_rig.leave_photo()
+	emote_wheel.close()
+	bag_panel.close_bag()
+	journal_panel.close_journal()
+	base_panel.close_panel()
+	set_map_visible(false)
+
+
+## Évanouissement : l'écran s'éteint d'un coup, le texte reste
+## WS.BODY_FAINT_SCREEN_SECONDS, puis l'image revient en fondu
+## (WS.BODY_FAINT_FADE_SECONDS). Affichage seul.
+func show_faint(title: String, text: String) -> void:
+	print("[HUD] %s — %s" % [title, text])
+	faint_screens_shown += 1
+	_faint_title.text = title
+	_faint_body.text = text
+	if _faint_tween != null:
+		_faint_tween.kill()
+	_faint_screen.modulate.a = 1.0
+	_faint_screen.visible = true
+	_faint_tween = _faint_screen.create_tween()
+	_faint_tween.tween_interval(WS.BODY_FAINT_SCREEN_SECONDS)
+	_faint_tween.tween_property(_faint_screen, "modulate:a", 0.0, WS.BODY_FAINT_FADE_SECONDS)
+	_faint_tween.tween_callback(func() -> void: _faint_screen.visible = false)
+
+
+## Écran d'évanouissement affiché : [titre, texte], [] s'il est caché.
+func faint_card() -> PackedStringArray:
+	return PackedStringArray([_faint_title.text, _faint_body.text]) if _faint_screen.visible else PackedStringArray()
 
 
 # --- Barre de blocs ----------------------------------------------------------------
@@ -1196,6 +1317,14 @@ func _debug_text() -> String:
 	if t != null:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])
 	lines.append("Vol : %s (F)%s" % ["oui" if player.flying else "non", " — dans l'eau" if player.in_water else ""])
+	if body_gauges != null and body_gauges.active:
+		lines.append("Forces : %d/%d — appétit : %d/%d" % [body_gauges.health, WS.BODY_HEALTH_MAX,
+			floori(body_gauges.appetite), int(WS.BODY_APPETITE_MAX)])
+		# Chute suivie : connue du serveur seul (en solo ou chez l'hôte).
+		var sp: ServerPlayer = player.server.get_player(player.multiplayer.get_unique_id()) \
+			if player.server != null and player.server.is_running() else null
+		if sp != null and sp.body != null:
+			lines.append("Chute suivie (serveur) : %.1f blocs" % sp.body.tracked_fall())
 	return "\n".join(lines)
 
 

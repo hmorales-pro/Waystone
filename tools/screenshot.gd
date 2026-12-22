@@ -15,8 +15,27 @@ extends SceneTree
 ## VisualSettings) : réglage d'affichage des captures.
 
 const WORLD := "__captures"
-## Monde en règles Voyage (8d_vol_refuse), créé puis effacé à la fin.
+## Monde en règles Voyage (8d_vol_refuse, captures du corps), créé puis
+## effacé à la fin.
 const WORLD_VOYAGE := "__captures_voyage"
+## Jalon 10 : le corps du Passeur en Voyage. La carte d'annonce (première
+## entrée) d'abord, puis une chute de 12 blocs (jauge et voile), une de 40
+## (évanoui, repère sur la carte), une autre en mode photo, et le menu (carte
+## Voyage, choix unique d'un monde d'avant). Le Passeur tombe d'une colonne
+## dégagée à BODY_DROP_MIN_DISTANCE blocs au moins de l'arrivée (le repère
+## de la carte reste, à l'écart de l'arrivée et de la Pierre-Mère) ; images
+## d'attente du voile et de l'écran noir (rendu logiciel : peu d'images par
+## seconde, le voile ne dure que WS.BODY_HURT_SECONDS).
+const BODY_SHOTS := ["10f_annonce_voyage", "10b_chute_voile", "10a_jauge_forces", "10a_jauge_forces_nuit", "10c_evanoui",
+	"10d_carte_repere_evanouissement", "10c2_evanoui_mode_photo", "10e_menu_voyage", "10e_menu_voyage_choix"]
+const BODY_DROP_MIN_DISTANCE := 60
+const BODY_HURT_DROP := 12
+const BODY_FAINT_DROP := 40
+const BODY_VEIL_FRAMES := 1
+const BODY_FAINT_FRAMES := 3
+const BODY_WAIT_MAX_FRAMES := 900
+## Carte d'annonce : attendue au plus (images), puis l'effacement.
+const TEXT_CARD_MAX_FRAMES := 1200
 ## Jalon 8 : heure de la carte de l'aube (juste après le lever du 3e jour ;
 ## l'horloge saute deux jours, une seule carte) et de la ligne du jour (3e
 ## jour, après-midi). Images au plus pour attendre la carte bien visible.
@@ -821,7 +840,7 @@ func _run() -> void:
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
-	if _wants(["8d_vol_refuse"]):
+	if _wants(["8d_vol_refuse"] + BODY_SHOTS):
 		await _voyage_shots(session)
 	_remove_capture_profile()
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
@@ -1180,14 +1199,170 @@ func _voyage_shots(session: Node) -> void:
 	var player: Player = game.local_player
 	while player.waiting_for_terrain:
 		await process_frame
+	# Jalon 10 : à la première entrée, la carte d'annonce du Voyage ; on la
+	# capture, puis on attend qu'elle s'efface (8d reste comparable).
+	var waited := 0
+	while game.hud.text_card().is_empty() and waited < TEXT_CARD_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	if game.hud.text_card().is_empty() or game.hud.text_card()[0] != game.VOYAGE_NOTICE_TITLE:
+		_failures += 1
+		push_error("10f_annonce_voyage : carte d'annonce absente (%s)" % [game.hud.text_card()])
+	await _settle(SKY_SETTLE_FRAMES)
+	await _shot("10f_annonce_voyage")
+	while not game.hud.text_card().is_empty() and waited < TEXT_CARD_MAX_FRAMES * 2:
+		await process_frame
+		waited += 1
 	await _settle(60)
 	if player.toggle_fly() or player.flying:
 		_failures += 1
 		push_error("8d_vol_refuse : le vol devrait être refusé en Voyage")
 	await _settle(5)
 	await _shot("8d_vol_refuse")
+	if _wants(BODY_SHOTS):
+		# Pistes et annonces du carnet masquées (comme les autres captures).
+		game.hud.set_pistes_shown(false)
+		game.hud.carnet_notices_shown = false
+		await _body_shots(game, player)
 	game.free()
+	if _wants(["10e_menu_voyage", "10e_menu_voyage_choix"]):
+		await _body_menu_shots()
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
+
+
+# --- Le corps du Passeur (jalon 10) ---------------------------------------------
+
+## Chute de 12 blocs (voile, jauge de jour et de nuit), de 40 (écran noir,
+## repère sur la carte), puis une autre en mode photo (fermé d'abord).
+func _body_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var ground := _body_drop_column(game.world, server.spawn_point, BODY_FAINT_DROP)
+	if not ground.is_finite():
+		_failures += 1
+		push_error("10 : aucune colonne dégagée près de l'arrivée")
+		return
+	server.set_world_time(_time)
+	await _body_drop(game, player, ground, BODY_HURT_DROP, "bodies_received")
+	# Le voile ne dure que WS.BODY_HURT_SECONDS : en rendu logiciel, une ou
+	# deux images. Il est tenu à son plus sombre le temps de la capture.
+	var gauges: BodyGauges = game.hud.body_gauges
+	if gauges._veil_tween != null:
+		gauges._veil_tween.kill()
+	gauges.veil.visible = true
+	gauges.veil.modulate.a = WS.BODY_HURT_VEIL_ALPHA
+	await _settle(BODY_VEIL_FRAMES)
+	await _shot_ui("10b_chute_voile")
+	gauges.veil.visible = false
+	if game.body.get("health") != WS.BODY_HEALTH_MAX - 2:
+		_failures += 1
+		push_error("10b : forces %s après 12 blocs" % [game.body])
+	# Regard vers l'arrivée, la jauge au-dessus de la barre.
+	_look_at(player, server.spawn_point + Vector3(0, 1.5, 0))
+	await _settle(30)
+	await _shot("10a_jauge_forces")
+	await _shot("10a_jauge_forces_nuit", NIGHT_TIME)
+	server.set_world_time(_time)
+	await _settle(SKY_SETTLE_FRAMES)
+	await _body_drop(game, player, ground, BODY_FAINT_DROP, "faints_received")
+	await _settle(BODY_FAINT_FRAMES)
+	await _shot_ui("10c_evanoui")
+	if game.hud.faint_card().is_empty():
+		_failures += 1
+		push_error("10c : écran d'évanouissement absent")
+	var t0 := Time.get_ticks_msec()
+	while not game.hud.faint_card().is_empty() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	if _wants(["10d_carte_repere_evanouissement"]):
+		game.hud.set_map_visible(true)
+		while not game.hud.map_view.is_ready():
+			await process_frame
+		await _settle(10)
+		await _shot_ui("10d_carte_repere_evanouissement")
+		game.hud.set_map_visible(false)
+		await _settle(5)
+	# En mode photo : il se ferme avant l'écran noir.
+	sp.body.health = 1
+	player.camera_rig.enter_photo()
+	await _settle(10)
+	await _body_drop(game, player, ground, BODY_HURT_DROP, "faints_received")
+	await _settle(BODY_FAINT_FRAMES)
+	await _shot_ui("10c2_evanoui_mode_photo")
+	if player.camera_rig.mode == CameraRig.Mode.PHOTO:
+		_failures += 1
+		push_error("10c2 : le mode photo devrait être fermé")
+
+
+## Le serveur place le Passeur `height` blocs au-dessus de `ground` (comme
+## un retour à la base), puis on attend le message du corps (`counter`).
+func _body_drop(game: Node, player: Player, ground: Vector3, height: int, counter: String) -> void:
+	var sp: ServerPlayer = game.server.get_player(WS.SERVER_PEER_ID)
+	var target := ground + Vector3(0, height, 0)
+	var before: int = game.get(counter)
+	sp.position = target
+	sp.start_tracking(Time.get_ticks_msec())
+	game.receive_teleport(target)
+	var waited := 0
+	while game.get(counter) == before and waited < BODY_WAIT_MAX_FRAMES:
+		await physics_frame
+		waited += 1
+	if game.get(counter) == before:
+		_failures += 1
+		push_error("10 : chute de %d blocs sans effet" % height)
+
+
+## Colonne de chute près de `around`, à BODY_DROP_MIN_DISTANCE au moins : sol
+## de pierre, de terre ou d'herbe, voisins pas plus hauts, rien au-dessus sur
+## `height` blocs. Le pied posé sur ce sol ; Vector3.INF sans colonne.
+func _body_drop_column(world: World, around: Vector3, height: int) -> Vector3:
+	var c := Vector2i(floori(around.x), floori(around.z))
+	for r in range(BODY_DROP_MIN_DISTANCE, BODY_DROP_MIN_DISTANCE + 20):
+		for i in range(-r, r + 1):
+			for col: Vector2i in [c + Vector2i(i, -r), c + Vector2i(i, r), c + Vector2i(-r, i), c + Vector2i(r, i)]:
+				var y := world.standing_y(col.x, col.y)
+				if not [Blocks.STONE, Blocks.DIRT, Blocks.GRASS].has(world.get_block(Vector3i(col.x, y - 1, col.y))):
+					continue
+				var clear := true
+				for dx in range(-1, 2):
+					for dz in range(-1, 2):
+						var n := Vector3i(col.x + dx, y, col.y + dz)
+						if world.standing_y(n.x, n.z) > y:
+							clear = false
+						for k in height + 3:
+							if clear and world.get_block(n + Vector3i(0, k, 0)) != Blocks.AIR:
+								clear = false
+				if clear:
+					return Vector3(col.x + 0.5, y, col.y + 0.5)
+	return Vector3.INF
+
+
+## Le menu : la carte Voyage choisie pour un nouveau monde ; puis le monde
+## Voyage des captures tel qu'un monde d'avant le jalon 10 (sans
+## « body_offered ») : le choix unique de l'hôte.
+func _body_menu_shots() -> void:
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	var name_edit: LineEdit = menu.get_node("%WorldName")
+	name_edit.text = WORLD_VOYAGE + "_neuf"
+	name_edit.text_changed.emit(name_edit.text)
+	(menu.get_node("%VoyageChoice") as CheckBox).button_pressed = true
+	await _settle(MENU_SETTLE_FRAMES)
+	await _shot_ui("10e_menu_voyage")
+	var path := WS.SAVES_DIR.path_join(WORLD_VOYAGE).path_join("world.json")
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if d is Dictionary:
+		(d as Dictionary).erase("body_offered")
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		f.store_string(JSON.stringify(d))
+		f.close()
+	name_edit.text = WORLD_VOYAGE
+	name_edit.text_changed.emit(name_edit.text)
+	await _settle(MENU_SETTLE_FRAMES)
+	if not (menu.get_node("%BodyChoice") as Control).visible:
+		_failures += 1
+		push_error("10e_menu_voyage_choix : le choix des forces devrait être montré")
+	await _shot_ui("10e_menu_voyage_choix")
+	menu.free()
 
 
 # --- Le Passeur (jalon 7) -------------------------------------------------------

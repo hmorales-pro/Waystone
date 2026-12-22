@@ -6,7 +6,9 @@ extends Node
 ## de son carnet de route (jalon 8 : pistes, notifications « Carnet : … ✎ »,
 ## et le carnet à l'écran, touche J, remis à jour à l'ouverture). Jalon 8
 ## aussi : l'apparence de chaque Passeur (vérifiée par le serveur) et les
-## émotes des autres joueurs (receive_player_emote).
+## émotes des autres joueurs (receive_player_emote). Jalon 10 : en Voyage,
+## les forces du Passeur (receive_body, jauges) et l'évanouissement
+## (receive_fainted : écran noir, réveil chez soi, repère sur la carte).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -25,6 +27,14 @@ const MOTHER_LIT_TITLE := "La Pierre-Mère s'embrase."
 const MOTHER_LIT_TEXT := "Cette nuit, le ciel s'en souviendra."
 const MOTHER_ABSENT_TEXT := "Pendant ton absence, la Pierre-Mère s'est embrasée (jour %d). Ton carnet en parle."
 const AURORA_REPLAY_NOTICE := "L'aurore passe au nord."
+## Corps du Passeur (jalon 10) : annonce à la première entrée dans un monde
+## Voyage (une fois par joueur), blessure, évanouissement.
+const VOYAGE_NOTICE_TITLE := "Voyage"
+const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement. Tu ne perdras jamais rien."
+const HURT_NOTICE := "Tu t'es fait mal en tombant."
+const FAINT_TITLE := "Tu t'es évanoui…"
+const FAINT_TEXT_BASE := "Tu te réveilles près du totem de « %s ». Rien ne manque dans ton sac."
+const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manque dans ton sac."
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
@@ -78,6 +88,13 @@ var journals_received := 0
 ## (world_info["waystones"]) : affichage, et pas de prédiction dans une zone
 ## protégée. Le joueur local en garde la référence.
 var waystones := Waystones.from_network(null)
+## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
+## (Balade) ; affichage seulement.
+var body := {}
+## États du corps reçus (receive_body) et évanouissements (receive_fainted),
+## pour les tests.
+var bodies_received := 0
+var faints_received := 0
 
 
 func _ready() -> void:
@@ -100,7 +117,8 @@ func _ready() -> void:
 	aurora.sky = sky
 	add_child(aurora)
 	if multiplayer.is_server():
-		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules)
+		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
+			Session.without_body)
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
 				else "Impossible de démarrer le monde (erreur %d)." % err
@@ -192,10 +210,25 @@ func receive_world_info(info: Dictionary) -> void:
 	receive_home(int(info.get("home_base", 0)))
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
+	_setup_body(info.get("body"))
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
 	_check_souvenirs()
 	if not multiplayer.is_server():
 		_check_terrain(info)
+
+
+## Corps du Passeur reçu avec le monde (protocole 21) : {health, appetite,
+## new}, ou null sans corps (Balade : aucune jauge, rien). « new » : première
+## entrée dans un monde Voyage, la carte d'annonce (une fois).
+func _setup_body(state: Variant) -> void:
+	if not state is Dictionary or not world_rules.body_enabled():
+		body = {}
+		hud.body_gauges.setup(null)
+		return
+	body = {"health": (state as Dictionary).get("health"), "appetite": (state as Dictionary).get("appetite")}
+	hud.body_gauges.setup(body)
+	if (state as Dictionary).get("new") == true:
+		hud.queue_text_card(VOYAGE_NOTICE_TITLE, VOYAGE_NOTICE_TEXT)
 
 
 ## Compare le relief calculé ici à celui de l'hôte. Une autre version du
@@ -473,6 +506,38 @@ func receive_mother(state: Dictionary, event: String) -> void:
 	mother_received.emit(event)
 
 
+## Forces (et appétit) du Passeur, envoyés par le serveur à lui seul quand
+## un cran change (Voyage, protocole 21) : {health, appetite, cause}. Une
+## chute fait pulser la jauge, passer un voile léger et le dit.
+@rpc("authority", "call_local", "reliable")
+func receive_body(state: Dictionary) -> void:
+	bodies_received += 1
+	if body.is_empty() or local_player == null:
+		return
+	var hurt: bool = state.get("cause") == Body.CAUSE_FALL
+	body = {"health": state.get("health"), "appetite": state.get("appetite")}
+	hud.body_gauges.set_state(state, hurt)
+	if hurt:
+		hud.notify(HURT_NOTICE)
+
+
+## Évanoui (Voyage, protocole 21), à la place de receive_teleport : tout ce
+## qui couvre l'écran se ferme (mode photo d'abord), l'écran s'éteint dans la
+## même image que le saut vers `home`, et le texte dit où l'on se réveille
+## (`base_name`, vide : le point d'arrivée). La carte garde un repère là où
+## il a perdu connaissance (`where`), en mémoire seulement.
+@rpc("authority", "call_local", "reliable")
+func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
+	faints_received += 1
+	if local_player == null or not home.is_finite():
+		return
+	hud.close_everything()
+	local_player.teleport(home)
+	var text := FAINT_TEXT_BASE % base_name if not base_name.is_empty() else FAINT_TEXT_ARRIVAL
+	hud.show_faint(FAINT_TITLE, text)
+	hud.map_view.faint_mark = where if where.is_finite() else null
+
+
 ## Message du serveur à afficher (refus d'une action, etc.).
 @rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:
@@ -532,6 +597,17 @@ func receive_time(t: float) -> void:
 
 func _process(_delta: float) -> void:
 	_update_edge_fog()
+	_update_faint_mark()
+
+
+## Le repère « Là où tu as perdu connaissance » s'efface quand on y revient.
+func _update_faint_mark() -> void:
+	if local_player == null or not is_instance_valid(local_player) or not hud.map_view.faint_mark is Vector3:
+		return
+	var mark: Vector3 = hud.map_view.faint_mark
+	var p := local_player.global_position
+	if Vector2(p.x - mark.x, p.z - mark.z).length() <= WS.FAINT_MARK_CLEAR_DISTANCE:
+		hud.map_view.faint_mark = null
 
 
 ## La brume s'épaissit près des bords du monde (bord naturel, cadrage §3).
@@ -602,6 +678,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
 	hud.nickname = Session.get_nickname()
 	hud.setup_journal(journal, discoveries, func() -> bool: return had_guests, arrival)
+	hud.journal_panel.world_rules = world_rules
 	hud.bases = bases
 	hud.home_base_getter = func() -> int: return home_base
 	hud.map_view.remote_players = remote_players

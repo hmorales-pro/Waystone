@@ -56,6 +56,12 @@ const FIRST_STONE := "waystone:first_stone"
 ## puis aux absents de ce soir-là à leur retour ; jamais à un joueur venu
 ## après (WaystoneKeeper). Son entrée porte l'épilogue (ENTRY_LIT_DAY…).
 const MOTHER_LIT := "waystone:mother_lit"
+## Évanoui une première fois (jalon 10, Voyage) : on s'est réveillé chez soi,
+## le sac au complet. Étape personnelle (PRIVATE_KEYS).
+const FIRST_FAINT := "waystone:first_faint"
+## Entrées personnelles : jamais réclamées dans les découvertes du monde
+## (pas de « découvert d'abord par… » : un évanouissement ne s'annonce pas).
+const PRIVATE_KEYS: Array[String] = [FIRST_FAINT]
 
 ## Contrées qui ne sont pas un biome.
 const REGION_ISLETS := "waystone:islets"
