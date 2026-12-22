@@ -94,9 +94,13 @@ const COUNT := 30
 ## - glean : objet qu'on glane parfois en cassant ce bloc là où la nature l'a
 ##   mis (jalon 10) : {item (clé d'objet, Items), per_mille (chances sur
 ##   1000)} ; le bloc lui-même se ramasse toujours (core/glean.gd)
+## - family : famille d'outil du bloc (jalon 10), une clé texte ; l'outil de
+##   cette famille (Items, « tool ») en prend plusieurs à la fois là où la
+##   nature les a mis (core/tool_effects.gd). Sans outil, rien ne change.
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
-	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
+	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false,
+		"family": "waystone:stone"},
 	{"key": "dirt", "name": "Terre", "color": Color("7a5533"), "solid": true, "transparent": false},
 	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
 		"glean": {"item": "waystone:seeds", "per_mille": 150}},
@@ -107,7 +111,8 @@ const DEFS := [
 		"look": "crafted"},
 	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
-	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false},
+	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
+		"family": "waystone:wood"},
 	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false,
 		"look": "foliage", "cushion": 0.5, "glean": {"item": "waystone:berries", "per_mille": 120}},
 	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
@@ -115,7 +120,8 @@ const DEFS := [
 		"glean": {"item": "waystone:mushroom", "per_mille": 200}},
 	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
 		"transparent": false, "emissive": true},
-	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
+	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false,
+		"family": "waystone:stone"},
 	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false,
 		"cushion": 0.5},
 	{"key": "workbench", "name": "Établi", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
@@ -458,6 +464,21 @@ static func cushion_of(id: int) -> float:
 ## inconnu compris).
 static func glean_of(id: int) -> Dictionary:
 	return get_def(id).get("glean", {}) if is_valid(id) else {}
+
+
+## Famille d'outil de ce bloc (réglage `family`), "" s'il n'en a pas (id
+## inconnu compris).
+static func family_of(id: int) -> String:
+	return get_def(id).get("family", "") if is_valid(id) else ""
+
+
+## Blocs de la famille `family`, dans l'ordre des ids (sac, tests).
+static func of_family(family: String) -> Array[int]:
+	var out: Array[int] = []
+	for id in COUNT:
+		if not family.is_empty() and family_of(id) == family:
+			out.append(id)
+	return out
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

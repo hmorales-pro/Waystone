@@ -118,7 +118,7 @@ func _ready() -> void:
 	arms = FirstPersonArms.new()
 	arms.setup(avatar.appearance)
 	camera.add_child(arms)
-	interaction.action_sent.connect(arms.play_gesture)
+	interaction.action_sent.connect(func(gesture: int) -> void: arms.play_gesture(gesture, interaction.gesture_tool))
 	interaction.selection_changed.connect(func(_slot: int) -> void: arms.start_switch())
 	camera_rig = CameraRig.new()
 	camera_rig.name = "CameraRig"

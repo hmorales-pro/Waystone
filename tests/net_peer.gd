@@ -62,7 +62,10 @@ extends SceneTree
 ## Glanage (jalon 10) : le client casse un feuillage d'origine où il sait, par
 ## le même tirage que le serveur, qu'il y a des baies ; elles lui arrivent par
 ## leur clé texte (receive_inventory), son sac les montre, et il les retrouve
-## après reconnexion. Code de sortie 0 = réussi.
+## après reconnexion. Outils (jalon 10) : l'hôte lui donne aussi une hache ; il
+## coupe un arbre d'un clic : il ne prédit que le tronc visé, les autres
+## tombent quand le serveur le dit, et il a tout dans son sac.
+## Code de sortie 0 = réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
 ## ses jauges et la carte d'annonce ; l'hôte lui donne deux baies : le ventre
@@ -88,6 +91,9 @@ const HOST_MOVE := Vector3(3, 5, 2)
 const BERRIES := "waystone:berries"
 const GLEAN_SEARCH := 96
 const GLEAN_TREE_HEIGHT := 20
+## Hache donnée au client, et hauteur du tronc qu'il coupe avec.
+const AXE := "waystone:axe"
+const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
@@ -366,8 +372,9 @@ func _run_host() -> void:
 		if id != WS.SERVER_PEER_ID:
 			var guest: ServerPlayer = _game.server.players[id]
 			guest.inventory.add(Blocks.LOG, CLIENT_LOGS)
+			guest.inventory.add_item(AXE)
 			_game.server._send_inventory(guest)
-	_log("%d troncs donnés au client" % CLIENT_LOGS)
+	_log("%d troncs et une hache donnés au client" % CLIENT_LOGS)
 	# Un barreur simulé fait avancer le radeau, en parallèle de la suite.
 	_drive_host_raft(raft_id)
 
@@ -583,9 +590,10 @@ func _run_host() -> void:
 	var stored_inv: Dictionary = stored.get("inventory", {})
 	var reread := Inventory.new()
 	reread.load_dict(stored_inv)
-	if reread.get_count(Blocks.PLANKS) != 4 or reread.get_count(Blocks.LOG) != CLIENT_LOGS - 1:
-		return _fail("inventaire du client après fabrication mal sauvegardé : %s" % stored_inv)
-	_log("planches fabriquées par le client sauvegardées : %s" % stored_inv)
+	if reread.get_count(Blocks.PLANKS) != 4 or reread.get_count(Blocks.LOG) != CLIENT_LOGS - 1 + CLIENT_TRUNK \
+			or reread.get_item(AXE) != 1:
+		return _fail("inventaire du client après fabrication et coupe mal sauvegardé : %s" % stored_inv)
+	_log("planches, tronc coupé et hache du client sauvegardés : %s" % stored_inv)
 	t0 = Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -899,6 +907,8 @@ func _run_client() -> void:
 	_log("la Pierre-Mère s'embrase chez le client : cœur, carte, épilogue (« %s »)" % JournalPanel.epilogue_of(_game.journal))
 	if not await _client_gleans(player):
 		return
+	if not await _client_fells(player):
+		return
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
 	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
 	# des zones protégées des pierres (sinon le serveur refuse le totem).
@@ -1005,6 +1015,8 @@ func _run_client() -> void:
 		return _fail("le joueur n'a pas atterri après reconnexion")
 	if _game.inventory.get_count(Blocks.drop_of(before)) != 1 or _game.inventory.get_count(Blocks.PLANKS) != 4:
 		return _fail("inventaire perdu à la reconnexion (%s)" % _game.inventory.to_network())
+	if _game.inventory.get_item(AXE) != 1:
+		return _fail("la hache n'est pas revenue avec le client (%s)" % _game.inventory.to_network())
 	if _game.inventory.get_item(BERRIES) != 1:
 		return _fail("baies perdues à la reconnexion (%s)" % _game.inventory.to_network())
 	if not _game.bases.has(own_id) or _game.home_base != own_id:
@@ -1130,6 +1142,66 @@ func _client_gleans(player: Player) -> bool:
 		_fail("le sac du client ne montre pas les baies")
 		return false
 	_log("baies glanées dans le feuillage %s : reçues, notées, montrées dans le sac" % leaves)
+	return true
+
+
+## Arbre d'origine le plus proche de `from` dont le tronc a CLIENT_TRUNK blocs,
+## sans modification ni zone : Vector4i(x, z, pied, sommet), ou zéro.
+func _trunk_near(from: Vector3) -> Vector4i:
+	var world: World = _game.world
+	var ccx := WorldFeatures.cell_of(floori(from.x), WS.TREE_CELL)
+	var ccz := WorldFeatures.cell_of(floori(from.z), WS.TREE_CELL)
+	for r in GLEAN_SEARCH / WS.TREE_CELL:
+		for dx in range(-r, r + 1):
+			for dz in range(-r, r + 1):
+				var t := WorldFeatures.tree_cell(world.shape, ccx + dx, ccz + dz)
+				if maxi(absi(dx), absi(dz)) != r or t.w - t.z != CLIENT_TRUNK:
+					continue
+				var free := true
+				for id: int in _game.bases:
+					free = free and not BaseZone.contains(_game.bases[id]["totem"], t.x, t.y)
+				for y in range(t.z, t.w):
+					var pos := Vector3i(t.x, y, t.y)
+					free = free and world.edits.get_raw_block(pos) < 0 and not _game.waystones.guard_contains(pos)
+				if free:
+					return t
+	return Vector4i.ZERO
+
+
+## Le client coupe un arbre avec sa hache : son clic ne prédit que le tronc
+## visé ; le reste de la colonne tombe quand le serveur le diffuse.
+func _client_fells(player: Player) -> bool:
+	var tree := _trunk_near(player.global_position)
+	if tree.w == 0:
+		_fail("aucun arbre libre autour de %s" % player.global_position)
+		return false
+	var world: World = _game.world
+	var foot := Vector3i(tree.x, tree.z, tree.y)
+	await _fly_to(player, Vector3(foot) + Vector3(1.5, 0.5, 0.5))
+	var had: int = _game.inventory.get_count(Blocks.LOG)
+	var mark := _notice_mark()
+	player.interaction.target = foot
+	if not player.interaction.try_break() or player.interaction.gesture_tool != AXE:
+		_fail("la hache ne sert pas sur le tronc %s (%s)" % [foot, _game.inventory.to_network()])
+		return false
+	if world.get_block(foot) != Blocks.AIR or world.get_block(foot + Vector3i.UP) != Blocks.LOG:
+		_fail("le client ne doit prédire que le tronc visé")
+		return false
+	var t0 := Time.get_ticks_msec()
+	while _game.inventory.get_count(Blocks.LOG) < had + CLIENT_TRUNK and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	await process_frame
+	var left := 0
+	for i in CLIENT_TRUNK:
+		left += int(world.get_block(foot + Vector3i(0, i, 0)) != Blocks.AIR)
+	if left > 0 or _game.inventory.get_count(Blocks.LOG) != had + CLIENT_TRUNK or _game.inventory.get_item(AXE) != 1:
+		_fail("arbre mal coupé : %d troncs debout, sac %s" % [left, _game.inventory.to_network()])
+		return false
+	for text in _notice_log.slice(mark):
+		if text.contains("Refusé"):
+			_fail("un message de refus pendant la coupe : « %s »" % text)
+			return false
+	_log("arbre %s coupé d'un clic : %d troncs, dits par le serveur" % [foot, CLIENT_TRUNK])
 	return true
 
 

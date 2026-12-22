@@ -58,8 +58,10 @@ const WORLDGEN_VERSION := 2
 ## à 29 ; 26 : l'appétit doux, « appetite » qui baisse dans receive_body et
 ## world_info["body"], request_eat, geste GESTURE_EAT ; 27 : les bêtes du
 ## carnet, catégorie « betes » de world_info["journal"], receive_journal_entry
-## et receive_discovery, avec ses faits, et receive_journal_fact).
-const PROTOCOL_VERSION := 27
+## et receive_discovery, avec ses faits, et receive_journal_fact ; 28 : les
+## outils, objets « waystone:axe » et « waystone:pickaxe » et leurs recettes
+## dans le registre partagé).
+const PROTOCOL_VERSION := 28
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -946,7 +948,9 @@ const ITEM_FOOD_MAX := 10
 ## Effets d'outils connus : la colonne de blocs au-dessus de celui qu'on casse
 ## (hache), le bloc derrière (pioche), et leur nombre de blocs en plus. Un
 ## effet inconnu (pack) : l'outil ne fait rien de plus que la main.
-const TOOL_EFFECTS: Array[String] = ["waystone:column", "waystone:behind"]
+const TOOL_EFFECT_COLUMN := "waystone:column"
+const TOOL_EFFECT_BEHIND := "waystone:behind"
+const TOOL_EFFECTS: Array[String] = [TOOL_EFFECT_COLUMN, TOOL_EFFECT_BEHIND]
 const TOOL_EXTRA_MAX := 16
 ## Formes des icônes d'objets, dessinées par du code (client/item_icons.gd) ;
 ## une forme inconnue prend ITEM_ICON_DEFAULT, une bourse nouée.
@@ -2183,7 +2187,12 @@ const FP_ARMS_RENDER_PRIORITY := Material.RENDER_PRIORITY_MAX
 ## Changement de case : la main s'abaisse puis remonte (s), le nouveau bloc
 ## arrive au plus bas.
 const FP_ARMS_SWITCH_TIME := 0.15
-## Bras dessiné (manche et main), bloc tenu compris : triangles au plus.
+## Outil montré dans la main pendant qu'il sert (hache, pioche) : le bloc tenu
+## s'efface et l'outil arrive (s) ; il reste un instant après le geste (s), plus
+## que BLOCK_ACTION_REPEAT : clic maintenu, il ne quitte pas la main.
+const FP_TOOL_SWITCH_TIME := 0.1
+const FP_TOOL_LINGER := 0.35
+## Bras dessiné (manche et main), bloc tenu ou outil compris : triangles au plus.
 const ARMS_MAX_TRIANGLES := 400
 ## Bras en vue subjective discret : au repos, bloc tenu, il couvre au plus
 ## cette part de l'écran (pixels, écran 16:9, focale du jeu, toutes carrures).

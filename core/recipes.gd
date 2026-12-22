@@ -35,6 +35,11 @@ const LIST := [
 	{"key": "felt", "in": {"waystone:fleece": 2}, "out": Blocks.FELT, "n": 2, "station": STATION_BENCH},
 	{"key": "shell_mosaic", "in": {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2}, "out": Blocks.SHELL_MOSAIC, "n": 4,
 		"station": STATION_BENCH},
+	# Outils facultatifs (jalon 10), à l'établi : un bois de mue chacun.
+	{"key": "axe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 1, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1,
+		"station": STATION_BENCH},
+	{"key": "pickaxe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 2, "waystone:shed_antler": 1}, "out": "waystone:pickaxe",
+		"n": 1, "station": STATION_BENCH},
 	# Cuisine (jalon 10), au feu de camp.
 	{"key": "baked_egg", "in": {"waystone:egg": 1}, "out": "waystone:baked_egg", "n": 1, "station": STATION_FIRE},
 	{"key": "berry_tart", "in": {"waystone:berries": 4, "waystone:egg": 1}, "out": "waystone:berry_tart", "n": 1,
@@ -124,6 +129,16 @@ static func has_ingredients(inv: Inventory, r: Dictionary) -> bool:
 	return missing(inv, r, 1).is_empty()
 
 
+## Vrai si la recette donne un objet qu'on ne porte qu'en un exemplaire (un
+## outil) et qu'on l'a déjà : le sien, ou un que ce jeu ne sait pas lire.
+static func is_owned(inv: Inventory, r: Dictionary) -> bool:
+	return _is_single(inv, r["out"]) and not inv.can_add_item(r["out"])
+
+
+static func _is_single(inv: Inventory, entry: Variant) -> bool:
+	return entry is String and Items.max_of(entry, inv.items_registry) == 1
+
+
 ## Raison pour laquelle on ne peut pas fabriquer `times` fois la recette `r`,
 ## ou "" si c'est possible. `station_ok` : le poste de la recette est à portée.
 ## Contrôles, dans l'ordre : nombre de fabrications, poste, objet unique déjà
@@ -137,11 +152,10 @@ static func refusal(inv: Inventory, r: Dictionary, times: int, station_ok: bool)
 	if station != STATION_NONE and not station_ok:
 		return station_refusal(station)
 	var out: Variant = r["out"]
-	if out is String and Items.max_of(out, inv.items_registry) == 1:
-		if not inv.can_add_item(out): # le sien, ou un que ce jeu ne sait pas lire
-			return REFUSAL_OWNED % Items.one_of(out, inv.items_registry)
-		if r["n"] * times > 1:
-			return REFUSAL_SINGLE
+	if is_owned(inv, r):
+		return REFUSAL_OWNED % Items.one_of(out, inv.items_registry)
+	if _is_single(inv, out) and r["n"] * times > 1:
+		return REFUSAL_SINGLE
 	var lacking := missing(inv, r, times)
 	if not lacking.is_empty():
 		var parts := PackedStringArray()
@@ -178,10 +192,11 @@ static func station_near(edits: ChunkEdits, eye: Vector3, station: String) -> bo
 	return not edits.find_blocks_near(Vector3i(eye.floor()), WS.CRAFT_STATION_REACH, ids).is_empty()
 
 
-## Clés des recettes dont on a les ingrédients (au moins une fabrication).
+## Clés des recettes dont on a les ingrédients (au moins une fabrication), sans
+## celles d'un outil qu'on a déjà.
 static func keys_with_ingredients(inv: Inventory) -> Array[String]:
 	var out: Array[String] = []
 	for r: Dictionary in LIST:
-		if has_ingredients(inv, r):
+		if has_ingredients(inv, r) and not is_owned(inv, r):
 			out.append(r["key"])
 	return out

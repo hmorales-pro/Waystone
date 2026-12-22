@@ -163,6 +163,7 @@ func _run() -> void:
 	_test("objets : recettes à ingrédients mêlés, postes, exemplaire unique, carnet", _test_item_recipes)
 	_test("objets : valeur illisible d'une version plus récente, jamais perdue ni écrasée", _test_item_unreadable_value)
 	_test("glanage : tirage, une fois par position et par jour, plafond, redémarrage", _test_glean)
+	_test("outils : familles de blocs, recettes, cases prises en plus, textes du sac", _test_tool_effects)
 	_test("objets : icônes dessinées par le jeu, bourse par défaut", _test_item_icons)
 	_test("modifications : blocs posés autour d'un point (établi)", _test_find_blocks_near)
 	_test("modifications : index des sources de lumière", _test_light_index)
@@ -219,6 +220,7 @@ func _run() -> void:
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
 	_test("bras en vue subjective : poses, place à l'écran (formes, focales, barre), lumière, bloc tenu", _test_fp_arms_pose)
+	_test("bras en vue subjective : outil dans la main pendant le geste, puis le bloc tenu revient", _test_fp_arms_tool)
 	_test("Mon Passeur : noms des choix, nettoyage, tirage contrasté", _test_appearance_choices)
 	_test("souvenirs : un par contrée terrestre, choix jamais tiré, gagnés d'après le carnet", _test_souvenirs)
 	_test("souvenirs : profil local (ajout, premier jour, clés inconnues, profil illisible)", _test_souvenir_profile)
@@ -275,6 +277,8 @@ func _run() -> void:
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
 	await _test_async("objets en partie : glaner, annonce, carnet, sac, cuisine au feu", _test_solo_items)
+	await _test_async("outils en partie : tronc entier, bloc derrière, série arrêtée au premier refus, main nue inchangée",
+		_test_solo_tools)
 	await _test_async("cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde", _test_solo_time)
 	await _test_async("règles du monde et compteur de jours en partie (Balade)", _test_solo_rules_and_days)
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
@@ -8591,6 +8595,75 @@ func _test_camera_transitions() -> void:
 	rig.free()
 
 
+## L'outil remplace le bloc tenu le temps du geste, reste en main tant que le
+## clic est maintenu, et le bloc revient (place à l'écran : _test_fp_arms_pose).
+func _test_fp_arms_tool() -> void:
+	check(WS.FP_TOOL_LINGER > WS.BLOCK_ACTION_REPEAT and WS.FP_TOOL_SWITCH_TIME < WS.AVATAR_DIG_TIME * AvatarMotion.DIG_KEYS.y,
+		"l'outil est en main avant le coup, et ne la quitte pas entre deux")
+	var arms := FirstPersonArms.new()
+	var seen := {}
+	for build: String in WS.AVATAR_BUILDS:
+		var a := Appearance.from_nickname("Yuki")
+		a["build"] = build
+		arms.setup(a)
+		for key: String in ["waystone:axe", "waystone:pickaxe"]:
+			arms._show_tool(key)
+			arms._apply_pose(FirstPersonArms.pose(WS.GESTURE_DIG, 0.5, {"tool": 1.0}))
+			seen[arms._tool.mesh] = true
+			var n := arms.triangle_count()
+			check(arms._tool.visible and n <= WS.ARMS_MAX_TRIANGLES, "%s, carrure %s : %d triangles (au plus %d)" % [key, build, n, WS.ARMS_MAX_TRIANGLES])
+	check(seen.size() == 2 and arms._tool.material_override == arms._material, "deux outils, deux maillages partagés, la lumière du bras")
+	var bare := ToolMesh.build("pack:inconnue", Color.RED)
+	check(PasseurMesh.mesh_triangles(bare) > 0 and PasseurMesh.mesh_triangles(bare) < PasseurMesh.mesh_triangles(ToolMesh.mesh("waystone:axe")),
+		"forme inconnue : un manche nu")
+	arms._show_tool("")
+	arms.set_held(Blocks.STONE)
+	for i in 20:
+		arms.update_motion(0.05, {})
+	var hand_hold: Mesh = arms._fp_parts[PasseurMesh.FP_HAND_HOLD]
+	check(arms._held.visible and not arms._tool.visible and arms._hand_mesh.mesh == hand_hold, "au départ : la pierre en main, pas d'outil")
+	# Un geste à la main nue n'en montre pas.
+	arms.play_gesture(WS.GESTURE_DIG)
+	arms.update_motion(0.1, {})
+	check(arms._held.visible and not arms._tool.visible, "creuser à la main : la pierre reste")
+	for i in 20:
+		arms.update_motion(0.05, {})
+	# Clic maintenu : la hache arrive avant le coup, et reste.
+	var stays := true
+	var overlap := false
+	var t := 0.0
+	for click in 4:
+		arms.play_gesture(WS.GESTURE_DIG, "waystone:axe")
+		var step := 0.0
+		while step < WS.BLOCK_ACTION_REPEAT - 0.001:
+			arms.update_motion(0.02, {})
+			step += 0.02
+			t += 0.02
+			overlap = overlap or (arms._held.visible and arms._tool.visible)
+			if t > WS.FP_TOOL_SWITCH_TIME + 0.01:
+				stays = stays and arms._tool.visible and arms._tool.scale.is_equal_approx(Vector3.ONE)
+	check(stays and not overlap and arms._hand_mesh.mesh == arms._fp_parts[PasseurMesh.FP_HAND_GRIP]
+		and arms._hand_material.get_shader_parameter("held_shadow") == 0.0, "clic maintenu : la hache reste, main fermée, jamais avec le bloc")
+	for i in 30:
+		arms.update_motion(0.05, {})
+	check(arms._held.visible and arms._held_pivot.scale.is_equal_approx(Vector3.ONE) and not arms._tool.visible
+		and arms._hand_mesh.mesh == hand_hold and arms.held == Blocks.STONE, "clic relâché : la pierre revient, entière")
+	# Poser, manger ou changer de case : l'outil s'en va.
+	for after: Callable in [func() -> void: arms.play_gesture(WS.GESTURE_PLACE), func() -> void: arms.play_gesture(WS.GESTURE_EAT),
+			arms.start_switch]:
+		arms.play_gesture(WS.GESTURE_DIG, "waystone:pickaxe")
+		for i in 8:
+			arms.update_motion(0.025, {})
+		var was := arms._tool.visible
+		after.call()
+		for i in 5:
+			arms.update_motion(0.025, {})
+		check(was and not arms._tool.visible, "autre geste : la pioche quitte la main")
+		for i in 40:
+			arms.update_motion(0.05, {})
+	arms.free()
+
+
 func _test_fp_arms_pose() -> void:
 	# Poses finies sur toute la durée des gestes, en marchant, à la nage.
 	var finite := true
@@ -8761,13 +8834,19 @@ func _test_fp_arms_pose() -> void:
 			var nearest := INF
 			var farthest := 0.0
 			var sleeve_out := true
-			for held: int in [Blocks.AIR, Blocks.PLANKS]:
-				arms._show_held(held)
-				for g: int in [0] + WS.GESTURES:
+			for held: Variant in [Blocks.AIR, Blocks.PLANKS, "waystone:axe", "waystone:pickaxe"]:
+				var tool: String = held if held is String else ""
+				arms._show_held(held if held is int else Blocks.PLANKS)
+				arms._show_tool(tool)
+				# Un outil ne sert qu'à creuser (et reste un instant au repos).
+				for g: int in [0] + (WS.GESTURES if tool.is_empty() else [WS.GESTURE_DIG]):
 					for i in 11:
 						for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
 								{"lower": i / 10.0}]:
+							if not tool.is_empty():
+								bob["tool"] = 1.0 if g != 0 else 1.0 - i / 10.0
 							arms._apply_pose(FirstPersonArms.pose(g, i / 10.0, bob))
+							var shown := [arms._held.visible, arms._tool.visible]
 							var tris := arms.screen_triangles(view, fov)
 							if tris.is_empty():
 								behind = true
@@ -8781,12 +8860,14 @@ func _test_fp_arms_pose() -> void:
 							# La manche sort toujours de l'écran (par la droite ou le bas).
 							arms._hand_mesh.visible = false
 							arms._held.visible = false
+							arms._tool.visible = false
 							var out := false
 							for q in arms.screen_triangles(view, fov):
 								out = out or q.x >= view.x or q.y >= view.y
 							sleeve_out = sleeve_out and out
 							arms._hand_mesh.visible = true
-							arms._held.visible = held != Blocks.AIR
+							arms._held.visible = shown[0]
+							arms._tool.visible = shown[1]
 							var c := arms._corners()
 							for p in c:
 								farthest = maxf(farthest, p.length() * WS.FP_ARMS_SCALE)
@@ -8798,6 +8879,7 @@ func _test_fp_arms_pose() -> void:
 			check(nearest > near, "%s : au-delà du plan proche (%.3f)" % [label, nearest])
 			check(farthest < WS.PLAYER_RADIUS, "%s : tient dans le corps (%.3f)" % [label, farthest])
 			check(sleeve_out, "%s : la manche sort de l'écran" % label)
+	arms._show_tool("")
 	# Bloc tenu vu de trois quarts : le dessus et deux côtés tournés vers
 	# l'œil, assez pour se lire (pas une plaque vue par la tranche).
 	arms._show_held(Blocks.PLANKS)
@@ -10388,7 +10470,7 @@ func _test_item_recipes() -> void:
 	inv.add_item("waystone:egg", 2)
 	check(Recipes.apply(inv, tart, 1) and inv.to_save() == {"waystone:egg": 1, "waystone:berry_tart": 1}, "tourte faite (%s)" % inv.to_save())
 	check(Recipes.get_display_name(tart) == "Tourte aux baies", "nom du résultat")
-	# Blocs et objets mêlés (l'étape 10 en aura de vraies), exemplaire unique.
+	# Blocs et objets mêlés, exemplaire unique (vraies recettes : _test_tool_effects).
 	var axe := {"key": "essai", "in": {Blocks.PLANKS: 2, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1, "station": Recipes.STATION_BENCH}
 	inv.load_dict({})
 	inv.add(Blocks.PLANKS, 6)
@@ -10481,6 +10563,85 @@ func _test_glean() -> void:
 	back.glean = {"day": 9, "n": 2, "pack": "a"}
 	check(Glean.count_one(back.glean, 9) == {"day": 9, "n": 3, "pack": "a"} and Glean.count_one("x", 9) == {"day": 9, "n": 1},
 		"champs inconnus du compteur gardés")
+
+
+## Outils facultatifs, logique pure : quel outil sert, et sur quelles cases.
+func _test_tool_effects() -> void:
+	# Familles : chacune a son outil, et ses blocs se cassent.
+	check(Blocks.of_family("waystone:wood") == [Blocks.LOG] and Blocks.of_family("waystone:stone") == [Blocks.STONE, Blocks.COAL_ORE]
+		and Blocks.of_family("").is_empty() and Blocks.of_family("pack:laine").is_empty(), "familles : tronc ; pierre et charbon")
+	var tools := {}
+	for key in Items.keys():
+		if Items.kind(key) == WS.ITEM_KIND_TOOL:
+			tools[Items.tool_of(key)["family"]] = key
+	check(tools == {"waystone:wood": "waystone:axe", "waystone:stone": "waystone:pickaxe"}, "un outil par famille (%s)" % tools)
+	var fine := true
+	for id in Blocks.COUNT:
+		var family := Blocks.family_of(id)
+		fine = fine and (family.is_empty() or (tools.has(family) and Blocks.is_breakable(id)))
+	check(fine and Blocks.family_of(Blocks.CUT_STONE) == "" and Blocks.family_of(Blocks.PLANKS) == "" and Blocks.family_of(999) == "",
+		"famille d'un bloc cassable, jamais d'un bloc fabriqué ni inconnu")
+	var axe := Items.tool_of("waystone:axe")
+	var pick := Items.tool_of("waystone:pickaxe")
+	check(1 + int(axe["extra"]) == WS.TREE_TRUNK_MAX and int(pick["extra"]) == 1, "la hache prend le plus grand tronc, la pioche un bloc de plus")
+
+	# Outil qui sert : celui du sac, de la famille du bloc.
+	var inv := Inventory.new()
+	check(ToolEffects.tool_for(inv, Blocks.LOG) == "", "sac vide : la main")
+	inv.add_item("waystone:axe")
+	inv.add_item("waystone:berries", 2)
+	check(ToolEffects.tool_for(inv, Blocks.LOG) == "waystone:axe" and ToolEffects.tool_for(inv, Blocks.STONE) == ""
+		and ToolEffects.tool_for(inv, Blocks.LEAVES) == "" and ToolEffects.tool_for(inv, Blocks.UNKNOWN) == ""
+		and ToolEffects.tool_for(inv, 999) == "", "la hache sert sur les troncs, et sur eux seuls")
+	inv.add_item("waystone:pickaxe")
+	check(ToolEffects.tool_for(inv, Blocks.STONE) == "waystone:pickaxe" and ToolEffects.tool_for(inv, Blocks.COAL_ORE) == "waystone:pickaxe",
+		"la pioche sert sur la pierre et le charbon")
+	var pack := Inventory.new()
+	pack.items_registry = Items.parse(JSON.stringify({"items": {
+		"pack:rabot": {"name": "Rabot", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "pack:vol", "extra": 3}},
+		"pack:scie": {"name": "Scie", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "waystone:column", "extra": 2}}}},
+		"", false), [])
+	pack.add_item("pack:rabot")
+	check(ToolEffects.tool_for(pack, Blocks.LOG) == "", "effet inconnu : l'outil d'un pack ne fait rien de plus que la main")
+	pack.add_item("pack:scie")
+	check(ToolEffects.tool_for(pack, Blocks.LOG) == "pack:scie", "un autre outil de la même famille sert à sa place")
+
+	# Cases : la colonne au-dessus ; derrière, sur l'axe principal du regard.
+	var at := Vector3i(10, 60, 20)
+	var center := Vector3(at) + Vector3.ONE * 0.5
+	var column: Array[Vector3i] = []
+	for i in 5:
+		column.append(at + Vector3i(0, i + 1, 0))
+	check(ToolEffects.cells(axe, at, center + Vector3(3, 1, 0)) == column, "hache : les cinq cases au-dessus, de bas en haut")
+	for d: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+		var eye := center - Vector3(d) * 3.0 + Vector3(0.9, 0.7, -0.8)
+		check(ToolEffects.cells(pick, at, eye) == [at + d], "pioche vers %s : la case derrière (%s)" % [d, ToolEffects.cells(pick, at, eye)])
+	check(ToolEffects.cells(pick, at, center + Vector3(2, 2, 2)) == [at + Vector3i.LEFT]
+		and ToolEffects.cells(pick, at, center + Vector3(1, 2, 2)) == [at + Vector3i.FORWARD], "à égalité : à plat plutôt que vers le bas")
+	check(ToolEffects.cells(pick, at, center).is_empty() and ToolEffects.cells({}, at, center + Vector3.ONE).is_empty()
+		and ToolEffects.cells({"family": "waystone:wood", "effect": "pack:vol", "extra": 4}, at, center + Vector3.ONE).is_empty()
+		and ToolEffects.cells({"effect": "waystone:column", "extra": 0}, at, center + Vector3.ONE).is_empty(), "sans effet connu : aucune case")
+
+	# Recettes : un bois de mue chacune, à l'établi, un seul exemplaire.
+	for key: String in ["axe", "pickaxe"]:
+		var r := Recipes.find(key)
+		check(r["station"] == Recipes.STATION_BENCH and Recipes.ingredient_count(r, "waystone:shed_antler") == 1
+			and Recipes.ingredient_count(r, Blocks.PLANKS) == 2 and Recipes.ingredient_count(r, Blocks.CUT_STONE) == (1 if key == "axe" else 2),
+			"%s : bois de mue, planches, pierre taillée" % key)
+		var bench := Inventory.new()
+		for e: Variant in r["in"]:
+			bench.add_entry(e, 5)
+		check(Recipes.keys_with_ingredients(bench).has(key) and not Recipes.is_owned(bench, r), "%s : possible, pas encore à soi" % key)
+		check(Recipes.refusal(bench, r, 2, true) == Recipes.REFUSAL_SINGLE and Recipes.apply(bench, r, 1), "%s : une à la fois" % key)
+		check(Recipes.refusal(bench, r, 1, true) == "tu as déjà %s" % Items.one_of(r["out"]) and Recipes.is_owned(bench, r)
+			and not Recipes.keys_with_ingredients(bench).has(key), "%s : « %s », et plus annoncée" % [key, Recipes.refusal(bench, r, 1, true)])
+		check(CarnetContent.has_entry(Journal.SAVOIR_FAIRE, Journal.recipe_key(key)), "%s : au carnet" % key)
+	check(not Recipes.is_owned(inv, Recipes.find("planks")), "un bloc n'est jamais « déjà à soi »")
+
+	# Sac : ce que fait l'outil, d'après ses données ; pas de nombre.
+	check(BagPanel.info_text("waystone:axe", 1) == "Hache — tronc : ce qui est au-dessus vient aussi", BagPanel.info_text("waystone:axe", 1))
+	check(BagPanel.info_text("waystone:pickaxe", 1) == "Pioche — pierre, charbon : ce qui est derrière vient aussi", BagPanel.info_text("waystone:pickaxe", 1))
+	check(WS.TOOL_EFFECTS.all(func(e: String) -> bool: return BagPanel.TOOL_EFFECT_TEXTS.has(e)), "un texte par effet")
 
 
 func _test_item_icons() -> void:
@@ -11955,7 +12116,8 @@ func _test_journal_texts() -> void:
 	check(JournalPanel.material_uses_text("waystone:egg") == "Sert à : œuf cuit et tourte aux baies."
 		and JournalPanel.material_uses_text("waystone:mushroom").begins_with("Sert à : grignoter")
 		and JournalPanel.material_uses_text("waystone:feather") == "Sert à : coussin de plumes."
-		and JournalPanel.material_uses_text("waystone:shed_antler") == ""
+		and JournalPanel.material_uses_text("waystone:shed_antler") == "Sert à : hache et pioche."
+		and JournalPanel.material_uses_text("pack:galet") == ""
 		and JournalPanel.material_found_text("waystone:berries") == "Se glane : feuillage."
 		and JournalPanel.material_found_text("waystone:egg") == "", "objets : à quoi ils servent, où ils se glanent")
 	check(JournalPanel.entry_name(Journal.MATIERES, "waystone:berries") == "Baies"
@@ -17629,6 +17791,267 @@ func _test_solo_items() -> void:
 	server._send_inventory(sp)
 	_teleport(player, back)
 	player.flying = false
+
+
+## Outils en partie (jalon 10, étape 10) : la hache prend le tronc d'origine
+## au-dessus, la pioche le bloc derrière, chaque bloc repasse les refus d'un
+## cassage, et rien ne change à main nue.
+func _test_solo_tools() -> void:
+	check(WS.PROTOCOL_VERSION >= 28, "protocole 28 ou plus (recettes des outils)")
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var hud: Hud = _game.hud
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var inv_start := sp.inventory.to_save()
+	var journal_start := sp.journal.to_save()
+	var back := player.global_position
+	player.flying = true
+
+	# Un arbre au plus haut tronc, tout entier d'origine et libre de bâtir.
+	var tree := _find_free_tree(server, sp, WS.TREE_TRUNK_MAX)
+	check(tree.w > 0, "un grand arbre près du départ")
+	if tree.w == 0:
+		return
+	var foot := Vector3i(tree.x, tree.z, tree.y)
+	var height := tree.w - tree.z
+	var refill := func() -> void:
+		for i in height:
+			server._set_block(foot + Vector3i(0, i, 0), Blocks.LOG)
+	var standing := func() -> int:
+		var n := 0
+		for i in height:
+			n += int(world.get_block(foot + Vector3i(0, i, 0)) == Blocks.LOG)
+		return n
+	# Debout au pied de l'arbre, à deux blocs (le sommet du tronc est à portée).
+	_teleport(player, Vector3(foot) + Vector3(2.5, 0.0, 0.5))
+	var actions := []
+	var count_action := func(_peer: int, action: String, pos: Vector3i, refusal: String) -> void: actions.append([action, pos, refusal])
+	server.block_action.connect(count_action)
+
+	_reset_journal()
+	_set_inventory({})
+	check(server.handle_break(me, foot) == "" and sp.inventory.to_save() == {"waystone:log": 1} and standing.call() == height - 1,
+		"à main nue : un tronc, un seul")
+	refill.call()
+	check(world.edits.get_raw_block(foot) < 0, "tronc reposé à sa place : de nouveau d'origine")
+	_set_inventory({"waystone:pickaxe": 1})
+	check(server.handle_break(me, foot) == "" and standing.call() == height - 1, "la pioche ne sert pas sur le bois")
+	refill.call()
+	_reset_journal()
+	_set_inventory({"waystone:axe": 1})
+	actions.clear()
+	hud.clear_notifications()
+	check(server.handle_break(me, foot) == "" and standing.call() == 0
+		and sp.inventory.to_save() == {"waystone:log": height, "waystone:axe": 1}, "hache : le tronc entier (%s), la hache reste" % sp.inventory.to_save())
+	check(world.get_block(foot + Vector3i(0, height, 0)) == Blocks.LEAVES, "le feuillage au-dessus reste")
+	check(actions == [["casser", foot, ""]] and sp.journal.stat(Journal.STAT_GATHERED) == float(height),
+		"une seule action, %d blocs ramassés au carnet (%s)" % [height, sp.journal.stat(Journal.STAT_GATHERED)])
+	await _frames(1)
+	check(_game.inventory.to_save() == sp.inventory.to_save() and not _has_notification("Refusé"), "le client reçoit tout, sans message")
+	# Au milieu du tronc : ce qui est dessous reste.
+	refill.call()
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, foot + Vector3i(0, 2, 0)) == "" and standing.call() == 2
+		and sp.inventory.to_save() == {"waystone:log": height - 2, "waystone:axe": 1}
+		and world.get_block(foot + Vector3i(0, height, 0)) == Blocks.LEAVES, "coup au milieu : le bas reste, et la feuille du sommet")
+	# Remis à l'identique, il est de nouveau d'origine : repris, sans gain.
+	refill.call()
+	_set_inventory({"waystone:axe": 1})
+	server.handle_break(me, foot)
+	check(sp.inventory.get_count(Blocks.LOG) == height, "tronc remis à l'identique : repris, autant de troncs qu'avant")
+
+	# Ce qu'un joueur a bâti n'est jamais emporté.
+	refill.call()
+	server._set_block(foot + Vector3i(0, 3, 0), Blocks.PLANKS)
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == 3 and standing.call() == height - 4
+		and world.get_block(foot + Vector3i(0, 3, 0)) == Blocks.PLANKS, "un autre bloc dans la colonne : la série s'arrête dessous")
+	refill.call()
+	var above := foot + Vector3i(0, height, 0) # là où la nature a mis une feuille
+	server._set_block(above, Blocks.LOG)
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, foot + Vector3i(0, 1, 0)) == "" and standing.call() == 1 and world.get_block(above) == Blocks.LOG,
+		"tronc posé au bout du tronc : il reste")
+	server._set_block(above, Blocks.LEAVES)
+	refill.call()
+	var under := foot + Vector3i.DOWN
+	server._set_block(under, Blocks.LOG)
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, under) == "" and standing.call() == height, "tronc posé sous un arbre : lui seul, l'arbre reste")
+	server._set_block(under, world.shape.block_at(under.x, under.y, under.z))
+	var pillar := foot + Vector3i(4, 1, 0)
+	while world.get_block(pillar) != Blocks.AIR:
+		pillar += Vector3i.UP
+	for i in 3:
+		server._set_block(pillar + Vector3i(0, i, 0), Blocks.LOG)
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, pillar) == "" and sp.inventory.get_count(Blocks.LOG) == 1
+		and world.get_block(pillar + Vector3i.UP) == Blocks.LOG, "colonne de troncs bâtie : un seul à la fois")
+	for i in 3:
+		server._set_block(pillar + Vector3i(0, i, 0), world.shape.block_at(pillar.x, pillar.y + i, pillar.z))
+
+	# Premier refus : la série s'arrête, sans message.
+	hud.clear_notifications()
+	_set_inventory({Blocks.LOG: WS.STACK_MAX - 3, "waystone:axe": 1})
+	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == WS.STACK_MAX and standing.call() == height - 3,
+		"sac plein en route : le reste du tronc ne bouge pas, rien de perdu")
+	refill.call()
+	var state := server.waystone_keeper.state
+	var stone := Waystones.Stone.new()
+	stone.pos = foot + Vector3i(0, 3, 0) # zone protégée à partir du 3e tronc
+	state.stones["waystone:essai"] = stone
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, foot) == "" and standing.call() == height - 2 and sp.inventory.get_count(Blocks.LOG) == 2,
+		"zone d'une pierre de chemin : le tronc s'arrête à sa limite")
+	state.stones.erase("waystone:essai")
+	refill.call()
+	# Le haut hors de portée : comme à la main.
+	_teleport(player, Vector3(foot) + Vector3(0.5, -WS.PLAYER_REACH, 0.5))
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, foot) == "" and standing.call() > 0 and standing.call() < height,
+		"plus loin que la portée : le bout du tronc reste (%d sur %d)" % [standing.call(), height])
+	refill.call()
+	await _frames(1)
+	check(not _has_notification("Refusé"), "séries arrêtées : aucun message (%s)" % [hud.get_notification_texts()])
+	server.block_action.disconnect(count_action)
+
+	# La pioche, dans la roche : le bloc derrière, sur l'axe du regard.
+	var rock := foot
+	while not _is_natural_rock(world, rock):
+		rock += Vector3i.DOWN
+	var look := func(from: Vector3i) -> void: # l'œil à deux blocs de `rock`, du côté `from`
+		_teleport(player, Vector3(rock) + Vector3(0.5, 0.5, 0.5) + Vector3(from) * 2.0 - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0))
+	var heal := func() -> void:
+		for d: Vector3i in [Vector3i.ZERO, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+			server._set_block(rock + d, Blocks.STONE)
+	look.call(Vector3i.LEFT)
+	_set_inventory({"waystone:axe": 1})
+	check(server.handle_break(me, rock) == "" and sp.inventory.get_count(Blocks.STONE) == 1, "la hache ne sert pas sur la pierre")
+	heal.call()
+	for from: Vector3i in [Vector3i.LEFT, Vector3i.BACK, Vector3i.UP, Vector3i.DOWN]:
+		look.call(from)
+		_set_inventory({"waystone:pickaxe": 1})
+		check(server.handle_break(me, rock) == "" and sp.inventory.to_save() == {"waystone:stone": 2, "waystone:pickaxe": 1}
+			and world.get_block(rock - from) == Blocks.AIR and world.get_block(rock - from * 2) == Blocks.STONE,
+			"pioche, l'œil côté %s : le bloc visé et celui de derrière" % from)
+		heal.call()
+	look.call(Vector3i.LEFT)
+	var behind := rock + Vector3i.RIGHT
+	for id: int in [Blocks.COAL_ORE, Blocks.CUT_STONE, Blocks.UNKNOWN + 5000]:
+		server._set_block(behind, id)
+		_set_inventory({"waystone:pickaxe": 1})
+		check(server.handle_break(me, rock) == "" and sp.inventory.to_save() == {"waystone:stone": 1, "waystone:pickaxe": 1}
+			and world.edits.get_raw_block(behind) == id, "derrière, un bloc posé (n° %d) : il reste" % id)
+		heal.call()
+	# Derrière, la terre d'origine : elle reste aussi.
+	var edge := Vector3i(foot.x, foot.y - 1, foot.z)
+	while world.shape.block_at(edge.x, edge.y, edge.z) != Blocks.STONE:
+		edge += Vector3i.DOWN
+	_teleport(player, Vector3(edge) + Vector3(0.5, -1.5 - WS.PLAYER_EYE_HEIGHT, 0.5))
+	_set_inventory({"waystone:pickaxe": 1})
+	check(server.handle_break(me, edge) == "" and sp.inventory.to_save() == {"waystone:stone": 1, "waystone:pickaxe": 1}
+		and world.get_block(edge + Vector3i.UP) == world.shape.block_at(edge.x, edge.y + 1, edge.z), "derrière, un autre bloc d'origine : il reste")
+	server._set_block(edge, Blocks.STONE)
+	look.call(Vector3i.LEFT)
+	# Base d'un autre juste derrière.
+	var bob := ServerPlayer.new(4302, "Bob", PlayerToken.proof("jeton-bob-outils", "monde"))
+	var totem := Vector3i(behind.x + WS.BASE_ZONE_HALF, behind.y, behind.z)
+	check(server.bases.base_at(rock.x, rock.z) == null and BaseZone.contains(totem, behind.x, behind.z)
+		and not BaseZone.contains(totem, rock.x, rock.z), "(la limite de la zone passe entre les deux blocs)")
+	var base := server.bases.create(bob, totem)
+	_set_inventory({"waystone:pickaxe": 1})
+	hud.clear_notifications()
+	check(server.handle_break(me, rock) == "" and world.get_block(behind) == Blocks.STONE and sp.inventory.get_count(Blocks.STONE) == 1,
+		"base d'un autre : son bloc reste")
+	await _frames(1)
+	check(not _has_notification("Refusé"), "sans message")
+	server.bases.remove(base.id)
+	heal.call()
+
+	# Le client : son clic, l'outil dans la main, puis la main qui revient au bloc.
+	_teleport(player, Vector3(foot) + Vector3(2.5, 0.0, 0.5))
+	_set_inventory({"waystone:axe": 1, Blocks.STONE: 4})
+	player.interaction.target = foot
+	check(player.interaction.try_break() and player.interaction.gesture_tool == "waystone:axe" and standing.call() == 0,
+		"clic : tout le tronc")
+	check(player.arms.tool == "waystone:axe" and player.arms.current_gesture() == WS.GESTURE_DIG, "la hache dans la main, chez soi")
+	refill.call()
+	player.interaction.target = foot + Vector3i.DOWN
+	server._set_block(foot + Vector3i.DOWN, Blocks.DIRT)
+	check(player.interaction.try_break() and player.interaction.gesture_tool == "", "la terre se creuse à la main")
+	server._set_block(foot + Vector3i.DOWN, world.shape.block_at(foot.x, foot.y - 1, foot.z))
+	player.interaction.target = null
+
+	# Fabriquer : à l'établi, notée au carnet, et plus proposée ensuite.
+	var spot := foot + Vector3i(3, 40, 0)
+	server._set_block(spot, Blocks.WORKBENCH)
+	_teleport(player, Vector3(spot) + Vector3(0.5, 0.0, 2.5))
+	_reset_journal()
+	_set_inventory({Blocks.PLANKS: 6, Blocks.CUT_STONE: 6, "waystone:shed_antler": 3})
+	await _frames(1)
+	hud.clear_notifications()
+	check(server.handle_craft(me, "axe", 1) == "" and sp.inventory.get_item("waystone:axe") == 1
+		and sp.journal.has(Journal.SAVOIR_FAIRE, "waystone:axe"), "hache fabriquée, notée au carnet")
+	check(server.handle_craft(me, "axe", 1) == "tu as déjà une hache" and sp.inventory.get_item("waystone:shed_antler") == 2, "une seconde : refusée, rien de perdu")
+	await _frames(1)
+	check(_has_notification("+ 1 Hache"), "annonce : « + 1 Hache » (%s)" % [hud.get_notification_texts()])
+	hud._recipes_known.clear()
+	hud.clear_notifications()
+	hud._check_new_recipes()
+	check(_has_notification("Pioche") and not _has_notification("Hache"), "la pioche est annoncée, plus la hache (%s)" % [hud.get_notification_texts()])
+	server._set_block(spot, Blocks.AIR)
+
+	# Le sac le dit.
+	_set_inventory({"waystone:axe": 1, "waystone:pickaxe": 1})
+	hud.open_bag()
+	await _frames(1)
+	var texts := _label_texts(hud.bag_panel)
+	check("Hache" in texts and "Pioche" in texts and BagPanel.TOOLS_NOTE in texts, "sac : les outils et leur note (%s)" % [texts])
+	hud.bag_panel.hover("waystone:axe")
+	check(hud.bag_panel._info.text == BagPanel.info_text("waystone:axe", 1), "survol : « %s »" % hud.bag_panel._info.text)
+	hud.bag_panel.close_bag()
+
+	sp.journal.load_save(journal_start)
+	_game.journal.load_save(sp.journal.to_network())
+	sp.inventory.load_dict(inv_start)
+	server._send_inventory(sp)
+	hud.clear_notifications()
+	_teleport(player, back)
+	player.flying = false
+
+
+## Arbre d'origine le plus proche du départ dont le tronc a `height` blocs, sans
+## une modification, hors de toute zone : Vector4i(x, z, pied, sommet), ou zéro.
+func _find_free_tree(server: GameServer, sp: ServerPlayer, height: int) -> Vector4i:
+	var shape := server.world.shape
+	var ccx := WorldFeatures.cell_of(floori(server.spawn_point.x), WS.TREE_CELL)
+	var ccz := WorldFeatures.cell_of(floori(server.spawn_point.z), WS.TREE_CELL)
+	for r in range(3, 60):
+		for dx in range(-r, r + 1):
+			for dz: int in ([-r, r] if absi(dx) < r else range(-r, r + 1)):
+				var t := WorldFeatures.tree_cell(shape, ccx + dx, ccz + dz)
+				if t.w - t.z != height:
+					continue
+				var free := true
+				for y in range(t.z - 1, t.w + 1):
+					var pos := Vector3i(t.x, y, t.y)
+					free = free and server.world.edits.get_raw_block(pos) < 0 and server.break_refusal(sp, pos) in ["", "trop loin"] \
+						and server.waystone_keeper.build_refusal(pos) == "" and server.bases.build_refusal(sp.key, pos) == ""
+				if free:
+					return t
+	return Vector4i.ZERO
+
+
+## Vrai si `pos` et ses voisins à deux cases sont de la pierre d'origine.
+func _is_natural_rock(world: World, pos: Vector3i) -> bool:
+	for d: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+		for k in 3:
+			var p := pos + d * k
+			if world.shape.block_at(p.x, p.y, p.z) != Blocks.STONE or world.edits.get_raw_block(p) >= 0:
+				return false
+	return true
 
 
 ## Textes de toutes les étiquettes visibles sous `node`.

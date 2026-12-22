@@ -192,6 +192,12 @@ const FP_PALM := Vector3(0.075, 0.032, 0.07)
 const FP_FINGER_LENGTHS: Array[float] = [0.022, 0.028, 0.03, 0.027]
 const FP_FINGER_TIP := 0.032
 const FP_THUMB_LENGTH := 0.04
+## Mains de la vue subjective (clés de first_person_parts) : sous un bloc tenu,
+## au repos, fermée sur le manche d'un outil.
+const FP_HAND_HOLD := "hand_hold"
+const FP_HAND_REST := "hand_rest"
+const FP_HAND_GRIP := "hand_grip"
+const FP_HANDS: Array[String] = [FP_HAND_HOLD, FP_HAND_REST, FP_HAND_GRIP]
 ## Main qui tient un bloc (repère de la main, voir first_person_parts) : le
 ## bloc s'y pose penché (FirstPersonArms : de trois quarts face à l'œil), son
 ## arête basse du fond juste au bout des premières phalanges. Les secondes
@@ -204,6 +210,12 @@ const FP_THUMB_LENGTH := 0.04
 const FP_HOLD_CURL := 1.0
 const FP_HOLD_THUMB_DIR := Vector3(-0.18, 0.9, -0.3)
 const FP_HOLD_THUMB_TIP_DIR := Vector3(-0.6, 0.6, -0.5)
+## Main fermée sur le manche d'un outil (ToolMesh, qui suit X) : axe du manche
+## (y, z), contre la paume et au creux des doigts, son épaisseur (demi) et
+## celle des phalanges qui l'entourent.
+const FP_GRIP_AT := Vector3(0.0, 0.026, -0.076)
+const FP_GRIP_HANDLE := 0.0105
+const FP_GRIP_FINGER := 0.015
 ## Manche en vue subjective : section à pans coupés (un carré de demi-côté s
 ## dont les quatre coins sont abattus de FP_SLEEVE_BEVEL × s : quatre grands
 ## pans et quatre biseaux étroits, qui accrochent la lumière), profil du
@@ -328,9 +340,10 @@ static func mesh_triangles(mesh: ArrayMesh) -> int:
 ## Pièces du bras en vue subjective (FirstPersonArms) pour l'apparence `a` :
 ## "sleeve" (avant-bras : manche et revers, sans la main, du coude en y = 0
 ## jusqu'au poignet en y = -FP_SLEEVE ; plus longue que celle du Passeur,
-## elle sort de l'écran), et deux
+## elle sort de l'écran), et trois
 ## mains à doigts : "hand_hold" (paume vers le haut, doigts relevés autour du
-## bloc tenu) et "hand_rest" (main vide, doigts repliés). Repère des mains :
+## bloc tenu), "hand_rest" (main vide, doigts repliés) et "hand_grip" (fermée
+## sur le manche d'un outil, FP_GRIP_AT). Repère des mains :
 ## le poignet à l'origine, les doigts vers -Z, la paume vers +Y, le pouce
 ## vers +X (main droite). Gardées avec les autres pièces de l'apparence.
 static func first_person_parts(a: Dictionary) -> Dictionary:
@@ -351,8 +364,8 @@ static func _build_first_person(a: Dictionary) -> Dictionary:
 	var st := _begin()
 	_fp_sleeve(st, t, coat, Appearance.cuff_color(coat, skin, CUFF_SHADE))
 	out["sleeve"] = st.commit()
-	out["hand_hold"] = _fp_hand(skin, t, true)
-	out["hand_rest"] = _fp_hand(skin, t, false)
+	for hand in FP_HANDS:
+		out[hand] = _fp_hand(skin, t, hand)
 	return out
 
 
@@ -404,11 +417,14 @@ static func _fp_sleeve(st: SurfaceTool, t: float, coat: Color, cuff: Color) -> v
 
 
 ## Main droite en vue subjective (voir first_person_parts) : poignet, paume,
-## quatre doigts à deux phalanges et le pouce, en pavés à facettes. `hold` :
-## bloc posé sur la paume, doigts recourbés par-dessus son arête basse du
-## fond, pouce dressé contre son flanc (FP_HOLD_CURL, FP_HOLD_THUMB_DIR) ;
-## sinon doigts repliés vers la paume (main au repos).
-static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
+## quatre doigts à deux phalanges et le pouce, en pavés à facettes. `hand`
+## (FP_HANDS) : bloc posé sur la paume, doigts recourbés par-dessus son arête
+## basse du fond, pouce dressé contre son flanc (FP_HOLD_CURL,
+## FP_HOLD_THUMB_DIR) ; doigts repliés vers la paume (main au repos) ; ou
+## refermés sur un manche, le pouce par-dessus.
+static func _fp_hand(skin: Color, t: float, hand: String) -> ArrayMesh:
+	var hold := hand == FP_HAND_HOLD
+	var grip := hand == FP_HAND_GRIP
 	var st := _begin()
 	var palm_side := skin.lightened(0.04)
 	var back := skin
@@ -424,11 +440,27 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 	_box(st, Vector3(0.0, -FP_PALM.y * t * 0.5, -FP_PALM.z + FP_KNUCKLES.y * 0.5),
 		Vector3(w * FP_KNUCKLES_WIDTH, FP_KNUCKLES.x * 2.0, FP_KNUCKLES.y), knuckles, knuckles, knuckles)
 	var finger := w / 4.0
+	# Autour d'un manche : dessus des doigts refermés (y), au ras du manche.
+	var over := FP_GRIP_AT.y + FP_GRIP_HANDLE + FP_GRIP_FINGER * 0.5
+	if grip:
+		# Premières phalanges d'un seul tenant : derrière le manche, on ne les
+		# distingue pas.
+		var reach := FP_FINGER_LENGTHS[0]
+		_box(st, Vector3(0.0, 0.0, -FP_PALM.z - reach * 0.5), Vector3(w * 0.98, FP_PALM.y * t * 0.8, reach), back, back, under)
 	for i in 4:
 		var x := -w * 0.5 + finger * (i + 0.5)
 		# Doigts alternés un peu plus sombres : ils se lisent un à un.
 		var tone := skin.darkened(0.06 * (i % 2))
 		var reach := FP_FINGER_LENGTHS[i]
+		if grip:
+			# Le bout du doigt devant le manche, puis replié par-dessus.
+			var front := -FP_PALM.z - reach
+			_box(st, Vector3(x, over * 0.5, front + FP_GRIP_FINGER * 0.5),
+				Vector3(finger * 0.9, over + FP_GRIP_FINGER, FP_GRIP_FINGER), tone, tone.lightened(0.03), tone)
+			_box(st, Vector3(x, over, front + FP_FINGER_TIP * 0.65 + FP_GRIP_FINGER * 0.5),
+				Vector3(finger * 0.86, FP_GRIP_FINGER, FP_FINGER_TIP * 1.3), tone.lightened(0.04), tone,
+				tone.darkened(LOW_SHADE))
+			continue
 		var seg := Vector3(finger * 0.86, FP_PALM.y * t * 0.8, reach)
 		_box(st, Vector3(x, 0.0, -FP_PALM.z - reach * 0.5), seg, tone.lightened(0.04), tone, tone.darkened(LOW_SHADE))
 		var tip := Vector3(finger * 0.84, FP_FINGER_TIP, seg.y)
@@ -457,6 +489,10 @@ static func _fp_hand(skin: Color, t: float, hold: bool) -> ArrayMesh:
 		var tip_root := up * Vector3(0.0, 0.0, -FP_THUMB_LENGTH)
 		_box(st, Vector3(0.0, 0.0, -FP_FINGER_TIP * 0.4), Vector3(thumb.x * 0.8, thumb.y * 0.7, FP_FINGER_TIP * 0.8),
 			back, palm_side, under, _along(FP_HOLD_THUMB_TIP_DIR, tip_root))
+	elif grip:
+		# Passé par-dessus le manche, à côté de l'index.
+		_box(st, Vector3(w * 0.5 + thumb.x * 0.3, over, FP_GRIP_AT.z + FP_GRIP_HANDLE),
+			Vector3(thumb.x, FP_GRIP_FINGER, FP_THUMB_LENGTH), palm_side, back, under)
 	else:
 		_box(st, Vector3(w * 0.25, FP_PALM.y * 0.9, -FP_PALM.z - thumb.y * 0.5),
 			Vector3(thumb.x * 1.2, thumb.y, thumb.x), back, back, under)

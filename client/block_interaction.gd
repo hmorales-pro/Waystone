@@ -54,6 +54,9 @@ var _hotbar_sync_timer := 0.0
 ## avant le prochain envoi permis.
 var _held_sent := -1
 var _held_timer := 0.0
+## Outil du sac qui sert dans le geste qu'on vient d'envoyer ("" : la main) :
+## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
+var gesture_tool := ""
 var _target_beast: AnimalView
 ## Attente (s) avant de pouvoir frapper, ou approcher la main, de nouveau.
 var _hit_wait := 0.0
@@ -287,7 +290,7 @@ func hit_beast() -> bool:
 	_hit_wait = WS.ANIMAL_HIT_INTERVAL
 	player.server.request_hit_animal.rpc_id(WS.SERVER_PEER_ID, v.net_id, v.generation, player.global_position)
 	animal_field.puff(v)
-	action_sent.emit(WS.GESTURE_DIG)
+	_send_gesture(WS.GESTURE_DIG)
 	return true
 
 
@@ -301,7 +304,7 @@ func tend_beast() -> bool:
 	if _tend_wait <= 0.0:
 		_tend_wait = WS.ANIMAL_TEND_INTERVAL
 		player.server.request_tend_animal.rpc_id(WS.SERVER_PEER_ID, v.net_id, v.generation, player.global_position)
-		action_sent.emit(WS.GESTURE_TEND)
+		_send_gesture(WS.GESTURE_TEND)
 	return true
 
 
@@ -351,9 +354,10 @@ func try_break() -> bool:
 			player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position))
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
 		return false # inventaire plein : le serveur refuserait
-	_predict(pos, Blocks.AIR)
+	var tool := ToolEffects.tool_for(player.inventory, current)
+	_predict(pos, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
-	action_sent.emit(WS.GESTURE_DIG)
+	_send_gesture(WS.GESTURE_DIG, tool)
 	return true
 
 
@@ -376,8 +380,15 @@ func try_place() -> bool:
 			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
-	action_sent.emit(WS.GESTURE_PLACE)
+	_send_gesture(WS.GESTURE_PLACE)
 	return true
+
+
+## Annonce le geste d'une action qui vient de partir, faite avec l'outil `tool`
+## ("" : à la main ; jamais d'outil contre une bête).
+func _send_gesture(gesture: int, tool: String = "") -> void:
+	gesture_tool = tool
+	action_sent.emit(gesture)
 
 
 ## Demande (`send`) qu'on sait refusée, pour son explication : une fois par

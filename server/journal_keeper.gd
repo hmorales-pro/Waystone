@@ -189,9 +189,9 @@ func gesture(p: ServerPlayer, key: String) -> void:
 
 
 ## Bloc cassé, ramassé dans l'inventaire : la matière, et « ramassés » +1.
-func block_gathered(p: ServerPlayer, block_id: int) -> void:
+func block_gathered(p: ServerPlayer, block_id: int, amount: int = 1) -> void:
 	var drop := Blocks.drop_of(block_id)
-	p.journal.add_stat(Journal.STAT_GATHERED, 1)
+	p.journal.add_stat(Journal.STAT_GATHERED, amount)
 	if Journal.is_material(drop):
 		note(p, Journal.MATIERES, Blocks.text_key(drop))
 

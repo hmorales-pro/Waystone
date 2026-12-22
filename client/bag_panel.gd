@@ -67,6 +67,14 @@ const PROVISION_ICON_SIZE := Vector2(34, 34)
 const PROVISION_PADDING := 5
 ## Sous les provisions, dans un monde sans appétit.
 const NO_HUNGER_NOTE := "Dans ce monde, on n'a pas besoin de manger. Les bêtes, elles, aiment bien."
+## Sous les outils : ils ne vont pas dans la barre, rien n'est à choisir.
+const TOOLS_NOTE := "Un outil sert de lui-même, sans quitter le sac, et ne s'use pas."
+## Ce que fait un outil, d'après son effet (Items, « tool ») : après les blocs
+## de sa famille (« Hache — tronc : ce qui est au-dessus vient aussi »).
+const TOOL_EFFECT_TEXTS := {
+	WS.TOOL_EFFECT_COLUMN: "ce qui est au-dessus vient aussi",
+	WS.TOOL_EFFECT_BEHIND: "ce qui est derrière vient aussi",
+}
 ## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
 const EAT_TEXT := "Manger"
 const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
@@ -316,13 +324,29 @@ func click_item(id: int) -> bool:
 
 
 ## Texte d'information d'une entrée : « Mousse luisante — 3 — se trouve :
-## marais », « Baies — 3 — se glane : feuillage ».
+## marais », « Baies — 3 — se glane : feuillage » ; un outil, qu'on a ou pas,
+## dit ce qu'il fait.
 static func info_text(entry: Variant, count: int) -> String:
+	if entry is String and Items.kind(entry) == WS.ITEM_KIND_TOOL:
+		return tool_text(entry)
 	var text := "%s — %d" % [Items.entry_name(entry), count]
 	var where := where_text(entry)
 	if not where.is_empty():
 		text += " — %s : %s" % ["se trouve" if entry is int else "se glane", where]
 	return text
+
+
+## Ce que fait l'outil `key` : « Pioche — pierre, charbon : ce qui est derrière
+## vient aussi » ; son nom seul s'il n'a pas d'effet connu.
+static func tool_text(key: String) -> String:
+	var tool := Items.tool_of(key)
+	var text := Items.display_name(key)
+	if not TOOL_EFFECT_TEXTS.has(tool.get("effect")):
+		return text
+	var names := PackedStringArray()
+	for id in Blocks.of_family(tool["family"]):
+		names.append(Blocks.get_display_name(id).to_lower())
+	return "%s — %s : %s" % [text, ", ".join(names), TOOL_EFFECT_TEXTS[tool["effect"]]]
 
 
 ## Où trouver une entrée : le biome dont le bloc est la ressource, les blocs où
@@ -381,10 +405,10 @@ func _rebuild_grid() -> void:
 		_grid.add_child(_make_item(id))
 	_add_section(PROVISIONS_TITLE, provisions, PROVISION_COLUMNS_FOOD if rules.appetite_enabled() else PROVISION_COLUMNS)
 	if not rules.appetite_enabled() and provisions.any(func(k: String) -> bool: return Items.food_value(k) > 0):
-		var note := _small_label(NO_HUNGER_NOTE, MISSING_COLOR)
-		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_items_box.add_child(note)
+		_add_note(NO_HUNGER_NOTE)
 	_add_section(TOOLS_TITLE, tools, PROVISION_COLUMNS)
+	if not tools.is_empty():
+		_add_note(TOOLS_NOTE)
 	_fit_grid()
 
 
@@ -404,6 +428,13 @@ func _add_section(title: String, keys: Array[String], columns: int) -> void:
 	for key in keys:
 		grid.add_child(_make_provision(key, columns))
 	_items_box.add_child(grid)
+
+
+## Note discrète sous une section.
+func _add_note(text: String) -> void:
+	var note := _small_label(text, MISSING_COLOR)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_items_box.add_child(note)
 
 
 ## Largeur d'une grille de `columns` blocs par ligne.

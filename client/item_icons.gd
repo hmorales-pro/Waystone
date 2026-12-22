@@ -51,13 +51,19 @@ const TIE := Color("6b4a2b")
 static var _icons := {}
 
 
+## Forme et couleur de l'objet `key` : {shape, color}, celle de la forme si les
+## données n'en donnent pas (icône, outil dans la main : ToolMesh).
+static func look_of(key: String) -> Dictionary:
+	var look: Dictionary = Items.def(key)["icon"]
+	var color: Color = look["color"]
+	return {"shape": look["shape"], "color": color if color.a > 0.0 else DEFAULT_COLORS[look["shape"]]}
+
+
 ## Icône de l'objet `key` (jamais null : la bourse pour un objet inconnu).
 static func icon(key: String) -> Texture2D:
-	var look: Dictionary = Items.def(key)["icon"]
+	var look := look_of(key)
 	var shape: String = look["shape"]
 	var color: Color = look["color"]
-	if color.a <= 0.0:
-		color = DEFAULT_COLORS[shape]
 	var id := "%s %s" % [shape, color.to_html()]
 	if not _icons.has(id):
 		_icons[id] = ImageTexture.create_from_image(build_image(shape, color))

@@ -45,6 +45,15 @@ const APPETITE_SHOT_PIPS := 3
 ## Objets qui ne sont pas des blocs (jalon 10) : le sac et ses provisions, la
 ## cuisine près du feu de camp.
 const ITEM_SHOTS := ["10h_sac_provisions", "10i_recette_feu"]
+## Outils (jalon 10). 10w : le sac, la hache et la pioche dans leur section, et
+## ce que fait celle qu'on survole. 10x : un arbre d'origine d'au moins
+## TOOL_TREE_HEIGHT troncs, vu à TOOL_TREE_GAP blocs, la hache en main (tenue
+## là le temps de l'image), avant puis après un seul clic ; l'arbre est remis.
+const TOOL_SHOTS := ["10w_sac_outils", "10x_hache_tronc_avant", "10x_hache_tronc_apres"]
+const TOOL_TREE_HEIGHT := 5
+const TOOL_TREE_GAP := 4
+const TOOL_TREE_SEARCH := 40
+const TOOL_HOLD_SECONDS := 1000.0
 ## Jalon 10 : les bêtes, d'après les instantanés du serveur, sur l'île encore
 ## intacte. Le gardien est figé dans toutes les captures (AnimalKeeper.frozen :
 ## chacune à sa place du jour, couchée hors de ses heures), donc les mêmes à
@@ -737,6 +746,8 @@ func _run() -> void:
 	game.hud.bag_panel.close_bag()
 	if _wants(ITEM_SHOTS):
 		await _item_shots(game)
+	if _wants(TOOL_SHOTS):
+		await _tool_shots(game, player)
 	# Les blocs fabriqués, posés devant le totem, vus d'un peu plus loin.
 	player.flying = true
 	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 7) + 2.0, tz - 6.5))
@@ -2404,6 +2415,102 @@ func _item_shots(game: Node) -> void:
 	sp.inventory.load_dict(inventory)
 	server._send_inventory(sp)
 	game.hud.clear_notifications()
+
+
+## Les outils (TOOL_SHOTS) : le sac, puis un arbre coupé d'un clic. Le joueur,
+## l'inventaire et l'arbre sont remis comme avant.
+func _tool_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var bag: BagPanel = game.hud.bag_panel
+	var inventory := sp.inventory.to_save()
+	var journal := sp.journal.to_save()
+	sp.inventory.load_dict({"waystone:stone": 12, "waystone:log": 5, "waystone:planks": 8, "waystone:cut_stone": 4,
+		"waystone:berries": 4, "waystone:shed_antler": 1, "waystone:feather": 2, "waystone:axe": 1, "waystone:pickaxe": 1})
+	server._send_inventory(sp)
+	if _wants(["10w_sac_outils"]):
+		game.hud.clear_notifications()
+		game.hud.open_bag()
+		bag.hover("waystone:axe")
+		await _settle(10)
+		await _shot("10w_sac_outils")
+		bag.close_bag()
+	if _wants(["10x_hache_tronc_avant", "10x_hache_tronc_apres"]):
+		var back := player.global_position
+		var yaw := player.rotation.y
+		var pitch := player.head.rotation.x
+		var flying := player.flying
+		var view := _tool_tree(game)
+		if view.is_empty():
+			push_warning("10x_hache_tronc : aucun arbre dégagé")
+		else:
+			var foot: Vector3i = view["foot"]
+			player.flying = true
+			_place(server, player, view["from"])
+			var to := Vector3(foot) + Vector3(0.5, float(view["height"]) * 0.5, 0.5) \
+				- (player.global_position + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0))
+			player.rotation.y = atan2(-to.x, -to.z)
+			player.head.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
+			await _wait_horizon(game.world, player.global_position)
+			game.hud.clear_notifications()
+			player.arms.play_gesture(WS.GESTURE_DIG, "waystone:axe")
+			player.arms._tool_left = TOOL_HOLD_SECONDS
+			await _settle(30)
+			await _shot("10x_hache_tronc_avant")
+			player.interaction.target = foot
+			player.interaction.try_break()
+			player.arms._tool_left = TOOL_HOLD_SECONDS
+			await _settle(30)
+			await _shot("10x_hache_tronc_apres")
+			player.arms._tool_left = 0.0
+			for i in int(view["height"]):
+				server._set_block(foot + Vector3i(0, i, 0), Blocks.LOG)
+		player.flying = flying
+		_place(server, player, back)
+		player.rotation.y = yaw
+		player.head.rotation.x = pitch
+	sp.inventory.load_dict(inventory)
+	server._send_inventory(sp)
+	sp.journal.load_save(journal)
+	game.journal.load_save(sp.journal.to_network())
+	game.hud.clear_notifications()
+
+
+## Arbre d'origine proche du joueur, d'au moins TOOL_TREE_HEIGHT troncs, libre
+## d'être cassé et vu d'une place de plain-pied sans rien entre les deux :
+## {"foot", "height", "from"}, ou {}.
+func _tool_tree(game: Node) -> Dictionary:
+	var world: World = game.world
+	var server: GameServer = game.server
+	var from: Vector3 = game.local_player.global_position
+	var ccx := WorldFeatures.cell_of(floori(from.x), WS.TREE_CELL)
+	var ccz := WorldFeatures.cell_of(floori(from.z), WS.TREE_CELL)
+	var key := server.get_player(WS.SERVER_PEER_ID).key
+	for r in TOOL_TREE_SEARCH:
+		for dx in range(-r, r + 1):
+			for dz in range(-r, r + 1):
+				if maxi(absi(dx), absi(dz)) != r:
+					continue
+				var t := WorldFeatures.tree_cell(world.shape, ccx + dx, ccz + dz)
+				if t.w - t.z < TOOL_TREE_HEIGHT:
+					continue
+				var foot := Vector3i(t.x, t.z, t.y)
+				var free := true
+				for i in t.w - t.z:
+					var pos := foot + Vector3i(0, i, 0)
+					free = free and world.edits.get_raw_block(pos) < 0 and server.waystone_keeper.build_refusal(pos).is_empty() \
+						and server.bases.build_refusal(key, pos).is_empty()
+				if not free:
+					continue
+				for d: Vector2i in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0)]:
+					var clear := world.shape.surface_height(t.x + d.x * TOOL_TREE_GAP, t.y + d.y * TOOL_TREE_GAP) == t.z
+					for k in range(1, TOOL_TREE_GAP + 1):
+						for y in range(t.z, t.z + 3):
+							clear = clear and not Blocks.is_solid(world.get_block(Vector3i(t.x + d.x * k, y, t.y + d.y * k)))
+					if clear:
+						return {"foot": foot, "height": t.w - t.z,
+							"from": Vector3(t.x + d.x * TOOL_TREE_GAP + 0.5, t.z, t.y + d.y * TOOL_TREE_GAP + 0.5)}
+	return {}
 
 
 ## Les bêtes (ANIMAL_SHOTS), vues d'abord du point d'arrivée ; le joueur y est

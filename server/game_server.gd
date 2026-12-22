@@ -1407,41 +1407,17 @@ func _sender() -> int:
 
 
 ## Casse un bloc si l'action est valide. Renvoie "" si c'est fait, sinon la
-## raison du refus.
+## raison du refus. Un bloc d'origine de la famille d'un outil du sac en
+## emmène d'autres (_break_with_tool) ; la main nue fait tout le reste.
 func handle_break(peer_id: int, pos: Vector3i) -> String:
 	var p := get_player(peer_id)
 	_end_emote(p) # il s'est levé pour creuser (geste joué chez lui), même si c'est refusé
-	var refusal := _check_common(p, pos)
-	var current := world.get_block(pos) if refusal.is_empty() else Blocks.AIR
-	var totem_base: BaseManager.BaseData = null
+	var refusal := break_refusal(p, pos)
 	if refusal.is_empty():
-		totem_base = bases.base_with_totem(pos) if current == Blocks.TOTEM else null
-		if pos.y < WS.MIN_BREAKABLE_Y:
-			refusal = "fond du monde"
-		elif current == Blocks.UNKNOWN:
-			# Son id d'origine reste dans la sauvegarde pour la version ou le
-			# pack qui sait le lire : on ne le casse pas.
-			var raw := world.edits.get_raw_block(pos)
-			refusal = "bloc inconnu (n° %d, %s) : gardé tel quel" % [raw, Blocks.unknown_origin(raw)]
-		elif Blocks.is_unbreakable(current):
-			# Réglage « unbreakable » (pierres de chemin, blocs d'un pack) :
-			# message tiré de la définition, jamais propre à un bloc.
-			refusal = "ne se casse pas (%s)" % Blocks.get_display_name(current)
-		elif not Blocks.is_breakable(current):
-			refusal = "rien à casser"
-		elif totem_base != null and totem_base.owner_key != p.key:
-			refusal = "seul %s peut retirer ce totem" % totem_base.owner_name
-		elif totem_base == null:
-			# Zone protégée d'une pierre de chemin d'abord : la pierre reste à
-			# tous, même dans une base fondée autour par une version plus ancienne.
-			refusal = waystone_keeper.build_refusal(pos)
-			if refusal.is_empty():
-				refusal = bases.build_refusal(p.key, pos)
-			if refusal.is_empty() and not Blocks.is_unlimited(current) \
-					and not p.inventory.can_add(Blocks.drop_of(current)):
-				refusal = "inventaire plein" # sinon le bloc serait perdu
-	if refusal.is_empty():
-		# Bloc d'origine (jamais posé par un joueur) : lui seul se glane.
+		var current := world.get_block(pos)
+		var totem_base := _totem_base_at(pos)
+		# Bloc d'origine (jamais posé par un joueur) : lui seul se glane, et
+		# lui seul met un outil en route.
 		var natural := world.edits.get_raw_block(pos) < 0
 		_set_block(pos, Blocks.AIR)
 		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
@@ -1451,8 +1427,9 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			p.inventory.add(Blocks.drop_of(current))
 			var found := gleaner.glean(p, world.shape.world_seed, current, pos, DayCycle.day_number(world_time)) \
 				if natural else ""
+			var more := _break_with_tool(p, pos, current) if natural else 0
 			_send_inventory(p)
-			journal_keeper.block_gathered(p, current)
+			journal_keeper.block_gathered(p, current, 1 + more)
 			if not found.is_empty():
 				journal_keeper.item_gained(p, found)
 	else:
@@ -1460,6 +1437,64 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		_block_refusal_message(peer_id, refusal)
 	block_action.emit(peer_id, "casser", pos, refusal)
 	return refusal
+
+
+## Raison pour laquelle le joueur `p` ne peut pas casser le bloc `pos`, "" s'il
+## le peut. Rien n'est changé. Vaut pour le bloc visé comme pour chacun de
+## ceux qu'un outil prend en plus.
+func break_refusal(p: ServerPlayer, pos: Vector3i) -> String:
+	var refusal := _check_common(p, pos)
+	if not refusal.is_empty():
+		return refusal
+	var current := world.get_block(pos)
+	if pos.y < WS.MIN_BREAKABLE_Y:
+		return "fond du monde"
+	if current == Blocks.UNKNOWN:
+		# Son id d'origine reste dans la sauvegarde pour la version ou le
+		# pack qui sait le lire : on ne le casse pas.
+		var raw := world.edits.get_raw_block(pos)
+		return "bloc inconnu (n° %d, %s) : gardé tel quel" % [raw, Blocks.unknown_origin(raw)]
+	if Blocks.is_unbreakable(current):
+		# Réglage « unbreakable » (pierres de chemin, blocs d'un pack) :
+		# message tiré de la définition, jamais propre à un bloc.
+		return "ne se casse pas (%s)" % Blocks.get_display_name(current)
+	if not Blocks.is_breakable(current):
+		return "rien à casser"
+	var totem_base := _totem_base_at(pos)
+	if totem_base != null:
+		return "" if totem_base.owner_key == p.key else "seul %s peut retirer ce totem" % totem_base.owner_name
+	# Zone protégée d'une pierre de chemin d'abord : la pierre reste à tous,
+	# même dans une base fondée autour par une version plus ancienne.
+	refusal = waystone_keeper.build_refusal(pos)
+	if refusal.is_empty():
+		refusal = bases.build_refusal(p.key, pos)
+	if refusal.is_empty() and not Blocks.is_unlimited(current) and not p.inventory.can_add(Blocks.drop_of(current)):
+		refusal = "inventaire plein" # sinon le bloc serait perdu
+	return refusal
+
+
+## Base dont le totem est en `pos`, ou null.
+func _totem_base_at(pos: Vector3i) -> BaseManager.BaseData:
+	return bases.base_with_totem(pos) if world.get_block(pos) == Blocks.TOTEM else null
+
+
+## Outil facultatif (ToolEffects) : après le bloc d'origine `block_id` cassé
+## en `pos`, prend à la suite les blocs que l'outil du sac atteint, tant qu'ils
+## sont d'origine et du même id. Chacun repasse tous les refus d'un cassage ;
+## le premier arrête la série, sans message. Rien n'est glané en plus.
+## L'appelant envoie l'inventaire. Rend le nombre de blocs pris en plus.
+func _break_with_tool(p: ServerPlayer, pos: Vector3i, block_id: int) -> int:
+	var taken := 0
+	var key := ToolEffects.tool_for(p.inventory, block_id)
+	if key.is_empty():
+		return taken
+	for cell in ToolEffects.cells(Items.tool_of(key, p.inventory.items_registry), pos, p.eye_position()):
+		if not break_refusal(p, cell).is_empty() or world.edits.get_raw_block(cell) >= 0 or world.get_block(cell) != block_id:
+			break
+		_set_block(cell, Blocks.AIR)
+		p.inventory.add(Blocks.drop_of(block_id))
+		taken += 1
+	return taken
 
 
 ## Pose un bloc si l'action est valide. Renvoie "" si c'est fait, sinon la

@@ -243,6 +243,18 @@
 			"hint": "Les mues des crabes brillent, une fois polies et serties dans la pierre.",
 			"log": "Assemblé la première mosaïque de nacre."
 		},
+		"waystone:axe": {
+			"name": "Hache",
+			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup au pied d'un arbre, et tout le tronc vient avec. Elle reste dans le sac et ne s'use jamais.",
+			"hint": "Le bois que perd un cerf ferait un bon manche.",
+			"log": "Emmanché la première hache."
+		},
+		"waystone:pickaxe": {
+			"name": "Pioche",
+			"text": "La main suffit à la pierre ; avec une pioche, le bloc de derrière vient aussi. Elle reste dans le sac et ne s'use jamais.",
+			"hint": "Un bois de mue, de la pierre taillée : la roche se creuserait deux fois plus vite.",
+			"log": "Emmanché la première pioche."
+		},
 		"waystone:baked_egg": {
 			"name": "Œuf cuit",
 			"text": "Un œuf, un feu de camp, un peu de patience.",
