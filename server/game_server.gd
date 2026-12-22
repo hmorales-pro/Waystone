@@ -1054,6 +1054,9 @@ func handle_tend_animal(peer_id: int, net_id: int, generation: int) -> String:
 		if given["item"] != "":
 			journal_keeper.item_gained(p, given["item"])
 		journal_keeper.gesture(p, Journal.TEND_ANIMAL)
+		animal_keeper.note_fact(p, b, Journal.FACT_PETTED)
+		if given["item"] != "":
+			animal_keeper.note_fact(p, b, Journal.FACT_GIFT)
 	animal_action.emit(peer_id, "approcher", b.key if b != null else "", refusal)
 	return refusal
 

@@ -12,7 +12,10 @@ extends Node
 ## - La contrée sous chaque joueur est relevée au plus une fois par
 ##   WS.JOURNAL_SAMPLE_INTERVAL, et notée quand elle reste la même pendant
 ##   WS.JOURNAL_REGION_DWELL ; les pierres de chemin proches aussi
-##   (WaystoneKeeper.player_sampled, jalon 9).
+##   (WaystoneKeeper.player_sampled, jalon 9), et les bêtes
+##   (AnimalKeeper.player_sampled, jalon 10).
+## - Une entrée peut porter des faits (note_fact, bêtes), notés une fois
+##   chacun et envoyés au joueur (receive_journal_fact).
 
 ## Émis à chaque nouvelle entrée (`first` : première découverte du monde).
 signal noted(peer_id: int, category: String, key: String, first: bool)
@@ -161,6 +164,22 @@ func note(p: ServerPlayer, cat: String, key: String, extra: Dictionary = {}, sen
 	noted.emit(p.peer_id, cat, key, first)
 	if cat == Journal.CONTREES and p.journal.has_all_land_regions():
 		note(p, Journal.ETAPES, Journal.ALL_REGIONS, {}, send)
+	if cat == Journal.BETES and p.journal.has_all_animals(server.animal_keeper.registry):
+		note(p, Journal.ETAPES, Journal.ALL_ANIMALS, {}, send)
+	return true
+
+
+## Note le fait `fact` (Journal.FACT_CLOSE…) dans l'entrée `key` de la
+## catégorie `cat`, au jour du monde ; l'entrée d'abord si elle manque (champs
+## de `extra`). Nouveau : envoyé au joueur, toujours après l'entrée (même
+## canal fiable). Vrai s'il est nouveau.
+func note_fact(p: ServerPlayer, cat: String, key: String, fact: String, extra: Dictionary = {}) -> bool:
+	note(p, cat, key, extra)
+	var day := _day()
+	if not p.journal.note_fact(cat, key, fact, day):
+		return false
+	if server.players.get(p.peer_id) == p and CarnetContent.has_entry(cat, key):
+		server.game.receive_journal_fact.rpc_id(p.peer_id, cat, key, fact, day)
 	return true
 
 
@@ -262,6 +281,9 @@ func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
 	# Pierres de chemin à portée de vue (jalon 9) : au même rythme.
 	if server.waystone_keeper != null:
 		server.waystone_keeper.player_sampled(p)
+	# Bêtes proches (jalon 10) : au même rythme.
+	if server.animal_keeper != null:
+		server.animal_keeper.player_sampled(p, elapsed)
 	var region := region_at(p.position)
 	if region != w.candidate:
 		w.candidate = region

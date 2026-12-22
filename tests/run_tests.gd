@@ -116,6 +116,10 @@ func _run() -> void:
 	_test("bêtes : frapper (portée, cadence, chasse, chacun sa méfiance, rien gagné)", _test_animal_hit)
 	_test("bêtes : approcher la main (présent de chacun, caresse, sac plein, farouche)", _test_animal_tend)
 	_test("bêtes : approche au pas de chaque espèce, bêtes vivantes : elle reste, E est accepté", _test_animal_approach)
+	_test("bêtes au carnet : entrées, faits notés une fois, toutes les bêtes, versions qui ne les connaissent pas", _test_beast_journal)
+	_test("bêtes au carnet : relevé du serveur (12 blocs, au pas, longtemps, présent), découvertes", _test_beast_sampling)
+	_test("onglet Bêtes : vues, au crayon, ailleurs ; faits, présent, contrée ; monde sans bêtes", _test_journal_beasts_tab)
+	_test("dessins des bêtes : une silhouette par espèce, dans les deux styles", _test_animal_icons)
 	_test("blocs des présents : coussin, feutre, mosaïque (motifs, amorti, recettes)", _test_gift_blocks)
 	_test("bêtes : bases, zones, blocs posés sur elles, constructions, candidate suivante", _test_animal_zones)
 	_test("bêtes : base neuve près du départ, sortie d'un seul côté permis", _test_animal_zone_exit)
@@ -5209,6 +5213,9 @@ class StubGame:
 	func receive_journal_entry(_category: String, _key: String, _entry: Dictionary) -> void:
 		pass
 
+	func receive_journal_fact(_category: String, _key: String, _fact: String, _day: int) -> void:
+		pass
+
 	func receive_discovery(_category: String, _key: String, _by: String, _day: int) -> void:
 		pass
 
@@ -5471,6 +5478,20 @@ func _test_animal_texts() -> void:
 		for text: String in said:
 			fine = fine and not text.contains("{") and not text.contains("}")
 	check(fine, "chaque espèce a ses textes, gabarits remplis")
+	# Au carnet : le nom d'animals.json, une ligne par fait possible, aucune
+	# pour un présent que l'espèce ne laisse pas.
+	var facts_ok := true
+	for key in Animals.keys():
+		var def := Animals.species(key)
+		facts_ok = facts_ok and CarnetContent.name_of(Journal.BETES, key) == def["name"]
+		for fact in Journal.FACTS:
+			var line := CarnetContent.fact_text(Journal.BETES, key, fact)
+			facts_ok = facts_ok and (line.is_empty() or line.ends_with("."))
+			if fact != Journal.FACT_FED: # nourrir : étape 11
+				facts_ok = facts_ok and line.is_empty() == (fact == Journal.FACT_GIFT and (def["gift"] as Dictionary).is_empty())
+	check(facts_ok and CarnetContent.fact_text(Journal.BETES, DEER, "chante") == "", "au carnet : le nom de l'espèce, une ligne par fait possible")
+	check(CarnetContent.FACT_FIELDS.size() == Journal.FACTS.size() and Journal.FACTS.all(func(f: String) -> bool:
+		return CarnetContent.FACT_FIELDS.has(CarnetContent.FACT_PREFIX + f)), "les faits du carnet et leurs textes vont ensemble")
 	check(AnimalTexts.gift(BUSTARD, "waystone:egg", 1) == "+ 1 Œuf, présent de l'outarde"
 		and AnimalTexts.empty(DEER) == "Le daguet moussu n'a rien pour toi aujourd'hui."
 		and AnimalTexts.shoo(DEER) == "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain.", "textes du plan")
@@ -5770,6 +5791,300 @@ func _test_animal_approach() -> void:
 	_drop_stub_game(server)
 	_stop_server_only()
 	_cleanup_test_world()
+
+
+# --- Bêtes : au carnet (étape 9) ---------------------------------------------------------
+
+func _test_beast_journal() -> void:
+	check(Journal.CATEGORIES[Journal.CATEGORIES.size() - 1] == Journal.BETES and WS.PROTOCOL_VERSION >= 27, "les bêtes, à la fin des catégories ; protocole")
+	var j := Journal.new()
+	check(not j.note_fact(Journal.BETES, DEER, Journal.FACT_CLOSE, 2) and j.count(Journal.BETES) == 0, "un fait sans entrée : rien")
+	check(j.note(Journal.BETES, DEER, {Journal.ENTRY_DAY: 2, Journal.ENTRY_REGION: "waystone:forest", Journal.ENTRY_AT: [1100, 1000]})
+		and not j.note(Journal.BETES, DEER, {Journal.ENTRY_DAY: 5}), "une espèce : notée une fois")
+	check(j.note_fact(Journal.BETES, DEER, Journal.FACT_CLOSE, 3) and not j.note_fact(Journal.BETES, DEER, Journal.FACT_CLOSE, 9)
+		and j.has_fact(Journal.BETES, DEER, Journal.FACT_CLOSE) and j.fact_day(Journal.BETES, DEER, Journal.FACT_CLOSE) == 3,
+		"un fait : une seule fois, au premier jour")
+	check(not j.note_fact(Journal.BETES, DEER, "", 3) and not j.has_fact(Journal.BETES, DEER, Journal.FACT_PETTED)
+		and not j.has_fact(Journal.BETES, BUSTARD, Journal.FACT_CLOSE) and j.fact_day(Journal.BETES, DEER, Journal.FACT_PETTED) == 0, "les autres : non")
+	# Fichier, réseau, copie du client : faits compris.
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(j.to_save()))
+	var back := Journal.new()
+	back.load_save(saved)
+	var client := Journal.new()
+	client.load_save(JSON.parse_string(JSON.stringify(back.to_network())))
+	for copy: Journal in [back, client]:
+		check(copy.fact_day(Journal.BETES, DEER, Journal.FACT_CLOSE) == 3 and copy.entry_of(Journal.BETES, DEER)[Journal.ENTRY_REGION] == "waystone:forest"
+			and copy.note_fact(Journal.BETES, DEER, Journal.FACT_PETTED, 4), "relue : jour, contrée et faits")
+	check(not back.has_fact(Journal.BETES, DEER, Journal.FACT_GIFT) and not j.has_fact(Journal.BETES, DEER, Journal.FACT_PETTED), "copies séparées")
+	# Une version sans cette catégorie la garde telle quelle ; ce qu'on ne sait
+	# pas lire est gardé, jamais complété ni montré.
+	var other := {"entries": {"insectes": {"waystone:beetle": {"day": 3, "facts": {"close": 3}}},
+		Journal.BETES: {DEER: {"day": 1, "facts": ["illisible"]}, BUSTARD: {"day": 2, "facts": {"danse": 4, "close": "hier"}, "note": "x"},
+			"pack:griffon": {"day": 2, "facts": {"close": 2}}, "waystone:crest_goat": "abîmée"}}}
+	var odd := Journal.new()
+	odd.load_save(JSON.parse_string(JSON.stringify(other)))
+	check(not odd.note_fact(Journal.BETES, DEER, Journal.FACT_CLOSE, 5) and not odd.has_fact(Journal.BETES, DEER, Journal.FACT_CLOSE), "faits illisibles : rien ne s'y ajoute")
+	check(odd.has_fact(Journal.BETES, BUSTARD, "danse") and odd.has_fact(Journal.BETES, BUSTARD, "close") and odd.fact_day(Journal.BETES, BUSTARD, "close") == 0,
+		"fait inconnu et jour illisible : gardés")
+	var kept: Dictionary = JSON.parse_string(JSON.stringify(odd.to_save()))["entries"]
+	var wanted: Dictionary = JSON.parse_string(JSON.stringify(other))["entries"]
+	check(kept["insectes"] == wanted["insectes"] and kept[Journal.BETES] == wanted[Journal.BETES], "catégorie, espèces, faits et champs inconnus : gardés tels quels")
+	check(not odd.to_network()["entries"].has("insectes") and not odd.to_network()["entries"][Journal.BETES].has("pack:griffon"), "et pas envoyés au joueur")
+	var facts := JournalPanel.beast_facts(odd, BUSTARD)
+	check(facts == [[CarnetContent.fact_text(Journal.BETES, BUSTARD, Journal.FACT_CLOSE), 0]] and JournalPanel.beast_facts(odd, DEER).is_empty()
+		and JournalPanel.beast_facts(null, DEER).is_empty(), "montrés : les faits connus, sans jour illisible (%s)" % [facts])
+	# Toutes les bêtes : celles du jeu de base que contient le registre.
+	var reg := {"waystone:a": Animals.species_def("waystone:a", {"name": "A"}, []), "waystone:b": Animals.species_def("waystone:b", {"name": "B"}, []),
+		"pack:c": Animals.species_def("pack:c", {"name": "C"}, [])}
+	var all := Journal.new()
+	check(not all.has_all_animals(reg) and not all.has_all_animals({}) and not all.has_all_animals(), "carnet vide, registre vide : non")
+	all.note(Journal.BETES, "waystone:a")
+	all.note(Journal.BETES, "pack:c")
+	check(not all.has_all_animals(reg), "il en manque une")
+	all.note(Journal.BETES, "waystone:b")
+	check(all.has_all_animals(reg) and not all.has_all_animals(), "les deux du jeu : oui, sans compter celles des packs ; pas celles du vrai registre")
+	for key in Animals.keys():
+		all.note(Journal.BETES, key)
+	check(all.has_all_animals(), "toutes celles d'animals.json")
+
+
+func _test_beast_sampling() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var log := _give_stub_game(server)
+	var got := _wake_real_herd(server, DEER, 21, "Ana", 30.0)
+	check(not got.is_empty(), "un troupeau de daguets se réveille")
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	k.frozen = true
+	server.world_time = 3.5
+	var ana: ServerPlayer = got[1]
+	var herd: AnimalKeeper.Herd = got[0]
+	var b := herd.beasts[0]
+	# Une seule bête : les distances sont celles de la première.
+	for other: AnimalKeeper.Beast in herd.beasts.slice(1):
+		other.pos = b.pos
+	var region: String = herd.data["region"]
+	check(region == "waystone:forest", "troupeau de la forêt (%s)" % region)
+	var sample := func(p: ServerPlayer, seconds := 1.0) -> Array[Dictionary]:
+		log.take()
+		k.player_sampled(p, seconds)
+		return log.take()
+	# À treize blocs (ou loin au-dessus) : pas encore ; à douze : notée.
+	for away: Vector3 in [Vector3(13, 0, 0), Vector3(2, 13, 0)]:
+		_stand_by(ana, b, away)
+		_live(server, 0.2)
+		sample.call(ana)
+		check(ana.journal.count(Journal.BETES) == 0, "à %s : pas vue" % away)
+	_stand_by(ana, b, Vector3(WS.ANIMAL_SEEN_DISTANCE, 0, 0))
+	_live(server, 0.2)
+	var sent: Array[Dictionary] = sample.call(ana)
+	var entry := ana.journal.entry_of(Journal.BETES, DEER)
+	check(entry.get(Journal.ENTRY_DAY) == 4 and entry.get(Journal.ENTRY_REGION) == region
+		and entry.get(Journal.ENTRY_AT) == [floori(b.pos.x), floori(b.pos.z)], "à douze : au carnet, jour, contrée et lieu (%s)" % [entry])
+	check(RpcLog.of(sent, "receive_journal_entry") == [[21, Journal.BETES, DEER, entry]] and RpcLog.of(sent, "receive_journal_fact").is_empty(),
+		"dit à Ana, sans fait")
+	var methods := sent.map(func(c: Dictionary) -> String: return c["method"])
+	check(RpcLog.of(sent, "receive_discovery") == [[21, Journal.BETES, DEER, "Ana", 4]]
+		and methods.find("receive_discovery") < methods.find("receive_journal_entry"), "sa découverte part avant l'entrée")
+	check(server.save.discoveries.by_of(Journal.BETES, DEER) == "Ana" and RpcLog.of(sample.call(ana), "receive_journal_entry").is_empty()
+		and not ana.journal.has(Journal.ETAPES, Journal.ALL_ANIMALS), "vue d'abord par Ana ; notée une seule fois")
+	# Tout près : au pas de course, non ; au pas, oui (« approchée »).
+	_stand_by(ana, b, Vector3(WS.ANIMAL_CLOSE_DISTANCE, 0, 0))
+	_live(server, 1.5, {21: Vector3(0, 0, WS.PLAYER_SPRINT_SPEED)})
+	ana.position = b.pos + Vector3(2, 0, 0)
+	check(k._views[ana.key].speed > WS.ANIMAL_CALM_SPEED, "Ana court")
+	sample.call(ana)
+	check(not ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_CLOSE), "en courant : pas approchée")
+	_stand_by(ana, b, Vector3(WS.ANIMAL_CLOSE_DISTANCE + 0.5, 0, 0))
+	_live(server, 0.2)
+	sample.call(ana)
+	check(not ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_CLOSE), "calme, un peu trop loin : pas encore")
+	_stand_by(ana, b, Vector3(WS.ANIMAL_CLOSE_DISTANCE - 0.5, 0, 0))
+	_live(server, 0.2)
+	sent = sample.call(ana)
+	check(RpcLog.of(sent, "receive_journal_fact") == [[21, Journal.BETES, DEER, Journal.FACT_CLOSE, 4]]
+		and ana.journal.fact_day(Journal.BETES, DEER, Journal.FACT_CLOSE) == 4, "au pas, à trois blocs : approchée (%s)" % [sent])
+	check(RpcLog.of(sample.call(ana), "receive_journal_fact").is_empty(), "une seule fois")
+	# Regardée vingt secondes de suite ; s'éloigner fait repartir de zéro.
+	var ben := _beast_player(server, 22, "Ben", b.pos + Vector3(WS.ANIMAL_WATCH_DISTANCE - 1.0, 0, 0))
+	_live(server, 0.2)
+	for i in int(WS.ANIMAL_WATCH_SECONDS) - 1:
+		sample.call(ben)
+	check(ben.journal.count(Journal.BETES) == 0, "à quinze blocs, dix-neuf secondes : rien encore")
+	ben.position = b.pos + Vector3(WS.ANIMAL_WATCH_DISTANCE + 4.0, 0, 0)
+	sample.call(ben)
+	ben.position = b.pos + Vector3(WS.ANIMAL_WATCH_DISTANCE - 1.0, 0, 0)
+	for i in int(WS.ANIMAL_WATCH_SECONDS) - 1:
+		sample.call(ben)
+	check(ben.journal.count(Journal.BETES) == 0, "parti puis revenu : le temps repart de zéro")
+	sent = sample.call(ben)
+	var order := sent.map(func(c: Dictionary) -> String: return c["method"])
+	check(ben.journal.has_fact(Journal.BETES, DEER, Journal.FACT_WATCHED) and order.find("receive_journal_entry") >= 0
+		and order.find("receive_journal_entry") < order.find("receive_journal_fact"), "vingt secondes : regardée, l'entrée d'abord, le fait ensuite (%s)" % [order])
+	check(server.save.discoveries.by_of(Journal.BETES, DEER) == "Ana" and RpcLog.of(sent, "receive_discovery").is_empty(), "toujours vue d'abord par Ana")
+	k.player_left(ben)
+	check(not k._watched.has(ben.key), "parti du monde : oublié")
+	# Frappée, elle se méfie : ni approchée ni regardée par lui.
+	var cleo := _beast_player(server, 23, "Cléo", b.pos + Vector3(2, 0, 0))
+	_live(server, 0.2)
+	k.strike(cleo, b)
+	for i in int(WS.ANIMAL_WATCH_SECONDS) + 1:
+		sample.call(cleo)
+	check(cleo.journal.has(Journal.BETES, DEER) and not cleo.journal.has_fact(Journal.BETES, DEER, Journal.FACT_CLOSE)
+		and not cleo.journal.has_fact(Journal.BETES, DEER, Journal.FACT_WATCHED), "méfiante : vue, c'est tout")
+	# La main tendue : caressée, et le présent.
+	b.flee_until = -1.0
+	b.alert_until = -1.0
+	_stand_by(ana, b)
+	_live(server, 1.0)
+	b.flee_until = -1.0
+	b.alert_until = -1.0
+	log.take()
+	check(server.handle_tend_animal(21, b.net_id, b.generation) == "", "main tendue")
+	check(RpcLog.of(log.take(), "receive_journal_fact") == [[21, Journal.BETES, DEER, Journal.FACT_PETTED, 4], [21, Journal.BETES, DEER, Journal.FACT_GIFT, 4]],
+		"caressée, un présent reçu")
+	# Une espèce que ce jeu ne décrit pas : notée, jamais envoyée.
+	check(server.journal_keeper.note_fact(ana, Journal.BETES, "pack:griffon", Journal.FACT_CLOSE)
+		and log.take().all(func(c: Dictionary) -> bool: return not (c["method"] as String).begins_with("receive_journal"))
+		and ana.journal.has_fact(Journal.BETES, "pack:griffon", Journal.FACT_CLOSE), "espèce d'un pack : gardée, pas envoyée")
+	# La dernière espèce : l'étape « Toutes les bêtes ».
+	for key in Animals.keys():
+		if key != "waystone:glow_frog":
+			server.journal_keeper.note(ana, Journal.BETES, key)
+	check(not ana.journal.has(Journal.ETAPES, Journal.ALL_ANIMALS), "il en manque une")
+	var frog := _test_herd(server, "waystone:glow_frog", herd.anchor, 1).beasts[0]
+	_stand_by(ana, frog, Vector3(4, 0, 0))
+	sample.call(ana)
+	check(ana.journal.has(Journal.BETES, "waystone:glow_frog") and ana.journal.has(Journal.ETAPES, Journal.ALL_ANIMALS), "la dernière : « Toutes les bêtes »")
+	# Le relevé du carnet (une fois par seconde) y passe bien.
+	var dan := _beast_player(server, 24, "Dan", frog.pos + Vector3(4, 0, 0))
+	for i in ceili(WS.JOURNAL_SAMPLE_INTERVAL / 0.25) + 2:
+		server.journal_keeper.tick(0.25)
+	check(dan.journal.has(Journal.BETES, "waystone:glow_frog"), "au relevé du carnet, chaque seconde")
+	k.enabled = false
+	dan.journal = Journal.new()
+	k.player_sampled(dan, 1.0)
+	check(dan.journal.count(Journal.BETES) == 0, "monde sans bêtes : rien")
+	k.enabled = true
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _test_journal_beasts_tab() -> void:
+	var tab := JournalPanel.Tab.BEASTS
+	var rules := WorldRules.with_preset(WS.RULES_DEFAULT)
+	var none := WorldRules.from_dict({"preset": WS.RULES_DEFAULT, "overrides": {WS.RULE_ANIMALS: false}})
+	var keys_of := func(j: Journal, with: WorldRules) -> Array:
+		return JournalPanel.page_entries(tab, j, false, null, with).map(func(e: Dictionary) -> Array: return [e["key"], e["noted"]])
+	# Rien vu, aucune contrée : aucune page, une ligne.
+	var j := Journal.new()
+	check(keys_of.call(j, rules).is_empty() and JournalPanel.beast_notes(j, rules)[0] == JournalPanel.SOME_BEASTS_TEXT, "carnet vide : aucune page, une ligne")
+	check(JournalPanel.beast_notes(j, none) == PackedStringArray([JournalPanel.NO_BEASTS_TEXT, ""]) and keys_of.call(j, none).is_empty(), "monde sans bêtes : une ligne, pas de rappel")
+	var scare := JournalPanel.beast_notes(j, rules)[1]
+	check(scare == "Frapper (%s) fait fuir une bête ; elle se méfiera de toi." % KeyLabels.of("break_block"), "le rappel, avec sa touche (%s)" % scare)
+	# Une contrée au carnet : ses bêtes au crayon ; les vues d'abord, par jour.
+	j.note(Journal.CONTREES, "waystone:forest", {"day": 1})
+	check(keys_of.call(j, rules) == [[DEER, false]] and JournalPanel.beast_notes(j, rules)[0] == JournalPanel.OTHER_BEASTS_TEXT, "forêt connue : le daguet au crayon, les autres ailleurs")
+	j.note(Journal.CONTREES, "waystone:mountains", {"day": 2})
+	j.note(Journal.BETES, BUSTARD, {"day": 4, "region": "waystone:plains", "at": [1300, 1024]})
+	j.note(Journal.BETES, "waystone:sand_crab", {"day": 2})
+	j.note(Journal.BETES, "pack:griffon", {"day": 1})
+	var shown: Array = keys_of.call(j, rules)
+	check(shown == [["waystone:sand_crab", true], [BUSTARD, true], [DEER, false], ["waystone:crest_goat", false], ["waystone:ptarmigan", false]],
+		"vues par jour, puis celles des contrées connues au crayon, l'inconnue passée (%s)" % [shown])
+	for with: WorldRules in [none, null]:
+		check(keys_of.call(j, with) == [["waystone:sand_crab", true], [BUSTARD, true]] and JournalPanel.beast_notes(j, with) == PackedStringArray(["", ""]),
+			"sans bêtes ici (ou sans le savoir) : ce qui est noté, sans rien promettre")
+	var full := Journal.new()
+	for key in Animals.keys():
+		full.note(Journal.BETES, key, {"day": 1})
+	check(keys_of.call(full, rules).size() == Animals.keys().size() and JournalPanel.beast_notes(full, rules)[0] == "", "toutes vues : plus rien ailleurs")
+	# Page de détail : contrée, présent, faits.
+	check(JournalPanel.beast_where_text(DEER) == "Où : en forêt." and JournalPanel.beast_where_text("waystone:ptarmigan").contains(" et ")
+		and JournalPanel.beast_where_text("pack:griffon") == "", "où (%s)" % JournalPanel.beast_where_text("waystone:ptarmigan"))
+	check(JournalPanel.beast_gift_text(DEER) == "Laisse parfois : Bois de mue." and JournalPanel.beast_gift_text("waystone:glow_frog") == JournalPanel.NO_GIFT_TEXT, "présent, ou caresse")
+	j.note_fact(Journal.BETES, BUSTARD, Journal.FACT_GIFT, 6)
+	j.note_fact(Journal.BETES, BUSTARD, Journal.FACT_CLOSE, 5)
+	check(JournalPanel.beast_facts(j, BUSTARD) == [[CarnetContent.fact_text(Journal.BETES, BUSTARD, Journal.FACT_CLOSE), 5],
+		[CarnetContent.fact_text(Journal.BETES, BUSTARD, Journal.FACT_GIFT), 6]], "faits dans l'ordre du carnet, avec leur jour")
+	# Gestes et tampon : pas dans un monde sans bêtes, sauf déjà notés.
+	var skills := func(who: Journal, with: WorldRules) -> Array:
+		return JournalPanel.page_entries(JournalPanel.Tab.SKILLS, who, false, null, with).map(func(e: Dictionary) -> String: return e["key"])
+	check(skills.call(j, rules).has(Journal.TEND_ANIMAL) and not skills.call(j, none).has(Journal.TEND_ANIMAL) and not skills.call(j, none).has(Journal.SHOO_ANIMAL),
+		"sans bêtes : pas de page pour les gestes")
+	check(JournalPanel.stamp_keys(j, null, rules).has(Journal.ALL_ANIMALS) and JournalPanel.stamp_keys(j, null).has(Journal.ALL_ANIMALS)
+		and not JournalPanel.stamp_keys(j, null, none).has(Journal.ALL_ANIMALS), "sans bêtes : pas de tampon impossible")
+	full.note(Journal.ETAPES, Journal.ALL_ANIMALS, {"day": 9})
+	check(JournalPanel.stamp_keys(full, null, none).has(Journal.ALL_ANIMALS), "déjà franchi : gardé")
+	# À l'écran.
+	var d := Discoveries.new()
+	d.claim(Journal.BETES, BUSTARD, "Tom", 3)
+	var panel := JournalPanel.new()
+	root.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	panel.size = Vector2(1280, 720)
+	panel.world_rules = rules
+	panel.setup(j, d, func() -> bool: return true, Vector3(1024, 70, 1024), "Léa")
+	panel.open_journal()
+	panel.select_tab(tab)
+	var list := "\n".join(panel.get_list_texts())
+	check(panel.entry_count() == 5 and list.contains("Crabe des sables") and not list.contains("Daguet")
+		and list.contains(CarnetContent.hint_of(Journal.BETES, DEER)) and list.contains(JournalPanel.OTHER_BEASTS_TEXT) and list.contains(scare), "la liste (%s)" % list)
+	panel.select_entry(1)
+	var detail := panel.get_detail_texts()
+	var page := "\n".join(detail)
+	check(panel.selected_key() == BUSTARD and page.contains("Outarde des prés") and page.contains("Où : dans les plaines.")
+		and page.contains("Laisse parfois : Œuf.") and page.contains("Première rencontre : jour 4, dans les plaines, à 276 m du point d'arrivée.")
+		and page.contains("Vue d'abord par Tom, jour 3.") and page.contains(CarnetContent.fact_text(Journal.BETES, BUSTARD, Journal.FACT_GIFT)) and "jour 6" in detail,
+		"la page de l'outarde (%s)" % page)
+	panel.select_entry(2)
+	check(not "\n".join(panel.get_detail_texts()).contains("Daguet"), "au crayon : l'indice, pas le nom")
+	# Aucun compte ni pourcentage, sur aucune page.
+	var all_texts := PackedStringArray()
+	var counts := RegEx.create_from_string("%|\\d+\\s*/\\s*\\d+|\\d+ sur \\d+|\\d+ (espèce|bête|caresse|fois)")
+	for journal: Journal in [j, full]:
+		panel.journal = journal
+		panel.select_tab(tab)
+		for i in panel.entry_count():
+			panel.select_entry(i)
+			all_texts.append_array(panel.get_texts())
+	check(counts.search("\n".join(all_texts)) == null, "ni compte ni pourcentage")
+	check(_forbidden_words(all_texts).is_empty(), "aucun mot interdit (%s)" % [_forbidden_words(all_texts)])
+	panel.world_rules = none
+	panel.journal = Journal.new()
+	panel.select_tab(tab)
+	check("\n".join(panel.get_list_texts()).contains(JournalPanel.NO_BEASTS_TEXT) and not "\n".join(panel.get_list_texts()).contains(scare), "monde sans bêtes, à l'écran")
+	panel.free()
+
+
+func _test_animal_icons() -> void:
+	var seen := {}
+	for midpoly in [true, false]:
+		for key in Animals.keys():
+			var image := AnimalIcons.build_image(Animals.species(key), midpoly)
+			var filled := 0
+			for y in range(0, AnimalIcons.SIDE, 4):
+				for x in range(0, AnimalIcons.SIDE, 4):
+					filled += int(image.get_pixel(x, y).a > 0.5)
+			var part := float(filled) / pow(AnimalIcons.SIDE / 4.0, 2.0)
+			var corner := image.get_pixel(0, 0).a + image.get_pixel(AnimalIcons.SIDE - 1, 0).a
+			check(image.get_size() == Vector2i(AnimalIcons.SIDE, AnimalIcons.SIDE) and part > 0.12 and part < 0.85 and corner == 0.0,
+				"%s (%s) : une silhouette dans son cadre (%.2f)" % [key, "mid-poly" if midpoly else "blocs", part])
+			seen[hash(image.get_data())] = key
+	check(seen.size() == 2 * Animals.keys().size(), "toutes différentes, dans les deux styles")
+	check(not AnimalIcons.build_image(Animals.species("pack:griffon"), true).is_invisible(), "espèce inconnue : le corps neutre")
+	AnimalIcons.warm_up()
+	var swatch := AnimalIcons.swatch(DEER, 48.0)
+	check(swatch.custom_minimum_size == Vector2(48, 48) and swatch.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		and (swatch as TextureRect).texture == AnimalIcons.icon(DEER), "pastille : faite une fois, laisse passer les clics")
+	check(AnimalIcons.icon(DEER).get_image().get_data() == AnimalIcons.build_image(Animals.species(DEER), VisualSettings.midpoly()).get_data(),
+		"dessinée d'avance (sur d'autres fils) ou à la demande : la même")
+	swatch.free()
 
 
 ## Blocs faits avec les présents (ids 27 à 29) : dans les deux atlas, un motif
@@ -11204,6 +11519,7 @@ func _test_journal() -> void:
 			Journal.ETAPES: {},
 			Journal.PIERRES: {},
 			Journal.FRAGMENTS: {},
+			Journal.BETES: {},
 			"souvenirs": {"waystone:coquillage": {"day": 3}},
 		},
 		"stats": {Journal.STAT_ON_FOOT: 1834.5, Journal.STAT_DAYS: 3, "waystone:nage": 12, "waystone:bizarre": "x"},
@@ -11343,7 +11659,11 @@ func _test_next_piste() -> void:
 	j.note(Journal.PIERRES, WS.MOTHER_KEY)
 	check(keys.call(day) == "waystone:piste.waystones", "la Pierre-Mère ne fait pas la piste des pierres")
 	j.note(Journal.PIERRES, "waystone:stone.4_4")
-	check(keys.call(day) == "waystone:piste.journal", "une pierre de chemin vue : la piste du carnet")
+	check(keys.call(day) == "waystone:piste.animal", "une pierre de chemin vue : la piste des bêtes (jalon 10)")
+	j.note(Journal.BETES, "waystone:moss_deer")
+	check(keys.call(day) == "waystone:piste.animal", "vue seulement : pas encore, il faut l'approcher")
+	j.note(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL)
+	check(keys.call(day) == "waystone:piste.journal", "une bête approchée : la piste du carnet")
 	var prefix := {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
 	check(Journal.is_known_condition(prefix) and Journal.condition_met(j, prefix)
 		and not Journal.condition_met(Journal.new(), prefix), "condition {cat, prefix}")
@@ -11382,8 +11702,7 @@ func _test_carnet_content() -> void:
 	var re := RegEx.create_from_string("\"([a-z0-9_]+:[a-z0-9_.]+)\"\\s*:\\s*\\{")
 	var written := re.search_all(text).size()
 	var read := 0
-	# (« betes » : textes seuls jusqu'à l'étape 9, pas encore une catégorie.)
-	for cat: String in Journal.CATEGORIES + ([Journal.BETES] as Array[String]):
+	for cat: String in Journal.CATEGORIES:
 		read += (data.get(cat, {}) as Dictionary).size()
 	check(read > 0 and written == read, "clés uniques dans chaque catégorie (%d écrites, %d lues)" % [written, read])
 	var expected := {
@@ -11394,11 +11713,13 @@ func _test_carnet_content() -> void:
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
 			Journal.EAT, Journal.REST_BY_FIRE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
-			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
 		Journal.FRAGMENTS: [],
+		# Jalon 10 : les espèces d'animals.json, et elles seules.
+		Journal.BETES: Animals.keys(),
 	}
 	for i in WS.FRAGMENT_COUNT:
 		expected[Journal.FRAGMENTS].append("%s%02d" % [WS.WAYSTONE_FRAGMENT_PREFIX, i + 1])
@@ -11423,8 +11744,8 @@ func _test_carnet_content() -> void:
 		var extra := have.filter(func(k: String) -> bool: return not want.has(k))
 		check(missing.is_empty() and extra.is_empty(), "%s : %d entrées couvertes (manque %s, en trop %s)"
 			% [cat, want.size(), missing, extra])
-	check(data.size() == Journal.CATEGORIES.size() + 2 and data.has(Journal.BETES) and not Journal.CATEGORIES.has(Journal.BETES),
-		"six catégories, les textes des bêtes et les pistes, rien d'autre")
+	check(data.size() == Journal.CATEGORIES.size() + 1 and Journal.CATEGORIES.size() == 7 and Journal.CATEGORIES[6] == Journal.BETES,
+		"sept catégories (les bêtes à la fin) et les pistes, rien d'autre")
 	# Textes : nom, texte et indice ; clés en « waystone: » ; touches connues.
 	var all_texts := PackedStringArray()
 	var all_ok := true
@@ -11470,7 +11791,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 11, "11 pistes (%d)" % pistes.size())
+	check(pistes.size() == 12, "12 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -11488,8 +11809,11 @@ func _test_carnet_content() -> void:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
 	check(evenings == 1 and pistes[7]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
-		and pistes[9]["key"] == "waystone:piste.waystones" and pistes[10]["key"] == "waystone:piste.journal",
-		"ordre du plan (les pierres avant le carnet), une seule piste du soir")
+		and pistes[9]["key"] == "waystone:piste.waystones" and pistes[10]["key"] == "waystone:piste.animal"
+		and pistes[11]["key"] == "waystone:piste.journal",
+		"ordre du plan (les pierres, puis les bêtes, avant le carnet), une seule piste du soir")
+	check(pistes[10]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[10]["text"]),
+		"piste des bêtes : une bête approchée, la touche pour tendre la main")
 	check(pistes[9]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
 		and "{toggle_map}" in str(pistes[9]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
 	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
@@ -11703,7 +12027,7 @@ func _test_journal_texts() -> void:
 	var eaten := Journal.new()
 	eaten.note(Journal.SAVOIR_FAIRE, Journal.EAT, {"day": 1})
 	check((skills_of.call(eaten, WorldRules.with_preset(WS.RULES_BALADE)) as Array).has(Journal.EAT), "déjà noté : gardé partout")
-	check(JournalPanel.page_entries(JournalPanel.Tab.TRAVELS, j, true).is_empty() and JournalPanel.page_entries(9, j, true).is_empty(),
+	check(JournalPanel.page_entries(JournalPanel.Tab.TRAVELS, j, true).is_empty() and JournalPanel.page_entries(10, j, true).is_empty(),
 		"Voyages, onglet inconnu : pas d'entrées")
 	check(JournalPanel.hint_text(Journal.SAVOIR_FAIRE, "waystone:lantern") == CarnetContent.hint_of(Journal.SAVOIR_FAIRE, "waystone:lantern"),
 		"indice des données d'abord")
@@ -11736,6 +12060,7 @@ func _test_journal_panel_build() -> void:
 		"en-tête (vide)")
 	for tab_name in JournalPanel.TAB_NAMES:
 		check(joined.contains(tab_name), "ruban « %s »" % tab_name)
+	check(joined.contains(JournalPanel.NO_BEASTS_TEXT), "monde aux règles inconnues : pas de page de bête")
 	check(joined.contains("……  « Là où les arbres se serrent, le bois ne manque pas. »")
 		and joined.contains(JournalPanel.EMPTY_LOG_HINT) and not joined.contains("%"), "carnet vide : pages au crayon")
 	var book := panel.get_book_rect()
@@ -13492,15 +13817,17 @@ func _test_vocabulary() -> void:
 	# Le contrôle lui-même.
 	check(_forbidden_words(_source_texts("const A := \"On n'a jamais faim.\"\n\t## \"un animal\"\nvar b := \"animal_distance\""))
 		== PackedStringArray(["faim"]), "un texte est relu ; ni les commentaires, ni les identifiants")
-	check(_forbidden_words(_content_texts({"_comment": "animal", "a": {"b": ["de la viande"]}, "waystone:x": "faim"}, ["waystone:x"]))
-		== PackedStringArray(["viande"]), "données : tous les niveaux, sauf les commentaires et l'exception")
+	check(_forbidden_words(_content_texts({"_comment": "animal", "a": {"b": ["de la viande", "waystone:tend_animal"]}, "waystone:x": "faim"},
+		["waystone:x"])) == PackedStringArray(["viande"]), "données : tous les niveaux, sauf les commentaires, les identifiants et l'exception")
 
 
-## Tous les textes d'un JSON lu, sauf ses commentaires et les clés `allowed`.
+## Tous les textes d'un JSON lu, sauf ses commentaires, les clés `allowed` et
+## les identifiants (« waystone:tend_animal », jamais montrés).
 static func _content_texts(v: Variant, allowed: Array) -> PackedStringArray:
 	var out := PackedStringArray()
 	if v is String:
-		out.append(v)
+		if RegEx.create_from_string("^[a-z0-9_]+:[a-z0-9_.]+$").search(v) == null:
+			out.append(v)
 	elif v is Array:
 		for item: Variant in v:
 			out.append_array(_content_texts(item, allowed))
@@ -16040,8 +16367,9 @@ func _test_journal_stones_tab() -> void:
 	var ws := _screen_waystones()
 	var tab := JournalPanel.Tab.STONES
 	check(JournalPanel.TAB_NAMES[tab] == "Pierres" and JournalPanel.TAB_CATEGORIES[tab] == Journal.PIERRES
-		and JournalPanel.TAB_NAMES[JournalPanel.Tab.TRAVELS] == "Voyages" and JournalPanel.TAB_NAMES.size() == 5
-		and JournalPanel.TAB_COLOR_KEYS.size() == 5, "cinquième onglet « Pierres », entre Savoir-faire et Voyages")
+		and JournalPanel.TAB_NAMES[JournalPanel.Tab.BEASTS] == "Bêtes" and JournalPanel.TAB_CATEGORIES[JournalPanel.Tab.BEASTS] == Journal.BETES
+		and JournalPanel.TAB_NAMES == (["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Voyages"] as Array[String])
+		and JournalPanel.TAB_COLOR_KEYS.size() == 6 and JournalPanel.TAB_CATEGORIES.size() == 6, "six onglets, « Bêtes » avant « Voyages »")
 	# Monde sans pierres : rien à remplir.
 	check(JournalPanel.page_entries(tab, Journal.new(), false).is_empty()
 		and JournalPanel.page_entries(tab, Journal.new(), false, Waystones.from_network(null)).is_empty(),
@@ -16219,14 +16547,23 @@ func _test_waystone_pistes() -> void:
 			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
 		j.note(cat_key[0], cat_key[1])
 	check(Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, ws)).get("key") == "waystone:piste.waystones"
-		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.journal",
-		"avec des pierres : la piste des pierres ; sans : celle du carnet")
+		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.animal",
+		"avec des pierres : la piste des pierres ; sans : celle des bêtes")
+	# Sans bêtes dans le monde (réglage), leur piste est sautée ; règles
+	# inconnues : gardée.
+	var beastless := WorldRules.from_dict({"preset": WS.RULES_DEFAULT, "overrides": {WS.RULE_ANIMALS: false}})
+	var beastly := WorldRules.with_preset(WS.RULES_DEFAULT)
+	check(Hud.pistes_for_world(all, ws, beastly) == all and Hud.pistes_for_world(all, ws).size() == all.size()
+		and not "waystone:piste.animal" in keys_of.call(Hud.pistes_for_world(all, ws, beastless))
+		and Hud.pistes_for_world(all, ws, beastless).size() == all.size() - 1 and Hud.pistes_for_world(all, none, beastless).size() == all.size() - 2
+		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none, beastless)).get("key") == "waystone:piste.journal",
+		"monde sans bêtes : la piste des bêtes est sautée")
 	# Une Mère reçue mais aucune pierre (places toutes sautées) : la piste
 	# des pierres ne pourrait jamais être faite, elle est sautée aussi.
 	var mother_only := Waystones.from_network({"stones": [], "mother": {"pos": null}})
 	check(mother_only.has_any() and not "waystone:piste.waystones" in keys_of.call(Hud.pistes_for_world(all, mother_only))
-		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, mother_only)).get("key") == "waystone:piste.journal",
-		"une Mère sans pierres : la piste des pierres est sautée, celle du carnet vient")
+		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, mother_only)).get("key") == "waystone:piste.animal",
+		"une Mère sans pierres : la piste des pierres est sautée, la suivante vient")
 	# Annonce aux anciens : pistes finies, aucune pierre de chemin au carnet,
 	# un monde avec des pierres.
 	var vet := Journal.new()

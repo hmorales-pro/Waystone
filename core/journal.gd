@@ -32,10 +32,11 @@ const ETAPES := "etapes"
 ## plus ancienne garde ces catégories telles quelles sans les comprendre.
 const PIERRES := "pierres"
 const FRAGMENTS := "fragments"
-## Bêtes (jalon 10) : pour l'instant, seulement la section des textes de
-## carnet.json (AnimalTexts) ; l'onglet et ses entrées viennent à l'étape 9.
+## Bêtes (jalon 10) : les espèces vues (clés d'animals.json), avec la contrée,
+## le lieu et des faits (ENTRY_FACTS). Toujours la dernière : on ajoute à la
+## fin.
 const BETES := "betes"
-const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS]
+const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS, BETES]
 
 ## Savoir-faire : gestes (les recettes sont « waystone: » + clé de la recette).
 const FOUND_BASE := "waystone:found_base"
@@ -68,6 +69,8 @@ const MOTHER_LIT := "waystone:mother_lit"
 ## Évanoui une première fois (jalon 10, Voyage) : on s'est réveillé chez soi,
 ## le sac au complet. Étape personnelle (PRIVATE_KEYS).
 const FIRST_FAINT := "waystone:first_faint"
+## Toutes les espèces du jeu de base ont été vues (has_all_animals).
+const ALL_ANIMALS := "waystone:all_animals"
 ## Entrées personnelles : jamais réclamées dans les découvertes du monde
 ## (pas de « découvert d'abord par… » : un évanouissement ne s'annonce pas).
 const PRIVATE_KEYS: Array[String] = [FIRST_FAINT]
@@ -94,6 +97,18 @@ const UI_JOURNAL := "journal"
 ## Champs d'une entrée : jour du monde où elle a été notée, et lieu (contrées).
 const ENTRY_DAY := "day"
 const ENTRY_AT := "at"
+## Bête : la contrée où elle a été vue (clé), et ses faits, {fait: jour du
+## monde}, notés une seule fois chacun (note_fact), jamais comptés : approchée
+## calmement, caressée, un présent reçu, regardée longtemps, nourrie. Un fait
+## inconnu est gardé, pas montré.
+const ENTRY_REGION := "region"
+const ENTRY_FACTS := "facts"
+const FACT_CLOSE := "close"
+const FACT_PETTED := "petted"
+const FACT_GIFT := "gift"
+const FACT_WATCHED := "watched"
+const FACT_FED := "fed"
+const FACTS: Array[String] = [FACT_CLOSE, FACT_WATCHED, FACT_PETTED, FACT_GIFT, FACT_FED]
 ## Fragment lu : la pierre où il est gravé (sa clé).
 const ENTRY_STONE := "stone"
 ## Étape MOTHER_LIT : l'épilogue, valeurs calculées par le serveur quand le
@@ -158,6 +173,35 @@ func has(cat: String, key: String) -> bool:
 ## Entrée notée (copie), {} si elle ne l'est pas.
 func entry_of(cat: String, key: String) -> Dictionary:
 	return (entries[cat][key] as Dictionary).duplicate(true) if has(cat, key) else {}
+
+
+## Note le fait `fact` (Journal.FACT_CLOSE…), au jour `day`, dans une entrée
+## déjà notée. Vrai seulement s'il est nouveau (un fait n'est jamais réécrit).
+## Des faits illisibles (sauvegarde abîmée) sont gardés tels quels : rien ne
+## s'y ajoute.
+func note_fact(cat: String, key: String, fact: String, day: int) -> bool:
+	if fact.is_empty() or not has(cat, key):
+		return false
+	var entry: Dictionary = entries[cat][key]
+	var facts: Variant = entry.get(ENTRY_FACTS, {})
+	if not facts is Dictionary or (facts as Dictionary).has(fact):
+		return false
+	(facts as Dictionary)[fact] = day
+	entry[ENTRY_FACTS] = facts
+	return true
+
+
+## Vrai si le fait est déjà noté.
+func has_fact(cat: String, key: String, fact: String) -> bool:
+	if not has(cat, key):
+		return false
+	var facts: Variant = (entries[cat][key] as Dictionary).get(ENTRY_FACTS)
+	return facts is Dictionary and (facts as Dictionary).has(fact)
+
+
+## Jour où le fait a été noté (0 : pas noté, ou illisible).
+func fact_day(cat: String, key: String, fact: String) -> int:
+	return entry_day({ENTRY_DAY: entries[cat][key][ENTRY_FACTS][fact]}) if has_fact(cat, key, fact) else 0
 
 
 ## Nombre d'entrées notées dans la catégorie.
@@ -322,6 +366,16 @@ func has_all_land_regions() -> bool:
 		if not has(CONTREES, key):
 			return false
 	return true
+
+
+# --- Bêtes ----------------------------------------------------------------------------
+
+## Vrai si le carnet a vu toutes les espèces du jeu de base (« waystone:… »)
+## que contient le registre `reg` (null : celui du jeu ; Animals) : comptées
+## dans le registre, jamais celles d'un pack. Aucune espèce : faux.
+func has_all_animals(reg: Variant = null) -> bool:
+	var base := Animals.keys(reg).filter(func(k: String) -> bool: return k.begins_with(WS.BASE_NAMESPACE))
+	return not base.is_empty() and base.all(func(k: String) -> bool: return has(BETES, k))
 
 
 # --- Matières -------------------------------------------------------------------------

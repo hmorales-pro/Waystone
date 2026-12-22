@@ -239,6 +239,8 @@ func receive_world_info(info: Dictionary) -> void:
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
 	animal_field.setup(info.get("animals"), world)
+	if animal_field.enabled:
+		AnimalIcons.warm_up()
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
 	_check_souvenirs()
 	if not multiplayer.is_server():
@@ -506,6 +508,14 @@ func _check_souvenirs() -> void:
 		return
 	if hud.carnet_notices_shown:
 		hud.notify(Souvenirs.notice(Souvenirs.ordered(gained)))
+
+
+## Un fait nouveau sur une entrée de son carnet (jalon 10, une bête approchée,
+## caressée…), noté par le serveur : la page ouverte le montre, sans annonce.
+@rpc("authority", "call_local", "reliable")
+func receive_journal_fact(cat: String, key: String, fact: String, day: int) -> void:
+	if journal.note_fact(cat, key, fact, day) and local_player != null:
+		hud.journal_updated()
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).

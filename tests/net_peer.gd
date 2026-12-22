@@ -54,9 +54,10 @@ extends SceneTree
 ## (l'hôte écrit ce qu'il voit dans BEASTS_FILE, que le client lit) ; avant
 ## cela, les bêtes en liberté, le client vient à l'une d'elles au pas
 ## (_walk_to), une craintive s'il y en a : elle reste, et E lui donne son
-## présent ; puis, les bêtes figées, il approche la main d'une autre et reçoit
-## son présent, l'hôte le voit et reçoit le sien de la même bête, le même jour ;
-## frappée de trop loin elle ne sent rien, de près elle se méfie du client, pas
+## présent ; son carnet reçoit l'espèce, « vue d'abord par… » et ses faits
+## (approchée, caressée, un présent) ; puis, les bêtes figées, il approche la
+## main d'une autre et reçoit son présent, l'hôte le voit et reçoit le sien de la
+## même bête, le même jour ; frappée de trop loin elle ne sent rien, de près elle se méfie du client, pas
 ## de l'hôte ; à 250 blocs de là, plus aucune de ces bêtes n'est affichée.
 ## Glanage (jalon 10) : le client casse un feuillage d'origine où il sait, par
 ## le même tirage que le serveur, qu'il y a des baies ; elles lui arrivent par
@@ -1554,7 +1555,22 @@ func _client_walk(player: Player) -> bool:
 	if not (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL):
 		_fail("« Approcher une bête » absent du carnet du client")
 		return false
-	_log("bêtes : approchée au pas, « %s »" % said)
+	# Au carnet (étape 9) : l'espèce avec sa contrée, « vue d'abord par… »,
+	# puis ses faits, un message chacun ; « approchée » vient au relevé suivant.
+	var journal: Journal = _game.journal
+	var species := v.species_key
+	var facts := func() -> Array: return Journal.FACTS.filter(func(f: String) -> bool: return journal.has_fact(Journal.BETES, species, f))
+	if not await _until(player, func() -> bool: return ([Journal.FACT_CLOSE, Journal.FACT_PETTED, Journal.FACT_GIFT] as Array).all(
+			func(f: String) -> bool: return facts.call().has(f))):
+		_fail("faits du carnet sur %s : %s" % [species, journal.entry_of(Journal.BETES, species)])
+		return false
+	var entry := journal.entry_of(Journal.BETES, species)
+	var first: String = _game.discoveries.by_of(Journal.BETES, species)
+	if not CarnetContent.has_entry(Journal.CONTREES, str(entry.get(Journal.ENTRY_REGION))) or Journal.entry_day(entry) < 1 \
+			or not first in [HOST_NICK, CLIENT_NICK]:
+		_fail("entrée de %s au carnet : %s, vue d'abord par « %s »" % [species, entry, first])
+		return false
+	_log("bêtes : approchée au pas, « %s » ; au carnet : %s, %s (vue d'abord par %s)" % [said, entry[Journal.ENTRY_REGION], facts.call(), first])
 	return true
 
 

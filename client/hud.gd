@@ -368,20 +368,25 @@ func entry_name_of(category: String, key: String) -> String:
 ## Pistes de ce monde (`pistes` : celles du carnet) : sans pierres de chemin
 ## reçues (`ws` sans pierres, même avec une Mère : places toutes sautées),
 ## celles qui en parlent (condition dans la catégorie Pierres) sont sautées,
-## pour qu'aucune piste ne reste impossible à finir.
-static func pistes_for_world(pistes: Array, ws: Waystones) -> Array:
-	if ws != null and not ws.stones.is_empty():
-		return pistes
+## pour qu'aucune piste ne reste impossible à finir ; celle qui demande
+## d'approcher une bête aussi dans un monde sans bêtes (`rules` ; null : on ne
+## sait pas, gardée).
+static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = null) -> Array:
+	var stones := ws != null and not ws.stones.is_empty()
+	var beasts := rules == null or rules.animals_enabled()
 	return pistes.filter(func(p: Dictionary) -> bool:
 		var cond: Variant = p.get("done")
-		return not (cond is Dictionary and (cond as Dictionary).get("cat") == Journal.PIERRES))
+		if not cond is Dictionary:
+			return true
+		var about_beasts: bool = cond.get("cat") == Journal.BETES or cond.get("key") == Journal.TEND_ANIMAL
+		return (stones or cond.get("cat") != Journal.PIERRES) and (beasts or not about_beasts))
 
 
 ## La piste du moment (Journal.next_piste, pistes de ce monde), {} sans.
 func current_piste() -> Dictionary:
 	if journal == null or sky == null:
 		return {}
-	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones))
+	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules))
 
 
 ## Vrai si l'annonce aux anciens est à faire : les pistes sont finies (le

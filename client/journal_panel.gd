@@ -7,8 +7,8 @@ extends Control
 ##
 ## - En-tête : « Carnet de route de Léa » (page de gauche) ; « Jour 12 du
 ##   monde · 6 jours de voyage » (page de droite).
-## - Cinq onglets en rubans sur le bord droit, chacun avec son nom :
-##   Contrées, Matières, Savoir-faire, Pierres, Voyages.
+## - Six onglets en rubans sur le bord droit, chacun avec son nom :
+##   Contrées, Matières, Savoir-faire, Pierres, Bêtes, Voyages.
 ## - Page de gauche : la liste ; page de droite : le détail de l'entrée
 ##   choisie. Une entrée notée : icône, nom, « jour N » ; une page encore
 ##   vide : « …… » puis son indice entre guillemets, au crayon (gris ET
@@ -19,6 +19,10 @@ extends Control
 ##   une page au crayon par contrée terrestre sans pierre vue ; puis les
 ##   fragments lus, dans l'ordre du fil. Jamais le nombre de pierres du monde.
 ##   Monde sans pierres : rien à remplir.
+## - Bêtes (jalon 10) : les espèces vues (dessin, caractère une fois
+##   approchée, présent, faits notés avec leur jour, jamais comptés), puis une
+##   page au crayon par espèce des contrées du carnet ; s'il en manque
+##   d'autres, une seule ligne. Monde sans bêtes : rien à remplir.
 ## - Voyages : le journal daté (calculé à partir des jours des entrées, et
 ##   des pierres rallumées par soi), les chiffres, et les tampons des étapes.
 ## - Les entrées notées depuis la dernière ouverture portent ✦ (mémoire du
@@ -35,15 +39,16 @@ signal closed
 ## le carnet et la partie fait passer l'aurore (client/aurora.gd).
 signal aurora_requested
 
-enum Tab { REGIONS, MATERIALS, SKILLS, STONES, TRAVELS }
-const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Voyages"]
+enum Tab { REGIONS, MATERIALS, SKILLS, STONES, BEASTS, TRAVELS }
+const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Voyages"]
 ## Catégorie du carnet listée par chaque onglet ("" : Voyages ; Pierres :
 ## les pierres, puis les fragments).
-const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, Journal.PIERRES, ""]
+const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, Journal.PIERRES,
+	Journal.BETES, ""]
 ## Couleur de chaque ruban, et de la couverture (palette du Passeur). Pierres :
 ## le turquoise des pierres de chemin.
 const TAB_COLOR_KEYS: Array[String] = ["waystone:rouille", "waystone:sapin", "waystone:marine", "waystone:lagon",
-	"waystone:ocre"]
+	"waystone:mousse", "waystone:ocre"]
 const COVER_COLOR_KEY := "waystone:noisette"
 ## Plein des symboles d'une pierre rallumée et de la Mère embrasée (le code
 ## froid / chaud des pierres, assez foncé pour le papier).
@@ -77,6 +82,15 @@ const EMPTY_LOG_HINT := "Le voyage commence à peine."
 const GROUP_FRAGMENTS := "Fragments gravés"
 const GROUP_ELSEWHERE := "Ailleurs"
 const NO_STONES_TEXT := "Pas de pierres de chemin dans ce monde."
+## Onglet Bêtes : la ligne d'un monde sans bêtes, celle des espèces des
+## contrées pas encore vues (rien d'autre dans l'onglet : la suivante), et le
+## rappel du bas. Page d'une espèce : son présent, ou son absence.
+const NO_BEASTS_TEXT := "Pas de bêtes dans ce monde."
+const OTHER_BEASTS_TEXT := "D'autres bêtes vivent ailleurs."
+const SOME_BEASTS_TEXT := "Des bêtes vivent sur cette île. Va doucement : elles se montrent."
+const SCARE_TEXT := "Frapper ({break_block}) fait fuir une bête ; elle se méfiera de toi."
+const GIFT_TEXT := "Laisse parfois : %s."
+const NO_GIFT_TEXT := "Ne laisse rien : une caresse suffit."
 ## La Pierre-Mère embrasée (étape 7) : l'épilogue (étape « La Pierre-Mère »
 ## du carnet), ou la ligne de qui est venu après ; le bouton de l'aurore
 ## (la touche Entrée aussi, jamais Espace : c'est le saut).
@@ -87,6 +101,7 @@ const AURORA_BUTTON_TEXT := "Revoir l'aurore"
 const DISCOVERY_WORDS := {
 	Journal.PIERRES: ["Trouvée d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir trouvée."],
 	Journal.FRAGMENTS: ["Lu d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir lu."],
+	Journal.BETES: ["Vue d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir vue."],
 }
 const DISCOVERY_DEFAULT: Array[String] = ["Découvert d'abord par %s, jour %d.", "Tu es le premier Passeur à l'avoir vu."]
 const FOOTER_LEFT := "← → : onglet    ↑ ↓ : parcourir"
@@ -118,6 +133,8 @@ const ROW_GAP := 2
 const ROW_PADDING := 4
 const ROW_ICON := 26.0
 const DETAIL_ICON := 48.0
+## Dessin d'une bête sur sa page (au plus AnimalIcons.SIDE : jamais agrandi).
+const BEAST_DRAWING := 112.0
 const STAMP_SIDE := 40.0
 const STAMP_GAP := 6
 const PARAGRAPH_GAP := 10
@@ -151,7 +168,8 @@ var nickname := ""
 ## Pierres, noms des pierres dans le journal daté.
 var waystones: Waystones
 ## Règles du monde reçues (jalon 10) : sans corps, pas de tampon
-## « Réveillé chez soi » à attendre (null : tous les tampons).
+## « Réveillé chez soi » à attendre ; sans bêtes, ni page ni tampon pour elles
+## (null : on ne sait pas, voir page_entries et stamp_keys).
 var world_rules: WorldRules
 var world_time := 0.0
 ## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
@@ -381,9 +399,10 @@ func detail_scroll_position() -> int:
 ## les pages encore vides. Savoir-faire : les recettes, puis les gestes ;
 ## « Accueillir quelqu'un » n'a pas de page vide tant qu'aucun second pseudo
 ## n'est venu, ni « Manger » et « Se reposer au coin du feu » dans un monde où
-## cela n'existe pas (`rules` ; null : on ne sait pas, pas de page vide).
-## Pierres : stone_entries (`ws` : les pierres reçues). Les entrées notées que
-## le contenu du carnet ne décrit pas sont ignorées.
+## cela n'existe pas (`rules` ; null : on ne sait pas, pas de page vide), ni les
+## gestes envers les bêtes dans un monde sans bêtes.
+## Pierres : stone_entries (`ws` : les pierres reçues). Bêtes : beast_entries.
+## Les entrées notées que le contenu du carnet ne décrit pas sont ignorées.
 static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = null,
 		rules: WorldRules = null) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -392,6 +411,8 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 	var cat := TAB_CATEGORIES[t]
 	if cat == Journal.PIERRES:
 		return stone_entries(j, ws)
+	if cat == Journal.BETES:
+		return beast_entries(j, rules)
 	if cat != Journal.SAVOIR_FAIRE:
 		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
 		return out
@@ -399,7 +420,10 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 	for r: Dictionary in Recipes.LIST:
 		recipes.append(Journal.recipe_key(r["key"]))
 	# Gestes qui n'ont pas (encore) lieu d'être dans ce monde.
+	var no_beasts := rules != null and not rules.animals_enabled()
 	var absent := {
+		Journal.TEND_ANIMAL: no_beasts,
+		Journal.SHOO_ANIMAL: no_beasts,
 		Journal.WELCOME_GUEST: not had_guests,
 		Journal.EAT: rules == null or not rules.appetite_enabled(),
 		Journal.REST_BY_FIRE: rules == null or not rules.body_enabled(),
@@ -499,6 +523,71 @@ static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
 	if fragments.is_empty() and ws != null and not ws.stones.is_empty() and not data_keys.is_empty():
 		fragments.append(_entry(GROUP_FRAGMENTS, fcat, data_keys[0], null, 0))
 	out.append_array(fragments)
+	return out
+
+
+## Onglet Bêtes : les espèces notées (par jour), puis une page au crayon par
+## espèce qui vit dans une contrée déjà au carnet. Les autres ne sont pas
+## montrées une à une (beast_notes). Sans bêtes dans le monde (`rules` null ou
+## règle fausse) : seulement ce qui est noté. Une espèce que ce jeu ne connaît
+## pas (pack absent) reste dans le carnet, sans page.
+static func beast_entries(j: Journal, rules: WorldRules) -> Array[Dictionary]:
+	var shown: Array[String] = []
+	for key in CarnetContent.keys_of(Journal.BETES):
+		if (j != null and j.has(Journal.BETES, key)) or (_has_beasts(rules) and _lives_nearby(key, j)):
+			shown.append(key)
+	return _group_entries(Journal.BETES, shown, j, "")
+
+
+static func _has_beasts(rules: WorldRules) -> bool:
+	return rules != null and rules.animals_enabled()
+
+
+## Vrai si l'espèce `key` vit dans une contrée du carnet `j`.
+static func _lives_nearby(key: String, j: Journal) -> bool:
+	return j != null and (Animals.species(key)["regions"] as Array).any(func(region: String) -> bool:
+		return j.has(Journal.CONTREES, region))
+
+
+## Ce que dit le bas de l'onglet Bêtes : [celles qui n'ont pas de page ici
+## ("" : aucune), le rappel sur les coups ("" sans bêtes)]. Jamais combien.
+static func beast_notes(j: Journal, rules: WorldRules) -> PackedStringArray:
+	if not _has_beasts(rules):
+		return ["" if not beast_entries(j, rules).is_empty() else NO_BEASTS_TEXT, ""]
+	var pages := beast_entries(j, rules).size()
+	var others := ""
+	if pages == 0:
+		others = SOME_BEASTS_TEXT
+	elif pages < CarnetContent.keys_of(Journal.BETES).size():
+		others = OTHER_BEASTS_TEXT
+	return [others, KeyLabels.fill(SCARE_TEXT)]
+
+
+## « Où : sur les cimes enneigées et dans la montagne. », "" si on ne sait pas.
+static func beast_where_text(key: String) -> String:
+	var where := PackedStringArray()
+	for region: String in Animals.species(key)["regions"]:
+		where.append(Waystones.in_region(region))
+	return "" if where.is_empty() else "Où : %s." % Journal.join_and(where)
+
+
+## « Laisse parfois : Bois de mue. », ou qu'une caresse lui suffit.
+static func beast_gift_text(key: String) -> String:
+	var gift: Dictionary = Animals.species(key)["gift"]
+	return NO_GIFT_TEXT if gift.is_empty() else GIFT_TEXT % Items.display_name(gift["item"])
+
+
+## Faits notés sur l'espèce `key` : [[texte, jour]], dans l'ordre de
+## Journal.FACTS (son caractère d'abord). Un fait inconnu, ou sans texte pour
+## cette espèce, n'est pas montré.
+static func beast_facts(j: Journal, key: String) -> Array:
+	var out := []
+	if j == null:
+		return out
+	for fact in Journal.FACTS:
+		var text := CarnetContent.fact_text(Journal.BETES, key, fact)
+		if j.has_fact(Journal.BETES, key, fact) and not text.is_empty():
+			out.append([KeyLabels.fill(text), j.fact_day(Journal.BETES, key, fact)])
 	return out
 
 
@@ -704,8 +793,8 @@ static func number_lines(j: Journal) -> Array:
 ## sont remplies d'après la liste reçue `ws` (« … la pierre de chemin du
 ## marais. ») ; les pierres de son carnet rallumées par `own` ajoutent leur
 ## ligne, CALCULÉE (rien de plus n'est stocké), au jour du rallumage, après
-## les pierres et avant les fragments (« Rallumé la pierre de chemin du
-## marais. »).
+## les pierres et avant les fragments et les bêtes (« Rallumé la pierre de
+## chemin du marais. »).
 static func dated_log_texts(j: Journal, ws: Waystones = null, own := "") -> Array[Dictionary]:
 	var relit := relit_by_day(j, ws, own)
 	var by_day := {}
@@ -714,7 +803,7 @@ static func dated_log_texts(j: Journal, ws: Waystones = null, own := "") -> Arra
 		var lines := PackedStringArray()
 		var relit_done := false
 		for e: Array in d["entries"]:
-			if e[0] == Journal.FRAGMENTS and not relit_done:
+			if (e[0] == Journal.FRAGMENTS or e[0] == Journal.BETES) and not relit_done:
 				lines.append_array(relit.get(day, PackedStringArray()))
 				relit_done = true
 			var text := CarnetContent.log_of(e[0], e[1])
@@ -798,6 +887,14 @@ func refresh(keep_selection := true) -> void:
 			var row := _make_row(e, i)
 			_rows.append(row)
 			_list.add_child(row)
+	if tab == Tab.BEASTS:
+		var notes := beast_notes(j, world_rules)
+		if not notes[0].is_empty():
+			_list.add_child(_label("%s  « %s »" % [BLANK, notes[0]], WS.JOURNAL_BODY_FONT_SIZE, _pencil(), _italic))
+		if not notes[1].is_empty():
+			_list.add_child(_spacer())
+			_list.add_child(_rule())
+			_list.add_child(_label(notes[1], SMALL_FONT_SIZE, _ink(META_ALPHA)))
 	_layout_ribbons()
 	_update_selection()
 
@@ -815,8 +912,11 @@ func _update_selection() -> void:
 		_ensure_visible.call_deferred(selected)
 
 
+## La dernière ligne amène avec elle ce qui la suit (bas de l'onglet Bêtes).
 func _ensure_visible(i: int) -> void:
 	if i < _rows.size() and is_instance_valid(_rows[i]) and _list_scroll.is_inside_tree():
+		if i == _rows.size() - 1 and _rows.size() > 1:
+			_list_scroll.ensure_control_visible(_list.get_child(-1))
 		_list_scroll.ensure_control_visible(_rows[i])
 
 
@@ -862,13 +962,15 @@ static func entry_hint(e: Dictionary) -> String:
 
 
 ## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc ou de
-## l'objet (matière, recette, geste), losange (pierre de chemin, plein si elle
-## est rallumée), étoile (Pierre-Mère), spirale (fragment).
+## l'objet (matière, recette, geste), dessin (bête), losange (pierre de chemin,
+## plein si elle est rallumée), étoile (Pierre-Mère), spirale (fragment).
 func _icon(cat: String, key: String, side: float) -> Control:
 	if cat == Journal.CONTREES:
 		return JournalMark.create(JournalMark.Kind.COLOR_SQUARE, side, region_color(key))
 	if cat == Journal.FRAGMENTS:
 		return JournalMark.create(JournalMark.Kind.SPIRAL, side)
+	if cat == Journal.BETES:
+		return AnimalIcons.swatch(key, side)
 	if cat == Journal.PIERRES:
 		return JournalMark.create(stone_mark_kind(key, waystones), side,
 			WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY if key == WS.MOTHER_KEY else STONE_LIT_COLOR_KEY])
@@ -911,7 +1013,7 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 		return
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", PARAGRAPH_GAP)
-	head.add_child(_icon(cat, key, DETAIL_ICON))
+	head.add_child(_icon(cat, key, BEAST_DRAWING if cat == Journal.BETES else DETAIL_ICON))
 	var title := _label(entry_name(cat, key, waystones), DETAIL_TITLE_FONT_SIZE, _ink(), _bold)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -935,6 +1037,14 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 				_detail.add_child(_label(souvenir, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		Journal.BETES:
+			for line in [beast_where_text(key), beast_gift_text(key)]:
+				if not line.is_empty():
+					_detail.add_child(_label(line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			for fact: Array in beast_facts(j, key):
+				_detail.add_child(_dated_row(fact[0], fact[1]))
+			if day > 0:
+				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day, "Première rencontre"), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.PIERRES:
 			for line in stone_detail_lines(key, j, waystones, day):
 				_detail.add_child(_label(line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
@@ -1111,13 +1221,32 @@ static func stone_detail_lines(key: String, j: Journal, ws: Waystones, day: int)
 	return out
 
 
-## « Vu pour la première fois : jour 4, à 610 m du point d'arrivée. »
-func _first_seen_text(entry: Dictionary, day: int) -> String:
+## « ·  Il s'est laissé caresser.        jour 3 »
+func _dated_row(text: String, day: int) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", PARAGRAPH_GAP)
+	var l := _label("·  " + text, WS.JOURNAL_BODY_FONT_SIZE, _ink())
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	if day > 0:
+		var d := _label("jour %d" % day, SMALL_FONT_SIZE, _ink(META_ALPHA))
+		d.autowrap_mode = TextServer.AUTOWRAP_OFF
+		row.add_child(d)
+	return row
+
+
+## « Vu pour la première fois : jour 4, à 610 m du point d'arrivée. » ; une
+## bête, avec sa contrée (« Première rencontre : jour 4, en forêt, à… »).
+func _first_seen_text(entry: Dictionary, day: int, seen := "Vu pour la première fois") -> String:
 	var at: Variant = entry.get(Journal.ENTRY_AT)
+	var region: Variant = entry.get(Journal.ENTRY_REGION)
+	var when := "%s : jour %d" % [seen, day]
+	if region is String and CarnetContent.has_entry(Journal.CONTREES, region):
+		when += ", " + Waystones.in_region(region)
 	if at is Array and (at as Array).size() == 2 and (at[0] is int or at[0] is float) and (at[1] is int or at[1] is float):
 		var d := roundi(Vector2(float(at[0]) - arrival.x, float(at[1]) - arrival.z).length())
-		return "Vu pour la première fois : jour %d, à %s m du point d'arrivée." % [day, format_count(d)]
-	return "Vu pour la première fois : jour %d." % day
+		return "%s, à %s m du point d'arrivée." % [when, format_count(d)]
+	return when + "."
 
 
 ## « Il faut : » puis chaque ingrédient avec son icône (« Argile ×3 »).
@@ -1179,17 +1308,21 @@ func _build_numbers(j: Journal) -> void:
 ## Étapes dont Voyages montre le tampon : toutes celles des données, sauf
 ## « La Pierre-Mère » pour qui ne l'a pas alors qu'elle brûle déjà (venu
 ## après : ce tampon lui est impossible, son indice au futur mentirait), et
-## « Réveillé chez soi » pas encore franchi dans un monde sans corps
-## (`rules` sans corps du Passeur : Balade ; null : on ne sait pas, montré).
+## ceux qu'on ne peut pas franchir dans ce monde : « Réveillé chez soi » sans
+## corps du Passeur (Balade), « Toutes les bêtes » sans bêtes (`rules` ; null :
+## on ne sait pas, montrés).
 static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> Array[String]:
 	var out: Array[String] = []
 	var burning := ws != null and ws.mother != null and ws.mother.lit
 	var no_body := rules != null and not rules.body_enabled()
+	var no_beasts := rules != null and not rules.animals_enabled()
 	for key in CarnetContent.keys_of(Journal.ETAPES):
 		var noted := j != null and j.has(Journal.ETAPES, key)
 		if key == Journal.MOTHER_LIT and burning and not noted:
 			continue
 		if key == Journal.FIRST_FAINT and no_body and not noted:
+			continue
+		if key == Journal.ALL_ANIMALS and no_beasts and not noted:
 			continue
 		out.append(key)
 	return out

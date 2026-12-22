@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json) : ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; ses pages viendront avec l'onglet des bêtes ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade).",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json, mêmes noms) : l'onglet Bêtes, avec une ligne par fait noté (« text_close » : approchée calmement, dit son caractère ; « text_watched » : regardée longtemps ; « text_petted », « text_gift », « text_fed »), et ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; étape « waystone:all_animals » : toutes les espèces du jeu de base vues ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade).",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -365,6 +365,12 @@
 			"hint": "Chaque contrée a sa matière : va les voir toutes.",
 			"log": "Fait le tour des contrées."
 		},
+		"waystone:all_animals": {
+			"name": "Toutes les bêtes",
+			"text": "De la forêt au large, tu les as toutes croisées une fois.",
+			"hint": "Chaque contrée a ses bêtes : va lentement, elles se montrent.",
+			"log": "Croisé toutes les bêtes de l'île."
+		},
 		"waystone:one_week": {
 			"name": "Une semaine sur l'île",
 			"text": "Sept jours. L'île commence à te ressembler.",
@@ -550,39 +556,108 @@
 	},
 	"betes": {
 		"waystone:moss_deer": {
+			"name": "Daguet moussu",
+			"text": "Un jeune cerf aux bois couverts de mousse. Il fuit au moindre pas pressé ; approché au pas, il continue de brouter.",
+			"hint": "Sous les grands arbres, va lentement.",
+			"log": "Vu un daguet moussu.",
+			"text_close": "Craintif : approche-le au pas.",
+			"text_watched": "Regardé brouter un long moment.",
+			"text_petted": "Il s'est laissé caresser.",
+			"text_gift": "Il t'a laissé un bois de mue.",
+			"text_fed": "Il a mangé dans ta main.",
 			"gift_log": "+ {n} {item}, présent du daguet moussu",
 			"empty_log": "Le daguet moussu n'a rien pour toi aujourd'hui.",
 			"shoo_log": "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		},
 		"waystone:bustard": {
+			"name": "Outarde des prés",
+			"text": "Un grand oiseau qui arpente les plaines à pas mesurés. Reste tranquille : la curiosité l'amène jusqu'à toi.",
+			"hint": "Dans les plaines, un grand oiseau vient voir qui passe.",
+			"log": "Vu une outarde des prés.",
+			"text_close": "Curieuse : ne bouge plus, elle vient d'elle-même.",
+			"text_watched": "Regardée picorer un long moment.",
+			"text_petted": "Elle s'est laissé caresser.",
+			"text_gift": "Elle t'a laissé un œuf, encore tiède.",
+			"text_fed": "Elle a picoré dans ta main.",
 			"gift_log": "+ {n} {item}, présent de l'outarde",
 			"empty_log": "L'outarde n'a rien pour toi aujourd'hui.",
 			"shoo_log": "L'outarde s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
 		},
 		"waystone:glow_frog": {
+			"name": "Rainette luisante",
+			"text": "Une petite grenouille des mares, qui s'allume à la tombée du jour. Elle se laisse caresser.",
+			"hint": "Dans les marais, quelque chose luit la nuit.",
+			"log": "Vu une rainette luisante.",
+			"text_close": "Placide : elle ne s'écarte que si on la bouscule.",
+			"text_watched": "Regardée un long moment, sans un bruit.",
+			"text_petted": "Caressée du bout des doigts.",
+			"text_fed": "Elle a mangé dans ta main.",
 			"shoo_log": "La rainette s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
 		},
 		"waystone:crest_goat": {
+			"name": "Chèvre des crêtes",
+			"text": "Elle va de roche en roche, une collerette de laine au cou. Elle s'approche volontiers de qui ne la presse pas.",
+			"hint": "Sur les hauteurs, quelqu'un va de roche en roche.",
+			"log": "Vu une chèvre des crêtes.",
+			"text_close": "Curieuse : attends-la, elle viendra te flairer.",
+			"text_watched": "Regardée ruminer un long moment.",
+			"text_petted": "Elle s'est laissé gratter le front.",
+			"text_gift": "Elle t'a laissé une toison.",
+			"text_fed": "Elle a mangé dans ta main.",
 			"gift_log": "+ {n} {item}, présent de la chèvre des crêtes",
 			"empty_log": "La chèvre des crêtes n'a rien pour toi aujourd'hui.",
 			"shoo_log": "La chèvre des crêtes s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
 		},
 		"waystone:sand_crab": {
+			"name": "Crabe des sables",
+			"text": "Il va de côté, pinces levées, sans jamais se presser. Quand il grandit, il laisse sa vieille carapace sur le sable.",
+			"hint": "Sur les plages, regarde où tu mets les pieds.",
+			"log": "Vu un crabe des sables.",
+			"text_close": "Placide : il te laisse venir, et fait un pas de côté.",
+			"text_watched": "Regardé aller et venir un long moment.",
+			"text_petted": "Il s'est laissé caresser la carapace.",
+			"text_gift": "Il t'a laissé sa mue.",
+			"text_fed": "Il a mangé du bout des pinces.",
 			"gift_log": "+ {n} {item}, présent du crabe des sables",
 			"empty_log": "Le crabe des sables n'a rien pour toi aujourd'hui.",
 			"shoo_log": "Le crabe des sables s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		},
 		"waystone:tern": {
+			"name": "Sterne des îlots",
+			"text": "Un petit oiseau blanc à calotte noire, la queue en fourche. Il vit sur les îlots, loin des gens pressés.",
+			"hint": "Sur les îlots, des plumes blanches : approche sans courir.",
+			"log": "Vu une sterne des îlots.",
+			"text_close": "Craintive : approche-la au pas.",
+			"text_watched": "Regardée trottiner un long moment.",
+			"text_petted": "Elle s'est laissé caresser.",
+			"text_gift": "Elle t'a laissé une plume.",
+			"text_fed": "Elle a mangé dans ta main.",
 			"gift_log": "+ {n} {item}, présent de la sterne",
 			"empty_log": "La sterne n'a rien pour toi aujourd'hui.",
 			"shoo_log": "La sterne s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
 		},
 		"waystone:ptarmigan": {
+			"name": "Lagopède",
+			"text": "Un oiseau rond et pâle, chaussé de plumes jusqu'au bout des doigts. Sur la neige, on l'entend avant de le voir.",
+			"hint": "Tout en haut, la neige a des yeux.",
+			"log": "Vu un lagopède.",
+			"text_close": "Craintif : approche-le au pas.",
+			"text_watched": "Regardé gratter le sol un long moment.",
+			"text_petted": "Il s'est laissé caresser.",
+			"text_gift": "Il t'a laissé une plume.",
+			"text_fed": "Il a mangé dans ta main.",
 			"gift_log": "+ {n} {item}, présent du lagopède",
 			"empty_log": "Le lagopède n'a rien pour toi aujourd'hui.",
 			"shoo_log": "Le lagopède s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		},
 		"waystone:porpoise": {
+			"name": "Marsouin",
+			"text": "Il suit les radeaux et saute à côté, puis s'en va.",
+			"hint": "Au large, quelqu'un aime la compagnie des radeaux.",
+			"log": "Vu un marsouin.",
+			"text_close": "Curieux : va doucement, il nagera à côté de toi.",
+			"text_watched": "Regardé sauter un long moment.",
+			"text_petted": "Il s'est laissé caresser le dos.",
 			"shoo_log": "Le marsouin s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		}
 	},
@@ -681,6 +756,15 @@
 			"done": {
 				"cat": "pierres",
 				"prefix": "waystone:stone."
+			},
+			"evening": false
+		},
+		{
+			"key": "waystone:piste.animal",
+			"text": "Approche une bête au pas, puis tends la main ({interact}).",
+			"done": {
+				"cat": "savoir_faire",
+				"key": "waystone:tend_animal"
 			},
 			"evening": false
 		},

@@ -56,8 +56,10 @@ const WORLDGEN_VERSION := 2
 ## approcher et chasser les bêtes, request_tend_animal et request_hit_animal,
 ## geste GESTURE_TEND, présent prêt dans les drapeaux de l'instantané, blocs 27
 ## à 29 ; 26 : l'appétit doux, « appetite » qui baisse dans receive_body et
-## world_info["body"], request_eat, geste GESTURE_EAT).
-const PROTOCOL_VERSION := 26
+## world_info["body"], request_eat, geste GESTURE_EAT ; 27 : les bêtes du
+## carnet, catégorie « betes » de world_info["journal"], receive_journal_entry
+## et receive_discovery, avec ses faits, et receive_journal_fact).
+const PROTOCOL_VERSION := 27
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1201,6 +1203,18 @@ const ANIMAL_EMPTY_NOTE_SECONDS := 60.0
 ## ANIMAL_GIFT_MEMORY_DAYS jours. Jamais moins que ANIMAL_GIFT_DAYS_MAX : un
 ## présent reviendrait plus tôt (testé).
 const ANIMAL_GIFT_MEMORY_DAYS := 16
+
+## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
+## secondes ; distances à l'horizontale, et pas plus haut ni plus bas) : une
+## espèce y entre quand une de ses bêtes éveillées est à ANIMAL_SEEN_DISTANCE
+## blocs ou moins, même vue d'un radeau. Faits, une fois chacun : « close »,
+## approchée calmement (ANIMAL_CALM_SPEED) à ANIMAL_CLOSE_DISTANCE blocs sans
+## qu'elle fuie ni se méfie ; « watched », regardée ANIMAL_WATCH_SECONDS
+## secondes de suite, calme, à ANIMAL_WATCH_DISTANCE blocs ou moins.
+const ANIMAL_SEEN_DISTANCE := 12.0
+const ANIMAL_CLOSE_DISTANCE := 3.0
+const ANIMAL_WATCH_DISTANCE := 16.0
+const ANIMAL_WATCH_SECONDS := 20.0
 ## Un troupeau ne regarde que les joueurs qui peuvent compter pour lui : à sa
 ## laisse de fuite + ANIMAL_SENSE_MAX + ANIMAL_NEAR_MARGIN blocs de son ancre
 ## (la marge : ce qu'un joueur parcourt entre deux relevés).

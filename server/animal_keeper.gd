@@ -207,6 +207,10 @@ var _species: Array[String] = []
 var _ranks := {}
 var _feeds := {}
 
+## Carnet : depuis combien de secondes de suite chaque joueur (sa clé) regarde
+## chaque espèce, calme et assez près : {clé: {espèce: secondes}}.
+var _watched := {}
+
 static var _unstick_offsets: Array[Vector2i] = []
 
 
@@ -295,6 +299,7 @@ func _look_at_players(now_ms: int) -> void:
 ## jusqu'à leur terme.
 func player_left(p: ServerPlayer) -> void:
 	_feeds.erase(p.key)
+	_watched.erase(p.key)
 	var v: Variant = _views.get(p.key)
 	if v == null:
 		return
@@ -795,6 +800,55 @@ func tend(p: ServerPlayer, b: Beast) -> Dictionary:
 	p.inventory.add_item(gift["item"], gift["n"])
 	p.animal_gifts.note(b.key, species, DayCycle.day_number(server.world_time))
 	return {"message": AnimalTexts.gift(species, gift["item"], gift["n"], registry), "item": gift["item"]}
+
+
+# --- Au carnet (étape 9) ---------------------------------------------------------------
+
+## Le joueur `p` est relevé (JournalKeeper, une fois par seconde environ ;
+## `elapsed` : depuis le relevé d'avant) : les espèces des bêtes éveillées
+## proches entrent dans son carnet, et, s'il est calme, les faits « approchée »
+## et « regardée » (WS.ANIMAL_SEEN_DISTANCE et suivantes). Un joueur est calme
+## comme pour les bêtes ; à pied, sur un radeau ou à la barre.
+func player_sampled(p: ServerPlayer, elapsed: float) -> void:
+	if not enabled:
+		return
+	var view: View = _views.get(p.key)
+	var calm := view != null and view.speed <= WS.ANIMAL_CALM_SPEED
+	var before: Dictionary = _watched.get(p.key, {})
+	var watching := {}
+	for b in beasts_near(p.position, WS.ANIMAL_WATCH_DISTANCE):
+		if absf(b.pos.y - p.position.y) > WS.ANIMAL_WATCH_DISTANCE:
+			continue
+		var species: String = b.herd.def["key"]
+		if _is_within(b, p, WS.ANIMAL_SEEN_DISTANCE):
+			server.journal_keeper.note(p, Journal.BETES, species, sighting(b))
+		if not calm or is_wild(b, p.key):
+			continue
+		if _is_within(b, p, WS.ANIMAL_CLOSE_DISTANCE):
+			note_fact(p, b, Journal.FACT_CLOSE)
+		if not watching.has(species) and not p.journal.has_fact(Journal.BETES, species, Journal.FACT_WATCHED):
+			watching[species] = float(before.get(species, 0.0)) + elapsed
+			if watching[species] >= WS.ANIMAL_WATCH_SECONDS:
+				note_fact(p, b, Journal.FACT_WATCHED)
+	_watched[p.key] = watching
+
+
+## À `distance` blocs ou moins à l'horizontale, et pas plus haut ni plus bas :
+## une bête ne se voit pas du fond d'une grotte.
+static func _is_within(b: Beast, p: ServerPlayer, distance: float) -> bool:
+	return Vector2(b.pos.x - p.position.x, b.pos.z - p.position.z).length() <= distance \
+		and absf(b.pos.y - p.position.y) <= distance
+
+
+## Un fait du carnet de `p` sur l'espèce de `b` (Journal.FACT_CLOSE…).
+func note_fact(p: ServerPlayer, b: Beast, fact: String) -> void:
+	server.journal_keeper.note_fact(p, Journal.BETES, b.herd.def["key"], fact, sighting(b))
+
+
+## Ce que le carnet garde de la première rencontre : où, et dans quelle
+## contrée vit son troupeau.
+static func sighting(b: Beast) -> Dictionary:
+	return {Journal.ENTRY_AT: [floori(b.pos.x), floori(b.pos.z)], Journal.ENTRY_REGION: b.herd.data["region"]}
 
 
 # --- Mémoire (par joueur) ------------------------------------------------------------

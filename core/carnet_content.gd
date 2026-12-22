@@ -48,6 +48,11 @@ const EPILOGUE_FIELDS: Array[String] = ["day", "regions", "on_foot", "by_raft", 
 const FIELD_GIFT_LOG := "gift_log"
 const FIELD_EMPTY_LOG := "empty_log"
 const FIELD_SHOO_LOG := "shoo_log"
+## Une ligne par fait noté avec l'espèce (fact_text ; « text_close » dit son
+## caractère, connu seulement une fois approchée) : ce préfixe, puis le fait
+## (Journal.FACTS, testé).
+const FACT_PREFIX := "text_"
+const FACT_FIELDS: Array[String] = ["text_close", "text_watched", "text_petted", "text_gift", "text_fed"]
 const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
 	FIELD_HINT_REGION, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
 	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG]
@@ -98,7 +103,7 @@ static func parse(text: String) -> Dictionary:
 		for key: Variant in raw:
 			if key is String and raw[key] is Dictionary:
 				var fields := {}
-				for f: String in FIELDS:
+				for f: String in FIELDS + FACT_FIELDS:
 					if (raw[key] as Dictionary).get(f) is String:
 						fields[f] = raw[key][f]
 				entries[key] = fields
@@ -169,6 +174,11 @@ static func hint_of(cat: String, key: String) -> String:
 ## Ligne du journal daté d'une entrée notée (« Arrivé dans le marais. »).
 static func log_of(cat: String, key: String) -> String:
 	return _field(cat, key, FIELD_LOG, GENERIC_LOG % name_of(cat, key))
+
+
+## Ligne d'un fait noté avec l'entrée (Journal.FACTS), "" sans données.
+static func fact_text(cat: String, key: String, fact: String) -> String:
+	return _field(cat, key, FACT_PREFIX + fact, "")
 
 
 ## Nom générique d'une clé : sans espace de noms, « _ » en espaces, première

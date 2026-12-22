@@ -405,7 +405,7 @@ const PASSEUR_STRIDE_TOLERANCE := 0.2
 ## l'en-tête (6e jour) ; découvreur factice d'une contrée ; images avant la
 ## capture (mise en page).
 const CARNET_SHOTS := ["8l_carnet_vide", "8h_carnet_contrees", "8i_carnet_matieres", "8j_carnet_savoir_faire",
-	"8k_carnet_voyages"]
+	"8k_carnet_voyages", "10u_carnet_betes", "10v_carnet_betes_vide"]
 const CARNET_WORLD_TIME := 5.42
 const CARNET_OTHER_FINDER := "Tom"
 const CARNET_SETTLE_FRAMES := 8
@@ -1798,6 +1798,17 @@ func _carnet_shots(game: Node) -> void:
 	await _settle(CARNET_SETTLE_FRAMES)
 	if _wants(["8l_carnet_vide"]):
 		await _shot_ui("8l_carnet_vide")
+	# Jalon 10 : l'onglet Bêtes le même jour, trois contrées déjà au carnet
+	# (bêtes au crayon). Règles d'un monde avec ses bêtes : le monde des
+	# captures n'en a pas toujours.
+	var saved_rules: WorldRules = panel.world_rules
+	panel.world_rules = WorldRules.with_preset(WS.RULES_DEFAULT)
+	for region: String in ["waystone:forest", "waystone:plains", "waystone:beach"]:
+		j.note(Journal.CONTREES, region, {Journal.ENTRY_DAY: 1})
+	panel.select_tab(JournalPanel.Tab.BEASTS)
+	await _settle(CARNET_SETTLE_FRAMES)
+	if _wants(["10v_carnet_betes_vide"]):
+		await _shot_ui("10v_carnet_betes_vide")
 	panel.close_journal()
 	# Quelques jours de voyage.
 	var me: String = game.local_player.nickname
@@ -1812,6 +1823,8 @@ func _carnet_shots(game: Node) -> void:
 			["waystone:campfire", 2], [Journal.SUMMON_RAFT, 2], [Journal.TAKE_HELM, 2], [Journal.LIGHT_NIGHT, 2],
 			["waystone:glass", 3]],
 		Journal.ETAPES: [[Journal.FIRST_NIGHT, 1], [Journal.ONE_KM, 3]],
+		Journal.BETES: [["waystone:moss_deer", 1, at.call(62, -41)], ["waystone:sand_crab", 2, at.call(214, 160)],
+			["waystone:bustard", 3, at.call(-130, 75)]],
 	}
 	j.load_save(null)
 	for cat: String in noted:
@@ -1821,9 +1834,16 @@ func _carnet_shots(game: Node) -> void:
 				entry[Journal.ENTRY_AT] = e[2]
 			j.note(cat, e[0], entry)
 			disc.claim(cat, e[0], me, e[1])
-	# Découverte d'abord par un autre : le marais (Tom, la veille).
+	# Découverts d'abord par un autre : le marais (Tom, la veille) et le daguet.
 	disc.entries[Journal.CONTREES].erase("waystone:marsh")
 	disc.claim(Journal.CONTREES, "waystone:marsh", CARNET_OTHER_FINDER, 3)
+	disc.entries[Journal.BETES].erase("waystone:moss_deer")
+	disc.claim(Journal.BETES, "waystone:moss_deer", CARNET_OTHER_FINDER, 1)
+	# Ce qu'on a vécu avec elles.
+	for key: String in j.entries[Journal.BETES]:
+		j.entries[Journal.BETES][key][Journal.ENTRY_REGION] = Animals.species(key)["regions"][0]
+	for fact: Array in [[Journal.FACT_CLOSE, 1], [Journal.FACT_WATCHED, 2], [Journal.FACT_PETTED, 2], [Journal.FACT_GIFT, 4]]:
+		j.note_fact(Journal.BETES, "waystone:moss_deer", fact[0], fact[1])
 	game.had_guests = true
 	panel.mark_all_seen()
 	# Notés depuis la dernière ouverture : ✦.
@@ -1837,6 +1857,7 @@ func _carnet_shots(game: Node) -> void:
 	for step: Array in [["8h_carnet_contrees", JournalPanel.Tab.REGIONS, "waystone:marsh"],
 			["8i_carnet_matieres", JournalPanel.Tab.MATERIALS, "waystone:sand"],
 			["8j_carnet_savoir_faire", JournalPanel.Tab.SKILLS, "waystone:lantern"],
+			["10u_carnet_betes", JournalPanel.Tab.BEASTS, "waystone:moss_deer"],
 			["8k_carnet_voyages", JournalPanel.Tab.TRAVELS, ""]]:
 		panel.select_tab(step[1])
 		for i in panel.entry_count():
@@ -1848,6 +1869,7 @@ func _carnet_shots(game: Node) -> void:
 			await _shot_ui(step[0])
 	panel.close_journal()
 	# Remis comme avant.
+	panel.world_rules = saved_rules
 	j.load_save(saved)
 	disc.load_save(saved_disc)
 	game.had_guests = saved_guests
