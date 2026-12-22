@@ -56,20 +56,22 @@ var bases: BaseManager
 ## Peut être null (tests) ; sinon sait que ses zones peuvent être inconnues.
 var waystones: WaystoneKeeper
 var spawn := Vector2i.ZERO
-## Augmente à chaque changement (bloc, zone, radeau) : une bête ne revérifie
-## sa place que s'il a changé.
+## Augmente à chaque changement (bloc, zone) : une bête ne revérifie sa place
+## que s'il a changé, ou si un radeau est sur elle (under_raft).
 var version := 0
 ## Appels à WorldShape.column, tronc des arbres compris (tests, banc).
 var shape_calls := 0
 ## Colonnes nouvelles calculées (banc).
 var columns_computed := 0
+## Radeaux dont les colonnes ont été relevées (banc, tests).
+var rafts_read := 0
 
 var _natural := {} # Vector2i -> int (relief)
 var _columns := {} # Vector2i -> int (voir plus haut)
 var _trees := {} # cellule d'arbre (Vector2i) -> Vector4i (WorldFeatures.tree_cell)
 var _new_left := WS.ANIMAL_GROUND_NEW_PER_FRAME
-var _raft_columns := {} # Vector2i -> true
-var _raft_places := {} # id -> [position, cap] du dernier relevé
+var _raft_columns := {} # Vector2i -> nombre de radeaux qui la couvrent
+var _raft_places := {} # id -> [position, cap, colonnes] du dernier relevé
 
 
 func _init(p_shape: WorldShape, p_edits: ChunkEdits, p_spawn: Vector3, p_bases: BaseManager = null,
@@ -133,6 +135,11 @@ static func in_zone(v: int) -> bool:
 	return v & _ZONE != 0
 
 
+## Vrai si la colonne `c` est dans la garde du départ.
+func near_spawn(c: Vector2i) -> bool:
+	return HerdSites.chebyshev(c, spawn) <= WS.ANIMAL_SPAWN_KEEP_OUT
+
+
 ## Hauteur des pieds sur la colonne, ouverte ou non (le plus haut bloc plein).
 static func walk_y(v: int) -> int:
 	return v & _FEET_MASK
@@ -192,29 +199,39 @@ func zones_changed(rect: Rect2i) -> void:
 
 
 ## Relève les colonnes couvertes par les radeaux (une fois par image, après
-## VehicleManager.step) : recalculées seulement si l'un d'eux a bougé, est
-## apparu ou a disparu.
+## VehicleManager.step) : seulement celles d'un radeau qui a bougé, est apparu
+## ou a disparu (un monde garde un radeau par joueur passé, presque tous à
+## l'arrêt).
 func update_rafts(vehicles: VehicleManager) -> void:
-	var same := vehicles.rafts.size() == _raft_places.size()
-	if same:
-		for id: int in vehicles.rafts:
-			var r: VehicleManager.RaftData = vehicles.rafts[id]
-			var was: Variant = _raft_places.get(id)
-			if was == null or was[0] != r.position or was[1] != r.yaw:
-				same = false
-				break
-	if same:
-		return
-	_raft_places.clear()
-	var columns := {}
 	for id: int in vehicles.rafts:
 		var r: VehicleManager.RaftData = vehicles.rafts[id]
-		_raft_places[id] = [r.position, r.yaw]
+		var was: Variant = _raft_places.get(id)
+		if was != null:
+			if was[0] == r.position and was[1] == r.yaw:
+				continue
+			_uncover(was[2])
+		var columns := {}
 		for p in Raft.footprint(r.position, r.yaw):
 			columns[Vector2i(floori(p.x), floori(p.y))] = true
-	if columns != _raft_columns:
-		_raft_columns = columns
-		version += 1
+		for c: Vector2i in columns:
+			_raft_columns[c] = int(_raft_columns.get(c, 0)) + 1
+		_raft_places[id] = [r.position, r.yaw, columns]
+		rafts_read += 1
+	if _raft_places.size() > vehicles.rafts.size():
+		for id: int in _raft_places.keys():
+			if not vehicles.rafts.has(id):
+				_uncover(_raft_places[id][2])
+				_raft_places.erase(id)
+
+
+## Un radeau n'est plus sur ces colonnes (un autre peut y être encore).
+func _uncover(columns: Dictionary) -> void:
+	for c: Vector2i in columns:
+		var left := int(_raft_columns[c]) - 1
+		if left > 0:
+			_raft_columns[c] = left
+		else:
+			_raft_columns.erase(c)
 
 
 ## Vrai si un radeau couvre la colonne.
@@ -240,7 +257,7 @@ func free_around(center: Vector2i, radius: int) -> void:
 # --- Calcul ----------------------------------------------------------------------------
 
 func _forbidden(c: Vector2i, feet: int) -> bool:
-	if HerdSites.chebyshev(c, spawn) <= WS.ANIMAL_SPAWN_KEEP_OUT:
+	if near_spawn(c):
 		return true
 	if bases != null and bases.base_at(c.x, c.y) != null:
 		return true

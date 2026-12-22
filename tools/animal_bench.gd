@@ -2,12 +2,13 @@ extends SceneTree
 ## Banc de la simulation des bêtes (jalon 10, étape 3) : la porte de décision
 ## du plan (docs/plan_jalon10.md §2.3).
 ##   godot --headless --path . -s tools/animal_bench.gd
-##   … -- --seed=123 --frames=3600 --awake=96 --think=1.0
+##   … -- --seed=123 --frames=3600 --awake=96 --think=1.0 --rafts=8 --sailing=8
 ## Un serveur sans affichage sur un vrai relief (monde à part, effacé à la
 ## fin), WS.MAX_PLAYERS joueurs synthétiques dispersés dans les contrées, qui
 ## marchent, courent, naviguent ou s'arrêtent tour à tour (réveils, fuites,
-## approches), jusqu'à WS.ANIMAL_AWAKE_MAX bêtes éveillées. On chronomètre
-## AnimalKeeper.step à chaque image physique (60 par seconde), une fois les
+## approches), jusqu'à WS.ANIMAL_AWAKE_MAX bêtes éveillées. RAFTS radeaux (un
+## monde garde celui de chaque joueur passé), dont SAILING naviguent. On
+## chronomètre AnimalKeeper.step à chaque image physique (60 par seconde), une fois les
 ## premiers troupeaux éveillés, puis le réveil à froid à part.
 ## Limites : moyenne d'au plus MEAN_MAX_MS, 95e centile d'au plus P95_MAX_MS.
 ## Au-delà : replis (plafond 96, décision à 1 Hz), qui sont des constantes de
@@ -27,11 +28,18 @@ const REPORT_EVERY := 6
 const LEG_FRAMES := 420
 ## Allures tour à tour (blocs/s) : pas, course, arrêt, vol (Balade).
 const PACES: Array[float] = [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED, 0.0, WS.PLAYER_FLY_SPEED]
+## Radeaux dans le monde, et combien d'entre eux naviguent (à pleine vitesse,
+## en virant doucement).
+const RAFTS := 30
+const SAILING := 2
+const RAFT_YAW_SPEED := 0.2
 
 var _seed := 123456789
 var _frames := DEFAULT_FRAMES
 var _awake := WS.ANIMAL_AWAKE_MAX
 var _think := WS.ANIMAL_THINK_INTERVAL
+var _rafts := RAFTS
+var _sailing := SAILING
 
 
 func _initialize() -> void:
@@ -45,6 +53,10 @@ func _initialize() -> void:
 			_awake = maxi(1, int(v))
 		elif arg.begins_with("--think="):
 			_think = maxf(0.1, float(v))
+		elif arg.begins_with("--rafts="):
+			_rafts = maxi(0, int(v))
+		elif arg.begins_with("--sailing="):
+			_sailing = maxi(0, int(v))
 	_run.call_deferred()
 
 
@@ -65,10 +77,12 @@ func _run() -> void:
 	keeper.think_interval = _think
 	server.set_world_time(0.5) # midi
 	_place_players(server)
+	_place_rafts(server)
 	var cold := _simulate(server, WARM_FRAMES, 0)
 	keeper.decisions_made = 0
 	var wakes := keeper.wakes
 	var columns := keeper.ground.columns_computed
+	var rafts_read := keeper.ground.rafts_read
 	var times := _simulate(server, _frames, WARM_FRAMES)
 	var stats := _stats(times[0])
 	var seconds := _frames * DELTA
@@ -81,6 +95,8 @@ func _run() -> void:
 		times[1], times[2], keeper.decisions_made / seconds, keeper.wakes - wakes])
 	print("  sol : %d colonnes en mémoire, %.2f colonnes nouvelles par image (au plus %d)" % [
 		keeper.ground.cached_count(), float(keeper.ground.columns_computed - columns) / _frames, times[3]])
+	print("  radeaux : %d, dont %d naviguent ; %.2f relevés par image" % [
+		server.vehicles.rafts.size(), mini(_sailing, _rafts), float(keeper.ground.rafts_read - rafts_read) / _frames])
 	var c := _stats(cold[0])
 	print("  mise en route (%d images, réveil à froid) : moyenne %.3f ms, 95e centile %.3f ms, pire %.3f ms" % [
 		WARM_FRAMES, c["mean"], c["p95"], c["max"]])
@@ -125,6 +141,7 @@ func _simulate(server: GameServer, frames: int, first: int) -> Array:
 			for id: int in server.players:
 				_walk(server.players[id], id, f, now_ms)
 		server.world_time += DELTA / WS.DAY_LENGTH
+		_sail(server)
 		var columns := keeper.ground.columns_computed
 		var t0 := Time.get_ticks_usec()
 		keeper.step(DELTA, now_ms)
@@ -143,6 +160,32 @@ func _walk(p: ServerPlayer, id: int, frame: int, now_ms: int) -> void:
 	var step := Vector2.from_angle((h % 360) * TAU / 360.0) * pace * REPORT_EVERY * DELTA
 	var to := WorldShape.clamp_to_world(p.position + Vector3(step.x, 0.0, step.y))
 	p.accept_reported_position(to, now_ms)
+
+
+## Radeaux posés sur l'eau, dispersés (tirés de la seed).
+func _place_rafts(server: GameServer) -> void:
+	var shape := server.world.shape
+	var i := 0
+	while server.vehicles.rafts.size() < _rafts:
+		i += 1
+		var h := WorldFeatures.hash2(_seed, i, 77)
+		var c := Vector2i(h % WS.WORLD_SIZE, (h >> 12) % WS.WORLD_SIZE)
+		if shape.surface_height(c.x, c.y) > WS.SEA_LEVEL - 2:
+			continue
+		var r := VehicleManager.RaftData.new()
+		r.id = server.vehicles.rafts.size() + 1
+		r.position = Vector3(c.x + 0.5, Raft.float_height(), c.y + 0.5)
+		r.yaw = float(h % 360) * TAU / 360.0
+		server.vehicles.rafts[r.id] = r
+
+
+## Les premiers radeaux naviguent, en rond (sans collision : seul compte ce
+## qu'il en coûte aux bêtes de les relever).
+func _sail(server: GameServer) -> void:
+	for id in range(1, mini(_sailing, _rafts) + 1):
+		var r: VehicleManager.RaftData = server.vehicles.rafts[id]
+		r.yaw = wrapf(r.yaw + RAFT_YAW_SPEED * DELTA, -PI, PI)
+		r.position = WorldShape.clamp_to_world(r.position + Raft.forward_of(r.yaw) * WS.RAFT_SPEED * DELTA)
 
 
 func _stats(times: PackedFloat32Array) -> Dictionary:

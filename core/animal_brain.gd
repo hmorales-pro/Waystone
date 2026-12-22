@@ -179,13 +179,15 @@ static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vect
 		PLACID:
 			if _step_aside(out, beast, def, near, anchor, leash, h):
 				return out
-	# 4. Sortie de sa laisse (après une fuite) : elle rentre, au pas.
-	if here.distance_to(anchor) > leash and not beast["stuck"]:
+	# 4. Sortie de sa laisse (après une fuite) : elle rentre, au pas. Si elle n'a
+	# pas pu (bloquée), elle reste d'abord à ce qui l'occupe, ou couchée.
+	var lying: bool = beast["activity"] == Activity.LIE and not awake_hours(def, phase)
+	if here.distance_to(anchor) > leash and not beast["stuck"] and beast["hold"] <= 0.0 and not lying:
 		return _go(out, def, bed_of(beast, anchor), Activity.WALK)
 	# 5. Hors de ses heures : couchée près de l'ancre.
 	if not awake_hours(def, phase):
 		var bed := bed_of(beast, anchor)
-		if beast["stuck"] or beast["activity"] == Activity.LIE or here.distance_to(bed) <= REACHED:
+		if beast["stuck"] or lying or here.distance_to(bed) <= REACHED:
 			out["activity"] = Activity.LIE
 			return out
 		return _go(out, def, bed, Activity.WALK)

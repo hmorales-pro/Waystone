@@ -157,7 +157,7 @@ Relevé de la critique de complétude (même commit), qui a corrigé le plan :
   l. 533) ; l'interface est masquée ; `BlockInteraction` est coupé
   (l. 203) ; caméra libre à `PHOTO_MAX_DISTANCE` (16) au plus. On peut donc
   **tomber, et s'évanouir, en mode photo** (§5.6, §7.3).
-- **`RAFT_SPEED` = 5** (< `ANIMAL_CALM_SPEED` 5,5) : un passager immobile sur un
+- **`RAFT_SPEED` = 5** (< `ANIMAL_CALM_SPEED` 6) : un passager immobile sur un
   radeau en marche est « calme » (§3.2).
 - **Radeaux échoués** : un radeau peut couvrir des colonnes de terre
   (`vehicles.covers_columns`, l. 200) ; la carte n'affiche pas les radeaux ;
@@ -582,9 +582,10 @@ de 24 blocs et saute à côté (animation ; sacrifiable, §18).
 ### 3.2 Tempéraments (paramètres dans `WS.ANIMAL_TEMPERS`, remplaçables par espèce)
 
 La vitesse d'un joueur est estimée par le serveur à partir des positions
-acceptées (moyenne glissante sur ~0,5 s, `ServerPlayer.ground_speed()`, non
+acceptées (moyenne glissante sur ~0,7 s, `ServerPlayer.ground_speed()`, non
 sauvegardée). Un joueur est **calme** s'il va au plus à `ANIMAL_CALM_SPEED`
-(5,5 : entre la marche 4,5 et la course 7,5). **Marcher suffit** : aucune
+(6 : entre la marche 4,5 et la course 7,5, avec de la marge au-dessus du
+radeau quand la latence varie). **Marcher suffit** : aucune
 touche nouvelle n'est à apprendre.
 
 | Tempérament | Comportement | Paramètres |
@@ -605,7 +606,7 @@ touche nouvelle n'est à apprendre.
 - **les autres joueurs ne sont pas concernés** : ils voient la bête fuir,
   mais peuvent toujours l'approcher au pas.
 
-**Radeaux** : `RAFT_SPEED` (5) < `ANIMAL_CALM_SPEED` (5,5) ; un passager ou un
+**Radeaux** : `RAFT_SPEED` (5) < `ANIMAL_CALM_SPEED` (6) ; un passager ou un
 barreur **immobile** sur un radeau en marche est donc calme (c'est ce qui fait
 venir le marsouin curieux le long du radeau, sans code de plus), un passager
 qui marche sur le pont d'un radeau en marche ne l'est pas. Testé

@@ -1076,10 +1076,15 @@ const ANIMAL_THINK_INTERVAL := 0.5
 ## haut et ANIMAL_MAX_DROP blocs plus bas.
 const ANIMAL_MAX_STEP_UP := 1
 const ANIMAL_MAX_DROP := 2
-## Une bête contourne un obstacle (un tronc) par un pas de côté qui l'éloigne
-## de son but d'au plus ANIMAL_SIDESTEP bloc, jamais en revenant sur ses pas ;
-## bloquée ANIMAL_BLOCKED_MAX décisions de suite, elle change de but.
+## Une bête contourne un obstacle (un tronc, un pan de mur) par des pas de
+## côté : chacun l'éloigne de son but d'au plus ANIMAL_SIDESTEP bloc, sans
+## revenir d'où elle vient. Après ANIMAL_DETOUR_MAX pas de suite sans être plus
+## près de son but que jamais (un but déplacé de ANIMAL_SAME_GOAL blocs au plus
+## reste le même), elle est bloquée ; ANIMAL_BLOCKED_MAX décisions de suite,
+## elle change de but.
 const ANIMAL_SIDESTEP := 0.6
+const ANIMAL_DETOUR_MAX := 6
+const ANIMAL_SAME_GOAL := 2
 const ANIMAL_BLOCKED_MAX := 3
 ## Sol des bêtes : le sol d'une colonne est cherché à ANIMAL_GROUND_PROBE
 ## blocs au plus de la surface d'origine ; au plus
@@ -1097,9 +1102,11 @@ const ANIMAL_UNSTICK_RADIUS := 3
 ## Un joueur est calme s'il va au plus à ANIMAL_CALM_SPEED blocs/s : entre la
 ## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED), et plus
 ## qu'un radeau (RAFT_SPEED) : immobile sur le pont, on reste calme. Vitesse
-## mesurée par le serveur sur ANIMAL_SPEED_WINDOW secondes.
-const ANIMAL_CALM_SPEED := 5.5
-const ANIMAL_SPEED_WINDOW := 0.5
+## mesurée par le serveur sur ANIMAL_SPEED_WINDOW secondes (ServerPlayer.
+## ground_speed) ; la marge au-dessus du radeau couvre un rapport perdu quand
+## la latence varie.
+const ANIMAL_CALM_SPEED := 6.0
+const ANIMAL_SPEED_WINDOW := 0.7
 ## Avant de fuir, une bête se fige ANIMAL_ALERT_SECONDS (alerte) ; elle fuit
 ## ANIMAL_FLEE_SECONDS, jusqu'à sa laisse × ANIMAL_FLEE_LEASH_FACTOR ; une
 ## craintive alarme celles de son troupeau à ANIMAL_ALARM_SPREAD blocs.

@@ -74,10 +74,12 @@ class Beast:
 	## D'où elle vient (jamais un pas en arrière pour le même but).
 	var previous := Vector2i.ZERO
 	## Dans une zone interdite (un totem vient d'y être posé) : elle en sort ;
-	## heure limite, et côtés déjà essayés.
+	## heure limite, côté pris (rang dans _exits, -1 : aucun) et côtés déjà
+	## essayés (un bit chacun).
 	var in_zone := false
 	var zone_until := 0.0
-	var zone_tries := 0
+	var zone_side := -1
+	var zone_tried := 0
 	## Décision en cours, et activité montrée (« repos » si elle n'avance pas).
 	var wanted := AnimalBrain.Activity.REST
 	var activity := AnimalBrain.Activity.REST
@@ -90,6 +92,11 @@ class Beast:
 	## refusé.
 	var blocked_count := 0
 	var blocked := false
+	## Détour (WS.ANIMAL_DETOUR_MAX) : but visé quand il a commencé, carré de
+	## la plus petite distance au but atteinte depuis, et pas faits depuis.
+	var aim := Vector2i.ZERO
+	var closest := 0
+	var detour := 0
 	## Heures (horloge du gardien, secondes) : prochaine décision, fin de
 	## l'occupation, de l'alerte (-1 : aucune), du sursaut, de la fuite.
 	var think_at := 0.0
@@ -293,11 +300,13 @@ func beast_of(net_id: int, generation: int) -> Beast:
 
 
 ## Bêtes éveillées à `radius` blocs ou moins de `pos` (à l'horizontale), par la
-## grille, dans l'ordre des distances (égalité : par clé).
+## grille, dans l'ordre des distances (égalité : par clé). En chemin, une bête
+## est rangée par l'une de ses deux colonnes : la recherche s'étend d'un pas.
 func beasts_near(pos: Vector3, radius: float) -> Array[Beast]:
 	var found: Array = []
-	var lo := _grid_cell(Vector2i(floori(pos.x - radius), floori(pos.z - radius)))
-	var hi := _grid_cell(Vector2i(floori(pos.x + radius), floori(pos.z + radius)))
+	var reach := radius + 1.0
+	var lo := _grid_cell(Vector2i(floori(pos.x - reach), floori(pos.z - reach)))
+	var hi := _grid_cell(Vector2i(floori(pos.x + reach), floori(pos.z + reach)))
 	for gx in range(lo.x, hi.x + 1):
 		for gz in range(lo.y, hi.y + 1):
 			for b: Beast in _grid.get(Vector2i(gx, gz), []):
@@ -471,9 +480,11 @@ func _wake(data: Dictionary) -> void:
 		b.body = Animals.body_blocks(h.def)
 		h.beasts.append(b)
 		_give_id(b)
+		# Sa place du jour, ou l'ancre si elle est prise, ou trop près d'une
+		# construction (le toit, le mur d'une maison sans totem).
 		var c := h.anchor + HerdSites.scatter(server.world.shape.world_seed, h.key, rank, _day, int(data["leash"]))
 		var feet := _free_feet(b, c)
-		if feet < 0:
+		if feet < 0 or server.world.edits.has_edits_near(Vector3i(c.x, feet, c.y), WS.ANIMAL_CLEAR_RADIUS):
 			c = h.anchor
 			feet = a.y
 		_put(b, c, feet)
@@ -492,9 +503,21 @@ func _free_feet(b: Beast, c: Vector2i) -> int:
 	if ground.under_raft(c):
 		return AnimalGround.CLOSED
 	var v := ground.column(c, true)
-	if AnimalGround.in_zone(v) and not b.in_zone:
+	if _forbids(b, c, v):
 		return AnimalGround.CLOSED
 	return AnimalGround.feet_on(v, b.moves, b.body)
+
+
+## La colonne `c` (lue : `v`) est-elle interdite à la bête ? Prise dans une
+## base neuve, elle peut encore marcher dans cette base-là pour en sortir :
+## jamais dans une autre zone, ni dans la garde du départ.
+func _forbids(b: Beast, c: Vector2i, v: int) -> bool:
+	if not AnimalGround.in_zone(v):
+		return false
+	if not b.in_zone or ground.near_spawn(c):
+		return true
+	var base := server.bases.base_at(c.x, c.y)
+	return base == null or base != server.bases.base_at(b.column.x, b.column.y)
 
 
 func _sleep(h: Herd) -> void:
@@ -631,7 +654,8 @@ static func _prune(of: Dictionary, keep: Callable) -> void:
 func _advance(b: Beast) -> void:
 	var dt := minf(_clock - b.moved_at, CATCH_UP_MAX / WS.ANIMAL_STEP_RATE)
 	b.moved_at = _clock
-	if b.ground_version != ground.version and not _recheck(b):
+	if (b.ground_version != ground.version or ground.under_raft(b.column) or (b.moving and ground.under_raft(b.next))) \
+			and not _recheck(b):
 		return
 	if _clock + HALF_STEP >= b.think_at or _is_startled_by_player(b):
 		_think(b)
@@ -723,42 +747,74 @@ func _spread_alarm(from: Beast) -> void:
 
 
 ## Un totem vient d'être posé près d'elle : elle sort de la zone, en courant,
-## par le côté le plus proche (bloquée : par le suivant). Sans issue, son
+## par le côté le plus proche (bloquée : par un autre). Sans issue, son
 ## troupeau se rendort.
 func _leave_zone(b: Beast) -> void:
 	var base := server.bases.base_at(b.column.x, b.column.y)
-	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
-		b.blocked_count = 0
-		b.zone_tries += 1
-	if base == null or b.zone_tries >= 4 or _clock > b.zone_until:
+	if base == null or _clock > b.zone_until:
 		_give_up(b.herd)
 		return
-	var r := BaseZone.rect(base.totem)
-	var c := b.column
-	var exits: Array = [[c.x - r.position.x, Vector2i(r.position.x - 1, c.y)], [r.end.x - 1 - c.x, Vector2i(r.end.x, c.y)],
-		[c.y - r.position.y, Vector2i(c.x, r.position.y - 1)], [r.end.y - 1 - c.y, Vector2i(c.x, r.end.y)]]
-	exits.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
-	var out: Vector2i = exits[b.zone_tries][1]
+	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
+		b.blocked_count = 0
+		if b.zone_side >= 0:
+			b.zone_tried |= 1 << b.zone_side
+			b.zone_side = -1
+	var exits := _exits(BaseZone.rect(base.totem), b.column)
+	if b.zone_side < 0:
+		var best := 0
+		for i in exits.size():
+			var d := _far(exits[i], b.column)
+			# Un côté qui donne sur la garde du départ ou sur une autre zone
+			# n'est pas une sortie.
+			if b.zone_tried & (1 << i) == 0 and (b.zone_side < 0 or d < best) \
+					and not AnimalGround.in_zone(ground.column(exits[i], true)):
+				best = d
+				b.zone_side = i
+	if b.zone_side < 0:
+		_give_up(b.herd)
+		return
 	b.wanted = AnimalBrain.Activity.SWIM if b.moves == AnimalGround.Moves.SWIM else AnimalBrain.Activity.RUN
-	_head_for(b, Vector2(out.x + 0.5, out.y + 0.5), b.herd.def["speed"]["run"])
+	_head_for(b, Vector2(exits[b.zone_side]) + Vector2(0.5, 0.5), b.herd.def["speed"]["run"])
+
+
+## Sorties de la zone `r` droit devant la colonne `c`, une par côté.
+static func _exits(r: Rect2i, c: Vector2i) -> Array[Vector2i]:
+	return [Vector2i(r.position.x - 1, c.y), Vector2i(r.end.x, c.y), Vector2i(c.x, r.position.y - 1), Vector2i(c.x, r.end.y)]
 
 
 func _head_for(b: Beast, goal: Vector2, speed: float) -> void:
 	b.speed = speed
 	b.goal = goal
 	var c := Vector2i(goal.floor())
+	if speed <= 0.0 or _far(c, b.aim) > WS.ANIMAL_SAME_GOAL * WS.ANIMAL_SAME_GOAL:
+		b.aim = c
+		b.closest = _far(b.column, c)
+		b.detour = 0
 	if c == b.goal_column:
 		return
 	b.goal_column = c
 	b.previous = b.column
 	b.blocked = false
-	# En chemin vers une colonne qui l'éloigne de son nouveau but : demi-tour.
-	if b.moving and speed > 0.0 and _far(b.next, c) > _far(b.column, c):
+	# En chemin vers une colonne qui l'éloigne de son nouveau but : demi-tour,
+	# si le retour est permis (deux blocs descendus ne se remontent pas) ;
+	# sinon elle finit son pas.
+	if b.moving and speed > 0.0 and _far(b.next, c) > _far(b.column, c) and _can_turn_back(b):
 		_turn_back(b)
 
 
 static func _far(a: Vector2i, b: Vector2i) -> int:
 	return (a - b).length_squared()
+
+
+## Un pas entre deux colonnes, des pieds en `from` aux pieds en `to`, est-il
+## permis ?
+static func _step_ok(from: int, to: int) -> bool:
+	return to - from <= WS.ANIMAL_MAX_STEP_UP and from - to <= WS.ANIMAL_MAX_DROP
+
+
+## En chemin, peut-elle revenir à la colonne d'où elle part ?
+func _can_turn_back(b: Beast) -> bool:
+	return _step_ok(b.next_feet, b.feet) and not _forbids(b, b.column, ground.column(b.column, true))
 
 
 func _turn_back(b: Beast) -> void:
@@ -818,9 +874,14 @@ func _move(b: Beast, dt: float) -> void:
 			left -= need
 			_arrive(b)
 	if b.moving:
-		var t := b.progress
-		b.pos = Vector3(lerpf(b.column.x, b.next.x, t) + 0.5, lerpf(b.feet, b.next_feet, t),
-			lerpf(b.column.y, b.next.y, t) + 0.5)
+		_place(b)
+
+
+## Place la bête entre ses deux colonnes, selon la part du chemin faite.
+static func _place(b: Beast) -> void:
+	var t := b.progress
+	b.pos = Vector3(lerpf(b.column.x, b.next.x, t) + 0.5, lerpf(b.feet, b.next_feet, t),
+		lerpf(b.column.y, b.next.y, t) + 0.5)
 
 
 ## Activités qui figent la bête même entre deux colonnes (les autres la
@@ -836,6 +897,11 @@ func _arrive(b: Beast) -> void:
 	b.moving = false
 	b.progress = 0.0
 	b.pos = Vector3(b.column.x + 0.5, b.feet, b.column.y + 0.5)
+	b.detour += 1
+	var d := _far(b.column, b.goal_column)
+	if d < b.closest:
+		b.closest = d
+		b.detour = 0
 	if _grid_cell(b.column) != b.grid:
 		_leave_grid(b)
 		_enter_grid(b)
@@ -845,8 +911,8 @@ func _arrive(b: Beast) -> void:
 
 ## Pas glouton : la voisine permise qui rapproche le plus du but (égalité :
 ## départagée par le hachage de la décision), ou un pas de côté
-## (WS.ANIMAL_SIDESTEP). La meilleure est essayée d'abord : seules les colonnes
-## utiles sont calculées.
+## (WS.ANIMAL_SIDESTEP), WS.ANIMAL_DETOUR_MAX de suite au plus. La meilleure
+## est essayée d'abord : seules les colonnes utiles sont calculées.
 func _choose_step(b: Beast) -> Step:
 	var g := b.goal_column
 	if b.column == g:
@@ -864,7 +930,7 @@ func _choose_step(b: Beast) -> Step:
 			if d < best:
 				best = d
 				pick = k
-		if pick < 0 or sqrt(best) > limit:
+		if pick < 0 or sqrt(best) > limit or (b.detour >= WS.ANIMAL_DETOUR_MAX and best >= b.closest):
 			return Step.NO
 		var c := b.column + NEIGHBOURS[pick]
 		if c == b.previous:
@@ -902,10 +968,10 @@ func _passable(b: Beast, c: Vector2i) -> Step:
 	var v := ground.column(c)
 	if v < 0:
 		return Step.WAIT
-	if AnimalGround.in_zone(v) and not b.in_zone:
+	if _forbids(b, c, v):
 		return Step.NO
 	var feet := AnimalGround.feet_on(v, b.moves, b.body)
-	if feet < 0 or feet - b.feet > WS.ANIMAL_MAX_STEP_UP or b.feet - feet > WS.ANIMAL_MAX_DROP:
+	if feet < 0 or not _step_ok(b.feet, feet):
 		return Step.NO
 	b.next_feet = feet
 	return Step.YES
@@ -913,37 +979,39 @@ func _passable(b: Beast, c: Vector2i) -> Step:
 
 # --- Le monde change sous elle -----------------------------------------------------------
 
-## Le sol a changé quelque part : la bête a-t-elle encore sa place ? Un sol
-## monté d'un bloc ou descendu de deux au plus : elle suit. Prise dans un
-## bloc, au-dessus d'un trou, sous un radeau : elle passe à côté. Faux si son
-## troupeau s'est rendormi.
+## Le sol a changé quelque part (ou un radeau est sur elle) : la bête a-t-elle
+## encore sa place ? Un sol monté d'un bloc ou descendu de deux au plus : elle
+## suit. Prise dans un bloc, au-dessus d'un trou, sous un radeau : elle passe à
+## côté. En chemin, si l'une de ses deux colonnes s'est fermée, ou si la marche
+## de l'une à l'autre n'est plus permise, elle est tout de suite sur celle qui
+## lui reste (la plus proche des deux). Faux si son troupeau s'est rendormi.
 func _recheck(b: Beast) -> bool:
 	var here := _still_here(b, b.column, b.feet)
-	if here == AnimalGround.PENDING:
+	var there := _still_here(b, b.next, b.next_feet) if b.moving else AnimalGround.CLOSED
+	if here == AnimalGround.PENDING or there == AnimalGround.PENDING:
 		return true # on regardera au prochain tour
 	b.ground_version = ground.version
-	_look_at_zone(b)
-	if b.moving and here >= 0 and not b.in_zone and AnimalGround.in_zone(ground.column(b.next, true)):
-		_turn_back(b) # elle allait entrer dans une zone qui vient de naître
-	if b.moving:
-		var there := _still_here(b, b.next, b.next_feet)
-		if there == AnimalGround.PENDING:
-			b.ground_version = -1
-			return true
-		if there >= 0:
-			b.next_feet = there
-			if here >= 0:
-				b.feet = here
-			return true # elle quitte la première, quoi qu'il lui soit arrivé
-		if here >= 0:
-			b.feet = here
-			_turn_back(b)
-			return true
-	elif here >= 0:
+	if here < 0 and there < 0:
+		return _unstick(b)
+	if not b.moving:
 		b.feet = here
 		b.pos.y = here
-		return true
-	return _unstick(b)
+	elif here >= 0 and there >= 0 and _step_ok(here, there):
+		b.feet = here
+		b.next_feet = there
+		_place(b)
+	elif here >= 0 and (there < 0 or b.progress < 0.5):
+		_put(b, b.column, here)
+	else:
+		_put(b, b.next, there)
+	_look_at_zone(b)
+	if b.moving and _forbids(b, b.next, ground.column(b.next, true)):
+		# Elle allait entrer dans une zone qui vient de naître.
+		if _can_turn_back(b):
+			_turn_back(b)
+		else:
+			_put(b, b.column, b.feet)
+	return true
 
 
 ## La bête est-elle dans une zone interdite ? Si elle vient d'y être prise ou
@@ -955,7 +1023,8 @@ func _look_at_zone(b: Beast) -> void:
 		return
 	b.think_at = _clock
 	b.zone_until = _clock + EXIT_SECONDS
-	b.zone_tries = 0
+	b.zone_side = -1
+	b.zone_tried = 0
 
 
 ## Hauteur des pieds d'une bête qui est (ou va) sur la colonne `c`, en `feet`,
@@ -970,7 +1039,7 @@ func _still_here(b: Beast, c: Vector2i, feet: int) -> int:
 	var y := AnimalGround.feet_on(v, b.moves, b.body)
 	if y == feet or ground.holds(c, feet, b.moves, b.body):
 		return feet
-	if y >= 0 and y - feet <= WS.ANIMAL_MAX_STEP_UP and feet - y <= WS.ANIMAL_MAX_DROP:
+	if y >= 0 and _step_ok(feet, y):
 		return y
 	return AnimalGround.CLOSED
 

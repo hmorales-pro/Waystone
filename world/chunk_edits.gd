@@ -235,22 +235,36 @@ func has_edits_near(center: Vector3i, radius: int) -> bool:
 func has_edits_in(lo: Vector3i, hi: Vector3i) -> bool:
 	var c_lo := chunk_of(lo)
 	var c_hi := chunk_of(hi)
+	var span := c_hi - c_lo + Vector3i.ONE
 	_mutex.lock()
 	var found := false
-	for c: Vector3i in _chunks:
-		if c.x < c_lo.x or c.x > c_hi.x or c.y < c_lo.y or c.y > c_hi.y or c.z < c_lo.z or c.z > c_hi.z:
-			continue
-		var origin := c * _CS
-		for index: int in _chunks[c]:
-			var pos := origin + index_to_local(index)
-			if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
-					and pos.z >= lo.z and pos.z <= hi.z:
+	if span.x * span.y * span.z <= _chunks.size():
+		# Petite boîte, beaucoup de chunks modifiés : seulement ceux de la boîte.
+		for i in span.x * span.y * span.z:
+			var c := c_lo + Vector3i(i % span.x, i / span.x % span.y, i / (span.x * span.y))
+			if _chunks.has(c) and _chunk_has_edits_in(c, lo, hi):
 				found = true
 				break
-		if found:
-			break
+	else:
+		for c: Vector3i in _chunks:
+			if c.x >= c_lo.x and c.x <= c_hi.x and c.y >= c_lo.y and c.y <= c_hi.y and c.z >= c_lo.z and c.z <= c_hi.z \
+					and _chunk_has_edits_in(c, lo, hi):
+				found = true
+				break
 	_mutex.unlock()
 	return found
+
+
+## (Verrou pris.) Vrai si le chunk modifié `c` a un voxel modifié dans la
+## boîte [lo, hi].
+func _chunk_has_edits_in(c: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:
+	var origin := c * _CS
+	for index: int in _chunks[c]:
+		var pos := origin + index_to_local(index)
+		if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
+				and pos.z >= lo.z and pos.z <= hi.z:
+			return true
+	return false
 
 
 ## Positions de tous les blocs modifiés dont l'id d'origine est dans `ids`

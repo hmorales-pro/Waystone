@@ -215,10 +215,14 @@ func start_tracking(now_ms: int) -> void:
 ## WS.ANIMAL_SPEED_WINDOW dernières secondes. Les bêtes s'y fient (un joueur
 ## est calme à WS.ANIMAL_CALM_SPEED ou moins). Un repositionnement par le
 ## serveur (start_tracking) n'est pas un déplacement : il repart de 0 ; sans
-## nouvelle position, elle retombe d'elle-même.
+## nouvelle position, elle retombe d'elle-même. Le client envoie au plus
+## WS.POSITION_REPORT_RATE positions par seconde : des rapports arrivés plus
+## serrés (la latence varie) valent quand même ce temps-là, sinon un joueur au
+## pas ou sur un radeau passerait par moments pour un coureur.
 func ground_speed(now_ms: int) -> float:
 	var ms := _steps_ms_sum + maxi(now_ms - _last_report_ms, 0)
-	return _steps_length_sum / maxf(ms / 1000.0, WS.ANIMAL_SPEED_WINDOW)
+	var seconds := maxf(ms / 1000.0, _steps_ms.size() / WS.POSITION_REPORT_RATE)
+	return _steps_length_sum / maxf(seconds, WS.ANIMAL_SPEED_WINDOW)
 
 
 ## Note un déplacement horizontal de `length` blocs en `ms` millisecondes, et

@@ -108,6 +108,11 @@ func _run() -> void:
 		_test_animal_steps)
 	_test("bêtes : méfiance et chasse par joueur (coup, lendemain, déconnexion, émote)", _test_animal_moods)
 	_test("bêtes : bases, zones, blocs posés sur elles, constructions, candidate suivante", _test_animal_zones)
+	_test("bêtes : base neuve près du départ, sortie d'un seul côté permis", _test_animal_zone_exit)
+	_test("bêtes : réveil loin d'une maison sans totem", _test_animal_wake_clear)
+	_test("bêtes : obstacle plus large qu'un tronc, couchage hors d'atteinte (elles renoncent et se couchent)",
+		_test_animal_detours)
+	_test("bêtes : le monde change au milieu d'un pas (bloc, demi-tour, trou)", _test_animal_mid_step)
 	_test("bêtes : réveil, sommeil, plafond, places du jour, grille, numéros", _test_animal_waking)
 	_test("bêtes : six minutes de vie sans une place interdite, sans rien écrire", _test_animal_life)
 	_test("bêtes : fichiers illisibles, règle fausse, réglage de session jamais écrit", _test_animal_degraded)
@@ -2585,6 +2590,19 @@ func _test_animal_brain() -> void:
 	b["goal"] = d["goal"]
 	b["stuck"] = true
 	check(AnimalBrain.decide(b, crab, [], anchor, 8.0, NOON, 12)["goal"] != d["goal"], "bloquée en fuyant : un autre but")
+	# Hors de sa laisse sans pouvoir y rentrer (une base sur son ancre) : elle
+	# n'essaie plus sans cesse.
+	b = AnimalBrain.new_beast(here + Vector3(18, 0, 0))
+	check(AnimalBrain.decide(b, deer, [], anchor, 14.0, MIDNIGHT, 3)["activity"] == A.WALK, "hors de sa laisse : elle rentre")
+	b["stuck"] = true
+	d = AnimalBrain.decide(b, deer, [], anchor, 14.0, MIDNIGHT, 3)
+	check(d["activity"] == A.LIE, "bloquée la nuit : elle se couche où elle est")
+	b["stuck"] = false
+	b["activity"] = d["activity"]
+	check(AnimalBrain.decide(b, deer, [], anchor, 14.0, MIDNIGHT, 4)["activity"] == A.LIE, "et le reste jusqu'au jour")
+	check(AnimalBrain.decide(b, deer, [], anchor, 14.0, NOON, 4)["activity"] == A.WALK, "le jour venu, elle essaie de rentrer")
+	b.merge({"activity": A.GRAZE, "hold": 3.0}, true)
+	check(AnimalBrain.decide(b, deer, [], anchor, 14.0, NOON, 4)["activity"] == A.GRAZE, "bloquée le jour : elle broute un moment d'abord")
 	var fish: Dictionary = reg["waystone:porpoise"]
 	var acts := {}
 	for i in 60:
@@ -2627,7 +2645,17 @@ func _test_ground_speed() -> void:
 			p.accept_reported_position(p.position + Vector3(WS.PLAYER_WALK_SPEED * 0.1, 0, 0), now)
 			worst = maxf(worst, p.ground_speed(now))
 	check(worst <= WS.PLAYER_WALK_SPEED + 0.05 and AnimalBrain.is_calm(worst), "rapports en retard : jamais une fausse course (%.2f)" % worst)
-	check(p.ground_speed(now + 3000) < 1.0, "sans nouvelle position : la vitesse retombe")
+	check(p.ground_speed(now + 4000) < 1.0, "sans nouvelle position : la vitesse retombe")
+	# Latence qui varie : au pas ou sur un radeau, jamais une fausse course ; un
+	# coureur est vu comme tel presque tout le temps.
+	for jitter: int in [40, 80, 120, 150]:
+		for speed: float in [WS.PLAYER_WALK_SPEED, WS.RAFT_SPEED, WS.PLAYER_SPRINT_SPEED]:
+			var r := _jittered_speeds(speed, jitter)
+			check(r[1] == 1.0 if speed < WS.PLAYER_SPRINT_SPEED else r[1] < 0.1,
+				"%.1f blocs/s, latence variable de %d ms : au plus %.2f, calme %.1f %% du temps" % [speed, jitter, r[0], r[1] * 100.0])
+			# Moins d'un intervalle de retard : aucun rapport perdu, mesure exacte.
+			if jitter < 1000.0 / WS.POSITION_REPORT_RATE:
+				check(r[0] <= speed + 0.05, "%.1f blocs/s, rapports resserrés (%d ms) : jamais plus vite que le vrai (%.2f)" % [speed, jitter, r[0]])
 	for i in 5:
 		now += 100
 		p.accept_reported_position(p.position + Vector3(WS.PLAYER_SPRINT_SPEED * 0.1, 0, 0), now)
@@ -2674,6 +2702,38 @@ static func _is_flat(shape: WorldShape, c: Vector2i, r: int) -> bool:
 			if shape.surface_height(x, z) != h or WorldFeatures.tree_span(shape, x, z, h) != WorldFeatures.EMPTY_TREE:
 				return false
 	return true
+
+
+## Vitesse mesurée ([la plus haute, part du temps où il paraît calme], lue
+## soixante fois par seconde après la première seconde) d'un joueur qui avance
+## à `speed` blocs/s et envoie dix positions par seconde, reçues avec un retard
+## qui varie de 0 à `jitter` ms (hachage) ; un paquet doublé par le suivant est
+## jeté, comme par ENet (unreliable_ordered). Deux minutes.
+func _jittered_speeds(speed: float, jitter: int) -> Array[float]:
+	var p := ServerPlayer.new(5, "Gigue", "")
+	p.position = Vector3(500, 80, 500)
+	p.start_tracking(0)
+	var arrivals: Array[Vector2i] = [] # (heure d'arrivée, numéro)
+	for i in range(1, 1200):
+		arrivals.append(Vector2i(i * 100 + WorldFeatures.hash2(31, jitter, i) % (jitter + 1), i))
+	arrivals.sort()
+	var highest := 0.0
+	var calm := 0
+	var reads := 0
+	var next := 0
+	var last := 0
+	for ms in range(0, 118000, 16):
+		while next < arrivals.size() and arrivals[next].x <= ms:
+			var i := arrivals[next].y
+			next += 1
+			if i > last:
+				last = i
+				p.accept_reported_position(Vector3(500 + speed * i * 0.1, 80, 500), ms)
+		if ms > 1000 + jitter:
+			reads += 1
+			calm += int(AnimalBrain.is_calm(p.ground_speed(ms)))
+			highest = maxf(highest, p.ground_speed(ms))
+	return [highest, float(calm) / reads]
 
 
 func _test_animal_ground() -> void:
@@ -2788,6 +2848,27 @@ func _test_animal_ground() -> void:
 	check(AnimalGround.feet_on(ground.column(Vector2i(-1, 40)), W, 1) == AnimalGround.CLOSED
 		and AnimalGround.feet_on(ground.column(Vector2i(40, WS.WORLD_SIZE)), AnimalGround.Moves.SWIM, 1) == AnimalGround.CLOSED,
 		"hors du monde : fermée")
+	# Radeaux : seul celui qui a bougé est relevé ; une colonne couverte par
+	# deux reste couverte quand l'un part.
+	var fleet := VehicleManager.new(null)
+	for i in 3:
+		var raft := VehicleManager.RaftData.new()
+		raft.id = 7 + i
+		raft.position = Vector3(400.5 + 40.0 * i, Raft.float_height(), 400.5)
+		fleet.rafts[raft.id] = raft
+	ground.update_rafts(fleet)
+	check(ground.rafts_read == 3 and ground.under_raft(Vector2i(400, 400)) and ground.under_raft(Vector2i(480, 401))
+		and not ground.under_raft(Vector2i(404, 400)), "trois radeaux relevés")
+	ground.update_rafts(fleet)
+	check(ground.rafts_read == 3, "à l'arrêt : pas relus")
+	(fleet.rafts[7] as VehicleManager.RaftData).position.x = 438.5
+	ground.update_rafts(fleet)
+	check(ground.rafts_read == 4 and not ground.under_raft(Vector2i(400, 400)) and ground.under_raft(Vector2i(438, 400))
+		and ground.under_raft(Vector2i(440, 400)), "un seul bouge : lui seul est relu")
+	fleet.rafts.erase(7)
+	ground.update_rafts(fleet)
+	check(ground.rafts_read == 4 and not ground.under_raft(Vector2i(437, 400)) and ground.under_raft(Vector2i(440, 400)),
+		"parti : ses colonnes sont rendues, pas celles de son voisin")
 	# Cache : libéré autour d'un troupeau endormi, plafonné.
 	ground = AnimalGround.new(shape, ChunkEdits.new(), spawn)
 	for x in 40:
@@ -2891,7 +2972,7 @@ func _beast_problem(server: GameServer, b: AnimalKeeper.Beast) -> String:
 			depth += 1
 		if depth > (WS.ANIMAL_WADE_MAX_DEPTH if b.moves == AnimalGround.Moves.WADE else 0):
 			return at + " : dans l'eau"
-	if b.moving and (b.next_feet - b.feet > WS.ANIMAL_MAX_STEP_UP and b.feet - b.next_feet > WS.ANIMAL_MAX_DROP
+	if b.moving and (b.next_feet - b.feet > WS.ANIMAL_MAX_STEP_UP or b.feet - b.next_feet > WS.ANIMAL_MAX_DROP
 			or absi(b.next.x - b.column.x) > 1 or absi(b.next.y - b.column.y) > 1):
 		return at + " : pas interdit"
 	if Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) > b.herd.leash * WS.ANIMAL_FLEE_LEASH_FACTOR + 1.5:
@@ -3234,8 +3315,9 @@ func _test_animal_zones() -> void:
 	var inside := 0
 	for x in herd.beasts:
 		inside += int(BaseZone.contains(totem, x.column.x, x.column.y))
-	check(inside == 0 and (herd.beasts.is_empty() or not BaseZone.contains(totem, b.column.x, b.column.y)),
-		"elles sont sorties de la zone (ou rendormies : %d bêtes)" % herd.beasts.size())
+	check(inside == 0 and k.herds.get(herd.key) == herd and herd.beasts.size() == int(herd.data["size"]),
+		"elles sont sorties de la zone, toujours éveillées (%d dedans, %d bêtes sur %d)" % [inside, herd.beasts.size(),
+		herd.data["size"]])
 	var entered := [0]
 	_live(server, 60.0, {}, func() -> void:
 		for x in k.all_beasts():
@@ -3347,6 +3429,313 @@ func _test_animal_zones() -> void:
 	_cleanup_test_world()
 
 
+## Pose une maison : murs de deux blocs autour de `half` colonnes de chaque
+## côté de `c`, et toit plat à trois blocs du sol de hauteur `h`.
+func _build_hut(world: World, c: Vector2i, h: int, half: int) -> void:
+	for x in range(-half, half + 1):
+		for z in range(-half, half + 1):
+			if maxi(absi(x), absi(z)) == half:
+				for dy in 3:
+					world.apply_block_change(Vector3i(c.x + x, h + dy, c.y + z), Blocks.PLANKS)
+			world.apply_block_change(Vector3i(c.x + x, h + 3, c.y + z), Blocks.PLANKS)
+
+
+## Un totem dont la zone touche la garde du départ, posé sur une bête : elle en
+## sort par un autre côté, sans jamais entrer dans la garde.
+func _test_animal_zone_exit() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var shape := server.world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var founder := _beast_player(server, 35, "Hugo", server.spawn_point + Vector3(0, 0, 70))
+	var guard := WS.ANIMAL_SPAWN_KEEP_OUT
+	var tried := 0
+	var intrusions := 0
+	var lost := 0
+	var stayed := 0
+	for dir: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		for along: int in [-9, 0, 9]:
+			var across := Vector2i(dir.y, dir.x)
+			var at := sc + dir * (guard + 1 + WS.BASE_ZONE_HALF) + across * along
+			var totem := Vector3i(at.x, shape.surface_height(at.x, at.y), at.y)
+			var c := sc + dir * (guard + 2) + across * along
+			# Place de la bête : sur l'herbe, à pied sec, avec de quoi partir.
+			if not server.bases.creation_refusal(founder, totem).is_empty() \
+					or AnimalGround.feet_on(k.ground.column(c, true), AnimalGround.Moves.WALK, 2) < 0 \
+					or AnimalGround.in_zone(k.ground.column(c, true)):
+				continue
+			var herd := _test_herd(server, DEER, c, 1)
+			var b := herd.beasts[0]
+			k._put(b, c, AnimalGround.walk_y(k.ground.column(c, true)))
+			tried += 1
+			var base := server.bases.create(founder, totem)
+			k.zones_changed(BaseZone.rect(totem))
+			k._welcome = {} # le troupeau d'essai garde sa cellule
+			var inside := [0]
+			_live(server, 12.0, {}, func() -> void:
+				if HerdSites.chebyshev(Vector2i(floori(b.pos.x), floori(b.pos.z)), sc) <= guard:
+					inside[0] += 1)
+			intrusions += int(inside[0] > 0)
+			lost += int(k.herds.get(herd.key) != herd)
+			stayed += int(k.herds.get(herd.key) == herd and BaseZone.contains(totem, b.column.x, b.column.y))
+			server.bases.remove(base.id)
+			k.zones_changed(BaseZone.rect(totem))
+	check(tried >= 4 and intrusions == 0, "base contre la garde du départ : %d essais, %d entrées dans la garde" % [tried, intrusions])
+	check(lost == 0 and stayed == 0, "elles sortent par un autre côté (%d troupeaux rendormis, %d restées)" % [lost, stayed])
+	# Base d'un vieux monde qui recouvrirait la garde : la garde reste fermée.
+	# Bloquée juste avant que la base naisse : elle cherche quand même à sortir.
+	var ground := k.ground
+	var pick := _beast_column(sc + Vector2i(guard + 1, 0), func(c: Vector2i) -> bool:
+		return HerdSites.chebyshev(c, sc) == guard + 1 and _is_flat(shape, c, 1) and not AnimalGround.in_zone(ground.column(c, true)), 40)
+	var inward := pick - Vector2i(signi(pick.x - sc.x) if absi(pick.x - sc.x) > guard else 0,
+		signi(pick.y - sc.y) if absi(pick.y - sc.y) > guard else 0)
+	var last := _test_herd(server, DEER, pick, 1)
+	var x := last.beasts[0]
+	k._put(x, pick, AnimalGround.walk_y(ground.column(pick, true)))
+	x.blocked = true
+	x.blocked_count = WS.ANIMAL_BLOCKED_MAX - 1
+	var outward := pick - inward
+	var home := pick + outward * (WS.BASE_ZONE_HALF - 2)
+	var aside := Vector2i(outward.y, outward.x)
+	var next_door := home + aside * (2 * WS.BASE_ZONE_HALF + 1)
+	for c: Vector2i in [home, next_door]:
+		server.bases.create(founder, Vector3i(c.x, x.feet, c.y))
+		k.zones_changed(BaseZone.rect(Vector3i(c.x, x.feet, c.y)))
+	k._look_at_zone(x)
+	k._think(x)
+	check(x.in_zone and k._passable(x, inward) == AnimalKeeper.Step.NO and k._passable(x, pick + outward) == AnimalKeeper.Step.YES,
+		"dans une base qui touche la garde : jamais vers la garde, permis ailleurs")
+	check(x.zone_side >= 0 and not AnimalGround.in_zone(ground.column(AnimalKeeper._exits(BaseZone.rect(Vector3i(home.x, 0, home.y)),
+		pick)[x.zone_side], true)), "la sortie la plus proche donne sur la garde : une autre")
+	var edge := home + aside * WS.BASE_ZONE_HALF
+	k._put(x, edge, AnimalGround.walk_y(ground.column(edge, true)))
+	check(k._forbids(x, edge + aside, ground.column(edge + aside, true)) and not k._forbids(x, edge - aside, ground.column(edge - aside, true)),
+		"ni vers la base voisine")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Une maison sans totem bâtie sur la place de réveil d'une bête, l'ancre
+## restant valable : aucune ne naît à WS.ANIMAL_CLEAR_RADIUS blocs ou moins
+## d'une construction (ni sur le toit, ni contre un mur).
+func _test_animal_wake_clear() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	k.frozen = true
+	var world := server.world
+	var shape := world.shape
+	var day := DayCycle.day_number(server.world_time)
+	var houses := 0
+	var beasts := 0
+	var close := {}
+	for data in HerdSites.all_herds(shape, server.spawn_point):
+		if houses >= 12 or data["welcome"] or Animals.species(data["species"])["moves"] == "swim":
+			continue
+		var a: Vector3i = data["anchor"]
+		var spot := HerdSites.wake_spot(shape, server.spawn_point, data, 0, day)
+		if not k.accepts(a) or HerdSites.chebyshev(Vector2i(spot.x, spot.z), Vector2i(a.x, a.z)) <= WS.ANIMAL_CLEAR_RADIUS + 2:
+			continue
+		_build_hut(world, Vector2i(spot.x, spot.z), spot.y, 2)
+		if not k.accepts(a):
+			continue
+		houses += 1
+		k._wake(data)
+		var herd: AnimalKeeper.Herd = k.herds[data["key"]]
+		beasts += herd.beasts.size()
+		for b in herd.beasts:
+			if world.edits.has_edits_near(Vector3i(b.column.x, b.feet, b.column.y), WS.ANIMAL_CLEAR_RADIUS):
+				close["%s en %s" % [b.key, b.pos]] = true
+			var e := _beast_problem(server, b)
+			if not e.is_empty():
+				close[e] = true
+	check(houses == 12 and beasts >= 24 and close.is_empty(), "%d maisons sur une place de réveil, %d bêtes, trop près : %d %s"
+		% [houses, beasts, close.size(), close.keys().slice(0, 3)])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Devant un obstacle plus large qu'un tronc, une bête en fait le tour ou
+## renonce (elle change de but) : elle ne va jamais et vient sans fin. La nuit,
+## elle se couche même si sa place est prise par une cabane ou par une base.
+func _test_animal_detours() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var world := server.world
+	var shape := world.shape
+	var A := AnimalBrain.Activity
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	server.world_time = 1.0 # minuit
+	var flat := _beast_column(sc + Vector2i(80, 40), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 5) and HerdSites.chebyshev(c, sc) > 40 and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)))
+	var h := shape.surface_height(flat.x, flat.y)
+	_beast_player(server, 36, "Inès", Vector3(flat.x + 60.5, h, flat.y + 0.5))
+	# Une cabane de 3 × 3 sur la place où elle se couche.
+	var herd := _test_herd(server, DEER, flat, 1)
+	var b := herd.beasts[0]
+	var bed := AnimalBrain.bed_of({"rank": 0}, herd.center)
+	_build_hut(world, Vector2i(bed.floor()), h, 1)
+	k._put(b, flat + Vector2i(-4, 0), h)
+	_live(server, 30.0)
+	var walking := [0, 0]
+	_live(server, 30.0, {}, func() -> void:
+		walking[0] += int(b.activity == A.WALK)
+		walking[1] += 1)
+	check(b.activity == A.LIE and walking[0] == 0, "cabane sur sa place de couchage : couchée à côté (%d relevés en marche sur %d)"
+		% [walking[0], walking[1]])
+	k._sleep(herd)
+	# Un mur de sept blocs en travers : elle en fait le tour.
+	var span := _beast_column(sc + Vector2i(120, 40), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 6) and HerdSites.chebyshev(c, flat) > 20 and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)))
+	h = shape.surface_height(span.x, span.y)
+	herd = _test_herd(server, DEER, span, 1, 14)
+	b = herd.beasts[0]
+	for z in range(-2, 3):
+		for dy in 2:
+			world.apply_block_change(Vector3i(span.x, h + dy, span.y + z), Blocks.PLANKS)
+	k._put(b, span + Vector2i(-3, 0), h)
+	k._head_for(b, Vector2(span.x + 5.5, span.y + 0.5), 1.4)
+	for i in 200:
+		k.ground.begin_frame()
+		k._move(b, 0.1)
+	check(b.column == span + Vector2i(5, 0), "un mur de cinq blocs en travers : contourné (%s)" % (b.column - span))
+	# Enfermée derrière des murs, un but de l'autre côté : elle renonce.
+	for x in range(-3, 4):
+		for z in range(-3, 4):
+			if maxi(absi(x), absi(z)) == 3:
+				for dy in 2:
+					world.apply_block_change(Vector3i(span.x + x, h + dy, span.y + z), Blocks.PLANKS)
+	k._put(b, span + Vector2i(-2, 0), h)
+	k._head_for(b, Vector2(span.x - 8.5, span.y + 0.5), 1.4)
+	var steps := 0
+	for i in 300:
+		k.ground.begin_frame()
+		var was := b.column
+		k._move(b, 0.1)
+		steps += int(b.column != was)
+	check(b.blocked and steps <= WS.ANIMAL_DETOUR_MAX + 1, "enfermée : elle renonce après %d pas" % steps)
+	# Sa place de couchage est de l'autre côté du mur : bloquée trois décisions
+	# de suite, elle se couche où elle est.
+	_beast_player(server, 36, "Inès", Vector3(span.x + 60.5, h, span.y + 0.5))
+	b.moved_at = k._clock
+	b.think_at = k._clock
+	var most := [0]
+	_live(server, 15.0, {}, func() -> void: most[0] = maxi(most[0], b.blocked_count))
+	check(most[0] == WS.ANIMAL_BLOCKED_MAX - 1 and b.activity == A.LIE and b.column.x < span.x,
+		"bloquée trois décisions de suite : elle change de but (la nuit : couchée)")
+	k._sleep(herd)
+	# Une base fondée sur l'ancre de troupeaux de la seed : la nuit, tous se couchent au bord.
+	server.players.clear()
+	_live(server, 1.1)
+	var up := 0
+	var lying := 0
+	var herds := 0
+	for data in HerdSites.all_herds(shape, server.spawn_point):
+		var a: Vector3i = data["anchor"]
+		if herds >= 8 or data["welcome"] or not [DEER, BUSTARD].has(data["species"]) or not k.accepts(a):
+			continue
+		var p := _beast_player(server, 37, "Jules", Vector3(a.x + 100.5, a.y, a.z + 0.5))
+		var totem := Vector3i(a.x + 12, shape.surface_height(a.x + 12, a.z), a.z)
+		if not server.bases.creation_refusal(p, totem).is_empty():
+			continue
+		herds += 1
+		k._wake(data)
+		_live(server, 2.0)
+		var base := server.bases.create(p, totem)
+		k.zones_changed(BaseZone.rect(totem))
+		_live(server, 45.0)
+		var mine: AnimalKeeper.Herd = k.herds.get(data["key"])
+		if mine != null:
+			for x in mine.beasts:
+				lying += int(x.activity == A.LIE)
+				up += int(x.activity != A.LIE)
+		server.bases.remove(base.id)
+		server.players.clear()
+		_live(server, 1.1)
+		k._replaced.clear()
+	check(herds == 8 and lying >= 16 and up == 0, "base sur leur place de couchage : %d couchées, %d encore debout" % [lying, up])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## La position d'une bête est-elle dans un bloc plein ?
+func _is_in_block(server: GameServer, b: AnimalKeeper.Beast) -> bool:
+	return Blocks.is_solid(server.world.get_block(Vector3i((b.pos + Vector3.UP * 0.05).floor())))
+
+
+## Ce qui arrive à une bête entre deux colonnes : un bloc posé sur celle qu'elle
+## quitte ou sur celle où elle va, un nouveau but au milieu d'une descente de
+## deux blocs, un sol qui change d'un côté.
+func _test_animal_mid_step() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var world := server.world
+	var shape := world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var flat := _beast_column(sc + Vector2i(80, 40), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 4) and HerdSites.chebyshev(c, sc) > 40 and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)))
+	var h := shape.surface_height(flat.x, flat.y)
+	_beast_player(server, 38, "Katia", Vector3(flat.x + 60.5, h, flat.y + 0.5))
+	_live(server, 0.1)
+	var herd := _test_herd(server, DEER, flat, 1)
+	var b := herd.beasts[0]
+	# La bête a fait `part` du chemin vers la voisine de décalage `by`.
+	var walk := func(by: Vector2i, part: float) -> void:
+		k._put(b, flat, h)
+		k._head_for(b, Vector2(flat + by * 4) + Vector2(0.5, 0.5), 1.4)
+		b.next = flat + by
+		b.next_feet = AnimalGround.walk_y(k.ground.column(b.next, true))
+		b.moving = true
+		b.length = Vector2(by).length()
+		b.progress = part
+		b.wanted = AnimalBrain.Activity.WALK
+		b.think_at = k._clock + 100.0
+		k._place(b)
+	for by: Vector2i in [Vector2i(1, 0), Vector2i(1, 1)]:
+		for part: float in [0.1, 0.4, 0.6, 0.9]:
+			for on: Vector2i in [flat, flat + by]:
+				walk.call(by, part)
+				for dy in 3:
+					world.apply_block_change(Vector3i(on.x, h + dy, on.y), Blocks.PLANKS)
+				_live(server, 0.1)
+				var stuck := [int(_is_in_block(server, b))]
+				_live(server, 1.5, {}, func() -> void: stuck[0] += int(_is_in_block(server, b)))
+				check(stuck[0] == 0 and k.herds.has(herd.key), "à %.0f %% d'un pas %s, bloc posé en %s : jamais dedans (%d relevés)"
+					% [part * 100.0, by, on - flat, stuck[0]])
+				for dy in 3:
+					world.apply_block_change(Vector3i(on.x, h + dy, on.y), Blocks.AIR)
+	# Au milieu d'une descente de deux blocs, son but passe derrière elle : elle
+	# finit de descendre (deux blocs ne se remontent pas).
+	var east := flat + Vector2i(1, 0)
+	for dy in [1, 2]:
+		world.apply_block_change(Vector3i(east.x, h - dy, east.y), Blocks.AIR)
+	walk.call(Vector2i(1, 0), 0.3)
+	b.ground_version = k.ground.version
+	k._head_for(b, Vector2(flat.x - 3.5, flat.y + 0.5), 1.4)
+	check(b.column == flat and b.next == east and b.next_feet == h - 2, "descente de deux blocs : pas de demi-tour")
+	world.apply_block_change(Vector3i(east.x, h - 2, east.y), Blocks.DIRT)
+	walk.call(Vector2i(1, 0), 0.3)
+	b.ground_version = k.ground.version
+	k._head_for(b, Vector2(flat.x - 3.5, flat.y + 0.5), 1.4)
+	check(b.column == east and b.next == flat and _beast_problem(server, b).is_empty(), "d'un bloc : demi-tour %s" % _beast_problem(server, b))
+	# Descente d'un bloc, puis deux blocs de moins à l'arrivée : la marche n'est
+	# plus permise, elle reste du côté où elle est.
+	for part: float in [0.3, 0.7]:
+		walk.call(Vector2i(1, 0), part)
+		for dy in [2, 3]:
+			world.apply_block_change(Vector3i(east.x, h - dy, east.y), Blocks.AIR)
+		_live(server, 0.1)
+		check(_beast_problem(server, b).is_empty() and (b.column == flat) == (part < 0.5),
+			"à %.0f %%, le sol d'arrivée baisse de deux : %s %s" % [part * 100.0, b.column - flat, _beast_problem(server, b)])
+		for dy in [3, 2]:
+			world.apply_block_change(Vector3i(east.x, h - dy, east.y), Blocks.DIRT)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
 func _test_animal_waking() -> void:
 	_cleanup_test_world()
 	var server := _start_beasts()
@@ -3373,6 +3762,8 @@ func _test_animal_waking() -> void:
 	var bad := ""
 	for b in k.all_beasts():
 		var spot := HerdSites.wake_spot(shape, server.spawn_point, b.herd.data, b.rank, day)
+		if server.world.edits.has_edits_near(spot, WS.ANIMAL_CLEAR_RADIUS):
+			spot = b.herd.data["anchor"] # près d'une pierre de chemin
 		if b.column != Vector2i(spot.x, spot.z) or b.feet != spot.y:
 			if server.waystone_keeper.build_refusal(spot).is_empty():
 				bad = "%s en %s, attendue en %s" % [b.key, b.pos, spot]
@@ -3400,7 +3791,17 @@ func _test_animal_waking() -> void:
 			<= Vector2(near[i].pos.x - p.position.x, near[i].pos.z - p.position.z).length()
 	check(near.size() == brute.size() and near.size() > 0 and sorted_ok, "grille : les bêtes à 70 blocs, par distance (%d)" % near.size())
 	# Sommeil au-delà de 160, réveil aux mêmes places le même jour, ailleurs le lendemain.
-	p.position += Vector3(155, 0, 0)
+	var stay: AnimalKeeper.Herd = k.herds[expect.keys()[0]]
+	for gap: float in [WS.ANIMAL_WAKE_RADIUS + 2.0, WS.ANIMAL_SLEEP_RADIUS - 2.0]:
+		p.position = Vector3(stay.center.x + gap, server.spawn_point.y, stay.center.y)
+		p.start_tracking(_beast_ms)
+		_live(server, 3.0)
+		check(k.herds.get(stay.key) == stay, "éveillé, un troupeau le reste à %.0f blocs du joueur" % gap)
+	p.position.x = stay.center.x + WS.ANIMAL_SLEEP_RADIUS + 2.0
+	p.start_tracking(_beast_ms)
+	_live(server, 3.0)
+	check(not k.herds.has(stay.key), "à plus de 160 blocs, il s'endort")
+	p.position = server.spawn_point + Vector3(155, 0, 0)
 	p.start_tracking(_beast_ms)
 	_live(server, 3.0)
 	var too_far := 0
@@ -3468,6 +3869,7 @@ func _test_animal_life() -> void:
 	var acts := {}
 	var species := {}
 	var checked := [0]
+	var searched := [0, 0]
 	var look := func() -> void:
 		for b in k.all_beasts():
 			checked[0] += 1
@@ -3477,6 +3879,12 @@ func _test_animal_life() -> void:
 				var e := _beast_problem(server, b)
 				if not e.is_empty():
 					problems[e] = true
+				# Au bord d'une recherche, même au milieu d'un pas : la grille
+				# ne l'oublie pas.
+				for side: float in [-1.0, 1.0]:
+					searched[0] += 2
+					searched[1] += int(not k.beasts_near(b.pos + Vector3(side * 5.95, 0, 0), 6.0).has(b))
+					searched[1] += int(not k.beasts_near(b.pos + Vector3(0, 0, side * 1.95), 2.0).has(b))
 	var starts: Array[Vector3] = [server.spawn_point]
 	var wanted := Animals.keys()
 	for h in HerdSites.all_herds(shape, server.spawn_point):
@@ -3498,6 +3906,7 @@ func _test_animal_life() -> void:
 			velocity[60 + i] = (home.normalized() if home.length() > 30.0 else dir3) * pace
 		_live(server, 15.0, velocity, look)
 	check(problems.is_empty(), "%d places relevées, %d interdites %s" % [checked[0], problems.size(), problems.keys().slice(0, 4)])
+	check(searched[0] > 1000 and searched[1] == 0, "grille : %d oubliées sur %d recherches au bord" % [searched[1], searched[0]])
 	check(species.size() >= 6, "espèces vues vivre : %s" % [species.keys()])
 	var A := AnimalBrain.Activity
 	check([A.REST, A.WALK, A.RUN, A.GRAZE, A.ALERT, A.LOOK, A.LIE].all(func(a: int) -> bool: return acts.get(a, 0) > 0),
@@ -4145,6 +4554,24 @@ func _test_edits_queries_for_waystones() -> void:
 	expected.sort()
 	check(e.find_blocks_of(ids) == expected, "blocs d'un id dans tout le monde (%s)" % [e.find_blocks_of(ids)])
 	check(e.has_edits_near(far + Vector3i(0, 0, 2), 1), "un id inconnu compte comme une modification")
+	# Petites boîtes (chunks de la boîte) et grandes (chunks modifiés) : comme
+	# un parcours de toutes les modifications.
+	var all: Array[Vector3i] = [at + Vector3i(4, -4, 4), far, far + Vector3i(0, 0, 1), Vector3i(1800, 3, 20)]
+	for i in 60:
+		var h := WorldFeatures.hash2(6, i, 1)
+		var p := Vector3i(700 + h % 90, 40 + (h >> 8) % 60, 700 + (h >> 16) % 90)
+		e.set_block(p, Blocks.PLANKS, Blocks.COUNT) # rien ne peut être « d'origine » ici
+		all.append(p)
+	var wrong := 0
+	var yes := 0
+	for i in 400:
+		var h := WorldFeatures.hash2(7, i, 1)
+		var lo := Vector3i(690 + h % 100, 35 + (h >> 8) % 60, 690 + (h >> 16) % 100)
+		var hi: Vector3i = lo + Vector3i.ONE * int([0, 3, 8, 40, 90][i % 5])
+		var expect := all.any(func(p: Vector3i) -> bool: return p.clamp(lo, hi) == p)
+		yes += int(expect)
+		wrong += int(e.has_edits_in(lo, hi) != expect)
+	check(wrong == 0 and yes > 50 and yes < 350, "boîtes de toutes tailles : %d erreurs sur 400 (%d avec une modification)" % [wrong, yes])
 
 
 ## Bases : un totem dont la zone toucherait une zone protégée est refusé, en
