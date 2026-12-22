@@ -48,8 +48,9 @@ const WORLDGEN_VERSION := 2
 ## request_join, de world_info["appearance"] et des entrées de joueurs ; 21 :
 ## le corps du Passeur en Voyage, réglages « waystone:body » et
 ## « waystone:appetite » dans les règles, world_info["body"], receive_body et
-## receive_fainted).
-const PROTOCOL_VERSION := 21
+## receive_fainted ; 22 : réglage « waystone:animals » (les bêtes) dans les
+## règles envoyées).
+const PROTOCOL_VERSION := 22
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -546,15 +547,19 @@ const RULE_BODY := "waystone:body"
 ## Réglage (jalon 10) : l'appétit doux (jamais sans le corps :
 ## WorldRules.appetite_enabled). Ses effets arrivent à l'étape 7.
 const RULE_APPETITE := "waystone:appetite"
+## Réglage (jalon 10) : les bêtes (sans interface ; un override faux donne un
+## monde sans bêtes, un réglage de session faux une partie sans bêtes :
+## WorldRules.session_overrides, le défaut des tests).
+const RULE_ANIMALS := "waystone:animals"
 ## Réservé : la chasse (aucun code, aucune valeur dans les préréglages : rien
 ## ne meurt jamais).
 const RULE_HUNTING := "waystone:hunting"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
-		RULE_BODY: false, RULE_APPETITE: false},
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true},
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -1045,6 +1050,82 @@ const ANIMAL_PROPORTION_MAX := 2.0
 ## Espèces inconnues (pack absent) : leurs définitions neutres sont gardées en
 ## mémoire, au plus ANIMAL_UNKNOWN_CACHE_MAX clés (au-delà, on recommence).
 const ANIMAL_UNKNOWN_CACHE_MAX := 256
+
+# --- Bêtes (jalon 10) : réveil et simulation ----------------------------------------
+# Le serveur seul fait vivre les bêtes (server/animal_keeper.gd), sur une
+# grille de colonnes (server/animal_ground.gd), sans physique ni recherche de
+# chemin ; ses décisions (core/animal_brain.gd) sont pures et sans aléa. Banc :
+# tools/animal_bench.gd (moyenne d'au plus 1 ms par image physique, 95e
+# centile d'au plus 3 ms) ; s'il dépasse sur une machine, on baisse ici
+# ANIMAL_AWAKE_MAX (96) et on passe ANIMAL_THINK_INTERVAL à 1,0.
+
+## Un troupeau s'éveille quand un joueur est à ANIMAL_WAKE_RADIUS blocs ou
+## moins de son ancre, et s'endort quand il n'y en a plus à
+## ANIMAL_SLEEP_RADIUS ; liste revue toutes les ANIMAL_WAKE_INTERVAL secondes.
+const ANIMAL_WAKE_RADIUS := 128.0
+const ANIMAL_SLEEP_RADIUS := 160.0
+const ANIMAL_WAKE_INTERVAL := 1.0
+## Bêtes éveillées en tout, au plus (les troupeaux les plus proches d'un
+## joueur d'abord).
+const ANIMAL_AWAKE_MAX := 160
+## Mouvement (fois par seconde et par bête) et temps entre deux décisions
+## d'une bête (secondes).
+const ANIMAL_STEP_RATE := 10.0
+const ANIMAL_THINK_INTERVAL := 0.5
+## Un pas mène à une colonne voisine au plus ANIMAL_MAX_STEP_UP bloc plus
+## haut et ANIMAL_MAX_DROP blocs plus bas.
+const ANIMAL_MAX_STEP_UP := 1
+const ANIMAL_MAX_DROP := 2
+## Une bête contourne un obstacle (un tronc) par un pas de côté qui l'éloigne
+## de son but d'au plus ANIMAL_SIDESTEP bloc, jamais en revenant sur ses pas ;
+## bloquée ANIMAL_BLOCKED_MAX décisions de suite, elle change de but.
+const ANIMAL_SIDESTEP := 0.6
+const ANIMAL_BLOCKED_MAX := 3
+## Sol des bêtes : le sol d'une colonne est cherché à ANIMAL_GROUND_PROBE
+## blocs au plus de la surface d'origine ; au plus
+## ANIMAL_GROUND_NEW_PER_FRAME colonnes nouvelles calculées par image
+## physique ; au plus ANIMAL_GROUND_CACHE_MAX gardées (au-delà, les
+## ANIMAL_GROUND_EVICT plus anciennes partent).
+const ANIMAL_GROUND_PROBE := 8
+const ANIMAL_GROUND_NEW_PER_FRAME := 48
+const ANIMAL_GROUND_CACHE_MAX := 16384
+const ANIMAL_GROUND_EVICT := 2048
+## Une bête prise dans un bloc (posé sur elle), au-dessus d'un trou ou sous un
+## radeau passe sur la colonne permise la plus proche, à
+## ANIMAL_UNSTICK_RADIUS blocs au plus ; aucune : son troupeau se rendort.
+const ANIMAL_UNSTICK_RADIUS := 3
+## Un joueur est calme s'il va au plus à ANIMAL_CALM_SPEED blocs/s : entre la
+## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED), et plus
+## qu'un radeau (RAFT_SPEED) : immobile sur le pont, on reste calme. Vitesse
+## mesurée par le serveur sur ANIMAL_SPEED_WINDOW secondes.
+const ANIMAL_CALM_SPEED := 5.5
+const ANIMAL_SPEED_WINDOW := 0.5
+## Avant de fuir, une bête se fige ANIMAL_ALERT_SECONDS (alerte) ; elle fuit
+## ANIMAL_FLEE_SECONDS, jusqu'à sa laisse × ANIMAL_FLEE_LEASH_FACTOR ; une
+## craintive alarme celles de son troupeau à ANIMAL_ALARM_SPREAD blocs.
+const ANIMAL_ALERT_SECONDS := 0.5
+const ANIMAL_FLEE_SECONDS := 6.0
+const ANIMAL_FLEE_LEASH_FACTOR := 1.6
+const ANIMAL_ALARM_SPREAD := 8.0
+## Une bête touchée sursaute (gardé au moins ANIMAL_EVENT_HOLD secondes) puis
+## fuit ; son troupeau se méfie de ce joueur ANIMAL_WARY_SECONDS : une
+## craintive le fuit même au pas, une autre garde ANIMAL_WARY_DISTANCE blocs.
+const ANIMAL_EVENT_HOLD := 0.6
+const ANIMAL_WARY_SECONDS := 60.0
+const ANIMAL_WARY_DISTANCE := 6.0
+## Touchée ANIMAL_HITS_TO_CHASE fois par le même joueur en ANIMAL_HIT_MEMORY
+## secondes, elle est chassée par lui : elle l'évite dès ANIMAL_SHOO_DISTANCE
+## blocs, quelle que soit sa vitesse, jusqu'au lendemain.
+const ANIMAL_HITS_TO_CHASE := 3
+const ANIMAL_HIT_MEMORY := 30.0
+const ANIMAL_SHOO_DISTANCE := 24.0
+## Un troupeau ne regarde que les joueurs qui peuvent compter pour lui : à sa
+## laisse de fuite + ANIMAL_SENSE_MAX + ANIMAL_NEAR_MARGIN blocs de son ancre
+## (la marge : ce qu'un joueur parcourt entre deux relevés).
+const ANIMAL_NEAR_MARGIN := 20.0
+## Grille des bêtes éveillées (AnimalKeeper.beasts_near) : cellules de
+## ANIMAL_GRID blocs.
+const ANIMAL_GRID := 16
 
 # --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
 # Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir

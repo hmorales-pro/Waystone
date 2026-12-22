@@ -45,6 +45,7 @@ const AFTER_PROCESS_PRIORITY := 1000000
 ## dans le ciel, demi-largeur des pieds de la physique, hauteur des pentes) ;
 ## distance minimale de la colonne de chute à l'arrivée (repère de la carte
 ## gardé).
+const TEST_WORLD_BEASTS := "__test_monde_betes"
 const TEST_WORLD_VOYAGE := "__test_monde_voyage"
 const BODY_TRACE_PHASES: Array[float] = [0.0, 0.013, 0.025, 0.04, 0.05, 0.066, 0.075, 0.09]
 const BODY_TRACE_DT := 1.0 / 60.0
@@ -100,6 +101,16 @@ func _run() -> void:
 	_test("bêtes : monde existant (accept), repli du troupeau d'accueil, accueil sans espèce douce",
 		_test_herd_accept_and_fallback)
 	_test("bêtes : sels libres, relief et empreinte inchangés, bornes", _test_herd_salts_and_relief)
+	_test("bêtes : décisions pures (craintive, curieuse, placide, laisse, heures, méfiance)", _test_animal_brain)
+	_test("bêtes : vitesse d'un joueur mesurée par le serveur (calme, course, rapports en retard)", _test_ground_speed)
+	_test("bêtes : sol des colonnes (relief, constructions, arbres, eau, budget, cache)", _test_animal_ground)
+	_test("bêtes : pas permis (marches, falaises, eau, murs, bloc inconnu, troncs, coins, radeau échoué)",
+		_test_animal_steps)
+	_test("bêtes : méfiance et chasse par joueur (coup, lendemain, déconnexion, émote)", _test_animal_moods)
+	_test("bêtes : bases, zones, blocs posés sur elles, constructions, candidate suivante", _test_animal_zones)
+	_test("bêtes : réveil, sommeil, plafond, places du jour, grille, numéros", _test_animal_waking)
+	_test("bêtes : six minutes de vie sans une place interdite, sans rien écrire", _test_animal_life)
+	_test("bêtes : fichiers illisibles, règle fausse, réglage de session jamais écrit", _test_animal_degraded)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
 		_test_waystone_relight_pure)
@@ -199,6 +210,8 @@ func _run() -> void:
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
+		_test_solo_animals)
 	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
 	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
@@ -2405,6 +2418,1250 @@ func _test_herd_salts_and_relief() -> void:
 	check(360 % WS.ANIMAL_WELCOME_ANGLE_STEP == 0 and WS.ANIMAL_DENSITY_MAX == 1000, "angles de l'anneau, densité pour mille")
 
 
+# --- Bêtes : simulation côté serveur (jalon 10, étape 3) ------------------------------
+
+const DEER := "waystone:moss_deer"
+const BUSTARD := "waystone:bustard"
+const CRAB := "waystone:sand_crab"
+const BEAST_FRAME := 1.0 / 60.0
+## Midi et minuit (phase du jour).
+const NOON := 0.5
+const MIDNIGHT := 0.0
+
+
+static func _seen(key: String, pos: Vector3, speed: float, wary := false, chased := false) -> Dictionary:
+	return {"key": key, "pos": pos, "speed": speed, "wary": wary, "chased": chased}
+
+
+## Enchaîne les décisions pures d'une bête sur un terrain libre (un pas de
+## 0,5 s à la fois) : renvoie [bête, activités vues, distance maximale à
+## l'ancre]. `near_at` : Callable(secondes) -> joueurs proches.
+func _brain_run(beast: Dictionary, def: Dictionary, near_at: Callable, anchor: Vector2, leash: float, phase: float,
+		seconds: float) -> Array:
+	var seen: Array = []
+	var far := 0.0
+	var t := 0.0
+	var n := 0
+	while t < seconds:
+		n += 1
+		var d := AnimalBrain.decide(beast, def, near_at.call(t), anchor, leash, phase, WorldFeatures.hash2(77, 5, n))
+		var pos := Vector2(beast["pos"].x, beast["pos"].z).move_toward(d["goal"], float(d["speed"]) * 0.5)
+		beast = {"pos": Vector3(pos.x, beast["pos"].y, pos.y), "rank": beast["rank"], "activity": d["activity"],
+			"goal": d["goal"], "hold": d["hold"] - 0.5,
+			"alert": maxf(d["alert"] - 0.5, 0.0) if d["alert"] >= 0.0 else AnimalBrain.ALERT_NONE,
+			"startle": maxf(beast["startle"] - 0.5, 0.0), "flee": maxf(d["flee"] - 0.5, 0.0), "threat": d["threat"],
+			"threat_pos": d["threat_pos"], "alarm": "", "stuck": false}
+		if not seen.has(d["activity"]):
+			seen.append(d["activity"])
+		far = maxf(far, pos.distance_to(anchor))
+		t += 0.5
+	return [beast, seen, far]
+
+
+func _test_animal_brain() -> void:
+	var A := AnimalBrain.Activity
+	var reg := Animals.registry()
+	var deer: Dictionary = reg[DEER]
+	var bustard: Dictionary = reg[BUSTARD]
+	var crab: Dictionary = reg[CRAB]
+	var here := Vector3(100.5, 70, 100.5)
+	var anchor := Vector2(100.5, 100.5)
+	var walk := WS.PLAYER_WALK_SPEED
+	var sprint := WS.PLAYER_SPRINT_SPEED
+	check(AnimalBrain.is_calm(walk) and not AnimalBrain.is_calm(sprint) and WS.ANIMAL_CALM_SPEED > WS.RAFT_SPEED
+		and WS.ANIMAL_CALM_SPEED > walk and WS.ANIMAL_CALM_SPEED < sprint, "calme au pas et sur un radeau, pas en courant")
+	check(A.REST == 0 and A.WALK == 1 and A.RUN == 2 and A.GRAZE == 3 and A.ALERT == 4 and A.LOOK == 5 and A.LIE == 6
+		and A.SWIM == 7 and A.HOP == 8 and A.STARTLE == 9 and A.HAPPY == 10 and A.EAT == 11, "activités figées (4 bits)")
+
+	# Craintive : un joueur qui court à 10 blocs, alerte puis fuite.
+	var b := AnimalBrain.new_beast(here)
+	var runner := [_seen("a", here + Vector3(10, 0, 0), sprint)]
+	var d := AnimalBrain.decide(b, deer, runner, anchor, 14.0, NOON, 1)
+	check(d["activity"] == A.ALERT and d["speed"] == 0.0 and d["alert"] == WS.ANIMAL_ALERT_SECONDS and d["threat"] == "a"
+		and d["face"] == Vector2(110.5, 100.5), "un coureur à 10 blocs : figée, tournée vers lui (%s)" % [d])
+	b["alert"] = 0.0
+	d = AnimalBrain.decide(b, deer, runner, anchor, 14.0, NOON, 2)
+	check(d["activity"] == A.RUN and d["speed"] == deer["speed"]["run"] and d["flee"] == WS.ANIMAL_FLEE_SECONDS
+		and (d["goal"] as Vector2).x < here.x - 10.0, "puis en fuite, à l'opposé (%s)" % [d])
+	b["alert"] = 0.25
+	check(AnimalBrain.decide(b, deer, [], anchor, 14.0, NOON, 2)["activity"] == A.ALERT, "le coureur s'arrête : elle finit de guetter")
+	b["alert"] = AnimalBrain.ALERT_NONE
+	d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(3.5, 0, 0), sprint)], anchor, 14.0, NOON, 3)
+	check(d["activity"] == A.RUN, "un coureur à moins de « alarm » : elle fuit sans se figer")
+	check(AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(12.5, 0, 0), sprint)], anchor, 14.0, NOON, 3)["threat"] == "",
+		"un coureur au-delà de « flee » : rien")
+	d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(3, 0, 0), walk)], anchor, 14.0, NOON, 4)
+	check(d["activity"] == A.GRAZE and d["speed"] == 0.0, "approchée au pas à 3 blocs : elle reste et broute (%s)" % [d])
+	var run := _brain_run(AnimalBrain.new_beast(here), deer, func(_t: float) -> Array: return runner, anchor, 14.0, NOON, 20.0)
+	check(run[1].slice(0, 2) == [A.ALERT, A.RUN] and run[2] <= 14.0 * WS.ANIMAL_FLEE_LEASH_FACTOR and run[2] > 14.0,
+		"fuite : alerte, course, au plus 1,6 fois la laisse (%.1f)" % run[2])
+	run = _brain_run(run[0], deer, func(_t: float) -> Array: return [], anchor, 14.0, NOON, 60.0)
+	var back := Vector2(run[0]["pos"].x, run[0]["pos"].z)
+	check(back.distance_to(anchor) <= 14.0, "la menace partie, elle rentre dans sa laisse (%.1f)" % back.distance_to(anchor))
+	# L'alarme d'une autre : elle craint ce joueur-là, plus loin que « flee ».
+	b = AnimalBrain.new_beast(here)
+	b["alarm"] = "a"
+	d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(18, 0, 0), sprint), _seen("b", here + Vector3(5, 0, 0), walk)],
+		anchor, 14.0, NOON, 5)
+	check(d["activity"] == A.ALERT and d["threat"] == "a", "alarmée par une autre : devant le même joueur")
+
+	# Curieuse : s'approche d'un joueur calme et s'arrête à « stop ».
+	var visitor := here + Vector3(9, 0, 0)
+	for rank in 6:
+		run = _brain_run(AnimalBrain.new_beast(here, rank), bustard, func(_t: float) -> Array: return [_seen("a", visitor, 0.0)],
+			anchor, 12.0, NOON, 20.0)
+		var gap: float = (run[0]["pos"] as Vector3).distance_to(visitor)
+		check(run[0]["activity"] == A.LOOK and absf(gap - float(bustard["senses"]["stop"])) <= 1.0,
+			"curieuse de rang %d : arrêtée à %.1f blocs, elle regarde" % [rank, gap])
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [_seen("a", visitor, sprint)], anchor, 12.0, NOON, 6)
+	check(d["activity"] != A.LOOK and d["face"] == AnimalBrain.NOWHERE, "un coureur n'attire pas la curieuse")
+	run = _brain_run(AnimalBrain.new_beast(here), bustard, func(t: float) -> Array:
+		return [_seen("a", here + Vector3(4.0 + t, 0, 0), 1.0)], anchor, 12.0, NOON, 30.0)
+	check(run[2] <= 12.0, "elle ne le suit pas hors de sa laisse (%.1f)" % run[2])
+
+	# Placide : ignore les joueurs, s'écarte à « bump ».
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), crab, [_seen("a", here + Vector3(1.4, 0, 0), sprint)], anchor, 8.0, NOON, 7)
+	check(d["activity"] == A.WALK and (d["goal"] as Vector2).x < here.x - 1.0, "bousculée à 1,4 bloc : elle s'écarte (%s)" % [d])
+	var alone := AnimalBrain.decide(AnimalBrain.new_beast(here), crab, [], anchor, 8.0, NOON, 7)
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), crab, [_seen("a", here + Vector3(1.8, 0, 0), sprint)], anchor, 8.0, NOON, 7)
+	check(d == alone, "à 1,8 bloc : ignoré, même en courant")
+
+	# Hors de ses heures : couchée près de l'ancre, mêmes fuites.
+	check(AnimalBrain.awake_hours(deer, NOON) and not AnimalBrain.awake_hours(deer, MIDNIGHT)
+		and AnimalBrain.awake_hours(reg["waystone:glow_frog"], MIDNIGHT) and not AnimalBrain.awake_hours(reg["waystone:glow_frog"], NOON)
+		and AnimalBrain.awake_hours(crab, NOON) and AnimalBrain.awake_hours(crab, MIDNIGHT), "heures : jour, nuit, toujours")
+	for rank in 6:
+		run = _brain_run(AnimalBrain.new_beast(here + Vector3(9, 0, 4), rank), deer, func(_t: float) -> Array: return [], anchor, 14.0,
+			MIDNIGHT, 30.0)
+		back = Vector2(run[0]["pos"].x, run[0]["pos"].z)
+		check(run[0]["activity"] == A.LIE and back.distance_to(anchor) <= AnimalBrain.BED_RADIUS + 1.0,
+			"la nuit, le daguet de rang %d est couché près de l'ancre (%.1f)" % [rank, back.distance_to(anchor)])
+	var same := true
+	for speed: float in [0.0, walk, sprint]:
+		for dist: float in [2.0, 3.9, 8.0, 11.9, 12.1, 23.0]:
+			for flags: Array in [[false, false], [true, false], [false, true]]:
+				for alert: float in [AnimalBrain.ALERT_NONE, 0.3, 0.0]:
+					var day := AnimalBrain.new_beast(here)
+					day["alert"] = alert
+					var night := day.duplicate()
+					night["activity"] = A.LIE
+					var who := [_seen("a", here + Vector3(0, 0, dist), speed, flags[0], flags[1])]
+					var dd := AnimalBrain.decide(day, deer, who, anchor, 14.0, NOON, 8)
+					var dn := AnimalBrain.decide(night, deer, who, anchor, 14.0, MIDNIGHT, 8)
+					var threatened: bool = dd["threat"] != "" or alert > 0.0
+					same = same and dd["threat"] == dn["threat"] and dd["flee"] == dn["flee"] and (not threatened or dd == dn)
+	check(same, "couchée, elle fuit exactement comme le jour")
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [_seen("a", visitor, 0.0)], anchor, 12.0, MIDNIGHT, 9)
+	check(d == AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [_seen("a", visitor, 0.0)], anchor, 12.0, NOON, 9),
+		"couchée, la curieuse s'approche comme le jour")
+
+	# Méfiance et chasse, par joueur.
+	var calm := _seen("a", here + Vector3(8, 0, 0), walk, true)
+	check(AnimalBrain.decide(AnimalBrain.new_beast(here), deer, [calm], anchor, 14.0, NOON, 10)["threat"] == "a",
+		"craintive méfiante : elle fuit ce joueur même au pas")
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [calm], anchor, 12.0, NOON, 10)
+	check(d["threat"] == "" and d["face"] == AnimalBrain.NOWHERE, "curieuse méfiante : elle ne s'approche plus")
+	calm["pos"] = here + Vector3(5, 0, 0)
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [calm], anchor, 12.0, NOON, 10)
+	check(d["threat"] == "a" and d["activity"] == A.RUN, "curieuse méfiante : elle garde ses distances")
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), bustard, [calm, _seen("b", here + Vector3(-7, 0, 0), walk)], anchor, 12.0,
+		NOON, 10)
+	check(d["threat"] == "a", "un autre joueur ne la rassure pas sur celui-là")
+	for def: Dictionary in [deer, bustard, crab]:
+		d = AnimalBrain.decide(AnimalBrain.new_beast(here), def, [_seen("a", here + Vector3(23.5, 0, 0), 0.0, false, true)], anchor,
+			12.0, NOON, 11)
+		check(d["threat"] == "a" and d["activity"] == A.RUN, "%s chassée : elle fuit ce joueur dès 24 blocs, immobile" % def["key"])
+		check(AnimalBrain.decide(AnimalBrain.new_beast(here), def, [_seen("a", here + Vector3(24.5, 0, 0), sprint, false, true)],
+			anchor, 12.0, NOON, 11)["threat"] == "", "au-delà : rien")
+	# Touchée : sursaut, puis fuite.
+	b = AnimalBrain.new_beast(here)
+	b.merge({"startle": 0.4, "flee": 6.4, "threat": "a", "threat_pos": Vector2(101.5, 100.5)}, true)
+	d = AnimalBrain.decide(b, crab, [], anchor, 8.0, NOON, 12)
+	check(d["activity"] == A.STARTLE and d["speed"] == 0.0 and d["flee"] == 6.4 and d["threat"] == "a", "touchée : elle sursaute")
+	b["startle"] = 0.0
+	d = AnimalBrain.decide(b, crab, [], anchor, 8.0, NOON, 12)
+	check(d["activity"] == A.RUN and (d["goal"] as Vector2).x < here.x, "puis fuit, même sans plus voir le frappeur")
+	# Bloquée : un autre but. Nageuse, sauteuse : activités.
+	b["goal"] = d["goal"]
+	b["stuck"] = true
+	check(AnimalBrain.decide(b, crab, [], anchor, 8.0, NOON, 12)["goal"] != d["goal"], "bloquée en fuyant : un autre but")
+	var fish: Dictionary = reg["waystone:porpoise"]
+	var acts := {}
+	for i in 60:
+		acts[AnimalBrain.decide(AnimalBrain.new_beast(here), fish, [], anchor, 16.0, NOON, WorldFeatures.hash2(3, 3, i))["activity"]] = true
+	check(acts.keys() == [A.SWIM], "le marsouin ne fait que nager")
+	# Occupations : toutes vues, buts dans la laisse ; mêmes entrées, même décision.
+	acts = {}
+	var in_leash := true
+	var twice := true
+	for i in 200:
+		var h := WorldFeatures.hash2(9, 9, i)
+		var x := AnimalBrain.decide(AnimalBrain.new_beast(here), deer, [], anchor, 14.0, NOON, h)
+		twice = twice and x == AnimalBrain.decide(AnimalBrain.new_beast(here), deer, [], anchor, 14.0, NOON, h)
+		acts[x["activity"]] = acts.get(x["activity"], 0) + 1
+		in_leash = in_leash and anchor.distance_to(x["goal"]) <= 14.0
+	check(acts.size() == 3 and acts.get(A.GRAZE, 0) > 40 and acts.get(A.REST, 0) > 20 and acts.get(A.WALK, 0) > 30 and in_leash and twice,
+		"au calme : broute, repos, flâne dans sa laisse ; mêmes entrées, même décision (%s)" % [acts])
+
+
+func _test_ground_speed() -> void:
+	var p := ServerPlayer.new(5, "Vitesse", "")
+	p.position = Vector3(500, 80, 500)
+	p.start_tracking(1000)
+	check(p.ground_speed(1000) == 0.0, "à l'entrée : immobile")
+	var now := 1000
+	for speed: float in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED, WS.RAFT_SPEED, WS.PLAYER_WALK_SPEED]:
+		for i in 20:
+			now += 100
+			p.accept_reported_position(p.position + Vector3(speed * 0.06, -3.0 if i == 9 else 0.0, speed * 0.08), now)
+		check(absf(p.ground_speed(now) - speed) < 0.05, "%.1f blocs/s mesurés %.2f (la hauteur ne compte pas)" % [speed, p.ground_speed(now)])
+	# Rapports retenus 400 ms par le réseau, puis arrivés d'un coup.
+	var worst := 0.0
+	for late in [200, 300, 400]:
+		now += late
+		for i in late / 100:
+			p.accept_reported_position(p.position + Vector3(WS.PLAYER_WALK_SPEED * 0.1, 0, 0), now)
+			worst = maxf(worst, p.ground_speed(now))
+		for i in 12:
+			now += 100
+			p.accept_reported_position(p.position + Vector3(WS.PLAYER_WALK_SPEED * 0.1, 0, 0), now)
+			worst = maxf(worst, p.ground_speed(now))
+	check(worst <= WS.PLAYER_WALK_SPEED + 0.05 and AnimalBrain.is_calm(worst), "rapports en retard : jamais une fausse course (%.2f)" % worst)
+	check(p.ground_speed(now + 3000) < 1.0, "sans nouvelle position : la vitesse retombe")
+	for i in 5:
+		now += 100
+		p.accept_reported_position(p.position + Vector3(WS.PLAYER_SPRINT_SPEED * 0.1, 0, 0), now)
+	p.position += Vector3(300, 0, 0)
+	p.start_tracking(now)
+	check(p.ground_speed(now) == 0.0, "déplacé par le serveur : pas une course")
+	check(not p.to_dict().has("speed") and p.to_dict().keys() == ServerPlayer.new(6, "Vitesse", "").to_dict().keys(), "jamais sauvegardée")
+
+
+## WorldShape qui compte ses calculs de colonne.
+class CountingShape extends WorldShape:
+	var calls := 0
+
+	func column(x: int, z: int) -> Vector3i:
+		calls += 1
+		return super(x, z)
+
+
+## Pose `id` en `pos` dans `edits` et prévient le sol, comme World.
+static func _lay(ground: AnimalGround, pos: Vector3i, id: int) -> void:
+	ground.edits.set_block(pos, id, ground.shape.block_at(pos.x, pos.y, pos.z))
+	ground.block_changed(pos, Blocks.shown(id))
+
+
+## Première colonne près de `center` (carrés de plus en plus grands) qui
+## convient à `ok` (Callable(Vector2i) -> bool), ou (-1, -1).
+static func _beast_column(center: Vector2i, ok: Callable, reach := 400) -> Vector2i:
+	for r in range(0, reach):
+		for i in range(-r, r + 1):
+			for c: Vector2i in [center + Vector2i(i, -r), center + Vector2i(i, r), center + Vector2i(-r, i), center + Vector2i(r, i)]:
+				if ok.call(c):
+					return c
+	return Vector2i(-1, -1)
+
+
+## Vrai si les colonnes à `r` blocs de `c` sont au sec, à la même hauteur et
+## sans arbre.
+static func _is_flat(shape: WorldShape, c: Vector2i, r: int) -> bool:
+	var h := shape.surface_height(c.x, c.y)
+	if h <= WS.SEA_LEVEL + 1:
+		return false
+	for x in range(c.x - r, c.x + r + 1):
+		for z in range(c.y - r, c.y + r + 1):
+			if shape.surface_height(x, z) != h or WorldFeatures.tree_span(shape, x, z, h) != WorldFeatures.EMPTY_TREE:
+				return false
+	return true
+
+
+func _test_animal_ground() -> void:
+	var shape := CountingShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var sc := HerdSites.spawn_column(spawn)
+	var W := AnimalGround.Moves.WALK
+	var ground := AnimalGround.new(shape, ChunkEdits.new(), spawn)
+	# Un seul column() par colonne (plus le tronc de chaque cellule d'arbre), lue deux fois.
+	shape.calls = 0
+	var cells := {}
+	for pass_i in 2:
+		for x in 24:
+			for z in 24:
+				var c := sc + Vector2i(60 + x, 60 + z)
+				cells[AnimalGround._tree_cell_of(c)] = true
+				ground.begin_frame()
+				ground.column(c)
+	check(ground.columns_computed == 576 and shape.calls == 576 + cells.size() and ground.shape_calls == shape.calls
+		and ground.cached_count() == 576, "un seul column() par colonne, un par cellule d'arbre (%d appels)" % shape.calls)
+	# Budget d'une image.
+	ground = AnimalGround.new(shape, ChunkEdits.new(), spawn)
+	ground.begin_frame()
+	shape.calls = 0
+	var known := 0
+	for x in 100:
+		if ground.column(sc + Vector2i(-50 + x, 80)) != AnimalGround.PENDING:
+			known += 1
+	check(shape.calls <= WS.ANIMAL_GROUND_NEW_PER_FRAME and shape.calls >= WS.ANIMAL_GROUND_NEW_PER_FRAME - 1
+		and known == ground.columns_computed and known < 100, "au plus %d calculs par image (%d, %d colonnes)"
+		% [WS.ANIMAL_GROUND_NEW_PER_FRAME, shape.calls, known])
+	check(ground.column(sc + Vector2i(49, 80)) == AnimalGround.PENDING and ground.column(sc + Vector2i(49, 80), true) >= 0,
+		"budget épuisé : la colonne attend (sauf forcée)")
+	ground.begin_frame()
+	check(ground.column(sc + Vector2i(48, 80)) >= 0, "image suivante : calculée")
+	# Même vérité que WorldShape.block_at, arbres compris.
+	var bad := ""
+	var crowns := 0
+	var trunks := 0
+	for i in 3000:
+		var c := Vector2i(HerdSites.key_hash("x%d" % i) % WS.WORLD_SIZE, HerdSites.key_hash("z%d" % i) % WS.WORLD_SIZE)
+		var v := ground.column(c, true)
+		var h := shape.surface_height(c.x, c.y)
+		for body: int in [1, 2]:
+			var free := h >= WS.SEA_LEVEL
+			for y in body:
+				free = free and not Blocks.is_solid(shape.block_at(c.x, h + y, c.y))
+			if (AnimalGround.feet_on(v, W, body) == h) != free:
+				bad = "colonne %s, corps %d" % [c, body]
+		if AnimalGround.water_depth(v) != mini(maxi(WS.SEA_LEVEL - h, 0), 15):
+			bad = "eau en %s" % c
+		var tree := WorldFeatures.tree_span(shape, c.x, c.y, h)
+		if tree.y > 0:
+			trunks += 1
+			if AnimalGround.feet_on(v, W, 1) != AnimalGround.CLOSED:
+				bad = "tronc ouvert en %s" % c
+		elif tree.w > 0 and tree.z >= h + 2:
+			crowns += 1
+			if AnimalGround.feet_on(v, W, 2) != h:
+				bad = "sous la couronne en %s : fermée" % c
+	check(bad.is_empty() and crowns > 5 and trunks > 0, "sol = block_at : %d sous une couronne (ouvertes), %d troncs (fermés) %s"
+		% [crowns, trunks, bad])
+	# Blocs posés et cassés.
+	var flat := _beast_column(sc + Vector2i(60, 0), func(c: Vector2i) -> bool: return _is_flat(shape, c, 2))
+	var h0 := shape.surface_height(flat.x, flat.y)
+	var version := ground.version
+	check(AnimalGround.feet_on(ground.column(flat, true), W, 2) == h0, "au départ : le sol d'origine")
+	_lay(ground, Vector3i(flat.x, h0, flat.y), Blocks.STONE)
+	shape.calls = 0
+	check(AnimalGround.feet_on(ground.column(flat, true), W, 2) == h0 + 1 and ground.version > version and shape.calls == 0,
+		"un bloc posé : un bloc plus haut, relief pas recalculé (%d)" % shape.calls)
+	_lay(ground, Vector3i(flat.x, h0 + 1, flat.y), Blocks.STONE)
+	check(AnimalGround.feet_on(ground.column(flat, true), W, 2) == h0 + 2, "un mur de deux blocs : deux plus haut")
+	_lay(ground, Vector3i(flat.x, h0, flat.y), Blocks.AIR)
+	_lay(ground, Vector3i(flat.x, h0 + 1, flat.y), Blocks.AIR)
+	for depth in [1, 2, 3]:
+		_lay(ground, Vector3i(flat.x, h0 - depth, flat.y), Blocks.AIR)
+		check(AnimalGround.feet_on(ground.column(flat, true), W, 2) == h0 - depth, "trou de %d : le sol suit" % depth)
+	for y in range(h0 - WS.ANIMAL_GROUND_PROBE - 1, h0):
+		_lay(ground, Vector3i(flat.x, y, flat.y), Blocks.AIR)
+	check(AnimalGround.feet_on(ground.column(flat, true), W, 1) == AnimalGround.CLOSED, "puits plus profond que la sonde : fermée")
+	# Bloc inconnu (id d'un pack absent) : un mur, jamais de l'air.
+	var side := flat + Vector2i(1, 0)
+	ground.column(side, true)
+	_lay(ground, Vector3i(side.x, h0, side.y), Blocks.COUNT + 40)
+	_lay(ground, Vector3i(side.x, h0 + 1, side.y), 1500)
+	check(AnimalGround.feet_on(ground.column(side, true), W, 1) == h0 + 2 and AnimalGround.walk_y(ground.column(side, true)) == h0 + 2,
+		"deux blocs inconnus : un mur de deux")
+	# Tronc coupé, feuillage bas cassé : la colonne s'ouvre.
+	var trunk := _beast_column(sc + Vector2i(60, 0), func(c: Vector2i) -> bool:
+		return WorldFeatures.tree_span(shape, c.x, c.y, shape.surface_height(c.x, c.y)).y > 0)
+	var th := shape.surface_height(trunk.x, trunk.y)
+	check(AnimalGround.feet_on(ground.column(trunk, true), W, 1) == AnimalGround.CLOSED, "tronc : fermée")
+	_lay(ground, Vector3i(trunk.x, th, trunk.y), Blocks.AIR)
+	_lay(ground, Vector3i(trunk.x, th + 1, trunk.y), Blocks.AIR)
+	check(AnimalGround.feet_on(ground.column(trunk, true), W, 2) == th, "deux blocs du tronc coupés : ouverte dessous")
+	# Eau : marche, patauge, nage ; un bloc posé dans l'eau.
+	for depth: int in [1, 2, 3, 8]:
+		var wet := _beast_column(sc, func(c: Vector2i) -> bool: return shape.surface_height(c.x, c.y) == WS.SEA_LEVEL - depth, 900)
+		var v := ground.column(wet, true)
+		check(AnimalGround.water_depth(v) == depth and AnimalGround.feet_on(v, W, 1) == AnimalGround.CLOSED
+			and (AnimalGround.feet_on(v, AnimalGround.Moves.WADE, 1) == WS.SEA_LEVEL - depth) == (depth <= WS.ANIMAL_WADE_MAX_DEPTH)
+			and (AnimalGround.feet_on(v, AnimalGround.Moves.SWIM, 1) == WS.SEA_LEVEL - WS.ANIMAL_SWIM_DROP)
+			== (depth >= WS.ANIMAL_SWIM_MIN_DEPTH), "%d bloc(s) d'eau en %s : marche non, patauge jusqu'à 1, nage dès 3" % [depth, wet])
+		if depth == 8:
+			_lay(ground, Vector3i(wet.x, WS.SEA_LEVEL - 2, wet.y), Blocks.STONE)
+			check(AnimalGround.feet_on(ground.column(wet, true), AnimalGround.Moves.SWIM, 1) == AnimalGround.CLOSED,
+				"un bloc posé sous la surface : la nageuse le contourne")
+	# Garde du départ, hors du monde.
+	check(AnimalGround.in_zone(ground.column(sc + Vector2i(WS.ANIMAL_SPAWN_KEEP_OUT, -3), true))
+		and not AnimalGround.in_zone(ground.column(sc + Vector2i(WS.ANIMAL_SPAWN_KEEP_OUT + 1, -3), true)), "garde du départ : 16 blocs")
+	check(AnimalGround.feet_on(ground.column(Vector2i(-1, 40)), W, 1) == AnimalGround.CLOSED
+		and AnimalGround.feet_on(ground.column(Vector2i(40, WS.WORLD_SIZE)), AnimalGround.Moves.SWIM, 1) == AnimalGround.CLOSED,
+		"hors du monde : fermée")
+	# Cache : libéré autour d'un troupeau endormi, plafonné.
+	ground = AnimalGround.new(shape, ChunkEdits.new(), spawn)
+	for x in 40:
+		for z in 40:
+			ground.column(sc + Vector2i(x, 100 + z), true)
+	ground.free_around(sc + Vector2i(20, 120), 10)
+	check(ground.cached_count() == 1600 - 441, "un troupeau s'endort : ses colonnes sont oubliées (%d)" % ground.cached_count())
+	check(ground.column(sc + Vector2i(20, 120), true) >= 0, "et recalculées au besoin")
+	ground._natural.clear()
+	for i in WS.ANIMAL_GROUND_CACHE_MAX:
+		ground._natural[Vector2i(-i - 1, -5)] = 70
+	ground.column(sc + Vector2i(0, 90), true)
+	check(ground.cached_count() == WS.ANIMAL_GROUND_CACHE_MAX - WS.ANIMAL_GROUND_EVICT + 1 and ground._natural.has(sc + Vector2i(0, 90)),
+		"cache plein : les plus anciennes partent (%d)" % ground.cached_count())
+
+
+# --- Bêtes : gardien, sur un vrai serveur sans affichage --------------------------------
+
+var _beast_ms := 0
+
+
+## Serveur de test avec ses bêtes, à midi ; le temps n'avance que par _live.
+func _start_beasts(preset := WS.RULES_DEFAULT) -> GameServer:
+	var server := _start_server_only(preset, false, true)
+	server.set_physics_process(false)
+	server.world_time = 0.5
+	_beast_ms = 100000
+	return server
+
+
+## Joueur de test posé en `pos` (sans RPC).
+func _beast_player(server: GameServer, id: int, nickname: String, pos: Vector3) -> ServerPlayer:
+	var p := ServerPlayer.new(id, nickname, "")
+	p.position = pos
+	p.start_tracking(_beast_ms)
+	server.players[id] = p
+	return p
+
+
+## Fait vivre les bêtes `seconds` secondes. `velocity` : {id du joueur ->
+## Vector3 (blocs/s), ou Callable() -> Vector3} ; les autres ne bougent pas.
+## `each` (facultatif) est appelé dix fois par seconde.
+func _live(server: GameServer, seconds: float, velocity := {}, each := Callable()) -> void:
+	for f in roundi(seconds / BEAST_FRAME):
+		_beast_ms += 17 if f % 3 != 0 else 16
+		if f % 6 == 0:
+			for id: int in server.players:
+				var p: ServerPlayer = server.players[id]
+				var v: Variant = velocity.get(id, Vector3.ZERO)
+				var by: Vector3 = v.call() if v is Callable else v
+				p.accept_reported_position(p.position + by * 0.1, _beast_ms)
+		server.animal_keeper.step(BEAST_FRAME, _beast_ms)
+		if each.is_valid() and f % 6 == 0:
+			each.call()
+
+
+## Réveille un troupeau d'essai de l'espèce, à l'ancre `a` (colonne).
+func _test_herd(server: GameServer, species: String, a: Vector2i, size: int, leash := 12) -> AnimalKeeper.Herd:
+	var k := server.animal_keeper
+	var def := Animals.species(species)
+	var v := k.ground.column(a, true)
+	var y := AnimalGround.feet_on(v, AnimalGround.moves_of(def), Animals.body_blocks(def))
+	var cell := HerdSites.cell_of(a.x, a.y)
+	if k.herds.has(HerdSites.cell_key(cell)):
+		k._sleep(k.herds[HerdSites.cell_key(cell)])
+	var data := {"key": HerdSites.cell_key(cell), "cell": cell, "species": species, "anchor": Vector3i(a.x, y, a.y), "size": size,
+		"leash": leash, "region": "", "distance": 0.0, "welcome": false, "fallback": false}
+	k._proposals[cell] = data
+	k._wake(data)
+	return k.herds[data["key"]]
+
+
+## Problème d'une bête éveillée ("" : aucun) : dans un bloc, en l'air, dans une
+## eau qui ne lui convient pas, dans une zone interdite, sous un radeau, hors
+## de sa laisse de fuite. D'après le monde lui-même (World.get_block).
+func _beast_problem(server: GameServer, b: AnimalKeeper.Beast) -> String:
+	var world := server.world
+	var at := "%s (%s) en %s" % [b.key, b.herd.def["key"], b.pos]
+	for c: Vector2i in [b.column, b.next]:
+		var y := b.feet if c == b.column else b.next_feet
+		if server.animal_keeper.ground.under_raft(c):
+			return at + " : sous un radeau"
+		if server.bases.base_at(c.x, c.y) != null:
+			return at + " : dans une base"
+		if HerdSites.chebyshev(c, HerdSites.spawn_column(server.spawn_point)) <= WS.ANIMAL_SPAWN_KEEP_OUT:
+			return at + " : dans la garde du départ"
+		if not server.waystone_keeper.build_refusal(Vector3i(c.x, y, c.y)).is_empty():
+			return at + " : dans la zone d'une pierre"
+		if b.moves == AnimalGround.Moves.SWIM:
+			for i in WS.ANIMAL_SWIM_MIN_DEPTH:
+				if world.get_block(Vector3i(c.x, WS.SEA_LEVEL - 1 - i, c.y)) != Blocks.WATER:
+					return at + " : pas assez d'eau"
+			continue
+		if not Blocks.is_solid(world.get_block(Vector3i(c.x, y - 1, c.y))):
+			return at + " : en l'air"
+		for i in b.body:
+			if Blocks.is_solid(world.get_block(Vector3i(c.x, y + i, c.y))):
+				return at + " : dans un bloc"
+		var depth := 0
+		while world.get_block(Vector3i(c.x, y + depth, c.y)) == Blocks.WATER:
+			depth += 1
+		if depth > (WS.ANIMAL_WADE_MAX_DEPTH if b.moves == AnimalGround.Moves.WADE else 0):
+			return at + " : dans l'eau"
+	if b.moving and (b.next_feet - b.feet > WS.ANIMAL_MAX_STEP_UP and b.feet - b.next_feet > WS.ANIMAL_MAX_DROP
+			or absi(b.next.x - b.column.x) > 1 or absi(b.next.y - b.column.y) > 1):
+		return at + " : pas interdit"
+	if Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) > b.herd.leash * WS.ANIMAL_FLEE_LEASH_FACTOR + 1.5:
+		return at + " : hors de sa laisse"
+	return ""
+
+
+func _test_animal_steps() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var world := server.world
+	var shape := world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	check(k.enabled and k.get_parent() == server, "gardien des bêtes en marche")
+	k.frozen = true
+	var flat := _beast_column(sc + Vector2i(70, 0), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 3) and server.waystone_keeper.build_refusal(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)).is_empty())
+	var h := shape.surface_height(flat.x, flat.y)
+	var herd := _test_herd(server, DEER, flat, 1)
+	var b := herd.beasts[0]
+	k._put(b, flat, h)
+	var yes := AnimalKeeper.Step.YES
+	var east := flat + Vector2i(1, 0)
+	check(k._passable(b, east) == yes, "à plat : oui")
+	var put := func(c: Vector2i, dy: int, id: int) -> void: world.apply_block_change(Vector3i(c.x, h + dy, c.y), id)
+	put.call(east, 0, Blocks.STONE)
+	check(k._passable(b, east) == yes and b.next_feet == h + 1, "un bloc plus haut : oui")
+	put.call(east, 1, Blocks.STONE)
+	check(k._passable(b, east) == AnimalKeeper.Step.NO, "un mur de deux blocs : non, dès qu'il est posé")
+	put.call(east, 1, Blocks.AIR)
+	put.call(east, 0, Blocks.AIR)
+	put.call(east, -1, Blocks.AIR)
+	put.call(east, -2, Blocks.AIR)
+	check(k._passable(b, east) == yes and b.next_feet == h - 2, "deux blocs plus bas : oui")
+	put.call(east, -3, Blocks.AIR)
+	check(k._passable(b, east) == AnimalKeeper.Step.NO, "trois blocs plus bas : non")
+	for dy in [-3, -2, -1]:
+		put.call(east, dy, Blocks.DIRT)
+	check(k._passable(b, east) == yes, "rebouché : oui")
+	put.call(east, 0, Blocks.COUNT + 7)
+	put.call(east, 1, 1500)
+	check(k._passable(b, east) == AnimalKeeper.Step.NO, "deux blocs d'un pack absent : un mur")
+	# En diagonale : jamais en coupant le coin d'un mur.
+	b.goal_column = flat + Vector2i(3, 3)
+	b.previous = flat
+	k._choose_step(b)
+	check(b.next != flat + Vector2i(1, 1) and b.next != east, "le coin du mur n'est pas coupé (elle va en %s)" % (b.next - flat))
+	put.call(east, 0, Blocks.AIR)
+	put.call(east, 1, Blocks.AIR)
+	check(k._choose_step(b) == yes and b.next == flat + Vector2i(1, 1), "sans mur : en diagonale")
+	# Un tronc sur le chemin : elle le contourne et arrive.
+	var trunk := _beast_column(sc + Vector2i(70, 0), func(c: Vector2i) -> bool:
+		if WorldFeatures.tree_span(shape, c.x, c.y, shape.surface_height(c.x, c.y)).y == 0 or HerdSites.chebyshev(c, sc) < 40:
+			return false
+		var th := shape.surface_height(c.x, c.y)
+		for x in range(-3, 4):
+			for z in range(-2, 3):
+				if absi(shape.surface_height(c.x + x, c.y + z) - th) > 0:
+					return false
+				if Vector2i(x, z) != Vector2i.ZERO and WorldFeatures.tree_span(shape, c.x + x, c.y + z, th).y > 0:
+					return false
+		return true)
+	k.frozen = false
+	herd = _test_herd(server, DEER, trunk + Vector2i(-3, 0), 1, 14)
+	b = herd.beasts[0]
+	k._put(b, trunk + Vector2i(-3, 0), shape.surface_height(trunk.x, trunk.y))
+	check(k._passable(b, trunk) == AnimalKeeper.Step.NO, "tronc : non")
+	k._head_for(b, Vector2(trunk.x + 3.5, trunk.y + 0.5), 1.4)
+	for i in 200:
+		k.ground.begin_frame()
+		k._move(b, 0.1)
+	check(b.column == trunk + Vector2i(3, 0), "tronc contourné : arrivée en %s" % (b.column - trunk))
+	# Eau : le crabe n'y entre pas, la rainette dans un bloc d'eau, le marsouin
+	# n'en sort pas.
+	for sp: String in ["waystone:sand_crab", "waystone:glow_frog", "waystone:porpoise"]:
+		var def := Animals.species(sp)
+		var moves := AnimalGround.moves_of(def)
+		var seen := {}
+		for i in 4000:
+			var c := Vector2i(200 + HerdSites.key_hash("a%d" % i) % 1600, 200 + HerdSites.key_hash("b%d" % i) % 1600)
+			var depth := WS.SEA_LEVEL - shape.surface_height(c.x, c.y)
+			if depth < -1 or depth > 5:
+				continue
+			var feet := AnimalGround.feet_on(k.ground.column(c, true), moves, 1)
+			var fits := depth <= 0 if moves == AnimalGround.Moves.WALK else \
+				(depth <= 1 if moves == AnimalGround.Moves.WADE else depth >= 3)
+			if (feet >= 0) != fits and WorldFeatures.tree_span(shape, c.x, c.y, WS.SEA_LEVEL - depth) == WorldFeatures.EMPTY_TREE:
+				seen["erreur"] = "%s à %d d'eau" % [c, depth]
+			seen[depth] = true
+		check(not seen.has("erreur") and seen.size() >= 5, "%s : eau qui lui convient seulement (%s)" % [sp, seen])
+	# Radeau échoué sur le sable, puis parti.
+	var beach := _beast_column(sc, func(c: Vector2i) -> bool:
+		return _is_flat_beach(shape, c, 3) and HerdSites.chebyshev(c, sc) > 40, 900)
+	herd = _test_herd(server, CRAB, beach, 3, 8)
+	for c in herd.beasts:
+		k._put(c, beach, shape.surface_height(beach.x, beach.y))
+	var raft := VehicleManager.RaftData.new()
+	raft.id = 9101
+	raft.position = Vector3(beach.x + 0.5, Raft.float_height() + 2.0, beach.y + 0.5)
+	server.vehicles.rafts[raft.id] = raft
+	_beast_player(server, 41, "Naufragé", Vector3(beach.x + 5.5, raft.position.y, beach.y + 0.5))
+	_live(server, 0.2)
+	var out := true
+	for c in herd.beasts:
+		out = out and not k.ground.under_raft(c.column) and HerdSites.chebyshev(c.column, beach) <= WS.ANIMAL_UNSTICK_RADIUS
+	check(k.herds.has(herd.key) and out and k.ground.under_raft(beach), "radeau échoué sur elles : à côté au pas suivant")
+	var under := 0
+	for i in 60:
+		_live(server, 1.0)
+		for c in herd.beasts:
+			under += int(k.ground.under_raft(c.column) or k.ground.under_raft(c.next))
+	check(under == 0 and herd.beasts.size() == 3, "aucune bête sur ses colonnes pendant une minute")
+	server.vehicles.rafts.erase(raft.id)
+	_live(server, 0.1)
+	check(not k.ground.under_raft(beach), "radeau parti : colonnes rendues")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+static func _is_flat_beach(shape: WorldShape, c: Vector2i, r: int) -> bool:
+	var h := shape.surface_height(c.x, c.y)
+	if h < WS.SEA_LEVEL or h > WS.SEA_LEVEL + 3:
+		return false
+	for x in range(-r, r + 1):
+		for z in range(-r, r + 1):
+			var col := shape.column(c.x + x, c.y + z)
+			if col.x < WS.SEA_LEVEL or absi(col.x - h) > 1 or col.y != Biomes.BEACH:
+				return false
+	return true
+
+
+## Troupeau de l'espèce proposé par la seed, réveillé près d'un joueur, loin
+## des autres (ancre plate autour) : [troupeau, joueur A], A à `gap` blocs.
+func _wake_real_herd(server: GameServer, species: String, id: int, nickname: String, gap: float) -> Array:
+	for data in HerdSites.all_herds(server.world.shape, server.spawn_point):
+		if data["species"] != species or data["welcome"]:
+			continue
+		var a: Vector3i = data["anchor"]
+		var p := _beast_player(server, id, nickname, Vector3(a.x + 0.5 + gap, a.y, a.z + 0.5))
+		_live(server, 4.0)
+		if server.animal_keeper.herds.has(data["key"]):
+			return [server.animal_keeper.herds[data["key"]], p]
+		server.players.erase(id)
+	return []
+
+
+func _herd_gap(h: AnimalKeeper.Herd, p: ServerPlayer) -> float:
+	var best := INF
+	for b in h.beasts:
+		best = minf(best, b.pos.distance_to(p.position))
+	return best
+
+
+func _test_animal_moods() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var A := AnimalBrain.Activity
+	# Un coureur vers un troupeau craintif : alerte, puis fuite, puis retour.
+	var got := _wake_real_herd(server, DEER, 21, "Ana", 40.0)
+	check(not got.is_empty(), "un troupeau de daguets se réveille")
+	if got.is_empty():
+		_stop_server_only()
+		return
+	var herd: AnimalKeeper.Herd = got[0]
+	var ana: ServerPlayer = got[1]
+	var toward := func() -> Vector3:
+		var to := Vector3(herd.center.x, ana.position.y, herd.center.y) - ana.position
+		return to.normalized() * (WS.PLAYER_SPRINT_SPEED if to.length() > 2.0 else 0.0)
+	var seen := {}
+	var order: Array = []
+	var watch := func() -> void:
+		for b in herd.beasts:
+			if not seen.has([b.key, b.activity]):
+				seen[[b.key, b.activity]] = true
+				if b.activity == A.ALERT or b.activity == A.RUN:
+					order.append([b.key, b.activity])
+	_live(server, 8.0, {21: toward}, watch)
+	var alerted := 0
+	var ran := 0
+	for b in herd.beasts:
+		alerted += int(order.has([b.key, A.ALERT]))
+		ran += int(order.has([b.key, A.RUN]))
+	check(ran == herd.beasts.size() and alerted >= 1, "un coureur arrive : tout le troupeau s'enfuit (%d alertes, %d fuites sur %d)"
+		% [alerted, ran, herd.beasts.size()])
+	check(order.size() > 0 and order[0][1] == A.ALERT, "la première s'est figée avant de fuir")
+	check(_herd_gap(herd, ana) > 6.0, "elles s'éloignent de lui (la plus proche à %.1f)" % _herd_gap(herd, ana))
+	_live(server, 40.0)
+	var home := 0
+	for b in herd.beasts:
+		home += int(Vector2(b.pos.x, b.pos.z).distance_to(herd.center) <= herd.leash + 1.0)
+	check(home == herd.beasts.size(), "lui immobile, elles reviennent dans leur laisse (%d sur %d)" % [home, herd.beasts.size()])
+	# Au pas, jusqu'à la toucher : acceptée.
+	var b0 := herd.beasts[0]
+	var stroll := func() -> Vector3:
+		var to := b0.pos - ana.position
+		to.y = 0.0
+		return to.normalized() * (WS.PLAYER_WALK_SPEED if to.length() > 1.5 else 0.0) + Vector3(0, b0.pos.y - ana.position.y, 0) * 5.0
+	var fled := [0]
+	_live(server, 20.0, {21: stroll}, func() -> void: fled[0] += int(b0.activity == A.RUN or b0.activity == A.ALERT))
+	check(fled[0] == 0 and b0.pos.distance_to(ana.position) < 3.0, "approchée au pas : elle reste (à %.1f)" % b0.pos.distance_to(ana.position))
+	# Assis par émote ou immobile : même décision (l'émote ne compte pas).
+	var decide_as := func() -> Array:
+		var keep := [b0.decisions, b0.think_at, b0.wanted, b0.goal, b0.speed, b0.hold_until]
+		k._think(b0)
+		var out := [b0.wanted, b0.goal, b0.speed, b0.threat, b0.hold_until]
+		b0.decisions = keep[0]
+		b0.think_at = keep[1]
+		b0.wanted = keep[2]
+		k._head_for(b0, keep[3], keep[4])
+		b0.hold_until = keep[5]
+		return out
+	var standing: Array = decide_as.call()
+	ana.start_emote("waystone:sit", _beast_ms)
+	check(ana.emote == "waystone:sit" and decide_as.call() == standing, "assis par une émote : même décision qu'immobile")
+	ana.clear_emote()
+	# Un coup : sursaut, fuite, méfiance du troupeau envers Ana seulement.
+	var ben := _beast_player(server, 22, "Ben", ana.position + Vector3(0, 0, 40))
+	_live(server, 1.0)
+	check(not k.strike(ana, b0) and b0.activity == A.STARTLE and k.is_wary(b0, ana.key) and not k.is_wary(b0, ben.key)
+		and k.is_wary(herd.beasts[-1], ana.key), "un coup : sursaut, tout le troupeau se méfie de ce joueur, pas des autres")
+	_live(server, WS.ANIMAL_EVENT_HOLD * 0.5)
+	check(b0.activity == A.STARTLE, "le sursaut se voit un moment")
+	var gap := b0.pos.distance_to(ana.position)
+	_live(server, 4.0)
+	check(b0.pos.distance_to(ana.position) > gap + 4.0, "puis elle fuit loin de lui (%.1f, puis %.1f)" % [gap, b0.pos.distance_to(ana.position)])
+	_live(server, 10.0)
+	fled[0] = 0
+	_live(server, 12.0, {21: stroll}, func() -> void: fled[0] += int(b0.threat == ana.key))
+	check(fled[0] > 0, "méfiante : elle fuit Ana même au pas")
+	server.players.erase(21)
+	k.player_left(ana)
+	_live(server, 20.0)
+	var stroll_ben := func() -> Vector3:
+		var to := b0.pos - ben.position
+		to.y = 0.0
+		return to.normalized() * (WS.PLAYER_WALK_SPEED if to.length() > 1.5 else 0.0) + Vector3(0, b0.pos.y - ben.position.y, 0) * 5.0
+	fled[0] = 0
+	_live(server, 20.0, {22: stroll_ben}, func() -> void: fled[0] += int(b0.threat == ben.key))
+	check(fled[0] == 0 and b0.pos.distance_to(ben.position) < 3.0, "Ben, au pas, est toujours accepté (à %.1f)" % b0.pos.distance_to(ben.position))
+	# Trois coups d'Ana : chassée, jusqu'au lendemain ; pas par Ben.
+	server.players[21] = ana
+	ana.position = b0.pos + Vector3(1, 0, 0)
+	ana.start_tracking(_beast_ms)
+	_live(server, 0.1)
+	check(not k.strike(ana, b0) and not k.is_chased(b0, ana.key), "premier coup : pas chassée")
+	_live(server, 0.5)
+	check(not k.strike(ana, b0) and not k.is_chased(b0, ana.key), "deuxième coup : toujours pas")
+	_live(server, 0.5)
+	check(k.strike(ana, b0) and k.is_chased(b0, ana.key), "troisième coup en 30 s : chassée")
+	check(not k.is_chased(b0, ben.key) and not k.is_chased(herd.beasts[-1], ana.key), "par lui seul, et elle seule")
+	server.players.erase(22)
+	k.player_left(ben)
+	_live(server, WS.ANIMAL_WARY_SECONDS + 5.0)
+	check(not k.is_wary(b0, ana.key) and k.is_chased(b0, ana.key), "une minute après : plus de méfiance, toujours chassée")
+	# Ana se déconnecte et revient sous un autre numéro : toujours évitée.
+	# (Entre-temps, plus personne : le troupeau s'est endormi.)
+	server.players.erase(21)
+	k.player_left(ana)
+	_live(server, 5.0)
+	check(k.herds.is_empty(), "plus de joueur : le troupeau dort")
+	var again := _beast_player(server, 77, "Ana", Vector3(herd.center.x + 60.0, ana.position.y, herd.center.y))
+	_live(server, 4.0)
+	check(k.herds.has(herd.key), "Ana revient : il se réveille")
+	if not k.herds.has(herd.key):
+		_stop_server_only()
+		return
+	herd = k.herds[herd.key]
+	b0 = herd.beasts[0]
+	again.position = b0.pos + Vector3(20, 0, 0)
+	again.start_tracking(_beast_ms)
+	_live(server, 3.0)
+	check(again.key == ana.key and b0.threat == ana.key and b0.pos.distance_to(again.position) > 21.0,
+		"revenue immobile à 20 blocs, sous un autre numéro : elle s'éloigne (%.1f)" % b0.pos.distance_to(again.position))
+	# L'heure recule : un jour noté dans le futur ne compte plus. Le lendemain : pardonné.
+	server.world_time += 1.0
+	k._chased[b0.key] = {ana.key: DayCycle.day_number(server.world_time) + 1}
+	_live(server, 1.1)
+	check(not k.is_chased(b0, ana.key), "un jour noté plus tard qu'aujourd'hui (l'heure a reculé) : plus chassée")
+	k._chased[b0.key] = {ana.key: DayCycle.day_number(server.world_time)}
+	server.world_time += 1.0
+	_live(server, 10.0)
+	check(not k.is_chased(b0, ana.key) and k._chased.is_empty() and k._hits.is_empty() and k._wary.is_empty(),
+		"le lendemain : elle a oublié, mémoire vidée")
+	again.position = b0.pos + Vector3(8, 0, 0)
+	again.start_tracking(_beast_ms)
+	fled[0] = 0
+	_live(server, 5.0, {}, func() -> void: fled[0] += int(b0.threat != ""))
+	check(fled[0] == 0, "Ana est de nouveau acceptée")
+	# Trois coups trop espacés : méfiance, pas de chasse.
+	for i in 3:
+		check(not k.strike(again, b0), "coup espacé %d : pas de chasse" % i)
+		_live(server, WS.ANIMAL_HIT_MEMORY / 2.0 + 1.0)
+	# Une curieuse vient voir un joueur immobile, et s'arrête.
+	server.players.clear()
+	got = _wake_real_herd(server, BUSTARD, 23, "Cléo", 14.0)
+	check(not got.is_empty(), "un troupeau d'outardes se réveille")
+	if not got.is_empty():
+		var cleo: ServerPlayer = got[1]
+		var closest := [INF]
+		_live(server, 25.0, {}, func() -> void: closest[0] = minf(closest[0], _herd_gap(got[0], cleo)))
+		var looks: int = (got[0] as AnimalKeeper.Herd).beasts.filter(func(b: AnimalKeeper.Beast) -> bool: return b.activity == A.LOOK).size()
+		check(looks >= 1 and closest[0] >= 1.0, "les curieuses s'approchent et regardent (%d, la plus proche à %.1f)" % [looks, closest[0]])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _test_animal_zones() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var world := server.world
+	var shape := world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	# Zones : colonnes interdites.
+	var stone_key: String = server.waystone_keeper.state.stones.keys()[0]
+	var stone: Vector3i = server.waystone_keeper.state.stones[stone_key].pos
+	check(AnimalGround.in_zone(k.ground.column(Vector2i(stone.x + 1, stone.z - 1), true))
+		and not AnimalGround.in_zone(k.ground.column(Vector2i(stone.x + 3, stone.z), true)), "zone protégée d'une pierre : interdite")
+	check(AnimalGround.in_zone(k.ground.column(sc, true)), "garde du départ : interdite")
+	# Un totem posé au milieu d'un troupeau : elles sortent, puis n'y rentrent plus.
+	var got := _wake_real_herd(server, BUSTARD, 31, "Dora", 12.0)
+	check(not got.is_empty(), "un troupeau d'outardes")
+	if got.is_empty():
+		_stop_server_only()
+		return
+	var herd: AnimalKeeper.Herd = got[0]
+	var dora: ServerPlayer = got[1]
+	var b := herd.beasts[0]
+	var edge := Vector2i(b.column.x + WS.BASE_ZONE_HALF - 3, b.column.y)
+	var totem := Vector3i(edge.x, shape.surface_height(edge.x, edge.y), edge.y)
+	k.ground.column(b.column, true)
+	var base := server.bases.create(dora, totem)
+	k.zones_changed(BaseZone.rect(totem))
+	dora.position = Vector3(totem) + Vector3(30, 0, 30)
+	dora.start_tracking(_beast_ms)
+	check(AnimalGround.in_zone(k.ground.column(b.column, true)), "base fondée : interdictions relues")
+	_live(server, 10.0)
+	var inside := 0
+	for x in herd.beasts:
+		inside += int(BaseZone.contains(totem, x.column.x, x.column.y))
+	check(inside == 0 and (herd.beasts.is_empty() or not BaseZone.contains(totem, b.column.x, b.column.y)),
+		"elles sont sorties de la zone (ou rendormies : %d bêtes)" % herd.beasts.size())
+	var entered := [0]
+	_live(server, 60.0, {}, func() -> void:
+		for x in k.all_beasts():
+			entered[0] += int(BaseZone.contains(totem, x.column.x, x.column.y) or BaseZone.contains(totem, x.next.x, x.next.y)))
+	check(entered[0] == 0, "aucune n'y rentre")
+	server.bases.remove(base.id)
+	k.zones_changed(BaseZone.rect(totem))
+	check(not AnimalGround.in_zone(k.ground.column(edge, true)), "base retirée : colonnes rendues")
+	# Bloc posé sur une bête.
+	var flat := _beast_column(sc + Vector2i(80, 40), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 4) and HerdSites.chebyshev(c, sc) > 40 and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)))
+	var h := shape.surface_height(flat.x, flat.y)
+	server.players.clear()
+	_beast_player(server, 32, "Emil", Vector3(flat.x + 30.5, h, flat.y + 0.5))
+	_live(server, 0.1)
+	herd = _test_herd(server, DEER, flat, 1)
+	b = herd.beasts[0]
+	k._put(b, flat, h)
+	for dy in 3:
+		world.apply_block_change(Vector3i(flat.x, h + dy, flat.y), Blocks.PLANKS)
+	_live(server, 0.1)
+	check(b.column != flat and HerdSites.chebyshev(b.column, flat) <= WS.ANIMAL_UNSTICK_RADIUS and _beast_problem(server, b).is_empty(),
+		"trois blocs posés sur elle : à côté au pas suivant (%s) %s" % [b.column - flat, _beast_problem(server, b)])
+	k._put(b, flat + Vector2i(2, 2), h)
+	world.apply_block_change(Vector3i(flat.x + 2, h, flat.y + 2), Blocks.PLANKS)
+	_live(server, 0.1)
+	check(_beast_problem(server, b).is_empty(), "un bloc posé à ses pieds : jamais dans le bloc %s" % _beast_problem(server, b))
+	k._put(b, flat + Vector2i(-2, 0), h)
+	for dy in [1, 2]:
+		world.apply_block_change(Vector3i(flat.x - 2, h - dy, flat.y), Blocks.AIR)
+	_live(server, 0.1)
+	check(_beast_problem(server, b).is_empty(), "un trou de deux blocs creusé sous elle : elle suit %s" % _beast_problem(server, b))
+	k._put(b, flat + Vector2i(0, -2), h)
+	for dy in range(1, 6):
+		world.apply_block_change(Vector3i(flat.x, h - dy, flat.y - 2), Blocks.AIR)
+	_live(server, 0.1)
+	check(b.column != flat + Vector2i(0, -2) and _beast_problem(server, b).is_empty(), "un puits : à côté, sans tomber %s" % _beast_problem(server, b))
+	# Aucune place à 3 blocs : le troupeau se rendort.
+	k._put(b, flat, h + 3)
+	for x in range(-4, 5):
+		for z in range(-4, 5):
+			for dy in range(0, 8):
+				world.edits.set_block(Vector3i(flat.x + x, h + dy, flat.y + z), Blocks.STONE, Blocks.AIR)
+			k.ground.block_changed(Vector3i(flat.x + x, h, flat.y + z), Blocks.STONE)
+	_live(server, 0.15)
+	check(not k.herds.has(herd.key) and k.awake_count() == k.all_beasts().size(), "murée : son troupeau se rendort")
+	# Ancre près d'une construction : la candidate suivante, ou rien.
+	server.players.clear()
+	_live(server, 1.1)
+	check(k.herds.is_empty(), "plus de joueur : tout dort")
+	var moved := 0
+	var gone := 0
+	var wrong := ""
+	for data in HerdSites.all_herds(shape, server.spawn_point).slice(40, 100):
+		if data["welcome"]:
+			continue
+		var a: Vector3i = data["anchor"]
+		if not k.accepts(a):
+			continue
+		world.edits.set_block(a + Vector3i(WS.ANIMAL_CLEAR_RADIUS, 0, 0), Blocks.PLANKS, Blocks.AIR)
+		if k.accepts(a):
+			wrong = "ancre acceptée à 4 blocs d'une construction en %s" % a
+		k._replaced.clear()
+		k._wake_one(data)
+		var r: Dictionary = k._replaced.get(data["cell"], {})
+		if k.herds.has(data["key"]):
+			wrong = "réveillé malgré la construction en %s" % a
+		elif r.is_empty():
+			gone += 1
+		else:
+			moved += 1
+			if r["anchor"] == a or not k.accepts(r["anchor"]) or r["cell"] != data["cell"]:
+				wrong = "candidate suivante %s" % r["anchor"]
+			k._wake_one(r)
+			if not k.herds.has(data["key"]) or (k.herds[data["key"]] as AnimalKeeper.Herd).data != r:
+				wrong = "candidate suivante pas réveillée"
+	check(wrong.is_empty() and moved > 5, "construction à l'ancre : candidate suivante (%d), sinon personne (%d) %s" % [moved, gone, wrong])
+	_stop_server_only()
+	_cleanup_test_world()
+
+	# Troupeau d'accueil d'un monde existant dont l'anneau est habité : la
+	# place suivante, jamais dans la base.
+	server = _start_beasts()
+	var pure := HerdSites.welcome_herd(shape, server.spawn_point)
+	check(server.animal_keeper._welcome == pure, "monde neuf : le troupeau d'accueil de la seed")
+	var w: Vector3i = pure["anchor"]
+	var out := Vector2(w.x - sc.x, w.z - sc.y).normalized() * 14.0
+	var at := Vector2i(w.x + roundi(out.x), w.z + roundi(out.y))
+	totem = Vector3i(at.x, server.world.standing_y(at.x, at.y), at.y)
+	server.world.apply_block_change(totem, Blocks.TOTEM)
+	server.bases.create(ServerPlayer.new(33, "Fleur", ""), totem)
+	check(BaseZone.contains(totem, w.x, w.z), "une base sur sa place")
+	_stop_server_only()
+	server = _start_beasts()
+	k = server.animal_keeper
+	var next: Dictionary = k._welcome
+	check(not next.is_empty() and next["anchor"] != w and not BaseZone.contains(totem, next["anchor"].x, next["anchor"].z)
+		and next["welcome"] and k.accepts(next["anchor"]), "base déjà là : l'accueil à la place suivante (%s, %s)" % [next.get("species"),
+		next.get("anchor")])
+	_beast_player(server, 34, "Gabi", server.spawn_point)
+	_live(server, 3.0)
+	check(k.herds.has(next["key"]) and (k.herds[next["key"]] as AnimalKeeper.Herd).data["welcome"], "il se réveille à l'arrivée")
+	var trespass := [0]
+	_live(server, 30.0, {}, func() -> void:
+		for x in k.all_beasts():
+			trespass[0] += int(server.bases.base_at(x.column.x, x.column.y) != null))
+	check(trespass[0] == 0, "aucune bête dans la base")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _test_animal_waking() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var shape := server.world.shape
+	var all := HerdSites.all_herds(shape, server.spawn_point)
+	_live(server, 2.0)
+	check(k.herds.is_empty() and k.awake_count() == 0, "sans joueur : aucune bête")
+	k.frozen = true
+	var p := _beast_player(server, 51, "Hana", server.spawn_point)
+	_live(server, 4.0)
+	var expect := {}
+	for h in all:
+		var a: Vector3i = h["anchor"]
+		if Vector2(a.x + 0.5 - p.position.x, a.z + 0.5 - p.position.z).length() <= WS.ANIMAL_WAKE_RADIUS and k.accepts(a):
+			expect[h["key"]] = h
+	var missing := 0
+	for key: String in expect:
+		missing += int(not k.herds.has(key))
+	check(missing == 0 and k.herds.size() >= expect.size() and expect.size() >= 2,
+		"éveillés : les %d troupeaux à moins de 128 blocs (%d)" % [expect.size(), k.herds.size()])
+	# Places du jour : celles de HerdSites, hors de la garde du départ.
+	var day := DayCycle.day_number(server.world_time)
+	var bad := ""
+	for b in k.all_beasts():
+		var spot := HerdSites.wake_spot(shape, server.spawn_point, b.herd.data, b.rank, day)
+		if b.column != Vector2i(spot.x, spot.z) or b.feet != spot.y:
+			if server.waystone_keeper.build_refusal(spot).is_empty():
+				bad = "%s en %s, attendue en %s" % [b.key, b.pos, spot]
+		if not _beast_problem(server, b).is_empty():
+			bad = _beast_problem(server, b)
+	check(bad.is_empty(), "places au réveil : celles du jour, permises %s" % bad)
+	var places := {}
+	for b in k.all_beasts():
+		places[b.key] = b.pos
+	_live(server, 5.0)
+	check(k.all_beasts().all(func(b: AnimalKeeper.Beast) -> bool: return places[b.key] == b.pos), "figées (frozen) : personne ne bouge")
+	# Numéros, générations, grille.
+	var ids := {}
+	for b in k.all_beasts():
+		ids[b.net_id] = b.generation
+	check(ids.size() == k.awake_count() and not ids.has(0), "un numéro par bête")
+	var first := k.all_beasts()[0]
+	check(k.beast_of(first.net_id, first.generation) == first and k.beast_of(first.net_id, first.generation + 1) == null, "bête par numéro et génération")
+	var near := k.beasts_near(p.position, 70.0)
+	var brute := k.all_beasts().filter(func(b: AnimalKeeper.Beast) -> bool:
+		return Vector2(b.pos.x - p.position.x, b.pos.z - p.position.z).length() <= 70.0)
+	var sorted_ok := true
+	for i in range(1, near.size()):
+		sorted_ok = sorted_ok and Vector2(near[i - 1].pos.x - p.position.x, near[i - 1].pos.z - p.position.z).length() \
+			<= Vector2(near[i].pos.x - p.position.x, near[i].pos.z - p.position.z).length()
+	check(near.size() == brute.size() and near.size() > 0 and sorted_ok, "grille : les bêtes à 70 blocs, par distance (%d)" % near.size())
+	# Sommeil au-delà de 160, réveil aux mêmes places le même jour, ailleurs le lendemain.
+	p.position += Vector3(155, 0, 0)
+	p.start_tracking(_beast_ms)
+	_live(server, 3.0)
+	var too_far := 0
+	for key: String in k.herds:
+		var c: Vector2 = (k.herds[key] as AnimalKeeper.Herd).center
+		too_far += int(c.distance_to(Vector2(p.position.x, p.position.z)) > WS.ANIMAL_SLEEP_RADIUS)
+	check(too_far == 0, "aucun troupeau éveillé à plus de 160 blocs")
+	p.position = server.spawn_point + Vector3(600, 0, 0)
+	p.start_tracking(_beast_ms)
+	_live(server, 3.0)
+	check(expect.keys().all(func(key: String) -> bool: return not k.herds.has(key)), "joueur parti : ils dorment")
+	p.position = server.spawn_point
+	p.start_tracking(_beast_ms)
+	_live(server, 4.0)
+	var same := 0
+	for b in k.all_beasts():
+		same += int(places.get(b.key) == b.pos)
+	check(same == places.size(), "réveillés le même jour : mêmes places (%d sur %d)" % [same, places.size()])
+	check(k.all_beasts().any(func(b: AnimalKeeper.Beast) -> bool: return b.generation > 0), "numéro repris : autre génération")
+	server.players.clear()
+	_live(server, 1.1)
+	server.world_time += 1.0
+	server.players[51] = p
+	_live(server, 4.0)
+	same = 0
+	for b in k.all_beasts():
+		same += int(places.get(b.key) == b.pos)
+	check(same < places.size() / 2, "le lendemain : ailleurs dans leur laisse (%d mêmes places)" % same)
+	# Plafond : les plus proches d'abord.
+	server.players.clear()
+	_live(server, 1.1)
+	k.awake_max = 12
+	server.players[51] = p
+	_live(server, 4.0)
+	var awake_far := 0.0
+	for key: String in k.herds:
+		awake_far = maxf(awake_far, (k.herds[key] as AnimalKeeper.Herd).center.distance_to(Vector2(p.position.x, p.position.z)))
+	var nearer_asleep := 0
+	var total := 0
+	for key: String in expect:
+		var a: Vector3i = expect[key]["anchor"]
+		var d := Vector2(a.x + 0.5 - p.position.x, a.z + 0.5 - p.position.z).length()
+		nearer_asleep += int(d < awake_far and not k.herds.has(key))
+		total += int(expect[key]["size"])
+	check(k.awake_count() <= 12 and k.awake_count() > 0 and total > 12 and nearer_asleep == 0,
+		"plafond de 12 : %d éveillées (sur %d), les troupeaux les plus proches" % [k.awake_count(), total])
+	check(WS.ANIMAL_WAKE_RADIUS < WS.ANIMAL_SLEEP_RADIUS and WS.ANIMAL_AWAKE_MAX > 0 and WS.ANIMAL_SHOO_DISTANCE <= WS.ANIMAL_SENSE_MAX
+		and WS.ANIMAL_GROUND_PROBE > WS.ANIMAL_MAX_DROP and WS.ANIMAL_SWIM_MIN_DEPTH <= 15, "bornes de la simulation")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Joueurs qui courent, marchent et s'arrêtent parmi les bêtes, six minutes de
+## jeu (le jour, puis la nuit) : à chaque relevé, chaque bête est à une place
+## permise ; rien de nouveau dans le dossier du monde.
+func _test_animal_life() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	server.save_all()
+	var dir := WorldSave.world_dir(TEST_WORLD)
+	var files := _tree_of(dir)
+	var k := server.animal_keeper
+	var shape := server.world.shape
+	var problems := {}
+	var acts := {}
+	var species := {}
+	var checked := [0]
+	var look := func() -> void:
+		for b in k.all_beasts():
+			checked[0] += 1
+			acts[b.activity] = acts.get(b.activity, 0) + 1
+			species[b.herd.def["key"]] = true
+			if (checked[0] + b.rank) % 7 == 0:
+				var e := _beast_problem(server, b)
+				if not e.is_empty():
+					problems[e] = true
+	var starts: Array[Vector3] = [server.spawn_point]
+	var wanted := Animals.keys()
+	for h in HerdSites.all_herds(shape, server.spawn_point):
+		if wanted.has(h["species"]) and starts.size() < WS.MAX_PLAYERS:
+			wanted.erase(h["species"])
+			starts.append(Vector3(h["anchor"]) + Vector3(5.5, 0, 0.5))
+	for i in starts.size():
+		_beast_player(server, 60 + i, "Marcheur %d" % i, starts[i])
+	for leg in 24:
+		if leg == 12:
+			server.world_time = 1.0 # minuit
+		var velocity := {}
+		for i in starts.size():
+			var h := WorldFeatures.hash2(4242, i, leg)
+			var home := starts[i] - (server.players[60 + i] as ServerPlayer).position
+			home.y = 0.0
+			var pace: float = [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED, 0.0][(leg + i) % 3]
+			var dir3 := Vector3(cos(h % 360 * TAU / 360.0), 0, sin(h % 360 * TAU / 360.0))
+			velocity[60 + i] = (home.normalized() if home.length() > 30.0 else dir3) * pace
+		_live(server, 15.0, velocity, look)
+	check(problems.is_empty(), "%d places relevées, %d interdites %s" % [checked[0], problems.size(), problems.keys().slice(0, 4)])
+	check(species.size() >= 6, "espèces vues vivre : %s" % [species.keys()])
+	var A := AnimalBrain.Activity
+	check([A.REST, A.WALK, A.RUN, A.GRAZE, A.ALERT, A.LOOK, A.LIE].all(func(a: int) -> bool: return acts.get(a, 0) > 0),
+		"toutes les activités de cette étape (%s)" % [acts])
+	check(k.awake_count() <= WS.ANIMAL_AWAKE_MAX, "plafond respecté (%d)" % k.awake_count())
+	server.players.clear()
+	server.save_all()
+	check(_tree_of(dir) == files, "aucun fichier nouveau dans le dossier du monde (%s)" % [_tree_of(dir)])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Fichiers d'un dossier, sous-dossiers compris, triés.
+func _tree_of(dir: String) -> Array[String]:
+	var out: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		out.append(f)
+	for sub in DirAccess.get_directories_at(dir):
+		for f in _tree_of(dir.path_join(sub)):
+			out.append(sub.path_join(f))
+	out.sort()
+	return out
+
+
+func _test_animal_degraded() -> void:
+	# Règle : préréglages, réglage explicite, de session, mal typé.
+	for preset: String in WS.RULES_PRESETS:
+		check(WorldRules.with_preset(preset).animals_enabled(), "%s : des bêtes" % preset)
+	var r := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_ANIMALS: false}})
+	check(not r.animals_enabled(), "réglage explicite faux : un monde sans bêtes")
+	r.session_overrides = {WS.RULE_ANIMALS: true}
+	check(r.animals_enabled() and r.to_network()["values"][WS.RULE_ANIMALS] == true, "réglage de session : prime, envoyé aux joueurs")
+	check(r.to_dict() == {"preset": WS.RULES_BALADE, "overrides": {WS.RULE_ANIMALS: false}}, "jamais écrit (%s)" % [r.to_dict()])
+	r.session_overrides = {WS.RULE_ANIMALS: "non"}
+	check(r.animals_enabled(), "valeur qui n'est pas un booléen : celle du préréglage")
+	check(not WorldRules.from_network({"preset": WS.RULES_BALADE, "values": {WS.RULE_ANIMALS: false}}).animals_enabled(),
+		"le client suit le serveur")
+	# Session « sans bêtes » sur un monde existant, puis sans le réglage.
+	_cleanup_test_world()
+	var server := _start_server_only()
+	_beast_player(server, 71, "Ivo", server.spawn_point)
+	server.set_physics_process(false)
+	_beast_ms = 100000
+	_live(server, 5.0)
+	check(not server.animal_keeper.enabled and server.animal_keeper.herds.is_empty() and server.rules().session_overrides == {WS.RULE_ANIMALS: false},
+		"session sans bêtes : aucune")
+	server.players.clear()
+	server.save_all()
+	_stop_server_only()
+	var text := FileAccess.get_file_as_string(WorldSave.world_dir(TEST_WORLD).path_join("world.json"))
+	check(text.length() > 0 and not text.contains(WS.RULE_ANIMALS) and not text.contains("session"), "world.json : aucune trace du réglage")
+	server = _start_beasts()
+	_beast_player(server, 71, "Ivo", server.spawn_point)
+	_live(server, 4.0)
+	check(server.animal_keeper.enabled and server.animal_keeper.awake_count() > 0 and server.rules().session_overrides.is_empty(),
+		"relancé sans le réglage : des bêtes (%d)" % server.animal_keeper.awake_count())
+	server.players.clear()
+	_stop_server_only()
+	# Registre vide : rien, sans erreur.
+	_ws_world = World.new()
+	_ws_server = GameServer.new()
+	_ws_server.world = _ws_world
+	root.add_child(_ws_server)
+	_ws_server.start(TEST_WORLD, TEST_SEED)
+	_ws_server.set_physics_process(false)
+	var k := AnimalKeeper.new()
+	k.server = _ws_server
+	k.registry = {}
+	_ws_server.add_child(k)
+	k.setup()
+	k.step(BEAST_FRAME, 0)
+	k.zones_changed(Rect2i(0, 0, 4, 4))
+	k.player_left(ServerPlayer.new(1, "Personne", ""))
+	check(not k.enabled and k.herds.is_empty(), "registre vide : aucun troupeau")
+	_stop_server_only()
+	# bases.json illisible : zones inconnues, donc aucune bête ; rien d'écrit.
+	_ws_store_file("{ pas du json", "bases.json")
+	server = _start_beasts()
+	_beast_player(server, 72, "Jade", server.spawn_point)
+	_live(server, 4.0)
+	check(server._bases_unreadable and not server.animal_keeper.enabled and server.animal_keeper.herds.is_empty(),
+		"bases.json illisible : aucune bête dans cette partie")
+	server.players.clear()
+	_stop_server_only()
+	DirAccess.remove_absolute(WorldSave.world_dir(TEST_WORLD).path_join("bases.json"))
+	DirAccess.remove_absolute(WorldSave.world_dir(TEST_WORLD).path_join("bases.json.corrompu"))
+	# waystones.json illisible : zones inconnues, les bêtes vivent, aucune
+	# ancre près d'un bloc de pierre.
+	_ws_store_file("{ pas du json")
+	server = _start_beasts()
+	k = server.animal_keeper
+	check(server.waystone_keeper.state == null and k.enabled, "waystones.json illisible : les bêtes vivent quand même")
+	var ids: Array[int] = [Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+	var stones := server.world.edits.find_blocks_of(ids)
+	check(stones.size() > 10, "les blocs des pierres sont là")
+	var refused := true
+	for s in stones:
+		refused = refused and not k.accepts(s + Vector3i(WS.WAYSTONE_CLEAR_RADIUS, 0, -2))
+	check(refused, "aucune ancre à 4 blocs ou moins d'un bloc de pierre")
+	var p := _beast_player(server, 73, "Kim", server.spawn_point)
+	for i in 6:
+		_live(server, 5.0)
+		p.position += Vector3(60, 0, 20)
+		p.start_tracking(_beast_ms)
+	check(k.wakes > 0, "aucun plantage (%d réveils)" % k.wakes)
+	server.players.clear()
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Partie solo avec ses bêtes : éveillées autour du joueur, jamais dans la
+## garde du départ, endormies au loin ; rien de nouveau dans le dossier.
+func _test_solo_animals() -> void:
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_BEASTS)
+	var player: Player = await _start_game(TEST_WORLD_BEASTS, WS.RULES_DEFAULT, true)
+	check(player != null, "partie avec des bêtes lancée")
+	if player == null:
+		return
+	var server: GameServer = _game.server
+	var k := server.animal_keeper
+	server.set_world_time(NOON)
+	var t := Time.get_ticks_msec()
+	while k.herds.size() < 2 and Time.get_ticks_msec() - t < 10000:
+		await physics_frame
+	await _frames(60)
+	check(k.enabled and k.awake_count() > 0 and k._welcome_awake(), "des bêtes autour du joueur, le troupeau d'accueil compris (%d)" % k.awake_count())
+	check(_game.world_rules.animals_enabled(), "le client sait qu'il y a des bêtes")
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var bad := ""
+	for i in 30:
+		await _frames(10)
+		for b in k.all_beasts():
+			if HerdSites.chebyshev(b.column, sc) <= WS.ANIMAL_SPAWN_KEEP_OUT:
+				bad = "%s dans la garde du départ" % b.key
+			var e := _beast_problem(server, b)
+			if not e.is_empty():
+				bad = e
+	check(bad.is_empty(), "cinq secondes de vie : %s" % bad)
+	check(k.all_beasts().any(func(b: AnimalKeeper.Beast) -> bool:
+		return Vector2(b.pos.x - server.spawn_point.x, b.pos.z - server.spawn_point.z).length() <= WS.ANIMAL_WELCOME_SEEN + 12.0),
+		"une bête visible du départ")
+	# Le joueur s'en va au loin : elles dorment.
+	var here := k.herds.keys()
+	var home := player.global_position
+	_teleport(player, home + Vector3(2.0 * WS.ANIMAL_SLEEP_RADIUS + 100.0, 40, 0))
+	t = Time.get_ticks_msec()
+	while here.any(func(key: String) -> bool: return k.herds.has(key)) and Time.get_ticks_msec() - t < 10000:
+		await physics_frame
+	check(here.size() >= 2 and not here.any(func(key: String) -> bool: return k.herds.has(key)), "joueur au loin : les %d troupeaux du départ dorment"
+		% here.size())
+	server.save_all()
+	var names := _tree_of(WorldSave.world_dir(TEST_WORLD_BEASTS))
+	check(names.all(func(f: String) -> bool: return not f.contains("animal") and not f.contains("herd") and not f.contains("bete"))
+		and names.filter(func(f: String) -> bool: return not f.contains("/")).all(func(f: String) -> bool:
+			return ["world.json", "rafts.json", "bases.json", "waystones.json"].has(f)), "aucun fichier des bêtes (%s)" % [names])
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_BEASTS)
+	player = await _start_game()
+	check(player != null and not _game.server.animal_keeper.enabled and not _game.world_rules.animals_enabled(), "les autres parties de test : sans bêtes")
+
+
 ## État des pierres (core/waystones.gd), logique pure : lecture et écriture
 ## avec tout ce qui est inconnu gardé, zones protégées, réseau, progression.
 func _test_waystones_state() -> void:
@@ -2922,13 +4179,14 @@ var _ws_world: World
 
 
 ## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
-## pierres se fait dans start().
-func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false) -> GameServer:
+## pierres se fait dans start(). Sans bêtes, sauf `beasts` (réglage de
+## session, jamais écrit dans le monde de test).
+func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false) -> GameServer:
 	_ws_world = World.new()
 	_ws_server = GameServer.new()
 	_ws_server.world = _ws_world
 	root.add_child(_ws_server)
-	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body) != OK:
+	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body, _beast_overrides(beasts)) != OK:
 		check(false, "démarrage du serveur de test")
 	return _ws_server
 
@@ -5933,7 +7191,8 @@ func _test_world_rules() -> void:
 	# Réseau : préréglage et valeurs résolues.
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
-		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true}}, "to_network (%s)" % [net])
+		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
+		WS.RULE_ANIMALS: true}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -8892,9 +10151,14 @@ var _game: Node
 var _session: Node
 
 
-func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT) -> Player:
+## Réglages de session des parties de test : sans bêtes, sauf `beasts`.
+static func _beast_overrides(beasts: bool) -> Dictionary:
+	return {} if beasts else {WS.RULE_ANIMALS: false}
+
+
+func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT, beasts := false) -> Player:
 	_session = root.get_node("Session") # autoload (pas connu à la compilation avec -s)
-	_session.start_solo(world_name, TEST_SEED, rules)
+	_session.start_solo(world_name, TEST_SEED, rules, false, _beast_overrides(beasts))
 	_game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(_game)
 	var t := 0
@@ -12577,7 +13841,8 @@ func _test_solo_rules_and_days() -> void:
 	var sp: ServerPlayer = server.get_player(me)
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
-		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false}},
+		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false,
+		WS.RULE_ANIMALS: false}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())

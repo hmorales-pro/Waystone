@@ -24,6 +24,8 @@ extends Node
 ## - En Voyage, tient le corps de chaque Passeur (jalon 10) : chutes
 ##   mesurées d'après les positions reçues, forces, évanouissement qui
 ##   ramène chez soi avec tout le sac.
+## - Fait vivre les bêtes (AnimalKeeper, jalon 10) : troupeaux éveillés
+##   autour des joueurs, sans rien écrire dans le monde.
 ## - Sauvegarde régulièrement (chunks modifiés, joueurs, world.json).
 
 signal world_ready(save: WorldSave)
@@ -68,6 +70,9 @@ var bases: BaseManager
 var journal_keeper: JournalKeeper
 ## Pierres de chemin (jalon 9) : nœud enfant, posées au démarrage.
 var waystone_keeper: WaystoneKeeper
+## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
+## bêtes.
+var animal_keeper: AnimalKeeper
 var _autosave_timer: Timer
 var _sync_timer: Timer
 var _time_timer: Timer
@@ -80,9 +85,10 @@ var world_time: float = WS.NEW_WORLD_TIME
 ## `rules_preset` (règles du monde) ne servent que pour un nouveau monde
 ## (seed null = aléatoire). `without_body` : choix unique de l'hôte pour un
 ## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
-## une fois la question réglée.
+## une fois la question réglée. `session_overrides` : réglages de cette
+## partie seulement (WorldRules.session_overrides), jamais écrits.
 func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
-		without_body := false) -> Error:
+		without_body := false, session_overrides := {}) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
 	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset)
 	if save == null:
@@ -90,6 +96,7 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 		return ERR_CANT_CREATE
 	if save.settle_body_choice(without_body):
 		save.store_to_disk()
+	save.rules.session_overrides = session_overrides.duplicate(true)
 	var edits := save.load_chunk_edits()
 	world.setup(save.world_seed, edits)
 	world_time = save.world_time
@@ -113,6 +120,13 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	waystone_keeper.server = self
 	add_child(waystone_keeper)
 	waystone_keeper.setup()
+	# Bêtes : après les radeaux, les bases et les pierres, dont elles évitent
+	# les places.
+	animal_keeper = AnimalKeeper.new()
+	animal_keeper.name = "AnimalKeeper"
+	animal_keeper.server = self
+	add_child(animal_keeper)
+	animal_keeper.setup(_bases_unreadable)
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -252,6 +266,7 @@ func _remove_player(peer_id: int) -> bool:
 	save.store_player(p.key, p.to_dict())
 	players.erase(peer_id)
 	journal_keeper.player_left(peer_id)
+	animal_keeper.player_left(p)
 	vehicles.stop_driving(peer_id)
 	for id: int in players:
 		game.receive_player_left.rpc_id(id, peer_id)
@@ -486,6 +501,7 @@ func _physics_process(delta: float) -> void:
 		journal_keeper.time_changed(before, world_time)
 		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
+		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
 
 
@@ -643,6 +659,7 @@ func _block_refusal_message(peer_id: int, refusal: String) -> void:
 
 func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 	var base := bases.create(p, totem)
+	animal_keeper.zones_changed(BaseZone.rect(totem))
 	print("[Serveur] « %s » fonde « %s » en %s" % [p.nickname, base.name, totem])
 	_broadcast_base(base)
 	game.receive_message.rpc_id(p.peer_id, "Base « %s » fondée : zone de %d × %d blocs protégée."
@@ -685,6 +702,7 @@ func _is_member_of(p: ServerPlayer, base_id: int) -> bool:
 
 func _remove_base(base: BaseManager.BaseData) -> void:
 	bases.remove(base.id)
+	animal_keeper.zones_changed(BaseZone.rect(base.totem))
 	_store_bases_now()
 	print("[Serveur] Base « %s » retirée" % base.name)
 	for id: int in players:

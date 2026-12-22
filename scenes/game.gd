@@ -123,7 +123,7 @@ func _ready() -> void:
 	add_child(aurora)
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
-			Session.without_body)
+			Session.without_body, Session.session_overrides)
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
 				else "Impossible de démarrer le monde (erreur %d)." % err

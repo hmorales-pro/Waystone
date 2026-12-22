@@ -1,0 +1,1007 @@
+class_name AnimalKeeper
+extends Node
+## Gardien des bêtes (jalon 10), côté serveur : nœud enfant de GameServer.
+## La seed propose les troupeaux (HerdSites), le monde tel qu'il est dit où
+## ils peuvent vivre (AnimalGround), chaque bête décide (AnimalBrain, pur) et
+## avance de colonne en colonne : ni physique, ni voxel lu, ni recherche de
+## chemin, ni aléa.
+##
+## - Une fois par seconde, liste des troupeaux à moins de WS.ANIMAL_WAKE_RADIUS
+##   d'un joueur ; ils s'éveillent un par un, dans la limite de
+##   WS.ANIMAL_AWAKE_MAX bêtes (les plus proches d'abord) ; ils s'endorment
+##   au-delà de WS.ANIMAL_SLEEP_RADIUS.
+## - À l'image physique : un dixième de seconde de chemin pour un sixième des
+##   bêtes, les décisions dues (une toutes les WS.ANIMAL_THINK_INTERVAL
+##   secondes et par bête, décalées), et au plus une cellule proposée et un
+##   troupeau réveillé.
+## - RIEN n'est sauvegardé : ni troupeau, ni position. Méfiance et chasse sont
+##   gardées en mémoire par paire (bête ou troupeau, joueur), le joueur par sa
+##   clé (ServerPlayer.key) : se reconnecter ne les efface pas, un
+##   redémarrage si.
+## - Un bloc posé sur une bête, un trou, un radeau : elle s'écarte au pas
+##   suivant (_recheck). Elle n'arrête ni un joueur, ni un radeau, ni un bloc.
+##
+## Inactif (aucun troupeau, aucun coût) si la règle « waystone:animals » est
+## fausse, si le registre des bêtes est vide, ou si bases.json est illisible
+## (zones des bases inconnues).
+
+
+## Un joueur, tel que les bêtes le voient (relevé à chaque image).
+class View:
+	var key := ""
+	var pos := Vector3.ZERO
+	var speed := 0.0
+
+
+class Herd:
+	## Troupeau proposé (dictionnaire de HerdSites).
+	var data := {}
+	var key := ""
+	var def := {}
+	var anchor := Vector2i.ZERO
+	## Centre de la colonne de l'ancre.
+	var center := Vector2.ZERO
+	var leash := 0.0
+	var beasts: Array[Beast] = []
+	## Joueurs qui peuvent compter pour lui (relevés une fois par seconde).
+	var near: Array[View] = []
+
+
+class Beast:
+	## Clé (« <troupeau>/<rang> »), son hachage, son rang.
+	var key := ""
+	var key_hash := 0
+	var rank := 0
+	var herd: Herd
+	## Numéro pour le réseau, repris d'une bête endormie avec une autre
+	## génération.
+	var net_id := 0
+	var generation := 0
+	var moves := AnimalGround.Moves.WALK
+	var body := 1
+	## Pieds, et cap (comme un radeau : 0 vers -z).
+	var pos := Vector3.ZERO
+	var yaw := 0.0
+	## Colonne où elle est (celle d'où elle part, en chemin) et hauteur de ses
+	## pieds dessus ; colonne suivante, part du chemin faite (0 à 1).
+	var column := Vector2i.ZERO
+	var feet := 0
+	var next := Vector2i.ZERO
+	var next_feet := 0
+	var moving := false
+	var progress := 0.0
+	var length := 1.0
+	## D'où elle vient (jamais un pas en arrière pour le même but).
+	var previous := Vector2i.ZERO
+	## Dans une zone interdite (un totem vient d'y être posé) : elle en sort ;
+	## heure limite, et côtés déjà essayés.
+	var in_zone := false
+	var zone_until := 0.0
+	var zone_tries := 0
+	## Décision en cours, et activité montrée (« repos » si elle n'avance pas).
+	var wanted := AnimalBrain.Activity.REST
+	var activity := AnimalBrain.Activity.REST
+	var goal := Vector2.ZERO
+	var goal_column := Vector2i.ZERO
+	var speed := 0.0
+	var decisions := 0
+	var tie := 0
+	## Décisions de suite sans pouvoir avancer ; vrai si le dernier pas a été
+	## refusé.
+	var blocked_count := 0
+	var blocked := false
+	## Heures (horloge du gardien, secondes) : prochaine décision, fin de
+	## l'occupation, de l'alerte (-1 : aucune), du sursaut, de la fuite.
+	var think_at := 0.0
+	var hold_until := 0.0
+	var alert_until := -1.0
+	var startle_until := 0.0
+	var flee_until := 0.0
+	var threat := ""
+	var threat_pos := AnimalBrain.NOWHERE
+	var alarm := ""
+	var moved_at := 0.0
+	## AnimalGround.version lors de la dernière vérification de sa place.
+	var ground_version := -1
+	var slot := 0
+	var grid := Vector2i.ZERO
+
+
+## Réponses d'un pas (_passable, _choose_step).
+enum Step { YES, NO, WAIT, ARRIVED }
+
+## Un mouvement par bête et par dixième de seconde, réparti sur 6 images.
+const SLOTS := 6
+## Pas de mouvement rattrapés au plus en une fois (une longue image).
+const CATCH_UP_MAX := 5
+## Une décision due dans le demi-pas qui vient est prise maintenant (sinon
+## elle attendrait un pas de plus).
+const HALF_STEP := 0.5 / WS.ANIMAL_STEP_RATE
+## Les 8 colonnes voisines, dans l'ordre des angles.
+const NEIGHBOURS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1),
+	Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1)]
+## Temps (secondes) qu'une bête a pour sortir d'une zone interdite avant que
+## son troupeau se rendorme (chaque côté de la zone est essayé une fois).
+const EXIT_SECONDS := 15.0
+
+var server: GameServer
+## Espèces (registre figé). Tests : un autre registre, posé avant setup.
+var registry: Variant = null
+## Faux : aucune bête dans cette partie (voir l'en-tête).
+var enabled := false
+## Vrai : les bêtes s'éveillent à leur place et n'en bougent plus (captures,
+## tests).
+var frozen := false
+## Plafond de bêtes éveillées (tests, banc).
+var awake_max := WS.ANIMAL_AWAKE_MAX
+## Temps entre deux décisions d'une bête (banc).
+var think_interval := WS.ANIMAL_THINK_INTERVAL
+var ground: AnimalGround
+## Troupeaux éveillés : clé -> Herd.
+var herds := {}
+## Décisions prises, troupeaux réveillés (banc, tests).
+var decisions_made := 0
+var wakes := 0
+
+var _seed := 0
+var _clock := 0.0
+var _day := 0
+var _phase := 0.0
+var _next_survey := 0.0
+var _slot_time := 0.0
+var _slot := 0
+var _slots: Array = [] # SLOTS listes de Beast
+var _views := {} # clé du joueur -> View
+var _grid := {} # Vector2i (cellule de WS.ANIMAL_GRID) -> Array de Beast
+## Troupeau d'accueil (HerdSites.welcome_herd, dans le monde tel qu'il est).
+var _welcome := {}
+## Proposition pure de chaque cellule déjà regardée (Vector2i -> troupeau, {}
+## sans troupeau), et celle retenue à la place quand le monde l'a refusée,
+## tant qu'un joueur reste près de la cellule.
+var _proposals := {}
+var _replaced := {}
+var _cell_queue: Array[Vector2i] = []
+var _wake_queue: Array[Dictionary] = []
+var _free_queue: Array = [] # [ancre, rayon] de troupeaux endormis
+var _beasts_by_id := {} # numéro -> Beast
+var _generations := {} # numéro -> dernière génération
+var _free_ids: Array[int] = []
+var _last_id := 0
+## Méfiance : clé du troupeau -> {clé du joueur -> fin (secondes)} ; coups et
+## chasse : clé de la bête -> {clé du joueur -> [heures des coups]} et ->
+## {clé du joueur -> jour}.
+var _wary := {}
+var _hits := {}
+var _chased := {}
+
+static var _unstick_offsets: Array[Vector2i] = []
+
+
+## Prépare les bêtes du monde ouvert (après les bases et les pierres).
+func setup(bases_unreadable := false) -> void:
+	_slots.clear()
+	for i in SLOTS:
+		_slots.append([])
+	if registry == null:
+		registry = Animals.registry()
+	enabled = server.rules().animals_enabled() and not (registry as Dictionary).is_empty() and not bases_unreadable
+	var world := server.world
+	_seed = HerdSites.salt_seed(world.shape.world_seed)
+	ground = AnimalGround.new(world.shape, world.edits, server.spawn_point, server.bases, server.waystone_keeper)
+	if bases_unreadable and server.rules().animals_enabled():
+		push_warning("bases.json illisible : zones des bases inconnues, aucune bête dans cette partie")
+	if not enabled:
+		return
+	world.block_changed.connect(ground.block_changed)
+	ground.update_rafts(server.vehicles)
+	_day = DayCycle.day_number(server.world_time)
+	_choose_welcome()
+
+
+# --- Chaque image ----------------------------------------------------------------------
+
+## Fait vivre les bêtes pendant `delta` secondes (après VehicleManager.step).
+func step(delta: float, now_ms: int) -> void:
+	if not enabled:
+		return
+	_clock += delta
+	ground.begin_frame()
+	ground.update_rafts(server.vehicles)
+	_phase = DayCycle.phase(server.world_time)
+	_look_at_players(now_ms)
+	if _clock >= _next_survey:
+		_next_survey = _clock + WS.ANIMAL_WAKE_INTERVAL
+		_survey()
+	if not _wake_queue.is_empty():
+		_wake_one(_wake_queue.pop_front())
+	elif not _cell_queue.is_empty():
+		_propose(_cell_queue.pop_back())
+		if _cell_queue.is_empty():
+			_next_survey = _clock # tout est proposé : réveiller sans attendre
+	elif not _free_queue.is_empty():
+		var f: Array = _free_queue.pop_front()
+		ground.free_around(f[0], f[1])
+	if frozen:
+		return
+	_slot_time = minf(_slot_time + delta * WS.ANIMAL_STEP_RATE * SLOTS, float(SLOTS * CATCH_UP_MAX))
+	while _slot_time >= 1.0:
+		_slot_time -= 1.0
+		_slot = (_slot + 1) % SLOTS
+		# Copie : une bête sans issue rendort tout son troupeau.
+		for b: Beast in (_slots[_slot] as Array).duplicate():
+			if _beasts_by_id.get(b.net_id) == b:
+				_advance(b)
+
+
+func _look_at_players(now_ms: int) -> void:
+	for id: int in server.players:
+		var p: ServerPlayer = server.players[id]
+		var v: View = _views.get(p.key)
+		if v == null:
+			v = View.new()
+			v.key = p.key
+			_views[p.key] = v
+		v.pos = p.position
+		v.speed = p.ground_speed(now_ms)
+
+
+## Un joueur quitte la partie : plus aucune bête ne le regarde. Celles qui le
+## fuient finissent leur fuite ; méfiance et chasse restent (par sa clé)
+## jusqu'à leur terme.
+func player_left(p: ServerPlayer) -> void:
+	var v: Variant = _views.get(p.key)
+	if v == null:
+		return
+	_views.erase(p.key)
+	for k: String in herds:
+		(herds[k] as Herd).near.erase(v)
+
+
+## Une base est née ou a disparu (zone `rect`) : les interdictions sont à
+## revoir, et les troupeaux endormis à replacer.
+func zones_changed(rect: Rect2i) -> void:
+	if not enabled:
+		return
+	ground.zones_changed(rect)
+	for cell: Vector2i in _replaced.keys():
+		if not herds.has(HerdSites.cell_key(cell)):
+			_replaced.erase(cell)
+	if not _welcome_awake():
+		_choose_welcome()
+
+
+# --- Réveil et sommeil -----------------------------------------------------------------
+
+func awake_count() -> int:
+	return _beasts_by_id.size()
+
+
+## Bêtes éveillées, dans l'ordre de leur clé (tests, captures).
+func all_beasts() -> Array[Beast]:
+	var out: Array[Beast] = []
+	var keys := herds.keys()
+	keys.sort()
+	for k: String in keys:
+		out.append_array((herds[k] as Herd).beasts)
+	return out
+
+
+## Bête éveillée de numéro `net_id` et de génération `generation`, ou null.
+func beast_of(net_id: int, generation: int) -> Beast:
+	var b: Beast = _beasts_by_id.get(net_id)
+	return b if b != null and b.generation == generation else null
+
+
+## Bêtes éveillées à `radius` blocs ou moins de `pos` (à l'horizontale), par la
+## grille, dans l'ordre des distances (égalité : par clé).
+func beasts_near(pos: Vector3, radius: float) -> Array[Beast]:
+	var found: Array = []
+	var lo := _grid_cell(Vector2i(floori(pos.x - radius), floori(pos.z - radius)))
+	var hi := _grid_cell(Vector2i(floori(pos.x + radius), floori(pos.z + radius)))
+	for gx in range(lo.x, hi.x + 1):
+		for gz in range(lo.y, hi.y + 1):
+			for b: Beast in _grid.get(Vector2i(gx, gz), []):
+				var d := Vector2(b.pos.x - pos.x, b.pos.z - pos.z).length()
+				if d <= radius:
+					found.append([d, b.key, b])
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var out: Array[Beast] = []
+	for e: Array in found:
+		out.append(e[2])
+	return out
+
+
+## Le monde tel qu'il est permet-il un troupeau à l'ancre `anchor` ? Hors des
+## bases et des zones protégées, loin de toute construction, dans un chunk
+## qu'on sait lire, pas sous un radeau.
+func accepts(anchor: Vector3i) -> bool:
+	var world := server.world
+	return server.bases.base_at(anchor.x, anchor.z) == null \
+		and server.waystone_keeper.build_refusal(anchor).is_empty() \
+		and not ground.under_raft(Vector2i(anchor.x, anchor.z)) \
+		and not world.edits.is_locked_at(anchor) and not world.edits.is_locked_at(anchor + Vector3i.DOWN) \
+		and not world.edits.has_edits_near(anchor, WS.ANIMAL_CLEAR_RADIUS)
+
+
+func _choose_welcome() -> void:
+	_welcome = HerdSites.welcome_herd(server.world.shape, server.spawn_point, registry, accepts)
+
+
+func _welcome_awake() -> bool:
+	return not _welcome.is_empty() and herds.has(_welcome["key"]) \
+		and (herds[_welcome["key"]] as Herd).data["welcome"]
+
+
+## Troupeau de la cellule pour l'instant : le troupeau d'accueil, celui retenu
+## à la place d'une proposition refusée, ou la proposition ; null si la
+## cellule n'a pas encore été regardée.
+func _herd_of(cell: Vector2i) -> Variant:
+	if not _welcome.is_empty() and _welcome["cell"] == cell:
+		return _welcome
+	if _replaced.has(cell):
+		return _replaced[cell]
+	return _proposals.get(cell)
+
+
+func _propose(cell: Vector2i) -> void:
+	_proposals[cell] = HerdSites.ordinary_herd(server.world.shape, server.spawn_point, cell, registry)
+
+
+## Distance (à l'horizontale) du joueur le plus proche au point (x, z).
+func _player_distance(x: float, z: float) -> float:
+	var best := INF
+	for k: String in _views:
+		var p: Vector3 = (_views[k] as View).pos
+		best = minf(best, (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z))
+	return sqrt(best)
+
+
+## Relevé, une fois par seconde : quels troupeaux dorment, lesquels sont à
+## réveiller (dans l'ordre des distances), quels joueurs comptent pour chacun.
+func _survey() -> void:
+	_forget_old()
+	for k: String in _views.keys():
+		if not _is_playing(k):
+			_views.erase(k)
+	# Cellules à portée de réveil d'un joueur.
+	var cells := {}
+	var n := HerdSites.cells_per_side()
+	var reach := WS.ANIMAL_WAKE_RADIUS
+	for k: String in _views:
+		var p: Vector3 = (_views[k] as View).pos
+		var lo := HerdSites.cell_of(floori(p.x - reach), floori(p.z - reach))
+		var hi := HerdSites.cell_of(floori(p.x + reach), floori(p.z + reach))
+		for cx in range(maxi(lo.x, 0), mini(hi.x, n - 1) + 1):
+			for cz in range(maxi(lo.y, 0), mini(hi.y, n - 1) + 1):
+				cells[Vector2i(cx, cz)] = true
+	_cell_queue.clear()
+	# Candidats : [distance, clé, troupeau proposé], éveillés compris.
+	var wanted: Array = []
+	for k: String in herds:
+		var h: Herd = herds[k]
+		var d := _player_distance(h.center.x, h.center.y)
+		# Un troupeau ordinaire dont la cellule est devenue celle du troupeau
+		# d'accueil lui laisse la place.
+		var usurped: bool = not _welcome.is_empty() and _welcome["key"] == k and not h.data["welcome"]
+		if d <= WS.ANIMAL_SLEEP_RADIUS and not usurped:
+			wanted.append([d, k, h.data])
+	for cell: Vector2i in cells:
+		if herds.has(HerdSites.cell_key(cell)):
+			continue
+		var data: Variant = _herd_of(cell)
+		if data == null:
+			_cell_queue.append(cell)
+		elif not (data as Dictionary).is_empty():
+			var a: Vector3i = data["anchor"]
+			var d := _player_distance(a.x + 0.5, a.z + 0.5)
+			if d <= WS.ANIMAL_WAKE_RADIUS:
+				wanted.append([d, data["key"], data])
+	wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var total := 0
+	var kept := {}
+	_wake_queue.clear()
+	for e: Array in wanted:
+		total += int(e[2]["size"])
+		if total > awake_max:
+			break
+		kept[e[1]] = true
+		if not herds.has(e[1]):
+			_wake_queue.append(e[2])
+	for k: String in herds.keys():
+		if not kept.has(k):
+			_sleep(herds[k])
+	for k: String in herds:
+		_find_near(herds[k])
+	# Une cellule que tous ont quittée reprendra sa proposition d'origine.
+	for cell: Vector2i in _replaced.keys():
+		if not cells.has(cell) and not herds.has(HerdSites.cell_key(cell)):
+			_replaced.erase(cell)
+
+
+func _is_playing(player_key: String) -> bool:
+	for id: int in server.players:
+		if (server.players[id] as ServerPlayer).key == player_key:
+			return true
+	return false
+
+
+func _find_near(h: Herd) -> void:
+	var reach := h.leash * WS.ANIMAL_FLEE_LEASH_FACTOR + WS.ANIMAL_SENSE_MAX + WS.ANIMAL_NEAR_MARGIN
+	h.near.clear()
+	for k: String in _views:
+		var v: View = _views[k]
+		if Vector2(v.pos.x, v.pos.z).distance_to(h.center) <= reach:
+			h.near.append(v)
+
+
+## Réveille le troupeau proposé `data`, si le monde tel qu'il est le permet ;
+## sinon la candidate valable suivante de sa cellule (ou de l'anneau, pour le
+## troupeau d'accueil), au prochain relevé si elle est à portée ; aucune : pas
+## de troupeau tant qu'un joueur reste près d'ici.
+func _wake_one(data: Dictionary) -> void:
+	if herds.has(data["key"]):
+		return
+	if accepts(data["anchor"]):
+		_wake(data)
+	elif data["welcome"]:
+		_choose_welcome()
+	else:
+		_replaced[data["cell"]] = HerdSites.ordinary_herd(server.world.shape, server.spawn_point, data["cell"],
+			registry, accepts)
+
+
+func _wake(data: Dictionary) -> void:
+	var h := Herd.new()
+	h.data = data
+	h.key = data["key"]
+	h.def = Animals.species(data["species"], registry)
+	var a: Vector3i = data["anchor"]
+	h.anchor = Vector2i(a.x, a.z)
+	h.center = Vector2(a.x + 0.5, a.z + 0.5)
+	h.leash = data["leash"]
+	herds[h.key] = h
+	wakes += 1
+	for rank in int(data["size"]):
+		var b := Beast.new()
+		b.key = HerdSites.beast_key(h.key, rank)
+		b.key_hash = HerdSites.key_hash(b.key)
+		b.rank = rank
+		b.herd = h
+		b.moves = AnimalGround.moves_of(h.def)
+		b.body = Animals.body_blocks(h.def)
+		h.beasts.append(b)
+		_give_id(b)
+		var c := h.anchor + HerdSites.scatter(server.world.shape.world_seed, h.key, rank, _day, int(data["leash"]))
+		var feet := _free_feet(b, c)
+		if feet < 0:
+			c = h.anchor
+			feet = a.y
+		_put(b, c, feet)
+		b.goal = Vector2(b.pos.x, b.pos.z)
+		b.goal_column = c
+		b.yaw = float(b.key_hash % 360) * TAU / 360.0
+		b.moved_at = _clock
+		# Décisions décalées d'une bête à l'autre.
+		b.think_at = _clock + think_interval * float(b.key_hash % 100) / 100.0
+	_find_near(h)
+
+
+## Hauteur des pieds de la bête sur la colonne `c` si elle peut s'y tenir
+## (ouverte, ni zone interdite, ni radeau), sinon AnimalGround.CLOSED.
+func _free_feet(b: Beast, c: Vector2i) -> int:
+	if ground.under_raft(c):
+		return AnimalGround.CLOSED
+	var v := ground.column(c, true)
+	if AnimalGround.in_zone(v) and not b.in_zone:
+		return AnimalGround.CLOSED
+	return AnimalGround.feet_on(v, b.moves, b.body)
+
+
+func _sleep(h: Herd) -> void:
+	for b in h.beasts:
+		_beasts_by_id.erase(b.net_id)
+		_free_ids.append(b.net_id)
+		(_slots[b.slot] as Array).erase(b)
+		_leave_grid(b)
+	h.beasts.clear()
+	herds.erase(h.key)
+	_free_queue.append([h.anchor, ceili(h.leash * WS.ANIMAL_FLEE_LEASH_FACTOR) + 1])
+
+
+## Numéro de réseau (2 octets) : le plus anciennement rendu, ou un nouveau ;
+## repris, sa génération (1 octet) augmente. Et la tranche d'images où la bête
+## avance : la moins chargée.
+func _give_id(b: Beast) -> void:
+	if _free_ids.is_empty():
+		_last_id += 1
+		b.net_id = _last_id
+	else:
+		b.net_id = _free_ids.pop_front()
+	b.generation = (int(_generations.get(b.net_id, -1)) + 1) & 0xFF
+	_generations[b.net_id] = b.generation
+	_beasts_by_id[b.net_id] = b
+	for i in SLOTS:
+		if (_slots[i] as Array).size() < (_slots[b.slot] as Array).size():
+			b.slot = i
+	(_slots[b.slot] as Array).append(b)
+
+
+# --- Grille --------------------------------------------------------------------------
+
+static func _grid_cell(c: Vector2i) -> Vector2i:
+	return Vector2i(WorldFeatures.cell_of(c.x, WS.ANIMAL_GRID), WorldFeatures.cell_of(c.y, WS.ANIMAL_GRID))
+
+
+func _enter_grid(b: Beast) -> void:
+	b.grid = _grid_cell(b.column)
+	if not _grid.has(b.grid):
+		_grid[b.grid] = []
+	(_grid[b.grid] as Array).append(b)
+
+
+func _leave_grid(b: Beast) -> void:
+	var list: Array = _grid.get(b.grid, [])
+	list.erase(b)
+	if list.is_empty():
+		_grid.erase(b.grid)
+
+
+## La bête est maintenant sur la colonne `c`, à l'arrêt en son centre.
+func _put(b: Beast, c: Vector2i, feet: int) -> void:
+	_leave_grid(b)
+	b.column = c
+	b.feet = feet
+	b.next = c
+	b.previous = c
+	b.moving = false
+	b.progress = 0.0
+	b.pos = Vector3(c.x + 0.5, feet, c.y + 0.5)
+	b.ground_version = ground.version
+	_enter_grid(b)
+
+
+# --- Mémoire (par joueur) ------------------------------------------------------------
+
+## Le joueur `p` frappe la bête (combat léger : rien ne meurt, rien n'est
+## gagné) : elle sursaute puis fuit loin de lui, son troupeau se méfie de lui
+## WS.ANIMAL_WARY_SECONDS. Vrai si ce coup la chasse (le
+## WS.ANIMAL_HITS_TO_CHASE-ième en WS.ANIMAL_HIT_MEMORY secondes) : elle
+## l'évitera jusqu'au lendemain. Les autres joueurs ne sont pas concernés.
+func strike(p: ServerPlayer, b: Beast) -> bool:
+	b.startle_until = _clock + WS.ANIMAL_EVENT_HOLD
+	b.flee_until = b.startle_until + WS.ANIMAL_FLEE_SECONDS
+	b.threat = p.key
+	b.threat_pos = Vector2(p.position.x, p.position.z)
+	_memory(_wary, b.herd.key)[p.key] = _clock + WS.ANIMAL_WARY_SECONDS
+	var hits := _memory(_hits, b.key)
+	var recent: Array = (hits.get(p.key, []) as Array).filter(func(t: float) -> bool:
+		return _clock - t <= WS.ANIMAL_HIT_MEMORY)
+	recent.append(_clock)
+	hits[p.key] = recent
+	var chased := false
+	if recent.size() >= WS.ANIMAL_HITS_TO_CHASE:
+		chased = not is_chased(b, p.key)
+		_memory(_chased, b.key)[p.key] = _day
+		hits.erase(p.key)
+	_think(b)
+	return chased
+
+
+## Vrai si le troupeau de la bête se méfie du joueur de clé `player_key`.
+func is_wary(b: Beast, player_key: String) -> bool:
+	var m: Dictionary = _wary.get(b.herd.key, {})
+	return m.has(player_key) and _clock < float(m[player_key])
+
+
+## Vrai si ce joueur a chassé la bête aujourd'hui (un jour noté qui n'est pas
+## aujourd'hui, passé ou à venir si l'heure a reculé, ne compte plus).
+func is_chased(b: Beast, player_key: String) -> bool:
+	var m: Dictionary = _chased.get(b.key, {})
+	return m.has(player_key) and int(m[player_key]) == _day
+
+
+static func _memory(of: Dictionary, key: String) -> Dictionary:
+	if not of.has(key):
+		of[key] = {}
+	return of[key]
+
+
+## Oublie ce qui est passé : méfiances finies, vieux coups, chasses d'un autre
+## jour (joueurs absents et troupeaux endormis compris).
+func _forget_old() -> void:
+	_day = DayCycle.day_number(server.world_time)
+	_prune(_wary, func(until: Variant) -> bool: return _clock < float(until))
+	_prune(_hits, func(times: Variant) -> bool: return _clock - float((times as Array)[-1]) <= WS.ANIMAL_HIT_MEMORY)
+	_prune(_chased, func(day: Variant) -> bool: return int(day) == _day)
+
+
+static func _prune(of: Dictionary, keep: Callable) -> void:
+	for k: String in of.keys():
+		var m: Dictionary = of[k]
+		for p: String in m.keys():
+			if not keep.call(m[p]):
+				m.erase(p)
+		if m.is_empty():
+			of.erase(k)
+
+
+# --- Décider ---------------------------------------------------------------------------
+
+## Le tour de la bête (WS.ANIMAL_STEP_RATE fois par seconde).
+func _advance(b: Beast) -> void:
+	var dt := minf(_clock - b.moved_at, CATCH_UP_MAX / WS.ANIMAL_STEP_RATE)
+	b.moved_at = _clock
+	if b.ground_version != ground.version and not _recheck(b):
+		return
+	if _clock + HALF_STEP >= b.think_at or _is_startled_by_player(b):
+		_think(b)
+		if not herds.has(b.herd.key):
+			return # sans issue : rendormie
+	_move(b, dt)
+
+
+## Vrai si un joueur vient de la menacer : elle n'attend pas sa prochaine
+## décision.
+func _is_startled_by_player(b: Beast) -> bool:
+	if b.herd.near.is_empty() or b.alert_until >= 0.0 or _clock < b.flee_until:
+		return false
+	for v in b.herd.near:
+		var d := b.pos.distance_squared_to(v.pos)
+		if d > WS.ANIMAL_SENSE_MAX * WS.ANIMAL_SENSE_MAX:
+			continue
+		var reach := AnimalBrain.threat_distance(b.herd.def, _opinion(b, v))
+		if d <= reach * reach and reach > 0.0:
+			return true
+	return false
+
+
+## Ce que la bête sait d'un joueur (AnimalBrain).
+func _opinion(b: Beast, v: View) -> Dictionary:
+	return {"key": v.key, "pos": v.pos, "speed": v.speed, "wary": is_wary(b, v.key), "chased": is_chased(b, v.key)}
+
+
+func _think(b: Beast) -> void:
+	b.think_at = _clock + think_interval
+	b.decisions += 1
+	decisions_made += 1
+	var h := WorldFeatures.hash2(_seed, b.key_hash, b.decisions)
+	b.tie = h & 7
+	b.blocked_count = b.blocked_count + 1 if b.blocked else 0
+	if b.in_zone:
+		_leave_zone(b)
+		return
+	var near: Array = []
+	for v in b.herd.near:
+		near.append(_opinion(b, v))
+	var fleeing := _clock < b.flee_until
+	var d := AnimalBrain.decide({
+		"pos": b.pos, "rank": b.rank, "activity": b.wanted, "goal": b.goal,
+		"hold": b.hold_until - _clock,
+		"alert": maxf(b.alert_until - _clock, 0.0) if b.alert_until >= 0.0 else AnimalBrain.ALERT_NONE,
+		"startle": b.startle_until - _clock,
+		"flee": b.flee_until - _clock,
+		"threat": b.threat, "threat_pos": b.threat_pos, "alarm": b.alarm,
+		"stuck": b.blocked_count >= WS.ANIMAL_BLOCKED_MAX,
+	}, b.herd.def, near, b.herd.center, b.herd.leash, _phase, h)
+	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
+		b.blocked_count = 0
+	b.wanted = d["activity"]
+	b.hold_until = _clock + float(d["hold"])
+	var alert: float = d["alert"]
+	if alert < 0.0:
+		b.alarm = ""
+	b.alert_until = _clock + alert if alert >= 0.0 else -1.0
+	if b.startle_until <= _clock:
+		b.flee_until = _clock + float(d["flee"])
+	b.threat = d["threat"]
+	b.threat_pos = d["threat_pos"]
+	_head_for(b, d["goal"], d["speed"])
+	var face: Vector2 = d["face"]
+	if face.is_finite() and not b.moving:
+		_turn(b, face - Vector2(b.pos.x, b.pos.z))
+	# Se figer ou sursauter se voit aussitôt ; le reste suit le mouvement.
+	if b.speed <= 0.0 and (not b.moving or _freezes(b.wanted)):
+		b.activity = b.wanted
+	if alert > 0.0:
+		b.think_at = minf(b.think_at, b.alert_until)
+	elif b.startle_until > _clock:
+		b.think_at = minf(b.think_at, b.startle_until)
+	if not fleeing and _clock < b.flee_until and b.herd.def["temper"] == AnimalBrain.SHY:
+		_spread_alarm(b)
+
+
+## L'alarme gagne les craintives du troupeau à WS.ANIMAL_ALARM_SPREAD blocs :
+## elles fuiront ce joueur-là.
+func _spread_alarm(from: Beast) -> void:
+	if from.threat.is_empty():
+		return
+	for b in from.herd.beasts:
+		if b != from and _clock >= b.flee_until and b.alert_until < 0.0 \
+				and b.pos.distance_to(from.pos) <= WS.ANIMAL_ALARM_SPREAD:
+			b.alarm = from.threat
+			b.think_at = _clock
+
+
+## Un totem vient d'être posé près d'elle : elle sort de la zone, en courant,
+## par le côté le plus proche (bloquée : par le suivant). Sans issue, son
+## troupeau se rendort.
+func _leave_zone(b: Beast) -> void:
+	var base := server.bases.base_at(b.column.x, b.column.y)
+	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
+		b.blocked_count = 0
+		b.zone_tries += 1
+	if base == null or b.zone_tries >= 4 or _clock > b.zone_until:
+		_give_up(b.herd)
+		return
+	var r := BaseZone.rect(base.totem)
+	var c := b.column
+	var exits: Array = [[c.x - r.position.x, Vector2i(r.position.x - 1, c.y)], [r.end.x - 1 - c.x, Vector2i(r.end.x, c.y)],
+		[c.y - r.position.y, Vector2i(c.x, r.position.y - 1)], [r.end.y - 1 - c.y, Vector2i(c.x, r.end.y)]]
+	exits.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
+	var out: Vector2i = exits[b.zone_tries][1]
+	b.wanted = AnimalBrain.Activity.SWIM if b.moves == AnimalGround.Moves.SWIM else AnimalBrain.Activity.RUN
+	_head_for(b, Vector2(out.x + 0.5, out.y + 0.5), b.herd.def["speed"]["run"])
+
+
+func _head_for(b: Beast, goal: Vector2, speed: float) -> void:
+	b.speed = speed
+	b.goal = goal
+	var c := Vector2i(goal.floor())
+	if c == b.goal_column:
+		return
+	b.goal_column = c
+	b.previous = b.column
+	b.blocked = false
+	# En chemin vers une colonne qui l'éloigne de son nouveau but : demi-tour.
+	if b.moving and speed > 0.0 and _far(b.next, c) > _far(b.column, c):
+		_turn_back(b)
+
+
+static func _far(a: Vector2i, b: Vector2i) -> int:
+	return (a - b).length_squared()
+
+
+func _turn_back(b: Beast) -> void:
+	var c := b.column
+	var f := b.feet
+	b.column = b.next
+	b.feet = b.next_feet
+	b.next = c
+	b.next_feet = f
+	b.progress = 1.0 - b.progress
+	_turn(b, Vector2(b.next - b.column))
+
+
+static func _turn(b: Beast, dir: Vector2) -> void:
+	if dir != Vector2.ZERO:
+		b.yaw = atan2(-dir.x, -dir.y)
+
+
+# --- Avancer -----------------------------------------------------------------------------
+
+func _move(b: Beast, dt: float) -> void:
+	var speed := b.speed
+	if speed <= 0.0:
+		if not b.moving:
+			b.activity = b.wanted
+			return
+		if _freezes(b.wanted):
+			b.activity = b.wanted
+			return # figée où elle est
+		speed = b.herd.def["speed"]["walk"] # elle finit son pas
+	var left := dt
+	while left > 0.0:
+		if not b.moving:
+			if b.speed <= 0.0:
+				b.activity = b.wanted
+				break
+			var s := _choose_step(b)
+			b.blocked = s == Step.NO
+			if s != Step.YES:
+				# Arrivée, bloquée, ou colonne pas encore calculée : elle attend.
+				b.activity = AnimalBrain.Activity.REST
+				if b.moves == AnimalGround.Moves.SWIM:
+					b.activity = AnimalBrain.Activity.SWIM
+				elif s == Step.NO and _clock < b.flee_until:
+					b.activity = AnimalBrain.Activity.ALERT # acculée
+				break
+			b.moving = true
+			b.progress = 0.0
+			b.length = Vector2(b.next - b.column).length()
+			b.activity = b.wanted
+			_turn(b, Vector2(b.next - b.column))
+		var need := (1.0 - b.progress) * b.length / speed
+		if need > left:
+			b.progress += left * speed / b.length
+			left = 0.0
+		else:
+			left -= need
+			_arrive(b)
+	if b.moving:
+		var t := b.progress
+		b.pos = Vector3(lerpf(b.column.x, b.next.x, t) + 0.5, lerpf(b.feet, b.next_feet, t),
+			lerpf(b.column.y, b.next.y, t) + 0.5)
+
+
+## Activités qui figent la bête même entre deux colonnes (les autres la
+## laissent finir son pas).
+static func _freezes(activity: AnimalBrain.Activity) -> bool:
+	return activity == AnimalBrain.Activity.ALERT or activity == AnimalBrain.Activity.STARTLE
+
+
+func _arrive(b: Beast) -> void:
+	b.previous = b.column
+	b.column = b.next
+	b.feet = b.next_feet
+	b.moving = false
+	b.progress = 0.0
+	b.pos = Vector3(b.column.x + 0.5, b.feet, b.column.y + 0.5)
+	if _grid_cell(b.column) != b.grid:
+		_leave_grid(b)
+		_enter_grid(b)
+	if b.in_zone:
+		_look_at_zone(b)
+
+
+## Pas glouton : la voisine permise qui rapproche le plus du but (égalité :
+## départagée par le hachage de la décision), ou un pas de côté
+## (WS.ANIMAL_SIDESTEP). La meilleure est essayée d'abord : seules les colonnes
+## utiles sont calculées.
+func _choose_step(b: Beast) -> Step:
+	var g := b.goal_column
+	if b.column == g:
+		return Step.ARRIVED
+	var limit := sqrt(_far(b.column, g)) + WS.ANIMAL_SIDESTEP
+	var refused := 0
+	for attempt in NEIGHBOURS.size():
+		var best := INF
+		var pick := -1
+		for i in NEIGHBOURS.size():
+			var k := (i + b.tie) & 7
+			if refused & (1 << k) != 0:
+				continue
+			var d := float(_far(b.column + NEIGHBOURS[k], g))
+			if d < best:
+				best = d
+				pick = k
+		if pick < 0 or sqrt(best) > limit:
+			return Step.NO
+		var c := b.column + NEIGHBOURS[pick]
+		if c == b.previous:
+			refused |= 1 << pick
+			continue
+		var s := _passable(b, c)
+		if s == Step.YES and pick % 2 == 1:
+			# En diagonale : jamais en coupant un coin.
+			var feet := b.next_feet
+			for side: int in [(pick + 7) & 7, (pick + 1) & 7]:
+				s = _passable(b, b.column + NEIGHBOURS[side])
+				if s != Step.YES:
+					break
+			b.next_feet = feet
+		if s == Step.WAIT:
+			return Step.WAIT
+		if s == Step.YES:
+			b.next = c
+			return Step.YES
+		refused |= 1 << pick
+	return Step.NO
+
+
+## La bête peut-elle passer de sa colonne à la voisine `c` ? Hauteur des pieds
+## là-bas dans b.next_feet.
+func _passable(b: Beast, c: Vector2i) -> Step:
+	if ground.under_raft(c):
+		return Step.NO
+	var h := b.herd
+	if not b.in_zone:
+		var leash := h.leash * (WS.ANIMAL_FLEE_LEASH_FACTOR if _clock < b.flee_until else 1.0)
+		var d := _far(c, h.anchor)
+		if d > leash * leash and d >= _far(b.column, h.anchor):
+			return Step.NO
+	var v := ground.column(c)
+	if v < 0:
+		return Step.WAIT
+	if AnimalGround.in_zone(v) and not b.in_zone:
+		return Step.NO
+	var feet := AnimalGround.feet_on(v, b.moves, b.body)
+	if feet < 0 or feet - b.feet > WS.ANIMAL_MAX_STEP_UP or b.feet - feet > WS.ANIMAL_MAX_DROP:
+		return Step.NO
+	b.next_feet = feet
+	return Step.YES
+
+
+# --- Le monde change sous elle -----------------------------------------------------------
+
+## Le sol a changé quelque part : la bête a-t-elle encore sa place ? Un sol
+## monté d'un bloc ou descendu de deux au plus : elle suit. Prise dans un
+## bloc, au-dessus d'un trou, sous un radeau : elle passe à côté. Faux si son
+## troupeau s'est rendormi.
+func _recheck(b: Beast) -> bool:
+	var here := _still_here(b, b.column, b.feet)
+	if here == AnimalGround.PENDING:
+		return true # on regardera au prochain tour
+	b.ground_version = ground.version
+	_look_at_zone(b)
+	if b.moving and here >= 0 and not b.in_zone and AnimalGround.in_zone(ground.column(b.next, true)):
+		_turn_back(b) # elle allait entrer dans une zone qui vient de naître
+	if b.moving:
+		var there := _still_here(b, b.next, b.next_feet)
+		if there == AnimalGround.PENDING:
+			b.ground_version = -1
+			return true
+		if there >= 0:
+			b.next_feet = there
+			if here >= 0:
+				b.feet = here
+			return true # elle quitte la première, quoi qu'il lui soit arrivé
+		if here >= 0:
+			b.feet = here
+			_turn_back(b)
+			return true
+	elif here >= 0:
+		b.feet = here
+		b.pos.y = here
+		return true
+	return _unstick(b)
+
+
+## La bête est-elle dans une zone interdite ? Si elle vient d'y être prise ou
+## d'en sortir, elle décide tout de suite.
+func _look_at_zone(b: Beast) -> void:
+	var was := b.in_zone
+	b.in_zone = AnimalGround.in_zone(ground.column(b.column, true))
+	if b.in_zone == was:
+		return
+	b.think_at = _clock
+	b.zone_until = _clock + EXIT_SECONDS
+	b.zone_tries = 0
+
+
+## Hauteur des pieds d'une bête qui est (ou va) sur la colonne `c`, en `feet`,
+## après un changement : la même, celle du sol s'il a bougé d'un pas permis,
+## AnimalGround.CLOSED si elle ne peut plus y être, PENDING.
+func _still_here(b: Beast, c: Vector2i, feet: int) -> int:
+	if ground.under_raft(c):
+		return AnimalGround.CLOSED
+	var v := ground.column(c)
+	if v < 0:
+		return AnimalGround.PENDING
+	var y := AnimalGround.feet_on(v, b.moves, b.body)
+	if y == feet or ground.holds(c, feet, b.moves, b.body):
+		return feet
+	if y >= 0 and y - feet <= WS.ANIMAL_MAX_STEP_UP and feet - y <= WS.ANIMAL_MAX_DROP:
+		return y
+	return AnimalGround.CLOSED
+
+
+## Passe la bête sur la colonne permise la plus proche, à
+## WS.ANIMAL_UNSTICK_RADIUS blocs au plus (à l'horizontale comme en hauteur) ;
+## aucune : son troupeau se rendort. Faux dans ce cas.
+func _unstick(b: Beast) -> bool:
+	if _unstick_offsets.is_empty():
+		var r := WS.ANIMAL_UNSTICK_RADIUS
+		for x in range(-r, r + 1):
+			for z in range(-r, r + 1):
+				var o := Vector2i(x, z)
+				if o != Vector2i.ZERO and o.length_squared() <= r * r:
+					_unstick_offsets.append(o)
+		_unstick_offsets.sort_custom(func(p: Vector2i, q: Vector2i) -> bool:
+			return p.length_squared() < q.length_squared() or (p.length_squared() == q.length_squared() and p < q))
+	var from := Vector2i(floori(b.pos.x), floori(b.pos.z))
+	for o in _unstick_offsets:
+		var feet := _free_feet(b, from + o)
+		if feet >= 0 and absf(feet - b.pos.y) <= WS.ANIMAL_UNSTICK_RADIUS:
+			_put(b, from + o, feet)
+			_look_at_zone(b)
+			b.think_at = _clock
+			return true
+	_give_up(b.herd)
+	return false
+
+
+## Aucune place pour une de ses bêtes : le troupeau se rendort ; le prochain
+## relevé le réveille à ses places, ou à la candidate suivante.
+func _give_up(h: Herd) -> void:
+	_replaced.erase(h.data["cell"])
+	_sleep(h)

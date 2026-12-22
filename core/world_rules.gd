@@ -21,6 +21,11 @@ var preset: String = WS.RULES_DEFAULT
 ## Réglages explicites : clé -> valeur (priment sur le préréglage). Les clés
 ## inconnues sont gardées.
 var overrides := {}
+## Réglages de session (jalon 10) : clé -> valeur, priment sur `overrides` et
+## sur le préréglage, le temps d'une partie. Posés à chaque démarrage
+## (GameServer.start), JAMAIS écrits (absents de to_dict) : un monde existant
+## peut tourner une fois sans bêtes (tests, captures) sans que rien n'en reste.
+var session_overrides := {}
 ## Champs inconnus du dictionnaire lu (version plus récente), réécrits tels quels.
 var extra := {}
 
@@ -70,9 +75,11 @@ func is_known_preset() -> bool:
 	return WS.RULES_PRESETS.has(preset)
 
 
-## Valeur d'un réglage : réglage explicite, sinon celle du préréglage, sinon
-## celle de Balade (préréglage inconnu), sinon null.
+## Valeur d'un réglage : réglage de session, sinon réglage explicite, sinon
+## celle du préréglage, sinon celle de Balade (préréglage inconnu), sinon null.
 func value(key: String) -> Variant:
+	if session_overrides.has(key):
+		return session_overrides[key]
 	if overrides.has(key):
 		return overrides[key]
 	var values: Dictionary = WS.RULES_PRESETS.get(preset, WS.RULES_PRESETS[WS.RULES_DEFAULT])
@@ -110,6 +117,13 @@ func body_enabled() -> bool:
 ## n'est pas un booléen compte comme celle du préréglage.
 func appetite_enabled() -> bool:
 	return _bool_setting(WS.RULE_APPETITE) and body_enabled()
+
+
+## Bêtes (jalon 10) ? Vrai dans les deux préréglages ; faux seulement par un
+## réglage explicite ou de session. Une valeur qui n'est pas un booléen compte
+## comme celle du préréglage.
+func animals_enabled() -> bool:
+	return _bool_setting(WS.RULE_ANIMALS)
 
 
 ## Réglage booléen : la valeur explicite si c'est un booléen, sinon celle du
@@ -164,7 +178,8 @@ func _preset_value(key: String) -> Variant:
 
 
 ## Envoyé aux joueurs (world_info["rules"]) : le préréglage et la valeur
-## résolue de chaque réglage connu.
+## résolue de chaque réglage connu (réglages de session compris : le client
+## applique ce que le serveur a décidé).
 func to_network() -> Dictionary:
 	var values := {}
 	for key: String in WS.RULES_PRESETS[WS.RULES_DEFAULT]:
@@ -173,6 +188,7 @@ func to_network() -> Dictionary:
 	values[WS.RULE_WAYSTONES] = waystones_enabled()
 	values[WS.RULE_BODY] = body_enabled()
 	values[WS.RULE_APPETITE] = appetite_enabled()
+	values[WS.RULE_ANIMALS] = animals_enabled()
 	var r := offering_range()
 	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}

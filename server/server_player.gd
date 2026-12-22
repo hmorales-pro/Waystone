@@ -70,6 +70,13 @@ var _move_budget := 0.0
 ## prochaine position, dans un monde sans vol libre (blocs) : se remplit à
 ## WS.VOYAGE_MAX_HORIZONTAL_SPEED (voir accept_reported_position).
 var _walk_budget := 0.0
+## Derniers déplacements horizontaux acceptés (ground_speed) : longueur
+## (blocs) et temps écoulé depuis la position précédente (ms) de chacun, du
+## plus ancien au plus récent, et leurs totaux. Jamais sauvegardés.
+var _steps_length := PackedFloat32Array()
+var _steps_ms := PackedInt32Array()
+var _steps_length_sum := 0.0
+var _steps_ms_sum := 0
 
 
 ## Champs de la sauvegarde lus par cette version (les autres vont dans
@@ -195,8 +202,43 @@ func start_tracking(now_ms: int) -> void:
 	_last_report_ms = now_ms
 	_move_budget = 0.0
 	_walk_budget = 0.0
+	_steps_length.clear()
+	_steps_ms.clear()
+	_steps_length_sum = 0.0
+	_steps_ms_sum = 0
 	if body != null:
 		body.start_wait(position, now_ms / 1000.0)
+
+
+## Vitesse horizontale du joueur (blocs/s), estimée d'après les positions
+## acceptées : chemin parcouru divisé par le temps, sur les
+## WS.ANIMAL_SPEED_WINDOW dernières secondes. Les bêtes s'y fient (un joueur
+## est calme à WS.ANIMAL_CALM_SPEED ou moins). Un repositionnement par le
+## serveur (start_tracking) n'est pas un déplacement : il repart de 0 ; sans
+## nouvelle position, elle retombe d'elle-même.
+func ground_speed(now_ms: int) -> float:
+	var ms := _steps_ms_sum + maxi(now_ms - _last_report_ms, 0)
+	return _steps_length_sum / maxf(ms / 1000.0, WS.ANIMAL_SPEED_WINDOW)
+
+
+## Note un déplacement horizontal de `length` blocs en `ms` millisecondes, et
+## oublie les plus anciens dès que les suivants couvrent la fenêtre à eux
+## seuls (des rapports arrivés d'un coup, après un silence, ne comptent
+## jamais sans ce silence : pas de fausse course).
+func _note_step(length: float, ms: int) -> void:
+	_steps_length.append(length)
+	_steps_ms.append(ms)
+	_steps_length_sum += length
+	_steps_ms_sum += ms
+	var window := int(WS.ANIMAL_SPEED_WINDOW * 1000.0)
+	var old := 0
+	while old < _steps_ms.size() - 1 and _steps_ms_sum - _steps_ms[old] >= window:
+		_steps_ms_sum -= _steps_ms[old]
+		_steps_length_sum -= _steps_length[old]
+		old += 1
+	if old > 0:
+		_steps_ms = _steps_ms.slice(old)
+		_steps_length = _steps_length.slice(old)
 
 
 ## Vrai si la vitesse horizontale du joueur est bridée : monde sans vol libre
@@ -225,7 +267,8 @@ func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null,
 	if not p.is_finite():
 		return false
 	var target := WorldShape.clamp_to_world(p)
-	var elapsed := maxf((now_ms - _last_report_ms) / 1000.0, 0.0)
+	var elapsed_ms := maxi(now_ms - _last_report_ms, 0)
+	var elapsed := elapsed_ms / 1000.0
 	_last_report_ms = maxi(now_ms, _last_report_ms)
 	var cap := WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP
 	_move_budget = minf(_move_budget + WS.MAX_REPORTED_SPEED * elapsed, cap)
@@ -242,6 +285,7 @@ func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null,
 			accepted = false
 		_walk_budget = maxf(_walk_budget - flat.length(), 0.0)
 	_move_budget = maxf(_move_budget - position.distance_to(next), 0.0)
+	_note_step(Vector2(next.x - position.x, next.z - position.z).length(), elapsed_ms)
 	position = next
 	return accepted
 
