@@ -119,32 +119,35 @@ const STRAW_COLOR := Color("dcbc68")
 ## l'oreille droite, direction (vers le haut, le dehors, un peu l'arrière),
 ## face tournée de biais (vue de face comme de côté) ; anneaux [distance
 ## depuis le pied, demi-largeur, demi-épaisseur] (4 pans : une plume plate),
-## couleurs du tuyau à la pointe sombre.
+## couleurs du tuyau à la pointe : presque blanche, pointe noire (elle se
+## détache des cheveux comme d'un fond de feuillage gris-vert, à distance
+## de conversation).
 const FEATHER_AT := Vector3(0.12, 0.19, 0.03)
-const FEATHER_DIR := Vector3(0.45, 1.0, 0.25)
-const FEATHER_FACE := Vector3(1.0, 0.0, -1.0)
-const FEATHER_RINGS := [[0.0, 0.004, 0.004], [0.045, 0.022, 0.004], [0.12, 0.028, 0.004], [0.2, 0.012, 0.003],
-	[0.235, 0.0, 0.0]]
-const FEATHER_COLORS: Array[Color] = [Color("6e6a64"), Color("a3a6a8"), Color("c4c6c7"), Color("8d9093"),
-	Color("3c3d40")]
+const FEATHER_DIR := Vector3(0.5, 1.0, 0.2)
+const FEATHER_FACE := Vector3(1.0, 0.0, -1.2)
+const FEATHER_RINGS := [[0.0, 0.006, 0.005], [0.06, 0.034, 0.005], [0.17, 0.043, 0.005], [0.27, 0.024, 0.004],
+	[0.33, 0.0, 0.0]]
+const FEATHER_COLORS: Array[Color] = [Color("8a8172"), Color("eeece6"), Color("fbfaf6"), Color("d9dadb"),
+	Color("26262b")]
 ## Gland de bois (repère du tronc) : pendu à la bandoulière de la sacoche,
 ## sur la poitrine ; anneaux [y, rayon] de la noix (de la pointe à la
 ## cupule) et de la cupule (fermée dessous), inclinaison (rad, autour de Z).
-const ACORN_AT := Vector3(-0.06, 0.232, -0.158)
+const ACORN_AT := Vector3(-0.07, 0.235, -0.178)
 const ACORN_TILT := 0.25
-const ACORN_NUT := [[-0.05, 0.0], [-0.03, 0.025], [-0.006, 0.026]]
-const ACORN_CAP := [[-0.01, 0.031], [0.008, 0.028], [0.018, 0.0]]
-const ACORN_COLOR := Color("c98f4a")
-const ACORN_CAP_COLOR := Color("5a3d24")
+const ACORN_NUT := [[-0.082, 0.0], [-0.05, 0.04], [-0.01, 0.042]]
+const ACORN_CAP := [[-0.017, 0.05], [0.013, 0.046], [0.03, 0.0]]
+const ACORN_COLOR := Color("dba35c")
+const ACORN_CAP_COLOR := Color("5e3f22")
 ## Brin de mousse luisante (repère du tronc), épinglé à l'écharpe, devant à
 ## droite : feuilles (direction, longueur) en losanges plats ; couleur (et
 ## lueur : le même vert, émis, WS.SOUVENIR_GLOW_ENERGY). Lueur par sommet :
 ## UV du tronc qui le porte (texel sombre) et du brin (texel vert) dans la
 ## texture de souvenir_glow_material.
-const SPRIG_AT := Vector3(0.07, 0.43, -0.098)
-const SPRIG_LEAVES := [[Vector3(-0.5, 1.0, -0.15), 0.05], [Vector3(0.05, 1.0, -0.2), 0.058],
-	[Vector3(0.6, 0.9, -0.15), 0.048], [Vector3(0.2, -0.6, -0.4), 0.036]]
-const SPRIG_WIDTH := 0.01
+const SPRIG_AT := Vector3(0.075, 0.415, -0.112)
+const SPRIG_LEAVES := [[Vector3(-0.5, 1.0, -0.15), 0.08], [Vector3(0.05, 1.0, -0.2), 0.092],
+	[Vector3(0.6, 0.9, -0.15), 0.078], [Vector3(0.9, 0.2, -0.3), 0.06], [Vector3(-0.8, 0.1, -0.3), 0.056],
+	[Vector3(0.2, -0.6, -0.4), 0.058]]
+const SPRIG_WIDTH := 0.017
 const SPRIG_COLOR := Color("5fd6ae")
 const SPRIG_UV_DARK := Vector2(0.25, 0.5)
 const SPRIG_UV_GLOW := Vector2(0.75, 0.5)
@@ -152,14 +155,14 @@ const SPRIG_UV_GLOW := Vector2(0.75, 0.5)
 ## des épaules (sous l'écharpe) au creux de la poitrine ; demi-largeur (avant
 ## carrure), hauteurs du creux et des bouts, écart au manteau, épaisseur ;
 ## coquillages (part du cordon où chacun pend, taille), couleurs.
-const NECKLACE_HALF := 0.1
-const NECKLACE_LOW := 0.33
+const NECKLACE_HALF := 0.11
+const NECKLACE_LOW := 0.3
 const NECKLACE_HIGH := 0.43
-const NECKLACE_GAP := 0.009
+const NECKLACE_GAP := 0.01
 const NECKLACE_POINTS := 7
-const NECKLACE_CORD := 0.006
+const NECKLACE_CORD := 0.009
 const NECKLACE_SHELLS: Array[float] = [-0.66, -0.33, 0.0, 0.33, 0.66]
-const SHELL_SIZE := Vector2(0.018, 0.02)
+const SHELL_SIZE := Vector2(0.032, 0.036)
 const CORD_COLOR := Color("4a3324")
 const SHELL_COLORS: Array[Color] = [Color("f1e6d0"), Color("e8b8a8"), Color("f6efe4")]
 
@@ -728,9 +731,12 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	# Cuisse : pantalon.
 	st = _begin()
 	var trousers: Color = c["trousers"]
+	# Haut de la cuisse resserré : il reste sous les pans du manteau (même
+	# en carrure robuste), qu'il traversait sur les côtés (points de la
+	# couleur du pantalon au bas du manteau).
 	var thigh: Array = [
-		_ring(-0.41, 0.062 * t, 0.064 * t), _ring(-0.2, 0.078 * t, 0.08 * t), _ring(0.0, 0.088 * t, 0.09 * t),
-		_ring(0.045, 0.06 * t, 0.064 * t)]
+		_ring(-0.41, 0.062 * t, 0.064 * t), _ring(-0.2, 0.078 * t, 0.08 * t), _ring(0.0, 0.072 * t, 0.075 * t),
+		_ring(0.045, 0.055 * t, 0.058 * t)]
 	if far:
 		thigh = [thigh[0], thigh[2]]
 	_lathe(st, thigh, limb_sides, _shades(trousers, thigh.size(), LOW_SHADE * 0.5), false, true)

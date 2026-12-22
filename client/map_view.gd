@@ -40,6 +40,17 @@ const STONE_INK := Color("15201f")
 const STONE_HALO := Color(1, 1, 1, 0.8)
 const STONE_HOLLOW := Color(1, 1, 1, 0.3)
 const ZONE_COLOR := Color("fdf6e3")
+## Cercle autour de l'étoile de la Pierre-Mère (part de son rayon) : elle se
+## dessine par-dessus le joueur et les pseudos (elle est près de l'arrivée,
+## là où l'on est au début) et reste reconnaissable.
+const MOTHER_RING_SCALE := 1.3
+## Nom d'une pierre survolée : écart au symbole, marge intérieure, fond et
+## liseré (lisible sur le relief), marge au bord de la carte.
+const TOOLTIP_GAP := 6.0
+const TOOLTIP_PADDING := Vector2(8.0, 5.0)
+const TOOLTIP_BACKGROUND := Color(0.04, 0.06, 0.07, 0.86)
+const TOOLTIP_BORDER := Color(1, 1, 1, 0.3)
+const TOOLTIP_MARGIN := 6.0
 ## Légende des pierres (symboles dessinés, pas de caractère Unicode).
 const LEGEND_STONES: Array[Dictionary] = [
 	{"symbol": LAYER_STONE, "text": "pierre de chemin"},
@@ -62,6 +73,7 @@ var pinned_hover := ""
 var _open_mouse := Vector2.INF
 
 var _texture: ImageTexture
+var _tooltip_style: StyleBoxFlat
 var _task_id := -1
 var _image: Image
 
@@ -239,7 +251,7 @@ func _draw() -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	var layer := waystone_layer(ws)
-	_draw_waystones(layer)
+	_draw_waystones(layer, false)
 	var home_id: int = home_base_getter.call() if home_base_getter.is_valid() else 0
 	for id: int in player.bases:
 		var base: Dictionary = player.bases[id]
@@ -261,12 +273,48 @@ func _draw() -> void:
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
 			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
-	# Nom de la pierre survolée, par-dessus tout le reste.
+	# La Pierre-Mère par-dessus le joueur et les pseudos : elle est à
+	# quelques blocs de l'arrivée, là où l'on se trouve au début.
+	_draw_waystones(layer, true)
+	# Nom de la pierre survolée, par-dessus tout le reste, sur un fond, gardé
+	# dans le cadre de la carte (retourné à gauche ou vers le haut au bord).
 	var hovered := hovered_entry(layer)
 	var text := hover_text(hovered, ws)
 	if not text.is_empty():
 		var at := world_to_screen(hovered["x"], hovered["z"])
-		_draw_label(font, at + Vector2(WS.MAP_MOTHER_RADIUS + 4.0, LABEL_FONT_SIZE / 2.0), text, Color.WHITE)
+		var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
+		var radius := WS.MAP_MOTHER_RADIUS if str(hovered["kind"]).begins_with(LAYER_MOTHER) else WS.MAP_STONE_RADIUS
+		var box := tooltip_rect(at, radius, text_size, r)
+		if _tooltip_style == null:
+			_tooltip_style = StyleBoxFlat.new()
+			_tooltip_style.bg_color = TOOLTIP_BACKGROUND
+			_tooltip_style.border_color = TOOLTIP_BORDER
+			_tooltip_style.set_border_width_all(1)
+			_tooltip_style.set_corner_radius_all(4)
+		draw_style_box(_tooltip_style, box)
+		var baseline := box.position + Vector2(TOOLTIP_PADDING.x,
+			TOOLTIP_PADDING.y + font.get_ascent(LABEL_FONT_SIZE))
+		draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Color.WHITE)
+
+
+## Cadre (écran) du nom d'un symbole de rayon `radius` en `at`, pour un
+## texte de taille `text_size`, dans la carte `frame` : à droite du symbole,
+## centré sur lui ; retourné à gauche s'il dépasserait le bord droit, au-dessus
+## s'il dépasserait le bas (au-dessous s'il dépasserait le haut) ; toujours
+## gardé dans le cadre, à TOOLTIP_MARGIN de ses bords.
+static func tooltip_rect(at: Vector2, radius: float, text_size: Vector2, frame: Rect2) -> Rect2:
+	var size := text_size + TOOLTIP_PADDING * 2.0
+	var inner := frame.grow(-TOOLTIP_MARGIN)
+	var pos := Vector2(at.x + radius + TOOLTIP_GAP, at.y - size.y / 2.0)
+	if pos.x + size.x > inner.end.x:
+		pos.x = at.x - radius - TOOLTIP_GAP - size.x
+	if pos.y + size.y > inner.end.y:
+		pos.y = at.y - radius - TOOLTIP_GAP - size.y
+	elif pos.y < inner.position.y:
+		pos.y = at.y + radius + TOOLTIP_GAP
+	pos.x = clampf(pos.x, inner.position.x, maxf(inner.end.x - size.x, inner.position.x))
+	pos.y = clampf(pos.y, inner.position.y, maxf(inner.end.y - size.y, inner.position.y))
+	return Rect2(pos, size)
 
 
 ## Légende biome → ressource, puis les symboles des pierres (`stones`).
@@ -283,7 +331,11 @@ func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 		var at := Vector2(box.position.x + LEGEND_MARGIN, y)
 		var sw := Rect2(at - Vector2(0, LEGEND_SWATCH), Vector2(LEGEND_SWATCH, LEGEND_SWATCH))
 		if e.has("symbol"):
-			_draw_symbol(e["symbol"], sw.get_center(), LEGEND_SWATCH * LEGEND_SYMBOL_SCALE)
+			# L'étoile de la Mère et son cercle tiennent dans la case.
+			var symbol_scale := LEGEND_SYMBOL_SCALE
+			if str(e["symbol"]).begins_with(LAYER_MOTHER):
+				symbol_scale /= MOTHER_RING_SCALE
+			_draw_symbol(e["symbol"], sw.get_center(), LEGEND_SWATCH * symbol_scale)
 		else:
 			draw_rect(sw, e["color"])
 			draw_rect(sw, Color.BLACK, false, 1.0)
@@ -296,17 +348,20 @@ func _waystones() -> Waystones:
 	return player.waystones if player != null and is_instance_valid(player) else null
 
 
-## Les pierres de chemin (`layer` : waystone_layer), sous les bases et les
-## joueurs.
-func _draw_waystones(layer: Array[Dictionary]) -> void:
+## Les pierres de chemin (`layer` : waystone_layer) : sans `mother`, les
+## zones et les losanges, sous les bases et les joueurs ; avec, l'étoile de
+## la Pierre-Mère, par-dessus eux.
+func _draw_waystones(layer: Array[Dictionary], mother: bool) -> void:
 	var zone_px := WS.WAYSTONE_HINT_RADIUS / float(WS.WORLD_SIZE) * map_rect().size.x
 	for e in layer:
+		var is_mother := str(e["kind"]).begins_with(LAYER_MOTHER)
+		if is_mother != mother:
+			continue
 		var at := world_to_screen(e["x"], e["z"])
 		if e["kind"] == LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, zone_px, ZONE_COLOR, WS.MAP_STONE_LINE)
 		else:
-			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if str(e["kind"]).begins_with(LAYER_MOTHER) \
-				else WS.MAP_STONE_RADIUS)
+			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if is_mother else WS.MAP_STONE_RADIUS)
 
 
 ## Symbole de la sorte `kind` (waystone_layer) centré en `at`, de rayon `r`.
@@ -318,6 +373,10 @@ func _draw_symbol(kind: String, at: Vector2, r: float) -> void:
 			WaystoneMarks.draw_diamond(self, at, r, kind == LAYER_STONE_LIT, STONE_INK, WS.WAYSTONE_LIGHT_COLOR,
 				WS.MAP_STONE_LINE, STONE_HALO, STONE_HOLLOW)
 		LAYER_MOTHER, LAYER_MOTHER_LIT:
+			# Entourée : un repère qui se détache même posé sur le joueur.
+			var ring := r * MOTHER_RING_SCALE
+			draw_arc(at, ring, 0.0, TAU, 32, STONE_HALO, WS.MAP_STONE_LINE * 3.0, true)
+			draw_arc(at, ring, 0.0, TAU, 32, STONE_INK, WS.MAP_STONE_LINE, true)
 			WaystoneMarks.draw_star(self, at, r, kind == LAYER_MOTHER_LIT, STONE_INK, WS.MOTHER_LIGHT_COLOR,
 				WS.MAP_STONE_LINE, STONE_HALO, STONE_HOLLOW)
 

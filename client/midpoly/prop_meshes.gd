@@ -96,26 +96,42 @@ const DRESS_SECTION: Array[Vector2] = [Vector2(0.56, 0.48), Vector2(0.48, 0.58),
 	Vector2(-0.58, 0.47), Vector2(-0.56, -0.49), Vector2(-0.49, -0.57), Vector2(0.47, -0.58),
 	Vector2(0.57, -0.49)]
 # Pied (enfoncé de DRESS_SINK dans le sol) : plinthe large jusqu'à
-# DRESS_PLINTH_HEIGHT, retrait jusqu'à DRESS_STEP_HEIGHT ; échelles (min,
-# max) de la plinthe et du fût.
+# DRESS_PLINTH_HEIGHT, rebord (ombré de DRESS_LEDGE_DARK, il détache la
+# plinthe du fût) jusqu'à DRESS_STEP_HEIGHT ; échelles (min, max) de la
+# plinthe, puis du fût au pied et en haut (il s'affine en montant : la
+# silhouette d'une pierre levée plutôt que celle d'une caisse).
 const DRESS_SINK := 0.05
-const DRESS_PLINTH_HEIGHT := 0.35
-const DRESS_STEP_HEIGHT := 0.41
-const DRESS_PLINTH_SCALE := Vector2(1.07, 1.1)
-const DRESS_BODY_SCALE := Vector2(1.0, 1.05)
-# Dessus : bord penché (hauteur au-dessus du cube, min et max), anneau
-# intérieur (hauteur, échelle), pointe (décalage).
-const DRESS_CAP_RIM := Vector2(0.035, 0.09)
-const DRESS_CAP_INNER_HEIGHT := 0.115
-const DRESS_CAP_INNER_SCALE := 0.6
-const DRESS_CAP_APEX := Vector2(0.04, -0.03)
+const DRESS_PLINTH_HEIGHT := 0.3
+const DRESS_STEP_HEIGHT := 0.36
+const DRESS_PLINTH_SCALE := Vector2(1.08, 1.1)
+const DRESS_BODY_LOW_SCALE := Vector2(1.03, 1.08)
+const DRESS_BODY_HIGH_SCALE := Vector2(1.0, 1.04)
+const DRESS_LEDGE_DARK := 0.22
+# Dessus taillé en biais, bord ébréché : bord (hauteur au-dessus du cube,
+# côté bas et côté haut, écart tiré par sommet), anneau intérieur (hauteurs,
+# échelle), pointe (décalage vers le côté haut).
+const DRESS_CAP_RIM := Vector2(0.01, 0.125)
+const DRESS_CAP_RIM_JITTER := 0.012
+const DRESS_CAP_INNER := Vector2(0.05, 0.135)
+const DRESS_CAP_INNER_SCALE := 0.5
+const DRESS_CAP_APEX_SHIFT := 0.11
 # Couleurs (le socle gravé et la pierre : celles des blocs, Blocks.DEFS) :
-# lichen au pied (part des facettes du pied), éclaircissement du dessus,
-# variation par facette.
-const DRESS_LICHEN_COLORS: Array[Color] = [Color("8f9a45"), Color("b7b45f")]
-const DRESS_LICHEN_SHARE := 0.35
-const DRESS_CAP_LIGHTEN := 0.08
-const DRESS_FACET_DARK := 0.08
+# éclaircissement du dessus, variation par facette (une seule teinte par
+# facette : des pans nets).
+const DRESS_CAP_LIGHTEN := 0.1
+const DRESS_FACET_DARK := 0.14
+# Lichen : quelques petites taches au ras du sol, sur la plinthe (une au
+# milieu de chacun des quatre grands pans, entre DRESS_LICHEN_SPAN de sa
+# largeur), décollées de DRESS_LICHEN_LIFT ; hauteur (min, max) au-dessus
+# du sol ; teintes sourdes (la pierre claire reste dominante). Chaque tache
+# porte son rang en UV.y (1 à 4) : dress.gdshader n'en montre qu'une part
+# (DRESS_LICHEN_SHARE), tirée de la position de chaque pierre (elles ne
+# portent pas toutes le même motif).
+const DRESS_LICHEN_COLORS: Array[Color] = [Color("8a8d68"), Color("767b5a")]
+const DRESS_LICHEN_SPAN := Vector2(0.3, 0.7)
+const DRESS_LICHEN_HEIGHT := Vector2(0.06, 0.13)
+const DRESS_LICHEN_LIFT := 0.012
+const DRESS_LICHEN_SHARE := 0.5
 # Éclats autour de la Pierre-Mère, posés sur son socle 3 × 3 : nombre,
 # distance à l'axe, demi-côté du pied, hauteur, inclinaison vers
 # l'extérieur (blocs, min et max), couleur.
@@ -184,7 +200,7 @@ static func _build(kind: Kind) -> ArrayMesh:
 			_dress_column(st, rng, Blocks.dress_span(Blocks.DRESS_WAYSTONE), Blocks.dress_color(Blocks.DRESS_WAYSTONE))
 		Kind.MOTHER_DRESS:
 			var span := Blocks.dress_span(Blocks.DRESS_MOTHER)
-			_dress_column(st, rng, span, Blocks.dress_color(Blocks.DRESS_MOTHER))
+			_dress_column(st, rng, span, Blocks.dress_color(Blocks.DRESS_MOTHER), false)
 			_shards(st, rng, 1.0 - span)
 	st.index()
 	return st.commit()
@@ -430,18 +446,22 @@ static func _trunk(st: SurfaceTool, r0: float, r1: float, y0: float, y1: float) 
 
 ## Colonne habillée (menhir à facettes) : du sol sous le pied de la colonne
 ## (y = 1 - span, enfoncé de DRESS_SINK) jusqu'au-dessus du bloc habillé
-## (y = 1 + WS.DRESS_OVERHANG au plus). Anneaux : plinthe, retrait, une
+## (y = 1 + WS.DRESS_OVERHANG au plus). Anneaux : plinthe, rebord, une
 ## limite par bloc (couleur du socle, Blocks.dress_base_color, en dessous du
 ## bloc habillé, `color` au-dessus), mi-hauteur du bloc habillé, puis le
-## dessus penché. Chaque sommet d'un anneau est celui de DRESS_SECTION
-## agrandi d'un facteur tiré dans les bornes de l'anneau.
-static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int, color: Color) -> void:
+## dessus taillé en biais. Chaque sommet d'un anneau est celui de
+## DRESS_SECTION agrandi d'un facteur tiré dans les bornes de l'anneau (le
+## fût s'affine en montant). `lichen` : taches au pied (rien pour la Mère, dont
+## le pied est dans son socle).
+static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int, color: Color,
+		lichen := true) -> void:
 	var bottom := 1.0 - span - DRESS_SINK
+	var step := bottom + DRESS_STEP_HEIGHT
 	var specs: Array = [[bottom, DRESS_PLINTH_SCALE], [bottom + DRESS_PLINTH_HEIGHT, DRESS_PLINTH_SCALE],
-		[bottom + DRESS_STEP_HEIGHT, DRESS_BODY_SCALE]]
+		[step, _body_scale(step, step)]]
 	for y in range(2 - span, 1):
-		specs.append([float(y), DRESS_BODY_SCALE])
-	specs.append([0.5, DRESS_BODY_SCALE])
+		specs.append([float(y), _body_scale(float(y), step)])
+	specs.append([0.5, _body_scale(0.5, step)])
 	var rings: Array = []
 	for spec: Array in specs:
 		var range_scale: Vector2 = spec[1]
@@ -450,13 +470,17 @@ static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int
 			var k := rng.randf_range(range_scale.x, range_scale.y)
 			ring.append(Vector3(p.x * k, spec[0], p.y * k))
 		rings.append(ring)
-	# Bord du dessus, penché d'un côté (au-dessus du cube partout).
+	# Bord du dessus, taillé en biais (au-dessus du cube partout).
 	var tilt := rng.randf() * TAU
 	var rim: Array[Vector3] = []
+	var inner: Array[Vector3] = []
 	for p in DRESS_SECTION:
 		var lean := 0.5 + 0.5 * cos(atan2(p.y, p.x) - tilt)
-		var k := rng.randf_range(DRESS_BODY_SCALE.x, DRESS_BODY_SCALE.y)
-		rim.append(Vector3(p.x * k, 1.0 + lerpf(DRESS_CAP_RIM.x, DRESS_CAP_RIM.y, lean), p.y * k))
+		var k := rng.randf_range(DRESS_BODY_HIGH_SCALE.x, DRESS_BODY_HIGH_SCALE.y)
+		var jitter := rng.randf_range(0.0, DRESS_CAP_RIM_JITTER)
+		rim.append(Vector3(p.x * k, 1.0 + lerpf(DRESS_CAP_RIM.x, DRESS_CAP_RIM.y, lean) + jitter, p.y * k))
+		inner.append(Vector3(p.x * DRESS_CAP_INNER_SCALE, 1.0 + lerpf(DRESS_CAP_INNER.x, DRESS_CAP_INNER.y, lean),
+			p.y * DRESS_CAP_INNER_SCALE))
 	rings.append(rim)
 	var n := DRESS_SECTION.size()
 	var foot_color := Blocks.dress_base_color()
@@ -464,26 +488,21 @@ static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int
 		var lo: Array[Vector3] = rings[r]
 		var hi: Array[Vector3] = rings[r + 1]
 		var top_y: float = specs[r + 1][0] if r + 1 < specs.size() else 1.0
-		var foot := top_y <= 0.0
+		var base := foot_color if top_y <= 0.0 else color
+		if r == 1:
+			base = base.darkened(DRESS_LEDGE_DARK) # le rebord de la plinthe
 		for i in n:
 			var j := (i + 1) % n
-			var col := (foot_color if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
-			var col2 := (foot_color if foot else color).darkened(rng.randf_range(0.0, DRESS_FACET_DARK))
-			# Lichen sur le pied : plinthe et bas du fût.
-			if foot and r <= 2 and rng.randf() < DRESS_LICHEN_SHARE:
-				col = DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()]
-			if foot and r <= 2 and rng.randf() < DRESS_LICHEN_SHARE:
-				col2 = DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()]
-			col = _linear(col, 0.0)
-			col2 = _linear(col2, 0.0)
+			# Une teinte par pan (ses deux triangles) : des facettes nettes.
+			var col := _linear(base.darkened(rng.randf_range(0.0, DRESS_FACET_DARK)), 0.0)
 			_solid_tri(st, lo[i], hi[j], hi[i], col, col, col)
-			_solid_tri(st, lo[i], lo[j], hi[j], col2, col2, col2)
-	# Dessus : anneau intérieur puis pointe (ce qui luit, alpha 1).
+			_solid_tri(st, lo[i], lo[j], hi[j], col, col, col)
+	if lichen:
+		_lichen(st, rng, rings[0], rings[1], 1.0 - span)
+	# Dessus : anneau intérieur puis pointe, poussée vers le côté haut (ce qui
+	# luit, alpha 1).
 	var cap := color.lightened(DRESS_CAP_LIGHTEN)
-	var inner: Array[Vector3] = []
-	for p in DRESS_SECTION:
-		inner.append(Vector3(p.x * DRESS_CAP_INNER_SCALE, 1.0 + DRESS_CAP_INNER_HEIGHT, p.y * DRESS_CAP_INNER_SCALE))
-	var apex := Vector3(DRESS_CAP_APEX.x, 1.0 + WS.DRESS_OVERHANG, DRESS_CAP_APEX.y)
+	var apex := Vector3(cos(tilt), 0.0, sin(tilt)) * DRESS_CAP_APEX_SHIFT + Vector3.UP * (1.0 + WS.DRESS_OVERHANG)
 	for i in n:
 		var j := (i + 1) % n
 		var c := _linear(cap.darkened(rng.randf_range(0.0, DRESS_FACET_DARK)), 1.0)
@@ -491,6 +510,56 @@ static func _dress_column(st: SurfaceTool, rng: RandomNumberGenerator, span: int
 		_solid_tri(st, rim[i], inner[j], inner[i], c, c, c)
 		_solid_tri(st, rim[i], rim[j], inner[j], c, c, c)
 		_solid_tri(st, inner[i], inner[j], apex, tip, tip, tip)
+
+
+## Échelle (min, max) du fût à la hauteur `y` : de DRESS_BODY_LOW_SCALE au
+## rebord (`step`) à DRESS_BODY_HIGH_SCALE en haut du bloc habillé (y = 1).
+static func _body_scale(y: float, step: float) -> Vector2:
+	var f := clampf(inverse_lerp(step, 1.0, y), 0.0, 1.0)
+	return DRESS_BODY_LOW_SCALE.lerp(DRESS_BODY_HIGH_SCALE, f)
+
+
+## Taches de lichen au ras du sol (`ground`) sur la plinthe (anneaux `lo`
+## au pied et `hi` en haut) : une au milieu de chacun des quatre grands
+## pans (les pans dont les deux sommets sont loin des coins), petit
+## polygone irrégulier décollé du pan, de rang k (1 à 4) en UV.y.
+static func _lichen(st: SurfaceTool, rng: RandomNumberGenerator, lo: Array[Vector3], hi: Array[Vector3],
+		ground: float) -> void:
+	var n := lo.size()
+	var k := 0
+	for i in n:
+		var j := (i + 1) % n
+		if DRESS_SECTION[i].distance_to(DRESS_SECTION[j]) < 0.5:
+			continue # un coin abattu
+		k += 1
+		var h := hi[i].y - lo[i].y
+		var at := func(u: float, y: float) -> Vector3:
+			var v := clampf((y - lo[i].y) / h, 0.0, 1.0)
+			return lo[i].lerp(lo[j], u).lerp(hi[i].lerp(hi[j], u), v)
+		var u0 := rng.randf_range(DRESS_LICHEN_SPAN.x, lerpf(DRESS_LICHEN_SPAN.x, DRESS_LICHEN_SPAN.y, 0.4))
+		var u1 := rng.randf_range(lerpf(DRESS_LICHEN_SPAN.x, DRESS_LICHEN_SPAN.y, 0.6), DRESS_LICHEN_SPAN.y)
+		var top := rng.randf_range(DRESS_LICHEN_HEIGHT.x, DRESS_LICHEN_HEIGHT.y)
+		var low := ground - DRESS_SINK * 0.5
+		var pts: Array[Vector3] = [at.call(u0, low), at.call(u1, low),
+			at.call(lerpf(u0, u1, 0.85), ground + top * rng.randf_range(0.4, 0.7)),
+			at.call(lerpf(u0, u1, rng.randf_range(0.4, 0.6)), ground + top),
+			at.call(lerpf(u0, u1, 0.15), ground + top * rng.randf_range(0.4, 0.7))]
+		var out := (pts[1] - pts[0]).cross(pts[3] - pts[0]).normalized()
+		if out.dot(Vector3(pts[0].x, 0.0, pts[0].z)) < 0.0:
+			out = -out
+		for m in pts.size():
+			pts[m] += out * DRESS_LICHEN_LIFT
+		var col := _linear(DRESS_LICHEN_COLORS[rng.randi() % DRESS_LICHEN_COLORS.size()], 0.0)
+		for m in range(1, pts.size() - 1):
+			# Normale vers le dehors (comme celle du pan).
+			var a := pts[0]
+			var b := pts[m]
+			var c := pts[m + 1]
+			if (c - a).cross(b - a).dot(out) < 0.0:
+				var swap := b
+				b = c
+				c = swap
+			_solid_tri(st, a, b, c, col, col, col, 0.0, float(k))
 
 
 ## Éclats de pierre autour de la Pierre-Mère, posés sur son socle (y =

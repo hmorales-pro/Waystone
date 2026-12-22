@@ -226,6 +226,11 @@ const RAFT_VIEW_OFFSET := Vector3(0, 4.5, 7.5)
 ## bloc près : le pivot suit le radeau avec un peu de retard).
 const HELM_CAMERA_MAX_FRAMES := 240
 const HELM_CAMERA_TOLERANCE := 0.5
+## 8n : traversée avant la capture (secondes de physique), puis attente de
+## la caméra ; trajet rejoué pour choisir gaz et barre (_helm_plan), plus
+## long que tout cela.
+const HELM_SHOT_SAIL_TIME := 2.1
+const HELM_SHOT_PLAN_TIME := 6.0
 const PHOTO_SHOT_AHEAD := 3.2
 const PHOTO_SHOT_SIDE := 1.4
 const PHOTO_SHOT_RISE := 0.4
@@ -272,16 +277,24 @@ const PASSEUR_SWIM_DEPTH := 0.8
 const PASSEUR_SWIM_VIEW := Vector3(3.5, 2.0, 1.5)
 ## À la barre, radeau en marche : caméra de côté (à droite, en haut, en arrière
 ## du siège), point visé (en arrière du siège : la rame), consignes du barreur
-## (gaz, barre), durée de la traversée avant la capture (s), passager debout
-## sur le pont (repère du radeau).
+## (gaz, barre), durée de la traversée avant la capture (secondes de
+## physique, radeau parti à l'arrêt : une quinzaine de blocs, au large),
+## passager debout sur le pont (repère du radeau).
 const PASSEUR_HELM_VIEW := Vector3(5.0, 1.4, -0.6)
 const PASSEUR_HELM_AIM := Vector3(0.0, 0.5, 0.5)
 const PASSEUR_HELM_THROTTLE := 1.0
 const PASSEUR_HELM_TURN := 0.3
-const PASSEUR_HELM_SAIL_TIME := 1.6
+const PASSEUR_HELM_SAIL_TIME := 3.5
 const PASSEUR_HELM_PASSENGER := Vector3(0.5, WS.RAFT_DECK_HEIGHT, -1.0)
 ## Chemin minimal du radeau pendant la traversée (blocs), vérifié.
 const PASSEUR_HELM_MIN_TRAVEL := 2.0
+## Le radeau avance encore pendant la capture (quelques images) : marge
+## (secondes de physique) ajoutée au trajet rejoué par _helm_plan.
+const PASSEUR_HELM_SHOT_MARGIN := 0.5
+## Eau libre autour de l'arrivée de chaque trajet : anneaux de huit points,
+## espacés de PASSEUR_HELM_OPEN_STEP blocs.
+const PASSEUR_HELM_OPEN_RINGS := 3
+const PASSEUR_HELM_OPEN_STEP := 3.0
 ## Capture au grand pas : attente minimale, maximale (s), tolérance de phase.
 const PASSEUR_STRIDE_MIN := 0.7
 const PASSEUR_STRIDE_WAIT := 3.0
@@ -967,27 +980,28 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 		_place(server, player, raft.seat_global_position())
 		server.handle_drive(me, raft.raft_id)
 		await _settle(5)
-		var throttle := PASSEUR_HELM_THROTTLE
-		if not server.vehicles.can_float_at(data.position + Raft.forward_of(data.yaw) * WS.RAFT_SPEED * PASSEUR_HELM_SAIL_TIME, data.yaw):
-			throttle = -throttle # la rive devant : il recule
-		var sailed := 0.0
+		var plan := _helm_plan(server.vehicles, data, HELM_SHOT_PLAN_TIME)
 		var frames := 0
 		var start := data.position
+		var physics_start := Engine.get_physics_frames()
+		var sail_steps := HELM_SHOT_SAIL_TIME * Engine.physics_ticks_per_second
 		# Comme le client à la barre (physique coupée ici) : consignes au
-		# serveur, joueur à sa place, regard dans l'axe du radeau, vers
-		# l'avant même s'il recule (le Passeur vu de dos). Puis on attend que
-		# la caméra se soit posée derrière lui.
-		while sailed < PASSEUR_HELM_SAIL_TIME + 0.5 \
+		# serveur (à chaque pas de physique, _hold_helm), joueur à sa place,
+		# regard dans l'axe du radeau, vers l'avant même s'il recule (le
+		# Passeur vu de dos). Puis on attend que la caméra se soit posée
+		# derrière lui.
+		_sailing = true
+		_hold_helm(server.vehicles, me, plan)
+		while Engine.get_physics_frames() - physics_start < sail_steps \
 				or (not _helm_camera_behind(rig, player) and frames < HELM_CAMERA_MAX_FRAMES):
-			server.vehicles.set_input(me, throttle, PASSEUR_HELM_TURN, Time.get_ticks_msec())
 			player.global_position = raft.seat_global_position()
 			player.rotation.y = raft.global_rotation.y
 			player.head.rotation.x = HELM_SHOT_PITCH
 			await process_frame
-			sailed += raft.get_process_delta_time()
 			frames += 1
-		print("  8n : mode %s, gaz %.1f, caméra à %.2f de l'œil%s, radeau à %.1f blocs du départ" % [
-			CameraRig.Mode.keys()[rig.mode], throttle, rig.camera.global_position.distance_to(player.head.global_position),
+		_sailing = false
+		print("  8n : mode %s, gaz %.1f, barre %.1f, caméra à %.2f de l'œil%s, radeau à %.1f blocs du départ" % [
+			CameraRig.Mode.keys()[rig.mode], plan.x, plan.y, rig.camera.global_position.distance_to(player.head.global_position),
 			"" if _helm_camera_behind(rig, player) else " (pas derrière le barreur)", data.position.distance_to(start)])
 		if rig.mode != CameraRig.Mode.THIRD:
 			_failures += 1
@@ -1325,23 +1339,25 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 		# sur le pont, voyage avec lui (6e et 7e valeurs de son état). La
 		# caméra suit le radeau, de côté.
 		var data: VehicleManager.RaftData = server.vehicles.rafts[raft.raft_id]
-		var throttle := PASSEUR_HELM_THROTTLE
-		if not server.vehicles.can_float_at(data.position + Raft.forward_of(data.yaw) * WS.RAFT_SPEED * PASSEUR_HELM_SAIL_TIME, data.yaw):
-			throttle = -throttle # la rive devant : il recule
+		var plan := _helm_plan(server.vehicles, data, PASSEUR_HELM_SAIL_TIME + PASSEUR_HELM_SHOT_MARGIN)
 		data.driver_peer = 43
 		game.receive_player_joined({"id": 43, "nickname": "Bastien", "state": [43, raft.seat_global_position(), raft.global_rotation.y, -0.1, Blocks.AIR]})
 		var on_deck := raft.global_transform * PASSEUR_HELM_PASSENGER
 		game.receive_player_joined({"id": 44, "nickname": "Yuki", "state": [44, on_deck, raft.global_rotation.y, 0.0, Blocks.AIR, raft.raft_id, PASSEUR_HELM_PASSENGER]})
 		var start := data.position
+		# Les Passeurs se posent et le ciel se met à l'heure de la capture,
+		# radeau à l'arrêt ; puis il part, toujours pour le même trajet (en
+		# temps de physique, quelle que soit la durée des images), et la
+		# capture le prend aussitôt (pas de saut d'heure dans _shot).
 		_sailing = true
-		_sail(game, raft, throttle)
-		await _settle(30)
-		var sailed := 0.0
-		while sailed < PASSEUR_HELM_SAIL_TIME:
-			await process_frame
-			sailed += raft.get_process_delta_time()
+		_sail(game, raft)
+		server.set_world_time(_time)
+		await _settle(SKY_SETTLE_FRAMES)
+		_hold_helm(server.vehicles, 43, plan)
+		await _sail_for(PASSEUR_HELM_SAIL_TIME)
 		await _shot("7c_passeur_barre")
 		_sailing = false
+		print("  7c : gaz %.1f, barre %.1f, radeau à %.1f blocs du départ" % [plan.x, plan.y, data.position.distance_to(start)])
 		if data.position.distance_to(start) < PASSEUR_HELM_MIN_TRAVEL:
 			push_error("7c : le radeau n'a pas avancé (%.1f blocs)" % data.position.distance_to(start))
 			_failures += 1
@@ -1537,13 +1553,12 @@ func _open_water(world: World, center: Vector3i, half: int) -> bool:
 ## WS.PLAYER_SYNC_RATE, comme celui de vrais joueurs (positions du serveur,
 ## Yuki dans le repère du radeau) ; la caméra (le joueur local, en vol) suit
 ## le radeau affiché, de côté.
-func _sail(game: Node, raft: Raft, throttle: float) -> void:
+func _sail(game: Node, raft: Raft) -> void:
 	var server: GameServer = game.server
 	var data: VehicleManager.RaftData = server.vehicles.rafts[raft.raft_id]
 	var next_sync := 0
 	while _sailing:
 		var now := Time.get_ticks_msec()
-		server.vehicles.set_input(43, throttle, PASSEUR_HELM_TURN, now)
 		if now >= next_sync:
 			next_sync = now + int(1000.0 / WS.PLAYER_SYNC_RATE)
 			var xf := Raft.transform_at(data.position, data.yaw)
@@ -1557,6 +1572,71 @@ func _sail(game: Node, raft: Raft, throttle: float) -> void:
 		var eye := seat + r * PASSEUR_HELM_VIEW.x + f * PASSEUR_HELM_VIEW.z + Vector3(0, PASSEUR_HELM_VIEW.y, 0)
 		_aim(server, game.local_player, eye, raft.global_transform * (Raft.seat_local() + PASSEUR_HELM_AIM))
 		await process_frame
+
+## Tient la barre de `peer` tant que _sailing : consignes (gaz, barre :
+## `plan`) redonnées à chaque pas de physique, juste avant
+## VehicleManager.step (physics_frame précède les _physics_process). Une
+## fois par image ne suffisait pas : dès qu'une image prenait plus de
+## WS.RAFT_INPUT_TIMEOUT à se dessiner (rendu logiciel chargé), le serveur
+## coupait les gaz à chaque pas et le radeau n'avançait presque plus.
+func _hold_helm(vehicles: VehicleManager, peer: int, plan: Vector2) -> void:
+	while _sailing:
+		vehicles.set_input(peer, plan.x, plan.y, Time.get_ticks_msec())
+		await physics_frame
+
+
+## Attend `seconds` de physique (et non d'images : leur durée est plafonnée
+## à Engine.max_physics_steps_per_frame pas quand elles sont lentes).
+func _sail_for(seconds: float) -> void:
+	var start := Engine.get_physics_frames()
+	while Engine.get_physics_frames() - start < seconds * Engine.physics_ticks_per_second:
+		await process_frame
+
+
+## Gaz et barre (x, y) de 7c et 8n : parmi les couples (en avant d'abord,
+## virant d'un bord puis de l'autre, puis en arrière) dont le trajet, rejoué
+## avec les règles de VehicleManager.step pendant `seconds`, ne touche
+## jamais la rive, celui qui finit le plus au large (le premier à égalité).
+## Tester seulement le point d'arrivée en ligne droite laissait le radeau
+## virer droit sur elle.
+func _helm_plan(vehicles: VehicleManager, data: VehicleManager.RaftData, seconds: float) -> Vector2:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	var plans: Array[Vector2] = [Vector2(PASSEUR_HELM_THROTTLE, PASSEUR_HELM_TURN),
+		Vector2(PASSEUR_HELM_THROTTLE, -PASSEUR_HELM_TURN), Vector2(-PASSEUR_HELM_THROTTLE, PASSEUR_HELM_TURN),
+		Vector2(-PASSEUR_HELM_THROTTLE, -PASSEUR_HELM_TURN)]
+	var best := plans[0]
+	var best_score := -1
+	for plan in plans:
+		var pos := data.position
+		var yaw := data.yaw
+		var speed := data.speed
+		var clear := true
+		for i in int(seconds / dt):
+			speed = move_toward(speed, plan.x * WS.RAFT_SPEED, WS.RAFT_ACCELERATION * dt)
+			var new_yaw := wrapf(yaw + plan.y * WS.RAFT_TURN_SPEED * dt, -PI, PI)
+			if vehicles.can_float_at(pos, new_yaw):
+				yaw = new_yaw
+			var new_pos := pos + Raft.forward_of(yaw) * speed * dt
+			if not vehicles.can_float_at(new_pos, yaw):
+				clear = false
+				break
+			pos = new_pos
+		if not clear:
+			continue
+		# Au large : points d'eau libre autour de l'arrivée.
+		var score := 0
+		for ring in range(1, PASSEUR_HELM_OPEN_RINGS + 1):
+			for k in 8:
+				var around := pos + Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 8.0) * ring * PASSEUR_HELM_OPEN_STEP
+				if vehicles.can_float_at(around, yaw):
+					score += 1
+		if score > best_score:
+			best = plan
+			best_score = score
+	if best_score < 0:
+		push_warning("radeau : la rive de tous les côtés, il avance quand même")
+	return best
+
 
 ## Pieds de quelqu'un debout au-dessus de `p` (sol, constructions comprises).
 func _on_ground(world: World, p: Vector3) -> Vector3:

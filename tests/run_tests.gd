@@ -1127,6 +1127,30 @@ func _test_waystone_display() -> void:
 					if hits % 2 == 0:
 						outside += 1
 		check(outside == 0, "habillage %d : cubes de la colonne enveloppés (%d coins dehors)" % [kind, outside])
+		# Lichen (UV.y : rang de la tache, montrée ou non par dress.gdshader
+		# selon la pierre) : quelques petites taches au ras du sol, aux
+		# teintes sourdes ; tout le reste est de la pierre (UV.y = 0). Aucun
+		# sur la Mère (son pied est dans son socle).
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var ranks := {}
+		var lichen_ok := true
+		var lichen_tris := 0
+		for i in range(0, idx.size(), 3):
+			var rank := uvs[idx[i]].y
+			if rank == 0.0:
+				continue
+			lichen_tris += 1
+			ranks[rank] = true
+			for m in 3:
+				var v := verts[idx[i + m]]
+				var c := colors[idx[i + m]].linear_to_srgb()
+				lichen_ok = lichen_ok and uvs[idx[i + m]].y == rank and v.y <= 1.0 - span + PropMeshes.DRESS_LICHEN_HEIGHT.y \
+					and c.s < 0.3 and c.v < Blocks.dress_base_color().v
+		var want_ranks := 0 if kind == PropMeshes.Kind.MOTHER_DRESS else 4
+		check(lichen_ok and ranks.size() == want_ranks and lichen_tris <= want_ranks * 3
+			and ranks.keys().all(func(r: float) -> bool: return r == floorf(r) and r >= 1.0 and r <= 4.0),
+			"habillage %d : lichen en %d petites taches au ras du sol, teintes sourdes (%d triangles)" % [kind, ranks.size(), lichen_tris])
 
 	# Plan : une colonne posée (par le serveur, dans les modifications) porte
 	# un menhir, allumée il luit ; socle remplacé ou haut retiré : plus rien
@@ -10307,6 +10331,25 @@ func _test_map_waystones() -> void:
 	var box := view.legend_rect(font, r, MapView.legend_entries(true))
 	check(not box.intersects(r) and box.end.x <= view.size.x and box.position.y >= 0.0,
 		"légende avec les pierres : dans la marge, dans l'écran (%s)" % [box])
+	# Nom d'une pierre survolée : à droite du symbole, gardé dans le cadre de
+	# la carte, retourné à gauche au bord droit, vers le haut au bord bas.
+	var tip_size := font.get_string_size("Pierre de chemin du marais — rallumée par Voyageur 225, jour 3",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, MapView.LABEL_FONT_SIZE)
+	var inner := r.grow(-MapView.TOOLTIP_MARGIN)
+	var rad := WS.MAP_STONE_RADIUS
+	var spots := [Vector2(r.position.x + 40.0, r.get_center().y), Vector2(r.end.x - 20.0, r.get_center().y), Vector2(r.get_center().x, r.end.y - 5.0),
+		r.end - Vector2(3.0, 3.0), r.position + Vector2(3.0, 3.0)]
+	var tips: Array[Rect2] = []
+	var inside_ok := true
+	for at: Vector2 in spots:
+		var tip := MapView.tooltip_rect(at, rad, tip_size, r)
+		tips.append(tip)
+		inside_ok = inside_ok and inner.encloses(tip) and tip.size.x > tip_size.x and tip.size.y > tip_size.y
+	check(inside_ok, "nom survolé : toujours dans le cadre de la carte, avec sa marge (%s)" % [tips])
+	check(tips[0].position.x >= spots[0].x + rad and tips[1].end.x <= spots[1].x - rad
+		and tips[2].end.y <= spots[2].y - rad and tips[3].end.x <= spots[3].x - rad and tips[3].end.y <= spots[3].y - rad
+		and tips[4].position.y >= spots[4].y + rad,
+		"nom survolé : à droite du symbole, à gauche au bord droit, au-dessus au bord bas, dessous au bord haut")
 	check(not "{" in KeyLabels.fill(MapView.TITLE) and KeyLabels.fill(MapView.TITLE).contains(KeyLabels.of("toggle_map")),
 		"titre : touches selon le clavier (%s)" % KeyLabels.fill(MapView.TITLE))
 	view.free()

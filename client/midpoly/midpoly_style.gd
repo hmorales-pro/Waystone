@@ -380,6 +380,7 @@ static func dress_material() -> ShaderMaterial:
 		mat.set_shader_parameter("ignite_origin", DRESS_NO_IGNITION)
 		mat.set_shader_parameter("roughness_value", WS.STYLE_ROUGHNESS)
 		mat.set_shader_parameter("specular_value", WS.PROPS_SPECULAR)
+		mat.set_shader_parameter("lichen_share", PropMeshes.DRESS_LICHEN_SHARE)
 		_night_params.append([mat, "glow_energy", WS.DRESS_GLOW_DAY_ENERGY, WS.DRESS_GLOW_NIGHT_ENERGY])
 		_dress_material = mat
 	return _dress_material
