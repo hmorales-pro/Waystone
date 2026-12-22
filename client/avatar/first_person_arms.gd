@@ -322,13 +322,18 @@ static func view_material(src: Material) -> Material:
 
 func _show_held(id: int) -> void:
 	held = id
-	_held.visible = id != Blocks.AIR
-	_hand_material.set_shader_parameter("held_shadow", 1.0 if id != Blocks.AIR else 0.0)
+	_set_block_shown(id != Blocks.AIR)
 	if not _fp_parts.is_empty():
 		_hand_mesh.mesh = _fp_parts["hand_hold" if id != Blocks.AIR else "hand_rest"]
 	if id != Blocks.AIR:
 		_held.mesh = held_block_mesh(id)
 	_collect_materials()
+
+
+## Bloc affiché dans la main, avec son ombre sur elle.
+func _set_block_shown(shown: bool) -> void:
+	_held.visible = shown
+	_hand_material.set_shader_parameter("held_shadow", 1.0 if shown else 0.0)
 
 
 ## Matériaux du bras et du bloc tenu ; la lumière leur sera renvoyée.
@@ -430,7 +435,8 @@ func light_state() -> Dictionary:
 ## stride (allure de marche, 0 à 1), swim (nage, 0 à 1), lower (main
 ## sortie au changement de case, 0 à 1). Rend {"hand" : où est le poignet,
 ## "tilt" : bascule du bras (rad), "wrist" : poignet cassé vers l'arrière
-## (positif) ou vers l'avant (rad)}, dans le repère de la vue.
+## (positif) ou vers l'avant (rad), "held" : part affichée du bloc tenu
+## (AvatarMotion.held_share)}, dans le repère de la vue.
 static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 	var time := float(bob.get("time", 0.0))
 	var a := TAU * float(bob.get("phase", 0.0))
@@ -480,7 +486,7 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 		hand += g * w
 		wrist += gw * w
 	hand += SWITCH_DROP * lower
-	return {"hand": hand, "tilt": tilt, "wrist": wrist}
+	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": AvatarMotion.held_share(gesture, t)}
 
 
 func _apply_pose(p: Dictionary) -> void:
@@ -499,14 +505,17 @@ func _apply_pose(p: Dictionary) -> void:
 	var turn := HAND_HOLD if held != Blocks.AIR else HAND_REST
 	_hand.position = wrist
 	_hand.basis = Basis.looking_at(along, Vector3.UP) * Basis.from_euler(turn + Vector3(wrist_turn, 0.0, 0.0))
+	var share := float(p.get("held", 1.0)) if held != Blocks.AIR else 0.0
+	_set_block_shown(share > 0.0)
+	if share <= 0.0:
+		return
 	# Bloc tenu de trois quarts face à l'œil (repère de la vue, sans la
 	# bascule du pas), tourné avec le poignet.
 	var block_dir := (_frame.position + wrist + _hand.basis * HELD_AT).normalized()
 	var facing := Basis(Vector3.RIGHT, wrist_turn) * Basis.looking_at(block_dir, Vector3.UP) \
 		* Basis(Vector3.RIGHT, HELD_VIEW_PITCH) * Basis(Vector3.UP, HELD_VIEW_YAW)
-	_held_pivot.basis = _hand.basis.inverse() * facing
-	if held != Blocks.AIR:
-		_hand_material.set_shader_parameter("held_from_model", held_shadow_transform())
+	_held_pivot.basis = _hand.basis.inverse() * facing * Basis.from_scale(Vector3.ONE * share)
+	_hand_material.set_shader_parameter("held_from_model", held_shadow_transform())
 
 
 ## Du repère du maillage de la main à celui du bloc tenu (cube de 0 à 1) :

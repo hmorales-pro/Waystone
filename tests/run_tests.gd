@@ -7055,6 +7055,44 @@ func _test_avatar_motion() -> void:
 		and AvatarMotion.eat_bite(0.0) == 0.0 and absf(AvatarMotion.eat_bite(bite_at)) < 0.001
 		and AvatarMotion.eat_bite(lerpf(AvatarMotion.EAT_KEYS.x, AvatarMotion.EAT_KEYS.y, 0.25)) > 0.99, "deux bouchées, la main à la bouche entre les deux")
 	check(AvatarMotion.gesture_time(WS.GESTURE_EAT) <= WS.BODY_EAT_INTERVAL, "geste fini avant la bouchée suivante")
+	# Le bloc tenu est rangé le temps de manger (jamais une pierre à la
+	# bouche), et lui seul : il reste en main pour les autres gestes.
+	var put_away := true
+	for i in 101:
+		var t := i / 100.0
+		var share := AvatarMotion.held_share(WS.GESTURE_EAT, t)
+		put_away = put_away and share >= 0.0 and share <= 1.0 and (share == 0.0 or AvatarMotion.eat_reach(t) < AvatarMotion.EAT_HELD_AWAY)
+		for g: int in WS.GESTURES:
+			put_away = put_away and (g == WS.GESTURE_EAT or AvatarMotion.held_share(g, t) == 1.0)
+	check(put_away and AvatarMotion.held_share(WS.GESTURE_EAT, 0.0) == 1.0 and AvatarMotion.held_share(WS.GESTURE_EAT, 1.0) == 1.0,
+		"manger : bloc tenu rangé dès que la main monte, rendu quand elle redescend")
+	var eater := Passeur.new()
+	eater.setup(Appearance.from_nickname("Yuki"))
+	eater.set_held(Blocks.STONE)
+	eater.update_motion(0.016, {})
+	var eater_arms := FirstPersonArms.new()
+	eater_arms.setup(eater.appearance)
+	eater_arms.set_held(Blocks.STONE)
+	for i in 20:
+		eater_arms.update_motion(0.05, {})
+	var hand_shadow := func() -> float: return eater_arms._hand_material.get_shader_parameter("held_shadow")
+	check(eater.is_held_shown() and eater_arms._held.visible and hand_shadow.call() == 1.0, "avant : la pierre en main")
+	for g: int in [WS.GESTURE_PLACE, WS.GESTURE_EAT]:
+		var eats := g == WS.GESTURE_EAT
+		eater.play_gesture(g)
+		eater_arms.play_gesture(g)
+		eater.update_motion(AvatarMotion.gesture_time(g) * 0.3, {})
+		eater_arms.update_motion(AvatarMotion.gesture_time(g) * 0.3, {})
+		check(eater.current_gesture() == g and eater_arms.current_gesture() == g and eater.is_held_shown() != eats
+			and eater_arms._held.visible != eats and hand_shadow.call() == (0.0 if eats else 1.0),
+			"geste %d : la pierre %s" % [g, "rangée, main vide à la bouche" if eats else "reste en main"])
+		for i in 20:
+			eater.update_motion(0.05, {})
+			eater_arms.update_motion(0.05, {})
+		check(eater.is_held_shown() and eater._held.scale.is_equal_approx(Vector3.ONE) and eater_arms._held.visible
+			and eater_arms._held_pivot.scale.is_equal_approx(Vector3.ONE) and hand_shadow.call() == 1.0, "geste %d fini : la pierre en main, entière" % g)
+	eater.free()
+	eater_arms.free()
 	# Écharpe : pend au repos, se soulève en courant, jamais dans le dos.
 	var rest := AvatarMotion.scarf_target(Vector3.ZERO, 0.0, 0.0, 0, 1)
 	var run := AvatarMotion.scarf_target(Vector3(0, 0, -8), 0.0, 0.0, 0, 1)
@@ -9085,6 +9123,46 @@ func _test_voyage_speed_guard() -> void:
 	hungry.body = Body.from_save({"health": 10, "appetite": 0})
 	check(hungry.walk_speed_max(voyage, true) == WS.BODY_HUNGRY_MAX_SPEED and hungry.walk_speed_max(voyage, false) == WS.VOYAGE_MAX_HORIZONTAL_SPEED,
 		"BODY_HUNGRY_NO_SPRINT faux : pas de bride")
+	# Marche, silence de `gap` s (rapports perdus), marche encore : [retard de
+	# la position du serveur au premier rapport reçu, secondes de rattrapage].
+	var gap_run := func(appetite: float, gap: float) -> Array:
+		var gp := ServerPlayer.new(6, "Trou", proof)
+		gp.body = Body.from_save({"health": 10, "appetite": appetite})
+		gp.position = Vector3(500, 120, 500)
+		gp.start_tracking(0)
+		var now := 0
+		var late := -1.0
+		var caught := -1.0
+		for i in range(1, 20 * int(WS.POSITION_REPORT_RATE) + 1):
+			now += step_ms if i != steps + 1 else int(gap * 1000.0)
+			var x := 500.0 + WS.PLAYER_WALK_SPEED * now / 1000.0
+			gp.accept_reported_position(Vector3(x, 120, 500), now, voyage, false)
+			if i == steps + 1:
+				late = x - gp.position.x
+			if i > steps and caught < 0.0 and x - gp.position.x < 0.05:
+				caught = now / 1000.0 - seconds - gap
+		return [late, caught]
+	var short_gap: Array = gap_run.call(0.0, 2.0)
+	var long_gap: Array = gap_run.call(0.0, 3.0)
+	var fed_gap: Array = gap_run.call(10.0, 3.0)
+	check(absf(short_gap[0]) < 0.01 and short_gap[1] == 0.0, "ventre vide, 2 s de silence en marchant : aucun retard (%s)" % [short_gap])
+	check(absf(long_gap[0] - fed_gap[0]) < 0.01 and long_gap[0] < 3.0 and long_gap[1] >= 0.0 and long_gap[1] < 3.0,
+		"3 s de silence : le même retard que le ventre plein, vite rattrapé (%s, %s)" % [long_gap, fed_gap])
+	# Réserve pleine, puis 20 s de course quand même : la réserve une fois
+	# vidée, la bride tient.
+	var cheat := ServerPlayer.new(7, "Course", proof)
+	cheat.body = Body.from_save({"health": 10, "appetite": 0})
+	cheat.position = Vector3(500, 120, 500)
+	cheat.start_tracking(0)
+	cheat.accept_reported_position(Vector3(500, 120, 500), 5000, voyage)
+	var half_way := 0.0
+	for i in range(1, 20 * int(WS.POSITION_REPORT_RATE) + 1):
+		cheat.accept_reported_position(Vector3(500.0 + WS.PLAYER_SPRINT_SPEED * i * step_ms / 1000.0, 120, 500), 5000 + i * step_ms, voyage, false)
+		if i == 10 * int(WS.POSITION_REPORT_RATE):
+			half_way = cheat.position.x
+	check(absf(cheat.position.x - half_way - WS.BODY_HUNGRY_MAX_SPEED * 10.0) < 0.05
+		and cheat.position.x - 500.0 <= WS.BODY_HUNGRY_MAX_SPEED * 20.0 + WS.VOYAGE_MAX_HORIZONTAL_SPEED * WS.MAX_REPORT_GAP + 0.05,
+		"ventre vide, réserve pleine : la course reste bridée (%.1f blocs en 20 s)" % (cheat.position.x - 500.0))
 	# Téléportation (H, entrée) : start_tracking remet la réserve à zéro.
 	var p := ServerPlayer.new(3, "Retour", proof)
 	p.position = Vector3(100, 70, 100)
@@ -11978,13 +12056,13 @@ func _test_body_server() -> void:
 	server = _start_server_only(WS.RULES_BALADE, false)
 	check(not server.rules().body_enabled(), "choix définitif")
 	_stop_server_only()
-	# Garder les forces (choix par défaut).
+	# Garder les forces et l'appétit (choix par défaut).
 	d.erase("body_offered")
 	d["rules"]["overrides"] = {}
 	_ws_store_file(JSON.stringify(d), "world.json")
 	server = _start_server_only()
 	check(server.rules().body_enabled() and server.rules().overrides.is_empty() and server.save.body_offered,
-		"« Garder les forces » : rien d'écrit dans les réglages")
+		"« Garder les forces et l'appétit » : rien d'écrit dans les réglages")
 	_stop_server_only()
 	# Monde Balade d'avant : rien à choisir.
 	d.erase("body_offered")
@@ -12217,7 +12295,7 @@ func _test_solo_balade_no_body() -> void:
 	_game.server.eat_action.connect(on_eat)
 	_set_inventory({"waystone:berries": 2})
 	_game.hud.clear_notifications()
-	player.eat()
+	root.push_input(_key(KEY_R))
 	player.eat("waystone:berries")
 	_game.server.request_eat.rpc_id(WS.SERVER_PEER_ID, "waystone:berries")
 	await _frames(3)
@@ -12443,15 +12521,29 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	hud.clear_notifications()
 	_set_inventory({"waystone:seeds": 3})
 	await _frames(1)
-	player.eat()
-	check(_has_notification(Player.NOTHING_TO_EAT), "rien à manger : dit (%s)" % [hud.get_notification_texts()])
+	root.push_input(_key(KEY_R))
+	check(_has_notification(Player.NOTHING_TO_EAT), "R, rien à manger : dit (%s)" % [hud.get_notification_texts()])
 	_set_inventory({berries: 3, tart: 2, "waystone:seeds": 3, Blocks.STONE: 1})
 	await _frames(1)
 	sp.last_eat_ms = -1
 	var asked := []
 	var on_eat := func(_peer: int, key: String, refusal: String) -> void: asked.append([key, refusal])
 	server.eat_action.connect(on_eat)
-	player.eat()
+	# Mode photo, sac ouvert : la touche ne mange pas.
+	player.camera_rig.enter_photo()
+	await _frames(1)
+	root.push_input(_key(KEY_R))
+	await _frames(1)
+	var in_photo := player.is_photo_mode()
+	player.camera_rig.leave_photo()
+	hud.open_bag()
+	await _frames(1)
+	root.push_input(_key(KEY_R))
+	await _frames(1)
+	check(in_photo and bag.visible and asked.is_empty(), "R en mode photo, ou le sac ouvert : rien (%s)" % [asked])
+	bag.close_bag()
+	await _frames(1)
+	root.push_input(_key(KEY_R))
 	await _frames(2)
 	check(asked == [[tart, ""]] and _game.inventory.get_item(tart) == 1 and Body.appetite_pips(gauges.appetite) == 6 and player.can_sprint(),
 		"R le ventre vide : la tourte, et l'on court (%s, %s)" % [asked, gauges.appetite])
@@ -12479,7 +12571,7 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	check(gauges.is_full(), "un cran à peine entamé : toujours plein")
 	bag.get_eat_button(berries).pressed.emit()
 	bag.close_bag()
-	player.eat()
+	root.push_input(_key(KEY_R))
 	await _frames(2)
 	check(asked.slice(2) == [[berries, "Ton ventre est plein."], [berries, "Ton ventre est plein."]] and _has_notification("Ton ventre est plein.")
 		and _game.inventory.get_item(berries) == 2 and _game.inventory.get_item(tart) == 1, "ventre plein : dit, rien de mangé (%s)" % [asked])
@@ -12694,7 +12786,10 @@ func _test_menu_rules() -> void:
 	wf.close()
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(body_choice.visible and keep_body.button_pressed and not no_body.button_pressed and not menu.without_body(),
-		"monde Voyage d'avant : choix montré, « Garder les forces » par défaut")
+		"monde Voyage d'avant : choix montré, « Garder les forces et l'appétit » par défaut")
+	var body_label: Label = body_choice.get_node("BodyChoiceLabel")
+	check(keep_body.text == "Garder les forces et l'appétit" and no_body.text == "Voyage sans forces ni appétit"
+		and body_label.text.contains("les forces et l'appétit"), "le choix nomme les deux règles (« %s » « %s »)" % [body_label.text, keep_body.text])
 	no_body.button_pressed = true
 	check(menu.without_body() and not keep_body.button_pressed, "« Voyage sans forces ni appétit » au choix")
 	keep_body.button_pressed = true

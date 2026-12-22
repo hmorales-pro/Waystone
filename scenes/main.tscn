@@ -149,7 +149,7 @@ layout_mode = 2
 
 [node name="BodyChoiceLabel" type="Label" parent="Center/Panel/BodyChoice"]
 layout_mode = 2
-text = "Ce monde Voyage date d'avant les forces du Passeur. À choisir une fois :"
+text = "Ce monde date d'avant les forces et l'appétit. À choisir une fois :"
 autowrap_mode = 3
 
 [node name="BodyChoiceRow" type="HBoxContainer" parent="Center/Panel/BodyChoice"]
@@ -160,7 +160,7 @@ theme_override_constants/separation = 12
 unique_name_in_owner = true
 layout_mode = 2
 button_pressed = true
-text = "Garder les forces"
+text = "Garder les forces et l'appétit"
 
 [node name="NoBody" type="CheckBox" parent="Center/Panel/BodyChoice/BodyChoiceRow"]
 unique_name_in_owner = true

@@ -157,6 +157,8 @@ const EAT_ELBOW := Vector2(0.6, 1.95)
 const EAT_LEAN := -0.05
 const EAT_BITE := 0.14
 const EAT_BITES := 2.0
+## Part du chemin de la main vers la bouche où le bloc tenu finit d'être rangé.
+const EAT_HELD_AWAY := 0.3
 ## Fondu d'entrée et de sortie du geste (fraction du geste).
 const GESTURE_FADE_IN := 0.1
 
@@ -426,6 +428,15 @@ static func eat_reach(t: float) -> float:
 static func eat_bite(t: float) -> float:
 	var u := clampf((t - EAT_KEYS.x) / (EAT_KEYS.y - EAT_KEYS.x), 0.0, 1.0)
 	return 0.5 - 0.5 * cos(TAU * EAT_BITES * u)
+
+
+## Part affichée du bloc tenu à `t` (fraction du geste `gesture`) : 1, entier.
+## Pour manger, il est rangé dès que la main monte (il rapetisse, puis 0) et
+## revient quand elle redescend : on ne porte jamais une pierre à sa bouche.
+static func held_share(gesture: int, t: float) -> float:
+	if gesture != WS.GESTURE_EAT:
+		return 1.0
+	return 1.0 - clampf(eat_reach(t) / EAT_HELD_AWAY, 0.0, 1.0)
 
 
 ## Durée (s) du geste `gesture`, 0 s'il est inconnu.

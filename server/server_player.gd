@@ -294,7 +294,9 @@ func walk_speed_max(rules: WorldRules, no_sprint := WS.BODY_HUNGRY_NO_SPRINT) ->
 ## voyager plus vite qu'en courant, et l'on ne court pas le ventre vide. La
 ## composante verticale (une chute) n'est jamais bridée par ce garde-fou. Pas
 ## de remise au sol, pas de message : la position du serveur avance seulement
-## moins vite.
+## moins vite. Le ventre vide, la réserve se remplit moins vite, mais son
+## plafond ne baisse pas : la bride vise la course, pas la marche, et un trou
+## du réseau en marchant se rattrape d'un coup.
 ## Renvoie false si la valeur a été bridée ou rejetée.
 func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null, at_helm := false) -> bool:
 	if not p.is_finite():
@@ -305,8 +307,8 @@ func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null,
 	_last_report_ms = maxi(now_ms, _last_report_ms)
 	var cap := WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP
 	_move_budget = minf(_move_budget + WS.MAX_REPORTED_SPEED * elapsed, cap)
-	var walk_max := walk_speed_max(rules)
-	_walk_budget = minf(_walk_budget + walk_max * elapsed, walk_max * WS.MAX_REPORT_GAP)
+	_walk_budget = minf(_walk_budget + walk_speed_max(rules) * elapsed,
+		WS.VOYAGE_MAX_HORIZONTAL_SPEED * WS.MAX_REPORT_GAP)
 	var accepted := position.distance_to(target) <= _move_budget
 	var next := target if accepted else position.move_toward(target, _move_budget)
 	if horizontal_limited(rules, raft_id, at_helm):

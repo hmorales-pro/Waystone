@@ -498,8 +498,12 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_pivots[joint].rotation = Vector3(r.x, -r.y, -r.z) if joint.ends_with("_l") else r
 	_update_scarf(delta, local, pose)
 	_hold_oar(helm, turn)
-	# Mains sur la rame, ou posées (assis, allongé) : rien en main.
-	_held.visible = held != Blocks.AIR and helm < OAR_SHOW_WEIGHT and lying < 0.5
+	# Mains sur la rame, posées (assis, allongé) ou portées à la bouche : rien
+	# en main.
+	var share := AvatarMotion.held_share(current_gesture(), _gesture_t)
+	_held.visible = held != Blocks.AIR and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5
+	if share > 0.0:
+		_held.scale = Vector3.ONE * share
 	_emote_drop = minf(joint_transform("head").origin.y - _rest_head_y, 0.0) if _loop_emote != "" else 0.0
 
 

@@ -3,8 +3,8 @@ extends Control
 ## (Balade ou Voyage, choisies à la création, puis fixes) ; « Mon Passeur… »
 ## (jalon 8) : l'apparence de son Passeur, gardée dans le profil local.
 ## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
-## unique (garder les forces, ou Voyage sans forces ni appétit), réglé au
-## premier lancement (WorldSave.settle_body_choice).
+## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
+## réglé au premier lancement (WorldSave.settle_body_choice).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Opacité des cartes de règles quand le monde existe (choix désactivé).

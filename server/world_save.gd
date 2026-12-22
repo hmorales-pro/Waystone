@@ -49,8 +49,8 @@ var discoveries := Discoveries.new()
 var had_guests := false
 ## Vrai quand le corps du Passeur (jalon 10) est réglé pour ce monde : monde
 ## créé au jalon 10, ou monde Voyage plus ancien dont l'hôte a fait son
-## choix unique dans le menu (garder les forces, ou Voyage sans forces ni
-## appétit, écrit comme réglage explicite). Écrit seulement s'il est vrai.
+## choix unique dans le menu (garder les forces et l'appétit, ou Voyage sans
+## forces ni appétit, écrit comme réglage explicite). Écrit seulement s'il est vrai.
 var body_offered := false
 ## Champs de world.json que cette version ne connaît pas (version plus
 ## récente du jeu : carnet…) : réécrits tels quels.

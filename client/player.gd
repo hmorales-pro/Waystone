@@ -256,15 +256,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		rotate_y(-event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
 		head.rotate_x(-event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY)
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
-	elif event.is_action_pressed("toggle_fly") and is_mouse_captured():
+		return
+	if not keys_active():
+		return
+	if event.is_action_pressed("toggle_fly"):
 		toggle_fly()
-	elif event.is_action_pressed("interact") and is_mouse_captured():
+	elif event.is_action_pressed("interact"):
 		interact()
-	elif event.is_action_pressed("summon_raft") and is_mouse_captured():
+	elif event.is_action_pressed("summon_raft"):
 		summon_raft()
-	elif event.is_action_pressed("go_home") and is_mouse_captured():
+	elif event.is_action_pressed("go_home"):
 		go_home()
-	elif event.is_action_pressed("eat") and is_mouse_captured():
+	elif event.is_action_pressed("eat"):
 		eat()
 
 
@@ -568,9 +571,14 @@ func summon_point() -> Vector3:
 ## des émotes fermée (elle garde la souris et les touches 1 à 5), commandes
 ## non suspendues (évanouissement).
 func takes_game_input() -> bool:
-	var captured := is_mouse_captured() or DisplayServer.get_name() == "headless"
-	return captured and not is_photo_mode() and not (emote_wheel != null and emote_wheel.visible) \
+	return keys_active() and not is_photo_mode() and not (emote_wheel != null and emote_wheel.visible) \
 		and not controls_paused()
+
+
+## Vrai si les touches vont au jeu : souris prise (toujours, sans affichage :
+## tests, où la souris ne se prend pas).
+func keys_active() -> bool:
+	return is_mouse_captured() or DisplayServer.get_name() == "headless"
 
 
 func is_mouse_captured() -> bool:
@@ -598,8 +606,7 @@ func _physics_process(delta: float) -> void:
 
 	# En mode photo ou évanoui, le Passeur ne bouge plus (il retombe s'il
 	# était en l'air) mais sa position part toujours au serveur.
-	var captured := (is_mouse_captured() or DisplayServer.get_name() == "headless") and not is_photo_mode() \
-		and not controls_paused()
+	var captured := keys_active() and not is_photo_mode() and not controls_paused()
 	if driving_raft != null:
 		_drive(captured, delta)
 		_report_position(delta)
