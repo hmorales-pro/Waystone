@@ -175,6 +175,31 @@ Serveur sans affichage sur un VPS, administration écrite avec l'interface des m
 ### Jalon 14 : packs
 Atlas agrandi et réglages du rendu dans la définition des blocs, registre de contenu, packs de contenu (caisses fantômes, formats inertes, téléchargement depuis l'hôte), puis packs « monde ».
 
+### Jalon 15 : modes de jeu et dangers (options du monde)
+Idée retenue pour plus tard, à concevoir le moment venu. On ajoute des préréglages de monde plus exigeants, choisis à la création, en plus de *Balade* (aucun risque) et de *Voyage* (forces, chutes et évanouissement, jamais de mort) :
+- *Aventure* : quelques risques. Des créatures hostiles peuvent apparaître pour voler un objet ou faire s'évanouir.
+- *Hardcore* (nom à choisir) : on peut mourir, et la mort coûte vraiment.
+
+Des options s'activent séparément :
+- bêtes qui peuvent mourir, la chasse qui abat (règle `waystone:hunting`, réservée sans code au jalon 10) ;
+- ennemis qui apparaissent pour voler ou pour tuer.
+
+Le pilier chill reste celui du défaut :
+- *Balade* reste le préréglage par défaut et celui des mondes existants ;
+- un monde ne devient jamais plus dur sans que l'hôte l'ait choisi.
+
+Ce qui existe déjà et servira de socle :
+- les règles du monde, stockées comme préréglage (jalon 8) ;
+- le corps calculé par le serveur et l'évanouissement (jalon 10) ;
+- les bêtes simulées par le serveur et envoyées à chaque joueur selon sa zone (jalon 10).
+
+À trancher :
+- ce que coûte une mort (objets laissés sur place et récupérables, ou partie finie pour ce Passeur en *Hardcore*) ;
+- où et quand apparaissent les hostiles (la nuit, loin des bases et des pierres allumées ?) ;
+- la protection des bases contre eux ;
+- ce qu'ils peuvent voler ;
+- le repeuplement des bêtes tuées : il faudra sauvegarder les bêtes mortes comme des écarts à la seed, ce que le jalon 10 ne fait pas encore.
+
 ### Ensuite
 Polish ; code de mod côté joueur seulement si un besoin réel apparaît.
 
