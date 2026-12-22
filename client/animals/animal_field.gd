@@ -1,0 +1,170 @@
+class_name AnimalField
+extends Node3D
+## Les bêtes affichées chez ce joueur (jalon 10), l'hôte compris : créées,
+## déplacées et effacées d'après les seuls instantanés du serveur
+## (receive_animals_state, AnimalSnapshot). Le client ne calcule jamais les
+## troupeaux et n'en décide rien.
+##
+## Une bête est désignée par son numéro et sa génération : un état d'une
+## génération passée (le numéro a été repris) est ignoré ; plus récente, la
+## bête d'avant s'efface et une autre apparaît. Aucun message n'annonce une
+## arrivée ou un départ : sans état depuis WS.ANIMAL_STALE_SECONDS, elle
+## s'efface.
+
+## Une très longue image (chargement, machine lente) ne compte pas pour plus :
+## les instantanés attendaient eux aussi, les bêtes ne clignotent pas.
+const FRAME_MAX := 2.0 / WS.ANIMAL_SYNC_RATE
+## Marge (blocs) entre l'apparition et l'effacement au loin : pas de va-et-vient
+## au seuil.
+const RANGE_MARGIN := 2.0
+
+var world: World
+## Faux : pas de bêtes dans cette partie (world_info["animals"]), ou monde pas
+## encore reçu : tout instantané est ignoré.
+var enabled := false
+## Espèces du monde (clés), dans l'ordre de leur rang.
+var species: Array[String] = []
+## Bêtes connues : numéro -> AnimalView.
+var views := {}
+## Distance d'affichage (réglage de qualité « animal_distance »).
+var draw_distance := 0.0
+## Paquets lus, ignorés (format inconnu, en retard) et taille du plus grand
+## (octets) : F3 et tests.
+var packets_received := 0
+var packets_ignored := 0
+var largest_packet := 0
+
+## Bêtes remplacées, qui finissent de s'effacer.
+var _leaving: Array[AnimalView] = []
+var _last_packet := -1
+var _silence := 0.0
+
+
+## `info` : world_info["animals"], vérifié (absent ou mal formé : pas de bêtes).
+func setup(info: Variant, p_world: World) -> void:
+	clear()
+	world = p_world
+	species.clear()
+	enabled = info is Dictionary and (info as Dictionary).get("enabled") == true \
+		and (info as Dictionary).get("species") is Array
+	if not enabled:
+		return
+	for key: Variant in (info as Dictionary)["species"]:
+		species.append(str(key))
+	draw_distance = VisualSettings.get_value("animal_distance")
+	if world != null and not world.block_changed.is_connected(_on_block_changed):
+		world.block_changed.connect(_on_block_changed)
+
+
+## Efface tout, tout de suite.
+func clear() -> void:
+	for id: int in views:
+		(views[id] as AnimalView).queue_free()
+	for v in _leaving:
+		v.queue_free()
+	views.clear()
+	_leaving.clear()
+	_last_packet = -1
+
+
+## Instantané reçu du serveur.
+func receive(data: PackedByteArray) -> void:
+	if not enabled:
+		return
+	var read := AnimalSnapshot.decode(data)
+	if read.is_empty() or (_last_packet >= 0 and not AnimalSnapshot.is_newer_packet(read["packet"], _last_packet)):
+		packets_ignored += 1
+		return
+	_last_packet = read["packet"]
+	_silence = 0.0
+	packets_received += 1
+	largest_packet = maxi(largest_packet, data.size())
+	for s: AnimalSnapshot.State in read["states"]:
+		_show(s)
+
+
+func _show(s: AnimalSnapshot.State) -> void:
+	var v: AnimalView = views.get(s.net_id)
+	if v != null and v.generation != s.generation:
+		if not AnimalSnapshot.is_newer_generation(s.generation, v.generation):
+			return # la bête d'avant, qui dort déjà
+		v.leaving = true
+		_leaving.append(v)
+		v = null
+	if v == null:
+		v = AnimalView.new()
+		v.setup(s.net_id, s.generation, species_key(s.species), world)
+		add_child(v)
+		views[s.net_id] = v
+	v.leaving = false
+	v.set_state(s)
+
+
+## Clé de l'espèce de rang `rank` ; hors de la table (pack absent, hôte plus
+## récent) : la clé inconnue, dont la silhouette est neutre.
+func species_key(rank: int) -> String:
+	return species[rank] if rank >= 0 and rank < species.size() else WS.ANIMAL_UNKNOWN_KEY
+
+
+func _process(delta: float) -> void:
+	if not enabled:
+		return
+	advance(delta)
+
+
+## Fait avancer l'affichage de `delta` secondes (tests : sans attendre).
+func advance(delta: float) -> void:
+	var dt := minf(delta, FRAME_MAX)
+	_silence += dt
+	if _silence > WS.ANIMAL_STALE_SECONDS:
+		_last_packet = -1 # plus rien depuis longtemps : le prochain paquet compte
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	for id: int in views.keys():
+		var v: AnimalView = views[id]
+		v.age += dt
+		if v.age > WS.ANIMAL_STALE_SECONDS:
+			v.leaving = true
+		if not v.advance(dt, _in_range(v, cam)):
+			views.erase(id)
+			v.queue_free()
+	for i in range(_leaving.size() - 1, -1, -1):
+		if not _leaving[i].advance(dt, true):
+			_leaving[i].queue_free()
+			_leaving.remove_at(i)
+
+
+## Assez près de la caméra pour être dessinée ? (Elle s'écarte du Passeur en
+## troisième personne et en mode photo.) Sans caméra : oui.
+func _in_range(v: AnimalView, cam: Camera3D) -> bool:
+	if cam == null:
+		return true
+	return cam.global_position.distance_to(v.target) <= draw_distance + (RANGE_MARGIN if v.visible else 0.0)
+
+
+## Bête affichée de numéro `net_id` et de génération `generation`, ou null.
+func view_of(net_id: int, generation: int) -> AnimalView:
+	var v: AnimalView = views.get(net_id)
+	return v if v != null and v.generation == generation else null
+
+
+## Bêtes dessinées en ce moment (F3).
+func drawn_count() -> int:
+	var n := 0
+	for id: int in views:
+		n += int((views[id] as AnimalView).visible)
+	return n
+
+
+## Ligne de l'écran F3.
+func debug_text() -> String:
+	if not enabled:
+		return "Bêtes : aucune dans cette partie"
+	return "Bêtes : %d dessinées sur %d reçues (%d paquets, au plus %d octets)" % [
+		drawn_count(), views.size(), packets_received, largest_packet]
+
+
+func _on_block_changed(pos: Vector3i, _block_id: int) -> void:
+	for id: int in views:
+		var v: AnimalView = views[id]
+		if absf(v.position.x - pos.x) <= WS.ANIMAL_FOOT_PROBE and absf(v.position.z - pos.z) <= WS.ANIMAL_FOOT_PROBE:
+			v.forget_ground()

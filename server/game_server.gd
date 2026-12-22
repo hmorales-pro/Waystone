@@ -75,6 +75,7 @@ var waystone_keeper: WaystoneKeeper
 var animal_keeper: AnimalKeeper
 var _autosave_timer: Timer
 var _sync_timer: Timer
+var _animal_timer: Timer
 var _time_timer: Timer
 ## Heure du monde en jours écoulés (voir DayCycle) : avance dans
 ## _physics_process, sauvegardée dans world.json.
@@ -148,6 +149,14 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	_sync_timer.timeout.connect(_broadcast_player_states)
 	add_child(_sync_timer)
 	_sync_timer.start()
+
+	# Bêtes : un instantané pour chaque joueur (rien sans bêtes).
+	if animal_keeper.enabled:
+		_animal_timer = Timer.new()
+		_animal_timer.wait_time = 1.0 / WS.ANIMAL_SYNC_RATE
+		_animal_timer.timeout.connect(animal_keeper.broadcast)
+		add_child(_animal_timer)
+		_animal_timer.start()
 
 	_time_timer = Timer.new()
 	_time_timer.wait_time = WS.TIME_SYNC_INTERVAL
@@ -380,6 +389,9 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Corps du Passeur (protocole 21) : forces, appétit, et « new » à la
 		# première entrée dans un monde Voyage ; null sans corps (Balade).
 		"body": body_info(p),
+		# Bêtes (protocole 23) : s'il y en a dans cette partie, et la table des
+		# espèces (clés) que désignent les instantanés (receive_animals_state).
+		"animals": animal_keeper.network_info(),
 	}
 
 
@@ -1411,7 +1423,7 @@ func save_all() -> void:
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde
 ## automatique. À appeler après save_all().
 func shutdown() -> void:
-	for t in [_autosave_timer, _sync_timer, _time_timer]:
+	for t in [_autosave_timer, _sync_timer, _animal_timer, _time_timer]:
 		if t != null:
 			t.stop()
 	players.clear()

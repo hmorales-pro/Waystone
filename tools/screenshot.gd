@@ -36,6 +36,24 @@ const BODY_FAINT_FRAMES := 3
 const BODY_WAIT_MAX_FRAMES := 900
 ## Carte d'annonce : attendue au plus (images), puis l'effacement.
 const TEXT_CARD_MAX_FRAMES := 1200
+## Jalon 10 : les bêtes, d'après les instantanés du serveur, sur l'île encore
+## intacte. Le gardien est figé dans toutes les captures (AnimalKeeper.frozen :
+## chacune à sa place du jour, couchée hors de ses heures), donc les mêmes à
+## chaque fois ; elles ne bougent que là où une capture le demande. 10f : le
+## troupeau d'accueil vu du point d'arrivée, avec la distance d'affichage de la
+## qualité basse (les autres réglages restent ceux du lancement), de jour puis
+## de nuit. 10g : des troupeaux au loin, vus de ANIMALS_HIGH_EYE blocs au-dessus
+## du départ, vers le côté (sur ANIMALS_HIGH_DIRECTIONS) où il y en a le plus
+## entre ANIMALS_HIGH_MIN blocs et la distance d'affichage du lancement.
+const ANIMAL_SHOTS := ["10f_troupeau_accueil", "10f2_troupeau_accueil_nuit", "10g_troupeaux_au_loin"]
+const ANIMALS_HIGH_EYE := 22.0
+const ANIMALS_HIGH_MIN := 40.0
+const ANIMALS_HIGH_DIRECTIONS := 16
+## Demi-champ (horizontal) où une bête compte, et images au plus pour attendre
+## les bêtes, puis pour que l'affichage se pose.
+const ANIMALS_HIGH_SPREAD := 0.8
+const ANIMALS_WAIT_FRAMES := 900
+const ANIMALS_SETTLE_FRAMES := 60
 ## Jalon 8 : heure de la carte de l'aube (juste après le lever du 3e jour ;
 ## l'horloge saute deux jours, une seule carte) et de la ligne du jour (3e
 ## jour, après-midi). Images au plus pour attendre la carte bien visible.
@@ -456,6 +474,7 @@ func _run() -> void:
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	_game = game
 	root.add_child(game)
+	game.server.animal_keeper.frozen = true # voir ANIMAL_SHOTS
 	while game.local_player == null:
 		await process_frame
 	var player: Player = game.local_player
@@ -494,6 +513,8 @@ func _run() -> void:
 			await process_frame
 			waited += 1
 		await _shot("8b_jour_hud", DAY_LINE_SHOT_TIME)
+	if _wants(ANIMAL_SHOTS):
+		await _animal_shots(game, player)
 
 	# Jalon 2 : construire un petit mur devant le joueur, en passant par le
 	# serveur, puis viser un bloc (contour + barre de blocs visibles).
@@ -1194,6 +1215,7 @@ func _voyage_shots(session: Node) -> void:
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	_game = game
 	root.add_child(game)
+	game.server.animal_keeper.frozen = true # voir ANIMAL_SHOTS
 	while game.local_player == null:
 		await process_frame
 	var player: Player = game.local_player
@@ -2197,6 +2219,75 @@ static func _offer_spot(world: World, s: Waystones.Stone) -> Vector3:
 		if y <= top.y + 1:
 			return Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
 	return Vector3(top.x + 2.5, top.y + 1, top.z + 0.5)
+
+
+## Les bêtes (ANIMAL_SHOTS), vues d'abord du point d'arrivée ; le joueur y est
+## remis ensuite, tourné comme avant.
+func _animal_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var keeper := server.animal_keeper
+	var field: AnimalField = game.animal_field
+	var home := player.global_position
+	var yaw := player.rotation.y
+	var pitch := player.head.rotation.x
+	var waited := 0
+	while (not keeper._welcome_awake() or field.views.is_empty()) and waited < ANIMALS_WAIT_FRAMES:
+		await process_frame
+		waited += 1
+	if not keeper._welcome_awake():
+		_failures += 1
+		push_error("10f : le troupeau d'accueil ne s'est pas éveillé")
+		return
+	var herd: AnimalKeeper.Herd = keeper.herds[keeper._welcome["key"]]
+	if _wants(["10f_troupeau_accueil", "10f2_troupeau_accueil_nuit"]):
+		var middle := Vector3.ZERO
+		for b in herd.beasts:
+			middle += b.pos / herd.beasts.size()
+		await _wait_loaded(world, middle)
+		_look_at(player, middle + Vector3(0, 0.5, 0))
+		field.draw_distance = WS.QUALITY_PRESETS[WS.QUALITY_LOW]["animal_distance"]
+		await _settle(ANIMALS_SETTLE_FRAMES)
+		await _shot("10f_troupeau_accueil")
+		await _shot("10f2_troupeau_accueil_nuit", NIGHT_TIME)
+		for b in herd.beasts:
+			var v := field.view_of(b.net_id, b.generation)
+			print("  10f : %s à %.0f blocs, %s" % [b.key, b.pos.distance_to(player.head.global_position),
+				"dessinée" if v != null and v.visible else "PAS dessinée"])
+			if v == null or not v.visible:
+				_failures += 1
+				push_error("10f : %s pas dessinée en qualité basse" % b.key)
+		field.draw_distance = VisualSettings.get_value("animal_distance")
+	if _wants(["10g_troupeaux_au_loin"]):
+		player.flying = true
+		var eye := home + Vector3(0, ANIMALS_HIGH_EYE, 0)
+		_place(server, player, eye)
+		await _settle(ANIMALS_SETTLE_FRAMES)
+		var best := 0
+		var target := herd.beasts[0].pos
+		for i in ANIMALS_HIGH_DIRECTIONS:
+			var dir := Vector2.from_angle(TAU * i / ANIMALS_HIGH_DIRECTIONS)
+			var middle := Vector3.ZERO
+			var n := 0
+			for b in keeper.all_beasts():
+				var to := Vector2(b.pos.x - eye.x, b.pos.z - eye.z)
+				if to.length() >= ANIMALS_HIGH_MIN and b.pos.distance_to(eye) <= field.draw_distance and absf(dir.angle_to(to)) <= ANIMALS_HIGH_SPREAD:
+					middle += b.pos
+					n += 1
+			if n > best:
+				best = n
+				target = middle / n
+		await _wait_loaded(world, target)
+		_look_at(player, target)
+		await _settle(ANIMALS_SETTLE_FRAMES)
+		await _shot("10g_troupeaux_au_loin")
+		print("  10g : %d bêtes devant, %s" % [best, field.debug_text()])
+		_place(server, player, home)
+		player.flying = false
+	player.rotation.y = yaw
+	player.head.rotation.x = pitch
+	await _wait_loaded(world, home)
+	await _settle(ANIMALS_SETTLE_FRAMES)
 
 
 ## Rayons, habillage et allumage (WAYSTONE_DISPLAY_SHOTS).

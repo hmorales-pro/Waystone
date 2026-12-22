@@ -49,8 +49,9 @@ const WORLDGEN_VERSION := 2
 ## le corps du Passeur en Voyage, réglages « waystone:body » et
 ## « waystone:appetite » dans les règles, world_info["body"], receive_body et
 ## receive_fainted ; 22 : réglage « waystone:animals » (les bêtes) dans les
-## règles envoyées).
-const PROTOCOL_VERSION := 22
+## règles envoyées ; 23 : les joueurs voient les bêtes, world_info["animals"]
+## et receive_animals_state, sur son propre canal ANIMAL_CHANNEL).
+const PROTOCOL_VERSION := 23
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -968,8 +969,8 @@ const ANIMAL_SWIM_DROP := 1
 ## placide d'abord ; laisse ramenée à ANIMAL_WELCOME_LEASH ; aucune ancre
 ## dans l'anneau : la plus proche jusqu'à ANIMAL_WELCOME_FALLBACK_MAX (repli).
 ## Ses bêtes restent à ANIMAL_WELCOME_SEEN blocs ou moins du départ : la plus
-## petite distance d'affichage des bêtes (qualité basse, étape 8) ne descend
-## jamais en dessous (testé).
+## petite distance d'affichage des bêtes (animal_distance, qualité basse) ne
+## descend jamais en dessous (testé).
 const ANIMAL_WELCOME_MIN := 28
 const ANIMAL_WELCOME_MAX := 44
 const ANIMAL_WELCOME_RING_STEP := 4
@@ -1133,6 +1134,54 @@ const ANIMAL_NEAR_MARGIN := 20.0
 ## Grille des bêtes éveillées (AnimalKeeper.beasts_near) : cellules de
 ## ANIMAL_GRID blocs.
 const ANIMAL_GRID := 16
+
+# --- Bêtes (jalon 10) : ce que chaque joueur en voit ---------------------------------
+# Un seul message serveur → client, l'instantané (core/animal_snapshot.gd),
+# construit pour chaque joueur : les bêtes autour de lui et ce qu'elles pensent
+# de lui. Le client n'en déduit que de l'affichage (client/animals/).
+
+## Instantanés envoyés par seconde à chaque joueur, sur leur propre canal
+## ENet : un paquet « ordonné » arrivé en retard y est jeté, et les bêtes ne
+## doivent faire jeter ni l'état des joueurs ni celui des radeaux.
+const ANIMAL_SYNC_RATE := 5.0
+const ANIMAL_CHANNEL := 1
+## Bêtes envoyées à un joueur : celles à ANIMAL_SEND_RADIUS blocs ou moins de
+## lui (à l'horizontale) ; au moins la plus grande animal_distance de
+## QUALITY_PRESETS + PHOTO_MAX_DISTANCE (la caméra s'écarte du Passeur), et
+## moins que ANIMAL_WAKE_RADIUS (testé).
+const ANIMAL_SEND_RADIUS := 112.0
+## Au plus ANIMAL_SNAPSHOT_MAX bêtes par paquet : ANIMAL_SNAPSHOT_HEADER_BYTES
+## + 96 × ANIMAL_SNAPSHOT_ENTRY_BYTES = 1 156 octets, sous la MTU (environ
+## 1 400). Au-delà, les ANIMAL_SNAPSHOT_NEAR plus proches partent toujours, les
+## autres à tour de rôle : avec ANIMAL_AWAKE_MAX bêtes, chacune revient tous
+## les trois paquets au plus, bien avant ANIMAL_STALE_SECONDS (testé).
+const ANIMAL_SNAPSHOT_MAX := 96
+const ANIMAL_SNAPSHOT_NEAR := 64
+const ANIMAL_SNAPSHOT_HEADER_BYTES := 4
+const ANIMAL_SNAPSHOT_ENTRY_BYTES := 12
+## Positions en entiers non signés de 2 octets : 1 / ANIMAL_POS_SCALE bloc en x
+## et z (WORLD_SIZE × 16 = 32 768), 1 / ANIMAL_Y_SCALE en y (WORLD_HEIGHT × 64).
+const ANIMAL_POS_SCALE := 16
+const ANIMAL_Y_SCALE := 64
+## Espèces d'un monde, au plus : dans l'instantané, une espèce est son rang (un
+## octet) dans la table de world_info["animals"]["species"].
+const ANIMAL_SPECIES_MAX := 255
+## Clé d'une bête dont le rang n'est pas dans cette table (jamais dans le
+## registre) : la silhouette neutre des espèces inconnues.
+const ANIMAL_UNKNOWN_KEY := "waystone:unknown_animal"
+## Chez le client : une bête sans nouvelles depuis ANIMAL_STALE_SECONDS (cinq
+## paquets) s'efface en ANIMAL_FADE_SECONDS (elle apparaît de même).
+const ANIMAL_STALE_SECONDS := 1.0
+const ANIMAL_FADE_SECONDS := 0.3
+## Lissage vers la position reçue (plus grand = suit plus vite), comme les
+## autres joueurs ; au-delà de ANIMAL_SNAP_DISTANCE blocs, la bête est replacée
+## d'un coup. Ses pieds sont recollés au sol que voit le client, cherché à
+## ANIMAL_FOOT_PROBE blocs au plus de la hauteur reçue et suivi plus vite
+## (ANIMAL_FOOT_SMOOTHING : une bête qui court sur une pente n'y entre pas).
+const ANIMAL_SMOOTHING := 6.0
+const ANIMAL_SNAP_DISTANCE := 8.0
+const ANIMAL_FOOT_PROBE := 2
+const ANIMAL_FOOT_SMOOTHING := 18.0
 
 # --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
 # Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir
@@ -1343,11 +1392,15 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ## - soft_shadow_quality : douceur des ombres (RenderingServer.ShadowQuality) ;
 ## - beam_distance : les rayons des pierres de chemin rallumées (jalon 9) ne
 ##   sont dessinés qu'à cette distance (blocs) ou moins ; celui de la
-##   Pierre-Mère embrasée ignore ce plafond. Haute : l'île entière.
+##   Pierre-Mère embrasée ignore ce plafond. Haute : l'île entière ;
+## - animal_distance : les bêtes (jalon 10) sont dessinées à cette distance
+##   (blocs) de la caméra ou moins ; toujours plus loin que le troupeau
+##   d'accueil (ANIMAL_WELCOME_MAX + ANIMAL_WELCOME_LEASH).
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
-	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance"]
+	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
+	"animal_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -1356,6 +1409,7 @@ const QUALITY_PRESETS := {
 		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
+		"animal_distance": 56.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -1365,6 +1419,7 @@ const QUALITY_PRESETS := {
 		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
+		"animal_distance": 80.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -1374,6 +1429,7 @@ const QUALITY_PRESETS := {
 		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
+		"animal_distance": 96.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des

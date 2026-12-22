@@ -116,6 +116,9 @@ func _run() -> void:
 	_test("bêtes : réveil, sommeil, plafond, places du jour, grille, numéros", _test_animal_waking)
 	_test("bêtes : six minutes de vie sans une place interdite, sans rien écrire", _test_animal_life)
 	_test("bêtes : fichiers illisibles, règle fausse, réglage de session jamais écrit", _test_animal_degraded)
+	_test("bêtes : instantané (12 octets par bête, bords du monde, bornes, octets mal formés)", _test_animal_snapshot)
+	_test("bêtes : instantané de chaque joueur (rayon, méfiance de lui seul, sursaut gardé, tour de rôle)", _test_animal_feed)
+	_test("bêtes : affichage (création, effacement, générations, espèce inconnue, sol, distance)", _test_animal_field)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
 		_test_waystone_relight_pure)
@@ -4017,6 +4020,326 @@ func _test_animal_degraded() -> void:
 	_cleanup_test_world()
 
 
+# --- Bêtes : ce que chaque joueur en voit ----------------------------------------------
+
+func _snapshot_state(net_id: int, pos: Vector3, yaw := 0.0, activity := 0, flags := 0, species := 0,
+		generation := 0) -> AnimalSnapshot.State:
+	var s := AnimalSnapshot.State.new()
+	s.net_id = net_id
+	s.generation = generation
+	s.species = species
+	s.pos = pos
+	s.yaw = yaw
+	s.activity = activity
+	s.flags = flags
+	return s
+
+
+func _test_animal_snapshot() -> void:
+	var worst := Vector3.ZERO
+	var worst_yaw := 0.0
+	var same := true
+	var states: Array[AnimalSnapshot.State] = []
+	for i in WS.ANIMAL_SNAPSHOT_MAX:
+		var h := WorldFeatures.hash2(TEST_SEED, i, 5)
+		states.append(_snapshot_state(1 + i * 680, Vector3((h % 204790) / 100.0, (h >> 8) % 25500 / 100.0,
+			(h >> 4) % 204790 / 100.0), wrapf(i * 0.37, -PI, PI), i % AnimalBrain.Activity.size(), i % 8, i % WS.ANIMAL_SPECIES_MAX, i * 2))
+	var data := AnimalSnapshot.encode(states, 70000)
+	check(data.size() == WS.ANIMAL_SNAPSHOT_HEADER_BYTES + WS.ANIMAL_SNAPSHOT_MAX * WS.ANIMAL_SNAPSHOT_ENTRY_BYTES
+		and data.size() == 1156, "%d bêtes : %d octets, sous la MTU" % [WS.ANIMAL_SNAPSHOT_MAX, data.size()])
+	var read := AnimalSnapshot.decode(data)
+	check(read["packet"] == 70000 - 65536 and (read["states"] as Array).size() == states.size(), "en-tête : numéro et nombre")
+	for i in states.size():
+		var a := states[i]
+		var b: AnimalSnapshot.State = read["states"][i]
+		same = same and a.net_id == b.net_id and a.generation == b.generation and a.species == b.species \
+			and a.activity == b.activity and a.flags & AnimalSnapshot.FLAGS_KNOWN == b.flags
+		worst = worst.max((a.pos - b.pos).abs())
+		worst_yaw = maxf(worst_yaw, absf(angle_difference(a.yaw, b.yaw)))
+	check(same, "numéro, génération, espèce, activité, drapeaux")
+	check(worst.x <= 0.5 / WS.ANIMAL_POS_SCALE + 0.001 and worst.z <= 0.5 / WS.ANIMAL_POS_SCALE + 0.001
+		and worst.y <= 0.5 / WS.ANIMAL_Y_SCALE + 0.001 and worst_yaw <= PI / 256.0 + 0.001,
+		"aller-retour : 1/16 de bloc en x et z, 1/64 en y, 256 caps (écarts %s, %.4f)" % [worst, worst_yaw])
+	check(AnimalSnapshot.encode([], 3).size() == WS.ANIMAL_SNAPSHOT_HEADER_BYTES
+		and AnimalSnapshot.encode([_snapshot_state(1, Vector3.ONE)], 3).size() == 16, "4 octets, puis 12 par bête")
+	# Bords du monde : entiers non signés, bornés.
+	for pos: Vector3 in [Vector3(2047.9, 255.9, 2047.9), Vector3(0, 0, 0), Vector3(2048, 256, 1024.03)]:
+		var back: Vector3 = AnimalSnapshot.decode(AnimalSnapshot.encode([_snapshot_state(1, pos)], 0))["states"][0].pos
+		check(back.distance_to(pos) < 0.1, "bord du monde %s : %s" % [pos, back])
+	var out: Vector3 = AnimalSnapshot.decode(AnimalSnapshot.encode([_snapshot_state(1, Vector3(-3, -2, 9999))], 0))["states"][0].pos
+	check(out.x == 0.0 and out.y == 0.0 and out.z < 4096.0 and out.z > 2048.0, "hors du monde : borné, pas de débordement (%s)" % out)
+	check(WS.WORLD_SIZE * WS.ANIMAL_POS_SCALE <= 0xFFFF and WS.WORLD_HEIGHT * WS.ANIMAL_Y_SCALE <= 0xFFFF
+		and WS.WORLD_SIZE * WS.ANIMAL_POS_SCALE > 0x7FFF, "le monde tient dans 2 octets non signés (pas signés)")
+	# Espèce ou numéro hors du format : refusés ; bit réservé jamais envoyé.
+	var odd: Array[AnimalSnapshot.State] = [_snapshot_state(5, Vector3.ONE, 0, 0, 0, 256), _snapshot_state(6, Vector3.ONE, 0, 0, 0, -1),
+		_snapshot_state(70000, Vector3.ONE), _snapshot_state(0, Vector3.ONE), _snapshot_state(7, Vector3.ONE, 0, 2, 15)]
+	var kept: Array = AnimalSnapshot.decode(AnimalSnapshot.encode(odd, 1))["states"]
+	check(kept.size() == 1 and kept[0].net_id == 7 and kept[0].flags == 7 and kept[0].activity == 2,
+		"espèce au-delà de 255, numéro hors bornes : refusés")
+	var many: Array[AnimalSnapshot.State] = []
+	for i in 130:
+		many.append(_snapshot_state(i + 1, Vector3.ONE))
+	check(AnimalSnapshot.decode(AnimalSnapshot.encode(many, 1))["states"].size() == WS.ANIMAL_SNAPSHOT_MAX, "jamais plus de 96 par paquet")
+	check(AnimalBrain.Activity.size() <= AnimalSnapshot.ACTIVITY_MASK + 1, "les activités tiennent dans 4 bits")
+	# Octets mal formés : rien.
+	var bad := data.duplicate()
+	bad[0] = 2
+	var short := data.slice(0, data.size() - 1)
+	var count := data.duplicate()
+	count[1] = 97
+	check(AnimalSnapshot.decode(bad).is_empty() and AnimalSnapshot.decode(short).is_empty() and AnimalSnapshot.decode(count).is_empty()
+		and AnimalSnapshot.decode(PackedByteArray()).is_empty() and AnimalSnapshot.decode(PackedByteArray([1])).is_empty(),
+		"autre format, tronqué, vide : ignoré")
+	check(AnimalSnapshot.is_newer_generation(1, 0) and AnimalSnapshot.is_newer_generation(2, 250) and not AnimalSnapshot.is_newer_generation(0, 1)
+		and not AnimalSnapshot.is_newer_generation(9, 9) and AnimalSnapshot.is_newer_packet(3, 65530)
+		and not AnimalSnapshot.is_newer_packet(65530, 3), "générations et paquets repassent par zéro")
+	# Table des espèces : triée, au plus 255.
+	var big := {}
+	for i in 300:
+		big["test:%03d" % i] = {}
+	var table := AnimalSnapshot.species_table(big)
+	check(table.size() == WS.ANIMAL_SPECIES_MAX and table[0] == "test:000" and table[254] == "test:254", "table des espèces : 255 au plus, triée")
+	# Bornes de l'envoi.
+	var farthest := 0.0
+	var nearest := INF
+	for level in WS.QUALITY_LEVELS:
+		farthest = maxf(farthest, WS.QUALITY_PRESETS[level]["animal_distance"])
+		nearest = minf(nearest, WS.QUALITY_PRESETS[level]["animal_distance"])
+	check(WS.ANIMAL_SEND_RADIUS >= farthest + WS.PHOTO_MAX_DISTANCE and WS.ANIMAL_SEND_RADIUS < WS.ANIMAL_WAKE_RADIUS,
+		"rayon d'envoi : au moins la distance de dessin et le mode photo, moins que le réveil")
+	check(nearest >= WS.ANIMAL_WELCOME_MAX + WS.ANIMAL_WELCOME_LEASH and nearest >= WS.ANIMAL_WELCOME_SEEN,
+		"troupeau d'accueil visible du départ en qualité basse")
+	var rounds := ceili(float(WS.ANIMAL_AWAKE_MAX - WS.ANIMAL_SNAPSHOT_NEAR) / (WS.ANIMAL_SNAPSHOT_MAX - WS.ANIMAL_SNAPSHOT_NEAR))
+	check(rounds / WS.ANIMAL_SYNC_RATE < WS.ANIMAL_STALE_SECONDS and WS.ANIMAL_EVENT_HOLD * WS.ANIMAL_SYNC_RATE >= 2.99,
+		"tour de rôle (%d paquets) plus court que l'effacement, événement gardé trois paquets" % rounds)
+	# Le message : sur son propre canal, non fiable et ordonné, du serveur seul.
+	var rpc: Dictionary = (load("res://scenes/game.gd") as Script).get_rpc_config().get(&"receive_animals_state", {})
+	check(rpc.get("channel") == WS.ANIMAL_CHANNEL and WS.ANIMAL_CHANNEL != 0
+		and rpc.get("transfer_mode") == MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
+		and rpc.get("rpc_mode") == MultiplayerAPI.RPC_MODE_AUTHORITY and rpc.get("call_local") == true,
+		"receive_animals_state : canal %d (%s)" % [WS.ANIMAL_CHANNEL, rpc])
+
+
+## États lus dans le prochain instantané d'un joueur : numéro -> State.
+func _feed_of(k: AnimalKeeper, p: ServerPlayer) -> Dictionary:
+	var out := {}
+	var data := k.snapshot_for(p)
+	if data.is_empty():
+		return out
+	for s: AnimalSnapshot.State in AnimalSnapshot.decode(data)["states"]:
+		out[s.net_id] = s
+	return out
+
+
+func _test_animal_feed() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var A := AnimalBrain.Activity
+	var ana := _beast_player(server, 61, "Ana", server.spawn_point)
+	_live(server, 5.0)
+	# Rayon, ordre, contenu.
+	var data := k.snapshot_for(ana)
+	var states: Array = AnimalSnapshot.decode(data)["states"]
+	var expected := {}
+	for b in k.all_beasts():
+		if Vector2(b.pos.x - ana.position.x, b.pos.z - ana.position.z).length() <= WS.ANIMAL_SEND_RADIUS:
+			expected[b.net_id] = b
+	var sorted_ok := true
+	var last := 0.0
+	var close := true
+	var table: Array = k.network_info()["species"]
+	for s: AnimalSnapshot.State in states:
+		var d := Vector2(s.pos.x - ana.position.x, s.pos.z - ana.position.z).length()
+		sorted_ok = sorted_ok and d >= last - 0.2
+		last = d
+		var b: AnimalKeeper.Beast = expected.get(s.net_id)
+		close = close and b != null and b.generation == s.generation and b.pos.distance_to(s.pos) < 0.1 \
+			and table[s.species] == b.herd.def["key"] and absf(angle_difference(b.yaw, s.yaw)) < 0.02
+	check(states.size() == expected.size() and states.size() > 0 and states.size() < k.awake_count() + 1 and sorted_ok and close,
+		"les %d bêtes à 112 blocs ou moins (%d éveillées), les plus proches d'abord" % [states.size(), k.awake_count()])
+	check(k.network_info()["enabled"] and table == Animals.keys() and server.world_info_for(ana, [])["animals"] == k.network_info(),
+		"world_info : des bêtes, et la table des espèces")
+	var packet: int = AnimalSnapshot.decode(k.snapshot_for(ana))["packet"]
+	check(packet == int(AnimalSnapshot.decode(data)["packet"]) + 1, "paquets numérotés, joueur par joueur")
+	# La méfiance de l'un ne se voit jamais chez l'autre.
+	var bob := _beast_player(server, 62, "Bob", server.spawn_point + Vector3(2, 0, 0))
+	_live(server, 0.2)
+	var hit := k.beasts_near(ana.position, WS.ANIMAL_SEND_RADIUS)[0]
+	k.strike(ana, hit)
+	var for_ana := _feed_of(k, ana)
+	var for_bob := _feed_of(k, bob)
+	var wary_ana := 0
+	var others := 0
+	for id: int in for_ana:
+		var b := k.beast_of(id, for_ana[id].generation)
+		var is_wary: bool = for_ana[id].flags & AnimalSnapshot.FLAG_WARY != 0
+		wary_ana += int(is_wary and b.herd == hit.herd)
+		others += int(is_wary and b.herd != hit.herd)
+	check(wary_ana == hit.herd.beasts.size() and others == 0, "frappée par Ana : son troupeau se méfie d'elle (%d)" % wary_ana)
+	check(for_bob.has(hit.net_id) and for_bob.values().all(func(s: AnimalSnapshot.State) -> bool: return s.flags == 0),
+		"Bob n'en voit rien")
+	check(for_ana[hit.net_id].activity == A.STARTLE and for_bob[hit.net_id].activity == A.STARTLE, "tous deux la voient sursauter")
+	# Le sursaut est dans trois paquets de suite (0,6 s), puis elle fuit.
+	var startled := 1
+	for i in 5:
+		_live(server, 1.0 / WS.ANIMAL_SYNC_RATE)
+		startled += int(_feed_of(k, bob)[hit.net_id].activity == A.STARTLE)
+	check(startled >= 3 and startled <= 4 and _feed_of(k, bob)[hit.net_id].activity != A.STARTLE, "sursaut gardé trois paquets (%d)" % startled)
+	# Un événement sans décision derrière lui (contentement, repas) : pareil.
+	k.show_event(hit, A.HAPPY)
+	var happy := 0
+	for i in 5:
+		happy += int(_feed_of(k, bob)[hit.net_id].activity == A.HAPPY)
+		_live(server, 1.0 / WS.ANIMAL_SYNC_RATE)
+	check(happy >= 3 and happy <= 4 and hit.activity != A.HAPPY, "contentement gardé trois paquets (%d)" % happy)
+	for i in WS.ANIMAL_HITS_TO_CHASE - 1:
+		k.strike(ana, hit)
+	_live(server, WS.ANIMAL_WARY_SECONDS + 1.0)
+	for_ana = _feed_of(k, ana)
+	check(k.is_chased(hit, ana.key) and not k.is_wary(hit, ana.key) and for_ana[hit.net_id].flags == AnimalSnapshot.FLAG_WARY
+		and _feed_of(k, bob)[hit.net_id].flags == 0, "chassée par Ana : elle s'en méfie encore, pas de Bob")
+	# Loin de toute bête : aucun paquet.
+	bob.position = Vector3(6, 90, 6)
+	bob.start_tracking(_beast_ms)
+	check(k.snapshot_for(bob).is_empty(), "loin de toute bête : pas de paquet")
+	server.players.erase(62)
+	k.player_left(bob)
+	check(not k._feeds.has(bob.key) and k._feeds.has(ana.key), "joueur parti : oublié")
+	# Figées de nuit (captures) : couchées hors de leurs heures.
+	k.frozen = true
+	server.world_time = 0.0
+	server.players.clear()
+	_live(server, 1.1)
+	server.players[61] = ana
+	_live(server, 4.0)
+	var lying := 0
+	var day_beasts := 0
+	for b in k.all_beasts():
+		var sleeps: bool = b.herd.def["active"] == "day" and b.moves != AnimalGround.Moves.SWIM
+		day_beasts += int(sleeps)
+		lying += int(sleeps and k.shown_activity(b) == A.LIE)
+	check(day_beasts > 0 and lying == day_beasts, "figées à minuit : les bêtes du jour sont couchées (%d)" % lying)
+	server.players.clear()
+	_stop_server_only()
+	_cleanup_test_world()
+	# Trop de bêtes : les plus proches toujours, les autres à tour de rôle.
+	var crowd: Array[AnimalKeeper.Beast] = []
+	for i in WS.ANIMAL_AWAKE_MAX:
+		var b := AnimalKeeper.Beast.new()
+		b.net_id = i + 1
+		crowd.append(b)
+	var feed := AnimalKeeper.Feed.new()
+	var seen := {}
+	var longest := 0
+	var near_ok := true
+	for n in range(1, 31):
+		feed.packet = n
+		if n == 15: # deux bêtes échangent leur rang
+			var swap := crowd[10]
+			crowd[10] = crowd[150]
+			crowd[150] = swap
+		var out := AnimalKeeper._take_turns(feed, crowd)
+		near_ok = near_ok and out.size() == WS.ANIMAL_SNAPSHOT_MAX and out.slice(0, WS.ANIMAL_SNAPSHOT_NEAR) == crowd.slice(0, WS.ANIMAL_SNAPSHOT_NEAR)
+		for b in out:
+			longest = maxi(longest, n - int(seen.get(b.net_id, 0)))
+			seen[b.net_id] = n
+	check(near_ok and seen.size() == crowd.size() and longest <= 3 and longest / WS.ANIMAL_SYNC_RATE < WS.ANIMAL_STALE_SECONDS,
+		"160 bêtes : 96 par paquet, chacune au moins tous les %d paquets" % longest)
+
+
+## Affichage des bêtes, sans partie ni serveur : l'AnimalField nourri d'octets.
+func _test_animal_field() -> void:
+	var field := AnimalField.new()
+	root.add_child(field)
+	field.set_process(false)
+	var at := Vector3(100.5, 70, 200.5)
+	var one := func(s: AnimalSnapshot.State, packet: int) -> void:
+		field.receive(AnimalSnapshot.encode([s], packet))
+	# Avant le monde, ou sans bêtes : rien.
+	one.call(_snapshot_state(3, at), 1)
+	for info: Variant in [null, {}, {"enabled": false, "species": []}, {"enabled": true}, "oui"]:
+		field.setup(info, null)
+		one.call(_snapshot_state(3, at), 1)
+	check(not field.enabled and field.views.is_empty() and field.packets_received == 0, "sans bêtes dans la partie : tout est ignoré")
+	field.setup({"enabled": true, "species": [DEER, "monpack:griffon"]}, null)
+	one.call(_snapshot_state(3, at, 1.0, AnimalBrain.Activity.GRAZE, AnimalSnapshot.FLAG_WARY, 0, 5), 10)
+	var v := field.view_of(3, 5)
+	check(v != null and v.position.distance_to(at) < 0.05 and v.species_key == DEER and v.is_wary() and v.pose == AnimalView.Pose.GRAZE,
+		"premier état : la bête apparaît, à sa place")
+	field.advance(0.1)
+	check(v.visible and v.transparency > 0.5, "elle apparaît en fondu")
+	field.advance(0.4)
+	check(v.visible and v.transparency == 0.0 and field.drawn_count() == 1, "puis tout à fait")
+	# Lissage, sans dépasser ; saut au loin.
+	one.call(_snapshot_state(3, at + Vector3(1, 0, 0), 1.0, AnimalBrain.Activity.WALK, 0, 0, 5), 11)
+	field.advance(1.0 / 60.0)
+	var x := v.position.x - at.x
+	check(x > 0.02 and x < 0.5 and not v.is_wary() and v.pose == AnimalView.Pose.STAND, "elle suit en douceur (%.2f)" % x)
+	for i in 50:
+		field.advance(1.0 / 60.0)
+	check(absf(v.position.x - at.x - 1.0) < 0.05 and field.view_of(3, 5) == v, "jusqu'à sa place")
+	one.call(_snapshot_state(3, at + Vector3(20, 0, 0), 1.0, 0, 0, 0, 5), 12)
+	check(v.position.distance_to(at + Vector3(20, 0, 0)) < 0.05, "saut de 20 blocs : d'un coup")
+	# Paquet en retard, octets mal formés, génération passée : ignorés.
+	one.call(_snapshot_state(3, at, 0.0, 0, 0, 0, 5), 11)
+	field.receive(PackedByteArray([9, 9, 9, 9]))
+	one.call(_snapshot_state(3, at, 0.0, 0, 0, 0, 4), 13)
+	check(v.target.distance_to(at + Vector3(20, 0, 0)) < 0.05 and field.packets_ignored == 2 and field.views.size() == 1,
+		"paquet en retard, mal formé, génération passée : ignorés")
+	# Numéro repris : l'ancienne s'efface, la nouvelle apparaît.
+	one.call(_snapshot_state(3, at, 0.0, 0, 0, 1, 6), 14)
+	var w := field.view_of(3, 6)
+	check(w != null and w != v and field.view_of(3, 5) == null and v.leaving, "génération suivante : une autre bête")
+	# Espèce inconnue de ce jeu, rang hors de la table : silhouette neutre.
+	check(w.species_key == "monpack:griffon" and w.def["known"] == false and w.mesh.get_surface_count() == 1
+		and w.mesh.get_aabb().size.y > 0.3, "espèce inconnue : silhouette neutre")
+	one.call(_snapshot_state(9, at, 0.0, 15, 0, 200, 0), 15)
+	check(field.view_of(9, 0) != null and field.view_of(9, 0).species_key == WS.ANIMAL_UNKNOWN_KEY and not Animals.is_known(WS.ANIMAL_UNKNOWN_KEY)
+		and field.view_of(9, 0).activity < AnimalBrain.Activity.size(), "rang et activité hors bornes : pareil, sans erreur")
+	for i in 3:
+		field.advance(0.2)
+	check(field._leaving.is_empty() and field.views.size() == 2, "la précédente a fini de s'effacer")
+	# Sans nouvelles : effacée après ANIMAL_STALE_SECONDS, en fondu.
+	var clock := 0.0
+	field.receive(AnimalSnapshot.encode([_snapshot_state(3, at, 0, 0, 0, 1, 6), _snapshot_state(9, at, 0, 0, 0, 1, 0)], 16))
+	while clock < WS.ANIMAL_STALE_SECONDS - 0.05:
+		field.advance(0.05)
+		clock += 0.05
+	check(field.views.size() == 2 and not w.leaving, "sans nouvelles depuis moins d'une seconde : toujours là")
+	while not field.views.is_empty() and clock < 5.0:
+		field.advance(0.05)
+		clock += 0.05
+	check(clock > WS.ANIMAL_STALE_SECONDS and clock <= WS.ANIMAL_STALE_SECONDS + 0.5, "puis effacée (%.2f s)" % clock)
+	# Longue absence de bêtes : les numéros de paquet recommencent sans gêne.
+	one.call(_snapshot_state(3, at, 0, 0, 0, 0, 7), 4)
+	check(field.view_of(3, 7) != null, "après un long silence, le premier paquet compte")
+	# Une très longue image ne fait clignoter personne.
+	field.advance(4.0)
+	check(field.view_of(3, 7) != null and field.view_of(3, 7).visible and not field.view_of(3, 7).leaving, "image de quatre secondes : toujours là")
+	field.clear()
+	check(field.views.is_empty(), "tout effacé")
+	field.free()
+	# Sol trouvé : le plus proche de la hauteur reçue, NAN en l'air ou enterrée.
+	var ground := func(top: int) -> float:
+		return AnimalView.find_ground(Vector3i(0, 70, 0), func(p: Vector3i) -> bool: return p.y < top)
+	check(ground.call(70) == 70.0 and ground.call(71) == 71.0 and ground.call(68) == 68.0 and ground.call(72) == 72.0
+		and is_nan(ground.call(60)) and is_nan(ground.call(90)), "pieds recollés au sol, à deux blocs au plus")
+	# Corps provisoires : chaque espèce, chaque attitude, dans sa taille.
+	var bad := ""
+	for key in Animals.keys():
+		var def := Animals.species(key)
+		var size: Vector3 = def["size"]
+		for pose: AnimalView.Pose in AnimalView.Pose.values():
+			var box := AnimalView.pose_mesh(def, pose).get_aabb()
+			if box.position.y < -0.02 or box.end.y > size.y * 1.35 or box.size.z > size.z * 2.0 or box.size.x > size.x * 1.6 \
+					or box.size.y < size.y * 0.3:
+				bad = "%s, attitude %d : %s pour %s" % [key, pose, box, size]
+	check(bad.is_empty(), "corps en boîtes à la taille de chaque espèce %s" % bad)
+	check(AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.LIE).get_aabb().size.y
+		< AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.STAND).get_aabb().size.y * 0.8, "couchée : plus basse")
+
+
 ## Partie solo avec ses bêtes : éveillées autour du joueur, jamais dans la
 ## garde du départ, endormies au loin ; rien de nouveau dans le dossier.
 func _test_solo_animals() -> void:
@@ -4050,6 +4373,35 @@ func _test_solo_animals() -> void:
 	check(k.all_beasts().any(func(b: AnimalKeeper.Beast) -> bool:
 		return Vector2(b.pos.x - server.spawn_point.x, b.pos.z - server.spawn_point.z).length() <= WS.ANIMAL_WELCOME_SEEN + 12.0),
 		"une bête visible du départ")
+	# Affichées chez lui d'après les instantanés, à leur place, au sol.
+	var field: AnimalField = _game.animal_field
+	k.frozen = true
+	await _frames(90)
+	var lost := ""
+	var shown := 0
+	for b in k.beasts_near(player.global_position, WS.ANIMAL_SEND_RADIUS - 4.0):
+		var v := field.view_of(b.net_id, b.generation)
+		if v == null or v.position.distance_to(b.pos) > 1.0 or v.species_key != b.herd.def["key"]:
+			lost = "%s en %s, vue en %s" % [b.key, b.pos, v.position if v != null else Vector3.INF]
+		shown += 1
+	check(lost.is_empty() and shown > 0 and field.views.size() >= shown, "les %d bêtes proches affichées à leur place %s" % [shown, lost])
+	check(field.enabled and field.species == Animals.keys() and field.packets_received > 10 and field.packets_ignored == 0
+		and field.largest_packet <= 1156, "instantanés reçus en solo (%s)" % field.debug_text())
+	check(_game.hud._debug_text().contains("Bêtes : "), "compte des bêtes dans F3")
+	var draw := field.draw_distance
+	field.draw_distance = 0.0
+	await _frames(40)
+	check(field.drawn_count() == 0 and field.views.size() >= shown, "au-delà de la distance d'affichage : pas dessinées")
+	field.draw_distance = draw
+	# Un bloc posé sous elles chez ce client : le sol est cherché de nouveau.
+	var near := k.beasts_near(player.global_position, WS.ANIMAL_SEND_RADIUS)[0]
+	if near.moves != AnimalGround.Moves.SWIM and not near.moving:
+		_game.world.apply_block_change(Vector3i(near.column.x, near.feet, near.column.y), Blocks.STONE)
+		await _frames(60)
+		var v := field.view_of(near.net_id, near.generation)
+		check(v != null and absf(v.position.y - near.feet - 1.0) < 0.1, "bloc posé sous elle : elle monte dessus")
+		_game.world.apply_block_change(Vector3i(near.column.x, near.feet, near.column.y), Blocks.AIR)
+	k.frozen = false
 	# Le joueur s'en va au loin : elles dorment.
 	var here := k.herds.keys()
 	var home := player.global_position
@@ -4059,6 +4411,12 @@ func _test_solo_animals() -> void:
 		await physics_frame
 	check(here.size() >= 2 and not here.any(func(key: String) -> bool: return k.herds.has(key)), "joueur au loin : les %d troupeaux du départ dorment"
 		% here.size())
+	await _frames(roundi((WS.ANIMAL_STALE_SECONDS + 0.5) * Engine.physics_ticks_per_second))
+	var far_away := 0
+	for id: int in field.views:
+		var v: AnimalView = field.views[id]
+		far_away += int(Vector2(v.target.x - player.global_position.x, v.target.z - player.global_position.z).length() > WS.ANIMAL_SEND_RADIUS + 8.0)
+	check(far_away == 0, "celles du départ ne sont plus affichées (%d affichées ici)" % field.views.size())
 	server.save_all()
 	var names := _tree_of(WorldSave.world_dir(TEST_WORLD_BEASTS))
 	check(names.all(func(f: String) -> bool: return not f.contains("animal") and not f.contains("herd") and not f.contains("bete"))

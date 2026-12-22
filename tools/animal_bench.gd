@@ -9,7 +9,9 @@ extends SceneTree
 ## approches), jusqu'à WS.ANIMAL_AWAKE_MAX bêtes éveillées. RAFTS radeaux (un
 ## monde garde celui de chaque joueur passé), dont SAILING naviguent. On
 ## chronomètre AnimalKeeper.step à chaque image physique (60 par seconde), une fois les
-## premiers troupeaux éveillés, puis le réveil à froid à part.
+## premiers troupeaux éveillés, puis le réveil à froid à part. À part aussi : la
+## fabrication des instantanés des joueurs (WS.ANIMAL_SYNC_RATE fois par
+## seconde, étape 4) et leur poids.
 ## Limites : moyenne d'au plus MEAN_MAX_MS, 95e centile d'au plus P95_MAX_MS.
 ## Au-delà : replis (plafond 96, décision à 1 Hz), qui sont des constantes de
 ## WS. Code de sortie 0 = dans les limites.
@@ -95,6 +97,7 @@ func _run() -> void:
 		times[1], times[2], keeper.decisions_made / seconds, keeper.wakes - wakes])
 	print("  sol : %d colonnes en mémoire, %.2f colonnes nouvelles par image (au plus %d)" % [
 		keeper.ground.cached_count(), float(keeper.ground.columns_computed - columns) / _frames, times[3]])
+	_print_snapshots(server)
 	print("  radeaux : %d, dont %d naviguent ; %.2f relevés par image" % [
 		server.vehicles.rafts.size(), mini(_sailing, _rafts), float(keeper.ground.rafts_read - rafts_read) / _frames])
 	var c := _stats(cold[0])
@@ -107,6 +110,23 @@ func _run() -> void:
 	world.free()
 	_remove_world()
 	quit(0 if ok else 1)
+
+
+## Coût et poids des instantanés, un envoi à tous les joueurs à la fois.
+func _print_snapshots(server: GameServer) -> void:
+	const SENDS := 200
+	var bytes := 0
+	var largest := 0
+	var t0 := Time.get_ticks_usec()
+	for i in SENDS:
+		for id: int in server.players:
+			var size := server.animal_keeper.snapshot_for(server.players[id]).size()
+			bytes += size
+			largest = maxi(largest, size)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0 / SENDS
+	print("  instantanés : %.3f ms par envoi à %d joueurs (%.0f par seconde), %.0f octets par joueur en moyenne, %d au plus ; %.1f Ko/s en tout" % [
+		ms, server.players.size(), WS.ANIMAL_SYNC_RATE, float(bytes) / SENDS / server.players.size(), largest,
+		float(bytes) / SENDS * WS.ANIMAL_SYNC_RATE / 1024.0])
 
 
 ## Joueurs dispersés : chacun près d'un troupeau, à SPREAD blocs ou plus des

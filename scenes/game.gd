@@ -8,7 +8,8 @@ extends Node
 ## aussi : l'apparence de chaque Passeur (vérifiée par le serveur) et les
 ## émotes des autres joueurs (receive_player_emote). Jalon 10 : en Voyage,
 ## les forces du Passeur (receive_body, jauges) et l'évanouissement
-## (receive_fainted : écran noir, réveil chez soi, repère sur la carte).
+## (receive_fainted : écran noir, réveil chez soi, repère sur la carte) ; et
+## les bêtes autour de lui (receive_animals_state, AnimalField).
 
 const PlayerScene := preload("res://client/player.tscn")
 const MENU_SCENE := "res://scenes/main.tscn"
@@ -68,6 +69,8 @@ var surface_props: SurfaceProps
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
 var aurora: Aurora
+## Bêtes affichées (jalon 10), d'après les instantanés du serveur.
+var animal_field: AnimalField
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
@@ -121,6 +124,9 @@ func _ready() -> void:
 	aurora.name = "Aurora"
 	aurora.sky = sky
 	add_child(aurora)
+	animal_field = AnimalField.new()
+	animal_field.name = "AnimalField"
+	add_child(animal_field)
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
 			Session.without_body, Session.session_overrides)
@@ -216,6 +222,7 @@ func receive_world_info(info: Dictionary) -> void:
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
+	animal_field.setup(info.get("animals"), world)
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
 	_check_souvenirs()
 	if not multiplayer.is_server():
@@ -348,6 +355,17 @@ func receive_drive_status(raft_id: int) -> void:
 	drive_statuses_received += 1
 	if local_player != null:
 		local_player.driving_raft = rafts.get(raft_id)
+
+
+# --- Bêtes (jalon 10) ----------------------------------------------------------------
+
+## Les bêtes autour de ce joueur, et ce qu'elles pensent de lui : l'instantané
+## construit pour lui seul (AnimalSnapshot), WS.ANIMAL_SYNC_RATE fois par
+## seconde. Sur son propre canal : un paquet ordonné arrivé en retard y est
+## jeté sans jamais faire jeter l'état des joueurs ni celui des radeaux.
+@rpc("authority", "call_local", "unreliable_ordered", WS.ANIMAL_CHANNEL)
+func receive_animals_state(data: PackedByteArray) -> void:
+	animal_field.receive(data)
 
 
 # --- Bases --------------------------------------------------------------------------
@@ -675,6 +693,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.set_rules(world_rules)
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
+	hud.animal_field = animal_field
 	hud.set_rules(world_rules)
 	hud.journal = journal
 	hud.waystones = waystones

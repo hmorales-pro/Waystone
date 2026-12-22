@@ -44,7 +44,14 @@ extends SceneTree
 ## témoin (entre 20 et 32 blocs, sans l'avoir trouvée) ; le client y vole et
 ## la rallume (E, sans prédiction) ; il voit son offrande retirée, la pierre
 ## allumée et son fragment ; l'hôte voit la pierre rallumée par le client, son
-## geste, et lit le fragment dans son carnet (témoin). Code de sortie 0 = réussi.
+## geste, et lit le fragment dans son carnet (témoin). Bêtes (jalon 10) : à son
+## arrivée, le client reçoit des instantanés et trouve chacune dans la laisse
+## d'une ancre qu'il calcule lui-même avec les contrôles du serveur (bases,
+## zones des pierres, modifications), troupeau d'accueil compris ; à la fin,
+## tous deux au-dessus de ce troupeau, chacun voit la même bête au même
+## endroit, et la méfiance envers l'un jamais chez l'autre (l'hôte écrit ce
+## qu'il voit dans BEASTS_FILE, que le client lit) ; à 250 blocs de là, plus
+## aucune de ces bêtes n'est affichée. Code de sortie 0 = réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
 ## ses jauges et la carte d'annonce ; il envoie lui-même des positions
@@ -108,6 +115,18 @@ const CLIENT_LOOK := {"build": "waystone:fine", "haircut": "waystone:bonnet", "s
 ## où l'on trouve une pierre et celle où l'on en est témoin.
 const WITNESS_OFFSET := (WS.WAYSTONE_FOUND_DISTANCE + WS.WAYSTONE_WITNESS_DISTANCE) / 2.0
 const WAVE := "waystone:wave"
+## Bêtes : ce que l'hôte voit et sait, écrit pour le client (même dossier
+## user:// ; effacé avant et après). Premier instantané attendu (s) ; rendez-vous
+## au-dessus de l'ancre du troupeau d'accueil (décalage de chacun, hors de
+## portée de ses sens) ; attente avant de comparer, bêtes figées (s) ; écart
+## toléré entre deux joueurs (blocs) ; distance où le client s'en va.
+const BEASTS_FILE := "user://__test_reseau_betes.json"
+const BEASTS_FIRST_WAIT := 3.0
+const BEASTS_MEET_HOST := Vector3(-3, 40, 0)
+const BEASTS_MEET_CLIENT := Vector3(3, 40, 0)
+const BEASTS_SETTLE := 2.0
+const BEASTS_GAP_MAX := 1.0
+const BEASTS_LEAVE := 250.0
 const UNKNOWN_EMOTE := "waystone:inexistante"
 
 var _role := ""
@@ -128,6 +147,9 @@ var _raft_drive_done := false
 var _notice_log := PackedStringArray()
 ## Dernier texte relevé de chaque message affiché (id de son Label → texte).
 var _notice_labels := {}
+## Ancre du troupeau d'accueil : celle du serveur (hôte), celle calculée par le
+## client à son arrivée.
+var _welcome_anchor := Vector3i.ZERO
 
 
 func _initialize() -> void:
@@ -245,6 +267,7 @@ func _start_game() -> Player:
 
 func _run_host() -> void:
 	_remove_world()
+	_remove_beasts_file()
 	if _session.start_host(WORLD, SEED, PORT) != OK:
 		return _fail("impossible d'ouvrir le port %d" % PORT)
 	var player := await _start_game()
@@ -283,6 +306,9 @@ func _run_host() -> void:
 		await physics_frame
 	if _game.server.players.size() < 2:
 		return _fail("le client n'est pas entré dans la partie")
+	if not _game.server.animal_keeper.enabled or _game.server.animal_keeper._welcome.is_empty():
+		return _fail("pas de bêtes (ou pas de troupeau d'accueil) dans le monde de test")
+	_welcome_anchor = _game.server.animal_keeper._welcome["anchor"]
 	# L'hôte s'envole un peu plus loin : le client doit voir son personnage suivre.
 	_teleport_host(player, world.shape.find_spawn_point() + HOST_MOVE)
 	_log("l'hôte s'est déplacé en %s" % player.global_position)
@@ -520,9 +546,11 @@ func _run_host() -> void:
 		if id != WS.SERVER_PEER_ID and _game.server.players[id].key != client_key:
 			return _fail("le client revenu a la clé %s au lieu de %s" % [_game.server.players[id].key, client_key])
 	_log("le client est revenu avec la même clé")
+	if not await _host_beasts(player):
+		return
 	# Laisser au client le temps de finir ses vérifications.
 	t0 = Time.get_ticks_msec()
-	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < 10000:
+	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	while not _raft_drive_done:
 		await process_frame
@@ -530,6 +558,7 @@ func _run_host() -> void:
 	_game.free()
 	_session.stop()
 	_remove_world()
+	_remove_beasts_file()
 	quit(0)
 
 
@@ -573,6 +602,8 @@ func _run_client() -> void:
 	if not _game.terrain_matches_host:
 		return _fail("empreinte du relief différente de celle de l'hôte")
 	_log("relief identique à celui de l'hôte (empreinte)")
+	if not await _client_first_beasts():
+		return
 	# Carnet : les découvertes du monde et « had_guests » arrivent avec lui.
 	if _game.discoveries.by_of(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE) != HOST_NICK:
 		return _fail("découverte de la base de l'hôte non reçue (%s)" % [_game.discoveries.to_network()])
@@ -963,10 +994,213 @@ func _run_client() -> void:
 	if player.interaction.hotbar.slots != expected_bar.slots:
 		return _fail("barre retrouvée %s au lieu de %s" % [player.interaction.hotbar.slots, expected_bar.slots])
 	_log("barre retrouvée après reconnexion : %s" % [player.interaction.hotbar.slots])
-	_log("inventaire retrouvé après reconnexion : RÉUSSI")
+	_log("inventaire retrouvé après reconnexion")
+	if not await _client_beasts(player):
+		return
+	_log("RÉUSSI")
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+# --- Bêtes (jalon 10) ------------------------------------------------------------------
+
+func _remove_beasts_file() -> void:
+	for path: String in [BEASTS_FILE, BEASTS_FILE + ".tmp"]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## Le monde tel que le client le connaît permet-il un troupeau à cette ancre ?
+## Les contrôles du serveur (AnimalKeeper.accepts) : bases, zones protégées des
+## pierres, modifications proches. (Radeaux : aucun près d'ici.)
+func _client_accepts(anchor: Vector3i) -> bool:
+	for id: int in _game.bases:
+		if BaseZone.rect(_game.bases[id]["totem"]).has_point(Vector2i(anchor.x, anchor.z)):
+			return false
+	return not (_game.waystones as Waystones).guard_contains(anchor) \
+		and not (_game.world as World).edits.has_edits_near(anchor, WS.ANIMAL_CLEAR_RADIUS)
+
+
+## Problème d'une bête affichée ("" : aucun) : elle doit être de l'espèce d'un
+## troupeau que propose la seed, dans sa laisse de fuite. Une cellule refusée
+## par le monde a pu changer de troupeau : proposition pure ou retenue.
+func _stray_beast(v: AnimalView, welcome: Dictionary) -> String:
+	var world: World = _game.world
+	var spawn := world.shape.find_spawn_point()
+	var at := Vector2(v.target.x, v.target.z)
+	var here := HerdSites.cell_of(floori(at.x), floori(at.y))
+	for cx in range(here.x - 1, here.x + 2):
+		for cz in range(here.y - 1, here.y + 2):
+			var cell := Vector2i(cx, cz)
+			for h: Dictionary in [welcome, HerdSites.ordinary_herd(world.shape, spawn, cell),
+					HerdSites.ordinary_herd(world.shape, spawn, cell, null, _client_accepts)]:
+				if h.is_empty() or h["species"] != v.species_key:
+					continue
+				var a: Vector3i = h["anchor"]
+				if at.distance_to(Vector2(a.x + 0.5, a.z + 0.5)) <= float(h["leash"]) * WS.ANIMAL_FLEE_LEASH_FACTOR + 1.5:
+					return ""
+	return "%s (n° %d) en %s" % [v.species_key, v.net_id, v.target]
+
+
+## À l'arrivée : table des espèces, instantanés en moins de BEASTS_FIRST_WAIT
+## secondes, chacun sous la MTU ; chaque bête dans la laisse d'une ancre
+## calculée ici, celles du troupeau d'accueil comprises.
+func _client_first_beasts() -> bool:
+	var field: AnimalField = _game.animal_field
+	if not field.enabled or field.species != Animals.keys():
+		_fail("table des bêtes mal reçue (%s, %s)" % [field.enabled, field.species])
+		return false
+	var world: World = _game.world
+	var welcome := HerdSites.welcome_herd(world.shape, world.shape.find_spawn_point(), null, _client_accepts)
+	if welcome.is_empty():
+		_fail("pas de troupeau d'accueil calculé par le client")
+		return false
+	_welcome_anchor = welcome["anchor"]
+	var center := Vector2(_welcome_anchor.x + 0.5, _welcome_anchor.z + 0.5)
+	var t0 := Time.get_ticks_msec()
+	var home := 0
+	while home < int(welcome["size"]) and Time.get_ticks_msec() - t0 < int(BEASTS_FIRST_WAIT * 1000.0):
+		await process_frame
+		home = 0
+		for id: int in field.views:
+			var v: AnimalView = field.views[id]
+			home += int(v.species_key == welcome["species"] and Vector2(v.target.x, v.target.z).distance_to(center)
+				<= float(welcome["leash"]) * WS.ANIMAL_FLEE_LEASH_FACTOR + 1.5)
+	if home < int(welcome["size"]):
+		_fail("troupeau d'accueil (%s × %d en %s) mal reçu : %d bête(s), %s"
+			% [welcome["species"], welcome["size"], _welcome_anchor, home, field.debug_text()])
+		return false
+	for id: int in field.views:
+		var stray := _stray_beast(field.views[id], welcome)
+		if not stray.is_empty():
+			_fail("bête hors de toute laisse calculée : %s" % stray)
+			return false
+	if field.largest_packet > AnimalSnapshot.byte_size(WS.ANIMAL_SNAPSHOT_MAX) or field.packets_ignored > 0:
+		_fail("instantanés : %s, %d ignorés" % [field.debug_text(), field.packets_ignored])
+		return false
+	_log("bêtes : troupeau d'accueil (%s × %d) à l'ancre calculée %s ; %s"
+		% [welcome["species"], welcome["size"], _welcome_anchor, field.debug_text()])
+	return true
+
+
+## L'hôte, au-dessus du troupeau d'accueil avec le client : les bêtes figées,
+## une bête frappée par chacun ; ce qu'il en voit, écrit pour le client.
+func _host_beasts(player: Player) -> bool:
+	var keeper: AnimalKeeper = _game.server.animal_keeper
+	var field: AnimalField = _game.animal_field
+	var anchor := Vector3(_welcome_anchor)
+	_teleport_host(player, anchor + BEASTS_MEET_HOST)
+	var guest: ServerPlayer = null
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await physics_frame
+		for id: int in _game.server.players:
+			if id != WS.SERVER_PEER_ID:
+				guest = _game.server.players[id]
+		if guest != null and guest.position.distance_to(anchor + BEASTS_MEET_CLIENT) < 1.0:
+			break
+	if guest == null or guest.position.distance_to(anchor + BEASTS_MEET_CLIENT) >= 1.0:
+		_fail("le client n'est pas venu au-dessus du troupeau d'accueil (%s)" % [guest.position if guest != null else null])
+		return false
+	keeper.frozen = true
+	var host_sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	# Une bête frappée par le client, une d'un autre troupeau par l'hôte.
+	var near := keeper.beasts_near(anchor, WS.ANIMAL_SEND_RADIUS - 8.0)
+	if near.is_empty():
+		_fail("aucune bête près de %s" % anchor)
+		return false
+	var struck := near[0]
+	var other: AnimalKeeper.Beast = null
+	for b in near:
+		if other == null and b.herd != struck.herd:
+			other = b
+	keeper.strike(guest, struck)
+	if other != null:
+		keeper.strike(host_sp, other)
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int(BEASTS_SETTLE * 1000.0):
+		await process_frame
+	var seen := []
+	for b in near:
+		var v := field.view_of(b.net_id, b.generation)
+		if v == null or v.position.distance_to(b.pos) > BEASTS_GAP_MAX:
+			_fail("l'hôte voit mal la bête %s (%s au lieu de %s)" % [b.key, v.position if v != null else null, b.pos])
+			return false
+		if v.is_wary() != (other != null and b.herd == other.herd):
+			_fail("méfiance de %s chez l'hôte : %s" % [b.key, v.is_wary()])
+			return false
+		seen.append({"id": b.net_id, "generation": b.generation, "species": v.species_key,
+			"pos": [v.position.x, v.position.y, v.position.z], "wary_of_client": b.herd == struck.herd})
+	var f := FileAccess.open(BEASTS_FILE + ".tmp", FileAccess.WRITE)
+	f.store_string(JSON.stringify({"anchor": [_welcome_anchor.x, _welcome_anchor.y, _welcome_anchor.z], "seen": seen}))
+	f.close()
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(BEASTS_FILE + ".tmp"), ProjectSettings.globalize_path(BEASTS_FILE))
+	_log("bêtes : l'hôte en voit %d à leur place ; le client a frappé un troupeau%s" % [seen.size(),
+		", l'hôte un autre" if other != null else ""])
+	return true
+
+
+## Le client rejoint l'hôte au-dessus du troupeau d'accueil, compare ce qu'ils
+## voient, puis s'en va à BEASTS_LEAVE blocs.
+func _client_beasts(player: Player) -> bool:
+	var field: AnimalField = _game.animal_field
+	var anchor := Vector3(_welcome_anchor)
+	# Par le haut : les bêtes ne le voient pas passer.
+	await _fly_to(player, player.global_position + Vector3(0, BEASTS_MEET_CLIENT.y, 0))
+	await _fly_to(player, anchor + BEASTS_MEET_CLIENT)
+	var t0 := Time.get_ticks_msec()
+	while not FileAccess.file_exists(BEASTS_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		player.velocity = Vector3.ZERO
+		await physics_frame
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(BEASTS_FILE))
+	if not read is Dictionary or not (read as Dictionary).get("seen") is Array:
+		_fail("pas de nouvelles des bêtes de l'hôte (%s)" % [read])
+		return false
+	var a: Array = read["anchor"]
+	if Vector3i(int(a[0]), int(a[1]), int(a[2])) != _welcome_anchor:
+		_fail("ancre du troupeau d'accueil : %s chez le serveur, %s calculée par le client" % [a, _welcome_anchor])
+		return false
+	var gap := 0.0
+	var wary := 0
+	var known := {}
+	for e: Dictionary in read["seen"]:
+		var v := field.view_of(int(e["id"]), int(e["generation"]))
+		var p: Array = e["pos"]
+		var there := Vector3(p[0], p[1], p[2])
+		if v == null or v.species_key != e["species"] or v.position.distance_to(there) > BEASTS_GAP_MAX:
+			_fail("bête n° %d : %s en %s chez l'hôte, %s chez le client" % [int(e["id"]), e["species"], there,
+				"%s en %s" % [v.species_key, v.position] if v != null else "absente"])
+			return false
+		if v.is_wary() != bool(e["wary_of_client"]):
+			_fail("bête n° %d : méfiante envers le client %s, attendu %s" % [int(e["id"]), v.is_wary(), e["wary_of_client"]])
+			return false
+		gap = maxf(gap, v.position.distance_to(there))
+		wary += int(v.is_wary())
+		known[[v.net_id, v.generation]] = true
+	if known.is_empty() or wary == 0:
+		_fail("aucune bête à comparer (%d, dont %d méfiantes)" % [known.size(), wary])
+		return false
+	_log("bêtes : les %d mêmes que l'hôte, aux mêmes places (écart %.2f au plus), %d méfiantes envers le client seul"
+		% [known.size(), gap, wary])
+	# Il s'éloigne, du côté où il reste du monde.
+	var side := -1.0 if anchor.x > WS.WORLD_SIZE / 2.0 else 1.0
+	await _fly_to(player, player.global_position + Vector3(side * BEASTS_LEAVE, 0, 0))
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int((WS.ANIMAL_STALE_SECONDS + 0.5) * 1000.0):
+		player.velocity = Vector3.ZERO
+		await physics_frame
+	for id: int in field.views:
+		var v: AnimalView = field.views[id]
+		var d := Vector2(v.target.x - player.global_position.x, v.target.z - player.global_position.z).length()
+		if known.has([v.net_id, v.generation]) or d > WS.ANIMAL_SEND_RADIUS + 2.0:
+			_fail("bête n° %d encore affichée à %.0f blocs" % [v.net_id, d])
+			return false
+	if field.largest_packet > AnimalSnapshot.byte_size(WS.ANIMAL_SNAPSHOT_MAX):
+		_fail("instantané trop grand : %d octets" % field.largest_packet)
+		return false
+	_log("bêtes : à %.0f blocs, plus aucune de celles-là ; %s" % [BEASTS_LEAVE, field.debug_text()])
+	return true
 
 
 ## Scénario Voyage, hôte : ouvre le monde, attend le client et son

@@ -20,6 +20,9 @@ extends Node
 ##   redémarrage si.
 ## - Un bloc posé sur une bête, un trou, un radeau : elle s'écarte au pas
 ##   suivant (_recheck). Elle n'arrête ni un joueur, ni un radeau, ni un bloc.
+## - WS.ANIMAL_SYNC_RATE fois par seconde, chaque joueur reçoit l'instantané
+##   des bêtes autour de lui (broadcast, snapshot_for : AnimalSnapshot), et
+##   rien que ce qu'elles pensent de lui.
 ##
 ## Inactif (aucun troupeau, aucun coût) si la règle « waystone:animals » est
 ## fausse, si le registre des bêtes est vide, ou si bases.json est illisible
@@ -108,10 +111,21 @@ class Beast:
 	var threat_pos := AnimalBrain.NOWHERE
 	var alarm := ""
 	var moved_at := 0.0
+	## Événement (sursaut…) montré à la place de l'activité jusqu'à cette heure
+	## (show_event).
+	var event := AnimalBrain.Activity.REST
+	var event_until := 0.0
 	## AnimalGround.version lors de la dernière vérification de sa place.
 	var ground_version := -1
 	var slot := 0
 	var grid := Vector2i.ZERO
+
+
+## Ce qui a été envoyé à un joueur : numéro du dernier paquet, et, quand tout
+## ne tient pas dans un paquet, celui où chaque bête (numéro) est passée.
+class Feed:
+	var packet := 0
+	var last_sent := {}
 
 
 ## Réponses d'un pas (_passable, _choose_step).
@@ -180,6 +194,11 @@ var _last_id := 0
 var _wary := {}
 var _hits := {}
 var _chased := {}
+## Rang de chaque espèce dans la table envoyée avec le monde (network_info), et
+## envois de chaque joueur (sa clé -> Feed).
+var _species: Array[String] = []
+var _ranks := {}
+var _feeds := {}
 
 static var _unstick_offsets: Array[Vector2i] = []
 
@@ -191,6 +210,17 @@ func setup(bases_unreadable := false) -> void:
 		_slots.append([])
 	if registry == null:
 		registry = Animals.registry()
+	_species = AnimalSnapshot.species_table(registry)
+	if (registry as Dictionary).size() > _species.size():
+		# Au-delà, une espèce n'a pas de rang : personne ne verrait ses bêtes.
+		push_warning("%d espèces de bêtes : seules les %d premières (par clé) vivent sur l'île"
+			% [(registry as Dictionary).size(), _species.size()])
+		var kept := {}
+		for key in _species:
+			kept[key] = registry[key]
+		registry = kept
+	for i in _species.size():
+		_ranks[_species[i]] = i
 	enabled = server.rules().animals_enabled() and not (registry as Dictionary).is_empty() and not bases_unreadable
 	var world := server.world
 	_seed = HerdSites.salt_seed(world.shape.world_seed)
@@ -256,6 +286,7 @@ func _look_at_players(now_ms: int) -> void:
 ## fuient finissent leur fuite ; méfiance et chasse restent (par sa clé)
 ## jusqu'à leur terme.
 func player_left(p: ServerPlayer) -> void:
+	_feeds.erase(p.key)
 	var v: Variant = _views.get(p.key)
 	if v == null:
 		return
@@ -583,6 +614,105 @@ func _put(b: Beast, c: Vector2i, feet: int) -> void:
 	_enter_grid(b)
 
 
+# --- Ce que chaque joueur en voit ----------------------------------------------------
+
+## Bêtes de cette partie, envoyées avec le monde : {"enabled", "species" (clés
+## des espèces, dans l'ordre de leur rang)}. Sans bêtes : aucun instantané ne
+## viendra.
+func network_info() -> Dictionary:
+	return {"enabled": enabled, "species": _species if enabled else ([] as Array[String])}
+
+
+## Envoie à chaque joueur l'instantané des bêtes autour de lui (rien s'il n'y
+## en a pas). Appelé WS.ANIMAL_SYNC_RATE fois par seconde par GameServer.
+func broadcast() -> void:
+	if not enabled or server.game == null:
+		return
+	for id: int in server.players:
+		var data := snapshot_for(server.players[id])
+		if not data.is_empty():
+			server.game.receive_animals_state.rpc_id(id, data)
+
+
+## Prochain instantané du joueur `p` : les bêtes éveillées à
+## WS.ANIMAL_SEND_RADIUS blocs ou moins de lui, les plus proches d'abord, et
+## seulement ce qu'elles pensent de lui ; vide s'il n'y en a pas.
+func snapshot_for(p: ServerPlayer) -> PackedByteArray:
+	var near := beasts_near(p.position, WS.ANIMAL_SEND_RADIUS)
+	if near.is_empty():
+		return PackedByteArray()
+	var feed: Feed = _feeds.get(p.key)
+	if feed == null:
+		feed = Feed.new()
+		_feeds[p.key] = feed
+	feed.packet += 1
+	if near.size() > WS.ANIMAL_SNAPSHOT_MAX:
+		near = _take_turns(feed, near)
+	else:
+		feed.last_sent.clear()
+	var states: Array[AnimalSnapshot.State] = []
+	for b in near:
+		var s := AnimalSnapshot.State.new()
+		s.net_id = b.net_id
+		s.generation = b.generation
+		s.species = _ranks[b.herd.def["key"]]
+		s.pos = b.pos
+		s.yaw = b.yaw
+		s.activity = shown_activity(b)
+		s.flags = flags_for(b, p.key)
+		states.append(s)
+	return AnimalSnapshot.encode(states, feed.packet)
+
+
+## Trop de bêtes pour un paquet : les WS.ANIMAL_SNAPSHOT_NEAR plus proches,
+## puis celles qui attendent depuis le plus longtemps (égalité : la plus
+## proche). `near` : dans l'ordre des distances.
+static func _take_turns(feed: Feed, near: Array[Beast]) -> Array[Beast]:
+	var out := near.slice(0, WS.ANIMAL_SNAPSHOT_NEAR)
+	var waiting: Array = []
+	for i in range(WS.ANIMAL_SNAPSHOT_NEAR, near.size()):
+		waiting.append([int(feed.last_sent.get(near[i].net_id, 0)), i])
+	waiting.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for e: Array in waiting.slice(0, WS.ANIMAL_SNAPSHOT_MAX - WS.ANIMAL_SNAPSHOT_NEAR):
+		out.append(near[e[1]])
+	var sent := {}
+	for b in near:
+		if feed.last_sent.has(b.net_id):
+			sent[b.net_id] = feed.last_sent[b.net_id]
+	for b in out:
+		sent[b.net_id] = feed.packet
+	feed.last_sent = sent
+	return out
+
+
+## Ce que la bête pense du joueur de clé `player_key` (drapeaux de
+## l'instantané). Le présent prêt et la bête qui suit viendront avec eux
+## (étapes 6 et 11 du jalon 10).
+func flags_for(b: Beast, player_key: String) -> int:
+	return AnimalSnapshot.FLAG_WARY if is_wary(b, player_key) or is_chased(b, player_key) else 0
+
+
+## Montre à tous l'événement `activity` (un sursaut) pendant
+## WS.ANIMAL_EVENT_HOLD secondes, le temps de trois paquets : aucun message à
+## part, et un paquet perdu ne le cache pas.
+func show_event(b: Beast, activity: AnimalBrain.Activity) -> void:
+	b.event = activity
+	b.event_until = _clock + WS.ANIMAL_EVENT_HOLD
+
+
+## Activité montrée aux joueurs : l'événement en cours, sinon ce qu'elle fait.
+## Figée (frozen : captures), elle n'a rien décidé : l'attitude de l'heure.
+func shown_activity(b: Beast) -> AnimalBrain.Activity:
+	if _clock < b.event_until:
+		return b.event
+	if frozen and b.activity == AnimalBrain.Activity.REST:
+		if b.moves == AnimalGround.Moves.SWIM:
+			return AnimalBrain.Activity.SWIM
+		if not AnimalBrain.awake_hours(b.herd.def, _phase):
+			return AnimalBrain.Activity.LIE
+	return b.activity
+
+
 # --- Mémoire (par joueur) ------------------------------------------------------------
 
 ## Le joueur `p` frappe la bête (combat léger : rien ne meurt, rien n'est
@@ -591,6 +721,7 @@ func _put(b: Beast, c: Vector2i, feet: int) -> void:
 ## WS.ANIMAL_HITS_TO_CHASE-ième en WS.ANIMAL_HIT_MEMORY secondes) : elle
 ## l'évitera jusqu'au lendemain. Les autres joueurs ne sont pas concernés.
 func strike(p: ServerPlayer, b: Beast) -> bool:
+	show_event(b, AnimalBrain.Activity.STARTLE)
 	b.startle_until = _clock + WS.ANIMAL_EVENT_HOLD
 	b.flee_until = b.startle_until + WS.ANIMAL_FLEE_SECONDS
 	b.threat = p.key
@@ -845,6 +976,11 @@ func _move(b: Beast, dt: float) -> void:
 			b.activity = b.wanted
 			return # figée où elle est
 		speed = b.herd.def["speed"]["walk"] # elle finit son pas
+	if b.moving and _freezes(b.activity):
+		# Figée entre deux colonnes, elle repart : cela se voit aussitôt.
+		b.activity = b.wanted if b.speed > 0.0 else AnimalBrain.Activity.WALK
+		if b.moves == AnimalGround.Moves.SWIM:
+			b.activity = AnimalBrain.Activity.SWIM
 	var left := dt
 	while left > 0.0:
 		if not b.moving:

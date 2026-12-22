@@ -45,6 +45,8 @@ var world: World
 var inventory: Inventory
 ## Ciel (heure du monde), pour l'horloge du debug.
 var sky: SkyController
+## Bêtes affichées (jalon 10), pour leur compte dans le debug.
+var animal_field: AnimalField
 var _slots: Array[Dictionary] = [] # { panel, swatch, count }
 ## Nom du bloc choisi, affiché un moment au-dessus de la barre.
 var _slot_label: Label
@@ -1320,6 +1322,8 @@ func _debug_text() -> String:
 	if t != null:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])
 	lines.append("Vol : %s (F)%s" % ["oui" if player.flying else "non", " — dans l'eau" if player.in_water else ""])
+	if animal_field != null:
+		lines.append(animal_field.debug_text())
 	if body_gauges != null and body_gauges.active:
 		lines.append("Forces : %d/%d — appétit : %d/%d" % [body_gauges.health, WS.BODY_HEALTH_MAX,
 			floori(body_gauges.appetite), int(WS.BODY_APPETITE_MAX)])
