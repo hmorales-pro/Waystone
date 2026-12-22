@@ -187,6 +187,12 @@ static func body_blocks(def: Dictionary) -> int:
 	return 2 if size.y > WS.ANIMAL_TALL_HEIGHT else 1
 
 
+## Hauteur (blocs) du bas de son corps au-dessus de ses pieds (la position du
+## serveur) : 0, sauf une bête qui nage, à la surface (WS.ANIMAL_SWIM_RISE).
+static func body_lift(def: Dictionary) -> float:
+	return WS.ANIMAL_SWIM_RISE * (def["size"] as Vector3).y if def.get("moves", "") == "swim" else 0.0
+
+
 ## Vrai si l'espèce est douce à l'arrivée (curieuse ou placide : elle ne fuit
 ## pas un joueur au pas, le troupeau d'accueil la préfère).
 static func is_gentle(def: Dictionary) -> bool:

@@ -15,6 +15,10 @@ extends SceneTree
 ## 3. Pierres de chemin (jalon 9) : triangles des habillages (menhir, Pierre-
 ##    Mère et ses éclats) face à leur plafond, et des rayons (un prisme par
 ##    pierre rallumée et la Mère, un seul appel de dessin).
+## 4. Bêtes (jalon 10) : triangles et pièces de chaque espèce, de près et au
+##    loin, dans les deux styles, face à leurs plafonds ; puis, pour chaque
+##    réglage, ce que dessinent les troupeaux autour des points de vue (tous
+##    éveillés, à leur place de réveil) et au pire (l'instantané plein).
 ## Les passes plein écran (arêtes, SSAO) coûtent par pixel : voir
 ## docs/plan_jalon7.md.
 
@@ -40,6 +44,7 @@ func _initialize() -> void:
 	_measure_terrain(shape)
 	_measure_props(shape)
 	_measure_waystones()
+	_measure_animals(shape)
 	quit()
 
 
@@ -54,6 +59,81 @@ func _measure_waystones() -> void:
 	var beams := WS.WAYSTONE_TARGET + 1
 	print("  rayons : %d triangles par prisme, au plus %d rayons (%d triangles), 1 appel de dessin" % [
 		prism, beams, prism * beams])
+
+
+func _measure_animals(shape: WorldShape) -> void:
+	print("Bêtes :")
+	var worst := {}
+	for midpoly in [true, false]:
+		var limit := WS.ANIMAL_TRIANGLES_MAX if midpoly else WS.ANIMAL_BOX_PARTS_MAX * 12
+		print("  %s : plafonds de %d triangles (près), %d (loin), %d pièces" % ["mid-poly" if midpoly else "blocs", limit,
+			WS.ANIMAL_FAR_TRIANGLES_MAX, WS.ANIMAL_PARTS_MAX])
+		var most := Vector3i.ZERO
+		for key in Animals.keys():
+			var def := Animals.species(key)
+			var cost := Vector3i(AnimalMesh.triangle_count(def, midpoly, false), AnimalMesh.triangle_count(def, midpoly, true),
+				AnimalMesh.pieces(def, midpoly).size())
+			most = Vector3i(maxi(most.x, cost.x), maxi(most.y, cost.y), maxi(most.z, cost.z))
+			print("    %-20s près %3d, loin %3d, %d pièces%s" % [def["name"], cost.x, cost.y, cost.z,
+				"" if cost.x <= limit and cost.y <= WS.ANIMAL_FAR_TRIANGLES_MAX and cost.z <= WS.ANIMAL_PARTS_MAX else "  DÉPASSE"])
+		worst[midpoly] = most
+	# Les troupeaux de chaque point de vue : [distance, espèce] par bête.
+	var spawn := shape.find_spawn_point()
+	var welcome := HerdSites.welcome_herd(shape, spawn)
+	var around: Array = []
+	for eye in _viewers(shape):
+		var beasts: Array = []
+		for h in HerdSites.herds_near(shape, spawn, eye, WS.ANIMAL_SEND_RADIUS + WS.ANIMAL_CELL, null, welcome):
+			for rank: int in h["size"]:
+				beasts.append([eye.distance_to(Vector3(HerdSites.wake_spot(shape, spawn, h, rank, 0))), h["species"]])
+		beasts.sort()
+		around.append(beasts)
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		var near_max: int = q["animal_near_max"]
+		for midpoly in [true, false]:
+			var drawn := 0
+			var tris := 0
+			var calls := 0
+			var busiest := 0
+			for beasts: Array in around:
+				var here := 0
+				var near := 0
+				var far := {}
+				for b: Array in beasts:
+					if b[0] > q["animal_distance"]:
+						break
+					drawn += 1
+					var def := Animals.species(b[1])
+					var close: bool = b[0] <= q["animal_lod_distance"] and near < near_max
+					here += AnimalMesh.triangle_count(def, midpoly, not close)
+					near += int(close)
+					if close:
+						calls += AnimalMesh.pieces(def, midpoly).size()
+					else:
+						far[b[1]] = true
+				calls += far.size()
+				tris += here
+				busiest = maxi(busiest, here)
+			var most: Vector3i = worst[midpoly]
+			print("  %s, %s : en moyenne %.1f bêtes, %d triangles, %.1f appels ; au plus %d triangles ; instantané plein : %d triangles, %d appels" % [
+				level, "mid-poly" if midpoly else "blocs", float(drawn) / around.size(), tris / around.size(), float(calls) / around.size(),
+				busiest, near_max * most.x + maxi(WS.ANIMAL_SNAPSHOT_MAX - near_max, 0) * most.y,
+				near_max * most.z + Animals.keys().size()])
+
+
+## Points de vue sur la terre ferme (VIEWER_GRID, VIEWER_SPAN, VIEWERS).
+func _viewers(shape: WorldShape) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var origin := (WS.WORLD_SIZE - VIEWER_SPAN) / 2
+	for i in VIEWER_GRID:
+		for j in VIEWER_GRID:
+			var x := origin + i * VIEWER_SPAN / (VIEWER_GRID - 1)
+			var z := origin + j * VIEWER_SPAN / (VIEWER_GRID - 1)
+			var h := shape.surface_height(x, z)
+			if h > WS.SEA_LEVEL and out.size() < VIEWERS:
+				out.append(Vector3(x + 0.5, h + EYE_HEIGHT, z + 0.5))
+	return out
 
 
 func _measure_terrain(shape: WorldShape) -> void:
@@ -95,15 +175,7 @@ func _measure_terrain(shape: WorldShape) -> void:
 func _measure_props(shape: WorldShape) -> void:
 	var prop_seed := WorldShape.derive_seed(_seed, WS.PROPS_SEED_SALT)
 	var edits := ChunkEdits.new()
-	var viewers: Array[Vector3] = []
-	var origin := (WS.WORLD_SIZE - VIEWER_SPAN) / 2
-	for i in VIEWER_GRID:
-		for j in VIEWER_GRID:
-			var x := origin + i * VIEWER_SPAN / (VIEWER_GRID - 1)
-			var z := origin + j * VIEWER_SPAN / (VIEWER_GRID - 1)
-			var h := shape.surface_height(x, z)
-			if h > WS.SEA_LEVEL and viewers.size() < VIEWERS:
-				viewers.append(Vector3(x + 0.5, h + EYE_HEIGHT, z + 0.5))
+	var viewers := _viewers(shape)
 	var tri := {}
 	for kind: int in PropMeshes.Kind.values():
 		tri[kind] = PropMeshes.triangle_count(kind)

@@ -4,7 +4,8 @@ extends RefCounted
 ## bête sous le réticule (AnimalField.ray_hit), le serveur vérifie qu'elle est
 ## à portée de main (AnimalKeeper.touch_refusal).
 ##
-## Une bête est une boîte orientée : ses pieds au milieu de la base (`feet`),
+## Une bête est une boîte orientée : ses pieds au milieu de la base (`feet`,
+## la position plus Animals.body_lift, pour une bête qui nage à la surface),
 ## son cap (`yaw`, l'avant vers -z à 0, comme un radeau) et la taille de son
 ## espèce (`size` : largeur, hauteur, longueur).
 

@@ -2,8 +2,9 @@ class_name HerdSites
 extends RefCounted
 ## Troupeaux de bêtes (jalon 10) : la seed propose. Logique pure : fonctions
 ## statiques, ni nœud, ni RNG, ni cache partagé ; seulement WorldShape,
-## WorldFeatures.hash2, Journal.region_of et le registre figé des bêtes
-## (Animals). Sûr depuis plusieurs fils une fois le registre lu.
+## WorldFeatures.hash2, Journal.region_of, la place de la Pierre-Mère
+## (WaystoneSites.mother_site) et le registre figé des bêtes (Animals). Sûr
+## depuis plusieurs fils une fois le registre lu.
 ##
 ## Rien ici ne touche WorldGenerator : relief, block_at, empreinte et
 ## WS.WORLDGEN_VERSION ne changent pas ; les bêtes ne sont jamais des voxels.
@@ -37,6 +38,15 @@ extends RefCounted
 ## - "welcome" : vrai pour le troupeau d'accueil (welcome_herd), qui remplace
 ##   le troupeau ordinaire de sa cellule ; "fallback" : vrai si son ancre est
 ##   au-delà de WS.ANIMAL_WELCOME_MAX (repli).
+
+## Vue du point d'arrivée sur le lieu du troupeau d'accueil (openness) : de 0 à
+## WELCOME_OPEN, un cran par quart de ses bêtes en vue. Compté sur les places
+## des WELCOME_OPEN_DAYS premiers jours : les bêtes vont et viennent dans leur
+## laisse, celles vues au réveil n'y restent pas.
+const WELCOME_OPEN := 2
+const WELCOME_OPEN_DAYS := 4
+## Plus haute note d'une ancre au troupeau d'accueil (_welcome_score).
+const WELCOME_BEST := 2 * (WELCOME_OPEN + 1) + 2 * WELCOME_OPEN + 1
 
 
 ## Hachage FNV-1a 32 bits des octets UTF-8 d'une clé : stable d'une version
@@ -281,15 +291,86 @@ static func ring_points(c: Vector2i, radius: int, start: int) -> Array[Vector2i]
 	return out
 
 
+## Vrai si rien de solide, dans le monde non modifié (WorldShape.block_at :
+## relief, arbres) ni dans la Pierre-Mère `mother` (WaystoneSites.mother_site,
+## {} : pas de pierre), ne coupe la ligne droite de `from` à `to` : chaque
+## bloc traversé est regardé, une fois.
+static func sight_clear(shape: WorldShape, from: Vector3, to: Vector3, mother := {}) -> bool:
+	var foot: Vector3i = mother.get("pos", Vector3i.ZERO)
+	var line := to - from
+	var at := Vector3i(from.floor())
+	var side := Vector3i(line.sign())
+	# Part de la ligne parcourue à la prochaine face de chaque axe, puis d'une
+	# face à l'autre.
+	var next := Vector3(INF, INF, INF)
+	var step := Vector3(INF, INF, INF)
+	for k in 3:
+		if side[k] != 0:
+			step[k] = 1.0 / absf(line[k])
+			next[k] = (at[k] + maxi(side[k], 0) - from[k]) / line[k]
+	while true:
+		if Blocks.is_solid(shape.block_at(at.x, at.y, at.z)) \
+				or (not mother.is_empty() and WS.MOTHER_SHAPE.has(at - foot)):
+			return false
+		var k := next.min_axis_index()
+		if next[k] >= 1.0:
+			return true
+		at[k] += side[k]
+		next[k] += step[k]
+	return true
+
+
+## Nombre de bêtes du troupeau `herd` que l'œil d'un joueur debout au point
+## d'arrivée voit en ligne droite, à leur place de réveil du jour `day`.
+## `mother` : la Pierre-Mère, si elle est déjà calculée.
+static func beasts_in_view(shape: WorldShape, spawn: Vector3, herd: Dictionary, day: int, reg: Variant = null,
+		mother: Variant = null) -> int:
+	var stone: Dictionary = mother if mother is Dictionary else WaystoneSites.mother_site(shape, spawn)
+	var eye := spawn + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+	var body := Vector3(0.5, (Animals.species(herd["species"], reg)["size"] as Vector3).y * WS.ANIMAL_SIGHT_BODY, 0.5)
+	var out := 0
+	for rank: int in herd["size"]:
+		out += int(sight_clear(shape, eye, Vector3(wake_spot(shape, spawn, herd, rank, day, reg)) + body, stone))
+	return out
+
+
+## Lieu plus ou moins dégagé, vu du point d'arrivée, de 0 à WELCOME_OPEN : la
+## moins bonne des deux vues, celle du premier jour et celle des
+## WELCOME_OPEN_DAYS premiers.
+static func openness(shape: WorldShape, spawn: Vector3, herd: Dictionary, reg: Variant = null, mother: Variant = null) -> int:
+	var stone: Dictionary = mother if mother is Dictionary else WaystoneSites.mother_site(shape, spawn)
+	var size: int = herd["size"]
+	var out := WELCOME_OPEN
+	var seen := 0
+	for day in WELCOME_OPEN_DAYS:
+		seen += beasts_in_view(shape, spawn, herd, day, reg, stone)
+		if day == 0:
+			@warning_ignore("integer_division")
+			out = mini(out, 4 * seen / size)
+	@warning_ignore("integer_division")
+	return mini(out, 4 * seen / (size * WELCOME_OPEN_DAYS))
+
+
+## Note d'une ancre dont une bête est en vue : une espèce curieuse ou placide
+## d'abord, puis le lieu le plus dégagé (`open` : openness), puis une espèce
+## assez haute pour dépasser l'herbe.
+static func _welcome_score(def: Dictionary, open: int) -> int:
+	return 2 * (WELCOME_OPEN + 1) * int(Animals.is_gentle(def)) + 2 * open + int((def["size"] as Vector3).y >= WS.ANIMAL_WELCOME_TALL)
+
+
 ## Troupeau d'accueil, visible dès l'arrivée : ancres sur les anneaux de
 ## WS.ANIMAL_WELCOME_MIN à WS.ANIMAL_WELCOME_MAX autour du départ (pas, angles
-## et ordre fixes ; premier angle tiré de la seed : ring_start) ; espèce
-## curieuse ou placide de la contrée de l'ancre (Animals.is_gentle, tirage par
-## rendez-vous entre elles, sans la densité) ; si aucune ancre de l'anneau
-## n'en a, la première ancre valable d'une autre espèce ; sinon la plus proche
-## jusqu'à WS.ANIMAL_WELCOME_FALLBACK_MAX (« fallback »). Laisse ramenée à
-## WS.ANIMAL_WELCOME_LEASH. {} si rien. `accept` : voir ordinary_herd (monde
-## existant : bases, constructions, zones des pierres).
+## et ordre fixes ; premier angle tiré de la seed : ring_start) ; espèce de la
+## contrée de l'ancre (tirage par rendez-vous, sans la densité), curieuse ou
+## placide (Animals.is_gentle) avant les autres. Passe d'abord une ancre dont
+## une bête est en vue directe à l'arrivée (beasts_in_view, premier jour) ;
+## entre elles, la mieux notée (_welcome_score), puis la première de l'anneau.
+## Aucune en vue : la première ancre d'une espèce douce, sinon la première
+## ancre valable ; la vue préfère, elle ne supprime jamais le troupeau. Rien
+## dans l'anneau : la plus proche jusqu'à WS.ANIMAL_WELCOME_FALLBACK_MAX
+## (« fallback »). Laisse ramenée à WS.ANIMAL_WELCOME_LEASH. {} si rien.
+## `accept` : voir ordinary_herd (monde existant : bases, constructions, zones
+## des pierres).
 static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null, accept := Callable()) -> Dictionary:
 	var r := Animals.resolve(reg)
 	if r.is_empty():
@@ -297,12 +378,18 @@ static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null,
 	var regions := by_region(r)
 	var sc := spawn_column(spawn)
 	var start := ring_start(shape.world_seed)
+	var mother: Variant = null
+	var seen := {} # la meilleure en vue, et sa note
+	var seen_score := -1
+	var gentle := {} # sinon la première douce, puis la première tout court
 	var other := {}
 	var radius := WS.ANIMAL_WELCOME_MIN
 	while radius <= WS.ANIMAL_WELCOME_FALLBACK_MAX:
 		var beyond := radius > WS.ANIMAL_WELCOME_MAX
-		if beyond and not other.is_empty():
-			return other
+		if beyond:
+			for h: Dictionary in [seen, gentle, other]:
+				if not h.is_empty():
+					return h
 		for p in ring_points(sc, radius, start):
 			if not inside_margin(p) or chebyshev(p, sc) <= WS.ANIMAL_SPAWN_KEEP_OUT:
 				continue
@@ -312,12 +399,10 @@ static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null,
 				continue
 			var cell := cell_of(p.x, p.y)
 			var hc := cell_hash(shape.world_seed, cell)
-			var ranked := claimants(hc, regions[region], false)
-			# Les espèces douces d'abord, dans l'ordre du tirage.
-			var gentle := ranked.filter(func(d: Dictionary) -> bool: return Animals.is_gentle(d))
-			var rest := ranked.filter(func(d: Dictionary) -> bool: return not Animals.is_gentle(d))
-			for d: Dictionary in gentle + rest:
-				if not other.is_empty() and not Animals.is_gentle(d):
+			for d: Dictionary in claimants(hc, regions[region], false):
+				var soft := Animals.is_gentle(d)
+				# Rien de mieux à en attendre : pas de calcul.
+				if not beyond and _welcome_score(d, WELCOME_OPEN) <= seen_score:
 					continue
 				if not anchor_ok(shape, p.x, p.y, col, d):
 					continue
@@ -327,12 +412,30 @@ static func welcome_herd(shape: WorldShape, spawn: Vector3, reg: Variant = null,
 				var h := _herd(cell, d, anchor, region, herd_size(hc, d), mini(d["radius"], WS.ANIMAL_WELCOME_LEASH), sc)
 				h["welcome"] = true
 				h["fallback"] = beyond
-				if Animals.is_gentle(d) or beyond:
-					return h
-				other = h
-				break
+				if beyond:
+					# Espèce douce d'abord, à la même ancre.
+					if soft:
+						return h
+					if other.is_empty():
+						other = h
+					continue
+				if mother == null:
+					mother = WaystoneSites.mother_site(shape, spawn)
+				if beasts_in_view(shape, spawn, h, 0, r, mother) > 0:
+					var score := _welcome_score(d, openness(shape, spawn, h, r, mother))
+					if score > seen_score:
+						seen = h
+						seen_score = score
+					if score == WELCOME_BEST:
+						return h
+				elif soft and gentle.is_empty():
+					gentle = h
+				elif not soft and other.is_empty():
+					other = h
+			if beyond and not other.is_empty():
+				return other
 		radius += WS.ANIMAL_WELCOME_RING_STEP
-	return other
+	return {}
 
 
 ## Troupeau de la cellule (cx, cz) : le troupeau d'accueil s'il y est, sinon le

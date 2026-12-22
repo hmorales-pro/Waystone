@@ -7,6 +7,9 @@ extends SceneTree
 ## calculés en parallèle, puis le critère d'acceptation 1 du plan :
 ## - une bête du troupeau d'accueil à WS.ANIMAL_WELCOME_SEEN blocs ou moins du
 ##   départ à chaque réveil, sur au moins WELCOME_SEEN_MIN graines sur 50 ;
+## - une bête au moins de ce troupeau en vue directe de l'œil du joueur le jour
+##   de l'arrivée (HerdSites.beasts_in_view : relief, arbres, Pierre-Mère), sur
+##   au moins WELCOME_IN_VIEW_MIN graines sur 50 ;
 ## - aucune bête à WS.ANIMAL_SPAWN_KEEP_OUT blocs ou moins (Tchebychev) ;
 ## - chaque contrée terrestre a un troupeau à REGION_NEAR blocs ou moins du
 ##   départ sur au moins REGION_NEAR_MIN graines sur 50.
@@ -18,6 +21,7 @@ const TESTS_PATH := "res://tests/run_tests.gd"
 ## Critère d'acceptation 1, pour 50 graines (ramené au nombre de graines).
 const REFERENCE_SEEDS := 50
 const WELCOME_SEEN_MIN := 48
+const WELCOME_IN_VIEW_MIN := 45
 const REGION_NEAR := 600.0
 const REGION_NEAR_MIN := 45
 
@@ -51,6 +55,7 @@ func _run() -> void:
 	var near_ok := {}
 	var nearest_max := {}
 	var seen := 0
+	var in_view := 0
 	var fallback := 0
 	var min_cheb := 1 << 30
 	var welcome_dist := Vector2(INF, 0.0)
@@ -82,6 +87,10 @@ func _run() -> void:
 			seen += 1
 		else:
 			print("  seed %d : troupeau d'accueil pas vu dès l'arrivée (%s)" % [r["seed"], w.get("anchor")])
+		if r.get("in_view", 0) > 0:
+			in_view += 1
+		else:
+			print("  seed %d : troupeau d'accueil caché du point d'arrivée (%s en %s)" % [r["seed"], w.get("species"), w.get("anchor")])
 		if w.get("fallback", false):
 			fallback += 1
 		min_cheb = mini(min_cheb, r.get("min_cheb", 0))
@@ -91,6 +100,7 @@ func _run() -> void:
 		welcome_species[sp] = welcome_species.get(sp, 0) + 1
 	var scale := float(reports.size()) / REFERENCE_SEEDS
 	var seen_min := ceili(WELCOME_SEEN_MIN * scale)
+	var in_view_min := ceili(WELCOME_IN_VIEW_MIN * scale)
 	var near_min := ceili(REGION_NEAR_MIN * scale)
 	print("%d graines, %d troupeaux mal placés, %d ms en parallèle ; la plus lente : %.0f ms" % [
 		reports.size(), failures, elapsed, slowest])
@@ -101,6 +111,7 @@ func _run() -> void:
 		print("  %s (%s) : de %d à %d troupeaux" % [CarnetContent.name_of(Journal.CONTREES, region), ", ".join(names), mm.x, mm.y])
 	print("  troupeau d'accueil : vu dès l'arrivée sur %d graine(s) (au moins %d) ; de %.1f à %.1f blocs ; repli : %d ; %s" % [
 		seen, seen_min, welcome_dist.x, welcome_dist.y, fallback, welcome_species])
+	print("  en vue directe : une bête au moins du troupeau d'accueil sur %d graine(s) (au moins %d)" % [in_view, in_view_min])
 	print("  bête la plus proche du départ : %d blocs (Tchebychev, plus de %d)" % [min_cheb, WS.ANIMAL_SPAWN_KEEP_OUT])
 	var near_fail := 0
 	for region: String in WS.JOURNAL_LAND_REGIONS:
@@ -109,6 +120,6 @@ func _run() -> void:
 			CarnetContent.name_of(Journal.CONTREES, region), REGION_NEAR, ok, near_min, nearest_max[region]])
 		if ok < near_min:
 			near_fail += 1
-	var accepted := failures == 0 and seen >= seen_min and min_cheb > WS.ANIMAL_SPAWN_KEEP_OUT and near_fail == 0
+	var accepted := failures == 0 and seen >= seen_min and in_view >= in_view_min and min_cheb > WS.ANIMAL_SPAWN_KEEP_OUT and near_fail == 0
 	print("Critère d'acceptation 1 : %s" % ("respecté" if accepted else "NON RESPECTÉ"))
 	quit(0 if accepted else 1)

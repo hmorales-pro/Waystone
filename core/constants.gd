@@ -1003,6 +1003,10 @@ const ANIMAL_MAX_SLOPE := 2
 const ANIMAL_WADE_MAX_DEPTH := 1
 const ANIMAL_SWIM_MIN_DEPTH := 3
 const ANIMAL_SWIM_DROP := 1
+## Une bête qui nage est dessinée, visée et touchée ANIMAL_SWIM_RISE fois sa
+## hauteur au-dessus de ces pieds : son dos affleure et l'aileron dépasse
+## (Animals.body_lift).
+const ANIMAL_SWIM_RISE := 1.0
 ## Troupeau d'accueil (visible dès l'arrivée, world/herd_sites.gd) : ancres
 ## sur des anneaux de ANIMAL_WELCOME_MIN à ANIMAL_WELCOME_MAX blocs
 ## (euclidien) du départ, de ANIMAL_WELCOME_RING_STEP en
@@ -1020,6 +1024,14 @@ const ANIMAL_WELCOME_ANGLE_STEP := 15
 const ANIMAL_WELCOME_LEASH := 10
 const ANIMAL_WELCOME_FALLBACK_MAX := 96
 const ANIMAL_WELCOME_SEEN := 56
+## « Visible » veut dire « vue » : dans l'anneau, une ancre d'où l'œil du
+## joueur, au point d'arrivée, voit une bête en ligne droite passe d'abord
+## (HerdSites.beasts_in_view). La ligne va jusqu'à ANIMAL_SIGHT_BODY de la
+## hauteur de la bête. Entre deux ancres en vue : une espèce curieuse ou placide,
+## puis le lieu le plus dégagé, puis une espèce d'au moins ANIMAL_WELCOME_TALL
+## bloc de haut (l'herbe ne la cache pas).
+const ANIMAL_SIGHT_BODY := 0.8
+const ANIMAL_WELCOME_TALL := 0.9
 ## Au réveil (serveur, étape 3), aucune ancre à ANIMAL_CLEAR_RADIUS blocs ou
 ## moins d'une modification du monde (une maison sans totem).
 const ANIMAL_CLEAR_RADIUS := 4
@@ -1247,6 +1259,40 @@ const ANIMAL_FOOT_SINK := 0.2
 ## Bête visée : elle s'éclaircit de cette part (blanc par-dessus, affichage
 ## seul ; l'aide du HUD la nomme).
 const ANIMAL_AIM_LIGHTEN := 0.06
+## Corps des bêtes (client/animals/animal_mesh.gd) : pièces rigides, comme le
+## Passeur, dans les deux styles. Budgets d'une espèce, tous ses éléments
+## compris, vérifiés par les tests :
+## - de près : ANIMAL_TRIANGLES_MAX triangles en mid-poly, ANIMAL_BOX_PARTS_MAX
+##   boîtes en style blocs, et ANIMAL_PARTS_MAX pièces animées ;
+## - au loin (au-delà de animal_lod_distance) : une seule pièce figée,
+##   ANIMAL_FAR_TRIANGLES_MAX triangles, un MultiMesh par espèce.
+const ANIMAL_TRIANGLES_MAX := 600
+const ANIMAL_FAR_TRIANGLES_MAX := 120
+const ANIMAL_BOX_PARTS_MAX := 12
+const ANIMAL_PARTS_MAX := 8
+## Les bêtes au loin sont redessinées à leur place ANIMAL_FAR_UPDATE_RATE fois
+## par seconde. Bien plus que les instantanés (ANIMAL_SYNC_RATE) : leur place
+## est lissée entre deux, et à 16 blocs (qualité basse) on verrait une bête qui
+## court avancer par bonds de plus d'un bloc.
+const ANIMAL_FAR_UPDATE_RATE := 30.0
+## Marge (blocs) autour des distances de détail et d'ombre : pas de va-et-vient
+## au seuil.
+const ANIMAL_LOD_HYSTERESIS := 1.5
+## Animations (client/animals/animal_motion.gd), déduites du mouvement affiché :
+## une bête marche au-dessus de ANIMAL_WALK_MIN_SPEED (blocs/s), s'arrête sous
+## ANIMAL_WALK_STOP_SPEED ; vitesse lissée et fondu entre deux attitudes, par
+## seconde.
+const ANIMAL_WALK_MIN_SPEED := 0.3
+const ANIMAL_WALK_STOP_SPEED := 0.15
+const ANIMAL_SPEED_SMOOTHING := 6.0
+const ANIMAL_STATE_BLEND := 9.0
+## Lueur des bêtes à « glow » (matériau émissif, jamais une lumière) : énergie
+## de nuit et de jour (« night_only » : nulle le jour).
+const ANIMAL_GLOW_NIGHT_ENERGY := 1.1
+const ANIMAL_GLOW_DAY_ENERGY := 0.5
+## Couleur de la lueur plus vive que celle des données (part ajoutée à la
+## saturation) : très claire à l'écran, elle tournerait au blanc.
+const ANIMAL_GLOW_SATURATION := 0.3
 
 # --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
 # Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir
@@ -1484,12 +1530,18 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   Pierre-Mère embrasée ignore ce plafond. Haute : l'île entière ;
 ## - animal_distance : les bêtes (jalon 10) sont dessinées à cette distance
 ##   (blocs) de la caméra ou moins ; toujours plus loin que le troupeau
-##   d'accueil (ANIMAL_WELCOME_MAX + ANIMAL_WELCOME_LEASH).
+##   d'accueil (ANIMAL_WELCOME_MAX + ANIMAL_WELCOME_LEASH) ;
+## - animal_lod_distance : au-delà (blocs, de la caméra), une bête passe à sa
+##   version simple, d'une seule pièce figée ;
+## - animal_shadow_distance : seules les bêtes plus proches (blocs) projettent
+##   leur ombre (0 : aucune) ; jamais plus loin que animal_lod_distance ;
+## - animal_near_max : au plus ce nombre de bêtes animées en détail à la fois,
+##   les plus proches de la caméra ; les autres prennent la version simple.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
-	"animal_distance"]
+	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -1498,7 +1550,8 @@ const QUALITY_PRESETS := {
 		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
-		"animal_distance": 56.0,
+		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
+		"animal_near_max": 8,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -1508,7 +1561,8 @@ const QUALITY_PRESETS := {
 		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
-		"animal_distance": 80.0,
+		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
+		"animal_near_max": 16,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -1518,7 +1572,8 @@ const QUALITY_PRESETS := {
 		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
-		"animal_distance": 96.0,
+		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
+		"animal_near_max": 24,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des

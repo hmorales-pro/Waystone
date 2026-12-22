@@ -1,32 +1,32 @@
 class_name AnimalView
-extends MeshInstance3D
+extends Node3D
 ## Une bête telle qu'on la voit (jalon 10) : elle suit en douceur la position
 ## reçue dans les instantanés (AnimalField), ses pieds recollés au sol que voit
 ## ce client. Affichage seulement : ni collision, ni règle.
 ##
-## Corps provisoire en boîtes (étape 4 du jalon 10), une par pièce, fondues
-## dans un seul maillage gardé par espèce et par posture : taille, proportions
-## et couleurs viennent des données de l'espèce ; une espèce inconnue a la
-## silhouette neutre de sa définition par défaut. Les vrais corps et leurs
-## animations viennent à l'étape 8.
+## Corps en pièces rigides (AnimalMesh, dans le style de la partie), animé par
+## AnimalMotion d'après son activité et la vitesse à laquelle on la voit
+## avancer. Seules les plus proches ont ces pièces (« near », AnimalField) : les
+## autres sont dessinées toutes ensemble, figées, par AnimalFar. Une espèce
+## inconnue a la silhouette neutre de sa définition par défaut.
 ##
 ## Origine : au sol, entre ses pieds. L'avant est vers -z (cap 0), comme un
 ## radeau.
 
-## Attitudes dessinées : debout, tête basse (elle broute, elle mange), tête
-## haute (alerte, sursaut, regard), couchée.
-enum Pose { STAND, GRAZE, WATCH, LIE }
-
 ## Écarts de hauteur essayés pour trouver le sol, du plus proche au plus loin
 ## (au plus WS.ANIMAL_FOOT_PROBE).
 const PROBE_ORDER: Array[int] = [0, 1, -1, 2, -2]
-## Hauteur du corps couché, et de la tête selon l'attitude (parts de la
-## hauteur de la bête).
-const LIE_HEIGHT := 0.45
-const HEAD_LOW := 0.12
-const HEAD_LIE := 0.3
-## Pattes : épaisseur, et part de leur longueur cachée dans le corps.
-const LEG_THICKNESS := 0.16
+## Horloge des animations (s) : décalage d'un numéro de bête au suivant, et durée
+## avant de repartir de zéro.
+const CLOCK_SPREAD := 1.37
+const CLOCK_WRAP := 3600.0
+## Boîte qui dit si elle est à l'écran, au large de son corps (sauts, pattes).
+const NOTIFIER_MARGIN := 1.0
+## Une attitude moins présente que cela n'est plus calculée.
+const WEIGHT_MIN := 0.02
+## Une bête couchée au loin garde sa pose figée, debout, les pattes dans le sol :
+## part de leur longueur enfoncée.
+const FAR_LIE_SINK := 0.86
 
 var net_id := 0
 var generation := 0
@@ -43,7 +43,21 @@ var flags := 0
 ## remplacée).
 var age := 0.0
 var leaving := false
-var pose := Pose.STAND
+## Attitude montrée (AnimalMotion.choose_state), et depuis combien de temps.
+var state := AnimalMotion.State.STAND
+var since := 0.0
+## Mesures du corps (AnimalMesh.measures).
+var shape := {}
+## Dessinée en détail, pièce par pièce, et animée ; sinon par AnimalFar.
+var near := false
+## Projette son ombre (de près seulement).
+var shadow := false
+## Part visible, de 0 (effacée) à 1.
+var alpha := 0.0
+## Vitesse à laquelle on la voit avancer (blocs/s, lissée).
+var speed := 0.0
+## Combien de fois son corps a été animé (tests).
+var poses_made := 0
 ## Visée par le joueur (set_aimed).
 var aimed := false
 ## Secondes depuis sa dernière bouffée de poils ou de plumes (AnimalField.puff).
@@ -61,10 +75,18 @@ var _ground_y := 0.0
 var _probe_valid := false
 var _probe_cell := Vector3i.ZERO
 var _probe_ahead := Vector3i.ZERO
-var _alpha := 0.0
+## Le corps : son nœud, ses pièces (nom -> MeshInstance3D), faits la première
+## fois qu'on la voit de près.
+var _body: Node3D
+var _parts := {}
+var _notifier: VisibleOnScreenNotifier3D
+var _gait := AnimalMotion.Gait.WALK
+## Poids de chaque attitude (leur somme vaut 1), phase du pas, horloge (décalée
+## d'une bête à l'autre : un troupeau ne respire pas d'un seul souffle).
+var _weights := PackedFloat32Array()
+var _phase := 0.0
+var _clock := 0.0
 
-static var _meshes := {}
-static var _material: StandardMaterial3D
 static var _aim_material: StandardMaterial3D
 
 
@@ -75,8 +97,11 @@ func setup(p_net_id: int, p_generation: int, p_species_key: String, p_world: Wor
 	def = Animals.species(species_key)
 	world = p_world
 	name = "Bete_%d_%d" % [net_id, generation]
-	mesh = pose_mesh(def, pose)
-	material_override = _shared_material()
+	shape = AnimalMesh.measures(def)
+	_gait = AnimalMotion.gait_of(def)
+	_clock = fposmod(net_id * CLOCK_SPREAD, CLOCK_WRAP)
+	_phase = fposmod(_clock, TAU)
+	_weights.resize(AnimalMotion.State.size())
 	visible = false
 
 
@@ -94,11 +119,13 @@ func set_state(s: AnimalSnapshot.State) -> void:
 		_probe_valid = false
 		_ground = NAN # celui d'avant le saut
 		_place(1.0)
-	_has_state = true
-	var wanted := pose_of(activity)
-	if wanted != pose:
-		pose = wanted
-		mesh = pose_mesh(def, pose)
+		speed = 0.0
+	if not _has_state:
+		_has_state = true
+		_enter(AnimalMotion.choose_state(0.0, activity, _gait))
+		_settle_state()
+	if _parts.has(AnimalMesh.GIFT):
+		(_parts[AnimalMesh.GIFT] as Node3D).visible = has_gift()
 
 
 ## Fait avancer l'affichage de `delta` secondes. `in_range` : assez près de la
@@ -107,13 +134,19 @@ func set_state(s: AnimalSnapshot.State) -> void:
 func advance(delta: float, in_range: bool) -> bool:
 	since_puff += delta
 	var fade := delta / WS.ANIMAL_FADE_SECONDS
-	_alpha = move_toward(_alpha, 0.0 if leaving or not in_range else 1.0, fade)
-	transparency = 1.0 - _alpha
-	visible = _alpha > 0.0
-	if leaving and _alpha <= 0.0:
+	var was := alpha
+	alpha = move_toward(alpha, 0.0 if leaving or not in_range else 1.0, fade)
+	visible = alpha > 0.0
+	if near and alpha != was:
+		_fade_parts()
+	if leaving and alpha <= 0.0:
 		return false
 	var t := 1.0 - exp(-WS.ANIMAL_SMOOTHING * delta)
+	var before := _smooth
 	_smooth = _smooth.lerp(target, t)
+	if delta > 0.0:
+		var pace := Vector2(_smooth.x - before.x, _smooth.z - before.z).length() / delta
+		speed = lerpf(speed, pace, 1.0 - exp(-WS.ANIMAL_SPEED_SMOOTHING * delta))
 	rotation.y = lerp_angle(rotation.y, target_yaw, t)
 	if in_range or visible:
 		_probe()
@@ -123,6 +156,7 @@ func advance(delta: float, in_range: bool) -> bool:
 		_ground = NAN
 		_probe_valid = false
 	_place(1.0 - exp(-WS.ANIMAL_FOOT_SMOOTHING * delta))
+	_animate(delta)
 	return true
 
 
@@ -151,7 +185,140 @@ func set_aimed(on: bool) -> void:
 	if on == aimed:
 		return
 	aimed = on
-	material_overlay = _shared_aim_material() if on else null
+	for piece: String in _parts:
+		(_parts[piece] as GeometryInstance3D).material_overlay = _shared_aim_material() if on else null
+
+
+# --- Le corps -------------------------------------------------------------------------------
+
+## De près (en pièces, animée) ou de loin (AnimalFar la dessine).
+func set_near(on: bool) -> void:
+	if on == near:
+		return
+	near = on
+	if on and _body == null:
+		_make_parts()
+	if _body != null:
+		_body.visible = on
+	if on:
+		_fade_parts()
+		_settle_state()
+		_pose()
+
+
+func set_shadow(on: bool) -> void:
+	if on == shadow:
+		return
+	shadow = on
+	for piece: String in _parts:
+		(_parts[piece] as GeometryInstance3D).cast_shadow = _shadow_mode()
+
+
+## Pièces affichées en ce moment (présent compris s'il est prêt).
+func parts_shown() -> int:
+	var n := 0
+	for piece: String in _parts:
+		n += int((_parts[piece] as Node3D).visible)
+	return n if near else 0
+
+
+## Pièce `piece` de son corps, ou null (pas de près, ou l'espèce n'en a pas).
+func part(piece: String) -> MeshInstance3D:
+	return _parts.get(piece) if near else null
+
+
+## Sa place pour AnimalFar : réduite tant qu'elle apparaît ou s'efface (un
+## MultiMesh n'a pas de transparence par instance) ; couchée, les pattes
+## enfoncées ; une bête qui nage, à fleur d'eau.
+func far_transform() -> Transform3D:
+	var y := 0.0
+	if state == AnimalMotion.State.LIE:
+		y = -float(shape["legs"]) * FAR_LIE_SINK
+	if _gait == AnimalMotion.Gait.SWIM:
+		y = Animals.body_lift(def)
+	return Transform3D(basis.orthonormalized().scaled_local(Vector3.ONE * maxf(smoothstep(0.0, 1.0, alpha), 0.001)),
+		position + Vector3(0, y, 0))
+
+
+func _shadow_mode() -> GeometryInstance3D.ShadowCastingSetting:
+	return GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _make_parts() -> void:
+	var midpoly := VisualSettings.midpoly()
+	var meshes := AnimalMesh.pieces(def, midpoly)
+	_body = Node3D.new()
+	_body.name = "Corps"
+	add_child(_body)
+	for piece: String in meshes:
+		var node := MeshInstance3D.new()
+		node.name = piece
+		node.mesh = meshes[piece]
+		node.cast_shadow = _shadow_mode()
+		_parts[piece] = node
+		if piece != AnimalMesh.GIFT:
+			_body.add_child(node)
+	if _parts.has(AnimalMesh.GIFT):
+		var gift: Node3D = _parts[AnimalMesh.GIFT]
+		(_parts[AnimalMesh.gift_on(def, midpoly)] as Node3D).add_child(gift)
+		gift.visible = has_gift()
+	_notifier = VisibleOnScreenNotifier3D.new()
+	var size: Vector3 = def["size"]
+	var reach := maxf(size.x, size.z) * NOTIFIER_MARGIN
+	_notifier.aabb = AABB(Vector3(-reach, -size.y * 0.5, -reach), Vector3(reach * 2.0, size.y * 3.0, reach * 2.0))
+	add_child(_notifier)
+	if aimed:
+		aimed = false
+		set_aimed(true)
+
+
+func _fade_parts() -> void:
+	for piece: String in _parts:
+		(_parts[piece] as GeometryInstance3D).transparency = 1.0 - alpha
+
+
+## Change d'attitude ; la précédente s'efface en fondu.
+func _enter(next: AnimalMotion.State) -> void:
+	if next != state:
+		since = 0.0
+	state = next
+
+
+## L'attitude du moment, sans fondu.
+func _settle_state() -> void:
+	_weights.fill(0.0)
+	_weights[state] = 1.0
+
+
+func _animate(delta: float) -> void:
+	_clock = fposmod(_clock + delta, CLOCK_WRAP)
+	since += delta
+	_enter(AnimalMotion.choose_state(speed, activity, _gait, AnimalMotion.is_moving(state)))
+	_phase = fposmod(_phase + AnimalMotion.phase_step(state, speed, delta, shape), TAU)
+	if not near or not visible or not _is_on_screen():
+		_settle_state()
+		return
+	var k := 1.0 - exp(-WS.ANIMAL_STATE_BLEND * delta)
+	for i in _weights.size():
+		_weights[i] = lerpf(_weights[i], 1.0 if i == state else 0.0, k)
+	_pose()
+
+
+func _is_on_screen() -> bool:
+	# Sans affichage (tests), rien n'est jamais « à l'écran » : tout est animé.
+	return DisplayServer.get_name() == "headless" or _notifier.is_on_screen()
+
+
+func _pose() -> void:
+	var total := {}
+	for i in _weights.size():
+		if _weights[i] > WEIGHT_MIN:
+			AnimalMotion.add(total, AnimalMotion.pose(i as AnimalMotion.State, _clock, since, _phase, shape), _weights[i])
+	AnimalMotion.apply(total, shape, _body, _parts)
+	poses_made += 1
+
+
+# --- Le sol ---------------------------------------------------------------------------------
 
 
 ## Pose le corps : le sol trouvé, suivi de la part `t` (vite, mais en douceur :
@@ -205,119 +372,6 @@ static func find_ground(cell: Vector3i, is_solid: Callable) -> float:
 		if is_solid.call(p + Vector3i.DOWN) and not is_solid.call(p):
 			return float(p.y)
 	return NAN
-
-
-# --- Corps provisoire -------------------------------------------------------------------
-
-static func pose_of(p_activity: AnimalBrain.Activity) -> Pose:
-	match p_activity:
-		AnimalBrain.Activity.GRAZE, AnimalBrain.Activity.EAT:
-			return Pose.GRAZE
-		AnimalBrain.Activity.ALERT, AnimalBrain.Activity.STARTLE, AnimalBrain.Activity.LOOK, AnimalBrain.Activity.HAPPY:
-			return Pose.WATCH
-		AnimalBrain.Activity.LIE:
-			return Pose.LIE
-	return Pose.STAND
-
-
-## Maillage de l'espèce `p_def` dans l'attitude `p_pose`, fait une seule fois.
-static func pose_mesh(p_def: Dictionary, p_pose: Pose) -> ArrayMesh:
-	var key := "%s/%d" % [p_def["key"], p_pose]
-	if not _meshes.has(key):
-		_meshes[key] = _build(boxes(p_def, p_pose))
-	return _meshes[key]
-
-
-## Boîtes du corps : [centre, taille, couleur], dans la boîte de l'espèce
-## (« size » : largeur, hauteur, longueur), tête comprise.
-static func boxes(p_def: Dictionary, p_pose: Pose) -> Array:
-	var size: Vector3 = p_def["size"]
-	var look: Dictionary = p_def["look"]
-	var parts: Dictionary = look["proportions"]
-	var coat: Color = look["coat"]
-	var belly: Color = look["belly"]
-	var accent: Color = look["accent"]
-	var lying := p_pose == Pose.LIE
-	# Parts de la hauteur : pattes, tronc, puis cou et tête au-dessus. Une bête
-	# couchée ou qui nage n'a pas de pattes sous elle.
-	var no_legs: bool = lying or p_def["moves"] == "swim"
-	var head := clampf(size.z * float(parts["head"]), 0.08, size.y * 0.5)
-	var legs := 0.0 if no_legs else clampf(size.y * 0.5 * float(parts["legs"]), 0.03, size.y * 0.5)
-	var neck := size.y * 0.35 * minf(float(parts["neck"]), 1.0)
-	var trunk := maxf(size.y - legs - neck - head * 0.5, size.y * 0.25)
-	if lying:
-		trunk = size.y * LIE_HEIGHT
-	var trunk_length := maxf(size.z - head, size.z * 0.5)
-	var back := legs + trunk
-	var out := []
-	var z0 := size.z * 0.5
-	out.append([Vector3(0, legs + trunk * 0.6, z0 - trunk_length * 0.5), Vector3(size.x, trunk * 0.8, trunk_length), coat])
-	out.append([Vector3(0, legs + trunk * 0.2, z0 - trunk_length * 0.5), Vector3(size.x * 0.9, trunk * 0.4, trunk_length * 0.94), belly])
-	var head_y := size.y - head * 0.5
-	match p_pose:
-		Pose.STAND:
-			head_y = lerpf(back, size.y - head * 0.5, 0.75)
-		Pose.GRAZE:
-			head_y = maxf(size.y * HEAD_LOW, head * 0.5)
-		Pose.LIE:
-			head_y = maxf(size.y * HEAD_LIE, head * 0.5)
-	var head_z := -size.z * 0.5 + head * 0.5
-	var chest := Vector3(0, legs + trunk * 0.7, z0 - trunk_length)
-	var nape := Vector3(0, head_y, head_z)
-	# Cou : une boîte qui joint le poitrail à la tête.
-	var lo := chest.min(nape)
-	var hi := chest.max(nape)
-	out.append([(lo + hi) * 0.5, Vector3(size.x * 0.4, maxf(hi.y - lo.y, head * 0.5), maxf(hi.z - lo.z, head * 0.5)), coat])
-	out.append([nape, Vector3(minf(head, size.x), head * 0.8, head), coat])
-	# Une marque de la couleur d'accent au-dessus de la tête (bois, huppe…) et
-	# la queue : de quoi reconnaître l'espèce et voir où elle regarde.
-	out.append([nape + Vector3(0, head * 0.5, head * 0.1), Vector3(minf(head, size.x) * 0.7, head * 0.3, head * 0.4), accent])
-	var tail := size.z * float(parts["tail"])
-	if tail > 0.01:
-		out.append([Vector3(0, legs + trunk * 0.8, z0 + tail * 0.5), Vector3(size.x * 0.25, trunk * 0.25, tail), accent])
-	if not no_legs:
-		var w := maxf(size.x * LEG_THICKNESS, 0.03)
-		var two_legs: bool = p_def["body"] == "waystone:walker_bird"
-		for x: float in [-1.0, 1.0]:
-			for z: float in ([0.5] if two_legs else [0.12, 0.88]):
-				out.append([Vector3(x * (size.x * 0.5 - w), legs * 0.5, z0 - trunk_length * z), Vector3(w, legs + 0.02, w), accent.darkened(0.25)])
-	return out
-
-
-static func _build(list: Array) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for e: Array in list:
-		_add_box(st, e[0], e[1], e[2])
-	return st.commit()
-
-
-## Une boîte à faces plates, triangles dans le sens des aiguilles d'une montre
-## vus de dehors.
-static func _add_box(st: SurfaceTool, center: Vector3, size: Vector3, color: Color) -> void:
-	for axis in 3:
-		for side: float in [-1.0, 1.0]:
-			var n := Vector3.ZERO
-			n[axis] = side
-			var u := Vector3.ZERO
-			u[(axis + 1) % 3] = 1.0
-			var v := n.cross(u)
-			var c := center + n * size * 0.5
-			var du := u * size * 0.5
-			var dv := v * size * 0.5
-			for p: Vector3 in [c - du - dv, c + du + dv, c + du - dv, c - du - dv, c - du + dv, c + du + dv]:
-				st.set_color(color)
-				st.set_normal(n)
-				st.add_vertex(p)
-
-
-static func _shared_material() -> StandardMaterial3D:
-	if _material == null:
-		_material = StandardMaterial3D.new()
-		_material.vertex_color_use_as_albedo = true
-		_material.vertex_color_is_srgb = true
-		_material.roughness = WS.STYLE_ROUGHNESS
-	return _material
 
 
 ## Voile blanc par-dessus la bête visée. Par bête (material_overlay) : le

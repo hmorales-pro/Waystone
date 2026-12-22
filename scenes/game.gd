@@ -746,6 +746,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
 	hud.animal_field = animal_field
+	animal_field.sky = sky
 	local_player.interaction.animal_field = animal_field
 	hud.set_rules(world_rules)
 	hud.journal = journal

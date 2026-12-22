@@ -27,6 +27,9 @@ const WAYSTONE_FROZEN_MOTHER := Vector3i(1018, 68, 1041)
 ## crabes, marsouins, puis le troupeau d'accueil), empreinte du relief de
 ## TEST_SEED au jalon 9 (les bêtes ne touchent pas au relief).
 const HERD_SITES_SEEDS := 12
+## Graines où une bête du troupeau d'accueil est en vue directe du point
+## d'arrivée, au moins (45 sur 50 avec tools/herd_sites_check.gd).
+const HERD_IN_VIEW_MIN := 11
 const HERD_SITES_BENCH_MAX_MS := 2000.0
 const HERD_FROZEN_CELLS: Array[Vector2i] = [Vector2i(17, 10), Vector2i(14, 10), Vector2i(20, 10), Vector2i(7, 0)]
 const HERD_FROZEN_123 := '[["waystone:herd.17_10", "waystone:moss_deer", (1137, 71, 683), 2], ["waystone:herd.14_10", "waystone:glow_frog", (931, 65, 663), 6], ["waystone:herd.20_10", "waystone:sand_crab", (1294, 66, 658), 2], ["waystone:herd.7_0", "waystone:porpoise", (466, 63, 48), 4], ["waystone:herd.15_16", "waystone:bustard", (1017, 70, 1051), 4]]'
@@ -126,6 +129,9 @@ func _run() -> void:
 	_test("bêtes : instantané (12 octets par bête, bords du monde, bornes, octets mal formés)", _test_animal_snapshot)
 	_test("bêtes : instantané de chaque joueur (rayon, méfiance de lui seul, sursaut gardé, tour de rôle)", _test_animal_feed)
 	_test("bêtes : affichage (création, effacement, générations, espèce inconnue, sol, distance)", _test_animal_field)
+	_test("bêtes : corps des deux styles (budgets, taille, éléments, lueur, présent)", _test_animal_mesh)
+	_test("bêtes : animations (attitudes, cycles, une posture par activité)", _test_animal_motion)
+	_test("bêtes : détail selon la distance (près, loin, ombres, fondu)", _test_animal_detail)
 	_test("pierres de chemin : état, zones protégées, réseau, progression", _test_waystones_state)
 	_test("pierres de chemin : rallumer (familles du carnet, fragments, textes, distances, copie du client)",
 		_test_waystone_relight_pure)
@@ -1912,6 +1918,7 @@ static func _herd_seed_report(report: Dictionary) -> void:
 			or HerdSites.herd_in_cell(shape, sp, w["cell"].x, w["cell"].y, reg) != w:
 		wbad = "herd_in_cell ne rend pas le troupeau d'accueil à sa cellule"
 	report["seen"] = false
+	report["in_view"] = 0
 	var min_cheb := 1 << 30
 	if wbad.is_empty():
 		var def := Animals.species(w["species"], reg)
@@ -1934,6 +1941,27 @@ static func _herd_seed_report(report: Dictionary) -> void:
 					wbad = problem
 			seen_all = seen_all and seen
 		report["seen"] = seen_all
+		# En vue directe le jour de l'arrivée : relu ici d'une autre façon, par
+		# points (qui peuvent manquer un coin de bloc, jamais en inventer un).
+		var in_view := HerdSites.beasts_in_view(shape, sp, w, 0, reg)
+		report["in_view"] = in_view
+		var mother: Vector3i = WaystoneSites.mother_site(shape, sp).get("pos", Vector3i.ZERO)
+		var eye := sp + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+		var clear := 0
+		for rank in w["size"]:
+			var body := Vector3(HerdSites.wake_spot(shape, sp, w, rank, 0, reg)) + Vector3(0.5, def["size"].y * WS.ANIMAL_SIGHT_BODY, 0.5)
+			var hits := 0
+			for i in 1000:
+				var at := eye.lerp(body, i / 1000.0)
+				if (at - at.round()).abs()[(at - at.round()).abs().min_axis_index()] < 1e-3:
+					continue # sur une face : d'un côté ou de l'autre
+				var q := Vector3i(at.floor())
+				var o := q - mother
+				hits += int(Blocks.is_solid(shape.block_at(q.x, q.y, q.z)) or (absi(o.x) + absi(o.z) == 0 and o.y >= 0 and o.y < 4)
+					or (maxi(absi(o.x), absi(o.z)) == 1 and o.y == 0))
+			clear += int(hits == 0)
+		if clear < in_view or clear > in_view + 1:
+			wbad = "%d bêtes en vue, %d recomptées" % [in_view, clear]
 		if min_cheb <= WS.ANIMAL_SPAWN_KEEP_OUT:
 			wbad = "une bête à %d (Tchebychev) du départ" % min_cheb
 	report["min_cheb"] = min_cheb
@@ -2263,6 +2291,7 @@ func _test_herd_sites_seeds() -> void:
 	var slowest := 0.0
 	var fewest := {}
 	var welcome_far := 0.0
+	var in_view := 0
 	for r: Dictionary in reports:
 		slowest = maxf(slowest, r.get("ms", 0.0))
 		var errors: Dictionary = r.get("errors", {"calcul": "rien calculé"})
@@ -2274,14 +2303,17 @@ func _test_herd_sites_seeds() -> void:
 		check(Animals.is_gentle(Animals.species(w.get("species", ""), reg)), "seed %d : troupeau d'accueil doux (%s)"
 			% [r["seed"], w.get("species")])
 		welcome_far = maxf(welcome_far, w.get("distance", 0.0))
+		in_view += int(r.get("in_view", 0) > 0)
 		check(r.get("count", 0) >= 200 and r.get("count", 0) <= 600, "seed %d : %d troupeaux" % [r["seed"], r.get("count", 0)])
 		for region: String in WS.JOURNAL_LAND_REGIONS:
 			fewest[region] = mini(fewest.get(region, 1 << 30), r.get("per_region", {}).get(region, 0))
 	for region: String in WS.JOURNAL_LAND_REGIONS:
 		check(fewest[region] > 0, "chaque contrée terrestre a des troupeaux (%s : au moins %d)" % [region, fewest[region]])
 	check(reports.size() == HERD_SITES_SEEDS, "%d graines contrôlées" % reports.size())
-	print("    (%d graines en %d ms en parallèle, la plus lente %.0f ms ; minimum par contrée %s ; accueil au plus à %.1f)"
-		% [reports.size(), Time.get_ticks_msec() - t0, slowest, fewest, welcome_far])
+	check(in_view >= HERD_IN_VIEW_MIN, "une bête du troupeau d'accueil en vue directe à l'arrivée sur %d graines (au moins %d)"
+		% [in_view, HERD_IN_VIEW_MIN])
+	print("    (%d graines en %d ms en parallèle, la plus lente %.0f ms ; minimum par contrée %s ; accueil au plus à %.1f, en vue sur %d)"
+		% [reports.size(), Time.get_ticks_msec() - t0, slowest, fewest, welcome_far, in_view])
 
 
 ## Points des anneaux du troupeau d'accueil (welcome_herd) dans l'ordre où
@@ -2422,6 +2454,63 @@ func _test_herd_accept_and_fallback() -> void:
 		and HerdSites.herd_in_cell(s1, sp1, ws1["cell"].x, ws1["cell"].y, shy, ws1) == ws1,
 		"sans espèce douce : la première ancre valable du disque (%s en %s, avant %s en %s)"
 		% [ws1.get("species"), ws1.get("anchor"), w1.get("species"), w1.get("anchor")])
+
+	# En vue directe : la Pierre-Mère cache ce qui est derrière elle, le sol et
+	# les arbres aussi.
+	var stone := {"pos": Vector3i(1000, 200, 1000)}
+	var left := Vector3(995.5, 201.6, 1000.5)
+	var right := Vector3(1005.5, 201.2, 1000.4)
+	check(HerdSites.sight_clear(shape, left, right) and not HerdSites.sight_clear(shape, left, right, stone)
+		and not HerdSites.sight_clear(shape, right, left, stone) and HerdSites.sight_clear(shape, left, right + Vector3(0, 0, 4), stone)
+		and HerdSites.sight_clear(shape, left, left, stone), "la Pierre-Mère coupe la vue, pas à côté")
+	check(HerdSites.sight_clear(shape, Vector3(995.5, 204.2, 1000.5), right + Vector3.UP * 3.0, stone)
+		and not HerdSites.sight_clear(shape, sp + Vector3.UP * 1.6, sp + Vector3(0.2, -3, 0)), "ni au-dessus ; le sol, oui")
+	# Une ancre en vue passe d'abord, même plus loin sur l'anneau ; sans vue
+	# (œil sous terre), la première espèce douce de l'anneau, comme avant.
+	var ahead := 0
+	var bad_view := ""
+	for k: int in [123456789, 1, -999, 42, 7, 2026]:
+		var world := WorldShape.new(k)
+		var from := world.find_spawn_point()
+		var ring := _welcome_ring_order(k, HerdSites.spawn_column(from))
+		var chosen := HerdSites.welcome_herd(world, from, reg)
+		var blind := HerdSites.welcome_herd(world, from + Vector3.DOWN * 12.0, reg)
+		var first: int = ring[Vector2i(blind["anchor"].x, blind["anchor"].z)][0]
+		if HerdSites.beasts_in_view(world, from, chosen, 0, reg) == 0 or blind.is_empty() or blind["fallback"] \
+				or HerdSites.beasts_in_view(world, from + Vector3.DOWN * 12.0, blind, 0, reg) != 0 or not Animals.is_gentle(reg[blind["species"]]) \
+				or first > ring[Vector2i(chosen["anchor"].x, chosen["anchor"].z)][0]:
+			bad_view = "seed %d : %s, sans vue %s" % [k, chosen, blind]
+		ahead += int(blind != chosen and HerdSites.beasts_in_view(world, from, blind, 0, reg) == 0)
+	check(bad_view.is_empty() and ahead > 0, "accueil : une ancre en vue d'abord (%d fois autre chose que la première) ; sans vue, la première douce %s"
+		% [ahead, bad_view])
+	# À vue égale, une espèce qui dépasse l'herbe : graine 4, des crabes en vue
+	# d'abord, puis des outardes ; les mêmes toutes petites : les crabes.
+	var s4 := WorldShape.new(4)
+	var sp4 := s4.find_spawn_point()
+	var low := {}
+	for k in Animals.keys(reg):
+		var d: Dictionary = (reg[k] as Dictionary).duplicate(true)
+		d["size"] = Vector3(0.4, WS.ANIMAL_WELCOME_TALL - 0.2, 0.4)
+		low[k] = d
+	var tall4 := HerdSites.welcome_herd(s4, sp4, reg)
+	var low4 := HerdSites.welcome_herd(s4, sp4, low)
+	check(tall4["species"] == "waystone:bustard" and low4["species"] == "waystone:sand_crab" and low4["distance"] < tall4["distance"]
+		and HerdSites.beasts_in_view(s4, sp4, low4, 0, reg) > 0 and HerdSites.beasts_in_view(s4, sp4, tall4, 0, reg) > 0,
+		"accueil : à vue égale, une bête qui dépasse l'herbe (%s ; sinon %s)" % [tall4["species"], low4["species"]])
+	# Un lieu dégagé avant un lieu où une seule bête se voit, un seul jour :
+	# graine 42, des chèvres au premier anneau, douces et hautes elles aussi.
+	var s42 := WorldShape.new(42)
+	var sp42 := s42.find_spawn_point()
+	var open42 := HerdSites.welcome_herd(s42, sp42, reg)
+	var goats := {"key": HerdSites.cell_key(HerdSites.cell_of(1024, 1052)), "species": "waystone:crest_goat",
+		"anchor": Vector3i(1024, 88, 1052), "size": 3, "leash": WS.ANIMAL_WELCOME_LEASH}
+	check(HerdSites.beasts_in_view(s42, sp42, goats, 0, reg) == 1 and HerdSites.openness(s42, sp42, goats, reg) == 0
+		and HerdSites.openness(s42, sp42, open42, reg) > 0 and Animals.is_gentle(reg[open42["species"]]),
+		"accueil : le lieu dégagé d'abord (%s en %s)" % [open42["species"], open42["anchor"]])
+	check(HerdSites._welcome_score(reg["waystone:bustard"], HerdSites.WELCOME_OPEN) == HerdSites.WELCOME_BEST
+		and HerdSites._welcome_score(reg["waystone:sand_crab"], 0) > HerdSites._welcome_score(reg["waystone:moss_deer"], HerdSites.WELCOME_OPEN)
+		and HerdSites._welcome_score(reg["waystone:sand_crab"], 1) > HerdSites._welcome_score(reg["waystone:bustard"], 0),
+		"note d'une ancre en vue : douce, puis dégagée, puis haute")
 
 
 ## Sels libres, relief inchangé : les bêtes ne touchent ni au générateur ni à
@@ -2957,6 +3046,8 @@ func _test_herd(server: GameServer, species: String, a: Vector2i, size: int, lea
 	var v := k.ground.column(a, true)
 	var y := AnimalGround.feet_on(v, AnimalGround.moves_of(def), Animals.body_blocks(def))
 	var cell := HerdSites.cell_of(a.x, a.y)
+	if not k._welcome.is_empty() and k._welcome["cell"] == cell:
+		k._welcome = {} # le troupeau d'essai garde sa cellule
 	if k.herds.has(HerdSites.cell_key(cell)):
 		k._sleep(k.herds[HerdSites.cell_key(cell)])
 	var data := {"key": HerdSites.cell_key(cell), "cell": cell, "species": species, "anchor": Vector3i(a.x, y, a.y), "size": size,
@@ -4288,17 +4379,17 @@ func _test_animal_field() -> void:
 	field.setup({"enabled": true, "species": [DEER, "monpack:griffon"]}, null)
 	one.call(_snapshot_state(3, at, 1.0, AnimalBrain.Activity.GRAZE, AnimalSnapshot.FLAG_WARY, 0, 5), 10)
 	var v := field.view_of(3, 5)
-	check(v != null and v.position.distance_to(at) < 0.05 and v.species_key == DEER and v.is_wary() and v.pose == AnimalView.Pose.GRAZE,
+	check(v != null and v.position.distance_to(at) < 0.05 and v.species_key == DEER and v.is_wary() and v.state == AnimalMotion.State.GRAZE,
 		"premier état : la bête apparaît, à sa place")
 	field.advance(0.1)
-	check(v.visible and v.transparency > 0.5, "elle apparaît en fondu")
+	check(v.visible and v.alpha < 0.5 and is_equal_approx(v.part("body").transparency, 1.0 - v.alpha), "elle apparaît en fondu")
 	field.advance(0.4)
-	check(v.visible and v.transparency == 0.0 and field.drawn_count() == 1, "puis tout à fait")
+	check(v.visible and v.alpha == 1.0 and v.part("body").transparency == 0.0 and field.drawn_count() == 1, "puis tout à fait")
 	# Lissage, sans dépasser ; saut au loin.
 	one.call(_snapshot_state(3, at + Vector3(1, 0, 0), 1.0, AnimalBrain.Activity.WALK, 0, 0, 5), 11)
 	field.advance(1.0 / 60.0)
 	var x := v.position.x - at.x
-	check(x > 0.02 and x < 0.5 and not v.is_wary() and v.pose == AnimalView.Pose.STAND, "elle suit en douceur (%.2f)" % x)
+	check(x > 0.02 and x < 0.5 and not v.is_wary() and v.state == AnimalMotion.State.WALK, "elle suit en douceur (%.2f)" % x)
 	for i in 50:
 		field.advance(1.0 / 60.0)
 	check(absf(v.position.x - at.x - 1.0) < 0.05 and field.view_of(3, 5) == v, "jusqu'à sa place")
@@ -4315,8 +4406,9 @@ func _test_animal_field() -> void:
 	var w := field.view_of(3, 6)
 	check(w != null and w != v and field.view_of(3, 5) == null and v.leaving, "génération suivante : une autre bête")
 	# Espèce inconnue de ce jeu, rang hors de la table : silhouette neutre.
-	check(w.species_key == "monpack:griffon" and w.def["known"] == false and w.mesh.get_surface_count() == 1
-		and w.mesh.get_aabb().size.y > 0.3, "espèce inconnue : silhouette neutre")
+	field.advance(0.05)
+	check(w.species_key == "monpack:griffon" and w.def["known"] == false and w.near and w.part("body") != null and w.part("leg_fl") != null
+		and _beast_box(w.def, AnimalMotion.State.STAND, true).size.y > 0.3, "espèce inconnue : silhouette neutre")
 	one.call(_snapshot_state(9, at, 0.0, 15, 0, 200, 0), 15)
 	check(field.view_of(9, 0) != null and field.view_of(9, 0).species_key == WS.ANIMAL_UNKNOWN_KEY and not Animals.is_known(WS.ANIMAL_UNKNOWN_KEY)
 		and field.view_of(9, 0).activity < AnimalBrain.Activity.size(), "rang et activité hors bornes : pareil, sans erreur")
@@ -4414,19 +4506,352 @@ func _test_animal_field() -> void:
 	check(away.visible and away.position.distance_to(ledge) < 0.05, "de retour : recollée au sol (%.2f)" % (away.position.y - ledge.y))
 	on_stairs.free()
 	stairs.free()
-	# Corps provisoires : chaque espèce, chaque attitude, dans sa taille.
-	var bad := ""
+
+
+## Boîte qui contient la bête `def` dans l'attitude `state` (au même moment pour
+## toutes), présent compris ou non.
+func _beast_box(def: Dictionary, state: AnimalMotion.State, midpoly: bool, gift := true) -> AABB:
+	var m := AnimalMesh.measures(def)
+	var pose := AnimalMotion.pose(state, 0.7, 0.2, 1.3, m)
+	var root_at := AnimalMotion.root_transform(pose, m)
+	var parts := AnimalMesh.pieces(def, midpoly)
+	var out := AABB()
+	for piece: String in parts:
+		var at := root_at
+		if piece == AnimalMesh.GIFT:
+			if not gift:
+				continue
+			var on := AnimalMesh.gift_on(def, midpoly)
+			at = root_at * (Transform3D.IDENTITY if on == AnimalMesh.BODY else AnimalMotion.piece_transform(on, pose, m))
+		elif piece != AnimalMesh.BODY:
+			at = root_at * AnimalMotion.piece_transform(piece, pose, m)
+		var box := at * (parts[piece] as ArrayMesh).get_aabb()
+		out = out.merge(box) if out.size != Vector3.ZERO else box
+	return out
+
+
+## Corps des bêtes : budgets de chaque espèce et de chaque style, taille, mêmes
+## pièces dans les deux styles, cache, éléments, lueur, espèce inconnue.
+func _test_animal_mesh() -> void:
+	var over := ""
+	var odd := ""
+	var glows := ""
+	var unknown := Animals.species("monpack:licorne")
+	var defs: Array = [unknown]
 	for key in Animals.keys():
-		var def := Animals.species(key)
+		defs.append(Animals.species(key))
+	for def: Dictionary in defs:
 		var size: Vector3 = def["size"]
-		for pose: AnimalView.Pose in AnimalView.Pose.values():
-			var box := AnimalView.pose_mesh(def, pose).get_aabb()
-			if box.position.y < -0.02 or box.end.y > size.y * 1.35 or box.size.z > size.z * 2.0 or box.size.x > size.x * 1.6 \
-					or box.size.y < size.y * 0.3:
-				bad = "%s, attitude %d : %s pour %s" % [key, pose, box, size]
-	check(bad.is_empty(), "corps en boîtes à la taille de chaque espèce %s" % bad)
-	check(AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.LIE).get_aabb().size.y
-		< AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.STAND).get_aabb().size.y * 0.8, "couchée : plus basse")
+		var glow: Dictionary = def["look"]["glow"]
+		var gift: String = def["look"]["gift_feature"]
+		for midpoly: bool in [true, false]:
+			var what := "%s (%s)" % [def["key"], "mid-poly" if midpoly else "blocs"]
+			var parts := AnimalMesh.pieces(def, midpoly)
+			var near := AnimalMesh.triangle_count(def, midpoly, false)
+			var far := AnimalMesh.triangle_count(def, midpoly, true)
+			var limit := WS.ANIMAL_TRIANGLES_MAX if midpoly else WS.ANIMAL_BOX_PARTS_MAX * 12
+			if near > limit or near <= 0 or far > WS.ANIMAL_FAR_TRIANGLES_MAX or far <= 0 or far >= near or parts.size() > WS.ANIMAL_PARTS_MAX:
+				over += " %s : %d triangles, %d au loin, %d pièces ;" % [what, near, far, parts.size()]
+			if not midpoly and near % 12 != 0:
+				over += " %s : pas que des boîtes ;" % what
+			# Le présent a sa pièce, et elle seule ; chaque pièce a son pivot.
+			var well := parts.has(AnimalMesh.BODY) and parts.has(AnimalMesh.GIFT) == not gift.is_empty() \
+				and parts.has(AnimalMesh.gift_on(def, midpoly))
+			for piece: String in parts:
+				well = well and AnimalMesh.PIECES.has(piece) and (AnimalMesh.measures(def)["pivots"] as Dictionary).has(piece)
+			# Debout : les pieds au sol, à la taille de l'espèce (le présent peut
+			# dépasser au-dessus).
+			var box := _beast_box(def, AnimalMotion.State.STAND, midpoly)
+			var swims: bool = def["moves"] == "swim"
+			if not well or (not swims and absf(box.position.y) > size.y * 0.08) or box.size.y > size.y * 1.75 or box.size.y < size.y * 0.6 \
+					or box.size.z > size.z * 1.35 or box.size.x > maxf(size.x, size.z) * 1.6:
+				odd += " %s : %s pour %s ;" % [what, box, size]
+			# Une seule pièce au loin, de la même taille.
+			var distant := AnimalMesh.far_mesh(def, midpoly)
+			if absf(distant.get_aabb().position.y) > size.y * 0.08 or distant.get_aabb().size.y > size.y * 1.3 or distant.get_aabb().size.y < size.y * 0.6:
+				odd += " %s au loin : %s ;" % [what, distant.get_aabb()]
+			# Matériaux : celui du Passeur, plus la lueur s'il y en a une.
+			for mesh: ArrayMesh in parts.values() + [distant]:
+				for i in mesh.get_surface_count():
+					var mat := mesh.surface_get_material(i) as StandardMaterial3D
+					if mat != PasseurMesh.material() and (glow.is_empty() or mat != AnimalMesh.glow_material(glow) or not mat.emission_enabled):
+						glows += " %s ;" % what
+			if not glow.is_empty() and distant.get_surface_count() != 2:
+				glows += " %s : pas de lueur au loin ;" % what
+			if AnimalMesh.pieces(def, midpoly)[AnimalMesh.BODY] != parts[AnimalMesh.BODY] or AnimalMesh.far_mesh(def, midpoly) != distant:
+				odd += " %s : refaite à chaque appel ;" % what
+		if AnimalMesh.pieces(def, true).keys().any(func(p: String) -> bool:
+				return not AnimalMesh.pieces(def, false).has(p) and p != "tail"):
+			odd += " %s : pas les mêmes pièces dans les deux styles ;" % def["key"]
+	check(over.is_empty(), "budgets de triangles et de pièces, près et loin, dans les deux styles%s" % over)
+	check(odd.is_empty(), "corps à la taille de chaque espèce, mêmes pièces dans les deux styles, gardés%s" % odd)
+	check(glows.is_empty(), "un matériau partagé, plus la lueur des seules bêtes à « glow »%s" % glows)
+	# Lueur : la nuit seulement si « night_only », sinon un peu le jour aussi.
+	var frog: Dictionary = Animals.species("waystone:glow_frog")["look"]["glow"]
+	var always := {"color": Color.WHITE, "night_only": false}
+	check(AnimalMesh.glow_energy(frog, 0.0) == 0.0 and AnimalMesh.glow_energy(frog, 1.0) == WS.ANIMAL_GLOW_NIGHT_ENERGY
+		and AnimalMesh.glow_energy(always, 0.0) == WS.ANIMAL_GLOW_DAY_ENERGY and WS.ANIMAL_GLOW_NIGHT_ENERGY > WS.ANIMAL_GLOW_DAY_ENERGY,
+		"la rainette ne luit que la nuit")
+	AnimalMesh.set_night(1.0)
+	var lit := AnimalMesh.glow_material(frog).emission_energy_multiplier
+	AnimalMesh.set_night(0.0)
+	check(is_equal_approx(lit, WS.ANIMAL_GLOW_NIGHT_ENERGY) and AnimalMesh.glow_material(frog).emission_energy_multiplier == 0.0,
+		"le matériau suit la nuit")
+	# Tout élément connu se dessine sur tout archétype, présent ou non, sans
+	# erreur : un pack compose les siens.
+	var drawn := ""
+	for body: String in WS.ANIMAL_BODIES:
+		for f: String in WS.ANIMAL_FEATURES:
+			for gift: bool in [false, true]:
+				var look := {"features": [f], "glow": {"color": "#ffffff"}}
+				if gift:
+					look["gift_feature"] = f
+				var def := Animals.species_def("test:%s" % f.get_slice(":", 1), {"body": body, "look": look})
+				for midpoly: bool in [true, false]:
+					if not AnimalMesh.pieces(def, midpoly).has(AnimalMesh.BODY) or AnimalMesh.far_mesh(def, midpoly) == null:
+						drawn += " %s sur %s ;" % [f, body]
+	check(drawn.is_empty(), "chaque élément se dessine sur chaque archétype%s" % drawn)
+	# Deux définitions de même clé, données différentes (autre pack) : deux corps.
+	var small := Animals.species_def("test:meme", {"size": [0.4, 0.4, 0.4]})
+	var tall := Animals.species_def("test:meme", {"size": [0.4, 1.6, 1.6]})
+	check(AnimalMesh.far_mesh(small, true).get_aabb().size.y < AnimalMesh.far_mesh(tall, true).get_aabb().size.y * 0.5,
+		"même clé, autres données : un autre corps")
+	check(not FileAccess.get_file_as_string("res://client/animals/animal_mesh.gd").contains("Light3D.new")
+		and not FileAccess.get_file_as_string("res://client/animals/animal_view.gd").contains("Light3D.new"), "aucune lumière dans une bête")
+
+
+## Écart entre deux poses (rotations en radians, décalages en blocs) : le plus
+## grand de toutes leurs valeurs.
+static func _pose_gap(a: Dictionary, b: Dictionary) -> float:
+	var out := 0.0
+	for key: String in a.keys() + b.keys():
+		var va: Variant = a.get(key, 0.0 if b.get(key) is float else Vector3.ZERO)
+		var vb: Variant = b.get(key, 0.0 if va is float else Vector3.ZERO)
+		var gap: Variant = va - vb
+		out = maxf(out, absf(gap) if gap is float else (gap as Vector3).abs()[(gap as Vector3).abs().max_axis_index()])
+	return out
+
+
+## Animations des bêtes : choix de l'attitude, poses finies, périodiques, une
+## posture différente par activité (sans la couleur), fondu.
+func _test_animal_motion() -> void:
+	var A := AnimalBrain.Activity
+	var S := AnimalMotion.State
+	var G := AnimalMotion.Gait
+	var states := {}
+	for a: AnimalBrain.Activity in A.values():
+		states[a] = AnimalMotion.choose_state(0.0, a, G.WALK)
+	check(states[A.REST] == S.STAND and states[A.GRAZE] == S.GRAZE and states[A.ALERT] == S.ALERT and states[A.LOOK] == S.LOOK
+		and states[A.LIE] == S.LIE and states[A.STARTLE] == S.STARTLE and states[A.HAPPY] == S.HAPPY and states[A.EAT] == S.EAT
+		and states[A.WALK] == S.STAND and states[A.RUN] == S.STAND, "à l'arrêt : l'attitude de l'activité")
+	check(AnimalMotion.choose_state(1.4, A.WALK, G.WALK) == S.WALK and AnimalMotion.choose_state(6.0, A.RUN, G.WALK) == S.RUN
+		and AnimalMotion.choose_state(1.4, A.HOP, G.HOP) == S.HOP and AnimalMotion.choose_state(3.0, A.RUN, G.HOP) == S.HOP
+		and AnimalMotion.choose_state(2.0, A.SWIM, G.SWIM) == S.SWIM and AnimalMotion.choose_state(0.0, A.REST, G.SWIM) == S.SWIM
+		and AnimalMotion.choose_state(0.0, A.LOOK, G.SWIM) == S.LOOK, "en mouvement : l'allure de l'espèce")
+	check(AnimalMotion.choose_state(2.0, A.ALERT, G.WALK) == S.WALK and AnimalMotion.choose_state(2.0, A.STARTLE, G.WALK) == S.STARTLE
+		and AnimalMotion.choose_state(2.0, A.HAPPY, G.WALK) == S.HAPPY, "elle glisse encore : elle marche ; une réponse au joueur passe avant")
+	var between := (WS.ANIMAL_WALK_MIN_SPEED + WS.ANIMAL_WALK_STOP_SPEED) * 0.5
+	check(AnimalMotion.choose_state(between, A.WALK, G.WALK, false) == S.STAND and AnimalMotion.choose_state(between, A.WALK, G.WALK, true) == S.WALK,
+		"pas de va-et-vient au seuil")
+	check(AnimalMotion.gait_of(Animals.species("waystone:glow_frog")) == G.HOP and AnimalMotion.gait_of(Animals.species("waystone:porpoise")) == G.SWIM
+		and AnimalMotion.gait_of(Animals.species(DEER)) == G.WALK, "allure : du déplacement ou du corps")
+	var wild := ""
+	var broken := ""
+	var same := ""
+	var tall := ""
+	for key in Animals.keys() + ["monpack:licorne"]:
+		var def := Animals.species(key)
+		var m := AnimalMesh.measures(def)
+		var h: float = (def["size"] as Vector3).y
+		var gait := AnimalMotion.gait_of(def)
+		for state: AnimalMotion.State in S.values():
+			for i in 40:
+				var p := AnimalMotion.pose(state, i * 0.37, i * 0.05, i * 0.31, m)
+				var fine := p == AnimalMotion.pose(state, i * 0.37, i * 0.05, i * 0.31, m) and AnimalMotion.root_transform(p, m).is_finite()
+				for piece: String in m["pivots"]:
+					fine = fine and AnimalMotion.piece_transform(piece, p, m).is_finite()
+				for k: String in p:
+					fine = fine and (k == "swell" or k == "squash" or k == "tuck" or k == "root" or k == "root_rot" or k == "head_off"
+						or AnimalMesh.PIECES.has(k))
+				if not fine:
+					wild = "%s, attitude %d" % [key, state]
+			if AnimalMotion.is_moving(state):
+				# Un cycle entier : la même pose, et entre-temps elle a bougé.
+				var a := AnimalMotion.pose(state, 1.0, 1.0, 0.4, m)
+				var most := 0.0
+				for i in 12:
+					most = maxf(most, _pose_gap(a, AnimalMotion.pose(state, 1.0, 1.0, 0.4 + TAU * i / 12.0, m)))
+				if _pose_gap(a, AnimalMotion.pose(state, 1.0, 1.0, 0.4 + TAU, m)) > 1e-4 or most < 0.2 or AnimalMotion.stride(state, m) < 0.05:
+					broken = "%s, attitude %d (%.2f)" % [key, state, most]
+		# Chaque activité a sa posture, à tout moment.
+		var shown := {}
+		for a: AnimalBrain.Activity in A.values():
+			shown[AnimalMotion.choose_state(3.0 if a in [A.WALK, A.RUN, A.SWIM, A.HOP] else 0.0, a, gait)] = true
+		var list: Array = shown.keys()
+		if list.size() < 8:
+			same += " %s : %d attitudes ;" % [key, list.size()]
+		for i in list.size():
+			for j in i:
+				# Une allure se reconnaît à son cycle : son plus grand écart.
+				var least := INF
+				for t in 24:
+					var most := 0.0
+					for u in (8 if AnimalMotion.is_moving(list[i]) or AnimalMotion.is_moving(list[j]) else 1):
+						most = maxf(most, _pose_gap(AnimalMotion.pose(list[i], t * 0.41, 0.15 + t * 0.02, u * TAU / 8.0, m),
+							AnimalMotion.pose(list[j], t * 0.41, 0.15 + t * 0.02, u * TAU / 8.0, m)))
+					least = minf(least, most)
+				if least < 0.08:
+					same += " %s : %d et %d se ressemblent (%.2f) ;" % [key, list[i], list[j], least]
+		# Couchée, écrasée : plus basse que debout ; alerte, contente : plus haute.
+		var stand := _beast_box(def, S.STAND, true, false).end.y
+		if gait != G.SWIM and (_beast_box(def, S.LIE, true, false).end.y > stand - h * 0.05 or _beast_box(def, S.STARTLE, true, false).end.y > stand + h * 0.45
+				or _beast_box(def, S.ALERT, true, false).end.y < stand or _beast_box(def, S.HAPPY, true, false).end.y < stand):
+			tall += " %s ;" % key
+		if gait != G.SWIM and _beast_box(def, S.LIE, true, false).position.y < -h * 0.22:
+			tall += " %s : couchée dans le sol (%.2f) ;" % [key, _beast_box(def, S.LIE, true, false).position.y]
+	check(wild.is_empty(), "poses finies, toujours les mêmes au même moment, à clés connues %s" % wild)
+	check(broken.is_empty(), "une allure se répète à chaque cycle %s" % broken)
+	check(same.is_empty(), "chaque activité a sa posture, sans regarder la couleur%s" % same)
+	check(tall.is_empty(), "couchée plus basse, alerte et contente plus hautes%s" % tall)
+	# Les pieds ne glissent pas : une foulée de marche couvre l'arc des pattes.
+	var deer := AnimalMesh.measures(Animals.species(DEER))
+	check(absf(AnimalMotion.stride(S.WALK, deer) - 4.0 * float(deer["legs"]) * sin(AnimalMotion.WALK_LEG)) < 1e-4
+		and AnimalMotion.stride(S.RUN, deer) > AnimalMotion.stride(S.WALK, deer) * 1.5, "la course a de longues foulées")
+	check(is_equal_approx(AnimalMotion.phase_step(S.WALK, 1.0, 1.0, deer), TAU / AnimalMotion.stride(S.WALK, deer))
+		and AnimalMotion.phase_step(S.WALK, 0.0, 1.0, deer) == 0.0 and AnimalMotion.phase_step(S.SWIM, 0.0, 1.0, deer) > 0.0,
+		"la phase suit le chemin parcouru ; à la nage, elle ondule même sur place")
+	# À la surface : dessinée et visée au même endroit ; hors de l'eau, un
+	# corps de nageuse est posé au sol.
+	var porpoise := Animals.species("waystone:porpoise")
+	var ashore := Animals.species_def("test:phoque", {"body": "waystone:swimmer"})
+	var top := WS.SEA_LEVEL - WS.ANIMAL_SWIM_DROP + _beast_box(porpoise, S.ALERT, true).end.y
+	check(is_equal_approx(Animals.body_lift(porpoise), WS.ANIMAL_SWIM_RISE * (porpoise["size"] as Vector3).y) and top > WS.SEA_LEVEL
+		and Animals.body_lift(ashore) == 0.0 and Animals.body_lift(Animals.species(DEER)) == 0.0
+		and _beast_box(ashore, S.ALERT, true).position.y < 0.3, "bête qui nage : le dos à la surface (%.2f)" % (top - WS.SEA_LEVEL))
+	# Mélange : à moitié l'une, à moitié l'autre.
+	var mix := {}
+	var lie := AnimalMotion.pose(S.LIE, 0.0, 0.0, 0.0, deer)
+	AnimalMotion.add(mix, lie, 0.5)
+	AnimalMotion.add(mix, AnimalMotion.pose(S.ALERT, 0.0, 0.0, 0.0, deer), 0.5)
+	check(is_equal_approx((mix["root"] as Vector3).y, (lie["root"] as Vector3).y * 0.5) and is_equal_approx(mix["tuck"], float(lie["tuck"]) * 0.5),
+		"deux attitudes se mêlent à leur poids")
+
+
+## Détail selon la distance : pièces animées des plus proches, les autres d'un
+## seul dessin par espèce, ombres, présent, pas de trou au passage.
+func _test_animal_detail() -> void:
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		check(float(q["animal_lod_distance"]) < float(q["animal_distance"]) and float(q["animal_shadow_distance"]) <= float(q["animal_lod_distance"])
+			and int(q["animal_near_max"]) > 0 and float(q["animal_lod_distance"]) > WS.PLAYER_REACH + WS.THIRD_PERSON_DISTANCE,
+			"%s : distances des bêtes cohérentes (ombre ≤ détail < dessin)" % level)
+	var field := AnimalField.new()
+	root.add_child(field)
+	field.set_process(false)
+	field.setup({"enabled": true, "species": [DEER, BUSTARD]}, null)
+	var preset: Dictionary = WS.QUALITY_PRESETS[VisualSettings.quality()]
+	check(field.draw_distance == preset["animal_distance"] and field.lod_distance == preset["animal_lod_distance"]
+		and field.shadow_distance == preset["animal_shadow_distance"] and field.near_max == preset["animal_near_max"], "réglages de la qualité choisie")
+	field.lod_distance = 20.0
+	field.shadow_distance = 10.0
+	field.near_max = 4
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.position = Vector3(1000, 70, 1000)
+	var before := root.get_camera_3d()
+	cam.make_current()
+	# Six bêtes de 4 en 4 blocs, puis deux au loin.
+	var states: Array[AnimalSnapshot.State] = []
+	for i in 8:
+		states.append(_snapshot_state(i + 1, Vector3(1000, 70, 1000.0 - (4.0 + 4.0 * i if i < 6 else 40.0 + i)), 0.0, 0,
+			AnimalSnapshot.FLAG_GIFT if i == 0 else 0, i % 2))
+	var packet := [1]
+	var step := func(n: int) -> void:
+		for i in n:
+			field.receive(AnimalSnapshot.encode(states, packet[0]))
+			packet[0] += 1
+			field.advance(0.05)
+	step.call(12)
+	var near := func() -> Array:
+		var out := []
+		for i in 8:
+			if field.view_of(i + 1, 0).near:
+				out.append(i + 1)
+		return out
+	var far_of := func(key: String) -> int:
+		return (field._far[key] as AnimalFar).count() if field._far.has(key) else 0
+	check(near.call() == [1, 2, 3, 4] and field.near_count() == 4 and far_of.call(DEER) + far_of.call(BUSTARD) == 4 and field.drawn_count() == 8,
+		"les quatre plus proches en détail, les autres d'un seul dessin (%s, %d)" % [near.call(), far_of.call(DEER) + far_of.call(BUSTARD)])
+	var shadows := []
+	for i in 8:
+		if field.view_of(i + 1, 0).shadow:
+			shadows.append(i + 1)
+	check(shadows == [1, 2] and field.view_of(1, 0).part("body").cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		and field.view_of(3, 0).part("body").cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "ombres des plus proches seulement (%s)" % [shadows])
+	# Le présent se voit sur elle seule, tant qu'il est prêt.
+	check(field.view_of(1, 0).part(AnimalMesh.GIFT).visible and not field.view_of(3, 0).part(AnimalMesh.GIFT).visible
+		and field.view_of(1, 0).parts_shown() == field.view_of(3, 0).parts_shown() + 1, "présent prêt : l'élément paraît sur son corps")
+	states[0].flags = 0
+	step.call(1)
+	check(not field.view_of(1, 0).part(AnimalMesh.GIFT).visible, "présent donné : il disparaît")
+	# Le dessin lointain est là où elles sont, et les suit.
+	var far_deer: AnimalFar = field._far[DEER]
+	var placed := true
+	for b: AnimalView in far_deer.shown:
+		placed = placed and b.far_transform().origin.is_equal_approx(b.position) and far_deer.multimesh.custom_aabb.has_point(b.position)
+	check(far_deer.multimesh.mesh == AnimalMesh.far_mesh(Animals.species(DEER), VisualSettings.midpoly()) and far_deer.shown == [field.view_of(5, 0), field.view_of(7, 0)]
+		and placed, "au loin : elles, à leur place (%d)" % far_deer.count())
+	# La caméra s'éloigne (mode photo) : c'est d'elle qu'on mesure. À aucune
+	# image une bête n'est dessinée deux fois, ni oubliée.
+	var whole := true
+	for i in 80:
+		cam.position.z -= 0.5
+		step.call(1)
+		whole = whole and field.near_count() + far_of.call(DEER) + far_of.call(BUSTARD) == field.drawn_count() and field.near_count() <= 4
+	check(whole and field.view_of(8, 0).near and not field.view_of(1, 0).near, "d'un dessin à l'autre sans trou, d'après la caméra (%s)" % [near.call()])
+	# Marge au seuil : un pas d'un côté puis de l'autre ne change rien.
+	states.clear() # le même tableau : `step` l'a retenu
+	states.append(_snapshot_state(1, Vector3(1000, 70, 1000)))
+	cam.position = Vector3(1000, 70, 1019.5)
+	field.clear()
+	step.call(10)
+	var kept: bool = field.view_of(1, 0).near
+	cam.position.z = 1020.5
+	step.call(1)
+	kept = kept and field.view_of(1, 0).near
+	cam.position.z = 1022.0
+	step.call(1)
+	var gone: bool = not field.view_of(1, 0).near
+	cam.position.z = 1020.5
+	step.call(1)
+	check(kept and gone and not field.view_of(1, 0).near, "marge au seuil du détail")
+	# Couchée au loin : la même pièce, les pattes dans le sol ; en train
+	# d'apparaître : réduite.
+	states[0].activity = AnimalBrain.Activity.LIE
+	step.call(3)
+	var low := field.view_of(1, 0).far_transform()
+	check(low.origin.y < 70.0 - 0.3 and absf(low.basis.get_scale().y - 1.0) < 0.01, "au loin, couchée : plus basse (%.2f)" % (low.origin.y - 70.0))
+	# Au loin, rien n'est animé ; de près, tout l'est.
+	var v := field.view_of(1, 0)
+	var made := v.poses_made
+	step.call(5)
+	var idle := v.poses_made == made
+	cam.position.z = 1005.0
+	step.call(5)
+	check(idle and v.poses_made > made, "seules les bêtes proches sont animées")
+	# Changement d'attitude : en fondu, puis tout à fait.
+	states[0].activity = AnimalBrain.Activity.ALERT
+	step.call(1)
+	var mixed: float = v._weights[AnimalMotion.State.ALERT]
+	step.call(30)
+	check(mixed > 0.1 and mixed < 0.9 and v._weights[AnimalMotion.State.ALERT] > 0.99, "d'une attitude à l'autre en fondu (%.2f)" % mixed)
+	field.free()
+	cam.free()
+	if before != null:
+		before.make_current()
+	# Le Passeur n'a pas changé : mêmes triangles qu'avant les bêtes.
+	check(PasseurMesh.triangle_count(Appearance.from_nickname("Passeur"), false) <= WS.AVATAR_TRIANGLES_MAX
+		and PasseurMesh.triangle_count(Appearance.from_nickname("Passeur"), true) <= WS.AVATAR_FAR_TRIANGLES_MAX, "le Passeur garde son budget")
 
 
 ## Faux monde des tests d'affichage : un escalier de `slope` blocs par colonne
@@ -4737,10 +5162,10 @@ func _test_animal_aim() -> void:
 	# Visée : un voile par bête, le matériau du corps reste partagé.
 	var v := field.view_of(2, 0)
 	v.set_aimed(true)
-	check(v.material_overlay != null and v.material_override == field.view_of(3, 0).material_override
-		and field.view_of(3, 0).material_overlay == null, "visée : elle seule s'éclaircit")
+	check(v.part("body").material_overlay != null and v.part("head").material_overlay != null and v.part("body").mesh != null
+		and field.view_of(3, 0).part("body").material_overlay == null, "visée : elle seule s'éclaircit")
 	v.set_aimed(false)
-	check(v.material_overlay == null, "plus visée : comme avant")
+	check(v.part("body").material_overlay == null, "plus visée : comme avant")
 	# Bouffée : une par coup, même quand le serveur répond ; une pour le coup
 	# d'un autre ; elle disparaît seule.
 	var A := AnimalBrain.Activity
@@ -4752,7 +5177,7 @@ func _test_animal_aim() -> void:
 		field.advance(0.1)
 		far.activity = A.RUN
 		field.receive(AnimalSnapshot.encode([far], 3 + i))
-	check(field.puffs.is_empty() and field.get_children().all(func(n: Node) -> bool: return n is AnimalView or n.is_queued_for_deletion()), "la bouffée s'efface")
+	check(field.puffs.is_empty() and field.get_children().all(func(n: Node) -> bool: return n is AnimalView or n is AnimalFar or n.is_queued_for_deletion()), "la bouffée s'efface")
 	far.activity = A.STARTLE
 	field.receive(AnimalSnapshot.encode([far], 40))
 	field.receive(AnimalSnapshot.encode([far], 41))
@@ -5242,7 +5667,7 @@ func _touch_a_beast(player: Player) -> void:
 	var named: String = b.herd.def["name"]
 	var item: String = b.herd.def["gift"]["item"]
 	var n: int = b.herd.def["gift"]["n"]
-	check(interaction.target == null and not interaction._highlight.visible and v.aimed and v.material_overlay != null,
+	check(interaction.target == null and not interaction._highlight.visible and v.aimed and v.part("body").material_overlay != null,
 		"la bête visée s'éclaire, pas le bloc derrière elle")
 	var key := KeyLabels.of("interact")
 	check(v.has_gift() and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key], "aide : « %s »" % hud.hint_text())
@@ -5254,7 +5679,7 @@ func _touch_a_beast(player: Player) -> void:
 	var before: int = _game.world.get_block(cell)
 	_game.world.apply_block_change(cell, Blocks.STONE)
 	await _frames(3)
-	check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.material_overlay == null, "un bloc devant elle la cache")
+	check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null, "un bloc devant elle la cache")
 	_game.world.apply_block_change(cell, before)
 	await _frames(3)
 	check(interaction.beast() == v, "le bloc parti, on la vise de nouveau")
@@ -5279,7 +5704,7 @@ func _touch_a_beast(player: Player) -> void:
 	await _frames(3)
 	root.push_input(_key(KEY_E))
 	await _frames(1)
-	check(player.is_photo_mode() and v.visible and interaction.beast() == null and not v.aimed and v.material_overlay == null
+	check(player.is_photo_mode() and v.visible and interaction.beast() == null and not v.aimed and v.part("body").material_overlay == null
 		and not interaction.hit_beast() and not interaction.tend_beast() and actions.is_empty() and gestures.is_empty(),
 		"mode photo : ni visée, ni éclaircie, ni touchée (%s)" % [actions])
 	player.camera_rig.leave_photo()
@@ -15069,7 +15494,9 @@ func _test_solo_raft() -> void:
 		seated_ok = seated_ok and player.avatar.current_loop_emote() == "waystone:sit" \
 			and server.get_player(me).emote == "waystone:sit"
 	vm.stop_driving(4242)
-	await _frames(30)
+	# Le radeau qu'on voit, et le passager avec lui, suit avec retard celui du
+	# serveur : on le laisse ralentir avant de comparer.
+	await _frames(60)
 	check(seated_ok and player.avatar.current_loop_emote() == "waystone:sit"
 		and server.get_player(me).emote == "waystone:sit",
 		"passager assis sur le radeau qui avance : il le reste (joueur et serveur)")

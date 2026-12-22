@@ -307,7 +307,10 @@ func zones_changed(rect: Rect2i) -> void:
 	for cell: Vector2i in _replaced.keys():
 		if not herds.has(HerdSites.cell_key(cell)):
 			_replaced.erase(cell)
-	if not _welcome_awake():
+	# Une zone loin de l'anneau d'accueil n'y change rien.
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var ring := Rect2i(sc, Vector2i.ONE).grow(WS.ANIMAL_WELCOME_FALLBACK_MAX + 1)
+	if not _welcome_awake() and ring.intersects(rect):
 		_choose_welcome()
 
 
@@ -736,7 +739,7 @@ static func touch_refusal(p: ServerPlayer, b: Beast) -> String:
 	if p == null or b == null:
 		return REFUSAL_GONE
 	var reach := WS.PLAYER_REACH + WS.REACH_TOLERANCE + WS.ANIMAL_REACH_TOLERANCE
-	if AnimalAim.distance_to(p.eye_position(), b.pos, b.yaw, b.herd.def["size"]) > reach:
+	if AnimalAim.distance_to(p.eye_position(), b.pos + Vector3.UP * Animals.body_lift(b.herd.def), b.yaw, b.herd.def["size"]) > reach:
 		return REFUSAL_TOO_FAR
 	return ""
 
