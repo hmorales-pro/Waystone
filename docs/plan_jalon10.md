@@ -813,6 +813,16 @@ du jeu ne calcule jamais les troupeaux (les tests et les captures, si).
   l'anneau (une base doit être à 16 du départ au moins, sa zone fait 32 × 32 :
   c'est fréquent) prend la candidate suivante. Le critère « visible dès
   l'arrivée » ne vaut que pour un **monde neuf** ; ailleurs, au mieux.
+- **décidé après l'étape 4, à faire à l'étape 8 : « visible » veut dire « vue »,
+  pas seulement « assez près ».** Mesuré à l'étape 4 sur 51 seeds : une bête en
+  vue directe du point d'arrivée sur 25 seulement (rainettes 0 fois sur 11,
+  crabes 2 fois sur 6), le reste caché par le relief, les arbres ou la
+  Pierre-Mère. `welcome_herd` préfère donc, dans l'anneau, une ancre d'où des
+  bêtes sont en vue directe de l'œil du joueur au départ (pur, blocs de
+  `WorldShape.block_at`, Pierre-Mère comprise), et à vue égale une espèce assez
+  haute pour dépasser l'herbe ; sans ancre dégagée, l'ordre d'avant. La vue
+  préfère, elle ne supprime jamais le troupeau. Rien n'est sauvegardé : aucun
+  monde existant n'est touché.
 
 ### 4.3 Contrôles au réveil : le monde tel qu'il est
 
@@ -2036,7 +2046,7 @@ Chaque étape laisse le jeu jouable.
 | 5 | « Jalon 10 : objets qui ne sont pas des blocs (registre, inventaire, sac, postes, cuisine, glanage) » | `content/waystone/items.json`, `core/items.gd`, `core/inventory.gd`, `core/recipes.gd`, `core/glean.gd`, `core/blocks.gd` (`glean`), `core/journal.gd`, `server/game_server.gd` (mémoire des positions glanées), `server/server_player.gd` (`glean`, `KNOWN_KEYS`), `server/journal_keeper.gd`, `client/bag_panel.gd`, `client/item_icons.gd`, `client/journal_panel.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **24** | 2,75 j |
 | 6 | « Jalon 10 : approcher et chasser les bêtes ; présents et blocs nouveaux » | `core/animal_aim.gd`, `client/block_interaction.gd`, `client/player.gd`, `client/animals/animal_field.gd`, `client/animals/animal_fx.gd`, `server/game_server.gd`, `server/animal_keeper.gd`, `server/server_player.gd` (`animal_gifts`), `core/constants.gd`, `client/avatar/avatar_motion.gd` (geste), `core/blocks.gd`, `world/block_library.gd`, `core/recipes.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **25** | 2 j |
 | 7 | « Jalon 10 : l'appétit doux, manger et se reposer au coin du feu » | `core/body.gd`, `core/world_rules.gd`, `server/game_server.gd` (`request_eat`, repos), `server/server_player.gd` (bride), `client/player.gd` (course), `client/body_gauges.gd`, `client/bag_panel.gd`, `project.godot` (action `eat`), `client/key_labels.gd`, `client/avatar/avatar_motion.gd` (geste) | **26** | 1,5 j |
-| 8 | « Jalon 10 : les bêtes en mid-poly et en blocs, animées » | `client/animals/animal_mesh.gd`, `animal_motion.gd`, `animal_view.gd`, `animal_far.gd`, `client/visual_settings.gd`, `WS.QUALITY_PRESETS`, `tools/mesh_cost.gd` | 26 | 2,5 j |
+| 8 | « Jalon 10 : les bêtes en mid-poly et en blocs, animées » | `client/animals/animal_mesh.gd`, `animal_motion.gd`, `animal_view.gd`, `animal_far.gd`, `client/visual_settings.gd`, `WS.QUALITY_PRESETS`, `tools/mesh_cost.gd` ; **et le troupeau d'accueil en vue directe** (fin du §4.2, critère 1) : `world/herd_sites.gd`, `tools/herd_sites_check.gd`, tests | 26 | 2,5 j |
 | 9 | « Jalon 10 : l'onglet Bêtes du carnet » | `core/journal.gd` (`note_fact`), `content/waystone/carnet.json`, `server/journal_keeper.gd`, `server/animal_keeper.gd` (`player_sampled`), `scenes/game.gd`, `client/journal_panel.gd`, `client/animals/animal_icons.gd` | **27** | 1,5 j |
 | 10 | « Jalon 10 : outils facultatifs (hache et pioche) » | `content/waystone/items.json`, `core/recipes.gd`, `core/blocks.gd` (`family`), `server/game_server.gd` (`handle_break`), `client/avatar/first_person_arms.gd`, `client/bag_panel.gd` | **28** | 1 j |
 | 11 | « Jalon 10 : nourrir une bête qui suit un moment » (facultative) | `server/animal_keeper.gd`, `core/animal_brain.gd`, `core/animal_snapshot.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **29** | 0,75 j |
@@ -2057,6 +2067,10 @@ peut aussi réduire le jalon tôt.
    - dès l'arrivée, une bête du troupeau d'accueil est à 56 blocs ou moins du
      départ (dessinée en qualité basse) sur au moins 48 des 50 seeds de
      l'outil ;
+   - dès l'arrivée, au moins une bête du troupeau d'accueil est **en vue
+     directe** du point d'arrivée : viser 45 des 50 seeds (compté par
+     `tools/herd_sites_check.gd`) ; en dessous, dire le chiffre obtenu et ce
+     qui cache les bêtes, sans toucher au relief ;
    - aucune bête à moins de 16 blocs (Tchebychev) du départ ;
    - chaque contrée terrestre a un troupeau à moins de 600 blocs du départ sur
      au moins 45 des 50 seeds.
