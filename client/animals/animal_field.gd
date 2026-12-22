@@ -59,13 +59,19 @@ var _last_packet := -1
 var _silence := 0.0
 
 
-## `info` : world_info["animals"], vérifié (absent ou mal formé : pas de bêtes).
+## Vrai si des bêtes vivent dans cette partie, d'après `info`
+## (world_info["animals"] ; absent ou mal formé : non).
+static func has_beasts(info: Variant) -> bool:
+	return info is Dictionary and (info as Dictionary).get("enabled") == true \
+		and (info as Dictionary).get("species") is Array
+
+
+## `info` : world_info["animals"], vérifié (has_beasts).
 func setup(info: Variant, p_world: World) -> void:
 	clear()
 	world = p_world
 	species.clear()
-	enabled = info is Dictionary and (info as Dictionary).get("enabled") == true \
-		and (info as Dictionary).get("species") is Array
+	enabled = has_beasts(info)
 	if not enabled:
 		return
 	for key: Variant in (info as Dictionary)["species"]:

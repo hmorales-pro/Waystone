@@ -254,8 +254,13 @@ func moved(p: ServerPlayer, from: Vector3, accepted: bool, by_raft: bool) -> voi
 ## WS.UNDERGROUND_DEPTH sous la mer, avec au moins WS.UNDERGROUND_COVER blocs
 ## de terrain au-dessus de la tête (`ground_h` : hauteur du terrain).
 static func is_underground(ground_h: int, foot_y: float) -> bool:
-	return foot_y < WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH \
-		and ground_h - ceili(foot_y + WS.PLAYER_HEIGHT) >= WS.UNDERGROUND_COVER
+	return foot_y < WS.SEA_LEVEL - WS.UNDERGROUND_DEPTH and is_covered(ground_h, foot_y)
+
+
+## Vrai avec au moins WS.UNDERGROUND_COVER blocs de terrain au-dessus de la tête
+## (relief naturel : une carrière creusée à ciel ouvert compte aussi).
+static func is_covered(ground_h: int, foot_y: float) -> bool:
+	return ground_h - ceili(foot_y + WS.PLAYER_HEIGHT) >= WS.UNDERGROUND_COVER
 
 
 # --- Temps ---------------------------------------------------------------------------------

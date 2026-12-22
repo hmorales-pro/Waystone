@@ -82,10 +82,11 @@ const EMPTY_LOG_HINT := "Le voyage commence à peine."
 const GROUP_FRAGMENTS := "Fragments gravés"
 const GROUP_ELSEWHERE := "Ailleurs"
 const NO_STONES_TEXT := "Pas de pierres de chemin dans ce monde."
-## Onglet Bêtes : la ligne d'un monde sans bêtes, celle des espèces des
+## Onglet Bêtes : la ligne d'une partie sans bêtes (monde sans bêtes, ou
+## aucune cette fois : game.gd, rules_of), celle des espèces des
 ## contrées pas encore vues (rien d'autre dans l'onglet : la suivante), et le
 ## rappel du bas. Page d'une espèce : son présent, ou son absence.
-const NO_BEASTS_TEXT := "Pas de bêtes dans ce monde."
+const NO_BEASTS_TEXT := "Pas de bêtes dans cette partie."
 const OTHER_BEASTS_TEXT := "D'autres bêtes vivent ailleurs."
 const SOME_BEASTS_TEXT := "Des bêtes vivent sur cette île. Va doucement : elles se montrent."
 const SCARE_TEXT := "Frapper ({break_block}) fait fuir une bête ; elle se méfiera de toi."

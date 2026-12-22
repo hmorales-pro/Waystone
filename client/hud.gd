@@ -370,10 +370,12 @@ func entry_name_of(category: String, key: String) -> String:
 ## celles qui en parlent (condition dans la catégorie Pierres) sont sautées,
 ## pour qu'aucune piste ne reste impossible à finir ; celle qui demande
 ## d'approcher une bête aussi dans un monde sans bêtes (`rules` ; null : on ne
-## sait pas, gardée).
+## sait pas, gardée). Rien à sauter : `pistes` lui-même (appelé à chaque image).
 static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = null) -> Array:
 	var stones := ws != null and not ws.stones.is_empty()
 	var beasts := rules == null or rules.animals_enabled()
+	if stones and beasts:
+		return pistes
 	return pistes.filter(func(p: Dictionary) -> bool:
 		var cond: Variant = p.get("done")
 		if not cond is Dictionary:
@@ -384,7 +386,7 @@ static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = n
 
 ## La piste du moment (Journal.next_piste, pistes de ce monde), {} sans.
 func current_piste() -> Dictionary:
-	if journal == null or sky == null:
+	if journal == null or journal.pistes_done or sky == null:
 		return {}
 	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules))
 

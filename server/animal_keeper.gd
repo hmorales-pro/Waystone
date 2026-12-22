@@ -808,7 +808,8 @@ func tend(p: ServerPlayer, b: Beast) -> Dictionary:
 ## `elapsed` : depuis le relevé d'avant) : les espèces des bêtes éveillées
 ## proches entrent dans son carnet, et, s'il est calme, les faits « approchée »
 ## et « regardée » (WS.ANIMAL_SEEN_DISTANCE et suivantes). Un joueur est calme
-## comme pour les bêtes ; à pied, sur un radeau ou à la barre.
+## comme pour les bêtes ; à pied, sur un radeau ou à la barre. Du fond d'une
+## mine (JournalKeeper.is_covered), on ne voit pas les bêtes de la surface.
 func player_sampled(p: ServerPlayer, elapsed: float) -> void:
 	if not enabled:
 		return
@@ -816,8 +817,11 @@ func player_sampled(p: ServerPlayer, elapsed: float) -> void:
 	var calm := view != null and view.speed <= WS.ANIMAL_CALM_SPEED
 	var before: Dictionary = _watched.get(p.key, {})
 	var watching := {}
-	for b in beasts_near(p.position, WS.ANIMAL_WATCH_DISTANCE):
-		if absf(b.pos.y - p.position.y) > WS.ANIMAL_WATCH_DISTANCE:
+	var near := beasts_near(p.position, WS.ANIMAL_WATCH_DISTANCE)
+	var covered := not near.is_empty() and JournalKeeper.is_covered(
+		server.world.shape.surface_height(floori(p.position.x), floori(p.position.z)), p.position.y)
+	for b in near:
+		if not _is_within(b, p, WS.ANIMAL_WATCH_DISTANCE) or (covered and b.pos.y > p.position.y + WS.PLAYER_HEIGHT):
 			continue
 		var species: String = b.herd.def["key"]
 		if _is_within(b, p, WS.ANIMAL_SEEN_DISTANCE):
@@ -833,8 +837,7 @@ func player_sampled(p: ServerPlayer, elapsed: float) -> void:
 	_watched[p.key] = watching
 
 
-## À `distance` blocs ou moins à l'horizontale, et pas plus haut ni plus bas :
-## une bête ne se voit pas du fond d'une grotte.
+## À `distance` blocs ou moins à l'horizontale, et pas plus loin en hauteur.
 static func _is_within(b: Beast, p: ServerPlayer, distance: float) -> bool:
 	return Vector2(b.pos.x - p.position.x, b.pos.z - p.position.z).length() <= distance \
 		and absf(b.pos.y - p.position.y) <= distance

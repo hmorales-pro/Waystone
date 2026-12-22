@@ -25,6 +25,7 @@ var overrides := {}
 ## sur le préréglage, le temps d'une partie. Posés à chaque démarrage
 ## (GameServer.start), JAMAIS écrits (absents de to_dict) : un monde existant
 ## peut tourner une fois sans bêtes (tests, captures) sans que rien n'en reste.
+## Dans la copie d'un joueur : les bêtes absentes de la partie (game.gd, rules_of).
 var session_overrides := {}
 ## Champs inconnus du dictionnaire lu (version plus récente), réécrits tels quels.
 var extra := {}

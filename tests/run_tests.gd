@@ -4176,6 +4176,22 @@ func _test_animal_degraded() -> void:
 	_live(server, 4.0)
 	check(server._bases_unreadable and not server.animal_keeper.enabled and server.animal_keeper.herds.is_empty(),
 		"bases.json illisible : aucune bête dans cette partie")
+	# Le joueur le sait : ni piste, ni page, ni tampon impossibles, alors que la
+	# règle du monde, elle, permet les bêtes.
+	var game: GDScript = load("res://scenes/game.gd")
+	var info := server.world_info_for(server.get_player(72), [])
+	var shown: WorldRules = game.rules_of(info)
+	var pistes := Hud.pistes_for_world(CarnetContent.pistes(), null, shown).map(func(q: Dictionary) -> String: return q["key"])
+	var walker := Journal.new()
+	walker.note(Journal.CONTREES, "waystone:forest")
+	check(server.rules().animals_enabled() and WorldRules.from_network(info["rules"]).animals_enabled() and not shown.animals_enabled(),
+		"la règle permet les bêtes, la partie n'en a pas")
+	check(not "waystone:piste.animal" in pistes and pistes.back() == "waystone:piste.journal", "aucune piste impossible (%s)" % [pistes])
+	check(JournalPanel.beast_notes(walker, shown) == PackedStringArray([JournalPanel.NO_BEASTS_TEXT, ""])
+		and JournalPanel.page_entries(JournalPanel.Tab.BEASTS, walker, false, null, shown).is_empty()
+		and not JournalPanel.stamp_keys(walker, null, shown).has(Journal.ALL_ANIMALS), "carnet : rien à attendre des bêtes")
+	info["animals"] = {"enabled": true, "species": Animals.keys()}
+	check(game.rules_of(info).animals_enabled(), "bêtes annoncées par le serveur : la règle du monde s'applique")
 	server.players.clear()
 	_stop_server_only()
 	DirAccess.remove_absolute(WorldSave.world_dir(TEST_WORLD).path_join("bases.json"))
@@ -5928,6 +5944,20 @@ func _test_beast_sampling() -> void:
 	check(server.save.discoveries.by_of(Journal.BETES, DEER) == "Ana" and RpcLog.of(sent, "receive_discovery").is_empty(), "toujours vue d'abord par Ana")
 	k.player_left(ben)
 	check(not k._watched.has(ben.key), "parti du monde : oublié")
+	# Au fond d'une mine, sous elle : ni vue, ni regardée, même longtemps ; en
+	# contrebas à ciel ouvert (une pente), ce serait oui.
+	var under := func(foot_y: float) -> bool:
+		return JournalKeeper.is_covered(server.world.shape.surface_height(floori(b.pos.x), floori(b.pos.z)), foot_y)
+	var miner := _beast_player(server, 25, "Mia", b.pos + Vector3(0, -11, 0))
+	_live(server, 0.2)
+	for i in int(WS.ANIMAL_WATCH_SECONDS) + 2:
+		sample.call(miner)
+	check(under.call(miner.position.y) and miner.journal.count(Journal.BETES) == 0, "onze blocs sous elle, dans la roche : rien")
+	miner.position = b.pos + Vector3(0, -3, 0)
+	sample.call(miner)
+	check(not under.call(miner.position.y) and miner.journal.has(Journal.BETES, DEER), "trois blocs sous elle, presque à l'air libre : vue")
+	k.player_left(miner)
+	server.players.erase(25)
 	# Frappée, elle se méfie : ni approchée ni regardée par lui.
 	var cleo := _beast_player(server, 23, "Cléo", b.pos + Vector3(2, 0, 0))
 	_live(server, 0.2)
@@ -16553,7 +16583,8 @@ func _test_waystone_pistes() -> void:
 	# inconnues : gardée.
 	var beastless := WorldRules.from_dict({"preset": WS.RULES_DEFAULT, "overrides": {WS.RULE_ANIMALS: false}})
 	var beastly := WorldRules.with_preset(WS.RULES_DEFAULT)
-	check(Hud.pistes_for_world(all, ws, beastly) == all and Hud.pistes_for_world(all, ws).size() == all.size()
+	check(is_same(Hud.pistes_for_world(all, ws, beastly), all), "rien à sauter : la liste elle-même (demandée à chaque image)")
+	check(Hud.pistes_for_world(all, ws).size() == all.size()
 		and not "waystone:piste.animal" in keys_of.call(Hud.pistes_for_world(all, ws, beastless))
 		and Hud.pistes_for_world(all, ws, beastless).size() == all.size() - 1 and Hud.pistes_for_world(all, none, beastless).size() == all.size() - 2
 		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none, beastless)).get("key") == "waystone:piste.journal",

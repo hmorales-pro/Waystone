@@ -1205,12 +1205,14 @@ const ANIMAL_EMPTY_NOTE_SECONDS := 60.0
 const ANIMAL_GIFT_MEMORY_DAYS := 16
 
 ## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
-## secondes ; distances à l'horizontale, et pas plus haut ni plus bas) : une
-## espèce y entre quand une de ses bêtes éveillées est à ANIMAL_SEEN_DISTANCE
-## blocs ou moins, même vue d'un radeau. Faits, une fois chacun : « close »,
-## approchée calmement (ANIMAL_CALM_SPEED) à ANIMAL_CLOSE_DISTANCE blocs sans
-## qu'elle fuie ni se méfie ; « watched », regardée ANIMAL_WATCH_SECONDS
-## secondes de suite, calme, à ANIMAL_WATCH_DISTANCE blocs ou moins.
+## secondes ; distances à l'horizontale, et autant au plus en hauteur ; jamais
+## une bête de la surface pour qui a UNDERGROUND_COVER blocs de terrain
+## au-dessus de la tête) : une espèce y entre quand une de ses bêtes éveillées
+## est à ANIMAL_SEEN_DISTANCE blocs ou moins, même vue d'un radeau. Faits, une
+## fois chacun : « close », approchée calmement (ANIMAL_CALM_SPEED) à
+## ANIMAL_CLOSE_DISTANCE blocs sans qu'elle fuie ni se méfie ; « watched »,
+## regardée ANIMAL_WATCH_SECONDS secondes de suite, calme, à
+## ANIMAL_WATCH_DISTANCE blocs ou moins.
 const ANIMAL_SEEN_DISTANCE := 12.0
 const ANIMAL_CLOSE_DISTANCE := 3.0
 const ANIMAL_WATCH_DISTANCE := 16.0

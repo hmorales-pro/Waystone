@@ -210,7 +210,7 @@ func receive_world_info(info: Dictionary) -> void:
 	print("[Client] Monde reçu : seed %d" % world.shape.world_seed)
 	var received_rules: Variant = info.get("rules")
 	world_rules_received = received_rules if received_rules is Dictionary else {}
-	world_rules = WorldRules.from_network(received_rules)
+	world_rules = rules_of(info)
 	sky.sync_time(DayCycle.sanitize(info.get("time")))
 	inventory.load_dict(info.get("inventory", {}))
 	journal.load_save(info.get("journal"))
@@ -245,6 +245,17 @@ func receive_world_info(info: Dictionary) -> void:
 	_check_souvenirs()
 	if not multiplayer.is_server():
 		_check_terrain(info)
+
+
+## Règles à suivre à l'écran, d'après le monde reçu. Bêtes : le serveur peut
+## n'en réveiller aucune alors que la règle les permet (bases.json illisible,
+## registre vide) ; les pistes et le carnet font alors comme dans un monde sans
+## bêtes, le temps de cette partie, et n'attendent rien d'impossible.
+static func rules_of(info: Dictionary) -> WorldRules:
+	var rules := WorldRules.from_network(info.get("rules"))
+	if not AnimalField.has_beasts(info.get("animals")):
+		rules.session_overrides[WS.RULE_ANIMALS] = false
+	return rules
 
 
 ## Corps du Passeur reçu avec le monde (protocole 21) : {health, appetite,
