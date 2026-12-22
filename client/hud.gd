@@ -704,7 +704,7 @@ func day_line_text() -> String:
 
 
 ## Règles du monde reçues : ligne du menu pause (« Voyage — sans vol libre ·
-## forces » avec le corps du Passeur ; le nom seul sinon).
+## forces et appétit » avec le corps du Passeur ; le nom seul sinon).
 func set_rules(rules: WorldRules) -> void:
 	_rules = rules
 	bag_panel.rules = rules
@@ -1403,7 +1403,7 @@ func _debug_text() -> String:
 		lines.append(animal_field.debug_text())
 	if body_gauges != null and body_gauges.active:
 		lines.append("Forces : %d/%d — appétit : %d/%d" % [body_gauges.health, WS.BODY_HEALTH_MAX,
-			floori(body_gauges.appetite), int(WS.BODY_APPETITE_MAX)])
+			Body.appetite_pips(body_gauges.appetite), int(WS.BODY_APPETITE_MAX)])
 		# Chute suivie : connue du serveur seul (en solo ou chez l'hôte).
 		var sp: ServerPlayer = player.server.get_player(player.multiplayer.get_unique_id()) \
 			if player.server != null and player.server.is_running() else null

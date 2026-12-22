@@ -126,7 +126,8 @@ const HELM_BREATH := 0.03
 
 # --- Gestes (bras droit) : creuser (on lève, on frappe vers le bloc visé),
 # poser (on tend le bras vers la place visée), approcher la main d'une bête
-# (penché vers elle, le bras tendu, une caresse, puis on se redresse).
+# (penché vers elle, le bras tendu, une caresse, puis on se redresse), manger
+# (la main à la bouche, quelques bouchées, la tête à peine baissée).
 const DIG_RAISE := 2.7
 const DIG_RAISE_ELBOW := 1.4
 const DIG_STRIKE_ELBOW := 0.15
@@ -146,6 +147,16 @@ const TEND_TWIST := -0.14
 ## passages pendant le geste.
 const TEND_STROKE := 0.12
 const TEND_STROKES := 2.0
+## Manger : fin de la montée de la main, début de la descente ; épaule (devant,
+## rentrée vers la bouche) et coude pliés, tronc à peine penché ; bouchées
+## (va-et-vient de l'avant-bras, rad, et leur nombre).
+const EAT_KEYS := Vector2(0.24, 0.8)
+const EAT_SHOULDER := Vector2(0.3, 1.12)
+const EAT_SHOULDER_IN := 0.72
+const EAT_ELBOW := Vector2(0.6, 1.95)
+const EAT_LEAN := -0.05
+const EAT_BITE := 0.14
+const EAT_BITES := 2.0
 ## Fondu d'entrée et de sortie du geste (fraction du geste).
 const GESTURE_FADE_IN := 0.1
 
@@ -357,6 +368,7 @@ static func gesture_pose(gesture: int, t: float, look_pitch: float) -> Dictionar
 	var elbow := 0.0
 	var lean := 0.0
 	var twist := 0.0
+	var inward := 0.0
 	if gesture == WS.GESTURE_DIG:
 		if t < DIG_KEYS.x:
 			var k := smoothstep(0.0, DIG_KEYS.x, t)
@@ -381,9 +393,15 @@ static func gesture_pose(gesture: int, t: float, look_pitch: float) -> Dictionar
 		elbow = lerpf(TEND_ELBOW.x, TEND_ELBOW.y, k) + tend_stroke(t) * TEND_STROKE
 		lean = TEND_LEAN * k
 		twist = TEND_TWIST * k
+	elif gesture == WS.GESTURE_EAT:
+		var k := eat_reach(t)
+		shoulder = lerpf(EAT_SHOULDER.x, EAT_SHOULDER.y, k)
+		inward = EAT_SHOULDER_IN * k
+		elbow = lerpf(EAT_ELBOW.x, EAT_ELBOW.y, k) - eat_bite(t) * EAT_BITE
+		lean = EAT_LEAN * k
 	else:
 		out["weight"] = 0.0
-	out["shoulder_r"] = Vector3(shoulder, 0.0, 0.08)
+	out["shoulder_r"] = Vector3(shoulder, inward, 0.08)
 	out["elbow_r"] = Vector3(elbow, 0.0, 0.0)
 	out["spine"] = Vector3(lean, twist, 0.0)
 	return out
@@ -399,6 +417,17 @@ static func tend_stroke(t: float) -> float:
 	return sin(TAU * TEND_STROKES * t) * tend_reach(t)
 
 
+## Main portée à la bouche, à `t` (fraction du geste) : 0 en bas, 1 à la
+## bouche ; et la bouchée, de 0 (à la bouche) à 1 (un peu écartée).
+static func eat_reach(t: float) -> float:
+	return smoothstep(0.0, EAT_KEYS.x, t) * (1.0 - smoothstep(EAT_KEYS.y, 1.0, t))
+
+
+static func eat_bite(t: float) -> float:
+	var u := clampf((t - EAT_KEYS.x) / (EAT_KEYS.y - EAT_KEYS.x), 0.0, 1.0)
+	return 0.5 - 0.5 * cos(TAU * EAT_BITES * u)
+
+
 ## Durée (s) du geste `gesture`, 0 s'il est inconnu.
 static func gesture_time(gesture: int) -> float:
 	match gesture:
@@ -408,6 +437,8 @@ static func gesture_time(gesture: int) -> float:
 			return WS.AVATAR_PLACE_TIME
 		WS.GESTURE_TEND:
 			return WS.AVATAR_TEND_TIME
+		WS.GESTURE_EAT:
+			return WS.AVATAR_EAT_TIME
 	return 0.0
 
 

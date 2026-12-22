@@ -7,7 +7,7 @@ extends Node
 ## et le carnet à l'écran, touche J, remis à jour à l'ouverture). Jalon 8
 ## aussi : l'apparence de chaque Passeur (vérifiée par le serveur) et les
 ## émotes des autres joueurs (receive_player_emote). Jalon 10 : en Voyage,
-## les forces du Passeur (receive_body, jauges) et l'évanouissement
+## les forces et l'appétit du Passeur (receive_body, jauges) et l'évanouissement
 ## (receive_fainted : écran noir, réveil chez soi, repère sur la carte) ; et
 ## les bêtes autour de lui (receive_animals_state, AnimalField).
 
@@ -31,8 +31,16 @@ const AURORA_REPLAY_NOTICE := "L'aurore passe au nord."
 ## Corps du Passeur (jalon 10) : annonce à la première entrée dans un monde
 ## Voyage (une fois par joueur), blessure, évanouissement.
 const VOYAGE_NOTICE_TITLE := "Voyage"
-const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement. Tu ne perdras jamais rien."
+const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement, et l'appétit vient en marchant.\nTu ne perdras jamais rien."
+## La même, dans un monde Voyage sans appétit (réglage coupé).
+const VOYAGE_NOTICE_TEXT_NO_APPETITE := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement.\nTu ne perdras jamais rien."
 const HURT_NOTICE := "Tu t'es fait mal en tombant."
+## L'appétit (touches selon le clavier, KeyLabels.fill) : bas, puis vide ; et
+## vide quand il n'empêche que les forces de revenir (WS.BODY_HUNGRY_NO_SPRINT
+## faux).
+const APPETITE_LOW_NOTICE := "Ton ventre gargouille. Mange quelque chose ({eat})."
+const APPETITE_EMPTY_NOTICE := "Ton ventre est vide : tu ne cours plus, et la fatigue ne passe plus. ({eat} : manger)"
+const APPETITE_EMPTY_NOTICE_SPRINT := "Ton ventre est vide : la fatigue ne passe plus. ({eat} : manger)"
 const FAINT_TITLE := "Tu t'es évanoui…"
 const FAINT_TEXT_BASE := "Tu te réveilles près du totem de « %s ». Rien ne manque dans ton sac."
 const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manque dans ton sac."
@@ -94,6 +102,9 @@ var waystones := Waystones.from_network(null)
 ## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
 ## (Balade) ; affichage seulement.
 var body := {}
+## Ce que l'appétit a déjà fait dire (Body.Appetite) : un mot par passage sous
+## un seuil, pas à chaque cran.
+var _appetite_told := Body.Appetite.FINE
 ## États du corps reçus (receive_body) et évanouissements (receive_fainted),
 ## pour les tests.
 var bodies_received := 0
@@ -243,9 +254,35 @@ func _setup_body(state: Variant) -> void:
 		hud.body_gauges.setup(null)
 		return
 	body = {"health": (state as Dictionary).get("health"), "appetite": (state as Dictionary).get("appetite")}
+	hud.body_gauges.appetite_shown = world_rules.appetite_enabled()
 	hud.body_gauges.setup(body)
+	_follow_appetite()
 	if (state as Dictionary).get("new") == true:
-		hud.queue_text_card(VOYAGE_NOTICE_TITLE, VOYAGE_NOTICE_TEXT)
+		hud.queue_text_card(VOYAGE_NOTICE_TITLE,
+			VOYAGE_NOTICE_TEXT if world_rules.appetite_enabled() else VOYAGE_NOTICE_TEXT_NO_APPETITE)
+
+
+## L'appétit reçu (relu par les jauges) : le joueur sait s'il peut courir, et
+## un mot le dit au passage sous un seuil (bas, puis vide).
+func _follow_appetite() -> void:
+	if not world_rules.appetite_enabled():
+		return
+	local_player.appetite = hud.body_gauges.appetite
+	var level := Body.appetite_level(local_player.appetite)
+	if level > _appetite_told:
+		hud.notify(KeyLabels.fill(appetite_notice(level)))
+	_appetite_told = level
+
+
+## Ce que dit un appétit arrivé à `level` ("" : rien). `no_sprint` : voir
+## Body.too_hungry_to_run.
+static func appetite_notice(level: Body.Appetite, no_sprint := WS.BODY_HUNGRY_NO_SPRINT) -> String:
+	match level:
+		Body.Appetite.LOW:
+			return APPETITE_LOW_NOTICE
+		Body.Appetite.EMPTY:
+			return APPETITE_EMPTY_NOTICE if no_sprint else APPETITE_EMPTY_NOTICE_SPRINT
+	return ""
 
 
 ## Compare le relief calculé ici à celui de l'hôte. Une autre version du
@@ -300,8 +337,8 @@ func receive_player_left(peer_id: int) -> void:
 
 ## Geste d'un autre joueur (WS.GESTURES), envoyé par le serveur seulement
 ## après une action qu'il a acceptée (casser, poser, approcher la main d'une
-## bête ou la frapper). Purement visuel : perdu, il ne manque qu'un mouvement
-## de bras.
+## bête ou la frapper, manger). Purement visuel : perdu, il ne manque qu'un
+## mouvement de bras.
 @rpc("authority", "call_local", "unreliable")
 func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
@@ -542,9 +579,10 @@ func receive_mother(state: Dictionary, event: String) -> void:
 	mother_received.emit(event)
 
 
-## Forces (et appétit) du Passeur, envoyés par le serveur à lui seul quand
-## un cran change (Voyage, protocole 21) : {health, appetite, cause}. Une
-## chute fait pulser la jauge, passer un voile léger et le dit.
+## Forces et appétit du Passeur, envoyés par le serveur à lui seul quand un
+## cran change (Voyage, protocoles 21 et 26) : {health, appetite, cause}. Une
+## chute fait pulser la jauge, passer un voile léger et le dit ; une bouchée
+## acceptée (« eat ») fait mâcher le Passeur.
 @rpc("authority", "call_local", "reliable")
 func receive_body(state: Dictionary) -> void:
 	bodies_received += 1
@@ -555,6 +593,9 @@ func receive_body(state: Dictionary) -> void:
 	hud.body_gauges.set_state(state, hurt)
 	if hurt:
 		hud.notify(HURT_NOTICE)
+	if state.get("cause") == Body.CAUSE_EAT:
+		local_player.play_eat_gesture()
+	_follow_appetite()
 
 
 ## Évanoui (Voyage, protocole 21), à la place de receive_teleport : tout ce

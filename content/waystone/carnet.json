@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json) : ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; ses pages viendront avec l'onglet des bêtes.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json) : ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; ses pages viendront avec l'onglet des bêtes ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade).",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -314,6 +314,18 @@
 			"text": "Trois gestes brusques ({break_block}) et elle s'en va, sans mal, jusqu'au lendemain. Elle ne laisse rien derrière elle.",
 			"hint": "Une curieuse colle un peu trop ? Quelques gestes brusques suffisent.",
 			"log": "Chassé une bête un peu trop curieuse."
+		},
+		"waystone:eat": {
+			"name": "Manger",
+			"text": "{eat}, et le ventre se tait. L'appétit vient en marchant : quelques baies suffisent, une tourte tient bien plus longtemps au corps.",
+			"hint": "Un ventre qui gargouille se contente de peu : le feuillage a souvent quelque chose à offrir.",
+			"log": "Mangé un morceau en chemin."
+		},
+		"waystone:rest_by_fire": {
+			"name": "Se reposer au coin du feu",
+			"text": "Près d'un feu de camp ou de son totem, les forces reviennent bien plus vite. Assis ou debout, c'est la chaleur qui compte.",
+			"hint": "Après une mauvaise chute, on se remet mieux au chaud.",
+			"log": "Repris des forces au coin du feu."
 		}
 	},
 	"etapes": {

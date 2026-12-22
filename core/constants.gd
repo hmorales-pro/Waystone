@@ -55,8 +55,9 @@ const WORLDGEN_VERSION := 2
 ## world_info["inventory"], recettes à poste par clé et à sortie objet ; 25 :
 ## approcher et chasser les bêtes, request_tend_animal et request_hit_animal,
 ## geste GESTURE_TEND, présent prêt dans les drapeaux de l'instantané, blocs 27
-## à 29).
-const PROTOCOL_VERSION := 25
+## à 29 ; 26 : l'appétit doux, « appetite » qui baisse dans receive_body et
+## world_info["body"], request_eat, geste GESTURE_EAT).
+const PROTOCOL_VERSION := 26
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -552,7 +553,7 @@ const RULE_WAYSTONE_TRAVEL := "waystone:waystone_travel"
 ## unique de l'hôte pour un monde Voyage d'avant le jalon 10) le coupe.
 const RULE_BODY := "waystone:body"
 ## Réglage (jalon 10) : l'appétit doux (jamais sans le corps :
-## WorldRules.appetite_enabled). Ses effets arrivent à l'étape 7.
+## WorldRules.appetite_enabled). Un override faux laisse les forces seules.
 const RULE_APPETITE := "waystone:appetite"
 ## Réglage (jalon 10) : les bêtes (sans interface ; un override faux donne un
 ## monde sans bêtes, un réglage de session faux une partie sans bêtes :
@@ -1254,7 +1255,8 @@ const ANIMAL_AIM_LIGHTEN := 0.06
 # réveille chez soi, le sac au complet.
 
 ## Forces : crans entiers, de 0 à BODY_HEALTH_MAX. Appétit : réel, de 0 à
-## BODY_APPETITE_MAX (affiché en crans ; ses effets arrivent à l'étape 7).
+## BODY_APPETITE_MAX, compté en crans (Body.appetite_pips : un cran entamé
+## compte encore).
 const BODY_HEALTH_MAX := 10
 const BODY_APPETITE_MAX := 10.0
 ## Chutes : rien jusqu'à BODY_FALL_SAFE blocs, puis un cran perdu par
@@ -1294,6 +1296,29 @@ const BODY_RESET_RISE := 4.0
 const BODY_CUSHION_PROBE := 3
 ## Régénération : +1 cran de forces toutes les BODY_REGEN_SECONDS secondes.
 const BODY_REGEN_SECONDS := 30.0
+## Au coin du feu : à BODY_REST_REACH blocs ou moins d'un feu de camp ou d'un
+## totem dont on est membre, les forces reviennent BODY_REST_REGEN_FACTOR fois
+## plus vite. Le voisinage n'est relu que toutes les BODY_REST_CHECK_SECONDS
+## secondes.
+const BODY_REST_REACH := 4
+const BODY_REST_REGEN_FACTOR := 3.0
+const BODY_REST_CHECK_SECONDS := 1.0
+## Appétit doux : −1 cran toutes les BODY_APPETITE_SECONDS secondes (joueur
+## connecté), soit ~50 minutes d'un ventre plein à un ventre vide. Il ne blesse
+## JAMAIS : bas (BODY_LOW_APPETITE crans ou moins), un mot le dit ; vide, les
+## forces ne reviennent plus et l'on ne court plus (le client coupe la course,
+## le serveur bride la vitesse horizontale à BODY_HUNGRY_MAX_SPEED blocs/s :
+## entre la marche et la course). BODY_HUNGRY_NO_SPRINT faux : repli où un
+## ventre vide n'empêche que les forces de revenir.
+const BODY_APPETITE_SECONDS := 300.0
+const BODY_LOW_APPETITE := 2
+const BODY_HUNGRY_NO_SPRINT := true
+const BODY_HUNGRY_MAX_SPEED := 5.5
+## Marge (crans) sous laquelle un cran entamé est fini : les pas de temps
+## s'additionnent à un poil près.
+const BODY_APPETITE_EPSILON := 0.001
+## Le serveur n'accepte qu'une bouchée par BODY_EAT_INTERVAL secondes.
+const BODY_EAT_INTERVAL := 0.8
 ## Forces au réveil d'un évanouissement (et d'un corps relu à 0 ou illisible).
 const BODY_FAINT_HEALTH := 6
 ## Évanouissement, chez le joueur : écran noir avec la carte de texte pendant
@@ -1837,11 +1862,13 @@ const AVATAR_TURN_STEP := 0.5
 const AVATAR_FAR_UPDATE_RATE := 15.0
 ## Vitesse de virage du radeau (rad/s) qui fait pousser la barre à fond.
 const AVATAR_HELM_FULL_TURN := 1.0
-## Durée des gestes (s) : creuser (un coup), poser, et approcher la main d'une
-## bête (plus lent : la main s'arrête sur elle).
+## Durée des gestes (s) : creuser (un coup), poser, approcher la main d'une
+## bête (plus lent : la main s'arrête sur elle), manger (la main reste à la
+## bouche le temps de quelques bouchées ; pas plus long que BODY_EAT_INTERVAL).
 const AVATAR_DIG_TIME := 0.32
 const AVATAR_PLACE_TIME := 0.36
 const AVATAR_TEND_TIME := 0.9
+const AVATAR_EAT_TIME := 0.8
 ## Côté (blocs) du bloc tenu en main.
 const AVATAR_HELD_SIZE := 0.13
 ## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
@@ -1851,11 +1878,12 @@ const AVATAR_SCARF_DAMPING := 9.0
 const AVATAR_SCARF_FULL_SPEED := 8.0
 ## Gestes des joueurs, relayés par le serveur seulement après une action
 ## acceptée (receive_player_gesture) : casser (creuser, frapper une bête),
-## poser, et approcher la main d'une bête (jalon 10).
+## poser, approcher la main d'une bête et manger (jalon 10).
 const GESTURE_DIG := 1
 const GESTURE_PLACE := 2
 const GESTURE_TEND := 3
-const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE, GESTURE_TEND]
+const GESTURE_EAT := 4
+const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE, GESTURE_TEND, GESTURE_EAT]
 ## Le client envoie le bloc qu'il tient (request_hold) au plus une fois par
 ## ce délai (s) : tourner la molette n'inonde pas le serveur.
 const HELD_SYNC_DELAY := 0.15

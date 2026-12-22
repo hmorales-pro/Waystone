@@ -4,10 +4,12 @@ extends CharacterBody3D
 ## personne (automatique à la barre), P : mode photo (CameraRig).
 ## Contrôles : ZQSD/WASD (touches physiques), espace = sauter / nager vers le
 ## haut, Maj = courir, F = vol libre (espace/Ctrl pour monter/descendre ;
-## seulement si les règles du monde le permettent), Échap = pause.
+## seulement si les règles du monde le permettent), R = manger (seulement là où
+## l'appétit compte), Échap = pause.
 
 signal landed_first_time
-## Message à afficher au joueur (le HUD s'y abonne) : vol refusé…
+## Message à afficher au joueur (le HUD s'y abonne) : vol refusé, rien à
+## manger…
 signal notice_requested(text: String)
 
 @export var world: World
@@ -42,6 +44,8 @@ signal text_card_requested(title: String, text: String)
 ## Relecture d'une pierre rallumée autrefois (adoptée : son fragment n'est
 ## pas connu).
 const FADED_FRAGMENT_TEXT := "Rallumée autrefois. Les mots gravés se sont effacés."
+## Touche « eat » sans rien à manger dans le sac.
+const NOTHING_TO_EAT := "Rien à manger dans ton sac."
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -67,6 +71,9 @@ var flying := false
 ## Règles du monde reçues du serveur (set_rules) : Balade tant qu'on ne les
 ## connaît pas. Le serveur fait foi (il bride aussi la vitesse sans vol libre).
 var rules := WorldRules.new()
+## Appétit reçu du serveur (receive_body) : le ventre vide, on ne court plus
+## (can_sprint). Sans effet dans un monde où il ne compte pas.
+var appetite: float = WS.BODY_APPETITE_MAX
 ## Dernier refus du vol affiché (ms) : pas un message par appui sur F.
 var _fly_refused_ms := -1
 var in_water := false
@@ -257,6 +264,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		summon_raft()
 	elif event.is_action_pressed("go_home") and is_mouse_captured():
 		go_home()
+	elif event.is_action_pressed("eat") and is_mouse_captured():
+		eat()
 
 
 ## Règles du monde reçues : sans vol libre, on se pose.
@@ -428,6 +437,41 @@ func craft(key: String, times: int) -> void:
 		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
 
 
+## Manger (touche « eat » : la nourriture du sac qui comble le mieux le creux ;
+## bouton « Manger » du sac : `key`, celle qu'on a choisie). Seulement une
+## demande : le serveur vérifie, et le Passeur mâche quand receive_body le dit
+## (play_eat_gesture). Rien du tout, pas même un message, dans un monde où
+## l'appétit ne compte pas.
+func eat(key := "") -> void:
+	if not rules.appetite_enabled() or server == null:
+		return
+	if key.is_empty():
+		var gap := int(WS.BODY_APPETITE_MAX) - Body.appetite_pips(appetite)
+		# Le ventre plein, on demande quand même : le serveur le dit.
+		key = Items.best_food(inventory, maxi(gap, 1))
+	if key.is_empty():
+		notice_requested.emit(NOTHING_TO_EAT)
+		return
+	if avatar != null:
+		avatar.stop_emote()
+	server.request_eat.rpc_id(WS.SERVER_PEER_ID, key)
+
+
+## Le serveur a accepté la bouchée (receive_body, « eat ») : le Passeur et ses
+## bras mangent.
+func play_eat_gesture() -> void:
+	if avatar != null:
+		avatar.play_gesture(WS.GESTURE_EAT)
+	if arms != null:
+		arms.play_gesture(WS.GESTURE_EAT)
+
+
+## Vrai si la course est permise : toujours, sauf le ventre vide dans un monde
+## où l'appétit compte (le serveur bride alors la vitesse, ServerPlayer).
+func can_sprint() -> bool:
+	return not (rules.appetite_enabled() and Body.too_hungry_to_run(appetite))
+
+
 ## G (roue des émotes) : joue l'émote `key` (WS.EMOTES) tout de suite sur
 ## son Passeur, puis la demande au serveur (request_emote), qui la relaie
 ## aux autres s'il l'accepte. Mêmes refus que le serveur (Emotes.refusal) :
@@ -577,7 +621,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = maxf(velocity.y - WS.PLAYER_GRAVITY * WS.SWIM_GRAVITY_FACTOR * delta, -WS.SWIM_MAX_SINK_SPEED)
 	else:
-		var sprint := captured and Input.is_action_pressed("sprint")
+		var sprint := captured and Input.is_action_pressed("sprint") and can_sprint()
 		var speed := WS.PLAYER_SPRINT_SPEED if sprint else WS.PLAYER_WALK_SPEED
 		velocity.x = dir.x * speed
 		velocity.z = dir.z * speed

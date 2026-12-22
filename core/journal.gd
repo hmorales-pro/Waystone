@@ -47,6 +47,10 @@ const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
 const TEND_ANIMAL := "waystone:tend_animal"
 const SHOO_ANIMAL := "waystone:shoo_animal"
+## Voyage seulement (corps et appétit du Passeur) : ces deux-là n'existent pas
+## en Balade, leur page vide non plus (JournalPanel.page_entries).
+const EAT := "waystone:eat"
+const REST_BY_FIRE := "waystone:rest_by_fire"
 
 ## Étapes.
 const FIRST_NIGHT := "waystone:first_night"

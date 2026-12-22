@@ -70,6 +70,13 @@ var animal_gifts := AnimalGifts.new()
 ## (AnimalKeeper.takes_tend_turn, takes_hit_turn). Jamais sauvegardées.
 var last_tend := -INF
 var last_hit := -INF
+## Dernière bouchée (ms ; -1 : aucune), pour WS.BODY_EAT_INTERVAL. Jamais
+## sauvegardée.
+var last_eat_ms := -1
+## Au coin du feu au dernier relevé (GameServer._rests_by_fire), et secondes
+## avant le prochain.
+var by_fire := false
+var by_fire_wait := 0.0
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -79,7 +86,7 @@ var _last_report_ms := 0
 var _move_budget := 0.0
 ## Distance HORIZONTALE que le joueur a le droit de parcourir d'ici la
 ## prochaine position, dans un monde sans vol libre (blocs) : se remplit à
-## WS.VOYAGE_MAX_HORIZONTAL_SPEED (voir accept_reported_position).
+## walk_speed_max (voir accept_reported_position).
 var _walk_budget := 0.0
 ## Derniers déplacements horizontaux acceptés (ground_speed) : longueur
 ## (blocs) et temps écoulé depuis la position précédente (ms) de chacun, du
@@ -262,6 +269,16 @@ static func horizontal_limited(rules: WorldRules, p_raft_id: int, at_helm: bool)
 	return rules != null and not rules.free_flight() and p_raft_id == 0 and not at_helm
 
 
+## Vitesse horizontale permise à pied sans vol libre (blocs/s) :
+## WS.VOYAGE_MAX_HORIZONTAL_SPEED, et WS.BODY_HUNGRY_MAX_SPEED le ventre vide
+## (le client, prévenu par receive_body, ne court plus). `no_sprint` : voir
+## Body.too_hungry_to_run.
+func walk_speed_max(rules: WorldRules, no_sprint := WS.BODY_HUNGRY_NO_SPRINT) -> float:
+	if body != null and rules != null and rules.appetite_enabled() and Body.too_hungry_to_run(body.appetite, no_sprint):
+		return WS.BODY_HUNGRY_MAX_SPEED
+	return WS.VOYAGE_MAX_HORIZONTAL_SPEED
+
+
 ## Met à jour la position envoyée par le client. Un déplacement trop rapide
 ## (téléportation, triche) n'est pas pris d'un coup : la position du serveur
 ## avance vers la valeur reçue à WS.MAX_REPORTED_SPEED au plus, en temps réel
@@ -273,10 +290,11 @@ static func horizontal_limited(rules: WorldRules, p_raft_id: int, at_helm: bool)
 ## serveur a déjà fixé le point de départ (start_tracking).
 ## Garde-fou des règles (jalon 8) : dans un monde sans vol libre (`rules`), à
 ## pied (ni passager, ni à la barre : `at_helm`), le déplacement HORIZONTAL
-## est en plus bridé de la même façon à WS.VOYAGE_MAX_HORIZONTAL_SPEED : voler
-## ne fait pas voyager plus vite qu'en courant. La composante verticale (une
-## chute) n'est jamais bridée par ce garde-fou. Pas de remise au sol, pas de
-## message : la position du serveur avance seulement moins vite.
+## est en plus bridé de la même façon à walk_speed_max : voler ne fait pas
+## voyager plus vite qu'en courant, et l'on ne court pas le ventre vide. La
+## composante verticale (une chute) n'est jamais bridée par ce garde-fou. Pas
+## de remise au sol, pas de message : la position du serveur avance seulement
+## moins vite.
 ## Renvoie false si la valeur a été bridée ou rejetée.
 func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null, at_helm := false) -> bool:
 	if not p.is_finite():
@@ -287,8 +305,8 @@ func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null,
 	_last_report_ms = maxi(now_ms, _last_report_ms)
 	var cap := WS.MAX_REPORTED_SPEED * WS.MAX_REPORT_GAP
 	_move_budget = minf(_move_budget + WS.MAX_REPORTED_SPEED * elapsed, cap)
-	_walk_budget = minf(_walk_budget + WS.VOYAGE_MAX_HORIZONTAL_SPEED * elapsed,
-		WS.VOYAGE_MAX_HORIZONTAL_SPEED * WS.MAX_REPORT_GAP)
+	var walk_max := walk_speed_max(rules)
+	_walk_budget = minf(_walk_budget + walk_max * elapsed, walk_max * WS.MAX_REPORT_GAP)
 	var accepted := position.distance_to(target) <= _move_budget
 	var next := target if accepted else position.move_toward(target, _move_budget)
 	if horizontal_limited(rules, raft_id, at_helm):

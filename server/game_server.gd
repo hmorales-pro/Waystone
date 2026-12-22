@@ -39,6 +39,9 @@ signal offer_action(peer_id: int, key: String, refusal: String)
 ## Émis après chaque demande sur une bête (« approcher », « frapper »),
 ## acceptée (refusal = "") ou non ; `beast` : clé de la bête, ou "" (tests).
 signal animal_action(peer_id: int, action: String, beast: String, refusal: String)
+## Émis après chaque demande de manger dans un monde où l'appétit compte,
+## acceptée (refusal = "") ou refusée (tests).
+signal eat_action(peer_id: int, item_key: String, refusal: String)
 ## Émis quand le geste d'une action acceptée est diffusé (tests).
 signal gesture_relayed(peer_id: int, gesture: int)
 ## Émis quand une émote acceptée est relayée aux autres joueurs (tests).
@@ -1167,15 +1170,98 @@ func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
 		_send_body(p, Body.CAUSE_FALL)
 
 
-## Le temps passe pour les corps (régénération) : un message au joueur
-## seulement quand un cran change.
+## Le temps passe pour les corps des joueurs connectés : l'appétit baisse
+## (s'il compte dans ce monde), les forces reviennent, plus vite au coin du
+## feu. Un message au joueur seulement quand un cran change.
 func body_tick(delta: float) -> void:
-	if not rules().body_enabled():
+	var r := rules()
+	if not r.body_enabled():
 		return
+	var with_appetite := r.appetite_enabled()
 	for id: int in players:
 		var p: ServerPlayer = players[id]
-		if p.body != null and p.body.regen(delta):
+		if p.body == null:
+			continue
+		var peckish := with_appetite and p.body.digest(delta)
+		var warm := p.body.health < WS.BODY_HEALTH_MAX and _rests_by_fire(p, delta)
+		if p.body.regen(delta * (WS.BODY_REST_REGEN_FACTOR if warm else 1.0), with_appetite):
 			_send_body(p, Body.CAUSE_REGEN)
+			if warm:
+				journal_keeper.gesture(p, Journal.REST_BY_FIRE)
+		elif peckish:
+			_send_body(p, Body.CAUSE_NONE)
+
+
+## Au coin du feu : `p` est à WS.BODY_REST_REACH blocs ou moins d'un feu de
+## camp, ou du totem d'une base dont il est membre. Assis ou debout, peu
+## importe (une émote ne change aucune règle). Relu toutes les
+## WS.BODY_REST_CHECK_SECONDS secondes ; feux et totems sont toujours posés par
+## un joueur, donc dans les modifications (comme Recipes.station_near).
+func _rests_by_fire(p: ServerPlayer, delta: float) -> bool:
+	p.by_fire_wait -= delta
+	if p.by_fire_wait > 0.0:
+		return p.by_fire
+	p.by_fire_wait = WS.BODY_REST_CHECK_SECONDS
+	p.by_fire = false
+	var hearths: Array[int] = [Blocks.CAMPFIRE, Blocks.TOTEM]
+	for pos in world.edits.find_blocks_near(Vector3i(p.eye_position().floor()), WS.BODY_REST_REACH, hearths):
+		var base := bases.base_with_totem(pos)
+		if world.get_block(pos) == Blocks.CAMPFIRE or (base != null and base.is_member(p.key)):
+			p.by_fire = true
+			break
+	return p.by_fire
+
+
+## Le joueur mange `item_key` (clé d'une nourriture de son sac) : la touche
+## « Manger » choisit pour lui (Items.best_food), le sac le laisse choisir.
+@rpc("any_peer", "call_local", "reliable")
+func request_eat(item_key: String) -> void:
+	handle_eat(_sender(), item_key)
+
+
+## Raisons d'un refus de handle_eat. Les deux dernières ne sont jamais dites :
+## l'appétit ne compte pas dans ce monde (le client ne demande alors rien),
+## une bouchée est encore en cours.
+const EAT_REFUSAL_FULL := "Ton ventre est plein."
+const EAT_REFUSAL_NOT_FOOD := "Ça ne se mange pas."
+const EAT_REFUSAL_NONE_LEFT := "Tu n'en as plus dans ton sac."
+const EAT_REFUSAL_NO_APPETITE := "pas d'appétit dans ce monde"
+const EAT_REFUSAL_TOO_SOON := "bouchée en cours"
+
+
+## Mange si c'est possible : un objet de moins, l'appétit remonte (au plus
+## plein), le geste part chez les autres. Renvoie "" si c'est fait, sinon la
+## raison du refus. Pas de prédiction chez le client : il attend receive_body
+## (« eat »), et mâche alors.
+func handle_eat(peer_id: int, item_key: String) -> String:
+	var p := get_player(peer_id)
+	if p == null or p.body == null or not rules().appetite_enabled():
+		return EAT_REFUSAL_NO_APPETITE
+	_end_emote(p) # il s'est levé pour manger (Player.eat), même si c'est refusé
+	var registry: Variant = p.inventory.items_registry
+	var food := Items.food_value(item_key, registry) if Items.is_known(item_key, registry) else 0
+	var now := Time.get_ticks_msec()
+	var refusal := ""
+	if food <= 0:
+		refusal = EAT_REFUSAL_NOT_FOOD
+	elif not p.inventory.has_item(item_key):
+		refusal = EAT_REFUSAL_NONE_LEFT
+	elif p.body.is_sated():
+		refusal = EAT_REFUSAL_FULL
+	elif p.last_eat_ms >= 0 and now - p.last_eat_ms < WS.BODY_EAT_INTERVAL * 1000.0:
+		refusal = EAT_REFUSAL_TOO_SOON
+	if refusal.is_empty():
+		p.last_eat_ms = now
+		p.inventory.remove_item(item_key)
+		p.body.eat(food)
+		_broadcast_gesture(peer_id, WS.GESTURE_EAT)
+		_send_inventory(p)
+		_send_body(p, Body.CAUSE_EAT)
+		journal_keeper.gesture(p, Journal.EAT)
+	elif refusal != EAT_REFUSAL_TOO_SOON:
+		game.receive_message.rpc_id(peer_id, refusal)
+	eat_action.emit(peer_id, item_key, refusal)
+	return refusal
 
 
 func _send_body(p: ServerPlayer, cause: String) -> void:

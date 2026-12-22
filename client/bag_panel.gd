@@ -6,8 +6,9 @@ extends CenterContainer
 ##   clic met le bloc dans la case choisie de la barre (touches 1 à 9 pour
 ##   changer de case, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
 ##   (Items, jalon 10) et ne va pas dans la barre : « Provisions et
-##   trouvailles », puis « Outils » ; chaque section seulement si elle a
-##   quelque chose.
+##   trouvailles » (avec un bouton « Manger » sur la nourriture là où l'appétit
+##   compte), puis « Outils » ; chaque section seulement si elle a quelque
+##   chose.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (vert s'il y en a assez, sinon gris avec où le
 ##   trouver), le poste qui manque (« près d'un feu de camp »), et les boutons
@@ -56,19 +57,25 @@ const ENOUGH_COLOR := Color(0.56, 0.85, 0.56)
 const MISSING_COLOR := Color(0.6, 0.6, 0.62)
 const STATION_COLOR := Color(1.0, 0.72, 0.4)
 ## Sections des objets qui ne sont pas des blocs : cases plus basses (icône,
-## nom, nombre), trois par ligne.
+## nom, nombre), trois par ligne ; deux quand la nourriture a son bouton.
 const PROVISIONS_TITLE := "Provisions et trouvailles"
 const TOOLS_TITLE := "Outils"
 const PROVISION_COLUMNS := 3
+const PROVISION_COLUMNS_FOOD := 2
 const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
 const PROVISION_PADDING := 5
 ## Sous les provisions, dans un monde sans appétit.
 const NO_HUNGER_NOTE := "Dans ce monde, on n'a pas besoin de manger. Les bêtes, elles, aiment bien."
+## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
+const EAT_TEXT := "Manger"
+const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
+const EAT_TOOLTIP := "Rend %d crans d'appétit"
 
 var inventory: Inventory
 var interaction: BlockInteraction
-## Règles du monde (Hud.set_rules) : sans appétit, une note le dit.
+## Règles du monde (Hud.set_rules) : avec appétit, la nourriture se mange d'ici
+## (bouton) ; sans, une note le dit.
 var rules := WorldRules.new()
 var _box: VBoxContainer
 var _target_label: Label
@@ -372,17 +379,18 @@ func _rebuild_grid() -> void:
 	_grid.visible = not ids.is_empty()
 	for id in ids:
 		_grid.add_child(_make_item(id))
-	_add_section(PROVISIONS_TITLE, provisions)
+	_add_section(PROVISIONS_TITLE, provisions, PROVISION_COLUMNS_FOOD if rules.appetite_enabled() else PROVISION_COLUMNS)
 	if not rules.appetite_enabled() and provisions.any(func(k: String) -> bool: return Items.food_value(k) > 0):
 		var note := _small_label(NO_HUNGER_NOTE, MISSING_COLOR)
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_items_box.add_child(note)
-	_add_section(TOOLS_TITLE, tools)
+	_add_section(TOOLS_TITLE, tools, PROVISION_COLUMNS)
 	_fit_grid()
 
 
-## Titre puis cases des objets `keys` ; rien si la liste est vide.
-func _add_section(title: String, keys: Array[String]) -> void:
+## Titre puis cases des objets `keys`, `columns` par ligne ; rien si la liste
+## est vide.
+func _add_section(title: String, keys: Array[String], columns: int) -> void:
 	if keys.is_empty():
 		return
 	var label := Label.new()
@@ -390,11 +398,11 @@ func _add_section(title: String, keys: Array[String]) -> void:
 	label.add_theme_font_size_override("font_size", HEADER_FONT_SIZE)
 	_items_box.add_child(label)
 	var grid := GridContainer.new()
-	grid.columns = PROVISION_COLUMNS
+	grid.columns = columns
 	grid.add_theme_constant_override("h_separation", SEPARATION)
 	grid.add_theme_constant_override("v_separation", SEPARATION)
 	for key in keys:
-		grid.add_child(_make_provision(key))
+		grid.add_child(_make_provision(key, columns))
 	_items_box.add_child(grid)
 
 
@@ -449,6 +457,19 @@ func is_recipe_list_scrolling() -> bool:
 func craft(key: String, times: int) -> void:
 	if interaction != null and interaction.player != null:
 		interaction.player.craft(key, times)
+
+
+## Demande au serveur de manger `key` (il répond : le nombre baisse, la jauge
+## remonte, ou un mot dit pourquoi non).
+func eat(key: String) -> void:
+	if interaction != null and interaction.player != null:
+		interaction.player.eat(key)
+
+
+## Bouton « Manger » de l'objet `key`, ou null (tests, captures).
+func get_eat_button(key: String) -> Button:
+	var cell := _items_box.find_child("Provision_%s" % node_key(key), true, false)
+	return cell.find_child("Eat", true, false) as Button if cell != null else null
 
 
 ## Vrai si le poste `station` était à portée au dernier relevé (toujours vrai
@@ -625,14 +646,15 @@ func _unhover(entry: Variant) -> void:
 		hover(null)
 
 
-## Case d'un objet qui n'est pas un bloc : icône, nom et nombre. On ne la met
-## pas dans la barre : ce n'est pas un bouton.
-func _make_provision(key: String) -> PanelContainer:
+## Case d'un objet qui n'est pas un bloc (`columns` par ligne) : icône, nom et
+## nombre. On ne la met pas dans la barre : ce n'est pas un bouton ; de la
+## nourriture, là où l'appétit compte, a le sien (« Manger »).
+func _make_provision(key: String, columns: int) -> PanelContainer:
 	var count := inventory.get_item(key)
 	var cell := PanelContainer.new()
 	cell.name = "Provision_%s" % node_key(key)
 	cell.custom_minimum_size = Vector2(
-		(grid_width(COLUMNS) - (PROVISION_COLUMNS - 1) * SEPARATION) / PROVISION_COLUMNS, PROVISION_HEIGHT)
+		(grid_width(COLUMNS) - (columns - 1) * SEPARATION) / columns, PROVISION_HEIGHT)
 	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cell.tooltip_text = info_text(key, count)
 	var style := StyleBoxFlat.new()
@@ -659,6 +681,18 @@ func _make_provision(key: String) -> PanelContainer:
 	line.add_child(name_label)
 	if Items.max_of(key) > 1: # un outil : l'avoir ou pas, le nombre ne dit rien
 		line.add_child(_item_label(str(count)))
+	var food := Items.food_value(key)
+	if food > 0 and rules.appetite_enabled():
+		var button := Button.new()
+		button.name = "Eat"
+		button.text = EAT_TEXT
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_filter = Control.MOUSE_FILTER_PASS # la case reste survolée
+		button.add_theme_font_size_override("font_size", ITEM_FONT_SIZE)
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.tooltip_text = EAT_TOOLTIP_ONE if food == 1 else EAT_TOOLTIP % food
+		button.pressed.connect(func() -> void: eat(key))
+		line.add_child(button)
 	cell.mouse_entered.connect(func() -> void: hover(key))
 	cell.mouse_exited.connect(func() -> void: _unhover(key))
 	return cell

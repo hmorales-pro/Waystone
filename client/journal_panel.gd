@@ -60,6 +60,8 @@ const GESTURE_ICONS := {
 	Journal.RELIGHT_STONE: Blocks.WAYSTONE_LIT,
 	Journal.TEND_ANIMAL: "waystone:feather",
 	Journal.SHOO_ANIMAL: "waystone:shed_antler",
+	Journal.EAT: "waystone:berry_tart",
+	Journal.REST_BY_FIRE: Blocks.CAMPFIRE,
 }
 
 ## Textes fixes.
@@ -378,9 +380,12 @@ func detail_scroll_position() -> int:
 ## groupe, les entrées notées (par jour, puis dans l'ordre des données), puis
 ## les pages encore vides. Savoir-faire : les recettes, puis les gestes ;
 ## « Accueillir quelqu'un » n'a pas de page vide tant qu'aucun second pseudo
-## n'est venu. Pierres : stone_entries (`ws` : les pierres reçues). Les
-## entrées notées que le contenu du carnet ne décrit pas sont ignorées.
-static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = null) -> Array[Dictionary]:
+## n'est venu, ni « Manger » et « Se reposer au coin du feu » dans un monde où
+## cela n'existe pas (`rules` ; null : on ne sait pas, pas de page vide).
+## Pierres : stone_entries (`ws` : les pierres reçues). Les entrées notées que
+## le contenu du carnet ne décrit pas sont ignorées.
+static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = null,
+		rules: WorldRules = null) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if t < 0 or t >= TAB_CATEGORIES.size() or TAB_CATEGORIES[t].is_empty():
 		return out
@@ -393,9 +398,15 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 	var recipes: Array[String] = []
 	for r: Dictionary in Recipes.LIST:
 		recipes.append(Journal.recipe_key(r["key"]))
+	# Gestes qui n'ont pas (encore) lieu d'être dans ce monde.
+	var absent := {
+		Journal.WELCOME_GUEST: not had_guests,
+		Journal.EAT: rules == null or not rules.appetite_enabled(),
+		Journal.REST_BY_FIRE: rules == null or not rules.body_enabled(),
+	}
 	var gestures: Array[String] = []
 	for key in CarnetContent.keys_of(cat):
-		if not recipes.has(key) and (key != Journal.WELCOME_GUEST or had_guests or (j != null and j.has(cat, key))):
+		if not recipes.has(key) and (not absent.get(key, false) or (j != null and j.has(cat, key))):
 			gestures.append(key)
 	out.append_array(_group_entries(cat, recipes, j, GROUP_RECIPES))
 	out.append_array(_group_entries(cat, gestures, j, GROUP_GESTURES))
@@ -764,7 +775,7 @@ func refresh(keep_selection := true) -> void:
 	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
 	_tab_heading.text = TAB_NAMES[tab].to_upper()
 	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
-	_entries = page_entries(tab, j, _had_guests(), waystones)
+	_entries = page_entries(tab, j, _had_guests(), waystones, world_rules)
 	for i in _entries.size():
 		if not keep.is_empty() and _id(_entries[i]["cat"], _entries[i]["key"]) == keep:
 			selected = i

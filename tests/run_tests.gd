@@ -169,6 +169,8 @@ func _run() -> void:
 	_test("corps du Passeur : chutes, amortis, remontée, attente, régénération, sauvegarde", _test_body_pure)
 	_test("corps du Passeur : Voyage seulement, jamais avec le vol libre", _test_body_rules)
 	_test("corps du Passeur : serveur (Balade sans rien, joueurs d'avant, appui, choix unique de l'hôte)", _test_body_server)
+	_test("appétit : un cran en 5 min, jamais de blessure (2 h), repos au feu, manger, crans et mots", _test_appetite_pure)
+	_test("appétit : serveur (messages, repos au feu ou au totem, manger et refus, Balade muette)", _test_appetite_server)
 	_test("corps du Passeur : traces à 10 Hz (falaises, amortis, pentes de 30 blocs)", _test_body_traces)
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
@@ -4600,6 +4602,9 @@ class StubGame:
 	func receive_inventory(_data: Dictionary) -> void:
 		pass
 
+	func receive_body(_state: Dictionary) -> void:
+		pass
+
 	func receive_player_gesture(_peer_id: int, _gesture: int) -> void:
 		pass
 
@@ -7035,6 +7040,21 @@ func _test_avatar_motion() -> void:
 		and AvatarMotion.tend_reach(0.0) == 0.0 and AvatarMotion.tend_reach(1.0) == 0.0 and AvatarMotion.tend_reach(0.5) == 1.0
 		and AvatarMotion.gesture_time(WS.GESTURE_TEND) > 2.0 * AvatarMotion.gesture_time(WS.GESTURE_PLACE),
 		"approcher la main : bras tendu vers la bête, penché, sans hâte (%s)" % [tend])
+	# Manger : la main monte à la bouche, y reste le temps de deux bouchées, et
+	# redescend ; le geste est fini quand la bouchée suivante est permise.
+	var bones := PasseurMesh.skeleton(Appearance.from_nickname("Yuki"))
+	var wrist := func(g: Dictionary) -> Vector3:
+		var upper := Basis.from_euler(g["shoulder_r"])
+		return bones["shoulder_r"] + upper * (bones["elbow_r"] + Basis.from_euler(g["elbow_r"]) * bones["hand_r"])
+	var bite_at := lerpf(AvatarMotion.EAT_KEYS.x, AvatarMotion.EAT_KEYS.y, 0.5) # entre les deux bouchées : à la bouche
+	var mouth: Vector3 = bones["head"] + Vector3(0.0, 0.05, -0.15)
+	var at_mouth: Vector3 = wrist.call(AvatarMotion.gesture_pose(WS.GESTURE_EAT, bite_at, 0.0))
+	var at_rest: Vector3 = wrist.call(AvatarMotion.gesture_pose(WS.GESTURE_EAT, 0.0, 0.0))
+	check(at_mouth.distance_to(mouth) < 0.12 and at_rest.y < at_mouth.y - 0.2, "manger : la main à la bouche (%s, bouche %s, départ %s)" % [at_mouth, mouth, at_rest])
+	check(AvatarMotion.eat_reach(0.0) == 0.0 and AvatarMotion.eat_reach(1.0) == 0.0 and AvatarMotion.eat_reach(0.5) == 1.0
+		and AvatarMotion.eat_bite(0.0) == 0.0 and absf(AvatarMotion.eat_bite(bite_at)) < 0.001
+		and AvatarMotion.eat_bite(lerpf(AvatarMotion.EAT_KEYS.x, AvatarMotion.EAT_KEYS.y, 0.25)) > 0.99, "deux bouchées, la main à la bouche entre les deux")
+	check(AvatarMotion.gesture_time(WS.GESTURE_EAT) <= WS.BODY_EAT_INTERVAL, "geste fini avant la bouchée suivante")
 	# Écharpe : pend au repos, se soulève en courant, jamais dans le dos.
 	var rest := AvatarMotion.scarf_target(Vector3.ZERO, 0.0, 0.0, 0, 1)
 	var run := AvatarMotion.scarf_target(Vector3(0, 0, -8), 0.0, 0.0, 0, 1)
@@ -7048,7 +7068,7 @@ func _test_avatar_motion() -> void:
 
 func _test_avatar_network_rules() -> void:
 	check(WS.PROTOCOL_VERSION >= 11, "version du protocole : au moins 11 (position sur un radeau)")
-	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE, WS.GESTURE_TEND] and not WS.GESTURES.has(0),
+	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE, WS.GESTURE_TEND, WS.GESTURE_EAT] and not WS.GESTURES.has(0),
 		"gestes connus (0 : aucun)")
 	# Serveur : choix du bloc tenu validé, montré seulement s'il l'a.
 	var sp := ServerPlayer.new(5, "Essai", "")
@@ -7572,9 +7592,9 @@ func _test_fp_arms_pose() -> void:
 				if absf(pose["wrist"]) > 0.2:
 					wrist_moved[g] = true
 	check(finite, "poses finies")
-	check(WS.GESTURES.all(func(g: int) -> bool: return moved.has(g)), "creuser, poser et approcher la main bougent la main")
+	check(WS.GESTURES.all(func(g: int) -> bool: return moved.has(g)), "creuser, poser, approcher la main et manger bougent la main")
 	check(WS.GESTURES.all(func(g: int) -> bool: return wrist_moved.has(g)) and not wrist_moved.has(0),
-		"creuser, poser et approcher la main cassent le poignet (le geste se lit), pas le repos")
+		"creuser, poser, approcher la main et manger cassent le poignet (le geste se lit), pas le repos")
 	var rest := FirstPersonArms.pose(0, 1.0, {})
 	check((rest["hand"] as Vector3).is_equal_approx(FirstPersonArms.REST_HAND), "au repos (temps 0) : la main à sa place")
 	var low: Vector3 = FirstPersonArms.pose(0, 1.0, {"lower": 1.0})["hand"]
@@ -8876,7 +8896,7 @@ func _test_world_rules() -> void:
 	var voyage := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {}})
 	check(balade.free_flight() and balade.display_name() == "Balade" and balade.summary() == "vol libre permis",
 		"Balade : vol libre permis")
-	check(not voyage.free_flight() and voyage.display_name() == "Voyage" and voyage.summary() == "sans vol libre · forces",
+	check(not voyage.free_flight() and voyage.display_name() == "Voyage" and voyage.summary() == "sans vol libre · forces et appétit",
 		"Voyage : sans vol libre")
 	check(voyage.value(WS.RULE_FREE_FLIGHT) == false and voyage.value("monmod:inconnu") == null, "valeurs du préréglage")
 	check(WorldRules.with_preset(WS.RULES_VOYAGE).to_dict() == {"preset": WS.RULES_VOYAGE, "overrides": {}},
@@ -9039,6 +9059,32 @@ func _test_voyage_speed_guard() -> void:
 	check(free[2] and is_equal_approx(free[0], WS.PLAYER_FLY_SPEED * seconds), "Balade : vol inchangé")
 	var no_rules: Array = run.call(null, WS.PLAYER_FLY_SPEED, 0.0, 0, false)
 	check(no_rules[2], "sans règles (appel d'avant le jalon 8) : inchangé")
+	# Le ventre vide (jalon 10) : bridé entre la marche et la course ; pas dans
+	# un monde sans appétit, ni si le repli est choisi (no_sprint faux).
+	var hungry_run := func(rules: WorldRules, appetite: float, speed: float, raft: int) -> Array:
+		var hp := ServerPlayer.new(4, "Creux", proof)
+		hp.body = Body.from_save({"health": 10, "appetite": appetite})
+		hp.position = Vector3(500, 120, 500)
+		hp.raft_id = raft
+		hp.start_tracking(1000)
+		var all_ok := true
+		for i in range(1, steps + 1):
+			all_ok = hp.accept_reported_position(Vector3(500.0 + speed * i * step_ms / 1000.0, 120, 500), 1000 + i * step_ms, rules, false) and all_ok
+		return [hp.position.x - 500.0, all_ok]
+	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
+	var empty_run: Array = hungry_run.call(voyage, 0.0, WS.PLAYER_SPRINT_SPEED, 0)
+	check(WS.PLAYER_WALK_SPEED < WS.BODY_HUNGRY_MAX_SPEED and WS.BODY_HUNGRY_MAX_SPEED < WS.PLAYER_SPRINT_SPEED
+		and not empty_run[1] and absf(empty_run[0] - WS.BODY_HUNGRY_MAX_SPEED * seconds) < 0.05,
+		"ventre vide : course bridée à %.1f blocs/s (%.2f blocs en %d s)" % [WS.BODY_HUNGRY_MAX_SPEED, empty_run[0], seconds])
+	check(hungry_run.call(voyage, 0.0, WS.PLAYER_WALK_SPEED, 0)[1], "ventre vide : on marche toujours")
+	check(hungry_run.call(voyage, 0.5, WS.PLAYER_SPRINT_SPEED, 0)[1], "un cran entamé : on court encore")
+	check(hungry_run.call(voyage, 0.0, WS.PLAYER_SPRINT_SPEED, 7)[1], "ventre vide sur un radeau : passager non bridé")
+	check(hungry_run.call(no_appetite, 0.0, WS.PLAYER_SPRINT_SPEED, 0)[1] and hungry_run.call(balade, 0.0, WS.PLAYER_FLY_SPEED, 0)[1],
+		"sans appétit dans ce monde, en Balade : jamais bridé pour cela")
+	var hungry := ServerPlayer.new(5, "Repli", proof)
+	hungry.body = Body.from_save({"health": 10, "appetite": 0})
+	check(hungry.walk_speed_max(voyage, true) == WS.BODY_HUNGRY_MAX_SPEED and hungry.walk_speed_max(voyage, false) == WS.VOYAGE_MAX_HORIZONTAL_SPEED,
+		"BODY_HUNGRY_NO_SPRINT faux : pas de bride")
 	# Téléportation (H, entrée) : start_tracking remet la réserve à zéro.
 	var p := ServerPlayer.new(3, "Retour", proof)
 	p.position = Vector3(100, 70, 100)
@@ -10634,7 +10680,8 @@ func _test_carnet_content() -> void:
 			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
-			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL],
+			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
+			Journal.EAT, Journal.REST_BY_FIRE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
@@ -10656,8 +10703,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 9,
-		"19 matières (11 blocs, 8 objets), les recettes et 9 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 11,
+		"19 matières (11 blocs, 8 objets), les recettes et 11 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -10774,6 +10821,7 @@ func _test_key_labels() -> void:
 	logical.keycode = KEY_J
 	check(KeyLabels.key_name(logical) == "J" and KeyLabels.of("toggle_journal") == "J" and KeyLabels.of("toggle_map") == "M",
 		"touche logique (J du carnet, M de la carte) : la lettre elle-même")
+	check(KeyLabels.of("eat") == "R" and KeyLabels.fill("({eat} : manger)") == "(R : manger)", "manger : la lettre R du clavier")
 	# Libellés gardés en mémoire (aide du HUD refaite à chaque image), oubliés
 	# au retour du focus (KeyLabels.forget).
 	var action := &"test_touche_gardee"
@@ -10926,6 +10974,24 @@ func _test_journal_texts() -> void:
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
 	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 9, "avec des invités : accueillir")
+	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
+	# sans connaître les règles, pas même une page vide) ; notés, gardés.
+	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
+		return JournalPanel.page_entries(JournalPanel.Tab.SKILLS, who, false, null, rules).map(
+			func(e: Dictionary) -> String: return e["key"])
+	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
+	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
+	var in_voyage: Array = skills_of.call(j, voyage)
+	check(in_voyage.size() == Recipes.LIST.size() + 10 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
+	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
+		var plain: Array = skills_of.call(j, rules)
+		check(not plain.has(Journal.EAT) and not plain.has(Journal.REST_BY_FIRE), "Balade : ni l'une ni l'autre")
+	var resting: Array = skills_of.call(j, no_appetite)
+	check(not resting.has(Journal.EAT) and resting.has(Journal.REST_BY_FIRE), "Voyage sans appétit : le repos seulement")
+	var eaten := Journal.new()
+	eaten.note(Journal.SAVOIR_FAIRE, Journal.EAT, {"day": 1})
+	check((skills_of.call(eaten, WorldRules.with_preset(WS.RULES_BALADE)) as Array).has(Journal.EAT), "déjà noté : gardé partout")
 	check(JournalPanel.page_entries(JournalPanel.Tab.TRAVELS, j, true).is_empty() and JournalPanel.page_entries(9, j, true).is_empty(),
 		"Voyages, onglet inconnu : pas d'entrées")
 	check(JournalPanel.hint_text(Journal.SAVOIR_FAIRE, "waystone:lantern") == CarnetContent.hint_of(Journal.SAVOIR_FAIRE, "waystone:lantern"),
@@ -11559,6 +11625,217 @@ func _test_body_pure() -> void:
 		and WS.RULE_APPETITE.begins_with("waystone:"), "clés texte ; l'évanouissement n'est pas une découverte")
 
 
+## Appétit doux (étape 7), logique pure.
+func _test_appetite_pure() -> void:
+	var game: GDScript = load("res://scenes/game.gd")
+	var full := int(WS.BODY_APPETITE_MAX)
+	# Crans : un cran entamé compte encore ; vide à 0 seulement.
+	for row: Array in [[10.0, 10], [9.999, 10], [9.0, 9], [9.0001, 9], [7.5, 8], [1.0, 1], [0.3, 1], [0.0, 0], [0.0002, 0], [-3.0, 0], [40.0, 10], [NAN, 0]]:
+		check(Body.appetite_pips(row[0]) == row[1], "appétit %s : %d cran(s) (%d)" % [row[0], row[1], Body.appetite_pips(row[0])])
+	# Un cran par WS.BODY_APPETITE_SECONDS : ~50 min d'un plein à un vide.
+	var b := Body.new()
+	var step := 0.25
+	var lost_at := []
+	var t := 0.0
+	while t < WS.BODY_APPETITE_SECONDS * full + 10.0:
+		t += step
+		if b.digest(step):
+			lost_at.append(roundi(t))
+	var on_time := lost_at.size() == full
+	for i in lost_at.size():
+		on_time = on_time and absf(lost_at[i] - WS.BODY_APPETITE_SECONDS * (i + 1)) <= 1.0
+	check(on_time, "un cran perdu toutes les %d s (%s)" % [WS.BODY_APPETITE_SECONDS, lost_at])
+	check(b.appetite == 0.0 and b.is_hungry(), "vide au bout de %d min" % roundi(WS.BODY_APPETITE_SECONDS * full / 60.0))
+	check(b.health == WS.BODY_HEALTH_MAX, "arrivé à vide : pas une égratignure")
+	# Appétit vide pendant 2 h simulées : les forces ne bougent pas, dans un
+	# sens ni dans l'autre.
+	b.health = 3
+	var touched := false
+	for i in 2 * 3600 * 10:
+		b.digest(0.1)
+		touched = b.regen(0.1) or touched
+	check(b.health == 3 and b.appetite == 0.0 and not touched, "2 h le ventre vide : forces inchangées (%d)" % b.health)
+	# Depuis plein, 2 h sans rien manger ni tomber : aucun cran de forces perdu.
+	var whole := Body.new()
+	var least := WS.BODY_HEALTH_MAX
+	for i in 2 * 3600 * 4:
+		whole.digest(0.25)
+		whole.regen(0.25)
+		least = mini(least, whole.health)
+	check(least == WS.BODY_HEALTH_MAX and whole.is_hungry(), "2 h sans manger : jamais une blessure")
+	check(b.regen(WS.BODY_REGEN_SECONDS, false) and b.health == 4, "monde sans appétit : un ventre à 0 n'empêche rien")
+	# Au coin du feu : trois fois plus vite.
+	var calm := Body.new()
+	var warm := Body.new()
+	calm.health = 1
+	warm.health = 1
+	for i in 90:
+		calm.regen(1.0)
+		warm.regen(1.0 * WS.BODY_REST_REGEN_FACTOR)
+	check(calm.health == 4 and warm.health == 10, "90 s : 3 crans regagnés, 9 au coin du feu (%d, %d)" % [calm.health - 1, warm.health - 1])
+	# Manger : la valeur de la nourriture, plafonnée ; plein au dernier cran entamé.
+	b.eat(3)
+	check(b.appetite == 3.0 and not b.is_hungry(), "manger rend 3 crans")
+	b.eat(20)
+	check(b.appetite == WS.BODY_APPETITE_MAX and b.is_sated(), "jamais plus que plein")
+	b.digest(60.0)
+	check(b.is_sated() and b.appetite < WS.BODY_APPETITE_MAX, "un cran à peine entamé : encore plein")
+	b.digest(WS.BODY_APPETITE_SECONDS)
+	b.eat(1)
+	check(not Body.from_save({"appetite": 9}).is_sated() and Body.appetite_pips(b.appetite) == full, "une baie comble un cran")
+	b.eat(-4)
+	check(b.appetite > 9.0, "valeur négative : rien")
+	check(Body.from_save(b.to_save()).appetite == b.appetite, "sauvegardé au plus juste, cran entamé compris")
+	# Ce qui se dit : bas, puis vide ; le repli ne parle plus de courir.
+	check(Body.appetite_level(10.0) == Body.Appetite.FINE and Body.appetite_level(2.4) == Body.Appetite.FINE
+		and Body.appetite_level(float(WS.BODY_LOW_APPETITE)) == Body.Appetite.LOW and Body.appetite_level(0.2) == Body.Appetite.LOW
+		and Body.appetite_level(0.0) == Body.Appetite.EMPTY, "bas à %d crans, vide à 0" % WS.BODY_LOW_APPETITE)
+	check(game.appetite_notice(Body.Appetite.FINE) == "" and KeyLabels.fill(game.appetite_notice(Body.Appetite.LOW)) == "Ton ventre gargouille. Mange quelque chose (R).",
+		"bas : « %s »" % KeyLabels.fill(game.appetite_notice(Body.Appetite.LOW)))
+	check(KeyLabels.fill(game.appetite_notice(Body.Appetite.EMPTY)) == "Ton ventre est vide : tu ne cours plus, et la fatigue ne passe plus. (R : manger)"
+		and not "cours" in game.appetite_notice(Body.Appetite.EMPTY, false), "vide, et vide sans arrêter la course")
+	check(Body.too_hungry_to_run(0.0) == WS.BODY_HUNGRY_NO_SPRINT and Body.too_hungry_to_run(0.0, true) and not Body.too_hungry_to_run(0.0, false)
+		and not Body.too_hungry_to_run(0.5, true), "course : coupée à vide seulement, jamais avec le repli")
+
+
+## Appétit côté serveur, sans partie : un message par cran seulement ; repos au
+## feu de camp, au totem de sa base, pas à celui des autres ; manger et refus ;
+## Balade et monde sans appétit muets.
+func _test_appetite_server() -> void:
+	check(WS.PROTOCOL_VERSION >= 26, "protocole 26 ou plus (appétit, request_eat, geste)")
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var berries := "waystone:berries"
+	var tart := "waystone:berry_tart"
+	var spot := Vector3i(640, 205, 640)
+	check(_body_set_blocks(server, {spot + Vector3i(0, -1, 0): Blocks.STONE}), "blocs de l'essai hors des zones protégées")
+	var ana := ServerPlayer.new(21, "Ana", "")
+	var ben := ServerPlayer.new(22, "Ben", "")
+	for p: ServerPlayer in [ana, ben]:
+		p.body = Body.new()
+		p.position = Vector3(spot) + Vector3(0.5, 0.0, 0.5)
+		server.players[p.peer_id] = p
+	# Le temps passe : un message quand un cran change, à lui seul ; jamais
+	# une blessure en 2 h.
+	ben.body.appetite = 0.0
+	ben.body.health = 7
+	for i in 2 * 3600:
+		server.body_tick(1.0)
+	var sent := log.take()
+	var states := RpcLog.of(sent, "receive_body")
+	check(states.size() == int(WS.BODY_APPETITE_MAX) and states.all(func(s: Array) -> bool: return s[0] == 21 and s[1]["health"] == 10 and s[1]["cause"] == Body.CAUSE_NONE),
+		"2 h : un message par cran d'appétit, à Ana seule (%d)" % states.size())
+	check(Body.appetite_pips(states[0][1]["appetite"]) == 9 and Body.appetite_pips(states[-1][1]["appetite"]) == 0, "de 9 crans à 0")
+	check(ana.body.health == 10 and ben.body.health == 7 and ben.body.appetite == 0.0, "2 h le ventre vide : aucune blessure, rien ne revient")
+	# Au coin du feu : trois fois plus vite, noté au premier cran regagné ainsi.
+	var gain := func(p: ServerPlayer, seconds: int) -> int:
+		p.body = Body.from_save({"health": 1, "appetite": 10})
+		p.by_fire_wait = 0.0
+		for i in seconds:
+			server.body_tick(1.0)
+		return p.body.health - 1
+	check(gain.call(ana, 60) == 2 and not ana.journal.has(Journal.SAVOIR_FAIRE, Journal.REST_BY_FIRE), "loin du feu : 2 crans en 60 s")
+	var fire := spot + Vector3i(WS.BODY_REST_REACH, 0, 0)
+	server.world.edits.set_block(fire, Blocks.CAMPFIRE, Blocks.AIR)
+	check(gain.call(ana, 9) == 0 and not ana.journal.has(Journal.SAVOIR_FAIRE, Journal.REST_BY_FIRE), "au feu : rien de noté avant le premier cran")
+	check(gain.call(ana, 60) == 6 and ana.journal.has(Journal.SAVOIR_FAIRE, Journal.REST_BY_FIRE), "au coin du feu, debout : 6 crans en 60 s, noté")
+	ana.position.x -= 1.0
+	check(gain.call(ana, 60) == 2, "à %d blocs du feu : plus rien" % (WS.BODY_REST_REACH + 1))
+	ana.position.x += 1.0
+	server.world.edits.set_block(fire, Blocks.AIR, Blocks.AIR)
+	var base := BaseManager.BaseData.new()
+	base.id = 9001
+	base.owner_key = ana.key
+	base.owner_name = ana.nickname
+	base.totem = spot + Vector3i(0, 0, 2)
+	server.bases.bases[base.id] = base
+	server.world.edits.set_block(base.totem, Blocks.TOTEM, Blocks.AIR)
+	check(gain.call(ana, 60) == 6 and gain.call(ben, 60) == 2, "au totem de sa base ; pas à celui d'une autre")
+	base.guests[ben.key] = ben.nickname
+	check(gain.call(ben, 60) == 6, "invité : au totem aussi")
+	server.bases.bases.erase(base.id)
+	server.world.edits.set_block(base.totem, Blocks.AIR, Blocks.AIR)
+	# Le voisinage n'est relu qu'une fois par seconde.
+	ana.body = Body.from_save({"health": 1, "appetite": 10})
+	ana.by_fire_wait = 0.0
+	server.body_tick(0.1)
+	server.world.edits.set_block(fire, Blocks.CAMPFIRE, Blocks.AIR)
+	server.body_tick(0.1)
+	check(not ana.by_fire, "feu posé à l'instant : pas encore vu")
+	server.body_tick(WS.BODY_REST_CHECK_SECONDS)
+	check(ana.by_fire, "vu au relevé suivant")
+	server.world.edits.set_block(fire, Blocks.AIR, Blocks.AIR)
+	# Manger : contrôles, effets, à qui l'on parle.
+	ana.body = Body.from_save({"health": 5, "appetite": 4.5})
+	ana.inventory.load_dict({berries: 2, tart: 1, "waystone:seeds": 1, "waystone:stone": 3})
+	ana.journal = Journal.new()
+	ana.emote = "waystone:sit"
+	log.take()
+	check(server.handle_eat(21, berries) == "", "une baie mangée")
+	sent = log.take()
+	check(ana.inventory.get_item(berries) == 1 and is_equal_approx(ana.body.appetite, 5.5) and ana.body.health == 5, "une baie de moins, un cran de plus")
+	check(RpcLog.of(sent, "receive_player_gesture") == [[22, 21, WS.GESTURE_EAT]], "geste aux autres")
+	check(RpcLog.of(sent, "receive_body") == [[21, {"health": 5, "appetite": ana.body.appetite, "cause": Body.CAUSE_EAT}]]
+		and RpcLog.of(sent, "receive_inventory").size() == 1 and RpcLog.of(sent, "receive_inventory")[0][0] == 21, "corps et inventaire à Ana seule")
+	check(ana.emote == "" and ana.journal.has(Journal.SAVOIR_FAIRE, Journal.EAT) and RpcLog.of(sent, "receive_message").is_empty(),
+		"l'émote finit, noté au carnet, rien à dire")
+	check(server.handle_eat(21, berries) == GameServer.EAT_REFUSAL_TOO_SOON and ana.inventory.get_item(berries) == 1 and log.take().is_empty(),
+		"aussitôt après : rien, sans un mot")
+	ana.last_eat_ms = -1
+	for bad: String in ["waystone:seeds", "waystone:stone", "waystone:axe", "monmod:inconnu", "", "berries"]:
+		check(server.handle_eat(21, bad) == GameServer.EAT_REFUSAL_NOT_FOOD, "« %s » ne se mange pas" % bad)
+	check(server.handle_eat(21, "waystone:egg") == GameServer.EAT_REFUSAL_NONE_LEFT, "pas d'œuf dans le sac")
+	check(ana.inventory.to_save() == {berries: 1, tart: 1, "waystone:seeds": 1, "waystone:stone": 3} and is_equal_approx(ana.body.appetite, 5.5),
+		"refus : rien de perdu")
+	log.take()
+	check(server.handle_eat(21, tart) == "" and ana.body.appetite == WS.BODY_APPETITE_MAX and ana.inventory.get_item(tart) == 0, "une tourte : plafonné au plein")
+	ana.last_eat_ms = -1
+	log.take()
+	check(server.handle_eat(21, berries) == "Ton ventre est plein." and RpcLog.of(log.take(), "receive_message") == [[21, "Ton ventre est plein."]]
+		and ana.inventory.get_item(berries) == 1, "plein : dit, rien de mangé")
+	# Une bouchée entre le vide et le geste suivant : on court de nouveau.
+	ana.body.appetite = 0.0
+	check(ana.walk_speed_max(server.rules()) == WS.BODY_HUNGRY_MAX_SPEED and server.handle_eat(21, berries) == ""
+		and ana.walk_speed_max(server.rules()) == WS.VOYAGE_MAX_HORIZONTAL_SPEED, "vide : bridé ; une baie, et l'on court de nouveau")
+	# Monde Voyage sans appétit : l'appétit ne bouge pas, les forces reviennent,
+	# manger ne fait rien.
+	server.save.rules.overrides[WS.RULE_APPETITE] = false
+	ana.body = Body.from_save({"health": 9, "appetite": 0})
+	ana.last_eat_ms = -1
+	ana.inventory.load_dict({berries: 1})
+	log.take()
+	check(server.handle_eat(21, berries) == GameServer.EAT_REFUSAL_NO_APPETITE and ana.inventory.get_item(berries) == 1 and log.take().is_empty(),
+		"sans appétit : request_eat muet")
+	for i in int(WS.BODY_REGEN_SECONDS):
+		server.body_tick(1.0)
+	check(ana.body.health == 10 and ana.body.appetite == 0.0, "sans appétit : les forces reviennent quand même")
+	server.save.rules.overrides.erase(WS.RULE_APPETITE)
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+	# Balade : request_eat muet, rien ne baisse, rien d'écrit.
+	server = _start_server_only()
+	server.set_physics_process(false)
+	log = _give_stub_game(server)
+	var zoe := server.new_player(23, "", "Zoe", {})
+	server.players[23] = zoe
+	zoe.inventory.load_dict({berries: 2})
+	log.take()
+	check(server.handle_eat(23, berries) == GameServer.EAT_REFUSAL_NO_APPETITE and server.handle_eat(99, berries) == GameServer.EAT_REFUSAL_NO_APPETITE,
+		"Balade (ou joueur inconnu) : refusé")
+	for i in 600:
+		server.body_tick(1.0)
+	check(log.take().is_empty() and zoe.inventory.get_item(berries) == 2 and zoe.body == null and not zoe.to_dict().has("body")
+		and not zoe.journal.has(Journal.SAVOIR_FAIRE, Journal.EAT), "Balade : pas un message, pas un champ, la baie toujours là")
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
 ## Règles du corps : Voyage seulement, jamais avec le vol libre.
 func _test_body_rules() -> void:
 	var balade := WorldRules.with_preset(WS.RULES_BALADE)
@@ -11574,7 +11851,10 @@ func _test_body_rules() -> void:
 	check(not off.body_enabled() and not off.appetite_enabled() and off.summary() == "sans vol libre",
 		"Voyage sans forces : « sans vol libre »")
 	check(odd.body_enabled(), "réglage illisible : valeur du préréglage")
-	check(voyage.summary() == "sans vol libre · forces" and balade.summary() == "vol libre permis", "résumés")
+	var strong := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
+	check(voyage.summary() == "sans vol libre · forces et appétit" and balade.summary() == "vol libre permis", "résumés")
+	check(strong.body_enabled() and not strong.appetite_enabled() and strong.summary() == "sans vol libre · forces",
+		"Voyage sans appétit : les forces seules")
 	var net: Dictionary = flying.to_network()["values"]
 	check(net[WS.RULE_BODY] == false and net[WS.RULE_APPETITE] == false, "réseau : valeurs résolues (vol libre : pas de forces)")
 	check(WorldRules.from_network(voyage.to_network()).body_enabled()
@@ -11930,6 +12210,23 @@ func _test_solo_balade_no_body() -> void:
 	var got: bool = await _body_drop(player, ground, 20, "bodies_received")
 	check(not got and _game.bodies_received == 0 and sp.body == null and not sp.to_dict().has("body"),
 		"Balade : chute de 20 blocs, rien (aucun receive_body)")
+	# Manger n'existe pas en Balade : ni touche, ni message, ni jauge.
+	var inv := sp.inventory.to_save()
+	var asked := []
+	var on_eat := func(_peer: int, key: String, refusal: String) -> void: asked.append([key, refusal])
+	_game.server.eat_action.connect(on_eat)
+	_set_inventory({"waystone:berries": 2})
+	_game.hud.clear_notifications()
+	player.eat()
+	player.eat("waystone:berries")
+	_game.server.request_eat.rpc_id(WS.SERVER_PEER_ID, "waystone:berries")
+	await _frames(3)
+	check(asked.is_empty() and _game.bodies_received == 0 and _game.hud.get_notification_texts().is_empty()
+		and sp.inventory.get_item("waystone:berries") == 2 and player.can_sprint() and not _game.hud.body_gauges.is_shown(),
+		"Balade : manger ne fait rien, sans un mot (%s)" % [_game.hud.get_notification_texts()])
+	_game.server.eat_action.disconnect(on_eat)
+	sp.inventory.load_dict(inv)
+	_game.server._send_inventory(sp)
 	sp.position = home
 	sp.start_tracking(Time.get_ticks_msec())
 	_game.receive_teleport(home)
@@ -11954,8 +12251,8 @@ func _test_solo_body() -> void:
 	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
 	check(sp.body != null and not sp.body_new and _game.body == {"health": 10, "appetite": WS.BODY_APPETITE_MAX}
 		and hud.body_gauges.active and hud.body_gauges.health == 10, "Voyage : corps plein, jauges actives")
-	check(_count_notifications("Règles du monde : Voyage — sans vol libre · forces.") == 1, "notification des règles (%s)" % [hud.get_notification_texts()])
-	check(hud.get_rules_line() == "Règles du monde : Voyage — sans vol libre · forces", "menu pause : « %s »" % hud.get_rules_line())
+	check(_count_notifications("Règles du monde : Voyage — sans vol libre · forces et appétit.") == 1, "notification des règles (%s)" % [hud.get_notification_texts()])
+	check(hud.get_rules_line() == "Règles du monde : Voyage — sans vol libre · forces et appétit", "menu pause : « %s »" % hud.get_rules_line())
 	var announced: bool = hud.text_card().size() > 0 and hud.text_card()[0] == _game.VOYAGE_NOTICE_TITLE
 	for card in hud.queued_text_cards():
 		announced = announced or card[0] == _game.VOYAGE_NOTICE_TITLE
@@ -12057,6 +12354,7 @@ func _test_solo_body() -> void:
 		check(player.global_position.distance_to(server.home_position(base)) < 1.0, "réveil à la base")
 		await _test_faint_bases(sp, base, totem, ground)
 	await _test_faint_helm_and_emote(sp, ground)
+	await _test_solo_appetite(sp, ground)
 	# Mode photo : fermé avant l'écran noir ; texte avec le nom de la base.
 	player.camera_rig.enter_photo()
 	await _frames(2)
@@ -12082,6 +12380,114 @@ func _test_solo_body() -> void:
 	await process_frame
 	_remove_world(TEST_WORLD_VOYAGE)
 	await _start_game()
+
+
+## L'appétit dans la partie Voyage : jauge, un mot par seuil, la course coupée
+## puis rendue, la touche et le bouton « Manger » du sac, le geste.
+func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	var gauges := hud.body_gauges
+	var bag := hud.bag_panel
+	var berries := "waystone:berries"
+	var tart := "waystone:berry_tart"
+	var inv := sp.inventory.to_save()
+	check(gauges.appetite_shown and hud.get_rules_line().ends_with("forces et appétit"), "jauge de l'appétit montrée")
+	while player.controls_paused(): # écran noir du test d'avant
+		await physics_frame
+	var health := sp.body.health
+	sp.body.health = WS.BODY_HEALTH_MAX
+	sp.position = ground
+	sp.start_tracking(Time.get_ticks_msec())
+	_game.receive_teleport(ground)
+	await _frames(20)
+	# Bas, puis vide : un mot à chaque passage, un seul.
+	hud.clear_notifications()
+	sp.body.appetite = 3.002
+	server.body_tick(1.0)
+	await _frames(2)
+	check(Body.appetite_pips(gauges.appetite) == 3 and _count_notifications("ventre") == 0, "3 crans : rien à dire (%s)" % [hud.get_notification_texts()])
+	server.body_tick(WS.BODY_APPETITE_SECONDS)
+	server.body_tick(WS.BODY_APPETITE_SECONDS)
+	await _frames(2)
+	check(Body.appetite_pips(gauges.appetite) == 1 and _count_notifications("Ton ventre gargouille. Mange quelque chose (R).") == 1
+		and _count_notifications("ventre") == 1 and player.can_sprint(), "bas : dit une fois (%s)" % [hud.get_notification_texts()])
+	check(not gauges.is_full() and gauges.is_shown(), "appétit entamé : la jauge reste montrée")
+	# Il court (un pas de physique à la fois, sur le sol où l'on est).
+	var run_speed := func() -> float:
+		player.velocity = Vector3.ZERO
+		Input.action_press("move_forward")
+		Input.action_press("sprint")
+		await physics_frame
+		await physics_frame
+		var v := Vector2(player.velocity.x, player.velocity.z).length()
+		for action: String in ["move_forward", "sprint"]:
+			Input.action_release(action)
+		await physics_frame
+		return v
+	# À l'écart des murs : la vitesse voulue, avant tout choc.
+	_teleport(player, ground + Vector3(0, 0.05, 0))
+	player.set_mouse_captured(true)
+	var fast: float = await run_speed.call()
+	server.body_tick(WS.BODY_APPETITE_SECONDS)
+	await _frames(2)
+	check(sp.body.is_hungry() and _count_notifications("Ton ventre est vide : tu ne cours plus, et la fatigue ne passe plus. (R : manger)") == 1
+		and _count_notifications("gargouille") <= 1, "vide : dit une fois (%s)" % [hud.get_notification_texts()])
+	_teleport(player, ground + Vector3(0, 0.05, 0))
+	var slow: float = await run_speed.call()
+	check(not player.can_sprint() and is_equal_approx(fast, WS.PLAYER_SPRINT_SPEED) and is_equal_approx(slow, WS.PLAYER_WALK_SPEED),
+		"ventre vide : on marche (%.2f, puis %.2f blocs/s)" % [fast, slow])
+	check(sp.walk_speed_max(server.rules()) == WS.BODY_HUNGRY_MAX_SPEED and sp.body.health == WS.BODY_HEALTH_MAX, "bridé aussi par le serveur ; aucune blessure")
+	# La touche, sac vide : un mot. Avec de quoi : la nourriture qui convient.
+	hud.clear_notifications()
+	_set_inventory({"waystone:seeds": 3})
+	await _frames(1)
+	player.eat()
+	check(_has_notification(Player.NOTHING_TO_EAT), "rien à manger : dit (%s)" % [hud.get_notification_texts()])
+	_set_inventory({berries: 3, tart: 2, "waystone:seeds": 3, Blocks.STONE: 1})
+	await _frames(1)
+	sp.last_eat_ms = -1
+	var asked := []
+	var on_eat := func(_peer: int, key: String, refusal: String) -> void: asked.append([key, refusal])
+	server.eat_action.connect(on_eat)
+	player.eat()
+	await _frames(2)
+	check(asked == [[tart, ""]] and _game.inventory.get_item(tart) == 1 and Body.appetite_pips(gauges.appetite) == 6 and player.can_sprint(),
+		"R le ventre vide : la tourte, et l'on court (%s, %s)" % [asked, gauges.appetite])
+	check(player.avatar.current_gesture() == WS.GESTURE_EAT and player.arms.current_gesture() == WS.GESTURE_EAT, "le Passeur et ses bras mangent")
+	check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.EAT) and _game.journal.has(Journal.SAVOIR_FAIRE, Journal.EAT), "« Manger » au carnet")
+	# Le sac : un bouton sur la nourriture seulement ; il mange ce qu'on choisit.
+	hud.open_bag()
+	await _frames(2)
+	var berry_button := bag.get_eat_button(berries)
+	check(berry_button != null and berry_button.text == "Manger" and berry_button.tooltip_text == "Rend 1 cran d'appétit"
+		and bag.get_eat_button(tart).tooltip_text == "Rend 6 crans d'appétit" and bag.get_eat_button("waystone:seeds") == null
+		and not BagPanel.NO_HUNGER_NOTE in _label_texts(bag), "sac : « Manger » sur les baies et la tourte, pas sur les graines")
+	sp.last_eat_ms = -1
+	berry_button.pressed.emit()
+	await _frames(2)
+	check(asked.slice(1) == [[berries, ""]] and _game.inventory.get_item(berries) == 2 and Body.appetite_pips(gauges.appetite) == 7,
+		"bouton : une baie (%s)" % [asked])
+	# Plein : le serveur le dit, rien ne part.
+	sp.body.appetite = WS.BODY_APPETITE_MAX
+	server._send_body(sp, Body.CAUSE_NONE)
+	sp.last_eat_ms = -1
+	await _frames(1)
+	check(gauges.is_full(), "plein : la jauge peut s'effacer")
+	server.body_tick(1.0)
+	check(gauges.is_full(), "un cran à peine entamé : toujours plein")
+	bag.get_eat_button(berries).pressed.emit()
+	bag.close_bag()
+	player.eat()
+	await _frames(2)
+	check(asked.slice(2) == [[berries, "Ton ventre est plein."], [berries, "Ton ventre est plein."]] and _has_notification("Ton ventre est plein.")
+		and _game.inventory.get_item(berries) == 2 and _game.inventory.get_item(tart) == 1, "ventre plein : dit, rien de mangé (%s)" % [asked])
+	server.eat_action.disconnect(on_eat)
+	sp.body.health = health
+	sp.inventory.load_dict(inv)
+	server._send_inventory(sp)
+	await _frames(2)
 
 
 ## Évanouissements (appelés directement : la chute est vérifiée ailleurs)
@@ -12271,7 +12677,7 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(balade.disabled and voyage.disabled and voyage.button_pressed and not balade.button_pressed,
 		"monde existant : choix désactivé, ses règles cochées")
-	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre · forces)." % TEST_WORLD,
+	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre · forces et appétit)." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
 	# Jalon 10 (question 11) : un monde Voyage d'avant les forces du Passeur
@@ -12316,7 +12722,8 @@ func _test_menu_rules() -> void:
 		elif n is Button:
 			shown.append((n as Button).text)
 	var game_texts: Dictionary = (load("res://scenes/game.gd") as GDScript).get_script_constant_map()
-	for k: String in ["VOYAGE_NOTICE_TITLE", "VOYAGE_NOTICE_TEXT", "HURT_NOTICE", "FAINT_TITLE", "FAINT_TEXT_BASE", "FAINT_TEXT_ARRIVAL"]:
+	for k: String in ["VOYAGE_NOTICE_TITLE", "VOYAGE_NOTICE_TEXT", "VOYAGE_NOTICE_TEXT_NO_APPETITE", "HURT_NOTICE", "FAINT_TITLE",
+			"FAINT_TEXT_BASE", "FAINT_TEXT_ARRIVAL", "APPETITE_LOW_NOTICE", "APPETITE_EMPTY_NOTICE", "APPETITE_EMPTY_NOTICE_SPRINT"]:
 		check(game_texts.get(k) is String, "texte du corps %s" % k)
 		shown.append(str(game_texts.get(k, "")))
 	var bad := _forbidden_words(shown)
@@ -16070,6 +16477,7 @@ func _test_solo_items() -> void:
 	check(_forbidden_words(texts).is_empty(), "aucun mot interdit dans le sac (%s)" % [_forbidden_words(texts)])
 	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
 	check(cell != null and not cell is BaseButton and cell.tooltip_text == "Baies — 3 — se glane : feuillage", "une case, pas un bouton (rien dans la barre)")
+	check(bag.get_eat_button(berries) == null and cell.find_children("*", "BaseButton", true, false).is_empty(), "Balade : pas de bouton « Manger »")
 	bag.hover(berries)
 	check(bag._info.text == "Baies — 3 — se glane : feuillage", "survol : « %s »" % bag._info.text)
 	bag.hover(Blocks.STONE)
@@ -16085,7 +16493,8 @@ func _test_solo_items() -> void:
 	var rules_before := bag.rules
 	bag.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
 	bag._rebuild_grid()
-	check(not BagPanel.NO_HUNGER_NOTE in _label_texts(bag), "Voyage : pas de note")
+	check(not BagPanel.NO_HUNGER_NOTE in _label_texts(bag) and bag.get_eat_button(berries) != null and bag.get_eat_button("waystone:axe") == null,
+		"Voyage : pas de note, un bouton « Manger » sur la nourriture")
 	bag.rules = rules_before
 	# Aucune provision, aucun bloc.
 	_set_inventory({"waystone:axe": 1})

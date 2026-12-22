@@ -4,8 +4,8 @@ extends Control
 ## blocs, à gauche. Affichage seul : le serveur tient les forces
 ## (receive_body) ; rien n'est décidé ici.
 ##
-## Une ligne par jauge : son icône dessinée (souffle pour les forces ; bol
-## pour l'appétit, à l'étape 7), puis WS.BODY_HEALTH_MAX crans. Un cran plein
+## Une ligne par jauge : son icône dessinée (souffle pour les forces, bol pour
+## l'appétit), puis WS.BODY_HEALTH_MAX crans. Un cran plein
 ## est une forme pleine, un cran vide son contour seul : l'état ne se lit
 ## jamais par la couleur seule. Visibles seulement avec le corps
 ## (WorldRules.body_enabled) ; effacées WS.BODY_GAUGES_HIDE_SECONDS après
@@ -23,10 +23,12 @@ const ICON_WIDTH := 22.0
 ## Agrandissement d'une jauge qui pulse (blessure).
 const PULSE_SCALE := 1.25
 
-## Forces et appétit affichés (crans), reçus du serveur.
+## Forces (crans) et appétit, reçus du serveur ; l'appétit se montre en crans
+## (Body.appetite_pips).
 var health: int = WS.BODY_HEALTH_MAX
 var appetite: float = WS.BODY_APPETITE_MAX
-## Jauge de l'appétit montrée (étape 7 : ses effets ne sont pas encore là).
+## Jauge de l'appétit montrée (WorldRules.appetite_enabled), à régler avant
+## setup.
 var appetite_shown := false
 ## Vrai avec le corps du Passeur (Voyage) : sinon rien n'est jamais montré.
 var active := false
@@ -74,9 +76,9 @@ func setup(state: Variant) -> void:
 func set_state(state: Dictionary, hurt := false) -> bool:
 	if not active:
 		return false
-	var before := [health, int(appetite)]
+	var before := [health, Body.appetite_pips(appetite)]
 	_apply(state)
-	var changed := before != [health, int(appetite)]
+	var changed := before != [health, Body.appetite_pips(appetite)]
 	if hurt:
 		_hurt()
 	if changed or hurt:
@@ -96,7 +98,8 @@ func _apply(state: Dictionary) -> void:
 
 ## Vrai si tout est plein (la jauge peut s'effacer).
 func is_full() -> bool:
-	return health >= WS.BODY_HEALTH_MAX and (not appetite_shown or appetite >= WS.BODY_APPETITE_MAX)
+	return health >= WS.BODY_HEALTH_MAX \
+		and (not appetite_shown or Body.appetite_pips(appetite) >= int(WS.BODY_APPETITE_MAX))
 
 
 ## Vrai si les jauges sont montrées (pas effacées).
@@ -157,10 +160,11 @@ func _draw() -> void:
 		_draw_pip(c, pip * 0.5 * grow, i < health)
 	if rows > 1:
 		var y := pip + WS.BODY_GAUGE_ROW_GAP
+		var filled := Body.appetite_pips(appetite)
 		_draw_bowl(Vector2(0.0, y), pip)
 		for i in WS.BODY_HEALTH_MAX:
 			var c := Vector2(ICON_WIDTH + i * (pip + WS.BODY_GAUGE_PIP_GAP) + pip * 0.5, y + pip * 0.5)
-			_draw_pip(c, pip * 0.5, i < floori(appetite))
+			_draw_pip(c, pip * 0.5, i < filled)
 
 
 ## Un cran : losange plein (cran plein) ou son contour seul (cran vide).
@@ -188,7 +192,7 @@ func _draw_breath(at: Vector2, h: float) -> void:
 		draw_polyline(pts, INK, LINE_WIDTH, true)
 
 
-## Icône de l'appétit : un bol (étape 7).
+## Icône de l'appétit : un bol.
 func _draw_bowl(at: Vector2, h: float) -> void:
 	var c := at + Vector2((ICON_WIDTH - 4.0) * 0.5, h * 0.35)
 	var r := (ICON_WIDTH - 8.0) * 0.5

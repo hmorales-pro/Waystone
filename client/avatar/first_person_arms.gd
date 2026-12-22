@@ -63,7 +63,9 @@ const SWIM_BACK := Vector3(0.05, -0.03, 0.04)
 ## coup vers le bas et l'avant (poignet vers l'avant) ; poser : main poussée
 ## vers l'avant, le bloc incliné vers là où il va (blocs ; rad) ; approcher la
 ## main d'une bête : main tendue vers le centre, doigts vers l'avant, qui va et
-## vient doucement (la manche reste coupée par le bord de l'écran).
+## vient doucement (la manche reste coupée par le bord de l'écran) ; manger :
+## main levée vers l'œil, poignet cassé vers l'arrière, qui s'écarte un peu à
+## chaque bouchée.
 const DIG_RAISE := Vector3(0.0, 0.07, 0.04)
 const DIG_STRIKE := Vector3(-0.025, -0.05, -0.05)
 const DIG_RAISE_WRIST := 0.3
@@ -73,6 +75,10 @@ const PLACE_WRIST := -0.35
 const TEND_PUSH := Vector3(-0.03, 0.015, -0.075)
 const TEND_WRIST := -0.3
 const TEND_STROKE := Vector3(0.012, 0.0, -0.006)
+const EAT_LIFT := Vector3(-0.01, 0.05, 0.05)
+const EAT_WRIST := 0.55
+const EAT_BITE := Vector3(0.0, -0.012, -0.014)
+const EAT_BITE_WRIST := -0.18
 ## Changement de case : la main sort par le bas à droite (blocs), loin de la
 ## barre de blocs.
 const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
@@ -336,7 +342,7 @@ func _collect_materials() -> void:
 
 # --- Gestes et mouvement ----------------------------------------------------------
 
-## Geste `gesture` (WS.GESTURES) : creuser, poser, approcher la main, joué
+## Geste `gesture` (WS.GESTURES) : creuser, poser, approcher la main, manger, joué
 ## tout de suite.
 func play_gesture(gesture: int) -> void:
 	if AvatarMotion.gesture_time(gesture) <= 0.0:
@@ -461,6 +467,11 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 			var u := AvatarMotion.tend_reach(t)
 			g = TEND_PUSH * u + TEND_STROKE * AvatarMotion.tend_stroke(t)
 			gw = TEND_WRIST * u
+		elif gesture == WS.GESTURE_EAT:
+			var u := AvatarMotion.eat_reach(t)
+			var bite := AvatarMotion.eat_bite(t) * u
+			g = EAT_LIFT * u + EAT_BITE * bite
+			gw = EAT_WRIST * u + EAT_BITE_WRIST * bite
 		else:
 			var keys := AvatarMotion.PLACE_KEYS
 			var u := smoothstep(0.0, keys.x, t) * (1.0 - smoothstep(keys.y, 1.0, t))

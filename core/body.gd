@@ -4,12 +4,16 @@ extends RefCounted
 ## chutes. Logique pure : ni nœud, ni fichier, ni réseau. Tenu par le serveur
 ## seul (ServerPlayer.body, GameServer), à partir des positions envoyées par
 ## report_position ; le client ne fait qu'afficher ce qu'il reçoit
-## (receive_body).
+## (receive_body), et ne court plus le ventre vide (too_hungry_to_run).
 ##
 ## Une chute fait mal mais ne tue jamais : à 0, on s'évanouit et on se
 ## réveille chez soi, le sac au complet (GameServer._faint). Le corps n'est
 ## jamais sauvegardé à 0 : relu à 0 ou mal formé, il vaut
 ## WS.BODY_FAINT_HEALTH.
+##
+## L'appétit est doux : il baisse d'un cran par WS.BODY_APPETITE_SECONDS et ne
+## retire JAMAIS de forces. Vide, elles ne reviennent plus et l'on ne court
+## plus ; manger suffit.
 
 ## Champs du dictionnaire sauvegardé (players/<clé>.json, « body ») lus par
 ## cette version ; les autres sont gardés tels quels.
@@ -22,6 +26,9 @@ const CAUSE_REGEN := "regen"
 const CAUSE_EAT := "eat"
 const CAUSE_FAINT := "faint"
 const CAUSE_JOIN := "join"
+
+## Ce que dit un appétit (appetite_level) : rien, bas, vide.
+enum Appetite { FINE, LOW, EMPTY }
 
 
 ## Appui sous le Passeur à un échantillon (GameServer._support_at) : la face
@@ -38,7 +45,9 @@ class Support:
 
 ## Forces : crans entiers, de 0 à WS.BODY_HEALTH_MAX.
 var health: int = WS.BODY_HEALTH_MAX
-## Appétit : de 0 à WS.BODY_APPETITE_MAX (ses effets arrivent à l'étape 7).
+## Appétit : de 0 à WS.BODY_APPETITE_MAX, un réel qui baisse sans arrêt
+## (sauvegardé tel quel) ; tout le reste se décide sur ses crans
+## (appetite_pips).
 var appetite: float = WS.BODY_APPETITE_MAX
 ## Champs inconnus du dictionnaire lu (version plus récente), réécrits tels quels.
 var _extra := {}
@@ -244,10 +253,11 @@ func wake() -> void:
 
 
 ## Le temps passe (`delta` secondes, joueur connecté) : +1 cran de forces
-## toutes les WS.BODY_REGEN_SECONDS si l'appétit n'est pas vide, jamais
-## au-dessus de WS.BODY_HEALTH_MAX. Vrai si un cran a été regagné.
-func regen(delta: float) -> bool:
-	if health >= WS.BODY_HEALTH_MAX or appetite <= 0.0 or health <= 0:
+## toutes les WS.BODY_REGEN_SECONDS, jamais au-dessus de WS.BODY_HEALTH_MAX, et
+## seulement si le ventre n'est pas vide (`needs_food` faux : un monde sans
+## appétit, qui ne compte pas). Vrai si un cran a été regagné.
+func regen(delta: float, needs_food := true) -> bool:
+	if health >= WS.BODY_HEALTH_MAX or health <= 0 or (needs_food and is_hungry()):
 		_regen_time = 0.0
 		return false
 	_regen_time += maxf(delta, 0.0)
@@ -258,3 +268,56 @@ func regen(delta: float) -> bool:
 	if health >= WS.BODY_HEALTH_MAX:
 		_regen_time = 0.0
 	return true
+
+
+# --- Appétit -----------------------------------------------------------------------------
+
+## Crans d'un appétit de `value` : un cran entamé compte encore (plein à 10,
+## toujours 10 crans à 9,2 ; vide à 0 seulement). Le serveur et le client
+## comptent pareil.
+static func appetite_pips(value: float) -> int:
+	if not is_finite(value):
+		return 0
+	return clampi(ceili(value - WS.BODY_APPETITE_EPSILON), 0, int(WS.BODY_APPETITE_MAX))
+
+
+## Ce qu'il y a à dire d'un appétit de `value` : rien, bas (il est temps de
+## manger), vide (Appetite).
+static func appetite_level(value: float) -> Appetite:
+	var pips := appetite_pips(value)
+	if pips <= 0:
+		return Appetite.EMPTY
+	return Appetite.LOW if pips <= WS.BODY_LOW_APPETITE else Appetite.FINE
+
+
+## Vrai si un ventre à `value` empêche de courir (`no_sprint` :
+## WS.BODY_HUNGRY_NO_SPRINT, en paramètre pour les tests du repli). À
+## n'appeler que dans un monde où l'appétit compte
+## (WorldRules.appetite_enabled).
+static func too_hungry_to_run(value: float, no_sprint := WS.BODY_HUNGRY_NO_SPRINT) -> bool:
+	return no_sprint and appetite_pips(value) <= 0
+
+
+## Ventre vide.
+func is_hungry() -> bool:
+	return appetite_pips(appetite) <= 0
+
+
+## Ventre plein : on ne mange pas de plus.
+func is_sated() -> bool:
+	return appetite_pips(appetite) >= int(WS.BODY_APPETITE_MAX)
+
+
+## Le temps passe (`delta` secondes) : l'appétit baisse d'un cran par
+## WS.BODY_APPETITE_SECONDS, jamais sous 0, et ne touche jamais aux forces.
+## Vrai si un cran a été perdu.
+func digest(delta: float) -> bool:
+	var before := appetite_pips(appetite)
+	appetite = maxf(appetite - maxf(delta, 0.0) / WS.BODY_APPETITE_SECONDS, 0.0)
+	return appetite_pips(appetite) != before
+
+
+## Mange une nourriture de `food` crans : l'appétit remonte d'autant, au plus
+## plein.
+func eat(food: int) -> void:
+	appetite = minf(appetite + maxi(food, 0), WS.BODY_APPETITE_MAX)

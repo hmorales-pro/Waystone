@@ -64,7 +64,10 @@ extends SceneTree
 ## après reconnexion. Code de sortie 0 = réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
-## ses jauges et la carte d'annonce ; il envoie lui-même des positions
+## ses jauges et la carte d'annonce ; l'hôte lui donne deux baies : le ventre
+## plein, le serveur refuse (« Ton ventre est plein. », rien de mangé) ; puis,
+## l'appétit baissé par l'hôte, une baie rend un cran, et l'hôte voit son
+## geste. Le client envoie ensuite lui-même des positions
 ## (12 blocs plus haut, puis au sol, chacune jusqu'à ce que le serveur l'y
 ## voie) : 2 crans, reçus avec la raison « fall » ; puis 40 blocs : évanoui
 ## (receive_fainted), forces à 6, sac intact, étape du carnet ; l'hôte voit
@@ -87,6 +90,9 @@ const GLEAN_TREE_HEIGHT := 20
 
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
+## Baies données au client, et appétit que l'hôte lui laisse ensuite (crans).
+const VOYAGE_BERRIES := 2
+const VOYAGE_APPETITE := 4
 ## Chutes envoyées par le client du scénario Voyage (blocs) ; attente avant
 ## chaque position (ms), le temps que le serveur refasse sa réserve de
 ## déplacement (WS.MAX_REPORT_GAP) ; écart toléré (blocs) entre la position
@@ -1698,6 +1704,8 @@ func _run_voyage_host() -> void:
 	for id: int in _game.server.players:
 		if id != WS.SERVER_PEER_ID:
 			client_id = id
+	if not await _voyage_host_meal(client_id):
+		return
 	var inv_before: Dictionary = _game.server.get_player(client_id).inventory.to_save()
 	t0 = Time.get_ticks_msec()
 	while fainted.is_empty() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -1718,6 +1726,63 @@ func _run_voyage_host() -> void:
 	quit(0)
 
 
+## Donne des baies au client, attend le refus du ventre plein, baisse son
+## appétit, puis attend sa bouchée (et son geste, vu ici).
+func _voyage_host_meal(client_id: int) -> bool:
+	var server: GameServer = _game.server
+	var cp := server.get_player(client_id)
+	var meals := []
+	var on_eat := func(peer: int, key: String, refusal: String) -> void:
+		if peer == client_id:
+			meals.append([key, refusal])
+	server.eat_action.connect(on_eat)
+	cp.inventory.add_item(BERRIES, VOYAGE_BERRIES)
+	server._send_inventory(cp)
+	for step: int in [1, 2]:
+		var t0 := Time.get_ticks_msec()
+		while meals.size() < step and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+			await process_frame
+		if step == 1 and meals == [[BERRIES, GameServer.EAT_REFUSAL_FULL]] and cp.inventory.get_item(BERRIES) == VOYAGE_BERRIES:
+			cp.body.appetite = VOYAGE_APPETITE
+			server._send_body(cp, Body.CAUSE_NONE)
+	server.eat_action.disconnect(on_eat)
+	var avatar: RemotePlayer = _game.remote_players.get(client_id)
+	var gestures := int(avatar.gesture_counts.get(WS.GESTURE_EAT, 0)) if avatar != null else -1
+	if meals != [[BERRIES, GameServer.EAT_REFUSAL_FULL], [BERRIES, ""]] or gestures != 1 \
+			or cp.inventory.get_item(BERRIES) != VOYAGE_BERRIES - 1 or Body.appetite_pips(cp.body.appetite) != VOYAGE_APPETITE + 1 \
+			or not cp.journal.has(Journal.SAVOIR_FAIRE, Journal.EAT):
+		_fail("repas du client mal vu par l'hôte (%s, %d geste(s), appétit %s)" % [meals, gestures, cp.body.appetite])
+		return false
+	_log("le client a mangé une baie : appétit %d, geste vu" % Body.appetite_pips(cp.body.appetite))
+	return true
+
+
+## Le ventre plein, puis à VOYAGE_APPETITE crans : ce que le client demande et
+## reçoit (voir _voyage_host_meal).
+func _voyage_client_meal(player: Player) -> bool:
+	var gauges: BodyGauges = _game.hud.body_gauges
+	var t0 := Time.get_ticks_msec()
+	while _game.inventory.get_item(BERRIES) < VOYAGE_BERRIES and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	player.eat()
+	if not await _wait_notification("Ton ventre est plein.") or _game.inventory.get_item(BERRIES) != VOYAGE_BERRIES:
+		_fail("ventre plein : refus attendu, rien de mangé (%s, %d baies)" % [_notice_log, _game.inventory.get_item(BERRIES)])
+		return false
+	t0 = Time.get_ticks_msec()
+	while Body.appetite_pips(gauges.appetite) != VOYAGE_APPETITE and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	player.eat()
+	t0 = Time.get_ticks_msec()
+	while Body.appetite_pips(gauges.appetite) == VOYAGE_APPETITE and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if Body.appetite_pips(gauges.appetite) != VOYAGE_APPETITE + 1 or _game.inventory.get_item(BERRIES) != VOYAGE_BERRIES - 1 \
+			or player.avatar.current_gesture() != WS.GESTURE_EAT:
+		_fail("une baie aurait dû rendre un cran (appétit %s, %d baies)" % [gauges.appetite, _game.inventory.get_item(BERRIES)])
+		return false
+	_log("ventre plein : refusé et dit ; à %d crans : une baie, un cran, le geste" % VOYAGE_APPETITE)
+	return true
+
+
 ## Scénario Voyage, client : sa propre physique arrêtée, il envoie ses
 ## positions lui-même (en l'air, puis au sol).
 func _run_voyage_client() -> void:
@@ -1731,11 +1796,13 @@ func _run_voyage_client() -> void:
 	if not _card_seen(_game_const("VOYAGE_NOTICE_TITLE")):
 		return _fail("carte d'annonce du Voyage absente")
 	_log("Voyage : corps plein, jauges, carte d'annonce")
+	if not await _voyage_client_meal(player):
+		return
 	await _frames_wait(30)
 	player.set_physics_process(false)
 	var ground := player.global_position
 	var inv_before: Dictionary = _game.inventory.to_network()
-	if not await _drop(ground, VOYAGE_HURT_DROP, func() -> bool: return _game.bodies_received > 0):
+	if not await _drop(ground, VOYAGE_HURT_DROP, func() -> bool: return _game.body.get("health") != WS.BODY_HEALTH_MAX):
 		return
 	if _game.body.get("health") != WS.BODY_HEALTH_MAX - 2 or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX - 2:
 		return _fail("chute de %d blocs : forces %s au lieu de %d" % [VOYAGE_HURT_DROP, _game.body.get("health"), WS.BODY_HEALTH_MAX - 2])

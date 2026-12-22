@@ -36,6 +36,12 @@ const BODY_FAINT_FRAMES := 3
 const BODY_WAIT_MAX_FRAMES := 900
 ## Carte d'annonce : attendue au plus (images), puis l'effacement.
 const TEXT_CARD_MAX_FRAMES := 1200
+## Jalon 10 : l'appétit doux, dans le même monde Voyage, au même endroit que
+## 10a. 10n : les deux jauges entamées, de jour puis de nuit ; 10o : le sac, un
+## bouton « Manger » sur chaque nourriture.
+const APPETITE_SHOTS := ["10n_jauges_voyage", "10n_jauges_voyage_nuit", "10o_sac_manger"]
+const APPETITE_SHOT_HEALTH := 6
+const APPETITE_SHOT_PIPS := 3
 ## Objets qui ne sont pas des blocs (jalon 10) : le sac et ses provisions, la
 ## cuisine près du feu de camp.
 const ITEM_SHOTS := ["10h_sac_provisions", "10i_recette_feu"]
@@ -899,7 +905,7 @@ func _run() -> void:
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
-	if _wants(["8d_vol_refuse"] + BODY_SHOTS):
+	if _wants(["8d_vol_refuse"] + BODY_SHOTS + APPETITE_SHOTS):
 		await _voyage_shots(session)
 	_remove_capture_profile()
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
@@ -1279,7 +1285,7 @@ func _voyage_shots(session: Node) -> void:
 		push_error("8d_vol_refuse : le vol devrait être refusé en Voyage")
 	await _settle(5)
 	await _shot("8d_vol_refuse")
-	if _wants(BODY_SHOTS):
+	if _wants(BODY_SHOTS + APPETITE_SHOTS):
 		# Pistes et annonces du carnet masquées (comme les autres captures).
 		game.hud.set_pistes_shown(false)
 		game.hud.carnet_notices_shown = false
@@ -1322,6 +1328,10 @@ func _body_shots(game: Node, player: Player) -> void:
 	await _settle(30)
 	await _shot("10a_jauge_forces")
 	await _shot("10a_jauge_forces_nuit", NIGHT_TIME)
+	if _wants(APPETITE_SHOTS):
+		await _appetite_shots(game)
+		if not _wants(BODY_SHOTS):
+			return
 	server.set_world_time(_time)
 	await _settle(SKY_SETTLE_FRAMES)
 	await _body_drop(game, player, ground, BODY_FAINT_DROP, "faints_received")
@@ -1351,6 +1361,43 @@ func _body_shots(game: Node, player: Player) -> void:
 	if player.camera_rig.mode == CameraRig.Mode.PHOTO:
 		_failures += 1
 		push_error("10c2 : le mode photo devrait être fermé")
+
+
+## Les deux jauges entamées (jour, nuit), puis le sac et ses boutons
+## « Manger » ; le corps et le sac sont remis comme avant.
+func _appetite_shots(game: Node) -> void:
+	var server: GameServer = game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var bag: BagPanel = game.hud.bag_panel
+	var health := sp.body.health
+	var appetite := sp.body.appetite
+	var inventory := sp.inventory.to_save()
+	sp.body.health = APPETITE_SHOT_HEALTH
+	sp.body.appetite = APPETITE_SHOT_PIPS
+	server._send_body(sp, Body.CAUSE_NONE)
+	game.hud.clear_notifications()
+	await _settle(5)
+	await _shot("10n_jauges_voyage")
+	await _shot("10n_jauges_voyage_nuit", NIGHT_TIME)
+	sp.inventory.load_dict({"waystone:stone": 12, "waystone:log": 5, "waystone:berries": 4,
+		"waystone:mushroom": 3, "waystone:egg": 2, "waystone:baked_egg": 1, "waystone:seed_cake": 2, "waystone:berry_tart": 1,
+		"waystone:seeds": 5, "waystone:feather": 2, "waystone:axe": 1})
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
+	game.hud.open_bag()
+	bag.hover("waystone:berry_tart")
+	await _settle_for(["10o_sac_manger"], 10)
+	await _shot("10o_sac_manger")
+	if bag.get_eat_button("waystone:berry_tart") == null or bag.get_eat_button("waystone:seeds") != null:
+		_failures += 1
+		push_error("10o : « Manger » attendu sur la nourriture, et sur elle seule")
+	bag.close_bag()
+	sp.body.health = health
+	sp.body.appetite = appetite
+	server._send_body(sp, Body.CAUSE_NONE)
+	sp.inventory.load_dict(inventory)
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
 
 
 ## Le serveur place le Passeur `height` blocs au-dessus de `ground` (comme

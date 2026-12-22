@@ -219,12 +219,15 @@ func display_name() -> String:
 
 
 ## Résumé en clair, d'après les valeurs résolues (pas le nom du
-## préréglage) : « vol libre permis », « sans vol libre », ou « sans vol
-## libre · forces » avec le corps du Passeur (jalon 10).
+## préréglage) : « vol libre permis », « sans vol libre », et avec le corps du
+## Passeur (jalon 10) « sans vol libre · forces et appétit » (sans appétit :
+## « · forces »).
 func summary() -> String:
 	if free_flight():
 		return "vol libre permis"
-	return "sans vol libre · forces" if body_enabled() else "sans vol libre"
+	if not body_enabled():
+		return "sans vol libre"
+	return "sans vol libre · forces et appétit" if appetite_enabled() else "sans vol libre · forces"
 
 
 func _warn_if_unknown() -> void:
