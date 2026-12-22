@@ -2507,10 +2507,46 @@ func _test_herd_accept_and_fallback() -> void:
 	check(HerdSites.beasts_in_view(s42, sp42, goats, 0, reg) == 1 and HerdSites.openness(s42, sp42, goats, reg) == 0
 		and HerdSites.openness(s42, sp42, open42, reg) > 0 and Animals.is_gentle(reg[open42["species"]]),
 		"accueil : le lieu dégagé d'abord (%s en %s)" % [open42["species"], open42["anchor"]])
-	check(HerdSites._welcome_score(reg["waystone:bustard"], HerdSites.WELCOME_OPEN) == HerdSites.WELCOME_BEST
+	check(HerdSites._welcome_score(reg["waystone:bustard"], HerdSites.WELCOME_OPEN) > HerdSites._welcome_score(reg["waystone:sand_crab"], HerdSites.WELCOME_OPEN)
 		and HerdSites._welcome_score(reg["waystone:sand_crab"], 0) > HerdSites._welcome_score(reg["waystone:moss_deer"], HerdSites.WELCOME_OPEN)
 		and HerdSites._welcome_score(reg["waystone:sand_crab"], 1) > HerdSites._welcome_score(reg["waystone:bustard"], 0),
 		"note d'une ancre en vue : douce, puis dégagée, puis haute")
+	# La liste entière, du préféré au dernier : en vue d'abord, le repli à la
+	# fin ; le relief gardé en mémoire et les lignes de vue disent la même chose
+	# que block_at.
+	var choices := HerdSites.welcome_choices(s42, sp42, reg)
+	var order42 := _welcome_ring_order(42, HerdSites.spawn_column(sp42))
+	var ranks := ""
+	var last := [INF, -1]
+	for h in choices:
+		var rank: Array = order42[Vector2i(h["anchor"].x, h["anchor"].z)]
+		var note := -1
+		if rank[1] <= WS.ANIMAL_WELCOME_MAX:
+			note = int(Animals.is_gentle(reg[h["species"]]))
+			if HerdSites.beasts_in_view(s42, sp42, h, 0, reg) > 0:
+				note = 2 + HerdSites._welcome_score(reg[h["species"]], HerdSites.openness(s42, sp42, h, reg))
+		if note > last[0] or (note == last[0] and rank[0] < last[1]) or h["fallback"] != (note < 0) or not h["welcome"]:
+			ranks += " %s en %s ;" % [h["species"], h["anchor"]]
+		last = [note, rank[0]]
+	check(choices.size() > 100 and choices[0] == open42 and choices[-1]["fallback"] and ranks.is_empty(),
+		"accueil : %d places, de la mieux notée au repli%s" % [choices.size(), ranks])
+	var relief := HerdSites.Relief.new(s42)
+	var other_solid := ""
+	var trees := 0
+	for i in 1500:
+		var c := HerdSites.spawn_column(sp42) + Vector2i(i % 50 - 25, i / 50 - 15)
+		if relief.column(c.x, c.y) != s42.column(c.x, c.y) or relief.column(c.x, c.y) != s42.column(c.x, c.y):
+			other_solid = "relief en %s" % c
+		var solids := HerdSites._solids_of(relief, c.x, c.y)
+		var tree: Vector4i = solids[1]
+		trees += int(tree != WorldFeatures.EMPTY_TREE)
+		if solids != HerdSites._solids_of(s42, c.x, c.y):
+			other_solid = "colonne %s" % c
+		for y in range(int(solids[0]) - 2, int(solids[0]) + 14):
+			var full: bool = y < solids[0] or (y >= tree.x and y < tree.y) or (y >= tree.z and y < tree.w)
+			if full != Blocks.is_solid(s42.block_at(c.x, y, c.y)):
+				other_solid = "bloc %s" % Vector3i(c.x, y, c.y)
+	check(other_solid.is_empty() and trees > 20, "lignes de vue : les mêmes blocs pleins que block_at (%d colonnes d'arbre) %s" % [trees, other_solid])
 
 
 ## Sels libres, relief inchangé : les bêtes ne touchent ni au générateur ni à
@@ -2952,6 +2988,16 @@ func _test_animal_ground() -> void:
 			and (AnimalGround.feet_on(v, AnimalGround.Moves.WADE, 1) == WS.SEA_LEVEL - depth) == (depth <= WS.ANIMAL_WADE_MAX_DEPTH)
 			and (AnimalGround.feet_on(v, AnimalGround.Moves.SWIM, 1) == WS.SEA_LEVEL - WS.ANIMAL_SWIM_DROP)
 			== (depth >= WS.ANIMAL_SWIM_MIN_DEPTH), "%d bloc(s) d'eau en %s : marche non, patauge jusqu'à 1, nage dès 3" % [depth, wet])
+		if depth >= WS.ANIMAL_SWIM_MIN_DEPTH:
+			# Un ponton au ras de l'eau, un pont bas : elle n'y passe pas la tête
+			# (la bête à pied, elle, marche dessus) ; plus haut, si.
+			for up in WS.ANIMAL_SWIM_HEADROOM + 1:
+				var deck := Vector3i(wet.x, WS.SEA_LEVEL + up, wet.y)
+				_lay(ground, deck, Blocks.PLANKS)
+				check((AnimalGround.feet_on(ground.column(wet, true), AnimalGround.Moves.SWIM, 1) == AnimalGround.CLOSED)
+					== (up < WS.ANIMAL_SWIM_HEADROOM), "planche %d bloc(s) au-dessus de %d blocs d'eau" % [up, depth])
+				_lay(ground, deck, Blocks.AIR)
+			check(AnimalGround.feet_on(ground.column(wet, true), AnimalGround.Moves.SWIM, 1) >= 0, "ponton retiré : l'eau est libre")
 		if depth == 8:
 			_lay(ground, Vector3i(wet.x, WS.SEA_LEVEL - 2, wet.y), Blocks.STONE)
 			check(AnimalGround.feet_on(ground.column(wet, true), AnimalGround.Moves.SWIM, 1) == AnimalGround.CLOSED,
@@ -3077,6 +3123,9 @@ func _beast_problem(server: GameServer, b: AnimalKeeper.Beast) -> String:
 			for i in WS.ANIMAL_SWIM_MIN_DEPTH:
 				if world.get_block(Vector3i(c.x, WS.SEA_LEVEL - 1 - i, c.y)) != Blocks.WATER:
 					return at + " : pas assez d'eau"
+			for i in WS.ANIMAL_SWIM_HEADROOM:
+				if Blocks.is_solid(world.get_block(Vector3i(c.x, WS.SEA_LEVEL + i, c.y))):
+					return at + " : sous un ponton"
 			continue
 		if not Blocks.is_solid(world.get_block(Vector3i(c.x, y - 1, c.y))):
 			return at + " : en l'air"
@@ -3519,6 +3568,24 @@ func _test_animal_zones() -> void:
 	server = _start_beasts()
 	var pure := HerdSites.welcome_herd(shape, server.spawn_point)
 	check(server.animal_keeper._welcome == pure, "monde neuf : le troupeau d'accueil de la seed")
+	# En pleine partie, choisir une autre place ne recalcule aucun relief (cela
+	# figeait le serveur plus d'un dixième de seconde).
+	k = server.animal_keeper
+	var counted := CountingShape.new(TEST_SEED)
+	server.world.shape = counted
+	var plank := Vector3i(pure["anchor"]) + Vector3i(2, 0, 0)
+	server.world.edits.set_block(plank, Blocks.PLANKS, Blocks.AIR)
+	k._wake_one(pure)
+	var moved_to := k._welcome
+	check(k.herds.is_empty() and counted.calls == 0 and not moved_to.is_empty() and moved_to != pure,
+		"une planche près de l'ancre : une autre place, sans calcul (%d colonnes)" % counted.calls)
+	k.zones_changed(BaseZone.rect(plank))
+	check(counted.calls == 0 and k._welcome == moved_to, "une base fondée là : sans calcul non plus (%d)" % counted.calls)
+	k._wake_one(moved_to)
+	check(k._welcome_awake(), "l'autre place se réveille")
+	server.world.shape = shape
+	check(moved_to == HerdSites.welcome_herd(shape, server.spawn_point, null, k.accepts), "la même que par welcome_herd")
+	server.world.edits.set_block(plank, Blocks.AIR, Blocks.AIR)
 	var w: Vector3i = pure["anchor"]
 	var out := Vector2(w.x - sc.x, w.z - sc.y).normalized() * 14.0
 	var at := Vector2i(w.x + roundi(out.x), w.z + roundi(out.y))
@@ -4608,8 +4675,22 @@ func _test_animal_mesh() -> void:
 					look["gift_feature"] = f
 				var def := Animals.species_def("test:%s" % f.get_slice(":", 1), {"body": body, "look": look})
 				for midpoly: bool in [true, false]:
-					if not AnimalMesh.pieces(def, midpoly).has(AnimalMesh.BODY) or AnimalMesh.far_mesh(def, midpoly) == null:
+					var parts := AnimalMesh.pieces(def, midpoly)
+					if not parts.has(AnimalMesh.BODY) or AnimalMesh.far_mesh(def, midpoly) == null \
+							or not parts.has(AnimalMesh.gift_on(def, midpoly)):
 						drawn += " %s sur %s ;" % [f, body]
+				if gift and AnimalMesh.pieces(def, true).has(AnimalMesh.GIFT):
+					var v := AnimalView.new()
+					root.add_child(v)
+					v.setup(1, 0, def["key"])
+					v.def = def
+					v.shape = AnimalMesh.measures(def)
+					v.set_state(_snapshot_state(1, Vector3(10, 64, 10), 0.0, 0, AnimalSnapshot.FLAG_GIFT))
+					v.set_near(true)
+					if v.part(AnimalMesh.GIFT) == null or not v.part(AnimalMesh.GIFT).is_visible_in_tree() and v.visible \
+							or not v.part(AnimalMesh.GIFT).is_inside_tree():
+						drawn += " %s, présent d'un %s : hors du corps ;" % [f, body]
+					v.free()
 	check(drawn.is_empty(), "chaque élément se dessine sur chaque archétype%s" % drawn)
 	# Deux définitions de même clé, données différentes (autre pack) : deux corps.
 	var small := Animals.species_def("test:meme", {"size": [0.4, 0.4, 0.4]})
@@ -4648,6 +4729,8 @@ func _test_animal_motion() -> void:
 		and AnimalMotion.choose_state(1.4, A.HOP, G.HOP) == S.HOP and AnimalMotion.choose_state(3.0, A.RUN, G.HOP) == S.HOP
 		and AnimalMotion.choose_state(2.0, A.SWIM, G.SWIM) == S.SWIM and AnimalMotion.choose_state(0.0, A.REST, G.SWIM) == S.SWIM
 		and AnimalMotion.choose_state(0.0, A.LOOK, G.SWIM) == S.LOOK, "en mouvement : l'allure de l'espèce")
+	check(AnimalMotion.choose_state(7.0, A.SWIM, G.SWIM, true, true) == S.RUN and AnimalMotion.choose_state(0.0, A.SWIM, G.SWIM, true, true) == S.SWIM
+		and AnimalMotion.choose_state(7.0, A.STARTLE, G.SWIM, true, true) == S.STARTLE, "à la nage : le bond, en mouvement seulement")
 	check(AnimalMotion.choose_state(2.0, A.ALERT, G.WALK) == S.WALK and AnimalMotion.choose_state(2.0, A.STARTLE, G.WALK) == S.STARTLE
 		and AnimalMotion.choose_state(2.0, A.HAPPY, G.WALK) == S.HAPPY, "elle glisse encore : elle marche ; une réponse au joueur passe avant")
 	var between := (WS.ANIMAL_WALK_MIN_SPEED + WS.ANIMAL_WALK_STOP_SPEED) * 0.5
@@ -4728,6 +4811,30 @@ func _test_animal_motion() -> void:
 	check(is_equal_approx(Animals.body_lift(porpoise), WS.ANIMAL_SWIM_RISE * (porpoise["size"] as Vector3).y) and top > WS.SEA_LEVEL
 		and Animals.body_lift(ashore) == 0.0 and Animals.body_lift(Animals.species(DEER)) == 0.0
 		and _beast_box(ashore, S.ALERT, true).position.y < 0.3, "bête qui nage : le dos à la surface (%.2f)" % (top - WS.SEA_LEVEL))
+	# Rien de ce qu'elle fait ne dépasse la place libre demandée au-dessus de
+	# l'eau (AnimalGround).
+	var highest := 0.0
+	for state: AnimalMotion.State in S.values():
+		for i in 24:
+			var pose := AnimalMotion.pose(state, i * 0.41, i * 0.05, i * TAU / 24.0, AnimalMesh.measures(porpoise))
+			for piece: String in AnimalMesh.pieces(porpoise, true):
+				var at := AnimalMotion.root_transform(pose, AnimalMesh.measures(porpoise))
+				if piece != AnimalMesh.BODY:
+					at *= AnimalMotion.piece_transform(piece, pose, AnimalMesh.measures(porpoise))
+				highest = maxf(highest, (at * (AnimalMesh.pieces(porpoise, true)[piece] as ArrayMesh).get_aabb()).end.y)
+	highest += WS.SEA_LEVEL - WS.ANIMAL_SWIM_DROP
+	check(highest > WS.SEA_LEVEL + 1.0 and highest <= WS.SEA_LEVEL + WS.ANIMAL_SWIM_HEADROOM,
+		"ses bonds tiennent sous %d blocs d'air (%.2f)" % [WS.ANIMAL_SWIM_HEADROOM, highest - WS.SEA_LEVEL])
+	# Vue en mouvement : elle bondit sans cesse quand elle file, une fois sur
+	# LEAP_EVERY en croisière, jamais sur place ; un bond va jusqu'au bout.
+	var idle := _watch_swim(0.0)
+	var cruise := _watch_swim(float(porpoise["speed"]["walk"]))
+	var flight := _watch_swim(float(porpoise["speed"]["run"]))
+	check(idle["share"] == 0.0 and absf(cruise["share"] - 1.0 / AnimalMotion.LEAP_EVERY) < 0.12 and flight["share"] > 0.95,
+		"le marsouin bondit : %.2f du temps sur place, %.2f en croisière, %.2f en fuite" % [idle["share"], cruise["share"], flight["share"]])
+	check(cruise["shortest"] > 0.8 / AnimalMotion.LEAP_RATE and flight["top"] > cruise["swim_top"] + 0.2 and cruise["top"] > cruise["swim_top"] + 0.2,
+		"un bond dure un cycle (%.2f s) et sort de l'eau (%.2f, %.2f ; en nageant %.2f)" % [cruise["shortest"], cruise["top"], flight["top"],
+		cruise["swim_top"]])
 	# Mélange : à moitié l'une, à moitié l'autre.
 	var mix := {}
 	var lie := AnimalMotion.pose(S.LIE, 0.0, 0.0, 0.0, deer)
@@ -4735,6 +4842,38 @@ func _test_animal_motion() -> void:
 	AnimalMotion.add(mix, AnimalMotion.pose(S.ALERT, 0.0, 0.0, 0.0, deer), 0.5)
 	check(is_equal_approx((mix["root"] as Vector3).y, (lie["root"] as Vector3).y * 0.5) and is_equal_approx(mix["tuck"], float(lie["tuck"]) * 0.5),
 		"deux attitudes se mêlent à leur poids")
+
+
+## Un marsouin vu à 60 images par seconde pendant 40 s, qui nage tout droit à
+## `speed` (états reçus à WS.ANIMAL_SYNC_RATE) : part du temps en bond, plus
+## court bond (s), plus haut décalage du corps en bondissant et en nageant.
+func _watch_swim(speed: float) -> Dictionary:
+	var v := AnimalView.new()
+	root.add_child(v)
+	v.setup(1, 0, "waystone:porpoise")
+	var out := {"share": 0.0, "shortest": INF, "top": 0.0, "swim_top": 0.0}
+	const FRAMES := 2400
+	var leap := 0
+	for i in FRAMES + 60:
+		if i % 12 == 0:
+			v.set_state(_snapshot_state(1, Vector3(100, 63, 100 - i / 60.0 * speed), 0.0, AnimalBrain.Activity.SWIM))
+			v.set_near(true)
+		v.advance(1.0 / 60.0, true)
+		if i < 60:
+			continue
+		var up: float = (v.shown_pose["root"] as Vector3).y
+		if v.state == AnimalMotion.State.RUN:
+			leap += 1
+			out["share"] += 1.0 / FRAMES
+			out["top"] = maxf(out["top"], up)
+			continue
+		if leap > 0 and i > 180:
+			out["shortest"] = minf(out["shortest"], leap / 60.0)
+		leap = 0
+		if v._weights[AnimalMotion.State.SWIM] > 0.98:
+			out["swim_top"] = maxf(out["swim_top"], up)
+	v.free()
+	return out
 
 
 ## Détail selon la distance : pièces animées des plus proches, les autres d'un
@@ -4846,6 +4985,36 @@ func _test_animal_detail() -> void:
 	step.call(30)
 	check(mixed > 0.1 and mixed < 0.9 and v._weights[AnimalMotion.State.ALERT] > 0.99, "d'une attitude à l'autre en fondu (%.2f)" % mixed)
 	field.free()
+	# Frappée, puis en fuite : elle se redresse d'un seul mouvement, image par
+	# image, sans sauter ni s'écraser une seconde fois ; frappée de nouveau
+	# aussitôt, sans à-coup non plus.
+	var jerks := ""
+	for key: String in [DEER, BUSTARD, "waystone:sand_crab", "waystone:porpoise"]:
+		var hurt := AnimalView.new()
+		root.add_child(hurt)
+		hurt.setup(1, 0, key)
+		var last := 0.0
+		var rebound := 0.0
+		var jump := 0.0
+		var deepest := 0.0
+		for i in 150:
+			var struck: bool = (i >= 30 and i < 66) or (i >= 70 and i < 106)
+			var gone_by := 0.0 if i < 66 else (i - 66) / 60.0 * 6.0
+			if i % 2 == 0:
+				hurt.set_state(_snapshot_state(1, Vector3(100, 63, 100 - gone_by), 0.0,
+					AnimalBrain.Activity.STARTLE if struck else (AnimalBrain.Activity.ALERT if i < 30 else AnimalBrain.Activity.RUN)))
+				hurt.set_near(true)
+			hurt.advance(1.0 / 60.0, true)
+			var squash: float = hurt.shown_pose.get("squash", 0.0)
+			deepest = maxf(deepest, squash)
+			jump = maxf(jump, last - squash)
+			if i > 108:
+				rebound = maxf(rebound, squash - last)
+			last = squash
+		if deepest < 0.08 or jump > deepest * 0.2 or rebound > 0.001 or last > 0.01:
+			jerks += " %s : écrasée de %.3f, redressée de %.3f en une image, de nouveau écrasée de %.3f ;" % [key, deepest, jump, rebound]
+		hurt.free()
+	check(jerks.is_empty(), "du sursaut à la fuite sans à-coup%s" % jerks)
 	cam.free()
 	if before != null:
 		before.make_current()
@@ -4926,6 +5095,7 @@ func _test_solo_animals() -> void:
 	await _frames(60)
 	check(k.enabled and k.awake_count() > 0 and k._welcome_awake(), "des bêtes autour du joueur, le troupeau d'accueil compris (%d)" % k.awake_count())
 	check(_game.world_rules.animals_enabled(), "le client sait qu'il y a des bêtes")
+	check(_game.animal_field.sky != null and _game.animal_field.sky == _game.sky, "les bêtes qui luisent suivent le ciel de la partie")
 	var sc := HerdSites.spawn_column(server.spawn_point)
 	var bad := ""
 	for i in 30:
@@ -5183,6 +5353,44 @@ func _test_animal_aim() -> void:
 	field.receive(AnimalSnapshot.encode([far], 41))
 	check(field.puffs_made == 2, "frappée par un autre joueur : une bouffée aussi (%d)" % field.puffs_made)
 	field.free()
+	# À la nage : visée, frappée et touchée là où on la voit, à la surface, pas à
+	# ses pieds.
+	var sea := AnimalField.new()
+	root.add_child(sea)
+	sea.set_process(false)
+	sea.setup({"enabled": true, "species": ["waystone:porpoise"]}, null)
+	sea.receive(AnimalSnapshot.encode([_snapshot_state(1, Vector3(10, 63, 16), 0.0, A.SWIM)], 1))
+	sea.advance(0.4)
+	sea.advance(0.4)
+	var dolphin := sea.view_of(1, 0)
+	var body: Vector3 = dolphin.def["size"]
+	var lift := Animals.body_lift(dolphin.def)
+	check(lift > 0.0 and sea.ray_hit(Vector3(10, 63 + lift + body.y * 0.75, 20), Vector3.FORWARD, 10.0).get("view") == dolphin
+		and sea.ray_hit(Vector3(10, 63 + lift * 0.5, 20), Vector3.FORWARD, 10.0).is_empty(), "nageuse : visée à la surface, pas en dessous")
+	sea.puff(dolphin)
+	check(is_equal_approx(sea.puffs[0].position.y, dolphin.position.y + lift), "nageuse : la bouffée part de son dos")
+	var swimmer := AnimalKeeper.Beast.new()
+	swimmer.herd = AnimalKeeper.Herd.new()
+	swimmer.herd.def = dolphin.def
+	swimmer.pos = Vector3(10, 63, 16)
+	var diver := ServerPlayer.new(9, "Ana", "")
+	var limit := WS.PLAYER_REACH + WS.REACH_TOLERANCE + WS.ANIMAL_REACH_TOLERANCE
+	for off: float in [-0.05, 0.05]:
+		diver.position += swimmer.pos + Vector3.UP * (lift + body.y + limit + off) - diver.eye_position()
+		check((AnimalKeeper.touch_refusal(diver, swimmer) == "") == (off < 0.0), "nageuse : portée jusqu'à son dos, %.2f blocs" % (limit + off))
+	# La lueur suit le ciel de ce joueur, à chaque image.
+	var glow: Dictionary = Animals.species("waystone:glow_frog")["look"]["glow"]
+	var night := SkyController.new()
+	sea.sky = night
+	var lit := []
+	for light: float in [1.0, 0.0, 1.0]:
+		night.daylight = light
+		sea._process(0.0)
+		lit.append(AnimalMesh.glow_material(glow).emission_energy_multiplier)
+	check(is_zero_approx(lit[0]) and is_equal_approx(lit[1], WS.ANIMAL_GLOW_NIGHT_ENERGY) and is_zero_approx(lit[2]),
+		"la rainette luit quand la nuit tombe, puis s'éteint (%s)" % [lit])
+	sea.free()
+	night.free()
 	# Brins : aux couleurs du pelage (jamais autre chose), bornés, au-dessus du
 	# sol, disparus à la fin, toujours les mêmes pour une bouffée donnée.
 	var neat := true

@@ -11,14 +11,18 @@ extends SceneTree
 ## chronomètre AnimalKeeper.step à chaque image physique (60 par seconde), une fois les
 ## premiers troupeaux éveillés, puis le réveil à froid à part. À part aussi : la
 ## fabrication des instantanés des joueurs (WS.ANIMAL_SYNC_RATE fois par
-## seconde, étape 4) et leur poids.
-## Limites : moyenne d'au plus MEAN_MAX_MS, 95e centile d'au plus P95_MAX_MS.
+## seconde, étape 4) et leur poids ; et le retour près du départ quand on a bâti à
+## la place du troupeau d'accueil, qui doit en choisir une autre.
+## Limites : moyenne d'au plus MEAN_MAX_MS, 95e centile d'au plus P95_MAX_MS ; au
+## retour, pire image d'au plus RETURN_MAX_MS (une image dure 16,7 ms).
 ## Au-delà : replis (plafond 96, décision à 1 Hz), qui sont des constantes de
 ## WS. Code de sortie 0 = dans les limites.
 
 const BENCH_WORLD := "__banc_betes"
 const MEAN_MAX_MS := 1.0
 const P95_MAX_MS := 3.0
+const RETURN_MAX_MS := 8.0
+const RETURN_FRAMES := 240
 const DELTA := 1.0 / 60.0
 ## Images de mise en route (non comptées dans la moyenne), puis mesurées.
 const WARM_FRAMES := 900
@@ -103,7 +107,9 @@ func _run() -> void:
 	var c := _stats(cold[0])
 	print("  mise en route (%d images, réveil à froid) : moyenne %.3f ms, 95e centile %.3f ms, pire %.3f ms" % [
 		WARM_FRAMES, c["mean"], c["p95"], c["max"]])
-	var ok: bool = stats["mean"] <= MEAN_MAX_MS and stats["p95"] <= P95_MAX_MS
+	var back := _come_back(server)
+	print("  retour près d'une place d'accueil bâtie : pire image %.3f ms (au plus %.1f)" % [back, RETURN_MAX_MS])
+	var ok: bool = stats["mean"] <= MEAN_MAX_MS and stats["p95"] <= P95_MAX_MS and back <= RETURN_MAX_MS
 	print("Porte de décision (§2.3) : %s" % ("dans les limites" if ok else "DÉPASSÉE"))
 	server.shutdown()
 	server.free()
@@ -127,6 +133,32 @@ func _print_snapshots(server: GameServer) -> void:
 	print("  instantanés : %.3f ms par envoi à %d joueurs (%.0f par seconde), %.0f octets par joueur en moyenne, %d au plus ; %.1f Ko/s en tout" % [
 		ms, server.players.size(), WS.ANIMAL_SYNC_RATE, float(bytes) / SENDS / server.players.size(), largest,
 		float(bytes) / SENDS * WS.ANIMAL_SYNC_RATE / 1024.0])
+
+
+## Un seul joueur s'éloigne du départ, une planche est posée à deux blocs de
+## l'ancre du troupeau d'accueil, puis il revient : pire image du retour (ms).
+func _come_back(server: GameServer) -> float:
+	var keeper := server.animal_keeper
+	var p: ServerPlayer = server.players[1]
+	server.players.clear()
+	server.players[1] = p
+	var now_ms := int((WARM_FRAMES + _frames) * DELTA * 1000.0) + 10000
+	var worst := 0.0
+	for leg: Array in [[Vector3(WS.WORLD_SIZE * 0.25, 80, WS.WORLD_SIZE * 0.25), false], [server.spawn_point, true]]:
+		p.position = leg[0]
+		p.start_tracking(now_ms)
+		for f in RETURN_FRAMES:
+			now_ms += 17
+			var t0 := Time.get_ticks_usec()
+			keeper.step(DELTA, now_ms)
+			if leg[1]:
+				worst = maxf(worst, (Time.get_ticks_usec() - t0) / 1000.0)
+		if not leg[1]:
+			var anchor: Vector3i = keeper._welcome["anchor"]
+			server.world.edits.set_block(anchor + Vector3i(2, 0, 0), Blocks.PLANKS, Blocks.AIR)
+	if not keeper._welcome_awake():
+		printerr("Banc : le troupeau d'accueil ne s'est pas réveillé ailleurs")
+	return worst
 
 
 ## Joueurs dispersés : chacun près d'un troupeau, à SPREAD blocs ou plus des

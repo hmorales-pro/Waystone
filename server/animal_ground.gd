@@ -13,7 +13,9 @@ extends RefCounted
 ## générés, à WS.ANIMAL_GROUND_PROBE blocs au plus de la surface d'origine
 ## (dessous si l'on a creusé, dessus si l'on a construit). La colonne est
 ## fermée si un bloc plein (tronc, feuillage bas) occupe les pieds ou la tête :
-## les bêtes passent sous les couronnes et contournent les troncs.
+## les bêtes passent sous les couronnes et contournent les troncs. Une nageuse
+## demande WS.ANIMAL_SWIM_MIN_DEPTH blocs d'eau et rien de construit sur
+## WS.ANIMAL_SWIM_HEADROOM blocs au-dessus.
 ##
 ## Interdit aux bêtes (mis en cache avec la colonne) : zones de base, zones
 ## protégées des pierres de chemin, garde du départ. À part, recalculées quand
@@ -32,9 +34,9 @@ const CLOSED := -2
 enum Moves { WALK, WADE, SWIM }
 
 # Une colonne tient dans un entier : hauteur des pieds, blocs d'eau au-dessus
-# d'eux, blocs d'eau d'affilée sous la surface (nageuses), blocs libres
-# au-dessus des pieds (0 à 2), interdite aux bêtes ou non, et si cette
-# interdiction est à jour.
+# d'eux, blocs d'eau d'affilée sous la surface (nageuses ; 0 sous un ponton),
+# blocs libres au-dessus des pieds (0 à 2), interdite aux bêtes ou non, et si
+# cette interdiction est à jour.
 const _FEET_MASK := 0x1FF
 const _WATER_SHIFT := 9
 const _WATER_MASK := 0xF
@@ -343,13 +345,17 @@ func _read(c: Vector2i, force: bool) -> int:
 		feet = h # creusée trop profond : pas de sol à portée, fermée
 	var water := maxi(0, WS.SEA_LEVEL - feet)
 	var swim := water
-	if h < WS.SEA_LEVEL and (edited or _has_edits(c, WS.SEA_LEVEL - WS.ANIMAL_SWIM_MIN_DEPTH, WS.SEA_LEVEL - 1)):
+	if h < WS.SEA_LEVEL and (edited or _has_edits(c, WS.SEA_LEVEL - WS.ANIMAL_SWIM_MIN_DEPTH,
+			WS.SEA_LEVEL + WS.ANIMAL_SWIM_HEADROOM - 1)):
 		water = 0
 		for y in range(feet, WS.SEA_LEVEL):
 			if _block_in(c, y, h, top) == Blocks.WATER:
 				water += 1
+		var roofed := false
+		for i in WS.ANIMAL_SWIM_HEADROOM:
+			roofed = roofed or Blocks.is_solid(_block_in(c, WS.SEA_LEVEL + i, h, top))
 		swim = 0
-		while swim < WS.ANIMAL_SWIM_MIN_DEPTH and _block_in(c, WS.SEA_LEVEL - 1 - swim, h, top) == Blocks.WATER:
+		while not roofed and swim < WS.ANIMAL_SWIM_MIN_DEPTH and _block_in(c, WS.SEA_LEVEL - 1 - swim, h, top) == Blocks.WATER:
 			swim += 1
 	elif h >= WS.SEA_LEVEL:
 		# Creusé sous le niveau de la mer : un trou à sec (l'eau ne coule pas).

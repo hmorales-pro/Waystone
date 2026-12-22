@@ -34,6 +34,12 @@ const RUN_STRIDE_MIN := 1.5
 const RUN_STRIDE := 1.5
 const HOP_STRIDE := 2.1
 const SWIM_STRIDE := 1.7
+## Bonds hors de l'eau d'un corps de nageuse (leaps) : sans cesse au-dessus de
+## LEAP_SPEED (blocs/s, elle file), un cycle sur LEAP_EVERY en croisière ; un
+## bond dure ce qu'il dure, quelle que soit la vitesse : cycles par seconde.
+const LEAP_SPEED := 4.0
+const LEAP_EVERY := 3
+const LEAP_RATE := 1.0
 ## Une bête qui nage ondule même sur place : cycles par seconde.
 const SWIM_IDLE_RATE := 0.35
 ## Hauteur d'un bond (parts de la hauteur de la bête ; bond de joie).
@@ -60,8 +66,9 @@ static func gait_of(def: Dictionary) -> Gait:
 ## Attitude à montrer : l'activité reçue, sauf quand le mouvement affiché la
 ## dément (elle glisse encore vers sa place, ou elle est déjà arrêtée).
 ## `speed` : vitesse affichée (blocs/s) ; `moving` : elle avançait déjà (marge
-## contre le va-et-vient au seuil).
-static func choose_state(speed: float, activity: AnimalBrain.Activity, gait: Gait, moving: bool = false) -> State:
+## contre le va-et-vient au seuil) ; `leaping` : une nageuse bondit hors de l'eau
+## pendant ce cycle (leaps).
+static func choose_state(speed: float, activity: AnimalBrain.Activity, gait: Gait, moving := false, leaping := false) -> State:
 	# Une réponse au joueur se voit tout de suite, même en mouvement.
 	match activity:
 		AnimalBrain.Activity.STARTLE:
@@ -73,7 +80,7 @@ static func choose_state(speed: float, activity: AnimalBrain.Activity, gait: Gai
 	if speed > (WS.ANIMAL_WALK_STOP_SPEED if moving else WS.ANIMAL_WALK_MIN_SPEED):
 		match gait:
 			Gait.SWIM:
-				return State.SWIM
+				return State.RUN if leaping else State.SWIM
 			Gait.HOP:
 				return State.HOP
 		return State.RUN if activity == AnimalBrain.Activity.RUN else State.WALK
@@ -87,6 +94,14 @@ static func choose_state(speed: float, activity: AnimalBrain.Activity, gait: Gai
 		AnimalBrain.Activity.LIE:
 			return State.LIE
 	return State.SWIM if gait == Gait.SWIM else State.STAND
+
+
+## La bête bondit-elle hors de l'eau pendant son cycle de nage numéro `cycle` ?
+## Décidé au début du cycle, pour tout le cycle : jamais un bond à moitié. `m` :
+## mesures du corps (une autre bête qui nage ne bondit pas).
+static func leaps(speed: float, cycle: int, m: Dictionary) -> bool:
+	return m["body"] == AnimalMesh.SWIMMER and speed > WS.ANIMAL_WALK_MIN_SPEED \
+		and (speed > LEAP_SPEED or cycle % LEAP_EVERY == 0)
 
 
 ## Vrai si l'attitude fait avancer le corps.
@@ -110,6 +125,8 @@ static func stride(state: State, m: Dictionary) -> float:
 
 ## Avance de la phase (rad) pendant `delta` secondes à cette vitesse.
 static func phase_step(state: State, speed: float, delta: float, m: Dictionary) -> float:
+	if state == State.RUN and m["body"] == AnimalMesh.SWIMMER:
+		return LEAP_RATE * delta * TAU
 	var cycles := speed * delta / stride(state, m)
 	if state == State.SWIM:
 		cycles += SWIM_IDLE_RATE * delta

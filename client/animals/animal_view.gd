@@ -43,9 +43,10 @@ var flags := 0
 ## remplacée).
 var age := 0.0
 var leaving := false
-## Attitude montrée (AnimalMotion.choose_state), et depuis combien de temps.
+## Attitude montrée (AnimalMotion.choose_state), et la pose qui en résulte,
+## fondus compris (tests).
 var state := AnimalMotion.State.STAND
-var since := 0.0
+var shown_pose := {}
 ## Mesures du corps (AnimalMesh.measures).
 var shape := {}
 ## Dessinée en détail, pièce par pièce, et animée ; sinon par AnimalFar.
@@ -81,10 +82,15 @@ var _body: Node3D
 var _parts := {}
 var _notifier: VisibleOnScreenNotifier3D
 var _gait := AnimalMotion.Gait.WALK
-## Poids de chaque attitude (leur somme vaut 1), phase du pas, horloge (décalée
+## Poids de chaque attitude (leur somme vaut 1), et depuis combien de temps elle
+## a commencé (chacune le sien : celle qui s'efface finit son geste) ; phase du
+## pas ; cycles faits, et bond hors de l'eau pendant celui-ci ; horloge (décalée
 ## d'une bête à l'autre : un troupeau ne respire pas d'un seul souffle).
 var _weights := PackedFloat32Array()
+var _since := PackedFloat32Array()
 var _phase := 0.0
+var _cycle := 0
+var _leaping := false
 var _clock := 0.0
 
 static var _aim_material: StandardMaterial3D
@@ -101,7 +107,9 @@ func setup(p_net_id: int, p_generation: int, p_species_key: String, p_world: Wor
 	_gait = AnimalMotion.gait_of(def)
 	_clock = fposmod(net_id * CLOCK_SPREAD, CLOCK_WRAP)
 	_phase = fposmod(_clock, TAU)
+	_cycle = net_id
 	_weights.resize(AnimalMotion.State.size())
+	_since.resize(AnimalMotion.State.size())
 	visible = false
 
 
@@ -277,10 +285,11 @@ func _fade_parts() -> void:
 		(_parts[piece] as GeometryInstance3D).transparency = 1.0 - alpha
 
 
-## Change d'attitude ; la précédente s'efface en fondu.
+## Change d'attitude ; la précédente s'efface en fondu. Celle qui revient avant
+## d'être effacée reprend son geste où il en était, sans à-coup.
 func _enter(next: AnimalMotion.State) -> void:
-	if next != state:
-		since = 0.0
+	if next != state and _weights[next] <= WEIGHT_MIN:
+		_since[next] = 0.0
 	state = next
 
 
@@ -292,9 +301,14 @@ func _settle_state() -> void:
 
 func _animate(delta: float) -> void:
 	_clock = fposmod(_clock + delta, CLOCK_WRAP)
-	since += delta
-	_enter(AnimalMotion.choose_state(speed, activity, _gait, AnimalMotion.is_moving(state)))
-	_phase = fposmod(_phase + AnimalMotion.phase_step(state, speed, delta, shape), TAU)
+	for i in _since.size():
+		_since[i] += delta
+	_enter(AnimalMotion.choose_state(speed, activity, _gait, AnimalMotion.is_moving(state), _leaping))
+	_phase += AnimalMotion.phase_step(state, speed, delta, shape)
+	if _phase >= TAU:
+		_phase = fposmod(_phase, TAU)
+		_cycle += 1
+		_leaping = AnimalMotion.leaps(speed, _cycle, shape)
 	if not near or not visible or not _is_on_screen():
 		_settle_state()
 		return
@@ -310,11 +324,11 @@ func _is_on_screen() -> bool:
 
 
 func _pose() -> void:
-	var total := {}
+	shown_pose = {}
 	for i in _weights.size():
 		if _weights[i] > WEIGHT_MIN:
-			AnimalMotion.add(total, AnimalMotion.pose(i as AnimalMotion.State, _clock, since, _phase, shape), _weights[i])
-	AnimalMotion.apply(total, shape, _body, _parts)
+			AnimalMotion.add(shown_pose, AnimalMotion.pose(i as AnimalMotion.State, _clock, _since[i], _phase, shape), _weights[i])
+	AnimalMotion.apply(shown_pose, shape, _body, _parts)
 	poses_made += 1
 
 

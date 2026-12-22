@@ -174,8 +174,12 @@ var _slot := 0
 var _slots: Array = [] # SLOTS listes de Beast
 var _views := {} # clé du joueur -> View
 var _grid := {} # Vector2i (cellule de WS.ANIMAL_GRID) -> Array de Beast
-## Troupeau d'accueil (HerdSites.welcome_herd, dans le monde tel qu'il est).
+## Troupeau d'accueil (HerdSites.welcome_herd, dans le monde tel qu'il est), et
+## tous ceux que la seed propose, du préféré au dernier : calculés une seule fois,
+## à l'ouverture du monde (setup), car c'est long. En pleine partie, on ne fait
+## que demander au monde lequel il permet.
 var _welcome := {}
+var _welcome_choices: Array[Dictionary] = []
 ## Proposition pure de chaque cellule déjà regardée (Vector2i -> troupeau, {}
 ## sans troupeau), et celle retenue à la place quand le monde l'a refusée,
 ## tant qu'un joueur reste près de la cellule.
@@ -235,6 +239,7 @@ func setup(bases_unreadable := false) -> void:
 	world.block_changed.connect(ground.block_changed)
 	ground.update_rafts(server.vehicles)
 	_day = DayCycle.day_number(server.world_time)
+	_welcome_choices = HerdSites.welcome_choices(world.shape, server.spawn_point, registry)
 	_choose_welcome()
 
 
@@ -307,10 +312,7 @@ func zones_changed(rect: Rect2i) -> void:
 	for cell: Vector2i in _replaced.keys():
 		if not herds.has(HerdSites.cell_key(cell)):
 			_replaced.erase(cell)
-	# Une zone loin de l'anneau d'accueil n'y change rien.
-	var sc := HerdSites.spawn_column(server.spawn_point)
-	var ring := Rect2i(sc, Vector2i.ONE).grow(WS.ANIMAL_WELCOME_FALLBACK_MAX + 1)
-	if not _welcome_awake() and ring.intersects(rect):
+	if not _welcome_awake():
 		_choose_welcome()
 
 
@@ -370,7 +372,7 @@ func accepts(anchor: Vector3i) -> bool:
 
 
 func _choose_welcome() -> void:
-	_welcome = HerdSites.welcome_herd(server.world.shape, server.spawn_point, registry, accepts)
+	_welcome = HerdSites.first_accepted(_welcome_choices, accepts)
 
 
 func _welcome_awake() -> bool:

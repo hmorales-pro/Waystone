@@ -61,7 +61,8 @@ static func far_mesh(def: Dictionary, midpoly: bool) -> ArrayMesh:
 	return _built(def, midpoly)["far"]
 
 
-## Pièce qui porte l'élément du présent (« body » ou « head »).
+## Pièce qui porte l'élément du présent (« body », « head » ou « claws ») :
+## toujours une de `pieces`, vide si rien d'autre n'y est dessiné.
 static func gift_on(def: Dictionary, midpoly: bool) -> String:
 	return _built(def, midpoly)["gift_on"]
 
@@ -225,6 +226,10 @@ class Kit:
 				_commit(_glow_tools[piece], mesh, AnimalMesh.glow_material(def["look"]["glow"]))
 			if mesh.get_surface_count() > 0:
 				out[piece] = mesh
+		# Le présent pousse sur une pièce que rien d'autre ne dessine (la tête
+		# d'un crabe sans yeux) : vide, elle le porte et l'anime quand même.
+		if out.has(GIFT) and not out.has(gift_parent):
+			out[gift_parent] = ArrayMesh.new()
 		return out
 
 	## Toutes les pièces à leur place de repos, dans un seul maillage.

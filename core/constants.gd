@@ -1007,6 +1007,9 @@ const ANIMAL_SWIM_DROP := 1
 ## hauteur au-dessus de ces pieds : son dos affleure et l'aileron dépasse
 ## (Animals.body_lift).
 const ANIMAL_SWIM_RISE := 1.0
+## Rien de plein sur ANIMAL_SWIM_HEADROOM blocs au-dessus de l'eau : elle y sort
+## la tête et y bondit, et ne traverse donc ni ponton ni pont bas.
+const ANIMAL_SWIM_HEADROOM := 2
 ## Troupeau d'accueil (visible dès l'arrivée, world/herd_sites.gd) : ancres
 ## sur des anneaux de ANIMAL_WELCOME_MIN à ANIMAL_WELCOME_MAX blocs
 ## (euclidien) du départ, de ANIMAL_WELCOME_RING_STEP en
