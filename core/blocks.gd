@@ -46,8 +46,12 @@ const WAYSTONE_DORMANT := 23
 const WAYSTONE_LIT := 24
 const MOTHER_DORMANT := 25
 const MOTHER_LIT := 26
+# Jalon 10 : faits avec les présents des bêtes (plumes, toison, mues).
+const FEATHER_CUSHION := 27
+const FELT := 28
+const SHELL_MOSAIC := 29
 
-const COUNT := 27
+const COUNT := 30
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -68,6 +72,9 @@ const COUNT := 27
 ##   « ? » pour le bloc inconnu, spirale éteinte ou pleine pour les pierres de
 ##   chemin) : un état d'un bloc ne se lit jamais par la couleur seule
 ## - mark_color : couleur du signe (celle du cadre si absente)
+## - inlay : motif de plusieurs couleurs peint sur ses faces (son dessus aussi
+##   s'il n'a pas de top_color), dans les deux styles : {pattern (une clé de
+##   BlockLibrary.INLAY_PATTERNS : coutures, points, tesselles), colors}
 ## - unbreakable : ne se casse pas (bloc inconnu, pierres de chemin) ; le
 ##   serveur refuse en le disant (« ne se casse pas (nom) »)
 ## - dress : habillage du style mid-poly autour de la colonne (une des
@@ -83,7 +90,7 @@ const COUNT := 27
 ## - cushion : amortit les chutes (jalon 10, corps du Passeur en Voyage), de
 ##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
 ##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
-##   neige : la moitié)
+##   neige, feutre : la moitié ; coussin de plumes : aucun dégât)
 ## - glean : objet qu'on glane parfois en cassant ce bloc là où la nature l'a
 ##   mis (jalon 10) : {item (clé d'objet, Items), per_mille (chances sur
 ##   1000)} ; le bloc lui-même se ramasse toujours (core/glean.gd)
@@ -155,6 +162,20 @@ const DEFS := [
 		"unbreakable": true, "dress": "mother",
 		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
 		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "width": WS.MOTHER_BEAM_WIDTH, "height": WS.BEAM_HEIGHT, "always": true}},
+	# Coussin ivoire bordé de lin, piqué en quatre carreaux autour d'un bouton.
+	{"key": "feather_cushion", "name": "Coussin de plumes", "color": Color("eee3cc"), "frame": Color("bfa678"),
+		"solid": true, "transparent": false, "look": "crafted", "cushion": 1.0,
+		"inlay": {"pattern": "quilt", "colors": [Color("d3c3a0"), Color("fffaf0"), Color("a88a58")]}},
+	# Laine foulée, chaude et grise : brins épars, ourlet cousu au gros fil.
+	{"key": "felt", "name": "Feutre", "color": Color("b5a08a"), "solid": true, "transparent": false,
+		"look": "crafted", "cushion": 0.5,
+		"inlay": {"pattern": "wool", "colors": [Color("a08b75"), Color("c6b39d"), Color("efe4cf")]}},
+	# Éclats de mue de crabe polis, chacun son reflet, sertis dans la pierre
+	# (dernière couleur : les joints).
+	{"key": "shell_mosaic", "name": "Mosaïque de nacre", "color": Color("d9d0e6"), "solid": true, "transparent": false,
+		"look": "crafted",
+		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
+			Color("cfe6d2"), Color("8f9296")]}},
 ]
 
 
@@ -316,7 +337,7 @@ static func light_sources() -> Array[int]:
 ## d'affichage : tous sauf l'air, l'eau, le totem (illimité), le bloc
 ## inconnu et les pierres de chemin (posées par le serveur seul).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
-	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE]
+	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC]
 
 
 static func is_placeable(id: int) -> bool:
@@ -358,6 +379,11 @@ static func mark_color(id: int) -> Color:
 		return Color.TRANSPARENT
 	var def := get_def(id)
 	return def.get("mark_color", def.get("frame", (def["color"] as Color).darkened(WS.MARK_DARKEN)))
+
+
+## Motif du bloc (réglage « inlay » : {pattern, colors}), {} s'il n'en a pas.
+static func inlay_of(id: int) -> Dictionary:
+	return get_def(id).get("inlay", {}) if is_valid(id) else {}
 
 
 ## Habillage mid-poly du bloc (une des DRESSES), "" s'il n'en a pas.

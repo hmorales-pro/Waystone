@@ -49,6 +49,28 @@ const ITEM_SHOTS := ["10h_sac_provisions", "10i_recette_feu"]
 ## du départ, vers le côté (sur ANIMALS_HIGH_DIRECTIONS) où il y en a le plus
 ## entre ANIMALS_HIGH_MIN blocs et la distance d'affichage du lancement.
 const ANIMAL_SHOTS := ["10f_troupeau_accueil", "10f2_troupeau_accueil_nuit", "10g_troupeaux_au_loin"]
+## 10j à 10l : la bête du troupeau d'accueil la mieux dégagée, à TOUCH_GAP blocs
+## de l'œil. 10j : visée (elle s'éclaire, l'aide dit le geste) ; 10k : la main
+## approchée (E), son présent annoncé, TEND_SHOT_SECONDS après ; 10l : frappée
+## (clic), la bouffée de poils et le sursaut, PUFF_SHOT_SECONDS après.
+const TOUCH_SHOTS := ["10j_viser_bete", "10k_present", "10l_frapper"]
+const TOUCH_GAP := 2.0
+const TOUCH_SIDES := 16
+const TEND_SHOT_SECONDS := 0.45
+const PUFF_SHOT_SECONDS := 0.4
+## 10m : les blocs faits avec les présents (coussin, feutre, mosaïque), par deux
+## pour montrer les joints, entre des planches, de la neige et de la pierre
+## taillée.
+const GIFT_BLOCKS_SHOT := "10m_blocs_nouveaux"
+const GIFT_BLOCKS_COLUMNS := [
+	[Blocks.PLANKS, Blocks.PLANKS],
+	[Blocks.FEATHER_CUSHION, Blocks.FEATHER_CUSHION],
+	[Blocks.FEATHER_CUSHION, Blocks.SNOW],
+	[Blocks.FELT, Blocks.FELT],
+	[Blocks.FELT, Blocks.STONE],
+	[Blocks.SHELL_MOSAIC, Blocks.SHELL_MOSAIC],
+	[Blocks.SHELL_MOSAIC, Blocks.CUT_STONE],
+]
 const ANIMALS_HIGH_EYE := 22.0
 const ANIMALS_HIGH_MIN := 40.0
 const ANIMALS_HIGH_DIRECTIONS := 16
@@ -516,7 +538,7 @@ func _run() -> void:
 			await process_frame
 			waited += 1
 		await _shot("8b_jour_hud", DAY_LINE_SHOT_TIME)
-	if _wants(ANIMAL_SHOTS):
+	if _wants(ANIMAL_SHOTS + TOUCH_SHOTS):
 		await _animal_shots(game, player)
 
 	# Jalon 2 : construire un petit mur devant le joueur, en passant par le
@@ -738,6 +760,17 @@ func _run() -> void:
 		await _settle_for([shot_name], UNKNOWN_SHOT_MESSAGE_FRAMES)
 		await _shot(shot_name)
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
+		player.rotation.y = yaw
+		player.head.rotation.x = pitch
+	# Blocs faits avec les présents des bêtes (jalon 10).
+	if _wants([GIFT_BLOCKS_SHOT]):
+		var yaw := player.rotation.y
+		var pitch := player.head.rotation.x
+		var gifts := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), GIFT_BLOCKS_COLUMNS)
+		_look_at(player, Vector3(gifts[gifts.size() / 2]) + Vector3(0.5, 0.0, 0.5))
+		await _settle(60)
+		await _shot(GIFT_BLOCKS_SHOT)
+		_clear_block_columns(gifts, GIFT_BLOCKS_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	# Pierres posées par le serveur : toujours (même avec --only), car 9f et
@@ -2318,12 +2351,78 @@ func _animal_shots(game: Node, player: Player) -> void:
 		await _settle(ANIMALS_SETTLE_FRAMES)
 		await _shot("10g_troupeaux_au_loin")
 		print("  10g : %d bêtes devant, %s" % [best, field.debug_text()])
-		_place(server, player, home)
-		player.flying = false
+	if _wants(TOUCH_SHOTS):
+		player.flying = true
+		await _touch_shots(game, player, herd)
+	_place(server, player, home)
+	player.flying = false
 	player.rotation.y = yaw
 	player.head.rotation.x = pitch
 	await _wait_loaded(world, home)
 	await _settle(ANIMALS_SETTLE_FRAMES)
+
+
+## Une bête du troupeau `herd` visée, approchée puis frappée (TOUCH_SHOTS).
+func _touch_shots(game: Node, player: Player, herd: AnimalKeeper.Herd) -> void:
+	var server: GameServer = game.server
+	var interaction := player.interaction
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var inventory := sp.inventory.to_save()
+	var beast: AnimalView = null
+	for b in herd.beasts:
+		var size: Vector3 = b.herd.def["size"]
+		var heart := b.pos + Vector3.UP * size.y * 0.5
+		for i in TOUCH_SIDES:
+			var out := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / TOUCH_SIDES)
+			var eye := b.pos + out * (maxf(size.x, size.z) * 0.5 + TOUCH_GAP) + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+			var side := out.cross(Vector3.UP) * maxf(size.x, size.z) * 0.5
+			if beast != null or not [-side, Vector3.ZERO, side].all(func(off: Vector3) -> bool: return _open_between(game.world, eye, heart + off)):
+				continue
+			_place(server, player, eye - Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+			await _wait_loaded(game.world, heart)
+			_look_at(player, heart)
+			await _settle(ANIMALS_SETTLE_FRAMES)
+			if interaction.beast() == game.animal_field.view_of(b.net_id, b.generation):
+				beast = interaction.beast()
+	if beast == null:
+		_failures += 1
+		push_error("10j : aucune bête du troupeau d'accueil n'est visible de près")
+		return
+	game.hud.clear_notifications()
+	await _shot("10j_viser_bete")
+	print("  10j : %s, « %s »" % [beast.species_key, game.hud.hint_text()])
+	player.interact()
+	await _wait_seconds(TEND_SHOT_SECONDS)
+	if _wants(["10k_present"]):
+		await _shot_ui("10k_present")
+	print("  10k : %s" % [game.hud.get_notification_texts()])
+	await _wait_seconds(WS.AVATAR_TEND_TIME)
+	game.hud.clear_notifications()
+	interaction.hit_beast()
+	await _wait_seconds(PUFF_SHOT_SECONDS)
+	if _wants(["10l_frapper"]):
+		await _shot_ui("10l_frapper")
+	print("  10l : « %s », %d bouffée(s)" % [game.hud.hint_text(), game.animal_field.puffs_made])
+	await _wait_seconds(AnimalPuff.LIFE)
+	sp.inventory.load_dict(inventory)
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
+
+
+## Vrai si rien de plein ne sépare `eye` de `at`, et si l'on tient debout là.
+func _open_between(world: World, eye: Vector3, at: Vector3) -> bool:
+	for i in 21:
+		if Blocks.is_solid(world.get_block(Vector3i(eye.lerp(at, i / 20.0).floor()))):
+			return false
+	for down: float in [0.5, 1.5]:
+		if world.get_block(Vector3i((eye + Vector3.DOWN * down).floor())) != Blocks.AIR:
+			return false
+	return true
+
+
+## Attend `seconds` de jeu (une machine lente fait moins d'images).
+func _wait_seconds(seconds: float) -> void:
+	await create_timer(seconds).timeout
 
 
 ## Rayons, habillage et allumage (WAYSTONE_DISPLAY_SHOTS).

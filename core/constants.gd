@@ -52,8 +52,11 @@ const WORLDGEN_VERSION := 2
 ## règles envoyées ; 23 : les joueurs voient les bêtes, world_info["animals"]
 ## et receive_animals_state, sur son propre canal ANIMAL_CHANNEL ; 24 : les
 ## objets qui ne sont pas des blocs, par clé texte dans receive_inventory et
-## world_info["inventory"], recettes à poste par clé et à sortie objet).
-const PROTOCOL_VERSION := 24
+## world_info["inventory"], recettes à poste par clé et à sortie objet ; 25 :
+## approcher et chasser les bêtes, request_tend_animal et request_hit_animal,
+## geste GESTURE_TEND, présent prêt dans les drapeaux de l'instantané, blocs 27
+## à 29).
+const PROTOCOL_VERSION := 25
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1165,6 +1168,23 @@ const ANIMAL_WARY_DISTANCE := 6.0
 const ANIMAL_HITS_TO_CHASE := 3
 const ANIMAL_HIT_MEMORY := 30.0
 const ANIMAL_SHOO_DISTANCE := 24.0
+## Approcher la main d'une bête (E) ou la frapper (clic gauche) : le serveur
+## accorde ANIMAL_REACH_TOLERANCE bloc de plus que pour un bloc (elle a bougé
+## entre l'appui et sa réception). Au plus une demande par ANIMAL_TEND_INTERVAL
+## (approcher) ou ANIMAL_HIT_INTERVAL (frapper) secondes, chez le client comme
+## chez le serveur, qui tolère ANIMAL_INTERVAL_TOLERANCE de moins (gigue du
+## réseau).
+const ANIMAL_REACH_TOLERANCE := 1.0
+const ANIMAL_TEND_INTERVAL := 0.5
+const ANIMAL_HIT_INTERVAL := 0.4
+const ANIMAL_INTERVAL_TOLERANCE := 0.1
+## « Elle n'a rien pour toi aujourd'hui » : dit au plus une fois par bête, par
+## joueur et par ANIMAL_EMPTY_NOTE_SECONDS secondes.
+const ANIMAL_EMPTY_NOTE_SECONDS := 60.0
+## Présents reçus (fichier du joueur, AnimalGifts) : oubliés au-delà de
+## ANIMAL_GIFT_MEMORY_DAYS jours. Jamais moins que ANIMAL_GIFT_DAYS_MAX : un
+## présent reviendrait plus tôt (testé).
+const ANIMAL_GIFT_MEMORY_DAYS := 16
 ## Un troupeau ne regarde que les joueurs qui peuvent compter pour lui : à sa
 ## laisse de fuite + ANIMAL_SENSE_MAX + ANIMAL_NEAR_MARGIN blocs de son ancre
 ## (la marge : ce qu'un joueur parcourt entre deux relevés).
@@ -1223,6 +1243,9 @@ const ANIMAL_FOOT_PROBE := 2
 const ANIMAL_FOOT_SMOOTHING := 18.0
 const ANIMAL_FOOT_AHEAD := 0.5
 const ANIMAL_FOOT_SINK := 0.2
+## Bête visée : elle s'éclaircit de cette part (blanc par-dessus, affichage
+## seul ; l'aide du HUD la nomme).
+const ANIMAL_AIM_LIGHTEN := 0.06
 
 # --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
 # Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir
@@ -1814,9 +1837,11 @@ const AVATAR_TURN_STEP := 0.5
 const AVATAR_FAR_UPDATE_RATE := 15.0
 ## Vitesse de virage du radeau (rad/s) qui fait pousser la barre à fond.
 const AVATAR_HELM_FULL_TURN := 1.0
-## Durée des gestes (s) : creuser (un coup) et poser.
+## Durée des gestes (s) : creuser (un coup), poser, et approcher la main d'une
+## bête (plus lent : la main s'arrête sur elle).
 const AVATAR_DIG_TIME := 0.32
 const AVATAR_PLACE_TIME := 0.36
+const AVATAR_TEND_TIME := 0.9
 ## Côté (blocs) du bloc tenu en main.
 const AVATAR_HELD_SIZE := 0.13
 ## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
@@ -1825,10 +1850,12 @@ const AVATAR_SCARF_STIFFNESS := 60.0
 const AVATAR_SCARF_DAMPING := 9.0
 const AVATAR_SCARF_FULL_SPEED := 8.0
 ## Gestes des joueurs, relayés par le serveur seulement après une action
-## acceptée (receive_player_gesture) : casser (creuser) et poser.
+## acceptée (receive_player_gesture) : casser (creuser, frapper une bête),
+## poser, et approcher la main d'une bête (jalon 10).
 const GESTURE_DIG := 1
 const GESTURE_PLACE := 2
-const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE]
+const GESTURE_TEND := 3
+const GESTURES: Array[int] = [GESTURE_DIG, GESTURE_PLACE, GESTURE_TEND]
 ## Le client envoie le bloc qu'il tient (request_hold) au plus une fois par
 ## ce délai (s) : tourner la molette n'inonde pas le serveur.
 const HELD_SYNC_DELAY := 0.15

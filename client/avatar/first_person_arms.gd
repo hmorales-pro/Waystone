@@ -61,13 +61,18 @@ const SWIM_FRONT := Vector3(-0.02, 0.03, -0.05)
 const SWIM_BACK := Vector3(0.05, -0.03, 0.04)
 ## Creuser : main levée et ramenée (élan, poignet cassé vers l'arrière), puis
 ## coup vers le bas et l'avant (poignet vers l'avant) ; poser : main poussée
-## vers l'avant, le bloc incliné vers là où il va (blocs ; rad).
+## vers l'avant, le bloc incliné vers là où il va (blocs ; rad) ; approcher la
+## main d'une bête : main tendue vers le centre, doigts vers l'avant, qui va et
+## vient doucement (la manche reste coupée par le bord de l'écran).
 const DIG_RAISE := Vector3(0.0, 0.07, 0.04)
 const DIG_STRIKE := Vector3(-0.025, -0.05, -0.05)
 const DIG_RAISE_WRIST := 0.3
 const DIG_STRIKE_WRIST := -0.5
 const PLACE_PUSH := Vector3(-0.015, 0.02, -0.07)
 const PLACE_WRIST := -0.35
+const TEND_PUSH := Vector3(-0.03, 0.015, -0.075)
+const TEND_WRIST := -0.3
+const TEND_STROKE := Vector3(0.012, 0.0, -0.006)
 ## Changement de case : la main sort par le bas à droite (blocs), loin de la
 ## barre de blocs.
 const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
@@ -331,7 +336,8 @@ func _collect_materials() -> void:
 
 # --- Gestes et mouvement ----------------------------------------------------------
 
-## Geste `gesture` (WS.GESTURES) : creuser ou poser, joué tout de suite.
+## Geste `gesture` (WS.GESTURES) : creuser, poser, approcher la main, joué
+## tout de suite.
 func play_gesture(gesture: int) -> void:
 	if AvatarMotion.gesture_time(gesture) <= 0.0:
 		return
@@ -413,8 +419,8 @@ func light_state() -> Dictionary:
 	return {"sun": _sun, "sky": _sky, "sun_direction": _sun_direction}
 
 
-## Pose du bras : `gesture` (0, WS.GESTURE_DIG, WS.GESTURE_PLACE) arrivé à
-## `t` (fraction du geste), et `bob` : time (s), phase (cycle de pas, 0 à 1),
+## Pose du bras : `gesture` (0, ou un geste de WS.GESTURES) arrivé à `t`
+## (fraction du geste), et `bob` : time (s), phase (cycle de pas, 0 à 1),
 ## stride (allure de marche, 0 à 1), swim (nage, 0 à 1), lower (main
 ## sortie au changement de case, 0 à 1). Rend {"hand" : où est le poignet,
 ## "tilt" : bascule du bras (rad), "wrist" : poignet cassé vers l'arrière
@@ -436,7 +442,7 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 	if swim > 0.0:
 		hand += SWIM_BACK.lerp(SWIM_FRONT, 0.5 + 0.5 * cos(a)) * swim
 	# Gestes (mêmes moments et même fondu que ceux du Passeur).
-	if gesture == WS.GESTURE_DIG or gesture == WS.GESTURE_PLACE:
+	if AvatarMotion.gesture_time(gesture) > 0.0:
 		t = clampf(t, 0.0, 1.0)
 		var w := smoothstep(0.0, AvatarMotion.GESTURE_FADE_IN, t) * (1.0 - smoothstep(0.75, 1.0, t))
 		var g := Vector3.ZERO
@@ -451,6 +457,10 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 				var u := smoothstep(keys.x, keys.y, t)
 				g = DIG_RAISE.lerp(DIG_STRIKE, u)
 				gw = lerpf(DIG_RAISE_WRIST, DIG_STRIKE_WRIST, u)
+		elif gesture == WS.GESTURE_TEND:
+			var u := AvatarMotion.tend_reach(t)
+			g = TEND_PUSH * u + TEND_STROKE * AvatarMotion.tend_stroke(t)
+			gw = TEND_WRIST * u
 		else:
 			var keys := AvatarMotion.PLACE_KEYS
 			var u := smoothstep(0.0, keys.x, t) * (1.0 - smoothstep(keys.y, 1.0, t))

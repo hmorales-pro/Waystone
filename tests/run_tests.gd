@@ -107,6 +107,12 @@ func _run() -> void:
 	_test("bêtes : pas permis (marches, falaises, eau, murs, bloc inconnu, troncs, coins, radeau échoué)",
 		_test_animal_steps)
 	_test("bêtes : méfiance et chasse par joueur (coup, lendemain, déconnexion, émote)", _test_animal_moods)
+	_test("bêtes : viser (boîte orientée, la plus proche, bouffée de poils)", _test_animal_aim)
+	_test("bêtes : présents d'un joueur (jours, espèce, heure qui recule, illisibles gardés)", _test_animal_gifts)
+	_test("bêtes : textes dits au joueur (présent, rien aujourd'hui, chassée)", _test_animal_texts)
+	_test("bêtes : frapper (portée, cadence, chasse, chacun sa méfiance, rien gagné)", _test_animal_hit)
+	_test("bêtes : approcher la main (présent de chacun, caresse, sac plein, farouche)", _test_animal_tend)
+	_test("blocs des présents : coussin, feutre, mosaïque (motifs, amorti, recettes)", _test_gift_blocks)
 	_test("bêtes : bases, zones, blocs posés sur elles, constructions, candidate suivante", _test_animal_zones)
 	_test("bêtes : base neuve près du départ, sortie d'un seul côté permis", _test_animal_zone_exit)
 	_test("bêtes : réveil loin d'une maison sans totem", _test_animal_wake_clear)
@@ -880,13 +886,17 @@ func _test_block_ids() -> void:
 	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
 	for id in first.size():
 		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
-	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 27, "27 blocs")
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 30, "30 blocs")
 	check(Blocks.UNKNOWN == 21 and Blocks.DEFS[Blocks.UNKNOWN]["key"] == "unknown", "bloc inconnu : id 21 figé")
 	var stones := ["waystone_foot", "waystone_dormant", "waystone_lit", "mother_dormant", "mother_lit"]
 	for i in stones.size():
 		check(Blocks.DEFS[22 + i]["key"] == stones[i], "id %d toujours « %s » (jalon 9)" % [22 + i, stones[i]])
 	check(Blocks.WAYSTONE_FOOT == 22 and Blocks.WAYSTONE_DORMANT == 23 and Blocks.WAYSTONE_LIT == 24
 		and Blocks.MOTHER_DORMANT == 25 and Blocks.MOTHER_LIT == 26, "ids des pierres de chemin figés")
+	var from_beasts := ["feather_cushion", "felt", "shell_mosaic"]
+	for i in from_beasts.size():
+		check(Blocks.DEFS[27 + i]["key"] == from_beasts[i], "id %d toujours « %s » (jalon 10)" % [27 + i, from_beasts[i]])
+	check(Blocks.FEATHER_CUSHION == 27 and Blocks.FELT == 28 and Blocks.SHELL_MOSAIC == 29, "ids du jalon 10 figés")
 	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
 	var keys := {}
 	var tiles := {}
@@ -4186,7 +4196,8 @@ func _test_animal_feed() -> void:
 		wary_ana += int(is_wary and b.herd == hit.herd)
 		others += int(is_wary and b.herd != hit.herd)
 	check(wary_ana == hit.herd.beasts.size() and others == 0, "frappée par Ana : son troupeau se méfie d'elle (%d)" % wary_ana)
-	check(for_bob.has(hit.net_id) and for_bob.values().all(func(s: AnimalSnapshot.State) -> bool: return s.flags == 0),
+	check(for_bob.has(hit.net_id) and for_bob.values().all(func(s: AnimalSnapshot.State) -> bool:
+			return s.flags & AnimalSnapshot.FLAG_WARY == 0),
 		"Bob n'en voit rien")
 	check(for_ana[hit.net_id].activity == A.STARTLE and for_bob[hit.net_id].activity == A.STARTLE, "tous deux la voient sursauter")
 	# Le sursaut est dans trois paquets de suite (0,6 s), puis elle fuit.
@@ -4206,8 +4217,8 @@ func _test_animal_feed() -> void:
 		k.strike(ana, hit)
 	_live(server, WS.ANIMAL_WARY_SECONDS + 1.0)
 	for_ana = _feed_of(k, ana)
-	check(k.is_chased(hit, ana.key) and not k.is_wary(hit, ana.key) and for_ana[hit.net_id].flags == AnimalSnapshot.FLAG_WARY
-		and _feed_of(k, bob)[hit.net_id].flags == 0, "chassée par Ana : elle s'en méfie encore, pas de Bob")
+	check(k.is_chased(hit, ana.key) and not k.is_wary(hit, ana.key) and for_ana[hit.net_id].flags & AnimalSnapshot.FLAG_WARY != 0
+		and _feed_of(k, bob)[hit.net_id].flags & AnimalSnapshot.FLAG_WARY == 0, "chassée par Ana : elle s'en méfie encore, pas de Bob")
 	# Loin de toute bête : aucun paquet.
 	bob.position = Vector3(6, 90, 6)
 	bob.start_tracking(_beast_ms)
@@ -4526,6 +4537,7 @@ func _test_solo_animals() -> void:
 			heights.append(v.position.y - still.feet if v != null else INF)
 		check(absf(heights[0]) < 0.1 and absf(heights[1] - 1.0) < 0.1 and absf(heights[2]) < 0.1,
 			"bloc posé sous elle, puis cassé : elle monte dessus et redescend (%s)" % [heights])
+	await _touch_a_beast(player)
 	k.frozen = false
 	# Le joueur s'en va au loin : elles dorment.
 	var here := k.herds.keys()
@@ -4552,6 +4564,673 @@ func _test_solo_animals() -> void:
 	_remove_world(TEST_WORLD_BEASTS)
 	player = await _start_game()
 	check(player != null and not _game.server.animal_keeper.enabled and not _game.world_rules.animals_enabled(), "les autres parties de test : sans bêtes")
+
+
+# --- Bêtes : viser, approcher la main, frapper (étape 6) ------------------------------
+
+## Ce que le serveur de test envoie, sans réseau : une fausse partie (les
+## fonctions que le serveur appelle chez les joueurs) dont les RPC sont notés
+## au lieu de partir. Un par appel : {peer, method, args}.
+class StubGame:
+	extends Node
+
+	func receive_message(_text: String) -> void:
+		pass
+
+	func receive_inventory(_data: Dictionary) -> void:
+		pass
+
+	func receive_player_gesture(_peer_id: int, _gesture: int) -> void:
+		pass
+
+	func receive_player_emote(_peer_id: int, _key: String) -> void:
+		pass
+
+	func receive_journal_entry(_category: String, _key: String, _entry: Dictionary) -> void:
+		pass
+
+	func receive_discovery(_category: String, _key: String, _by: String, _day: int) -> void:
+		pass
+
+
+class RpcLog:
+	extends MultiplayerAPIExtension
+
+	var calls: Array[Dictionary] = []
+
+	func _rpc(peer: int, _object: Object, method: StringName, args: Array) -> Error:
+		calls.append({"peer": peer, "method": str(method), "args": args})
+		return OK
+
+	func _poll() -> Error:
+		return OK
+
+	func _get_unique_id() -> int:
+		return WS.SERVER_PEER_ID
+
+	func _get_peer_ids() -> PackedInt32Array:
+		return PackedInt32Array()
+
+	func _get_remote_sender_id() -> int:
+		return 0
+
+	func _get_multiplayer_peer() -> MultiplayerPeer:
+		return null
+
+	func _set_multiplayer_peer(_peer: MultiplayerPeer) -> void:
+		pass
+
+	func _object_configuration_add(_object: Object, _configuration: Variant) -> Error:
+		return OK
+
+	func _object_configuration_remove(_object: Object, _configuration: Variant) -> Error:
+		return OK
+
+	## Appels depuis le dernier take, et repart de zéro.
+	func take() -> Array[Dictionary]:
+		var out := calls.duplicate()
+		calls.clear()
+		return out
+
+	## Ceux de `method`, réduits à [joueur, argument…].
+	static func of(list: Array[Dictionary], method: String) -> Array:
+		return list.filter(func(c: Dictionary) -> bool: return c["method"] == method) \
+			.map(func(c: Dictionary) -> Array: return [c["peer"]] + (c["args"] as Array))
+
+
+## Donne une fausse partie au serveur de test ; à retirer par _drop_stub_game.
+func _give_stub_game(server: GameServer) -> RpcLog:
+	var stub := StubGame.new()
+	stub.name = "FaussePartie"
+	root.add_child(stub)
+	var log := RpcLog.new()
+	set_multiplayer(log, stub.get_path())
+	server.game = stub
+	return log
+
+
+func _drop_stub_game(server: GameServer) -> void:
+	var stub: Node = server.game
+	server.game = null
+	set_multiplayer(null, stub.get_path())
+	stub.free()
+
+
+func _test_animal_aim() -> void:
+	var size := Vector3(0.6, 1.0, 2.0)
+	var feet := Vector3(10, 64, 20)
+	var chest := feet + Vector3(0, 0.5, 0)
+	# De face (l'avant vers -z), de côté, de dessus.
+	check(is_equal_approx(AnimalAim.ray_distance(chest + Vector3(0, 0, -5), Vector3.BACK, feet, 0.0, size), 4.0)
+		and is_equal_approx(AnimalAim.ray_distance(chest + Vector3(5, 0, 0), Vector3.LEFT, feet, 0.0, size), 4.7)
+		and is_equal_approx(AnimalAim.ray_distance(chest + Vector3(0, 5, 0), Vector3.DOWN, feet, 0.0, size), 4.5), "de face, de côté, de dessus")
+	# Le cap tourne la boîte : un quart de tour échange largeur et longueur.
+	check(absf(AnimalAim.ray_distance(chest + Vector3(5, 0, 0), Vector3.LEFT, feet, PI / 2.0, size) - 4.0) < 1e-4
+		and absf(AnimalAim.ray_distance(chest + Vector3(0, 0, -5), Vector3.BACK, feet, -PI / 2.0, size) - 4.7) < 1e-4, "le cap compte")
+	var diagonal := AnimalAim.ray_distance(chest + Vector3(0.8, 0, -5), Vector3.BACK, feet, 0.0, size)
+	var turned := AnimalAim.ray_distance(chest + Vector3(0.8, 0, -5), Vector3.BACK, feet, -PI / 4.0, size)
+	var other_way := AnimalAim.ray_distance(chest + Vector3(0.8, 0, -5), Vector3.BACK, feet, PI / 4.0, size)
+	check(diagonal == INF and turned < 5.0 and other_way > turned, "en biais : le bon côté (%.2f, %.2f)" % [turned, other_way])
+	# Derrière, à côté, au-dessus, rayon parallèle à une face, depuis dedans.
+	check(AnimalAim.ray_distance(chest + Vector3(0, 0, -5), Vector3.FORWARD, feet, 0.0, size) == INF
+		and AnimalAim.ray_distance(chest + Vector3(0.31, 0, -5), Vector3.BACK, feet, 0.0, size) == INF
+		and AnimalAim.ray_distance(feet + Vector3(0, 1.01, -5), Vector3.BACK, feet, 0.0, size) == INF, "dans le dos, à côté, au-dessus : manquée")
+	check(AnimalAim.ray_distance(chest, Vector3.UP, feet, 0.7, size) == 0.0 and AnimalAim.distance_to(chest, feet, 0.7, size) == 0.0,
+		"depuis dedans : 0")
+	check(is_equal_approx(AnimalAim.distance_to(feet + Vector3(3.3, 0.5, 0), feet, 0.0, size), 3.0)
+		and absf(AnimalAim.distance_to(feet + Vector3(3.3, 0.5, 0), feet, PI / 2.0, size) - 2.3) < 1e-4
+		and is_equal_approx(AnimalAim.distance_to(feet + Vector3(0, 4.0, 0), feet, 0.0, size), 3.0), "distance au point le plus proche")
+	# Le long d'un rayon quelconque, le point touché est sur la boîte.
+	var fine := true
+	for i in 200:
+		var from := feet + Vector3(sin(i * 1.7), 0.3 + 0.5 * sin(i * 0.9), cos(i * 1.7)) * 5.0
+		var dir := (feet + Vector3(0.2 * sin(i * 3.1), 0.5, 0.6 * cos(i * 2.3)) - from).normalized()
+		var d := AnimalAim.ray_distance(from, dir, feet, i * 0.37, size)
+		fine = fine and (d == INF or AnimalAim.distance_to(from + dir * d, feet, i * 0.37, size) < 1e-3)
+	check(fine, "le rayon s'arrête sur la boîte")
+	check(BlockInteraction.block_distance(Vector3(0.5, 0.5, -3), Vector3.BACK, Vector3i.ZERO) == 3.0
+		and BlockInteraction.block_distance(Vector3(1.5, 0.5, -3), Vector3.BACK, Vector3i.ZERO) == INF, "distance d'un bloc le long du rayon")
+	# Bêtes affichées : la plus proche du rayon, ni cachée ni en train de s'effacer.
+	var field := AnimalField.new()
+	root.add_child(field)
+	field.set_process(false)
+	field.setup({"enabled": true, "species": [DEER, BUSTARD]}, null)
+	var near := _snapshot_state(1, Vector3(10, 64, 16))
+	var far := _snapshot_state(2, Vector3(10, 64, 13), 0.0, 0, 0, 1)
+	var aside := _snapshot_state(3, Vector3(14, 64, 16))
+	field.receive(AnimalSnapshot.encode([near, far, aside], 1))
+	var eye := Vector3(10, 64.6, 20)
+	check(field.ray_hit(eye, Vector3.FORWARD, WS.PLAYER_REACH).is_empty(), "pas encore dessinées : rien à viser")
+	field.advance(0.4)
+	field.advance(0.4)
+	var hit := field.ray_hit(eye, Vector3.FORWARD, 10.0)
+	check(not hit.is_empty() and hit["view"] == field.view_of(1, 0)
+		and absf(hit["distance"] - (4.0 - field.view_of(1, 0).def["size"].z / 2.0)) < 0.05, "la plus proche des deux (%s)" % [hit])
+	check(field.ray_hit(eye, Vector3.FORWARD, 2.0).is_empty() and field.ray_hit(eye, Vector3.BACK, 10.0).is_empty(), "hors de portée, dans le dos : rien")
+	field.view_of(1, 0).leaving = true
+	check(field.ray_hit(eye, Vector3.FORWARD, 10.0).get("view") == field.view_of(2, 0), "elle s'efface : celle de derrière")
+	# Visée : un voile par bête, le matériau du corps reste partagé.
+	var v := field.view_of(2, 0)
+	v.set_aimed(true)
+	check(v.material_overlay != null and v.material_override == field.view_of(3, 0).material_override
+		and field.view_of(3, 0).material_overlay == null, "visée : elle seule s'éclaircit")
+	v.set_aimed(false)
+	check(v.material_overlay == null, "plus visée : comme avant")
+	# Bouffée : une par coup, même quand le serveur répond ; une pour le coup
+	# d'un autre ; elle disparaît seule.
+	var A := AnimalBrain.Activity
+	field.puff(v)
+	far.activity = A.STARTLE
+	field.receive(AnimalSnapshot.encode([far], 2))
+	check(field.puffs_made == 1, "son propre coup : le sursaut reçu ne fait pas de seconde bouffée")
+	for i in 20:
+		field.advance(0.1)
+		far.activity = A.RUN
+		field.receive(AnimalSnapshot.encode([far], 3 + i))
+	check(field.puffs.is_empty() and field.get_children().all(func(n: Node) -> bool: return n is AnimalView or n.is_queued_for_deletion()), "la bouffée s'efface")
+	far.activity = A.STARTLE
+	field.receive(AnimalSnapshot.encode([far], 40))
+	field.receive(AnimalSnapshot.encode([far], 41))
+	check(field.puffs_made == 2, "frappée par un autre joueur : une bouffée aussi (%d)" % field.puffs_made)
+	field.free()
+	# Brins : aux couleurs du pelage (jamais autre chose), bornés, au-dessus du
+	# sol, disparus à la fin, toujours les mêmes pour une bouffée donnée.
+	var neat := true
+	for key in Animals.keys():
+		var def := Animals.species(key)
+		for i in AnimalPuff.PIECES:
+			neat = neat and [def["look"]["coat"], def["look"]["belly"]].has(AnimalPuff.piece_color(def, i))
+			for t: float in [0.0, 0.3, 0.7, AnimalPuff.LIFE]:
+				var piece := AnimalPuff.piece(def, 7, i, t)
+				neat = neat and piece.is_finite() and piece.origin.y > 0.0 and piece.origin.length() < 3.0 \
+					and piece == AnimalPuff.piece(def, 7, i, t)
+			neat = neat and AnimalPuff.piece(def, 7, i, AnimalPuff.LIFE).basis.get_scale().length() < 1.01 \
+				and AnimalPuff.piece(def, 7, i, AnimalPuff.LIFE).basis.y.length() < 0.001
+	check(neat, "bouffée : couleurs du pelage, brins bornés, disparus à la fin")
+
+
+## Présents d'un joueur (core/animal_gifts.gd), logique pure.
+func _test_animal_gifts() -> void:
+	var g := AnimalGifts.new()
+	var one := "waystone:herd.12_30/2"
+	check(g.to_save() == null and g.is_ready(one, DEER, 3, 41), "jamais reçu : prêt, rien à sauvegarder")
+	g.note(one, DEER, 41)
+	check(not g.is_ready(one, DEER, 3, 41) and not g.is_ready(one, DEER, 3, 43) and g.is_ready(one, DEER, 3, 44)
+		and g.is_ready("waystone:herd.12_30/1", DEER, 3, 41), "de nouveau trois jours plus tard ; les autres bêtes sont à part")
+	check(g.is_ready(one, BUSTARD, 3, 41), "la cellule a changé d'espèce : prêt")
+	check(g.is_ready(one, DEER, 3, 40), "noté plus tard qu'aujourd'hui (l'heure a reculé) : prêt")
+	check(g.to_save() == {one: {"day": 41, "species": DEER}}, "sauvegarde : jour et espèce (%s)" % [g.to_save()])
+	# Aller et retour par le fichier (JSON : nombres à virgule).
+	var again := AnimalGifts.new()
+	again.load_save(JSON.parse_string(JSON.stringify(g.to_save())))
+	check(again.to_save() == g.to_save() and not again.is_ready(one, DEER, 3, 42), "relu à l'identique")
+	# Oubli, dans un sens et dans l'autre.
+	again.note("waystone:herd.1_1/0", DEER, 41 + WS.ANIMAL_GIFT_MEMORY_DAYS)
+	check((again.to_save() as Dictionary).size() == 2, "%d jours : encore retenu" % WS.ANIMAL_GIFT_MEMORY_DAYS)
+	again.note("waystone:herd.1_1/0", DEER, 42 + WS.ANIMAL_GIFT_MEMORY_DAYS)
+	check((again.to_save() as Dictionary).keys() == ["waystone:herd.1_1/0"], "au-delà : oublié")
+	again.prune(1)
+	check(again.to_save() == null, "l'heure a beaucoup reculé : oublié aussi")
+	check(WS.ANIMAL_GIFT_MEMORY_DAYS >= WS.ANIMAL_GIFT_DAYS_MAX, "jamais oublié avant d'être de nouveau prêt")
+	# Valeurs illisibles : gardées telles quelles, elles ne bloquent rien.
+	var odd := {one: {"day": "mardi", "species": DEER}, "b": 7, "c": {"day": 3}, "d": {"day": 2.5, "species": DEER}, "e": null,
+		"pack:nid/1": {"day": 40, "species": "pack:griffon", "mood": "ravi"}}
+	g.load_save(odd)
+	check(g.is_ready(one, DEER, 3, 41) and g.is_ready("b", DEER, 3, 41) and g.is_ready("c", DEER, 3, 41) and g.to_save() == odd,
+		"valeurs mal formées : prêtes, réécrites telles quelles (%s)" % [g.to_save()])
+	check(not g.is_ready("pack:nid/1", "pack:griffon", 2, 41), "bête d'un pack absent : retenue, champ inconnu compris")
+	g.note(one, DEER, 41)
+	check(not g.is_ready(one, DEER, 3, 41) and (g.to_save() as Dictionary)[one] == odd[one], "un présent donné depuis : un seul, la valeur illisible reste")
+	for whole: Variant in [["liste"], "texte", 12]:
+		g.load_save(whole)
+		g.note(one, DEER, 41)
+		check(g.to_save() == whole and not g.is_ready(one, DEER, 3, 41), "champ entier illisible (%s) : gardé tel quel" % [whole])
+	# Fichier du joueur : absent tant qu'il n'y a rien ; à côté de l'inventaire.
+	var p := ServerPlayer.new(5, "Ana", "")
+	check(not p.to_dict().has("animal_gifts") and ServerPlayer.KNOWN_KEYS.has("animal_gifts"), "aucun présent : pas de champ")
+	p.animal_gifts.note(one, DEER, 41)
+	var back := ServerPlayer.new(5, "Ana", "")
+	back.load_dict(JSON.parse_string(JSON.stringify(p.to_dict())))
+	check(p.to_dict()["animal_gifts"] == {one: {"day": 41, "species": DEER}} and not back.animal_gifts.is_ready(one, DEER, 3, 42),
+		"présents dans le fichier du joueur")
+
+
+## Textes dits au joueur (section « betes » de carnet.json, AnimalTexts).
+func _test_animal_texts() -> void:
+	var have := CarnetContent.keys_of(Journal.BETES)
+	have.sort()
+	check(have == Animals.keys(), "textes pour les espèces du jeu, et elles seules (%s)" % [have])
+	var fine := true
+	for key in Animals.keys():
+		var gift: Dictionary = Animals.species(key)["gift"]
+		var said := [AnimalTexts.shoo(key)]
+		if not gift.is_empty():
+			var given := AnimalTexts.gift(key, gift["item"], gift["n"])
+			fine = fine and given.begins_with(Hud.item_notice(gift["item"], gift["n"]) + ",") and given.contains("présent")
+			said.append_array([given, AnimalTexts.empty(key)])
+		for field: String in [CarnetContent.FIELD_SHOO_LOG] + ([] if gift.is_empty() else [CarnetContent.FIELD_GIFT_LOG, CarnetContent.FIELD_EMPTY_LOG]):
+			fine = fine and not CarnetContent.field_of(Journal.BETES, key, field).is_empty()
+		for text: String in said:
+			fine = fine and not text.contains("{") and not text.contains("}")
+	check(fine, "chaque espèce a ses textes, gabarits remplis")
+	check(AnimalTexts.gift(BUSTARD, "waystone:egg", 1) == "+ 1 Œuf, présent de l'outarde"
+		and AnimalTexts.empty(DEER) == "Le daguet moussu n'a rien pour toi aujourd'hui."
+		and AnimalTexts.shoo(DEER) == "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain.", "textes du plan")
+	var pack := {"pack:griffon": Animals.species_def("pack:griffon", {"name": "Griffon"}, [])}
+	check(AnimalTexts.gift("pack:griffon", "waystone:egg", 2, pack) == "+ 2 Œuf, présent (Griffon)"
+		and AnimalTexts.empty("pack:griffon", pack) == "Griffon : rien pour toi aujourd'hui."
+		and AnimalTexts.shoo("pack:griffon", pack).begins_with("Griffon : ") and AnimalTexts.shoo("pack:rien").begins_with("Rien : "),
+		"espèce sans texte : gabarit commun")
+
+
+## Place un joueur de test tout près de la bête `b`, sans que ce saut compte
+## comme une course.
+func _stand_by(p: ServerPlayer, b: AnimalKeeper.Beast, away := Vector3(1.5, 0, 0)) -> void:
+	p.position = b.pos + away
+	p.start_tracking(_beast_ms)
+
+
+## Frapper : contrôles du serveur, ce que chacun reçoit, jamais rien gagné.
+func _test_animal_hit() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var log := _give_stub_game(server)
+	var got := _wake_real_herd(server, DEER, 21, "Ana", 30.0)
+	check(not got.is_empty(), "un troupeau de daguets se réveille")
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	k.frozen = true # elles décident quand on les frappe, sans changer de place
+	var ana: ServerPlayer = got[1]
+	var ben := _beast_player(server, 22, "Ben", ana.position + Vector3(0, 0, 3))
+	var herd: AnimalKeeper.Herd = got[0]
+	var b0 := herd.beasts[0]
+	var b1 := herd.beasts[1]
+	var bag := ana.to_dict()
+	var count := k.awake_count()
+	var actions: Array = []
+	server.animal_action.connect(func(id: int, action: String, beast: String, refusal: String) -> void:
+		actions.append([id, action, beast, refusal]))
+	log.take()
+	# Refusés, sans un mot ni un geste.
+	_stand_by(ana, b0, Vector3(12, 0, 0))
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == AnimalKeeper.REFUSAL_TOO_FAR, "à 12 blocs : trop loin")
+	var limit := WS.PLAYER_REACH + WS.REACH_TOLERANCE + WS.ANIMAL_REACH_TOLERANCE
+	_stand_by(ana, b0)
+	check(server.handle_hit_animal(21, b0.net_id, (b0.generation + 1) & 0xff) == AnimalKeeper.REFUSAL_GONE
+		and server.handle_hit_animal(21, 9999, 0) == AnimalKeeper.REFUSAL_GONE
+		and server.handle_hit_animal(4242, b0.net_id, b0.generation) == AnimalKeeper.REFUSAL_GONE, "autre génération, numéro ou joueur inconnu : rien")
+	check(log.take().is_empty() and k.shown_activity(b0) != AnimalBrain.Activity.STARTLE and not k.is_wary(b0, ana.key)
+		and actions.size() == 4, "refus muets, la bête n'a rien senti")
+	# Accepté : geste aux autres, sursaut, méfiance de ce joueur seul.
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == "", "à portée : le coup porte")
+	var sent := log.take()
+	check(RpcLog.of(sent, "receive_player_gesture") == [[22, 21, WS.GESTURE_DIG]] and sent.size() == 1, "geste aux autres seulement, aucun message (%s)" % [sent])
+	check(k.shown_activity(b0) == AnimalBrain.Activity.STARTLE and k.is_wary(b0, ana.key) and k.is_wary(b1, ana.key) and not k.is_wary(b0, ben.key)
+		and _clock_of(k) < b0.flee_until, "elle sursaute puis fuit ; son troupeau se méfie d'Ana, pas de Ben")
+	# Cadence, à la gigue près.
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == AnimalKeeper.REFUSAL_TOO_SOON, "aussitôt : ignoré")
+	_live(server, 0.2)
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == AnimalKeeper.REFUSAL_TOO_SOON and log.take().is_empty(), "0,2 s après : ignoré, sans geste")
+	_live(server, WS.ANIMAL_HIT_INTERVAL - WS.ANIMAL_INTERVAL_TOLERANCE - 0.2 + BEAST_FRAME)
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == "" and k._hits[b0.key][ana.key].size() == 2, "un peu avant 0,4 s (gigue du réseau) : accepté")
+	log.take()
+	# Troisième en 30 s : chassée, dit à lui seul, au carnet une fois.
+	_live(server, 1.0)
+	check(server.handle_hit_animal(21, b0.net_id, b0.generation) == "", "troisième coup")
+	sent = log.take()
+	check(k.is_chased(b0, ana.key) and not k.is_chased(b0, ben.key) and not k.is_chased(b1, ana.key), "chassée par Ana, elle seule")
+	check(RpcLog.of(sent, "receive_message") == [[21, "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain."]], "message à Ana seule (%s)" % [sent])
+	check(ana.journal.has(Journal.SAVOIR_FAIRE, Journal.SHOO_ANIMAL) and not ben.journal.has(Journal.SAVOIR_FAIRE, Journal.SHOO_ANIMAL),
+		"savoir-faire « Chasser une bête » pour Ana")
+	for i in WS.ANIMAL_HITS_TO_CHASE:
+		_live(server, 1.0)
+		check(server.handle_hit_animal(21, b0.net_id, b0.generation) == "", "déjà chassée, frappée encore (%d)" % i)
+	check(RpcLog.of(log.take(), "receive_message").is_empty(), "déjà chassée : pas redit")
+	# Trois coups en plus de 30 s : méfiance, pas de chasse.
+	_live(server, 1.0)
+	_stand_by(ana, b1)
+	for i in WS.ANIMAL_HITS_TO_CHASE:
+		check(server.handle_hit_animal(21, b1.net_id, b1.generation) == "", "coup espacé %d" % i)
+		_live(server, 20.0)
+	check(not k.is_chased(b1, ana.key), "trois coups en 40 s : pas chassée")
+	# L'émote en boucle prend fin, même pour un coup refusé.
+	log.take()
+	ana.start_emote("waystone:sit", _beast_ms)
+	_stand_by(ana, b0, Vector3(12, 0, 0))
+	server.handle_hit_animal(21, b0.net_id, b0.generation)
+	check(ana.emote == "" and RpcLog.of(log.take(), "receive_player_emote") == [[22, 21, ""]], "assis : il se lève, les autres le voient")
+	# Rien gagné, personne de mort ni de blessé.
+	var after := ana.to_dict()
+	for d: Dictionary in [bag, after]:
+		for f: String in ["journal", "position"]:
+			d.erase(f)
+	check(after == bag and not after.has("animal_gifts"), "frapper ne rapporte rien (%s)" % [after])
+	check(k.awake_count() == count and k.beast_of(b0.net_id, b0.generation) == b0 and k.beast_of(b1.net_id, b1.generation) == b1,
+		"aucune bête ne meurt")
+	# La portée : au point le plus proche de la boîte, un bloc de plus que
+	# pour un bloc.
+	var size: Vector3 = b0.herd.def["size"]
+	var side := Vector3.RIGHT.rotated(Vector3.UP, b0.yaw)
+	for off: float in [-0.05, 0.05]:
+		var eye := b0.pos + side * (size.x * 0.5 + limit + off) + Vector3.UP * size.y * 0.5
+		ana.position += eye - ana.eye_position()
+		check((AnimalKeeper.touch_refusal(ana, b0) == "") == (off < 0.0), "portée : %.2f blocs du flanc" % (limit + off))
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _clock_of(k: AnimalKeeper) -> float:
+	return k._clock
+
+
+## Approcher la main : caresse, présent (par bête et par joueur), refus, sac
+## plein, espèce sans présent, sauvegarde.
+func _test_animal_tend() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var log := _give_stub_game(server)
+	var got := _wake_real_herd(server, DEER, 21, "Ana", 30.0)
+	check(not got.is_empty(), "un troupeau de daguets se réveille")
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	k.frozen = true
+	server.world_time = 10.5
+	_live(server, 1.1)
+	var ana: ServerPlayer = got[1]
+	var ben := _beast_player(server, 22, "Ben", ana.position)
+	var herd: AnimalKeeper.Herd = got[0]
+	var b := herd.beasts[0]
+	var item := "waystone:shed_antler"
+	var gift := AnimalSnapshot.FLAG_GIFT
+	_stand_by(ana, b)
+	_stand_by(ben, b, Vector3(0, 0, 2))
+	var tend := func(id: int) -> String: return server.handle_tend_animal(id, b.net_id, b.generation)
+	log.take()
+	check(k.flags_for(b, ana) == gift and k.flags_for(b, ben) == gift, "un présent prêt pour chacun")
+	# Refus muets.
+	_stand_by(ana, b, Vector3(12, 0, 0))
+	check(tend.call(21) == AnimalKeeper.REFUSAL_TOO_FAR and server.handle_tend_animal(21, b.net_id, (b.generation + 1) & 0xff) == AnimalKeeper.REFUSAL_GONE
+		and log.take().is_empty(), "trop loin, autre génération : rien, sans un mot")
+	_stand_by(ana, b)
+	# Le présent d'Ana.
+	check(tend.call(21) == "", "main approchée")
+	var sent := log.take()
+	check(ana.inventory.get_item(item) == 1 and ben.inventory.get_item(item) == 0, "un bois de mue pour Ana")
+	check(RpcLog.of(sent, "receive_player_gesture") == [[22, 21, WS.GESTURE_TEND]], "geste aux autres")
+	check(RpcLog.of(sent, "receive_message") == [[21, "+ 1 Bois de mue, présent du daguet moussu"]]
+		and RpcLog.of(sent, "receive_inventory").size() == 1 and RpcLog.of(sent, "receive_inventory")[0][0] == 21, "dit à Ana seule, son inventaire avec (%s)" % [sent])
+	var order := sent.map(func(c: Dictionary) -> String: return c["method"])
+	check(order.find("receive_inventory") < order.find("receive_message"), "l'inventaire d'abord : le message complète l'annonce de l'objet")
+	check(ana.journal.has(Journal.MATIERES, item) and ana.journal.has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL)
+		and not ben.journal.has(Journal.MATIERES, item), "au carnet d'Ana : la matière et le savoir-faire")
+	check(k.shown_activity(b) == AnimalBrain.Activity.HAPPY, "elle est contente")
+	check(k.flags_for(b, ana) == 0 and k.flags_for(b, ben) == gift and k.flags_for(herd.beasts[1], ana) == gift,
+		"plus de présent pour Ana, toujours pour Ben, et ceux des autres bêtes")
+	# Cadence, puis une caresse sans présent, dite une fois par minute.
+	check(tend.call(21) == AnimalKeeper.REFUSAL_TOO_SOON and log.take().is_empty(), "aussitôt : ignorée")
+	var nothing := [[21, "Le daguet moussu n'a rien pour toi aujourd'hui."]]
+	for i in 3:
+		_live(server, WS.ANIMAL_TEND_INTERVAL + BEAST_FRAME)
+		check(tend.call(21) == "", "caresse %d" % i)
+		sent = log.take()
+		check(RpcLog.of(sent, "receive_player_gesture").size() == 1 and RpcLog.of(sent, "receive_inventory").is_empty()
+			and RpcLog.of(sent, "receive_message") == (nothing if i == 0 else []), "caresse sans présent, dit une seule fois (%d : %s)" % [i, sent])
+	_live(server, WS.ANIMAL_EMPTY_NOTE_SECONDS)
+	tend.call(21)
+	check(RpcLog.of(log.take(), "receive_message") == nothing and ana.inventory.get_item(item) == 1, "une minute après : redit, toujours rien")
+	# Ben, le même jour : le sien.
+	check(tend.call(22) == "" and ben.inventory.get_item(item) == 1 and RpcLog.of(log.take(), "receive_player_gesture") == [[21, 22, WS.GESTURE_TEND]],
+		"Ben reçoit le sien le même jour")
+	# Sauvegardé avec l'inventaire ; un joueur qui revient ne le reçoit pas deux fois.
+	var saved := ServerPlayer.new(23, "Ana", "")
+	saved.load_dict(JSON.parse_string(JSON.stringify(ana.to_dict())))
+	check(saved.inventory.get_item(item) == 1 and not k.has_gift_for(b, saved), "relu du fichier : l'objet et le jour du présent")
+	# Trois jours plus tard ; l'heure qui recule ; une autre espèce.
+	var day := DayCycle.day_number(server.world_time)
+	server.world_time += 2.0
+	check(not k.has_gift_for(b, ana), "deux jours après : pas encore")
+	server.world_time += 1.0
+	check(k.has_gift_for(b, ana), "trois jours après : prêt")
+	server.world_time -= 4.0
+	check(DayCycle.day_number(server.world_time) == day - 1 and k.has_gift_for(b, ana), "l'heure a reculé : prêt")
+	server.world_time += 1.0
+	check(not k.has_gift_for(b, ana), "de retour au même jour : non")
+	ana.animal_gifts.note(b.key, BUSTARD, day)
+	check(k.has_gift_for(b, ana), "noté pour une autre espèce : prêt")
+	# Sac plein : la caresse, l'explication, et le présent attend.
+	var full := Items.max_of(item)
+	ana.inventory.add_item(item, full)
+	_live(server, 1.0)
+	log.take()
+	check(ana.inventory.get_item(item) == full and tend.call(21) == "", "sac plein : caresse acceptée")
+	sent = log.take()
+	check(RpcLog.of(sent, "receive_message") == [[21, AnimalKeeper.BAG_FULL]] and RpcLog.of(sent, "receive_inventory").is_empty()
+		and k.has_gift_for(b, ana), "« %s »" % AnimalKeeper.BAG_FULL)
+	ana.inventory.remove_item(item)
+	_live(server, 1.0)
+	tend.call(21)
+	check(ana.inventory.get_item(item) == full and not k.has_gift_for(b, ana), "de la place : elle le donne")
+	# Méfiante, elle fuit, chassée : trop farouche (sans geste).
+	server.world_time += 5.0
+	_live(server, 1.1)
+	var count := ana.inventory.get_item(item)
+	k.strike(ana, b)
+	log.take()
+	var wild := [[21, "Trop farouche : approche-la au pas."]]
+	check(tend.call(21) == AnimalKeeper.REFUSAL_WILD, "elle vient d'être frappée")
+	sent = log.take()
+	check(RpcLog.of(sent, "receive_message") == wild and sent.size() == 1, "dit au joueur, sans geste (%s)" % [sent])
+	check(tend.call(22) == AnimalKeeper.REFUSAL_WILD, "elle fuit : personne ne l'approche")
+	_live(server, WS.ANIMAL_EVENT_HOLD + WS.ANIMAL_FLEE_SECONDS + 1.0)
+	check(tend.call(21) == AnimalKeeper.REFUSAL_WILD and tend.call(22) == "", "sa fuite finie : Ben l'approche, Ana pas encore")
+	check(k.flags_for(b, ana) == AnimalSnapshot.FLAG_WARY | gift, "méfiante, et un présent qui attend")
+	for i in WS.ANIMAL_HITS_TO_CHASE:
+		k.strike(ana, b)
+	_live(server, WS.ANIMAL_WARY_SECONDS + 1.0)
+	check(not k.is_wary(b, ana.key) and tend.call(21) == AnimalKeeper.REFUSAL_WILD and ana.inventory.get_item(item) == count,
+		"chassée : trop farouche jusqu'au lendemain")
+	server.world_time += 1.0
+	_live(server, 1.1)
+	ana.inventory.remove_item(item, 10)
+	check(tend.call(21) == "" and ana.inventory.get_item(item) == count - 9, "le lendemain : pardonné, et son présent")
+	# L'émote en boucle prend fin.
+	ana.start_emote("waystone:sit", _beast_ms)
+	_live(server, 1.0)
+	log.take()
+	check(tend.call(21) == "" and ana.emote == "" and RpcLog.of(log.take(), "receive_player_emote") == [[22, 21, ""]], "assis : il se lève pour elle")
+	# Une espèce sans présent : caresse, savoir-faire, rien à dire.
+	var frogs := _test_herd(server, "waystone:glow_frog", herd.anchor, 1)
+	var frog := frogs.beasts[0]
+	var cleo := _beast_player(server, 24, "Cléo", frog.pos + Vector3(1, 0, 0))
+	_live(server, 0.5)
+	log.take()
+	check(k.flags_for(frog, cleo) == 0 and server.handle_tend_animal(24, frog.net_id, frog.generation) == ""
+		and cleo.journal.has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL), "rainette : elle se laisse caresser")
+	sent = log.take()
+	check(RpcLog.of(sent, "receive_message").is_empty() and RpcLog.of(sent, "receive_inventory").is_empty()
+		and k.shown_activity(frog) == AnimalBrain.Activity.HAPPY, "contente, sans présent ni message")
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Blocs faits avec les présents (ids 27 à 29) : dans les deux atlas, un motif
+## propre à chacun ; amorti des chutes ; recettes à l'établi.
+func _test_gift_blocks() -> void:
+	var ids: Array[int] = [Blocks.FEATHER_CUSHION, Blocks.FELT, Blocks.SHELL_MOSAIC]
+	for id in Blocks.COUNT:
+		var inlay := Blocks.inlay_of(id)
+		if inlay.is_empty():
+			continue
+		var pattern: Variant = BlockLibrary.INLAY_PATTERNS.get(inlay.get("pattern"))
+		var fine := pattern is Array and inlay.get("colors") is Array
+		if fine:
+			var used := {}
+			for piece: Array in pattern:
+				used[piece[0]] = true
+				fine = fine and piece[0] >= 0 and piece[0] < (inlay["colors"] as Array).size() and piece[1] is Rect2i \
+					and Rect2i(0, 0, 32, 32).encloses(piece[1])
+			fine = fine and used.size() == (inlay["colors"] as Array).size()
+		check(fine, "motif de %s : connu, dans la tuile, toutes ses couleurs servent" % Blocks.get_def(id)["key"])
+	check(Blocks.inlay_of(-1).is_empty() and Blocks.inlay_of(WS.BLOCK_ID_MAX).is_empty() and Blocks.inlay_of(Blocks.STONE).is_empty(), "sans motif : rien")
+	for id in ids:
+		var key: String = Blocks.get_def(id)["key"]
+		check(Blocks.is_placeable(id) and Blocks.is_solid(id) and Blocks.is_breakable(id) and Blocks.light_of(id).is_empty()
+			and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and not Blocks.inlay_of(id).is_empty() and not Journal.is_material(id),
+			"%s : on le pose, on le casse, fabriqué" % key)
+		check(Recipes.makes(id) and Recipes.find(key)["station"] == Recipes.STATION_BENCH and Recipes.find(key)["out"] == id, "%s : une recette, à l'établi" % key)
+	check(Blocks.cushion_of(Blocks.FEATHER_CUSHION) == 1.0 and Blocks.cushion_of(Blocks.FELT) == 0.5 and Blocks.cushion_of(Blocks.SHELL_MOSAIC) == 0.0,
+		"coussin : aucun dégât de chute ; feutre : la moitié ; mosaïque : aucun amorti")
+	check(Recipes.find("feather_cushion")["in"] == {"waystone:feather": 4, Blocks.PLANKS: 1} and Recipes.find("feather_cushion")["n"] == 2
+		and Recipes.find("felt")["in"] == {"waystone:fleece": 2} and Recipes.find("felt")["n"] == 2
+		and Recipes.find("shell_mosaic")["in"] == {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2} and Recipes.find("shell_mosaic")["n"] == 4, "recettes du plan")
+	for midpoly: bool in [false, true]:
+		var style := "mid-poly" if midpoly else "blocs"
+		var atlas := BlockLibrary.build_atlas_image(midpoly)
+		var px := atlas.get_width() / BlockLibrary.ATLAS_TILES
+		var tiles := {}
+		for id: int in Blocks.COUNT:
+			tiles[id] = atlas.get_region(Rect2i(BlockLibrary.base_tile(id) * px, Vector2i.ONE * px))
+		for id in ids:
+			var img: Image = tiles[id]
+			var colors: Array = Blocks.inlay_of(id)["colors"]
+			var found := {}
+			for y in px:
+				for x in px:
+					for i in colors.size():
+						if img.get_pixel(x, y).is_equal_approx(_as_rgba8(colors[i])):
+							found[i] = true
+			check(found.size() == colors.size(), "style %s : motif de %s peint (%d couleurs sur %d)" % [style, Blocks.get_def(id)["key"], found.size(), colors.size()])
+			# Distinct de tous les autres blocs, même en niveaux de gris.
+			for other: int in Blocks.COUNT:
+				if other == id or not Blocks.is_solid(other):
+					continue
+				var gap := 0.0
+				for y in px:
+					for x in px:
+						gap += absf(img.get_pixel(x, y).get_luminance() - (tiles[other] as Image).get_pixel(x, y).get_luminance())
+				check(gap / (px * px) > 0.02, "style %s : %s et %s se distinguent sans les couleurs (%.3f)"
+					% [style, Blocks.get_def(id)["key"], Blocks.get_def(other)["key"], gap / (px * px)])
+
+
+## La couleur telle qu'une image RGBA8 la rend.
+func _as_rgba8(c: Color) -> Color:
+	return Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0), roundi(c.a * 255.0))
+
+
+## Partie solo, bêtes figées : le joueur vise une bête du bout du réticule, en
+## approche la main (E), la frappe (clic gauche) ; aide, notices, geste.
+func _touch_a_beast(player: Player) -> void:
+	var server: GameServer = _game.server
+	var k := server.animal_keeper
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var field: AnimalField = _game.animal_field
+	var interaction := player.interaction
+	var hud: Hud = _game.hud
+	var home := player.global_position
+	var flying := player.flying
+	player.flying = true
+	# Une bête qui a un présent, vue d'un côté dégagé.
+	var b: AnimalKeeper.Beast = null
+	for c in k.beasts_near(home, 60.0):
+		if b != null:
+			break
+		if (c.herd.def["gift"] as Dictionary).is_empty() or c.moves == AnimalGround.Moves.SWIM:
+			continue
+		var size: Vector3 = c.herd.def["size"]
+		for side in 8:
+			var around := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) * 2.5
+			_teleport(player, c.pos + around)
+			_look_toward(player, c.pos + Vector3.UP * size.y * 0.5)
+			await _frames(4)
+			if interaction.beast() != null and interaction.beast() == field.view_of(c.net_id, c.generation):
+				b = c
+				break
+	check(b != null, "le réticule trouve une bête (%d autour)" % k.beasts_near(home, 60.0).size())
+	if b == null:
+		player.flying = flying
+		_teleport(player, home)
+		return
+	var v := field.view_of(b.net_id, b.generation)
+	var named: String = b.herd.def["name"]
+	var item: String = b.herd.def["gift"]["item"]
+	var n: int = b.herd.def["gift"]["n"]
+	check(interaction.target == null and not interaction._highlight.visible and v.aimed and v.material_overlay != null,
+		"la bête visée s'éclaire, pas le bloc derrière elle")
+	var key := KeyLabels.of("interact")
+	check(v.has_gift() and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key], "aide : « %s »" % hud.hint_text())
+	# Un bloc devant : c'est lui qu'on vise.
+	var eye := player.camera.global_position
+	var half: float = (v.def["size"] as Vector3).y * 0.5
+	var to := (v.position + Vector3.UP * half - eye).normalized()
+	var cell := Vector3i((eye + to * 1.2).floor())
+	var before: int = _game.world.get_block(cell)
+	_game.world.apply_block_change(cell, Blocks.STONE)
+	await _frames(3)
+	check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.material_overlay == null, "un bloc devant elle la cache")
+	_game.world.apply_block_change(cell, before)
+	await _frames(3)
+	check(interaction.beast() == v, "le bloc parti, on la vise de nouveau")
+	# E : le geste, le présent, une seule annonce complétée par le message.
+	var actions: Array = []
+	var on_action := func(_id: int, action: String, beast: String, refusal: String) -> void: actions.append([action, beast, refusal])
+	server.animal_action.connect(on_action)
+	var gestures: Array[int] = []
+	var on_gesture := func(g: int) -> void: gestures.append(g)
+	interaction.action_sent.connect(on_gesture)
+	var had := sp.inventory.get_item(item)
+	var notices := _count_notifications(Hud.item_notice(item, n))
+	player.interact()
+	check(actions == [["approcher", b.key, ""]] and gestures == [WS.GESTURE_TEND], "E : main approchée, geste (%s, %s)" % [actions, gestures])
+	await _frames(3)
+	check(sp.inventory.get_item(item) == had + n, "le présent est dans le sac")
+	var said := AnimalTexts.gift(b.herd.def["key"], item, n)
+	check(_count_notifications(said) == 1 and _count_notifications(Hud.item_notice(item, n)) == notices + 1, "annoncé une seule fois : « %s »" % said)
+	player.interact()
+	check(actions.size() == 1 and gestures.size() == 1 and player.driving_raft == null, "aussitôt : E reste à la bête, rien n'est envoyé")
+	await _frames(30)
+	check(not v.has_gift() and hud.hint_text() == "%s — %s : approcher la main" % [named, key], "présent donné : « %s »" % hud.hint_text())
+	# Clic gauche : un coup, même bouton gardé ; le bloc derrière reste.
+	var bag := sp.inventory.to_network()
+	var puffs := field.puffs_made
+	var window_size := root.size
+	root.size = Vector2i(1280, 720) # rien de l'interface sous le réticule
+	await _frames(2)
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(40)
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(1)
+	root.size = window_size
+	check(actions.slice(1) == [["frapper", b.key, ""]] and gestures.slice(1) == [WS.GESTURE_DIG], "un clic gardé : un seul coup (%s)" % [actions])
+	check(field.puffs_made == puffs + 1, "une bouffée de poils, une seule")
+	await _frames(20)
+	check(v.is_wary() and hud.hint_text() == "%s se méfie de toi" % named, "frappée : « %s »" % hud.hint_text())
+	check(sp.inventory.to_network() == bag and k.beast_of(b.net_id, b.generation) == b, "rien gagné, elle vit")
+	player.interact()
+	check(actions[-1] == ["approcher", b.key, AnimalKeeper.REFUSAL_WILD] and _count_notifications(AnimalKeeper.REFUSAL_WILD) >= 1, "E ensuite : trop farouche, dit au joueur")
+	# Vue de dos : la portée se compte de l'œil ; mode photo : on ne vise plus.
+	player.rotation.y += PI
+	await _frames(3)
+	check(interaction.beast() == null and not v.aimed and not interaction.hit_beast() and not interaction.tend_beast(), "le dos tourné : plus rien")
+	server.animal_action.disconnect(on_action)
+	interaction.action_sent.disconnect(on_gesture)
+	player.head.rotation.x = 0.0
+	player.flying = flying
+	_teleport(player, home)
+	await _frames(2)
+
+
+func _look_toward(player: Player, at: Vector3) -> void:
+	var d := at - player.head.global_position
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 
 ## État des pierres (core/waystones.gd), logique pure : lecture et écriture
@@ -6234,6 +6913,13 @@ func _test_avatar_motion() -> void:
 	var dig_up := AvatarMotion.gesture_pose(WS.GESTURE_DIG, AvatarMotion.DIG_KEYS.x, 0.0)
 	var dig_down := AvatarMotion.gesture_pose(WS.GESTURE_DIG, AvatarMotion.DIG_KEYS.y, -0.8)
 	check(dig_up["shoulder_r"].x > dig_down["shoulder_r"].x, "creuser : le bras monte puis frappe vers le bloc visé")
+	# Approcher la main d'une bête : le bras tendu vers elle, penché, le temps
+	# d'une caresse ; plus lent que creuser et poser.
+	var tend := AvatarMotion.gesture_pose(WS.GESTURE_TEND, 0.5, -0.6)
+	check(absf(tend["shoulder_r"].x - (PI / 2.0 - 0.6)) < 0.05 and tend["spine"].x < AvatarMotion.PLACE_LEAN
+		and AvatarMotion.tend_reach(0.0) == 0.0 and AvatarMotion.tend_reach(1.0) == 0.0 and AvatarMotion.tend_reach(0.5) == 1.0
+		and AvatarMotion.gesture_time(WS.GESTURE_TEND) > 2.0 * AvatarMotion.gesture_time(WS.GESTURE_PLACE),
+		"approcher la main : bras tendu vers la bête, penché, sans hâte (%s)" % [tend])
 	# Écharpe : pend au repos, se soulève en courant, jamais dans le dos.
 	var rest := AvatarMotion.scarf_target(Vector3.ZERO, 0.0, 0.0, 0, 1)
 	var run := AvatarMotion.scarf_target(Vector3(0, 0, -8), 0.0, 0.0, 0, 1)
@@ -6247,7 +6933,7 @@ func _test_avatar_motion() -> void:
 
 func _test_avatar_network_rules() -> void:
 	check(WS.PROTOCOL_VERSION >= 11, "version du protocole : au moins 11 (position sur un radeau)")
-	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE] and WS.GESTURE_DIG != 0 and WS.GESTURE_PLACE != 0,
+	check(WS.GESTURES == [WS.GESTURE_DIG, WS.GESTURE_PLACE, WS.GESTURE_TEND] and not WS.GESTURES.has(0),
 		"gestes connus (0 : aucun)")
 	# Serveur : choix du bloc tenu validé, montré seulement s'il l'a.
 	var sp := ServerPlayer.new(5, "Essai", "")
@@ -6759,7 +7445,7 @@ func _test_fp_arms_pose() -> void:
 	var finite := true
 	var moved := {}
 	var wrist_moved := {}
-	for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+	for g: int in [0] + WS.GESTURES:
 		for i in 21:
 			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 20.0, "time": i * 0.1},
 					{"swim": 1.0, "phase": i / 20.0}, {"lower": i / 20.0}]:
@@ -6771,9 +7457,9 @@ func _test_fp_arms_pose() -> void:
 				if absf(pose["wrist"]) > 0.2:
 					wrist_moved[g] = true
 	check(finite, "poses finies")
-	check(moved.has(WS.GESTURE_DIG) and moved.has(WS.GESTURE_PLACE), "creuser et poser bougent la main")
-	check(wrist_moved.has(WS.GESTURE_DIG) and wrist_moved.has(WS.GESTURE_PLACE) and not wrist_moved.has(0),
-		"creuser et poser cassent le poignet (le geste se lit), pas le repos")
+	check(WS.GESTURES.all(func(g: int) -> bool: return moved.has(g)), "creuser, poser et approcher la main bougent la main")
+	check(WS.GESTURES.all(func(g: int) -> bool: return wrist_moved.has(g)) and not wrist_moved.has(0),
+		"creuser, poser et approcher la main cassent le poignet (le geste se lit), pas le repos")
 	var rest := FirstPersonArms.pose(0, 1.0, {})
 	check((rest["hand"] as Vector3).is_equal_approx(FirstPersonArms.REST_HAND), "au repos (temps 0) : la main à sa place")
 	var low: Vector3 = FirstPersonArms.pose(0, 1.0, {"lower": 1.0})["hand"]
@@ -6926,7 +7612,7 @@ func _test_fp_arms_pose() -> void:
 			var sleeve_out := true
 			for held: int in [Blocks.AIR, Blocks.PLANKS]:
 				arms._show_held(held)
-				for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+				for g: int in [0] + WS.GESTURES:
 					for i in 11:
 						for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
 								{"lower": i / 10.0}]:
@@ -8731,7 +9417,7 @@ func _test_recipes() -> void:
 		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
 				.is_equal_approx(Blocks.get_def(id)["frame"]):
 			framed += 1
-	check(framed == 9, "cadre peint pour la lanterne, l'établi, la pierre taillée, le bloc inconnu et les 5 blocs des pierres de chemin (%d)"
+	check(framed == 10, "cadre peint pour la lanterne, l'établi, la pierre taillée, le coussin, le bloc inconnu et les 5 blocs des pierres de chemin (%d)"
 		% framed)
 	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
 	# on le reconnaît dans un mur de planches.
@@ -9824,7 +10510,8 @@ func _test_carnet_content() -> void:
 	var re := RegEx.create_from_string("\"([a-z0-9_]+:[a-z0-9_.]+)\"\\s*:\\s*\\{")
 	var written := re.search_all(text).size()
 	var read := 0
-	for cat in Journal.CATEGORIES:
+	# (« betes » : textes seuls jusqu'à l'étape 9, pas encore une catégorie.)
+	for cat: String in Journal.CATEGORIES + ([Journal.BETES] as Array[String]):
 		read += (data.get(cat, {}) as Dictionary).size()
 	check(read > 0 and written == read, "clés uniques dans chaque catégorie (%d écrites, %d lues)" % [written, read])
 	var expected := {
@@ -9832,7 +10519,7 @@ func _test_carnet_content() -> void:
 			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
-			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE],
+			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
@@ -9854,8 +10541,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 7,
-		"19 matières (11 blocs, 8 objets), les recettes et 7 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 9,
+		"19 matières (11 blocs, 8 objets), les recettes et 9 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -9863,7 +10550,8 @@ func _test_carnet_content() -> void:
 		var extra := have.filter(func(k: String) -> bool: return not want.has(k))
 		check(missing.is_empty() and extra.is_empty(), "%s : %d entrées couvertes (manque %s, en trop %s)"
 			% [cat, want.size(), missing, extra])
-	check(data.size() == Journal.CATEGORIES.size() + 1, "six catégories et les pistes, rien d'autre")
+	check(data.size() == Journal.CATEGORIES.size() + 2 and data.has(Journal.BETES) and not Journal.CATEGORIES.has(Journal.BETES),
+		"six catégories, les textes des bêtes et les pistes, rien d'autre")
 	# Textes : nom, texte et indice ; clés en « waystone: » ; touches connues.
 	var all_texts := PackedStringArray()
 	var all_ok := true
@@ -10038,7 +10726,8 @@ func _test_journal_texts() -> void:
 		and JournalPanel.material_found_text(Blocks.STONE) == "", "« se trouve »")
 	check(JournalPanel.material_uses_text("waystone:egg") == "Sert à : œuf cuit et tourte aux baies."
 		and JournalPanel.material_uses_text("waystone:mushroom").begins_with("Sert à : grignoter")
-		and JournalPanel.material_uses_text("waystone:feather") == ""
+		and JournalPanel.material_uses_text("waystone:feather") == "Sert à : coussin de plumes."
+		and JournalPanel.material_uses_text("waystone:shed_antler") == ""
 		and JournalPanel.material_found_text("waystone:berries") == "Se glane : feuillage."
 		and JournalPanel.material_found_text("waystone:egg") == "", "objets : à quoi ils servent, où ils se glanent")
 	check(JournalPanel.entry_name(Journal.MATIERES, "waystone:berries") == "Baies"
@@ -10117,11 +10806,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 6 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 8 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 7, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 9, "avec des invités : accueillir")
 	check(JournalPanel.page_entries(JournalPanel.Tab.TRAVELS, j, true).is_empty() and JournalPanel.page_entries(9, j, true).is_empty(),
 		"Voyages, onglet inconnu : pas d'entrées")
 	check(JournalPanel.hint_text(Journal.SAVOIR_FAIRE, "waystone:lantern") == CarnetContent.hint_of(Journal.SAVOIR_FAIRE, "waystone:lantern"),
@@ -12659,7 +13348,7 @@ func _test_solo_cameras() -> void:
 	var far_ok := true
 	var near_ok := true
 	var widest := 0.0
-	for g: int in [0, WS.GESTURE_DIG, WS.GESTURE_PLACE]:
+	for g: int in [0] + WS.GESTURES:
 		for i in 11:
 			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
 					{"lower": i / 10.0}]:
@@ -14801,6 +15490,15 @@ func _test_solo_hotbar_bag() -> void:
 	var bag_rect := bag.get_panel_rect()
 	var label_top: float = screen.size.y - WS.HOTBAR_LABEL_BOTTOM_OFFSET
 	check(bag.block_ids().size() == Blocks.PLACEABLE.size(), "sac plein : %d blocs" % bag.block_ids().size())
+	# Chaque nom tient dans sa case (« Mosaïque de nacre » s'écrit plus petit) ;
+	# un bloc de plus par ligne si la fenêtre le permet.
+	var font := bag.get_theme_default_font()
+	var too_wide := Blocks.PLACEABLE.filter(func(id: int) -> bool:
+		var named := Blocks.get_display_name(id)
+		return font.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, BagPanel.item_font_size(named, font)).x > BagPanel.ITEM_SIZE.x)
+	check(too_wide.is_empty() and BagPanel.item_font_size("Pierre", font) == BagPanel.ITEM_FONT_SIZE, "noms dans leur case (trop longs : %s)" % [too_wide])
+	check(bag._grid.columns == (BagPanel.COLUMNS_WIDE if screen.size.x >= bag_rect.size.x and screen.size.x >= 1280.0 else BagPanel.COLUMNS)
+		and bag_rect.size.x <= maxf(screen.size.x, 1280.0), "%d blocs par ligne en %s" % [bag._grid.columns, screen.size])
 	check(bag_rect.position.y >= 0.0 and bag_rect.end.y <= label_top
 		and bag_rect.end.y <= hud.hotbar.get_global_rect().position.y,
 		"sac plein : au-dessus du nom du bloc (sac %s, nom à y=%.0f, écran %s)" % [bag_rect, label_top, screen.size])

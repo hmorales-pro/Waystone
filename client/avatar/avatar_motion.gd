@@ -125,7 +125,8 @@ const HELM_TWIST_BASE := -0.4
 const HELM_BREATH := 0.03
 
 # --- Gestes (bras droit) : creuser (on lève, on frappe vers le bloc visé),
-# poser (on tend le bras vers la place visée).
+# poser (on tend le bras vers la place visée), approcher la main d'une bête
+# (penché vers elle, le bras tendu, une caresse, puis on se redresse).
 const DIG_RAISE := 2.7
 const DIG_RAISE_ELBOW := 1.4
 const DIG_STRIKE_ELBOW := 0.15
@@ -137,6 +138,14 @@ const PLACE_TWIST := -0.12
 ## Moments (fraction du geste) : fin de l'élan, du coup ; début du retour.
 const DIG_KEYS := Vector3(0.38, 0.62, 0.72)
 const PLACE_KEYS := Vector2(0.45, 0.6)
+const TEND_KEYS := Vector2(0.32, 0.7)
+const TEND_ELBOW := Vector2(0.8, 0.3)
+const TEND_LEAN := -0.24
+const TEND_TWIST := -0.14
+## Caresse : amplitude du va-et-vient de l'avant-bras (rad), et nombre de
+## passages pendant le geste.
+const TEND_STROKE := 0.12
+const TEND_STROKES := 2.0
 ## Fondu d'entrée et de sortie du geste (fraction du geste).
 const GESTURE_FADE_IN := 0.1
 
@@ -366,12 +375,28 @@ static func gesture_pose(gesture: int, t: float, look_pitch: float) -> Dictionar
 		elbow = lerpf(PLACE_ELBOW.x, PLACE_ELBOW.y, k)
 		lean = PLACE_LEAN * k
 		twist = PLACE_TWIST * k
+	elif gesture == WS.GESTURE_TEND:
+		var k := tend_reach(t)
+		shoulder = lerpf(0.3, aim, k)
+		elbow = lerpf(TEND_ELBOW.x, TEND_ELBOW.y, k) + tend_stroke(t) * TEND_STROKE
+		lean = TEND_LEAN * k
+		twist = TEND_TWIST * k
 	else:
 		out["weight"] = 0.0
 	out["shoulder_r"] = Vector3(shoulder, 0.0, 0.08)
 	out["elbow_r"] = Vector3(elbow, 0.0, 0.0)
 	out["spine"] = Vector3(lean, twist, 0.0)
 	return out
+
+
+## Main tendue vers une bête, à `t` (fraction du geste) : 0 contre soi, 1 au
+## plus près d'elle ; et la caresse, de -1 à 1, seulement main tendue.
+static func tend_reach(t: float) -> float:
+	return smoothstep(0.0, TEND_KEYS.x, t) * (1.0 - smoothstep(TEND_KEYS.y, 1.0, t))
+
+
+static func tend_stroke(t: float) -> float:
+	return sin(TAU * TEND_STROKES * t) * tend_reach(t)
 
 
 ## Durée (s) du geste `gesture`, 0 s'il est inconnu.
@@ -381,6 +406,8 @@ static func gesture_time(gesture: int) -> float:
 			return WS.AVATAR_DIG_TIME
 		WS.GESTURE_PLACE:
 			return WS.AVATAR_PLACE_TIME
+		WS.GESTURE_TEND:
+			return WS.AVATAR_TEND_TIME
 	return 0.0
 
 

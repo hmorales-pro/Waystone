@@ -44,6 +44,10 @@ var flags := 0
 var age := 0.0
 var leaving := false
 var pose := Pose.STAND
+## Visée par le joueur (set_aimed).
+var aimed := false
+## Secondes depuis sa dernière bouffée de poils ou de plumes (AnimalField.puff).
+var since_puff := INF
 
 var _has_state := false
 ## Position lissée, avant d'être recollée au sol ; hauteur du sol sous elle
@@ -61,6 +65,7 @@ var _alpha := 0.0
 
 static var _meshes := {}
 static var _material: StandardMaterial3D
+static var _aim_material: StandardMaterial3D
 
 
 func setup(p_net_id: int, p_generation: int, p_species_key: String, p_world: World = null) -> void:
@@ -100,6 +105,7 @@ func set_state(s: AnimalSnapshot.State) -> void:
 ## caméra pour être dessinée ; au loin, elle n'est ni recollée au sol ni
 ## dessinée. Faux quand elle a fini de s'effacer.
 func advance(delta: float, in_range: bool) -> bool:
+	since_puff += delta
 	var fade := delta / WS.ANIMAL_FADE_SECONDS
 	_alpha = move_toward(_alpha, 0.0 if leaving or not in_range else 1.0, fade)
 	transparency = 1.0 - _alpha
@@ -122,6 +128,25 @@ func forget_ground() -> void:
 
 func is_wary() -> bool:
 	return flags & AnimalSnapshot.FLAG_WARY != 0
+
+
+## Vrai si elle a un présent prêt pour ce joueur.
+func has_gift() -> bool:
+	return flags & AnimalSnapshot.FLAG_GIFT != 0
+
+
+## Peut-on la viser ? Dessinée, et pas en train de s'effacer.
+func can_be_aimed() -> bool:
+	return visible and not leaving
+
+
+## Visée : elle s'éclaircit un peu (WS.ANIMAL_AIM_LIGHTEN), affichage seul ;
+## c'est l'aide du HUD qui la nomme.
+func set_aimed(on: bool) -> void:
+	if on == aimed:
+		return
+	aimed = on
+	material_overlay = _shared_aim_material() if on else null
 
 
 ## Pose le corps : le sol trouvé, suivi de la part `t` (vite, mais en douceur :
@@ -288,3 +313,14 @@ static func _shared_material() -> StandardMaterial3D:
 		_material.vertex_color_is_srgb = true
 		_material.roughness = WS.STYLE_ROUGHNESS
 	return _material
+
+
+## Voile blanc par-dessus la bête visée. Par bête (material_overlay) : le
+## matériau du corps est partagé par toutes.
+static func _shared_aim_material() -> StandardMaterial3D:
+	if _aim_material == null:
+		_aim_material = StandardMaterial3D.new()
+		_aim_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_aim_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_aim_material.albedo_color = Color(1, 1, 1, WS.ANIMAL_AIM_LIGHTEN)
+	return _aim_material

@@ -40,6 +40,11 @@ const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. 
 @onready var hotbar: HBoxContainer = $Hotbar
 @onready var pause_panel: Control = $Pause
 
+## Aide devant une bête visée : son nom et la touche.
+const BEAST_TEND := "%s — %s : approcher la main"
+const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
+const BEAST_WARY := "%s se méfie de toi"
+
 var player: Player
 var world: World
 var inventory: Inventory
@@ -1224,6 +1229,21 @@ func _check_new_items() -> void:
 	remember_current_items()
 
 
+## Message du serveur. S'il commence par l'annonce d'un objet encore à l'écran
+## (« + 1 Œuf », puis « + 1 Œuf, présent de l'outarde »), il la complète au
+## lieu de la répéter.
+func notify_message(text: String) -> void:
+	for key: String in _item_notes:
+		var label: Variant = _item_notes[key]["label"]
+		if is_instance_valid(label) and not label.is_queued_for_deletion() and text.begins_with(label.text + ","):
+			_item_notes.erase(key) # l'objet suivant aura sa propre annonce
+			label.text = text
+			print("[HUD] ", text)
+			_start_fade(label)
+			return
+	notify(text)
+
+
 ## « + 2 Baies ».
 static func item_notice(key: String, n: int) -> String:
 	return "+ %d %s" % [n, Items.display_name(key)]
@@ -1274,6 +1294,9 @@ func hint_text() -> String:
 	var stone := stone_hint()
 	if not stone.is_empty():
 		return stone
+	var beast := beast_hint()
+	if not beast.is_empty():
+		return beast
 	if player.nearest_raft() != null:
 		return KeyLabels.fill("{interact} : prendre la barre du radeau")
 	if player.interaction.get_selected_block() == Blocks.TOTEM:
@@ -1302,6 +1325,19 @@ func stone_hint() -> String:
 	if have >= s.amount:
 		return "%s : offrir %d × %s (tu en as %d)" % [interact_key, s.amount, Blocks.get_display_name(id), have]
 	return "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have)
+
+
+## Aide devant la bête visée (même ordre que Player.interact : après la
+## pierre, avant le radeau) : son nom, ce qu'elle pense de ce joueur, et le
+## geste possible ; "" si aucune. Frapper n'y est pas proposé.
+func beast_hint() -> String:
+	var v := player.interaction.beast()
+	if v == null:
+		return ""
+	var beast_name: String = v.def["name"]
+	if v.is_wary():
+		return BEAST_WARY % beast_name
+	return (BEAST_GIFT if v.has_gift() else BEAST_TEND) % [beast_name, KeyLabels.of("interact")]
 
 
 ## Annonce l'entrée et la sortie d'une zone de base ; garde le panneau de base

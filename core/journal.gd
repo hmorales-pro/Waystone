@@ -32,6 +32,9 @@ const ETAPES := "etapes"
 ## plus ancienne garde ces catégories telles quelles sans les comprendre.
 const PIERRES := "pierres"
 const FRAGMENTS := "fragments"
+## Bêtes (jalon 10) : pour l'instant, seulement la section des textes de
+## carnet.json (AnimalTexts) ; l'onglet et ses entrées viennent à l'étape 9.
+const BETES := "betes"
 const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS]
 
 ## Savoir-faire : gestes (les recettes sont « waystone: » + clé de la recette).
@@ -42,6 +45,8 @@ const GO_HOME := "waystone:go_home"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
+const TEND_ANIMAL := "waystone:tend_animal"
+const SHOO_ANIMAL := "waystone:shoo_animal"
 
 ## Étapes.
 const FIRST_NIGHT := "waystone:first_night"

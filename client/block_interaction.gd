@@ -11,6 +11,10 @@ extends Node3D
 ## Le client ne modifie jamais le monde de lui-même : il demande au serveur
 ## (RPC). Un client distant applique quand même le changement tout de suite
 ## (prédiction) pour que ce soit fluide ; le serveur le corrige s'il refuse.
+##
+## Bêtes (jalon 10) : la plus proche gagne entre le bloc et la bête sous le
+## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
+## (Player.interact) ; rien n'est prédit, le serveur décide.
 
 signal selection_changed(slot: int)
 ## La barre a changé (bloc ajouté, case réglée depuis le sac, barre reçue).
@@ -26,6 +30,8 @@ var selected_slot := 0
 ## Bloc visé (position) et case libre devant lui, ou null.
 var target: Variant = null
 var target_place: Variant = null
+## Bêtes affichées, et celle qu'on vise (beast) : jamais avec un bloc.
+var animal_field: AnimalField
 
 ## Action gardée (bouton maintenu) : seule celle dont l'appui est arrivé ici
 ## (_unhandled_input) se répète. Un clic pris par la roue des émotes ne
@@ -48,6 +54,10 @@ var _hotbar_sync_timer := 0.0
 ## avant le prochain envoi permis.
 var _held_sent := -1
 var _held_timer := 0.0
+var _target_beast: AnimalView
+## Attente (s) avant de pouvoir frapper, ou approcher la main, de nouveau.
+var _hit_wait := 0.0
+var _tend_wait := 0.0
 
 
 func _ready() -> void:
@@ -163,6 +173,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		select_slot(selected_slot + 1)
 	elif event.is_action_pressed("hotbar_prev"):
 		select_slot(selected_slot - 1)
+	elif event.is_action_pressed("break_block") and beast() != null:
+		hit_beast()
+		# Un clic, un coup : le bouton gardé ne répète rien, pas même sur le
+		# bloc derrière elle quand elle s'enfuit.
+		_held_action = HELD_NONE
 	elif event.is_action_pressed("break_block"):
 		press_break()
 		_held_action = HELD_BREAK
@@ -174,6 +189,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_hit_wait -= delta
+	_tend_wait -= delta
 	_update_target()
 	if player == null or not player.takes_game_input():
 		# Roue des émotes, panneau, mode photo : un bouton gardé ne fait rien,
@@ -199,29 +216,93 @@ func _physics_process(delta: float) -> void:
 func _update_target() -> void:
 	target = null
 	target_place = null
+	var aimed_beast: AnimalView = null
 	var world := _world()
-	if world == null or player.waiting_for_terrain or player.is_photo_mode():
-		_highlight.visible = false
-		return
 	var cam := get_viewport().get_camera_3d()
-	if cam == null:
-		_highlight.visible = false
-		return
-	# Le réticule (centre de l'écran) vise le long du rayon de la caméra
-	# courante ; la portée se mesure depuis l'œil (la caméra de tête), comme
-	# sur le serveur. En première personne, la caméra est l'œil.
-	var eye := player.camera.global_position
-	var forward := -cam.global_transform.basis.z
-	var ray := aim_ray(cam.global_position, forward, eye)
-	var hit: VoxelRaycastResult = null
-	if float(ray[1]) > 0.0:
-		hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
-	if hit != null and within_reach(eye, hit.position):
-		target = hit.position
-		target_place = hit.previous_position
+	if world != null and cam != null and not player.waiting_for_terrain and not player.is_photo_mode():
+		# Le réticule (centre de l'écran) vise le long du rayon de la caméra
+		# courante ; la portée se mesure depuis l'œil (la caméra de tête), comme
+		# sur le serveur. En première personne, la caméra est l'œil.
+		var eye := player.camera.global_position
+		var forward := -cam.global_transform.basis.z
+		var ray := aim_ray(cam.global_position, forward, eye)
+		var hit: VoxelRaycastResult = null
+		if float(ray[1]) > 0.0:
+			hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
+		if hit != null and within_reach(eye, hit.position):
+			target = hit.position
+			target_place = hit.previous_position
+		aimed_beast = _beast_along(ray, forward, hit)
+		if aimed_beast != null:
+			target = null
+			target_place = null
+	_aim_at(aimed_beast)
 	_highlight.visible = target != null
 	if target != null:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+
+
+## Bête sur le rayon de visée `ray` (aim_ray), devant le bloc touché `hit`
+## (null : aucun), ou null.
+func _beast_along(ray: Array, forward: Vector3, hit: VoxelRaycastResult) -> AnimalView:
+	if animal_field == null or float(ray[1]) <= 0.0:
+		return null
+	var found := animal_field.ray_hit(ray[0], forward, ray[1])
+	if found.is_empty():
+		return null
+	if hit != null and block_distance(ray[0], forward, hit.position) < float(found["distance"]):
+		return null # un bloc la cache
+	return found["view"]
+
+
+## Distance (blocs) le long du rayon jusqu'à la face touchée du bloc `pos`,
+## INF s'il le manque.
+static func block_distance(origin: Vector3, dir: Vector3, pos: Vector3i) -> float:
+	return AnimalAim.ray_distance(origin, dir, Vector3(pos) + Vector3(0.5, 0.0, 0.5), 0.0, Vector3.ONE)
+
+
+func _aim_at(v: AnimalView) -> void:
+	var before := _target_beast if is_instance_valid(_target_beast) else null
+	_target_beast = v
+	if before == v:
+		return
+	if before != null:
+		before.set_aimed(false)
+	if v != null:
+		v.set_aimed(true)
+
+
+## Bête visée, ou null (aucune, ou elle vient de s'effacer).
+func beast() -> AnimalView:
+	return _target_beast if is_instance_valid(_target_beast) and _target_beast.can_be_aimed() else null
+
+
+## Frappe la bête visée : le geste et la bouffée de poils tout de suite, sa
+## réaction quand le serveur l'accepte. Faux s'il n'y en a pas, ou si le coup
+## d'avant est trop récent (le serveur l'ignorerait).
+func hit_beast() -> bool:
+	var v := beast()
+	if v == null or _hit_wait > 0.0:
+		return false
+	_hit_wait = WS.ANIMAL_HIT_INTERVAL
+	player.server.request_hit_animal.rpc_id(WS.SERVER_PEER_ID, v.net_id, v.generation, player.global_position)
+	animal_field.puff(v)
+	action_sent.emit(WS.GESTURE_DIG)
+	return true
+
+
+## Approche la main de la bête visée : le geste tout de suite, le reste (elle
+## est contente, un présent, un refus) vient du serveur. Vrai si une bête
+## était visée : E est à elle, même trop tôt.
+func tend_beast() -> bool:
+	var v := beast()
+	if v == null:
+		return false
+	if _tend_wait <= 0.0:
+		_tend_wait = WS.ANIMAL_TEND_INTERVAL
+		player.server.request_tend_animal.rpc_id(WS.SERVER_PEER_ID, v.net_id, v.generation, player.global_position)
+		action_sent.emit(WS.GESTURE_TEND)
+	return true
 
 
 ## Rayon de visée pour une caméra en `cam_pos` qui regarde vers `cam_dir`, la

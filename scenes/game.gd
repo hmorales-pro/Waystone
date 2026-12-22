@@ -299,8 +299,9 @@ func receive_player_left(peer_id: int) -> void:
 
 
 ## Geste d'un autre joueur (WS.GESTURES), envoyé par le serveur seulement
-## après une action qu'il a acceptée (casser, poser). Purement visuel : perdu,
-## il ne manque qu'un mouvement de bras.
+## après une action qu'il a acceptée (casser, poser, approcher la main d'une
+## bête ou la frapper). Purement visuel : perdu, il ne manque qu'un mouvement
+## de bras.
 @rpc("authority", "call_local", "unreliable")
 func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
@@ -579,7 +580,7 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
 ## Message du serveur à afficher (refus d'une action, etc.).
 @rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:
-	hud.notify(text)
+	hud.notify_message(text)
 
 
 ## Le seul chemin d'arrivée d'un autre joueur (liste de world_info, ou
@@ -704,6 +705,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.setup(local_player, world, inventory)
 	hud.sky = sky
 	hud.animal_field = animal_field
+	local_player.interaction.animal_field = animal_field
 	hud.set_rules(world_rules)
 	hud.journal = journal
 	hud.waystones = waystones

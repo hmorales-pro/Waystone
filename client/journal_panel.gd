@@ -49,7 +49,7 @@ const COVER_COLOR_KEY := "waystone:noisette"
 ## froid / chaud des pierres, assez foncé pour le papier).
 const STONE_LIT_COLOR_KEY := "waystone:lagon"
 const MOTHER_LIT_COLOR_KEY := "waystone:ocre"
-## Geste du savoir-faire -> bloc qui le représente (son icône).
+## Geste du savoir-faire -> bloc ou objet qui le représente (son icône).
 const GESTURE_ICONS := {
 	Journal.FOUND_BASE: Blocks.TOTEM,
 	Journal.SUMMON_RAFT: Blocks.PLANKS,
@@ -58,6 +58,8 @@ const GESTURE_ICONS := {
 	Journal.LIGHT_NIGHT: Blocks.LANTERN,
 	Journal.WELCOME_GUEST: Blocks.WORKBENCH,
 	Journal.RELIGHT_STONE: Blocks.WAYSTONE_LIT,
+	Journal.TEND_ANIMAL: "waystone:feather",
+	Journal.SHOO_ANIMAL: "waystone:shed_antler",
 }
 
 ## Textes fixes.

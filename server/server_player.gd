@@ -62,6 +62,14 @@ var body_new := false
 ## Compteur du glanage (Glean : {day, n}), tel qu'il est dans la sauvegarde ;
 ## null tant que le joueur n'a rien glané (aucun champ « glean » écrit).
 var glean: Variant = null
+## Présents reçus des bêtes (AnimalGifts) ; aucun champ « animal_gifts » écrit
+## tant qu'il n'y en a pas.
+var animal_gifts := AnimalGifts.new()
+## Heures (horloge du gardien des bêtes, secondes) des dernières demandes
+## prises en compte : approcher la main d'une bête, la frapper
+## (AnimalKeeper.takes_turn). Jamais sauvegardées.
+var last_tend := -INF
+var last_hit := -INF
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -86,7 +94,7 @@ var _steps_ms_sum := 0
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base", "journal", "body", "glean"]
+	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -317,6 +325,9 @@ func to_dict() -> Dictionary:
 		d["body"] = body.to_save()
 	if glean != null:
 		d["glean"] = glean
+	var gifts: Variant = animal_gifts.to_save()
+	if gifts != null:
+		d["animal_gifts"] = gifts
 	return d
 
 
@@ -344,3 +355,4 @@ func load_dict(d: Dictionary) -> void:
 	journal_missing = not d.has("journal") and d.has("position")
 	body = Body.from_save(d["body"]) if d.has("body") else null
 	glean = SaveData.as_read(d.get("glean"))
+	animal_gifts.load_save(d.get("animal_gifts"))

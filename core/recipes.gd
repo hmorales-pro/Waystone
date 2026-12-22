@@ -29,6 +29,12 @@ const LIST := [
 	{"key": "glass", "in": {Blocks.SAND: 3, Blocks.COAL_ORE: 1}, "out": Blocks.GLASS, "n": 3, "station": STATION_BENCH},
 	{"key": "lantern", "in": {Blocks.GLASS: 1, Blocks.GLOWMOSS: 1, Blocks.PLANKS: 1}, "out": Blocks.LANTERN,
 		"n": 2, "station": STATION_BENCH},
+	# Avec les présents des bêtes (jalon 10), à l'établi.
+	{"key": "feather_cushion", "in": {"waystone:feather": 4, Blocks.PLANKS: 1}, "out": Blocks.FEATHER_CUSHION, "n": 2,
+		"station": STATION_BENCH},
+	{"key": "felt", "in": {"waystone:fleece": 2}, "out": Blocks.FELT, "n": 2, "station": STATION_BENCH},
+	{"key": "shell_mosaic", "in": {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2}, "out": Blocks.SHELL_MOSAIC, "n": 4,
+		"station": STATION_BENCH},
 	# Cuisine (jalon 10), au feu de camp.
 	{"key": "baked_egg", "in": {"waystone:egg": 1}, "out": "waystone:baked_egg", "n": 1, "station": STATION_FIRE},
 	{"key": "berry_tart", "in": {"waystone:berries": 4, "waystone:egg": 1}, "out": "waystone:berry_tart", "n": 1,

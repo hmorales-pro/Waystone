@@ -17,6 +17,9 @@ const FRAME_MAX := 2.0 / WS.ANIMAL_SYNC_RATE
 ## Marge (blocs) entre l'apparition et l'effacement au loin : pas de va-et-vient
 ## au seuil.
 const RANGE_MARGIN := 2.0
+## Un sursaut reçu moins de PUFF_ECHO secondes après une bouffée est la réponse
+## au même coup : pas de seconde bouffée.
+const PUFF_ECHO := 1.5
 
 var world: World
 ## Faux : pas de bêtes dans cette partie (world_info["animals"]), ou monde pas
@@ -33,6 +36,11 @@ var draw_distance := 0.0
 var packets_received := 0
 var packets_ignored := 0
 var largest_packet := 0
+
+## Bouffées de poils ou de plumes en cours (AnimalPuff), et combien depuis le
+## début (tests).
+var puffs: Array[AnimalPuff] = []
+var puffs_made := 0
 
 ## Bêtes remplacées, qui finissent de s'effacer.
 var _leaving: Array[AnimalView] = []
@@ -62,8 +70,11 @@ func clear() -> void:
 		(views[id] as AnimalView).queue_free()
 	for v in _leaving:
 		v.queue_free()
+	for p in puffs:
+		p.queue_free()
 	views.clear()
 	_leaving.clear()
+	puffs.clear()
 	_last_packet = -1
 
 
@@ -97,7 +108,11 @@ func _show(s: AnimalSnapshot.State) -> void:
 		add_child(v)
 		views[s.net_id] = v
 	v.leaving = false
+	var was := v.activity
 	v.set_state(s)
+	# Frappée par un autre joueur (chez soi, la bouffée part avec le clic).
+	if v.activity == AnimalBrain.Activity.STARTLE and was != v.activity and v.since_puff > PUFF_ECHO:
+		puff(v)
 
 
 ## Clé de l'espèce de rang `rank` ; hors de la table (pack absent, hôte plus
@@ -131,6 +146,10 @@ func advance(delta: float) -> void:
 		if not _leaving[i].advance(dt, true):
 			_leaving[i].queue_free()
 			_leaving.remove_at(i)
+	for i in range(puffs.size() - 1, -1, -1):
+		if not puffs[i].advance(dt):
+			puffs[i].queue_free()
+			puffs.remove_at(i)
 
 
 ## Assez près de la caméra pour être dessinée ? (Elle s'écarte du Passeur en
@@ -145,6 +164,42 @@ func _in_range(v: AnimalView, cam: Camera3D) -> bool:
 func view_of(net_id: int, generation: int) -> AnimalView:
 	var v: AnimalView = views.get(net_id)
 	return v if v != null and v.generation == generation else null
+
+
+## Bête la plus proche le long du rayon (`dir` unitaire), à `length` blocs au
+## plus : {"view": AnimalView, "distance": blocs}, ou {}. Là où on la voit :
+## le serveur, lui, mesure la portée jusqu'à sa vraie place.
+func ray_hit(origin: Vector3, dir: Vector3, length: float) -> Dictionary:
+	var best := {}
+	var nearest := length
+	for id: int in views:
+		var v: AnimalView = views[id]
+		if not v.can_be_aimed():
+			continue
+		var size: Vector3 = v.def["size"]
+		# Trop loin pour être touchée, quel que soit son cap.
+		if origin.distance_to(v.position) > nearest + size.length():
+			continue
+		var d := AnimalAim.ray_distance(origin, dir, v.position, v.rotation.y, size)
+		if d <= nearest:
+			nearest = d
+			best = {"view": v, "distance": d}
+	return best
+
+
+## Petite bouffée de poils ou de plumes, aux couleurs de son pelage, quand on
+## la frappe : rien d'autre, ni rouge, ni secousse.
+func puff(v: AnimalView) -> void:
+	v.since_puff = 0.0
+	if not v.visible:
+		return
+	var p := AnimalPuff.new()
+	p.setup(v.def, puffs_made)
+	add_child(p)
+	p.position = v.position
+	p.rotation.y = v.rotation.y
+	puffs.append(p)
+	puffs_made += 1
 
 
 ## Bêtes dessinées en ce moment (F3).

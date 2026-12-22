@@ -194,6 +194,9 @@ var _last_id := 0
 var _wary := {}
 var _hits := {}
 var _chased := {}
+## « Rien pour toi aujourd'hui », déjà dit : clé de la bête -> {clé du joueur
+## -> heure où on peut le redire}.
+var _empty_notes := {}
 ## Rang de chaque espèce dans la table envoyée avec le monde (network_info), et
 ## envois de chaque joueur (sa clé -> Feed).
 var _species: Array[String] = []
@@ -659,7 +662,7 @@ func snapshot_for(p: ServerPlayer) -> PackedByteArray:
 		s.pos = b.pos
 		s.yaw = b.yaw
 		s.activity = shown_activity(b)
-		s.flags = flags_for(b, p.key)
+		s.flags = flags_for(b, p)
 		states.append(s)
 	return AnimalSnapshot.encode(states, feed.packet)
 
@@ -685,11 +688,12 @@ static func _take_turns(feed: Feed, near: Array[Beast]) -> Array[Beast]:
 	return out
 
 
-## Ce que la bête pense du joueur de clé `player_key` (drapeaux de
-## l'instantané). Le présent prêt et la bête qui suit viendront avec eux
-## (étapes 6 et 11 du jalon 10).
-func flags_for(b: Beast, player_key: String) -> int:
-	return AnimalSnapshot.FLAG_WARY if is_wary(b, player_key) or is_chased(b, player_key) else 0
+## Ce que la bête est pour le joueur `p` (drapeaux de l'instantané) : méfiante
+## envers lui, un présent prêt pour lui. La bête qui suit viendra avec eux
+## (étape 11 du jalon 10).
+func flags_for(b: Beast, p: ServerPlayer) -> int:
+	return (AnimalSnapshot.FLAG_WARY if is_wary(b, p.key) or is_chased(b, p.key) else 0) \
+		| (AnimalSnapshot.FLAG_GIFT if has_gift_for(b, p) else 0)
 
 
 ## Montre à tous l'événement `activity` (un sursaut) pendant
@@ -711,6 +715,81 @@ func shown_activity(b: Beast) -> AnimalBrain.Activity:
 		if not AnimalBrain.awake_hours(b.herd.def, _phase):
 			return AnimalBrain.Activity.LIE
 	return b.activity
+
+
+# --- À portée de main (étape 6) --------------------------------------------------------
+
+## Raisons d'un refus de GameServer.handle_tend_animal et handle_hit_animal :
+## les trois premières sont muettes (la bête a bougé, dormi, ou le joueur
+## s'acharne), la dernière est dite au joueur.
+const REFUSAL_GONE := "bête partie"
+const REFUSAL_TOO_FAR := "trop loin"
+const REFUSAL_TOO_SOON := "trop tôt"
+const REFUSAL_WILD := "Trop farouche : approche-la au pas."
+const BAG_FULL := "Ton sac est plein : le présent attendra."
+
+
+## "" si le joueur `p` peut toucher la bête `b` (null : endormie, ou une autre
+## a pris son numéro), sinon la raison. Portée : de son œil au point le plus
+## proche de la boîte de la bête, sans ligne de vue (comme un bloc).
+static func touch_refusal(p: ServerPlayer, b: Beast) -> String:
+	if p == null or b == null:
+		return REFUSAL_GONE
+	var reach := WS.PLAYER_REACH + WS.REACH_TOLERANCE + WS.ANIMAL_REACH_TOLERANCE
+	if AnimalAim.distance_to(p.eye_position(), b.pos, b.yaw, b.herd.def["size"]) > reach:
+		return REFUSAL_TOO_FAR
+	return ""
+
+
+## Prend le tour du joueur s'il a attendu assez depuis le dernier, à la gigue
+## du réseau près ; faux sinon (demande ignorée).
+func takes_tend_turn(p: ServerPlayer) -> bool:
+	if _clock - p.last_tend < WS.ANIMAL_TEND_INTERVAL - WS.ANIMAL_INTERVAL_TOLERANCE:
+		return false
+	p.last_tend = _clock
+	return true
+
+
+func takes_hit_turn(p: ServerPlayer) -> bool:
+	if _clock - p.last_hit < WS.ANIMAL_HIT_INTERVAL - WS.ANIMAL_INTERVAL_TOLERANCE:
+		return false
+	p.last_hit = _clock
+	return true
+
+
+## Vrai si la bête ne laisse pas ce joueur approcher la main : elle fuit
+## (n'importe qui), se méfie de lui ou il l'a chassée.
+func is_wild(b: Beast, player_key: String) -> bool:
+	return _clock < b.flee_until or is_wary(b, player_key) or is_chased(b, player_key)
+
+
+## Vrai si la bête a un présent, prêt pour ce joueur-là.
+func has_gift_for(b: Beast, p: ServerPlayer) -> bool:
+	var gift: Dictionary = b.herd.def["gift"]
+	return not gift.is_empty() and p.animal_gifts.is_ready(b.key, b.herd.def["key"], gift["days"],
+		DayCycle.day_number(server.world_time))
+
+
+## Le joueur `p` a approché la main de la bête : elle est contente, et lui
+## laisse son présent s'il est prêt pour lui et tient dans son sac. Renvoie
+## {"message": ce qu'on lui dit (ou ""), "item": l'objet donné (ou "")}.
+func tend(p: ServerPlayer, b: Beast) -> Dictionary:
+	show_event(b, AnimalBrain.Activity.HAPPY)
+	var species: String = b.herd.def["key"]
+	var gift: Dictionary = b.herd.def["gift"]
+	if gift.is_empty():
+		return {"message": "", "item": ""}
+	if not has_gift_for(b, p):
+		var notes := _memory(_empty_notes, b.key)
+		if _clock < float(notes.get(p.key, -INF)):
+			return {"message": "", "item": ""}
+		notes[p.key] = _clock + WS.ANIMAL_EMPTY_NOTE_SECONDS
+		return {"message": AnimalTexts.empty(species, registry), "item": ""}
+	if not p.inventory.can_add_item(gift["item"], gift["n"]):
+		return {"message": BAG_FULL, "item": ""}
+	p.inventory.add_item(gift["item"], gift["n"])
+	p.animal_gifts.note(b.key, species, DayCycle.day_number(server.world_time))
+	return {"message": AnimalTexts.gift(species, gift["item"], gift["n"], registry), "item": gift["item"]}
 
 
 # --- Mémoire (par joueur) ------------------------------------------------------------
@@ -767,6 +846,7 @@ func _forget_old() -> void:
 	_prune(_wary, func(until: Variant) -> bool: return _clock < float(until))
 	_prune(_hits, func(times: Variant) -> bool: return _clock - float((times as Array)[-1]) <= WS.ANIMAL_HIT_MEMORY)
 	_prune(_chased, func(day: Variant) -> bool: return int(day) == _day)
+	_prune(_empty_notes, func(until: Variant) -> bool: return _clock < float(until))
 
 
 static func _prune(of: Dictionary, keep: Callable) -> void:

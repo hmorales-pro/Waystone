@@ -36,6 +36,9 @@ signal craft_action(peer_id: int, key: String, refusal: String)
 ## Émis après chaque offrande à une pierre de chemin, acceptée (refusal = "")
 ## ou refusée (tests).
 signal offer_action(peer_id: int, key: String, refusal: String)
+## Émis après chaque demande sur une bête (« approcher », « frapper »),
+## acceptée (refusal = "") ou non ; `beast` : clé de la bête, ou "" (tests).
+signal animal_action(peer_id: int, action: String, beast: String, refusal: String)
 ## Émis quand le geste d'une action acceptée est diffusé (tests).
 signal gesture_relayed(peer_id: int, gesture: int)
 ## Émis quand une émote acceptée est relayée aux autres joueurs (tests).
@@ -302,6 +305,7 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.position = spawn_point
 	else:
 		p.load_dict(data)
+		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus.
 		if waystone_keeper != null:
 			waystone_keeper.unstick(p)
@@ -1001,6 +1005,73 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 	elif p != null and refusal != WaystoneKeeper.OFFER_NOT_A_STONE:
 		game.receive_message.rpc_id(peer_id, refusal)
 	offer_action.emit(peer_id, key, refusal)
+	return refusal
+
+
+# --- Bêtes : approcher la main, frapper (jalon 10, protocole 25) ------------------------
+
+## Le joueur approche la main de la bête `net_id` (celle de cette
+## génération : une bête endormie a pu laisser son numéro à une autre).
+## `player_pos` : sa position au moment de l'appui (voir request_break).
+@rpc("any_peer", "call_local", "reliable")
+func request_tend_animal(net_id: int, generation: int, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
+	handle_tend_animal(_sender(), net_id, generation)
+
+
+## Le joueur frappe la bête (voir request_tend_animal).
+@rpc("any_peer", "call_local", "reliable")
+func request_hit_animal(net_id: int, generation: int, player_pos: Vector3) -> void:
+	_update_position(_sender(), player_pos)
+	handle_hit_animal(_sender(), net_id, generation)
+
+
+## Une main approchée d'une bête qui l'accepte est une caresse, et parfois un
+## présent : propre à cette bête et à ce joueur. Renvoie "" si elle est
+## acceptée, sinon la raison (bête partie, hors de portée, trop tôt : le
+## joueur n'en sait rien ; trop farouche : on le lui dit).
+func handle_tend_animal(peer_id: int, net_id: int, generation: int) -> String:
+	var p := get_player(peer_id)
+	_end_emote(p) # il s'est levé pour elle, même si elle s'écarte
+	var b := animal_keeper.beast_of(net_id, generation)
+	var refusal := AnimalKeeper.touch_refusal(p, b)
+	if refusal.is_empty():
+		if not animal_keeper.takes_tend_turn(p):
+			refusal = AnimalKeeper.REFUSAL_TOO_SOON
+		elif animal_keeper.is_wild(b, p.key):
+			refusal = AnimalKeeper.REFUSAL_WILD
+			game.receive_message.rpc_id(peer_id, refusal)
+	if refusal.is_empty():
+		_broadcast_gesture(peer_id, WS.GESTURE_TEND)
+		var given := animal_keeper.tend(p, b)
+		if given["item"] != "":
+			_send_inventory(p)
+		if given["message"] != "":
+			game.receive_message.rpc_id(peer_id, given["message"])
+		if given["item"] != "":
+			journal_keeper.item_gained(p, given["item"])
+		journal_keeper.gesture(p, Journal.TEND_ANIMAL)
+	animal_action.emit(peer_id, "approcher", b.key if b != null else "", refusal)
+	return refusal
+
+
+## Un coup ne blesse, ne tue et ne rapporte jamais : la bête sursaute, fuit, et
+## son troupeau se méfie de ce joueur-là ; au troisième, elle l'évite jusqu'au
+## lendemain (AnimalKeeper.strike). Renvoie "" si le coup porte, sinon la
+## raison, jamais dite.
+func handle_hit_animal(peer_id: int, net_id: int, generation: int) -> String:
+	var p := get_player(peer_id)
+	_end_emote(p)
+	var b := animal_keeper.beast_of(net_id, generation)
+	var refusal := AnimalKeeper.touch_refusal(p, b)
+	if refusal.is_empty() and not animal_keeper.takes_hit_turn(p):
+		refusal = AnimalKeeper.REFUSAL_TOO_SOON
+	if refusal.is_empty():
+		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
+		if animal_keeper.strike(p, b):
+			game.receive_message.rpc_id(peer_id, AnimalTexts.shoo(b.herd.def["key"], animal_keeper.registry))
+			journal_keeper.gesture(p, Journal.SHOO_ANIMAL)
+	animal_action.emit(peer_id, "frapper", b.key if b != null else "", refusal)
 	return refusal
 
 

@@ -21,7 +21,10 @@ extends CenterContainer
 
 signal closed
 
+## Blocs par ligne ; un de plus quand la fenêtre est assez large (tous les
+## blocs tiennent alors sans défiler en 1280 × 720).
 const COLUMNS := 5
+const COLUMNS_WIDE := 6
 const ITEM_SIZE := Vector2(104, 84)
 ## Pastilles : carrées en mid-poly (motif du bloc), comme avant le jalon 7
 ## en style blocs (couleur unie).
@@ -31,12 +34,14 @@ const SLOT_TAG_COLOR := Color(1.0, 0.85, 0.45)
 const MARGIN := 16
 const SEPARATION := 8
 const ITEM_FONT_SIZE := 13
+## Un nom trop long pour sa case s'écrit plus petit, jusque-là.
+const ITEM_FONT_SIZE_MIN := 10
 ## Fond opaque : le monde (et les étiquettes des bases) ne doit pas gêner la
 ## lecture.
 const PANEL_COLOR := Color(0.11, 0.12, 0.14)
 const PANEL_RADIUS := 8
 ## Colonne Fabrication.
-const CRAFT_WIDTH := 500.0
+const CRAFT_WIDTH := 480.0
 const TITLE_FONT_SIZE := 22
 const HEADER_FONT_SIZE := 17
 const RECIPE_FONT_SIZE := 14
@@ -147,7 +152,7 @@ func _ready() -> void:
 	_items_box.add_theme_constant_override("separation", SEPARATION)
 	_content.add_child(_items_box)
 	# La grille garde sa largeur même vide (les deux colonnes ne bougent pas).
-	_scroll.custom_minimum_size.x = COLUMNS * ITEM_SIZE.x + (COLUMNS - 1) * SEPARATION
+	_scroll.custom_minimum_size.x = grid_width(COLUMNS)
 	left.add_child(_scroll)
 	_empty_label = Label.new()
 	_empty_label.text = "Ton sac est vide : casse des blocs pour les ramasser."
@@ -393,11 +398,24 @@ func _add_section(title: String, keys: Array[String]) -> void:
 	_items_box.add_child(grid)
 
 
+## Largeur d'une grille de `columns` blocs par ligne.
+static func grid_width(columns: int) -> float:
+	return columns * ITEM_SIZE.x + (columns - 1) * SEPARATION
+
+
+## Blocs par ligne : COLUMNS_WIDE si le panneau tient alors dans la fenêtre.
+func _fit_columns() -> void:
+	var frame := _panel.get_combined_minimum_size().x - _scroll.get_combined_minimum_size().x
+	_grid.columns = COLUMNS_WIDE if frame + grid_width(COLUMNS_WIDE) <= get_parent_area_size().x else COLUMNS
+	_scroll.custom_minimum_size.x = grid_width(_grid.columns)
+
+
 ## Hauteur de la grille et de la liste des recettes : tout si elles tiennent
 ## au-dessus de la barre, sinon ce qui reste (elles défilent).
 func _fit_grid() -> void:
 	if _scroll == null:
 		return
+	_fit_columns()
 	_scroll.custom_minimum_size.y = 0.0
 	_recipe_scroll.custom_minimum_size.y = 0.0
 	var others := _panel.get_combined_minimum_size().y
@@ -614,7 +632,8 @@ func _make_provision(key: String) -> PanelContainer:
 	var cell := PanelContainer.new()
 	cell.name = "Provision_%s" % node_key(key)
 	cell.custom_minimum_size = Vector2(
-		(_scroll.custom_minimum_size.x - (PROVISION_COLUMNS - 1) * SEPARATION) / PROVISION_COLUMNS, PROVISION_HEIGHT)
+		(grid_width(COLUMNS) - (PROVISION_COLUMNS - 1) * SEPARATION) / PROVISION_COLUMNS, PROVISION_HEIGHT)
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cell.tooltip_text = info_text(key, count)
 	var style := StyleBoxFlat.new()
 	style.bg_color = RECIPE_COLOR
@@ -628,7 +647,7 @@ func _make_provision(key: String) -> PanelContainer:
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(icon)
 	# Le nom sur deux lignes au plus (« Champignons / des mares »).
-	var name_label := _item_label(Items.display_name(key))
+	var name_label := _item_label(Items.display_name(key), INF) # à la ligne au besoin
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -645,13 +664,23 @@ func _make_provision(key: String) -> PanelContainer:
 	return cell
 
 
-func _item_label(text: String) -> Label:
+## `room` : largeur (pixels) où le texte doit tenir.
+func _item_label(text: String, room := ITEM_SIZE.x) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", ITEM_FONT_SIZE)
+	l.add_theme_font_size_override("font_size", item_font_size(text, get_theme_default_font(), room))
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
+
+
+## Taille du texte d'une case : la plus grande qui y tient (de
+## ITEM_FONT_SIZE_MIN à ITEM_FONT_SIZE).
+static func item_font_size(text: String, font: Font, room := ITEM_SIZE.x) -> int:
+	for px in range(ITEM_FONT_SIZE, ITEM_FONT_SIZE_MIN, -1):
+		if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= room:
+			return px
+	return ITEM_FONT_SIZE_MIN
 
 
 func _update_info() -> void:

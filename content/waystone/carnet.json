@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…).",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json) : ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; ses pages viendront avec l'onglet des bêtes.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -225,6 +225,24 @@
 			"hint": "Une mousse qui luit, enfermée dans du verre…",
 			"log": "Fabriqué la première lanterne."
 		},
+		"waystone:feather_cushion": {
+			"name": "Coussin de plumes",
+			"text": "Quatre plumes et une planche : on s'y laisse tomber sans y penser.",
+			"hint": "Des plumes, une planche, un établi : de quoi s'asseoir au doux.",
+			"log": "Cousu le premier coussin de plumes."
+		},
+		"waystone:felt": {
+			"name": "Feutre",
+			"text": "La toison des chèvres, foulée et cousue : un mur doux, un sol qui pardonne un peu les chutes.",
+			"hint": "La laine se foule à l'établi, et devient mur ou tapis.",
+			"log": "Foulé le premier feutre."
+		},
+		"waystone:shell_mosaic": {
+			"name": "Mosaïque de nacre",
+			"text": "Des mues de crabe polies, serties dans la pierre taillée : chaque éclat a son reflet.",
+			"hint": "Les mues des crabes brillent, une fois polies et serties dans la pierre.",
+			"log": "Assemblé la première mosaïque de nacre."
+		},
 		"waystone:baked_egg": {
 			"name": "Œuf cuit",
 			"text": "Un œuf, un feu de camp, un peu de patience.",
@@ -284,6 +302,18 @@
 			"text": "Une offrande venue d'ailleurs, et la pierre se souvient.",
 			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
 			"log": "Compris ce qu'attendent les pierres de chemin."
+		},
+		"waystone:tend_animal": {
+			"name": "Approcher une bête",
+			"text": "Au pas, sans la presser, puis {interact} : elle se laisse caresser, et laisse parfois un présent.",
+			"hint": "Une bête s'approche au pas, jamais en courant.",
+			"log": "Approché une bête, la main tendue."
+		},
+		"waystone:shoo_animal": {
+			"name": "Chasser une bête",
+			"text": "Trois gestes brusques ({break_block}) et elle s'en va, sans mal, jusqu'au lendemain. Elle ne laisse rien derrière elle.",
+			"hint": "Une curieuse colle un peu trop ? Quelques gestes brusques suffisent.",
+			"log": "Chassé une bête un peu trop curieuse."
 		}
 	},
 	"etapes": {
@@ -504,6 +534,44 @@
 			"text": "D'ici, on voit toutes les lueurs.",
 			"hint": "Au-delà des fragments, chaque contrée a sa gravure.",
 			"log": "Lu la gravure des cimes."
+		}
+	},
+	"betes": {
+		"waystone:moss_deer": {
+			"gift_log": "+ {n} {item}, présent du daguet moussu",
+			"empty_log": "Le daguet moussu n'a rien pour toi aujourd'hui.",
+			"shoo_log": "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain."
+		},
+		"waystone:bustard": {
+			"gift_log": "+ {n} {item}, présent de l'outarde",
+			"empty_log": "L'outarde n'a rien pour toi aujourd'hui.",
+			"shoo_log": "L'outarde s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
+		},
+		"waystone:glow_frog": {
+			"shoo_log": "La rainette s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
+		},
+		"waystone:crest_goat": {
+			"gift_log": "+ {n} {item}, présent de la chèvre des crêtes",
+			"empty_log": "La chèvre des crêtes n'a rien pour toi aujourd'hui.",
+			"shoo_log": "La chèvre des crêtes s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
+		},
+		"waystone:sand_crab": {
+			"gift_log": "+ {n} {item}, présent du crabe des sables",
+			"empty_log": "Le crabe des sables n'a rien pour toi aujourd'hui.",
+			"shoo_log": "Le crabe des sables s'enfuit loin de toi. Il t'évitera jusqu'à demain."
+		},
+		"waystone:tern": {
+			"gift_log": "+ {n} {item}, présent de la sterne",
+			"empty_log": "La sterne n'a rien pour toi aujourd'hui.",
+			"shoo_log": "La sterne s'enfuit loin de toi. Elle t'évitera jusqu'à demain."
+		},
+		"waystone:ptarmigan": {
+			"gift_log": "+ {n} {item}, présent du lagopède",
+			"empty_log": "Le lagopède n'a rien pour toi aujourd'hui.",
+			"shoo_log": "Le lagopède s'enfuit loin de toi. Il t'évitera jusqu'à demain."
+		},
+		"waystone:porpoise": {
+			"shoo_log": "Le marsouin s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		}
 	},
 	"pistes": [

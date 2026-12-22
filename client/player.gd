@@ -287,8 +287,9 @@ static func flight_refused_text(r: WorldRules) -> String:
 
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
-## de chemin visée (offrande, relecture, écoute), sinon prendre la barre du
-## radeau le plus proche (même ordre que l'aide du HUD, Hud.hint_text).
+## de chemin visée (offrande, relecture, écoute), sinon approcher la main de
+## la bête visée, sinon prendre la barre du radeau le plus proche (même ordre
+## que l'aide du HUD, Hud.hint_text).
 func interact() -> void:
 	if driving_raft == null:
 		var base := targeted_base()
@@ -296,6 +297,8 @@ func interact() -> void:
 			base_panel_requested.emit(int(base["id"]))
 			return
 		if interact_with_stone():
+			return
+		if interaction.tend_beast():
 			return
 	toggle_helm()
 

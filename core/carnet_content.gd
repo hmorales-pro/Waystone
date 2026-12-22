@@ -42,9 +42,15 @@ const FIELD_EPILOGUE_WITH := "epilogue_with"
 const FIELD_EPILOGUE_ABSENT := "epilogue_absent"
 const FIELD_EPILOGUE_END := "epilogue_end"
 const EPILOGUE_FIELDS: Array[String] = ["day", "regions", "on_foot", "by_raft", "participants"]
+## Bêtes (jalon 10) : ce que le serveur dit au joueur quand il reçoit le
+## présent de l'espèce ({n}, {item}), quand elle n'a rien pour lui
+## aujourd'hui, et quand il l'a chassée (AnimalTexts).
+const FIELD_GIFT_LOG := "gift_log"
+const FIELD_EMPTY_LOG := "empty_log"
+const FIELD_SHOO_LOG := "shoo_log"
 const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
 	FIELD_HINT_REGION, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
-	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END]
+	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"

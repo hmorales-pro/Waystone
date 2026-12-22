@@ -50,7 +50,10 @@ extends SceneTree
 ## zones des pierres, modifications), troupeau d'accueil compris ; à la fin,
 ## tous deux au-dessus de ce troupeau, chacun voit la même bête au même
 ## endroit, et la méfiance envers l'un jamais chez l'autre (l'hôte écrit ce
-## qu'il voit dans BEASTS_FILE, que le client lit) ; à 250 blocs de là, plus
+## qu'il voit dans BEASTS_FILE, que le client lit) ; avant cela, le client
+## approche la main de l'une d'elles (E) et reçoit son présent, l'hôte le voit
+## et reçoit le sien de la même bête, le même jour ; frappée de trop loin elle
+## ne sent rien, de près elle se méfie du client, pas de l'hôte ; à 250 blocs de là, plus
 ## aucune de ces bêtes n'est affichée. Glanage (jalon 10) : le client casse un
 ## feuillage d'origine où il sait, par le même tirage que le serveur, qu'il y a
 ## des baies ; elles lui arrivent par leur clé texte (receive_inventory), son
@@ -134,6 +137,11 @@ const WAVE := "waystone:wave"
 ## portée de ses sens) ; attente avant de comparer, bêtes figées (s) ; écart
 ## toléré entre deux joueurs (blocs) ; distance où le client s'en va.
 const BEASTS_FILE := "user://__test_reseau_betes.json"
+## La bête que chacun approche, écrite par l'hôte (même usage) ; distance entre
+## son flanc et le joueur ; distance d'un coup qui ne porte pas.
+const TOUCH_FILE := "user://__test_reseau_approche.json"
+const TOUCH_GAP := 2.0
+const TOUCH_TOO_FAR := 12.0
 const BEASTS_FIRST_WAIT := 3.0
 const BEASTS_MEET_HOST := Vector3(-3, 40, 0)
 const BEASTS_MEET_CLIENT := Vector3(3, 40, 0)
@@ -1093,7 +1101,7 @@ func _client_gleans(player: Player) -> bool:
 # --- Bêtes (jalon 10) ------------------------------------------------------------------
 
 func _remove_beasts_file() -> void:
-	for path: String in [BEASTS_FILE, BEASTS_FILE + ".tmp"]:
+	for path: String in [BEASTS_FILE, BEASTS_FILE + ".tmp", TOUCH_FILE, TOUCH_FILE + ".tmp"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
@@ -1172,7 +1180,8 @@ func _client_first_beasts() -> bool:
 
 
 ## L'hôte, au-dessus du troupeau d'accueil avec le client : les bêtes figées,
-## une bête frappée par chacun ; ce qu'il en voit, écrit pour le client.
+## l'une approchée par chacun (_host_touch), une bête frappée par chacun ; ce
+## qu'il en voit, écrit pour le client.
 func _host_beasts(player: Player) -> bool:
 	var keeper: AnimalKeeper = _game.server.animal_keeper
 	var field: AnimalField = _game.animal_field
@@ -1192,17 +1201,20 @@ func _host_beasts(player: Player) -> bool:
 		return false
 	keeper.frozen = true
 	var host_sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
-	# Une bête frappée par le client, une d'un autre troupeau par l'hôte.
 	var near := keeper.beasts_near(anchor, WS.ANIMAL_SEND_RADIUS - 8.0)
 	if near.is_empty():
 		_fail("aucune bête près de %s" % anchor)
 		return false
-	var struck := near[0]
+	# Une bête approchée par chacun puis frappée par le client, une d'un autre
+	# troupeau frappée par l'hôte.
+	var struck := await _host_touch(player, guest, near)
+	if struck == null:
+		return false
+	_teleport_host(player, anchor + BEASTS_MEET_HOST)
 	var other: AnimalKeeper.Beast = null
 	for b in near:
 		if other == null and b.herd != struck.herd:
 			other = b
-	keeper.strike(guest, struck)
 	if other != null:
 		keeper.strike(host_sp, other)
 	t0 = Time.get_ticks_msec()
@@ -1219,13 +1231,211 @@ func _host_beasts(player: Player) -> bool:
 			return false
 		seen.append({"id": b.net_id, "generation": b.generation, "species": v.species_key,
 			"pos": [v.position.x, v.position.y, v.position.z], "wary_of_client": b.herd == struck.herd})
-	var f := FileAccess.open(BEASTS_FILE + ".tmp", FileAccess.WRITE)
-	f.store_string(JSON.stringify({"anchor": [_welcome_anchor.x, _welcome_anchor.y, _welcome_anchor.z], "seen": seen}))
-	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(BEASTS_FILE + ".tmp"), ProjectSettings.globalize_path(BEASTS_FILE))
+	_tell(BEASTS_FILE, {"anchor": [_welcome_anchor.x, _welcome_anchor.y, _welcome_anchor.z], "seen": seen})
 	_log("bêtes : l'hôte en voit %d à leur place ; le client a frappé un troupeau%s" % [seen.size(),
 		", l'hôte un autre" if other != null else ""])
 	return true
+
+
+## Écrit `data` pour l'autre joueur, d'un coup (il ne lit jamais un fichier à
+## moitié écrit).
+func _tell(path: String, data: Dictionary) -> void:
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	f.store_string(JSON.stringify(data))
+	f.close()
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(path + ".tmp"), ProjectSettings.globalize_path(path))
+
+
+## Ce que l'autre joueur a écrit dans `path` (null : rien, ou illisible) ; le
+## joueur reste sur place en attendant.
+func _hear(path: String, player: Player) -> Variant:
+	await _until(player, func() -> bool: return FileAccess.file_exists(path))
+	return JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+
+
+## Attend, sur place, que `done` soit vrai ; faux au bout de TIMEOUT_MS.
+func _until(player: Player, done: Callable) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not done.call():
+		if Time.get_ticks_msec() - t0 > TIMEOUT_MS:
+			return false
+		player.velocity = Vector3.ZERO
+		await physics_frame
+	return true
+
+
+## Places (pieds du joueur, qui vole) d'où l'on voit la bête `b` à TOUCH_GAP
+## blocs, rien entre elle et l'œil.
+func _touch_spots(b: AnimalKeeper.Beast) -> Array[Vector3]:
+	var world: World = _game.world
+	var size: Vector3 = b.herd.def["size"]
+	var heart := b.pos + Vector3.UP * size.y * 0.5
+	var out: Array[Vector3] = []
+	for side in 8:
+		var out_dir := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0)
+		var feet := b.pos + out_dir * (maxf(size.x, size.z) * 0.5 + TOUCH_GAP) + Vector3.UP * 0.3
+		var eye := feet + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+		var clear := true
+		for i in 21:
+			clear = clear and not Blocks.is_solid(world.get_block(Vector3i(eye.lerp(heart, i / 20.0).floor())))
+		# Et la place du corps, sans rien qui le repousse.
+		for y: float in [-0.1, 0.9, 1.8]:
+			for x: float in [-0.5, 0.5]:
+				for z: float in [-0.5, 0.5]:
+					clear = clear and not Blocks.is_solid(world.get_block(Vector3i((feet + Vector3(x, y, z)).floor())))
+		if clear:
+			out.append(feet)
+	return out
+
+
+## Se tourne vers le corps de la bête affichée, et attend de la viser.
+func _aim_at_beast(player: Player, v: AnimalView) -> bool:
+	return await _until(player, func() -> bool:
+		if not is_instance_valid(v):
+			return false
+		var d := v.position + Vector3.UP * (v.def["size"] as Vector3).y * 0.5 - player.head.global_position
+		player.rotation.y = atan2(-d.x, -d.z)
+		player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+		return player.interaction.beast() == v)
+
+
+## Hôte : le client approche la main d'une bête, l'hôte aussi (chacun son
+## présent) ; le client la frappe de trop loin, puis pour de bon. Renvoie la
+## bête, ou null (échec).
+func _host_touch(player: Player, guest: ServerPlayer, near: Array[AnimalKeeper.Beast]) -> AnimalKeeper.Beast:
+	var server: GameServer = _game.server
+	var keeper := server.animal_keeper
+	var field: AnimalField = _game.animal_field
+	var host_sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var b: AnimalKeeper.Beast = null
+	var spots: Array[Vector3] = []
+	for c in near:
+		if b == null and keeper.has_gift_for(c, guest) and keeper.has_gift_for(c, host_sp) and c.moves != AnimalGround.Moves.SWIM:
+			spots = _touch_spots(c)
+			if spots.size() >= 2:
+				b = c
+	if b == null:
+		_fail("aucune bête à approcher parmi %d" % near.size())
+		return null
+	var item: String = b.herd.def["gift"]["item"]
+	var n: int = b.herd.def["gift"]["n"]
+	var actions: Array = []
+	server.animal_action.connect(func(id: int, action: String, beast: String, refusal: String) -> void:
+		actions.append([id, action, beast, refusal]))
+	var avatar: RemotePlayer = _game.remote_players.get(guest.peer_id)
+	var tends := int(avatar.gesture_counts.get(WS.GESTURE_TEND, 0))
+	var digs := int(avatar.gesture_counts.get(WS.GESTURE_DIG, 0))
+	var had := guest.inventory.get_item(item)
+	var feet := spots[0]
+	_tell(TOUCH_FILE, {"id": b.net_id, "generation": b.generation, "feet": [feet.x, feet.y, feet.z], "item": item, "n": n})
+	# La main du client.
+	if not await _until(player, func() -> bool: return not actions.is_empty() \
+			and int(avatar.gesture_counts.get(WS.GESTURE_TEND, 0)) > tends):
+		_fail("le client n'a pas approché la main (%s, gestes %s)" % [actions, avatar.gesture_counts])
+		return null
+	if actions != [[guest.peer_id, "approcher", b.key, ""]] or guest.inventory.get_item(item) != had + n:
+		_fail("présent du client : %s, %d %s" % [actions, guest.inventory.get_item(item), item])
+		return null
+	if keeper.has_gift_for(b, guest) or not keeper.has_gift_for(b, host_sp):
+		_fail("présent encore prêt : client %s, hôte %s" % [keeper.has_gift_for(b, guest), keeper.has_gift_for(b, host_sp)])
+		return null
+	# La main de l'hôte, sur la même bête, le même jour.
+	_teleport_host(player, spots[1])
+	var v := field.view_of(b.net_id, b.generation)
+	if v == null or not await _aim_at_beast(player, v) or not v.has_gift():
+		_fail("l'hôte ne vise pas la bête %s, ou n'y voit pas son présent" % b.key)
+		return null
+	had = host_sp.inventory.get_item(item)
+	player.interact()
+	if actions.back() != [WS.SERVER_PEER_ID, "approcher", b.key, ""] or host_sp.inventory.get_item(item) != had + n:
+		_fail("présent de l'hôte : %s, %d %s" % [actions, host_sp.inventory.get_item(item), item])
+		return null
+	_log("bêtes : %s a donné son présent (%d %s) au client puis à l'hôte, le même jour" % [b.key, n, item])
+	# Le coup de trop loin, puis celui qui porte.
+	if not await _until(player, func() -> bool: return actions.size() >= 3):
+		_fail("pas de coup du client")
+		return null
+	if actions[2] != [guest.peer_id, "frapper", b.key, AnimalKeeper.REFUSAL_TOO_FAR] or keeper.is_wary(b, guest.key) \
+			or keeper.shown_activity(b) == AnimalBrain.Activity.STARTLE:
+		_fail("coup de trop loin : %s, méfiante %s" % [actions[2], keeper.is_wary(b, guest.key)])
+		return null
+	if not await _until(player, func() -> bool: return actions.size() >= 4 \
+			and int(avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) > digs):
+		_fail("le coup du client n'est pas vu (%s, gestes %s)" % [actions, avatar.gesture_counts])
+		return null
+	if actions[3] != [guest.peer_id, "frapper", b.key, ""] or not keeper.is_wary(b, guest.key) or keeper.is_wary(b, host_sp.key) \
+			or int(avatar.gesture_counts[WS.GESTURE_DIG]) != digs + 1:
+		_fail("coup du client : %s, méfiante du client %s, de l'hôte %s, gestes %s"
+			% [actions[3], keeper.is_wary(b, guest.key), keeper.is_wary(b, host_sp.key), avatar.gesture_counts])
+		return null
+	_log("bêtes : frappée de trop loin, rien ; de près, elle se méfie du client seul")
+	return b
+
+
+## Client : sa main sur la bête que l'hôte lui désigne, le présent de celle-ci,
+## la main de l'hôte ; puis un coup de trop loin, et un qui porte.
+func _client_touch(player: Player) -> bool:
+	var field: AnimalField = _game.animal_field
+	var read: Variant = await _hear(TOUCH_FILE, player)
+	if not read is Dictionary:
+		_fail("pas de bête à approcher")
+		return false
+	var feet := Vector3(read["feet"][0], read["feet"][1], read["feet"][2])
+	var item: String = read["item"]
+	await _fly_to(player, feet)
+	var v := field.view_of(int(read["id"]), int(read["generation"]))
+	if v == null or not await _aim_at_beast(player, v):
+		_fail("le client ne vise pas la bête n° %d depuis %s" % [int(read["id"]), feet])
+		return false
+	if not v.has_gift() or v.is_wary():
+		_fail("bête n° %d : présent %s, méfiante %s" % [v.net_id, v.has_gift(), v.is_wary()])
+		return false
+	var inventory: Inventory = _game.inventory
+	var had := inventory.get_item(item)
+	var mark := _notice_mark()
+	var said := AnimalTexts.gift(v.species_key, item, int(read["n"]))
+	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)
+	var tends := int(host_avatar.gesture_counts.get(WS.GESTURE_TEND, 0))
+	player.interact()
+	if inventory.get_item(item) != had:
+		_fail("présent prédit par le client")
+		return false
+	if not await _until(player, func() -> bool: return inventory.get_item(item) == had + int(read["n"]) and not v.has_gift() \
+			and _notice_log.slice(mark).has(said)):
+		_fail("présent du client : %d %s, encore prêt %s, messages %s" % [inventory.get_item(item), item, v.has_gift(), _notice_log.slice(mark)])
+		return false
+	if not (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL):
+		_fail("« Approcher une bête » absent du carnet du client")
+		return false
+	if not await _until(player, func() -> bool: return int(host_avatar.gesture_counts.get(WS.GESTURE_TEND, 0)) > tends):
+		_fail("le client n'a pas vu l'hôte approcher la main")
+		return false
+	_log("bêtes : « %s » ; l'hôte en approche la main à son tour" % said)
+	# De trop loin : la demande part quand même, la bête ne sent rien.
+	await _fly_to(player, feet + Vector3.UP * TOUCH_TOO_FAR)
+	player.server.request_hit_animal.rpc_id(WS.SERVER_PEER_ID, v.net_id, v.generation, player.global_position)
+	await _until(player, _after(BEASTS_SETTLE))
+	if v.is_wary():
+		_fail("frappée de %.0f blocs : elle se méfie" % TOUCH_TOO_FAR)
+		return false
+	await _fly_to(player, feet)
+	if not await _aim_at_beast(player, v) or not player.interaction.hit_beast():
+		_fail("le client ne peut pas frapper la bête")
+		return false
+	if not await _until(player, func() -> bool: return v.is_wary()):
+		_fail("frappée par le client : elle ne se méfie pas de lui")
+		return false
+	if inventory.get_item(item) != had + int(read["n"]):
+		_fail("frapper a changé son inventaire")
+		return false
+	_log("bêtes : frappée, elle se méfie de lui")
+	return true
+
+
+## Vrai une fois `seconds` écoulées (pour _until).
+static func _after(seconds: float) -> Callable:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	return func() -> bool: return Time.get_ticks_msec() >= until
 
 
 ## Le client rejoint l'hôte au-dessus du troupeau d'accueil, compare ce qu'ils
@@ -1236,11 +1446,10 @@ func _client_beasts(player: Player) -> bool:
 	# Par le haut : les bêtes ne le voient pas passer.
 	await _fly_to(player, player.global_position + Vector3(0, BEASTS_MEET_CLIENT.y, 0))
 	await _fly_to(player, anchor + BEASTS_MEET_CLIENT)
-	var t0 := Time.get_ticks_msec()
-	while not FileAccess.file_exists(BEASTS_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
-		player.velocity = Vector3.ZERO
-		await physics_frame
-	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(BEASTS_FILE))
+	if not await _client_touch(player):
+		return false
+	await _fly_to(player, anchor + BEASTS_MEET_CLIENT)
+	var read: Variant = await _hear(BEASTS_FILE, player)
 	if not read is Dictionary or not (read as Dictionary).get("seen") is Array:
 		_fail("pas de nouvelles des bêtes de l'hôte (%s)" % [read])
 		return false
@@ -1273,7 +1482,7 @@ func _client_beasts(player: Player) -> bool:
 	# Il s'éloigne, du côté où il reste du monde.
 	var side := -1.0 if anchor.x > WS.WORLD_SIZE / 2.0 else 1.0
 	await _fly_to(player, player.global_position + Vector3(side * BEASTS_LEAVE, 0, 0))
-	t0 = Time.get_ticks_msec()
+	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < int((WS.ANIMAL_STALE_SECONDS + 0.5) * 1000.0):
 		player.velocity = Vector3.ZERO
 		await physics_frame

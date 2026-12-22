@@ -168,6 +168,33 @@ const STYLE_MARKS := {
 		Rect2i(4, 4, 3, 3), Rect2i(25, 4, 3, 3), Rect2i(4, 25, 3, 3), Rect2i(25, 25, 3, 3)],
 }
 
+## Motifs de plusieurs couleurs (réglage « inlay » de Blocks.DEFS), dans les
+## deux styles : [rang de la couleur, rectangle] sur la grille de dessin, en
+## pixels pairs (un pixel entier dans l'ancien style).
+## - quilt : coutures d'un coussin (croix, plis vers les coins), rebonds
+##   clairs, bouton au centre ;
+## - wool : brins de laine foulée, ourlet en pointillé ;
+## - tesserae : le fond des joints, puis quatre rangs de quatre éclats ; le
+##   motif continue d'un bloc à l'autre.
+const INLAY_PATTERNS := {
+	"quilt": [[0, Rect2i(14, 4, 4, 24)], [0, Rect2i(4, 14, 24, 4)], [0, Rect2i(10, 10, 12, 12)],
+		[1, Rect2i(6, 6, 6, 2)], [1, Rect2i(6, 6, 2, 6)], [1, Rect2i(20, 6, 6, 2)], [1, Rect2i(20, 6, 2, 4)],
+		[1, Rect2i(6, 20, 4, 2)], [1, Rect2i(6, 20, 2, 6)], [1, Rect2i(22, 20, 4, 2)], [1, Rect2i(22, 20, 2, 6)],
+		[2, Rect2i(14, 14, 4, 4)]],
+	"wool": [[0, Rect2i(8, 8, 6, 2)], [0, Rect2i(20, 10, 2, 6)], [0, Rect2i(10, 18, 2, 6)], [0, Rect2i(18, 22, 6, 2)],
+		[1, Rect2i(16, 6, 6, 2)], [1, Rect2i(8, 12, 2, 4)], [1, Rect2i(14, 14, 6, 2)], [1, Rect2i(22, 18, 2, 4)],
+		[1, Rect2i(14, 20, 2, 4)],
+		[2, Rect2i(4, 2, 4, 2)], [2, Rect2i(12, 2, 4, 2)], [2, Rect2i(20, 2, 4, 2)],
+		[2, Rect2i(8, 28, 4, 2)], [2, Rect2i(16, 28, 4, 2)], [2, Rect2i(24, 28, 4, 2)],
+		[2, Rect2i(2, 8, 2, 4)], [2, Rect2i(2, 16, 2, 4)], [2, Rect2i(2, 24, 2, 4)],
+		[2, Rect2i(28, 4, 2, 4)], [2, Rect2i(28, 12, 2, 4)], [2, Rect2i(28, 20, 2, 4)]],
+	"tesserae": [[5, Rect2i(0, 0, 32, 32)],
+		[0, Rect2i(0, 0, 6, 6)], [2, Rect2i(8, 0, 6, 6)], [1, Rect2i(16, 0, 6, 6)], [3, Rect2i(24, 0, 6, 6)],
+		[4, Rect2i(0, 8, 6, 6)], [1, Rect2i(8, 8, 6, 6)], [0, Rect2i(16, 8, 6, 6)], [2, Rect2i(24, 8, 6, 6)],
+		[3, Rect2i(0, 16, 6, 6)], [0, Rect2i(8, 16, 6, 6)], [2, Rect2i(16, 16, 6, 6)], [1, Rect2i(24, 16, 6, 6)],
+		[1, Rect2i(0, 24, 6, 6)], [4, Rect2i(8, 24, 6, 6)], [3, Rect2i(16, 24, 6, 6)], [0, Rect2i(24, 24, 6, 6)]],
+}
+
 
 ## Tuile de base d'un bloc : lignes 0 à 3, 16 blocs par ligne.
 static func base_tile(block_id: int) -> Vector2i:
@@ -352,6 +379,7 @@ static func build_atlas_image(midpoly := false, style_tile_px := WS.STYLE_TILE_P
 			_paint_speckles(img, rng, base_tile(id), def["speckle"])
 		if def.has("frame"):
 			_paint_frame(img, base_tile(id), def["frame"])
+		_paint_inlay(img, id)
 		_paint_mark(img, id)
 	# Côté de l'herbe : terre avec une bande d'herbe en haut.
 	var grass := Blocks.get_def(Blocks.GRASS)
@@ -401,6 +429,7 @@ static func _build_style_atlas(tile_px: int) -> Image:
 			_style_frame(img, base_tile(id), def["color"], def["frame"])
 			if def.has("top_color"):
 				_style_frame(img, top_tile(id), def["top_color"], def["frame"])
+		_paint_inlay(img, id)
 		_paint_mark(img, id)
 	var grass := Blocks.get_def(Blocks.GRASS)
 	_style_grass_side(img, TILE_GRASS_SIDE, grass["color"], grass["top_color"])
@@ -708,6 +737,17 @@ static func _style_glass(img: Image, tile: Vector2i, glass: Color) -> void:
 static func _paint_mark(img: Image, id: int) -> void:
 	for r: Rect2i in STYLE_MARKS.get(Blocks.mark_of(id), []):
 		_fill(img, base_tile(id), r, Blocks.mark_color(id))
+
+
+## Motif du bloc (réglage « inlay ») sur sa tuile de base, dans l'un ou
+## l'autre atlas (voir _paint_mark).
+static func _paint_inlay(img: Image, id: int) -> void:
+	var inlay := Blocks.inlay_of(id)
+	if inlay.is_empty():
+		return
+	var colors: Array = inlay["colors"]
+	for piece: Array in INLAY_PATTERNS[inlay["pattern"]]:
+		_fill(img, base_tile(id), piece[1], colors[piece[0]])
 
 
 ## Cadre générique : bord de la couleur du cadre, panneau un peu plus clair.
