@@ -132,7 +132,7 @@ static func refusal(inv: Inventory, r: Dictionary, times: int, station_ok: bool)
 		return station_refusal(station)
 	var out: Variant = r["out"]
 	if out is String and Items.max_of(out, inv.items_registry) == 1:
-		if inv.has_item(out):
+		if not inv.can_add_item(out): # le sien, ou un que ce jeu ne sait pas lire
 			return REFUSAL_OWNED % Items.one_of(out, inv.items_registry)
 		if r["n"] * times > 1:
 			return REFUSAL_SINGLE

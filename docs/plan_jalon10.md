@@ -284,7 +284,7 @@ Corrections qu'aucune des trois conceptions ne faisait :
 **appétit**, **s'évanouir**, **manger**, **glaner**, **outil**. **Jamais** à
 l'écran : « animal », « mob », « santé », « faim », « points de vie », « PV »,
 « dégâts », « tuer », « mort », « viande », « butin », ni pourcentage ni total
-(« 3 sur 8 »). Dans le code : `animal` (fichiers, classes), `body` (corps),
+(« 3 sur 8 ») ; mots relus par `_test_vocabulary` dans les données et le code. Dans le code : `animal` (fichiers, classes), `body` (corps),
 `item` (objet qui n'est pas un bloc).
 
 | Chose | Clés |
@@ -1139,7 +1139,7 @@ textes propres à une espèce (`gift_log`, `empty_log`, `shoo_log`) sont dans
   désormais autre chose) ; nouvelle section **« Provisions et trouvailles »**
   (avec le nombre), puis « Outils » ; bouton **« Manger »** sur la nourriture
   **en *Voyage* seulement** ; en *Balade*, une note : « Dans ce monde, on n'a
-  jamais faim. Les bêtes, elles, aiment bien. » ; recettes à ingrédients mêlés,
+  pas besoin de manger. Les bêtes, elles, aiment bien. » ; recettes à ingrédients mêlés,
   poste vérifié pour chaque recette.
 - `client/item_icons.gd` : icônes dessinées par du code à partir de
   `icon.shape` (une petite liste de formes, `WS.ITEM_ICON_SHAPES`) et des
@@ -1397,14 +1397,14 @@ l'évanouissement suivant.
 - **Vide** : plus de régénération, et **plus de course** : le client désactive
   la course (il lit `receive_body`), le serveur ramène sa bride horizontale de
   *Voyage* à `BODY_HUNGRY_MAX_SPEED` (5,5). Message à l'entrée dans le vide :
-  « Tu as faim : tu ne cours plus, et la fatigue ne passe plus. ({eat} :
+  « Ton ventre est vide : tu ne cours plus, et la fatigue ne passe plus. ({eat} :
   manger) ». Repli prêt si la partie d'essai le trouve pénible :
   `BODY_HUNGRY_NO_SPRINT = false` (seulement plus de régénération).
 - Bas (≤ `BODY_LOW_APPETITE` 2) : « Ton ventre gargouille. Mange quelque chose
   ({eat}). », une fois par passage sous le seuil.
 - **Manger** : `request_eat(item_key: String)`, fiable. Contrôles : appétit
   actif (sinon muet : le client ne l'envoie jamais en *Balade*), objet connu et
-  nourriture, dans le sac, appétit pas plein (« Tu n'as pas faim. »), cadence
+  nourriture, dans le sac, appétit pas plein (« Ton ventre est plein. »), cadence
   `BODY_EAT_INTERVAL` (0,8 s). Effet : −1 objet, appétit + `food` (plafonné),
   `_send_inventory`, `receive_body`, `GESTURE_EAT` aux autres, `_end_emote`,
   savoir-faire `eat`.
@@ -1924,12 +1924,12 @@ corps n'est relevé que sur `report_position` (§7.2).
 ### Étape 7 : appétit, manger, cuisine
 - `Body` : −1 cran par 300 s ; **appétit vide pendant 2 h simulées : forces
   inchangées** ; plus de régénération à vide ; près du feu × 3 ; manger
-  (plafond, « Tu n'as pas faim », pas de la nourriture).
+  (plafond, « Ton ventre est plein », pas de la nourriture).
 - Appétit vide : bride horizontale du serveur à 5,5 ; `BODY_HUNGRY_NO_SPRINT`
   faux → pas de bride.
 - *Balade* : `request_eat` muet ; pas de bouton « Manger ».
-- **Test réseau** (scénario `voyage`) : manger avec l'appétit plein → « Tu n'as
-  pas faim. ».
+- **Test réseau** (scénario `voyage`) : manger avec l'appétit plein → « Ton
+  ventre est plein. ».
 
 ### Étape 8 : apparence
 - Pour chaque espèce et chaque style : triangles ≤ budget près et loin,

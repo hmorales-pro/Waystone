@@ -59,7 +59,7 @@ const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
 const PROVISION_PADDING := 5
 ## Sous les provisions, dans un monde sans appétit.
-const NO_HUNGER_NOTE := "Dans ce monde, on n'a jamais faim. Les bêtes, elles, aiment bien."
+const NO_HUNGER_NOTE := "Dans ce monde, on n'a pas besoin de manger. Les bêtes, elles, aiment bien."
 
 var inventory: Inventory
 var interaction: BlockInteraction

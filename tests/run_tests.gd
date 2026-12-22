@@ -144,12 +144,14 @@ func _run() -> void:
 	_test("objets : items.json, fichier abîmé, entrées, quoi manger", _test_items_content)
 	_test("objets : inventaire mêlé, plafonds, inconnus gardés, version sans objets", _test_item_inventory)
 	_test("objets : recettes à ingrédients mêlés, postes, exemplaire unique, carnet", _test_item_recipes)
+	_test("objets : valeur illisible d'une version plus récente, jamais perdue ni écrasée", _test_item_unreadable_value)
 	_test("glanage : tirage, une fois par position et par jour, plafond, redémarrage", _test_glean)
 	_test("objets : icônes dessinées par le jeu, bourse par défaut", _test_item_icons)
 	_test("modifications : blocs posés autour d'un point (établi)", _test_find_blocks_near)
 	_test("modifications : index des sources de lumière", _test_light_index)
 	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
+	_test("vocabulaire : aucun mot interdit dans les textes du jeu", _test_vocabulary)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
 	_test("compteur de jours : moments, aube franchie une seule fois", _test_day_counter)
@@ -8423,7 +8425,7 @@ func _test_item_inventory() -> void:
 	client.load_dict(inv.to_network())
 	check(client.to_save() == saved, "aller-retour par le réseau")
 	# Objet inconnu, nombres absurdes, trop d'outils (réglé autrement ailleurs).
-	copy.load_dict({"waystone:berries": 2.0, "pack:sucre": 4.0, "pack:lettre": {"texte": "a"}, "waystone:egg": -3, "waystone:feather": "x",
+	copy.load_dict({"waystone:berries": 2.0, "pack:sucre": 4.0, "pack:lettre": {"texte": "a"}, "waystone:egg": -3, "waystone:seeds": 0,
 		"waystone:axe": 2})
 	check(copy.to_save() == {"waystone:berries": 2, "pack:sucre": 4, "pack:lettre": {"texte": "a"}, "waystone:axe": 2}
 		and copy.to_network() == {"waystone:berries": 2, "waystone:axe": 2}, "objets inconnus gardés tels quels, jamais envoyés (%s)" % copy.to_save())
@@ -8442,6 +8444,35 @@ func _test_item_inventory() -> void:
 	var again := ServerPlayer.new(5, "Glaneuse", "")
 	again.load_dict(JSON.parse_string(JSON.stringify(p.to_dict())))
 	check(again.inventory.to_save() == saved, "objets relus du fichier du joueur")
+
+
+## Une clé connue (objet ou bloc) dont la valeur n'est pas un nombre vient
+## d'une version plus récente : gardée et réécrite telle quelle, comme une clé
+## inconnue, et jamais écrasée par ce qu'on gagne ensuite.
+func _test_item_unreadable_value() -> void:
+	var newer := {"waystone:axe": {"n": 1, "wear": 12}, "waystone:feather": "x", "waystone:berries": 2,
+		"waystone:stone": {"n": 5}, "pack:axe": {"n": 1, "wear": 3}}
+	var p := ServerPlayer.new(4, "Outilleuse", "")
+	p.load_dict(JSON.parse_string(JSON.stringify({"nickname": "Outilleuse", "inventory": newer})))
+	var inv := p.inventory
+	check(inv.to_save() == newer and inv.to_network() == {"waystone:berries": 2} and inv.item_keys() == ["waystone:berries"],
+		"valeurs illisibles gardées telles quelles, ni montrées ni envoyées (%s)" % inv.to_save())
+	check((p.to_dict()["inventory"] as Dictionary) == newer, "réécrites à l'identique dans le fichier du joueur")
+	# Rien ne prend leur place : ni la fabrication, ni ce qu'on gagne.
+	var axe := {"key": "essai", "in": {"waystone:berries": 1}, "out": "waystone:axe", "n": 1, "station": Recipes.STATION_NONE}
+	check(Recipes.refusal(inv, axe, 1, true) == "tu as déjà une hache" and not Recipes.apply(inv, axe, 1),
+		"hache illisible : « %s »" % Recipes.refusal(inv, axe, 1, true))
+	check(not inv.can_add_item("waystone:feather") and inv.add_item("waystone:feather", 3) == 0 and inv.to_save() == newer,
+		"plume illisible : on n'en gagne pas d'autres (%s)" % inv.to_save())
+	# Un bloc se ramasse toujours : son compte s'écrit alors par son id.
+	check(inv.can_add(Blocks.STONE) and inv.add(Blocks.STONE, 7) == 7, "pierre ramassée malgré la valeur illisible")
+	var again := Inventory.new()
+	again.load_dict(JSON.parse_string(JSON.stringify(inv.to_save())))
+	check(again.get_count(Blocks.STONE) == 7 and again.to_save() == inv.to_save()
+		and again.to_save()["waystone:stone"] == {"n": 5}, "les deux relus et réécrits (%s)" % again.to_save())
+	# Contenu remplacé (reçu du serveur, partie suivante) : plus rien de gardé.
+	inv.load_dict({"waystone:feather": 1})
+	check(inv.can_add_item("waystone:feather") and inv.to_save() == {"waystone:feather": 1}, "nouveau contenu : rien ne reste de l'ancien")
 
 
 func _test_item_recipes() -> void:
@@ -11463,7 +11494,8 @@ func _test_menu_rules() -> void:
 	check(not balade.disabled and balade.button_pressed and not voyage.button_pressed, "nouveau nom : choix rendu")
 	check(not body_choice.visible, "nouveau monde : aucun choix des forces")
 	# Vocabulaire (plan du jalon 10, §1) : aucun mot interdit à l'écran, ni
-	# dans le menu, ni dans les textes du corps.
+	# dans le menu, ni dans les textes du corps (tout le reste :
+	# _test_vocabulary).
 	var shown := PackedStringArray()
 	for n: Node in menu.find_children("*", "", true, false):
 		if n is Label:
@@ -11479,6 +11511,80 @@ func _test_menu_rules() -> void:
 		"aucun mot interdit à l'écran (menu, corps) : %s" % [bad])
 	menu.free()
 	_cleanup_test_world()
+
+
+## Vocabulaire (plan du jalon 10, §1) dans tout ce que le jeu peut écrire :
+## les textes des données (content/waystone/) et ceux du code (textes entre
+## guillemets de client/, scenes/, core/ et server/).
+func _test_vocabulary() -> void:
+	# Fragment gravé du jalon 9 : c'est la pierre qui « a faim d'ailleurs », une
+	# image, pas une jauge.
+	var allowed: Array[String] = ["waystone:fragment.04"]
+	var dir := "res://content/waystone/"
+	var files := 0
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension() != "json":
+			continue
+		files += 1
+		var texts := _content_texts(JSON.parse_string(FileAccess.get_file_as_string(dir + f)), allowed)
+		var bad := _forbidden_words(texts)
+		check(texts.size() > 10 and bad.is_empty(), "%s : %d textes, aucun mot interdit %s" % [f, texts.size(), bad])
+	check(files >= 3, "les fichiers de content/waystone sont lus (%d)" % files)
+	var sources: Array[String] = []
+	for root_dir: String in ["res://client", "res://scenes", "res://core", "res://server"]:
+		_scripts_in(root_dir, sources)
+	var count := 0
+	for path in sources:
+		var texts := _source_texts(FileAccess.get_file_as_string(path))
+		count += texts.size()
+		var bad := _forbidden_words(texts)
+		if not bad.is_empty():
+			check(false, "%s : mots interdits à l'écran %s" % [path, bad])
+	check(sources.size() > 50 and count > 1000, "textes du code relus (%d scripts, %d textes)" % [sources.size(), count])
+	# Le contrôle lui-même.
+	check(_forbidden_words(_source_texts("const A := \"On n'a jamais faim.\"\n\t## \"un animal\"\nvar b := \"animal_distance\""))
+		== PackedStringArray(["faim"]), "un texte est relu ; ni les commentaires, ni les identifiants")
+	check(_forbidden_words(_content_texts({"_comment": "animal", "a": {"b": ["de la viande"]}, "waystone:x": "faim"}, ["waystone:x"]))
+		== PackedStringArray(["viande"]), "données : tous les niveaux, sauf les commentaires et l'exception")
+
+
+## Tous les textes d'un JSON lu, sauf ses commentaires et les clés `allowed`.
+static func _content_texts(v: Variant, allowed: Array) -> PackedStringArray:
+	var out := PackedStringArray()
+	if v is String:
+		out.append(v)
+	elif v is Array:
+		for item: Variant in v:
+			out.append_array(_content_texts(item, allowed))
+	elif v is Dictionary:
+		for k: String in v:
+			if k != "_comment" and not allowed.has(k):
+				out.append_array(_content_texts(v[k], allowed))
+	return out
+
+
+## Ajoute à `out` les scripts de `dir` et de ses sous-dossiers.
+static func _scripts_in(dir: String, out: Array[String]) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension() == "gd":
+			out.append(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		_scripts_in(dir.path_join(d), out)
+
+
+## Textes entre guillemets d'un script GDScript, hors lignes de commentaire ;
+## sans les identifiants (« animal_distance », « waystone:axe »).
+static func _source_texts(source: String) -> PackedStringArray:
+	var literal := RegEx.create_from_string("\"((?:[^\"\\\\]|\\\\.)*)\"")
+	var identifier := RegEx.create_from_string("^[a-z0-9_:.]*[_:][a-z0-9_:.]*$")
+	var out := PackedStringArray()
+	for line in source.split("\n"):
+		if line.strip_edges().begins_with("#"):
+			continue
+		for m in literal.search_all(line):
+			if identifier.search(m.get_string(1)) == null:
+				out.append(m.get_string(1))
+	return out
 
 
 ## Mots jamais écrits à l'écran (plan du jalon 10, §1) trouvés dans `texts`.
@@ -15139,6 +15245,7 @@ func _test_solo_items() -> void:
 	var texts := _label_texts(bag)
 	check(BagPanel.PROVISIONS_TITLE in texts and BagPanel.TOOLS_TITLE in texts and "Baies" in texts and "Hache" in texts
 		and BagPanel.NO_HUNGER_NOTE in texts, "sections du sac, note de la Balade (%s)" % [texts])
+	check(_forbidden_words(texts).is_empty(), "aucun mot interdit dans le sac (%s)" % [_forbidden_words(texts)])
 	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
 	check(cell != null and not cell is BaseButton and cell.tooltip_text == "Baies — 3 — se glane : feuillage", "une case, pas un bouton (rien dans la barre)")
 	bag.hover(berries)

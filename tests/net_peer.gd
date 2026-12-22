@@ -59,9 +59,11 @@ extends SceneTree
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
 ## ses jauges et la carte d'annonce ; il envoie lui-même des positions
-## (12 blocs plus haut, puis au sol une seconde après) : 2 crans, reçus avec
-## la raison « fall » ; puis 40 blocs : évanoui (receive_fainted), forces à 6,
-## sac intact, étape du carnet ; l'hôte voit l'évanouissement de ce client.
+## (12 blocs plus haut, puis au sol, chacune jusqu'à ce que le serveur l'y
+## voie) : 2 crans, reçus avec la raison « fall » ; puis 40 blocs : évanoui
+## (receive_fainted), forces à 6, sac intact, étape du carnet ; l'hôte voit
+## l'évanouissement de ce client. Chaque chute est envoyée une seule fois : vue
+## par le serveur et pas comptée, c'est un échec.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -79,19 +81,17 @@ const GLEAN_TREE_HEIGHT := 20
 
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
-## Chutes envoyées par le client du scénario Voyage (blocs), et le temps entre
-## la position en l'air et celle au sol (ms).
+## Chutes envoyées par le client du scénario Voyage (blocs) ; attente avant
+## chaque position (ms), le temps que le serveur refasse sa réserve de
+## déplacement (WS.MAX_REPORT_GAP) ; écart toléré (blocs) entre la position
+## envoyée et celle où le serveur dit le voir.
 const VOYAGE_HURT_DROP := 12
 const VOYAGE_FAINT_DROP := 40
 const VOYAGE_DROP_MS := 1000
-## Envois de chaque position d'une chute (rapports non fiables).
-const VOYAGE_DROP_REPEAT := 4
+const VOYAGE_SEEN_TOLERANCE := 0.01
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
-## Chute sans réponse : renvoyée après ce délai, au plus tant de fois.
-const VOYAGE_DROP_ANSWER_MS := 5000
-const VOYAGE_DROP_TRIES := 5
 ## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
 const FAKE_DRIVER := 4242
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
@@ -1333,7 +1333,7 @@ func _run_voyage_host() -> void:
 
 
 ## Scénario Voyage, client : sa propre physique arrêtée, il envoie ses
-## positions lui-même (en l'air, puis au sol une seconde après).
+## positions lui-même (en l'air, puis au sol).
 func _run_voyage_client() -> void:
 	if not await _connect():
 		return _fail("pas connecté à l'hôte (Voyage)")
@@ -1349,11 +1349,13 @@ func _run_voyage_client() -> void:
 	player.set_physics_process(false)
 	var ground := player.global_position
 	var inv_before: Dictionary = _game.inventory.to_network()
-	await _drop_until(ground, VOYAGE_HURT_DROP, func() -> bool: return _game.bodies_received > 0)
+	if not await _drop(ground, VOYAGE_HURT_DROP, func() -> bool: return _game.bodies_received > 0):
+		return
 	if _game.body.get("health") != WS.BODY_HEALTH_MAX - 2 or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX - 2:
 		return _fail("chute de %d blocs : forces %s au lieu de %d" % [VOYAGE_HURT_DROP, _game.body.get("health"), WS.BODY_HEALTH_MAX - 2])
 	_log("chute de %d blocs : 2 crans (receive_body)" % VOYAGE_HURT_DROP)
-	await _drop_until(ground, VOYAGE_FAINT_DROP, func() -> bool: return _game.faints_received > 0)
+	if not await _drop(ground, VOYAGE_FAINT_DROP, func() -> bool: return _game.faints_received > 0):
+		return
 	await _frames_wait(5)
 	if _game.faints_received != 1 or _game.body.get("health") != WS.BODY_FAINT_HEALTH 			or _game.hud.faint_card().size() != 2 or _game.inventory.to_network() != inv_before 			or not _game.journal.has(Journal.ETAPES, Journal.FIRST_FAINT):
 		return _fail("évanouissement mal reçu (%d, %s, %s)" % [_game.faints_received, _game.body, _game.hud.faint_card()])
@@ -1365,40 +1367,47 @@ func _run_voyage_client() -> void:
 	quit(0)
 
 
-## Envoie une chute de `height` blocs et attend sa suite (`felt`). Toutes les
-## copies d'un rapport peuvent se perdre quand la machine est chargée : sans
-## réponse au bout de VOYAGE_DROP_ANSWER_MS, on recommence. Sans danger pour le
-## compte : si la chute n'a pas été vue, il en manquait un bout (en l'air ou au
-## sol), et la suivante ne compte qu'une fois.
-func _drop_until(ground: Vector3, height: int, felt: Callable) -> void:
-	for i in VOYAGE_DROP_TRIES:
-		await _send_drop(ground, height)
-		var t0 := Time.get_ticks_msec()
-		while not felt.call() and Time.get_ticks_msec() - t0 < VOYAGE_DROP_ANSWER_MS:
-			await process_frame
-		if felt.call():
-			return
-		_log("chute de %d blocs sans réponse : renvoyée" % height)
+## Envoie au serveur UNE chute de `height` blocs au-dessus de `ground` (la
+## position en l'air, puis celle au sol) et attend sa suite (`felt`). Renvoie
+## false (et l'échec est dit) sinon : une chute que le serveur a vue et n'a pas
+## comptée ne se recommence jamais.
+func _drop(ground: Vector3, height: int, felt: Callable) -> bool:
+	for at: Vector3 in [ground + Vector3(0, height, 0), ground]:
+		if not await _report_until_seen(at, felt):
+			_fail("chute de %d blocs : le serveur ne voit pas le client en %s, mais en %s" % [height, at, _game.server_position])
+			return false
+	var t0 := Time.get_ticks_msec()
+	while not felt.call() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not felt.call():
+		_fail("chute de %d blocs vue par le serveur, mais sans suite (corps %s)" % [height, _game.body])
+	return felt.call()
 
 
-## Envoie au serveur, après VOYAGE_DROP_MS (budget de déplacement du
-## serveur refait), une position `height` blocs au-dessus de `ground`, puis
-## `ground` VOYAGE_DROP_MS plus tard. Chacune VOYAGE_DROP_REPEAT fois, à
-## quelques images d'écart : les rapports ne sont pas fiables (ENet en jette
-## quand il ralentit l'envoi), et un même échantillon répété ne change rien.
-func _send_drop(ground: Vector3, height: int) -> void:
+## Envoie, après VOYAGE_DROP_MS, la position `at` à la cadence d'un vrai client
+## jusqu'à ce que le serveur dise l'y voir (Game.server_position), ou que
+## `felt` réponde déjà. L'attente est nécessaire : sans réserve de déplacement,
+## le serveur suivrait la chute par étapes, et l'une peut se poser sur l'arbre
+## du point d'apparition, que cette fausse chute traverse.
+## Un rapport n'est pas fiable, même sur une seule machine : quand le temps
+## d'aller-retour monte (machine chargée), ENet réduit son débit et jette les
+## rapports à l'envoi, jusqu'à tous (mesuré : 4 copies sur 4 perdues). Un vrai
+## client n'arrête jamais d'en envoyer, et un même échantillon répété ne
+## change rien pour le serveur.
+func _report_until_seen(at: Vector3, felt: Callable) -> bool:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
 		await process_frame
-	for i in VOYAGE_DROP_REPEAT:
-		_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground + Vector3(0, height, 0), 0.0, 0.0, 0, Vector3.ZERO)
-		await _frames_wait(3)
 	t0 = Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
+	var next := t0
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		if felt.call() or _game.server_position.distance_to(at) <= VOYAGE_SEEN_TOLERANCE:
+			return true
+		if Time.get_ticks_msec() >= next:
+			next = Time.get_ticks_msec() + int(1000.0 / WS.POSITION_REPORT_RATE)
+			_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, at, 0.0, 0.0, 0, Vector3.ZERO)
 		await process_frame
-	for i in VOYAGE_DROP_REPEAT:
-		_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground, 0.0, 0.0, 0, Vector3.ZERO)
-		await _frames_wait(3)
+	return false
 
 
 func _frames_wait(n: int) -> void:

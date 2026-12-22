@@ -98,6 +98,10 @@ var body := {}
 ## pour les tests.
 var bodies_received := 0
 var faints_received := 0
+## Où le serveur voit le joueur local (dernier receive_players_state, envoyé
+## dès qu'on est deux), pour les tests : dit si ses rapports de position, non
+## fiables, sont arrivés.
+var server_position := Vector3.INF
 ## Repositionnements (receive_teleport) et changements de barre
 ## (receive_drive_status) reçus, pour les tests (un évanouissement n'envoie
 ## pas receive_teleport).
@@ -314,11 +318,16 @@ func receive_player_emote(peer_id: int, key: String) -> void:
 		rp.play_emote(key)
 
 
-## Position, regard et bloc tenu de tous les joueurs (le sien est ignoré).
+## Position, regard et bloc tenu de tous les joueurs (les siens ne changent
+## rien : le joueur local fait foi chez lui).
 @rpc("authority", "call_local", "unreliable_ordered")
 func receive_players_state(states: Array) -> void:
+	var me := multiplayer.get_unique_id()
 	for state: Array in states:
 		if state.size() < 4:
+			continue
+		if int(state[0]) == me:
+			server_position = state[1]
 			continue
 		var rp: RemotePlayer = remote_players.get(int(state[0]))
 		if rp != null:

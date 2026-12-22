@@ -9,9 +9,11 @@ extends RefCounted
 ## (recettes).
 ##
 ## Entrées inconnues d'une sauvegarde (bloc ou objet d'une version plus
-## récente ou d'un pack absent, clé qu'on ne sait pas lire) : gardées telles
-## quelles, à part, et réécrites à la sauvegarde. On ne les montre pas et on ne
-## s'en sert pas.
+## récente ou d'un pack absent, clé ou valeur qu'on ne sait pas lire) : gardées
+## telles quelles, à part, et réécrites à la sauvegarde. On ne les montre pas et
+## on ne s'en sert pas. Un objet connu dont la valeur est illisible (une hache
+## avec son usure, écrite par une version plus récente) ne se gagne donc plus
+## (is_kept_as_is) : le nouveau compte prendrait sa place dans la sauvegarde.
 
 signal changed
 
@@ -61,17 +63,23 @@ func has_item(key: String, amount: int = 1) -> bool:
 	return get_item(key) >= amount
 
 
+## Vrai si la sauvegarde a, pour la clé `key`, une valeur que ce jeu ne sait
+## pas lire (gardée telle quelle).
+func is_kept_as_is(key: String) -> bool:
+	return _unknown.has(key)
+
+
 ## Vrai si `amount` objets `key` (connus) peuvent être ajoutés sans dépasser ce
 ## qu'on peut en porter (Items.max_of).
 func can_add_item(key: String, amount: int = 1) -> bool:
-	return Items.is_known(key, items_registry) \
+	return Items.is_known(key, items_registry) and not is_kept_as_is(key) \
 		and get_item(key) + amount <= Items.max_of(key, items_registry)
 
 
 ## Ajoute des objets. Renvoie la quantité réellement ajoutée (0 pour un objet
-## inconnu ; limite Items.max_of).
+## inconnu ou gardé tel quel ; limite Items.max_of).
 func add_item(key: String, amount: int = 1) -> int:
-	if amount <= 0 or not Items.is_known(key, items_registry):
+	if amount <= 0 or not Items.is_known(key, items_registry) or is_kept_as_is(key):
 		return 0
 	return _add_to(_items, key, amount, Items.max_of(key, items_registry))
 
@@ -145,11 +153,14 @@ func get_unknown() -> Dictionary:
 ## Contenu à sauvegarder (fichier du joueur, format 2), en un seul
 ## dictionnaire : chaque bloc et chaque objet par sa clé texte
 ## (« "waystone:stone": 12, "waystone:berries": 3 » ; aucune clé d'objet n'est
-## une clé de bloc), plus les entrées inconnues lues, intactes.
+## une clé de bloc), plus les entrées inconnues lues, intactes. Un bloc dont
+## la clé porte une valeur gardée telle quelle s'écrit par son id (relu de
+## même, voir load_dict).
 func to_save() -> Dictionary:
 	var d := _unknown.duplicate()
 	for id: int in _counts:
-		d[Blocks.text_key(id)] = _counts[id]
+		var key := Blocks.text_key(id)
+		d[str(id) if is_kept_as_is(key) else key] = _counts[id]
 	for key: String in _items:
 		d[key] = _items[key]
 	return d
@@ -174,8 +185,9 @@ func to_network() -> Dictionary:
 ## formes sont là, on les additionne. Un objet s'écrit toujours par sa clé
 ## texte ; s'il y en a plus que Items.max_of (réglé autrement par une autre
 ## version), ils sont gardés, on ne peut seulement plus en ajouter. Une clé qui
-## n'est ni un bloc ni un objet connus (id inconnu, pack absent) est gardée
-## telle quelle (voir to_save).
+## n'est ni un bloc ni un objet connus (id inconnu, pack absent), ou une valeur
+## qui n'est pas un nombre (version plus récente), est gardée telle quelle (voir
+## to_save).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
 	_items.clear()
@@ -183,10 +195,10 @@ func load_dict(d: Dictionary) -> void:
 	for key in d:
 		var text := str(key)
 		var entry: Variant = Items.entry_of_saved(text, items_registry)
-		if entry == null:
+		if entry == null or not (d[key] is int or d[key] is float):
 			_unknown[text] = as_read(d[key])
 			continue
-		var n := int(d[key]) if (d[key] is int or d[key] is float) else 0
+		var n := int(d[key])
 		if n <= 0:
 			continue
 		if entry is String:
