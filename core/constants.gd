@@ -1176,12 +1176,15 @@ const ANIMAL_FADE_SECONDS := 0.3
 ## Lissage vers la position reçue (plus grand = suit plus vite), comme les
 ## autres joueurs ; au-delà de ANIMAL_SNAP_DISTANCE blocs, la bête est replacée
 ## d'un coup. Ses pieds sont recollés au sol que voit le client, cherché à
-## ANIMAL_FOOT_PROBE blocs au plus de la hauteur reçue et suivi plus vite
-## (ANIMAL_FOOT_SMOOTHING : une bête qui court sur une pente n'y entre pas).
+## ANIMAL_FOOT_PROBE blocs au plus de la hauteur lissée et suivi plus vite
+## (ANIMAL_FOOT_SMOOTHING). Une marche se monte ANIMAL_FOOT_AHEAD bloc avant son
+## bord ; à toute vitesse, elle entre au plus de ANIMAL_FOOT_SINK bloc dedans.
 const ANIMAL_SMOOTHING := 6.0
 const ANIMAL_SNAP_DISTANCE := 8.0
 const ANIMAL_FOOT_PROBE := 2
 const ANIMAL_FOOT_SMOOTHING := 18.0
+const ANIMAL_FOOT_AHEAD := 0.5
+const ANIMAL_FOOT_SINK := 0.2
 
 # --- Le corps du Passeur (jalon 10, Voyage) ---------------------------------------
 # Calculé par le serveur seul (core/body.gd, server/game_server.gd), à partir

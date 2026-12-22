@@ -4325,6 +4325,53 @@ func _test_animal_field() -> void:
 		return AnimalView.find_ground(Vector3i(0, 70, 0), func(p: Vector3i) -> bool: return p.y < top)
 	check(ground.call(70) == 70.0 and ground.call(71) == 71.0 and ground.call(68) == 68.0 and ground.call(72) == 72.0
 		and is_nan(ground.call(60)) and is_nan(ground.call(90)), "pieds recollés au sol, à deux blocs au plus")
+	# Une pente d'un bloc par colonne (la plus raide qu'elle monte), montée tout
+	# droit ou de biais, puis descendue, au pas, à la course et à la vitesse la
+	# plus grande : jamais dans le sol de plus d'ANIMAL_FOOT_SINK bloc, ni bien
+	# au-dessus ; à l'arrêt, juste dessus.
+	for speed: float in [WS.ANIMAL_WALK_SPEED_DEFAULT, float(Animals.species(DEER)["speed"]["run"]), WS.ANIMAL_SPEED_MAX]:
+		for way: Vector2i in [Vector2i(1, 0), Vector2i(1, 1), Vector2i(-1, 0)]:
+			var run := _run_on_stairs(speed, way)
+			var limit := WS.ANIMAL_MAX_STEP_UP + 0.05
+			check(run["low"] >= -WS.ANIMAL_FOOT_SINK - 0.001 and run["high"] <= limit and run["mean"] >= -0.05 and run["mean"] <= 0.5
+				and run["rest"] < 0.05, "pente vers %s à %.1f blocs/s : pieds de %.2f à %.2f du sol, %.2f en moyenne, %.2f à l'arrêt"
+				% [way, speed, run["low"], run["high"], run["mean"], run["rest"]])
+	# Un bloc posé sous elle, puis cassé : le sol est cherché de nouveau. Un mur
+	# de deux blocs dont elle coupe le coin : elle n'y monte pas. Saut : le sol
+	# d'avant est oublié.
+	var stairs := StairsWorld.new()
+	stairs.slope = 0
+	var on_stairs := AnimalField.new()
+	root.add_child(on_stairs)
+	on_stairs.set_process(false)
+	on_stairs.setup({"enabled": true, "species": [DEER]}, stairs)
+	var spot := Vector3(20.5, StairsWorld.BASE, 20.5)
+	var settle := func(p: Vector3, packet: int) -> float:
+		on_stairs.receive(AnimalSnapshot.encode([_snapshot_state(3, p)], packet))
+		for i in 40:
+			on_stairs.advance(1.0 / 60.0)
+		return on_stairs.view_of(3, 0).position.y - StairsWorld.BASE
+	check(absf(settle.call(spot, 1)) < 0.05, "à plat : au sol")
+	stairs.change(Vector3i(spot), Blocks.STONE)
+	check(absf(settle.call(spot, 2) - 1.0) < 0.05, "bloc posé sous elle : elle monte dessus")
+	stairs.change(Vector3i(spot), Blocks.AIR)
+	check(absf(settle.call(spot, 3)) < 0.05, "bloc cassé : elle redescend")
+	for y in 2:
+		stairs.change(Vector3i(spot) + Vector3i(1, y, 0), Blocks.STONE)
+	on_stairs.receive(AnimalSnapshot.encode([_snapshot_state(3, spot + Vector3(2, 0, 1))], 4))
+	var top := 0.0
+	for i in 60:
+		on_stairs.advance(1.0 / 60.0)
+		top = maxf(top, on_stairs.view_of(3, 0).position.y - StairsWorld.BASE)
+	check(top < 0.05 and on_stairs.view_of(3, 0).position.distance_to(spot + Vector3(2, 0, 1)) < 0.05,
+		"coin d'un mur de deux blocs coupé : elle reste au sol (%.2f)" % top)
+	stairs.slope = 1
+	var up := Vector3(40.5, StairsWorld.BASE + 40, 20.5)
+	on_stairs.receive(AnimalSnapshot.encode([_snapshot_state(3, up)], 5))
+	on_stairs.advance(1.0 / 60.0)
+	check(on_stairs.view_of(3, 0).position.distance_to(up) < 0.05, "saut loin et haut : au sol d'arrivée tout de suite")
+	on_stairs.free()
+	stairs.free()
 	# Corps provisoires : chaque espèce, chaque attitude, dans sa taille.
 	var bad := ""
 	for key in Animals.keys():
@@ -4338,6 +4385,59 @@ func _test_animal_field() -> void:
 	check(bad.is_empty(), "corps en boîtes à la taille de chaque espèce %s" % bad)
 	check(AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.LIE).get_aabb().size.y
 		< AnimalView.pose_mesh(Animals.species(DEER), AnimalView.Pose.STAND).get_aabb().size.y * 0.8, "couchée : plus basse")
+
+
+## Faux monde des tests d'affichage : un escalier de `slope` blocs par colonne
+## vers l'est (x), et les blocs changés à la main.
+class StairsWorld extends World:
+	const BASE := 100
+	var slope := 1
+	var changed := {}
+
+	func is_ready_for_play() -> bool:
+		return true
+
+	func get_block(p: Vector3i) -> int:
+		return changed.get(p, Blocks.STONE if p.y < BASE + p.x * slope else Blocks.AIR)
+
+	func change(p: Vector3i, block_id: int) -> void:
+		changed[p] = block_id
+		block_changed.emit(p, block_id)
+
+
+## Une bête avance de colonne en colonne sur un escalier, comme le serveur la
+## déplace (hauteur interpolée d'un centre à l'autre), vue à 60 images par
+## seconde d'après les états envoyés à ANIMAL_SYNC_RATE. Rend l'écart des pieds
+## au sol de sa colonne : le plus bas, le plus haut, en moyenne, puis à l'arrêt.
+func _run_on_stairs(speed: float, way: Vector2i) -> Dictionary:
+	var stairs := StairsWorld.new()
+	var v := AnimalView.new()
+	root.add_child(v)
+	v.setup(1, 0, DEER, stairs)
+	var out := {"low": INF, "high": -INF, "mean": 0.0, "rest": INF}
+	var length := Vector2(way).length()
+	var columns := ceili(4.0 * speed / length)
+	var start := Vector2i(columns + 5, columns + 5)
+	var frames := roundi(columns * length / speed * 60.0)
+	var per_state := roundi(60.0 / WS.ANIMAL_SYNC_RATE)
+	for i in frames + 120:
+		if i % per_state == 0:
+			var done := minf(i / 60.0 * speed / length, columns)
+			var from := start + way * floori(done)
+			var part := done - floorf(done)
+			var x := lerpf(from.x, from.x + way.x, part)
+			v.set_state(_snapshot_state(1, Vector3(x + 0.5, StairsWorld.BASE + x, lerpf(from.y, from.y + way.y, part) + 0.5)))
+		v.advance(1.0 / 60.0, true)
+		var gap := v.position.y - StairsWorld.BASE - floorf(v.position.x)
+		if i < frames:
+			out["low"] = minf(out["low"], gap)
+			out["high"] = maxf(out["high"], gap)
+			out["mean"] += gap / frames
+		else:
+			out["rest"] = absf(gap)
+	v.free()
+	stairs.free()
+	return out
 
 
 ## Partie solo avec ses bêtes : éveillées autour du joueur, jamais dans la
@@ -4375,6 +4475,16 @@ func _test_solo_animals() -> void:
 		"une bête visible du départ")
 	# Affichées chez lui d'après les instantanés, à leur place, au sol.
 	var field: AnimalField = _game.animal_field
+	# On les fige quand l'une d'elles, assez près pour être dessinée, est à
+	# l'arrêt au sol (elle sert plus bas).
+	var still: AnimalKeeper.Beast = null
+	t = Time.get_ticks_msec()
+	while still == null and Time.get_ticks_msec() - t < 30000:
+		await physics_frame
+		for b in k.beasts_near(player.global_position, field.draw_distance * 0.75):
+			if b.moves != AnimalGround.Moves.SWIM and not b.moving:
+				still = b
+				break
 	k.frozen = true
 	await _frames(90)
 	var lost := ""
@@ -4393,14 +4503,20 @@ func _test_solo_animals() -> void:
 	await _frames(40)
 	check(field.drawn_count() == 0 and field.views.size() >= shown, "au-delà de la distance d'affichage : pas dessinées")
 	field.draw_distance = draw
-	# Un bloc posé sous elles chez ce client : le sol est cherché de nouveau.
-	var near := k.beasts_near(player.global_position, WS.ANIMAL_SEND_RADIUS)[0]
-	if near.moves != AnimalGround.Moves.SWIM and not near.moving:
-		_game.world.apply_block_change(Vector3i(near.column.x, near.feet, near.column.y), Blocks.STONE)
-		await _frames(60)
-		var v := field.view_of(near.net_id, near.generation)
-		check(v != null and absf(v.position.y - near.feet - 1.0) < 0.1, "bloc posé sous elle : elle monte dessus")
-		_game.world.apply_block_change(Vector3i(near.column.x, near.feet, near.column.y), Blocks.AIR)
+	# Un bloc posé sous l'une d'elles chez ce client, puis cassé : le sol est
+	# cherché de nouveau.
+	check(still != null and not still.moving, "une bête à l'arrêt près du joueur")
+	if still != null:
+		var feet := Vector3i(still.column.x, still.feet, still.column.y)
+		var before: int = _game.world.get_block(feet)
+		var heights: Array[float] = []
+		for block_id: int in [before, Blocks.STONE, before]:
+			_game.world.apply_block_change(feet, block_id)
+			await _frames(60)
+			var v := field.view_of(still.net_id, still.generation)
+			heights.append(v.position.y - still.feet if v != null else INF)
+		check(absf(heights[0]) < 0.1 and absf(heights[1] - 1.0) < 0.1 and absf(heights[2]) < 0.1,
+			"bloc posé sous elle, puis cassé : elle monte dessus et redescend (%s)" % [heights])
 	k.frozen = false
 	# Le joueur s'en va au loin : elles dorment.
 	var here := k.herds.keys()

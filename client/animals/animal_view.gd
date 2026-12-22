@@ -46,13 +46,17 @@ var leaving := false
 var pose := Pose.STAND
 
 var _has_state := false
-## Position lissée, avant d'être recollée au sol ; hauteur du sol trouvé (NAN :
-## aucun, on garde la hauteur reçue).
+## Position lissée, avant d'être recollée au sol ; hauteur du sol sous elle
+## (NAN : aucun, on garde la hauteur reçue) et hauteur où elle va, la marche
+## qu'elle s'apprête à monter comprise.
 var _smooth := Vector3.ZERO
 var _ground := NAN
+var _step := NAN
 var _ground_y := 0.0
+## Colonnes cherchées : sous elle, et juste devant elle.
 var _probe_valid := false
 var _probe_cell := Vector3i.ZERO
+var _probe_ahead := Vector3i.ZERO
 var _alpha := 0.0
 
 static var _meshes := {}
@@ -83,6 +87,7 @@ func set_state(s: AnimalSnapshot.State) -> void:
 		_smooth = target
 		rotation.y = target_yaw
 		_probe_valid = false
+		_ground = NAN # celui d'avant le saut
 		_place(1.0)
 	_has_state = true
 	var wanted := pose_of(activity)
@@ -120,28 +125,43 @@ func is_wary() -> bool:
 
 
 ## Pose le corps : le sol trouvé, suivi de la part `t` (vite, mais en douceur :
-## une marche se monte), sinon la hauteur reçue, lissée.
+## une marche se monte), jamais plus de WS.ANIMAL_FOOT_SINK bloc dans le bloc
+## qui la porte ; sans sol, la hauteur reçue, lissée.
 func _place(t: float) -> void:
 	if is_nan(_ground):
 		_ground_y = _smooth.y
 	else:
-		_ground_y = lerpf(_ground_y, _ground, t)
+		_ground_y = maxf(lerpf(_ground_y, _step, t), _ground - WS.ANIMAL_FOOT_SINK)
 	position = Vector3(_smooth.x, _ground_y, _smooth.z)
 
 
-## Sol sous ses pieds, là où on la voit : cherché de nouveau seulement quand
-## elle change de colonne, que la hauteur reçue change ou qu'un bloc a changé.
-## Une bête qui nage n'en a pas.
+## Sol sous ses pieds, là où on la voit, et dans la colonne où elle va, à
+## WS.ANIMAL_FOOT_AHEAD bloc : une marche se monte avant le bord du bloc, pas
+## une fois dedans. Cherché de nouveau seulement quand elle change de colonne ou
+## de hauteur, ou qu'un bloc a changé. Une bête qui nage n'en a pas.
 func _probe() -> void:
 	if world == null or not is_instance_valid(world) or not world.is_ready_for_play() or def["moves"] == "swim":
 		_ground = NAN
 		return
-	var cell := Vector3i(floori(_smooth.x), roundi(target.y), floori(_smooth.z))
-	if _probe_valid and cell == _probe_cell:
+	var way := Vector2(target.x - _smooth.x, target.z - _smooth.z).limit_length(WS.ANIMAL_FOOT_AHEAD)
+	var cell := Vector3i(floori(_smooth.x), roundi(_smooth.y), floori(_smooth.z))
+	var ahead := Vector3i(floori(_smooth.x + way.x), cell.y, floori(_smooth.z + way.y))
+	if _probe_valid and cell == _probe_cell and ahead == _probe_ahead:
 		return
 	_probe_valid = true
 	_probe_cell = cell
-	_ground = find_ground(cell, func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p)))
+	_probe_ahead = ahead
+	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
+	_ground = find_ground(cell, is_solid)
+	# Plus haut qu'une marche : un mur dont elle coupe le coin (le lissage ne
+	# suit pas exactement son chemin), elle n'y monte pas.
+	if _ground > cell.y + WS.ANIMAL_MAX_STEP_UP:
+		_ground = NAN
+	_step = _ground
+	if ahead != cell and not is_nan(_ground):
+		var next := find_ground(ahead, is_solid)
+		if next > _ground and next <= _ground + WS.ANIMAL_MAX_STEP_UP:
+			_step = next
 
 
 ## Hauteur du sol (le dessus d'un bloc plein, libre au-dessus) la plus proche
