@@ -1,0 +1,8 @@
+{
+  "features": [
+    {"key": "ambrine:filon", "type": "ore", "block": "ambrine:roche_ambree", "regions": ["waystone:mountains"],
+      "per_mille": 140, "radius": [1, 1], "depth": 8},
+    {"key": "ambrine:tremble", "type": "tree", "trunk": "ambrine:tronc_pale", "leaves": "ambrine:feuillage_dore",
+      "regions": ["waystone:plains", "waystone:mountains"], "per_mille": 90, "height": [5, 6]}
+  ]
+}

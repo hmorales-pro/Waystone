@@ -1,0 +1,12 @@
+{
+  "species": {
+    "embruns:traine_varech": {"name": "Traîne-varech", "regions": ["waystone:beach"], "density": 380,
+      "herd": [1, 2], "radius": 7, "temper": "waystone:placid", "active": "night", "moves": "wade",
+      "speed": {"walk": 0.6, "run": 1.8}, "size": [0.8, 0.5, 0.9],
+      "gift": {"item": "embruns:varech", "n": 2, "days": 2}, "likes": ["waystone:berries", "embruns:fougasse"],
+      "body": "waystone:crawler",
+      "look": {"coat": "#5d6b34", "belly": "#c9b88a", "accent": "#8a4f3a",
+        "proportions": {"legs": 0.35, "neck": 0.0, "head": 0.3, "tail": 0.4},
+        "features": ["waystone:moss_tufts", "waystone:eyestalks"], "gift_feature": "waystone:moss_tufts"}}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "recipes": [
+    {"key": "ambrine:planches_pales", "station": "", "in": {"ambrine:tronc_pale": 1},
+      "out": "ambrine:planches_pales", "n": 4},
+    {"key": "ambrine:carreau_ambre", "station": "waystone:bench",
+      "in": {"ambrine:roche_ambree": 1, "waystone:glass": 2}, "out": "ambrine:carreau_ambre", "n": 2}
+  ]
+}

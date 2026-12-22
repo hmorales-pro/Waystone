@@ -1,0 +1,17 @@
+{
+  "blocks": {
+    "embruns:four": {"name": "Four à embruns", "look": "crafted", "color": "#8f7d6d", "top_color": "#6f6257",
+      "frame": "#51463d",
+      "faces": {"side": "four_cote.png", "top": "four_dessus.png", "bottom": "four_dessus.png"},
+      "light": {"color": "#ffb070", "energy": 1.0, "range": 7.0},
+      "station": {"key": "embruns:four", "near": "d'un four à embruns"}},
+    "embruns:sel_tasse": {"name": "Sel tassé", "look": "crafted", "color": "#e9e4dc", "frame": "#c9c0b4",
+      "faces": {"all": "sel_tasse.png"}},
+    "embruns:verre_de_mer": {"name": "Verre de mer", "look": "glass", "color": "#8fd0bd", "alpha": 0.45,
+      "faces": {"all": "verre_de_mer.png"}},
+    "embruns:galets_jointes": {"name": "Galets jointés", "look": "crafted", "color": "#93979a", "frame": "#c6bda9",
+      "faces": {"all": "galets.png"}},
+    "embruns:lampe_de_sel": {"name": "Lampe de sel", "look": "crafted", "color": "#f4b79a", "frame": "#7a5a48",
+      "emissive": true, "icon": "lantern", "light": {"color": "#ffb48c", "energy": 1.4, "range": 9.0}}
+  }
+}

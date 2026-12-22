@@ -1,0 +1,20 @@
+{
+  "recipes": [
+    {"key": "embruns:four", "station": "waystone:bench",
+      "in": {"waystone:bricks": 6, "waystone:cut_stone": 2, "waystone:campfire": 1}, "out": "embruns:four", "n": 1},
+    {"key": "embruns:gros_sel", "station": "waystone:fire", "in": {"waystone:sand": 4}, "out": "embruns:gros_sel",
+      "n": 1},
+    {"key": "embruns:gros_sel.varech", "station": "embruns:four", "in": {"embruns:varech": 1},
+      "out": "embruns:gros_sel", "n": 3},
+    {"key": "embruns:sel_tasse", "station": "waystone:bench", "in": {"embruns:gros_sel": 2},
+      "out": "embruns:sel_tasse", "n": 2},
+    {"key": "embruns:verre_de_mer", "station": "embruns:four", "in": {"waystone:sand": 3, "embruns:gros_sel": 1},
+      "out": "embruns:verre_de_mer", "n": 3},
+    {"key": "embruns:galets_jointes", "station": "waystone:bench", "in": {"waystone:stone": 4, "waystone:clay": 1},
+      "out": "embruns:galets_jointes", "n": 4},
+    {"key": "embruns:lampe_de_sel", "station": "embruns:four",
+      "in": {"embruns:sel_tasse": 1, "waystone:glowmoss": 1}, "out": "embruns:lampe_de_sel", "n": 2},
+    {"key": "embruns:fougasse", "station": "embruns:four", "in": {"waystone:seeds": 4, "embruns:gros_sel": 1},
+      "out": "embruns:fougasse", "n": 2}
+  ]
+}

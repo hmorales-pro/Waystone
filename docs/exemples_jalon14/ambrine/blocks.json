@@ -1,0 +1,12 @@
+{
+  "blocks": {
+    "ambrine:roche_ambree": {"name": "Roche ambrée", "color": "#8a8d91", "speckle": "#d98a2b", "kind": "rock",
+      "family": "waystone:stone"},
+    "ambrine:tronc_pale": {"name": "Tronc de tremble", "color": "#cfc8b4", "top_color": "#e0cfa0",
+      "pattern": "bark", "family": "waystone:wood"},
+    "ambrine:feuillage_dore": {"name": "Feuillage doré", "look": "foliage", "color": "#d3a537", "cushion": 0.5},
+    "ambrine:planches_pales": {"name": "Planches pâles", "look": "crafted", "color": "#d8c69b",
+      "pattern": "planks"},
+    "ambrine:carreau_ambre": {"name": "Carreau d'ambre", "look": "glass", "color": "#e8a94a", "alpha": 0.5}
+  }
+}

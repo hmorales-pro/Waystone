@@ -1,0 +1,19 @@
+{
+  "matieres": {
+    "ambrine:roche_ambree": {"name": "Roche ambrée", "text": "Des gouttes de miel prises dans la pierre.",
+      "hint": "Sous la montagne, la pierre a des gouttes de miel.", "where": "en montagne",
+      "log": "Une pierre pleine d'ambre."},
+    "ambrine:tronc_pale": {"name": "Tronc de tremble", "text": "Un bois clair, presque blanc.",
+      "hint": "Un arbre pâle, en plaine ou sur les pentes.", "where": "en plaine et en montagne",
+      "log": "Premier tronc de tremble."},
+    "ambrine:feuillage_dore": {"name": "Feuillage doré", "text": "Il bouge au moindre souffle.",
+      "hint": "Des feuilles d'or, loin de la forêt.", "where": "en plaine et en montagne",
+      "log": "Des feuilles d'or."}
+  },
+  "savoir_faire": {
+    "ambrine:planches_pales": {"name": "Débiter le tremble",
+      "text": "Des planches claires, qui éclairent une pièce.", "log": "Planches pâles."},
+    "ambrine:carreau_ambre": {"name": "Teinter le verre à l'ambre", "text": "Le soir y reste plus longtemps.",
+      "log": "Un carreau d'ambre."}
+  }
+}

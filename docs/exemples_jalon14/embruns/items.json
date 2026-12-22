@@ -1,0 +1,10 @@
+{
+  "items": {
+    "embruns:varech": {"name": "Varech", "kind": "material",
+      "icon": {"image": "icone_varech.png", "color": "#5d6b34"}},
+    "embruns:gros_sel": {"name": "Gros sel", "kind": "material",
+      "icon": {"image": "icone_gros_sel.png", "color": "#efeae0"}},
+    "embruns:fougasse": {"name": "Fougasse au sel", "kind": "food", "food": 5,
+      "icon": {"shape": "waystone:cake", "color": "#d9a860"}}
+  }
+}

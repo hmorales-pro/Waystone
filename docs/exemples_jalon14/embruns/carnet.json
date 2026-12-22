@@ -1,0 +1,34 @@
+{
+  "matieres": {
+    "embruns:varech": {"name": "Varech",
+      "text": "Une algue brune, lourde d'eau. Séchée et passée au four, il n'en reste que du sel.",
+      "hint": "Sur la plage, à la nuit, quelqu'un en porte plein le dos.", "where": "sur le dos du traîne-varech",
+      "log": "Premier varech."}
+  },
+  "savoir_faire": {
+    "embruns:four": {"name": "Monter un four à embruns",
+      "text": "Des briques, une pierre plate, un feu. Il sent la mer dès la première flambée.",
+      "log": "Un four à embruns fume."},
+    "embruns:gros_sel": {"name": "Tirer du gros sel",
+      "text": "Le sable rincé en rend un peu, le varech beaucoup plus.", "log": "Première poignée de gros sel."},
+    "embruns:sel_tasse": {"name": "Tasser le sel", "text": "Un bloc clair, doux sous la main.",
+      "log": "Du sel, en bloc."},
+    "embruns:verre_de_mer": {"name": "Couler du verre de mer",
+      "text": "Un verre trouble et vert, comme roulé par les vagues.", "log": "Du verre couleur de vague."},
+    "embruns:galets_jointes": {"name": "Jointoyer des galets",
+      "text": "Des galets, un peu d'argile : un mur de port.", "log": "Un mur de galets."},
+    "embruns:lampe_de_sel": {"name": "Faire une lampe de sel",
+      "text": "La mousse luit dedans, le sel rosit autour.", "log": "Une lampe de sel veille."},
+    "embruns:fougasse": {"name": "Cuire une fougasse",
+      "text": "Des graines, du sel, un four chaud. On la partage.", "log": "Première fougasse."}
+  },
+  "betes": {
+    "embruns:traine_varech": {"name": "Traîne-varech",
+      "text": "Il sort de l'eau à la nuit, un tas d'algues sur le dos, et remonte la plage sans se presser.",
+      "hint": "Sur la plage, à la nuit, un tas d'algues avance.",
+      "log": "Un tas d'algues qui marche : un traîne-varech.",
+      "text_close": "De près, on voit deux yeux, sous les algues.",
+      "text_petted": "Sa carapace est tiède. Il s'arrête, puis repart.",
+      "text_gift": "Il s'ébroue, et laisse tomber une brassée de varech.", "where": "sur la plage"}
+  }
+}
