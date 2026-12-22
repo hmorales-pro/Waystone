@@ -76,10 +76,10 @@ func migrate_veteran(p: ServerPlayer) -> void:
 	var day := _day()
 	var entry := {Journal.ENTRY_DAY: day}
 	var held := p.inventory.to_network()
-	for id_text: String in held:
-		var id := int(id_text)
-		if int(held[id_text]) > 0 and Journal.is_material(id):
-			p.journal.note(Journal.MATIERES, Blocks.text_key(id), entry)
+	for text: String in held:
+		var e: Variant = Items.entry_of_saved(text)
+		if int(held[text]) > 0 and Journal.is_material(e):
+			p.journal.note(Journal.MATIERES, Items.entry_save_key(e), entry)
 	if server.bases != null and server.bases.count_of(p.key) > 0:
 		p.journal.note(Journal.SAVOIR_FAIRE, Journal.FOUND_BASE, entry)
 	var region := region_at(p.position)
@@ -177,6 +177,12 @@ func block_gathered(p: ServerPlayer, block_id: int) -> void:
 		note(p, Journal.MATIERES, Blocks.text_key(drop))
 
 
+## Objet reçu (glané…) : le premier de chaque sorte est une matière.
+func item_gained(p: ServerPlayer, key: String) -> void:
+	if Journal.is_material(key):
+		note(p, Journal.MATIERES, key)
+
+
 ## Bloc posé : « posés » +1 ; un bloc qui éclaire (hors totem) : « Allumer
 ## la nuit ».
 func block_placed(p: ServerPlayer, block_id: int) -> void:
@@ -189,9 +195,9 @@ func block_placed(p: ServerPlayer, block_id: int) -> void:
 ## produit s'il en est une.
 func crafted(p: ServerPlayer, recipe: Dictionary) -> void:
 	note(p, Journal.SAVOIR_FAIRE, Journal.recipe_key(recipe["key"]))
-	var out: int = recipe["out"]
+	var out: Variant = recipe["out"]
 	if Journal.is_material(out):
-		note(p, Journal.MATIERES, Blocks.text_key(out))
+		note(p, Journal.MATIERES, Items.entry_save_key(out))
 
 
 ## Position acceptée par le serveur (`from` : la précédente). Distance à

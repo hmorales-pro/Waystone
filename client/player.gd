@@ -406,13 +406,14 @@ func go_home() -> void:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
 
 
-## Vrai si un établi ou un totem posé est à portée pour l'artisanat. Même
-## calcul que le serveur (Recipes.station_near), sur les modifications
-## connues ici : seulement pour l'affichage, le serveur fait foi.
-func is_near_craft_station() -> bool:
+## Vrai si le poste `station` (Recipes.STATIONS : établi ou totem, feu de
+## camp) est à portée pour l'artisanat. Même calcul que le serveur
+## (Recipes.station_near), sur les modifications connues ici : seulement pour
+## l'affichage, le serveur fait foi.
+func is_near_craft_station(station: String) -> bool:
 	if world == null or not world.is_ready_for_play():
 		return false
-	return Recipes.station_near(world.edits, global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+	return Recipes.station_near(world.edits, global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT, station)
 
 
 ## Demande au serveur de fabriquer `times` fois la recette `key` (sac). Pas de

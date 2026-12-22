@@ -4,11 +4,15 @@ extends CenterContainer
 ## - Inventaire : tous les blocs que l'on possède, avec leur nombre. Au survol,
 ##   où les trouver (« se trouve : marais » pour la ressource d'un biome). Un
 ##   clic met le bloc dans la case choisie de la barre (touches 1 à 9 pour
-##   changer de case, la 9 garde le totem).
+##   changer de case, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
+##   (Items, jalon 10) et ne va pas dans la barre : « Provisions et
+##   trouvailles », puis « Outils » ; chaque section seulement si elle a
+##   quelque chose.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
-##   « possédé/requis » (vert s'il y en a assez, sinon gris avec le biome où le
-##   trouver), « près d'un établi ou d'un totem » s'il en faut un, et les
-##   boutons ×1 et ×5. Le serveur fabrique (pas de prédiction ici).
+##   « possédé/requis » (vert s'il y en a assez, sinon gris avec où le
+##   trouver), le poste qui manque (« près d'un feu de camp »), et les boutons
+##   ×1 et ×5. Celles du poste à portée passent en premier. Le serveur
+##   fabrique (pas de prédiction ici).
 ## Tab ou Échap ferme.
 ##
 ## Tant que le sac est ouvert, les touches ne vont pas au jeu (il les garde
@@ -46,30 +50,45 @@ const RECIPE_COLOR := Color(0.16, 0.17, 0.2)
 const ENOUGH_COLOR := Color(0.56, 0.85, 0.56)
 const MISSING_COLOR := Color(0.6, 0.6, 0.62)
 const STATION_COLOR := Color(1.0, 0.72, 0.4)
-const STATION_HINT := "près d'un établi ou d'un totem"
+## Sections des objets qui ne sont pas des blocs : cases plus basses (icône,
+## nom, nombre), trois par ligne.
+const PROVISIONS_TITLE := "Provisions et trouvailles"
+const TOOLS_TITLE := "Outils"
+const PROVISION_COLUMNS := 3
+const PROVISION_HEIGHT := 46.0
+const PROVISION_ICON_SIZE := Vector2(34, 34)
+const PROVISION_PADDING := 5
+## Sous les provisions, dans un monde sans appétit.
+const NO_HUNGER_NOTE := "Dans ce monde, on n'a jamais faim. Les bêtes, elles, aiment bien."
 
 var inventory: Inventory
 var interaction: BlockInteraction
+## Règles du monde (Hud.set_rules) : sans appétit, une note le dit.
+var rules := WorldRules.new()
 var _box: VBoxContainer
 var _target_label: Label
 ## Liste des recettes (défile si l'écran est trop bas).
 var _recipe_scroll: ScrollContainer
 var _recipe_list: VBoxContainer
-## Dernier état affiché des recettes, et un établi est-il à portée.
+## Dernier état affiché des recettes, et postes à portée (clé de
+## Recipes.STATIONS -> vrai ou faux).
 var _shown_recipes := ""
-var _station_ok := false
+var _stations := {}
 var _station_timer := 0.0
 var _panel: PanelContainer
-## La grille défile quand l'écran est trop bas pour tous les blocs.
+## Blocs, provisions et outils : la colonne défile quand l'écran est trop bas
+## pour tout montrer.
 var _scroll: ScrollContainer
+var _content: VBoxContainer
 var _grid: GridContainer
+var _items_box: VBoxContainer
 var _empty_label: Label
 var _info: Label
 var _clear_button: Button
 ## Dernier état affiché (pour ne reconstruire la grille que s'il change).
 var _shown := ""
-## Bloc survolé (-1 : aucun).
-var _hovered := -1
+## Bloc (id) ou objet (clé) survolé, null si aucun.
+var _hovered: Variant = null
 
 
 func _ready() -> void:
@@ -119,7 +138,14 @@ func _ready() -> void:
 	_grid.add_theme_constant_override("v_separation", SEPARATION)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.add_child(_grid)
+	_content = VBoxContainer.new()
+	_content.add_theme_constant_override("separation", SEPARATION)
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_content)
+	_content.add_child(_grid)
+	_items_box = VBoxContainer.new()
+	_items_box.add_theme_constant_override("separation", SEPARATION)
+	_content.add_child(_items_box)
 	# La grille garde sa largeur même vide (les deux colonnes ne bougent pas).
 	_scroll.custom_minimum_size.x = COLUMNS * ITEM_SIZE.x + (COLUMNS - 1) * SEPARATION
 	left.add_child(_scroll)
@@ -176,13 +202,15 @@ func open_bag() -> void:
 	visible = true
 	_shown = ""
 	_shown_recipes = ""
-	_station_ok = _check_station()
+	_stations = _check_stations()
 	_station_timer = WS.CRAFT_STATION_CHECK_INTERVAL
+	_scroll.scroll_vertical = 0
+	_recipe_scroll.scroll_vertical = 0
 	_refresh()
 
 
-## Sac ouvert : un établi peut apparaître ou disparaître (posé ou cassé par un
-## autre joueur) ; on le vérifie régulièrement.
+## Sac ouvert : un poste (établi, feu de camp) peut apparaître ou disparaître
+## (posé ou cassé par un autre joueur) ; on le vérifie régulièrement.
 func _process(delta: float) -> void:
 	if not visible:
 		return
@@ -190,20 +218,24 @@ func _process(delta: float) -> void:
 	if _station_timer > 0.0:
 		return
 	_station_timer = WS.CRAFT_STATION_CHECK_INTERVAL
-	var ok := _check_station()
-	if ok != _station_ok:
-		_station_ok = ok
+	var now := _check_stations()
+	if now != _stations:
+		_stations = now
 		_refresh()
 
 
-func _check_station() -> bool:
-	return interaction != null and interaction.player != null and interaction.player.is_near_craft_station()
+func _check_stations() -> Dictionary:
+	var out := {}
+	for station: String in Recipes.STATIONS:
+		out[station] = interaction != null and interaction.player != null \
+			and interaction.player.is_near_craft_station(station)
+	return out
 
 
 func close_bag() -> void:
 	if visible:
 		visible = false
-		_hovered = -1
+		_hovered = null
 		closed.emit()
 
 
@@ -247,11 +279,22 @@ func _wheel_scrolls_grid(event: InputEvent) -> bool:
 
 
 ## Blocs affichés, dans l'ordre (ceux que l'on possède).
-func item_ids() -> Array[int]:
+func block_ids() -> Array[int]:
 	var out: Array[int] = []
 	for id: int in Blocks.PLACEABLE:
 		if inventory != null and inventory.get_count(id) > 0:
 			out.append(id)
+	return out
+
+
+## Objets possédés qui ne sont pas des blocs, dans l'ordre du registre : les
+## outils (`tools`), ou tout le reste.
+func item_keys(tools: bool) -> Array[String]:
+	var out: Array[String] = []
+	if inventory != null:
+		for key in inventory.item_keys():
+			if (Items.kind(key) == WS.ITEM_KIND_TOOL) == tools:
+				out.append(key)
 	return out
 
 
@@ -260,18 +303,29 @@ func click_item(id: int) -> bool:
 	return interaction.assign_to_selected(id)
 
 
-## Texte d'information d'un bloc : « Mousse luisante — 3 — se trouve : marais ».
-static func info_text(id: int, count: int) -> String:
-	var text := "%s — %d" % [Blocks.get_display_name(id), count]
-	var biome := Biomes.biome_of_resource(id)
-	if biome >= 0:
-		text += " — se trouve : %s" % Biomes.get_display_name(biome).to_lower()
+## Texte d'information d'une entrée : « Mousse luisante — 3 — se trouve :
+## marais », « Baies — 3 — se glane : feuillage ».
+static func info_text(entry: Variant, count: int) -> String:
+	var text := "%s — %d" % [Items.entry_name(entry), count]
+	var where := where_text(entry)
+	if not where.is_empty():
+		text += " — %s : %s" % ["se trouve" if entry is int else "se glane", where]
 	return text
 
 
-## Montre l'information du bloc `id` comme s'il était survolé (-1 : aucun).
-func hover(id: int) -> void:
-	_hovered = id
+## Où trouver une entrée : le biome dont le bloc est la ressource, les blocs où
+## l'objet se glane ; "" sinon.
+static func where_text(entry: Variant) -> String:
+	if entry is String:
+		return Glean.sources_text(entry)
+	var biome := Biomes.biome_of_resource(entry)
+	return Biomes.get_display_name(biome).to_lower() if biome >= 0 else ""
+
+
+## Montre l'information de l'entrée `entry` (bloc ou objet) comme si elle
+## était survolée (null : aucune).
+func hover(entry: Variant) -> void:
+	_hovered = entry
 	_update_info()
 
 
@@ -292,7 +346,7 @@ func _refresh() -> void:
 	if key != _shown:
 		_shown = key
 		_rebuild_grid()
-	var recipes_key := str([inventory.to_network(), _station_ok])
+	var recipes_key := str([inventory.to_network(), _stations])
 	if recipes_key != _shown_recipes:
 		_shown_recipes = recipes_key
 		_rebuild_recipes()
@@ -303,11 +357,40 @@ func _rebuild_grid() -> void:
 	for c in _grid.get_children():
 		_grid.remove_child(c)
 		c.queue_free() # pas free() : on peut être appelé depuis un de ses boutons
-	var ids := item_ids()
-	_empty_label.visible = ids.is_empty()
+	for c in _items_box.get_children():
+		_items_box.remove_child(c)
+		c.queue_free()
+	var ids := block_ids()
+	var provisions := item_keys(false)
+	var tools := item_keys(true)
+	_empty_label.visible = ids.is_empty() and provisions.is_empty() and tools.is_empty()
+	_grid.visible = not ids.is_empty()
 	for id in ids:
 		_grid.add_child(_make_item(id))
+	_add_section(PROVISIONS_TITLE, provisions)
+	if not rules.appetite_enabled() and provisions.any(func(k: String) -> bool: return Items.food_value(k) > 0):
+		var note := _small_label(NO_HUNGER_NOTE, MISSING_COLOR)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_items_box.add_child(note)
+	_add_section(TOOLS_TITLE, tools)
 	_fit_grid()
+
+
+## Titre puis cases des objets `keys` ; rien si la liste est vide.
+func _add_section(title: String, keys: Array[String]) -> void:
+	if keys.is_empty():
+		return
+	var label := Label.new()
+	label.text = title
+	label.add_theme_font_size_override("font_size", HEADER_FONT_SIZE)
+	_items_box.add_child(label)
+	var grid := GridContainer.new()
+	grid.columns = PROVISION_COLUMNS
+	grid.add_theme_constant_override("h_separation", SEPARATION)
+	grid.add_theme_constant_override("v_separation", SEPARATION)
+	for key in keys:
+		grid.add_child(_make_provision(key))
+	_items_box.add_child(grid)
 
 
 ## Hauteur de la grille et de la liste des recettes : tout si elles tiennent
@@ -322,7 +405,7 @@ func _fit_grid() -> void:
 	# taille minimale du panneau).
 	var height := get_parent_area_size().y - offset_top + offset_bottom
 	var room := maxf(height - others, ITEM_SIZE.y)
-	_scroll.custom_minimum_size.y = minf(_grid.get_combined_minimum_size().y, room)
+	_scroll.custom_minimum_size.y = minf(_content.get_combined_minimum_size().y, room)
 	_recipe_scroll.custom_minimum_size.y = minf(_recipe_list.get_combined_minimum_size().y, room)
 
 
@@ -331,9 +414,10 @@ func get_panel_rect() -> Rect2:
 	return _panel.get_global_rect()
 
 
-## Vrai si la grille défile (trop de blocs pour la hauteur de l'écran).
+## Vrai si la colonne des blocs et des provisions défile (trop de choses pour
+## la hauteur de l'écran).
 func is_grid_scrolling() -> bool:
-	return _scroll.custom_minimum_size.y < _grid.get_combined_minimum_size().y
+	return _scroll.custom_minimum_size.y < _content.get_combined_minimum_size().y
 
 
 ## Vrai si la liste des recettes défile.
@@ -349,26 +433,39 @@ func craft(key: String, times: int) -> void:
 		interaction.player.craft(key, times)
 
 
-## Vrai si un établi ou un totem était à portée au dernier relevé.
-func is_station_ok() -> bool:
-	return _station_ok
+## Vrai si le poste `station` était à portée au dernier relevé (toujours vrai
+## sans poste).
+func is_station_ok(station: String) -> bool:
+	return station == Recipes.STATION_NONE or _stations.get(station, false)
 
 
 ## Texte d'un ingrédient : « Mousse luisante 0/1 (marais) » s'il en manque
-## (avec le biome où le trouver), « Planches 2/1 » sinon.
-static func ingredient_text(id: int, have: int, need: int) -> String:
-	var text := "%s %d/%d" % [Blocks.get_display_name(id), have, need]
-	var biome := Biomes.biome_of_resource(id)
-	if have < need and biome >= 0:
-		text += " (%s)" % Biomes.get_display_name(biome).to_lower()
-	return text
+## (avec où le trouver), « Planches 2/1 » sinon.
+static func ingredient_text(entry: Variant, have: int, need: int) -> String:
+	var text := "%s %d/%d" % [Items.entry_name(entry), have, need]
+	var where := where_text(entry) if have < need else ""
+	return text if where.is_empty() else "%s (%s)" % [text, where]
+
+
+## Recettes dans l'ordre affiché : celles des postes à portée d'abord (on est
+## venu au feu pour cuisiner), puis les autres, dans l'ordre de Recipes.LIST.
+func recipe_order() -> Array[Dictionary]:
+	var near: Array[Dictionary] = []
+	var others: Array[Dictionary] = []
+	for r: Dictionary in Recipes.LIST:
+		if r["station"] != Recipes.STATION_NONE and is_station_ok(r["station"]):
+			near.append(r)
+		else:
+			others.append(r)
+	near.append_array(others)
+	return near
 
 
 func _rebuild_recipes() -> void:
 	for c in _recipe_list.get_children():
 		_recipe_list.remove_child(c)
 		c.queue_free() # pas free() : on peut être appelé depuis un de ses boutons
-	for r: Dictionary in Recipes.LIST:
+	for r in recipe_order():
 		_recipe_list.add_child(_make_recipe(r))
 	_fit_grid()
 
@@ -384,14 +481,14 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", SEPARATION)
 	row.add_child(line)
-	var swatch := BlockSwatch.create(r["out"], recipe_swatch_size(VisualSettings.midpoly()))
+	var swatch := ItemIcons.swatch(r["out"], recipe_swatch_size(VisualSettings.midpoly()))
 	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(swatch)
 	var text := VBoxContainer.new()
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_theme_constant_override("separation", 0)
 	line.add_child(text)
-	# Titre, et à côté (la ligne ne grandit pas) la mention de l'établi qui manque.
+	# Titre, et à côté (la ligne ne grandit pas) la mention du poste qui manque.
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", SEPARATION)
 	text.add_child(head)
@@ -399,19 +496,20 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	title.text = "%s ×%d" % [Recipes.get_display_name(r), r["n"]]
 	title.add_theme_font_size_override("font_size", RECIPE_FONT_SIZE)
 	head.add_child(title)
-	if r["station"] and not _station_ok:
-		var hint := _small_label(STATION_HINT, STATION_COLOR)
+	var station_ok := is_station_ok(r["station"])
+	if not station_ok:
+		var hint := _small_label(Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), STATION_COLOR)
 		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(hint)
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", SEPARATION)
 	text.add_child(flow)
 	var ingredients: Dictionary = r["in"]
-	for id: int in ingredients:
-		var have := inventory.get_count(id)
-		var need: int = ingredients[id]
-		var label := _small_label(ingredient_text(id, have, need), ENOUGH_COLOR if have >= need else MISSING_COLOR)
-		label.name = "Ingredient_%s" % Blocks.get_def(id)["key"]
+	for e: Variant in ingredients:
+		var have := inventory.count_of(e)
+		var need: int = ingredients[e]
+		var label := _small_label(ingredient_text(e, have, need), ENOUGH_COLOR if have >= need else MISSING_COLOR)
+		label.name = "Ingredient_%s" % node_key(e)
 		flow.add_child(label)
 	for times: int in [1, WS.CRAFT_BATCH_BUTTON]:
 		var button := Button.new()
@@ -420,7 +518,7 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size.x = RECIPE_BUTTON_WIDTH
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var refusal := Recipes.refusal(inventory, r, times, _station_ok)
+		var refusal := Recipes.refusal(inventory, r, times, station_ok)
 		button.disabled = not refusal.is_empty()
 		# Infobulle : ce que l'on obtient, ou pourquoi c'est impossible.
 		button.tooltip_text = "Fabriquer %d %s" % [r["n"] * times, Recipes.get_display_name(r)] \
@@ -447,7 +545,12 @@ func get_recipe_row(key: String) -> PanelContainer:
 	return null
 
 
-## Textes d'une recette affichée (titre, ingrédients, mention de l'établi).
+## Fin du nom d'un nœud d'après son entrée (« lantern », « waystone_berries »).
+static func node_key(entry: Variant) -> String:
+	return Blocks.get_def(entry)["key"] if entry is int else str(entry).validate_node_name()
+
+
+## Textes d'une recette affichée (titre, ingrédients, mention du poste).
 func get_recipe_texts(key: String) -> PackedStringArray:
 	var out := PackedStringArray()
 	var row := get_recipe_row(key)
@@ -463,18 +566,18 @@ func get_recipe_button(key: String, times: int) -> Button:
 
 
 ## Couleur du texte d'un ingrédient affiché (vert : assez ; gris : il en manque).
-func get_ingredient_color(key: String, id: int) -> Color:
+func get_ingredient_color(key: String, entry: Variant) -> Color:
 	var row := get_recipe_row(key)
 	if row == null:
 		return Color.TRANSPARENT
-	var label: Label = row.find_child("Ingredient_%s" % Blocks.get_def(id)["key"], true, false)
+	var label: Label = row.find_child("Ingredient_%s" % node_key(entry), true, false)
 	return Color.TRANSPARENT if label == null else label.get_theme_color("font_color")
 
 
 func _make_item(id: int) -> Button:
 	var count := inventory.get_count(id)
 	var button := Button.new()
-	button.name = "Item_%s" % Blocks.get_def(id)["key"]
+	button.name = "Item_%s" % node_key(id)
 	button.custom_minimum_size = ITEM_SIZE
 	button.focus_mode = Control.FOCUS_NONE
 	button.tooltip_text = info_text(id, count)
@@ -495,10 +598,51 @@ func _make_item(id: int) -> Button:
 	button.add_child(box)
 	button.pressed.connect(func() -> void: click_item(id))
 	button.mouse_entered.connect(func() -> void: hover(id))
-	button.mouse_exited.connect(func() -> void:
-		if _hovered == id:
-			hover(-1))
+	button.mouse_exited.connect(func() -> void: _unhover(id))
 	return button
+
+
+func _unhover(entry: Variant) -> void:
+	if Items.same_entry(_hovered, entry):
+		hover(null)
+
+
+## Case d'un objet qui n'est pas un bloc : icône, nom et nombre. On ne la met
+## pas dans la barre : ce n'est pas un bouton.
+func _make_provision(key: String) -> PanelContainer:
+	var count := inventory.get_item(key)
+	var cell := PanelContainer.new()
+	cell.name = "Provision_%s" % node_key(key)
+	cell.custom_minimum_size = Vector2(
+		(_scroll.custom_minimum_size.x - (PROVISION_COLUMNS - 1) * SEPARATION) / PROVISION_COLUMNS, PROVISION_HEIGHT)
+	cell.tooltip_text = info_text(key, count)
+	var style := StyleBoxFlat.new()
+	style.bg_color = RECIPE_COLOR
+	style.set_corner_radius_all(PANEL_RADIUS)
+	style.set_content_margin_all(PROVISION_PADDING)
+	cell.add_theme_stylebox_override("panel", style)
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cell.add_child(line)
+	var icon := ItemIcons.swatch(key, PROVISION_ICON_SIZE)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(icon)
+	# Le nom sur deux lignes au plus (« Champignons / des mares »).
+	var name_label := _item_label(Items.display_name(key))
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_label.max_lines_visible = 2
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_label.add_theme_constant_override("line_spacing", 0)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.size_flags_vertical = Control.SIZE_FILL
+	line.add_child(name_label)
+	if Items.max_of(key) > 1: # un outil : l'avoir ou pas, le nombre ne dit rien
+		line.add_child(_item_label(str(count)))
+	cell.mouse_entered.connect(func() -> void: hover(key))
+	cell.mouse_exited.connect(func() -> void: _unhover(key))
+	return cell
 
 
 func _item_label(text: String) -> Label:
@@ -511,8 +655,8 @@ func _item_label(text: String) -> Label:
 
 
 func _update_info() -> void:
-	if _hovered >= 0 and inventory != null:
-		_info.text = info_text(_hovered, inventory.get_count(_hovered))
+	if _hovered != null and inventory != null:
+		_info.text = info_text(_hovered, inventory.count_of(_hovered))
 	else:
 		_info.text = "Survole un bloc pour savoir où il se trouve."
 

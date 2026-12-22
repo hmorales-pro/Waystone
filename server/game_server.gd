@@ -73,6 +73,8 @@ var waystone_keeper: WaystoneKeeper
 ## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
 ## bêtes.
 var animal_keeper: AnimalKeeper
+## Glanage (jalon 10) : ce que cachent les blocs d'origine.
+var gleaner := Gleaner.new()
 var _autosave_timer: Timer
 var _sync_timer: Timer
 var _animal_timer: Timer
@@ -911,7 +913,7 @@ func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
 
 ## Le joueur veut fabriquer `times` fois la recette de clé `key` (Recipes).
 ## `player_pos` : sa position au moment du clic (voir request_break), pour
-## juger l'établi à portée comme son écran.
+## juger le poste (établi, feu de camp) à portée comme son écran.
 @rpc("any_peer", "call_local", "reliable")
 func request_craft(key: String, times: int, player_pos: Vector3) -> void:
 	_update_position(_sender(), player_pos)
@@ -932,7 +934,7 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 	elif r.is_empty():
 		refusal = Recipes.REFUSAL_UNKNOWN
 	else:
-		var station_ok: bool = not r["station"] or Recipes.station_near(world.edits, p.eye_position())
+		var station_ok := Recipes.station_near(world.edits, p.eye_position(), r["station"])
 		refusal = Recipes.refusal(p.inventory, r, times, station_ok)
 		if refusal.is_empty() and not Recipes.apply(p.inventory, r, times):
 			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
@@ -1279,14 +1281,20 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 					and not p.inventory.can_add(Blocks.drop_of(current)):
 				refusal = "inventaire plein" # sinon le bloc serait perdu
 	if refusal.is_empty():
+		# Bloc d'origine (jamais posé par un joueur) : lui seul se glane.
+		var natural := world.edits.get_raw_block(pos) < 0
 		_set_block(pos, Blocks.AIR)
 		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
 		if totem_base != null:
 			_remove_base(totem_base)
 		elif not Blocks.is_unlimited(current):
 			p.inventory.add(Blocks.drop_of(current))
+			var found := gleaner.glean(p, world.shape.world_seed, current, pos, DayCycle.day_number(world_time)) \
+				if natural else ""
 			_send_inventory(p)
 			journal_keeper.block_gathered(p, current)
+			if not found.is_empty():
+				journal_keeper.item_gained(p, found)
 	else:
 		_reject(peer_id, pos)
 		_block_refusal_message(peer_id, refusal)

@@ -51,7 +51,11 @@ extends SceneTree
 ## tous deux au-dessus de ce troupeau, chacun voit la même bête au même
 ## endroit, et la méfiance envers l'un jamais chez l'autre (l'hôte écrit ce
 ## qu'il voit dans BEASTS_FILE, que le client lit) ; à 250 blocs de là, plus
-## aucune de ces bêtes n'est affichée. Code de sortie 0 = réussi.
+## aucune de ces bêtes n'est affichée. Glanage (jalon 10) : le client casse un
+## feuillage d'origine où il sait, par le même tirage que le serveur, qu'il y a
+## des baies ; elles lui arrivent par leur clé texte (receive_inventory), son
+## sac les montre, et il les retrouve après reconnexion. Code de sortie 0 =
+## réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
 ## ses jauges et la carte d'annonce ; il envoie lui-même des positions
@@ -67,6 +71,12 @@ const TIERS_NICK := "Tiers"
 ## point d'apparition.
 const HOST_MOVE := Vector3(3, 5, 2)
 
+## Objet glané par le client, et où le chercher (blocs autour de lui, hauteur
+## d'un arbre au-dessus du sol).
+const BERRIES := "waystone:berries"
+const GLEAN_SEARCH := 96
+const GLEAN_TREE_HEIGHT := 20
+
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
 ## Chutes envoyées par le client du scénario Voyage (blocs), et le temps entre
@@ -79,6 +89,9 @@ const VOYAGE_DROP_REPEAT := 4
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
+## Chute sans réponse : renvoyée après ce délai, au plus tant de fois.
+const VOYAGE_DROP_ANSWER_MS := 5000
+const VOYAGE_DROP_TRIES := 5
 ## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
 const FAKE_DRIVER := 4242
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
@@ -749,7 +762,7 @@ func _run_client() -> void:
 	_log("carnet : planches notées, découvertes par le client (découverte reçue avant l'entrée)")
 	var mark := _notice_mark()
 	player.craft("glass", 1)
-	if not await _wait_notification("Fabrication : %s." % Recipes.REFUSAL_STATION, mark):
+	if not await _wait_notification("Fabrication : %s." % Recipes.station_refusal("bench"), mark):
 		return _fail("refus du verre (pas d'établi) non expliqué")
 	mark = _notice_mark()
 	player.craft("planks", 1 << 40)
@@ -850,6 +863,8 @@ func _run_client() -> void:
 	if not _card_seen(_game_const("MOTHER_LIT_TITLE")) or ws.mother.lit_time <= 0.0:
 		return _fail("pas de carte de l'embrasement chez le client")
 	_log("la Pierre-Mère s'embrase chez le client : cœur, carte, épilogue (« %s »)" % JournalPanel.epilogue_of(_game.journal))
+	if not await _client_gleans(player):
+		return
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
 	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
 	# des zones protégées des pierres (sinon le serveur refuse le totem).
@@ -947,6 +962,8 @@ func _run_client() -> void:
 		return _fail("le joueur n'a pas atterri après reconnexion")
 	if _game.inventory.get_count(Blocks.drop_of(before)) != 1 or _game.inventory.get_count(Blocks.PLANKS) != 4:
 		return _fail("inventaire perdu à la reconnexion (%s)" % _game.inventory.to_network())
+	if _game.inventory.get_item(BERRIES) != 1:
+		return _fail("baies perdues à la reconnexion (%s)" % _game.inventory.to_network())
 	if not _game.bases.has(own_id) or _game.home_base != own_id:
 		return _fail("base ou point de réapparition perdus à la reconnexion")
 	# Ce que l'inventaire retrouvé permet déjà (des planches : il reste un
@@ -959,6 +976,8 @@ func _run_client() -> void:
 	for text in _notice_log: # depuis l'arrivée, même effacés entre-temps
 		if text.contains("recette possible") or text.contains("recettes possibles"):
 			return _fail("recette annoncée à l'arrivée alors qu'elle était déjà possible : « %s »" % text)
+		if text.begins_with("+ "):
+			return _fail("objet retrouvé à l'arrivée annoncé comme gagné : « %s »" % text)
 	_log("aucune « nouvelle recette » annoncée pour l'inventaire retrouvé")
 	if not _game.journal.has(Journal.SAVOIR_FAIRE, "waystone:planks") \
 			or not _game.journal.has(Journal.MATIERES, drop_key):
@@ -1001,6 +1020,74 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+# --- Glanage (jalon 10) -----------------------------------------------------------------
+
+## Feuillage d'origine le plus proche de `from` qui cache des baies, d'après la
+## seed seule (Glean.item_at), hors des zones protégées ; (-1, -1, -1) s'il n'y
+## en a pas à moins de GLEAN_SEARCH blocs.
+func _berry_leaves(from: Vector3) -> Vector3i:
+	var world: World = _game.world
+	var ws: Waystones = _game.waystones
+	for r in GLEAN_SEARCH:
+		for dx in range(-r, r + 1):
+			for dz in range(-r, r + 1):
+				if maxi(absi(dx), absi(dz)) != r:
+					continue
+				var x := floori(from.x) + dx
+				var z := floori(from.z) + dz
+				var h := world.shape.surface_height(x, z)
+				for y in range(h, h + GLEAN_TREE_HEIGHT):
+					var pos := Vector3i(x, y, z)
+					if world.shape.block_at(x, y, z) == Blocks.LEAVES and world.edits.get_raw_block(pos) < 0 \
+							and Glean.item_at(world.shape.world_seed, Blocks.LEAVES, pos) == BERRIES \
+							and not ws.guard_contains(pos):
+						return pos
+	return Vector3i(-1, -1, -1)
+
+
+## Le client casse un feuillage où il y a des baies : elles arrivent du serveur
+## par leur clé texte, avec le bloc.
+func _client_gleans(player: Player) -> bool:
+	var leaves := _berry_leaves(player.global_position)
+	if leaves.x < 0:
+		_fail("aucun feuillage à baies autour de %s" % player.global_position)
+		return false
+	await _fly_to(player, Vector3(leaves) + Vector3(0.5, 1.5, 0.5))
+	if _game.inventory.get_item(BERRIES) != 0:
+		_fail("des baies avant d'avoir glané (%s)" % _game.inventory.to_network())
+		return false
+	var had: int = _game.inventory.get_count(Blocks.LEAVES)
+	var mark := _notice_mark()
+	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, leaves, player.global_position)
+	var t0 := Time.get_ticks_msec()
+	while _game.inventory.get_item(BERRIES) == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if _game.inventory.get_item(BERRIES) != 1 or _game.inventory.get_count(Blocks.LEAVES) != had + 1 \
+			or _game.inventory.to_network().get(BERRIES) != 1:
+		_fail("baies du feuillage %s non reçues (%s)" % [leaves, _game.inventory.to_network()])
+		return false
+	if not await _wait_notification(Hud.item_notice(BERRIES, 1), mark):
+		_fail("baies glanées sans annonce « %s »" % Hud.item_notice(BERRIES, 1))
+		return false
+	t0 = Time.get_ticks_msec()
+	while not _game.journal.has(Journal.MATIERES, BERRIES) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not _game.journal.has(Journal.MATIERES, BERRIES):
+		_fail("baies absentes du carnet du client")
+		return false
+	_game.hud.open_bag()
+	await process_frame
+	var bag: BagPanel = _game.hud.bag_panel
+	var shown: bool = bag.item_keys(false).has(BERRIES) \
+		and bag.find_child("Provision_%s" % BagPanel.node_key(BERRIES), true, false) != null
+	bag.close_bag()
+	if not shown:
+		_fail("le sac du client ne montre pas les baies")
+		return false
+	_log("baies glanées dans le feuillage %s : reçues, notées, montrées dans le sac" % leaves)
+	return true
 
 
 # --- Bêtes (jalon 10) ------------------------------------------------------------------
@@ -1262,17 +1349,11 @@ func _run_voyage_client() -> void:
 	player.set_physics_process(false)
 	var ground := player.global_position
 	var inv_before: Dictionary = _game.inventory.to_network()
-	await _send_drop(ground, VOYAGE_HURT_DROP)
-	var t0 := Time.get_ticks_msec()
-	while _game.bodies_received == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
-		await process_frame
+	await _drop_until(ground, VOYAGE_HURT_DROP, func() -> bool: return _game.bodies_received > 0)
 	if _game.body.get("health") != WS.BODY_HEALTH_MAX - 2 or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX - 2:
 		return _fail("chute de %d blocs : forces %s au lieu de %d" % [VOYAGE_HURT_DROP, _game.body.get("health"), WS.BODY_HEALTH_MAX - 2])
 	_log("chute de %d blocs : 2 crans (receive_body)" % VOYAGE_HURT_DROP)
-	await _send_drop(ground, VOYAGE_FAINT_DROP)
-	t0 = Time.get_ticks_msec()
-	while _game.faints_received == 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
-		await process_frame
+	await _drop_until(ground, VOYAGE_FAINT_DROP, func() -> bool: return _game.faints_received > 0)
 	await _frames_wait(5)
 	if _game.faints_received != 1 or _game.body.get("health") != WS.BODY_FAINT_HEALTH 			or _game.hud.faint_card().size() != 2 or _game.inventory.to_network() != inv_before 			or not _game.journal.has(Journal.ETAPES, Journal.FIRST_FAINT):
 		return _fail("évanouissement mal reçu (%d, %s, %s)" % [_game.faints_received, _game.body, _game.hud.faint_card()])
@@ -1282,6 +1363,22 @@ func _run_voyage_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Envoie une chute de `height` blocs et attend sa suite (`felt`). Toutes les
+## copies d'un rapport peuvent se perdre quand la machine est chargée : sans
+## réponse au bout de VOYAGE_DROP_ANSWER_MS, on recommence. Sans danger pour le
+## compte : si la chute n'a pas été vue, il en manquait un bout (en l'air ou au
+## sol), et la suivante ne compte qu'une fois.
+func _drop_until(ground: Vector3, height: int, felt: Callable) -> void:
+	for i in VOYAGE_DROP_TRIES:
+		await _send_drop(ground, height)
+		var t0 := Time.get_ticks_msec()
+		while not felt.call() and Time.get_ticks_msec() - t0 < VOYAGE_DROP_ANSWER_MS:
+			await process_frame
+		if felt.call():
+			return
+		_log("chute de %d blocs sans réponse : renvoyée" % height)
 
 
 ## Envoie au serveur, après VOYAGE_DROP_MS (budget de déplacement du

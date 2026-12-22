@@ -80,6 +80,11 @@ var _biome_check_timer := 0.0
 ## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
 ## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
 var _recipes_known := {}
+## Objets (pas les blocs) de l'inventaire à son dernier changement (clé ->
+## nombre) : ce qui s'y ajoute est annoncé, « + 2 Baies ». Et l'annonce encore
+## à l'écran de chaque objet : clé -> {label, n}.
+var _items_seen := {}
+var _item_notes := {}
 ## En haut à gauche : la ligne du jour (icône dessinée et « Jour N ·
 ## moment ») ; la place juste dessous est gardée pour d'autres lignes.
 var top_left: VBoxContainer
@@ -697,6 +702,7 @@ func day_line_text() -> String:
 ## forces » avec le corps du Passeur ; le nom seul sinon).
 func set_rules(rules: WorldRules) -> void:
 	_rules = rules
+	bag_panel.rules = rules
 	if rules.body_enabled():
 		_rules_label.text = "Règles du monde : %s — %s" % [rules.display_name(), rules.summary()]
 	else:
@@ -714,6 +720,7 @@ func clear_notifications() -> void:
 		c.queue_free()
 	_carnet_label = null
 	_carnet_names = PackedStringArray()
+	_item_notes.clear()
 
 
 func get_notification_texts() -> PackedStringArray:
@@ -736,6 +743,8 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	_refresh_hotbar()
 	remember_current_recipes()
 	inventory.changed.connect(_check_new_recipes)
+	remember_current_items()
+	inventory.changed.connect(_check_new_items)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	player.notice_requested.connect(notify)
@@ -1186,6 +1195,38 @@ func _check_new_recipes() -> void:
 		notify("Nouvelle recette possible : %s (Tab)" % names[0])
 	elif names.size() > 1:
 		notify("Nouvelles recettes possibles : %s (Tab)" % ", ".join(names))
+
+
+## Tient pour connus les objets que l'inventaire contient déjà : à l'arrivée,
+## ils ne sont pas annoncés.
+func remember_current_items() -> void:
+	_items_seen.clear()
+	for key in inventory.item_keys():
+		_items_seen[key] = inventory.get_item(key)
+
+
+## Annonce les objets qui viennent de s'ajouter (glanés, cuisinés…) :
+## « + 1 Œuf ». Un second du même objet pendant que l'annonce est à l'écran
+## s'y ajoute (« + 2 Œuf »), sans nouveau message.
+func _check_new_items() -> void:
+	for key in inventory.item_keys():
+		var gained: int = inventory.get_item(key) - int(_items_seen.get(key, 0))
+		if gained <= 0:
+			continue
+		var note: Dictionary = _item_notes.get(key, {})
+		if not note.is_empty() and is_instance_valid(note["label"]) and not note["label"].is_queued_for_deletion():
+			note["n"] += gained
+			note["label"].text = item_notice(key, note["n"])
+			print("[HUD] ", note["label"].text)
+			_start_fade(note["label"])
+		else:
+			_item_notes[key] = {"label": notify(item_notice(key, gained)), "n": gained}
+	remember_current_items()
+
+
+## « + 2 Baies ».
+static func item_notice(key: String, n: int) -> String:
+	return "+ %d %s" % [n, Items.display_name(key)]
 
 
 ## Nom affiché pour la case `i` de la barre.

@@ -1,0 +1,19 @@
+{
+	"_comment": "Objets du jeu de base qui ne sont pas des blocs (jalon 10), lus une fois par core/items.gd puis figés. Clés texte avec espace de noms, jamais celle d'un bloc ; les mêmes dans les sauvegardes et sur le réseau. « kind » : food (se mange, se donne ; « food » : crans d'appétit), material (matière de recette) ou tool (outil facultatif : « tool » = famille de blocs, effet et nombre de blocs en plus). « max » : nombre maximum qu'on porte (999 si absent). « one » : « un exemplaire » dans une phrase (« tu as déjà une hache »). « icon » : forme dessinée par le jeu (client/item_icons.gd) et couleur ; forme inconnue : une bourse. Textes du carnet dans carnet.json (matieres et savoir_faire).",
+	"version": 1,
+	"items": {
+		"waystone:berries": {"name": "Baies", "kind": "food", "food": 1, "icon": {"shape": "waystone:berries", "color": "#7a2a4a"}},
+		"waystone:mushroom": {"name": "Champignons des mares", "kind": "food", "food": 1, "icon": {"shape": "waystone:mushroom"}},
+		"waystone:seeds": {"name": "Graines d'herbes", "kind": "material", "icon": {"shape": "waystone:seeds"}},
+		"waystone:egg": {"name": "Œuf", "kind": "food", "food": 1, "icon": {"shape": "waystone:egg", "color": "#efe6d2"}},
+		"waystone:baked_egg": {"name": "Œuf cuit", "kind": "food", "food": 3, "icon": {"shape": "waystone:baked_egg"}},
+		"waystone:berry_tart": {"name": "Tourte aux baies", "kind": "food", "food": 6, "icon": {"shape": "waystone:tart"}},
+		"waystone:seed_cake": {"name": "Galette de graines", "kind": "food", "food": 3, "icon": {"shape": "waystone:cake"}},
+		"waystone:shed_antler": {"name": "Bois de mue", "kind": "material", "icon": {"shape": "waystone:antler"}},
+		"waystone:feather": {"name": "Plume", "kind": "material", "icon": {"shape": "waystone:feather"}},
+		"waystone:fleece": {"name": "Toison", "kind": "material", "icon": {"shape": "waystone:fleece"}},
+		"waystone:crab_shell": {"name": "Mue de crabe", "kind": "material", "icon": {"shape": "waystone:shell"}},
+		"waystone:axe": {"name": "Hache", "one": "une hache", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "waystone:column", "extra": 5}, "icon": {"shape": "waystone:axe"}},
+		"waystone:pickaxe": {"name": "Pioche", "one": "une pioche", "kind": "tool", "max": 1, "tool": {"family": "waystone:stone", "effect": "waystone:behind", "extra": 1}, "icon": {"shape": "waystone:pickaxe"}}
+	}
+}

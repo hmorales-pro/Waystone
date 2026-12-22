@@ -317,21 +317,21 @@ func has_all_land_regions() -> bool:
 
 # --- Matières -------------------------------------------------------------------------
 
-## Vrai si le bloc `id` est une matière (notée à sa première entrée dans
-## l'inventaire) : décrite comme telle par le contenu du carnet, ou bloc
-## posable qu'aucune recette ne produit (bloc d'un pack). Les ouvrages
-## fabriqués (planches, établi…) vont dans Savoir-faire.
-static func is_material(id: int) -> bool:
-	if not Blocks.is_valid(id) or id == Blocks.AIR or id == Blocks.UNKNOWN:
-		return false
-	if CarnetContent.has_entry(MATIERES, Blocks.text_key(id)):
-		return true
-	if not Blocks.is_placeable(id) or Blocks.is_unlimited(id):
-		return false
-	for r: Dictionary in Recipes.LIST:
-		if r["out"] == id:
+## Vrai si l'entrée `e` (id de bloc ou clé d'objet, voir Items) est une
+## matière, notée à sa première entrée dans l'inventaire : décrite comme telle
+## par le contenu du carnet ; sinon, bloc posable, provision ou matière
+## qu'aucune recette ne produit (contenu d'un pack). Les ouvrages fabriqués
+## (planches, établi, œuf cuit…) vont dans Savoir-faire.
+static func is_material(e: Variant) -> bool:
+	if e is String:
+		if not Items.is_known(e):
 			return false
-	return true
+		return CarnetContent.has_entry(MATIERES, e) or (Items.kind(e) != WS.ITEM_KIND_TOOL and not is_crafted(e))
+	if not e is int or not Blocks.is_valid(e) or e == Blocks.AIR or e == Blocks.UNKNOWN:
+		return false
+	if CarnetContent.has_entry(MATIERES, Blocks.text_key(e)):
+		return true
+	return Blocks.is_placeable(e) and not Blocks.is_unlimited(e) and not is_crafted(e)
 
 
 ## Clé du savoir-faire d'une recette (« waystone:planks ») ; les RPC gardent
@@ -340,53 +340,52 @@ static func recipe_key(recipe_key_short: String) -> String:
 	return WS.BASE_NAMESPACE + recipe_key_short
 
 
-## Contrée (clé « waystone:… ») où se trouve la matière `block_id` : celle
-## du biome dont elle est la ressource dominante, "" s'il n'y en a pas.
-static func region_of_resource(block_id: int) -> String:
-	var biome := Biomes.biome_of_resource(block_id)
+## Contrée (clé « waystone:… ») où se trouve la matière `e` : celle du biome
+## dont elle est la ressource dominante, "" s'il n'y en a pas (objet compris).
+static func region_of_resource(e: Variant) -> String:
+	var biome := Biomes.biome_of_resource(e) if e is int else -1
 	return WS.BASE_NAMESPACE + str(Biomes.DEFS[biome]["key"]) if biome >= 0 else ""
 
 
-## Recettes qui utilisent le bloc `block_id` (« Sert à : … »), dans l'ordre de
-## Recipes.LIST : calculé, donc juste aussi pour les recettes des packs.
-static func recipes_using(block_id: int) -> Array[Dictionary]:
+## Recettes qui utilisent l'entrée `e`, bloc ou objet (« Sert à : … »), dans
+## l'ordre de Recipes.LIST : calculé, donc juste aussi pour les recettes des
+## packs.
+static func recipes_using(e: Variant) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for r: Dictionary in Recipes.LIST:
-		if (r["in"] as Dictionary).has(block_id):
+		if Recipes.ingredient_count(r, e) > 0:
 			out.append(r)
 	return out
 
 
-## Vrai si une recette produit le bloc `block_id`.
-static func is_crafted(block_id: int) -> bool:
-	for r: Dictionary in Recipes.LIST:
-		if r["out"] == block_id:
-			return true
-	return false
+## Vrai si une recette produit l'entrée `e` (bloc ou objet).
+static func is_crafted(e: Variant) -> bool:
+	return Recipes.makes(e)
 
 
 ## Indice calculé d'une recette jamais fabriquée (quand les données du carnet
 ## n'en donnent pas) : ses ingrédients, la contrée de chaque matière de
-## contrée, « se fabrique » pour le produit d'une autre recette, et l'établi
-## ou le totem s'il en faut un. Fonction pure.
+## contrée, « se fabrique » pour le produit d'une autre recette, et le poste
+## s'il en faut un (établi ou totem, feu de camp). Fonction pure.
 ## « Il faut : argile ×3 (plaine) et charbon ×1 (montagne), à l'établi ou au totem. »
 static func recipe_hint(recipe: Dictionary) -> String:
 	var parts := PackedStringArray()
 	var ingredients: Variant = recipe.get("in", {})
 	if ingredients is Dictionary:
-		for id: Variant in ingredients:
-			if not id is int:
+		for e: Variant in ingredients:
+			if not (e is int or e is String):
 				continue
-			var part := "%s ×%d" % [Blocks.get_display_name(id).to_lower(), int(ingredients[id])]
-			var region := region_of_resource(id)
+			var part := "%s ×%d" % [Items.entry_name(e).to_lower(), int(ingredients[e])]
+			var region := region_of_resource(e)
 			if not region.is_empty():
 				part += " (%s)" % CarnetContent.name_of(CONTREES, region).to_lower()
-			elif is_crafted(id):
+			elif is_crafted(e):
 				part += " (se fabrique)"
 			parts.append(part)
 	var text := "Il faut : %s" % join_and(parts) if not parts.is_empty() else "Il faut un peu de tout"
-	if recipe.get("station") == true:
-		text += ", à l'établi ou au totem"
+	var at: String = Recipes.STATION_AT.get(recipe.get("station"), "")
+	if not at.is_empty():
+		text += ", " + at
 	return text + "."
 
 

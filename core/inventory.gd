@@ -1,17 +1,30 @@
 class_name Inventory
 extends RefCounted
-## Inventaire minimal : un nombre par type de bloc.
+## Inventaire : un nombre par type de bloc et, depuis le jalon 10, par objet
+## qui n'est pas un bloc (Items : provisions, matières, outils).
 ## Le serveur fait foi ; le client en garde une copie pour l'affichage.
 ##
-## Entrées inconnues d'une sauvegarde (bloc d'une version plus récente ou d'un
-## pack absent, clé qu'on ne sait pas lire) : gardées telles quelles, à part,
-## et réécrites à la sauvegarde. On ne les montre pas et on ne s'en sert pas.
+## Une « entrée » est un id de bloc (int) ou une clé d'objet (String) :
+## count_of, can_add_entry, add_entry et remove_entry prennent l'un ou l'autre
+## (recettes).
+##
+## Entrées inconnues d'une sauvegarde (bloc ou objet d'une version plus
+## récente ou d'un pack absent, clé qu'on ne sait pas lire) : gardées telles
+## quelles, à part, et réécrites à la sauvegarde. On ne les montre pas et on ne
+## s'en sert pas.
 
 signal changed
 
+## Registre des objets (null : celui du jeu). Les tests y mettent {} pour se
+## comporter comme un jeu qui ne connaît aucun objet.
+var items_registry: Variant = null
+
 var _counts := {} # id de bloc (int) -> quantité (int)
+var _items := {} # clé d'objet connu (String) -> quantité (int)
 var _unknown := {} # clé lue (String) -> valeur lue, intacte
 
+
+# --- Blocs ---------------------------------------------------------------------------
 
 func get_count(block_id: int) -> int:
 	return _counts.get(block_id, 0)
@@ -30,28 +43,98 @@ func can_add(block_id: int, amount: int = 1) -> bool:
 func add(block_id: int, amount: int = 1) -> int:
 	if not Blocks.is_placeable(block_id) or amount <= 0:
 		return 0
-	var before := get_count(block_id)
-	var after := mini(before + amount, WS.STACK_MAX)
-	_counts[block_id] = after
-	if after != before:
-		changed.emit()
-	return after - before
+	return _add_to(_counts, block_id, amount, WS.STACK_MAX)
 
 
 ## Retire des blocs. Renvoie false (et ne change rien) s'il n'y en a pas assez.
 func remove(block_id: int, amount: int = 1) -> bool:
-	if amount <= 0 or not has(block_id, amount):
+	return _remove_from(_counts, block_id, amount)
+
+
+# --- Objets --------------------------------------------------------------------------
+
+func get_item(key: String) -> int:
+	return _items.get(key, 0)
+
+
+func has_item(key: String, amount: int = 1) -> bool:
+	return get_item(key) >= amount
+
+
+## Vrai si `amount` objets `key` (connus) peuvent être ajoutés sans dépasser ce
+## qu'on peut en porter (Items.max_of).
+func can_add_item(key: String, amount: int = 1) -> bool:
+	return Items.is_known(key, items_registry) \
+		and get_item(key) + amount <= Items.max_of(key, items_registry)
+
+
+## Ajoute des objets. Renvoie la quantité réellement ajoutée (0 pour un objet
+## inconnu ; limite Items.max_of).
+func add_item(key: String, amount: int = 1) -> int:
+	if amount <= 0 or not Items.is_known(key, items_registry):
+		return 0
+	return _add_to(_items, key, amount, Items.max_of(key, items_registry))
+
+
+## Retire des objets. Renvoie false (et ne change rien) s'il n'y en a pas assez.
+func remove_item(key: String, amount: int = 1) -> bool:
+	return _remove_from(_items, key, amount)
+
+
+## Clés des objets possédés, dans l'ordre du registre.
+func item_keys() -> Array[String]:
+	var out: Array[String] = []
+	for k in Items.keys(items_registry):
+		if _items.has(k):
+			out.append(k)
+	return out
+
+
+# --- Entrées : un bloc ou un objet -----------------------------------------------------
+
+func count_of(entry: Variant) -> int:
+	return get_count(entry) if entry is int else get_item(str(entry))
+
+
+func can_add_entry(entry: Variant, amount: int = 1) -> bool:
+	return can_add(entry, amount) if entry is int else can_add_item(str(entry), amount)
+
+
+func add_entry(entry: Variant, amount: int = 1) -> int:
+	return add(entry, amount) if entry is int else add_item(str(entry), amount)
+
+
+func remove_entry(entry: Variant, amount: int = 1) -> bool:
+	return remove(entry, amount) if entry is int else remove_item(str(entry), amount)
+
+
+func _add_to(counts: Dictionary, entry: Variant, amount: int, limit: int) -> int:
+	var before: int = counts.get(entry, 0)
+	var after := maxi(mini(before + amount, limit), before)
+	if after != before:
+		counts[entry] = after
+		changed.emit()
+	return after - before
+
+
+func _remove_from(counts: Dictionary, entry: Variant, amount: int) -> bool:
+	var before: int = counts.get(entry, 0)
+	if amount <= 0 or before < amount:
 		return false
-	_counts[block_id] = get_count(block_id) - amount
-	if _counts[block_id] == 0:
-		_counts.erase(block_id)
+	if before == amount:
+		counts.erase(entry)
+	else:
+		counts[entry] = before - amount
 	changed.emit()
 	return true
 
 
-## Vrai s'il n'y a aucun bloc connu (les entrées inconnues ne comptent pas).
+# --- Tout l'inventaire ---------------------------------------------------------------
+
+## Vrai s'il n'y a ni bloc ni objet connus (les entrées inconnues ne comptent
+## pas).
 func is_empty() -> bool:
-	return _counts.is_empty()
+	return _counts.is_empty() and _items.is_empty()
 
 
 ## Entrées inconnues gardées telles quelles (clé lue -> valeur lue).
@@ -59,22 +142,28 @@ func get_unknown() -> Dictionary:
 	return _unknown.duplicate()
 
 
-## Contenu à sauvegarder (fichier du joueur, format 2) : chaque bloc par sa
-## clé texte (« "waystone:stone": 12 », Blocks.text_key), plus les entrées
-## inconnues lues, intactes.
+## Contenu à sauvegarder (fichier du joueur, format 2), en un seul
+## dictionnaire : chaque bloc et chaque objet par sa clé texte
+## (« "waystone:stone": 12, "waystone:berries": 3 » ; aucune clé d'objet n'est
+## une clé de bloc), plus les entrées inconnues lues, intactes.
 func to_save() -> Dictionary:
 	var d := _unknown.duplicate()
 	for id: int in _counts:
 		d[Blocks.text_key(id)] = _counts[id]
+	for key: String in _items:
+		d[key] = _items[key]
 	return d
 
 
-## Contenu envoyé au joueur (RPC) : ids en texte (« "1": 12 »), seulement les
-## blocs connus. Inchangé depuis le jalon 2 : le réseau garde les ids.
+## Contenu envoyé au joueur (RPC) : les blocs par id en texte (« "1": 12 »,
+## comme depuis le jalon 2), les objets par clé texte (« "waystone:berries":
+## 3 »). Seulement les entrées connues.
 func to_network() -> Dictionary:
 	var d := {}
 	for id: int in _counts:
 		d[str(id)] = _counts[id]
+	for key: String in _items:
+		d[key] = _items[key]
 	return d
 
 
@@ -82,20 +171,28 @@ func to_network() -> Dictionary:
 ## quantité nulle ou négative sont des données invalides : ignorés. Un bloc
 ## s'écrit par son id (« "1": 5 », réseau et format 1) ou par sa clé texte
 ## (« "waystone:stone": 12 », format 2, voir Blocks.id_of_saved) : si les deux
-## formes sont là, on les additionne. Une clé qui n'est pas un bloc connu (id
-## inconnu, pack absent) est gardée telle quelle (voir to_save).
+## formes sont là, on les additionne. Un objet s'écrit toujours par sa clé
+## texte ; s'il y en a plus que Items.max_of (réglé autrement par une autre
+## version), ils sont gardés, on ne peut seulement plus en ajouter. Une clé qui
+## n'est ni un bloc ni un objet connus (id inconnu, pack absent) est gardée
+## telle quelle (voir to_save).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
+	_items.clear()
 	_unknown.clear()
 	for key in d:
 		var text := str(key)
-		var id := Blocks.id_of_saved(text.to_int() if text.is_valid_int() else text)
-		if id < 0:
+		var entry: Variant = Items.entry_of_saved(text, items_registry)
+		if entry == null:
 			_unknown[text] = as_read(d[key])
 			continue
 		var n := int(d[key]) if (d[key] is int or d[key] is float) else 0
-		if Blocks.is_placeable(id) and n > 0:
-			_counts[id] = mini(get_count(id) + n, WS.STACK_MAX)
+		if n <= 0:
+			continue
+		if entry is String:
+			_items[entry] = mini(n, WS.STACK_MAX)
+		elif Blocks.is_placeable(entry):
+			_counts[entry] = mini(get_count(entry) + n, WS.STACK_MAX)
 	changed.emit()
 
 

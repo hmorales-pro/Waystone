@@ -59,6 +59,9 @@ var body: Body = null
 ## Vrai si le corps vient d'être créé à cette entrée (sa sauvegarde n'en
 ## avait pas) : world_info["body"]["new"], la carte d'annonce, une fois.
 var body_new := false
+## Compteur du glanage (Glean : {day, n}), tel qu'il est dans la sauvegarde ;
+## null tant que le joueur n'a rien glané (aucun champ « glean » écrit).
+var glean: Variant = null
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus
 ## récente : carnet, apparence…) : réécrits tels quels (to_dict).
 var _extra := {}
@@ -83,7 +86,7 @@ var _steps_ms_sum := 0
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base", "journal", "body"]
+	"inventory", "hotbar", "home_base", "journal", "body", "glean"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -303,7 +306,8 @@ func to_dict() -> Dictionary:
 		"proof": proof,
 		"position": [position.x, position.y, position.z],
 		"yaw": yaw,
-		# Blocs par clé texte (format 2) ; les entrées inconnues lues restent.
+		# Blocs et objets par clé texte (format 2) ; les entrées inconnues
+		# lues restent.
 		"inventory": inventory.to_save(),
 		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
 		"home_base": home_base,
@@ -311,6 +315,8 @@ func to_dict() -> Dictionary:
 	}, true)
 	if body != null:
 		d["body"] = body.to_save()
+	if glean != null:
+		d["glean"] = glean
 	return d
 
 
@@ -337,3 +343,4 @@ func load_dict(d: Dictionary) -> void:
 	journal.load_save(d.get("journal"))
 	journal_missing = not d.has("journal") and d.has("position")
 	body = Body.from_save(d["body"]) if d.has("body") else null
+	glean = SaveData.as_read(d.get("glean"))

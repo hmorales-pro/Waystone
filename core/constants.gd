@@ -50,8 +50,10 @@ const WORLDGEN_VERSION := 2
 ## « waystone:appetite » dans les règles, world_info["body"], receive_body et
 ## receive_fainted ; 22 : réglage « waystone:animals » (les bêtes) dans les
 ## règles envoyées ; 23 : les joueurs voient les bêtes, world_info["animals"]
-## et receive_animals_state, sur son propre canal ANIMAL_CHANNEL).
-const PROTOCOL_VERSION := 23
+## et receive_animals_state, sur son propre canal ANIMAL_CHANNEL ; 24 : les
+## objets qui ne sont pas des blocs, par clé texte dans receive_inventory et
+## world_info["inventory"], recettes à poste par clé et à sortie objet).
+const PROTOCOL_VERSION := 24
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -280,7 +282,8 @@ const REACH_TOLERANCE := 2.0
 const BLOCK_ACTION_REPEAT := 0.22
 ## Les blocs en dessous de ce y ne peuvent pas être cassés (fond du monde).
 const MIN_BREAKABLE_Y := 1
-## Nombre maximum d'un même bloc dans l'inventaire.
+## Nombre maximum d'un même bloc (ou d'un même objet, s'il n'a pas son propre
+## « max ») dans l'inventaire.
 const STACK_MAX := 999
 ## Nombre de cases (et de touches, actions slot_1 à slot_9) de la barre de blocs.
 const HOTBAR_SIZE := 9
@@ -917,6 +920,42 @@ const AURORA_RAY_SPEED := 0.6
 const AURORA_REPLAY_SECONDS := 30.0
 const AURORA_REPLAY_FADE := 3.0
 
+# --- Objets qui ne sont pas des blocs (jalon 10) -------------------------------------
+# Provisions, matières et outils : décrits en données
+# (content/waystone/items.json, core/items.gd, lues une fois puis figées),
+# désignés partout par leur clé texte (sauvegardes et réseau). Ils vont dans
+# le sac, jamais dans la barre.
+
+## Objets du jeu (lus une fois, puis figés).
+const ITEMS_CONTENT_PATH := "res://content/waystone/items.json"
+## Sortes d'objets : nourriture, matière de recette, outil. Une sorte
+## inconnue est traitée comme ITEM_KIND_DEFAULT.
+const ITEM_KIND_FOOD := "food"
+const ITEM_KIND_MATERIAL := "material"
+const ITEM_KIND_TOOL := "tool"
+const ITEM_KINDS: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_MATERIAL, ITEM_KIND_TOOL]
+const ITEM_KIND_DEFAULT := ITEM_KIND_MATERIAL
+## Crans d'appétit d'une nourriture : de 1 à toute la jauge (BODY_APPETITE_MAX).
+const ITEM_FOOD_MAX := 10
+## Effets d'outils connus : la colonne de blocs au-dessus de celui qu'on casse
+## (hache), le bloc derrière (pioche), et leur nombre de blocs en plus. Un
+## effet inconnu (pack) : l'outil ne fait rien de plus que la main.
+const TOOL_EFFECTS: Array[String] = ["waystone:column", "waystone:behind"]
+const TOOL_EXTRA_MAX := 16
+## Formes des icônes d'objets, dessinées par du code (client/item_icons.gd) ;
+## une forme inconnue prend ITEM_ICON_DEFAULT, une bourse nouée.
+const ITEM_ICON_DEFAULT := "waystone:pouch"
+const ITEM_ICON_SHAPES: Array[String] = ["waystone:berries", "waystone:mushroom", "waystone:seeds", "waystone:egg",
+	"waystone:baked_egg", "waystone:tart", "waystone:cake", "waystone:antler", "waystone:feather", "waystone:fleece",
+	"waystone:shell", "waystone:axe", "waystone:pickaxe", ITEM_ICON_DEFAULT]
+## Glanage (core/glean.gd) : objets glanés au plus par joueur et par jour de
+## jeu. Atteint : plus rien jusqu'au lendemain, sans message (le glanage reste
+## une surprise, jamais un compteur). GLEAN_SALT : sel de
+## WorldShape.derive_seed du tirage (voir ANIMAL_SALT pour les sels pris).
+const GLEAN_DAILY_MAX := 24
+const GLEAN_SALT := 14
+const GLEAN_PER_MILLE_MAX := 1000
+
 # --- Bêtes (jalon 10) : données et emplacements ------------------------------------
 # Espèces décrites en données (content/waystone/animals.json, core/animals.gd,
 # lues une fois puis figées), comportement par paramètres (tempérament,
@@ -929,9 +968,8 @@ const AURORA_REPLAY_FADE := 3.0
 const ANIMALS_CONTENT_PATH := "res://content/waystone/animals.json"
 ## Sel de WorldShape.derive_seed des troupeaux (1 à 6, 10, 11, 12, 7001, 7013
 ## et 9173 sont pris par le relief, les arbres, le charbon, les pierres et les
-## décors). GLEAN_SALT est réservé au glanage (étape 5 du jalon 10).
+## décors). GLEAN_SALT (14) est celui du glanage.
 const ANIMAL_SALT := 13
-const GLEAN_SALT := 14
 ## Le monde est découpé en cellules de ANIMAL_CELL × ANIMAL_CELL blocs : au
 ## plus un troupeau par cellule (« waystone:herd.<cx>_<cz> » ; une bête :
 ## « <clé du troupeau>/<rang> »).

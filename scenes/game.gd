@@ -113,6 +113,7 @@ func _ready() -> void:
 	hud.aurora_requested.connect(_on_aurora_requested)
 	# Réglage de qualité (--qualite=…) : ombres du soleil, SSAO (les deux styles).
 	VisualSettings.apply_rendering($Sun)
+	ItemIcons.warm_up() # les mêmes dans les deux styles
 	if VisualSettings.midpoly():
 		_setup_midpoly()
 	waystone_beams = WaystoneBeams.new()

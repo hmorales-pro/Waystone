@@ -36,6 +36,9 @@ const BODY_FAINT_FRAMES := 3
 const BODY_WAIT_MAX_FRAMES := 900
 ## Carte d'annonce : attendue au plus (images), puis l'effacement.
 const TEXT_CARD_MAX_FRAMES := 1200
+## Objets qui ne sont pas des blocs (jalon 10) : le sac et ses provisions, la
+## cuisine près du feu de camp.
+const ITEM_SHOTS := ["10h_sac_provisions", "10i_recette_feu"]
 ## Jalon 10 : les bêtes, d'après les instantanés du serveur, sur l'île encore
 ## intacte. Le gardien est figé dans toutes les captures (AnimalKeeper.frozen :
 ## chacune à sa place du jour, couchée hors de ses heures), donc les mêmes à
@@ -664,6 +667,8 @@ func _run() -> void:
 	await _settle_for(["1i_fabrication"], 10)
 	await _shot("1i_fabrication")
 	game.hud.bag_panel.close_bag()
+	if _wants(ITEM_SHOTS):
+		await _item_shots(game)
 	# Les blocs fabriqués, posés devant le totem, vus d'un peu plus loin.
 	player.flying = true
 	_place(server, player, Vector3(tx + 0.5, shape.surface_height(tx, tz - 7) + 2.0, tz - 6.5))
@@ -2219,6 +2224,37 @@ static func _offer_spot(world: World, s: Waystones.Stone) -> Vector3:
 		if y <= top.y + 1:
 			return Vector3(top.x + d.x + 0.5, maxi(y, top.y - 1), top.z + d.y + 0.5)
 	return Vector3(top.x + 2.5, top.y + 1, top.z + 0.5)
+
+
+## Le sac avec des provisions (ITEM_SHOTS), devant le totem, l'établi et le feu
+## de camp : d'abord quelques trouvailles (il manque de quoi cuire la tourte),
+## puis un sac plus léger avec de quoi cuisiner, une galette déjà faite et une
+## hache (toutes les sections à la fois). L'inventaire est remis comme avant.
+func _item_shots(game: Node) -> void:
+	var server: GameServer = game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var bag: BagPanel = game.hud.bag_panel
+	var inventory := sp.inventory.to_save()
+	var finds := {"waystone:berries": 3, "waystone:mushroom": 2, "waystone:seeds": 5, "waystone:feather": 1}
+	for key: String in finds:
+		sp.inventory.add_item(key, finds[key])
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
+	game.hud.open_bag()
+	bag.hover("waystone:berries")
+	await _settle_for(["10h_sac_provisions"], 10)
+	await _shot("10h_sac_provisions")
+	sp.inventory.load_dict({"waystone:stone": 12, "waystone:log": 5, "waystone:planks": 8, "waystone:berries": 4,
+		"waystone:mushroom": 2, "waystone:seeds": 5, "waystone:egg": 2, "waystone:axe": 1})
+	server.handle_craft(WS.SERVER_PEER_ID, "seed_cake", 1)
+	game.hud.clear_notifications()
+	bag.hover("waystone:seed_cake")
+	await _settle_for(["10i_recette_feu"], 10)
+	await _shot("10i_recette_feu")
+	bag.close_bag()
+	sp.inventory.load_dict(inventory)
+	server._send_inventory(sp)
+	game.hud.clear_notifications()
 
 
 ## Les bêtes (ANIMAL_SHOTS), vues d'abord du point d'arrivée ; le joueur y est

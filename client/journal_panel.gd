@@ -504,9 +504,9 @@ static func _region_has_stone(ws: Waystones, region: String) -> bool:
 
 
 ## Nom d'une entrée : celui des données du carnet ; une recette sans données
-## (pack) : le nom du bloc qu'elle donne ; une pierre de chemin : rempli
-## d'après la liste reçue `ws` (« Pierre de chemin du marais » ; absente :
-## « … lointaine »).
+## (pack) : le nom de ce qu'elle donne ; un objet sans données : le sien ;
+## une pierre de chemin : rempli d'après la liste reçue `ws` (« Pierre de
+## chemin du marais » ; absente : « … lointaine »).
 static func entry_name(cat: String, key: String, ws: Waystones = null) -> String:
 	if cat == Journal.PIERRES and key != WS.MOTHER_KEY:
 		var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
@@ -515,6 +515,8 @@ static func entry_name(cat: String, key: String, ws: Waystones = null) -> String
 		var r := recipe_of(key)
 		if not r.is_empty():
 			return Recipes.get_display_name(r)
+		if cat == Journal.MATIERES and Items.is_known(key):
+			return Items.display_name(key)
 	return CarnetContent.name_of(cat, key)
 
 
@@ -564,19 +566,29 @@ static func region_resource_text(key: String) -> String:
 	return "On y trouve : %s." % Biomes.DEFS[b]["resource_name"]
 
 
-## « Se trouve : marais. » d'après la ressource des biomes, "" sinon.
-static func material_found_text(block_id: int) -> String:
-	var region := Journal.region_of_resource(block_id)
+## « Se trouve : marais. » d'après la ressource des biomes ; un objet qui se
+## glane : « Se glane : feuillage. » ; "" sinon.
+static func material_found_text(e: Variant) -> String:
+	if e is String:
+		var where := Glean.sources_text(e)
+		return "" if where.is_empty() else "Se glane : %s." % where
+	var region := Journal.region_of_resource(e)
 	return "" if region.is_empty() \
 		else "Se trouve : %s." % CarnetContent.name_of(Journal.CONTREES, region).to_lower()
 
 
-## « Sert à : verre et lanterne. », CALCULÉ à partir de Recipes.LIST.
-static func material_uses_text(block_id: int) -> String:
+## « Sert à : verre et lanterne. », CALCULÉ à partir de Recipes.LIST. Sans
+## recette : un bloc sert à bâtir, une provision à grignoter ; pour une autre
+## matière, "" (rien à dire).
+static func material_uses_text(e: Variant) -> String:
 	var names := PackedStringArray()
-	for r in Journal.recipes_using(block_id):
+	for r in Journal.recipes_using(e):
 		names.append(Recipes.get_display_name(r).to_lower())
-	return "Sert à : %s." % (Journal.join_and(names) if not names.is_empty() else "bâtir, tout simplement")
+	if not names.is_empty():
+		return "Sert à : %s." % Journal.join_and(names)
+	if e is int:
+		return "Sert à : bâtir, tout simplement."
+	return "Sert à : grignoter, ou faire plaisir à une bête." if Items.food_value(str(e)) > 0 else ""
 
 
 ## Ligne « découvert d'abord par » : « Découvert d'abord par Tom, jour 3. »
@@ -836,9 +848,9 @@ static func entry_hint(e: Dictionary) -> String:
 	return KeyLabels.fill(h if h is String else hint_text(e["cat"], e["key"]))
 
 
-## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc
-## (matière, recette, geste), losange (pierre de chemin, plein si elle est
-## rallumée), étoile (Pierre-Mère), spirale (fragment).
+## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc ou de
+## l'objet (matière, recette, geste), losange (pierre de chemin, plein si elle
+## est rallumée), étoile (Pierre-Mère), spirale (fragment).
 func _icon(cat: String, key: String, side: float) -> Control:
 	if cat == Journal.CONTREES:
 		return JournalMark.create(JournalMark.Kind.COLOR_SQUARE, side, region_color(key))
@@ -847,16 +859,14 @@ func _icon(cat: String, key: String, side: float) -> Control:
 	if cat == Journal.PIERRES:
 		return JournalMark.create(stone_mark_kind(key, waystones), side,
 			WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY if key == WS.MOTHER_KEY else STONE_LIT_COLOR_KEY])
-	var id := -1
+	var shown: Variant = GESTURE_ICONS.get(key)
 	if cat == Journal.MATIERES:
-		id = Blocks.id_of(key)
+		shown = Items.entry_of_saved(key)
 	elif not recipe_of(key).is_empty():
-		id = recipe_of(key)["out"]
-	else:
-		id = GESTURE_ICONS.get(key, -1)
-	if id < 0 or not Blocks.is_valid(id):
+		shown = recipe_of(key)["out"]
+	if shown == null:
 		return JournalMark.create(JournalMark.Kind.PENCIL_SQUARE, side)
-	var s := BlockSwatch.create(id, Vector2(side, side))
+	var s := ItemIcons.swatch(shown, Vector2(side, side))
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return s
 
@@ -920,19 +930,19 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 			if not read.is_empty():
 				_detail.add_child(_label(read, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.MATIERES:
-			var id := Blocks.id_of(key)
-			var found := material_found_text(id)
-			if not found.is_empty():
-				_detail.add_child(_label(found, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
-			if id >= 0:
-				_detail.add_child(_label(material_uses_text(id), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+			var known: Variant = Items.entry_of_saved(key)
+			if known != null:
+				for line in [material_found_text(known), material_uses_text(known)]:
+					if not line.is_empty():
+						_detail.add_child(_label(line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				_detail.add_child(_label("Ramassé pour la première fois : jour %d." % day, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		_:
 			if not r.is_empty():
 				_detail.add_child(_ingredients(r))
-				if r["station"]:
-					_detail.add_child(_label("À l'établi ou au totem.", WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+				var at: String = Recipes.STATION_AT.get(r["station"], "")
+				if not at.is_empty():
+					_detail.add_child(_label("%s." % (at.left(1).to_upper() + at.substr(1)), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				var what := "Fabriqué pour la première fois" if not r.is_empty() else "Noté"
 				_detail.add_child(_label("%s : jour %d." % [what, day], WS.JOURNAL_BODY_FONT_SIZE, _ink()))
@@ -1104,12 +1114,12 @@ func _ingredients(r: Dictionary) -> Control:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", PARAGRAPH_GAP * 2)
 	var ingredients: Dictionary = r["in"]
-	for id: int in ingredients:
+	for e: Variant in ingredients:
 		var item := HBoxContainer.new()
-		var s := BlockSwatch.create(id, Vector2(ROW_ICON, ROW_ICON))
+		var s := ItemIcons.swatch(e, Vector2(ROW_ICON, ROW_ICON))
 		s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		item.add_child(s)
-		var l := _label("%s ×%d" % [Blocks.get_display_name(id), ingredients[id]], WS.JOURNAL_BODY_FONT_SIZE, _ink())
+		var l := _label("%s ×%d" % [Items.entry_name(e), ingredients[e]], WS.JOURNAL_BODY_FONT_SIZE, _ink())
 		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		item.add_child(l)
 		flow.add_child(item)

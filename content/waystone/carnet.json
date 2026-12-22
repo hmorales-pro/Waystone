@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par »).",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt ») ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…).",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -132,6 +132,54 @@
 			"text": "Elle ne fond pas, même posée au soleil.",
 			"hint": "Tout en haut des montagnes.",
 			"log": "Ramassé de la neige."
+		},
+		"waystone:berries": {
+			"name": "Baies",
+			"text": "Sombres et sucrées, cachées entre les feuilles.",
+			"hint": "Le feuillage cache parfois autre chose que des feuilles.",
+			"log": "Glané des baies dans le feuillage."
+		},
+		"waystone:mushroom": {
+			"name": "Champignons des mares",
+			"text": "Ils poussent là où la boue ne sèche jamais.",
+			"hint": "La boue des mares n'est pas toujours vide.",
+			"log": "Trouvé des champignons dans la boue."
+		},
+		"waystone:seeds": {
+			"name": "Graines d'herbes",
+			"text": "Une poignée de graines blondes, restée entre les racines.",
+			"hint": "Sous une motte d'herbe, il reste parfois des graines.",
+			"log": "Trouvé des graines sous une motte."
+		},
+		"waystone:egg": {
+			"name": "Œuf",
+			"text": "Encore tiède, posé là comme un cadeau.",
+			"hint": "Certains oiseaux de la plaine laissent approcher qui marche doucement.",
+			"log": "Reçu un œuf."
+		},
+		"waystone:shed_antler": {
+			"name": "Bois de mue",
+			"text": "Tombé de lui-même, couvert d'un peu de mousse.",
+			"hint": "En forêt, les daguets perdent leurs bois sans qu'on leur fasse de mal.",
+			"log": "Ramassé un bois de mue."
+		},
+		"waystone:feather": {
+			"name": "Plume",
+			"text": "Si légère qu'on la sent à peine dans la main.",
+			"hint": "Les oiseaux des îlots et des cimes en laissent à qui approche doucement.",
+			"log": "Ramassé une plume."
+		},
+		"waystone:fleece": {
+			"name": "Toison",
+			"text": "Une touffe chaude, laissée sur les rochers.",
+			"hint": "Les chèvres des crêtes laissent un peu de laine à qui sait les approcher.",
+			"log": "Ramassé une toison."
+		},
+		"waystone:crab_shell": {
+			"name": "Mue de crabe",
+			"text": "Vide et légère, polie comme une perle. Son crabe a grandi.",
+			"hint": "Sur la plage, les crabes changent d'habit.",
+			"log": "Ramassé une mue de crabe."
 		}
 	},
 	"savoir_faire": {
@@ -176,6 +224,24 @@
 			"text": "Un peu de verre, un brin de mousse luisante, une planche : une lumière qui ne s'éteint pas.",
 			"hint": "Une mousse qui luit, enfermée dans du verre…",
 			"log": "Fabriqué la première lanterne."
+		},
+		"waystone:baked_egg": {
+			"name": "Œuf cuit",
+			"text": "Un œuf, un feu de camp, un peu de patience.",
+			"hint": "Un œuf, posé tout près d'un feu de camp…",
+			"log": "Cuit le premier œuf."
+		},
+		"waystone:berry_tart": {
+			"name": "Tourte aux baies",
+			"text": "Quatre poignées de baies, un œuf, et tout le camp sent bon.",
+			"hint": "Des baies, un œuf, un bon feu : il y a de quoi faire.",
+			"log": "Cuit la première tourte aux baies."
+		},
+		"waystone:seed_cake": {
+			"name": "Galette de graines",
+			"text": "Des graines d'herbes pilées, dorées sur la pierre chaude.",
+			"hint": "Les graines d'herbes, réunies près d'un feu…",
+			"log": "Cuit la première galette de graines."
 		},
 		"waystone:found_base": {
 			"name": "Fonder une base",

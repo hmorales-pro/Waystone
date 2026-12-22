@@ -84,11 +84,15 @@ const COUNT := 27
 ##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
 ##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
 ##   neige : la moitié)
+## - glean : objet qu'on glane parfois en cassant ce bloc là où la nature l'a
+##   mis (jalon 10) : {item (clé d'objet, Items), per_mille (chances sur
+##   1000)} ; le bloc lui-même se ramasse toujours (core/glean.gd)
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false},
 	{"key": "dirt", "name": "Terre", "color": Color("7a5533"), "solid": true, "transparent": false},
-	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false},
+	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
+		"glean": {"item": "waystone:seeds", "per_mille": 150}},
 	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
 	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
 		"look": "liquid"},
@@ -98,9 +102,10 @@ const DEFS := [
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false},
 	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false,
-		"look": "foliage", "cushion": 0.5},
+		"look": "foliage", "cushion": 0.5, "glean": {"item": "waystone:berries", "per_mille": 120}},
 	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
-	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false},
+	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false,
+		"glean": {"item": "waystone:mushroom", "per_mille": 200}},
 	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
 		"transparent": false, "emissive": true},
 	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false},
@@ -420,6 +425,13 @@ static func cushion_of(id: int) -> float:
 	if not is_valid(id):
 		return 0.0
 	return clampf(float(get_def(id).get("cushion", 0.0)), 0.0, 1.0)
+
+
+## Ce qu'on glane parfois en cassant ce bloc là où la nature l'a mis (réglage
+## `glean`) : {item (clé d'objet), per_mille}, {} s'il ne cache rien (id
+## inconnu compris).
+static func glean_of(id: int) -> Dictionary:
+	return get_def(id).get("glean", {}) if is_valid(id) else {}
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

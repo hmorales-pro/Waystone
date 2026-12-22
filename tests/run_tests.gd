@@ -141,6 +141,11 @@ func _run() -> void:
 	_test("seed : grands nombres", _test_seed_overflow)
 	_test("inventaire", _test_inventory)
 	_test("recettes : données, refus, tout ou rien", _test_recipes)
+	_test("objets : items.json, fichier abîmé, entrées, quoi manger", _test_items_content)
+	_test("objets : inventaire mêlé, plafonds, inconnus gardés, version sans objets", _test_item_inventory)
+	_test("objets : recettes à ingrédients mêlés, postes, exemplaire unique, carnet", _test_item_recipes)
+	_test("glanage : tirage, une fois par position et par jour, plafond, redémarrage", _test_glean)
+	_test("objets : icônes dessinées par le jeu, bourse par défaut", _test_item_icons)
 	_test("modifications : blocs posés autour d'un point (établi)", _test_find_blocks_near)
 	_test("modifications : index des sources de lumière", _test_light_index)
 	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
@@ -248,6 +253,7 @@ func _run() -> void:
 	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
+	await _test_async("objets en partie : glaner, annonce, carnet, sac, cuisine au feu", _test_solo_items)
 	await _test_async("cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde", _test_solo_time)
 	await _test_async("règles du monde et compteur de jours en partie (Balade)", _test_solo_rules_and_days)
 	await _test_async("lumières des blocs : lanternes posées, cassées, plus proches, jour", _test_block_lights)
@@ -955,7 +961,8 @@ func _test_waystone_blocks() -> void:
 		check(Blocks.look_of(id) == Blocks.LOOK_CRAFTED, "%s : bloc fabriqué (biseau, motif net)" % key)
 		check(id < WS.BASE_BLOCK_IDS and Blocks.id_of(Blocks.text_key(id)) == id, "%s : id de base, clé texte" % key)
 		for r: Dictionary in Recipes.LIST:
-			check(r["out"] != id and not r["in"].has(id), "recette %s sans %s" % [r["key"], key])
+			check(not Items.same_entry(r["out"], id) and Recipes.ingredient_count(r, id) == 0,
+				"recette %s sans %s" % [r["key"], key])
 	# Signes : spirale éteinte endormie, spirale pleine allumée (autre forme).
 	check(Blocks.mark_of(Blocks.WAYSTONE_DORMANT) == "spiral" and Blocks.mark_of(Blocks.MOTHER_DORMANT) == "spiral"
 		and Blocks.mark_of(Blocks.WAYSTONE_LIT) == "spiral_lit" and Blocks.mark_of(Blocks.MOTHER_LIT) == "spiral_lit"
@@ -8305,20 +8312,282 @@ func _test_inventory() -> void:
 	check(copy.to_save() == {"999": 5, "abc": 2}, "mais les clés inconnues sont gardées telles quelles (%s)" % copy.to_save())
 
 
-## Biomes dont dépend un bloc : celui dont il est la ressource, ou ceux de
-## ses ingrédients (récursivement) s'il se fabrique.
-func _biomes_needed(id: int, depth: int = 0) -> Dictionary:
+# --- Objets qui ne sont pas des blocs, glanage (jalon 10) --------------------------------
+
+func _test_items_content() -> void:
+	var warnings: Array = []
+	var reg := Items.load_path(WS.ITEMS_CONTENT_PATH, warnings)
+	check(warnings.is_empty() and reg.size() == 13, "items.json : 13 objets, aucun avertissement (%d, %s)" % [reg.size(), warnings])
+	check(Items.registry() == reg and Items.registry().is_read_only(), "registre du jeu : le même, figé")
+	var ok := true
+	for key: String in reg:
+		var d: Dictionary = reg[key]
+		var fine: bool = Animals.is_namespaced(key) and Blocks.id_of(key) < 0 and WS.ITEM_KINDS.has(d["kind"]) \
+			and (int(d["food"]) > 0) == (d["kind"] == WS.ITEM_KIND_FOOD) and WS.ITEM_ICON_SHAPES.has(d["icon"]["shape"]) \
+			and d["icon"]["shape"] != WS.ITEM_ICON_DEFAULT
+		if d["kind"] == WS.ITEM_KIND_TOOL:
+			fine = fine and d["max"] == 1 and WS.TOOL_EFFECTS.has(d["tool"].get("effect")) \
+				and Animals.is_namespaced(d["tool"]["family"]) and int(d["tool"]["extra"]) > 0 \
+				and not str(d["one"]).begins_with("«")
+		else:
+			fine = fine and d["max"] == WS.STACK_MAX and d["tool"].is_empty()
+		if not fine:
+			ok = false
+			printerr("    objet %s mal décrit : %s" % [key, d])
+	check(ok, "objets : clé avec espace de noms qui n'est pas celle d'un bloc, sorte, nourriture, outils, icône")
+	check(Items.food_value("waystone:berries") == 1 and Items.food_value("waystone:berry_tart") == 6
+		and Items.food_value("waystone:feather") == 0 and Items.food_value("waystone:axe") == 0, "crans d'appétit")
+	# Ce que les bêtes donnent et aiment existe.
+	var known := true
+	for species: String in Animals.registry():
+		var a: Dictionary = Animals.registry()[species]
+		var gift: Dictionary = a.get("gift", {})
+		if not gift.is_empty():
+			known = known and Items.is_known(str(gift["item"]))
+		for liked: Variant in a.get("likes", []):
+			known = known and Items.is_known(str(liked))
+	check(known, "présents et goûts des bêtes : des objets connus")
+
+	# Fichier abîmé ou d'un pack : ignoré ou ramené à un défaut, avec un avertissement.
+	warnings = []
+	check(Items.parse("{", warnings).is_empty() and Items.parse("", warnings).is_empty()
+		and Items.parse("{\"items\": 3}", warnings).is_empty() and warnings.size() == 3, "fichier illisible : rien, un avertissement chacun")
+	warnings = []
+	reg = Items.parse(JSON.stringify({"items": {"waystone:stone": {"name": "Faux bloc"}, "sans_espace": {}, "pack:rien": 4,
+		"pack:sucre": {"name": "Sucre", "kind": "waystone:magie", "food": 5, "icon": {"shape": "pack:cristal", "color": "bleu"}},
+		"pack:miel": {"kind": "food", "food": 900, "max": 0}, "pack:pain": {"kind": "food"},
+		"pack:rabot": {"name": "Rabot", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "pack:vol"}}}}, "", false), warnings)
+	check(reg.keys() == ["pack:sucre", "pack:miel", "pack:pain", "pack:rabot"], "clé de bloc, sans espace de noms, illisible : ignorées (%s)" % [reg.keys()])
+	check(Items.kind("pack:sucre", reg) == WS.ITEM_KIND_DEFAULT and Items.food_value("pack:sucre", reg) == 0
+		and reg["pack:sucre"]["icon"]["shape"] == WS.ITEM_ICON_DEFAULT, "sorte et forme d'icône inconnues : matière, bourse")
+	check(Items.food_value("pack:miel", reg) == WS.ITEM_FOOD_MAX and Items.max_of("pack:miel", reg) == 1
+		and Items.food_value("pack:pain", reg) == 1, "nombres ramenés dans leurs bornes")
+	check(Items.tool_of("pack:rabot", reg).is_empty() and Items.kind("pack:rabot", reg) == WS.ITEM_KIND_TOOL
+		and warnings.any(func(w: String) -> bool: return w.contains("pack:vol")), "effet d'outil inconnu : aucun effet, un avertissement")
+	check(warnings.size() == 9, "un avertissement par défaut trouvé (%s)" % [warnings])
+	check(not Items.is_known("pack:absent") and Items.display_name("pack:absent") != "" and Items.max_of("pack:absent") == WS.STACK_MAX,
+		"objet inconnu : une définition neutre, pas d'erreur")
+
+	# Entrées : un id et une clé ne sont jamais la même chose.
+	check(Items.same_entry(3, 3) and Items.same_entry("waystone:egg", "waystone:egg") and not Items.same_entry(3, "3")
+		and not Items.same_entry("waystone:stone", Blocks.STONE), "same_entry")
+	check(Items.entry_name(Blocks.STONE) == "Pierre" and Items.entry_name("waystone:egg") == "Œuf"
+		and Items.entry_save_key(Blocks.STONE) == "waystone:stone" and Items.entry_save_key("waystone:egg") == "waystone:egg", "nom et clé d'une entrée")
+	check(Items.same_entry(Items.entry_of_saved("1"), 1) and Items.same_entry(Items.entry_of_saved("waystone:stone"), Blocks.STONE)
+		and Items.same_entry(Items.entry_of_saved("waystone:egg"), "waystone:egg") and Items.entry_of_saved("pack:absent") == null,
+		"entry_of_saved : id, clé de bloc, clé d'objet, inconnue")
+
+	# Nourriture qui comble un creux sans gaspiller.
+	var inv := Inventory.new()
+	check(Items.best_food(inv, 3) == "", "rien à manger")
+	inv.add_item("waystone:berry_tart")
+	inv.add_item("waystone:berries", 2)
+	inv.add_item("waystone:feather", 4)
+	check(Items.best_food(inv, 1) == "waystone:berries" and Items.best_food(inv, 5) == "waystone:berries"
+		and Items.best_food(inv, 7) == "waystone:berry_tart" and Items.best_food(inv, 0) == "",
+		"creux de 1 : une baie ; de 7 : la tourte ; aucun : rien")
+	inv.remove_item("waystone:berries", 2)
+	check(Items.best_food(inv, 1) == "waystone:berry_tart", "rien d'autre : la tourte, même pour un petit creux")
+	inv.remove_item("waystone:berry_tart")
+	check(Items.best_food(inv, 5) == "", "une plume ne se mange pas")
+
+
+func _test_item_inventory() -> void:
+	var inv := Inventory.new()
+	var changes := [0]
+	inv.changed.connect(func() -> void: changes[0] += 1)
+	check(inv.add_item("waystone:berries", 3) == 3 and inv.get_item("waystone:berries") == 3 and inv.has_item("waystone:berries", 3)
+		and not inv.is_empty() and changes[0] == 1, "ajout d'un objet")
+	check(inv.add_item("pack:absent") == 0 and inv.add_item("waystone:stone") == 0 and inv.add_item("waystone:egg", 0) == 0
+		and not inv.can_add_item("pack:absent"), "objet inconnu, clé de bloc, nombre nul : rien")
+	check(not inv.remove_item("waystone:berries", 4) and not inv.remove_item("waystone:egg") and inv.get_item("waystone:berries") == 3,
+		"retrait refusé s'il n'y en a pas assez")
+	check(inv.add_item("waystone:axe", 3) == 1 and not inv.can_add_item("waystone:axe") and inv.add_item("waystone:axe") == 0,
+		"un outil : un seul exemplaire")
+	inv.add_item("waystone:seeds", WS.STACK_MAX + 5)
+	check(inv.get_item("waystone:seeds") == WS.STACK_MAX, "plafond STACK_MAX")
+	inv.remove_item("waystone:seeds", WS.STACK_MAX - 2)
+	# Blocs et objets par « entrée ».
+	check(inv.add_entry(Blocks.STONE, 12) == 12 and inv.add_entry("waystone:egg") == 1 and inv.count_of(Blocks.STONE) == 12
+		and inv.count_of("waystone:egg") == 1 and inv.remove_entry("waystone:egg") and inv.remove_entry(Blocks.STONE, 2)
+		and inv.can_add_entry(Blocks.STONE) and inv.can_add_entry("waystone:egg"), "add_entry, count_of, remove_entry : l'un ou l'autre")
+	check(inv.item_keys() == ["waystone:berries", "waystone:seeds", "waystone:axe"], "objets possédés, dans l'ordre du registre (%s)" % [inv.item_keys()])
+	# Sauvegarde : un seul dictionnaire par clé ; réseau : blocs par id, objets par clé.
+	var saved := inv.to_save()
+	check(saved == {"waystone:stone": 10, "waystone:berries": 3, "waystone:seeds": 2, "waystone:axe": 1}, "sauvegarde mêlée (%s)" % saved)
+	check(inv.to_network() == {str(Blocks.STONE): 10, "waystone:berries": 3, "waystone:seeds": 2, "waystone:axe": 1}, "réseau (%s)" % inv.to_network())
+	var copy := Inventory.new()
+	copy.load_dict(JSON.parse_string(JSON.stringify(saved)))
+	check(copy.to_save() == saved, "relue à l'identique (JSON)")
+	var client := Inventory.new()
+	client.load_dict(inv.to_network())
+	check(client.to_save() == saved, "aller-retour par le réseau")
+	# Objet inconnu, nombres absurdes, trop d'outils (réglé autrement ailleurs).
+	copy.load_dict({"waystone:berries": 2.0, "pack:sucre": 4.0, "pack:lettre": {"texte": "a"}, "waystone:egg": -3, "waystone:feather": "x",
+		"waystone:axe": 2})
+	check(copy.to_save() == {"waystone:berries": 2, "pack:sucre": 4, "pack:lettre": {"texte": "a"}, "waystone:axe": 2}
+		and copy.to_network() == {"waystone:berries": 2, "waystone:axe": 2}, "objets inconnus gardés tels quels, jamais envoyés (%s)" % copy.to_save())
+	check(not copy.can_add_item("waystone:axe") and copy.add_item("waystone:axe") == 0 and copy.get_item("waystone:axe") == 2, "un de trop : gardé, jamais un de plus")
+	# Une version qui ne connaît aucun objet garde tout et le réécrit.
+	var bare := Inventory.new()
+	bare.items_registry = {}
+	bare.load_dict(JSON.parse_string(JSON.stringify(saved)))
+	check(bare.get_count(Blocks.STONE) == 10 and bare.item_keys().is_empty() and bare.add_item("waystone:berries") == 0
+		and bare.get_unknown().size() == 3 and bare.to_save() == saved, "registre vide : objets gardés et réécrits à l'identique (%s)" % bare.to_save())
+	bare.load_dict({"waystone:berries": 3})
+	check(bare.is_empty(), "rien de connu : sac vide")
+	# Fichier du joueur complet.
+	var p := ServerPlayer.new(4, "Glaneuse", "")
+	p.inventory.load_dict(saved)
+	var again := ServerPlayer.new(5, "Glaneuse", "")
+	again.load_dict(JSON.parse_string(JSON.stringify(p.to_dict())))
+	check(again.inventory.to_save() == saved, "objets relus du fichier du joueur")
+
+
+func _test_item_recipes() -> void:
+	var tart := Recipes.find("berry_tart")
+	var inv := Inventory.new()
+	inv.add_item("waystone:berries", 4)
+	check(Recipes.refusal(inv, tart, 1, true) == "il manque : 1 Œuf", "« %s »" % Recipes.refusal(inv, tart, 1, true))
+	check(Recipes.refusal(inv, tart, 1, false) == "il faut être près d'un feu de camp", "loin du feu : refusé d'abord")
+	check(not Recipes.apply(inv, tart, 1) and inv.to_save() == {"waystone:berries": 4}, "refusé : rien ne change")
+	inv.add_item("waystone:egg", 2)
+	check(Recipes.apply(inv, tart, 1) and inv.to_save() == {"waystone:egg": 1, "waystone:berry_tart": 1}, "tourte faite (%s)" % inv.to_save())
+	check(Recipes.get_display_name(tart) == "Tourte aux baies", "nom du résultat")
+	# Blocs et objets mêlés (l'étape 10 en aura de vraies), exemplaire unique.
+	var axe := {"key": "essai", "in": {Blocks.PLANKS: 2, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1, "station": Recipes.STATION_BENCH}
+	inv.load_dict({})
+	inv.add(Blocks.PLANKS, 6)
+	check(Recipes.refusal(inv, axe, 1, true) == "il manque : 1 Bois de mue", "ingrédients mêlés : l'objet manque")
+	inv.add_item("waystone:shed_antler", 3)
+	check(Recipes.refusal(inv, axe, 2, true) == Recipes.REFUSAL_SINGLE and Recipes.apply(inv, axe, 1), "un outil à la fois")
+	check(inv.to_save() == {"waystone:planks": 4, "waystone:shed_antler": 2, "waystone:axe": 1}, "ingrédients mêlés retirés (%s)" % inv.to_save())
+	check(Recipes.refusal(inv, axe, 1, true) == "tu as déjà une hache" and not Recipes.apply(inv, axe, 1)
+		and inv.get_item("waystone:shed_antler") == 2, "« %s », rien de perdu" % Recipes.refusal(inv, axe, 1, true))
+	check(Recipes.refusal(inv, {"key": "essai", "in": {Blocks.PLANKS: 1}, "out": Blocks.SAND, "n": 1, "station": "pack:four"}, 1, false)
+		== "il faut être %s" % Recipes.STATION_NEAR_UNKNOWN, "poste d'un pack absent : refusé, sans erreur")
+	check(Recipes.makes("waystone:baked_egg") and Recipes.makes(Blocks.PLANKS) and not Recipes.makes("waystone:berries")
+		and not Recipes.makes(Blocks.STONE) and Recipes.ingredient_count(tart, "waystone:berries") == 4
+		and Recipes.ingredient_count(tart, Blocks.STONE) == 0, "makes, ingredient_count")
+	# Carnet : matières (rien ne les fabrique) et recettes.
+	check(Journal.is_material("waystone:berries") and Journal.is_material("waystone:egg") and Journal.is_material("waystone:fleece")
+		and not Journal.is_material("waystone:baked_egg") and not Journal.is_material("waystone:axe")
+		and not Journal.is_material("pack:absent"), "matières du carnet : ni plat cuisiné, ni outil, ni inconnu")
+	check(Journal.recipe_key("berry_tart") == "waystone:berry_tart", "savoir-faire : la clé de la recette")
+
+
+func _test_glean() -> void:
+	# Réglage des blocs : objet connu, chances entre 0 et 1000.
+	var settings := {}
+	for id in Blocks.COUNT:
+		var g := Blocks.glean_of(id)
+		if not g.is_empty():
+			settings[id] = g
+			check(Items.is_known(g["item"]) and int(g["per_mille"]) > 0 and int(g["per_mille"]) < WS.GLEAN_PER_MILLE_MAX
+				and Blocks.is_breakable(id), "%s : réglage glean" % Blocks.get_display_name(id))
+	check(settings.keys() == [Blocks.GRASS, Blocks.LEAVES, Blocks.MUD], "herbe, feuillage et boue se glanent (%s)" % [settings.keys()])
+	check(Glean.sources_text("waystone:berries") == "feuillage" and Glean.sources("waystone:egg").is_empty(), "où ça se glane")
+	# Tirage pur : le même partout, ~12 % du feuillage, sans motif évident.
+	var hits := {}
+	var same := true
+	for i in 10000:
+		var pos := Vector3i(300 + i % 100, 60 + i % 7, 900 + i / 100)
+		var item := Glean.item_at(TEST_SEED, Blocks.LEAVES, pos)
+		same = same and item == Glean.item_at(TEST_SEED, Blocks.LEAVES, pos)
+		if not item.is_empty():
+			hits[pos] = item
+	check(same and hits.values().all(func(v: String) -> bool: return v == "waystone:berries"), "même position, même résultat")
+	check(absf(hits.size() / 10000.0 - 0.12) < 0.02, "feuillage : %.1f %% de baies" % (hits.size() / 100.0))
+	var elsewhere := 0
+	var above := 0
+	for pos: Vector3i in hits:
+		elsewhere += int(Glean.item_at(TEST_SEED + 1, Blocks.LEAVES, pos) != "")
+		above += int(Glean.item_at(TEST_SEED, Blocks.LEAVES, pos + Vector3i.UP) != "")
+	check(elsewhere < hits.size() / 4 and above < hits.size() / 4, "autre seed ou bloc d'au-dessus : un autre tirage (%d, %d sur %d)"
+		% [elsewhere, above, hits.size()])
+	check(Glean.item_at(TEST_SEED, Blocks.STONE, hits.keys()[0]) == "", "la pierre ne cache rien")
+
+	# Le serveur : une fois par position et par jour, plafond, sac plein.
+	var spots: Array = hits.keys()
+	check(spots.size() > WS.GLEAN_DAILY_MAX + 4, "assez de feuillages à baies pour la suite")
+	var g := Gleaner.new()
+	var p := ServerPlayer.new(5, "Zoe", "")
+	var other := ServerPlayer.new(6, "Tom", "")
+	check(p.glean == null and not p.to_dict().has("glean"), "rien glané : aucun champ dans le fichier")
+	check(g.glean(p, TEST_SEED, Blocks.LEAVES, spots[0], 3) == "waystone:berries" and p.inventory.get_item("waystone:berries") == 1
+		and p.glean == {"day": 3, "n": 1}, "une baie, comptée (%s)" % [p.glean])
+	check(g.glean(p, TEST_SEED, Blocks.LEAVES, spots[0], 3) == "" and g.glean(other, TEST_SEED, Blocks.LEAVES, spots[0], 3) == "",
+		"la même position le même jour : plus rien, pour personne")
+	check(g.glean(p, TEST_SEED, Blocks.LEAVES, spots[0], 4) == "waystone:berries" and p.glean == {"day": 4, "n": 1}, "le lendemain : de nouveau")
+	p.inventory.add_item("waystone:berries", WS.STACK_MAX)
+	check(g.glean(p, TEST_SEED, Blocks.LEAVES, spots[1], 4) == "" and p.glean["n"] == 1, "sac plein : rien, rien de compté")
+	check(g.glean(other, TEST_SEED, Blocks.LEAVES, spots[1], 4) == "waystone:berries", "la position reste à glaner pour un autre")
+	p.inventory.load_dict({})
+	var got := 1
+	for i in range(2, spots.size()):
+		got += int(g.glean(p, TEST_SEED, Blocks.LEAVES, spots[i], 4) != "")
+	check(got == WS.GLEAN_DAILY_MAX and p.glean["n"] == WS.GLEAN_DAILY_MAX, "au plus %d par jour (%d)" % [WS.GLEAN_DAILY_MAX, got])
+	# Redémarrage le même jour : mémoire des positions perdue, le plafond tient.
+	var stored: Dictionary = JSON.parse_string(JSON.stringify(p.to_dict()))
+	var back := ServerPlayer.new(7, "Zoe", "")
+	back.load_dict(stored)
+	var g2 := Gleaner.new()
+	check(back.glean == {"day": 4, "n": WS.GLEAN_DAILY_MAX} and g2.glean(back, TEST_SEED, Blocks.LEAVES, spots[0], 4) == "",
+		"serveur redémarré le même jour : le plafond tient (%s)" % [back.glean])
+	check(g2.glean(back, TEST_SEED, Blocks.LEAVES, spots[0], 5) == "waystone:berries", "le lendemain : on glane de nouveau")
+	# Une version sans glanage garde le compteur ; une valeur abîmée ne bloque rien.
+	var old_known: Array[String] = ServerPlayer.KNOWN_KEYS.duplicate()
+	check(old_known.has("glean"), "glean : clé connue du fichier")
+	old_known.erase("glean")
+	check(SaveData.unknown_fields(stored, old_known) == {"glean": {"day": 4, "n": WS.GLEAN_DAILY_MAX}}, "version sans glanage : compteur gardé tel quel")
+	for odd: Variant in ["x", 12, [], {"day": "hier", "n": []}, {"day": 9, "n": -4}]:
+		stored["glean"] = odd
+		back.load_dict(stored)
+		check(back.to_dict()["glean"] == odd and Glean.count_on(back.glean, 9) == 0, "compteur illisible %s : gardé, compté 0" % [odd])
+	back.glean = {"day": 9, "n": 2, "pack": "a"}
+	check(Glean.count_one(back.glean, 9) == {"day": 9, "n": 3, "pack": "a"} and Glean.count_one("x", 9) == {"day": 9, "n": 1},
+		"champs inconnus du compteur gardés")
+
+
+func _test_item_icons() -> void:
+	var seen := {}
+	for key in Items.keys():
+		var tex := ItemIcons.icon(key)
+		check(tex != null and tex.get_width() == tex.get_height() and tex.get_width() > 0 and tex == ItemIcons.icon(key), "%s : une icône, gardée" % key)
+		var image := tex.get_image()
+		check(image.get_pixel(0, 0).a < 0.05 and not image.is_invisible(), "%s : dessinée sur fond transparent" % key)
+		seen[image.get_data().hex_encode().hash()] = true
+	check(seen.size() == Items.keys().size(), "une icône différente par objet (%d)" % seen.size())
+	var pouch := ItemIcons.build_image(WS.ITEM_ICON_DEFAULT, ItemIcons.DEFAULT_COLORS[WS.ITEM_ICON_DEFAULT])
+	check(ItemIcons.build_image("pack:inconnue", ItemIcons.DEFAULT_COLORS[WS.ITEM_ICON_DEFAULT]).get_data() == pouch.get_data()
+		and ItemIcons.icon("pack:absent").get_image().get_data() == pouch.get_data(), "forme ou objet inconnus : la bourse")
+	var block := ItemIcons.swatch(Blocks.STONE, Vector2(24, 24))
+	var item := ItemIcons.swatch("waystone:egg", Vector2(24, 24))
+	check(block is BlockSwatch and item is TextureRect and (item as TextureRect).texture == ItemIcons.icon("waystone:egg")
+		and item.custom_minimum_size == Vector2(24, 24), "pastille d'un bloc, icône d'un objet, à la taille demandée")
+	block.free()
+	item.free()
+
+
+## Biomes dont dépend un bloc ou un objet : celui dont le bloc est la
+## ressource, ou ceux des ingrédients (récursivement) s'il se fabrique.
+func _biomes_needed(entry: Variant, depth: int = 0) -> Dictionary:
 	var out := {}
-	var b := Biomes.biome_of_resource(id)
+	var b := Biomes.biome_of_resource(entry) if entry is int else -1
 	if b >= 0:
 		out[b] = true
 	if depth > Recipes.LIST.size():
 		return out
 	for r: Dictionary in Recipes.LIST:
-		if r["out"] == id:
-			for ing: int in r["in"]:
+		if Items.same_entry(r["out"], entry):
+			for ing: Variant in r["in"]:
 				out.merge(_biomes_needed(ing, depth + 1))
 	return out
+
+
+## Vrai si l'entrée peut être dans un inventaire : bloc posable ou objet connu.
+func _can_be_held(entry: Variant) -> bool:
+	return Blocks.is_placeable(entry) if entry is int else Items.is_known(str(entry))
 
 
 func _test_recipes() -> void:
@@ -8330,15 +8599,16 @@ func _test_recipes() -> void:
 		check(not keys.has(r["key"]), "clé unique : %s" % r["key"])
 		keys[r["key"]] = true
 		check(Recipes.find(r["key"]) == r, "find(%s)" % r["key"])
-		if not Blocks.is_placeable(r["out"]) or int(r["n"]) < 1 or r["in"].is_empty() or r["in"].has(r["out"]):
+		if not _can_be_held(r["out"]) or int(r["n"]) < 1 or r["in"].is_empty() \
+				or Recipes.ingredient_count(r, r["out"]) > 0:
 			data_ok = false
 			printerr("    recette %s : résultat invalide" % r["key"])
-		for id: int in r["in"]:
-			used[id] = true
-			if not Blocks.is_placeable(id) or int(r["in"][id]) < 1:
+		for e: Variant in r["in"]:
+			used[e] = true
+			if not _can_be_held(e) or int(r["in"][e]) < 1:
 				data_ok = false
-				printerr("    recette %s : ingrédient %d invalide" % [r["key"], id])
-	check(data_ok, "ingrédients et résultats posables, aucun résultat qui soit son propre ingrédient")
+				printerr("    recette %s : ingrédient %s invalide" % [r["key"], e])
+	check(data_ok, "ingrédients et résultats : blocs posables ou objets connus, aucun résultat qui soit son propre ingrédient")
 	check(Recipes.find("inconnue").is_empty() and Recipes.find("").is_empty() and Recipes.find("PLANKS").is_empty(),
 		"clé inconnue : {}")
 	for b: int in Biomes.LAND:
@@ -8346,10 +8616,19 @@ func _test_recipes() -> void:
 		check(used.has(res), "la ressource de %s (%s) sert à une recette" % [Biomes.get_display_name(b), Blocks.get_display_name(res)])
 	var lantern_biomes := _biomes_needed(Blocks.LANTERN)
 	check(lantern_biomes.size() >= 3, "la lanterne demande au moins 3 biomes (%s)" % [lantern_biomes.keys()])
-	check(Recipes.STATIONS.has(Blocks.WORKBENCH) and Recipes.STATIONS.has(Blocks.TOTEM), "établi et totem servent d'établi")
-	check(not Recipes.find("planks")["station"] and not Recipes.find("workbench")["station"]
-		and not Recipes.find("campfire")["station"], "planches, établi, feu de camp : sans établi")
-	check(Recipes.find("glass")["station"] and Recipes.find("lantern")["station"], "verre, lanterne : à l'établi")
+	check(Recipes.STATIONS[Recipes.STATION_BENCH] == [Blocks.WORKBENCH, Blocks.TOTEM]
+		and Recipes.STATIONS[Recipes.STATION_FIRE] == [Blocks.CAMPFIRE],
+		"établi et totem servent d'établi, le feu de camp de cuisine")
+	for r: Dictionary in Recipes.LIST:
+		var s: String = r["station"]
+		check(s == Recipes.STATION_NONE or (Recipes.STATIONS.has(s) and Recipes.STATION_NEAR.has(s)
+			and Recipes.STATION_AT.has(s)), "%s : poste connu, avec ses textes (« %s »)" % [r["key"], s])
+	check(Recipes.find("planks")["station"] == "" and Recipes.find("workbench")["station"] == ""
+		and Recipes.find("campfire")["station"] == "", "planches, établi, feu de camp : n'importe où")
+	check(Recipes.find("glass")["station"] == "bench" and Recipes.find("lantern")["station"] == "bench",
+		"verre, lanterne : à l'établi")
+	check(Recipes.find("baked_egg")["station"] == "fire" and Recipes.find("berry_tart")["station"] == "fire"
+		and Recipes.find("seed_cake")["station"] == "fire", "œuf cuit, tourte, galette : au feu de camp")
 
 	# Refus, dans l'ordre : nombre, établi, ingrédients, place.
 	var lantern := Recipes.find("lantern")
@@ -8358,7 +8637,9 @@ func _test_recipes() -> void:
 		check(Recipes.refusal(inv, lantern, t, false).begins_with("nombre de fabrications invalide"),
 			"%d fabrication(s) : refusé" % t)
 	check(Recipes.refusal(inv, {}, 1, true) == Recipes.REFUSAL_UNKNOWN, "recette vide : inconnue")
-	check(Recipes.refusal(inv, lantern, 1, false) == Recipes.REFUSAL_STATION, "sans établi : refusé avant les ingrédients")
+	check(Recipes.refusal(inv, lantern, 1, false) == "il faut être près d'un établi ou d'un totem"
+		and Recipes.refusal(inv, lantern, 1, false) == Recipes.station_refusal("bench"),
+		"sans établi : refusé avant les ingrédients")
 	check(Recipes.refusal(inv, lantern, 2, true) == "il manque : 2 Verre, 2 Mousse luisante, 2 Planches",
 		"il manque : tout, multiplié par 2 (%s)" % Recipes.refusal(inv, lantern, 2, true))
 	inv.add(Blocks.GLASS, 1)
@@ -8381,10 +8662,10 @@ func _test_recipes() -> void:
 	# Chaque recette, une fois, avec juste ce qu'il faut.
 	for r: Dictionary in Recipes.LIST:
 		var one := Inventory.new()
-		for id: int in r["in"]:
-			one.add(id, r["in"][id])
+		for e: Variant in r["in"]:
+			one.add_entry(e, r["in"][e])
 		check(Recipes.has_ingredients(one, r) and Recipes.apply(one, r, 1)
-			and one.get_count(r["out"]) == r["n"] and one.to_save().size() == 1,
+			and one.count_of(r["out"]) == r["n"] and one.to_save().size() == 1,
 			"%s : fabriquée avec juste ses ingrédients (%s)" % [r["key"], one.to_save()])
 	# Lots : 64 d'un coup, pas 65 ; ×5 demande 5 fois les ingrédients.
 	var planks := Recipes.find("planks")
@@ -8433,19 +8714,25 @@ func _test_recipes() -> void:
 	# Établi à portée : seulement les blocs posés (modifications), Tchebychev.
 	var edits := ChunkEdits.new()
 	var eye := Vector3(100.5, 70.7, 200.5) # bloc des yeux : (100, 70, 200)
-	check(not Recipes.station_near(edits, eye), "aucun établi")
+	var bench := Recipes.STATION_BENCH
+	check(not Recipes.station_near(edits, eye, bench) and not Recipes.station_near(edits, eye, Recipes.STATION_FIRE)
+		and Recipes.station_near(edits, eye, Recipes.STATION_NONE), "aucun poste ; une recette sans poste s'en passe")
 	edits.set_block(Vector3i(104, 66, 196), Blocks.WORKBENCH, Blocks.AIR)
-	check(Recipes.station_near(edits, eye), "établi à 4 blocs (en diagonale) : à portée")
+	check(Recipes.station_near(edits, eye, bench) and not Recipes.station_near(edits, eye, Recipes.STATION_FIRE),
+		"établi à 4 blocs (en diagonale) : à portée, mais ce n'est pas un feu")
 	edits.set_block(Vector3i(104, 66, 196), Blocks.AIR, Blocks.AIR)
 	edits.set_block(Vector3i(95, 70, 200), Blocks.WORKBENCH, Blocks.AIR)
 	edits.set_block(Vector3i(100, 75, 200), Blocks.TOTEM, Blocks.AIR)
 	edits.set_block(Vector3i(101, 70, 200), Blocks.STONE, Blocks.AIR)
 	edits.set_block(Vector3i(100, 69, 201), Blocks.LANTERN, Blocks.AIR)
-	check(not Recipes.station_near(edits, eye), "à 5 blocs : hors de portée ; pierre et lanterne ne comptent pas")
+	check(not Recipes.station_near(edits, eye, bench), "à 5 blocs : hors de portée ; pierre et lanterne ne comptent pas")
 	edits.set_block(Vector3i(100, 74, 200), Blocks.TOTEM, Blocks.AIR)
-	check(Recipes.station_near(edits, eye), "totem à 4 blocs au-dessus : à portée")
+	check(Recipes.station_near(edits, eye, bench), "totem à 4 blocs au-dessus : à portée")
 	edits.set_block(Vector3i(100, 74, 200), Blocks.AIR, Blocks.AIR)
-	check(not Recipes.station_near(edits, eye), "totem retiré : plus d'établi")
+	check(not Recipes.station_near(edits, eye, bench), "totem retiré : plus d'établi")
+	edits.set_block(Vector3i(103, 69, 200), Blocks.CAMPFIRE, Blocks.AIR)
+	check(Recipes.station_near(edits, eye, Recipes.STATION_FIRE) and not Recipes.station_near(edits, eye, bench)
+		and not Recipes.station_near(edits, eye, "four_d_un_pack"), "feu de camp : la cuisine seulement ; poste inconnu : jamais")
 
 
 ## L'index des sources de lumière (ChunkEdits.find_lights_near, utilisé par
@@ -8557,10 +8844,10 @@ func _test_find_blocks_near() -> void:
 	var runs := 20
 	var t0 := Time.get_ticks_usec()
 	for i in runs:
-		Recipes.station_near(full, eye)
+		Recipes.station_near(full, eye, Recipes.STATION_BENCH)
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0 / runs
 	print("    établi cherché dans 8 chunks pleins (%d blocs posés) : %.3f ms" % [full.get_edit_count(), ms])
-	check(not Recipes.station_near(full, eye) and ms < CRAFT_BENCH_MAX_MS,
+	check(not Recipes.station_near(full, eye, Recipes.STATION_BENCH) and ms < CRAFT_BENCH_MAX_MS,
 		"recherche de l'établi < %.1f ms (%.3f ms)" % [CRAFT_BENCH_MAX_MS, ms])
 
 
@@ -8767,7 +9054,8 @@ func _test_unknown_blocks() -> void:
 		and not Blocks.is_replaceable(u) and Blocks.is_solid(u) and Blocks.light_of(u).is_empty()
 		and not Blocks.is_emissive(u), "bloc inconnu : solide, ni posable, ni cassable, ni remplaçable, n'éclaire pas")
 	for r: Dictionary in Recipes.LIST:
-		check(r["out"] != u and not r["in"].has(u), "recette %s sans bloc inconnu" % r["key"])
+		check(not Items.same_entry(r["out"], u) and Recipes.ingredient_count(r, u) == 0,
+			"recette %s sans bloc inconnu" % r["key"])
 	check(Biomes.biome_of_resource(u) < 0, "aucun biome ne le fournit")
 	var shape := WorldShape.new(TEST_SEED)
 	var spawn := Vector3i(shape.find_spawn_point())
@@ -9528,12 +9816,15 @@ func _test_carnet_content() -> void:
 	check(expected[Journal.FRAGMENTS].size() == 22, "15 fragments et 7 gravures attendus")
 	for id in Blocks.COUNT:
 		if Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and id != Blocks.UNKNOWN \
-				and Recipes.LIST.all(func(rr: Dictionary) -> bool: return rr["out"] != id):
+				and not Recipes.makes(id):
 			expected[Journal.MATIERES].append(Blocks.text_key(id))
+	for key in Items.keys():
+		if Items.kind(key) != WS.ITEM_KIND_TOOL and not Recipes.makes(key):
+			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 11 and expected[Journal.SAVOIR_FAIRE].size() == 14,
-		"11 matières, 7 recettes et 7 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 7,
+		"19 matières (11 blocs, 8 objets), les recettes et 7 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -9686,20 +9977,23 @@ func _test_journal_texts() -> void:
 	for r: Dictionary in Recipes.LIST:
 		var hint := Journal.recipe_hint(r)
 		var ok := hint.begins_with("Il faut : ") and hint.ends_with(".")
-		for id: int in r["in"]:
-			ok = ok and hint.contains("%s ×%d" % [Blocks.get_display_name(id).to_lower(), r["in"][id]])
-			var region := Journal.region_of_resource(id)
+		for e: Variant in r["in"]:
+			ok = ok and hint.contains("%s ×%d" % [Items.entry_name(e).to_lower(), r["in"][e]])
+			var region := Journal.region_of_resource(e)
 			if not region.is_empty():
 				ok = ok and hint.contains("(%s)" % CarnetContent.name_of(Journal.CONTREES, region).to_lower())
-			elif Journal.is_crafted(id):
+			elif Journal.is_crafted(e):
 				ok = ok and hint.contains("(se fabrique)")
-		ok = ok and hint.contains("à l'établi ou au totem") == bool(r["station"])
+		ok = ok and hint.contains("à l'établi ou au totem") == (r["station"] == Recipes.STATION_BENCH) \
+			and hint.contains("au feu de camp") == (r["station"] == Recipes.STATION_FIRE)
 		check(ok, "indice de « %s » : %s" % [r["key"], hint])
 	check(Journal.recipe_hint(Recipes.find("bricks")) == "Il faut : argile ×3 (plaine) et charbon ×1 (montagne), à l'établi ou au totem.",
 		"briques : « %s »" % Journal.recipe_hint(Recipes.find("bricks")))
 	check(Journal.recipe_hint(Recipes.find("lantern")).contains("verre ×1 (se fabrique)")
 		and Journal.recipe_hint(Recipes.find("lantern")).contains("mousse luisante ×1 (marais)"), "lanterne : verre fabriqué, mousse du marais")
 	check(Journal.recipe_hint(Recipes.find("planks")) == "Il faut : tronc ×1 (forêt).", "planches : sans établi")
+	check(Journal.recipe_hint(Recipes.find("berry_tart")) == "Il faut : baies ×4 et œuf ×1, au feu de camp.",
+		"tourte : « %s »" % Journal.recipe_hint(Recipes.find("berry_tart")))
 	check(Journal.recipe_hint({}) != "" and Journal.join_and(PackedStringArray(["a", "b", "c"])) == "a, b et c", "sans ingrédients ; « a, b et c »")
 	# « Sert à » : calculé à partir des recettes.
 	var sand_uses := Journal.recipes_using(Blocks.SAND)
@@ -9711,6 +10005,13 @@ func _test_journal_texts() -> void:
 	check(JournalPanel.material_found_text(Blocks.GLOWMOSS) == "Se trouve : marais."
 		and JournalPanel.material_found_text(Blocks.SAND) == "Se trouve : plage."
 		and JournalPanel.material_found_text(Blocks.STONE) == "", "« se trouve »")
+	check(JournalPanel.material_uses_text("waystone:egg") == "Sert à : œuf cuit et tourte aux baies."
+		and JournalPanel.material_uses_text("waystone:mushroom").begins_with("Sert à : grignoter")
+		and JournalPanel.material_uses_text("waystone:feather") == ""
+		and JournalPanel.material_found_text("waystone:berries") == "Se glane : feuillage."
+		and JournalPanel.material_found_text("waystone:egg") == "", "objets : à quoi ils servent, où ils se glanent")
+	check(JournalPanel.entry_name(Journal.MATIERES, "waystone:berries") == "Baies"
+		and JournalPanel.entry_name(Journal.SAVOIR_FAIRE, "waystone:baked_egg") == "Œuf cuit", "objets : noms dans le carnet")
 	check(JournalPanel.region_resource_text("waystone:marsh") == "On y trouve : mousse luisante."
 		and JournalPanel.region_resource_text(Journal.REGION_ISLETS) == ""
 		and JournalPanel.region_resource_text("pack:volcan") == "", "« on y trouve » : les cinq contrées terrestres")
@@ -9852,7 +10153,7 @@ func _test_journal_panel_build() -> void:
 	panel.select_tab(JournalPanel.Tab.MATERIALS)
 	panel.select_entry(panel.entry_count() - 1)
 	panel.select_entry(0)
-	check(panel.entry_count() == 11, "matières : 11")
+	check(panel.entry_count() == 19, "matières : 11 blocs et 8 objets (%d)" % panel.entry_count())
 	var sand := -1
 	for i in panel.entry_count():
 		panel.select_entry(i)
@@ -14312,7 +14613,7 @@ func _test_solo_hotbar_bag() -> void:
 	root.push_input(_key(KEY_TAB))
 	await process_frame
 	check(bag.visible, "Tab ouvre le sac")
-	check(bag.item_ids() == [Blocks.STONE, Blocks.GLOWMOSS], "le sac montre les blocs possédés (%s)" % [bag.item_ids()])
+	check(bag.block_ids() == [Blocks.STONE, Blocks.GLOWMOSS], "le sac montre les blocs possédés (%s)" % [bag.block_ids()])
 	# Sac ouvert (souris libre) : un clic sur une case de la barre la choisit,
 	# au milieu (pastille) comme au bord. Sans affichage, la fenêtre fait 64 px :
 	# on lui donne la taille du jeu le temps de ces vérifications.
@@ -14379,7 +14680,7 @@ func _test_solo_hotbar_bag() -> void:
 	server._send_inventory(sp)
 	hud.open_bag()
 	await process_frame
-	check(bag.item_ids().is_empty() and "Ton sac est vide : casse des blocs pour les ramasser." in bag.get_texts(),
+	check(bag.block_ids().is_empty() and "Ton sac est vide : casse des blocs pour les ramasser." in bag.get_texts(),
 		"sac vide : message")
 	bag.close_bag()
 	# Tous les blocs posables : le sac reste au-dessus du nom du bloc et de la
@@ -14393,7 +14694,7 @@ func _test_solo_hotbar_bag() -> void:
 	var screen := root.get_visible_rect()
 	var bag_rect := bag.get_panel_rect()
 	var label_top: float = screen.size.y - WS.HOTBAR_LABEL_BOTTOM_OFFSET
-	check(bag.item_ids().size() == Blocks.PLACEABLE.size(), "sac plein : %d blocs" % bag.item_ids().size())
+	check(bag.block_ids().size() == Blocks.PLACEABLE.size(), "sac plein : %d blocs" % bag.block_ids().size())
 	check(bag_rect.position.y >= 0.0 and bag_rect.end.y <= label_top
 		and bag_rect.end.y <= hud.hotbar.get_global_rect().position.y,
 		"sac plein : au-dessus du nom du bloc (sac %s, nom à y=%.0f, écran %s)" % [bag_rect, label_top, screen.size])
@@ -14407,14 +14708,7 @@ func _test_solo_hotbar_bag() -> void:
 	check(bag.is_grid_scrolling() and room.encloses(bag_rect),
 		"écran bas : la grille défile et le sac tient (sac %s, place %s)" % [bag_rect, room])
 	var slot_before := inter.selected_slot
-	var wheel_at: Vector2 = bag._scroll.get_global_rect().get_center()
-	for pressed in [true, false]:
-		var wheel := InputEventMouseButton.new()
-		wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
-		wheel.position = wheel_at
-		wheel.global_position = wheel_at
-		wheel.pressed = pressed
-		root.push_input(wheel)
+	_wheel(bag._scroll.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	await process_frame
 	check(inter.selected_slot == slot_before and bag._scroll.scroll_vertical > 0,
 		"écran bas : la molette sur la grille la fait défiler (case %d, défilement %d)"
@@ -14456,8 +14750,6 @@ func _test_hotbar_saved() -> void:
 	check(p2.interaction.hotbar.slots == expected, "barre reçue à l'arrivée (world_info) : %s" % p2.interaction.hotbar.slots)
 
 
-## Donne au joueur local (côté serveur) exactement l'inventaire `counts`
-## ({id: nombre}) et l'envoie au client.
 ## Écart perçu entre deux couleurs, de 0 à 1 (approximation « redmean » : le
 ## vert compte plus, le rouge et le bleu selon la teinte), plus l'écart
 ## d'opacité (une bordure absente contre une bordure présente).
@@ -14482,11 +14774,13 @@ func _swatch_in(node: Node) -> BlockSwatch:
 	return null
 
 
+## Donne au joueur local (côté serveur) exactement l'inventaire `counts`
+## ({id de bloc ou clé d'objet: nombre}) et l'envoie au client.
 func _set_inventory(counts: Dictionary) -> void:
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	var d := {}
-	for id: int in counts:
-		d[str(id)] = counts[id]
+	for e: Variant in counts:
+		d[str(e)] = counts[e]
 	sp.inventory.load_dict(d)
 	_game.server._send_inventory(sp)
 
@@ -14521,7 +14815,8 @@ func _test_solo_craft() -> void:
 			if spot.x >= 0 or world.shape.surface_height(c.x, c.y) <= WS.SEA_LEVEL + 1:
 				continue
 			var cell := _ground_cell(c)
-			if world.edits.find_blocks_near(cell, 3 * WS.CRAFT_STATION_REACH, Recipes.STATIONS).is_empty() \
+			if world.edits.find_blocks_near(cell, 3 * WS.CRAFT_STATION_REACH,
+					[Blocks.WORKBENCH, Blocks.TOTEM, Blocks.CAMPFIRE] as Array[int]).is_empty() \
 					and server.bases.creation_refusal(sp, cell) == "":
 				spot = cell
 	check(spot.x >= 0, "un endroit libre pour fabriquer")
@@ -14544,26 +14839,27 @@ func _test_solo_craft() -> void:
 	# Le verre demande un établi.
 	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.LOG: 1})
 	var before := sp.inventory.to_save()
-	check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "verre sans établi : refusé")
+	check(server.handle_craft(me, "glass", 1) == Recipes.station_refusal("bench"), "verre sans établi : refusé")
 	check(sp.inventory.to_save() == before, "refus : inventaire intact")
 	await _frames(1)
-	check(_has_notification("Fabrication : %s." % Recipes.REFUSAL_STATION), "le refus est expliqué au joueur")
+	check(_has_notification("Fabrication : %s." % Recipes.station_refusal("bench")), "le refus est expliqué au joueur")
 	check(hud._notifications.get_index() > bag.get_index(), "les messages s'affichent devant le sac")
 
 	# Le sac, loin de tout établi : colonne Fabrication.
 	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.PLANKS: 2})
 	hud.open_bag()
 	await _frames(2)
-	check(not bag.is_station_ok(), "sac : pas d'établi à portée")
+	var bench_hint: String = Recipes.STATION_NEAR["bench"]
+	check(not bag.is_station_ok("bench"), "sac : pas d'établi à portée")
 	var texts := bag.get_recipe_texts("lantern")
 	check("Lanterne ×2" in texts and "Verre 0/1" in texts and "Mousse luisante 0/1 (marais)" in texts
-		and "Planches 2/1" in texts and BagPanel.STATION_HINT in texts,
+		and "Planches 2/1" in texts and bench_hint in texts,
 		"lanterne : possédé/requis, biome manquant, établi (%s)" % ", ".join(texts))
 	check(bag.get_ingredient_color("lantern", Blocks.PLANKS) == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("lantern", Blocks.GLOWMOSS) == BagPanel.MISSING_COLOR, "vert si assez, gris sinon")
 	check(bag.get_recipe_button("lantern", 1).disabled and bag.get_recipe_button("glass", 1).disabled
 		and bag.get_recipe_button("planks", 1).disabled, "boutons grisés : ingrédients ou établi manquants")
-	check(not BagPanel.STATION_HINT in bag.get_recipe_texts("planks"), "planches : pas besoin d'établi")
+	check(not bench_hint in bag.get_recipe_texts("planks"), "planches : pas besoin d'établi")
 	check(bag.get_recipe_row("planks") != null and Recipes.LIST.size() == bag._recipe_list.get_child_count(),
 		"toutes les recettes sont affichées")
 	bag.close_bag()
@@ -14582,7 +14878,7 @@ func _test_solo_craft() -> void:
 	_set_inventory({Blocks.SAND: 3, Blocks.COAL_ORE: 1})
 	for d in [WS.CRAFT_STATION_REACH + 1, 6]:
 		_teleport(player, Vector3(bench) + Vector3(d + 0.5, 2.5 - WS.PLAYER_EYE_HEIGHT, 0.5))
-		check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "établi à %d blocs : trop loin" % d)
+		check(server.handle_craft(me, "glass", 1) == Recipes.station_refusal("bench"), "établi à %d blocs : trop loin" % d)
 	check(sp.inventory.get_count(Blocks.SAND) == 3, "trop loin : inventaire intact")
 	# La position envoyée avec la demande compte (comme pour casser et poser).
 	_teleport(player, Vector3(bench) + Vector3(8.5, 0.5, 0.5))
@@ -14594,11 +14890,19 @@ func _test_solo_craft() -> void:
 	player.flying = true
 	_teleport(player, Vector3(bench) + Vector3(2.5, 2.0, 0.5))
 	await _frames(3)
+	# La cuisine demande un feu de camp, pas l'établi.
+	var hearth := bench + Vector3i.UP
+	_set_inventory({"waystone:egg": 1})
+	before = sp.inventory.to_save()
+	check(server.handle_craft(me, "baked_egg", 1) == "il faut être près d'un feu de camp"
+		and sp.inventory.to_save() == before, "œuf cuit près de l'établi seul : refusé, l'œuf reste")
+	server._set_block(hearth, Blocks.CAMPFIRE)
 	for r: Dictionary in Recipes.LIST:
 		_set_inventory(r["in"])
 		var refusal := server.handle_craft(me, r["key"], 1)
-		check(refusal == "" and sp.inventory.get_count(r["out"]) == r["n"] and sp.inventory.to_save().size() == 1,
+		check(refusal == "" and sp.inventory.count_of(r["out"]) == r["n"] and sp.inventory.to_save().size() == 1,
 			"%s : fabriqué(e) (%s, %s)" % [r["key"], refusal, sp.inventory.to_save()])
+	server._set_block(hearth, Blocks.AIR)
 	# Lots : 64 d'un coup, pas 65 ; inventaire plein.
 	_set_inventory({Blocks.LOG: WS.CRAFT_MAX_BATCH + 1})
 	check(server.handle_craft(me, "planks", WS.CRAFT_MAX_BATCH) == ""
@@ -14667,7 +14971,7 @@ func _test_solo_craft() -> void:
 	_set_inventory({Blocks.GLASS: 1, Blocks.PLANKS: 1, Blocks.GLOWMOSS: 1})
 	hud.open_bag()
 	await _frames(2)
-	check(bag.is_station_ok() and not BagPanel.STATION_HINT in bag.get_recipe_texts("lantern"),
+	check(bag.is_station_ok("bench") and not bench_hint in bag.get_recipe_texts("lantern"),
 		"sac : établi à portée, plus de mention")
 	var b1 := bag.get_recipe_button("lantern", 1)
 	var b5 := bag.get_recipe_button("lantern", WS.CRAFT_BATCH_BUTTON)
@@ -14676,14 +14980,14 @@ func _test_solo_craft() -> void:
 	await _frames(2)
 	check(_game.inventory.get_count(Blocks.LANTERN) == 2 and _game.inventory.get_count(Blocks.GLASS) == 0,
 		"clic sur ×1 : 2 lanternes reçues du serveur")
-	check(bag.item_ids().has(Blocks.LANTERN), "la lanterne apparaît dans le sac")
+	check(bag.block_ids().has(Blocks.LANTERN), "la lanterne apparaît dans le sac")
 	check(bag.get_recipe_button("lantern", 1).disabled, "plus d'ingrédients : ×1 grisé")
 	# Un autre joueur casse l'établi : le sac le voit (vérification régulière).
 	server._set_block(bench, Blocks.AIR)
 	var t0 := Time.get_ticks_msec()
-	while bag.is_station_ok() and Time.get_ticks_msec() - t0 < 3000:
+	while bag.is_station_ok("bench") and Time.get_ticks_msec() - t0 < 3000:
 		await process_frame
-	check(not bag.is_station_ok() and BagPanel.STATION_HINT in bag.get_recipe_texts("lantern"),
+	check(not bag.is_station_ok("bench") and bench_hint in bag.get_recipe_texts("lantern"),
 		"établi cassé : la mention revient")
 	# Tout le sac tient à l'écran du jeu (1280 × 720), au-dessus de la barre.
 	var headless_size := root.size
@@ -14709,17 +15013,34 @@ func _test_solo_craft() -> void:
 		"recette du feu de camp bordée, totem de la barre sans bordure")
 	var screen := root.get_visible_rect()
 	var rect := bag.get_panel_rect()
-	check(screen.encloses(rect) and rect.end.y <= screen.size.y - WS.BAG_BOTTOM_OFFSET
-		and not bag.is_recipe_list_scrolling() and not bag.is_grid_scrolling(),
-		"sac et fabrication tiennent en %s sans défiler (sac %s, défilement : %s, %s)"
-		% [screen.size, rect, bag.is_recipe_list_scrolling(), bag.is_grid_scrolling()])
+	check(screen.encloses(rect) and rect.end.y <= screen.size.y - WS.BAG_BOTTOM_OFFSET and not bag.is_grid_scrolling(),
+		"sac et fabrication tiennent en %s, les blocs sans défiler (sac %s, défilement : %s)"
+		% [screen.size, rect, bag.is_grid_scrolling()])
+	# Depuis la cuisine (jalon 10), les recettes sont trop nombreuses pour la
+	# hauteur : elles défilent à la molette, et gardent leur place quand
+	# l'inventaire change.
+	if bag.is_recipe_list_scrolling():
+		var list: ScrollContainer = bag._recipe_scroll
+		for i in 12:
+			_wheel(list.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+		await _frames(2)
+		var last := bag.get_recipe_row(Recipes.LIST[Recipes.LIST.size() - 1]["key"])
+		var at := list.scroll_vertical
+		check(at > 0 and list.get_global_rect().grow(1.0).encloses(last.get_global_rect()),
+			"recettes : la molette va jusqu'à la dernière (défilement %d, ligne %s dans %s)"
+			% [at, last.get_global_rect(), list.get_global_rect()])
+		full[Blocks.DIRT] = 2
+		_set_inventory(full)
+		await _frames(3)
+		check(list.scroll_vertical == at, "recettes : la place gardée quand l'inventaire change (%d, %d)"
+			% [at, list.scroll_vertical])
 	root.size = headless_size
 	bag.close_bag()
 
 	# Le totem d'une base sert d'établi.
 	_set_inventory({Blocks.SAND: 3, Blocks.COAL_ORE: 1})
 	_teleport(player, Vector3(spot) + Vector3(0.5, 2.0, 2.5))
-	check(server.handle_craft(me, "glass", 1) == Recipes.REFUSAL_STATION, "(plus d'établi)")
+	check(server.handle_craft(me, "glass", 1) == Recipes.station_refusal("bench"), "(plus d'établi)")
 	check(server.handle_place(me, spot, Blocks.TOTEM) == "", "totem posé")
 	check(server.handle_craft(me, "glass", 1) == "", "verre près d'un totem")
 	check(server.handle_break(me, spot) == "", "totem retiré")
@@ -14728,6 +15049,159 @@ func _test_solo_craft() -> void:
 	sp.inventory.load_dict(inv_start)
 	server._send_inventory(sp)
 	player.flying = false
+
+
+## Objets en partie : glaner dans un feuillage d'origine (une fois par jour, pas
+## dans un bloc posé), annonce, carnet, sac (provisions, outils, note en
+## Balade), cuisine au feu de camp.
+func _test_solo_items() -> void:
+	check(WS.PROTOCOL_VERSION >= 24, "protocole 24 ou plus (objets par clé, postes par clé)")
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var hud: Hud = _game.hud
+	var bag := hud.bag_panel
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	var inv_start := sp.inventory.to_save()
+	var back := player.global_position
+	var berries := "waystone:berries"
+
+	# Trois feuillages d'origine : deux à baies, un sans rien.
+	var full: Array[Vector3i] = []
+	var plain := Vector3i(-1, -1, -1)
+	var s := server.spawn_point
+	for r in range(0, 160):
+		for c: Vector2i in [Vector2i(r, r / 2), Vector2i(-r, r / 3), Vector2i(r / 2, -r), Vector2i(-r / 3, r), Vector2i(-r, -r), Vector2i(r, -r / 4)]:
+			var x := floori(s.x) + c.x
+			var z := floori(s.z) + c.y
+			var h := world.shape.surface_height(x, z)
+			for y in range(h, h + 20):
+				var pos := Vector3i(x, y, z)
+				if world.shape.block_at(x, y, z) != Blocks.LEAVES or world.edits.get_raw_block(pos) >= 0 or full.has(pos) \
+						or server.waystone_keeper.build_refusal(pos) != "" or server.bases.build_refusal(sp.key, pos) != "":
+					continue
+				if Glean.item_at(TEST_SEED, Blocks.LEAVES, pos) == "":
+					plain = pos
+				elif full.size() < 2:
+					full.append(pos)
+		if full.size() == 2 and plain.x >= 0:
+			break
+	check(full.size() == 2 and plain.x >= 0, "des feuillages autour du départ (%s, %s)" % [full, plain])
+	if full.size() < 2 or plain.x < 0:
+		return
+	player.flying = true
+	_set_inventory({})
+	var entries_before := sp.journal.to_save()
+	_reset_journal()
+	sp.glean = null
+	hud.clear_notifications()
+	_teleport(player, Vector3(plain) + Vector3(0.5, 1.5, 0.5))
+	check(server.handle_break(me, plain) == "" and sp.inventory.to_save() == {"waystone:leaves": 1}, "feuillage sans baies : le bloc seul (%s)" % sp.inventory.to_save())
+	_teleport(player, Vector3(full[0]) + Vector3(0.5, 1.5, 0.5))
+	check(server.handle_break(me, full[0]) == "" and sp.inventory.to_save() == {"waystone:leaves": 2, berries: 1}, "feuillage à baies : le bloc et une baie (%s)" % sp.inventory.to_save())
+	check(sp.journal.has(Journal.MATIERES, berries) and sp.journal.stat(Journal.STAT_GATHERED) == 2.0, "première baie notée au carnet ; seuls les blocs comptent comme ramassés")
+	await _frames(1)
+	check(_game.inventory.get_item(berries) == 1 and _game.journal.has(Journal.MATIERES, berries), "client : baie reçue et notée")
+	check(_has_notification("+ 1 Baies"), "annonce : « + 1 Baies » (%s)" % [hud.get_notification_texts()])
+	# Reposé à l'identique, la modification disparaît : le bloc est de nouveau
+	# « d'origine », mais on a déjà glané là aujourd'hui.
+	check(server.handle_place(me, full[0], Blocks.LEAVES) == "" and world.edits.get_raw_block(full[0]) < 0, "feuillage reposé : plus aucune modification")
+	check(server.handle_break(me, full[0]) == "" and sp.inventory.get_item(berries) == 1, "recassé le même jour : pas d'autre baie")
+	check(server.handle_place(me, full[0], Blocks.LEAVES) == "", "(reposé)")
+	server.set_world_time(server.world_time + 1.0)
+	check(server.handle_break(me, full[0]) == "" and sp.inventory.get_item(berries) == 2, "le lendemain : une baie de nouveau")
+	await _frames(1)
+	check(_has_notification("+ 2 Baies") and _count_notifications("Baies") == 2, "l'annonce encore à l'écran s'allonge : « + 2 Baies » (%s)" % [hud.get_notification_texts()])
+	# Un bloc posé par un joueur ne se glane pas.
+	_teleport(player, Vector3(full[1]) + Vector3(0.5, 1.5, 0.5))
+	server._set_block(full[1], Blocks.MUD)
+	check(server.handle_break(me, full[1]) == "" and sp.inventory.get_item(berries) == 2
+		and sp.inventory.get_item("waystone:mushroom") == 0, "bloc posé puis recassé : rien à glaner")
+	# Plafond du jour atteint : le bloc, sans la baie.
+	server._set_block(full[1], Blocks.LEAVES)
+	sp.glean = {"day": DayCycle.day_number(server.world_time), "n": WS.GLEAN_DAILY_MAX}
+	check(world.edits.get_raw_block(full[1]) < 0 and server.handle_break(me, full[1]) == "" and sp.inventory.get_item(berries) == 2,
+		"plafond du jour : le bloc seul")
+	server._set_block(full[1], Blocks.LEAVES)
+	server._set_block(full[0], Blocks.LEAVES)
+	server._set_block(plain, Blocks.LEAVES)
+	sp.glean = null
+	sp.journal.load_save(entries_before)
+	_game.journal.load_save(sp.journal.to_network())
+
+	# Le sac : les blocs à part, provisions puis outils, note en Balade.
+	_set_inventory({Blocks.STONE: 2, berries: 3, "waystone:seeds": 4, "waystone:axe": 1})
+	hud.open_bag()
+	await _frames(2)
+	check(bag.block_ids() == [Blocks.STONE] and bag.item_keys(false) == [berries, "waystone:seeds"] and bag.item_keys(true) == ["waystone:axe"],
+		"blocs, provisions et trouvailles, outils (%s, %s, %s)" % [bag.block_ids(), bag.item_keys(false), bag.item_keys(true)])
+	var texts := _label_texts(bag)
+	check(BagPanel.PROVISIONS_TITLE in texts and BagPanel.TOOLS_TITLE in texts and "Baies" in texts and "Hache" in texts
+		and BagPanel.NO_HUNGER_NOTE in texts, "sections du sac, note de la Balade (%s)" % [texts])
+	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
+	check(cell != null and not cell is BaseButton and cell.tooltip_text == "Baies — 3 — se glane : feuillage", "une case, pas un bouton (rien dans la barre)")
+	bag.hover(berries)
+	check(bag._info.text == "Baies — 3 — se glane : feuillage", "survol : « %s »" % bag._info.text)
+	bag.hover(Blocks.STONE)
+	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
+	bag.hover(null)
+	var tart_texts := bag.get_recipe_texts("berry_tart")
+	check("Tourte aux baies ×1" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
+		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
+	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
+		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
+	check(bag.recipe_order()[0]["key"] == "planks", "sans poste à portée : l'ordre des recettes")
+	# En Voyage, pas de note : la nourriture y sert à manger.
+	var rules_before := bag.rules
+	bag.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
+	bag._rebuild_grid()
+	check(not BagPanel.NO_HUNGER_NOTE in _label_texts(bag), "Voyage : pas de note")
+	bag.rules = rules_before
+	# Aucune provision, aucun bloc.
+	_set_inventory({"waystone:axe": 1})
+	await _frames(1)
+	texts = _label_texts(bag)
+	check(not BagPanel.PROVISIONS_TITLE in texts and BagPanel.TOOLS_TITLE in texts and not bag._empty_label.visible, "un outil seul : sa section, sac pas vide")
+	_set_inventory({})
+	await _frames(1)
+	check(bag._empty_label.visible and not BagPanel.TOOLS_TITLE in _label_texts(bag), "sac vide : dit une fois")
+
+	# Un feu de camp à portée : la cuisine passe devant, et se fait.
+	var spot := full[0] + Vector3i(0, 30, 0)
+	_teleport(player, Vector3(spot) + Vector3(0.5, 0.0, 2.5))
+	_set_inventory({berries: 4, "waystone:egg": 1})
+	server._set_block(spot, Blocks.CAMPFIRE)
+	var t0 := Time.get_ticks_msec()
+	while not bag.is_station_ok("fire") and Time.get_ticks_msec() - t0 < 3000:
+		await process_frame
+	check(bag.is_station_ok("fire") and not bag.is_station_ok("bench"), "sac : feu de camp à portée")
+	var order: Array = bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
+	check(order.slice(0, 4) == ["baked_egg", "berry_tart", "seed_cake", "planks"] and order.size() == Recipes.LIST.size()
+		and bag._recipe_list.get_child(0) == bag.get_recipe_row("baked_egg"), "recettes du feu d'abord (%s)" % [order])
+	check(not Recipes.STATION_NEAR["fire"] in bag.get_recipe_texts("berry_tart"), "feu à portée : plus de mention")
+	hud.clear_notifications()
+	bag.get_recipe_button("berry_tart", 1).pressed.emit()
+	await _frames(2)
+	check(_game.inventory.to_save() == {"waystone:berry_tart": 1} and "Tourte aux baies" in _label_texts(bag._items_box),
+		"tourte cuite au feu, dans les provisions (%s)" % _game.inventory.to_save())
+	check(_has_notification("+ 1 Tourte aux baies") and sp.journal.has(Journal.SAVOIR_FAIRE, "waystone:berry_tart"), "annoncée et notée au carnet")
+	bag.close_bag()
+	server._set_block(spot, Blocks.AIR)
+	server.set_world_time(server.world_time - 1.0)
+	sp.inventory.load_dict(inv_start)
+	server._send_inventory(sp)
+	_teleport(player, back)
+	player.flying = false
+
+
+## Textes de toutes les étiquettes visibles sous `node`.
+func _label_texts(node: Node) -> PackedStringArray:
+	var out := PackedStringArray()
+	for l: Label in node.find_children("*", "Label", true, false):
+		if not l.is_queued_for_deletion():
+			out.append(l.text)
+	return out
 
 
 ## Règles du monde et compteur de jours dans la partie solo (monde de test
@@ -15557,6 +16031,8 @@ func _test_solo_journal_panel() -> void:
 	root.push_input(_key(KEY_J))
 	await _frames(2)
 	check(not panel.visible, "J ferme le carnet")
+	# Le HUD se règle dans son _process, après ce signal : il faut le suivant.
+	await process_frame
 	await process_frame
 	check(hud._notifications.visible, "les messages reviennent à la fermeture du carnet")
 	root.push_input(_key(KEY_J))
@@ -15920,6 +16396,17 @@ func _click(pos: Vector2) -> void:
 	for pressed in [true, false]:
 		var e := InputEventMouseButton.new()
 		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = pos
+		e.global_position = pos
+		e.pressed = pressed
+		root.push_input(e)
+
+
+## Cran de molette (MOUSE_BUTTON_WHEEL_UP ou _DOWN) au point `pos`.
+func _wheel(pos: Vector2, button: MouseButton) -> void:
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = button
 		e.position = pos
 		e.global_position = pos
 		e.pressed = pressed
