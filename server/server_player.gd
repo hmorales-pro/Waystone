@@ -67,7 +67,7 @@ var glean: Variant = null
 var animal_gifts := AnimalGifts.new()
 ## Heures (horloge du gardien des bêtes, secondes) des dernières demandes
 ## prises en compte : approcher la main d'une bête, la frapper
-## (AnimalKeeper.takes_turn). Jamais sauvegardées.
+## (AnimalKeeper.takes_tend_turn, takes_hit_turn). Jamais sauvegardées.
 var last_tend := -INF
 var last_hit := -INF
 ## Champs de la sauvegarde que cette version ne connaît pas (version plus

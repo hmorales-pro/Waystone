@@ -37,28 +37,31 @@ extends SceneTree
 ## terrestre notée dans le carnet du client en chemin lui a donné son
 ## souvenir (receive_journal_entry), et après reconnexion, ceux qu'on a
 ## retirés de son profil lui reviennent d'après son carnet (vétéran,
-## world_info), d'un seul message. Émotes : le client salue, l'hôte
-## voit la salutation relayée une seule fois ; une émote inconnue envoyée par
-## le client n'est jamais relayée. Pierres de chemin : l'hôte donne au client
-## l'offrande de la pierre endormie la plus proche du départ et se place en
-## témoin (entre 20 et 32 blocs, sans l'avoir trouvée) ; le client y vole et
-## la rallume (E, sans prédiction) ; il voit son offrande retirée, la pierre
-## allumée et son fragment ; l'hôte voit la pierre rallumée par le client, son
-## geste, et lit le fragment dans son carnet (témoin). Bêtes (jalon 10) : à son
-## arrivée, le client reçoit des instantanés et trouve chacune dans la laisse
-## d'une ancre qu'il calcule lui-même avec les contrôles du serveur (bases,
-## zones des pierres, modifications), troupeau d'accueil compris ; à la fin,
-## tous deux au-dessus de ce troupeau, chacun voit la même bête au même
-## endroit, et la méfiance envers l'un jamais chez l'autre (l'hôte écrit ce
-## qu'il voit dans BEASTS_FILE, que le client lit) ; avant cela, le client
-## approche la main de l'une d'elles (E) et reçoit son présent, l'hôte le voit
-## et reçoit le sien de la même bête, le même jour ; frappée de trop loin elle
-## ne sent rien, de près elle se méfie du client, pas de l'hôte ; à 250 blocs de là, plus
-## aucune de ces bêtes n'est affichée. Glanage (jalon 10) : le client casse un
-## feuillage d'origine où il sait, par le même tirage que le serveur, qu'il y a
-## des baies ; elles lui arrivent par leur clé texte (receive_inventory), son
-## sac les montre, et il les retrouve après reconnexion. Code de sortie 0 =
-## réussi.
+## world_info), d'un seul message (avant cela, le client attend, sur place, que
+## la contrée où il se tient soit notée : plus aucune ne l'est ensuite).
+## Émotes : le client salue, l'hôte voit la salutation relayée une seule fois ;
+## une émote inconnue envoyée par le client n'est jamais relayée. Pierres de
+## chemin : l'hôte donne au client l'offrande de la pierre endormie la plus
+## proche du départ et se place en témoin (entre 20 et 32 blocs, sans l'avoir
+## trouvée) ; le client y vole et la rallume (E, sans prédiction) ; il voit son
+## offrande retirée, la pierre allumée et son fragment ; l'hôte voit la pierre
+## rallumée par le client, son geste, et lit le fragment dans son carnet
+## (témoin). Bêtes (jalon 10) : à son arrivée, le client reçoit des instantanés
+## et trouve chacune dans la laisse d'une ancre qu'il calcule lui-même avec les
+## contrôles du serveur (bases, zones des pierres, modifications), troupeau
+## d'accueil compris ; à la fin, tous deux au-dessus de ce troupeau, chacun voit
+## la même bête au même endroit, et la méfiance envers l'un jamais chez l'autre
+## (l'hôte écrit ce qu'il voit dans BEASTS_FILE, que le client lit) ; avant
+## cela, les bêtes en liberté, le client vient à l'une d'elles au pas
+## (_walk_to), une craintive s'il y en a : elle reste, et E lui donne son
+## présent ; puis, les bêtes figées, il approche la main d'une autre et reçoit
+## son présent, l'hôte le voit et reçoit le sien de la même bête, le même jour ;
+## frappée de trop loin elle ne sent rien, de près elle se méfie du client, pas
+## de l'hôte ; à 250 blocs de là, plus aucune de ces bêtes n'est affichée.
+## Glanage (jalon 10) : le client casse un feuillage d'origine où il sait, par
+## le même tirage que le serveur, qu'il y a des baies ; elles lui arrivent par
+## leur clé texte (receive_inventory), son sac les montre, et il les retrouve
+## après reconnexion. Code de sortie 0 = réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
 ## ses jauges et la carte d'annonce ; il envoie lui-même des positions
@@ -95,6 +98,10 @@ const VOYAGE_SEEN_TOLERANCE := 0.01
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
+## Durée au bout de laquelle un scénario est arrêté (secondes ; il en prend une
+## trentaine) : sans elle, une erreur de script au milieu l'arrêterait sans
+## jamais finir le processus.
+const SCENARIO_MAX_SECONDS := 600.0
 ## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
 const FAKE_DRIVER := 4242
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
@@ -142,6 +149,16 @@ const BEASTS_FILE := "user://__test_reseau_betes.json"
 const TOUCH_FILE := "user://__test_reseau_approche.json"
 const TOUCH_GAP := 2.0
 const TOUCH_TOO_FAR := 12.0
+## Approche au pas : la bête et d'où partir, écrites par l'hôte, puis son
+## signal, les bêtes remises en liberté. Vitesse du client (blocs/s : au pas,
+## sous WS.ANIMAL_CALM_SPEED), distance de départ, distance où il s'arrête, et
+## décisions que la bête doit avoir prises entre-temps (elle vit).
+const WALK_FILE := "user://__test_reseau_marche.json"
+const WALK_GO_FILE := "user://__test_reseau_marche_va.json"
+const WALK_SPEED := 4.0
+const WALK_FROM := 12.0
+const WALK_GAP := 2.0
+const WALK_DECISIONS := 3
 const BEASTS_FIRST_WAIT := 3.0
 const BEASTS_MEET_HOST := Vector3(-3, 40, 0)
 const BEASTS_MEET_CLIENT := Vector3(3, 40, 0)
@@ -178,6 +195,8 @@ func _initialize() -> void:
 		if arg.begins_with("--role="):
 			_role = arg.trim_prefix("--role=")
 	process_frame.connect(_watch_notices)
+	create_timer(SCENARIO_MAX_SECONDS).timeout.connect(func() -> void:
+		_fail("scénario pas fini au bout de %.0f s" % SCENARIO_MAX_SECONDS))
 	_run.call_deferred()
 
 
@@ -920,6 +939,15 @@ func _run_client() -> void:
 	_log("carnet à jour reçu : %.0f blocs à pied" % _game.journal.stat(Journal.STAT_ON_FOOT))
 	# Souvenirs : chaque contrée terrestre notée en chemin (receive_journal_entry)
 	# lui a donné le sien, dans son profil, annoncé (« Souvenir : … »).
+	# Le serveur ne note une contrée qu'après WS.JOURNAL_REGION_DWELL s sans en
+	# changer : on attend celle où il se tient (il ne bouge plus d'ici).
+	var here := _region_at(player.global_position)
+	t0 = Time.get_ticks_msec()
+	while not _game.journal.has(Journal.CONTREES, here) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not _game.journal.has(Journal.CONTREES, here):
+		return _fail("le client se tient dans la contrée %s, jamais notée (%s)"
+			% [here, _game.journal.to_network().get(Journal.CONTREES)])
 	var regions := _souvenir_regions(_game.journal)
 	if regions.is_empty():
 		return _fail("aucune contrée terrestre notée en chemin : souvenirs pas vérifiés (%s)"
@@ -1101,9 +1129,10 @@ func _client_gleans(player: Player) -> bool:
 # --- Bêtes (jalon 10) ------------------------------------------------------------------
 
 func _remove_beasts_file() -> void:
-	for path: String in [BEASTS_FILE, BEASTS_FILE + ".tmp", TOUCH_FILE, TOUCH_FILE + ".tmp"]:
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	for path: String in [BEASTS_FILE, TOUCH_FILE, WALK_FILE, WALK_GO_FILE]:
+		for file: String in [path, path + ".tmp"]:
+			if FileAccess.file_exists(file):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
 
 
 ## Le monde tel que le client le connaît permet-il un troupeau à cette ancre ?
@@ -1179,9 +1208,10 @@ func _client_first_beasts() -> bool:
 	return true
 
 
-## L'hôte, au-dessus du troupeau d'accueil avec le client : les bêtes figées,
-## l'une approchée par chacun (_host_touch), une bête frappée par chacun ; ce
-## qu'il en voit, écrit pour le client.
+## L'hôte, au-dessus du troupeau d'accueil avec le client : une bête en liberté
+## approchée au pas par le client (_host_walk) ; puis, les bêtes figées, l'une
+## approchée par chacun (_host_touch), une frappée par chacun ; ce qu'il en
+## voit, écrit pour le client.
 func _host_beasts(player: Player) -> bool:
 	var keeper: AnimalKeeper = _game.server.animal_keeper
 	var field: AnimalField = _game.animal_field
@@ -1199,7 +1229,8 @@ func _host_beasts(player: Player) -> bool:
 	if guest == null or guest.position.distance_to(anchor + BEASTS_MEET_CLIENT) >= 1.0:
 		_fail("le client n'est pas venu au-dessus du troupeau d'accueil (%s)" % [guest.position if guest != null else null])
 		return false
-	keeper.frozen = true
+	if not await _host_walk(player, guest):
+		return false
 	var host_sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	var near := keeper.beasts_near(anchor, WS.ANIMAL_SEND_RADIUS - 8.0)
 	if near.is_empty():
@@ -1256,11 +1287,116 @@ func _hear(path: String, player: Player) -> Variant:
 ## Attend, sur place, que `done` soit vrai ; faux au bout de TIMEOUT_MS.
 func _until(player: Player, done: Callable) -> bool:
 	var t0 := Time.get_ticks_msec()
-	while not done.call():
+	while true:
+		await _with_other()
+		if done.call():
+			return true
 		if Time.get_ticks_msec() - t0 > TIMEOUT_MS:
 			return false
 		player.velocity = Vector3.ZERO
 		await physics_frame
+	return false
+
+
+## Dans une attente où l'autre joueur doit rester. S'il est parti (son scénario
+## a échoué : la cause est dans son journal), celui-ci s'arrête là, sans rien
+## relire de la partie, déjà libérée.
+func _with_other() -> void:
+	var peer := root.multiplayer.multiplayer_peer
+	if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+			and not root.multiplayer.get_peers().is_empty():
+		return
+	_fail("l'autre joueur est parti au milieu : la cause est dans son journal")
+	while true:
+		await process_frame # jusqu'à la fin du processus (quit)
+
+
+## Contrée de la position `pos`, comme le serveur la relève
+## (JournalKeeper.region_at), d'après le relief du client.
+func _region_at(pos: Vector3) -> String:
+	var shape: WorldShape = _game.world.shape
+	var col := shape.column(floori(pos.x), floori(pos.z))
+	return Journal.region_of(col.y, shape.continentalness(floori(pos.x), floori(pos.z)), pos.y, col.x)
+
+
+## D'où venir à pied à la bête `b` : les pieds d'un joueur à WALK_FROM blocs
+## d'elle, à pied sec, sans marche de plus d'un bloc jusqu'à elle ni rien à la
+## hauteur du corps ; Vector3.INF s'il n'y a pas de tel chemin.
+func _walk_start(b: AnimalKeeper.Beast) -> Vector3:
+	var world: World = _game.world
+	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
+	for side in 16:
+		var dir := Vector2.from_angle(side * TAU / 16.0)
+		var y := b.feet
+		var clear := true
+		for i in range(1, roundi(WALK_FROM * 2.0) + 1):
+			var x := floori(b.pos.x + dir.x * i * 0.5)
+			var z := floori(b.pos.z + dir.y * i * 0.5)
+			var h := AnimalView.find_ground(Vector3i(x, y, z), is_solid)
+			if is_nan(h) or absf(h - y) > 1.0:
+				clear = false
+				break
+			y = int(h)
+			for up in 3:
+				clear = clear and world.get_block(Vector3i(x, y + up, z)) == Blocks.AIR
+			if not clear:
+				break
+		if clear:
+			return Vector3(b.pos.x + dir.x * WALK_FROM, y, b.pos.z + dir.y * WALK_FROM)
+	return Vector3.INF
+
+
+## Hôte : une bête que le client va approcher au pas, en liberté (le seul
+## moment où elles ne sont pas figées), craintive de préférence, en plein jour.
+## Elle ne guette ni ne fuit, et accepte sa main.
+func _host_walk(player: Player, guest: ServerPlayer) -> bool:
+	var server: GameServer = _game.server
+	var keeper := server.animal_keeper
+	server.set_world_time(ceilf(server.world_time) + 0.5)
+	keeper.frozen = true
+	var b: AnimalKeeper.Beast = null
+	var from := Vector3.INF
+	for shy: bool in [true, false]:
+		for c in keeper.beasts_near(Vector3(_welcome_anchor), WS.ANIMAL_SEND_RADIUS - 8.0):
+			if b == null and (c.herd.def["temper"] == AnimalBrain.SHY) == shy and c.moves != AnimalGround.Moves.SWIM \
+					and keeper.has_gift_for(c, guest):
+				from = _walk_start(c)
+				if from.is_finite():
+					b = c
+	if b == null:
+		_fail("aucune bête à approcher au pas")
+		return false
+	var item: String = b.herd.def["gift"]["item"]
+	var n: int = b.herd.def["gift"]["n"]
+	_tell(WALK_FILE, {"id": b.net_id, "generation": b.generation, "from": [from.x, from.y, from.z], "item": item, "n": n})
+	# Il est arrivé, et ne bouge plus : elles revivent.
+	if not await _until(player, func() -> bool: return guest.position.distance_to(from) < 1.0 \
+			and guest.ground_speed(Time.get_ticks_msec()) < 0.1):
+		_fail("le client n'est pas venu à %.0f blocs de la bête (%s au lieu de %s)" % [WALK_FROM, guest.position, from])
+		return false
+	var actions: Array = []
+	server.animal_action.connect(func(id: int, action: String, beast: String, refusal: String) -> void:
+		actions.append([id, action, beast, refusal])
+		keeper.frozen = true, CONNECT_ONE_SHOT)
+	var had := guest.inventory.get_item(item)
+	var decided := b.decisions
+	var gap := b.pos.distance_to(guest.position)
+	var seen := {"afraid": false, "fastest": 0.0}
+	keeper.frozen = false
+	_tell(WALK_GO_FILE, {"go": true})
+	var touched := await _until(player, func() -> bool:
+		seen["afraid"] = seen["afraid"] or b.alert_until >= 0.0 or keeper._clock < b.flee_until
+		seen["fastest"] = maxf(seen["fastest"], guest.ground_speed(Time.get_ticks_msec()))
+		return not actions.is_empty())
+	keeper.frozen = true
+	var how := "%s (%s), approchée au pas depuis %.0f blocs, à %.1f blocs/s au plus" % [b.key, b.herd.def["key"], gap, seen["fastest"]]
+	if not touched or actions != [[guest.peer_id, "approcher", b.key, ""]] or guest.inventory.get_item(item) != had + n:
+		_fail("%s : %s, a eu peur : %s, client à %.1f blocs d'elle" % [how, actions, seen["afraid"], b.pos.distance_to(guest.position)])
+		return false
+	if seen["afraid"] or b.decisions < decided + WALK_DECISIONS or seen["fastest"] < WALK_SPEED * 0.5:
+		_fail("%s : a eu peur : %s, %d décisions" % [how, seen["afraid"], b.decisions - decided])
+		return false
+	_log("bêtes : %s : elle reste (%d décisions) et donne son présent" % [how, b.decisions - decided])
 	return true
 
 
@@ -1293,10 +1429,14 @@ func _aim_at_beast(player: Player, v: AnimalView) -> bool:
 	return await _until(player, func() -> bool:
 		if not is_instance_valid(v):
 			return false
-		var d := v.position + Vector3.UP * (v.def["size"] as Vector3).y * 0.5 - player.head.global_position
-		player.rotation.y = atan2(-d.x, -d.z)
-		player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+		_look_at_beast(player, v)
 		return player.interaction.beast() == v)
+
+
+static func _look_at_beast(player: Player, v: AnimalView) -> void:
+	var d := v.position + Vector3.UP * (v.def["size"] as Vector3).y * 0.5 - player.head.global_position
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 
 ## Hôte : le client approche la main d'une bête, l'hôte aussi (chacun son
@@ -1372,6 +1512,46 @@ func _host_touch(player: Player, guest: ServerPlayer, near: Array[AnimalKeeper.B
 	return b
 
 
+## Client : vient au pas à la bête en liberté que l'hôte lui désigne, approche
+## la main (E), reçoit son présent.
+func _client_walk(player: Player) -> bool:
+	var field: AnimalField = _game.animal_field
+	var read: Variant = await _hear(WALK_FILE, player)
+	if not read is Dictionary:
+		_fail("pas de bête à approcher au pas")
+		return false
+	var from := Vector3(read["from"][0], read["from"][1], read["from"][2])
+	var item: String = read["item"]
+	var n := int(read["n"])
+	await _fly_to(player, Vector3(from.x, player.global_position.y, from.z))
+	await _fly_to(player, from)
+	if await _hear(WALK_GO_FILE, player) == null:
+		_fail("pas de signal de l'hôte pour partir")
+		return false
+	var v := field.view_of(int(read["id"]), int(read["generation"]))
+	if v == null or not v.has_gift():
+		_fail("bête n° %d : pas affichée, ou sans présent" % int(read["id"]))
+		return false
+	var inventory: Inventory = _game.inventory
+	var had := inventory.get_item(item)
+	var mark := _notice_mark()
+	var said := AnimalTexts.gift(v.species_key, item, n)
+	if not await _walk_to(player, v):
+		_fail("le client n'arrive pas à la bête n° %d (lui en %s)" % [int(read["id"]), player.global_position])
+		return false
+	player.interact()
+	if not await _until(player, func() -> bool: return inventory.get_item(item) == had + n and not v.has_gift() \
+			and _notice_log.slice(mark).has(said)):
+		_fail("présent après l'approche au pas : %d %s, encore prêt %s, méfiante %s, messages %s"
+			% [inventory.get_item(item), item, v.has_gift(), v.is_wary(), _notice_log.slice(mark)])
+		return false
+	if not (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL):
+		_fail("« Approcher une bête » absent du carnet du client")
+		return false
+	_log("bêtes : approchée au pas, « %s »" % said)
+	return true
+
+
 ## Client : sa main sur la bête que l'hôte lui désigne, le présent de celle-ci,
 ## la main de l'hôte ; puis un coup de trop loin, et un qui porte.
 func _client_touch(player: Player) -> bool:
@@ -1403,9 +1583,6 @@ func _client_touch(player: Player) -> bool:
 	if not await _until(player, func() -> bool: return inventory.get_item(item) == had + int(read["n"]) and not v.has_gift() \
 			and _notice_log.slice(mark).has(said)):
 		_fail("présent du client : %d %s, encore prêt %s, messages %s" % [inventory.get_item(item), item, v.has_gift(), _notice_log.slice(mark)])
-		return false
-	if not (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL):
-		_fail("« Approcher une bête » absent du carnet du client")
 		return false
 	if not await _until(player, func() -> bool: return int(host_avatar.gesture_counts.get(WS.GESTURE_TEND, 0)) > tends):
 		_fail("le client n'a pas vu l'hôte approcher la main")
@@ -1446,7 +1623,7 @@ func _client_beasts(player: Player) -> bool:
 	# Par le haut : les bêtes ne le voient pas passer.
 	await _fly_to(player, player.global_position + Vector3(0, BEASTS_MEET_CLIENT.y, 0))
 	await _fly_to(player, anchor + BEASTS_MEET_CLIENT)
-	if not await _client_touch(player):
+	if not await _client_walk(player) or not await _client_touch(player):
 		return false
 	await _fly_to(player, anchor + BEASTS_MEET_CLIENT)
 	var read: Variant = await _hear(BEASTS_FILE, player)
@@ -1701,16 +1878,56 @@ func _notice_mark() -> int:
 
 ## Le client vole jusqu'à `target` à vitesse raisonnable (le serveur refuse
 ## les positions qui sautent trop loin), puis attend que sa position arrive.
+## Tout droit, sans collision : un feuillage sur le chemin ne le retient pas.
 func _fly_to(player: Player, target: Vector3) -> void:
 	player.flying = true
+	var mask := player.collision_mask
+	player.collision_mask = 0
 	while player.global_position.distance_to(target) > 0.5:
+		await _with_other()
 		player.velocity = Vector3.ZERO
 		player.global_position = player.global_position.move_toward(target, 0.4)
 		await physics_frame
 	player.global_position = target
+	player.collision_mask = mask
 	for i in 30:
+		await _with_other()
 		player.velocity = Vector3.ZERO
 		await physics_frame
+
+
+## Le client marche vers la bête affichée `v`, qui vit sa vie, les pieds au sol
+## et les yeux sur elle, à WALK_SPEED blocs/s, jusqu'à la viser à WALK_GAP blocs
+## ou moins (cachée par un bloc : il s'approche encore) ; faux au bout de
+## TIMEOUT_MS. Un mur se grimpe sur place, à la même vitesse.
+func _walk_to(player: Player, v: AnimalView) -> bool:
+	var world: World = _game.world
+	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
+	var step := WALK_SPEED / Engine.physics_ticks_per_second
+	# La position est donnée ici : ni chute, ni élan, ni bord de bloc qui retient.
+	player.flying = true
+	var mask := player.collision_mask
+	player.collision_mask = 0
+	var there := await _until(player, func() -> bool:
+		if not is_instance_valid(v):
+			return false
+		_look_at_beast(player, v)
+		var at := player.global_position
+		var way := Vector2(v.position.x - at.x, v.position.z - at.z)
+		if way.length() <= WALK_GAP and player.interaction.beast() == v:
+			return true
+		way = way.limit_length(step)
+		var cell := Vector3i(floori(at.x + way.x), roundi(at.y), floori(at.z + way.y))
+		var ground := AnimalView.find_ground(cell, is_solid)
+		if not is_nan(ground):
+			player.global_position = Vector3(at.x + way.x, ground, at.z + way.y)
+		elif is_solid.call(cell):
+			player.global_position.y += step
+		else:
+			player.global_position = Vector3(at.x + way.x, at.y - step, at.z + way.y)
+		return false)
+	player.collision_mask = mask
+	return there
 
 
 ## Appelle le radeau de l'hôte sur l'eau la plus proche du point d'apparition

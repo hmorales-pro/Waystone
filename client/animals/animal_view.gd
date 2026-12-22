@@ -102,8 +102,8 @@ func set_state(s: AnimalSnapshot.State) -> void:
 
 
 ## Fait avancer l'affichage de `delta` secondes. `in_range` : assez près de la
-## caméra pour être dessinée ; au loin, elle n'est ni recollée au sol ni
-## dessinée. Faux quand elle a fini de s'effacer.
+## caméra pour être dessinée ; au loin, une fois effacée, elle n'est ni recollée
+## au sol ni dessinée. Faux quand elle a fini de s'effacer.
 func advance(delta: float, in_range: bool) -> bool:
 	since_puff += delta
 	var fade := delta / WS.ANIMAL_FADE_SECONDS
@@ -115,8 +115,13 @@ func advance(delta: float, in_range: bool) -> bool:
 	var t := 1.0 - exp(-WS.ANIMAL_SMOOTHING * delta)
 	_smooth = _smooth.lerp(target, t)
 	rotation.y = lerp_angle(rotation.y, target_yaw, t)
-	if in_range:
+	if in_range or visible:
 		_probe()
+	else:
+		# Pas dessinée : la hauteur reçue. Le sol sera cherché à son retour, là
+		# où elle sera.
+		_ground = NAN
+		_probe_valid = false
 	_place(1.0 - exp(-WS.ANIMAL_FOOT_SMOOTHING * delta))
 	return true
 

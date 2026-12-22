@@ -2,7 +2,7 @@ class_name AnimalAim
 extends RefCounted
 ## Visée d'une bête (jalon 10). Logique pure, partagée : le client cherche la
 ## bête sous le réticule (AnimalField.ray_hit), le serveur vérifie qu'elle est
-## à portée de main (AnimalKeeper.in_reach).
+## à portée de main (AnimalKeeper.touch_refusal).
 ##
 ## Une bête est une boîte orientée : ses pieds au milieu de la base (`feet`),
 ## son cap (`yaw`, l'avant vers -z à 0, comme un radeau) et la taille de son

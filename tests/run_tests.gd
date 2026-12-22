@@ -112,6 +112,7 @@ func _run() -> void:
 	_test("bêtes : textes dits au joueur (présent, rien aujourd'hui, chassée)", _test_animal_texts)
 	_test("bêtes : frapper (portée, cadence, chasse, chacun sa méfiance, rien gagné)", _test_animal_hit)
 	_test("bêtes : approcher la main (présent de chacun, caresse, sac plein, farouche)", _test_animal_tend)
+	_test("bêtes : approche au pas de chaque espèce, bêtes vivantes : elle reste, E est accepté", _test_animal_approach)
 	_test("blocs des présents : coussin, feutre, mosaïque (motifs, amorti, recettes)", _test_gift_blocks)
 	_test("bêtes : bases, zones, blocs posés sur elles, constructions, candidate suivante", _test_animal_zones)
 	_test("bêtes : base neuve près du départ, sortie d'un seul côté permis", _test_animal_zone_exit)
@@ -4390,6 +4391,25 @@ func _test_animal_field() -> void:
 	on_stairs.receive(AnimalSnapshot.encode([_snapshot_state(3, up)], 5))
 	on_stairs.advance(1.0 / 60.0)
 	check(on_stairs.view_of(3, 0).position.distance_to(up) < 0.05, "saut loin et haut : au sol d'arrivée tout de suite")
+	# Hors de la distance d'affichage : le sol d'avant est oublié (elle est à la
+	# hauteur reçue, pas à celle de l'endroit où on l'a perdue de vue) ; de
+	# retour, elle est recollée au sol d'où elle est.
+	stairs.slope = 0
+	settle.call(spot, 6)
+	var away := on_stairs.view_of(3, 0)
+	var ledge := spot + Vector3(3, 5, 0)
+	stairs.change(Vector3i(ledge) + Vector3i.DOWN, Blocks.STONE)
+	for i in 30:
+		away.advance(1.0 / 60.0, false)
+	check(not away.visible, "trop loin : elle s'efface")
+	away.set_state(_snapshot_state(3, ledge + Vector3(0, 0.25, 0)))
+	for i in 120:
+		away.advance(1.0 / 60.0, false)
+	check(not away.visible and away.position.distance_to(ledge + Vector3(0, 0.25, 0)) < 0.05,
+		"au loin, cinq blocs plus haut : à la hauteur reçue (%.2f)" % (away.position.y - ledge.y))
+	for i in 40:
+		away.advance(1.0 / 60.0, true)
+	check(away.visible and away.position.distance_to(ledge) < 0.05, "de retour : recollée au sol (%.2f)" % (away.position.y - ledge.y))
 	on_stairs.free()
 	stairs.free()
 	# Corps provisoires : chaque espèce, chaque attitude, dans sa taille.
@@ -5061,6 +5081,59 @@ func _test_animal_tend() -> void:
 	_cleanup_test_world()
 
 
+## Chaque espèce à pied sec, en liberté (jamais figée) : un joueur vient à elle
+## au pas depuis APPROACH_FROM blocs, et approche la main dès qu'elle est à
+## portée : elle n'a ni guetté ni fui, et l'accepte. Au pas de course, une
+## craintive part avant.
+const APPROACH_FROM := 20.0
+
+func _test_animal_approach() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	_give_stub_game(server)
+	var tried := 0
+	for species: String in Animals.keys():
+		var def := Animals.species(species)
+		if def["moves"] == "swim":
+			continue # au large : personne n'y vient à pied
+		var shy: bool = def["temper"] == AnimalBrain.SHY
+		for speed: float in ([WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED] if shy else [WS.PLAYER_WALK_SPEED]):
+			server.players.clear()
+			server.world_time = 1.0 if def["active"] == "night" else 0.5
+			var got := _wake_real_herd(server, species, 40 + tried, "Ana %d" % tried, APPROACH_FROM)
+			tried += 1
+			check(not got.is_empty(), "%s : un troupeau se réveille" % species)
+			if got.is_empty():
+				continue
+			var ana: ServerPlayer = got[1]
+			var b := (got[0] as AnimalKeeper.Herd).beasts[0]
+			var from := b.pos.distance_to(ana.position)
+			var decided := b.decisions
+			var seen := {"afraid": false, "answer": "jamais à portée"}
+			var stroll := func() -> Vector3:
+				var to := b.pos - ana.position
+				to.y = 0.0
+				return to.normalized() * (speed if to.length() > 1.5 else 0.0) + Vector3(0, b.pos.y - ana.position.y, 0) * 5.0
+			for i in 200: # vingt secondes au plus
+				_live(server, 0.1, {ana.peer_id: stroll})
+				seen["afraid"] = seen["afraid"] or b.alert_until >= 0.0 or _clock_of(k) < b.flee_until
+				if AnimalAim.distance_to(ana.eye_position(), b.pos, b.yaw, def["size"]) <= WS.PLAYER_REACH * 0.5:
+					seen["answer"] = server.handle_tend_animal(ana.peer_id, b.net_id, b.generation)
+					break
+			if speed > WS.ANIMAL_CALM_SPEED:
+				check(seen["afraid"] and seen["answer"] != "", "%s, à la course : elle part (%s)" % [species, seen["answer"]])
+				continue
+			check(not seen["afraid"] and seen["answer"] == "" and b.decisions > decided and from > WS.PLAYER_REACH,
+				"%s, au pas depuis %.0f blocs : elle reste et accepte la main (%s, a eu peur : %s)" % [species, from, seen["answer"], seen["afraid"]])
+			var gift: Dictionary = def["gift"]
+			check(gift.is_empty() or ana.inventory.get_item(gift["item"]) == int(gift["n"]), "%s : son présent, si elle en a un" % species)
+	check(tried >= Animals.keys().size() - 1, "toutes les espèces à pied sec (%d approches)" % tried)
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
 ## Blocs faits avec les présents (ids 27 à 29) : dans les deux atlas, un motif
 ## propre à chacun ; amorti des chutes ; recettes à l'établi.
 func _test_gift_blocks() -> void:
@@ -5126,7 +5199,9 @@ func _as_rgba8(c: Color) -> Color:
 
 
 ## Partie solo, bêtes figées : le joueur vise une bête du bout du réticule, en
-## approche la main (E), la frappe (clic gauche) ; aide, notices, geste.
+## approche la main (E), la frappe (clic gauche) ; aide, notices, geste. Un
+## radeau est à portée de main tout du long : la bête passe avant sa barre. En
+## mode photo on ne la vise plus ; un clic de la roue des émotes l'épargne.
 func _touch_a_beast(player: Player) -> void:
 	var server: GameServer = _game.server
 	var k := server.animal_keeper
@@ -5178,13 +5253,53 @@ func _touch_a_beast(player: Player) -> void:
 	_game.world.apply_block_change(cell, before)
 	await _frames(3)
 	check(interaction.beast() == v, "le bloc parti, on la vise de nouveau")
-	# E : le geste, le présent, une seule annonce complétée par le message.
 	var actions: Array = []
 	var on_action := func(_id: int, action: String, beast: String, refusal: String) -> void: actions.append([action, beast, refusal])
 	server.animal_action.connect(on_action)
 	var gestures: Array[int] = []
 	var on_gesture := func(g: int) -> void: gestures.append(g)
 	interaction.action_sent.connect(on_gesture)
+	# Un radeau à portée de main, dans son dos : l'aide et E restent à la bête
+	# (le dos tourné, plus bas, l'aide passe à lui : il est bien à portée).
+	var moored := VehicleManager.RaftData.new()
+	moored.id = 9903
+	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_BOARD_DISTANCE - 0.5)
+	_game.receive_raft_placed(moored.state(), "Voisin")
+	await _frames(2)
+	check(player.nearest_raft() == _game.rafts[moored.id] and interaction.beast() == v
+		and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key],
+		"un radeau à portée : l'aide parle de la bête (« %s »)" % hud.hint_text())
+	# Mode photo : la même vue, la bête reste dessinée, on ne la vise plus.
+	player.camera_rig.enter_photo()
+	await _frames(3)
+	root.push_input(_key(KEY_E))
+	await _frames(1)
+	check(player.is_photo_mode() and v.visible and interaction.beast() == null and not v.aimed and v.material_overlay == null
+		and not interaction.hit_beast() and not interaction.tend_beast() and actions.is_empty() and gestures.is_empty(),
+		"mode photo : ni visée, ni éclaircie, ni touchée (%s)" % [actions])
+	player.camera_rig.leave_photo()
+	await _frames(3)
+	check(not player.is_photo_mode() and interaction.beast() == v and v.aimed, "mode photo quitté : visée de nouveau")
+	# Roue des émotes : son clic, même gardé après sa fermeture, ne frappe rien.
+	var window_size := root.size
+	root.size = Vector2i(1280, 720) # rien de l'interface sous le réticule
+	await _frames(2)
+	var wheel: EmoteWheel = hud.emote_wheel
+	var wave := Emotes.keys().find("waystone:wave")
+	var part := TAU / Emotes.keys().size()
+	player._last_emote_ms = -1
+	wheel.open()
+	await _frames(1)
+	wheel.move_cursor(Vector2(sin(part * wave), -cos(part * wave)) * EmoteWheel.RADIUS * 0.7)
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(20)
+	check(not wheel.visible and player.avatar.current_emote() == "waystone:wave" and interaction.beast() == v,
+		"le clic joue l'émote et ferme la roue, la bête toujours sous le réticule")
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(2)
+	check(actions.is_empty() and gestures.is_empty(), "clic de la roue : la bête n'est pas frappée (%s)" % [actions])
+	player.avatar.stop_emote()
+	# E : le geste, le présent, une seule annonce complétée par le message.
 	var had := sp.inventory.get_item(item)
 	var notices := _count_notifications(Hud.item_notice(item, n))
 	player.interact()
@@ -5200,9 +5315,6 @@ func _touch_a_beast(player: Player) -> void:
 	# Clic gauche : un coup, même bouton gardé ; le bloc derrière reste.
 	var bag := sp.inventory.to_network()
 	var puffs := field.puffs_made
-	var window_size := root.size
-	root.size = Vector2i(1280, 720) # rien de l'interface sous le réticule
-	await _frames(2)
 	_mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _frames(40)
 	_mouse_button(MOUSE_BUTTON_LEFT, false)
@@ -5215,10 +5327,13 @@ func _touch_a_beast(player: Player) -> void:
 	check(sp.inventory.to_network() == bag and k.beast_of(b.net_id, b.generation) == b, "rien gagné, elle vit")
 	player.interact()
 	check(actions[-1] == ["approcher", b.key, AnimalKeeper.REFUSAL_WILD] and _count_notifications(AnimalKeeper.REFUSAL_WILD) >= 1, "E ensuite : trop farouche, dit au joueur")
-	# Vue de dos : la portée se compte de l'œil ; mode photo : on ne vise plus.
+	# Le dos tourné : plus de bête ; E irait au radeau.
 	player.rotation.y += PI
 	await _frames(3)
 	check(interaction.beast() == null and not v.aimed and not interaction.hit_beast() and not interaction.tend_beast(), "le dos tourné : plus rien")
+	check(hud.hint_text() == "%s : prendre la barre du radeau" % key, "l'aide passe au radeau : « %s »" % hud.hint_text())
+	(_game.rafts[moored.id] as Raft).queue_free()
+	_game.rafts.erase(moored.id)
 	server.animal_action.disconnect(on_action)
 	interaction.action_sent.disconnect(on_gesture)
 	player.head.rotation.x = 0.0
@@ -12105,8 +12220,17 @@ func _stop_game() -> void:
 		_session.stop()
 
 
+## Attend `n` pas de physique, et que ce qui se règle dans un _process (HUD,
+## lumières, rayons, bêtes…) ait suivi : au moins `n` images entières (au plus
+## FRAMES_SHOWN). Sur une machine chargée, une seule image peut porter jusqu'à
+## huit pas de physique d'affilée : les compter seuls ne suffit pas.
+const FRAMES_SHOWN := 3
+
 func _frames(n: int) -> void:
+	var shown := Engine.get_process_frames() + mini(n, FRAMES_SHOWN)
 	for i in n:
+		await physics_frame
+	while Engine.get_process_frames() < shown:
 		await physics_frame
 
 
