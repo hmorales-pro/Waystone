@@ -581,7 +581,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _photo:
 		_photo_input(event)
 		return
-	if not _has_focus() or player.waiting_for_terrain:
+	if not _has_focus() or player.waiting_for_terrain or player.controls_paused():
 		return
 	if event.is_action_pressed("toggle_view"):
 		toggle_view()

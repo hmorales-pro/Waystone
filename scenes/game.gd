@@ -95,6 +95,11 @@ var body := {}
 ## pour les tests.
 var bodies_received := 0
 var faints_received := 0
+## Repositionnements (receive_teleport) et changements de barre
+## (receive_drive_status) reçus, pour les tests (un évanouissement n'envoie
+## pas receive_teleport).
+var teleports_received := 0
+var drive_statuses_received := 0
 
 
 func _ready() -> void:
@@ -340,6 +345,7 @@ func receive_rafts_state(states: Array) -> void:
 ## Le serveur confirme que ce joueur tient (raft_id) ou lâche (0) la barre.
 @rpc("authority", "call_local", "reliable")
 func receive_drive_status(raft_id: int) -> void:
+	drive_statuses_received += 1
 	if local_player != null:
 		local_player.driving_raft = rafts.get(raft_id)
 
@@ -391,6 +397,7 @@ func receive_home(base_id: int) -> void:
 ## Le serveur replace le joueur (retour à la base).
 @rpc("authority", "call_local", "reliable")
 func receive_teleport(pos: Vector3) -> void:
+	teleports_received += 1
 	if local_player != null:
 		local_player.teleport(pos)
 
@@ -524,8 +531,10 @@ func receive_body(state: Dictionary) -> void:
 ## Évanoui (Voyage, protocole 21), à la place de receive_teleport : tout ce
 ## qui couvre l'écran se ferme (mode photo d'abord), l'écran s'éteint dans la
 ## même image que le saut vers `home`, et le texte dit où l'on se réveille
-## (`base_name`, vide : le point d'arrivée). La carte garde un repère là où
-## il a perdu connaissance (`where`), en mémoire seulement.
+## (`base_name`, vide : le point d'arrivée). Tant que le texte est affiché
+## (WS.BODY_FAINT_SCREEN_SECONDS), les commandes sont ignorées
+## (Player.pause_controls). La carte garde un repère là où il a perdu
+## connaissance (`where`), en mémoire seulement.
 @rpc("authority", "call_local", "reliable")
 func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
 	faints_received += 1
@@ -533,6 +542,7 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
 		return
 	hud.close_everything()
 	local_player.teleport(home)
+	local_player.pause_controls(WS.BODY_FAINT_SCREEN_SECONDS)
 	var text := FAINT_TEXT_BASE % base_name if not base_name.is_empty() else FAINT_TEXT_ARRIVAL
 	hud.show_faint(FAINT_TITLE, text)
 	hud.map_view.faint_mark = where if where.is_finite() else null

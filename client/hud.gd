@@ -752,6 +752,9 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if player != null and player.is_photo_mode():
 		return # mode photo : aucun panneau (CameraRig garde les touches)
+	if player != null and player.controls_paused() and not event.is_action_pressed("pause") \
+			and not event.is_action_pressed("toggle_debug"):
+		return # évanoui : ni carte, ni sac, ni carnet, ni roue (la pause reste)
 	if event.is_action_pressed("toggle_debug"):
 		debug_label.visible = not debug_label.visible
 	elif event.is_action_pressed("toggle_map") and player != null and not base_panel.visible \
@@ -797,8 +800,8 @@ func _unhandled_input(event: InputEvent) -> void:
 ## ni carte ni pause, terrain chargé (le mode photo garde ses touches).
 func can_open_emote_wheel() -> bool:
 	var captured := player != null and (player.is_mouse_captured() or DisplayServer.get_name() == "headless")
-	return captured and not player.waiting_for_terrain and not pause_panel.visible and not base_panel.visible \
-		and not map_view.visible and not bag_panel.visible and not journal_panel.visible
+	return captured and not player.waiting_for_terrain and not player.controls_paused() and not pause_panel.visible \
+		and not base_panel.visible and not map_view.visible and not bag_panel.visible and not journal_panel.visible
 
 
 ## Panneau de la base `base_id` (E en visant son totem).

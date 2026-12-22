@@ -420,7 +420,7 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		# Corps (Voyage) : relevé ici seulement, après le radeau (sinon il
 		# aurait un rapport de retard) ; jamais sur les positions jointes aux
 		# actions (fiables, donc pas ordonnées avec ces rapports).
-		sample_body(p, Time.get_ticks_msec() / 1000.0)
+		sample_body(p, pos, Time.get_ticks_msec() / 1000.0)
 
 
 ## Vrai si le joueur `p` peut être sur le pont du radeau `raft_id`, à
@@ -1046,9 +1046,12 @@ func _send_home(p: ServerPlayer) -> Vector3:
 ## Relève le corps de `p` (position du serveur, à l'heure `now` en secondes) :
 ## appui, chute mesurée, crans perdus, évanouissement à 0. Rien sans corps
 ## actif (Balade, corps coupé), ni pendant l'attente qui suit un
-## repositionnement (Body.accepts). Appelé à la fin de handle_report_position.
-func sample_body(p: ServerPlayer, now: float) -> void:
-	if p.body == null or not rules().body_enabled() or not p.body.accepts(p.position, now):
+## repositionnement (Body.accepts) : elle se juge sur la position `reported`
+## telle que le joueur l'a envoyée, pas sur celle du serveur (bridée, un
+## rapport périmé venu de loin ne la déplace que d'un pas, assez près du point
+## fixé pour finir l'attente à tort). Appelé à la fin de handle_report_position.
+func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
+	if p.body == null or not rules().body_enabled() or not p.body.accepts(reported, now):
 		return
 	var support := _support_at(p, p.body.vertical_speed(p.position.y, now))
 	var lost := p.body.on_sample(p.position, now, support, _cushion_below)
@@ -1077,11 +1080,14 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 
 
 ## Appui sous `p` (qui descend à `vertical_speed` blocs/s, négatif en
-## descente) : sur un radeau ou à sa barre, le pont (amorti 0) ; dans l'eau
-## (pieds ou corps), aucun dégât ; sur un bloc plein, sous un des cinq points
-## du pied, à au plus WS.BODY_GROUND_EPSILON de sa face du haut, ou à au plus
+## descente ; -INF : inconnue, comptée comme rapide) : sur un radeau ou à sa
+## barre, le pont (amorti 0) ; dans l'eau (pieds ou corps), aucun dégât ; sur
+## un bloc plein, sous un des cinq points du pied, à au plus
+## WS.BODY_GROUND_EPSILON de sa face du haut (ou un peu au-dessus des pieds,
+## jusqu'à WS.BODY_EDGE_SINK : posé sur une arête), ou à au plus
 ## WS.BODY_NEAR_GROUND en descendant à WS.BODY_NEAR_GROUND_SPEED au plus
-## (amorti : le plus grand des blocs d'appui les plus hauts). null : en l'air.
+## (amorti : le plus grand des blocs d'appui les plus hauts ; 1 si de l'eau
+## le recouvre : on tombe dans l'eau). null : en l'air.
 func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var pos := p.position
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
@@ -1093,22 +1099,27 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var best_face := -INF
 	var cushion := 0.0
 	# Sous chaque point, le premier bloc plein dont la face du haut est sous
-	# les pieds (ou à leur niveau, marge des collisions), à `reach` au plus.
-	var below := floori(pos.y + WS.BODY_FALL_TOLERANCE) - 1
+	# les pieds (ou un peu au-dessus : arête, marge des collisions), à `reach`
+	# au plus ; l'eau traversée avant lui amortit tout.
+	var below := floori(pos.y + WS.BODY_EDGE_SINK) - 1
 	for point: Vector2 in _foot_points(pos):
-		for k in int(ceilf(reach)) + 1:
+		var wet := false
+		for k in int(ceilf(reach)) + 2:
 			var cell := Vector3i(floori(point.x), below - k, floori(point.y))
 			var face := float(cell.y + 1)
 			if pos.y - face > reach:
 				break
 			var id := world.get_block(cell)
+			if id == Blocks.WATER:
+				wet = true
 			if not Blocks.is_solid(id):
 				continue
+			var c := 1.0 if wet else Blocks.cushion_of(id)
 			if face > best_face + WS.BODY_FALL_TOLERANCE:
 				best_face = face
-				cushion = Blocks.cushion_of(id)
+				cushion = c
 			elif face >= best_face - WS.BODY_FALL_TOLERANCE:
-				cushion = maxf(cushion, Blocks.cushion_of(id))
+				cushion = maxf(cushion, c)
 			break
 	if best_face == -INF:
 		return null

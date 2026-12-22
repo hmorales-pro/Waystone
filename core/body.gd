@@ -160,10 +160,13 @@ func accepts(pos: Vector3, now: float) -> bool:
 
 
 ## Vitesse verticale (blocs/s) depuis l'échantillon précédent jusqu'à `y` à
-## l'heure `now` ; 0 sans échantillon précédent ou sans temps écoulé.
+## l'heure `now`. Inconnue (sans échantillon précédent, ou sans temps écoulé :
+## deux rapports traités dans la même milliseconde, après un à-coup d'image ou
+## dans un même relevé du réseau) : -INF, comptée comme une chute rapide (pas
+## d'appui proche, GameServer._support_at).
 func vertical_speed(y: float, now: float) -> float:
 	if not _tracking or now <= _prev_t:
-		return 0.0
+		return -INF
 	return (y - _prev_y) / (now - _prev_t)
 
 

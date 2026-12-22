@@ -139,7 +139,7 @@ text = "Voyage"
 [node name="Description" type="Label" parent="Center/Panel/Rules/VoyageCard/Box"]
 custom_minimum_size = Vector2(240, 0)
 layout_mode = 2
-text = "Le voyage compte : à pied et en radeau, sans vol libre. Une chute fait mal, sans jamais tuer : réveil chez soi, sac complet."
+text = "Le voyage compte : à pied et en radeau, sans vol libre. Une chute fait mal, au pire on s'évanouit : réveil chez soi, sac complet."
 autowrap_mode = 3
 
 [node name="BodyChoice" type="VBoxContainer" parent="Center/Panel"]

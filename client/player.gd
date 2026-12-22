@@ -87,6 +87,9 @@ var _was_at_helm := false
 var _last_emote_ms := -1
 ## Roue des émotes du HUD (Hud.setup) : ouverte, ni casser ni poser.
 var emote_wheel: EmoteWheel
+## Commandes ignorées jusqu'à cette heure (ms ; pause_controls) : écran de
+## l'évanouissement.
+var _controls_paused_until_ms := -1
 ## Offrandes demandées au serveur (tests).
 var offers_sent := 0
 
@@ -122,6 +125,19 @@ func _ready() -> void:
 ## gardées par CameraRig.
 func is_photo_mode() -> bool:
 	return camera_rig != null and camera_rig.mode == CameraRig.Mode.PHOTO
+
+
+## Évanoui (Game.receive_fainted) : pendant `seconds`, toutes les commandes du
+## jeu sont ignorées (déplacement, saut, regard, casser, poser, barre, panneaux,
+## vues) ; une touche ou un bouton tenu ne fait rien. Il tombe encore s'il est
+## en l'air, et sa position part toujours au serveur. Seule la pause reste.
+func pause_controls(seconds: float) -> void:
+	_controls_paused_until_ms = Time.get_ticks_msec() + int(ceilf(maxf(seconds, 0.0) * 1000.0))
+
+
+## Vrai tant que les commandes sont ignorées (pause_controls).
+func controls_paused() -> bool:
+	return Time.get_ticks_msec() < _controls_paused_until_ms
 
 
 ## Anime son Passeur et ses bras d'après son propre mouvement ; à la barre,
@@ -227,7 +243,7 @@ func is_covered() -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_photo_mode():
+	if is_photo_mode() or controls_paused():
 		return
 	if event is InputEventMouseMotion and is_mouse_captured():
 		rotate_y(-event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
@@ -501,10 +517,12 @@ func summon_point() -> Vector3:
 
 ## Vrai si les touches et clics du jeu agissent (casser, poser, barre) :
 ## souris prise (toujours, sans affichage : tests), hors du mode photo, roue
-## des émotes fermée (elle garde la souris et les touches 1 à 5).
+## des émotes fermée (elle garde la souris et les touches 1 à 5), commandes
+## non suspendues (évanouissement).
 func takes_game_input() -> bool:
 	var captured := is_mouse_captured() or DisplayServer.get_name() == "headless"
-	return captured and not is_photo_mode() and not (emote_wheel != null and emote_wheel.visible)
+	return captured and not is_photo_mode() and not (emote_wheel != null and emote_wheel.visible) \
+		and not controls_paused()
 
 
 func is_mouse_captured() -> bool:
@@ -530,9 +548,10 @@ func _physics_process(delta: float) -> void:
 				landed_first_time.emit()
 		return
 
-	# En mode photo, le Passeur ne bouge plus (il retombe s'il était en
-	# l'air) mais sa position part toujours au serveur.
-	var captured := (is_mouse_captured() or DisplayServer.get_name() == "headless") and not is_photo_mode()
+	# En mode photo ou évanoui, le Passeur ne bouge plus (il retombe s'il
+	# était en l'air) mais sa position part toujours au serveur.
+	var captured := (is_mouse_captured() or DisplayServer.get_name() == "headless") and not is_photo_mode() \
+		and not controls_paused()
 	if driving_raft != null:
 		_drive(captured, delta)
 		_report_position(delta)

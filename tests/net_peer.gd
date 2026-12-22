@@ -67,6 +67,8 @@ const WORLD_VOYAGE := "__test_reseau_voyage"
 const VOYAGE_HURT_DROP := 12
 const VOYAGE_FAINT_DROP := 40
 const VOYAGE_DROP_MS := 1000
+## Envois de chaque position d'une chute (rapports non fiables).
+const VOYAGE_DROP_REPEAT := 4
 const SEED := 424242
 const PORT := 24699
 const TIMEOUT_MS := 60000
@@ -1050,18 +1052,22 @@ func _run_voyage_client() -> void:
 
 ## Envoie au serveur, après VOYAGE_DROP_MS (budget de déplacement du
 ## serveur refait), une position `height` blocs au-dessus de `ground`, puis
-## `ground` VOYAGE_DROP_MS plus tard (deux fois : rapports non fiables).
+## `ground` VOYAGE_DROP_MS plus tard. Chacune VOYAGE_DROP_REPEAT fois, à
+## quelques images d'écart : les rapports ne sont pas fiables (ENet en jette
+## quand il ralentit l'envoi), et un même échantillon répété ne change rien.
 func _send_drop(ground: Vector3, height: int) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
 		await process_frame
-	_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground + Vector3(0, height, 0), 0.0, 0.0, 0, Vector3.ZERO)
+	for i in VOYAGE_DROP_REPEAT:
+		_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground + Vector3(0, height, 0), 0.0, 0.0, 0, Vector3.ZERO)
+		await _frames_wait(3)
 	t0 = Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < VOYAGE_DROP_MS:
 		await process_frame
-	for i in 2:
+	for i in VOYAGE_DROP_REPEAT:
 		_game.server.report_position.rpc_id(WS.SERVER_PEER_ID, ground, 0.0, 0.0, 0, Vector3.ZERO)
-		await process_frame
+		await _frames_wait(3)
 
 
 func _frames_wait(n: int) -> void:

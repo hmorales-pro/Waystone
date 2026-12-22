@@ -1241,7 +1241,10 @@ vers l'ancienne place (réserve de 60 blocs/s depuis zéro) et pourrait
 jusqu'au premier rapport à moins de `BODY_TELEPORT_ACK_DISTANCE` (2) du point
 fixé par le serveur, ou pendant `BODY_TELEPORT_GRACE` (2 s) au plus. Testé :
 réveil après évanouissement, puis trois rapports périmés de l'ancienne place
-→ aucun cran perdu, aucun second évanouissement.
+→ aucun cran perdu, aucun second évanouissement. (Correction de la relecture
+de l'étape 2 : la distance se mesure sur la position **reçue**, pas sur celle
+du serveur, que la bride n'avance que d'un pas vers l'ancienne place ; testé
+par `handle_report_position`.)
 
 À chaque échantillon retenu, `GameServer._support_at(p)` rend l'**appui** et
 son amorti (0 à 1), ou « en l'air » :
@@ -1257,6 +1260,13 @@ son amorti (0 à 1), ou « en l'air » :
   blesse (≥ 9 blocs) arrive toujours plus vite que 16 blocs/s à 1,5 bloc du
   sol : cette règle ne raccourcit que des chutes sans effet ;
 - sinon : en l'air.
+
+Corrections de la relecture de l'étape 2 : une vitesse verticale inconnue
+(deux rapports traités dans la même milliseconde) compte comme rapide, donc
+sans appui proche ; un appui recouvert d'eau (cherché au travers de l'eau)
+amortit tout ; l'appui se cherche à partir de `BODY_EDGE_SINK` (0,15) au-dessus
+des pieds (posée sur une arête, la capsule du client descend jusqu'à ~0,1 sous
+la face du bloc qui la porte).
 
 `Body.on_sample(y, t, appui) -> crans perdus` :
 1. **appui** : chute = `top − y`, puis `top = low = y` ;
@@ -1653,7 +1663,7 @@ Matrice de compatibilité :
 | Actions | `ANIMAL_REACH_TOLERANCE`, `ANIMAL_HIT_INTERVAL`, `ANIMAL_TEND_INTERVAL`, `ANIMAL_HITS_TO_CHASE`, `ANIMAL_HIT_MEMORY`, `ANIMAL_EMPTY_NOTE_SECONDS`, `ANIMAL_GIFT_MEMORY_DAYS`, `ANIMAL_FOLLOW_SECONDS`, `ANIMAL_FOLLOW_GAP`, `ANIMAL_FOLLOW_MAX`, `GESTURE_TEND`, `GESTURE_EAT` (ajoutés à `GESTURES`) |
 | Carnet | `ANIMAL_SEEN_DISTANCE`, `ANIMAL_CLOSE_DISTANCE`, `ANIMAL_WATCH_SECONDS`, `ANIMAL_WATCH_DISTANCE` |
 | Affichage | `ANIMAL_TRIANGLES_MAX`, `ANIMAL_FAR_TRIANGLES_MAX`, `ANIMAL_PARTS_MAX`, `ANIMAL_BOX_PARTS_MAX`, `ANIMAL_FAR_UPDATE_RATE` ; `animal_distance`, `animal_lod_distance`, `animal_shadow_distance`, `animal_near_max` dans `QUALITY_KEYS` et `QUALITY_PRESETS` ; `FAINT_MARK_CLEAR_DISTANCE` |
-| Corps | `BODY_HEALTH_MAX`, `BODY_APPETITE_MAX`, `BODY_FALL_SAFE`, `BODY_FALL_BLOCKS_PER_POINT`, `BODY_GROUND_EPSILON`, `BODY_NEAR_GROUND`, `BODY_NEAR_GROUND_SPEED`, `BODY_RESET_RISE`, `BODY_REGEN_SECONDS`, `BODY_REST_REGEN_FACTOR`, `BODY_REST_REACH`, `BODY_APPETITE_SECONDS`, `BODY_LOW_APPETITE`, `BODY_HUNGRY_MAX_SPEED`, `BODY_HUNGRY_NO_SPRINT`, `BODY_FAINT_HEALTH`, `BODY_FAINT_SCREEN_SECONDS`, `BODY_EAT_INTERVAL`, `BODY_GAUGES_HIDE_SECONDS`, `BODY_TELEPORT_ACK_DISTANCE`, `BODY_TELEPORT_GRACE` |
+| Corps | `BODY_HEALTH_MAX`, `BODY_APPETITE_MAX`, `BODY_FALL_SAFE`, `BODY_FALL_BLOCKS_PER_POINT`, `BODY_GROUND_EPSILON`, `BODY_EDGE_SINK`, `BODY_NEAR_GROUND`, `BODY_NEAR_GROUND_SPEED`, `BODY_RESET_RISE`, `BODY_REGEN_SECONDS`, `BODY_REST_REGEN_FACTOR`, `BODY_REST_REACH`, `BODY_APPETITE_SECONDS`, `BODY_LOW_APPETITE`, `BODY_HUNGRY_MAX_SPEED`, `BODY_HUNGRY_NO_SPRINT`, `BODY_FAINT_HEALTH`, `BODY_FAINT_SCREEN_SECONDS`, `BODY_EAT_INTERVAL`, `BODY_GAUGES_HIDE_SECONDS`, `BODY_TELEPORT_ACK_DISTANCE`, `BODY_TELEPORT_GRACE` |
 | Objets | `GLEAN_SALT` (14), `GLEAN_DAILY_MAX` ; `ITEM_ICON_SHAPES` |
 
 ## 15. Performances

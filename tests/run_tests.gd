@@ -8228,6 +8228,13 @@ func _test_body_pure() -> void:
 	b.start_wait(Vector3(5, 70, 5), 3.0)
 	check(not b.accepts(Vector3(0, 140, 0), 3.0 + WS.BODY_TELEPORT_GRACE - 0.1)
 		and b.accepts(Vector3(0, 140, 0), 3.0 + WS.BODY_TELEPORT_GRACE), "attente bornée à %.0f s" % WS.BODY_TELEPORT_GRACE)
+	# Vitesse verticale inconnue (sans échantillon, ou deux rapports traités
+	# dans la même milliseconde) : comptée comme une chute rapide.
+	var vs := Body.new()
+	check(vs.vertical_speed(100.0, 0.0) == -INF, "sans échantillon : vitesse inconnue (-INF)")
+	vs.on_sample(Vector3(0, 240, 0), 1.0, null)
+	check(vs.vertical_speed(201.3, 1.0) == -INF and is_equal_approx(vs.vertical_speed(201.3, 1.1), -387.0),
+		"même heure : inconnue (-INF) ; 0,1 s plus tard : -387 blocs/s")
 	# Régénération : +1 cran toutes les WS.BODY_REGEN_SECONDS, jamais au-delà.
 	var r := Body.new()
 	r.health = 8
@@ -8287,9 +8294,9 @@ func _test_body_server() -> void:
 	var p := server.new_player(5, "", "Zoe", {})
 	check(p.body == null and server.body_info(p) == null and not p.to_dict().has("body"), "Balade : aucun corps, rien d'envoyé ni d'écrit")
 	p.position = Vector3(600.5, 200, 600.5)
-	server.sample_body(p, 1.0)
+	server.sample_body(p, p.position, 1.0)
 	p.position = Vector3(600.5, 100, 600.5)
-	server.sample_body(p, 2.0)
+	server.sample_body(p, p.position, 2.0)
 	check(p.body == null, "Balade : une chute de 100 blocs ne fait rien")
 	_stop_server_only()
 	_cleanup_test_world()
@@ -8311,11 +8318,12 @@ func _test_body_server() -> void:
 	check(h.to_dict()["body"] == {"health": 4, "appetite": 6.0}, "corps écrit avec le joueur")
 	# Appui : radeau, eau, bloc plein (cinq points), en l'air.
 	var base := Vector3i(640, 205, 640)
+	var cells := {base + Vector3i(3, -1, 0): Blocks.WATER, base + Vector3i(3, -2, 0): Blocks.STONE,
+		base + Vector3i(2, -2, 0): Blocks.STONE}
 	for dx in range(-1, 2):
 		for dz in range(-1, 2):
-			check(not server.waystone_keeper.state.guard_contains(base + Vector3i(dx, 0, dz)), "hors des zones protégées")
-			server.world.edits.set_block(base + Vector3i(dx, -1, dz), Blocks.STONE, Blocks.AIR)
-	server.world.edits.set_block(base + Vector3i(3, -1, 0), Blocks.WATER, Blocks.AIR)
+			cells[base + Vector3i(dx, -1, dz)] = Blocks.STONE
+	check(_body_set_blocks(server, cells), "blocs de l'essai hors des zones protégées")
 	var tp := ServerPlayer.new(77, "Trace", "")
 	tp.position = Vector3(base) + Vector3(0.5, 0.0, 0.5)
 	var s := server._support_at(tp, -20.0)
@@ -8330,6 +8338,33 @@ func _test_body_server() -> void:
 	tp.position = Vector3(base) + Vector3(3.5, -1.0, 0.5)
 	var w := server._support_at(tp, -30.0)
 	check(w != null and w.cushion == 1.0, "dans l'eau : aucun dégât")
+	# Bassin d'un bloc d'eau sur la pierre, juste au-dessus de l'eau : l'appui
+	# proche (le fond) est recouvert d'eau, aucun dégât.
+	tp.position = Vector3(base) + Vector3(3.5, 0.3, 0.5)
+	var pool := server._support_at(tp, 0.0)
+	check(pool != null and pool.floor_y == float(base.y - 1) and pool.cushion == 1.0,
+		"0,3 bloc au-dessus d'un bassin d'un bloc : appui au fond, sous l'eau (amorti %s)" % [pool.cushion if pool != null else -1.0])
+	# Deux rapports traités dans la même milliseconde : 40 blocs au-dessus du
+	# fond, puis juste au-dessus de l'eau : vitesse inconnue, pas d'appui
+	# proche ; l'eau, au rapport suivant : rien de perdu.
+	tp.body = Body.new()
+	tp.position = Vector3(base) + Vector3(3.5, 39.0, 0.5)
+	var wet_lost := tp.body.on_sample(tp.position, 5.0, null)
+	for step: Array in [[0.3, 5.0], [-0.6, 5.1]]:
+		var dy: float = step[0]
+		var at: float = step[1]
+		tp.position = Vector3(base) + Vector3(3.5, dy, 0.5)
+		var sup := server._support_at(tp, tp.body.vertical_speed(tp.position.y, at))
+		wet_lost += tp.body.on_sample(tp.position, at, sup)
+	check(wet_lost == 0 and tp.body.health == WS.BODY_HEALTH_MAX, "chute de 40 blocs dans un bassin d'un bloc, deux rapports à la même heure : rien (%d)" % wet_lost)
+	# Posé sur une arête (le centre 0,17 au-delà) : la capsule du client
+	# descend un peu sous la face ; un bloc plus bas sous le centre.
+	tp.body = null
+	tp.position = Vector3(base) + Vector3(2.17, -0.09, 0.5)
+	var edge := server._support_at(tp, -20.0)
+	var edge_still := server._support_at(tp, 0.0)
+	check(edge != null and edge.floor_y == float(base.y) and edge_still != null and edge_still.floor_y == float(base.y),
+		"sur une arête, les pieds 0,09 sous la face : appui sur elle, en arrivant comme à l'arrêt (pas sur le bloc d'en dessous)")
 	tp.position = Vector3(base) + Vector3(6.5, 3.0, 0.5)
 	check(server._support_at(tp, -30.0) == null, "en l'air : pas d'appui")
 	tp.raft_id = 3
@@ -8434,19 +8469,34 @@ func _body_trace(server: GameServer, x0: int, z: int, heights: Array[int], speed
 	return lands
 
 
+## Écrit les blocs `cells` (case -> id) sans passer par le serveur, sauf
+## dans une zone protégée de pierre de chemin (règle de CLAUDE.md) : rien
+## n'y est écrit. Vrai si aucune case n'y était.
+func _body_set_blocks(server: GameServer, cells: Dictionary) -> bool:
+	var clear := true
+	for cell: Vector3i in cells:
+		if server.waystone_keeper.state.guard_contains(cell):
+			clear = false
+			continue
+		server.world.edits.set_block(cell, cells[cell], Blocks.AIR)
+	return clear
+
+
 ## Bâtit le profil d'une trace (dalle sous tout, colonnes de pierre ou de
-## `top` en surface ; eau : `pool` blocs d'eau au pied), sur trois blocs de large.
+## `top` en surface ; eau : `pool` blocs d'eau au pied), sur trois blocs de
+## large, hors des zones protégées (vérifié : une fois par profil).
 func _body_build(server: GameServer, x0: int, z: int, heights: Array[int], top := Blocks.STONE, pool := 0) -> void:
+	var cells := {}
 	for i in heights.size():
 		for dz in range(-1, 2):
 			var col := Vector3i(x0 + i, 0, z + dz)
-			server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y - 1, col.z), Blocks.STONE, Blocks.AIR)
+			cells[Vector3i(col.x, BODY_TRACE_BASE_Y - 1, col.z)] = Blocks.STONE
 			for k in heights[i]:
-				var id := top if k == heights[i] - 1 else Blocks.STONE
-				server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z), id, Blocks.AIR)
+				cells[Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z)] = top if k == heights[i] - 1 else Blocks.STONE
 			if heights[i] == 0:
 				for k in pool:
-					server.world.edits.set_block(Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z), Blocks.WATER, Blocks.AIR)
+					cells[Vector3i(col.x, BODY_TRACE_BASE_Y + k, col.z)] = Blocks.WATER
+	check(_body_set_blocks(server, cells), "profil de la trace en (%d, %d) hors des zones protégées" % [x0, z])
 
 
 static func _body_cliff(h: int) -> Array[int]:
@@ -8495,9 +8545,11 @@ func _test_body_traces() -> void:
 	# Amortis : feuillage au pied d'une falaise de 12 blocs, eau au pied de 36.
 	var leafy := _body_cliff(12)
 	_body_build(server, x0, z, leafy)
+	var leaves := {}
 	for i in range(3, leafy.size()):
 		for dz in range(-1, 2):
-			server.world.edits.set_block(Vector3i(x0 + i, BODY_TRACE_BASE_Y - 1, z + dz), Blocks.LEAVES, Blocks.AIR)
+			leaves[Vector3i(x0 + i, BODY_TRACE_BASE_Y - 1, z + dz)] = Blocks.LEAVES
+	check(_body_set_blocks(server, leaves), "feuillage hors des zones protégées")
 	var leaf_lands := _body_trace(server, x0, z, leafy, WS.PLAYER_WALK_SPEED, false, 0.0)
 	check(leaf_lands == [1], "12 blocs sur le feuillage : 1 cran (%s)" % [leaf_lands])
 	z += 8
@@ -8517,8 +8569,8 @@ func _test_body_traces() -> void:
 				var total := 0
 				for n in hops:
 					total += n
-				check(hops.all(func(n: int) -> bool: return n <= 2) and total < WS.BODY_HEALTH_MAX / 2,
-					"pente 1 pour %d en sautant à %.1f blocs/s (décalage %.3f s) : 2 crans par bond au plus, jamais évanoui depuis la moitié (%s)"
+				check(hops.all(func(n: int) -> bool: return n <= 1) and total < WS.BODY_HEALTH_MAX / 2,
+					"pente 1 pour %d en sautant à %.1f blocs/s (décalage %.3f s) : 1 cran par bond au plus, jamais évanoui depuis la moitié (%s)"
 					% [run, speed, ph, hops])
 		z += 8
 	_stop_server_only()
@@ -8632,8 +8684,11 @@ func _test_solo_body() -> void:
 	var inv_before := sp.inventory.to_save()
 	var bar_before := Hotbar.to_save(sp.hotbar, sp.hotbar_unknown)
 	hud.open_bag()
+	var teleports_before: int = _game.teleports_received
 	got = await _body_drop(player, ground, 40, "faints_received")
 	check(got and _game.faints_received == 1, "40 blocs : évanoui (receive_fainted)")
+	check(_game.teleports_received == teleports_before + 1,
+		"receive_fainted à la place de receive_teleport (seul celui de l'essai, pour monter : %d)" % (_game.teleports_received - teleports_before))
 	await _frames(2)
 	var card := hud.faint_card()
 	check(card.size() == 2 and card[0] == _game.FAINT_TITLE and card[1] == _game.FAINT_TEXT_ARRIVAL, "écran noir : %s" % [card])
@@ -8646,9 +8701,40 @@ func _test_solo_body() -> void:
 		"étape du carnet « Réveillé chez soi », sans découverte")
 	var mark: Variant = hud.map_view.faint_mark
 	check(mark is Vector3 and Vector2(mark.x - ground.x, mark.z - ground.z).length() < 1.0, "repère sur la carte (%s)" % [mark])
-	# Rapports encore en route depuis le lieu de la chute : ignorés.
-	server.sample_body(sp, Time.get_ticks_msec() / 1000.0)
-	check(sp.body.health == WS.BODY_FAINT_HEALTH, "rien de plus après le réveil")
+	# Écran noir : commandes ignorées (avancer en courant, sauter, casser).
+	check(player.controls_paused() and not player.takes_game_input() and not hud.can_open_emote_wheel(),
+		"écran noir : commandes suspendues")
+	var still := player.global_position
+	for action: String in ["move_forward", "sprint", "jump", "break_block"]:
+		Input.action_press(action)
+	await _frames(20)
+	for action: String in ["move_forward", "sprint", "jump", "break_block"]:
+		Input.action_release(action)
+	var drift := Vector2(player.global_position.x - still.x, player.global_position.z - still.z).length()
+	check(drift < 0.05 and player.global_position.y < still.y + 0.05 and player.controls_paused(),
+		"écran noir : avancer, courir et sauter ne font rien (%.2f bloc, %.2f en hauteur)" % [drift, player.global_position.y - still.y])
+	# Rapports encore en route depuis le lieu de la chute, par
+	# handle_report_position comme sur le réseau, à 0,1 s d'écart : la
+	# position du serveur (bridée) n'en fait qu'un pas, à moins de 2 blocs du
+	# point fixé ; l'attente se juge sur la position reçue et ne finit qu'au
+	# premier rapport près de ce point.
+	player.set_physics_process(false)
+	var wake := sp.position
+	var old_place := wake + Vector3(200, -45, 30)
+	sp.start_tracking(Time.get_ticks_msec() - 100)
+	var stale_seen := false
+	for i in 3:
+		server.handle_report_position(WS.SERVER_PEER_ID, old_place, 0.0, 0.0, 0, Vector3.ZERO)
+		stale_seen = stale_seen or not sp.body.is_waiting() or sp.body.tracked_fall() > 0.0
+		await _frames(6)
+	check(not stale_seen and sp.position.distance_to(wake) < 8.0 and sp.body.health == WS.BODY_FAINT_HEALTH,
+		"trois rapports périmés de l'ancienne place : ignorés (serveur à %.1f blocs du point fixé)" % sp.position.distance_to(wake))
+	server.handle_report_position(WS.SERVER_PEER_ID, wake, 0.0, 0.0, 0, Vector3.ZERO)
+	check(not sp.body.is_waiting() and sp.body.health == WS.BODY_FAINT_HEALTH,
+		"premier rapport au point fixé : relevé, rien de plus après le réveil")
+	sp.position = wake
+	sp.start_tracking(Time.get_ticks_msec())
+	player.set_physics_process(true)
 	# Régénération : un cran par WS.BODY_REGEN_SECONDS.
 	server.body_tick(WS.BODY_REGEN_SECONDS)
 	await _frames(2)
@@ -8673,6 +8759,8 @@ func _test_solo_body() -> void:
 			"réveil près du totem : %s" % [hud.faint_card()])
 		check(not hud.journal_panel.visible, "le carnet s'est fermé")
 		check(player.global_position.distance_to(server.home_position(base)) < 1.0, "réveil à la base")
+		await _test_faint_bases(sp, base, totem, ground)
+	await _test_faint_helm_and_emote(sp, ground)
 	# Mode photo : fermé avant l'écran noir ; texte avec le nom de la base.
 	player.camera_rig.enter_photo()
 	await _frames(2)
@@ -8698,6 +8786,104 @@ func _test_solo_body() -> void:
 	await process_frame
 	_remove_world(TEST_WORLD_VOYAGE)
 	await _start_game()
+
+
+## Évanouissements (appelés directement : la chute est vérifiée ailleurs)
+## d'un invité, puis après que l'invitation, puis la base, ont été retirées
+## pendant la partie.
+func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vector3i, ground: Vector3) -> void:
+	var server: GameServer = _game.server
+	var hud: Hud = _game.hud
+	# Invité : réveil à la base dont il est membre, le texte la nomme.
+	var own := [base.owner_key, base.owner_name, base.name]
+	base.owner_key = Nickname.key_of("Mireille")
+	base.owner_name = "Mireille"
+	base.name = "Chez Mireille"
+	base.guests[sp.key] = sp.nickname
+	check(sp.home_base == base.id and base.is_member(sp.key) and base.owner_key != sp.key, "invité de la base de Mireille")
+	sp.position = ground
+	server._faint(sp)
+	await _frames(2)
+	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Chez Mireille"
+		and sp.position.distance_to(server.home_position(base)) < 0.01 and sp.home_base == base.id,
+		"invité : réveil à la base dont il est membre, nommée (%s)" % [hud.faint_card()])
+	# Invitation retirée pendant la partie : point d'arrivée, aucune base nommée.
+	base.guests.erase(sp.key)
+	sp.position = ground
+	server._faint(sp)
+	await _frames(2)
+	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
+		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0 and _game.home_base == 0,
+		"invitation retirée : réveil au point d'arrivée, sans nom de base (%s)" % [hud.faint_card()])
+	# Sa base retirée pendant la partie (totem cassé) : point d'arrivée.
+	base.owner_key = own[0]
+	base.owner_name = own[1]
+	base.name = own[2]
+	server._set_home(sp, base.id)
+	sp.position = Vector3(totem) + Vector3(1.5, 0.0, 0.5)
+	var refusal := server.handle_break(WS.SERVER_PEER_ID, totem)
+	check(refusal == "" and server.bases.get_base(base.id) == null, "totem cassé : base retirée (%s)" % refusal)
+	sp.position = ground
+	server._faint(sp)
+	await _frames(2)
+	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
+		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0,
+		"base retirée : réveil au point d'arrivée (%s)" % [hud.faint_card()])
+
+
+## Évanouissement à la barre d'un radeau avec un passager (barre lâchée,
+## passager à bord, radeau sur place et toujours appelable par son
+## propriétaire), puis pendant une émote en boucle (finie).
+func _test_faint_helm_and_emote(sp: ServerPlayer, ground: Vector3) -> void:
+	var server: GameServer = _game.server
+	var vm := server.vehicles
+	var me := WS.SERVER_PEER_ID
+	var raft := VehicleManager.RaftData.new()
+	raft.id = 9901
+	raft.owner_key = sp.key
+	raft.owner_name = sp.nickname
+	raft.position = Vector3(ground.x + 0.5, Raft.float_height(), ground.z + 40.5)
+	raft.driver_peer = me
+	vm.rafts[raft.id] = raft
+	var mate := ServerPlayer.new(86, "Passagère", "")
+	var on_deck := Vector3(0.6, WS.RAFT_DECK_HEIGHT, -0.9)
+	mate.position = Raft.transform_at(raft.position, raft.yaw) * on_deck
+	mate.set_raft_position(raft.id, on_deck)
+	server.players[86] = mate
+	var mate_at := mate.position
+	var raft_at := raft.position
+	var drives: int = _game.drive_statuses_received
+	sp.position = raft.position + Vector3(0.0, 1.0, 1.5)
+	server._faint(sp)
+	server.players.erase(86)
+	check(raft.driver_peer == 0 and raft.throttle == 0.0 and vm.rafts.has(raft.id) and raft.position == raft_at
+		and _game.drive_statuses_received == drives + 1 and _game.local_player.driving_raft == null,
+		"barreur évanoui : barre lâchée (receive_drive_status), radeau resté sur place")
+	check(mate.raft_id == raft.id and mate.position == mate_at, "le passager reste à bord")
+	var water: Variant = vm.find_open_water(server.spawn_point, 12.0)
+	check(vm.raft_of_owner(sp.key) == raft and water != null, "son radeau, toujours à lui ; de l'eau où l'appeler")
+	if water != null:
+		var keep := sp.position
+		sp.position = water + Vector3(0, 4, 5)
+		var summoned := vm.summon(sp, water, 0.0)
+		check(summoned[0] == "" and summoned[1] == raft and raft.position.distance_to(raft_at) > 1.0,
+			"son propriétaire l'appelle : le même radeau vient (%s)" % summoned[0])
+		sp.position = keep
+	vm.rafts.erase(raft.id)
+	await _frames(2)
+	# Pendant une émote en boucle : finie au réveil, annoncée.
+	var ended := []
+	var on_end := func(peer: int) -> void: ended.append(peer)
+	server.emote_ended.connect(on_end)
+	sp.last_emote_ms = -1
+	var sat := server.handle_emote(me, "waystone:sit")
+	var sitting := sp.emote
+	sp.position = ground
+	server._faint(sp)
+	server.emote_ended.disconnect(on_end)
+	check(sat == "" and sitting == "waystone:sit" and sp.emote == "" and ended == [me],
+		"assis puis évanoui : l'émote en boucle finit (%s, %s)" % [sat, ended])
+	await _frames(2)
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
@@ -8810,8 +8996,36 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(name_edit.text)
 	check(not balade.disabled and balade.button_pressed and not voyage.button_pressed, "nouveau nom : choix rendu")
 	check(not body_choice.visible, "nouveau monde : aucun choix des forces")
+	# Vocabulaire (plan du jalon 10, §1) : aucun mot interdit à l'écran, ni
+	# dans le menu, ni dans les textes du corps.
+	var shown := PackedStringArray()
+	for n: Node in menu.find_children("*", "", true, false):
+		if n is Label:
+			shown.append((n as Label).text)
+		elif n is Button:
+			shown.append((n as Button).text)
+	var game_texts: Dictionary = (load("res://scenes/game.gd") as GDScript).get_script_constant_map()
+	for k: String in ["VOYAGE_NOTICE_TITLE", "VOYAGE_NOTICE_TEXT", "HURT_NOTICE", "FAINT_TITLE", "FAINT_TEXT_BASE", "FAINT_TEXT_ARRIVAL"]:
+		check(game_texts.get(k) is String, "texte du corps %s" % k)
+		shown.append(str(game_texts.get(k, "")))
+	var bad := _forbidden_words(shown)
+	check(bad.is_empty() and _forbidden_words(PackedStringArray(["sans jamais tuer", "la santé", "Mort", "3 PV"])).size() == 4,
+		"aucun mot interdit à l'écran (menu, corps) : %s" % [bad])
 	menu.free()
 	_cleanup_test_world()
+
+
+## Mots jamais écrits à l'écran (plan du jalon 10, §1) trouvés dans `texts`.
+static func _forbidden_words(texts: PackedStringArray) -> PackedStringArray:
+	var words := RegEx.create_from_string("(?i)(?<!\\p{L})(tuer|tue|tues|tué|tuée|mort|morts|morte|dégâts|santé|faim|viande|butin|animal|animaux|mob|mobs|points de vie)(?!\\p{L})")
+	var pv := RegEx.create_from_string("(?<!\\p{L})PV(?!\\p{L})")
+	var out := PackedStringArray()
+	for t in texts:
+		for m in words.search_all(t):
+			out.append(m.get_string())
+		if pv.search(t) != null:
+			out.append("PV")
+	return out
 
 
 func _test_solo_spawn() -> void:

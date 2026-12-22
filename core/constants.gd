@@ -1070,6 +1070,11 @@ const BODY_FALL_TOLERANCE := 0.05
 ## au-dessus de la face du haut d'un bloc plein.
 const BODY_GROUND_EPSILON := 0.2
 const BODY_FOOT_SPREAD := 0.9
+## Posé sur une arête, la capsule arrondie du client descend sous la face du
+## haut du bloc qui la porte (jusqu'à ~0,1 bloc avant de glisser) : l'appui se
+## cherche à partir de BODY_EDGE_SINK bloc au-dessus des pieds (sinon ce bloc
+## serait sauté et la chute comptée jusqu'au bloc d'en dessous).
+const BODY_EDGE_SINK := 0.15
 ## Appui proche : à au plus BODY_NEAR_GROUND bloc au-dessus d'un bloc plein, en
 ## descendant à au plus BODY_NEAR_GROUND_SPEED blocs/s (une chute qui blesse
 ## arrive toujours plus vite : cette règle ne raccourcit que des chutes sans
