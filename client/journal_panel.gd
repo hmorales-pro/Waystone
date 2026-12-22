@@ -993,7 +993,8 @@ static func epilogue_of(j: Journal, me := "") -> String:
 ## contrées, jamais en nombre de pierres : « Jour 23. La Pierre-Mère s'est
 ## embrasée. Les pierres brûlent en forêt, … et sur les plages. Tu avais
 ## marché 3,2 km et navigué 1,4 km. Étaient du voyage : Léa et Tom. L'île ne
-## s'arrête pas là. » Sans radeau, la marche seule ; seul à avoir rallumé
+## s'arrête pas là. » Sans radeau, la marche seule ; sans distance du tout
+## (moins de 50 blocs), pas de phrase de route ; seul à avoir rallumé
 ## des pierres (`me`, celui qui lit), pas de compagnons ; absent ce soir-là,
 ## sa ligne avant la fin.
 static func epilogue_text(entry: Dictionary, me := "") -> String:
@@ -1014,8 +1015,14 @@ static func epilogue_text(entry: Dictionary, me := "") -> String:
 				people.append(n)
 	var on_foot := format_km(_distance(entry.get(Journal.ENTRY_ON_FOOT)))
 	var by_raft := format_km(_distance(entry.get(Journal.ENTRY_BY_RAFT)))
-	var fields := [CarnetContent.FIELD_EPILOGUE,
-		CarnetContent.FIELD_EPILOGUE_WALK if by_raft == format_km(0.0) else CarnetContent.FIELD_EPILOGUE_TRAVEL]
+	var fields := [CarnetContent.FIELD_EPILOGUE]
+	# Route : rien quand les deux distances s'arrondissent à zéro (jamais
+	# « Tu avais marché 0 km »), la marche seule sans radeau.
+	var no_distance := format_km(0.0)
+	if by_raft != no_distance:
+		fields.append(CarnetContent.FIELD_EPILOGUE_TRAVEL)
+	elif on_foot != no_distance:
+		fields.append(CarnetContent.FIELD_EPILOGUE_WALK)
 	if people.size() >= 2 or (people.size() == 1 and Nickname.key_of(people[0]) != Nickname.key_of(me)):
 		fields.append(CarnetContent.FIELD_EPILOGUE_WITH)
 	if entry.get(Journal.ENTRY_ABSENT) == true:

@@ -1897,13 +1897,20 @@ func _test_mother_pure() -> void:
 	check(not JournalPanel.epilogue_text(entry, "léa").contains("Étaient du voyage")
 		and JournalPanel.epilogue_text(entry, "Tom").contains("Étaient du voyage : Léa."),
 		"une seule à avoir rallumé : nommée, sauf pour elle-même")
+	entry[Journal.ENTRY_ON_FOOT] = 20.0
+	text = JournalPanel.epilogue_text(entry, "Léa")
+	check(not "marché" in text and not "navigué" in text and not "0 km" in text,
+		"aucune distance : pas de phrase de route (« %s »)" % text)
+	entry[Journal.ENTRY_BY_RAFT] = 900.0
+	check(JournalPanel.epilogue_text(entry, "Léa").contains("et navigué 0,9 km."),
+		"radeau sans marche : la phrase complète")
 	check(JournalPanel.epilogue_text({Journal.ENTRY_DAY: 4}).begins_with("Jour 4. ")
 		and not "{" in JournalPanel.epilogue_text({Journal.ENTRY_REGIONS: "abîmé", Journal.ENTRY_PARTICIPANTS: [3, "Tom"]}),
 		"entrée incomplète ou abîmée : texte quand même")
 	var j := Journal.new()
 	check(JournalPanel.epilogue_of(j).is_empty() and JournalPanel.epilogue_of(null).is_empty(), "sans l'étape : pas d'épilogue")
 	j.note(Journal.ETAPES, Journal.MOTHER_LIT, entry)
-	check(JournalPanel.epilogue_of(j, "Léa") == text, "épilogue du carnet")
+	check(JournalPanel.epilogue_of(j, "Léa") == JournalPanel.epilogue_text(entry, "Léa"), "épilogue du carnet")
 
 	# Nuit de l'aurore (horloge du ciel) : embrasée la nuit, de là au lever ;
 	# le jour, la nuit suivante ; jamais la nuit d'avant.
