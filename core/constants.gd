@@ -840,31 +840,46 @@ const WAYSTONE_HINT_OFFSET := 0.6
 const WAYSTONE_HINT_OFFSET_MIN := 0.2
 
 # Filons (world/vein_sites.gd, logique pure) : autour de chaque pierre, des
-# rochers rayés d'une veine dont le gros bout regarde la source. Fonction de la
-# seed, des positions SAUVEGARDÉES des pierres et du relief : jamais dans
-# block_at, l'empreinte ni ChunkEdits. Valeurs réglées avec
+# rochers rayés d'une veine dont les brins se rejoignent du côté de la source.
+# Fonction de la seed, des positions SAUVEGARDÉES des pierres et du relief :
+# jamais dans block_at, l'empreinte ni ChunkEdits. Valeurs réglées avec
 # tools/vein_sites_check.gd (chercheur aveugle) : le relancer si on y touche.
+# Ce que la contrée y change : VeinSites.STYLES.
 
 ## Sel de WorldShape.derive_seed (15 à 17 : réservés, docs/ordonnancement.md §3.2).
 const VEIN_SALT := 18
 ## Caps possibles d'une veine (un tour) : les angles des filons sont en 64es de tour.
 const VEIN_CAPS := 64
-## Rameaux par pierre, à VEIN_CAPS / VEIN_BRANCHES les uns des autres, plus un
-## écart tiré de la seed d'au plus VEIN_BRANCH_JITTER.
-const VEIN_BRANCHES := 3
-const VEIN_BRANCH_JITTER := 3
-## Distances à la pierre (blocs) des rochers d'un rameau, du plus près au plus
-## loin. Un rameau qui a un but (l'arrivée, la rive) continue au-delà, tous les
-## VEIN_STEP blocs ; son dernier rocher remplace celui qui serait à moins de
-## VEIN_MERGE blocs du but.
-const VEIN_RADII: Array[int] = [27, 62, 97]
-const VEIN_STEP := 40
-const VEIN_MERGE := 25
-## La veine tourne d'au plus VEIN_TURN d'un rocher au suivant ; celle qui a un
-## but s'écarte de la ligne droite d'au plus VEIN_SWAY blocs. On relit donc
-## chaque rocher, au lieu de filer droit.
-const VEIN_TURN := 4
-const VEIN_SWAY := 12
+## Rameaux d'une pierre, tirés de la seed (deux au moins si l'un d'eux va vers
+## l'arrivée ou la rive), à VEIN_CAPS / nombre les uns des autres, plus un écart
+## d'au plus VEIN_BRANCH_JITTER. Un rameau qui n'a pas la place de ses rochers
+## essaie d'autres caps (VEIN_BRANCH_TRIES), à VEIN_BRANCH_APART au moins des autres.
+const VEIN_BRANCH_ODDS: Array[int] = [1, 2, 2, 3, 3]
+const VEIN_BRANCH_JITTER := 5
+const VEIN_BRANCH_TRIES: Array[int] = [0, 7, -7, 14, -14, 21, -21, 28]
+const VEIN_BRANCH_APART := 9
+## Rochers d'un rameau : de VEIN_ROCKS_MIN à VEIN_ROCKS_MAX.
+const VEIN_ROCKS_MIN := 2
+const VEIN_ROCKS_MAX := 4
+## Écarts (blocs) d'un rocher au suivant, [le plus petit, ce qui s'y ajoute au
+## plus] : de la pierre au premier, entre deux, et au bout du rameau. Le filon
+## se trouve par ce bout : après le premier rocher, il faut chercher.
+const VEIN_NEAR: Array[int] = [28, 8]
+const VEIN_GAP: Array[int] = [34, 8]
+const VEIN_FAR_GAP: Array[int] = [50, 8]
+## La veine tourne à chaque rocher, d'un côté ou de l'autre (64es de tour, [le
+## moins, ce qui s'y ajoute au plus]) ; franchement au bout du rameau. Elle ne
+## s'écarte jamais de plus de VEIN_LEAN de son premier cap.
+const VEIN_TURN: Array[int] = [1, 4]
+const VEIN_FAR_TURN: Array[int] = [6, 4]
+const VEIN_LEAN := 8
+## La veine est une courbe qui passe par ses rochers : elle montre par où
+## repartir, pas où se trouve le suivant. Écart au plus (64es de tour).
+const VEIN_BOW := 6
+## Rameau qui a un but (l'arrivée, la rive) : un rocher tous les VEIN_AIM_STEP
+## blocs environ, à VEIN_SWAY blocs au plus de la ligne droite.
+const VEIN_AIM_STEP := 46
+const VEIN_SWAY := 15
 ## La pierre la plus proche de l'arrivée tend un rameau vers elle, jusqu'à
 ## VEIN_WELCOME_GAP blocs (hors de VEIN_SPAWN_CLEARANCE, même en diagonale) :
 ## ce dernier rocher se place, si possible, en vue directe de l'arrivée, d'un
@@ -875,7 +890,7 @@ const VEIN_WELCOME_TURNS: Array[int] = [0, 4, -4, 8, -8, 12, -12]
 ## VEIN_SHORE_MIN et VEIN_SHORE_MAX blocs de la pierre ; le dernier rocher est à
 ## VEIN_SHORE_BACK blocs de l'eau. La mer : VEIN_SHORE_WET points de suite, tous
 ## les VEIN_SHORE_STEP blocs, à plus de VEIN_SHORE_DEPTH blocs de fond.
-const VEIN_SHORE_MIN := 40
+const VEIN_SHORE_MIN := 60
 const VEIN_SHORE_MAX := 144
 const VEIN_SHORE_BACK := 3
 const VEIN_SHORE_CAP_STEP := 4
@@ -883,15 +898,20 @@ const VEIN_SHORE_STEP := 4
 const VEIN_SHORE_WET := 4
 const VEIN_SHORE_DEPTH := 2
 ## Place d'un rocher : la meilleure case (haute, proche) d'un carré de
-## VEIN_WINDOW blocs de demi-côté, tous les VEIN_WINDOW_STEP blocs ; un bloc de
-## haut vaut VEIN_HEIGHT_WEIGHT blocs de distance.
+## VEIN_WINDOW blocs de demi-côté, tous les VEIN_WINDOW_STEP blocs. Un bloc de
+## haut vaut « height » blocs de distance (VeinSites.STYLES).
 const VEIN_WINDOW := 8
 const VEIN_WINDOW_STEP := 2
-const VEIN_HEIGHT_WEIGHT := 4
-## Pente : les colonnes à VEIN_SLOPE_PROBE blocs (4 directions) à VEIN_MAX_SLOPE
-## blocs de haut au plus, sauf s'il n'y a que des places en pente.
+## Assise : les colonnes à VEIN_SLOPE_PROBE blocs (8 directions) sont à
+## VEIN_FLAT_SLOPE blocs de haut au plus et sans arbre ; à défaut à
+## VEIN_MAX_SLOPE ; à défaut n'importe où (rocher « rude »). Rude aussi, un
+## rocher dont le sol change de plus de VEIN_CLIMB blocs à VEIN_CLIMB_PROBE
+## blocs : un filon ne commence pas par lui s'il a un autre bout.
+const VEIN_FLAT_SLOPE := 1
 const VEIN_MAX_SLOPE := 2
 const VEIN_SLOPE_PROBE := 2
+const VEIN_CLIMB := 8
+const VEIN_CLIMB_PROBE := 10
 ## Jamais à moins de VEIN_SPAWN_CLEARANCE blocs de l'arrivée (carré), ni de
 ## VEIN_BORDER blocs du bord du monde ; et toujours plus près de sa pierre que
 ## d'une autre, avec une marge (VEIN_OWN_PERCENT, en pour cent).
@@ -902,9 +922,12 @@ const VEIN_OWN_PERCENT := 115
 const VEIN_READ_DISTANCE := 10.0
 ## Haut d'un rocher au-dessus du sol (blocs).
 const VEIN_ROCK_HEIGHT := 1.2
-## À l'aube, une recherche commencée depuis cette part de jour au moins voit son
-## cercle se poser autour de la pierre.
-const VEIN_DAWN_MIN_AGE := 0.25
+## Coups de pouce : après tant de secondes de recherche sans noter de nouveau
+## rocher de ce filon, la carte se précise. D'abord le cercle passe du début du
+## filon à la pierre ; puis il se resserre de moitié autour d'elle. On cherche une
+## seule pierre à la fois : celle du dernier cercle où l'on est entré, où qu'on
+## aille ensuite (qui s'égare loin du cercle est aidé aussi).
+const VEIN_PATIENCE: Array[float] = [300.0, 180.0]
 
 # Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
 # fichier waystones.json) : il décide une fois, la sauvegarde fait foi.

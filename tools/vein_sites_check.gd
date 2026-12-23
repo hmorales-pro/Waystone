@@ -1,29 +1,37 @@
 extends SceneTree
 ## Preuve des filons (world/vein_sites.gd), sans affichage : sur beaucoup de
-## mondes, les mesures des rochers et un chercheur aveugle (tools/vein_seeker.gd)
-## comparé à une marche au hasard et à une ligne droite. À relancer si on touche
-## aux constantes WS.VEIN_* ou au relief. Environ une minute par lot de 4 mondes :
+## mondes, les mesures des rochers, puis des parties entières jouées par des
+## chercheurs aveugles (tools/vein_seeker.gd) : cinq cercles au départ, puis un
+## par pierre rallumée, comme dans le jeu (Waystones.reveal_initial et
+## neighbor_to_reveal). Chaque recherche commence où finit la précédente, au
+## milieu des pierres et des filons déjà éveillés, et ne compte que si la bonne
+## pierre est trouvée. À relancer si on touche aux constantes WS.VEIN_* ou au
+## relief. Environ une minute par lot de 4 mondes :
 ##   godot --headless --path . -s tools/vein_sites_check.gd -- --depuis=0 --mondes=4 --sortie=/tmp/filons
 ##   … --depuis=4, puis --depuis=8 ; ensuite le bilan de tous les lots :
 ##   godot --headless --path . -s tools/vein_sites_check.gd -- --bilan=/tmp/filons
 ## Cartes (relief, filons, parcours d'un chercheur) :
 ##   … -- --cartes=/tmp/filons --graine=123 [--pierre=4] [--marcheur=1]
-## --marcheurs=n : recherches par pierre et par sorte de marcheur (4 par défaut).
+## --parties=n : parties par monde et par sorte de marcheur (2 par défaut).
+## --sortes=lecteur,nuit : ces lignes du bilan seulement (nom complet, RUNS).
 ## --rapide : les mesures des rochers seulement (pour beaucoup de mondes).
 ## Code de sortie 1 si une limite est dépassée (_problems).
 
 const Seeker := preload("res://tools/vein_seeker.gd")
 const TESTS_PATH := "res://tests/run_tests.gd"
-## Sortes de recherches : [marcheur, avec l'aide de l'aube].
-const RUNS: Array = [["lecteur", false], ["lecteur", true], ["fatigué", true], ["sans lire", false],
-	["hasard", false], ["ligne droite", false]]
+## Lignes du bilan : [marcheur, avec le coup de pouce de la carte].
+const RUNS: Array = [["ligne droite", false], ["aujourd'hui", false], ["lecteur", true], ["lecteur", false],
+	["éveillés vus de près", true], ["éveillés confondus", true], ["fatigué", true], ["nuit", true],
+	["se trompe 1 fois sur 5", true], ["lit à l'envers", true], ["sans lire", true], ["longe le cercle", true],
+	["longe le cercle", false], ["reste dans le cercle", true], ["reste dans le cercle", false], ["hasard", true]]
 const LONG_SEARCH := 600.0
 ## Limites tenues par le bilan (code de sortie).
 const MIN_ROCKS := 2
-const MIN_FOUND := 0.9 # part des lecteurs qui trouvent, sans l'aube, en LONG_SEARCH
+const MAX_LONG := 0.02 # part des lecteurs, aidés, qui cherchent plus de LONG_SEARCH
+const LINE_REACH := 10.0 # « sur la ligne » : à tant de blocs du tracé caché
 const NEAR_COAST := 256.0
 
-var _args := {"depuis": "0", "mondes": "4", "marcheurs": "4", "graine": "123", "pierre": "-1", "marcheur": "1"}
+var _args := {"depuis": "0", "mondes": "4", "parties": "2", "graine": "123", "pierre": "-1", "marcheur": "1"}
 
 
 func _initialize() -> void:
@@ -50,10 +58,11 @@ func _run() -> void:
 		var seeds: Array[int] = tests._waystone_test_seeds(from + count)
 		var out: Array = []
 		out.resize(count)
-		var walkers := 0 if _args.has("rapide") else int(_args["marcheurs"])
+		var games := 0 if _args.has("rapide") else int(_args["parties"])
+		var only: PackedStringArray = str(_args.get("sortes", "")).split(",", false)
 		var t0 := Time.get_ticks_msec()
 		var task := WorkerThreadPool.add_group_task(func(i: int) -> void:
-			out[i] = world_report(seeds[from + i], walkers), count)
+			out[i] = world_report(seeds[from + i], games, only), count)
 		WorkerThreadPool.wait_for_group_task_completion(task)
 		print("%d mondes à partir du n° %d : %.1f s" % [count, from, (Time.get_ticks_msec() - t0) / 1000.0])
 		worlds = out
@@ -82,35 +91,60 @@ static func _flat(p: Vector3i) -> Vector2:
 	return Vector2(p.x + 0.5, p.z + 0.5)
 
 
-static func world_report(world_seed: int, walkers: int) -> Dictionary:
-	var shape := WorldShape.new(world_seed)
-	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
-	var stones := stones_of(shape)
-	var ground := Seeker.Ground.new(shape)
-	var veins: Array = []
-	var all: Array[Dictionary] = []
-	var cost: Array = []
-	for k in stones.size():
-		var t := Time.get_ticks_usec()
-		var list := VeinSites.rocks(shape, stones, k, spawn)
-		cost.append((Time.get_ticks_usec() - t) / 1000.0)
-		veins.append(list)
-		all.append_array(list)
-	var out := {"seed": str(world_seed), "stones": stones.size(), "rocks": all.size(), "cost": cost, "count": [],
-		"length": [], "gap": [], "sense": [], "alone": [], "shore": 0, "hidden": 0, "steps": 0, "slope": [],
-		"usable": [], "circle": 0, "holed": 0, "runs": []}
-	out.merge(_square_cost(all))
-	for k in stones.size():
-		_vein_report(out, ground, stones, veins, k, spawn, world_seed)
-	out.merge(_start_distances(shape, stones, all, spawn))
+## Un monde et ses filons.
+class Realm:
+	var world_seed := 0
+	var shape: WorldShape
+	var spawn_point := Vector3.ZERO
+	var spawn := Vector2i.ZERO
+	var plan: Array = []
+	var stones: Array[Vector3i] = []
+	var veins: Array = [] # pierre -> ses rochers
+	var rocks: Array[Dictionary] = [] # tous les rochers
+	var owner := PackedInt32Array() # rocher -> sa pierre
+	var cost: Array = [] # ms par pierre
+	var ground: Seeker.Ground
+
+	func _init(p_seed: int) -> void:
+		world_seed = p_seed
+		shape = WorldShape.new(p_seed)
+		spawn_point = shape.find_spawn_point()
+		spawn = WaystoneSites.spawn_column(spawn_point)
+		plan = WaystoneSites.plan(shape, spawn_point)
+		for s: Dictionary in plan:
+			stones.append(s["pos"])
+		for k in stones.size():
+			var t := Time.get_ticks_usec()
+			var list := VeinSites.rocks(shape, stones, k, spawn)
+			cost.append((Time.get_ticks_usec() - t) / 1000.0)
+			veins.append(list)
+			rocks.append_array(list)
+			for r in list:
+				owner.append(k)
+		ground = Seeker.Ground.new(shape)
+
+
+static func world_report(world_seed: int, games: int, only: PackedStringArray) -> Dictionary:
+	var realm := Realm.new(world_seed)
+	var out := {"seed": str(world_seed), "stones": realm.stones.size(), "rocks": realm.rocks.size(), "cost": realm.cost,
+		"count": [], "branches": [], "length": [], "gap": [], "far_gap": [], "bend": [], "first": [], "straight": [], "sense": [],
+		"alone": [], "shore": 0, "hidden": 0, "far_hidden": 0, "far_steps": 0, "steps": 0, "slope": [], "rough": 0,
+		"usable": [], "circle": 0, "rough_lead": 0, "runs": []}
+	out.merge(_square_cost(realm.rocks))
+	for k in realm.stones.size():
+		_vein_report(out, realm, k)
+	out.merge(_start_distances(realm.shape, realm.stones, realm.rocks, realm.spawn))
 	# Vu de l'arrivée sans bouger, en tournant sur soi.
+	var ground := realm.ground
+	var spawn := realm.spawn
 	var eye := Vector3(spawn.x + 0.5, ground.height(spawn.x, spawn.y) + WS.PLAYER_EYE_HEIGHT, spawn.y + 0.5)
-	out["welcome"] = int(all.any(func(r: Dictionary) -> bool:
+	out["welcome"] = int(realm.rocks.any(func(r: Dictionary) -> bool:
 		var top := _top(ground, _flat(r["pos"]))
 		return Vector2(top.x - eye.x, top.z - eye.z).length() <= 60.0 and ground.sees(eye, top)))
-	for k in stones.size():
-		if walkers > 0:
-			_search_report(out, ground, stones, veins, all, k, spawn, world_seed, walkers)
+	for run in RUNS.size():
+		if only.is_empty() or only.has(str(RUNS[run][0])):
+			for walker in games:
+				out["runs"].append_array(play(realm, run, walker))
 	return out
 
 
@@ -135,44 +169,63 @@ static func _square_cost(all: Array[Dictionary]) -> Dictionary:
 	return {"square_us": float(Time.get_ticks_usec() - t) / tries, "square_max": most, "square_hits": hits}
 
 
-static func _vein_report(out: Dictionary, ground: Seeker.Ground, stones: Array[Vector3i], veins: Array, k: int,
-		spawn: Vector2i, world_seed: int) -> void:
-	var list: Array[Dictionary] = veins[k]
-	var stone := _flat(stones[k])
+static func _vein_report(out: Dictionary, realm: Realm, k: int) -> void:
+	var ground := realm.ground
+	var list: Array[Dictionary] = realm.veins[k]
+	var stone := _flat(realm.stones[k])
 	var length := 0.0
+	var branches := {}
 	out["count"].append(list.size())
 	for r in list:
 		var at := _flat(r["pos"])
 		var before := stone
+		var from: Dictionary = {}
+		var last := true
 		for q in list:
-			if q["branch"] == r["branch"] and q["rank"] < r["rank"]:
-				before = _flat(q["pos"]) # le plus éloigné des précédents : la liste va du plus près au plus loin
+			if q["branch"] == r["branch"] and q["rank"] == r["rank"] - 1:
+				before = _flat(q["pos"])
+				from = q
+			last = last and not (q["branch"] == r["branch"] and q["rank"] > r["rank"])
+		branches[r["branch"]] = true
 		var gap := at.distance_to(before)
 		length += gap
 		out["gap"].append(gap)
 		out["steps"] += 1
-		if gap > 40.0 or not ground.sees(Vector3(at.x, r["pos"].y + WS.PLAYER_EYE_HEIGHT, at.y), _top(ground, before)):
-			out["hidden"] += 1
+		var hidden := gap > 40.0 or not ground.sees(Vector3(at.x, r["pos"].y + WS.PLAYER_EYE_HEIGHT, at.y), _top(ground, before))
+		out["hidden"] += int(hidden)
+		if not from.is_empty():
+			var bend := rad_to_deg(absf(angle_difference(VeinSites.heading_angle(r["heading"]),
+				VeinSites.heading_angle(from["heading"]))))
+			if last:
+				out["far_gap"].append(gap)
+				out["bend"].append(bend)
+				out["far_steps"] += 1
+				out["far_hidden"] += int(hidden)
+		if last:
+			out["first"].append(at.distance_to(stone))
+			# Qui lit parfaitement ce rocher, puis file droit : à combien de blocs passe-t-il de la pierre ?
+			var ahead := Vector2.from_angle(VeinSites.heading_angle(r["heading"]))
+			out["straight"].append(Geometry2D.get_closest_point_to_segment(stone, at, at + ahead * 400.0).distance_to(stone))
 		out["sense"].append(rad_to_deg(absf(angle_difference(VeinSites.heading_angle(r["heading"]),
 			(stone - at).angle()))))
 		out["shore"] += int(r["shore"])
+		out["rough"] += int(r["rough"])
 		var alone := INF
-		for j in veins.size():
-			if j != k:
-				for q: Dictionary in veins[j]:
-					alone = minf(alone, at.distance_to(_flat(q["pos"])))
+		for i in realm.rocks.size():
+			if realm.owner[i] != k:
+				alone = minf(alone, at.distance_to(_flat(realm.rocks[i]["pos"])))
 		out["alone"].append(alone)
 		var slope := 0
 		for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
 			slope = maxi(slope, absi(ground.height(r["pos"].x + d.x, r["pos"].z + d.y) - r["pos"].y))
 		out["slope"].append(slope)
 	out["length"].append(length)
-	out["usable"].append(_usable(ground, stones[k], list))
+	out["branches"].append(branches.size())
+	out["usable"].append(_usable(ground, realm.stones[k], list))
 	if not list.is_empty():
-		var start := VeinSites.lead(list, spawn)
-		var zone := WaystoneSites.hint_center(world_seed, _key(k), start["pos"])
-		out["circle"] += int(zone.distance_to(stone) < WS.WAYSTONE_HINT_RADIUS)
-		out["holed"] += int(not VeinSites.is_whole(list, start["branch"]))
+		var start := VeinSites.lead(list, realm.spawn)
+		out["circle"] += int(lead_zone(realm, k, Vector2(realm.spawn)).distance_to(stone) < WS.WAYSTONE_HINT_RADIUS)
+		out["rough_lead"] += int(start["rough"])
 
 
 static func _top(ground: Seeker.Ground, at: Vector2) -> Vector3:
@@ -277,15 +330,6 @@ static func _nearest(all: Array[Dictionary], at: Vector2) -> float:
 
 # --- Les chercheurs --------------------------------------------------------------------
 
-## D'où l'on vient vers la pierre k : l'arrivée, ou la pierre voisine.
-static func origin_of(stones: Array[Vector3i], k: int, spawn: Vector2i) -> Vector2:
-	var best := Vector2(spawn)
-	for j in stones.size():
-		if j != k and _flat(stones[j]).distance_to(_flat(stones[k])) < best.distance_to(_flat(stones[k])):
-			best = _flat(stones[j])
-	return best
-
-
 ## Entrée dans le cercle, du côté d'où l'on vient, sur la terre si possible ;
 ## d'où l'on vient, si l'on y est déjà.
 static func entry_of(ground: Seeker.Ground, zone: Vector2, origin: Vector2) -> Vector2:
@@ -295,69 +339,144 @@ static func entry_of(ground: Seeker.Ground, zone: Vector2, origin: Vector2) -> V
 	for turn in 9:
 		var a := ceili(turn / 2.0) * 0.35 * (1.0 if turn % 2 == 1 else -1.0)
 		var p := (zone + out.rotated(a)).clampf(8.0, WS.WORLD_SIZE - 8.0)
-		if not ground.is_sea(p):
+		if not ground.is_sea(p) and ground.is_open(p):
 			return p
 	return zone
 
 
-## Une recherche de la pierre k : la même pour toutes les sortes de marcheurs
-## (même départ, même cercle).
-static func search(ground: Seeker.Ground, stones: Array[Vector3i], list: Array[Dictionary], all: Array[Dictionary],
-		k: int, spawn: Vector2i, world_seed: int, kind_name: String, dawn: bool, walker: int) -> Dictionary:
+## Centre du cercle du début du filon k, vu de `from`.
+static func lead_zone(realm: Realm, k: int, from: Vector2) -> Vector2:
+	var list: Array[Dictionary] = realm.veins[k]
+	var start: Vector3i = realm.stones[k] if list.is_empty() else VeinSites.lead(list, Vector2i(from))["pos"]
+	return WaystoneSites.hint_center(realm.world_seed, _key(k), start)
+
+
+## Centre du cercle de la pierre k elle-même : l'aide d'aujourd'hui, et le coup
+## de pouce.
+static func stone_zone(realm: Realm, k: int) -> Vector2:
+	return WaystoneSites.hint_center(realm.world_seed, _key(k) + ".pierre", realm.stones[k])
+
+
+## Une recherche de la pierre k, depuis le bord du cercle `zone`, du côté de
+## `from`. `lit` : pierres déjà rallumées (celles trouvées en chemin s'y
+## ajoutent).
+static func search(realm: Realm, k: int, zone: Vector2, from: Vector2, lit: Dictionary, kind_name: String, walker: int,
+		help := true, rivals := PackedVector2Array()) -> Dictionary:
 	var kind: Dictionary = Seeker.KINDS[kind_name]
-	var origin := origin_of(stones, k, spawn)
-	var start: Vector3i = stones[k] if list.is_empty() else VeinSites.lead(list, Vector2i(origin))["pos"]
-	var zone := WaystoneSites.hint_center(world_seed, _key(k), start)
-	var s := WorldFeatures.hash2(world_seed, k * 1000 + walker, 77)
-	# L'aube vient n'importe quand dans la journée, jamais avant VEIN_DAWN_MIN_AGE.
-	var dawn_at := INF
-	if dawn:
-		dawn_at = WS.DAY_LENGTH * (s % 1000) / 1000.0
-		if dawn_at < WS.VEIN_DAWN_MIN_AGE * WS.DAY_LENGTH:
-			dawn_at += WS.DAY_LENGTH
-	var eyes := Seeker.Eyes.new(ground, all, stones, kind, s)
-	return Seeker.seek(eyes, kind, entry_of(ground, zone, origin), zone, WS.WAYSTONE_HINT_RADIUS, s, dawn_at,
-		WaystoneSites.hint_center(world_seed, _key(k) + ".aube", stones[k]), _flat(stones[k])) \
-		.merged({"zone": zone, "dawn": dawn_at})
+	var s := WorldFeatures.hash2(realm.world_seed, k * 1000 + walker, 77)
+	var eyes := Seeker.Eyes.new(realm.ground, realm.rocks, realm.owner, realm.stones, kind, s, lit)
+	return Seeker.seek(eyes, kind, k, entry_of(realm.ground, zone, from), zone, WS.WAYSTONE_HINT_RADIUS, s,
+		stone_zone(realm, k), help, Seeker.GIVE_UP, rivals).merged({"zone": zone})
 
 
-static func _search_report(out: Dictionary, ground: Seeker.Ground, stones: Array[Vector3i], veins: Array,
-		all: Array[Dictionary], k: int, spawn: Vector2i, world_seed: int, walkers: int) -> void:
-	for run in RUNS.size():
-		for w in (1 if RUNS[run][0] == "ligne droite" else walkers):
-			var r := search(ground, stones, veins[k], all, k, spawn, world_seed, RUNS[run][0], RUNS[run][1], w)
-			var own := 0
-			for id: int in r["reads"]:
-				own += int(veins[k].has(all[id]))
-			var cause := ""
-			if r["stone"] < 0 or r["t"] > LONG_SEARCH:
-				cause = _cause(r, veins[k], all, own)
-			# [sorte, pierre, marcheur, temps, trouvée (1 la bonne, 2 une autre), premier rocher vu, plus long sans
-			# indice, rochers lus, dont ceux de ce filon, retours, abandons, nage, cause]
-			out["runs"].append([run, k, w, r["t"], 0 if r["stone"] < 0 else 1 if r["stone"] == k else 2, r["first"],
-				r["gap"], r["reads"].size(), own, r["lost"], r["dropped"], r["swim"], cause])
+## Une partie : les cercles du départ, puis celui que révèle chaque pierre
+## rallumée ; on va toujours au plus proche. Une recherche abandonnée est
+## comptée, et la pierre laissée. Une ligne par recherche : [ligne de RUNS,
+## pierre, partie, rang dans la partie, temps, trouvée, premier rocher vu, plus
+## long sans indice, rochers lus de ce filon, d'autres filons, retours, part
+## des pas sur la ligne, coups de pouce, autres pierres en chemin, nage, cause,
+## part du temps sans but en vue après la première lecture, secondes à en
+## chercher une autre].
+static func play(realm: Realm, run: int, walker: int) -> Array:
+	var name: String = RUNS[run][0]
+	var today: bool = Seeker.KINDS[name]["today"]
+	var state := Waystones.new()
+	var index := {}
+	for i in realm.plan.size():
+		var stone := Waystones.Stone.new()
+		stone.key = realm.plan[i]["key"]
+		stone.pos = realm.plan[i]["pos"]
+		stone.biome = WaystoneSites.biome_key(realm.plan[i]["biome"])
+		stone.region = realm.plan[i]["region"]
+		state.stones[stone.key] = stone
+		index[stone.key] = i
+	var at := Vector2(realm.spawn)
+	var circles := {} # pierre -> centre du cercle
+	for key in state.reveal_initial(realm.spawn_point):
+		circles[index[key]] = stone_zone(realm, index[key]) if today else lead_zone(realm, index[key], at)
+	var lit := {}
+	var rows: Array = []
+	while not circles.is_empty():
+		var k := -1
+		for j: int in circles:
+			if k < 0 or at.distance_to(circles[j]) < at.distance_to(circles[k]):
+				k = j
+		var rivals := PackedVector2Array()
+		for j: int in circles:
+			if j != k:
+				rivals.append(circles[j])
+		var r := search(realm, k, circles[k], at, lit, name, walker, RUNS[run][1], rivals)
+		var own := 0
+		for id: int in r["reads"]:
+			own += int(realm.owner[id] == k)
+		var cause := ""
+		if not r["ok"] or r["t"] > LONG_SEARCH:
+			cause = _cause(r, realm, k, own)
+		rows.append([run, k, walker, rows.size(), r["t"], int(r["ok"]), r["first"], r["gap"], own, r["reads"].size() - own,
+			r["lost"], on_line(realm, r, k), r["helped"], r["others"].size(), r["swim"], cause, r["blank"], r["away"]])
+		if not r["ok"]:
+			lit[k] = true # laissée : on n'y revient pas
+			circles.erase(k)
+			(state.stones[realm.plan[k]["key"]] as Waystones.Stone).found = true
+			at = _flat(realm.stones[k])
+			continue
+		var found: Array = r["others"]
+		found.append(k)
+		for j: int in found:
+			lit[j] = true
+			circles.erase(j)
+			var stone: Waystones.Stone = state.stones[realm.plan[j]["key"]]
+			stone.found = true
+			stone.lit = true
+		for j: int in found:
+			var key := state.neighbor_to_reveal(realm.plan[j]["key"])
+			if key != "":
+				(state.stones[key] as Waystones.Stone).revealed = true
+				var from := _flat(realm.stones[j])
+				circles[index[key]] = stone_zone(realm, index[key]) if today else lead_zone(realm, index[key], from)
+		at = _flat(realm.stones[k])
+	return rows
+
+
+## Part des pas, après la première lecture d'un rocher de ce filon, à LINE_REACH
+## blocs ou moins de la ligne brisée qui va de ce rocher à la pierre (-1 : aucun lu).
+static func on_line(realm: Realm, r: Dictionary, k: int) -> float:
+	var first: Dictionary = {}
+	for id: int in r["reads"]:
+		if realm.owner[id] == k:
+			first = realm.rocks[id]
+			break
+	if first.is_empty():
+		return -1.0
+	var line := PackedVector2Array([_flat(realm.stones[k])])
+	for q: Dictionary in realm.veins[k]:
+		if q["branch"] == first["branch"] and q["rank"] <= first["rank"]:
+			line.append(_flat(q["pos"]))
+	var path: PackedVector2Array = r["path"]
+	var steps := 0
+	var on := 0
+	for p in path:
+		if steps == 0 and p.distance_to(line[line.size() - 1]) > 4.5:
+			continue
+		steps += 1
+		for i in range(1, line.size()):
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, line[i - 1], line[i])) <= LINE_REACH:
+				on += 1
+				break
+	return float(on) / maxi(1, steps)
 
 
 ## Pourquoi une recherche a été longue, vu de l'outil (qui connaît la vérité).
-static func _cause(r: Dictionary, list: Array[Dictionary], all: Array[Dictionary], own: int) -> String:
-	if r["reads"].is_empty():
-		return "aucun rocher lu"
+static func _cause(r: Dictionary, realm: Realm, k: int, own: int) -> String:
 	if own == 0:
-		return "parti sur un autre filon"
+		return "aucun rocher de ce filon lu"
 	if r["swim"] > 120.0:
 		return "beaucoup de nage"
 	var best := 99
-	var last: Dictionary = {}
 	for id: int in r["reads"]:
-		if list.has(all[id]) and all[id]["rank"] < best:
-			best = all[id]["rank"]
-			last = all[id]
-	if best == 0:
-		return "premier rocher lu, pierre pas vue"
-	for q in list:
-		if q["branch"] == last["branch"] and q["rank"] == best - 1:
-			return "rocher suivant pas vu"
-	return "trou dans le rameau (rocher sans place)"
+		if realm.owner[id] == k:
+			best = mini(best, realm.rocks[id]["rank"])
+	return "premier rocher lu, pierre pas vue" if best == 0 else "rocher suivant pas vu"
 
 
 # --- Bilan -----------------------------------------------------------------------------
@@ -392,35 +511,37 @@ static func _spread_text(v: Array, unit := "") -> String:
 func _print_report(worlds: Array) -> void:
 	var stones := _sum(worlds, "stones")
 	var rocks := _sum(worlds, "rocks")
-	var counts := {}
 	var few := 0
-	for n in _gather(worlds, "count"):
-		counts[int(n)] = counts.get(int(n), 0) + 1
-	for n in _gather(worlds, "usable"):
-		few += int(int(n) == 0)
-	counts.sort()
-	print("%d mondes, %d pierres, %d rochers (%.0f par monde)" % [worlds.size(), stones, rocks, float(rocks) / worlds.size()])
-	print("  rochers par pierre : %s" % counts)
-	print("  longueur d'un filon, tous rameaux (blocs) : " + _spread_text(_gather(worlds, "length")))
-	print("  écart d'un rocher au suivant : " + _spread_text(_gather(worlds, "gap")))
-	print("  suivant visible sans bouger (40 blocs, rien devant) : %.0f %%"
-		% (100.0 - 100.0 * _sum(worlds, "hidden") / maxi(1, _sum(worlds, "steps"))))
-	print("  sens de la veine contre direction de la pierre (degrés) : " + _spread_text(_gather(worlds, "sense")))
-	print("  rocher d'un autre filon le plus proche : " + _spread_text(_gather(worlds, "alone")))
-	print("  pente à 2 blocs : " + _spread_text(_gather(worlds, "slope")))
-	print("  rochers de grève par monde : %.1f ; pierre déjà dans le cercle du début : %d sur %d ; début troué : %d"
-		% [float(_sum(worlds, "shore")) / worlds.size(), _sum(worlds, "circle"), stones, _sum(worlds, "holed")])
 	var usable := 0
 	for n in _gather(worlds, "usable"):
+		few += int(int(n) == 0)
 		usable += int(n)
-	print("  rochers reliés à leur pierre à pied ou à la nage : %d sur %d ; filons sans aucun : %d"
-		% [usable, rocks, few])
+	print("%d mondes, %d pierres, %d rochers (%.0f par monde)" % [worlds.size(), stones, rocks, float(rocks) / worlds.size()])
+	print("  rochers par pierre : %s ; rameaux par pierre : %s" % [_counts(worlds, "count"), _counts(worlds, "branches")])
+	print("  longueur d'un filon, tous rameaux (blocs) : " + _spread_text(_gather(worlds, "length")))
+	print("  bout de rameau, distance à la pierre : " + _spread_text(_gather(worlds, "first")))
+	var straight := _gather(worlds, "straight")
+	print("    filer droit après l'avoir lu passe à 20 blocs de la pierre : %.0f %% ; à 45 : %.0f %%" % [
+		100.0 * straight.filter(func(d: float) -> bool: return d <= 20.0).size() / maxf(1.0, straight.size()),
+		100.0 * straight.filter(func(d: float) -> bool: return d <= 45.0).size() / maxf(1.0, straight.size())])
+	print("  écart d'un rocher au suivant : " + _spread_text(_gather(worlds, "gap")))
+	print("    au bout du rameau : %s ; coude (degrés) : %s" % [_spread_text(_gather(worlds, "far_gap")),
+		_spread_text(_gather(worlds, "bend"))])
+	print("  suivant visible sans bouger (40 blocs, rien devant) : %.0f %% ; depuis un bout de rameau : %.0f %%"
+		% [100.0 - 100.0 * _sum(worlds, "hidden") / maxi(1, _sum(worlds, "steps")),
+		100.0 - 100.0 * _sum(worlds, "far_hidden") / maxi(1, _sum(worlds, "far_steps"))])
+	print("  sens de la veine contre direction de la pierre (degrés) : " + _spread_text(_gather(worlds, "sense")))
+	print("  rocher d'un autre filon le plus proche : " + _spread_text(_gather(worlds, "alone")))
+	print("  pente à 2 blocs : %s ; rochers rudes : %d ; débuts rudes : %d" % [_counts(worlds, "slope"),
+		_sum(worlds, "rough"), _sum(worlds, "rough_lead")])
+	print("  rochers de grève par monde : %.1f ; pierre déjà dans le cercle du début : %d sur %d"
+		% [float(_sum(worlds, "shore")) / worlds.size(), _sum(worlds, "circle"), stones])
+	print("  rochers reliés à leur pierre à pied ou à la nage : %d sur %d ; filons sans aucun : %d" % [usable, rocks, few])
 	var spawns: Array = []
 	for w: Dictionary in worlds:
 		spawns.append(w["spawn"])
 	print("  plus proche rocher, de l'arrivée : " + _spread_text(spawns))
 	print("    un rocher en vue de l'arrivée sans bouger (60 blocs) : %d mondes sur %d" % [_sum(worlds, "welcome"), worlds.size()])
-	print("    des rivages : " + _spread_text(_gather(worlds, "coast")))
 	print("    des rivages à %d blocs ou moins d'une pierre : %s" % [NEAR_COAST, _spread_text(_gather(worlds, "coast_near"))])
 	print("    d'un chemin entre deux pierres voisines : %s ; chemins qui passent à 40 blocs ou moins d'un rocher : %d sur %d"
 		% [_spread_text(_gather(worlds, "paths")), _sum(worlds, "crossed"), stones])
@@ -434,49 +555,82 @@ func _print_report(worlds: Array) -> void:
 	var runs := _gather(worlds, "runs")
 	if runs.is_empty():
 		return
-	print("  recherches, en minutes de jeu depuis le bord du cercle :")
+	print("  recherches, en minutes de jeu depuis le bord du cercle (la bonne pierre seulement) :")
 	for i in RUNS.size():
-		var mine := runs.filter(func(r: Array) -> bool: return int(r[0]) == i)
-		var time: Array = []
-		var first: Array = []
-		var gap: Array = []
-		var within := [0, 0, 0]
-		var other := 0
-		var unread := 0
-		var lost := 0
-		var causes := {}
-		for r: Array in mine:
-			time.append(float(r[3]) / 60.0)
-			gap.append(float(r[6]) / 60.0)
-			if r[5] >= 0.0:
-				first.append(float(r[5]) / 60.0)
-			if int(r[4]) > 0:
-				within[0] += int(r[3] <= 300.0)
-				within[1] += int(r[3] <= LONG_SEARCH)
-				within[2] += 1
-			other += int(int(r[4]) == 2)
-			unread += int(int(r[7]) == 0)
-			lost += int(r[9])
-			if r[12] != "":
-				causes[r[12]] = causes.get(r[12], 0) + 1
-		var n := maxf(1.0, mine.size())
-		print("  %s%s : trouvée en 5 min %.1f %%, 10 min %.1f %%, 30 min %.1f %% (une autre pierre : %.0f %%) ; temps médian %.1f, p90 %.1f, max %.1f"
-			% [RUNS[i][0], " + aube" if RUNS[i][1] else "", 100.0 * within[0] / n, 100.0 * within[1] / n,
-			100.0 * within[2] / n, 100.0 * other / n, _q(time, 0.5), _q(time, 0.9), _q(time, 1.0)])
-		print("      premier rocher vu : médiane %.1f, p90 %.1f ; plus long temps sans indice : médiane %.1f, p90 %.1f, max %.1f ; sans avoir lu un rocher : %.0f %% ; retours au dernier rocher : %.1f"
-			% [_q(first, 0.5), _q(first, 0.9), _q(gap, 0.5), _q(gap, 0.9), _q(gap, 1.0), 100.0 * unread / n, lost / n])
-		if not causes.is_empty() and RUNS[i][0] != "hasard":
-			print("      plus de 10 min : %s" % causes)
-	print("  les plus longues recherches d'un lecteur sans l'aube :")
+		_print_run(runs, i)
+	print("  les plus longues recherches d'un lecteur aidé :")
 	var slow: Array = []
 	for w: Dictionary in worlds:
 		for r: Array in w["runs"]:
-			if int(r[0]) == 0 and (r[3] > LONG_SEARCH or int(r[4]) == 0):
-				slow.append([-r[3], w["seed"], int(r[1]), int(r[2]), r[12], "lus %d, dont %d du filon ; nage %d s"
-					% [r[7], r[8], r[11]]])
+			if RUNS[int(r[0])][0] == "lecteur" and RUNS[int(r[0])][1] and r[4] > LONG_SEARCH:
+				var how := "lus %d + %d ; nage %d s ; pour une autre %d s ; %d coup(s) de pouce" % [r[8], r[9], r[14], r[17], r[12]]
+				slow.append([-r[4], w["seed"], int(r[1]), int(r[2]), r[15], how])
 	slow.sort()
 	for r: Array in slow.slice(0, 14):
-		print("      %.0f min : graine %s, pierre %d, marcheur %d : %s (%s)" % [-r[0] / 60.0, r[1], r[2], r[3], r[4], r[5]])
+		print("      %.0f min : graine %s, pierre %d, partie %d : %s (%s)" % [-r[0] / 60.0, r[1], r[2], r[3], r[4], r[5]])
+
+
+static func _counts(worlds: Array, field: String) -> Dictionary:
+	var out := {}
+	for n in _gather(worlds, field):
+		out[int(n)] = out.get(int(n), 0) + 1
+	out.sort()
+	return out
+
+
+func _print_run(runs: Array, i: int) -> void:
+	var mine := runs.filter(func(r: Array) -> bool: return int(r[0]) == i)
+	if mine.is_empty():
+		return
+	var time: Array = []
+	var gap: Array = []
+	var line: Array = []
+	var blank: Array = []
+	var first: Array = [] # première recherche de chaque partie
+	var after: Array = [] # à partir de la sixième : des voisines sont rallumées
+	var long := 0
+	var late := 0
+	var left := 0
+	var helped := 0
+	var twice := 0
+	var unread := 0
+	var others := 0
+	var lost := 0
+	var causes := {}
+	for r: Array in mine:
+		time.append(r[4] / 60.0)
+		gap.append(r[7] / 60.0)
+		if r[11] >= 0.0:
+			line.append(100.0 * r[11])
+			blank.append(100.0 * r[16])
+		if int(r[3]) == 0:
+			first.append(r[4] / 60.0)
+		if int(r[3]) >= 5:
+			after.append(r[4] / 60.0)
+			late += int(r[4] > LONG_SEARCH)
+		long += int(r[4] > LONG_SEARCH)
+		left += int(int(r[5]) == 0)
+		helped += int(int(r[12]) > 0)
+		twice += int(int(r[12]) > 1)
+		unread += int(int(r[8]) + int(r[9]) == 0)
+		others += int(int(r[13]) > 0)
+		lost += int(r[10])
+		if r[15] != "":
+			causes[r[15]] = causes.get(r[15], 0) + 1
+	var n := float(mine.size())
+	print("  %s%s (%d) : médiane %.2f ; 9 sur 10 %.1f ; max %.1f ; plus de 10 min %.1f %% ; abandons %d"
+		% [RUNS[i][0], "" if RUNS[i][1] else ", sans coup de pouce", mine.size(), _q(time, 0.5), _q(time, 0.9), _q(time, 1.0),
+		100.0 * long / n, left])
+	print("      première de la partie : %.1f / %.1f ; dès la sixième : %.1f / %.1f, plus de 10 min %.1f %%"
+		% [_q(first, 0.5), _q(first, 0.9), _q(after, 0.5), _q(after, 0.9), 100.0 * late / maxf(1.0, after.size())])
+	print("      sans indice : %.1f / %.1f ; pas sur la ligne : %.0f %% en médiane, %.0f à %.0f pour 8 sur 10"
+		% [_q(gap, 0.5), _q(gap, 0.9), _q(line, 0.5), _q(line, 0.1), _q(line, 0.9)])
+	print("      temps sans but en vue : %.0f %%, %.0f à %.0f ; sans rien lire %.0f %% ; retours %.1f"
+		% [_q(blank, 0.5), _q(blank, 0.1), _q(blank, 0.9), 100.0 * unread / n, lost / n])
+	print("      aidés %.1f %%, deux fois %.1f %% ; autre pierre en chemin %.0f %%"
+		% [100.0 * helped / n, 100.0 * twice / n, 100.0 * others / n])
+	if not causes.is_empty() and not RUNS[i][0] in ["hasard", "reste dans le cercle", "longe le cercle"]:
+		print("      plus de 10 min : %s" % causes)
 
 
 static func _problems(worlds: Array) -> Array[String]:
@@ -486,14 +640,15 @@ static func _problems(worlds: Array) -> Array[String]:
 			if int(w["count"][k]) < MIN_ROCKS or int(w["usable"][k]) == 0:
 				out.append("graine %s, pierre %d : %d rocher(s), %d praticable(s)"
 					% [w["seed"], k, w["count"][k], w["usable"][k]])
-	var n := 0
-	var ok := 0
-	for r: Array in _gather(worlds, "runs"):
-		if int(r[0]) == 0:
-			n += 1
-			ok += int(int(r[4]) > 0 and r[3] <= LONG_SEARCH)
-	if n > 0 and float(ok) / n < MIN_FOUND:
-		out.append("lecteurs qui trouvent en 10 minutes : %d sur %d" % [ok, n])
+	for name: String in ["lecteur", "éveillés vus de près"]:
+		var n := 0
+		var long := 0
+		for r: Array in _gather(worlds, "runs"):
+			if RUNS[int(r[0])][0] == name and RUNS[int(r[0])][1]:
+				n += 1
+				long += int(r[4] > LONG_SEARCH)
+		if n > 0 and float(long) / n > MAX_LONG:
+			out.append("%s : %d recherches sur %d de plus de 10 minutes" % [name, long, n])
 	return out
 
 
@@ -510,14 +665,11 @@ const ZONE_COLOR := Color("ffffff")
 
 func _draw_maps(dir: String, world_seed: int, k: int, walker: int) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
-	var shape := WorldShape.new(world_seed)
-	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
-	var stones := stones_of(shape)
-	var ground := Seeker.Ground.new(shape)
-	var veins := VeinSites.all_rocks(shape, stones, spawn)
-	var all: Array[Dictionary] = []
-	for list: Array[Dictionary] in veins:
-		all.append_array(list)
+	var realm := Realm.new(world_seed)
+	var shape := realm.shape
+	var spawn := realm.spawn
+	var stones := realm.stones
+	var veins := realm.veins
 	if k < 0: # tout le monde, un pixel pour deux blocs
 		var img := _relief(shape, Rect2i(0, 0, WS.WORLD_SIZE, WS.WORLD_SIZE), 0.5)
 		_draw_veins(img, stones, veins, Vector2.ZERO, 0.5)
@@ -527,7 +679,15 @@ func _draw_maps(dir: String, world_seed: int, k: int, walker: int) -> void:
 		img.save_png(path)
 		print("carte : %s" % path)
 		return
-	var r := search(ground, stones, veins[k], all, k, spawn, world_seed, "lecteur", false, walker)
+	var from_stone := Vector2(spawn) # d'où l'on vient : l'arrivée, ou la pierre voisine
+	for s in stones:
+		if s != stones[k] and _flat(s).distance_to(_flat(stones[k])) < from_stone.distance_to(_flat(stones[k])):
+			from_stone = _flat(s)
+	var lit := {}
+	for j in stones.size():
+		if _flat(stones[j]) == from_stone:
+			lit[j] = true
+	var r := search(realm, k, lead_zone(realm, k, from_stone), from_stone, lit, str(_args.get("sorte", "lecteur")), walker)
 	var track: PackedVector2Array = r["path"]
 	var box := Rect2(_flat(stones[k]), Vector2.ZERO).expand(r["zone"] - Vector2.ONE * 70.0).expand(r["zone"] + Vector2.ONE * 70.0)
 	for q: Dictionary in veins[k]:
@@ -551,8 +711,10 @@ func _draw_maps(dir: String, world_seed: int, k: int, walker: int) -> void:
 	_disc(img, (track[0] - from) * scale, 5.0, Color("4be04b"))
 	var path := dir.path_join("recherche_%d_pierre%d_m%d.png" % [world_seed, k, walker])
 	img.save_png(path)
-	print("carte : %s ; %.1f min, pierre %d, rochers lus %s, plus long temps sans indice %.1f min" % [path, r["t"] / 60.0,
-		r["stone"], r["reads"].map(func(id: int) -> String: return "rang %d" % all[id]["rank"]), r["gap"] / 60.0])
+	print("carte : %s ; %.1f min, trouvée %s, rochers lus %s, sur la ligne %.0f %%, plus long temps sans indice %.1f min"
+		% [path, r["t"] / 60.0, r["ok"], r["reads"].map(func(id: int) -> String:
+			return "rang %d%s" % [realm.rocks[id]["rank"], "" if realm.owner[id] == k else " (autre filon)"]),
+		100.0 * on_line(realm, r, k), r["gap"] / 60.0])
 
 
 static func _relief(shape: WorldShape, area: Rect2i, scale: float) -> Image:
@@ -581,7 +743,7 @@ static func _relief(shape: WorldShape, area: Rect2i, scale: float) -> Image:
 	return img
 
 
-## Rochers (gros bout vers la source, un à trois brins), pierres, et le tracé
+## Rochers (les brins se rejoignent du côté de la source), pierres, et le tracé
 ## caché des rameaux, que le joueur ne voit jamais.
 static func _draw_veins(img: Image, stones: Array[Vector3i], veins: Array, from: Vector2, scale: float) -> void:
 	for k in stones.size():
@@ -596,7 +758,7 @@ static func _draw_veins(img: Image, stones: Array[Vector3i], veins: Array, from:
 				_disc(img, a.lerp(at, float(i) / n), 1.0, BRANCH_INK)
 		for r: Dictionary in veins[k]:
 			_rock(img, (_flat(r["pos"]) - from) * scale, VeinSites.heading_angle(r["heading"]), VeinSites.form(r["rank"]),
-				clampf(scale * 3.2, 5.0, 13.0))
+				clampf(scale * 3.4, 5.0, 15.0))
 		var size := clampf(scale * 2.6, 5.0, 11.0)
 		for y in range(-int(size), int(size) + 1):
 			for x in range(-int(size), int(size) + 1):
@@ -605,22 +767,17 @@ static func _draw_veins(img: Image, stones: Array[Vector3i], veins: Array, from:
 					_dot(img, s + Vector2(x, y), VEIN_INK if d > 0.65 else STONE_COLOR)
 
 
-static func _rock(img: Image, at: Vector2, angle: float, shape: int, half: float) -> void:
+## Le trait de la carte : la veine du rocher (VeinMarks), cernée de sombre.
+static func _rock(img: Image, at: Vector2, angle: float, form: int, half: float) -> void:
 	var ahead := Vector2.from_angle(angle)
 	var across := ahead.orthogonal()
 	for ink: bool in [true, false]:
-		var more := 1.6 if ink else 0.0
-		var color := VEIN_INK if ink else VEIN_GOLD
-		var strands: Array = [0.0]
-		if shape == VeinSites.Form.FORK:
-			strands = [-0.55, 0.55]
-		elif shape == VeinSites.Form.RICH:
-			strands = [-0.75, 0.0, 0.75]
-		for i in 25:
-			var t := i / 24.0
-			for side: float in strands:
-				var p := at + ahead * half * (2.0 * t - 1.0) + across * side * half * (1.0 - minf(1.0, t * 1.6))
-				_disc(img, p, lerpf(0.6, half * 0.36, t) + more, color)
+		for line in VeinMarks.strands(form):
+			for i in range(1, line.size()):
+				for j in 9:
+					var q := line[i - 1].lerp(line[i], j / 8.0)
+					var p := at + (ahead * q.x + across * q.y * 0.8) * half
+					_disc(img, p, maxf(q.z * half * 1.25, 0.7) + (1.5 if ink else 0.0), VEIN_INK if ink else VEIN_GOLD)
 
 
 static func _dot(img: Image, p: Vector2, c: Color) -> void:

@@ -4,7 +4,8 @@ extends SceneTree
 ## (ou tools/run_tests.sh, qui échoue aussi si Godot affiche une erreur).
 ## Code de sortie 0 = tout passe.
 ## Un seul groupe : … -s tests/run_tests.gd -- --only=filons (les tests dont le
-## titre contient ce texte ; tout relancer avant de valider une étape).
+## titre contient ce texte ; tout relancer avant de valider une étape). Si aucune
+## vérification ne tourne, c'est un échec.
 
 const TEST_WORLD := "__test_monde"
 ## Profil local des tests (Session.profile) : les souvenirs gagnés en partie,
@@ -26,8 +27,8 @@ const WAYSTONE_FROZEN_MOTHER := Vector3i(1018, 68, 1041)
 ## Filons (world/vein_sites.gd) : plafond du calcul d'un monde (visé : 0,3 s),
 ## valeurs figées de TEST_SEED, recherches du chercheur aveugle.
 const VEIN_BENCH_MAX_MS := 2000.0
-const VEIN_FROZEN_COUNT := 244
-const VEIN_FROZEN_FIRSTS := '[[(1209, 67, 1127), 0, 35, 1], [(1238, 68, 1149), 1, 39, 1], [(1276, 67, 1148), 2, 32, 1]]'
+const VEIN_FROZEN_COUNT := 201
+const VEIN_FROZEN_FIRSTS := '[[(1180, 70, 1152), 0, 47, 0], [(1195, 73, 1185), 1, 43, 0], [(1217, 69, 1211), 2, 44, 0]]'
 ## Premier rocher : à cette distance ou moins de l'arrivée (45 au plus mesuré
 ## sur 37 mondes avec tools/vein_sites_check.gd).
 const VEIN_FIRST_ROCK_MAX := 50.0
@@ -153,7 +154,9 @@ func _run() -> void:
 	_test("filons : rochers purs (fils, ordre des pierres, valeurs figées, relief inchangé, banc)", _test_vein_sites_pure)
 	_test("filons : rochers sur %d graines (sol, eau, arbres, arrivée, sens, grève, début)" % WAYSTONE_SITES_SEEDS,
 		_test_vein_sites_seeds)
-	_test("filons : chercheur aveugle (ne sait que ce qu'il voit, trouve, mieux qu'au hasard)", _test_vein_seeker)
+	_test("filons : dessin des veines (les brins se rejoignent vers la source, trois aspects, un seul sens)", _test_vein_marks)
+	_test("filons : chercheur aveugle (ne sait que ce qu'il voit, filons éveillés, une partie, mieux que sans rocher)",
+		_test_vein_seeker)
 	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
 		_test_animals_data)
 	_test("bêtes : troupeaux purs (FNV-1a, fils, valeurs figées, rendez-vous, places de réveil)", _test_herd_sites_pure)
@@ -360,13 +363,15 @@ func _run() -> void:
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
 	_cleanup_test_world()
 	_remove_profile(TEST_PROFILE)
-	quit(1 if _failures > 0 else 0)
+	if _checks == 0:
+		printerr("Aucune vérification n'a tourné (--only=%s ?)" % _only)
+	quit(1 if _failures > 0 or _checks == 0 else 0)
 
 
 # --- Mini framework ----------------------------------------------------------
 
 func _test(title: String, fn: Callable) -> void:
-	if not title.contains(_only):
+	if _only != "" and not title.contains(_only): # contains("") est faux
 		return
 	_current = title
 	var before := _failures
@@ -375,7 +380,7 @@ func _test(title: String, fn: Callable) -> void:
 
 
 func _test_async(title: String, fn: Callable) -> void:
-	if not title.contains(_only):
+	if _only != "" and not title.contains(_only): # contains("") est faux
 		return
 	_current = title
 	var before := _failures
@@ -1922,13 +1927,22 @@ func _test_vein_sites_pure() -> void:
 	check(VeinSites.heading_of(1, 0) == 0 and VeinSites.heading_of(0, 1) == WS.VEIN_CAPS / 4
 		and VeinSites.heading_of(-5, 0) == WS.VEIN_CAPS / 2, "caps entiers")
 	check(VeinSites.lead([] as Array[Dictionary], spawn).is_empty(), "filon vide : pas de début")
-	# Le rameau 0, tout près mais troué (son rang 1 manque), n'ouvre pas le filon.
-	var holed: Array[Dictionary] = [
-		{"pos": Vector3i(60, 64, 0), "rank": 0, "branch": 0}, {"pos": Vector3i(10, 64, 0), "rank": 2, "branch": 0}]
-	check(VeinSites.lead(holed, Vector2i.ZERO)["branch"] == 0, "un seul rameau, troué : il ouvre quand même le filon")
-	for rank in 3:
-		holed.append({"pos": Vector3i(100, 64, 100 - 20 * rank), "rank": rank, "branch": 1})
-	check(VeinSites.lead(holed, Vector2i.ZERO)["branch"] == 1, "le filon s'ouvre par un rameau entier")
+	_check_vein_lead()
+
+
+## Le début du filon : un bout de rameau, jamais le rocher qui touche la pierre
+## ni un rocher rude s'il y a mieux, puis le plus proche.
+func _check_vein_lead() -> void:
+	var rock := func(x: int, rank: int, branch: int, rough := false) -> Dictionary:
+		return {"pos": Vector3i(x, 64, 0), "rank": rank, "branch": branch, "rough": rough}
+	var list: Array[Dictionary] = [rock.call(40, 0, 0), rock.call(10, 1, 0, true)]
+	check(VeinSites.lead(list, Vector2i.ZERO)["pos"].x == 10, "un seul rameau, au bout rude : il ouvre quand même le filon")
+	list.append(rock.call(5, 0, 1))
+	check(VeinSites.lead(list, Vector2i.ZERO)["pos"].x == 10, "un rocher seul contre la pierre n'ouvre pas le filon")
+	list.append_array([rock.call(60, 0, 2), rock.call(90, 1, 2)])
+	check(VeinSites.lead(list, Vector2i.ZERO)["pos"].x == 90, "un bout bien assis passe avant un bout rude, même plus loin")
+	list.append_array([rock.call(-50, 0, 3), rock.call(-80, 1, 3)])
+	check(VeinSites.lead(list, Vector2i.ZERO)["pos"].x == -80, "à égalité, le plus proche")
 
 
 func _test_vein_sites_seeds() -> void:
@@ -1952,19 +1966,17 @@ static func _vein_seed_report(report: Dictionary) -> void:
 	var stones := _vein_stones(shape)
 	var errors: Array = []
 	var nearest := INF
+	var shapes := {} # (rameaux, rochers) : la forme varie d'une pierre à l'autre
 	for k in stones.size():
 		var stone := stones[k]
 		var list := VeinSites.rocks(shape, stones, k, spawn)
 		if list.size() < 2:
 			errors.append("pierre %d : %d rocher(s)" % [k, list.size()])
 			continue
-		var before := {}
-		var ranks := {}
-		var top := 0
+		var before := {} # rameau -> [position, rang] du dernier rocher
 		for r in list:
 			var p: Vector3i = r["pos"]
 			var at := "pierre %d, rocher %s" % [k, p]
-			top = maxi(top, r["rank"])
 			nearest = minf(nearest, Vector2(p.x - spawn.x, p.z - spawn.y).length())
 			if p.y != shape.surface_height(p.x, p.z) or p.y <= WS.SEA_LEVEL:
 				errors.append(at + " : pas sur la terre ferme")
@@ -1980,24 +1992,29 @@ static func _vein_seed_report(report: Dictionary) -> void:
 					errors.append(at + " : contre la pierre %d" % j)
 				if j != k and d <= own:
 					errors.append(at + " : plus près de la pierre %d" % j)
-			var id := Vector2i(r["branch"], r["rank"])
-			if ranks.has(id):
-				errors.append(at + " : rang en double")
-			ranks[id] = true
-			# Le gros bout regarde le rocher précédent du rameau, puis la pierre.
-			var from: Vector3i = before.get(r["branch"], stone)
+			# Jamais de trou dans un rameau ; la veine part vers le rocher précédent (la pierre pour le premier),
+			# à l'écart de sa courbe près, et ne tourne jamais le dos à la pierre.
+			var last: Array = before.get(r["branch"], [stone, -1])
+			if r["rank"] != last[1] + 1:
+				errors.append(at + " : rang %d après %d" % [r["rank"], last[1]])
+			var from: Vector3i = last[0]
 			var dir := Vector2(from.x - p.x, from.z - p.z)
-			if absf(angle_difference(VeinSites.heading_angle(r["heading"]), dir.angle())) > TAU / WS.VEIN_CAPS:
+			if absf(angle_difference(VeinSites.heading_angle(r["heading"]), dir.angle())) > (WS.VEIN_BOW + 1) * TAU / WS.VEIN_CAPS:
 				errors.append(at + " : sens faux")
 			if absf(angle_difference(VeinSites.heading_angle(r["heading"]), Vector2(stone.x - p.x, stone.z - p.z).angle())) > PI / 2:
 				errors.append(at + " : tourne le dos à la pierre")
-			before[r["branch"]] = p
+			before[r["branch"]] = [p, r["rank"]]
 			if r["shore"] and not _sea_near(shape, p, WS.VEIN_SHORE_BACK + 2 * WS.VEIN_WINDOW):
 				errors.append(at + " : rocher de grève loin de la mer")
 		var start := VeinSites.lead(list, spawn)
-		if start["rank"] < mini(top, VeinSites.Form.THIN) or list.any(func(r: Dictionary) -> bool:
-				return r["branch"] == start["branch"] and r["rank"] > start["rank"]):
+		if before[start["branch"]][1] != start["rank"]:
 			errors.append("pierre %d : le début du filon n'est pas un bout de rameau" % k)
+		var ends := before.values().filter(func(e: Array) -> bool: return e[1] > 0)
+		if start["rank"] == 0 and not ends.is_empty():
+			errors.append("pierre %d : le filon commence contre la pierre" % k)
+		shapes[Vector2i(before.size(), list.size())] = true
+	if shapes.size() < 5:
+		errors.append("toujours les mêmes filons : %s" % [shapes.keys()])
 	report["errors"] = errors
 	report["spawn"] = nearest
 
@@ -2010,51 +2027,99 @@ static func _sea_near(shape: WorldShape, p: Vector3i, reach: int) -> bool:
 	return false
 
 
+## Dessin des veines (core/vein_marks.gd) : un seul sens apparent. Le tronc seul
+## atteint le bord du côté de la source, tous les brins grossissent en y allant et
+## finissent sur lui ; plus on est près, plus il y en a et plus il est gros.
+func _test_vein_marks() -> void:
+	var brins := 99
+	var widest := 1.0
+	for form: int in [VeinSites.Form.RICH, VeinSites.Form.FORK, VeinSites.Form.THIN]:
+		var lines := VeinMarks.strands(form)
+		var trunk := lines[0]
+		var name := "aspect %d" % form
+		check(lines.size() >= 2 and lines.size() < brins, name + " : au moins deux brins, moins que plus près")
+		check(is_equal_approx(trunk[-1].x, 1.0) and trunk[-1].z < widest, name + " : tronc jusqu'au bord, plus fin que plus près")
+		brins = lines.size()
+		widest = trunk[-1].z
+		for line in lines:
+			for i in range(1, line.size()):
+				check(line[i].x > line[i - 1].x and line[i].z > line[i - 1].z, name + " : un brin va vers la source en grossissant")
+			check(line == trunk or (trunk.has(Vector3(line[-1].x, line[-1].y, trunk[_at_x(trunk, line[-1].x)].z)) and line[-1].x < 0.8),
+				name + " : un brin finit sur le tronc, avant le bord")
+			check(line == trunk or absf(line[0].y) > absf(line[-1].y) + 0.3, name + " : les brins s'écartent vers l'arrière")
+		var feet := lines.map(func(line: PackedVector3Array) -> float: return line[0].y)
+		check(feet.min() <= -0.9 and feet.max() >= 0.9, name + " : un brin monte de chaque flanc (le dessus ne se voit pas)")
+		var turned := VeinMarks.strands(form, true)
+		check(turned.size() == lines.size() and turned[1][0] == Vector3(lines[1][0].x, -lines[1][0].y, lines[1][0].z),
+			name + " : retourné en travers, même sens")
+
+
+## Rang du point d'abscisse `x` du brin (0 s'il n'y est pas).
+static func _at_x(line: PackedVector3Array, x: float) -> int:
+	for i in line.size():
+		if is_equal_approx(line[i].x, x):
+			return i
+	return 0
+
+
 ## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans
 ## pierres dans ses yeux, il marche pareil jusqu'au moment où il en aurait vu
-## une. Il trouve, et bien plus vite qu'en marchant au hasard.
+## une. Une partie entière, voisines rallumées comprises : il trouve chaque
+## pierre, et plus vite que qui ne regarde pas les rochers.
 func _test_vein_seeker() -> void:
 	var seeker: GDScript = load("res://tools/vein_seeker.gd")
 	var tool: GDScript = load("res://tools/vein_sites_check.gd")
-	var shape := WorldShape.new(VEIN_SEEK_SEED)
-	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
-	var stones := _vein_stones(shape)
-	var veins := VeinSites.all_rocks(shape, stones, spawn)
-	var all: Array[Dictionary] = []
-	for list: Array[Dictionary] in veins:
-		all.append_array(list)
-	var ground: Variant = seeker.Ground.new(shape)
+	var realm: Variant = tool.Realm.new(VEIN_SEEK_SEED)
 	var none: Array[Vector3i] = []
-	var found := 0
-	var reader: Array = []
-	var chance: Array = []
+	var from := Vector2(realm.spawn)
 	for k in VEIN_SEEK_STONES:
-		var r: Dictionary = tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "lecteur", false, 0)
-		check(r == tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "lecteur", false, 0),
-			"pierre %d : même recherche à chaque fois" % k)
-		found += int(r["stone"] >= 0 and r["t"] <= 600.0)
-		reader.append(r["t"])
-		chance.append(tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "hasard", false, 0)["t"])
+		var zone: Vector2 = tool.lead_zone(realm, k, from)
+		var r: Dictionary = tool.search(realm, k, zone, from, {}, "lecteur", 0, false)
+		check(r == tool.search(realm, k, zone, from, {}, "lecteur", 0, false), "pierre %d : même recherche à chaque fois" % k)
 		# La même recherche, les pierres ôtées des yeux.
 		var kind: Dictionary = seeker.KINDS["lecteur"]
 		var s := WorldFeatures.hash2(VEIN_SEEK_SEED, k * 1000, 77)
-		var eyes: Variant = seeker.Eyes.new(ground, all, none, kind, s)
+		var eyes: Variant = seeker.Eyes.new(realm.ground, realm.rocks, realm.owner, none, kind, s)
 		var until: float = r["seen_stone"] if r["seen_stone"] >= 0.0 else r["t"]
-		var path: PackedVector2Array = seeker.seek(eyes, kind, r["path"][0], r["zone"], WS.WAYSTONE_HINT_RADIUS, s, INF,
-			Vector2.ZERO, Vector2.INF, until)["path"]
+		var path: PackedVector2Array = seeker.seek(eyes, kind, k, r["path"][0], zone, WS.WAYSTONE_HINT_RADIUS, s,
+			Vector2.ZERO, false, until)["path"]
 		var same := mini(path.size(), int(until))
 		check(same > 0 and path.slice(0, same) == (r["path"] as PackedVector2Array).slice(0, same),
 			"pierre %d : le chemin ne dépend pas de la pierre avant de l'avoir vue (%d s)" % [k, same])
-	reader.sort()
-	chance.sort()
-	print("    (chercheur aveugle : %d trouvées sur %d en 10 min ; médiane %.1f min, au hasard %.1f)" % [found,
-		VEIN_SEEK_STONES, reader[VEIN_SEEK_STONES / 2] / 60.0, chance[VEIN_SEEK_STONES / 2] / 60.0])
-	check(found >= VEIN_SEEK_STONES * 8 / 10, "le lecteur trouve en 10 minutes : %d sur %d" % [found, VEIN_SEEK_STONES])
-	check(reader[VEIN_SEEK_STONES / 2] < chance[VEIN_SEEK_STONES / 2], "lire vaut mieux que le hasard")
+		# Dans un autre cercle, plus proche, c'est l'autre pierre que l'on cherche : ce temps ne compte pas pour celle-ci.
+		eyes = seeker.Eyes.new(realm.ground, realm.rocks, realm.owner, realm.stones, kind, s)
+		var crossed: Dictionary = seeker.seek(eyes, kind, k, r["path"][0], zone, WS.WAYSTONE_HINT_RADIUS, s,
+			Vector2.ZERO, false, 30.0, PackedVector2Array([r["path"][0]]))
+		check(r["away"] == 0.0 and crossed["away"] > 0.0, "pierre %d : une seule recherche à la fois" % k)
+	# Une partie : chaque pierre une fois, jamais une pierre déjà rallumée.
+	var medians: Array = []
+	for name: String in ["lecteur", "hasard"]:
+		var run := -1
+		for i in tool.RUNS.size():
+			if tool.RUNS[i] == [name, true]:
+				run = i
+		var rows: Array = tool.play(realm, run, 0)
+		var goals := {}
+		var time: Array = []
+		var long := 0
+		for row: Array in rows:
+			check(not goals.has(row[1]), "%s : pierre %d cherchée deux fois" % [name, row[1]])
+			goals[row[1]] = true
+			time.append(row[4])
+			long += int(row[4] > 600.0)
+		time.sort()
+		medians.append(time[time.size() / 2])
+		print("    (une partie, %s : %d recherches, médiane %.1f min, %d de plus de 10 min)" % [name, rows.size(),
+			medians[-1] / 60.0, long])
+		if name == "lecteur":
+			check(rows.size() >= realm.stones.size() / 2 and long <= rows.size() / 10, "le lecteur trouve : %d longues sur %d"
+				% [long, rows.size()])
+	check(medians[0] < medians[1], "lire vaut mieux que le hasard")
 	# Les yeux : jamais au-delà de la portée ni dans le dos ; la veine, de près seulement.
-	var sharp: Variant = seeker.Eyes.new(ground, all, stones, {"reach": 40.0, "notice": 1000.0, "rocks": true}, 1)
+	var sharp_kind: Dictionary = (seeker.KINDS["lecteur"] as Dictionary).merged({"notice": 1000.0}, true)
+	var sharp: Variant = seeker.Eyes.new(realm.ground, realm.rocks, realm.owner, realm.stones, sharp_kind, 1)
 	var id := 0
-	var at := Vector2(all[id]["pos"].x + 0.5, all[id]["pos"].z + 0.5)
+	var at := Vector2(realm.rocks[id]["pos"].x + 0.5, realm.rocks[id]["pos"].z + 0.5)
 	for d: Vector2 in [Vector2(6, 0), Vector2(0, -6), Vector2(-20, 20), Vector2(60, 0)]:
 		var p := at + d
 		for r: Dictionary in sharp.look(p, 0.0, PI, 1.0)["rocks"]:
@@ -2063,6 +2128,15 @@ func _test_vein_seeker() -> void:
 			check(r["id"] != id, "un rocher dans le dos ne se voit pas")
 	check(sharp.read(at + Vector2(WS.VEIN_READ_DISTANCE + 1.0, 0), id).is_empty()
 		and not sharp.read(at + Vector2(WS.VEIN_READ_DISTANCE - 1.0, 0), id).is_empty(), "la veine se lit de près")
+	# Pierre rallumée : ses rochers sont éveillés, reconnus d'assez près, et elle n'est plus à trouver.
+	var stone: int = realm.owner[id]
+	var stone_at: Vector2 = sharp.stone_at(stone)
+	check(not sharp.is_awake(at, id) and sharp.found(stone_at) == stone, "endormie : rocher endormi, pierre à trouver")
+	sharp.lit[stone] = true
+	check(sharp.is_awake(at + Vector2(sharp_kind["awake"] - 1.0, 0), id)
+		and not sharp.is_awake(at + Vector2(sharp_kind["awake"] + 1.0, 0), id), "éveillé : reconnu à %d blocs" % sharp_kind["awake"])
+	check(sharp.found(stone_at) == -1 and sharp.look(stone_at + Vector2(5, 0), 0.0, PI, 1.0)["stones"].is_empty(),
+		"rallumée : plus à trouver")
 
 
 # --- Bêtes : données et troupeaux tirés de la seed (jalon 10, étape 1) ---------------
