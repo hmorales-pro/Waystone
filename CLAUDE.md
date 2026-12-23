@@ -24,7 +24,7 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 - `core/startup_check.gd` reste le premier autoload et n'emploie aucune classe du projet : il doit se charger quand Voxel Tools manque, ou quand le projet n'a pas été réimporté après une mise à jour. Dans `tools/*.sh`, une variable suivie d'un accent s'écrit `${AINSI}` (bash 3.2 de macOS).
 
 ## Commandes
-- Tests : `tools/run_tests.sh` (variable `GODOT` pour le chemin du binaire)
+- Tests : `tools/run_tests.sh` (variable `GODOT` pour le chemin du binaire) ; quelques-uns seulement : `godot --headless --path . -s tests/run_tests.gd -- "--only=filons|carte"` (titres qui contiennent l'un de ces textes ; ceux « en partie » demandent aussi `atterrit`, qui ouvre la partie, et s'appuient sur ceux d'avant : un échec d'une sélection se vérifie dans la suite entière)
 - Captures d'écran : `godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures` (`--only=1d_radeau,1m_nuit` : seulement ces captures, monde préparé pareil)
 - Jouer : `tools/jouer.sh` (installe Voxel Tools s'il manque, importe, lance) ou `godot --path .` (après `--` : `--qualite=basse|moyenne|haute`, `--style=blocs|midpoly`, `--relief=0` : les cubes d'avant, `--allure=<nom>`)
 - Relief sans cubes : `godot --headless --path . -s tools/marche.gd` (marche dans 16 directions, puits, galerie) et `tools/ecart.gd` (écart entre le sol montré et la grille, rives et radeau), à lancer si on touche à `ShownGround` ; `tools/vues.gd` : images d'une allure

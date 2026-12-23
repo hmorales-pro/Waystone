@@ -2611,6 +2611,11 @@ func _test_vein_shapes() -> void:
 			var box := rock.get_aabb()
 			check(rock.get_surface_count() == 1 and box.end.y <= WS.VEIN_ROCK_HEIGHT and box.end.y > 0.8 and box.position.y < -0.4,
 				"rocher %d : du sol à %.2f, enfoncé de %.2f" % [form, box.end.y, -box.position.y])
+			# Les veines épousent la roche : rien ne dépasse de sa silhouette.
+			var off := 0.0
+			for v: Vector3 in rock.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+				off = maxf(off, v.distance_to(VeinMesh._surface(form, VeinMesh.direction_of(form, v))))
+			check(off < 0.12, "rocher %d : veines sur la roche (à %.2f au plus)" % [form, off])
 			check(rock != allure.maillage_filon(form, mirror, true) and rock == allure.maillage_filon(form, mirror, false),
 				"rocher %d : l'éveillé diffère, chaque forme fabriquée une fois" % form)
 		check(allure.maillage_fleurs_filon(form, false).get_aabb().end.y > WS.VEIN_ROCK_HEIGHT + 0.2, "fleurs plus hautes que le rocher")

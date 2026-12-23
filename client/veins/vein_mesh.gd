@@ -47,7 +47,7 @@ static func rock(form: int, mirror: bool, lit: bool) -> ArrayMesh:
 	m._stone(form)
 	for strand in VeinMarks.strands(form, mirror):
 		m._strand(form, strand, EDGE_WIDTH, 0.0, Color(EDGE, 0.0))
-		m._strand(form, strand, 1.0, VEIN_LIFT * 0.5, Color(VEIN_LIT if lit else VEIN, 1.0))
+		m._strand(form, strand, 1.0, VEIN_LIFT, Color(VEIN_LIT if lit else VEIN, 1.0))
 	return m._mesh()
 
 
@@ -60,7 +60,7 @@ static func flowers(form: int, mirror: bool) -> ArrayMesh:
 		for i in range(0, strand.size(), 1 if form != VeinSites.Form.RICH else 2):
 			var h := WorldFeatures.hash2(WS.VEIN_SALT, n, form)
 			var at := _surface(form, _direction(strand[i]))
-			m._flower(at, 0.5 + 0.35 * float(h & 0xFF) / 255.0, 0.13 + 0.05 * float((h >> 8) & 0xFF) / 255.0,
+			m._flower(at, 0.5 + 0.35 * float(h & 0xFF) / 255.0, 0.19 + 0.08 * float((h >> 8) & 0xFF) / 255.0,
 				Vector2.from_angle(TAU * float((h >> 16) & 0xFF) / 255.0) * 0.16)
 			n += 1
 	return m._mesh()
@@ -79,6 +79,11 @@ static func hull(form: int) -> PackedVector3Array:
 static func _surface(form: int, d: Vector3, lift := 0.0) -> Vector3:
 	var lump := 1.0 + LUMPS * (sin(d.x * 5.1 + form * 1.7) * cos(d.z * 6.3 + 0.6) + 0.5 * sin(d.y * 7.0 + d.x * 3.0))
 	return Vector3(0.0, CENTER_Y, 0.0) + AXES[form] * d * lump + _normal(form, d) * lift
+
+
+## Direction (unitaire) du centre du rocher vers le point `p` de sa surface.
+static func direction_of(form: int, p: Vector3) -> Vector3:
+	return ((p - Vector3(0.0, CENTER_Y, 0.0)) / AXES[form]).normalized()
 
 
 static func _normal(form: int, d: Vector3) -> Vector3:
@@ -153,24 +158,30 @@ func _strand(form: int, strand: PackedVector3Array, widen: float, lift: float, c
 		for y: float in [0.1, -0.05, -0.2, -0.35]:
 			dirs.append(Vector3(1.0, y, 0.0).normalized())
 			halves.append(last.z)
-	var sides: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
-	var normals := PackedVector3Array()
+	# Trois points en travers, chacun ramené sur la roche : un ruban plat, large
+	# sur une forme ronde, dépasserait de sa silhouette.
+	var across: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
+	var normals: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
 	for i in dirs.size():
-		var here := _surface(form, dirs[i], VEIN_LIFT + lift)
+		var here := _surface(form, dirs[i])
 		var ahead := _surface(form, dirs[mini(i + 1, dirs.size() - 1)]) - _surface(form, dirs[maxi(i - 1, 0)])
-		var n := _normal(form, dirs[i])
-		var across := ahead.cross(n).normalized() * halves[i] * AXES[form].x * VEIN_WIDEN * widen
-		sides[0].append(here + across)
-		sides[1].append(here - across)
-		normals.append(n)
-	for i in dirs.size() - 1:
-		var j := i + 1
-		var colors := [color, color, color]
-		_triangle([sides[0][i], sides[0][j], sides[1][i]], [normals[i], normals[j], normals[i]], colors)
-		_triangle([sides[1][i], sides[0][j], sides[1][j]], [normals[i], normals[j], normals[j]], colors)
+		var side := ahead.cross(_normal(form, dirs[i])).normalized() * halves[i] * AXES[form].x * VEIN_WIDEN * widen
+		for k in 3:
+			var d := direction_of(form, here + side * (1 - k))
+			across[k].append(_surface(form, d, VEIN_LIFT + lift))
+			normals[k].append(_normal(form, d))
+	var colors := [color, color, color]
+	for k in 2:
+		var a := across[k]
+		var b := across[k + 1]
+		var na := normals[k]
+		var nb := normals[k + 1]
+		for i in dirs.size() - 1:
+			_triangle([a[i], a[i + 1], b[i]], [na[i], na[i + 1], nb[i]], colors)
+			_triangle([b[i], a[i + 1], b[i + 1]], [nb[i], na[i + 1], nb[i + 1]], colors)
 
 
-## Une fleur : une tige penchée et une corolle ouverte vers le ciel.
+## Une fleur : une tige penchée et une corolle en coupe.
 func _flower(foot: Vector3, height: float, size: float, lean: Vector2) -> void:
 	var head := foot + Vector3(lean.x, height, lean.y)
 	var stem := Color(STEM, 0.0)
@@ -181,14 +192,14 @@ func _flower(foot: Vector3, height: float, size: float, lean: Vector2) -> void:
 		_triangle([foot - w, head + w, head - w], [n, n, n], [stem, stem, stem])
 	var petal := Color(PETAL, 1.0)
 	for k in 5:
+		# Corolle dressée en coupe : elle se voit de côté, à hauteur d'œil.
 		var a := TAU * k / 5.0
-		var tip := head + Vector3(cos(a) * size, size * 0.45, sin(a) * size)
-		var l := head + Vector3(cos(a - 0.5), 0.3, sin(a - 0.5)) * size * 0.6
-		var r := head + Vector3(cos(a + 0.5), 0.3, sin(a + 0.5)) * size * 0.6
-		var up := [Vector3.UP, Vector3.UP, Vector3.UP]
-		var colors := [Color(HEART, 1.0), petal, petal]
-		_triangle([head, l, tip], up, colors)
-		_triangle([head, tip, r], up, colors)
+		var out := Vector3(cos(a), 0.7, sin(a)).normalized()
+		var tip := head + Vector3(cos(a), 0.95, sin(a)) * size
+		var l := head + Vector3(cos(a - 0.6), 0.55, sin(a - 0.6)) * size * 0.8
+		var r := head + Vector3(cos(a + 0.6), 0.55, sin(a + 0.6)) * size * 0.8
+		_triangle([head, l, tip], [out, out, out], [Color(HEART, 1.0), petal, petal])
+		_triangle([head, tip, r], [out, out, out], [Color(HEART, 1.0), petal, petal])
 
 
 ## Un triangle, tourné du côté de sa normale (sens des aiguilles d'une montre).
