@@ -39,6 +39,7 @@ Ce qui existe :
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).
 - Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp, coussin de plumes, feutre, mosaïque de nacre). Atlas généré par code.
 - Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
+- Relief sans cubes (affichage par défaut, `client/relief/`) : le sol naturel devient des pentes et des falaises, sur lesquelles on marche vraiment ; on creuse et construit toujours bloc par bloc, et les ouvrages gardent leurs cubes. `--relief=0` rend le sol en cubes.
 - Joueur à la première personne avec collisions, saut, course, vol libre (selon les règles du monde), nage.
 - Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main, ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, son apparence et ses émotes passent en plus par le réseau. En vue subjective, on voit son bras droit (et le bloc tenu) et son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
 - **Mon Passeur** (bouton du menu, à côté du pseudo) : carrure (3), coupe (3), peau (6), cheveux (6), manteau, écharpe et pantalon (16 couleurs), souvenir porté (parmi ceux rapportés), avec un aperçu en 3D qui tourne (on le fait tourner à la souris). « Au hasard » ne tire que des tenues où l'écharpe se détache du manteau (sinon un simple avertissement le signale) ; « Allure de mon pseudo » revient à l'allure tirée du pseudo, celle de qui n'a rien choisi. L'apparence est gardée dans le profil (`user://profil.cfg`), envoyée en entrant dans un monde, vérifiée par le serveur (un choix inconnu reprend l'allure du pseudo) et jamais sauvegardée dans le monde : on a le même Passeur partout.
@@ -146,6 +147,8 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 |---|---|
 | `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` pour un GPU modeste (Mac ancien) : moins de végétation et moins loin, ni arêtes soulignées, ni occlusion d'écran, ni halo. `haute` : toute la végétation, ombres de tous les arbres |
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
+| `--relief=0` | sol en cubes, comme avant (repli ; pris d'office avec le moteur Compatibility) |
+| `--allure=nom` | une autre allure de `client/allure/` |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 
 ```bash
@@ -230,7 +233,8 @@ core/      constantes (WS), blocs, objets, recettes, barre, cycle jour/nuit,    
 server/    serveur autoritaire, sauvegarde, radeaux, bases, heure, carnet,     serveur
            pierres de chemin, bêtes, glanage
 client/    joueur, interface, carte, sac, carnet, caméras, ciel, lumières,      client
-           style mid-poly (client/midpoly/), avatar (client/avatar/),
+           style mid-poly (client/midpoly/), relief sans cubes
+           (client/relief/), allures (client/allure/), avatar (client/avatar/),
            bêtes (client/animals/), jauges, Mon Passeur, roue des émotes,
            réglages
 world/     forme du monde (seed), générateur voxel, blocs, pierres et           les deux

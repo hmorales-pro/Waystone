@@ -148,6 +148,10 @@ Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adouc
 
 Plus, si le style est fini à temps : l'avatar mid-poly animé (sinon au début du jalon 8).
 
+### Étape « relief sans cubes et allures »
+On creuse et on construit toujours en blocs, mais le sol ne montre plus de cubes : la même surface, coins déplacés (`world/shown_ground.gd`), devient des pentes. C'est l'affichage par défaut ; les cubes restent en repli (`--relief=0`, et d'office avec le moteur Compatibility). Ce qui se voit est rangé dans des « allures » (`client/allure/`), qui ne changent aucune règle.
+Règle des collisions : le Passeur marche sur le sol qu'il voit ; blocs, serveur, zones, bêtes et sauvegardes restent sur la grille, à un demi-bloc près en terrain plat. Deux joueurs aux affichages différents jouent ensemble. Ni règle, ni bloc, ni génération, ni message, ni sauvegarde ne changent (`WORLDGEN_VERSION` et protocole inchangés par cette étape).
+
 ### Étape « sauvegardes sûres » (1,5 jour) — faite
 Blocs inconnus conservés (chunks, inventaire, barre) au lieu d'être ignorés ; ids 0 à 1023 réservés au jeu de base, avec un test.
 Fait : un id de bloc inconnu (monde d'une version plus récente, pack absent) est gardé tel quel dans les chunks modifiés, réécrit à l'identique et envoyé tel quel aux joueurs ; il est montré en « caisse fantôme » (`Blocks.UNKNOWN`, cadre lilas et « ? »), que le serveur refuse de casser ou de remplacer en disant pourquoi. Les entrées inconnues de l'inventaire et de la barre sont gardées dans la sauvegarde du joueur, sans être montrées. Un chunk vraiment illisible est copié en `.corrompu` avant de pouvoir être écrasé. Le canal des voxels et les fichiers de chunks sont en 16 bits (ids jusqu'à 65 535). Format de sauvegarde inchangé (1) ; protocole 12.
@@ -273,6 +277,7 @@ Jalon 0 : terrain plat en blocs affiché, joueur qui se déplace.
 
 - Taille finale du monde et distance d'affichage sur un Mac moyen
 - Style visuel : **mid-poly** (décidé), approche retenue au jalon 7 : prototype C « détails et végétation » avec l'eau de A et les blocs à motif de B
+- Relief : **sans cubes visibles** (décidé) : pentes et falaises au lieu de marches, allure « aventure peinte » choisie. Voir « Étape relief sans cubes » au §8
 - Nombre de joueurs visé en multi (2 à 4 ? 8 ? plus ?)
 - Combat : **oui** (décidé), au minimum les actions sur les animaux (jalon 10)
 - But du jeu, personnage et mods : **décidés** (§5 bis et `docs/but_personnage_mods.md`)
