@@ -104,8 +104,9 @@ const COUNT := 33
 ##   nature les a mis (core/tool_effects.gd). Sans outil, rien ne change.
 ## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
 ##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
-##   poser ni le casser, et une sauvegarde plus récente qui en contient les
-##   garde. Pour l'ouvrir : retirer ce réglage et l'ajouter à PLACEABLE
+##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
+##   et une sauvegarde plus récente qui en contient les garde. Pour l'ouvrir :
+##   retirer ce réglage et l'ajouter à PLACEABLE
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false,

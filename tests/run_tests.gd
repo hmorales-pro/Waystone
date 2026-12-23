@@ -1143,20 +1143,21 @@ func _write_bytes(path: String, data: PackedByteArray) -> void:
 	f.close()
 
 
-## Sels de WorldShape.derive_seed : ceux du relief (écrits dans WorldShape) et
-## toutes les constantes WS.…_SALT, celles à venir comprises, sont différents ;
-## ailleurs, un sel est toujours une de ces constantes. Les trois réservés sont
-## figés.
+## Sels de WorldShape.derive_seed : toutes les constantes WS.…_SALT, celles à
+## venir comprises, et ceux du relief (des nombres écrits dans WorldShape) sont
+## différents ; tout autre sel est une de ces constantes, et chacune ne sert
+## qu'à un tirage : rien de ce qui est relu n'est laissé de côté. Les trois
+## réservés sont figés.
 func _test_salts() -> void:
 	check(WS.WIND_SALT == 15 and WS.DANGER_SALT == 16 and WS.FEATURE_SALT == 17, "sels réservés : vent 15, dangers 16, éléments des packs 17")
+	# La relecture elle-même : déclaration et commentaires laissés de côté ;
+	# appels imbriqués, à virgules ou sur plusieurs lignes, constante locale.
+	var sample := "static func derive_seed(p_seed: int, salt: int) -> int:\n\t# derive_seed(p_seed, 3)\n\t_a.seed = derive_seed(p_seed, 4)\n" \
+		+ "\tvar s := WorldShape.derive_seed(absi(world_seed), 15) + derive_seed(f([1, 2], g(3)), RIVER_SALT)\n" \
+		+ "\ts = WorldShape.derive_seed(\n\t\tderive_seed(p_seed, 5),\n\t\tWS.WIND_SALT)\n"
+	var read := _salts_in(sample)
+	check(read == PackedStringArray(["4", "15", "RIVER_SALT", "WS.WIND_SALT", "5"]), "sels relus dans un script (%s)" % read)
 	var owners := {} # sel -> qui le prend
-	var finder := RegEx.create_from_string("derive_seed\\([^,()]+, ([^)]+)\\)")
-	for m in finder.search_all(FileAccess.get_file_as_string("res://world/world_shape.gd")):
-		var text := m.get_string(1)
-		if text.is_valid_int():
-			check(not owners.has(text.to_int()), "sel %s du relief : une seule fois" % text)
-			owners[text.to_int()] = "relief"
-	check(owners.keys() == [10, 11, 1, 2, 3, 4, 5, 6], "sels du relief (%s)" % [owners.keys()])
 	var constants: Dictionary = (load("res://core/constants.gd") as GDScript).get_script_constant_map()
 	var named := 0
 	for name: String in constants:
@@ -1168,14 +1169,54 @@ func _test_salts() -> void:
 	var sources: Array[String] = []
 	for dir: String in ["res://client", "res://scenes", "res://core", "res://server", "res://world", "res://vehicles"]:
 		_scripts_in(dir, sources)
-	var calls := 0
+	var relief: Array[int] = []
+	var users := {} # constante -> script du tirage
 	for path in sources:
-		if path == "res://world/world_shape.gd":
-			continue
-		for m in finder.search_all(FileAccess.get_file_as_string(path)):
-			calls += 1
-			check(m.get_string(1).begins_with("WS.") and m.get_string(1).ends_with("_SALT"), "%s : sel « %s », à nommer dans WS" % [path, m.get_string(1)])
-	check(calls >= 4, "tirages relus hors du relief (%d)" % calls)
+		for salt in _salts_in(FileAccess.get_file_as_string(path)):
+			if path == "res://world/world_shape.gd" and salt.is_valid_int():
+				relief.append(salt.to_int())
+				check(not owners.has(salt.to_int()), "sel %s du relief : déjà pris par %s" % [salt, owners.get(salt.to_int())])
+				owners[salt.to_int()] = "relief"
+				continue
+			check(salt.begins_with("WS.") and salt.ends_with("_SALT"), "%s : sel « %s », à nommer dans WS" % [path, salt])
+			check(not users.has(salt), "%s : %s sert déjà au tirage de %s" % [path, salt, users.get(salt)])
+			users[salt] = path
+	check(relief == [10, 11, 1, 2, 3, 4, 5, 6], "sels du relief (%s)" % [relief])
+	check(users.size() >= 4, "tirages relus hors du relief (%s)" % [users.keys()])
+
+
+## Sel (dernier argument) de chaque appel de derive_seed dans un script, hors
+## lignes de commentaire et déclaration. Les parenthèses se comptent : un appel
+## peut en contenir d'autres, ou tenir sur plusieurs lignes.
+static func _salts_in(source: String) -> PackedStringArray:
+	const CALL := "derive_seed("
+	const DECLARATION := "func "
+	var lines := PackedStringArray()
+	for line in source.split("\n"):
+		if not line.strip_edges().begins_with("#"):
+			lines.append(line)
+	var code := "\n".join(lines)
+	var out := PackedStringArray()
+	var at := code.find(CALL)
+	while at >= 0:
+		var start := at + CALL.length() # début de l'argument en cours
+		var i := start
+		var depth := 1
+		while i < code.length():
+			var c := code[i]
+			if c in "([{":
+				depth += 1
+			elif c in ")]}":
+				depth -= 1
+				if depth == 0:
+					break
+			elif c == "," and depth == 1:
+				start = i + 1
+			i += 1
+		if code.substr(maxi(at - DECLARATION.length(), 0), DECLARATION.length()) != DECLARATION:
+			out.append(code.substr(start, i - start).strip_edges())
+		at = code.find(CALL, at + CALL.length())
+	return out
 
 
 ## Jalon 9, étape 1 : les cinq blocs des pierres de chemin (ids 22 à 26).
@@ -16564,10 +16605,18 @@ func _test_solo_unbreakable_block() -> void:
 	sp.inventory.add(Blocks.STONE, 1)
 	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
 	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
-	# Bloc réservé (jalon 11) d'un monde plus récent : gardé de même.
-	world.apply_block_change(pos, Blocks.SAIL)
-	check(server.handle_break(me, pos) == "ne se casse pas (Voile)" and world.get_block(pos) == Blocks.SAIL, "bloc réservé : refusé, gardé")
-	check(server.handle_place(me, pos + Vector3i.UP, Blocks.SAIL) == "bloc non posable", "bloc réservé : ne se pose pas")
+	# Bloc réservé d'un monde plus récent : gardé de même, mais le joueur lit
+	# que c'est son jeu qui est trop ancien, pas que ce bloc reste à jamais.
+	for id in Blocks.COUNT:
+		if not Blocks.is_reserved(id):
+			continue
+		world.apply_block_change(pos, id)
+		var why := "bloc d'une version plus récente du jeu (%s) : gardé tel quel" % Blocks.get_display_name(id)
+		refusal = server.handle_break(me, pos)
+		check(refusal == why and world.get_block(pos) == id, "bloc réservé %d : refusé, gardé, raison donnée (%s)" % [id, refusal])
+		await _frames(2)
+		check(_count_notifications("Refusé : " + why) == 1, "bloc réservé %d : le joueur voit pourquoi" % id)
+		check(server.handle_place(me, pos + Vector3i.UP, id) == "bloc non posable", "bloc réservé %d : ne se pose pas" % id)
 	world.apply_block_change(pos, Blocks.WAYSTONE_DORMANT)
 	# Côté client : pas de prédiction, une explication par clic.
 	# En solo, _predict ne fait rien (le joueur est le serveur) : on vérifie
