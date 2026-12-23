@@ -182,6 +182,11 @@ func has_gift() -> bool:
 	return flags & AnimalSnapshot.FLAG_GIFT != 0
 
 
+## Vrai si elle suit ce joueur (il l'a nourrie).
+func follows() -> bool:
+	return flags & AnimalSnapshot.FLAG_FOLLOWS != 0
+
+
 ## Peut-on la viser ? Dessinée, et pas en train de s'effacer.
 func can_be_aimed() -> bool:
 	return visible and not leaving

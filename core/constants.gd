@@ -60,8 +60,9 @@ const WORLDGEN_VERSION := 2
 ## carnet, catégorie « betes » de world_info["journal"], receive_journal_entry
 ## et receive_discovery, avec ses faits, et receive_journal_fact ; 28 : les
 ## outils, objets « waystone:axe » et « waystone:pickaxe » et leurs recettes
-## dans le registre partagé).
-const PROTOCOL_VERSION := 28
+## dans le registre partagé ; 29 : nourrir une bête par request_tend_animal,
+## « te suit » dans les drapeaux de l'instantané).
+const PROTOCOL_VERSION := 29
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1207,6 +1208,16 @@ const ANIMAL_EMPTY_NOTE_SECONDS := 60.0
 ## ANIMAL_GIFT_MEMORY_DAYS jours. Jamais moins que ANIMAL_GIFT_DAYS_MAX : un
 ## présent reviendrait plus tôt (testé).
 const ANIMAL_GIFT_MEMORY_DAYS := 16
+## Nourrie (E, avec un de ses « likes »), une bête mange ANIMAL_EAT_SECONDS, puis
+## suit ce joueur jusqu'à ANIMAL_FOLLOW_SECONDS après, arrêtée à
+## ANIMAL_FOLLOW_GAP blocs de lui, sans s'éloigner de son ancre de plus que sa
+## laisse × ANIMAL_FOLLOW_LEASH_FACTOR ; elle le lâche au-delà de
+## ANIMAL_FOLLOW_MAX blocs. En mémoire seulement.
+const ANIMAL_EAT_SECONDS := 1.5
+const ANIMAL_FOLLOW_SECONDS := 150.0
+const ANIMAL_FOLLOW_GAP := 2.5
+const ANIMAL_FOLLOW_LEASH_FACTOR := 2.0
+const ANIMAL_FOLLOW_MAX := 28.0
 
 ## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
 ## secondes ; distances à l'horizontale, et autant au plus en hauteur ; jamais
@@ -1222,7 +1233,7 @@ const ANIMAL_CLOSE_DISTANCE := 3.0
 const ANIMAL_WATCH_DISTANCE := 16.0
 const ANIMAL_WATCH_SECONDS := 20.0
 ## Un troupeau ne regarde que les joueurs qui peuvent compter pour lui : à sa
-## laisse de fuite + ANIMAL_SENSE_MAX + ANIMAL_NEAR_MARGIN blocs de son ancre
+## laisse de fuite (ou de suite, une fois une bête nourrie) + ANIMAL_SENSE_MAX + ANIMAL_NEAR_MARGIN blocs de son ancre
 ## (la marge : ce qu'un joueur parcourt entre deux relevés).
 const ANIMAL_NEAR_MARGIN := 20.0
 ## Grille des bêtes éveillées (AnimalKeeper.beasts_near) : cellules de

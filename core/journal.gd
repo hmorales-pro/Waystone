@@ -48,6 +48,7 @@ const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
 const TEND_ANIMAL := "waystone:tend_animal"
 const SHOO_ANIMAL := "waystone:shoo_animal"
+const FEED_ANIMAL := "waystone:feed_animal"
 ## Voyage seulement (corps et appétit du Passeur) : ces deux-là n'existent pas
 ## en Balade, leur page vide non plus (JournalPanel.page_entries).
 const EAT := "waystone:eat"
@@ -71,6 +72,8 @@ const MOTHER_LIT := "waystone:mother_lit"
 const FIRST_FAINT := "waystone:first_faint"
 ## Toutes les espèces du jeu de base ont été vues (has_all_animals).
 const ALL_ANIMALS := "waystone:all_animals"
+## Une bête nourrie a suivi le joueur, une première fois.
+const ANIMAL_FOLLOWS := "waystone:animal_follows"
 ## Entrées personnelles : jamais réclamées dans les découvertes du monde
 ## (pas de « découvert d'abord par… » : un évanouissement ne s'annonce pas).
 const PRIVATE_KEYS: Array[String] = [FIRST_FAINT]

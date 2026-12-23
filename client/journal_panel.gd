@@ -65,6 +65,7 @@ const GESTURE_ICONS := {
 	Journal.RELIGHT_STONE: Blocks.WAYSTONE_LIT,
 	Journal.TEND_ANIMAL: "waystone:feather",
 	Journal.SHOO_ANIMAL: "waystone:shed_antler",
+	Journal.FEED_ANIMAL: "waystone:berries",
 	Journal.EAT: "waystone:berry_tart",
 	Journal.REST_BY_FIRE: Blocks.CAMPFIRE,
 }
@@ -425,6 +426,7 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 	var absent := {
 		Journal.TEND_ANIMAL: no_beasts,
 		Journal.SHOO_ANIMAL: no_beasts,
+		Journal.FEED_ANIMAL: no_beasts,
 		Journal.WELCOME_GUEST: not had_guests,
 		Journal.EAT: rules == null or not rules.appetite_enabled(),
 		Journal.REST_BY_FIRE: rules == null or not rules.body_enabled(),
@@ -1310,8 +1312,8 @@ func _build_numbers(j: Journal) -> void:
 ## « La Pierre-Mère » pour qui ne l'a pas alors qu'elle brûle déjà (venu
 ## après : ce tampon lui est impossible, son indice au futur mentirait), et
 ## ceux qu'on ne peut pas franchir dans ce monde : « Réveillé chez soi » sans
-## corps du Passeur (Balade), « Toutes les bêtes » sans bêtes (`rules` ; null :
-## on ne sait pas, montrés).
+## corps du Passeur (Balade), « Toutes les bêtes » et « Un bout de chemin
+## ensemble » sans bêtes (`rules` ; null : on ne sait pas, montrés).
 static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> Array[String]:
 	var out: Array[String] = []
 	var burning := ws != null and ws.mother != null and ws.mother.lit
@@ -1323,7 +1325,7 @@ static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> A
 			continue
 		if key == Journal.FIRST_FAINT and no_body and not noted:
 			continue
-		if key == Journal.ALL_ANIMALS and no_beasts and not noted:
+		if (key == Journal.ALL_ANIMALS or key == Journal.ANIMAL_FOLLOWS) and no_beasts and not noted:
 			continue
 		out.append(key)
 	return out

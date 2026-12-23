@@ -199,6 +199,20 @@ static func is_gentle(def: Dictionary) -> bool:
 	return def.get("temper", "") != "waystone:shy"
 
 
+## Ce qu'un joueur a à donner à manger à une bête de l'espèce `def` : la première
+## entrée de ses « likes » (id de bloc ou clé d'objet, Items.entry_of_saved) que
+## contient l'inventaire, ou null. La même réponse chez le serveur, qui en
+## retire une, et dans l'aide du HUD.
+static func treat_in(def: Dictionary, inventory: Inventory) -> Variant:
+	if inventory == null:
+		return null
+	for key: String in def["likes"]:
+		var entry: Variant = Items.entry_of_saved(key, inventory.items_registry)
+		if entry != null and inventory.count_of(entry) > 0:
+			return entry
+	return null
+
+
 # --- Normalisation d'une espèce -----------------------------------------------------
 
 ## Définition normalisée de l'espèce `key` à partir de son dictionnaire brut

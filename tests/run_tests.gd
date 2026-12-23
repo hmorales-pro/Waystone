@@ -116,6 +116,9 @@ func _run() -> void:
 	_test("bêtes : frapper (portée, cadence, chasse, chacun sa méfiance, rien gagné)", _test_animal_hit)
 	_test("bêtes : approcher la main (présent de chacun, caresse, sac plein, farouche)", _test_animal_tend)
 	_test("bêtes : approche au pas de chaque espèce, bêtes vivantes : elle reste, E est accepté", _test_animal_approach)
+	_test("bêtes : nourrir (présent, puis nourrir, puis caresse ; un seul objet, le premier aimé ; au carnet)", _test_animal_feeding)
+	_test("bêtes : nourrie, elle suit (longue laisse, 150 s, ni base ni zone protégée, course), puis rentre", _test_animal_follow)
+	_test("bêtes : elle lâche qui s'éloigne, prend la barre, rentre, s'évanouit, frappe ou part", _test_animal_let_go)
 	_test("bêtes au carnet : entrées, faits notés une fois, toutes les bêtes, versions qui ne les connaissent pas", _test_beast_journal)
 	_test("bêtes au carnet : relevé du serveur (12 blocs, au pas, longtemps, présent), découvertes", _test_beast_sampling)
 	_test("onglet Bêtes : vues, au crayon, ailleurs ; faits, présent, contrée ; monde sans bêtes", _test_journal_beasts_tab)
@@ -2592,8 +2595,8 @@ const NOON := 0.5
 const MIDNIGHT := 0.0
 
 
-static func _seen(key: String, pos: Vector3, speed: float, wary := false, chased := false) -> Dictionary:
-	return {"key": key, "pos": pos, "speed": speed, "wary": wary, "chased": chased}
+static func _seen(key: String, pos: Vector3, speed: float, wary := false, chased := false, followed := false) -> Dictionary:
+	return {"key": key, "pos": pos, "speed": speed, "wary": wary, "chased": chased, "followed": followed}
 
 
 ## Enchaîne les décisions pures d'une bête sur un terrain libre (un pas de
@@ -2681,6 +2684,49 @@ func _test_animal_brain() -> void:
 	run = _brain_run(AnimalBrain.new_beast(here), bustard, func(t: float) -> Array:
 		return [_seen("a", here + Vector3(4.0 + t, 0, 0), 1.0)], anchor, 12.0, NOON, 30.0)
 	check(run[2] <= 12.0, "elle ne le suit pas hors de sa laisse (%.1f)" % run[2])
+	# Sortie de sa laisse, un joueur calme tout près : elle rentre d'abord.
+	run = _brain_run(AnimalBrain.new_beast(here + Vector3(15, 0, 0)), bustard, func(_t: float) -> Array:
+		return [_seen("a", here + Vector3(17, 0, 0), 0.0)], anchor, 12.0, NOON, 8.0)
+	check((run[0]["pos"] as Vector3).x <= here.x + 12.0, "hors de sa laisse : elle rentre, même un joueur tout près (%s)" % run[0]["pos"])
+
+	# Nourrie (« followed ») : elle suit ce joueur, à 2,5 blocs, dans deux fois sa
+	# laisse au plus, de jour comme de nuit, sans craindre sa course.
+	for def: Dictionary in [deer, bustard, crab]:
+		var trot := func(t: float) -> Array: return [_seen("a", here + Vector3(minf(3.0 + 3.0 * t, 20.0), 0, 0), 3.0, false, false, true)]
+		for phase: float in [NOON, MIDNIGHT]:
+			run = _brain_run(AnimalBrain.new_beast(here), def, trot, anchor, 14.0, phase, 40.0)
+			var behind := (run[0]["pos"] as Vector3).distance_to(here + Vector3(20, 0, 0))
+			check(run[0]["activity"] == A.LOOK and absf(behind - WS.ANIMAL_FOLLOW_GAP) <= 1.0 and run[2] > 14.0,
+				"%s nourrie : elle suit hors de sa laisse et s'arrête à %.1f blocs" % [def["key"], behind])
+		run = _brain_run(AnimalBrain.new_beast(here), def, func(_t: float) -> Array:
+			return [_seen("a", here + Vector3(40, 0, 0), 0.0, false, false, true)], anchor, 14.0, NOON, 60.0)
+		check(run[2] <= 14.0 * WS.ANIMAL_FOLLOW_LEASH_FACTOR and run[2] > 14.0 * WS.ANIMAL_FOLLOW_LEASH_FACTOR - 2.5 and run[0]["activity"] == A.LOOK,
+			"%s : au bout de sa longue laisse, elle s'arrête et le regarde (%.1f)" % [def["key"], run[2]])
+		run = _brain_run(run[0], def, func(_t: float) -> Array: return [], anchor, 14.0, NOON, 60.0)
+		check(Vector2(run[0]["pos"].x, run[0]["pos"].z).distance_to(anchor) <= 14.0, "%s : il n'est plus suivi, elle rentre" % def["key"])
+	b = AnimalBrain.new_beast(here)
+	b["alarm"] = "a"
+	d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(8, 0, 0), sprint, false, false, true)], anchor, 14.0, NOON, 5)
+	check(d["threat"] == "" and d["activity"] == A.RUN and d["goal"].x > here.x + 4.0 and d["speed"] <= deer["speed"]["run"],
+		"elle suit un coureur, même alarmée par une autre (%s)" % [d])
+	d = AnimalBrain.decide(AnimalBrain.new_beast(here), deer, [_seen("a", here + Vector3(6, 0, 0), walk, false, false, true),
+		_seen("b", here + Vector3(-3, 0, 0), sprint)], anchor, 14.0, NOON, 5)
+	check(d["threat"] == "b" and d["activity"] == A.RUN, "un autre qui court l'effraie toujours")
+	b = AnimalBrain.new_beast(here)
+	b["stuck"] = true
+	d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(8, 0, 0), 0.0, false, false, true)], anchor, 14.0, NOON, 5)
+	check(d["activity"] == A.LOOK and d["speed"] == 0.0 and d["hold"] > 0.0, "sans chemin vers lui : elle attend et le regarde")
+	# Allures mêlées : un joueur au pas, elle ne s'arrête pas entre deux décisions.
+	b = AnimalBrain.new_beast(here)
+	var paces: Array[float] = []
+	for i in 40:
+		d = AnimalBrain.decide(b, deer, [_seen("a", here + Vector3(3.0 + walk * 0.5 * i, 0, 0), walk, false, false, true)], anchor, 200.0, NOON, i)
+		var step := minf(float(d["speed"]) * 0.5, (d["goal"] as Vector2).distance_to(Vector2(b["pos"].x, b["pos"].z)))
+		b["pos"] = Vector3(Vector2(b["pos"].x, b["pos"].z).move_toward(d["goal"], step).x, 70, 100.5)
+		b["activity"] = d["activity"]
+		if i > 20:
+			paces.append(step / 0.5)
+	check(paces.min() > walk * 0.9 and paces.max() < walk * 1.1, "derrière un joueur au pas : la même allure, sans à-coups (%.1f à %.1f)" % [paces.min(), paces.max()])
 
 	# Placide : ignore les joueurs, s'écarte à « bump ».
 	d = AnimalBrain.decide(AnimalBrain.new_beast(here), crab, [_seen("a", here + Vector3(1.4, 0, 0), sprint)], anchor, 8.0, NOON, 7)
@@ -3148,7 +3194,8 @@ func _beast_problem(server: GameServer, b: AnimalKeeper.Beast) -> String:
 	if b.moving and (b.next_feet - b.feet > WS.ANIMAL_MAX_STEP_UP or b.feet - b.next_feet > WS.ANIMAL_MAX_DROP
 			or absi(b.next.x - b.column.x) > 1 or absi(b.next.y - b.column.y) > 1):
 		return at + " : pas interdit"
-	if Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) > b.herd.leash * WS.ANIMAL_FLEE_LEASH_FACTOR + 1.5:
+	var leash := b.herd.leash * (WS.ANIMAL_FOLLOW_LEASH_FACTOR if b.long_leash else WS.ANIMAL_FLEE_LEASH_FACTOR)
+	if Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) > leash + 1.5:
 		return at + " : hors de sa laisse"
 	return ""
 
@@ -5239,6 +5286,15 @@ class StubGame:
 	func receive_discovery(_category: String, _key: String, _by: String, _day: int) -> void:
 		pass
 
+	func receive_drive_status(_raft_id: int) -> void:
+		pass
+
+	func receive_teleport(_position: Vector3) -> void:
+		pass
+
+	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+		pass
+
 
 class RpcLog:
 	extends MultiplayerAPIExtension
@@ -5507,8 +5563,8 @@ func _test_animal_texts() -> void:
 		for fact in Journal.FACTS:
 			var line := CarnetContent.fact_text(Journal.BETES, key, fact)
 			facts_ok = facts_ok and (line.is_empty() or line.ends_with("."))
-			if fact != Journal.FACT_FED: # nourrir : étape 11
-				facts_ok = facts_ok and line.is_empty() == (fact == Journal.FACT_GIFT and (def["gift"] as Dictionary).is_empty())
+			facts_ok = facts_ok and line.is_empty() == ((fact == Journal.FACT_GIFT and (def["gift"] as Dictionary).is_empty())
+				or (fact == Journal.FACT_FED and (def["likes"] as Array).is_empty()))
 	check(facts_ok and CarnetContent.fact_text(Journal.BETES, DEER, "chante") == "", "au carnet : le nom de l'espèce, une ligne par fait possible")
 	check(CarnetContent.FACT_FIELDS.size() == Journal.FACTS.size() and Journal.FACTS.all(func(f: String) -> bool:
 		return CarnetContent.FACT_FIELDS.has(CarnetContent.FACT_PREFIX + f)), "les faits du carnet et leurs textes vont ensemble")
@@ -5755,6 +5811,318 @@ func _test_animal_tend() -> void:
 	sent = log.take()
 	check(RpcLog.of(sent, "receive_message").is_empty() and RpcLog.of(sent, "receive_inventory").is_empty()
 		and k.shown_activity(frog) == AnimalBrain.Activity.HAPPY, "contente, sans présent ni message")
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Troupeau d'essai sur un sol plat et dégagé, à plus de 70 blocs du départ, à
+## la première place qui convient à `also` (Callable(Vector2i) -> bool), avec Ana
+## (n° 21) à un bloc et demi de la première bête : [troupeau, Ana], ou [].
+func _fed_herd(server: GameServer, species: String, size: int, leash: int, radius: int, also := Callable()) -> Array:
+	var k := server.animal_keeper
+	var shape := server.world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var a := _beast_column(sc + Vector2i(120, 0), func(c: Vector2i) -> bool:
+		return HerdSites.chebyshev(c, sc) > 70 and _is_flat(shape, c, radius) \
+			and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)) and (not also.is_valid() or also.call(c)))
+	check(a.x >= 0, "%s : une place plate" % species)
+	if a.x < 0:
+		return []
+	var h := shape.surface_height(a.x, a.y)
+	server.players.clear()
+	var ana := _beast_player(server, 21, "Ana", Vector3(a.x + 2.0, h, a.y + 0.5))
+	_live(server, 0.1)
+	var herd := _test_herd(server, species, a, size, leash)
+	for b in herd.beasts:
+		k._put(b, a + Vector2i(0, b.rank), h)
+	return [herd, ana]
+
+
+## Vitesse d'un joueur `p` qui va vers `at` à `speed` blocs/s et s'y arrête, les
+## pieds à la hauteur de la bête `b`.
+func _walk_toward(p: ServerPlayer, at: Vector3, speed: float, b: AnimalKeeper.Beast) -> Vector3:
+	var to := Vector3(at.x - p.position.x, 0, at.z - p.position.z)
+	return to.normalized() * minf(speed, to.length() * 10.0) + Vector3(0, b.pos.y - p.position.y, 0) * 5.0
+
+
+## E : le présent d'abord, puis nourrir, puis la caresse.
+func _test_animal_feeding() -> void:
+	# Ce qu'un joueur a à donner : le premier de « likes », bloc ou objet connus.
+	var inv := Inventory.new()
+	var def := Animals.species_def("pack:griffon", {"likes": ["pack:absent", "waystone:seeds", "waystone:berries", "waystone:sand"]}, [])
+	check(Animals.treat_in(def, inv) == null and Animals.treat_in(def, null) == null, "sac vide : rien à donner")
+	inv.add(Blocks.SAND)
+	check(Items.same_entry(Animals.treat_in(def, inv), Blocks.SAND), "un bloc qu'elle aime")
+	inv.add_item("waystone:berries", 2)
+	check(Animals.treat_in(def, inv) == "waystone:berries", "avant lui dans ses goûts : les baies")
+	inv.add_item("waystone:seeds")
+	check(Animals.treat_in(def, inv) == "waystone:seeds" and Animals.treat_in(Animals.species("waystone:porpoise"), inv) == null, "le premier de ses goûts ; sans goûts : rien")
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var log := _give_stub_game(server)
+	var got := _fed_herd(server, DEER, 2, 8, 3)
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	k.frozen = true
+	var herd: AnimalKeeper.Herd = got[0]
+	var ana: ServerPlayer = got[1]
+	var b := herd.beasts[0]
+	var ben := _beast_player(server, 22, "Ben", b.pos + Vector3(0, 0, -2))
+	var food := "waystone:berries"
+	var tend := func(id: int) -> String:
+		_live(server, WS.ANIMAL_TEND_INTERVAL)
+		log.take()
+		return server.handle_tend_animal(id, b.net_id, b.generation)
+	ana.inventory.add_item(food, 3)
+	ana.inventory.add_item("waystone:seeds", 3)
+	ben.inventory.add_item(food, 1)
+	# Le présent d'abord, sans rien prendre dans le sac.
+	check(tend.call(21) == "" and ana.inventory.get_item("waystone:shed_antler") == 1 and ana.inventory.get_item(food) == 3
+		and not AnimalKeeper.follows(b, ana.key) and not ana.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL), "un présent prêt : lui d'abord")
+	# Puis nourrir : un seul objet, le premier de ses goûts.
+	check(tend.call(21) == "", "main approchée, des baies dans le sac")
+	var sent := log.take()
+	check(ana.inventory.get_item(food) == 2 and ana.inventory.get_item("waystone:seeds") == 3 and AnimalKeeper.follows(b, ana.key), "une seule baie donnée : elle suit Ana")
+	check(RpcLog.of(sent, "receive_inventory").size() == 1 and RpcLog.of(sent, "receive_inventory")[0][0] == 21
+		and RpcLog.of(sent, "receive_message").is_empty() and RpcLog.of(sent, "receive_player_gesture") == [[22, 21, WS.GESTURE_TEND]],
+		"son inventaire à Ana, le geste à Ben (%s)" % [sent])
+	check(k.shown_activity(b) == AnimalBrain.Activity.EAT and absf(wrapf(b.yaw - atan2(b.pos.x - ana.position.x, b.pos.z - ana.position.z), -PI, PI)) < 0.01,
+		"elle mange, tournée vers la main")
+	check(ana.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) and ana.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS)
+		and ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_FED) and not ben.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL),
+		"au carnet d'Ana seule : le savoir-faire, l'étape, le fait")
+	check(k.flags_for(b, ana) == AnimalSnapshot.FLAG_FOLLOWS and k.flags_for(b, ben) & AnimalSnapshot.FLAG_FOLLOWS == 0
+		and k.flags_for(herd.beasts[1], ana) == AnimalSnapshot.FLAG_GIFT, "« te suit » : pour Ana seulement, cette bête seulement")
+	var back := {}
+	for s in AnimalSnapshot.decode(k.snapshot_for(ana))["states"]:
+		back[s.net_id] = s.flags
+	check(back[b.net_id] == AnimalSnapshot.FLAG_FOLLOWS, "« te suit » passe par l'instantané")
+	# Elle le suit déjà : une caresse, rien de plus donné.
+	_live(server, WS.ANIMAL_EAT_SECONDS)
+	check(tend.call(21) == "" and ana.inventory.get_item(food) == 2 and k.shown_activity(b) == AnimalBrain.Activity.HAPPY
+		and RpcLog.of(log.take(), "receive_message") == [[21, "Le daguet moussu n'a rien pour toi aujourd'hui."]], "elle le suit déjà : une caresse")
+	check(ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_PETTED), "caressée, au carnet")
+	# Un autre la nourrit : elle suit le dernier.
+	check(tend.call(22) == "" and ben.inventory.get_item(food) == 1, "Ben : son présent d'abord")
+	check(tend.call(22) == "" and ben.inventory.get_item(food) == 0 and AnimalKeeper.follows(b, ben.key) and k.flags_for(b, ana) == 0,
+		"nourrie par Ben : elle le suit, plus Ana")
+	# Farouche : rien n'est donné. À la barre : une caresse.
+	k.strike(ana, b)
+	check(tend.call(21) == AnimalKeeper.REFUSAL_WILD and ana.inventory.get_item(food) == 2, "frappée : elle ne mange pas dans sa main")
+	k._wary.clear()
+	b.flee_until = 0.0
+	b.startle_until = 0.0
+	k._put(b, herd.anchor, b.feet)
+	var raft := VehicleManager.RaftData.new()
+	raft.id = 9301
+	raft.driver_peer = 21
+	raft.position = ana.position
+	server.vehicles.rafts[raft.id] = raft
+	check(k.tend(ana, b) == {"message": "", "item": "", "fed": false} and ana.inventory.get_item(food) == 2, "à la barre : pas de quoi se faire suivre")
+	server.vehicles.rafts.clear()
+	# Rien de tout cela n'est sauvegardé.
+	check(ana.to_dict().keys().all(func(x: String) -> bool: return ServerPlayer.KNOWN_KEYS.has(x)),
+		"le suivi n'est qu'en mémoire (%s)" % [ana.to_dict().keys()])
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Nourrie, elle suit : jamais une place interdite, jamais plus loin que deux
+## fois sa laisse ; au bout de 150 s, elle rentre.
+func _test_animal_follow() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	_give_stub_game(server)
+	for species: String in [DEER, BUSTARD]:
+		var got := _fed_herd(server, species, 2, 8, 12)
+		if got.is_empty():
+			continue
+		var herd: AnimalKeeper.Herd = got[0]
+		var ana: ServerPlayer = got[1]
+		var b := herd.beasts[0]
+		var start := ana.position
+		var trouble := [""]
+		var stats := {"far": 0.0, "gap": 0.0, "afraid": false}
+		var watch := func() -> void:
+			var problem := _beast_problem(server, b)
+			if trouble[0].is_empty():
+				trouble[0] = problem
+			stats["far"] = maxf(stats["far"], Vector2(b.pos.x, b.pos.z).distance_to(herd.center))
+			stats["gap"] = maxf(stats["gap"], b.pos.distance_to(ana.position))
+			stats["afraid"] = stats["afraid"] or b.alert_until >= 0.0 or _clock_of(k) < b.flee_until
+		ana.animal_gifts.note(b.key, species, DayCycle.day_number(server.world_time))
+		ana.inventory.add_item(b.herd.def["likes"][0])
+		check(server.handle_tend_animal(21, b.net_id, b.generation) == "" and AnimalKeeper.follows(b, ana.key), "%s nourrie" % species)
+		var fed_at := b.pos
+		_live(server, 1.0, {}, watch)
+		check(b.pos == fed_at and k.shown_activity(b) == AnimalBrain.Activity.EAT, "%s : elle mange sur place" % species)
+		_live(server, 1.0, {}, watch)
+		# Au pas, puis en courant, de part et d'autre de sa laisse.
+		for speed: float in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED]:
+			for x: float in [11.0, -11.0]:
+				_live(server, 8.0, {21: func() -> Vector3: return _walk_toward(ana, start + Vector3(x, 0, 0), speed, b)}, watch)
+				check(b.pos.distance_to(ana.position) <= WS.ANIMAL_FOLLOW_GAP + 1.3 and b.activity == AnimalBrain.Activity.LOOK,
+					"%s, joueur à %.1f blocs/s : arrêtée près de lui (%.1f blocs, activité %d)" % [species, speed, b.pos.distance_to(ana.position), b.activity])
+		check(trouble[0].is_empty() and stats["far"] > herd.leash and not stats["afraid"], "%s : suivi hors de sa laisse (%.1f blocs), sans peur ni place interdite %s"
+			% [species, stats["far"], trouble[0]])
+		# Un autre joueur ne la rassure ni ne l'attire ; le temps passe.
+		_live(server, maxf(b.follow_until - _clock_of(k) - 1.0, 0.0), {}, watch)
+		check(AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS != 0, "%s : jusqu'à la fin des 150 s" % species)
+		_live(server, 2.0, {}, watch)
+		check(not AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS == 0, "%s : puis plus" % species)
+		_live(server, 30.0, {}, watch)
+		check(Vector2(b.pos.x, b.pos.z).distance_to(herd.center) <= herd.leash + 1.0 and not b.long_leash and trouble[0].is_empty(),
+			"%s : rentrée dans sa laisse, lui toujours là (à %.1f blocs de l'ancre) %s" % [species, Vector2(b.pos.x, b.pos.z).distance_to(herd.center), trouble[0]])
+	# Jamais dans une base, même celle de qui elle suit ; elle l'attend au bord.
+	var got := _fed_herd(server, DEER, 1, 16, 6)
+	if not got.is_empty():
+		var herd: AnimalKeeper.Herd = got[0]
+		var ana: ServerPlayer = got[1]
+		var b := herd.beasts[0]
+		var totem := Vector3i(herd.anchor.x + WS.BASE_ZONE_HALF + 6, 0, herd.anchor.y)
+		totem.y = server.world.shape.surface_height(totem.x, totem.z)
+		server.bases.create(ana, totem)
+		k.zones_changed(BaseZone.rect(totem))
+		ana.animal_gifts.note(b.key, DEER, DayCycle.day_number(server.world_time))
+		ana.inventory.add_item("waystone:berries")
+		server.handle_tend_animal(21, b.net_id, b.generation)
+		var trouble := [""]
+		_live(server, 25.0, {21: func() -> Vector3: return _walk_toward(ana, Vector3(totem) + Vector3(0.5, 0, 0.5), WS.PLAYER_WALK_SPEED, b)},
+			func() -> void: trouble[0] = _beast_problem(server, b) if trouble[0].is_empty() else trouble[0])
+		check(trouble[0].is_empty() and AnimalKeeper.follows(b, ana.key) and b.column.x < BaseZone.rect(totem).position.x
+			and b.column.x >= BaseZone.rect(totem).position.x - 4, "Ana dans sa base : elle attend au bord (colonne %d, zone dès %d) %s"
+			% [b.column.x, BaseZone.rect(totem).position.x, trouble[0]])
+		_live(server, 12.0, {21: func() -> Vector3: return _walk_toward(ana, Vector3(herd.anchor.x + 0.5, 0, herd.anchor.y + 6.5), WS.PLAYER_WALK_SPEED, b)})
+		check(AnimalKeeper.follows(b, ana.key) and b.pos.distance_to(ana.position) <= WS.ANIMAL_FOLLOW_GAP + 1.5, "Ana ressort : elle reprend (à %.1f)" % b.pos.distance_to(ana.position))
+	# Ni dans la zone protégée d'une pierre, le joueur debout dessus.
+	var near_stone := {}
+	got = _fed_herd(server, DEER, 1, 14, 1, func(c: Vector2i) -> bool:
+		for key: String in server.waystone_keeper.state.stones:
+			var at: Vector3i = server.waystone_keeper.state.stones[key].pos
+			if HerdSites.chebyshev(c, Vector2i(at.x, at.z)) in [6, 7, 8]:
+				near_stone["at"] = at
+				return true
+		return false)
+	if not got.is_empty():
+		var ana: ServerPlayer = got[1]
+		var b: AnimalKeeper.Beast = (got[0] as AnimalKeeper.Herd).beasts[0]
+		ana.animal_gifts.note(b.key, DEER, DayCycle.day_number(server.world_time))
+		ana.inventory.add_item("waystone:berries")
+		server.handle_tend_animal(21, b.net_id, b.generation)
+		var at: Vector3i = near_stone["at"]
+		var trouble := [""]
+		var closest := [INF]
+		_live(server, 20.0, {21: func() -> Vector3: return _walk_toward(ana, Vector3(at) + Vector3(0.5, 0, 0.5), WS.PLAYER_WALK_SPEED, b)}, func() -> void:
+			trouble[0] = _beast_problem(server, b) if trouble[0].is_empty() else trouble[0]
+			closest[0] = minf(closest[0], float(HerdSites.chebyshev(b.column, Vector2i(at.x, at.z)))))
+		check(trouble[0].is_empty() and AnimalKeeper.follows(b, ana.key) and closest[0] >= 2.0 and closest[0] <= 5.0,
+			"Ana sur une pierre de chemin : elle reste hors de sa zone (à %.0f colonnes) %s" % [closest[0], trouble[0]])
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Ce qui met fin au suivi : à chaque fois, elle lâche le joueur et rentre.
+func _test_animal_let_go() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts(WS.RULES_VOYAGE)
+	var k := server.animal_keeper
+	_give_stub_game(server)
+	var got := _fed_herd(server, DEER, 2, 8, 3)
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	var herd: AnimalKeeper.Herd = got[0]
+	var ana: ServerPlayer = got[1]
+	ana.body = Body.new()
+	var start := ana.position
+	var b := herd.beasts[0]
+	var ben := _beast_player(server, 22, "Ben", b.pos + Vector3(0, 0, 40))
+	# Nourrie, la bête sortie de sa laisse, Ana à 3 blocs.
+	var fed := func() -> bool:
+		server.players[21] = ana
+		k._wary.clear()
+		k._hits.clear()
+		k._chased.clear()
+		b.flee_until = 0.0
+		b.startle_until = 0.0
+		k._put(b, herd.anchor, floori(start.y))
+		_stand_by(ana, b)
+		_live(server, WS.ANIMAL_TEND_INTERVAL)
+		_stand_by(ana, b)
+		ana.animal_gifts.note(b.key, DEER, DayCycle.day_number(server.world_time))
+		ana.inventory.add_item("waystone:berries")
+		var ok := server.handle_tend_animal(21, b.net_id, b.generation) == "" and AnimalKeeper.follows(b, ana.key)
+		_live(server, WS.ANIMAL_EAT_SECONDS + 1.0)
+		return ok and AnimalKeeper.follows(b, ana.key)
+	check(fed.call(), "nourrie")
+	ana.position = b.pos + Vector3(WS.ANIMAL_FOLLOW_MAX - 1.0, 0, 0)
+	ana.start_tracking(_beast_ms)
+	_live(server, 0.6)
+	check(AnimalKeeper.follows(b, ana.key), "à 27 blocs : elle suit encore")
+	ana.position = b.pos + Vector3(WS.ANIMAL_FOLLOW_MAX + 3.0, 0, 0)
+	ana.start_tracking(_beast_ms)
+	_live(server, 0.6)
+	check(not AnimalKeeper.follows(b, ana.key), "au-delà de 28 : elle le lâche")
+	check(fed.call(), "nourrie de nouveau")
+	var raft := VehicleManager.RaftData.new()
+	raft.id = 9302
+	raft.position = ana.position
+	server.vehicles.rafts[raft.id] = raft
+	check(server.handle_drive(22, raft.id) != "" and AnimalKeeper.follows(b, ana.key) and server.handle_drive(21, raft.id) == ""
+		and not AnimalKeeper.follows(b, ana.key), "la barre prise : elle le lâche")
+	server.vehicles.rafts.clear()
+	check(fed.call(), "nourrie de nouveau")
+	server._faint(ana)
+	check(not AnimalKeeper.follows(b, ana.key) and ana.position != start, "évanoui : elle le lâche")
+	check(fed.call(), "nourrie de nouveau")
+	server.handle_go_home(21)
+	check(not AnimalKeeper.follows(b, ana.key), "rentré chez lui : elle le lâche")
+	check(fed.call(), "nourrie de nouveau")
+	k.strike(ben, b)
+	_live(server, 1.0)
+	check(AnimalKeeper.follows(b, ana.key) and b.threat == ben.key, "frappée par Ben : elle le fuit, et suivra encore Ana")
+	k.strike(ana, b)
+	check(not AnimalKeeper.follows(b, ana.key) and _clock_of(k) < b.flee_until, "frappée par Ana : elle le lâche et fuit")
+	check(fed.call(), "nourrie de nouveau")
+	k.strike(ana, herd.beasts[1])
+	_live(server, 0.7)
+	check(not AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) == AnimalSnapshot.FLAG_WARY, "une autre du troupeau frappée par Ana : pareil")
+	check(fed.call(), "nourrie de nouveau")
+	server.players.erase(21)
+	k.player_left(ana)
+	check(not AnimalKeeper.follows(b, ana.key) and k.herds.has(herd.key), "parti : elle le lâche")
+	# Lâchée loin de chez elle : elle rentre, même un obstacle en travers.
+	check(fed.call(), "nourrie une dernière fois")
+	var out := Vector2i.ZERO
+	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var clear := true
+		var y := b.feet
+		for i in range(1, 15):
+			var feet := AnimalGround.feet_on(k.ground.column(herd.anchor + d * i, true), b.moves, b.body)
+			clear = clear and feet >= 0 and absi(feet - y) <= 1 and not k._forbids(b, herd.anchor + d * i, k.ground.column(herd.anchor + d * i, true))
+			y = feet
+		if clear and out == Vector2i.ZERO:
+			out = d
+	check(out != Vector2i.ZERO, "un chemin droit hors de sa laisse")
+	var far := herd.anchor + out * 14
+	k._put(b, far, AnimalGround.feet_on(k.ground.column(far, true), b.moves, b.body))
+	var wall := herd.anchor + out * 11
+	for dy in 3:
+		for side in [-1, 0, 1]:
+			var c: Vector2i = wall + Vector2i(out.y, out.x) * side
+			server.world.apply_block_change(Vector3i(c.x, server.world.shape.surface_height(c.x, c.y) + dy, c.y), Blocks.PLANKS)
+	k.stop_following(ana)
+	_live(server, 40.0)
+	check(Vector2(b.pos.x, b.pos.z).distance_to(herd.center) <= herd.leash + 1.0 and _beast_problem(server, b).is_empty(),
+		"lâchée derrière un mur de trois blocs : rentrée (à %.1f) %s" % [Vector2(b.pos.x, b.pos.z).distance_to(herd.center), _beast_problem(server, b)])
 	_drop_stub_game(server)
 	_stop_server_only()
 	_cleanup_test_world()
@@ -6049,10 +6417,11 @@ func _test_journal_beasts_tab() -> void:
 	# Gestes et tampon : pas dans un monde sans bêtes, sauf déjà notés.
 	var skills := func(who: Journal, with: WorldRules) -> Array:
 		return JournalPanel.page_entries(JournalPanel.Tab.SKILLS, who, false, null, with).map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.call(j, rules).has(Journal.TEND_ANIMAL) and not skills.call(j, none).has(Journal.TEND_ANIMAL) and not skills.call(j, none).has(Journal.SHOO_ANIMAL),
-		"sans bêtes : pas de page pour les gestes")
-	check(JournalPanel.stamp_keys(j, null, rules).has(Journal.ALL_ANIMALS) and JournalPanel.stamp_keys(j, null).has(Journal.ALL_ANIMALS)
-		and not JournalPanel.stamp_keys(j, null, none).has(Journal.ALL_ANIMALS), "sans bêtes : pas de tampon impossible")
+	for gesture: String in [Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL, Journal.FEED_ANIMAL]:
+		check(skills.call(j, rules).has(gesture) and not skills.call(j, none).has(gesture), "sans bêtes : pas de page pour %s" % gesture)
+	for stamp: String in [Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS]:
+		check(JournalPanel.stamp_keys(j, null, rules).has(stamp) and JournalPanel.stamp_keys(j, null).has(stamp)
+			and not JournalPanel.stamp_keys(j, null, none).has(stamp), "sans bêtes : pas de tampon impossible (%s)" % stamp)
 	full.note(Journal.ETAPES, Journal.ALL_ANIMALS, {"day": 9})
 	check(JournalPanel.stamp_keys(full, null, none).has(Journal.ALL_ANIMALS), "déjà franchi : gardé")
 	# À l'écran.
@@ -6299,6 +6668,21 @@ func _touch_a_beast(player: Player) -> void:
 	check(actions.size() == 1 and gestures.size() == 1 and player.driving_raft == null, "aussitôt : E reste à la bête, rien n'est envoyé")
 	await _frames(30)
 	check(not v.has_gift() and hud.hint_text() == "%s — %s : approcher la main" % [named, key], "présent donné : « %s »" % hud.hint_text())
+	# De quoi la nourrir : l'aide le dit, E le donne, elle « te suit ».
+	var treat: String = b.herd.def["likes"][0]
+	sp.inventory.add_item(treat, 2)
+	server._send_inventory(sp)
+	await _frames(3)
+	check(hud.hint_text() == "%s — %s : donner à manger (%s)" % [named, key, Items.display_name(treat)], "de quoi la nourrir : « %s »" % hud.hint_text())
+	player.interact()
+	await _frames(30)
+	check(sp.inventory.get_item(treat) == 1 and _game.inventory.get_item(treat) == 1 and v.follows()
+		and hud.hint_text() == "%s te suit — %s : approcher la main" % [named, key], "nourrie : « %s »" % hud.hint_text())
+	check(v.activity == AnimalBrain.Activity.EAT and _game.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "elle mange ; l'étape au carnet")
+	sp.inventory.remove_item(treat)
+	server._send_inventory(sp)
+	actions.remove_at(1)
+	gestures.remove_at(1)
 	# Clic gauche : un coup, même bouton gardé ; le bloc derrière reste.
 	var bag := sp.inventory.to_network()
 	var puffs := field.puffs_made
@@ -6310,7 +6694,7 @@ func _touch_a_beast(player: Player) -> void:
 	check(actions.slice(1) == [["frapper", b.key, ""]] and gestures.slice(1) == [WS.GESTURE_DIG], "un clic gardé : un seul coup (%s)" % [actions])
 	check(field.puffs_made == puffs + 1, "une bouffée de poils, une seule")
 	await _frames(20)
-	check(v.is_wary() and hud.hint_text() == "%s se méfie de toi" % named, "frappée : « %s »" % hud.hint_text())
+	check(v.is_wary() and not v.follows() and hud.hint_text() == "%s se méfie de toi" % named, "frappée : « %s »" % hud.hint_text())
 	check(sp.inventory.to_network() == bag and k.beast_of(b.net_id, b.generation) == b, "rien gagné, elle vit")
 	player.interact()
 	check(actions[-1] == ["approcher", b.key, AnimalKeeper.REFUSAL_WILD] and _count_notifications(AnimalKeeper.REFUSAL_WILD) >= 1, "E ensuite : trop farouche, dit au joueur")
@@ -11924,9 +12308,10 @@ func _test_carnet_content() -> void:
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
-			Journal.EAT, Journal.REST_BY_FIRE],
+			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
-			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ONE_WEEK, Journal.FIRST_FAINT, Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
+			Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -11948,8 +12333,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 11,
-		"19 matières (11 blocs, 8 objets), les recettes et 11 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 12,
+		"19 matières (11 blocs, 8 objets), les recettes et 12 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -12218,11 +12603,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 8 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 9 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 9, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 10, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -12231,7 +12616,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 10 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 11 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)

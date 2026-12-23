@@ -55,8 +55,10 @@ extends SceneTree
 ## cela, les bêtes en liberté, le client vient à l'une d'elles au pas
 ## (_walk_to), une craintive s'il y en a : elle reste, et E lui donne son
 ## présent ; son carnet reçoit l'espèce, « vue d'abord par… » et ses faits
-## (approchée, caressée, un présent) ; puis, les bêtes figées, il approche la
-## main d'une autre et reçoit son présent, l'hôte le voit et reçoit le sien de la
+## (approchée, caressée, un présent) ; l'hôte lui donne de quoi la nourrir : E,
+## elle mange, « te suit » chez lui et pas chez l'hôte, son carnet le note, et
+## elle vient derrière lui quand il s'éloigne ; puis, les bêtes figées, il
+## approche la main d'une autre et reçoit son présent, l'hôte le voit et reçoit le sien de la
 ## même bête, le même jour ; frappée de trop loin elle ne sent rien, de près elle se méfie du client, pas
 ## de l'hôte ; à 250 blocs de là, plus aucune de ces bêtes n'est affichée.
 ## Glanage (jalon 10) : le client casse un feuillage d'origine où il sait, par
@@ -172,6 +174,14 @@ const WALK_SPEED := 4.0
 const WALK_FROM := 12.0
 const WALK_GAP := 2.0
 const WALK_DECISIONS := 3
+## Puis il la nourrit : ce que l'hôte lui a donné pour elle. Il s'en éloigne
+## ensuite de FEED_WALK blocs, par où il est venu ; elle doit en avoir fait
+## FEED_MOVED, et finir arrêtée à FEED_GAP blocs de lui au plus (chez le
+## client, qui la voit lissée : BEASTS_GAP_MAX de plus).
+const FEED_FILE := "user://__test_reseau_nourrir.json"
+const FEED_WALK := 7.0
+const FEED_MOVED := 3.0
+const FEED_GAP := WS.ANIMAL_FOLLOW_GAP + 1.5
 const BEASTS_FIRST_WAIT := 3.0
 const BEASTS_MEET_HOST := Vector3(-3, 40, 0)
 const BEASTS_MEET_CLIENT := Vector3(3, 40, 0)
@@ -1208,7 +1218,7 @@ func _client_fells(player: Player) -> bool:
 # --- Bêtes (jalon 10) ------------------------------------------------------------------
 
 func _remove_beasts_file() -> void:
-	for path: String in [BEASTS_FILE, TOUCH_FILE, WALK_FILE, WALK_GO_FILE]:
+	for path: String in [BEASTS_FILE, TOUCH_FILE, WALK_FILE, WALK_GO_FILE, FEED_FILE]:
 		for file: String in [path, path + ".tmp"]:
 			if FileAccess.file_exists(file):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
@@ -1288,7 +1298,8 @@ func _client_first_beasts() -> bool:
 
 
 ## L'hôte, au-dessus du troupeau d'accueil avec le client : une bête en liberté
-## approchée au pas par le client (_host_walk) ; puis, les bêtes figées, l'une
+## approchée au pas par le client (_host_walk), puis nourrie par lui
+## (_host_feed) ; puis, les bêtes figées, l'une
 ## approchée par chacun (_host_touch), une frappée par chacun ; ce qu'il en
 ## voit, écrit pour le client.
 func _host_beasts(player: Player) -> bool:
@@ -1308,7 +1319,8 @@ func _host_beasts(player: Player) -> bool:
 	if guest == null or guest.position.distance_to(anchor + BEASTS_MEET_CLIENT) >= 1.0:
 		_fail("le client n'est pas venu au-dessus du troupeau d'accueil (%s)" % [guest.position if guest != null else null])
 		return false
-	if not await _host_walk(player, guest):
+	var walked := await _host_walk(player, guest)
+	if walked == null or not await _host_feed(player, guest, walked):
 		return false
 	var host_sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	var near := keeper.beasts_near(anchor, WS.ANIMAL_SEND_RADIUS - 8.0)
@@ -1399,10 +1411,12 @@ func _region_at(pos: Vector3) -> String:
 
 
 ## D'où venir à pied à la bête `b` : les pieds d'un joueur à WALK_FROM blocs
-## d'elle, à pied sec, sans marche de plus d'un bloc jusqu'à elle ni rien à la
-## hauteur du corps ; Vector3.INF s'il n'y a pas de tel chemin.
+## d'elle, à pied sec, sans marche de plus d'un bloc jusqu'à elle, ni rien à la
+## hauteur du corps, ni place interdite aux bêtes (elle le suivra par là) ;
+## Vector3.INF s'il n'y a pas de tel chemin.
 func _walk_start(b: AnimalKeeper.Beast) -> Vector3:
 	var world: World = _game.world
+	var ground: AnimalGround = _game.server.animal_keeper.ground
 	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
 	for side in 16:
 		var dir := Vector2.from_angle(side * TAU / 16.0)
@@ -1412,7 +1426,7 @@ func _walk_start(b: AnimalKeeper.Beast) -> Vector3:
 			var x := floori(b.pos.x + dir.x * i * 0.5)
 			var z := floori(b.pos.z + dir.y * i * 0.5)
 			var h := AnimalView.find_ground(Vector3i(x, y, z), is_solid)
-			if is_nan(h) or absf(h - y) > 1.0:
+			if is_nan(h) or absf(h - y) > 1.0 or AnimalGround.in_zone(ground.column(Vector2i(x, z), true)):
 				clear = false
 				break
 			y = int(h)
@@ -1427,8 +1441,9 @@ func _walk_start(b: AnimalKeeper.Beast) -> Vector3:
 
 ## Hôte : une bête que le client va approcher au pas, en liberté (le seul
 ## moment où elles ne sont pas figées), craintive de préférence, en plein jour.
-## Elle ne guette ni ne fuit, et accepte sa main.
-func _host_walk(player: Player, guest: ServerPlayer) -> bool:
+## Elle ne guette ni ne fuit, et accepte sa main. Renvoie la bête, ou null
+## (échec).
+func _host_walk(player: Player, guest: ServerPlayer) -> AnimalKeeper.Beast:
 	var server: GameServer = _game.server
 	var keeper := server.animal_keeper
 	server.set_world_time(ceilf(server.world_time) + 0.5)
@@ -1438,13 +1453,13 @@ func _host_walk(player: Player, guest: ServerPlayer) -> bool:
 	for shy: bool in [true, false]:
 		for c in keeper.beasts_near(Vector3(_welcome_anchor), WS.ANIMAL_SEND_RADIUS - 8.0):
 			if b == null and (c.herd.def["temper"] == AnimalBrain.SHY) == shy and c.moves != AnimalGround.Moves.SWIM \
-					and keeper.has_gift_for(c, guest):
+					and keeper.has_gift_for(c, guest) and not (c.herd.def["likes"] as Array).is_empty():
 				from = _walk_start(c)
 				if from.is_finite():
 					b = c
 	if b == null:
 		_fail("aucune bête à approcher au pas")
-		return false
+		return null
 	var item: String = b.herd.def["gift"]["item"]
 	var n: int = b.herd.def["gift"]["n"]
 	_tell(WALK_FILE, {"id": b.net_id, "generation": b.generation, "from": [from.x, from.y, from.z], "item": item, "n": n})
@@ -1452,7 +1467,7 @@ func _host_walk(player: Player, guest: ServerPlayer) -> bool:
 	if not await _until(player, func() -> bool: return guest.position.distance_to(from) < 1.0 \
 			and guest.ground_speed(Time.get_ticks_msec()) < 0.1):
 		_fail("le client n'est pas venu à %.0f blocs de la bête (%s au lieu de %s)" % [WALK_FROM, guest.position, from])
-		return false
+		return null
 	var actions: Array = []
 	server.animal_action.connect(func(id: int, action: String, beast: String, refusal: String) -> void:
 		actions.append([id, action, beast, refusal])
@@ -1471,11 +1486,50 @@ func _host_walk(player: Player, guest: ServerPlayer) -> bool:
 	var how := "%s (%s), approchée au pas depuis %.0f blocs, à %.1f blocs/s au plus" % [b.key, b.herd.def["key"], gap, seen["fastest"]]
 	if not touched or actions != [[guest.peer_id, "approcher", b.key, ""]] or guest.inventory.get_item(item) != had + n:
 		_fail("%s : %s, a eu peur : %s, client à %.1f blocs d'elle" % [how, actions, seen["afraid"], b.pos.distance_to(guest.position)])
-		return false
+		return null
 	if seen["afraid"] or b.decisions < decided + WALK_DECISIONS or seen["fastest"] < WALK_SPEED * 0.5:
 		_fail("%s : a eu peur : %s, %d décisions" % [how, seen["afraid"], b.decisions - decided])
-		return false
+		return null
 	_log("bêtes : %s : elle reste (%d décisions) et donne son présent" % [how, b.decisions - decided])
+	return b
+
+
+## Hôte : donne au client de quoi nourrir la bête `b` (figée, son présent déjà
+## donné) ; nourrie, elle revit, suit le client qui s'éloigne, puis tout se fige
+## de nouveau. Elle ne « te suit » pas chez l'hôte.
+func _host_feed(player: Player, guest: ServerPlayer, b: AnimalKeeper.Beast) -> bool:
+	var server: GameServer = _game.server
+	var keeper := server.animal_keeper
+	var treat: String = b.herd.def["likes"][0]
+	guest.inventory.add_item(treat, 1)
+	server._send_inventory(guest)
+	var had := guest.inventory.get_item(treat)
+	var fed_at := b.pos
+	var actions: Array = []
+	server.animal_action.connect(func(id: int, action: String, beast: String, refusal: String) -> void:
+		actions.append([id, action, beast, refusal])
+		keeper.frozen = false, CONNECT_ONE_SHOT)
+	_tell(FEED_FILE, {"id": b.net_id, "generation": b.generation, "item": treat, "had": had})
+	if not await _until(player, func() -> bool: return not actions.is_empty()):
+		_fail("le client n'a pas nourri la bête %s" % b.key)
+		return false
+	if actions != [[guest.peer_id, "approcher", b.key, ""]] or guest.inventory.get_item(treat) != had - 1 \
+			or not AnimalKeeper.follows(b, guest.key):
+		_fail("nourrie par le client : %s, %d %s sur %d, suit « %s »" % [actions, guest.inventory.get_item(treat), treat, had, b.follow_key])
+		return false
+	var came := await _until(player, func() -> bool:
+		return b.pos.distance_to(fed_at) >= FEED_MOVED and b.pos.distance_to(guest.position) <= FEED_GAP and not b.moving \
+			and guest.position.distance_to(fed_at) >= FEED_WALK * 0.75 and guest.ground_speed(Time.get_ticks_msec()) < 0.1)
+	keeper.frozen = true
+	if not came or not AnimalKeeper.follows(b, guest.key):
+		_fail("%s ne suit pas le client : en %s, nourrie en %s, client en %s" % [b.key, b.pos, fed_at, guest.position])
+		return false
+	var v: AnimalView = (_game.animal_field as AnimalField).view_of(b.net_id, b.generation)
+	if v == null or v.follows():
+		_fail("%s suit l'hôte, à ce qu'il voit" % b.key)
+		return false
+	_log("bêtes : %s, nourrie par le client (%s), l'a suivi sur %.1f blocs, à %.1f blocs de lui" % [b.key, treat,
+		b.pos.distance_to(fed_at), b.pos.distance_to(guest.position)])
 	return true
 
 
@@ -1643,6 +1697,45 @@ func _client_walk(player: Player) -> bool:
 		_fail("entrée de %s au carnet : %s, vue d'abord par « %s »" % [species, entry, first])
 		return false
 	_log("bêtes : approchée au pas, « %s » ; au carnet : %s, %s (vue d'abord par %s)" % [said, entry[Journal.ENTRY_REGION], facts.call(), first])
+	return await _client_feed(player, v, from)
+
+
+## Client : donne à la bête `v`, devant lui, ce que l'hôte lui a donné pour
+## elle ; puis s'éloigne vers `from`, d'où il est venu : elle le suit.
+func _client_feed(player: Player, v: AnimalView, from: Vector3) -> bool:
+	var read: Variant = await _hear(FEED_FILE, player)
+	if not read is Dictionary or int(read["id"]) != v.net_id:
+		_fail("rien pour nourrir la bête n° %d (%s)" % [v.net_id, read])
+		return false
+	var item: String = read["item"]
+	var had := int(read["had"])
+	var inventory: Inventory = _game.inventory
+	if not await _until(player, func() -> bool: return inventory.get_item(item) == had) or not await _aim_at_beast(player, v):
+		_fail("de quoi nourrir la bête : %d %s sur %d" % [inventory.get_item(item), item, had])
+		return false
+	await _until(player, _after(WS.ANIMAL_TEND_INTERVAL * 2.0))
+	var hint: String = _game.hud.hint_text()
+	if v.follows() or not Items.display_name(item) in hint or not KeyLabels.of("interact") in hint:
+		_fail("aide devant une bête à nourrir : « %s », suit déjà : %s" % [hint, v.follows()])
+		return false
+	var fed_at := v.position
+	player.interact()
+	if inventory.get_item(item) != had:
+		_fail("nourrir prédit par le client")
+		return false
+	var journal: Journal = _game.journal
+	if not await _until(player, func() -> bool: return inventory.get_item(item) == had - 1 and v.follows() \
+			and journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) and journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS) \
+			and journal.has_fact(Journal.BETES, v.species_key, Journal.FACT_FED)):
+		_fail("nourrie : %d %s sur %d, suit %s, carnet %s" % [inventory.get_item(item), item, had, v.follows(),
+			journal.entry_of(Journal.BETES, v.species_key)])
+		return false
+	await _walk_off(player, from, FEED_WALK)
+	if not await _until(player, func() -> bool: return v.position.distance_to(fed_at) >= FEED_MOVED \
+			and v.position.distance_to(player.global_position) <= FEED_GAP + BEASTS_GAP_MAX and v.follows()):
+		_fail("la bête nourrie ne vient pas : en %s, nourrie en %s, client en %s, suit %s" % [v.position, fed_at, player.global_position, v.follows()])
+		return false
+	_log("bêtes : nourrie (%s), elle le suit : %.1f blocs derrière lui ; au carnet" % [item, v.position.distance_to(player.global_position)])
 	return true
 
 
@@ -2056,9 +2149,6 @@ func _fly_to(player: Player, target: Vector3) -> void:
 ## ou moins (cachée par un bloc : il s'approche encore) ; faux au bout de
 ## TIMEOUT_MS. Un mur se grimpe sur place, à la même vitesse.
 func _walk_to(player: Player, v: AnimalView) -> bool:
-	var world: World = _game.world
-	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
-	var step := WALK_SPEED / Engine.physics_ticks_per_second
 	# La position est donnée ici : ni chute, ni élan, ni bord de bloc qui retient.
 	player.flying = true
 	var mask := player.collision_mask
@@ -2071,18 +2161,45 @@ func _walk_to(player: Player, v: AnimalView) -> bool:
 		var way := Vector2(v.position.x - at.x, v.position.z - at.z)
 		if way.length() <= WALK_GAP and player.interaction.beast() == v:
 			return true
-		way = way.limit_length(step)
-		var cell := Vector3i(floori(at.x + way.x), roundi(at.y), floori(at.z + way.y))
-		var ground := AnimalView.find_ground(cell, is_solid)
-		if not is_nan(ground):
-			player.global_position = Vector3(at.x + way.x, ground, at.z + way.y)
-		elif is_solid.call(cell):
-			player.global_position.y += step
-		else:
-			player.global_position = Vector3(at.x + way.x, at.y - step, at.z + way.y)
+		_step_on_ground(player, way)
 		return false)
 	player.collision_mask = mask
 	return there
+
+
+## Le client s'éloigne de `blocks` blocs vers `to`, les pieds au sol, à
+## WALK_SPEED blocs/s.
+func _walk_off(player: Player, to: Vector3, blocks: float) -> void:
+	var start := Vector2(player.global_position.x, player.global_position.z)
+	var goal := start.move_toward(Vector2(to.x, to.z), blocks)
+	player.flying = true
+	var mask := player.collision_mask
+	player.collision_mask = 0
+	await _until(player, func() -> bool:
+		var way := goal - Vector2(player.global_position.x, player.global_position.z)
+		if way.length() < 0.05:
+			return true
+		_step_on_ground(player, way)
+		return false)
+	player.collision_mask = mask
+
+
+## Un pas du client (une image de physique) dans la direction `way`, les pieds
+## au sol ; un mur se grimpe sur place.
+func _step_on_ground(player: Player, way: Vector2) -> void:
+	var world: World = _game.world
+	var is_solid := func(p: Vector3i) -> bool: return Blocks.is_solid(world.get_block(p))
+	var step := WALK_SPEED / Engine.physics_ticks_per_second
+	var at := player.global_position
+	way = way.limit_length(step)
+	var cell := Vector3i(floori(at.x + way.x), roundi(at.y), floori(at.z + way.y))
+	var ground := AnimalView.find_ground(cell, is_solid)
+	if not is_nan(ground):
+		player.global_position = Vector3(at.x + way.x, ground, at.z + way.y)
+	elif is_solid.call(cell):
+		player.global_position.y += step
+	else:
+		player.global_position = Vector3(at.x + way.x, at.y - step, at.z + way.y)
 
 
 ## Appelle le radeau de l'hôte sur l'eau la plus proche du point d'apparition

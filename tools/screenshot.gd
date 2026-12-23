@@ -88,8 +88,13 @@ const BEAST_SHOTS := ["10s_bete_moss_deer", "10s_bete_bustard", "10s_bete_glow_f
 ## À la fin des captures (elles posent un radeau, un totem et des planches) :
 ## 10r : des marsouins près du radeau ; 10zb : une bête curieuse venue voir le
 ## joueur, arrêtée au bord de la zone d'une base (planches au bord, le joueur à
-## BASE_EDGE_INSIDE blocs dedans, BASE_EDGE_SECONDS de vie des bêtes).
-const BEAST_LATE_SHOTS := ["10r_marsouins_radeau", "10zb_bord_de_base"]
+## BASE_EDGE_INSIDE blocs dedans, BASE_EDGE_SECONDS de vie des bêtes) ; 10y :
+## une bête que le joueur vient de nourrir, venue derrière lui FOLLOW_SHOT_WALK
+## blocs plus loin, au pas et en ligne droite (« … te suit »).
+const BEAST_LATE_SHOTS := ["10r_marsouins_radeau", "10zb_bord_de_base", "10y_bete_suit"]
+const FOLLOW_SHOT := "10y_bete_suit"
+const FOLLOW_SHOT_WALK := 12
+const FOLLOW_SHOT_SECONDS := 7.0
 const BEAST_HERDS_TRIED := 12
 const BEAST_VIEW_SIDES := 24
 ## Vue de trois quarts : angle voulu entre l'avant de la bête et l'œil.
@@ -955,6 +960,8 @@ func _run() -> void:
 		await _mother_shots(game, player)
 	if _wants(BEAST_LATE_SHOTS):
 		await _beast_late_shots(game, player)
+		if _wants([FOLLOW_SHOT]):
+			await _follow_shot(game, player)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -2806,6 +2813,93 @@ func _beast_late_shots(game: Node, player: Player) -> void:
 		await _shot("10zb_bord_de_base")
 		print("  10zb : %s à %.1f blocs du joueur, %d de la zone" % [nearest.key, nearest.pos.distance_to(player.global_position),
 			maxi(absi(nearest.column.x - edge.x) * absi(out.x), absi(nearest.column.y - edge.z) * absi(out.z))])
+
+
+## Une bête nourrie qui suit (FOLLOW_SHOT) : son présent déjà donné, le joueur
+## a de quoi la nourrir (l'aide le dit), E, puis il s'éloigne du troupeau.
+func _follow_shot(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var world: World = game.world
+	var keeper := server.animal_keeper
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var inventory := sp.inventory.to_save()
+	var gifts: Variant = sp.animal_gifts.to_save()
+	player.flying = true
+	var b := await _go_to_beast(game, player, "waystone:moss_deer", FOLLOW_SHOT)
+	if b == null:
+		return
+	var path: Array[Vector3] = []
+	var away := Vector2(b.pos.x - b.herd.center.x, b.pos.z - b.herd.center.y).normalized()
+	var best := -INF
+	for i in BEAST_VIEW_SIDES:
+		var dir := Vector2.from_angle(TAU * i / BEAST_VIEW_SIDES)
+		var steps := _follow_path(keeper, world, b, dir)
+		if steps.size() > FOLLOW_SHOT_WALK and dir.dot(away) > best:
+			best = dir.dot(away)
+			path = steps
+	if path.is_empty():
+		_failures += 1
+		push_error("10y : aucun chemin dégagé depuis %s" % b.pos)
+		return
+	sp.animal_gifts.note(b.key, b.herd.def["key"], DayCycle.day_number(server.world_time))
+	sp.inventory.add_item(b.herd.def["likes"][0])
+	server._send_inventory(sp)
+	# Il vise de nouveau (arrêté pour les captures des paysages).
+	player.set_physics_process(true)
+	player.interaction.set_physics_process(true)
+	await _settle(ANIMALS_SETTLE_FRAMES)
+	var before: String = game.hud.hint_text()
+	player.interact()
+	await _settle(ANIMALS_SETTLE_FRAMES)
+	print("  10y : « %s », puis « %s »" % [before, game.hud.hint_text()])
+	if not AnimalKeeper.follows(b, sp.key):
+		_failures += 1
+		push_error("10y : %s ne le suit pas" % b.key)
+		return
+	var fed_at := b.pos
+	var now := Time.get_ticks_msec()
+	keeper.frozen = false
+	for i in roundi(FOLLOW_SHOT_SECONDS / BEAST_LIFE_FRAME):
+		now += roundi(BEAST_LIFE_FRAME * 1000.0)
+		var along := minf(2.0 + WS.PLAYER_WALK_SPEED * BEAST_LIFE_FRAME * i, FOLLOW_SHOT_WALK)
+		var at := path[floori(along)].lerp(path[mini(floori(along) + 1, path.size() - 1)], along - floorf(along))
+		if i % 6 == 0:
+			sp.accept_reported_position(at, now)
+		keeper.step(BEAST_LIFE_FRAME, now)
+	keeper.frozen = true
+	_place(server, player, path[FOLLOW_SHOT_WALK])
+	var size: Vector3 = b.herd.def["size"]
+	_look_at(player, b.pos + Vector3.UP * size.y * 0.6)
+	await _wait_loaded(world, b.pos)
+	await _settle(ANIMALS_SETTLE_FRAMES)
+	game.hud.clear_notifications()
+	await _shot(FOLLOW_SHOT)
+	print("  10y : « %s », %.1f blocs parcourus, à %.1f blocs du joueur, à %.1f de l'ancre (laisse %.0f)" % [game.hud.hint_text(),
+		b.pos.distance_to(fed_at), b.pos.distance_to(player.global_position), Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center), b.herd.leash])
+	player.set_physics_process(false)
+	player.interaction.set_physics_process(false)
+	sp.inventory.load_dict(inventory)
+	server._send_inventory(sp)
+	sp.animal_gifts.load_save(gifts)
+	game.hud.clear_notifications()
+
+
+## Les pieds du joueur tous les blocs depuis la bête `b`, vers `dir`, tant qu'un
+## joueur y marche et qu'elle peut l'y suivre.
+func _follow_path(keeper: AnimalKeeper, world: World, b: AnimalKeeper.Beast, dir: Vector2) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var y := b.feet
+	for i in FOLLOW_SHOT_WALK + 1:
+		var at := Vector2(b.pos.x, b.pos.z) + dir * i
+		var c := Vector2i(at.floor())
+		var column := keeper.ground.column(c, true)
+		var feet := AnimalGround.feet_on(column, b.moves, b.body)
+		if feet < 0 or absi(feet - y) > 1 or AnimalGround.in_zone(column) \
+				or range(3).any(func(up: int) -> bool: return Blocks.is_solid(world.get_block(Vector3i(c.x, feet + up, c.y)))):
+			break
+		y = feet
+		out.append(Vector3(at.x, feet, at.y))
+	return out
 
 
 static func _herd_middle(herd: AnimalKeeper.Herd) -> Vector3:

@@ -627,6 +627,7 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 		_raft_refusal(previous_driver, "%s a repris la barre de son radeau" % p.nickname)
 	game.receive_drive_status.rpc_id(peer_id, raft_id)
 	_end_emote(p)
+	animal_keeper.stop_following(p)
 	journal_keeper.gesture(p, Journal.TAKE_HELM)
 	return ""
 
@@ -1030,9 +1031,10 @@ func request_hit_animal(net_id: int, generation: int, player_pos: Vector3) -> vo
 
 
 ## Une main approchée d'une bête qui l'accepte est une caresse, et parfois un
-## présent : propre à cette bête et à ce joueur. Renvoie "" si elle est
-## acceptée, sinon la raison (bête partie, hors de portée, trop tôt : le
-## joueur n'en sait rien ; trop farouche : on le lui dit).
+## présent, propre à cette bête et à ce joueur ; avec de quoi la nourrir, elle
+## mange et suit ce joueur un moment (AnimalKeeper.tend dit dans quel ordre).
+## Renvoie "" si elle est acceptée, sinon la raison (bête partie, hors de
+## portée, trop tôt : le joueur n'en sait rien ; trop farouche : on le lui dit).
 func handle_tend_animal(peer_id: int, net_id: int, generation: int) -> String:
 	var p := get_player(peer_id)
 	_end_emote(p) # il s'est levé pour elle, même si elle s'écarte
@@ -1047,14 +1049,19 @@ func handle_tend_animal(peer_id: int, net_id: int, generation: int) -> String:
 	if refusal.is_empty():
 		_broadcast_gesture(peer_id, WS.GESTURE_TEND)
 		var given := animal_keeper.tend(p, b)
-		if given["item"] != "":
+		if given["item"] != "" or given["fed"]:
 			_send_inventory(p)
 		if given["message"] != "":
 			game.receive_message.rpc_id(peer_id, given["message"])
 		if given["item"] != "":
 			journal_keeper.item_gained(p, given["item"])
 		journal_keeper.gesture(p, Journal.TEND_ANIMAL)
-		animal_keeper.note_fact(p, b, Journal.FACT_PETTED)
+		if given["fed"]:
+			journal_keeper.gesture(p, Journal.FEED_ANIMAL)
+			journal_keeper.note(p, Journal.ETAPES, Journal.ANIMAL_FOLLOWS)
+			animal_keeper.note_fact(p, b, Journal.FACT_FED)
+		else:
+			animal_keeper.note_fact(p, b, Journal.FACT_PETTED)
 		if given["item"] != "":
 			animal_keeper.note_fact(p, b, Journal.FACT_GIFT)
 	animal_action.emit(peer_id, "approcher", b.key if b != null else "", refusal)
@@ -1134,8 +1141,9 @@ func handle_go_home(peer_id: int) -> String:
 ## Ramène `p` à sa base (ou au point d'arrivée : sans base, base retirée ou
 ## invitation retirée), sans rien lui envoyer d'autre que la barre lâchée :
 ## position fixée, suivi repris de là (le corps attend les rapports de la
-## nouvelle place), émote finie. Renvoie le point de retour. Commun au
-## retour par H et au réveil d'un évanouissement.
+## nouvelle place), émote finie ; une bête qui le suivait rentre de son côté.
+## Renvoie le point de retour. Commun au retour par H et au réveil d'un
+## évanouissement.
 func _send_home(p: ServerPlayer) -> Vector3:
 	var base := bases.get_base(p.home_base)
 	if base != null and not base.is_member(p.key):
@@ -1147,6 +1155,7 @@ func _send_home(p: ServerPlayer) -> Vector3:
 	p.position = target
 	p.start_tracking(Time.get_ticks_msec())
 	_end_emote(p)
+	animal_keeper.stop_following(p)
 	return target
 
 

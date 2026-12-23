@@ -23,7 +23,8 @@ extends RefCounted
 ## - "stuck" : bloquée WS.ANIMAL_BLOCKED_MAX décisions de suite, elle change
 ##   de but.
 ## Joueur proche (`near`) : {"key", "pos" : Vector3, "speed" : blocs/s,
-## "wary" : elle se méfie de lui, "chased" : il l'a chassée aujourd'hui}.
+## "wary" : elle se méfie de lui, "chased" : il l'a chassée aujourd'hui,
+## "followed" : il l'a nourrie, elle le suit}.
 ##
 ## Décision : {"activity", "goal" : Vector2 (x, z), "speed", "face" : point à
 ## regarder (Vector2.INF : devant elle), "hold", "alert", "flee", "threat",
@@ -53,6 +54,14 @@ const REACHED := 1.0
 ## fois) ; chacune arrive sous un angle un peu différent (radians par rang).
 const STOP_SLACK := 0.6
 const LOOK_RANK_ANGLE := 0.5
+## Nourrie, elle suit : chacune un peu de côté (radians par rang ; plus grand,
+## elle tournerait autour d'un joueur qui marche), à l'allure qui la mène à sa
+## place en FOLLOW_STRIDE secondes (plus qu'entre deux décisions : elle ne
+## s'arrête pas entre les deux), « en courant » au-delà de FOLLOW_RUN fois son
+## pas.
+const FOLLOW_RANK_ANGLE := 0.12
+const FOLLOW_STRIDE := 0.6
+const FOLLOW_RUN := 2.0
 ## Placide bousculée : elle s'écarte de STEP_ASIDE blocs.
 const STEP_ASIDE := 2.0
 ## Couchée : à moins de BED_RADIUS blocs de l'ancre, à une place à elle
@@ -97,12 +106,15 @@ static func is_calm(speed: float) -> bool:
 ## Distance à laquelle le joueur `p` (entrée de `near`) menace une bête de
 ## l'espèce : 0 s'il ne la menace pas.
 ## - chassée par lui aujourd'hui : WS.ANIMAL_SHOO_DISTANCE, à toute vitesse ;
+## - nourrie par lui, elle le suit : jamais, même s'il court ;
 ## - craintive : « flee » (ou « alarm » si elle est plus grande) s'il n'est
 ##   pas calme ou si elle se méfie de lui ;
 ## - les autres : WS.ANIMAL_WARY_DISTANCE si elles se méfient de lui.
 static func threat_distance(def: Dictionary, p: Dictionary) -> float:
 	if p["chased"]:
 		return WS.ANIMAL_SHOO_DISTANCE
+	if p["followed"]:
+		return 0.0
 	if def["temper"] == SHY:
 		if p["wary"] or not is_calm(p["speed"]):
 			return maxf(def["senses"]["flee"], def["senses"]["alarm"])
@@ -113,8 +125,8 @@ static func threat_distance(def: Dictionary, p: Dictionary) -> float:
 ## Joueur qui menace la bête (le plus proche ; égalité : par clé), ou {} :
 ## {"key", "pos", "at_once" : elle fuit sans s'être figée}. Une craintive
 ## alarmée par une autre du troupeau (« alarm ») craint aussi ce joueur-là,
-## où qu'il soit. Sans se figer : une bête chassée ou méfiante, sauf une
-## craintive au-delà de « alarm ».
+## où qu'il soit, sauf si elle le suit. Sans se figer : une bête chassée ou
+## méfiante, sauf une craintive au-delà de « alarm ».
 static func threat(beast: Dictionary, def: Dictionary, near: Array) -> Dictionary:
 	var out := {}
 	var best := INF
@@ -122,7 +134,7 @@ static func threat(beast: Dictionary, def: Dictionary, near: Array) -> Dictionar
 	var shy: bool = def["temper"] == SHY
 	for p: Dictionary in near:
 		var d := pos.distance_to(p["pos"])
-		var alarmed: bool = shy and beast["alarm"] == p["key"]
+		var alarmed: bool = shy and beast["alarm"] == p["key"] and not p["followed"]
 		var reach := threat_distance(def, p)
 		if not alarmed and (reach <= 0.0 or d > reach):
 			continue
@@ -134,7 +146,8 @@ static func threat(beast: Dictionary, def: Dictionary, near: Array) -> Dictionar
 
 
 ## Ce que veut la bête (voir l'en-tête). `anchor` : ancre du troupeau (x, z) ;
-## `leash` : sa laisse (blocs), × WS.ANIMAL_FLEE_LEASH_FACTOR en fuite ;
+## `leash` : sa laisse (blocs), × WS.ANIMAL_FLEE_LEASH_FACTOR en fuite,
+## × WS.ANIMAL_FOLLOW_LEASH_FACTOR quand elle suit quelqu'un ;
 ## `phase` : phase du jour ; `h` : hachage de cette décision.
 static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vector2, leash: float, phase: float,
 		h: int) -> Dictionary:
@@ -171,7 +184,11 @@ static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vect
 	if fleeing:
 		_keep_flight(out, beast)
 		return _run_away(out, beast, def, anchor, leash)
-	# 3. Des joueurs calmes tout près.
+	# 3. Nourrie : elle suit ce joueur-là.
+	for p: Dictionary in near:
+		if p["followed"]:
+			return _follow(out, beast, def, p, anchor, leash)
+	# 4. Des joueurs calmes tout près.
 	match def["temper"]:
 		CURIOUS:
 			if _approach(out, beast, def, near, anchor, leash):
@@ -179,19 +196,20 @@ static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vect
 		PLACID:
 			if _step_aside(out, beast, def, near, anchor, leash, h):
 				return out
-	# 4. Sortie de sa laisse (après une fuite) : elle rentre, au pas. Si elle n'a
-	# pas pu (bloquée), elle reste d'abord à ce qui l'occupe, ou couchée.
+	# 5. Sortie de sa laisse (après une fuite, ou pour avoir suivi quelqu'un) :
+	# elle rentre, au pas. Si elle n'a pas pu (bloquée), elle reste d'abord à ce
+	# qui l'occupe, ou couchée.
 	var lying: bool = beast["activity"] == Activity.LIE and not awake_hours(def, phase)
 	if here.distance_to(anchor) > leash and not beast["stuck"] and beast["hold"] <= 0.0 and not lying:
 		return _go(out, def, bed_of(beast, anchor), Activity.WALK)
-	# 5. Hors de ses heures : couchée près de l'ancre.
+	# 6. Hors de ses heures : couchée près de l'ancre.
 	if not awake_hours(def, phase):
 		var bed := bed_of(beast, anchor)
 		if beast["stuck"] or lying or here.distance_to(bed) <= REACHED:
 			out["activity"] = Activity.LIE
 			return out
 		return _go(out, def, bed, Activity.WALK)
-	# 6. Craintive qu'un joueur calme approche : elle reste et broute.
+	# 7. Craintive qu'un joueur calme approche : elle reste et broute.
 	if def["temper"] == SHY and _calm_within(beast, near, def["senses"]["flee"]) != null:
 		out["activity"] = _rest_activity(def, Activity.GRAZE)
 		return out
@@ -279,30 +297,55 @@ static func _calm_within(beast: Dictionary, near: Array, distance: float) -> Var
 
 
 ## Curieuse : va vers le joueur calme le plus proche, s'arrête à « stop » et
-## le regarde, sans sortir de sa laisse. Faux s'il n'y en a pas.
+## le regarde, sans sortir de sa laisse. Faux s'il n'y en a pas, ou si elle est
+## hors de sa laisse : elle y rentre d'abord.
 static func _approach(out: Dictionary, beast: Dictionary, def: Dictionary, near: Array, anchor: Vector2,
 		leash: float) -> bool:
+	if _flat(beast["pos"]).distance_to(anchor) > leash:
+		return false
 	var p: Variant = _calm_within(beast, near, def["senses"]["approach"])
 	if p == null:
 		return false
+	_come_near(out, beast, def, _flat(p["pos"]), def["senses"]["stop"], LOOK_RANK_ANGLE, anchor, leash)
+	return true
+
+
+## Nourrie : reste à WS.ANIMAL_FOLLOW_GAP blocs du joueur `p`, d'autant plus vite
+## qu'il est loin, dans sa longue laisse ; au bout, elle s'arrête et le regarde.
+static func _follow(out: Dictionary, beast: Dictionary, def: Dictionary, p: Dictionary, anchor: Vector2,
+		leash: float) -> Dictionary:
+	_come_near(out, beast, def, _flat(p["pos"]), WS.ANIMAL_FOLLOW_GAP, FOLLOW_RANK_ANGLE, anchor,
+		leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR)
+	if out["speed"] <= 0.0:
+		return out
+	var walk: float = def["speed"]["walk"]
+	var pace := clampf(_flat(beast["pos"]).distance_to(out["goal"]) / FOLLOW_STRIDE, walk, def["speed"]["run"])
+	out["speed"] = pace
+	if out["activity"] == Activity.WALK and pace > walk * FOLLOW_RUN:
+		out["activity"] = Activity.RUN
+	return out
+
+
+## Va au pas jusqu'à `stop` blocs du joueur en `at`, s'y arrête et le regarde ;
+## chacune arrive sous un angle à elle (`rank_angle` par rang). Jamais à plus de
+## `reach` blocs de l'ancre.
+static func _come_near(out: Dictionary, beast: Dictionary, def: Dictionary, at: Vector2, stop: float, rank_angle: float,
+		anchor: Vector2, reach: float) -> void:
 	var here := _flat(beast["pos"])
-	var at := _flat(p["pos"])
-	var stop: float = def["senses"]["stop"]
 	out["face"] = at
 	var goal := here
 	if here.distance_to(at) > stop + STOP_SLACK:
 		var rank: int = beast["rank"]
-		var side := (rank + 1) / 2 * LOOK_RANK_ANGLE * (1.0 if rank % 2 == 1 else -1.0)
+		var side := (rank + 1) / 2 * rank_angle * (1.0 if rank % 2 == 1 else -1.0)
 		goal = at + (here - at).normalized().rotated(side) * stop
-		goal = anchor + (goal - anchor).limit_length(maxf(leash - FLEE_EDGE, 0.0))
+		goal = anchor + (goal - anchor).limit_length(maxf(reach - FLEE_EDGE, 0.0))
 	var looking: bool = beast["activity"] == Activity.LOOK and beast["hold"] > 0.0
 	if here.distance_to(goal) <= REACHED or beast["stuck"] or looking:
 		out["activity"] = Activity.LOOK
 		# Pas de chemin vers lui : elle le regarde d'où elle est, un moment.
 		out["hold"] = HOLD_MIN if beast["stuck"] else maxf(beast["hold"], 0.0)
-		return true
+		return
 	_go(out, def, goal, Activity.WALK)
-	return true
 
 
 ## Placide : s'écarte d'un pas d'un joueur à « bump » blocs ou moins (calme ou

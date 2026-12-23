@@ -44,6 +44,8 @@ const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. 
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
 const BEAST_WARY := "%s se méfie de toi"
+const BEAST_FEED := "%s — %s : donner à manger (%s)"
+const BEAST_FOLLOWS := "%s te suit — %s : approcher la main"
 
 var player: Player
 var world: World
@@ -1335,8 +1337,9 @@ func stone_hint() -> String:
 
 
 ## Aide devant la bête visée (même ordre que Player.interact : après la
-## pierre, avant le radeau) : son nom, ce qu'elle pense de ce joueur, et le
-## geste possible ; "" si aucune. Frapper n'y est pas proposé.
+## pierre, avant le radeau) : son nom, ce qu'elle pense de ce joueur, et ce que
+## fera la main approchée (même ordre que AnimalKeeper.tend : un présent, la
+## nourrir, une caresse) ; "" si aucune. Frapper n'y est pas proposé.
 func beast_hint() -> String:
 	var v := player.interaction.beast()
 	if v == null:
@@ -1344,7 +1347,15 @@ func beast_hint() -> String:
 	var beast_name: String = v.def["name"]
 	if v.is_wary():
 		return BEAST_WARY % beast_name
-	return (BEAST_GIFT if v.has_gift() else BEAST_TEND) % [beast_name, KeyLabels.of("interact")]
+	var interact_key := KeyLabels.of("interact")
+	if v.has_gift():
+		return BEAST_GIFT % [beast_name, interact_key]
+	if v.follows():
+		return BEAST_FOLLOWS % [beast_name, interact_key]
+	var treat: Variant = Animals.treat_in(v.def, inventory)
+	if treat != null:
+		return BEAST_FEED % [beast_name, interact_key, Items.entry_name(treat)]
+	return BEAST_TEND % [beast_name, interact_key]
 
 
 ## Annonce l'entrée et la sortie d'une zone de base ; garde le panneau de base

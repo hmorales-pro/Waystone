@@ -17,7 +17,8 @@ extends Node
 ## - RIEN n'est sauvegardé : ni troupeau, ni position. Méfiance et chasse sont
 ##   gardées en mémoire par paire (bête ou troupeau, joueur), le joueur par sa
 ##   clé (ServerPlayer.key) : se reconnecter ne les efface pas, un
-##   redémarrage si.
+##   redémarrage si. Une bête nourrie suit un joueur un moment (étape 11) : le
+##   dernier qui l'a nourrie, tant qu'il reste là ; en mémoire aussi.
 ## - Un bloc posé sur une bête, un trou, un radeau : elle s'écarte au pas
 ##   suivant (_recheck). Elle n'arrête ni un joueur, ni un radeau, ni un bloc.
 ## - WS.ANIMAL_SYNC_RATE fois par seconde, chaque joueur reçoit l'instantané
@@ -45,6 +46,9 @@ class Herd:
 	## Centre de la colonne de l'ancre.
 	var center := Vector2.ZERO
 	var leash := 0.0
+	## Jusqu'où ses bêtes peuvent aller (blocs, depuis l'ancre) : la laisse de
+	## fuite, ou celle d'une bête qui suit dès que l'une d'elles a été nourrie.
+	var reach := 0.0
 	var beasts: Array[Beast] = []
 	## Joueurs qui peuvent compter pour lui (relevés une fois par seconde).
 	var near: Array[View] = []
@@ -110,6 +114,12 @@ class Beast:
 	var threat := ""
 	var threat_pos := AnimalBrain.NOWHERE
 	var alarm := ""
+	## Clé du joueur qu'elle suit ("" : personne), et jusqu'à quand. Longue
+	## laisse : depuis qu'elle a été nourrie, jusqu'à ce qu'elle soit rentrée
+	## dans la sienne (elle contourne un obstacle en revenant aussi).
+	var follow_key := ""
+	var follow_until := 0.0
+	var long_leash := false
 	var moved_at := 0.0
 	## Événement (sursaut…) montré à la place de l'activité jusqu'à cette heure
 	## (show_event).
@@ -294,10 +304,11 @@ func _look_at_players(now_ms: int) -> void:
 		v.speed = p.ground_speed(now_ms)
 
 
-## Un joueur quitte la partie : plus aucune bête ne le regarde. Celles qui le
-## fuient finissent leur fuite ; méfiance et chasse restent (par sa clé)
-## jusqu'à leur terme.
+## Un joueur quitte la partie : plus aucune bête ne le regarde ni ne le suit.
+## Celles qui le fuient finissent leur fuite ; méfiance et chasse restent (par
+## sa clé) jusqu'à leur terme.
 func player_left(p: ServerPlayer) -> void:
+	stop_following(p)
 	_feeds.erase(p.key)
 	_watched.erase(p.key)
 	var v: Variant = _views.get(p.key)
@@ -479,7 +490,7 @@ func _is_playing(player_key: String) -> bool:
 
 
 func _find_near(h: Herd) -> void:
-	var reach := h.leash * WS.ANIMAL_FLEE_LEASH_FACTOR + WS.ANIMAL_SENSE_MAX + WS.ANIMAL_NEAR_MARGIN
+	var reach := h.reach + WS.ANIMAL_SENSE_MAX + WS.ANIMAL_NEAR_MARGIN
 	h.near.clear()
 	for k: String in _views:
 		var v: View = _views[k]
@@ -512,6 +523,7 @@ func _wake(data: Dictionary) -> void:
 	h.anchor = Vector2i(a.x, a.z)
 	h.center = Vector2(a.x + 0.5, a.z + 0.5)
 	h.leash = data["leash"]
+	h.reach = h.leash * WS.ANIMAL_FLEE_LEASH_FACTOR
 	herds[h.key] = h
 	wakes += 1
 	for rank in int(data["size"]):
@@ -572,7 +584,7 @@ func _sleep(h: Herd) -> void:
 		_leave_grid(b)
 	h.beasts.clear()
 	herds.erase(h.key)
-	_free_queue.append([h.anchor, ceili(h.leash * WS.ANIMAL_FLEE_LEASH_FACTOR) + 1])
+	_free_queue.append([h.anchor, ceili(h.reach) + 1])
 
 
 ## Numéro de réseau (2 octets) : le plus anciennement rendu, ou un nouveau ;
@@ -699,19 +711,19 @@ static func _take_turns(feed: Feed, near: Array[Beast]) -> Array[Beast]:
 
 
 ## Ce que la bête est pour le joueur `p` (drapeaux de l'instantané) : méfiante
-## envers lui, un présent prêt pour lui. La bête qui suit viendra avec eux
-## (étape 11 du jalon 10).
+## envers lui, un présent prêt pour lui, elle le suit.
 func flags_for(b: Beast, p: ServerPlayer) -> int:
 	return (AnimalSnapshot.FLAG_WARY if is_wary(b, p.key) or is_chased(b, p.key) else 0) \
-		| (AnimalSnapshot.FLAG_GIFT if has_gift_for(b, p) else 0)
+		| (AnimalSnapshot.FLAG_GIFT if has_gift_for(b, p) else 0) \
+		| (AnimalSnapshot.FLAG_FOLLOWS if follows(b, p.key) else 0)
 
 
-## Montre à tous l'événement `activity` (un sursaut) pendant
-## WS.ANIMAL_EVENT_HOLD secondes, le temps de trois paquets : aucun message à
+## Montre à tous l'événement `activity` (un sursaut) pendant `seconds` secondes,
+## au moins WS.ANIMAL_EVENT_HOLD, le temps de trois paquets : aucun message à
 ## part, et un paquet perdu ne le cache pas.
-func show_event(b: Beast, activity: AnimalBrain.Activity) -> void:
+func show_event(b: Beast, activity: AnimalBrain.Activity, seconds := WS.ANIMAL_EVENT_HOLD) -> void:
 	b.event = activity
-	b.event_until = _clock + WS.ANIMAL_EVENT_HOLD
+	b.event_until = _clock + seconds
 
 
 ## Activité montrée aux joueurs : l'événement en cours, sinon ce qu'elle fait.
@@ -780,26 +792,95 @@ func has_gift_for(b: Beast, p: ServerPlayer) -> bool:
 		DayCycle.day_number(server.world_time))
 
 
-## Le joueur `p` a approché la main de la bête : elle est contente, et lui
-## laisse son présent s'il est prêt pour lui et tient dans son sac. Renvoie
-## {"message": ce qu'on lui dit (ou ""), "item": l'objet donné (ou "")}.
+## Le joueur `p` a approché la main de la bête. Dans l'ordre (le même que
+## l'aide du HUD, Hud.beast_hint) : son présent, s'il est prêt pour lui (et
+## tient dans son sac) ; sinon, s'il porte de quoi la nourrir et qu'elle ne le
+## suit pas déjà, elle mange et le suit (_feed) ; sinon une caresse, elle est
+## contente. Renvoie {"message": ce qu'on lui dit (ou ""), "item": l'objet
+## reçu (ou ""), "fed": vrai si elle a mangé}.
 func tend(p: ServerPlayer, b: Beast) -> Dictionary:
-	show_event(b, AnimalBrain.Activity.HAPPY)
+	var out := {"message": "", "item": "", "fed": false}
 	var species: String = b.herd.def["key"]
 	var gift: Dictionary = b.herd.def["gift"]
+	if has_gift_for(b, p):
+		show_event(b, AnimalBrain.Activity.HAPPY)
+		if not p.inventory.can_add_item(gift["item"], gift["n"]):
+			out["message"] = BAG_FULL
+			return out
+		p.inventory.add_item(gift["item"], gift["n"])
+		p.animal_gifts.note(b.key, species, DayCycle.day_number(server.world_time))
+		out["message"] = AnimalTexts.gift(species, gift["item"], gift["n"], registry)
+		out["item"] = gift["item"]
+		return out
+	# À la barre, il ne peut pas être suivi.
+	var treat: Variant = null
+	if not follows(b, p.key) and server.vehicles.raft_driven_by(p.peer_id) == null:
+		treat = Animals.treat_in(b.herd.def, p.inventory)
+	if treat != null and p.inventory.remove_entry(treat):
+		_feed(p, b)
+		out["fed"] = true
+		return out
+	show_event(b, AnimalBrain.Activity.HAPPY)
 	if gift.is_empty():
-		return {"message": "", "item": ""}
-	if not has_gift_for(b, p):
-		var notes := _memory(_empty_notes, b.key)
-		if _clock < float(notes.get(p.key, -INF)):
-			return {"message": "", "item": ""}
+		return out
+	var notes := _memory(_empty_notes, b.key)
+	if _clock >= float(notes.get(p.key, -INF)):
 		notes[p.key] = _clock + WS.ANIMAL_EMPTY_NOTE_SECONDS
-		return {"message": AnimalTexts.empty(species, registry), "item": ""}
-	if not p.inventory.can_add_item(gift["item"], gift["n"]):
-		return {"message": BAG_FULL, "item": ""}
-	p.inventory.add_item(gift["item"], gift["n"])
-	p.animal_gifts.note(b.key, species, DayCycle.day_number(server.world_time))
-	return {"message": AnimalTexts.gift(species, gift["item"], gift["n"], registry), "item": gift["item"]}
+		out["message"] = AnimalTexts.empty(species, registry)
+	return out
+
+
+# --- Suivre qui la nourrit (étape 11) ----------------------------------------------------
+
+## Vrai si la bête suit le joueur de clé `player_key`.
+static func follows(b: Beast, player_key: String) -> bool:
+	return not b.follow_key.is_empty() and b.follow_key == player_key
+
+
+## Le joueur `p` vient de nourrir la bête : elle mange sur place, tournée vers
+## lui, puis le suit (elle lâche celui qu'elle suivait).
+func _feed(p: ServerPlayer, b: Beast) -> void:
+	show_event(b, AnimalBrain.Activity.EAT, WS.ANIMAL_EAT_SECONDS)
+	b.follow_key = p.key
+	b.follow_until = _clock + WS.ANIMAL_FOLLOW_SECONDS
+	b.long_leash = true
+	b.herd.reach = b.herd.leash * maxf(WS.ANIMAL_FOLLOW_LEASH_FACTOR, WS.ANIMAL_FLEE_LEASH_FACTOR)
+	if b.in_zone:
+		return # prise dans une base neuve : elle en sort d'abord
+	b.wanted = AnimalBrain.Activity.LOOK
+	b.hold_until = _clock
+	_head_for(b, Vector2(b.pos.x, b.pos.z), 0.0)
+	if not b.moving:
+		_turn(b, Vector2(p.position.x - b.pos.x, p.position.z - b.pos.z))
+	b.think_at = _clock + WS.ANIMAL_EAT_SECONDS
+
+
+## Le joueur `p` s'en va autrement qu'à pied (la barre d'un radeau, le retour à
+## sa base, un évanouissement, la fin de sa partie) : la bête qui le suivait le
+## lâche et rentre.
+func stop_following(p: ServerPlayer) -> void:
+	for id: int in _beasts_by_id:
+		var b: Beast = _beasts_by_id[id]
+		if follows(b, p.key):
+			_let_go(b)
+
+
+## Le suit-elle encore ? Le temps a passé, il est trop loin ou plus là, ou elle
+## (ou une autre du troupeau) vient d'être frappée par lui : non.
+func _keeps_following(b: Beast) -> bool:
+	var v: View = _views.get(b.follow_key)
+	return v != null and _clock < b.follow_until and b.pos.distance_to(v.pos) <= WS.ANIMAL_FOLLOW_MAX \
+		and not is_wary(b, v.key) and not is_chased(b, v.key)
+
+
+## Elle ne suit plus personne : elle décide tout de suite (rentrer dans sa
+## laisse, si elle en est sortie).
+func _let_go(b: Beast) -> void:
+	b.follow_key = ""
+	b.hold_until = _clock
+	b.blocked = false
+	b.blocked_count = 0
+	b.think_at = _clock
 
 
 # --- Au carnet (étape 9) ---------------------------------------------------------------
@@ -954,10 +1035,15 @@ func _is_startled_by_player(b: Beast) -> bool:
 
 ## Ce que la bête sait d'un joueur (AnimalBrain).
 func _opinion(b: Beast, v: View) -> Dictionary:
-	return {"key": v.key, "pos": v.pos, "speed": v.speed, "wary": is_wary(b, v.key), "chased": is_chased(b, v.key)}
+	return {"key": v.key, "pos": v.pos, "speed": v.speed, "wary": is_wary(b, v.key), "chased": is_chased(b, v.key),
+		"followed": follows(b, v.key)}
 
 
 func _think(b: Beast) -> void:
+	if not b.follow_key.is_empty() and not _keeps_following(b):
+		_let_go(b)
+	if b.long_leash and b.follow_key.is_empty() and Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) <= b.herd.leash:
+		b.long_leash = false # rentrée
 	b.think_at = _clock + think_interval
 	b.decisions += 1
 	decisions_made += 1
@@ -1239,7 +1325,11 @@ func _passable(b: Beast, c: Vector2i) -> Step:
 		return Step.NO
 	var h := b.herd
 	if not b.in_zone:
-		var leash := h.leash * (WS.ANIMAL_FLEE_LEASH_FACTOR if _clock < b.flee_until else 1.0)
+		var leash := h.leash
+		if b.long_leash:
+			leash *= WS.ANIMAL_FOLLOW_LEASH_FACTOR
+		elif _clock < b.flee_until:
+			leash *= WS.ANIMAL_FLEE_LEASH_FACTOR
 		var d := _far(c, h.anchor)
 		if d > leash * leash and d >= _far(b.column, h.anchor):
 			return Step.NO
