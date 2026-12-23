@@ -73,6 +73,7 @@ var terrain_matches_host := true
 var _leaving := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
+var relief_view: ReliefView
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
@@ -696,6 +697,12 @@ func _update_edge_fog() -> void:
 ## Style mid-poly (jalon 7) : lumière, éléments décoratifs. Purement visuel.
 func _setup_midpoly() -> void:
 	MidPolyStyle.apply_environment($WorldEnvironment.environment, $Sun)
+	if VisualSettings.relief():
+		relief_view = ReliefView.new()
+		relief_view.name = "ReliefView"
+		relief_view.world = world
+		world.relief = relief_view
+		add_child(relief_view)
 	# Icônes de la barre, du sac et des recettes : calculées pendant le
 	# chargement, pas à la première ouverture (sinon un à-coup visible).
 	BlockIcons.warm_up()
@@ -749,6 +756,8 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	aurora.waystones = waystones
 	if surface_props != null:
 		surface_props.player = local_player
+	if relief_view != null:
+		relief_view.player = local_player
 	var edge_samples := VisualSettings.edge_samples()
 	if edge_samples > 0:
 		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))

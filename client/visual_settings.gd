@@ -140,3 +140,8 @@ static func apply_rendering(sun: DirectionalLight3D) -> void:
 static func ssao_enabled() -> bool:
 	return int(get_value("ssao_quality")) >= 0 \
 		and screen_effects_supported(RenderingServer.get_current_rendering_method())
+
+
+## ESSAI : relief à facettes (--relief=0 pour le couper).
+static func relief() -> bool:
+	return not OS.get_cmdline_user_args().has("--relief=0")

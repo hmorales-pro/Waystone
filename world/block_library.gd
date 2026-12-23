@@ -333,7 +333,24 @@ static func _make_model(id: int, opaque: Material, transparent: Material, emissi
 		# (collision_aabbs) servent, elles, au raycast de visée.
 		cube.set_mesh_collision_enabled(0, false)
 		cube.collision_aabbs = []
+	if VisualSettings.relief() and ReliefMesh.is_relief(id):
+		# ESSAI : montré et touché par ReliefView ; le cube ne sert plus qu'à
+		# cacher les faces de ses voisins et au rayon de grille (masque 2).
+		cube.set_material_override(0, _void_material())
+		cube.set_mesh_collision_enabled(0, false)
+		cube.collision_mask = 2
 	return cube
+
+
+static var _void: ShaderMaterial
+
+
+static func _void_material() -> ShaderMaterial:
+	if _void == null:
+		_void = ShaderMaterial.new()
+		_void.shader = Shader.new()
+		_void.shader.code = "shader_type spatial;\nrender_mode unshaded, shadows_disabled;\nvoid vertex() { POSITION = vec4(0.0, 0.0, 2.0, 1.0); }\nvoid fragment() { discard; }\n"
+	return _void
 
 
 static func _make_material(atlas: Texture2D, transparent: bool) -> StandardMaterial3D:

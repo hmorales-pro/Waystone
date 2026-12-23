@@ -170,6 +170,86 @@ func column(x: int, z: int) -> Vector3i:
 	return Vector3i(h, biome, _top_block(biome, h, d))
 
 
+## ESSAI : comme column(), avec la partie fractionnaire de la hauteur (w).
+## La hauteur est le nombre de blocs pleins : le plus haut est en y = h - 1.
+## Hors du monde : (0, OCEAN, AIR).
+func column_f(x: int, z: int) -> Vector4:
+	if not is_inside(x, z):
+		return Vector4(0, Biomes.OCEAN, Blocks.AIR, 0.0)
+	# continentalness(), recopiée ici : la fonction est appelée pour chaque colonne.
+	var c := lerpf(-1.0, _continent.get_noise_2d(x, z) * WS.CONTINENT_SCALE + WS.CONTINENT_BIAS,
+		edge_factor(x, z))
+
+	# Fond marin : de juste sous la mer près des côtes jusqu'à l'océan profond.
+	var ocean_h := lerpf(WS.SEA_LEVEL - 3, WS.OCEAN_FLOOR, clampf(-c * WS.OCEAN_SLOPE, 0.0, 1.0))
+	if c < WS.COAST_START:
+		# Au large : ni collines, ni montagnes, ni marais (leurs poids y sont
+		# nuls), seulement des îlots : des bosses dans une bande avant la côte,
+		# de sable, avec l'herbe de la plaine ou de la forêt quand ils
+		# dépassent la plage.
+		var band := smoothstep(WS.ISLAND_C_MIN, WS.ISLAND_C_FULL, c) \
+			* (1.0 - smoothstep(WS.ISLAND_C_STOP, WS.COAST_START, c))
+		if band > 0.0:
+			var bump := clampf((_islands.get_noise_2d(x, z) - WS.ISLAND_THRESHOLD)
+				/ (1.0 - WS.ISLAND_THRESHOLD), 0.0, 1.0) * band
+			ocean_h = minf(ocean_h + bump * WS.ISLAND_FLANK, float(WS.SEA_LEVEL + WS.ISLAND_HEIGHT))
+		var oh := clampi(int(floor(ocean_h)), 1, WS.TERRAIN_MAX_Y)
+		var ofr := clampf(ocean_h - oh, 0.0, 1.0)
+		if oh < WS.SEA_LEVEL:
+			return Vector4(oh, Biomes.OCEAN, Blocks.SAND, ofr)
+		if oh <= WS.SEA_LEVEL + WS.BEACH_BIOME_SAND_HEIGHT:
+			return Vector4(oh, Biomes.BEACH, Blocks.SAND, ofr)
+		var dry := _humidity.get_noise_2d(x, z) <= WS.PLAINS_HUM_MAX
+		var ob := Biomes.PLAINS if dry else Biomes.FOREST
+		return Vector4(oh, ob, _top_block(ob, oh, _detail.get_noise_2d(x, z) if dry else 0.0), ofr)
+
+	# Terre : collines + montagnes (bruit « ridged » qui forme des crêtes).
+	var hills := _hills.get_noise_2d(x, z)
+	var ridge := clampf((_mountains.get_noise_2d(x, z) - WS.MOUNTAINS_THRESHOLD)
+		/ (1.0 - WS.MOUNTAINS_THRESHOLD), 0.0, 1.0)
+	var inland := smoothstep(WS.INLAND_START, WS.INLAND_FULL, c)
+	var mountain_w := ridge * ridge * inland
+	# Humidité : plaine (sèche, aplatie), forêt, marais (humide, au ras de l'eau).
+	var hum := _humidity.get_noise_2d(x, z)
+	var w_plain := 1.0 - smoothstep(WS.PLAINS_HUM_MAX - WS.BIOME_BLEND, WS.PLAINS_HUM_MAX + WS.BIOME_BLEND, hum)
+	var w_marsh := smoothstep(WS.MARSH_HUM_MIN - WS.BIOME_BLEND, WS.MARSH_HUM_MIN + WS.BIOME_BLEND, hum) \
+		* smoothstep(WS.INLAND_START, WS.MARSH_INLAND_FULL, c) \
+		* (1.0 - smoothstep(0.0, WS.MARSH_MOUNTAIN_CUTOFF, mountain_w))
+	var hills_f := lerpf(1.0, WS.PLAINS_HILLS_FACTOR, w_plain)
+	var land_h := WS.LAND_BASE + hills * WS.HILLS_AMPLITUDE * lerpf(WS.COAST_HILLS_FACTOR, 1.0, inland) * hills_f \
+		+ mountain_w * WS.MOUNTAIN_AMPLITUDE
+	# Détail local (mares, argile) : calculé seulement là où il sert.
+	var d := 0.0
+	if w_marsh > 0.0:
+		d = _detail.get_noise_2d(x, z)
+		# Sol du marais juste au-dessus de l'eau, creusé de mares (continues).
+		var marsh_h := (WS.SEA_LEVEL + WS.MARSH_RISE) \
+			- WS.MARSH_POOL_DEPTH * smoothstep(WS.MARSH_POOL_THRESHOLD, WS.MARSH_POOL_FULL, d)
+		land_h = lerpf(land_h, marsh_h, w_marsh)
+
+	# Transition côte : on adoucit autour de c = 0 pour former des plages.
+	var land_t := smoothstep(WS.COAST_START, WS.COAST_END, c)
+	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(WS.COAST_START, 0.0, c))
+	var hf := lerpf(coast_h, land_h, land_t)
+	var h := clampi(int(floor(hf)), 1, WS.TERRAIN_MAX_Y)
+
+	# Biome, puis bloc du dessus.
+	var biome: int
+	if h <= WS.SEA_LEVEL + WS.BEACH_BIOME_SAND_HEIGHT and c < WS.COAST_END:
+		biome = Biomes.BEACH
+	elif mountain_w > WS.MOUNTAIN_BIOME_MIN:
+		biome = Biomes.MOUNTAINS
+	elif w_marsh >= 0.5:
+		biome = Biomes.MARSH
+	elif w_plain >= 0.5:
+		biome = Biomes.PLAINS
+		if w_marsh <= 0.0:
+			d = _detail.get_noise_2d(x, z)
+	else:
+		biome = Biomes.FOREST
+	return Vector4(h, biome, _top_block(biome, h, d), clampf(hf - h, 0.0, 1.0))
+
+
 ## Bloc du dessus d'une colonne selon son biome, sa hauteur et le détail local.
 static func _top_block(biome: int, h: int, d: float) -> int:
 	var shore := h <= WS.SEA_LEVEL + WS.BEACH_HEIGHT

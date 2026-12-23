@@ -109,6 +109,9 @@ func _ready() -> void:
 	capsule.height = WS.PLAYER_HEIGHT
 	$CollisionShape3D.position.y = WS.PLAYER_HEIGHT / 2.0
 	interaction.player = self
+	if VisualSettings.relief():
+		floor_max_angle = deg_to_rad(58.0)
+		floor_snap_length = 0.45
 	avatar = Passeur.new()
 	avatar.name = "Passeur"
 	avatar.setup(Appearance.sanitize(appearance, nickname))

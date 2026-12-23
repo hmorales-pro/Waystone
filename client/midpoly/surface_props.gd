@@ -459,7 +459,8 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 	var scale := lerpf(WS.PROPS_SCALE_MIN, WS.PROPS_SCALE_MAX, float((r >> 16) & 0xF) / 15.0)
 	var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
 	return {"kind": kind, "custom": custom,
-		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, h, z + 0.5 + jz))}
+		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, ReliefMesh.surface_y(shape, x + 0.5 + jx, z + 0.5 + jz)
+			if VisualSettings.relief() else float(h), z + 0.5 + jz))}
 
 
 ## Arbre `cell` (WorldFeatures.tree_cell) : un pan de tronc par bloc de bois
@@ -474,6 +475,10 @@ static func _plan_tree(shape: WorldShape, edits: ChunkEdits, prop_seed: int, cel
 			continue
 		filled[pos] = Blocks.LOG
 		var t := Transform3D(Basis.IDENTITY, Vector3(cell.x + 0.5, y, cell.y + 0.5))
+		if y == cell.z and VisualSettings.relief():
+			# Le pied descend jusqu'au sol montré (plus bas que le bloc en pente).
+			var foot := minf(float(y), ReliefMesh.lowest_y(shape, cell.x, cell.y) - 0.1)
+			t = t.translated_local(Vector3(0.0, foot - y, 0.0)).scaled_local(Vector3(1.0, 1.0 + y - foot, 1.0))
 		_append(out, Kind.TRUNK_BASE if y == cell.z else Kind.TRUNK, t, Color(0.0, 0.0, 0.0, 1.0))
 	var r := WS.TREE_CROWN_RADIUS
 	for dz in range(-r, r + 1):
