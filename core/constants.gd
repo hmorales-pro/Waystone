@@ -64,8 +64,10 @@ const WORLDGEN_VERSION := 2
 ## « te suit » dans les drapeaux de l'instantané ; 30 : l'accueil sur son propre
 ## nœud, Game/Welcome (WelcomeLink) : request_hello, receive_hello, request_join
 ## et receive_join_refused, inchangés, quittent Game et Game/Server ; 31 :
-## blocs 30 à 32 dans la table des blocs, réservés au jalon 11).
-const PROTOCOL_VERSION := 31
+## blocs 30 à 32 dans la table des blocs, réservés au jalon 11 ; 32 : les
+## filons, « veins » dans world_info["waystones"], signe, rayon et rochers notés
+## d'une pierre, événements « vein » et « help » de receive_waystone).
+const PROTOCOL_VERSION := 32
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -946,6 +948,8 @@ const VEIN_ROCK_HEIGHT := 1.2
 ## seule pierre à la fois : celle du dernier cercle où l'on est entré, où qu'on
 ## aille ensuite (qui s'égare loin du cercle est aidé aussi).
 const VEIN_PATIENCE: Array[float] = [300.0, 180.0]
+## Part du rayon que garde le cercle resserré.
+const VEIN_TIGHT := 0.5
 
 # Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
 # fichier waystones.json) : il décide une fois, la sauvegarde fait foi.

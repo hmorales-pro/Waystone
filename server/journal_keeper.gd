@@ -285,7 +285,7 @@ func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
 	samples_taken += 1
 	# Pierres de chemin à portée de vue (jalon 9) : au même rythme.
 	if server.waystone_keeper != null:
-		server.waystone_keeper.player_sampled(p)
+		server.waystone_keeper.player_sampled(p, elapsed)
 	# Bêtes proches (jalon 10) : au même rythme.
 	if server.animal_keeper != null:
 		server.animal_keeper.player_sampled(p, elapsed)

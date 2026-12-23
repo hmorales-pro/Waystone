@@ -26,9 +26,15 @@ const JOURNAL_CATEGORY := Journal.PIERRES
 const KNOWN_KEYS: Array[String] = ["version", "layout_version", "placed_day", "stones", "skipped", "mother",
 	"next_fragment"]
 const STONE_KNOWN_KEYS: Array[String] = ["pos", "biome", "region", "offering", "amount", "revealed", "found",
-	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment"]
+	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment", "lead", "help", "searched", "seen"]
 const MOTHER_KNOWN_KEYS: Array[String] = ["pos", "ground", "lit", "lit_day", "lit_time", "participants",
 	"absent_keys"]
+
+## Ce que la carte montre d'une pierre pas encore trouvée (hint_of ; déduit,
+## jamais sauvegardé ; passe par le réseau : ne pas réordonner) : rien, « un
+## filon commence par ici » (cercle autour de son premier rocher), « une pierre
+## dort par ici » (cercle autour d'elle), le même resserré de moitié.
+enum Hint { NONE, VEIN, STONE, STONE_TIGHT }
 
 
 ## Une pierre de chemin : colonne de WS.WAYSTONE_HEIGHT blocs, le socle en
@@ -54,8 +60,28 @@ class Stone:
 	var lit_day := 0
 	## Fragment du carnet gravé à son rallumage (étape 4).
 	var fragment := ""
-	## Centre de la zone floue (calculé par le serveur, reçu par le client).
+	## Rocher par où commence son filon (Vector3i), que le cercle entoure à la
+	## révélation ; null : cercle autour de la pierre (mondes d'avant les
+	## filons, filon sans rocher visible).
+	var lead: Variant = null
+	## Coups de pouce reçus (0 à 2 : WS.VEIN_PATIENCE).
+	var help := 0
+	## Secondes de recherche depuis le dernier rocher noté de ce filon.
+	var searched := 0.0
+	## Rochers notés de ce filon, partagés par le monde : [x, z, cap de la
+	## veine, aspect (VeinSites.Form), …], tels que lus. Une position, pas un
+	## numéro : un réglage futur ne fausse pas une vieille carte.
+	var seen: Array[Array] = []
+	## « lead », « seen » et entrées de « seen » illisibles : réécrits tels
+	## quels (les deux premiers, tant que rien ne les remplace).
+	var lead_unread: Variant = null
+	var seen_unread: Variant = null
+	var seen_odd: Array = []
+	## Centre et rayon du cercle de la carte (calculés par le serveur, reçus
+	## par le client), et signe reçu (Waystones.Hint ; -1 : à déduire).
 	var zone := Vector2.ZERO
+	var radius := WS.WAYSTONE_HINT_RADIUS
+	var hint := -1
 	## Champs inconnus lus : réécrits tels quels.
 	var extra := {}
 
@@ -74,7 +100,25 @@ class Stone:
 			"found": found, "found_by": found_by, "found_day": found_day,
 			"lit": lit, "lit_by": lit_by, "lit_day": lit_day, "fragment": fragment,
 		}, true)
+		# Champs du filon : facultatifs, écrits seulement s'ils disent quelque
+		# chose (un monde sans filon garde le fichier d'avant).
+		if lead != null:
+			d["lead"] = [lead.x, lead.y, lead.z]
+		elif lead_unread != null:
+			d["lead"] = lead_unread
+		if help > 0:
+			d["help"] = help
+		if searched >= 1.0:
+			d["searched"] = floori(searched)
+		if not seen.is_empty() or not seen_odd.is_empty():
+			d["seen"] = seen.duplicate(true) + seen_odd.duplicate(true)
+		elif seen_unread != null:
+			d["seen"] = seen_unread
 		return d
+
+	## Vrai si le rocher de la colonne (x, z) est déjà noté.
+	func has_seen(x: int, z: int) -> bool:
+		return seen.any(func(e: Array) -> bool: return e[0] == x and e[1] == z)
 
 	## Entrée envoyée aux joueurs (offrande par id ; Blocks.UNKNOWN si ce jeu
 	## ne la connaît pas).
@@ -85,8 +129,16 @@ class Stone:
 			"offering": offering_id if offering_id >= 0 else Blocks.UNKNOWN, "amount": amount,
 			"zone": zone, "revealed": revealed, "found": found, "found_by": found_by,
 			"found_day": found_day, "lit": lit, "lit_by": lit_by, "lit_day": lit_day,
-			"fragment": fragment,
+			"fragment": fragment, "hint": Waystones.hint_of(self), "radius": radius, "seen": _seen_to_network(),
 		}
+
+	## Quatre nombres par rocher noté : x, z, cap, aspect.
+	func _seen_to_network() -> PackedInt32Array:
+		var out := PackedInt32Array()
+		for e: Array in seen:
+			for i in VeinRocks.SEEN_SIZE:
+				out.append(e[i])
+		return out
 
 
 ## La Pierre-Mère : socle 3 × 3 centré sur `pos`, colonne et cœur
@@ -145,6 +197,10 @@ var foreign := {}
 var skipped: Array[String] = []
 ## La Pierre-Mère (null : aucune, état reçu sans Mère).
 var mother: Mother = Mother.new()
+## Rochers des filons : clé de la pierre -> [{"pos", "heading", "rank"}, …]
+## (VeinRocks). Calculés par le serveur à l'ouverture et envoyés aux joueurs,
+## qui ne les calculent jamais ; jamais sauvegardés.
+var veins := {}
 ## Numéro du prochain fragment (le k-ième rallumage du monde reçoit le k-ième).
 var next_fragment_index := 1
 ## Champs inconnus du fichier : réécrits tels quels.
@@ -216,8 +272,31 @@ static func _stone_from(key: Variant, v: Variant) -> Stone:
 	s.lit_by = str(d.get("lit_by", ""))
 	s.lit_day = _int(d.get("lit_day"), 0)
 	s.fragment = str(d.get("fragment", ""))
+	_read_vein(s, d)
 	s.extra = SaveData.unknown_fields(d, STONE_KNOWN_KEYS)
 	return s
+
+
+## Champs du filon d'une pierre lue (absents dans un monde d'avant : cercle
+## autour de la pierre, aucune aide, aucun rocher noté).
+static func _read_vein(s: Stone, d: Dictionary) -> void:
+	s.lead = vec3i_of(d.get("lead"))
+	if s.lead == null and d.get("lead") != null:
+		s.lead_unread = SaveData.as_read(d["lead"])
+	s.help = maxi(_int(d.get("help"), 0), 0)
+	var time: Variant = d.get("searched")
+	s.searched = maxf(float(time), 0.0) if (time is float or time is int) and is_finite(float(time)) else 0.0
+	var list: Variant = d.get("seen", [])
+	if not list is Array:
+		s.seen_unread = SaveData.as_read(list)
+		return
+	for raw: Variant in list:
+		var e: Variant = SaveData.as_read(raw)
+		if e is Array and (e as Array).size() >= VeinRocks.SEEN_SIZE \
+				and (e as Array).slice(0, VeinRocks.SEEN_SIZE).all(func(n: Variant) -> bool: return n is int):
+			s.seen.append(e)
+		else:
+			s.seen_odd.append(e)
 
 
 static func _mother_from(v: Variant) -> Mother:
@@ -286,9 +365,12 @@ func to_network() -> Dictionary:
 	var list: Array = []
 	var keys := stones.keys()
 	keys.sort()
+	var out_veins := {}
 	for key: String in keys:
 		list.append((stones[key] as Stone).to_network())
-	return {"stones": list, "mother": mother.to_network() if mother != null else null}
+		if veins.has(key):
+			out_veins[key] = VeinRocks.pack(veins[key])
+	return {"stones": list, "mother": mother.to_network() if mother != null else null, "veins": out_veins}
 
 
 ## État reçu du serveur (world_info["waystones"]) : vide (ni pierres ni Mère)
@@ -307,6 +389,12 @@ static func from_network(v: Variant) -> Waystones:
 	var md: Variant = (v as Dictionary).get("mother")
 	if md is Dictionary:
 		w.mother = _mother_from_network(md)
+	var vd: Variant = (v as Dictionary).get("veins")
+	if vd is Dictionary:
+		for key: Variant in vd:
+			var rocks := VeinRocks.unpack(vd[key])
+			if w.stones.has(key) and not rocks.is_empty():
+				w.veins[key] = rocks
 	return w
 
 
@@ -377,7 +465,43 @@ static func _stone_from_network(e: Variant) -> Stone:
 	s.lit_by = str(d.get("lit_by", ""))
 	s.lit_day = _int(d.get("lit_day"), 0)
 	s.fragment = str(d.get("fragment", ""))
+	var h: Variant = d.get("hint")
+	s.hint = h if h is int and Hint.values().has(h) else -1
+	var r: Variant = d.get("radius")
+	s.radius = r if r is float and is_finite(r) and r > 0.0 else WS.WAYSTONE_HINT_RADIUS
+	var seen_list: Variant = d.get("seen")
+	if seen_list is PackedInt32Array:
+		for i in range(0, seen_list.size() - VeinRocks.SEEN_SIZE + 1, VeinRocks.SEEN_SIZE):
+			s.seen.append(Array(seen_list.slice(i, i + VeinRocks.SEEN_SIZE)))
 	return s
+
+
+## Signe de la carte d'une pierre (Hint). Trouvée ou rallumée : rien de flou.
+## Chez le serveur, déduit de son état : le filon tant qu'aucun de ses rochers
+## n'est noté (le signe a servi) ; la pierre dès le premier coup de pouce, ou
+## sans début de filon connu ; resserrée au second. Chez le client, celui reçu.
+static func hint_of(s: Stone) -> Hint:
+	if s.found or s.lit or not s.revealed:
+		return Hint.NONE
+	if s.hint >= 0:
+		return s.hint as Hint
+	if s.help >= WS.VEIN_PATIENCE.size():
+		return Hint.STONE_TIGHT
+	if s.help > 0 or s.lead == null:
+		return Hint.STONE
+	return Hint.VEIN if s.seen.is_empty() else Hint.NONE
+
+
+## Coup de pouce suivant de la pierre `s` : 1, le cercle passe à la pierre ;
+## 2, il se resserre (d'emblée, s'il l'entoure déjà sans aide).
+static func next_help(s: Stone) -> int:
+	return maxi(s.help, 1 if s.lead == null and s.revealed else 0) + 1
+
+
+## Secondes de recherche avant ce coup de pouce, INF s'il n'y en a plus.
+static func patience_of(s: Stone) -> float:
+	var step := next_help(s) - 1
+	return WS.VEIN_PATIENCE[step] if step < WS.VEIN_PATIENCE.size() else INF
 
 
 ## Vrai si le monde a des pierres de chemin (copie du client : état reçu

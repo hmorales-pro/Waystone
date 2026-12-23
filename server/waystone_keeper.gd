@@ -18,6 +18,12 @@ extends Node
 ## - waystones.json illisible : rien n'est posé ni réécrit de la partie.
 ## Une zone protégée (3 × 3, 5 × 5 pour la Mère) entoure chaque pierre : on
 ## n'y casse ni n'y pose rien, et aucune base ne la touche.
+##
+## Les filons (rochers veinés autour de chaque pierre) sont tirés de la seed et
+## des pierres sauvegardées (world/vein_sites.gd), calculés à l'ouverture et
+## envoyés avec le monde : aucun bloc, rien de sauvegardé que ce que les
+## joueurs en ont lu. Au même relevé que les pierres trouvées, le serveur note
+## les rochers approchés et précise la carte de qui piétine (_read_veins, _search).
 
 enum Status {
 	## État lu ou posé : tenu, sauvegardé.
@@ -54,6 +60,13 @@ const OFFER_NOT_A_STONE := "pas une pierre de chemin"
 ## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
 const LIT_SELF := "Pierre de chemin rallumée."
 const LIT_OTHERS := "%s a rallumé la %s."
+## Filons : à qui note un rocher ; à qui cherche une pierre quand sa carte se
+## précise.
+const VEIN_NOTED := "Un filon affleure ici. C'est noté sur ta carte."
+const MAP_CLEARER := "Ta carte s'est précisée : une pierre dort par ici."
+## Suffixe de la clé qui tire le décalage du cercle d'une pierre quand son
+## filon en a eu un autre : le même décalage pour les deux trahirait la pierre.
+const STONE_CIRCLE_SUFFIX := ".pierre"
 
 var server: GameServer
 ## État des pierres (null sauf en ACTIVE).
@@ -71,6 +84,10 @@ var _player_positions: Array[Vector3] = []
 ## Relevés « pierres trouvées » faits (au plus un par seconde et par joueur,
 ## avec la contrée : tests).
 var proximity_checks := 0
+## Pierre que cherche chaque joueur (sa clé -> celle de la pierre) : celle du
+## dernier cercle où il est entré, à défaut du dernier filon qu'il a lu. En
+## mémoire seulement.
+var _searching := {}
 
 ## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
 signal relit(key: String, by: String)
@@ -100,6 +117,7 @@ func setup() -> void:
 	if data is Dictionary:
 		state = Waystones.from_save(data)
 		status = Status.ACTIVE
+		_compute_veins()
 		_compute_zones()
 		var changed := false
 		if state.layout_version > WS.WAYSTONE_LAYOUT_VERSION:
@@ -159,7 +177,9 @@ func _lay_out(place := true) -> void:
 		_place_plan(plan)
 		if not state.mother.placed:
 			_place_mother(WaystoneSites.mother_candidates(shape, spawn))
-	state.reveal_initial(spawn)
+	_compute_veins()
+	for key in state.reveal_initial(spawn):
+		_start_vein(state.stones[key], WaystoneSites.spawn_column(spawn))
 	_compute_zones()
 	store_now()
 	check_mother(true)
@@ -183,12 +203,87 @@ func _load_player_positions() -> void:
 		_player_positions.append(p)
 
 
-## Centres des zones floues (affichage, recalculés : jamais sauvegardés).
+## Rochers des filons de toutes les pierres (VeinSites), gardés en mémoire ;
+## aucun si la règle « pierres » est fausse. Une pierre d'un autre espace de
+## noms n'en a pas.
+func _compute_veins() -> void:
+	state.veins = {}
+	if not server.rules().waystones_enabled():
+		return
+	var keys := state.stones.keys()
+	keys.sort()
+	var stones: Array[Vector3i] = []
+	for key: String in keys:
+		stones.append((state.stones[key] as Waystones.Stone).pos)
+	var all := VeinSites.all_rocks(_world().shape, stones, WaystoneSites.spawn_column(server.spawn_point))
+	for k in keys.size():
+		if not (all[k] as Array).is_empty():
+			state.veins[keys[k]] = all[k]
+
+
+## Vrai si le rocher de sol `pos` se montre (VeinRocks.shows : la même réponse
+## que chez les joueurs).
+func shows_rock(pos: Vector3i) -> bool:
+	return VeinRocks.shows(_world().edits, _totems(), pos)
+
+
+func _totems() -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for id: int in server.bases.bases:
+		out.append((server.bases.bases[id] as BaseManager.BaseData).totem)
+	return out
+
+
+## Choisit le début du filon de `s` (révélée à l'instant), vu de la colonne
+## `from`, parmi ses rochers qui se montrent ; aucun : le cercle reste autour de
+## la pierre.
+func _start_vein(s: Waystones.Stone, from: Vector2i) -> void:
+	var shown: Array[Dictionary] = []
+	for r: Dictionary in state.veins.get(s.key, []):
+		if shows_rock(r["pos"]):
+			shown.append(r)
+	var start := VeinSites.lead(shown, from)
+	s.lead = start["pos"] if not start.is_empty() else null
+	s.lead_unread = null
+
+
+## Montre sur la carte où commence le filon de `s`, vu de la colonne `from`.
+func _reveal(s: Waystones.Stone, from: Vector2i) -> void:
+	s.revealed = true
+	_start_vein(s, from)
+	_compute_zone(s)
+
+
+## Révèle une pierre hors du fil du jeu (essai du filon : VeinTrial) : écrite et
+## annoncée comme la voisine d'une pierre rallumée.
+func reveal(s: Waystones.Stone, from: Vector2i) -> void:
+	_reveal(s, from)
+	store_file()
+	broadcast(s.key, "revealed")
+
+
+## Cercles de la carte (affichage, recalculés : jamais sauvegardés).
 func _compute_zones() -> void:
-	var seed_value := server.save.world_seed
 	for key: String in state.stones:
-		var s: Waystones.Stone = state.stones[key]
-		s.zone = WaystoneSites.hint_center(seed_value, key, s.pos)
+		_compute_zone(state.stones[key])
+
+
+## Cercle de la pierre `s` selon son signe : autour du début de son filon, ou
+## d'elle ; resserré, il garde la pierre dedans. Un cercle révélé avant les
+## filons (sans « lead ») reste où il était.
+func _compute_zone(s: Waystones.Stone) -> void:
+	var seed_value := server.save.world_seed
+	s.radius = WS.WAYSTONE_HINT_RADIUS
+	if s.lead == null:
+		s.zone = WaystoneSites.hint_center(seed_value, s.key, s.pos)
+	elif s.help == 0:
+		s.zone = WaystoneSites.hint_center(seed_value, s.key, s.lead)
+	else:
+		s.zone = WaystoneSites.hint_center(seed_value, s.key + STONE_CIRCLE_SUFFIX, s.pos)
+	if Waystones.hint_of(s) == Waystones.Hint.STONE_TIGHT:
+		var stone := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
+		s.radius *= WS.VEIN_TIGHT
+		s.zone = stone + (s.zone - stone) * WS.VEIN_TIGHT
 
 
 # --- Adoption : waystones.json perdu, blocs présents ---------------------------------
@@ -635,7 +730,9 @@ func stone_at(cell: Vector3i) -> String:
 ## s'il ne l'a pas encore (même s'il avait trouvé la pierre endormie avant
 ## qu'un autre la rallume). La Pierre-Mère s'y note aussi ; sans bloc, dès
 ## le premier relevé.
-func player_sampled(p: ServerPlayer) -> void:
+## Les rochers des filons s'y lisent aussi, et le temps de recherche s'y compte
+## (`elapsed` : secondes depuis le relevé d'avant de ce joueur).
+func player_sampled(p: ServerPlayer, elapsed := WS.JOURNAL_SAMPLE_INTERVAL) -> void:
 	if not is_active():
 		return
 	proximity_checks += 1
@@ -646,6 +743,106 @@ func player_sampled(p: ServerPlayer) -> void:
 	if not m.placed or Waystones.horizontal_distance(p.position, m.pos) <= WS.WAYSTONE_FOUND_DISTANCE:
 		var at: Array = [m.pos.x, m.pos.z] if m.placed else []
 		server.journal_keeper.note(p, Journal.PIERRES, WS.MOTHER_KEY, {Journal.ENTRY_AT: at} if m.placed else {})
+	_search(p, _read_veins(p), elapsed)
+
+
+## Rochers à WS.VEIN_READ_DISTANCE ou moins de `p` (en 3D : rien en volant
+## haut), s'ils se montrent et que leur pierre dort : « Un premier filon » dans
+## son carnet ; un rocher que personne n'a noté l'est pour tous (le signe du
+## filon s'efface de la carte, le trait y vient, le temps de recherche repart de
+## zéro), et lui seul en reçoit la phrase. Rend la pierre, pas encore trouvée,
+## dont il vient de lire un rocher, "" sinon.
+func _read_veins(p: ServerPlayer) -> String:
+	var read := ""
+	for key: String in state.veins:
+		var s: Waystones.Stone = state.stones[key]
+		if s.lit:
+			continue
+		for r: Dictionary in state.veins[key]:
+			var pos: Vector3i = r["pos"]
+			if p.position.distance_to(VeinRocks.middle(pos)) > WS.VEIN_READ_DISTANCE or not shows_rock(pos):
+				continue
+			server.journal_keeper.note(p, Journal.ETAPES, Journal.FIRST_VEIN)
+			if s.found:
+				continue
+			read = key
+			if s.has_seen(pos.x, pos.z):
+				continue
+			s.seen.append([pos.x, pos.z, r["heading"], VeinSites.form(r["rank"])])
+			s.searched = 0.0
+			_compute_zone(s)
+			store_file()
+			broadcast(key, "vein")
+			server.game.receive_message.rpc_id(p.peer_id, VEIN_NOTED)
+	return read
+
+
+## Le joueur `p` cherche une seule pierre à la fois : celle du cercle le plus
+## proche où il se trouve ; hors de tout cercle, celle du rocher qu'il vient de
+## lire (`read`) ; sinon la dernière, où qu'il s'égare. `elapsed` secondes de plus
+## pour elle, une seule fois à plusieurs, jamais dans une base ; au bout de
+## WS.VEIN_PATIENCE sans nouveau rocher, la carte se précise.
+func _search(p: ServerPlayer, read: String, elapsed: float) -> void:
+	var key := _circle_at(p.position)
+	if key.is_empty():
+		key = read if not read.is_empty() else str(_searching.get(p.key, ""))
+	var s: Waystones.Stone = state.stones.get(key)
+	if s == null or s.found or s.lit:
+		_searching.erase(p.key)
+		return
+	_searching[p.key] = key
+	if not _counts_for(p, key):
+		return
+	s.searched += elapsed
+	if s.searched >= Waystones.patience_of(s):
+		_give_help(s)
+
+
+## Pierre dont le cercle affiché contient `at` (la plus proche du centre ; à
+## égalité, la plus petite clé), "" sinon.
+func _circle_at(at: Vector3) -> String:
+	var best := ""
+	var best_d := INF
+	for key: String in state.stones:
+		var s: Waystones.Stone = state.stones[key]
+		if Waystones.hint_of(s) == Waystones.Hint.NONE:
+			continue
+		var d := s.zone.distance_to(Vector2(at.x, at.z))
+		if d <= s.radius and (d < best_d or (d == best_d and key < best)):
+			best = key
+			best_d = d
+	return best
+
+
+## Vrai si c'est le temps de `p` qui compte pour la pierre `key` : de ceux qui la
+## cherchent hors d'une base, le premier arrivé (une minute à trois reste une
+## minute).
+func _counts_for(p: ServerPlayer, key: String) -> bool:
+	if _is_home(p):
+		return false
+	for id: int in server.players:
+		var other: ServerPlayer = server.players[id]
+		if id < p.peer_id and _searching.get(other.key) == key and not _is_home(other):
+			return false
+	return true
+
+
+func _is_home(p: ServerPlayer) -> bool:
+	return server.bases.base_at(floori(p.position.x), floori(p.position.z)) != null
+
+
+## Coup de pouce : le cercle passe à la pierre, puis se resserre. Une pierre pas
+## encore révélée (son filon lu par hasard) l'est alors.
+func _give_help(s: Waystones.Stone) -> void:
+	s.help = Waystones.next_help(s)
+	s.searched = 0.0
+	s.revealed = true
+	_compute_zone(s)
+	store_file()
+	broadcast(s.key, "help")
+	for id: int in server.players:
+		if _searching.get((server.players[id] as ServerPlayer).key) == s.key:
+			server.game.receive_message.rpc_id(id, MAP_CLEARER)
 
 
 ## `p` voit la pierre `key` : notée dans son carnet (la première fois, « trouvée
@@ -746,7 +943,7 @@ func relight(key: String, p: ServerPlayer) -> void:
 		s.found_day = s.lit_day
 	var neighbor := state.neighbor_to_reveal(key)
 	if neighbor != "":
-		(state.stones[neighbor] as Waystones.Stone).revealed = true
+		_reveal(state.stones[neighbor], Vector2i(s.pos.x, s.pos.z))
 	server._set_block(s.top(), Blocks.WAYSTONE_LIT)
 	store_now()
 	broadcast(key, "lit")
@@ -785,7 +982,8 @@ func witnesses(key: String, donor: ServerPlayer) -> Array[ServerPlayer]:
 
 
 ## Diffuse l'entrée de la pierre `key` à tous les joueurs (événement
-## "found", "revealed" ou "lit").
+## "found", "revealed", "lit", "vein" : un rocher de son filon noté, ou "help" :
+## son cercle se précise).
 func broadcast(key: String, event: String) -> void:
 	var s: Waystones.Stone = state.stones.get(key)
 	if s == null:

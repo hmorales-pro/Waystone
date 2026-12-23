@@ -63,6 +63,9 @@ const WORLD_EDGE := "waystone:world_edge"
 const ALL_REGIONS := "waystone:all_regions"
 const ONE_WEEK := "waystone:one_week"
 const FIRST_STONE := "waystone:first_stone"
+## Un premier rocher de filon lu : sa page dit comment lire les suivants. Étape
+## personnelle (PRIVATE_KEYS) ; aucune entrée par rocher, aucun compte.
+const FIRST_VEIN := "waystone:first_vein"
 ## La Pierre-Mère s'embrase (jalon 9, étape 7) : notée à chaque présent,
 ## puis aux absents de ce soir-là à leur retour ; jamais à un joueur venu
 ## après (WaystoneKeeper). Son entrée porte l'épilogue (ENTRY_LIT_DAY…).
@@ -76,8 +79,9 @@ const ALL_ANIMALS := "waystone:all_animals"
 ## WS.ANIMAL_FOLLOW_NOTED blocs derrière lui (la nourrir ne suffit pas).
 const ANIMAL_FOLLOWS := "waystone:animal_follows"
 ## Entrées personnelles : jamais réclamées dans les découvertes du monde
-## (pas de « découvert d'abord par… » : un évanouissement ne s'annonce pas).
-const PRIVATE_KEYS: Array[String] = [FIRST_FAINT]
+## (pas de « découvert d'abord par… » : ni un évanouissement, ni un rocher de
+## filon ne s'annonce).
+const PRIVATE_KEYS: Array[String] = [FIRST_FAINT, FIRST_VEIN]
 
 ## Contrées qui ne sont pas un biome.
 const REGION_ISLETS := "waystone:islets"
