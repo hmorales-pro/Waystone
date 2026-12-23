@@ -1,31 +1,43 @@
-// Étoffes du Passeur : la cape respire, l'écharpe file dans le vent (tout se
-// calcule ici, dans le monde). Voir habit.gd. COLOR : sRGB.
+// Étoffes du Passeur : la cape respire, l'écharpe retombe dans le dos et se
+// soulève au vent (tout se calcule ici). Voir habit.gd. COLOR : sRGB.
 shader_type spatial;
 render_mode specular_disabled, cull_disabled, world_vertex_coords;
 #include "res://client/allure/peint/peint.gdshaderinc"
 varying vec3 monde;
 varying float bas;
+varying float raye; // écharpe : ses rayures claires, vers le bout
+varying float bord_;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	vec2 v = al_vent(o);
 	float t = allure_vent.w;
+	raye = 0.0;
+	bord_ = UV.x;
 	if (UV2.x > 0.5) {
-		// Écharpe : le long du vent, retombant un peu, ondulée.
+		// Écharpe : deux pans qui sortent de la nuque, se posent sur la cape et
+		// retombent ; le vent les soulève et les écarte, sans jamais les raidir.
 		float s = UV.y;
-		float ph = UV2.y * 1.9;
-		vec3 dir = normalize(vec3(allure_vent.x, -0.62 + 0.42 * allure_vent.z + 0.10 * sin(t * 0.7 + ph), allure_vent.y));
-		vec3 cote = normalize(cross(dir, vec3(0.0, 1.0, 0.0)));
-		vec3 haut = cross(cote, dir);
-		float l = 0.86 - 0.20 * UV2.y;
-		float o1 = sin(s * 5.2 - t * 3.4 + ph) * 0.10 * s;
-		float o2 = sin(s * 3.1 - t * 2.1 + ph * 2.0) * 0.13 * s;
-		vec3 p = VERTEX + dir * l * s + haut * (o1 + 0.05 * s) + cote * (o2 + (UV2.y - 0.5) * 0.16 * s);
-		float tors = sin(s * 3.6 - t * 1.6 + ph) * 0.9;
-		vec3 large = haut * cos(tors) + cote * sin(tors);
-		VERTEX = p + large * UV.x * mix(0.050, 0.078, s);
-		NORMAL = normalize(cross(dir, large));
+		float ph = UV2.y * 2.3;
+		float cote = 1.0 - 2.0 * UV2.y;
+		mat3 r = mat3(MODEL_MATRIX);
+		vec3 w = transpose(r) * vec3(allure_vent.x, 0.0, allure_vent.y) * allure_vent.z;
+		float souffle = 0.5 + 0.5 * sin(t * 1.1 + ph);
+		float leve = (0.06 + 0.26 * max(w.z, 0.0) + 0.08 * souffle) * s * s;
+		float onde = sin(s * 5.4 - t * 2.3 + ph);
+		float onde2 = cos(s * 5.4 - t * 2.3 + ph);
+		float l = 0.62 - 0.13 * UV2.y;
+		vec3 p = vec3(cote * (0.050 + 0.035 * s) + w.x * 0.24 * s * s + sin(s * 3.4 - t * 1.5 + ph) * 0.030 * s,
+			0.455 - l * s * (1.0 - 0.32 * leve) + 0.030 * sin(min(s * 9.0, PI)) + onde2 * 0.062 * s,
+			0.115 + 0.075 * smoothstep(0.0, 0.16, s) + l * s * 0.47 + leve * 0.42 + (onde * 0.5 + 0.5) * 0.085 * s);
+		// Ils se vrillent en sens contraires : du dos comme de profil, on voit une étoffe.
+		float tors = (sin(s * 2.6 - t * 1.2 + ph) * 0.40 + cote * 0.95) * smoothstep(0.05, 0.85, s);
+		vec3 large = vec3(cos(tors), 0.10 * cote, sin(tors) * 0.8);
+		p += large * UV.x * mix(0.042, 0.074, smoothstep(0.0, 0.35, s));
+		VERTEX = (MODEL_MATRIX * vec4(p, 1.0)).xyz;
+		NORMAL = normalize(r * vec3(-sin(tors), 0.40 + onde2 * 0.30 * s, cos(tors)));
 		bas = s;
+		raye = 1.0;
 	} else {
 		float u = UV.y * UV.y;
 		VERTEX.xz += (v * 0.10 + allure_vent.xy * 0.035) * u;
@@ -39,7 +51,11 @@ void fragment() {
 	vec3 c = mix(COLOR.rgb / 12.92, pow((COLOR.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), COLOR.rgb));
 	c = mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, 0.88);
 	float t = texture(pinceau, monde.xy * 0.33 + monde.zz * vec2(0.21, 0.17)).g - 0.5;
-	c *= mix(vec3(1.07, 1.03, 0.98), vec3(0.86, 0.90, 1.0), bas) * (1.0 + t * 0.2);
+	c *= mix(vec3(1.08, 1.03, 0.97), vec3(0.93, 0.92, 0.95), bas) * (1.0 + t * 0.2);
+	float w = fwidth(bas) + 0.004;
+	float raies = smoothstep(0.045 + w, 0.045, abs(bas - 0.80)) + smoothstep(0.022 + w, 0.022, abs(bas - 0.91));
+	c = mix(c, mix(c, vec3(0.92, 0.80, 0.58), 0.72), clamp(raies, 0.0, 1.0) * raye);
+	c *= 1.0 - 0.16 * raye * smoothstep(0.72, 1.0, abs(bord_)); // un ourlet
 	c *= FRONT_FACING ? 1.0 : 0.86; // l'envers (sa normale est déjà retournée)
 	ALBEDO = c;
 	ROUGHNESS = 1.0;

@@ -39,15 +39,19 @@ void fragment() {
 	vec3 c;
 	float or_ = step(0.5, COLOR.a);
 	float or_pur = 0.0;
+	// De loin, les traits fins se resserrent en rayures : la gangue s'efface, l'or
+	// reste une seule coulée, la spirale garde un tour sur deux.
+	float loin = smoothstep(12.0, 30.0, dist);
 	if (or_ > 0.5) {
 		float k = UV.x + (g.a - 0.5) * 0.30;
+		k = mix(k, max(k + 0.22, 0.30), loin * step(-0.30, UV.x));
 		// Gangue : une bande de quartz laiteux aux bords mangés, un filet sombre,
 		// puis l'or.
 		vec3 lit = COLOR.rgb * (0.80 + (t.b * 0.6 + g.b * 0.4) * 0.34);
 		float bande = smoothstep(-0.82, -0.60, UV.x + (g.g - 0.5) * 0.85 + (t.a - 0.5) * 0.3);
 		vec3 quartz = mix(vec3(0.62, 0.58, 0.55), vec3(0.90, 0.80, 0.64), ev) * (0.82 + g.b * 0.30);
-		lit = mix(lit, quartz, bande * 0.88);
-		lit = mix(lit, mix(FI_TERNI_BORD, FI_BORD, ev), smoothstep(-0.34, -0.14, UV.x + (g.a - 0.5) * 0.35) * 0.8);
+		lit = mix(lit, quartz, bande * 0.88 * (1.0 - loin));
+		lit = mix(lit, mix(FI_TERNI_BORD, FI_BORD, ev), smoothstep(-0.34, -0.14, UV.x + (g.a - 0.5) * 0.35) * 0.8 * (1.0 - loin));
 		c = mix(lit, fi_couleur(k, ev), smoothstep(-0.16, 0.02, k));
 		or_pur = smoothstep(0.0, 0.25, k);
 		// Reflet peint : deux tons, bords mangés par le pinceau.
@@ -62,7 +66,7 @@ void fragment() {
 	} else {
 		float pan = t.b * 0.6 + g.b * 0.4;
 		c = COLOR.rgb * (0.80 + pan * 0.34 + (t.g - 0.5) * 0.30);
-		c *= mix(vec3(0.72, 0.76, 0.92), vec3(1.10, 1.05, 0.97), smoothstep(0.0, 0.85, UV2.x + (t.g - 0.5) * 0.4));
+		c *= mix(vec3(0.80, 0.80, 0.80), vec3(1.12, 1.06, 0.96), smoothstep(0.0, 0.85, UV2.x + (t.g - 0.5) * 0.4));
 		float ang = t.b * TAU; // un seul tour : pas de rayures entre deux éclats
 		n = normalize(n + vec3(cos(ang), sin(ang * 1.7) * 0.5, sin(ang)) * 0.20);
 		// Mousse sur les épaules et au pied, sauf au bord de l'eau.
@@ -80,6 +84,8 @@ void fragment() {
 			float tours = (r - 0.48) / 0.115 - a / TAU;
 			float dans = smoothstep(0.47, 0.49, r) * (1.0 - smoothstep(0.80, 0.86, r + 0.05 * sin(a * 2.0))) * step(0.5, abs(droite.z));
 			float sillon = (1.0 - smoothstep(0.13, 0.22, abs(fract(tours) - 0.5))) * dans;
+			float larges = (r - 0.48) / 0.23 - a / TAU;
+			sillon = mix(sillon, (1.0 - smoothstep(0.10, 0.26, abs(fract(larges) - 0.5))) * dans * 0.62, smoothstep(9.0, 22.0, dist));
 			float allume = mod(floor(signe.a + 0.5), 2.0) * ev;
 			// Rallumée : des rayons courts entourent la spirale.
 			float ray = (1.0 - smoothstep(0.035, 0.055, abs(fract(a / TAU * 14.0) - 0.5) * r * 0.45)) * smoothstep(0.90, 0.92, r) * (1.0 - smoothstep(1.02, 1.04, r)) * step(0.5, abs(droite.z)) * step(0.5, allume);
@@ -101,7 +107,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	pe_touche = (t.g - 0.5) * 0.30;
 	// L'or garde sa chaleur à l'ombre.
-	IRRADIANCE = vec4(mix(pe_ambiance(n, ALBEDO), dot(pe_ombre(n), vec3(0.34)) * vec3(1.45, 1.20, 0.85), or_pur), 1.0);
+	IRRADIANCE = vec4(mix(pe_ambiance(n, ALBEDO) * vec3(1.12, 1.00, 0.87), dot(pe_ombre(n), vec3(0.34)) * vec3(1.45, 1.20, 0.85), or_pur), 1.0);
 	EMISSION = lueur;
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

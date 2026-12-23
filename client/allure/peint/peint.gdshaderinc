@@ -20,9 +20,20 @@ uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
 varying float pe_touche; // décale la limite de la lumière (coup de pinceau)
 varying vec4 pe_feuille; // lumière qui traverse (rgb), bordure de lumière (a ; -1 : ni bordure ni limite chaude)
 
-// Part de lumière gardée dans l'ombre portée (feuillages : le soleil filtre).
+// Part de lumière gardée dans l'ombre portée (feuillages : le soleil filtre ;
+// partout un peu : une ombre reste chaude), et part de vert : sous une lumière
+// très dorée, l'herbe et les feuilles restent vertes au lieu de brunir.
+// PE_VARIE : la matière les règle elle-même, point par point.
+#ifdef PE_VARIE
+varying float pe_tendre;
+varying float pe_vert;
+#else
 #ifndef PE_OMBRE_TENDRE
-#define PE_OMBRE_TENDRE 0.0
+#define PE_OMBRE_TENDRE 0.16
+#endif
+#ifndef PE_VERT
+#define PE_VERT 0.0
+#endif
 #endif
 
 const float PE_MER = 64.0;
@@ -44,16 +55,16 @@ vec4 pe_brume(vec3 p, vec3 oeil) {
 	return vec4(c, a);
 }
 
-// Lumière d'ombre : bleu lilas venu du ciel, rebond chaud venu du sol.
+// Lumière d'ombre : bleu tendre venu du ciel, rebond chaud venu du sol.
 vec3 pe_ombre(vec3 n_monde) {
 	return mix(peint_rebond.rgb, peint_ombre.rgb, smoothstep(-0.9, 0.7, n_monde.y));
 }
 
-// La même, pour une couleur `c` : à l'ombre, les tons chauds glissent vers le
-// lilas du ciel au lieu de virer au gris.
+// La même, pour une couleur `c` : à l'ombre, les tons chauds glissent un peu
+// vers le bleu du ciel au lieu de virer au gris.
 vec3 pe_ambiance(vec3 n_monde, vec3 c) {
 	float g = dot(c, vec3(0.32, 0.52, 0.16));
-	vec3 k = mix(vec3(1.0), vec3(g) / max(c, vec3(0.03)), 0.40);
+	vec3 k = mix(vec3(1.0), vec3(g) / max(c, vec3(0.03)), 0.20);
 	return pe_ombre(n_monde) * clamp(k, vec3(0.45), vec3(2.6));
 }
 
@@ -64,7 +75,7 @@ float pe_eveil(vec3 p) {
 
 vec3 pe_voile(vec3 c, float eveil) {
 	float g = dot(c, vec3(0.30, 0.55, 0.15));
-	return mix(mix(vec3(g), c, 0.80) * vec3(0.97, 0.99, 1.05), c, eveil);
+	return mix(mix(vec3(g), c, 0.86) * vec3(1.00, 0.99, 0.98), c, eveil);
 }
 
 // Couleur de l'herbe en (x, z), la même pour le sol et pour les brins.
@@ -74,8 +85,8 @@ vec3 pe_herbe(vec2 xz, vec4 c, out float ton) {
 	float grand = texture(pinceau, xz * 0.0061).r;
 	float moyen = texture(pinceau, xz * 0.021 + 0.37).g;
 	ton = clamp(grand * 0.95 + moyen * 0.55 - 0.25, 0.0, 1.0);
-	vec3 frais = vec3(0.110, 0.330, 0.085);
-	vec3 tendre = vec3(0.315, 0.520, 0.078);
+	vec3 frais = vec3(0.120, 0.330, 0.078);
+	vec3 tendre = vec3(0.300, 0.500, 0.085);
 	vec3 h = mix(frais, tendre, smoothstep(0.22, 0.78, ton));
 	h = mix(h, h * vec3(0.62, 0.80, 0.80), c.x * 0.8);
 	h = mix(h, h * vec3(1.15, 0.92, 0.70), c.y * 0.8);
@@ -90,11 +101,21 @@ vec3 pe_pointe(vec3 pied, float ton) {
 void light() {
 	float nl = dot(NORMAL, LIGHT);
 	vec3 l = LIGHT_COLOR / PI;
+#ifdef PE_VARIE
+	float tendre = pe_tendre;
+	float vert = pe_vert;
+#else
+	float tendre = PE_OMBRE_TENDRE;
+	float vert = PE_VERT;
+#endif
+	l = mix(l, dot(l, vec3(0.30, 0.55, 0.15)) * vec3(1.12, 1.01, 0.62), vert * (LIGHT_IS_DIRECTIONAL ? 0.72 : 0.34));
 	if (LIGHT_IS_DIRECTIONAL) {
 		float t = nl + pe_touche;
-		float clair = smoothstep(-0.04, 0.26, t);
+		// Là où l'ombre est tendre, sa limite aussi : une nappe, pas une tache.
+		float mol = max(tendre - 0.20, 0.0) * 0.8;
+		float clair = smoothstep(-0.04 - mol, 0.26 + mol, t);
 		float plein = smoothstep(0.38, 0.80, t);
-		float a = mix(ATTENUATION, 1.0, PE_OMBRE_TENDRE);
+		float a = mix(ATTENUATION, 1.0, tendre);
 		vec3 d = l * clair * a * (0.80 + 0.20 * plein);
 		// Limite chaude, entre lumière et ombre.
 		float limite = (clair * (1.0 - clair) * a + a * (1.0 - a) * clair) * 4.0;
@@ -107,6 +128,9 @@ void light() {
 		d += l * smoothstep(0.52, 0.86, f) * smoothstep(-0.45, 0.20, nl) * mix(0.25, 1.0, a) * max(pe_feuille.a, 0.0);
 		DIFFUSE_LIGHT += d;
 	} else {
-		DIFFUSE_LIGHT += l * smoothstep(-0.55, 0.65, nl + pe_touche * 0.5) * ATTENUATION;
+		// Un feu ou une lanterne : tout contre la flamme, la lumière sature en
+		// douceur au lieu de blanchir les pierres du foyer.
+		vec3 d = l * smoothstep(-0.55, 0.65, nl + pe_touche * 0.5) * ATTENUATION;
+		DIFFUSE_LIGHT += d / (1.0 + 0.30 * max(d.r, max(d.g, d.b)));
 	}
 }

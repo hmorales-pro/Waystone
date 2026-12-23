@@ -257,6 +257,11 @@ func _run() -> void:
 	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
+	_test("allure peinte : réglages complets et ordonnés en coût, arbres de plus en plus légers", _test_peint_budgets)
+	_test("allure peinte : heures croissantes et complètes, feux allumés du soir au matin", _test_peint_hours)
+	_test("allure peinte : toit moussu sans fente d'un bloc à l'autre, rien sans l'allure", _test_peint_moss_roof)
+	_test("allure peinte : buissons des arbres de paroi, ravines des terres lointaines", _test_peint_cliffs)
+	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -20322,6 +20327,207 @@ func _key(key: Key) -> InputEventKey:
 	e.physical_keycode = key
 	e.pressed = true
 	return e
+
+
+# --- Allure peinte (client/allure/peint) ---------------------------------------
+
+const PEINT := "res://client/allure/peint/"
+
+
+## Triangles de la prairie autour de l'œil, pour un réglage (sans le cadrage).
+func _peint_grass(r: Dictionary) -> float:
+	var total := 0.0
+	for n: Array in r["herbe"]:
+		var ring := PI * (float(n[4]) * float(n[4]) - float(n[3]) * float(n[3])) / 256.0
+		total += float(n[0]) * float(n[1]) * (2.0 * float(n[2]) - 1.0) * ring
+	return total
+
+
+func _test_peint_budgets() -> void:
+	var peint: Variant = load(PEINT + "allure.gd")
+	var levels: Dictionary = peint.REGLAGES
+	var before := {}
+	for q: String in [WS.QUALITY_LOW, WS.QUALITY_MEDIUM, WS.QUALITY_HIGH]:
+		check(levels.has(q), "réglage %s présent" % q)
+		var r: Dictionary = levels[q]
+		var herbe: Array = r["herbe"]
+		var suite := float(herbe[0][3]) == 0.0
+		for i in range(1, herbe.size()):
+			suite = suite and herbe[i][3] == herbe[i - 1][4]
+		check(suite and (r["portee"] as Vector2).y <= float(herbe[-1][4]), "%s : les rangs d'herbe se suivent, le dernier s'efface à temps" % q)
+		check((r["arbres"] as Vector2).x < (r["arbres"] as Vector2).y, "%s : arbres simples avant les silhouettes" % q)
+		if not before.is_empty():
+			check(before.keys() == r.keys(), "%s : mêmes clés que le réglage d'avant" % q)
+			check(_peint_grass(before) < _peint_grass(r) and before["fleurs"] < r["fleurs"] and before["ombres"] < r["ombres"]
+				and (before["arbres"] as Vector2).x < (r["arbres"] as Vector2).x and before["mousse"] < r["mousse"],
+				"%s : plus riche que le réglage d'avant" % q)
+		before = r
+	var arbres: Variant = load(PEINT + "arbres.gd")
+	for e in 5:
+		var tris: Array[int] = []
+		for d: int in [arbres.PRES, arbres.LOIN, arbres.HORIZON, arbres.OMBRE]:
+			tris.append(PasseurMesh.mesh_triangles(arbres.essence(e, 0, d)))
+		check(tris[0] > tris[1] and tris[1] > tris[2] and tris[3] < tris[1], "essence %d : de plus en plus légère %s" % [e, tris])
+		check(tris[2] <= 160, "essence %d : silhouette d'horizon légère (%d)" % [e, tris[2]])
+
+
+func _test_peint_hours() -> void:
+	var peint: Variant = load(PEINT + "allure.gd")
+	var rows: Array = peint.HEURES
+	var ok := float(rows[0][0]) == 0.0 and float(rows[-1][0]) == 1.0
+	for i in range(1, rows.size()):
+		ok = ok and float(rows[i][0]) > float(rows[i - 1][0]) and (rows[i] as Array).size() == (rows[0] as Array).size()
+	check(ok, "heures croissantes, de 0 à 1, toutes de même longueur")
+	check(rows[0].slice(1) == rows[-1].slice(1), "minuit : la même lumière des deux côtés")
+	check(peint.soir(0.5) == 0.0 and peint.soir(0.69) == 1.0 and peint.soir(0.93) == 1.0 and peint.soir(0.1) == 1.0 and peint.soir(0.35) == 0.0,
+		"feux et lanternes : allumés de la fin d'après-midi au petit matin")
+
+
+func _test_peint_moss_roof() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var relief := ReliefMesh.new()
+	relief.build(shape, ChunkEdits.new(), Vector2i(8, 8))
+	# Un petit toit à deux pans, posé haut au-dessus du sol.
+	var blocs := {}
+	var y := 200
+	for x in 4:
+		for z in 4:
+			blocs[Vector3i(130 + x, y + [0, 1, 1, 0][z], 130 + z)] = Blocks.PLANKS
+	var carre := Rect2i(128, 128, 16, 16)
+	var nu := OuvrageMesh.new()
+	nu.construire(blocs, carre, relief, Allure.new())
+	var moussu := OuvrageMesh.new()
+	moussu.construire(blocs, carre, relief, peint)
+	check(moussu.p0.size() > nu.p0.size() * 2, "coussins : de vrais volumes (%d sommets contre %d)" % [moussu.p0.size(), nu.p0.size()])
+	var mousse_nue := false
+	for k in nu.k0:
+		mousse_nue = mousse_nue or (k & 0xFF) == OuvrageMesh.Genre.BRIN or (k >> 24) != 0
+	check(not mousse_nue, "allure de base : ni mousse, ni brin")
+	# Au même endroit du plan, un seul dessus : deux pans voisins se touchent.
+	var hauteurs := {}
+	var fente := 0.0
+	for i in moussu.p0.size():
+		if (moussu.k0[i] & 0xFF) != OuvrageMesh.Genre.TOIT or moussu.n0[i].y < 0.3:
+			continue
+		var p := moussu.p0[i]
+		var c := Vector2i(roundi(p.x * 1000.0), roundi(p.z * 1000.0))
+		if p.x > 2.001 and p.x < 5.999 and p.z > 2.001 and p.z < 5.999:
+			if hauteurs.has(c):
+				fente = maxf(fente, absf(float(hauteurs[c]) - p.y))
+			hauteurs[c] = p.y
+	check(hauteurs.size() > 60 and fente < 0.002, "pans jointifs (%d points, écart %.4f)" % [hauteurs.size(), fente])
+	var encore := OuvrageMesh.new()
+	encore.construire(blocs, carre, relief, peint)
+	check(encore.p0 == moussu.p0 and encore.k0 == moussu.k0, "le même toit à chaque fois")
+
+
+## Un arbre poussé dans une paroi a un buisson à son pied, sans rien changer aux
+## arbres ; les ravines ne font que creuser, et deux dalles voisines se touchent.
+func _test_peint_cliffs() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var edits := ChunkEdits.new()
+	var buissons := 0
+	var arbres := 0
+	var pareil := true
+	for z in 12:
+		for x in 12:
+			var k := Vector2i(x * 3, z * 3)
+			var avec := {}
+			var sans := {}
+			ForetView.planter(shape, edits, peint, k, avec, true)
+			ForetView.planter(shape, edits, peint, k, sans)
+			buissons += (avec.get(ForetView.CLE_BUISSON, PackedFloat32Array()) as PackedFloat32Array).size()
+			avec.erase(ForetView.CLE_BUISSON)
+			pareil = pareil and avec == sans
+			for c: int in sans:
+				arbres += (sans[c] as PackedFloat32Array).size()
+	check(pareil and arbres > 0, "les mêmes arbres, avec ou sans buissons")
+	check(buissons > 0 and buissons * 3 < arbres, "des buissons, seulement en pente raide (%d pour %d)" % [buissons, arbres])
+	check(PasseurMesh.mesh_triangles(peint.maillage_buisson()) <= 160, "buisson léger")
+	var lointain: Variant = load(PEINT + "lointain.gd")
+	var n: int = WS.WORLD_SIZE / (int(lointain.PAS) * int(lointain.DALLE))
+	var sommets := {}
+	var fente := 0.0
+	var trop_haut := 0.0
+	var creux := 0
+	for z in n:
+		for x in n:
+			var out: Array = []
+			lointain._dalle(shape, Vector2i(x, z), out)
+			if out.is_empty():
+				continue
+			var pos: PackedVector3Array = out[Mesh.ARRAY_VERTEX]
+			var col: PackedColorArray = out[Mesh.ARRAY_COLOR]
+			for i in pos.size():
+				var p := pos[i]
+				var c := Vector2i(roundi(p.x), roundi(p.z))
+				if sommets.has(c):
+					fente = maxf(fente, absf(float(sommets[c]) - p.y))
+				sommets[c] = p.y
+				if col[i].a > 0.05:
+					creux += 1
+					# Comblée (vertex du shader), la ravine rend le relief ; les cimes des bois en plus.
+					var sol := shape.surface_height(clampi(c.x, 0, WS.WORLD_SIZE - 1), clampi(c.y, 0, WS.WORLD_SIZE - 1))
+					trop_haut = maxf(trop_haut, p.y + col[i].a * lointain.RAVINES - float(sol))
+	check(creux > 0 and trop_haut < 8.0, "des ravines, jamais plus hautes que le sol (%d, %.2f)" % [creux, trop_haut])
+	check(fente < 0.01, "dalles jointives (écart %.3f)" % fente)
+	var ombre: String = (load(PEINT + "lointain.gdshader") as Shader).code
+	check(ombre.contains("ravines = %.1f" % lointain.RAVINES), "même profondeur dans le shader")
+
+
+## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes
+## qu'aucune allure ne montre.
+func _test_relief_water_sheets() -> void:
+	ReliefMesh.prepare()
+	var avant := ReliefMesh._nappe
+	ReliefMesh._nappe = true
+	var shape := WorldShape.new(1234)
+	var haut := WS.SEA_LEVEL - 1
+	var large := Vector2i(-1, -1)
+	var rive := Vector2i(-1, -1)
+	for z in range(0, WS.WORLD_SIZE / 16, 3):
+		for x in range(0, WS.WORLD_SIZE / 16, 3):
+			var n := 0
+			for q: Vector2i in [Vector2i(0, 0), Vector2i(15, 0), Vector2i(0, 15), Vector2i(15, 15), Vector2i(8, 8)]:
+				n += 1 if shape.surface_height(x * 16 + q.x, z * 16 + q.y) < WS.SEA_LEVEL - 4 else 0
+			if n == 5 and large.x < 0:
+				large = Vector2i(x, z)
+			elif n in [2, 3] and rive.x < 0:
+				rive = Vector2i(x, z)
+	for k: Vector2i in [large, rive]:
+		var edits := ChunkEdits.new()
+		var relief := ReliefMesh.new()
+		relief.build(shape, edits, k)
+		var voulu := 0
+		for z in 16:
+			for x in 16:
+				var i := (z + ReliefMesh.M) * ReliefMesh.W + x + ReliefMesh.M
+				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(i) else 0
+		var aire := 0.0
+		for i in range(0, relief.wpos.size(), 3):
+			aire += (relief.wpos[i + 1] - relief.wpos[i]).cross(relief.wpos[i + 2] - relief.wpos[i]).length() * 0.5
+		check(voulu > 0 and absf(aire - voulu) < 0.01, "carré %s : toute l'eau, une fois (%.1f pour %d)" % [k, aire, voulu])
+		check(relief.wpos.size() / 3 < voulu, "carré %s : moins de triangles que de blocs d'eau (%d)" % [k, relief.wpos.size() / 3])
+	# Un bloc posé dans la mer perce la nappe ; retiré, l'eau d'à côté se voit.
+	var trou := Vector3i(large.x * 16 + 7, haut, large.y * 16 + 7)
+	var pose := ChunkEdits.new()
+	pose.set_block(trou, Blocks.PLANKS, Blocks.WATER)
+	var perce := ReliefMesh.new()
+	perce.build(shape, pose, large)
+	var ouvert := ChunkEdits.new()
+	ouvert.set_block(trou, Blocks.AIR, Blocks.WATER)
+	var creuse := ReliefMesh.new()
+	creuse.build(shape, ouvert, large)
+	check(perce.wpos.size() / 3 > 2 and creuse.wpos.size() == perce.wpos.size() + 5 * 6,
+		"trou dans l'eau : cinq faces de plus (%d, %d sommets)" % [perce.wpos.size(), creuse.wpos.size()])
+	ReliefMesh._nappe = avant
+	# Tout bloc plein est montré par quelqu'un.
+	for id in range(1, Blocks.COUNT):
+		if Blocks.is_solid(id):
+			var n := int(ReliefMesh.is_relief(id)) + int(OuvrageMesh.DESSINES.has(id)) + int(id == Blocks.LEAVES) + int(ReliefView.en_cube(id))
+			check(n == 1, "%s : montré une seule fois" % Blocks.DEFS[id]["key"])
 
 
 func _has_notification(part: String) -> bool:

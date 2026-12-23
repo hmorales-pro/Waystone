@@ -3,10 +3,13 @@
 // INSTANCE_CUSTOM : rang (0 à 1), trois hasards. UV : hasard du brin, hauteur.
 shader_type spatial;
 render_mode cull_disabled, specular_disabled, world_vertex_coords;
+#define PE_VERT 0.85
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
+uniform vec2 portee = vec2(84.0, 102.0); // où les derniers brins s'effacent
+uniform float premier = 19.0; // portée du premier rang
 instance uniform float niveau = 0.0;
 
 varying vec3 couleur;
@@ -28,16 +31,18 @@ void vertex() {
 	float n1 = textureLod(pinceau, pied.xz * 0.0093 + 0.13, 0.0).r;
 	float n2 = textureLod(pinceau, pied.xz * 0.037 + 0.61, 0.0).g;
 	float hautes = smoothstep(0.46, 0.66, n1 * 0.8 + n2 * 0.32);
-	float dune = k.a;
+	float dune = max(k.a, 0.0);
 	// Là où l'herbe est rase, un velours de la couleur du sol, et quelques
 	// bouquets serrés.
 	float bouquet = smoothstep(0.57, 0.66, textureLod(pinceau, pied.xz * 0.11 + 0.21, 0.0).g) * (1.0 - hautes);
-	float taille = mix(mix(0.085 + 0.15 * bouquet, 0.52, hautes), 0.66, dune);
-	float presence = step(h.x * 0.96 + 0.02, k.g * mix(1.0, 0.62, dune));
+	// Oyats de la plage : de belles touffes rondes, séparées par du sable nu.
+	float touffe = smoothstep(0.64, 0.40, textureLod(pinceau, pied.xz * 0.055 + 0.47, 0.0).g);
+	float taille = mix(mix(0.085 + 0.15 * bouquet, 0.52, hautes), 0.44 + 0.48 * touffe, dune);
+	float presence = step(h.x * 0.96 + 0.02, k.g * mix(1.0, 1.10 * touffe, dune));
 	taille *= mix(0.45, 1.0, smoothstep(0.0, 0.7, k.g)) * mix(0.75, 1.2, h.y);
 	// Le dernier rang s'efface en douceur, comme les touffes en trop du premier.
-	float fin = niveau < 0.5 ? mix(1.0, 1.0 - smoothstep(16.0, 26.0, d), step(0.88, h.x)) : 1.0;
-	fin *= 1.0 - smoothstep(84.0, 102.0, d);
+	float fin = niveau < 0.5 ? mix(1.0, 1.0 - smoothstep(premier - 3.0, premier + 7.0, d), step(0.88, h.x)) : 1.0;
+	fin *= 1.0 - smoothstep(portee.x, portee.y, d);
 	taille *= presence * fin * peint_carte.w;
 
 	vec3 pousse = vec3(0.0);
@@ -68,9 +73,9 @@ void vertex() {
 	// Épis rosés et paille, rares, par nappes.
 	float epis = step(0.80, h.z) * hautes * smoothstep(0.45, 0.65, n2);
 	c1 = mix(c1, vec3(0.70, 0.58, 0.27), epis * 0.55);
-	vec3 oyat = vec3(0.43, 0.52, 0.19);
+	vec3 oyat = vec3(0.40, 0.50, 0.17);
 	c0 = mix(c0, oyat * vec3(0.72, 0.78, 0.80), dune);
-	c1 = mix(c1, oyat * 1.35, dune);
+	c1 = mix(c1, vec3(0.74, 0.70, 0.34), dune);
 	float e = pe_eveil(pied);
 	c0 = pe_voile(c0, e);
 	c1 = pe_voile(c1, e);

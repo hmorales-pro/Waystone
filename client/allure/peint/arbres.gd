@@ -5,10 +5,17 @@ extends RefCounted
 ## hauteur dans la couronne), pied en y = 0.
 
 const E := ArbreMesh.Essence
+## Finesse : de près ; de loin (mêmes boules, moins de touches) ; à l'horizon
+## (silhouette nue) ; l'ombre seule (touches larges, la lumière passe entre).
+enum { PRES, LOIN, HORIZON, OMBRE }
+const BOULES_HORIZON := 7
 
 
-static func essence(sorte: int, variante: int, loin: bool) -> ArrayMesh:
+static func essence(sorte: int, variante: int, detail: int, part := 1.0) -> ArrayMesh:
 	var a := ArbreMesh.new(4177 + sorte * 31 + variante * 7)
+	a.set_meta("detail", detail)
+	a.set_meta("part", part)
+	var loin := detail != PRES
 	match sorte:
 		E.ELANCE:
 			_elance(a, variante, loin)
@@ -23,9 +30,27 @@ static func essence(sorte: int, variante: int, loin: bool) -> ArrayMesh:
 	return a.maillage()
 
 
+## Buisson accroché au pied d'un arbre de paroi, qui retombe vers le vide (+x) :
+## le tronc sort de la verdure, pas de la pierre nue.
+static func buisson() -> ArrayMesh:
+	var a := ArbreMesh.new(911)
+	a.set_meta("detail", LOIN)
+	a.set_meta("part", 1.0)
+	a.boule(Vector3(0.10, 0.25, 0.10), Vector3(1.15, 0.80, 1.25))
+	a.boule(Vector3(0.35, -0.20, 0.85), Vector3(0.95, 0.75, 1.00))
+	a.boule(Vector3(0.40, -0.30, -0.80), Vector3(1.00, 0.78, 0.95))
+	a.boule(Vector3(0.60, -0.95, 0.10), Vector3(0.80, 0.90, 1.00))
+	_feuillage(a, 0, Color("6b8a50"), 0.4, 0.8, 7, 0.62)
+	return a.maillage()
+
+
 ## Tronc évasé au pied, avec ses racines (le shader lit la hauteur dans UV.y).
 static func _tronc(a: ArbreMesh, points: Array[Vector3], rayons: Array[float], pans: int, c: Color, racines: int) -> void:
 	var debut := a.pos.size()
+	if int(a.get_meta("detail")) >= HORIZON:
+		points = [points[0], points[points.size() / 2], points[-1]]
+		rayons = [rayons[1], rayons[rayons.size() / 2], rayons[-1]]
+		pans = 3 if int(a.get_meta("detail")) == HORIZON else 4
 	a.tige(points, rayons, pans, c)
 	for k in racines:
 		var t := TAU * (k + a.rng.randf() * 0.5) / racines
@@ -38,7 +63,23 @@ static func _tronc(a: ArbreMesh, points: Array[Vector3], rayons: Array[float], p
 
 
 ## Boules annoncées, puis leurs touches. `touches` par boule, longues de `taille`.
+## Une touche : un coup de pinceau à cinq côtés, couché sur la boule. Elles sont
+## tirées au large les unes des autres, sans jamais s'aligner.
 static func _feuillage(a: ArbreMesh, niveau: int, c: Color, rond: float, souple: float, touches: int, taille: float, pend := 0.0) -> void:
+	var detail: int = a.get_meta("detail")
+	if detail == PRES: # de près, des touches plus fines et plus nombreuses
+		touches = int(touches * 1.7)
+		taille *= 0.76
+	touches = maxi(6, int(touches * float(a.get_meta("part"))))
+	if float(a.get_meta("part")) < 1.0:
+		taille *= 1.0 + (1.0 - float(a.get_meta("part"))) * 0.45
+	if detail == HORIZON:
+		# Les plus grosses boules suffisent, un peu gonflées.
+		a._boules.sort_custom(func(x: Array, y: Array) -> bool: return x[1].x * x[1].y > y[1].x * y[1].y)
+		while a._boules.size() > BOULES_HORIZON:
+			a._boules.pop_back()
+		for b: Array in a._boules:
+			b[1] *= 1.06
 	var boules: Array = a._boules.duplicate()
 	var bas := INF
 	var haut := -INF
@@ -49,23 +90,48 @@ static func _feuillage(a: ArbreMesh, niveau: int, c: Color, rond: float, souple:
 		coeur += b[0]
 	coeur /= boules.size()
 	coeur.y = lerpf(bas, haut, 0.35)
-	var debut := a.pos.size()
-	a.feuillage(niveau, c, 0.05, rond, souple)
-	for i in range(debut, a.pos.size()): # seules les touches portent ombre (arbre.gdshader)
-		var k := a.col[i]
-		k.a = 0.94
-		a.col[i] = k
 	var cl := c.srgb_to_linear()
 	var g := a.rng
+	if detail == OMBRE:
+		a._boules.clear()
+		for b: Array in boules:
+			var o: Vector3 = b[0]
+			var r: Vector3 = b[1]
+			var n := clampi(int(6.0 * r.x), 4, 9)
+			for k in n:
+				# Des feuilles plates, de biais : la tache d'ombre reste ronde et percée.
+				var t := TAU * (k + g.randf() * 0.7) / n
+				var d := Vector3(cos(t), g.randf_range(-0.5, 0.7), sin(t))
+				var p := o + d * r * g.randf_range(0.30, 0.78)
+				var u0 := Vector3(cos(t + 1.2), 0.45, sin(t + 1.2)).normalized() * r.x * g.randf_range(0.42, 0.62)
+				var v0 := Vector3(-sin(t + 0.7), 0.55, cos(t + 0.7)).normalized() * r.x * g.randf_range(0.42, 0.62)
+				for v: Vector3 in [p - u0, p + v0, p + u0, p - u0, p + u0, p - v0]:
+					a._sommet(v, Vector3.UP, Color(cl.r, cl.g, cl.b, 1.0), Vector2(souple * 0.8, 0.5))
+		return
+	a.feuillage(niveau, c, 0.05, rond, souple)
+	if detail == HORIZON:
+		return
 	for i in boules.size():
 		var o: Vector3 = boules[i][0]
 		var r: Vector3 = boules[i][1]
 		var n := int(touches * clampf(r.x * r.y / 1.6, 0.45, 2.2))
+		var faites: Array[Vector3] = []
 		for k in n:
-			var y := 1.0 - 2.0 * (k + g.randf()) / n
-			var t := k * 2.39996 + g.randf() * 0.6
-			var d := Vector3(cos(t) * sqrt(1.0 - y * y), y, sin(t) * sqrt(1.0 - y * y))
-			var p := o + d * r * g.randf_range(0.93, 1.04)
+			# La plus éloignée de quelques places au hasard : ni rang, ni paquet.
+			var d := Vector3.UP
+			var ecart := -1.0
+			for essai in 6:
+				var y := g.randf_range(-1.0, 1.0)
+				var t := g.randf() * TAU
+				var e := Vector3(cos(t) * sqrt(1.0 - y * y), y, sin(t) * sqrt(1.0 - y * y))
+				var m := 9.0
+				for f in faites:
+					m = minf(m, e.distance_squared_to(f))
+				if m > ecart:
+					ecart = m
+					d = e
+			faites.append(d)
+			var p := o + d * r * g.randf_range(0.95, 1.03)
 			var cache := false
 			for j in boules.size():
 				if j != i and ((p - boules[j][0]) / (boules[j][1] * 0.92)).length_squared() < 1.0:
@@ -74,22 +140,26 @@ static func _feuillage(a: ArbreMesh, niveau: int, c: Color, rond: float, souple:
 			if cache:
 				continue
 			var nr := (d / r).normalized().lerp((p - coeur).normalized(), rond).normalized()
-			# Le losange se couche sur la boule, la pointe vers le bas et dehors.
-			var axe := (Vector3(0, -1.0 - pend, 0) + d * 0.55 + Vector3(g.randf() - 0.5, g.randf() - 0.5, g.randf() - 0.5) * 1.3).normalized()
-			axe = (axe - d * axe.dot(d) * 0.55).normalized()
+			# La touche se couche sur la boule, la pointe vers le bas et dehors.
+			var axe := (Vector3(0, -1.0 - pend, 0) + d * 0.5 + Vector3(g.randf() - 0.5, g.randf() - 0.5, g.randf() - 0.5) * 1.5).normalized()
+			axe = (axe - d * axe.dot(d) * 0.75).normalized()
 			var cote := axe.cross(d).normalized()
-			var l := taille * g.randf_range(0.7, 1.35) * (1.0 + pend * 0.8)
-			var w := l * g.randf_range(0.42, 0.62) / (1.0 + pend * 0.6)
+			var l := taille * g.randf_range(0.75, 1.40) * (1.0 + pend * 0.8)
+			var w := l * g.randf_range(0.40, 0.56) / (1.0 + pend * 0.6)
 			var h := clampf((p.y - bas) / (haut - bas), 0.0, 1.0)
-			var ton := g.randf_range(0.88, 1.16)
+			var ton := g.randf_range(0.93, 1.10)
 			var col := Color(cl.r * ton, cl.g * ton, cl.b * ton, 1.0)
 			var u := Vector2(souple * lerpf(0.5, 1.1, h), h)
-			var p0 := p - axe * l * 0.42
-			var p1 := p + axe * l * 0.62 + d * l * 0.16
-			var pa := p + cote * w - axe * l * 0.03
-			var pb := p - cote * w - axe * l * 0.03
-			for v: Vector3 in [p0, pa, p1, p0, p1, pb]:
-				a._sommet(v, nr, col, u)
+			var h0 := p - axe * l * 0.44 + cote * w * 0.42
+			var h1 := p - axe * l * 0.40 - cote * w * 0.50
+			var pa := p + cote * w + axe * l * 0.08 - d * l * 0.05
+			var pb := p - cote * w + axe * l * 0.02 - d * l * 0.05
+			var bout := p + axe * l * 0.60 + d * l * 0.15
+			for v: Vector3 in [h0, pa, bout, h0, bout, pb, h0, pb, h1]:
+				# La lumière glisse sur la boule entière ; chaque touche n'y garde qu'un
+				# rien de sa propre pente (sinon, des éclats de pierre).
+				var nv := ((v - o) / (r * r)).normalized().lerp((v - coeur).normalized(), rond)
+				a._sommet(v, nv.lerp(nr, 0.28).normalized(), col, u)
 
 
 static func _rond(a: ArbreMesh, variante: int, loin: bool) -> void:
@@ -108,7 +178,7 @@ static func _rond(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var t := TAU * k / 6.0 + (0.5 if variante == 1 else 0.0) + g.randf() * 0.4
 		var r := g.randf_range(1.05, 1.42)
 		a.boule(Vector3(cos(t) * 1.75, 4.15 + g.randf() * 1.0, sin(t) * 1.75), Vector3(r * 1.08, r * 0.82, r * 1.08))
-	_feuillage(a, 0 if loin else 1, Color("7fa648"), 0.42, 1.0, 12 if loin else 46, 0.95 if loin else 0.50)
+	_feuillage(a, 0 if loin else 1, Color("7fa648"), 0.42, 1.0, 9 if loin else 25, 1.05 if loin else 0.72)
 
 
 static func _elance(a: ArbreMesh, variante: int, loin: bool) -> void:
@@ -122,16 +192,19 @@ static func _elance(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var r: float = lerpf(1.22, 0.62, u * u) * g.randf_range(0.92, 1.08) * (0.86 if k == 0 else 1.0)
 		var t := k * 2.4 + variante
 		a.boule(Vector3(cos(t) * 0.42 * (1.0 - u), 2.9 + u * 4.0, sin(t) * 0.42 * (1.0 - u)), Vector3(r, r * 0.95, r))
-	_feuillage(a, 0 if loin else 1, Color("a9b84c"), 0.35, 1.2, 12 if loin else 50, 0.75 if loin else 0.40)
+	_feuillage(a, 0 if loin else 1, Color("97b058"), 0.35, 1.2, 9 if loin else 26, 0.86 if loin else 0.60)
 
 
 static func _conifere(a: ArbreMesh, variante: int, loin: bool) -> void:
 	var g := a.rng
-	var c := Color("4f8068").srgb_to_linear()
+	var c := Color("568662").srgb_to_linear()
 	c.a = 1.0
 	_tronc(a, [Vector3(0, ArbreMesh.PIED, 0), Vector3(0, 0.1, 0), Vector3(0.03, 2.5, 0), Vector3(0, 6.4, 0)],
 		[0.40, 0.29, 0.20, 0.05], 5 if loin else 7, Color("7a5f55"), 0 if loin else 4)
+	var detail: int = a.get_meta("detail")
 	var etages := (5 if variante == 0 else 6) if loin else (8 if variante == 0 else 9)
+	if detail >= HORIZON:
+		etages = 6
 	var bas := 1.1
 	var haut := 8.0
 	for k in etages:
@@ -150,9 +223,14 @@ static func _conifere(a: ArbreMesh, variante: int, loin: bool) -> void:
 			var d1 := Vector3(cos(t1), 0, sin(t1))
 			for v: Array in [[Vector3(0, y + hc, 0), (d0 + d1 + Vector3.UP).normalized()], [Vector3(0, y - 0.12, 0) + d1 * r * 0.72, (d1 + Vector3.UP * 0.6).normalized()],
 					[Vector3(0, y - 0.12, 0) + d0 * r * 0.72, (d0 + Vector3.UP * 0.6).normalized()]]:
-				a._sommet(v[0], v[1], sombre, Vector2(0.4, h0 * 0.8))
+				var v0: Vector3 = v[0]
+				if detail == HORIZON: # la cloche seule fait l'étage : plus large, plus haute
+					v0 = Vector3(v0.x * 1.36, v0.y + (0.55 if v0.y > y else -0.10), v0.z * 1.36)
+				a._sommet(v0, v[1], sombre if detail != HORIZON else c, Vector2(0.4, h0 * 0.8))
+		if detail == HORIZON:
+			continue
 		# Rameaux : palmes tombantes, la pointe relevée.
-		var nb := maxi(5, int(lerpf(8, 5, u))) if loin else maxi(6, int(lerpf(13, 6, u)))
+		var nb := 5 if detail == OMBRE else maxi(5, int(lerpf(8, 5, u))) if loin else maxi(6, int(lerpf(13, 6, u)))
 		var tour := g.randf() * TAU
 		for i in nb:
 			var t := tour + TAU * (i + g.randf_range(-0.25, 0.25)) / nb
@@ -186,7 +264,7 @@ static func _saule(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var t := TAU * k / 9.0 + g.randf() * 0.4
 		var d := 1.75 + g.randf() * 0.4
 		a.boule(Vector3(0.25 * s + cos(t) * d, 3.75 - g.randf() * 0.5, sin(t) * d), Vector3(0.68, 1.40 + g.randf() * 0.4, 0.68))
-	_feuillage(a, 0 if loin else 1, Color("9aaa5a"), 0.5, 1.5, 8 if loin else 34, 0.8 if loin else 0.5, 0.9)
+	_feuillage(a, 0 if loin else 1, Color("9aaa5a"), 0.5, 1.5, 7 if loin else 20, 0.9 if loin else 0.66, 0.9)
 
 
 static func _parasol(a: ArbreMesh, variante: int, loin: bool) -> void:
@@ -201,4 +279,4 @@ static func _parasol(a: ArbreMesh, variante: int, loin: bool) -> void:
 	a.boule(Vector3(-0.5 * s, 4.85, 0.75), Vector3(1.30, 0.55, 1.2))
 	a.boule(Vector3(1.75 * s, 4.95, -0.8), Vector3(1.30, 0.55, 1.2))
 	a.boule(Vector3(0.9 * s, 4.75, 1.2), Vector3(1.0, 0.45, 0.95))
-	_feuillage(a, 0 if loin else 1, Color("7ea868"), 0.3, 0.8, 12 if loin else 62, 0.8 if loin else 0.42)
+	_feuillage(a, 0 if loin else 1, Color("7ea868"), 0.3, 0.8, 9 if loin else 32, 0.9 if loin else 0.62)

@@ -14,9 +14,23 @@ uniform float nuages_la = 0.0;
 uniform float derive = 0.0;
 uniform vec4 nuage_clair : source_color = vec4(1.0, 0.95, 0.86, 1.0);
 uniform vec4 nuage_ombre : source_color = vec4(0.62, 0.68, 0.84, 1.0);
+uniform vec4 nuage_chair : source_color = vec4(0.98, 0.92, 0.82, 1.0); // entre les deux
 
 const float HAUT = 0.90; // élévation (rad) du haut de l'image
 const float BAS = -0.05;
+
+// L'image des nuages est petite : quatre lectures en quinconce lui font des
+// bords ronds et doux, comme un pinceau mouillé, jamais des marches.
+vec4 nuage_en(vec2 uv) {
+#ifdef PE_SIMPLE
+	return textureLod(nuages, uv, 0.0);
+#else
+	vec2 e = vec2(0.85, 0.35) / vec2(textureSize(nuages, 0));
+	vec2 f = vec2(-e.y * 0.151, e.x * 6.6);
+	return 0.25 * (textureLod(nuages, uv + e, 0.0) + textureLod(nuages, uv - e, 0.0)
+		+ textureLod(nuages, uv + f, 0.0) + textureLod(nuages, uv - f, 0.0));
+#endif
+}
 
 void sky() {
 	vec3 d = EYEDIR;
@@ -49,22 +63,21 @@ void sky() {
 			float az = atan(d.z, d.x) + derive;
 			vec2 uv = vec2(az / TAU, 1.0 - (el - BAS) / (HAUT - BAS));
 			vec2 q = vec2(az * 16.0 / TAU, el * 3.4); // un nombre entier de tours : pas de couture
-			vec2 flou = (vec2(textureLod(pinceau, q, 0.0).g, textureLod(pinceau, q + 0.41, 0.0).g) - 0.5) * vec2(0.0075, 0.021)
-				+ (vec2(textureLod(pinceau, q * 3.6875, 0.0).a, textureLod(pinceau, q * 3.6875 + 0.2, 0.0).a) - 0.5) * vec2(0.0011, 0.0032);
-			vec4 n = textureLod(nuages, uv + flou, 0.0);
-			float bord = smoothstep(0.36, 0.62, n.a) * nuages_la;
+			vec2 flou = (vec2(textureLod(pinceau, q * 0.75, 0.0).r, textureLod(pinceau, q * 0.75 + 0.41, 0.0).r) - 0.5) * vec2(0.0100, 0.052)
+				+ (vec2(textureLod(pinceau, q * 0.5 + 0.13, 0.0).a, textureLod(pinceau, q * 0.5 + 0.57, 0.0).a) - 0.5) * vec2(0.0030, 0.016);
+			vec4 n = nuage_en(uv + flou);
+			float bord = smoothstep(0.30, 0.70, n.a) * nuages_la;
 			if (bord > 0.0) {
 				vec3 droite = normalize(vec3(-d.z, 0.0, d.x));
 				vec3 dessus = cross(d, droite);
 				dessus *= sign(dessus.y + 0.0001);
 				vec2 xy = n.rg * 2.0 - 1.0;
 				vec3 nn = normalize(droite * xy.x + dessus * xy.y - d * sqrt(max(1.0 - dot(xy, xy), 0.05)));
-				float grain = textureLod(pinceau, q * 1.6875 + 0.3, 0.0).g - 0.5;
-				float nl = dot(nn, normalize(s + vec3(0.0, 0.35, 0.0))) + (n.b - 0.42) * 0.55 + grain * 0.22;
+				float grain = textureLod(pinceau, q * vec2(0.5, 1.0) + 0.3, 0.0).g - 0.5;
+				float nl = dot(nn, normalize(s + vec3(0.0, 0.35, 0.0))) + (n.b - 0.36) * 0.62 + grain * 0.26;
 				vec3 ombre = nuage_ombre.rgb;
-				vec3 milieu = mix(ombre, nuage_clair.rgb, 0.56);
-				vec3 k = mix(ombre, milieu, smoothstep(-0.22, 0.10, nl));
-				k = mix(k, nuage_clair.rgb, smoothstep(0.22, 0.58, nl));
+				vec3 k = mix(ombre, nuage_chair.rgb, smoothstep(-0.42, 0.14, nl));
+				k = mix(k, nuage_clair.rgb, smoothstep(0.16, 0.56, nl));
 				// Vers le soleil : bord frangé de lumière.
 				float frange = (1.0 - smoothstep(0.62, 0.98, n.a)) * pow(vers, 5.0);
 				k += peint_halo.rgb * frange * 0.7 * peint_halo.a;

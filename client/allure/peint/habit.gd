@@ -4,6 +4,7 @@ extends RefCounted
 ## et une longue écharpe qui prend le vent, un repos moins raide. Affichage
 ## seulement : ni pivot, ni règle, ni réseau touchés.
 
+const Betes := preload("res://client/allure/peint/betes.gd")
 const COS_ARETE := 0.12 # au-delà de 83°, une arête reste vive (boucle, boîte)
 const COURBURE := 0.62
 
@@ -13,7 +14,8 @@ var _ronds := {} # maillage d'origine -> maillage arrondi
 
 
 ## Habille une fois ce qui apparaît, puis suit chaque image.
-func suivre(n: Node3D, parts: Array, passeur: bool) -> void:
+## `espece` : définition d'une bête (Animals), vide pour un Passeur.
+func suivre(n: Node3D, parts: Array, passeur: bool, espece := {}) -> void:
 	for e: Array in parts:
 		var mi: MeshInstance3D = e[0]
 		var piece: String = e[1]
@@ -21,18 +23,37 @@ func suivre(n: Node3D, parts: Array, passeur: bool) -> void:
 			mi.visible = false # l'écharpe longue les remplace
 			continue
 		if mi.mesh != null and not mi.mesh.has_meta("rond"):
-			mi.mesh = _rond(mi.mesh, piece, passeur)
+			mi.mesh = _rond(mi.mesh, piece, passeur, espece)
 		if mi.material_override != matiere:
 			mi.material_override = matiere
 		mi.set_instance_shader_parameter("pied", n.global_position.y)
+		mi.set_instance_shader_parameter("poil", 0.0 if passeur else 1.0)
 	if passeur:
 		_vetir(n)
 		_detendre(n)
 
 
-func _rond(m: Mesh, piece: String, passeur: bool) -> Mesh:
+## Les bêtes d'une espèce vues de loin (AnimalFar) : la même silhouette ronde.
+func de_loin(f: MultiMeshInstance3D) -> void:
+	if f.material_override != matiere:
+		f.material_override = matiere
+		f.set_instance_shader_parameter("poil", 1.0)
+		var m := Betes.silhouette(Animals.species(f.get("species_key")))
+		if m != null:
+			f.multimesh.mesh = m
+	if f.visible:
+		f.set_instance_shader_parameter("pied", f.multimesh.custom_aabb.get_center().y)
+
+
+func _rond(m: Mesh, piece: String, passeur: bool, espece: Dictionary) -> Mesh:
 	if _ronds.has(m):
 		return _ronds[m]
+	if not espece.is_empty():
+		var sculpte: ArrayMesh = Betes.pieces(espece).get(piece)
+		if sculpte != null:
+			sculpte.set_meta("rond", true)
+			_ronds[m] = sculpte
+			return sculpte
 	var out := ArrayMesh.new()
 	for s in m.get_surface_count():
 		var a := m.surface_get_arrays(s)
@@ -145,7 +166,8 @@ func _vetir(n: Node3D) -> void:
 	n.set_meta("cape", mi)
 
 
-## Cape courte à capuche tombée, ouverte devant ; deux longs pans d'écharpe.
+## Cape courte à capuche tombée, ouverte devant ; deux pans d'écharpe qui
+## retombent dans le dos.
 ## UV : (travers, longueur) ; UV2 : (1 si écharpe, phase).
 static func _cape(manteau: Color, echarpe: Color) -> ArrayMesh:
 	var pos := PackedVector3Array()
@@ -192,8 +214,8 @@ static func _cape(manteau: Color, echarpe: Color) -> ArrayMesh:
 					n = -n
 				var u := float(a) / (rangs.size() - 1)
 				var c := clair.lerp(sombre, u)
-				if a == rangs.size() - 1:
-					c = echarpe.lerp(manteau, 0.35)
+				if i == rangs.size() - 2: # un galon net, tout en bas
+					c = echarpe.lerp(manteau, 0.35).lightened(0.05)
 				pose.call(p, n, c, Vector2(float(b) / PANS, u), Vector2(0.0, 0.0))
 	# Capuche tombée : un bourrelet dans le dos.
 	const G := 8
@@ -211,17 +233,17 @@ static func _cape(manteau: Color, echarpe: Color) -> ArrayMesh:
 			for v: Array in [[i, k], [i, k + 1], [i + 1, k + 1], [i, k], [i + 1, k + 1], [i + 1, k]]:
 				var p: Vector3 = pt.call(v[0], v[1])
 				pose.call(p, (p - o0.call(v[0])).normalized(), clair.lerp(manteau, 0.5), Vector2(0.5, 0.05), Vector2.ZERO)
-	# Écharpe : deux rubans, déroulés par le shader depuis la nuque.
-	const N := 12
+	# Écharpe : deux pans souples, posés sur la cape par le shader (etoffe).
+	const N := 14
 	for e in 2:
-		var ancre := Vector3(0.045 - 0.09 * e, 0.44, 0.13)
+		var ancre := Vector3(0.050 - 0.10 * e, 0.455, 0.115)
 		for i in N:
 			var a := Vector2(-1.0, float(i) / N)
 			var b := Vector2(1.0, float(i) / N)
 			var d := Vector2(-1.0, float(i + 1) / N)
 			var f := Vector2(1.0, float(i + 1) / N)
 			for u: Vector2 in [a, b, f, a, f, d]:
-				pose.call(ancre, Vector3.UP, echarpe.lightened(0.05).lerp(echarpe.darkened(0.10), u.y), u, Vector2(1.0, float(e)))
+				pose.call(ancre, Vector3.UP, echarpe.lightened(0.08).lerp(echarpe.darkened(0.04), u.y), u, Vector2(1.0, float(e)))
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = pos

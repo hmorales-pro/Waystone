@@ -1,13 +1,17 @@
 // Terres lointaines : le vrai relief du monde, à grands pas, au-delà du terrain
-// dessiné. COLOR : matière ; a : part de forêt.
+// dessiné. COLOR : matière ; a : part de ravine, comblée là où ces terres
+// rejoignent le terrain dessiné (pas de marche entre les deux).
 shader_type spatial;
 render_mode specular_disabled;
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform float portee = 150.0;
+uniform float ravines = 18.0; // blocs (lointain.gd)
 varying vec3 monde;
 varying vec3 normale;
 
 void vertex() {
+	float loin = distance((MODEL_MATRIX * vec4(VERTEX, 1.0)).xz, allure_joueur.xz);
+	VERTEX.y += COLOR.a * ravines * (1.0 - smoothstep(portee + 6.0, portee + 80.0, loin));
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	normale = NORMAL;
 }
@@ -24,7 +28,10 @@ void fragment() {
 	float raide = smoothstep(0.12, 0.35, 1.0 - n.y);
 	n = normalize(n + vec3(cos(ang), sin(ang * 1.7) * 0.4, sin(ang)) * 0.40 * raide);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-	vec3 c = COLOR.rgb * (1.0 + t * 0.35 + (r.b - 0.5) * 0.30 * raide);
+	// Coulées de la roche : de larges touches qui descendent la pente.
+	float coulee = texture(pinceau, vec2((monde.x - monde.z * 0.7) * 0.0085, monde.y * 0.0030)).g - 0.5;
+	vec3 c = COLOR.rgb * (1.0 - 0.30 * COLOR.a) * (1.0 + t * 0.35 + ((r.b - 0.5) * 0.30 + coulee * 0.75) * raide);
+	c = mix(c, c * vec3(1.16, 1.00, 0.84), raide * smoothstep(0.45, 0.62, r.r));
 	ALBEDO = pe_voile(c, pe_eveil(monde));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;

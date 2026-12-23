@@ -15,27 +15,60 @@ const Prairie := preload("res://client/allure/peint/prairie.gd")
 const Roches := preload("res://client/allure/peint/roches.gd")
 const Filon := preload("res://client/allure/peint/filon.gd")
 const Habit := preload("res://client/allure/peint/habit.gd")
+const Lucioles := preload("res://client/allure/peint/lucioles.gd")
 const PRESENCES_MAX := 12
 
 ## La lumière des heures : heure, soleil (ou lune), force, lumière d'ombre,
 ## rebond du sol, brume, densité, halo du soleil, force du halo, haut du ciel,
-## horizon, nuage clair, nuage à l'ombre.
+## horizon, nuage clair, nuage à l'ombre, chair du nuage (entre les deux).
+## De la crème, de la pêche, du miel ; à l'ombre, un bleu tendre, jamais mauve.
 const HEURES := [
-	[0.000, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
-	[0.200, "bcd2ff", 0.42, "6072a0", "505878", "46618f", 0.0036, "a7a8c6", 0.45, "223a6a", "7287ad", "a5b4d6", "4c5e90"],
-	[0.245, "ffb888", 0.42, "9196c6", "8f7f8c", "b2b2d0", 0.0040, "ffc7a0", 0.90, "6c94cc", "f6d6c4", "ffe0cc", "9d99c4"],
-	[0.315, "ffdfae", 0.94, "98a7d2", "b0a392", "aecde6", 0.0030, "ffe9c4", 0.80, "5fafe0", "e9f0e2", "fff8ea", "b3c0e2"],
-	[0.500, "fff1d6", 0.94, "9dafd8", "b0ac98", "aed3ea", 0.0026, "fff3da", 0.40, "4ea3dd", "dcefef", "ffffff", "b9c9e8"],
-	[0.620, "ffe3b2", 0.97, "9aa6d6", "b4a692", "b3cde6", 0.0028, "ffe6bc", 0.70, "58a4dc", "f0ecd8", "fff9ea", "b7bfe0"],
-	[0.690, "ffcd8a", 1.02, "9498cc", "b89f8c", "bcc6e2", 0.0031, "ffd89c", 0.95, "68a4d9", "ffe8c8", "fff0d2", "b1abd6"],
-	[0.755, "ff9d68", 0.50, "8a88c2", "9b8390", "a99fcb", 0.0038, "ffb48a", 1.00, "4f72b6", "f9c8ac", "ffd6b6", "8f86ba"],
-	[0.800, "bcd2ff", 0.40, "6d7cab", "5c5f80", "5b719f", 0.0036, "c09db4", 0.60, "2a4176", "8a92b8", "b4b4d4", "545f92"],
-	[0.860, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
-	[1.000, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
+	[0.000, "bcd2ff", 0.31, "465c88", "454a62", "3c5880", 0.0034, "98aac4", 0.35, "1a315c", "587c9e", "a3b6d2", "445d88", "6d86ae"],
+	[0.200, "bcd2ff", 0.42, "61769e", "585a72", "48648c", 0.0036, "b0a8bc", 0.45, "243f6c", "788fae", "aeb8d0", "4f6490", "7d8eb2"],
+	[0.245, "ffb983", 0.44, "97a7c6", "a08c80", "bcc3cf", 0.0040, "ffca9e", 0.90, "6ea2cc", "fbdec4", "ffe8d0", "a9b4cb", "ffcaa4"],
+	[0.315, "ffdca4", 0.96, "a4b8cf", "c6b092", "bdd8e2", 0.0029, "ffeac2", 0.85, "61b0dc", "f4f0da", "fffaea", "c4d2de", "ffeed4"],
+	[0.500, "fff0d2", 0.95, "a7bcd9", "c0b296", "b4d8e6", 0.0026, "fff3da", 0.40, "50a6da", "e2f0ea", "ffffff", "c2d1e2", "f8f1e2"],
+	[0.620, "ffdfa8", 0.98, "a6b6cf", "c9ae88", "c3d5db", 0.0028, "ffe5b6", 0.75, "5ca8d8", "f6ecd2", "fffaea", "c3cdd8", "ffe9ca"],
+	[0.690, "ffc67c", 0.90, "a0aec8", "cda67e", "d5d0c6", 0.0031, "ffd593", 0.95, "70abd3", "ffe8c2", "fff2d4", "bcc3cf", "ffdbb0"],
+	[0.755, "ff9c60", 0.52, "8f9ebe", "b28c78", "c3b0b2", 0.0038, "ffb580", 1.00, "587fb4", "fccda6", "ffdcb6", "9fa3bb", "ffbd92"],
+	[0.800, "bcd2ff", 0.40, "6e82a9", "67657c", "64799c", 0.0036, "d2a8a2", 0.60, "2c497a", "979fb6", "bcbccc", "586a92", "9a9ab6"],
+	[0.860, "bcd2ff", 0.31, "465c88", "454a62", "3c5880", 0.0034, "98aac4", 0.35, "1a315c", "587c9e", "a3b6d2", "445d88", "6d86ae"],
+	[1.000, "bcd2ff", 0.31, "465c88", "454a62", "3c5880", 0.0034, "98aac4", 0.35, "1a315c", "587c9e", "a3b6d2", "445d88", "6d86ae"],
 ]
-## Le soleil se lève un peu au nord : la lumière du matin croise les plages.
-const SOLEIL_NORD := 0.66
+## Le soleil se lève droit à l'est, à peine au nord : le matin, la forêt ne
+## couche pas ses ombres sur la plage d'arrivée.
+const SOLEIL_NORD := 0.16
 const DERIVE_NUAGES := 0.0016 # rad par seconde
+
+## Ce que chaque réglage de qualité montre (le style reste le même : ce sont les
+## herbes au loin, la finesse des arbres et la portée des ombres qui changent).
+## herbe : touffes par carré, brins, pans, distances, largeur (voir prairie.gd) ;
+## portee : où les derniers brins s'effacent ; fleurs : par carré, distance ;
+## arbres : distances du maillage simple, puis de la silhouette ; touches : part
+## des touches de pinceau du feuillage ; ombres : portée des ombres des arbres ;
+## mousse : pas par bloc du toit ; nuit : lucioles.
+const REGLAGES := {
+	"basse": {
+		"herbe": [[960, 5, 1, 0.0, 17.0, 0.040], [600, 4, 1, 17.0, 34.0, 0.062], [260, 3, 1, 34.0, 62.0, 0.125]],
+		"portee": Vector2(48.0, 60.0), "fleurs": 90, "fleurs_loin": 22.0,
+		"arbres": Vector2(24.0, 74.0), "touches": 0.55, "ombres": 52.0, "mousse": 3, "nuit": false,
+	},
+	"moyenne": {
+		"herbe": [[1300, 6, 2, 0.0, 16.0, 0.029], [1050, 5, 1, 16.0, 32.0, 0.044], [600, 4, 1, 32.0, 58.0, 0.078], [260, 3, 1, 58.0, 92.0, 0.165]],
+		"portee": Vector2(74.0, 90.0), "fleurs": 170, "fleurs_loin": 30.0,
+		"arbres": Vector2(38.0, 112.0), "touches": 0.8, "ombres": 72.0, "mousse": 5, "nuit": true,
+	},
+	"haute": {
+		"herbe": [[1700, 7, 2, 0.0, 19.0, 0.024], [1400, 6, 1, 19.0, 36.0, 0.036], [860, 4, 1, 36.0, 64.0, 0.068], [400, 4, 1, 64.0, 104.0, 0.13]],
+		"portee": Vector2(84.0, 102.0), "fleurs": 280, "fleurs_loin": 42.0,
+		"arbres": Vector2(48.0, 136.0), "touches": 1.0, "ombres": 96.0, "mousse": 6, "nuit": true,
+	},
+}
+## Les feux et les lanternes s'allument dès la fin de l'après-midi.
+const SOIR_DEBUT := 0.60
+const SOIR_PLEIN := 0.68
+const MATIN_DEBUT := 0.24
+const MATIN_FIN := 0.31
 
 var carte: Node
 var lointain: Node3D
@@ -57,18 +90,40 @@ func _init() -> void:
 	_pinceau.set_image(Nuages.pinceau())
 
 
+## Réglage de la qualité choisie (REGLAGES).
+static func reglage(cle: String) -> Variant:
+	return REGLAGES.get(VisualSettings.quality(), REGLAGES["moyenne"])[cle]
+
+
 ## Matériau peint : le shader du dossier, avec ses images communes.
 func peinte(cle: String, fichier: String, parametres := {}) -> ShaderMaterial:
 	return garde(cle, func() -> Material:
 		var p := {"pinceau": _pinceau}
 		p.merge(parametres, true)
-		return matiere(load(DOSSIER + fichier + ".gdshader"), p))
+		return matiere(_shader(fichier), p))
+
+
+## Le shader du dossier ; en qualité basse, sa version allégée : les mêmes
+## couleurs, moins de lectures de textures par point (#ifdef PE_SIMPLE).
+static func _shader(fichier: String) -> Shader:
+	var s: Shader = load(DOSSIER + fichier + ".gdshader")
+	if VisualSettings.quality() != "basse" or not s.code.contains("PE_SIMPLE"):
+		return s
+	var simple := Shader.new()
+	var i := s.code.find("#include")
+	simple.code = s.code.insert(i, "#define PE_SIMPLE\n")
+	return simple
 
 
 # --- Matières --------------------------------------------------------------------
 
 func matiere_relief() -> Material:
 	return peinte("relief", "relief")
+
+
+## Rien du terrain voxel ne se voit dans cette allure : ne plus le dessiner.
+func terrain_cache() -> bool:
+	return true
 
 
 func matiere_eau() -> Material:
@@ -99,25 +154,58 @@ func matiere_habillage() -> Material:
 
 func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:
 	return garde("arbre_%d_%d_%s" % [p_essence, variante, loin], func() -> ArrayMesh:
-		return Arbres.essence(p_essence, variante, loin))
+		return Arbres.essence(p_essence, variante, Arbres.LOIN if loin else Arbres.PRES, reglage("touches")))
+
+
+func maillage_arbre_horizon(p_essence: int, variante: int) -> ArrayMesh:
+	return garde("horizon_%d_%d" % [p_essence, variante], func() -> ArrayMesh:
+		return Arbres.essence(p_essence, variante, Arbres.HORIZON))
+
+
+## Les arbres ne font pas d'ombre eux-mêmes : une silhouette légère, percée de
+## quelques jours, la fait pour eux.
+func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
+	return garde("ombre_%d_%d" % [p_essence, variante], func() -> ArrayMesh:
+		return Arbres.essence(p_essence, variante, Arbres.OMBRE))
+
+
+func maillage_buisson() -> ArrayMesh:
+	return garde("buisson", Arbres.buisson)
 
 
 ## Teintes voisines : du vert d'eau au vert doré, jamais deux arbres pareils.
 func teinte_arbre(_contree: int, hasard: int) -> Color:
 	var t := float((hasard >> 8) & 0xFF) / 255.0
-	return Color(lerpf(0.80, 1.34, t * t), lerpf(0.94, 1.06, t), lerpf(1.22, 0.62, t),
+	return Color(lerpf(0.84, 1.14, t * t), lerpf(0.95, 1.03, t), lerpf(1.18, 0.80, t),
 		lerpf(0.88, 1.10, float((hasard >> 16) & 0xFF) / 255.0))
 
 
 func distance_arbre_loin() -> float:
-	return 46.0
+	return (reglage("arbres") as Vector2).x
+
+
+func distance_arbre_horizon() -> float:
+	return (reglage("arbres") as Vector2).y
+
+
+func distance_arbre_ombre() -> float:
+	return reglage("ombres")
+
+
+## Un pré plat ne fait d'ombre sur rien : seuls les carrés qui montent en font.
+func ombre_du_relief(denivele: float) -> bool:
+	return denivele > 2.6
+
+
+func mousse_du_toit() -> int:
+	return reglage("mousse")
 
 
 func maillage_vegetal(sorte: int) -> ArrayMesh:
 	match sorte:
 		PropMeshes.Kind.WAYSTONE_DRESS, PropMeshes.Kind.MOTHER_DRESS:
 			return garde("levee_%d" % sorte, func() -> ArrayMesh:
-				return Roches.new(8 + sorte).pierre_levee(Color("aaa4a8")))
+				return Roches.new(8 + sorte).pierre_levee(Color("b3aa9e")))
 		PropMeshes.Kind.ROCK, PropMeshes.Kind.PEBBLES:
 			return garde("galets_%d" % sorte, _galets.bind(sorte))
 		PropMeshes.Kind.FERN:
@@ -125,20 +213,31 @@ func maillage_vegetal(sorte: int) -> ArrayMesh:
 	return super.maillage_vegetal(sorte)
 
 
-## Quelques galets ronds, groupés autour d'un plus gros.
+## Galets roulés par la mer : ronds, aplatis, groupés autour d'un plus gros.
 func _galets(sorte: int) -> ArrayMesh:
 	var r := Roches.new(60 + sorte)
-	if sorte == PropMeshes.Kind.ROCK:
-		r.bloc(Vector3(0, 0.06, 0), Vector3(0.36, 0.24, 0.30), 9, 2, Color("a49fa6"))
-		r.bloc(Vector3(0.36, 0.0, 0.18), Vector3(0.17, 0.11, 0.14), 7, 1, Color("b3a69c"))
-	else:
-		for k in 5:
-			var t := k * 2.4
-			var d := 0.10 + 0.09 * k
-			var g := 0.13 - 0.016 * k
-			r.bloc(Vector3(cos(t) * d, 0.0, sin(t) * d), Vector3(g, g * 0.55, g * 0.85), 6, 1,
-				[Color("b7a99f"), Color("9d9aa6"), Color("c9b9a8"), Color("a79a9a"), Color("bfb4b0")][k])
+	var teintes: Array[Color] = [Color("cdbfae"), Color("b3ada3"), Color("e0d0b8"), Color("bda88f"), Color("d3c8ba"), Color("a8a097")]
+	var tas: Array = [[0.0, 0.0, 0.30], [0.34, 0.16, 0.16], [-0.10, 0.33, 0.12]] if sorte == PropMeshes.Kind.ROCK \
+		else [[0.0, 0.0, 0.135], [0.19, 0.08, 0.095], [-0.13, 0.15, 0.080], [-0.05, -0.19, 0.105], [0.25, -0.13, 0.060], [-0.27, -0.03, 0.055], [0.10, 0.27, 0.045]]
+	for i in tas.size():
+		var g: float = tas[i][2]
+		_galet(r, Vector3(tas[i][0], g * 0.20, tas[i][1]), Vector3(g, g * 0.52, g * (0.72 + 0.07 * (i % 4))), i * 1.9, teintes[(i + sorte) % teintes.size()], 1)
 	return r.maillage()
+
+
+static func _galet(r: Roches, o: Vector3, axes: Vector3, tour: float, c: Color, niveau: int) -> void:
+	var ico: Array = PropMeshes._icosphere(niveau)
+	var b := Basis(Vector3.UP, tour)
+	var k := c.srgb_to_linear()
+	k.a = 0.0
+	for f: Variant in ico[1]:
+		var t: Array[Vector3] = []
+		for i in 3:
+			t.append((ico[0][f[i]] as Vector3).normalized())
+		if (t[2] - t[0]).cross(t[1] - t[0]).dot(t[0]) < 0.0:
+			t = [t[0], t[2], t[1]]
+		for d in t:
+			r._s(o + b * (d * axes), (b * (d / axes)).normalized(), k, Vector2.ZERO)
 
 
 ## Fougère : palmes larges qui retombent.
@@ -175,8 +274,8 @@ func semer(x: int, z: int, col: Vector3i, pente: float, r: int) -> Array:
 		return [{"kind": sorte, "dx": float((r >> 10) & 0xFF) / 255.0 - 0.5, "dz": float((r >> 18) & 0xFF) / 255.0 - 0.5,
 			"angle": float((r >> 6) & 0xFF) / 255.0 * TAU, "echelle": echelle * (0.75 + float((r >> 14) & 0xFF) / 255.0 * 0.6), "couleur": Color(1, 1, 1, 1)}]
 	if col.z == Blocks.SAND:
-		if groupe < 26 and h < 60:
-			return pose.call(PropMeshes.Kind.PEBBLES if h < 44 else PropMeshes.Kind.ROCK, 1.0)
+		if groupe < 34 and h < 90:
+			return pose.call(PropMeshes.Kind.PEBBLES if h < 72 else PropMeshes.Kind.ROCK, 1.0)
 		return []
 	if col.z != Blocks.GRASS or pente > 0.35:
 		return []
@@ -208,11 +307,11 @@ func fumee(at: Vector3) -> Node3D:
 func couleur_ouvrage(genre: int, id: int) -> Color:
 	match genre:
 		OuvrageMesh.Genre.POUTRE:
-			return Color("86604a")
+			return Color("8d6446")
 		OuvrageMesh.Genre.TOIT:
-			return Color("7c8f98")
+			return Color("a5876a")
 		OuvrageMesh.Genre.METAL:
-			return Color("51485a")
+			return Color("5a4c48")
 		OuvrageMesh.Genre.LUEUR:
 			return Color("ffd07a")
 		OuvrageMesh.Genre.FLAMME:
@@ -220,17 +319,18 @@ func couleur_ouvrage(genre: int, id: int) -> Color:
 		OuvrageMesh.Genre.VITRE:
 			return Color("bfe0e6")
 	if id == Blocks.PLANKS:
-		return Color("d2ad7a")
+		return Color("d9bb88")
 	if id == Blocks.CUT_STONE:
-		return Color("c2b7a4")
+		return Color("c9bca4")
 	return super.couleur_ouvrage(genre, id)
 
 
 # --- Lumière ---------------------------------------------------------------------
 
 func regler_environnement(env: Environment, soleil: DirectionalLight3D) -> void:
-	soleil.shadow_normal_bias = 3.0
-	soleil.shadow_bias = 0.16
+	# Assez fins pour garder l'ombre des jambes du Passeur.
+	soleil.shadow_normal_bias = 1.8
+	soleil.shadow_bias = 0.08
 	soleil.shadow_blur = 1.6
 	soleil.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -319,11 +419,12 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 	var c: ShaderMaterial = env.sky.sky_material
 	c.set_shader_parameter("nuage_clair", _couleur(r[10]))
 	c.set_shader_parameter("nuage_ombre", _couleur(r[11]))
+	c.set_shader_parameter("nuage_chair", _couleur(r[12]))
 	env.ambient_light_color = _couleur(r[2])
 	env.ambient_light_energy = 1.0
 	env.ambient_light_sky_contribution = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = lerpf(1.12, 0.92, smoothstep(0.30, -0.05, DayCycle.sun_direction(ciel.time).y))
+	env.adjustment_saturation = lerpf(1.10, 0.92, smoothstep(0.30, -0.05, DayCycle.sun_direction(ciel.time).y))
 
 
 func force_vent() -> float:
@@ -354,6 +455,10 @@ func preparer_scene(jeu: Node) -> void:
 	prairie = Prairie.new()
 	prairie.name = "Prairie"
 	prairie.player = jeu.local_player
+	prairie.niveaux = reglage("herbe")
+	prairie.portee = reglage("portee")
+	prairie.fleurs = reglage("fleurs")
+	prairie.fleurs_loin = reglage("fleurs_loin")
 	prairie.matiere = peinte("herbe", "herbe")
 	prairie.matiere_fleurs = peinte("fleur", "fleur")
 	jeu.add_child(prairie)
@@ -367,9 +472,18 @@ func preparer_scene(jeu: Node) -> void:
 	relief.set_shader_parameter("filon_nombre", filon.trace.size())
 	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), prairie.matiere, prairie.matiere_fleurs, filon.matiere, matiere_habillage()]:
 		m.set_shader_parameter("carte", carte.texture)
+	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()
 	jeu.add_child(graines)
 	jeu.add_child(_halos())
+	if reglage("nuit"):
+		var lucioles := Lucioles.new()
+		lucioles.name = "Lucioles"
+		lucioles.jeu = jeu
+		lucioles.material_override = peinte("lucioles", "lucioles")
+		lucioles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lucioles.extra_cull_margin = 3.0
+		jeu.add_child(lucioles)
 	var vol := AllureOutils.oiseaux(Vector3(776, 104, 1052), 9, 17.0, 0.9)
 	jeu.add_child(vol)
 
@@ -395,6 +509,40 @@ func chaque_image(delta: float) -> void:
 		ciel.set_shader_parameter("derive", _derive)
 	_figures()
 	_presences()
+	_feux()
+
+
+## Part allumée des feux et des lanternes à l'heure `t` : dès la fin de
+## l'après-midi, jusqu'au petit matin.
+static func soir(t: float) -> float:
+	t = fposmod(t, 1.0)
+	return maxf(smoothstep(SOIR_DEBUT, SOIR_PLEIN, t), 1.0 - smoothstep(MATIN_DEBUT, MATIN_FIN, t))
+
+
+## Les lumières des blocs (BlockLights) réchauffent la halte avant la nuit : plus
+## fortes tant que le soleil est là, plus rouges, posées un peu plus haut pour
+## prendre l'herbe, le mur et les gens. Affichage seulement.
+func _feux() -> void:
+	if _jeu == null or not is_instance_valid(_jeu) or _jeu.block_lights == null:
+		return
+	var b: BlockLights = _jeu.block_lights
+	var part := soir(_jeu.sky.time)
+	var t := Time.get_ticks_msec() * 0.001
+	for i in b._lights.size():
+		if i >= b._sources.size():
+			break
+		var l := b._lights[i]
+		var id: int = _jeu.world.edits.get_block(b._sources[i])
+		if id != Blocks.CAMPFIRE and id != Blocks.LANTERN:
+			continue
+		var feu := id == Blocks.CAMPFIRE
+		l.visible = part > 0.01
+		l.light_color = Color("ff9038") if feu else Color("ffb45c")
+		l.omni_range = 11.0 if feu else 8.0
+		l.position = Vector3(b._sources[i]) + Vector3(0.5, 1.15 if feu else 0.6, 0.5)
+		# Le feu respire : à peine, jamais un clignotement.
+		var souffle := 1.0 + (0.07 * sin(t * 5.3 + i) + 0.05 * sin(t * 8.9 + i * 2.0) if feu else 0.0)
+		l.light_energy = b._base_energy[i] * part * lerpf(1.35 if feu else 1.0, 1.30 if feu else 0.62, _jeu.sky.daylight) * souffle
 
 
 ## Aigrettes portées par le vent, autour de l'œil : à peine quelques points de
@@ -404,10 +552,12 @@ func _graines() -> MultiMeshInstance3D:
 	m.size = Vector2.ONE
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
 	mm.mesh = m
 	mm.instance_count = 70
 	for i in 70:
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(fposmod(i * 0.7549, 1.0), fposmod(i * 0.5698, 1.0), fposmod(i * 0.3247, 1.0))))
+		mm.set_instance_transform(i, Transform3D.IDENTITY)
+		mm.set_instance_custom_data(i, Color(fposmod(i * 0.7549, 1.0), fposmod(i * 0.5698, 1.0), fposmod(i * 0.3247, 1.0), 0.0))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = matiere(load(DOSSIER + "graine.gdshader"))
@@ -443,15 +593,19 @@ func _presences() -> void:
 	for id: int in _jeu.remote_players:
 		var p: Vector3 = _jeu.remote_players[id].global_position
 		l.append(Vector4(p.x, p.y, p.z, 0.75))
+	var moi: Player = _jeu.local_player
+	if moi.avatar.is_visible_in_tree():
+		l.append(Vector4(moi.global_position.x, moi.global_position.y, moi.global_position.z, 0.75))
 	for id: int in _jeu.animal_field.views:
 		var p: Vector3 = _jeu.animal_field.views[id].global_position
 		l.append(Vector4(p.x, p.y, p.z, 0.8))
 	for p: Vector3i in _jeu.block_lights.get_sources():
-		l.append(Vector4(p.x + 0.5, p.y, p.z + 0.5, 1.5))
+		l.append(Vector4(p.x + 0.5, p.y, p.z + 0.5, 1.9)) # un feu : pas d'ombre au pied (relief.gdshader)
 	var n := mini(l.size(), PRESENCES_MAX)
 	l.resize(PRESENCES_MAX)
-	peinte("herbe", "herbe").set_shader_parameter("presences", l)
-	peinte("herbe", "herbe").set_shader_parameter("nombre_presences", n)
+	for m: ShaderMaterial in [prairie.matiere, matiere_relief()]:
+		m.set_shader_parameter("presences", l)
+		m.set_shader_parameter("nombre_presences", n)
 	graines.global_position = _jeu.local_player.camera.global_position
 	prairie.ajuster(_jeu.local_player.camera.global_position)
 
@@ -473,4 +627,6 @@ func _figures() -> void:
 		var pieces: Array = []
 		for p: String in v._parts:
 			pieces.append([v._parts[p], p])
-		_habit.suivre(v, pieces, false)
+		_habit.suivre(v, pieces, false, v.def)
+	for cle: String in _jeu.animal_field._far:
+		_habit.de_loin(_jeu.animal_field._far[cle])

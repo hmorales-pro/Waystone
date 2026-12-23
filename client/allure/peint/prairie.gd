@@ -6,30 +6,30 @@ extends Node3D
 ## par touffe sur le processeur.
 
 const COTE := 16.0
-const RAYON := 104.0
-## Touffes par carré, brins par touffe, pans par brin, distances [début, fin].
-const NIVEAUX := [
-	{"touffes": 1700, "brins": 7, "pans": 2, "de": 0.0, "a": 19.0, "large": 0.024},
-	{"touffes": 1500, "brins": 6, "pans": 1, "de": 19.0, "a": 36.0, "large": 0.036},
-	{"touffes": 900, "brins": 4, "pans": 1, "de": 36.0, "a": 64.0, "large": 0.068},
-	{"touffes": 420, "brins": 4, "pans": 1, "de": 64.0, "a": 104.0, "large": 0.13},
-]
-const FLEURS := 420
-const FLEURS_LOIN := 46.0
-
 var player: Node3D
 var matiere: ShaderMaterial
 var matiere_fleurs: ShaderMaterial
+## Niveaux de détail, du plus proche au plus lointain : [touffes par carré, brins
+## par touffe, pans par brin, début, fin (blocs), largeur d'un brin].
+var niveaux: Array = [[1150, 6, 2, 0.0, 15.0, 0.030]]
+var portee := Vector2(84.0, 102.0) # où les derniers brins s'effacent
+var fleurs := 170 # par carré
+var fleurs_loin := 30.0
 var _semis: Array[MultiMesh] = []
 var _semis_fleurs: MultiMesh
 var _carres := {} # Vector2i -> Node3D
 var _centre := Vector2i(1 << 30, 0)
+var _rayon := 104.0
 
 
 func _ready() -> void:
-	for n: Dictionary in NIVEAUX:
-		_semis.append(_semer(_touffe(n["brins"], n["pans"], n["large"]), n["touffes"], 1.0))
-	_semis_fleurs = _semer(_fleur(), FLEURS, 7.0)
+	for n: Array in niveaux:
+		_semis.append(_semer(_touffe(n[1], n[2], n[5]), n[0], 1.0))
+	_semis_fleurs = _semer(_fleur(), fleurs, 7.0)
+	_rayon = portee.y + 2.0
+	matiere.set_shader_parameter("portee", portee)
+	matiere.set_shader_parameter("premier", niveaux[0][4])
+	matiere_fleurs.set_shader_parameter("portee", fleurs_loin)
 
 
 static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
@@ -149,11 +149,11 @@ func _process(_delta: float) -> void:
 	if c == _centre:
 		return
 	_centre = c
-	var n := ceili(RAYON / COTE)
+	var n := ceili(_rayon / COTE)
 	var voulu := {}
 	for z in range(-n, n + 1):
 		for x in range(-n, n + 1):
-			if Vector2(x, z).length() * COTE <= RAYON + COTE * 0.5:
+			if Vector2(x, z).length() * COTE <= _rayon + COTE * 0.5:
 				voulu[c + Vector2i(x, z)] = true
 	for k: Vector2i in _carres.keys():
 		if not voulu.has(k):
@@ -169,10 +169,9 @@ func _carre(k: Vector2i) -> Node3D:
 	node.position = Vector3((k.x + 0.5) * COTE, WS.SEA_LEVEL, (k.y + 0.5) * COTE)
 	node.rotation.y = float(posmod(k.x * 3 + k.y * 7, 4)) * PI * 0.5
 	add_child(node)
-	for i in NIVEAUX.size():
-		var niv: Dictionary = NIVEAUX[i]
-		_instance(node, _semis[i], matiere, niv["de"], niv["a"], i)
-	_instance(node, _semis_fleurs, matiere_fleurs, 0.0, FLEURS_LOIN, -1)
+	for i in niveaux.size():
+		_instance(node, _semis[i], matiere, niveaux[i][3], niveaux[i][4], i)
+	_instance(node, _semis_fleurs, matiere_fleurs, 0.0, fleurs_loin, -1)
 	return node
 
 

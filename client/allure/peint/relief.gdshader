@@ -2,17 +2,20 @@
 // marée, roche taillée en larges pans qui prennent chacun la lumière.
 shader_type spatial;
 render_mode specular_disabled;
+#define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
 #include "res://client/allure/peint/filon.gdshaderinc"
 
-uniform vec3 sable : source_color = vec3(0.95, 0.85, 0.64);
-uniform vec3 sable_mouille : source_color = vec3(0.74, 0.62, 0.47);
+uniform vec3 sable : source_color = vec3(0.965, 0.880, 0.715);
+uniform vec3 sable_mouille : source_color = vec3(0.79, 0.665, 0.50);
 uniform vec3 neige : source_color = vec3(0.95, 0.96, 0.98);
 uniform vec3 boue : source_color = vec3(0.45, 0.38, 0.33);
 uniform vec3 argile : source_color = vec3(0.74, 0.70, 0.44);
-uniform vec3 roche : source_color = vec3(0.74, 0.69, 0.66);
-uniform vec3 roche_sombre : source_color = vec3(0.50, 0.50, 0.58);
+uniform vec3 roche : source_color = vec3(0.79, 0.725, 0.645);
+uniform vec3 roche_sombre : source_color = vec3(0.575, 0.535, 0.505);
 uniform sampler2D carte : filter_linear, repeat_disable;
+uniform vec4 presences[12]; // qui se tient là : xyz, rayon
+uniform int nombre_presences = 0;
 uniform float roche_pente = 0.20;
 uniform float roche_fondu = 0.14;
 
@@ -34,18 +37,20 @@ void fragment() {
 	vec3 n = normalize(normale);
 	float eveil = pe_eveil(monde);
 	float grand = texture(pinceau, monde.xz * 0.0085).r;
-	vec4 t1 = texture(pinceau, monde.xz * 0.034 + monde.y * vec2(0.021, 0.027));
-	vec4 t2 = texture(pinceau, monde.xz * 0.17 + monde.y * vec2(0.09, 0.12));
+	vec4 t1 = texture(pinceau, monde.xz * 0.034); // sans la hauteur : sur la plage, elle étirait des traînées
+	vec4 t2 = texture(pinceau, monde.xz * 0.17);
 	float br = (t1.g - 0.5) * 0.7 + (t1.a - 0.5) * 0.5 + (t2.a - 0.5) * 0.35;
 
 	vec4 m = matiere;
 	float r0 = clamp(1.0 - dot(m, vec4(1.0)) - divers.x - divers.y, 0.0, 1.0);
-	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.40 + br * 0.65);
+	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
+	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + br * 0.65);
 
 	// Herbe.
 	float ton;
 	vec3 pied = pe_herbe(monde.xz, contree, ton);
 	vec3 vert = mix(pied, pe_pointe(pied, ton), 0.52 + (t2.g - 0.5) * 0.35);
+	vert = mix(vert, vec3(0.42, 0.44, 0.13) * (0.92 + t1.g * 0.16), smoothstep(0.2, 1.0, divers.x + br * 0.5) * 0.42);
 	vert = pe_voile(vert, eveil);
 
 	float haut = monde.y - PE_MER;
@@ -59,15 +64,15 @@ void fragment() {
 		clair = mix(clair, clair * vec3(1.02, 0.965, 0.90), smoothstep(0.45, 0.75, grand));
 		float ride = texture(pinceau, vec2(haut * 1.9 + onde * 1.2, dot(monde.xz, vec2(0.02, 0.013)))).g;
 		float pres_eau = 1.0 - smoothstep(0.6, 2.2, haut);
-		clair *= 1.0 - pres_eau * 0.13 * smoothstep(0.35, 0.75, ride);
+		clair *= 1.0 - pres_eau * 0.06 * smoothstep(0.35, 0.75, ride);
 		float laisse = 1.0 - smoothstep(0.0, 0.055, abs(haut + onde - 0.80));
 		laisse += 0.7 * (1.0 - smoothstep(0.0, 0.035, abs(haut + onde * 1.4 - 1.20)));
-		clair *= 1.0 - 0.17 * laisse * smoothstep(0.30, 0.60, t1.a + 0.12);
+		clair *= 1.0 - 0.11 * laisse * smoothstep(0.30, 0.60, t1.a + 0.12);
 		clair = mix(clair, sable_mouille * (0.95 + (t1.g - 0.5) * 0.12), mouille);
 	}
 
-	// Roche : pans taillés, veinés de coups de pinceau.
-	float seuil = roche_pente + m.y * 0.15;
+	// Roche : seulement les vraies pentes ; dans un pré, il en faut davantage.
+	float seuil = roche_pente + m.y * 0.15 + m.x * 0.15 * (1.0 - contree.z);
 	float pierre = smoothstep(seuil, seuil + roche_fondu, UV.x + br * 0.20);
 	pierre *= 1.0 - m.z * 0.45;
 	pierre = max(pierre, r0 * (1.0 - fh));
@@ -75,26 +80,38 @@ void fragment() {
 	vec4 rg = vec4(0.5);
 	vec4 rf = vec4(0.5);
 	vec3 pierre_c = roche;
+	float masse = 0.0;
 	if (pierre > 0.004 || r0 > 0.004 || creuse > 0.5) {
-		// Vue du dessus : sur une falaise, les touches s'étirent en coulées.
-		rg = texture(pinceau, monde.xz * 0.0135 + monde.y * vec2(0.0028, 0.0036));
-		rf = texture(pinceau, monde.xz * 0.058 + monde.y * vec2(0.014, 0.011) + 0.2);
-		float pan = rg.b * 0.65 + rf.b * 0.35;
-		float assise = texture(pinceau, vec2(dot(monde.xz, vec2(0.0021, 0.0032)), monde.y * 0.016 + grand * 0.10)).g;
-		pierre_c = mix(roche_sombre, roche, clamp(0.26 + pan * 0.46 + (assise - 0.4) * 0.70 + (rf.g - 0.5) * 0.24, 0.0, 1.0));
-		pierre_c *= mix(vec3(0.86, 0.94, 0.98), vec3(1.12, 1.04, 0.92), smoothstep(68.0, 118.0, monde.y + (rg.r - 0.5) * 24.0));
-		pierre_c = mix(pierre_c, pierre_c * vec3(0.80, 0.98, 0.70), 0.65 * smoothstep(0.42, 0.75, grand + n.y * 0.25) * (1.0 - contree.z * 0.6));
 		// Les marches du relief s'effacent : la montagne prend la lumière par
 		// grandes masses (pente lue dans la carte des hauteurs, sur 12 blocs).
 		vec2 uvc = (monde.xz - peint_carte.xy) / peint_carte.z;
-		vec2 bc = step(vec2(0.03), uvc) * step(uvc, vec2(0.97));
-		float masse = pierre * (1.0 - creuse) * bc.x * bc.y * peint_carte.w * 0.84;
+		vec2 bc = smoothstep(vec2(0.03), vec2(0.06), uvc) * smoothstep(uvc, uvc + 0.03, vec2(0.97));
+		masse = pierre * (1.0 - creuse) * bc.x * bc.y * peint_carte.w;
+		vec3 ng = n;
 		if (masse > 0.01) {
 			float e = 6.0 / peint_carte.z;
-			vec3 g = vec3(texture(carte, uvc - vec2(e, 0.0)).r - texture(carte, uvc + vec2(e, 0.0)).r, 12.0,
-				texture(carte, uvc - vec2(0.0, e)).r - texture(carte, uvc + vec2(0.0, e)).r);
-			n = normalize(mix(n, normalize(g), masse));
+			ng = normalize(vec3(texture(carte, uvc - vec2(e, 0.0)).r - texture(carte, uvc + vec2(e, 0.0)).r, 12.0,
+				texture(carte, uvc - vec2(0.0, e)).r - texture(carte, uvc + vec2(0.0, e)).r));
+			n = normalize(mix(n, ng, masse * 0.90));
 		}
+		// Touches posées sur la face elle-même (trois projections fondues) : de
+		// larges coups hauts et de biais, jamais une rayure par bloc.
+		vec3 an = pow(abs(ng), vec3(3.0));
+		an /= an.x + an.y + an.z;
+		vec2 px = vec2(monde.z + monde.y * 0.30, monde.y * 0.46);
+		vec2 pz = vec2(monde.x + monde.y * 0.30, monde.y * 0.46);
+		rg = texture(pinceau, px * 0.0135) * an.x + texture(pinceau, pz * 0.0135 + 0.31) * an.z + texture(pinceau, monde.xz * 0.0135) * an.y;
+#ifdef PE_SIMPLE
+		rf = an.x > max(an.y, an.z) ? texture(pinceau, px * 0.052 + 0.2) : (an.z > an.y ? texture(pinceau, pz * 0.052 + 0.51) : texture(pinceau, monde.xz * 0.058 + 0.2));
+#else
+		rf = texture(pinceau, px * 0.052 + 0.2) * an.x + texture(pinceau, pz * 0.052 + 0.51) * an.z + texture(pinceau, monde.xz * 0.058 + 0.2) * an.y;
+#endif
+		float pan = rg.b * 0.60 + rf.b * 0.40;
+		// Quelques grandes assises, tordues et inégales.
+		float assise = texture(pinceau, vec2(dot(monde.xz, vec2(0.0029, 0.0041)) + rg.r * 0.05, monde.y * 0.0085 + (rg.r - 0.5) * 0.16 + grand * 0.12)).r;
+		pierre_c = mix(roche_sombre, roche, clamp(0.34 + pan * 0.46 + (assise - 0.5) * 0.55 + (rf.g - 0.5) * 0.26, 0.0, 1.0));
+		pierre_c *= mix(vec3(0.96, 0.97, 0.95), vec3(1.12, 1.05, 0.95), smoothstep(68.0, 118.0, monde.y + (rg.r - 0.5) * 24.0));
+		pierre_c = mix(pierre_c, pierre_c * vec3(0.86, 0.98, 0.68), 0.60 * smoothstep(0.42, 0.75, grand + n.y * 0.25) * (1.0 - contree.z * 0.6));
 	}
 
 	float autres = max(m.y + m.z + m.w + divers.x + r0, 0.001);
@@ -110,7 +127,13 @@ void fragment() {
 		vec3 k = COLOR.rgb * (0.86 + 0.20 * rf.b + (rf.g - 0.5) * 0.25);
 		c = mix(k, k * vec3(0.92, 0.96, 1.06), 0.5);
 		// Un talus resté en herbe garde la couleur du pré.
-		c = mix(c, vert, step(COLOR.r * 1.05, COLOR.g) * step(COLOR.b * 1.3, COLOR.g));
+		// (plus sombre au pied, brossé dans le sens de la pente).
+		float pre_creuse = step(COLOR.r * 1.05, COLOR.g) * step(COLOR.b * 1.3, COLOR.g);
+		vec3 talus = 0.88 * vert * (0.46 + rf.g * 0.44 + rf.b * 0.16 + t2.g * 0.22) * mix(vec3(0.90, 0.92, 0.80), vec3(1.0), smoothstep(0.35, 0.80, n.y));
+		talus *= 0.74 + 0.52 * texture(pinceau, vec2((monde.x + monde.z) * 0.42, monde.y * 0.10 + t2.g * 0.10)).g; // des brins couchés
+		c = mix(c, mix(talus, vert * (0.80 + (t2.g - 0.5) * 0.5), smoothstep(0.93, 0.99, n.y)), pre_creuse);
+		// ... et sa lumière : ni pan clair au soleil bas, ni carton vert devant un feu.
+		n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.65 * pre_creuse));
 		fi_paroi(monde, n, c, lueur_filon);
 	}
 
@@ -118,30 +141,51 @@ void fragment() {
 	float bp = pierre * (1.0 - creuse) + creuse * 0.5;
 	float ang = rg.b * TAU + rf.b * 2.0; // un seul tour : pas de rayures entre deux éclats
 	vec3 biais = vec3(cos(ang), sin(ang * 1.7) * 0.6, sin(ang)) * bp * 0.44;
+#ifndef PE_SIMPLE
 	// Dunes molles du sable et de l'herbe : la lumière basse les accroche.
 	const float P = 1.6;
 	float g0 = texture(pinceau, monde.xz * 0.019).r;
 	vec2 pente = vec2(texture(pinceau, (monde.xz + vec2(P, 0.0)) * 0.019).r - g0, texture(pinceau, (monde.xz + vec2(0.0, P)) * 0.019).r - g0);
-	biais += vec3(-pente.x, 0.0, -pente.y) * mix(1.5, 2.4, m.y) * (1.0 - bp); // jamais jusqu'à l'ombre
+	biais += vec3(-pente.x, 0.0, -pente.y) * mix(1.1, 1.0, m.y) * (1.0 - bp); // jamais jusqu'à l'ombre
 	// Rides du vent sur le haut de la plage, par nappes.
 	if (m.y > 0.3 && haut > 0.9) {
 		float ph = dot(monde.xz, vec2(5.2, 3.1)) + (t1.g - 0.5) * 9.0 + grand * 16.0;
 		float loin = 1.0 - smoothstep(14.0, 44.0, distance(monde, CAMERA_POSITION_WORLD));
 		biais.xz += vec2(0.859, 0.512) * cos(ph) * 0.13 * loin * smoothstep(0.40, 0.62, t1.r + (grand - 0.5) * 0.5) * m.y * smoothstep(0.9, 1.5, haut);
 	}
+#endif
 	n = normalize(n + biais);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
-	c *= 1.0 - smoothstep(0.55, 1.0, UV.y) * 0.22;
+	float creux = smoothstep(0.55, 1.0, UV.y) * (1.0 - masse);
+	c *= 1.0 - creux * 0.16;
 	// Pied des hautes herbes : plus profond.
 	float dense = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g * peint_carte.w;
 	c *= 1.0 - 0.12 * fh * dense * (1.0 - pierre);
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	pe_touche = br * 0.28;
-	pe_feuille = vec4(vec3(0.06, 0.07, 0.01) * fh * (1.0 - pierre), -1.0);
-	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO) * (1.0 - 0.20 * smoothstep(0.5, 1.0, UV.y)), 1.0);
+	float pre = fh * (1.0 - pierre);
+	float plage = m.y * (1.0 - fh) * (1.0 - pierre);
+	// Sur le plat, la brosse ne creuse pas d'ombres : sous un soleil bas, elles
+	// feraient des taches.
+	pe_touche = mix(mix(br * 0.12, br * 0.04, plage), (rf.g - 0.5) * 0.22 + (rg.a - 0.5) * 0.10, pierre);
+	pe_feuille = vec4(vec3(0.06, 0.07, 0.01) * pre, plage > 0.5 ? 0.0 : -1.0); // sable : limite chaude des ombres
+	pe_vert = pre * 0.9;
+	// Les ombres du sable sont légères et chaudes (il renvoie la lumière) ;
+	// celles des falaises, douces : on y lit de grandes masses, pas des marches.
+	pe_tendre = mix(mix(0.20, 0.64, plage), 0.42, masse);
+	vec3 amb = pe_ambiance(n, ALBEDO) * (1.0 - 0.14 * creux);
+	// Au pied de chacun, une ombre ronde et douce : il est posé, il ne flotte pas.
+	float pose = 0.0;
+	for (int i = 0; i < nombre_presences; i++) {
+		if (presences[i].w < 1.2) {
+			vec3 e = monde - presences[i].xyz;
+			pose = max(pose, (1.0 - smoothstep(0.10, presences[i].w * 0.85, length(e.xz))) * step(abs(e.y), 1.2));
+		}
+	}
+	ALBEDO *= mix(vec3(1.0), vec3(0.66, 0.60, 0.56), pose * pose);
+	IRRADIANCE = vec4(amb * mix(mix(vec3(1.0), mix(vec3(1.22, 1.00, 0.84), vec3(1.02, 1.06, 0.96), allure_heure.z), plage), vec3(1.12, 1.01, 0.90), masse), 1.0);
 
 	// Sable mouillé : il renvoie le ciel.
 	float rasant = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);

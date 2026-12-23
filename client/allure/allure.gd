@@ -55,6 +55,14 @@ func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())
 
 
+## Vrai : le terrain voxel n'est plus dessiné du tout (il garde collisions et
+## visée). ReliefView montre alors aussi l'eau, en grandes nappes, et les blocs
+## qui restent des cubes. Bien moins de triangles ; l'eau ne peut plus bouger
+## ses sommets. Faux : le terrain voxel dessine l'eau et ces blocs.
+func terrain_cache() -> bool:
+	return false
+
+
 ## La mer au-delà des blocs chargés, jusqu'à l'horizon (MerLointaine) : la même
 ## eau, ou une matière plus simple ; null : pas de mer au loin.
 func matiere_large() -> Material:
@@ -167,6 +175,42 @@ func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:
 ## Distance (blocs) où les arbres passent à leur version lointaine.
 func distance_arbre_loin() -> float:
 	return 64.0
+
+
+## Distance où ils passent à leur silhouette d'horizon ; 0 : jamais.
+func distance_arbre_horizon() -> float:
+	return 0.0
+
+
+func maillage_arbre_horizon(p_essence: int, variante: int) -> ArrayMesh:
+	return maillage_arbre(p_essence, variante, true)
+
+
+## Distance où s'arrêtent les ombres des arbres quand un maillage à part les
+## fait (maillage_arbre_ombre) ; 0 : chaque arbre fait la sienne.
+func distance_arbre_ombre() -> float:
+	return 0.0
+
+
+func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
+	return maillage_arbre(p_essence, variante, true)
+
+
+## Buisson au pied d'un arbre poussé en pleine paroi : un maillage (origine au
+## pied de l'arbre, +x vers le vide), ou null. Affichage seulement.
+func maillage_buisson() -> ArrayMesh:
+	return null
+
+
+## Vrai si un carré de relief de ce dénivelé (blocs) porte ombre.
+func ombre_du_relief(_denivele: float) -> bool:
+	return true
+
+
+## Mousse des toits : pas du maillage par bloc (0 : pas de mousse). Coussins,
+## brins et fleurs sont faits par OuvrageMesh (thread).
+func mousse_du_toit() -> int:
+	return 0
 
 
 # --- Herbes, fleurs, rochers -------------------------------------------------------

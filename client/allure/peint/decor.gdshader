@@ -2,6 +2,7 @@
 // COLOR.a : 1 végétal, 0 bois et pierre. UV.x souplesse, UV.y 1 : pétales.
 shader_type spatial;
 render_mode cull_disabled, specular_disabled, world_vertex_coords;
+#define PE_VERT 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
 varying vec3 monde;
 varying vec4 teinte;

@@ -8,9 +8,10 @@ extends RefCounted
 ## en objets. Calculé dans un thread, avec le relief du carré.
 ##
 ## Sommets : COLOR (a = lueur), UV (longueurs en blocs : x le long du fil, y en
-## travers), CUSTOM0 (genre, hasard, ombre, 0).
+## travers), CUSTOM0 (genre, hasard, ombre, mousse). Toit moussu : hasard = bosse
+## du coussin (1 au sommet) ; BRIN : UV.x 1 pétale, UV.y hauteur (0 à 1).
 
-enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE }
+enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN }
 
 ## Blocs dessinés ici ; leur cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
@@ -29,6 +30,17 @@ const EPAISSEUR := 0.13 # rive d'un toit
 const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
+
+## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
+## (par bloc), épaisseur, part couverte, ourlet qui retombe sur la rive.
+const MOUSSE_COUSSIN := 1.35
+const MOUSSE_NAPPE := 0.23
+const MOUSSE_FOND := 0.05
+const MOUSSE_BOSSE := 0.13
+const MOUSSE_PART := 0.76
+const MOUSSE_OURLET := 0.17
+const MOUSSE_SEUIL := 0.42 # au-dessous : bardeaux nus
+const FLEURS_TOIT: Array[Color] = [Color("fff3da"), Color("f7c9b4"), Color("f8d777")]
 
 const COTES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
@@ -50,6 +62,8 @@ var _b: Dictionary
 var _relief: ReliefMesh # sol d'origine, ou null (radeau)
 var _allure: Allure
 var _toits := {} # Vector3i -> bool (gardé)
+var _coussins: FastNoiseLite
+var _nappes: FastNoiseLite
 var _o := Vector3.ZERO # origine du maillage
 
 
@@ -352,7 +366,11 @@ func _dessus_toit(c: Vector3i, h: Array[float]) -> void:
 	var b := Vector3(x1, y_.call(x1, z0), z0)
 	var e := Vector3(x1, y_.call(x1, z1), z1)
 	var f := Vector3(x0, y_.call(x0, z1), z1)
-	_quad(a, b, e, f, [uv_.call(a), uv_.call(b), uv_.call(e), uv_.call(f)], k, Genre.TOIT, 0.5, 0.0)
+	var pas := _allure.mousse_du_toit()
+	if pas > 0:
+		_toit_moussu(c, pas, [x0, x1, z0, z1], y_, uv_, k, bord)
+	else:
+		_quad(a, b, e, f, [uv_.call(a), uv_.call(b), uv_.call(e), uv_.call(f)], k, Genre.TOIT, 0.5, 0.0)
 	var bas := Vector3(0, -EPAISSEUR, 0)
 	if x0 < x or x1 > x + 1.0 or z0 < z or z1 > z + 1.0:
 		_quad(f + bas, e + bas, b + bas, a + bas, [Vector2(x0, z1), Vector2(x1, z1), Vector2(x1, z0), Vector2(x0, z0)],
@@ -365,6 +383,181 @@ func _dessus_toit(c: Vector3i, h: Array[float]) -> void:
 		var l := g.x + g.z
 		_quad(g, i, i + bas, g + bas, [Vector2(l, EPAISSEUR), Vector2(l + g.distance_to(i), EPAISSEUR),
 			Vector2(l + g.distance_to(i), 0), Vector2(l, 0)], rive, Genre.POUTRE, 0.5, 0.0)
+
+
+## Mousse au point (x, z) du monde : [part couverte, bosse du coussin].
+## Fonction pure du lieu : deux pans voisins se rejoignent sans fente.
+func _mousse(x: float, z: float) -> Vector2:
+	if _coussins == null:
+		_coussins = FastNoiseLite.new()
+		_coussins.seed = 57
+		_coussins.noise_type = FastNoiseLite.TYPE_CELLULAR
+		_coussins.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+		_coussins.fractal_type = FastNoiseLite.FRACTAL_NONE
+		_coussins.frequency = MOUSSE_COUSSIN
+		_nappes = FastNoiseLite.new()
+		_nappes.seed = 58
+		_nappes.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		_nappes.fractal_octaves = 3
+		_nappes.fractal_gain = 0.6
+		_nappes.frequency = MOUSSE_NAPPE
+	var d := (_coussins.get_noise_2d(x, z) + 1.0) / 0.80
+	return Vector2(clampf(MOUSSE_PART + _nappes.get_noise_2d(x, z) * 1.25, 0.0, 1.0), clampf(1.0 - d * d, 0.0, 1.0))
+
+
+static func _epaisseur_mousse(m: Vector2) -> float:
+	return smoothstep(MOUSSE_SEUIL - 0.08, 0.72, m.x) * (MOUSSE_FOND + MOUSSE_BOSSE * m.y)
+
+
+## Pan de toit en petites mailles : les coussins de mousse sont de vrais
+## volumes, qui débordent un peu sur la rive ; entre eux, le pan reste nu.
+func _toit_moussu(c: Vector3i, pas: int, bornes: Array, y_: Callable, uv_: Callable, k: Color, bord: Dictionary) -> void:
+	var xs := _mailles(c.x, bornes[0], bornes[1], pas)
+	var zs := _mailles(c.z, bornes[2], bornes[3], pas)
+	const E := 0.07
+	var pts: Array = []
+	for pz: float in zs:
+		var rang: Array = []
+		for px: float in xs:
+			var m := _mousse(px, pz)
+			var e := _epaisseur_mousse(m)
+			var p := Vector3(px, y_.call(px, pz) + e, pz)
+			var dx: float = (y_.call(px + E, pz) - y_.call(px - E, pz)) * 0.5
+			var dz: float = (y_.call(px, pz + E) - y_.call(px, pz - E)) * 0.5
+			if e > 0.0:
+				dx += (_epaisseur_mousse(_mousse(px + E, pz)) - _epaisseur_mousse(_mousse(px - E, pz))) * 0.5
+				dz += (_epaisseur_mousse(_mousse(px, pz + E)) - _epaisseur_mousse(_mousse(px, pz - E))) * 0.5
+			rang.append([p, Vector3(-dx, E, -dz).normalized(), uv_.call(p), _custom(Genre.TOIT, m.y, 0.0, m.x), m])
+		pts.append(rang)
+	for j in zs.size() - 1:
+		for i in xs.size() - 1:
+			for q: Array in [pts[j][i], pts[j][i + 1], pts[j + 1][i + 1], pts[j][i], pts[j + 1][i + 1], pts[j + 1][i]]:
+				_pose(q, k)
+	# Ourlet : la mousse retombe sur la rive des bords libres.
+	var nx := xs.size() - 1
+	var nz := zs.size() - 1
+	for d: Vector3i in bord:
+		if not bord[d]:
+			continue
+		var ligne: Array = []
+		if d.x != 0:
+			for j in nz + 1:
+				ligne.append(pts[j][nx if d.x > 0 else 0])
+		else:
+			for i in nx + 1:
+				ligne.append(pts[nz if d.z > 0 else 0][i])
+		# Au coin de deux bords libres, les deux ourlets se rejoignent en biais.
+		var coins: Array[Vector3] = []
+		coins.resize(ligne.size())
+		var autre := Vector3i(absi(d.z), 0, absi(d.x))
+		if bord[-autre]:
+			coins[0] = -Vector3(autre)
+		if bord[autre]:
+			coins[-1] = Vector3(autre)
+		if d.x < 0 or d.z > 0:
+			ligne.reverse()
+			coins.reverse()
+		# Trois rangs : le bord, le ventre qui dépasse, le bas rentré sous la rive.
+		var rangs: Array = [ligne, [], []]
+		for r in ligne.size():
+			var q: Array = ligne[r]
+			var dehors := Vector3(d) + coins[r]
+			var m: Vector2 = q[4]
+			var part := smoothstep(MOUSSE_SEUIL, 0.62, m.x)
+			var p: Vector3 = q[0]
+			var info := _custom(Genre.TOIT, m.y * 0.75, 0.0, m.x)
+			var tombe := part * MOUSSE_OURLET * (0.55 + 0.75 * m.y)
+			var v := p + dehors * (0.012 + 0.075 * part) - Vector3.UP * tombe * 0.45
+			var w := p + dehors * (0.006 + 0.030 * part) - Vector3.UP * (tombe + 0.02)
+			rangs[1].append([v, (dehors + Vector3.UP * 0.35).normalized(), q[2], info, m])
+			rangs[2].append([w, (dehors - Vector3.UP * 0.55).normalized(), q[2], _custom(Genre.TOIT, 0.12, 0.35, m.x), m])
+		for g in 2:
+			for i in ligne.size() - 1:
+				if (ligne[i][4] as Vector2).x < MOUSSE_SEUIL - 0.06 and (ligne[i + 1][4] as Vector2).x < MOUSSE_SEUIL - 0.06:
+					continue
+				for q: Array in [rangs[g][i + 1], rangs[g][i], rangs[g + 1][i], rangs[g][i + 1], rangs[g + 1][i], rangs[g + 1][i + 1]]:
+					_pose(q, k)
+	_herbes_du_toit(c, y_)
+
+
+static func _mailles(debut: int, lo: float, hi: float, pas: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if lo < debut - 0.001:
+		out.append_array([lo, (lo + debut) * 0.5])
+	for i in pas + 1:
+		out.append(debut + float(i) / pas)
+	if hi > debut + 1.001:
+		out.append_array([(hi + debut + 1.0) * 0.5, hi])
+	return out
+
+
+func _pose(q: Array, k: Color) -> void:
+	p0.append((q[0] as Vector3) - _o)
+	n0.append(q[1])
+	c0.append(k)
+	u0.append(q[2])
+	k0.append(q[3])
+
+
+## Brins et petites fleurs : au faîte surtout, quelques-uns dans les coussins.
+func _herbes_du_toit(c: Vector3i, y_: Callable) -> void:
+	var faite := true
+	var plus_bas := 0
+	for d in COTES:
+		var v := _dessus(c.x + d.x, c.y, c.z + d.z)
+		if not is_nan(v):
+			faite = faite and v <= c.y + 1.001
+			plus_bas += int(v < c.y + 0.5)
+	faite = faite and plus_bas > 0
+	var h := WorldFeatures.hash2(611, c.x, c.z)
+	var touffes := 4 if faite else int(h % 100 < 22)
+	for i in touffes:
+		var r := WorldFeatures.hash2(612 + i, c.x, c.z)
+		var px := c.x + float(r & 0xFF) / 255.0
+		var pz := c.z + float((r >> 8) & 0xFF) / 255.0
+		var m := _mousse(px, pz)
+		if m.x < 0.55 and not faite:
+			continue
+		var o := Vector3(px, y_.call(px, pz) + _epaisseur_mousse(m) - 0.03, pz)
+		var fleur := i % 2 == 1 or (not faite and r % 3 == 0)
+		_touffe_toit(o, r, 1.0 if faite else 0.7, FLEURS_TOIT[(r >> 20) % FLEURS_TOIT.size()] if fleur else Color.BLACK)
+
+
+func _touffe_toit(o: Vector3, r: int, taille: float, petale: Color) -> void:
+	var vert := Color(0.30, 0.44, 0.11, 0.0)
+	var brins := 5
+	for b in brins:
+		var g := WorldFeatures.hash2(640 + b, r & 0xFFFF, r >> 16)
+		var t := TAU * (b + float(g & 0xFF) / 255.0) / brins
+		var d := Vector3(cos(t), 0.0, sin(t))
+		var cote := Vector3(-d.z, 0.0, d.x)
+		var haut := taille * lerpf(0.17, 0.36, float((g >> 8) & 0xFF) / 255.0)
+		var pied := o + d * 0.035
+		var milieu := pied + d * haut * 0.22 + Vector3.UP * haut * 0.62
+		var bout := pied + d * haut * 0.62 + Vector3.UP * haut
+		var info := _custom(Genre.BRIN, float((g >> 16) & 0xFF) / 255.0, 0.0)
+		for v: Array in [[pied - cote * 0.015, 0.0], [pied + cote * 0.015, 0.0], [milieu + cote * 0.012, 0.6],
+				[pied - cote * 0.015, 0.0], [milieu + cote * 0.012, 0.6], [milieu - cote * 0.012, 0.6],
+				[milieu - cote * 0.012, 0.6], [milieu + cote * 0.012, 0.6], [bout, 1.0]]:
+			_pose([v[0], (Vector3.UP + d * 0.3).normalized(), Vector2(0.0, v[1]), info], vert)
+	if petale == Color.BLACK:
+		return
+	var k := petale.srgb_to_linear()
+	k.a = 0.0
+	var a := float(r & 0x3F) / 63.0 * TAU
+	var tete := o + Vector3(cos(a) * 0.05, taille * 0.27, sin(a) * 0.05)
+	var face := (Vector3(cos(a), 1.1, sin(a))).normalized()
+	var u := face.cross(Vector3.RIGHT).normalized()
+	var w := face.cross(u)
+	var info := _custom(Genre.BRIN, 0.5, 0.0)
+	var tige := Vector3(-sin(a), 0.0, cos(a)) * 0.008
+	for v: Array in [[o - tige, 0.0], [o + tige, 0.0], [tete, 0.8]]:
+		_pose([v[0], Vector3.UP, Vector2(0.0, v[1]), info], vert)
+	for i in 6:
+		var p := tete + (u * cos(TAU * i / 6.0) + w * sin(TAU * i / 6.0)) * 0.060
+		var q := tete + (u * cos(TAU * (i + 1) / 6.0) + w * sin(TAU * (i + 1) / 6.0)) * 0.060
+		for v: Vector3 in [tete + face * 0.012, p, q]:
+			_pose([v, face, Vector2(1.0, 0.8 if v == p or v == q else 1.0), info], k)
 
 
 ## Tronc posé : un rondin debout, ou couché s'il en touche un autre à plat.
@@ -458,9 +651,8 @@ func _feu(c: Vector3i) -> void:
 		var t := TAU * i / 8.0
 		var g := float(WorldFeatures.hash2(c.y + i, c.x, c.z) & 0xFF) / 255.0
 		var p := o + Vector3(cos(t), 0.02, sin(t)) * 0.44
-		var r := 0.10 + g * 0.05
-		_cylindre(p - Vector3.UP * 0.08, p + Vector3.UP * (0.07 + g * 0.05), r * 1.15, r * 0.6, 6,
-			pierre.darkened(0.15 + g * 0.2), Genre.METAL)
+		var r := 0.11 + g * 0.045
+		_caillou(p + Vector3.UP * 0.01, Vector3(r * 1.15, r * (0.75 + g * 0.3), r), t, Color(pierre.lerp(Color("8a8074").srgb_to_linear(), 0.75).darkened(g * 0.22), 0.0)) # alpha 0 : sans lueur
 	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
 	for i in 3:
 		var t := TAU * i / 3.0 + 0.4
@@ -475,6 +667,23 @@ func _feu(c: Vector3i) -> void:
 		var k := feu if i > 0 else Color(1.0, 0.85, 0.45, 1.0)
 		_flamme(o + d + Vector3.UP * 0.08, haut, 0.13 if i > 0 else 0.1, k, i)
 	foyers.append(o - _o + Vector3.UP * 0.6)
+
+
+## Pierre ronde du foyer.
+func _caillou(o: Vector3, r: Vector3, tour: float, k: Color) -> void:
+	var b := Basis(Vector3.UP, -tour)
+	var info := _custom(Genre.METAL, 0.5, 0.0)
+	const C := 8
+	for i in range(1, 5):
+		for j in C:
+			var q: Array = []
+			for v: Vector2i in [Vector2i(i, j), Vector2i(i, j + 1), Vector2i(i - 1, j + 1), Vector2i(i, j), Vector2i(i - 1, j + 1), Vector2i(i - 1, j)]:
+				var h := lerpf(-0.35, 1.0, v.x / 4.0) * PI * 0.5
+				var a := TAU * v.y / C
+				var d := Vector3(cos(h) * cos(a), sin(h), cos(h) * sin(a))
+				q.append([o + b * (d * r), (b * (d / r)).normalized(), Vector2(v.y, v.x) * 0.1, info])
+			for v: Array in q:
+				_pose(v, k)
 
 
 func _flamme(o: Vector3, haut: float, r: float, k: Color, rang: int) -> void:
@@ -494,8 +703,9 @@ func _couleur(genre: int, id: int) -> Color:
 	return k
 
 
-static func _custom(genre: int, hasard: float, ombre: float) -> int:
-	return genre | (int(clampf(hasard, 0.0, 1.0) * 255.0) << 8) | (int(clampf(ombre, 0.0, 1.0) * 255.0) << 16)
+static func _custom(genre: int, hasard: float, ombre: float, mousse := 0.0) -> int:
+	return genre | (int(clampf(hasard, 0.0, 1.0) * 255.0) << 8) | (int(clampf(ombre, 0.0, 1.0) * 255.0) << 16) \
+		| (int(clampf(mousse, 0.0, 1.0) * 127.0) << 24)
 
 
 ## Quadrilatère a b c d, dans le sens des aiguilles d'une montre vu de dehors.

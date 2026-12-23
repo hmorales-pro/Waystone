@@ -1,34 +1,45 @@
 extends Node
 ## Carte des hauteurs autour du joueur, lue par l'eau (profondeur, écume), la
 ## prairie (pied des brins) et les ouvrages : r hauteur au-dessus de la mer,
-## g densité de l'herbe, b forêt, a dune (oyats du haut de plage). Fabriquée en tâche de
-## fond à partir de la seed et des blocs construits ; affichage seulement.
+## g densité de l'herbe, b forêt, a dune (oyats du haut de plage) ou, dans l'eau,
+## distance au rivage en blocs (négative). Fabriquée en tâche de fond à partir de la seed et des blocs construits ; affichage seulement.
 
 const COTE := 256
+const PAS_LARGE := 8 # blocs par point de la carte du monde entier
 const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
 const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
+const RIVAGE_MAX := 60.0 # au-delà, c'est le large
 const MARGE := 28.0 # avance du joueur avant une carte neuve
 
 var world: World
 var player: Node3D
 var texture := ImageTexture.new()
+## Tout le monde, à grands pas : r hauteur au-dessus de la mer, g distance au
+## rivage. La mer au loin garde ainsi ses nappes claires le long des côtes.
+var texture_large := ImageTexture.new()
+var _tache_large := -1
 var coin := Vector2i(1 << 30, 0)
 var _tache := -1
 var _out := {}
+var _out_large := {}
 var _sale := false
 var _attente := 0.0
 
 
 func _ready() -> void:
 	texture.set_image(Image.create(COTE, COTE, false, Image.FORMAT_RGBAH))
+	var n := WS.WORLD_SIZE / PAS_LARGE
+	var large := Image.create(n, n, false, Image.FORMAT_RGH)
+	large.fill(Color(-9.0, RIVAGE_MAX, 0.0))
+	texture_large.set_image(large)
 	world.block_changed.connect(func(_p: Vector3i, _id: int) -> void:
 		_sale = true
 		_attente = 0.6)
 
 
 func prete() -> bool:
-	return coin.x != 1 << 30 and _tache < 0
+	return coin.x != 1 << 30 and _tache < 0 and _tache_large == -2
 
 
 func _process(delta: float) -> void:
@@ -42,6 +53,15 @@ func _process(delta: float) -> void:
 		return
 	if player == null or not is_instance_valid(player):
 		return
+	if _tache_large == -1 and coin.x != 1 << 30: # une fois, après la première carte
+		var sl := world.shape
+		var ol := _out_large
+		_tache_large = WorkerThreadPool.add_task(func() -> void: _peindre_large(sl, ol))
+	elif _tache_large >= 0 and WorkerThreadPool.is_task_completed(_tache_large):
+		WorkerThreadPool.wait_for_task_completion(_tache_large)
+		_tache_large = -2
+		texture_large.set_image(_out_large["image"])
+		_out_large.clear()
 	_attente -= delta
 	var c := Vector2(player.global_position.x, player.global_position.z)
 	var loin := c.distance_to(Vector2(coin) + Vector2.ONE * COTE * 0.5) > MARGE
@@ -59,6 +79,32 @@ func _exit_tree() -> void:
 	if _tache >= 0:
 		WorkerThreadPool.wait_for_task_completion(_tache)
 		_tache = -1
+	if _tache_large >= 0:
+		WorkerThreadPool.wait_for_task_completion(_tache_large)
+		_tache_large = -2
+
+
+static func _peindre_large(s: WorldShape, out: Dictionary) -> void:
+	var n := WS.WORLD_SIZE / PAS_LARGE
+	var h := PackedFloat32Array()
+	var rive := PackedFloat32Array()
+	h.resize(n * n)
+	rive.resize(n * n)
+	for z in n:
+		for x in n:
+			var c := s.column((x * 2 + 1) * PAS_LARGE / 2, (z * 2 + 1) * PAS_LARGE / 2)
+			h[z * n + x] = c.x - WS.SEA_LEVEL
+			rive[z * n + x] = 0.0 if c.x >= WS.SEA_LEVEL else RIVAGE_MAX / PAS_LARGE
+	_distances(rive, n)
+	var data := PackedFloat32Array()
+	data.resize(n * n * 2)
+	for i in n * n:
+		data[i * 2] = h[i]
+		# Le rivage passe entre les deux points, pas sur le dernier point de terre.
+		data[i * 2 + 1] = maxf(rive[i] - 0.5, 0.0) * PAS_LARGE
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGH)
+	out["image"] = img
 
 
 static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary) -> void:
@@ -96,7 +142,15 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 			bati[co] = true
 		else: # le sol est descendu : l'herbe le suit
 			v[(co.y - o.y + 1) * n + co.x - o.x + 1] -= float(aplani[co])
-	var pres := _pres_de_l_herbe(cols, n)
+	var pres := PackedFloat32Array() # distance à l'herbe
+	var rive := PackedFloat32Array() # distance à la terre
+	pres.resize(n * n)
+	rive.resize(n * n)
+	for k in n * n:
+		pres[k] = 0.0 if cols[k].z == Blocks.GRASS else 99.0
+		rive[k] = 0.0 if v[k] - 0.5 > WS.SEA_LEVEL else RIVAGE_MAX
+	_distances(pres, n)
+	_distances(rive, n)
 	var nappes := FastNoiseLite.new()
 	nappes.seed = 41
 	nappes.frequency = 0.13
@@ -131,7 +185,7 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 							if bati.has(p + d):
 								dense *= 0.80
 								break
-			var dune := 0.0
+			var dune := -rive[a]
 			if c.z == Blocks.SAND and hx - WS.SEA_LEVEL > OYATS_SEC and not bati.has(p):
 				# Oyats : par bouquets, de plus en plus serrés vers la prairie.
 				dune = 1.0
@@ -154,19 +208,14 @@ static func _au_bord(bati: Dictionary, p: Vector2i) -> bool:
 	return false
 
 
-## Distance de chaque colonne à l'herbe la plus proche (en blocs, approchée),
-## en deux passes.
-static func _pres_de_l_herbe(cols: Array[Vector3i], n: int) -> PackedFloat32Array:
-	var d := PackedFloat32Array()
-	d.resize(n * n)
-	for i in n * n:
-		d[i] = 0.0 if cols[i].z == Blocks.GRASS else 99.0
+## Étend des distances en blocs (0 : la source) à toute la carte, en deux
+## passes ; approchées, assez pour des nappes et des lignes au pinceau.
+static func _distances(d: PackedFloat32Array, n: int) -> void:
 	for z in range(1, n):
 		for x in range(1, n - 1):
 			var i := z * n + x
-			d[i] = minf(d[i], minf(minf(d[i - 1], d[i - n]) + 1.0, minf(d[i - n - 1], d[i - n + 1]) + 1.41))
+			d[i] = minf(d[i], minf(minf(d[i - 1], d[i - n]) + 0.96, minf(d[i - n - 1], d[i - n + 1]) + 1.36))
 	for z in range(n - 2, -1, -1):
 		for x in range(n - 2, 0, -1):
 			var i := z * n + x
-			d[i] = minf(d[i], minf(minf(d[i + 1], d[i + n]) + 1.0, minf(d[i + n + 1], d[i + n - 1]) + 1.41))
-	return d
+			d[i] = minf(d[i], minf(minf(d[i + 1], d[i + n]) + 0.96, minf(d[i + n + 1], d[i + n - 1]) + 1.36))

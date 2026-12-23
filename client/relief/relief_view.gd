@@ -33,6 +33,9 @@ func _ready() -> void:
 	world.block_changed.connect(_on_block_changed)
 	if allure == null:
 		allure = VisualSettings.allure()
+	# Tout est dessiné par les allures : le terrain voxel (sol, eau, blocs, un
+	# maillage par cube) ne sert plus qu'aux collisions et à la visée.
+	world.visible = not allure.terrain_cache()
 
 
 func _exit_tree() -> void:
@@ -132,6 +135,7 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 		a[Mesh.ARRAY_CUSTOM2] = job.cu2.to_byte_array()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, FORMAT)
 		mesh.surface_set_material(0, allure.matiere_relief())
+		var denivele := mesh.get_aabb().size.y
 		if not job.wpos.is_empty():
 			var w := []
 			w.resize(Mesh.ARRAY_MAX)
@@ -144,6 +148,8 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			mesh.surface_set_material(1, allure.matiere_eau())
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
+		if not allure.ombre_du_relief(denivele):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
 	if job.ouvrage != null:
 		var m := job.ouvrage.maillage(allure)
@@ -156,6 +162,10 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			var fumee := allure.fumee(f)
 			if fumee != null:
 				node.add_child(fumee)
+		if allure.terrain_cache():
+			var cubes := _cubes(job)
+			if cubes != null:
+				node.add_child(cubes)
 		job.ouvrage = null
 	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
 	job.liberer_dessin()
@@ -167,6 +177,40 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	_chunks[k] = {"node": node, "body": null, "relief": job}
 	if had_body:
 		_add_body(_chunks[k])
+
+
+## Blocs du carré qu'aucune allure ne redessine (totem, établi, pierres de
+## chemin, feutre, bloc inconnu…), avec les mêmes cubes que le terrain voxel.
+func _cubes(job: ReliefMesh) -> MeshInstance3D:
+	var la := {}
+	var bas := WS.WORLD_HEIGHT
+	var haut := 0
+	for p: Vector3i in job.ed:
+		var c := p - Vector3i(job.x0, 0, job.z0)
+		if c.x < 0 or c.z < 0 or c.x >= ReliefMesh.SIZE or c.z >= ReliefMesh.SIZE or not en_cube(job.ed[p]):
+			continue
+		la[c] = job.ed[p]
+		bas = mini(bas, p.y)
+		haut = maxi(haut, p.y)
+	if la.is_empty():
+		return null
+	# Le mesher demande une bordure d'une case vide autour des données.
+	var cases := VoxelBuffer.new()
+	cases.create(ReliefMesh.SIZE + 2, haut - bas + 3, ReliefMesh.SIZE + 2)
+	for c: Vector3i in la:
+		cases.set_voxel(la[c], c.x + 1, c.y - bas + 1, c.z + 1, VoxelBuffer.CHANNEL_TYPE)
+	var mesher := VoxelMesherBlocky.new()
+	mesher.library = BlockLibrary.get_shared_library()
+	var mi := MeshInstance3D.new()
+	mi.name = "Cubes"
+	mi.mesh = mesher.build_mesh(cases, BlockLibrary.get_shared_materials())
+	mi.position.y = bas
+	return mi
+
+
+## Vrai pour un bloc que seul son cube montre.
+static func en_cube(id: int) -> bool:
+	return Blocks.is_solid(id) and id != Blocks.LEAVES and not ReliefMesh.is_relief(id) and not OuvrageMesh.DESSINES.has(id)
 
 
 func _add_body(c: Dictionary) -> void:

@@ -1,8 +1,11 @@
-// Ouvrages peints : larges planches au fil brossé, bardeaux ronds, pierre et
-// brique adoucies ; du pied (plus sombre, un peu moussu) vers le haut (chaud).
-// UV : longueur en blocs, x le long du fil. CUSTOM0 : genre, hasard, ombre.
+// Ouvrages peints : larges planches au fil brossé, bardeaux ronds sous d'épais
+// coussins de mousse, pierre et brique adoucies ; du pied (plus sombre, un peu
+// moussu) vers le haut (chaud).
+// UV : longueur en blocs, x le long du fil. CUSTOM0 : genre, hasard (toit :
+// bosse du coussin), ombre, mousse (0 à 0,5).
 shader_type spatial;
-render_mode specular_disabled;
+render_mode specular_disabled, cull_disabled;
+#define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform vec3 mousse : source_color = vec3(0.46, 0.58, 0.28);
 uniform sampler2D carte : filter_linear, repeat_disable;
@@ -24,6 +27,11 @@ void vertex() {
 		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
 		VERTEX += o * (genre == 2.0 ? 0.045 : 0.007); // les murs, à peine : leurs panneaux se touchent
 	}
+	if (genre == 9.0) { // brins et fleurs du faîte
+		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
+		VERTEX += o * 0.045;
+		VERTEX.xz += (al_vent(monde) * 0.16 + allure_vent.xy * 0.03) * UV.y * UV.y;
+	}
 	normale = normalize(mat3(MODEL_MATRIX) * NORMAL);
 }
 
@@ -37,6 +45,8 @@ void fragment() {
 	vec2 p = UV;
 	vec3 n = normalize(normale);
 	float bas = 1.0;
+	float mou = 0.0; // mousse, 0 à 1
+	vec3 traverse = vec3(0.0);
 	float touche = texture(pinceau, monde.xz * 0.15 + monde.y * vec2(0.11, 0.17)).g - 0.5;
 	if (genre == 0.0) {
 		float large = 0.40;
@@ -47,7 +57,7 @@ void fragment() {
 		float fil = texture(pinceau, vec2(p.x * 0.035 + ton, y * 0.42 + ton * 5.0)).g - 0.5;
 		float fin = texture(pinceau, vec2(p.x * 0.06 + ton * 3.0, y * 1.6)).a - 0.5;
 		c *= 0.93 + ton * 0.16 + fil * 0.30 + fin * 0.16;
-		c = mix(c, c * vec3(0.94, 0.97, 1.10), al_hash(vec2(rang, 8.0)) * 0.6);
+		c = mix(c, c * vec3(1.08, 0.97, 0.88), al_hash(vec2(rang, 8.0)) * 0.6);
 		// Chaque planche est bombée : claire en haut, ombrée dessous.
 		c *= mix(0.90, 1.07, smoothstep(0.0, 0.9, dans));
 		c *= 1.0 - 0.34 * joint(min(dans, 1.0 - dans) * large, 0.010);
@@ -73,8 +83,25 @@ void fragment() {
 		c *= 0.82 + ton * 0.34 + touche * 0.25;
 		c = mix(c, c * vec3(1.10, 0.92, 0.82), al_hash(cle + 5.0) * 0.7);
 		c *= dessous > 0.5 ? mix(0.62, 0.86, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.92, 1.10, dans / arrondi);
-		float m = smoothstep(0.48, 0.90, texture(pinceau, monde.xz * 0.055 + monde.y * 0.03).r + touche * 0.35);
-		c = mix(c, mousse * (0.80 + ton * 0.35), m * 0.34);
+		// Coussins : le volume vient du maillage ; ici le velours, les touches et
+		// les creux, en trois verts, du sapin des creux au miel des sommets.
+		vec2 pm = p * 0.72;
+		vec4 g1 = texture(pinceau, pm * 0.55);
+		vec4 g2 = texture(pinceau, pm * 1.55 + 0.31);
+		float bosse = clamp(info.y + (0.42 - g1.g) * 0.75 + (0.42 - g2.g) * 0.42, 0.0, 1.0);
+		float bordure = info.w * 2.0 + (g1.a - 0.5) * 0.34 + (g2.a - 0.5) * 0.26;
+		mou = smoothstep(0.42, 0.50, bordure);
+		vec3 creux = vec3(0.075, 0.150, 0.036);
+		vec3 corps = vec3(0.205, 0.330, 0.068);
+		vec3 cime = vec3(0.445, 0.500, 0.120);
+		vec3 vert = mix(mix(creux, corps, smoothstep(0.02, 0.46, bosse)), cime, smoothstep(0.42, 0.98, bosse));
+		vert *= 0.92 + (g2.a - 0.5) * 0.30 + touche * 0.16;
+		vert = mix(vert, vert * vec3(1.28, 0.96, 0.66), smoothstep(0.55, 0.80, texture(pinceau, monde.xz * 0.043 + 0.2).r));
+		c *= 1.0 - 0.45 * smoothstep(0.24, 0.42, bordure) * (1.0 - mou); // l'ombre du coussin sur les bardeaux
+		c = mix(c, vert, mou);
+		vec2 pente = vec2(texture(pinceau, pm * 1.55 + vec2(0.325, 0.31)).g - g2.g, texture(pinceau, pm * 1.55 + vec2(0.31, 0.325)).g - g2.g);
+		n = normalize(n + (vec3(pente.x, 0.0, pente.y) * 2.2 + vec3(0.0, 0.10, 0.0)) * mou);
+		traverse = vec3(0.10, 0.12, 0.02) * mou * bosse;
 	} else if (genre == 3.0) {
 		float rang = floor(p.y / 0.25);
 		float x = p.x + 0.25 * mod(rang, 2.0);
@@ -89,13 +116,19 @@ void fragment() {
 		c *= 0.92 + ton * 0.16 + touche * 0.25;
 		c *= 1.0 - 0.28 * joint(d, 0.016);
 	}
+	if (genre == 9.0) {
+		c = UV.x > 0.5 ? c * mix(0.86, 1.04, smoothstep(0.8, 1.0, UV.y) * 0.3 + 0.7) : c * mix(vec3(0.42, 0.50, 0.42), vec3(1.40, 1.24, 0.95), UV.y);
+		n = normalize(n + vec3(0.0, 0.8, 0.0));
+		traverse = c * 0.55;
+		mou = 1.0 - UV.x * 0.6;
+	}
 	if (genre < 5.0 && genre != 2.0) {
 		// Pied moussu et plus froid ; le haut prend le chaud du ciel.
 		float sol = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).r + PE_MER;
 		float h = mix(2.0, monde.y - sol, peint_carte.w);
 		bas = smoothstep(-0.2, 2.6, h + touche * 1.2);
-		c *= mix(vec3(0.74, 0.80, 0.92), vec3(1.05, 1.01, 0.96), bas);
-		c = mix(c, mousse * 0.72, (1.0 - smoothstep(0.05, 0.75, h + touche * 1.6)) * 0.45);
+		c *= mix(vec3(0.82, 0.82, 0.84), vec3(1.07, 1.02, 0.95), bas);
+		c = mix(c, mousse * 0.72, (1.0 - smoothstep(0.05, 0.75, h + touche * 1.6)) * 0.45 * smoothstep(PE_MER + 1.4, PE_MER + 2.6, monde.y)); // jamais sur un radeau
 	}
 	c *= 1.0 - info.z * 0.35;
 	ALBEDO = c;
@@ -103,14 +136,17 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	pe_touche = touche * 0.32;
-	pe_feuille = vec4(0.0, 0.0, 0.0, 0.20);
+	pe_feuille = vec4(traverse, 0.20);
+	pe_tendre = mix(0.20, 0.30, mou);
+	pe_vert = mou * 0.55;
 	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO) * (1.0 - info.z * 0.35), 1.0);
 	if (genre == 6.0) {
 		// Flamme peinte : trois tons, du jaune pâle au corail.
 		float k = clamp(UV.y + touche * 0.4, 0.0, 1.0);
-		vec3 f = mix(mix(vec3(1.0, 0.90, 0.52), vec3(1.0, 0.62, 0.16), smoothstep(0.15, 0.45, k)), vec3(0.95, 0.30, 0.12), smoothstep(0.55, 0.85, k));
+		vec3 f = mix(mix(vec3(1.0, 0.80, 0.34), vec3(1.0, 0.47, 0.075), smoothstep(0.10, 0.40, k)), vec3(0.90, 0.19, 0.045), smoothstep(0.50, 0.90, k));
 		ALBEDO = vec3(0.0);
-		EMISSION = f * 1.25;
+		pe_feuille = vec4(0.0);
+		EMISSION = f * 1.15;
 	} else {
 		EMISSION = COLOR.rgb * COLOR.a * mix(0.75, 1.5, allure_heure.z);
 	}

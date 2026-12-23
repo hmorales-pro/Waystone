@@ -2,8 +2,10 @@
 // en porte bien plus. Voir prairie.gd.
 shader_type spatial;
 render_mode cull_disabled, specular_disabled, world_vertex_coords;
+#define PE_VERT 0.5
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
+uniform float portee = 46.0;
 varying vec3 monde;
 varying vec3 couleur;
 varying vec3 droit;
@@ -16,9 +18,9 @@ void vertex() {
 	float e = pe_eveil(o);
 	float n = textureLod(pinceau, o.xz * 0.017 + 0.23, 0.0).r;
 	float sorte = textureLod(pinceau, o.xz * 0.0071 + 0.71, 0.0).g;
-	float la = step(mix(0.58, 0.50, e) + h.x * 0.14, n) * step(0.6, k.g) * (1.0 - k.a);
+	float la = step(mix(0.58, 0.50, e) + h.x * 0.14, n) * step(0.6, k.g) * (1.0 - clamp(k.a, 0.0, 1.0));
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
-	float s = la * (1.0 - smoothstep(34.0, 46.0, d)) * mix(0.75, 1.25, h.y);
+	float s = la * (1.0 - smoothstep(portee * 0.74, portee, d)) * mix(0.75, 1.25, h.y);
 	float tige = mix(0.13, 0.30, h.z);
 	vec3 p = vec3(o.x, k.r + PE_MER - 0.02, o.z);
 	float y = r.y / max(length(MODEL_MATRIX[1].xyz), 0.001);
