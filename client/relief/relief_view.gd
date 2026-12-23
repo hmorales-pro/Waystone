@@ -227,14 +227,32 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var shown := _aim_shown(from, dir, length)
 	if _fresh.is_empty():
 		return shown
-	var gone: bool = not shown.is_empty() and _fresh.has(shown["position"]) \
-		and not ShownGround.is_relief(world.get_block(shown["position"]))
-	var hit := world.get_voxel_tool().raycast(from, dir, length, BlockLibrary.GRID_MASK)
-	if hit == null:
-		return {} if gone else shown
-	if gone or (_fresh.has(hit.position) and (shown.is_empty() or hit.distance < float(shown["distance"]))):
-		return {"position": hit.position, "previous": hit.previous_position, "distance": hit.distance, "relief": null}
+	if not shown.is_empty() and _fresh.has(shown["position"]) \
+			and not ShownGround.is_relief(world.get_block(shown["position"])):
+		# Le bloc touché vient de partir : ce qu'il découvre.
+		var behind := world.get_voxel_tool().raycast(from, dir, length, BlockLibrary.GRID_MASK)
+		shown = {} if behind == null else {"position": behind.position, "previous": behind.previous_position,
+			"distance": behind.distance, "relief": null}
+	# Un bloc naturel qui vient d'arriver : son cube, même derrière celui d'un
+	# voisin dont le sol montré est plus bas.
+	var nearest: float = INF if shown.is_empty() else shown["distance"]
+	for pos: Vector3i in _fresh:
+		if not ShownGround.is_relief(world.get_block(pos)):
+			continue
+		var d := BlockInteraction.block_distance(from, dir, pos)
+		if d < nearest and d <= length:
+			nearest = d
+			shown = {"position": pos, "previous": pos + _side_of(from + dir * d - Vector3(pos)), "distance": d, "relief": null}
 	return shown
+
+
+## Côté du cube unité où se trouve ce point de sa surface.
+static func _side_of(p: Vector3) -> Vector3i:
+	var c := p - Vector3.ONE * 0.5
+	var axis := c.abs().max_axis_index()
+	var out := Vector3i.ZERO
+	out[axis] = 1 if c[axis] > 0.0 else -1
+	return out
 
 
 func _aim_shown(from: Vector3, dir: Vector3, length: float) -> Dictionary:
