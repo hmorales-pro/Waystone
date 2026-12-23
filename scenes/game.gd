@@ -50,6 +50,7 @@ const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manqu
 @onready var vehicles: Node3D = $Vehicles
 @onready var bases_root: Node3D = $Bases
 @onready var server: GameServer = $Server
+@onready var welcome: WelcomeLink = $Welcome
 @onready var hud: Hud = $Hud
 @onready var sky: SkyController = $Sky
 @onready var block_lights: BlockLights = $BlockLights
@@ -122,6 +123,8 @@ var drive_statuses_received := 0
 
 func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	welcome.hello_received.connect(_on_hello_received)
+	welcome.join_refused.connect(_on_join_refused)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
 	sky.dawn.connect(_on_dawn)
@@ -151,15 +154,16 @@ func _ready() -> void:
 				else "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
-	# La scène est prête : on se présente au serveur (voir receive_hello).
-	server.request_hello.rpc_id(WS.SERVER_PEER_ID)
+	# La scène est prête : on se présente au serveur (WelcomeLink).
+	welcome.request_hello.rpc_id(WS.SERVER_PEER_ID)
 	if not multiplayer.is_server():
-		# Un hôte d'une autre version peut ne jamais répondre (RPC ignorés).
+		# Un hôte d'avant le nœud Welcome (protocole 29 ou moins) ne répond jamais.
 		get_tree().create_timer(WS.JOIN_TIMEOUT).timeout.connect(_on_join_timeout)
 
 
-## Réponse du serveur à request_hello. Signature à ne jamais changer.
-func receive_hello(info: Dictionary) -> void:
+## Réponse du serveur à request_hello : sa version ({protocol, world_uid}). La
+## même qu'ici : on demande à entrer ; sinon, retour au menu, qui le dit.
+func _on_hello_received(info: Dictionary) -> void:
 	var protocol := int(info.get("protocol", 0))
 	if protocol != WS.PROTOCOL_VERSION:
 		Session.last_error = "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
@@ -167,7 +171,7 @@ func receive_hello(info: Dictionary) -> void:
 		quit_to_menu()
 		return
 	var proof := PlayerToken.proof(Session.get_player_token(), str(info.get("world_uid", "")))
-	server.request_join.rpc_id(WS.SERVER_PEER_ID, {
+	welcome.request_join.rpc_id(WS.SERVER_PEER_ID, {
 		"protocol": WS.PROTOCOL_VERSION,
 		"worldgen_version": WS.WORLDGEN_VERSION,
 		"nickname": Session.get_nickname(),
@@ -176,6 +180,12 @@ func receive_hello(info: Dictionary) -> void:
 		# par le serveur (Appearance.sanitize), qui la renvoie dans world_info.
 		"appearance": Session.get_appearance(),
 	})
+
+
+## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
+func _on_join_refused(reason: String) -> void:
+	Session.last_error = reason
+	quit_to_menu()
 
 
 func _on_join_timeout() -> void:
@@ -318,12 +328,6 @@ static func terrain_notice(info: Dictionary, own_fingerprint: String) -> String:
 	if str(info.get("fingerprint", "")) != own_fingerprint:
 		return "Attention : ton terrain diffère un peu de celui de l'hôte (machines différentes ?). Des blocs peuvent ne pas correspondre."
 	return ""
-
-
-## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
-func receive_join_refused(reason: String) -> void:
-	Session.last_error = reason
-	quit_to_menu()
 
 
 ## Un joueur entre dans la partie : `entry` a la forme d'une entrée de

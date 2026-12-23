@@ -61,8 +61,10 @@ const WORLDGEN_VERSION := 2
 ## et receive_discovery, avec ses faits, et receive_journal_fact ; 28 : les
 ## outils, objets « waystone:axe » et « waystone:pickaxe » et leurs recettes
 ## dans le registre partagé ; 29 : nourrir une bête par request_tend_animal,
-## « te suit » dans les drapeaux de l'instantané).
-const PROTOCOL_VERSION := 29
+## « te suit » dans les drapeaux de l'instantané ; 30 : l'accueil sur son propre
+## nœud, Game/Welcome (WelcomeLink) : request_hello, receive_hello, request_join
+## et receive_join_refused, inchangés, quittent Game et Game/Server).
+const PROTOCOL_VERSION := 30
 
 # --- Ids de blocs -------------------------------------------------------------
 

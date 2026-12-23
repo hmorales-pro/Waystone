@@ -55,6 +55,9 @@ signal fainted(peer_id: int)
 ## GameLink). Il doit avoir le même chemin sur le serveur et sur les clients.
 @export var game: Node
 @export var world: World
+## Accueil des joueurs (nœud Game/Welcome) : leurs demandes d'entrée arrivent
+## par lui, les réponses en partent. Absent d'un serveur d'essai, sans joueur.
+@export var welcome: WelcomeLink
 
 ## Clé de l'hôte avant les pseudos (jalon 2) : sa sauvegarde est reprise par
 ## l'hôte si son pseudo n'en a pas encore.
@@ -143,6 +146,9 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s, règles : %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point, save.rules.display_name()])
 
+	if welcome != null:
+		welcome.hello_requested.connect(_on_hello_requested)
+		welcome.join_requested.connect(_on_join_requested)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 
@@ -192,23 +198,20 @@ func rules() -> WorldRules:
 # --- Connexions ------------------------------------------------------------------
 
 func _on_peer_connected(peer_id: int) -> void:
-	# On attend que le client ait chargé sa scène et demande à entrer
-	# (request_join) avant de lui envoyer quoi que ce soit.
+	# On attend que le client ait chargé sa scène et se présente
+	# (WelcomeLink.request_hello) avant de lui envoyer quoi que ce soit.
 	print("[Serveur] Joueur %d connecté" % peer_id)
 
 
-# Accueil en deux temps. Les signatures de request_hello, receive_hello et
-# request_join ne doivent JAMAIS changer (un RPC dont le nombre d'arguments
-# diffère est ignoré par Godot, sans message) : tout passe dans un
-# dictionnaire qui commence par la version du protocole.
+# Accueil en deux temps, par les seuls messages de WelcomeLink (nœud
+# Game/Welcome), qui ne changent JAMAIS : tout passe dans des dictionnaires qui
+# commencent par la version du protocole.
 
 ## 1. Le client a chargé la scène de partie : on lui dit quelle version on
 ## parle et l'identifiant du monde (pour calculer sa preuve d'identité).
-@rpc("any_peer", "call_local", "reliable")
-func request_hello() -> void:
-	var peer_id := _sender()
+func _on_hello_requested(peer_id: int) -> void:
 	if is_running() and not players.has(peer_id):
-		game.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
+		welcome.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
 
 
 ## 2. Le client demande à entrer : {protocol, worldgen_version, nickname,
@@ -216,9 +219,7 @@ func request_hello() -> void:
 ## propriétaire de ce pseudo sur ce monde ; `appearance` (protocole 16) vient
 ## de son profil, elle est rendue valide (jamais refusée). Le joueur local du
 ## serveur (peer 1) passe par le même chemin.
-@rpc("any_peer", "call_local", "reliable")
-func request_join(data: Dictionary) -> void:
-	var peer_id := _sender()
+func _on_join_requested(peer_id: int, data: Dictionary) -> void:
 	if not is_running() or players.has(peer_id):
 		return
 	var protocol := int(data.get("protocol", 0))
@@ -228,7 +229,7 @@ func request_join(data: Dictionary) -> void:
 	var refusal := check_join(peer_id, protocol, proof, nickname, worldgen)
 	if not refusal.is_empty():
 		print("[Serveur] Entrée refusée à %d (%s) : %s" % [peer_id, nickname, refusal])
-		game.receive_join_refused.rpc_id(peer_id, refusal)
+		welcome.receive_join_refused.rpc_id(peer_id, refusal)
 		if peer_id != WS.SERVER_PEER_ID:
 			# Laisser le message arriver avant de couper.
 			get_tree().create_timer(WS.REFUSED_DISCONNECT_DELAY).timeout.connect(func() -> void:

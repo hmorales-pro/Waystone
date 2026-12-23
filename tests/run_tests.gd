@@ -76,10 +76,8 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
 	"receive_fainted(home: Vector3, base_name: String, where: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_hello(info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_home(base_id: int) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
-	"receive_join_refused(reason: String) : authority, call_local, reliable, 0",
 	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_fact(cat: String, key: String, fact: String, day: int) : authority, call_local, reliable, 0",
@@ -96,6 +94,15 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
+]
+## Messages de l'accueil (WelcomeLink), au même format. Cette liste ne change
+## JAMAIS, même avec un protocole de plus : c'est par eux que deux versions
+## différentes du jeu se disent qu'elles le sont.
+const WELCOME_MESSAGES: Array[String] = [
+	"receive_hello(info: Dictionary) : authority, call_local, reliable, 0",
+	"receive_join_refused(reason: String) : authority, call_local, reliable, 0",
+	"request_hello() : any_peer, call_local, reliable, 0",
+	"request_join(data: Dictionary) : any_peer, call_local, reliable, 0",
 ]
 
 var _failures := 0
@@ -231,6 +238,7 @@ func _run() -> void:
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("messages du serveur : déclarés une seule fois (GameLink), liste figée", _test_game_link)
+	_test("accueil : ses quatre messages seuls sur leur nœud, pour toujours (WelcomeLink)", _test_welcome_link)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
 	_test("modifications : coordonnées et registre", _test_chunk_edits)
@@ -10441,6 +10449,26 @@ func _test_game_link() -> void:
 		names.append(String(key))
 	names.sort()
 	check(written == names, "messages reçus par scenes/game.gd et déclarés dans core/game_link.gd : %s" % _list_gap(written, names))
+
+
+## L'accueil : exactement ces quatre messages, au même endroit dans la scène
+## (/root/Game/Welcome, le chemin passe sur le réseau), et nulle part ailleurs.
+## Deux versions qui se parlent pour de vrai : tools/run_net_test.sh.
+func _test_welcome_link() -> void:
+	var link: GDScript = WelcomeLink
+	var declared := _rpc_rows(link)
+	check(declared == WELCOME_MESSAGES, "core/welcome_link.gd ne change jamais (une autre version du jeu ne saurait plus dire qu'elle l'est) : %s. Un nouveau message va dans core/game_link.gd ou server/game_server.gd"
+		% _list_gap(declared, WELCOME_MESSAGES))
+	var scene: Node = (load("res://scenes/game.tscn") as PackedScene).instantiate()
+	var node := scene.get_node_or_null("Welcome")
+	check(scene.name == &"Game" and node != null and node.get_script() == link and node.get_child_count() == 0,
+		"scenes/game.tscn : l'accueil est le nœud Game/Welcome, avec le script WelcomeLink lui-même")
+	check(node != null and node.get_node_or_null("../Server") is GameServer and node.get_node("../Server").welcome == node,
+		"scenes/game.tscn : le serveur (Game/Server) écoute ce nœud")
+	scene.free()
+	for other: GDScript in [GameLink, GameServer]:
+		var twice: Array = other.get_rpc_config().keys().filter(func(key: StringName) -> bool: return link.get_rpc_config().has(key))
+		check(twice.is_empty(), "%s : messages de l'accueil déclarés une seconde fois : %s" % [other.resource_path, twice])
 
 
 ## Les messages d'un script, au format de GAME_MESSAGES, d'après le réglage

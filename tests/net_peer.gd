@@ -80,6 +80,14 @@ extends SceneTree
 ## (receive_fainted), forces à 6, sac intact, étape du carnet ; l'hôte voit
 ## l'évanouissement de ce client. Chaque chute est envoyée une seule fois : vue
 ## par le serveur et pas comptée, c'est un échec.
+## Deux versions du jeu (--role=version_host / version_client --hote=N
+## --invite=N, monde __test_reseau_version) : l'un des deux processus joue une
+## copie du jeu au protocole d'après, avec un message de plus, rangé en premier,
+## sur Game et sur Game/Server (EXTRA_MESSAGE, écrit par tools/run_net_test.sh).
+## Le client doit lire dans le menu « Version du jeu différente… » avec les deux
+## numéros, tout de suite et non au bout de WS.JOIN_TIMEOUT ; revenu sans la
+## scène de partie, il demande quand même à entrer : le serveur le refuse avec
+## la même phrase, puis coupe. Les quatre messages de l'accueil y passent.
 
 const HOST_NICK := "Hôte test"
 const CLIENT_NICK := "Client test"
@@ -100,6 +108,10 @@ const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
+const WORLD_VERSION := "__test_reseau_version"
+## Message de plus de la copie au protocole d'après, et la phrase attendue.
+const EXTRA_MESSAGE := &"aaa_essai"
+const VERSION_REFUSAL := "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour."
 ## Baies données au client, et appétit que l'hôte lui laisse ensuite (crans).
 const VOYAGE_BERRIES := 2
 const VOYAGE_APPETITE := 4
@@ -194,6 +206,9 @@ const BEASTS_LEAVE := 250.0
 const UNKNOWN_EMOTE := "waystone:inexistante"
 
 var _role := ""
+## Deux versions du jeu : protocole de l'hôte, protocole du client.
+var _host_version := 0
+var _client_version := 0
 ## Émotes relayées par le serveur de l'hôte : [peer, clé].
 var _emotes_relayed: Array = []
 var _session: Node
@@ -220,6 +235,10 @@ func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--role="):
 			_role = arg.trim_prefix("--role=")
+		elif arg.begins_with("--hote="):
+			_host_version = arg.trim_prefix("--hote=").to_int()
+		elif arg.begins_with("--invite="):
+			_client_version = arg.trim_prefix("--invite=").to_int()
 	process_frame.connect(_watch_notices)
 	create_timer(SCENARIO_MAX_SECONDS).timeout.connect(func() -> void:
 		_fail("scénario pas fini au bout de %.0f s" % SCENARIO_MAX_SECONDS))
@@ -315,8 +334,12 @@ func _run() -> void:
 		await _run_voyage_host()
 	elif _role == "voyage_client":
 		await _run_voyage_client()
+	elif _role == "version_host":
+		await _run_version_host()
+	elif _role == "version_client":
+		await _run_version_client()
 	else:
-		_fail("--role=host, client, voyage_host ou voyage_client attendu")
+		_fail("--role=host, client, voyage_host, voyage_client, version_host ou version_client attendu")
 
 
 func _start_game() -> Player:
@@ -2312,14 +2335,122 @@ func _teleport_host(player: Player, pos: Vector3) -> void:
 	sp.start_tracking(Time.get_ticks_msec())
 
 
+# --- Deux versions du jeu --------------------------------------------------------------
+
+## Ce processus joue bien la version attendue `mine` : son numéro, et le message
+## de plus si c'est la copie (le plus grand des deux numéros). Sinon l'essai ne
+## prouverait rien.
+func _is_version(mine: int) -> bool:
+	var copy := mine == maxi(_host_version, _client_version)
+	if _host_version == _client_version or WS.PROTOCOL_VERSION != mine:
+		_fail("versions : hôte %d, client %d, ce processus %d" % [_host_version, _client_version, WS.PROTOCOL_VERSION])
+		return false
+	var counts: Array[int] = []
+	for script: GDScript in [GameLink, GameServer]:
+		if script.get_rpc_config().has(EXTRA_MESSAGE) != copy:
+			_fail("%s : « %s » %s" % [script.resource_path, EXTRA_MESSAGE, "manque" if copy else "en trop"])
+			return false
+		counts.append(script.get_rpc_config().size())
+	_log("protocole %d, %d messages sur Game, %d sur Game/Server" % [mine, counts[0], counts[1]])
+	return true
+
+
+## L'hôte ouvre son monde et attend les deux visites du client : il lui répond,
+## refuse sa demande, et personne n'entre.
+func _run_version_host() -> void:
+	if not _is_version(_host_version):
+		return
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VERSION))
+	if _session.start_host(WORLD_VERSION, SEED, PORT) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	var hellos: Array[int] = []
+	var joins: Array[int] = []
+	var gone: Array[int] = []
+	root.multiplayer.peer_disconnected.connect(func(peer: int) -> void: gone.append(peer))
+	_game = load("res://scenes/game.tscn").instantiate()
+	var link: WelcomeLink = _game.get_node("Welcome")
+	link.hello_requested.connect(func(peer: int) -> void:
+		if peer != WS.SERVER_PEER_ID:
+			hellos.append(peer))
+	link.join_requested.connect(func(peer: int, data: Dictionary) -> void:
+		if peer != WS.SERVER_PEER_ID:
+			joins.append(int(data.get("protocol", 0))))
+	root.add_child(_game)
+	var t0 := Time.get_ticks_msec()
+	while gone.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if gone.size() != 2 or hellos.size() != 2 or joins != [_client_version]:
+		return _fail("le client d'une autre version : %d départ(s), %d salut(s), demandes d'entrée %s" % [gone.size(), hellos.size(), joins])
+	if _game.server.players.keys() != [WS.SERVER_PEER_ID]:
+		return _fail("un client d'une autre version est entré : %s" % [_game.server.players.keys()])
+	_log("deux visites d'un client en protocole %d, refusé : RÉUSSI" % _client_version)
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VERSION))
+	quit(0)
+
+
+func _run_version_client() -> void:
+	if not _is_version(_client_version):
+		return
+	var expected := VERSION_REFUSAL % [_host_version, _client_version]
+	# 1. Comme un joueur : la scène de partie, puis le menu, qui dit pourquoi.
+	if not await _connect():
+		return _fail("pas connecté à l'hôte")
+	_game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(_game)
+	current_scene = _game # le menu la remplace, comme en jeu
+	var t0 := Time.get_ticks_msec()
+	while current_scene == null or current_scene == _game or not current_scene.is_node_ready():
+		if Time.get_ticks_msec() - t0 > TIMEOUT_MS:
+			return _fail("toujours pas de retour au menu")
+		await process_frame
+	var said: String = (current_scene.get_node("%Status") as Label).text
+	if said != expected:
+		return _fail("le menu dit « %s » au lieu de « %s »" % [said, expected])
+	_log("au menu : « %s »" % said)
+	# 2. Sans la scène de partie : il demande à entrer malgré tout.
+	if not await _connect():
+		return _fail("pas reconnecté à l'hôte")
+	var bare := Node.new()
+	bare.name = "Game"
+	var link := WelcomeLink.new()
+	link.name = "Welcome"
+	bare.add_child(link)
+	root.add_child(bare)
+	var hello := {}
+	var refusals: Array[String] = []
+	link.hello_received.connect(func(info: Dictionary) -> void: hello.merge(info))
+	link.join_refused.connect(func(reason: String) -> void: refusals.append(reason))
+	link.request_hello.rpc_id(WS.SERVER_PEER_ID)
+	t0 = Time.get_ticks_msec()
+	while hello.is_empty() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if hello.get("protocol") != _host_version or str(hello.get("world_uid", "")).is_empty():
+		return _fail("réponse de l'hôte : %s" % hello)
+	link.request_join.rpc_id(WS.SERVER_PEER_ID, {"protocol": WS.PROTOCOL_VERSION, "nickname": CLIENT_NICK})
+	t0 = Time.get_ticks_msec()
+	while _is_connected() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if refusals != [expected] or _is_connected():
+		return _fail("refus de l'hôte : %s, encore connecté : %s" % [refusals, _is_connected()])
+	_log("l'hôte refuse l'entrée avec la même phrase, puis coupe : RÉUSSI")
+	bare.free()
+	_session.stop()
+	quit(0)
+
+
+func _is_connected() -> bool:
+	return root.multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
 func _connect() -> bool:
 	if _session.join(WS.DEFAULT_ADDRESS, PORT) != OK:
 		return false
 	var t0 := Time.get_ticks_msec()
-	while root.multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED \
-			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while not _is_connected() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	return root.multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+	return _is_connected()
 
 
 func _remove_world() -> void:

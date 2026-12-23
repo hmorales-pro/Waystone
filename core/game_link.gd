@@ -1,7 +1,8 @@
 class_name GameLink
 extends Node
 ## Tous les messages du serveur vers un joueur (receive_*), déclarés une seule
-## fois : nom, arguments, fiabilité, canal. Corps vides ; la scène qui les
+## fois : nom, arguments, fiabilité, canal. Seuls les deux de l'accueil sont
+## ailleurs, sur leur propre nœud (WelcomeLink). Corps vides ; la scène qui les
 ## reçoit hérite de cette classe et redéfinit ceux qu'elle traite, SANS répéter
 ## l'annotation : Godot garde alors le réglage hérité, et une annotation répétée
 ## l'emporterait sur celle-ci sans rien dire. scenes/game.gd les redéfinit tous.
@@ -20,19 +21,8 @@ extends Node
 
 # --- Entrée dans un monde ------------------------------------------------------------
 
-## Signature à ne jamais changer (accueil entre deux versions du jeu).
-@rpc("authority", "call_local", "reliable")
-func receive_hello(_info: Dictionary) -> void:
-	pass
-
-
 @rpc("authority", "call_local", "reliable")
 func receive_world_info(_info: Dictionary) -> void:
-	pass
-
-
-@rpc("authority", "call_local", "reliable")
-func receive_join_refused(_reason: String) -> void:
 	pass
 
 
