@@ -1448,7 +1448,10 @@ du joueur, et la main nue n'est jamais ralentie.
     clic ;
   - **pioche** (`waystone:behind`) : le bloc d'origine du même id juste
     derrière, sur l'axe principal du regard (œil → centre du bloc), `extra` 1 :
-    on creuse deux fois plus vite.
+    on creuse deux fois plus vite. Un bloc **à côté du joueur et à hauteur de
+    son corps** (son centre entre les pieds et l'œil) se creuse toujours à
+    plat : à moins de 0,6 bloc du mur, l'œil plonge vers le bloc du bas d'un
+    tunnel, et l'axe principal prendrait le sol au lieu du bloc de derrière.
 - Chaque bloc en plus repasse **les mêmes refus** que `handle_break` (refus
   communs, bloc inconnu, incassable, zone d'une pierre, base d'un autre, sac
   plein ; les contrôles de `handle_break` sont sortis dans une fonction). Le
@@ -1965,7 +1968,8 @@ corps n'est relevé que sur `report_position` (§7.2).
   sans gain) ; la série s'arrête au premier refus
   (zone d'une pierre, base d'un autre, sac plein) ; sans hache, rien de plus.
 - Pioche : le bloc d'origine de même id derrière, sur l'axe du regard ; jamais
-  un bloc posé ni un autre id.
+  un bloc posé ni un autre id ; debout collé au mur, le bloc du bas d'un tunnel
+  donne celui de derrière, jamais le sol.
 - Jamais consommés ; un seul de chaque ; main nue inchangée (même cadence).
 
 ### Étape 11 : nourrir (facultative)

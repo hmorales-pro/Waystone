@@ -10618,6 +10618,28 @@ func _test_tool_effects() -> void:
 		check(ToolEffects.cells(pick, at, eye) == [at + d], "pioche vers %s : la case derrière (%s)" % [d, ToolEffects.cells(pick, at, eye)])
 	check(ToolEffects.cells(pick, at, center + Vector3(2, 2, 2)) == [at + Vector3i.LEFT]
 		and ToolEffects.cells(pick, at, center + Vector3(1, 2, 2)) == [at + Vector3i.FORWARD], "à égalité : à plat plutôt que vers le bas")
+	# Tunnel d'un bloc sur deux : l'œil du joueur debout devant le mur, de collé
+	# à lui jusqu'à deux blocs, au milieu ou contre un côté du passage.
+	var flat := true
+	var steep := ""
+	for d: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+		var side := Vector3(d.z, 0.0, d.x)
+		for gap: float in [WS.PLAYER_RADIUS, 0.4, 0.5, 0.59, 0.61, 1.0, 2.0]:
+			for off: float in [-0.2, 0.0, 0.2]:
+				var feet := Vector3(center.x, at.y, center.z) - Vector3(d) * (0.5 + gap) + side * off
+				var eye := feet + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+				for level in 2:
+					var wall := at + Vector3i(0, level, 0)
+					var got := ToolEffects.cells(pick, wall, eye)
+					if got != [wall + d]:
+						flat = false
+						steep = "vers %s, œil à %.2f du mur, étage %d : %s" % [d, gap, level, got]
+				# Le sol devant ses pieds, à moins d'un bloc : il creuse vers le bas.
+				if gap <= 1.0:
+					flat = flat and ToolEffects.cells(pick, at + Vector3i.DOWN, eye) == [at + Vector3i.DOWN * 2]
+	check(flat, "pioche dans un tunnel : le bloc de derrière en bas comme en haut, le sol seulement si on le vise (%s)" % steep)
+	var above_it := Vector3(center.x + 0.3, at.y + 1 + WS.PLAYER_EYE_HEIGHT, center.z - 0.3)
+	check(ToolEffects.cells(pick, at, above_it) == [at + Vector3i.DOWN], "debout sur le bloc : celui de dessous")
 	check(ToolEffects.cells(pick, at, center).is_empty() and ToolEffects.cells({}, at, center + Vector3.ONE).is_empty()
 		and ToolEffects.cells({"family": "waystone:wood", "effect": "pack:vol", "extra": 4}, at, center + Vector3.ONE).is_empty()
 		and ToolEffects.cells({"effect": "waystone:column", "extra": 0}, at, center + Vector3.ONE).is_empty(), "sans effet connu : aucune case")
@@ -17937,6 +17959,15 @@ func _test_solo_tools() -> void:
 			and world.get_block(rock - from) == Blocks.AIR and world.get_block(rock - from * 2) == Blocks.STONE,
 			"pioche, l'œil côté %s : le bloc visé et celui de derrière" % from)
 		heal.call()
+	# Debout devant le mur, collé à lui ou au milieu de la case voisine : le
+	# bloc du bas donne celui de derrière, le sol du tunnel reste.
+	for gap: float in [WS.PLAYER_RADIUS, 0.5]:
+		_teleport(player, Vector3(rock) + Vector3(-gap, 0.0, 0.5))
+		_set_inventory({"waystone:pickaxe": 1})
+		check(server.handle_break(me, rock) == "" and sp.inventory.get_count(Blocks.STONE) == 2
+			and world.get_block(rock + Vector3i.RIGHT) == Blocks.AIR and world.get_block(rock + Vector3i.DOWN) == Blocks.STONE,
+			"pioche, bloc du bas à %.1f de l'œil : celui de derrière, pas le sol" % gap)
+		heal.call()
 	look.call(Vector3i.LEFT)
 	var behind := rock + Vector3i.RIGHT
 	for id: int in [Blocks.COAL_ORE, Blocks.CUT_STONE, Blocks.UNKNOWN + 5000]:
@@ -17984,6 +18015,15 @@ func _test_solo_tools() -> void:
 	server._set_block(foot + Vector3i.DOWN, world.shape.block_at(foot.x, foot.y - 1, foot.z))
 	player.interaction.target = null
 
+	# Clic maintenu : la même cadence à la main et avec l'outil.
+	var bare: Array = await _hold_break_gaps(foot + Vector3i(3, 40, 0), {})
+	var tooled: Array = await _hold_break_gaps(foot + Vector3i(3, 40, 0), {"waystone:pickaxe": 1})
+	var ticks := ceili(WS.BLOCK_ACTION_REPEAT * Engine.physics_ticks_per_second)
+	var steady := func(gaps: Array) -> bool: # le clic peut arriver un pas plus tôt ou plus tard
+		return gaps.size() == HELD_REPEATS and gaps.all(func(n: int) -> bool: return absi(n - ticks) <= 1)
+	check(steady.call(bare), "main nue, clic gardé : un coup toutes les %.2f s (pas de physique entre deux coups : %s)" % [WS.BLOCK_ACTION_REPEAT, bare])
+	check(steady.call(tooled) and tooled.slice(1) == bare.slice(1), "avec la pioche : la même cadence (%s)" % [tooled])
+
 	# Fabriquer : à l'établi, notée au carnet, et plus proposée ensuite.
 	var spot := foot + Vector3i(3, 40, 0)
 	server._set_block(spot, Blocks.WORKBENCH)
@@ -18020,6 +18060,52 @@ func _test_solo_tools() -> void:
 	hud.clear_notifications()
 	_teleport(player, back)
 	player.flying = false
+
+
+## Coups répétés attendus d'un clic gardé (_hold_break_gaps), après l'appui.
+const HELD_REPEATS := 4
+
+
+## Garde le clic gauche, en vol, sur une pierre posée en `stone` et remise à
+## chaque coup, avec `items` dans le sac : pas de physique entre deux coups de
+## la répétition (le premier écart part de l'appui).
+func _hold_break_gaps(stone: Vector3i, items: Dictionary) -> Array:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	# Fenêtre de jeu ordinaire, comme pour la roue des émotes : le clic au
+	# centre ne doit pas tomber sur la barre de blocs.
+	var window_size := root.size
+	root.size = Vector2i(1280, 720)
+	var yaw := player.rotation.y
+	var pitch := player.head.rotation.x
+	player.rotation.y = 0.0
+	player.head.rotation.x = 0.0
+	_teleport(player, Vector3(stone) + Vector3(0.5, 0.5 - WS.PLAYER_EYE_HEIGHT, 3.5))
+	_set_inventory(items)
+	server._set_block(stone, Blocks.STONE)
+	await _frames(3)
+	check(player.interaction.target == stone, "la pierre est sous le réticule (%s)" % [player.interaction.target])
+	var at := []
+	var on_action := func(_peer: int, action: String, pos: Vector3i, refusal: String) -> void:
+		if action == "casser" and pos == stone and refusal.is_empty():
+			at.append(Engine.get_physics_frames())
+			server._set_block(stone, Blocks.STONE)
+	server.block_action.connect(on_action)
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	# Une demi-répétition de plus : la dernière attendue passe, pas la suivante.
+	for i in int((HELD_REPEATS + 0.5) * ceili(WS.BLOCK_ACTION_REPEAT * Engine.physics_ticks_per_second)):
+		await physics_frame
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(2)
+	server.block_action.disconnect(on_action)
+	server._set_block(stone, Blocks.AIR)
+	root.size = window_size
+	player.rotation.y = yaw
+	player.head.rotation.x = pitch
+	var gaps := []
+	for i in range(1, at.size()):
+		gaps.append(int(at[i]) - int(at[i - 1]))
+	return gaps
 
 
 ## Arbre d'origine le plus proche du départ dont le tronc a `height` blocs, sans
