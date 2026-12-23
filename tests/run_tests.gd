@@ -262,7 +262,15 @@ func _run() -> void:
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
 	_test("style mid-poly : apparences des blocs, atlas du style sans grain", _test_block_looks)
 	_test("style mid-poly : pierres de minerai lisibles, icônes des blocs", _test_ore_stones_and_icons)
-	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
+	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
+	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
+	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
+	_test("sol montré : sauvegardes inchangées, une partie en cubes et une en relief écrivent la même chose", _test_shown_saves)
+	_test("cubes (--relief=0) : éléments décoratifs sur sol intact, déterministes", _with_relief.bind(false, _test_surface_props))
+	_test("relief sans cubes : éléments décoratifs au pied sur le sol montré, sol intact, déterministes",
+		_with_relief.bind(true, _test_surface_props_relief))
+	_test("relief sans cubes : arbres entiers, entamés, abattus, déterministes", _test_forest)
+	_test("relief sans cubes : ce que porte la bibliothèque du terrain (sol, feuillage, ouvrages)", _test_world_library)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
@@ -347,6 +355,10 @@ func _run() -> void:
 	await _test_async("souvenirs en partie : gagnés à la contrée, vétéran, profil, Mon Passeur, serveur", _test_solo_souvenirs)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
 	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
+	await _test_async("relief sans cubes en partie : pente montée et descendue, chute, sol absent, casser, poser, branche basse",
+		_test_solo_slopes)
+	await _test_async("partie solo en cubes (--relief=0) : départ, casser, poser, refus, boules de feuillage et leurs ombres",
+		_test_solo_cubes)
 	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
 	_stop_game()
 
@@ -1412,7 +1424,8 @@ func _test_waystone_display() -> void:
 ## prend), il n'y touche pas et les rayons sont dessinés quand même ; une
 ## caméra dans la colonne d'un rayon ne le voit pas.
 func _test_waystone_beams_styles() -> void:
-	var saved := [VisualSettings._known, VisualSettings._midpoly, VisualSettings._quality, VisualSettings._quality_explicit]
+	VisualSettings.relief() # lu une fois, au lancement
+	var saved := [VisualSettings._known, VisualSettings._midpoly, VisualSettings._quality, VisualSettings._quality_explicit, VisualSettings._relief]
 	var mat := MidPolyStyle.dress_material()
 	MidPolyStyle.clear_dress_ignition()
 	var copy := Waystones.from_network({"stones": [{"key": "waystone:stone.1_1", "pos": Vector3i(300, 40, 300), "lit": true}],
@@ -1466,6 +1479,7 @@ func _test_waystone_beams_styles() -> void:
 	VisualSettings._midpoly = saved[1]
 	VisualSettings._quality = saved[2]
 	VisualSettings._quality_explicit = saved[3]
+	VisualSettings._relief = saved[4]
 
 # --- Pierres de chemin : emplacements (jalon 9, étape 2) ----------------------------
 
@@ -5434,13 +5448,16 @@ func _test_solo_animals() -> void:
 		var feet := Vector3i(still.column.x, still.feet, still.column.y)
 		var before: int = _game.world.get_block(feet)
 		var heights: Array[float] = []
+		var off := 0.0 # écart entre ses pieds et le sol tel qu'il est affiché
 		for block_id: int in [before, Blocks.STONE, before]:
 			_game.world.apply_block_change(feet, block_id)
 			await _frames(60)
 			var v := field.view_of(still.net_id, still.generation)
+			var face := still.feet + int(block_id == Blocks.STONE)
 			heights.append(v.position.y - still.feet if v != null else INF)
-		check(absf(heights[0]) < 0.1 and absf(heights[1] - 1.0) < 0.1 and absf(heights[2]) < 0.1,
-			"bloc posé sous elle, puis cassé : elle monte dessus et redescend (%s)" % [heights])
+			off = maxf(off, absf(v.position.y - _game.world.feet_y(v.position.x, v.position.z, face)) if v != null else INF)
+		check(off < 0.1 and heights[1] > heights[0] + 0.5 and absf(heights[2] - heights[0]) < 0.05,
+			"bloc posé sous elle, puis cassé : elle monte dessus et redescend, les pieds sur ce qu'on voit (%s, écart %.2f)" % [heights, off])
 	await _touch_a_beast(player)
 	k.frozen = false
 	# Le joueur s'en va au loin : elles dorment.
@@ -8387,6 +8404,8 @@ func _test_quality_presets() -> void:
 			"%s : ombres des éléments près du joueur" % level)
 		check(int(q["props_density"]) > 0 and int(q["props_density"]) <= WS.PER_MILLE, "%s : densité" % level)
 		check([0, 4, MidPolyStyle.EDGE_SAMPLES_MAX].has(int(q["edge_samples"])), "%s : passe des arêtes" % level)
+		check(int(q["relief_jobs"]) >= 1 and int(q["relief_per_frame"]) >= 1 and float(q["tree_lod_distance"]) > 0.0
+			and float(q["tree_lod_distance"]) < WS.VIEW_DISTANCE, "%s : calcul du relief et arbres lointains" % level)
 		check(int(q["ssao_quality"]) < RenderingServer.ENV_SSAO_QUALITY_ULTRA
 			and int(q["soft_shadow_quality"]) <= RenderingServer.SHADOW_QUALITY_SOFT_ULTRA, "%s : SSAO et ombres valides" % level)
 		# Le Passeur : ombre seulement de près (jamais plus loin que la version
@@ -8424,6 +8443,17 @@ func _test_quality_presets() -> void:
 	var u := VisualSettings.parse_args(PackedStringArray(["--style=voxel", "--qualite=ultra"]))
 	check(u["midpoly"] == WS.MIDPOLY_STYLE and u["quality"] == WS.QUALITY_DEFAULT and u["warnings"].size() == 2,
 		"valeurs inconnues : ignorées, avec un avertissement chacune")
+	# Relief sans cubes par défaut, cubes en repli ; allure par défaut lisible.
+	check(WS.RELIEF_STYLE and d["relief"] == true and d["allure"] == WS.ALLURE_DEFAULT, "sans argument : relief sans cubes, allure par défaut")
+	var r := VisualSettings.parse_args(PackedStringArray([WS.RELIEF_OFF_ARG, WS.ALLURE_ARG + "exemple"]))
+	check(r["relief"] == false and r["allure"] == "exemple" and r["warnings"].is_empty(), "--relief=0 et --allure=exemple")
+	check(VisualSettings.charger_allure(WS.ALLURE_DEFAULT).nom == WS.ALLURE_DEFAULT
+		and VisualSettings.charger_allure("exemple").nom == "exemple", "allures trouvées par leur nom")
+	var style := VisualSettings._midpoly
+	VisualSettings._midpoly = false # ce que prend le moteur Compatibility
+	check(not VisualSettings.relief() and BlockLibrary.get_world_library() == BlockLibrary.get_shared_library(),
+		"moteur Compatibility et style blocs : les cubes, d'office")
+	VisualSettings._midpoly = style
 	check(not d["quality_explicit"] and b["quality_explicit"] and not u["quality_explicit"],
 		"--qualite= donné : réglage explicite (valeur inconnue : non)")
 	# Style blocs sans --qualite= : l'ancien aspect (ombres du soleil de
@@ -10258,6 +10288,16 @@ func _test_midpoly_ambience() -> void:
 		check(ok, "maillage %d : %s" % [kind, "bois brun, normales vraies" if wood else "végétation, normales vers le haut"])
 
 
+## Joue `fn` avec le relief sans cubes (ou les cubes), puis remet le réglage du
+## lancement.
+func _with_relief(on: bool, fn: Callable) -> void:
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep := VisualSettings._relief
+	VisualSettings._relief = on
+	fn.call()
+	VisualSettings._relief = keep
+
+
 func _test_surface_props() -> void:
 	var shape := WorldShape.new(TEST_SEED)
 	var edits := ChunkEdits.new()
@@ -10369,6 +10409,536 @@ func _test_surface_props() -> void:
 	shown.erase(center)
 	var with_missing := SurfaceProps.keys_to_build(center, radius, shown, {}, {edge: true})
 	check(with_missing == ([edge, center] as Array[Vector2i]), "modifiés d'abord, puis les manquants")
+
+
+# --- Relief sans cubes : le sol montré (ShownGround) ----------------------------------
+
+## Colonnes de terre ferme tirées au sort (toujours les mêmes) autour du départ
+## et en montagne : là où les pentes sont les plus fortes.
+func _shown_sites(shape: WorldShape, count: int, seed_value: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var spawn := shape.find_spawn_point()
+	while out.size() < count:
+		var c := Vector2i(floori(spawn.x) + rng.randi_range(-150, 150), floori(spawn.z) + rng.randi_range(-150, 150))
+		if out.size() % 2 == 1:
+			c = Vector2i(rng.randi_range(100, WS.WORLD_SIZE - 100), rng.randi_range(100, WS.WORLD_SIZE - 100))
+			if shape.column(c.x, c.y).y != Biomes.MOUNTAINS:
+				continue
+		if shape.surface_height(c.x, c.y) > WS.SEA_LEVEL + 2:
+			out.append(c)
+	return out
+
+
+## Trous, tas et ouvrages posés au hasard (toujours les mêmes) dans le carré `key`.
+func _shown_edits(shape: WorldShape, key: Vector2i, count: int) -> ChunkEdits:
+	var edits := ChunkEdits.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var kinds: Array[int] = [Blocks.AIR, Blocks.AIR, Blocks.DIRT, Blocks.PLANKS, Blocks.LEAVES, Blocks.STONE, Blocks.AIR, Blocks.GLASS]
+	for i in count:
+		var x := key.x * 16 + rng.randi_range(0, 15)
+		var z := key.y * 16 + rng.randi_range(0, 15)
+		var id := kinds[i % kinds.size()]
+		var h := shape.surface_height(x, z)
+		var y := h - 1 - rng.randi_range(0, 2) if id == Blocks.AIR else h + rng.randi_range(0, 2)
+		edits.set_block(Vector3i(x, y, z), id, shape.block_at(x, y, z))
+	return edits
+
+
+func _edits_content(edits: ChunkEdits, key: Vector2i) -> Dictionary:
+	return edits.collect_columns(key * 16 - Vector2i(8, 8), key * 16 + Vector2i(24, 24))
+
+
+func _test_shown_ground() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	# Une colonne n'a qu'un calcul : les blocs sont ceux d'avant (l'empreinte,
+	# figée ailleurs, le dit aussi), la part de bloc est coupée par l'arrondi.
+	var columns_bad := 0
+	for c in _shown_sites(shape, 200, 3):
+		var f := shape.column_f(c.x, c.y)
+		if shape.column(c.x, c.y) != Vector3i(int(f.x), int(f.y), int(f.z)) or f.w < 0.0 or f.w > 1.0:
+			columns_bad += 1
+	check(columns_bad == 0, "column() et column_f() : la même colonne (%d fautes)" % columns_bad)
+	# La même hauteur, à l'écran, au serveur, dans un thread, avec ou sans
+	# mémoire, sur un carré plein de trous, de tas et d'ouvrages.
+	var spawn := shape.find_spawn_point()
+	var worst := 0.0
+	var compared := 0
+	var holes := 0
+	for key: Vector2i in [Vector2i(floori(spawn.x / 16.0), floori(spawn.z / 16.0)), Vector2i(_shown_sites(shape, 2, 9)[1]) / 16]:
+		var edits := _shown_edits(shape, key, 90)
+		var content := _edits_content(edits, key)
+		var square := ReliefMesh.new()
+		square.build(shape, edits, key)
+		var other := ReliefMesh.new()
+		WorkerThreadPool.wait_for_task_completion(WorkerThreadPool.add_task(func() -> void: other.build(shape, edits, key)))
+		check(not square.pos.is_empty() and square.pos == other.pos and square.cells == other.cells,
+			"carré %s : le même calculé dans un thread (%d triangles)" % [key, square.cells.size()])
+		var world := World.new() # sans relief affiché : comme un serveur dédié
+		world.shape = shape
+		world.edits = edits
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 21
+		for i in 500:
+			var x := key.x * 16 + rng.randf_range(1.5, 14.5)
+			var z := key.y * 16 + rng.randf_range(1.5, 14.5)
+			var top := float(shape.surface_height(floori(x), floori(z))) + rng.randf_range(-3.0, 4.0)
+			var a := square.floor_below(x, z, top)
+			var b := world.shown_floor(x, z, top)
+			var c := ShownGround.floor_at(shape, edits, x, z, top)
+			if is_nan(a) and is_nan(b) and is_nan(c):
+				holes += 1
+				continue
+			compared += 1
+			worst = maxf(worst, INF if is_nan(a) or is_nan(b) or is_nan(c) else maxf(absf(a - b), absf(a - c)))
+		check(_edits_content(edits, key) == content, "carré %s : lire le sol montré ne change aucun bloc" % key)
+		# Un bloc change : les fenêtres gardées par le monde le voient aussitôt.
+		var stale := 0
+		for i in 40:
+			var x := key.x * 16 + rng.randi_range(2, 13)
+			var z := key.y * 16 + rng.randi_range(2, 13)
+			var p := Vector3i(x, shape.surface_height(x, z) - 1 - i % 3, z)
+			world.shown_floor(x + 0.5, z + 0.5, 300.0)
+			world.apply_block_change(p, Blocks.AIR if world.get_block(p) != Blocks.AIR else Blocks.DIRT)
+			for d: Vector2 in [Vector2(0.5, 0.5), Vector2(1.4, 0.5), Vector2(-0.4, 0.2)]:
+				var here := world.shown_floor(x + d.x, z + d.y, 300.0)
+				if absf(here - ShownGround.floor_at(shape, edits, x + d.x, z + d.y, 300.0)) > 0.001:
+					stale += 1
+		check(stale == 0, "carré %s : à jour dès qu'un bloc change (%d hauteurs périmées)" % [key, stale])
+		world.free()
+	check(compared > 600 and worst < 0.001, "affichage, serveur et calcul direct : la même hauteur (%d points, écart %.5f ; %d sans sol)"
+		% [compared, worst, holes])
+	# Écart à la grille : un demi-bloc en terrain plat, WS.SHOWN_GAP au plus.
+	var flat := 0.0
+	var steep := 0.0
+	for c in _shown_sites(shape, 1500, 4):
+		var h := shape.surface_height(c.x, c.y)
+		var y := ShownGround.surface_y(shape, c.x + 0.37, c.y + 0.61)
+		steep = maxf(steep, absf(y - h))
+		var level := true
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				level = level and shape.surface_height(c.x + dx, c.y + dz) == h
+		if level:
+			flat = maxf(flat, absf(y - h))
+	check(flat > 0.0 and flat <= WS.RELIEF_HALF_STEP + 0.001, "terrain plat : à un demi-bloc au plus de la grille (%.2f)" % flat)
+	check(steep <= WS.SHOWN_GAP, "pentes : à %.1f blocs au plus de la grille (%.2f)" % [WS.SHOWN_GAP, steep])
+
+
+## Coins du passage de `tall` cases au-dessus de `y` dans la colonne (x, z) : le
+## plus petit écart entre le plafond et le sol montrés.
+func _shown_room(g: ShownGround, x: int, y: int, z: int, tall: int) -> float:
+	var room := INF
+	for k in 4:
+		var cx := x - g.x0 + (k & 1)
+		var cz := z - g.z0 + (k >> 1)
+		room = minf(room, g.corner(cx, y + tall, cz).y - g.corner(cx, y, cz).y)
+	return room
+
+
+## Largeur du plus gros cylindre debout (le corps du Passeur) qui passe entre
+## quatre coins d'un puits.
+func _round_room(ring: Array) -> float:
+	var best := 0.0
+	var middle: Vector3 = (ring[0] + ring[1] + ring[2] + ring[3]) * 0.25
+	for i in range(-4, 5):
+		for j in range(-4, 5):
+			var c := Vector2(middle.x + i * 0.03, middle.z + j * 0.03)
+			var r := INF
+			for k in 4:
+				var a := Vector2(ring[k].x, ring[k].z)
+				var b := Vector2(ring[(k + 1) % 4].x, ring[(k + 1) % 4].z)
+				r = minf(r, c.distance_to(Geometry2D.get_closest_point_to_segment(c, a, b)))
+			best = maxf(best, 2.0 * r)
+	return best
+
+
+## Ce qui laisse passer le Passeur dans les blocs le laisse passer dans le sol
+## montré : galerie de deux blocs de haut, puits d'un bloc de côté, maison de
+## deux blocs sous un toit de planches, sur toutes les pentes.
+func _test_shown_passages() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var gallery := INF
+	var well := INF
+	var house := INF
+	var cellar := INF
+	var moved := 0.0
+	var galleries := 0
+	for c in _shown_sites(shape, 100, 6):
+		var h := shape.surface_height(c.x, c.y)
+		# Galerie vers +x, au niveau du sol de `c` ou deux blocs dessous.
+		var y := h - (2 if galleries % 2 == 0 else 0)
+		var edits := ChunkEdits.new()
+		for k in 6:
+			for up in 2:
+				var p := Vector3i(c.x + k, y + up, c.y)
+				edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+		var g := ShownGround.new()
+		g.read(shape, edits, c.x, c.y - 1, 6)
+		for k in range(0, 6):
+			var top := shape.surface_height(c.x + k, c.y)
+			if top <= y + 2: # à ciel ouvert
+				continue
+			galleries += 1
+			gallery = minf(gallery, _shown_room(g, c.x + k, y, c.y, 2))
+		# Puits d'un bloc de côté : écart entre ses parois, à chaque hauteur.
+		edits = ChunkEdits.new()
+		for k in 5:
+			edits.set_block(Vector3i(c.x, h - 1 - k, c.y), Blocks.AIR, Blocks.STONE)
+		g = ShownGround.new()
+		g.read(shape, edits, c.x - 1, c.y - 1, 3)
+		for k in range(1, 5):
+			well = minf(well, _round_room([g.corner(1, h - k, 1), g.corner(2, h - k, 1), g.corner(2, h - k, 2), g.corner(1, h - k, 2)]))
+		# Maison de trois sur trois, sol naturel, toit de planches à deux blocs.
+		edits = ChunkEdits.new()
+		for dz in 3:
+			for dx in 3:
+				var ground := shape.surface_height(c.x + dx, c.y + dz)
+				for up in range(ground, h):
+					edits.set_block(Vector3i(c.x + dx, up, c.y + dz), Blocks.DIRT, Blocks.AIR)
+				for up in range(h, ground):
+					edits.set_block(Vector3i(c.x + dx, up, c.y + dz), Blocks.AIR, Blocks.STONE)
+				edits.set_block(Vector3i(c.x + dx, h + 2, c.y + dz), Blocks.PLANKS, shape.block_at(c.x + dx, h + 2, c.y + dz))
+		g = ShownGround.new()
+		g.read(shape, edits, c.x, c.y, 3)
+		for dz in 3:
+			for dx in 3:
+				house = minf(house, _shown_room(g, c.x + dx, h, c.y + dz, 2))
+		# Cave creusée sous la terre, planchéiée : deux blocs libres.
+		edits = ChunkEdits.new()
+		var deep := h - 5
+		for k in 3:
+			edits.set_block(Vector3i(c.x + k, deep, c.y), Blocks.PLANKS, Blocks.STONE)
+			for up in range(1, 3):
+				edits.set_block(Vector3i(c.x + k, deep + up, c.y), Blocks.AIR, Blocks.STONE)
+		g = ShownGround.new()
+		g.read(shape, edits, c.x, c.y - 1, 3)
+		for k in 3:
+			if shape.surface_height(c.x + k, c.y) > deep + 3:
+				cellar = minf(cellar, _shown_room(g, c.x + k, deep + 1, c.y, 2))
+		# Dehors, rien ne bouge autour de ce qu'on pose sur l'herbe.
+		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.PLANKS, Blocks.DIRT]:
+			edits = ChunkEdits.new()
+			edits.set_block(Vector3i(c.x, h, c.y), id, Blocks.AIR)
+			var around := ShownGround.new()
+			around.read(shape, edits, c.x - 2, c.y - 2, 5)
+			around.build_faces()
+			for dz in range(-2, 3):
+				for dx in range(-2, 3):
+					var near := maxi(absi(dx), absi(dz)) < 2
+					if near and (id == Blocks.PLANKS or id == Blocks.DIRT):
+						continue
+					var x := c.x + dx + 0.5
+					var z := c.y + dz + 0.5
+					moved = maxf(moved, absf(around.floor_below(x, z, 300.0) - ShownGround.surface_y(shape, x, z)))
+	check(moved < 0.001, "un feu, une lanterne, un bloc posés dehors : le sol autour ne bouge pas (%.3f)" % moved)
+	var tall := WS.PLAYER_HEIGHT + 0.04
+	check(cellar >= tall, "cave planchéiée de deux blocs : %.2f au plus bas" % cellar)
+	check(galleries > 60 and gallery >= tall, "galerie de deux blocs : %.2f au plus bas (%d cases)" % [gallery, galleries])
+	check(well >= 2.0 * WS.PLAYER_RADIUS + 0.05, "puits d'un bloc : %.2f au plus étroit" % well)
+	check(house >= tall, "maison de deux blocs sur une pente : %.2f au plus bas" % house)
+
+
+## Pied de la capsule posée en (x, z) sur le sol montré : touché de côté dans une
+## pente, son point le plus bas est un peu au-dessus de lui.
+func _capsule_foot(world: World, x: float, z: float, y_max: float) -> float:
+	var f := world.foothold(x, z, y_max)
+	return f.y + WS.PLAYER_RADIUS * (1.0 / maxf(f.normal.y, 0.3) - 1.0)
+
+
+## Chemin de `length` blocs vers +x, le plus en pente près du départ, où l'on
+## tient debout partout (moins de WS.RELIEF_FLOOR_ANGLE), sans arbre ni bloc
+## modifié : [départ (x, z), dénivelé], descendant ; [] si rien ne descend de
+## quatre blocs.
+func _shown_descent(world: World, length: int) -> Array:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var steep := cos(deg_to_rad(WS.RELIEF_FLOOR_ANGLE - 6.0))
+	var best := []
+	for z in range(floori(spawn.z) - 360, floori(spawn.z) + 360, 6):
+		for x in range(floori(spawn.x) - 360, floori(spawn.x) + 360, 5):
+			var h0 := shape.surface_height(x, z)
+			var drop := h0 - shape.surface_height(x + length, z)
+			if drop < 4 or (not best.is_empty() and drop <= int(best[1])) or shape.surface_height(x + length, z) <= WS.SEA_LEVEL + 1:
+				continue
+			var good := true
+			var k := -1
+			while good and k <= length + 1:
+				for dz in range(-1, 2):
+					var h := shape.surface_height(x + k, z + dz)
+					for up in 4:
+						good = good and world.get_block(Vector3i(x + k, h + up, z + dz)) == Blocks.AIR
+				for part: float in [0.1, 0.4, 0.7]:
+					if good:
+						var f := world.foothold(x + k + part, z + 0.5, 300.0)
+						good = f != null and f.normal.y > steep
+				k += 1
+			if good:
+				best = [Vector2i(x, z), drop]
+	return best
+
+
+func _test_shown_falls() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	var world := server.world
+	const LENGTH := 14
+	var path := _shown_descent(world, LENGTH)
+	check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	if path.is_empty():
+		_stop_server_only()
+		return
+	var at: Vector2i = path[0]
+	# Descendre en marchant, puis en courant, relevé dix fois par seconde.
+	for speed: float in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED]:
+		var hurt := 0
+		for ph in BODY_TRACE_PHASES:
+			var tp := ServerPlayer.new(79, "Pente", "")
+			tp.body = Body.new()
+			var t := 0.0
+			while speed * (t + ph) < LENGTH:
+				var x := at.x + speed * (t + ph)
+				tp.position = Vector3(x, _capsule_foot(world, x, at.y + 0.5, 300.0), at.y + 0.5)
+				hurt += tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+				t += 1.0 / WS.POSITION_REPORT_RATE
+		check(hurt == 0, "pente de %d blocs descendue à %.1f blocs/s : aucun cran (%d)" % [path[1], speed, hurt])
+	# Tomber sur cette pente, et au fond d'un puits creusé : la même chute, les
+	# mêmes crans que sur des cubes, à toutes les cadences.
+	var shaft := Vector3i(at.x + 5, 0, at.y + 9)
+	var rim := world.shape.surface_height(shaft.x, shaft.z)
+	for y in range(rim - 14, rim):
+		world.apply_block_change(Vector3i(shaft.x, y, shaft.z), Blocks.AIR)
+	# Hauteurs au milieu d'un cran : dans une pente, le côté haut du pied touche
+	# un peu avant le milieu du corps.
+	for fall: int in [5, 8, 10, 13, 20]:
+		var wrong := []
+		for case: Vector2 in [Vector2(at.x + 6.5, at.y + 0.5), Vector2(shaft.x + 0.5, shaft.z + 0.5)]:
+			var land := _capsule_foot(world, case.x, case.y, 300.0)
+			var shown := world.shown_floor(case.x, case.y, 300.0)
+			for ph in BODY_TRACE_PHASES:
+				var tp := ServerPlayer.new(80, "Chute", "")
+				tp.body = Body.new()
+				tp.body.health = WS.BODY_HEALTH_MAX
+				var lost := 0
+				for i in 40:
+					var t := i / float(WS.POSITION_REPORT_RATE)
+					var fallen := WS.PLAYER_GRAVITY * 0.5 * maxf(t - ph, 0.0) ** 2
+					tp.position = Vector3(case.x, maxf(shown + fall - fallen, land), case.y)
+					lost += tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+				if lost != Body.damage_for(fall, 0.0):
+					wrong.append([case, ph, lost])
+		check(wrong.is_empty(), "chute de %d blocs sur la pente et au fond d'un puits : %d cran(s) (%s)" % [fall, Body.damage_for(fall, 0.0), wrong])
+	# Un joueur des cubes, sur la même grille : inchangé, à la face des blocs.
+	var tp := ServerPlayer.new(81, "Cubes", "")
+	var face := world.shape.surface_height(at.x + 6, at.y)
+	tp.position = Vector3(at.x + 6.5, face, at.y + 0.5)
+	var s := server._support_at(tp, -20.0)
+	check(s != null and absf(s.floor_y - face) < 0.001, "joueur des cubes : appui à la face de la grille")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Le relief sans cubes n'est qu'un affichage : ni bloc, ni génération, ni
+## message, ni fichier. Le même monde, joué dans les deux affichages, s'écrit à
+## l'octet près de la même façon.
+func _test_shown_saves() -> void:
+	var files := []
+	for on: bool in [true, false]:
+		_cleanup_test_world()
+		var written := {}
+		_with_relief(on, func() -> void:
+			var server := _start_server_only()
+			var shape := server.world.shape
+			var spawn := shape.find_spawn_point()
+			var key := Vector2i(floori(spawn.x / 16.0) + 3, floori(spawn.z / 16.0) + 3)
+			var edits := _shown_edits(shape, key, 40)
+			var content := _edits_content(edits, key)
+			for p: Vector3i in content:
+				server.world.apply_block_change(p, content[p])
+				if on:
+					server.world.shown_floor(p.x + 0.5, p.z + 0.5, 300.0)
+					server.world.nearest_stand(Vector3(p) + Vector3(0.5, 0.5, 0.5))
+			server.save_all()
+			var dir := WorldSave.world_dir(TEST_WORLD)
+			for f in _tree_of(dir):
+				if f.contains("chunk"):
+					written[f] = FileAccess.get_file_as_bytes(dir.path_join(f))
+			var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("world.json")))
+			check(not JSON.stringify(info).contains("relief") and not info.has("allure"), "world.json ne dit rien de l'affichage")
+			_stop_server_only())
+		files.append(written)
+	check(not files[0].is_empty() and files[0] == files[1], "chunks modifiés écrits à l'identique (%d fichiers)" % files[0].size())
+	_cleanup_test_world()
+
+
+func _test_surface_props_relief() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var prop_seed := WorldShape.derive_seed(TEST_SEED, WS.PROPS_SEED_SALT)
+	var spawn := shape.find_spawn_point()
+	var key := SurfaceProps.chunk_key(floori(spawn.x), floori(spawn.z))
+	var total := 0
+	var bad := 0
+	var planned := 0
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var k := key + Vector2i(dx, dz) * 5
+			var a := SurfaceProps.plan_chunk(shape, edits, prop_seed, k)
+			check(a == SurfaceProps.plan_chunk(shape, edits, prop_seed, k), "carré %s : même résultat deux fois" % k)
+			check(not a.has(PropMeshes.Kind.LEAF_BLOB) and not a.has(PropMeshes.Kind.TRUNK_BASE),
+				"carré %s : pas d'arbre ici (ForetView les montre entiers)" % k)
+			for kind: int in a:
+				planned += (a[kind] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
+			# Chaque élément : au pied sur le sol montré, sur un dessus d'origine,
+			# avec de l'air au-dessus.
+			for z in range(k.y * WS.PROPS_CHUNK, (k.y + 1) * WS.PROPS_CHUNK):
+				for x in range(k.x * WS.PROPS_CHUNK, (k.x + 1) * WS.PROPS_CHUNK):
+					var p := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+					if p.is_empty():
+						continue
+					total += 1
+					var col := shape.column(x, z)
+					var o: Vector3 = (p["transform"] as Transform3D).origin
+					if shape.block_at(x, col.x - 1, z) != col.z or shape.block_at(x, col.x, z) != Blocks.AIR \
+							or absf(o.y - ShownGround.surface_y(shape, o.x, o.z)) > 0.01 or floori(o.x) != x or floori(o.z) != z:
+						bad += 1
+	check(total > 100 and planned > 100, "des éléments au sol (%d, %d affichés)" % [total, planned])
+	check(bad == 0, "%d élément(s) mal posé(s)" % bad)
+	# Casser le bloc dessous, ou poser un bloc dessus, retire l'élément ; creuser
+	# à côté le fait descendre avec le sol montré.
+	var tried := 0
+	var removed := 0
+	var followed := 0
+	for x in range(floori(spawn.x) - 40, floori(spawn.x) + 40, 4):
+		var z := floori(spawn.z) + 2
+		var p := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+		if p.is_empty() or tried >= 6:
+			continue
+		tried += 1
+		var col := shape.column(x, z)
+		var ground := Vector3i(x, col.x - 1, z)
+		var beside := Vector3i(x + 1, shape.surface_height(x + 1, z) - 1, z)
+		edits.set_block(beside, Blocks.AIR, shape.block_at(beside.x, beside.y, beside.z))
+		var q := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+		if not q.is_empty():
+			var o: Vector3 = (q["transform"] as Transform3D).origin
+			followed += int(absf(o.y - ShownGround.floor_at(shape, edits, o.x, o.z)) < 0.01)
+		else:
+			followed += 1 # une pierre ne tient plus dans la pente creusée
+		if tried % 2 == 0:
+			edits.set_block(ground, Blocks.AIR, col.z)
+		else:
+			edits.set_block(ground + Vector3i.UP, Blocks.STONE, Blocks.AIR)
+		if SurfaceProps.plan_column(shape, edits, prop_seed, x, z).is_empty():
+			removed += 1
+	check(tried > 0 and removed == tried, "éléments retirés : %d / %d" % [removed, tried])
+	check(followed == tried, "un trou à côté : l'élément suit le sol (%d / %d)" % [followed, tried])
+	# Une feuille posée par un joueur reçoit sa boule.
+	var x0 := key.x * WS.PROPS_CHUNK
+	var z0 := key.y * WS.PROPS_CHUNK
+	var placed := Vector3i(x0 + 3, WS.SEA_LEVEL + 40, z0 + 3)
+	edits.set_block(placed, Blocks.LEAVES, shape.block_at(placed.x, placed.y, placed.z))
+	check(SurfaceProps.plan_chunk(shape, edits, prop_seed, key).get(PropMeshes.Kind.LEAF_BLOB, PackedFloat32Array()).size()
+		== SurfaceProps.FLOATS_PER_INSTANCE, "feuille posée : une boule")
+	# Les nœuds construits n'ont aucune collision (purement visuels).
+	var props := SurfaceProps.new()
+	var node := props._make_chunk_node(key, SurfaceProps.plan_chunk(shape, ChunkEdits.new(), prop_seed, key))
+	check(node.get_child_count() > 0 and node.find_children("*", "CollisionObject3D", true, false).is_empty(), "éléments sans collision")
+	node.free()
+	props.free()
+
+
+## Nombre d'arbres entiers, de bouts de tronc et de boules d'un plan de ForetView.
+func _forest_counts(plan: Dictionary) -> Vector3i:
+	var out := Vector3i.ZERO
+	for k: int in plan:
+		var n := (plan[k] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
+		if k == ForetView.CLE_TRONC:
+			out.y += n
+		elif k == ForetView.CLE_BOULE:
+			out.z += n
+		else:
+			out.x += n
+	return out
+
+
+func _test_forest() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var allure := Allure.new()
+	var spawn := shape.find_spawn_point()
+	var plan_of := func(k: Vector2i) -> Dictionary:
+		var out := {}
+		ForetView.planter(shape, edits, allure, k, out)
+		return out
+	# La région boisée la plus proche du départ.
+	var region := ForetView.cle(floori(spawn.x), floori(spawn.z))
+	var before: Dictionary = plan_of.call(region)
+	check(before == plan_of.call(region), "même forêt deux fois")
+	var trees: Array[Vector4i] = []
+	var n := ForetView.REGION / WS.TREE_CELL
+	for cz in range(region.y * n, region.y * n + n):
+		for cx in range(region.x * n, region.x * n + n):
+			var t := WorldFeatures.tree_cell(shape, cx, cz)
+			if t.w != 0:
+				trees.append(t)
+	var counts := _forest_counts(before)
+	check(trees.size() > 3 and counts == Vector3i(trees.size(), 0, 0), "un arbre entier par arbre de la seed (%s, %d)" % [counts, trees.size()])
+	# Au pied sur le sol montré.
+	var wrong := 0
+	for k: int in before:
+		var buf: PackedFloat32Array = before[k]
+		for i in range(0, buf.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+			if absf(buf[i + 7] - ShownGround.surface_y(shape, buf[i + 3], buf[i + 11])) > 0.01:
+				wrong += 1
+	check(wrong == 0, "le pied de chaque arbre sur le sol montré (%d fautes)" % wrong)
+	# Une feuille cassée : l'arbre montre ses blocs restants ; tous cassés : rien.
+	var tree := trees[trees.size() / 2]
+	var blocks: Array[Vector3i] = []
+	var r := WS.TREE_CROWN_RADIUS
+	for y in range(tree.z, tree.w + 1):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var p := Vector3i(tree.x + dx, y, tree.y + dz)
+				if [Blocks.LEAVES, Blocks.LOG].has(shape.block_at(p.x, p.y, p.z)):
+					blocks.append(p)
+	var leaf: Vector3i = blocks.filter(func(p: Vector3i) -> bool: return shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)[0]
+	edits.set_block(leaf, Blocks.AIR, Blocks.LEAVES)
+	var cut := _forest_counts(plan_of.call(region))
+	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z and cut.z > 0, "une feuille prise : tronc et feuillage restants (%s)" % cut)
+	for p in blocks:
+		edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+	check(_forest_counts(plan_of.call(region)) == Vector3i(trees.size() - 1, 0, 0), "arbre abattu : plus rien de lui")
+
+
+## Bibliothèque du terrain : le sol naturel ne se touche que par sa surface
+## montrée ; le feuillage garde sa moitié haute (on tient dessus, un mur de
+## feuilles arrête) et se vise par son cube entier ; les ouvrages, leur cube.
+func _test_world_library() -> void:
+	_with_relief(false, func() -> void:
+		check(BlockLibrary.get_world_library() == BlockLibrary.get_shared_library(), "cubes : la bibliothèque d'avant"))
+	_with_relief(true, func() -> void:
+		var lib := BlockLibrary.get_world_library()
+		check(lib != BlockLibrary.get_shared_library() and lib.models.size() == Blocks.COUNT, "relief : la sienne, mêmes ids")
+		var natural := 0
+		for id in Blocks.COUNT:
+			var model := lib.get_model(id)
+			if ShownGround.is_relief(id):
+				natural += 1
+				check(model.collision_mask == BlockLibrary.GRID_MASK and not model.is_mesh_collision_enabled(0),
+					"%s : touché par le sol montré seulement" % Blocks.get_display_name(id))
+			elif Blocks.is_solid(id):
+				check(model.collision_mask & BlockLibrary.SOLID_MASK != 0 and model.is_mesh_collision_enabled(0)
+					and model.collision_aabbs == [AABB(Vector3.ZERO, Vector3.ONE)], "%s : touché et visé dans sa case" % Blocks.get_display_name(id))
+		check(natural >= 6 and not ShownGround.is_relief(Blocks.PLANKS) and not ShownGround.is_relief(Blocks.LOG), "sol naturel : %d blocs" % natural)
+		var leaves := lib.get_model(Blocks.LEAVES) as VoxelBlockyModelMesh
+		var box := leaves.mesh.get_aabb()
+		check(box.position.is_equal_approx(Vector3(0.0, WS.RELIEF_HALF_STEP, 0.0)) and box.end.is_equal_approx(Vector3.ONE),
+			"feuillage : sa moitié haute se touche (%s)" % box))
 
 
 func _test_world_save() -> void:
@@ -14347,6 +14917,227 @@ func _test_solo_balade_no_body() -> void:
 	await _frames(30)
 
 
+# --- Relief sans cubes : en partie ------------------------------------------------------
+
+## Place le Passeur en `pos` (comme un retour à la base) et attend que le sol y
+## soit, puis qu'il s'y pose.
+func _settle_at(player: Player, pos: Vector3) -> void:
+	_teleport(player, pos)
+	player.teleport(pos)
+	var t0 := Time.get_ticks_msec()
+	while player.waiting_for_terrain and Time.get_ticks_msec() - t0 < 30000:
+		await physics_frame
+	await _frames(30)
+
+
+## Marche tout droit vers `to_x` (cap ±x), `frames` images au plus : [images en
+## l'air, plus grand écart entre les pieds et le sol montré, plus bas sous lui].
+func _walk_slope(player: Player, to_x: float, sprint: bool, frames: int) -> Array:
+	var world: World = _game.world
+	var ahead := signf(to_x - player.global_position.x)
+	player.rotation.y = -PI / 2.0 * ahead
+	Input.action_press("move_forward")
+	if sprint:
+		Input.action_press("sprint")
+	var air := 0
+	var gap := 0.0
+	var sunk := 0.0
+	var i := 0
+	while i < frames and (to_x - player.global_position.x) * ahead > 0.0:
+		await physics_frame
+		i += 1
+		if not player.is_on_floor():
+			air += 1
+		var p := player.global_position
+		var f := world.foothold(p.x, p.z, p.y + 1.0)
+		if f != null:
+			gap = maxf(gap, absf(p.y - f.y))
+			sunk = maxf(sunk, f.y - p.y)
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	return [air, gap, sunk]
+
+
+func _test_solo_slopes() -> void:
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+	var player: Player = await _start_game(TEST_WORLD_VOYAGE, WS.RULES_VOYAGE)
+	check(player != null, "partie Voyage lancée")
+	if player == null:
+		return
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	check(world.relief != null, "le relief sans cubes est affiché par défaut")
+	if world.relief == null:
+		return
+	const LENGTH := 14
+	var path := _shown_descent(world, LENGTH)
+	check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	if path.is_empty():
+		return
+	var at: Vector2i = path[0]
+	var top := Vector3(at.x + 0.5, world.shown_floor(at.x + 0.5, at.y + 0.5, INF), at.y + 0.5)
+
+	# Descendre puis remonter, en marchant et en courant, sans sauter : toujours
+	# sur le sol montré, jamais dessous, jamais blessé.
+	await _settle_at(player, top + Vector3(0.0, 0.05, 0.0))
+	check(player.is_on_floor() and absf(player.global_position.y - top.y) < 0.12, "posé sur la pente (y=%.2f, montré %.2f)" % [player.global_position.y, top.y])
+	for sprint: bool in [false, true]:
+		var how := "en courant" if sprint else "en marchant"
+		var down: Array = await _walk_slope(player, at.x + LENGTH, sprint, 400)
+		check(player.global_position.x >= at.x + LENGTH and down[0] <= 6 and down[1] < 0.4 and down[2] < 0.1,
+			"%d blocs descendus %s (en l'air %d images, écart %.2f, dessous %.2f)" % [path[1], how, down[0], down[1], down[2]])
+		var up: Array = await _walk_slope(player, at.x + 0.5, sprint, 600)
+		check(player.global_position.x <= at.x + 0.6 and up[1] < 0.4 and up[2] < 0.1,
+			"et remontés sans sauter (écart %.2f, dessous %.2f)" % [up[1], up[2]])
+	await _frames(20)
+	check(sp.body.health == WS.BODY_HEALTH_MAX and sp.position.distance_to(player.global_position) < 0.5,
+		"aucun cran perdu dans la pente, le serveur suit (%d)" % sp.body.health)
+
+	# Tomber sur la pente : la chute compte comme sur des cubes.
+	var land := Vector3(at.x + 6.5, world.shown_floor(at.x + 6.5, at.y + 0.5, INF), at.y + 0.5)
+	var got: bool = await _body_drop(player, land, 13, "bodies_received")
+	check(got and sp.body.health == WS.BODY_HEALTH_MAX - Body.damage_for(13.0, 0.0), "13 blocs de chute sur la pente : %d crans (%d)"
+		% [Body.damage_for(13.0, 0.0), WS.BODY_HEALTH_MAX - sp.body.health])
+	await _frames(30)
+	check(absf(player.global_position.y - world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0)) < 0.2,
+		"posé sur le sol montré après la chute")
+
+	# Le carré du sol manque sous soi (pas encore calculé) : on attend, on ne
+	# tombe pas au travers.
+	var rv: ReliefView = _game.relief_view
+	var key := ReliefView.key_of(floori(player.global_position.x), floori(player.global_position.z))
+	var stand := player.global_position
+	rv._chunks[key]["node"].free()
+	rv._chunks.erase(key)
+	rv.set_process(false)
+	await _frames(40)
+	check(player.global_position.distance_to(stand) < 0.05, "sol pas encore calculé : le Passeur attend sur place (%.2f)" % player.global_position.distance_to(stand))
+	rv.set_process(true)
+	var t0 := Time.get_ticks_msec()
+	while not rv.is_ready_at(stand) and Time.get_ticks_msec() - t0 < 10000:
+		await physics_frame
+	await _frames(20)
+	check(player.global_position.distance_to(stand) < 0.1 and player.is_on_floor(), "sol revenu : il y est toujours posé")
+	# Loin, là où rien n'est chargé, sur la grille (comme un retour à la base).
+	var far := world.shape.find_spawn_point() + Vector3(-170.0, 0.0, 90.0)
+	while world.shape.surface_height(floori(far.x), floori(far.z)) <= WS.SEA_LEVEL + 2:
+		far.x += 7.0
+	far.y = world.standing_y(floori(far.x), floori(far.z))
+	await _settle_at(player, far)
+	check(not player.waiting_for_terrain and player.global_position.y > world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0) - 0.05
+		and absf(player.global_position.y - far.y) <= WS.SHOWN_GAP, "arrivé loin : sur le sol, pas dessous (%s, grille %.0f)" % [player.global_position, far.y])
+
+	# Casser et poser sur la pente, en visant vraiment.
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	player.rotation.y = PI / 2.0 # vers le haut de la pente
+	player.head.rotation.x = -0.6
+	await _frames(3)
+	var hand: BlockInteraction = player.interaction
+	check(hand.target != null and ShownGround.is_relief(world.get_block(hand.target)) and Blocks.is_breakable(world.get_block(hand.target)),
+		"le sol de la pente se vise (%s)" % [hand.target])
+	if hand.target == null:
+		return
+	var dug: Vector3i = hand.target
+	var was := world.get_block(dug)
+	var edits_before := world.edits.get_edit_count()
+	check(hand.press_break(), "bloc de la pente pris")
+	await _frames(2)
+	check(world.get_block(dug) == Blocks.AIR and world.edits.get_edit_count() == edits_before + 1 and sp.inventory.get_count(Blocks.drop_of(was)) == 1,
+		"cassé chez le serveur, dans le sac")
+	check(hand.target != null and hand.target != dug, "la visée suit tout de suite, avant que le sol soit refait (%s)" % [hand.target])
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	await _frames(5)
+	check(hand.target != null and Blocks.is_solid(world.get_block(hand.target)) and hand.target != dug, "le trou se voit : on vise ce qu'il découvre (%s)" % [hand.target])
+	var refusal := server.handle_place(me, dug, Blocks.drop_of(was))
+	check(refusal == "" and world.get_block(dug) == Blocks.drop_of(was), "reposé dans la pente (« %s »)" % refusal)
+	if Blocks.drop_of(was) != was: # l'herbe se prend en terre : on remet la touffe d'origine
+		world.apply_block_change(dug, was)
+	await _frames(2)
+	check(world.get_block(dug) == was and world.edits.get_edit_count() == edits_before, "bloc d'origine reposé : plus aucune modification à sauvegarder")
+
+	# Sauter et poser sous soi, dans la pente.
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	_set_inventory({Blocks.PLANKS: 5})
+	hand.hotbar.slots[0] = Blocks.PLANKS
+	hand.select_slot(0)
+	player.head.rotation.x = -PI / 2.0 + 0.02
+	await _frames(3)
+	var cell := _feet(player)
+	Input.action_press("jump")
+	hand.press_place()
+	var tries := 0
+	while world.get_block(cell) != Blocks.PLANKS and tries < 90:
+		await physics_frame
+		hand.try_place()
+		tries += 1
+	Input.action_release("jump")
+	await _frames(60)
+	check(world.get_block(cell) == Blocks.PLANKS, "sauter et poser sous soi (%d images)" % tries)
+	check(player.is_on_floor() and player.global_position.y >= cell.y + 0.95, "debout sur le bloc posé (y=%.2f, bloc %d)" % [player.global_position.y, cell.y])
+
+	# Une branche basse au-dessus d'une bosse : elle ne bloque pas la tête.
+	var low := _low_branch(world)
+	check(low.is_finite(), "une branche basse près du départ")
+	if low.is_finite():
+		await _settle_at(player, low)
+		var from := player.global_position
+		check(player.is_on_floor() and absf(from.y - world.shown_floor(from.x, from.z, INF)) < 0.15, "debout sous la branche")
+		var best := 0.0
+		for turn in 8:
+			await _settle_at(player, low)
+			player.rotation.y = turn * TAU / 8.0
+			Input.action_press("move_forward")
+			await _frames(30)
+			Input.action_release("move_forward")
+			best = maxf(best, Vector2(player.global_position.x - from.x, player.global_position.z - from.z).length())
+		check(best > 1.5, "et l'on peut en repartir (%.1f blocs)" % best)
+
+	# Un autre joueur et une bête, debout au même endroit de la grille : leurs
+	# pieds sur le sol montré.
+	var off := 0.0
+	for i in LENGTH:
+		var x := at.x + i + 0.5
+		var h := world.shape.surface_height(at.x + i, at.y)
+		off = maxf(off, absf(world.feet_y(x, at.y + 0.5, h) - world.shown_floor(x, at.y + 0.5, INF)))
+	check(off < 0.001, "pieds des bêtes et des autres : sur le sol montré (écart %.3f)" % off)
+
+
+## Endroit où une feuille d'origine est à moins de WS.PLAYER_HEIGHT au-dessus du
+## sol montré, mais sa moitié haute plus loin : on doit y tenir debout.
+func _low_branch(world: World) -> Vector3:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var c0 := Vector2i(WorldFeatures.cell_of(floori(spawn.x), WS.TREE_CELL), WorldFeatures.cell_of(floori(spawn.z), WS.TREE_CELL))
+	for r in 24:
+		for dz in range(-r, r + 1):
+			for dx in ([-r, r] if absi(dz) != r else range(-r, r + 1)):
+				var t := WorldFeatures.tree_cell(shape, c0.x + dx, c0.y + dz)
+				if t.w == 0:
+					continue
+				for d: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1), Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+					var x := t.x + d.x
+					var z := t.y + d.y
+					var h := shape.surface_height(x, z)
+					var room := 0
+					while room < 4 and world.get_block(Vector3i(x, h + room, z)) == Blocks.AIR:
+						room += 1
+					if room != 2 or world.get_block(Vector3i(x, h + 2, z)) != Blocks.LEAVES:
+						continue
+					var f := world.foothold(x + 0.5, z + 0.5, INF)
+					if f != null and f.normal.y > 0.85 and h + 2.0 - f.y < WS.PLAYER_HEIGHT - 0.02 and h + 2.5 - f.y > WS.PLAYER_HEIGHT + 0.15:
+						return Vector3(x + 0.5, f.y + 0.02, z + 0.5)
+	return Vector3.INF
+
+
 ## Voyage en partie solo : jauges et annonce à l'arrivée ; 12 blocs : 2 crans,
 ## jauge et message ; 40 blocs : évanoui (panneaux fermés, réveil au point
 ## d'arrivée, rien de perdu, étape du carnet une fois, repère sur la carte) ;
@@ -15110,6 +15901,8 @@ func _test_solo_spawn() -> void:
 	await _frames(180)
 	var h := shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
 	check(absf(player.global_position.y - h) < 0.6, "le joueur tient sur le sol (y=%.2f, sol=%d)" % [player.global_position.y, h])
+	var stand: float = _game.world.feet_y(player.global_position.x, player.global_position.z, h)
+	check(absf(player.global_position.y - stand) < 0.05, "exactement sur le sol affiché (y=%.3f, montré %.3f)" % [player.global_position.y, stand])
 	check(player.is_on_floor(), "le joueur touche le sol")
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
@@ -15149,7 +15942,7 @@ func _test_solo_fall_rescue() -> void:
 	player.global_position = Vector3(tree.x + 0.5, WS.FALL_RESCUE_Y - 4.0, tree.y + 0.5)
 	player.velocity = Vector3.ZERO
 	await _frames(240)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	check(player.global_position.y > shape.surface_height(tree.x, tree.y),
 		"remonté au-dessus de la surface (y=%.2f)" % player.global_position.y)
 	check(not Blocks.is_solid(world.get_block(feet)) and not Blocks.is_solid(world.get_block(feet + Vector3i.UP)),
@@ -15199,7 +15992,7 @@ func _test_solo_break_place() -> void:
 	var world: World = _game.world
 	var server: GameServer = _game.server
 	await _frames(30)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var below := feet + Vector3i.DOWN
 	var original := world.get_block(below)
 	check(Blocks.is_breakable(original), "bloc cassable sous les pieds (%d)" % original)
@@ -15229,8 +16022,19 @@ var _placed_spot: Variant = null
 var _broken_spot: Variant = null
 
 
+## Case de la grille où se tient le Passeur. Sur le relief sans cubes, ses pieds
+## sont à côté de la face du bloc qui le porte (parfois sous elle) : c'est la case
+## au-dessus de ce bloc, jamais ce bloc.
+func _feet(player: Player) -> Vector3i:
+	var world: World = _game.world
+	var p := player.global_position
+	if world.relief != null:
+		p.y += world.shift_to_grid(p)
+	return Vector3i((p + Vector3(0.0, WS.SHOWN_TOUCH, 0.0)).floor())
+
+
 func _find_place_spot(world: World, player: Player) -> Variant:
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	for dx in range(-3, 4):
 		for dz in range(-3, 4):
 			for dy in range(-1, 3):
@@ -15255,7 +16059,7 @@ func _test_solo_refusals() -> void:
 		await physics_frame
 		n += 1
 	check(server.get_player(me).position.distance_to(player.global_position) <= 0.3, "le serveur rattrape la position du joueur")
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var before := world.edits.get_edit_count()
 	check(server.handle_break(me, feet + Vector3i(40, 0, 0)) == "trop loin", "trop loin")
 	check(server.handle_break(me, Vector3i(-1, 60, 5)) == "hors du monde", "hors du monde")
@@ -15282,7 +16086,7 @@ func _test_solo_edge_cases() -> void:
 	var server: GameServer = _game.server
 	var me := WS.SERVER_PEER_ID
 	var sp := server.get_player(me)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var edits_before := world.edits.get_edit_count()
 	# Les envois réguliers de position sont coupés : on contrôle celle du serveur.
 	player.set_physics_process(false)
@@ -15498,7 +16302,7 @@ func _test_solo_avatars() -> void:
 	var relayed: Array = []
 	var on_gesture := func(peer: int, g: int) -> void: relayed.append([peer, g])
 	server.gesture_relayed.connect(on_gesture)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	server.handle_break(me, feet + Vector3i(40, 0, 0))
 	server.handle_place(me, feet + Vector3i(2, 5, 0), Blocks.SAND)
 	check(relayed.is_empty(), "action refusée : pas de geste")
@@ -15902,6 +16706,8 @@ func _test_solo_emote_wheel_clicks() -> void:
 	# de blocs y couvrirait le réticule et prendrait les clics).
 	var window_size := root.size
 	root.size = Vector2i(1280, 720)
+	# Posé d'abord (un test d'avant a pu creuser sous ses pieds).
+	await _frames(60)
 	# Une pierre posée en l'air devant l'œil, sous le réticule (remise à
 	# chaque coup) : le terrain reste tel quel. On se tourne vers un côté
 	# dégagé.
@@ -15924,6 +16730,9 @@ func _test_solo_emote_wheel_clicks() -> void:
 			stone = Vector3i((ray[0] as Vector3 + fwd * 2.5).floor())
 			break
 	check(clear, "un côté dégagé devant l'œil")
+	# L'œil sur le milieu de la pierre : arrondie par le relief sans cubes, elle
+	# n'emplit pas tous les coins de sa case.
+	_look_at(player, Vector3(stone) + Vector3.ONE * 0.5)
 	var original: int = _game.world.get_block(stone)
 	server._set_block(stone, Blocks.STONE)
 	await _frames(3)
@@ -15967,7 +16776,9 @@ func _test_solo_emote_wheel_clicks() -> void:
 	player.avatar.stop_emote() # debout : de nouveau en première personne
 	await _frames(60)
 	server._set_block(stone, Blocks.STONE)
+	_look_at(player, Vector3(stone) + Vector3.ONE * 0.5)
 	await _frames(2)
+	check(player.interaction.target == stone, "la pierre est de nouveau visée (%s)" % [player.interaction.target])
 	_mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _frames(3)
 	check(actions.size() == 1, "l'appui casse")
@@ -15985,6 +16796,13 @@ func _test_solo_emote_wheel_clicks() -> void:
 	player.rotation.y = yaw0
 	player.avatar.stop_emote()
 	await _frames(30)
+
+
+## Tourne le Passeur vers `point` (le réticule dessus, en première personne).
+func _look_at(player: Player, point: Vector3) -> void:
+	var to := point - player.camera.global_position
+	player.rotation.y = atan2(-to.x, -to.z)
+	player.head.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
 
 
 ## Appui ou relâchement d'un bouton de la souris, comme s'il venait d'elle
@@ -17049,8 +17867,22 @@ func _test_solo_raft() -> void:
 		var box: AABB = deck_mesh.get_global_transform() * deck_mesh.mesh.get_aabb()
 		check(box.position.y > WS.SEA_LEVEL - 1.0 and box.end.y > WS.SEA_LEVEL + 0.5,
 			"le pont dépasse de l'eau (maillage de %.2f à %.2f)" % [box.position.y, box.end.y])
-		check(box.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)), "maillage aux dimensions du radeau")
-		check(box.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.01, "maillage centré sur le radeau")
+		# Les rondins dépassent un peu du pont (le dessin seul) ; ce qu'on touche
+		# a exactement ses dimensions.
+		var over := (box.size - Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)) * 0.5
+		check(over.x >= -0.01 and over.x <= 0.15 and over.z >= 0.1 and over.z <= 0.35 and absf(over.y) <= 0.1,
+			"radeau dessiné : le pont, et des rondins qui dépassent à peine (%s)" % over)
+		check(box.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.1, "dessin centré sur le radeau")
+	var touched := AABB()
+	for cs: CollisionShape3D in raft.find_children("*", "CollisionShape3D", true, false):
+		var block := AABB(cs.global_position - Vector3.ONE * 0.5, Vector3.ONE)
+		touched = block if touched.size == Vector3.ZERO else touched.merge(block)
+	check(touched.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH))
+		and touched.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.01,
+		"collisions aux dimensions du radeau, centrées (%s)" % touched)
+	_with_relief(false, func() -> void:
+		var cubes := raft.structure.build_mesh().get_aabb()
+		check(cubes.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)), "en cubes : maillage aux dimensions du radeau"))
 	check(server.handle_summon_raft(me, spot + Vector3(0, 0, -1), 0.0) == "", "le rappeler le déplace")
 	check(vm.rafts.size() == 1, "toujours un seul radeau par joueur")
 	var other := VehicleManager.RaftData.new()
@@ -18398,7 +19230,7 @@ func _test_menu_keys() -> void:
 func _aim_at_ground() -> Dictionary:
 	var player: Player = _game.local_player
 	var world: World = _game.world
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	for dy in [0, -1, 1, -2]:
 		for dx in range(-3, 4):
 			for dz in range(-3, 4):
@@ -18571,7 +19403,7 @@ func _test_solo_learning() -> void:
 	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.FULL_TEXT % [WS.STACK_MAX, "Terre"]],
 		"plus de place pour ce bloc : dit une fois (%s)" % [said])
 	said.clear()
-	hand.target_place = Vector3i(player.global_position.floor())
+	hand.target_place = _feet(player)
 	check(not hand.press_place() and not hand.try_place() and said == [BlockInteraction.OWN_PLACE_TEXT],
 		"à sa propre place : dit une fois (%s)" % [said])
 	give.call({"waystone:dirt": 5})
@@ -18579,7 +19411,7 @@ func _test_solo_learning() -> void:
 	said.clear()
 	check(hud.aim_help.message() == BlockInteraction.OWN_PLACE_TEXT and hand.press_place() and hud.aim_help.message().is_empty(),
 		"posé : la réponse d'avant s'efface")
-	hand.target_place = Vector3i(player.global_position.floor())
+	hand.target_place = _feet(player)
 	check(not hand.try_place() and said.is_empty(), "clic droit gardé en bâtissant sous soi : rien à dire")
 	hand.target = Vector3i(ground.x, WS.MIN_BREAKABLE_Y - 1, ground.z)
 	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.BOTTOM_TEXT], "fond du monde : dit une fois")
@@ -18800,7 +19632,7 @@ func _test_solo_hotbar_bag() -> void:
 	# Case vide ou bloc à 0 : rien à poser.
 	for slot in [6, 1]:
 		inter.select_slot(slot)
-		inter.target_place = Vector3i(player.global_position.floor()) + Vector3i(2, 0, 0)
+		inter.target_place = _feet(player) + Vector3i(2, 0, 0)
 		check(not inter.try_place(), "case %d (%s) : rien à poser" % [slot + 1, hud.slot_name(slot)])
 	check(hud.slot_name(6) == "case vide (Tab : sac)", "nom d'une case vide")
 
@@ -19908,21 +20740,62 @@ func _test_solo_time() -> void:
 	check(absf(_game.sky.time - _game.server.world_time) < WS.TIME_SNAP, "le client la reçoit à l'arrivée")
 
 
-func _test_solo_surface_props() -> void:
-	if not VisualSettings.props_enabled():
+## Relief sans cubes : les arbres entiers affichés (ForetView), un par arbre de
+## la seed encore debout, en deux versions qui se relaient, à toutes les distances
+## où le terrain est montré, avec leur ombre et sans collision.
+func _check_forest_shown(player: Player) -> void:
+	var forest: ForetView = _game.forest
+	check(forest != null, "les arbres entiers sont affichés")
+	if forest == null:
 		return
-	var props: SurfaceProps = _game.surface_props
-	check(props != null, "éléments décoratifs actifs")
-	if props == null:
-		return
-	var player: Player = _game.local_player
-	var server: GameServer = _game.server
-	var world: World = _game.world
-	var waited := 0
-	while (props.get_chunk_count() < 9 or not props.is_idle()) and waited < 600:
+	var t0 := Time.get_ticks_msec()
+	var here := ForetView.cle(floori(player.global_position.x), floori(player.global_position.z))
+	while (not forest.is_idle() or not forest._regions.has(here)) and Time.get_ticks_msec() - t0 < 20000:
 		await process_frame
-		waited += 1
-	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	var far: float = VisualSettings.get_value("tree_lod_distance")
+	var wrong := 0
+	var near_trees := 0
+	var far_trees := 0
+	for mmi: MultiMeshInstance3D in forest.find_children("*", "MultiMeshInstance3D", true, false):
+		if mmi.material_override != VisualSettings.allure().matiere_arbre():
+			continue
+		if mmi.visibility_range_begin == 0.0 and is_equal_approx(mmi.visibility_range_end, far):
+			near_trees += mmi.multimesh.instance_count
+		elif is_equal_approx(mmi.visibility_range_begin, far) and mmi.visibility_range_end == 0.0:
+			far_trees += mmi.multimesh.instance_count
+		else:
+			wrong += 1
+		wrong += int(mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	check(near_trees > 10 and near_trees == far_trees and wrong == 0,
+		"arbres : %d de près, autant au loin, avec leur ombre (%d fautes)" % [near_trees, wrong])
+	check(forest.find_children("*", "CollisionObject3D", true, false).is_empty(), "arbres dessinés sans collision")
+
+
+## L'affichage en cubes (--relief=0, moteur Compatibility) reste un repli entier :
+## les mêmes vérifications que la partie par défaut, dans un monde neuf.
+func _test_solo_cubes() -> void:
+	_stop_game()
+	await process_frame
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep := VisualSettings._relief
+	VisualSettings._relief = false
+	await _test_solo_spawn()
+	var ready: bool = _game.local_player != null
+	check(ready and _game.world.relief == null and _game.relief_view == null, "partie jouée en cubes")
+	if ready:
+		var player: Player = _game.local_player
+		var h: int = _game.world.shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
+		check(absf(player.global_position.y - h) < 0.05, "en cubes, les pieds sur la face du bloc (y=%.3f, %d)" % [player.global_position.y, h])
+		await _test_solo_break_place()
+		await _test_solo_refusals()
+		await _test_solo_surface_props()
+	_stop_game()
+	await process_frame
+	VisualSettings._relief = keep
+
+
+## Cubes (--relief=0) : boules de feuillage et ombres des éléments affichés.
+func _check_leaf_blobs(props: SurfaceProps, player: Player) -> void:
 	# Boules de feuillage de près : sans fondu (une boule en fondu est
 	# transparente, les arêtes des troncs derrière apparaîtraient à travers).
 	var near_blobs := 0
@@ -19993,11 +20866,32 @@ func _test_solo_surface_props() -> void:
 		+ " (%d à portée, %d manquantes)" % [counts["proxy_in_range"], missing])
 	check(fine_blobs > 0 and bound_wrong == 0,
 		"boules fines : centre de la boîte au-delà de la borne de l'ombre seule (%d/%d)" % [bound_wrong, fine_blobs])
+
+
+func _test_solo_surface_props() -> void:
+	if not VisualSettings.props_enabled():
+		return
+	var props: SurfaceProps = _game.surface_props
+	check(props != null, "éléments décoratifs actifs")
+	if props == null:
+		return
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var waited := 0
+	while (props.get_chunk_count() < 9 or not props.is_idle()) and waited < 600:
+		await process_frame
+		waited += 1
+	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	if world.relief == null:
+		_check_leaf_blobs(props, player)
+	else:
+		await _check_forest_shown(player)
 	# Une colonne avec un élément, hors de toute base, la plus proche (le
 	# joueur s'en approche : l'endroit où l'a laissé le test précédent
 	# dépend des lumières déjà posées, pierres rallumées comprises).
 	var me := WS.SERVER_PEER_ID
-	var p := Vector3i(player.global_position.floor())
+	var p := _feet(player)
 	var target := Vector3i(-1, -1, -1)
 	for r in range(1, 25):
 		for dx in range(-r, r + 1):
