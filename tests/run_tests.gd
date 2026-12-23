@@ -7117,11 +7117,13 @@ func _as_rgba8(c: Color) -> Color:
 func _aim_through_a_cell(player: Player, v: AnimalView) -> Array[Vector3i]:
 	var size: Vector3 = v.def["size"]
 	var heart := v.position + Vector3.UP * size.y * 0.5
-	for lift: float in [1.2, 1.5, 0.9]:
+	for lift: float in [0.9, 0.7, 1.2]:
 		for side in 8:
 			var away := (Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) + Vector3.UP * lift).normalized()
-			var cell := Vector3i((heart + away * (1.2 + maxf(size.x, size.z) * 0.5)).floor())
-			if _game.world.get_block(cell) != Blocks.AIR:
+			var cell := Vector3i((heart + away * (2.2 + maxf(size.x, size.z) * 0.5)).floor())
+			# Pas au-dessus d'elle : un toit posé change le sol qu'il couvre.
+			var off := Vector2i(cell.x, cell.z) - Vector2i(floori(v.position.x), floori(v.position.z))
+			if maxi(absi(off.x), absi(off.y)) < 2 or _game.world.get_block(cell) != Blocks.AIR:
 				continue
 			var middle := Vector3(cell) + Vector3.ONE * 0.5
 			var eye := middle + (middle - heart).normalized() * 1.8
@@ -17314,12 +17316,21 @@ func _test_solo_cameras() -> void:
 		"puis retrouve son recul")
 
 	# Visée depuis l'œil : bloc à 5 de l'œil sous le réticule visé et cassé ; à 7, non.
+	# Une pierre seule est arrondie par le relief sans cubes : le réticule passe
+	# par le milieu de sa case.
 	var origin := Vector3(eye.x + WS.THIRD_PERSON_SHOULDER.x, eye.y + WS.THIRD_PERSON_SHOULDER.y, eye.z)
+	var to_middle := Vector3(0.5 - fposmod(origin.x, 1.0), 0.5 - fposmod(origin.y, 1.0), 0.0)
+	_teleport(player, player.global_position + to_middle)
+	await _frames(4)
+	origin += to_middle
+	eye += to_middle
+	check(player.head.global_position.distance_to(eye) < 0.01, "réticule au milieu d'une rangée de cases")
 	var five := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 5.0))
 	server._set_block(five, Blocks.STONE)
-	await _frames(2)
-	check(player.interaction.target == five, "troisième personne : le bloc du réticule est visé (%s, attendu %s)"
-		% [player.interaction.target, five])
+	for wait: int in [2, 30]: # tout de suite, puis le sol montré refait
+		await _frames(wait)
+		check(player.interaction.target == five, "troisième personne : le bloc du réticule est visé (%s, attendu %s, %d images)"
+			% [player.interaction.target, five, wait])
 	var stones := player.inventory.get_count(Blocks.STONE)
 	check(player.interaction.try_break(), "casser en troisième personne")
 	await _frames(3)
