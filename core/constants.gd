@@ -1212,12 +1212,15 @@ const ANIMAL_GIFT_MEMORY_DAYS := 16
 ## suit ce joueur jusqu'à ANIMAL_FOLLOW_SECONDS après, arrêtée à
 ## ANIMAL_FOLLOW_GAP blocs de lui, sans s'éloigner de son ancre de plus que sa
 ## laisse × ANIMAL_FOLLOW_LEASH_FACTOR ; elle le lâche au-delà de
-## ANIMAL_FOLLOW_MAX blocs. En mémoire seulement.
+## ANIMAL_FOLLOW_MAX blocs. En mémoire seulement. Au bout de
+## ANIMAL_FOLLOW_NOTED blocs derrière lui (plus que pour le rejoindre quand il
+## l'a nourrie du bout du bras), l'étape « Un bout de chemin ensemble ».
 const ANIMAL_EAT_SECONDS := 1.5
 const ANIMAL_FOLLOW_SECONDS := 150.0
 const ANIMAL_FOLLOW_GAP := 2.5
 const ANIMAL_FOLLOW_LEASH_FACTOR := 2.0
 const ANIMAL_FOLLOW_MAX := 28.0
+const ANIMAL_FOLLOW_NOTED := 5.0
 
 ## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
 ## secondes ; distances à l'horizontale, et autant au plus en hauteur ; jamais

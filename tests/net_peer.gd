@@ -57,7 +57,8 @@ extends SceneTree
 ## présent ; son carnet reçoit l'espèce, « vue d'abord par… » et ses faits
 ## (approchée, caressée, un présent) ; l'hôte lui donne de quoi la nourrir : E,
 ## elle mange, « te suit » chez lui et pas chez l'hôte, son carnet le note, et
-## elle vient derrière lui quand il s'éloigne ; puis, les bêtes figées, il
+## elle vient derrière lui quand il s'éloigne (« Un bout de chemin ensemble »
+## entre alors au carnet, pas avant) ; puis, les bêtes figées, il
 ## approche la main d'une autre et reçoit son présent, l'hôte le voit et reçoit le sien de la
 ## même bête, le même jour ; frappée de trop loin elle ne sent rien, de près elle se méfie du client, pas
 ## de l'hôte ; à 250 blocs de là, plus aucune de ces bêtes n'est affichée.
@@ -119,6 +120,8 @@ const TIMEOUT_MS := 60000
 const SCENARIO_MAX_SECONDS := 600.0
 ## Numéro de connexion fictif du barreur qui fait naviguer le radeau de l'hôte.
 const FAKE_DRIVER := 4242
+## Premier trajet du radeau, puis va-et-vient de deux fois cette durée (ms).
+const RAFT_DRIVE_MS := 2000
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
 const SENT_HOTBAR: Array[int] = [Blocks.SAND, Blocks.TOTEM, Blocks.SAND, 999, Blocks.CLAY, Blocks.LOG]
 ## Troncs donnés par l'hôte au client (il en fait une fois des planches).
@@ -385,7 +388,8 @@ func _run_host() -> void:
 			guest.inventory.add_item(AXE)
 			_game.server._send_inventory(guest)
 	_log("%d troncs et une hache donnés au client" % CLIENT_LOGS)
-	# Un barreur simulé fait avancer le radeau, en parallèle de la suite.
+	# Un barreur simulé fait aller et venir le radeau, en parallèle de la
+	# suite, jusqu'à ce que le client l'ait vu (il casse son bloc après).
 	_drive_host_raft(raft_id)
 
 	var theirs := client_target(world.shape)
@@ -1517,8 +1521,12 @@ func _host_feed(player: Player, guest: ServerPlayer, b: AnimalKeeper.Beast) -> b
 			or not AnimalKeeper.follows(b, guest.key):
 		_fail("nourrie par le client : %s, %d %s sur %d, suit « %s »" % [actions, guest.inventory.get_item(treat), treat, had, b.follow_key])
 		return false
+	if guest.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS):
+		_fail("« Un bout de chemin ensemble » au carnet du client avant tout pas derrière lui")
+		return false
 	var came := await _until(player, func() -> bool:
 		return b.pos.distance_to(fed_at) >= FEED_MOVED and b.pos.distance_to(guest.position) <= FEED_GAP and not b.moving \
+			and guest.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS) \
 			and guest.position.distance_to(fed_at) >= FEED_WALK * 0.75 and guest.ground_speed(Time.get_ticks_msec()) < 0.1)
 	keeper.frozen = true
 	if not came or not AnimalKeeper.follows(b, guest.key):
@@ -1725,15 +1733,17 @@ func _client_feed(player: Player, v: AnimalView, from: Vector3) -> bool:
 		return false
 	var journal: Journal = _game.journal
 	if not await _until(player, func() -> bool: return inventory.get_item(item) == had - 1 and v.follows() \
-			and journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) and journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS) \
+			and journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) \
 			and journal.has_fact(Journal.BETES, v.species_key, Journal.FACT_FED)):
 		_fail("nourrie : %d %s sur %d, suit %s, carnet %s" % [inventory.get_item(item), item, had, v.follows(),
 			journal.entry_of(Journal.BETES, v.species_key)])
 		return false
 	await _walk_off(player, from, FEED_WALK)
 	if not await _until(player, func() -> bool: return v.position.distance_to(fed_at) >= FEED_MOVED \
-			and v.position.distance_to(player.global_position) <= FEED_GAP + BEASTS_GAP_MAX and v.follows()):
-		_fail("la bête nourrie ne vient pas : en %s, nourrie en %s, client en %s, suit %s" % [v.position, fed_at, player.global_position, v.follows()])
+			and v.position.distance_to(player.global_position) <= FEED_GAP + BEASTS_GAP_MAX and v.follows() \
+			and journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS)):
+		_fail("la bête nourrie ne vient pas : en %s, nourrie en %s, client en %s, suit %s, étape au carnet %s" % [v.position, fed_at,
+			player.global_position, v.follows(), journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS)])
 		return false
 	_log("bêtes : nourrie (%s), elle le suit : %.1f blocs derrière lui ; au carnet" % [item, v.position.distance_to(player.global_position)])
 	return true
@@ -2215,21 +2225,31 @@ func _summon_host_raft(player: Player) -> int:
 	return server.vehicles.raft_of_owner(server.get_player(WS.SERVER_PEER_ID).key).id
 
 
-## Un barreur simulé fait avancer le radeau pendant deux secondes (lancé sans
-## attendre : le reste du test continue pendant ce temps).
+## Un barreur simulé fait avancer le radeau RAFT_DRIVE_MS (lancé sans attendre :
+## le reste du test continue pendant ce temps), puis reculer deux fois plus
+## longtemps, avancer de nouveau… tant que le client n'a pas cassé son bloc : il
+## a d'autres vérifications à finir avant de regarder le radeau, plus longues
+## sur une machine chargée. Le va-et-vient tient dans une douzaine de blocs.
 func _drive_host_raft(raft_id: int) -> void:
 	var vm: VehicleManager = _game.server.vehicles
+	var world: World = _game.world
+	var theirs := client_target(world.shape)
 	var raft_data: VehicleManager.RaftData = vm.rafts[raft_id]
 	var raft_start := raft_data.position
+	var farthest := 0.0
 	raft_data.driver_peer = FAKE_DRIVER
 	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 2000:
-		vm.set_input(FAKE_DRIVER, 1.0, 0.0, Time.get_ticks_msec())
+	var elapsed := 0
+	while elapsed < RAFT_DRIVE_MS or (world.get_block(theirs) != Blocks.AIR and elapsed < TIMEOUT_MS):
+		var ahead := (elapsed + RAFT_DRIVE_MS) / (2 * RAFT_DRIVE_MS) % 2 == 0
+		vm.set_input(FAKE_DRIVER, 1.0 if ahead else -1.0, 0.0, Time.get_ticks_msec())
 		await physics_frame
+		farthest = maxf(farthest, raft_data.position.distance_to(raft_start))
+		elapsed = Time.get_ticks_msec() - t0
 	vm.stop_driving(FAKE_DRIVER)
-	if raft_data.position.distance_to(raft_start) < 2.0:
+	if farthest < 2.0:
 		return _fail("le radeau de l'hôte n'a pas avancé")
-	_log("le radeau a avancé de %.1f blocs" % raft_data.position.distance_to(raft_start))
+	_log("le radeau est allé jusqu'à %.1f blocs, en %.1f s" % [farthest, elapsed / 1000.0])
 	_raft_drive_done = true
 
 

@@ -1012,8 +1012,15 @@ poils ou de plumes (forme et mouvement, aux couleurs de `look.coat`), recul et
   dans une base ni une zone protégée. Elle te lâche si tu t'éloignes à plus de
   `ANIMAL_FOLLOW_MAX` (28), si tu prends la barre d'un radeau, si tu
   t'évanouis ou si tu la frappes ; puis elle rentre. Mémoire par joueur.
-- Savoir-faire `feed_animal`, étape `animal_follows` la première fois, fait
-  `fed`. Permis en *Balade* (la nourriture y sert aux bêtes et aux recettes).
+- Elle rentre comme après une fuite, pas à pas et sans recherche de chemin : un
+  relief en cul-de-sac peut la retenir hors de sa laisse (mesuré sur les
+  troupeaux d'une île : environ une bête sur cent après 120 s), jamais à une
+  place interdite ; elle réessaie, au plus jusqu'au sommeil du troupeau.
+- Un danger passe avant son repas : elle guette et fuit, à l'image aussi.
+- Savoir-faire `feed_animal` et fait `fed` quand elle mange ; étape
+  `animal_follows` la première fois qu'elle a fait `ANIMAL_FOLLOW_NOTED` (5)
+  blocs derrière toi. Permis en *Balade* (la nourriture y sert aux bêtes et
+  aux recettes).
 
 ### 5.5 Messages
 
@@ -1674,7 +1681,7 @@ Matrice de compatibilité :
 | Simulation | `ANIMAL_STEP_RATE`, `ANIMAL_THINK_INTERVAL`, `ANIMAL_MAX_STEP_UP`, `ANIMAL_MAX_DROP`, `ANIMAL_SWIM_MIN_DEPTH`, `ANIMAL_WADE_MAX_DEPTH`, `ANIMAL_FLEE_LEASH_FACTOR`, `ANIMAL_FLEE_SECONDS`, `ANIMAL_WARY_SECONDS`, `ANIMAL_SHOO_DISTANCE`, `ANIMAL_ALARM_SPREAD`, `ANIMAL_CALM_SPEED`, `ANIMAL_TEMPERS`, `ANIMAL_TEMPER_DEFAULT`, `ANIMAL_GROUND_PROBE`, `ANIMAL_GROUND_CACHE_MAX`, `ANIMAL_GROUND_NEW_PER_FRAME`, `ANIMAL_UNSTICK_RADIUS` |
 | Réveil | `ANIMAL_WAKE_RADIUS`, `ANIMAL_SLEEP_RADIUS`, `ANIMAL_WAKE_INTERVAL`, `ANIMAL_AWAKE_MAX` |
 | Réseau | `ANIMAL_SYNC_RATE`, `ANIMAL_SEND_RADIUS`, `ANIMAL_SNAPSHOT_MAX`, `ANIMAL_SNAPSHOT_HEADER_BYTES`, `ANIMAL_SNAPSHOT_ENTRY_BYTES`, `ANIMAL_POS_SCALE`, `ANIMAL_Y_SCALE`, `ANIMAL_SPECIES_MAX`, `ANIMAL_STALE_SECONDS`, `ANIMAL_EVENT_HOLD`, `ANIMAL_SMOOTHING`, `ANIMAL_SNAP_DISTANCE`, `ANIMAL_CHANNEL` |
-| Actions | `ANIMAL_REACH_TOLERANCE`, `ANIMAL_HIT_INTERVAL`, `ANIMAL_TEND_INTERVAL`, `ANIMAL_HITS_TO_CHASE`, `ANIMAL_HIT_MEMORY`, `ANIMAL_EMPTY_NOTE_SECONDS`, `ANIMAL_GIFT_MEMORY_DAYS`, `ANIMAL_FOLLOW_SECONDS`, `ANIMAL_FOLLOW_GAP`, `ANIMAL_FOLLOW_MAX`, `GESTURE_TEND`, `GESTURE_EAT` (ajoutés à `GESTURES`) |
+| Actions | `ANIMAL_REACH_TOLERANCE`, `ANIMAL_HIT_INTERVAL`, `ANIMAL_TEND_INTERVAL`, `ANIMAL_HITS_TO_CHASE`, `ANIMAL_HIT_MEMORY`, `ANIMAL_EMPTY_NOTE_SECONDS`, `ANIMAL_GIFT_MEMORY_DAYS`, `ANIMAL_FOLLOW_SECONDS`, `ANIMAL_FOLLOW_GAP`, `ANIMAL_FOLLOW_MAX`, `ANIMAL_FOLLOW_NOTED`, `GESTURE_TEND`, `GESTURE_EAT` (ajoutés à `GESTURES`) |
 | Carnet | `ANIMAL_SEEN_DISTANCE`, `ANIMAL_CLOSE_DISTANCE`, `ANIMAL_WATCH_SECONDS`, `ANIMAL_WATCH_DISTANCE` |
 | Affichage | `ANIMAL_TRIANGLES_MAX`, `ANIMAL_FAR_TRIANGLES_MAX`, `ANIMAL_PARTS_MAX`, `ANIMAL_BOX_PARTS_MAX`, `ANIMAL_FAR_UPDATE_RATE` ; `animal_distance`, `animal_lod_distance`, `animal_shadow_distance`, `animal_near_max` dans `QUALITY_KEYS` et `QUALITY_PRESETS` ; `FAINT_MARK_CLEAR_DISTANCE` |
 | Corps | `BODY_HEALTH_MAX`, `BODY_APPETITE_MAX`, `BODY_FALL_SAFE`, `BODY_FALL_BLOCKS_PER_POINT`, `BODY_GROUND_EPSILON`, `BODY_EDGE_SINK`, `BODY_NEAR_GROUND`, `BODY_NEAR_GROUND_SPEED`, `BODY_RESET_RISE`, `BODY_REGEN_SECONDS`, `BODY_REST_REGEN_FACTOR`, `BODY_REST_REACH`, `BODY_APPETITE_SECONDS`, `BODY_LOW_APPETITE`, `BODY_HUNGRY_MAX_SPEED`, `BODY_HUNGRY_NO_SPRINT`, `BODY_FAINT_HEALTH`, `BODY_FAINT_SCREEN_SECONDS`, `BODY_EAT_INTERVAL`, `BODY_GAUGES_HIDE_SECONDS`, `BODY_TELEPORT_ACK_DISTANCE`, `BODY_TELEPORT_GRACE` |

@@ -1058,7 +1058,6 @@ func handle_tend_animal(peer_id: int, net_id: int, generation: int) -> String:
 		journal_keeper.gesture(p, Journal.TEND_ANIMAL)
 		if given["fed"]:
 			journal_keeper.gesture(p, Journal.FEED_ANIMAL)
-			journal_keeper.note(p, Journal.ETAPES, Journal.ANIMAL_FOLLOWS)
 			animal_keeper.note_fact(p, b, Journal.FACT_FED)
 		else:
 			animal_keeper.note_fact(p, b, Journal.FACT_PETTED)

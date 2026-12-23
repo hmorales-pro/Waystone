@@ -72,7 +72,8 @@ const MOTHER_LIT := "waystone:mother_lit"
 const FIRST_FAINT := "waystone:first_faint"
 ## Toutes les espèces du jeu de base ont été vues (has_all_animals).
 const ALL_ANIMALS := "waystone:all_animals"
-## Une bête nourrie a suivi le joueur, une première fois.
+## Une bête nourrie a suivi le joueur, une première fois : elle a fait
+## WS.ANIMAL_FOLLOW_NOTED blocs derrière lui (la nourrir ne suffit pas).
 const ANIMAL_FOLLOWS := "waystone:animal_follows"
 ## Entrées personnelles : jamais réclamées dans les découvertes du monde
 ## (pas de « découvert d'abord par… » : un évanouissement ne s'annonce pas).

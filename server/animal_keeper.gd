@@ -114,11 +114,13 @@ class Beast:
 	var threat := ""
 	var threat_pos := AnimalBrain.NOWHERE
 	var alarm := ""
-	## Clé du joueur qu'elle suit ("" : personne), et jusqu'à quand. Longue
-	## laisse : depuis qu'elle a été nourrie, jusqu'à ce qu'elle soit rentrée
-	## dans la sienne (elle contourne un obstacle en revenant aussi).
+	## Clé du joueur qu'elle suit ("" : personne), jusqu'à quand, et blocs
+	## faits derrière lui. Longue laisse : depuis qu'elle a été nourrie, jusqu'à
+	## ce qu'elle soit rentrée dans la sienne (elle contourne un obstacle en
+	## revenant aussi).
 	var follow_key := ""
 	var follow_until := 0.0
+	var followed := 0.0
 	var long_leash := false
 	var moved_at := 0.0
 	## Événement (sursaut…) montré à la place de l'activité jusqu'à cette heure
@@ -425,7 +427,7 @@ func _player_distance(x: float, z: float) -> float:
 func _survey() -> void:
 	_forget_old()
 	for k: String in _views.keys():
-		if not _is_playing(k):
+		if _player_of(k) == null:
 			_views.erase(k)
 	# Cellules à portée de réveil d'un joueur.
 	var cells := {}
@@ -482,11 +484,12 @@ func _survey() -> void:
 			_replaced.erase(cell)
 
 
-func _is_playing(player_key: String) -> bool:
+## Le joueur présent de clé `player_key`, ou null.
+func _player_of(player_key: String) -> ServerPlayer:
 	for id: int in server.players:
 		if (server.players[id] as ServerPlayer).key == player_key:
-			return true
-	return false
+			return server.players[id]
+	return null
 
 
 func _find_near(h: Herd) -> void:
@@ -720,10 +723,18 @@ func flags_for(b: Beast, p: ServerPlayer) -> int:
 
 ## Montre à tous l'événement `activity` (un sursaut) pendant `seconds` secondes,
 ## au moins WS.ANIMAL_EVENT_HOLD, le temps de trois paquets : aucun message à
-## part, et un paquet perdu ne le cache pas.
+## part, et un paquet perdu ne le cache pas. _cut_event l'abrège.
 func show_event(b: Beast, activity: AnimalBrain.Activity, seconds := WS.ANIMAL_EVENT_HOLD) -> void:
 	b.event = activity
 	b.event_until = _clock + seconds
+
+
+## Un danger la dérange, ou celui qui l'a nourrie s'en va : elle ne mange plus,
+## n'est plus contente (le client garderait cette pose jusque dans sa fuite). Un
+## sursaut va à son terme.
+func _cut_event(b: Beast) -> void:
+	if b.event != AnimalBrain.Activity.STARTLE:
+		b.event_until = minf(b.event_until, _clock)
 
 
 ## Activité montrée aux joueurs : l'événement en cours, sinon ce qu'elle fait.
@@ -838,26 +849,42 @@ static func follows(b: Beast, player_key: String) -> bool:
 
 
 ## Le joueur `p` vient de nourrir la bête : elle mange sur place, tournée vers
-## lui, puis le suit (elle lâche celui qu'elle suivait).
+## lui, puis le suit (elle lâche celui qu'elle suivait). Un danger passe avant
+## son repas.
 func _feed(p: ServerPlayer, b: Beast) -> void:
 	show_event(b, AnimalBrain.Activity.EAT, WS.ANIMAL_EAT_SECONDS)
 	b.follow_key = p.key
 	b.follow_until = _clock + WS.ANIMAL_FOLLOW_SECONDS
+	b.followed = 0.0
 	b.long_leash = true
 	b.herd.reach = b.herd.leash * maxf(WS.ANIMAL_FOLLOW_LEASH_FACTOR, WS.ANIMAL_FLEE_LEASH_FACTOR)
 	if b.in_zone:
 		return # prise dans une base neuve : elle en sort d'abord
+	# Occupée jusqu'à la fin de son repas, même si elle décide avant.
 	b.wanted = AnimalBrain.Activity.LOOK
-	b.hold_until = _clock
+	b.hold_until = _clock + WS.ANIMAL_EAT_SECONDS
 	_head_for(b, Vector2(b.pos.x, b.pos.z), 0.0)
 	if not b.moving:
 		_turn(b, Vector2(p.position.x - b.pos.x, p.position.z - b.pos.z))
-	b.think_at = _clock + WS.ANIMAL_EAT_SECONDS
+	# Elle guettait, ou l'alarme vient de la gagner : elle décide à son heure.
+	if b.alert_until < 0.0 and b.alarm.is_empty():
+		b.think_at = b.hold_until + HALF_STEP
+
+
+## Un pas de plus derrière qui l'a nourrie : au bout de WS.ANIMAL_FOLLOW_NOTED
+## blocs, ils ont fait un bout de chemin ensemble (étape de son carnet).
+func _walked_behind(b: Beast) -> void:
+	var before := b.followed
+	b.followed += b.length
+	if before < WS.ANIMAL_FOLLOW_NOTED and b.followed >= WS.ANIMAL_FOLLOW_NOTED:
+		var p := _player_of(b.follow_key)
+		if p != null:
+			server.journal_keeper.note(p, Journal.ETAPES, Journal.ANIMAL_FOLLOWS)
 
 
 ## Le joueur `p` s'en va autrement qu'à pied (la barre d'un radeau, le retour à
 ## sa base, un évanouissement, la fin de sa partie) : la bête qui le suivait le
-## lâche et rentre.
+## lâche et rentre (_let_go).
 func stop_following(p: ServerPlayer) -> void:
 	for id: int in _beasts_by_id:
 		var b: Beast = _beasts_by_id[id]
@@ -874,9 +901,12 @@ func _keeps_following(b: Beast) -> bool:
 
 
 ## Elle ne suit plus personne : elle décide tout de suite (rentrer dans sa
-## laisse, si elle en est sortie).
+## laisse, si elle en est sortie). Comme après une fuite, elle rentre pas à pas,
+## sans recherche de chemin : un relief en cul-de-sac peut la retenir dehors ;
+## elle y broute, flâne ou s'y couche, et réessaie, jusqu'au sommeil du troupeau.
 func _let_go(b: Beast) -> void:
 	b.follow_key = ""
+	_cut_event(b)
 	b.hold_until = _clock
 	b.blocked = false
 	b.blocked_count = 0
@@ -1051,6 +1081,7 @@ func _think(b: Beast) -> void:
 	b.tie = h & 7
 	b.blocked_count = b.blocked_count + 1 if b.blocked else 0
 	if b.in_zone:
+		_cut_event(b)
 		_leave_zone(b)
 		return
 	var near: Array = []
@@ -1078,6 +1109,9 @@ func _think(b: Beast) -> void:
 		b.flee_until = _clock + float(d["flee"])
 	b.threat = d["threat"]
 	b.threat_pos = d["threat_pos"]
+	var takes_flight := not fleeing and _clock < b.flee_until
+	if takes_flight or b.alert_until >= 0.0:
+		_cut_event(b)
 	_head_for(b, d["goal"], d["speed"])
 	var face: Vector2 = d["face"]
 	if face.is_finite() and not b.moving:
@@ -1089,7 +1123,7 @@ func _think(b: Beast) -> void:
 		b.think_at = minf(b.think_at, b.alert_until)
 	elif b.startle_until > _clock:
 		b.think_at = minf(b.think_at, b.startle_until)
-	if not fleeing and _clock < b.flee_until and b.herd.def["temper"] == AnimalBrain.SHY:
+	if takes_flight and b.herd.def["temper"] == AnimalBrain.SHY:
 		_spread_alarm(b)
 
 
@@ -1271,6 +1305,8 @@ func _arrive(b: Beast) -> void:
 		_enter_grid(b)
 	if b.in_zone:
 		_look_at_zone(b)
+	elif not b.follow_key.is_empty() and _clock >= b.flee_until:
+		_walked_behind(b)
 
 
 ## Pas glouton : la voisine permise qui rapproche le plus du but (égalité :

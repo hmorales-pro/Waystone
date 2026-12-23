@@ -118,6 +118,7 @@ func _run() -> void:
 	_test("bêtes : approche au pas de chaque espèce, bêtes vivantes : elle reste, E est accepté", _test_animal_approach)
 	_test("bêtes : nourrir (présent, puis nourrir, puis caresse ; un seul objet, le premier aimé ; au carnet)", _test_animal_feeding)
 	_test("bêtes : nourrie, elle suit (longue laisse, 150 s, ni base ni zone protégée, course), puis rentre", _test_animal_follow)
+	_test("bêtes : nourrie, un danger passe avant son repas (elle guette et fuit, à l'image aussi)", _test_animal_meal)
 	_test("bêtes : elle lâche qui s'éloigne, prend la barre, rentre, s'évanouit, frappe ou part", _test_animal_let_go)
 	_test("bêtes au carnet : entrées, faits notés une fois, toutes les bêtes, versions qui ne les connaissent pas", _test_beast_journal)
 	_test("bêtes au carnet : relevé du serveur (12 blocs, au pas, longtemps, présent), découvertes", _test_beast_sampling)
@@ -5892,9 +5893,9 @@ func _test_animal_feeding() -> void:
 		"son inventaire à Ana, le geste à Ben (%s)" % [sent])
 	check(k.shown_activity(b) == AnimalBrain.Activity.EAT and absf(wrapf(b.yaw - atan2(b.pos.x - ana.position.x, b.pos.z - ana.position.z), -PI, PI)) < 0.01,
 		"elle mange, tournée vers la main")
-	check(ana.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) and ana.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS)
-		and ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_FED) and not ben.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL),
-		"au carnet d'Ana seule : le savoir-faire, l'étape, le fait")
+	check(ana.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL) and ana.journal.has_fact(Journal.BETES, DEER, Journal.FACT_FED)
+		and not ben.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL), "au carnet d'Ana seule : le savoir-faire, le fait")
+	check(not ana.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "elle n'a pas encore fait un pas derrière elle : pas l'étape")
 	check(k.flags_for(b, ana) == AnimalSnapshot.FLAG_FOLLOWS and k.flags_for(b, ben) & AnimalSnapshot.FLAG_FOLLOWS == 0
 		and k.flags_for(herd.beasts[1], ana) == AnimalSnapshot.FLAG_GIFT, "« te suit » : pour Ana seulement, cette bête seulement")
 	var back := {}
@@ -5933,7 +5934,12 @@ func _test_animal_feeding() -> void:
 
 
 ## Nourrie, elle suit : jamais une place interdite, jamais plus loin que deux
-## fois sa laisse ; au bout de 150 s, elle rentre.
+## fois sa laisse ; au bout de FOLLOW_TIME secondes (plan §5.4), elle rentre.
+const FOLLOW_TIME := 150.0
+## Retard au plus (blocs) derrière un joueur qui court d'un bout à l'autre de sa
+## longue laisse : à son pas, elle en aurait vingt.
+const FOLLOW_BEHIND := 12.0
+
 func _test_animal_follow() -> void:
 	_cleanup_test_world()
 	var server := _start_beasts()
@@ -5960,9 +5966,11 @@ func _test_animal_follow() -> void:
 		ana.inventory.add_item(b.herd.def["likes"][0])
 		check(server.handle_tend_animal(21, b.net_id, b.generation) == "" and AnimalKeeper.follows(b, ana.key), "%s nourrie" % species)
 		var fed_at := b.pos
+		var fed_clock := _clock_of(k)
 		_live(server, 1.0, {}, watch)
 		check(b.pos == fed_at and k.shown_activity(b) == AnimalBrain.Activity.EAT, "%s : elle mange sur place" % species)
-		_live(server, 1.0, {}, watch)
+		_live(server, 4.0, {}, watch)
+		check(not ana.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "%s : Ana ne bouge pas, elles n'ont pas fait de chemin ensemble" % species)
 		# Au pas, puis en courant, de part et d'autre de sa laisse.
 		for speed: float in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED]:
 			for x: float in [11.0, -11.0]:
@@ -5971,11 +5979,21 @@ func _test_animal_follow() -> void:
 					"%s, joueur à %.1f blocs/s : arrêtée près de lui (%.1f blocs, activité %d)" % [species, speed, b.pos.distance_to(ana.position), b.activity])
 		check(trouble[0].is_empty() and stats["far"] > herd.leash and not stats["afraid"], "%s : suivi hors de sa laisse (%.1f blocs), sans peur ni place interdite %s"
 			% [species, stats["far"], trouble[0]])
-		# Un autre joueur ne la rassure ni ne l'attire ; le temps passe.
-		_live(server, maxf(b.follow_until - _clock_of(k) - 1.0, 0.0), {}, watch)
-		check(AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS != 0, "%s : jusqu'à la fin des 150 s" % species)
+		check(stats["gap"] <= FOLLOW_BEHIND, "%s : jamais loin derrière elle, même quand elle court (%.1f blocs au plus)" % [species, stats["gap"]])
+		check(ana.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "%s : un bout de chemin ensemble, au carnet" % species)
+		# Un autre joueur, calme, vient tout près d'elle puis s'en va : elle reste à Ana.
+		var ben := _beast_player(server, 22, "Ben", b.pos + Vector3(0, 0, -9))
+		var waits := b.pos
+		for z: float in [-1.5, -9.0]:
+			_live(server, 4.0, {22: func() -> Vector3: return _walk_toward(ben, waits + Vector3(0, 0, z), WS.PLAYER_WALK_SPEED, b)}, watch)
+			check(b.pos == waits and b.activity == AnimalBrain.Activity.LOOK
+				and absf(wrapf(b.yaw - atan2(b.pos.x - ana.position.x, b.pos.z - ana.position.z), -PI, PI)) < 0.01,
+				"%s : Ben à %.1f blocs, elle ne regarde qu'Ana (en %s, elle attendait en %s)" % [species, -z, b.pos, waits])
+		check(not ben.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "%s : rien au carnet de Ben" % species)
+		_live(server, fed_clock + FOLLOW_TIME - 1.0 - _clock_of(k), {}, watch)
+		check(AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS != 0, "%s : à 149 s, elle suit encore" % species)
 		_live(server, 2.0, {}, watch)
-		check(not AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS == 0, "%s : puis plus" % species)
+		check(not AnimalKeeper.follows(b, ana.key) and k.flags_for(b, ana) & AnimalSnapshot.FLAG_FOLLOWS == 0, "%s : à 151 s, plus" % species)
 		_live(server, 30.0, {}, watch)
 		check(Vector2(b.pos.x, b.pos.z).distance_to(herd.center) <= herd.leash + 1.0 and not b.long_leash and trouble[0].is_empty(),
 			"%s : rentrée dans sa laisse, lui toujours là (à %.1f blocs de l'ancre) %s" % [species, Vector2(b.pos.x, b.pos.z).distance_to(herd.center), trouble[0]])
@@ -6023,6 +6041,100 @@ func _test_animal_follow() -> void:
 			closest[0] = minf(closest[0], float(HerdSites.chebyshev(b.column, Vector2i(at.x, at.z)))))
 		check(trouble[0].is_empty() and AnimalKeeper.follows(b, ana.key) and closest[0] >= 2.0 and closest[0] <= 5.0,
 			"Ana sur une pierre de chemin : elle reste hors de sa zone (à %.0f colonnes) %s" % [closest[0], trouble[0]])
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Un danger pendant qu'elle mange : tout le monde la voit guetter puis fuir,
+## jamais courir en mâchant. Celui qui l'a nourrie n'en est pas un.
+func _test_animal_meal() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	_give_stub_game(server)
+	const A := AnimalBrain.Activity
+	var got := _fed_herd(server, DEER, 4, 8, 6)
+	if got.is_empty():
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	var herd: AnimalKeeper.Herd = got[0]
+	var ana: ServerPlayer = got[1]
+	var b := herd.beasts[0]
+	var flat := ana.position
+	var flee: float = herd.def["senses"]["flee"]
+	var ben := _beast_player(server, 22, "Ben", flat)
+	var ben_runs := {22: func() -> Vector3: return _walk_toward(ben, b.pos, WS.PLAYER_SPRINT_SPEED, b)}
+	# Troupeau à sa place, sans crainte, Ana tout près, Ben à `gap` blocs qui
+	# arrive en courant depuis une seconde.
+	var ready := func(gap: float) -> void:
+		for c in herd.beasts:
+			c.follow_key = ""
+			c.flee_until = 0.0
+			c.alert_until = -1.0
+			c.alarm = ""
+			c.event_until = 0.0
+			k._put(c, herd.anchor + Vector2i(0, c.rank), floori(flat.y))
+			k._head_for(c, Vector2(c.pos.x, c.pos.z), 0.0)
+			c.wanted = A.REST
+			c.think_at = _clock_of(k) + 5.0
+		ana.position = flat
+		ana.start_tracking(_beast_ms)
+		ana.animal_gifts.note(b.key, DEER, DayCycle.day_number(server.world_time))
+		ana.inventory.add_item("waystone:berries")
+		ben.position = b.pos + Vector3(-gap - WS.PLAYER_SPRINT_SPEED, 0, 0)
+		ben.start_tracking(_beast_ms)
+		_live(server, 1.0, ben_runs)
+	var seen: Array = []
+	var chewed := [0.0]
+	var watch := func() -> void:
+		var shown := k.shown_activity(b)
+		seen.append(shown)
+		if shown == A.EAT:
+			chewed[0] = maxf(chewed[0], Vector2(b.pos.x, b.pos.z).distance_to(Vector2(herd.anchor) + Vector2(0.5, 0.5)))
+	# Ben arrive en courant pendant qu'elle mange.
+	ready.call(flee + 4.0)
+	check(b.alert_until < 0.0 and server.handle_tend_animal(21, b.net_id, b.generation) == "" and k.shown_activity(b) == A.EAT, "nourrie, Ben encore loin")
+	_live(server, 1.5, ben_runs, watch)
+	check(seen[0] == A.EAT and seen.count(A.ALERT) >= 4 and seen.has(A.RUN) and seen.rfind(A.EAT) < seen.find(A.ALERT)
+		and chewed[0] == 0.0, "Ben arrive : elle mange, guette, puis fuit (%s, %.1f blocs en mâchant)" % [seen, chewed[0]])
+	check(b.threat == ben.key and AnimalKeeper.follows(b, ana.key), "elle fuit Ben, et suivra encore Ana")
+	# Nourrie alors qu'elle guette Ben : elle ne l'attend pas en mangeant.
+	ready.call(flee + 1.0)
+	var t := 0
+	while b.alert_until < 0.0 and t < 20:
+		_live(server, 0.1, ben_runs)
+		t += 1
+	check(b.alert_until >= 0.0 and server.handle_tend_animal(21, b.net_id, b.generation) == "", "nourrie alors qu'elle guette Ben")
+	seen.clear()
+	_live(server, WS.ANIMAL_ALERT_SECONDS + 0.2, ben_runs, watch)
+	check(_clock_of(k) < b.flee_until and b.threat == ben.key and seen[-1] == A.RUN, "son alerte finie, elle fuit (%s)" % [seen])
+	# Ana repart en courant : les autres fuient, elle finit son repas sur place.
+	server.players.erase(22)
+	k.player_left(ben)
+	ready.call(0.0)
+	check(server.handle_tend_animal(21, b.net_id, b.generation) == "", "nourrie")
+	for c in herd.beasts:
+		c.think_at = minf(c.think_at, _clock_of(k) + 0.5) if c != b else c.think_at
+	seen.clear()
+	chewed[0] = 0.0
+	var sprint := {21: func() -> Vector3: return _walk_toward(ana, flat + Vector3(12, 0, 0), WS.PLAYER_SPRINT_SPEED, b)}
+	_live(server, WS.ANIMAL_EAT_SECONDS - 0.1, sprint, watch)
+	check(herd.beasts.slice(1).any(func(c: AnimalKeeper.Beast) -> bool: return _clock_of(k) < c.flee_until)
+		and seen.all(func(a: int) -> bool: return a == A.EAT) and chewed[0] == 0.0, "Ana repart en courant : les autres fuient, elle mange sur place (%s, %.1f blocs)" % [seen, chewed[0]])
+	seen.clear()
+	_live(server, 3.0, sprint, watch)
+	check(seen.count(A.EAT) <= 2 and AnimalKeeper.follows(b, ana.key) and b.pos.distance_to(ana.position) <= WS.ANIMAL_FOLLOW_GAP + 1.5, "puis elle le rejoint (%s, à %.1f blocs)" % [seen, b.pos.distance_to(ana.position)])
+	# Un totem posé sur elle pendant son repas : elle court hors de la zone.
+	ready.call(0.0)
+	check(server.handle_tend_animal(21, b.net_id, b.generation) == "", "nourrie")
+	_live(server, 0.2)
+	var totem := Vector3i(b.column.x, b.feet, b.column.y + 1)
+	server.bases.create(ana, totem)
+	k.zones_changed(BaseZone.rect(totem))
+	_live(server, 0.3)
+	check(b.in_zone and k.shown_activity(b) == A.RUN, "un totem posé pendant son repas : elle sort, et cela se voit (activité %d)" % k.shown_activity(b))
 	_drop_stub_game(server)
 	_stop_server_only()
 	_cleanup_test_world()
@@ -6080,6 +6192,12 @@ func _test_animal_let_go() -> void:
 		and not AnimalKeeper.follows(b, ana.key), "la barre prise : elle le lâche")
 	server.vehicles.rafts.clear()
 	check(fed.call(), "nourrie de nouveau")
+	k._feed(ana, b)
+	_live(server, 0.3)
+	check(k.shown_activity(b) == AnimalBrain.Activity.EAT, "elle mange")
+	k.stop_following(ana)
+	check(k.shown_activity(b) != AnimalBrain.Activity.EAT, "lâchée pendant son repas : elle ne repart pas en mâchant")
+	check(fed.call(), "nourrie de nouveau")
 	server._faint(ana)
 	check(not AnimalKeeper.follows(b, ana.key) and ana.position != start, "évanoui : elle le lâche")
 	check(fed.call(), "nourrie de nouveau")
@@ -6099,7 +6217,8 @@ func _test_animal_let_go() -> void:
 	server.players.erase(21)
 	k.player_left(ana)
 	check(not AnimalKeeper.follows(b, ana.key) and k.herds.has(herd.key), "parti : elle le lâche")
-	# Lâchée loin de chez elle : elle rentre, même un obstacle en travers.
+	# Lâchée loin de chez elle : elle rentre, en contournant un mur (un relief en
+	# cul-de-sac peut la retenir : AnimalKeeper._let_go).
 	check(fed.call(), "nourrie une dernière fois")
 	var out := Vector2i.ZERO
 	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -6597,6 +6716,14 @@ func _touch_a_beast(player: Player) -> void:
 		"la bête visée s'éclaire, pas le bloc derrière elle")
 	var key := KeyLabels.of("interact")
 	check(v.has_gift() and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key], "aide : « %s »" % hud.hint_text())
+	# De quoi la nourrir en plus : le présent d'abord, dans l'aide comme pour le
+	# serveur (E, plus bas).
+	var treat: String = b.herd.def["likes"][0]
+	sp.inventory.add_item(treat)
+	server._send_inventory(sp)
+	await _frames(3)
+	check(treat != item and _game.inventory.get_item(treat) == 1 and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key],
+		"un présent prêt et de quoi la nourrir : le présent d'abord (« %s »)" % hud.hint_text())
 	# Un bloc devant : c'est lui qu'on vise.
 	var eye := player.camera.global_position
 	var half: float = (v.def["size"] as Vector3).y * 0.5
@@ -6661,7 +6788,9 @@ func _touch_a_beast(player: Player) -> void:
 	player.interact()
 	check(actions == [["approcher", b.key, ""]] and gestures == [WS.GESTURE_TEND], "E : main approchée, geste (%s, %s)" % [actions, gestures])
 	await _frames(3)
-	check(sp.inventory.get_item(item) == had + n, "le présent est dans le sac")
+	check(sp.inventory.get_item(item) == had + n and sp.inventory.get_item(treat) == 1 and not v.follows(), "le présent est dans le sac, la nourriture aussi")
+	sp.inventory.remove_item(treat)
+	server._send_inventory(sp)
 	var said := AnimalTexts.gift(b.herd.def["key"], item, n)
 	check(_count_notifications(said) == 1 and _count_notifications(Hud.item_notice(item, n)) == notices + 1, "annoncé une seule fois : « %s »" % said)
 	player.interact()
@@ -6669,7 +6798,6 @@ func _touch_a_beast(player: Player) -> void:
 	await _frames(30)
 	check(not v.has_gift() and hud.hint_text() == "%s — %s : approcher la main" % [named, key], "présent donné : « %s »" % hud.hint_text())
 	# De quoi la nourrir : l'aide le dit, E le donne, elle « te suit ».
-	var treat: String = b.herd.def["likes"][0]
 	sp.inventory.add_item(treat, 2)
 	server._send_inventory(sp)
 	await _frames(3)
@@ -6678,7 +6806,8 @@ func _touch_a_beast(player: Player) -> void:
 	await _frames(30)
 	check(sp.inventory.get_item(treat) == 1 and _game.inventory.get_item(treat) == 1 and v.follows()
 		and hud.hint_text() == "%s te suit — %s : approcher la main" % [named, key], "nourrie : « %s »" % hud.hint_text())
-	check(v.activity == AnimalBrain.Activity.EAT and _game.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "elle mange ; l'étape au carnet")
+	check(v.activity == AnimalBrain.Activity.EAT and _game.journal.has(Journal.SAVOIR_FAIRE, Journal.FEED_ANIMAL)
+		and not _game.journal.has(Journal.ETAPES, Journal.ANIMAL_FOLLOWS), "elle mange ; le savoir-faire au carnet, pas encore un bout de chemin")
 	sp.inventory.remove_item(treat)
 	server._send_inventory(sp)
 	actions.remove_at(1)

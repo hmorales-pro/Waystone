@@ -391,7 +391,7 @@
 		},
 		"waystone:animal_follows": {
 			"name": "Un bout de chemin ensemble",
-			"text": "Elle a mangé dans ta main, puis elle a trottiné derrière toi. Un moment plus tard, elle rentrait chez elle.",
+			"text": "Elle a mangé dans ta main, puis elle a trottiné derrière toi. Un bout de chemin, pas davantage : elle a son coin à elle.",
 			"hint": "Une bête bien nourrie fait volontiers un bout de chemin.",
 			"log": "Fait un bout de chemin avec une bête."
 		},
