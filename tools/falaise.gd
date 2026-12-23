@@ -44,8 +44,8 @@ func _run() -> void:
 				faux += int(barre)
 				break
 			var c: Vector3i = a["position"]
-			var o: Vector3i = a["previous"]
-			var juste := world.get_block(c) != Blocks.AIR and not Blocks.is_solid(world.get_block(o)) and absf(c.y + 0.5 - y) <= 1.5
+			var o: Variant = a["previous"]
+			var juste := o != null and world.get_block(c) != Blocks.AIR and not Blocks.is_solid(world.get_block(o)) and absf(c.y + 0.5 - y) <= 1.5
 			faux += 0 if juste else 1
 			print("FALAISE %s hauteur %.1f : vise %s depuis %s, distance %.2f, %s" % [q, y, c, o, a["distance"], "juste" if juste else "FAUX"])
 			world.apply_block_change(c, Blocks.AIR)

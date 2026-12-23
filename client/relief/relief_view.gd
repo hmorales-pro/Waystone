@@ -60,14 +60,14 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 
 
 static func key_of(x: int, z: int) -> Vector2i:
-	return Vector2i(floori(x / 16.0), floori(z / 16.0))
+	return Vector2i(WorldFeatures.cell_of(x, ReliefMesh.SIZE), WorldFeatures.cell_of(z, ReliefMesh.SIZE))
 
 
 ## Vrai si le sol se touche autour de `p` : sans lui, on tomberait au travers.
 func is_ready_at(p: Vector3) -> bool:
 	for d: Vector2 in [Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
 		var k := key_of(floori(p.x + d.x), floori(p.z + d.y))
-		if WorldShape.is_inside(k.x * 16, k.y * 16) and (not _chunks.has(k) or _chunks[k]["body"] == null):
+		if WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE) and (not _chunks.has(k) or _chunks[k]["body"] == null):
 			return false
 	return true
 
@@ -102,7 +102,7 @@ func _process(_delta: float) -> void:
 			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
 				var k := center + Vector2i(x, z)
 				if _jobs.size() < _jobs_max and x * x + z * z <= (radius + 0.5) * (radius + 0.5) and not _chunks.has(k) \
-						and not _jobs.has(k) and WorldShape.is_inside(k.x * 16, k.y * 16):
+						and not _jobs.has(k) and WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE):
 					_start(k)
 	for z in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
 		for x in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
@@ -127,7 +127,7 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	usec_max = maxi(usec_max, job.usec)
 	built += 1
 	var node := Node3D.new()
-	node.position = Vector3(k.x * 16, 0, k.y * 16)
+	node.position = Vector3(k.x * ReliefMesh.SIZE, 0, k.y * ReliefMesh.SIZE)
 	if not job.pos.is_empty():
 		var mesh := ArrayMesh.new()
 		var a := []
@@ -219,14 +219,36 @@ func ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
 
 
 ## Bloc naturel visé dans la direction `dir` (unitaire), à `length` blocs au
-## plus : {position, previous, distance, relief (carré touché, ou null : visé sur
-## la grille)} ou {}. Le sol montré suit un changement avec quelques images de
-## retard ; une case qui vient de changer se vise donc sur la grille, tout de
-## suite.
+## plus : {position, previous (case libre où poser, ou null), distance, relief
+## (carré touché, ou null : visé sur la grille)} ou {}. Le sol montré suit un
+## changement avec quelques images de retard ; une case qui vient de changer se
+## vise donc sur la grille, tout de suite.
 func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
-	var shown := _aim_shown(from, dir, length)
-	if _fresh.is_empty():
-		return shown
+	var hit := _aim_shown(from, dir, length)
+	if not _fresh.is_empty():
+		hit = _aim_fresh(hit, from, dir, length)
+	if not hit.is_empty():
+		hit["previous"] = open_cell(hit["position"], hit["previous"], dir)
+	return hit
+
+
+## Case libre où poser contre le bloc `pos` : `wanted`, sinon, quand elle est
+## prise (le sol montré déborde un peu de sa colonne, jusque sous un tronc ou un
+## mur), celle du côté qui fait le plus face au regard ; null s'il n'y en a pas.
+func open_cell(pos: Vector3i, wanted: Vector3i, dir: Vector3) -> Variant:
+	if Blocks.is_replaceable(world.get_block(wanted)):
+		return wanted
+	var best: Variant = null
+	var facing := 0.0
+	for d in ReliefMesh.DIRS:
+		var f := -dir.dot(Vector3(d))
+		if f > facing and Blocks.is_replaceable(world.get_block(pos + d)):
+			facing = f
+			best = pos + d
+	return best
+
+
+func _aim_fresh(shown: Dictionary, from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	if not shown.is_empty() and _fresh.has(shown["position"]) \
 			and not ShownGround.is_relief(world.get_block(shown["position"])):
 		# Le bloc touché vient de partir : ce qu'il découvre.

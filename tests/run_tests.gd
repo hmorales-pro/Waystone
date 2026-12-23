@@ -50,6 +50,9 @@ const AFTER_PROCESS_PRIORITY := 1000000
 ## gardé).
 const TEST_WORLD_BEASTS := "__test_monde_betes"
 const TEST_WORLD_VOYAGE := "__test_monde_voyage"
+## Écarts les plus grands entre le sol montré et la grille : [seed, (x, z), écart].
+const SHOWN_WORST: Array = [[123456789, Vector2(658.1, 662.1), 4.87], [123456789, Vector2(507.1, 698.9), -4.24],
+	[1, Vector2(866.9, 1439.1), 4.59], [1, Vector2(645.1, 744.9), -4.61]]
 const BODY_TRACE_PHASES: Array[float] = [0.0, 0.013, 0.025, 0.04, 0.05, 0.066, 0.075, 0.09]
 const BODY_TRACE_DT := 1.0 / 60.0
 const BODY_TRACE_BASE_Y := 196
@@ -272,7 +275,6 @@ func _run() -> void:
 	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
 	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
 	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
-	_test("sol montré : sauvegardes inchangées, une partie en cubes et une en relief écrivent la même chose", _test_shown_saves)
 	_test("cubes (--relief=0) : éléments décoratifs sur sol intact, déterministes", _with_relief.bind(false, _test_surface_props))
 	_test("relief sans cubes : éléments décoratifs au pied sur le sol montré, sol intact, déterministes",
 		_with_relief.bind(true, _test_surface_props_relief))
@@ -366,6 +368,7 @@ func _run() -> void:
 		_test_solo_slopes)
 	await _test_async("partie solo en cubes (--relief=0) : départ, casser, poser, refus, boules de feuillage et leurs ombres",
 		_test_solo_cubes)
+	await _test_async("la même partie jouée dans les deux affichages : les mêmes fichiers", _test_solo_displays_save)
 	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
 	_stop_game()
 
@@ -10760,6 +10763,20 @@ func _test_shown_ground() -> void:
 		world.free()
 	check(compared > 600 and worst < 0.001, "affichage, serveur et calcul direct : la même hauteur (%d points, écart %.5f ; %d sans sol)"
 		% [compared, worst, holes])
+	# Le décalage des coins : pris dans la seed du monde, le même à chaque calcul.
+	var other := WorldShape.new(TEST_SEED + 1)
+	var same := 0
+	var kept := 0
+	for i in 60:
+		var c := Vector2i(700 + i * 7, 900 + i * 3)
+		var pair: Array[ShownGround] = []
+		for s: WorldShape in [shape, shape, other]:
+			var g := ShownGround.new()
+			g.read(s, null, c.x, c.y, 1)
+			pair.append(g)
+		kept += int(pair[0].jx_ == pair[1].jx_ and pair[0].jz_ == pair[1].jz_)
+		same += int(pair[0].jx_ == pair[2].jx_)
+	check(kept == 60 and same == 0, "coins décalés selon la seed du monde (%d gardés, %d pareils dans un autre monde)" % [kept, same])
 	# Écart à la grille : un demi-bloc en terrain plat, WS.SHOWN_GAP au plus.
 	var flat := 0.0
 	var steep := 0.0
@@ -10775,6 +10792,17 @@ func _test_shown_ground() -> void:
 			flat = maxf(flat, absf(y - h))
 	check(flat > 0.0 and flat <= WS.RELIEF_HALF_STEP + 0.001, "terrain plat : à un demi-bloc au plus de la grille (%.2f)" % flat)
 	check(steep <= WS.SHOWN_GAP, "pentes : à %.1f blocs au plus de la grille (%.2f)" % [WS.SHOWN_GAP, steep])
+	# Les pires bords de falaise de deux mondes entiers (tools/ecart.gd -- --mondes=…) :
+	# un tirage de points ne les trouve pas. On y trouve encore où se tenir.
+	for spot: Array in SHOWN_WORST:
+		var cliff := World.new()
+		cliff.shape = WorldShape.new(spot[0])
+		var at: Vector2 = spot[1]
+		var h := cliff.shape.surface_height(floori(at.x), floori(at.y))
+		var gap := cliff.shown_floor(at.x, at.y, INF) - h
+		check(absf(gap - float(spot[2])) < 0.02 and absf(gap) <= WS.SHOWN_GAP, "seed %d, %s : %.2f de la grille" % [spot[0], at, gap])
+		check(is_equal_approx(cliff.nearest_stand(Vector3(at.x, h + gap, at.y)), h), "seed %d, %s : la place debout de la grille" % [spot[0], at])
+		cliff.free()
 
 
 ## Coins du passage de `tall` cases au-dessus de `y` dans la colonne (x, z) : le
@@ -10944,16 +10972,52 @@ func _test_shown_falls() -> void:
 	# la plus haute, le corps n'est compté posé qu'à l'échantillon suivant.
 	var maybe := Body.Support.new(100.0, 0.0)
 	maybe.natural = true
-	maybe.lower = 99.6
+	maybe.passing = true
 	for next: Array in [[99.6, Body.Support.new(99.6, 0.0), 11.7, 2], [100.0, Body.Support.new(100.0, 0.0), 11.7, 1],
-			[100.9, null, 12.0, 2], [93.0, null, 8.0, 0]]:
+			[100.9, null, 12.0, 2], [99.9, null, 14.0, 2], [97.0, null, 14.0, 0]]:
 		var b := Body.new()
 		b.on_sample(Vector3(0.0, 100.0 + float(next[2]), 0.0), 0.0, null)
 		var first := b.on_sample(Vector3(0.0, 100.1, 0.0), 0.1, maybe)
 		var then := b.on_sample(Vector3(0.0, next[0], 0.0), 0.2, next[1])
 		check(first == 0 and then == int(next[3]), "chute de %.1f, puis à %.1f : %d cran(s) (%d, %d)" % [next[2], next[0], next[3], first, then])
-		if next[1] == null and float(next[0]) < 99.0:
-			check(b.on_sample(Vector3(0.0, 91.0, 0.0), 0.3, Body.Support.new(91.0, 0.0)) == 1, "reparti dans le vide : la seconde chute part de là")
+		if next[1] == null and float(next[0]) < 100.0:
+			var left := b.on_sample(Vector3(0.0, 90.0, 0.0), 1.2, Body.Support.new(90.0, 0.0))
+			check(left == (1 if then > 0 else 6), "%s (%d)" % ["arrêté, puis reparti dans le vide : la seconde chute part de là"
+				if then > 0 else "passé sans s'arrêter : une seule chute, de 24", left])
+	# Tomber encore, ou avoir été arrêté : le long d'un flanc où l'on ne tient pas,
+	# on tombe ; un rapport en retard, ou deux à la même heure, ne sont pas un arrêt.
+	var slide := sin(deg_to_rad(WS.RELIEF_FLOOR_ANGLE)) ** 2
+	for part: float in [1.0, slide]:
+		var b := Body.new()
+		var falls := 0
+		for i in 15:
+			var y := 100.0 - 0.5 * WS.PLAYER_GRAVITY * part * (i / 10.0) ** 2
+			falls += int(b.keeps_falling(y, i / 10.0))
+			b.on_sample(Vector3(0.0, y, 0.0), i / 10.0, null)
+		check(falls == 14 and b.health == WS.BODY_HEALTH_MAX, "chute à %.2f de la vitesse d'une chute libre : il tombe (%d relevés)" % [part, falls])
+		var y1 := 100.0 - 0.5 * WS.PLAYER_GRAVITY * part * 1.5 ** 2
+		check(b.keeps_falling(y1, 1.9) and b.keeps_falling(y1, 1.4), "rapport en retard, ou à la même heure : il tombe")
+		check(not b.keeps_falling(b._prev_y, 1.5) and not b.keeps_falling(b._prev_y - 0.5 * WS.PLAYER_GRAVITY * 0.06 ** 2, 1.5),
+			"arrêté, même reparti aussitôt : il ne tombe plus")
+	check(not Body.new().keeps_falling(0.0, 1.0), "rien de relevé encore : il ne tombe pas")
+	# Arrêté un instant par une corniche, entre deux relevés, puis reparti dans le
+	# vide : deux chutes (13 puis 17 blocs), jamais une seule de 30.
+	var rest := sqrt(2.0 * 13.0 / WS.PLAYER_GRAVITY)
+	var ledge_wrong := []
+	for ph in BODY_TRACE_PHASES:
+		var b := Body.new()
+		var hurts := []
+		for i in 30:
+			var t := i / float(WS.POSITION_REPORT_RATE) + ph
+			var y := 100.0 - 0.5 * WS.PLAYER_GRAVITY * t * t if t < rest \
+				else 87.0 - 0.5 * WS.PLAYER_GRAVITY * maxf(t - rest - 0.04, 0.0) ** 2
+			var under: Body.Support = null if y > 70.0 else Body.Support.new(70.0, 0.0)
+			var n := b.on_sample(Vector3(0.0, maxf(y, 70.0), 0.0), i / float(WS.POSITION_REPORT_RATE), under)
+			if n > 0:
+				hurts.append(n)
+		if hurts != [Body.damage_for(13.0, 0.0), Body.damage_for(17.0, 0.0)]:
+			ledge_wrong.append([ph, hurts])
+	check(ledge_wrong.is_empty(), "arrêt entre deux relevés : deux chutes, chacune comptée (%s)" % [ledge_wrong])
 	_cleanup_test_world()
 	var server := _start_server_only(WS.RULES_VOYAGE)
 	var world := server.world
@@ -10974,7 +11038,7 @@ func _test_shown_falls() -> void:
 			while speed * (t + ph) < LENGTH:
 				var x := at.x + speed * (t + ph)
 				tp.position = Vector3(x, _capsule_foot(world, x, at.y + 0.5, 300.0), at.y + 0.5)
-				hurt += tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+				hurt += server._sample_fall(tp, t)
 				t += 1.0 / WS.POSITION_REPORT_RATE
 		check(hurt == 0, "pente de %d blocs descendue à %.1f blocs/s : aucun cran (%d)" % [path[1], speed, hurt])
 	# Tomber sur cette pente, et au fond d'un puits creusé : la même chute, les
@@ -11009,47 +11073,119 @@ func _test_shown_falls() -> void:
 					var t := i / float(WS.POSITION_REPORT_RATE)
 					var fallen := WS.PLAYER_GRAVITY * 0.5 * maxf(t - ph, 0.0) ** 2
 					tp.position = Vector3(c.x, maxf(land + fall - fallen, land), c.y)
-					var n := tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+					var n := server._sample_fall(tp, t)
 					if n > 0:
 						hurts.append(n)
 				if hurts != ([due] if due > 0 else []):
 					wrong.append([fall, ph, hurts, due])
 		check(wrong.is_empty(), "chutes de %s blocs, %s : les crans de la règle, en une fois (%s)" % [lands[where][2], where, wrong])
+	_check_cliff_falls(server, MIDDLES)
 	_stop_server_only()
 	_cleanup_test_world()
 
 
-## Le relief sans cubes n'est qu'un affichage : ni bloc, ni génération, ni
-## message, ni fichier. Le même monde, joué dans les deux affichages, s'écrit à
-## l'octet près de la même façon.
-func _test_shown_saves() -> void:
-	var files := []
-	for on: bool in [true, false]:
-		_cleanup_test_world()
-		var written := {}
-		_with_relief(on, func() -> void:
-			var server := _start_server_only()
-			var shape := server.world.shape
-			var spawn := shape.find_spawn_point()
-			var key := Vector2i(floori(spawn.x / 16.0) + 3, floori(spawn.z / 16.0) + 3)
-			var edits := _shown_edits(shape, key, 40)
-			var content := _edits_content(edits, key)
-			for p: Vector3i in content:
-				server.world.apply_block_change(p, content[p])
-				if on:
-					server.world.shown_floor(p.x + 0.5, p.z + 0.5, 300.0)
-					server.world.nearest_stand(Vector3(p) + Vector3(0.5, 0.5, 0.5))
-			server.save_all()
-			var dir := WorldSave.world_dir(TEST_WORLD)
-			for f in _tree_of(dir):
-				if f.contains("chunk"):
-					written[f] = FileAccess.get_file_as_bytes(dir.path_join(f))
-			var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("world.json")))
-			check(not JSON.stringify(info).contains("relief") and not info.has("allure"), "world.json ne dit rien de l'affichage")
-			_stop_server_only())
-		files.append(written)
-	check(not files[0].is_empty() and files[0] == files[1], "chunks modifiés écrits à l'identique (%d fichiers)" % files[0].size())
-	_cleanup_test_world()
+## Tomber d'une vraie falaise, le corps glissant contre sa paroi : la hauteur
+## entière, comptée en une fois, en bas ; et pour qui joue en cubes, tomber sur une
+## de ses corniches, là où le sol montré n'est qu'un flanc.
+func _check_cliff_falls(server: GameServer, falls: Array[float]) -> void:
+	const STEP := 1.0 / 30.0
+	const ASIDE := 0.25 # blocs au plus, par pas, le long de la paroi
+	var world := server.world
+	var shape := world.shape
+	var cliffs := _shown_cliffs(shape, 8)
+	var wrong := []
+	var heights := []
+	var ledges := 0
+	var lost := []
+	for cliff: Array in cliffs:
+		var c: Vector2i = cliff[0]
+		var way: Vector2i = cliff[1]
+		var ahead := Vector2(way)
+		var at := Vector2(c) + Vector2(0.5, 0.5)
+		var top := _capsule_foot(world, at.x, at.y, INF)
+		var path: Array[Vector3] = [Vector3(at.x, top, at.y)]
+		var t := 0.0
+		var landed := false
+		while not landed and t < 4.0:
+			t += STEP
+			var y := top - 0.5 * WS.PLAYER_GRAVITY * t * t
+			var foot := _capsule_foot(world, at.x, at.y, INF)
+			var moved := 0.0
+			while foot > y and moved < ASIDE:
+				at += ahead * 0.05
+				moved += 0.05
+				foot = _capsule_foot(world, at.x, at.y, INF)
+			landed = foot > y
+			path.append(Vector3(at.x, foot if landed else y, at.y))
+		var due := Body.damage_for(top - path[-1].y, server._cushion_below(path[-1]))
+		if not landed or due < 1 or server.world.get_block(Vector3i(path[-1].floor())) == Blocks.WATER:
+			continue
+		heights.append(snappedf(top - path[-1].y, 0.1))
+		for ph in BODY_TRACE_PHASES:
+			var tp := ServerPlayer.new(81, "Falaise", "")
+			tp.body = Body.new()
+			var hurts := []
+			for i in path.size() / 3 + 6:
+				var now := i / float(WS.POSITION_REPORT_RATE)
+				var step := (now + ph) / STEP
+				var k := mini(floori(step), path.size() - 1)
+				tp.position = path[k].lerp(path[mini(k + 1, path.size() - 1)], step - k if k < path.size() - 1 else 0.0)
+				var n := server._sample_fall(tp, now)
+				if n > 0:
+					hurts.append(n)
+			if hurts != [due]:
+				wrong.append([c, snappedf(top - path[-1].y, 0.1), hurts, due])
+		# En cubes : tombé sur la corniche.
+		for k in range(1, 5):
+			var ledge := c + way * k
+			var face := shape.surface_height(ledge.x, ledge.y)
+			var on := Vector3(ledge.x + 0.5, face, ledge.y + 0.5)
+			var pan := world.foothold(on.x, on.z, INF)
+			if pan == null or not pan.is_steep() or Blocks.is_solid(world.get_block(Vector3i(ledge.x, face, ledge.y))):
+				continue
+			ledges += 1
+			for fall: float in falls:
+				for ph in BODY_TRACE_PHASES:
+					var tp := ServerPlayer.new(82, "Corniche", "")
+					tp.body = Body.new()
+					var hurts := []
+					for i in 30:
+						var now := i / float(WS.POSITION_REPORT_RATE)
+						tp.position = on + Vector3.UP * maxf(fall - 0.5 * WS.PLAYER_GRAVITY * maxf(now - ph, 0.0) ** 2, 0.0)
+						var n := server._sample_fall(tp, now)
+						if n > 0:
+							hurts.append(n)
+					var owed := Body.damage_for(fall, server._cushion_below(on))
+					if hurts != ([owed] if owed > 0 else []):
+						lost.append([ledge, fall, hurts, owed])
+	check(heights.size() >= 3 and wrong.is_empty(), "le long de vraies falaises (%s blocs) : la chute entière, en une fois (%d faux ; %s)"
+		% [heights, wrong.size(), wrong.slice(0, 4)])
+	check(ledges >= 4 and lost.is_empty(), "en cubes, sur %d corniches de ces falaises : les crans de la règle (%d faux ; %s)"
+		% [ledges, lost.size(), lost.slice(0, 4)])
+
+
+## Les `count` bords de falaise les plus hauts près du départ : [colonne du haut,
+## sens de la descente], la paroi au-dessus de la mer et sans arbre.
+func _shown_cliffs(shape: WorldShape, count: int) -> Array:
+	const WIDE := 4
+	var spawn := shape.find_spawn_point()
+	var found := []
+	for z in range(floori(spawn.z) - 480, floori(spawn.z) + 480, 6):
+		for x in range(floori(spawn.x) - 480, floori(spawn.x) + 480, 6):
+			var h := shape.surface_height(x, z)
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var low := shape.surface_height(x + d.x * WIDE, z + d.y * WIDE)
+				if h - low < 10 or low <= WS.SEA_LEVEL + 1:
+					continue
+				var clear := true
+				for k in range(0, WIDE * 3):
+					var p := Vector2i(x, z) + d * k
+					for y in range(shape.surface_height(p.x, p.y), h + 3):
+						clear = clear and shape.block_at(p.x, y, p.y) == Blocks.AIR
+				if clear:
+					found.append([Vector2i(x, z), d, h - low])
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[2] > b[2] if a[2] != b[2] else str(a) < str(b))
+	return found.slice(0, count)
 
 
 func _test_surface_props_relief() -> void:
@@ -11114,13 +11250,13 @@ func _test_surface_props_relief() -> void:
 			removed += 1
 	check(tried > 0 and removed == tried, "éléments retirés : %d / %d" % [removed, tried])
 	check(followed == tried, "un trou à côté : l'élément suit le sol (%d / %d)" % [followed, tried])
-	# Une feuille posée par un joueur reçoit sa boule.
-	var x0 := key.x * WS.PROPS_CHUNK
-	var z0 := key.y * WS.PROPS_CHUNK
-	var placed := Vector3i(x0 + 3, WS.SEA_LEVEL + 40, z0 + 3)
+	# Une feuille posée par un joueur : ForetView la montre, à toutes les distances
+	# (_test_forest) ; pas deux fois.
+	var placed := Vector3i(key.x * WS.PROPS_CHUNK + 3, WS.SEA_LEVEL + 40, key.y * WS.PROPS_CHUNK + 3)
 	edits.set_block(placed, Blocks.LEAVES, shape.block_at(placed.x, placed.y, placed.z))
-	check(SurfaceProps.plan_chunk(shape, edits, prop_seed, key).get(PropMeshes.Kind.LEAF_BLOB, PackedFloat32Array()).size()
-		== SurfaceProps.FLOATS_PER_INSTANCE, "feuille posée : une boule")
+	check(not SurfaceProps.plan_chunk(shape, edits, prop_seed, key).has(PropMeshes.Kind.LEAF_BLOB), "feuille posée : pas ici")
+	_with_relief(false, func() -> void:
+		check(SurfaceProps.plan_chunk(shape, edits, prop_seed, key).has(PropMeshes.Kind.LEAF_BLOB), "feuille posée : ici en cubes"))
 	# Les nœuds construits n'ont aucune collision (purement visuels).
 	var props := SurfaceProps.new()
 	var node := props._make_chunk_node(key, SurfaceProps.plan_chunk(shape, ChunkEdits.new(), prop_seed, key))
@@ -11190,6 +11326,24 @@ func _test_forest() -> void:
 	for p in blocks:
 		edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
 	check(_forest_counts(plan_of.call(region)) == Vector3i(trees.size() - 1, 0, 0), "arbre abattu : plus rien de lui")
+	# Des feuilles posées (une haie, dans deux régions) : une boule chacune, dans sa
+	# région, quel que soit l'arbre d'à côté ; reprises, plus rien.
+	var edge := Vector3i((region.x + 1) * ForetView.REGION, WS.SEA_LEVEL + 60, region.y * ForetView.REGION + 7)
+	for x in range(-3, 2):
+		edits.set_block(edge + Vector3i(x, 0, 0), Blocks.LEAVES, Blocks.AIR)
+	var beside: Dictionary = plan_of.call(region + Vector2i(1, 0))
+	var hedge: PackedFloat32Array = (plan_of.call(region) as Dictionary).get(ForetView.CLE_FEUILLE, PackedFloat32Array())
+	check(hedge.size() == 3 * SurfaceProps.FLOATS_PER_INSTANCE
+		and beside.get(ForetView.CLE_FEUILLE, PackedFloat32Array()).size() == 2 * SurfaceProps.FLOATS_PER_INSTANCE,
+		"feuilles posées : une boule chacune (%d nombres)" % hedge.size())
+	var stray := 0
+	for i in range(0, hedge.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+		var o := Vector3(hedge[i + 3], hedge[i + 7], hedge[i + 11])
+		stray += int(edits.get_block(Vector3i(o.floor())) != Blocks.LEAVES)
+	check(stray == 0, "chaque boule dans son bloc (%d fautes)" % stray)
+	for x in range(-3, 2):
+		edits.set_block(edge + Vector3i(x, 0, 0), Blocks.AIR, Blocks.AIR)
+	check(not (plan_of.call(region) as Dictionary).has(ForetView.CLE_FEUILLE), "feuilles reprises : plus de boule")
 
 
 ## Bibliothèque du terrain : le sol naturel ne se touche que par sa surface
@@ -15509,6 +15663,35 @@ func _test_solo_slopes() -> void:
 	check(world.get_block(cell) == Blocks.PLANKS, "sauter et poser sous soi (%d images)" % tries)
 	check(player.is_on_floor() and player.global_position.y >= cell.y + 0.95, "debout sur le bloc posé (y=%.2f, bloc %d)" % [player.global_position.y, cell.y])
 
+	# « Sa propre place » : le client et le serveur la jugent pareil, à toute hauteur
+	# d'un saut, sur toute la pente et contre elle.
+	player.set_physics_process(false)
+	var back := player.global_position
+	var server_at := sp.position
+	var asked := 0
+	var own := 0
+	var disagree := []
+	for i in LENGTH * 2:
+		var x := at.x + 0.25 + i * 0.5
+		for jump: float in [0.0, 0.2, 0.45, 0.7, 0.95, 1.2]:
+			var p := Vector3(x, _capsule_foot(world, x, at.y + 0.8, INF) + jump, at.y + 0.8)
+			player.global_position = p
+			sp.position = p
+			for dy in range(-2, 3):
+				for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1)]:
+					var spot := Vector3i(floori(p.x) + d.x, floori(p.y) + dy, floori(p.z) + d.y)
+					var mine := hand._is_own_place(spot)
+					asked += 1
+					own += int(mine)
+					if mine != server._intersects_a_player(spot):
+						disagree.append([p, spot, mine])
+	check(own > 100 and own < asked and disagree.is_empty(), "sa propre place : même réponse du client et du serveur (%d fois sur %d ; %s)"
+		% [own, asked, disagree.slice(0, 3)])
+	player.global_position = back
+	sp.position = server_at
+	player.set_physics_process(true)
+	await _check_aim_open_cells(player, hand)
+
 	# Une branche basse au-dessus d'une bosse : elle ne bloque pas la tête.
 	var low := _low_branch(world)
 	check(low.is_finite(), "une branche basse près du départ")
@@ -15534,6 +15717,51 @@ func _test_solo_slopes() -> void:
 		var h := world.shape.surface_height(at.x + i, at.y)
 		off = maxf(off, absf(world.feet_y(x, at.y + 0.5, h) - world.shown_floor(x, at.y + 0.5, INF)))
 	check(off < 0.001, "pieds des bêtes et des autres : sur le sol montré (écart %.3f)" % off)
+
+
+## Viser le sol au pied des arbres : la case proposée pour poser est toujours libre,
+## du côté du regard, même là où le sol montré passe sous le tronc d'à côté.
+func _check_aim_open_cells(player: Player, hand: BlockInteraction) -> void:
+	var world: World = _game.world
+	var rv: ReliefView = _game.relief_view
+	await _settle_at(player, world.shape.find_spawn_point() + Vector3(0.0, 0.05, 0.0))
+	var t0 := Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 20000:
+		await process_frame
+	await _frames(3)
+	var here := player.global_position
+	var seen := 0
+	var taken := 0
+	var wrong := []
+	var c0 := Vector2i(WorldFeatures.cell_of(floori(here.x), WS.TREE_CELL), WorldFeatures.cell_of(floori(here.z), WS.TREE_CELL))
+	for dz in range(-6, 7):
+		for dx in range(-6, 7):
+			var t := WorldFeatures.tree_cell(world.shape, c0.x + dx, c0.y + dz)
+			if t.w == 0:
+				continue
+			var foot := Vector3(t.x + 0.5, t.z, t.y + 0.5)
+			for side in 8:
+				var away := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0)
+				for near: float in [0.45, 0.6, 0.75, 0.95]:
+					var dir := (away * near - (away * 2.6 + Vector3.UP * WS.PLAYER_EYE_HEIGHT)).normalized()
+					var eye := foot + away * 2.6 + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+					var raw := rv._aim_shown(eye, dir, WS.PLAYER_REACH)
+					if raw.is_empty():
+						continue
+					seen += 1
+					taken += int(not Blocks.is_replaceable(world.get_block(raw["previous"])))
+					var hit := rv.aim(eye, dir, WS.PLAYER_REACH)
+					var free: Variant = hit["previous"]
+					if hit["position"] != raw["position"] or free != null and (not Blocks.is_replaceable(world.get_block(free))
+							or (free - hit["position"]).length_squared() != 1):
+						wrong.append([eye, dir, hit])
+	check(seen > 100 and taken > 0 and wrong.is_empty(), "poser au pied des arbres : une case libre (%d visées, %d fois sous un tronc ; %s)"
+		% [seen, taken, wrong.slice(0, 2)])
+	# Aucune case libre du côté du regard : rien à poser, sans rien envoyer.
+	var ground := Vector3i(floori(here.x) + 2, 0, floori(here.z))
+	ground.y = world.shape.surface_height(ground.x, ground.z) - 1
+	check(rv.open_cell(ground, ground + Vector3i.DOWN, Vector3.UP) == null, "bloc sans côté libre en vue : pas de place")
+	check(rv.open_cell(ground, ground + Vector3i.DOWN, Vector3.DOWN) == ground + Vector3i.UP, "sinon, la case libre qui fait face")
 
 
 ## Endroit où une feuille d'origine est à moins de WS.PLAYER_HEIGHT au-dessus du
@@ -21232,6 +21460,99 @@ func _test_solo_cubes() -> void:
 	_stop_game()
 	await process_frame
 	VisualSettings._relief = keep
+
+
+## L'affichage ne s'écrit nulle part : la même partie (blocs pris et posés par le
+## joueur, par le vrai chemin, sur un terrain déjà bouleversé), jouée en relief
+## puis en cubes, laisse les mêmes fichiers, chunks à l'octet près. Seuls
+## diffèrent la hauteur des pieds et les dates.
+func _test_solo_displays_save() -> void:
+	const TAKEN := 6
+	_stop_game()
+	await process_frame
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep := VisualSettings._relief
+	var trees: Array[Dictionary] = []
+	var feet: Array[float] = []
+	for on: bool in [true, false]:
+		var how := "relief" if on else "cubes"
+		_remove_world(TEST_WORLD)
+		VisualSettings._relief = on
+		var player: Player = await _start_game(TEST_WORLD)
+		check(player != null and (_game.world.relief != null) == on, "partie jouée en %s" % how)
+		if player == null:
+			break
+		_game.server.set_physics_process(false) # l'heure du monde arrêtée
+		_game.server.set_process(false)
+		_game.server.set_world_time(0.4)
+		var world: World = _game.world
+		var home := world.shape.find_spawn_point()
+		await _settle_at(player, home + Vector3(0.0, 0.05, 0.0))
+		feet.append(player.global_position.y)
+		var key := Vector2i(floori(home.x / 16.0) + 3, floori(home.z / 16.0) + 3)
+		var content := _edits_content(_shown_edits(world.shape, key, 40), key)
+		for p: Vector3i in content:
+			world.apply_block_change(p, content[p])
+		# Pris et posés en visant ces cases : l'œil n'est pas à la même hauteur dans
+		# les deux affichages, le reste du chemin est celui d'un clic.
+		_set_inventory({Blocks.PLANKS: TAKEN, Blocks.LEAVES: TAKEN})
+		await _frames(2)
+		var hand := player.interaction
+		var done := 0
+		for i in TAKEN:
+			var x := floori(home.x) - 2 + i % 3
+			var z := floori(home.z) + 2 + i / 3
+			var ground := Vector3i(x, world.shape.surface_height(x, z) - 1, z)
+			hand.target = ground
+			done += int(hand.try_break() and world.get_block(ground) == Blocks.AIR)
+			var id := Blocks.PLANKS if i % 2 == 0 else Blocks.LEAVES
+			hand.hotbar.slots[0] = id
+			hand.select_slot(0)
+			hand.target = ground + Vector3i.DOWN
+			hand.target_place = ground
+			done += int(hand.try_place() and world.get_block(ground) == id)
+			await _frames(2)
+		check(done == 2 * TAKEN and _game.world.edits.get_edit_count() > content.size(), "%s : %d blocs pris, puis posés (%d gestes)" % [how, TAKEN, done])
+		await _frames(20) # la barre et la position sont parties
+		_stop_game()
+		trees.append(_save_content(TEST_WORLD))
+	VisualSettings._relief = keep
+	check(feet.size() == 2 and absf(feet[0] - feet[1]) > WS.SHOWN_TOUCH, "les pieds ne sont pas à la même hauteur (%s) : deux vrais affichages" % [feet])
+	if trees.size() == 2:
+		check(trees[0].keys() == trees[1].keys() and trees[0].size() > 4, "les mêmes fichiers (%s ; %s)" % [trees[0].keys(), trees[1].keys()])
+		var chunks := 0
+		for f: String in trees[0]:
+			chunks += int(trees[0][f] is PackedByteArray)
+			var apart := []
+			if trees[0][f] is Dictionary and trees[1].get(f) is Dictionary:
+				for k: String in trees[0][f]:
+					if trees[0][f][k] != trees[1][f].get(k):
+						apart.append([k, trees[0][f][k], trees[1][f].get(k)])
+			check(trees[0][f] == trees[1].get(f), "%s : écrit pareil en relief et en cubes %s" % [f, apart])
+			if not trees[0][f] is PackedByteArray:
+				check(not JSON.stringify(trees[0][f]).contains("relief"), "%s ne dit rien de l'affichage" % f)
+		check(chunks > 1, "dont %d chunks" % chunks)
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD)
+
+
+## Fichiers du monde `world_name` : nom → contenu (JSON relu, sinon octets), sans
+## les dates, l'identifiant tiré au hasard, la place et la preuve du joueur, ni ce
+## que le carnet a relevé (une fois par seconde, selon la durée de la partie).
+func _save_content(world_name: String) -> Dictionary:
+	var out := {}
+	var dir := WorldSave.world_dir(world_name)
+	for f in _tree_of(dir):
+		if not f.ends_with(".json"):
+			out[f] = FileAccess.get_file_as_bytes(dir.path_join(f))
+			continue
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join(f)))
+		if d is Dictionary:
+			for k: String in ["created_at", "last_played_at", "uid", "position", "proof", "token", "journal", "discoveries"]:
+				d.erase(k)
+		out[f] = d
+	return out
 
 
 ## Cubes (--relief=0) : boules de feuillage et ombres des éléments affichés.

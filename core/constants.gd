@@ -97,6 +97,10 @@ const DANGER_SALT := 16
 ## Arbres et filons des packs (jalon 14). Ne change plus jamais : il placera
 ## des blocs dans des mondes sauvegardés.
 const FEATURE_SALT := 17
+## Le décalage des coins du sol montré (ShownGround). 18 et 19 sont réservés
+## (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
+## de quelques dixièmes de bloc le sol sous les pieds.
+const SHOWN_SALT := 20
 
 # --- Monde ------------------------------------------------------------------
 
@@ -1387,6 +1391,14 @@ const BODY_EDGE_SINK := 0.15
 ## effet).
 const BODY_NEAR_GROUND := 1.5
 const BODY_NEAR_GROUND_SPEED := 16.0
+## Un corps tombe encore tant qu'il descend d'au moins cette part de ce que
+## ferait une chute libre partie du plus haut vu ; en dessous, quelque chose l'a
+## arrêté. Le long d'un flanc de WS.RELIEF_FLOOR_ANGLE degrés ou plus, il garde
+## plus de 0,8 de la vitesse d'une chute libre ; reparti d'un arrêt, bien moins
+## de la moitié (Body.keeps_falling).
+const BODY_FALLING_PART := 0.5
+## Hauteur (blocs) d'une chute à partir de laquelle un arrêt se reconnaît ainsi.
+const BODY_STOP_FALL := 1.0
 ## Sans vol libre, on ne monte qu'en prenant appui : un échantillon en l'air
 ## plus haut que le précédent de plus de BODY_RISE_EPSILON prouve un appui au
 ## point le plus bas vu depuis le sommet. Une montée de plus de
@@ -1579,9 +1591,10 @@ const RELIEF_ON_ARG := "--relief=1"
 ## demi-bloc au plus de la face de la grille.
 const RELIEF_HALF_STEP := 0.5
 ## Écart au plus (blocs) entre une face de la grille et le même endroit du sol
-## montré : pente raide (mesuré sur 60 000 points : -2,36 à +2,80 ;
-## tools/ecart.gd).
-const SHOWN_GAP := 3.0
+## montré, au bord d'une falaise. Deux mondes entiers balayés, colonne par colonne
+## (tools/ecart.gd -- --mondes=1,123456789) : de −4,6 à +4,9, le reste est de la
+## marge. À balayer de nouveau si l'on touche au sol montré.
+const SHOWN_GAP := 6.0
 ## Tolérance (blocs) d'un contact avec le sol montré.
 const SHOWN_TOUCH := 0.05
 ## Fenêtres du sol montré gardées par World pour les demandes d'un point (pieds,

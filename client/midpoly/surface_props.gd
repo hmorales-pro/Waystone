@@ -95,6 +95,11 @@ func _on_block_changed(pos: Vector3i, _block_id: int) -> void:
 				_dirty[key] = true
 
 
+## Graine des tirages d'éléments de ce monde (plan_…).
+static func seed_of(shape: WorldShape) -> int:
+	return WorldShape.derive_seed(shape.world_seed, WS.PROPS_SEED_SALT)
+
+
 static func chunk_key(x: int, z: int) -> Vector2i:
 	return Vector2i(WorldFeatures.cell_of(x, WS.PROPS_CHUNK), WorldFeatures.cell_of(z, WS.PROPS_CHUNK))
 
@@ -103,7 +108,7 @@ func _process(_delta: float) -> void:
 	if player == null or not is_instance_valid(player) or world == null or not world.is_ready_for_play():
 		return
 	if _seed == 0:
-		_seed = WorldShape.derive_seed(world.shape.world_seed, WS.PROPS_SEED_SALT)
+		_seed = seed_of(world.shape)
 	if MidPolyStyle.leaves_material != null:
 		MidPolyStyle.leaves_material.set_shader_parameter("hide_center", player.global_position)
 	_collect_jobs()
@@ -387,8 +392,10 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 				continue
 			_append(out, p["kind"], p["transform"], p["custom"])
 	# Feuilles posées par les joueurs : une boule chacune (le bloc est effacé
-	# près du joueur, il faut le remplacer).
-	_plan_placed_leaves(edits, prop_seed, x0, z0, out)
+	# près du joueur, il faut le remplacer). Relief sans cubes : ForetView les
+	# montre, à toutes les distances.
+	if ground == null:
+		_plan_placed_leaves(edits, prop_seed, x0, z0, out)
 	# Pierres de chemin (toujours posées par le serveur : dans les modifications).
 	_plan_dressed_blocks(shape, edits, prop_seed, x0, z0, out)
 	# Tableaux de travail -> tampons de MultiMesh.

@@ -3,13 +3,15 @@ extends Node3D
 ## Arbres entiers, à toutes les distances où le terrain est montré : un
 ## maillage par essence et variante, instancié par région. Une fonction pure de
 ## la seed (les mêmes arbres que les blocs) ; un arbre entamé par un joueur
-## montre ses blocs restants, un par un (tronc mince et boules).
+## montre ses blocs restants, un par un (tronc mince et boules). Les feuilles
+## posées aussi, à toutes les distances : leur cube n'est jamais dessiné.
 
 const REGION := 48 # multiple de WS.TREE_CELL
 const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
 const CLE_BOULE := 1000
 const CLE_TRONC := 1001
+const CLE_FEUILLE := 1003 # feuille posée par un joueur
 
 var world: World
 var player: Node3D
@@ -116,6 +118,14 @@ static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i
 			var z := t.y + 0.5
 			_ajouter(travail, e * 2 + (h2 >> 24) % 2, Transform3D(b, Vector3(x, ReliefMesh.surface_y(shape, x, z), z)),
 				a.teinte_arbre(contree, h2))
+	var posees := {}
+	var coin := k * REGION
+	var modifs := edits.collect_columns(coin, coin + Vector2i.ONE * (REGION - 1))
+	for p: Vector3i in modifs:
+		if modifs[p] == Blocks.LEAVES:
+			SurfaceProps._append_blob(SurfaceProps.seed_of(shape), p, posees)
+	if not posees.is_empty():
+		travail[CLE_FEUILLE] = posees[PropMeshes.Kind.LEAF_BLOB]
 	for cle_: int in travail:
 		out[cle_] = PackedFloat32Array(travail[cle_])
 
@@ -177,6 +187,10 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 			tampon[i + 3] -= node.position.x
 			tampon[i + 7] -= node.position.y
 			tampon[i + 11] -= node.position.z
+		if c == CLE_FEUILLE:
+			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_vegetaux(), 0.0, loin)
+			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_vegetaux(), loin, 0.0)
+			continue
 		if c >= CLE_BOULE:
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR if c == CLE_BOULE
 				else PropMeshes.Kind.TRUNK), allure.matiere_vegetaux(), 0.0, 0.0)

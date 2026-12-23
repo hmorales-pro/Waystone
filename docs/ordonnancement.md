@@ -133,7 +133,9 @@ fini à 29 : aucun décalage.
 
 Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle (fait) : `WIND_SALT` **15**
 (11), `DANGER_SALT` **16** (15), `FEATURE_SALT` **17** (14). Ce dernier ne change plus
-jamais : il place des blocs dans des mondes sauvegardés. Un test vérifie que tous les
+jamais : il place des blocs dans des mondes sauvegardés. **18** est au filon et **19** aux
+grandes créatures (branches à venir) ; `SHOWN_SALT` **20** décale les coins du sol montré
+(relief sans cubes), sans toucher un bloc. Prochain libre : 21. Un test vérifie que tous les
 sels sont différents.
 
 ### 3.3 L'entrée dans un monde
