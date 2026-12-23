@@ -172,6 +172,10 @@ Reporté : apprivoiser et monter une bête, équipement porté, objets dans la b
 ### Jalon 11 : transports avancés
 Radeau agrandissable (base mobile), puis chariot ou monture, puis montgolfière ou voilier ; pierre de passage qui relie ses propres totems, téléportation entre pierres de chemin (option du monde).
 
+### Étape « grandes créatures » (après le jalon 11, sans numéro)
+Trois créatures géantes et paisibles, une de chaque par monde : le dragon des cimes, endormi sous la mousse, que réveille la pierre de chemin la plus proche de lui quand on la rallume, et dont l'ombre passe ensuite sur l'île ; la tortue-île, un îlot qui se met en route quand on l'aborde ; le géant de mousse, qui traverse la forêt certaines nuits et s'arrête si on ne bouge plus près de lui. Elles donnent un moment et une page de carnet, jamais un objet, et ne changent jamais un bloc. Option du monde « Grandes créatures », cochée au départ.
+Conception : `docs/plan_creatures.md`. Les jalons 11 à 15 gardent leur numéro et leur contenu.
+
 ### Jalon 12 : ambiance sonore
 Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit ; chant des pierres de chemin.
 
@@ -187,6 +191,7 @@ Idée retenue pour plus tard, à concevoir le moment venu. On ajoute des préré
 - *Hardcore* (nom à choisir) : on peut mourir, et la mort coûte vraiment.
 
 Des options s'activent séparément :
+- « Dragons farouches », décochée partout au départ : le dragon des cimes défend sa montagne (vent et gravier, jamais de feu) contre qui insiste ; s'arrêter ou partir suffit toujours ; il ne casse jamais une construction et ne fait jamais perdre un Passeur (`docs/plan_creatures.md` §7) ;
 - bêtes qui peuvent mourir, la chasse qui abat (règle `waystone:hunting`, réservée sans code au jalon 10) ;
 - ennemis qui apparaissent pour voler ou pour tuer.
 
