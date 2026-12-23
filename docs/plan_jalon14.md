@@ -924,6 +924,8 @@ Avec les autres jalons :
   - accès : la première demande d'entrée passe tous les contrôles du 13 (liste, code, identité, `need_proof`)
     **avant** le premier octet de pack ; un code n'est consommé qu'à la dernière, quand `world_info` part. Si le 14 passe avant le 13,
     l'état « en arrivée » se crée ici, et le 13 le reprend pour le monde en morceaux ;
+  - `request_pack_part` commence par `GameServer._admit`, comme toute demande : c'est là qu'elle est admise d'un
+    joueur en arrivée, et de lui seul (plan du 13, §4.12) ;
   - `request_pack_part` prend sa ligne dans `RPC_LIMITS` (16 par seconde, réserve 32), et `receive_pack_part` se
     déclare dans `GameLink` si ce fichier existe ;
   - son envoi du monde en morceaux et l'envoi des packs restent deux messages (les packs d'abord, gardés sur le

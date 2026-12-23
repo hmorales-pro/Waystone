@@ -10703,6 +10703,8 @@ class AdmitProbe:
 ## Les demandes des joueurs (RPC « any_peer ») : toutes sur Game/Server, à part
 ## les deux de l'accueil, et chacune commence par _admit. Une condition commune
 ## (cadence, joueur à terre…) les couvre donc toutes, celles à venir comprises.
+## Quand _admit refusera un joueur entré, casser et poser rendront le vrai bloc
+## avant `return` (voir _admit) : l'accepter ici pour ces demandes-là seulement.
 func _test_requests_admitted() -> void:
 	var scripts: Array[String] = []
 	for dir: String in GAME_SCRIPT_DIRS:

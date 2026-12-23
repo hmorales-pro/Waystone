@@ -425,6 +425,12 @@ func body_info(p: ServerPlayer) -> Variant:
 ## dira laquelle est freinée (jalon 13) ou interdite à terre (jalon 15). Les
 ## handle_* s'appellent aussi sans passer par ici (tests, mods plus tard) : ils
 ## gardent leur réponse à un joueur inconnu.
+## À prévoir ce jour-là (docs/plan_jalon13.md §4.12) :
+## - casser et poser ne pourront plus se taire : l'écran du joueur a déjà changé
+##   le bloc (BlockInteraction._predict). `_admit` n'a pas la position : c'est la
+##   demande qui rendra le vrai bloc, `_reject(_sender(), pos)` avant `return` ;
+## - la suite du monde ou des packs vient d'un joueur accepté mais pas encore
+##   entré (« en arrivée ») : `_admit` l'admettra de lui, et de lui seul.
 func _admit(_request: StringName) -> bool:
 	return is_running() and players.has(_sender())
 
