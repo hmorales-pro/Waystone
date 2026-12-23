@@ -1290,8 +1290,9 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 ## (amorti : le plus grand des blocs d'appui les plus hauts ; 1 si de l'eau
 ## le recouvre : on tombe dans l'eau). null : en l'air.
 ## Le serveur ne sait pas si ce joueur marche sur les cubes ou sur le sol montré
-## (relief sans cubes) : les deux portent (_shown_support), et l'on garde celui
-## dont la face est la plus proche de ses pieds.
+## (relief sans cubes) : les deux portent (_grid_support, _shown_support), et l'on
+## garde celui qui est le plus proche de ses pieds. À pleine vitesse, il ne fait
+## peut-être que passer à l'une des deux hauteurs : Body.Support.lower.
 func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var pos := p.position
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
@@ -1299,12 +1300,25 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var feet := Vector3i(pos.floor())
 	if world.get_block(feet) == Blocks.WATER or world.get_block(feet + Vector3i.UP) == Blocks.WATER:
 		return Body.Support.new(pos.y, 1.0)
-	var reach := WS.BODY_NEAR_GROUND if vertical_speed >= -WS.BODY_NEAR_GROUND_SPEED else WS.BODY_GROUND_EPSILON
-	var best_face := -INF
-	var cushion := 0.0
-	# Sous chaque point, le premier bloc plein dont la face du haut est sous
-	# les pieds (ou un peu au-dessus : arête, marge des collisions), à `reach`
-	# au plus ; l'eau traversée avant lui amortit tout.
+	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
+	var reach := WS.BODY_GROUND_EPSILON if fast else WS.BODY_NEAR_GROUND
+	var grid := _grid_support(pos, reach)
+	var shown := _shown_support(pos, reach)
+	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
+	var support := shown if on_shown else grid
+	if fast and support != null and support.natural and not (on_shown and pos.y - support.floor_y <= WS.SHOWN_TOUCH):
+		var other := _grid_support(pos, reach + WS.SHOWN_GAP) if on_shown else _shown_support(pos, reach + WS.SHOWN_GAP)
+		if other != null and other.natural and other.floor_y < support.floor_y - WS.BODY_FALL_TOLERANCE:
+			support.lower = other.floor_y
+	return support
+
+
+## Appui des blocs, sur la grille. Sous chaque point du pied, le premier bloc
+## plein dont la face du haut est sous les pieds (ou un peu au-dessus : arête,
+## marge des collisions), à `reach` au plus ; l'eau traversée avant lui amortit
+## tout. null : rien.
+func _grid_support(pos: Vector3, reach: float) -> Body.Support:
+	var best: Body.Support = null
 	var below := floori(pos.y + WS.BODY_EDGE_SINK) - 1
 	for point: Vector2 in _foot_points(pos):
 		var wet := false
@@ -1320,45 +1334,45 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 				continue
 			if Blocks.is_solid(world.get_block(cell + Vector3i.UP)):
 				break # recouvert : le long d'une paroi, pas dessus
-			var c := 1.0 if wet else Blocks.cushion_of(id)
-			if face > best_face + WS.BODY_FALL_TOLERANCE:
-				best_face = face
-				cushion = c
-			elif face >= best_face - WS.BODY_FALL_TOLERANCE:
-				cushion = maxf(cushion, c)
+			best = _higher_support(best, face, 1.0 if wet else Blocks.cushion_of(id), ShownGround.is_relief(id))
 			break
-	var shown := _shown_support(pos, vertical_speed)
-	if shown != null and (best_face == -INF or absf(shown.floor_y - pos.y) < absf(best_face - pos.y)):
-		return shown
-	if best_face == -INF:
-		return null
-	return Body.Support.new(best_face, cushion)
+	return best
 
 
-## Appui du sol montré (World.foothold) sous les cinq points du pied, avec les
-## mêmes portées que _support_at ; de quoi, dans une pente, tenir compte du bas
-## arrondi du corps, qui la touche de côté (son point le plus bas est un peu
-## au-dessus d'elle). Une paroi presque droite (ShownGround.FLOOR_MIN_NORMAL) ne
-## porte pas : tomber le long d'elle, c'est tomber. null : rien.
-func _shown_support(pos: Vector3, vertical_speed: float) -> Body.Support:
-	var slow := vertical_speed >= -WS.BODY_NEAR_GROUND_SPEED
-	var best := -INF
-	var cushion := 0.0
+## Appui du sol montré (World.foothold), avec la même portée. Le bas du corps est
+## arrondi : dans une pente, il la touche de côté et s'arrête un peu au-dessus
+## d'elle, à la hauteur où il se pose sur le plan de chaque pan (jamais plus haut
+## que ce pan sous le point du pied, ni que les pieds eux-mêmes). Une paroi
+## presque droite (ShownGround.FLOOR_MIN_NORMAL) ne porte pas : tomber le long
+## d'elle, c'est tomber. null : rien.
+func _shown_support(pos: Vector3, reach: float) -> Body.Support:
+	var best: Body.Support = null
 	for point: Vector2 in _foot_points(pos):
 		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
 		if f == null or f.normal.y < ShownGround.FLOOR_MIN_NORMAL:
 			continue
-		var reach := WS.BODY_NEAR_GROUND if slow \
-			else WS.BODY_GROUND_EPSILON + WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
-		if pos.y - f.y > reach:
+		var away := point - Vector2(pos.x, pos.z)
+		var rest := f.y + (f.normal.x * away.x + f.normal.z * away.y) / f.normal.y \
+			+ WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
+		if away != Vector2.ZERO:
+			rest = minf(rest, f.y)
+		if pos.y - rest > reach:
 			continue
-		var c := 1.0 if world.get_block(f.cell + Vector3i.UP) == Blocks.WATER else Blocks.cushion_of(world.get_block(f.cell))
-		if f.y > best + WS.BODY_FALL_TOLERANCE:
-			best = f.y
-			cushion = c
-		elif f.y >= best - WS.BODY_FALL_TOLERANCE:
-			cushion = maxf(cushion, c)
-	return null if best == -INF else Body.Support.new(best, cushion)
+		best = _higher_support(best, minf(rest, pos.y),
+			1.0 if world.get_block(f.cell + Vector3i.UP) == Blocks.WATER else Blocks.cushion_of(world.get_block(f.cell)), true)
+	return best
+
+
+## Le plus haut des deux appuis (`best` : null, le premier) ; à la même hauteur,
+## le plus grand amorti, et du sol naturel seulement si les deux en sont.
+static func _higher_support(best: Body.Support, floor_y: float, cushion: float, natural: bool) -> Body.Support:
+	if best == null or floor_y > best.floor_y + WS.BODY_FALL_TOLERANCE:
+		best = Body.Support.new(floor_y, cushion)
+		best.natural = natural
+	elif floor_y >= best.floor_y - WS.BODY_FALL_TOLERANCE:
+		best.cushion = maxf(best.cushion, cushion)
+		best.natural = best.natural and natural
+	return best
 
 
 ## Amorti sous la position `pos` (plus bas d'une chute vue à la remontée) :
