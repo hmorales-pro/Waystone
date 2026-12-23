@@ -240,8 +240,11 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	var mmi := MultiMeshInstance3D.new()
 	mmi.set_meta("kind", kind)
 	mmi.multimesh = mm
-	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) \
-		else (VisualSettings.allure().matiere_vegetaux() if VisualSettings.relief() else MidPolyStyle.props_material())
+	if VisualSettings.relief():
+		var allure := VisualSettings.allure()
+		mmi.material_override = allure.matiere_habillage() if DRESS_KINDS.has(kind) else allure.matiere_vegetaux()
+	else:
+		mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) else MidPolyStyle.props_material()
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # voir _set_chunk_shadows
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end

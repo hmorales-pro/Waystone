@@ -55,6 +55,14 @@ func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())
 
 
+## Vrai : le terrain voxel n'est plus dessiné du tout (il garde collisions et
+## visée). ReliefView montre alors aussi l'eau, en grandes nappes, et les blocs
+## qui restent des cubes. Bien moins de triangles ; l'eau ne peut plus bouger
+## ses sommets. Faux : le terrain voxel dessine l'eau et ces blocs.
+func terrain_cache() -> bool:
+	return false
+
+
 ## La mer au-delà des blocs chargés, jusqu'à l'horizon (MerLointaine) : la même
 ## eau, ou une matière plus simple ; null : pas de mer au loin.
 func matiere_large() -> Material:
@@ -70,6 +78,12 @@ func matiere_arbre() -> Material:
 ## Herbes, fleurs, roseaux, cailloux, champignons, feuilles posées.
 func matiere_vegetaux() -> Material:
 	return MidPolyStyle.props_material()
+
+
+## Les pierres de chemin habillées (sommets de PropMeshes.Kind.WAYSTONE_DRESS et
+## MOTHER_DRESS, données d'instance : voir client/midpoly/dress.gdshader).
+func matiere_habillage() -> Material:
+	return MidPolyStyle.dress_material()
 
 
 ## Les ouvrages : planches, poteaux, toits, briques, pierre taillée, lanternes,
@@ -164,6 +178,53 @@ func distance_arbre_loin() -> float:
 	return VisualSettings.get_value("tree_lod_distance")
 
 
+## Distance où ils passent à leur silhouette d'horizon ; 0 : jamais.
+func distance_arbre_horizon() -> float:
+	return 0.0
+
+
+func maillage_arbre_horizon(p_essence: int, variante: int) -> ArrayMesh:
+	return maillage_arbre(p_essence, variante, true)
+
+
+## Distance où s'arrêtent les ombres des arbres quand un maillage à part les
+## fait (maillage_arbre_ombre) ; 0 : chaque arbre fait la sienne.
+func distance_arbre_ombre() -> float:
+	return 0.0
+
+
+func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
+	return maillage_arbre(p_essence, variante, true)
+
+
+## Buisson au pied d'un arbre poussé en pleine paroi : un maillage (origine au
+## pied de l'arbre, +x vers le vide), ou null. Affichage seulement.
+func maillage_buisson() -> ArrayMesh:
+	return null
+
+
+## Vrai si un carré de relief de ce dénivelé (blocs) porte ombre.
+func ombre_du_relief(_denivele: float) -> bool:
+	return true
+
+
+## De combien une vitre s'avance vers le dehors du mur (0 : au milieu ; blocs) (thread).
+func vitre_au_dehors() -> float:
+	return 0.0
+
+
+## Le relief éloigné s'allège : GeometryInstance3D.lod_bias (plus petit, plus
+## tôt), ou 0 pour garder toute la finesse partout.
+func finesse_au_loin() -> float:
+	return 0.0
+
+
+## Mousse des toits : pas du maillage par bloc (0 : pas de mousse). Coussins,
+## brins et fleurs sont faits par OuvrageMesh (thread).
+func mousse_du_toit() -> int:
+	return 0
+
+
 # --- Herbes, fleurs, rochers -------------------------------------------------------
 
 ## Maillage d'une sorte de décor (PropMeshes.Kind).
@@ -183,6 +244,11 @@ func seme() -> bool:
 ## seed. Plusieurs petites touffes par colonne sont permises (prairie).
 func semer(_x: int, _z: int, _col: Vector3i, _pente: float, _r: int) -> Array:
 	return []
+
+
+## Pans d'un tronc posé (thread).
+func pans_rondin() -> int:
+	return 10
 
 
 ## Fumée d'un feu de camp posé en `at` (repère du carré), ou null.
@@ -227,6 +293,11 @@ func post_traitement() -> Node3D:
 ## oiseaux…) sous `jeu`.
 func preparer_scene(_jeu: Node) -> void:
 	pass
+
+
+## Vrai quand les nœuds de l'allure ont fini de se préparer (outils de capture).
+func prete() -> bool:
+	return true
 
 
 ## À chaque image (sur le thread principal).

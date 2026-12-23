@@ -282,6 +282,14 @@ func _run() -> void:
 	_test("relief sans cubes : ce que porte la bibliothèque du terrain (sol, feuillage, ouvrages)", _test_world_library)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
+	_test("allure peinte : réglages complets et ordonnés en coût, arbres de plus en plus légers", _test_peint_budgets)
+	_test("allure peinte : le relief éloigné s'allège sans s'ouvrir", _test_peint_allegeable)
+	_test("allure peinte : heures croissantes et complètes, feux allumés du soir au matin", _test_peint_hours)
+	_test("allure peinte : toit moussu sans fente d'un bloc à l'autre, rien sans l'allure", _test_peint_moss_roof)
+	_test("allure peinte : buissons des arbres de paroi, ravines des terres lointaines", _test_peint_cliffs)
+	_test("allure peinte : herbe et modifications du sol, filon et halte propres à chaque monde", _test_peint_decor)
+	_test("allure peinte : la Pierre-Mère couvre son socle, la cape suit le Passeur, ce qui luit luit", _test_peint_figures)
+	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -22627,6 +22635,466 @@ func _key(key: Key) -> InputEventKey:
 	e.physical_keycode = key
 	e.pressed = true
 	return e
+
+
+# --- Allure peinte (client/allure/peint) ---------------------------------------
+
+const PEINT := "res://client/allure/peint/"
+
+
+## Triangles de la prairie autour de l'œil, pour un réglage (sans le cadrage).
+func _peint_grass(r: Dictionary) -> float:
+	var total := 0.0
+	for n: Array in r["herbe"]:
+		var ring := PI * (float(n[4]) * float(n[4]) - float(n[3]) * float(n[3])) / 256.0
+		total += float(n[0]) * float(n[1]) * (2.0 * float(n[2]) - 1.0) * ring
+	return total
+
+
+func _test_peint_budgets() -> void:
+	var peint: Variant = load(PEINT + "allure.gd")
+	var levels: Dictionary = peint.REGLAGES
+	var before := {}
+	for q: String in [WS.QUALITY_LOW, WS.QUALITY_MEDIUM, WS.QUALITY_HIGH]:
+		check(levels.has(q), "réglage %s présent" % q)
+		var r: Dictionary = levels[q]
+		var herbe: Array = r["herbe"]
+		var suite := float(herbe[0][3]) == 0.0
+		for i in range(1, herbe.size()):
+			suite = suite and herbe[i][3] == herbe[i - 1][4]
+		check(suite and (r["portee"] as Vector2).y <= float(herbe[-1][4]), "%s : les rangs d'herbe se suivent, le dernier s'efface à temps" % q)
+		check((r["arbres"] as Vector2).x < (r["arbres"] as Vector2).y, "%s : arbres simples avant les silhouettes" % q)
+		if not before.is_empty():
+			check(before.keys() == r.keys(), "%s : mêmes clés que le réglage d'avant" % q)
+			check(_peint_grass(before) < _peint_grass(r) and before["fleurs"] < r["fleurs"] and before["ombres"] < r["ombres"]
+				and (before["arbres"] as Vector2).x < (r["arbres"] as Vector2).x and before["mousse"] < r["mousse"],
+				"%s : plus riche que le réglage d'avant" % q)
+			check(before["grandes"] < r["grandes"] and before["halte"] < r["halte"] and before["touches"] <= r["touches"]
+				and before["finesse"] < r["finesse"] and float(before["finesse"]) > 0.0,
+				"%s : plus garni que le réglage d'avant" % q)
+		check(int(r["grandes"]) % 6 == 0, "%s : des bouquets entiers" % q)
+		before = r
+	check(levels == WS.PEINT_PRESETS, "réglages à côté de ceux de la qualité (core/constants.gd)")
+	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT]
+	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
+		WS.SHOWN_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
+	var libres := true
+	for i in sels.size():
+		libres = libres and not pris.has(sels[i]) and sels.find(sels[i]) == i
+	check(libres, "sels du décor peint : libres et différents")
+	var arbres: Variant = load(PEINT + "arbres.gd")
+	for e in 5:
+		var tris: Array[int] = []
+		for d: int in [arbres.PRES, arbres.LOIN, arbres.HORIZON, arbres.OMBRE]:
+			tris.append(PasseurMesh.mesh_triangles(arbres.essence(e, 0, d)))
+		check(tris[0] > tris[1] and tris[1] > tris[2] and tris[3] < tris[1], "essence %d : de plus en plus légère %s" % [e, tris])
+		check(tris[2] <= 160, "essence %d : silhouette d'horizon légère (%d)" % [e, tris[2]])
+
+
+## Bords d'un maillage : arêtes (par position) d'un seul triangle.
+func _open_edges(pos: PackedVector3Array, idx: PackedInt32Array) -> Dictionary:
+	var out := {}
+	for i in range(0, idx.size(), 3):
+		for k in 3:
+			var a := pos[idx[i + k]]
+			var b := pos[idx[i + (k + 1) % 3]]
+			var e := [a, b] if a < b else [b, a]
+			if not out.erase(e):
+				out[e] = true
+	return out
+
+
+func _test_peint_allegeable() -> void:
+	ReliefMesh.prepare()
+	var before := ReliefMesh._alleger
+	var shape := WorldShape.new(4242)
+	var lighter := 0
+	for key: Vector2i in [Vector2i(50, 68), Vector2i(20, 31), Vector2i(77, 12)]:
+		ReliefMesh._alleger = false
+		var full := ReliefMesh.new()
+		full.build(shape, ChunkEdits.new(), key)
+		ReliefMesh._alleger = true
+		var light := ReliefMesh.new()
+		light.build(shape, ChunkEdits.new(), key)
+		if full.pos.is_empty():
+			continue
+		check(full.allege == null and light.allege != null, "carré %s : allégé seulement si l'allure le veut" % key)
+		check(full.pos == light.pos and full.cells == light.cells, "carré %s : collisions et visée identiques" % key)
+		var m := light.allege
+		var a := m.get_surface_arrays(0)
+		check((a[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == full.pos.size(), "carré %s : de près, tous les triangles" % key)
+		var border := _open_edges(a[Mesh.ARRAY_VERTEX], a[Mesh.ARRAY_INDEX])
+		for l in m.get_surface_lod_count(0):
+			var idx := m.get_surface_lod_indices(0, l)
+			lighter += int(idx.size() < full.pos.size())
+			var far := _open_edges(a[Mesh.ARRAY_VERTEX], idx)
+			var holes := 0
+			for e: Array in border:
+				holes += int(not far.has(e))
+			check(holes == 0, "carré %s, rang %d : bords intacts (%d arêtes sur %d perdues)" % [key, l, holes, border.size()])
+	ReliefMesh._alleger = before
+	var lointain: Variant = load(PEINT + "lointain.gd")
+	var out: Array = []
+	lointain._dalle(shape, Vector2i(3, 4), out)
+	check(not out.is_empty(), "une dalle des terres lointaines")
+	if not out.is_empty():
+		var m: ImporterMesh = out[0]
+		var a := m.get_surface_arrays(0)
+		var border := _open_edges(a[Mesh.ARRAY_VERTEX], a[Mesh.ARRAY_INDEX])
+		for l in m.get_surface_lod_count(0):
+			var far := _open_edges(a[Mesh.ARRAY_VERTEX], m.get_surface_lod_indices(0, l))
+			var holes := 0
+			for e: Array in border:
+				holes += int(not far.has(e))
+			check(holes == 0, "terres lointaines, rang %d : bords intacts (%d perdues sur %d)" % [l, holes, border.size()])
+	check(lighter > 0, "des rangs plus légers existent")
+
+
+func _test_peint_hours() -> void:
+	var peint: Variant = load(PEINT + "allure.gd")
+	var rows: Array = peint.HEURES
+	var ok := float(rows[0][0]) == 0.0 and float(rows[-1][0]) == 1.0
+	for i in range(1, rows.size()):
+		ok = ok and float(rows[i][0]) > float(rows[i - 1][0]) and (rows[i] as Array).size() == (rows[0] as Array).size()
+	check(ok, "heures croissantes, de 0 à 1, toutes de même longueur")
+	check(rows[0].slice(1) == rows[-1].slice(1), "minuit : la même lumière des deux côtés")
+	check(peint.soir(0.5) == 0.0 and peint.soir(0.69) == 1.0 and peint.soir(0.93) == 1.0 and peint.soir(0.1) == 1.0 and peint.soir(0.35) == 0.0,
+		"feux et lanternes : allumés de la fin d'après-midi au petit matin")
+
+
+func _test_peint_moss_roof() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var relief := ReliefMesh.new()
+	relief.build(shape, ChunkEdits.new(), Vector2i(8, 8))
+	# Un petit toit à deux pans, posé haut au-dessus du sol.
+	var blocs := {}
+	var y := 200
+	for x in 4:
+		for z in 4:
+			blocs[Vector3i(130 + x, y + [0, 1, 1, 0][z], 130 + z)] = Blocks.PLANKS
+	var carre := Rect2i(128, 128, 16, 16)
+	var nu := OuvrageMesh.new()
+	nu.construire(blocs, carre, relief, Allure.new())
+	var moussu := OuvrageMesh.new()
+	moussu.construire(blocs, carre, relief, peint)
+	check(moussu.p0.size() > nu.p0.size() * 2, "coussins : de vrais volumes (%d sommets contre %d)" % [moussu.p0.size(), nu.p0.size()])
+	var mousse_nue := false
+	for k in nu.k0:
+		mousse_nue = mousse_nue or (k & 0xFF) == OuvrageMesh.Genre.BRIN or (k >> 24) != 0
+	check(not mousse_nue, "allure de base : ni mousse, ni brin")
+	# Au même endroit du plan, un seul dessus : deux pans voisins se touchent.
+	var hauteurs := {}
+	var fente := 0.0
+	for i in moussu.p0.size():
+		if (moussu.k0[i] & 0xFF) != OuvrageMesh.Genre.TOIT or moussu.n0[i].y < 0.3:
+			continue
+		var p := moussu.p0[i]
+		var c := Vector2i(roundi(p.x * 1000.0), roundi(p.z * 1000.0))
+		if p.x > 2.001 and p.x < 5.999 and p.z > 2.001 and p.z < 5.999:
+			if hauteurs.has(c):
+				fente = maxf(fente, absf(float(hauteurs[c]) - p.y))
+			hauteurs[c] = p.y
+	check(hauteurs.size() > 60 and fente < 0.002, "pans jointifs (%d points, écart %.4f)" % [hauteurs.size(), fente])
+	var encore := OuvrageMesh.new()
+	encore.construire(blocs, carre, relief, peint)
+	check(encore.p0 == moussu.p0 and encore.k0 == moussu.k0, "le même toit à chaque fois")
+
+
+## Un arbre poussé dans une paroi a un buisson à son pied, sans rien changer aux
+## arbres ; les ravines ne font que creuser, et deux dalles voisines se touchent.
+func _test_peint_cliffs() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var edits := ChunkEdits.new()
+	var buissons := 0
+	var arbres := 0
+	var pareil := true
+	for z in 12:
+		for x in 12:
+			var k := Vector2i(x * 3, z * 3)
+			var avec := {}
+			var sans := {}
+			ForetView.planter(shape, edits, peint, k, avec, true)
+			ForetView.planter(shape, edits, peint, k, sans)
+			buissons += (avec.get(ForetView.CLE_BUISSON, PackedFloat32Array()) as PackedFloat32Array).size()
+			avec.erase(ForetView.CLE_BUISSON)
+			pareil = pareil and avec == sans
+			for c: int in sans:
+				arbres += (sans[c] as PackedFloat32Array).size()
+	check(pareil and arbres > 0, "les mêmes arbres, avec ou sans buissons")
+	check(buissons > 0 and buissons * 3 < arbres, "des buissons, seulement en pente raide (%d pour %d)" % [buissons, arbres])
+	check(PasseurMesh.mesh_triangles(peint.maillage_buisson()) <= 160, "buisson léger")
+	var lointain: Variant = load(PEINT + "lointain.gd")
+	var n: int = WS.WORLD_SIZE / (int(lointain.PAS) * int(lointain.DALLE))
+	var sommets := {}
+	var fente := 0.0
+	var trop_haut := 0.0
+	var creux := 0
+	for z in n:
+		for x in n:
+			var out: Array = []
+			lointain._dalle(shape, Vector2i(x, z), out)
+			if out.is_empty():
+				continue
+			var dalle: Array = (out[0] as ImporterMesh).get_surface_arrays(0)
+			var pos: PackedVector3Array = dalle[Mesh.ARRAY_VERTEX]
+			var col: PackedColorArray = dalle[Mesh.ARRAY_COLOR]
+			for i in pos.size():
+				var p := pos[i]
+				var c := Vector2i(roundi(p.x), roundi(p.z))
+				if sommets.has(c):
+					fente = maxf(fente, absf(float(sommets[c]) - p.y))
+				sommets[c] = p.y
+				if col[i].a > 0.05:
+					creux += 1
+					# Comblée (vertex du shader), la ravine rend le relief ; les cimes des bois en plus.
+					var sol := shape.surface_height(clampi(c.x, 0, WS.WORLD_SIZE - 1), clampi(c.y, 0, WS.WORLD_SIZE - 1))
+					trop_haut = maxf(trop_haut, p.y + col[i].a * lointain.RAVINES - float(sol))
+	check(creux > 0 and trop_haut < 8.0, "des ravines, jamais plus hautes que le sol (%d, %.2f)" % [creux, trop_haut])
+	check(fente < 0.01, "dalles jointives (écart %.3f)" % fente)
+	var ombre: String = (load(PEINT + "lointain.gdshader") as Shader).code
+	check(ombre.contains("ravines = %.1f" % lointain.RAVINES), "même profondeur dans le shader")
+
+
+## Décor de l'aventure peinte : ce qu'on creuse ou bâtit l'efface, une galerie
+## ne change rien au pré ; le filon et la halte dépendent du monde et des blocs,
+## jamais d'un lieu écrit dans le code.
+func _test_peint_decor() -> void:
+	var carte: Variant = load(PEINT + "carte.gd")
+	var ed := {}
+	for y in range(60, 64):
+		ed[Vector3i(5, y, 5)] = Blocks.AIR
+	check(carte.creuse(ed, Vector2i(5, 5), 70) == 0, "galerie sous un pré : le pré reste")
+	check(carte.creuse(ed, Vector2i(5, 5), 64) == mini(4, carte.APLANI_MAX + 1), "trou ouvert : sa profondeur, comptée jusqu'au point où tout est mis à plat")
+	ed.erase(Vector3i(5, 62, 5))
+	check(carte.creuse(ed, Vector2i(5, 5), 64) == 1, "un bloc laissé arrête le trou")
+
+	var filon: Variant = load(PEINT + "filon.gd")
+	var traces := []
+	for graine: int in [1234, 424242]:
+		var shape := WorldShape.new(graine)
+		var pierre: Waystones.Stone = null
+		var depart := shape.find_spawn_point()
+		var edits := ChunkEdits.new()
+		# Une pierre à une quarantaine de blocs, sur la terre ferme.
+		for i in 16:
+			var a := TAU * i / 16.0
+			var p := Vector2i(floori(depart.x + cos(a) * 42.0), floori(depart.z + sin(a) * 42.0))
+			if shape.surface_height(p.x, p.y) > WS.SEA_LEVEL + 2:
+				pierre = Waystones.Stone.new()
+				pierre.pos = Vector3i(p.x, shape.surface_height(p.x, p.y), p.y)
+				break
+		if pierre == null:
+			check(false, "monde %d : une place pour la pierre" % graine)
+			continue
+		var t: Variant = filon.Travail.new()
+		filon.calculer(t, shape, pierre.pos)
+		var u: Variant = filon.Travail.new()
+		filon.calculer(u, shape, pierre.pos)
+		var roches := 0
+		var sec := true
+		var pareil: bool = t.trace == u.trace and t.pieces.size() == u.pieces.size()
+		for i in t.pieces.size():
+			var e: Array = t.pieces[i]
+			pareil = pareil and e[1] == u.pieces[i][1] and e[5] == u.pieces[i][5]
+			if str(e[5]).begins_with("Affleurement"):
+				roches += 1
+			sec = sec and (e[1] as Vector3).y > WS.SEA_LEVEL
+		check(roches >= 3 and sec, "monde %d : le filon affleure au sec (%d roches)" % [graine, roches])
+		check(pareil and t.trace.size() >= 3 and t.trace.size() <= filon.TRACE_MAX, "monde %d : le même filon à chaque fois" % graine)
+		var fin: Vector4 = t.trace[-1]
+		check(Vector2(fin.x, fin.z).distance_to(Vector2(pierre.pos.x + 0.5, pierre.pos.z + 0.5)) < 0.01, "monde %d : il mène à la pierre" % graine)
+		traces.append(t.trace)
+		var lieu: Vector3 = t.pieces[0][1]
+		check(filon.intact(edits, shape, lieu, 1.0), "sol intact : la roche se voit")
+		var c := Vector3i(floori(lieu.x), shape.column(floori(lieu.x), floori(lieu.z)).x - 1, floori(lieu.z))
+		edits.set_block(c, Blocks.AIR, shape.block_at(c.x, c.y, c.z))
+		check(not filon.intact(edits, shape, lieu, 1.0), "on creuse dessous : elle s'efface")
+	check(traces.size() == 2 and traces[0] != traces[1], "deux mondes, deux filons")
+
+	# Une petite cabane et un feu, posés là où le sol est plat.
+	var halte: Variant = load(PEINT + "halte.gd")
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var centre := Vector2i(-1, -1)
+	var spawn := shape.find_spawn_point()
+	for r in range(2, 120, 3):
+		for i in 24:
+			var p := Vector2i(floori(spawn.x + cos(TAU * i / 24.0) * r), floori(spawn.z + sin(TAU * i / 24.0) * r))
+			var h := shape.surface_height(p.x, p.y)
+			var plat := h > WS.SEA_LEVEL + 1
+			for d: Vector2i in [Vector2i(-7, -7), Vector2i(7, -7), Vector2i(-7, 7), Vector2i(7, 7), Vector2i(0, 7), Vector2i(7, 0), Vector2i(-7, 0), Vector2i(0, -7)]:
+				plat = plat and absi(shape.surface_height(p.x + d.x, p.y + d.y) - h) <= 1
+			if plat and centre.x < 0:
+				centre = p
+	check(centre.x >= 0, "une place plate")
+	var sol := shape.surface_height(centre.x, centre.y)
+	var ed2 := ChunkEdits.new()
+	var vide: Variant = halte.Travail.new()
+	halte.calculer(vide, shape, ed2, centre, peint)
+	check(vide.bois == null and vide.pierres == null and vide.foulees.is_empty(), "rien de bâti : aucun objet")
+	var pose := func(x: int, y: int, z: int, id: int) -> void:
+		var q := Vector3i(centre.x + x, sol + y, centre.y + z)
+		ed2.set_block(q, id, shape.block_at(q.x, q.y, q.z))
+	for x in range(-2, 3):
+		for z in range(-2, 3):
+			for y in range(-1, 4):
+				var bord := absi(x) == 2 or absi(z) == 2
+				if y < 0 or y == 3:
+					pose.call(x, y, z, Blocks.PLANKS)
+				elif bord and not (x == 0 and z == 2 and y < 2):
+					pose.call(x, y, z, Blocks.GLASS if y == 1 and absi(x) == 2 and z == 0 else Blocks.PLANKS)
+				else:
+					pose.call(x, y, z, Blocks.AIR)
+	pose.call(0, 0, 6, Blocks.CAMPFIRE)
+	pose.call(0, 2, 0, Blocks.LANTERN)
+	var avant := ed2.get_edit_count()
+	var a: Variant = halte.Travail.new()
+	halte.calculer(a, shape, ed2, centre, peint)
+	var b: Variant = halte.Travail.new()
+	halte.calculer(b, shape, ed2, centre, peint)
+	check(a.portes == [Vector3i(centre.x, sol, centre.y + 2)], "une porte, au bon endroit %s" % [a.portes])
+	check(a.foulees.size() == 1 and a.lueurs.size() >= 1, "terre foulée du feu à l'entrée, lueur sous les fenêtres")
+	check(a.bois != null and a.bois.p0 == b.bois.p0 and a.fougeres == b.fougeres and a.lueurs == b.lueurs, "la même halte à chaque fois")
+	check(ed2.get_edit_count() == avant, "aucun bloc posé ni ôté")
+	var sommets: int = a.bois.p0.size() / 3
+	check(sommets < 9000, "objets légers (%d triangles)" % sommets)
+	# On creuse au pied d'un mur : ce qui s'y pose suit le sol montré, pas la grille.
+	for x in 3:
+		for z in 3:
+			pose.call(3 + x, -1, z - 1, Blocks.AIR)
+	pose.call(4, -2, 0, Blocks.AIR)
+	var lieu: Variant = halte.Lieu.new()
+	lieu.shape = shape
+	lieu.edits = ed2
+	lieu.b = ed2.collect_columns(centre - Vector2i.ONE * 20, centre + Vector2i.ONE * 20)
+	var ecart := 0.0
+	var pentes := 0
+	for z in range(-24, 25):
+		for x in range(-24, 41):
+			var q := Vector2(centre.x + 0.13 + x * 0.25, centre.y + 0.21 + z * 0.25)
+			var haut: int = lieu.haut(floori(q.x), floori(q.y))
+			var vrai := ShownGround.floor_at(shape, ed2, q.x, q.y, haut + 1.5)
+			if is_nan(vrai):
+				continue
+			ecart = maxf(ecart, absf(lieu.sol(q.x, q.y) - vrai))
+			pentes += int(absf(vrai - haut) > 0.1)
+	check(ecart < 0.001 and pentes > 100, "halte : posée sur le sol montré, terrassements compris (écart %.4f, %d points en pente)" % [ecart, pentes])
+
+
+## Pierre-Mère, cape et lueurs de l'allure peinte.
+func _test_peint_figures() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var mere := peint.maillage_vegetal(PropMeshes.Kind.MOTHER_DRESS)
+	var levee := peint.maillage_vegetal(PropMeshes.Kind.WAYSTONE_DRESS)
+	check(mere != levee and mere.get_aabb().position.y <= -2.05 and levee.get_aabb().position.y <= -1.0,
+		"Pierre-Mère : descend sous le dessus de son socle (%.2f)" % mere.get_aabb().position.y)
+	var bas := Rect2()
+	for p: Vector3 in mere.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		if p.y < -1.6:
+			bas = bas.expand(Vector2(p.x, p.z))
+	check(bas.position.x < -0.5 and bas.end.x > 0.5 and bas.position.y < -0.5 and bas.end.y > 0.5, "le cœur du socle est caché %s" % bas)
+	var roche: String = (load(PEINT + "roche.gdshader") as Shader).code
+	check(not roche.contains("sillon"), "ni spirale ni cercles gravés")
+
+	var habit: Variant = (load(PEINT + "habit.gd") as GDScript).new()
+	habit.matiere = ShaderMaterial.new()
+	habit.etoffe = ShaderMaterial.new()
+	var look := Appearance.from_nickname("Essai")
+	look["souvenir"] = WS.SOUVENIR_GLOWMOSS_SPRIG
+	var p := Passeur.new()
+	p.setup(look)
+	root.add_child(p)
+	habit.suivre(p, p._parts, true)
+	var cape: MeshInstance3D = p.get_meta("cape")
+	var brin := 0
+	var reste := 0
+	for e: Array in p._parts:
+		if e[1] == "torso":
+			for c: Color in (e[0] as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]:
+				brin += 1 if c.a < 0.3 else 0
+				reste += 1 if c.a > 0.9 else 0
+	check(brin > 0 and reste > brin, "le brin de mousse porté luit, pas le manteau (%d, %d)" % [brin, reste])
+	p.set_fade(0.4)
+	habit.suivre(p, p._parts, true)
+	check(is_equal_approx(cape.transparency, 0.4), "la cape s'efface avec le Passeur")
+	p.set_fade(1.0)
+	habit.suivre(p, p._parts, true)
+	check(cape.cast_shadow == p._part_shadow("torso") and cape.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"effacé : la cape ne garde que son ombre")
+	p.free()
+
+	# Une bête luisante : ses taches gardent une lueur propre.
+	var luisantes := 0
+	for cle: String in Animals.registry():
+		var espece: Dictionary = Animals.species(cle)
+		if (espece["look"]["glow"] as Dictionary).is_empty():
+			continue
+		var vue: Dictionary = AnimalMesh.pieces(espece, true)
+		var luit := false
+		habit._sculptes[cle] = {}
+		for piece: String in vue:
+			var m: Mesh = habit._rond(vue[piece], piece, false, espece)
+			for s in m.get_surface_count():
+				for c: Color in m.surface_get_arrays(s)[Mesh.ARRAY_COLOR]:
+					luit = luit or c.a < 0.3
+		luisantes += 1
+		check(luit, "%s luit" % cle)
+	check(luisantes > 0, "au moins une bête luisante")
+
+
+## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes
+## qu'aucune allure ne montre.
+func _test_relief_water_sheets() -> void:
+	ReliefMesh.prepare()
+	var avant := ReliefMesh._nappe
+	ReliefMesh._nappe = true
+	var shape := WorldShape.new(1234)
+	var haut := WS.SEA_LEVEL - 1
+	var large := Vector2i(-1, -1)
+	var rive := Vector2i(-1, -1)
+	for z in range(0, WS.WORLD_SIZE / 16, 3):
+		for x in range(0, WS.WORLD_SIZE / 16, 3):
+			var n := 0
+			for q: Vector2i in [Vector2i(0, 0), Vector2i(15, 0), Vector2i(0, 15), Vector2i(15, 15), Vector2i(8, 8)]:
+				n += 1 if shape.surface_height(x * 16 + q.x, z * 16 + q.y) < WS.SEA_LEVEL - 4 else 0
+			if n == 5 and large.x < 0:
+				large = Vector2i(x, z)
+			elif n in [2, 3] and rive.x < 0:
+				rive = Vector2i(x, z)
+	for k: Vector2i in [large, rive]:
+		var edits := ChunkEdits.new()
+		var relief := ReliefMesh.new()
+		relief.build(shape, edits, k)
+		var voulu := 0
+		for z in 16:
+			for x in 16:
+				var i := (z + ReliefMesh.MARGIN) * relief.w + x + ReliefMesh.MARGIN
+				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(i) else 0
+		var aire := 0.0
+		for i in range(0, relief.wpos.size(), 3):
+			aire += (relief.wpos[i + 1] - relief.wpos[i]).cross(relief.wpos[i + 2] - relief.wpos[i]).length() * 0.5
+		check(voulu > 0 and absf(aire - voulu) < 0.01, "carré %s : toute l'eau, une fois (%.1f pour %d)" % [k, aire, voulu])
+		check(relief.wpos.size() / 3 < voulu, "carré %s : moins de triangles que de blocs d'eau (%d)" % [k, relief.wpos.size() / 3])
+	# Un bloc posé dans la mer perce la nappe ; retiré, l'eau d'à côté se voit.
+	var trou := Vector3i(large.x * 16 + 7, haut, large.y * 16 + 7)
+	var pose := ChunkEdits.new()
+	pose.set_block(trou, Blocks.PLANKS, Blocks.WATER)
+	var perce := ReliefMesh.new()
+	perce.build(shape, pose, large)
+	var ouvert := ChunkEdits.new()
+	ouvert.set_block(trou, Blocks.AIR, Blocks.WATER)
+	var creuse := ReliefMesh.new()
+	creuse.build(shape, ouvert, large)
+	check(perce.wpos.size() / 3 > 2 and creuse.wpos.size() == perce.wpos.size() + 5 * 6,
+		"trou dans l'eau : cinq faces de plus (%d, %d sommets)" % [perce.wpos.size(), creuse.wpos.size()])
+	ReliefMesh._nappe = avant
+	# Tout bloc plein est montré par quelqu'un.
+	for id in range(1, Blocks.COUNT):
+		if Blocks.is_solid(id):
+			var n := int(ReliefMesh.is_relief(id)) + int(OuvrageMesh.DESSINES.has(id)) + int(id == Blocks.LEAVES) + int(ReliefView.en_cube(id))
+			check(n == 1, "%s : montré une seule fois" % Blocks.DEFS[id]["key"])
 
 
 func _has_notification(part: String) -> bool:

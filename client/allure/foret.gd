@@ -11,20 +11,28 @@ const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
 const CLE_BOULE := 1000
 const CLE_TRONC := 1001
+const CLE_BUISSON := 1002 # au pied des arbres de paroi (Allure.maillage_buisson : buisson ou corniche)
 const CLE_FEUILLE := 1003 # feuille posée par un joueur
+const PAROI_ECART := 2 # blocs de part et d'autre du pied, pour juger la pente
+const PAROI_PENTE := 7 # dénivelé, d'un bord à l'autre, à partir duquel il en faut un
 
 var world: World
 var player: Node3D
 var allure: Allure
 var _jobs_max: int = VisualSettings.get_value("relief_jobs")
+var buissons := false # fixé au démarrage, lu par les tâches
 var _regions := {} # Vector2i -> Node3D
 var _jobs := {}
 var _dirty := {}
 var arbres := 0
+## Où était l'œil au dernier choix des rangs ; INF : à refaire.
+var _choisi := Vector2.INF
+const CHOIX_PAS := 1.5 # blocs
 
 
 func _ready() -> void:
 	world.block_changed.connect(_on_block_changed)
+	buissons = allure.maillage_buisson() != null
 
 
 func _exit_tree() -> void:
@@ -61,9 +69,13 @@ func _process(_delta: float) -> void:
 	# Filet de sécurité : jamais d'arbre là où le terrain n'est pas dessiné (le
 	# shader les fait pousser bien avant, voir al_pousse).
 	var at := Vector2(player.global_position.x, player.global_position.z)
-	for k: Vector2i in _regions:
-		var o: Vector3 = _regions[k].position
-		_regions[k].visible = at.distance_to(Vector2(o.x, o.z)) < WS.VIEW_DISTANCE + REGION * 0.5
+	if _choisi == Vector2.INF or at.distance_squared_to(_choisi) > CHOIX_PAS * CHOIX_PAS:
+		_choisi = at
+		for k: Vector2i in _regions:
+			var o: Vector3 = _regions[k].position
+			_regions[k].visible = at.distance_to(Vector2(o.x, o.z)) < WS.VIEW_DISTANCE + REGION * 0.5
+		if allure.distance_arbre_horizon() > 0.0:
+			_choisir(at)
 	var c := cle(floori(player.global_position.x), floori(player.global_position.z))
 	var rayon := ceili(float(WS.VIEW_DISTANCE) / REGION)
 	for k: Vector2i in _regions.keys():
@@ -87,11 +99,12 @@ func _lancer(k: Vector2i) -> void:
 	var shape := world.shape
 	var edits := world.edits
 	var a := allure
-	_jobs[k] = [WorkerThreadPool.add_task(func() -> void: planter(shape, edits, a, k, out)), out]
+	var r := buissons
+	_jobs[k] = [WorkerThreadPool.add_task(func() -> void: planter(shape, edits, a, k, out, r)), out]
 
 
 ## Arbres de la région `k` : clé (essence × 2 + variante, ou CLE_…) -> tampon.
-static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i, out: Dictionary) -> void:
+static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i, out: Dictionary, p_buissons := false) -> void:
 	var travail := {}
 	var n := REGION / WS.TREE_CELL
 	var r := WS.TREE_CROWN_RADIUS
@@ -118,6 +131,13 @@ static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i
 			var z := t.y + 0.5
 			_ajouter(travail, e * 2 + (h2 >> 24) % 2, Transform3D(b, Vector3(x, ReliefMesh.surface_y(shape, x, z), z)),
 				a.teinte_arbre(contree, h2))
+			if p_buissons:
+				var e2 := PAROI_ECART
+				var dx := shape.column(t.x + e2, t.y).x - shape.column(t.x - e2, t.y).x
+				var dz := shape.column(t.x, t.y + e2).x - shape.column(t.x, t.y - e2).x
+				if absi(dx) + absi(dz) >= PAROI_PENTE: # tourné vers le vide (+x du maillage)
+					var tour := Basis(Vector3.UP, atan2(float(dz), float(-dx))).scaled(Vector3.ONE * lerpf(0.85, 1.25, float(h2 & 0xFF) / 255.0))
+					_ajouter(travail, CLE_BUISSON, Transform3D(tour, Vector3(x, ReliefMesh.surface_y(shape, x, z), z)), Color(1, 1, 1, 1))
 	var posees := {}
 	var coin := k * REGION
 	var modifs := edits.collect_columns(coin, coin + Vector2i.ONE * (REGION - 1))
@@ -179,6 +199,7 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 	node.position = Vector3((k.x + 0.5) * REGION, WS.SEA_LEVEL, (k.y + 0.5) * REGION)
 	add_child(node)
 	_regions[k] = node
+	_choisi = Vector2.INF
 	var loin := allure.distance_arbre_loin()
 	for c: int in plan:
 		var tampon: PackedFloat32Array = plan[c]
@@ -191,14 +212,74 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_vegetaux(), 0.0, loin)
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_vegetaux(), loin, 0.0)
 			continue
+		if c == CLE_BUISSON:
+			_instances(node, tampon, allure.maillage_buisson(), allure.matiere_arbre(), 0.0, 0.0)
+			continue
 		if c >= CLE_BOULE:
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR if c == CLE_BOULE
 				else PropMeshes.Kind.TRUNK), allure.matiere_vegetaux(), 0.0, 0.0)
 			continue
 		arbres += tampon.size() / SurfaceProps.FLOATS_PER_INSTANCE
+		if allure.distance_arbre_horizon() > 0.0:
+			_montrer_fin(node, c, tampon)
+			continue
 		var mm := _instances(node, tampon, allure.maillage_arbre(c / 2, c % 2, false), allure.matiere_arbre(), 0.0, loin)
-		_instances(node, tampon, allure.maillage_arbre(c / 2, c % 2, true), allure.matiere_arbre(), loin, 0.0)
 		mm.name = "Arbres_%d" % c
+		_instances(node, tampon, allure.maillage_arbre(c / 2, c % 2, true), allure.matiere_arbre(), loin, 0.0)
+
+
+## Allure à silhouettes d'horizon : au loin, la région entière d'un seul
+## maillage léger ; plus près, ses quatre quarts choisissent chacun le sien
+## (_choisir), et une ombre à part, plus légère que l'arbre.
+func _montrer_fin(node: Node3D, c: int, tampon: PackedFloat32Array) -> void:
+	var mat := allure.matiere_arbre()
+	var h := _instances(node, tampon, allure.maillage_arbre_horizon(c / 2, c % 2), mat, 0.0, 0.0)
+	h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	h.set_meta("rang", 2)
+	h.visible = false
+	var n := SurfaceProps.FLOATS_PER_INSTANCE
+	var quarts: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	for i in range(0, tampon.size(), n):
+		quarts[int(tampon[i + 3] >= 0.0) + 2 * int(tampon[i + 11] >= 0.0)].append_array(tampon.slice(i, i + n))
+	for q in 4:
+		if quarts[q].is_empty():
+			continue
+		var centre := Vector2(float(q % 2) - 0.5, float(q / 2) - 0.5) * REGION * 0.5
+		for rang in 2:
+			var m := _instances(node, quarts[q], allure.maillage_arbre(c / 2, c % 2, rang == 1), mat, 0.0, 0.0)
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			m.set_meta("rang", rang)
+			m.set_meta("centre", centre)
+			m.visible = false
+		var o := _instances(node, quarts[q], allure.maillage_arbre_ombre(c / 2, c % 2), mat, 0.0, 0.0)
+		o.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		o.set_meta("rang", 3)
+		o.set_meta("centre", centre)
+		o.visible = false
+
+
+## Rang de chaque maillage selon la distance de l'œil au centre de sa région,
+## puis de son quart (à plat).
+func _choisir(at: Vector2) -> void:
+	var loin := allure.distance_arbre_loin()
+	var horizon := allure.distance_arbre_horizon()
+	var ombre := allure.distance_arbre_ombre()
+	for k: Vector2i in _regions:
+		var node: Node3D = _regions[k]
+		var o := Vector2(node.position.x, node.position.z)
+		var a_l_horizon := at.distance_to(o) > horizon
+		for m: Node in node.get_children():
+			if not m.has_meta("rang"):
+				continue
+			var rang: int = m.get_meta("rang")
+			if rang == 2:
+				m.visible = a_l_horizon
+				continue
+			var d := at.distance_to(o + (m.get_meta("centre") as Vector2))
+			if rang == 3:
+				m.visible = d < ombre
+			else:
+				m.visible = not a_l_horizon and (d < loin) == (rang == 0)
 
 
 func _instances(node: Node3D, tampon: PackedFloat32Array, mesh: Mesh, mat: Material, debut: float, fin: float) -> MultiMeshInstance3D:

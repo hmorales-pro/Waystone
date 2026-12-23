@@ -1,0 +1,270 @@
+extends Node
+## Carte des hauteurs autour du joueur, lue par l'eau (profondeur, écume), la
+## prairie (pied des brins) et les ouvrages : r hauteur au-dessus de la mer,
+## g densité de l'herbe, b forêt, a dune (oyats du haut de plage) ou, dans l'eau,
+## distance au rivage en blocs (négative). Fabriquée en tâche de fond à partir de la seed et des blocs construits ; affichage seulement.
+
+const COTE := 256
+const PAS_LARGE := 8 # blocs par point de la carte du monde entier
+const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
+const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
+const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
+const RIVAGE_MAX := 60.0 # au-delà, c'est le large
+const MARGE := 28.0 # avance du joueur avant une carte neuve
+## Après un bloc changé : la case est retouchée tout de suite, la carte entière
+## refaite DELAI secondes plus tard (jamais repoussée par les blocs suivants).
+const DELAI := 0.25
+
+var world: World
+var player: Node3D
+var texture := ImageTexture.new()
+## Tout le monde, à grands pas : r hauteur au-dessus de la mer, g distance au
+## rivage. La mer au loin garde ainsi ses nappes claires le long des côtes.
+var texture_large := ImageTexture.new()
+var _tache_large := -1
+var coin := Vector2i(1 << 30, 0)
+var _tache := -1
+var _out := {}
+var _out_large := {}
+var _sale := false
+var _attente := 0.0
+var _image: Image # la carte montrée, à retoucher sur place
+var _depuis: Array[Vector3i] = [] # blocs changés pendant qu'une carte se refait
+
+
+func _ready() -> void:
+	texture.set_image(Image.create(COTE, COTE, false, Image.FORMAT_RGBAH))
+	var n := WS.WORLD_SIZE / PAS_LARGE
+	var large := Image.create(n, n, false, Image.FORMAT_RGH)
+	large.fill(Color(-9.0, RIVAGE_MAX, 0.0))
+	texture_large.set_image(large)
+	world.block_changed.connect(_on_block_changed)
+
+
+func _on_block_changed(p: Vector3i, _id: int) -> void:
+	var x := p.x - coin.x
+	var z := p.z - coin.y
+	if coin.x == 1 << 30 or x < 0 or z < 0 or x >= COTE or z >= COTE:
+		return # hors de la carte : rien à y changer
+	if not _sale:
+		_sale = true
+		_attente = DELAI
+	if _tache >= 0:
+		_depuis.append(p)
+	if _retoucher(p):
+		texture.update(_image)
+
+
+## Tout de suite, sans attendre la carte refaite : plus un brin là où le dessus
+## du sol vient d'être creusé ou couvert (jamais d'herbe en l'air). Vrai si une
+## case a changé.
+func _retoucher(p: Vector3i) -> bool:
+	var x := p.x - coin.x
+	var z := p.z - coin.y
+	if _image == null or x < 0 or z < 0 or x >= COTE or z >= COTE:
+		return false
+	var c := _image.get_pixel(x, z)
+	if c.g <= 0.0 or absf(float(p.y) - WS.SEA_LEVEL - c.r) > 1.6:
+		return false # rien n'y pousse, ou le bloc est loin du dessus
+	_image.set_pixel(x, z, Color(c.r, 0.0, c.b, c.a))
+	return true
+
+
+func prete() -> bool:
+	return coin.x != 1 << 30 and _tache < 0 and _tache_large == -2
+
+
+func _process(delta: float) -> void:
+	if _tache >= 0:
+		if WorkerThreadPool.is_task_completed(_tache):
+			WorkerThreadPool.wait_for_task_completion(_tache)
+			_tache = -1
+			_image = _out["image"]
+			coin = _out["coin"]
+			for p in _depuis: # changés depuis le départ de la tâche
+				_retoucher(p)
+			_depuis.clear()
+			texture.set_image(_image)
+			RenderingServer.global_shader_parameter_set("peint_carte", Vector4(coin.x, coin.y, COTE, 1.0))
+		return
+	if player == null or not is_instance_valid(player):
+		return
+	if _tache_large == -1 and coin.x != 1 << 30: # une fois, après la première carte
+		var sl := world.shape
+		var ol := _out_large
+		_tache_large = WorkerThreadPool.add_task(func() -> void: _peindre_large(sl, ol))
+	elif _tache_large >= 0 and WorkerThreadPool.is_task_completed(_tache_large):
+		WorkerThreadPool.wait_for_task_completion(_tache_large)
+		_tache_large = -2
+		texture_large.set_image(_out_large["image"])
+		_out_large.clear()
+	_attente -= delta
+	var c := Vector2(player.global_position.x, player.global_position.z)
+	var loin := c.distance_to(Vector2(coin) + Vector2.ONE * COTE * 0.5) > MARGE
+	if loin or (_sale and _attente <= 0.0):
+		_sale = false
+		var o := Vector2i(c) / 8 * 8 - Vector2i.ONE * (COTE / 2)
+		var out := {"coin": o}
+		_out = out
+		var s := world.shape
+		var e := world.edits
+		_tache = WorkerThreadPool.add_task(func() -> void: _peindre(s, e, o, out))
+
+
+func _exit_tree() -> void:
+	if _tache >= 0:
+		WorkerThreadPool.wait_for_task_completion(_tache)
+		_tache = -1
+	if _tache_large >= 0:
+		WorkerThreadPool.wait_for_task_completion(_tache_large)
+		_tache_large = -2
+
+
+static func _peindre_large(s: WorldShape, out: Dictionary) -> void:
+	var n := WS.WORLD_SIZE / PAS_LARGE
+	var h := PackedFloat32Array()
+	var rive := PackedFloat32Array()
+	h.resize(n * n)
+	rive.resize(n * n)
+	for z in n:
+		for x in n:
+			var c := s.column((x * 2 + 1) * PAS_LARGE / 2, (z * 2 + 1) * PAS_LARGE / 2)
+			h[z * n + x] = c.x - WS.SEA_LEVEL
+			rive[z * n + x] = 0.0 if c.x >= WS.SEA_LEVEL else RIVAGE_MAX / PAS_LARGE
+	_distances(rive, n)
+	var data := PackedFloat32Array()
+	data.resize(n * n * 2)
+	for i in n * n:
+		data[i * 2] = h[i]
+		# Le rivage passe entre les deux points, pas sur le dernier point de terre.
+		data[i * 2 + 1] = maxf(rive[i] - 0.5, 0.0) * PAS_LARGE
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGH)
+	out["image"] = img
+
+
+static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary) -> void:
+	var n := COTE + 1
+	var v := PackedFloat32Array()
+	var cols: Array[Vector3i] = []
+	v.resize(n * n)
+	cols.resize(n * n)
+	var i := 0
+	for z in n:
+		for x in n:
+			var c := s.column_f(o.x + x - 1, o.y + z - 1)
+			v[i] = c.x + c.w
+			cols[i] = Vector3i(int(c.x), int(c.y), int(c.z))
+			i += 1
+	# Ce qui est bâti chasse l'herbe alentour.
+	var bati := {}
+	var murs := {} # colonnes bâties plus haut qu'un brin
+	var ed := e.collect_columns(o, o + Vector2i(COTE, COTE))
+	var changees := {} # colonnes modifiées
+	for p: Vector3i in ed:
+		changees[Vector2i(p.x, p.z)] = true
+	for co: Vector2i in changees:
+		var k := (co.y - o.y + 1) * n + co.x - o.x + 1
+		if k < 0 or k >= cols.size():
+			continue
+		var h := cols[k].x
+		var ote := creuse(ed, co, h)
+		if ote > APLANI_MAX: # un vrai trou
+			bati[co] = true
+		else: # le sol est descendu : l'herbe le suit
+			v[k] -= float(ote)
+		# Un autre dessus que le sol d'origine : planches, pierres, dalle...
+		var dessus: int = ed.get(Vector3i(co.x, h - 1 - ote, co.y), Blocks.GRASS)
+		if dessus != Blocks.AIR and dessus != Blocks.GRASS:
+			bati[co] = true
+		for y in range(h, h + 4):
+			if ed.get(Vector3i(co.x, y, co.y), Blocks.AIR) != Blocks.AIR:
+				bati[co] = true
+				if y >= h + 1:
+					murs[co] = true
+	var pres := PackedFloat32Array() # distance à l'herbe
+	var rive := PackedFloat32Array() # distance à la terre
+	pres.resize(n * n)
+	rive.resize(n * n)
+	for k in n * n:
+		pres[k] = 0.0 if cols[k].z == Blocks.GRASS else 99.0
+		rive[k] = 0.0 if v[k] - 0.5 > WS.SEA_LEVEL else RIVAGE_MAX
+	_distances(pres, n)
+	_distances(rive, n)
+	var nappes := FastNoiseLite.new()
+	nappes.seed = 41
+	nappes.frequency = 0.13
+	nappes.fractal_octaves = 2
+	var data := PackedFloat32Array()
+	data.resize(COTE * COTE * 4)
+	var j := 0
+	for z in COTE:
+		for x in COTE:
+			# Pixel : centre de la case (o + x). Les coins montrés sont les moyennes
+			# de quatre colonnes ; au centre, la moyenne des quatre coins.
+			var a := (z + 1) * n + x + 1
+			var hx := v[a]
+			if x < COTE - 1 and z < COTE - 1:
+				hx = (v[a] * 4.0 + (v[a - 1] + v[a + 1] + v[a - n] + v[a + n]) * 2.0
+					+ v[a - n - 1] + v[a - n + 1] + v[a + n - 1] + v[a + n + 1]) / 16.0
+			var c := cols[a]
+			var dense := 0.0
+			var p := Vector2i(o.x + x, o.y + z)
+			if c.z == Blocks.GRASS or c.z == Blocks.CLAY:
+				dense = 1.0 if c.z == Blocks.GRASS else 0.35
+				if x < COTE - 1 and z < COTE - 1:
+					var pente := maxf(absf(v[a + 1] - v[a - 1]), absf(v[a + n] - v[a - n])) * 0.5
+					dense *= 1.0 - smoothstep(0.90, 1.35, pente)
+				if not bati.is_empty():
+					if bati.has(p):
+						# Au pied d'un mur, l'herbe monte jusqu'aux planches (les brins de
+						# trop restent dans l'épaisseur du mur).
+						dense *= 0.7 if murs.has(p) and _au_bord(bati, p) else 0.0
+					else:
+						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+							if bati.has(p + d):
+								dense *= 0.80
+								break
+			var dune := -rive[a]
+			if c.z == Blocks.SAND and hx - WS.SEA_LEVEL > OYATS_SEC and not bati.has(p):
+				# Oyats : par bouquets, de plus en plus serrés vers la prairie.
+				dune = 1.0
+				var d := pres[a]
+				dense = smoothstep(0.02, 0.34, nappes.get_noise_2d(p.x, p.y) + 0.42 * (1.0 - d / OYATS_LARGE) - 0.10) * float(d <= OYATS_LARGE)
+			data[j] = hx - 0.5 - WS.SEA_LEVEL
+			data[j + 1] = dense
+			data[j + 2] = 1.0 if c.y == Biomes.FOREST else 0.0
+			data[j + 3] = dune
+			j += 4
+	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGBAH)
+	out["image"] = img
+
+
+## Blocs ôtés à la colonne `co` depuis son dessus (hauteur `h`), sans en sauter
+## un : une galerie qui passe dessous laisse le pré intact.
+static func creuse(ed: Dictionary, co: Vector2i, h: int) -> int:
+	var n := 0
+	while n <= APLANI_MAX and ed.get(Vector3i(co.x, h - 1 - n, co.y), -1) == Blocks.AIR:
+		n += 1
+	return n
+
+
+static func _au_bord(bati: Dictionary, p: Vector2i) -> bool:
+	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		if not bati.has(p + d):
+			return true
+	return false
+
+
+## Étend des distances en blocs (0 : la source) à toute la carte, en deux
+## passes ; approchées, assez pour des nappes et des lignes au pinceau.
+static func _distances(d: PackedFloat32Array, n: int) -> void:
+	for z in range(1, n):
+		for x in range(1, n - 1):
+			var i := z * n + x
+			d[i] = minf(d[i], minf(minf(d[i - 1], d[i - n]) + 0.96, minf(d[i - n - 1], d[i - n + 1]) + 1.36))
+	for z in range(n - 2, -1, -1):
+		for x in range(n - 2, 0, -1):
+			var i := z * n + x
+			d[i] = minf(d[i], minf(minf(d[i + 1], d[i + n]) + 0.96, minf(d[i + n + 1], d[i + n - 1]) + 1.36))
