@@ -20,8 +20,9 @@ extends RefCounted
 ##   assez lentement pour qu'un passage de deux blocs laisse passer le Passeur ;
 ## - falaise ENTAMÉE par un joueur (hi - lo de STEPS_FROM ou plus) : ses coins
 ##   reprennent leurs étages, chaque bloc se voit et se creuse ;
-## - bloc POSÉ tout près (mur, toit, plancher) : le sol reprend la grille autour
-##   de lui ; une maison de deux blocs de haut reste habitable sur une pente ;
+## - sous un toit POSÉ (ou au-dessus d'un plancher, sous la terre) : le sol
+##   reprend la grille ; une maison de deux blocs de haut reste habitable sur une
+##   pente. Dehors, autour d'un mur, d'un feu ou d'une lanterne, il ne bouge pas ;
 ## - coin d'un ouvrage (planches, briques, verre…) : exactement sur la grille.
 
 ## Colonnes lues de chaque côté de la fenêtre.
@@ -34,10 +35,9 @@ const JITTER := 0.44 # largeur du décalage horizontal (± la moitié)
 const DEEP_JITTER := 0.3 # sa part gardée sous terre et là où un joueur est passé
 const NET := 0.8 # arrondi des coins saillants (creusé, posé)
 const STEPS_FROM := 2
-## Un bloc posé rend sa grille au sol à ce nombre de blocs sous lui au plus, et
-## à celui-là au-dessus.
-const ROOM_BELOW := 3
-const ROOM_ABOVE := 4
+## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
+## sol naturel d'en face : au-delà, le décalage ne gêne plus personne.
+const ROOM := 4
 ## Un pan creusé ne porte pas les pieds sous cette normale.y (presque un mur).
 const FLOOR_MIN_NORMAL := 0.2
 const THIN := 0.002 # longueur de normale (deux fois l'aire) sous laquelle une face est nulle
@@ -214,7 +214,9 @@ func _read_edit(p: Vector3i, id: int) -> void:
 		return
 	var dug := p.y < h_[(lz + MARGIN) * w + lx + MARGIN]
 	var placed := _solid[id] == 1 and (not dug or _nat[id] == 0)
-	if dug or placed: # une branche coupée ne change rien au sol
+	var indoors := placed and _makes_room(lx, p.y, lz)
+	# Une branche coupée, un feu ou une lanterne sur l'herbe ne changent rien au sol.
+	if dug or indoors or placed and (_nat[id] == 1 or _opaque[id] == 1 or id == Blocks.GLASS):
 		for k in 4:
 			var cx := lx + 1 + (k & 1)
 			var cz := lz + 1 + (k >> 1)
@@ -224,8 +226,7 @@ func _read_edit(p: Vector3i, id: int) -> void:
 			var lo := lo_[i]
 			var hi := hi_[i]
 			touched_[i] = 1
-			if placed and p.y <= hi + ROOM_BELOW and p.y + 1 >= lo - ROOM_ABOVE \
-					or hi - lo >= STEPS_FROM and p.y >= lo - 1 and p.y <= hi + 1:
+			if indoors or hi - lo >= STEPS_FROM and p.y >= lo - 1 and p.y <= hi + 1:
 				steps_[i] = 1
 	if lx < -1 or lz < -1 or lx > size or lz > size:
 		return
@@ -237,6 +238,22 @@ func _read_edit(p: Vector3i, id: int) -> void:
 	if _opaque[id] == 1 and _nat[id] == 0 or id == Blocks.GLASS:
 		for k in 8:
 			snap[p + Vector3i(k & 1, (k >> 1) & 1, k >> 2)] = true
+
+
+## Vrai si le bloc posé à la hauteur `y` ferme une pièce avec le sol naturel :
+## son toit (de l'air dessous, puis du sol naturel à ROOM cases au plus) ou son
+## plancher (de l'air dessus, puis un plafond naturel).
+func _makes_room(lx: int, y: int, lz: int) -> bool:
+	for way: int in [-1, 1]:
+		if _solid[_id(lx, y + way, lz)] == 1:
+			continue
+		for n in range(2, ROOM + 2):
+			var next := _id(lx, y + way * n, lz) if y + way * n >= 0 else Blocks.STONE
+			if _solid[next] == 1:
+				if _nat[next] == 1:
+					return true
+				break
+	return false
 
 
 ## Pose les triangles des colonnes de la fenêtre.
