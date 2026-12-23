@@ -32,6 +32,10 @@ void fragment() {
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	// Le dessous d'une palme prend la lumière comme son dessus : jamais noir.
+	if (!FRONT_FACING && v > 0.5) {
+		NORMAL = -NORMAL;
+	}
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	pe_touche = t * 0.3;
 	pe_feuille = vec4(vec3(0.40, 0.46, 0.10) * v, 0.12);

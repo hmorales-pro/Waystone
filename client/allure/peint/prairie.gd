@@ -15,8 +15,15 @@ var niveaux: Array = [[1150, 6, 2, 0.0, 15.0, 0.030]]
 var portee := Vector2(84.0, 102.0) # où les derniers brins s'effacent
 var fleurs := 170 # par carré
 var fleurs_loin := 30.0
+var grandes := 24 # grandes fleurs par carré, en bouquets
 var _semis: Array[MultiMesh] = []
 var _semis_fleurs: MultiMesh
+var _semis_grandes: MultiMesh
+var matiere_grandes: ShaderMaterial
+## Où était l'œil au dernier choix des rangs ; INF : à refaire.
+var _choisi := Vector2.INF
+const CHOIX_PAS := 1.0 # blocs
+const BOUQUET := 6 # grandes fleurs par bouquet
 var _carres := {} # Vector2i -> Node3D
 var _centre := Vector2i(1 << 30, 0)
 var _rayon := 104.0
@@ -26,10 +33,12 @@ func _ready() -> void:
 	for n: Array in niveaux:
 		_semis.append(_semer(_touffe(n[1], n[2], n[5]), n[0], 1.0))
 	_semis_fleurs = _semer(_fleur(), fleurs, 7.0)
+	_semis_grandes = _semer_bouquets(grande_fleur(), grandes)
 	_rayon = portee.y + 2.0
 	matiere.set_shader_parameter("portee", portee)
 	matiere.set_shader_parameter("premier", niveaux[0][4])
 	matiere_fleurs.set_shader_parameter("portee", fleurs_loin)
+	matiere_grandes.set_shader_parameter("portee", fleurs_loin * 1.25)
 
 
 static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
@@ -52,6 +61,85 @@ static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
 			float(i) / nombre, rng.randf(), rng.randf(), rng.randf()])
 	mm.buffer = tampon
 	return mm
+
+
+## Grandes fleurs : par bouquets de BOUQUET, serrés autour d'un même point.
+## INSTANCE_CUSTOM : rang du bouquet, trois hasards.
+static func _semer_bouquets(mesh: Mesh, nombre: int) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = nombre
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 211
+	for i in nombre:
+		var b := i / BOUQUET
+		var c := Vector2(fposmod(0.5 + (b + 3) * 0.7548776662, 1.0), fposmod(0.5 + (b + 3) * 0.5698402910, 1.0)) * (COTE - 3.0) - Vector2.ONE * (COTE - 3.0) * 0.5
+		var a := i * 2.39996 + rng.randf() * 0.8
+		var r := 0.95 * sqrt((i % BOUQUET + 0.3) / BOUQUET)
+		mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.82, 1.2)),
+			Vector3(c.x + cos(a) * r, 0.0, c.y + sin(a) * r)))
+		mm.set_instance_custom_data(i, Color(float(b) * BOUQUET / maxi(nombre, 1), rng.randf(), rng.randf(), rng.randf()))
+	return mm
+
+
+## Grande fleur des prés, haute d'un bloc avant réduction : tige courbe, larges
+## feuilles au pied, une corolle ouverte et un bouton. UV.x : 1 pétale, 0 tige
+## et feuilles, 0,5 cœur ; UV.y : 0 au cœur ou au pied, 1 au bord.
+static func grande_fleur() -> ArrayMesh:
+	var pos := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var pose := func(v: Vector3, n: Vector3, u: Vector2) -> void:
+		pos.append(v)
+		nrm.append(n)
+		uv.append(u)
+		uv2.append(Vector2.ZERO)
+	var tige: Array[Vector3] = [Vector3.ZERO, Vector3(0.05, 0.50, 0.0), Vector3(0.13, 0.93, 0.0)]
+	for i in 2:
+		for v: Vector3 in [tige[i] - Vector3(0, 0, 0.017), tige[i] + Vector3(0, 0, 0.017), tige[i + 1] + Vector3(0, 0.02, 0)]:
+			pose.call(v, Vector3.UP, Vector2(0.0, v.y))
+	for k in 4: # feuilles : longues, larges, arquées
+		var t := TAU * k / 4.0 + 0.5
+		var d := Vector3(cos(t), 0, sin(t))
+		var c := Vector3(-d.z, 0, d.x) * 0.062
+		var m := d * 0.17 + Vector3(0, 0.27 - 0.05 * (k % 2), 0)
+		var b := d * 0.42 + Vector3(0, 0.19 + 0.09 * (k % 2), 0)
+		for v: Vector3 in [Vector3.ZERO, m - c, m + c, m - c, b, m + c]:
+			pose.call(v, (Vector3.UP + d * 0.3).normalized(), Vector2(0.0, v.y))
+	# La corolle, un peu tournée vers le ciel et vers celui qui passe.
+	var axe := Vector3(0.45, 0.88, 0.10).normalized()
+	var x := axe.cross(Vector3.FORWARD).normalized()
+	var z := axe.cross(x).normalized()
+	var o := tige[2]
+	const R := 0.150
+	for k in 6:
+		var t := TAU * k / 6.0
+		var d := (x * cos(t) + z * sin(t)) * 0.92 + axe * 0.36
+		var g := (x * cos(t - 0.47) + z * sin(t - 0.47)) * 0.76 + axe * 0.21
+		var e := (x * cos(t + 0.47) + z * sin(t + 0.47)) * 0.76 + axe * 0.21
+		for v: Array in [[o, 0.0], [o + g * R, 0.75], [o + d * R, 1.0], [o, 0.0], [o + d * R, 1.0], [o + e * R, 0.75]]:
+			pose.call(v[0], (axe + d * 0.25).normalized(), Vector2(1.0, v[1]))
+	for k in 5:
+		var t := TAU * k / 5.0
+		var t1 := TAU * (k + 1) / 5.0
+		for v: Vector3 in [o + axe * 0.055, o + (x * cos(t) + z * sin(t)) * 0.048 + axe * 0.012, o + (x * cos(t1) + z * sin(t1)) * 0.048 + axe * 0.012]:
+			pose.call(v, axe, Vector2(0.5, 1.0))
+	# Un bouton, plus bas, sur sa petite tige.
+	var p := tige[1]
+	var q := Vector3(-0.10, 0.74, 0.06)
+	for v: Vector3 in [p - Vector3(0, 0, 0.016), p + Vector3(0, 0, 0.016), q + Vector3(0, 0.02, 0)]:
+		pose.call(v, Vector3.UP, Vector2(0.0, v.y))
+	for k in 3:
+		var d := Vector3(cos(TAU * k / 3.0), 0.0, sin(TAU * k / 3.0))
+		var e := Vector3(cos(TAU * (k + 1) / 3.0), 0.0, sin(TAU * (k + 1) / 3.0))
+		# Un calice vert, dont seul le bout montre la couleur de la fleur.
+		for v: Array in [[q - Vector3(0, 0.02, 0), 0.0], [q + d * 0.027 + Vector3(0, 0.035, 0), 0.0], [q + e * 0.027 + Vector3(0, 0.035, 0), 0.0],
+				[q + d * 0.027 + Vector3(0, 0.035, 0), 0.0], [q + Vector3(0, 0.085, 0), 1.0], [q + e * 0.027 + Vector3(0, 0.035, 0), 0.0]]:
+			pose.call(v[0], (Vector3.UP + d).normalized(), Vector2(v[1], 0.8))
+	return _maille(pos, nrm, uv, uv2)
 
 
 ## Touffe de brins courbes, effilés. UV : hasard du brin, hauteur ; UV2 : pied
@@ -162,6 +250,7 @@ func _process(_delta: float) -> void:
 	for k: Vector2i in voulu:
 		if not _carres.has(k):
 			_carres[k] = _carre(k)
+	_choisi = Vector2.INF
 
 
 func _carre(k: Vector2i) -> Node3D:
@@ -172,6 +261,7 @@ func _carre(k: Vector2i) -> Node3D:
 	for i in niveaux.size():
 		_instance(node, _semis[i], matiere, niveaux[i][3], niveaux[i][4], i)
 	_instance(node, _semis_fleurs, matiere_fleurs, 0.0, fleurs_loin, -1)
+	_instance(node, _semis_grandes, matiere_grandes, 0.0, fleurs_loin * 1.25, -1)
 	return node
 
 
@@ -188,8 +278,12 @@ func _instance(node: Node3D, mm: MultiMesh, mat: Material, de: float, a: float, 
 
 
 ## Le niveau de chaque carré suit la distance à plat (la boîte haute fausserait
-## visibility_range).
+## visibility_range). Rien à refaire tant que l'œil ne s'est pas éloigné d'un bloc.
 func ajuster(oeil: Vector3) -> void:
+	var ici := Vector2(oeil.x, oeil.z)
+	if _choisi != Vector2.INF and ici.distance_squared_to(_choisi) < CHOIX_PAS * CHOIX_PAS:
+		return
+	_choisi = ici
 	for k: Vector2i in _carres:
 		var n: Node3D = _carres[k]
 		var d := Vector2(n.position.x - oeil.x, n.position.z - oeil.z).length()

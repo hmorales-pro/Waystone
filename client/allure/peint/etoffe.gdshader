@@ -3,6 +3,8 @@
 shader_type spatial;
 render_mode specular_disabled, cull_disabled, world_vertex_coords;
 #include "res://client/allure/peint/peint.gdshaderinc"
+instance uniform float assis = 0.0; // 1 : la cape s'étale au sol
+instance uniform float pied = -1000.0; // hauteur du sol sous les pieds
 varying vec3 monde;
 varying float bas;
 varying float raye; // écharpe : ses rayures claires, vers le bout
@@ -23,13 +25,13 @@ void vertex() {
 		mat3 r = mat3(MODEL_MATRIX);
 		vec3 w = transpose(r) * vec3(allure_vent.x, 0.0, allure_vent.y) * allure_vent.z;
 		float souffle = 0.5 + 0.5 * sin(t * 1.1 + ph);
-		float leve = (0.06 + 0.26 * max(w.z, 0.0) + 0.08 * souffle) * s * s;
+		float leve = (0.17 + 0.30 * max(w.z, 0.0) + 0.12 * souffle) * s * s;
 		float onde = sin(s * 5.4 - t * 2.3 + ph);
 		float onde2 = cos(s * 5.4 - t * 2.3 + ph);
 		float l = 0.62 - 0.13 * UV2.y;
-		vec3 p = vec3(cote * (0.050 + 0.035 * s) + w.x * 0.24 * s * s + sin(s * 3.4 - t * 1.5 + ph) * 0.030 * s,
-			0.455 - l * s * (1.0 - 0.32 * leve) + 0.030 * sin(min(s * 9.0, PI)) + onde2 * 0.062 * s,
-			0.115 + 0.075 * smoothstep(0.0, 0.16, s) + l * s * 0.47 + leve * 0.42 + (onde * 0.5 + 0.5) * 0.085 * s);
+		vec3 p = vec3(cote * (0.050 + 0.035 * s) + w.x * 0.46 * s * s + sin(s * 3.4 - t * 1.5 + ph) * 0.060 * s,
+			0.455 - l * s * (1.0 - 0.32 * leve) + 0.030 * sin(min(s * 9.0, PI)) + onde2 * 0.085 * s,
+			0.115 + 0.075 * smoothstep(0.0, 0.16, s) + l * s * 0.47 + leve * 0.42 + (onde * 0.5 + 0.5) * 0.115 * s);
 		// Ils se vrillent en sens contraires : du dos comme de profil, on voit une étoffe.
 		float tors = (sin(s * 2.6 - t * 1.2 + ph) * 0.40 + cote * 0.95) * smoothstep(0.05, 0.85, s);
 		vec3 large = vec3(cos(tors), 0.10 * cote, sin(tors) * 0.8);
@@ -42,6 +44,17 @@ void vertex() {
 		float u = UV.y * UV.y;
 		VERTEX.xz += (v * 0.10 + allure_vent.xy * 0.035) * u;
 		VERTEX += NORMAL * sin(UV.x * 16.0 + t * 2.2) * 0.014 * u;
+		if (assis > 0.0) {
+			// Assis : elle tombe droit des épaules, puis s'étale en plis au sol.
+			vec3 l = transpose(mat3(MODEL_MATRIX)) * (VERTEX - o);
+			l.x *= 1.0 - 0.16 * assis * smoothstep(0.15, 0.7, UV.y);
+			VERTEX = o + mat3(MODEL_MATRIX) * l;
+		}
+		float sous = max(pied + 0.035 + 0.022 * sin(UV.x * 38.0) - VERTEX.y, 0.0);
+		vec2 dehors = normalize(VERTEX.xz - o.xz + vec2(0.0001, 0.0));
+		VERTEX.y += sous;
+		VERTEX.xz += dehors * sous * (0.85 + 0.35 * sin(UV.x * 23.0 + 1.0));
+		NORMAL = normalize(mix(NORMAL, vec3(dehors.x * 0.35, 1.0, dehors.y * 0.35), clamp(sous * 6.0, 0.0, 0.75)));
 		bas = UV.y;
 	}
 	monde = VERTEX;

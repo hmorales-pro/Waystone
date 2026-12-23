@@ -11,6 +11,9 @@ const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
 const RIVAGE_MAX := 60.0 # au-delà, c'est le large
 const MARGE := 28.0 # avance du joueur avant une carte neuve
+## Après un bloc changé : la case est retouchée tout de suite, la carte entière
+## refaite DELAI secondes plus tard (jamais repoussée par les blocs suivants).
+const DELAI := 0.25
 
 var world: World
 var player: Node3D
@@ -25,6 +28,8 @@ var _out := {}
 var _out_large := {}
 var _sale := false
 var _attente := 0.0
+var _image: Image # la carte montrée, à retoucher sur place
+var _depuis: Array[Vector3i] = [] # blocs changés pendant qu'une carte se refait
 
 
 func _ready() -> void:
@@ -33,9 +38,36 @@ func _ready() -> void:
 	var large := Image.create(n, n, false, Image.FORMAT_RGH)
 	large.fill(Color(-9.0, RIVAGE_MAX, 0.0))
 	texture_large.set_image(large)
-	world.block_changed.connect(func(_p: Vector3i, _id: int) -> void:
+	world.block_changed.connect(_on_block_changed)
+
+
+func _on_block_changed(p: Vector3i, _id: int) -> void:
+	var x := p.x - coin.x
+	var z := p.z - coin.y
+	if coin.x == 1 << 30 or x < 0 or z < 0 or x >= COTE or z >= COTE:
+		return # hors de la carte : rien à y changer
+	if not _sale:
 		_sale = true
-		_attente = 0.6)
+		_attente = DELAI
+	if _tache >= 0:
+		_depuis.append(p)
+	if _retoucher(p):
+		texture.update(_image)
+
+
+## Tout de suite, sans attendre la carte refaite : plus un brin là où le dessus
+## du sol vient d'être creusé ou couvert (jamais d'herbe en l'air). Vrai si une
+## case a changé.
+func _retoucher(p: Vector3i) -> bool:
+	var x := p.x - coin.x
+	var z := p.z - coin.y
+	if _image == null or x < 0 or z < 0 or x >= COTE or z >= COTE:
+		return false
+	var c := _image.get_pixel(x, z)
+	if c.g <= 0.0 or absf(float(p.y) - WS.SEA_LEVEL - c.r) > 1.6:
+		return false # rien n'y pousse, ou le bloc est loin du dessus
+	_image.set_pixel(x, z, Color(c.r, 0.0, c.b, c.a))
+	return true
 
 
 func prete() -> bool:
@@ -47,8 +79,12 @@ func _process(delta: float) -> void:
 		if WorkerThreadPool.is_task_completed(_tache):
 			WorkerThreadPool.wait_for_task_completion(_tache)
 			_tache = -1
-			texture.set_image(_out["image"])
+			_image = _out["image"]
 			coin = _out["coin"]
+			for p in _depuis: # changés depuis le départ de la tâche
+				_retoucher(p)
+			_depuis.clear()
+			texture.set_image(_image)
 			RenderingServer.global_shader_parameter_set("peint_carte", Vector4(coin.x, coin.y, COTE, 1.0))
 		return
 	if player == null or not is_instance_valid(player):
@@ -123,25 +159,29 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 	# Ce qui est bâti chasse l'herbe alentour.
 	var bati := {}
 	var murs := {} # colonnes bâties plus haut qu'un brin
-	var aplani := {} # colonne -> blocs ôtés au sommet
 	var ed := e.collect_columns(o, o + Vector2i(COTE, COTE))
+	var changees := {} # colonnes modifiées
 	for p: Vector3i in ed:
-		var k := (p.z - o.y + 1) * n + p.x - o.x + 1
+		changees[Vector2i(p.x, p.z)] = true
+	for co: Vector2i in changees:
+		var k := (co.y - o.y + 1) * n + co.x - o.x + 1
 		if k < 0 or k >= cols.size():
 			continue
 		var h := cols[k].x
-		var co := Vector2i(p.x, p.z)
-		if ed[p] != Blocks.AIR and p.y >= h - 4 and p.y <= h + 3:
-			bati[co] = true
-			if p.y >= h + 1:
-				murs[co] = true
-		elif ed[p] == Blocks.AIR and p.y <= h - 1:
-			aplani[co] = int(aplani.get(co, 0)) + 1
-	for co: Vector2i in aplani:
-		if int(aplani[co]) > APLANI_MAX: # un vrai trou
+		var ote := creuse(ed, co, h)
+		if ote > APLANI_MAX: # un vrai trou
 			bati[co] = true
 		else: # le sol est descendu : l'herbe le suit
-			v[(co.y - o.y + 1) * n + co.x - o.x + 1] -= float(aplani[co])
+			v[k] -= float(ote)
+		# Un autre dessus que le sol d'origine : planches, pierres, dalle...
+		var dessus: int = ed.get(Vector3i(co.x, h - 1 - ote, co.y), Blocks.GRASS)
+		if dessus != Blocks.AIR and dessus != Blocks.GRASS:
+			bati[co] = true
+		for y in range(h, h + 4):
+			if ed.get(Vector3i(co.x, y, co.y), Blocks.AIR) != Blocks.AIR:
+				bati[co] = true
+				if y >= h + 1:
+					murs[co] = true
 	var pres := PackedFloat32Array() # distance à l'herbe
 	var rive := PackedFloat32Array() # distance à la terre
 	pres.resize(n * n)
@@ -199,6 +239,15 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBAH)
 	out["image"] = img
+
+
+## Blocs ôtés à la colonne `co` depuis son dessus (hauteur `h`), sans en sauter
+## un : une galerie qui passe dessous laisse le pré intact.
+static func creuse(ed: Dictionary, co: Vector2i, h: int) -> int:
+	var n := 0
+	while n <= APLANI_MAX and ed.get(Vector3i(co.x, h - 1 - n, co.y), -1) == Blocks.AIR:
+		n += 1
+	return n
 
 
 static func _au_bord(bati: Dictionary, p: Vector2i) -> bool:

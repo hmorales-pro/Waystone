@@ -1,8 +1,8 @@
 // Roches du filon et pierre levée. COLOR.a : 1 or, 0 roche. L'or : bord cuivre
 // sombre, corps d'ambre, crête claire ; un reflet large, en deux tons, qui suit
 // le regard (il ne clignote pas : la tache est grande et lissée au loin).
-// Pierre levée (levee = 1) : INSTANCE_CUSTOM comme dress.gdshader ; une spirale
-// gravée autour de l'œil, entourée de rayons quand elle est rallumée.
+// Pierre levée (levee = 1) : INSTANCE_CUSTOM comme dress.gdshader ; rallumée,
+// ses coulées d'or brûlent plus fort et l'œil garde la braise.
 shader_type spatial;
 render_mode specular_disabled;
 #include "res://client/allure/peint/peint.gdshaderinc"
@@ -49,8 +49,8 @@ void fragment() {
 		// puis l'or.
 		vec3 lit = COLOR.rgb * (0.80 + (t.b * 0.6 + g.b * 0.4) * 0.34);
 		float bande = smoothstep(-0.82, -0.60, UV.x + (g.g - 0.5) * 0.85 + (t.a - 0.5) * 0.3);
-		vec3 quartz = mix(vec3(0.62, 0.58, 0.55), vec3(0.90, 0.80, 0.64), ev) * (0.82 + g.b * 0.30);
-		lit = mix(lit, quartz, bande * 0.88 * (1.0 - loin));
+		vec3 quartz = mix(vec3(0.60, 0.53, 0.45), vec3(0.88, 0.73, 0.52), ev) * (0.82 + g.b * 0.30);
+		lit = mix(lit, quartz, bande * 0.50 * (1.0 - loin));
 		lit = mix(lit, mix(FI_TERNI_BORD, FI_BORD, ev), smoothstep(-0.34, -0.14, UV.x + (g.a - 0.5) * 0.35) * 0.8 * (1.0 - loin));
 		c = mix(lit, fi_couleur(k, ev), smoothstep(-0.16, 0.02, k));
 		or_pur = smoothstep(0.0, 0.25, k);
@@ -62,6 +62,10 @@ void fragment() {
 		vec3 clair = mix(vec3(0.62, 0.52, 0.34), vec3(1.25, 0.98, 0.52), ev);
 		c += or_pur * clair * (smoothstep(0.80, 0.90, s) * 0.34 + smoothstep(0.93, 0.97, s) * 0.55) * mix(0.55, 1.0, pres);
 		lueur = fi_lueur(monde, k, ev);
+		if (levee > 0.5) { // la source : elle éclaire plus que ses rameaux
+			float brule = mod(floor(signe.a + 0.5), 2.0) * ev;
+			lueur += vec3(1.0, 0.50, 0.12) * or_pur * brule * mix(0.10, 0.55, allure_heure.z);
+		}
 		pe_feuille = vec4(0.0, 0.0, 0.0, 0.35);
 	} else {
 		float pan = t.b * 0.6 + g.b * 0.4;
@@ -76,23 +80,13 @@ void fragment() {
 		c = mix(c, pe_voile(vec3(0.20, 0.31, 0.10) * (0.85 + t.g * 0.4), ev_pays), m);
 		c *= mix(1.0, 0.62, (1.0 - smoothstep(64.1, 64.9, monde.y + (t.g - 0.5) * 0.5)));
 		if (levee > 0.5) {
-			// Spirale gravée : un sillon qui s'ouvre autour de l'œil.
-			vec2 q = local.xy - vec2(0.10, 2.46);
-			q.y *= 0.88;
-			float r = length(q);
-			float a = atan(q.y, q.x);
-			float tours = (r - 0.48) / 0.115 - a / TAU;
-			float dans = smoothstep(0.47, 0.49, r) * (1.0 - smoothstep(0.80, 0.86, r + 0.05 * sin(a * 2.0))) * step(0.5, abs(droite.z));
-			float sillon = (1.0 - smoothstep(0.13, 0.22, abs(fract(tours) - 0.5))) * dans;
-			float larges = (r - 0.48) / 0.23 - a / TAU;
-			sillon = mix(sillon, (1.0 - smoothstep(0.10, 0.26, abs(fract(larges) - 0.5))) * dans * 0.62, smoothstep(9.0, 22.0, dist));
-			float allume = mod(floor(signe.a + 0.5), 2.0) * ev;
-			// Rallumée : des rayons courts entourent la spirale.
-			float ray = (1.0 - smoothstep(0.035, 0.055, abs(fract(a / TAU * 14.0) - 0.5) * r * 0.45)) * smoothstep(0.90, 0.92, r) * (1.0 - smoothstep(1.02, 1.04, r)) * step(0.5, abs(droite.z)) * step(0.5, allume);
-			float gr = max(sillon, ray) * smoothstep(0.10, 0.35, abs(dot(NORMAL, VIEW))); // de profil, le trait s'efface
-			c = mix(c, c * 0.42, gr * (1.0 - allume));
-			c = mix(c, vec3(0.70, 0.95, 0.88), gr * allume * 0.85);
-			lueur += vec3(0.45, 0.95, 0.85) * gr * allume * mix(0.10, 0.55, allure_heure.z);
+			// Veines fines, dans le grain de la roche : de l'or pris dans la masse, qui
+			// monte en biais ; ni cercle, ni signe gravé.
+			float strate = texture(pinceau, vec2(local.x * 0.16 + local.y * 0.055 + 0.2, local.y * 0.085 - local.x * 0.03)).r;
+			float veine = 1.0 - smoothstep(0.006, 0.020, abs(strate - 0.5));
+			veine *= smoothstep(0.50, 0.62, texture(pinceau, local.xy * 0.13 + 0.7).g + 0.15) * step(0.35, abs(droite.z)) * (1.0 - loin * 0.7);
+			c = mix(c, fi_couleur(0.72, ev), veine * 0.42);
+			lueur += fi_lueur(monde, 0.8, ev) * veine * 0.2;
 			// Dedans l'œil : la chaleur de la source.
 			float bord = (1.0 - smoothstep(0.36, 0.50, length(local.xy - vec2(0.10, 2.46)))) * (1.0 - smoothstep(0.30, 0.50, abs(droite.z)));
 			lueur += vec3(1.0, 0.62, 0.22) * bord * ev * mix(0.35, 0.9, allure_heure.z);
@@ -107,7 +101,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	pe_touche = (t.g - 0.5) * 0.30;
 	// L'or garde sa chaleur à l'ombre.
-	IRRADIANCE = vec4(mix(pe_ambiance(n, ALBEDO) * vec3(1.12, 1.00, 0.87), dot(pe_ombre(n), vec3(0.34)) * vec3(1.45, 1.20, 0.85), or_pur), 1.0);
+	IRRADIANCE = vec4(mix(pe_ambiance(n, ALBEDO) * mix(vec3(1.12, 1.00, 0.87), vec3(1.35, 1.02, 0.72), or_), dot(pe_ombre(n), vec3(0.34)) * vec3(1.45, 1.20, 0.85), or_pur), 1.0);
 	EMISSION = lueur;
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

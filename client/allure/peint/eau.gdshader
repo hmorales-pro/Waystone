@@ -12,8 +12,14 @@ uniform sampler2D carte_large : filter_linear, repeat_disable; // le monde entie
 uniform float monde_cote = 2048.0;
 uniform vec3 bord : source_color = vec3(0.67, 0.925, 0.835);
 uniform vec3 milieu : source_color = vec3(0.32, 0.775, 0.755);
-uniform vec3 fond : source_color = vec3(0.145, 0.525, 0.675);
+uniform vec3 fond : source_color = vec3(0.085, 0.395, 0.610);
 uniform vec3 ecume : source_color = vec3(1.0, 0.98, 0.93);
+// Ce qui flotte (allure.gd) : le radeau ourle l'eau d'écume et y pose son ombre.
+uniform vec4 radeaux[4]; // centre (x, z), cap (cos, sin)
+uniform vec4 radeaux_taille[4]; // demi-largeur, demi-longueur, vitesse, hauteur du pont sur l'eau
+uniform int nombre_radeaux = 0;
+uniform vec4 perches[4]; // là où une rame perce l'eau : x, z, rayon, 0
+uniform int nombre_perches = 0;
 
 varying vec3 monde;
 
@@ -63,13 +69,53 @@ void fragment() {
 	vec3 vue = normalize(CAMERA_POSITION_WORLD - monde);
 	float creux = peinte + (a - 0.5) * 1.6;
 	vec3 c = mix(bord, milieu, smoothstep(0.35, 2.6, creux));
-	c = mix(c, fond, smoothstep(2.6, 8.2, creux + (b2 - 0.5) * 1.2));
+	c = mix(c, fond, smoothstep(2.4, 6.6, creux + (b2 - 0.5) * 1.2));
 	// Deux passages de brosse, à peine distants.
 	float ton = smoothstep(0.43, 0.57, touche);
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
+
+	// Radeaux : l'eau est sombre et profonde sous le bois, du côté de l'ombre.
+	float mousse_ = 0.0;
+	for (int i = 0; i < nombre_radeaux; i++) {
+		vec2 v0 = xz - radeaux[i].xy;
+		if (dot(v0, v0) > 144.0) {
+			continue;
+		}
+		vec2 cs = radeaux[i].zw;
+		vec2 l = vec2(v0.x * cs.x - v0.y * cs.y, v0.x * cs.y + v0.y * cs.x);
+		vec4 tr = radeaux_taille[i];
+		vec2 vo = v0 + allure_soleil.xz / max(allure_soleil.y, 0.30) * tr.w;
+		vec2 lo = vec2(vo.x * cs.x - vo.y * cs.y, vo.x * cs.y + vo.y * cs.x);
+		vec2 q = abs(lo) - tr.xy;
+		vec2 q2 = abs(l) - tr.xy;
+		float o = max(1.0 - smoothstep(-0.25, 0.35, max(q.x, q.y) + (fin - 0.5) * 0.35), 1.0 - smoothstep(-0.10, 0.42, max(q2.x, q2.y)));
+		c = mix(c, c * vec3(0.30, 0.50, 0.58), o * 0.86);
+		// Rondins côte à côte, dans la longueur : l'écume suit chacun.
+		float entre = abs(fract(l.x + tr.x) - 0.5) - 0.36;
+		float bord_l = max(max(entre, abs(l.x) - tr.x + 0.10), abs(l.y) - tr.y - 0.16);
+		float vit = clamp(tr.z * 0.35, 0.0, 1.0);
+		float large = 0.055 + 0.045 * sin(t * 1.3 + l.x * 2.1 + l.y * 1.7) + 0.10 * vit + (fin - 0.5) * 0.20;
+		mousse_ = max(mousse_, (1.0 - smoothstep(large, large + 0.05, bord_l)) * step(-0.12, bord_l));
+		// Une onde qui s'en va, brisée.
+		float onde = max(q2.x, q2.y) - 0.42 - 0.16 * sin(t * 0.7 + float(i));
+		mousse_ = max(mousse_, 0.60 * (1.0 - smoothstep(0.018, 0.055, abs(onde + (fin - 0.5) * 0.30))) * smoothstep(0.46, 0.60, b1));
+		// Le sillage, seulement quand il avance.
+		float sil = smoothstep(tr.y, tr.y + 0.6, l.y) * (1.0 - smoothstep(tr.y + 2.0, tr.y + 6.5, l.y)) * (1.0 - smoothstep(0.10, 0.45, abs(abs(l.x) - tr.x - (l.y - tr.y) * 0.22) + (fin - 0.5) * 0.4));
+		mousse_ = max(mousse_, sil * vit * 0.85);
+	}
+	for (int i = 0; i < nombre_perches; i++) {
+		vec2 dp = xz - perches[i].xy;
+		float d0 = length(dp);
+		float r0 = perches[i].z;
+		c *= mix(vec3(1.0), vec3(0.45, 0.62, 0.68), 1.0 - smoothstep(r0, r0 + 0.20, d0));
+		mousse_ = max(mousse_, (1.0 - smoothstep(0.028, 0.055, abs(d0 - r0 - 0.05 + (fin - 0.5) * 0.10))) * 0.90);
+		// Une ride qui s'ouvre d'un côté, jamais un second cercle.
+		float cote = smoothstep(0.35, 0.95, sin(atan(dp.y, dp.x) + t * 0.23 + float(i)) * 0.5 + 0.5 + (fin - 0.5) * 0.5);
+		mousse_ = max(mousse_, 0.55 * cote * (1.0 - smoothstep(0.012, 0.035, abs(length(dp * vec2(0.86, 1.10)) - r0 - 0.19 - 0.05 * sin(t * 1.6) + (fin - 0.5) * 0.14))));
+	}
 
 	float jour = 1.0 - allure_heure.z;
 	vec3 lum = peint_ombre.rgb * 0.95 + vec3(1.0, 0.93, 0.80) * 0.56 * jour * clamp(allure_soleil.w, 0.0, 1.0);
@@ -118,7 +164,9 @@ void fragment() {
 			// Largeur en blocs : le même trait fin, que la rive soit raide ou plate.
 			float large = (i == 0 ? 0.16 : 0.12) * max(raide, 0.05);
 			float k = 1.0 - smoothstep(large, large * 2.4 + w * 1.4, abs(d - ou));
-			float la = smoothstep(0.30, 0.46, b2 + float(i - 1) * 0.02) * net * (1.0 - loin * (i == 0 ? 0.25 : 0.75)) * mix(0.45, 1.0, smoothstep(0.36, 0.60, fin));
+			// Le premier trait ne se rompt jamais : il s'affine seulement. Le second se perd.
+			float plein = i == 0 ? mix(0.80, 1.0, smoothstep(0.30, 0.46, b2)) : smoothstep(0.30, 0.46, b2) * mix(0.45, 1.0, smoothstep(0.36, 0.60, fin));
+			float la = plein * net * (1.0 - loin * (i == 0 ? 0.10 : 0.75));
 			k *= la * (i == 0 ? 0.85 : 0.60);
 			// Au-dessous du trait, l'eau est un peu plus claire : une nappe qui avance.
 			c += (bord - milieu) * lum * 0.16 * la * smoothstep(ou - 0.9, ou, d) * (1.0 - smoothstep(ou, ou + w + 0.03, d));
@@ -126,6 +174,7 @@ void fragment() {
 		}
 		e = max(e, trait * smoothstep(0.25, 0.7, prof));
 	}
+	e = max(e, mousse_ * 0.94);
 	vec3 blanc = ecume * lum * 1.05;
 	float voile = 1.0 - exp(-prof * 1.35);
 	float al = mix(0.34, 0.97, voile);

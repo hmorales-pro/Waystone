@@ -11,13 +11,20 @@ var uv := PackedVector2Array()
 var uv2 := PackedVector2Array()
 var rng := RandomNumberGenerator.new()
 var haut := 1.0
+## Pierre levée : bas du maillage, largeur et œil. La Pierre-Mère descend plus
+## bas (son socle est un bloc sous elle) et porte plus large.
+const OEIL := Vector2(0.10, 2.46)
+var _bas := -1.35
+var _carrure := 1.0
+var _ouvert := Vector2(0.33, 0.39)
 
 
 func _init(graine: int) -> void:
 	rng.seed = graine
 
 
-func maillage() -> ArrayMesh:
+## `allege` : avec des rangs éloignés (AllureOutils.allegeable).
+func maillage(allege := false) -> ArrayMesh:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = pos
@@ -25,6 +32,8 @@ func maillage() -> ArrayMesh:
 	a[Mesh.ARRAY_COLOR] = col
 	a[Mesh.ARRAY_TEX_UV] = uv
 	a[Mesh.ARRAY_TEX_UV2] = uv2
+	if allege:
+		return AllureOutils.allegeable(a).get_mesh()
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	return m
@@ -206,20 +215,39 @@ func paillettes(b: Bloc, d: Vector3, vers: Vector3, nombre: int, taille: float, 
 				_s(v[0], v[1], c, Vector2(v[2], float(i)))
 
 
+## La Pierre-Mère : la grande pierre à l'œil large, et contre elle deux pierres
+## plus basses qui s'y appuient. Contient la colonne ± 0,5 de y = -2 à 1 : son
+## socle ne se voit plus.
+func pierre_mere(couleur: Color) -> ArrayMesh:
+	_bas = -2.45
+	_carrure = 1.26
+	_ouvert = Vector2(0.44, 0.52)
+	pierre_levee(couleur)
+	for e: Array in [[Vector3(-1.22, -1.80, 0.34), Vector3(0.54, 2.40, 0.50), 0.11], [Vector3(1.26, -1.80, 0.22), Vector3(0.46, 1.70, 0.46), -0.16]]:
+		var de := pos.size()
+		var b := bloc(Vector3.ZERO, e[1], 13, 3, couleur.darkened(0.04), 0.74)
+		veine(b, Vector3(0.1, 0.9, 0.42).normalized(), Vector3(0.12 * signf(e[2]), -1.0, 0.1), 0.055, 34, 2, Color("e0a13c"))
+		var t := Transform3D(Basis(Vector3.BACK, -float(e[2])), e[0])
+		for i in range(de, pos.size()): # penchée contre la grande
+			pos[i] = t * pos[i]
+			nrm[i] = t.basis * nrm[i]
+			uv2[i] = Vector2(clampf(pos[i].y / haut, 0.0, 1.0), 0.0)
+	return maillage()
+
+
 ## Pierre levée percée d'un œil : un anneau fermé (face, chant, dos, tunnel).
 ## Contient la colonne ± 0,5 de y = -1 à 1.
 func pierre_levee(couleur: Color) -> ArrayMesh:
 	var r := self
 	r.haut = 3.9
 	const TOURS := 32
-	var OEIL := Vector2(0.10, 2.46)
 	const S := [0.0, 0.10, 0.34, 0.66, 0.88, 1.0]
 	const Z := [0.80, 1.0, 1.04, 0.98, 0.84, 0.50]
 	var rangs: Array = []
 	for i in TOURS:
 		var t := TAU * i / TOURS
 		var dir := Vector2(cos(t), sin(t))
-		var bord := OEIL + dir * Vector2(0.33, 0.39) * (1.0 + 0.05 * sin(t * 3.0 + 1.0))
+		var bord := OEIL + dir * _ouvert * (1.0 + 0.05 * sin(t * 3.0 + 1.0))
 		# Contour : on marche depuis l'œil jusqu'à sortir du profil.
 		var l := 0.30
 		while _dans(OEIL + dir * l) and l < 5.0:
@@ -236,7 +264,7 @@ func pierre_levee(couleur: Color) -> ArrayMesh:
 			var q := bord.lerp(dehors, S[5 - k])
 			var e: float = _epaisseur(q.y) * Z[5 - k] * (1.0 + 0.05 * sin(q.x * 4.0 - q.y * 3.7) + 0.04 * cos(q.y * 6.0 + q.x * 4.0))
 			rang.append(Vector3(q.x, q.y, -e))
-		var dedans := OEIL + dir * Vector2(0.30, 0.355)
+		var dedans := OEIL + dir * _ouvert * 0.91
 		rang.append(Vector3(dedans.x, dedans.y, 0.0))
 		rangs.append(rang)
 	var n := 14
@@ -265,14 +293,16 @@ func pierre_levee(couleur: Color) -> ArrayMesh:
 				q = [[i, k], [j, m], [j, k], [i, k], [i, m], [j, m]]
 			for v: Array in q:
 				r._s(rangs[v[0]][v[1]], normales[v[0]][v[1]] * signe, coul, Vector2.ZERO)
-	# La source : des racines d'or montent du sol, se rejoignent et cernent l'œil.
+	# La source : des racines d'or montent du sol, se rejoignent sous l'œil, puis
+	# s'écartent de part et d'autre et filent vers les épaules. Jamais d'anneau.
 	for face: float in [1.0, -1.0]:
-		var tour: Array[Vector2] = []
-		for i in 21:
-			var t := -PI * 0.5 + TAU * i / 20.0
-			tour.append(OEIL + Vector2(cos(t) * 0.415, sin(t) * 0.475))
-		r._sur_pierre(tour, face, 0.062, 0.050, couleur)
-		var tronc: Array[Vector2] = [Vector2(0.10, 1.99), Vector2(0.03, 1.72), Vector2(0.12, 1.42), Vector2(0.02, 1.12), Vector2(-0.05, 0.80), Vector2(0.05, 0.46), Vector2(0.0, 0.10), Vector2(-0.10, -0.25), Vector2(-0.06, -0.7), Vector2(-0.12, -1.1)]
+		var o := _ouvert / Vector2(0.33, 0.39)
+		r._sur_pierre([Vector2(0.02, 1.70), Vector2(0.16, 1.88) , OEIL + Vector2(0.34, -0.50) * o, OEIL + Vector2(0.50, -0.22) * o, OEIL + Vector2(0.47, 0.14) * o,
+			OEIL + Vector2(0.52, 0.42) * o, OEIL + Vector2(0.36, 0.74) * o, OEIL + Vector2(0.30, 1.02) * o], face, 0.080, 0.020, couleur)
+		r._sur_pierre([Vector2(0.02, 1.72), OEIL + Vector2(-0.22, -0.60) * o, OEIL + Vector2(-0.42, -0.40) * o, OEIL + Vector2(-0.52, -0.12) * o, OEIL + Vector2(-0.68, 0.10) * o],
+			face, 0.064, 0.018, couleur)
+		r._sur_pierre([OEIL + Vector2(0.51, 0.36) * o, OEIL + Vector2(0.62, 0.50) * o, OEIL + Vector2(0.64, 0.70) * o], face, 0.030, 0.012, couleur)
+		var tronc: Array[Vector2] = [Vector2(0.03, 1.72), Vector2(0.12, 1.42), Vector2(0.02, 1.12), Vector2(-0.05, 0.80), Vector2(0.05, 0.46), Vector2(0.0, 0.10), Vector2(-0.10, -0.25), Vector2(-0.06, -0.7), Vector2(-0.12, -1.1)]
 		r._sur_pierre(tronc, face, 0.070, 0.105, couleur)
 		r._sur_pierre([Vector2(0.10, 1.42), Vector2(0.27, 1.18), Vector2(0.36, 0.86), Vector2(0.50, 0.55), Vector2(0.52, 0.18), Vector2(0.62, -0.25), Vector2(0.60, -0.8)], face, 0.036, 0.062, couleur)
 		r._sur_pierre([Vector2(-0.04, 0.82), Vector2(-0.24, 0.58), Vector2(-0.33, 0.24), Vector2(-0.50, -0.08), Vector2(-0.55, -0.6)], face, 0.034, 0.060, couleur)
@@ -295,16 +325,16 @@ func _sur_pierre(trace: Array[Vector2], face: float, l0: float, l1: float, coule
 
 
 ## Profondeur de la face de la pierre levée en `q`.
-static func _face(q: Vector2) -> float:
+func _face(q: Vector2) -> float:
 	const S := [0.0, 0.10, 0.34, 0.66, 0.88, 1.0]
 	const Z := [0.80, 1.0, 1.04, 0.98, 0.84, 0.50]
-	var o := Vector2(0.10, 2.46)
+	var o := OEIL
 	var d := q - o
 	var dir := d.normalized()
 	var l := 0.30
 	while _dans(o + dir * l) and l < 5.0:
 		l += 0.02
-	var b := (dir * Vector2(0.33, 0.39)).length()
+	var b := (dir * _ouvert).length()
 	var s := clampf((d.length() - b) / maxf(l - b, 0.01), 0.0, 1.0)
 	for k in 5:
 		if s <= S[k + 1]:
@@ -312,17 +342,17 @@ static func _face(q: Vector2) -> float:
 	return _epaisseur(q.y) * 0.5
 
 
-static func _epaisseur(y: float) -> float:
-	return lerpf(0.60, 0.53, smoothstep(-1.0, 1.0, y)) if y < 1.0 else lerpf(0.53, 0.20, smoothstep(0.8, 4.1, y))
+func _epaisseur(y: float) -> float:
+	return (lerpf(0.60, 0.53, smoothstep(-1.0, 1.0, y)) if y < 1.0 else lerpf(0.53, 0.20, smoothstep(0.8, 4.1, y))) * lerpf(1.0, _carrure, 0.7)
 
 
-static func _dans(q: Vector2) -> bool:
-	if q.y < -1.35:
+func _dans(q: Vector2) -> bool:
+	if q.y < _bas:
 		return false
-	var u := clampf((q.y + 1.35) / 5.25, 0.0, 1.0)
+	var u := clampf((q.y - _bas) / (3.90 - _bas), 0.0, 1.0)
 	var axe := lerpf(-0.03, 0.16, u * u)
 	# Large au pied, taille à mi-hauteur, épaules rondes, tête penchée.
 	var w := lerpf(0.86, 0.66, smoothstep(0.0, 0.45, u)) + 0.07 * smoothstep(0.45, 0.74, u)
-	w *= sqrt(maxf(0.0, 1.0 - pow(maxf(u - 0.70, 0.0) / 0.30, 2.2)))
+	w *= sqrt(maxf(0.0, 1.0 - pow(maxf(u - 0.70, 0.0) / 0.30, 2.2))) * _carrure
 	var x := q.x - axe
 	return x < w * (1.0 - 0.06 * smoothstep(0.75, 1.0, u)) and x > -w * (1.0 - 0.16 * smoothstep(0.70, 0.95, u))

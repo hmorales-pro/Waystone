@@ -304,7 +304,7 @@ func _charpente(c: Vector3i, toit: bool) -> void:
 		if fini:
 			_lisse(c, d, y + 1.0 - SABLIERE, y + 1.0 + 0.02, SAILLIE * 1.4, bois, Genre.POUTRE)
 		if pied:
-			_lisse(c, d, y - 0.05, y + SOUBASSEMENT, SAILLIE * 1.6, _couleur(Genre.TAILLE, Blocks.CUT_STONE), Genre.TAILLE)
+			_lisse(c, d, y - 0.05, y + SOUBASSEMENT, SAILLIE * 1.6, _couleur(Genre.TAILLE, Blocks.CUT_STONE).darkened(0.35), Genre.TAILLE)
 
 
 ## Poutre couchée le long du côté `d` de la case, de y0 à y1.
@@ -431,8 +431,18 @@ func _toit_moussu(c: Vector3i, pas: int, bornes: Array, y_: Callable, uv_: Calla
 		pts.append(rang)
 	for j in zs.size() - 1:
 		for i in xs.size() - 1:
-			for q: Array in [pts[j][i], pts[j][i + 1], pts[j + 1][i + 1], pts[j][i], pts[j + 1][i + 1], pts[j + 1][i]]:
-				_pose(q, k)
+			# Pliée le long des bosses, jamais toujours dans le même sens : sinon
+			# la mousse se raie en diagonale.
+			var a: Array = pts[j][i]
+			var b: Array = pts[j][i + 1]
+			var d: Array = pts[j + 1][i]
+			var e: Array = pts[j + 1][i + 1]
+			if absf((a[4] as Vector2).y - (e[4] as Vector2).y) <= absf((b[4] as Vector2).y - (d[4] as Vector2).y):
+				for q: Array in [a, b, e, a, e, d]:
+					_pose(q, k)
+			else:
+				for q: Array in [a, b, d, b, e, d]:
+					_pose(q, k)
 	# Ourlet : la mousse retombe sur la rive des bords libres.
 	var nx := xs.size() - 1
 	var nz := zs.size() - 1
@@ -588,6 +598,13 @@ func _vitre(c: Vector3i) -> void:
 	var axe := Vector3i(1, 0, 0) if en_x or not en_z else Vector3i(0, 0, 1) # sens de la largeur
 	var ep := Vector3(0, 0, 1) if axe.x != 0 else Vector3(1, 0, 0)
 	var o := Vector3(c) + ep * 0.5
+	var milieu := o
+	var avance := _allure.vitre_au_dehors()
+	if avance > 0.0: # vers le seul côté sans toit
+		var e3 := Vector3i(ep)
+		var devant := _abrite(c + e3)
+		if devant != _abrite(c - e3):
+			o += ep * avance * (-1.0 if devant else 1.0)
 	var l := Vector3(axe)
 	var k := _couleur(Genre.VITRE, Blocks.GLASS)
 	k.a = 1.0 if _lumiere_pres(c) else 0.0
@@ -612,7 +629,15 @@ func _vitre(c: Vector3i) -> void:
 	if _id(c + Vector3i.DOWN) != Blocks.GLASS:
 		# Appui, qui dépasse des deux côtés du mur.
 		var s := ep * (0.5 + SAILLIE * 2.2)
-		_boite(o - s, o + l + Vector3.UP * 0.07 + s, 0 if axe.x != 0 else 2, bois, Genre.POUTRE)
+		_boite(milieu - s, milieu + l + Vector3.UP * 0.07 + s, 0 if axe.x != 0 else 2, bois, Genre.POUTRE)
+
+
+## Vrai si quelque chose de bâti couvre la case, à PORTEE blocs au plus.
+func _abrite(c: Vector3i) -> bool:
+	for k in PORTEE:
+		if _couvre(c + Vector3i(0, k, 0)):
+			return true
+	return false
 
 
 func _tient(c: Vector3i) -> bool:

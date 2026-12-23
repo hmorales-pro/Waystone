@@ -11,7 +11,7 @@ const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
 const CLE_BOULE := 1000
 const CLE_TRONC := 1001
-const CLE_BUISSON := 1002 # buisson au pied des arbres de paroi (Allure.maillage_buisson)
+const CLE_BUISSON := 1002 # au pied des arbres de paroi (Allure.maillage_buisson : buisson ou corniche)
 const PAROI_ECART := 2 # blocs de part et d'autre du pied, pour juger la pente
 const PAROI_PENTE := 7 # dénivelé, d'un bord à l'autre, à partir duquel il en faut un
 
@@ -23,6 +23,9 @@ var _regions := {} # Vector2i -> Node3D
 var _jobs := {}
 var _dirty := {}
 var arbres := 0
+## Où était l'œil au dernier choix des rangs ; INF : à refaire.
+var _choisi := Vector2.INF
+const CHOIX_PAS := 1.5 # blocs
 
 
 func _ready() -> void:
@@ -64,11 +67,13 @@ func _process(_delta: float) -> void:
 	# Filet de sécurité : jamais d'arbre là où le terrain n'est pas dessiné (le
 	# shader les fait pousser bien avant, voir al_pousse).
 	var at := Vector2(player.global_position.x, player.global_position.z)
-	for k: Vector2i in _regions:
-		var o: Vector3 = _regions[k].position
-		_regions[k].visible = at.distance_to(Vector2(o.x, o.z)) < WS.VIEW_DISTANCE + REGION * 0.5
-	if allure.distance_arbre_horizon() > 0.0:
-		_choisir(at)
+	if _choisi == Vector2.INF or at.distance_squared_to(_choisi) > CHOIX_PAS * CHOIX_PAS:
+		_choisi = at
+		for k: Vector2i in _regions:
+			var o: Vector3 = _regions[k].position
+			_regions[k].visible = at.distance_to(Vector2(o.x, o.z)) < WS.VIEW_DISTANCE + REGION * 0.5
+		if allure.distance_arbre_horizon() > 0.0:
+			_choisir(at)
 	var c := cle(floori(player.global_position.x), floori(player.global_position.z))
 	var rayon := ceili(float(WS.VIEW_DISTANCE) / REGION)
 	for k: Vector2i in _regions.keys():
@@ -184,6 +189,7 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 	node.position = Vector3((k.x + 0.5) * REGION, WS.SEA_LEVEL, (k.y + 0.5) * REGION)
 	add_child(node)
 	_regions[k] = node
+	_choisi = Vector2.INF
 	var loin := allure.distance_arbre_loin()
 	for c: int in plan:
 		var tampon: PackedFloat32Array = plan[c]

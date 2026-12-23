@@ -124,16 +124,10 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	node.position = Vector3(k.x * 16, 0, k.y * 16)
 	if not job.pos.is_empty():
 		var mesh := ArrayMesh.new()
-		var a := []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = job.pos
-		a[Mesh.ARRAY_NORMAL] = job.nrm
-		a[Mesh.ARRAY_COLOR] = job.col
-		a[Mesh.ARRAY_TEX_UV] = job.uv
-		a[Mesh.ARRAY_CUSTOM0] = job.cu0.to_byte_array()
-		a[Mesh.ARRAY_CUSTOM1] = job.cu1.to_byte_array()
-		a[Mesh.ARRAY_CUSTOM2] = job.cu2.to_byte_array()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, FORMAT)
+		if job.allege != null:
+			mesh = job.allege.get_mesh()
+		else:
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, job.tableaux(), [], {}, FORMAT)
 		mesh.surface_set_material(0, allure.matiere_relief())
 		var denivele := mesh.get_aabb().size.y
 		if not job.wpos.is_empty():
@@ -148,6 +142,8 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			mesh.surface_set_material(1, allure.matiere_eau())
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
+		if job.allege != null:
+			mi.lod_bias = allure.finesse_au_loin()
 		if not allure.ombre_du_relief(denivele):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)

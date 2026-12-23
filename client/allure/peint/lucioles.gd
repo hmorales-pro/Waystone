@@ -5,10 +5,15 @@ extends MeshInstance3D
 
 const CARRE := 6
 const RAYON := 7 # carrés
-const SEL := 7201
 
 var jeu: Node
 var _ici := Vector2i(1 << 30, 0)
+
+
+func _ready() -> void:
+	jeu.world.block_changed.connect(func(_p: Vector3i, _id: int) -> void:
+		if visible:
+			_ici = Vector2i(1 << 30, 0)) # un sol creusé ou bâti n'en a plus
 
 
 func _process(_delta: float) -> void:
@@ -29,13 +34,17 @@ func _semer() -> void:
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
 	var shape: WorldShape = jeu.world.shape
+	var edits: ChunkEdits = jeu.world.edits
+	var graine := WorldShape.derive_seed(shape.world_seed, WS.FIREFLY_SALT)
 	for z in range(_ici.y - RAYON, _ici.y + RAYON + 1):
 		for x in range(_ici.x - RAYON, _ici.x + RAYON + 1):
-			var h := WorldFeatures.hash2(SEL, x, z)
+			var h := WorldFeatures.hash2(graine, x, z)
 			if h % 100 > 80:
 				continue
 			var a := Vector2(x + float((h >> 8) & 0xFF) / 255.0, z + float((h >> 16) & 0xFF) / 255.0) * CARRE
-			if shape.column(floori(a.x), floori(a.y)).z != Blocks.GRASS:
+			var col := shape.column(floori(a.x), floori(a.y))
+			if col.z != Blocks.GRASS or edits.get_block(Vector3i(floori(a.x), col.x - 1, floori(a.y))) >= 0 \
+					or edits.get_block(Vector3i(floori(a.x), col.x, floori(a.y))) >= 0:
 				continue
 			var o := Vector3(a.x, ReliefMesh.surface_y(shape, a.x, a.y) + 0.6 + float((h >> 24) & 0x7F) / 127.0 * 1.1, a.y)
 			for q: Vector2 in [Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1)]:

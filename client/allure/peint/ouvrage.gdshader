@@ -25,7 +25,7 @@ void vertex() {
 	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu.
 	if (genre < 5.0) {
 		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
-		VERTEX += o * (genre == 2.0 ? 0.045 : 0.007); // les murs, à peine : leurs panneaux se touchent
+		VERTEX += o * (genre == 2.0 ? 0.045 : 0.015); // les murs, moins : leurs panneaux se touchent
 	}
 	if (genre == 9.0) { // brins et fleurs du faîte
 		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
@@ -50,8 +50,11 @@ void fragment() {
 	float touche = texture(pinceau, monde.xz * 0.15 + monde.y * vec2(0.11, 0.17)).g - 0.5;
 	if (genre == 0.0) {
 		float large = 0.40;
-		float y = p.y + (texture(pinceau, vec2(p.x * 0.03, floor(p.y / large) * 0.17)).r - 0.5) * 0.10;
+		// Planches de largeurs inégales, un peu de travers, mises bout à bout.
+		float y = p.y + 0.085 * sin(p.y * 5.1 + 1.0) + 0.022 * sin(p.x * 0.85 + p.y * 2.3) + (texture(pinceau, vec2(p.x * 0.03, 0.17)).r - 0.5) * 0.05;
 		float rang = floor(y / large);
+		float bout = fract(p.x / 4.7 + al_hash(vec2(rang, 5.0)));
+		rang += floor(p.x / 4.7 + al_hash(vec2(rang, 5.0))) * 17.0;
 		float dans = fract(y / large);
 		float ton = al_hash(vec2(rang, 3.0));
 		float fil = texture(pinceau, vec2(p.x * 0.035 + ton, y * 0.42 + ton * 5.0)).g - 0.5;
@@ -60,7 +63,7 @@ void fragment() {
 		c = mix(c, c * vec3(1.08, 0.97, 0.88), al_hash(vec2(rang, 8.0)) * 0.6);
 		// Chaque planche est bombée : claire en haut, ombrée dessous.
 		c *= mix(0.90, 1.07, smoothstep(0.0, 0.9, dans));
-		c *= 1.0 - 0.34 * joint(min(dans, 1.0 - dans) * large, 0.010);
+		c *= 1.0 - 0.32 * max(joint(min(dans, 1.0 - dans) * large, 0.012), joint(min(bout, 1.0 - bout) * 4.7, 0.008) * 0.55);
 		n = normalize(n + vec3(0.0, (dans - 0.5) * 0.35, 0.0) * step(abs(n.y), 0.5));
 	} else if (genre == 1.0) {
 		float fil = texture(pinceau, vec2(p.x * 0.05, p.y * 0.5 + info.y * 7.0)).g - 0.5;
@@ -85,9 +88,13 @@ void fragment() {
 		c *= dessous > 0.5 ? mix(0.62, 0.86, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.92, 1.10, dans / arrondi);
 		// Coussins : le volume vient du maillage ; ici le velours, les touches et
 		// les creux, en trois verts, du sapin des creux au miel des sommets.
-		vec2 pm = p * 0.72;
-		vec4 g1 = texture(pinceau, pm * 0.55);
-		vec4 g2 = texture(pinceau, pm * 1.55 + 0.31);
+		// Projetés du monde, de dessus ou de face : jamais étirés sur la pente
+		// ni au bord du toit.
+		float dessus = smoothstep(0.30, 0.55, abs(n.y));
+		vec2 pm = monde.xz * 0.72;
+		vec2 pf = (abs(n.x) > abs(n.z) ? monde.zy : monde.xy) * 0.72;
+		vec4 g1 = mix(texture(pinceau, pf * 0.55), texture(pinceau, pm * 0.55), dessus);
+		vec4 g2 = mix(texture(pinceau, pf * 1.55 + 0.31), texture(pinceau, pm * 1.55 + 0.31), dessus);
 		float bosse = clamp(info.y + (0.42 - g1.g) * 0.75 + (0.42 - g2.g) * 0.42, 0.0, 1.0);
 		float bordure = info.w * 2.0 + (g1.a - 0.5) * 0.34 + (g2.a - 0.5) * 0.26;
 		mou = smoothstep(0.42, 0.50, bordure);
@@ -98,9 +105,10 @@ void fragment() {
 		vert *= 0.92 + (g2.a - 0.5) * 0.30 + touche * 0.16;
 		vert = mix(vert, vert * vec3(1.28, 0.96, 0.66), smoothstep(0.55, 0.80, texture(pinceau, monde.xz * 0.043 + 0.2).r));
 		c *= 1.0 - 0.45 * smoothstep(0.24, 0.42, bordure) * (1.0 - mou); // l'ombre du coussin sur les bardeaux
+		c = mix(c, mix(c, corps * 1.1, 0.22), 1.0 - mou); // les bardeaux nus ont verdi
 		c = mix(c, vert, mou);
 		vec2 pente = vec2(texture(pinceau, pm * 1.55 + vec2(0.325, 0.31)).g - g2.g, texture(pinceau, pm * 1.55 + vec2(0.31, 0.325)).g - g2.g);
-		n = normalize(n + (vec3(pente.x, 0.0, pente.y) * 2.2 + vec3(0.0, 0.10, 0.0)) * mou);
+		n = normalize(n + (vec3(pente.x, 0.0, pente.y) * 2.2 * dessus * (1.0 - smoothstep(16.0, 42.0, distance(monde, CAMERA_POSITION_WORLD))) + vec3(0.0, 0.10, 0.0)) * mou);
 		traverse = vec3(0.10, 0.12, 0.02) * mou * bosse;
 	} else if (genre == 3.0) {
 		float rang = floor(p.y / 0.25);

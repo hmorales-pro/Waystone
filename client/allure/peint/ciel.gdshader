@@ -63,8 +63,8 @@ void sky() {
 			float az = atan(d.z, d.x) + derive;
 			vec2 uv = vec2(az / TAU, 1.0 - (el - BAS) / (HAUT - BAS));
 			vec2 q = vec2(az * 16.0 / TAU, el * 3.4); // un nombre entier de tours : pas de couture
-			vec2 flou = (vec2(textureLod(pinceau, q * 0.75, 0.0).r, textureLod(pinceau, q * 0.75 + 0.41, 0.0).r) - 0.5) * vec2(0.0100, 0.052)
-				+ (vec2(textureLod(pinceau, q * 0.5 + 0.13, 0.0).a, textureLod(pinceau, q * 0.5 + 0.57, 0.0).a) - 0.5) * vec2(0.0030, 0.016);
+			vec2 flou = (vec2(textureLod(pinceau, q * 0.75, 0.0).r, textureLod(pinceau, q * 0.75 + 0.41, 0.0).r) - 0.5) * vec2(0.0085, 0.017)
+				+ (vec2(textureLod(pinceau, q * 0.5 + 0.13, 0.0).a, textureLod(pinceau, q * 0.5 + 0.57, 0.0).a) - 0.5) * vec2(0.0026, 0.0065);
 			vec4 n = nuage_en(uv + flou);
 			float bord = smoothstep(0.30, 0.70, n.a) * nuages_la;
 			if (bord > 0.0) {
@@ -79,7 +79,7 @@ void sky() {
 				vec3 k = mix(ombre, nuage_chair.rgb, smoothstep(-0.42, 0.14, nl));
 				k = mix(k, nuage_clair.rgb, smoothstep(0.16, 0.56, nl));
 				// Vers le soleil : bord frangé de lumière.
-				float frange = (1.0 - smoothstep(0.62, 0.98, n.a)) * pow(vers, 5.0);
+				float frange = (1.0 - smoothstep(0.44, 0.78, n.a)) * pow(vers, 7.0);
 				k += peint_halo.rgb * frange * 0.7 * peint_halo.a;
 				// Bas du ciel : les nuages se fondent dans la brume.
 				float loin = exp(-max(el, 0.0) * 9.0);

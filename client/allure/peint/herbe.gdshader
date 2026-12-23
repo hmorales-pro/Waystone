@@ -8,6 +8,8 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
+uniform vec4 foulees[8]; // terre foulée (voir relief.gdshader)
+uniform int nombre_foulees = 0;
 uniform vec2 portee = vec2(84.0, 102.0); // où les derniers brins s'effacent
 uniform float premier = 19.0; // portée du premier rang
 instance uniform float niveau = 0.0;
@@ -54,12 +56,20 @@ void vertex() {
 		pousse.xz += e / max(l, 0.05) * f * 0.35;
 	}
 
+	for (int i = 0; i < nombre_foulees; i++) {
+		vec2 ab = foulees[i].zw - foulees[i].xy;
+		vec2 ap = pied.xz - foulees[i].xy;
+		float s = clamp(dot(ap, ab) / max(dot(ab, ab), 0.01), 0.0, 1.0);
+		float l = length(ap - ab * s) / mix(2.35, 0.95, smoothstep(0.0, 0.55, s));
+		taille *= smoothstep(0.62, 1.10, l + (n2 - 0.5) * 0.3 + (h.y - 0.5) * 0.35);
+	}
+
 	vec2 v = al_vent(pied);
 	float long_ = dot(pied.xz, allure_vent.xy);
 	vague = smoothstep(0.35, 1.0, sin(long_ * 0.16 - allure_vent.w * 1.25 + n1 * 7.0) * 0.5 + 0.5);
 	float y = UV.y;
 	float plie = y * y * taille;
-	vec3 p = vec3(pied.x, k.r + PE_MER - 0.03, pied.z);
+	vec3 p = vec3(pied.x, k.r + PE_MER - 0.03 - 0.07 * clamp(dune, 0.0, 1.0), pied.z);
 	p += r * vec3(mix(0.55, 1.0, min(taille * 1.6, 1.0)), 1.0, mix(0.55, 1.0, min(taille * 1.6, 1.0))) * vec3(1.0, taille, 1.0) * step(0.001, taille);
 	p.xz += (v * (0.55 + 0.5 * vague) + allure_vent.xy * 0.20 + pousse.xz) * plie;
 	p.y -= length(v) * plie * 0.22;
@@ -74,8 +84,10 @@ void vertex() {
 	float epis = step(0.80, h.z) * hautes * smoothstep(0.45, 0.65, n2);
 	c1 = mix(c1, vec3(0.70, 0.58, 0.27), epis * 0.55);
 	vec3 oyat = vec3(0.40, 0.50, 0.17);
+	// La nuit, la lune blanchirait ces pointes blondes : elles restent vertes.
+	oyat *= mix(vec3(1.0), vec3(0.34, 0.56, 0.44), allure_heure.z);
 	c0 = mix(c0, oyat * vec3(0.72, 0.78, 0.80), dune);
-	c1 = mix(c1, vec3(0.74, 0.70, 0.34), dune);
+	c1 = mix(c1, mix(vec3(0.68, 0.64, 0.28), vec3(0.15, 0.27, 0.115), allure_heure.z), dune);
 	float e = pe_eveil(pied);
 	c0 = pe_voile(c0, e);
 	c1 = pe_voile(c1, e);
@@ -85,6 +97,7 @@ void vertex() {
 	c0 = mix(c0 * 0.72, sol * 0.97, calme);
 	c1 = mix(c1 * 1.03, sol * 1.07, calme * 0.85);
 	couleur = mix(c0, c1 * (0.96 + 0.08 * UV.x), pow(y, 0.85));
+	couleur = mix(couleur, mix(vec3(0.46, 0.38, 0.20), vec3(0.26, 0.28, 0.25), allure_heure.z), clamp(dune, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.30, y)) * 0.55);
 	couleur *= 1.0 + 0.16 * vague * y;
 	droit = normalize(vec3(0.0, 1.0, 0.0) + mat3(MODEL_MATRIX) * NORMAL * 0.05 - vec3(v.x, 0.0, v.y) * 0.10 * y);
 	// Un brin est fin : la brume et le ciel se calculent à ses sommets.

@@ -32,6 +32,7 @@ const ATTENTE_MAX := 500
 
 var out := "/tmp"
 var voulues := PackedStringArray()
+var detail := false # --detail : triangles par famille (approché : boîtes dans le champ)
 var essais: Array = []
 var game: Node
 var player: Player
@@ -50,6 +51,8 @@ func _initialize() -> void:
 			out = a.trim_prefix("--out=")
 		elif a.begins_with("--vues="):
 			voulues = a.trim_prefix("--vues=").split(",", false)
+		elif a == "--detail":
+			detail = true
 		elif a.begins_with("--essai="):
 			essais.append(a.trim_prefix("--essai=").split(":"))
 	_run.call_deferred()
@@ -288,6 +291,55 @@ func photo(nom: String, oeil: Vector3, vers: Vector3, champ: float, heure: float
 		info.call(RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 		info.call(RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 		_luminance(img), (Time.get_ticks_msec() - t0) / 1000.0])
+	if detail:
+		_detailler()
+
+
+## D'où viennent les triangles de l'image : par script du nœud qui les porte.
+func _detailler() -> void:
+	var camera := root.get_camera_3d()
+	var plans := camera.get_frustum()
+	var familles := {}
+	for n in root.find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		if not g.is_visible_in_tree() or g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		var m: Mesh = null
+		var fois := 1
+		if g is MeshInstance3D:
+			m = (g as MeshInstance3D).mesh
+		elif g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh != null:
+			var mm := (g as MultiMeshInstance3D).multimesh
+			m = mm.mesh
+			fois = mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if m == null:
+			continue
+		var boite := g.global_transform * (g.custom_aabb if g.custom_aabb.has_volume() else g.get_aabb())
+		var d := boite.get_center().distance_to(camera.global_position)
+		if (g.visibility_range_end > 0.0 and d > g.visibility_range_end) or d < g.visibility_range_begin:
+			continue
+		var dedans := true
+		for p in plans:
+			dedans = dedans and p.distance_to(boite.get_support(-p.normal)) <= 0.0
+		if not dedans:
+			continue
+		var t := 0
+		for s in m.get_surface_count():
+			var i: int = m.surface_get_array_index_len(s) if m is ArrayMesh else 0
+			var sommets: int = m.surface_get_array_len(s) if m is ArrayMesh else 0
+			t += (i if i > 0 else sommets) / 3
+		var qui: Node = g
+		while qui != null and qui.get_script() == null:
+			qui = qui.get_parent()
+		var cle: String = (qui.get_script() as Script).resource_path.get_file() if qui != null else "?"
+		familles[cle] = familles.get(cle, 0) + t * fois
+	var cles := familles.keys()
+	cles.sort_custom(func(a: String, b: String) -> bool: return familles[a] > familles[b])
+	var ligne := PackedStringArray()
+	for c: String in cles:
+		if familles[c] >= 500:
+			ligne.append("%s %d" % [c, familles[c]])
+	print("DETAIL ", ", ".join(ligne))
 
 
 func _pret(vers: Vector3) -> bool:

@@ -55,6 +55,21 @@ vec4 pe_brume(vec3 p, vec3 oeil) {
 	return vec4(c, a);
 }
 
+// Plis d'une falaise : de grands pans verticaux taillés net. Rend l'écart à
+// ajouter à la normale `ng` ; `ombre` : la joue que le soleil ne touche pas.
+vec3 pe_plis(vec3 p, vec3 ng, float serpente, out float ombre) {
+	vec2 an = pow(abs(ng.xz), vec2(3.0));
+	float cote = an.x / max(an.x + an.y, 0.0001);
+	const float PAS = 0.012;
+	vec2 qx = vec2(p.z * 0.0165 + serpente, p.y * 0.0036);
+	vec2 qz = vec2(p.x * 0.0165 + serpente, p.y * 0.0036 + 0.5);
+	float gx = texture(pinceau, qx + vec2(PAS, 0.0)).r - texture(pinceau, qx - vec2(PAS, 0.0)).r;
+	float gz = texture(pinceau, qz + vec2(PAS, 0.0)).r - texture(pinceau, qz - vec2(PAS, 0.0)).r;
+	vec3 pli = -vec3(gz / (abs(gz) + 0.050) * (1.0 - cote), 0.0, gx / (abs(gx) + 0.050) * cote) * 0.95;
+	ombre = smoothstep(0.08, 0.34, dot(ng, allure_soleil.xyz) - dot(normalize(ng + pli), allure_soleil.xyz));
+	return pli;
+}
+
 // Lumière d'ombre : bleu tendre venu du ciel, rebond chaud venu du sol.
 vec3 pe_ombre(vec3 n_monde) {
 	return mix(peint_rebond.rgb, peint_ombre.rgb, smoothstep(-0.9, 0.7, n_monde.y));

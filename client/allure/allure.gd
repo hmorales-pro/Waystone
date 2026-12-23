@@ -207,6 +207,17 @@ func ombre_du_relief(_denivele: float) -> bool:
 	return true
 
 
+## De combien une vitre s'avance vers le dehors du mur (0 : au milieu ; blocs) (thread).
+func vitre_au_dehors() -> float:
+	return 0.0
+
+
+## Le relief éloigné s'allège : GeometryInstance3D.lod_bias (plus petit, plus
+## tôt), ou 0 pour garder toute la finesse partout.
+func finesse_au_loin() -> float:
+	return 0.0
+
+
 ## Mousse des toits : pas du maillage par bloc (0 : pas de mousse). Coussins,
 ## brins et fleurs sont faits par OuvrageMesh (thread).
 func mousse_du_toit() -> int:

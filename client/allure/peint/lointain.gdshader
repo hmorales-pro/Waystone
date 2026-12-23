@@ -27,11 +27,23 @@ void fragment() {
 	float ang = r.b * TAU;
 	float raide = smoothstep(0.12, 0.35, 1.0 - n.y);
 	n = normalize(n + vec3(cos(ang), sin(ang * 1.7) * 0.4, sin(ang)) * 0.40 * raide);
+	float ombre;
+	vec3 ng = normalize(normale);
+	n = normalize(n + pe_plis(monde, ng, (r.r - 0.5) * 0.12, ombre) * raide * 0.8);
+	ombre *= raide;
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	// Coulées de la roche : de larges touches qui descendent la pente.
 	float coulee = texture(pinceau, vec2((monde.x - monde.z * 0.7) * 0.0085, monde.y * 0.0030)).g - 0.5;
-	vec3 c = COLOR.rgb * (1.0 - 0.30 * COLOR.a) * (1.0 + t * 0.35 + ((r.b - 0.5) * 0.30 + coulee * 0.75) * raide);
+	vec3 base = COLOR.rgb;
+	// La neige descend en langues inégales, jamais jusqu'à une ligne.
+	float neige = clamp((COLOR.b - 0.345) / 0.55, 0.0, 1.0);
+	if (neige > 0.02) {
+		float k = smoothstep(0.38, 0.62, neige + t * 0.55 + coulee * 0.75 + (r.r - 0.5) * 0.30 - raide * 0.12);
+		base = mix(vec3(0.46, 0.405, 0.345), vec3(0.86, 0.88, 0.94), k);
+	}
+	vec3 c = base * (1.0 - 0.30 * COLOR.a) * (1.0 + t * 0.35 + ((r.b - 0.5) * 0.30 + coulee * 0.75) * raide);
 	c = mix(c, c * vec3(1.16, 1.00, 0.84), raide * smoothstep(0.45, 0.62, r.r));
+	c *= mix(vec3(1.0), vec3(0.66, 0.56, 0.62), ombre);
 	ALBEDO = pe_voile(c, pe_eveil(monde));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;

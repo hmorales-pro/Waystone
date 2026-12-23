@@ -54,10 +54,15 @@ static func silhouette(def: Dictionary) -> ArrayMesh:
 	return st.commit()
 
 
+## Vrai si le corps de l'espèce `def` est sculpté ici.
+static func sculptee(def: Dictionary) -> bool:
+	return def["body"] == AnimalMesh.QUADRUPED and not (def["look"]["features"] as Array).has("waystone:horns")
+
+
 ## Pièces de l'espèce `def` : {nom : ArrayMesh}, ou vide si son corps n'est pas
 ## sculpté ici.
 static func pieces(def: Dictionary, fin := PRES) -> Dictionary:
-	if def["body"] != AnimalMesh.QUADRUPED or (def["look"]["features"] as Array).has("waystone:horns"):
+	if not sculptee(def):
 		return {}
 	var m := AnimalMesh.measures(def)
 	var look: Dictionary = def["look"]

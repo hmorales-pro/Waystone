@@ -12,6 +12,7 @@ const SOUS := 1.6 # un peu sous le vrai sol, pour ne jamais le percer
 
 var shape: WorldShape
 var matiere: Material
+var finesse := 1.0 # GeometryInstance3D.lod_bias
 var _taches: Array = []
 var _suite: Array[Vector2i] = []
 
@@ -51,13 +52,20 @@ func _exit_tree() -> void:
 func _montrer(out: Array) -> void:
 	if out.is_empty():
 		return
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
 	var mi := MeshInstance3D.new()
-	mi.mesh = m
+	mi.mesh = (out[0] as ImporterMesh).get_mesh()
+	mi.lod_bias = finesse
 	mi.material_override = matiere
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+
+## Point du monde (blocs) d'un nœud de la grille, un peu écarté de sa place : une
+## montagne ne montre ni quadrillage ni arête droite. Le même vu de deux dalles.
+static func _point(gx: int, gz: int) -> Vector2i:
+	var t := WorldFeatures.hash2(92, gx, gz)
+	var p := Vector2i(gx * PAS + (t & 0xFF) % 7 - 3, gz * PAS + ((t >> 8) & 0xFF) % 7 - 3)
+	return p.clamp(Vector2i.ZERO, Vector2i.ONE * (WS.WORLD_SIZE - 1))
 
 
 static func _dalle(s: WorldShape, k: Vector2i, out: Array) -> void:
@@ -68,14 +76,21 @@ static func _dalle(s: WorldShape, k: Vector2i, out: Array) -> void:
 	creux.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	creux.fractal_octaves = 2
 	creux.frequency = 0.013
+	# Crêtes entaillées : jamais une pointe en triangle parfait.
+	var dents := FastNoiseLite.new()
+	dents.seed = 78
+	dents.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	dents.fractal_octaves = 2
+	dents.frequency = 0.034
 	var w := DALLE + 5
 	var h := PackedFloat32Array()
 	var cc := PackedColorArray()
 	var mer := true
 	for z in w:
 		for x in w:
-			var gx := clampi((k.x * DALLE + x - 2) * PAS, 0, WS.WORLD_SIZE - 1)
-			var gz := clampi((k.y * DALLE + z - 2) * PAS, 0, WS.WORLD_SIZE - 1)
+			var v := _point(k.x * DALLE + x - 2, k.y * DALLE + z - 2)
+			var gx := v.x
+			var gz := v.y
 			var c := s.column(gx, gz)
 			var y := float(c.x)
 			var t := float(WorldFeatures.hash2(91, gx, gz) & 0xFF) / 255.0
@@ -110,10 +125,16 @@ static func _dalle(s: WorldShape, k: Vector2i, out: Array) -> void:
 		for x in range(1, w - 1):
 			var i := z * w + x
 			var pente := Vector2(brut[i + 1] - brut[i - 1], brut[i + w] - brut[i - w]).length() / (2.0 * PAS)
-			var gx := (k.x * DALLE + x - 2) * PAS
-			var gz := (k.y * DALLE + z - 2) * PAS
+			var v := _point(k.x * DALLE + x - 2, k.y * DALLE + z - 2)
+			var gx := v.x
+			var gz := v.y
 			fonds[i] = smoothstep(0.45, 1.1, pente) * clampf(0.5 - 0.5 * creux.get_noise_2d(gx, gz), 0.0, 1.0) \
 				* clampf(pente / RAVINE_RAIDE, 0.35, 1.0)
+			var cime := smoothstep(WS.SEA_LEVEL + 38.0, WS.SEA_LEVEL + 70.0, brut[i]) * smoothstep(0.20, 0.60, pente)
+			fonds[i] = minf(1.0, fonds[i] + cime * clampf(0.35 + 0.65 * dents.get_noise_2d(gx, gz), 0.0, 1.0) * 0.55)
+			# Une aiguille perdue au loin s'émousse : elle dépasse de tous ses voisins.
+			var voisins := (brut[i - 1] + brut[i + 1] + brut[i - w] + brut[i + w]) * 0.25
+			fonds[i] = minf(1.0, fonds[i] + 0.42 * smoothstep(8.0, 30.0, brut[i] - voisins))
 			h[i] -= fonds[i] * RAVINES
 	var pos := PackedVector3Array()
 	var nrm := PackedVector3Array()
@@ -130,7 +151,8 @@ static func _dalle(s: WorldShape, k: Vector2i, out: Array) -> void:
 			c = c.lerp(Color(0.45, 0.40, 0.345), raide * (0.55 if c.r > 0.8 else 1.0))
 			c.a = fonds[i]
 			place[i] = pos.size()
-			pos.append(Vector3((k.x * DALLE + x - 2) * PAS, h[i] - SOUS, (k.y * DALLE + z - 2) * PAS))
+			var v := _point(k.x * DALLE + x - 2, k.y * DALLE + z - 2)
+			pos.append(Vector3(v.x, h[i] - SOUS, v.y))
 			nrm.append(n)
 			col.append(c)
 	for z in range(2, w - 3):
@@ -148,8 +170,10 @@ static func _dalle(s: WorldShape, k: Vector2i, out: Array) -> void:
 				idx.append_array([a, b, c, b, d, c])
 	if idx.is_empty():
 		return
-	out.resize(Mesh.ARRAY_MAX)
-	out[Mesh.ARRAY_VERTEX] = pos
-	out[Mesh.ARRAY_NORMAL] = nrm
-	out[Mesh.ARRAY_COLOR] = col
-	out[Mesh.ARRAY_INDEX] = idx
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = pos
+	a[Mesh.ARRAY_NORMAL] = nrm
+	a[Mesh.ARRAY_COLOR] = col
+	a[Mesh.ARRAY_INDEX] = idx
+	out.append(AllureOutils.allegeable(a))

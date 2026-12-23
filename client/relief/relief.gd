@@ -48,6 +48,7 @@ static var _w2 := PackedInt32Array()
 static var _w1 := PackedInt32Array() # par biome
 ## Allure.terrain_cache : toute l'eau du carré est dessinée ici, en nappes.
 static var _nappe := false
+static var _alleger := false # Allure.finesse_au_loin
 
 var x0 := 0
 var z0 := 0
@@ -83,6 +84,8 @@ var cu1 := PackedInt32Array()
 var cu2 := PackedInt32Array()
 var cells := PackedInt32Array() # une par triangle : x | z << 4 | y << 8 | côté << 16
 var wpos := PackedVector3Array()
+## Le même dessin, avec ses rangs éloignés (Allure.finesse_au_loin), ou null.
+var allege: ImporterMesh
 ## Ouvrages des joueurs dans ce carré (OuvrageMesh), ou null.
 var ouvrage: OuvrageMesh
 var usec := 0
@@ -93,6 +96,7 @@ static func prepare() -> void:
 		return
 	var allure := VisualSettings.allure()
 	_nappe = allure.terrain_cache()
+	_alleger = allure.finesse_au_loin() > 0.0
 	var nat := PackedByteArray()
 	for id in Blocks.COUNT:
 		var def := Blocks.get_def(id)
@@ -165,12 +169,29 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 	if not ed.is_empty():
 		ouvrage = OuvrageMesh.new()
 		ouvrage.construire(ed, Rect2i(x0, z0, SIZE, SIZE), self)
+	if _alleger and not pos.is_empty():
+		allege = AllureOutils.allegeable(tableaux(), ReliefView.FORMAT)
 	usec = Time.get_ticks_usec() - t0
+
+
+## Le dessin du sol, au format des maillages.
+func tableaux() -> Array:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = pos
+	a[Mesh.ARRAY_NORMAL] = nrm
+	a[Mesh.ARRAY_COLOR] = col
+	a[Mesh.ARRAY_TEX_UV] = uv
+	a[Mesh.ARRAY_CUSTOM0] = cu0.to_byte_array()
+	a[Mesh.ARRAY_CUSTOM1] = cu1.to_byte_array()
+	a[Mesh.ARRAY_CUSTOM2] = cu2.to_byte_array()
+	return a
 
 
 ## Libère ce qui ne sert qu'au dessin (positions, cases et hauteurs restent :
 ## collisions, visée, hauteur montrée).
 func liberer_dessin() -> void:
+	allege = null
 	nrm = PackedVector3Array()
 	col = PackedColorArray()
 	uv = PackedVector2Array()

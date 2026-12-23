@@ -2,7 +2,7 @@
 // hauteur dans la couronne. INSTANCE_CUSTOM : teinte (rgb), clarté (a).
 shader_type spatial;
 render_mode specular_disabled, world_vertex_coords, cull_disabled;
-#define PE_OMBRE_TENDRE 0.55
+#define PE_OMBRE_TENDRE 0.42
 #define PE_VERT 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
 varying vec3 monde;
@@ -24,9 +24,12 @@ void fragment() {
 	vec4 t = texture(pinceau, monde.xz * 0.16 + vec2(monde.y * 0.13, monde.y * 0.09));
 	vec3 c = COLOR.rgb;
 	vec3 feuille = c * teinte.rgb * teinte.a;
+	// Un élancé sur trois est jaune d'or : la chaleur vient du contraste.
+	float dore = f * step(COLOR.a, 0.9) * step(fract(teinte.a * 91.7), 0.36);
+	feuille = mix(feuille, vec3(0.800, 0.455, 0.040) * teinte.a, dore * 0.86);
 	// Du bas de la couronne, bleuté et profond, au sommet doré.
 	float h = clamp(UV.y + (t.g - 0.5) * 0.45, 0.0, 1.0);
-	feuille = mix(feuille * vec3(0.62, 0.78, 0.84), feuille * vec3(1.20, 1.11, 0.84), smoothstep(0.05, 0.95, h));
+	feuille = mix(feuille * mix(vec3(0.50, 0.66, 0.76), vec3(0.74, 0.62, 0.66), dore), feuille * vec3(1.24, 1.13, 0.82), smoothstep(0.05, 0.95, h));
 	feuille = pe_voile(feuille, eveil);
 	float fil = texture(pinceau, vec2(atan(NORMAL.x, NORMAL.z) * 0.3 + monde.x * 0.2, monde.y * 0.05)).g;
 	vec3 bois = c * (0.74 + fil * 0.50) * mix(vec3(0.84, 0.84, 0.92), vec3(1.08, 1.0, 0.92), smoothstep(0.0, 3.0, UV.y * 5.0));

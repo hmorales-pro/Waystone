@@ -11,11 +11,17 @@ const COURBURE := 0.62
 var matiere: ShaderMaterial
 var etoffe: ShaderMaterial
 var _ronds := {} # maillage d'origine -> maillage arrondi
+const RONDS_MAX := 256 # au-delà, on oublie (ceux qui servent restent portés)
+var _sculptes := {} # espèce -> pièces sculptées ({} : aucune), une seule fois
+var _taches := {} # espèce -> [tâche, résultat]
 
 
 ## Habille une fois ce qui apparaît, puis suit chaque image.
 ## `espece` : définition d'une bête (Animals), vide pour un Passeur.
 func suivre(n: Node3D, parts: Array, passeur: bool, espece := {}) -> void:
+	if not espece.is_empty() and not _pret(espece):
+		return # ses formes se préparent : d'ici là, celles du jeu
+	var assis: bool = passeur and n.current_loop_emote() == "waystone:sit"
 	for e: Array in parts:
 		var mi: MeshInstance3D = e[0]
 		var piece: String = e[1]
@@ -28,17 +34,56 @@ func suivre(n: Node3D, parts: Array, passeur: bool, espece := {}) -> void:
 			mi.material_override = matiere
 		mi.set_instance_shader_parameter("pied", n.global_position.y)
 		mi.set_instance_shader_parameter("poil", 0.0 if passeur else 1.0)
+		if passeur and (piece == "thigh" or piece == "shin"):
+			mi.set_instance_shader_parameter("ample", (0.034 if piece == "thigh" else 0.022) if assis else 0.006)
 	if passeur:
-		_vetir(n)
+		_vetir(n, assis)
 		_detendre(n)
+
+
+## Formes sculptées de l'espèce : calculées une seule fois, dans un thread (près
+## d'un quart de seconde pour un cerf). Vrai quand elles sont là.
+func _pret(espece: Dictionary) -> bool:
+	var cle: String = espece["key"]
+	if _sculptes.has(cle):
+		return true
+	if not _taches.has(cle):
+		if not Betes.sculptee(espece):
+			_sculptes[cle] = {}
+			return true
+		AnimalMesh.measures(espece) # gardées par la classe : jamais écrites depuis le thread
+		var out := {}
+		_taches[cle] = [WorkerThreadPool.add_task(func() -> void:
+			out["pieces"] = Betes.pieces(espece)
+			out["loin"] = Betes.silhouette(espece)), out]
+	if not WorkerThreadPool.is_task_completed(_taches[cle][0]):
+		return false
+	WorkerThreadPool.wait_for_task_completion(_taches[cle][0])
+	_sculptes[cle] = _taches[cle][1]
+	_taches.erase(cle)
+	return true
+
+
+## Vrai si aucune forme ne se prépare (outils de capture).
+func pret() -> bool:
+	return _taches.is_empty()
+
+
+func _notification(quoi: int) -> void:
+	if quoi == NOTIFICATION_PREDELETE:
+		for cle: String in _taches:
+			WorkerThreadPool.wait_for_task_completion(_taches[cle][0])
 
 
 ## Les bêtes d'une espèce vues de loin (AnimalFar) : la même silhouette ronde.
 func de_loin(f: MultiMeshInstance3D) -> void:
 	if f.material_override != matiere:
+		var espece := Animals.species(f.get("species_key"))
+		if not _pret(espece):
+			return
 		f.material_override = matiere
 		f.set_instance_shader_parameter("poil", 1.0)
-		var m := Betes.silhouette(Animals.species(f.get("species_key")))
+		var m: ArrayMesh = _sculptes[espece["key"]].get("loin")
 		if m != null:
 			f.multimesh.mesh = m
 	if f.visible:
@@ -48,8 +93,10 @@ func de_loin(f: MultiMeshInstance3D) -> void:
 func _rond(m: Mesh, piece: String, passeur: bool, espece: Dictionary) -> Mesh:
 	if _ronds.has(m):
 		return _ronds[m]
+	if _ronds.size() > RONDS_MAX:
+		_ronds.clear()
 	if not espece.is_empty():
-		var sculpte: ArrayMesh = Betes.pieces(espece).get(piece)
+		var sculpte: ArrayMesh = (_sculptes[espece["key"]].get("pieces", {}) as Dictionary).get(piece)
 		if sculpte != null:
 			sculpte.set_meta("rond", true)
 			_ronds[m] = sculpte
@@ -61,6 +108,12 @@ func _rond(m: Mesh, piece: String, passeur: bool, espece: Dictionary) -> Mesh:
 		var col := PackedColorArray()
 		if a[Mesh.ARRAY_COLOR] != null:
 			col = a[Mesh.ARRAY_COLOR]
+		# Ce qui luit dans le jeu luit ici aussi (figure.gdshader : COLOR.a = 0).
+		var mat := m.surface_get_material(s) as BaseMaterial3D
+		var luit := mat != null and mat.emission_enabled
+		var uv := PackedVector2Array()
+		if luit and mat == PasseurMesh.souvenir_glow_material() and a[Mesh.ARRAY_TEX_UV] != null:
+			uv = a[Mesh.ARRAY_TEX_UV] # le brin seul, pas le tronc qui le porte
 		var idx := PackedInt32Array()
 		if a[Mesh.ARRAY_INDEX] != null:
 			idx = a[Mesh.ARRAY_INDEX]
@@ -74,11 +127,38 @@ func _rond(m: Mesh, piece: String, passeur: bool, espece: Dictionary) -> Mesh:
 			if not passeur:
 				v = _galbe(v, piece)
 			p.append(v)
-			c.append(col[i] if not col.is_empty() else Color.WHITE)
+			var teinte := col[i] if not col.is_empty() else Color.WHITE
+			teinte.a = 0.0 if luit and (uv.is_empty() or uv[i].x > 0.5) else 1.0
+			c.append(teinte)
+		if passeur and piece == "thigh":
+			_genou(p, c)
 		_diviser(out, p, c)
 	out.set_meta("rond", true)
 	_ronds[m] = out
 	return out
+
+
+## Le bas de la cuisse finit en rotule : assis, le genou plié est rond et non
+## coupé net.
+static func _genou(p: PackedVector3Array, c: PackedColorArray) -> void:
+	var bas := INF
+	for v in p:
+		bas = minf(bas, v.y)
+	var r := 0.0
+	var teinte := Color.WHITE
+	for i in p.size():
+		if p[i].y < bas + 0.02:
+			r = maxf(r, Vector2(p[i].x, p[i].z).length())
+			teinte = c[i]
+	var pt := func(i: int, j: int) -> Vector3:
+		var a := PI * 0.5 * i / 3.0
+		var t := TAU * j / 8.0
+		return Vector3(cos(t) * cos(a) * r, bas - sin(a) * r, sin(t) * cos(a) * r)
+	for i in 3:
+		for j in 8:
+			for q: Vector2i in [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i + 1, j + 1), Vector2i(i, j), Vector2i(i + 1, j + 1), Vector2i(i, j + 1)]:
+				p.append(pt.call(q.x, q.y))
+				c.append(teinte)
 
 
 ## Pattes galbées et corps plein, à partir des pièces de la bête.
@@ -151,9 +231,17 @@ static func _diviser(out: ArrayMesh, p: PackedVector3Array, c: PackedColorArray)
 
 # --- Cape et écharpe ----------------------------------------------------------------
 
-func _vetir(n: Node3D) -> void:
+func _vetir(n: Node3D, assis: bool) -> void:
 	if n.has_meta("cape"):
-		(n.get_meta("cape") as Node3D).visible = true
+		# Elle suit le tronc : ombre seule en vue subjective, effacée avec lui
+		# quand la caméra est poussée contre un mur.
+		var cape: MeshInstance3D = n.get_meta("cape")
+		cape.cast_shadow = n._part_shadow("torso")
+		cape.transparency = n.get_fade()
+		var k: float = move_toward(n.get_meta("assis", 0.0), 1.0 if assis else 0.0, 0.05)
+		n.set_meta("assis", k)
+		cape.set_instance_shader_parameter("assis", k)
+		cape.set_instance_shader_parameter("pied", n.global_position.y if n.is_visible_in_tree() else -1000.0)
 		return
 	var dos: Node3D = n.get_pivot("spine")
 	var c := Appearance.colors_of(n.appearance)

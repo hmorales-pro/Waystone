@@ -1,11 +1,13 @@
 // Passeur et bêtes : aplats doux, dégradé du bas vers le haut, bordure de
 // lumière plus franche que sur le décor (on les repère d'un coup d'œil).
-// COLOR : couleur des sommets, en sRGB.
+// COLOR : couleur des sommets, en sRGB ; a : 0 là où la figure luit (dos des
+// bêtes luisantes, brin de mousse porté en souvenir).
 shader_type spatial;
 render_mode specular_disabled;
 #include "res://client/allure/peint/peint.gdshaderinc"
 instance uniform float pied = 0.0; // hauteur monde des pieds
 instance uniform float poil = 0.0; // 1 : une bête, au pelage brossé
+instance uniform float ample = 0.0; // étoffe plus ample (assis : la culotte bouffe)
 uniform float taille = 1.8;
 uniform float bordure = 0.55;
 varying vec3 monde;
@@ -15,6 +17,7 @@ varying float bete;
 void vertex() {
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	local = VERTEX;
+	VERTEX += NORMAL * ample;
 	bete = poil;
 }
 
@@ -35,5 +38,6 @@ void fragment() {
 	pe_touche = t * 0.20 + 0.05 + bete * (0.10 + meche * 0.12);
 	pe_feuille = vec4(vec3(0.05, 0.03, 0.02), bordure);
 	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO) * (1.0 + bete * 0.16), 1.0);
+	EMISSION = COLOR.a < 0.3 ? c * mix(0.35, 1.9, allure_heure.z) : vec3(0.0);
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }
