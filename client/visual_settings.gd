@@ -142,6 +142,39 @@ static func ssao_enabled() -> bool:
 		and screen_effects_supported(RenderingServer.get_current_rendering_method())
 
 
-## ESSAI : relief à facettes (--relief=0 pour le couper).
+## Relief sans cubes, arbres entiers et ouvrages de l'allure ; faux avec
+## --relief=0 ou le style blocs (cubes, comme avant).
 static func relief() -> bool:
-	return not OS.get_cmdline_user_args().has("--relief=0")
+	if _relief < 0:
+		_relief = 0 if OS.get_cmdline_user_args().has(WS.RELIEF_OFF_ARG) else 1
+	return _relief == 1 and midpoly()
+
+
+static var _relief := -1
+static var _allure: Allure
+
+
+## L'allure choisie au lancement (--allure=<nom>), la même pour toute la
+## partie. Inconnue ou illisible : l'allure de base, avec un avertissement.
+static func allure() -> Allure:
+	if _allure == null:
+		var nom := WS.ALLURE_BASE
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with(WS.ALLURE_ARG):
+				nom = arg.trim_prefix(WS.ALLURE_ARG)
+		_allure = charger_allure(nom)
+	return _allure
+
+
+static func charger_allure(nom: String) -> Allure:
+	if nom != WS.ALLURE_BASE:
+		var chemin := WS.ALLURE_PATH % nom
+		if nom.is_valid_filename() and ResourceLoader.exists(chemin):
+			var script := load(chemin) as GDScript
+			if script != null and script.can_instantiate():
+				var a := script.new() as Allure
+				if a != null:
+					a.nom = nom
+					return a
+		push_warning("Allure inconnue « %s » : allure de base." % nom)
+	return Allure.new()

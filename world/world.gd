@@ -9,7 +9,7 @@ signal setup_done
 signal block_changed(pos: Vector3i, block_id: int)
 
 var shape: WorldShape
-## ESSAI : relief à facettes (client), ou null.
+## Relief sans cubes (client, ReliefView), ou null.
 var relief: Node3D
 var edits := ChunkEdits.new()
 var _tool: VoxelTool
@@ -26,7 +26,7 @@ func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
 	generator = WorldGenerator.new(shape, edits)
 
 	var mesher_blocky := VoxelMesherBlocky.new()
-	mesher_blocky.library = BlockLibrary.get_shared_library()
+	mesher_blocky.library = BlockLibrary.get_world_library()
 	mesher = mesher_blocky
 
 	# Monde fini : rien n'est généré en dehors de ces bornes.

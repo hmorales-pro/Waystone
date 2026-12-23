@@ -1,7 +1,8 @@
 class_name ReliefView
 extends Node3D
-## ESSAI : affiche le relief à facettes autour du joueur et porte ses
-## collisions (près de lui). Calcul dans des threads.
+## Affiche le relief sans cubes et les ouvrages des joueurs autour du joueur
+## local, et porte les collisions du sol (près de lui). Calcul dans des threads.
+## Les matériaux viennent de l'allure (client/allure/).
 
 const LAYER := 1
 const AIM_LAYER := 1 << 9
@@ -9,9 +10,12 @@ const COLLISION_RADIUS := 2
 const JOBS_MAX := 6
 const APPLY_PER_FRAME := 6
 
-static var material: ShaderMaterial
-static var water: ShaderMaterial
+## Format des trois données de sommet du terrain (voir ReliefMesh).
+const FORMAT := (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+	| (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+	| (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
 
+var allure: Allure
 var world: World
 var player: Node3D
 var radius := WS.VIEW_DISTANCE / ReliefMesh.SIZE
@@ -27,13 +31,8 @@ var tris := 0
 func _ready() -> void:
 	ReliefMesh.prepare()
 	world.block_changed.connect(_on_block_changed)
-	if material == null:
-		material = ShaderMaterial.new()
-		material.shader = preload("res://client/relief/relief.gdshader")
-		material.set_shader_parameter("variation_noise", MidPolyStyle.noise_texture())
-		material.set_shader_parameter("warm_tint", WS.STYLE_WARM_TINT)
-		material.set_shader_parameter("cool_tint", WS.STYLE_COOL_TINT)
-		water = MidPolyStyle.water_material()
+	if allure == null:
+		allure = VisualSettings.allure()
 
 
 func _exit_tree() -> void:
@@ -43,8 +42,10 @@ func _exit_tree() -> void:
 
 
 func _on_block_changed(pos: Vector3i, _id: int) -> void:
-	for dz in range(-1, 2):
-		for dx in range(-1, 2):
+	# Un ouvrage dépend des blocs jusqu'à OuvrageMesh.PORTEE colonnes de lui.
+	var r := OuvrageMesh.PORTEE
+	for dz: int in [-r, 0, r]:
+		for dx: int in [-r, 0, r]:
 			var k := key_of(pos.x + dx, pos.z + dz)
 			if _chunks.has(k) or _jobs.has(k):
 				_dirty[k] = true
@@ -125,8 +126,12 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 		a[Mesh.ARRAY_VERTEX] = job.pos
 		a[Mesh.ARRAY_NORMAL] = job.nrm
 		a[Mesh.ARRAY_COLOR] = job.col
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		mesh.surface_set_material(0, material)
+		a[Mesh.ARRAY_TEX_UV] = job.uv
+		a[Mesh.ARRAY_CUSTOM0] = job.cu0.to_byte_array()
+		a[Mesh.ARRAY_CUSTOM1] = job.cu1.to_byte_array()
+		a[Mesh.ARRAY_CUSTOM2] = job.cu2.to_byte_array()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, FORMAT)
+		mesh.surface_set_material(0, allure.matiere_relief())
 		if not job.wpos.is_empty():
 			var w := []
 			w.resize(Mesh.ARRAY_MAX)
@@ -136,10 +141,24 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			w[Mesh.ARRAY_VERTEX] = job.wpos
 			w[Mesh.ARRAY_NORMAL] = up
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, w)
-			mesh.surface_set_material(1, water)
+			mesh.surface_set_material(1, allure.matiere_eau())
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		node.add_child(mi)
+	if job.ouvrage != null:
+		var m := job.ouvrage.maillage(allure)
+		if m != null:
+			var mo := MeshInstance3D.new()
+			mo.name = "Ouvrages"
+			mo.mesh = m
+			node.add_child(mo)
+		for f in job.ouvrage.foyers:
+			var fumee := allure.fumee(f)
+			if fumee != null:
+				node.add_child(fumee)
+		job.ouvrage = null
+	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
+	job.liberer_dessin()
 	add_child(node)
 	var had_body := false
 	if _chunks.has(k):
@@ -166,6 +185,27 @@ func _add_body(c: Dictionary) -> void:
 	c["body"] = body
 
 
+## Hauteur montrée du sol en (x, z) quand la grille y met un sol à `y_bloc`
+## (dessus d'un bloc) : la surface dessinée si c'est le sol d'origine intact,
+## sinon `y_bloc`. Affichage seulement (bêtes, traces, objets posés).
+func montre_y(x: float, z: float, y_bloc: float) -> float:
+	var c: Variant = _chunks.get(key_of(floori(x), floori(z)))
+	if c == null:
+		return y_bloc
+	var job: ReliefMesh = c["relief"]
+	if job.hauteur(floori(x) - job.x0, floori(z) - job.z0) != roundi(y_bloc):
+		return y_bloc
+	var y := job.montre_y(x, z)
+	return y_bloc if is_nan(y) else y
+
+
+## Hauteur montrée du sol d'origine en (x, z), ou NAN (pas encore dessiné, ou
+## modifié tout près).
+func sol(x: float, z: float) -> float:
+	var c: Variant = _chunks.get(key_of(floori(x), floori(z)))
+	return NAN if c == null else (c["relief"] as ReliefMesh).montre_y(x, z)
+
+
 ## Bloc naturel visé : {position, previous, distance, relief} ou {}.
 func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length, AIM_LAYER)
@@ -175,5 +215,21 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var job: ReliefMesh = hit["collider"].get_meta("relief")
 	var code := job.cells[int(hit["face_index"])]
 	var cell := Vector3i(job.x0 + (code & 15), (code >> 8) & 0xFF, job.z0 + ((code >> 4) & 15))
-	return {"position": cell, "previous": cell + ReliefMesh.DIRS[code >> 16], "distance": from.distance_to(hit["position"]),
+	var side := ReliefMesh.DIRS[code >> 16]
+	if side == Vector3i.UP:
+		# Dans une pente raide, une seule face couvre plusieurs blocs : celui
+		# qu'on vise est à la hauteur du point touché, ouvert sur le côté.
+		var point: Vector3 = hit["position"]
+		var normal: Vector3 = hit["normal"]
+		var top := cell
+		var best := normal.y * 0.5
+		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			var low := job.hauteur(top.x + d.x - job.x0, top.z + d.z - job.z0)
+			var y := maxi(floori(point.y), low)
+			var facing := normal.dot(Vector3(d))
+			if y < top.y and facing > best and job.visable(Vector3i(top.x, y, top.z), d):
+				best = facing
+				side = d
+				cell = Vector3i(top.x, y, top.z)
+	return {"position": cell, "previous": cell + side, "distance": from.distance_to(hit["position"]),
 		"relief": job, "point": hit["position"]}

@@ -1522,6 +1522,15 @@ const MIDPOLY_PROPS := true
 const MIDPOLY_EDGES := true
 ## Arguments de lancement (après --) : style et qualité.
 const STYLE_ARG := "--style="
+## Allure (client/allure/<nom>/allure.gd) choisie au lancement ; sans l'argument,
+## l'allure de base (client/allure/allure.gd).
+const ALLURE_ARG := "--allure="
+const ALLURE_BASE := "base"
+const ALLURE_PATH := "res://client/allure/%s/allure.gd"
+## Coupe le relief sans cubes, les arbres entiers et les ouvrages (comparaison).
+const RELIEF_OFF_ARG := "--relief=0"
+## Écart au plus entre le dessus d'un bloc du sol et le sol montré (blocs).
+const RELIEF_HALF_STEP := 0.5
 const STYLE_BLOCKS := "blocs"
 const STYLE_MIDPOLY := "midpoly"
 const QUALITY_ARG := "--qualite="

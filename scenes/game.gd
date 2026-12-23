@@ -74,6 +74,11 @@ var _leaving := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
 var relief_view: ReliefView
+## Arbres entiers et données des shaders de l'allure (null sans relief).
+var forest: ForetView
+var trails: SentiersView
+var far_sea: MerLointaine
+var allure_data: AllureDonnees
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
@@ -691,7 +696,8 @@ func _update_edge_fog() -> void:
 	var env: Environment = $WorldEnvironment.environment
 	var p := local_player.global_position
 	var edge := WorldShape.edge_factor(floori(p.x), floori(p.z))
-	env.fog_density = lerpf(WS.EDGE_FOG_DENSITY, WS.FOG_DENSITY, edge)
+	env.fog_density = lerpf(WS.EDGE_FOG_DENSITY, VisualSettings.allure().densite_brume() if relief_view != null
+		else WS.FOG_DENSITY, edge)
 
 
 ## Style mid-poly (jalon 7) : lumière, éléments décoratifs. Purement visuel.
@@ -703,6 +709,7 @@ func _setup_midpoly() -> void:
 		relief_view.world = world
 		world.relief = relief_view
 		add_child(relief_view)
+		_setup_allure()
 	# Icônes de la barre, du sac et des recettes : calculées pendant le
 	# chargement, pas à la première ouverture (sinon un à-coup visible).
 	BlockIcons.warm_up()
@@ -711,6 +718,35 @@ func _setup_midpoly() -> void:
 		surface_props.name = "SurfaceProps"
 		surface_props.world = world
 		add_child(surface_props)
+
+
+## Allure choisie au lancement (client/allure/) : arbres entiers, données des
+## shaders, ciel, nœuds de l'allure. Purement visuel.
+func _setup_allure() -> void:
+	var allure := VisualSettings.allure()
+	allure.regler_environnement($WorldEnvironment.environment, $Sun)
+	sky.allure = allure
+	allure_data = AllureDonnees.new()
+	allure_data.name = "AllureDonnees"
+	allure_data.allure = allure
+	allure_data.sky = sky
+	add_child(allure_data)
+	forest = ForetView.new()
+	forest.name = "ForetView"
+	forest.world = world
+	forest.allure = allure
+	add_child(forest)
+	if allure.matiere_large() != null:
+		far_sea = MerLointaine.new()
+		far_sea.name = "MerLointaine"
+		far_sea.material_override = allure.matiere_large()
+		add_child(far_sea)
+	if allure.matiere_sentier() != null:
+		trails = SentiersView.new()
+		trails.name = "SentiersView"
+		trails.allure = allure
+		trails.world = world
+		add_child(trails)
 
 
 ## Le soleil se lève (SkyController) : la carte de l'aube, et au lever qui
@@ -758,9 +794,23 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 		surface_props.player = local_player
 	if relief_view != null:
 		relief_view.player = local_player
-	var edge_samples := VisualSettings.edge_samples()
-	if edge_samples > 0:
-		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
+		forest.player = local_player
+		allure_data.player = local_player
+		allure_data.waystones = waystones
+		if far_sea != null:
+			far_sea.player = local_player
+			local_player.camera.far = maxf(local_player.camera.far, MerLointaine.DEHORS)
+		if trails != null:
+			trails.player = local_player
+			trails.waystones = waystones
+		var post := VisualSettings.allure().post_traitement()
+		if post != null:
+			local_player.camera.add_child(post)
+		VisualSettings.allure().preparer_scene(self)
+	else:
+		var edge_samples := VisualSettings.edge_samples()
+		if edge_samples > 0:
+			local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
 	hud.nickname = Session.get_nickname()
 	hud.setup_journal(journal, discoveries, func() -> bool: return had_guests, arrival)
 	hud.journal_panel.world_rules = world_rules

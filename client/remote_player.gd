@@ -363,7 +363,13 @@ func _probe(p: Vector3) -> void:
 		_water = false
 		return
 	var r := WS.PLAYER_RADIUS * PROBE_SPREAD
-	var foot := p - Vector3(0.0, WS.AVATAR_GROUND_PROBE, 0.0)
+	var under := WS.AVATAR_GROUND_PROBE
+	var shown := NAN
+	if world.relief != null: # le sol montré peut être un demi-bloc au-dessus de la grille
+		shown = world.relief.sol(p.x, p.z)
+		if is_nan(shown):
+			under += WS.RELIEF_HALF_STEP
+	var foot := p - Vector3(0.0, under, 0.0)
 	var center := Vector3i(foot.floor())
 	var box := Vector4i(floori(foot.x - r), floori(foot.x + r), floori(foot.z - r), floori(foot.z + r))
 	var water_y := floori(p.y + WS.PLAYER_HEIGHT * 0.4)
@@ -380,4 +386,4 @@ func _probe(p: Vector3) -> void:
 		for dir: Vector3 in PROBE_DIRS:
 			_ground_blocks = _ground_blocks or Blocks.is_solid(world.get_block(Vector3i((foot + dir * r).floor())))
 		_water = world.get_block(Vector3i(center.x, water_y, center.z)) == Blocks.WATER
-	_ground = _ground_blocks or on_raft
+	_ground = _ground_blocks or on_raft or (not is_nan(shown) and p.y - shown <= WS.AVATAR_GROUND_PROBE)
