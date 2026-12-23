@@ -190,6 +190,42 @@ func fumee(at: Vector3) -> Node3D:
 	return AllureOutils.fumee(at)
 
 
+# --- Filons -------------------------------------------------------------------------
+# Rochers veinés autour des pierres de chemin (client/veins/vein_field.gd, qui
+# décide où, quand et dans quel sens). Repère : x vers la source, y = 0 au sol,
+# rocher enfoncé d'un demi-bloc au moins (pentes), WS.VEIN_ROCK_HEIGHT de haut au
+# plus. Les brins viennent de VeinMarks.strands(aspect, miroir) : le dessin de la
+# carte, que le joueur a appris à lire.
+
+## Rocher d'un filon : `aspect` VeinSites.Form (le plus riche est le plus près de
+## la pierre), `miroir` : dessin retourné en travers, `eveille` : pierre
+## rallumée.
+func maillage_filon(aspect: int, miroir: bool, eveille: bool) -> Mesh:
+	return garde("filon_%d_%s_%s" % [aspect, miroir, eveille], func() -> Mesh:
+		return VeinMesh.rock(aspect, miroir, eveille))
+
+
+## Fleurs d'un rocher éveillé (VeinField les fait pousser), ou null.
+func maillage_fleurs_filon(aspect: int, miroir: bool) -> Mesh:
+	return garde("fleurs_filon_%d_%s" % [aspect, miroir], func() -> Mesh:
+		return VeinMesh.flowers(aspect, miroir))
+
+
+## Matière du rocher et de ses veines. Un ShaderMaterial reçoit « night » (0 le
+## jour, 1 la nuit) : un filon endormi garde un reflet pâle, lisible à une dizaine
+## de blocs ; un éveillé, une lueur courte.
+func matiere_filon(eveille: bool) -> Material:
+	return garde("matiere_filon_%s" % eveille, func() -> Material:
+		return matiere(preload("res://client/veins/vein.gdshader"), {
+			"night_color": Color("ffdf9c") if eveille else Color("c6dbff"),
+			"night_glow": 0.55 if eveille else 0.24, "night_reach": 22.0 if eveille else 14.0}))
+
+
+## Matière des fleurs ; la même que le rocher éveillé par défaut.
+func matiere_fleurs_filon() -> Material:
+	return matiere_filon(true)
+
+
 # --- Lumière ----------------------------------------------------------------------
 
 ## Réglages faits une fois, après ceux du style (tonemap, lueur, brume…).

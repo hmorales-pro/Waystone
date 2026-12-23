@@ -950,6 +950,13 @@ const VEIN_ROCK_HEIGHT := 1.2
 const VEIN_PATIENCE: Array[float] = [300.0, 180.0]
 ## Part du rayon que garde le cercle resserré.
 const VEIN_TIGHT := 0.5
+## Distance d'affichage d'un rocher (blocs) : la même dans les trois qualités, ce
+## qu'on peut lire ne dépend pas de la machine.
+const VEIN_ROCK_VIEW := 160.0
+## Une pierre se rallume : la lueur gagne ses rochers à VEIN_WAKE_SPEED blocs par
+## seconde, et les fleurs de chacun s'ouvrent en VEIN_BLOOM_TIME secondes.
+const VEIN_WAKE_SPEED := 12.0
+const VEIN_BLOOM_TIME := 1.6
 
 # Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
 # fichier waystones.json) : il décide une fois, la sauvegarde fait foi.

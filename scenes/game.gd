@@ -16,7 +16,7 @@ const MENU_SCENE := "res://scenes/main.tscn"
 
 signal local_player_spawned(player: Player)
 ## Une pierre de chemin reçue du serveur (receive_waystone) : sa clé et
-## l'événement ("found", "revealed", "lit"), pour les tests.
+## l'événement ("found", "revealed", "lit", "vein", "help"), pour les tests.
 signal waystone_received(key: String, event: String)
 ## La Pierre-Mère reçue du serveur (receive_mother : "lit"), pour les tests.
 signal mother_received(event: String)
@@ -84,6 +84,8 @@ var allure_data: AllureDonnees
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
 var aurora: Aurora
+## Rochers des filons, d'après la liste reçue avec le monde (les deux styles).
+var vein_field: VeinField
 ## Bêtes affichées (jalon 10), d'après les instantanés du serveur.
 var animal_field: AnimalField
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
@@ -149,6 +151,12 @@ func _ready() -> void:
 	aurora.name = "Aurora"
 	aurora.sky = sky
 	add_child(aurora)
+	vein_field = VeinField.new()
+	vein_field.name = "VeinField"
+	vein_field.world = world
+	vein_field.sky = sky
+	vein_field.bases = bases
+	add_child(vein_field)
 	animal_field = AnimalField.new()
 	animal_field.name = "AnimalField"
 	add_child(animal_field)
@@ -453,10 +461,12 @@ func receive_base(data: Dictionary) -> void:
 		_base_labels[id] = label
 	label.text = "%s\n(%s)" % [bases[id]["name"], bases[id]["owner_name"]]
 	label.position = Vector3(totem) + Vector3(0.5, WS.BASE_LABEL_HEIGHT, 0.5)
+	vein_field.refresh() # un rocher ne se montre pas dans une base
 
 
 func receive_base_removed(base_id: int) -> void:
 	bases.erase(base_id)
+	vein_field.refresh()
 	var label: Label3D = _base_labels.get(base_id)
 	if label != null:
 		label.queue_free()
@@ -547,9 +557,10 @@ func receive_had_guests() -> void:
 
 ## Une pierre de chemin a changé (protocole 18) : trouvée pour la première
 ## fois dans le monde ("found"), zone floue révélée ("revealed"), rallumée
-## ("lit"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
+## ("lit"), un rocher de son filon noté ("vein"), son cercle qui se précise
+## ("help"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
 ## la référence). Rallumée : son allumage commence (WaystoneBeams : spirale
-## et lumière, puis le rayon ; client seul). Rallumée par soi : le Passeur et
+## et lumière, puis la lueur ; client seul). Rallumée par soi : le Passeur et
 ## ses bras posent (le geste d'une offrande acceptée, jamais d'un refus). Le
 ## bloc allumé arrive à part (receive_block_change), comme pour toute action.
 func receive_waystone(entry: Dictionary, event: String) -> void:
@@ -558,8 +569,9 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 		return
 	var stone: Waystones.Stone = waystones.stones[key]
 	if event == "lit":
-		# Allumage (client seul) : spirale et lumière, puis le rayon.
+		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
+		vein_field.wake(key)
 	if event == "lit" and local_player != null \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
@@ -570,7 +582,7 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 
 ## La Pierre-Mère a changé (protocole 19) : "lit", elle s'embrase (une fois
 ## par monde). Sa copie est remplacée sur place ; son cœur s'allume (spirale
-## et lumière, puis le rayon doré) ; chez chaque présent, une carte de texte
+## et lumière, puis la lueur dorée) ; chez chaque présent, une carte de texte
 ## (après celle qui est affichée : le fragment de la cinquième pierre). Le
 ## bloc embrasé arrive à part (receive_block_change). L'aurore suit l'heure
 ## de l'embrasement (Aurora, client seul).
@@ -794,6 +806,8 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	block_lights.player = local_player
 	waystone_beams.waystones = waystones
 	aurora.waystones = waystones
+	vein_field.waystones = waystones
+	vein_field.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player
 	if relief_view != null:
