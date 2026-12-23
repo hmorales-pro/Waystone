@@ -624,6 +624,22 @@ Il se branche dans `GameServer._admit(rpc)`, première ligne de chaque
 cadence (ici), puis « à terre ou perdu » (`_can_act`, jalon 15). Une seule ligne
 par RPC, un seul test qui les parcourt.
 
+Trois cas à part :
+- **Casser et poser** (`request_break`, `request_place`) : `_admit` ne reçoit que le
+  nom de la demande, donc ne peut pas rendre le bloc. La réponse est dans la
+  demande : `_reject(_sender(), pos)` entre `if not _admit(…):` et `return`. Elle
+  vaut pour la cadence comme pour « à terre », et un inconnu n'obtient toujours
+  rien (`_reject` ne répond qu'à un joueur entré). L'inventaire n'est pas renvoyé :
+  le client ne prédit que le bloc. `_test_requests_admitted` exige aujourd'hui un
+  simple `return` : l'accepter pour ces deux demandes seulement. À bord (jalon 11),
+  rien n'est prédit : le simple `return` suffit.
+- **`request_world_part`**, et `request_pack_part` (jalon 14) : l'expéditeur est
+  « en arrivée », pas encore dans `players`. `_admit` choisit d'après le nom : ces
+  demandes sont admises d'un joueur en arrivée seulement, toutes les autres d'un
+  joueur entré seulement. Un inconnu reste refusé partout (`_test_admit`).
+- **`request_hello`, `request_join`** : sur le nœud `Welcome`, sans `_admit`. Leur
+  cadence se vérifie dans `GameServer._on_hello_requested` et `_on_join_requested`.
+
 | Demandes | Par seconde | Réserve |
 |---|---|---|
 | `request_break`, `request_place`, et à bord `request_raft_break`, `request_raft_place` (jalon 11) (ensemble) | 8 | 16 |
@@ -643,7 +659,8 @@ par RPC, un seul test qui les parcourt.
 - Un RPC `any_peer` **sans** ligne dans la table fait échouer un test : aucun
   futur RPC (transports, sons, modes) ne peut être oublié.
 - Casser ou poser trop vite : `_reject` renvoie le vrai bloc, comme pour tout
-  refus ; sinon le joueur verrait un trou qui n'existe pas. Aucun message.
+  refus ; sinon le joueur verrait un trou qui n'existe pas (où : voir plus haut).
+  Aucun message.
 - Les valeurs sont **au-dessus** de tout usage normal (clic répété : 4,5 par
   seconde ; clics à la main : moins de 10 en rafale, que la réserve absorbe).
   Les outils du jalon 10 n'y changent rien : c'est le serveur qui casse les blocs
