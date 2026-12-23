@@ -1,5 +1,5 @@
 extends SceneTree
-## Cinq vues fixes et vivantes du jeu qui tourne, pour comparer des allures :
+## Six vues fixes et vivantes du jeu qui tourne, pour comparer des allures :
 ##   godot --path . --resolution 1280x720 -s tools/vues.gd -- --out=DOSSIER
 ##     [--allure=nom] [--vues=1_arrivee,3_nuit] [--qualite=basse|moyenne|haute]
 ##     [--relief=0]   l'ancien monde en cubes, mêmes cadrages
@@ -25,6 +25,7 @@ const VUES := {
 	"3_nuit": [Vector3(783.0, 2.0, 1121.0), Vector3(776.5, 72.0, 1103.0), 46.0, 0.93, true, ["Ysolde"]],
 	"4_mer": [Vector3(845.5, 3.0, 1142.5), Vector3(816.7, 62.8, 1114.7), 40.0, 0.36, true, ["Noam", "Ysolde"]],
 	"5_colline": [Vector3(744.0, 14.5, 1008.0), Vector3(771.0, 85.0, 1044.0), 42.0, 0.335, true, []],
+	"6_filon": [Vector3(817.4, 1.75, 1082.6), Vector3(803.0, 69.1, 1076.8), 40.0, 0.70, true, ["Mael"]],
 }
 const IMAGES_MESURE := 8
 const ATTENTE_MAX := 500
@@ -120,6 +121,8 @@ func _preparer() -> void:
 	# À la halte : quelqu'un près du feu, une bête qui broute à côté.
 	passeur("Ysolde", FEU.x + 2.5, FEU.y + 0.3, Vector3(FEU.x + 0.5, 0, FEU.y + 0.5), "waystone:sit")
 	bete("waystone:moss_deer", 777.0, 1103.0, 2.0, AnimalBrain.Activity.GRAZE)
+	# Au bord du pré : quelqu'un devant un affleurement du filon, de dos.
+	passeur("Mael", 813.4, 1081.3, Vector3(811.2, 0, 1079.2))
 	# En mer : le barreur, cap sur l'anse.
 	var barreur := passeur("Noam", 838.0, 1138.0, Vector3(PIERRE), "", Blocks.AIR, float(WS.SEA_LEVEL) + 0.4)
 	radeau(902, 838.0, 1138.0, atan2(838.0 - PIERRE.x, 1138.0 - PIERRE.z), barreur)
@@ -293,6 +296,8 @@ func _pret(vers: Vector3) -> bool:
 	if game.surface_props != null and not game.surface_props.is_idle():
 		return false
 	if game.trails != null and not game.trails.is_idle():
+		return false
+	if not VisualSettings.allure().prete():
 		return false
 	return world.relief == null or (world.relief.is_idle() and game.forest.is_idle())
 

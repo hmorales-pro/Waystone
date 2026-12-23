@@ -1,0 +1,119 @@
+extends Node
+## Carte des hauteurs autour du joueur, lue par l'eau (profondeur, écume), la
+## prairie (pied des brins) et les ouvrages : r hauteur au-dessus de la mer,
+## g densité de l'herbe, b forêt, a longueur de l'herbe. Fabriquée en tâche de
+## fond à partir de la seed et des blocs construits ; affichage seulement.
+
+const COTE := 256
+const MARGE := 28.0 # avance du joueur avant une carte neuve
+
+var world: World
+var player: Node3D
+var texture := ImageTexture.new()
+var coin := Vector2i(1 << 30, 0)
+var _tache := -1
+var _out := {}
+var _sale := false
+var _attente := 0.0
+
+
+func _ready() -> void:
+	texture.set_image(Image.create(COTE, COTE, false, Image.FORMAT_RGBAH))
+	world.block_changed.connect(func(_p: Vector3i, _id: int) -> void:
+		_sale = true
+		_attente = 0.6)
+
+
+func prete() -> bool:
+	return coin.x != 1 << 30 and _tache < 0
+
+
+func _process(delta: float) -> void:
+	if _tache >= 0:
+		if WorkerThreadPool.is_task_completed(_tache):
+			WorkerThreadPool.wait_for_task_completion(_tache)
+			_tache = -1
+			texture.set_image(_out["image"])
+			coin = _out["coin"]
+			RenderingServer.global_shader_parameter_set("peint_carte", Vector4(coin.x, coin.y, COTE, 1.0))
+		return
+	if player == null or not is_instance_valid(player):
+		return
+	_attente -= delta
+	var c := Vector2(player.global_position.x, player.global_position.z)
+	var loin := c.distance_to(Vector2(coin) + Vector2.ONE * COTE * 0.5) > MARGE
+	if loin or (_sale and _attente <= 0.0):
+		_sale = false
+		var o := Vector2i(c) / 8 * 8 - Vector2i.ONE * (COTE / 2)
+		var out := {"coin": o}
+		_out = out
+		var s := world.shape
+		var e := world.edits
+		_tache = WorkerThreadPool.add_task(func() -> void: _peindre(s, e, o, out))
+
+
+func _exit_tree() -> void:
+	if _tache >= 0:
+		WorkerThreadPool.wait_for_task_completion(_tache)
+		_tache = -1
+
+
+static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary) -> void:
+	var n := COTE + 1
+	var v := PackedFloat32Array()
+	var cols: Array[Vector3i] = []
+	v.resize(n * n)
+	cols.resize(n * n)
+	var i := 0
+	for z in n:
+		for x in n:
+			var c := s.column_f(o.x + x - 1, o.y + z - 1)
+			v[i] = c.x + c.w
+			cols[i] = Vector3i(int(c.x), int(c.y), int(c.z))
+			i += 1
+	# Ce qui est bâti chasse l'herbe alentour.
+	var bati := {}
+	var ed := e.collect_columns(o, o + Vector2i(COTE, COTE))
+	for p: Vector3i in ed:
+		var k := (p.z - o.y + 1) * n + p.x - o.x + 1
+		if k < 0 or k >= cols.size():
+			continue
+		var h := cols[k].x
+		if ed[p] != Blocks.AIR and p.y >= h - 1 and p.y <= h + 3 or ed[p] == Blocks.AIR and p.y >= h - 1:
+			bati[Vector2i(p.x, p.z)] = true
+	var data := PackedFloat32Array()
+	data.resize(COTE * COTE * 4)
+	var j := 0
+	for z in COTE:
+		for x in COTE:
+			# Pixel : centre de la case (o + x). Les coins montrés sont les moyennes
+			# de quatre colonnes ; au centre, la moyenne des quatre coins.
+			var a := (z + 1) * n + x + 1
+			var hx := v[a]
+			if x < COTE - 1 and z < COTE - 1:
+				hx = (v[a] * 4.0 + (v[a - 1] + v[a + 1] + v[a - n] + v[a + n]) * 2.0
+					+ v[a - n - 1] + v[a - n + 1] + v[a + n - 1] + v[a + n + 1]) / 16.0
+			var c := cols[a]
+			var dense := 0.0
+			var p := Vector2i(o.x + x, o.y + z)
+			if c.z == Blocks.GRASS or c.z == Blocks.CLAY:
+				dense = 1.0 if c.z == Blocks.GRASS else 0.35
+				if x < COTE - 1 and z < COTE - 1:
+					var pente := maxf(absf(v[a + 1] - v[a - 1]), absf(v[a + n] - v[a - n])) * 0.5
+					dense *= 1.0 - smoothstep(0.55, 0.95, pente)
+				if not bati.is_empty():
+					if bati.has(p):
+						dense = 0.0
+					else:
+						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+							if bati.has(p + d):
+								dense *= 0.45
+								break
+			data[j] = hx - 0.5 - WS.SEA_LEVEL
+			data[j + 1] = dense
+			data[j + 2] = 1.0 if c.y == Biomes.FOREST else 0.0
+			data[j + 3] = 1.0 if c.y == Biomes.MARSH else 0.0
+			j += 4
+	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
+	img.convert(Image.FORMAT_RGBAH)
+	out["image"] = img

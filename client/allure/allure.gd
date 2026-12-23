@@ -72,6 +72,12 @@ func matiere_vegetaux() -> Material:
 	return MidPolyStyle.props_material()
 
 
+## Les pierres de chemin habillées (sommets de PropMeshes.Kind.WAYSTONE_DRESS et
+## MOTHER_DRESS, données d'instance : voir client/midpoly/dress.gdshader).
+func matiere_habillage() -> Material:
+	return MidPolyStyle.dress_material()
+
+
 ## Les ouvrages : planches, poteaux, toits, briques, pierre taillée, lanternes,
 ## feux (sommets d'OuvrageMesh).
 func matiere_ouvrage() -> Material:
@@ -226,6 +232,11 @@ func post_traitement() -> Node3D:
 ## oiseaux…) sous `jeu`.
 func preparer_scene(_jeu: Node) -> void:
 	pass
+
+
+## Vrai quand les nœuds de l'allure ont fini de se préparer (outils de capture).
+func prete() -> bool:
+	return true
 
 
 ## À chaque image (sur le thread principal).

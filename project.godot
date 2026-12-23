@@ -249,3 +249,31 @@ allure_pierre_3={
 "type": "vec4",
 "value": Vector4(0, 0, 0, -1)
 }
+peint_ombre={
+"type": "vec4",
+"value": Vector4(0.42, 0.5, 0.74, 1)
+}
+peint_rebond={
+"type": "vec4",
+"value": Vector4(0.4, 0.38, 0.36, 1)
+}
+peint_brume={
+"type": "vec4",
+"value": Vector4(0.6, 0.75, 0.85, 0.003)
+}
+peint_halo={
+"type": "vec4",
+"value": Vector4(1, 0.85, 0.6, 0.5)
+}
+peint_haut={
+"type": "vec4",
+"value": Vector4(0.2, 0.45, 0.75, 1)
+}
+peint_bas={
+"type": "vec4",
+"value": Vector4(0.8, 0.88, 0.86, 1)
+}
+peint_carte={
+"type": "vec4",
+"value": Vector4(0, 0, 256, 0)
+}

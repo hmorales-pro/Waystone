@@ -1,0 +1,118 @@
+// Ouvrages peints : larges planches au fil brossé, bardeaux ronds, pierre et
+// brique adoucies ; du pied (plus sombre, un peu moussu) vers le haut (chaud).
+// UV : longueur en blocs, x le long du fil. CUSTOM0 : genre, hasard, ombre.
+shader_type spatial;
+render_mode specular_disabled;
+#include "res://client/allure/peint/peint.gdshaderinc"
+uniform vec3 mousse : source_color = vec3(0.46, 0.58, 0.28);
+uniform sampler2D carte : filter_linear, repeat_disable;
+varying vec4 info;
+varying flat float genre;
+varying vec3 monde;
+varying vec3 normale;
+
+void vertex() {
+	info = CUSTOM0;
+	genre = floor(CUSTOM0.x * 255.0 + 0.5);
+	if (genre == 6.0) {
+		VERTEX.xz += vec2(sin(TIME * 6.0 + VERTEX.y * 5.0 + info.y * 20.0), cos(TIME * 5.0 + VERTEX.y * 4.0)) * 0.07 * UV.y;
+		VERTEX.y += sin(TIME * 7.0 + info.y * 30.0) * 0.06 * UV.y;
+	}
+	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu.
+	if (genre < 5.0) {
+		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
+		VERTEX += o * 0.028 * (genre == 2.0 ? 1.7 : 1.0);
+	}
+	normale = normalize(mat3(MODEL_MATRIX) * NORMAL);
+}
+
+float joint(float d, float large) {
+	float w = fwidth(d);
+	return (1.0 - smoothstep(large, large + w * 1.5 + 0.012, d)) * clamp(large * 4.0 / max(w, 0.0001), 0.0, 1.0);
+}
+
+void fragment() {
+	vec3 c = COLOR.rgb;
+	vec2 p = UV;
+	vec3 n = normalize(normale);
+	float bas = 1.0;
+	float touche = texture(pinceau, monde.xz * 0.15 + monde.y * vec2(0.11, 0.17)).g - 0.5;
+	if (genre == 0.0) {
+		float large = 0.40;
+		float y = p.y + (texture(pinceau, vec2(p.x * 0.03, floor(p.y / large) * 0.17)).r - 0.5) * 0.10;
+		float rang = floor(y / large);
+		float dans = fract(y / large);
+		float ton = al_hash(vec2(rang, 3.0));
+		float fil = texture(pinceau, vec2(p.x * 0.035 + ton, y * 0.42 + ton * 5.0)).g - 0.5;
+		float fin = texture(pinceau, vec2(p.x * 0.06 + ton * 3.0, y * 1.6)).a - 0.5;
+		c *= 0.93 + ton * 0.16 + fil * 0.30 + fin * 0.16;
+		c = mix(c, c * vec3(0.94, 0.97, 1.10), al_hash(vec2(rang, 8.0)) * 0.6);
+		// Chaque planche est bombée : claire en haut, ombrée dessous.
+		c *= mix(0.90, 1.07, smoothstep(0.0, 0.9, dans));
+		c *= 1.0 - 0.34 * joint(min(dans, 1.0 - dans) * large, 0.010);
+		n = normalize(n + vec3(0.0, (dans - 0.5) * 0.35, 0.0) * step(abs(n.y), 0.5));
+	} else if (genre == 1.0) {
+		float fil = texture(pinceau, vec2(p.x * 0.05, p.y * 0.5 + info.y * 7.0)).g - 0.5;
+		c *= 0.96 + info.y * 0.1 + fil * 0.42;
+	} else if (genre == 2.0) {
+		// Bardeaux ronds, en écailles.
+		vec2 q = vec2(p.x / 0.46, p.y / 0.40);
+		float rang = floor(q.y);
+		float dans = fract(q.y);
+		float dec = 0.5 * mod(rang, 2.0) + (al_hash(vec2(rang, 1.0)) - 0.5) * 0.2;
+		float x = fract(q.x + dec) - 0.5;
+		float arrondi = 0.80 + 0.18 * sqrt(max(1.0 - 4.0 * x * x, 0.0));
+		vec2 cle = vec2(floor(q.x + dec), rang);
+		float dessous = step(arrondi, dans);
+		if (dessous > 0.5) { // on voit l'écaille du rang d'après
+			float d2 = 0.5 * mod(rang + 1.0, 2.0) + (al_hash(vec2(rang + 1.0, 1.0)) - 0.5) * 0.2;
+			cle = vec2(floor(q.x + d2), rang + 1.0);
+		}
+		float ton = al_hash(cle);
+		c *= 0.82 + ton * 0.34 + touche * 0.25;
+		c = mix(c, c * vec3(1.10, 0.92, 0.82), al_hash(cle + 5.0) * 0.7);
+		c *= dessous > 0.5 ? mix(0.62, 0.86, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.92, 1.10, dans / arrondi);
+		float m = smoothstep(0.50, 0.78, texture(pinceau, monde.xz * 0.055 + monde.y * 0.03).r + touche * 0.35);
+		c = mix(c, mousse * (0.80 + ton * 0.35), m * 0.62);
+	} else if (genre == 3.0) {
+		float rang = floor(p.y / 0.25);
+		float x = p.x + 0.25 * mod(rang, 2.0);
+		float ton = al_hash(vec2(floor(x / 0.5), rang));
+		float d = min(abs(fract(x / 0.5 + 0.5) - 0.5) * 0.5, abs(fract(p.y / 0.25 + 0.5) - 0.5) * 0.25);
+		c = mix(c * (0.86 + ton * 0.26 + touche * 0.2), vec3(0.62, 0.55, 0.47), joint(d, 0.012) * 0.55);
+	} else if (genre == 4.0) {
+		float rang = floor(p.y / 0.5);
+		float x = p.x + 0.45 * mod(rang, 2.0) + al_hash(vec2(rang, 2.0)) * 0.2;
+		float ton = al_hash(vec2(floor(x / 0.9), rang));
+		float d = min(abs(fract(x / 0.9 + 0.5) - 0.5) * 0.9, abs(fract(p.y / 0.5 + 0.5) - 0.5) * 0.5);
+		c *= 0.92 + ton * 0.16 + touche * 0.25;
+		c *= 1.0 - 0.28 * joint(d, 0.016);
+	}
+	if (genre < 5.0 && genre != 2.0) {
+		// Pied moussu et plus froid ; le haut prend le chaud du ciel.
+		float sol = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).r + PE_MER;
+		float h = mix(2.0, monde.y - sol, peint_carte.w);
+		bas = smoothstep(-0.2, 2.6, h + touche * 1.2);
+		c *= mix(vec3(0.74, 0.80, 0.92), vec3(1.05, 1.01, 0.96), bas);
+		c = mix(c, mousse * 0.72, (1.0 - smoothstep(0.05, 0.75, h + touche * 1.6)) * 0.45);
+	}
+	c *= 1.0 - info.z * 0.35;
+	ALBEDO = c;
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+	pe_touche = touche * 0.32;
+	pe_feuille = vec4(0.0, 0.0, 0.0, 0.20);
+	IRRADIANCE = vec4(pe_ombre(n) * (1.0 - info.z * 0.35), 1.0);
+	if (genre == 6.0) {
+		// Flamme peinte : trois tons, du jaune pâle au corail.
+		float k = clamp(UV.y + touche * 0.4, 0.0, 1.0);
+		vec3 f = mix(mix(vec3(1.0, 0.90, 0.52), vec3(1.0, 0.62, 0.16), smoothstep(0.15, 0.45, k)), vec3(0.95, 0.30, 0.12), smoothstep(0.55, 0.85, k));
+		ALBEDO = vec3(0.0);
+		EMISSION = f * 1.25;
+	} else {
+		EMISSION = COLOR.rgb * COLOR.a * mix(0.75, 1.5, allure_heure.z);
+	}
+	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
+}

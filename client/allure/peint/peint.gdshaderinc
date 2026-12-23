@@ -1,0 +1,96 @@
+// « L'aventure peinte » : ce que partagent toutes ses matières. Une seule
+// lumière (deux ou trois tons à limite tendre, ombres colorées, bordure de
+// lumière, contre-jour des feuilles), une seule brume, une seule couleur
+// d'herbe pour le sol et pour les brins.
+// La matière règle `pe_touche`, `pe_feuille`, `pe_bord` dans fragment() (par
+// pe_peindre), puis inclut la fonction light() d'ici.
+#include "res://client/allure/commun.gdshaderinc"
+
+global uniform vec4 peint_ombre;  // lumière du ciel dans l'ombre (rgb linéaire)
+global uniform vec4 peint_rebond; // lumière renvoyée par le sol
+global uniform vec4 peint_brume;  // lointains (rgb), densité (a)
+global uniform vec4 peint_halo;   // brume vers le soleil (rgb), force (a)
+global uniform vec4 peint_haut;   // haut du ciel
+global uniform vec4 peint_bas;    // horizon
+global uniform vec4 peint_carte;  // carte des hauteurs : coin (x, z), côté, 1 si prête
+
+// Pinceau : r taches douces, g coups larges, b éclats (roche), a grain fin.
+uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
+
+varying float pe_touche; // décale la limite de la lumière (coup de pinceau)
+varying vec4 pe_feuille; // lumière qui traverse (rgb), bordure de lumière (a)
+
+const float PE_MER = 64.0;
+
+// Brume peinte : plans bleutés qui se succèdent, dorée du côté du soleil. Les
+// lointains gardent toujours une part de leur couleur.
+vec4 pe_brume(vec3 p, vec3 oeil) {
+	vec3 v = p - oeil;
+	float l = length(v);
+	vec3 d = v / max(l, 0.001);
+	float bas = exp(-max(p.y - PE_MER - 2.0, 0.0) * 0.012);
+	float a = 1.0 - exp(-max(l - 14.0, 0.0) * peint_brume.a * mix(0.62, 1.25, bas));
+	a *= mix(0.80, 0.93, bas);
+	float s = max(dot(normalize(vec3(d.x, d.y * 0.6, d.z)), allure_soleil.xyz), 0.0);
+	vec3 c = mix(peint_brume.rgb, peint_halo.rgb, pow(s, 4.0) * peint_halo.a);
+	return vec4(c, a);
+}
+
+// Lumière d'ombre : bleu lilas venu du ciel, rebond chaud venu du sol.
+vec3 pe_ombre(vec3 n_monde) {
+	return mix(peint_rebond.rgb, peint_ombre.rgb, smoothstep(-0.9, 0.7, n_monde.y));
+}
+
+// Éveil des couleurs autour d'une pierre rallumée (0 : pays un peu voilé).
+float pe_eveil(vec3 p) {
+	return al_eveil(p, 84.0, 40.0);
+}
+
+vec3 pe_voile(vec3 c, float eveil) {
+	float g = dot(c, vec3(0.30, 0.55, 0.15));
+	return mix(mix(vec3(g), c, 0.66) * vec3(0.97, 0.99, 1.05), c, eveil);
+}
+
+// Couleur de l'herbe en (x, z), la même pour le sol et pour les brins.
+// `c` : contrée (forêt, marais, montagne, plage) ; rend le ton du pied ; le ton
+// des pointes est pe_pointe().
+vec3 pe_herbe(vec2 xz, vec4 c, out float ton) {
+	float grand = texture(pinceau, xz * 0.0061).r;
+	float moyen = texture(pinceau, xz * 0.021 + 0.37).g;
+	ton = clamp(grand * 0.95 + moyen * 0.55 - 0.25, 0.0, 1.0);
+	vec3 frais = vec3(0.115, 0.300, 0.105);
+	vec3 tendre = vec3(0.330, 0.460, 0.095);
+	vec3 h = mix(frais, tendre, smoothstep(0.22, 0.78, ton));
+	h = mix(h, h * vec3(0.62, 0.80, 0.80), c.x * 0.8);
+	h = mix(h, h * vec3(1.15, 0.92, 0.70), c.y * 0.8);
+	h = mix(h, mix(h, vec3(0.36, 0.44, 0.22), 0.45), c.z);
+	return h;
+}
+
+vec3 pe_pointe(vec3 pied, float ton) {
+	return pied * vec3(1.30, 1.22, 1.05) + vec3(0.075, 0.055, 0.010) * (0.4 + ton);
+}
+
+void light() {
+	float nl = dot(NORMAL, LIGHT);
+	vec3 l = LIGHT_COLOR / PI;
+	if (LIGHT_IS_DIRECTIONAL) {
+		float t = nl + pe_touche;
+		float clair = smoothstep(-0.12, 0.20, t);
+		float plein = smoothstep(0.38, 0.80, t);
+		float a = ATTENUATION;
+		vec3 d = l * clair * a * (0.80 + 0.20 * plein);
+		// Limite chaude, entre lumière et ombre.
+		float limite = (clair * (1.0 - clair) * a + a * (1.0 - a) * clair) * 4.0;
+		d += l * vec3(0.26, 0.05, 0.0) * limite * (1.0 - pe_feuille.g);
+		// Contre-jour : le soleil passe à travers la feuille.
+		float face = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 2.0);
+		d += l * pe_feuille.rgb * (1.0 - clair * 0.65) * (0.30 + 1.0 * face) * mix(0.30, 1.0, a);
+		// Bordure de lumière sur les silhouettes.
+		float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+		d += l * smoothstep(0.52, 0.86, f) * smoothstep(-0.45, 0.20, nl) * mix(0.25, 1.0, a) * pe_feuille.a;
+		DIFFUSE_LIGHT += d;
+	} else {
+		DIFFUSE_LIGHT += l * smoothstep(-0.55, 0.65, nl + pe_touche * 0.5) * ATTENUATION;
+	}
+}
