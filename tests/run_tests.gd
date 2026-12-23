@@ -123,7 +123,7 @@ const WELCOME_MESSAGES: Array[String] = [
 var _failures := 0
 var _checks := 0
 var _current := ""
-var _only := "" # --only=texte : seulement les tests dont le titre le contient
+var _only := "" # --only=texte : seulement les tests dont le titre le contient ; --only=a|b : l'un des deux
 
 
 func _initialize() -> void:
@@ -169,6 +169,15 @@ func _run() -> void:
 	_test("filons : dessin des veines (les brins se rejoignent vers la source, trois aspects, un seul sens)", _test_vein_marks)
 	_test("filons : chercheur aveugle (ne sait que ce qu'il voit, filons éveillés, une partie, mieux que sans rocher)",
 		_test_vein_seeker)
+	_test("filons : rochers partagés (liste envoyée, sol modifié, base, dessin de la carte)", _test_vein_rocks)
+	_test("filons : ce qu'une pierre en retient (fichier d'avant, aller-retour, réseau, coups de pouce)", _test_vein_state)
+	_test("filons : le serveur note, compte le temps et précise la carte (seul, à plusieurs, dans une base, en vol)",
+		_test_vein_search)
+	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
+	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
+	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
+	_test("filons : grimper sur un rocher ne coûte aucune force (Voyage)", _test_vein_climb)
+	_test("filons : essai (option, place, journal), rien dans une partie ordinaire", _test_vein_trial)
 	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
 		_test_animals_data)
 	_test("bêtes : troupeaux purs (FNV-1a, fils, valeurs figées, rendez-vous, places de réveil)", _test_herd_sites_pure)
@@ -364,6 +373,7 @@ func _run() -> void:
 	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
 	await _test_async("pierres de chemin en partie : trouvée, offrande, fragment, témoins, aide", _test_solo_waystone_offer)
 	await _test_async("pierres de chemin en partie : rayon de nuit, allumage, menhir allumé", _test_solo_waystone_display)
+	await _test_async("filons en partie : rochers affichés, posés au sol, qui arrêtent, cachés, éveillés", _test_solo_veins)
 	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -403,8 +413,16 @@ func _run() -> void:
 
 # --- Mini framework ----------------------------------------------------------
 
+## Vrai si --only demande ce test (sans --only : tous).
+func _wanted(title: String) -> bool:
+	for part in _only.split("|", false):
+		if title.contains(part):
+			return true
+	return _only == ""
+
+
 func _test(title: String, fn: Callable) -> void:
-	if _only != "" and not title.contains(_only): # contains("") est faux
+	if not _wanted(title):
 		return
 	_current = title
 	var before := _failures
@@ -413,7 +431,7 @@ func _test(title: String, fn: Callable) -> void:
 
 
 func _test_async(title: String, fn: Callable) -> void:
-	if _only != "" and not title.contains(_only): # contains("") est faux
+	if not _wanted(title):
 		return
 	_current = title
 	var before := _failures
@@ -1303,8 +1321,8 @@ func _test_waystone_blocks() -> void:
 		check(dress.is_empty() or Blocks.DRESSES.has(dress), "habillage connu pour le bloc %d (%s)" % [id, dress])
 		var beam := Blocks.beam_of(id)
 		if not beam.is_empty():
-			check(not Blocks.light_of(id).is_empty() and beam.get("color") is Color and float(beam.get("width", 0.0)) > 0.0
-				and float(beam.get("height", 0.0)) > 0.0 and beam.get("always") is bool,
+			check(not Blocks.light_of(id).is_empty() and beam.get("color") is Color and float(beam.get("size", 0.0)) > 0.0
+				and beam.get("always") is bool,
 				"rayon complet, sur un bloc qui éclaire (%d)" % id)
 	check(Blocks.mark_color(Blocks.UNKNOWN) == Blocks.get_def(Blocks.UNKNOWN)["frame"], "sans mark_color : couleur du cadre")
 	# Id brut d'une sauvegarde (pack absent, version plus récente) : ni signe,
@@ -1328,8 +1346,8 @@ func _test_waystone_blocks() -> void:
 	check(Blocks.is_emissive(Blocks.WAYSTONE_LIT) and Blocks.is_emissive(Blocks.MOTHER_LIT)
 		and Blocks.light_of(Blocks.WAYSTONE_LIT)["color"] == WS.WAYSTONE_LIGHT_COLOR
 		and Blocks.light_of(Blocks.MOTHER_LIT)["color"] == WS.MOTHER_LIGHT_COLOR, "allumées : lueur et lumière")
-	check(not stone_beam["always"] and mother_beam["always"] and mother_beam["width"] > stone_beam["width"],
-		"rayon : la Mère, plus large, se voit aussi le jour")
+	check(not stone_beam["always"] and mother_beam["always"] and mother_beam["size"] > stone_beam["size"],
+		"lueur : la Mère, plus grande, se voit aussi le jour")
 	check(WS.WAYSTONE_LIGHT_COLOR.b > WS.WAYSTONE_LIGHT_COLOR.r and WS.MOTHER_LIGHT_COLOR.r > WS.MOTHER_LIGHT_COLOR.b,
 		"turquoise froid pour les pierres, or blanc chaud pour la Mère")
 	# Signes peints dans les deux atlas (le style blocs aussi : réglage
@@ -1403,45 +1421,24 @@ func _test_waystone_display() -> void:
 	check(WaystoneBeams.distance_factor(cap_mid, cap_mid, false) == 0.0
 		and WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, false) == 0.0, "au-delà du plafond : rien")
 	check(WaystoneBeams.distance_factor(cap_mid * 3.0, cap_mid, true) == 1.0, "la Mère ignore le plafond")
-	# Caméra dans la colonne d'un rayon (posée sur la pierre, en vol) : il
-	# s'efface autour de son prisme, pas au-dessous de son pied ni au-dessus
-	# de son sommet.
-	var foot_at := Vector3(300.5, 42.0, 300.5)
-	var half_w := WS.BEAM_WIDTH / 2.0
-	for inside: Vector3 in [Vector3(0.0, 1.6, 0.0), Vector3(half_w, 0.0, 0.0), Vector3(0.0, WS.BEAM_HEIGHT, -half_w * 0.5)]:
-		check(WaystoneBeams.outside_factor(foot_at + inside, foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 0.0,
-			"œil dans le rayon (%s) : rien" % inside)
-	# (Vector3 en simple précision : à quelques millièmes près.)
-	check(absf(WaystoneBeams.outside_factor(foot_at + Vector3(0.0, 1.6, half_w + WS.BEAM_INSIDE_FADE / 2.0),
-		foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) - 0.5) < 0.001, "œil tout près du rayon : en fondu")
-	check(WaystoneBeams.outside_factor(foot_at + Vector3(half_w + WS.BEAM_INSIDE_FADE + 0.01, 1.6, 0.0), foot_at,
-		WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 1.0 and WaystoneBeams.outside_factor(foot_at + Vector3(40.0, 10.0, 0.0), foot_at, WS.BEAM_HEIGHT,
-		WS.BEAM_WIDTH) == 1.0, "œil hors du rayon : entier")
-	check(WaystoneBeams.outside_factor(foot_at + Vector3(0.0, -0.4, 0.0), foot_at, WS.BEAM_HEIGHT, WS.BEAM_WIDTH) == 1.0
-		and WaystoneBeams.outside_factor(foot_at + Vector3(0.0, WS.BEAM_HEIGHT / 2.0 + 1.0, 0.0), foot_at,
-		WS.BEAM_HEIGHT / 2.0, WS.BEAM_WIDTH) == 1.0, "œil sous le pied, ou au-dessus d'un rayon qui monte : entier")
-	check(WaystoneBeams.outside_factor(foot_at + Vector3(WS.MOTHER_BEAM_WIDTH / 2.0 - 0.05, 1.6, 0.0), foot_at,
-		WS.BEAM_HEIGHT, WS.MOTHER_BEAM_WIDTH) == 0.0, "dans le rayon plus large de la Mère : rien")
-	# Rapproché : un rayon proche reste où il est ; un rayon lointain garde sa
-	# direction et sa taille à l'écran, ses deux bouts en deçà de la portée.
+	# De près, la lueur s'efface : elle ne teinte pas l'écran.
+	var center := WaystoneBeams.center_of(Vector3i(300, 41, 300))
+	check(center == Vector3(300.5, 42.0, 300.5), "la lueur est posée sur la pierre")
+	check(WaystoneBeams.near_factor(center + Vector3(0.0, -0.4, WS.BEAM_NEAR.x), center) < 0.01
+		and WaystoneBeams.near_factor(center, center) == 0.0
+		and WaystoneBeams.near_factor(center + Vector3(WS.BEAM_NEAR.y + 0.1, 0.0, 0.0), center) == 1.0, "au pied de la pierre : rien ; plus loin : entière")
+	# Rapprochée : une lueur proche reste où elle est ; une lointaine garde sa
+	# direction et sa taille à l'écran, en deçà de la portée.
 	var eye := Vector3(100.0, 70.0, 100.0)
-	var near_base := Vector3(130.5, 64.0, 90.5)
-	var t := WaystoneBeams.placement(eye, near_base, WS.BEAM_HEIGHT, WS.BEAM_WIDTH, WS.BEAM_PROXY_DISTANCE)
-	check(t.origin.is_equal_approx(near_base) and t.basis.get_scale().is_equal_approx(
-		Vector3(WS.BEAM_WIDTH, WS.BEAM_HEIGHT, WS.BEAM_WIDTH)), "rayon proche : à sa place")
-	for far_base: Vector3 in [Vector3(1500.5, 64.0, 400.5), Vector3(-700.5, 90.0, 1900.5), Vector3(100.5, 40.0, 640.5)]:
-		var top := far_base + Vector3.UP * WS.BEAM_HEIGHT
-		t = WaystoneBeams.placement(eye, far_base, WS.BEAM_HEIGHT, WS.BEAM_WIDTH, WS.BEAM_PROXY_DISTANCE)
-		var drawn_top := t.origin + t.basis.y
-		var k := (t.origin - eye).length() / (far_base - eye).length()
-		check(k < 1.0 and (t.origin - eye).normalized().dot((far_base - eye).normalized()) > 0.999999
-			and (drawn_top - eye).normalized().dot((top - eye).normalized()) > 0.999999,
-			"rayon lointain %s : même direction (pied et sommet)" % far_base)
-		check(is_equal_approx(t.basis.x.length() / (t.origin - eye).length(), WS.BEAM_WIDTH / (far_base - eye).length())
-			and is_equal_approx(t.basis.y.length() / (t.origin - eye).length(), WS.BEAM_HEIGHT / (far_base - eye).length()),
-			"rayon lointain %s : même taille à l'écran" % far_base)
-		check(maxf((t.origin - eye).length(), (drawn_top - eye).length()) <= WS.BEAM_PROXY_DISTANCE + 0.01,
-			"rayon lointain %s : dessiné en deçà de la portée" % far_base)
+	var near_at := Vector3(130.5, 64.0, 90.5)
+	var t := WaystoneBeams.placement(eye, near_at, WS.BEAM_SIZE, WS.BEAM_PROXY_DISTANCE)
+	check(t.origin.is_equal_approx(near_at) and t.basis.get_scale().is_equal_approx(Vector3.ONE * WS.BEAM_SIZE), "lueur proche : à sa place")
+	for far_at: Vector3 in [Vector3(1500.5, 64.0, 400.5), Vector3(-700.5, 90.0, 1900.5), Vector3(100.5, 40.0, 640.5)]:
+		t = WaystoneBeams.placement(eye, far_at, WS.BEAM_SIZE, WS.BEAM_PROXY_DISTANCE)
+		var gap := (t.origin - eye).length()
+		check(gap <= WS.BEAM_PROXY_DISTANCE + 0.01 and (t.origin - eye).normalized().dot((far_at - eye).normalized()) > 0.999999
+			and is_equal_approx(t.basis.x.length() / gap, WS.BEAM_SIZE / (far_at - eye).length()),
+			"lueur lointaine %s : même direction, même taille à l'écran, en deçà de la portée" % far_at)
 	# Allumage : la spirale, puis le rayon.
 	check(WaystoneBeams.ignition(0.0) == Vector2.ZERO and WaystoneBeams.ignition(-1.0) == Vector2.ZERO, "allumage : rien")
 	check(WaystoneBeams.ignition(WS.IGNITE_SPIRAL_SECONDS / 2.0).is_equal_approx(Vector2(0.5, 0.0)), "la spirale monte")
@@ -1456,18 +1453,13 @@ func _test_waystone_display() -> void:
 	var beams := WaystoneBeams.beams_of(copy)
 	check(beams.size() == 2 and beams[0]["cell"] == Vector3i(300, 40 + WS.WAYSTONE_HEIGHT - 1, 300)
 		and beams[0]["color"] == WS.WAYSTONE_LIGHT_COLOR and beams[0]["always"] == false
-		and is_equal_approx(beams[0]["width"], WS.BEAM_WIDTH), "rayon de la pierre rallumée seulement")
+		and is_equal_approx(beams[0]["size"], WS.BEAM_SIZE), "lueur de la pierre rallumée seulement")
 	check(beams[1]["cell"] == copy.mother.heart() and beams[1]["always"] == true
-		and beams[1]["color"] == WS.MOTHER_LIGHT_COLOR and is_equal_approx(beams[1]["width"], WS.MOTHER_BEAM_WIDTH),
-		"rayon doré de la Mère embrasée")
+		and beams[1]["color"] == WS.MOTHER_LIGHT_COLOR and is_equal_approx(beams[1]["size"], WS.MOTHER_BEAM_SIZE)
+		and WS.MOTHER_BEAM_SIZE > WS.BEAM_SIZE, "lueur dorée de la Mère embrasée, plus grande")
 	copy.mother.lit = false
 	check(WaystoneBeams.beams_of(copy).size() == 1 and WaystoneBeams.beams_of(null).is_empty()
 		and WaystoneBeams.beams_of(Waystones.from_network(null)).is_empty(), "Mère endormie, copie vide : pas de rayon")
-	var prism := WaystoneBeams.prism_mesh()
-	var pb := prism.get_aabb()
-	check(prism.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() / 3 == WS.BEAM_SIDES * 2
-		and is_equal_approx(pb.position.y, 0.0) and is_equal_approx(pb.end.y, 1.0) and pb.size.x <= 1.0 + 0.001,
-		"prisme ouvert de %d pans, de hauteur 1" % WS.BEAM_SIDES)
 
 	# Habillages : triangles bornés, débord borné, cubes de la colonne
 	# enveloppés (collisions et visée restent les cubes).
@@ -2286,6 +2278,497 @@ static func _at_x(line: PackedVector3Array, x: float) -> int:
 		if is_equal_approx(line[i].x, x):
 			return i
 	return 0
+
+
+## Rochers partagés entre serveur et clients (core/vein_rocks.gd).
+func _test_vein_rocks() -> void:
+	var list := [{"pos": Vector3i(100, 70, 200), "heading": 63, "rank": 0, "branch": 0},
+		{"pos": Vector3i(130, 71, 190), "heading": 5, "rank": 3, "branch": 1}]
+	var packed := VeinRocks.pack(list)
+	var back := VeinRocks.unpack(packed)
+	check(packed.size() == 2 * VeinRocks.PACKED_SIZE and back.size() == 2 and back[1]["pos"] == Vector3i(130, 71, 190)
+		and back[0]["heading"] == 63 and back[1]["rank"] == 3, "liste envoyée puis relue")
+	check(VeinRocks.unpack(null).is_empty() and VeinRocks.unpack([1, 2, 3, 4, 5]).is_empty()
+		and VeinRocks.unpack(PackedInt32Array([1, 2, 3])).is_empty(), "liste mal formée : aucun rocher")
+	var pos := Vector3i(100, 70, 200)
+	var none: Array[Vector3i] = []
+	var edits := ChunkEdits.new()
+	check(VeinRocks.shows(edits, none, pos), "sol d'origine : il se montre")
+	for d: Vector3i in [Vector3i(0, -1, 0), Vector3i(1, -1, 0), Vector3i(0, -1, -1), Vector3i.ZERO, Vector3i(-1, 0, 0)]:
+		var e := ChunkEdits.new()
+		e.set_block(pos + d, Blocks.AIR if d.y < 0 else Blocks.PLANKS, Blocks.GRASS if d.y < 0 else Blocks.AIR)
+		check(not VeinRocks.shows(e, none, pos) and VeinRocks.depends_on(pos, pos + d), "sol ou place modifiés (%s) : caché" % d)
+	for d: Vector3i in [Vector3i(1, -1, 1), Vector3i(2, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -2, 0)]:
+		edits.set_block(pos + d, Blocks.PLANKS, Blocks.AIR)
+		check(VeinRocks.shows(edits, none, pos) and not VeinRocks.depends_on(pos, pos + d), "à côté (%s) : rien ne change" % d)
+	var totem: Array[Vector3i] = [pos + Vector3i(3, 0, 0)]
+	check(not VeinRocks.shows(ChunkEdits.new(), totem, pos), "dans une base : caché")
+	# Trait de la carte : le même dessin que sur le rocher, tourné vers la source.
+	for form in 3:
+		var lines := WaystoneMarks.vein_lines(Vector2(50, 50), 10.0, PI / 2.0, form)
+		var trunk: PackedVector2Array = lines[0][0]
+		check(lines.size() == VeinMarks.strands(form).size() and trunk[-1].distance_to(Vector2(50, 60)) < 0.01
+			and lines.all(func(l: Array) -> bool: return (l[0] as PackedVector2Array)[-1].y > (l[0] as PackedVector2Array)[0].y),
+			"trait d'aspect %d : la source en bas quand le cap est au sud" % form)
+
+
+## Ce qu'une pierre retient de son filon (Waystones.Stone), et son signe.
+func _test_vein_state() -> void:
+	var stone := {"pos": [842, 71, 1360], "biome": "waystone:marsh", "region": "waystone:marsh", "offering": "waystone:sand",
+		"amount": 5, "revealed": true, "found": false, "found_by": "", "found_day": 0, "lit": false, "lit_by": "", "lit_day": 0,
+		"fragment": ""}
+	var old := Waystones.from_save({"stones": {"waystone:stone.3_5": stone}, "mother": {}})
+	var s: Waystones.Stone = old.stones["waystone:stone.3_5"]
+	check(s.lead == null and s.help == 0 and s.searched == 0.0 and s.seen.is_empty()
+		and Waystones.hint_of(s) == Waystones.Hint.STONE, "fichier d'avant : révélée, cercle de la pierre")
+	var saved: Dictionary = s.to_save()
+	check(not saved.has("lead") and not saved.has("help") and not saved.has("searched") and not saved.has("seen"),
+		"rien à retenir : rien d'écrit de plus")
+	check(Waystones.next_help(s) == 2 and Waystones.patience_of(s) == WS.VEIN_PATIENCE[1], "coup de pouce d'un cercle d'avant : il se resserre")
+	# Le fil : début du filon, plus rien une fois un rocher noté, la pierre, resserré.
+	s.lead = Vector3i(800, 70, 1300)
+	check(Waystones.hint_of(s) == Waystones.Hint.VEIN and Waystones.patience_of(s) == WS.VEIN_PATIENCE[0], "un filon commence par ici")
+	s.seen.append([800, 1300, 12, VeinSites.Form.THIN])
+	check(Waystones.hint_of(s) == Waystones.Hint.NONE, "un rocher noté : plus de cercle")
+	s.help = Waystones.next_help(s)
+	check(s.help == 1 and Waystones.hint_of(s) == Waystones.Hint.STONE and Waystones.patience_of(s) == WS.VEIN_PATIENCE[1],
+		"une pierre dort par ici")
+	s.help = Waystones.next_help(s)
+	check(s.help == 2 and Waystones.hint_of(s) == Waystones.Hint.STONE_TIGHT and Waystones.patience_of(s) == INF,
+		"cercle resserré, puis plus aucun coup de pouce")
+	s.searched = 42.5
+	var again: Waystones.Stone = Waystones.from_save(JSON.parse_string(JSON.stringify(old.to_save()))).stones["waystone:stone.3_5"]
+	check(again.lead == Vector3i(800, 70, 1300) and again.help == 2 and again.searched == 42.0
+		and again.seen == s.seen and again.has_seen(800, 1300) and not again.has_seen(800, 1301), "aller-retour du fichier (%s)" % [again.seen])
+	# Champs d'une version plus récente : gardés tels quels, jamais une erreur.
+	var odd := stone.duplicate(true)
+	odd["lead"] = {"x": 3}
+	odd["seen"] = [[1, 2, 3, 0, "plus"], "abîmé", [4, 5, 6, 1]]
+	odd["help"] = "beaucoup"
+	odd["searched"] = null
+	var o := Waystones.from_save({"stones": {"waystone:stone.3_5": odd}, "mother": {}})
+	var os: Waystones.Stone = o.stones["waystone:stone.3_5"]
+	var back: Dictionary = JSON.parse_string(JSON.stringify(os.to_save()))
+	check(os.lead == null and os.help == 0 and os.has_seen(1, 2) and os.has_seen(4, 5), "illisible : comme absent, le reste lu")
+	check(back["lead"] == {"x": 3.0} and "abîmé" in back["seen"] and back["seen"][0].size() == 5, "et gardé tel quel (%s)" % [back])
+	# Réseau : le signe et les rochers notés, jamais le début du filon ni le temps.
+	os = old.stones["waystone:stone.3_5"]
+	old.veins = {"waystone:stone.3_5": [{"pos": Vector3i(800, 70, 1300), "heading": 12, "rank": 2, "branch": 0}]}
+	var net := old.to_network()
+	var entry: Dictionary = net["stones"][0]
+	check(not entry.has("lead") and not entry.has("searched") and not entry.has("help"), "le client ne reçoit que ce qu'il montre")
+	var client := Waystones.from_network(net)
+	var cs: Waystones.Stone = client.stones["waystone:stone.3_5"]
+	check(Waystones.hint_of(cs) == Waystones.Hint.STONE_TIGHT and cs.has_seen(800, 1300) and client.veins["waystone:stone.3_5"].size() == 1
+		and client.veins["waystone:stone.3_5"][0]["heading"] == 12, "copie du client : signe, rochers notés, rochers du monde")
+	client.apply_network_entry(entry)
+	check(client.veins.has("waystone:stone.3_5"), "une pierre remplacée garde son filon")
+
+
+## Pierre du monde de test dont le début du filon est connu, loin de la garde du
+## départ : la première révélée à l'ouverture.
+func _first_vein_stone(k: WaystoneKeeper) -> Waystones.Stone:
+	var keys := k.state.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = k.state.stones[key]
+		if s.revealed and s.lead != null and not s.found and k.state.veins.has(key) and k.state.veins[key].size() >= 3:
+			return s
+	return null
+
+
+func _vein_player(server: GameServer, id: int, nick: String, at: Vector3) -> ServerPlayer:
+	var p := ServerPlayer.new(id, nick, "")
+	p.position = at
+	server.players[id] = p
+	return p
+
+
+func _test_vein_search() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var k := server.waystone_keeper
+	var s := _first_vein_stone(k)
+	check(s != null, "à l'ouverture, une pierre révélée dont le filon a un début")
+	if s == null:
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	var rocks: Array = k.state.veins[s.key]
+	var lead: Vector3i = s.lead
+	check(rocks.any(func(r: Dictionary) -> bool: return r["pos"] == lead) and Waystones.hint_of(s) == Waystones.Hint.VEIN
+		and s.zone.distance_to(Vector2(lead.x + 0.5, lead.z + 0.5)) <= s.radius, "son cercle entoure le début du filon")
+	var events := func() -> Array: return RpcLog.of(log.take(), "receive_waystone").map(func(c: Array) -> String: return c[2])
+	var far := Vector3(lead) + Vector3(0.5, WS.VEIN_READ_DISTANCE + 6.0, 0.5)
+	var p := _vein_player(server, 7, "Ada", far)
+	# En vol haut, rien ne se lit ; le temps de recherche, lui, court.
+	k.player_sampled(p, 1.0)
+	check(s.seen.is_empty() and not p.journal.has(Journal.ETAPES, Journal.FIRST_VEIN) and is_equal_approx(s.searched, 1.0),
+		"en volant haut : rien n'est noté (%s)" % s.searched)
+	# Sol modifié : le rocher ne se montre plus, on ne le lit pas.
+	p.position = Vector3(lead) + Vector3(3.5, 0.0, 0.5)
+	var under := lead + Vector3i.DOWN
+	var natural := server.world.shape.block_at(under.x, under.y, under.z)
+	server.world.edits.set_block(under, Blocks.PLANKS, natural)
+	k.player_sampled(p, 1.0)
+	check(s.seen.is_empty(), "rocher caché : rien n'est noté")
+	server.world.edits.set_block(under, natural, natural)
+	s.searched = 200.0
+	log.take()
+	k.player_sampled(p, 1.0)
+	var calls := log.take()
+	var got := RpcLog.of(calls, "receive_waystone")
+	check(s.seen.size() == 1 and s.has_seen(lead.x, lead.z) and Waystones.hint_of(s) == Waystones.Hint.NONE,
+		"approché : noté, plus de cercle (%s)" % [s.seen])
+	check(got.size() == 1 and got[0][2] == "vein" and RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool:
+		return c[1] == WaystoneKeeper.VEIN_NOTED), "annoncé à tous, la phrase à lui")
+	check(s.searched <= 1.0 and p.journal.has(Journal.ETAPES, Journal.FIRST_VEIN)
+		and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_VEIN), "le temps repart de zéro ; étape du carnet, à lui seul")
+	k.player_sampled(p, 1.0)
+	check(s.seen.size() == 1 and events.call().is_empty(), "noté une seule fois")
+	check(k.state.veins[s.key].size() == rocks.size() and server.world.edits.get_raw_block(lead) < 0, "aucun bloc posé, aucun rocher consommé")
+	# Un autre joueur lit le même : son carnet, pas une annonce de plus.
+	var q := _vein_player(server, 8, "Bo", p.position)
+	k.player_sampled(q, 0.0)
+	check(q.journal.has(Journal.ETAPES, Journal.FIRST_VEIN) and s.seen.size() == 1 and events.call().is_empty(),
+		"un autre le lit : dans son carnet, rien de plus sur la carte")
+	# Cinq minutes sans nouveau rocher, à deux : une minute à deux reste une minute.
+	var away := _barren_spot(server, k)
+	p.position = away
+	q.position = away
+	s.searched = 0.0
+	for i in 10:
+		k.player_sampled(p, 10.0)
+		k.player_sampled(q, 10.0)
+	check(is_equal_approx(s.searched, 100.0), "à deux : 100 s cherchées en 100 s (%s)" % s.searched)
+	server.players.erase(8)
+	for i in 19:
+		k.player_sampled(p, 10.0)
+	check(s.help == 0 and events.call().is_empty(), "à 290 s : rien encore")
+	k.player_sampled(p, 10.0)
+	calls = log.take()
+	check(s.help == 1 and s.searched == 0.0 and Waystones.hint_of(s) == Waystones.Hint.STONE
+		and is_equal_approx(s.radius, WS.WAYSTONE_HINT_RADIUS) and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius,
+		"à 300 s : la carte montre où dort la pierre")
+	check(RpcLog.of(calls, "receive_waystone").size() == 1 and RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool:
+		return c[1] == WaystoneKeeper.MAP_CLEARER), "et le dit")
+	for i in 18:
+		k.player_sampled(p, 10.0)
+	check(s.help == 2 and is_equal_approx(s.radius, WS.WAYSTONE_HINT_RADIUS * WS.VEIN_TIGHT)
+		and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius, "à 180 s de plus : cercle resserré, la pierre dedans")
+	events.call()
+	for i in 100:
+		k.player_sampled(p, 10.0)
+	check(s.help == 2 and events.call().is_empty(), "ensuite, plus rien : on cherche")
+	# Écrit tout de suite, relu à l'identique ; puis trouvée : cercle et traits effacés.
+	var on_disk: Dictionary = server.save.load_waystones()["stones"][s.key]
+	check(int(on_disk["help"]) == 2 and on_disk["seen"].size() == 1 and on_disk["lead"] is Array, "waystones.json écrit")
+	p.position = Vector3(s.pos) + Vector3(0.5, 0.0, 3.5)
+	k.player_sampled(p, 1.0)
+	var layer := MapView.waystone_layer(Waystones.from_network(k.network_state()))
+	var kinds := layer.filter(func(e: Dictionary) -> bool: return e["key"] == s.key).map(func(e: Dictionary) -> String: return e["kind"])
+	check(s.found and kinds == [MapView.LAYER_STONE], "trouvée : le losange seul (%s)" % [kinds])
+	# Rallumée : sa voisine montre où son filon commence, vu d'elle.
+	var neighbor := k.state.neighbor_to_reveal(s.key)
+	k.relight(s.key, p)
+	var next: Waystones.Stone = k.state.stones.get(neighbor)
+	check(next != null and next.revealed and (next.lead != null or not k.state.veins.has(neighbor)), "la voisine : le début de son filon")
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	# Dans une base, on ne cherche pas.
+	_cleanup_test_world()
+	server = _start_server_only()
+	server.set_physics_process(false)
+	log = _give_stub_game(server)
+	k = server.waystone_keeper
+	s = _first_vein_stone(k)
+	p = _vein_player(server, 7, "Ada", _barren_spot(server, k))
+	k._searching[p.key] = s.key
+	k.player_sampled(p, 5.0)
+	check(is_equal_approx(s.searched, 5.0), "hors de tout cercle, il cherche toujours la dernière (%s)" % s.searched)
+	var b := BaseManager.BaseData.new()
+	b.id = 1
+	b.owner_key = p.key
+	b.totem = Vector3i(p.position.floor())
+	server.bases.bases[1] = b
+	k.player_sampled(p, 5.0)
+	check(is_equal_approx(s.searched, 5.0), "dans une base : le temps ne court pas")
+	server.bases.bases.clear()
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Endroit loin de tout cercle, de tout rocher et de toute pierre.
+func _barren_spot(server: GameServer, k: WaystoneKeeper) -> Vector3:
+	for z in range(200, WS.WORLD_SIZE - 200, 90):
+		for x in range(200, WS.WORLD_SIZE - 200, 90):
+			var at := Vector3(x, 90.0, z)
+			var clear := k._circle_at(at).is_empty()
+			for key: String in k.state.stones:
+				clear = clear and Waystones.horizontal_distance(at, (k.state.stones[key] as Waystones.Stone).pos) > 60.0
+				for r: Dictionary in k.state.veins.get(key, []):
+					clear = clear and Waystones.horizontal_distance(at, r["pos"]) > 30.0
+			if clear:
+				return at
+	check(false, "un endroit sans filon")
+	return server.spawn_point
+
+
+## Un monde d'avant les filons s'ouvre sans rien perdre ; pas de pierres, pas de
+## rochers.
+func _test_vein_old_world() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	var k := server.waystone_keeper
+	var revealed: Array[String] = []
+	for key: String in k.state.stones:
+		if (k.state.stones[key] as Waystones.Stone).revealed:
+			revealed.append(key)
+	var veins := k.state.veins.duplicate(true)
+	_stop_server_only()
+	var text := FileAccess.get_file_as_string(_ws_file())
+	var d: Dictionary = JSON.parse_string(text)
+	for key: String in d["stones"]:
+		for field in ["lead", "help", "searched", "seen"]:
+			(d["stones"][key] as Dictionary).erase(field)
+	_ws_store_file(JSON.stringify(d))
+	server = _start_server_only()
+	k = server.waystone_keeper
+	check(k.is_active() and k.state.veins == veins and not veins.is_empty(), "mêmes rochers à la réouverture")
+	var same := true
+	for key in revealed:
+		var s: Waystones.Stone = k.state.stones[key]
+		same = same and Waystones.hint_of(s) == Waystones.Hint.STONE and s.radius == WS.WAYSTONE_HINT_RADIUS \
+			and s.zone == WaystoneSites.hint_center(TEST_SEED, key, s.pos)
+	check(same and not revealed.is_empty(), "cercles déjà révélés : à la même place, de la même taille")
+	_stop_server_only()
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	save.rules.overrides[WS.RULE_WAYSTONES] = false
+	save.store_to_disk()
+	server = _start_server_only()
+	check(server.waystone_keeper.state == null or server.waystone_keeper.state.veins.is_empty(), "règle fausse : aucun rocher")
+	_stop_server_only()
+	_cleanup_test_world()
+	WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	_ws_store_file("{pas du json")
+	server = _start_server_only()
+	var state: Variant = server.waystone_keeper.network_state()
+	check(Waystones.from_network(state).veins.is_empty(), "fichier illisible : aucun rocher")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _test_vein_map() -> void:
+	var ws := _screen_waystones()
+	var s: Waystones.Stone = ws.stones["waystone:stone.6_6"]
+	s.revealed = true
+	s.hint = Waystones.Hint.VEIN
+	s.zone = Vector2(1500, 1600)
+	var of_stone := func() -> Array[Dictionary]:
+		return MapView.waystone_layer(ws).filter(func(e: Dictionary) -> bool: return e["key"] == s.key)
+	var layer: Array = of_stone.call()
+	check(layer.size() == 1 and layer[0]["kind"] == MapView.LAYER_VEIN_ZONE and layer[0]["radius"] == WS.WAYSTONE_HINT_RADIUS,
+		"début d'un filon : son signe (%s)" % [layer])
+	s.hint = Waystones.Hint.NONE
+	s.seen = [[1480, 1590, 16, VeinSites.Form.THIN], [1520, 1610, 0, VeinSites.Form.RICH]] as Array[Array]
+	layer = of_stone.call()
+	check(layer.size() == 2 and layer.all(func(e: Dictionary) -> bool: return e["kind"] == MapView.LAYER_VEIN)
+		and is_equal_approx(layer[0]["angle"], VeinSites.heading_angle(16)) and layer[1]["form"] == VeinSites.Form.RICH,
+		"rochers notés : un trait chacun, sans cercle")
+	check(MapView.hover_text(layer[0], ws) == "", "un trait ne dit rien au survol")
+	s.hint = Waystones.Hint.STONE_TIGHT
+	s.radius = WS.WAYSTONE_HINT_RADIUS * WS.VEIN_TIGHT
+	layer = of_stone.call()
+	check(layer.size() == 3 and layer[0]["kind"] == MapView.LAYER_ZONE and layer[0]["radius"] == s.radius, "puis le cercle de la pierre, resserré")
+	var view := MapView.new()
+	root.add_child(view)
+	view.pinned_hover = s.key
+	check(view.hovered_entry(layer).is_empty(), "ni cercle ni trait ne se survolent")
+	view.free()
+	var hints := {}
+	for e in JournalPanel.page_entries(JournalPanel.Tab.STONES, Journal.new(), false, ws):
+		hints[e["key"]] = JournalPanel.entry_hint(e)
+	check(hints["waystone:mountains"] == "Un filon affleure dans la montagne. Sa source dort encore."
+		and hints["waystone:beach"] == "Quelque part sur les plages, une pierre dort.",
+		"page au crayon : « %s »" % hints["waystone:mountains"])
+	s.lit = true
+	check(of_stone.call().size() == 1, "rallumée : le losange seul")
+	var texts := MapView.LEGEND_STONES.map(func(e: Dictionary) -> String: return e["text"])
+	check("un filon commence par ici" in texts and "une pierre dort par ici" in texts, "légende : les deux signes en mots")
+
+
+func _test_vein_shapes() -> void:
+	var allure := Allure.new()
+	for form in 3:
+		for mirror: bool in [false, true]:
+			var rock := allure.maillage_filon(form, mirror, false)
+			var box := rock.get_aabb()
+			check(rock.get_surface_count() == 1 and box.end.y <= WS.VEIN_ROCK_HEIGHT and box.end.y > 0.8 and box.position.y < -0.4,
+				"rocher %d : du sol à %.2f, enfoncé de %.2f" % [form, box.end.y, -box.position.y])
+			check(rock != allure.maillage_filon(form, mirror, true) and rock == allure.maillage_filon(form, mirror, false),
+				"rocher %d : l'éveillé diffère, chaque forme fabriquée une fois" % form)
+		check(allure.maillage_fleurs_filon(form, false).get_aabb().end.y > WS.VEIN_ROCK_HEIGHT + 0.2, "fleurs plus hautes que le rocher")
+	check(allure.matiere_filon(false) != allure.matiere_filon(true), "endormi et éveillé : deux matières")
+	check(VeinMesh.hull(0).size() > 20, "coque")
+	check(VeinField.bloom(0.0, 36.0) == 0.0 and VeinField.bloom(3.0, 36.0) == 0.0 and VeinField.bloom(3.5, 36.0) > 0.0
+		and VeinField.bloom(3.01 + WS.VEIN_BLOOM_TIME, 36.0) == 1.0, "à 36 blocs de la pierre : 3 s, puis les fleurs s'ouvrent")
+	# Le rocher pointe où la carte le dit.
+	var axis := Basis(Vector3.UP, -VeinSites.heading_angle(10)) * Vector3.RIGHT
+	check(Vector2(axis.x, axis.z).distance_to(Vector2.from_angle(VeinSites.heading_angle(10))) < 0.001, "repère : x vers la source")
+
+
+## Un rocher n'existe que chez le joueur : le serveur, qui ne le connaît pas,
+## prend quand même pour un appui quelqu'un debout dessus, et le laisse sauter.
+func _test_vein_climb() -> void:
+	check(WS.VEIN_ROCK_HEIGHT < WS.BODY_NEAR_GROUND, "un rocher est moins haut que ce que le serveur tient pour un appui")
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var k := server.waystone_keeper
+	var pos := Vector3i.ZERO
+	for key: String in k.state.veins:
+		for r: Dictionary in k.state.veins[key]:
+			if pos == Vector3i.ZERO and not r["rough"]:
+				pos = r["pos"]
+	var p := _vein_player(server, 7, "Ada", Vector3(pos) + Vector3(0.5, 0.0, 0.5))
+	p.body = Body.new()
+	var full: int = p.body.health
+	var now := 1.0
+	# Monter, rester, sauter sur place, puis redescendre : un relevé tous les 0,1 s.
+	var heights: Array[float] = []
+	for i in 12:
+		heights.append(minf(i * 0.3, WS.VEIN_ROCK_HEIGHT))
+	for hop in 4:
+		for y: float in [0.6, 1.1, 1.25, 1.0, 0.4, 0.0]:
+			heights.append(WS.VEIN_ROCK_HEIGHT + y)
+	for y: float in [WS.VEIN_ROCK_HEIGHT + 1.2, WS.VEIN_ROCK_HEIGHT + 0.6, 0.6, 0.0, 0.0]:
+		heights.append(y)
+	for y in heights:
+		p.position = Vector3(pos) + Vector3(0.5, y, 0.5)
+		server.sample_body(p, p.position, now)
+		now += 0.1
+	check(server.rules().body_enabled() and p.body.health == full, "monter, sauter dessus, redescendre : aucune force perdue (%d)" % p.body.health)
+	log.take()
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+func _test_vein_trial() -> void:
+	check(VeinTrial.option_of(PackedStringArray(["--seed=3"])) == null and VeinTrial.option_of(PackedStringArray(["--essai-filonx"])) == null,
+		"sans l'option : rien")
+	check(VeinTrial.option_of(PackedStringArray(["--essai-filon"])) == "" and VeinTrial.option_of(PackedStringArray(["--essai-filon=Marais"])) == "marais",
+		"option seule, ou avec une contrée")
+	check(not VeinTrial.launch(null, PackedStringArray()) and VeinTrial.number == 0, "partie ordinaire : pas d'essai")
+	check(VeinTrial.clock_text(0.4) == "00:00" and VeinTrial.clock_text(462.0) == "07:42", "heure du journal")
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
+	var stones: Array[Vector3i] = []
+	for st in WaystoneSites.plan(shape, shape.find_spawn_point()):
+		stones.append(st["pos"])
+	var ok := true
+	for k in stones.size():
+		var start := VeinSites.lead(VeinSites.rocks(shape, stones, k, spawn), spawn)
+		if start.is_empty():
+			continue
+		var at := VeinTrial.drop_point(shape, start["pos"], stones[k])
+		var gap := Vector2(at.x - start["pos"].x, at.z - start["pos"].z).length()
+		ok = ok and gap < WS.VEIN_TRIAL_DISTANCE + 2.0 and at.y > WS.SEA_LEVEL
+	check(ok, "déposé à pied sec, près du début du filon")
+
+
+## Les rochers chez le joueur : posés où le serveur le dit, sur le sol montré,
+## avec un corps que la visée ignore ; cachés quand le sol change ; éveillés de
+## proche en proche ; rien n'en coûte au corps.
+func _test_solo_veins() -> void:
+	var own := _game == null # --only=filons : aucune partie n'est ouverte
+	if own:
+		_cleanup_test_world()
+		await _start_game()
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var field: VeinField = _game.vein_field
+	var k := server.waystone_keeper
+	server.set_physics_process(false)
+	check(_game.waystones.veins.size() == k.state.veins.size() and field.waystones == _game.waystones, "le joueur reçoit les rochers avec le monde")
+	var s: Waystones.Stone = null
+	var keys := k.state.veins.keys()
+	keys.sort()
+	for key: String in keys:
+		var c: Waystones.Stone = k.state.stones[key]
+		if not c.lit and k.state.veins[key].all(func(r: Dictionary) -> bool: return k.shows_rock(r["pos"])):
+			s = c
+			break
+	check(s != null, "un filon entier endormi")
+	if s != null:
+		var rock: Dictionary = k.state.veins[s.key][0]
+		var pos: Vector3i = rock["pos"]
+		var column := Vector2i(pos.x, pos.z)
+		var was_flying := player.flying
+		var start := player.global_position
+		player.flying = true
+		_teleport(player, Vector3(pos) + Vector3(0.5, 4.0, 0.5))
+		var t0 := Time.get_ticks_msec()
+		while (not field.nodes.has(column) or player.waiting_for_terrain) and Time.get_ticks_msec() - t0 < 30000:
+			await process_frame
+		var node: Node3D = field.nodes.get(column)
+		check(node != null, "le rocher est là")
+		if node != null:
+			var aim := Vector2.from_angle(VeinSites.heading_angle(rock["heading"]))
+			var x := node.global_basis.x
+			check(Vector2(x.x, x.z).normalized().dot(aim) > 0.99, "sa veine va vers la source")
+			check(absf(node.position.y + VeinField.SINK - world.feet_y(pos.x + 0.5, pos.z + 0.5, pos.y)) < 0.01, "posé sur le sol montré (%.2f)" % node.position.y)
+			check(field.state_of(s.key, rock) == VeinField.State.ASLEEP and not (node.get_node("Fleurs") as Node3D).visible, "il dort")
+			check((node.get_node("Roche") as MeshInstance3D).visibility_range_end == WS.VEIN_ROCK_VIEW, "vu à la même distance dans les trois qualités")
+			await _frames(3)
+			var space := player.get_world_3d().direct_space_state
+			var top := Vector3(pos) + Vector3(0.5, 3.0, 0.5)
+			var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 4.0, VeinField.BODY_LAYER)
+			var hit := space.intersect_ray(q)
+			check(not hit.is_empty() and hit["position"].y > node.position.y + 0.7, "il arrête le joueur (%s)" % [hit.get("position")])
+			q = PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 4.0, ReliefView.AIM_LAYER)
+			hit = space.intersect_ray(q)
+			check(hit.is_empty() or hit["position"].y < node.position.y + 0.5, "la visée passe au travers")
+			# Noté en passant ; puis le sol change : il disparaît, et revient.
+			k.player_sampled(server.get_player(WS.SERVER_PEER_ID), 1.0)
+			await _frames(2)
+			check((_game.waystones.stones[s.key] as Waystones.Stone).has_seen(pos.x, pos.z), "noté sur la carte du joueur")
+			var under := pos + Vector3i.DOWN
+			var ground := world.get_block(under)
+			server._set_block(under, Blocks.PLANKS)
+			await _frames(3)
+			check(not field.nodes.has(column), "sol remplacé : il ne se montre plus")
+			server._set_block(under, ground)
+			await _frames(4)
+			check(field.nodes.has(column) and k.shows_rock(pos), "sol d'origine remis : il revient")
+			# Éveil : la pierre se rallume (copie du client seulement).
+			var cs: Waystones.Stone = _game.waystones.stones[s.key]
+			cs.lit = true
+			field.wake(s.key)
+			check(field.state_of(s.key, rock) == VeinField.State.ASLEEP, "la lueur part de la pierre")
+			field._waking[s.key] = Time.get_ticks_msec() - 60000
+			field.refresh()
+			await _frames(3)
+			node = field.nodes.get(column)
+			check(field.state_of(s.key, rock) == VeinField.State.AWAKE and (node.get_node("Fleurs") as Node3D).visible, "puis le rocher fleurit")
+			cs.lit = false
+			field.refresh()
+		player.flying = was_flying
+		_teleport(player, start)
+	check(_game.get_node_or_null("VeinTrial") == null, "partie ordinaire : pas d'essai")
+	server.set_physics_process(true)
+	if own:
+		_stop_game()
+		_cleanup_test_world()
 
 
 ## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans
@@ -6025,6 +6508,12 @@ class StubGame:
 	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
 		pass
 
+	func receive_waystone(_entry: Dictionary, _event: String) -> void:
+		pass
+
+	func receive_block_change(_pos: Vector3i, _block_id: int) -> void:
+		pass
+
 
 class RpcLog:
 	extends MultiplayerAPIExtension
@@ -7929,9 +8418,12 @@ func _test_mother_pure() -> void:
 	check(asleep_row["key"] == WS.MOTHER_KEY and not asleep_row["noted"], "endormie, jamais approchée : au crayon")
 	# Le tampon « La Pierre-Mère » : caché à qui ne peut plus l'avoir (venu
 	# après) ; montré à qui l'a, et tant qu'elle dort.
+	# (Le monde a des filons ; sans, pas de tampon « Un premier filon ».)
 	var all_stamps := CarnetContent.keys_of(Journal.ETAPES)
+	ws.veins = {"waystone:stone.3_5": []}
 	check(JournalPanel.stamp_keys(far, ws).size() == all_stamps.size() - 1 and not JournalPanel.stamp_keys(far, ws).has(Journal.MOTHER_LIT)
-		and JournalPanel.stamp_keys(j, ws) == all_stamps and JournalPanel.stamp_keys(far, Waystones.new()) == all_stamps
+		and JournalPanel.stamp_keys(j, ws) == all_stamps
+		and JournalPanel.stamp_keys(far, Waystones.new()) == all_stamps.filter(func(k: String) -> bool: return k != Journal.FIRST_VEIN)
 		and JournalPanel.stamp_keys(null, null) == all_stamps, "venu après : pas de tampon « La Pierre-Mère » impossible")
 	# Inès, absente ce soir-là, revenue sans approcher la Mère : sa page à
 	# l'encre, l'épilogue et le bouton ; Espace (le saut) ne lance rien,
@@ -14020,7 +14512,7 @@ func _test_carnet_content() -> void:
 			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
-			Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -18311,7 +18803,7 @@ func _test_solo_waystone_display() -> void:
 	var was_flying := player.flying
 	var hour := server.world_time - floorf(server.world_time)
 	player.flying = true
-	_teleport(player, Vector3(lit.pos.x + 6.5, lit.pos.y + 3.0, lit.pos.z + 0.5))
+	_teleport(player, Vector3(lit.pos.x + 7.5, lit.pos.y + 3.0, lit.pos.z + 0.5)) # hors de BEAM_NEAR.x
 	# Les allumages du test précédent, finis.
 	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS
 	await _frames(1)
@@ -18336,8 +18828,8 @@ func _test_solo_waystone_display() -> void:
 		var t: Transform3D = beams.get_drawn(i)["transform"]
 		if t.origin.is_equal_approx(Vector3(top.x + 0.5, top.y + 1.0, top.z + 0.5)):
 			at_stone = i
-	check(at_stone >= 0 and is_equal_approx((beams.get_drawn(at_stone)["transform"] as Transform3D).basis.y.length(), WS.BEAM_HEIGHT)
-		and (beams.get_drawn(at_stone)["custom"] as Color).a > 0.99, "le rayon franc sur la pierre rallumée")
+	check(at_stone >= 0 and is_equal_approx((beams.get_drawn(at_stone)["transform"] as Transform3D).basis.y.length(), WS.BEAM_SIZE)
+		and (beams.get_drawn(at_stone)["custom"] as Color).a > 0.0, "la lueur sur la pierre rallumée")
 	server.set_world_time(floorf(server.world_time) + 1.42)
 	await _frames(3)
 	check(_game.sky.daylight >= WS.BEAM_HIDE_DAYLIGHT and beams.get_drawn_count() == expected.call(_game.sky.daylight),
@@ -18366,8 +18858,8 @@ func _test_solo_waystone_display() -> void:
 		if (beams.get_drawn(i)["transform"] as Transform3D).origin.is_equal_approx(Vector3(top.x + 0.5, top.y + 1.0, top.z + 0.5)):
 			rising = i
 	check(beams.get_drawn_count() == night and rising >= 0
-		and is_equal_approx((beams.get_drawn(rising)["transform"] as Transform3D).basis.y.length(), WS.BEAM_HEIGHT / 2.0),
-		"puis le rayon monte")
+		and is_equal_approx((beams.get_drawn(rising)["transform"] as Transform3D).basis.y.length(), WS.BEAM_SIZE / 2.0),
+		"puis la lueur s'ouvre")
 	beams.freeze_elapsed = WS.IGNITE_SPIRAL_SECONDS + WS.IGNITE_BEAM_SECONDS
 	await _frames(2)
 	beams.freeze_elapsed = -1.0
@@ -19374,9 +19866,9 @@ func _test_map_waystones() -> void:
 		"sans pierres : rien sur la carte")
 	check(MapView.legend_entries().size() == 5 and MapView.legend_entries(true).size() == 5 + MapView.LEGEND_STONES.size(),
 		"légende : les biomes, puis les symboles des pierres")
-	var symbols: Array = MapView.legend_entries(true).slice(5).map(func(e: Dictionary) -> String: return e["symbol"])
-	check(symbols == [MapView.LAYER_STONE, MapView.LAYER_STONE_LIT, MapView.LAYER_MOTHER, MapView.LAYER_ZONE],
-		"légende : losange, losange plein, étoile, zone tramée")
+	var symbols: Array = MapView.legend_entries(true).slice(5).map(func(e: Dictionary) -> String: return e.get("symbol", ""))
+	check(symbols == [MapView.LAYER_STONE, MapView.LAYER_STONE_LIT, MapView.LAYER_MOTHER, MapView.LAYER_VEIN_ZONE, MapView.LAYER_ZONE,
+		MapView.LAYER_VEIN, ""], "légende : losange, losange plein, étoile, début d'un filon, zone tramée, rocher veiné")
 	# 1 pierre, seulement révélée : sa zone, jamais la pierre ; la Mère.
 	var one := Waystones.from_network({"stones": [{"key": "waystone:stone.3_5", "pos": Vector3i(842, 71, 1360),
 		"region": "waystone:marsh", "biome": "waystone:marsh", "offering": Blocks.CLAY, "amount": 6,

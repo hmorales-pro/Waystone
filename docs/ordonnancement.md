@@ -133,8 +133,12 @@ fini à 29 : aucun décalage.
 
 Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle (fait) : `WIND_SALT` **15**
 (11), `DANGER_SALT` **16** (15), `FEATURE_SALT` **17** (14). Ce dernier ne change plus
-jamais : il place des blocs dans des mondes sauvegardés. Un test vérifie que tous les
-sels sont différents.
+jamais : il place des blocs dans des mondes sauvegardés. `VEIN_SALT` **18** : les filons des
+pierres de chemin (`world/vein_sites.gd`, décor calculé, aucun bloc posé). Un test vérifie que
+tous les sels sont différents.
+
+« Filon » désigne désormais ces rochers veinés. Les filons de minerai des packs du jalon 14
+(`docs/plan_jalon14.md`) s'appelleront **gisements** à l'écran et dans leurs textes.
 
 ### 3.3 L'entrée dans un monde
 

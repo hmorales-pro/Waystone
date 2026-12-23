@@ -531,6 +531,26 @@ func _run_host() -> void:
 		return _fail("préparation de la Pierre-Mère : %d pierre(s) rallumée(s) par « %s », Mère %s"
 			% [by_tiers, TIERS_NICK, "embrasée" if keeper.state.mother.lit else "endormie"])
 	_log("« %s » a rallumé %d pierre(s) d'autres biomes ; la Mère attend la cinquième" % [TIERS_NICK, by_tiers])
+	# Filons : l'hôte lit un rocher d'une autre pierre ; le client en verra le
+	# trait avant que son offrande lui arrive (même canal, dans l'ordre).
+	var vein: Waystones.Stone = null
+	var rock := {}
+	for key: String in ws_keys:
+		var s: Waystones.Stone = keeper.state.stones[key]
+		if s != stone and not s.lit and not s.found and vein == null:
+			for r: Dictionary in keeper.state.veins.get(key, []):
+				if keeper.shows_rock(r["pos"]) and not s.has_seen(r["pos"].x, r["pos"].z):
+					vein = s
+					rock = r
+	if vein == null:
+		return _fail("aucun rocher de filon à lire")
+	_teleport_host(player, Vector3(rock["pos"]) + Vector3(0.5, 3.0, 0.5))
+	t0 = Time.get_ticks_msec()
+	while not vein.has_seen(rock["pos"].x, rock["pos"].z) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not vein.has_seen(rock["pos"].x, rock["pos"].z):
+		return _fail("le serveur n'a pas noté le rocher lu par l'hôte")
+	_log("rocher de filon lu par l'hôte (%s)" % vein.key)
 	var stone_events: Array = []
 	_game.waystone_received.connect(func(k: String, event: String) -> void: stone_events.append([k, event]))
 	var cards_before: int = _game.hud.text_cards_shown
@@ -892,6 +912,10 @@ func _run_client() -> void:
 	var have: int = _game.inventory.get_count(offer_id)
 	if have < stone.amount:
 		return _fail("offrande de l'hôte non reçue (%d × %s)" % [have, Blocks.text_key(offer_id)])
+	# Le rocher lu par l'hôte est sur la carte du client.
+	if not _vein_seen(ws):
+		return _fail("le rocher lu par l'hôte n'est pas arrivé chez le client")
+	_log("le trait du rocher lu par l'hôte est sur la carte du client")
 	var spot := offer_spot(world, stone)
 	var fly_from := player.global_position
 	var t_fly := Time.get_ticks_msec()
@@ -1102,7 +1126,9 @@ func _run_client() -> void:
 	if _game.journal.entry_of(Journal.ETAPES, Journal.MOTHER_LIT).get(Journal.ENTRY_ABSENT) != false \
 			or _card_seen(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY)):
 		return _fail("présent à l'embrasement : rien ne devrait lui être annoncé au retour")
-	_log("reconnexion : la Pierre-Mère embrasée, pas d'annonce d'absence")
+	if not _vein_seen(back_ws) or back_ws.veins.is_empty():
+		return _fail("filons perdus à la reconnexion")
+	_log("reconnexion : la Pierre-Mère embrasée, pas d'annonce d'absence, les filons et le rocher noté")
 	# La barre revient du serveur, rendue valide, puis complétée par le bloc
 	# ramassé s'il n'y est pas.
 	var expected_bar := Hotbar.new()
@@ -1118,6 +1144,17 @@ func _run_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Vrai si la copie `ws` des pierres a un rocher noté, et que ce rocher est de la
+## liste reçue avec le monde.
+func _vein_seen(ws: Waystones) -> bool:
+	for key: String in ws.stones:
+		for e: Array in (ws.stones[key] as Waystones.Stone).seen:
+			for r: Dictionary in ws.veins.get(key, []):
+				if r["pos"].x == e[0] and r["pos"].z == e[1] and r["heading"] == e[2]:
+					return true
+	return false
 
 
 # --- Glanage (jalon 10) -----------------------------------------------------------------
