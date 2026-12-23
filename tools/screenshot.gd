@@ -169,9 +169,10 @@ const PISTE_MAX_FRAMES := 600
 ## les autres captures : Hud.learning_shown). 0a : au menu ; puis en partie, dès
 ## l'arrivée : 0b sac vide, « prendre » et la ligne de la page ; 0c clic droit
 ## sans rien à poser ; 0d un bloc en main, les deux gestes ; 0e pareil en
-## troisième personne ; 0f la page, 0g la même sur Mac ; 0h la pause. Regard
-## vers le sol (LEARN_PITCH), jusqu'à viser un bloc.
-const LEARN_SHOTS := ["0b_aide_main_vide", "0c_rien_a_poser", "0d_aide_bloc_en_main", "0e_aide_troisieme_personne",
+## troisième personne ; 0f la page, 0g la même sur Mac ; 0h la pause ; 0i, prise
+## la première : un clic regard à l'horizontale, aucun bloc à portée. Regard
+## ensuite vers le sol (LEARN_PITCH), jusqu'à viser un bloc.
+const LEARN_SHOTS := ["0i_aucun_bloc_a_portee", "0b_aide_main_vide", "0c_rien_a_poser", "0d_aide_bloc_en_main", "0e_aide_troisieme_personne",
 	"0f_page_touches", "0g_page_touches_mac", "0h_pause"]
 const LEARN_PITCH := -0.5
 const LEARN_SETTLE_FRAMES := 40
@@ -1801,6 +1802,15 @@ func _learn_shots(game: Node, player: Player) -> void:
 	hud.set_pistes_shown(true)
 	server.set_world_time(_time)
 	await _wait_piste(hud, "waystone:piste.break")
+	if _wants(["0i_aucun_bloc_a_portee"]):
+		player.head.rotation.x = 0.0
+		await _settle(LEARN_SETTLE_FRAMES)
+		hand.press_break()
+		if hud.aim_help.message() != BlockInteraction.NO_BLOCK_TEXT:
+			_failures += 1
+			push_error("0i_aucun_bloc_a_portee : un bloc est visé (%s)" % [hand.target])
+		await _settle(LEARN_SETTLE_FRAMES / 2)
+		await _shot_ui("0i_aucun_bloc_a_portee")
 	player.head.rotation.x = LEARN_PITCH
 	await _wait_gestures(hud, 1, "0b_aide_main_vide")
 	await _shot("0b_aide_main_vide")
@@ -1813,7 +1823,6 @@ func _learn_shots(game: Node, player: Player) -> void:
 	if hand.held_block() != Blocks.drop_of(original):
 		_failures += 1
 		push_error("0d_aide_bloc_en_main : la case n'a pas suivi le bloc pris")
-	hud.aim_help._message_left = 0.0
 	# Le trou doit se voir : sur une machine chargée, le maillage tarde.
 	await _wait_seconds(LEARN_MESH_SECONDS)
 	await _wait_gestures(hud, 2, "0d_aide_bloc_en_main")

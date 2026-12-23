@@ -40,6 +40,7 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 
 func _ready() -> void:
+	ScreenScale.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()

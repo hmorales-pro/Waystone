@@ -606,8 +606,8 @@ func _photo_input(event: InputEvent) -> void:
 	if click_only_recaptures(event, _has_focus()):
 		player.set_mouse_captured(true)
 	elif event is InputEventMouseMotion and player.is_mouse_captured():
-		look_photo(_photo_pitch - event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY,
-			_photo_yaw - event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
+		var turn := Player.look_turn(event)
+		look_photo(_photo_pitch - turn.y, _photo_yaw - turn.x)
 	elif event.is_action_pressed("photo_mode") or event.is_action_pressed("pause"):
 		leave_photo()
 	elif event.is_action_pressed("photo_names"):

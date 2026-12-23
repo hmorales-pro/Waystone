@@ -106,9 +106,9 @@ Ce qui existe :
 
 ## Contrôles
 
-L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui de la case choisie**. Tant qu'on apprend, le jeu le rappelle sous le viseur ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi. Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
+L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui de la case choisie**. Tant qu'on apprend, le jeu le rappelle sous le viseur ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi (viser trop loin : seulement le temps d'apprendre). Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
 
-Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et la case se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette).
+Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et la case se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette). Sur un écran Retina, l'interface grandit avec la fenêtre : agrandie ou en plein écran, les textes retrouvent leur taille normale.
 
 | Touche | Action |
 |---|---|
@@ -119,7 +119,7 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | Ctrl | descendre en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
 | Clic gauche | prendre le bloc visé (maintenir pour enchaîner) ; sur une bête : la faire fuir |
-| Clic droit | poser le bloc de la case choisie |
+| Clic droit | poser le bloc de la case choisie (maintenir pour enchaîner) |
 | 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
 | Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
 | E (en visant un totem) | gérer la base |

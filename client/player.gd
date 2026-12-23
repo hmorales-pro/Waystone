@@ -249,12 +249,19 @@ func is_covered() -> bool:
 	return false
 
 
+## Ce dont la souris tourne le regard (radians), en pixels de l'écran : la taille
+## de l'interface (ScreenScale) n'y change rien.
+static func look_turn(event: InputEventMouseMotion) -> Vector2:
+	return event.screen_relative * WS.PLAYER_MOUSE_SENSITIVITY
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if is_photo_mode() or controls_paused():
 		return
 	if event is InputEventMouseMotion and is_mouse_captured():
-		rotate_y(-event.relative.x * WS.PLAYER_MOUSE_SENSITIVITY)
-		head.rotate_x(-event.relative.y * WS.PLAYER_MOUSE_SENSITIVITY)
+		var turn := look_turn(event)
+		rotate_y(-turn.x)
+		head.rotate_x(-turn.y)
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
 		return
 	if not keys_active():

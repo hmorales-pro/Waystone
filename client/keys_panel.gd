@@ -27,9 +27,10 @@ const NEEDS_PRESET := {NEEDS_FLIGHT: WS.RULES_BALADE, NEEDS_APPETITE: WS.RULES_V
 const GROUPS: Array[Array] = [
 	[
 		{"title": "Prendre et poser", "rows": [
-			{"keys": ["break_block"], "text": "prendre le bloc visé ; garder : enchaîner"},
+			{"keys": ["break_block"], "text": "prendre le bloc visé"},
 			{"keys": ["place_block"], "text": "poser le bloc de la case choisie"},
-			{"keys": ["slot_1", "à", "slot_9", "ou", "hotbar_next"], "text": "choisir la case, donc le bloc à poser",
+			{"keys": ["break_block", "ou", "place_block"], "text": "garder appuyé : en prendre, en poser plusieurs"},
+			{"keys": ["slot_1", "à", "slot_9", "ou", "hotbar_next"], "text": "choisir la case, en bas de l'écran",
 				"also": ["slot_2", "slot_3", "slot_4", "slot_5", "slot_6", "slot_7", "slot_8", "hotbar_prev"]},
 		]},
 		{"title": "Se déplacer", "rows": [
@@ -43,6 +44,7 @@ const GROUPS: Array[Array] = [
 		{"title": "Mode photo", "rows": [
 			{"keys": ["photo_mode"], "text": "entrer, sortir"},
 			{"keys": ["photo_capture", "ou", "break_block"], "text": "faire la photo"},
+			{"keys": ["move_forward", "move_left", "move_back", "move_right"], "text": "déplacer la caméra"},
 			{"keys": ["jump", "descend"], "text": "monter, descendre la caméra"},
 			{"keys": ["hotbar_next"], "text": "voir de plus près, de plus loin"},
 			{"keys": ["photo_names"], "text": "montrer ou non les pseudos"},
@@ -50,13 +52,13 @@ const GROUPS: Array[Array] = [
 	],
 	[
 		{"title": "Sac, carte et carnet", "rows": [
-			{"keys": ["toggle_bag"], "text": "sac : ranger la barre, fabriquer"},
+			{"keys": ["toggle_bag"], "text": "sac : voir tous ses blocs, en mettre un dans la case choisie, fabriquer"},
 			{"keys": ["toggle_map"], "text": "carte"},
 			{"keys": ["toggle_journal"], "text": "carnet de route"},
 			{"keys": ["eat"], "text": "manger", "needs": NEEDS_APPETITE},
 		]},
 		{"title": "Bêtes, bases et radeau", "rows": [
-			{"keys": ["interact"], "text": "agir sur la bête, la pierre ou le totem visé ; tenir ou lâcher la barre du radeau"},
+			{"keys": ["interact"], "text": "agir sur la bête, la pierre ou le totem visé ; mener un radeau, ou le laisser"},
 			{"keys": ["break_block"], "text": "sur une bête : la faire fuir", "needs": NEEDS_BEASTS},
 			{"keys": ["summon_raft"], "text": "appeler son radeau sur l'eau visée"},
 			{"keys": ["go_home"], "text": "retourner à sa base"},
@@ -73,8 +75,8 @@ const GROUPS: Array[Array] = [
 const TITLE := "Touches"
 ## Une ligne de plus sur Mac. Le clic droit d'un pavé tactile : deux doigts
 ## (réglage d'usine de macOS), ou ctrl + clic (Godot en fait un clic droit) ;
-## glisser deux doigts n'y tourne pas la molette de la barre.
-const MAC_NOTE := "Pavé tactile : {place_block} à deux doigts (ou ctrl + clic) ; case de la barre avec {slot_1} à {slot_9}."
+## glisser deux doigts n'y tourne pas la molette.
+const MAC_NOTE := "Pavé tactile : {place_block} à deux doigts (ou ctrl + clic) ; choisir une case avec {slot_1} à {slot_9}."
 const REVIEW_TEXT := "Revoir l'aide"
 const REVIEWED_TEXT := "Aide remise sous le viseur"
 const CLOSE_TEXT := "Fermer ({pause})"
@@ -89,8 +91,9 @@ const SCREEN_MARGIN := 12.0
 const MARGIN := 18
 const WIDTH := 1040.0
 const COLUMN_GAP := 32
-const GROUP_GAP := 10
-const ROW_GAP := 4
+const GROUP_GAP := 8
+const ROW_GAP := 3
+const KEYS_GAP := 10
 const KEYS_WIDTH := 130.0
 const GLYPH_HEIGHT := 23.0
 const TITLE_FONT_SIZE := 22
@@ -252,7 +255,7 @@ func _column(groups: Array) -> VBoxContainer:
 		box.add_child(_label(group["title"], HEADING_FONT_SIZE, HEADING_COLOR))
 		for r: Dictionary in group["rows"]:
 			var line := HBoxContainer.new()
-			line.add_theme_constant_override("separation", GROUP_GAP)
+			line.add_theme_constant_override("separation", KEYS_GAP)
 			var keys := InputGlyph.row(r["keys"], GLYPH_HEIGHT, FONT_SIZE)
 			keys.custom_minimum_size.x = KEYS_WIDTH
 			line.add_child(keys)

@@ -21,6 +21,7 @@ var _gestures: Array[Dictionary] = []
 var _built: Array = []
 var _message := ""
 var _message_left := 0.0
+var _message_done := Callable()
 
 
 func _ready() -> void:
@@ -56,11 +57,18 @@ func place(first_person: bool, below_hint: bool) -> void:
 	grow_vertical = Control.GROW_DIRECTION_END
 
 
-## Réponse à un clic sans effet, WS.AIM_MESSAGE_SECONDS s.
-func say(text: String) -> void:
+## Réponse à un clic sans effet, WS.AIM_MESSAGE_SECONDS s ; moins si `done`
+## (sans argument) devient vrai : elle ne vaut plus, et cacherait les gestes.
+func say(text: String, done: Callable = Callable()) -> void:
 	print("[HUD] ", text)
 	_message = text
 	_message_left = WS.AIM_MESSAGE_SECONDS
+	_message_done = done
+
+
+## La réponse ne vaut plus (un bloc pris ou posé, une autre case choisie).
+func clear_message() -> void:
+	_message = ""
 
 
 ## À chaque image. `gestures` : [{"keys": rangée d'InputGlyph.row, "text"}],
@@ -69,8 +77,8 @@ func say(text: String) -> void:
 func update(delta: float, gestures: Array[Dictionary], shown: bool) -> void:
 	_gestures = gestures
 	_message_left -= delta
-	if not shown or _message_left <= 0.0:
-		_message = ""
+	if not shown or _message_left <= 0.0 or _message_done.is_valid() and _message_done.call():
+		clear_message()
 	var content: Array = [_message] if not _message.is_empty() else gestures
 	if not shown:
 		modulate.a = 0.0

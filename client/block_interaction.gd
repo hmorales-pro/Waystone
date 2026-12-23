@@ -35,6 +35,9 @@ signal block_placed(id: int, first: bool)
 ## Un clic n'a rien pu faire, et rien n'est parti au serveur : pourquoi, et quoi
 ## faire. Au plus une fois par appui.
 signal refused(text: String)
+## Un appui n'a trouvé aucun bloc à portée (pour poser : un bloc en main). Le HUD
+## n'y répond que le temps d'apprendre.
+signal missed(placing: bool)
 
 ## Ce que la case choisie permet de poser (in_hand) : son bloc ; rien, mais une
 ## autre case le permet ; rien dans la barre, mais dans le sac ; rien du tout.
@@ -47,6 +50,8 @@ const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
+## Réponse du HUD à un clic sans bloc à portée (missed).
+const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
 
 var player: Player
 ## Barre de blocs (WS.HOTBAR_SIZE cases) et case choisie.
@@ -85,8 +90,9 @@ var gesture_tool := ""
 var _target_beast: AnimalView
 ## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
 ## l'inventaire : {"id", "way" (+1 prise, -1 pose), "count" (nombre avant),
-## "press", "until" (ms)}. En solo et chez l'hôte la réponse vient pendant
-## l'appel ; chez un client distant, un peu après.
+## "pos", "left" (bloc que l'action y laisse), "press", "until" (ms)}. En solo
+## et chez l'hôte la réponse vient pendant l'appel ; chez un client distant, un
+## peu après.
 var _asked: Array[Dictionary] = []
 ## Numéro de l'appui en cours, du dernier qui a réussi, et ce que l'appui en
 ## cours a déjà dit ou essayé.
@@ -162,22 +168,31 @@ func _on_inventory_changed() -> void:
 	_settle_asked()
 
 
-## Note une prise (`way` 1) ou une pose (-1) du bloc `id` juste avant de la
-## demander au serveur. Le totem, sans compte, n'en est pas.
-func _ask(id: int, way: int) -> void:
+## Note une prise (`way` 1) ou une pose (-1) du bloc `id` en `pos`, juste avant
+## de la demander au serveur. Le totem, sans compte, n'en est pas.
+func _ask(id: int, way: int, pos: Vector3i) -> void:
 	if not Blocks.is_placeable(id) or Blocks.is_unlimited(id) or _inventory == null:
 		return
 	_asked.append({"id": id, "way": way, "count": _inventory.get_count(id), "press": _press,
-		"until": Time.get_ticks_msec() + int(WS.BLOCK_CONFIRM_SECONDS * 1000.0)})
+		"pos": pos, "left": Blocks.AIR if way > 0 else id, "until": Time.get_ticks_msec() + int(WS.BLOCK_CONFIRM_SECONDS * 1000.0)})
 
 
 ## L'inventaire vient de changer : si c'est l'effet d'une prise ou d'une pose
 ## demandée, elle est faite. Un bloc pris la main vide (case choisie sans rien à
 ## poser, donc jamais celle du totem) amène sa case dans la main, comme la
 ## molette le ferait : le clic droit le pose aussitôt.
+## Une demande refusée n'attend plus rien : le monde n'est pas dans l'état
+## qu'elle devait laisser (en solo, il n'a pas changé ; chez un client distant,
+## le serveur a annulé la prédiction). Sans quoi le gain suivant du même bloc
+## (une fabrication) passerait pour elle.
 func _settle_asked() -> void:
+	var world := _world()
+	if _asked.is_empty() or world == null:
+		_asked.clear()
+		return
 	var now := Time.get_ticks_msec()
-	_asked = _asked.filter(func(a: Dictionary) -> bool: return now < a["until"])
+	_asked = _asked.filter(func(a: Dictionary) -> bool:
+		return now < a["until"] and world.get_block(a["pos"]) == a["left"])
 	var settled := {}
 	for a in _asked:
 		if (_inventory.get_count(a["id"]) - int(a["count"])) * int(a["way"]) > 0:
@@ -465,7 +480,11 @@ func press_break() -> bool:
 
 ## Demande au serveur de casser le bloc visé. Renvoie false si rien à casser.
 func try_break() -> bool:
+	var again := _press_tried
+	_press_tried = true
 	if target == null:
+		if not again:
+			missed.emit(false)
 		return false
 	var pos: Vector3i = target
 	if pos.y < WS.MIN_BREAKABLE_Y:
@@ -479,13 +498,15 @@ func try_break() -> bool:
 		# prédire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position))
+	if not Blocks.is_breakable(current):
+		return false # déjà pris : deux clics avant que la visée soit recalculée
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
 		# Inventaire plein : le serveur refuserait.
 		var drop := Blocks.drop_of(current)
 		_refuse(FULL_TEXT % [player.inventory.get_count(drop), Blocks.get_display_name(drop)])
 		return false
 	var tool := ToolEffects.tool_for(player.inventory, current)
-	_ask(Blocks.drop_of(current), 1)
+	_ask(Blocks.drop_of(current), 1, pos)
 	_predict(pos, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	_send_gesture(WS.GESTURE_DIG, tool)
@@ -494,27 +515,23 @@ func try_break() -> bool:
 
 ## Demande au serveur de poser le bloc choisi devant le bloc visé. Rien à poser
 ## (case vide, ou son bloc à 0 : la case le garde, grisé) : on le dit, même sans
-## rien viser.
+## rien viser. Bouton gardé, plus rien n'est dit : on vient de poser son dernier
+## bloc, ou l'on bâtit en reculant et la place se libère d'elle-même.
 func try_place() -> bool:
 	var again := _press_tried
 	_press_tried = true
 	var block := held_block()
 	if block == Blocks.AIR:
-		match in_hand():
-			InHand.OTHER_SLOT:
-				_refuse(OTHER_SLOT_TEXT)
-			InHand.BAG_ONLY:
-				_refuse(BAG_ONLY_TEXT)
-			_:
-				_refuse(NOTHING_TEXT)
+		if not again:
+			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))
 		return false
 	if target_place == null:
+		if not again:
+			missed.emit(true)
 		return false
 	var pos: Vector3i = target_place
 	if _is_own_place(pos):
-		# On ne s'emmure pas soi-même. Bouton gardé (on bâtit en reculant) : la
-		# place se libère d'elle-même, rien à dire.
-		if not again:
+		if not again: # on ne s'emmure pas soi-même
 			_refuse(OWN_PLACE_TEXT)
 		return false
 	if player.waystones.guard_contains(pos):
@@ -522,7 +539,7 @@ func try_place() -> bool:
 		# serveur, rien à prédire ni à retirer de l'inventaire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
-	_ask(block, -1)
+	_ask(block, -1, pos)
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
 	_send_gesture(WS.GESTURE_PLACE)

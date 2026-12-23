@@ -288,6 +288,7 @@ func _run() -> void:
 	_test("carnet : content/waystone/carnet.json complet et en clés texte", _test_carnet_content)
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	_test("page des touches : toutes les actions, rien en dur, selon le monde ; dessins", _test_keys_page)
+	_test("écran Retina : l'interface grandit avec la fenêtre, pas la vitesse du regard", _test_screen_scale)
 	_test("aide sous le viseur : apprise, gardée dans le profil, à revoir, profil illisible intact", _test_gesture_lessons)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
 	_test("carnet à l'écran : construit et rempli sans affichage (vide, complet, inconnues)", _test_journal_panel_build)
@@ -18231,6 +18232,17 @@ func _test_keys_page() -> void:
 	check("manger" in voyage and not "voler, se poser" in voyage and not "en vol : monter, descendre" in voyage,
 		"Voyage : manger, pas de vol")
 	check("voler, se poser (en Balade)" in menu and "manger (en Voyage)" in menu, "au menu : dans quels mondes")
+	# Une touche qui fait autre chose en mode photo y a aussi sa ligne ; « barre »
+	# voudrait dire deux choses (les cases, le radeau) : pas sur cette page.
+	var in_photo: Array = []
+	for column in KeysPanel.GROUPS:
+		for group: Dictionary in column:
+			if group["title"] == "Mode photo":
+				for r: Dictionary in group["rows"]:
+					in_photo.append_array(r["keys"])
+	check(["move_forward", "move_left", "move_back", "move_right", "jump", "descend"].all(func(a: String) -> bool:
+		return a in in_photo), "mode photo : toutes les touches de la caméra")
+	check(not Array(menu).any(func(t: String) -> bool: return "barre" in t) and not "barre" in KeysPanel.MAC_NOTE, "pas de « barre » à deux sens")
 	panel.free()
 	# La touche de la page : libre, et à la même place sur les claviers AZERTY et
 	# QWERTY (ni A, Q, Z, W, ni M).
@@ -18262,6 +18274,39 @@ func _keys_page_texts(panel: KeysPanel) -> PackedStringArray:
 			for r: Dictionary in group["rows"]:
 				out.append(r["text"])
 	return out
+
+
+## Écran d'échelle 2 (Mac Retina) : l'interface double en plein écran, jamais au
+## prix de la place qu'a la fenêtre du projet ; ailleurs, rien ne change. La
+## vitesse du regard n'en dépend pas.
+func _test_screen_scale() -> void:
+	var shown := func(pixels: Vector2i, scale: float) -> float: return ScreenScale.scale_for(pixels, scale)
+	check(shown.call(Vector2i(1280, 720), 2.0) == 1.0 and shown.call(Vector2i(800, 500), 2.0) == 1.0,
+		"fenêtre du projet, ou plus petite : inchangée")
+	check(shown.call(Vector2i(3024, 1964), 2.0) == 2.0 and shown.call(Vector2i(6000, 4000), 2.0) == 2.0,
+		"plein écran d'un Mac Retina : l'échelle de l'écran, pas plus")
+	check(shown.call(Vector2i(2000, 1250), 2.0) == 1.5, "fenêtre agrandie : entre les deux, par pas")
+	check(shown.call(Vector2i(3840, 2160), 1.0) == 1.0, "écran ordinaire : inchangé, même en grand")
+	var size_before := root.size
+	var scale_before := root.content_scale_factor
+	var node := ScreenScale.new()
+	node.screen_scale = 2.0
+	root.add_child(node)
+	root.size = Vector2i(2880, 1800)
+	node.fit()
+	check(root.content_scale_factor == 2.0 and root.get_visible_rect().size == Vector2(1440, 900), "la fenêtre suit (%s)"
+		% root.get_visible_rect().size)
+	root.size = Vector2i(1280, 720)
+	node.fit()
+	check(root.content_scale_factor == 1.0, "et revient")
+	node.free()
+	root.size = size_before
+	root.content_scale_factor = scale_before
+	# Mouvement de 10 pixels d'écran, vu à travers une interface doublée.
+	var move := InputEventMouseMotion.new()
+	move.relative = Vector2(5, 0)
+	move.screen_relative = Vector2(10, 0)
+	check(Player.look_turn(move).is_equal_approx(Vector2(10.0 * WS.PLAYER_MOUSE_SENSITIVITY, 0.0)), "regard : pixels de l'écran")
 
 
 ## L'aide sous le viseur s'efface après WS.LESSON_SUCCESSES appuis réussis, pour
@@ -18431,10 +18476,10 @@ func _test_solo_learning() -> void:
 	check(hand.press_break() and hand.selected_slot == 1 and hand.held_block() == Blocks.DIRT,
 		"main vide : la case suit ce qu'on prend (case %d)" % (hand.selected_slot + 1))
 	await reset_scene.call()
-	hud.aim_help._message_left = 0.0
-	await _frames(1)
-	check(hud.aim_help.texts() == PackedStringArray(["prendre", "poser : Terre"]), "un bloc en main : les deux gestes (%s)"
-		% [hud.aim_help.texts()])
+	check(hud.aim_help.texts() == PackedStringArray(["prendre", "poser : Terre"]),
+		"un bloc en main : les deux gestes, à la place de la réponse d'avant (%s)" % [hud.aim_help.texts()])
+	await _check_aim_help_places(player, hud)
+	await _check_aim_missed(player, hud)
 	var place_known: int = hud.lessons._done[GestureLessons.PLACE]
 	check(hand.press_place() and _game.world.get_block(free) == Blocks.DIRT and hud.lessons._done[GestureLessons.PLACE] == place_known + 1,
 		"clic droit : posé, et compté")
@@ -18444,6 +18489,23 @@ func _test_solo_learning() -> void:
 		await reset_scene.call()
 		check(hand.press_break() if i == 0 else hand.try_break(), "terre prise (%d)" % (i + 1))
 	check(hud.lessons._done[GestureLessons.TAKE] == taken + 1, "clic gauche gardé : un seul appui compté")
+	# Deux clics dans la même image : le second trouve la place vide, sans un mot.
+	await reset_scene.call()
+	said.clear()
+	check(hand.press_break() and not hand.press_break() and said.is_empty(), "double clic : pas de refus absurde (%s)" % [said])
+	# Son dernier bloc posé, le bouton encore gardé : c'est réussi, rien à dire.
+	give.call({"waystone:dirt": 1})
+	hand.select_slot(1)
+	await reset_scene.call()
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648) # un vrai clic, au centre de l'écran
+	_mouse_button(MOUSE_BUTTON_RIGHT, true)
+	await _frames(int(WS.BLOCK_ACTION_REPEAT * 60.0 * 2.5))
+	_mouse_button(MOUSE_BUTTON_RIGHT, false)
+	await _frames(1)
+	root.size = headless_size
+	check(_game.world.get_block(free) == Blocks.DIRT and hand.held_block() == Blocks.AIR and said.is_empty()
+		and hud.aim_help.message().is_empty(), "dernier bloc posé, clic droit gardé : pas de refus (%s)" % [said])
 
 	# Elle ne suit pas : un bloc possédé en main, le totem, un présent, une fabrication.
 	give.call({"waystone:stone": 5})
@@ -18459,6 +18521,25 @@ func _test_solo_learning() -> void:
 	check(hand.selected_slot == 6, "bloc reçu sans l'avoir pris (présent, arrivée) : la case ne bouge pas")
 	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and _game.inventory.get_count(Blocks.PLANKS) == 4
 		and hand.selected_slot == 6 and hand.held_block() == Blocks.AIR, "fabrication : la case ne bouge pas")
+	# Une prise, puis une pose, refusées par le serveur (ici, trop loin) : ce que la
+	# fabrication donne ou coûte juste après ne passe pas pour elles.
+	var far := ground + Vector3i(0, 0, 3 * int(WS.PLAYER_REACH))
+	var far_raw: int = _game.world.edits.get_raw_block(far)
+	var far_block: int = _game.world.get_block(far)
+	server._set_block(far, Blocks.PLANKS)
+	hud.lessons.reset()
+	give.call({"waystone:log": 3})
+	hand.target = far
+	check(hand.press_break() and _game.world.get_block(far) == Blocks.PLANKS, "planches trop loin : refusées")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and hand.selected_slot == 6
+		and hud.lessons.untouched(), "puis fabriquées : ni la case, ni le compte ne bougent (case %d)" % (hand.selected_slot + 1))
+	hand.select_slot(hand.hotbar.slots.find(Blocks.LOG))
+	hand.target_place = far + Vector3i.UP
+	check(hand.held_block() == Blocks.LOG and hand.press_place() and _game.inventory.get_count(Blocks.LOG) == 2, "tronc trop loin : refusé")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and hud.lessons.untouched(), "puis fabriqué avec : pas une pose")
+	_game.world.apply_block_change(far, far_raw if far_raw >= 0 else far_block)
+	give.call({"waystone:sand": 2})
+	hand.select_slot(6)
 
 	# Rien dans cette case, mais dans une autre ; puis seulement dans le sac.
 	said.clear()
@@ -18467,6 +18548,10 @@ func _test_solo_learning() -> void:
 	hand.press_place()
 	hand.try_place()
 	check(said == [KeyLabels.fill(BlockInteraction.OTHER_SLOT_TEXT)], "case vide : choisir une autre case, une fois (%s)" % [said])
+	var answer := hud.aim_help.message()
+	hand.select_slot(hand.hotbar.slots.find(Blocks.SAND))
+	check(answer == said[0] and hud.aim_help.message().is_empty(), "case choisie : la réponse s'efface")
+	hand.select_slot(6)
 	give.call({})
 	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
 		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
@@ -18492,7 +18577,8 @@ func _test_solo_learning() -> void:
 	give.call({"waystone:dirt": 5})
 	await reset_scene.call()
 	said.clear()
-	check(hand.press_place(), "posé")
+	check(hud.aim_help.message() == BlockInteraction.OWN_PLACE_TEXT and hand.press_place() and hud.aim_help.message().is_empty(),
+		"posé : la réponse d'avant s'efface")
 	hand.target_place = Vector3i(player.global_position.floor())
 	check(not hand.try_place() and said.is_empty(), "clic droit gardé en bâtissant sous soi : rien à dire")
 	hand.target = Vector3i(ground.x, WS.MIN_BREAKABLE_Y - 1, ground.z)
@@ -18512,9 +18598,6 @@ func _test_solo_learning() -> void:
 	hand.press_place()
 	await _frames(1)
 	check(hud.aim_help.message() == KeyLabels.fill(BlockInteraction.NOTHING_TEXT), "les réponses aux clics restent")
-	# En troisième personne, en haut ; en mode photo, avec le reste, cachée.
-	hud.aim_help.place(false, false)
-	check(is_equal_approx(hud.aim_help.anchor_top, WS.HINT_THIRD_PERSON_TOP), "troisième personne : en haut de l'écran")
 	await _check_keys_page(player, hud)
 	# Comme avant.
 	hand.refused.disconnect(on_refused)
@@ -18525,6 +18608,91 @@ func _test_solo_learning() -> void:
 	hand.select_slot(0)
 	player.head.rotation.x = 0.0
 	await _frames(2)
+
+
+## L'aide sous le viseur, un bloc en main et les deux gestes montrés : sa place
+## selon la vue ; absente du mode photo, de la roue des émotes, d'un
+## évanouissement ; aucun geste quand une autre aide est affichée.
+func _check_aim_help_places(player: Player, hud: Hud) -> void:
+	var help := hud.aim_help
+	var rig := player.camera_rig
+	var hand := player.interaction
+	var slot := hand.selected_slot
+	check(is_equal_approx(help.anchor_top, 0.5) and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_CROSSHAIR),
+		"première personne : sous le viseur")
+	rig.set_preferred(CameraRig.Mode.THIRD)
+	await _frames(3)
+	check(is_equal_approx(help.anchor_top, WS.HINT_THIRD_PERSON_TOP) and is_zero_approx(help.offset_top), "troisième personne : en haut de l'écran")
+	hand.select_slot(Hotbar.TOTEM_SLOT)
+	await _frames(3)
+	check(not hud.hint_text().is_empty() and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_HINT), "sous l'autre aide, s'il y en a une")
+	rig.set_preferred(CameraRig.Mode.FIRST)
+	await _frames(3)
+	check(hand.target != null and hud.aim_gestures().is_empty() and help.texts().is_empty(), "le totem en main a son aide : pas les gestes")
+	hand.select_slot(slot)
+	await _frames(15)
+	check(help.visible and help.texts().size() == 2, "revenue")
+	for case: Array in [
+			["mode photo", rig.enter_photo, rig.leave_photo],
+			["roue des émotes", hud.emote_wheel.open, hud.emote_wheel.close],
+			["évanoui", player.pause_controls.bind(60.0), player.pause_controls.bind(0.0)]]:
+		(case[1] as Callable).call()
+		await _frames(2)
+		check(not help.is_visible_in_tree(), "%s : cachée" % case[0])
+		(case[2] as Callable).call()
+		await _frames(15)
+		check(help.is_visible_in_tree() and help.texts().size() == 2, "%s fini : revenue (%s)" % [case[0], help.texts()])
+
+
+## Un clic sans bloc à portée : dit une fois par appui tant que le geste
+## s'apprend, jusqu'à viser un bloc ; muet ensuite, et devant une autre aide.
+func _check_aim_missed(player: Player, hud: Hud) -> void:
+	var help := hud.aim_help
+	var hand := player.interaction
+	var slot := hand.selected_slot
+	var at_block := Vector2(player.head.rotation.x, player.rotation.y)
+	var away := Vector2.INF # une direction libre (des feuilles peuvent être au-dessus)
+	for i in 40:
+		_look(player, Vector2([1.4, 1.0, 0.6, 0.3, 0.0][i / 8], at_block.y + TAU * (i % 8) / 8.0))
+		await _frames(2)
+		if hand.target == null:
+			away = Vector2(player.head.rotation.x, player.rotation.y)
+			break
+	check(away != Vector2.INF, "une direction sans bloc à portée")
+	if away == Vector2.INF:
+		_look(player, at_block)
+		return
+	for gesture in GestureLessons.GESTURES:
+		var taking := gesture == GestureLessons.TAKE
+		var press := hand.press_break if taking else hand.press_place
+		var again := hand.try_break if taking else hand.try_place
+		_look(player, away)
+		await _frames(2)
+		check(hand.target == null and hand.held_block() != Blocks.AIR and help.texts().is_empty(), "rien de visé, un bloc en main")
+		check(not press.call() and help.message() == BlockInteraction.NO_BLOCK_TEXT, "%s dans le vide : quoi faire (« %s »)" % [gesture, help.message()])
+		help.clear_message()
+		check(not again.call() and help.message().is_empty(), "bouton gardé : pas redit")
+		press.call()
+		_look(player, at_block)
+		await _frames(2)
+		check(help.texts().size() == 2 and help.message().is_empty(), "un bloc visé : les gestes reviennent (%s)" % [help.texts()])
+		_look(player, away)
+		hand.select_slot(Hotbar.TOTEM_SLOT)
+		await _frames(2)
+		check(not press.call() and help.message().is_empty(), "une autre aide affichée : rien")
+		hand.select_slot(slot)
+		var known: int = hud.lessons._done[gesture]
+		hud.lessons._done[gesture] = WS.LESSON_SUCCESSES
+		check(not press.call() and help.message().is_empty(), "%s, appris : un clic dans le vide est muet" % gesture)
+		hud.lessons._done[gesture] = known
+	_look(player, at_block)
+	await _frames(2)
+
+
+## Tourne le regard : inclinaison (x) et cap (y), en radians.
+func _look(player: Player, angles: Vector2) -> void:
+	player.head.rotation.x = angles.x
+	player.rotation.y = angles.y
 
 
 ## La page des touches en partie : ouverte par sa touche et par la pause, seule à

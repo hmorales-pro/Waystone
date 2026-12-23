@@ -798,13 +798,11 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory.changed.connect(_check_new_recipes)
 	remember_current_items()
 	inventory.changed.connect(_check_new_items)
-	player.interaction.block_taken.connect(func(_id: int, first: bool) -> void:
-		if first:
-			lessons.succeeded(GestureLessons.TAKE))
-	player.interaction.block_placed.connect(func(_id: int, first: bool) -> void:
-		if first:
-			lessons.succeeded(GestureLessons.PLACE))
+	player.interaction.block_taken.connect(_on_gesture_done.bind(GestureLessons.TAKE))
+	player.interaction.block_placed.connect(_on_gesture_done.bind(GestureLessons.PLACE))
+	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
 	player.interaction.refused.connect(aim_help.say)
+	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	player.notice_requested.connect(notify)
@@ -1080,6 +1078,23 @@ func _update_day_line(waiting: bool) -> void:
 
 
 # --- Apprendre à prendre et à poser --------------------------------------------------
+
+## Un bloc pris ou posé : l'appui compte (une fois), et ce que l'aide répondait
+## au clic d'avant ne vaut plus.
+func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
+	aim_help.clear_message()
+	if first:
+		lessons.succeeded(gesture)
+
+
+## Un clic sans bloc à portée : on le dit tant que le geste s'apprend, s'il n'y a
+## pas d'autre aide (bête, radeau…), jusqu'à ce qu'un bloc soit visé. Ensuite, le
+## clic dans le vide reste muet.
+func _on_aim_missed(placing: bool) -> void:
+	if learning_shown and hint_text().is_empty() \
+			and not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
+		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, func() -> bool: return player.interaction.target != null)
+
 
 func _update_aim_help(delta: float, waiting: bool) -> void:
 	var shown := not waiting and not is_panel_open() and not emote_wheel.visible and not player.controls_paused()
