@@ -1492,6 +1492,20 @@ const HINT_BOTTOM_OFFSET := 150.0
 ## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
 ## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
 const HINT_THIRD_PERSON_TOP := 0.12
+## Aide sous le viseur (prendre, poser), le temps d'apprendre : un geste cesse
+## d'y être montré après LESSON_SUCCESSES appuis réussis (comptés dans le
+## profil local, GestureLessons). Haut de l'aide : AIM_HELP_BELOW_CROSSHAIR px
+## sous le viseur ; en troisième personne, AIM_HELP_BELOW_HINT px sous l'aide
+## contextuelle. Elle apparaît et s'efface en AIM_HELP_FADE s ; ce qu'elle
+## répond à un clic sans effet y reste AIM_MESSAGE_SECONDS s.
+const LESSON_SUCCESSES := 3
+const AIM_HELP_BELOW_CROSSHAIR := 34.0
+const AIM_HELP_BELOW_HINT := 34.0
+const AIM_HELP_FADE := 0.15
+const AIM_MESSAGE_SECONDS := 3.0
+## Au-delà de ce délai (s), une prise ou une pose demandée au serveur n'attend
+## plus sa confirmation (l'inventaire reçu ; BlockInteraction).
+const BLOCK_CONFIRM_SECONDS := 3.0
 ## Nom du bloc choisi, affiché juste au-dessus de la barre (px depuis le bas)
 ## pendant HOTBAR_LABEL_TIME secondes après un changement de case.
 const HOTBAR_LABEL_BOTTOM_OFFSET := 120.0

@@ -287,6 +287,8 @@ func _run() -> void:
 	_test("carnet : pistes (ordre, sauts, soir, fin)", _test_next_piste)
 	_test("carnet : content/waystone/carnet.json complet et en clés texte", _test_carnet_content)
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
+	_test("page des touches : toutes les actions, rien en dur, selon le monde ; dessins", _test_keys_page)
+	_test("aide sous le viseur : apprise, gardée dans le profil, à revoir, profil illisible intact", _test_gesture_lessons)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
 	_test("carnet à l'écran : construit et rempli sans affichage (vide, complet, inconnues)", _test_journal_panel_build)
 	_test("pierres de chemin : onglet Pierres (Mère en mots, pages au crayon, fragments, rallumage daté)",
@@ -300,6 +302,7 @@ func _run() -> void:
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
+	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
@@ -328,6 +331,7 @@ func _run() -> void:
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
 	await _test_async("bases : totem, zone protégée, panneau, retour à la base, carte", _test_solo_bases)
 	await _test_async("bases : sauvegardées avec le monde", _test_solo_bases_reload)
+	await _test_async("prendre et poser : la case suit la main vide, refus dits une fois, aide, page des touches", _test_solo_learning)
 	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
@@ -18184,6 +18188,407 @@ func _test_solo_bases_reload() -> void:
 	check(FileAccess.get_file_as_string(bases_path) == "[{\"id\": ", "et le fichier n'est pas écrasé")
 
 
+# --- Touches : apprendre à prendre et à poser, page des touches ------------------------
+
+## La page des touches ne peut pas mentir : toute action du jeu y a sa ligne,
+## aucune touche n'y est écrite en dur, et rien n'y manque ni n'y reste en trop
+## selon les règles du monde. La touche de la page n'en prend aucune autre.
+func _test_keys_page() -> void:
+	var covered := KeysPanel.covered_actions()
+	var missing := PackedStringArray()
+	for action in InputMap.get_actions():
+		if not str(action).begins_with("ui_") and not covered.has(action):
+			missing.append(action)
+	check(missing.is_empty() and covered.size() > 30, "toute action du jeu est dans la page (manque : %s)" % [missing])
+	# Aucun texte n'écrit une touche : ni une lettre seule en majuscule, ni un
+	# nom de touche ou de bouton.
+	var names := PackedStringArray()
+	for action in covered:
+		var label := KeyLabels.of(action)
+		if label.length() > 1:
+			names.append(label.to_lower())
+	var letter := RegEx.create_from_string("(^|[^\\p{L}])[A-Z0-9]([^\\p{L}]|$)")
+	var hard := PackedStringArray()
+	var entries_ok := true
+	for column in KeysPanel.GROUPS:
+		for group: Dictionary in column:
+			for r: Dictionary in group["rows"]:
+				for text: String in [r["text"], r.get("mac", "")]:
+					if letter.search(text) != null or Array(names).any(func(n: String) -> bool: return n in text.to_lower().split(" ")):
+						hard.append(text)
+				for entry: String in r["keys"] + r.get("also", []):
+					entries_ok = entries_ok and (InputMap.has_action(entry) or entry in [InputGlyph.LOOK, "à", "ou"])
+	check(hard.is_empty() and entries_ok, "aucune touche en dur, aucune action inconnue (%s)" % [hard])
+	check(names.has("tab") and letter.search("vue (V)") != null and letter.search("Émotes à deux") == null, "le contrôle lui-même")
+	var panel := KeysPanel.new()
+	panel.rules = WorldRules.with_preset(WS.RULES_BALADE)
+	var balade := _keys_page_texts(panel)
+	panel.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
+	var voyage := _keys_page_texts(panel)
+	panel.rules = null
+	var menu := _keys_page_texts(panel)
+	check("voler, se poser" in balade and not "manger" in balade, "Balade : voler, rien à manger")
+	check("manger" in voyage and not "voler, se poser" in voyage and not "en vol : monter, descendre" in voyage,
+		"Voyage : manger, pas de vol")
+	check("voler, se poser (en Balade)" in menu and "manger (en Voyage)" in menu, "au menu : dans quels mondes")
+	panel.free()
+	# La touche de la page : libre, et à la même place sur les claviers AZERTY et
+	# QWERTY (ni A, Q, Z, W, ni M).
+	var key: InputEventKey = InputMap.action_get_events("toggle_keys")[0]
+	var shared := PackedStringArray()
+	for action in covered:
+		for e in InputMap.action_get_events(action):
+			if action != "toggle_keys" and e is InputEventKey and (e.physical_keycode == key.physical_keycode
+					or e.keycode == key.physical_keycode):
+				shared.append(action)
+	check(shared.is_empty() and not key.physical_keycode in [KEY_NONE, KEY_A, KEY_Q, KEY_Z, KEY_W, KEY_M],
+		"touche de la page : à elle seule, même place partout (%s)" % [shared])
+	# Rangée des chiffres : le chiffre, jamais le signe d'un AZERTY (« & »).
+	check(KeyLabels.is_digit_key(KEY_1) and KeyLabels.is_digit_key(KEY_9) and not KeyLabels.is_digit_key(KEY_T)
+		and KeyLabels.of("slot_1") == "1" and KeyLabels.of("slot_9") == "9", "cases 1 à 9 : leur chiffre")
+	# Dessins : le bon bouton, la touche avec son libellé.
+	check(InputGlyph.kind_of("break_block") == InputGlyph.Kind.MOUSE_LEFT and InputGlyph.kind_of("place_block") == InputGlyph.Kind.MOUSE_RIGHT
+		and InputGlyph.kind_of("hotbar_next") == InputGlyph.Kind.WHEEL and InputGlyph.kind_of("jump") == InputGlyph.Kind.KEY,
+		"dessins : clic gauche, clic droit, molette, touche")
+	var glyph := InputGlyph.for_action("jump")
+	check(glyph.label == KeyLabels.of("jump") and glyph.custom_minimum_size.x > glyph.custom_minimum_size.y, "touche : son libellé")
+	glyph.free()
+
+
+func _keys_page_texts(panel: KeysPanel) -> PackedStringArray:
+	var out := PackedStringArray()
+	for column in panel.shown_groups():
+		for group: Dictionary in column:
+			for r: Dictionary in group["rows"]:
+				out.append(r["text"])
+	return out
+
+
+## L'aide sous le viseur s'efface après WS.LESSON_SUCCESSES appuis réussis, pour
+## de bon (profil local), sans rien écrire de plus ensuite ; « Revoir l'aide »
+## la remet ; un profil illisible n'est jamais écrasé.
+func _test_gesture_lessons() -> void:
+	var session := root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_touches"
+	_remove_profile("__test_touches")
+	var path := ProjectSettings.globalize_path(session._profile_path(session.PROFILE_FILE))
+	var lessons := GestureLessons.new(session)
+	check(lessons.untouched() and not lessons.finished() and not FileAccess.file_exists(path), "au début : tout à apprendre, rien d'écrit")
+	for i in WS.LESSON_SUCCESSES - 1:
+		lessons.succeeded(GestureLessons.TAKE)
+	check(not lessons.knows(GestureLessons.TAKE) and not GestureLessons.new(session).untouched(), "pas encore su, compte gardé")
+	lessons.succeeded(GestureLessons.TAKE)
+	check(lessons.knows(GestureLessons.TAKE) and not lessons.knows(GestureLessons.PLACE) and not lessons.finished(),
+		"prendre : su après %d appuis ; poser, pas encore" % WS.LESSON_SUCCESSES)
+	for i in WS.LESSON_SUCCESSES:
+		lessons.succeeded(GestureLessons.PLACE)
+	check(lessons.finished() and GestureLessons.new(session).finished(), "tout est su, à la prochaine partie aussi")
+	# Un geste su ne compte plus et n'écrit plus : le fichier effacé ne revient pas.
+	DirAccess.remove_absolute(path)
+	lessons.succeeded(GestureLessons.TAKE)
+	lessons.succeeded(GestureLessons.PLACE)
+	check(not FileAccess.file_exists(path), "geste su : plus rien d'écrit")
+	lessons.reset()
+	check(lessons.untouched() and GestureLessons.new(session).untouched(), "« Revoir l'aide » : tout est remontré")
+	# Valeurs d'une autre version ou abîmées : tout à apprendre, sans erreur.
+	session.set_option(GestureLessons.OPTIONS[GestureLessons.TAKE], "beaucoup")
+	session.set_option(GestureLessons.OPTIONS[GestureLessons.PLACE], 99)
+	var odd := GestureLessons.new(session)
+	check(not odd.knows(GestureLessons.TAKE) and odd.knows(GestureLessons.PLACE), "valeur illisible : à apprendre ; trop grande : su")
+	# Profil illisible : l'aide marche pour la partie, le fichier reste intact.
+	var hurt := FileAccess.open(path, FileAccess.WRITE)
+	hurt.store_string("[options]\naide_prendre = {{{ [[\n")
+	hurt.close()
+	var before := FileAccess.get_file_as_string(path)
+	var blind := GestureLessons.new(session)
+	for i in WS.LESSON_SUCCESSES:
+		blind.succeeded(GestureLessons.TAKE)
+	check(blind.knows(GestureLessons.TAKE) and FileAccess.get_file_as_string(path) == before
+		and not FileAccess.file_exists(path + ".tmp"), "profil illisible : jamais écrasé")
+	blind.reset()
+	check(blind.untouched() and FileAccess.get_file_as_string(path) == before, "« Revoir l'aide » non plus")
+	_remove_profile("__test_touches")
+	session.profile = keep_profile
+
+
+## Au menu principal : bouton et touche ouvrent la page, une touche tapée dans
+## un champ reste au champ.
+func _test_menu_keys() -> void:
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var page: KeysPanel = menu.keys_panel
+	var button: Button = menu.get_node("%KeysButton")
+	check(button.text == "Touches (%s)" % KeyLabels.of("toggle_keys") and not page.visible, "bouton du menu : « %s »" % button.text)
+	var balade: Label = menu.get_node("Center/Panel/Rules/BaladeCard/Box/Description")
+	check(balade.text.contains("(%s)" % KeyLabels.of("toggle_fly")), "touche du vol libre : « %s »" % balade.text)
+	button.pressed.emit()
+	await _frames(3)
+	check(page.visible and page.fits(), "la page s'ouvre et tient dans 1152 × 648")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(not page.visible, "Échap la ferme")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(page.visible, "sa touche l'ouvre")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(not page.visible, "et la ferme")
+	var field: LineEdit = menu.get_node("%WorldName")
+	field.grab_focus()
+	var typed := _key(KEY_T)
+	typed.unicode = "t".unicode_at(0)
+	root.push_input(typed)
+	await process_frame
+	check(not page.visible and "t" in field.text, "dans un champ, la lettre s'écrit (« %s »)" % field.text)
+	menu.free()
+	root.size = headless_size
+
+
+## Cherche autour du joueur une case libre posée sur un bloc plein, et la vise
+## vraiment (réticule) : le bloc du dessous devient de la terre. {} sans.
+func _aim_at_ground() -> Dictionary:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var feet := Vector3i(player.global_position.floor())
+	for dy in [0, -1, 1, -2]:
+		for dx in range(-3, 4):
+			for dz in range(-3, 4):
+				var free: Vector3i = feet + Vector3i(dx, dy, dz)
+				var ground := free + Vector3i.DOWN
+				if absi(dx) + absi(dz) < 2 or world.get_block(free) != Blocks.AIR or not Blocks.is_breakable(world.get_block(ground)):
+					continue
+				var to := Vector3(ground) + Vector3(0.5, 1.0, 0.5) - player.camera.global_position
+				player.rotation.y = atan2(-to.x, -to.z)
+				player.head.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
+				await _frames(2)
+				if player.interaction.target == ground and player.interaction.target_place == free \
+						and player.interaction.can_take_target() and player.interaction.can_place_at_target():
+					return {"ground": ground, "free": free}
+	return {}
+
+
+## En partie, par le vrai chemin (clic, serveur, inventaire) : la case suit ce
+## qu'on prend la main vide, et seulement alors ; chaque refus parle une fois
+## par appui ; l'aide montre ce qui sert, puis s'efface.
+func _test_solo_learning() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var hud: Hud = _game.hud
+	var hand := player.interaction
+	var inv_before := sp.inventory.to_save()
+	var bar_before := PackedInt32Array(hand.hotbar.slots)
+	var give := func(content: Dictionary) -> void:
+		sp.inventory.load_dict(content)
+		server._send_inventory(sp)
+	var said: Array[String] = []
+	var on_refused := func(text: String) -> void: said.append(text)
+	hand.refused.connect(on_refused)
+	give.call({})
+	hand.setup_hotbar(Hotbar.DEFAULT, _game.inventory)
+	hand.select_slot(0)
+	hud.lessons.reset()
+	hud.learning_shown = true
+	# Une partie qui commence fait tomber le joueur de quelques blocs : posé
+	# d'abord, sinon la visée glisse d'un bloc à l'autre.
+	var waited := 0
+	while not player.is_on_floor() and waited < 300:
+		await _frames(1)
+		waited += 1
+	check(player.is_on_floor(), "le joueur est posé")
+	var spot: Dictionary = await _aim_at_ground()
+	check(not spot.is_empty(), "un bloc du sol visé")
+	if spot.is_empty():
+		return
+	var ground: Vector3i = spot["ground"]
+	var free: Vector3i = spot["free"]
+	var original: int = _game.world.edits.get_raw_block(ground)
+	var original_block: int = _game.world.get_block(ground)
+	# Remet la scène : terre au sol, rien au-dessus, et la visée à jour.
+	var reset_scene := func() -> void:
+		server._set_block(ground, Blocks.DIRT)
+		server._set_block(free, Blocks.AIR)
+		await _frames(2)
+		if hand.target != ground or hand.target_place != free:
+			check(false, "visée perdue : %s au lieu de %s" % [hand.target, ground])
+	await reset_scene.call()
+
+	# Départ : pierre choisie à 0, sac vide. L'aide ne montre que « prendre ».
+	check(hud.aim_help.texts() == PackedStringArray(["prendre"]) and hud.aim_help.visible, "sac vide : « prendre » seul (%s)"
+		% [hud.aim_help.texts()])
+	check(hud._keys_line.visible, "la ligne de la page des touches est là")
+	check(not hand.press_place() and not hand.try_place() and not hand.try_place(), "clic droit gardé : rien à poser")
+	check(said == [KeyLabels.fill(BlockInteraction.NOTHING_TEXT)], "dit une seule fois par appui (%s)" % [said])
+	await _frames(1)
+	check(hud.aim_help.texts() == PackedStringArray(said), "la réponse prend la place de l'aide")
+	hand.press_place()
+	check(said.size() == 2, "nouvel appui : redit")
+	# La main vide, on prend de la terre : sa case (la 2) vient dans la main.
+	check(hand.press_break() and hand.selected_slot == 1 and hand.held_block() == Blocks.DIRT,
+		"main vide : la case suit ce qu'on prend (case %d)" % (hand.selected_slot + 1))
+	await reset_scene.call()
+	hud.aim_help._message_left = 0.0
+	await _frames(1)
+	check(hud.aim_help.texts() == PackedStringArray(["prendre", "poser : Terre"]), "un bloc en main : les deux gestes (%s)"
+		% [hud.aim_help.texts()])
+	var place_known: int = hud.lessons._done[GestureLessons.PLACE]
+	check(hand.press_place() and _game.world.get_block(free) == Blocks.DIRT and hud.lessons._done[GestureLessons.PLACE] == place_known + 1,
+		"clic droit : posé, et compté")
+	# Un bouton gardé compte pour un seul appui.
+	var taken: int = hud.lessons._done[GestureLessons.TAKE]
+	for i in 3:
+		await reset_scene.call()
+		check(hand.press_break() if i == 0 else hand.try_break(), "terre prise (%d)" % (i + 1))
+	check(hud.lessons._done[GestureLessons.TAKE] == taken + 1, "clic gauche gardé : un seul appui compté")
+
+	# Elle ne suit pas : un bloc possédé en main, le totem, un présent, une fabrication.
+	give.call({"waystone:stone": 5})
+	hand.select_slot(0)
+	await reset_scene.call()
+	check(hand.press_break() and hand.selected_slot == 0, "un bloc en main : la case ne bouge pas")
+	hand.select_slot(Hotbar.TOTEM_SLOT)
+	await reset_scene.call()
+	check(hand.press_break() and hand.selected_slot == Hotbar.TOTEM_SLOT, "le totem en main : la case ne bouge pas")
+	give.call({})
+	hand.select_slot(6)
+	give.call({"waystone:sand": 2, "waystone:log": 1})
+	check(hand.selected_slot == 6, "bloc reçu sans l'avoir pris (présent, arrivée) : la case ne bouge pas")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and _game.inventory.get_count(Blocks.PLANKS) == 4
+		and hand.selected_slot == 6 and hand.held_block() == Blocks.AIR, "fabrication : la case ne bouge pas")
+
+	# Rien dans cette case, mais dans une autre ; puis seulement dans le sac.
+	said.clear()
+	await reset_scene.call()
+	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"][0] == "slot_1"), "aide : choisir une case")
+	hand.press_place()
+	hand.try_place()
+	check(said == [KeyLabels.fill(BlockInteraction.OTHER_SLOT_TEXT)], "case vide : choisir une autre case, une fois (%s)" % [said])
+	give.call({})
+	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
+		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
+	give.call({"waystone:glass": 3})
+	said.clear()
+	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"] == ["toggle_bag"]), "aide : ouvrir le sac")
+	hand.press_place()
+	hand.try_place()
+	check(said == [KeyLabels.fill(BlockInteraction.BAG_ONLY_TEXT)], "bloc hors de la barre : ouvrir le sac, une fois (%s)" % [said])
+	hand.hotbar.slots = PackedInt32Array(Hotbar.DEFAULT)
+
+	# Sac plein, puis sa propre place.
+	give.call({"waystone:dirt": WS.STACK_MAX})
+	hand.select_slot(1)
+	said.clear()
+	await reset_scene.call()
+	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.FULL_TEXT % [WS.STACK_MAX, "Terre"]],
+		"plus de place pour ce bloc : dit une fois (%s)" % [said])
+	said.clear()
+	hand.target_place = Vector3i(player.global_position.floor())
+	check(not hand.press_place() and not hand.try_place() and said == [BlockInteraction.OWN_PLACE_TEXT],
+		"à sa propre place : dit une fois (%s)" % [said])
+	give.call({"waystone:dirt": 5})
+	await reset_scene.call()
+	said.clear()
+	check(hand.press_place(), "posé")
+	hand.target_place = Vector3i(player.global_position.floor())
+	check(not hand.try_place() and said.is_empty(), "clic droit gardé en bâtissant sous soi : rien à dire")
+	hand.target = Vector3i(ground.x, WS.MIN_BREAKABLE_Y - 1, ground.z)
+	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.BOTTOM_TEXT], "fond du monde : dit une fois")
+
+	# Appris : l'aide et la ligne disparaissent, et ne reviennent pas à la
+	# prochaine partie ; les réponses restent.
+	for gesture in GestureLessons.GESTURES:
+		for i in WS.LESSON_SUCCESSES:
+			hud.lessons.succeeded(gesture)
+	hud.aim_help._message_left = 0.0
+	await reset_scene.call()
+	await _frames(3)
+	check(hud.aim_gestures().is_empty() and hud.aim_help.texts().is_empty() and not hud._keys_line.visible, "appris : plus d'aide")
+	check(GestureLessons.new(_session).finished(), "ni à la prochaine partie")
+	give.call({})
+	hand.press_place()
+	await _frames(1)
+	check(hud.aim_help.message() == KeyLabels.fill(BlockInteraction.NOTHING_TEXT), "les réponses aux clics restent")
+	# En troisième personne, en haut ; en mode photo, avec le reste, cachée.
+	hud.aim_help.place(false, false)
+	check(is_equal_approx(hud.aim_help.anchor_top, WS.HINT_THIRD_PERSON_TOP), "troisième personne : en haut de l'écran")
+	await _check_keys_page(player, hud)
+	# Comme avant.
+	hand.refused.disconnect(on_refused)
+	_game.world.apply_block_change(ground, original if original >= 0 else original_block)
+	server._set_block(free, Blocks.AIR)
+	give.call(inv_before)
+	hand.setup_hotbar(bar_before, _game.inventory)
+	hand.select_slot(0)
+	player.head.rotation.x = 0.0
+	await _frames(2)
+
+
+## La page des touches en partie : ouverte par sa touche et par la pause, seule à
+## l'écran, elle garde touches et clics ; « Revoir l'aide » ; tient à l'écran.
+func _check_keys_page(player: Player, hud: Hud) -> void:
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var page := hud.keys_panel
+	root.push_input(_key(KEY_T))
+	await _frames(3)
+	check(page.visible and hud.is_panel_open() and not hud.crosshair.visible and not hud.aim_help.visible, "la page s'ouvre, le viseur s'efface")
+	check(page.fits(), "Balade : tout tient dans 1152 × 648")
+	var probe := KeyProbe.new()
+	root.add_child(probe)
+	for k: Key in [KEY_E, KEY_W, KEY_B, KEY_H, KEY_SPACE, KEY_F, KEY_G, KEY_3]:
+		root.push_input(_key(k))
+	await process_frame
+	check(page.visible and probe.seen == 0 and not hud.emote_wheel.visible, "elle garde les touches (%d passée(s))" % probe.seen)
+	probe.free()
+	check(not page._review_button.disabled, "« Revoir l'aide » proposé")
+	page._review_button.pressed.emit()
+	check(hud.lessons.untouched() and GestureLessons.new(_session).untouched() and page._review_button.disabled, "« Revoir l'aide » : tout à revoir")
+	root.push_input(_key(KEY_ESCAPE))
+	await _frames(2)
+	check(not page.visible and not hud.pause_panel.visible and hud._keys_line.visible, "Échap la ferme (sans la pause) ; l'aide est revenue")
+	# Le sac, le carnet et la carte s'ouvrent à sa place, et elle à la leur.
+	for other: Array in [[KEY_TAB, hud.bag_panel], [KEY_J, hud.journal_panel]]:
+		hud.open_keys()
+		root.push_input(_key(other[0]))
+		await process_frame
+		check(not page.visible and other[1].visible, "%s s'ouvre à sa place" % other[1].name)
+		root.push_input(_key(KEY_T))
+		await process_frame
+		check(page.visible and not other[1].visible, "elle s'ouvre à la place de %s" % other[1].name)
+	root.push_input(_key(KEY_M))
+	await process_frame
+	check(not page.visible and hud.map_view.visible, "la carte s'ouvre à sa place")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(page.visible and not hud.map_view.visible, "elle s'ouvre à la place de la carte")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(not page.visible and not hud.is_panel_open(), "sa touche la ferme")
+	# Depuis la pause.
+	hud.open_pause()
+	var button: Button = hud.pause_panel.find_child("KeysButton", true, false)
+	check(button != null and button.text == "Touches (%s)" % KeyLabels.of("toggle_keys"), "bouton de la pause")
+	button.pressed.emit()
+	check(page.visible and not hud.pause_panel.visible, "la page remplace la pause")
+	hud.close_everything()
+	check(not page.visible, "évanouissement : elle se ferme avec le reste")
+	# Un monde Voyage, et la ligne du pavé tactile sur Mac.
+	page.os_name = "macOS"
+	page.open(WorldRules.with_preset(WS.RULES_VOYAGE), hud.lessons)
+	await _frames(3)
+	check(page.fits() and page.find_child("MacNote", true, false) != null, "Voyage sur Mac : tient aussi, avec la ligne du pavé tactile")
+	page.open(null, hud.lessons)
+	await _frames(3)
+	check(page.fits(), "au menu sur Mac : tient aussi")
+	page.close()
+	page.os_name = OS.get_name()
+	root.size = headless_size
+
+
 func _test_solo_hotbar_bag() -> void:
 	var player: Player = _game.local_player
 	var server: GameServer = _game.server
@@ -18302,7 +18707,7 @@ func _test_solo_hotbar_bag() -> void:
 	server._send_inventory(sp)
 	hud.open_bag()
 	await process_frame
-	check(bag.block_ids().is_empty() and "Ton sac est vide : casse des blocs pour les ramasser." in bag.get_texts(),
+	check(bag.block_ids().is_empty() and "Ton sac est vide : vise un bloc, clic gauche pour le prendre." in bag.get_texts(),
 		"sac vide : message")
 	bag.close_bag()
 	# Tous les blocs posables : le sac reste au-dessus du nom du bloc et de la

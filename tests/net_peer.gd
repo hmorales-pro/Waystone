@@ -1223,12 +1223,22 @@ func _client_fells(player: Player) -> bool:
 	await _fly_to(player, Vector3(foot) + Vector3(1.5, 0.5, 0.5))
 	var had: int = _game.inventory.get_count(Blocks.LOG)
 	var mark := _notice_mark()
+	# Une case sans rien à poser : elle suivra le tronc, mais seulement quand
+	# l'inventaire du serveur sera là (jamais à la prédiction).
+	var hand := player.interaction
+	var slot_before := hand.selected_slot
+	hand.select_slot(range(Hotbar.TOTEM_SLOT).filter(func(i: int) -> bool:
+		return hand.hotbar.slots[i] != Blocks.LOG and not _game.inventory.has(hand.hotbar.slots[i])).front())
+	var empty_slot := hand.selected_slot
 	player.interaction.target = foot
-	if not player.interaction.try_break() or player.interaction.gesture_tool != AXE:
+	if not player.interaction.press_break() or player.interaction.gesture_tool != AXE:
 		_fail("la hache ne sert pas sur le tronc %s (%s)" % [foot, _game.inventory.to_network()])
 		return false
 	if world.get_block(foot) != Blocks.AIR or world.get_block(foot + Vector3i.UP) != Blocks.LOG:
 		_fail("le client ne doit prédire que le tronc visé")
+		return false
+	if hand.selected_slot != empty_slot:
+		_fail("la case suit le bloc avant la réponse du serveur")
 		return false
 	var t0 := Time.get_ticks_msec()
 	while _game.inventory.get_count(Blocks.LOG) < had + CLIENT_TRUNK and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -1244,6 +1254,10 @@ func _client_fells(player: Player) -> bool:
 		if text.contains("Refusé"):
 			_fail("un message de refus pendant la coupe : « %s »" % text)
 			return false
+	if hand.held_block() != Blocks.LOG:
+		_fail("main vide : la case choisie (%d, barre %s) devrait suivre le tronc pris" % [hand.selected_slot + 1, hand.hotbar.slots])
+		return false
+	hand.select_slot(slot_before)
 	_log("arbre %s coupé d'un clic : %d troncs, dits par le serveur" % [foot, CLIENT_TRUNK])
 	return true
 

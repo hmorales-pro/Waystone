@@ -46,7 +46,7 @@ Ce qui existe :
 - **Souvenirs** : chaque contrée terrestre notée au carnet rapporte une petite pièce — gland de bois (forêt), chapeau de paille (plaine), brin de mousse luisante (marais), plume de crête (montagne), collier de coquillages (plage). Ils sont gardés dans le profil, d'un monde à l'autre ; on en porte un au choix dans « Mon Passeur » (ceux qu'on n'a pas encore rapportés sont grisés), les autres le voient à la prochaine entrée dans un monde. Purement décoratif.
 - **Émotes** (maintenir **G**) : une roue de cinq émotes, Saluer, Montrer, Applaudir, S'asseoir, Regarder les étoiles ; la souris choisit (la vue ne tourne pas), relâcher **G** la joue, le centre annule, les touches 1 à 5 aussi. Jouée tout de suite chez soi, vérifiée par le serveur (une à la fois, pas assis à la barre) puis montrée aux autres. S'asseoir et regarder les étoiles durent jusqu'au premier pas (la vue passe en troisième personne en attendant) ; un joueur qui arrive voit ceux qui sont déjà assis.
 - **Carnet de route** (**J**) : tenu par le serveur, il note ce qu'on découvre (contrées traversées, matières ramassées, savoir-faire, pierres, bêtes, voyages), avec une page par entrée, des indices pour les recettes et « découvert d'abord par… » le premier joueur du monde. Pas de pourcentage ni de récompense : c'est un journal de voyage. Les textes sont des données (`content/waystone/carnet.json`). Une notification « Carnet : … » s'affiche à chaque entrée nouvelle.
-- **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (ramasser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
+- **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (prendre et poser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
 - **Compteur de jours** : « Jour N · moment » en haut à gauche ; à chaque lever du soleil, une carte « Jour N » au milieu de l'écran.
 - **Règles du monde**, choisies à la création (menu) et gardées dans `world.json` : *Balade* (par défaut, et pour les mondes d'avant le jalon 8) permet le vol libre ; *Voyage* ne le permet pas (F refusé, et le serveur ne laisse pas filer plus vite qu'en courant) et ajoute les forces et l'appétit (voir plus bas). Un monde existant montre ses règles dans le menu sans pouvoir les changer ; seule exception, un monde *Voyage* d'avant le jalon 10 propose une seule fois de rester « Voyage sans forces ni appétit ».
 - **Bêtes** (jalon 10) : huit espèces, chacune chez elle. Le serveur les simule autour des joueurs : tout le monde voit les mêmes au même endroit. Les troupeaux viennent de la seed, un vit près du départ ; rien n'en est sauvegardé.
@@ -106,6 +106,10 @@ Ce qui existe :
 
 ## Contrôles
 
+L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui de la case choisie**. Tant qu'on apprend, le jeu le rappelle sous le viseur ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi. Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
+
+Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et la case se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette).
+
 | Touche | Action |
 |---|---|
 | Z Q S D (W A S D en QWERTY) | se déplacer |
@@ -114,8 +118,8 @@ Ce qui existe :
 | Maj | courir |
 | Ctrl | descendre en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
-| Clic gauche | casser un bloc (maintenir pour enchaîner) ; sur une bête : la faire fuir |
-| Clic droit | poser le bloc choisi |
+| Clic gauche | prendre le bloc visé (maintenir pour enchaîner) ; sur une bête : la faire fuir |
+| Clic droit | poser le bloc de la case choisie |
 | 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
 | Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
 | E (en visant un totem) | gérer la base |
@@ -130,6 +134,7 @@ Ce qui existe :
 | P | mode photo (Z Q S D, souris, Espace / Ctrl : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
 | B | appeler son radeau sur l'eau visée |
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
+| T | page des touches (« Revoir l'aide » y remet l'aide sous le viseur) |
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |
 | Échap | pause : reprendre, ou sauvegarder et revenir au menu |
 

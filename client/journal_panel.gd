@@ -29,8 +29,9 @@ extends Control
 ##   client seulement).
 ## - Clavier : ← → onglet, ↑ ↓ entrée (Voyages : la page de gauche défile),
 ##   Page ↑ ↓ : la page de droite défile ; J ou Échap ferme. Tant qu'il est
-##   ouvert, il garde les touches (comme le sac) ; Tab et M le ferment et
-##   laissent passer la touche (le sac ou la carte s'ouvre à sa place).
+##   ouvert, il garde les touches (comme le sac) ; Tab, M et T le ferment et
+##   laissent passer la touche (le sac, la carte ou la page des touches s'ouvre
+##   à sa place).
 ## Entrées et catégories inconnues (pack absent, version plus récente) :
 ## ignorées à l'affichage.
 
@@ -339,7 +340,8 @@ func entry_count() -> int:
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event.is_action_pressed("toggle_bag") or event.is_action_pressed("toggle_map"):
+	if event.is_action_pressed("toggle_bag") or event.is_action_pressed("toggle_map") \
+			or event.is_action_pressed("toggle_keys"):
 		close_journal()
 		return
 	var handled := event is InputEventKey
