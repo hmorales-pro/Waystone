@@ -1162,7 +1162,9 @@ const ANIMAL_GROUND_CACHE_MAX := 16384
 const ANIMAL_GROUND_EVICT := 2048
 ## Une bête prise dans un bloc (posé sur elle), au-dessus d'un trou ou sous un
 ## radeau passe sur la colonne permise la plus proche, à
-## ANIMAL_UNSTICK_RADIUS blocs au plus ; aucune : son troupeau se rendort.
+## ANIMAL_UNSTICK_RADIUS blocs au plus ; aucune : son troupeau se rendort. Aussi
+## jusqu'où une curieuse cherche une place libre quand la sienne est prise par
+## une autre bête.
 const ANIMAL_UNSTICK_RADIUS := 3
 ## Un joueur est calme s'il va au plus à ANIMAL_CALM_SPEED blocs/s : entre la
 ## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED), et plus
@@ -1494,6 +1496,8 @@ const HOTBAR_LABEL_BOTTOM_OFFSET := 120.0
 const HOTBAR_LABEL_TIME := 1.5
 ## Le sac (Tab) reste au-dessus du nom du bloc et de la barre (px depuis le bas).
 const BAG_BOTTOM_OFFSET := HOTBAR_LABEL_BOTTOM_OFFSET
+## Là où le Passeur a ses jauges (Voyage), le sac s'arrête un peu au-dessus (px).
+const BAG_ABOVE_GAUGES := 12.0
 ## Annonce du biome : relevé sous le joueur (s), et durée pendant laquelle il
 ## doit rester le même avant d'être annoncé (s).
 const BIOME_CHECK_INTERVAL := 0.5

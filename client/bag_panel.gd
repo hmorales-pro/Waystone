@@ -12,8 +12,8 @@ extends CenterContainer
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (vert s'il y en a assez, sinon gris avec où le
 ##   trouver), le poste qui manque (« près d'un feu de camp »), et les boutons
-##   ×1 et ×5. Celles du poste à portée passent en premier. Le serveur
-##   fabrique (pas de prédiction ici).
+##   ×1 et ×5. Celles des postes à portée passent en premier, le feu avant
+##   l'établi. Le serveur fabrique (pas de prédiction ici).
 ## Tab ou Échap ferme.
 ##
 ## Tant que le sac est ouvert, les touches ne vont pas au jeu (il les garde
@@ -85,6 +85,15 @@ var interaction: BlockInteraction
 ## Règles du monde (Hud.set_rules) : avec appétit, la nourriture se mange d'ici
 ## (bouton) ; sans, une note le dit.
 var rules := WorldRules.new()
+## Place laissée sous le sac (px depuis le bas de l'écran) : le nom du bloc et la
+## barre, et les jauges du corps quand le monde en a (Hud._place_gauges).
+var bottom: float = WS.BAG_BOTTOM_OFFSET:
+	set(v):
+		if is_equal_approx(v, bottom):
+			return
+		bottom = v
+		offset_bottom = -bottom
+		_fit_grid()
 var _box: VBoxContainer
 var _target_label: Label
 ## Liste des recettes (défile si l'écran est trop bas).
@@ -116,7 +125,7 @@ func _ready() -> void:
 	# case (1 à 9, clic sur la barre) doit rester visible, sac ouvert.
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	offset_top = WS.HUD_MARGIN
-	offset_bottom = -WS.BAG_BOTTOM_OFFSET
+	offset_bottom = -bottom
 	# Le fond plein écran laisse passer les clics (sur la barre) ; seul le
 	# panneau les garde.
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -517,18 +526,23 @@ static func ingredient_text(entry: Variant, have: int, need: int) -> String:
 	return text if where.is_empty() else "%s (%s)" % [text, where]
 
 
-## Recettes dans l'ordre affiché : celles des postes à portée d'abord (on est
-## venu au feu pour cuisiner), puis les autres, dans l'ordre de Recipes.LIST.
+## Postes dont les recettes passent devant, dans cet ordre : le feu d'abord,
+## même s'il y a un établi ou un totem à côté (toute base ordinaire). Ses
+## recettes, peu nombreuses, sortiraient sinon de la partie visible de la liste.
+const STATIONS_FIRST: Array[String] = [Recipes.STATION_FIRE, Recipes.STATION_BENCH]
+
+
+## Recettes dans l'ordre affiché : celles des postes à portée d'abord
+## (STATIONS_FIRST), puis les autres, chaque fois dans l'ordre de Recipes.LIST.
 func recipe_order() -> Array[Dictionary]:
-	var near: Array[Dictionary] = []
-	var others: Array[Dictionary] = []
+	var out: Array[Dictionary] = []
+	for station in STATIONS_FIRST:
+		if is_station_ok(station):
+			out.append_array(Recipes.LIST.filter(func(r: Dictionary) -> bool: return r["station"] == station))
 	for r: Dictionary in Recipes.LIST:
-		if r["station"] != Recipes.STATION_NONE and is_station_ok(r["station"]):
-			near.append(r)
-		else:
-			others.append(r)
-	near.append_array(others)
-	return near
+		if not out.has(r):
+			out.append(r)
+	return out
 
 
 func _rebuild_recipes() -> void:

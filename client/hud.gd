@@ -1068,7 +1068,8 @@ func _build_body_ui() -> void:
 
 
 ## Les jauges suivent la barre (cachées avec elle : chargement, carnet
-## ouvert), au-dessus, à gauche.
+## ouvert), au-dessus, à gauche. Le sac leur laisse la place : elles restent
+## lisibles quand on y mange.
 func _place_gauges(shown: bool) -> void:
 	_gauge_box.visible = shown
 	var rows := 2 if body_gauges.appetite_shown else 1
@@ -1076,6 +1077,8 @@ func _place_gauges(shown: bool) -> void:
 	var r := hotbar_rect(get_viewport().get_visible_rect().size)
 	body_gauges.size = gs
 	body_gauges.position = Vector2(r.position.x, r.position.y - WS.BODY_GAUGE_ABOVE_HOTBAR - gs.y)
+	var above := get_viewport().get_visible_rect().size.y - body_gauges.position.y + WS.BAG_ABOVE_GAUGES
+	bag_panel.bottom = maxf(WS.BAG_BOTTOM_OFFSET, above) if body_gauges.active else WS.BAG_BOTTOM_OFFSET
 
 
 ## Ferme tout ce qui couvre l'écran ou garde les touches (évanouissement) :

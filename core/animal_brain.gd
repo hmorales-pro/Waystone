@@ -201,14 +201,14 @@ static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vect
 	# qui l'occupe, ou couchée.
 	var lying: bool = beast["activity"] == Activity.LIE and not awake_hours(def, phase)
 	if here.distance_to(anchor) > leash and not beast["stuck"] and beast["hold"] <= 0.0 and not lying:
-		return _go(out, def, bed_of(beast, anchor), Activity.WALK)
+		return go(out, def, bed_of(beast, anchor), Activity.WALK)
 	# 6. Hors de ses heures : couchée près de l'ancre.
 	if not awake_hours(def, phase):
 		var bed := bed_of(beast, anchor)
 		if beast["stuck"] or lying or here.distance_to(bed) <= REACHED:
 			out["activity"] = Activity.LIE
 			return out
-		return _go(out, def, bed, Activity.WALK)
+		return go(out, def, bed, Activity.WALK)
 	# 7. Craintive qu'un joueur calme approche : elle reste et broute.
 	if def["temper"] == SHY and _calm_within(beast, near, def["senses"]["flee"]) != null:
 		out["activity"] = _rest_activity(def, Activity.GRAZE)
@@ -233,7 +233,7 @@ static func _keep_flight(out: Dictionary, beast: Dictionary) -> void:
 
 
 ## Aller vers `goal`, au pas (ou en courant), selon l'allure de l'espèce.
-static func _go(out: Dictionary, def: Dictionary, goal: Vector2, activity: Activity) -> Dictionary:
+static func go(out: Dictionary, def: Dictionary, goal: Vector2, activity: Activity) -> Dictionary:
 	out["goal"] = goal
 	out["speed"] = def["speed"]["run" if activity == Activity.RUN else "walk"]
 	match def["moves"]:
@@ -277,7 +277,7 @@ static func _run_away(out: Dictionary, beast: Dictionary, def: Dictionary, ancho
 		out["activity"] = Activity.ALERT
 		out["face"] = from
 		return out
-	return _go(out, def, goal, Activity.RUN)
+	return go(out, def, goal, Activity.RUN)
 
 
 ## Joueur calme (ni méfiance, ni chasse) le plus proche à `distance` blocs ou
@@ -345,7 +345,7 @@ static func _come_near(out: Dictionary, beast: Dictionary, def: Dictionary, at: 
 		# Pas de chemin vers lui : elle le regarde d'où elle est, un moment.
 		out["hold"] = HOLD_MIN if beast["stuck"] else maxf(beast["hold"], 0.0)
 		return
-	_go(out, def, goal, Activity.WALK)
+	go(out, def, goal, Activity.WALK)
 
 
 ## Placide : s'écarte d'un pas d'un joueur à « bump » blocs ou moins (calme ou
@@ -371,7 +371,7 @@ static func _step_aside(out: Dictionary, beast: Dictionary, def: Dictionary, nea
 		# Au bord de sa laisse : de côté, vers l'intérieur.
 		var side := away.orthogonal()
 		goal = here + (side if (here + side).distance_to(anchor) < (here - side).distance_to(anchor) else -side) * STEP_ASIDE
-	_go(out, def, goal, Activity.WALK)
+	go(out, def, goal, Activity.WALK)
 	return true
 
 
@@ -390,13 +390,13 @@ static func _idle(out: Dictionary, beast: Dictionary, def: Dictionary, anchor: V
 			return out
 		if going and (act == Activity.WALK or act == Activity.SWIM or act == Activity.HOP):
 			out["hold"] = hold
-			return _go(out, def, goal, Activity.WALK)
+			return go(out, def, goal, Activity.WALK)
 	var roll := h % 100
 	if roll >= GRAZE_PERCENT + REST_PERCENT:
 		var r := sqrt(float((h >> 8) % 1000) / 1000.0) * maxf(leash - FLEE_EDGE, 0.0)
 		var a := float((h >> 18) % 360) * TAU / 360.0
 		out["hold"] = WANDER_HOLD
-		return _go(out, def, anchor + Vector2.from_angle(a) * r, Activity.WALK)
+		return go(out, def, anchor + Vector2.from_angle(a) * r, Activity.WALK)
 	out["hold"] = HOLD_MIN + HOLD_SPREAD * float((h >> 8) % 1000) / 1000.0
 	out["activity"] = _rest_activity(def, Activity.GRAZE if roll < GRAZE_PERCENT else Activity.REST)
 	return out

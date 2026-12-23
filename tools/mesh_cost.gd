@@ -85,7 +85,7 @@ func _measure_animals(shape: WorldShape) -> void:
 		var beasts: Array = []
 		for h in HerdSites.herds_near(shape, spawn, eye, WS.ANIMAL_SEND_RADIUS + WS.ANIMAL_CELL, null, welcome):
 			for rank: int in h["size"]:
-				beasts.append([eye.distance_to(Vector3(HerdSites.wake_spot(shape, spawn, h, rank, 0))), h["species"]])
+				beasts.append([eye.distance_to(Vector3(HerdSites.wake_spot(shape, spawn, h, rank, HerdSites.first_day()))), h["species"]])
 		beasts.sort()
 		around.append(beasts)
 	for level in WS.QUALITY_LEVELS:

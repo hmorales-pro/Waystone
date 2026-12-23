@@ -831,7 +831,10 @@ du jeu ne calcule jamais les troupeaux (les tests et les captures, si).
   `WorldShape.block_at`, Pierre-Mère comprise), et à vue égale une espèce assez
   haute pour dépasser l'herbe ; sans ancre dégagée, l'ordre d'avant. La vue
   préfère, elle ne supprime jamais le troupeau. Rien n'est sauvegardé : aucun
-  monde existant n'est touché.
+  monde existant n'est touché. La vue se juge aux places du **jour de
+  l'arrivée**, le jour 1 (`HerdSites.first_day`) : jugée au jour 0 jusqu'aux
+  reprises finales, elle ne valait que pour 43 graines sur 50 dans le monde
+  réel ; 50 sur 50 depuis.
 
 ### 4.3 Contrôles au réveil : le monde tel qu'il est
 
@@ -1228,8 +1231,8 @@ jalon.
   stocke le préréglage). Un joueur dont le fichier n'a pas encore de `body`
   arrive plein, avec une carte de texte **une seule fois**
   (`world_info["body"]["new"]`) : « Ce monde est en Voyage : une chute fait
-  mal, sans jamais plus qu'un évanouissement, et l'appétit vient en marchant.
-  Tu ne perdras jamais rien. »
+  mal, au pire tu t'évanouis et te réveilles chez toi ; et l'appétit vient en
+  marchant. Tu ne perdras jamais rien. »
 - **Qui ne veut pas de santé** : *Balade* (défaut, et tout monde sans règles
   ou d'un préréglage inconnu) n'a **aucun** corps, aucune jauge, aucun
   message, aucun champ `body` écrit. Un monde *Voyage* d'avant le jalon 10

@@ -49,6 +49,9 @@ const HAPPY_HOP := 0.2
 const HAPPY_RATE := 10.0
 ## Sursaut : le recul est à son plus fort après STARTLE_PEAK secondes.
 const STARTLE_PEAK := 0.12
+## Elle regarde, la tête penchée (rad), quand un cou la porte : la pièce tourne
+## à la base du cou, davantage le ferait paraître cassé.
+const LOOK_TILT := 0.27
 ## Respiration (secondes par souffle) : debout, couchée.
 const BREATH := 3.2
 const SLEEP_BREATH := 5.0
@@ -265,7 +268,7 @@ static func _quadruped(state: State, clock: float, since: float, phase: float, m
 			p["head_off"] = Vector3(0, 0.05 * h, 0)
 			p["tail"] = Vector3(1.1, 0, 0)
 		State.LOOK:
-			p["head"] = Vector3(0.08, 0, 0.42 * _glance(clock, 5.0))
+			p["head"] = Vector3(0.08, 0, LOOK_TILT * _glance(clock, 5.0))
 			p["head_off"] = Vector3(0, 0, -0.03 * length)
 			p["root_rot"] = Vector3(-0.03, 0, 0)
 			p["tail"] = Vector3(0.3, 0.5 * sin(clock * 9.0), 0)
@@ -359,7 +362,7 @@ static func _bird(state: State, clock: float, since: float, phase: float, m: Dic
 			p["head_off"] = Vector3(0, 0.07 * h, 0)
 			p["tail"] = Vector3(-0.3, 0, 0)
 		State.LOOK:
-			p["head"] = Vector3(0.12, 0, 0.6 * _glance(clock, 3.6))
+			p["head"] = Vector3(0.12, 0, LOOK_TILT * _glance(clock, 3.6))
 			p["head_off"] = Vector3(0, 0.01 * h, -0.04 * length)
 			p["root_rot"] = Vector3(-0.06, 0, 0)
 			p["squash"] = 0.012 * _breath(clock, BREATH)

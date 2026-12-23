@@ -183,6 +183,8 @@ var _seen := {}
 ## Entrées de l'onglet (sans les intertitres) et leurs lignes à l'écran.
 var _entries: Array[Dictionary] = []
 var _rows: Array[Control] = []
+## Ligne à amener dans la vue à la prochaine image (_ensure_visible).
+var _row_to_show: Control
 var _book := Rect2()
 var _ribbons: Array[Button] = []
 var _left: VBoxContainer
@@ -915,12 +917,26 @@ func _update_selection() -> void:
 		_ensure_visible.call_deferred(selected)
 
 
-## La dernière ligne amène avec elle ce qui la suit (bas de l'onglet Bêtes).
+## Fait défiler la liste jusqu'à l'entrée choisie, à l'image d'après (appelé en
+## différé) : les lignes qui viennent d'être reconstruites (refresh) n'ont pas
+## encore leur place, le défilement serait calculé de travers.
 func _ensure_visible(i: int) -> void:
-	if i < _rows.size() and is_instance_valid(_rows[i]) and _list_scroll.is_inside_tree():
-		if i == _rows.size() - 1 and _rows.size() > 1:
-			_list_scroll.ensure_control_visible(_list.get_child(-1))
-		_list_scroll.ensure_control_visible(_rows[i])
+	if i >= _rows.size() or not is_inside_tree():
+		return
+	_row_to_show = _rows[i]
+	if not get_tree().process_frame.is_connected(_show_row):
+		get_tree().process_frame.connect(_show_row, CONNECT_ONE_SHOT)
+
+
+## Les lignes ont leur place : rien si la liste a été refaite ou si une autre
+## entrée a été choisie entre-temps (elle a demandé son tour). La dernière ligne
+## amène avec elle ce qui la suit (bas de l'onglet Bêtes).
+func _show_row() -> void:
+	if not is_inside_tree() or selected >= _rows.size() or _rows[selected] != _row_to_show:
+		return
+	if selected == _rows.size() - 1 and selected > 0:
+		_list_scroll.ensure_control_visible(_list.get_child(-1))
+	_list_scroll.ensure_control_visible(_row_to_show)
 
 
 func _make_row(e: Dictionary, index: int) -> PanelContainer:

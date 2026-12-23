@@ -42,6 +42,10 @@ const EYE_LIGHT := Color("f7f5ee")
 const BEAK_COLOR := Color("cf9440")
 ## Une queue plus courte (blocs) n'a pas de boîte à elle en style blocs.
 const BOX_TAIL_MIN := 0.12
+## Style blocs : tête d'un oiseau un peu plus grosse que ses mesures, et écart
+## d'une face peinte (_plate) à la boîte dessous (blocs).
+const BOX_SKULL_SCALE := 1.18
+const PLATE_GAP := 0.005
 
 static var _cache := {}
 static var _measures := {}
@@ -468,12 +472,20 @@ static func _quadruped(k: Kit) -> void:
 	if not k.midpoly:
 		_brick(k.on(BODY), Vector3(0, y, (front + rear) * 0.5), Vector3(w * 2.0, t, span), k.tones)
 		if not k.far:
-			_brick(k.on(HEAD), at * 0.42, Vector3(w * 0.95, absf(at.y) + t * 0.36, t * 0.5), [k.coat, k.coat, k.coat])
+			# Cou couché, du dedans du tronc à la tête : il sort par le dessus, son
+			# pied reste caché quand elle lève ou baisse la tête.
+			var root := Vector3(0, t * 0.04, t * 0.26)
+			_open_brick(k.on(HEAD), Vector3(0, (at - root).length() * 0.5, 0), Vector3(w * 0.8, (at - root).length(), t * 0.34),
+				[k.coat, k.coat, k.coat], [Vector3.UP, Vector3.DOWN], PasseurMesh._y_along(at - root, Vector3.UP, root))
+			# À sa place : le museau clair et le nez, peints sur la face avant.
+			var face := at + Vector3(0, 0, -head.z * 0.5 - PLATE_GAP)
+			_plate(k.on(HEAD), face + Vector3(0, -head.y * 0.2, 0), Vector3.FORWARD, Vector2(head.x * 0.98, head.y * 0.58), k.belly)
+			_plate(k.on(HEAD), face + Vector3(0, -head.y * 0.06, -PLATE_GAP), Vector3.FORWARD, Vector2(head.x * 0.44, head.y * 0.26), EYE_COLOR)
 		_brick(k.on(HEAD), at, Vector3(head.x, head.y, head.z), k.head_tones)
 		if not k.features.has("waystone:horns"): # les cornes tiennent leur place
 			_brick(k.on(HEAD), at + Vector3(0, head.y * 0.62, head.z * 0.24), Vector3(head.x * 1.5, head.y * 0.3, head.z * 0.14),
 				[shin, shin, k.belly])
-		_box_eyes(k, at + Vector3(0, head.y * 0.12, -head.z * 0.08), head)
+		_box_eyes(k, at + Vector3(0, head.y * 0.2, -head.z * 0.12), head)
 		for leg in LEGS:
 			_brick(k.on(leg), Vector3(0, -hip * 0.5, 0), Vector3(w * 0.42, hip, w * 0.42), [shin, shin, hoof])
 		if float(m["tail"]) >= BOX_TAIL_MIN:
@@ -505,8 +517,8 @@ static func _quadruped(k: Kit) -> void:
 	var nape := at + Vector3(0, -head.y * 0.06, head.z * 0.26)
 	var throat := Vector3(0, -t * 0.1, t * 0.12)
 	var bend := throat.lerp(nape, 0.55) + Vector3(0, -t * 0.03, -t * 0.04)
-	_limb(neck, throat, bend, Vector2(w * 0.6, t * 0.42), Vector2(w * 0.42, t * 0.28), 6, k.coat, k.coat)
-	_limb(neck, bend, nape, Vector2(w * 0.42, t * 0.28), Vector2(head.x * 0.34, head.x * 0.42), 6, k.coat, k.coat)
+	_tube(neck, [throat, bend, nape], [Vector2(w * 0.6, t * 0.42), Vector2(w * 0.42, t * 0.28), Vector2(head.x * 0.34, head.x * 0.42)], 6,
+		[k.coat, k.coat, k.coat])
 	_hull(neck, [
 		[at.z + head.z * 0.46, at.y + head.y * 0.02, head.x * 0.28, head.y * 0.3],
 		[at.z + head.z * 0.24, at.y + head.y * 0.02, head.x * 0.5, head.y * 0.5],
@@ -524,12 +536,12 @@ static func _quadruped(k: Kit) -> void:
 		# Le jarret d'une patte arrière est en retrait.
 		var knee := Vector3(0, -hip * 0.52, w * (0.2 if rear_leg else -0.04))
 		var thigh := Vector2(w * 0.34, t * (0.36 if rear_leg else 0.28))
-		_limb(st, Vector3.ZERO, knee, thigh, Vector2(w * 0.17, w * 0.2), 5, k.coat, shin)
-		_limb(st, knee, Vector3(0, -hip * 0.9, 0), Vector2(w * 0.17, w * 0.2), Vector2(w * 0.12, w * 0.13), 5, shin, shin)
+		_tube(st, [Vector3.ZERO, knee, Vector3(0, -hip * 0.9, 0)], [thigh, Vector2(w * 0.17, w * 0.2), Vector2(w * 0.12, w * 0.13)], 5,
+			[k.coat, shin, shin])
 		_limb(st, Vector3(0, -hip * 0.88, 0), Vector3(0, -hip, 0), Vector2(w * 0.14, w * 0.15), Vector2(w * 0.17, w * 0.2), 5, hoof, hoof)
 	var tail: float = maxf(m["tail"], t * 0.2)
-	_limb(k.on("tail"), Vector3.ZERO, Vector3(0, -tail * 0.35, tail * 0.6), Vector2(w * 0.2, t * 0.1), Vector2(w * 0.26, t * 0.13), 5, k.coat, k.belly)
-	_limb(k.on("tail"), Vector3(0, -tail * 0.35, tail * 0.6), Vector3(0, -tail * 0.9, tail * 0.9), Vector2(w * 0.26, t * 0.13), Vector2.ZERO, 5, k.belly, k.belly)
+	_tube(k.on("tail"), [Vector3.ZERO, Vector3(0, -tail * 0.35, tail * 0.6), Vector3(0, -tail * 0.9, tail * 0.9)],
+		[Vector2(w * 0.2, t * 0.1), Vector2(w * 0.26, t * 0.13), Vector2.ZERO], 5, [k.coat, k.belly, k.belly])
 
 
 static func _bird(k: Kit) -> void:
@@ -561,18 +573,38 @@ static func _bird(k: Kit) -> void:
 	var forked := k.features.has("waystone:forked_tail")
 	var foot := k.belly if fluffy else BEAK_COLOR
 	if not k.midpoly:
-		_brick(k.on(BODY), Vector3(0, y, (front + rear) * 0.5), Vector3(w * 1.8, t, span), k.tones)
-		_brick(k.on(HEAD), at * 0.5, Vector3(head.x * 0.7, absf(at.y) + t * 0.3, head.z * 0.62), [k.coat, k.coat, k.belly])
-		_brick(k.on(HEAD), at, head, k.head_tones)
-		_brick(k.on(HEAD), at + Vector3(0, -head.y * 0.06, -head.z * 0.5 - beak * 0.45), Vector3(head.x * 0.34, head.y * 0.26, beak * 0.9),
+		# Un tronc d'oiseau, plus long que haut et large, sous une tête dégagée.
+		var skull := head * BOX_SKULL_SCALE
+		var face := at + Vector3(0, head.y * 0.1, -head.z * 0.14)
+		var chin: float = (m["pivots"][HEAD] as Vector3).y + face.y - skull.y * 0.5
+		var top := minf(float(m["belly_y"]) + t * 0.96, chin + skull.y * 0.08)
+		var deep := minf(t * 0.9, span * 0.56)
+		var wide := minf(w * 1.8, span * 0.66)
+		_brick(k.on(BODY), Vector3(0, top - deep * 0.5, (front + rear) * 0.5), Vector3(wide, deep, span), k.tones)
+		# Cou : du haut du tronc à la tête, en retrait du poitrail.
+		var nape := top - t * 0.14 - (m["pivots"][HEAD] as Vector3).y
+		_open_brick(k.on(HEAD), Vector3(0, (nape + face.y) * 0.5, face.z * 0.5 + head.z * 0.08), Vector3(head.x * 0.7, absf(face.y - nape), head.z * 0.54),
+			[k.coat, k.coat, k.belly], [] if k.far else [Vector3.UP, Vector3.DOWN])
+		_brick(k.on(HEAD), face, skull, k.head_tones)
+		_brick(k.on(HEAD), face + Vector3(0, -skull.y * 0.1, -skull.z * 0.5 - beak * 0.4), Vector3(head.x * 0.34, head.y * 0.26, beak * 0.9),
 			[BEAK_COLOR, BEAK_COLOR, BEAK_COLOR.darkened(0.2)])
-		_box_eyes(k, at + Vector3(0, head.y * 0.1, -head.z * 0.16), head)
-		for i in 2:
-			var leg_w := w * (0.5 if fluffy else 0.26)
-			_brick(k.on(LEGS[i]), Vector3(0, -hip * 0.5, 0), Vector3(leg_w, hip, leg_w), [foot, foot, foot])
 		for side: float in [-1.0, 1.0]:
-			_brick(k.on("wing_r" if side > 0.0 else "wing_l"), Vector3(side * w * 0.09, -t * 0.26, span * 0.34),
-				Vector3(w * 0.2, t * 0.56, span * 0.78), [k.coat.darkened(0.12), k.coat.darkened(0.12), tip])
+			# Les pattes, à découvert sous le ventre ; à la place des faces cachées
+			# (dessus des pattes, bouts du cou), deux yeux : au flanc et de face.
+			var leg_w := w * (0.42 if fluffy else 0.26)
+			var leg := k.on(LEGS[1] if side > 0.0 else LEGS[0])
+			var reach := maxf(top - deep * 0.8 - hip, 0.0)
+			_open_brick(leg, Vector3(0, (reach - hip) * 0.5, 0), Vector3(leg_w, hip + reach, leg_w), [foot, foot, foot],
+				[] if k.far else [Vector3.UP])
+			if not k.far:
+				var eye := skull.y * 0.26
+				_plate(k.on(HEAD), face + Vector3(side * (skull.x * 0.5 + PLATE_GAP), skull.y * 0.08, eye * 0.6 - skull.z * 0.5),
+					Vector3(side, 0, 0), Vector2(eye * 1.2, eye), EYE_COLOR)
+				_plate(k.on(HEAD), face + Vector3(side * (skull.x * 0.5 - eye * 0.35), skull.y * 0.08, -skull.z * 0.5 - PLATE_GAP),
+					Vector3.FORWARD, Vector2(eye * 0.7, eye), EYE_COLOR)
+			# Aile repliée contre le flanc, quelle que soit la largeur du tronc.
+			_brick(k.on("wing_r" if side > 0.0 else "wing_l"), Vector3(side * (wide * 0.5 + w * 0.07 - w * 0.86), top - deep * 0.46 - (float(m["belly_y"]) + t * 0.8), span * 0.34),
+				Vector3(w * 0.2, deep * 0.62, span * 0.78), [k.coat.darkened(0.12), k.coat.darkened(0.12), tip])
 		if forked:
 			for side: float in [-1.0, 1.0]:
 				_brick(k.on("tail"), Vector3(side * w * 0.42, 0, tail * 0.5), Vector3(w * 0.3, t * 0.12, tail), [tip, tip, k.belly])
@@ -581,8 +613,14 @@ static func _bird(k: Kit) -> void:
 		return
 	var h := t * 0.5
 	if k.far:
-		_hull(k.on(BODY), [[rear, y + t * 0.18, w * 0.3, h * 0.3], [(front + rear) * 0.5 + span * 0.1, y, w, h],
-			[front + span * 0.12, y, w * 0.8, h * 0.84], [front, y + t * 0.1, w * 0.36, h * 0.36]], 6, k.tones)
+		# Ses flancs ont la teinte des ailes repliées de près (_wing : l'épaule,
+		# puis la pointe) : le passage au dessin lointain ne change pas l'oiseau.
+		var middle := [(front + rear) * 0.5 + span * 0.1, y, w, h]
+		var under := k.coat.lerp(k.belly, 0.3)
+		var wing := k.coat.darkened(0.1)
+		_hull(k.on(BODY), [[rear, y + t * 0.18, w * 0.3, h * 0.3], middle], 6, [k.tones[0], tip, under, tip])
+		_hull(k.on(BODY), [middle, [front + span * 0.12, y, w * 0.8, h * 0.84], [front, y + t * 0.1, w * 0.36, h * 0.36]], 6,
+			[k.tones[0], wing, under, wing])
 		_limb(k.on(HEAD), Vector3(0, -t * 0.12, 0), at, Vector2(head.x * 0.46, head.z * 0.44), Vector2(head.x * 0.3, head.z * 0.3), 4, k.coat, k.coat)
 		_hull(k.on(HEAD), [[at.z + head.z * 0.42, at.y, head.x * 0.4, head.y * 0.42],
 			[at.z - head.z * 0.42, at.y, head.x * 0.36, head.y * 0.38]], 5, k.head_tones)
@@ -601,8 +639,9 @@ static func _bird(k: Kit) -> void:
 		[front, y + t * 0.12, w * 0.4, h * 0.42]], 8, k.tones)
 	var st := k.on(HEAD)
 	var nape := at + Vector3(0, -head.y * 0.2, head.z * 0.1)
-	_limb(st, Vector3(0, -t * 0.16, t * 0.06), nape * 0.55, Vector2(head.x * 0.62, head.z * 0.6), Vector2(head.x * 0.4, head.z * 0.4), 6, k.coat, k.coat)
-	_limb(st, nape * 0.55, nape, Vector2(head.x * 0.4, head.z * 0.4), Vector2(head.x * 0.34, head.z * 0.34), 6, k.coat, k.coat)
+	_tube(st, [Vector3(0, -t * 0.16, t * 0.06), nape * 0.55, nape],
+		[Vector2(head.x * 0.62, head.z * 0.6), Vector2(head.x * 0.4, head.z * 0.4), Vector2(head.x * 0.34, head.z * 0.34)], 6,
+		[k.coat, k.coat, k.coat])
 	_hull(st, [
 		[at.z + head.z * 0.5, at.y + head.y * 0.02, head.x * 0.24, head.y * 0.26],
 		[at.z + head.z * 0.26, at.y + head.y * 0.02, head.x * 0.47, head.y * 0.47],
@@ -618,8 +657,9 @@ static func _bird(k: Kit) -> void:
 			_limb(leg, Vector3.ZERO, Vector3(0, -hip * 0.94, 0), Vector2(w * 0.32, w * 0.34), Vector2(w * 0.3, w * 0.36), 6, k.coat, k.belly)
 			_gem(leg, Vector3(0, -hip * 0.98, -w * 0.05), Vector3.FORWARD, Vector2(w * 0.32, hip * 0.08), w * 0.7, foot)
 		else:
-			_limb(leg, Vector3.ZERO, Vector3(0, -hip * 0.42, w * 0.1), Vector2(w * 0.28, w * 0.3), Vector2(w * 0.13, w * 0.13), 5, k.coat, k.coat)
-			_limb(leg, Vector3(0, -hip * 0.4, w * 0.1), Vector3(0, -hip * 0.97, 0), Vector2(w * 0.09, w * 0.09), Vector2(w * 0.08, w * 0.08), 4, foot, foot)
+			var knee := Vector3(0, -hip * 0.42, w * 0.1)
+			_limb(leg, Vector3.ZERO, knee, Vector2(w * 0.28, w * 0.3), Vector2(w * 0.13, w * 0.13), 5, k.coat, k.coat, false, true)
+			_limb(leg, knee + Vector3(0, hip * 0.02, 0), Vector3(0, -hip * 0.97, 0), Vector2(w * 0.09, w * 0.09), Vector2(w * 0.08, w * 0.08), 4, foot, foot)
 			for toe: float in [-0.55, 0.0, 0.55]:
 				_gem(leg, Vector3(0, -hip * 0.985, 0), Vector3(toe, 0, -1), Vector2(w * 0.1, hip * 0.05), w * 0.5, foot)
 	for side: float in [-1.0, 1.0]:
@@ -775,8 +815,8 @@ static func _crawler(k: Kit) -> void:
 			var z := float(j) * span * 0.2
 			var knee := Vector3(out * w * 0.42, hip * 0.3, z + lean * span * 0.3)
 			var tip := Vector3(out * w * 0.62, -hip, z + lean * span * 0.5)
-			_limb(st, Vector3(0, 0, z), knee, Vector2(w * 0.13, w * 0.13), Vector2(w * 0.12, w * 0.12), 3 if k.far else 4, k.coat, k.coat)
-			_limb(st, knee, tip, Vector2(w * 0.12, w * 0.12), Vector2(w * 0.03, w * 0.03), 3 if k.far else 4, k.coat, dark)
+			_tube(st, [Vector3(0, 0, z), knee, tip], [Vector2(w * 0.13, w * 0.13), Vector2(w * 0.12, w * 0.12), Vector2(w * 0.03, w * 0.03)],
+				3 if k.far else 4, [k.coat, k.coat, dark])
 
 
 static func _swimmer(k: Kit) -> void:
@@ -803,16 +843,24 @@ static func _swimmer(k: Kit) -> void:
 		"claw": [BODY, Vector3(w, y - h * 0.4, front + head.z), t],
 	}
 	if not k.midpoly:
-		_brick(k.on(BODY), Vector3(0, y, front + head.z * 0.7 + (span - head.z * 0.7) * 0.5), Vector3(w * 2.0, t, span - head.z * 0.7), k.tones)
-		_brick(k.on(BODY), Vector3(0, y - h * 0.12, front + head.z * 0.4), Vector3(w * 1.4, t * 0.66, head.z * 0.8), k.head_tones)
+		# Ventre clair, flanc, puis un dos plus étroit : en gradin, il s'arrondit.
+		# La tête, plus basse et plus fine, prolonge le corps.
+		var chest := front + head.z * 0.6
+		var pale := [k.coat, k.belly, k.belly]
+		_brick(k.on(BODY), Vector3(0, y - h * 0.68, (chest + rear) * 0.5), Vector3(w * 1.6, t * 0.26, (rear - chest) * 0.92), pale)
+		_brick(k.on(BODY), Vector3(0, y - h * 0.02, (chest + rear) * 0.5), Vector3(w * 1.9, t * 0.5, rear - chest), k.tones)
+		_brick(k.on(BODY), Vector3(0, y + h * 0.6, front + span * 0.58), Vector3(w * 1.2, t * 0.2, span * 0.74), k.tones)
+		_brick(k.on(BODY), Vector3(0, y - h * 0.22, front + head.z * 0.4), Vector3(w * 1.3, t * 0.46, head.z * 0.8), k.head_tones)
 		if not k.far:
-			_brick(k.on(BODY), Vector3(0, y + h * 0.08, front + head.z * 0.42), Vector3(w * 1.44, h * 0.16, h * 0.16), [EYE_COLOR, EYE_COLOR, EYE_COLOR])
+			_brick(k.on(BODY), Vector3(0, y - h * 0.08, front + head.z * 0.52), Vector3(w * 1.36, h * 0.2, h * 0.2), [EYE_COLOR, EYE_COLOR, EYE_COLOR])
 		for i in 2:
 			var out := -1.0 if i == 0 else 1.0
-			_brick(k.on(LEGS[i]), Vector3(out * w * 0.4, 0, w * 0.2), Vector3(w * 0.9, t * 0.08, w * 0.5), [fin, fin, fin],
-				Transform3D(Basis(Vector3.BACK, -out * 0.5), Vector3.ZERO))
-		_brick(k.on("tail"), Vector3(0, 0, tail * 0.32), Vector3(w * 0.8, t * 0.46, tail * 0.72), k.tones)
-		_brick(k.on("tail"), Vector3(0, 0, tail * 0.86), Vector3(w * 2.1, t * 0.1, tail * 0.36), [fin, fin, fin])
+			_brick(k.on(LEGS[i]), Vector3(out * w * 0.5, 0, w * 0.2), Vector3(w * 1.1, t * 0.08, w * 0.55), [fin, fin, fin],
+				Transform3D(Basis(Vector3.UP, -out * 0.35) * Basis(Vector3.BACK, -out * 0.5), Vector3.ZERO))
+		_brick(k.on("tail"), Vector3(0, 0, tail * 0.3), Vector3(w * 0.9, t * 0.36, tail * 0.8), k.tones)
+		# La nageoire caudale, large et relevée : elle dépasse derrière lui.
+		_brick(k.on("tail"), Vector3(0, 0, tail * 0.18), Vector3(w * 2.6, t * 0.12, tail * 0.38), [fin, fin, fin],
+			Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(0, h * 0.1, tail * 0.64)))
 		return
 	var rings := [
 		[rear, y + h * 0.06, w * 0.5, h * 0.52],
@@ -894,8 +942,8 @@ static func _antlers(k: Kit, f: String) -> void:
 			_brick(st, Vector3(0, s * 0.42, 0), Vector3(s * 0.1, s * 0.9, s * 0.1), [k.accent, wood, wood],
 				Transform3D(Basis(Vector3.BACK, -side * 0.5), base))
 			continue
-		_limb(st, base, fork, Vector2(s * 0.06, s * 0.06), Vector2(s * 0.05, s * 0.05), 4, wood.darkened(0.15), wood)
-		_limb(st, fork, tip, Vector2(s * 0.05, s * 0.05), Vector2.ZERO, 4, wood, wood.lightened(0.2))
+		_tube(st, [base, fork, tip], [Vector2(s * 0.06, s * 0.06), Vector2(s * 0.05, s * 0.05), Vector2.ZERO], 4,
+			[wood.darkened(0.15), wood, wood.lightened(0.2)])
 		_limb(st, base.lerp(fork, 0.35), base.lerp(fork, 0.35) + Vector3(side * s * 0.05, s * 0.26, -s * 0.22), Vector2(s * 0.04, s * 0.04),
 			Vector2.ZERO, 4, wood, wood.lightened(0.2))
 		_limb(st, fork, fork + Vector3(side * s * 0.24, s * 0.22, s * 0.08), Vector2(s * 0.045, s * 0.045), Vector2.ZERO, 4, wood, wood.lightened(0.2))
@@ -1025,9 +1073,8 @@ static func _horns(k: Kit, f: String) -> void:
 		if k.far:
 			_limb(st, base, p2, Vector2(s * 0.09, s * 0.1), Vector2.ZERO, 3, k.accent, k.accent)
 			continue
-		_limb(st, base, p1, Vector2(s * 0.085, s * 0.11), Vector2(s * 0.075, s * 0.09), 5, k.accent.darkened(0.1), k.accent)
-		_limb(st, p1, p2, Vector2(s * 0.075, s * 0.09), Vector2(s * 0.055, s * 0.065), 5, k.accent, k.accent.lightened(0.1))
-		_limb(st, p2, p3, Vector2(s * 0.055, s * 0.065), Vector2.ZERO, 5, k.accent.lightened(0.1), k.accent.lightened(0.25))
+		_tube(st, [base, p1, p2, p3], [Vector2(s * 0.085, s * 0.11), Vector2(s * 0.075, s * 0.09), Vector2(s * 0.055, s * 0.065), Vector2.ZERO], 5,
+			[k.accent.darkened(0.1), k.accent, k.accent.lightened(0.1), k.accent.lightened(0.25)])
 
 
 static func _beard(k: Kit, f: String) -> void:
@@ -1054,7 +1101,7 @@ static func _ruff(k: Kit, f: String) -> void:
 	var span: Vector3 = k.anchors["span"][1]
 	var wool := k.belly.lightened(0.25)
 	if not k.midpoly:
-		_brick(st, o + Vector3(0, -s * 0.12, s * 0.02), Vector3(span.x * 2.9, s * 1.2, s * 0.7), [wool, wool, wool.darkened(0.1)])
+		_brick(st, o + Vector3(0, -s * 0.24, -s * 0.02), Vector3(span.x * 2.7, s * 0.96, s * 0.58), [wool, wool, wool.darkened(0.1)])
 		return
 	# Un bourrelet épais, bas dentelé en mèches.
 	var xf := PasseurMesh._y_along(Vector3(0, 0.75, -0.65), Vector3(0, 0.65, 0.75), o)
@@ -1147,14 +1194,19 @@ static func _plume(k: Kit, f: String) -> void:
 	var length := (k.m["size"] as Vector3).y * 0.62
 	var color := k.accent.lerp(k.belly, 0.15)
 	if not k.midpoly:
-		_brick(st, Vector3(0, length * 0.5, 0), Vector3(length * 0.2, length, length * 0.1), [k.belly, color, color],
-			Transform3D(Basis(Vector3.RIGHT, 0.4), o))
+		# Fine et courbée vers l'arrière : une hampe, puis la pointe qui retombe.
+		var hinge := o + Vector3(length * 0.06, length * 0.46, length * 0.24)
+		var point := o + Vector3(length * 0.14, length * 0.66, length * 0.68)
+		for e: Array in [[o, hinge, 0.09, color], [hinge, point, 0.13, k.accent.lerp(k.belly, 0.4)]]:
+			var way: Vector3 = e[1] - e[0]
+			_brick(st, Vector3(0, way.length() * 0.52, 0), Vector3(length * float(e[2]), way.length() * 1.08, length * 0.05), [e[3], e[3], e[3]],
+				PasseurMesh._y_along(way, Vector3.UP, e[0]))
 		return
 	# Une seule plume, prête à tomber : penchée d'un côté, courbée vers
 	# l'arrière (deux, droites, feraient des oreilles de lapin).
 	var bend := o + Vector3(length * 0.14, length * 0.5, length * 0.34)
-	_limb(st, o, bend, Vector2(length * 0.04, length * 0.03), Vector2(length * 0.17, length * 0.04), 4, k.belly, color)
-	_limb(st, bend, o + Vector3(length * 0.36, length * 0.7, length * 0.95), Vector2(length * 0.17, length * 0.04), Vector2.ZERO, 4, color, k.belly)
+	_tube(st, [o, bend, o + Vector3(length * 0.36, length * 0.7, length * 0.95)],
+		[Vector2(length * 0.04, length * 0.03), Vector2(length * 0.17, length * 0.04), Vector2.ZERO], 4, [k.belly, color, k.belly])
 
 
 static func _dorsal_fin(k: Kit, f: String) -> void:
@@ -1165,7 +1217,11 @@ static func _dorsal_fin(k: Kit, f: String) -> void:
 	var o: Vector3 = a[1]
 	var s: float = a[2]
 	if not k.midpoly:
-		_brick(st, o + Vector3(0, s * 0.18, s * 0.06), Vector3(s * 0.12, s * 0.42, s * 0.5), [k.accent, k.accent, k.accent])
+		# Haut et couché vers l'arrière, en escalier : droit, il ferait un sous-marin.
+		var tones := [k.accent, k.accent, k.accent]
+		_brick(st, Vector3(0, s * 0.08, 0), Vector3(s * 0.14, s * 0.48, s * 0.54), tones, Transform3D(Basis(Vector3.RIGHT, 0.5), o))
+		_brick(st, Vector3(0, s * 0.13, 0), Vector3(s * 0.1, s * 0.34, s * 0.3), tones,
+			Transform3D(Basis(Vector3.RIGHT, 0.85), o + Vector3(0, s * 0.27, s * 0.2)))
 		return
 	var tip := o + Vector3(0, s * 0.5, s * 0.36)
 	for side: float in [-1.0, 1.0]:
@@ -1242,6 +1298,45 @@ static func _limb(st: SurfaceTool, from: Vector3, to: Vector3, r0: Vector2, r1: 
 		PasseurMesh._y_along(dir, thick, from), PI / sides)
 
 
+## Membre coudé, d'un seul tenant : un anneau par point (rayons `radii` : en
+## travers du coude, puis dans son plan), partagé par les deux tronçons qui s'y
+## rejoignent (deux _limb bout à bout laisseraient un coin ouvert).
+static func _tube(st: SurfaceTool, points: Array[Vector3], radii: Array[Vector2], sides: int, colors: Array, cap0 := false, cap1 := false) -> void:
+	var last := points.size() - 1
+	var ways: Array[Vector3] = []
+	for i in last:
+		ways.append((points[i + 1] - points[i]).normalized())
+	var across := Vector3.ZERO
+	for i in range(1, last):
+		across += ways[i - 1].cross(ways[i])
+	if across.length() < 0.01: # presque droit : comme _limb
+		across = ways[0].cross(Vector3.UP if absf(ways[0].y) < 0.7 else Vector3.FORWARD)
+	var pts: Array = []
+	for i in last + 1:
+		var into := ways[maxi(i - 1, 0)]
+		var way := (into + ways[mini(i, last - 1)]).normalized()
+		var x := (across - way * across.dot(way)).normalized()
+		var xf := Transform3D(Basis(x, way, x.cross(way)), points[i])
+		# Au coude, l'anneau est en biais : un peu plus épais dans son plan.
+		var ring := PasseurMesh._ring(0.0, radii[i].x, radii[i].y / maxf(into.dot(way), 0.75))
+		var row: Array[Vector3] = []
+		for j in sides:
+			row.append(xf * PasseurMesh._ring_point(ring, PI / sides + TAU * j / sides))
+		pts.append(row)
+	for i in last:
+		var lo: Array[Vector3] = pts[i]
+		var hi: Array[Vector3] = pts[i + 1]
+		for j in sides:
+			var j1 := (j + 1) % sides
+			PasseurMesh._quad_tri(st, lo[j], lo[j1], hi[j1], colors[i], colors[i], colors[i + 1])
+			PasseurMesh._quad_tri(st, lo[j], hi[j1], hi[j], colors[i], colors[i + 1], colors[i + 1])
+	for j in range(1, sides - 1):
+		if cap0:
+			PasseurMesh._quad_tri(st, pts[0][0], pts[0][j + 1], pts[0][j], colors[0], colors[0], colors[0])
+		if cap1:
+			PasseurMesh._quad_tri(st, pts[last][0], pts[last][j], pts[last][j + 1], colors[last], colors[last], colors[last])
+
+
 ## Feuille épaisse et pointue (oreille, nageoire, plume) : `wide` est le sens de
 ## sa largeur (par défaut en travers de `dir` et de la verticale).
 static func _leaf(st: SurfaceTool, at: Vector3, dir: Vector3, length: float, half: float, color: Color, wide: Vector3 = Vector3.ZERO) -> void:
@@ -1285,9 +1380,38 @@ static func _brick(st: SurfaceTool, center: Vector3, size: Vector3, tones: Array
 	PasseurMesh._box(st, center, size, tones[0], tones[1], tones[2], xf)
 
 
-## Yeux du style blocs : une seule boîte qui dépasse des deux côtés de la tête.
+## Boîte sans ses faces `hidden` (sens : Vector3.UP…), cachées dans une autre
+## pièce : leurs triangles servent à peindre des _plate, sans dépasser le budget.
+static func _open_brick(st: SurfaceTool, center: Vector3, size: Vector3, tones: Array, hidden: Array,
+		xf: Transform3D = Transform3D.IDENTITY) -> void:
+	var h := size * 0.5
+	for n: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		if hidden.has(n):
+			continue
+		var u := (Vector3.RIGHT if n.x == 0.0 else Vector3.BACK) * h
+		var v := (Vector3.UP if n.y == 0.0 else Vector3.BACK) * h
+		var at := center + n * h
+		var color: Color = tones[0] if n.y > 0.0 else tones[2] if n.y < 0.0 else tones[1]
+		PasseurMesh._tri_out(st, xf * (at - u - v), xf * (at + u - v), xf * (at + u + v), color, xf * center)
+		PasseurMesh._tri_out(st, xf * (at - u - v), xf * (at + u + v), xf * (at - u + v), color, xf * center)
+
+
+## Rectangle peint (largeur, hauteur) sur une face verticale tournée vers `n` :
+## un œil, un nez, un museau, à PLATE_GAP de la boîte (elles ne clignotent pas).
+static func _plate(st: SurfaceTool, at: Vector3, n: Vector3, size: Vector2, color: Color) -> void:
+	var u := Vector3.UP.cross(n) * size.x * 0.5
+	var v := Vector3.UP * size.y * 0.5
+	PasseurMesh._tri_out(st, at - u - v, at + u - v, at + u + v, color, at - n)
+	PasseurMesh._tri_out(st, at - u - v, at + u + v, at - u + v, color, at - n)
+
+
+## Yeux du style blocs : un de chaque côté de la tête, assez saillant pour se
+## voir de face (trois faces chacun : côté, avant, dessus ; une boîte à eux deux).
 static func _box_eyes(k: Kit, at: Vector3, head: Vector3) -> void:
 	if k.far:
 		return
-	var s := head.y * 0.24
-	_brick(k.on(HEAD), at, Vector3(head.x + s * 0.24, s, s), [EYE_COLOR, EYE_COLOR, EYE_COLOR])
+	var s := head.y * 0.32
+	var out := head.x * 0.18
+	for side: float in [-1.0, 1.0]:
+		_open_brick(k.on(HEAD), at + Vector3(side * head.x * 0.5, 0, 0), Vector3(out * 2.0, s, s), [EYE_COLOR, EYE_COLOR, EYE_COLOR],
+			[Vector3.DOWN, Vector3.BACK, Vector3(-side, 0, 0)])

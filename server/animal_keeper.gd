@@ -99,6 +99,9 @@ class Beast:
 	## refusé.
 	var blocked_count := 0
 	var blocked := false
+	## Elle vient vers un joueur calme (curieuse, ou nourrie) : elle contourne
+	## les bêtes arrêtées de son troupeau (_make_room, _crowds).
+	var coming := false
 	## Détour (WS.ANIMAL_DETOUR_MAX) : but visé quand il a commencé, carré de
 	## la plus petite distance au but atteinte depuis, et pas faits depuis.
 	var aim := Vector2i.ZERO
@@ -1075,6 +1078,7 @@ func _think(b: Beast) -> void:
 	if b.long_leash and b.follow_key.is_empty() and Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) <= b.herd.leash:
 		b.long_leash = false # rentrée
 	b.think_at = _clock + think_interval
+	b.coming = false
 	b.decisions += 1
 	decisions_made += 1
 	var h := WorldFeatures.hash2(_seed, b.key_hash, b.decisions)
@@ -1099,6 +1103,7 @@ func _think(b: Beast) -> void:
 	}, b.herd.def, near, b.herd.center, b.herd.leash, _phase, h)
 	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
 		b.blocked_count = 0
+	_make_room(b, d)
 	b.wanted = d["activity"]
 	b.hold_until = _clock + float(d["hold"])
 	var alert: float = d["alert"]
@@ -1173,6 +1178,118 @@ func _leave_zone(b: Beast) -> void:
 ## Sorties de la zone `r` droit devant la colonne `c`, une par côté.
 static func _exits(r: Rect2i, c: Vector2i) -> Array[Vector2i]:
 	return [Vector2i(r.position.x - 1, c.y), Vector2i(r.end.x, c.y), Vector2i(c.x, r.position.y - 1), Vector2i(c.x, r.end.y)]
+
+
+# --- Chacune sa place ------------------------------------------------------------------
+
+## Vient-elle près d'un joueur calme (curieuse, ou nourrie : la décision `d` le
+## regarde) ? Elle ne s'arrête pas dans une autre bête de son troupeau : si la
+## place qu'elle veut est prise, elle va à la plus proche qui soit libre
+## (_room_near). Si cette place lui est fermée (dans une base, sous un radeau),
+## elle s'arrête au bord, au plus près ou de son côté (_nearest_open), au lieu
+## d'aller et venir devant. Quand la sienne est libre et vaut l'autre, elle y
+## reste et le regarde. Change `d`.
+func _make_room(b: Beast, d: Dictionary) -> void:
+	var at: Vector2 = d["face"]
+	if not at.is_finite() or float(d["alert"]) >= 0.0 or float(d["flee"]) > 0.0 or _clock < b.startle_until \
+			or _clock < b.event_until:
+		return # un danger, ou elle mange, contente : pas maintenant
+	var here := b.next if b.moving else b.column
+	var stops: bool = d["speed"] <= 0.0 or (b.blocked and _is_taken(b, here))
+	b.coming = true
+	var goal := here if stops else Vector2i((d["goal"] as Vector2).floor())
+	var wish := goal
+	if not stops and _free_feet(b, goal) < 0:
+		wish = _room_near(b, goal, at, here)
+		if wish == goal:
+			wish = _nearest_open(b, goal, here)
+	var c := wish
+	if _is_taken(b, wish, stops and b.wanted == AnimalBrain.Activity.LOOK and b.speed <= 0.0 and not b.moving):
+		c = _room_near(b, wish, at, here)
+	if c == goal:
+		return
+	if c == here or (not stops and not _is_taken(b, here)
+			and _middle(here).distance_to(at) <= _middle(c).distance_to(at) + AnimalBrain.REACHED):
+		d["activity"] = AnimalBrain.Activity.LOOK
+		d["goal"] = _middle(here)
+		d["speed"] = 0.0
+	elif stops:
+		AnimalBrain.go(d, b.herd.def, _middle(c), AnimalBrain.Activity.WALK)
+		d["hold"] = 0.0
+	else:
+		d["goal"] = _middle(c)
+
+
+## Première colonne où la bête peut se tenir, de `goal` vers la sienne (`here`).
+func _nearest_open(b: Beast, goal: Vector2i, here: Vector2i) -> Vector2i:
+	var n := maxi(absi(goal.x - here.x), absi(goal.y - here.y))
+	for i in n:
+		var c := Vector2i(_middle(goal).lerp(_middle(here), float(i) / n).floor())
+		if _free_feet(b, c) >= 0:
+			return c
+	return here
+
+
+## Une bête arrêtée de son troupeau tient-elle déjà la colonne `c`, ou une si
+## proche que leurs corps se toucheraient ? `settled` : elle y regarde déjà le
+## joueur, et de deux bêtes qui le regardent, celle du plus petit rang reste.
+func _is_taken(b: Beast, c: Vector2i, settled := false) -> bool:
+	var room := _elbow_room(b.herd.def)
+	for o in b.herd.beasts:
+		if o == b or o.moving or (settled and o.rank > b.rank and o.wanted == AnimalBrain.Activity.LOOK):
+			continue
+		if _far(c, o.column) < room:
+			return true
+	return false
+
+
+## En venant, un pas sur la colonne `c` la ferait-il entrer dans une bête
+## arrêtée de son troupeau ? S'en écarter est toujours permis.
+func _crowds(b: Beast, c: Vector2i) -> bool:
+	var room := _elbow_room(b.herd.def)
+	for o in b.herd.beasts:
+		if o != b and not o.moving and _far(c, o.column) < room and _far(c, o.column) <= _far(b.column, o.column):
+			return true
+	return false
+
+
+## Carré de l'écart (blocs) entre deux bêtes arrêtées de l'espèce : une colonne
+## chacune, plus pour un long corps.
+static func _elbow_room(def: Dictionary) -> float:
+	var size: Vector3 = def["size"]
+	var gap := maxf(maxf(size.x, size.z), 1.0)
+	return gap * gap
+
+
+## Colonne libre la plus proche de `wish`, à WS.ANIMAL_UNSTICK_RADIUS blocs au
+## plus, où la bête peut se tenir et arriver pas à pas, dans sa laisse, et pas
+## plus près du joueur en `at` que `wish` ; à égalité la sienne (`here`), sinon
+## selon son rang (mêmes entrées, même place). `wish` s'il n'y en a pas.
+func _room_near(b: Beast, wish: Vector2i, at: Vector2, here: Vector2i) -> Vector2i:
+	var gap := _middle(wish).distance_to(at) - 0.5
+	var leash := _leash_of(b)
+	var found: Array[Vector2i] = []
+	var best := 0
+	for o in _near_offsets():
+		if not found.is_empty() and o.length_squared() > best:
+			break
+		var c := wish + o
+		var d := _far(c, b.herd.anchor)
+		if _middle(c).distance_to(at) < gap or _is_taken(b, c) or (d > leash * leash and d >= _far(b.column, b.herd.anchor)):
+			continue
+		var feet := _free_feet(b, c)
+		var steps := maxi(absi(c.x - b.column.x), absi(c.y - b.column.y))
+		if feet < 0 or feet - b.feet > steps * WS.ANIMAL_MAX_STEP_UP or b.feet - feet > steps * WS.ANIMAL_MAX_DROP:
+			continue
+		best = o.length_squared()
+		found.append(c)
+	if found.is_empty():
+		return wish
+	return here if found.has(here) else found[b.rank % found.size()]
+
+
+static func _middle(c: Vector2i) -> Vector2:
+	return Vector2(c) + Vector2(0.5, 0.5)
 
 
 func _head_for(b: Beast, goal: Vector2, speed: float) -> void:
@@ -1336,7 +1453,7 @@ func _choose_step(b: Beast) -> Step:
 		if c == b.previous:
 			refused |= 1 << pick
 			continue
-		var s := _passable(b, c)
+		var s := Step.NO if b.coming and _crowds(b, c) else _passable(b, c)
 		if s == Step.YES and pick % 2 == 1:
 			# En diagonale : jamais en coupant un coin.
 			var feet := b.next_feet
@@ -1354,20 +1471,23 @@ func _choose_step(b: Beast) -> Step:
 	return Step.NO
 
 
+## Laisse de la bête en ce moment : longue si elle a été nourrie, plus longue
+## qu'en temps ordinaire si elle fuit.
+func _leash_of(b: Beast) -> float:
+	if b.long_leash:
+		return b.herd.leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR
+	return b.herd.leash * (WS.ANIMAL_FLEE_LEASH_FACTOR if _clock < b.flee_until else 1.0)
+
+
 ## La bête peut-elle passer de sa colonne à la voisine `c` ? Hauteur des pieds
 ## là-bas dans b.next_feet.
 func _passable(b: Beast, c: Vector2i) -> Step:
 	if ground.under_raft(c):
 		return Step.NO
-	var h := b.herd
 	if not b.in_zone:
-		var leash := h.leash
-		if b.long_leash:
-			leash *= WS.ANIMAL_FOLLOW_LEASH_FACTOR
-		elif _clock < b.flee_until:
-			leash *= WS.ANIMAL_FLEE_LEASH_FACTOR
-		var d := _far(c, h.anchor)
-		if d > leash * leash and d >= _far(b.column, h.anchor):
+		var leash := _leash_of(b)
+		var d := _far(c, b.herd.anchor)
+		if d > leash * leash and d >= _far(b.column, b.herd.anchor):
 			return Step.NO
 	var v := ground.column(c)
 	if v < 0:
@@ -1448,10 +1568,9 @@ func _still_here(b: Beast, c: Vector2i, feet: int) -> int:
 	return AnimalGround.CLOSED
 
 
-## Passe la bête sur la colonne permise la plus proche, à
-## WS.ANIMAL_UNSTICK_RADIUS blocs au plus (à l'horizontale comme en hauteur) ;
-## aucune : son troupeau se rendort. Faux dans ce cas.
-func _unstick(b: Beast) -> bool:
+## Colonnes à WS.ANIMAL_UNSTICK_RADIUS blocs au plus, sauf celle du milieu : la
+## plus proche d'abord, dans un ordre fixe.
+static func _near_offsets() -> Array[Vector2i]:
 	if _unstick_offsets.is_empty():
 		var r := WS.ANIMAL_UNSTICK_RADIUS
 		for x in range(-r, r + 1):
@@ -1461,8 +1580,15 @@ func _unstick(b: Beast) -> bool:
 					_unstick_offsets.append(o)
 		_unstick_offsets.sort_custom(func(p: Vector2i, q: Vector2i) -> bool:
 			return p.length_squared() < q.length_squared() or (p.length_squared() == q.length_squared() and p < q))
+	return _unstick_offsets
+
+
+## Passe la bête sur la colonne permise la plus proche, à
+## WS.ANIMAL_UNSTICK_RADIUS blocs au plus (à l'horizontale comme en hauteur) ;
+## aucune : son troupeau se rendort. Faux dans ce cas.
+func _unstick(b: Beast) -> bool:
 	var from := Vector2i(floori(b.pos.x), floori(b.pos.z))
-	for o in _unstick_offsets:
+	for o in _near_offsets():
 		var feet := _free_feet(b, from + o)
 		if feet >= 0 and absf(feet - b.pos.y) <= WS.ANIMAL_UNSTICK_RADIUS:
 			_put(b, from + o, feet)

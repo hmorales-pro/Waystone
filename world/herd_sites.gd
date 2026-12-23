@@ -41,8 +41,9 @@ extends RefCounted
 
 ## Vue du point d'arrivée sur le lieu du troupeau d'accueil (openness) : de 0 à
 ## WELCOME_OPEN, un cran par quart de ses bêtes en vue. Compté sur les places
-## des WELCOME_OPEN_DAYS premiers jours : les bêtes vont et viennent dans leur
-## laisse, celles vues au réveil n'y restent pas.
+## des WELCOME_OPEN_DAYS premiers jours, à partir de celui de l'arrivée
+## (first_day) : les bêtes vont et viennent dans leur laisse, celles vues au
+## réveil n'y restent pas.
 const WELCOME_OPEN := 2
 const WELCOME_OPEN_DAYS := 4
 
@@ -92,6 +93,12 @@ static func key_hash(key: String) -> int:
 ## Graine des tirages des troupeaux, dérivée de la seed du monde.
 static func salt_seed(world_seed: int) -> int:
 	return WorldShape.derive_seed(world_seed, WS.ANIMAL_SALT)
+
+
+## Jour de l'arrivée dans un monde neuf, celui des places de réveil que le
+## gardien y donne (AnimalKeeper, DayCycle.day_number) : le premier jour est 1.
+static func first_day() -> int:
+	return DayCycle.day_number(WS.NEW_WORLD_TIME)
 
 
 ## Clé du troupeau de la cellule `cell`, puis d'une de ses bêtes.
@@ -383,16 +390,17 @@ static func beasts_in_view(shape: WorldShape, spawn: Vector3, herd: Dictionary, 
 
 
 ## Lieu plus ou moins dégagé, vu du point d'arrivée, de 0 à WELCOME_OPEN : la
-## moins bonne des deux vues, celle du premier jour et celle des
+## moins bonne des deux vues, celle du jour de l'arrivée et celle des
 ## WELCOME_OPEN_DAYS premiers.
 static func openness(shape: WorldShape, spawn: Vector3, herd: Dictionary, reg: Variant = null, mother: Variant = null) -> int:
 	var stone: Dictionary = mother if mother is Dictionary else WaystoneSites.mother_site(shape, spawn)
 	var size: int = herd["size"]
 	var out := WELCOME_OPEN
 	var seen := 0
-	for day in WELCOME_OPEN_DAYS:
+	var arrival := first_day()
+	for day in range(arrival, arrival + WELCOME_OPEN_DAYS):
 		seen += beasts_in_view(shape, spawn, herd, day, reg, stone)
-		if day == 0:
+		if day == arrival:
 			@warning_ignore("integer_division")
 			out = mini(out, 4 * seen / size)
 	@warning_ignore("integer_division")
@@ -431,7 +439,7 @@ static func first_accepted(choices: Array[Dictionary], accept := Callable()) -> 
 ## du départ (pas, angles et ordre fixes ; premier angle tiré de la seed :
 ## ring_start) ; espèce de la contrée de l'ancre (tirage par rendez-vous, sans la
 ## densité). Passent d'abord celles dont une bête est en vue directe à l'arrivée
-## (beasts_in_view, premier jour), la mieux notée devant (_welcome_score), puis
+## (beasts_in_view, first_day), la mieux notée devant (_welcome_score), puis
 ## dans l'ordre des anneaux ; ensuite les autres espèces douces
 ## (Animals.is_gentle), puis les autres tout court : la vue préfère, elle ne
 ## supprime jamais le troupeau. En dernier, le repli (« fallback ») : au-delà de
@@ -448,6 +456,7 @@ static func welcome_choices(shape: WorldShape, spawn: Vector3, reg: Variant = nu
 	var sc := spawn_column(spawn)
 	var start := ring_start(shape.world_seed)
 	var mother := WaystoneSites.mother_site(relief, spawn)
+	var arrival := first_day()
 	var noted: Array = [] # [note, rang, troupeau]
 	for radius in range(WS.ANIMAL_WELCOME_MIN, WS.ANIMAL_WELCOME_FALLBACK_MAX + 1, WS.ANIMAL_WELCOME_RING_STEP):
 		var beyond := radius > WS.ANIMAL_WELCOME_MAX
@@ -471,7 +480,7 @@ static func welcome_choices(shape: WorldShape, spawn: Vector3, reg: Variant = nu
 				var note := -1
 				if not beyond:
 					note = int(Animals.is_gentle(d))
-					if beasts_in_view(relief, spawn, h, 0, r, mother) > 0:
+					if beasts_in_view(relief, spawn, h, arrival, r, mother) > 0:
 						note = 2 + _welcome_score(d, openness(relief, spawn, h, r, mother))
 				noted.append([note, noted.size(), h])
 	noted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))

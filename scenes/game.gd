@@ -31,9 +31,9 @@ const AURORA_REPLAY_NOTICE := "L'aurore passe au nord."
 ## Corps du Passeur (jalon 10) : annonce à la première entrée dans un monde
 ## Voyage (une fois par joueur), blessure, évanouissement.
 const VOYAGE_NOTICE_TITLE := "Voyage"
-const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement, et l'appétit vient en marchant.\nTu ne perdras jamais rien."
+const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, au pire tu t'évanouis et te réveilles chez toi ; et l'appétit vient en marchant.\nTu ne perdras jamais rien."
 ## La même, dans un monde Voyage sans appétit (réglage coupé).
-const VOYAGE_NOTICE_TEXT_NO_APPETITE := "Ce monde est en Voyage : une chute fait mal, sans jamais plus qu'un évanouissement.\nTu ne perdras jamais rien."
+const VOYAGE_NOTICE_TEXT_NO_APPETITE := "Ce monde est en Voyage : une chute fait mal, au pire tu t'évanouis et te réveilles chez toi.\nTu ne perdras jamais rien."
 const HURT_NOTICE := "Tu t'es fait mal en tombant."
 ## L'appétit (touches selon le clavier, KeyLabels.fill) : bas, puis vide ; et
 ## vide quand il n'empêche que les forces de revenir (WS.BODY_HUNGRY_NO_SPRINT

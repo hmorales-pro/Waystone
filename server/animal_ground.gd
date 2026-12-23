@@ -99,7 +99,7 @@ func cached_count() -> int:
 ## La colonne `c` (à passer à feet_on, in_zone, water_depth), ou PENDING si
 ## elle n'est pas encore calculée et que le budget de l'image est épuisé
 ## (`force` : la calculer quand même, sur le budget ; réservé au réveil d'un
-## troupeau et à une bête coincée).
+## troupeau, à une bête coincée et à celle qui cherche une place libre).
 func column(c: Vector2i, force := false) -> int:
 	var v: int = _columns.get(c, PENDING)
 	if v >= 0 and (v & _ZONE_KNOWN) != 0:

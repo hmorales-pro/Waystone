@@ -132,6 +132,8 @@ func _run() -> void:
 		_test_animal_detours)
 	_test("bêtes : le monde change au milieu d'un pas (bloc, demi-tour, trou)", _test_animal_mid_step)
 	_test("bêtes : réveil, sommeil, plafond, places du jour, grille, numéros", _test_animal_waking)
+	_test("bêtes : le jour de l'arrivée, le même pour la vue du troupeau d'accueil et pour le gardien", _test_animal_welcome_day)
+	_test("bêtes : des curieuses autour d'un joueur ou au bord d'une base, chacune sa place", _test_animal_room)
 	_test("bêtes : six minutes de vie sans une place interdite, sans rien écrire", _test_animal_life)
 	_test("bêtes : fichiers illisibles, règle fausse, réglage de session jamais écrit", _test_animal_degraded)
 	_test("bêtes : instantané (12 octets par bête, bords du monde, bornes, octets mal formés)", _test_animal_snapshot)
@@ -1931,12 +1933,13 @@ static func _herd_seed_report(report: Dictionary) -> void:
 		wbad = "herd_in_cell ne rend pas le troupeau d'accueil à sa cellule"
 	report["seen"] = false
 	report["in_view"] = 0
+	var arrival := HerdSites.first_day()
 	var min_cheb := 1 << 30
 	if wbad.is_empty():
 		var def := Animals.species(w["species"], reg)
 		var a: Vector3i = w["anchor"]
 		var seen_all := true
-		for day in 4:
+		for day in range(arrival, arrival + HerdSites.WELCOME_OPEN_DAYS):
 			var seen := false
 			for rank in w["size"]:
 				var spot := HerdSites.wake_spot(shape, sp, w, rank, day, reg)
@@ -1955,13 +1958,13 @@ static func _herd_seed_report(report: Dictionary) -> void:
 		report["seen"] = seen_all
 		# En vue directe le jour de l'arrivée : relu ici d'une autre façon, par
 		# points (qui peuvent manquer un coin de bloc, jamais en inventer un).
-		var in_view := HerdSites.beasts_in_view(shape, sp, w, 0, reg)
+		var in_view := HerdSites.beasts_in_view(shape, sp, w, arrival, reg)
 		report["in_view"] = in_view
 		var mother: Vector3i = WaystoneSites.mother_site(shape, sp).get("pos", Vector3i.ZERO)
 		var eye := sp + Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
 		var clear := 0
 		for rank in w["size"]:
-			var body := Vector3(HerdSites.wake_spot(shape, sp, w, rank, 0, reg)) + Vector3(0.5, def["size"].y * WS.ANIMAL_SIGHT_BODY, 0.5)
+			var body := Vector3(HerdSites.wake_spot(shape, sp, w, rank, arrival, reg)) + Vector3(0.5, def["size"].y * WS.ANIMAL_SIGHT_BODY, 0.5)
 			var hits := 0
 			for i in 1000:
 				var at := eye.lerp(body, i / 1000.0)
@@ -2479,6 +2482,7 @@ func _test_herd_accept_and_fallback() -> void:
 		and not HerdSites.sight_clear(shape, sp + Vector3.UP * 1.6, sp + Vector3(0.2, -3, 0)), "ni au-dessus ; le sol, oui")
 	# Une ancre en vue passe d'abord, même plus loin sur l'anneau ; sans vue
 	# (œil sous terre), la première espèce douce de l'anneau, comme avant.
+	var arrival := HerdSites.first_day()
 	var ahead := 0
 	var bad_view := ""
 	for k: int in [123456789, 1, -999, 42, 7, 2026]:
@@ -2488,11 +2492,11 @@ func _test_herd_accept_and_fallback() -> void:
 		var chosen := HerdSites.welcome_herd(world, from, reg)
 		var blind := HerdSites.welcome_herd(world, from + Vector3.DOWN * 12.0, reg)
 		var first: int = ring[Vector2i(blind["anchor"].x, blind["anchor"].z)][0]
-		if HerdSites.beasts_in_view(world, from, chosen, 0, reg) == 0 or blind.is_empty() or blind["fallback"] \
-				or HerdSites.beasts_in_view(world, from + Vector3.DOWN * 12.0, blind, 0, reg) != 0 or not Animals.is_gentle(reg[blind["species"]]) \
+		if HerdSites.beasts_in_view(world, from, chosen, arrival, reg) == 0 or blind.is_empty() or blind["fallback"] \
+				or HerdSites.beasts_in_view(world, from + Vector3.DOWN * 12.0, blind, arrival, reg) != 0 or not Animals.is_gentle(reg[blind["species"]]) \
 				or first > ring[Vector2i(chosen["anchor"].x, chosen["anchor"].z)][0]:
 			bad_view = "seed %d : %s, sans vue %s" % [k, chosen, blind]
-		ahead += int(blind != chosen and HerdSites.beasts_in_view(world, from, blind, 0, reg) == 0)
+		ahead += int(blind != chosen and HerdSites.beasts_in_view(world, from, blind, arrival, reg) == 0)
 	check(bad_view.is_empty() and ahead > 0, "accueil : une ancre en vue d'abord (%d fois autre chose que la première) ; sans vue, la première douce %s"
 		% [ahead, bad_view])
 	# À vue égale, une espèce qui dépasse l'herbe : graine 4, des crabes en vue
@@ -2507,18 +2511,22 @@ func _test_herd_accept_and_fallback() -> void:
 	var tall4 := HerdSites.welcome_herd(s4, sp4, reg)
 	var low4 := HerdSites.welcome_herd(s4, sp4, low)
 	check(tall4["species"] == "waystone:bustard" and low4["species"] == "waystone:sand_crab" and low4["distance"] < tall4["distance"]
-		and HerdSites.beasts_in_view(s4, sp4, low4, 0, reg) > 0 and HerdSites.beasts_in_view(s4, sp4, tall4, 0, reg) > 0,
+		and HerdSites.beasts_in_view(s4, sp4, low4, arrival, reg) > 0 and HerdSites.beasts_in_view(s4, sp4, tall4, arrival, reg) > 0,
 		"accueil : à vue égale, une bête qui dépasse l'herbe (%s ; sinon %s)" % [tall4["species"], low4["species"]])
 	# Un lieu dégagé avant un lieu où une seule bête se voit, un seul jour :
-	# graine 42, des chèvres au premier anneau, douces et hautes elles aussi.
+	# graine 5, des outardes au premier anneau, douces et hautes elles aussi.
+	var s5 := WorldShape.new(5)
+	var sp5 := s5.find_spawn_point()
+	var open5 := HerdSites.welcome_herd(s5, sp5, reg)
+	var hidden5 := {"key": HerdSites.cell_key(HerdSites.cell_of(1046, 992)), "species": BUSTARD,
+		"anchor": Vector3i(1046, 71, 992), "size": 5, "leash": WS.ANIMAL_WELCOME_LEASH}
+	check(HerdSites.beasts_in_view(s5, sp5, hidden5, arrival, reg) == 1 and HerdSites.openness(s5, sp5, hidden5, reg) == 0
+		and HerdSites.openness(s5, sp5, open5, reg) > 0 and Animals.is_gentle(reg[open5["species"]])
+		and open5["distance"] > WS.ANIMAL_WELCOME_MIN + 1.0,
+		"accueil : le lieu dégagé d'abord, même plus loin (%s en %s)" % [open5["species"], open5["anchor"]])
 	var s42 := WorldShape.new(42)
 	var sp42 := s42.find_spawn_point()
 	var open42 := HerdSites.welcome_herd(s42, sp42, reg)
-	var goats := {"key": HerdSites.cell_key(HerdSites.cell_of(1024, 1052)), "species": "waystone:crest_goat",
-		"anchor": Vector3i(1024, 88, 1052), "size": 3, "leash": WS.ANIMAL_WELCOME_LEASH}
-	check(HerdSites.beasts_in_view(s42, sp42, goats, 0, reg) == 1 and HerdSites.openness(s42, sp42, goats, reg) == 0
-		and HerdSites.openness(s42, sp42, open42, reg) > 0 and Animals.is_gentle(reg[open42["species"]]),
-		"accueil : le lieu dégagé d'abord (%s en %s)" % [open42["species"], open42["anchor"]])
 	check(HerdSites._welcome_score(reg["waystone:bustard"], HerdSites.WELCOME_OPEN) > HerdSites._welcome_score(reg["waystone:sand_crab"], HerdSites.WELCOME_OPEN)
 		and HerdSites._welcome_score(reg["waystone:sand_crab"], 0) > HerdSites._welcome_score(reg["waystone:moss_deer"], HerdSites.WELCOME_OPEN)
 		and HerdSites._welcome_score(reg["waystone:sand_crab"], 1) > HerdSites._welcome_score(reg["waystone:bustard"], 0),
@@ -2535,7 +2543,7 @@ func _test_herd_accept_and_fallback() -> void:
 		var note := -1
 		if rank[1] <= WS.ANIMAL_WELCOME_MAX:
 			note = int(Animals.is_gentle(reg[h["species"]]))
-			if HerdSites.beasts_in_view(s42, sp42, h, 0, reg) > 0:
+			if HerdSites.beasts_in_view(s42, sp42, h, arrival, reg) > 0:
 				note = 2 + HerdSites._welcome_score(reg[h["species"]], HerdSites.openness(s42, sp42, h, reg))
 		if note > last[0] or (note == last[0] and rank[0] < last[1]) or h["fallback"] != (note < 0) or not h["welcome"]:
 			ranks += " %s en %s ;" % [h["species"], h["anchor"]]
@@ -3502,6 +3510,82 @@ func _test_animal_moods() -> void:
 	_cleanup_test_world()
 
 
+## Deux bêtes arrêtées du troupeau dont les corps se touchent, ou "".
+static func _beasts_touching(herd: AnimalKeeper.Herd) -> String:
+	var size: Vector3 = herd.def["size"]
+	var room := maxf(maxf(size.x, size.z), 1.0)
+	for i in herd.beasts.size():
+		for j in i:
+			var a := herd.beasts[i]
+			var b := herd.beasts[j]
+			var gap := Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
+			if not a.moving and not b.moving and gap < room - 0.001:
+				return "%s et %s à %.1f blocs" % [a.key, b.key, gap]
+	return ""
+
+
+## Des curieuses qui viennent voir un joueur ne s'arrêtent pas l'une dans
+## l'autre : toutes parties de la même colonne, autour de lui, puis au bord
+## d'une zone de base ; les mêmes places à chaque fois.
+func _test_animal_room() -> void:
+	_cleanup_test_world()
+	var server := _start_beasts()
+	var k := server.animal_keeper
+	var shape := server.world.shape
+	var sc := HerdSites.spawn_column(server.spawn_point)
+	var A := AnimalBrain.Activity
+	var flat := _beast_column(sc + Vector2i(80, 40), func(c: Vector2i) -> bool:
+		return _is_flat(shape, c, 6) and HerdSites.chebyshev(c, sc) > 50 and k.accepts(Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)))
+	var h := shape.surface_height(flat.x, flat.y)
+	for species: String in [BUSTARD, "waystone:crest_goat"]:
+		var places: Array = []
+		for round in 2:
+			server.players.clear()
+			var p := _beast_player(server, 34 + round, "Gaël", Vector3(flat.x + 0.5, h, flat.y + 0.5))
+			_live(server, 0.1)
+			var herd := _test_herd(server, species, flat, 6)
+			for b in herd.beasts:
+				k._put(b, flat + Vector2i(-2, 0), h)
+			_live(server, 20.0)
+			var looking := herd.beasts.filter(func(b: AnimalKeeper.Beast) -> bool: return b.activity == A.LOOK).size()
+			var here := herd.beasts.map(func(b: AnimalKeeper.Beast) -> Vector3: return b.pos)
+			check(_beasts_touching(herd).is_empty() and looking >= 5 and _herd_gap(herd, p) >= 1.0,
+				"%s : six curieuses parties de la même colonne, chacune sa place (%d le regardent) %s" % [species, looking, _beasts_touching(herd)])
+			var touched := [""]
+			_live(server, 10.0, {}, func() -> void:
+				if touched[0] == "":
+					touched[0] = _beasts_touching(herd))
+			check(touched[0] == "" and here == herd.beasts.map(func(b: AnimalKeeper.Beast) -> Vector3: return b.pos),
+				"%s : posées, elles n'en bougent plus %s" % [species, touched[0]])
+			places.append(here)
+			k._sleep(herd)
+		check(places[0] == places[1], "%s : les mêmes places à chaque fois" % species)
+	# Au bord d'une base, le joueur dedans : aucune ne peut l'approcher, elles
+	# s'arrêtent côte à côte.
+	server.players.clear()
+	var inside := _beast_player(server, 36, "Hugo", Vector3(flat.x + 0.5, h, flat.y + 0.5))
+	var totem := Vector3i(flat.x - WS.BASE_ZONE_HALF + 2, h, flat.y)
+	server.bases.create(inside, totem)
+	k.zones_changed(BaseZone.rect(totem))
+	_live(server, 0.1)
+	var out := flat + Vector2i(4, 0)
+	var at_edge := _test_herd(server, BUSTARD, out, 6)
+	for b in at_edge.beasts:
+		k._put(b, out, k._free_feet(b, out))
+	_live(server, 20.0)
+	var posed := at_edge.beasts.map(func(b: AnimalKeeper.Beast) -> Vector3: return b.pos)
+	var paced := [0]
+	_live(server, 40.0, {}, func() -> void:
+		paced[0] += int(posed != at_edge.beasts.map(func(b: AnimalKeeper.Beast) -> Vector3: return b.pos)))
+	var near_edge := at_edge.beasts.filter(func(b: AnimalKeeper.Beast) -> bool: return b.column.x <= BaseZone.rect(totem).end.x + 2).size()
+	check(_beasts_touching(at_edge).is_empty() and near_edge >= 4 and at_edge.beasts.all(func(b: AnimalKeeper.Beast) -> bool:
+			return b.activity == A.LOOK and _beast_problem(server, b).is_empty()),
+		"au bord d'une base : côte à côte, elles regardent (%d au bord) %s" % [near_edge, _beasts_touching(at_edge)])
+	check(paced[0] == 0, "sans aller et venir devant (%d relevés où l'une a bougé)" % paced[0])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
 func _test_animal_zones() -> void:
 	_cleanup_test_world()
 	var server := _start_beasts()
@@ -4089,6 +4173,37 @@ func _test_animal_waking() -> void:
 		"plafond de 12 : %d éveillées (sur %d), les troupeaux les plus proches" % [k.awake_count(), total])
 	check(WS.ANIMAL_WAKE_RADIUS < WS.ANIMAL_SLEEP_RADIUS and WS.ANIMAL_AWAKE_MAX > 0 and WS.ANIMAL_SHOO_DISTANCE <= WS.ANIMAL_SENSE_MAX
 		and WS.ANIMAL_GROUND_PROBE > WS.ANIMAL_MAX_DROP and WS.ANIMAL_SWIM_MIN_DEPTH <= 15, "bornes de la simulation")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Le jour de l'arrivée est le même des deux côtés : celui où HerdSites juge si
+## le troupeau d'accueil se voit, et celui où le gardien réveille ses bêtes dans
+## un monde neuf (sinon elles sont ailleurs, cachées).
+func _test_animal_welcome_day() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_DEFAULT, false, true)
+	server.set_physics_process(false)
+	_beast_ms = 100000
+	var k := server.animal_keeper
+	k.frozen = true
+	check(server.world_time == WS.NEW_WORLD_TIME and k._day == HerdSites.first_day() and k._day == 1,
+		"monde neuf : jour %d pour le gardien, %d pour HerdSites" % [k._day, HerdSites.first_day()])
+	_beast_player(server, 52, "Yuki", server.spawn_point)
+	_live(server, 4.0)
+	check(k._day == HerdSites.first_day() and k._welcome_awake() and k._welcome == k._welcome_choices[0],
+		"le troupeau d'accueil préféré s'éveille à l'arrivée")
+	if k._welcome_awake():
+		var shape := server.world.shape
+		var herd: AnimalKeeper.Herd = k.herds[k._welcome["key"]]
+		var mother := WaystoneSites.mother_site(shape, server.spawn_point)
+		var tall := Vector3.UP * (herd.def["size"] as Vector3).y * WS.ANIMAL_SIGHT_BODY
+		var placed := herd.beasts.all(func(b: AnimalKeeper.Beast) -> bool:
+			return Vector3i(b.pos.floor()) == HerdSites.wake_spot(shape, server.spawn_point, herd.data, b.rank, HerdSites.first_day()))
+		var seen := herd.beasts.filter(func(b: AnimalKeeper.Beast) -> bool:
+			return HerdSites.sight_clear(shape, server.spawn_point + Vector3.UP * WS.PLAYER_EYE_HEIGHT, b.pos + tall, mother)).size()
+		check(placed and seen > 0 and seen == HerdSites.beasts_in_view(shape, server.spawn_point, herd.data, HerdSites.first_day(), null, mother),
+			"ses bêtes sont à leur place de ce jour-là, %d sur %d en vue" % [seen, herd.beasts.size()])
 	_stop_server_only()
 	_cleanup_test_world()
 
@@ -4725,6 +4840,42 @@ func _test_animal_mesh() -> void:
 	check(over.is_empty(), "budgets de triangles et de pièces, près et loin, dans les deux styles%s" % over)
 	check(odd.is_empty(), "corps à la taille de chaque espèce, mêmes pièces dans les deux styles, gardés%s" % odd)
 	check(glows.is_empty(), "un matériau partagé, plus la lueur des seules bêtes à « glow »%s" % glows)
+	# De face, en style blocs : deux yeux, et un museau d'un autre ton que la tête
+	# (quadrupèdes) ; un bec (oiseaux).
+	var blank := ""
+	for def: Dictionary in defs:
+		if not def["body"] in [AnimalMesh.QUADRUPED, AnimalMesh.WALKER_BIRD]:
+			continue
+		var seen := {}
+		var left := false
+		var right := false
+		var arrays := (AnimalMesh.pieces(def, false)[AnimalMesh.HEAD] as ArrayMesh).surface_get_arrays(0)
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for i in normals.size():
+			if normals[i].z < -0.95:
+				seen[colors[i].to_html()] = true
+				var x: float = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)[i].x
+				if colors[i].is_equal_approx(AnimalMesh.EYE_COLOR):
+					left = left or x < -0.02
+					right = right or x > 0.02
+		if not left or not right or seen.size() < 3:
+			blank += " %s : %d teintes de face ;" % [def["key"], seen.size()]
+	check(blank.is_empty(), "style blocs : une tête lisible de face%s" % blank)
+	# Un membre coudé est d'un seul tenant : chaque arête est partagée par deux
+	# triangles, sauf celles de ses deux bouts.
+	var st := PasseurMesh._begin()
+	AnimalMesh._tube(st, [Vector3.ZERO, Vector3(0, 0.3, -0.1), Vector3(0.05, 0.4, -0.5), Vector3(0.1, 0.3, -0.8)],
+		[Vector2(0.1, 0.12), Vector2(0.08, 0.1), Vector2(0.07, 0.07), Vector2(0.05, 0.05)], 6, [Color.RED, Color.RED, Color.RED, Color.RED])
+	var corners: PackedVector3Array = st.commit().surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var edges := {}
+	for i in corners.size():
+		var a := corners[i].snappedf(0.0001)
+		var b := corners[i - 2 if i % 3 == 2 else i + 1].snappedf(0.0001)
+		var edge := [a, b] if a < b else [b, a]
+		edges[edge] = int(edges.get(edge, 0)) + 1
+	var open := edges.values().filter(func(n: int) -> bool: return n == 1).size()
+	check(corners.size() == 3 * 6 * 6 and open == 12 and edges.values().max() == 2, "membre coudé : aucun jour au coude (%d arêtes libres)" % open)
 	# Lueur : la nuit seulement si « night_only », sinon un peu le jour aussi.
 	var frog: Dictionary = Animals.species("waystone:glow_frog")["look"]["glow"]
 	var always := {"color": Color.WHITE, "night_only": false}
@@ -4867,6 +5018,16 @@ func _test_animal_motion() -> void:
 	check(wild.is_empty(), "poses finies, toujours les mêmes au même moment, à clés connues %s" % wild)
 	check(broken.is_empty(), "une allure se répète à chaque cycle %s" % broken)
 	check(same.is_empty(), "chaque activité a sa posture, sans regarder la couleur%s" % same)
+	# Elle regarde la tête penchée, jamais le cou couché.
+	var lean := ""
+	for key: String in [DEER, BUSTARD]:
+		var m := AnimalMesh.measures(Animals.species(key))
+		var most := 0.0
+		for i in 60:
+			most = maxf(most, absf((AnimalMotion.pose(S.LOOK, i * 0.13, 1.0, 0.0, m)[AnimalMesh.HEAD] as Vector3).z))
+		if most < 0.2 or most > 0.3:
+			lean += " %s : %.2f rad ;" % [key, most]
+	check(lean.is_empty(), "elle regarde la tête un peu penchée%s" % lean)
 	check(tall.is_empty(), "couchée plus basse, alerte et contente plus hautes%s" % tall)
 	# Les pieds ne glissent pas : une foulée de marche couvre l'arc des pattes.
 	var deer := AnimalMesh.measures(Animals.species(DEER))
@@ -12908,6 +13069,38 @@ func _test_journal_panel_scroll() -> void:
 	for i in 4:
 		await process_frame
 	check(panel.list_scroll_position() > 0, "dernière entrée de Savoir-faire : la liste a défilé (%d)" % panel.list_scroll_position())
+	# Liste reconstruite (réouverture, carnet reçu, entrée notée carnet ouvert) :
+	# l'entrée choisie reste entière dans la vue.
+	var whole := func() -> bool:
+		var frame := panel._list_scroll.get_global_rect().grow(1.0)
+		return frame.encloses(panel._rows[panel.selected].get_global_rect())
+	for tab: int in [JournalPanel.Tab.SKILLS, JournalPanel.Tab.MATERIALS, JournalPanel.Tab.REGIONS]:
+		panel.select_tab(tab)
+		panel.select_entry(4)
+		for i in 4:
+			await process_frame
+		var chosen := panel.selected_key()
+		check(whole.call(), "%s : la 5e entrée choisie est dans la vue" % JournalPanel.TAB_NAMES[tab])
+		panel.close_journal()
+		await process_frame
+		panel.open_journal()
+		for i in 4:
+			await process_frame
+		check(panel.selected_key() == chosen and whole.call(),
+			"%s : carnet rouvert, « %s » toujours dans la vue (défilement %d)" % [JournalPanel.TAB_NAMES[tab], chosen, panel.list_scroll_position()])
+		panel.refresh()
+		panel.refresh()
+		for i in 4:
+			await process_frame
+		check(panel.selected_key() == chosen and whole.call(),
+			"%s : carnet mis à jour ouvert, dans la vue (défilement %d)" % [JournalPanel.TAB_NAMES[tab], panel.list_scroll_position()])
+		# Choix changé, ou carnet fermé, avant la mise en page : pas d'erreur, et
+		# c'est la dernière entrée choisie qu'on voit.
+		panel.refresh()
+		panel.select_entry(0)
+		for i in 4:
+			await process_frame
+		check(whole.call(), "%s : choix changé aussitôt, la nouvelle entrée dans la vue" % JournalPanel.TAB_NAMES[tab])
 	panel.select_tab(JournalPanel.Tab.TRAVELS)
 	for i in 4:
 		await process_frame
@@ -14255,6 +14448,7 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	await _frames(2)
 	check(asked.slice(1) == [[berries, ""]] and _game.inventory.get_item(berries) == 2 and Body.appetite_pips(gauges.appetite) == 7,
 		"bouton : une baie (%s)" % [asked])
+	await _test_bag_above_gauges()
 	# Plein : le serveur le dit, rien ne part.
 	sp.body.appetite = WS.BODY_APPETITE_MAX
 	server._send_body(sp, Body.CAUSE_NONE)
@@ -14273,6 +14467,39 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	sp.body.health = health
 	sp.inventory.load_dict(inv)
 	server._send_inventory(sp)
+	await _frames(2)
+
+
+## Sac ouvert et plein en Voyage : il s'arrête au-dessus des deux jauges, et ses
+## deux colonnes défilent toujours.
+func _test_bag_above_gauges() -> void:
+	var hud: Hud = _game.hud
+	var bag := hud.bag_panel
+	var gauges := hud.body_gauges
+	var before: Dictionary = _game.inventory.to_save()
+	var headless_size := root.size
+	root.size = Vector2i(1280, 720)
+	var stuff := {}
+	for id: int in Blocks.PLACEABLE:
+		stuff[Blocks.text_key(id)] = 1
+	for key: String in ["waystone:berries", "waystone:mushroom", "waystone:egg", "waystone:seeds", "waystone:feather", "waystone:axe",
+			"waystone:berry_tart", "waystone:seed_cake", "waystone:baked_egg"]:
+		stuff[key] = 1
+	_set_inventory(stuff)
+	await _frames(4)
+	var box := bag.get_panel_rect()
+	var top := gauges.get_global_rect().position.y
+	check(gauges.is_shown() and box.end.y <= top and box.end.y > top - 30.0 and box.position.y >= 0.0,
+		"sac plein en Voyage : au-dessus des jauges (bas à %.0f, jauges à %.0f)" % [box.end.y, top])
+	check(bag.is_grid_scrolling() and bag.is_recipe_list_scrolling(), "les deux colonnes défilent")
+	for scroll: ScrollContainer in [bag._scroll, bag._recipe_scroll]:
+		scroll.scroll_vertical = 0
+		_wheel(scroll.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+		await process_frame
+		check(scroll.scroll_vertical > 0 and box.encloses(scroll.get_global_rect()), "la molette la fait défiler, sans sortir du sac")
+		scroll.scroll_vertical = 0
+	root.size = headless_size
+	_set_inventory(before)
 	await _frames(2)
 
 
@@ -17398,6 +17625,22 @@ func _test_map_waystones() -> void:
 	view.pinned_hover = WS.MOTHER_KEY
 	check(view.hovered_entry([{"kind": MapView.LAYER_ZONE, "key": WS.MOTHER_KEY, "x": 1.0, "z": 1.0}]).is_empty(),
 		"une zone ne se survole pas")
+	# Texte du repère d'évanouissement : à droite, sinon là où il ne touche pas
+	# l'étoile de la Pierre-Mère, toujours dans la carte s'il y tient.
+	var frame := view.map_rect()
+	var words := Vector2(210, 20)
+	var mark := frame.get_center()
+	var free: Array[Vector3] = []
+	var right := MapView.faint_label_rect(mark, words, free, frame)
+	check(right.position.x > mark.x + MapView.FAINT_MARK_SIZE and right.size == words, "repère : texte à droite")
+	var star: Array[Vector3] = [Vector3(mark.x + 16.0, mark.y - 18.0, 17.0)]
+	var left := MapView.faint_label_rect(mark, words, star, frame)
+	check(left.end.x < mark.x - MapView.FAINT_MARK_SIZE, "l'étoile à droite : texte à gauche (%s)" % left)
+	star.append(Vector3(mark.x - 30.0, mark.y, 12.0))
+	var below := MapView.faint_label_rect(mark, words, star, frame)
+	check(below.position.y > mark.y + MapView.FAINT_MARK_SIZE and frame.encloses(below), "des deux côtés : dessous (%s)" % below)
+	var corner := MapView.faint_label_rect(Vector2(frame.end.x - 20.0, mark.y), words, free, frame)
+	check(corner.end.x < frame.end.x - 20.0 and frame.encloses(corner), "au bord droit : à gauche (%s)" % corner)
 	view.pinned_hover = ""
 	# Sous la souris : nommée, mais pas tant qu'elle n'a pas bougé depuis
 	# l'ouverture (libérée au milieu de l'écran, sur la Mère).
@@ -18322,6 +18565,26 @@ func _test_solo_items() -> void:
 	check(order.slice(0, 4) == ["baked_egg", "berry_tart", "seed_cake", "planks"] and order.size() == Recipes.LIST.size()
 		and bag._recipe_list.get_child(0) == bag.get_recipe_row("baked_egg"), "recettes du feu d'abord (%s)" % [order])
 	check(not Recipes.STATION_NEAR["fire"] in bag.get_recipe_texts("berry_tart"), "feu à portée : plus de mention")
+	# Un établi aussi (toute base ordinaire) : le feu d'abord, l'établi, puis le
+	# reste ; la cuisine est dans la partie visible de la liste.
+	var bench := spot + Vector3i(1, 0, 0)
+	server._set_block(bench, Blocks.WORKBENCH)
+	t0 = Time.get_ticks_msec()
+	while not bag.is_station_ok("bench") and Time.get_ticks_msec() - t0 < 3000:
+		await process_frame
+	await _frames(2)
+	order = bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
+	var stations: Array = bag.recipe_order().map(func(r: Dictionary) -> String: return r["station"])
+	var grouped := stations.duplicate()
+	grouped.sort_custom(func(a: String, b: String) -> bool: return BagPanel.STATIONS_FIRST.find(a) & 0xFF < BagPanel.STATIONS_FIRST.find(b) & 0xFF)
+	check(bag.is_station_ok("fire") and bag.is_station_ok("bench") and order.slice(0, 4) == ["baked_egg", "berry_tart", "seed_cake", "cut_stone"]
+		and stations == grouped and order.size() == Recipes.LIST.size(), "feu et établi à portée : le feu d'abord (%s)" % [order])
+	check(Recipes.STATIONS.keys().all(func(k: String) -> bool: return k == Recipes.STATION_NONE or BagPanel.STATIONS_FIRST.has(k)),
+		"chaque poste a son rang dans la liste")
+	server._set_block(bench, Blocks.AIR)
+	t0 = Time.get_ticks_msec()
+	while bag.is_station_ok("bench") and Time.get_ticks_msec() - t0 < 3000:
+		await process_frame
 	hud.clear_notifications()
 	bag.get_recipe_button("berry_tart", 1).pressed.emit()
 	await _frames(2)

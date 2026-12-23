@@ -61,8 +61,9 @@ const TOOL_HOLD_SECONDS := 1000.0
 ## troupeau d'accueil vu du point d'arrivée, avec la distance d'affichage de la
 ## qualité basse (les autres réglages restent ceux du lancement), de jour puis
 ## de nuit. 10g : des troupeaux au loin, vus de ANIMALS_HIGH_EYE blocs au-dessus
-## du départ, vers le côté (sur ANIMALS_HIGH_DIRECTIONS) où il y en a le plus
-## entre ANIMALS_HIGH_MIN blocs et la distance d'affichage du lancement.
+## du départ, vers le côté (sur ANIMALS_HIGH_DIRECTIONS) où l'on en voit le plus
+## entre ANIMALS_HIGH_MIN blocs et la distance d'affichage du lancement. Aucune
+## bête en vue : la capture est ratée (code de sortie).
 const ANIMAL_SHOTS := ["10f_troupeau_accueil", "10f2_troupeau_accueil_nuit", "10g_troupeaux_au_loin"]
 ## 10j à 10l : la bête du troupeau d'accueil la mieux dégagée, à TOUCH_GAP blocs
 ## de l'œil. 10j : visée (elle s'éclaire, l'aide dit le geste) ; 10k : la main
@@ -107,6 +108,9 @@ const BEAST_VIEW_RISE := 0.55
 const HERD_VIEW_DISTANCE := 7.0
 const HERD_VIEW_RISE := 2.2
 const PHOTO_BEAST_AWAY := 14.0
+## Une nageuse est prise quand son corps est à tant de fois sa hauteur de
+## surface (AnimalMotion._swimmer : de 0,58 à 1,42).
+const SURFACED_RISE := 1.3
 const BASE_EDGE_INSIDE := 3
 const BASE_EDGE_SECONDS := 60.0
 const BASE_EDGE_PLANKS := 6
@@ -130,6 +134,8 @@ const ANIMALS_HIGH_DIRECTIONS := 16
 ## Demi-champ (horizontal) où une bête compte, et images au plus pour attendre
 ## les bêtes, puis pour que l'affichage se pose.
 const ANIMALS_HIGH_SPREAD := 0.8
+## Le regard passe au-dessus des bêtes visées (blocs ; deux fois plus d'en haut).
+const ANIMALS_LOOK_ABOVE := 1.5
 const ANIMALS_WAIT_FRAMES := 900
 const ANIMALS_SETTLE_FRAMES := 60
 ## Jalon 8 : heure de la carte de l'aube (juste après le lever du 3e jour ;
@@ -510,6 +516,12 @@ func _run() -> void:
 	_remove_capture_profile()
 	_remove_world() # captures reproductibles : on repart d'un monde neuf
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
+	var session: Node = root.get_node("Session")
+	# Même Passeur d'une capture à l'autre (pseudo par défaut tiré au hasard
+	# sinon) : manteau de lin sur peau claire, le cas où la main se fondrait
+	# dans la manche. Pas enregistré dans le profil. Avant le menu, qui le montre.
+	if not session.has_appearance():
+		session._nickname = CAPTURE_NICKNAME
 	# Jalon 8 : le menu principal seul (scène Control), nouveau monde : le
 	# choix des règles (Balade, Voyage) est visible.
 	if _wants(["8a_menu_regles"]):
@@ -542,12 +554,6 @@ func _run() -> void:
 		await _settle(APPEARANCE_PANEL_FRAMES)
 		await _shot_ui("9x_mon_passeur_souvenir")
 		menu.free()
-	var session: Node = root.get_node("Session")
-	# Même Passeur d'une capture à l'autre (pseudo par défaut tiré au hasard
-	# sinon) : manteau de lin sur peau claire, le cas où la main se fondrait
-	# dans la manche. Pas enregistré dans le profil.
-	if not session.has_appearance():
-		session._nickname = CAPTURE_NICKNAME
 	session.start_solo(WORLD, _seed)
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	_game = game
@@ -1136,32 +1142,44 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 		var sail_steps := HELM_SHOT_SAIL_TIME * Engine.physics_ticks_per_second
 		# Comme le client à la barre (physique coupée ici) : consignes au
 		# serveur (à chaque pas de physique, _hold_helm), joueur à sa place,
-		# regard dans l'axe du radeau, vers l'avant même s'il recule (le
-		# Passeur vu de dos). Puis on attend que la caméra se soit posée
-		# derrière lui.
+		# chez lui et pour le serveur (_keep_seat), jusqu'à la fin de l'image.
+		# Puis on attend que la caméra se soit posée derrière lui.
 		_sailing = true
 		_hold_helm(server.vehicles, me, plan)
+		_keep_seat(server, player, raft, data)
 		while Engine.get_physics_frames() - physics_start < sail_steps \
 				or (not _helm_camera_behind(rig, player) and frames < HELM_CAMERA_MAX_FRAMES):
-			player.global_position = raft.seat_global_position()
-			player.rotation.y = raft.global_rotation.y
-			player.head.rotation.x = HELM_SHOT_PITCH
 			await process_frame
 			frames += 1
-		_sailing = false
 		print("  8n : mode %s, gaz %.1f, barre %.1f, caméra à %.2f de l'œil%s, radeau à %.1f blocs du départ" % [
 			CameraRig.Mode.keys()[rig.mode], plan.x, plan.y, rig.camera.global_position.distance_to(player.head.global_position),
 			"" if _helm_camera_behind(rig, player) else " (pas derrière le barreur)", data.position.distance_to(start)])
-		if rig.mode != CameraRig.Mode.THIRD:
-			_failures += 1
-			push_error("8n : pas de troisième personne à la barre")
 		if not _helm_camera_behind(rig, player):
 			_failures += 1
 			push_error("8n : la caméra n'est pas derrière le barreur")
 		game.hud.clear_notifications() # contrée survolée ou atteinte en chemin
 		await _shot("8n_barre_auto")
+		_sailing = false
+		# Après l'image : il pouvait lâcher la barre pendant qu'elle se faisait.
+		if rig.mode != CameraRig.Mode.THIRD or server.vehicles.raft_driven_by(me) != data:
+			_failures += 1
+			push_error("8n : plus à la barre, ou pas en troisième personne (mode %s)" % CameraRig.Mode.keys()[rig.mode])
 		server.request_stop_driving.rpc_id(me)
 		await _settle(5)
+
+
+## 8n : tant que _sailing, le joueur local est à la barre de `raft`, à l'image et
+## pour le serveur (place exacte du radeau simulé `data` : sinon il le croit
+## resté en arrière, et lui fait lâcher la barre quand le rendu est lent) ;
+## regard dans l'axe du radeau, vers l'avant même s'il recule (le Passeur vu de
+## dos).
+func _keep_seat(server: GameServer, player: Player, raft: Raft, data: VehicleManager.RaftData) -> void:
+	while _sailing:
+		player.global_position = raft.seat_global_position()
+		player.rotation.y = raft.global_rotation.y
+		player.head.rotation.x = HELM_SHOT_PITCH
+		server.get_player(WS.SERVER_PEER_ID).position = Raft.transform_at(data.position, data.yaw) * Raft.seat_local()
+		await process_frame
 
 
 ## 8n : vrai si la caméra automatique est posée derrière le barreur, là où
@@ -1339,7 +1357,7 @@ func _voyage_shots(session: Node) -> void:
 	if game.hud.text_card().is_empty() or game.hud.text_card()[0] != game.VOYAGE_NOTICE_TITLE:
 		_failures += 1
 		push_error("10f_annonce_voyage : carte d'annonce absente (%s)" % [game.hud.text_card()])
-	await _settle(SKY_SETTLE_FRAMES)
+	await _wait_text_card()
 	await _shot("10f_annonce_voyage")
 	while not game.hud.text_card().is_empty() and waited < TEXT_CARD_MAX_FRAMES * 2:
 		await process_frame
@@ -2417,7 +2435,13 @@ func _item_shots(game: Node) -> void:
 	game.hud.clear_notifications()
 	bag.hover("waystone:seed_cake")
 	await _settle_for(["10i_recette_feu"], 10)
+	var row := bag.get_recipe_row("seed_cake")
+	bag._recipe_scroll.ensure_control_visible(row)
+	await _settle(2)
 	await _shot("10i_recette_feu")
+	if not bag._recipe_scroll.get_global_rect().grow(1.0).encloses(row.get_global_rect()):
+		_failures += 1
+		push_error("10i : la recette au feu n'est pas dans la partie visible de la liste")
 	bag.close_bag()
 	sp.inventory.load_dict(inventory)
 	server._send_inventory(sp)
@@ -2540,22 +2564,29 @@ func _animal_shots(game: Node, player: Player) -> void:
 		return
 	var herd: AnimalKeeper.Herd = keeper.herds[keeper._welcome["key"]]
 	if _wants(["10f_troupeau_accueil", "10f2_troupeau_accueil_nuit"]):
+		await _wait_loaded(world, _herd_middle(herd))
+		# Vers celles qui se voient d'ici : aucune, la capture est ratée.
+		var eye := player.head.global_position
+		var in_view := herd.beasts.filter(func(b: AnimalKeeper.Beast) -> bool: return _beast_in_view(world, eye, b))
+		if in_view.is_empty():
+			_failures += 1
+			push_error("10f : aucune bête du troupeau d'accueil n'est en vue du point d'arrivée")
 		var middle := Vector3.ZERO
-		for b in herd.beasts:
-			middle += b.pos / herd.beasts.size()
-		await _wait_loaded(world, middle)
-		_look_at(player, middle + Vector3(0, 0.5, 0))
+		for b: AnimalKeeper.Beast in in_view:
+			middle += b.pos / in_view.size()
+		# Un peu au-dessus d'elles : le viseur cacherait une petite bête.
+		_look_at(player, (middle if not in_view.is_empty() else _herd_middle(herd)) + Vector3(0, ANIMALS_LOOK_ABOVE, 0))
 		field.draw_distance = WS.QUALITY_PRESETS[WS.QUALITY_LOW]["animal_distance"]
 		await _settle(ANIMALS_SETTLE_FRAMES)
 		await _shot("10f_troupeau_accueil")
 		await _shot("10f2_troupeau_accueil_nuit", NIGHT_TIME)
 		for b in herd.beasts:
 			var v := field.view_of(b.net_id, b.generation)
-			var tall := (b.herd.def["size"] as Vector3).y * WS.ANIMAL_SIGHT_BODY
-			var clear := HerdSites.sight_clear(world.shape, player.head.global_position, b.pos + Vector3.UP * tall)
-			print("  10f : %s à %.0f blocs, %s, %s" % [b.key, b.pos.distance_to(player.head.global_position),
+			var clear := in_view.has(b)
+			print("  10f : %s à %.0f blocs, %s, %s%s" % [b.key, b.pos.distance_to(eye),
 				"dessinée" if v != null and v.visible else "PAS dessinée",
-				"à l'écran en %s" % player.camera.unproject_position(b.pos).round() if clear else "cachée par un bloc"])
+				"à l'écran en %s" % player.camera.unproject_position(b.pos).round() if clear else "cachée par un bloc",
+				", derrière %d élément(s) décoratif(s)" % _props_between(world, eye, [b.pos + Vector3.UP * 0.2, b.pos + Vector3.UP * _beast_height(b)]) if clear else ""])
 			if v == null or not v.visible:
 				_failures += 1
 				push_error("10f : %s pas dessinée en qualité basse" % b.key)
@@ -2567,11 +2598,12 @@ func _animal_shots(game: Node, player: Player) -> void:
 		await _settle(ANIMALS_SETTLE_FRAMES)
 		var best := 0
 		var target := herd.beasts[0].pos
+		var clear := keeper.all_beasts().filter(func(b: AnimalKeeper.Beast) -> bool: return _beast_in_view(world, eye + Vector3.UP * WS.PLAYER_EYE_HEIGHT, b))
 		for i in ANIMALS_HIGH_DIRECTIONS:
 			var dir := Vector2.from_angle(TAU * i / ANIMALS_HIGH_DIRECTIONS)
 			var middle := Vector3.ZERO
 			var n := 0
-			for b in keeper.all_beasts():
+			for b: AnimalKeeper.Beast in clear:
 				var to := Vector2(b.pos.x - eye.x, b.pos.z - eye.z)
 				if to.length() >= ANIMALS_HIGH_MIN and b.pos.distance_to(eye) <= field.draw_distance and absf(dir.angle_to(to)) <= ANIMALS_HIGH_SPREAD:
 					middle += b.pos
@@ -2580,10 +2612,13 @@ func _animal_shots(game: Node, player: Player) -> void:
 				best = n
 				target = middle / n
 		await _wait_loaded(world, target)
-		_look_at(player, target)
+		_look_at(player, target + Vector3(0, ANIMALS_LOOK_ABOVE * 2.0, 0))
 		await _settle(ANIMALS_SETTLE_FRAMES)
 		await _shot("10g_troupeaux_au_loin")
-		print("  10g : %d bêtes devant, %s" % [best, field.debug_text()])
+		print("  10g : %d bêtes en vue devant (%d de tous les côtés), %s" % [best, clear.size(), field.debug_text()])
+		if best == 0:
+			_failures += 1
+			push_error("10g : aucune bête en vue entre %d blocs et la distance d'affichage" % ANIMALS_HIGH_MIN)
 	if _wants(TOUCH_SHOTS):
 		player.flying = true
 		await _touch_shots(game, player, herd)
@@ -2659,7 +2694,10 @@ func _beast_shots(game: Node, player: Player) -> void:
 			continue
 		var b := await _go_to_beast(game, player, key, name)
 		if b != null:
-			await _shot(name)
+			if b.moves == AnimalGround.Moves.SWIM:
+				await _shot_surfaced(field, b, name)
+			else:
+				await _shot(name)
 			if BEAST_SHOTS.has(name + "_nuit"):
 				await _shot(name + "_nuit", NIGHT_TIME)
 	if _wants(["10t_bete_alerte"]):
@@ -2730,6 +2768,27 @@ func _beast_shots(game: Node, player: Player) -> void:
 	game.hud.clear_notifications()
 
 
+## Capture d'une bête qui nage au moment où son dos sort de l'eau (elle roule d'un
+## creux à l'autre : un instant pris au hasard ne montrerait que son aileron).
+func _shot_surfaced(field: AnimalField, b: AnimalKeeper.Beast, shot_name: String) -> void:
+	if not _wants([shot_name]):
+		return
+	_game.server.set_world_time(_time)
+	await _settle(SKY_SETTLE_FRAMES)
+	var v := field.view_of(b.net_id, b.generation)
+	var up := WS.ANIMAL_SWIM_RISE * (b.herd.def["size"] as Vector3).y * SURFACED_RISE
+	var frames := 0
+	while frames < ANIMALS_WAIT_FRAMES and (v == null or not is_instance_valid(v) or v.part(AnimalMesh.BODY) == null
+			or (v.part(AnimalMesh.BODY).get_parent() as Node3D).position.y < up):
+		await process_frame
+		v = field.view_of(b.net_id, b.generation)
+		frames += 1
+	if frames >= ANIMALS_WAIT_FRAMES:
+		_failures += 1
+		push_error("%s : %s n'est pas remontée" % [shot_name, b.key])
+	await _shot_ui(shot_name)
+
+
 ## Des marsouins près du radeau, puis une curieuse au bord d'une base
 ## (BEAST_LATE_SHOTS).
 func _beast_late_shots(game: Node, player: Player) -> void:
@@ -2755,7 +2814,11 @@ func _beast_late_shots(game: Node, player: Player) -> void:
 			_look_at(player, middle + side * 2.0)
 			await _settle(ANIMALS_SETTLE_FRAMES)
 			game.hud.clear_notifications()
-			await _shot("10r_marsouins_radeau")
+			var nearest := herd.beasts[0]
+			for b in herd.beasts:
+				if b.pos.distance_to(eye) < nearest.pos.distance_to(eye):
+					nearest = b
+			await _shot_surfaced(game.animal_field, nearest, "10r_marsouins_radeau")
 	if _wants(["10zb_bord_de_base"]):
 		var herd := await _go_to_herd(game, player, "waystone:bustard", HERD_VIEW_DISTANCE, "10zb_bord_de_base")
 		var totem := Vector3i.MAX
@@ -2807,6 +2870,10 @@ func _beast_late_shots(game: Node, player: Player) -> void:
 			if BaseZone.contains(totem, b.column.x, b.column.y):
 				_failures += 1
 				push_error("10zb : %s dans la zone de base" % b.key)
+			for other in herd.beasts:
+				if other.rank < b.rank and not other.moving and not b.moving and other.column == b.column:
+					_failures += 1
+					push_error("10zb : %s et %s l'une dans l'autre" % [other.key, b.key])
 		_look_at(player, nearest.pos + Vector3(0, 0.5, 0))
 		await _settle(ANIMALS_SETTLE_FRAMES)
 		game.hud.clear_notifications()
@@ -2945,7 +3012,9 @@ func _visit_herds(game: Node, player: Player, key: String, shot_name: String, us
 
 
 ## Installe l'œil devant la bête la mieux dégagée de l'espèce `key`, de trois
-## quarts, à `back` fois le recul ordinaire. Rend la bête, ou null.
+## quarts, à `back` fois le recul ordinaire : ni bloc, ni fougère ou touffe, ni
+## autre bête devant elle, des pieds à la tête (les mêmes angles dans les deux
+## styles). Rend la bête, ou null.
 func _go_to_beast(game: Node, player: Player, key: String, shot_name: String, back := 1.0) -> AnimalKeeper.Beast:
 	var found: Array = []
 	var world: World = game.world
@@ -2962,13 +3031,26 @@ func _go_to_beast(game: Node, player: Player, key: String, shot_name: String, ba
 				var side := out.cross(Vector3.UP) * length * 0.5
 				var off := absf(ahead.angle_to(out) - BEAST_VIEW_ANGLE)
 				if (best.is_empty() or off < best[0]) and not Blocks.is_solid(world.get_block(Vector3i((eye + Vector3.DOWN * 0.4).floor()))) \
-						and [-side, Vector3.ZERO, side].all(func(o: Vector3) -> bool: return _clear_line(world, eye, heart + o)):
+						and [-side, Vector3.ZERO, side].all(func(o: Vector3) -> bool: return _clear_line(world, eye, heart + o)) \
+						and (h.def["moves"] == "swim" or _clear_line(world, eye, b.pos + out * 0.2 + Vector3.UP * 0.1)) \
+						and h.beasts.all(func(o: AnimalKeeper.Beast) -> bool: return o == b or _aside(o.pos, eye, b.pos, length)) \
+						and _props_between(world, eye, [heart, heart - side, heart + side, heart + Vector3.DOWN * size.y * 0.3]) == 0:
 					best = [off, b, eye, heart]
 		if best.is_empty():
 			return []
 		found.assign([best[1]])
 		return [best[2], best[3]])
 	return found[0] if herd != null else null
+
+
+## Vrai si une bête en `other` ne gêne pas la vue de `eye` sur une autre en `at`,
+## de longueur `length` : ni sur la ligne, ni contre elle, ni juste derrière.
+static func _aside(other: Vector3, eye: Vector3, at: Vector3, length: float) -> bool:
+	var from := Vector2(eye.x, eye.z)
+	var to := Vector2(at.x, at.z)
+	var beyond := to + (to - from).normalized() * length * 2.0
+	var p := Vector2(other.x, other.z)
+	return Geometry2D.get_closest_point_to_segment(p, from, beyond).distance_to(p) > length * 1.2
 
 
 ## Installe l'œil à `distance` du milieu d'un troupeau de l'espèce `key`, du
@@ -2991,6 +3073,35 @@ func _go_to_herd(game: Node, player: Player, key: String, distance: float, shot_
 				best = seen
 				view = [eye, middle + Vector3.UP * height * 0.5]
 		return view)
+
+
+## Hauteur du corps d'une bête qu'on doit voir (comme HerdSites.beasts_in_view).
+static func _beast_height(b: AnimalKeeper.Beast) -> float:
+	return (b.herd.def["size"] as Vector3).y * WS.ANIMAL_SIGHT_BODY
+
+
+## Vrai si aucun bloc du monde ne cache la bête à l'œil `eye`.
+func _beast_in_view(world: World, eye: Vector3, b: AnimalKeeper.Beast) -> bool:
+	return _clear_line(world, eye, b.pos + Vector3.UP * _beast_height(b))
+
+
+## Nombre d'éléments décoratifs (SurfaceProps : fougères, touffes, roseaux…)
+## dont la boîte coupe une des lignes de `eye` à `points`. Calculés d'après la
+## seed, affichés ou non : le style blocs prend les mêmes vues.
+func _props_between(world: World, eye: Vector3, points: Array) -> int:
+	var area := AABB(eye, Vector3.ZERO)
+	for p: Vector3 in points:
+		area = area.expand(p)
+	var prop_seed := WorldShape.derive_seed(world.shape.world_seed, WS.PROPS_SEED_SALT)
+	var out := 0
+	for x in range(floori(area.position.x) - 1, floori(area.end.x) + 2):
+		for z in range(floori(area.position.z) - 1, floori(area.end.z) + 2):
+			var prop := SurfaceProps.plan_column(world.shape, world.edits, prop_seed, x, z, VisualSettings.get_value("props_density"))
+			if prop.is_empty():
+				continue
+			var box: AABB = prop["transform"] * PropMeshes.get_mesh(prop["kind"]).get_aabb()
+			out += int(points.any(func(p: Vector3) -> bool: return box.intersects_segment(eye, p) != null))
+	return out
 
 
 ## Vrai si rien de plein ne sépare `eye` de `at`.

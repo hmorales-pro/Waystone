@@ -17,6 +17,8 @@ const OTHER_PLAYER_COLOR := Color("4cc9f0")
 const DEEP_WATER_COLOR := Color("0b2d5b")
 const BACKGROUND_COLOR := Color(0, 0, 0, 0.6)
 const MARKER_SIZE := 7.0
+## Longueur de la flèche du joueur (fois MARKER_SIZE).
+const PLAYER_ARROW_SCALE := 1.6
 const ZONE_LINE_WIDTH := 2.0
 const LABEL_FONT_SIZE := 14
 ## Légende des biomes, à droite de la carte, hors de l'image (px).
@@ -68,6 +70,8 @@ const FAINT_MARK_INK := Color("15201f")
 const FAINT_MARK_HALO := Color(1, 1, 1, 0.85)
 const FAINT_MARK_SIZE := 12.0
 const FAINT_MARK_DASHES := 14
+## Écart entre l'empreinte et son texte (px).
+const FAINT_MARK_TEXT_GAP := 4.0
 
 var player: Player
 ## Où le joueur a perdu connaissance (Vector3), null sans repère.
@@ -287,15 +291,19 @@ func _draw() -> void:
 			var q := world_to_screen(rp.position.x, rp.position.z)
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
 			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
-	if faint_mark is Vector3:
-		var fm: Vector3 = faint_mark
-		var at := world_to_screen(fm.x, fm.z)
-		draw_faint_mark(self, at, FAINT_MARK_SIZE)
-		_draw_label(font, at + Vector2(FAINT_MARK_SIZE + 4.0, FAINT_MARK_SIZE * 0.5), FAINT_MARK_TEXT, Color.WHITE)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
 	# La Pierre-Mère par-dessus le joueur et les pseudos : elle est à
 	# quelques blocs de l'arrivée, là où l'on se trouve au début.
 	_draw_waystones(layer, true)
+	# Le repère passe devant elle : on s'évanouit souvent près de l'arrivée, et
+	# son étoile cachait l'empreinte et le début du texte.
+	if faint_mark is Vector3:
+		var fm: Vector3 = faint_mark
+		var at := world_to_screen(fm.x, fm.z)
+		draw_faint_mark(self, at, FAINT_MARK_SIZE)
+		var text_size := font.get_string_size(FAINT_MARK_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
+		var box := faint_label_rect(at, text_size, _faint_obstacles(layer), r)
+		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT, Color.WHITE)
 	# Nom de la pierre survolée, par-dessus tout le reste, sur un fond, gardé
 	# dans le cadre de la carte (retourné à gauche ou vers le haut au bord).
 	var hovered := hovered_entry(layer)
@@ -327,6 +335,35 @@ static func draw_faint_mark(canvas: CanvasItem, at: Vector2, r: float) -> void:
 		canvas.draw_polyline(loop, FAINT_MARK_HALO, WS.MAP_STONE_LINE * 2.6, true)
 		for i in range(0, loop.size() - 1, 2):
 			canvas.draw_line(loop[i], loop[i + 1], FAINT_MARK_INK, WS.MAP_STONE_LINE, true)
+
+
+## Ce que le texte du repère ne doit pas toucher : l'étoile de la Pierre-Mère et
+## son cercle, la flèche du joueur (x, y et rayon, à l'écran).
+func _faint_obstacles(layer: Array[Dictionary]) -> Array[Vector3]:
+	var at := world_to_screen(player.global_position.x, player.global_position.z)
+	var out: Array[Vector3] = [Vector3(at.x, at.y, MARKER_SIZE * PLAYER_ARROW_SCALE)]
+	for e in layer:
+		if str(e["kind"]).begins_with(LAYER_MOTHER):
+			at = world_to_screen(e["x"], e["z"])
+			out.append(Vector3(at.x, at.y, WS.MAP_MOTHER_RADIUS * MOTHER_RING_SCALE + WS.MAP_STONE_LINE * 1.5))
+	return out
+
+
+## Cadre (écran) du texte du repère posé en `at`, de taille `text_size` : à
+## droite de l'empreinte, sinon à gauche, dessous ou dessus, le premier qui
+## tient dans la carte `frame` sans toucher un des `obstacles` (x, y, rayon) ;
+## aucun : à droite.
+static func faint_label_rect(at: Vector2, text_size: Vector2, obstacles: Array[Vector3], frame: Rect2) -> Rect2:
+	var gap := FAINT_MARK_SIZE + FAINT_MARK_TEXT_GAP
+	var places := [Vector2(at.x + gap, at.y - text_size.y * 0.5), Vector2(at.x - gap - text_size.x, at.y - text_size.y * 0.5),
+		Vector2(at.x - text_size.x * 0.5, at.y + gap), Vector2(at.x - text_size.x * 0.5, at.y - gap - text_size.y)]
+	for pos: Vector2 in places:
+		var box := Rect2(pos, text_size)
+		if frame.encloses(box) and obstacles.all(func(o: Vector3) -> bool:
+				var c := Vector2(o.x, o.y)
+				return c.distance_to(c.clamp(box.position, box.end)) >= o.z):
+			return box
+	return Rect2(places[0], text_size)
 
 
 static func _ellipse(c: Vector2, radii: Vector2) -> PackedVector2Array:
@@ -467,7 +504,7 @@ func _draw_label(font: Font, at: Vector2, text: String, color: Color) -> void:
 func _draw_player_arrow(at: Vector2, yaw: float) -> void:
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
 	var side := Vector2(-fwd.y, fwd.x)
-	var s := MARKER_SIZE * 1.6
+	var s := MARKER_SIZE * PLAYER_ARROW_SCALE
 	var pts := PackedVector2Array([at + fwd * s, at - fwd * s * 0.6 + side * s * 0.7, at - fwd * s * 0.6 - side * s * 0.7])
 	draw_colored_polygon(pts, PLAYER_COLOR)
 	draw_polyline(pts + PackedVector2Array([pts[0]]), Color.BLACK, 1.5)
