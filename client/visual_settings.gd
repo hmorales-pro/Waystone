@@ -4,6 +4,7 @@ extends RefCounted
 ##   godot --path . -- --style=blocs        ancien style cubique
 ##   godot --path . -- --qualite=basse      réglage pour GPU modeste
 ##   godot --path . -- --relief=0           sol en cubes (repli)
+##   godot --path . -- --allure=base        l'allure d'avant l'aventure peinte
 ##   godot --path . -- --allure=<nom>       une allure de client/allure/
 ## Purement visuel : ni le serveur, ni la génération, ni les règles, ni le
 ## réseau ne les lisent (deux joueurs de styles différents jouent ensemble).

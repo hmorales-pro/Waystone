@@ -8707,6 +8707,10 @@ func _test_quality_presets() -> void:
 	check(WS.RELIEF_STYLE and d["relief"] == true and d["allure"] == WS.ALLURE_DEFAULT, "sans argument : relief sans cubes, allure par défaut")
 	var r := VisualSettings.parse_args(PackedStringArray([WS.RELIEF_OFF_ARG, WS.ALLURE_ARG + "exemple"]))
 	check(r["relief"] == false and r["allure"] == "exemple" and r["warnings"].is_empty(), "--relief=0 et --allure=exemple")
+	check(WS.ALLURE_DEFAULT == WS.ALLURE_PEINT, "l'aventure peinte, par défaut")
+	var plain := VisualSettings.parse_args(PackedStringArray([WS.ALLURE_ARG + WS.ALLURE_BASE]))
+	check(plain["allure"] == WS.ALLURE_BASE and plain["relief"] == true and plain["warnings"].is_empty()
+		and VisualSettings.charger_allure(WS.ALLURE_BASE).nom == WS.ALLURE_BASE, "--allure=base : l'allure d'avant, relief compris")
 	check(VisualSettings.charger_allure(WS.ALLURE_DEFAULT).nom == WS.ALLURE_DEFAULT
 		and VisualSettings.charger_allure("exemple").nom == "exemple", "allures trouvées par leur nom")
 	var style := VisualSettings._midpoly
@@ -18317,6 +18321,7 @@ func _test_solo_waystone_display() -> void:
 			await process_frame
 			waited += 1
 		var found := 0
+		var dress: Material = VisualSettings.allure().matiere_habillage() if VisualSettings.relief() else MidPolyStyle.dress_material()
 		for mmi in props.find_children("*", "MultiMeshInstance3D", true, false):
 			if mmi.get_meta("kind") != PropMeshes.Kind.WAYSTONE_DRESS:
 				continue
@@ -18324,7 +18329,7 @@ func _test_solo_waystone_display() -> void:
 			for i in mmi.multimesh.instance_count:
 				var o: int = i * SurfaceProps.FLOATS_PER_INSTANCE
 				if floori(buf[o + 3]) == top.x and int(buf[o + 7]) == top.y and floori(buf[o + 11]) == top.z \
-						and int(buf[o + 15]) % 2 == 1 and mmi.material_override == MidPolyStyle.dress_material() \
+						and int(buf[o + 15]) % 2 == 1 and mmi.material_override == dress \
 						and mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 					found += 1
 		check(found == 1, "le menhir allumé de la pierre (%d)" % found)
@@ -21354,15 +21359,7 @@ func _test_solo_time() -> void:
 	await _frames(2)
 	check(absf(sky.time - night) < 1e-3, "recalage immédiat sur un grand écart (%f)" % sky.time)
 	check(sky.daylight == 0.0 and sky.is_night(), "nuit pleine")
-	check(not _game.get_node("Sun").visible and _game.get_node("Moon").visible
-		and is_equal_approx(_game.get_node("Moon").light_energy, WS.MOON_ENERGY), "soleil couché, lune levée")
-	var env: Environment = _game.get_node("WorldEnvironment").environment
-	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT * SkyController.ambient_factor()), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
-	check(env.adjustment_enabled and is_equal_approx(env.adjustment_saturation, WS.NIGHT_SATURATION)
-		and env.ambient_light_color.s <= WS.NIGHT_LIGHT_MAX_SATURATION, "nuit : couleurs éteintes, ambiance bleu-gris")
-	var mat := env.sky.sky_material as ProceduralSkyMaterial
-	check(mat.sky_top_color.get_luminance() < WS.SKY_DAY_TOP.get_luminance() * 0.5
-		and env.fog_light_color == mat.sky_horizon_color, "ciel de nuit, brouillard de la couleur de l'horizon")
+	_check_sky_look(sky, true)
 	check(_count_notifications(SkyController.NIGHTFALL_TEXT) == falls + 1, "« La nuit tombe » annoncé une fois")
 	check(hud._debug_text().contains("Heure : " + DayCycle.clock_text(sky.time)), "debug : « %s »" % DayCycle.clock_text(sky.time))
 	# Petit écart : rattrapé en douceur, sans saut.
@@ -21392,8 +21389,8 @@ func _test_solo_time() -> void:
 	check(hud.dawn_cards_shown == rises + 1 and hud.dawn_card_text() == "Jour %d" % DayCycle.day_number(sky.time),
 		"carte de l'aube montrée une fois (« %s »)" % hud.dawn_card_text())
 	check(_count_notifications(SkyController.DAWN_TEXT) == 0, "« Le soleil se lève » n'est plus une notification")
-	check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor())
-		and env.adjustment_saturation == 1.0, "ambiance de jour, couleurs du jour")
+	_check_sky_look(sky, false)
+	_check_plain_sky()
 	server.set_world_time(-5.0)
 	check(server.world_time >= 0.0, "heure négative refusée")
 
@@ -21416,35 +21413,134 @@ func _test_solo_time() -> void:
 	check(absf(_game.sky.time - _game.server.world_time) < WS.TIME_SNAP, "le client la reçoit à l'arrivée")
 
 
+## Lumière de la nuit pleine (`night`) ou de midi, dans l'allure de la partie.
+func _check_sky_look(sky: SkyController, night: bool) -> void:
+	var env: Environment = sky.world_environment.environment
+	if sky.allure == null or sky.allure.nom != WS.ALLURE_PEINT:
+		_check_plain_look(sky, night)
+		return
+	# L'aventure peinte tient sa lumière d'un tableau d'heures (HEURES) : soleil ou
+	# lune, ombre, brume, ciel.
+	var now: Array = sky.allure.heure_de(sky.time)
+	var noon: Array = sky.allure.heure_de(0.5)
+	var light: DirectionalLight3D = sky.moon if night else sky.sun
+	var other: DirectionalLight3D = sky.sun if night else sky.moon
+	check(light.visible and not other.visible and is_equal_approx(light.light_energy, now[1]) and light.light_energy > 0.0,
+		"peint, %s (%.2f)" % ["soleil couché, lune levée" if night else "soleil levé, sans lune", light.light_energy])
+	check(is_equal_approx(env.ambient_light_energy, 1.0) and env.ambient_light_color.is_equal_approx(sky.allure._couleur(now[2]))
+		and env.ambient_light_color.get_luminance() > 0.2 and env.adjustment_enabled,
+		"peint, les ombres restent claires (%.2f)" % env.ambient_light_color.get_luminance())
+	check(env.sky.sky_material == sky.allure.peinte("ciel", "ciel") and not env.fog_enabled, "peint, son ciel et sa brume à lui")
+	if night:
+		var top: Vector3 = now[8]
+		var c := env.ambient_light_color
+		check(env.adjustment_saturation < 1.0 and c.b > c.g and c.g > c.r, "peint, nuit : couleurs éteintes, ombres bleues")
+		check(top.length() < (noon[8] as Vector3).length() * 0.25 and light.light_energy < float(noon[1]) * 0.5, "peint, ciel de nuit sombre")
+	else:
+		check(env.adjustment_saturation >= 1.0, "peint, couleurs du jour")
+
+
+## La même chose dans l'allure de base (et dans les cubes).
+func _check_plain_look(sky: SkyController, night: bool) -> void:
+	var env: Environment = sky.world_environment.environment
+	if not night:
+		check(is_equal_approx(env.ambient_light_energy, WS.DAY_AMBIENT * SkyController.ambient_factor())
+			and env.adjustment_saturation == 1.0, "ambiance de jour, couleurs du jour")
+		return
+	check(not sky.sun.visible and sky.moon.visible and is_equal_approx(sky.moon.light_energy, WS.MOON_ENERGY), "soleil couché, lune levée")
+	check(is_equal_approx(env.ambient_light_energy, WS.NIGHT_AMBIENT * SkyController.ambient_factor()), "la nuit reste claire (ambiance %.2f)" % env.ambient_light_energy)
+	check(env.adjustment_enabled and is_equal_approx(env.adjustment_saturation, WS.NIGHT_SATURATION)
+		and env.ambient_light_color.s <= WS.NIGHT_LIGHT_MAX_SATURATION, "nuit : couleurs éteintes, ambiance bleu-gris")
+	var mat := env.sky.sky_material as ProceduralSkyMaterial
+	check(mat != null and mat.sky_top_color.get_luminance() < WS.SKY_DAY_TOP.get_luminance() * 0.5
+		and env.fog_light_color == mat.sky_horizon_color, "ciel de nuit, brouillard de la couleur de l'horizon")
+
+
+## Le ciel de l'allure de base, à part, quelle que soit celle de la partie.
+func _check_plain_sky() -> void:
+	var sky := SkyController.new()
+	sky.sun = DirectionalLight3D.new()
+	sky.moon = DirectionalLight3D.new()
+	sky.world_environment = WorldEnvironment.new()
+	var env := Environment.new()
+	env.sky = Sky.new()
+	env.sky.sky_material = ProceduralSkyMaterial.new()
+	sky.world_environment.environment = env
+	sky.allure = Allure.new()
+	sky.sync_time(0.95)
+	_check_plain_look(sky, true)
+	sky.sync_time(1.5)
+	check(sky.sun.visible and not sky.moon.visible, "allure de base, midi : soleil, pas de lune")
+	_check_plain_look(sky, false)
+	for n: Node in [sky.sun, sky.moon, sky.world_environment, sky]:
+		n.free()
+
+
 ## Relief sans cubes : les arbres entiers affichés (ForetView), un par arbre de
-## la seed encore debout, en deux versions qui se relaient, à toutes les distances
-## où le terrain est montré, avec leur ombre et sans collision.
+## la seed encore debout, en versions qui se relaient, à toutes les distances où
+## le terrain est montré, avec leur ombre et sans collision. Les deux façons de
+## faire : celle de l'allure de la partie, puis celle de l'allure de base.
 func _check_forest_shown(player: Player) -> void:
 	var forest: ForetView = _game.forest
 	check(forest != null, "les arbres entiers sont affichés")
 	if forest == null:
 		return
+	await _forest_done(forest, player)
+	_check_forest_ranks(forest)
+	var plain := ForetView.new()
+	plain.world = _game.world
+	plain.player = player
+	plain.allure = Allure.new()
+	_game.add_child(plain)
+	await _forest_done(plain, player)
+	_check_forest_ranks(plain)
+	plain.queue_free()
+
+
+func _forest_done(forest: ForetView, player: Player) -> void:
 	var t0 := Time.get_ticks_msec()
 	var here := ForetView.cle(floori(player.global_position.x), floori(player.global_position.z))
 	while (not forest.is_idle() or not forest._regions.has(here)) and Time.get_ticks_msec() - t0 < 20000:
 		await process_frame
-	var far: float = VisualSettings.get_value("tree_lod_distance")
+	await _frames(2) # le rang de chacun est choisi à l'image suivante
+
+
+func _check_forest_ranks(forest: ForetView) -> void:
+	var allure := forest.allure
+	var far := allure.distance_arbre_loin()
 	var wrong := 0
-	var near_trees := 0
-	var far_trees := 0
+	# Arbres par rang : de près, au loin, à l'horizon, ombre à part.
+	var trees := [0, 0, 0, 0]
+	var seen := 0
 	for mmi: MultiMeshInstance3D in forest.find_children("*", "MultiMeshInstance3D", true, false):
-		if mmi.material_override != VisualSettings.allure().matiere_arbre():
+		if mmi.material_override != allure.matiere_arbre() or mmi.multimesh.mesh == allure.maillage_buisson():
 			continue
-		if mmi.visibility_range_begin == 0.0 and is_equal_approx(mmi.visibility_range_end, far):
-			near_trees += mmi.multimesh.instance_count
-		elif is_equal_approx(mmi.visibility_range_begin, far) and mmi.visibility_range_end == 0.0:
-			far_trees += mmi.multimesh.instance_count
+		var n := mmi.multimesh.instance_count
+		var shadow := mmi.cast_shadow
+		if allure.distance_arbre_horizon() > 0.0:
+			# Chaque rang se montre ou se cache d'un bloc (ForetView._choisir).
+			var rank: int = mmi.get_meta("rang", -1)
+			if rank < 0 or mmi.visibility_range_begin != 0.0 or mmi.visibility_range_end != 0.0:
+				wrong += 1
+				continue
+			trees[rank] += n
+			seen += n if mmi.visible and rank < 3 else 0
+			wrong += int(shadow != (GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if rank == 3
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF))
 		else:
-			wrong += 1
-		wrong += int(mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	check(near_trees > 10 and near_trees == far_trees and wrong == 0,
-		"arbres : %d de près, autant au loin, avec leur ombre (%d fautes)" % [near_trees, wrong])
-	check(forest.find_children("*", "CollisionObject3D", true, false).is_empty(), "arbres dessinés sans collision")
+			if mmi.visibility_range_begin == 0.0 and is_equal_approx(mmi.visibility_range_end, far):
+				trees[0] += n
+			elif is_equal_approx(mmi.visibility_range_begin, far) and mmi.visibility_range_end == 0.0:
+				trees[1] += n
+			else:
+				wrong += 1
+			wrong += int(shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	check(trees[0] > 10 and trees[0] == trees[1] and wrong == 0, "%s : %d arbres de près, autant au loin, avec leur ombre (%d fautes)" % [allure.nom, trees[0], wrong])
+	if allure.distance_arbre_horizon() > 0.0:
+		check(trees[2] == trees[0] and trees[3] == trees[0], "%s : autant de silhouettes et d'ombres %s" % [allure.nom, trees])
+		check(seen == trees[0], "%s : chaque arbre montré une fois et une seule (%d sur %d)" % [allure.nom, seen, trees[0]])
+		check(far <= allure.distance_arbre_horizon() and allure.distance_arbre_ombre() > 0.0, "%s : distances rangées" % allure.nom)
+	check(forest.find_children("*", "CollisionObject3D", true, false).is_empty(), "%s : arbres dessinés sans collision" % allure.nom)
 
 
 ## L'affichage en cubes (--relief=0, moteur Compatibility) reste un repli entier :
@@ -21733,10 +21829,25 @@ func _test_block_lights() -> void:
 		if c is OmniLight3D and c.visible:
 			lamp = c
 	var def := Blocks.light_of(Blocks.LANTERN)
+	# La lumière du bloc d'abord, puis ce que l'allure de la partie en fait.
+	var look: AllureDonnees = _game.allure_data
+	if look != null:
+		look.allure = null
+		lights.refresh()
+		await _frames(1)
 	check(lamp != null and lamp.position.is_equal_approx(Vector3(start) + Vector3(0.5, 0.5, 0.5))
 		and lamp.light_color.is_equal_approx(def["color"]) and is_equal_approx(lamp.omni_range, def["range"])
 		and is_equal_approx(lamp.light_energy, def["energy"]) and not lamp.shadow_enabled,
 		"lumière au centre du bloc, couleur, portée et énergie de la lanterne, sans ombres")
+	if lamp == null:
+		return
+	if look != null:
+		look.allure = VisualSettings.allure()
+		await _frames(2)
+		check(lamp.visible and lamp.position.distance_to(Vector3(start) + Vector3(0.5, 0.5, 0.5)) < 0.5 and lamp.light_color.r > lamp.light_color.b
+			and lamp.omni_range <= def["range"] and lamp.light_energy >= def["energy"] and not lamp.shadow_enabled,
+			"dans l'allure de la partie : chaude, au même endroit, pas moins forte ni plus loin (%.1f blocs, %.2f)" % [lamp.omni_range, lamp.light_energy])
+	var night_energy := lamp.light_energy
 	if VisualSettings.midpoly() and VisualSettings.get_value("halo"):
 		check(lights.get_halo_count() == 1, "style mid-poly : la lanterne a son halo la nuit")
 	check(server.handle_break(me, start) == "", "lanterne cassée")
@@ -21778,7 +21889,7 @@ func _test_block_lights() -> void:
 	for c in lights.get_children():
 		if c is OmniLight3D and c.visible:
 			dusk_energy = maxf(dusk_energy, c.light_energy)
-	check(lights.get_visible_count() == WS.MAX_BLOCK_LIGHTS and dusk_energy > 0.0 and dusk_energy < def["energy"],
+	check(lights.get_visible_count() == WS.MAX_BLOCK_LIGHTS and dusk_energy > 0.0 and dusk_energy < night_energy,
 		"au crépuscule : allumées, moins fort (%.2f)" % dusk_energy)
 
 	# Loin des sources : plus rien (relevé quand le joueur s'est déplacé).

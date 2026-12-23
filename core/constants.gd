@@ -1566,14 +1566,15 @@ const MIDPOLY_PROPS := true
 const MIDPOLY_EDGES := true
 ## Arguments de lancement (après --) : style et qualité.
 const STYLE_ARG := "--style="
-## Allure (client/allure/<nom>/allure.gd) choisie au lancement ; sans l'argument,
-## l'allure de base (client/allure/allure.gd).
+## Allure choisie au lancement : client/allure/<nom>/allure.gd, ou l'allure de
+## base (client/allure/allure.gd) ; sans l'argument, ALLURE_DEFAULT.
 const ALLURE_ARG := "--allure="
 const ALLURE_BASE := "base"
+const ALLURE_PEINT := "peint"
 const ALLURE_PATH := "res://client/allure/%s/allure.gd"
 ## Allure d'une partie lancée sans --allure= (un dossier de client/allure/, ou
 ## ALLURE_BASE).
-const ALLURE_DEFAULT := ALLURE_BASE
+const ALLURE_DEFAULT := ALLURE_PEINT
 const STYLE_BLOCKS := "blocs"
 const STYLE_MIDPOLY := "midpoly"
 const QUALITY_ARG := "--qualite="
