@@ -14358,6 +14358,10 @@ func _test_solo_body() -> void:
 	var bar_before := Hotbar.to_save(sp.hotbar, sp.hotbar_unknown)
 	hud.open_bag()
 	var teleports_before: int = _game.teleports_received
+	# Où le serveur le réveille, relevé à l'instant même : le point d'arrivée
+	# est cinq centièmes au-dessus du sol, et le joueur s'y pose ensuite.
+	var woke: Array[Vector3] = []
+	server.fainted.connect(func(_peer: int) -> void: woke.append(sp.position), CONNECT_ONE_SHOT)
 	got = await _body_drop(player, ground, 40, "faints_received")
 	check(got and _game.faints_received == 1, "40 blocs : évanoui (receive_fainted)")
 	check(_game.teleports_received == teleports_before + 1,
@@ -14366,8 +14370,8 @@ func _test_solo_body() -> void:
 	var card := hud.faint_card()
 	check(card.size() == 2 and card[0] == _game.FAINT_TITLE and card[1] == _game.FAINT_TEXT_ARRIVAL, "écran noir : %s" % [card])
 	check(not hud.bag_panel.visible, "le sac s'est fermé")
-	check(player.global_position.distance_to(server.spawn_point) < 1.0 and sp.position.distance_to(server.spawn_point) < 0.01,
-		"réveil au point d'arrivée (%s)" % player.global_position)
+	check(player.global_position.distance_to(server.spawn_point) < 1.0 and woke == [server.spawn_point],
+		"réveil au point d'arrivée (%s, serveur : %s)" % [player.global_position, woke])
 	check(sp.body.health == WS.BODY_FAINT_HEALTH and _game.body["health"] == WS.BODY_FAINT_HEALTH, "forces à %d au réveil" % WS.BODY_FAINT_HEALTH)
 	check(sp.inventory.to_save() == inv_before and Hotbar.to_save(sp.hotbar, sp.hotbar_unknown) == bar_before, "rien ne manque dans le sac")
 	check(sp.journal.has(Journal.ETAPES, Journal.FIRST_FAINT) and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_FAINT),
@@ -14620,7 +14624,8 @@ func _test_bag_above_gauges() -> void:
 
 ## Évanouissements (appelés directement : la chute est vérifiée ailleurs)
 ## d'un invité, puis après que l'invitation, puis la base, ont été retirées
-## pendant la partie.
+## pendant la partie. La place du réveil se lit tout de suite, avant que le
+## joueur s'y pose (le point d'arrivée est un peu au-dessus du sol).
 func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vector3i, ground: Vector3) -> void:
 	var server: GameServer = _game.server
 	var hud: Hud = _game.hud
@@ -14633,17 +14638,19 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	check(sp.home_base == base.id and base.is_member(sp.key) and base.owner_key != sp.key, "invité de la base de Mireille")
 	sp.position = ground
 	server._faint(sp)
+	var woke := sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Chez Mireille"
-		and sp.position.distance_to(server.home_position(base)) < 0.01 and sp.home_base == base.id,
+		and woke == server.home_position(base) and sp.home_base == base.id,
 		"invité : réveil à la base dont il est membre, nommée (%s)" % [hud.faint_card()])
 	# Invitation retirée pendant la partie : point d'arrivée, aucune base nommée.
 	base.guests.erase(sp.key)
 	sp.position = ground
 	server._faint(sp)
+	woke = sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
-		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0 and _game.home_base == 0,
+		and woke == server.spawn_point and sp.home_base == 0 and _game.home_base == 0,
 		"invitation retirée : réveil au point d'arrivée, sans nom de base (%s)" % [hud.faint_card()])
 	# Sa base retirée pendant la partie (totem cassé) : point d'arrivée.
 	base.owner_key = own[0]
@@ -14655,9 +14662,10 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	check(refusal == "" and server.bases.get_base(base.id) == null, "totem cassé : base retirée (%s)" % refusal)
 	sp.position = ground
 	server._faint(sp)
+	woke = sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
-		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0,
+		and woke == server.spawn_point and sp.home_base == 0,
 		"base retirée : réveil au point d'arrivée (%s)" % [hud.faint_card()])
 
 
