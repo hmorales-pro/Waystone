@@ -103,6 +103,10 @@ const HELD_SIZE := 0.085
 const HELD_AT := Vector3(0.0, 0.055, -0.07)
 const HELD_VIEW_PITCH := 0.45
 const HELD_VIEW_YAW := PI / 4.0
+## Part affichée sous laquelle le bloc tenu ou l'outil ne se montre plus : à
+## la fin de l'échange, l'arrondi laisse parfois une part infime (jamais tout à
+## fait 0), qui rendrait la matrice du bloc impossible à inverser.
+const SHARE_MIN := 0.001
 ## Outil dans le poing (PasseurMesh.FP_GRIP_AT) : la main se tourne de
 ## HAND_TOOL, le manche dressé, et se tient un peu plus à droite (TOOL_SHIFT) :
 ## la tête reste hors du milieu de l'écran, même carré. Le poignet casse moins
@@ -540,8 +544,13 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 	hand += SWITCH_DROP * lower + TOOL_SHIFT * tool_part
 	# Échange : le bloc rapetisse, puis l'outil grandit à sa place.
 	var in_hand := AvatarMotion.held_share(gesture, t)
-	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": in_hand * clampf(1.0 - 2.0 * tool_part, 0.0, 1.0),
-		"tool": in_hand * clampf(2.0 * tool_part - 1.0, 0.0, 1.0), "grip": tool_part}
+	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": _shown_share(in_hand * (1.0 - 2.0 * tool_part)),
+		"tool": _shown_share(in_hand * (2.0 * tool_part - 1.0)), "grip": tool_part}
+
+
+## Part affichée (0 à 1), 0 sous SHARE_MIN.
+static func _shown_share(share: float) -> float:
+	return minf(share, 1.0) if share >= SHARE_MIN else 0.0
 
 
 func _apply_pose(p: Dictionary) -> void:

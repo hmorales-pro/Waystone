@@ -14,8 +14,8 @@ extends SceneTree
 ## - chaque contrée terrestre a un troupeau à REGION_NEAR blocs ou moins du
 ##   départ sur au moins REGION_NEAR_MIN graines sur 50.
 ## Code de sortie 0 = tout passe. À lancer avant de valider une étape qui
-## touche aux troupeaux ou à animals.json. (Le banc de la simulation,
-## `--bench`, viendra avec le gardien des bêtes, étape 3.)
+## touche aux troupeaux ou à animals.json. (Banc de la simulation :
+## tools/animal_bench.gd.)
 
 const TESTS_PATH := "res://tests/run_tests.gd"
 ## Critère d'acceptation 1, pour 50 graines (ramené au nombre de graines).

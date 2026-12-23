@@ -9619,6 +9619,24 @@ func _test_fp_arms_pose() -> void:
 		"bloc en main : la main sait où est le bloc (centre %s)" % (to_block * centre))
 	arms._show_held(Blocks.AIR)
 	check(is_equal_approx(hand_mat.get_shader_parameter("held_shadow"), 0.0), "main vide : pas d'ombre de bloc")
+	# Un outil remplace le bloc le temps du geste : à toute cadence d'affichage,
+	# le bloc disparaît avant que sa matrice ne soit plus inversible.
+	arms.set_held(Blocks.STONE)
+	for i in 60:
+		arms.update_motion(1.0 / 60.0, {})
+	var flat: Array[int] = []
+	var swapped := 0
+	for hz: int in [30, 60, 100, 120, 144, 165, 180, 200, 240, 300, 360]:
+		arms.play_gesture(WS.GESTURE_DIG, "waystone:axe")
+		var gone := false
+		for i in hz * 2:
+			arms.update_motion(1.0 / hz, {})
+			gone = gone or not arms._held.visible
+			if arms._held.visible and arms._held_pivot.basis.get_scale().x < FirstPersonArms.SHARE_MIN * 0.99 \
+					and not flat.has(hz):
+				flat.append(hz)
+		swapped += int(gone and arms._held.visible)
+	check(flat.is_empty() and swapped == 11, "outil en main : le bloc tenu n'est jamais écrasé à rien (%s, %d)" % [flat, swapped])
 	arms._show_held(held_was)
 	if VisualSettings.midpoly():
 		var block_mats := arms.materials().slice(2)

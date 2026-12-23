@@ -127,7 +127,7 @@ revérifiés sur ce commit ; les numéros de ligne sont ceux de ce commit.
   **Émotes** : « purement visuelles : aucune règle de jeu n'en dépend »
   (`core/constants.gd`).
 - **Qualité** : l. 2970 exige toutes les clés de `QUALITY_KEYS` dans chaque
-  réglage. **Sac** : `BagPanel.item_ids()` (l. 250) désigne des **blocs**,
+  réglage. **Sac** : `BagPanel.item_ids()` (l. 250 ; `block_ids()` depuis le jalon 10) désigne des **blocs**,
   figé l. 10750.
 - **Tests d'intégration** : `_start_game()` (l. 7461) n'a pas de paramètre,
   13 appels ; il lance `start_solo(TEST_WORLD, TEST_SEED)`.
