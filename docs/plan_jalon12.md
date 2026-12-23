@@ -1168,7 +1168,7 @@ Le choix ★ permet de construire sans attendre la réponse.
 | `core/animals.gd`, `animals.json` | champ `voice` | 8 | fort pendant le jalon 10 | après la fin du jalon 10 |
 | `core/session.gd` | deux fonctions, section `[son]` | 2 | faible (le jalon 10 touche les réglages de session) | fonctions ajoutées à la suite de `set_option` |
 | `server/game_server.gd` | **rien** | — | aucun | — |
-| `scenes/game.gd` | création du nœud, 4 à 6 appels d'une ligne | 2, 6, 7 | moyen : le jalon 10 y ajoute des réceptions, le jalon 13 (étape 3) déplace les RPC dans `GameLink` | un appel par ligne, le code dans `client/sound/` |
+| `scenes/game.gd` | création du nœud, 4 à 6 appels d'une ligne | 2, 6, 7 | moyen : les jalons 11 et 13 y ajoutent des réceptions (les annotations `@rpc` n'y sont plus : le socle commun les a mises dans `core/game_link.gd`) | un appel par ligne, le code dans `client/sound/` ; jamais de `@rpc` ici (testé) |
 | `world/world.gd` | signal `block_replaced` | 4 | faible avec le 10 ; **moyen avec le 13**, qui récrit la lecture et l'écriture des blocs pour le serveur sans terrain | garder `block_replaced` émis avant `block_changed` dans la version récrite |
 | `client/block_interaction.gd`, `client/player.gd` | un signal ; une ligne (relecture) ; `remote_player.gd` : rien, on lit | 4, 6 | faible (le jalon 10 y ajoute la visée des bêtes) | — |
 | `client/avatar/passeur.gd` | un accesseur de phase | 3 | faible | — |
@@ -1221,7 +1221,7 @@ la musique.
   de rôle, jamais ensemble.
 - Rebaser avant chaque étape. Le protocole ne bougeant pas, aucun ordre de fusion n'est
   imposé par le réseau. Deux ordres restent à soigner : avec le 11 (§4.8) et avec l'étape 3
-  du 13 (réceptions déplacées, `World` récrit).
+  du 13 (`World` récrit).
 - Les deux clés de qualité entrent après l'étape 8 du jalon 10 (même table) ; d'ici là,
   l'étape 4 emploie les valeurs du réglage moyen en constantes.
 - Le chemin critique tient en trois étapes : 1, puis 3, puis 4. Les étapes 5, 6 et 7

@@ -567,7 +567,7 @@ Si *Sans retour* est coupé du jalon 15, F2 se fait après 10a, sans cette ligne
 
 ## 11. Questions à l'utilisateur
 
-Décidé le 23 décembre 2026 : paisibles par défaut, dangereux en option ; après les transports ; farouches avec le jalon 15. **Encore ouvertes :**
+Décidé le 23 décembre 2026 : paisibles par défaut, dangereux en option ; après les transports ; farouches avec le jalon 15. Questions 1, 2 et 4 : **recommandations acceptées** le même jour (farouches permis en *Balade* avec la fin douce ; promenade de 2 minutes en boucle, une par jour de jeu ; s'arrêter ou partir suffit toujours, à durcir après essai si c'est trop doux). **Reste ouverte : la question 3**, à poser avec les images des silhouettes.
 
 1. **« Dragons farouches » doit-elle marcher aussi en *Balade* ?** Recommandation : **oui**, avec la fin douce (il vous repose au pied de la montagne). Sinon la case serait grisée dans le type de monde proposé par défaut. À savoir : en *Balade* on peut voler avec F, et il laisse passer ceux qui volent.
 2. **Le vol sur son dos : une promenade de 2 minutes, qui ramène où l'on est monté, une fois par jour de jeu ?** Un jour de jeu dure **20 minutes de vraie vie**. On montre la direction, on ne pilote pas. Recommandation : **oui**. S'il dépose ailleurs, il devient le meilleur transport du jeu et efface la montgolfière.

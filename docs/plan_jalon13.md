@@ -239,10 +239,10 @@ examples/mods/                    trois mods d'exemple
 - Aucun nom de RPC ne change : **protocole inchangé** à cette étape. Un test
   compare les deux ensembles (nom, mode, fiabilité, canal).
 
-**Quand.** Ces deux reprises (`GameLink`, puis l'accueil sur son nœud) passent dans
-le **socle commun**, juste après le jalon 10 et avant tout autre RPC
-(`ordonnancement.md` §4) : chaque jalon qui ajoute un RPC avant elles rallonge le
-déplacement et casse une fois de plus le refus « version différente ».
+**Fait au socle commun** (`ordonnancement.md` §4) : ces deux reprises (`GameLink`, et
+l'accueil sur son nœud) sont passées juste après le jalon 10, avant tout autre RPC,
+pour ne pas rallonger le déplacement ni casser une fois de plus le refus « version
+différente ».
 L'étape 3 ne garde ici que la scène dédiée et `World` en données seules.
 
 **L'accueil sur son propre nœud (socle commun).** Garder la signature de
@@ -1346,7 +1346,7 @@ La règle « Bases » existante est complétée : « … par le bus, qui appelle
 |---|---|---|---|
 | `server/game_server.gd` | 3, 5, 6, 7, 8, 9 | **forte** : accueil, une ligne par RPC, diffusion, casser et poser | jalon 10 (étapes 3 à 11), jalon 11 |
 | `scenes/game.tscn` | socle | un nœud (`Welcome`) | faible |
-| `scenes/game.gd` | 3, 6, 7, 9 | **forte** : `@rpc` déplacés, accueil, morceaux | jalons 10, 11, 12 |
+| `scenes/game.gd` | 3, 6, 7, 9 | **forte** : accueil, morceaux (les `@rpc` sont déjà déplacés, au socle) | jalons 10, 11, 12 |
 | `core/constants.gd` | 6, 8, 9 | un bloc à la fin ; `PROTOCOL_VERSION` | tous |
 | `core/session.gd` | 6, 7, 8 | moyenne | jalon 10 étape 3 |
 | `world/world.gd` | 3 | moyenne | jalon 12 (étape 4 : signal `block_replaced`, émis **avant** `block_changed` ; à garder dans la version récrite, y compris avec `data_only`) |
