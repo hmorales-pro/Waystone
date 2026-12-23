@@ -1,4 +1,4 @@
-extends Node
+extends GameLink
 ## Scène de partie. Côté serveur, démarre GameServer (qui prépare le monde).
 ## Côté client (y compris le joueur local du serveur), reçoit du serveur les
 ## infos du monde, l'inventaire, les changements de blocs, la position des
@@ -159,7 +159,6 @@ func _ready() -> void:
 
 
 ## Réponse du serveur à request_hello. Signature à ne jamais changer.
-@rpc("authority", "call_local", "reliable")
 func receive_hello(info: Dictionary) -> void:
 	var protocol := int(info.get("protocol", 0))
 	if protocol != WS.PROTOCOL_VERSION:
@@ -193,10 +192,10 @@ func _notification(what: int) -> void:
 			server.save_all()
 
 
-# --- RPC serveur -> client ---------------------------------------------------------
+# --- Messages du serveur (receive_*) --------------------------------------------------
+# Déclarés dans GameLink (core/game_link.gd), redéfinis ici sans répéter @rpc.
 
 ## Envoyé par le serveur à chaque joueur qui arrive (y compris lui-même).
-@rpc("authority", "call_local", "reliable")
 func receive_world_info(info: Dictionary) -> void:
 	if local_player != null:
 		return
@@ -322,7 +321,6 @@ static func terrain_notice(info: Dictionary, own_fingerprint: String) -> String:
 
 
 ## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
-@rpc("authority", "call_local", "reliable")
 func receive_join_refused(reason: String) -> void:
 	Session.last_error = reason
 	quit_to_menu()
@@ -331,14 +329,12 @@ func receive_join_refused(reason: String) -> void:
 ## Un joueur entre dans la partie : `entry` a la forme d'une entrée de
 ## world_info["players"] ({id, nickname, state, appearance, emote} :
 ## ServerPlayer.network_entry).
-@rpc("authority", "call_local", "reliable")
 func receive_player_joined(entry: Dictionary) -> void:
 	var rp := _add_remote_player(entry)
 	if rp != null:
 		hud.notify("%s a rejoint la partie." % rp.nickname)
 
 
-@rpc("authority", "call_local", "reliable")
 func receive_player_left(peer_id: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp == null:
@@ -352,7 +348,6 @@ func receive_player_left(peer_id: int) -> void:
 ## après une action qu'il a acceptée (casser, poser, approcher la main d'une
 ## bête ou la frapper, manger). Purement visuel : perdu, il ne manque qu'un
 ## mouvement de bras.
-@rpc("authority", "call_local", "unreliable")
 func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
@@ -362,7 +357,6 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 ## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
 ## après vérification. Une clé inconnue est ignorée ; une clé vide : il se
 ## lève (RemotePlayer.play_emote).
-@rpc("authority", "call_local", "reliable")
 func receive_player_emote(peer_id: int, key: String) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
@@ -371,7 +365,6 @@ func receive_player_emote(peer_id: int, key: String) -> void:
 
 ## Position, regard et bloc tenu de tous les joueurs (les siens ne changent
 ## rien : le joueur local fait foi chez lui).
-@rpc("authority", "call_local", "unreliable_ordered")
 func receive_players_state(states: Array) -> void:
 	var me := multiplayer.get_unique_id()
 	for state: Array in states:
@@ -388,7 +381,6 @@ func receive_players_state(states: Array) -> void:
 # --- Radeaux ------------------------------------------------------------------------
 
 ## Un radeau apparaît ou a été déplacé (appelé par son propriétaire).
-@rpc("authority", "call_local", "reliable")
 func receive_raft_placed(state: Array, owner_name: String) -> void:
 	if state.size() < 5:
 		return
@@ -402,7 +394,6 @@ func receive_raft_placed(state: Array, owner_name: String) -> void:
 	raft.set_state(state, true)
 
 
-@rpc("authority", "call_local", "unreliable_ordered")
 func receive_rafts_state(states: Array) -> void:
 	for state: Array in states:
 		var raft: Raft = rafts.get(int(state[0])) if state.size() >= 5 else null
@@ -411,7 +402,6 @@ func receive_rafts_state(states: Array) -> void:
 
 
 ## Le serveur confirme que ce joueur tient (raft_id) ou lâche (0) la barre.
-@rpc("authority", "call_local", "reliable")
 func receive_drive_status(raft_id: int) -> void:
 	drive_statuses_received += 1
 	if local_player != null:
@@ -424,7 +414,6 @@ func receive_drive_status(raft_id: int) -> void:
 ## construit pour lui seul (AnimalSnapshot), WS.ANIMAL_SYNC_RATE fois par
 ## seconde. Sur son propre canal : un paquet ordonné arrivé en retard y est
 ## jeté sans jamais faire jeter l'état des joueurs ni celui des radeaux.
-@rpc("authority", "call_local", "unreliable_ordered", WS.ANIMAL_CHANNEL)
 func receive_animals_state(data: PackedByteArray) -> void:
 	animal_field.receive(data)
 
@@ -432,7 +421,6 @@ func receive_animals_state(data: PackedByteArray) -> void:
 # --- Bases --------------------------------------------------------------------------
 
 ## Une base apparaît ou change (nom, invités).
-@rpc("authority", "call_local", "reliable")
 func receive_base(data: Dictionary) -> void:
 	var id := int(data.get("id", 0))
 	var totem: Variant = data.get("totem")
@@ -457,7 +445,6 @@ func receive_base(data: Dictionary) -> void:
 	label.position = Vector3(totem) + Vector3(0.5, WS.BASE_LABEL_HEIGHT, 0.5)
 
 
-@rpc("authority", "call_local", "reliable")
 func receive_base_removed(base_id: int) -> void:
 	bases.erase(base_id)
 	var label: Label3D = _base_labels.get(base_id)
@@ -468,13 +455,11 @@ func receive_base_removed(base_id: int) -> void:
 		home_base = 0
 
 
-@rpc("authority", "call_local", "reliable")
 func receive_home(base_id: int) -> void:
 	home_base = base_id
 
 
 ## Le serveur replace le joueur (retour à la base).
-@rpc("authority", "call_local", "reliable")
 func receive_teleport(pos: Vector3) -> void:
 	teleports_received += 1
 	if local_player != null:
@@ -488,7 +473,6 @@ func receive_teleport(pos: Vector3) -> void:
 ## affiché se mettent à jour.
 ## Un fragment gravé (jalon 9) se lit sur une carte de texte, tout de suite
 ## ou après celle qui est affichée (jamais coupée).
-@rpc("authority", "call_local", "reliable")
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
@@ -523,14 +507,12 @@ func _check_souvenirs() -> void:
 
 ## Un fait nouveau sur une entrée de son carnet (jalon 10, une bête approchée,
 ## caressée…), noté par le serveur : la page ouverte le montre, sans annonce.
-@rpc("authority", "call_local", "reliable")
 func receive_journal_fact(cat: String, key: String, fact: String, day: int) -> void:
 	if journal.note_fact(cat, key, fact, day) and local_player != null:
 		hud.journal_updated()
 
 
 ## Première découverte d'une entrée dans ce monde (à tous les joueurs).
-@rpc("authority", "call_local", "reliable")
 func receive_discovery(category: String, key: String, by: String, day: int) -> void:
 	if discoveries.claim(category, key, by, day) and local_player != null:
 		hud.journal_updated()
@@ -538,7 +520,6 @@ func receive_discovery(category: String, key: String, by: String, day: int) -> v
 
 ## Le carnet à jour, en réponse à request_journal (carnet ouvert, touche J) :
 ## la copie est remplacée (le serveur fait foi), le carnet affiché suit.
-@rpc("authority", "call_local", "reliable")
 func receive_journal(data: Dictionary) -> void:
 	journals_received += 1
 	journal.load_save(data)
@@ -548,7 +529,6 @@ func receive_journal(data: Dictionary) -> void:
 
 ## Un second pseudo vient d'entrer dans le monde (à ceux qui étaient déjà
 ## là ; les suivants le reçoivent avec world_info).
-@rpc("authority", "call_local", "reliable")
 func receive_had_guests() -> void:
 	had_guests = true
 
@@ -562,7 +542,6 @@ func receive_had_guests() -> void:
 ## et lumière, puis le rayon ; client seul). Rallumée par soi : le Passeur et
 ## ses bras posent (le geste d'une offrande acceptée, jamais d'un refus). Le
 ## bloc allumé arrive à part (receive_block_change), comme pour toute action.
-@rpc("authority", "call_local", "reliable")
 func receive_waystone(entry: Dictionary, event: String) -> void:
 	var key := waystones.apply_network_entry(entry)
 	if key.is_empty():
@@ -585,7 +564,6 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 ## (après celle qui est affichée : le fragment de la cinquième pierre). Le
 ## bloc embrasé arrive à part (receive_block_change). L'aurore suit l'heure
 ## de l'embrasement (Aurora, client seul).
-@rpc("authority", "call_local", "reliable")
 func receive_mother(state: Dictionary, event: String) -> void:
 	var was_lit := waystones.mother != null and waystones.mother.lit
 	if not waystones.apply_network_mother(state):
@@ -604,7 +582,6 @@ func receive_mother(state: Dictionary, event: String) -> void:
 ## cran change (Voyage, protocoles 21 et 26) : {health, appetite, cause}. Une
 ## chute fait pulser la jauge, passer un voile léger et le dit ; une bouchée
 ## acceptée (« eat ») fait mâcher le Passeur.
-@rpc("authority", "call_local", "reliable")
 func receive_body(state: Dictionary) -> void:
 	bodies_received += 1
 	if body.is_empty() or local_player == null:
@@ -626,7 +603,6 @@ func receive_body(state: Dictionary) -> void:
 ## (WS.BODY_FAINT_SCREEN_SECONDS), les commandes sont ignorées
 ## (Player.pause_controls). La carte garde un repère là où il a perdu
 ## connaissance (`where`), en mémoire seulement.
-@rpc("authority", "call_local", "reliable")
 func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
 	faints_received += 1
 	if local_player == null or not home.is_finite():
@@ -640,7 +616,6 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
-@rpc("authority", "call_local", "reliable")
 func receive_message(text: String) -> void:
 	hud.notify_message(text)
 
@@ -677,20 +652,17 @@ func _on_names_shown_changed(shown: bool) -> void:
 
 
 ## Un bloc a changé (action validée d'un joueur, ou correction d'une prédiction).
-@rpc("authority", "call_remote", "reliable")
 func receive_block_change(pos: Vector3i, block_id: int) -> void:
 	if world.is_ready_for_play() and Blocks.is_valid(block_id):
 		world.apply_block_change(pos, block_id)
 
 
-@rpc("authority", "call_local", "reliable")
 func receive_inventory(data: Dictionary) -> void:
 	inventory.load_dict(data)
 
 
 ## Heure du monde, envoyée régulièrement par le serveur (voir SkyController).
 ## Avant world_info, rien à régler : elle arrive aussi avec le monde.
-@rpc("authority", "call_local", "unreliable_ordered")
 func receive_time(t: float) -> void:
 	if local_player != null:
 		sky.sync_time(t)

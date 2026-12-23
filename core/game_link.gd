@@ -1,0 +1,178 @@
+class_name GameLink
+extends Node
+## Tous les messages du serveur vers un joueur (receive_*), déclarés une seule
+## fois : nom, arguments, fiabilité, canal. Corps vides ; la scène qui les
+## reçoit hérite de cette classe et redéfinit ceux qu'elle traite, SANS répéter
+## l'annotation : Godot garde alors le réglage hérité, et une annotation répétée
+## l'emporterait sur celle-ci sans rien dire. scenes/game.gd les redéfinit tous.
+##
+## Nouveau message, ou message modifié : ici d'abord, puis dans scenes/game.gd
+## et dans la liste figée du test (GAME_MESSAGES, tests/run_tests.gd), et
+## WS.PROTOCOL_VERSION +1. Godot numérote les messages d'un nœud par ordre
+## alphabétique : un nom ajouté ou retiré en décale d'autres. Un message au
+## mauvais nombre d'arguments est ignoré sans rien dire.
+
+
+# --- Entrée dans un monde ------------------------------------------------------------
+
+## Signature à ne jamais changer (accueil entre deux versions du jeu).
+@rpc("authority", "call_local", "reliable")
+func receive_hello(_info: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_world_info(_info: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_join_refused(_reason: String) -> void:
+	pass
+
+
+# --- Autres joueurs ------------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_player_joined(_entry: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_player_left(_peer_id: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "unreliable")
+func receive_player_gesture(_peer_id: int, _gesture: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_player_emote(_peer_id: int, _key: String) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_players_state(_states: Array) -> void:
+	pass
+
+
+# --- Radeaux -------------------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_raft_placed(_state: Array, _owner_name: String) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_rafts_state(_states: Array) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_drive_status(_raft_id: int) -> void:
+	pass
+
+
+# --- Bêtes ---------------------------------------------------------------------------
+
+@rpc("authority", "call_local", "unreliable_ordered", WS.ANIMAL_CHANNEL)
+func receive_animals_state(_data: PackedByteArray) -> void:
+	pass
+
+
+# --- Bases ---------------------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_base(_data: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_base_removed(_base_id: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_home(_base_id: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_teleport(_pos: Vector3) -> void:
+	pass
+
+
+# --- Carnet de route -----------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_journal_entry(_category: String, _key: String, _entry: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_journal_fact(_cat: String, _key: String, _fact: String, _day: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_discovery(_category: String, _key: String, _by: String, _day: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_journal(_data: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_had_guests() -> void:
+	pass
+
+
+# --- Pierres de chemin ---------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_waystone(_entry: Dictionary, _event: String) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_mother(_state: Dictionary, _event: String) -> void:
+	pass
+
+
+# --- Corps du Passeur ----------------------------------------------------------------
+
+@rpc("authority", "call_local", "reliable")
+func receive_body(_state: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+	pass
+
+
+# --- Monde, sac, textes --------------------------------------------------------------
+
+## call_remote : chez l'hôte, le serveur a déjà changé ce même monde.
+@rpc("authority", "call_remote", "reliable")
+func receive_block_change(_pos: Vector3i, _block_id: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_inventory(_data: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "unreliable_ordered")
+func receive_time(_t: float) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_message(_text: String) -> void:
+	pass

@@ -51,8 +51,8 @@ signal emote_ended(peer_id: int)
 ## Un joueur s'est évanoui (Voyage, jalon 10), pour les tests.
 signal fainted(peer_id: int)
 
-## Nœud de partie qui reçoit les RPC côté client (receive_world_info, etc.).
-## Il doit avoir le même chemin sur le serveur et sur les clients.
+## Nœud de partie qui reçoit les messages côté client (receive_*, déclarés dans
+## GameLink). Il doit avoir le même chemin sur le serveur et sur les clients.
 @export var game: Node
 @export var world: World
 

@@ -59,6 +59,41 @@ const BODY_DROP_MIN_DISTANCE := 12
 ## Totem de la base des tests du corps : à l'est de l'arrivée (hors de la
 ## zone de la Pierre-Mère).
 const BODY_BASE_OFFSET := 33
+## Messages du serveur vers un joueur (GameLink), tels que Godot les règle :
+## « nom(types) : mode, appel chez soi, fiabilité, canal », dans l'ordre où il
+## les numérote. Une ligne ajoutée, retirée ou changée ici change ce que deux
+## versions du jeu se disent : WS.PROTOCOL_VERSION +1.
+const GAME_MESSAGES: Array[String] = [
+	"receive_animals_state(PackedByteArray) : authority, call_local, unreliable_ordered, 1",
+	"receive_base(Dictionary) : authority, call_local, reliable, 0",
+	"receive_base_removed(int) : authority, call_local, reliable, 0",
+	"receive_block_change(Vector3i, int) : authority, call_remote, reliable, 0",
+	"receive_body(Dictionary) : authority, call_local, reliable, 0",
+	"receive_discovery(String, String, String, int) : authority, call_local, reliable, 0",
+	"receive_drive_status(int) : authority, call_local, reliable, 0",
+	"receive_fainted(Vector3, String, Vector3) : authority, call_local, reliable, 0",
+	"receive_had_guests() : authority, call_local, reliable, 0",
+	"receive_hello(Dictionary) : authority, call_local, reliable, 0",
+	"receive_home(int) : authority, call_local, reliable, 0",
+	"receive_inventory(Dictionary) : authority, call_local, reliable, 0",
+	"receive_join_refused(String) : authority, call_local, reliable, 0",
+	"receive_journal(Dictionary) : authority, call_local, reliable, 0",
+	"receive_journal_entry(String, String, Dictionary) : authority, call_local, reliable, 0",
+	"receive_journal_fact(String, String, String, int) : authority, call_local, reliable, 0",
+	"receive_message(String) : authority, call_local, reliable, 0",
+	"receive_mother(Dictionary, String) : authority, call_local, reliable, 0",
+	"receive_player_emote(int, String) : authority, call_local, reliable, 0",
+	"receive_player_gesture(int, int) : authority, call_local, unreliable, 0",
+	"receive_player_joined(Dictionary) : authority, call_local, reliable, 0",
+	"receive_player_left(int) : authority, call_local, reliable, 0",
+	"receive_players_state(Array) : authority, call_local, unreliable_ordered, 0",
+	"receive_raft_placed(Array, String) : authority, call_local, reliable, 0",
+	"receive_rafts_state(Array) : authority, call_local, unreliable_ordered, 0",
+	"receive_teleport(Vector3) : authority, call_local, reliable, 0",
+	"receive_time(float) : authority, call_local, unreliable_ordered, 0",
+	"receive_waystone(Dictionary, String) : authority, call_local, reliable, 0",
+	"receive_world_info(Dictionary) : authority, call_local, reliable, 0",
+]
 
 var _failures := 0
 var _checks := 0
@@ -191,6 +226,7 @@ func _run() -> void:
 	_test("corps du Passeur : traces à 10 Hz (falaises, amortis, pentes de 30 blocs)", _test_body_traces)
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
+	_test("messages du serveur : déclarés une seule fois (GameLink), liste figée", _test_game_link)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
 	_test("modifications : coordonnées et registre", _test_chunk_edits)
@@ -10375,6 +10411,62 @@ func _test_seed_overflow() -> void:
 		"deux nombres trop grands donnent deux seeds différentes")
 	check(SeedUtil.parse("9223372036854775808") == SeedUtil.hash_text("9223372036854775808"), "int64 max + 1 -> hash")
 	check(SeedUtil.parse("000042") == 42, "zéros en tête")
+
+
+## Messages du serveur (socle commun) : GameLink les déclare, scenes/game.gd les
+## redéfinit sans répéter @rpc. Les deux doivent donner la liste figée : une
+## annotation répétée dans la scène l'emporterait sans rien dire, et un message
+## déclaré nulle part n'aurait aucun réglage réseau.
+func _test_game_link() -> void:
+	var link: GDScript = GameLink
+	var declared := _rpc_rows(link)
+	check(declared == GAME_MESSAGES, "core/game_link.gd et la liste figée (GAME_MESSAGES) : %s. Message voulu : l'écrire dans les deux, WS.PROTOCOL_VERSION +1"
+		% _list_gap(declared, GAME_MESSAGES))
+	var scene: GDScript = load("res://scenes/game.gd")
+	var received := _rpc_rows(scene)
+	check(received == declared, "scenes/game.gd reçoit autre chose que core/game_link.gd : %s" % _list_gap(received, declared))
+	var source := FileAccess.get_file_as_string("res://scenes/game.gd")
+	check(not source.is_empty() and RegEx.create_from_string("(?m)^\\s*@rpc").search(source) == null,
+		"scenes/game.gd : aucune annotation @rpc, chaque message se déclare dans core/game_link.gd")
+	var written: Array[String] = []
+	for m in RegEx.create_from_string("(?m)^func (receive_\\w+)\\(").search_all(source):
+		written.append(m.get_string(1))
+	written.sort()
+	var names: Array[String] = []
+	for key: StringName in link.get_rpc_config():
+		names.append(String(key))
+	names.sort()
+	check(written == names, "messages reçus par scenes/game.gd et déclarés dans core/game_link.gd : %s" % _list_gap(written, names))
+
+
+## Les messages d'un script, au format de GAME_MESSAGES, d'après le réglage
+## réseau que Godot en retient (hérité compris), rangés par nom.
+func _rpc_rows(script: GDScript) -> Array[String]:
+	var modes := {MultiplayerAPI.RPC_MODE_AUTHORITY: "authority", MultiplayerAPI.RPC_MODE_ANY_PEER: "any_peer"}
+	var transfers := {MultiplayerPeer.TRANSFER_MODE_RELIABLE: "reliable", MultiplayerPeer.TRANSFER_MODE_UNRELIABLE: "unreliable",
+		MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED: "unreliable_ordered"}
+	var config: Dictionary = script.get_rpc_config()
+	var types := {}
+	for method: Dictionary in script.get_script_method_list():
+		var args := PackedStringArray()
+		for arg: Dictionary in method["args"]:
+			args.append(type_string(arg["type"]))
+		if not types.has(method["name"]): # le script lui-même d'abord, puis sa base
+			types[method["name"]] = ", ".join(args)
+	var names := config.keys().map(func(key: StringName) -> String: return String(key))
+	names.sort()
+	var rows: Array[String] = []
+	for key: String in names:
+		var c: Dictionary = config[StringName(key)]
+		rows.append("%s(%s) : %s, %s, %s, %d" % [key, types[key], modes.get(c["rpc_mode"], "?"),
+			"call_local" if c["call_local"] else "call_remote", transfers.get(c["transfer_mode"], "?"), c.get("channel", 0)])
+	return rows
+
+
+## Ce qui distingue deux listes : « en plus : …, en moins : … ».
+func _list_gap(list: Array[String], expected: Array[String]) -> String:
+	return "en plus : %s, en moins : %s" % [list.filter(func(row: String) -> bool: return not expected.has(row)),
+		expected.filter(func(row: String) -> bool: return not list.has(row))]
 
 
 func _test_nicknames() -> void:
