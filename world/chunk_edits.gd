@@ -437,8 +437,8 @@ func load_network(d: Dictionary) -> bool:
 	return ok
 
 
-## ESSAI : modifications (id montré) des colonnes [lo, hi] (comprises), en un
-## seul verrouillage.
+## Modifications (id montré) des colonnes [lo, hi] (comprises), en un seul
+## verrouillage : ce que lit le sol montré (ShownGround), aussi dans un thread.
 func collect_columns(lo: Vector2i, hi: Vector2i) -> Dictionary:
 	var out := {}
 	var c_lo := chunk_of(Vector3i(lo.x, 0, lo.y))

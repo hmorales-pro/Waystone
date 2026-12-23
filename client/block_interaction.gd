@@ -248,8 +248,15 @@ func can_place_at_target() -> bool:
 	return target_place != null and not player.waystones.guard_contains(target_place) and not _is_own_place(target_place)
 
 
+## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, ses pieds
+## se lisent dans le repère de la grille : sauter et poser sous soi marche comme
+## sur un cube, que le sol montré soit un peu plus haut ou plus bas.
 func _is_own_place(pos: Vector3i) -> bool:
-	return player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE))
+	var box := player.body_aabb()
+	var world := _world()
+	if world != null and world.relief != null:
+		box.position.y += world.shift_to_grid(player.global_position)
+	return box.intersects(AABB(Vector3(pos), Vector3.ONE))
 
 
 ## Dit pourquoi ce clic n'a rien fait, une fois par appui (jamais répété tant
@@ -373,22 +380,26 @@ func _update_target() -> void:
 		var ray := aim_ray(cam.global_position, forward, eye)
 		var hit: VoxelRaycastResult = null
 		var ground := {}
+		var hidden_from := INF # au-delà, le sol ou un bloc cache ce qu'on vise
 		if float(ray[1]) > 0.0:
 			if world.relief != null:
 				ground = world.relief.aim(ray[0], forward, ray[1])
-				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1], 1)
+				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1], BlockLibrary.SOLID_MASK)
 			else:
 				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
 		if not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
 			hit = null
-			if within_reach(eye, ground["position"]):
+			hidden_from = ground["distance"]
+			if within_reach(eye, ground["position"], WS.RELIEF_REACH_MARGIN):
 				target = ground["position"]
 				target_place = ground["previous"]
-		if hit != null and within_reach(eye, hit.position):
-			target = hit.position
-			target_place = hit.previous_position
+		if hit != null:
+			hidden_from = block_distance(ray[0], forward, hit.position)
+			if within_reach(eye, hit.position):
+				target = hit.position
+				target_place = hit.previous_position
 		_shape_highlight(world, ground if hit == null else {})
-		aimed_beast = _beast_along(ray, forward, hit)
+		aimed_beast = _beast_along(ray, forward, hidden_from)
 		if aimed_beast != null:
 			target = null
 			target_place = null
@@ -398,7 +409,8 @@ func _update_target() -> void:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
 
 
-## ESSAI : le contour suit les coins déplacés du bloc naturel visé.
+## Relief sans cubes : le contour suit les coins déplacés du bloc naturel visé
+## (`ground` : ReliefView.aim) ; vide, celui d'un cube.
 func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if world.relief == null:
 		return
@@ -407,7 +419,7 @@ func _shape_highlight(world: World, ground: Dictionary) -> void:
 	var c := []
 	for k in 8:
 		var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
-		if ground.is_empty() or target == null:
+		if target == null or ground.get("relief") == null:
 			c.append(Vector3(o) * 1.004 - Vector3.ONE * 0.002)
 		else:
 			var r: ReliefMesh = ground["relief"]
@@ -423,16 +435,16 @@ func _shape_highlight(world: World, ground: Dictionary) -> void:
 	_highlight.mesh = mesh
 
 
-## Bête sur le rayon de visée `ray` (aim_ray), devant le bloc touché `hit`
-## (null : aucun), ou null.
-func _beast_along(ray: Array, forward: Vector3, hit: VoxelRaycastResult) -> AnimalView:
+## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là
+## où un bloc ou le sol cache la suite ; INF : rien), ou null.
+func _beast_along(ray: Array, forward: Vector3, hidden_from: float) -> AnimalView:
 	if animal_field == null or float(ray[1]) <= 0.0:
 		return null
 	var found := animal_field.ray_hit(ray[0], forward, ray[1])
 	if found.is_empty():
 		return null
-	if hit != null and block_distance(ray[0], forward, hit.position) < float(found["distance"]):
-		return null # un bloc la cache
+	if hidden_from < float(found["distance"]):
+		return null
 	return found["view"]
 
 
@@ -502,10 +514,11 @@ static func aim_ray(cam_pos: Vector3, cam_dir: Vector3, eye: Vector3) -> Array:
 
 
 ## Vrai si le bloc `pos` est à portée de l'œil `eye` : son point le plus
-## proche à au plus WS.PLAYER_REACH (même mesure que le serveur, _check_common).
-static func within_reach(eye: Vector3, pos: Vector3i) -> bool:
+## proche à au plus WS.PLAYER_REACH, et `margin` (même mesure que le serveur,
+## _check_common).
+static func within_reach(eye: Vector3, pos: Vector3i, margin := 0.0) -> bool:
 	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
-	return eye.distance_to(nearest) <= WS.PLAYER_REACH
+	return eye.distance_to(nearest) <= WS.PLAYER_REACH + margin
 
 
 ## Nouvel appui sur « casser » : l'explication d'un bloc incassable peut être

@@ -158,9 +158,10 @@ func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:
 		return ArbreMesh.essence_de_base(p_essence, variante, loin))
 
 
-## Distance (blocs) où les arbres passent à leur version lointaine.
+## Distance (blocs) où les arbres passent à leur version lointaine (réglage de
+## qualité).
 func distance_arbre_loin() -> float:
-	return 64.0
+	return VisualSettings.get_value("tree_lod_distance")
 
 
 # --- Herbes, fleurs, rochers -------------------------------------------------------

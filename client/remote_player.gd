@@ -66,6 +66,8 @@ var _probe_box := Vector4i.ZERO
 var _probe_water_y := 0
 var _ground := true
 var _ground_blocks := true
+## Écart (blocs) entre ses pieds et le sol tel qu'il est affiché ici.
+var _foot_shift := 0.0
 var _water := false
 var _notifier: VisibleOnScreenNotifier3D
 ## Temps écoulé depuis sa dernière image d'animation (cadence réduite).
@@ -292,6 +294,9 @@ func _process(delta: float) -> void:
 	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), k)
 	if helm == null and _carrier == null:
 		_probe(position)
+	else:
+		_foot_shift = 0.0
+	avatar.position.y = lerpf(avatar.position.y, _foot_shift, t)
 	_update_detail()
 	_animate(helm)
 	_label.position.y = WS.PLAYER_HEIGHT + WS.REMOTE_LABEL_OFFSET + avatar.emote_drop()
@@ -363,13 +368,10 @@ func _probe(p: Vector3) -> void:
 		_water = false
 		return
 	var r := WS.PLAYER_RADIUS * PROBE_SPREAD
-	var under := WS.AVATAR_GROUND_PROBE
-	var shown := NAN
-	if world.relief != null: # le sol montré peut être un demi-bloc au-dessus de la grille
-		shown = world.relief.sol(p.x, p.z)
-		if is_nan(shown):
-			under += WS.RELIEF_HALF_STEP
-	var foot := p - Vector3(0.0, under, 0.0)
+	# Le sol montré (relief sans cubes) peut être à côté de la grille : il porte
+	# aussi, quel que soit l'affichage de ce joueur-là.
+	var shown := world.shown_floor(p.x, p.z, p.y + WS.AVATAR_GROUND_PROBE)
+	var foot := p - Vector3(0.0, WS.AVATAR_GROUND_PROBE, 0.0)
 	var center := Vector3i(foot.floor())
 	var box := Vector4i(floori(foot.x - r), floori(foot.x + r), floori(foot.z - r), floori(foot.z + r))
 	var water_y := floori(p.y + WS.PLAYER_HEIGHT * 0.4)
@@ -386,4 +388,21 @@ func _probe(p: Vector3) -> void:
 		for dir: Vector3 in PROBE_DIRS:
 			_ground_blocks = _ground_blocks or Blocks.is_solid(world.get_block(Vector3i((foot + dir * r).floor())))
 		_water = world.get_block(Vector3i(center.x, water_y, center.z)) == Blocks.WATER
-	_ground = _ground_blocks or on_raft or (not is_nan(shown) and p.y - shown <= WS.AVATAR_GROUND_PROBE)
+	var on_shown := not is_nan(shown) and p.y - shown <= WS.AVATAR_GROUND_PROBE
+	_ground = _ground_blocks or on_raft or on_shown
+	_foot_shift = 0.0 if on_raft or not _ground else _shift_to_seen_ground(p, on_shown)
+
+
+## Ce qui sépare ses pieds, en `p`, du sol tel qu'il est affiché ICI : il joue
+## peut-être sur les anciens cubes (pieds sur la grille) et nous sur le relief
+## sans cubes, ou l'inverse. Affichage seulement ; 0 quand les deux s'accordent.
+func _shift_to_seen_ground(p: Vector3, on_shown: bool) -> float:
+	var face := roundi(p.y)
+	if absf(p.y - face) <= WS.SHOWN_TOUCH:
+		if Blocks.is_solid(world.get_block(Vector3i(floori(p.x), face, floori(p.z)))):
+			return 0.0
+		return world.feet_y(p.x, p.z, face) - p.y
+	if world.relief != null or not on_shown:
+		return 0.0
+	var stand := world.nearest_stand(p)
+	return 0.0 if is_nan(stand) else stand - p.y

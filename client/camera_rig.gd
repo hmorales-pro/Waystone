@@ -362,19 +362,24 @@ static func smooth_pivot(current: Vector3, target: Vector3, delta: float) -> Vec
 	return p
 
 
-## Distance du premier bloc touché depuis `from` dans la direction `dir`
-## (rayon voxel, comme la visée : les radeaux sont ignorés), INF sinon.
+## Distance du premier bloc touché depuis `from` dans la direction `dir` (comme
+## la visée : rayon voxel, et sol montré avec le relief sans cubes ; les radeaux
+## sont ignorés), INF sinon.
 func _ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
 	var world := player.world
 	if world == null or not world.is_ready_for_play() or dir.length_squared() < 0.000001:
 		return INF
-	var hit := world.get_voxel_tool().raycast(from, dir.normalized(), length)
-	return hit.distance if hit != null else INF
+	var d := dir.normalized()
+	if world.relief == null:
+		var hit := world.get_voxel_tool().raycast(from, d, length)
+		return hit.distance if hit != null else INF
+	var block := world.get_voxel_tool().raycast(from, d, length, BlockLibrary.SOLID_MASK)
+	return minf(block.distance if block != null else INF, world.relief.ray_distance(from, d, length))
 
 
 func _solid_at(p: Vector3) -> bool:
 	var world := player.world
-	return world != null and world.is_ready_for_play() and Blocks.is_solid(world.get_block(Vector3i(p.floor())))
+	return world != null and world.is_ready_for_play() and world.is_solid_seen(p)
 
 
 # --- Mode photo -------------------------------------------------------------------

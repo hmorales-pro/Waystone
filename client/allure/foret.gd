@@ -6,7 +6,6 @@ extends Node3D
 ## montre ses blocs restants, un par un (tronc mince et boules).
 
 const REGION := 48 # multiple de WS.TREE_CELL
-const JOBS_MAX := 3
 const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
 const CLE_BOULE := 1000
@@ -15,6 +14,7 @@ const CLE_TRONC := 1001
 var world: World
 var player: Node3D
 var allure: Allure
+var _jobs_max: int = VisualSettings.get_value("relief_jobs")
 var _regions := {} # Vector2i -> Node3D
 var _jobs := {}
 var _dirty := {}
@@ -69,14 +69,14 @@ func _process(_delta: float) -> void:
 			_regions[k].queue_free()
 			_regions.erase(k)
 	for k: Vector2i in _dirty.keys():
-		if not _jobs.has(k) and _jobs.size() < JOBS_MAX + 2:
+		if not _jobs.has(k) and _jobs.size() < _jobs_max + 2:
 			_dirty.erase(k)
 			_lancer(k)
 	for r in rayon + 1:
 		for z in range(-r, r + 1):
 			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
 				var k := c + Vector2i(x, z)
-				if _jobs.size() < JOBS_MAX and not _regions.has(k) and not _jobs.has(k):
+				if _jobs.size() < _jobs_max and not _regions.has(k) and not _jobs.has(k):
 					_lancer(k)
 
 

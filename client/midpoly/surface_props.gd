@@ -373,13 +373,16 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 				trunks[Vector2i(cell.x, cell.y)] = true
 				if not VisualSettings.relief() and cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
 					_plan_tree(shape, edits, prop_seed, cell, out)
+	var ground: ShownGround = null
+	if VisualSettings.relief():
+		ground = _read_ground(shape, edits, x0, z0, WS.PROPS_CHUNK)
 	for z in range(z0, z0 + WS.PROPS_CHUNK):
 		for x in range(x0, x0 + WS.PROPS_CHUNK):
 			if trunks.has(Vector2i(x, z)):
 				continue
-			if VisualSettings.relief() and _semer(shape, edits, prop_seed, x, z, density, out):
+			if ground != null and _semer(shape, edits, prop_seed, x, z, density, ground, out):
 				continue
-			var p := plan_column(shape, edits, prop_seed, x, z, density)
+			var p := plan_column(shape, edits, prop_seed, x, z, density, ground)
 			if p.is_empty():
 				continue
 			_append(out, p["kind"], p["transform"], p["custom"])
@@ -394,21 +397,38 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 	return out
 
 
-## Décors de la colonne (x, z) choisis par l'allure (Allure.semer) ; faux si
-## elle garde la répartition de base. Mêmes conditions que plan_column.
+## Sol montré (ShownGround) des `size` × `size` colonnes au coin (x0, z0).
+static func _read_ground(shape: WorldShape, edits: ChunkEdits, x0: int, z0: int, size: int) -> ShownGround:
+	ShownGround.prepare_tables()
+	var ground := ShownGround.new()
+	ground.read(shape, edits, x0, z0, size)
+	ground.build_faces()
+	return ground
+
+
+## Pied d'un élément posé en (x, z) sur la face que la grille met à la hauteur
+## `h` : sur le sol montré `ground`.
+static func _foot_y(shape: WorldShape, edits: ChunkEdits, ground: ShownGround, x: float, z: float, h: int) -> float:
+	var r := ground.top_range(floori(x), h, floori(z))
+	var y := ground.floor_below(x, z, r.y + WS.SHOWN_TOUCH)
+	if is_nan(y): # pan d'une colonne voisine, hors de cette fenêtre
+		y = ShownGround.floor_at(shape, edits, x, z, r.y + WS.SHOWN_TOUCH)
+	return (r.x + r.y) * 0.5 if is_nan(y) else y
+
+
+## Décors de la colonne (x, z) choisis par l'allure (Allure.semer), au pied sur
+## le sol montré `ground` ; faux si elle garde la répartition de base. Mêmes
+## conditions que plan_column.
 static func _semer(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int, density: int,
-		out: Dictionary) -> bool:
+		ground: ShownGround, out: Dictionary) -> bool:
 	var allure := VisualSettings.allure()
 	if not allure.seme() or not WorldShape.is_inside(x, z):
 		return false
 	var col := shape.column(x, z)
 	if col.x < WS.SEA_LEVEL:
 		return false
-	var y0 := ReliefMesh._s(shape, x, z)
-	var y1 := ReliefMesh._s(shape, x + 1, z)
-	var y2 := ReliefMesh._s(shape, x, z + 1)
-	var y3 := ReliefMesh._s(shape, x + 1, z + 1)
-	var pente := 1.0 - Vector3(y0 + y2 - y1 - y3, 2.0, y0 + y1 - y2 - y3).normalized().y
+	var c := ground.top_corners(x, col.x, z)
+	var pente := 1.0 - Vector3(c.x + c.z - c.y - c.w, 2.0, c.x + c.y - c.z - c.w).normalized().y
 	var liste := allure.semer(x, z, col, pente, WorldFeatures.hash2(prop_seed, x, z))
 	var e := edits.get_block(Vector3i(x, col.x - 1, z))
 	var above := edits.get_block(Vector3i(x, col.x, z))
@@ -421,7 +441,7 @@ static func _semer(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int,
 	for d: Dictionary in liste:
 		var fx := 0.5 + float(d.get("dx", 0.0))
 		var fz := 0.5 + float(d.get("dz", 0.0))
-		var y := lerpf(lerpf(y0, y1, fx), lerpf(y2, y3, fx), fz)
+		var y := _foot_y(shape, edits, ground, x + fx, z + fz, col.x)
 		var b := Basis(Vector3.UP, float(d.get("angle", 0.0))).scaled(Vector3.ONE * float(d.get("echelle", 1.0)))
 		_append(out, d["kind"], Transform3D(b, Vector3(x + fx, y, z + fz)), d.get("couleur", Color(0, 0, 0, 1)))
 	return true
@@ -430,8 +450,9 @@ static func _semer(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int,
 ## Élément de la colonne (x, z) : {kind, transform, custom}, ou vide. Seulement
 ## sur le dessus d'origine de la colonne, intact, avec de l'air au-dessus
 ## (pas sous l'eau, pas sous une construction, pas au pied d'un tronc).
+## `shown` : sol montré du carré (relief sans cubes) ; nul : lu ici s'il le faut.
 static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int,
-		density: int = WS.PER_MILLE) -> Dictionary:
+		density: int = WS.PER_MILLE, shown: ShownGround = null) -> Dictionary:
 	if not WorldShape.is_inside(x, z):
 		return {}
 	# Éclaircie (réglage de qualité) : un tirage à part, toujours le même pour
@@ -490,19 +511,22 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 				kind = Kind.ROCK
 	if kind < 0:
 		return {}
-	if VisualSettings.relief() and (kind == Kind.ROCK or kind == Kind.PEBBLES) \
-			and (absf(ReliefMesh._s(shape, x + 1, z + 1) - ReliefMesh._s(shape, x, z)) > STONE_SLOPE_MAX
-			or absf(ReliefMesh._s(shape, x + 1, z) - ReliefMesh._s(shape, x, z + 1)) > STONE_SLOPE_MAX):
-		return {} # une pierre ne tient pas dans une pente raide
+	if VisualSettings.relief():
+		if shown == null:
+			shown = _read_ground(shape, edits, x, z, 1)
+		if kind == Kind.ROCK or kind == Kind.PEBBLES:
+			var c := shown.top_corners(x, h, z)
+			if absf(c.w - c.x) > STONE_SLOPE_MAX or absf(c.y - c.z) > STONE_SLOPE_MAX:
+				return {} # une pierre ne tient pas dans une pente raide
 	custom.a = lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((r >> 13) & 0xFF) / 255.0)
 	var jx := (float((r >> 4) & 0xFF) / 255.0 - 0.5) * 2.0 * WS.PROPS_JITTER
 	var jz := (float((r >> 24) & 0x3F) / 63.0 - 0.5) * 2.0 * WS.PROPS_JITTER
 	var angle := float((r >> 10) & 0x3FF) / 1024.0 * TAU
 	var scale := lerpf(WS.PROPS_SCALE_MIN, WS.PROPS_SCALE_MAX, float((r >> 16) & 0xF) / 15.0)
 	var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
+	var foot := float(h) if shown == null else _foot_y(shape, edits, shown, x + 0.5 + jx, z + 0.5 + jz, h)
 	return {"kind": kind, "custom": custom,
-		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, ReliefMesh.surface_y(shape, x + 0.5 + jx, z + 0.5 + jz)
-			if VisualSettings.relief() else float(h), z + 0.5 + jz))}
+		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, foot, z + 0.5 + jz))}
 
 
 ## Arbre `cell` (WorldFeatures.tree_cell) : un pan de tronc par bloc de bois
@@ -517,10 +541,6 @@ static func _plan_tree(shape: WorldShape, edits: ChunkEdits, prop_seed: int, cel
 			continue
 		filled[pos] = Blocks.LOG
 		var t := Transform3D(Basis.IDENTITY, Vector3(cell.x + 0.5, y, cell.y + 0.5))
-		if y == cell.z and VisualSettings.relief():
-			# Le pied descend jusqu'au sol montré (plus bas que le bloc en pente).
-			var foot := minf(float(y), ReliefMesh.lowest_y(shape, cell.x, cell.y) - 0.1)
-			t = t.translated_local(Vector3(0.0, foot - y, 0.0)).scaled_local(Vector3(1.0, 1.0 + y - foot, 1.0))
 		_append(out, Kind.TRUNK_BASE if y == cell.z else Kind.TRUNK, t, Color(0.0, 0.0, 0.0, 1.0))
 	var r := WS.TREE_CROWN_RADIUS
 	for dz in range(-r, r + 1):

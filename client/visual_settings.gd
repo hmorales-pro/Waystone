@@ -3,6 +3,8 @@ extends RefCounted
 ## Style et qualité de l'affichage choisis au lancement (jalon 7) :
 ##   godot --path . -- --style=blocs        ancien style cubique
 ##   godot --path . -- --qualite=basse      réglage pour GPU modeste
+##   godot --path . -- --relief=0           sol en cubes (repli)
+##   godot --path . -- --allure=<nom>       une allure de client/allure/
 ## Purement visuel : ni le serveur, ni la génération, ni les règles, ni le
 ## réseau ne les lisent (deux joueurs de styles différents jouent ensemble).
 ## Décidés une fois pour toute la partie (la bibliothèque de blocs est
@@ -11,17 +13,21 @@ extends RefCounted
 static var _known := false
 static var _midpoly := WS.MIDPOLY_STYLE
 static var _quality := WS.QUALITY_DEFAULT
+static var _relief := WS.RELIEF_STYLE
+static var _allure_name := WS.ALLURE_DEFAULT
+static var _allure: Allure
 ## Vrai si --qualite= a été donné (sinon le style blocs garde les ombres
 ## d'avant le jalon 7, celles de scenes/game.tscn).
 static var _quality_explicit := false
 
 
-## Lit les arguments de lancement (après --) : {midpoly : bool, quality :
-## nom du réglage, quality_explicit : vrai si --qualite= valide est donné,
-## warnings : messages pour les valeurs inconnues, ignorées}.
+## Lit les arguments de lancement (après --) : {midpoly : bool, relief : bool,
+## allure : nom, quality : nom du réglage, quality_explicit : vrai si
+## --qualite= valide est donné, warnings : messages pour les valeurs inconnues, ignorées}.
 ## Fonction pure (testée).
 static func parse_args(args: PackedStringArray) -> Dictionary:
-	var out := {"midpoly": WS.MIDPOLY_STYLE, "quality": WS.QUALITY_DEFAULT, "quality_explicit": false,
+	var out := {"midpoly": WS.MIDPOLY_STYLE, "relief": WS.RELIEF_STYLE, "allure": WS.ALLURE_DEFAULT,
+		"quality": WS.QUALITY_DEFAULT, "quality_explicit": false,
 		"warnings": PackedStringArray()}
 	for arg in args:
 		if arg.begins_with(WS.STYLE_ARG):
@@ -32,6 +38,10 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 				out["midpoly"] = true
 			else:
 				out["warnings"].append("Style inconnu « %s » (%s ou %s) : ignoré." % [style, WS.STYLE_BLOCKS, WS.STYLE_MIDPOLY])
+		elif arg == WS.RELIEF_OFF_ARG or arg == WS.RELIEF_ON_ARG:
+			out["relief"] = arg == WS.RELIEF_ON_ARG
+		elif arg.begins_with(WS.ALLURE_ARG):
+			out["allure"] = arg.trim_prefix(WS.ALLURE_ARG)
 		elif arg.begins_with(WS.QUALITY_ARG):
 			var quality := arg.trim_prefix(WS.QUALITY_ARG)
 			if WS.QUALITY_LEVELS.has(quality):
@@ -49,6 +59,8 @@ static func _ensure() -> void:
 	var parsed := parse_args(OS.get_cmdline_user_args())
 	_midpoly = parsed["midpoly"]
 	_quality = parsed["quality"]
+	_relief = parsed["relief"]
+	_allure_name = parsed["allure"]
 	_quality_explicit = parsed["quality_explicit"]
 	for w: String in parsed["warnings"]:
 		push_warning(w)
@@ -58,11 +70,12 @@ static func _ensure() -> void:
 		_midpoly = false
 
 
-## Impose le style et la qualité (outils de mesure ; avant toute
-## construction de la bibliothèque de blocs).
-static func configure(midpoly: bool, quality: String) -> void:
+## Impose le style, la qualité et le relief sans cubes (outils de mesure ; avant
+## toute construction de la bibliothèque de blocs).
+static func configure(midpoly: bool, quality: String, relief_on := WS.RELIEF_STYLE) -> void:
 	_known = true
 	_midpoly = midpoly
+	_relief = relief_on
 	_quality = quality if WS.QUALITY_LEVELS.has(quality) else WS.QUALITY_DEFAULT
 	_quality_explicit = true
 
@@ -142,27 +155,21 @@ static func ssao_enabled() -> bool:
 		and screen_effects_supported(RenderingServer.get_current_rendering_method())
 
 
-## Relief sans cubes, arbres entiers et ouvrages de l'allure ; faux avec
-## --relief=0 ou le style blocs (cubes, comme avant).
+## Relief sans cubes, arbres entiers et ouvrages de l'allure : par défaut
+## (WS.RELIEF_STYLE). Faux avec --relief=0, le style blocs, ou le moteur
+## Compatibility (qui prend ce style) : les cubes, comme avant.
 static func relief() -> bool:
-	if _relief < 0:
-		_relief = 0 if OS.get_cmdline_user_args().has(WS.RELIEF_OFF_ARG) else 1
-	return _relief == 1 and midpoly()
+	_ensure()
+	return _relief and _midpoly
 
 
-static var _relief := -1
-static var _allure: Allure
-
-
-## L'allure choisie au lancement (--allure=<nom>), la même pour toute la
-## partie. Inconnue ou illisible : l'allure de base, avec un avertissement.
+## L'allure de la partie (--allure=<nom>, sinon WS.ALLURE_DEFAULT), la même du
+## début à la fin. Inconnue ou illisible : l'allure de base, avec un
+## avertissement.
 static func allure() -> Allure:
+	_ensure()
 	if _allure == null:
-		var nom := WS.ALLURE_BASE
-		for arg in OS.get_cmdline_user_args():
-			if arg.begins_with(WS.ALLURE_ARG):
-				nom = arg.trim_prefix(WS.ALLURE_ARG)
-		_allure = charger_allure(nom)
+		_allure = charger_allure(_allure_name)
 	return _allure
 
 

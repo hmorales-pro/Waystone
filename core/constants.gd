@@ -1543,13 +1543,49 @@ const STYLE_ARG := "--style="
 const ALLURE_ARG := "--allure="
 const ALLURE_BASE := "base"
 const ALLURE_PATH := "res://client/allure/%s/allure.gd"
-## Coupe le relief sans cubes, les arbres entiers et les ouvrages (comparaison).
-const RELIEF_OFF_ARG := "--relief=0"
-## Écart au plus entre le dessus d'un bloc du sol et le sol montré (blocs).
-const RELIEF_HALF_STEP := 0.5
+## Allure d'une partie lancée sans --allure= (un dossier de client/allure/, ou
+## ALLURE_BASE).
+const ALLURE_DEFAULT := ALLURE_BASE
 const STYLE_BLOCKS := "blocs"
 const STYLE_MIDPOLY := "midpoly"
 const QUALITY_ARG := "--qualite="
+
+## Relief sans cubes (client/relief/, sol montré : world/shown_ground.gd) : le
+## sol naturel est montré et touché par sa surface adoucie, les arbres et les
+## ouvrages d'un seul tenant. Affichage par défaut du style mid-poly ;
+## --relief=0 rend les cubes (repli et comparaison), que prennent aussi le style
+## blocs et le moteur Compatibility. Il ne change AUCUNE règle : blocs, visée du
+## serveur, zones, bêtes et sauvegardes restent sur la grille.
+const RELIEF_STYLE := true
+const RELIEF_OFF_ARG := "--relief=0"
+const RELIEF_ON_ARG := "--relief=1"
+## Le sol montré passe à mi-hauteur du dernier bloc : en terrain plat, à un
+## demi-bloc au plus de la face de la grille.
+const RELIEF_HALF_STEP := 0.5
+## Écart au plus (blocs) entre une face de la grille et le même endroit du sol
+## montré : pente raide (mesuré sur 60 000 points : -2,36 à +2,80 ;
+## tools/ecart.gd).
+const SHOWN_GAP := 3.0
+## Tolérance (blocs) d'un contact avec le sol montré.
+const SHOWN_TOUCH := 0.05
+## Fenêtres du sol montré gardées par World pour les demandes d'un point (pieds,
+## chutes) : colonnes de côté, et nombre avant de tout oublier.
+const SHOWN_WINDOW := 4
+const SHOWN_WINDOWS_MAX := 512
+## Marche du Passeur sur ce relief : pente la plus raide qu'on monte et où l'on
+## tient (degrés), et marche descendue sans décoller (blocs).
+const RELIEF_FLOOR_ANGLE := 58.0
+const RELIEF_FLOOR_SNAP := 0.45
+## Sans appui, les pieds enfoncés de plus que cela sous le sol montré (blocs)
+## sont remis dessus : on ne tombe jamais à travers le sol.
+const RELIEF_SUNK := 0.3
+## La visée touche le sol montré à WS.PLAYER_REACH blocs de l'œil au plus ; le
+## bloc de la grille qu'il montre peut être un peu plus loin : cette marge-là,
+## prise sur la tolérance du serveur (REACH_TOLERANCE).
+const RELIEF_REACH_MARGIN := 1.0
+## Carrés de relief (ReliefMesh.SIZE colonnes) autour du joueur dont le sol se
+## touche.
+const RELIEF_COLLISION_RADIUS := 2
 
 ## Réglages de qualité (jalon 7), pour les GPU modestes (Mac : Metal par
 ## MoltenVK). Rien ne change hors de l'affichage. Du moins coûteux au plus
@@ -1602,12 +1638,19 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ## - animal_shadow_distance : seules les bêtes plus proches (blocs) projettent
 ##   leur ombre (0 : aucune) ; jamais plus loin que animal_lod_distance ;
 ## - animal_near_max : au plus ce nombre de bêtes animées en détail à la fois,
-##   les plus proches de la caméra ; les autres prennent la version simple.
+##   les plus proches de la caméra ; les autres prennent la version simple ;
+## - relief_jobs : carrés du relief sans cubes calculés à la fois (threads) ;
+## - relief_per_frame : carrés calculés mis en place par image, au plus (le
+##   relief a la même portée dans les trois réglages : au-delà il n'y a que la
+##   mer, on verrait un trou) ;
+## - tree_lod_distance : au-delà (blocs), un arbre entier prend sa version
+##   lointaine, à moins de triangles.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
-	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max"]
+	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
+	"relief_jobs", "relief_per_frame", "tree_lod_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -1617,7 +1660,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
-		"animal_near_max": 8,
+		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -1628,7 +1671,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
-		"animal_near_max": 16,
+		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -1639,7 +1682,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
-		"animal_near_max": 24,
+		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des

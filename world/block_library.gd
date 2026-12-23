@@ -233,6 +233,14 @@ static func face_tiles(block_id: int) -> Dictionary:
 	return tiles
 
 
+## Masques du rayon voxel : ce qui se touche par son cube, et le sol naturel du
+## relief sans cubes (montré et touché par ReliefView).
+const SOLID_MASK := 1
+const GRID_MASK := 2
+## Transparence des blocs de l'ouvrage et du feuillage montrés autrement que par
+## leur cube (l'eau et le verre : 1).
+const LEAVES_TRANSPARENCY := 2
+
 static var _shared_library: VoxelBlockyLibrary
 static var _world_library: VoxelBlockyLibrary
 static var _shared_materials: Array[Material] = []
@@ -351,16 +359,43 @@ static func _make_model(id: int, opaque: Material, transparent: Material, emissi
 		cube.collision_aabbs = []
 	if monde and ReliefMesh.is_relief(id):
 		# Montré et touché par ReliefView ; le cube ne sert plus qu'à cacher les
-		# faces de ses voisins et au rayon de grille (masque 2).
+		# faces de ses voisins et au rayon de la grille (GRID_MASK).
 		cube.set_material_override(0, _void_material())
 		cube.set_mesh_collision_enabled(0, false)
-		cube.collision_mask = 2
-	elif monde and (id == Blocks.LEAVES or OuvrageMesh.DESSINES.has(id)):
-		# Montré par ForetView (arbres) ou OuvrageMesh, touché par son cube.
+		cube.collision_mask = GRID_MASK
+	elif monde and id == Blocks.LEAVES:
+		return _make_leaves_model(def["key"])
+	elif monde and OuvrageMesh.DESSINES.has(id):
+		# Montré par OuvrageMesh, touché par son cube.
 		cube.set_material_override(0, _void_material())
 		if not OuvrageMesh.PLEINS.has(id):
-			cube.transparency_index = 2 # ne cache pas la face d'un voisin
+			cube.transparency_index = LEAVES_TRANSPARENCY # ne cache pas la face d'un voisin
 	return cube
+
+
+## Feuillage du relief sans cubes : montré par ForetView, visé par son cube
+## entier, touché par sa moitié haute seulement. Le sol montré peut passer un
+## demi-bloc au-dessus de la grille : sous une couronne à deux blocs du sol, la
+## tête du Passeur buterait dans un cube que rien ne montre. On tient dessus, et
+## un mur de feuilles arrête toujours.
+static func _make_leaves_model(key: String) -> VoxelBlockyModel:
+	var half := BoxMesh.new()
+	half.size = Vector3(1.0, 1.0 - WS.RELIEF_HALF_STEP, 1.0)
+	var arrays := half.get_mesh_arrays()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in points.size():
+		points[i] += Vector3(0.5, (1.0 + WS.RELIEF_HALF_STEP) * 0.5, 0.5)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var model := VoxelBlockyModelMesh.new()
+	model.resource_name = key
+	model.mesh = mesh
+	model.set_material_override(0, _void_material())
+	model.set_mesh_collision_enabled(0, true)
+	model.collision_aabbs = [AABB(Vector3.ZERO, Vector3.ONE)]
+	model.transparency_index = LEAVES_TRANSPARENCY # ne cache pas la face d'un voisin
+	return model
 
 
 static var _void: ShaderMaterial
