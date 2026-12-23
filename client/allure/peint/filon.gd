@@ -55,7 +55,7 @@ func _poser(p: Vector2, vers: Vector2, etape: int, graine: int) -> void:
 	match etape:
 		1:
 			r.haut = 0.85
-			var b := r.bloc(Vector3(0, 0.22, 0), Vector3(0.80, 0.66, 0.66), 11, 3, PIERRE_BLEUE)
+			var b := r.bloc(Vector3(0, 0.22, 0), Vector3(0.80, 0.60, 0.66), 13, 3, PIERRE_BLEUE, 0.76)
 			r.paillettes(b, Vector3(0.3, 0.8, -0.4).normalized(), Vector3(-0.8, -0.2, -0.7), 16, 0.042, OR)
 			r.paillettes(b, Vector3(0.1, 0.45, -0.85).normalized(), Vector3(-0.8, -0.35, 0.1), 12, 0.034, OR)
 			r.bloc(Vector3(-0.35, 0.05, 1.02), Vector3(0.42, 0.30, 0.36), 9, 2, PIERRE_CLAIRE)
@@ -64,15 +64,15 @@ func _poser(p: Vector2, vers: Vector2, etape: int, graine: int) -> void:
 		2:
 			r.haut = 1.0
 			var b := r.bloc(Vector3(0, 0.25, 0), Vector3(1.05, 0.80, 0.84), 12, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.70, 0.66, 0.20).normalized(), Vector3(-0.75, 0.0, 0.62), 0.040, 24, 2, OR)
+			r.veine(b, Vector3(0.70, 0.66, 0.20).normalized(), Vector3(-0.75, 0.0, 0.62), 0.044, 34, 2, OR)
 			r.paillettes(b, Vector3(-0.4, 0.5, 0.75).normalized(), Vector3(-0.6, -0.6, 0.1), 8, 0.026, OR)
 			r.bloc(Vector3(0.9, 0.0, 0.85), Vector3(0.40, 0.26, 0.34), 9, 2, PIERRE_BLEUE)
 			r.bloc(Vector3(-1.05, 0.0, 0.70), Vector3(0.28, 0.18, 0.24), 8, 1, PIERRE_ROUSSE)
 		3:
 			r.haut = 1.45
 			var b := r.bloc(Vector3(0, 0.32, 0), Vector3(1.55, 1.14, 1.10), 14, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.62, 0.78, 0.05).normalized(), Vector3(-1.0, 0.0, -0.18), 0.078, 34, 4, OR)
-			r.veine(b, Vector3(0.45, 0.86, -0.10).normalized(), Vector3(-0.55, 0.0, -1.0), 0.052, 27, 3, OR)
+			r.veine(b, Vector3(0.50, 0.84, 0.05).normalized(), Vector3(-1.0, 0.0, 0.30), 0.092, 40, 5, OR)
+			r.veine(b, Vector3(0.50, 0.84, -0.12).normalized(), Vector3(-0.8, 0.0, -0.75), 0.060, 30, 2, OR)
 			var b2 := r.bloc(Vector3(-1.45, 0.10, 0.55), Vector3(0.72, 0.52, 0.58), 11, 3, PIERRE_BLEUE)
 			r.veine(b2, Vector3(0.6, 0.8, -0.1).normalized(), Vector3(-1, 0.0, -0.4), 0.026, 14, 1, OR)
 			r.bloc(Vector3(1.55, 0.0, 0.75), Vector3(0.45, 0.30, 0.38), 9, 2, PIERRE_ROUSSE)
@@ -80,13 +80,13 @@ func _poser(p: Vector2, vers: Vector2, etape: int, graine: int) -> void:
 			r.haut = 1.2
 			_souche(r)
 			var b := r.bloc(Vector3(0.25, 0.10, 0.62), Vector3(1.05, 0.56, 0.80), 11, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.75, 0.65, 0.1).normalized(), Vector3(-0.75, 0.0, 0.65), 0.070, 24, 3, OR)
-			r.veine(b, Vector3(0.55, 0.80, 0.2).normalized(), Vector3(-0.25, 0.0, 1.0), 0.046, 16, 2, OR)
+			r.veine(b, Vector3(0.75, 0.65, 0.1).normalized(), Vector3(-0.75, 0.0, 0.65), 0.066, 36, 3, OR)
+			r.veine(b, Vector3(0.55, 0.80, 0.2).normalized(), Vector3(-0.25, 0.0, 1.0), 0.046, 26, 2, OR)
 		5:
 			r.haut = 1.9
 			var b := r.bloc(Vector3(0, 0.36, 0), Vector3(1.60, 1.22, 1.20), 15, 3, PIERRE_BLEUE)
-			r.veine(b, Vector3(0.66, 0.74, 0.05).normalized(), Vector3(-1.0, 0.0, 0.20), 0.110, 38, 5, OR)
-			r.veine(b, Vector3(0.58, 0.80, -0.05).normalized(), Vector3(-0.7, 0.0, -0.9), 0.078, 32, 4, OR)
+			r.veine(b, Vector3(0.50, 0.84, 0.05).normalized(), Vector3(-1.0, 0.0, 0.35), 0.115, 46, 6, OR)
+			r.veine(b, Vector3(0.50, 0.84, -0.10).normalized(), Vector3(-0.8, 0.0, -0.8), 0.080, 36, 3, OR)
 			var b2 := r.bloc(Vector3(1.75, 0.10, 0.70), Vector3(0.85, 0.58, 0.66), 11, 3, PIERRE_CLAIRE)
 			r.veine(b2, Vector3(0.6, 0.8, -0.2).normalized(), Vector3(-1, 0.0, -0.3), 0.080, 18, 2, OR)
 			r.bloc(Vector3(-1.75, 0.0, 0.75), Vector3(0.52, 0.36, 0.44), 9, 2, PIERRE_ROUSSE)
@@ -102,17 +102,17 @@ func _poser(p: Vector2, vers: Vector2, etape: int, graine: int) -> void:
 ## Vieille souche dont les racines soulèvent la roche.
 func _souche(r: RefCounted) -> void:
 	var a := ArbreMesh.new(77)
-	var bois := Color("8d7263")
+	var bois := Color("a5866f")
 	var o := Vector3(-0.55, 0, -0.35)
 	a.tige([o + Vector3(0, -0.4, 0), o + Vector3(0, 0.25, 0), o + Vector3(0.03, 0.75, 0.02), o + Vector3(0.05, 1.02, 0.03)], [0.62, 0.46, 0.36, 0.34], 9, bois)
 	a.tige([o + Vector3(0.05, 1.00, 0.03), o + Vector3(0.06, 1.06, 0.03), o + Vector3(0.06, 1.07, 0.03)], [0.34, 0.26, 0.01], 9, Color("c9ab88"))
-	for k in 7:
-		var t := TAU * k / 7.0 + 0.3
+	for k in 6:
+		var t := TAU * k / 6.0 + 0.3 + 0.35 * a.rng.randf()
 		var d := Vector3(cos(t), 0, sin(t))
 		var l := 1.35 + 0.55 * a.rng.randf()
-		var leve := 0.55 if d.dot(Vector3(0.6, 0, 0.8)) > 0.3 else 0.16
-		a.tige([o + d * 0.22 + Vector3(0, 0.42, 0), o + d * l * 0.45 + Vector3(0, leve + 0.10, 0), o + d * l * 0.78 + Vector3(0, leve * 0.75, 0), o + d * l + Vector3(0, 0.02, 0), o + d * l * 1.18 + Vector3(0, -0.4, 0)],
-			[0.20, 0.13, 0.10, 0.07, 0.03], 6, bois)
+		var leve := 0.34 if d.dot(Vector3(0.6, 0, 0.8)) > 0.3 else 0.05
+		a.tige([o + d * 0.22 + Vector3(0, 0.34, 0), o + d * l * 0.45 + Vector3(0, leve + 0.12, 0), o + d * l * 0.78 + Vector3(0, leve * 0.75, 0), o + d * l + Vector3(0, 0.02, 0), o + d * l * 1.18 + Vector3(0, -0.4, 0)],
+			[0.27, 0.19, 0.14, 0.09, 0.03], 7, bois)
 	for i in a.pos.size():
 		r._s(a.pos[i], a.nrm[i], a.col[i], Vector2.ZERO)
 

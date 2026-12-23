@@ -10,7 +10,7 @@ void vertex() {
 }
 
 void fragment() {
-	float soir = clamp(allure_heure.z + allure_heure.w * 0.8 + smoothstep(0.60, 0.72, allure_heure.x) * 0.55, 0.0, 1.0) * max(COLOR.a, 0.75);
+	float soir = clamp(allure_heure.z + allure_heure.w * 0.8 + smoothstep(0.60, 0.69, allure_heure.x) * 0.80, 0.0, 1.0) * max(COLOR.a, 0.75);
 	float t = texture(pinceau, UV * 0.35).g;
 	float r = smoothstep(0.35, 0.55, fract((UV.x + UV.y) * 0.5 + t * 0.15)) * (1.0 - smoothstep(0.60, 0.80, fract((UV.x + UV.y) * 0.5 + t * 0.15)));
 	vec3 ciel = mix(peint_bas.rgb, peint_haut.rgb, 0.45) * (0.75 + r * 0.45);

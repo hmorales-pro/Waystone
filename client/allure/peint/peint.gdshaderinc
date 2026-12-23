@@ -20,6 +20,11 @@ uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
 varying float pe_touche; // décale la limite de la lumière (coup de pinceau)
 varying vec4 pe_feuille; // lumière qui traverse (rgb), bordure de lumière (a ; -1 : ni bordure ni limite chaude)
 
+// Part de lumière gardée dans l'ombre portée (feuillages : le soleil filtre).
+#ifndef PE_OMBRE_TENDRE
+#define PE_OMBRE_TENDRE 0.0
+#endif
+
 const float PE_MER = 64.0;
 
 // Brume peinte : plans bleutés qui se succèdent, dorée du côté du soleil. Les
@@ -29,7 +34,7 @@ vec4 pe_brume(vec3 p, vec3 oeil) {
 	float l = length(v);
 	vec3 d = v / max(l, 0.001);
 	float bas = exp(-max(p.y - PE_MER - 2.0, 0.0) * 0.012);
-	float a = 1.0 - exp(-max(l - 14.0, 0.0) * peint_brume.a * mix(0.55, 1.40, bas));
+	float a = 1.0 - exp(-max(l - 32.0, 0.0) * peint_brume.a * mix(0.55, 1.18, bas));
 	a *= mix(0.80, 0.93, bas);
 	// Tout au bout, la mer et les terres se perdent dans l'horizon.
 	float bout = smoothstep(420.0, 1900.0, l);
@@ -70,7 +75,7 @@ vec3 pe_herbe(vec2 xz, vec4 c, out float ton) {
 	float moyen = texture(pinceau, xz * 0.021 + 0.37).g;
 	ton = clamp(grand * 0.95 + moyen * 0.55 - 0.25, 0.0, 1.0);
 	vec3 frais = vec3(0.110, 0.330, 0.085);
-	vec3 tendre = vec3(0.360, 0.510, 0.070);
+	vec3 tendre = vec3(0.315, 0.520, 0.078);
 	vec3 h = mix(frais, tendre, smoothstep(0.22, 0.78, ton));
 	h = mix(h, h * vec3(0.62, 0.80, 0.80), c.x * 0.8);
 	h = mix(h, h * vec3(1.15, 0.92, 0.70), c.y * 0.8);
@@ -89,14 +94,14 @@ void light() {
 		float t = nl + pe_touche;
 		float clair = smoothstep(-0.04, 0.26, t);
 		float plein = smoothstep(0.38, 0.80, t);
-		float a = ATTENUATION;
+		float a = mix(ATTENUATION, 1.0, PE_OMBRE_TENDRE);
 		vec3 d = l * clair * a * (0.80 + 0.20 * plein);
 		// Limite chaude, entre lumière et ombre.
 		float limite = (clair * (1.0 - clair) * a + a * (1.0 - a) * clair) * 4.0;
 		d += l * vec3(0.15, 0.055, 0.0) * limite * (1.0 - pe_feuille.g) * step(0.0, pe_feuille.a);
 		// Contre-jour : le soleil passe à travers la feuille.
 		float face = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 2.0);
-		d += l * pe_feuille.rgb * (1.0 - clair * 0.65) * (0.30 + 1.0 * face) * mix(0.30, 1.0, a);
+		d += l * pe_feuille.rgb * (1.0 - clair * 0.65) * (0.30 + 1.0 * face) * a;
 		// Bordure de lumière sur les silhouettes.
 		float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 		d += l * smoothstep(0.52, 0.86, f) * smoothstep(-0.45, 0.20, nl) * mix(0.25, 1.0, a) * max(pe_feuille.a, 0.0);

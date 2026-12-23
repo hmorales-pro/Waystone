@@ -73,7 +73,7 @@ class Bloc:
 		return n if n.dot(d) > 0.0 else -n
 
 
-func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Color) -> Bloc:
+func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Color, rude := 0.62) -> Bloc:
 	var b := Bloc.new()
 	b.centre = centre
 	b.axes = axes
@@ -82,7 +82,7 @@ func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Colo
 		var y := 1.0 - 2.0 * (i + rng.randf() * 0.8) / plans
 		var t := i * 2.39996 + rng.randf() * 0.9
 		b.normales.append(Vector3(cos(t) * sqrt(1.0 - y * y), y, sin(t) * sqrt(1.0 - y * y)).normalized())
-		b.limites.append(rng.randf_range(0.62, 0.90))
+		b.limites.append(rng.randf_range(rude, 0.90))
 	var ico: Array = PropMeshes._icosphere(niveau)
 	var ps: Array[Vector3] = []
 	var ns: Array[Vector3] = []
@@ -113,8 +113,8 @@ func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Colo
 func ruban(pts: Array[Vector3], ns: Array[Vector3], ls: Array[float], couleur: Color) -> void:
 	if pts.size() < 2:
 		return
-	const COUPES := [-2.3, -1.0, -0.62, 0.0, 0.62, 1.0, 2.3]
-	const HAUTS := [-0.34, 0.06, 0.34, 0.46, 0.34, 0.06, -0.34]
+	const COUPES := [-2.7, -1.0, -0.62, 0.0, 0.62, 1.0, 2.7]
+	const HAUTS := [0.14, 0.24, 0.42, 0.50, 0.42, 0.24, 0.14]
 	const CRETE := [-1.0, 0.0, 0.62, 1.0, 0.62, 0.0, -1.0]
 	var n_coupes := COUPES.size()
 	var c := couleur.srgb_to_linear()
@@ -146,33 +146,34 @@ func ruban(pts: Array[Vector3], ns: Array[Vector3], ls: Array[float], couleur: C
 				_s(v[0], v[1], c, v[2])
 
 
-## Veine sur une roche : part de la direction `d` (côté de la source), marche
-## dans le sens `vers` et se divise. Les rameaux s'écartent TOUJOURS en
-## s'éloignant de la source : la fourche se lit comme un Y qui la montre.
-func veine(b: Bloc, d: Vector3, vers: Vector3, large: float, pas: int, fourches: int, couleur: Color) -> void:
+## Veine : elle part de `d` (côté source) et descend vers `vers`. Ses affluents
+## la rejoignent en Y, de part et d'autre, puis courent dans son sens : comme
+## une rivière, la forme dit d'où vient l'or. `pli` : de combien un affluent
+## revient dans l'axe à chaque pas.
+func veine(b: Bloc, d: Vector3, vers: Vector3, large: float, pas: int, fourches: int, couleur: Color, pli := 0.0) -> void:
 	var pts: Array[Vector3] = []
 	var ns: Array[Vector3] = []
 	var ls: Array[float] = []
 	var cap := (vers - d * vers.dot(d)).normalized()
-	var derive := rng.randf_range(-0.12, 0.12)
+	var derive := rng.randf_range(-0.05, 0.05)
 	var points_fourche: Array[int] = []
 	for f in fourches:
-		points_fourche.append(int(pas * (0.22 + 0.62 * (f + rng.randf() * 0.6) / maxi(fourches, 1))))
+		points_fourche.append(int(pas * (0.14 + 0.64 * (f + rng.randf() * 0.45) / maxi(fourches, 1))))
 	var cote := 1.0 if rng.randf() < 0.5 else -1.0
 	for i in pas:
 		var u := float(i) / pas
 		var n := b.normale(d)
 		pts.append(b.point(d) - n * large * 0.12)
 		ns.append(n)
-		ls.append(maxf(large * (1.0 - 0.72 * u), 0.006) * (0.4 if i == pas - 1 else 1.0))
+		ls.append(maxf(large * (1.0 - 0.74 * u), 0.006) * (0.4 if i == pas - 1 else 1.0))
 		if points_fourche.has(i):
-			var angle := cote * rng.randf_range(0.55, 0.95)
+			var angle := cote * rng.randf_range(0.70, 0.92)
+			veine(b, d, cap.rotated(d, angle), large * (1.0 - 0.74 * u) * 0.66, maxi(6, int((pas - i) * rng.randf_range(0.62, 0.86))),
+				1 if fourches > 3 and i < pas / 2 else 0, couleur, -cote * 0.055)
+			cap = cap.rotated(d, -angle * 0.16)
 			cote = -cote
-			veine(b, d, cap.rotated(d, angle), large * (1.0 - 0.72 * u) * 0.72, maxi(5, int((pas - i) * rng.randf_range(0.65, 1.0))),
-				maxi(0, fourches - 2), couleur)
-			cap = cap.rotated(d, -angle * 0.35)
-		derive = clampf(derive + rng.randf_range(-0.16, 0.16), -0.26, 0.26)
-		cap = cap.rotated(d, derive)
+		derive = clampf(derive + rng.randf_range(-0.10, 0.10), -0.11, 0.11)
+		cap = cap.rotated(d, derive + (pli if i < 13 else 0.0))
 		var avance := 0.085 / maxf(b.axes.length() * 0.58, 0.3)
 		var d2 := (d + cap * avance).normalized()
 		cap = (cap - d2 * cap.dot(d2)).normalized()

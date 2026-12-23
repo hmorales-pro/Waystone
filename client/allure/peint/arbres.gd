@@ -52,7 +52,9 @@ static func _feuillage(a: ArbreMesh, niveau: int, c: Color, rond: float, souple:
 	var debut := a.pos.size()
 	a.feuillage(niveau, c, 0.05, rond, souple)
 	for i in range(debut, a.pos.size()): # seules les touches portent ombre (arbre.gdshader)
-		a.col[i].a = 0.94
+		var k := a.col[i]
+		k.a = 0.94
+		a.col[i] = k
 	var cl := c.srgb_to_linear()
 	var g := a.rng
 	for i in boules.size():

@@ -48,9 +48,9 @@ void sky() {
 		if (nuages_la > 0.0 && el > BAS && el < HAUT) {
 			float az = atan(d.z, d.x) + derive;
 			vec2 uv = vec2(az / TAU, 1.0 - (el - BAS) / (HAUT - BAS));
-			vec2 q = vec2(az * 2.6, el * 3.4);
+			vec2 q = vec2(az * 16.0 / TAU, el * 3.4); // un nombre entier de tours : pas de couture
 			vec2 flou = (vec2(textureLod(pinceau, q, 0.0).g, textureLod(pinceau, q + 0.41, 0.0).g) - 0.5) * vec2(0.0075, 0.021)
-				+ (vec2(textureLod(pinceau, q * 3.7, 0.0).a, textureLod(pinceau, q * 3.7 + 0.2, 0.0).a) - 0.5) * vec2(0.0022, 0.0062);
+				+ (vec2(textureLod(pinceau, q * 3.6875, 0.0).a, textureLod(pinceau, q * 3.6875 + 0.2, 0.0).a) - 0.5) * vec2(0.0011, 0.0032);
 			vec4 n = textureLod(nuages, uv + flou, 0.0);
 			float bord = smoothstep(0.36, 0.62, n.a) * nuages_la;
 			if (bord > 0.0) {
@@ -59,7 +59,7 @@ void sky() {
 				dessus *= sign(dessus.y + 0.0001);
 				vec2 xy = n.rg * 2.0 - 1.0;
 				vec3 nn = normalize(droite * xy.x + dessus * xy.y - d * sqrt(max(1.0 - dot(xy, xy), 0.05)));
-				float grain = textureLod(pinceau, q * 1.7 + 0.3, 0.0).g - 0.5;
+				float grain = textureLod(pinceau, q * 1.6875 + 0.3, 0.0).g - 0.5;
 				float nl = dot(nn, normalize(s + vec3(0.0, 0.35, 0.0))) + (n.b - 0.42) * 0.55 + grain * 0.22;
 				vec3 ombre = nuage_ombre.rgb;
 				vec3 milieu = mix(ombre, nuage_clair.rgb, 0.56);

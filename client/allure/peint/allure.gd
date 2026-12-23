@@ -21,8 +21,8 @@ const PRESENCES_MAX := 12
 ## rebond du sol, brume, densité, halo du soleil, force du halo, haut du ciel,
 ## horizon, nuage clair, nuage à l'ombre.
 const HEURES := [
-	[0.000, "bcd2ff", 0.46, "64789f", "50597a", "44608c", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
-	[0.200, "bcd2ff", 0.46, "687aa4", "545c7c", "4c6794", 0.0036, "a7a8c6", 0.45, "223a6a", "7287ad", "a5b4d6", "4c5e90"],
+	[0.000, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
+	[0.200, "bcd2ff", 0.42, "6072a0", "505878", "46618f", 0.0036, "a7a8c6", 0.45, "223a6a", "7287ad", "a5b4d6", "4c5e90"],
 	[0.245, "ffb888", 0.42, "9196c6", "8f7f8c", "b2b2d0", 0.0040, "ffc7a0", 0.90, "6c94cc", "f6d6c4", "ffe0cc", "9d99c4"],
 	[0.315, "ffdfae", 0.94, "98a7d2", "b0a392", "aecde6", 0.0030, "ffe9c4", 0.80, "5fafe0", "e9f0e2", "fff8ea", "b3c0e2"],
 	[0.500, "fff1d6", 0.94, "9dafd8", "b0ac98", "aed3ea", 0.0026, "fff3da", 0.40, "4ea3dd", "dcefef", "ffffff", "b9c9e8"],
@@ -30,8 +30,8 @@ const HEURES := [
 	[0.690, "ffcd8a", 1.02, "9498cc", "b89f8c", "bcc6e2", 0.0031, "ffd89c", 0.95, "68a4d9", "ffe8c8", "fff0d2", "b1abd6"],
 	[0.755, "ff9d68", 0.50, "8a88c2", "9b8390", "a99fcb", 0.0038, "ffb48a", 1.00, "4f72b6", "f9c8ac", "ffd6b6", "8f86ba"],
 	[0.800, "bcd2ff", 0.40, "6d7cab", "5c5f80", "5b719f", 0.0036, "c09db4", 0.60, "2a4176", "8a92b8", "b4b4d4", "545f92"],
-	[0.860, "bcd2ff", 0.46, "64789f", "50597a", "44608c", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
-	[1.000, "bcd2ff", 0.46, "64789f", "50597a", "44608c", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
+	[0.860, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
+	[1.000, "bcd2ff", 0.31, "465a8a", "414969", "3b5582", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
 ]
 ## Le soleil se lève un peu au nord : la lumière du matin croise les plages.
 const SOLEIL_NORD := 0.66
@@ -221,6 +221,8 @@ func couleur_ouvrage(genre: int, id: int) -> Color:
 			return Color("bfe0e6")
 	if id == Blocks.PLANKS:
 		return Color("d2ad7a")
+	if id == Blocks.CUT_STONE:
+		return Color("c2b7a4")
 	return super.couleur_ouvrage(genre, id)
 
 
@@ -321,7 +323,7 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 	env.ambient_light_energy = 1.0
 	env.ambient_light_sky_contribution = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = lerpf(1.06, 0.90, smoothstep(0.30, -0.05, DayCycle.sun_direction(ciel.time).y))
+	env.adjustment_saturation = lerpf(1.12, 0.92, smoothstep(0.30, -0.05, DayCycle.sun_direction(ciel.time).y))
 
 
 func force_vent() -> float:

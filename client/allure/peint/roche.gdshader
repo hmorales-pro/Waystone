@@ -16,9 +16,6 @@ varying vec3 droite; // normale dans le repère de la pierre
 varying flat vec4 signe;
 
 void vertex() {
-	if (IN_SHADOW_PASS || PROJECTION_MATRIX[3][3] == 1.0) {
-		VERTEX -= NORMAL * 0.10; // l'ombre part de dessous la peau : pas de rayures rasantes
-	}
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	normale = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	local = VERTEX;
@@ -31,8 +28,11 @@ void fragment() {
 	float dist = distance(monde, CAMERA_POSITION_WORLD);
 	vec3 an = abs(n);
 	vec2 p = an.y > max(an.x, an.z) ? monde.xz : (an.x > an.z ? monde.zy : monde.xy);
-	vec4 t = texture(pinceau, p * 0.11 + 0.3);
-	vec4 g = texture(pinceau, p * 0.31);
+	// Finesse choisie à la main : la projection saute d'une face à l'autre, et ce
+	// saut tromperait le choix automatique (un pointillé sur l'arête).
+	float px = max(length(dFdx(monde)), length(dFdy(monde))) * float(textureSize(pinceau, 0).x);
+	vec4 t = textureLod(pinceau, p * 0.11 + 0.3, max(log2(max(px * 0.11, 0.001)), 0.0));
+	vec4 g = textureLod(pinceau, p * 0.31, max(log2(max(px * 0.31, 0.001)), 0.0));
 	float ev = fi_eveil(monde);
 	float ev_pays = pe_eveil(monde);
 	vec3 lueur = vec3(0.0);
@@ -41,11 +41,13 @@ void fragment() {
 	float or_pur = 0.0;
 	if (or_ > 0.5) {
 		float k = UV.x + (g.a - 0.5) * 0.30;
-		// Gangue : la roche brunit, piquée de quartz, puis l'or commence.
-		float gangue = smoothstep(-0.95, -0.12, UV.x + (g.g - 0.5) * 0.9);
+		// Gangue : une bande de quartz laiteux aux bords mangés, un filet sombre,
+		// puis l'or.
 		vec3 lit = COLOR.rgb * (0.80 + (t.b * 0.6 + g.b * 0.4) * 0.34);
-		lit = mix(lit, mix(FI_TERNI_BORD, FI_BORD, ev) * 1.25, gangue * 0.85);
-		lit = mix(lit, vec3(0.80, 0.74, 0.66), smoothstep(0.66, 0.74, g.a) * gangue * 0.7);
+		float bande = smoothstep(-0.82, -0.60, UV.x + (g.g - 0.5) * 0.85 + (t.a - 0.5) * 0.3);
+		vec3 quartz = mix(vec3(0.62, 0.58, 0.55), vec3(0.90, 0.80, 0.64), ev) * (0.82 + g.b * 0.30);
+		lit = mix(lit, quartz, bande * 0.88);
+		lit = mix(lit, mix(FI_TERNI_BORD, FI_BORD, ev), smoothstep(-0.34, -0.14, UV.x + (g.a - 0.5) * 0.35) * 0.8);
 		c = mix(lit, fi_couleur(k, ev), smoothstep(-0.16, 0.02, k));
 		or_pur = smoothstep(0.0, 0.25, k);
 		// Reflet peint : deux tons, bords mangés par le pinceau.
@@ -61,7 +63,7 @@ void fragment() {
 		float pan = t.b * 0.6 + g.b * 0.4;
 		c = COLOR.rgb * (0.80 + pan * 0.34 + (t.g - 0.5) * 0.30);
 		c *= mix(vec3(0.72, 0.76, 0.92), vec3(1.10, 1.05, 0.97), smoothstep(0.0, 0.85, UV2.x + (t.g - 0.5) * 0.4));
-		float ang = t.b * 47.0;
+		float ang = t.b * TAU; // un seul tour : pas de rayures entre deux éclats
 		n = normalize(n + vec3(cos(ang), sin(ang * 1.7) * 0.5, sin(ang)) * 0.20);
 		// Mousse sur les épaules et au pied, sauf au bord de l'eau.
 		float sec = smoothstep(66.2, 68.0, monde.y);
@@ -81,13 +83,15 @@ void fragment() {
 			float allume = mod(floor(signe.a + 0.5), 2.0) * ev;
 			// Rallumée : des rayons courts entourent la spirale.
 			float ray = (1.0 - smoothstep(0.035, 0.055, abs(fract(a / TAU * 14.0) - 0.5) * r * 0.45)) * smoothstep(0.90, 0.92, r) * (1.0 - smoothstep(1.02, 1.04, r)) * step(0.5, abs(droite.z)) * step(0.5, allume);
-			float gr = max(sillon, ray);
+			float gr = max(sillon, ray) * smoothstep(0.10, 0.35, abs(dot(NORMAL, VIEW))); // de profil, le trait s'efface
 			c = mix(c, c * 0.42, gr * (1.0 - allume));
 			c = mix(c, vec3(0.70, 0.95, 0.88), gr * allume * 0.85);
 			lueur += vec3(0.45, 0.95, 0.85) * gr * allume * mix(0.10, 0.55, allure_heure.z);
 			// Dedans l'œil : la chaleur de la source.
 			float bord = (1.0 - smoothstep(0.36, 0.50, length(local.xy - vec2(0.10, 2.46)))) * (1.0 - smoothstep(0.30, 0.50, abs(droite.z)));
 			lueur += vec3(1.0, 0.62, 0.22) * bord * ev * mix(0.35, 0.9, allure_heure.z);
+			// La nuit, la source réchauffe toute la pierre : sa silhouette reste lisible.
+			lueur += c * vec3(1.0, 0.74, 0.46) * ev * allure_heure.z * 0.75 * (1.0 - smoothstep(0.4, 2.6, length(local.xy - vec2(0.10, 2.46))));
 		}
 		pe_feuille = vec4(0.0, 0.0, 0.0, 0.26);
 	}

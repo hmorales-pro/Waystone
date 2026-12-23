@@ -105,9 +105,9 @@ static func _fleur() -> ArrayMesh:
 	var r := 0.052
 	for k in 5:
 		var t := TAU * k / 5.0
-		var d := Vector3(cos(t), 0.30, sin(t))
-		var g := Vector3(cos(t - 0.55), 0.16, sin(t - 0.55))
-		var e := Vector3(cos(t + 0.55), 0.16, sin(t + 0.55))
+		var d := Vector3(cos(t) * 0.92, 0.62, sin(t) * 0.92)
+		var g := Vector3(cos(t - 0.55), 0.34, sin(t - 0.55))
+		var e := Vector3(cos(t + 0.55), 0.34, sin(t + 0.55))
 		var o := Vector3(0, 1.0, 0)
 		for v: Vector3 in [o, o + g * r * 0.72, o + d * r, o, o + d * r, o + e * r * 0.72]:
 			pos.append(v)

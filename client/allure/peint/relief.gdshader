@@ -76,22 +76,19 @@ void fragment() {
 	vec4 rf = vec4(0.5);
 	vec3 pierre_c = roche;
 	if (pierre > 0.004 || r0 > 0.004 || creuse > 0.5) {
-		vec3 an = abs(n);
-		float cote = smoothstep(0.40, 0.60, an.x / max(an.x + an.z, 0.001));
-		vec2 pa = vec2(monde.x, monde.y * 0.78 + monde.z * 0.35);
-		vec2 pb = vec2(monde.z, monde.y * 0.78 + monde.x * 0.35);
-		rg = mix(texture(pinceau, pa * 0.0125), texture(pinceau, pb * 0.0125 + 0.5), cote);
-		rf = mix(texture(pinceau, pa * 0.055 + 0.2), texture(pinceau, pb * 0.055 + 0.7), cote);
+		// Vue du dessus : sur une falaise, les touches s'étirent en coulées.
+		rg = texture(pinceau, monde.xz * 0.0135 + monde.y * vec2(0.0028, 0.0036));
+		rf = texture(pinceau, monde.xz * 0.058 + monde.y * vec2(0.014, 0.011) + 0.2);
 		float pan = rg.b * 0.65 + rf.b * 0.35;
 		float assise = texture(pinceau, vec2(dot(monde.xz, vec2(0.0021, 0.0032)), monde.y * 0.016 + grand * 0.10)).g;
-		pierre_c = mix(roche_sombre, roche, clamp(0.18 + pan * 0.62 + (assise - 0.4) * 0.75 + (rf.g - 0.5) * 0.30, 0.0, 1.0));
+		pierre_c = mix(roche_sombre, roche, clamp(0.26 + pan * 0.46 + (assise - 0.4) * 0.70 + (rf.g - 0.5) * 0.24, 0.0, 1.0));
 		pierre_c *= mix(vec3(0.86, 0.94, 0.98), vec3(1.12, 1.04, 0.92), smoothstep(68.0, 118.0, monde.y + (rg.r - 0.5) * 24.0));
 		pierre_c = mix(pierre_c, pierre_c * vec3(0.80, 0.98, 0.70), 0.65 * smoothstep(0.42, 0.75, grand + n.y * 0.25) * (1.0 - contree.z * 0.6));
 		// Les marches du relief s'effacent : la montagne prend la lumière par
 		// grandes masses (pente lue dans la carte des hauteurs, sur 12 blocs).
 		vec2 uvc = (monde.xz - peint_carte.xy) / peint_carte.z;
 		vec2 bc = step(vec2(0.03), uvc) * step(uvc, vec2(0.97));
-		float masse = pierre * (1.0 - creuse) * bc.x * bc.y * peint_carte.w * 0.72;
+		float masse = pierre * (1.0 - creuse) * bc.x * bc.y * peint_carte.w * 0.84;
 		if (masse > 0.01) {
 			float e = 6.0 / peint_carte.z;
 			vec3 g = vec3(texture(carte, uvc - vec2(e, 0.0)).r - texture(carte, uvc + vec2(e, 0.0)).r, 12.0,
@@ -112,18 +109,26 @@ void fragment() {
 	if (creuse > 0.5) {
 		vec3 k = COLOR.rgb * (0.86 + 0.20 * rf.b + (rf.g - 0.5) * 0.25);
 		c = mix(k, k * vec3(0.92, 0.96, 1.06), 0.5);
+		// Un talus resté en herbe garde la couleur du pré.
+		c = mix(c, vert, step(COLOR.r * 1.05, COLOR.g) * step(COLOR.b * 1.3, COLOR.g));
 		fi_paroi(monde, n, c, lueur_filon);
 	}
 
 	// Pans : chaque éclat penche un peu la normale.
 	float bp = pierre * (1.0 - creuse) + creuse * 0.5;
-	float ang = rg.b * 47.0 + rf.b * 21.0;
-	vec3 biais = vec3(cos(ang), sin(ang * 1.7) * 0.6, sin(ang)) * bp * 0.58;
+	float ang = rg.b * TAU + rf.b * 2.0; // un seul tour : pas de rayures entre deux éclats
+	vec3 biais = vec3(cos(ang), sin(ang * 1.7) * 0.6, sin(ang)) * bp * 0.44;
 	// Dunes molles du sable et de l'herbe : la lumière basse les accroche.
 	const float P = 1.6;
 	float g0 = texture(pinceau, monde.xz * 0.019).r;
 	vec2 pente = vec2(texture(pinceau, (monde.xz + vec2(P, 0.0)) * 0.019).r - g0, texture(pinceau, (monde.xz + vec2(0.0, P)) * 0.019).r - g0);
-	biais += vec3(-pente.x, 0.0, -pente.y) * 5.5 * (1.0 - bp);
+	biais += vec3(-pente.x, 0.0, -pente.y) * mix(1.5, 2.4, m.y) * (1.0 - bp); // jamais jusqu'à l'ombre
+	// Rides du vent sur le haut de la plage, par nappes.
+	if (m.y > 0.3 && haut > 0.9) {
+		float ph = dot(monde.xz, vec2(5.2, 3.1)) + (t1.g - 0.5) * 9.0 + grand * 16.0;
+		float loin = 1.0 - smoothstep(14.0, 44.0, distance(monde, CAMERA_POSITION_WORLD));
+		biais.xz += vec2(0.859, 0.512) * cos(ph) * 0.13 * loin * smoothstep(0.40, 0.62, t1.r + (grand - 0.5) * 0.5) * m.y * smoothstep(0.9, 1.5, haut);
+	}
 	n = normalize(n + biais);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 

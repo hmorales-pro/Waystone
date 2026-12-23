@@ -7,6 +7,7 @@ extends Node
 const COTE := 256
 const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
 const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
+const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
 const MARGE := 28.0 # avance du joueur avant une carte neuve
 
 var world: World
@@ -75,14 +76,26 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 			i += 1
 	# Ce qui est bâti chasse l'herbe alentour.
 	var bati := {}
+	var murs := {} # colonnes bâties plus haut qu'un brin
+	var aplani := {} # colonne -> blocs ôtés au sommet
 	var ed := e.collect_columns(o, o + Vector2i(COTE, COTE))
 	for p: Vector3i in ed:
 		var k := (p.z - o.y + 1) * n + p.x - o.x + 1
 		if k < 0 or k >= cols.size():
 			continue
 		var h := cols[k].x
-		if ed[p] != Blocks.AIR and p.y >= h - 1 and p.y <= h + 3 or ed[p] == Blocks.AIR and p.y <= h - 1:
-			bati[Vector2i(p.x, p.z)] = true
+		var co := Vector2i(p.x, p.z)
+		if ed[p] != Blocks.AIR and p.y >= h - 4 and p.y <= h + 3:
+			bati[co] = true
+			if p.y >= h + 1:
+				murs[co] = true
+		elif ed[p] == Blocks.AIR and p.y <= h - 1:
+			aplani[co] = int(aplani.get(co, 0)) + 1
+	for co: Vector2i in aplani:
+		if int(aplani[co]) > APLANI_MAX: # un vrai trou
+			bati[co] = true
+		else: # le sol est descendu : l'herbe le suit
+			v[(co.y - o.y + 1) * n + co.x - o.x + 1] -= float(aplani[co])
 	var pres := _pres_de_l_herbe(cols, n)
 	var nappes := FastNoiseLite.new()
 	nappes.seed = 41
@@ -110,7 +123,9 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 					dense *= 1.0 - smoothstep(0.90, 1.35, pente)
 				if not bati.is_empty():
 					if bati.has(p):
-						dense = 0.0
+						# Au pied d'un mur, l'herbe monte jusqu'aux planches (les brins de
+						# trop restent dans l'épaisseur du mur).
+						dense *= 0.7 if murs.has(p) and _au_bord(bati, p) else 0.0
 					else:
 						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 							if bati.has(p + d):
@@ -130,6 +145,13 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBAH)
 	out["image"] = img
+
+
+static func _au_bord(bati: Dictionary, p: Vector2i) -> bool:
+	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		if not bati.has(p + d):
+			return true
+	return false
 
 
 ## Distance de chaque colonne à l'herbe la plus proche (en blocs, approchée),

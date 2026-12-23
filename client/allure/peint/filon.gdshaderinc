@@ -8,8 +8,8 @@ const vec3 FI_BORD = vec3(0.130, 0.050, 0.022);
 const vec3 FI_CORPS = vec3(0.780, 0.360, 0.040);
 const vec3 FI_CRETE = vec3(1.000, 0.740, 0.200);
 const vec3 FI_TERNI_BORD = vec3(0.130, 0.090, 0.066);
-const vec3 FI_TERNI = vec3(0.400, 0.255, 0.090);
-const vec3 FI_TERNI_CRETE = vec3(0.690, 0.500, 0.215);
+const vec3 FI_TERNI = vec3(0.330, 0.225, 0.110);
+const vec3 FI_TERNI_CRETE = vec3(0.570, 0.440, 0.240);
 
 float fi_eveil(vec3 p) {
 	return al_eveil(p, 90.0, 14.0);

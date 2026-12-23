@@ -22,7 +22,7 @@ void vertex() {
 	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu.
 	if (genre < 5.0) {
 		vec3 o = sin(monde.yzx * vec3(0.9, 1.1, 0.8) + monde.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
-		VERTEX += o * 0.028 * (genre == 2.0 ? 1.7 : 1.0);
+		VERTEX += o * (genre == 2.0 ? 0.045 : 0.007); // les murs, à peine : leurs panneaux se touchent
 	}
 	normale = normalize(mat3(MODEL_MATRIX) * NORMAL);
 }

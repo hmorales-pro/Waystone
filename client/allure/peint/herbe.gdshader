@@ -67,8 +67,8 @@ void vertex() {
 	vec3 c1 = pe_pointe(c0, ton);
 	// Épis rosés et paille, rares, par nappes.
 	float epis = step(0.80, h.z) * hautes * smoothstep(0.45, 0.65, n2);
-	c1 = mix(c1, vec3(0.80, 0.56, 0.36), epis * 0.75);
-	vec3 oyat = vec3(0.50, 0.53, 0.22);
+	c1 = mix(c1, vec3(0.70, 0.58, 0.27), epis * 0.55);
+	vec3 oyat = vec3(0.43, 0.52, 0.19);
 	c0 = mix(c0, oyat * vec3(0.72, 0.78, 0.80), dune);
 	c1 = mix(c1, oyat * 1.35, dune);
 	float e = pe_eveil(pied);

@@ -2,6 +2,7 @@
 // hauteur dans la couronne. INSTANCE_CUSTOM : teinte (rgb), clarté (a).
 shader_type spatial;
 render_mode specular_disabled, world_vertex_coords, cull_disabled;
+#define PE_OMBRE_TENDRE 0.55
 #include "res://client/allure/peint/peint.gdshaderinc"
 varying vec3 monde;
 varying vec4 teinte;
@@ -10,7 +11,7 @@ void vertex() {
 	vec3 pied = MODEL_MATRIX[3].xyz;
 	// Dans les ombres (vue sans perspective), les boules s'effacent : il ne reste
 	// que les touches, et la lumière passe entre elles, tachetée.
-	if ((IN_SHADOW_PASS || PROJECTION_MATRIX[3][3] == 1.0) && COLOR.a > 0.5 && COLOR.a < 0.98) {
+	if (IN_SHADOW_PASS && COLOR.a > 0.5 && COLOR.a < 0.98) {
 		VERTEX = pied;
 	}
 	VERTEX = pied + (VERTEX - pied) * al_pousse(pied);

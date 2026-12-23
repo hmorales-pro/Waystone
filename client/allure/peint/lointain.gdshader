@@ -20,7 +20,7 @@ void fragment() {
 	}
 	vec3 n = normalize(normale);
 	vec4 r = texture(pinceau, vec2(monde.x + monde.z * 0.6, monde.y * 1.2 + monde.z * 0.3) * 0.0062);
-	float ang = r.b * 47.0;
+	float ang = r.b * TAU;
 	float raide = smoothstep(0.12, 0.35, 1.0 - n.y);
 	n = normalize(n + vec3(cos(ang), sin(ang * 1.7) * 0.4, sin(ang)) * 0.40 * raide);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

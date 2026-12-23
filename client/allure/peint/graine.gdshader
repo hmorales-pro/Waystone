@@ -14,13 +14,14 @@ void vertex() {
 	p = o + mod(p - o, BOITE) - BOITE * vec3(0.5, 0.35, 0.5);
 	float d = distance(p, o);
 	float t = mix(0.018, 0.034, fract(g.x * 91.0)) * clamp(d * 0.16, 0.4, 1.6);
-	la = smoothstep(1.5, 4.0, d) * (1.0 - smoothstep(12.0, 17.0, d)) * smoothstep(64.2, 66.0, p.y);
-	vec3 q = p + (INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y) * t * 2.0;
+	la = smoothstep(1.5, 4.0, d) * (1.0 - smoothstep(9.0, 15.0, d)) * smoothstep(64.2, 66.0, p.y);
+	vec3 q = p + (INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y) * t * 3.4;
 	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(q, 1.0));
 }
 
 void fragment() {
 	float d = length(UV - 0.5) * 2.0;
 	ALBEDO = mix(vec3(1.0, 0.97, 0.88), vec3(0.75, 0.86, 1.0), allure_heure.z);
-	ALPHA = (1.0 - smoothstep(0.25, 1.0, d)) * la * 0.75;
+	float doux = max(1.0 - d, 0.0);
+	ALPHA = doux * doux * la * 0.60;
 }
