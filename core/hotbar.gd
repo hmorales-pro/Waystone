@@ -75,19 +75,20 @@ func to_array() -> Array:
 
 
 ## Entrées d'une barre lue dans une sauvegarde que sanitize ne garde pas :
-## blocs inconnus (version plus récente, pack absent, valeur illisible) et
-## toute case au-delà de WS.HOTBAR_SIZE, même un bloc connu (barre plus
-## longue d'une version plus récente) : { case (int) -> valeur lue }. Le
-## serveur les garde à part et les remet à la sauvegarde (to_save) :
-## rien de ce qu'on ne sait pas lire n'est perdu. Ce qui n'est pas un tableau
-## n'a pas d'entrée.
+## blocs inconnus (version plus récente, pack absent, valeur illisible), blocs
+## réservés (Blocks.is_reserved) et toute case au-delà de WS.HOTBAR_SIZE, même
+## un bloc connu (barre plus longue d'une version plus récente) : { case (int)
+## -> valeur lue }. Le serveur les garde à part et les remet à la sauvegarde
+## (to_save) : rien de ce qu'on ne sait pas lire n'est perdu. Ce qui n'est pas
+## un tableau n'a pas d'entrée.
 static func unknown_entries(value: Variant) -> Dictionary:
 	var out := {}
 	if not (value is Array or value is PackedInt32Array or value is PackedInt64Array):
 		return out
 	for i in value.size():
 		var v: Variant = value[i]
-		if i < WS.HOTBAR_SIZE and Blocks.id_of_saved(v) >= 0:
+		var id := Blocks.id_of_saved(v)
+		if i < WS.HOTBAR_SIZE and id >= 0 and not Blocks.is_reserved(id):
 			continue
 		out[i] = Inventory.as_read(v)
 	return out

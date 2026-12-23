@@ -30,6 +30,12 @@ const SPECKLE_COUNT := 7
 const SPECKLE_SIZE := 2
 ## Cadre (lanterne, établi, pierre taillée) : épaisseur en pixels.
 const FRAME_PX := 2
+## Grain de l'ancien style : seed de son tirage. Les GRAIN_SHARED_BLOCKS
+## premiers blocs, puis les tuiles spéciales, le partagent à la suite ; chaque
+## bloc ajouté depuis a le sien (GRAIN_SEED + son id), sinon il changerait le
+## grain des côtés de l'herbe et des troncs.
+const GRAIN_SEED := 1234
+const GRAIN_SHARED_BLOCKS := 30
 
 ## Tuiles spéciales (au-delà des couleurs de base, une par bloc).
 const TILE_GRASS_SIDE := Vector2i(0, SPECIAL_ROW)
@@ -156,7 +162,7 @@ const STYLE_FRAME_PANEL_LIGHTEN := 0.12
 ## point) pour le bloc inconnu ; spirale carrée (de l'extérieur vers le
 ## cœur) pour une pierre endormie ; pour une pierre allumée, la même spirale,
 ## cœur plein et rayons vers le cadre : une autre forme, lisible sans les
-## couleurs.
+## couleurs ; un gué de cinq pavés en arc pour une pierre de passage.
 const STYLE_MARKS := {
 	"?": [Rect2i(11, 7, 10, 3), Rect2i(9, 9, 3, 4), Rect2i(20, 9, 3, 6),
 		Rect2i(15, 14, 6, 3), Rect2i(15, 16, 3, 4), Rect2i(15, 22, 3, 3)],
@@ -166,6 +172,7 @@ const STYLE_MARKS := {
 		Rect2i(12, 12, 8, 2), Rect2i(18, 12, 2, 6), Rect2i(14, 14, 6, 4),
 		Rect2i(15, 4, 2, 4), Rect2i(15, 24, 2, 4), Rect2i(4, 15, 4, 2), Rect2i(24, 15, 4, 2),
 		Rect2i(4, 4, 3, 3), Rect2i(25, 4, 3, 3), Rect2i(4, 25, 3, 3), Rect2i(25, 25, 3, 3)],
+	"passage": [Rect2i(6, 20, 6, 6), Rect2i(8, 12, 4, 4), Rect2i(14, 6, 4, 4), Rect2i(20, 12, 4, 4), Rect2i(20, 20, 6, 6)],
 }
 
 ## Motifs de plusieurs couleurs (réglage « inlay » de Blocks.DEFS), dans les
@@ -175,7 +182,11 @@ const STYLE_MARKS := {
 ##   clairs, bouton au centre ;
 ## - wool : brins de laine foulée, ourlet en pointillé ;
 ## - tesserae : le fond des joints, puis quatre rangs de quatre éclats ; le
-##   motif continue d'un bloc à l'autre.
+##   motif continue d'un bloc à l'autre ;
+## - sailcloth : laize du milieu, coutures, bande de renfort et ses bouts de
+##   corde ; la toile continue d'un bloc à l'autre ;
+## - bedding : couverture qui retombe sur le matelas, pieds et longeron,
+##   ombre sous le lit.
 const INLAY_PATTERNS := {
 	"quilt": [[0, Rect2i(14, 4, 4, 24)], [0, Rect2i(4, 14, 24, 4)], [0, Rect2i(10, 10, 12, 12)],
 		[1, Rect2i(6, 6, 6, 2)], [1, Rect2i(6, 6, 2, 6)], [1, Rect2i(20, 6, 6, 2)], [1, Rect2i(20, 6, 2, 4)],
@@ -193,6 +204,10 @@ const INLAY_PATTERNS := {
 		[4, Rect2i(0, 8, 6, 6)], [1, Rect2i(8, 8, 6, 6)], [0, Rect2i(16, 8, 6, 6)], [2, Rect2i(24, 8, 6, 6)],
 		[3, Rect2i(0, 16, 6, 6)], [0, Rect2i(8, 16, 6, 6)], [2, Rect2i(16, 16, 6, 6)], [1, Rect2i(24, 16, 6, 6)],
 		[1, Rect2i(0, 24, 6, 6)], [4, Rect2i(8, 24, 6, 6)], [3, Rect2i(16, 24, 6, 6)], [0, Rect2i(24, 24, 6, 6)]],
+	"sailcloth": [[0, Rect2i(10, 0, 12, 32)], [1, Rect2i(8, 0, 2, 32)], [1, Rect2i(22, 0, 2, 32)],
+		[2, Rect2i(0, 12, 32, 4)], [2, Rect2i(4, 16, 2, 6)], [2, Rect2i(14, 16, 2, 6)], [2, Rect2i(26, 16, 2, 6)]],
+	"bedding": [[1, Rect2i(0, 4, 32, 8)], [0, Rect2i(0, 0, 32, 4)], [0, Rect2i(8, 4, 16, 6)],
+		[3, Rect2i(0, 20, 32, 12)], [2, Rect2i(0, 12, 4, 20)], [2, Rect2i(28, 12, 4, 20)], [2, Rect2i(4, 18, 24, 2)]],
 }
 
 
@@ -361,22 +376,26 @@ static func _make_emissive_material(opaque: StandardMaterial3D, atlas: Texture2D
 
 ## Atlas généré. Ancien style : une tuile unie (avec grain) par bloc, plus
 ## quelques tuiles spéciales ; le grain est tiré d'un RNG à seed fixe (l'image
-## est toujours la même). Style mid-poly (`midpoly`) : voir _build_style_atlas
-## (`style_tile_px` pixels par tuile).
+## est toujours la même, voir GRAIN_SHARED_BLOCKS). Style mid-poly
+## (`midpoly`) : voir _build_style_atlas (`style_tile_px` pixels par tuile).
 static func build_atlas_image(midpoly := false, style_tile_px := WS.STYLE_TILE_PX) -> Image:
 	if midpoly:
 		return _build_style_atlas(style_tile_px)
 	var size := TILE_PX * ATLAS_TILES
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 1234
+	rng.seed = GRAIN_SEED
 	for id in Blocks.COUNT:
 		var def := Blocks.get_def(id)
-		_paint_tile(img, rng, base_tile(id), def["color"])
+		var grain := rng
+		if id >= GRAIN_SHARED_BLOCKS:
+			grain = RandomNumberGenerator.new()
+			grain.seed = GRAIN_SEED + id
+		_paint_tile(img, grain, base_tile(id), def["color"])
 		if def.has("top_color"):
-			_paint_tile(img, rng, top_tile(id), def["top_color"])
+			_paint_tile(img, grain, top_tile(id), def["top_color"])
 		if def.has("speckle"):
-			_paint_speckles(img, rng, base_tile(id), def["speckle"])
+			_paint_speckles(img, grain, base_tile(id), def["speckle"])
 		if def.has("frame"):
 			_paint_frame(img, base_tile(id), def["frame"])
 		_paint_inlay(img, id)

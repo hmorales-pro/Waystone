@@ -135,6 +135,9 @@ func _run() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
+	_test("blocs réservés (voile, couchette, pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
+	_test("blocs réservés : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_reserved_blocks_save)
+	_test("sels du tirage au sort : tous différents, trois réservés", _test_salts)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
 	_test("pierres de chemin : emplacements purs (fils, valeurs figées, banc)", _test_waystone_sites_pure)
 	_test("pierres de chemin : emplacements sur %d graines (équilibre, proximité, sites, offrandes, Mère)" % WAYSTONE_SITES_SEEDS,
@@ -963,7 +966,7 @@ func _test_block_ids() -> void:
 	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
 	for id in first.size():
 		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
-	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 30, "30 blocs")
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 33, "33 blocs")
 	check(Blocks.UNKNOWN == 21 and Blocks.DEFS[Blocks.UNKNOWN]["key"] == "unknown", "bloc inconnu : id 21 figé")
 	var stones := ["waystone_foot", "waystone_dormant", "waystone_lit", "mother_dormant", "mother_lit"]
 	for i in stones.size():
@@ -974,6 +977,10 @@ func _test_block_ids() -> void:
 	for i in from_beasts.size():
 		check(Blocks.DEFS[27 + i]["key"] == from_beasts[i], "id %d toujours « %s » (jalon 10)" % [27 + i, from_beasts[i]])
 	check(Blocks.FEATHER_CUSHION == 27 and Blocks.FELT == 28 and Blocks.SHELL_MOSAIC == 29, "ids du jalon 10 figés")
+	var for_later := ["sail", "bunk", "passage_stone"]
+	for i in for_later.size():
+		check(Blocks.DEFS[30 + i]["key"] == for_later[i], "id %d toujours « %s » (jalon 11)" % [30 + i, for_later[i]])
+	check(Blocks.SAIL == 30 and Blocks.BUNK == 31 and Blocks.PASSAGE_STONE == 32, "ids du jalon 11 figés")
 	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
 	var keys := {}
 	var tiles := {}
@@ -996,11 +1003,12 @@ func _test_block_ids() -> void:
 		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
-	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu et les
-	# cinq blocs des pierres de chemin (posés par le serveur seul) ; les
-	# planches en font partie.
+	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu, les
+	# cinq blocs des pierres de chemin (posés par le serveur seul) et les
+	# trois blocs réservés ; les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
-		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
+		Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1026,6 +1034,150 @@ func _test_block_ids() -> void:
 		"verre transparent et solide")
 
 
+## Les trois blocs du jalon 11, posés d'avance dans la table (ids 30 à 32) :
+## connus et solides, mais personne ne peut encore en avoir, en poser ni en
+## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
+## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
+## tuiles.
+func _test_reserved_blocks() -> void:
+	var ids: Array[int] = [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
+	var names := ["Voile", "Couchette", "Pierre de passage"]
+	for id in Blocks.COUNT:
+		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
+	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
+	for i in ids.size():
+		var id := ids[i]
+		var key := Blocks.text_key(id)
+		check(Blocks.get_display_name(id) == names[i] and Blocks.id_of(key) == id and Blocks.shown(id) == id, "%s : connu, « %s »" % [key, names[i]])
+		check(Blocks.is_solid(id) and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and Blocks.light_of(id).is_empty()
+			and not Blocks.is_emissive(id), "%s : solide, fabriqué, n'éclaire pas" % key)
+		check(not Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and not Blocks.is_replaceable(id)
+			and Blocks.is_unbreakable(id) and not Blocks.is_breakable(id), "%s : ni posable, ni remplaçable, ni cassable" % key)
+		for r: Dictionary in Recipes.LIST:
+			check(not Items.same_entry(r["out"], id) and Recipes.ingredient_count(r, id) == 0, "recette %s sans %s" % [r["key"], key])
+		check(Biomes.biome_of_resource(id) < 0 and Blocks.glean_of(id).is_empty() and Blocks.family_of(id).is_empty()
+			and not Journal.is_material(id) and not CarnetContent.has_entry(Journal.MATIERES, key), "%s : ni ressource, ni matière du carnet" % key)
+		# Sac, barre et main : rien n'y entre.
+		var inv := Inventory.new()
+		check(not inv.can_add_entry(id) and inv.add_entry(id, 5) == 0 and inv.to_save().is_empty(), "%s : pas dans le sac" % key)
+		var bar := Hotbar.new()
+		check(not bar.assign(4, id) and Hotbar.sanitize([id, key]) == Hotbar.sanitize([]), "%s : pas dans la barre" % key)
+		var p := ServerPlayer.new(5, "Zoe", "")
+		p.set_held_choice(id)
+		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
+	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
+	# quels, jamais envoyés au joueur.
+	var stored := {"waystone:sail": 3, "waystone:bunk": 1, "32": 2, "waystone:stone": 4}
+	var bag := Inventory.new()
+	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
+	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.SAIL) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
+	var ground := Blocks.text_key(Blocks.AIR)
+	var slots := ["waystone:stone", "waystone:sail", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
+	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
+		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
+	_check_painted_tiles(ids)
+	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
+	# Ancien style : un bloc de plus ne change pas le grain des autres tuiles
+	# (pixels relevés avant ces trois blocs, à une unité près).
+	var plain := BlockLibrary.build_atlas_image()
+	var seen := {Vector2i(0, 15): Color8(125, 87, 52), Vector2i(9, 9): Color8(118, 82, 49), Vector2i(15, 2): Color8(109, 173, 82)}
+	var bark := {Vector2i(0, 15): Color8(82, 57, 33), Vector2i(9, 9): Color8(111, 77, 44), Vector2i(15, 2): Color8(112, 78, 45)}
+	for tile: Array in [[BlockLibrary.TILE_GRASS_SIDE, seen], [BlockLibrary.TILE_LOG_SIDE, bark]]:
+		for at: Vector2i in tile[1]:
+			var got := plain.get_pixelv((tile[0] as Vector2i) * BlockLibrary.TILE_PX + at)
+			var want: Color = tile[1][at]
+			check(maxf(maxf(absf(got.r - want.r), absf(got.g - want.g)), absf(got.b - want.b)) < 1.5 / 255.0,
+				"ancien style : grain inchangé, tuile %s en %s (%s, %s attendu)" % [tile[0], at, got, want])
+
+
+## Un monde du jalon 10 (table de 30 blocs) reçoit les trois ids sans que rien
+## d'autre ne change ; les blocs réservés d'un monde plus récent se montrent et
+## restent ; un monde né avec un autre bloc sous l'un de ces ids ne s'ouvre
+## pas, et reste intact.
+func _test_reserved_blocks_save() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	DirAccess.make_dir_recursive_absolute(save.chunks_dir())
+	var chunk := Vector3i(3, 5, 7)
+	var path := save.chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
+	var before := _chunk_bytes({0: Blocks.AIR, 5: Blocks.LANTERN, 9: Blocks.FEATHER_CUSHION, 10: Blocks.SHELL_MOSAIC})
+	_write_bytes(path, before)
+	var old := _read_world_json()
+	for id: int in [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]:
+		check(old["blocks"].erase(Blocks.text_key(id)), "table d'avant : sans %s" % Blocks.text_key(id))
+	_write_world_json(old)
+	var opened := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(opened != null and opened.world_seed == TEST_SEED and opened.blocks_unknown.is_empty(), "monde du jalon 10 : ouvert")
+	var edits := opened.load_chunk_edits()
+	check(opened.store_chunk_edits(edits) == OK and FileAccess.get_file_as_bytes(path) == before and edits.get_unknown_count() == 0,
+		"ses blocs : octet pour octet")
+	var now := _read_world_json()
+	check(SaveData.as_read(now["blocks"]) == Blocks.name_table(), "sa table reçoit les trois blocs")
+	for d: Dictionary in [old, now]:
+		d.erase("blocks")
+		d.erase("last_played_at")
+	check(now == old, "le reste de world.json : inchangé (%s)" % now)
+	# Monde du jalon 11 : une voile posée se montre et reste, le chunk se
+	# réécrit avec elle.
+	var newer := _chunk_bytes({0: Blocks.STONE, 7: Blocks.SAIL, 8: Blocks.PASSAGE_STONE})
+	_write_bytes(path, newer)
+	edits = opened.load_chunk_edits()
+	var origin := chunk * WS.CHUNK_SIZE
+	check(edits.get_block(origin + ChunkEdits.index_to_local(7)) == Blocks.SAIL and edits.get_unknown_count() == 0
+		and edits.encode_chunk(chunk) == newer, "monde plus récent : la voile est une voile, réécrite telle quelle")
+	# Un autre bloc sous l'id 30 (branche d'essai) : refusé, rien d'écrit.
+	var clash := _read_world_json()
+	clash["blocks"].erase("waystone:sail")
+	clash["blocks"]["waystone:essai"] = Blocks.SAIL
+	_write_world_json(clash)
+	var json_path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var bytes := FileAccess.get_file_as_bytes(json_path)
+	check(WorldSave.load_or_create(TEST_WORLD, 1) == null and "table de blocs incompatible" in WorldSave.last_open_error
+		and FileAccess.get_file_as_bytes(json_path) == bytes, "autre bloc sous l'id 30 : monde refusé, intact")
+	_cleanup_test_world()
+
+
+func _write_bytes(path: String, data: PackedByteArray) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(data)
+	f.close()
+
+
+## Sels de WorldShape.derive_seed : ceux du relief (écrits dans WorldShape) et
+## toutes les constantes WS.…_SALT, celles à venir comprises, sont différents ;
+## ailleurs, un sel est toujours une de ces constantes. Les trois réservés sont
+## figés.
+func _test_salts() -> void:
+	check(WS.WIND_SALT == 15 and WS.DANGER_SALT == 16 and WS.FEATURE_SALT == 17, "sels réservés : vent 15, dangers 16, éléments des packs 17")
+	var owners := {} # sel -> qui le prend
+	var finder := RegEx.create_from_string("derive_seed\\([^,()]+, ([^)]+)\\)")
+	for m in finder.search_all(FileAccess.get_file_as_string("res://world/world_shape.gd")):
+		var text := m.get_string(1)
+		if text.is_valid_int():
+			check(not owners.has(text.to_int()), "sel %s du relief : une seule fois" % text)
+			owners[text.to_int()] = "relief"
+	check(owners.keys() == [10, 11, 1, 2, 3, 4, 5, 6], "sels du relief (%s)" % [owners.keys()])
+	var constants: Dictionary = (load("res://core/constants.gd") as GDScript).get_script_constant_map()
+	var named := 0
+	for name: String in constants:
+		if name.ends_with("_SALT"):
+			named += 1
+			check(not owners.has(constants[name]), "WS.%s = %s : sel déjà pris par %s" % [name, constants[name], owners.get(constants[name])])
+			owners[constants[name]] = "WS." + name
+	check(named >= 9, "constantes en _SALT relues (%d)" % named)
+	var sources: Array[String] = []
+	for dir: String in ["res://client", "res://scenes", "res://core", "res://server", "res://world", "res://vehicles"]:
+		_scripts_in(dir, sources)
+	var calls := 0
+	for path in sources:
+		if path == "res://world/world_shape.gd":
+			continue
+		for m in finder.search_all(FileAccess.get_file_as_string(path)):
+			calls += 1
+			check(m.get_string(1).begins_with("WS.") and m.get_string(1).ends_with("_SALT"), "%s : sel « %s », à nommer dans WS" % [path, m.get_string(1)])
+	check(calls >= 4, "tirages relus hors du relief (%d)" % calls)
+
+
 ## Jalon 9, étape 1 : les cinq blocs des pierres de chemin (ids 22 à 26).
 ## Jamais posés par un joueur, fabriqués ni générés ; incassables par un
 ## réglage de leur définition (comme le bloc inconnu) ; signes peints dans
@@ -1034,9 +1186,10 @@ func _test_block_ids() -> void:
 func _test_waystone_blocks() -> void:
 	var stones: Array[int] = [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT,
 		Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
-	# Incassables : le bloc inconnu et les pierres, par le réglage seul.
+	# Incassables : le bloc inconnu et les pierres, par le réglage seul (et
+	# les blocs réservés, _test_reserved_blocks).
 	for id in Blocks.COUNT:
-		var unbreakable := id == Blocks.UNKNOWN or stones.has(id)
+		var unbreakable := id == Blocks.UNKNOWN or stones.has(id) or Blocks.is_reserved(id)
 		check(Blocks.is_unbreakable(id) == unbreakable, "bloc %d incassable : %s" % [id, unbreakable])
 		check(Blocks.is_breakable(id) == (Blocks.is_solid(id) and not unbreakable),
 			"bloc %d cassable si et seulement si solide et pas incassable" % id)
@@ -6854,6 +7007,13 @@ func _test_gift_blocks() -> void:
 	check(Recipes.find("feather_cushion")["in"] == {"waystone:feather": 4, Blocks.PLANKS: 1} and Recipes.find("feather_cushion")["n"] == 2
 		and Recipes.find("felt")["in"] == {"waystone:fleece": 2} and Recipes.find("felt")["n"] == 2
 		and Recipes.find("shell_mosaic")["in"] == {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2} and Recipes.find("shell_mosaic")["n"] == 4, "recettes du plan")
+	_check_painted_tiles(ids)
+
+
+## Motif des blocs `ids` (couleurs de leur réglage « inlay », sinon celle de
+## leur signe) : peint en entier dans les deux atlas, et distinct de tous les
+## autres blocs solides, même en niveaux de gris.
+func _check_painted_tiles(ids: Array[int]) -> void:
 	for midpoly: bool in [false, true]:
 		var style := "mid-poly" if midpoly else "blocs"
 		var atlas := BlockLibrary.build_atlas_image(midpoly)
@@ -6863,7 +7023,7 @@ func _test_gift_blocks() -> void:
 			tiles[id] = atlas.get_region(Rect2i(BlockLibrary.base_tile(id) * px, Vector2i.ONE * px))
 		for id in ids:
 			var img: Image = tiles[id]
-			var colors: Array = Blocks.inlay_of(id)["colors"]
+			var colors: Array = Blocks.inlay_of(id).get("colors", [Blocks.mark_color(id)])
 			var found := {}
 			for y in px:
 				for x in px:
@@ -6871,7 +7031,6 @@ func _test_gift_blocks() -> void:
 						if img.get_pixel(x, y).is_equal_approx(_as_rgba8(colors[i])):
 							found[i] = true
 			check(found.size() == colors.size(), "style %s : motif de %s peint (%d couleurs sur %d)" % [style, Blocks.get_def(id)["key"], found.size(), colors.size()])
-			# Distinct de tous les autres blocs, même en niveaux de gris.
 			for other: int in Blocks.COUNT:
 				if other == id or not Blocks.is_solid(other):
 					continue
@@ -11648,8 +11807,9 @@ func _test_recipes() -> void:
 		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
 				.is_equal_approx(Blocks.get_def(id)["frame"]):
 			framed += 1
-	check(framed == 10, "cadre peint pour la lanterne, l'établi, la pierre taillée, le coussin, le bloc inconnu et les 5 blocs des pierres de chemin (%d)"
-		% framed)
+	# (Le motif de la couchette recouvre le haut du sien.)
+	check(framed == 11, "cadre peint pour la lanterne, l'établi, la pierre taillée, le coussin, le bloc inconnu, les 5 blocs des pierres de chemin"
+		+ " et la pierre de passage (%d)" % framed)
 	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
 	# on le reconnaît dans un mur de planches.
 	var bench_def := Blocks.get_def(Blocks.WORKBENCH)
@@ -12014,9 +12174,9 @@ func _test_unknown_blocks() -> void:
 				if shape.block_at(x, y, z) == u:
 					generated += 1
 	check(generated == 0, "jamais généré par le relief")
-	check(Blocks.shown(Blocks.STONE) == Blocks.STONE and Blocks.shown(u) == u and Blocks.shown(30) == u
+	check(Blocks.shown(Blocks.STONE) == Blocks.STONE and Blocks.shown(u) == u and Blocks.shown(WS.BASE_BLOCK_IDS - 1) == u
 		and Blocks.shown(500) == u and Blocks.shown(WS.BLOCK_ID_MAX) == u and Blocks.shown(-2) == u, "Blocks.shown")
-	check("version" in Blocks.unknown_origin(30) and "pack" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS),
+	check("version" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS - 1) and "pack" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS),
 		"origine probable : version plus récente (ids de base) ou pack absent")
 	# Caisse fantôme : cadre et « ? » (réglages « frame » et « mark »), dans
 	# les deux styles.
@@ -12036,7 +12196,7 @@ func _test_unknown_blocks() -> void:
 	# Un chunk qui contient des ids inconnus : lu, gardé, montré.
 	var c := Vector3i(5, 5, 5)
 	var origin := c * WS.CHUNK_SIZE
-	var raw := {0: Blocks.STONE, 1: 30, 2: 500, 3: WS.BASE_BLOCK_IDS + 7, 4: WS.BLOCK_ID_MAX, 5: Blocks.LANTERN}
+	var raw := {0: Blocks.STONE, 1: WS.BASE_BLOCK_IDS - 1, 2: 500, 3: WS.BASE_BLOCK_IDS + 7, 4: WS.BLOCK_ID_MAX, 5: Blocks.LANTERN}
 	var data := _chunk_bytes(raw)
 	var e := ChunkEdits.new()
 	check(e.decode_chunk(c, data), "chunk avec des ids inconnus accepté (plus ignoré en entier)")
@@ -16404,6 +16564,11 @@ func _test_solo_unbreakable_block() -> void:
 	sp.inventory.add(Blocks.STONE, 1)
 	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
 	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
+	# Bloc réservé (jalon 11) d'un monde plus récent : gardé de même.
+	world.apply_block_change(pos, Blocks.SAIL)
+	check(server.handle_break(me, pos) == "ne se casse pas (Voile)" and world.get_block(pos) == Blocks.SAIL, "bloc réservé : refusé, gardé")
+	check(server.handle_place(me, pos + Vector3i.UP, Blocks.SAIL) == "bloc non posable", "bloc réservé : ne se pose pas")
+	world.apply_block_change(pos, Blocks.WAYSTONE_DORMANT)
 	# Côté client : pas de prédiction, une explication par clic.
 	# En solo, _predict ne fait rien (le joueur est le serveur) : on vérifie
 	# donc qu'aucun geste de creuser ne part (il suit la prédiction dans

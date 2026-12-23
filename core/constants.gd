@@ -63,8 +63,9 @@ const WORLDGEN_VERSION := 2
 ## dans le registre partagé ; 29 : nourrir une bête par request_tend_animal,
 ## « te suit » dans les drapeaux de l'instantané ; 30 : l'accueil sur son propre
 ## nœud, Game/Welcome (WelcomeLink) : request_hello, receive_hello, request_join
-## et receive_join_refused, inchangés, quittent Game et Game/Server).
-const PROTOCOL_VERSION := 30
+## et receive_join_refused, inchangés, quittent Game et Game/Server ; 31 :
+## blocs 30 à 32 dans la table des blocs, réservés au jalon 11).
+const PROTOCOL_VERSION := 31
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -81,6 +82,21 @@ const BLOCK_ID_MAX := 65535
 ## inventaire, barre : Blocks.text_key) ; les ids des anciens fichiers se
 ## lisent toujours (Blocks.id_of_saved).
 const BASE_NAMESPACE := "waystone:"
+
+# --- Sels du tirage au sort -----------------------------------------------------
+
+# Un sel par tirage (WorldShape.derive_seed), tous différents (testé). Pris :
+# 1 à 6, 10 et 11 (relief, arbres, charbon : écrits dans WorldShape), puis les
+# constantes en _SALT de ce fichier. Les trois suivants sont réservés d'avance
+# à des jalons à venir (docs/ordonnancement.md §3.2) ; rien ne les lit encore.
+
+## Le vent (jalon 11).
+const WIND_SALT := 15
+## Les dangers (jalon 15).
+const DANGER_SALT := 16
+## Arbres et filons des packs (jalon 14). Ne change plus jamais : il placera
+## des blocs dans des mondes sauvegardés.
+const FEATURE_SALT := 17
 
 # --- Monde ------------------------------------------------------------------
 
