@@ -2362,7 +2362,8 @@ Questions ajoutées par la critique de complétude :
 
 | Reporté | Où | Pourquoi |
 |---|---|---|
-| Apprivoiser pour de bon, élever, monture | jalon 11 (transports avancés) | la monture est un transport ; l'élevage demande des bêtes dans les bases |
+| Apprivoiser pour de bon, monture | jalon 11 (transports avancés) | la monture est un transport |
+| Élever des bêtes | plus tard, sans jalon (`docs/plan_jalon11.md` §15) | l'élevage demande des bêtes dans les bases |
 | Objets dans la barre, outil vu en main des autres, équipement porté | jalon 11 | §2.6 |
 | Chasse qui abat (`waystone:hunting`), bêtes farouches qui bousculent | plus tard, si les questions 1 et 2 changent | tonalité chill |
 | Cris, pas et bruits des bêtes | jalon 12 | ambiance sonore |

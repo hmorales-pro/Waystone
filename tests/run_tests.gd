@@ -11118,6 +11118,14 @@ func _test_tool_effects() -> void:
 	check(ToolEffects.tool_for(pack, Blocks.LOG) == "", "effet inconnu : l'outil d'un pack ne fait rien de plus que la main")
 	pack.add_item("pack:scie")
 	check(ToolEffects.tool_for(pack, Blocks.LOG) == "pack:scie", "un autre outil de la même famille sert à sa place")
+	var two := Inventory.new()
+	two.items_registry = Items.parse(JSON.stringify({"items": {
+		"pack:petite": {"name": "Petite", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "waystone:column", "extra": 1}},
+		"pack:grande": {"name": "Grande", "kind": "tool", "max": 1, "tool": {"family": "waystone:wood", "effect": "waystone:column", "extra": 5}}}},
+		"", false), [])
+	two.add_item("pack:grande")
+	two.add_item("pack:petite")
+	check(ToolEffects.tool_for(two, Blocks.LOG) == "pack:petite", "deux outils d'une famille : le premier du registre, sans comparer leurs effets")
 
 	# Cases : la colonne au-dessus ; derrière, sur l'axe principal du regard.
 	var at := Vector3i(10, 60, 20)
