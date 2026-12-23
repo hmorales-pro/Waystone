@@ -3,8 +3,8 @@ extends Control
 ## Carte simple du monde (touche M) : le relief vu du dessus, calculé à partir
 ## de la seed (pas des blocs modifiés), avec les bases (zone et nom), le joueur
 ## et les autres joueurs. Jalon 9 : les pierres de chemin, d'après la liste
-## reçue du serveur (waystone_layer : zones floues des pierres révélées,
-## losanges des pierres trouvées, vides ou pleins, étoile de la Pierre-Mère),
+## reçue du serveur (waystone_layer : début d'un filon, zone floue d'une pierre,
+## traits des rochers notés, losanges des pierres trouvées, vides ou pleins, étoile de la Pierre-Mère),
 ## leur nom au survol de la souris, et leur légende. Jalon 10 : le repère
 ## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
 ## seulement, effacée quand on y revient : scenes/game.gd).
@@ -36,6 +36,8 @@ const TITLE := "Carte du monde — {toggle_map} ou {pause} pour fermer — {go_h
 ## clair qui les détache du relief, fond d'un losange vide ; zones floues ;
 ## plein turquoise des pierres, or blanc de la Mère (WS.*_LIGHT_COLOR).
 const LAYER_ZONE := "zone"
+const LAYER_VEIN_ZONE := "vein_zone"
+const LAYER_VEIN := "vein"
 const LAYER_STONE := "stone"
 const LAYER_STONE_LIT := "stone_lit"
 const LAYER_MOTHER := "mother"
@@ -60,7 +62,10 @@ const LEGEND_STONES: Array[Dictionary] = [
 	{"symbol": LAYER_STONE, "text": "pierre de chemin"},
 	{"symbol": LAYER_STONE_LIT, "text": "pierre rallumée"},
 	{"symbol": LAYER_MOTHER, "text": "Pierre-Mère"},
-	{"symbol": LAYER_ZONE, "text": "zone tramée : une pierre dort par là"},
+	{"symbol": LAYER_VEIN_ZONE, "text": "un filon commence par ici"},
+	{"symbol": LAYER_ZONE, "text": "une pierre dort par ici"},
+	{"symbol": LAYER_VEIN, "text": "rocher veiné : les brins se rejoignent"},
+	{"text": "du côté de la pierre"}, # suite de la ligne d'avant, sans symbole
 ]
 
 ## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
@@ -171,7 +176,7 @@ static func land_color(biome: int, top: int) -> Color:
 
 ## Entrées de la légende : [{color, text}], un par biome terrestre ; avec
 ## `stones` (le monde a des pierres de chemin), puis [{symbol, text}], un par
-## symbole des pierres.
+## symbole des pierres ({text} seul : la suite de la ligne d'avant).
 static func legend_entries(stones := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for b in Biomes.LAND:
@@ -184,9 +189,14 @@ static func legend_entries(stones := false) -> Array[Dictionary]:
 ## Symboles des pierres de chemin, CALCULÉS à partir de la liste reçue `ws`
 ## (elle est envoyée en entier : rien de secret) : [{kind, key, x, z}], en
 ## coordonnées du monde, dans l'ordre du dessin :
-## - LAYER_ZONE : pierre révélée, ni trouvée ni rallumée : cercle de
-##   WS.WAYSTONE_HINT_RADIUS blocs autour du centre de sa zone (jamais sur
-##   la pierre elle-même), sans nom ;
+## - LAYER_VEIN_ZONE : « un filon commence par ici », cercle de `radius` blocs
+##   autour du premier rocher (jamais centré sur lui) ;
+## - LAYER_ZONE : « une pierre dort par ici », cercle de `radius` blocs autour
+##   de la pierre (jamais centré sur elle), resserré au second coup de pouce ;
+## - LAYER_VEIN : trait d'un rocher noté (`angle` : vers sa source, `form`),
+##   ni prolongé ni relié : c'est au joueur de relier ;
+##   aucun des trois ne se survole, et tous s'effacent quand la pierre est
+##   trouvée ;
 ## - LAYER_STONE / LAYER_STONE_LIT : pierre trouvée (losange vide) ou
 ##   rallumée (plein) ;
 ## - LAYER_MOTHER / LAYER_MOTHER_LIT : la Pierre-Mère, toujours (posée).
@@ -198,13 +208,22 @@ static func waystone_layer(ws: Waystones) -> Array[Dictionary]:
 	var keys := ws.stones.keys()
 	keys.sort()
 	var marks: Array[Dictionary] = []
+	var veins: Array[Dictionary] = []
 	for key: String in keys:
 		var s: Waystones.Stone = ws.stones[key]
 		if s.lit or s.found:
 			marks.append({"kind": LAYER_STONE_LIT if s.lit else LAYER_STONE, "key": key,
 				"x": s.pos.x + 0.5, "z": s.pos.z + 0.5})
-		elif s.revealed:
-			out.append({"kind": LAYER_ZONE, "key": key, "x": s.zone.x, "z": s.zone.y})
+			continue
+		var hint := Waystones.hint_of(s)
+		if hint != Waystones.Hint.NONE:
+			out.append({"kind": LAYER_VEIN_ZONE if hint == Waystones.Hint.VEIN else LAYER_ZONE, "key": key,
+				"x": s.zone.x, "z": s.zone.y, "radius": s.radius})
+		for e: Array in s.seen:
+			veins.append({"kind": LAYER_VEIN, "key": key, "x": e[0] + 0.5, "z": e[1] + 0.5,
+				"angle": VeinSites.heading_angle(posmod(e[2], WS.VEIN_CAPS)), "form": clampi(e[3], 0, VeinSites.Form.THIN),
+				"mirror": VeinRocks.is_mirrored(Vector3i(e[0], 0, e[1]))})
+	out.append_array(veins)
 	out.append_array(marks)
 	if ws.mother != null and ws.mother.placed:
 		out.append({"kind": LAYER_MOTHER_LIT if ws.mother.lit else LAYER_MOTHER, "key": WS.MOTHER_KEY,
@@ -413,7 +432,7 @@ func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 			if str(e["symbol"]).begins_with(LAYER_MOTHER):
 				symbol_scale /= MOTHER_RING_SCALE
 			_draw_symbol(e["symbol"], sw.get_center(), LEGEND_SWATCH * symbol_scale)
-		else:
+		elif e.has("color"):
 			draw_rect(sw, e["color"])
 			draw_rect(sw, Color.BLACK, false, 1.0)
 		_draw_label(font, at + Vector2(LEGEND_SWATCH + LEGEND_TEXT_GAP, 0), e["text"], Color.WHITE)
@@ -429,14 +448,19 @@ func _waystones() -> Waystones:
 ## zones et les losanges, sous les bases et les joueurs ; avec, l'étoile de
 ## la Pierre-Mère, par-dessus eux.
 func _draw_waystones(layer: Array[Dictionary], mother: bool) -> void:
-	var zone_px := WS.WAYSTONE_HINT_RADIUS / float(WS.WORLD_SIZE) * map_rect().size.x
+	var px := map_rect().size.x / float(WS.WORLD_SIZE)
 	for e in layer:
 		var is_mother := str(e["kind"]).begins_with(LAYER_MOTHER)
 		if is_mother != mother:
 			continue
 		var at := world_to_screen(e["x"], e["z"])
 		if e["kind"] == LAYER_ZONE:
-			WaystoneMarks.draw_zone(self, at, zone_px, ZONE_COLOR, WS.MAP_STONE_LINE)
+			WaystoneMarks.draw_zone(self, at, e["radius"] * px, ZONE_COLOR, WS.MAP_STONE_LINE)
+		elif e["kind"] == LAYER_VEIN_ZONE:
+			WaystoneMarks.draw_vein_zone(self, at, e["radius"] * px, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE, WS.MAP_VEIN_RADIUS)
+		elif e["kind"] == LAYER_VEIN:
+			WaystoneMarks.draw_vein(self, at, WS.MAP_VEIN_RADIUS, e["angle"], e["form"], STONE_INK, WS.MAP_STONE_LINE * 0.8,
+				STONE_HALO, e["mirror"])
 		else:
 			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if is_mother else WS.MAP_STONE_RADIUS)
 
@@ -446,6 +470,10 @@ func _draw_symbol(kind: String, at: Vector2, r: float) -> void:
 	match kind:
 		LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, r, ZONE_COLOR, WS.MAP_STONE_LINE)
+		LAYER_VEIN_ZONE:
+			WaystoneMarks.draw_vein_zone(self, at, r, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE)
+		LAYER_VEIN:
+			WaystoneMarks.draw_vein(self, at, r * 1.3, 0.0, VeinSites.Form.FORK, STONE_INK, WS.MAP_STONE_LINE * 0.8, STONE_HALO)
 		LAYER_STONE, LAYER_STONE_LIT:
 			WaystoneMarks.draw_diamond(self, at, r, kind == LAYER_STONE_LIT, STONE_INK, WS.WAYSTONE_LIGHT_COLOR,
 				WS.MAP_STONE_LINE, STONE_HALO, STONE_HOLLOW)
@@ -458,7 +486,7 @@ func _draw_symbol(kind: String, at: Vector2, r: float) -> void:
 				WS.MAP_STONE_LINE, STONE_HALO, STONE_HOLLOW)
 
 
-## Symbole (pas une zone) survolé : pinned_hover s'il est sur la carte, sinon
+## Symbole (ni un cercle, ni un trait) survolé : pinned_hover s'il est sur la carte, sinon
 ## le plus proche de la souris à WS.MAP_HOVER_DISTANCE px ou moins, une fois
 ## qu'elle a bougé depuis l'ouverture ; {} sinon.
 func hovered_entry(layer: Array[Dictionary]) -> Dictionary:
@@ -468,7 +496,7 @@ func hovered_entry(layer: Array[Dictionary]) -> Dictionary:
 	var best := {}
 	var best_d := WS.MAP_HOVER_DISTANCE
 	for e in layer:
-		if e["kind"] == LAYER_ZONE:
+		if e["kind"] in [LAYER_ZONE, LAYER_VEIN_ZONE, LAYER_VEIN]:
 			continue
 		if not pinned_hover.is_empty():
 			if e["key"] == pinned_hover:

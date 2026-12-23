@@ -407,6 +407,12 @@
 			"hint": "En Voyage, une grande chute ne fait jamais que te ramener chez toi.",
 			"log": "Réveillé chez soi après une chute."
 		},
+		"waystone:first_vein": {
+			"name": "Un premier filon",
+			"text": "Un rocher rayé d'or terni, au ras de l'herbe. La veine se ramifie comme une racine : sa source est du côté où tout se rejoint.",
+			"hint": "Parfois, un rocher veiné affleure au ras du sol.",
+			"log": "Lu un premier filon."
+		},
 		"waystone:first_stone": {
 			"name": "Première lueur",
 			"text": "Une pierre brûle de nouveau, et c'est toi qui l'as rallumée.",
@@ -433,6 +439,7 @@
 			"text_lit": "Rallumée par {lit_by}, le jour {lit_day}. Sa lueur se voit de loin, la nuit.",
 			"hint": "Dans chaque contrée dort une pierre de chemin.",
 			"hint_region": "Quelque part {dans_contree}, une pierre dort.",
+			"hint_vein": "Un filon affleure {dans_contree}. Sa source dort encore.",
 			"log": "Trouvé la pierre de chemin {de_contree}.",
 			"log_lit": "Rallumé la pierre de chemin {de_contree}."
 		},
@@ -776,7 +783,7 @@
 		},
 		{
 			"key": "waystone:piste.waystones",
-			"text": "Dans chaque contrée dort une pierre de chemin. La carte ({toggle_map}) montre où chercher.",
+			"text": "Dans chaque contrée dort une pierre de chemin. La carte ({toggle_map}) montre où un filon affleure : remonte-le jusqu'à elle.",
 			"done": {
 				"cat": "pierres",
 				"prefix": "waystone:stone."

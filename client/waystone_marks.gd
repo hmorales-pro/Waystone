@@ -7,7 +7,9 @@ extends RefCounted
 ## - pierre endormie : losange vide ;
 ## - pierre rallumée : losange plein, surmonté d'un trait vertical (sa lueur) ;
 ## - Pierre-Mère endormie : étoile vide à huit branches ; embrasée : pleine ;
-## - zone floue (une pierre dort par là) : cercle en pointillés, tramé ;
+## - zone floue (une pierre dort par ici) : cercle en pointillés, tramé ;
+## - début d'un filon : cercle fin et plein, sans trame, un trait de veine au
+##   milieu ; rocher noté : le trait seul, le dessin du rocher vu d'en haut ;
 ## - fragment gravé (carnet) : une spirale, comme celles des pierres.
 
 ## Losange : demi-largeur (fraction de la demi-hauteur) ; trait de lueur au-dessus
@@ -23,6 +25,13 @@ const ZONE_DASHES := 24
 const ZONE_HATCH_STEP := 0.28
 const ZONE_FILL_ALPHA := 0.16
 const ZONE_HATCH_ALPHA := 0.55
+## Début d'un filon : opacité du fond, trait du milieu (fraction du rayon).
+const VEIN_ZONE_FILL_ALPHA := 0.08
+const VEIN_ZONE_MARK := 0.42
+## Trait d'un rocher : largeur du dessin (fraction de sa demi-longueur), et
+## brins grossis pour rester lisibles à cette taille.
+const VEIN_WIDTH := 0.62
+const VEIN_THICKEN := 1.5
 ## Spirale : tours et points par tour.
 const SPIRAL_TURNS := 2.5
 const SPIRAL_STEPS := 16
@@ -78,6 +87,43 @@ static func draw_zone(ci: CanvasItem, c: Vector2, r: float, ink: Color, width: f
 	var arc := TAU / ZONE_DASHES
 	for i in ZONE_DASHES:
 		ci.draw_arc(c, r, i * arc, i * arc + arc * 0.55, 6, ink, width, true)
+
+
+## « Un filon commence par ici » : cercle fin de rayon `r`, sans trame, avec au
+## milieu un petit trait de veine (toujours le même : ce n'est pas un rocher noté,
+## il ne dit aucune direction, d'où sa pointe vers le bas).
+static func draw_vein_zone(ci: CanvasItem, c: Vector2, r: float, ink: Color, dark: Color, width: float,
+		mark := 0.0) -> void:
+	ci.draw_circle(c, r, Color(ink, ink.a * VEIN_ZONE_FILL_ALPHA))
+	ci.draw_arc(c, r, 0.0, TAU, 48, Color(dark, 0.45), width * 1.8, true)
+	ci.draw_arc(c, r, 0.0, TAU, 48, ink, width * 0.8, true)
+	draw_vein(ci, c, mark if mark > 0.0 else r * VEIN_ZONE_MARK, PI / 2.0, VeinSites.Form.THIN, dark, width * 0.8, ink)
+
+
+## Trait d'un rocher noté : ses brins (VeinMarks) vus d'en haut, centrés en
+## `c`, de demi-longueur `r`, la source dans la direction `angle` (radians, x
+## vers la droite, y vers le bas : le plan x, z du monde).
+static func draw_vein(ci: CanvasItem, c: Vector2, r: float, angle: float, form: int, ink: Color, width: float,
+		halo: Color = Color.TRANSPARENT, mirror := false) -> void:
+	var lines := vein_lines(c, r, angle, form, mirror)
+	if halo.a > 0.0:
+		for line in lines:
+			ci.draw_polyline(line[0], halo, line[1] + width * 2.4, true)
+	for line in lines:
+		ci.draw_polyline(line[0], ink, maxf(line[1], width), true)
+
+
+## Brins d'un trait : [[points, épaisseur], …], le tronc d'abord (pur, testé).
+static func vein_lines(c: Vector2, r: float, angle: float, form: int, mirror := false) -> Array[Array]:
+	var out: Array[Array] = []
+	for strand in VeinMarks.strands(form, mirror):
+		var pts := PackedVector2Array()
+		var thick := 0.0
+		for p in strand:
+			pts.append(c + Vector2(p.x, p.y * VEIN_WIDTH).rotated(angle) * r)
+			thick = maxf(thick, p.z)
+		out.append([pts, thick * 2.0 * r * VEIN_WIDTH * VEIN_THICKEN])
+	return out
 
 
 ## Spirale d'un fragment gravé, de rayon `r`.

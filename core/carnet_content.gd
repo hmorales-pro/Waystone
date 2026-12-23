@@ -29,6 +29,9 @@ const FIELD_WHERE := "where"
 ## (calculée : « Rallumé la pierre de chemin du marais. »).
 const FIELD_TEXT_LIT := "text_lit"
 const FIELD_HINT_REGION := "hint_region"
+## La même page quand un rocher de son filon a été noté (« Un filon affleure en
+## forêt. Sa source dort encore. »).
+const FIELD_HINT_VEIN := "hint_vein"
 const FIELD_LOG_LIT := "log_lit"
 ## Étape « La Pierre-Mère » (étape 7) : l'épilogue, en morceaux remplis à
 ## l'affichage (JournalPanel.epilogue_text, champs EPILOGUE_FIELDS) : le
@@ -54,7 +57,7 @@ const FIELD_SHOO_LOG := "shoo_log"
 const FACT_PREFIX := "text_"
 const FACT_FIELDS: Array[String] = ["text_close", "text_watched", "text_petted", "text_gift", "text_fed"]
 const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
-	FIELD_HINT_REGION, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
+	FIELD_HINT_REGION, FIELD_HINT_VEIN, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
 	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."

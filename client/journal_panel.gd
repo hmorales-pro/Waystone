@@ -466,7 +466,8 @@ static func _group_entries(cat: String, keys: Array[String], j: Journal, group: 
 ##   de WS.JOURNAL_LAND_REGIONS, puis îlots, cimes, les autres, et celles
 ##   que la liste reçue ne connaît pas en dernier), puis par jour ; une
 ##   contrée terrestre qui a une pierre mais aucune de vue : une page au
-##   crayon (« Quelque part dans le marais, une pierre dort. », champ
+##   crayon (« Quelque part dans le marais, une pierre dort. », ou « Un filon
+##   affleure dans le marais. » dès qu'un de ses rochers est noté, champ
 ##   « hint ») ;
 ## - les fragments lus, dans l'ordre du fil (celui des données) ; aucun : une
 ##   page au crayon, seulement si des pierres sont reçues (une Mère seule
@@ -509,8 +510,8 @@ static func stone_entries(j: Journal, ws: Waystones) -> Array[Dictionary]:
 		if seen.is_empty():
 			if world and WS.JOURNAL_LAND_REGIONS.has(region) and _region_has_stone(ws, region):
 				var family := WS.WAYSTONE_KEY_PREFIX.trim_suffix(".")
-				var hint := CarnetContent.field_of(cat, family, CarnetContent.FIELD_HINT_REGION,
-					CarnetContent.hint_of(cat, family))
+				var field := CarnetContent.FIELD_HINT_VEIN if _vein_read_in(ws, region) else CarnetContent.FIELD_HINT_REGION
+				var hint := CarnetContent.field_of(cat, family, field, CarnetContent.hint_of(cat, family))
 				var e := _entry(group, cat, region, null, 0)
 				e["hint"] = hint.format({"dans_contree": Waystones.in_region(region)})
 				out.append(e)
@@ -608,6 +609,15 @@ static func _entry(group: String, cat: String, key: String, j: Journal, order: i
 static func _region_has_stone(ws: Waystones, region: String) -> bool:
 	for key: String in ws.stones:
 		if (ws.stones[key] as Waystones.Stone).region == region:
+			return true
+	return false
+
+
+## Vrai si un rocher du filon d'une pierre endormie de la contrée est noté.
+static func _vein_read_in(ws: Waystones, region: String) -> bool:
+	for key: String in ws.stones:
+		var s: Waystones.Stone = ws.stones[key]
+		if s.region == region and not s.lit and not s.seen.is_empty():
 			return true
 	return false
 
@@ -1331,7 +1341,8 @@ func _build_numbers(j: Journal) -> void:
 ## après : ce tampon lui est impossible, son indice au futur mentirait), et
 ## ceux qu'on ne peut pas franchir dans ce monde : « Réveillé chez soi » sans
 ## corps du Passeur (Balade), « Toutes les bêtes » et « Un bout de chemin
-## ensemble » sans bêtes (`rules` ; null : on ne sait pas, montrés).
+## ensemble » sans bêtes (`rules` ; null : on ne sait pas, montrés) ; « Un
+## premier filon » dans un monde reçu sans aucun filon.
 static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> Array[String]:
 	var out: Array[String] = []
 	var burning := ws != null and ws.mother != null and ws.mother.lit
@@ -1344,6 +1355,8 @@ static func stamp_keys(j: Journal, ws: Waystones, rules: WorldRules = null) -> A
 		if key == Journal.FIRST_FAINT and no_body and not noted:
 			continue
 		if (key == Journal.ALL_ANIMALS or key == Journal.ANIMAL_FOLLOWS) and no_beasts and not noted:
+			continue
+		if key == Journal.FIRST_VEIN and ws != null and ws.veins.is_empty() and not noted:
 			continue
 		out.append(key)
 	return out

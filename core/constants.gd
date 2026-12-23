@@ -1562,6 +1562,8 @@ const MAP_FOREST_DARKEN := 0.15
 const MAP_STONE_RADIUS := 8.0
 const MAP_MOTHER_RADIUS := 11.0
 const MAP_STONE_LINE := 1.6
+## Trait d'un rocher de filon noté : demi-longueur (px).
+const MAP_VEIN_RADIUS := 7.0
 const MAP_HOVER_DISTANCE := 12.0
 
 # --- Sauvegarde automatique ------------------------------------------------------
