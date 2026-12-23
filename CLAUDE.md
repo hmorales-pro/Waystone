@@ -20,11 +20,12 @@ Document de cadrage complet : `docs/cadrage.md`. Le lire avant toute décision d
 - Après chaque modification : lancer `tools/run_tests.sh` (ou le projet via le MCP) et vérifier qu'il n'y a ni erreur ni échec.
 - Ajouter un test dans `tests/run_tests.gd` pour chaque règle de jeu ou de génération nouvelle.
 - Un commit Git par étape fonctionnelle, message en français.
+- `core/startup_check.gd` reste le premier autoload et n'emploie aucune classe du projet : il doit se charger quand Voxel Tools manque, ou quand le projet n'a pas été réimporté après une mise à jour. Dans `tools/*.sh`, une variable suivie d'un accent s'écrit `${AINSI}` (bash 3.2 de macOS).
 
 ## Commandes
 - Tests : `tools/run_tests.sh` (variable `GODOT` pour le chemin du binaire)
 - Captures d'écran : `godot --path . -s tools/screenshot.gd -- --seed=123 --out=/tmp/captures` (`--only=1d_radeau,1m_nuit` : seulement ces captures, monde préparé pareil)
-- Jouer : `godot --path .` (après `--` : `--qualite=basse|moyenne|haute`, `--style=blocs|midpoly`)
+- Jouer : `tools/jouer.sh` (installe Voxel Tools s'il manque, importe, lance) ou `godot --path .` (après `--` : `--qualite=basse|moyenne|haute`, `--style=blocs|midpoly`)
 - Coût des maillages par réglage : `godot --headless --path . -s tools/mesh_cost.gd`
 - Banc de la simulation des bêtes : `godot --headless --path . -s tools/animal_bench.gd` ; contrôle des troupeaux sur beaucoup de seeds : `godot --headless --path . -s tools/herd_sites_check.gd -- --seeds=50` (à lancer si on touche aux troupeaux ou à `animals.json` ; code de sortie 0 = dans les limites)
 

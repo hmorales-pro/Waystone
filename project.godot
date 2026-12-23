@@ -17,6 +17,7 @@ config/features=PackedStringArray("4.8", "Forward Plus")
 
 [autoload]
 
+StartupCheck="*res://core/startup_check.gd"
 Session="*res://core/session.gd"
 
 [display]

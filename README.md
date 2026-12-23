@@ -160,20 +160,28 @@ Le style et la qualité ne concernent que l'affichage : deux joueurs avec des r�
    git clone https://github.com/hmorales-pro/Waystone.git
    cd Waystone
    ```
-3. **Voxel Tools (édition GDExtension)** : sur la page releases de [Zylann/godot_voxel](https://github.com/Zylann/godot_voxel/releases), prendre la dernière version dont le titre contient « GDExtension » (tags en `x`, par ex. `v1.7x`). Copier le dossier `addons/zylann.voxel` de l'archive dans `addons/` du projet. Ce dossier n'est pas versionné (binaires natifs).
-4. **Si macOS bloque la bibliothèque** (« développeur non identifié ») :
+3. **Jouer** :
    ```bash
-   xattr -dr com.apple.quarantine addons/
+   tools/jouer.sh
    ```
-5. **Importer une première fois** (obligatoire avant de lancer en ligne de commande, sinon les ressources ne sont pas trouvées ; ouvrir le projet dans l'éditeur fait la même chose) :
-   ```bash
-   /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import
-   ```
-   Puis ouvrir le projet dans Godot, ou lancer directement :
-   ```bash
-   /Applications/Godot.app/Contents/MacOS/Godot --path .
-   ```
-6. **MCP Godot pour Claude Code** : le fichier `.mcp.json` du projet le déclare déjà (Claude Code demandera de l'approuver). Il faut Node.js. Si Godot n'est pas dans `/Applications`, corriger `GODOT_PATH` dans `.mcp.json`.
+   La commande installe Voxel Tools s'il manque, importe le projet et lance le jeu. Après une mise à jour : `git pull`, puis la même commande. Les options se mettent à la suite : `tools/jouer.sh --qualite=basse`.
+
+Ce que fait `tools/jouer.sh`, pour qui préfère le faire à la main :
+
+- **Voxel Tools** (module natif, édition GDExtension, non versionné) : `tools/installer_voxel.sh` télécharge la version `v1.7x` depuis les [releases de Zylann/godot_voxel](https://github.com/Zylann/godot_voxel/releases) et la met dans `addons/zylann.voxel`. Il accepte aussi une archive déjà téléchargée, ou son dossier : `tools/installer_voxel.sh chemin/du.zip`. Sans ce module, le jeu affiche « Waystone ne peut pas démarrer ». S'il est copié à la main depuis un navigateur, macOS peut le bloquer (`tools/jouer.sh` s'en occupe) :
+  ```bash
+  xattr -dr com.apple.quarantine addons/
+  ```
+- **Import**, obligatoire après le clonage et après chaque mise à jour, sinon Godot ne connaît pas les nouveaux fichiers et le jeu affiche le même écran (ouvrir le projet dans l'éditeur fait la même chose) :
+  ```bash
+  /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import
+  ```
+- **Lancement** :
+  ```bash
+  /Applications/Godot.app/Contents/MacOS/Godot --path .
+  ```
+
+**MCP Godot pour Claude Code** : le fichier `.mcp.json` du projet le déclare déjà (Claude Code demandera de l'approuver). Il faut Node.js. Si Godot n'est pas dans `/Applications`, corriger `GODOT_PATH` dans `.mcp.json`.
 
 ## Tests
 
@@ -225,7 +233,7 @@ world/     forme du monde (seed), générateur voxel, blocs, pierres et         
 vehicles/  structures mobiles : blocs hors terrain, radeau         client (simulation dans server/)
 scenes/    menu principal, partie
 tests/     tests automatiques
-tools/     scripts (tests, captures, coût des maillages, banc des bêtes)
+tools/     scripts (jouer, tests, captures, coût des maillages, banc des bêtes)
 content/   contenu du jeu en données (content/waystone/ : carnet.json, textes du
            carnet de route et pistes ; animals.json, bêtes ; items.json, objets)
 docs/      cadrage, plans des jalons

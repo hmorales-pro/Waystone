@@ -214,6 +214,7 @@ func _run() -> void:
 	_test("barre et sac : tout bloc du relief se ramasse", _test_hotbar_terrain_blocks)
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("vocabulaire : aucun mot interdit dans les textes du jeu", _test_vocabulary)
+	_test("démarrage : module du terrain absent, message clair", _test_startup_check)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
 	_test("compteur de jours : moments, aube franchie une seule fois", _test_day_counter)
@@ -14861,6 +14862,63 @@ func _test_menu_rules() -> void:
 		"aucun mot interdit à l'écran (menu, corps) : %s" % [bad])
 	menu.free()
 	_cleanup_test_world()
+
+
+## Sans Voxel Tools, aucun script du terrain ne se charge : le contrôle doit
+## passer avant tout le reste et n'employer aucune classe du projet.
+func _test_startup_check() -> void:
+	var path := "res://core/startup_check.gd"
+	var script: GDScript = load(path)
+	check(script.problem(true, true, true).is_empty() and script.problem(true, false, true).is_empty(), "tout est prêt : rien à dire")
+	var missing: String = script.problem(false, false, false)
+	var stuck: String = script.problem(false, true, false)
+	var stale: String = script.problem(true, true, false)
+	check(missing.contains("Il manque Voxel Tools") and stuck.contains("ne s'est pas chargé") and stale.contains("mise à jour"),
+		"module absent, non chargé, projet pas préparé : trois textes")
+	# Un script cassé écrirait une erreur : ici, un fichier qui n'en est pas un.
+	check(script.compiles(script.GAME_SCRIPT) and not script.compiles("res://scenes/game.tscn"), "partie qui se compile, ou non")
+	_test_startup_screen(script, missing)
+	check(missing.contains(script.COMMAND) and stuck.contains(script.COMMAND) and stale.contains(script.COMMAND)
+		and FileAccess.file_exists("res://" + script.COMMAND), "le texte donne une commande qui existe")
+	check(ClassDB.class_exists(script.MODULE_CLASS) and FileAccess.file_exists(script.MODULE_FILE),
+		"classe et fichier surveillés : ceux du module")
+	var project := FileAccess.get_file_as_string("res://project.godot")
+	var autoloads := project.substr(project.find("[autoload]") + 10).strip_edges()
+	check(autoloads.begins_with("StartupCheck=\"*%s\"" % path), "contrôle : premier autoload")
+	var source := FileAccess.get_file_as_string(path)
+	var used: Array[String] = []
+	for c: Dictionary in ProjectSettings.get_global_class_list():
+		if RegEx.create_from_string("(?m)^[^#\n]*\\b%s\\b" % c["class"]).search(source) != null:
+			used.append(c["class"])
+	check(used.is_empty() and not source.contains("Session."), "contrôle : aucune classe du projet (%s)" % [used])
+	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
+	# suite du nom : « variable inconnue », et l'installation s'arrête.
+	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
+	check(glued.search("echo $VERSION…") != null and glued.search("echo ${VERSION}… $PAGE puis") == null,
+		"scripts : variable collée à un accent repérée")
+	for file in DirAccess.get_files_at("res://tools"):
+		if file.ends_with(".sh"):
+			var found := glued.search(FileAccess.get_file_as_string("res://tools/" + file))
+			check(found == null, "tools/%s : écrire ${NOM} devant un accent (%s)" % [file, found.get_string() if found != null else ""])
+
+
+## Écran du contrôle : rien sur un projet sain ; sinon tout s'arrête derrière
+## lui, et son bouton marche malgré la pause.
+func _test_startup_screen(script: GDScript, text: String) -> void:
+	check(root.get_node("StartupCheck").get_child_count() == 0 and not paused, "projet sain : aucun écran, pas de pause")
+	var node: Node = script.new()
+	root.add_child(node)
+	check(node.get_child_count() == 0 and not paused, "contrôle rejoué sur un projet sain : rien")
+	node.show_problem(text)
+	var was_paused := paused
+	paused = false
+	var layers := node.find_children("*", "CanvasLayer", true, false)
+	var buttons := node.find_children("*", "Button", true, false)
+	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == text)
+	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
+	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
+		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
+	node.free()
 
 
 ## Vocabulaire (plan du jalon 10, §1) dans tout ce que le jeu peut écrire :

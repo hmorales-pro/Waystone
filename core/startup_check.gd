@@ -1,0 +1,100 @@
+extends Node
+## Contrôle au démarrage. Deux oublis laissent la partie sur un écran gris :
+## le module natif Voxel Tools (addons/zylann.voxel), qui n'est pas dans le
+## dépôt, et l'import du projet après une mise à jour (Godot ne connaît pas
+## encore les nouvelles classes). On le dit clairement, avec la commande à
+## lancer, avant que le menu ne soit utilisable.
+##
+## Premier autoload, et sans aucune classe du projet (WS, Session…) : il doit
+## se charger même quand elles ne se chargent plus.
+
+const MODULE_CLASS := "VoxelTerrain"
+const MODULE_FILE := "res://addons/zylann.voxel/voxel.gdextension"
+## Script de la partie : il ne se compile que si toutes les classes dont il
+## dépend sont connues.
+const GAME_SCRIPT := "res://scenes/game.gd"
+const COMMAND := "tools/jouer.sh"
+const BACKGROUND := Color(0.16, 0.24, 0.3)
+const TEXT_WIDTH := 760.0
+const TEXT_MARGIN := 16.0
+## Au-dessus de toutes les couches du jeu.
+const LAYER := 128
+
+
+func _ready() -> void:
+	var loaded := ClassDB.class_exists(MODULE_CLASS)
+	var text := problem(loaded, FileAccess.file_exists(MODULE_FILE), loaded and compiles(GAME_SCRIPT))
+	if text.is_empty():
+		return
+	printerr("Waystone : ", text)
+	if DisplayServer.get_name() == "headless":
+		get_tree().quit(1)
+		return
+	show_problem(text)
+
+
+## Vrai si le script `path` se charge et peut servir.
+static func compiles(path: String) -> bool:
+	var script := load(path) as GDScript
+	return script != null and script.can_instantiate()
+
+
+## Texte à montrer, vide si tout va bien. `loaded` : le module est chargé ;
+## `present` : son dossier est dans le projet ; `compiled` : la partie se compile.
+static func problem(loaded: bool, present: bool, compiled: bool) -> String:
+	if loaded and compiled:
+		return ""
+	var cause := "Il manque Voxel Tools, le module qui dessine le terrain : il ne vient pas avec le dépôt."
+	var effect := "Cette commande installe ce qui manque, prépare le projet et lance le jeu."
+	if loaded:
+		cause = "Le jeu a changé depuis sa dernière préparation : c'est normal après une mise à jour."
+		effect = "Cette commande prépare le projet et lance le jeu."
+	elif present:
+		cause = "Voxel Tools, le module qui dessine le terrain, est bien dans le dossier du jeu, mais il ne s'est pas chargé."
+		effect = "Si ce message revient, supprime le dossier addons/zylann.voxel et relance la commande : elle le réinstalle."
+	return "%s\n\nFerme le jeu, ouvre un terminal dans le dossier du projet, puis lance :\n\n%s\n\n%s" % [cause, COMMAND, effect]
+
+
+## Arrête tout derrière un écran plein qui dit quoi faire.
+func show_problem(text: String) -> void:
+	get_tree().paused = true
+	add_child(_screen(text))
+
+
+func _screen(text: String) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = LAYER
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	var back := ColorRect.new()
+	back.color = BACKGROUND
+	back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(back)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 24)
+	center.add_child(box)
+	var title := Label.new()
+	title.text = "Waystone ne peut pas démarrer"
+	title.add_theme_font_size_override("font_size", 32)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var body := Label.new()
+	body.text = text
+	body.add_theme_font_size_override("font_size", 18)
+	var fit := func() -> void:
+		body.custom_minimum_size.x = minf(TEXT_WIDTH, back.size.x - 2.0 * TEXT_MARGIN)
+	back.resized.connect(fit)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(body)
+	var quit := Button.new()
+	quit.text = "Quitter"
+	quit.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	quit.custom_minimum_size = Vector2(200, 44)
+	quit.pressed.connect(func() -> void: get_tree().quit(1))
+	box.add_child(quit)
+	# Le menu, derrière, ne doit pas prendre le clavier.
+	quit.grab_focus.call_deferred()
+	return layer
