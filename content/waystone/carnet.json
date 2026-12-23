@@ -688,7 +688,7 @@
 	"pistes": [
 		{
 			"key": "waystone:piste.break",
-			"text": "Vise un bloc et garde {break_block} enfoncé pour le ramasser.",
+			"text": "Vise un bloc : {break_block} pour le prendre, {place_block} pour poser celui que tu tiens.",
 			"done": {
 				"cat": "matieres",
 				"any": true

@@ -17,8 +17,8 @@ extends CenterContainer
 ## Tab ou Échap ferme.
 ##
 ## Tant que le sac est ouvert, les touches ne vont pas au jeu (il les garde
-## toutes, sauf J : le carnet s'ouvre à sa place) ; la souris est libérée par
-## le HUD.
+## toutes, sauf J et T : le carnet ou la page des touches s'ouvre à sa place) ;
+## la souris est libérée par le HUD.
 
 signal closed
 
@@ -179,7 +179,7 @@ func _ready() -> void:
 	_scroll.custom_minimum_size.x = grid_width(COLUMNS)
 	left.add_child(_scroll)
 	_empty_label = Label.new()
-	_empty_label.text = "Ton sac est vide : casse des blocs pour les ramasser."
+	_empty_label.text = KeyLabels.fill("Ton sac est vide : vise un bloc, {break_block} pour le prendre.")
 	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	left.add_child(_empty_label)
 	_info = Label.new()
@@ -276,8 +276,8 @@ func close_bag() -> void:
 func _input(event: InputEvent) -> void:
 	if not visible or interaction == null:
 		return
-	if event.is_action_pressed("toggle_journal"):
-		close_bag() # J passe au HUD, qui ouvre le carnet à la place du sac
+	if event.is_action_pressed("toggle_journal") or event.is_action_pressed("toggle_keys"):
+		close_bag() # J ou T passe au HUD, qui ouvre le carnet ou la page des touches à la place
 		return
 	var handled := event is InputEventKey
 	if event.is_action_pressed("toggle_bag") or event.is_action_pressed("pause"):

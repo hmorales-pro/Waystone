@@ -346,6 +346,9 @@ func _pose() -> void:
 func _place(t: float) -> void:
 	if is_nan(_ground):
 		_ground_y = _smooth.y
+	elif world != null and is_instance_valid(world) and world.relief != null:
+		# Relief sans cubes : les pieds suivent le sol montré, pas la grille.
+		_ground_y = lerpf(_ground_y, world.feet_y(_smooth.x, _smooth.z, roundi(_ground)), minf(1.0, t * 2.0))
 	else:
 		_ground_y = maxf(lerpf(_ground_y, _step, t), _ground - WS.ANIMAL_FOOT_SINK)
 	position = Vector3(_smooth.x, _ground_y, _smooth.z)

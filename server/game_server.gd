@@ -55,6 +55,9 @@ signal fainted(peer_id: int)
 ## GameLink). Il doit avoir le même chemin sur le serveur et sur les clients.
 @export var game: Node
 @export var world: World
+## Accueil des joueurs (nœud Game/Welcome) : leurs demandes d'entrée arrivent
+## par lui, les réponses en partent. Absent d'un serveur d'essai, sans joueur.
+@export var welcome: WelcomeLink
 
 ## Clé de l'hôte avant les pseudos (jalon 2) : sa sauvegarde est reprise par
 ## l'hôte si son pseudo n'en a pas encore.
@@ -143,6 +146,9 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	print("[Serveur] Monde « %s », seed %d, %d bloc(s) modifié(s), apparition %s, règles : %s"
 		% [save.world_name, save.world_seed, edits.get_edit_count(), spawn_point, save.rules.display_name()])
 
+	if welcome != null:
+		welcome.hello_requested.connect(_on_hello_requested)
+		welcome.join_requested.connect(_on_join_requested)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 
@@ -192,23 +198,20 @@ func rules() -> WorldRules:
 # --- Connexions ------------------------------------------------------------------
 
 func _on_peer_connected(peer_id: int) -> void:
-	# On attend que le client ait chargé sa scène et demande à entrer
-	# (request_join) avant de lui envoyer quoi que ce soit.
+	# On attend que le client ait chargé sa scène et se présente
+	# (WelcomeLink.request_hello) avant de lui envoyer quoi que ce soit.
 	print("[Serveur] Joueur %d connecté" % peer_id)
 
 
-# Accueil en deux temps. Les signatures de request_hello, receive_hello et
-# request_join ne doivent JAMAIS changer (un RPC dont le nombre d'arguments
-# diffère est ignoré par Godot, sans message) : tout passe dans un
-# dictionnaire qui commence par la version du protocole.
+# Accueil en deux temps, par les seuls messages de WelcomeLink (nœud
+# Game/Welcome), qui ne changent JAMAIS : tout passe dans des dictionnaires qui
+# commencent par la version du protocole.
 
 ## 1. Le client a chargé la scène de partie : on lui dit quelle version on
 ## parle et l'identifiant du monde (pour calculer sa preuve d'identité).
-@rpc("any_peer", "call_local", "reliable")
-func request_hello() -> void:
-	var peer_id := _sender()
+func _on_hello_requested(peer_id: int) -> void:
 	if is_running() and not players.has(peer_id):
-		game.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
+		welcome.receive_hello.rpc_id(peer_id, {"protocol": WS.PROTOCOL_VERSION, "world_uid": save.uid})
 
 
 ## 2. Le client demande à entrer : {protocol, worldgen_version, nickname,
@@ -216,9 +219,7 @@ func request_hello() -> void:
 ## propriétaire de ce pseudo sur ce monde ; `appearance` (protocole 16) vient
 ## de son profil, elle est rendue valide (jamais refusée). Le joueur local du
 ## serveur (peer 1) passe par le même chemin.
-@rpc("any_peer", "call_local", "reliable")
-func request_join(data: Dictionary) -> void:
-	var peer_id := _sender()
+func _on_join_requested(peer_id: int, data: Dictionary) -> void:
 	if not is_running() or players.has(peer_id):
 		return
 	var protocol := int(data.get("protocol", 0))
@@ -228,7 +229,7 @@ func request_join(data: Dictionary) -> void:
 	var refusal := check_join(peer_id, protocol, proof, nickname, worldgen)
 	if not refusal.is_empty():
 		print("[Serveur] Entrée refusée à %d (%s) : %s" % [peer_id, nickname, refusal])
-		game.receive_join_refused.rpc_id(peer_id, refusal)
+		welcome.receive_join_refused.rpc_id(peer_id, refusal)
 		if peer_id != WS.SERVER_PEER_ID:
 			# Laisser le message arriver avant de couper.
 			get_tree().create_timer(WS.REFUSED_DISCONNECT_DELAY).timeout.connect(func() -> void:
@@ -414,6 +415,33 @@ func body_info(p: ServerPlayer) -> Variant:
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
 
+## Première ligne de CHAQUE demande (testé), avec le nom de cette demande :
+## 	if not _admit(&"request_…"):
+## 		return
+## Vrai si la partie est en cours et si l'expéditeur y est entré, joueur local
+## (peer 1) compris ; sinon la demande est ignorée sans un mot : connexion pas
+## encore entrée, ou message arrivé après le départ ou l'arrêt. Une condition
+## commune à toutes les demandes s'ajoute ici, jamais dans chacune : `_request`
+## dira laquelle est freinée (jalon 13) ou interdite à terre (jalon 15). Les
+## handle_* s'appellent aussi sans passer par ici (tests, mods plus tard) : ils
+## gardent leur réponse à un joueur inconnu.
+## À prévoir ce jour-là (docs/plan_jalon13.md §4.12) :
+## - casser et poser ne pourront plus se taire : l'écran du joueur a déjà changé
+##   le bloc (BlockInteraction._predict). `_admit` n'a pas la position : c'est la
+##   demande qui rendra le vrai bloc, `_reject(_sender(), pos)` avant `return` ;
+## - la suite du monde ou des packs vient d'un joueur accepté mais pas encore
+##   entré (« en arrivée ») : `_admit` l'admettra de lui, et de lui seul.
+func _admit(_request: StringName) -> bool:
+	return is_running() and players.has(_sender())
+
+
+## Qui envoie la demande en cours.
+func _sender() -> int:
+	var id := multiplayer.get_remote_sender_id()
+	# Appel local (solo / hôte) : l'expéditeur est le serveur lui-même.
+	return id if id != 0 else WS.SERVER_PEER_ID
+
+
 ## Le joueur `sender` veut casser le bloc en `pos`. `player_pos` est sa
 ## position au moment du clic : les envois réguliers (report_position) ne sont
 ## pas ordonnés avec cette demande et peuvent avoir jusqu'à 1/10 s de retard,
@@ -421,6 +449,8 @@ func body_info(p: ServerPlayer) -> Variant:
 ## sous ses pieds en sautant. Elle reste bridée comme les autres envois.
 @rpc("any_peer", "call_local", "reliable")
 func request_break(pos: Vector3i, player_pos: Vector3) -> void:
+	if not _admit(&"request_break"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_break(_sender(), pos)
 
@@ -428,6 +458,8 @@ func request_break(pos: Vector3i, player_pos: Vector3) -> void:
 ## Le joueur veut poser `block_id` en `pos` (voir request_break pour `player_pos`).
 @rpc("any_peer", "call_local", "reliable")
 func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_place"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_place(_sender(), pos, block_id)
 
@@ -439,6 +471,8 @@ func request_place(pos: Vector3i, block_id: int, player_pos: Vector3) -> void:
 ## le radeau (elle l'est toujours quand le radeau avance).
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func report_position(pos: Vector3, yaw: float, pitch: float, raft_id: int, raft_local: Vector3) -> void:
+	if not _admit(&"report_position"):
+		return
 	handle_report_position(_sender(), pos, yaw, pitch, raft_id, raft_local)
 
 
@@ -580,6 +614,8 @@ func _release_helm(raft: VehicleManager.RaftData, reason: String) -> void:
 ## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
 @rpc("any_peer", "call_local", "reliable")
 func request_summon_raft(point: Vector3, yaw: float) -> void:
+	if not _admit(&"request_summon_raft"):
+		return
 	handle_summon_raft(_sender(), point, yaw)
 
 
@@ -609,6 +645,8 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 ## Le joueur prend la barre du radeau `raft_id`.
 @rpc("any_peer", "call_local", "reliable")
 func request_drive(raft_id: int) -> void:
+	if not _admit(&"request_drive"):
+		return
 	handle_drive(_sender(), raft_id)
 
 
@@ -634,17 +672,17 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 
 @rpc("any_peer", "call_local", "reliable")
 func request_stop_driving() -> void:
-	if not is_running():
+	if not _admit(&"request_stop_driving"):
 		return
 	var peer_id := _sender()
-	if vehicles.stop_driving(peer_id) != 0 and players.has(peer_id):
+	if vehicles.stop_driving(peer_id) != 0:
 		game.receive_drive_status.rpc_id(peer_id, 0)
 
 
 ## Consignes du barreur (avancer/reculer, tourner), entre -1 et 1.
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func request_raft_input(throttle: float, turn: float) -> void:
-	if not is_running():
+	if not _admit(&"request_raft_input"):
 		return
 	vehicles.set_input(_sender(), throttle, turn, Time.get_ticks_msec())
 
@@ -666,10 +704,10 @@ func _raft_entries() -> Array:
 # --- Bases ---------------------------------------------------------------------------
 
 ## Refus d'une action sur un bloc qui méritent une explication (zones
-## protégées, totems, blocs inconnus, blocs incassables) : les autres (trop
-## loin…) se comprennent d'eux-mêmes.
-const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "ne se casse pas",
-	"autour d'une pierre"]
+## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
+## (trop loin…) se comprennent d'eux-mêmes.
+const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
+	"ne se casse pas", "autour d'une pierre"]
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
@@ -761,6 +799,8 @@ func _base_refusal(peer_id: int, reason: String) -> String:
 
 @rpc("any_peer", "call_local", "reliable")
 func request_base_rename(base_id: int, new_name: String) -> void:
+	if not _admit(&"request_base_rename"):
+		return
 	handle_base_rename(_sender(), base_id, new_name)
 
 
@@ -778,6 +818,8 @@ func handle_base_rename(peer_id: int, base_id: int, new_name: String) -> String:
 ## Ajoute (add = true) ou retire un invité de la base.
 @rpc("any_peer", "call_local", "reliable")
 func request_base_guest(base_id: int, nickname: String, add: bool) -> void:
+	if not _admit(&"request_base_guest"):
+		return
 	handle_base_guest(_sender(), base_id, nickname, add)
 
 
@@ -808,6 +850,8 @@ func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) 
 ## Choisir la base où réapparaître (il faut en être membre).
 @rpc("any_peer", "call_local", "reliable")
 func request_set_home(base_id: int) -> void:
+	if not _admit(&"request_set_home"):
+		return
 	handle_set_home(_sender(), base_id)
 
 
@@ -829,6 +873,8 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 ## autres avec sa position (ServerPlayer.network_state) s'il l'a vraiment.
 @rpc("any_peer", "call_local", "reliable")
 func request_hold(block_id: int) -> void:
+	if not _admit(&"request_hold"):
+		return
 	handle_hold(_sender(), block_id)
 
 
@@ -863,6 +909,8 @@ func _broadcast_gesture(peer_id: int, gesture: int) -> void:
 ## n'inonde le serveur), pas d'émote en boucle à la barre.
 @rpc("any_peer", "call_local", "reliable")
 func request_emote(key: String) -> void:
+	if not _admit(&"request_emote"):
+		return
 	handle_emote(_sender(), key)
 
 
@@ -906,6 +954,8 @@ func _end_emote(p: ServerPlayer) -> void:
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
 @rpc("any_peer", "call_local", "reliable")
 func request_set_hotbar(slots: PackedInt32Array) -> void:
+	if not _admit(&"request_set_hotbar"):
+		return
 	handle_set_hotbar(_sender(), slots)
 
 
@@ -924,6 +974,8 @@ func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
 ## juger le poste (établi, feu de camp) à portée comme son écran.
 @rpc("any_peer", "call_local", "reliable")
 func request_craft(key: String, times: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_craft"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_craft(_sender(), key, times)
 
@@ -962,6 +1014,8 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 ## moment de l'appui (voir request_break).
 @rpc("any_peer", "call_local", "reliable")
 func request_offer(pos: Vector3i, player_pos: Vector3) -> void:
+	if not _admit(&"request_offer"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_offer(_sender(), pos)
 
@@ -1019,6 +1073,8 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 ## `player_pos` : sa position au moment de l'appui (voir request_break).
 @rpc("any_peer", "call_local", "reliable")
 func request_tend_animal(net_id: int, generation: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_tend_animal"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_tend_animal(_sender(), net_id, generation)
 
@@ -1026,6 +1082,8 @@ func request_tend_animal(net_id: int, generation: int, player_pos: Vector3) -> v
 ## Le joueur frappe la bête (voir request_tend_animal).
 @rpc("any_peer", "call_local", "reliable")
 func request_hit_animal(net_id: int, generation: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_hit_animal"):
+		return
 	_update_position(_sender(), player_pos)
 	handle_hit_animal(_sender(), net_id, generation)
 
@@ -1093,6 +1151,8 @@ func handle_hit_animal(peer_id: int, net_id: int, generation: int) -> String:
 ## WS.JOURNAL_REQUEST_INTERVAL.
 @rpc("any_peer", "call_local", "reliable")
 func request_journal() -> void:
+	if not _admit(&"request_journal"):
+		return
 	handle_journal_request(_sender())
 
 
@@ -1109,6 +1169,8 @@ func handle_journal_request(peer_id: int) -> bool:
 ## ce joueur. Purement d'affichage, rien d'autre ne change.
 @rpc("any_peer", "call_local", "reliable")
 func request_pistes_done() -> void:
+	if not _admit(&"request_pistes_done"):
+		return
 	handle_pistes_done(_sender())
 
 
@@ -1124,6 +1186,8 @@ func handle_pistes_done(peer_id: int) -> bool:
 ## Rentrer : le joueur réapparaît à sa base (ou au point de départ du monde).
 @rpc("any_peer", "call_local", "reliable")
 func request_go_home() -> void:
+	if not _admit(&"request_go_home"):
+		return
 	handle_go_home(_sender())
 
 
@@ -1227,6 +1291,8 @@ func _rests_by_fire(p: ServerPlayer, delta: float) -> bool:
 ## « Manger » choisit pour lui (Items.best_food), le sac le laisse choisir.
 @rpc("any_peer", "call_local", "reliable")
 func request_eat(item_key: String) -> void:
+	if not _admit(&"request_eat"):
+		return
 	handle_eat(_sender(), item_key)
 
 
@@ -1288,6 +1354,10 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 ## WS.BODY_NEAR_GROUND en descendant à WS.BODY_NEAR_GROUND_SPEED au plus
 ## (amorti : le plus grand des blocs d'appui les plus hauts ; 1 si de l'eau
 ## le recouvre : on tombe dans l'eau). null : en l'air.
+## Le serveur ne sait pas si ce joueur marche sur les cubes ou sur le sol montré
+## (relief sans cubes) : les deux portent (_grid_support, _shown_support), et l'on
+## garde celui qui est le plus proche de ses pieds. À pleine vitesse, il ne fait
+## peut-être que passer à l'une des deux hauteurs : Body.Support.lower.
 func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var pos := p.position
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
@@ -1295,12 +1365,25 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var feet := Vector3i(pos.floor())
 	if world.get_block(feet) == Blocks.WATER or world.get_block(feet + Vector3i.UP) == Blocks.WATER:
 		return Body.Support.new(pos.y, 1.0)
-	var reach := WS.BODY_NEAR_GROUND if vertical_speed >= -WS.BODY_NEAR_GROUND_SPEED else WS.BODY_GROUND_EPSILON
-	var best_face := -INF
-	var cushion := 0.0
-	# Sous chaque point, le premier bloc plein dont la face du haut est sous
-	# les pieds (ou un peu au-dessus : arête, marge des collisions), à `reach`
-	# au plus ; l'eau traversée avant lui amortit tout.
+	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
+	var reach := WS.BODY_GROUND_EPSILON if fast else WS.BODY_NEAR_GROUND
+	var grid := _grid_support(pos, reach)
+	var shown := _shown_support(pos, reach)
+	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
+	var support := shown if on_shown else grid
+	if fast and support != null and support.natural and not (on_shown and pos.y - support.floor_y <= WS.SHOWN_TOUCH):
+		var other := _grid_support(pos, reach + WS.SHOWN_GAP) if on_shown else _shown_support(pos, reach + WS.SHOWN_GAP)
+		if other != null and other.natural and other.floor_y < support.floor_y - WS.BODY_FALL_TOLERANCE:
+			support.lower = other.floor_y
+	return support
+
+
+## Appui des blocs, sur la grille. Sous chaque point du pied, le premier bloc
+## plein dont la face du haut est sous les pieds (ou un peu au-dessus : arête,
+## marge des collisions), à `reach` au plus ; l'eau traversée avant lui amortit
+## tout. null : rien.
+func _grid_support(pos: Vector3, reach: float) -> Body.Support:
+	var best: Body.Support = null
 	var below := floori(pos.y + WS.BODY_EDGE_SINK) - 1
 	for point: Vector2 in _foot_points(pos):
 		var wet := false
@@ -1314,16 +1397,47 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 				wet = true
 			if not Blocks.is_solid(id):
 				continue
-			var c := 1.0 if wet else Blocks.cushion_of(id)
-			if face > best_face + WS.BODY_FALL_TOLERANCE:
-				best_face = face
-				cushion = c
-			elif face >= best_face - WS.BODY_FALL_TOLERANCE:
-				cushion = maxf(cushion, c)
+			if Blocks.is_solid(world.get_block(cell + Vector3i.UP)):
+				break # recouvert : le long d'une paroi, pas dessus
+			best = _higher_support(best, face, 1.0 if wet else Blocks.cushion_of(id), ShownGround.is_relief(id))
 			break
-	if best_face == -INF:
-		return null
-	return Body.Support.new(best_face, cushion)
+	return best
+
+
+## Appui du sol montré (World.foothold), avec la même portée. Le bas du corps est
+## arrondi : dans une pente, il la touche de côté et s'arrête un peu au-dessus
+## d'elle, à la hauteur où il se pose sur le plan de chaque pan (jamais plus haut
+## que ce pan sous le point du pied, ni que les pieds eux-mêmes). Une paroi
+## presque droite (ShownGround.FLOOR_MIN_NORMAL) ne porte pas : tomber le long
+## d'elle, c'est tomber. null : rien.
+func _shown_support(pos: Vector3, reach: float) -> Body.Support:
+	var best: Body.Support = null
+	for point: Vector2 in _foot_points(pos):
+		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
+		if f == null or f.normal.y < ShownGround.FLOOR_MIN_NORMAL:
+			continue
+		var away := point - Vector2(pos.x, pos.z)
+		var rest := f.y + (f.normal.x * away.x + f.normal.z * away.y) / f.normal.y \
+			+ WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
+		if away != Vector2.ZERO:
+			rest = minf(rest, f.y)
+		if pos.y - rest > reach:
+			continue
+		best = _higher_support(best, minf(rest, pos.y),
+			1.0 if world.get_block(f.cell + Vector3i.UP) == Blocks.WATER else Blocks.cushion_of(world.get_block(f.cell)), true)
+	return best
+
+
+## Le plus haut des deux appuis (`best` : null, le premier) ; à la même hauteur,
+## le plus grand amorti, et du sol naturel seulement si les deux en sont.
+static func _higher_support(best: Body.Support, floor_y: float, cushion: float, natural: bool) -> Body.Support:
+	if best == null or floor_y > best.floor_y + WS.BODY_FALL_TOLERANCE:
+		best = Body.Support.new(floor_y, cushion)
+		best.natural = natural
+	elif floor_y >= best.floor_y - WS.BODY_FALL_TOLERANCE:
+		best.cushion = maxf(best.cushion, cushion)
+		best.natural = best.natural and natural
+	return best
 
 
 ## Amorti sous la position `pos` (plus bas d'une chute vue à la remontée) :
@@ -1408,12 +1522,6 @@ func _can_stand_at(c: Vector3i) -> bool:
 		and world.get_block(c + Vector3i.UP) == Blocks.AIR
 
 
-func _sender() -> int:
-	var id := multiplayer.get_remote_sender_id()
-	# Appel local (solo / hôte) : l'expéditeur est le serveur lui-même.
-	return id if id != 0 else WS.SERVER_PEER_ID
-
-
 ## Casse un bloc si l'action est valide. Renvoie "" si c'est fait, sinon la
 ## raison du refus. Un bloc d'origine de la famille d'un outil du sac en
 ## emmène d'autres (_break_with_tool) ; la main nue fait tout le reste.
@@ -1462,6 +1570,10 @@ func break_refusal(p: ServerPlayer, pos: Vector3i) -> String:
 		# pack qui sait le lire : on ne le casse pas.
 		var raw := world.edits.get_raw_block(pos)
 		return "bloc inconnu (n° %d, %s) : gardé tel quel" % [raw, Blocks.unknown_origin(raw)]
+	if Blocks.is_reserved(current):
+		# Posé par une version plus récente, qui saura le casser : c'est ce
+		# jeu qui est trop ancien, pas un bloc fait pour rester.
+		return "bloc d'une version plus récente du jeu (%s) : gardé tel quel" % Blocks.get_display_name(current)
 	if Blocks.is_unbreakable(current):
 		# Réglage « unbreakable » (pierres de chemin, blocs d'un pack) :
 		# message tiré de la définition, jamais propre à un bloc.
@@ -1576,10 +1688,20 @@ func _has_solid_neighbor(pos: Vector3i) -> bool:
 	return false
 
 
+## Vrai si le corps d'un joueur occupe la case `pos`. Le serveur ne sait pas si ce
+## joueur voit la grille ou le sol montré (relief sans cubes), dont les hauteurs
+## diffèrent un peu : il ne refuse que si la case est prise dans les deux
+## lectures (World.shift_to_grid). La même règle dans les deux affichages :
+## chacun la vérifie d'abord chez lui, dans la sienne.
 func _intersects_a_player(pos: Vector3i) -> bool:
 	var block := AABB(Vector3(pos), Vector3.ONE)
 	for id: int in players:
-		if players[id].body_aabb().intersects(block):
+		var p: ServerPlayer = players[id]
+		var box := p.body_aabb()
+		if not box.intersects(block):
+			continue
+		box.position.y += world.shift_to_grid(p.position)
+		if box.intersects(block):
 			return true
 	return false
 

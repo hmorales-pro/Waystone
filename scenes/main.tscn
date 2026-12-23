@@ -120,7 +120,7 @@ text = "Balade"
 [node name="Description" type="Label" parent="Center/Panel/Rules/BaladeCard/Box"]
 custom_minimum_size = Vector2(240, 0)
 layout_mode = 2
-text = "Explorer et bâtir sans aucun besoin. Vol libre permis (F)."
+text = "Explorer et bâtir sans aucun besoin. Vol libre permis ({toggle_fly})."
 autowrap_mode = 3
 
 [node name="VoyageCard" type="PanelContainer" parent="Center/Panel/Rules"]
@@ -202,9 +202,20 @@ custom_minimum_size = Vector2(140, 0)
 layout_mode = 2
 text = "Rejoindre"
 
-[node name="QuitButton" type="Button" parent="Center/Panel"]
+[node name="LastRow" type="HBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="KeysButton" type="Button" parent="Center/Panel/LastRow"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
+text = "Touches"
+
+[node name="QuitButton" type="Button" parent="Center/Panel/LastRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 text = "Quitter"
 
 [node name="Status" type="Label" parent="Center/Panel"]

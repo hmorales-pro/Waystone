@@ -12,6 +12,10 @@ extends Node3D
 ## (RPC). Un client distant applique quand même le changement tout de suite
 ## (prédiction) pour que ce soit fluide ; le serveur le corrige s'il refuse.
 ##
+## Main vide et refus : la case choisie sans bloc à poser suit le bloc qu'on
+## vient de prendre (_settle_asked) ; un clic qui ne peut rien faire dit
+## pourquoi, une fois par appui (refused).
+##
 ## Bêtes (jalon 10) : la plus proche gagne entre le bloc et la bête sous le
 ## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
 ## (Player.interact) ; rien n'est prédit, le serveur décide.
@@ -22,6 +26,32 @@ signal hotbar_changed
 ## Une action vient d'être demandée au serveur : geste du Passeur (WS.GESTURES),
 ## joué tout de suite par son ombre (les autres le voient si le serveur accepte).
 signal action_sent(gesture: int)
+## Un bloc demandé par le joueur est entré dans l'inventaire (pris) ou en est
+## sorti (posé) : le serveur a accepté. Jamais pour un présent, une fabrication
+## ou l'arrivée dans le monde. `first` : le premier de cet appui (un bouton
+## gardé en donne plusieurs).
+signal block_taken(id: int, first: bool)
+signal block_placed(id: int, first: bool)
+## Un clic n'a rien pu faire, et rien n'est parti au serveur : pourquoi, et quoi
+## faire. Au plus une fois par appui.
+signal refused(text: String)
+## Un appui n'a trouvé aucun bloc à portée (pour poser : un bloc en main). Le HUD
+## n'y répond que le temps d'apprendre.
+signal missed(placing: bool)
+
+## Ce que la case choisie permet de poser (in_hand) : son bloc ; rien, mais une
+## autre case le permet ; rien dans la barre, mais dans le sac ; rien du tout.
+enum InHand { READY, OTHER_SLOT, BAG_ONLY, NOTHING }
+
+## Réponses aux clics sans effet (KeyLabels.fill).
+const NOTHING_TEXT := "Rien à poser : prends d'abord un bloc ({break_block})."
+const OTHER_SLOT_TEXT := "Rien à poser dans cette case : choisis-en une autre ({slot_1} à {slot_9})."
+const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag}) et choisis un bloc."
+const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
+const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
+const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
+## Réponse du HUD à un clic sans bloc à portée (missed).
+const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
 
 var player: Player
 ## Barre de blocs (WS.HOTBAR_SIZE cases) et case choisie.
@@ -58,6 +88,18 @@ var _held_timer := 0.0
 ## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
 var gesture_tool := ""
 var _target_beast: AnimalView
+## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
+## l'inventaire : {"id", "way" (+1 prise, -1 pose), "count" (nombre avant),
+## "pos", "left" (bloc que l'action y laisse), "press", "until" (ms)}. En solo
+## et chez l'hôte la réponse vient pendant l'appel ; chez un client distant, un
+## peu après.
+var _asked: Array[Dictionary] = []
+## Numéro de l'appui en cours, du dernier qui a réussi, et ce que l'appui en
+## cours a déjà dit ou essayé.
+var _press := 0
+var _press_done := -1
+var _refusal_said := false
+var _press_tried := false
 ## Attente (s) avant de pouvoir frapper, ou approcher la main, de nouveau.
 var _hit_wait := 0.0
 var _tend_wait := 0.0
@@ -66,6 +108,7 @@ var _tend_wait := 0.0
 func _ready() -> void:
 	_highlight = MeshInstance3D.new()
 	_highlight.mesh = _make_box_lines()
+	_highlight.set_meta("mat", _highlight.mesh.surface_get_material(0))
 	_highlight.top_level = true
 	_highlight.visible = false
 	add_child(_highlight)
@@ -123,6 +166,112 @@ func _on_inventory_changed() -> void:
 	if hotbar.auto_fill(_inventory):
 		_mark_hotbar_dirty()
 		hotbar_changed.emit()
+	_settle_asked()
+
+
+## Note une prise (`way` 1) ou une pose (-1) du bloc `id` en `pos`, juste avant
+## de la demander au serveur. Le totem, sans compte, n'en est pas.
+func _ask(id: int, way: int, pos: Vector3i) -> void:
+	if not Blocks.is_placeable(id) or Blocks.is_unlimited(id) or _inventory == null:
+		return
+	_asked.append({"id": id, "way": way, "count": _inventory.get_count(id), "press": _press,
+		"pos": pos, "left": Blocks.AIR if way > 0 else id, "until": Time.get_ticks_msec() + int(WS.BLOCK_CONFIRM_SECONDS * 1000.0)})
+
+
+## L'inventaire vient de changer : si c'est l'effet d'une prise ou d'une pose
+## demandée, elle est faite. Un bloc pris la main vide (case choisie sans rien à
+## poser, donc jamais celle du totem) amène sa case dans la main, comme la
+## molette le ferait : le clic droit le pose aussitôt.
+## Une demande refusée n'attend plus rien : le monde n'est pas dans l'état
+## qu'elle devait laisser (en solo, il n'a pas changé ; chez un client distant,
+## le serveur a annulé la prédiction). Sans quoi le gain suivant du même bloc
+## (une fabrication) passerait pour elle.
+func _settle_asked() -> void:
+	var world := _world()
+	if _asked.is_empty() or world == null:
+		_asked.clear()
+		return
+	var now := Time.get_ticks_msec()
+	_asked = _asked.filter(func(a: Dictionary) -> bool:
+		return now < a["until"] and world.get_block(a["pos"]) == a["left"])
+	var settled := {}
+	for a in _asked:
+		if (_inventory.get_count(a["id"]) - int(a["count"])) * int(a["way"]) > 0:
+			settled = a
+			break
+	_asked.erase(settled)
+	for a in _asked:
+		a["count"] = _inventory.get_count(a["id"]) # la suite se compte d'ici
+	if settled.is_empty():
+		return
+	var id: int = settled["id"]
+	var first: bool = settled["press"] != _press_done
+	_press_done = settled["press"]
+	if settled["way"] < 0:
+		block_placed.emit(id, first)
+		return
+	if held_block() == Blocks.AIR and hotbar.slots.has(id):
+		select_slot(hotbar.slots.find(id))
+	block_taken.emit(id, first)
+
+
+## Ce que la case choisie permet de poser (voir InHand).
+func in_hand() -> InHand:
+	if held_block() != Blocks.AIR:
+		return InHand.READY
+	for id in hotbar.slots:
+		if _can_place_from(id):
+			return InHand.OTHER_SLOT
+	for id: int in Blocks.PLACEABLE:
+		if _can_place_from(id):
+			return InHand.BAG_ONLY
+	return InHand.NOTHING
+
+
+func _can_place_from(id: int) -> bool:
+	return id != Blocks.AIR and not Blocks.is_unlimited(id) and _inventory != null and _inventory.has(id)
+
+
+## Vrai si le bloc visé peut se prendre (l'aide sous le viseur le propose) :
+## ni incassable, ni protégé par une pierre de chemin.
+func can_take_target() -> bool:
+	if target == null or _world() == null:
+		return false
+	var pos: Vector3i = target
+	return pos.y >= WS.MIN_BREAKABLE_Y and not Blocks.is_unbreakable(_world().get_block(pos)) \
+		and not player.waystones.guard_contains(pos)
+
+
+## Vrai si un bloc peut se poser devant le bloc visé : place ni protégée, ni
+## occupée par soi-même.
+func can_place_at_target() -> bool:
+	return target_place != null and not player.waystones.guard_contains(target_place) and not _is_own_place(target_place)
+
+
+## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, ses pieds
+## se lisent dans le repère de la grille : sauter et poser sous soi marche comme
+## sur un cube, que le sol montré soit un peu plus haut ou plus bas.
+func _is_own_place(pos: Vector3i) -> bool:
+	var box := player.body_aabb()
+	var world := _world()
+	if world != null and world.relief != null:
+		box.position.y += world.shift_to_grid(player.global_position)
+	return box.intersects(AABB(Vector3(pos), Vector3.ONE))
+
+
+## Dit pourquoi ce clic n'a rien fait, une fois par appui (jamais répété tant
+## que le bouton est gardé).
+func _refuse(text: String) -> void:
+	if not _refusal_said:
+		_refusal_said = true
+		refused.emit(KeyLabels.fill(text))
+
+
+func _new_press() -> void:
+	_press += 1
+	_explained_block = null
+	_refusal_said = false
+	_press_tried = false
 
 
 func _mark_hotbar_dirty() -> void:
@@ -230,12 +379,27 @@ func _update_target() -> void:
 		var forward := -cam.global_transform.basis.z
 		var ray := aim_ray(cam.global_position, forward, eye)
 		var hit: VoxelRaycastResult = null
+		var ground := {}
+		var hidden_from := INF # au-delà, le sol ou un bloc cache ce qu'on vise
 		if float(ray[1]) > 0.0:
-			hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
-		if hit != null and within_reach(eye, hit.position):
-			target = hit.position
-			target_place = hit.previous_position
-		aimed_beast = _beast_along(ray, forward, hit)
+			if world.relief != null:
+				ground = world.relief.aim(ray[0], forward, ray[1])
+				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1], BlockLibrary.SOLID_MASK)
+			else:
+				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
+		if not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
+			hit = null
+			hidden_from = ground["distance"]
+			if within_reach(eye, ground["position"], WS.RELIEF_REACH_MARGIN):
+				target = ground["position"]
+				target_place = ground["previous"]
+		if hit != null:
+			hidden_from = block_distance(ray[0], forward, hit.position)
+			if within_reach(eye, hit.position):
+				target = hit.position
+				target_place = hit.previous_position
+		_shape_highlight(world, ground if hit == null else {})
+		aimed_beast = _beast_along(ray, forward, hidden_from)
 		if aimed_beast != null:
 			target = null
 			target_place = null
@@ -245,16 +409,42 @@ func _update_target() -> void:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
 
 
-## Bête sur le rayon de visée `ray` (aim_ray), devant le bloc touché `hit`
-## (null : aucun), ou null.
-func _beast_along(ray: Array, forward: Vector3, hit: VoxelRaycastResult) -> AnimalView:
+## Relief sans cubes : le contour suit les coins déplacés du bloc naturel visé
+## (`ground` : ReliefView.aim) ; vide, celui d'un cube.
+func _shape_highlight(world: World, ground: Dictionary) -> void:
+	if world.relief == null:
+		return
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _highlight.get_meta("mat"))
+	var c := []
+	for k in 8:
+		var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
+		if target == null or ground.get("relief") == null:
+			c.append(Vector3(o) * 1.004 - Vector3.ONE * 0.002)
+		else:
+			var r: ReliefMesh = ground["relief"]
+			var p := Vector3i(target) + o
+			c.append(r.corner(p.x - r.x0, p.y, p.z - r.z0) + Vector3(r.x0, 0.0, r.z0) - Vector3(target)
+				+ (Vector3(o) - Vector3.ONE * 0.5) * 0.03)
+	for k in 8:
+		for ax in 3:
+			if (k >> ax) & 1 == 0:
+				mesh.surface_add_vertex(c[k])
+				mesh.surface_add_vertex(c[k | (1 << ax)])
+	mesh.surface_end()
+	_highlight.mesh = mesh
+
+
+## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là
+## où un bloc ou le sol cache la suite ; INF : rien), ou null.
+func _beast_along(ray: Array, forward: Vector3, hidden_from: float) -> AnimalView:
 	if animal_field == null or float(ray[1]) <= 0.0:
 		return null
 	var found := animal_field.ray_hit(ray[0], forward, ray[1])
 	if found.is_empty():
 		return null
-	if hit != null and block_distance(ray[0], forward, hit.position) < float(found["distance"]):
-		return null # un bloc la cache
+	if hidden_from < float(found["distance"]):
+		return null
 	return found["view"]
 
 
@@ -324,25 +514,31 @@ static func aim_ray(cam_pos: Vector3, cam_dir: Vector3, eye: Vector3) -> Array:
 
 
 ## Vrai si le bloc `pos` est à portée de l'œil `eye` : son point le plus
-## proche à au plus WS.PLAYER_REACH (même mesure que le serveur, _check_common).
-static func within_reach(eye: Vector3, pos: Vector3i) -> bool:
+## proche à au plus WS.PLAYER_REACH, et `margin` (même mesure que le serveur,
+## _check_common).
+static func within_reach(eye: Vector3, pos: Vector3i, margin := 0.0) -> bool:
 	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
-	return eye.distance_to(nearest) <= WS.PLAYER_REACH
+	return eye.distance_to(nearest) <= WS.PLAYER_REACH + margin
 
 
 ## Nouvel appui sur « casser » : l'explication d'un bloc incassable peut être
 ## redemandée (l'anti-répétition ne vaut que pendant un clic maintenu).
 func press_break() -> bool:
-	_explained_block = null
+	_new_press()
 	return try_break()
 
 
 ## Demande au serveur de casser le bloc visé. Renvoie false si rien à casser.
 func try_break() -> bool:
+	var again := _press_tried
+	_press_tried = true
 	if target == null:
+		if not again:
+			missed.emit(false)
 		return false
 	var pos: Vector3i = target
 	if pos.y < WS.MIN_BREAKABLE_Y:
+		_refuse(BOTTOM_TEXT)
 		return false
 	var current := _world().get_block(pos)
 	if Blocks.is_unbreakable(current) or player.waystones.guard_contains(pos):
@@ -352,32 +548,48 @@ func try_break() -> bool:
 		# prédire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position))
+	if not Blocks.is_breakable(current):
+		return false # déjà pris : deux clics avant que la visée soit recalculée
 	if not Blocks.is_unlimited(current) and not player.inventory.can_add(Blocks.drop_of(current)):
-		return false # inventaire plein : le serveur refuserait
+		# Inventaire plein : le serveur refuserait.
+		var drop := Blocks.drop_of(current)
+		_refuse(FULL_TEXT % [player.inventory.get_count(drop), Blocks.get_display_name(drop)])
+		return false
 	var tool := ToolEffects.tool_for(player.inventory, current)
+	_ask(Blocks.drop_of(current), 1, pos)
 	_predict(pos, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	_send_gesture(WS.GESTURE_DIG, tool)
 	return true
 
 
-## Demande au serveur de poser le bloc choisi devant le bloc visé.
+## Demande au serveur de poser le bloc choisi devant le bloc visé. Rien à poser
+## (case vide, ou son bloc à 0 : la case le garde, grisé) : on le dit, même sans
+## rien viser. Bouton gardé, plus rien n'est dit : on vient de poser son dernier
+## bloc, ou l'on bâtit en reculant et la place se libère d'elle-même.
 func try_place() -> bool:
+	var again := _press_tried
+	_press_tried = true
+	var block := held_block()
+	if block == Blocks.AIR:
+		if not again:
+			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))
+		return false
 	if target_place == null:
+		if not again:
+			missed.emit(true)
 		return false
 	var pos: Vector3i = target_place
-	var block := get_selected_block()
-	if block == Blocks.AIR:
-		return false # case vide
-	if not Blocks.is_unlimited(block) and not player.inventory.has(block):
-		return false # bloc à 0 : la case le garde, grisé
-	if player.body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
-		return false # on ne s'emmure pas soi-même
+	if _is_own_place(pos):
+		if not again: # on ne s'emmure pas soi-même
+			_refuse(OWN_PLACE_TEXT)
+		return false
 	if player.waystones.guard_contains(pos):
 		# Zone protégée d'une pierre de chemin : refusé et expliqué par le
 		# serveur, rien à prédire ni à retirer de l'inventaire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
+	_ask(block, -1, pos)
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
 	_send_gesture(WS.GESTURE_PLACE)
@@ -408,7 +620,7 @@ func _ask_explanation(pos: Vector3i, send: Callable) -> bool:
 ## Nouvel appui sur « poser » : l'explication d'une case protégée peut être
 ## redemandée.
 func press_place() -> bool:
-	_explained_block = null
+	_new_press()
 	return try_place()
 
 

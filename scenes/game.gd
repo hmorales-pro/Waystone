@@ -50,6 +50,7 @@ const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manqu
 @onready var vehicles: Node3D = $Vehicles
 @onready var bases_root: Node3D = $Bases
 @onready var server: GameServer = $Server
+@onready var welcome: WelcomeLink = $Welcome
 @onready var hud: Hud = $Hud
 @onready var sky: SkyController = $Sky
 @onready var block_lights: BlockLights = $BlockLights
@@ -73,6 +74,12 @@ var terrain_matches_host := true
 var _leaving := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
+var relief_view: ReliefView
+## Arbres entiers et données des shaders de l'allure (null sans relief).
+var forest: ForetView
+var trails: SentiersView
+var far_sea: MerLointaine
+var allure_data: AllureDonnees
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
@@ -122,6 +129,8 @@ var drive_statuses_received := 0
 
 func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	welcome.hello_received.connect(_on_hello_received)
+	welcome.join_refused.connect(_on_join_refused)
 	hud.quit_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
 	sky.dawn.connect(_on_dawn)
@@ -151,15 +160,16 @@ func _ready() -> void:
 				else "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
-	# La scène est prête : on se présente au serveur (voir receive_hello).
-	server.request_hello.rpc_id(WS.SERVER_PEER_ID)
+	# La scène est prête : on se présente au serveur (WelcomeLink).
+	welcome.request_hello.rpc_id(WS.SERVER_PEER_ID)
 	if not multiplayer.is_server():
-		# Un hôte d'une autre version peut ne jamais répondre (RPC ignorés).
+		# Un hôte d'avant le nœud Welcome (protocole 29 ou moins) ne répond jamais.
 		get_tree().create_timer(WS.JOIN_TIMEOUT).timeout.connect(_on_join_timeout)
 
 
-## Réponse du serveur à request_hello. Signature à ne jamais changer.
-func receive_hello(info: Dictionary) -> void:
+## Réponse du serveur à request_hello : sa version ({protocol, world_uid}). La
+## même qu'ici : on demande à entrer ; sinon, retour au menu, qui le dit.
+func _on_hello_received(info: Dictionary) -> void:
 	var protocol := int(info.get("protocol", 0))
 	if protocol != WS.PROTOCOL_VERSION:
 		Session.last_error = "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour." \
@@ -167,7 +177,7 @@ func receive_hello(info: Dictionary) -> void:
 		quit_to_menu()
 		return
 	var proof := PlayerToken.proof(Session.get_player_token(), str(info.get("world_uid", "")))
-	server.request_join.rpc_id(WS.SERVER_PEER_ID, {
+	welcome.request_join.rpc_id(WS.SERVER_PEER_ID, {
 		"protocol": WS.PROTOCOL_VERSION,
 		"worldgen_version": WS.WORLDGEN_VERSION,
 		"nickname": Session.get_nickname(),
@@ -176,6 +186,12 @@ func receive_hello(info: Dictionary) -> void:
 		# par le serveur (Appearance.sanitize), qui la renvoie dans world_info.
 		"appearance": Session.get_appearance(),
 	})
+
+
+## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
+func _on_join_refused(reason: String) -> void:
+	Session.last_error = reason
+	quit_to_menu()
 
 
 func _on_join_timeout() -> void:
@@ -318,12 +334,6 @@ static func terrain_notice(info: Dictionary, own_fingerprint: String) -> String:
 	if str(info.get("fingerprint", "")) != own_fingerprint:
 		return "Attention : ton terrain diffère un peu de celui de l'hôte (machines différentes ?). Des blocs peuvent ne pas correspondre."
 	return ""
-
-
-## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
-func receive_join_refused(reason: String) -> void:
-	Session.last_error = reason
-	quit_to_menu()
 
 
 ## Un joueur entre dans la partie : `entry` a la forme d'une entrée de
@@ -690,12 +700,20 @@ func _update_edge_fog() -> void:
 	var env: Environment = $WorldEnvironment.environment
 	var p := local_player.global_position
 	var edge := WorldShape.edge_factor(floori(p.x), floori(p.z))
-	env.fog_density = lerpf(WS.EDGE_FOG_DENSITY, WS.FOG_DENSITY, edge)
+	env.fog_density = lerpf(WS.EDGE_FOG_DENSITY, VisualSettings.allure().densite_brume() if relief_view != null
+		else WS.FOG_DENSITY, edge)
 
 
 ## Style mid-poly (jalon 7) : lumière, éléments décoratifs. Purement visuel.
 func _setup_midpoly() -> void:
 	MidPolyStyle.apply_environment($WorldEnvironment.environment, $Sun)
+	if VisualSettings.relief():
+		relief_view = ReliefView.new()
+		relief_view.name = "ReliefView"
+		relief_view.world = world
+		world.relief = relief_view
+		add_child(relief_view)
+		_setup_allure()
 	# Icônes de la barre, du sac et des recettes : calculées pendant le
 	# chargement, pas à la première ouverture (sinon un à-coup visible).
 	BlockIcons.warm_up()
@@ -704,6 +722,35 @@ func _setup_midpoly() -> void:
 		surface_props.name = "SurfaceProps"
 		surface_props.world = world
 		add_child(surface_props)
+
+
+## Allure choisie au lancement (client/allure/) : arbres entiers, données des
+## shaders, ciel, nœuds de l'allure. Purement visuel.
+func _setup_allure() -> void:
+	var allure := VisualSettings.allure()
+	allure.regler_environnement($WorldEnvironment.environment, $Sun)
+	sky.allure = allure
+	allure_data = AllureDonnees.new()
+	allure_data.name = "AllureDonnees"
+	allure_data.allure = allure
+	allure_data.sky = sky
+	add_child(allure_data)
+	forest = ForetView.new()
+	forest.name = "ForetView"
+	forest.world = world
+	forest.allure = allure
+	add_child(forest)
+	if allure.matiere_large() != null:
+		far_sea = MerLointaine.new()
+		far_sea.name = "MerLointaine"
+		far_sea.material_override = allure.matiere_large()
+		add_child(far_sea)
+	if allure.matiere_sentier() != null:
+		trails = SentiersView.new()
+		trails.name = "SentiersView"
+		trails.allure = allure
+		trails.world = world
+		add_child(trails)
 
 
 ## Le soleil se lève (SkyController) : la carte de l'aube, et au lever qui
@@ -749,9 +796,25 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	aurora.waystones = waystones
 	if surface_props != null:
 		surface_props.player = local_player
-	var edge_samples := VisualSettings.edge_samples()
-	if edge_samples > 0:
-		local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
+	if relief_view != null:
+		relief_view.player = local_player
+		forest.player = local_player
+		allure_data.player = local_player
+		allure_data.waystones = waystones
+		if far_sea != null:
+			far_sea.player = local_player
+			local_player.camera.far = maxf(local_player.camera.far, MerLointaine.DEHORS)
+		if trails != null:
+			trails.player = local_player
+			trails.waystones = waystones
+		var post := VisualSettings.allure().post_traitement()
+		if post != null:
+			local_player.camera.add_child(post)
+		VisualSettings.allure().preparer_scene(self)
+	else:
+		var edge_samples := VisualSettings.edge_samples()
+		if edge_samples > 0:
+			local_player.camera.add_child(MidPolyStyle.make_edge_overlay(edge_samples))
 	hud.nickname = Session.get_nickname()
 	hud.setup_journal(journal, discoveries, func() -> bool: return had_guests, arrival)
 	hud.journal_panel.world_rules = world_rules

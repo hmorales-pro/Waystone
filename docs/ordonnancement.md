@@ -119,20 +119,19 @@ Les plans ont été corrigés pour renvoyer ici ou au plan cité.
 | Ids | Qui | Quand |
 |---|---|---|
 | 0 à 26 | jeu actuel | fait |
-| 27 à 29 | jalon 10 | son étape 6 |
-| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **un seul commit, dans le socle** |
+| 27 à 29 | jalon 10 | fait |
+| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; réservés (`"reserved"` dans `Blocks.DEFS`) jusqu'aux étapes du 11 qui les ouvrent |
 | 33 et plus | premier qui en a besoin | sur la branche principale seulement |
 | 1024 à 4095 | packs (jalon 14) | table propre à chaque monde |
 
 12, 13 et 15 n'ajoutent aucun bloc. Raison du commit unique : le jeu refuse d'ouvrir un
 monde où un bloc connu a changé d'id. Deux chantiers qui prendraient chacun « le
-prochain » rendraient leurs mondes illisibles l'un pour l'autre. Si l'étape 6 du
-jalon 10 posait finalement un autre nombre de blocs, les trois ids se décalent
-ensemble, au moment du socle, et nulle part ailleurs.
+prochain » rendraient leurs mondes illisibles l'un pour l'autre. Le jalon 10 a bien
+fini à 29 : aucun décalage.
 
 ### 3.2 Sels du tirage au sort
 
-Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle : `WIND_SALT` **15**
+Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle (fait) : `WIND_SALT` **15**
 (11), `DANGER_SALT` **16** (15), `FEATURE_SALT` **17** (14). Ce dernier ne change plus
 jamais : il place des blocs dans des mondes sauvegardés. Un test vérifie que tous les
 sels sont différents.
@@ -169,7 +168,7 @@ télécharger (14).
 |---|---|---|---|
 | `WS.VEHICLE_IDLE_RESEND` | 5 s ; un arrêt part tout de suite | 11 (a3) ou 13 (étape 9) | 11, 13 |
 | `WS.ARRIVAL_IDLE_TIMEOUT` | 20 s sans rien demander pendant l'arrivée | 13 (étapes 8 et 9) ou 14 (étape 9) | 13, 14 |
-| `GameServer._admit(rpc)` | première ligne de chaque `request_*` | **socle** | cadences (13), à terre (15) |
+| `GameServer._admit(nom)` | première ligne de chaque `request_*` et de `report_position` | **socle** | cadences (13), à terre (15) |
 | `GameLink` | tous les `receive_*`, déclarés une fois | **socle** | tous |
 | `_move_player_to` | tout déplacement décidé par le serveur | 11 (b1) | 11, 15 |
 | `_leave_refusal(p)` | peut-on partir par H, passage, voyage ? | 11 (b1), vide | 15 la remplit |
@@ -190,7 +189,8 @@ télécharger (14).
 
 ## 4. Le socle commun (1,5, juste après le jalon 10)
 
-Fait **seul**, aucun autre chantier ne touchant le serveur ni la partie.
+**Terminé** (S1 à S4). Fait **seul**, aucun autre chantier ne touchant le serveur ni la
+partie.
 
 | # | Contenu | Protocole | Charge | Prise sur |
 |---|---|---|---|---|
@@ -204,10 +204,9 @@ Chaque message ajouté peut décaler ceux de l'accueil, et deux versions différ
 jeu ne savent alors plus se dire « versions différentes ». Les jalons 11, 13, 14 et 15
 en ajoutent environ 35. Plus on attend, plus le déplacement est gros.
 
-**À vérifier d'abord** (une demi-heure de travail, avant S2) : qu'un script qui hérite de
-`GameLink` et redéfinit une fonction sans répéter `@rpc` garde bien son réglage réseau.
-Si c'est faux, S2 tombe, chaque scène garde ses déclarations, et un test compare les
-deux listes ; S1, S3 et S4 tiennent quand même.
+**Vérifié avant S2** (Godot 4.8) : un script qui hérite de `GameLink` et redéfinit une
+fonction sans répéter `@rpc` garde bien son réglage réseau. Une annotation répétée
+l'emporterait sans rien dire : un test la refuse.
 
 ## 5. En même temps ou non
 

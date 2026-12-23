@@ -1,0 +1,282 @@
+class_name ReliefView
+extends Node3D
+## Affiche le relief sans cubes et les ouvrages des joueurs autour du joueur
+## local, et porte les collisions du sol (près de lui). Calcul dans des threads.
+## Les matériaux viennent de l'allure (client/allure/).
+
+## Le carré `key` vient d'être refait après un changement de bloc : le sol a pu
+## monter ou descendre sous des pieds.
+signal square_changed(key: Vector2i)
+
+const LAYER := 1
+const AIM_LAYER := 1 << 9
+
+## Format des trois données de sommet du terrain (voir ReliefMesh).
+const FORMAT := (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+	| (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+	| (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+
+var allure: Allure
+var world: World
+var player: Node3D
+var radius := WS.VIEW_DISTANCE / ReliefMesh.SIZE
+var _jobs_max: int = VisualSettings.get_value("relief_jobs")
+var _per_frame: int = VisualSettings.get_value("relief_per_frame")
+var _chunks := {} # Vector2i -> {node, body, relief}
+var _jobs := {}
+var _dirty := {}
+## Cases changées dont le carré n'est pas encore refait : la visée les lit sur la
+## grille en attendant (aim).
+var _fresh := {}
+var usec_total := 0
+var usec_max := 0
+var built := 0
+var tris := 0
+
+
+func _ready() -> void:
+	ReliefMesh.prepare()
+	world.block_changed.connect(_on_block_changed)
+	if allure == null:
+		allure = VisualSettings.allure()
+
+
+func _exit_tree() -> void:
+	for k: Vector2i in _jobs:
+		WorkerThreadPool.wait_for_task_completion(_jobs[k][0])
+	_jobs.clear()
+
+
+func _on_block_changed(pos: Vector3i, _id: int) -> void:
+	# Un ouvrage dépend des blocs jusqu'à OuvrageMesh.PORTEE colonnes de lui.
+	var r := OuvrageMesh.PORTEE
+	for dz: int in [-r, 0, r]:
+		for dx: int in [-r, 0, r]:
+			var k := key_of(pos.x + dx, pos.z + dz)
+			if _chunks.has(k) or _jobs.has(k):
+				_dirty[k] = true
+	if _dirty.has(key_of(pos.x, pos.z)):
+		_fresh[pos] = true
+
+
+static func key_of(x: int, z: int) -> Vector2i:
+	return Vector2i(floori(x / 16.0), floori(z / 16.0))
+
+
+## Vrai si le sol se touche autour de `p` : sans lui, on tomberait au travers.
+func is_ready_at(p: Vector3) -> bool:
+	for d: Vector2 in [Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
+		var k := key_of(floori(p.x + d.x), floori(p.z + d.y))
+		if WorldShape.is_inside(k.x * 16, k.y * 16) and (not _chunks.has(k) or _chunks[k]["body"] == null):
+			return false
+	return true
+
+
+func is_idle() -> bool:
+	return _jobs.is_empty() and _dirty.is_empty()
+
+
+func _process(_delta: float) -> void:
+	if player == null or not is_instance_valid(player) or not world.is_ready_for_play():
+		return
+	var center := key_of(floori(player.global_position.x), floori(player.global_position.z))
+	var applied := 0
+	for k: Vector2i in _jobs.keys():
+		if applied < _per_frame and WorkerThreadPool.is_task_completed(_jobs[k][0]):
+			WorkerThreadPool.wait_for_task_completion(_jobs[k][0])
+			_apply(k, _jobs[k][1])
+			_jobs.erase(k)
+			applied += 1
+	for k: Vector2i in _chunks.keys():
+		if _far(k, center) > radius + 1:
+			_chunks[k]["node"].queue_free()
+			_chunks.erase(k)
+	for k: Vector2i in _dirty.keys():
+		if not _jobs.has(k):
+			_dirty.erase(k)
+			_start(k, true) # attendu : quelqu'un vient d'y toucher
+	for r in radius + 1:
+		if _jobs.size() >= _jobs_max:
+			break
+		for z in range(-r, r + 1):
+			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
+				var k := center + Vector2i(x, z)
+				if _jobs.size() < _jobs_max and x * x + z * z <= (radius + 0.5) * (radius + 0.5) and not _chunks.has(k) \
+						and not _jobs.has(k) and WorldShape.is_inside(k.x * 16, k.y * 16):
+					_start(k)
+	for z in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
+		for x in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
+			var k := center + Vector2i(x, z)
+			if _chunks.has(k) and _chunks[k]["body"] == null:
+				_add_body(_chunks[k])
+
+
+static func _far(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+
+func _start(k: Vector2i, urgent := false) -> void:
+	var job := ReliefMesh.new()
+	var shape := world.shape
+	var edits := world.edits
+	_jobs[k] = [WorkerThreadPool.add_task(func() -> void: job.build(shape, edits, k), urgent), job]
+
+
+func _apply(k: Vector2i, job: ReliefMesh) -> void:
+	usec_total += job.usec
+	usec_max = maxi(usec_max, job.usec)
+	built += 1
+	var node := Node3D.new()
+	node.position = Vector3(k.x * 16, 0, k.y * 16)
+	if not job.pos.is_empty():
+		var mesh := ArrayMesh.new()
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = job.pos
+		a[Mesh.ARRAY_NORMAL] = job.nrm
+		a[Mesh.ARRAY_COLOR] = job.col
+		a[Mesh.ARRAY_TEX_UV] = job.uv
+		a[Mesh.ARRAY_CUSTOM0] = job.cu0.to_byte_array()
+		a[Mesh.ARRAY_CUSTOM1] = job.cu1.to_byte_array()
+		a[Mesh.ARRAY_CUSTOM2] = job.cu2.to_byte_array()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, FORMAT)
+		mesh.surface_set_material(0, allure.matiere_relief())
+		if not job.wpos.is_empty():
+			var w := []
+			w.resize(Mesh.ARRAY_MAX)
+			var up := PackedVector3Array()
+			up.resize(job.wpos.size())
+			up.fill(Vector3.UP)
+			w[Mesh.ARRAY_VERTEX] = job.wpos
+			w[Mesh.ARRAY_NORMAL] = up
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, w)
+			mesh.surface_set_material(1, allure.matiere_eau())
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		node.add_child(mi)
+	if job.ouvrage != null:
+		var m := job.ouvrage.maillage(allure)
+		if m != null:
+			var mo := MeshInstance3D.new()
+			mo.name = "Ouvrages"
+			mo.mesh = m
+			node.add_child(mo)
+		for f in job.ouvrage.foyers:
+			var fumee := allure.fumee(f)
+			if fumee != null:
+				node.add_child(fumee)
+		job.ouvrage = null
+	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
+	job.liberer_dessin()
+	add_child(node)
+	var had_body := false
+	var redone := _chunks.has(k)
+	if redone:
+		had_body = _chunks[k]["body"] != null
+		_chunks[k]["node"].queue_free()
+	_chunks[k] = {"node": node, "body": null, "relief": job}
+	if had_body:
+		_add_body(_chunks[k])
+	if not _dirty.has(k): # rien n'y a changé depuis le début de ce calcul
+		for pos: Vector3i in _fresh.keys():
+			if key_of(pos.x, pos.z) == k:
+				_fresh.erase(pos)
+	if redone:
+		square_changed.emit(k)
+
+
+func _add_body(c: Dictionary) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = LAYER | AIM_LAYER
+	body.collision_mask = 0
+	var job: ReliefMesh = c["relief"]
+	if not job.pos.is_empty():
+		var sh := ConcavePolygonShape3D.new()
+		sh.set_faces(job.pos)
+		var cs := CollisionShape3D.new()
+		cs.shape = sh
+		body.add_child(cs)
+	body.set_meta("relief", job)
+	c["node"].add_child(body)
+	c["body"] = body
+
+
+## Carré qui contient la colonne (x, z), à jour des derniers changements de
+## blocs, ou null (World.shown_floor prend alors une petite fenêtre à lui).
+func square_at(x: int, z: int) -> ReliefMesh:
+	var k := key_of(x, z)
+	if not _chunks.has(k) or _dirty.has(k) or _jobs.has(k):
+		return null
+	return _chunks[k]["relief"]
+
+
+## Distance du sol montré depuis `from` dans la direction `dir` (unitaire), INF
+## au-delà de `length` (près du joueur : là où le sol se touche).
+func ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length, AIM_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return INF if hit.is_empty() else from.distance_to(hit["position"])
+
+
+## Bloc naturel visé dans la direction `dir` (unitaire), à `length` blocs au
+## plus : {position, previous, distance, relief (carré touché, ou null : visé sur
+## la grille)} ou {}. Le sol montré suit un changement avec quelques images de
+## retard ; une case qui vient de changer se vise donc sur la grille, tout de
+## suite.
+func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
+	var shown := _aim_shown(from, dir, length)
+	if _fresh.is_empty():
+		return shown
+	if not shown.is_empty() and _fresh.has(shown["position"]) \
+			and not ShownGround.is_relief(world.get_block(shown["position"])):
+		# Le bloc touché vient de partir : ce qu'il découvre.
+		var behind := world.get_voxel_tool().raycast(from, dir, length, BlockLibrary.GRID_MASK)
+		shown = {} if behind == null else {"position": behind.position, "previous": behind.previous_position,
+			"distance": behind.distance, "relief": null}
+	# Un bloc naturel qui vient d'arriver : son cube, même derrière celui d'un
+	# voisin dont le sol montré est plus bas.
+	var nearest: float = INF if shown.is_empty() else shown["distance"]
+	for pos: Vector3i in _fresh:
+		if not ShownGround.is_relief(world.get_block(pos)):
+			continue
+		var d := BlockInteraction.block_distance(from, dir, pos)
+		if d < nearest and d <= length:
+			nearest = d
+			shown = {"position": pos, "previous": pos + _side_of(from + dir * d - Vector3(pos)), "distance": d, "relief": null}
+	return shown
+
+
+## Côté du cube unité où se trouve ce point de sa surface.
+static func _side_of(p: Vector3) -> Vector3i:
+	var c := p - Vector3.ONE * 0.5
+	var axis := c.abs().max_axis_index()
+	var out := Vector3i.ZERO
+	out[axis] = 1 if c[axis] > 0.0 else -1
+	return out
+
+
+func _aim_shown(from: Vector3, dir: Vector3, length: float) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length, AIM_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or int(hit.get("face_index", -1)) < 0:
+		return {}
+	var job: ReliefMesh = hit["collider"].get_meta("relief")
+	var code := job.cells[int(hit["face_index"])]
+	var cell := Vector3i(job.x0 + (code & 15), (code >> 8) & 0xFF, job.z0 + ((code >> 4) & 15))
+	var side := ReliefMesh.DIRS[code >> 16]
+	if side == Vector3i.UP:
+		# Dans une pente raide, une seule face couvre plusieurs blocs : celui
+		# qu'on vise est à la hauteur du point touché, ouvert sur le côté.
+		var point: Vector3 = hit["position"]
+		var normal: Vector3 = hit["normal"]
+		var top := cell
+		var best := normal.y * 0.5
+		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			var low := job.hauteur(top.x + d.x - job.x0, top.z + d.z - job.z0)
+			var y := maxi(floori(point.y), low)
+			var facing := normal.dot(Vector3(d))
+			if y < top.y and facing > best and job.visable(Vector3i(top.x, y, top.z), d):
+				best = facing
+				side = d
+				cell = Vector3i(top.x, y, top.z)
+	return {"position": cell, "previous": cell + side, "distance": from.distance_to(hit["position"]), "relief": job}

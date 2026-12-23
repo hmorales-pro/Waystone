@@ -435,3 +435,27 @@ func load_network(d: Dictionary) -> bool:
 		if chunk == null or not d[key] is PackedByteArray or not decode_chunk(chunk, d[key]):
 			ok = false
 	return ok
+
+
+## Modifications (id montré) des colonnes [lo, hi] (comprises), en un seul
+## verrouillage : ce que lit le sol montré (ShownGround), aussi dans un thread.
+func collect_columns(lo: Vector2i, hi: Vector2i) -> Dictionary:
+	var out := {}
+	var c_lo := chunk_of(Vector3i(lo.x, 0, lo.y))
+	var c_hi := chunk_of(Vector3i(hi.x, 0, hi.y))
+	_mutex.lock()
+	if not _chunks.is_empty():
+		for cz in range(c_lo.z, c_hi.z + 1):
+			for cx in range(c_lo.x, c_hi.x + 1):
+				for cy in WS.WORLD_HEIGHT / _CS:
+					var c := Vector3i(cx, cy, cz)
+					if not _chunks.has(c):
+						continue
+					var origin := c * _CS
+					var e: Dictionary = _chunks[c]
+					for index: int in e:
+						var p := origin + index_to_local(index)
+						if p.x >= lo.x and p.x <= hi.x and p.z >= lo.y and p.z <= hi.y:
+							out[p] = Blocks.shown(e[index])
+	_mutex.unlock()
+	return out

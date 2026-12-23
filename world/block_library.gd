@@ -30,6 +30,12 @@ const SPECKLE_COUNT := 7
 const SPECKLE_SIZE := 2
 ## Cadre (lanterne, établi, pierre taillée) : épaisseur en pixels.
 const FRAME_PX := 2
+## Grain de l'ancien style : seed de son tirage. Les GRAIN_SHARED_BLOCKS
+## premiers blocs, puis les tuiles spéciales, le partagent à la suite ; chaque
+## bloc ajouté depuis a le sien (GRAIN_SEED + son id), sinon il changerait le
+## grain des côtés de l'herbe et des troncs.
+const GRAIN_SEED := 1234
+const GRAIN_SHARED_BLOCKS := 30
 
 ## Tuiles spéciales (au-delà des couleurs de base, une par bloc).
 const TILE_GRASS_SIDE := Vector2i(0, SPECIAL_ROW)
@@ -156,7 +162,7 @@ const STYLE_FRAME_PANEL_LIGHTEN := 0.12
 ## point) pour le bloc inconnu ; spirale carrée (de l'extérieur vers le
 ## cœur) pour une pierre endormie ; pour une pierre allumée, la même spirale,
 ## cœur plein et rayons vers le cadre : une autre forme, lisible sans les
-## couleurs.
+## couleurs ; un gué de cinq pavés en arc pour une pierre de passage.
 const STYLE_MARKS := {
 	"?": [Rect2i(11, 7, 10, 3), Rect2i(9, 9, 3, 4), Rect2i(20, 9, 3, 6),
 		Rect2i(15, 14, 6, 3), Rect2i(15, 16, 3, 4), Rect2i(15, 22, 3, 3)],
@@ -166,6 +172,7 @@ const STYLE_MARKS := {
 		Rect2i(12, 12, 8, 2), Rect2i(18, 12, 2, 6), Rect2i(14, 14, 6, 4),
 		Rect2i(15, 4, 2, 4), Rect2i(15, 24, 2, 4), Rect2i(4, 15, 4, 2), Rect2i(24, 15, 4, 2),
 		Rect2i(4, 4, 3, 3), Rect2i(25, 4, 3, 3), Rect2i(4, 25, 3, 3), Rect2i(25, 25, 3, 3)],
+	"passage": [Rect2i(6, 20, 6, 6), Rect2i(8, 12, 4, 4), Rect2i(14, 6, 4, 4), Rect2i(20, 12, 4, 4), Rect2i(20, 20, 6, 6)],
 }
 
 ## Motifs de plusieurs couleurs (réglage « inlay » de Blocks.DEFS), dans les
@@ -175,7 +182,11 @@ const STYLE_MARKS := {
 ##   clairs, bouton au centre ;
 ## - wool : brins de laine foulée, ourlet en pointillé ;
 ## - tesserae : le fond des joints, puis quatre rangs de quatre éclats ; le
-##   motif continue d'un bloc à l'autre.
+##   motif continue d'un bloc à l'autre ;
+## - sailcloth : laize du milieu, coutures, bande de renfort et ses bouts de
+##   corde ; la toile continue d'un bloc à l'autre ;
+## - bedding : couverture qui retombe sur le matelas, pieds et longeron,
+##   ombre sous le lit.
 const INLAY_PATTERNS := {
 	"quilt": [[0, Rect2i(14, 4, 4, 24)], [0, Rect2i(4, 14, 24, 4)], [0, Rect2i(10, 10, 12, 12)],
 		[1, Rect2i(6, 6, 6, 2)], [1, Rect2i(6, 6, 2, 6)], [1, Rect2i(20, 6, 6, 2)], [1, Rect2i(20, 6, 2, 4)],
@@ -193,6 +204,10 @@ const INLAY_PATTERNS := {
 		[4, Rect2i(0, 8, 6, 6)], [1, Rect2i(8, 8, 6, 6)], [0, Rect2i(16, 8, 6, 6)], [2, Rect2i(24, 8, 6, 6)],
 		[3, Rect2i(0, 16, 6, 6)], [0, Rect2i(8, 16, 6, 6)], [2, Rect2i(16, 16, 6, 6)], [1, Rect2i(24, 16, 6, 6)],
 		[1, Rect2i(0, 24, 6, 6)], [4, Rect2i(8, 24, 6, 6)], [3, Rect2i(16, 24, 6, 6)], [0, Rect2i(24, 24, 6, 6)]],
+	"sailcloth": [[0, Rect2i(10, 0, 12, 32)], [1, Rect2i(8, 0, 2, 32)], [1, Rect2i(22, 0, 2, 32)],
+		[2, Rect2i(0, 12, 32, 4)], [2, Rect2i(4, 16, 2, 6)], [2, Rect2i(14, 16, 2, 6)], [2, Rect2i(26, 16, 2, 6)]],
+	"bedding": [[1, Rect2i(0, 4, 32, 8)], [0, Rect2i(0, 0, 32, 4)], [0, Rect2i(8, 4, 16, 6)],
+		[3, Rect2i(0, 20, 32, 12)], [2, Rect2i(0, 12, 4, 20)], [2, Rect2i(28, 12, 4, 20)], [2, Rect2i(4, 18, 24, 2)]],
 }
 
 
@@ -233,7 +248,16 @@ static func face_tiles(block_id: int) -> Dictionary:
 	return tiles
 
 
+## Masques du rayon voxel : ce qui se touche par son cube, et le sol naturel du
+## relief sans cubes (montré et touché par ReliefView).
+const SOLID_MASK := 1
+const GRID_MASK := 2
+## Transparence des blocs de l'ouvrage et du feuillage montrés autrement que par
+## leur cube (l'eau et le verre : 1).
+const LEAVES_TRANSPARENCY := 2
+
 static var _shared_library: VoxelBlockyLibrary
+static var _world_library: VoxelBlockyLibrary
 static var _shared_materials: Array[Material] = []
 ## Matériaux des structures mobiles, calculés une fois et partagés par tous
 ## les radeaux (en style mid-poly, chaque copie suit aussi le jour et la nuit :
@@ -246,6 +270,19 @@ static func get_shared_library() -> VoxelBlockyLibrary:
 	if _shared_library == null:
 		_shared_library = build_library()
 	return _shared_library
+
+
+## Bibliothèque du terrain. Avec le relief sans cubes (VisualSettings.relief),
+## les blocs dessinés par une allure (sol, arbres, ouvrages) y sont invisibles :
+## leur cube ne sert plus qu'à la visée et aux collisions (sol : aucune
+## collision, ReliefView la porte). Le bloc en main, les icônes et les outils
+## gardent les cubes visibles de la bibliothèque partagée.
+static func get_world_library() -> VoxelBlockyLibrary:
+	if not VisualSettings.relief():
+		return get_shared_library()
+	if _world_library == null:
+		_world_library = build_library(true)
+	return _world_library
 
 
 ## Matériaux de la bibliothèque partagée, dans l'ordre des index de matériau
@@ -267,7 +304,8 @@ static func get_structure_materials() -> Array[Material]:
 	return _structure_materials
 
 
-static func build_library() -> VoxelBlockyLibrary:
+## `monde` : celle du terrain (voir get_world_library).
+static func build_library(monde := false) -> VoxelBlockyLibrary:
 	var atlas_image := build_atlas_image(VisualSettings.midpoly())
 	if VisualSettings.midpoly():
 		atlas_image.generate_mipmaps()
@@ -285,7 +323,7 @@ static func build_library() -> VoxelBlockyLibrary:
 		opaque = MidPolyStyle.terrain_material(atlas, params, 0.0, false)
 		emissive = MidPolyStyle.glow_material(atlas, params)
 		light = MidPolyStyle.light_block_material(atlas, params)
-		water = MidPolyStyle.water_material()
+		water = VisualSettings.allure().matiere_eau() if monde else MidPolyStyle.water_material()
 		if VisualSettings.props_enabled():
 			# Feuillage effacé près du joueur (des boules de feuillage le remplacent).
 			leaves = MidPolyStyle.terrain_material(atlas, params, 0.0, false, true)
@@ -301,13 +339,14 @@ static func build_library() -> VoxelBlockyLibrary:
 		var own_opaque: Material = leaves if look == Blocks.LOOK_FOLIAGE and leaves != null else opaque
 		# Blocs qui éclairent (lanterne, feu de camp) : leur propre matériau (halo).
 		var own_emissive := light if not Blocks.light_of(id).is_empty() else emissive
-		models.append(_make_model(id, own_opaque, water if look == Blocks.LOOK_LIQUID else transparent, own_emissive))
+		models.append(_make_model(id, own_opaque, water if look == Blocks.LOOK_LIQUID else transparent, own_emissive, monde))
 	lib.models = models
 	lib.bake()
 	return lib
 
 
-static func _make_model(id: int, opaque: Material, transparent: Material, emissive: Material) -> VoxelBlockyModel:
+static func _make_model(id: int, opaque: Material, transparent: Material, emissive: Material,
+		monde := false) -> VoxelBlockyModel:
 	if id == Blocks.AIR:
 		return VoxelBlockyModelEmpty.new()
 	var def := Blocks.get_def(id)
@@ -333,7 +372,56 @@ static func _make_model(id: int, opaque: Material, transparent: Material, emissi
 		# (collision_aabbs) servent, elles, au raycast de visée.
 		cube.set_mesh_collision_enabled(0, false)
 		cube.collision_aabbs = []
+	if monde and ReliefMesh.is_relief(id):
+		# Montré et touché par ReliefView ; le cube ne sert plus qu'à cacher les
+		# faces de ses voisins et au rayon de la grille (GRID_MASK).
+		cube.set_material_override(0, _void_material())
+		cube.set_mesh_collision_enabled(0, false)
+		cube.collision_mask = GRID_MASK
+	elif monde and id == Blocks.LEAVES:
+		return _make_leaves_model(def["key"])
+	elif monde and OuvrageMesh.DESSINES.has(id):
+		# Montré par OuvrageMesh, touché par son cube.
+		cube.set_material_override(0, _void_material())
+		if not OuvrageMesh.PLEINS.has(id):
+			cube.transparency_index = LEAVES_TRANSPARENCY # ne cache pas la face d'un voisin
 	return cube
+
+
+## Feuillage du relief sans cubes : montré par ForetView, visé par son cube
+## entier, touché par sa moitié haute seulement. Le sol montré peut passer un
+## demi-bloc au-dessus de la grille : sous une couronne à deux blocs du sol, la
+## tête du Passeur buterait dans un cube que rien ne montre. On tient dessus, et
+## un mur de feuilles arrête toujours.
+static func _make_leaves_model(key: String) -> VoxelBlockyModel:
+	var half := BoxMesh.new()
+	half.size = Vector3(1.0, 1.0 - WS.RELIEF_HALF_STEP, 1.0)
+	var arrays := half.get_mesh_arrays()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in points.size():
+		points[i] += Vector3(0.5, (1.0 + WS.RELIEF_HALF_STEP) * 0.5, 0.5)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var model := VoxelBlockyModelMesh.new()
+	model.resource_name = key
+	model.mesh = mesh
+	model.set_material_override(0, _void_material())
+	model.set_mesh_collision_enabled(0, true)
+	model.collision_aabbs = [AABB(Vector3.ZERO, Vector3.ONE)]
+	model.transparency_index = LEAVES_TRANSPARENCY # ne cache pas la face d'un voisin
+	return model
+
+
+static var _void: ShaderMaterial
+
+
+static func _void_material() -> ShaderMaterial:
+	if _void == null:
+		_void = ShaderMaterial.new()
+		_void.shader = Shader.new()
+		_void.shader.code = "shader_type spatial;\nrender_mode unshaded, shadows_disabled;\nvoid vertex() { POSITION = vec4(0.0, 0.0, 2.0, 1.0); }\nvoid fragment() { discard; }\n"
+	return _void
 
 
 static func _make_material(atlas: Texture2D, transparent: bool) -> StandardMaterial3D:
@@ -361,22 +449,26 @@ static func _make_emissive_material(opaque: StandardMaterial3D, atlas: Texture2D
 
 ## Atlas généré. Ancien style : une tuile unie (avec grain) par bloc, plus
 ## quelques tuiles spéciales ; le grain est tiré d'un RNG à seed fixe (l'image
-## est toujours la même). Style mid-poly (`midpoly`) : voir _build_style_atlas
-## (`style_tile_px` pixels par tuile).
+## est toujours la même, voir GRAIN_SHARED_BLOCKS). Style mid-poly
+## (`midpoly`) : voir _build_style_atlas (`style_tile_px` pixels par tuile).
 static func build_atlas_image(midpoly := false, style_tile_px := WS.STYLE_TILE_PX) -> Image:
 	if midpoly:
 		return _build_style_atlas(style_tile_px)
 	var size := TILE_PX * ATLAS_TILES
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 1234
+	rng.seed = GRAIN_SEED
 	for id in Blocks.COUNT:
 		var def := Blocks.get_def(id)
-		_paint_tile(img, rng, base_tile(id), def["color"])
+		var grain := rng
+		if id >= GRAIN_SHARED_BLOCKS:
+			grain = RandomNumberGenerator.new()
+			grain.seed = GRAIN_SEED + id
+		_paint_tile(img, grain, base_tile(id), def["color"])
 		if def.has("top_color"):
-			_paint_tile(img, rng, top_tile(id), def["top_color"])
+			_paint_tile(img, grain, top_tile(id), def["top_color"])
 		if def.has("speckle"):
-			_paint_speckles(img, rng, base_tile(id), def["speckle"])
+			_paint_speckles(img, grain, base_tile(id), def["speckle"])
 		if def.has("frame"):
 			_paint_frame(img, base_tile(id), def["frame"])
 		_paint_inlay(img, id)

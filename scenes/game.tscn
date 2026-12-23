@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scenes/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://world/world.gd" id="2_world"]
@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://client/hud.tscn" id="4_hud"]
 [ext_resource type="Script" path="res://client/sky_controller.gd" id="5_sky"]
 [ext_resource type="Script" path="res://client/block_lights.gd" id="6_lights"]
+[ext_resource type="Script" path="res://core/welcome_link.gd" id="7_welcome"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.32, 0.55, 0.85, 1)
@@ -68,9 +69,13 @@ script = ExtResource("6_lights")
 world = NodePath("../World")
 sky = NodePath("../Sky")
 
-[node name="Server" type="Node" parent="." node_paths=PackedStringArray("game", "world")]
+[node name="Welcome" type="Node" parent="."]
+script = ExtResource("7_welcome")
+
+[node name="Server" type="Node" parent="." node_paths=PackedStringArray("game", "world", "welcome")]
 script = ExtResource("3_server")
 game = NodePath("..")
 world = NodePath("../World")
+welcome = NodePath("../Welcome")
 
 [node name="Hud" parent="." instance=ExtResource("4_hud")]

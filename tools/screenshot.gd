@@ -128,6 +128,20 @@ const GIFT_BLOCKS_COLUMNS := [
 	[Blocks.SHELL_MOSAIC, Blocks.SHELL_MOSAIC],
 	[Blocks.SHELL_MOSAIC, Blocks.CUT_STONE],
 ]
+## 11a : les blocs réservés du jalon 11 (voile, couchette, pierre de passage)
+## et leurs motifs provisoires, parmi des blocs auxquels on pourrait les
+## confondre.
+const RESERVED_BLOCKS_SHOT := "11a_blocs_reserves"
+const RESERVED_BLOCKS_COLUMNS := [
+	[Blocks.PLANKS, Blocks.FEATHER_CUSHION],
+	[Blocks.SAIL, Blocks.SAIL],
+	[Blocks.SAIL, Blocks.SAIL],
+	[Blocks.BUNK],
+	[Blocks.BUNK, Blocks.BUNK],
+	[Blocks.PASSAGE_STONE],
+	[Blocks.PASSAGE_STONE, Blocks.PASSAGE_STONE],
+	[Blocks.CUT_STONE, Blocks.WORKBENCH],
+]
 const ANIMALS_HIGH_EYE := 22.0
 const ANIMALS_HIGH_MIN := 40.0
 const ANIMALS_HIGH_DIRECTIONS := 16
@@ -165,6 +179,19 @@ const PISTE_EVENING_SHOT_TIME := 0.70
 const PISTE_BREAK_AHEAD := 3
 const PISTE_STROKE_SHOT := 0.7
 const PISTE_MAX_FRAMES := 600
+## Touches : l'aide sous le viseur et la page des touches (masquées dans toutes
+## les autres captures : Hud.learning_shown). 0a : au menu ; puis en partie, dès
+## l'arrivée : 0b sac vide, « prendre » et la ligne de la page ; 0c clic droit
+## sans rien à poser ; 0d un bloc en main, les deux gestes ; 0e pareil en
+## troisième personne ; 0f la page, 0g la même sur Mac ; 0h la pause ; 0i, prise
+## la première : un clic regard à l'horizontale, aucun bloc à portée. Regard
+## ensuite vers le sol (LEARN_PITCH), jusqu'à viser un bloc.
+const LEARN_SHOTS := ["0i_aucun_bloc_a_portee", "0b_aide_main_vide", "0c_rien_a_poser", "0d_aide_bloc_en_main", "0e_aide_troisieme_personne",
+	"0f_page_touches", "0g_page_touches_mac", "0h_pause"]
+const LEARN_PITCH := -0.5
+const LEARN_SETTLE_FRAMES := 40
+const LEARN_MAX_FRAMES := 600
+const LEARN_MESH_SECONDS := 4.0
 ## Menu (8a_menu_regles) : images avant la capture (mise en page).
 const MENU_SETTLE_FRAMES := 10
 ## Heure des captures « de jour » (10 h), sauf --time : fixe, pour qu'elles
@@ -201,10 +228,11 @@ const PATTERN_WALL_DISTANCE := 6
 const PATTERN_WALL_EYE := 3.6
 const PATTERN_WALL_PITCH := -0.22
 ## Blocs inconnus (1o_blocs_inconnus) : colonnes de deux blocs, ids d'origine
-## (planches et pierre taillée connues autour ; 30 : version plus récente du
-## jeu ; 1500 et 4000 : packs absents), recul de la caméra, hauteur des yeux,
-## inclinaison. Images entre la demande de casser et la capture (message).
-const UNKNOWN_SHOT_IDS: Array[int] = [Blocks.PLANKS, 30, 1500, 4000, Blocks.CUT_STONE]
+## (planches et pierre taillée connues autour ; le dernier id du jeu de base :
+## version plus récente ; 1500 et 4000 : packs absents), recul de la caméra,
+## hauteur des yeux, inclinaison. Images entre la demande de casser et la
+## capture (message).
+const UNKNOWN_SHOT_IDS: Array[int] = [Blocks.PLANKS, WS.BASE_BLOCK_IDS - 1, 1500, 4000, Blocks.CUT_STONE]
 const UNKNOWN_SHOT_HEIGHT := 2
 const UNKNOWN_SHOT_DISTANCE := 4
 const UNKNOWN_SHOT_EYE := 2.4
@@ -533,6 +561,14 @@ func _run() -> void:
 		await _settle(MENU_SETTLE_FRAMES)
 		await _shot_ui("8a_menu_regles")
 		menu.free()
+	if _wants(["0a_menu_touches"]):
+		var menu: Control = load("res://scenes/main.tscn").instantiate()
+		root.add_child(menu)
+		await _settle(MENU_SETTLE_FRAMES)
+		menu.open_keys()
+		await _settle(MENU_SETTLE_FRAMES)
+		await _shot_ui("0a_menu_touches")
+		menu.free()
 	# Mon Passeur : le panneau ouvert depuis le menu, l'aperçu qui tourne.
 	if _wants(["8s_mon_passeur"]):
 		var menu: Control = load("res://scenes/main.tscn").instantiate()
@@ -574,10 +610,13 @@ func _run() -> void:
 	# l'autre.
 	game.hud.set_pistes_shown(false)
 	game.hud.carnet_notices_shown = false
+	game.hud.learning_shown = false # aide à apprendre : ses captures seulement
 	await _settle_for(["1_sol_vue_joueur"], 120)
 	await _shot("1_sol_vue_joueur")
 	if _wants(PISTE_SHOTS):
 		await _piste_shots(game, player)
+	if _wants(LEARN_SHOTS):
+		await _learn_shots(game, player)
 	# Jalon 8 : la carte de l'aube (le 3e jour se lève), puis la ligne du
 	# jour seule l'après-midi. Les captures suivantes reprennent leur heure.
 	if _wants(["8c_aube_jour", "8b_jour_hud"]):
@@ -602,7 +641,7 @@ func _run() -> void:
 	if _wants(BEAST_SHOTS):
 		await _beast_shots(game, player)
 	# --only : rien d'autre à prendre, le reste du monde n'est pas préparé.
-	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS):
+	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
 		game.free()
 		_finish()
 		return
@@ -830,15 +869,17 @@ func _run() -> void:
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
-	# Blocs faits avec les présents des bêtes (jalon 10).
-	if _wants([GIFT_BLOCKS_SHOT]):
+	# Blocs faits avec les présents des bêtes (jalon 10) ; blocs réservés.
+	for wall: Array in [[GIFT_BLOCKS_SHOT, GIFT_BLOCKS_COLUMNS], [RESERVED_BLOCKS_SHOT, RESERVED_BLOCKS_COLUMNS]]:
+		if not _wants([wall[0]]):
+			continue
 		var yaw := player.rotation.y
 		var pitch := player.head.rotation.x
-		var gifts := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), GIFT_BLOCKS_COLUMNS)
-		_look_at(player, Vector3(gifts[gifts.size() / 2]) + Vector3(0.5, 0.0, 0.5))
+		var feet := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), wall[1])
+		_look_at(player, Vector3(feet[feet.size() / 2]) + Vector3(0.5, 0.0, 0.5))
 		await _settle(60)
-		await _shot(GIFT_BLOCKS_SHOT)
-		_clear_block_columns(gifts, GIFT_BLOCKS_COLUMNS)
+		await _shot(wall[0])
+		_clear_block_columns(feet, wall[1])
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	# Pierres posées par le serveur : toujours (même avec --only), car 9f et
@@ -1372,6 +1413,7 @@ func _voyage_shots(session: Node) -> void:
 		# Pistes et annonces du carnet masquées (comme les autres captures).
 		game.hud.set_pistes_shown(false)
 		game.hud.carnet_notices_shown = false
+		game.hud.learning_shown = false
 		await _body_shots(game, player)
 	game.free()
 	if _wants(["10e_menu_voyage", "10e_menu_voyage_choix"]):
@@ -1762,6 +1804,95 @@ func _passeur_shots(game: Node, land_pos: Vector3) -> void:
 		player.interaction.select_slot(player.interaction.hotbar.slots.find(Blocks.STONE))
 		await _settle(90)
 		await _shot("7f_ombre_du_soir", PASSEUR_SHADOW_TIME)
+
+
+## Touches (LEARN_SHOTS) : comme un joueur qui arrive, par ses propres clics.
+## Le bloc, l'inventaire, la barre et la vue sont ensuite remis comme avant.
+func _learn_shots(game: Node, player: Player) -> void:
+	var hud: Hud = game.hud
+	var server: GameServer = game.server
+	var hand := player.interaction
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var bar_before := PackedInt32Array(hand.hotbar.slots)
+	var pitch_before := player.head.rotation.x
+	hud.learning_shown = true
+	hud.set_pistes_shown(true)
+	server.set_world_time(_time)
+	await _wait_piste(hud, "waystone:piste.break")
+	if _wants(["0i_aucun_bloc_a_portee"]):
+		player.head.rotation.x = 0.0
+		await _settle(LEARN_SETTLE_FRAMES)
+		hand.press_break()
+		if hud.aim_help.message() != BlockInteraction.NO_BLOCK_TEXT:
+			_failures += 1
+			push_error("0i_aucun_bloc_a_portee : un bloc est visé (%s)" % [hand.target])
+		await _settle(LEARN_SETTLE_FRAMES / 2)
+		await _shot_ui("0i_aucun_bloc_a_portee")
+	player.head.rotation.x = LEARN_PITCH
+	await _wait_gestures(hud, 1, "0b_aide_main_vide")
+	await _shot("0b_aide_main_vide")
+	hand.press_place()
+	await _settle(LEARN_SETTLE_FRAMES / 2)
+	await _shot_ui_wanted("0c_rien_a_poser")
+	var cell: Vector3i = hand.target
+	var original: int = game.world.get_block(cell)
+	hand.press_break()
+	if hand.held_block() != Blocks.drop_of(original):
+		_failures += 1
+		push_error("0d_aide_bloc_en_main : la case n'a pas suivi le bloc pris")
+	# Le trou doit se voir : sur une machine chargée, le maillage tarde.
+	await _wait_seconds(LEARN_MESH_SECONDS)
+	await _wait_gestures(hud, 2, "0d_aide_bloc_en_main")
+	await _shot("0d_aide_bloc_en_main")
+	player.camera_rig.set_preferred(CameraRig.Mode.THIRD)
+	await _settle(LEARN_SETTLE_FRAMES)
+	await _wait_gestures(hud, 2, "0e_aide_troisieme_personne")
+	await _shot("0e_aide_troisieme_personne")
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	hud.open_keys()
+	await _settle(LEARN_SETTLE_FRAMES)
+	await _shot_ui_wanted("0f_page_touches")
+	hud.keys_panel.os_name = "macOS"
+	hud.open_keys()
+	await _settle(LEARN_SETTLE_FRAMES)
+	await _shot_ui_wanted("0g_page_touches_mac")
+	hud.keys_panel.os_name = OS.get_name()
+	hud.keys_panel.close()
+	hud.open_pause()
+	await _settle(LEARN_SETTLE_FRAMES)
+	await _shot_ui_wanted("0h_pause")
+	hud.close_pause()
+	# Remis comme avant.
+	server._set_block(cell, original)
+	sp.inventory.remove(Blocks.drop_of(original))
+	server._send_inventory(sp)
+	hand.setup_hotbar(bar_before, game.inventory)
+	server.handle_set_hotbar(WS.SERVER_PEER_ID, bar_before)
+	hand.select_slot(0)
+	player.head.rotation.x = pitch_before
+	hud.lessons.reset()
+	hud.learning_shown = false
+	hud.set_pistes_shown(false)
+	hud.clear_notifications()
+
+
+## Attend que l'aide sous le viseur montre `count` gestes, puis que l'image se
+## pose ; sinon la capture `shot_name` est ratée.
+func _wait_gestures(hud: Hud, count: int, shot_name: String) -> void:
+	var waited := 0
+	while hud.aim_help.texts().size() != count and waited < LEARN_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	if hud.aim_help.texts().size() != count:
+		_failures += 1
+		push_error("%s : aide inattendue (%s)" % [shot_name, hud.aim_help.texts()])
+	await _settle(LEARN_SETTLE_FRAMES)
+
+
+## _shot_ui, si --only la demande.
+func _shot_ui_wanted(shot_name: String) -> void:
+	if _wants([shot_name]):
+		await _shot_ui(shot_name)
 
 
 ## Jalon 8 : les pistes, sous la ligne du jour. La première (« casser ») ;

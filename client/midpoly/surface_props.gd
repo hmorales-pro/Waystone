@@ -24,6 +24,8 @@ const Kind := PropMeshes.Kind
 ## Floats par instance dans le tampon d'un MultiMesh : transformation 3 × 4,
 ## puis donnée personnalisée (couleur de l'instance, luminosité).
 const FLOATS_PER_INSTANCE := 16
+## Dénivelé au plus d'un coin à l'autre d'une colonne qui porte une pierre.
+const STONE_SLOPE_MAX := 1.2
 ## Sortes dessinées seulement de près (props_small_visibility ; les arbres
 ## habillés jusqu'à props_tree_visibility, le reste props_medium_visibility :
 ## voir WS.QUALITY_PRESETS).
@@ -227,13 +229,14 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = PropMeshes.get_mesh(mesh_kind)
+	mm.mesh = VisualSettings.allure().maillage_vegetal(mesh_kind) if VisualSettings.relief() else PropMeshes.get_mesh(mesh_kind)
 	mm.instance_count = buffer.size() / FLOATS_PER_INSTANCE
 	mm.buffer = buffer
 	var mmi := MultiMeshInstance3D.new()
 	mmi.set_meta("kind", kind)
 	mmi.multimesh = mm
-	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) else MidPolyStyle.props_material()
+	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) \
+		else (VisualSettings.allure().matiere_vegetaux() if VisualSettings.relief() else MidPolyStyle.props_material())
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # voir _set_chunk_shadows
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end
@@ -368,13 +371,18 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 			cells[Vector2i(cx, cz)] = cell
 			if cell.w != 0:
 				trunks[Vector2i(cell.x, cell.y)] = true
-				if cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
+				if not VisualSettings.relief() and cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
 					_plan_tree(shape, edits, prop_seed, cell, out)
+	var ground: ShownGround = null
+	if VisualSettings.relief():
+		ground = _read_ground(shape, edits, x0, z0, WS.PROPS_CHUNK)
 	for z in range(z0, z0 + WS.PROPS_CHUNK):
 		for x in range(x0, x0 + WS.PROPS_CHUNK):
 			if trunks.has(Vector2i(x, z)):
 				continue
-			var p := plan_column(shape, edits, prop_seed, x, z, density)
+			if ground != null and _semer(shape, edits, prop_seed, x, z, density, ground, out):
+				continue
+			var p := plan_column(shape, edits, prop_seed, x, z, density, ground)
 			if p.is_empty():
 				continue
 			_append(out, p["kind"], p["transform"], p["custom"])
@@ -389,11 +397,62 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 	return out
 
 
+## Sol montré (ShownGround) des `size` × `size` colonnes au coin (x0, z0).
+static func _read_ground(shape: WorldShape, edits: ChunkEdits, x0: int, z0: int, size: int) -> ShownGround:
+	ShownGround.prepare_tables()
+	var ground := ShownGround.new()
+	ground.read(shape, edits, x0, z0, size)
+	ground.build_faces()
+	return ground
+
+
+## Pied d'un élément posé en (x, z) sur la face que la grille met à la hauteur
+## `h` : sur le sol montré `ground`.
+static func _foot_y(shape: WorldShape, edits: ChunkEdits, ground: ShownGround, x: float, z: float, h: int) -> float:
+	var r := ground.top_range(floori(x), h, floori(z))
+	var y := ground.floor_below(x, z, r.y + WS.SHOWN_TOUCH)
+	if is_nan(y): # pan d'une colonne voisine, hors de cette fenêtre
+		y = ShownGround.floor_at(shape, edits, x, z, r.y + WS.SHOWN_TOUCH)
+	return (r.x + r.y) * 0.5 if is_nan(y) else y
+
+
+## Décors de la colonne (x, z) choisis par l'allure (Allure.semer), au pied sur
+## le sol montré `ground` ; faux si elle garde la répartition de base. Mêmes
+## conditions que plan_column.
+static func _semer(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int, density: int,
+		ground: ShownGround, out: Dictionary) -> bool:
+	var allure := VisualSettings.allure()
+	if not allure.seme() or not WorldShape.is_inside(x, z):
+		return false
+	var col := shape.column(x, z)
+	if col.x < WS.SEA_LEVEL:
+		return false
+	var c := ground.top_corners(x, col.x, z)
+	var pente := 1.0 - Vector3(c.x + c.z - c.y - c.w, 2.0, c.x + c.y - c.z - c.w).normalized().y
+	var liste := allure.semer(x, z, col, pente, WorldFeatures.hash2(prop_seed, x, z))
+	var e := edits.get_block(Vector3i(x, col.x - 1, z))
+	var above := edits.get_block(Vector3i(x, col.x, z))
+	if above < 0:
+		above = shape.block_at(x, col.x, z)
+	if (e >= 0 and e != col.z) or above != Blocks.AIR:
+		return true
+	if density < WS.PER_MILLE and WorldFeatures.hash2(prop_seed + WS.PROPS_DENSITY_SALT, x, z) % WS.PER_MILLE >= density:
+		return true
+	for d: Dictionary in liste:
+		var fx := 0.5 + float(d.get("dx", 0.0))
+		var fz := 0.5 + float(d.get("dz", 0.0))
+		var y := _foot_y(shape, edits, ground, x + fx, z + fz, col.x)
+		var b := Basis(Vector3.UP, float(d.get("angle", 0.0))).scaled(Vector3.ONE * float(d.get("echelle", 1.0)))
+		_append(out, d["kind"], Transform3D(b, Vector3(x + fx, y, z + fz)), d.get("couleur", Color(0, 0, 0, 1)))
+	return true
+
+
 ## Élément de la colonne (x, z) : {kind, transform, custom}, ou vide. Seulement
 ## sur le dessus d'origine de la colonne, intact, avec de l'air au-dessus
 ## (pas sous l'eau, pas sous une construction, pas au pied d'un tronc).
+## `shown` : sol montré du carré (relief sans cubes) ; nul : lu ici s'il le faut.
 static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int,
-		density: int = WS.PER_MILLE) -> Dictionary:
+		density: int = WS.PER_MILLE, shown: ShownGround = null) -> Dictionary:
 	if not WorldShape.is_inside(x, z):
 		return {}
 	# Éclaircie (réglage de qualité) : un tirage à part, toujours le même pour
@@ -452,14 +511,22 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 				kind = Kind.ROCK
 	if kind < 0:
 		return {}
+	if VisualSettings.relief():
+		if shown == null:
+			shown = _read_ground(shape, edits, x, z, 1)
+		if kind == Kind.ROCK or kind == Kind.PEBBLES:
+			var c := shown.top_corners(x, h, z)
+			if absf(c.w - c.x) > STONE_SLOPE_MAX or absf(c.y - c.z) > STONE_SLOPE_MAX:
+				return {} # une pierre ne tient pas dans une pente raide
 	custom.a = lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((r >> 13) & 0xFF) / 255.0)
 	var jx := (float((r >> 4) & 0xFF) / 255.0 - 0.5) * 2.0 * WS.PROPS_JITTER
 	var jz := (float((r >> 24) & 0x3F) / 63.0 - 0.5) * 2.0 * WS.PROPS_JITTER
 	var angle := float((r >> 10) & 0x3FF) / 1024.0 * TAU
 	var scale := lerpf(WS.PROPS_SCALE_MIN, WS.PROPS_SCALE_MAX, float((r >> 16) & 0xF) / 15.0)
 	var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
+	var foot := float(h) if shown == null else _foot_y(shape, edits, shown, x + 0.5 + jx, z + 0.5 + jz, h)
 	return {"kind": kind, "custom": custom,
-		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, h, z + 0.5 + jz))}
+		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, foot, z + 0.5 + jz))}
 
 
 ## Arbre `cell` (WorldFeatures.tree_cell) : un pan de tronc par bloc de bois

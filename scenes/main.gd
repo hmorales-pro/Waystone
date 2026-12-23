@@ -5,6 +5,7 @@ extends Control
 ## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
 ## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
 ## réglé au premier lancement (WorldSave.settle_body_choice).
+## « Touches » : la page de toutes les touches du jeu (KeysPanel).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Opacité des cartes de règles quand le monde existe (choix désactivé).
@@ -30,6 +31,8 @@ const CARD_RADIUS := 6
 
 ## « Mon Passeur » (AppearancePanel), par-dessus le menu.
 var appearance_panel: AppearancePanel
+## La page des touches, par-dessus le menu.
+var keys_panel: KeysPanel
 var _connecting := false
 ## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
 ## par un monde existant, dont le choix montre alors les règles).
@@ -37,6 +40,7 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 
 func _ready() -> void:
+	ScreenScale.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
@@ -78,6 +82,13 @@ func _ready() -> void:
 	appearance_panel.closed.connect(func(validated: bool) -> void:
 		if validated:
 			status_label.text = "Ton Passeur est prêt : on le verra ainsi dans tous les mondes.")
+	keys_panel = KeysPanel.new()
+	keys_panel.name = "KeysPanel"
+	add_child(keys_panel)
+	var balade: Label = $Center/Panel/Rules/BaladeCard/Box/Description
+	balade.text = KeyLabels.fill(balade.text)
+	%KeysButton.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
+	%KeysButton.pressed.connect(open_keys)
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	_refresh_status()
@@ -94,6 +105,20 @@ func open_appearance() -> void:
 	var nick := typed if not typed.is_empty() else Session.get_nickname()
 	var a := Session.get_appearance() if Session.has_appearance() else Appearance.from_nickname(nick)
 	appearance_panel.open(a, nick, Session.get_souvenirs().keys())
+
+
+## La page des touches, sans monde ouvert ; « Revoir l'aide » y vaut pour la
+## prochaine partie.
+func open_keys() -> void:
+	keys_panel.open(null, GestureLessons.new(Session))
+
+
+## La touche de la page des touches, quand on n'écrit pas dans un champ (il la
+## garde alors pour lui).
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_keys") and not appearance_panel.visible:
+		open_keys()
+		get_viewport().set_input_as_handled()
 
 
 func _world_name() -> String:

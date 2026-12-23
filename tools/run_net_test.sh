@@ -6,30 +6,59 @@ cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
 "$GODOT" --headless --editor --quit >/dev/null 2>&1
 
+here="$PWD"
 log_dir="$(mktemp -d)"
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=host --profil=test_hote >"$log_dir/host.log" 2>&1 &
-host_pid=$!
-sleep 2
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=client --profil=test_client >"$log_dir/client.log" 2>&1
-client_code=$?
-wait $host_pid
-host_code=$?
+result=0
 
-# Jalon 10 : second scénario, un monde en Voyage (corps du Passeur).
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=voyage_host --profil=test_hote >"$log_dir/voyage_host.log" 2>&1 &
-host_pid=$!
-sleep 2
-"$GODOT" --headless --path . -s tests/net_peer.gd -- --role=voyage_client --profil=test_client >"$log_dir/voyage_client.log" 2>&1
-voyage_client_code=$?
-wait $host_pid
-voyage_host_code=$?
+# Un scénario : l'hôte et le client, chacun dans son processus et son dossier du
+# jeu. Garde leurs sorties, et l'échec de l'un ou de l'autre dans `result`.
+#   scenario <nom> <rôles> <dossier de l'hôte> <dossier du client> [options…]
+scenario() {
+	local name="$1" roles="$2" host_dir="$3" client_dir="$4"
+	shift 4
+	"$GODOT" --headless --path "$host_dir" -s tests/net_peer.gd -- "--role=${roles}host" --profil=test_hote "$@" >"$log_dir/$name (hôte).log" 2>&1 &
+	local host_pid=$!
+	sleep 2
+	"$GODOT" --headless --path "$client_dir" -s tests/net_peer.gd -- "--role=${roles}client" --profil=test_client "$@" >"$log_dir/$name (client).log" 2>&1 || result=1
+	wait $host_pid || result=1
+}
 
-echo "--- hôte";   cat "$log_dir/host.log"
-echo "--- client"; cat "$log_dir/client.log"
-echo "--- hôte (Voyage)";   cat "$log_dir/voyage_host.log"
-echo "--- client (Voyage)"; cat "$log_dir/voyage_client.log"
-if grep -qE "SCRIPT ERROR|^ERROR:" "$log_dir/host.log" "$log_dir/client.log" "$log_dir/voyage_host.log" "$log_dir/voyage_client.log"; then
+# Une autre version du jeu, dans "$1" : celle-ci (liens vers ses dossiers) au
+# protocole "$2", avec un message de plus, rangé avant tous les autres, sur Game
+# (GameLink) et sur Game/Server (GameServer). Godot numérote les messages d'un
+# nœud par ordre alphabétique : tous ceux de ces deux nœuds sont décalés.
+other_version() {
+	local dir="$1" entry
+	mkdir "$dir"
+	for entry in .godot *; do
+		case "$entry" in
+			core | server) cp -R "$entry" "$dir/" ;;
+			*) ln -s "$here/$entry" "$dir/$entry" ;;
+		esac
+	done
+	sed "s/^const PROTOCOL_VERSION := .*/const PROTOCOL_VERSION := $2/" core/constants.gd >"$dir/core/constants.gd"
+	printf '\n\n@rpc("authority", "call_local", "reliable")\nfunc aaa_essai() -> void:\n\tpass\n' >>"$dir/core/game_link.gd"
+	printf '\n\n@rpc("any_peer", "call_local", "reliable")\nfunc aaa_essai() -> void:\n\tpass\n' >>"$dir/server/game_server.gd"
+}
+
+# Le jeu en Balade ; jalon 10 : un monde en Voyage (corps du Passeur).
+scenario "1 Balade" "" . .
+scenario "2 Voyage" "voyage_" . .
+
+# Deux versions du jeu : chacune est l'hôte à son tour.
+version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"
+next=$((version + 1))
+other_version "$log_dir/autre" "$next"
+scenario "3 hôte plus ancien" "version_" . "$log_dir/autre" "--hote=$version" "--invite=$next"
+scenario "4 hôte plus récent" "version_" "$log_dir/autre" . "--hote=$next" "--invite=$version"
+rm -r "$log_dir/autre"
+
+for log in "$log_dir"/*.log; do
+	echo "--- $(basename "$log" .log)"
+	cat "$log"
+done
+if grep -qE "SCRIPT ERROR|^ERROR:" "$log_dir"/*.log; then
 	echo "Erreur détectée dans la sortie de Godot." >&2
 	exit 1
 fi
-[ $host_code -eq 0 ] && [ $client_code -eq 0 ] && [ $voyage_host_code -eq 0 ] && [ $voyage_client_code -eq 0 ]
+exit $result

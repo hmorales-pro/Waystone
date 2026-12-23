@@ -71,12 +71,19 @@ static func key_name(e: InputEventKey) -> String:
 	var physical := e.physical_keycode
 	var label := physical if physical != KEY_NONE else e.keycode
 	# Le serveur d'affichage « headless » (tests) ne connaît pas le clavier.
-	if physical != KEY_NONE and DisplayServer.get_name() != "headless":
+	if physical != KEY_NONE and not is_digit_key(physical) and DisplayServer.get_name() != "headless":
 		var from_layout := DisplayServer.keyboard_get_label_from_physical(physical)
 		if from_layout != KEY_NONE:
 			label = from_layout
 	var text := OS.get_keycode_string(label)
 	return KEY_NAMES.get(text, text) if not text.is_empty() else NONE
+
+
+## Vrai pour les touches 1 à 9 et 0 de la rangée du haut : leur libellé est le
+## chiffre, sur tous les claviers (celui que donne la disposition serait, en
+## AZERTY, le signe écrit sans Maj : « & » pour la touche 1).
+static func is_digit_key(physical: Key) -> bool:
+	return physical >= KEY_0 and physical <= KEY_9
 
 
 ## `text` dont chaque « {action} » (action de l'InputMap) est remplacé par

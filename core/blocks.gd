@@ -50,8 +50,13 @@ const MOTHER_LIT := 26
 const FEATHER_CUSHION := 27
 const FELT := 28
 const SHELL_MOSAIC := 29
+# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1).
+# Blocs réservés (réglage « reserved ») : personne ne peut encore en avoir.
+const SAIL := 30
+const BUNK := 31
+const PASSAGE_STONE := 32
 
-const COUNT := 30
+const COUNT := 33
 
 ## Description de chaque bloc, indexée par id.
 ## - name : nom affiché
@@ -97,6 +102,11 @@ const COUNT := 30
 ## - family : famille d'outil du bloc (jalon 10), une clé texte ; l'outil de
 ##   cette famille (Items, « tool ») en prend plusieurs à la fois là où la
 ##   nature les a mis (core/tool_effects.gd). Sans outil, rien ne change.
+## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
+##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
+##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
+##   et une sauvegarde plus récente qui en contient les garde. Pour l'ouvrir :
+##   retirer ce réglage et l'ajouter à PLACEABLE
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
 	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false,
@@ -182,6 +192,21 @@ const DEFS := [
 		"look": "crafted",
 		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
 			Color("cfe6d2"), Color("8f9296")]}},
+	# Blocs du jalon 11, réservés ; motifs provisoires (leur habillage du style
+	# mid-poly viendra avec eux). Toile écrue : trois laizes cousues, une
+	# bande de renfort et ses bouts de corde.
+	{"key": "sail", "name": "Voile", "color": Color("ebe2cb"), "solid": true, "transparent": false,
+		"look": "crafted", "reserved": true,
+		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("5f7d8a")]}},
+	# Lit de planches : le matelas de feuilles, la couverture prune qui
+	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
+	{"key": "bunk", "name": "Couchette", "color": Color("b98f5c"), "top_color": Color("86607a"), "frame": Color("5b3f27"),
+		"solid": true, "transparent": false, "look": "crafted", "reserved": true,
+		"inlay": {"pattern": "bedding", "colors": [Color("86607a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
+	# Pierre moussue : un gué de pavés en arc, d'une base à l'autre.
+	{"key": "passage_stone", "name": "Pierre de passage", "color": Color("6f7f73"), "frame": Color("3d4a43"),
+		"mark": "passage", "mark_color": Color("dfe6c8"), "solid": true, "transparent": false, "look": "crafted",
+		"reserved": true},
 ]
 
 
@@ -341,7 +366,8 @@ static func light_sources() -> Array[int]:
 
 ## Blocs que le joueur peut avoir dans l'inventaire et poser, dans l'ordre
 ## d'affichage : tous sauf l'air, l'eau, le totem (illimité), le bloc
-## inconnu et les pierres de chemin (posées par le serveur seul).
+## inconnu, les pierres de chemin (posées par le serveur seul) et les blocs
+## réservés (is_reserved).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
 	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC]
 
@@ -359,12 +385,20 @@ static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
 
 
+## Vrai si le bloc est réservé à un jalon à venir (réglage « reserved »). S'il
+## y en a dans une sauvegarde, une version plus récente les y a mis : on les
+## garde comme un bloc inconnu (Inventory et Hotbar les mettent à part, sans
+## les montrer ; ceux qui sont posés ne se cassent pas, is_unbreakable).
+static func is_reserved(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("reserved", false)
+
+
 ## Vrai si le bloc ne se casse pas (réglage « unbreakable ») : le bloc
 ## inconnu (le casser effacerait son id d'origine, qu'une version plus
 ## récente ou le pack absent saura de nouveau lire) et les pierres de chemin
-## (elles restent à tous).
+## (elles restent à tous) ; et tout bloc réservé (rien ne le rendrait).
 static func is_unbreakable(id: int) -> bool:
-	return is_valid(id) and get_def(id).get("unbreakable", false)
+	return is_valid(id) and (get_def(id).get("unbreakable", false) or is_reserved(id))
 
 
 ## Vrai si on peut casser ce bloc (ni l'air, ni l'eau, ni un bloc incassable).

@@ -148,6 +148,10 @@ Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adouc
 
 Plus, si le style est fini à temps : l'avatar mid-poly animé (sinon au début du jalon 8).
 
+### Étape « relief sans cubes et allures »
+On creuse et on construit toujours en blocs, mais le sol ne montre plus de cubes : la même surface, coins déplacés (`world/shown_ground.gd`), devient des pentes. C'est l'affichage par défaut ; les cubes restent en repli (`--relief=0`, et d'office avec le moteur Compatibility). Ce qui se voit est rangé dans des « allures » (`client/allure/`), qui ne changent aucune règle.
+Règle des collisions : le Passeur marche sur le sol qu'il voit ; blocs, serveur, zones, bêtes et sauvegardes restent sur la grille, à un demi-bloc près en terrain plat. Deux joueurs aux affichages différents jouent ensemble. Ni règle, ni bloc, ni génération, ni message, ni sauvegarde ne changent (`WORLDGEN_VERSION` et protocole inchangés par cette étape).
+
 ### Étape « sauvegardes sûres » (1,5 jour) — faite
 Blocs inconnus conservés (chunks, inventaire, barre) au lieu d'être ignorés ; ids 0 à 1023 réservés au jeu de base, avec un test.
 Fait : un id de bloc inconnu (monde d'une version plus récente, pack absent) est gardé tel quel dans les chunks modifiés, réécrit à l'identique et envoyé tel quel aux joueurs ; il est montré en « caisse fantôme » (`Blocks.UNKNOWN`, cadre lilas et « ? »), que le serveur refuse de casser ou de remplacer en disant pourquoi. Les entrées inconnues de l'inventaire et de la barre sont gardées dans la sauvegarde du joueur, sans être montrées. Un chunk vraiment illisible est copié en `.corrompu` avant de pouvoir être écrasé. Le canal des voxels et les fichiers de chunks sont en 16 bits (ids jusqu'à 65 535). Format de sauvegarde inchangé (1) ; protocole 12.
@@ -168,6 +172,10 @@ Reporté : apprivoiser et monter une bête, équipement porté, objets dans la b
 ### Jalon 11 : transports avancés
 Radeau agrandissable (base mobile), puis chariot ou monture, puis montgolfière ou voilier ; pierre de passage qui relie ses propres totems, téléportation entre pierres de chemin (option du monde).
 
+### Étape « grandes créatures » (après le jalon 11, sans numéro)
+Trois créatures géantes et paisibles, une de chaque par monde : le dragon des cimes, endormi sous la mousse, que réveille la pierre de chemin la plus proche de lui quand on la rallume, et dont l'ombre passe ensuite sur l'île ; la tortue-île, un îlot qui se met en route quand on l'aborde ; le géant de mousse, qui traverse la forêt certaines nuits et s'arrête si on ne bouge plus près de lui. Elles donnent un moment et une page de carnet, jamais un objet, et ne changent jamais un bloc. Option du monde « Grandes créatures », cochée au départ.
+Conception : `docs/plan_creatures.md`. Les jalons 11 à 15 gardent leur numéro et leur contenu.
+
 ### Jalon 12 : ambiance sonore
 Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit ; chant des pierres de chemin.
 
@@ -183,6 +191,7 @@ Idée retenue pour plus tard, à concevoir le moment venu. On ajoute des préré
 - *Hardcore* (nom à choisir) : on peut mourir, et la mort coûte vraiment.
 
 Des options s'activent séparément :
+- « Dragons farouches », décochée partout au départ : le dragon des cimes défend sa montagne (vent et gravier, jamais de feu) contre qui insiste ; s'arrêter ou partir suffit toujours ; il ne casse jamais une construction et ne fait jamais perdre un Passeur (`docs/plan_creatures.md` §7) ;
 - bêtes qui peuvent mourir, la chasse qui abat (règle `waystone:hunting`, réservée sans code au jalon 10) ;
 - ennemis qui apparaissent pour voler ou pour tuer.
 
@@ -273,6 +282,7 @@ Jalon 0 : terrain plat en blocs affiché, joueur qui se déplace.
 
 - Taille finale du monde et distance d'affichage sur un Mac moyen
 - Style visuel : **mid-poly** (décidé), approche retenue au jalon 7 : prototype C « détails et végétation » avec l'eau de A et les blocs à motif de B
+- Relief : **sans cubes visibles** (décidé) : pentes et falaises au lieu de marches, allure « aventure peinte » choisie. Voir « Étape relief sans cubes » au §8
 - Nombre de joueurs visé en multi (2 à 4 ? 8 ? plus ?)
 - Combat : **oui** (décidé), au minimum les actions sur les animaux (jalon 10)
 - But du jeu, personnage et mods : **décidés** (§5 bis et `docs/but_personnage_mods.md`)

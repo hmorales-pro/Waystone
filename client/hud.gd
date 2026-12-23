@@ -9,6 +9,8 @@ extends CanvasLayer
 ## (offrande, relecture, écoute de la Pierre-Mère) et cartes de texte
 ## (fragments, relecture, écoute) ; piste des pierres (pas dans un monde
 ## sans pierres) et annonce aux anciens. Masquée tout entière en mode photo (P).
+## Touches : aide sous le viseur le temps d'apprendre à prendre et à poser
+## (AimHelp, GestureLessons), et la page de toutes les touches (KeysPanel).
 
 signal quit_requested
 ## « Revoir l'aurore » choisi dans le carnet (jalon 9) : le carnet se ferme,
@@ -72,6 +74,16 @@ var map_view: MapView
 var bag_panel: BagPanel
 ## Le carnet de route à l'écran (J).
 var journal_panel: JournalPanel
+## La page des touches.
+var keys_panel: KeysPanel
+## Aide sous le viseur, et les gestes que le joueur sait déjà faire (profil).
+var aim_help: AimHelp
+var lessons: GestureLessons
+## Faux : ni aide à apprendre, ni ligne de la page des touches (les réponses
+## aux clics sans effet restent ; tools/screenshot.gd, captures comparables).
+var learning_shown := true
+## Sous la piste, tant que l'aide sert : la touche de la page des touches.
+var _keys_line: HBoxContainer
 ## Roue des émotes (G maintenu, jalon 8).
 var emote_wheel: EmoteWheel
 ## Nombre de demandes du carnet envoyées au serveur (tests).
@@ -221,6 +233,7 @@ func _ready() -> void:
 	add_child(_slot_label)
 	_build_day_line()
 	_build_piste_line()
+	_build_keys_line()
 	_build_dawn_card()
 	_build_text_card()
 	_build_body_ui()
@@ -232,6 +245,10 @@ func _ready() -> void:
 	pause_box.add_child(_rules_label)
 	pause_box.move_child(_rules_label, %ResumeButton.get_index())
 	var session := _session()
+	lessons = GestureLessons.new(session)
+	aim_help = AimHelp.new()
+	aim_help.name = "AimHelp"
+	add_child(aim_help)
 	pistes_shown = session == null or session.get_pistes_shown()
 	_pistes_button = Button.new()
 	_pistes_button.name = "PistesButton"
@@ -258,6 +275,10 @@ func _ready() -> void:
 	journal_panel.aurora_requested.connect(func() -> void:
 		journal_panel.close_journal()
 		aurora_requested.emit())
+	keys_panel = KeysPanel.new()
+	keys_panel.name = "KeysPanel"
+	add_child(keys_panel)
+	keys_panel.closed.connect(_on_panel_closed)
 	emote_wheel = EmoteWheel.new()
 	emote_wheel.name = "EmoteWheel"
 	add_child(emote_wheel)
@@ -275,7 +296,7 @@ func _ready() -> void:
 		player.server.request_set_home.rpc_id(WS.SERVER_PEER_ID, id))
 	var home_button := Button.new()
 	home_button.name = "HomeButton"
-	home_button.text = "Retourner à ma base (H)"
+	home_button.text = "Retourner à ma base (%s)" % KeyLabels.of("go_home")
 	%QuitButton.get_parent().add_child(home_button)
 	%QuitButton.get_parent().move_child(home_button, %QuitButton.get_index())
 	home_button.pressed.connect(func() -> void:
@@ -297,6 +318,12 @@ func _ready() -> void:
 	photo_button.pressed.connect(func() -> void:
 		close_pause()
 		player.camera_rig.enter_photo())
+	var keys_button := Button.new()
+	keys_button.name = "KeysButton"
+	keys_button.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
+	pause_box.add_child(keys_button)
+	pause_box.move_child(keys_button, %ResumeButton.get_index() + 1)
+	keys_button.pressed.connect(open_keys)
 	_arms_button = Button.new()
 	_arms_button.name = "ArmsButton"
 	pause_box.add_child(_arms_button)
@@ -553,6 +580,18 @@ func _build_day_line() -> void:
 	line.add_child(_day_label)
 
 
+## « [T] toutes les touches », sous la piste, tant que le joueur apprend.
+func _build_keys_line() -> void:
+	_keys_line = InputGlyph.row(["toggle_keys"], WS.PISTE_FONT_SIZE + 4.0)
+	_keys_line.name = "KeysLine"
+	_keys_line.modulate.a = WS.PISTE_ALPHA
+	_keys_line.visible = false
+	var label := _outlined_label(WS.PISTE_FONT_SIZE)
+	label.text = "toutes les touches"
+	_keys_line.add_child(label)
+	top_left.add_child(_keys_line)
+
+
 func _build_dawn_card() -> void:
 	_dawn_card = VBoxContainer.new()
 	_dawn_card.name = "DawnCard"
@@ -759,6 +798,11 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory.changed.connect(_check_new_recipes)
 	remember_current_items()
 	inventory.changed.connect(_check_new_items)
+	player.interaction.block_taken.connect(_on_gesture_done.bind(GestureLessons.TAKE))
+	player.interaction.block_placed.connect(_on_gesture_done.bind(GestureLessons.PLACE))
+	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
+	player.interaction.refused.connect(aim_help.say)
+	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
 	player.notice_requested.connect(notify)
@@ -794,6 +838,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			and not pause_panel.visible and not player.waiting_for_terrain:
 		open_journal() # le carnet se ferme lui-même (il garde les touches tant qu'il est ouvert)
 		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_keys") and player != null and not base_panel.visible \
+			and not player.waiting_for_terrain:
+		open_keys() # de la pause aussi ; la page se ferme elle-même (elle garde les touches)
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("emote_menu") and can_open_emote_wheel():
 		emote_wheel.open() # elle se ferme elle-même (G relâché, 1 à 5, Échap)
 		get_viewport().set_input_as_handled()
@@ -814,9 +862,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_map_visible(false)
 		player.go_home()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and player != null and not pause_panel.visible \
-			and not base_panel.visible and not map_view.visible and not bag_panel.visible \
-			and not journal_panel.visible and not player.is_mouse_captured():
+	elif event is InputEventMouseButton and event.pressed and player != null and not is_panel_open() \
+			and not player.is_mouse_captured():
 		# Clic dans la fenêtre après un changement d'application : on reprend.
 		player.set_mouse_captured(true)
 
@@ -825,8 +872,13 @@ func _unhandled_input(event: InputEvent) -> void:
 ## ni carte ni pause, terrain chargé (le mode photo garde ses touches).
 func can_open_emote_wheel() -> bool:
 	var captured := player != null and (player.is_mouse_captured() or DisplayServer.get_name() == "headless")
-	return captured and not player.waiting_for_terrain and not player.controls_paused() and not pause_panel.visible \
-		and not base_panel.visible and not map_view.visible and not bag_panel.visible and not journal_panel.visible
+	return captured and not player.waiting_for_terrain and not player.controls_paused() and not is_panel_open()
+
+
+## Vrai si la pause, la carte ou un panneau est ouvert (jamais deux à la fois).
+func is_panel_open() -> bool:
+	return pause_panel.visible or base_panel.visible or map_view.visible or bag_panel.visible \
+		or journal_panel.visible or keys_panel.visible
 
 
 ## Panneau de la base `base_id` (E en visant son totem).
@@ -890,6 +942,17 @@ func open_journal() -> void:
 	player.server.request_journal.rpc_id(WS.SERVER_PEER_ID)
 
 
+## La page des touches : tout le reste se ferme (la pause aussi : en la fermant,
+## on revient au jeu), la souris est libérée.
+func open_keys() -> void:
+	pause_panel.visible = false
+	set_map_visible(false)
+	bag_panel.close_bag()
+	journal_panel.close_journal()
+	keys_panel.open(_rules if _rules != null else WorldRules.new(), lessons)
+	player.set_mouse_captured(false)
+
+
 ## Copie du carnet, découvertes, « un second pseudo est venu ? » et point
 ## d'arrivée, pour le carnet à l'écran (scenes/game.gd, à l'arrivée).
 func setup_journal(p_journal: Journal, p_discoveries: Discoveries, had_guests: Callable, arrival: Vector3) -> void:
@@ -907,8 +970,7 @@ func journal_updated() -> void:
 
 ## Un panneau se ferme : on reprend la souris si plus rien n'est ouvert.
 func _on_panel_closed() -> void:
-	if player != null and not pause_panel.visible and not map_view.visible and not base_panel.visible \
-			and not bag_panel.visible and not journal_panel.visible:
+	if player != null and not is_panel_open():
 		player.set_mouse_captured(true)
 
 
@@ -976,14 +1038,15 @@ func _process(delta: float) -> void:
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()
-	# Le carnet ouvert couvre presque tout l'écran : barre, viseur, aide et
-	# messages (qui passeraient sur ses onglets) reviennent à sa fermeture.
-	var reading := journal_panel.visible
+	# Le carnet ou la page des touches couvre presque tout l'écran : barre,
+	# viseur, aide et messages (qui passeraient dessus) reviennent ensuite.
+	var reading := journal_panel.visible or keys_panel.visible
 	_notifications.visible = not reading
 	crosshair.visible = not waiting and not reading
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
 	_hint.text = "" if reading else hint_text()
+	_update_aim_help(delta, waiting)
 	if _slot_label.visible:
 		_slot_label_time -= delta
 		_slot_label.visible = _slot_label_time > 0.0
@@ -1002,15 +1065,63 @@ func _process(delta: float) -> void:
 ## l'écran F3 (même coin) est ouvert.
 func _update_day_line(waiting: bool) -> void:
 	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible \
-		and not journal_panel.visible
+		and not journal_panel.visible and not keys_panel.visible
 	if not top_left.visible:
 		return
+	_keys_line.visible = learning_shown and not lessons.finished()
 	var minute := DayCycle.total_minutes(sky.time)
 	if minute == _day_line_minute:
 		return
 	_day_line_minute = minute
 	_day_label.text = DayCycle.day_line_text(sky.time)
 	_day_icon.time = sky.time
+
+
+# --- Apprendre à prendre et à poser --------------------------------------------------
+
+## Un bloc pris ou posé : l'appui compte (une fois), et ce que l'aide répondait
+## au clic d'avant ne vaut plus.
+func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
+	aim_help.clear_message()
+	if first:
+		lessons.succeeded(gesture)
+
+
+## Un clic sans bloc à portée : on le dit tant que le geste s'apprend, s'il n'y a
+## pas d'autre aide (bête, radeau…), jusqu'à ce qu'un bloc soit visé. Ensuite, le
+## clic dans le vide reste muet.
+func _on_aim_missed(placing: bool) -> void:
+	if learning_shown and hint_text().is_empty() \
+			and not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
+		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, func() -> bool: return player.interaction.target != null)
+
+
+func _update_aim_help(delta: float, waiting: bool) -> void:
+	var shown := not waiting and not is_panel_open() and not emote_wheel.visible and not player.controls_paused()
+	aim_help.place(player.camera_rig.mode == CameraRig.Mode.FIRST, not _hint.text.is_empty())
+	aim_help.update(delta, aim_gestures() if shown else ([] as Array[Dictionary]), shown)
+
+
+## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
+## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
+## affichée (barre du radeau, totem, pierre, bête). La main vide, on dit
+## comment avoir un bloc à poser, s'il y en a un.
+func aim_gestures() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var hand := player.interaction
+	if not learning_shown or lessons.finished() or hand.target == null or not hint_text().is_empty():
+		return out
+	if not lessons.knows(GestureLessons.TAKE) and hand.can_take_target():
+		out.append({"keys": ["break_block"], "text": "prendre"})
+	if not lessons.knows(GestureLessons.PLACE) and hand.can_place_at_target():
+		match hand.in_hand():
+			BlockInteraction.InHand.READY:
+				out.append({"keys": ["place_block"], "text": "poser : %s" % Blocks.get_display_name(hand.held_block())})
+			BlockInteraction.InHand.OTHER_SLOT:
+				out.append({"keys": ["slot_1", "à", "slot_9", "ou", "hotbar_next"], "text": "choisir un bloc à poser"})
+			BlockInteraction.InHand.BAG_ONLY:
+				out.append({"keys": ["toggle_bag"], "text": "choisir un bloc à poser"})
+	return out
 
 
 # --- Corps du Passeur (jalon 10, Voyage) -------------------------------------------
@@ -1083,13 +1194,14 @@ func _place_gauges(shown: bool) -> void:
 
 ## Ferme tout ce qui couvre l'écran ou garde les touches (évanouissement) :
 ## mode photo (une photo en cours finit d'abord), roue des émotes, sac,
-## carnet, carte, panneau de base.
+## carnet, page des touches, carte, panneau de base.
 func close_everything() -> void:
 	if player != null and is_instance_valid(player):
 		player.camera_rig.leave_photo()
 	emote_wheel.close()
 	bag_panel.close_bag()
 	journal_panel.close_journal()
+	keys_panel.close()
 	base_panel.close_panel()
 	set_map_visible(false)
 
@@ -1209,9 +1321,9 @@ func _check_new_recipes() -> void:
 			_recipes_known[key] = true
 			names.append(Recipes.get_display_name(Recipes.find(key)))
 	if names.size() == 1:
-		notify("Nouvelle recette possible : %s (Tab)" % names[0])
+		notify("Nouvelle recette possible : %s (%s)" % [names[0], KeyLabels.of("toggle_bag")])
 	elif names.size() > 1:
-		notify("Nouvelles recettes possibles : %s (Tab)" % ", ".join(names))
+		notify("Nouvelles recettes possibles : %s (%s)" % [", ".join(names), KeyLabels.of("toggle_bag")])
 
 
 ## Tient pour connus les objets que l'inventaire contient déjà : à l'arrivée,
@@ -1264,7 +1376,7 @@ static func item_notice(key: String, n: int) -> String:
 ## Nom affiché pour la case `i` de la barre.
 func slot_name(i: int) -> String:
 	var id := player.interaction.hotbar.slots[i]
-	return "case vide (Tab : sac)" if id == Blocks.AIR else Blocks.get_display_name(id)
+	return "case vide (%s : sac)" % KeyLabels.of("toggle_bag") if id == Blocks.AIR else Blocks.get_display_name(id)
 
 
 ## Textes des cases de la barre (pour les tests) : nombre de blocs ou "".

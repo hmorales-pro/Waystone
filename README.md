@@ -39,6 +39,7 @@ Ce qui existe :
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).
 - Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp, coussin de plumes, feutre, mosaïque de nacre). Atlas généré par code.
 - Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
+- Relief sans cubes (affichage par défaut, `client/relief/`) : le sol naturel devient des pentes et des falaises, sur lesquelles on marche vraiment ; on creuse et construit toujours bloc par bloc, et les ouvrages gardent leurs cubes. `--relief=0` rend le sol en cubes.
 - Joueur à la première personne avec collisions, saut, course, vol libre (selon les règles du monde), nage.
 - Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main, ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, son apparence et ses émotes passent en plus par le réseau. En vue subjective, on voit son bras droit (et le bloc tenu) et son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
 - **Mon Passeur** (bouton du menu, à côté du pseudo) : carrure (3), coupe (3), peau (6), cheveux (6), manteau, écharpe et pantalon (16 couleurs), souvenir porté (parmi ceux rapportés), avec un aperçu en 3D qui tourne (on le fait tourner à la souris). « Au hasard » ne tire que des tenues où l'écharpe se détache du manteau (sinon un simple avertissement le signale) ; « Allure de mon pseudo » revient à l'allure tirée du pseudo, celle de qui n'a rien choisi. L'apparence est gardée dans le profil (`user://profil.cfg`), envoyée en entrant dans un monde, vérifiée par le serveur (un choix inconnu reprend l'allure du pseudo) et jamais sauvegardée dans le monde : on a le même Passeur partout.
@@ -46,7 +47,7 @@ Ce qui existe :
 - **Souvenirs** : chaque contrée terrestre notée au carnet rapporte une petite pièce — gland de bois (forêt), chapeau de paille (plaine), brin de mousse luisante (marais), plume de crête (montagne), collier de coquillages (plage). Ils sont gardés dans le profil, d'un monde à l'autre ; on en porte un au choix dans « Mon Passeur » (ceux qu'on n'a pas encore rapportés sont grisés), les autres le voient à la prochaine entrée dans un monde. Purement décoratif.
 - **Émotes** (maintenir **G**) : une roue de cinq émotes, Saluer, Montrer, Applaudir, S'asseoir, Regarder les étoiles ; la souris choisit (la vue ne tourne pas), relâcher **G** la joue, le centre annule, les touches 1 à 5 aussi. Jouée tout de suite chez soi, vérifiée par le serveur (une à la fois, pas assis à la barre) puis montrée aux autres. S'asseoir et regarder les étoiles durent jusqu'au premier pas (la vue passe en troisième personne en attendant) ; un joueur qui arrive voit ceux qui sont déjà assis.
 - **Carnet de route** (**J**) : tenu par le serveur, il note ce qu'on découvre (contrées traversées, matières ramassées, savoir-faire, pierres, bêtes, voyages), avec une page par entrée, des indices pour les recettes et « découvert d'abord par… » le premier joueur du monde. Pas de pourcentage ni de récompense : c'est un journal de voyage. Les textes sont des données (`content/waystone/carnet.json`). Une notification « Carnet : … » s'affiche à chaque entrée nouvelle.
-- **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (ramasser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
+- **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (prendre et poser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
 - **Compteur de jours** : « Jour N · moment » en haut à gauche ; à chaque lever du soleil, une carte « Jour N » au milieu de l'écran.
 - **Règles du monde**, choisies à la création (menu) et gardées dans `world.json` : *Balade* (par défaut, et pour les mondes d'avant le jalon 8) permet le vol libre ; *Voyage* ne le permet pas (F refusé, et le serveur ne laisse pas filer plus vite qu'en courant) et ajoute les forces et l'appétit (voir plus bas). Un monde existant montre ses règles dans le menu sans pouvoir les changer ; seule exception, un monde *Voyage* d'avant le jalon 10 propose une seule fois de rester « Voyage sans forces ni appétit ».
 - **Bêtes** (jalon 10) : huit espèces, chacune chez elle. Le serveur les simule autour des joueurs : tout le monde voit les mêmes au même endroit. Les troupeaux viennent de la seed, un vit près du départ ; rien n'en est sauvegardé.
@@ -106,6 +107,10 @@ Ce qui existe :
 
 ## Contrôles
 
+L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui de la case choisie**. Tant qu'on apprend, le jeu le rappelle sous le viseur ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi (viser trop loin : seulement le temps d'apprendre). Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
+
+Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et la case se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette). Sur un écran Retina, l'interface grandit avec la fenêtre : agrandie ou en plein écran, les textes retrouvent leur taille normale.
+
 | Touche | Action |
 |---|---|
 | Z Q S D (W A S D en QWERTY) | se déplacer |
@@ -114,8 +119,8 @@ Ce qui existe :
 | Maj | courir |
 | Ctrl | descendre en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
-| Clic gauche | casser un bloc (maintenir pour enchaîner) ; sur une bête : la faire fuir |
-| Clic droit | poser le bloc choisi |
+| Clic gauche | prendre le bloc visé (maintenir pour enchaîner) ; sur une bête : la faire fuir |
+| Clic droit | poser le bloc de la case choisie (maintenir pour enchaîner) |
 | 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
 | Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
 | E (en visant un totem) | gérer la base |
@@ -130,6 +135,7 @@ Ce qui existe :
 | P | mode photo (Z Q S D, souris, Espace / Ctrl : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
 | B | appeler son radeau sur l'eau visée |
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
+| T | page des touches (« Revoir l'aide » y remet l'aide sous le viseur) |
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |
 | Échap | pause : reprendre, ou sauvegarder et revenir au menu |
 
@@ -141,6 +147,8 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 |---|---|
 | `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` pour un GPU modeste (Mac ancien) : moins de végétation et moins loin, ni arêtes soulignées, ni occlusion d'écran, ni halo. `haute` : toute la végétation, ombres de tous les arbres |
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
+| `--relief=0` | sol en cubes, comme avant (repli ; pris d'office avec le moteur Compatibility) |
+| `--allure=nom` | une autre allure de `client/allure/` |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 
 ```bash
@@ -197,7 +205,7 @@ Test réseau à deux processus (un hôte et un client sur la même machine) :
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_net_test.sh
 ```
 
-Il vérifie que le client reçoit le monde et les modifications, que son relief est identique à celui de l'hôte, que chacun voit l'autre avec son pseudo et le voit bouger, que les blocs cassés sont partagés, que le radeau de l'hôte est visible à l'arrivée du client puis se déplace chez lui, que les bases sont partagées (l'hôte invite le client, le client fonde la sienne et y rentre avec H), que la barre et l'artisanat passent par le serveur, que l'heure du monde arrive avec le monde puis recale l'horloge du client, qu'un joueur qui se reconnecte retrouve son inventaire, et que chacun voit l'autre creuser et le bloc qu'il tient (le Passeur). Il vérifie aussi que les deux voient les mêmes bêtes et que chacun reçoit son présent. Un second scénario, dans un monde *Voyage*, porte sur le corps : chute, évanouissement sans rien perdre, repas.
+Il vérifie que le client reçoit le monde et les modifications, que son relief est identique à celui de l'hôte, que chacun voit l'autre avec son pseudo et le voit bouger, que les blocs cassés sont partagés, que le radeau de l'hôte est visible à l'arrivée du client puis se déplace chez lui, que les bases sont partagées (l'hôte invite le client, le client fonde la sienne et y rentre avec H), que la barre et l'artisanat passent par le serveur, que l'heure du monde arrive avec le monde puis recale l'horloge du client, qu'un joueur qui se reconnecte retrouve son inventaire, et que chacun voit l'autre creuser et le bloc qu'il tient (le Passeur). Il vérifie aussi que les deux voient les mêmes bêtes et que chacun reçoit son présent. Un second scénario, dans un monde *Voyage*, porte sur le corps : chute, évanouissement sans rien perdre, repas. Enfin, il fait se parler deux versions différentes du jeu (la seconde est une copie faite pour l'occasion), chacune étant l'hôte à son tour : l'invité doit lire « Version du jeu différente de celle de l'hôte », avec les deux numéros.
 
 **Deux joueurs sur la même machine** (pour essayer le multi seul) : lancer chaque copie avec un profil différent, sinon elles ont le même pseudo et le même jeton.
 
@@ -225,7 +233,8 @@ core/      constantes (WS), blocs, objets, recettes, barre, cycle jour/nuit,    
 server/    serveur autoritaire, sauvegarde, radeaux, bases, heure, carnet,     serveur
            pierres de chemin, bêtes, glanage
 client/    joueur, interface, carte, sac, carnet, caméras, ciel, lumières,      client
-           style mid-poly (client/midpoly/), avatar (client/avatar/),
+           style mid-poly (client/midpoly/), relief sans cubes
+           (client/relief/), allures (client/allure/), avatar (client/avatar/),
            bêtes (client/animals/), jauges, Mon Passeur, roue des émotes,
            réglages
 world/     forme du monde (seed), générateur voxel, blocs, pierres et           les deux

@@ -92,12 +92,20 @@ func continentalness(x: int, z: int) -> float:
 	return lerpf(-1.0, c, edge_factor(x, z))
 
 
-## Tout le calcul d'une colonne : Vector3i(hauteur, biome, bloc du dessus).
-## La hauteur est le nombre de blocs pleins : le plus haut est en y = h - 1.
-## Hors du monde : (0, OCEAN, AIR).
+## Colonne : Vector3i(hauteur, biome, bloc du dessus), voir column_f.
 func column(x: int, z: int) -> Vector3i:
+	var c := column_f(x, z)
+	return Vector3i(int(c.x), int(c.y), int(c.z))
+
+
+## Tout le calcul d'une colonne : Vector4(hauteur, biome, bloc du dessus, part
+## de bloc). La hauteur est le nombre de blocs pleins : le plus haut est en
+## y = h - 1. La part de bloc (0 à 1) est ce que l'arrondi de la hauteur a
+## coupé : elle ne sert qu'à la hauteur MONTRÉE (ShownGround), jamais à un bloc.
+## Hors du monde : (0, OCEAN, AIR, 0).
+func column_f(x: int, z: int) -> Vector4:
 	if not is_inside(x, z):
-		return Vector3i(0, Biomes.OCEAN, Blocks.AIR)
+		return Vector4(0, Biomes.OCEAN, Blocks.AIR, 0.0)
 	# continentalness(), recopiée ici : la fonction est appelée pour chaque colonne.
 	var c := lerpf(-1.0, _continent.get_noise_2d(x, z) * WS.CONTINENT_SCALE + WS.CONTINENT_BIAS,
 		edge_factor(x, z))
@@ -116,13 +124,14 @@ func column(x: int, z: int) -> Vector3i:
 				/ (1.0 - WS.ISLAND_THRESHOLD), 0.0, 1.0) * band
 			ocean_h = minf(ocean_h + bump * WS.ISLAND_FLANK, float(WS.SEA_LEVEL + WS.ISLAND_HEIGHT))
 		var oh := clampi(int(floor(ocean_h)), 1, WS.TERRAIN_MAX_Y)
+		var ofr := clampf(ocean_h - oh, 0.0, 1.0)
 		if oh < WS.SEA_LEVEL:
-			return Vector3i(oh, Biomes.OCEAN, Blocks.SAND)
+			return Vector4(oh, Biomes.OCEAN, Blocks.SAND, ofr)
 		if oh <= WS.SEA_LEVEL + WS.BEACH_BIOME_SAND_HEIGHT:
-			return Vector3i(oh, Biomes.BEACH, Blocks.SAND)
+			return Vector4(oh, Biomes.BEACH, Blocks.SAND, ofr)
 		var dry := _humidity.get_noise_2d(x, z) <= WS.PLAINS_HUM_MAX
 		var ob := Biomes.PLAINS if dry else Biomes.FOREST
-		return Vector3i(oh, ob, _top_block(ob, oh, _detail.get_noise_2d(x, z) if dry else 0.0))
+		return Vector4(oh, ob, _top_block(ob, oh, _detail.get_noise_2d(x, z) if dry else 0.0), ofr)
 
 	# Terre : collines + montagnes (bruit « ridged » qui forme des crêtes).
 	var hills := _hills.get_noise_2d(x, z)
@@ -151,7 +160,8 @@ func column(x: int, z: int) -> Vector3i:
 	# Transition côte : on adoucit autour de c = 0 pour former des plages.
 	var land_t := smoothstep(WS.COAST_START, WS.COAST_END, c)
 	var coast_h := lerpf(ocean_h, float(WS.SEA_LEVEL + 1), smoothstep(WS.COAST_START, 0.0, c))
-	var h := clampi(int(floor(lerpf(coast_h, land_h, land_t))), 1, WS.TERRAIN_MAX_Y)
+	var hf := lerpf(coast_h, land_h, land_t)
+	var h := clampi(int(floor(hf)), 1, WS.TERRAIN_MAX_Y)
 
 	# Biome, puis bloc du dessus.
 	var biome: int
@@ -167,7 +177,7 @@ func column(x: int, z: int) -> Vector3i:
 			d = _detail.get_noise_2d(x, z)
 	else:
 		biome = Biomes.FOREST
-	return Vector3i(h, biome, _top_block(biome, h, d))
+	return Vector4(h, biome, _top_block(biome, h, d), clampf(hf - h, 0.0, 1.0))
 
 
 ## Bloc du dessus d'une colonne selon son biome, sa hauteur et le détail local.

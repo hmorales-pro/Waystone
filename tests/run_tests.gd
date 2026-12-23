@@ -72,6 +72,8 @@ const BODY_DROP_MIN_DISTANCE := 12
 ## Totem de la base des tests du corps : à l'est de l'arrivée (hors de la
 ## zone de la Pierre-Mère).
 const BODY_BASE_OFFSET := 33
+## Dossiers des scripts du jeu, pour les tests qui les relisent tous.
+const GAME_SCRIPT_DIRS: Array[String] = ["res://client", "res://scenes", "res://core", "res://server", "res://world", "res://vehicles"]
 ## Messages du serveur vers un joueur (GameLink), tels que Godot les règle :
 ## « nom(argument: type) : mode, appel chez soi, fiabilité, canal », dans
 ## l'ordre où il les numérote. Une ligne ajoutée, retirée ou changée ici change
@@ -89,10 +91,8 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
 	"receive_fainted(home: Vector3, base_name: String, where: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_hello(info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_home(base_id: int) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
-	"receive_join_refused(reason: String) : authority, call_local, reliable, 0",
 	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_fact(cat: String, key: String, fact: String, day: int) : authority, call_local, reliable, 0",
@@ -109,6 +109,15 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
+]
+## Messages de l'accueil (WelcomeLink), au même format. Cette liste ne change
+## JAMAIS, même avec un protocole de plus : c'est par eux que deux versions
+## différentes du jeu se disent qu'elles le sont.
+const WELCOME_MESSAGES: Array[String] = [
+	"receive_hello(info: Dictionary) : authority, call_local, reliable, 0",
+	"receive_join_refused(reason: String) : authority, call_local, reliable, 0",
+	"request_hello() : any_peer, call_local, reliable, 0",
+	"request_join(data: Dictionary) : any_peer, call_local, reliable, 0",
 ]
 
 var _failures := 0
@@ -145,6 +154,9 @@ func _run() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
+	_test("blocs réservés (voile, couchette, pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
+	_test("blocs réservés : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_reserved_blocks_save)
+	_test("sels du tirage au sort : tous différents, trois réservés", _test_salts)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
 	_test("pierres de chemin : emplacements purs (fils, valeurs figées, banc)", _test_waystone_sites_pure)
 	_test("pierres de chemin : emplacements sur %d graines (équilibre, proximité, sites, offrandes, Mère)" % WAYSTONE_SITES_SEEDS,
@@ -254,6 +266,9 @@ func _run() -> void:
 	_test("lumières : seuls des blocs posés éclairent", _test_light_sources)
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("messages du serveur : déclarés une seule fois (GameLink), liste figée", _test_game_link)
+	_test("accueil : ses quatre messages seuls sur leur nœud, pour toujours (WelcomeLink)", _test_welcome_link)
+	_test("demandes des joueurs : chacune commence par GameServer._admit", _test_requests_admitted)
+	_test("demandes des joueurs : admises d'un joueur entré, partie en cours, joueur local compris", _test_admit)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
 	_test("modifications : coordonnées et registre", _test_chunk_edits)
@@ -277,7 +292,15 @@ func _run() -> void:
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
 	_test("style mid-poly : apparences des blocs, atlas du style sans grain", _test_block_looks)
 	_test("style mid-poly : pierres de minerai lisibles, icônes des blocs", _test_ore_stones_and_icons)
-	_test("style mid-poly : éléments décoratifs sur sol intact, déterministes", _test_surface_props)
+	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
+	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
+	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
+	_test("sol montré : sauvegardes inchangées, une partie en cubes et une en relief écrivent la même chose", _test_shown_saves)
+	_test("cubes (--relief=0) : éléments décoratifs sur sol intact, déterministes", _with_relief.bind(false, _test_surface_props))
+	_test("relief sans cubes : éléments décoratifs au pied sur le sol montré, sol intact, déterministes",
+		_with_relief.bind(true, _test_surface_props_relief))
+	_test("relief sans cubes : arbres entiers, entamés, abattus, déterministes", _test_forest)
+	_test("relief sans cubes : ce que porte la bibliothèque du terrain (sol, feuillage, ouvrages)", _test_world_library)
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
@@ -302,6 +325,9 @@ func _run() -> void:
 	_test("carnet : pistes (ordre, sauts, soir, fin)", _test_next_piste)
 	_test("carnet : content/waystone/carnet.json complet et en clés texte", _test_carnet_content)
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
+	_test("page des touches : toutes les actions, rien en dur, selon le monde ; dessins", _test_keys_page)
+	_test("écran Retina : l'interface grandit avec la fenêtre, pas la vitesse du regard", _test_screen_scale)
+	_test("aide sous le viseur : apprise, gardée dans le profil, à revoir, profil illisible intact", _test_gesture_lessons)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
 	_test("carnet à l'écran : construit et rempli sans affichage (vide, complet, inconnues)", _test_journal_panel_build)
 	_test("pierres de chemin : onglet Pierres (Mère en mots, pages au crayon, fragments, rallumage daté)",
@@ -314,6 +340,8 @@ func _run() -> void:
 		_test_waystone_beams_styles)
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
+	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
+	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
@@ -342,6 +370,7 @@ func _run() -> void:
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
 	await _test_async("bases : totem, zone protégée, panneau, retour à la base, carte", _test_solo_bases)
 	await _test_async("bases : sauvegardées avec le monde", _test_solo_bases_reload)
+	await _test_async("prendre et poser : la case suit la main vide, refus dits une fois, aide, page des touches", _test_solo_learning)
 	await _test_async("barre de 9 cases et sac (Tab)", _test_solo_hotbar_bag)
 	await _test_async("barre : envoyée au serveur et sauvegardée avec le joueur", _test_hotbar_saved)
 	await _test_async("artisanat : serveur, établi ou totem, refus, sac", _test_solo_craft)
@@ -356,6 +385,10 @@ func _run() -> void:
 	await _test_async("souvenirs en partie : gagnés à la contrée, vétéran, profil, Mon Passeur, serveur", _test_solo_souvenirs)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
 	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
+	await _test_async("relief sans cubes en partie : pente montée et descendue, chute, sol absent, casser, poser, branche basse",
+		_test_solo_slopes)
+	await _test_async("partie solo en cubes (--relief=0) : départ, casser, poser, refus, boules de feuillage et leurs ombres",
+		_test_solo_cubes)
 	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
 	_stop_game()
 
@@ -978,7 +1011,7 @@ func _test_block_ids() -> void:
 	var first := ["air", "stone", "dirt", "grass", "sand", "water", "planks", "totem"]
 	for id in first.size():
 		check(Blocks.DEFS[id]["key"] == first[id], "id %d toujours « %s »" % [id, first[id]])
-	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 30, "30 blocs")
+	check(Blocks.COUNT == Blocks.DEFS.size() and Blocks.COUNT == 33, "33 blocs")
 	check(Blocks.UNKNOWN == 21 and Blocks.DEFS[Blocks.UNKNOWN]["key"] == "unknown", "bloc inconnu : id 21 figé")
 	var stones := ["waystone_foot", "waystone_dormant", "waystone_lit", "mother_dormant", "mother_lit"]
 	for i in stones.size():
@@ -989,6 +1022,10 @@ func _test_block_ids() -> void:
 	for i in from_beasts.size():
 		check(Blocks.DEFS[27 + i]["key"] == from_beasts[i], "id %d toujours « %s » (jalon 10)" % [27 + i, from_beasts[i]])
 	check(Blocks.FEATHER_CUSHION == 27 and Blocks.FELT == 28 and Blocks.SHELL_MOSAIC == 29, "ids du jalon 10 figés")
+	var for_later := ["sail", "bunk", "passage_stone"]
+	for i in for_later.size():
+		check(Blocks.DEFS[30 + i]["key"] == for_later[i], "id %d toujours « %s » (jalon 11)" % [30 + i, for_later[i]])
+	check(Blocks.SAIL == 30 and Blocks.BUNK == 31 and Blocks.PASSAGE_STONE == 32, "ids du jalon 11 figés")
 	check(Blocks.LOG == 8 and Blocks.SNOW == 14 and Blocks.CAMPFIRE == 20, "ids du jalon 6 figés")
 	var keys := {}
 	var tiles := {}
@@ -1011,11 +1048,12 @@ func _test_block_ids() -> void:
 		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
-	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu et les
-	# cinq blocs des pierres de chemin (posés par le serveur seul) ; les
-	# planches en font partie.
+	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu, les
+	# cinq blocs des pierres de chemin (posés par le serveur seul) et les
+	# trois blocs réservés ; les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
-		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
+		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
+		Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1041,6 +1079,191 @@ func _test_block_ids() -> void:
 		"verre transparent et solide")
 
 
+## Les trois blocs du jalon 11, posés d'avance dans la table (ids 30 à 32) :
+## connus et solides, mais personne ne peut encore en avoir, en poser ni en
+## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
+## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
+## tuiles.
+func _test_reserved_blocks() -> void:
+	var ids: Array[int] = [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
+	var names := ["Voile", "Couchette", "Pierre de passage"]
+	for id in Blocks.COUNT:
+		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
+	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
+	for i in ids.size():
+		var id := ids[i]
+		var key := Blocks.text_key(id)
+		check(Blocks.get_display_name(id) == names[i] and Blocks.id_of(key) == id and Blocks.shown(id) == id, "%s : connu, « %s »" % [key, names[i]])
+		check(Blocks.is_solid(id) and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and Blocks.light_of(id).is_empty()
+			and not Blocks.is_emissive(id), "%s : solide, fabriqué, n'éclaire pas" % key)
+		check(not Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and not Blocks.is_replaceable(id)
+			and Blocks.is_unbreakable(id) and not Blocks.is_breakable(id), "%s : ni posable, ni remplaçable, ni cassable" % key)
+		for r: Dictionary in Recipes.LIST:
+			check(not Items.same_entry(r["out"], id) and Recipes.ingredient_count(r, id) == 0, "recette %s sans %s" % [r["key"], key])
+		check(Biomes.biome_of_resource(id) < 0 and Blocks.glean_of(id).is_empty() and Blocks.family_of(id).is_empty()
+			and not Journal.is_material(id) and not CarnetContent.has_entry(Journal.MATIERES, key), "%s : ni ressource, ni matière du carnet" % key)
+		# Sac, barre et main : rien n'y entre.
+		var inv := Inventory.new()
+		check(not inv.can_add_entry(id) and inv.add_entry(id, 5) == 0 and inv.to_save().is_empty(), "%s : pas dans le sac" % key)
+		var bar := Hotbar.new()
+		check(not bar.assign(4, id) and Hotbar.sanitize([id, key]) == Hotbar.sanitize([]), "%s : pas dans la barre" % key)
+		var p := ServerPlayer.new(5, "Zoe", "")
+		p.set_held_choice(id)
+		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
+	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
+	# quels, jamais envoyés au joueur.
+	var stored := {"waystone:sail": 3, "waystone:bunk": 1, "32": 2, "waystone:stone": 4}
+	var bag := Inventory.new()
+	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
+	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.SAIL) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
+	var ground := Blocks.text_key(Blocks.AIR)
+	var slots := ["waystone:stone", "waystone:sail", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
+	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
+		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
+	_check_painted_tiles(ids)
+	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
+	# Ancien style : un bloc de plus ne change pas le grain des autres tuiles
+	# (pixels relevés avant ces trois blocs, à une unité près).
+	var plain := BlockLibrary.build_atlas_image()
+	var seen := {Vector2i(0, 15): Color8(125, 87, 52), Vector2i(9, 9): Color8(118, 82, 49), Vector2i(15, 2): Color8(109, 173, 82)}
+	var bark := {Vector2i(0, 15): Color8(82, 57, 33), Vector2i(9, 9): Color8(111, 77, 44), Vector2i(15, 2): Color8(112, 78, 45)}
+	for tile: Array in [[BlockLibrary.TILE_GRASS_SIDE, seen], [BlockLibrary.TILE_LOG_SIDE, bark]]:
+		for at: Vector2i in tile[1]:
+			var got := plain.get_pixelv((tile[0] as Vector2i) * BlockLibrary.TILE_PX + at)
+			var want: Color = tile[1][at]
+			check(maxf(maxf(absf(got.r - want.r), absf(got.g - want.g)), absf(got.b - want.b)) < 1.5 / 255.0,
+				"ancien style : grain inchangé, tuile %s en %s (%s, %s attendu)" % [tile[0], at, got, want])
+
+
+## Un monde du jalon 10 (table de 30 blocs) reçoit les trois ids sans que rien
+## d'autre ne change ; les blocs réservés d'un monde plus récent se montrent et
+## restent ; un monde né avec un autre bloc sous l'un de ces ids ne s'ouvre
+## pas, et reste intact.
+func _test_reserved_blocks_save() -> void:
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	DirAccess.make_dir_recursive_absolute(save.chunks_dir())
+	var chunk := Vector3i(3, 5, 7)
+	var path := save.chunks_dir().path_join(ChunkEdits.chunk_key(chunk) + ".bin")
+	var before := _chunk_bytes({0: Blocks.AIR, 5: Blocks.LANTERN, 9: Blocks.FEATHER_CUSHION, 10: Blocks.SHELL_MOSAIC})
+	_write_bytes(path, before)
+	var old := _read_world_json()
+	for id: int in [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]:
+		check(old["blocks"].erase(Blocks.text_key(id)), "table d'avant : sans %s" % Blocks.text_key(id))
+	_write_world_json(old)
+	var opened := WorldSave.load_or_create(TEST_WORLD, 1)
+	check(opened != null and opened.world_seed == TEST_SEED and opened.blocks_unknown.is_empty(), "monde du jalon 10 : ouvert")
+	var edits := opened.load_chunk_edits()
+	check(opened.store_chunk_edits(edits) == OK and FileAccess.get_file_as_bytes(path) == before and edits.get_unknown_count() == 0,
+		"ses blocs : octet pour octet")
+	var now := _read_world_json()
+	check(SaveData.as_read(now["blocks"]) == Blocks.name_table(), "sa table reçoit les trois blocs")
+	for d: Dictionary in [old, now]:
+		d.erase("blocks")
+		d.erase("last_played_at")
+	check(now == old, "le reste de world.json : inchangé (%s)" % now)
+	# Monde du jalon 11 : une voile posée se montre et reste, le chunk se
+	# réécrit avec elle.
+	var newer := _chunk_bytes({0: Blocks.STONE, 7: Blocks.SAIL, 8: Blocks.PASSAGE_STONE})
+	_write_bytes(path, newer)
+	edits = opened.load_chunk_edits()
+	var origin := chunk * WS.CHUNK_SIZE
+	check(edits.get_block(origin + ChunkEdits.index_to_local(7)) == Blocks.SAIL and edits.get_unknown_count() == 0
+		and edits.encode_chunk(chunk) == newer, "monde plus récent : la voile est une voile, réécrite telle quelle")
+	# Un autre bloc sous l'id 30 (branche d'essai) : refusé, rien d'écrit.
+	var clash := _read_world_json()
+	clash["blocks"].erase("waystone:sail")
+	clash["blocks"]["waystone:essai"] = Blocks.SAIL
+	_write_world_json(clash)
+	var json_path := WorldSave.world_dir(TEST_WORLD).path_join("world.json")
+	var bytes := FileAccess.get_file_as_bytes(json_path)
+	check(WorldSave.load_or_create(TEST_WORLD, 1) == null and "table de blocs incompatible" in WorldSave.last_open_error
+		and FileAccess.get_file_as_bytes(json_path) == bytes, "autre bloc sous l'id 30 : monde refusé, intact")
+	_cleanup_test_world()
+
+
+func _write_bytes(path: String, data: PackedByteArray) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(data)
+	f.close()
+
+
+## Sels de WorldShape.derive_seed : toutes les constantes WS.…_SALT, celles à
+## venir comprises, et ceux du relief (des nombres écrits dans WorldShape) sont
+## différents ; tout autre sel est une de ces constantes, et chacune ne sert
+## qu'à un tirage : rien de ce qui est relu n'est laissé de côté. Les trois
+## réservés sont figés.
+func _test_salts() -> void:
+	check(WS.WIND_SALT == 15 and WS.DANGER_SALT == 16 and WS.FEATURE_SALT == 17, "sels réservés : vent 15, dangers 16, éléments des packs 17")
+	# La relecture elle-même : déclaration et commentaires laissés de côté ;
+	# appels imbriqués, à virgules ou sur plusieurs lignes, constante locale.
+	var sample := "static func derive_seed(p_seed: int, salt: int) -> int:\n\t# derive_seed(p_seed, 3)\n\t_a.seed = derive_seed(p_seed, 4)\n" \
+		+ "\tvar s := WorldShape.derive_seed(absi(world_seed), 15) + derive_seed(f([1, 2], g(3)), RIVER_SALT)\n" \
+		+ "\ts = WorldShape.derive_seed(\n\t\tderive_seed(p_seed, 5),\n\t\tWS.WIND_SALT)\n"
+	var read := _salts_in(sample)
+	check(read == PackedStringArray(["4", "15", "RIVER_SALT", "WS.WIND_SALT", "5"]), "sels relus dans un script (%s)" % read)
+	var owners := {} # sel -> qui le prend
+	var constants: Dictionary = (load("res://core/constants.gd") as GDScript).get_script_constant_map()
+	var named := 0
+	for name: String in constants:
+		if name.ends_with("_SALT"):
+			named += 1
+			check(not owners.has(constants[name]), "WS.%s = %s : sel déjà pris par %s" % [name, constants[name], owners.get(constants[name])])
+			owners[constants[name]] = "WS." + name
+	check(named >= 9, "constantes en _SALT relues (%d)" % named)
+	var sources: Array[String] = []
+	for dir: String in GAME_SCRIPT_DIRS:
+		_scripts_in(dir, sources)
+	var relief: Array[int] = []
+	var users := {} # constante -> script du tirage
+	for path in sources:
+		for salt in _salts_in(FileAccess.get_file_as_string(path)):
+			if path == "res://world/world_shape.gd" and salt.is_valid_int():
+				relief.append(salt.to_int())
+				check(not owners.has(salt.to_int()), "sel %s du relief : déjà pris par %s" % [salt, owners.get(salt.to_int())])
+				owners[salt.to_int()] = "relief"
+				continue
+			check(salt.begins_with("WS.") and salt.ends_with("_SALT"), "%s : sel « %s », à nommer dans WS" % [path, salt])
+			check(not users.has(salt), "%s : %s sert déjà au tirage de %s" % [path, salt, users.get(salt)])
+			users[salt] = path
+	check(relief == [10, 11, 1, 2, 3, 4, 5, 6], "sels du relief (%s)" % [relief])
+	check(users.size() >= 4, "tirages relus hors du relief (%s)" % [users.keys()])
+
+
+## Sel (dernier argument) de chaque appel de derive_seed dans un script, hors
+## lignes de commentaire et déclaration. Les parenthèses se comptent : un appel
+## peut en contenir d'autres, ou tenir sur plusieurs lignes.
+static func _salts_in(source: String) -> PackedStringArray:
+	const CALL := "derive_seed("
+	const DECLARATION := "func "
+	var lines := PackedStringArray()
+	for line in source.split("\n"):
+		if not line.strip_edges().begins_with("#"):
+			lines.append(line)
+	var code := "\n".join(lines)
+	var out := PackedStringArray()
+	var at := code.find(CALL)
+	while at >= 0:
+		var start := at + CALL.length() # début de l'argument en cours
+		var i := start
+		var depth := 1
+		while i < code.length():
+			var c := code[i]
+			if c in "([{":
+				depth += 1
+			elif c in ")]}":
+				depth -= 1
+				if depth == 0:
+					break
+			elif c == "," and depth == 1:
+				start = i + 1
+			i += 1
+		if code.substr(maxi(at - DECLARATION.length(), 0), DECLARATION.length()) != DECLARATION:
+			out.append(code.substr(start, i - start).strip_edges())
+		at = code.find(CALL, at + CALL.length())
+	return out
+
+
 ## Jalon 9, étape 1 : les cinq blocs des pierres de chemin (ids 22 à 26).
 ## Jamais posés par un joueur, fabriqués ni générés ; incassables par un
 ## réglage de leur définition (comme le bloc inconnu) ; signes peints dans
@@ -1049,9 +1272,10 @@ func _test_block_ids() -> void:
 func _test_waystone_blocks() -> void:
 	var stones: Array[int] = [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT,
 		Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
-	# Incassables : le bloc inconnu et les pierres, par le réglage seul.
+	# Incassables : le bloc inconnu et les pierres, par le réglage seul (et
+	# les blocs réservés, _test_reserved_blocks).
 	for id in Blocks.COUNT:
-		var unbreakable := id == Blocks.UNKNOWN or stones.has(id)
+		var unbreakable := id == Blocks.UNKNOWN or stones.has(id) or Blocks.is_reserved(id)
 		check(Blocks.is_unbreakable(id) == unbreakable, "bloc %d incassable : %s" % [id, unbreakable])
 		check(Blocks.is_breakable(id) == (Blocks.is_solid(id) and not unbreakable),
 			"bloc %d cassable si et seulement si solide et pas incassable" % id)
@@ -1427,7 +1651,8 @@ func _test_waystone_display() -> void:
 ## prend), il n'y touche pas et les rayons sont dessinés quand même ; une
 ## caméra dans la colonne d'un rayon ne le voit pas.
 func _test_waystone_beams_styles() -> void:
-	var saved := [VisualSettings._known, VisualSettings._midpoly, VisualSettings._quality, VisualSettings._quality_explicit]
+	VisualSettings.relief() # lu une fois, au lancement
+	var saved := [VisualSettings._known, VisualSettings._midpoly, VisualSettings._quality, VisualSettings._quality_explicit, VisualSettings._relief]
 	var mat := MidPolyStyle.dress_material()
 	MidPolyStyle.clear_dress_ignition()
 	var copy := Waystones.from_network({"stones": [{"key": "waystone:stone.1_1", "pos": Vector3i(300, 40, 300), "lit": true}],
@@ -1481,6 +1706,7 @@ func _test_waystone_beams_styles() -> void:
 	VisualSettings._midpoly = saved[1]
 	VisualSettings._quality = saved[2]
 	VisualSettings._quality_explicit = saved[3]
+	VisualSettings._relief = saved[4]
 
 # --- Pierres de chemin : emplacements (jalon 9, étape 2) ----------------------------
 
@@ -5719,13 +5945,16 @@ func _test_solo_animals() -> void:
 		var feet := Vector3i(still.column.x, still.feet, still.column.y)
 		var before: int = _game.world.get_block(feet)
 		var heights: Array[float] = []
+		var off := 0.0 # écart entre ses pieds et le sol tel qu'il est affiché
 		for block_id: int in [before, Blocks.STONE, before]:
 			_game.world.apply_block_change(feet, block_id)
 			await _frames(60)
 			var v := field.view_of(still.net_id, still.generation)
+			var face := still.feet + int(block_id == Blocks.STONE)
 			heights.append(v.position.y - still.feet if v != null else INF)
-		check(absf(heights[0]) < 0.1 and absf(heights[1] - 1.0) < 0.1 and absf(heights[2]) < 0.1,
-			"bloc posé sous elle, puis cassé : elle monte dessus et redescend (%s)" % [heights])
+			off = maxf(off, absf(v.position.y - _game.world.feet_y(v.position.x, v.position.z, face)) if v != null else INF)
+		check(off < 0.1 and heights[1] > heights[0] + 0.5 and absf(heights[2] - heights[0]) < 0.05,
+			"bloc posé sous elle, puis cassé : elle monte dessus et redescend, les pieds sur ce qu'on voit (%s, écart %.2f)" % [heights, off])
 	await _touch_a_beast(player)
 	k.frozen = false
 	# Le joueur s'en va au loin : elles dorment.
@@ -5801,6 +6030,8 @@ class RpcLog:
 	extends MultiplayerAPIExtension
 
 	var calls: Array[Dictionary] = []
+	## Qui envoie la demande en cours, vu du serveur (0 : appel direct).
+	var sender := 0
 
 	func _rpc(peer: int, _object: Object, method: StringName, args: Array) -> Error:
 		calls.append({"peer": peer, "method": str(method), "args": args})
@@ -5816,7 +6047,7 @@ class RpcLog:
 		return PackedInt32Array()
 
 	func _get_remote_sender_id() -> int:
-		return 0
+		return sender
 
 	func _get_multiplayer_peer() -> MultiplayerPeer:
 		return null
@@ -7139,6 +7370,13 @@ func _test_gift_blocks() -> void:
 	check(Recipes.find("feather_cushion")["in"] == {"waystone:feather": 4, Blocks.PLANKS: 1} and Recipes.find("feather_cushion")["n"] == 2
 		and Recipes.find("felt")["in"] == {"waystone:fleece": 2} and Recipes.find("felt")["n"] == 2
 		and Recipes.find("shell_mosaic")["in"] == {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2} and Recipes.find("shell_mosaic")["n"] == 4, "recettes du plan")
+	_check_painted_tiles(ids)
+
+
+## Motif des blocs `ids` (couleurs de leur réglage « inlay », sinon celle de
+## leur signe) : peint en entier dans les deux atlas, et distinct de tous les
+## autres blocs solides, même en niveaux de gris.
+func _check_painted_tiles(ids: Array[int]) -> void:
 	for midpoly: bool in [false, true]:
 		var style := "mid-poly" if midpoly else "blocs"
 		var atlas := BlockLibrary.build_atlas_image(midpoly)
@@ -7148,7 +7386,7 @@ func _test_gift_blocks() -> void:
 			tiles[id] = atlas.get_region(Rect2i(BlockLibrary.base_tile(id) * px, Vector2i.ONE * px))
 		for id in ids:
 			var img: Image = tiles[id]
-			var colors: Array = Blocks.inlay_of(id)["colors"]
+			var colors: Array = Blocks.inlay_of(id).get("colors", [Blocks.mark_color(id)])
 			var found := {}
 			for y in px:
 				for x in px:
@@ -7156,7 +7394,6 @@ func _test_gift_blocks() -> void:
 						if img.get_pixel(x, y).is_equal_approx(_as_rgba8(colors[i])):
 							found[i] = true
 			check(found.size() == colors.size(), "style %s : motif de %s peint (%d couleurs sur %d)" % [style, Blocks.get_def(id)["key"], found.size(), colors.size()])
-			# Distinct de tous les autres blocs, même en niveaux de gris.
 			for other: int in Blocks.COUNT:
 				if other == id or not Blocks.is_solid(other):
 					continue
@@ -7171,6 +7408,34 @@ func _test_gift_blocks() -> void:
 ## La couleur telle qu'une image RGBA8 la rend.
 func _as_rgba8(c: Color) -> Color:
 	return Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0), roundi(c.a * 255.0))
+
+
+## Met le Passeur, en vol au-dessus du sol, là où il vise la bête `v` à travers le
+## milieu d'une case vide, à 1,8 bloc de son œil : [la case], ou [] si un arbre ou
+## une autre bête gêne à toutes les places essayées.
+func _aim_through_a_cell(player: Player, v: AnimalView) -> Array[Vector3i]:
+	var size: Vector3 = v.def["size"]
+	var heart := v.position + Vector3.UP * size.y * 0.5
+	for lift: float in [0.9, 0.7, 1.2]:
+		for side in 8:
+			var away := (Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) + Vector3.UP * lift).normalized()
+			var cell := Vector3i((heart + away * (2.2 + maxf(size.x, size.z) * 0.5)).floor())
+			# Pas au-dessus d'elle : un toit posé change le sol qu'il couvre.
+			var off := Vector2i(cell.x, cell.z) - Vector2i(floori(v.position.x), floori(v.position.z))
+			if maxi(absi(off.x), absi(off.y)) < 2 or _game.world.get_block(cell) != Blocks.AIR:
+				continue
+			var middle := Vector3(cell) + Vector3.ONE * 0.5
+			var eye := middle + (middle - heart).normalized() * 1.8
+			# Les pieds dans le sol, il serait repoussé et viserait ailleurs.
+			var feet := eye - Vector3.UP * WS.PLAYER_EYE_HEIGHT
+			if feet.y < _game.world.shown_floor(eye.x, eye.z, INF) + 0.3:
+				continue
+			_teleport(player, feet)
+			_look_toward(player, heart)
+			await _frames(4)
+			if player.interaction.beast() == v and player.head.global_position.distance_to(eye) < 0.02:
+				return [cell]
+	return []
 
 
 ## Partie solo, bêtes figées : le joueur vise une bête du bout du réticule, en
@@ -7228,14 +7493,29 @@ func _touch_a_beast(player: Player) -> void:
 	var eye := player.camera.global_position
 	var half: float = (v.def["size"] as Vector3).y * 0.5
 	var to := (v.position + Vector3.UP * half - eye).normalized()
-	var cell := Vector3i((eye + to * 1.2).floor())
-	var before: int = _game.world.get_block(cell)
-	_game.world.apply_block_change(cell, Blocks.STONE)
-	await _frames(3)
-	check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null, "un bloc devant elle la cache")
-	_game.world.apply_block_change(cell, before)
-	await _frames(3)
-	check(interaction.beast() == v, "le bloc parti, on la vise de nouveau")
+	# Une pierre seule est arrondie par le relief sans cubes et n'emplit pas les
+	# coins de sa case : le Passeur se met où il vise la bête à travers le milieu
+	# d'une case vide.
+	var stand := player.global_position
+	var heart := v.position + Vector3.UP * half
+	var cells: Array[Vector3i] = await _aim_through_a_cell(player, v)
+	check(cells.size() == 1, "une place d'où la viser à travers une case vide (%s en %s)" % [named, v.position])
+	if cells.size() == 1:
+		var cell := cells[0]
+		var before: int = _game.world.get_block(cell)
+		for id: int in [Blocks.STONE, Blocks.PLANKS]:
+			_game.world.apply_block_change(cell, id)
+			for wait: int in [3, 30]: # tout de suite, puis le sol montré refait
+				await _frames(wait)
+				check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null,
+					"un bloc devant elle la cache (%s, %d images)" % [Blocks.get_display_name(id), wait])
+			_game.world.apply_block_change(cell, before)
+			await _frames(3)
+			check(interaction.beast() == v, "le bloc parti, on la vise de nouveau (%s)" % Blocks.get_display_name(id))
+	_teleport(player, stand)
+	_look_toward(player, heart)
+	await _frames(4)
+	check(interaction.beast() == v, "revenu à sa place, on la vise toujours")
 	var actions: Array = []
 	var on_action := func(_id: int, action: String, beast: String, refusal: String) -> void: actions.append([action, beast, refusal])
 	server.animal_action.connect(on_action)
@@ -8672,6 +8952,8 @@ func _test_quality_presets() -> void:
 			"%s : ombres des éléments près du joueur" % level)
 		check(int(q["props_density"]) > 0 and int(q["props_density"]) <= WS.PER_MILLE, "%s : densité" % level)
 		check([0, 4, MidPolyStyle.EDGE_SAMPLES_MAX].has(int(q["edge_samples"])), "%s : passe des arêtes" % level)
+		check(int(q["relief_jobs"]) >= 1 and int(q["relief_per_frame"]) >= 1 and float(q["tree_lod_distance"]) > 0.0
+			and float(q["tree_lod_distance"]) < WS.VIEW_DISTANCE, "%s : calcul du relief et arbres lointains" % level)
 		check(int(q["ssao_quality"]) < RenderingServer.ENV_SSAO_QUALITY_ULTRA
 			and int(q["soft_shadow_quality"]) <= RenderingServer.SHADOW_QUALITY_SOFT_ULTRA, "%s : SSAO et ombres valides" % level)
 		# Le Passeur : ombre seulement de près (jamais plus loin que la version
@@ -8709,6 +8991,17 @@ func _test_quality_presets() -> void:
 	var u := VisualSettings.parse_args(PackedStringArray(["--style=voxel", "--qualite=ultra"]))
 	check(u["midpoly"] == WS.MIDPOLY_STYLE and u["quality"] == WS.QUALITY_DEFAULT and u["warnings"].size() == 2,
 		"valeurs inconnues : ignorées, avec un avertissement chacune")
+	# Relief sans cubes par défaut, cubes en repli ; allure par défaut lisible.
+	check(WS.RELIEF_STYLE and d["relief"] == true and d["allure"] == WS.ALLURE_DEFAULT, "sans argument : relief sans cubes, allure par défaut")
+	var r := VisualSettings.parse_args(PackedStringArray([WS.RELIEF_OFF_ARG, WS.ALLURE_ARG + "exemple"]))
+	check(r["relief"] == false and r["allure"] == "exemple" and r["warnings"].is_empty(), "--relief=0 et --allure=exemple")
+	check(VisualSettings.charger_allure(WS.ALLURE_DEFAULT).nom == WS.ALLURE_DEFAULT
+		and VisualSettings.charger_allure("exemple").nom == "exemple", "allures trouvées par leur nom")
+	var style := VisualSettings._midpoly
+	VisualSettings._midpoly = false # ce que prend le moteur Compatibility
+	check(not VisualSettings.relief() and BlockLibrary.get_world_library() == BlockLibrary.get_shared_library(),
+		"moteur Compatibility et style blocs : les cubes, d'office")
+	VisualSettings._midpoly = style
 	check(not d["quality_explicit"] and b["quality_explicit"] and not u["quality_explicit"],
 		"--qualite= donné : réglage explicite (valeur inconnue : non)")
 	# Style blocs sans --qualite= : l'ancien aspect (ombres du soleil de
@@ -10543,6 +10836,16 @@ func _test_midpoly_ambience() -> void:
 		check(ok, "maillage %d : %s" % [kind, "bois brun, normales vraies" if wood else "végétation, normales vers le haut"])
 
 
+## Joue `fn` avec le relief sans cubes (ou les cubes), puis remet le réglage du
+## lancement.
+func _with_relief(on: bool, fn: Callable) -> void:
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep := VisualSettings._relief
+	VisualSettings._relief = on
+	fn.call()
+	VisualSettings._relief = keep
+
+
 func _test_surface_props() -> void:
 	var shape := WorldShape.new(TEST_SEED)
 	var edits := ChunkEdits.new()
@@ -10656,6 +10959,564 @@ func _test_surface_props() -> void:
 	check(with_missing == ([edge, center] as Array[Vector2i]), "modifiés d'abord, puis les manquants")
 
 
+# --- Relief sans cubes : le sol montré (ShownGround) ----------------------------------
+
+## Colonnes de terre ferme tirées au sort (toujours les mêmes) autour du départ
+## et en montagne : là où les pentes sont les plus fortes.
+func _shown_sites(shape: WorldShape, count: int, seed_value: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var spawn := shape.find_spawn_point()
+	while out.size() < count:
+		var c := Vector2i(floori(spawn.x) + rng.randi_range(-150, 150), floori(spawn.z) + rng.randi_range(-150, 150))
+		if out.size() % 2 == 1:
+			c = Vector2i(rng.randi_range(100, WS.WORLD_SIZE - 100), rng.randi_range(100, WS.WORLD_SIZE - 100))
+			if shape.column(c.x, c.y).y != Biomes.MOUNTAINS:
+				continue
+		if shape.surface_height(c.x, c.y) > WS.SEA_LEVEL + 2:
+			out.append(c)
+	return out
+
+
+## Trous, tas et ouvrages posés au hasard (toujours les mêmes) dans le carré `key`.
+func _shown_edits(shape: WorldShape, key: Vector2i, count: int) -> ChunkEdits:
+	var edits := ChunkEdits.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var kinds: Array[int] = [Blocks.AIR, Blocks.AIR, Blocks.DIRT, Blocks.PLANKS, Blocks.LEAVES, Blocks.STONE, Blocks.AIR, Blocks.GLASS]
+	for i in count:
+		var x := key.x * 16 + rng.randi_range(0, 15)
+		var z := key.y * 16 + rng.randi_range(0, 15)
+		var id := kinds[i % kinds.size()]
+		var h := shape.surface_height(x, z)
+		var y := h - 1 - rng.randi_range(0, 2) if id == Blocks.AIR else h + rng.randi_range(0, 2)
+		edits.set_block(Vector3i(x, y, z), id, shape.block_at(x, y, z))
+	return edits
+
+
+func _edits_content(edits: ChunkEdits, key: Vector2i) -> Dictionary:
+	return edits.collect_columns(key * 16 - Vector2i(8, 8), key * 16 + Vector2i(24, 24))
+
+
+func _test_shown_ground() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	# Une colonne n'a qu'un calcul : les blocs sont ceux d'avant (l'empreinte,
+	# figée ailleurs, le dit aussi), la part de bloc est coupée par l'arrondi.
+	var columns_bad := 0
+	for c in _shown_sites(shape, 200, 3):
+		var f := shape.column_f(c.x, c.y)
+		if shape.column(c.x, c.y) != Vector3i(int(f.x), int(f.y), int(f.z)) or f.w < 0.0 or f.w > 1.0:
+			columns_bad += 1
+	check(columns_bad == 0, "column() et column_f() : la même colonne (%d fautes)" % columns_bad)
+	# La même hauteur, à l'écran, au serveur, dans un thread, avec ou sans
+	# mémoire, sur un carré plein de trous, de tas et d'ouvrages.
+	var spawn := shape.find_spawn_point()
+	var worst := 0.0
+	var compared := 0
+	var holes := 0
+	for key: Vector2i in [Vector2i(floori(spawn.x / 16.0), floori(spawn.z / 16.0)), Vector2i(_shown_sites(shape, 2, 9)[1]) / 16]:
+		var edits := _shown_edits(shape, key, 90)
+		var content := _edits_content(edits, key)
+		var square := ReliefMesh.new()
+		square.build(shape, edits, key)
+		var other := ReliefMesh.new()
+		WorkerThreadPool.wait_for_task_completion(WorkerThreadPool.add_task(func() -> void: other.build(shape, edits, key)))
+		check(not square.pos.is_empty() and square.pos == other.pos and square.cells == other.cells,
+			"carré %s : le même calculé dans un thread (%d triangles)" % [key, square.cells.size()])
+		var world := World.new() # sans relief affiché : comme un serveur dédié
+		world.shape = shape
+		world.edits = edits
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 21
+		for i in 500:
+			var x := key.x * 16 + rng.randf_range(1.5, 14.5)
+			var z := key.y * 16 + rng.randf_range(1.5, 14.5)
+			var top := float(shape.surface_height(floori(x), floori(z))) + rng.randf_range(-3.0, 4.0)
+			var a := square.floor_below(x, z, top)
+			var b := world.shown_floor(x, z, top)
+			var c := ShownGround.floor_at(shape, edits, x, z, top)
+			if is_nan(a) and is_nan(b) and is_nan(c):
+				holes += 1
+				continue
+			compared += 1
+			worst = maxf(worst, INF if is_nan(a) or is_nan(b) or is_nan(c) else maxf(absf(a - b), absf(a - c)))
+		check(_edits_content(edits, key) == content, "carré %s : lire le sol montré ne change aucun bloc" % key)
+		# Un bloc change : les fenêtres gardées par le monde le voient aussitôt.
+		var stale := 0
+		for i in 40:
+			var x := key.x * 16 + rng.randi_range(2, 13)
+			var z := key.y * 16 + rng.randi_range(2, 13)
+			var p := Vector3i(x, shape.surface_height(x, z) - 1 - i % 3, z)
+			world.shown_floor(x + 0.5, z + 0.5, 300.0)
+			world.apply_block_change(p, Blocks.AIR if world.get_block(p) != Blocks.AIR else Blocks.DIRT)
+			for d: Vector2 in [Vector2(0.5, 0.5), Vector2(1.4, 0.5), Vector2(-0.4, 0.2)]:
+				var here := world.shown_floor(x + d.x, z + d.y, 300.0)
+				if absf(here - ShownGround.floor_at(shape, edits, x + d.x, z + d.y, 300.0)) > 0.001:
+					stale += 1
+		check(stale == 0, "carré %s : à jour dès qu'un bloc change (%d hauteurs périmées)" % [key, stale])
+		world.free()
+	check(compared > 600 and worst < 0.001, "affichage, serveur et calcul direct : la même hauteur (%d points, écart %.5f ; %d sans sol)"
+		% [compared, worst, holes])
+	# Écart à la grille : un demi-bloc en terrain plat, WS.SHOWN_GAP au plus.
+	var flat := 0.0
+	var steep := 0.0
+	for c in _shown_sites(shape, 1500, 4):
+		var h := shape.surface_height(c.x, c.y)
+		var y := ShownGround.surface_y(shape, c.x + 0.37, c.y + 0.61)
+		steep = maxf(steep, absf(y - h))
+		var level := true
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				level = level and shape.surface_height(c.x + dx, c.y + dz) == h
+		if level:
+			flat = maxf(flat, absf(y - h))
+	check(flat > 0.0 and flat <= WS.RELIEF_HALF_STEP + 0.001, "terrain plat : à un demi-bloc au plus de la grille (%.2f)" % flat)
+	check(steep <= WS.SHOWN_GAP, "pentes : à %.1f blocs au plus de la grille (%.2f)" % [WS.SHOWN_GAP, steep])
+
+
+## Coins du passage de `tall` cases au-dessus de `y` dans la colonne (x, z) : le
+## plus petit écart entre le plafond et le sol montrés.
+func _shown_room(g: ShownGround, x: int, y: int, z: int, tall: int) -> float:
+	var room := INF
+	for k in 4:
+		var cx := x - g.x0 + (k & 1)
+		var cz := z - g.z0 + (k >> 1)
+		room = minf(room, g.corner(cx, y + tall, cz).y - g.corner(cx, y, cz).y)
+	return room
+
+
+## Largeur du plus gros cylindre debout (le corps du Passeur) qui passe entre
+## quatre coins d'un puits.
+func _round_room(ring: Array) -> float:
+	var best := 0.0
+	var middle: Vector3 = (ring[0] + ring[1] + ring[2] + ring[3]) * 0.25
+	for i in range(-4, 5):
+		for j in range(-4, 5):
+			var c := Vector2(middle.x + i * 0.03, middle.z + j * 0.03)
+			var r := INF
+			for k in 4:
+				var a := Vector2(ring[k].x, ring[k].z)
+				var b := Vector2(ring[(k + 1) % 4].x, ring[(k + 1) % 4].z)
+				r = minf(r, c.distance_to(Geometry2D.get_closest_point_to_segment(c, a, b)))
+			best = maxf(best, 2.0 * r)
+	return best
+
+
+## Ce qui laisse passer le Passeur dans les blocs le laisse passer dans le sol
+## montré : galerie de deux blocs de haut, puits d'un bloc de côté, maison de
+## deux blocs sous un toit de planches, sur toutes les pentes.
+func _test_shown_passages() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var gallery := INF
+	var well := INF
+	var house := INF
+	var cellar := INF
+	var moved := 0.0
+	var galleries := 0
+	for c in _shown_sites(shape, 100, 6):
+		var h := shape.surface_height(c.x, c.y)
+		# Galerie vers +x, au niveau du sol de `c` ou deux blocs dessous.
+		var y := h - (2 if galleries % 2 == 0 else 0)
+		var edits := ChunkEdits.new()
+		for k in 6:
+			for up in 2:
+				var p := Vector3i(c.x + k, y + up, c.y)
+				edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+		var g := ShownGround.new()
+		g.read(shape, edits, c.x, c.y - 1, 6)
+		for k in range(0, 6):
+			var top := shape.surface_height(c.x + k, c.y)
+			if top <= y + 2: # à ciel ouvert
+				continue
+			galleries += 1
+			gallery = minf(gallery, _shown_room(g, c.x + k, y, c.y, 2))
+		# Puits d'un bloc de côté : écart entre ses parois, à chaque hauteur.
+		edits = ChunkEdits.new()
+		for k in 5:
+			edits.set_block(Vector3i(c.x, h - 1 - k, c.y), Blocks.AIR, Blocks.STONE)
+		g = ShownGround.new()
+		g.read(shape, edits, c.x - 1, c.y - 1, 3)
+		for k in range(1, 5):
+			well = minf(well, _round_room([g.corner(1, h - k, 1), g.corner(2, h - k, 1), g.corner(2, h - k, 2), g.corner(1, h - k, 2)]))
+		# Maison de trois sur trois, sol naturel, toit de planches à deux blocs.
+		edits = ChunkEdits.new()
+		for dz in 3:
+			for dx in 3:
+				var ground := shape.surface_height(c.x + dx, c.y + dz)
+				for up in range(ground, h):
+					edits.set_block(Vector3i(c.x + dx, up, c.y + dz), Blocks.DIRT, Blocks.AIR)
+				for up in range(h, ground):
+					edits.set_block(Vector3i(c.x + dx, up, c.y + dz), Blocks.AIR, Blocks.STONE)
+				edits.set_block(Vector3i(c.x + dx, h + 2, c.y + dz), Blocks.PLANKS, shape.block_at(c.x + dx, h + 2, c.y + dz))
+		g = ShownGround.new()
+		g.read(shape, edits, c.x, c.y, 3)
+		for dz in 3:
+			for dx in 3:
+				house = minf(house, _shown_room(g, c.x + dx, h, c.y + dz, 2))
+		# Cave creusée sous la terre, planchéiée : deux blocs libres.
+		edits = ChunkEdits.new()
+		var deep := h - 5
+		for k in 3:
+			edits.set_block(Vector3i(c.x + k, deep, c.y), Blocks.PLANKS, Blocks.STONE)
+			for up in range(1, 3):
+				edits.set_block(Vector3i(c.x + k, deep + up, c.y), Blocks.AIR, Blocks.STONE)
+		g = ShownGround.new()
+		g.read(shape, edits, c.x, c.y - 1, 3)
+		for k in 3:
+			if shape.surface_height(c.x + k, c.y) > deep + 3:
+				cellar = minf(cellar, _shown_room(g, c.x + k, deep + 1, c.y, 2))
+		# Dehors, rien ne bouge autour de ce qu'on pose sur l'herbe.
+		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.PLANKS, Blocks.DIRT]:
+			edits = ChunkEdits.new()
+			edits.set_block(Vector3i(c.x, h, c.y), id, Blocks.AIR)
+			var around := ShownGround.new()
+			around.read(shape, edits, c.x - 2, c.y - 2, 5)
+			around.build_faces()
+			for dz in range(-2, 3):
+				for dx in range(-2, 3):
+					var near := maxi(absi(dx), absi(dz)) < 2
+					if near and (id == Blocks.PLANKS or id == Blocks.DIRT):
+						continue
+					var x := c.x + dx + 0.5
+					var z := c.y + dz + 0.5
+					moved = maxf(moved, absf(around.floor_below(x, z, 300.0) - ShownGround.surface_y(shape, x, z)))
+	check(moved < 0.001, "un feu, une lanterne, un bloc posés dehors : le sol autour ne bouge pas (%.3f)" % moved)
+	var tall := WS.PLAYER_HEIGHT + 0.04
+	check(cellar >= tall, "cave planchéiée de deux blocs : %.2f au plus bas" % cellar)
+	check(galleries > 60 and gallery >= tall, "galerie de deux blocs : %.2f au plus bas (%d cases)" % [gallery, galleries])
+	check(well >= 2.0 * WS.PLAYER_RADIUS + 0.05, "puits d'un bloc : %.2f au plus étroit" % well)
+	check(house >= tall, "maison de deux blocs sur une pente : %.2f au plus bas" % house)
+
+
+## Pied de la capsule posée en (x, z) sur le sol montré : touché de côté dans une
+## pente, son point le plus bas est un peu au-dessus de lui. Mesuré sous tout le
+## bas arrondi du corps, point par point.
+func _capsule_foot(world: World, x: float, z: float, y_max: float) -> float:
+	var r := WS.PLAYER_RADIUS
+	var best := world.shown_floor(x, z, y_max)
+	for ring in range(1, 8):
+		var d := r * ring / 8.0
+		for k in 16:
+			var s := world.shown_floor(x + cos(TAU * k / 16.0) * d, z + sin(TAU * k / 16.0) * d, y_max)
+			if not is_nan(s):
+				best = maxf(best, s - (r - sqrt(r * r - d * d)))
+	return best
+
+
+## Chemin de `length` blocs vers +x, le plus en pente près du départ, où l'on
+## tient debout partout (moins de WS.RELIEF_FLOOR_ANGLE), sans arbre ni bloc
+## modifié : [départ (x, z), dénivelé], descendant ; [] si rien ne descend de
+## quatre blocs.
+func _shown_descent(world: World, length: int) -> Array:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var steep := cos(deg_to_rad(WS.RELIEF_FLOOR_ANGLE - 6.0))
+	var best := []
+	for z in range(floori(spawn.z) - 360, floori(spawn.z) + 360, 6):
+		for x in range(floori(spawn.x) - 360, floori(spawn.x) + 360, 5):
+			var h0 := shape.surface_height(x, z)
+			var drop := h0 - shape.surface_height(x + length, z)
+			if drop < 4 or (not best.is_empty() and drop <= int(best[1])) or shape.surface_height(x + length, z) <= WS.SEA_LEVEL + 1:
+				continue
+			var good := true
+			var k := -1
+			while good and k <= length + 1:
+				for dz in range(-1, 2):
+					var h := shape.surface_height(x + k, z + dz)
+					for up in 4:
+						good = good and world.get_block(Vector3i(x + k, h + up, z + dz)) == Blocks.AIR
+				for part: float in [0.1, 0.4, 0.7]:
+					if good:
+						var f := world.foothold(x + k + part, z + 0.5, 300.0)
+						good = f != null and f.normal.y > steep
+				k += 1
+			if good:
+				best = [Vector2i(x, z), drop]
+	return best
+
+
+func _test_shown_falls() -> void:
+	# Un sol naturel a deux hauteurs (blocs, sol montré) : vu en pleine chute à
+	# la plus haute, le corps n'est compté posé qu'à l'échantillon suivant.
+	var maybe := Body.Support.new(100.0, 0.0)
+	maybe.natural = true
+	maybe.lower = 99.6
+	for next: Array in [[99.6, Body.Support.new(99.6, 0.0), 11.7, 2], [100.0, Body.Support.new(100.0, 0.0), 11.7, 1],
+			[100.9, null, 12.0, 2], [93.0, null, 8.0, 0]]:
+		var b := Body.new()
+		b.on_sample(Vector3(0.0, 100.0 + float(next[2]), 0.0), 0.0, null)
+		var first := b.on_sample(Vector3(0.0, 100.1, 0.0), 0.1, maybe)
+		var then := b.on_sample(Vector3(0.0, next[0], 0.0), 0.2, next[1])
+		check(first == 0 and then == int(next[3]), "chute de %.1f, puis à %.1f : %d cran(s) (%d, %d)" % [next[2], next[0], next[3], first, then])
+		if next[1] == null and float(next[0]) < 99.0:
+			check(b.on_sample(Vector3(0.0, 91.0, 0.0), 0.3, Body.Support.new(91.0, 0.0)) == 1, "reparti dans le vide : la seconde chute part de là")
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	var world := server.world
+	const LENGTH := 14
+	var path := _shown_descent(world, LENGTH)
+	check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	if path.is_empty():
+		_stop_server_only()
+		return
+	var at: Vector2i = path[0]
+	# Descendre en marchant, puis en courant, relevé dix fois par seconde.
+	for speed: float in [WS.PLAYER_WALK_SPEED, WS.PLAYER_SPRINT_SPEED]:
+		var hurt := 0
+		for ph in BODY_TRACE_PHASES:
+			var tp := ServerPlayer.new(79, "Pente", "")
+			tp.body = Body.new()
+			var t := 0.0
+			while speed * (t + ph) < LENGTH:
+				var x := at.x + speed * (t + ph)
+				tp.position = Vector3(x, _capsule_foot(world, x, at.y + 0.5, 300.0), at.y + 0.5)
+				hurt += tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+				t += 1.0 / WS.POSITION_REPORT_RATE
+		check(hurt == 0, "pente de %d blocs descendue à %.1f blocs/s : aucun cran (%d)" % [path[1], speed, hurt])
+	# Tomber sur cette pente, et au fond d'un puits creusé : la même chute, les
+	# mêmes crans que sur des cubes, à toutes les cadences.
+	var shaft := Vector3i(at.x + 5, 0, at.y + 9)
+	var rim := world.shape.surface_height(shaft.x, shaft.z)
+	for y in range(rim - 14, rim):
+		world.apply_block_change(Vector3i(shaft.x, y, shaft.z), Blocks.AIR)
+	# Pour qui voit le relief, dans la pente et au fond du puits, aux hauteurs où
+	# un cran de plus commence ; pour qui joue en cubes sur la même pente, au
+	# milieu d'un cran (vu juste à la hauteur du sol montré, il est compté là).
+	const EDGES: Array[float] = [6.0, 8.9, 9.0, 11.9, 12.0, 15.0, 20.0]
+	const MIDDLES: Array[float] = [6.0, 8.0, 10.5, 13.5, 20.0]
+	var slope := Vector2(at.x + 6.5, at.y + 0.5)
+	var pit := Vector2(shaft.x + 0.5, shaft.z + 0.5)
+	var face := -INF
+	for point in GameServer._foot_points(Vector3(slope.x, 0.0, slope.y)):
+		face = maxf(face, world.shape.surface_height(floori(point.x), floori(point.y)))
+	var lands := {"pente": [slope, _capsule_foot(world, slope.x, slope.y, 300.0), EDGES],
+		"puits": [pit, _capsule_foot(world, pit.x, pit.y, 300.0), EDGES], "cubes": [slope, face, MIDDLES]}
+	for where: String in lands:
+		var c: Vector2 = lands[where][0]
+		var land: float = lands[where][1]
+		var wrong := []
+		for fall: float in lands[where][2]:
+			var due := Body.damage_for(fall, 0.0)
+			for ph in BODY_TRACE_PHASES:
+				var tp := ServerPlayer.new(80, "Chute", "")
+				tp.body = Body.new()
+				var hurts := []
+				for i in 40:
+					var t := i / float(WS.POSITION_REPORT_RATE)
+					var fallen := WS.PLAYER_GRAVITY * 0.5 * maxf(t - ph, 0.0) ** 2
+					tp.position = Vector3(c.x, maxf(land + fall - fallen, land), c.y)
+					var n := tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+					if n > 0:
+						hurts.append(n)
+				if hurts != ([due] if due > 0 else []):
+					wrong.append([fall, ph, hurts, due])
+		check(wrong.is_empty(), "chutes de %s blocs, %s : les crans de la règle, en une fois (%s)" % [lands[where][2], where, wrong])
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Le relief sans cubes n'est qu'un affichage : ni bloc, ni génération, ni
+## message, ni fichier. Le même monde, joué dans les deux affichages, s'écrit à
+## l'octet près de la même façon.
+func _test_shown_saves() -> void:
+	var files := []
+	for on: bool in [true, false]:
+		_cleanup_test_world()
+		var written := {}
+		_with_relief(on, func() -> void:
+			var server := _start_server_only()
+			var shape := server.world.shape
+			var spawn := shape.find_spawn_point()
+			var key := Vector2i(floori(spawn.x / 16.0) + 3, floori(spawn.z / 16.0) + 3)
+			var edits := _shown_edits(shape, key, 40)
+			var content := _edits_content(edits, key)
+			for p: Vector3i in content:
+				server.world.apply_block_change(p, content[p])
+				if on:
+					server.world.shown_floor(p.x + 0.5, p.z + 0.5, 300.0)
+					server.world.nearest_stand(Vector3(p) + Vector3(0.5, 0.5, 0.5))
+			server.save_all()
+			var dir := WorldSave.world_dir(TEST_WORLD)
+			for f in _tree_of(dir):
+				if f.contains("chunk"):
+					written[f] = FileAccess.get_file_as_bytes(dir.path_join(f))
+			var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("world.json")))
+			check(not JSON.stringify(info).contains("relief") and not info.has("allure"), "world.json ne dit rien de l'affichage")
+			_stop_server_only())
+		files.append(written)
+	check(not files[0].is_empty() and files[0] == files[1], "chunks modifiés écrits à l'identique (%d fichiers)" % files[0].size())
+	_cleanup_test_world()
+
+
+func _test_surface_props_relief() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var prop_seed := WorldShape.derive_seed(TEST_SEED, WS.PROPS_SEED_SALT)
+	var spawn := shape.find_spawn_point()
+	var key := SurfaceProps.chunk_key(floori(spawn.x), floori(spawn.z))
+	var total := 0
+	var bad := 0
+	var planned := 0
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var k := key + Vector2i(dx, dz) * 5
+			var a := SurfaceProps.plan_chunk(shape, edits, prop_seed, k)
+			check(a == SurfaceProps.plan_chunk(shape, edits, prop_seed, k), "carré %s : même résultat deux fois" % k)
+			check(not a.has(PropMeshes.Kind.LEAF_BLOB) and not a.has(PropMeshes.Kind.TRUNK_BASE),
+				"carré %s : pas d'arbre ici (ForetView les montre entiers)" % k)
+			for kind: int in a:
+				planned += (a[kind] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
+			# Chaque élément : au pied sur le sol montré, sur un dessus d'origine,
+			# avec de l'air au-dessus.
+			for z in range(k.y * WS.PROPS_CHUNK, (k.y + 1) * WS.PROPS_CHUNK):
+				for x in range(k.x * WS.PROPS_CHUNK, (k.x + 1) * WS.PROPS_CHUNK):
+					var p := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+					if p.is_empty():
+						continue
+					total += 1
+					var col := shape.column(x, z)
+					var o: Vector3 = (p["transform"] as Transform3D).origin
+					if shape.block_at(x, col.x - 1, z) != col.z or shape.block_at(x, col.x, z) != Blocks.AIR \
+							or absf(o.y - ShownGround.surface_y(shape, o.x, o.z)) > 0.01 or floori(o.x) != x or floori(o.z) != z:
+						bad += 1
+	check(total > 100 and planned > 100, "des éléments au sol (%d, %d affichés)" % [total, planned])
+	check(bad == 0, "%d élément(s) mal posé(s)" % bad)
+	# Casser le bloc dessous, ou poser un bloc dessus, retire l'élément ; creuser
+	# à côté le fait descendre avec le sol montré.
+	var tried := 0
+	var removed := 0
+	var followed := 0
+	for x in range(floori(spawn.x) - 40, floori(spawn.x) + 40, 4):
+		var z := floori(spawn.z) + 2
+		var p := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+		if p.is_empty() or tried >= 6:
+			continue
+		tried += 1
+		var col := shape.column(x, z)
+		var ground := Vector3i(x, col.x - 1, z)
+		var beside := Vector3i(x + 1, shape.surface_height(x + 1, z) - 1, z)
+		edits.set_block(beside, Blocks.AIR, shape.block_at(beside.x, beside.y, beside.z))
+		var q := SurfaceProps.plan_column(shape, edits, prop_seed, x, z)
+		if not q.is_empty():
+			var o: Vector3 = (q["transform"] as Transform3D).origin
+			followed += int(absf(o.y - ShownGround.floor_at(shape, edits, o.x, o.z)) < 0.01)
+		else:
+			followed += 1 # une pierre ne tient plus dans la pente creusée
+		if tried % 2 == 0:
+			edits.set_block(ground, Blocks.AIR, col.z)
+		else:
+			edits.set_block(ground + Vector3i.UP, Blocks.STONE, Blocks.AIR)
+		if SurfaceProps.plan_column(shape, edits, prop_seed, x, z).is_empty():
+			removed += 1
+	check(tried > 0 and removed == tried, "éléments retirés : %d / %d" % [removed, tried])
+	check(followed == tried, "un trou à côté : l'élément suit le sol (%d / %d)" % [followed, tried])
+	# Une feuille posée par un joueur reçoit sa boule.
+	var x0 := key.x * WS.PROPS_CHUNK
+	var z0 := key.y * WS.PROPS_CHUNK
+	var placed := Vector3i(x0 + 3, WS.SEA_LEVEL + 40, z0 + 3)
+	edits.set_block(placed, Blocks.LEAVES, shape.block_at(placed.x, placed.y, placed.z))
+	check(SurfaceProps.plan_chunk(shape, edits, prop_seed, key).get(PropMeshes.Kind.LEAF_BLOB, PackedFloat32Array()).size()
+		== SurfaceProps.FLOATS_PER_INSTANCE, "feuille posée : une boule")
+	# Les nœuds construits n'ont aucune collision (purement visuels).
+	var props := SurfaceProps.new()
+	var node := props._make_chunk_node(key, SurfaceProps.plan_chunk(shape, ChunkEdits.new(), prop_seed, key))
+	check(node.get_child_count() > 0 and node.find_children("*", "CollisionObject3D", true, false).is_empty(), "éléments sans collision")
+	node.free()
+	props.free()
+
+
+## Nombre d'arbres entiers, de bouts de tronc et de boules d'un plan de ForetView.
+func _forest_counts(plan: Dictionary) -> Vector3i:
+	var out := Vector3i.ZERO
+	for k: int in plan:
+		var n := (plan[k] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
+		if k == ForetView.CLE_TRONC:
+			out.y += n
+		elif k == ForetView.CLE_BOULE:
+			out.z += n
+		else:
+			out.x += n
+	return out
+
+
+func _test_forest() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var allure := Allure.new()
+	var spawn := shape.find_spawn_point()
+	var plan_of := func(k: Vector2i) -> Dictionary:
+		var out := {}
+		ForetView.planter(shape, edits, allure, k, out)
+		return out
+	# La région boisée la plus proche du départ.
+	var region := ForetView.cle(floori(spawn.x), floori(spawn.z))
+	var before: Dictionary = plan_of.call(region)
+	check(before == plan_of.call(region), "même forêt deux fois")
+	var trees: Array[Vector4i] = []
+	var n := ForetView.REGION / WS.TREE_CELL
+	for cz in range(region.y * n, region.y * n + n):
+		for cx in range(region.x * n, region.x * n + n):
+			var t := WorldFeatures.tree_cell(shape, cx, cz)
+			if t.w != 0:
+				trees.append(t)
+	var counts := _forest_counts(before)
+	check(trees.size() > 3 and counts == Vector3i(trees.size(), 0, 0), "un arbre entier par arbre de la seed (%s, %d)" % [counts, trees.size()])
+	# Au pied sur le sol montré.
+	var wrong := 0
+	for k: int in before:
+		var buf: PackedFloat32Array = before[k]
+		for i in range(0, buf.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+			if absf(buf[i + 7] - ShownGround.surface_y(shape, buf[i + 3], buf[i + 11])) > 0.01:
+				wrong += 1
+	check(wrong == 0, "le pied de chaque arbre sur le sol montré (%d fautes)" % wrong)
+	# Une feuille cassée : l'arbre montre ses blocs restants ; tous cassés : rien.
+	var tree := trees[trees.size() / 2]
+	var blocks: Array[Vector3i] = []
+	var r := WS.TREE_CROWN_RADIUS
+	for y in range(tree.z, tree.w + 1):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var p := Vector3i(tree.x + dx, y, tree.y + dz)
+				if [Blocks.LEAVES, Blocks.LOG].has(shape.block_at(p.x, p.y, p.z)):
+					blocks.append(p)
+	var leaf: Vector3i = blocks.filter(func(p: Vector3i) -> bool: return shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)[0]
+	edits.set_block(leaf, Blocks.AIR, Blocks.LEAVES)
+	var cut := _forest_counts(plan_of.call(region))
+	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z and cut.z > 0, "une feuille prise : tronc et feuillage restants (%s)" % cut)
+	for p in blocks:
+		edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+	check(_forest_counts(plan_of.call(region)) == Vector3i(trees.size() - 1, 0, 0), "arbre abattu : plus rien de lui")
+
+
+## Bibliothèque du terrain : le sol naturel ne se touche que par sa surface
+## montrée ; le feuillage garde sa moitié haute (on tient dessus, un mur de
+## feuilles arrête) et se vise par son cube entier ; les ouvrages, leur cube.
+func _test_world_library() -> void:
+	_with_relief(false, func() -> void:
+		check(BlockLibrary.get_world_library() == BlockLibrary.get_shared_library(), "cubes : la bibliothèque d'avant"))
+	_with_relief(true, func() -> void:
+		var lib := BlockLibrary.get_world_library()
+		check(lib != BlockLibrary.get_shared_library() and lib.models.size() == Blocks.COUNT, "relief : la sienne, mêmes ids")
+		var natural := 0
+		for id in Blocks.COUNT:
+			var model := lib.get_model(id)
+			if ShownGround.is_relief(id):
+				natural += 1
+				check(model.collision_mask == BlockLibrary.GRID_MASK and not model.is_mesh_collision_enabled(0),
+					"%s : touché par le sol montré seulement" % Blocks.get_display_name(id))
+			elif Blocks.is_solid(id):
+				check(model.collision_mask & BlockLibrary.SOLID_MASK != 0 and model.is_mesh_collision_enabled(0)
+					and model.collision_aabbs == [AABB(Vector3.ZERO, Vector3.ONE)], "%s : touché et visé dans sa case" % Blocks.get_display_name(id))
+		check(natural >= 6 and not ShownGround.is_relief(Blocks.PLANKS) and not ShownGround.is_relief(Blocks.LOG), "sol naturel : %d blocs" % natural)
+		var leaves := lib.get_model(Blocks.LEAVES) as VoxelBlockyModelMesh
+		var box := leaves.mesh.get_aabb()
+		check(box.position.is_equal_approx(Vector3(0.0, WS.RELIEF_HALF_STEP, 0.0)) and box.end.is_equal_approx(Vector3.ONE),
+			"feuillage : sa moitié haute se touche (%s)" % box))
+
+
 func _test_world_save() -> void:
 	_cleanup_test_world()
 	check(not WorldSave.exists(TEST_WORLD), "monde de test absent au départ")
@@ -10740,6 +11601,141 @@ func _test_game_link() -> void:
 		names.append(String(key))
 	names.sort()
 	check(written == names, "messages reçus par scenes/game.gd et déclarés dans core/game_link.gd : %s" % _list_gap(written, names))
+
+
+## L'accueil : exactement ces quatre messages, au même endroit dans la scène
+## (/root/Game/Welcome, le chemin passe sur le réseau), et nulle part ailleurs.
+## Deux versions qui se parlent pour de vrai : tools/run_net_test.sh.
+func _test_welcome_link() -> void:
+	var link: GDScript = WelcomeLink
+	var declared := _rpc_rows(link)
+	check(declared == WELCOME_MESSAGES, "core/welcome_link.gd ne change jamais (une autre version du jeu ne saurait plus dire qu'elle l'est) : %s. Un nouveau message va dans core/game_link.gd ou server/game_server.gd"
+		% _list_gap(declared, WELCOME_MESSAGES))
+	var scene: Node = (load("res://scenes/game.tscn") as PackedScene).instantiate()
+	var node := scene.get_node_or_null("Welcome")
+	check(scene.name == &"Game" and node != null and node.get_script() == link and node.get_child_count() == 0,
+		"scenes/game.tscn : l'accueil est le nœud Game/Welcome, avec le script WelcomeLink lui-même")
+	check(node != null and node.get_node_or_null("../Server") is GameServer and node.get_node("../Server").welcome == node,
+		"scenes/game.tscn : le serveur (Game/Server) écoute ce nœud")
+	scene.free()
+	for other: GDScript in [GameLink, GameServer]:
+		var twice: Array = other.get_rpc_config().keys().filter(func(key: StringName) -> bool: return link.get_rpc_config().has(key))
+		check(twice.is_empty(), "%s : messages de l'accueil déclarés une seconde fois : %s" % [other.resource_path, twice])
+
+
+## Serveur qui n'admet personne : il note les questions posées à _admit, et
+## combien de fois une demande cherche quand même qui l'envoie, donc agit.
+class AdmitProbe:
+	extends GameServer
+
+	var asked: Array[StringName] = []
+	var acted := 0
+
+	func _admit(request: StringName) -> bool:
+		asked.append(request)
+		return false
+
+	func _sender() -> int:
+		acted += 1
+		return WS.SERVER_PEER_ID
+
+
+## Les demandes des joueurs (RPC « any_peer ») : toutes sur Game/Server, à part
+## les deux de l'accueil, et chacune commence par _admit. Une condition commune
+## (cadence, joueur à terre…) les couvre donc toutes, celles à venir comprises.
+## Quand _admit refusera un joueur entré, casser et poser rendront le vrai bloc
+## avant `return` (voir _admit) : l'accepter ici pour ces demandes-là seulement.
+func _test_requests_admitted() -> void:
+	var scripts: Array[String] = []
+	for dir: String in GAME_SCRIPT_DIRS:
+		_scripts_in(dir, scripts)
+	var asking: Array[String] = []
+	for path in scripts:
+		var config: Dictionary = (load(path) as GDScript).get_rpc_config()
+		if config.values().any(func(c: Dictionary) -> bool: return c["rpc_mode"] == MultiplayerAPI.RPC_MODE_ANY_PEER):
+			asking.append(path)
+	asking.sort()
+	check(asking == ["res://core/welcome_link.gd", "res://server/game_server.gd"],
+		"demandes des joueurs : dans server/game_server.gd seulement, et l'accueil (%s)" % [asking])
+	var requests := _server_requests()
+	check(requests.size() >= 21, "demandes relues (%d)" % requests.size())
+	var source := FileAccess.get_file_as_string("res://server/game_server.gd")
+	var probe := AdmitProbe.new()
+	for request: String in requests:
+		# Écrit : la première ligne, rien avant elle, avec le nom de la demande.
+		var first := RegEx.create_from_string("(?m)^func %s\\([\\s\\S]*?\\) -> void:\n\tif not _admit\\(&\"%s\"\\):\n\t\treturn\n" % [request, request])
+		check(first.search(source) != null, "%s doit commencer par : if not _admit(&\"%s\"): return" % [request, request])
+		# Joué : non admise, elle ne fait plus rien.
+		probe.asked.clear()
+		probe.acted = 0
+		probe.callv(request, requests[request])
+		check(probe.asked == [StringName(request)] and probe.acted == 0,
+			"%s : une question à _admit (%s), et rien de plus si c'est non (%d)" % [request, probe.asked, probe.acted])
+	probe.free()
+
+
+## Les demandes que reçoit GameServer : nom -> arguments, vides, du bon type.
+func _server_requests() -> Dictionary:
+	var script: GDScript = GameServer
+	var out := {}
+	for method: Dictionary in script.get_script_method_list():
+		if script.get_rpc_config().has(StringName(method["name"])):
+			out[method["name"]] = method["args"].map(func(arg: Dictionary) -> Variant: return type_convert(null, arg["type"]))
+	return out
+
+
+## Qui est admis : un joueur entré, tant que la partie dure ; le joueur local
+## comme un invité. Les autres n'obtiennent ni réponse, ni effet.
+func _test_admit() -> void:
+	var requests := _server_requests()
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var server_path := server.get_path()
+	set_multiplayer(log, server_path)
+	var guest := server.new_player(21, "", "Ana", {})
+	server.players[21] = guest
+	var edits := server.world.edits.get_edit_count()
+	var before := var_to_str(guest.to_dict())
+	var signals: Array[String] = []
+	for s: Signal in [server.block_action, server.craft_action, server.offer_action, server.animal_action, server.eat_action]:
+		s.connect(func(_peer: int, _a: Variant, _b: Variant, _c: Variant = null) -> void: signals.append(s.get_name()))
+	log.take()
+	# Connecté mais pas entré (4242) ; peer 1 sans joueur local (serveur dédié).
+	for stranger: int in [4242, WS.SERVER_PEER_ID, 0]:
+		log.sender = stranger
+		var admitted := requests.keys().filter(func(request: String) -> bool: return server._admit(request))
+		check(admitted.is_empty(), "expéditeur %d, pas entré : aucune demande admise (%s)" % [stranger, admitted])
+		for request: String in requests:
+			server.callv(request, requests[request])
+	check(log.take().is_empty() and signals.is_empty() and server.players.size() == 1 and server.vehicles.rafts.is_empty()
+		and server.world.edits.get_edit_count() == edits and var_to_str(guest.to_dict()) == before,
+		"pas entré : aucune réponse, aucun effet (%s)" % [signals])
+	# L'invité entré, puis le joueur local (peer 1), par le réseau ou en direct.
+	var local := server.new_player(WS.SERVER_PEER_ID, "", "Zoe", {})
+	server.players[WS.SERVER_PEER_ID] = local
+	var bar := PackedInt32Array([Blocks.STONE])
+	for turn: Array in [[21, guest], [WS.SERVER_PEER_ID, local], [0, local]]:
+		var p: ServerPlayer = turn[1]
+		log.sender = turn[0]
+		p.hotbar = Hotbar.sanitize([])
+		log.take()
+		server.request_set_hotbar(bar)
+		server.request_go_home()
+		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point]],
+			"expéditeur %d : admis, pour lui-même" % turn[0])
+	# Partie arrêtée (retour au menu) : plus personne n'est admis.
+	server.save_all()
+	server.shutdown()
+	log.sender = 21
+	server.players[21] = guest
+	check(not server._admit(&"request_hold"), "partie arrêtée : refusée, même à un joueur connu")
+	server.players.clear()
+	set_multiplayer(null, server_path)
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
 
 
 ## Les messages d'un script, au format de GAME_MESSAGES, d'après le réglage
@@ -11913,8 +12909,9 @@ func _test_recipes() -> void:
 		if Blocks.get_def(id).has("frame") and atlas.get_pixelv(BlockLibrary.base_tile(id) * BlockLibrary.TILE_PX) \
 				.is_equal_approx(Blocks.get_def(id)["frame"]):
 			framed += 1
-	check(framed == 10, "cadre peint pour la lanterne, l'établi, la pierre taillée, le coussin, le bloc inconnu et les 5 blocs des pierres de chemin (%d)"
-		% framed)
+	# (Le motif de la couchette recouvre le haut du sien.)
+	check(framed == 11, "cadre peint pour la lanterne, l'établi, la pierre taillée, le coussin, le bloc inconnu, les 5 blocs des pierres de chemin"
+		+ " et la pierre de passage (%d)" % framed)
 	# L'établi aussi (sur les côtés), et ses côtés ne sont pas ceux des planches :
 	# on le reconnaît dans un mur de planches.
 	var bench_def := Blocks.get_def(Blocks.WORKBENCH)
@@ -12279,9 +13276,9 @@ func _test_unknown_blocks() -> void:
 				if shape.block_at(x, y, z) == u:
 					generated += 1
 	check(generated == 0, "jamais généré par le relief")
-	check(Blocks.shown(Blocks.STONE) == Blocks.STONE and Blocks.shown(u) == u and Blocks.shown(30) == u
+	check(Blocks.shown(Blocks.STONE) == Blocks.STONE and Blocks.shown(u) == u and Blocks.shown(WS.BASE_BLOCK_IDS - 1) == u
 		and Blocks.shown(500) == u and Blocks.shown(WS.BLOCK_ID_MAX) == u and Blocks.shown(-2) == u, "Blocks.shown")
-	check("version" in Blocks.unknown_origin(30) and "pack" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS),
+	check("version" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS - 1) and "pack" in Blocks.unknown_origin(WS.BASE_BLOCK_IDS),
 		"origine probable : version plus récente (ids de base) ou pack absent")
 	# Caisse fantôme : cadre et « ? » (réglages « frame » et « mark »), dans
 	# les deux styles.
@@ -12301,7 +13298,7 @@ func _test_unknown_blocks() -> void:
 	# Un chunk qui contient des ids inconnus : lu, gardé, montré.
 	var c := Vector3i(5, 5, 5)
 	var origin := c * WS.CHUNK_SIZE
-	var raw := {0: Blocks.STONE, 1: 30, 2: 500, 3: WS.BASE_BLOCK_IDS + 7, 4: WS.BLOCK_ID_MAX, 5: Blocks.LANTERN}
+	var raw := {0: Blocks.STONE, 1: WS.BASE_BLOCK_IDS - 1, 2: 500, 3: WS.BASE_BLOCK_IDS + 7, 4: WS.BLOCK_ID_MAX, 5: Blocks.LANTERN}
 	var data := _chunk_bytes(raw)
 	var e := ChunkEdits.new()
 	check(e.decode_chunk(c, data), "chunk avec des ids inconnus accepté (plus ignoré en entier)")
@@ -14612,6 +15609,259 @@ func _test_solo_balade_no_body() -> void:
 	await _frames(30)
 
 
+# --- Relief sans cubes : en partie ------------------------------------------------------
+
+## Place le Passeur en `pos` (comme un retour à la base) et attend que le sol y
+## soit, puis qu'il s'y pose.
+func _settle_at(player: Player, pos: Vector3) -> void:
+	_teleport(player, pos)
+	player.teleport(pos)
+	var t0 := Time.get_ticks_msec()
+	while player.waiting_for_terrain and Time.get_ticks_msec() - t0 < 30000:
+		await physics_frame
+	await _frames(30)
+
+
+## Marche tout droit vers `to_x` (cap ±x), `frames` images au plus : [images en
+## l'air, plus grand écart entre les pieds et le sol montré, plus bas sous lui].
+func _walk_slope(player: Player, to_x: float, sprint: bool, frames: int) -> Array:
+	var world: World = _game.world
+	var ahead := signf(to_x - player.global_position.x)
+	player.rotation.y = -PI / 2.0 * ahead
+	Input.action_press("move_forward")
+	if sprint:
+		Input.action_press("sprint")
+	var air := 0
+	var gap := 0.0
+	var sunk := 0.0
+	var i := 0
+	while i < frames and (to_x - player.global_position.x) * ahead > 0.0:
+		await physics_frame
+		i += 1
+		if not player.is_on_floor():
+			air += 1
+		var p := player.global_position
+		var f := world.foothold(p.x, p.z, p.y + 1.0)
+		if f != null:
+			gap = maxf(gap, absf(p.y - f.y))
+			sunk = maxf(sunk, f.y - p.y)
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	return [air, gap, sunk]
+
+
+func _test_solo_slopes() -> void:
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+	var player: Player = await _start_game(TEST_WORLD_VOYAGE, WS.RULES_VOYAGE)
+	check(player != null, "partie Voyage lancée")
+	if player == null:
+		return
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var me := WS.SERVER_PEER_ID
+	var sp: ServerPlayer = server.get_player(me)
+	check(world.relief != null, "le relief sans cubes est affiché par défaut")
+	if world.relief == null:
+		return
+	const LENGTH := 14
+	var path := _shown_descent(world, LENGTH)
+	check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	if path.is_empty():
+		return
+	var at: Vector2i = path[0]
+	var top := Vector3(at.x + 0.5, world.shown_floor(at.x + 0.5, at.y + 0.5, INF), at.y + 0.5)
+
+	# Descendre puis remonter, en marchant et en courant, sans sauter : toujours
+	# sur le sol montré, jamais dessous, jamais blessé.
+	await _settle_at(player, top + Vector3(0.0, 0.05, 0.0))
+	check(player.is_on_floor() and absf(player.global_position.y - top.y) < 0.12, "posé sur la pente (y=%.2f, montré %.2f)" % [player.global_position.y, top.y])
+	for sprint: bool in [false, true]:
+		var how := "en courant" if sprint else "en marchant"
+		var down: Array = await _walk_slope(player, at.x + LENGTH, sprint, 400)
+		check(player.global_position.x >= at.x + LENGTH and down[0] <= 6 and down[1] < 0.4 and down[2] < 0.1,
+			"%d blocs descendus %s (en l'air %d images, écart %.2f, dessous %.2f)" % [path[1], how, down[0], down[1], down[2]])
+		var up: Array = await _walk_slope(player, at.x + 0.5, sprint, 600)
+		check(player.global_position.x <= at.x + 0.6 and up[1] < 0.4 and up[2] < 0.1,
+			"et remontés sans sauter (écart %.2f, dessous %.2f)" % [up[1], up[2]])
+	await _frames(20)
+	check(sp.body.health == WS.BODY_HEALTH_MAX and sp.position.distance_to(player.global_position) < 0.5,
+		"aucun cran perdu dans la pente, le serveur suit (%d)" % sp.body.health)
+
+	# Tomber sur la pente : la chute compte comme sur des cubes.
+	var land := Vector3(at.x + 6.5, world.shown_floor(at.x + 6.5, at.y + 0.5, INF), at.y + 0.5)
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	var got: bool = await _body_drop(player, player.global_position, 12, "bodies_received")
+	check(got and sp.body.health == WS.BODY_HEALTH_MAX - 2, "12 blocs de chute sur la pente : 2 crans (%d)" % [WS.BODY_HEALTH_MAX - sp.body.health])
+	await _frames(30)
+	check(absf(player.global_position.y - world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0)) < 0.2,
+		"posé sur le sol montré après la chute")
+
+	# Le carré du sol manque sous soi (pas encore calculé) : on attend, on ne
+	# tombe pas au travers.
+	var rv: ReliefView = _game.relief_view
+	var key := ReliefView.key_of(floori(player.global_position.x), floori(player.global_position.z))
+	var stand := player.global_position
+	rv._chunks[key]["node"].free()
+	rv._chunks.erase(key)
+	rv.set_process(false)
+	await _frames(40)
+	check(player.global_position.distance_to(stand) < 0.05, "sol pas encore calculé : le Passeur attend sur place (%.2f)" % player.global_position.distance_to(stand))
+	rv.set_process(true)
+	var t0 := Time.get_ticks_msec()
+	while not rv.is_ready_at(stand) and Time.get_ticks_msec() - t0 < 10000:
+		await physics_frame
+	await _frames(20)
+	check(player.global_position.distance_to(stand) < 0.1 and player.is_on_floor(), "sol revenu : il y est toujours posé")
+	# Loin, là où rien n'est chargé, sur la grille (comme un retour à la base).
+	var far := world.shape.find_spawn_point() + Vector3(-170.0, 0.0, 90.0)
+	while world.shape.surface_height(floori(far.x), floori(far.z)) <= WS.SEA_LEVEL + 2:
+		far.x += 7.0
+	far.y = world.standing_y(floori(far.x), floori(far.z))
+	await _settle_at(player, far)
+	check(not player.waiting_for_terrain and player.global_position.y > world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0) - 0.05
+		and absf(player.global_position.y - far.y) <= WS.SHOWN_GAP, "arrivé loin : sur le sol, pas dessous (%s, grille %.0f)" % [player.global_position, far.y])
+
+	# Casser et poser sur la pente, en visant vraiment.
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	player.rotation.y = PI / 2.0 # vers le haut de la pente
+	player.head.rotation.x = -0.6
+	await _frames(3)
+	var hand: BlockInteraction = player.interaction
+	check(hand.target != null and ShownGround.is_relief(world.get_block(hand.target)) and Blocks.is_breakable(world.get_block(hand.target)),
+		"le sol de la pente se vise (%s)" % [hand.target])
+	if hand.target == null:
+		return
+	var dug: Vector3i = hand.target
+	var was := world.get_block(dug)
+	var edits_before := world.edits.get_edit_count()
+	check(hand.press_break(), "bloc de la pente pris")
+	await _frames(2)
+	check(world.get_block(dug) == Blocks.AIR and world.edits.get_edit_count() == edits_before + 1 and sp.inventory.get_count(Blocks.drop_of(was)) == 1,
+		"cassé chez le serveur, dans le sac")
+	check(hand.target != null and hand.target != dug, "la visée suit tout de suite, avant que le sol soit refait (%s)" % [hand.target])
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	await _frames(5)
+	check(hand.target != null and Blocks.is_solid(world.get_block(hand.target)) and hand.target != dug, "le trou se voit : on vise ce qu'il découvre (%s)" % [hand.target])
+	var refusal := server.handle_place(me, dug, Blocks.drop_of(was))
+	check(refusal == "" and world.get_block(dug) == Blocks.drop_of(was), "reposé dans la pente (« %s »)" % refusal)
+	if Blocks.drop_of(was) != was: # l'herbe se prend en terre : on remet la touffe d'origine
+		world.apply_block_change(dug, was)
+	await _frames(2)
+	check(world.get_block(dug) == was and world.edits.get_edit_count() == edits_before, "bloc d'origine reposé : plus aucune modification à sauvegarder")
+
+	# Un bloc naturel posé se vise aussitôt, avant que le sol soit refait, même
+	# quand le cube d'un voisin, plus haut que le sol montré, est devant lui.
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	rv.set_process(false)
+	var masked := 0
+	var unseen := []
+	for dx: int in [-3, -2, 2, 3, 4, 5]:
+		var put := Vector3i(floori(land.x) + dx, 0, floori(land.z))
+		put.y = world.shape.surface_height(put.x, put.z)
+		if world.get_block(put) != Blocks.AIR:
+			continue
+		var middle := Vector3(put) + Vector3.ONE * 0.5
+		var eyes: Array[Vector3] = []
+		for side in 8:
+			for lift: float in [0.2, 0.5, 0.9]:
+				var away := (Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) + Vector3.UP * lift).normalized()
+				if rv.aim(middle + away * 1.8, -away, 1.8).is_empty():
+					eyes.append(middle + away * 1.8)
+		world.apply_block_change(put, Blocks.DIRT)
+		for eye in eyes:
+			var dir := (middle - eye).normalized()
+			var on_grid := world.get_voxel_tool().raycast(eye, dir, 3.0, BlockLibrary.GRID_MASK)
+			masked += int(on_grid != null and on_grid.position != put)
+			var seen := rv.aim(eye, dir, 3.0)
+			if seen.is_empty() or seen["position"] != put or Vector3(seen["previous"] - put).dot(dir) >= 0.0:
+				unseen.append([put, eye, seen])
+		world.apply_block_change(put, Blocks.AIR)
+	rv.set_process(true)
+	check(masked > 0 and unseen.is_empty(), "un bloc de terre posé se vise aussitôt, du côté de l'œil (%d fois derrière un cube voisin, %s)" % [masked, unseen])
+
+	# Sauter et poser sous soi, dans la pente.
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	_set_inventory({Blocks.PLANKS: 5})
+	hand.hotbar.slots[0] = Blocks.PLANKS
+	hand.select_slot(0)
+	player.head.rotation.x = -PI / 2.0 + 0.02
+	await _frames(3)
+	var cell := _feet(player)
+	Input.action_press("jump")
+	hand.press_place()
+	var tries := 0
+	while world.get_block(cell) != Blocks.PLANKS and tries < 90:
+		await physics_frame
+		hand.try_place()
+		tries += 1
+	Input.action_release("jump")
+	await _frames(60)
+	check(world.get_block(cell) == Blocks.PLANKS, "sauter et poser sous soi (%d images)" % tries)
+	check(player.is_on_floor() and player.global_position.y >= cell.y + 0.95, "debout sur le bloc posé (y=%.2f, bloc %d)" % [player.global_position.y, cell.y])
+
+	# Une branche basse au-dessus d'une bosse : elle ne bloque pas la tête.
+	var low := _low_branch(world)
+	check(low.is_finite(), "une branche basse près du départ")
+	if low.is_finite():
+		await _settle_at(player, low)
+		var from := player.global_position
+		check(player.is_on_floor() and absf(from.y - world.shown_floor(from.x, from.z, INF)) < 0.15, "debout sous la branche")
+		var best := 0.0
+		for turn in 8:
+			await _settle_at(player, low)
+			player.rotation.y = turn * TAU / 8.0
+			Input.action_press("move_forward")
+			await _frames(30)
+			Input.action_release("move_forward")
+			best = maxf(best, Vector2(player.global_position.x - from.x, player.global_position.z - from.z).length())
+		check(best > 1.5, "et l'on peut en repartir (%.1f blocs)" % best)
+
+	# Un autre joueur et une bête, debout au même endroit de la grille : leurs
+	# pieds sur le sol montré.
+	var off := 0.0
+	for i in LENGTH:
+		var x := at.x + i + 0.5
+		var h := world.shape.surface_height(at.x + i, at.y)
+		off = maxf(off, absf(world.feet_y(x, at.y + 0.5, h) - world.shown_floor(x, at.y + 0.5, INF)))
+	check(off < 0.001, "pieds des bêtes et des autres : sur le sol montré (écart %.3f)" % off)
+
+
+## Endroit où une feuille d'origine est à moins de WS.PLAYER_HEIGHT au-dessus du
+## sol montré, mais sa moitié haute plus loin : on doit y tenir debout.
+func _low_branch(world: World) -> Vector3:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var c0 := Vector2i(WorldFeatures.cell_of(floori(spawn.x), WS.TREE_CELL), WorldFeatures.cell_of(floori(spawn.z), WS.TREE_CELL))
+	for r in 24:
+		for dz in range(-r, r + 1):
+			for dx in ([-r, r] if absi(dz) != r else range(-r, r + 1)):
+				var t := WorldFeatures.tree_cell(shape, c0.x + dx, c0.y + dz)
+				if t.w == 0:
+					continue
+				for d: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1), Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+					var x := t.x + d.x
+					var z := t.y + d.y
+					var h := shape.surface_height(x, z)
+					var room := 0
+					while room < 4 and world.get_block(Vector3i(x, h + room, z)) == Blocks.AIR:
+						room += 1
+					if room != 2 or world.get_block(Vector3i(x, h + 2, z)) != Blocks.LEAVES:
+						continue
+					var f := world.foothold(x + 0.5, z + 0.5, INF)
+					if f != null and f.normal.y > 0.85 and h + 2.0 - f.y < WS.PLAYER_HEIGHT - 0.02 and h + 2.5 - f.y > WS.PLAYER_HEIGHT + 0.15:
+						return Vector3(x + 0.5, f.y + 0.02, z + 0.5)
+	return Vector3.INF
+
+
 ## Voyage en partie solo : jauges et annonce à l'arrivée ; 12 blocs : 2 crans,
 ## jauge et message ; 40 blocs : évanoui (panneaux fermés, réveil au point
 ## d'arrivée, rien de perdu, étape du carnet une fois, repère sur la carte) ;
@@ -14657,6 +15907,10 @@ func _test_solo_body() -> void:
 	var bar_before := Hotbar.to_save(sp.hotbar, sp.hotbar_unknown)
 	hud.open_bag()
 	var teleports_before: int = _game.teleports_received
+	# Où le serveur le réveille, relevé à l'instant même : le point d'arrivée
+	# est cinq centièmes au-dessus du sol, et le joueur s'y pose ensuite.
+	var woke: Array[Vector3] = []
+	server.fainted.connect(func(_peer: int) -> void: woke.append(sp.position), CONNECT_ONE_SHOT)
 	got = await _body_drop(player, ground, 40, "faints_received")
 	check(got and _game.faints_received == 1, "40 blocs : évanoui (receive_fainted)")
 	check(_game.teleports_received == teleports_before + 1,
@@ -14665,8 +15919,8 @@ func _test_solo_body() -> void:
 	var card := hud.faint_card()
 	check(card.size() == 2 and card[0] == _game.FAINT_TITLE and card[1] == _game.FAINT_TEXT_ARRIVAL, "écran noir : %s" % [card])
 	check(not hud.bag_panel.visible, "le sac s'est fermé")
-	check(player.global_position.distance_to(server.spawn_point) < 1.0 and sp.position.distance_to(server.spawn_point) < 0.01,
-		"réveil au point d'arrivée (%s)" % player.global_position)
+	check(player.global_position.distance_to(server.spawn_point) < 1.0 and woke == [server.spawn_point],
+		"réveil au point d'arrivée (%s, serveur : %s)" % [player.global_position, woke])
 	check(sp.body.health == WS.BODY_FAINT_HEALTH and _game.body["health"] == WS.BODY_FAINT_HEALTH, "forces à %d au réveil" % WS.BODY_FAINT_HEALTH)
 	check(sp.inventory.to_save() == inv_before and Hotbar.to_save(sp.hotbar, sp.hotbar_unknown) == bar_before, "rien ne manque dans le sac")
 	check(sp.journal.has(Journal.ETAPES, Journal.FIRST_FAINT) and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_FAINT),
@@ -14919,7 +16173,8 @@ func _test_bag_above_gauges() -> void:
 
 ## Évanouissements (appelés directement : la chute est vérifiée ailleurs)
 ## d'un invité, puis après que l'invitation, puis la base, ont été retirées
-## pendant la partie.
+## pendant la partie. La place du réveil se lit tout de suite, avant que le
+## joueur s'y pose (le point d'arrivée est un peu au-dessus du sol).
 func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vector3i, ground: Vector3) -> void:
 	var server: GameServer = _game.server
 	var hud: Hud = _game.hud
@@ -14932,17 +16187,19 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	check(sp.home_base == base.id and base.is_member(sp.key) and base.owner_key != sp.key, "invité de la base de Mireille")
 	sp.position = ground
 	server._faint(sp)
+	var woke := sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Chez Mireille"
-		and sp.position.distance_to(server.home_position(base)) < 0.01 and sp.home_base == base.id,
+		and woke == server.home_position(base) and sp.home_base == base.id,
 		"invité : réveil à la base dont il est membre, nommée (%s)" % [hud.faint_card()])
 	# Invitation retirée pendant la partie : point d'arrivée, aucune base nommée.
 	base.guests.erase(sp.key)
 	sp.position = ground
 	server._faint(sp)
+	woke = sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
-		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0 and _game.home_base == 0,
+		and woke == server.spawn_point and sp.home_base == 0 and _game.home_base == 0,
 		"invitation retirée : réveil au point d'arrivée, sans nom de base (%s)" % [hud.faint_card()])
 	# Sa base retirée pendant la partie (totem cassé) : point d'arrivée.
 	base.owner_key = own[0]
@@ -14954,9 +16211,10 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	check(refusal == "" and server.bases.get_base(base.id) == null, "totem cassé : base retirée (%s)" % refusal)
 	sp.position = ground
 	server._faint(sp)
+	woke = sp.position
 	await _frames(2)
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_ARRIVAL
-		and sp.position.distance_to(server.spawn_point) < 0.01 and sp.home_base == 0,
+		and woke == server.spawn_point and sp.home_base == 0,
 		"base retirée : réveil au point d'arrivée (%s)" % [hud.faint_card()])
 
 
@@ -15016,6 +16274,9 @@ func _test_faint_helm_and_emote(sp: ServerPlayer, ground: Vector3) -> void:
 
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
+
+## Temps laissé à une partie refusée pour revenir au menu (ms).
+const MENU_RETURN_MS := 30000
 
 var _game: Node
 var _session: Node
@@ -15309,6 +16570,43 @@ static func _forbidden_words(texts: PackedStringArray) -> PackedStringArray:
 	return out
 
 
+## Le serveur refuse l'entrée (WelcomeLink.receive_join_refused) : la scène de
+## partie rend la main au menu, qui dit pourquoi, au lieu de laisser le joueur
+## devant un monde vide. Ici son fichier est coupé ; un invité refusé (pseudo
+## pris…) passe par le même chemin.
+func _test_solo_join_refused() -> void:
+	_cleanup_test_world()
+	_session = root.get_node("Session")
+	var nick: String = _session.get_nickname()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var key := Nickname.key_of(nick)
+	var path := save.get_dir().path_join(WorldSave.player_file(key))
+	save.store_player(key, {"inventory": {"1": 40}})
+	var cut := FileAccess.open(path, FileAccess.WRITE)
+	cut.store_string('{"inventory": {"1": 4')
+	cut.close()
+	_session.start_solo(TEST_WORLD, TEST_SEED, WS.RULES_DEFAULT, false, _beast_overrides(false))
+	_game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(_game)
+	current_scene = _game # le menu la remplace, comme en jeu
+	var start := Time.get_ticks_msec()
+	while (current_scene == null or current_scene == _game or not current_scene.is_node_ready()) \
+			and Time.get_ticks_msec() - start < MENU_RETURN_MS:
+		await process_frame
+	var back := current_scene != null and current_scene != _game and current_scene.scene_file_path == "res://scenes/main.tscn"
+	check(back, "entrée refusée : retour au menu")
+	if not back:
+		current_scene = null
+		_stop_game()
+		return
+	_game = null # libérée par le changement de scène
+	var said: String = (current_scene.get_node("%Status") as Label).text
+	check(said.begins_with("La sauvegarde de « %s » sur ce monde est illisible" % nick), "le menu dit pourquoi : « %s »" % said)
+	check(FileAccess.get_file_as_string(path) == '{"inventory": {"1": 4', "et le fichier du joueur est resté tel quel")
+	unload_current_scene()
+	_session.stop()
+
+
 func _test_solo_spawn() -> void:
 	_cleanup_test_world()
 	var start := Time.get_ticks_msec()
@@ -15327,6 +16625,8 @@ func _test_solo_spawn() -> void:
 	await _frames(180)
 	var h := shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
 	check(absf(player.global_position.y - h) < 0.6, "le joueur tient sur le sol (y=%.2f, sol=%d)" % [player.global_position.y, h])
+	var stand: float = _game.world.feet_y(player.global_position.x, player.global_position.z, h)
+	check(absf(player.global_position.y - stand) < 0.05, "exactement sur le sol affiché (y=%.3f, montré %.3f)" % [player.global_position.y, stand])
 	check(player.is_on_floor(), "le joueur touche le sol")
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
@@ -15366,7 +16666,7 @@ func _test_solo_fall_rescue() -> void:
 	player.global_position = Vector3(tree.x + 0.5, WS.FALL_RESCUE_Y - 4.0, tree.y + 0.5)
 	player.velocity = Vector3.ZERO
 	await _frames(240)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	check(player.global_position.y > shape.surface_height(tree.x, tree.y),
 		"remonté au-dessus de la surface (y=%.2f)" % player.global_position.y)
 	check(not Blocks.is_solid(world.get_block(feet)) and not Blocks.is_solid(world.get_block(feet + Vector3i.UP)),
@@ -15416,7 +16716,7 @@ func _test_solo_break_place() -> void:
 	var world: World = _game.world
 	var server: GameServer = _game.server
 	await _frames(30)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var below := feet + Vector3i.DOWN
 	var original := world.get_block(below)
 	check(Blocks.is_breakable(original), "bloc cassable sous les pieds (%d)" % original)
@@ -15446,8 +16746,19 @@ var _placed_spot: Variant = null
 var _broken_spot: Variant = null
 
 
+## Case de la grille où se tient le Passeur. Sur le relief sans cubes, ses pieds
+## sont à côté de la face du bloc qui le porte (parfois sous elle) : c'est la case
+## au-dessus de ce bloc, jamais ce bloc.
+func _feet(player: Player) -> Vector3i:
+	var world: World = _game.world
+	var p := player.global_position
+	if world.relief != null:
+		p.y += world.shift_to_grid(p)
+	return Vector3i((p + Vector3(0.0, WS.SHOWN_TOUCH, 0.0)).floor())
+
+
 func _find_place_spot(world: World, player: Player) -> Variant:
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	for dx in range(-3, 4):
 		for dz in range(-3, 4):
 			for dy in range(-1, 3):
@@ -15472,7 +16783,7 @@ func _test_solo_refusals() -> void:
 		await physics_frame
 		n += 1
 	check(server.get_player(me).position.distance_to(player.global_position) <= 0.3, "le serveur rattrape la position du joueur")
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var before := world.edits.get_edit_count()
 	check(server.handle_break(me, feet + Vector3i(40, 0, 0)) == "trop loin", "trop loin")
 	check(server.handle_break(me, Vector3i(-1, 60, 5)) == "hors du monde", "hors du monde")
@@ -15499,7 +16810,7 @@ func _test_solo_edge_cases() -> void:
 	var server: GameServer = _game.server
 	var me := WS.SERVER_PEER_ID
 	var sp := server.get_player(me)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	var edits_before := world.edits.get_edit_count()
 	# Les envois réguliers de position sont coupés : on contrôle celle du serveur.
 	player.set_physics_process(false)
@@ -15715,7 +17026,7 @@ func _test_solo_avatars() -> void:
 	var relayed: Array = []
 	var on_gesture := func(peer: int, g: int) -> void: relayed.append([peer, g])
 	server.gesture_relayed.connect(on_gesture)
-	var feet := Vector3i(player.global_position.floor())
+	var feet := _feet(player)
 	server.handle_break(me, feet + Vector3i(40, 0, 0))
 	server.handle_place(me, feet + Vector3i(2, 5, 0), Blocks.SAND)
 	check(relayed.is_empty(), "action refusée : pas de geste")
@@ -16119,6 +17430,8 @@ func _test_solo_emote_wheel_clicks() -> void:
 	# de blocs y couvrirait le réticule et prendrait les clics).
 	var window_size := root.size
 	root.size = Vector2i(1280, 720)
+	# Posé d'abord (un test d'avant a pu creuser sous ses pieds).
+	await _frames(60)
 	# Une pierre posée en l'air devant l'œil, sous le réticule (remise à
 	# chaque coup) : le terrain reste tel quel. On se tourne vers un côté
 	# dégagé.
@@ -16141,6 +17454,9 @@ func _test_solo_emote_wheel_clicks() -> void:
 			stone = Vector3i((ray[0] as Vector3 + fwd * 2.5).floor())
 			break
 	check(clear, "un côté dégagé devant l'œil")
+	# L'œil sur le milieu de la pierre : arrondie par le relief sans cubes, elle
+	# n'emplit pas tous les coins de sa case.
+	_look_toward(player, Vector3(stone) + Vector3.ONE * 0.5)
 	var original: int = _game.world.get_block(stone)
 	server._set_block(stone, Blocks.STONE)
 	await _frames(3)
@@ -16184,7 +17500,9 @@ func _test_solo_emote_wheel_clicks() -> void:
 	player.avatar.stop_emote() # debout : de nouveau en première personne
 	await _frames(60)
 	server._set_block(stone, Blocks.STONE)
+	_look_toward(player, Vector3(stone) + Vector3.ONE * 0.5)
 	await _frames(2)
+	check(player.interaction.target == stone, "la pierre est de nouveau visée (%s)" % [player.interaction.target])
 	_mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _frames(3)
 	check(actions.size() == 1, "l'appui casse")
@@ -16297,12 +17615,21 @@ func _test_solo_cameras() -> void:
 		"puis retrouve son recul")
 
 	# Visée depuis l'œil : bloc à 5 de l'œil sous le réticule visé et cassé ; à 7, non.
+	# Une pierre seule est arrondie par le relief sans cubes : le réticule passe
+	# par le milieu de sa case.
 	var origin := Vector3(eye.x + WS.THIRD_PERSON_SHOULDER.x, eye.y + WS.THIRD_PERSON_SHOULDER.y, eye.z)
+	var to_middle := Vector3(0.5 - fposmod(origin.x, 1.0), 0.5 - fposmod(origin.y, 1.0), 0.0)
+	_teleport(player, player.global_position + to_middle)
+	await _frames(4)
+	origin += to_middle
+	eye += to_middle
+	check(player.head.global_position.distance_to(eye) < 0.01, "réticule au milieu d'une rangée de cases")
 	var five := Vector3i(floori(origin.x), floori(origin.y), floori(eye.z - 5.0))
 	server._set_block(five, Blocks.STONE)
-	await _frames(2)
-	check(player.interaction.target == five, "troisième personne : le bloc du réticule est visé (%s, attendu %s)"
-		% [player.interaction.target, five])
+	for wait: int in [2, 30]: # tout de suite, puis le sol montré refait
+		await _frames(wait)
+		check(player.interaction.target == five, "troisième personne : le bloc du réticule est visé (%s, attendu %s, %d images)"
+			% [player.interaction.target, five, wait])
 	var stones := player.inventory.get_count(Blocks.STONE)
 	check(player.interaction.try_break(), "casser en troisième personne")
 	await _frames(3)
@@ -16621,6 +17948,19 @@ func _test_solo_unbreakable_block() -> void:
 	sp.inventory.add(Blocks.STONE, 1)
 	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
 	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
+	# Bloc réservé d'un monde plus récent : gardé de même, mais le joueur lit
+	# que c'est son jeu qui est trop ancien, pas que ce bloc reste à jamais.
+	for id in Blocks.COUNT:
+		if not Blocks.is_reserved(id):
+			continue
+		world.apply_block_change(pos, id)
+		var why := "bloc d'une version plus récente du jeu (%s) : gardé tel quel" % Blocks.get_display_name(id)
+		refusal = server.handle_break(me, pos)
+		check(refusal == why and world.get_block(pos) == id, "bloc réservé %d : refusé, gardé, raison donnée (%s)" % [id, refusal])
+		await _frames(2)
+		check(_count_notifications("Refusé : " + why) == 1, "bloc réservé %d : le joueur voit pourquoi" % id)
+		check(server.handle_place(me, pos + Vector3i.UP, id) == "bloc non posable", "bloc réservé %d : ne se pose pas" % id)
+	world.apply_block_change(pos, Blocks.WAYSTONE_DORMANT)
 	# Côté client : pas de prédiction, une explication par clic.
 	# En solo, _predict ne fait rien (le joueur est le serveur) : on vérifie
 	# donc qu'aucun geste de creuser ne part (il suit la prédiction dans
@@ -17266,8 +18606,22 @@ func _test_solo_raft() -> void:
 		var box: AABB = deck_mesh.get_global_transform() * deck_mesh.mesh.get_aabb()
 		check(box.position.y > WS.SEA_LEVEL - 1.0 and box.end.y > WS.SEA_LEVEL + 0.5,
 			"le pont dépasse de l'eau (maillage de %.2f à %.2f)" % [box.position.y, box.end.y])
-		check(box.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)), "maillage aux dimensions du radeau")
-		check(box.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.01, "maillage centré sur le radeau")
+		# Les rondins dépassent un peu du pont (le dessin seul) ; ce qu'on touche
+		# a exactement ses dimensions.
+		var over := (box.size - Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)) * 0.5
+		check(over.x >= -0.01 and over.x <= 0.15 and over.z >= 0.1 and over.z <= 0.35 and absf(over.y) <= 0.1,
+			"radeau dessiné : le pont, et des rondins qui dépassent à peine (%s)" % over)
+		check(box.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.1, "dessin centré sur le radeau")
+	var touched := AABB()
+	for cs: CollisionShape3D in raft.find_children("*", "CollisionShape3D", true, false):
+		var block := AABB(cs.global_position - Vector3.ONE * 0.5, Vector3.ONE)
+		touched = block if touched.size == Vector3.ZERO else touched.merge(block)
+	check(touched.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH))
+		and touched.get_center().distance_to(raft.global_position + Vector3(0, 0.5, 0)) < 0.01,
+		"collisions aux dimensions du radeau, centrées (%s)" % touched)
+	_with_relief(false, func() -> void:
+		var cubes := raft.structure.build_mesh().get_aabb()
+		check(cubes.size.is_equal_approx(Vector3(WS.RAFT_WIDTH, 1, WS.RAFT_LENGTH)), "en cubes : maillage aux dimensions du radeau"))
 	check(server.handle_summon_raft(me, spot + Vector3(0, 0, -1), 0.0) == "", "le rappeler le déplace")
 	check(vm.rafts.size() == 1, "toujours un seul radeau par joueur")
 	var other := VehicleManager.RaftData.new()
@@ -18406,6 +19760,574 @@ func _test_solo_bases_reload() -> void:
 	check(FileAccess.get_file_as_string(bases_path) == "[{\"id\": ", "et le fichier n'est pas écrasé")
 
 
+# --- Touches : apprendre à prendre et à poser, page des touches ------------------------
+
+## La page des touches ne peut pas mentir : toute action du jeu y a sa ligne,
+## aucune touche n'y est écrite en dur, et rien n'y manque ni n'y reste en trop
+## selon les règles du monde. La touche de la page n'en prend aucune autre.
+func _test_keys_page() -> void:
+	var covered := KeysPanel.covered_actions()
+	var missing := PackedStringArray()
+	for action in InputMap.get_actions():
+		if not str(action).begins_with("ui_") and not covered.has(action):
+			missing.append(action)
+	check(missing.is_empty() and covered.size() > 30, "toute action du jeu est dans la page (manque : %s)" % [missing])
+	# Aucun texte n'écrit une touche : ni une lettre seule en majuscule, ni un
+	# nom de touche ou de bouton.
+	var names := PackedStringArray()
+	for action in covered:
+		var label := KeyLabels.of(action)
+		if label.length() > 1:
+			names.append(label.to_lower())
+	var letter := RegEx.create_from_string("(^|[^\\p{L}])[A-Z0-9]([^\\p{L}]|$)")
+	var hard := PackedStringArray()
+	var entries_ok := true
+	for column in KeysPanel.GROUPS:
+		for group: Dictionary in column:
+			for r: Dictionary in group["rows"]:
+				for text: String in [r["text"], r.get("mac", "")]:
+					if letter.search(text) != null or Array(names).any(func(n: String) -> bool: return n in text.to_lower().split(" ")):
+						hard.append(text)
+				for entry: String in r["keys"] + r.get("also", []):
+					entries_ok = entries_ok and (InputMap.has_action(entry) or entry in [InputGlyph.LOOK, "à", "ou"])
+	check(hard.is_empty() and entries_ok, "aucune touche en dur, aucune action inconnue (%s)" % [hard])
+	check(names.has("tab") and letter.search("vue (V)") != null and letter.search("Émotes à deux") == null, "le contrôle lui-même")
+	var panel := KeysPanel.new()
+	panel.rules = WorldRules.with_preset(WS.RULES_BALADE)
+	var balade := _keys_page_texts(panel)
+	panel.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
+	var voyage := _keys_page_texts(panel)
+	panel.rules = null
+	var menu := _keys_page_texts(panel)
+	check("voler, se poser" in balade and not "manger" in balade, "Balade : voler, rien à manger")
+	check("manger" in voyage and not "voler, se poser" in voyage and not "en vol : monter, descendre" in voyage,
+		"Voyage : manger, pas de vol")
+	check("voler, se poser (en Balade)" in menu and "manger (en Voyage)" in menu, "au menu : dans quels mondes")
+	# Une touche qui fait autre chose en mode photo y a aussi sa ligne ; « barre »
+	# voudrait dire deux choses (les cases, le radeau) : pas sur cette page.
+	var in_photo: Array = []
+	for column in KeysPanel.GROUPS:
+		for group: Dictionary in column:
+			if group["title"] == "Mode photo":
+				for r: Dictionary in group["rows"]:
+					in_photo.append_array(r["keys"])
+	check(["move_forward", "move_left", "move_back", "move_right", "jump", "descend"].all(func(a: String) -> bool:
+		return a in in_photo), "mode photo : toutes les touches de la caméra")
+	check(not Array(menu).any(func(t: String) -> bool: return "barre" in t) and not "barre" in KeysPanel.MAC_NOTE, "pas de « barre » à deux sens")
+	panel.free()
+	# La touche de la page : libre, et à la même place sur les claviers AZERTY et
+	# QWERTY (ni A, Q, Z, W, ni M).
+	var key: InputEventKey = InputMap.action_get_events("toggle_keys")[0]
+	var shared := PackedStringArray()
+	for action in covered:
+		for e in InputMap.action_get_events(action):
+			if action != "toggle_keys" and e is InputEventKey and (e.physical_keycode == key.physical_keycode
+					or e.keycode == key.physical_keycode):
+				shared.append(action)
+	check(shared.is_empty() and not key.physical_keycode in [KEY_NONE, KEY_A, KEY_Q, KEY_Z, KEY_W, KEY_M],
+		"touche de la page : à elle seule, même place partout (%s)" % [shared])
+	# Rangée des chiffres : le chiffre, jamais le signe d'un AZERTY (« & »).
+	check(KeyLabels.is_digit_key(KEY_1) and KeyLabels.is_digit_key(KEY_9) and not KeyLabels.is_digit_key(KEY_T)
+		and KeyLabels.of("slot_1") == "1" and KeyLabels.of("slot_9") == "9", "cases 1 à 9 : leur chiffre")
+	# Dessins : le bon bouton, la touche avec son libellé.
+	check(InputGlyph.kind_of("break_block") == InputGlyph.Kind.MOUSE_LEFT and InputGlyph.kind_of("place_block") == InputGlyph.Kind.MOUSE_RIGHT
+		and InputGlyph.kind_of("hotbar_next") == InputGlyph.Kind.WHEEL and InputGlyph.kind_of("jump") == InputGlyph.Kind.KEY,
+		"dessins : clic gauche, clic droit, molette, touche")
+	var glyph := InputGlyph.for_action("jump")
+	check(glyph.label == KeyLabels.of("jump") and glyph.custom_minimum_size.x > glyph.custom_minimum_size.y, "touche : son libellé")
+	glyph.free()
+
+
+func _keys_page_texts(panel: KeysPanel) -> PackedStringArray:
+	var out := PackedStringArray()
+	for column in panel.shown_groups():
+		for group: Dictionary in column:
+			for r: Dictionary in group["rows"]:
+				out.append(r["text"])
+	return out
+
+
+## Écran d'échelle 2 (Mac Retina) : l'interface double en plein écran, jamais au
+## prix de la place qu'a la fenêtre du projet ; ailleurs, rien ne change. La
+## vitesse du regard n'en dépend pas.
+func _test_screen_scale() -> void:
+	var shown := func(pixels: Vector2i, scale: float) -> float: return ScreenScale.scale_for(pixels, scale)
+	check(shown.call(Vector2i(1280, 720), 2.0) == 1.0 and shown.call(Vector2i(800, 500), 2.0) == 1.0,
+		"fenêtre du projet, ou plus petite : inchangée")
+	check(shown.call(Vector2i(3024, 1964), 2.0) == 2.0 and shown.call(Vector2i(6000, 4000), 2.0) == 2.0,
+		"plein écran d'un Mac Retina : l'échelle de l'écran, pas plus")
+	check(shown.call(Vector2i(2000, 1250), 2.0) == 1.5, "fenêtre agrandie : entre les deux, par pas")
+	check(shown.call(Vector2i(3840, 2160), 1.0) == 1.0, "écran ordinaire : inchangé, même en grand")
+	var size_before := root.size
+	var scale_before := root.content_scale_factor
+	var node := ScreenScale.new()
+	node.screen_scale = 2.0
+	root.add_child(node)
+	root.size = Vector2i(2880, 1800)
+	node.fit()
+	check(root.content_scale_factor == 2.0 and root.get_visible_rect().size == Vector2(1440, 900), "la fenêtre suit (%s)"
+		% root.get_visible_rect().size)
+	root.size = Vector2i(1280, 720)
+	node.fit()
+	check(root.content_scale_factor == 1.0, "et revient")
+	node.free()
+	root.size = size_before
+	root.content_scale_factor = scale_before
+	# Mouvement de 10 pixels d'écran, vu à travers une interface doublée.
+	var move := InputEventMouseMotion.new()
+	move.relative = Vector2(5, 0)
+	move.screen_relative = Vector2(10, 0)
+	check(Player.look_turn(move).is_equal_approx(Vector2(10.0 * WS.PLAYER_MOUSE_SENSITIVITY, 0.0)), "regard : pixels de l'écran")
+
+
+## L'aide sous le viseur s'efface après WS.LESSON_SUCCESSES appuis réussis, pour
+## de bon (profil local), sans rien écrire de plus ensuite ; « Revoir l'aide »
+## la remet ; un profil illisible n'est jamais écrasé.
+func _test_gesture_lessons() -> void:
+	var session := root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_touches"
+	_remove_profile("__test_touches")
+	var path := ProjectSettings.globalize_path(session._profile_path(session.PROFILE_FILE))
+	var lessons := GestureLessons.new(session)
+	check(lessons.untouched() and not lessons.finished() and not FileAccess.file_exists(path), "au début : tout à apprendre, rien d'écrit")
+	for i in WS.LESSON_SUCCESSES - 1:
+		lessons.succeeded(GestureLessons.TAKE)
+	check(not lessons.knows(GestureLessons.TAKE) and not GestureLessons.new(session).untouched(), "pas encore su, compte gardé")
+	lessons.succeeded(GestureLessons.TAKE)
+	check(lessons.knows(GestureLessons.TAKE) and not lessons.knows(GestureLessons.PLACE) and not lessons.finished(),
+		"prendre : su après %d appuis ; poser, pas encore" % WS.LESSON_SUCCESSES)
+	for i in WS.LESSON_SUCCESSES:
+		lessons.succeeded(GestureLessons.PLACE)
+	check(lessons.finished() and GestureLessons.new(session).finished(), "tout est su, à la prochaine partie aussi")
+	# Un geste su ne compte plus et n'écrit plus : le fichier effacé ne revient pas.
+	DirAccess.remove_absolute(path)
+	lessons.succeeded(GestureLessons.TAKE)
+	lessons.succeeded(GestureLessons.PLACE)
+	check(not FileAccess.file_exists(path), "geste su : plus rien d'écrit")
+	lessons.reset()
+	check(lessons.untouched() and GestureLessons.new(session).untouched(), "« Revoir l'aide » : tout est remontré")
+	# Valeurs d'une autre version ou abîmées : tout à apprendre, sans erreur.
+	session.set_option(GestureLessons.OPTIONS[GestureLessons.TAKE], "beaucoup")
+	session.set_option(GestureLessons.OPTIONS[GestureLessons.PLACE], 99)
+	var odd := GestureLessons.new(session)
+	check(not odd.knows(GestureLessons.TAKE) and odd.knows(GestureLessons.PLACE), "valeur illisible : à apprendre ; trop grande : su")
+	# Profil illisible : l'aide marche pour la partie, le fichier reste intact.
+	var hurt := FileAccess.open(path, FileAccess.WRITE)
+	hurt.store_string("[options]\naide_prendre = {{{ [[\n")
+	hurt.close()
+	var before := FileAccess.get_file_as_string(path)
+	var blind := GestureLessons.new(session)
+	for i in WS.LESSON_SUCCESSES:
+		blind.succeeded(GestureLessons.TAKE)
+	check(blind.knows(GestureLessons.TAKE) and FileAccess.get_file_as_string(path) == before
+		and not FileAccess.file_exists(path + ".tmp"), "profil illisible : jamais écrasé")
+	blind.reset()
+	check(blind.untouched() and FileAccess.get_file_as_string(path) == before, "« Revoir l'aide » non plus")
+	_remove_profile("__test_touches")
+	session.profile = keep_profile
+
+
+## Au menu principal : bouton et touche ouvrent la page, une touche tapée dans
+## un champ reste au champ.
+func _test_menu_keys() -> void:
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var page: KeysPanel = menu.keys_panel
+	var button: Button = menu.get_node("%KeysButton")
+	check(button.text == "Touches (%s)" % KeyLabels.of("toggle_keys") and not page.visible, "bouton du menu : « %s »" % button.text)
+	var balade: Label = menu.get_node("Center/Panel/Rules/BaladeCard/Box/Description")
+	check(balade.text.contains("(%s)" % KeyLabels.of("toggle_fly")), "touche du vol libre : « %s »" % balade.text)
+	button.pressed.emit()
+	await _frames(3)
+	check(page.visible and page.fits(), "la page s'ouvre et tient dans 1152 × 648")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(not page.visible, "Échap la ferme")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(page.visible, "sa touche l'ouvre")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(not page.visible, "et la ferme")
+	var field: LineEdit = menu.get_node("%WorldName")
+	field.grab_focus()
+	var typed := _key(KEY_T)
+	typed.unicode = "t".unicode_at(0)
+	root.push_input(typed)
+	await process_frame
+	check(not page.visible and "t" in field.text, "dans un champ, la lettre s'écrit (« %s »)" % field.text)
+	menu.free()
+	root.size = headless_size
+
+
+## Cherche autour du joueur une case libre posée sur un bloc plein, et la vise
+## vraiment (réticule) : le bloc du dessous devient de la terre. {} sans.
+func _aim_at_ground() -> Dictionary:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var feet := _feet(player)
+	for dy in [0, -1, 1, -2]:
+		for dx in range(-3, 4):
+			for dz in range(-3, 4):
+				var free: Vector3i = feet + Vector3i(dx, dy, dz)
+				var ground := free + Vector3i.DOWN
+				if absi(dx) + absi(dz) < 2 or world.get_block(free) != Blocks.AIR or not Blocks.is_breakable(world.get_block(ground)):
+					continue
+				var to := Vector3(ground) + Vector3(0.5, 1.0, 0.5) - player.camera.global_position
+				player.rotation.y = atan2(-to.x, -to.z)
+				player.head.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
+				await _frames(2)
+				if player.interaction.target == ground and player.interaction.target_place == free \
+						and player.interaction.can_take_target() and player.interaction.can_place_at_target():
+					return {"ground": ground, "free": free}
+	return {}
+
+
+## En partie, par le vrai chemin (clic, serveur, inventaire) : la case suit ce
+## qu'on prend la main vide, et seulement alors ; chaque refus parle une fois
+## par appui ; l'aide montre ce qui sert, puis s'efface.
+func _test_solo_learning() -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var hud: Hud = _game.hud
+	var hand := player.interaction
+	var inv_before := sp.inventory.to_save()
+	var bar_before := PackedInt32Array(hand.hotbar.slots)
+	var give := func(content: Dictionary) -> void:
+		sp.inventory.load_dict(content)
+		server._send_inventory(sp)
+	var said: Array[String] = []
+	var on_refused := func(text: String) -> void: said.append(text)
+	hand.refused.connect(on_refused)
+	give.call({})
+	hand.setup_hotbar(Hotbar.DEFAULT, _game.inventory)
+	hand.select_slot(0)
+	hud.lessons.reset()
+	hud.learning_shown = true
+	# Une partie qui commence fait tomber le joueur de quelques blocs : posé
+	# d'abord, sinon la visée glisse d'un bloc à l'autre.
+	var waited := 0
+	while not player.is_on_floor() and waited < 300:
+		await _frames(1)
+		waited += 1
+	check(player.is_on_floor(), "le joueur est posé")
+	var spot: Dictionary = await _aim_at_ground()
+	check(not spot.is_empty(), "un bloc du sol visé")
+	if spot.is_empty():
+		return
+	var ground: Vector3i = spot["ground"]
+	var free: Vector3i = spot["free"]
+	var original: int = _game.world.edits.get_raw_block(ground)
+	var original_block: int = _game.world.get_block(ground)
+	# Remet la scène : terre au sol, rien au-dessus, et la visée à jour.
+	var reset_scene := func() -> void:
+		server._set_block(ground, Blocks.DIRT)
+		server._set_block(free, Blocks.AIR)
+		await _frames(2)
+		if hand.target != ground or hand.target_place != free:
+			check(false, "visée perdue : %s au lieu de %s" % [hand.target, ground])
+	await reset_scene.call()
+
+	# Départ : pierre choisie à 0, sac vide. L'aide ne montre que « prendre ».
+	check(hud.aim_help.texts() == PackedStringArray(["prendre"]) and hud.aim_help.visible, "sac vide : « prendre » seul (%s)"
+		% [hud.aim_help.texts()])
+	check(hud._keys_line.visible, "la ligne de la page des touches est là")
+	check(not hand.press_place() and not hand.try_place() and not hand.try_place(), "clic droit gardé : rien à poser")
+	check(said == [KeyLabels.fill(BlockInteraction.NOTHING_TEXT)], "dit une seule fois par appui (%s)" % [said])
+	await _frames(1)
+	check(hud.aim_help.texts() == PackedStringArray(said), "la réponse prend la place de l'aide")
+	hand.press_place()
+	check(said.size() == 2, "nouvel appui : redit")
+	# La main vide, on prend de la terre : sa case (la 2) vient dans la main.
+	check(hand.press_break() and hand.selected_slot == 1 and hand.held_block() == Blocks.DIRT,
+		"main vide : la case suit ce qu'on prend (case %d)" % (hand.selected_slot + 1))
+	await reset_scene.call()
+	check(hud.aim_help.texts() == PackedStringArray(["prendre", "poser : Terre"]),
+		"un bloc en main : les deux gestes, à la place de la réponse d'avant (%s)" % [hud.aim_help.texts()])
+	await _check_aim_help_places(player, hud)
+	await _check_aim_missed(player, hud)
+	var place_known: int = hud.lessons._done[GestureLessons.PLACE]
+	check(hand.press_place() and _game.world.get_block(free) == Blocks.DIRT and hud.lessons._done[GestureLessons.PLACE] == place_known + 1,
+		"clic droit : posé, et compté")
+	# Un bouton gardé compte pour un seul appui.
+	var taken: int = hud.lessons._done[GestureLessons.TAKE]
+	for i in 3:
+		await reset_scene.call()
+		check(hand.press_break() if i == 0 else hand.try_break(), "terre prise (%d)" % (i + 1))
+	check(hud.lessons._done[GestureLessons.TAKE] == taken + 1, "clic gauche gardé : un seul appui compté")
+	# Deux clics dans la même image : le second trouve la place vide, sans un mot.
+	await reset_scene.call()
+	said.clear()
+	check(hand.press_break() and not hand.press_break() and said.is_empty(), "double clic : pas de refus absurde (%s)" % [said])
+	# Son dernier bloc posé, le bouton encore gardé : c'est réussi, rien à dire.
+	give.call({"waystone:dirt": 1})
+	hand.select_slot(1)
+	await reset_scene.call()
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648) # un vrai clic, au centre de l'écran
+	_mouse_button(MOUSE_BUTTON_RIGHT, true)
+	await _frames(int(WS.BLOCK_ACTION_REPEAT * 60.0 * 2.5))
+	_mouse_button(MOUSE_BUTTON_RIGHT, false)
+	await _frames(1)
+	root.size = headless_size
+	check(_game.world.get_block(free) == Blocks.DIRT and hand.held_block() == Blocks.AIR and said.is_empty()
+		and hud.aim_help.message().is_empty(), "dernier bloc posé, clic droit gardé : pas de refus (%s)" % [said])
+
+	# Elle ne suit pas : un bloc possédé en main, le totem, un présent, une fabrication.
+	give.call({"waystone:stone": 5})
+	hand.select_slot(0)
+	await reset_scene.call()
+	check(hand.press_break() and hand.selected_slot == 0, "un bloc en main : la case ne bouge pas")
+	hand.select_slot(Hotbar.TOTEM_SLOT)
+	await reset_scene.call()
+	check(hand.press_break() and hand.selected_slot == Hotbar.TOTEM_SLOT, "le totem en main : la case ne bouge pas")
+	give.call({})
+	hand.select_slot(6)
+	give.call({"waystone:sand": 2, "waystone:log": 1})
+	check(hand.selected_slot == 6, "bloc reçu sans l'avoir pris (présent, arrivée) : la case ne bouge pas")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and _game.inventory.get_count(Blocks.PLANKS) == 4
+		and hand.selected_slot == 6 and hand.held_block() == Blocks.AIR, "fabrication : la case ne bouge pas")
+	# Une prise, puis une pose, refusées par le serveur (ici, trop loin) : ce que la
+	# fabrication donne ou coûte juste après ne passe pas pour elles.
+	var far := ground + Vector3i(0, 0, 3 * int(WS.PLAYER_REACH))
+	var far_raw: int = _game.world.edits.get_raw_block(far)
+	var far_block: int = _game.world.get_block(far)
+	server._set_block(far, Blocks.PLANKS)
+	hud.lessons.reset()
+	give.call({"waystone:log": 3})
+	hand.target = far
+	check(hand.press_break() and _game.world.get_block(far) == Blocks.PLANKS, "planches trop loin : refusées")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and hand.selected_slot == 6
+		and hud.lessons.untouched(), "puis fabriquées : ni la case, ni le compte ne bougent (case %d)" % (hand.selected_slot + 1))
+	hand.select_slot(hand.hotbar.slots.find(Blocks.LOG))
+	hand.target_place = far + Vector3i.UP
+	check(hand.held_block() == Blocks.LOG and hand.press_place() and _game.inventory.get_count(Blocks.LOG) == 2, "tronc trop loin : refusé")
+	check(server.handle_craft(WS.SERVER_PEER_ID, "planks", 1).is_empty() and hud.lessons.untouched(), "puis fabriqué avec : pas une pose")
+	_game.world.apply_block_change(far, far_raw if far_raw >= 0 else far_block)
+	give.call({"waystone:sand": 2})
+	hand.select_slot(6)
+
+	# Rien dans cette case, mais dans une autre ; puis seulement dans le sac.
+	said.clear()
+	await reset_scene.call()
+	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"][0] == "slot_1"), "aide : choisir une case")
+	hand.press_place()
+	hand.try_place()
+	check(said == [KeyLabels.fill(BlockInteraction.OTHER_SLOT_TEXT)], "case vide : choisir une autre case, une fois (%s)" % [said])
+	var answer := hud.aim_help.message()
+	hand.select_slot(hand.hotbar.slots.find(Blocks.SAND))
+	check(answer == said[0] and hud.aim_help.message().is_empty(), "case choisie : la réponse s'efface")
+	hand.select_slot(6)
+	give.call({})
+	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
+		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
+	give.call({"waystone:glass": 3})
+	said.clear()
+	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"] == ["toggle_bag"]), "aide : ouvrir le sac")
+	hand.press_place()
+	hand.try_place()
+	check(said == [KeyLabels.fill(BlockInteraction.BAG_ONLY_TEXT)], "bloc hors de la barre : ouvrir le sac, une fois (%s)" % [said])
+	hand.hotbar.slots = PackedInt32Array(Hotbar.DEFAULT)
+
+	# Sac plein, puis sa propre place.
+	give.call({"waystone:dirt": WS.STACK_MAX})
+	hand.select_slot(1)
+	said.clear()
+	await reset_scene.call()
+	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.FULL_TEXT % [WS.STACK_MAX, "Terre"]],
+		"plus de place pour ce bloc : dit une fois (%s)" % [said])
+	said.clear()
+	hand.target_place = _feet(player)
+	check(not hand.press_place() and not hand.try_place() and said == [BlockInteraction.OWN_PLACE_TEXT],
+		"à sa propre place : dit une fois (%s)" % [said])
+	give.call({"waystone:dirt": 5})
+	await reset_scene.call()
+	said.clear()
+	check(hud.aim_help.message() == BlockInteraction.OWN_PLACE_TEXT and hand.press_place() and hud.aim_help.message().is_empty(),
+		"posé : la réponse d'avant s'efface")
+	hand.target_place = _feet(player)
+	check(not hand.try_place() and said.is_empty(), "clic droit gardé en bâtissant sous soi : rien à dire")
+	hand.target = Vector3i(ground.x, WS.MIN_BREAKABLE_Y - 1, ground.z)
+	check(not hand.press_break() and not hand.try_break() and said == [BlockInteraction.BOTTOM_TEXT], "fond du monde : dit une fois")
+
+	# Appris : l'aide et la ligne disparaissent, et ne reviennent pas à la
+	# prochaine partie ; les réponses restent.
+	for gesture in GestureLessons.GESTURES:
+		for i in WS.LESSON_SUCCESSES:
+			hud.lessons.succeeded(gesture)
+	hud.aim_help._message_left = 0.0
+	await reset_scene.call()
+	await _frames(3)
+	check(hud.aim_gestures().is_empty() and hud.aim_help.texts().is_empty() and not hud._keys_line.visible, "appris : plus d'aide")
+	check(GestureLessons.new(_session).finished(), "ni à la prochaine partie")
+	give.call({})
+	hand.press_place()
+	await _frames(1)
+	check(hud.aim_help.message() == KeyLabels.fill(BlockInteraction.NOTHING_TEXT), "les réponses aux clics restent")
+	await _check_keys_page(player, hud)
+	# Comme avant.
+	hand.refused.disconnect(on_refused)
+	_game.world.apply_block_change(ground, original if original >= 0 else original_block)
+	server._set_block(free, Blocks.AIR)
+	give.call(inv_before)
+	hand.setup_hotbar(bar_before, _game.inventory)
+	hand.select_slot(0)
+	player.head.rotation.x = 0.0
+	await _frames(2)
+
+
+## L'aide sous le viseur, un bloc en main et les deux gestes montrés : sa place
+## selon la vue ; absente du mode photo, de la roue des émotes, d'un
+## évanouissement ; aucun geste quand une autre aide est affichée.
+func _check_aim_help_places(player: Player, hud: Hud) -> void:
+	var help := hud.aim_help
+	var rig := player.camera_rig
+	var hand := player.interaction
+	var slot := hand.selected_slot
+	check(is_equal_approx(help.anchor_top, 0.5) and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_CROSSHAIR),
+		"première personne : sous le viseur")
+	rig.set_preferred(CameraRig.Mode.THIRD)
+	await _frames(3)
+	check(is_equal_approx(help.anchor_top, WS.HINT_THIRD_PERSON_TOP) and is_zero_approx(help.offset_top), "troisième personne : en haut de l'écran")
+	hand.select_slot(Hotbar.TOTEM_SLOT)
+	await _frames(3)
+	check(not hud.hint_text().is_empty() and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_HINT), "sous l'autre aide, s'il y en a une")
+	rig.set_preferred(CameraRig.Mode.FIRST)
+	await _frames(3)
+	check(hand.target != null and hud.aim_gestures().is_empty() and help.texts().is_empty(), "le totem en main a son aide : pas les gestes")
+	hand.select_slot(slot)
+	await _frames(15)
+	check(help.visible and help.texts().size() == 2, "revenue")
+	for case: Array in [
+			["mode photo", rig.enter_photo, rig.leave_photo],
+			["roue des émotes", hud.emote_wheel.open, hud.emote_wheel.close],
+			["évanoui", player.pause_controls.bind(60.0), player.pause_controls.bind(0.0)]]:
+		(case[1] as Callable).call()
+		await _frames(2)
+		check(not help.is_visible_in_tree(), "%s : cachée" % case[0])
+		(case[2] as Callable).call()
+		await _frames(15)
+		check(help.is_visible_in_tree() and help.texts().size() == 2, "%s fini : revenue (%s)" % [case[0], help.texts()])
+
+
+## Un clic sans bloc à portée : dit une fois par appui tant que le geste
+## s'apprend, jusqu'à viser un bloc ; muet ensuite, et devant une autre aide.
+func _check_aim_missed(player: Player, hud: Hud) -> void:
+	var help := hud.aim_help
+	var hand := player.interaction
+	var slot := hand.selected_slot
+	var at_block := Vector2(player.head.rotation.x, player.rotation.y)
+	var away := Vector2.INF # une direction libre (des feuilles peuvent être au-dessus)
+	for i in 40:
+		_look(player, Vector2([1.4, 1.0, 0.6, 0.3, 0.0][i / 8], at_block.y + TAU * (i % 8) / 8.0))
+		await _frames(2)
+		if hand.target == null:
+			away = Vector2(player.head.rotation.x, player.rotation.y)
+			break
+	check(away != Vector2.INF, "une direction sans bloc à portée")
+	if away == Vector2.INF:
+		_look(player, at_block)
+		return
+	for gesture in GestureLessons.GESTURES:
+		var taking := gesture == GestureLessons.TAKE
+		var press := hand.press_break if taking else hand.press_place
+		var again := hand.try_break if taking else hand.try_place
+		_look(player, away)
+		await _frames(2)
+		check(hand.target == null and hand.held_block() != Blocks.AIR and help.texts().is_empty(), "rien de visé, un bloc en main")
+		check(not press.call() and help.message() == BlockInteraction.NO_BLOCK_TEXT, "%s dans le vide : quoi faire (« %s »)" % [gesture, help.message()])
+		help.clear_message()
+		check(not again.call() and help.message().is_empty(), "bouton gardé : pas redit")
+		press.call()
+		_look(player, at_block)
+		await _frames(2)
+		check(help.texts().size() == 2 and help.message().is_empty(), "un bloc visé : les gestes reviennent (%s)" % [help.texts()])
+		_look(player, away)
+		hand.select_slot(Hotbar.TOTEM_SLOT)
+		await _frames(2)
+		check(not press.call() and help.message().is_empty(), "une autre aide affichée : rien")
+		hand.select_slot(slot)
+		var known: int = hud.lessons._done[gesture]
+		hud.lessons._done[gesture] = WS.LESSON_SUCCESSES
+		check(not press.call() and help.message().is_empty(), "%s, appris : un clic dans le vide est muet" % gesture)
+		hud.lessons._done[gesture] = known
+	_look(player, at_block)
+	await _frames(2)
+
+
+## Tourne le regard : inclinaison (x) et cap (y), en radians.
+func _look(player: Player, angles: Vector2) -> void:
+	player.head.rotation.x = angles.x
+	player.rotation.y = angles.y
+
+
+## La page des touches en partie : ouverte par sa touche et par la pause, seule à
+## l'écran, elle garde touches et clics ; « Revoir l'aide » ; tient à l'écran.
+func _check_keys_page(player: Player, hud: Hud) -> void:
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var page := hud.keys_panel
+	root.push_input(_key(KEY_T))
+	await _frames(3)
+	check(page.visible and hud.is_panel_open() and not hud.crosshair.visible and not hud.aim_help.visible, "la page s'ouvre, le viseur s'efface")
+	check(page.fits(), "Balade : tout tient dans 1152 × 648")
+	var probe := KeyProbe.new()
+	root.add_child(probe)
+	for k: Key in [KEY_E, KEY_W, KEY_B, KEY_H, KEY_SPACE, KEY_F, KEY_G, KEY_3]:
+		root.push_input(_key(k))
+	await process_frame
+	check(page.visible and probe.seen == 0 and not hud.emote_wheel.visible, "elle garde les touches (%d passée(s))" % probe.seen)
+	probe.free()
+	check(not page._review_button.disabled, "« Revoir l'aide » proposé")
+	page._review_button.pressed.emit()
+	check(hud.lessons.untouched() and GestureLessons.new(_session).untouched() and page._review_button.disabled, "« Revoir l'aide » : tout à revoir")
+	root.push_input(_key(KEY_ESCAPE))
+	await _frames(2)
+	check(not page.visible and not hud.pause_panel.visible and hud._keys_line.visible, "Échap la ferme (sans la pause) ; l'aide est revenue")
+	# Le sac, le carnet et la carte s'ouvrent à sa place, et elle à la leur.
+	for other: Array in [[KEY_TAB, hud.bag_panel], [KEY_J, hud.journal_panel]]:
+		hud.open_keys()
+		root.push_input(_key(other[0]))
+		await process_frame
+		check(not page.visible and other[1].visible, "%s s'ouvre à sa place" % other[1].name)
+		root.push_input(_key(KEY_T))
+		await process_frame
+		check(page.visible and not other[1].visible, "elle s'ouvre à la place de %s" % other[1].name)
+	root.push_input(_key(KEY_M))
+	await process_frame
+	check(not page.visible and hud.map_view.visible, "la carte s'ouvre à sa place")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(page.visible and not hud.map_view.visible, "elle s'ouvre à la place de la carte")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(not page.visible and not hud.is_panel_open(), "sa touche la ferme")
+	# Depuis la pause.
+	hud.open_pause()
+	var button: Button = hud.pause_panel.find_child("KeysButton", true, false)
+	check(button != null and button.text == "Touches (%s)" % KeyLabels.of("toggle_keys"), "bouton de la pause")
+	button.pressed.emit()
+	check(page.visible and not hud.pause_panel.visible, "la page remplace la pause")
+	hud.close_everything()
+	check(not page.visible, "évanouissement : elle se ferme avec le reste")
+	# Un monde Voyage, et la ligne du pavé tactile sur Mac.
+	page.os_name = "macOS"
+	page.open(WorldRules.with_preset(WS.RULES_VOYAGE), hud.lessons)
+	await _frames(3)
+	check(page.fits() and page.find_child("MacNote", true, false) != null, "Voyage sur Mac : tient aussi, avec la ligne du pavé tactile")
+	page.open(null, hud.lessons)
+	await _frames(3)
+	check(page.fits(), "au menu sur Mac : tient aussi")
+	page.close()
+	page.os_name = OS.get_name()
+	root.size = headless_size
+
+
 func _test_solo_hotbar_bag() -> void:
 	var player: Player = _game.local_player
 	var server: GameServer = _game.server
@@ -18449,7 +20371,7 @@ func _test_solo_hotbar_bag() -> void:
 	# Case vide ou bloc à 0 : rien à poser.
 	for slot in [6, 1]:
 		inter.select_slot(slot)
-		inter.target_place = Vector3i(player.global_position.floor()) + Vector3i(2, 0, 0)
+		inter.target_place = _feet(player) + Vector3i(2, 0, 0)
 		check(not inter.try_place(), "case %d (%s) : rien à poser" % [slot + 1, hud.slot_name(slot)])
 	check(hud.slot_name(6) == "case vide (Tab : sac)", "nom d'une case vide")
 
@@ -18524,7 +20446,7 @@ func _test_solo_hotbar_bag() -> void:
 	server._send_inventory(sp)
 	hud.open_bag()
 	await process_frame
-	check(bag.block_ids().is_empty() and "Ton sac est vide : casse des blocs pour les ramasser." in bag.get_texts(),
+	check(bag.block_ids().is_empty() and "Ton sac est vide : vise un bloc, clic gauche pour le prendre." in bag.get_texts(),
 		"sac vide : message")
 	bag.close_bag()
 	# Tous les blocs posables : le sac reste au-dessus du nom du bloc et de la
@@ -19557,21 +21479,62 @@ func _test_solo_time() -> void:
 	check(absf(_game.sky.time - _game.server.world_time) < WS.TIME_SNAP, "le client la reçoit à l'arrivée")
 
 
-func _test_solo_surface_props() -> void:
-	if not VisualSettings.props_enabled():
+## Relief sans cubes : les arbres entiers affichés (ForetView), un par arbre de
+## la seed encore debout, en deux versions qui se relaient, à toutes les distances
+## où le terrain est montré, avec leur ombre et sans collision.
+func _check_forest_shown(player: Player) -> void:
+	var forest: ForetView = _game.forest
+	check(forest != null, "les arbres entiers sont affichés")
+	if forest == null:
 		return
-	var props: SurfaceProps = _game.surface_props
-	check(props != null, "éléments décoratifs actifs")
-	if props == null:
-		return
-	var player: Player = _game.local_player
-	var server: GameServer = _game.server
-	var world: World = _game.world
-	var waited := 0
-	while (props.get_chunk_count() < 9 or not props.is_idle()) and waited < 600:
+	var t0 := Time.get_ticks_msec()
+	var here := ForetView.cle(floori(player.global_position.x), floori(player.global_position.z))
+	while (not forest.is_idle() or not forest._regions.has(here)) and Time.get_ticks_msec() - t0 < 20000:
 		await process_frame
-		waited += 1
-	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	var far: float = VisualSettings.get_value("tree_lod_distance")
+	var wrong := 0
+	var near_trees := 0
+	var far_trees := 0
+	for mmi: MultiMeshInstance3D in forest.find_children("*", "MultiMeshInstance3D", true, false):
+		if mmi.material_override != VisualSettings.allure().matiere_arbre():
+			continue
+		if mmi.visibility_range_begin == 0.0 and is_equal_approx(mmi.visibility_range_end, far):
+			near_trees += mmi.multimesh.instance_count
+		elif is_equal_approx(mmi.visibility_range_begin, far) and mmi.visibility_range_end == 0.0:
+			far_trees += mmi.multimesh.instance_count
+		else:
+			wrong += 1
+		wrong += int(mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	check(near_trees > 10 and near_trees == far_trees and wrong == 0,
+		"arbres : %d de près, autant au loin, avec leur ombre (%d fautes)" % [near_trees, wrong])
+	check(forest.find_children("*", "CollisionObject3D", true, false).is_empty(), "arbres dessinés sans collision")
+
+
+## L'affichage en cubes (--relief=0, moteur Compatibility) reste un repli entier :
+## les mêmes vérifications que la partie par défaut, dans un monde neuf.
+func _test_solo_cubes() -> void:
+	_stop_game()
+	await process_frame
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep := VisualSettings._relief
+	VisualSettings._relief = false
+	await _test_solo_spawn()
+	var ready: bool = _game.local_player != null
+	check(ready and _game.world.relief == null and _game.relief_view == null, "partie jouée en cubes")
+	if ready:
+		var player: Player = _game.local_player
+		var h: int = _game.world.shape.surface_height(floori(player.global_position.x), floori(player.global_position.z))
+		check(absf(player.global_position.y - h) < 0.05, "en cubes, les pieds sur la face du bloc (y=%.3f, %d)" % [player.global_position.y, h])
+		await _test_solo_break_place()
+		await _test_solo_refusals()
+		await _test_solo_surface_props()
+	_stop_game()
+	await process_frame
+	VisualSettings._relief = keep
+
+
+## Cubes (--relief=0) : boules de feuillage et ombres des éléments affichés.
+func _check_leaf_blobs(props: SurfaceProps, player: Player) -> void:
 	# Boules de feuillage de près : sans fondu (une boule en fondu est
 	# transparente, les arêtes des troncs derrière apparaîtraient à travers).
 	var near_blobs := 0
@@ -19642,11 +21605,32 @@ func _test_solo_surface_props() -> void:
 		+ " (%d à portée, %d manquantes)" % [counts["proxy_in_range"], missing])
 	check(fine_blobs > 0 and bound_wrong == 0,
 		"boules fines : centre de la boîte au-delà de la borne de l'ombre seule (%d/%d)" % [bound_wrong, fine_blobs])
+
+
+func _test_solo_surface_props() -> void:
+	if not VisualSettings.props_enabled():
+		return
+	var props: SurfaceProps = _game.surface_props
+	check(props != null, "éléments décoratifs actifs")
+	if props == null:
+		return
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var waited := 0
+	while (props.get_chunk_count() < 9 or not props.is_idle()) and waited < 600:
+		await process_frame
+		waited += 1
+	check(props.get_chunk_count() >= 9, "carrés calculés autour du joueur (%d)" % props.get_chunk_count())
+	if world.relief == null:
+		_check_leaf_blobs(props, player)
+	else:
+		await _check_forest_shown(player)
 	# Une colonne avec un élément, hors de toute base, la plus proche (le
 	# joueur s'en approche : l'endroit où l'a laissé le test précédent
 	# dépend des lumières déjà posées, pierres rallumées comprises).
 	var me := WS.SERVER_PEER_ID
-	var p := Vector3i(player.global_position.floor())
+	var p := _feet(player)
 	var target := Vector3i(-1, -1, -1)
 	for r in range(1, 25):
 		for dx in range(-r, r + 1):

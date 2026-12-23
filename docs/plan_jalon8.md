@@ -406,7 +406,7 @@ passe devant les autres quand `DayCycle.phase ≥ WS.PISTE_EVENING_PHASE`
 
 | # | Clé | Texte | Faite quand |
 |---|---|---|---|
-| 1 | `waystone:piste.break` | Vise un bloc et garde {break_block} enfoncé pour le ramasser. | une matière notée |
+| 1 | `waystone:piste.break` | Vise un bloc : {break_block} pour le prendre, {place_block} pour poser celui que tu tiens. | une matière notée |
 | 2 | `waystone:piste.wood` | Les arbres donnent du bois : abats un tronc. | matière `waystone:log` |
 | 3 | `waystone:piste.planks` | Ouvre ton sac ({toggle_bag}) et transforme ce tronc en planches. | recette `waystone:planks` |
 | 4 | `waystone:piste.workbench` | Avec quatre planches, fabrique un établi. | recette `waystone:workbench` |

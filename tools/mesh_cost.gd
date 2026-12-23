@@ -19,6 +19,9 @@ extends SceneTree
 ##    loin, dans les deux styles, face à leurs plafonds ; puis, pour chaque
 ##    réglage, ce que dessinent les troupeaux autour des points de vue (tous
 ##    éveillés, à leur place de réveil) et au pire (l'instantané plein).
+## 5. Relief sans cubes (affichage par défaut) : triangles et temps de calcul du
+##    sol montré par carré, éléments décoratifs, arbres entiers. Les points 1 et
+##    2 mesurent les cubes (--relief=0).
 ## Les passes plein écran (arêtes, SSAO) coûtent par pixel : voir
 ## docs/plan_jalon7.md.
 
@@ -45,6 +48,7 @@ func _initialize() -> void:
 	_measure_props(shape)
 	_measure_waystones()
 	_measure_animals(shape)
+	_measure_relief(shape)
 	quit()
 
 
@@ -153,7 +157,7 @@ func _measure_terrain(shape: WorldShape) -> void:
 				buffers.append(buf)
 	print("Terrain : %d chunks (%d colonnes de %d chunks)" % [buffers.size(), COLUMNS * COLUMNS, top_chunk])
 	for midpoly in [false, true]:
-		VisualSettings.configure(midpoly, WS.QUALITY_DEFAULT)
+		VisualSettings.configure(midpoly, WS.QUALITY_DEFAULT, false)
 		var mesher := VoxelMesherBlocky.new()
 		mesher.library = BlockLibrary.build_library()
 		var tris := 0
@@ -170,6 +174,55 @@ func _measure_terrain(shape: WorldShape) -> void:
 		print("  %s : %d triangles par colonne de chunks, %.0f par chunk non vide (max %d), %.2f ms par chunk" % [
 			"mid-poly" if midpoly else "blocs", tris / (COLUMNS * COLUMNS), float(tris) / maxi(1, non_empty),
 			worst, elapsed / 1000.0 / buffers.size()])
+
+
+## Sol montré, éléments et arbres entiers autour des points de vue (allure de base).
+func _measure_relief(shape: WorldShape) -> void:
+	VisualSettings.configure(true, WS.QUALITY_DEFAULT, true)
+	ReliefMesh.prepare()
+	var edits := ChunkEdits.new()
+	var allure := VisualSettings.allure()
+	var viewers := _viewers(shape)
+	print("Relief sans cubes : %d points de vue sur la terre ferme" % viewers.size())
+	var squares := 0
+	var tris := 0
+	var water := 0
+	var usec := 0
+	var worst := 0
+	for eye in viewers:
+		var center := ReliefView.key_of(floori(eye.x), floori(eye.z))
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				var square := ReliefMesh.new()
+				square.build(shape, edits, center + Vector2i(dx, dz))
+				squares += 1
+				tris += square.pos.size() / 3
+				water += square.wpos.size() / 3
+				usec += square.usec
+				worst = maxi(worst, square.usec)
+	var across := 2 * WS.VIEW_DISTANCE / ReliefMesh.SIZE + 1
+	print("  sol : %d triangles par carré (eau : %d), %.2f ms par carré (au pire %.2f) ; %d carrés à la fois au plus" % [
+		tris / squares, water / squares, usec / 1000.0 / squares, worst / 1000.0, across * across])
+	var tree := {}
+	for i in 2 * ArbreMesh.Essence.size():
+		tree[i] = Vector2i(_drawn(allure.maillage_arbre(i / 2, i % 2, false)), _drawn(allure.maillage_arbre(i / 2, i % 2, true)))
+	for level in WS.QUALITY_LEVELS:
+		var q: Dictionary = WS.QUALITY_PRESETS[level]
+		var trees := 0
+		var drawn := 0
+		for eye in viewers:
+			var here := ForetView.cle(floori(eye.x), floori(eye.z))
+			var r := ceili(float(WS.VIEW_DISTANCE) / ForetView.REGION)
+			for dz in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					var plan := {}
+					ForetView.planter(shape, edits, allure, here + Vector2i(dx, dz), plan)
+					for k: int in plan:
+						var n := (plan[k] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
+						var near := eye.distance_to(_center(plan[k])) < float(q["tree_lod_distance"])
+						trees += n
+						drawn += n * ((tree[k] as Vector2i).x if near else (tree[k] as Vector2i).y)
+		print("  arbres, %s : %d autour du joueur, %d triangles" % [level, trees / viewers.size(), drawn / viewers.size()])
 
 
 func _measure_props(shape: WorldShape) -> void:
@@ -258,3 +311,8 @@ func _triangles(mesh: Mesh) -> int:
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 		n += indices.size() / 3
 	return n
+
+
+## Comme _triangles, pour un maillage sans indices aussi.
+func _drawn(mesh: Mesh) -> int:
+	return mesh.get_faces().size() / 3
