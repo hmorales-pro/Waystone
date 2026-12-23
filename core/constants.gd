@@ -708,52 +708,49 @@ const LIGHT_HIDE_DAYLIGHT := 0.95
 ## Lumière d'une pierre de chemin rallumée et de la Pierre-Mère embrasée.
 const WAYSTONE_LIGHT_COLOR := Color("9fe8d8")
 const MOTHER_LIGHT_COLOR := Color("ffe9a8")
-## Rayon visible de loin (réglage « beam » des blocs allumés, dessiné par le
-## client) : largeur et hauteur en blocs ; celui de la Mère est plus large.
-const BEAM_WIDTH := 0.6
-const MOTHER_BEAM_WIDTH := 1.4
-const BEAM_HEIGHT := 160.0
-## Rayons à l'écran (client/waystone_beams.gd, les deux styles) : francs la
+## Lueur ronde visible de loin (réglage « beam » des blocs allumés, dessinée par
+## le client, à la place du rayon vertical du jalon 9) : diamètre en blocs ; celle
+## de la Mère est plus grande.
+const BEAM_SIZE := 7.0
+const MOTHER_BEAM_SIZE := 13.0
+## Lueurs à l'écran (client/waystone_beams.gd, les deux styles) : franches la
 ## nuit (niveau de jour DayCycle.daylight à BEAM_NIGHT_DAYLIGHT ou moins),
-## en fondu au crépuscule, cachés en plein jour (à partir de
-## BEAM_HIDE_DAYLIGHT). Un rayon « always » (la Pierre-Mère embrasée) reste
+## en fondu au crépuscule, cachées en plein jour (à partir de
+## BEAM_HIDE_DAYLIGHT). Une lueur « always » (la Pierre-Mère embrasée) reste
 ## visible le jour, à BEAM_DAY_STRENGTH de sa force de nuit, et à toute
-## distance. Les autres ne sont dessinés qu'à beam_distance blocs ou moins
+## distance. Les autres ne sont dessinées qu'à beam_distance blocs ou moins
 ## de la caméra (WS.QUALITY_PRESETS) et s'effacent sur les
 ## BEAM_DISTANCE_FADE derniers blocs.
 const BEAM_NIGHT_DAYLIGHT := 0.3
 const BEAM_HIDE_DAYLIGHT := 0.9
 const BEAM_DAY_STRENGTH := 0.5
 const BEAM_DISTANCE_FADE := 96.0
-## Un rayon dont un bout est à plus de BEAM_PROXY_DISTANCE blocs de la
-## caméra (portée far : 600, client/player.tscn) est dessiné rapproché à
-## cette distance, dans la même direction et réduit d'autant : même taille à
+## Une lueur à plus de BEAM_PROXY_DISTANCE blocs de la
+## caméra (portée far : 600, client/player.tscn) est dessinée rapprochée à
+## cette distance, dans la même direction et réduite d'autant : même taille à
 ## l'écran (comme le soleil). Jamais au-delà de BEAM_PROXY_FAR_PART de la
 ## portée d'une caméra plus courte.
 const BEAM_PROXY_DISTANCE := 500.0
 const BEAM_PROXY_FAR_PART := 0.9
-## Une caméra dans la colonne d'un rayon (sur la pierre, en vol) ne le voit
-## pas : il s'efface sur les BEAM_INSIDE_FADE blocs (à plat) autour de son
-## prisme (sans quoi l'intérieur, additif, teinterait tout l'écran).
-const BEAM_INSIDE_FADE := 1.0
-## Aspect d'un rayon (client/waystone_beam.gdshader) : intensité de sa
-## couleur (ses deux faces s'ajoutent : au-delà, son cœur tourne au blanc),
-## décroissance vers le haut, bords adoucis (face à la caméra : plein ;
-## de biais : effacé), scintillement (part de la force, vitesse, vagues sur
-## la hauteur), largeur apparente minimale (radians : environ deux pixels
-## en 720 lignes ; plus fin, un rayon lointain clignoterait).
-const BEAM_INTENSITY := 0.8
-const BEAM_TOP_FALLOFF := 1.8
-const BEAM_EDGE_SOFTNESS := 1.5
-const BEAM_SHIMMER := 0.12
-const BEAM_SHIMMER_SPEED := 1.3
-const BEAM_SHIMMER_SCALE := 9.0
-const BEAM_MIN_ANGLE := 0.004
-## Prisme d'un rayon : nombre de pans.
-const BEAM_SIDES := 6
+## De près, la lueur s'efface : rien à BEAM_NEAR.x blocs de son centre, entière à
+## BEAM_NEAR.y (la pierre se voit, l'écran n'est pas teinté).
+const BEAM_NEAR := Vector2(4.0, 22.0)
+## Aspect d'une lueur (client/waystone_beam.gdshader) : intensité de sa couleur,
+## cœur (part du diamètre, force), halo (exposant de sa décroissance), souffle
+## (part de la force, vitesse), avancée vers la caméra (blocs : la pierre ne la
+## coupe pas), taille apparente minimale (radians : une dizaine de pixels en 720
+## lignes, comme une grosse étoile).
+const BEAM_INTENSITY := 0.9
+const BEAM_CORE := 0.3
+const BEAM_CORE_STRENGTH := 0.45
+const BEAM_HALO_FALLOFF := 2.2
+const BEAM_SHIMMER := 0.08
+const BEAM_SHIMMER_SPEED := 0.9
+const BEAM_FORWARD := 1.2
+const BEAM_MIN_ANGLE := 0.018
 ## Allumage (client seul, à une pierre rallumée reçue du serveur) : la
 ## spirale de l'habillage s'éclaire de bas en haut et la lumière du bloc
-## monte en IGNITE_SPIRAL_SECONDS, puis le rayon monte en
+## monte en IGNITE_SPIRAL_SECONDS, puis la lueur s'ouvre en
 ## IGNITE_BEAM_SECONDS. Aucune règle n'en dépend.
 const IGNITE_SPIRAL_SECONDS := 1.5
 const IGNITE_BEAM_SECONDS := 2.0

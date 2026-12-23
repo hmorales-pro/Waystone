@@ -13,8 +13,8 @@ extends SceneTree
 ##    MultiMesh), triangles qui projettent une ombre (SurfaceProps.update_shadows),
 ##    temps de calcul.
 ## 3. Pierres de chemin (jalon 9) : triangles des habillages (menhir, Pierre-
-##    Mère et ses éclats) face à leur plafond, et des rayons (un prisme par
-##    pierre rallumée et la Mère, un seul appel de dessin).
+##    Mère et ses éclats) face à leur plafond, des lueurs (un carré par pierre
+##    rallumée et la Mère, un seul appel de dessin) et des rochers des filons.
 ## 4. Bêtes (jalon 10) : triangles et pièces de chaque espèce, de près et au
 ##    loin, dans les deux styles, face à leurs plafonds ; puis, pour chaque
 ##    réglage, ce que dessinent les troupeaux autour des points de vue (tous
@@ -59,10 +59,11 @@ func _measure_waystones() -> void:
 	for kind: int in dresses:
 		print("  habillage %s : %d triangles (plafond %d)" % [PropMeshes.Kind.find_key(kind),
 			PropMeshes.triangle_count(kind), dresses[kind]])
-	var prism := _triangles(WaystoneBeams.prism_mesh())
-	var beams := WS.WAYSTONE_TARGET + 1
-	print("  rayons : %d triangles par prisme, au plus %d rayons (%d triangles), 1 appel de dessin" % [
-		prism, beams, prism * beams])
+	print("  lueurs : 2 triangles chacune, au plus %d, 1 appel de dessin" % (WS.WAYSTONE_TARGET + 1))
+	var allure := Allure.new()
+	for form in 3:
+		print("  rocher de filon, aspect %d : %d triangles, fleurs %d" % [form, _triangles(allure.maillage_filon(form, false, false)),
+			_triangles(allure.maillage_fleurs_filon(form, false))])
 
 
 func _measure_animals(shape: WorldShape) -> void:
@@ -308,8 +309,8 @@ func _triangles(mesh: Mesh) -> int:
 	var n := 0
 	for s in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(s)
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		n += indices.size() / 3
+		var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+		n += (indices.size() if indices != null else (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
 	return n
 
 

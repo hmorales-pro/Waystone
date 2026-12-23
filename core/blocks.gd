@@ -87,7 +87,7 @@ const COUNT := 33
 ## - dress_base : peut porter un habillage (les blocs sous le bloc habillé,
 ##   sur la hauteur de l'habillage, dress_span : le socle gravé) ; sinon on
 ##   voit les cubes et leurs signes
-## - beam : rayon visible de loin quand il est posé {color, width, height,
+## - beam : lueur ronde visible de loin quand il est posé {color, size,
 ##   always} (always : visible aussi le jour, et à toute distance)
 ## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
 ##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
@@ -166,18 +166,18 @@ const DEFS := [
 		"mark_color": WS.WAYSTONE_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
 		"unbreakable": true, "dress": "waystone",
 		"light": {"color": WS.WAYSTONE_LIGHT_COLOR, "energy": 1.4, "range": 10.0},
-		"beam": {"color": WS.WAYSTONE_LIGHT_COLOR, "width": WS.BEAM_WIDTH, "height": WS.BEAM_HEIGHT, "always": false}},
+		"beam": {"color": WS.WAYSTONE_LIGHT_COLOR, "size": WS.BEAM_SIZE, "always": false}},
 	# Pierre-Mère : cœur noir, spirale éteinte (pierre pâle).
 	{"key": "mother_dormant", "name": "Pierre-Mère", "color": Color("24262c"), "frame": Color("4a4538"),
 		"mark": "spiral", "mark_color": Color("8f8a7c"), "solid": true, "transparent": false, "look": "crafted",
 		"unbreakable": true, "dress": "mother"},
-	# Embrasée : spirale pleine et dessus or blanc ; son rayon se voit aussi le jour.
+	# Embrasée : spirale pleine et dessus or blanc ; sa lueur se voit aussi le jour.
 	{"key": "mother_lit", "name": "Pierre-Mère embrasée", "color": Color("24262c"),
 		"top_color": WS.MOTHER_LIGHT_COLOR, "frame": Color("4a4538"), "mark": "spiral_lit",
 		"mark_color": WS.MOTHER_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
 		"unbreakable": true, "dress": "mother",
 		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
-		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "width": WS.MOTHER_BEAM_WIDTH, "height": WS.BEAM_HEIGHT, "always": true}},
+		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "size": WS.MOTHER_BEAM_SIZE, "always": true}},
 	# Coussin ivoire bordé de lin, piqué en quatre carreaux autour d'un bouton.
 	{"key": "feather_cushion", "name": "Coussin de plumes", "color": Color("eee3cc"), "frame": Color("bfa678"),
 		"solid": true, "transparent": false, "look": "crafted", "cushion": 1.0,

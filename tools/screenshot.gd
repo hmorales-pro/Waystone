@@ -294,7 +294,7 @@ const WAYSTONE_VIEW_EYE := 1.0
 ## l'affichage.
 const WAYSTONE_LOAD_MAX_FRAMES := 1200
 const WAYSTONE_SETTLE_FRAMES := 60
-## Rayons, habillage et allumage (jalon 9, étape 6). Les rayons au loin :
+## Lueurs (« rayons » dans les noms des captures), habillage et allumage. Au loin :
 ## copie du client factice où toutes les pierres sont rallumées (remise
 ## ensuite ; le serveur n'en sait rien), de nuit. 9m : la pierre la plus
 ## proche de l'arrivée vue à BEAM_FAR_VIEW blocs (direction la plus dégagée
@@ -313,7 +313,7 @@ const WAYSTONE_DISPLAY_SHOTS := ["9m_rayon_au_loin", "9n_rayons_ile", "9o_rayons
 	"9q_allumage"]
 const BEAM_FAR_VIEW := 400
 const BEAM_FAR_EYE := 6.0
-const BEAM_FAR_LOOK_UP := 60.0
+const BEAM_FAR_LOOK_UP := 10.0
 const BEAMS_ISLAND_HEIGHT := 140.0
 const BEAMS_ISLAND_CORNERS: Array[float] = [0.12, 0.16, 0.2, 0.25, 0.3]
 const MENHIR_VIEW := 4
