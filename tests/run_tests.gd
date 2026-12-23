@@ -59,6 +59,8 @@ const BODY_DROP_MIN_DISTANCE := 12
 ## Totem de la base des tests du corps : à l'est de l'arrivée (hors de la
 ## zone de la Pierre-Mère).
 const BODY_BASE_OFFSET := 33
+## Dossiers des scripts du jeu, pour les tests qui les relisent tous.
+const GAME_SCRIPT_DIRS: Array[String] = ["res://client", "res://scenes", "res://core", "res://server", "res://world", "res://vehicles"]
 ## Messages du serveur vers un joueur (GameLink), tels que Godot les règle :
 ## « nom(argument: type) : mode, appel chez soi, fiabilité, canal », dans
 ## l'ordre où il les numérote. Une ligne ajoutée, retirée ou changée ici change
@@ -242,6 +244,8 @@ func _run() -> void:
 	_test("position reçue par le serveur", _test_reported_position)
 	_test("messages du serveur : déclarés une seule fois (GameLink), liste figée", _test_game_link)
 	_test("accueil : ses quatre messages seuls sur leur nœud, pour toujours (WelcomeLink)", _test_welcome_link)
+	_test("demandes des joueurs : chacune commence par GameServer._admit", _test_requests_admitted)
+	_test("demandes des joueurs : admises d'un joueur entré, partie en cours, joueur local compris", _test_admit)
 	_test("pseudos", _test_nicknames)
 	_test("empreinte du relief (déterminisme entre machines)", _test_fingerprint)
 	_test("modifications : coordonnées et registre", _test_chunk_edits)
@@ -1167,7 +1171,7 @@ func _test_salts() -> void:
 			owners[constants[name]] = "WS." + name
 	check(named >= 9, "constantes en _SALT relues (%d)" % named)
 	var sources: Array[String] = []
-	for dir: String in ["res://client", "res://scenes", "res://core", "res://server", "res://world", "res://vehicles"]:
+	for dir: String in GAME_SCRIPT_DIRS:
 		_scripts_in(dir, sources)
 	var relief: Array[int] = []
 	var users := {} # constante -> script du tirage
@@ -5710,6 +5714,8 @@ class RpcLog:
 	extends MultiplayerAPIExtension
 
 	var calls: Array[Dictionary] = []
+	## Qui envoie la demande en cours, vu du serveur (0 : appel direct).
+	var sender := 0
 
 	func _rpc(peer: int, _object: Object, method: StringName, args: Array) -> Error:
 		calls.append({"peer": peer, "method": str(method), "args": args})
@@ -5725,7 +5731,7 @@ class RpcLog:
 		return PackedInt32Array()
 
 	func _get_remote_sender_id() -> int:
-		return 0
+		return sender
 
 	func _get_multiplayer_peer() -> MultiplayerPeer:
 		return null
@@ -10675,6 +10681,119 @@ func _test_welcome_link() -> void:
 	for other: GDScript in [GameLink, GameServer]:
 		var twice: Array = other.get_rpc_config().keys().filter(func(key: StringName) -> bool: return link.get_rpc_config().has(key))
 		check(twice.is_empty(), "%s : messages de l'accueil déclarés une seconde fois : %s" % [other.resource_path, twice])
+
+
+## Serveur qui n'admet personne : il note les questions posées à _admit, et
+## combien de fois une demande cherche quand même qui l'envoie, donc agit.
+class AdmitProbe:
+	extends GameServer
+
+	var asked: Array[StringName] = []
+	var acted := 0
+
+	func _admit(request: StringName) -> bool:
+		asked.append(request)
+		return false
+
+	func _sender() -> int:
+		acted += 1
+		return WS.SERVER_PEER_ID
+
+
+## Les demandes des joueurs (RPC « any_peer ») : toutes sur Game/Server, à part
+## les deux de l'accueil, et chacune commence par _admit. Une condition commune
+## (cadence, joueur à terre…) les couvre donc toutes, celles à venir comprises.
+func _test_requests_admitted() -> void:
+	var scripts: Array[String] = []
+	for dir: String in GAME_SCRIPT_DIRS:
+		_scripts_in(dir, scripts)
+	var asking: Array[String] = []
+	for path in scripts:
+		var config: Dictionary = (load(path) as GDScript).get_rpc_config()
+		if config.values().any(func(c: Dictionary) -> bool: return c["rpc_mode"] == MultiplayerAPI.RPC_MODE_ANY_PEER):
+			asking.append(path)
+	asking.sort()
+	check(asking == ["res://core/welcome_link.gd", "res://server/game_server.gd"],
+		"demandes des joueurs : dans server/game_server.gd seulement, et l'accueil (%s)" % [asking])
+	var requests := _server_requests()
+	check(requests.size() >= 21, "demandes relues (%d)" % requests.size())
+	var source := FileAccess.get_file_as_string("res://server/game_server.gd")
+	var probe := AdmitProbe.new()
+	for request: String in requests:
+		# Écrit : la première ligne, rien avant elle, avec le nom de la demande.
+		var first := RegEx.create_from_string("(?m)^func %s\\([\\s\\S]*?\\) -> void:\n\tif not _admit\\(&\"%s\"\\):\n\t\treturn\n" % [request, request])
+		check(first.search(source) != null, "%s doit commencer par : if not _admit(&\"%s\"): return" % [request, request])
+		# Joué : non admise, elle ne fait plus rien.
+		probe.asked.clear()
+		probe.acted = 0
+		probe.callv(request, requests[request])
+		check(probe.asked == [StringName(request)] and probe.acted == 0,
+			"%s : une question à _admit (%s), et rien de plus si c'est non (%d)" % [request, probe.asked, probe.acted])
+	probe.free()
+
+
+## Les demandes que reçoit GameServer : nom -> arguments, vides, du bon type.
+func _server_requests() -> Dictionary:
+	var script: GDScript = GameServer
+	var out := {}
+	for method: Dictionary in script.get_script_method_list():
+		if script.get_rpc_config().has(StringName(method["name"])):
+			out[method["name"]] = method["args"].map(func(arg: Dictionary) -> Variant: return type_convert(null, arg["type"]))
+	return out
+
+
+## Qui est admis : un joueur entré, tant que la partie dure ; le joueur local
+## comme un invité. Les autres n'obtiennent ni réponse, ni effet.
+func _test_admit() -> void:
+	var requests := _server_requests()
+	_cleanup_test_world()
+	var server := _start_server_only(WS.RULES_VOYAGE)
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var server_path := server.get_path()
+	set_multiplayer(log, server_path)
+	var guest := server.new_player(21, "", "Ana", {})
+	server.players[21] = guest
+	var edits := server.world.edits.get_edit_count()
+	var before := var_to_str(guest.to_dict())
+	var signals: Array[String] = []
+	for s: Signal in [server.block_action, server.craft_action, server.offer_action, server.animal_action, server.eat_action]:
+		s.connect(func(_peer: int, _a: Variant, _b: Variant, _c: Variant = null) -> void: signals.append(s.get_name()))
+	log.take()
+	# Connecté mais pas entré (4242) ; peer 1 sans joueur local (serveur dédié).
+	for stranger: int in [4242, WS.SERVER_PEER_ID, 0]:
+		log.sender = stranger
+		var admitted := requests.keys().filter(func(request: String) -> bool: return server._admit(request))
+		check(admitted.is_empty(), "expéditeur %d, pas entré : aucune demande admise (%s)" % [stranger, admitted])
+		for request: String in requests:
+			server.callv(request, requests[request])
+	check(log.take().is_empty() and signals.is_empty() and server.players.size() == 1 and server.vehicles.rafts.is_empty()
+		and server.world.edits.get_edit_count() == edits and var_to_str(guest.to_dict()) == before,
+		"pas entré : aucune réponse, aucun effet (%s)" % [signals])
+	# L'invité entré, puis le joueur local (peer 1), par le réseau ou en direct.
+	var local := server.new_player(WS.SERVER_PEER_ID, "", "Zoe", {})
+	server.players[WS.SERVER_PEER_ID] = local
+	var bar := PackedInt32Array([Blocks.STONE])
+	for turn: Array in [[21, guest], [WS.SERVER_PEER_ID, local], [0, local]]:
+		var p: ServerPlayer = turn[1]
+		log.sender = turn[0]
+		p.hotbar = Hotbar.sanitize([])
+		log.take()
+		server.request_set_hotbar(bar)
+		server.request_go_home()
+		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point]],
+			"expéditeur %d : admis, pour lui-même" % turn[0])
+	# Partie arrêtée (retour au menu) : plus personne n'est admis.
+	server.save_all()
+	server.shutdown()
+	log.sender = 21
+	server.players[21] = guest
+	check(not server._admit(&"request_hold"), "partie arrêtée : refusée, même à un joueur connu")
+	server.players.clear()
+	set_multiplayer(null, server_path)
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
 
 
 ## Les messages d'un script, au format de GAME_MESSAGES, d'après le réglage

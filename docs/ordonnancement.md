@@ -168,7 +168,7 @@ télécharger (14).
 |---|---|---|---|
 | `WS.VEHICLE_IDLE_RESEND` | 5 s ; un arrêt part tout de suite | 11 (a3) ou 13 (étape 9) | 11, 13 |
 | `WS.ARRIVAL_IDLE_TIMEOUT` | 20 s sans rien demander pendant l'arrivée | 13 (étapes 8 et 9) ou 14 (étape 9) | 13, 14 |
-| `GameServer._admit(rpc)` | première ligne de chaque `request_*` | **socle** | cadences (13), à terre (15) |
+| `GameServer._admit(nom)` | première ligne de chaque `request_*` et de `report_position` | **socle** | cadences (13), à terre (15) |
 | `GameLink` | tous les `receive_*`, déclarés une fois | **socle** | tous |
 | `_move_player_to` | tout déplacement décidé par le serveur | 11 (b1) | 11, 15 |
 | `_leave_refusal(p)` | peut-on partir par H, passage, voyage ? | 11 (b1), vide | 15 la remplit |
@@ -189,7 +189,8 @@ télécharger (14).
 
 ## 4. Le socle commun (1,5, juste après le jalon 10)
 
-Fait **seul**, aucun autre chantier ne touchant le serveur ni la partie.
+**Terminé** (S1 à S4). Fait **seul**, aucun autre chantier ne touchant le serveur ni la
+partie.
 
 | # | Contenu | Protocole | Charge | Prise sur |
 |---|---|---|---|---|
@@ -203,10 +204,9 @@ Chaque message ajouté peut décaler ceux de l'accueil, et deux versions différ
 jeu ne savent alors plus se dire « versions différentes ». Les jalons 11, 13, 14 et 15
 en ajoutent environ 35. Plus on attend, plus le déplacement est gros.
 
-**À vérifier d'abord** (une demi-heure de travail, avant S2) : qu'un script qui hérite de
-`GameLink` et redéfinit une fonction sans répéter `@rpc` garde bien son réglage réseau.
-Si c'est faux, S2 tombe, chaque scène garde ses déclarations, et un test compare les
-deux listes ; S1, S3 et S4 tiennent quand même.
+**Vérifié avant S2** (Godot 4.8) : un script qui hérite de `GameLink` et redéfinit une
+fonction sans répéter `@rpc` garde bien son réglage réseau. Une annotation répétée
+l'emporterait sans rien dire : un test la refuse.
 
 ## 5. En même temps ou non
 
