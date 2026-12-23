@@ -209,15 +209,15 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 			tampon[i + 7] -= node.position.y
 			tampon[i + 11] -= node.position.z
 		if c == CLE_FEUILLE:
-			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_vegetaux(), 0.0, loin)
-			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_vegetaux(), loin, 0.0)
+			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_feuilles(), 0.0, loin)
+			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_feuilles(), loin, 0.0)
 			continue
 		if c == CLE_BUISSON:
 			_instances(node, tampon, allure.maillage_buisson(), allure.matiere_arbre(), 0.0, 0.0)
 			continue
 		if c >= CLE_BOULE:
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR if c == CLE_BOULE
-				else PropMeshes.Kind.TRUNK), allure.matiere_vegetaux(), 0.0, 0.0)
+				else PropMeshes.Kind.TRUNK), allure.matiere_feuilles() if c == CLE_BOULE else allure.matiere_vegetaux(), 0.0, 0.0)
 			continue
 		arbres += tampon.size() / SurfaceProps.FLOATS_PER_INSTANCE
 		if allure.distance_arbre_horizon() > 0.0:

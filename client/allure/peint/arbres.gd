@@ -31,6 +31,19 @@ static func essence(sorte: int, variante: int, detail: int, part := 1.0) -> Arra
 	return a.maillage()
 
 
+## Un bloc de feuilles montré seul (rayon 1) : une boule de couronne et ses
+## touches, à mi-hauteur de la lumière d'un arbre (ni pied bleu, ni cime dorée).
+static func touffe(loin: bool) -> ArrayMesh:
+	var a := ArbreMesh.new(6029)
+	a.set_meta("detail", LOIN if loin else PRES)
+	a.set_meta("part", 1.0)
+	a.boule(Vector3.ZERO, Vector3.ONE)
+	_feuillage(a, 0 if loin else 1, Color("7fa648"), 0.42, 0.6, 14, 0.86 if loin else 0.80)
+	for i in a.uv.size():
+		a.uv[i].y = lerpf(0.28, 0.80, a.uv[i].y)
+	return a.maillage()
+
+
 ## Corniche d'un arbre de paroi : un ressaut de la falaise, large et peu
 ## saillant, dont le dessous rentre aussitôt dans la roche (vide vers +x, paroi
 ## vers -x, où tout est enfoui). Un tapis d'herbe dessus ; le tronc est planté

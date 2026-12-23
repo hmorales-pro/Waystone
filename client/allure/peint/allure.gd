@@ -118,6 +118,11 @@ func matiere_vegetaux() -> Material:
 	return peinte("decor", "decor")
 
 
+## Du même pinceau que les arbres : un arbre entamé reste un arbre.
+func matiere_feuilles() -> Material:
+	return matiere_arbre()
+
+
 func matiere_ouvrage() -> Material:
 	return peinte("ouvrage", "ouvrage")
 
@@ -200,6 +205,8 @@ func maillage_vegetal(sorte: int) -> ArrayMesh:
 			return garde("galets_%d" % sorte, _galets.bind(sorte))
 		PropMeshes.Kind.FERN:
 			return garde("fougere", _fougere)
+		PropMeshes.Kind.LEAF_BLOB, PropMeshes.Kind.LEAF_BLOB_FAR:
+			return garde("touffe_%d" % sorte, Arbres.touffe.bind(sorte == PropMeshes.Kind.LEAF_BLOB_FAR))
 	return super.maillage_vegetal(sorte)
 
 

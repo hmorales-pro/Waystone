@@ -23,7 +23,8 @@ void fragment() {
 	float eveil = pe_eveil(monde);
 	vec4 t = texture(pinceau, monde.xz * 0.16 + vec2(monde.y * 0.13, monde.y * 0.09));
 	vec3 c = COLOR.rgb;
-	vec3 feuille = c * teinte.rgb * teinte.a;
+	// Une feuille posée seule n'a pas de teinte (elle vaut zéro), rien que sa clarté.
+	vec3 feuille = c * (dot(teinte.rgb, vec3(1.0)) < 0.01 ? vec3(1.0) : teinte.rgb) * teinte.a;
 	// Un élancé sur trois est jaune d'or : la chaleur vient du contraste.
 	float dore = f * step(COLOR.a, 0.9) * step(fract(teinte.a * 91.7), 0.36);
 	feuille = mix(feuille, vec3(0.800, 0.455, 0.040) * teinte.a, dore * 0.86);

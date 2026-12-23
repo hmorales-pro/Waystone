@@ -80,6 +80,13 @@ func matiere_vegetaux() -> Material:
 	return MidPolyStyle.props_material()
 
 
+## Les feuilles montrées une à une : posées par un joueur, ou restées d'un arbre
+## entamé (maillage_vegetal, LEAF_BLOB et LEAF_BLOB_FAR ; données d'instance :
+## clarté dans l'alpha, pas de teinte).
+func matiere_feuilles() -> Material:
+	return matiere_vegetaux()
+
+
 ## Les pierres de chemin habillées (sommets de PropMeshes.Kind.WAYSTONE_DRESS et
 ## MOTHER_DRESS, données d'instance : voir client/midpoly/dress.gdshader).
 func matiere_habillage() -> Material:

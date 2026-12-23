@@ -23109,6 +23109,23 @@ func _test_peint_figures() -> void:
 	var roche: String = (load(PEINT + "roche.gdshader") as Shader).code
 	check(not roche.contains("sillon"), "ni spirale ni cercles gravés")
 
+	# Un arbre entamé et une haie posée gardent le pinceau des arbres : boules
+	# lisses, qui couvrent leur bloc, à peu de triangles.
+	var pres := peint.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB)
+	var loin := peint.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR)
+	var triangles := func(m: ArrayMesh) -> int: return (m.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+	var facettes := 0
+	for m: ArrayMesh in [pres, loin]:
+		var n: PackedVector3Array = m.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+		for i in range(0, n.size(), 3):
+			facettes += int(n[i].is_equal_approx(n[i + 1]) and n[i].is_equal_approx(n[i + 2]))
+	check(facettes == 0 and pres.get_aabb().grow(0.05).encloses(AABB(-Vector3.ONE * 0.9, Vector3.ONE * 1.8)) and pres.get_aabb().size.y < 3.0,
+		"feuilles une à une : boules lisses, de la taille du bloc (%s, %d facettes)" % [pres.get_aabb().size, facettes])
+	check(triangles.call(pres) <= 170 and triangles.call(loin) <= 70 and triangles.call(loin) < triangles.call(pres),
+		"feuilles une à une : légères (%d triangles, %d au loin)" % [triangles.call(pres), triangles.call(loin)])
+	check(peint.matiere_feuilles() == peint.matiere_arbre() and Allure.new().matiere_feuilles() == Allure.new().matiere_vegetaux(),
+		"feuilles une à une : la matière des arbres peints ; celle d'avant dans l'allure de base")
+
 	var habit: Variant = (load(PEINT + "habit.gd") as GDScript).new()
 	habit.matiere = ShaderMaterial.new()
 	habit.etoffe = ShaderMaterial.new()
