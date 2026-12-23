@@ -16,7 +16,8 @@ const MENU_SCENE := "res://scenes/main.tscn"
 
 signal local_player_spawned(player: Player)
 ## Une pierre de chemin reçue du serveur (receive_waystone) : sa clé et
-## l'événement ("found", "revealed", "lit", "vein", "help"), pour les tests.
+## l'événement ("found", "revealed", "lit", "vein", "help"), pour les tests et
+## l'essai du filon (VeinTrial).
 signal waystone_received(key: String, event: String)
 ## La Pierre-Mère reçue du serveur (receive_mother : "lit"), pour les tests.
 signal mother_received(event: String)
@@ -160,6 +161,12 @@ func _ready() -> void:
 	animal_field = AnimalField.new()
 	animal_field.name = "AnimalField"
 	add_child(animal_field)
+	if VeinTrial.number > 0:
+		var trial := VeinTrial.new()
+		trial.name = "VeinTrial"
+		trial.game = self
+		add_child(trial)
+		local_player_spawned.connect(func(_p: Player) -> void: trial.begin.call_deferred())
 	if multiplayer.is_server():
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
 			Session.without_body, Session.session_overrides)

@@ -6,6 +6,8 @@ extends Control
 ## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
 ## réglé au premier lancement (WorldSave.settle_body_choice).
 ## « Touches » : la page de toutes les touches du jeu (KeysPanel).
+## Lancé avec --essai-filon, le jeu passe le menu et ouvre un monde d'essai neuf
+## (VeinTrial).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Opacité des cartes de règles quand le monde existe (choix désactivé).
@@ -95,6 +97,8 @@ func _ready() -> void:
 	if not Session.last_error.is_empty():
 		status_label.text = Session.last_error
 		Session.last_error = ""
+	if VeinTrial.launch(Session):
+		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
 
 ## « Mon Passeur… » : le panneau s'ouvre sur l'apparence du profil (ou

@@ -954,6 +954,10 @@ const VEIN_ROCK_VIEW := 160.0
 ## seconde, et les fleurs de chacun s'ouvrent en VEIN_BLOOM_TIME secondes.
 const VEIN_WAKE_SPEED := 12.0
 const VEIN_BLOOM_TIME := 1.6
+## Essai du filon (--essai-filon, client/veins/vein_trial.gd) : mondes joués l'un
+## après l'autre, et distance entre le joueur déposé et le début d'un filon.
+const VEIN_TRIAL_SEEDS: Array[int] = [3, 12, 11, 2025, 90210]
+const VEIN_TRIAL_DISTANCE := 45.0
 
 # Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
 # fichier waystones.json) : il décide une fois, la sauvegarde fait foi.
