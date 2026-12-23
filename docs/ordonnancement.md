@@ -119,20 +119,19 @@ Les plans ont été corrigés pour renvoyer ici ou au plan cité.
 | Ids | Qui | Quand |
 |---|---|---|
 | 0 à 26 | jeu actuel | fait |
-| 27 à 29 | jalon 10 | son étape 6 |
-| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **un seul commit, dans le socle** |
+| 27 à 29 | jalon 10 | fait |
+| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; réservés (`"reserved"` dans `Blocks.DEFS`) jusqu'aux étapes du 11 qui les ouvrent |
 | 33 et plus | premier qui en a besoin | sur la branche principale seulement |
 | 1024 à 4095 | packs (jalon 14) | table propre à chaque monde |
 
 12, 13 et 15 n'ajoutent aucun bloc. Raison du commit unique : le jeu refuse d'ouvrir un
 monde où un bloc connu a changé d'id. Deux chantiers qui prendraient chacun « le
-prochain » rendraient leurs mondes illisibles l'un pour l'autre. Si l'étape 6 du
-jalon 10 posait finalement un autre nombre de blocs, les trois ids se décalent
-ensemble, au moment du socle, et nulle part ailleurs.
+prochain » rendraient leurs mondes illisibles l'un pour l'autre. Le jalon 10 a bien
+fini à 29 : aucun décalage.
 
 ### 3.2 Sels du tirage au sort
 
-Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle : `WIND_SALT` **15**
+Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173. Réservés par le socle (fait) : `WIND_SALT` **15**
 (11), `DANGER_SALT` **16** (15), `FEATURE_SALT` **17** (14). Ce dernier ne change plus
 jamais : il place des blocs dans des mondes sauvegardés. Un test vérifie que tous les
 sels sont différents.

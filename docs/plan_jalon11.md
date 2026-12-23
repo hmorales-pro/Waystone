@@ -295,6 +295,13 @@ refuse d'ouvrir un monde où un bloc connu a un autre id. Deux branches qui pren
 « le prochain id » rendraient leurs mondes d'essai illisibles l'une pour l'autre. L'atlas (16 ×
 16 tuiles) a la place.
 
+**Fait au socle** : noms, collisions, motifs provisoires dans les deux atlas, et le réglage `reserved`
+(`Blocks.is_reserved`). Tant qu'il est là, le bloc ne se gagne, ne se pose ni ne se casse (refus :
+« bloc d'une version plus récente du jeu »), et une sauvegarde qui en contient les garde. Pour
+ouvrir un bloc (étapes a3, a4, b1) : retirer `reserved`, l'ajouter à `Blocks.PLACEABLE`, puis sa
+recette, son habillage et ses réglages ci-dessous ; `_test_reserved_blocks` suit. Ancien style :
+le grain des autres tuiles ne change pas (`BlockLibrary.GRAIN_SHARED_BLOCKS`).
+
 Nouveaux réglages de `Blocks.DEFS`, lus par le rendu et le serveur (jamais « si c'est tel
 bloc ») :
 

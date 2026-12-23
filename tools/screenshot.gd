@@ -128,6 +128,20 @@ const GIFT_BLOCKS_COLUMNS := [
 	[Blocks.SHELL_MOSAIC, Blocks.SHELL_MOSAIC],
 	[Blocks.SHELL_MOSAIC, Blocks.CUT_STONE],
 ]
+## 11a : les blocs réservés du jalon 11 (voile, couchette, pierre de passage)
+## et leurs motifs provisoires, parmi des blocs auxquels on pourrait les
+## confondre.
+const RESERVED_BLOCKS_SHOT := "11a_blocs_reserves"
+const RESERVED_BLOCKS_COLUMNS := [
+	[Blocks.PLANKS, Blocks.FEATHER_CUSHION],
+	[Blocks.SAIL, Blocks.SAIL],
+	[Blocks.SAIL, Blocks.SAIL],
+	[Blocks.BUNK],
+	[Blocks.BUNK, Blocks.BUNK],
+	[Blocks.PASSAGE_STONE],
+	[Blocks.PASSAGE_STONE, Blocks.PASSAGE_STONE],
+	[Blocks.CUT_STONE, Blocks.WORKBENCH],
+]
 const ANIMALS_HIGH_EYE := 22.0
 const ANIMALS_HIGH_MIN := 40.0
 const ANIMALS_HIGH_DIRECTIONS := 16
@@ -214,10 +228,11 @@ const PATTERN_WALL_DISTANCE := 6
 const PATTERN_WALL_EYE := 3.6
 const PATTERN_WALL_PITCH := -0.22
 ## Blocs inconnus (1o_blocs_inconnus) : colonnes de deux blocs, ids d'origine
-## (planches et pierre taillée connues autour ; 30 : version plus récente du
-## jeu ; 1500 et 4000 : packs absents), recul de la caméra, hauteur des yeux,
-## inclinaison. Images entre la demande de casser et la capture (message).
-const UNKNOWN_SHOT_IDS: Array[int] = [Blocks.PLANKS, 30, 1500, 4000, Blocks.CUT_STONE]
+## (planches et pierre taillée connues autour ; le dernier id du jeu de base :
+## version plus récente ; 1500 et 4000 : packs absents), recul de la caméra,
+## hauteur des yeux, inclinaison. Images entre la demande de casser et la
+## capture (message).
+const UNKNOWN_SHOT_IDS: Array[int] = [Blocks.PLANKS, WS.BASE_BLOCK_IDS - 1, 1500, 4000, Blocks.CUT_STONE]
 const UNKNOWN_SHOT_HEIGHT := 2
 const UNKNOWN_SHOT_DISTANCE := 4
 const UNKNOWN_SHOT_EYE := 2.4
@@ -854,15 +869,17 @@ func _run() -> void:
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
-	# Blocs faits avec les présents des bêtes (jalon 10).
-	if _wants([GIFT_BLOCKS_SHOT]):
+	# Blocs faits avec les présents des bêtes (jalon 10) ; blocs réservés.
+	for wall: Array in [[GIFT_BLOCKS_SHOT, GIFT_BLOCKS_COLUMNS], [RESERVED_BLOCKS_SHOT, RESERVED_BLOCKS_COLUMNS]]:
+		if not _wants([wall[0]]):
+			continue
 		var yaw := player.rotation.y
 		var pitch := player.head.rotation.x
-		var gifts := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), GIFT_BLOCKS_COLUMNS)
-		_look_at(player, Vector3(gifts[gifts.size() / 2]) + Vector3(0.5, 0.0, 0.5))
+		var feet := _build_block_columns(player, Vector2i(tx + UNKNOWN_SHOT_SHIFT, tz), wall[1])
+		_look_at(player, Vector3(feet[feet.size() / 2]) + Vector3(0.5, 0.0, 0.5))
 		await _settle(60)
-		await _shot(GIFT_BLOCKS_SHOT)
-		_clear_block_columns(gifts, GIFT_BLOCKS_COLUMNS)
+		await _shot(wall[0])
+		_clear_block_columns(feet, wall[1])
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	# Pierres posées par le serveur : toujours (même avec --only), car 9f et

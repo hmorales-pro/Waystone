@@ -185,9 +185,9 @@ func to_network() -> Dictionary:
 ## formes sont là, on les additionne. Un objet s'écrit toujours par sa clé
 ## texte ; s'il y en a plus que Items.max_of (réglé autrement par une autre
 ## version), ils sont gardés, on ne peut seulement plus en ajouter. Une clé qui
-## n'est ni un bloc ni un objet connus (id inconnu, pack absent), ou une valeur
-## qui n'est pas un nombre (version plus récente), est gardée telle quelle (voir
-## to_save).
+## n'est ni un bloc ni un objet connus (id inconnu, pack absent), un bloc
+## réservé (Blocks.is_reserved) ou une valeur qui n'est pas un nombre (version
+## plus récente) sont gardés tels quels (voir to_save).
 func load_dict(d: Dictionary) -> void:
 	_counts.clear()
 	_items.clear()
@@ -195,7 +195,8 @@ func load_dict(d: Dictionary) -> void:
 	for key in d:
 		var text := str(key)
 		var entry: Variant = Items.entry_of_saved(text, items_registry)
-		if entry == null or not (d[key] is int or d[key] is float):
+		var reserved: bool = entry is int and Blocks.is_reserved(entry)
+		if entry == null or reserved or not (d[key] is int or d[key] is float):
 			_unknown[text] = as_read(d[key])
 			continue
 		var n := int(d[key])
