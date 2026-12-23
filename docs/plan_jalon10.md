@@ -1,5 +1,14 @@
 # Jalon 10 « Bêtes, corps et combat léger » : arbitrage des trois conceptions et plan
 
+**État : construit** (les douze étapes du §18, facultatives comprises ;
+protocole 29). Là où le code diffère de ce plan, le code et `CLAUDE.md` font
+foi. Les écarts sont dits dans les messages des commits « Jalon 10 : … » ; les
+principaux : une bête contourne un tronc d'un pas de côté
+(`WS.ANIMAL_SIDESTEP`), le troupeau d'accueil est choisi en vue directe du
+départ, les tests passent leurs réglages autrement qu'écrit au §21
+(`_start_game(world_name, rules, beasts)`,
+`_start_server_only(preset, without_body, beasts)`).
+
 But du jalon (cadrage §5 bis et §8, `docs/but_personnage_mods.md` option 2 ★,
 feuille de route §4.6) : **peupler l'île**. Chaque contrée a ses **bêtes**,
 décrites en **données** et **simulées par le serveur**. On les observe, on les
@@ -1539,7 +1548,7 @@ du joueur, et la main nue n'est jamais ralentie.
 | `client/animals/animal_far.gd` | un `MultiMeshInstance3D` par espèce pour les bêtes lointaines |
 | `client/animals/animal_mesh.gd` | maillages purs par archétype et par style, en cache |
 | `client/animals/animal_motion.gd` | poses pures |
-| `client/animals/animal_fx.gd` | bouffée de poils ou de plumes (quelques quads, valable en Compatibility) |
+| `client/animals/animal_puff.gd` | bouffée de poils ou de plumes (quelques quads, valable en Compatibility) |
 | `client/animals/animal_icons.gd` | silhouettes pour le carnet |
 | `client/item_icons.gd` | icônes des objets |
 | `client/body_gauges.gd` | jauges Forces et Appétit, voile de blessure, carte d'évanouissement |
@@ -2055,7 +2064,7 @@ Chaque étape laisse le jeu jouable.
 | 3 | « Jalon 10 : le serveur fait vivre les troupeaux » | `core/animal_brain.gd`, `server/animal_keeper.gd`, `server/animal_ground.gd`, `server/server_player.gd` (`ground_speed`), `server/game_server.gd` (`start`, `_physics_process`), `core/world_rules.gd` (`session_overrides`, jamais écrits), `core/session.gd` et `scenes/game.gd` (réglages de session transmis à `GameServer.start`), `tests/run_tests.gd` (`_start_game(beasts)`, `_start_server_only(preset, beasts)`), `server/game_server.gd` (`_remove_player` → `animal_keeper.player_left`, cache vidé à la fondation et au retrait d'une base), `tools/animal_bench.gd` | **22** | 2,5 j |
 | 4 | « Jalon 10 : les joueurs voient les bêtes » | `core/animal_snapshot.gd`, `server/animal_keeper.gd` (`broadcast`), `server/game_server.gd` (synchronisation, `world_info`), `scenes/game.gd`, `client/animals/animal_field.gd`, `client/animals/animal_view.gd` (boîtes), `tools/screenshot.gd` (gel), `tests/net_peer.gd` | **23** | 1,5 j |
 | 5 | « Jalon 10 : objets qui ne sont pas des blocs (registre, inventaire, sac, postes, cuisine, glanage) » | `content/waystone/items.json`, `core/items.gd`, `core/inventory.gd`, `core/recipes.gd`, `core/glean.gd`, `core/blocks.gd` (`glean`), `core/journal.gd`, `server/game_server.gd` (mémoire des positions glanées), `server/server_player.gd` (`glean`, `KNOWN_KEYS`), `server/journal_keeper.gd`, `client/bag_panel.gd`, `client/item_icons.gd`, `client/journal_panel.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **24** | 2,75 j |
-| 6 | « Jalon 10 : approcher et chasser les bêtes ; présents et blocs nouveaux » | `core/animal_aim.gd`, `client/block_interaction.gd`, `client/player.gd`, `client/animals/animal_field.gd`, `client/animals/animal_fx.gd`, `server/game_server.gd`, `server/animal_keeper.gd`, `server/server_player.gd` (`animal_gifts`), `core/constants.gd`, `client/avatar/avatar_motion.gd` (geste), `core/blocks.gd`, `world/block_library.gd`, `core/recipes.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **25** | 2 j |
+| 6 | « Jalon 10 : approcher et chasser les bêtes ; présents et blocs nouveaux » | `core/animal_aim.gd`, `client/block_interaction.gd`, `client/player.gd`, `client/animals/animal_field.gd`, `client/animals/animal_puff.gd`, `server/game_server.gd`, `server/animal_keeper.gd`, `server/server_player.gd` (`animal_gifts`), `core/constants.gd`, `client/avatar/avatar_motion.gd` (geste), `core/blocks.gd`, `world/block_library.gd`, `core/recipes.gd`, `client/hud.gd`, `content/waystone/carnet.json` | **25** | 2 j |
 | 7 | « Jalon 10 : l'appétit doux, manger et se reposer au coin du feu » | `core/body.gd`, `core/world_rules.gd`, `server/game_server.gd` (`request_eat`, repos), `server/server_player.gd` (bride), `client/player.gd` (course), `client/body_gauges.gd`, `client/bag_panel.gd`, `project.godot` (action `eat`), `client/key_labels.gd`, `client/avatar/avatar_motion.gd` (geste) | **26** | 1,5 j |
 | 8 | « Jalon 10 : les bêtes en mid-poly et en blocs, animées » | `client/animals/animal_mesh.gd`, `animal_motion.gd`, `animal_view.gd`, `animal_far.gd`, `client/visual_settings.gd`, `WS.QUALITY_PRESETS`, `tools/mesh_cost.gd` ; **et le troupeau d'accueil en vue directe** (fin du §4.2, critère 1) : `world/herd_sites.gd`, `tools/herd_sites_check.gd`, tests | 26 | 2,5 j |
 | 9 | « Jalon 10 : l'onglet Bêtes du carnet » | `core/journal.gd` (`note_fact`), `content/waystone/carnet.json`, `server/journal_keeper.gd`, `server/animal_keeper.gd` (`player_sampled`), `scenes/game.gd`, `client/journal_panel.gd`, `client/animals/animal_icons.gd` | **27** | 1,5 j |

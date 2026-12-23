@@ -19,7 +19,8 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | Sauvegardes sûres | fait : blocs et entrées inconnus gardés, fichiers écrits d'un coup, ids 0 à 1023 réservés au jeu de base |
 | 8. Le Passeur et son carnet | fait : carnet de route (J) et pistes des premières minutes, compteur de jours, règles du monde (Balade / Voyage), troisième personne (V), bras en vue subjective, mode photo (P), « Mon Passeur » (apparence), émotes (G), blocs et inventaire sauvegardés par clé texte ([`docs/plan_jalon8.md`](docs/plan_jalon8.md)) |
 | 9. Les pierres de chemin | fait : une trentaine de pierres posées par le serveur, offrandes, rayons la nuit, carte et onglet Pierres du carnet, fragments, Pierre-Mère et aurore, souvenirs par contrée ([`docs/plan_jalon9.md`](docs/plan_jalon9.md)) |
-| 10. Animaux, corps et combat léger | prochain |
+| 10. Animaux, corps et combat léger | fait : huit espèces de bêtes par contrée, à observer, approcher, nourrir ou faire fuir, présents et objets, cuisine, outils facultatifs ; en *Voyage*, forces, chutes, évanouissement sans rien perdre et appétit doux ; onglet Bêtes du carnet ([`docs/plan_jalon10.md`](docs/plan_jalon10.md)) |
+| 11. Transports avancés | prochain ([`docs/plan_jalon11.md`](docs/plan_jalon11.md)) |
 
 Ce qui existe :
 
@@ -36,7 +37,7 @@ Ce qui existe :
   | Plage et îlots | sable |
 
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).
-- Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp). Atlas généré par code.
+- Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp, coussin de plumes, feutre, mosaïque de nacre). Atlas généré par code.
 - Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
 - Joueur à la première personne avec collisions, saut, course, vol libre (selon les règles du monde), nage.
 - Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main, ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, son apparence et ses émotes passent en plus par le réseau. En vue subjective, on voit son bras droit (et le bloc tenu) et son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
@@ -44,16 +45,33 @@ Ce qui existe :
 - **Pierres de chemin** (jalon 9) : une trentaine de pierres anciennes, endormies, posées une fois par le serveur aux endroits tirés de la seed (aussi dans les mondes d'avant, hors des bases et des constructions). Incassables, avec une petite zone protégée autour. On en trouve une en passant à 20 blocs : elle apparaît sur la carte de tous (**M** ; les autres sont des zones floues). **E** en la visant la rallume avec son offrande, tout ou rien : quelques blocs d'un autre biome (4 à 6 en *Balade*, 5 à 8 en *Voyage*), le message dit combien il en faut et où les trouver. Allumée, elle luit, lance la nuit un rayon visible de loin, révèle la zone d'une voisine et ajoute au carnet (onglet Pierres) un fragment de récit, aussi pour ceux qui étaient tout près. Une pierre rallumée dans chacune des cinq contrées terrestres embrase la **Pierre-Mère**, près du départ : aurore, épilogue dans le carnet (lu au retour par les absents), puis la partie continue. Sauvegarde dans `waystones.json`.
 - **Souvenirs** : chaque contrée terrestre notée au carnet rapporte une petite pièce — gland de bois (forêt), chapeau de paille (plaine), brin de mousse luisante (marais), plume de crête (montagne), collier de coquillages (plage). Ils sont gardés dans le profil, d'un monde à l'autre ; on en porte un au choix dans « Mon Passeur » (ceux qu'on n'a pas encore rapportés sont grisés), les autres le voient à la prochaine entrée dans un monde. Purement décoratif.
 - **Émotes** (maintenir **G**) : une roue de cinq émotes, Saluer, Montrer, Applaudir, S'asseoir, Regarder les étoiles ; la souris choisit (la vue ne tourne pas), relâcher **G** la joue, le centre annule, les touches 1 à 5 aussi. Jouée tout de suite chez soi, vérifiée par le serveur (une à la fois, pas assis à la barre) puis montrée aux autres. S'asseoir et regarder les étoiles durent jusqu'au premier pas (la vue passe en troisième personne en attendant) ; un joueur qui arrive voit ceux qui sont déjà assis.
-- **Carnet de route** (**J**) : tenu par le serveur, il note ce qu'on découvre (contrées traversées, matières ramassées, savoir-faire, voyages), avec une page par entrée, des indices pour les recettes et « découvert d'abord par… » le premier joueur du monde. Pas de pourcentage ni de récompense : c'est un journal de voyage. Les textes sont des données (`content/waystone/carnet.json`). Une notification « Carnet : … » s'affiche à chaque entrée nouvelle.
+- **Carnet de route** (**J**) : tenu par le serveur, il note ce qu'on découvre (contrées traversées, matières ramassées, savoir-faire, pierres, bêtes, voyages), avec une page par entrée, des indices pour les recettes et « découvert d'abord par… » le premier joueur du monde. Pas de pourcentage ni de récompense : c'est un journal de voyage. Les textes sont des données (`content/waystone/carnet.json`). Une notification « Carnet : … » s'affiche à chaque entrée nouvelle.
 - **Pistes des premières minutes** : une ligne discrète en haut à gauche propose la suite (ramasser, du bois, des planches, un établi, le totem, le radeau, la barre, un feu de camp le soir…), barrée quand c'est fait. Elles se masquent dans le menu pause et s'arrêtent d'elles-mêmes à la fin.
 - **Compteur de jours** : « Jour N · moment » en haut à gauche ; à chaque lever du soleil, une carte « Jour N » au milieu de l'écran.
-- **Règles du monde**, choisies à la création (menu) et gardées dans `world.json` : *Balade* (par défaut, et pour les mondes d'avant le jalon 8) permet le vol libre ; *Voyage* ne le permet pas (F refusé, et le serveur ne laisse pas filer plus vite qu'en courant). Un monde existant montre ses règles dans le menu sans pouvoir les changer.
+- **Règles du monde**, choisies à la création (menu) et gardées dans `world.json` : *Balade* (par défaut, et pour les mondes d'avant le jalon 8) permet le vol libre ; *Voyage* ne le permet pas (F refusé, et le serveur ne laisse pas filer plus vite qu'en courant) et ajoute les forces et l'appétit (voir plus bas). Un monde existant montre ses règles dans le menu sans pouvoir les changer ; seule exception, un monde *Voyage* d'avant le jalon 10 propose une seule fois de rester « Voyage sans forces ni appétit ».
+- **Bêtes** (jalon 10) : huit espèces, chacune chez elle. Le serveur les simule autour des joueurs : tout le monde voit les mêmes au même endroit. Les troupeaux viennent de la seed, un vit près du départ ; rien n'en est sauvegardé.
+
+  | Bête | Où | Caractère | Présent | Aime |
+  |---|---|---|---|---|
+  | Daguet moussu | forêt | craintif | bois de mue | baies |
+  | Outarde des prés | plaine | curieuse | œuf | graines |
+  | Rainette luisante | marais, la nuit | placide | — | champignons |
+  | Chèvre des crêtes | montagne | curieuse | toison | graines |
+  | Crabe des sables | plage | placide | mue de crabe | baies |
+  | Sterne des îlots | îlots | craintive | plume | graines |
+  | Lagopède | cimes et montagne | craintif | plume | graines |
+  | Marsouin | large | curieux | — | — |
+
+  On s'approche **au pas**. **E** en visant une bête : approcher la main (une caresse, et parfois son présent : chacun reçoit le sien, puis elle en refait un au bout d'un à trois jours selon l'espèce), ou lui donner ce qu'elle aime si on l'a dans le sac : elle suit alors un moment. **Clic gauche** : la faire fuir ; elle se méfie, et trois coups la font partir jusqu'au lendemain. Elle ne se blesse pas, ne meurt jamais et ne laisse rien. Les bêtes n'entrent ni dans une base ni dans la zone d'une pierre, et ne bloquent personne.
+- **Trouvailles et cuisine** : en cassant un bloc que la nature a mis là, on trouve parfois des baies (feuillage), des graines (herbe) ou des champignons (boue). Ces objets, comme les présents des bêtes, vont dans le sac (section « Provisions et trouvailles »), pas dans la barre. Un feu de camp proche permet de cuisiner.
+- **Outils facultatifs** : la **hache** abat avec le tronc visé jusqu'à cinq troncs au-dessus, la **pioche** prend aussi le bloc derrière, s'il est pareil (pierre ou charbon). Seulement sur ce que la nature a posé, jamais sur une construction. Ils restent dans le sac, s'appliquent tout seuls et ne s'usent pas ; à main nue, tout reste faisable.
+- **Forces et appétit** (mondes *Voyage*) : une chute de neuf blocs ou plus fait mal ; l'eau et le coussin de plumes l'amortissent entièrement, le feuillage, la neige et le feutre de moitié. À bout de forces, on s'évanouit : on se réveille à sa base (sinon au départ) **sans rien perdre**, et la carte montre l'endroit. L'appétit vient lentement (une cinquantaine de minutes) et ne blesse jamais : le ventre vide, on ne court plus et les forces ne reviennent plus. **R** mange ce qu'on a de mieux adapté (ou le bouton « Manger » du sac). Près d'un feu de camp ou de son totem, les forces reviennent trois fois plus vite. En *Balade*, rien de tout cela n'existe.
 - **Vues** : première personne, troisième personne (**V**, la caméra au-dessus de l'épaule s'arrête devant les murs ; automatique à la barre du radeau). On vise toujours depuis l'œil, avec la même portée. **Mode photo** (**P**) : interface masquée, caméra libre autour du joueur (16 blocs au plus, sans traverser le terrain ; Z Q S D, souris, Espace / Ctrl, molette pour la focale), **N** montre ou masque les pseudos, clic ou Entrée enregistre l'image dans le dossier `photos/` des données du jeu (`user://photos`), P ou Échap pour sortir.
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé. Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
 - Barre de 9 cases (touches 1 à 9, molette) : chaque nouveau bloc ramassé va dans la première case vide, une case épuisée garde son bloc (grisé) ; la case 9 est toujours le totem. Elle est sauvegardée avec le joueur.
-- Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la case choisie. À côté, la fabrication.
+- Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la case choisie. Dessous, les provisions, les trouvailles et les outils. À côté, la fabrication.
 - Tout passe par le serveur : il vérifie la portée, l'inventaire, que le bloc touche quelque chose et qu'aucun joueur n'est dedans, puis diffuse le changement.
-- Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire, la barre, la position et le carnet de route dans `players/` (blocs par clé texte `waystone:…`), et `world.json` garde aussi les règles, la table des blocs et les découvertes. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
+- Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire, la barre, la position, le carnet de route, les forces et la mémoire des présents dans `players/` (blocs et objets par clé texte `waystone:…`), et `world.json` garde aussi les règles, la table des blocs et les découvertes. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
 - Menu : pseudo et « Mon Passeur… », nom du monde, seed (vide = aléatoire, nombre, ou texte), règles d'un nouveau monde (*Balade* / *Voyage*), Solo / Héberger / Rejoindre.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
 - Multijoueur : chacun voit les autres (leur Passeur, tête qui suit le regard, pseudo au-dessus) et les blocs cassés ou posés en direct. Messages « X a rejoint / a quitté la partie ».
@@ -72,9 +90,17 @@ Ce qui existe :
   | Briques | 3 argiles, 1 charbon | 4 | idem |
   | Verre | 3 sables, 1 charbon | 3 | idem |
   | Lanterne | 1 verre, 1 mousse luisante, 1 planche | 2 | idem |
+  | Coussin de plumes | 4 plumes, 1 planche | 2 | idem |
+  | Feutre | 2 toisons | 2 | idem |
+  | Mosaïque de nacre | 2 mues de crabe, 2 pierres taillées | 4 | idem |
+  | Hache | 2 planches, 1 pierre taillée, 1 bois de mue | 1 | idem |
+  | Pioche | 2 planches, 2 pierres taillées, 1 bois de mue | 1 | idem |
+  | Œuf cuit | 1 œuf | 1 | près d'un feu de camp (4 blocs au plus) |
+  | Tourte aux baies | 4 baies, 1 œuf | 1 | idem |
+  | Galette de graines | 4 graines d'herbes | 1 | idem |
 
-  La lanterne est l'objectif du jalon : elle demande la plage, la montagne, le marais et la forêt.
-- Jour et nuit : un jour dure 20 minutes (l'heure est celle du serveur, sauvegardée avec le monde ; un monde neuf commence au matin). La nuit dure environ un tiers du cycle, reste claire (on voit où l'on marche) et ne change aucune règle : rien ne vous attaque. Le ciel passe par le crépuscule, la lune éclaire en bleu ; le feu de camp, la lanterne et le totem éclairent autour d'eux la nuit (les 12 plus proches), la mousse luisante brille. Messages « Le soleil se lève » et « La nuit tombe ».
+  La lanterne est l'objectif du jalon 6 : elle demande la plage, la montagne, le marais et la forêt.
+- Jour et nuit : un jour dure 20 minutes (l'heure est celle du serveur, sauvegardée avec le monde ; un monde neuf commence au matin). La nuit dure environ un tiers du cycle, reste claire (on voit où l'on marche) et ne change aucune règle : rien ne vous attaque (les bêtes, elles, ont leurs heures). Le ciel passe par le crépuscule, la lune éclaire en bleu ; le feu de camp, la lanterne et le totem éclairent autour d'eux la nuit (les 12 plus proches), la mousse luisante brille. Messages « Le soleil se lève » et « La nuit tombe ».
 - Carte (**M**) : le monde vu du dessus, calculé à partir de la seed (les blocs modifiés n'y apparaissent pas), teinté par biome avec une légende (biome → ressource), avec les zones des bases (les siennes en jaune, celles où l'on est invité en vert), le joueur et les autres joueurs.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
@@ -88,14 +114,17 @@ Ce qui existe :
 | Maj | courir |
 | Ctrl | descendre en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
-| Clic gauche | casser un bloc (maintenir pour enchaîner) |
+| Clic gauche | casser un bloc (maintenir pour enchaîner) ; sur une bête : la faire fuir |
 | Clic droit | poser le bloc choisi |
 | 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
 | Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
 | E (en visant un totem) | gérer la base |
+| E (en visant une pierre de chemin endormie) | faire son offrande |
+| E (en visant une bête) | approcher la main, ou lui donner à manger |
+| R | manger (mondes en *Voyage*) |
 | H | retourner à sa base |
 | M | carte |
-| J | carnet de route : contrées, matières, savoir-faire, voyages (← → : onglet, ↑ ↓ : entrée) |
+| J | carnet de route : contrées, matières, savoir-faire, pierres, bêtes, voyages (← → : onglet, ↑ ↓ : entrée) |
 | V | vue : première ou troisième personne |
 | G (maintenir) | roue des émotes : la souris choisit, relâcher joue l'émote (centre : annuler ; 1 à 5 aussi) |
 | P | mode photo (Z Q S D, souris, Espace / Ctrl : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
@@ -152,7 +181,7 @@ Le style et la qualité ne concernent que l'affichage : deux joueurs avec des r�
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_tests.sh
 ```
 
-Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), les modifications de blocs (encodage, sauvegarde, application par le générateur), l'inventaire, et lancent une vraie partie solo : atterrir, nager, casser et poser via le serveur, refus du serveur (trop loin, pas dans l'inventaire…), viser et casser à la souris, puis recharger le monde et retrouver ses modifications. Pour le radeau : refus (terre, trop loin, autre radeau trop près), prendre la barre, naviguer au clavier, tourner, s'arrêter sans barreur, s'échouer au bord, passager emporté, et radeau retrouvé après rechargement. Pour les bases : zones, droits (propriétaire, invités), refus expliqués, panneau, retour à la base (place libre près du totem), retrait du totem, carte (image du relief), sauvegarde et rechargement. Pour le jalon 6 : répartition des biomes et distance au point de départ, transitions sans falaise, arbres et charbon identiques entre le générateur et `block_at`, banc d'essai du générateur, barre de 9 cases et sac, recettes (refus, tout ou rien, établi à portée), cycle jour/nuit (durée de la nuit, continuité, soleil levé pour le plein jour et jamais sous l'horizon, relais du soleil et de la lune, horloge, heure sauvegardée, recalage du client, annonces) et lumières des blocs (posées, cassées, les plus proches, éteintes le jour, index des sources). Pour le jalon 7 : le Passeur (triangles par version, apparence tirée du pseudo et nettoyée, allure et poses déduites du mouvement, bloc tenu et gestes validés par le serveur, version simplifiée et ombre selon la distance, sa propre ombre seulement), matériaux du style, apparences des blocs, pierres de minerai et icônes, éléments décoratifs déterministes, posés seulement sur un sol intact et retirés quand on casse dessous (aussi en partie solo), eau et ambiance de jour et de nuit, réglages de qualité (complets, ordonnés du moins au plus coûteux, cohérents), arguments `--style` et `--qualite`, passe des arêtes sautée hors Forward+ et ancien style en Compatibility, ombres des éléments détaillées près du joueur seulement. Les tests se lancent aussi avec un réglage : `godot --headless --path . -s tests/run_tests.gd -- --qualite=basse` (ou `--style=blocs`).
+Les tests vérifient le déterminisme de la seed, les bords en océan, la part de terre, le point d'apparition, que le générateur de voxels produit exactement le relief attendu, la bibliothèque de blocs, la sauvegarde `world.json` (y compris une seed 64 bits), les modifications de blocs (encodage, sauvegarde, application par le générateur), l'inventaire, et lancent une vraie partie solo : atterrir, nager, casser et poser via le serveur, refus du serveur (trop loin, pas dans l'inventaire…), viser et casser à la souris, puis recharger le monde et retrouver ses modifications. Pour le radeau : refus (terre, trop loin, autre radeau trop près), prendre la barre, naviguer au clavier, tourner, s'arrêter sans barreur, s'échouer au bord, passager emporté, et radeau retrouvé après rechargement. Pour les bases : zones, droits (propriétaire, invités), refus expliqués, panneau, retour à la base (place libre près du totem), retrait du totem, carte (image du relief), sauvegarde et rechargement. Pour le jalon 6 : répartition des biomes et distance au point de départ, transitions sans falaise, arbres et charbon identiques entre le générateur et `block_at`, banc d'essai du générateur, barre de 9 cases et sac, recettes (refus, tout ou rien, établi à portée), cycle jour/nuit (durée de la nuit, continuité, soleil levé pour le plein jour et jamais sous l'horizon, relais du soleil et de la lune, horloge, heure sauvegardée, recalage du client, annonces) et lumières des blocs (posées, cassées, les plus proches, éteintes le jour, index des sources). Pour le jalon 7 : le Passeur (triangles par version, apparence tirée du pseudo et nettoyée, allure et poses déduites du mouvement, bloc tenu et gestes validés par le serveur, version simplifiée et ombre selon la distance, sa propre ombre seulement), matériaux du style, apparences des blocs, pierres de minerai et icônes, éléments décoratifs déterministes, posés seulement sur un sol intact et retirés quand on casse dessous (aussi en partie solo), eau et ambiance de jour et de nuit, réglages de qualité (complets, ordonnés du moins au plus coûteux, cohérents), arguments `--style` et `--qualite`, passe des arêtes sautée hors Forward+ et ancien style en Compatibility, ombres des éléments détaillées près du joueur seulement. Pour le jalon 10 : données des bêtes et des objets, troupeaux tirés de la seed (sol, pente, zones interdites, troupeau d'accueil en vue du départ), décisions et déplacements sans aléa, instantanés envoyés à chaque joueur, présents, méfiance, nourriture, maillages et animations ; objets dans l'inventaire et les recettes, glanage, outils ; corps (chutes, appui, évanouissement, repos, appétit) et absence complète de corps en *Balade* ; vocabulaire des textes affichés. Les tests se lancent aussi avec un réglage : `godot --headless --path . -s tests/run_tests.gd -- --qualite=basse` (ou `--style=blocs`).
 
 Test réseau à deux processus (un hôte et un client sur la même machine) :
 
@@ -160,7 +189,7 @@ Test réseau à deux processus (un hôte et un client sur la même machine) :
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_net_test.sh
 ```
 
-Il vérifie que le client reçoit le monde et les modifications, que son relief est identique à celui de l'hôte, que chacun voit l'autre avec son pseudo et le voit bouger, que les blocs cassés sont partagés, que le radeau de l'hôte est visible à l'arrivée du client puis se déplace chez lui, que les bases sont partagées (l'hôte invite le client, le client fonde la sienne et y rentre avec H), que la barre et l'artisanat passent par le serveur, que l'heure du monde arrive avec le monde puis recale l'horloge du client, qu'un joueur qui se reconnecte retrouve son inventaire, et que chacun voit l'autre creuser et le bloc qu'il tient (le Passeur).
+Il vérifie que le client reçoit le monde et les modifications, que son relief est identique à celui de l'hôte, que chacun voit l'autre avec son pseudo et le voit bouger, que les blocs cassés sont partagés, que le radeau de l'hôte est visible à l'arrivée du client puis se déplace chez lui, que les bases sont partagées (l'hôte invite le client, le client fonde la sienne et y rentre avec H), que la barre et l'artisanat passent par le serveur, que l'heure du monde arrive avec le monde puis recale l'horloge du client, qu'un joueur qui se reconnecte retrouve son inventaire, et que chacun voit l'autre creuser et le bloc qu'il tient (le Passeur). Il vérifie aussi que les deux voient les mêmes bêtes et que chacun reçoit son présent. Un second scénario, dans un monde *Voyage*, porte sur le corps : chute, évanouissement sans rien perdre, repas.
 
 **Deux joueurs sur la même machine** (pour essayer le multi seul) : lancer chaque copie avec un profil différent, sinon elles ont le même pseudo et le même jeton.
 
@@ -177,28 +206,35 @@ Captures d'écran automatiques (vue joueur, construction, autre joueur, radeau, 
 `--time=0.95` règle l'heure des captures de jour (en jours : 0 = minuit, 0,25 = lever, 0,5 = midi, 0,75 = coucher). `--only=1_sol_vue_joueur,1m_nuit` ne prend que ces captures (le monde est préparé de la même façon). `--qualite=…` et `--style=…` s'appliquent aussi aux captures.
 Le script échoue (code 1) si la boue, le sol le plus sombre, passe sous le seuil du style (`WS.MIDPOLY_NIGHT_MIN_LUMINANCE` en mid-poly, `WS.NIGHT_MIN_LUMINANCE` en style blocs) au crépuscule ou de nuit : la nuit doit rester lisible.
 
+Deux contrôles à part, pour les bêtes : `tools/animal_bench.gd` (temps de calcul du serveur, huit joueurs dispersés) et `tools/herd_sites_check.gd` (troupeaux sur 50 seeds). Ils se lancent comme les tests, avec `--headless --path . -s`, et sortent avec le code 0 si tout est dans les limites.
+
 ## Organisation
 
 ```
-core/      constantes (WS), blocs, recettes, barre, cycle jour/nuit, session,  partagé
-           carnet, règles du monde, apparence, émotes
-server/    serveur autoritaire, sauvegarde, radeaux, bases, heure, carnet      serveur
+core/      constantes (WS), blocs, objets, recettes, barre, cycle jour/nuit,    partagé
+           session, carnet, règles du monde, apparence, émotes, bêtes
+           (espèces, décisions, instantanés), corps, glanage, outils
+server/    serveur autoritaire, sauvegarde, radeaux, bases, heure, carnet,     serveur
+           pierres de chemin, bêtes, glanage
 client/    joueur, interface, carte, sac, carnet, caméras, ciel, lumières,      client
            style mid-poly (client/midpoly/), avatar (client/avatar/),
-           Mon Passeur, roue des émotes, réglages
-world/     forme du monde (seed), générateur voxel, blocs      les deux
+           bêtes (client/animals/), jauges, Mon Passeur, roue des émotes,
+           réglages
+world/     forme du monde (seed), générateur voxel, blocs, pierres et           les deux
+           troupeaux tirés de la seed
 vehicles/  structures mobiles : blocs hors terrain, radeau         client (simulation dans server/)
 scenes/    menu principal, partie
 tests/     tests automatiques
-tools/     scripts (tests, captures, coût des maillages)
-content/   contenu du jeu en données (content/waystone/carnet.json : textes du carnet de route et pistes)
+tools/     scripts (tests, captures, coût des maillages, banc des bêtes)
+content/   contenu du jeu en données (content/waystone/ : carnet.json, textes du
+           carnet de route et pistes ; animals.json, bêtes ; items.json, objets)
 docs/      cadrage, plans des jalons
 ```
 
 ## Points d'attention
 
 - **Photos** : enregistrées dans le dossier `photos/` des données de Godot pour Waystone (`user://photos`, à côté de `saves/`), une image PNG datée par photo.
-- **Exporter le jeu** : les fichiers `content/**/*.json` ne sont pas des ressources Godot et ne partent pas dans l'export par défaut. Dans le préréglage d'export (onglet Ressources), ajouter `content/*.json` au « Filtre pour exporter les fichiers/dossiers non-ressources ». Sans eux, le jeu tourne mais le carnet de route n'a que des textes génériques (un avertissement le dit au premier accès).
+- **Exporter le jeu** : les fichiers `content/**/*.json` ne sont pas des ressources Godot et ne partent pas dans l'export par défaut. Dans le préréglage d'export (onglet Ressources), ajouter `content/*.json` au « Filtre pour exporter les fichiers/dossiers non-ressources ». Sans eux, le jeu tourne, mais le carnet de route n'a que des textes génériques et il n'y a ni bêtes ni objets (la sortie du jeu le signale au premier accès).
 
 - **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. L'hôte envoie une empreinte du relief (`WorldShape.fingerprint`, 2 304 colonnes réparties sur tout le monde) : si celle du client diffère, un message l'avertit. Pas encore vérifié sur un vrai couple Mac / PC. En cas d'écart, le secours prévu est l'envoi des chunks par le serveur (pas encore fait).
 - **Mise à jour du relief** : changer `world/world_shape.gd` change tous les mondes existants. Incrémenter `WS.WORLDGEN_VERSION` (un avertissement s'affiche au chargement d'un ancien monde).
