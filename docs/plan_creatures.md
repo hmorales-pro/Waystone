@@ -1,0 +1,649 @@
+# Les grandes créatures : dragon des cimes, tortue-île, géant de mousse
+
+État : plan seul. Rien n'est codé, rien n'a été essayé dans Godot, aucune image n'existe.
+Étape **sans numéro**, « Grandes créatures », comme l'étape « sauvegardes sûres » : les jalons 11 à 15 gardent leur numéro et leur contenu.
+
+Repères dans ce texte :
+- **[LU]** : vu dans le code ou un plan du dépôt, avec fichier:ligne ;
+- **[CALCULÉ]** : sorti d'un petit calcul en Python sur le relief recopié (30 à 200 seeds), hors du dépôt ; l'essai 5 refait ces calculs avec le vrai code ;
+- `copies/…` et `peint/…` : fichiers des chantiers de style et du filon, pas encore dans la branche du jeu le 23 décembre 2026 ;
+- le reste est **proposé** ou **supposé** : à régler ou à prouver.
+- « j » est l'unité de charge des plans du projet. Elle sert à comparer les étapes, pas à donner une durée.
+- **Un jour de jeu dure 20 minutes de vraie vie**, dont 463 s de nuit ([LU] `core/constants.gd:413`, `docs/plan_jalon15.md` §4.9). « Une fois par jour » veut donc dire « une fois toutes les 20 minutes ».
+
+---
+
+## 1. Résumé
+
+### Ce que vit le joueur
+
+- **Le dragon des cimes.** Dans la montagne, un gros rocher couvert de mousse. On marche dessus, on veut le creuser : « Ce rocher est tiède. » Quand la pierre de chemin la plus proche se rallume, il se lève derrière la crête, vient se poser devant nous, la mousse glisse, il ouvre les yeux et nous regarde. Puis il fait un tour au-dessus de la vallée. Son ombre passe ensuite une fois sur chacun, puis au-dessus de l'île un après-midi sur deux. Qui vient le voir calmement trois jours différents peut faire une promenade sur son dos.
+- **La tortue-île.** Au large, un îlot avec de l'herbe et un arbre, que la carte ne montre pas. Le carnet dit de quel côté chercher. On l'aborde en radeau. Il se met à avancer.
+- **Le géant de mousse.** Certaines nuits, une lueur de lucioles se déplace dans la forêt, plus haut que les arbres. Si on ne bouge plus près de lui, il s'arrête, se penche, et descend jusqu'à nous ses mains pleines de lucioles.
+
+Elles donnent un lieu, un moment, une page de carnet. **Jamais un objet**, jamais une obligation : le jeu se finit sans les voir.
+
+### Les options à cocher
+
+| Case | Au départ | Effet |
+|---|---|---|
+| **Grandes créatures** | cochée, dans tous les mondes | les trois existent, toutes paisibles |
+| **Dragons farouches** | décochée, dans tous les mondes | le dragon défend sa montagne : on s'arrête, on fuit, on se cache, ou on s'évanouit |
+
+Même farouche, il ne casse **jamais** une construction, et la tortue et le géant restent paisibles.
+
+### L'ordre
+
+1. Le style « l'aventure peinte », puis le jalon 11 (radeau, déplacement par le serveur, monture).
+2. **Lot G, paisible** : 15,5 j. Livrable seul.
+3. Les jalons 13 et 15, inchangés.
+4. **Lot F, farouche** : 5 j, à la fin du jalon 15, dont il emprunte les coups, les retours et la confirmation « durcir ».
+
+---
+
+## 2. Ce qui a été lu et calculé
+
+### Ce qui aide
+
+| Fait | Où [LU] |
+|---|---|
+| Une règle absente d'un préréglage prend la valeur de *Balade* ; une clé nouvelle est donc douce partout sans migration | `core/world_rules.gd:81-90` |
+| Il n'y a que deux préréglages aujourd'hui, *Balade* au départ | `core/constants.gd:589-596` |
+| « Une pierre se rallume » et « la Pierre-Mère s'embrase » sont déjà des signaux du serveur | `server/waystone_keeper.gd:76-78`, émis `:766` et `:847` |
+| Un passager est `raft_id` + position locale ; il n'est jamais bridé en vitesse | `server/server_player.gd:28-29`, `:268` |
+| Les radeaux sauvegardés ont un id positif ; **les ids négatifs sont libres** | `server/vehicle_manager.gd:271` |
+| Un pont mobile de radeau marche déjà, avec lissage et déplacement du passager | `vehicles/raft.gd:99`, `client/player.gd:698-713` |
+| Retour chez soi et évanouissement partagent une seule fonction, sac intact | `server/game_server.gd:1147`, `:1361` |
+| Un totem dont la zone toucherait une pierre est déjà refusé, à partir d'une liste de rectangles | `server/base_manager.gd:40`, `:57` |
+| Le menu lit les règles d'un monde sans le charger | `server/world_save.gd:100` |
+| On cherche dans un monde sans lire un voxel : relief pur + modifications | `world/world_shape.gd`, `world/chunk_edits.gd` |
+
+### Ce qui gêne, et ce que le plan en fait
+
+| Fait | Où [LU] | Conséquence |
+|---|---|---|
+| Une bête fait au plus 3 blocs, tient dans une seule boîte et n'est envoyée qu'à 112 blocs | `core/constants.gd:1096`, `:1280`, `server/animal_ground.gd:50` | les grandes créatures ne passent **pas** par `AnimalKeeper` |
+| « Toutes les bêtes » compte toutes les espèces du registre ; un test exige des textes « pour les espèces du jeu, et elles seules » ; l'onglet Bêtes lit `Animals.species` pour chaque entrée | `core/journal.gd:380`, `tests/run_tests.gd:5953`, `client/journal_panel.gd:541-590` | registre à part **et** catégorie de carnet à part (§5.6) |
+| Toute première découverte est annoncée à tous, sauf les clés privées | `server/journal_keeper.gd:154-160`, `core/journal.gd:80` | leurs pages sont personnelles |
+| L'heure du client saute au-delà de 12 s d'écart, et peut reculer | `client/sky_controller.gd:52`, `core/constants.gd:510` | une horloge à part (§5.3) |
+| La visée ne voit que le terrain et les bêtes | `client/block_interaction.gd:360-386` | sans rien faire, le clic traverserait le dragon et creuserait le sol sous lui : l'ajouter à la visée |
+| L'appui sous un joueur à pied ne se cherche que dans les blocs | `server/game_server.gd:1292`, `core/body.gd:199` | debout sur le dragon, on serait « en l'air » : ajouter leur dos |
+| La garde du mouvement du jalon 15 renvoie celui qui reste 2 s sans appui ; tout nouveau transport doit s'y déclarer | `docs/plan_jalon15.md` §4.12 | déclaration `exempt` |
+| Un radeau n'est arrêté que par un autre radeau | `server/vehicle_manager.gd:70`, `:211` | ajouter le corps de la tortue, pour la marche et pour B |
+| Le fichier du joueur garde sa position dans le monde, pas ce sur quoi il est | `server/server_player.gd:330` | champ `aboard` du jalon 11, étendu (§5.7) |
+| Une position `raft_id ≠ 0` compte comme trajet en radeau | `server/game_server.gd:482` | dos du dragon = « air », comme la montgolfière (`docs/plan_jalon11.md` §4.6) |
+| La pose refuse « un radeau est là », et un refus n'est expliqué que si son début est connu | `server/game_server.gd:1531`, `:672` | ajouter le corps des créatures aux deux |
+| Dans le menu, les règles d'un monde existant sont grisées | `scenes/main.gd:144-151`, `:175` | il faut le panneau d'options (§4) |
+| Les bêtes voient un joueur comme une position et une vitesse ; les émotes ne changent aucune règle | `core/animal_brain.gd:11-12`, `core/constants.gd:2137-2140` | on détecte l'immobilité, pas « assis » |
+| L'instantané des bêtes n'aura plus de code d'activité libre après le jalon 15 | `docs/plan_jalon15.md` §4.11 | codes propres aux grandes créatures |
+
+### Dans les copies de style (lues, non modifiées)
+
+- Le sol montré peut s'écarter du sol en blocs : `shown_floor(x, z, y_max)`, `copies/integration/world/world.gd:117`. Tout ce qui pose un pied ou un corps, chez le client, passe par elle.
+- **La caméra coupe à 600 blocs** ([LU] `client/player.tscn:21`). Elle ne va à 4 000 que si le nouveau relief existe (`copies/allure-peint/scenes/game.gd:795-802`). En styles « blocs » et mid-poly, rien ne se voit donc au-delà de 600.
+- **Le soleil du style peint est un peu décalé le matin** (`copies/allure-peint/client/allure/peint/allure.gd:380-383`). À 9 h, une ombre visée d'après `DayCycle` tomberait à 13,7 blocs du joueur. De 12 h 30 au soir, l'écart est nul [CALCULÉ] : les rondes ont donc lieu **l'après-midi**, et rien n'est à changer dans le style.
+- Outils réutilisables : `fuseau()` et `boule()` (`peint/betes.gd:135`, `:195`), `bloc()` (`peint/roches.gd:76`). La matière de roche se peint d'après la position **dans le monde** : sur un corps qui bouge, elle glisserait. Il faut une variante dans le repère du corps.
+- **Le sel 18 est pris** par le filon (`copies/filon/core/constants.gd:849`), et les rochers à veine d'or y veulent dire « une pierre est par là » : le dragon endormi n'a donc **aucune veine d'or**.
+
+### Ce qui a été calculé
+
+| Question | Réponse [CALCULÉ] |
+|---|---|
+| Un nid : replat de montagne, 4 blocs de dénivelé au plus sous le corps, aucun tronc à 9 blocs, à plus de 150 blocs de l'arrivée, à 72-160 de la pierre la plus proche (balayage au pas de 8) | **199 seeds sur 200** ; la dernière en a un à 224 blocs de sa pierre |
+| Nid vu depuis cette pierre, relief et feuillages comptés | possible dans 168 sur 200 |
+| Un replat libre et en vue à 14-40 blocs de la pierre, pour s'y poser | 167 sur 200 |
+| Distances médianes (de 10 % à 90 % des mondes) | nid-pierre 111 (80 à 146) ; nid-arrivée 409 (227 à 695) ; pierre-arrivée 364 (198 à 674). La pierre est en montagne une fois sur quatre |
+| Autres replats pour déménager, à 112 blocs les uns des autres | 2 au moins dans 50 mondes sur 51 ; dans 51 sur 51 avec 5 blocs de dénivelé |
+| À 6 blocs au-dessus du nid, la tête du dragon est cachée par le relief | dans 64 % des directions ; encore 26 % à 20 blocs |
+| Boucle de la tortue en eau de 10 blocs, balayage au pas de 16 puis contrôle au pas de 4 | 50 sur 50, environ 10 km, d'un seul tenant |
+| Mouillage, pris **sur** cette boucle | à 648-795 blocs de l'arrivée, à 24-84 blocs d'une terre |
+| Terres en forêt ; en forêt ou à 30 blocs d'elle | 41 % ; 69 % |
+| Un carré 2 × 2 sans tronc dans chaque cellule d'arbres ? | toujours, au coin (256 cas sur 256) |
+
+Limites : les pierres « de secours » sont approchées, et l'**accès à pied** au nid n'a pas été vérifié. L'essai 5 refait le calcul avec le vrai code sur 200 seeds.
+
+---
+
+## 3. Règles du jeu
+
+### 3.0 Communes
+
+- **Une de chaque par monde.** Une rencontre rare reste un événement ; deux dragons seraient un décor.
+- **Être calme** = rester 4 s à 12 blocs ou moins sans dépasser la vitesse calme des bêtes (6 blocs/s, [LU] `core/constants.gd:1193`).
+- **Être immobile** = moins d'un bloc par seconde, sans creuser ni frapper. Le géant marche : on l'arrête en s'arrêtant.
+- **Le calme d'un seul suffit.** Un ami qui court ne gâche pas ta rencontre. Courir remet ton compte de 4 s à zéro.
+- **Frapper.** Tant qu'une créature est **couchée**, le clic gauche n'est jamais un coup : il donne le message (« Ce rocher est tiède ») et une oreille bouge. C'est le geste de la découverte, il ne peut pas être puni. **Debout**, un coup ne lui fait rien et ferme ta rencontre jusqu'au lendemain.
+- **Se reposer contre elle vaut un feu de camp** en *Voyage* (règle existante, [LU] `core/constants.gd:1406-1407`).
+- **Une page de carnet par créature, trois faits au plus**, sans total ni pourcentage, et jamais annoncée aux autres.
+- **Les bases gagnent toujours.** Aucune ne pose un pied ou un corps dans une zone de base, une zone de pierre ou sur une construction. Survoler est permis.
+- **Elles ne changent jamais un bloc.**
+
+### 3.1 Le dragon des cimes
+
+| Moment | Règle |
+|---|---|
+| **Son nid** | un replat de montagne libre (§2), tiré de la seed et des pierres **réellement posées** dans ce monde. Ordre de choix : en vue de sa pierre d'abord, puis la pierre la plus proche de l'arrivée, puis le plus plat. |
+| **Sa pierre** | la pierre de chemin **la plus proche du nid**, quelle que soit sa contrée. Celui qui a trouvé le rocher tiède et rallume la pierre d'à côté a donc toujours raison. |
+| **Endormi** | rocher moussu qui se soulève toutes les 9 s, les anneaux du corps posés chacun à la hauteur du sol. On marche dessus. Poser ou creuser dans son corps, ou jusqu'à 3 blocs dessous, est refusé : « Ce rocher est tiède. » À moins de 48 blocs de sa pierre encore éteinte, l'aide dit une fois : « Quelque chose respire, tout près d'ici. » On peut donc attendre ses amis avant l'offrande. |
+| **Le jour** | il dort dans son nid. Certains après-midi, il fait une ronde. |
+| **Le soir** | il se pose près d'une pierre rallumée, celle qui est la plus proche d'un joueur, si un replat libre existe à 14-40 blocs ; sinon il reste au nid. On le retrouve ainsi sans regrimper. |
+| **Confiance** | trois rencontres calmes, trois jours de jeu différents (une heure de vraie vie au moins). Jamais perdue, sans nourriture ni objet : c'est du temps, pas un prix. |
+
+**Le réveil se joue devant le joueur.** Une seule condition : *sa pierre est allumée, il fait jour (6 h 30 à 17 h 30), un joueur est à 48 blocs ou moins d'elle.* Elle couvre l'offrande de jour, l'offrande de nuit et le monde existant.
+
+| Temps | Ce qui se passe |
+|---|---|
+| 0 à 10 s | rien : la carte du fragment est à l'écran (9 s, [LU] `core/constants.gd:896-898`) |
+| 10 s | « Quelque chose remue, tout près d'ici. » Il s'élève au-dessus de la crête, encore endormi, la mousse tombe en flocons |
+| 18 s | il vient vers la pierre (160 blocs au plus : 13 s) |
+| 31 s | il se pose en vue, à 14-40 blocs ; sans place libre, il plane à 12 blocs devant la pierre. La mousse glisse, **il ouvre les yeux** et regarde chacun, 12 s |
+| 43 s | un tour de 25 s au-dessus de la vallée, puis il rentre |
+
+La caméra reste libre : c'est un moment qu'on regarde, pas une scène imposée. Le modèle détaillé reste affiché tout du long, quelle que soit la distance. Offrande de nuit : « Quelque chose remue dans son sommeil. Reviens au jour. » Qui attend l'aube sur place le voit se réveiller ; sinon ce sera à la prochaine visite.
+
+**L'ombre.** Une ronde l'après-midi, entre 12 h 30 et 15 h 30, 150 s au plus, à 12 blocs/s et 60 blocs au-dessus du sol.
+- **Une première fois pour chacun**, garantie : après le réveil, la route passe d'abord par les joueurs qui n'ont pas encore eu l'ombre sur eux, chaque après-midi tant qu'il en reste. Huit joueurs dispersés sont servis en 3 rondes le plus souvent, 5 au pire [CALCULÉ]. À l'abri ce jour-là : on réessaie, trois fois au plus.
+- **Ensuite, un après-midi sur deux** (toutes les 40 minutes de vraie vie), sur une route qui suit les crêtes et les rives, **pas les joueurs**. On lève les yeux quand on a la chance d'être dessous.
+- L'ombre tombe à 30 blocs du corps à 12 h 30 et à 92 à 15 h 30 [CALCULÉ]. Le décalage se calcule pour chaque joueur **à l'heure où le dragon passe**, pas à l'heure du départ : 10 s d'erreur font 4 à 10 blocs.
+
+**La promenade.** Là où il est posé, de jour, E. On ne l'appelle pas.
+- Celui qui a la confiance s'assied devant ; il **montre une direction** en regardant et le dragon y va. Pas de gaz, pas de plongée : c'est un ami qu'on guide, pas un véhicule. Trois amis peuvent monter derrière lui, même sans confiance ; il attend 10 s, ailes basses.
+- **2 minutes à 12 blocs/s, et il ramène où l'on est monté.** Il fait demi-tour de lui-même quand il le faut : on s'éloigne de 630 blocs au plus. C'est une boucle, pas un voyage : la montgolfière, la monture et le radeau gardent leur raison d'être.
+- **Une promenade par jour de jeu et par personne**, passager compris. Avec l'attente, le vol et 30 s de repos, une promenade prend 160 s : 3 par jour de jeu s'il fait sa ronde, 4 sinon, à quatre personnes chacune [CALCULÉ]. Huit amis dont deux ont sa confiance volent donc tous en 5 à 6 minutes. Sinon il le dit : « Il se repose. Reviens demain. »
+- On ne descend que posé ; H marche à tout moment. Si le meneur se déconnecte, il ramène les autres. Plafond : 45 blocs au-dessus du sol, comme la montgolfière du jalon 11, à cause du bord du terrain chargé.
+- **Le carnet et la carte notent comme d'habitude**, avec le moyen « air ». Le vol libre note déjà ce qu'il survole ([LU] `server/waystone_keeper.gd:638`) et la montgolfière le fera : une exception muette passerait pour une panne.
+
+**Cas à prévoir :**
+
+| Cas | Choix |
+|---|---|
+| Sa pierre est déjà allumée (monde existant) | même condition : il se réveille à la prochaine visite de jour |
+| Personne ne revient de jour pendant trois jours, ou la Pierre-Mère s'embrase avant lui | il se réveille seul, sans la scène ; chacun a quand même sa première ombre |
+| Les pierres de chemin sont coupées dans ce monde | nid sur le replat libre le plus proche de l'arrivée ; il se réveille quand un joueur vient à 48 blocs du nid, de jour |
+| Quelqu'un est debout sur lui quand il doit bouger | il s'étire 5 s, puis le pose doucement au sol, sans chute comptée |
+| Un totem dont la zone toucherait le nid | refusé, comme près d'une pierre : « trop près d'un rocher qui respire ». Seulement là. |
+| Une base à moins de 48 blocs du nid | permise. S'il dort encore, il reste. Éveillé, il **déménage en volant**, pendant une ronde : c'est beau à voir, rien à cacher |
+| Plus aucun replat libre | dénivelé 5, puis il dort au large, posé sur la mer, là où il y a 10 blocs d'eau |
+
+### 3.2 La tortue-île
+
+| Moment | Règle |
+|---|---|
+| **La trouver** | dès que le large est au carnet, ou qu'on a pris la barre une fois, sa page au crayon dit : « On raconte qu'un îlot manque sur la carte, vers le nord-est. » La direction est la vraie. La carte montre de l'eau à cet endroit : elle est peinte d'après la seed seule ([LU] `client/map_view.gd:139`). |
+| **Endormie** | un îlot, la tête rentrée, en eau de 10 blocs, d'abord à son mouillage (648 à 795 blocs de l'arrivée, souvent visible d'une rive). |
+| **L'abord** | on pose le pied, l'eau frémit, une tête sort, elle se met en route. |
+| **En route** | elle suit sa boucle autour de l'île à **1 bloc/s**, tant que quelqu'un est sur son dos ou à 160 blocs. **Quand plus personne n'est là, elle s'arrête et redevient un îlot endormi.** Elle ne court pas sans témoin, et chacun a son propre premier abord. |
+| **La retrouver** | la page dit de quel côté de l'île elle s'est arrêtée : « Elle dort à l'ouest de l'île. » Quand un joueur qu'elle connaît approche à 48 blocs, elle lève la tête. |
+| **Quand on approche** | à 24 blocs d'un radeau, elle ralentit et s'arrête, 2 min au plus par approche. Elle tend une nageoire : c'est le quai. |
+| **Sur son dos** | on marche, on saute, on s'assied, on se laisse porter. On n'y bâtit **pas** : « Son dos n'est pas un sol. » Un bloc posé sur un corps mobile demanderait le système de radeau entier. |
+| **Quitter** | on saute à l'eau, ou on remonte sur le radeau. Il reste où on l'a laissé ; B l'appelle, à côté d'elle, jamais sur elle. |
+
+Elle ne plonge jamais. **Un radeau ne la traverse pas** : il s'arrête contre elle, et peut toujours s'éloigner. Un radeau vide en travers de sa route est écarté doucement, jamais renversé. Une jetée ou une base sur sa route : elle la contourne à 24 blocs ; si le passage est fermé, elle fait demi-tour. Une déconnexion sur son dos : on revient sur son dos, où qu'elle soit.
+
+### 3.3 Le géant de mousse
+
+| Moment | Règle |
+|---|---|
+| **Quand** | **une nuit sur trois** (une fois par heure de vraie vie), tirée de la seed et du numéro de la nuit, si un joueur est en forêt ou à 30 blocs d'elle. **La première nuit que chacun passe en forêt lui est garantie.** Sinon il n'y a pas de géant cette nuit-là, et il ne coûte rien. |
+| **D'où il part** | d'un carré libre à 100-140 blocs d'un de ces joueurs, hors de sa vue, celui qui ne l'a jamais vu d'abord. Sa route passe à 30-60 blocs de lui : il y est en une à deux minutes. |
+| **Où il va ensuite** | vers le centre de la zone floue de la carte la plus proche en forêt (cercle de 64 blocs, [LU] `core/constants.gd:856`), sinon vers une pierre de forêt rallumée. Le suivre aide donc à chercher, sans jamais montrer la pierre. |
+| **Sa marche** | un pas de 6 blocs toutes les 6 s, soit **1 bloc/s** : 460 blocs dans une nuit. On le rattrape en marchant. |
+| **On s'arrête près de lui** | immobile 4 s à 12 blocs : il s'arrête, se penche et descend ses mains jointes à hauteur d'homme. Les lucioles sortent et tournent autour de chacun, 2 min. Puis il reprend sa route. S'asseoir marche, puisque s'asseoir c'est ne plus bouger. |
+| **À l'aube** | il s'assied, la mousse le recouvre : une butte. Elle reste tant que quelqu'un est à 200 blocs ou moins, la plus grande distance d'où on puisse la voir. |
+
+Ses pieds se posent seulement sur les carrés libres au coin des cellules d'arbres, donc **jamais dans un tronc**, et ses hanches sont à 9 blocs, au-dessus des arbres (7 au plus, [LU] `world/features.gd`). Les feuillages qu'il traverse s'écartent à l'image. Il contourne ce qui monte de plus de 4 blocs, toute modification du terrain, toute base et toute zone de pierre. S'il n'y a plus de passage, il s'arrête là et s'assied.
+
+Il n'a **aucune collision**. Si quelqu'un est à 2 blocs du prochain pas, il garde le pied en l'air et attend. On ne ramasse pas les lucioles.
+
+### 3.4 Seul et à plusieurs
+
+- Le réveil, l'abord et la marche sont **les mêmes pour tous** au même instant ; la rencontre, la page, la confiance et la première ombre sont à chacun.
+- Un joueur arrivé plus tard n'a pas le réveil du dragon : on ne rejoue pas un moment partagé. Il a son premier passage d'ombre et ses rencontres, l'îlot endormi, et sa première nuit avec le géant.
+
+---
+
+## 4. Options du monde
+
+### 4.1 Clés
+
+| Clé | *Balade* | *Voyage* | *Aventure* (15) | *Sans retour* (15) | Accesseur |
+|---|---|---|---|---|---|
+| `waystone:great_beasts` | vrai | vrai | vrai | vrai | `great_beasts_enabled()` |
+| `waystone:fierce_dragons` | faux | faux | **faux** | **faux** | `fierce_dragons()` |
+
+- `fierce_dragons()` exige `great_beasts_enabled()`. Il n'exige **pas** de corps : voir §7.
+- « Farouches » est fausse même dans les préréglages durs : l'utilisateur a demandé une option à cocher, pas un effet caché d'une carte.
+- Une valeur mal typée vaut faux pour `fierce_dragons`, vrai pour `great_beasts` : le plus doux des deux côtés.
+- La seconde n'est écrite dans le code qu'avec le lot F : le projet interdit un réglage sans effet ([LU] `core/constants.gd:573`, `:587`).
+
+### 4.2 Mondes existants
+
+- Rien à migrer : la clé absente vaut « vrai » pour les créatures et « faux » pour farouches ([LU] `core/world_rules.gd:81-90`). Un monde existant gagne donc trois créatures **paisibles**, et rien de dur.
+- À la première ouverture, une carte : « De très grandes bêtes, rares et paisibles, vivent quelque part sur l'île. » L'hôte seul lit en plus : « Tu peux les retirer dans Options du monde. »
+- Cocher « Dragons farouches » dans un monde existant demande la confirmation « durcir » du jalon 15.
+- Décocher « Grandes créatures » : elles disparaissent, leur état est gardé tel quel et revient si on recoche.
+
+### 4.3 L'écran
+
+Nouveau monde, sous les cartes, une ligne **Options** repliée. La première case ne nomme aucune créature ; le mot « dragon » ne se lit que dans la seconde, pour l'hôte qui déplie la ligne :
+
+```
+ Options  v
+   [x] Grandes créatures
+       De très grandes bêtes, rares et paisibles, à découvrir.
+       [ ] Dragons farouches                         (lot F)
+           Un dragon éveillé défend sa montagne. Il ne casse jamais rien.
+           Il dort encore : il gardera sa montagne une fois réveillé.
+   [ ] Voyager entre les pierres rallumées           (jalon 11)
+```
+
+La dernière ligne sous « Dragons farouches » dit ce qui va se passer **dans ce monde**, d'après son `great_beasts.json`, lu comme les règles le sont déjà :
+
+| État | Texte |
+|---|---|
+| monde neuf, ou dragon endormi | « Il dort encore : il gardera sa montagne une fois réveillé. » |
+| dragon éveillé | « Il gardera sa montagne dès demain. Même ses amis devront regagner sa confiance. » |
+| une base est trop près du nid | « Il s'éloignera d'abord de vos maisons. » |
+
+Monde existant : un bouton **Options du monde…** ouvre le même panneau. La seconde case est grisée si la première est décochée. Changer de carte remet les options de la carte. Le résumé des règles ajoute « sans grandes créatures » ou « dragons farouches » quand ce n'est pas la valeur de départ, et rien sinon.
+
+### 4.4 Ce qui est avancé depuis le jalon 15
+
+| Pièce | Où elle est prévue [LU] | Où elle arrive |
+|---|---|---|
+| panneau `client/world_options.gd`, `option_refusal`, `apply_options`, `Session.start_*(…, options)`, `GameServer.start(…, options)` | premier de 11 (b2) ou 15 (étape 1) : `docs/ordonnancement.md` §3.4 | **jalon 11, b2** : inchangé |
+| ligne « Options » repliée sous les cartes, à la création | `docs/plan_jalon15.md` §4.3 | **avancée au lot G** (étape G2) |
+| bouton « Options du monde… » pour un monde existant | `docs/plan_jalon15.md` §4.3 | **avancé au lot G** (étape G2), sans confirmation : rien n'y durcit encore |
+| `DayCycle.night_number` (une nuit = d'une aube à l'autre) | `docs/plan_jalon15.md` §4.9, étape 6 | **avancé au lot G** (étape G5), même définition |
+| `is_harsher`, confirmation « durcir », Chasse, Rencontres, quatre cartes | `docs/plan_jalon15.md` §4.2-4.3 | **restent au jalon 15** |
+
+Si b2 a été sacrifié au jalon 11 (il est quatrième dans son ordre de sacrifice, [LU] `docs/plan_jalon11.md:1140`), l'étape G2 crée le panneau et le chemin : +0,75 j. Le jalon 15 perd autant : c'est un déplacement, pas un ajout.
+
+---
+
+## 5. Architecture, réseau, sauvegarde
+
+### 5.1 L'idée : un itinéraire, pas un flux
+
+Le serveur décide d'un **itinéraire** (des points, une heure de départ, une vitesse, une durée d'arrêt à certains points) et l'envoie une fois. Chaque machine calcule la même position à la même seconde, par la même fonction pure. Un itinéraire de 12 points fait environ 110 octets [CALCULÉ], là où un flux de positions en enverrait des milliers **par seconde** pour toute la visite.
+
+C'est aussi pourquoi elles ne sont pas des bêtes : `AnimalKeeper` simule pas à pas, à 112 blocs au plus, des corps de 3 blocs.
+
+### 5.2 Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `content/waystone/great_beasts.json` | les trois créatures : taille, vitesse, distances, textes. Noms seulement ici, donc faciles à changer |
+| `core/great_beasts.gd` | registre lu une fois puis figé ; créature inconnue gardée telle quelle |
+| `core/great_route.gd` | pur : position, cap et allure à une seconde donnée ; pas du géant ; virage du dragon |
+| `core/great_shape.gd` | pur : **hauteur du corps** sous un point, selon la pose. Une seule fonction pour marcher dessus, viser, poser, creuser et arrêter un radeau |
+| `world/great_sites.gd` | pur : nids, mouillage, boucle de la tortue, perchoirs, carrés libres |
+| `server/great_keeper.gd` | décide, vérifie le monde, sauvegarde, valide les demandes |
+| `client/great/` | une vue par créature, maillages, matière, ombre peinte |
+| `tools/great_sites_check.gd`, `tools/great_bench.gd` | contrôle sur beaucoup de seeds ; coût du serveur |
+
+*La seed propose, le serveur décide une fois, la sauvegarde fait foi* : même règle que les pierres de chemin.
+
+### 5.3 L'horloge des grandes créatures
+
+`great_clock` : des secondes, avancées par le serveur seul, sauvegardées, **indépendantes de l'heure du monde** : celle-ci peut être changée d'un coup et le client la rattrape en sautant (§2). Elle part avec chaque message, et toutes les 5 s. Chez le client elle ne recule jamais : elle va entre 0,9 et 1,1 fois sa vitesse pour se recaler ; au-delà de 5 s d'écart, elle saute, créature masquée une image.
+
+### 5.4 Être dessus, viser, se heurter
+
+`GreatShape` répond partout à la même question : « à quelle hauteur est le corps, ici, maintenant ? »
+
+| Endroit du code | Ce qui s'ajoute |
+|---|---|
+| `BlockInteraction._update_target` (client) | les créatures dans la visée, comme `_beast_along` pour les bêtes : le clic ne part pas, le message s'affiche |
+| `GameServer.handle_break`, `handle_place` | refus dans le corps et jusqu'à 3 blocs dessous, tant qu'il est posé là ; début du refus connu de `_EXPLAINED_PREFIXES` |
+| `GameServer._support_at` | leur dos est un appui, même avec `raft_id` 0 (debout sur le dragon, saut sur la tortue) |
+| garde du mouvement (jalon 15, §4.12) | `exempt` pour qui est sur une créature ou à moins de 2 blocs d'elle |
+| `VehicleManager._move_blocked`, choix de place de B | le corps de la tortue arrête un radeau ; s'éloigner reste possible |
+
+### 5.5 Réseau
+
+| Message | Sens | Contenu |
+|---|---|---|
+| `receive_great` (nouveau, fiable) | serveur → tous | clé, activité, itinéraire, `great_clock`, passagers |
+| `request_great` (nouveau, fiable) | client → serveur | `"greet"`, `"mount"`, `"point"` (un cap, une fois par seconde au plus), `"leave"` |
+| `world_info["great"]` | à l'entrée | les trois états, même dictionnaire |
+| `raft_id` **négatif** dans la position d'un joueur | les deux | assis sur le dragon (−1), à bord de la tortue (−2) |
+
+- Un cap est la seule chose que le meneur envoie. Le serveur calcule le virage, le relief, le plafond, les bases et le retour. Un client modifié ne peut donc ni foncer ni traverser.
+- `raft_position_valid` et `report_position` passent les ids négatifs à `GreatKeeper`. « À bord » va jusqu'à 1,6 bloc au-dessus du dos (un saut), comme sur un radeau du jalon 11 (`docs/plan_jalon11.md` §4.1 g).
+- Activités : liste propre, `GreatRoute.Activity`, jamais réordonnée ; une valeur inconnue s'affiche « au repos ».
+- Protocole : **+1** en G1 (messages et catégorie du carnet), **+1** en G6 (ids négatifs), **+1** au lot F. Le numéro s'écrit dans le commit de fusion (`docs/ordonnancement.md` §6). Rien ne s'ajoute à `Game/Welcome`.
+- Jalon 13 : une ligne `RPC_LIMITS` pour `request_great`.
+
+### 5.6 Carnet
+
+Une **catégorie nouvelle**, `grandes`, à la fin de `Journal.CATEGORIES`, avec ses propres faits (approchée calmement, première ombre ou premier abord, promenade) et son onglet « Grandes créatures », avant « Voyages ». Elle naît en G1 et se remplit dès G3. L'onglet n'apparaît qu'avec une première page ou un premier indice. Toute la catégorie est personnelle, comme `Journal.PRIVATE_KEYS`. Une version plus ancienne garde une catégorie inconnue sans la comprendre ([LU] `core/journal.gd:30-39`). La catégorie `betes`, son onglet et « toutes les bêtes » ne changent pas.
+
+### 5.7 Sauvegarde
+
+`great_beasts.json`, dans le dossier du monde :
+
+```
+{ "format": 1, "clock": 5231.4,
+  "beasts": {
+    "waystone:peak_dragon":   {"nest": [x,y,z], "stone": "…", "lit_day": 11, "awake_day": 12},
+    "waystone:island_turtle": {"mooring": [x,z], "met": true, "along": 3120.5, "way": 1},
+    "waystone:moss_giant":    {} } }
+```
+
+- Écrit au changement d'état (réveil, abord, arrêt de la tortue, déménagement) et avec la sauvegarde ordinaire ; `.tmp` puis renommage ; illisible : `.corrompu`, **aucune** grande créature dans cette partie, rien réécrit.
+- La position ne s'écrit pas : elle se recalcule. Un dragon en vol à l'arrêt du serveur est à son nid à la reprise ; un réveil interrompu recommence.
+- Champs et créatures inconnus gardés tels quels. Absent dans un monde existant : créé à la première ouverture, comme les pierres du jalon 9.
+
+Fichier du joueur, clés ajoutées à `KNOWN_KEYS` ([LU] `server/server_player.gd:103`) :
+
+| Clé | Contenu |
+|---|---|
+| `great` | par créature : jours de rencontre paisible, jours de rencontre farouche, jour de la dernière promenade, première ombre et essais |
+| `aboard` (jalon 11, étendue) | tortue : `{"kind": "waystone:island_turtle", "local": [x,y,z]}` ; dragon : `{"kind": "waystone:peak_dragon", "from": [x,y,z]}`, **l'endroit où l'on est monté** |
+
+`aboard` s'écrit pour chaque passager **dès la montée**, tout de suite, et gagne sur la position au retour. Sans lui, un arrêt brutal en plein vol rendrait chacun à 45 blocs de haut, et en *Voyage* ce serait une chute.
+
+### 5.8 À réserver
+
+| Chose | Valeur |
+|---|---|
+| Sel | `GREAT_SALT` = **19**. Le 18 est pris par le filon (branche `chantier-filon`) ; le test « tous différents » garde les deux |
+| Ids de blocs | **aucun** : elles ne sont jamais des blocs |
+| `WORLDGEN_VERSION` | inchangée |
+| Clés | `waystone:peak_dragon`, `waystone:island_turtle`, `waystone:moss_giant` ; règles `waystone:great_beasts`, `waystone:fierce_dragons` ; catégorie de carnet `grandes` |
+| Constantes | préfixe `GREAT_` dans `core/constants.gd` |
+
+### 5.9 Coût pour le serveur
+
+| Recherche, **une fois par monde** | Pas | Colonnes lues (médiane, pire) | Temps, à 4,75 µs par colonne [CALCULÉ] |
+|---|---|---|---|
+| Nids, à 72-160 blocs des pierres | 8 | 35 000, 47 000 | 164 ms, 222 ms |
+| Mouillage et boucle | 16, puis contrôle au pas de 4 | 30 000, 31 000 | 143 ms, 148 ms |
+
+- Total : 0,37 s au pire, étalé par tranches de 4 ms par image, soit 1,5 s environ. C'est avec ces pas-là que les mondes servis du §2 ont été comptés. Le repli à 240 blocs ne sert qu'aux mondes sans nid.
+- En jeu : évaluer trois itinéraires est négligeable. Cible : 0,05 ms par image en moyenne ; les recherches de chemin (géant, perchoir, ronde) sont étalées, 40 colonnes par image au plus.
+
+---
+
+## 6. Allure et budgets
+
+### 6.1 Chacune se cache dans une image connue
+
+| | Dragon | Tortue | Géant |
+|---|---|---|---|
+| **Se cache dans** | un éperon de roche moussue, enroulé en spirale comme celle des pierres | un îlot | les lucioles de la nuit |
+| **Taille** | 26 blocs de long, 26 d'envergure, 4 au garrot ; enroulé : 13 de large, 3 de haut | 16 × 12, 2 à 3 blocs hors de l'eau | 12 de haut, voûté, hanches à 9 |
+| **Matière** | lauzes de pierre et mousse fleurie, dessous des ailes couleur miel | coque de barque retournée en bois flotté, un arbre penché de côté | mousse et écorce, jamais de pierre |
+| **Tête** | museau rond, deux lauzes en guise d'oreilles, œil sombre cerclé d'or | ronde, paupières lourdes | presque pas : deux creux d'ombre dans la mousse |
+| **Accueille** | pose une aile au sol, comme une passerelle | tend une nageoire en quai | ouvre ses mains pleines de lucioles |
+| **Jamais** | crocs, cornes, griffes sorties ou traces de griffes, feu | piquants, bec crochu | bois, transparence, plantes qui poussent sous ses pas |
+
+- Chaque état se lit à la **silhouette** (repos, avance, regarde, accueille), jamais à la couleur seule.
+- Le dragon endormi n'a pas de veine d'or, pour ne pas mentir au joueur qui lit le filon. Éveillé, une seule veine luit à son poitrail.
+- Souffle, cou, queue, battements d'ailes et inclinaison sont déduits chez le client, jamais envoyés.
+- Ressemblances à écarter à la relecture des images : dragon noir apprivoisé à tête ronde ; tortue géante à forêt sur le dos ; esprit de la forêt pâle et cornu ; géant qui offre une fleur. Nos parades : lauzes et mousse, coque de barque, géant sombre et opaque aux mains pleines de lumière.
+
+### 6.2 Budgets (à tenir, pas encore mesurés)
+
+Une vue du style peint en qualité moyenne fait aujourd'hui 249 000 à 320 000 triangles et 199 à 346 dessins (relevé du chantier de style, 23 décembre 2026). Règle : **en qualité moyenne, une grande créature ne coûte jamais plus de 2,5 % des triangles d'une vue, et une seule est détaillée à la fois.**
+
+| | Basse | Moyenne (Mac M1) | Haute |
+|---|---|---|---|
+| Dragon de près | 3 500 triangles, 14 dessins | 6 000, 20 | 9 000, 20 |
+| Tortue de près | 2 200, 6 | 3 500, 7 | 5 000, 7 |
+| Géant de près | 2 500, 10 | 4 000, 12 | 6 000, 12 |
+| Mi-distance (chacune) | 900, 4 | 1 200, 8 | 1 800, 8 |
+| Silhouette au loin | 160, 1 | 160, 3 | 160, 3 |
+| Passage au modèle moyen (`great_lod_distance`) | 32 blocs | 48 | 64 |
+| Dragon visible jusqu'à (`great_distance`) | 600 | 1 000 | 1 200 |
+| Tortue, géant visibles jusqu'à | 300, 128 | 600, 160 | 800, 200 |
+| Ombre du dragon en vol | tache peinte | vraie ombre, silhouette de 160 triangles | vraie ombre |
+| Lucioles du géant | 24 | 60 | 120 |
+
+- **La portée réelle est la plus petite des deux** : `great_distance` et la portée de la caméra du style en cours, donc 600 blocs en styles « blocs » et mid-poly.
+- Pourquoi 1 000 à 1 200 : 26 blocs d'envergure font 28 pixels à 600 blocs, 17 à 1 000, 14 à 1 200, sur 1080 lignes, avec le champ de vision du jeu (80°, [LU] `client/player.tscn:19`). Dans la brume peinte, il reste 21 % de contraste à 1 000 blocs et 4 % à 1 500 : plus loin ne servirait à rien [CALCULÉ].
+- La **tache peinte** est aussi le repli de toutes les qualités si la vraie ombre ne porte pas assez loin (96 blocs en moyenne, [LU] `core/constants.gd:1613-1651`).
+- Les nouvelles clés vont dans `WS.QUALITY_PRESETS`, dans les trois réglages, ordonnées en coût et testées.
+- Sons : aucun n'est nécessaire. Si le jalon 12 est fait, quatre sons, à déclarer dans son registre : souffle du dragon, son grondement, eau contre la coque, pas du géant.
+- Style « blocs » (moteur Compatibility) : 40 boîtes par créature, mêmes règles.
+
+---
+
+## 7. Version farouche (lot F)
+
+### 7.1 Le principe
+
+**Une seule règle, vraie à tout moment : seul celui qui insiste est en danger. S'arrêter ou s'en aller suffit toujours, même quand il est déjà en l'air.** Le farouche est une épreuve de sang-froid, pas un combat : on ne peut ni le blesser ni le vaincre.
+
+*Insister* = dans la dernière seconde, s'être rapproché du nid d'un bloc, avoir creusé ou frappé. S'arrêter, reculer, courir pour partir, marcher de côté, poser un bloc ou manger n'est **jamais** insister.
+
+Territoire : 64 blocs autour du nid, et de lui seul. Perché le soir, en ronde ou au large, il n'est farouche avec personne. Toute pierre est à plus de 72 blocs du nid, donc **toujours dehors**. Avant d'entrer, entre 70 et 96 blocs, des signes **présents et visibles** : l'herbe couchée en rond, des petits tas de lauzes tombées de son dos.
+
+### 7.2 La séquence, pour chaque joueur
+
+| Temps | Ce qu'il fait | Ce qu'on peut faire |
+|---|---|---|
+| 0 s | tourne la tête. À l'écran : « Le dragon t'a vu, au nord. » | reculer |
+| 2 à 9 s | se dresse, ailes en tente, gronde. « Arrête-toi ou recule. » | s'arrêter **4 s** devant lui : il se calme, et cela compte comme une rencontre |
+| 9 s | décolle, **seulement si l'on insiste encore**. Sinon il reste dressé et regarde | s'arrêter, partir, s'abriter |
+| 2 s après | l'herbe s'aplatit **là où on va** : bande de 20 × 5 blocs | cesser, ou un écart de 3 blocs |
+| 2,5 s après | souffle : **vent et gravier, jamais de feu**, seulement si l'on insiste **encore à ce moment**. Sinon il passe au-dessus sans souffler | |
+| puis | au mieux un souffle toutes les 8 s, tant qu'on insiste | |
+| 4 s sans insister | il se repose à son nid | |
+
+**Le compte ne part que si on peut le voir.** En montagne, le relief cache sa tête dressée dans 64 % des directions [CALCULÉ]. Quand le joueur entre sans le voir, le dragon vient d'abord planer **en vue**, à 24 blocs au moins de lui, et le 0 s part de là. Le mot à l'écran donne toujours la direction, et le grondement est doublé d'un son si le jalon 12 est fait.
+
+Vérifié par le calcul, sur sol plat [CALCULÉ] :
+
+| Conduite | Résultat |
+|---|---|
+| s'arrêter, faire demi-tour en courant ou cesser de creuser, à n'importe quel instant (2 578 cas) | une seconde plus tard, plus jamais ni envol, ni annonce, ni souffle |
+| repartir en courant pendant le grondement | aucun envol |
+| marcher tout droit à travers le territoire | un souffle, 3 crans |
+| le traverser en courant sans s'arrêter | rien : on est déjà en train de partir |
+| creuser sans s'arrêter | forces à zéro 37,5 s après avoir été vu |
+| creuser en faisant un écart de côté à chaque annonce (0,7 s de réaction) | jamais touché |
+
+La pente et les arbres ne sont pas dans ce calcul.
+
+**Se cacher** : sous un toit ou dans un trou, il ne nous voit plus et oublie en 6 s. On peut donc creuser sa montagne par un tunnel.
+
+**Un souffle** retire 3 crans sur 10, au seul joueur visé. Il ne pousse jamais : dans la montagne, une poussée serait une chute. Il ne touche ni bloc, ni radeau, ni bête, ni compagnon de route.
+
+**Jamais visés** : une seule fonction commune avec les Mal-dormants, `_can_be_targeted(p)`, à écrire au jalon 15 d'après sa liste ([LU] `docs/plan_jalon15.md:712-716`) : première nuit, dix secondes après un réveil ou une arrivée, à terre, perdu, à bord d'un radeau, muet. S'y ajoutent : dans une zone de base, en pause seul, et **en vol libre (F) ou en montgolfière** : il suit du regard et laisse passer. Personne ne rattrape un joueur à 18 blocs/s, et l'épreuve est pour qui monte à pied.
+
+**En fuite**, deux refus du jalon 15 valent ici aussi ([LU] `docs/plan_jalon15.md` §4.4) : H, 6 s après un souffle, en *Aventure* et *Sans retour* ; et poser un totem tant qu'il vise le joueur ou l'a touché depuis moins de 6 s, dans tous les mondes : « Pas maintenant : on te cherche. » Un abri de 33 × 33 blocs gratuit, non.
+
+### 7.3 À zéro
+
+Tout passe par la porte commune du jalon 15, `GameServer._after_loss`.
+
+| Monde | Ce qui arrive |
+|---|---|
+| **sans forces** (`body_enabled()` faux : *Balade*, ou un *Voyage* dont l'hôte les a coupées) | au 3e souffle reçu, il vous prend doucement dans ses pattes et vous pose au pied de la montagne. Rien d'autre |
+| *Voyage* | on s'évanouit, on se réveille chez soi, sac complet |
+| *Aventure* | un ami debout à 48 blocs ou moins : on est **à terre**, il peut nous relever ; sinon on s'évanouit. Le balluchon est posé **hors** du territoire |
+| *Sans retour* | pareil ; **jamais** un Passeur perdu par le dragon, ni par une chute dans les 10 s qui suivent un souffle |
+
+La case est donc permise en *Balade*, alors que les « dangers » du jalon 15 y sont grisés. Raison : *Balade* est le préréglage de départ ; une case grisée chez presque tout le monde passerait pour une panne, et la fin douce ne demande pas de forces.
+
+### 7.4 Devenir ami
+
+- **La confiance farouche se compte à part** : trois arrêts devant lui, trois jours différents, **même pour un ami de la version paisible**. Sinon la case ne ferait rien chez ceux qui ont déjà joué avec lui.
+- Ensuite il n'est plus jamais farouche **avec ce joueur**, et les promenades reprennent. Le soir, il ne vient se poser que près d'un ami.
+- Rien n'est perdu : l'ancienne confiance est gardée et revient si on décoche ; la confiance farouche vaut aussi en version paisible.
+
+### 7.5 Ce qui ne change pas, et les maisons
+
+- Le réveil et le premier tour sont paisibles. Il devient farouche le lendemain.
+- **Aucune maison dans le territoire.** Farouche, il lui faut 80 blocs libres entre le nid et le bord de toute zone de base (un totem à 96 blocs environ) : 16 de plus que son territoire. S'il y en a une plus près, il déménage à sa prochaine ronde, vers un nid qui respecte cette distance, et **reste paisible tant que ce n'est pas fait**. En version paisible, la distance reste de 48 blocs : habiter à côté de lui est un cadeau, pas un danger.
+- Avec les Mal-dormants du jalon 15 : aucun à moins de 24 blocs du géant, ni dans le territoire du dragon. Un danger à la fois.
+
+---
+
+## 8. Essais à faire d'abord
+
+Dans une copie jetable, une fois la machine libre. Chacun a une **condition d'arrêt**, écrite avant.
+
+| # | Essai | On continue si | Sinon |
+|---|---|---|---|
+| **0** | **Trois silhouettes noires** à 48, 160 et 400 blocs, sur les images peintes | on nomme chacune sans aide, et rien ne rappelle un jeu ou un film connu | redessiner avant tout code |
+| **1** | **Marcher sur la tortue** : 5 min de marche et de sauts sur un dôme qui avance à 1 bloc/s ; horloge recalée ; 150 ms de retard ; un radeau lancé contre elle ; B depuis son dos | aucune glissade ni traversée visibles | elle reste au mouillage, immobile |
+| **2** | **L'ombre et le lointain** : croix de 28 blocs à 60 blocs de haut, entre 12 h 30 et 15 h 30 ; vue à 100, 300 et 600 blocs ; trois qualités | l'ombre se remarque sans la chercher et passe sur le joueur visé, dans chaque style | tache peinte partout |
+| **3** | **Le géant marche** : deux jambes sur les carrés libres, en pente, dans la forêt peinte (arbres élargis et penchés) | aucun tronc traversé, aucun pied qui flotte de plus de 0,3 bloc | jambes noyées dans une nappe de brume et de mousse |
+| **4** | **Sur le dos** : 2 min à 12 blocs/s, 45 blocs de haut, sur un Mac M1 en moyenne | le terrain suit, sans trou devant soi | 9 blocs/s, puis 30 blocs de haut |
+| **5** | **Les lieux**, au début de G1 car il faut le vrai code : `tools/great_sites_check.gd`, 200 seeds ; aucun tronc ni feuillage sur le nid ; pierre la plus proche ; vue ; accès à pied ; un monde très bâti | un nid accessible et un mouillage dans 200 seeds sur 200 ; la scène du réveil se voit depuis la pierre dans les 200 | 240 blocs de la pierre, puis dénivelé 5. **Jamais plus** : le corps fait 3 blocs de haut |
+
+L'essai 0 passe avant tous les autres : sans silhouettes qui plaisent, le reste ne sert à rien.
+
+---
+
+## 9. Étapes
+
+Un commit par étape, en français. Après chacune : `tools/run_tests.sh` ; après chaque changement de protocole : `tools/run_net_test.sh`.
+
+### Lot G, paisible (après le jalon 11) : 15,5 j
+
+| # | Étape | Attend | j | Tests |
+|---|---|---|---|---|
+| **G0** | Essais 0 à 4 | style peint, 11a | 0,75 | conditions du §8, écrites et tenues |
+| **G1** | Lieux et essai 5 d'abord (**pas de suite sans 200 sur 200**), puis socle : règle, sel, registre, `great_route`, `great_shape`, horloge, sauvegarde, deux messages, catégorie du carnet (protocole +1) | G0 | 2 | mêmes positions à la même seconde des deux côtés ; jamais plus vite que sa vitesse ; horloge jamais en arrière ; sites identiques deux fois de suite, 50 seeds ; nid sans tronc à 9 blocs, dénivelé 4 (5 en repli) ; sa pierre est la plus proche de lui ; fichier illisible jamais réécrit ; champs inconnus gardés ; sels tous différents ; catégorie privée, « toutes les bêtes » inchangé ; règle fausse : ni nœud, ni message |
+| **G2** | Case « Grandes créatures » : ligne Options à la création, bouton pour un monde existant, carte d'annonce | G1, 11 b2 | 0,25 (1 sans b2) | un monde existant garde ses règles ; décocher puis recocher rend le même état ; un client ne peut rien changer ; « dragon » absent de la carte d'annonce ; page sans mot interdit |
+| **G3** | Dragon endormi, visée, appui, réveil devant le joueur | G2 | 3 | nid jamais dans une base, une zone de pierre ou une construction ; aucun point du corps ne flotte de plus de 0,3 bloc ; clic sur lui : message, aucun bloc cassé, jamais un coup ; tunnel creusé depuis le côté : refusé sous lui ; 10 s debout dessus en *Voyage* : aucun cran perdu ; **depuis la pierre, il est en vue directe au moins 10 s, œil ouvert, 50 seeds** ; pas avant 10 s ; offrande de nuit : à l'aube si on reste ; monde existant, pierres coupées, trois jours sans témoin ; réveil une seule fois |
+| **G4** | Rondes, ombre, perchoir du soir, déménagement | G3 | 1,5 | premier passage : ombre à 8 blocs ou moins de chaque joueur en plein air, 8 joueurs dispersés servis en 5 rondes ; ensuite un jour sur deux, route indépendante des joueurs ; 150 s au plus, finie à 15 h 30 ; direction du soleil **affiché** = celle de la route à ces heures, dans chaque style ; 60 blocs au-dessus du sol, 20 au moins au-dessus des constructions ; base à 40 blocs du nid : il déménage en volant ; reste dans le monde ; portée ≤ celle de la caméra, trois qualités et deux styles |
+| **G5** | Géant | G1 | 2 | aucun pied dans un tronc, une base, une zone de pierre ou une modification, 50 seeds ; départ à 100-140 blocs, hors de vue, passage à 30-60 ; une nuit sur trois ; première nuit en forêt garantie ; attend si un joueur est sous le pied ; s'arrête à 4 s d'immobilité, pas à 3 ; absent le jour ; butte jamais effacée à 200 blocs ou moins d'un joueur |
+| **G6** | Tortue (protocole +1, ids négatifs), `aboard` | G1, 11a | 2,75 | mouillage compris, toujours en eau de 10 blocs et à 24 blocs des bases ; ne bouge pas avant l'abord ; s'arrête quand plus personne n'est à 160 blocs ; indice et côté de l'île justes ; arrêt de 2 min au plus ; pose refusée ; saut sur son dos en *Voyage* : rien de perdu ; barreur plein gaz contre elle : arrêté ; B depuis son dos : radeau à côté ; déconnexion, elle bouge, retour sur son dos ; test réseau à deux |
+| **G7** | Confiance et promenade | G4, G6, 11 b1 | 2,5 | trois jours différents exigés ; une promenade par jour, passager compris ; **revient à moins de 8 blocs du départ en 2 min**, quels que soient les caps ; cap bridé à un par seconde ; jamais plus de 12 blocs/s ni 45 blocs de haut ; compté « air », jamais radeau ; H, déconnexion du meneur ; **arrêt brutal en plein vol, 4 passagers, en *Voyage*** : chacun revient où il était monté, sans cran perdu |
+| **G8** | Textes, captures, `tools/great_bench.gd`, documentation | tout | 0,75 | vocabulaire ; budgets du §6.2 en triangles et en dessins, trois qualités |
+
+**Coupures livrables** : après G4 (le dragon seul), puis après G5, puis après G6. **En parallèle** : G3, G4 et G5 ne touchent pas aux véhicules ; seuls G6 et G7 attendent vraiment le jalon 11.
+
+**Captures** : endormi le matin ; réveil en quatre images, prises **depuis la pierre** ; ombre sur une plaine ; dragon au loin ; aile en passerelle ; vue du dos ; tortue au mouillage, puis nageoire en quai ; géant dans les arbres ; mains ouvertes ; butte à l'aube ; panneau d'options.
+
+### Lot F, farouche (à la fin du jalon 15, après son étape 11b) : 5 j
+
+| # | Étape | Attend | j | Tests |
+|---|---|---|---|---|
+| **F1** | Territoire, vue, avertissement, séquence, abris, confiance à part ; cerveau pur `core/great_temper.gd` | G4, G7, 15 étapes 4 (`core/sight.gd`, à employer avec une portée de 100 blocs) et 10a (refus du totem) | 2 | les 2 578 cas du §7.2 rejoués ; compte jamais lancé sans vue du dragon ; base à 50, 60 et 90 blocs : jamais farouche avant d'avoir déménagé ; rien en base ni sous un toit ; pierre toujours dehors, 200 seeds ; liste entière de `_can_be_targeted`, vol libre compris ; totem refusé en fuyant ; ami paisible pas encore ami farouche |
+| **F2** | Souffle et conséquences (protocole +1) | F1, 15 étapes 2, 3, 10a, 11b (balluchon, à terre, `Body.hurt`, `_after_loss`, *Sans retour*) | 1,5 | bande annoncée = bande touchée ; visé seul ; ne pousse pas ; aucun bloc changé ; chaque ligne du §7.3, *Voyage* sans forces compris ; ami à 40 blocs : à terre, puis plus visé ; rien dans les 10 s d'un réveil ; jamais de Passeur perdu, chute comprise |
+| **F3** | Posture farouche, signes entre 70 et 96 blocs, case « Dragons farouches », textes selon l'état, confirmation | F2, 15 étape 1 (`is_harsher`) | 1 | fausse dans les quatre préréglages et dans tout monde existant ; *Balade* permise ; confirmation obligatoire dans un monde existant ; bon texte pour les trois états ; posture lisible en gris |
+| **F4** | Équilibrage en vraie montagne, textes, captures, documentation | F3 | 0,5 | tenir le tableau du §7.2 sur pente ; vocabulaire |
+
+Si *Sans retour* est coupé du jalon 15, F2 se fait après 10a, sans cette ligne du §7.3.
+
+---
+
+## 10. Risques et ordre de sacrifice
+
+### Risques
+
+| Risque | Force | Parade |
+|---|---|---|
+| Marcher sur un corps qui bouge glisse ou tremble | forte | essai 1 avant tout ; la tortue ne va qu'à 1 bloc/s ; repli : immobile |
+| Une créature rappelle un film ou un jeu connu | forte | essai 0 ; liste du §6.1 ; relecture des images par l'utilisateur avant le code |
+| Trop de triangles : le daguet peint en fait déjà environ 6 900 de près, alors que la limite de 600 n'est testée que sur l'ancien maillage | forte | le test du budget lit le maillage **du style en cours** ; signalé au chantier de style |
+| Le grand moment se joue hors de vue | moyenne | le dragon vient devant la pierre ; test « en vue au moins 10 s » |
+| Personne ne trouve la tortue ou ne croise le géant | moyenne | direction dans le carnet ; elle attend quand on part ; le géant part près d'un joueur, première nuit garantie |
+| Le dragon ou la tortue bute sur un monde très bâti | moyenne | essai 5 ; replis écrits au §3 ; jamais de passage en force |
+| Un joueur traverse le terrain pas encore chargé en vol | moyenne | essai 4 ; plafond de 45 blocs ; descente seulement posé |
+| Le vol rend la voile, la monture et la marche inutiles | faible | une boucle qui ramène au départ, une fois par jour, là où il est posé |
+| L'option farouche surprend un invité | faible | résumé des règles à l'arrivée ; 9 s d'avertissement en vue ; s'arrêter ou partir suffit ; aucune maison dans le territoire |
+| Le farouche paraît trop doux | moyenne | question 4 ; seuls deux chiffres à changer : durée du grondement, crans par souffle |
+| Conflit avec le filon (sel, zone floue, roches veinées) | faible | sel 19 ; le géant vise la zone, pas la pierre ; dragon endormi sans or |
+
+### On coupe dans cet ordre
+
+1. Le perchoir du soir : −0,25 j (la recherche de replat sert encore au réveil).
+2. La boucle de la tortue : elle reste au mouillage, on l'aborde quand même : −0,75 j.
+3. Les passagers du dragon (le meneur seul) : −0,5 j.
+4. La promenade, reportée : −2 j.
+5. Le géant, reporté : −2 j.
+6. Le lot F, reporté après le jalon 15 : −5 j.
+
+**Jamais coupés** : le dragon endormi, son réveil devant le joueur, son ombre ; la case à cocher ; « ne casse jamais rien ».
+
+---
+
+## 11. Questions à l'utilisateur
+
+Décidé le 23 décembre 2026 : paisibles par défaut, dangereux en option ; après les transports ; farouches avec le jalon 15. **Encore ouvertes :**
+
+1. **« Dragons farouches » doit-elle marcher aussi en *Balade* ?** Recommandation : **oui**, avec la fin douce (il vous repose au pied de la montagne). Sinon la case serait grisée dans le type de monde proposé par défaut. À savoir : en *Balade* on peut voler avec F, et il laisse passer ceux qui volent.
+2. **Le vol sur son dos : une promenade de 2 minutes, qui ramène où l'on est monté, une fois par jour de jeu ?** Un jour de jeu dure **20 minutes de vraie vie**. On montre la direction, on ne pilote pas. Recommandation : **oui**. S'il dépose ailleurs, il devient le meilleur transport du jeu et efface la montgolfière.
+3. **Les trois silhouettes te plaisent-elles ?** À poser avec les images de l'essai 0, avant d'écrire le code. Recommandation : **les valider ensemble**, dragon d'abord : c'est la seule décision chère à changer ensuite.
+4. **Farouche, est-ce assez dangereux ?** Il s'en prend seulement à qui insiste (avancer vers lui, creuser, frapper) : s'arrêter ou partir suffit toujours ; creuser sans l'écouter fait s'évanouir en 40 secondes. Recommandation : **oui**, et durcir ensuite si c'est trop doux en jouant.
+
+---
+
+## 12. Lignes à ajouter
+
+### `docs/cadrage.md` §8, entre le jalon 11 et le jalon 12
+
+```
+### Étape « grandes créatures » (après le jalon 11, sans numéro)
+Trois créatures géantes et paisibles, une de chaque par monde : le dragon des cimes, endormi sous la mousse, que réveille la pierre de chemin la plus proche de lui quand on la rallume, et dont l'ombre passe ensuite sur l'île ; la tortue-île, un îlot qui se met en route quand on l'aborde ; le géant de mousse, qui traverse la forêt certaines nuits et s'arrête si on ne bouge plus près de lui. Elles donnent un moment et une page de carnet, jamais un objet, et ne changent jamais un bloc. Option du monde « Grandes créatures », cochée au départ.
+Conception : `docs/plan_creatures.md`. Les jalons 11 à 15 gardent leur numéro et leur contenu.
+```
+
+### `docs/cadrage.md` §8, jalon 15, sous « Des options s'activent séparément »
+
+```
+- « Dragons farouches », décochée partout au départ : le dragon des cimes défend sa montagne (vent et gravier, jamais de feu) contre qui insiste ; s'arrêter ou partir suffit toujours ; il ne casse jamais une construction et ne fait jamais perdre un Passeur (`docs/plan_creatures.md` §7).
+```
+
+### `docs/ordonnancement.md`
+
+§3.1, dernière phrase, « 12, 13 et 15 n'ajoutent aucun bloc » devient :
+
+```
+12, 13, 15 et l'étape « grandes créatures » n'ajoutent aucun bloc.
+```
+
+§3.2, à la suite du paragraphe :
+
+```
+Réservés ensuite : `VEIN_SALT` **18** (filon), `GREAT_SALT` **19** (grandes créatures). Ni l'un ni l'autre ne place de bloc.
+```
+
+§3.4, nouvelle puce :
+
+```
+- La ligne « Options » sous les cartes et le bouton « Options du monde… » arrivent avec l'étape « grandes créatures » (G2), avant le 15. Restent au 15 : `is_harsher`, la confirmation « durcir », Chasse, Rencontres et les deux nouvelles cartes.
+```
+
+§3.5, deux lignes de tableau :
+
+```
+| `DayCycle.night_number(t)` | une nuit = d'une aube à l'autre | grandes créatures (G5) | grandes créatures, 15 |
+| `_can_be_targeted(p)` | qui n'est jamais visé (plan du 15, §4.9) | 15 (étape 7) | 15, dragon farouche |
+```
+
+§6, point 3, fin de la liste :
+
+```
++2 (grandes créatures, lot G), +1 (lot F).
+```
+
+§8.1, nouvelle ligne entre les phases 4 et 5, puis fin de la phase 7 :
+
+```
+| 4 bis | grandes créatures, lot G (`docs/plan_creatures.md`) | suite du 14 : étapes 1 à 4 |
+| 7 | 15, seconde moitié, puis grandes créatures, lot F | 14 : étapes 10 à 12 |
+```
+
+### `CLAUDE.md`, au dernier commit du lot G
+
+```
+Grandes créatures (étape sans numéro, après le jalon 11) : une de chaque par monde, décrites dans `content/waystone/great_beasts.json` (`core/great_beasts.gd`), jamais dans `animals.json` ni dans `AnimalKeeper`. *La seed propose* (`world/great_sites.gd`, pur, sel `WS.GREAT_SALT`), *le serveur décide une fois* (`server/great_keeper.gd`), *la sauvegarde fait foi* (`great_beasts.json` ; illisible : aucune créature, rien réécrit). Relief et `WORLDGEN_VERSION` inchangés. La pierre du dragon est la plus proche de son nid, quelle que soit sa contrée ; son réveil se joue en vue de cette pierre, de jour, devant un témoin (seul au bout de trois jours sans personne).
+Grandes créatures, mouvement : un itinéraire envoyé une fois (`receive_great`), évalué partout par `core/great_route.gd` (pur) d'après `great_clock`, horloge du serveur indépendante de `world_time` et qui ne recule jamais chez le client. Jamais un flux de positions. Le client n'envoie qu'un cap (`request_great`). Les rondes du dragon ont lieu l'après-midi : le soleil du style peint est décalé le matin.
+Grandes créatures, corps : une seule fonction de hauteur (`core/great_shape.gd`) pour l'appui (`_support_at`), la visée, les refus de pose et de casse (3 blocs dessous compris) et l'arrêt des radeaux. `raft_id` négatif à bord (−1 dragon, −2 tortue), jamais compté comme radeau ; `aboard` s'écrit dès la montée. On ne bâtit pas dessus ; on ne descend du dragon que posé, ou par H ; il ramène toujours où l'on est monté.
+Grandes créatures, limites : elles ne changent jamais un bloc et n'entrent jamais dans une base, une zone de pierre ou une construction (survol permis). Elles ne donnent jamais d'objet. Catégorie de carnet `grandes`, jamais annoncée aux autres. Leur calme se juge sur la position et la vitesse, jamais sur une émote. Couchée, un clic gauche n'est jamais un coup. Endormi, le dragon ne porte aucune veine d'or (signe du filon).
+Règle du monde `waystone:great_beasts` : vraie dans tous les préréglages, accesseur `great_beasts_enabled()` ; décochée, l'état est gardé tel quel. Le texte de cette case et la carte d'annonce ne nomment aucune créature.
+```
+
+### `CLAUDE.md`, au dernier commit du lot F
+
+```
+Dragons farouches (`waystone:fierce_dragons`, accesseur `fierce_dragons()`) : fausse dans **tous** les préréglages, permise en *Balade* (fin douce dès que `body_enabled()` est faux). Décision pure dans `core/great_temper.gd`. Une seule règle, vraie à tout moment : seul celui qui insiste (se rapprocher du nid, creuser, frapper) est en danger ; s'arrêter ou partir suffit, même quand il est en l'air. Le compte ne part jamais tant que le joueur ne peut pas voir le dragon. Territoire autour du nid seulement ; toute pierre est dehors ; il reste paisible tant qu'une base est à moins de 80 blocs du nid. Un souffle ne pousse jamais, ne change jamais un bloc et ne touche que le joueur visé ; il ne fait jamais perdre un Passeur (`GameServer._after_loss`). Confiance farouche comptée à part de la paisible.
+```
