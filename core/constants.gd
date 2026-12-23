@@ -839,6 +839,73 @@ const WAYSTONE_HINT_RADIUS := 64.0
 const WAYSTONE_HINT_OFFSET := 0.6
 const WAYSTONE_HINT_OFFSET_MIN := 0.2
 
+# Filons (world/vein_sites.gd, logique pure) : autour de chaque pierre, des
+# rochers rayés d'une veine dont le gros bout regarde la source. Fonction de la
+# seed, des positions SAUVEGARDÉES des pierres et du relief : jamais dans
+# block_at, l'empreinte ni ChunkEdits. Valeurs réglées avec
+# tools/vein_sites_check.gd (chercheur aveugle) : le relancer si on y touche.
+
+## Sel de WorldShape.derive_seed (15 à 17 : réservés, docs/ordonnancement.md §3.2).
+const VEIN_SALT := 18
+## Caps possibles d'une veine (un tour) : les angles des filons sont en 64es de tour.
+const VEIN_CAPS := 64
+## Rameaux par pierre, à VEIN_CAPS / VEIN_BRANCHES les uns des autres, plus un
+## écart tiré de la seed d'au plus VEIN_BRANCH_JITTER.
+const VEIN_BRANCHES := 3
+const VEIN_BRANCH_JITTER := 3
+## Distances à la pierre (blocs) des rochers d'un rameau, du plus près au plus
+## loin. Un rameau qui a un but (l'arrivée, la rive) continue au-delà, tous les
+## VEIN_STEP blocs ; son dernier rocher remplace celui qui serait à moins de
+## VEIN_MERGE blocs du but.
+const VEIN_RADII: Array[int] = [27, 62, 97]
+const VEIN_STEP := 40
+const VEIN_MERGE := 25
+## La veine tourne d'au plus VEIN_TURN d'un rocher au suivant ; celle qui a un
+## but s'écarte de la ligne droite d'au plus VEIN_SWAY blocs. On relit donc
+## chaque rocher, au lieu de filer droit.
+const VEIN_TURN := 4
+const VEIN_SWAY := 12
+## La pierre la plus proche de l'arrivée tend un rameau vers elle, jusqu'à
+## VEIN_WELCOME_GAP blocs (hors de VEIN_SPAWN_CLEARANCE, même en diagonale) :
+## ce dernier rocher se place, si possible, en vue directe de l'arrivée, d'un
+## côté ou de l'autre de l'axe (VEIN_WELCOME_TURNS, en caps).
+const VEIN_WELCOME_GAP := 34
+const VEIN_WELCOME_TURNS: Array[int] = [0, 4, -4, 8, -8, 12, -12]
+## Rameau de rive : vers la mer la plus proche, si la rive est entre
+## VEIN_SHORE_MIN et VEIN_SHORE_MAX blocs de la pierre ; le dernier rocher est à
+## VEIN_SHORE_BACK blocs de l'eau. La mer : VEIN_SHORE_WET points de suite, tous
+## les VEIN_SHORE_STEP blocs, à plus de VEIN_SHORE_DEPTH blocs de fond.
+const VEIN_SHORE_MIN := 40
+const VEIN_SHORE_MAX := 144
+const VEIN_SHORE_BACK := 3
+const VEIN_SHORE_CAP_STEP := 4
+const VEIN_SHORE_STEP := 4
+const VEIN_SHORE_WET := 4
+const VEIN_SHORE_DEPTH := 2
+## Place d'un rocher : la meilleure case (haute, proche) d'un carré de
+## VEIN_WINDOW blocs de demi-côté, tous les VEIN_WINDOW_STEP blocs ; un bloc de
+## haut vaut VEIN_HEIGHT_WEIGHT blocs de distance.
+const VEIN_WINDOW := 8
+const VEIN_WINDOW_STEP := 2
+const VEIN_HEIGHT_WEIGHT := 4
+## Pente : les colonnes à VEIN_SLOPE_PROBE blocs (4 directions) à VEIN_MAX_SLOPE
+## blocs de haut au plus, sauf s'il n'y a que des places en pente.
+const VEIN_MAX_SLOPE := 2
+const VEIN_SLOPE_PROBE := 2
+## Jamais à moins de VEIN_SPAWN_CLEARANCE blocs de l'arrivée (carré), ni de
+## VEIN_BORDER blocs du bord du monde ; et toujours plus près de sa pierre que
+## d'une autre, avec une marge (VEIN_OWN_PERCENT, en pour cent).
+const VEIN_SPAWN_CLEARANCE := 24
+const VEIN_BORDER := 4
+const VEIN_OWN_PERCENT := 115
+## Un joueur lit (et note) un rocher à cette distance ou moins (blocs, en 3D).
+const VEIN_READ_DISTANCE := 10.0
+## Haut d'un rocher au-dessus du sol (blocs).
+const VEIN_ROCK_HEIGHT := 1.2
+## À l'aube, une recherche commencée depuis cette part de jour au moins voit son
+## cercle se poser autour de la pierre.
+const VEIN_DAWN_MIN_AGE := 0.25
+
 # Pose par le serveur (server/waystone_keeper.gd, état core/waystones.gd,
 # fichier waystones.json) : il décide une fois, la sauvegarde fait foi.
 

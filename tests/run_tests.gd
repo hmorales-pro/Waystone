@@ -3,6 +3,8 @@ extends SceneTree
 ##   godot --headless --path . -s tests/run_tests.gd
 ## (ou tools/run_tests.sh, qui échoue aussi si Godot affiche une erreur).
 ## Code de sortie 0 = tout passe.
+## Un seul groupe : … -s tests/run_tests.gd -- --only=filons (les tests dont le
+## titre contient ce texte ; tout relancer avant de valider une étape).
 
 const TEST_WORLD := "__test_monde"
 ## Profil local des tests (Session.profile) : les souvenirs gagnés en partie,
@@ -21,6 +23,16 @@ const WAYSTONE_SITES_BENCH_MAX_MS := 3000.0
 const WAYSTONE_FROZEN_COUNT := 30
 const WAYSTONE_FROZEN_FIRSTS := '[["waystone:stone.4_4", (1184, 67, 1120), 1, "waystone:log"], ["waystone:stone.3_3", (808, 67, 920), 1, "waystone:clay"], ["waystone:stone.5_3", (1320, 83, 912), 5, "waystone:sand"]]'
 const WAYSTONE_FROZEN_MOTHER := Vector3i(1018, 68, 1041)
+## Filons (world/vein_sites.gd) : plafond du calcul d'un monde (visé : 0,3 s),
+## valeurs figées de TEST_SEED, recherches du chercheur aveugle.
+const VEIN_BENCH_MAX_MS := 2000.0
+const VEIN_FROZEN_COUNT := 244
+const VEIN_FROZEN_FIRSTS := '[[(1209, 67, 1127), 0, 35, 1], [(1238, 68, 1149), 1, 39, 1], [(1276, 67, 1148), 2, 32, 1]]'
+## Premier rocher : à cette distance ou moins de l'arrivée (45 au plus mesuré
+## sur 37 mondes avec tools/vein_sites_check.gd).
+const VEIN_FIRST_ROCK_MAX := 50.0
+const VEIN_SEEK_SEED := 123
+const VEIN_SEEK_STONES := 10
 ## Bêtes (jalon 10) : graines contrôlées (50 avec tools/herd_sites_check.gd),
 ## plafond du calcul de tous les troupeaux d'un monde (visé : 0,1 s ; large
 ## pour la CI), cellules et valeurs figées de la seed 123 (daguets, rainettes,
@@ -101,6 +113,7 @@ const GAME_MESSAGES: Array[String] = [
 var _failures := 0
 var _checks := 0
 var _current := ""
+var _only := "" # --only=texte : seulement les tests dont le titre le contient
 
 
 func _initialize() -> void:
@@ -109,6 +122,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			_only = arg.get_slice("=", 1)
 	_use_test_profile()
 	_test("seed : parse et hash stables", _test_seed_util)
 	_test("forme du monde : déterminisme", _test_shape_determinism)
@@ -134,6 +150,10 @@ func _run() -> void:
 		_test_waystone_sites_seeds)
 	_test("pierres de chemin : secours d'un biome sans site (pente relâchée, spirale)", _test_waystone_sites_rescue)
 	_test("pierres de chemin : bornes de la Pierre-Mère, zone floue", _test_waystone_mother_and_hint)
+	_test("filons : rochers purs (fils, ordre des pierres, valeurs figées, relief inchangé, banc)", _test_vein_sites_pure)
+	_test("filons : rochers sur %d graines (sol, eau, arbres, arrivée, sens, grève, début)" % WAYSTONE_SITES_SEEDS,
+		_test_vein_sites_seeds)
+	_test("filons : chercheur aveugle (ne sait que ce qu'il voit, trouve, mieux qu'au hasard)", _test_vein_seeker)
 	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
 		_test_animals_data)
 	_test("bêtes : troupeaux purs (FNV-1a, fils, valeurs figées, rendez-vous, places de réveil)", _test_herd_sites_pure)
@@ -346,6 +366,8 @@ func _run() -> void:
 # --- Mini framework ----------------------------------------------------------
 
 func _test(title: String, fn: Callable) -> void:
+	if not title.contains(_only):
+		return
 	_current = title
 	var before := _failures
 	fn.call()
@@ -353,6 +375,8 @@ func _test(title: String, fn: Callable) -> void:
 
 
 func _test_async(title: String, fn: Callable) -> void:
+	if not title.contains(_only):
+		return
 	_current = title
 	var before := _failures
 	await fn.call()
@@ -1838,6 +1862,207 @@ func _test_waystone_mother_and_hint() -> void:
 	check(dirs.size() > stones.size() / 2, "zones floues décalées dans des directions variées (%d)" % dirs.size())
 	check(WaystoneSites.hint_center(TEST_SEED + 1, "waystone:stone.3_5", Vector3i(800, 70, 1300))
 		!= WaystoneSites.hint_center(TEST_SEED, "waystone:stone.3_5", Vector3i(800, 70, 1300)), "zone floue : dépend de la seed")
+
+
+# --- Filons des pierres de chemin -------------------------------------------------------
+
+static func _vein_stones(shape: WorldShape) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for s in WaystoneSites.plan(shape, shape.find_spawn_point()):
+		out.append(s["pos"])
+	return out
+
+
+## Rochers purs : même résultat à chaque appel, dans un autre fil et quel que
+## soit l'ordre des pierres ; le relief, ses blocs et son empreinte n'en savent rien.
+func _test_vein_sites_pure() -> void:
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
+	var stones := _vein_stones(shape)
+	var t0 := Time.get_ticks_usec()
+	var veins := VeinSites.all_rocks(shape, stones, spawn)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	check(veins.size() == stones.size(), "un filon par pierre")
+	check(VeinSites.all_rocks(WorldShape.new(TEST_SEED), stones, spawn) == veins, "autre WorldShape : mêmes rochers")
+	var out := {}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		out["veins"] = VeinSites.all_rocks(WorldShape.new(TEST_SEED), stones, spawn))
+	WorkerThreadPool.wait_for_task_completion(task)
+	check(out.get("veins") == veins, "dans un autre fil : mêmes rochers")
+	var turned := stones.duplicate()
+	turned.reverse()
+	var back := VeinSites.all_rocks(shape, turned, spawn)
+	back.reverse()
+	check(back == veins, "pierres dans un autre ordre : mêmes rochers")
+	# Une pierre déplacée ne change que les filons qui la touchent.
+	var moved := stones.duplicate()
+	moved[0] = Vector3i(stones[0].x + 8, stones[0].y, stones[0].z)
+	var far := 0
+	for k in range(1, stones.size()):
+		if Vector2(stones[k].x - stones[0].x, stones[k].z - stones[0].z).length() > 400.0:
+			far += 1
+			check(VeinSites.rocks(shape, moved, k, spawn) == veins[k], "pierre 0 déplacée : le filon %d, loin, reste" % k)
+	check(far > 0 and VeinSites.rocks(shape, moved, 0, spawn) != veins[0], "pierre 0 déplacée : son filon change")
+	check(VeinSites.all_rocks(shape, [] as Array[Vector3i], spawn).is_empty(), "aucune pierre : aucun filon")
+	var total := 0
+	for list: Array[Dictionary] in veins:
+		total += list.size()
+	var firsts: Array = []
+	for r: Dictionary in veins[0].slice(0, 3):
+		firsts.append([r["pos"], r["rank"], r["heading"], r["branch"]])
+	print("    (filons de TEST_SEED : %d rochers, %.0f ms, %s)" % [total, ms, firsts])
+	check(total == VEIN_FROZEN_COUNT and str(firsts) == VEIN_FROZEN_FIRSTS, "valeurs figées : %d, %s" % [total, firsts])
+	check(ms < VEIN_BENCH_MAX_MS, "filons trop lents : %.0f ms" % ms)
+	var taken := [1, 2, 3, 4, 5, 6, 10, 11, 15, 16, 17, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, WS.PROPS_SEED_SALT,
+		WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
+	check(not taken.has(WS.VEIN_SALT), "sel des filons libre")
+	check(WS.WORLDGEN_VERSION == 2 and shape.fingerprint() == RELIEF_FINGERPRINT_J9, "relief et empreinte inchangés")
+	check(VeinSites.form(0) == VeinSites.Form.RICH and VeinSites.form(1) == VeinSites.Form.FORK
+		and VeinSites.form(2) == VeinSites.Form.THIN and VeinSites.form(9) == VeinSites.Form.THIN, "trois aspects")
+	check(VeinSites.heading_of(1, 0) == 0 and VeinSites.heading_of(0, 1) == WS.VEIN_CAPS / 4
+		and VeinSites.heading_of(-5, 0) == WS.VEIN_CAPS / 2, "caps entiers")
+	check(VeinSites.lead([] as Array[Dictionary], spawn).is_empty(), "filon vide : pas de début")
+	# Le rameau 0, tout près mais troué (son rang 1 manque), n'ouvre pas le filon.
+	var holed: Array[Dictionary] = [
+		{"pos": Vector3i(60, 64, 0), "rank": 0, "branch": 0}, {"pos": Vector3i(10, 64, 0), "rank": 2, "branch": 0}]
+	check(VeinSites.lead(holed, Vector2i.ZERO)["branch"] == 0, "un seul rameau, troué : il ouvre quand même le filon")
+	for rank in 3:
+		holed.append({"pos": Vector3i(100, 64, 100 - 20 * rank), "rank": rank, "branch": 1})
+	check(VeinSites.lead(holed, Vector2i.ZERO)["branch"] == 1, "le filon s'ouvre par un rameau entier")
+
+
+func _test_vein_sites_seeds() -> void:
+	var seeds := _waystone_test_seeds()
+	var reports: Array = []
+	for s in seeds:
+		reports.append({"seed": s})
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _vein_seed_report(reports[i]), reports.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for r: Dictionary in reports:
+		var errors: Array = r.get("errors", ["rien calculé"])
+		check(errors.is_empty(), "seed %d : %s" % [r["seed"], "; ".join(errors.slice(0, 4))])
+		check(r.get("spawn", INF) <= VEIN_FIRST_ROCK_MAX, "seed %d : premier rocher à %.0f blocs de l'arrivée"
+			% [r["seed"], r.get("spawn", INF)])
+
+
+## Défauts des filons d'une graine (fonction pure, appelée depuis plusieurs fils).
+static func _vein_seed_report(report: Dictionary) -> void:
+	var shape := WorldShape.new(report["seed"])
+	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
+	var stones := _vein_stones(shape)
+	var errors: Array = []
+	var nearest := INF
+	for k in stones.size():
+		var stone := stones[k]
+		var list := VeinSites.rocks(shape, stones, k, spawn)
+		if list.size() < 2:
+			errors.append("pierre %d : %d rocher(s)" % [k, list.size()])
+			continue
+		var before := {}
+		var ranks := {}
+		var top := 0
+		for r in list:
+			var p: Vector3i = r["pos"]
+			var at := "pierre %d, rocher %s" % [k, p]
+			top = maxi(top, r["rank"])
+			nearest = minf(nearest, Vector2(p.x - spawn.x, p.z - spawn.y).length())
+			if p.y != shape.surface_height(p.x, p.z) or p.y <= WS.SEA_LEVEL:
+				errors.append(at + " : pas sur la terre ferme")
+			if not Blocks.is_solid(shape.block_at(p.x, p.y - 1, p.z)) or shape.block_at(p.x, p.y, p.z) != Blocks.AIR \
+					or shape.block_at(p.x, p.y + 1, p.z) != Blocks.AIR:
+				errors.append(at + " : sous un arbre ou sans sol")
+			if maxi(absi(p.x - spawn.x), absi(p.z - spawn.y)) < WS.VEIN_SPAWN_CLEARANCE:
+				errors.append(at + " : trop près de l'arrivée")
+			var own := Vector2(p.x - stone.x, p.z - stone.z).length()
+			for j in stones.size():
+				var d := Vector2(p.x - stones[j].x, p.z - stones[j].z).length()
+				if maxi(absi(p.x - stones[j].x), absi(p.z - stones[j].z)) <= WS.WAYSTONE_GUARD_HALF + 2:
+					errors.append(at + " : contre la pierre %d" % j)
+				if j != k and d <= own:
+					errors.append(at + " : plus près de la pierre %d" % j)
+			var id := Vector2i(r["branch"], r["rank"])
+			if ranks.has(id):
+				errors.append(at + " : rang en double")
+			ranks[id] = true
+			# Le gros bout regarde le rocher précédent du rameau, puis la pierre.
+			var from: Vector3i = before.get(r["branch"], stone)
+			var dir := Vector2(from.x - p.x, from.z - p.z)
+			if absf(angle_difference(VeinSites.heading_angle(r["heading"]), dir.angle())) > TAU / WS.VEIN_CAPS:
+				errors.append(at + " : sens faux")
+			if absf(angle_difference(VeinSites.heading_angle(r["heading"]), Vector2(stone.x - p.x, stone.z - p.z).angle())) > PI / 2:
+				errors.append(at + " : tourne le dos à la pierre")
+			before[r["branch"]] = p
+			if r["shore"] and not _sea_near(shape, p, WS.VEIN_SHORE_BACK + 2 * WS.VEIN_WINDOW):
+				errors.append(at + " : rocher de grève loin de la mer")
+		var start := VeinSites.lead(list, spawn)
+		if start["rank"] < mini(top, VeinSites.Form.THIN) or list.any(func(r: Dictionary) -> bool:
+				return r["branch"] == start["branch"] and r["rank"] > start["rank"]):
+			errors.append("pierre %d : le début du filon n'est pas un bout de rameau" % k)
+	report["errors"] = errors
+	report["spawn"] = nearest
+
+
+static func _sea_near(shape: WorldShape, p: Vector3i, reach: int) -> bool:
+	for dz in range(-reach, reach + 1, 2):
+		for dx in range(-reach, reach + 1, 2):
+			if shape.surface_height(p.x + dx, p.z + dz) < WS.SEA_LEVEL:
+				return true
+	return false
+
+
+## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans
+## pierres dans ses yeux, il marche pareil jusqu'au moment où il en aurait vu
+## une. Il trouve, et bien plus vite qu'en marchant au hasard.
+func _test_vein_seeker() -> void:
+	var seeker: GDScript = load("res://tools/vein_seeker.gd")
+	var tool: GDScript = load("res://tools/vein_sites_check.gd")
+	var shape := WorldShape.new(VEIN_SEEK_SEED)
+	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
+	var stones := _vein_stones(shape)
+	var veins := VeinSites.all_rocks(shape, stones, spawn)
+	var all: Array[Dictionary] = []
+	for list: Array[Dictionary] in veins:
+		all.append_array(list)
+	var ground: Variant = seeker.Ground.new(shape)
+	var none: Array[Vector3i] = []
+	var found := 0
+	var reader: Array = []
+	var chance: Array = []
+	for k in VEIN_SEEK_STONES:
+		var r: Dictionary = tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "lecteur", false, 0)
+		check(r == tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "lecteur", false, 0),
+			"pierre %d : même recherche à chaque fois" % k)
+		found += int(r["stone"] >= 0 and r["t"] <= 600.0)
+		reader.append(r["t"])
+		chance.append(tool.search(ground, stones, veins[k], all, k, spawn, VEIN_SEEK_SEED, "hasard", false, 0)["t"])
+		# La même recherche, les pierres ôtées des yeux.
+		var kind: Dictionary = seeker.KINDS["lecteur"]
+		var s := WorldFeatures.hash2(VEIN_SEEK_SEED, k * 1000, 77)
+		var eyes: Variant = seeker.Eyes.new(ground, all, none, kind, s)
+		var until: float = r["seen_stone"] if r["seen_stone"] >= 0.0 else r["t"]
+		var path: PackedVector2Array = seeker.seek(eyes, kind, r["path"][0], r["zone"], WS.WAYSTONE_HINT_RADIUS, s, INF,
+			Vector2.ZERO, Vector2.INF, until)["path"]
+		var same := mini(path.size(), int(until))
+		check(same > 0 and path.slice(0, same) == (r["path"] as PackedVector2Array).slice(0, same),
+			"pierre %d : le chemin ne dépend pas de la pierre avant de l'avoir vue (%d s)" % [k, same])
+	reader.sort()
+	chance.sort()
+	print("    (chercheur aveugle : %d trouvées sur %d en 10 min ; médiane %.1f min, au hasard %.1f)" % [found,
+		VEIN_SEEK_STONES, reader[VEIN_SEEK_STONES / 2] / 60.0, chance[VEIN_SEEK_STONES / 2] / 60.0])
+	check(found >= VEIN_SEEK_STONES * 8 / 10, "le lecteur trouve en 10 minutes : %d sur %d" % [found, VEIN_SEEK_STONES])
+	check(reader[VEIN_SEEK_STONES / 2] < chance[VEIN_SEEK_STONES / 2], "lire vaut mieux que le hasard")
+	# Les yeux : jamais au-delà de la portée ni dans le dos ; la veine, de près seulement.
+	var sharp: Variant = seeker.Eyes.new(ground, all, stones, {"reach": 40.0, "notice": 1000.0, "rocks": true}, 1)
+	var id := 0
+	var at := Vector2(all[id]["pos"].x + 0.5, all[id]["pos"].z + 0.5)
+	for d: Vector2 in [Vector2(6, 0), Vector2(0, -6), Vector2(-20, 20), Vector2(60, 0)]:
+		var p := at + d
+		for r: Dictionary in sharp.look(p, 0.0, PI, 1.0)["rocks"]:
+			check(p.distance_to(r["at"]) <= 40.0, "vu à %.0f blocs" % p.distance_to(r["at"]))
+		for r: Dictionary in sharp.look(p, d.angle(), seeker.HALF_VIEW, 1.0)["rocks"]:
+			check(r["id"] != id, "un rocher dans le dos ne se voit pas")
+	check(sharp.read(at + Vector2(WS.VEIN_READ_DISTANCE + 1.0, 0), id).is_empty()
+		and not sharp.read(at + Vector2(WS.VEIN_READ_DISTANCE - 1.0, 0), id).is_empty(), "la veine se lit de près")
 
 
 # --- Bêtes : données et troupeaux tirés de la seed (jalon 10, étape 1) ---------------
