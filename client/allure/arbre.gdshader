@@ -26,4 +26,7 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 	BACKLIGHT = c * f * 0.45;
+	// Le jour filtre dans la couronne : son dessous reste vert, jamais noir.
+	float dessous = 0.5 - 0.5 * (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+	EMISSION = COLOR.rgb * teinte.rgb * f * dessous * allure_heure.y * 0.16;
 }

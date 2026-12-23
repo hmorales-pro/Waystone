@@ -27,16 +27,21 @@ func _run() -> void:
 	for q in PAROIS:
 		var y := world.shape.surface_height(q.x + 3, q.y) + 1.6
 		p.teleport(Vector3(q.x + 5, y + 3.0, q.y + 0.5))
-		p.set_physics_process(false)
+		p.set_physics_process(true)
 		while p.waiting_for_terrain or not game.relief_view.is_idle():
 			await process_frame
+		p.set_physics_process(false)
 		for k in 4:
 			for i in 4:
 				await physics_frame
 			var a: Dictionary = world.relief.aim(Vector3(q.x + 5.5, y, q.y + 0.5), Vector3.LEFT, 12.0)
 			if a.is_empty():
-				print("FALAISE ", q, " : rien de visé")
-				faux += 1
+				# Rien de touché : une faute seulement si un bloc plein barre le rayon.
+				var barre := false
+				for x in range(q.x - 6, q.x + 5):
+					barre = barre or Blocks.is_solid(world.get_block(Vector3i(x, floori(y), q.y)))
+				print("FALAISE ", q, " : rien de visé, ", "FAUX" if barre else "rien devant")
+				faux += int(barre)
 				break
 			var c: Vector3i = a["position"]
 			var o: Vector3i = a["previous"]

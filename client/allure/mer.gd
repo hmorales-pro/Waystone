@@ -5,10 +5,10 @@ extends MeshInstance3D
 ## s'arrête net à WS.VIEW_DISTANCE et le ciel passe dessous. Affichage seulement.
 
 const PAS := 16.0 # se déplace par sauts d'un chunk
-const DEDANS := 152.0 # demi-côté du trou (un peu sous la portée du terrain)
-const DEHORS := 1400.0
+const DEHORS := 4000.0
 const SOUS := 0.04 # sous la surface des blocs d'eau
-const ANNEAUX: Array[float] = [152.0, 220.0, 360.0, 700.0, 1400.0]
+## Demi-côtés des cadres : le premier est le trou, un peu sous la portée du terrain.
+const ANNEAUX: Array[float] = [152.0, 220.0, 360.0, 700.0, 1500.0, DEHORS]
 
 var player: Node3D
 
