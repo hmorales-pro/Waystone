@@ -22186,6 +22186,9 @@ func _test_block_lights() -> void:
 	server.set_world_time(floorf(server.world_time) + 0.95)
 	player.flying = true
 	_teleport(player, Vector3(start) + Vector3(0.5, 2.0, 2.5))
+	# Le déplacement n'est relevé qu'une fois par LIGHT_UPDATE_INTERVAL : des
+	# pierres rallumées près de la place d'avant se verraient encore.
+	await create_timer(WS.LIGHT_UPDATE_INTERVAL + 0.1).timeout
 	await _frames(3)
 	check(lights.get_sources().is_empty() and lights.get_visible_count() == 0, "aucune source autour : aucune lumière")
 
