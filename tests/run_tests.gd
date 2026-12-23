@@ -7160,14 +7160,33 @@ func _touch_a_beast(player: Player) -> void:
 	var eye := player.camera.global_position
 	var half: float = (v.def["size"] as Vector3).y * 0.5
 	var to := (v.position + Vector3.UP * half - eye).normalized()
+	# Une pierre seule est arrondie par le relief sans cubes et n'emplit pas les
+	# coins de sa case : l'œil se met un peu plus haut, de quoi viser à travers
+	# le milieu de la case (planches ou pierre : la même visée).
+	var stand := player.global_position
 	var cell := Vector3i((eye + to * 1.2).floor())
+	if cell.y + 0.5 < eye.y + to.y * 1.2:
+		cell += Vector3i.UP
+	var middle := Vector3(cell) + Vector3.ONE * 0.5
+	var heart := v.position + Vector3.UP * half
+	_teleport(player, stand + middle - (heart - middle).normalized() * 1.2 - eye)
+	_look_toward(player, heart)
+	await _frames(4)
+	check(interaction.beast() == v, "à travers la case encore vide, on la vise")
 	var before: int = _game.world.get_block(cell)
-	_game.world.apply_block_change(cell, Blocks.STONE)
-	await _frames(3)
-	check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null, "un bloc devant elle la cache")
-	_game.world.apply_block_change(cell, before)
-	await _frames(3)
-	check(interaction.beast() == v, "le bloc parti, on la vise de nouveau")
+	for id: int in [Blocks.STONE, Blocks.PLANKS]:
+		_game.world.apply_block_change(cell, id)
+		for wait: int in [3, 30]: # tout de suite, puis le sol montré refait
+			await _frames(wait)
+			check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null,
+				"un bloc devant elle la cache (%s, %d images)" % [Blocks.get_display_name(id), wait])
+		_game.world.apply_block_change(cell, before)
+		await _frames(3)
+		check(interaction.beast() == v, "le bloc parti, on la vise de nouveau (%s)" % Blocks.get_display_name(id))
+	_teleport(player, stand)
+	_look_toward(player, heart)
+	await _frames(4)
+	check(interaction.beast() == v, "revenu à sa place, on la vise toujours")
 	var actions: Array = []
 	var on_action := func(_id: int, action: String, beast: String, refusal: String) -> void: actions.append([action, beast, refusal])
 	server.animal_action.connect(on_action)
@@ -10844,10 +10863,18 @@ func _test_shown_passages() -> void:
 
 
 ## Pied de la capsule posée en (x, z) sur le sol montré : touché de côté dans une
-## pente, son point le plus bas est un peu au-dessus de lui.
+## pente, son point le plus bas est un peu au-dessus de lui. Mesuré sous tout le
+## bas arrondi du corps, point par point.
 func _capsule_foot(world: World, x: float, z: float, y_max: float) -> float:
-	var f := world.foothold(x, z, y_max)
-	return f.y + WS.PLAYER_RADIUS * (1.0 / maxf(f.normal.y, 0.3) - 1.0)
+	var r := WS.PLAYER_RADIUS
+	var best := world.shown_floor(x, z, y_max)
+	for ring in range(1, 8):
+		var d := r * ring / 8.0
+		for k in 16:
+			var s := world.shown_floor(x + cos(TAU * k / 16.0) * d, z + sin(TAU * k / 16.0) * d, y_max)
+			if not is_nan(s):
+				best = maxf(best, s - (r - sqrt(r * r - d * d)))
+	return best
 
 
 ## Chemin de `length` blocs vers +x, le plus en pente près du départ, où l'on
@@ -10883,6 +10910,20 @@ func _shown_descent(world: World, length: int) -> Array:
 
 
 func _test_shown_falls() -> void:
+	# Un sol naturel a deux hauteurs (blocs, sol montré) : vu en pleine chute à
+	# la plus haute, le corps n'est compté posé qu'à l'échantillon suivant.
+	var maybe := Body.Support.new(100.0, 0.0)
+	maybe.natural = true
+	maybe.lower = 99.6
+	for next: Array in [[99.6, Body.Support.new(99.6, 0.0), 11.7, 2], [100.0, Body.Support.new(100.0, 0.0), 11.7, 1],
+			[100.9, null, 12.0, 2], [93.0, null, 8.0, 0]]:
+		var b := Body.new()
+		b.on_sample(Vector3(0.0, 100.0 + float(next[2]), 0.0), 0.0, null)
+		var first := b.on_sample(Vector3(0.0, 100.1, 0.0), 0.1, maybe)
+		var then := b.on_sample(Vector3(0.0, next[0], 0.0), 0.2, next[1])
+		check(first == 0 and then == int(next[3]), "chute de %.1f, puis à %.1f : %d cran(s) (%d, %d)" % [next[2], next[0], next[3], first, then])
+		if next[1] == null and float(next[0]) < 99.0:
+			check(b.on_sample(Vector3(0.0, 91.0, 0.0), 0.3, Body.Support.new(91.0, 0.0)) == 1, "reparti dans le vide : la seconde chute part de là")
 	_cleanup_test_world()
 	var server := _start_server_only(WS.RULES_VOYAGE)
 	var world := server.world
@@ -10912,32 +10953,38 @@ func _test_shown_falls() -> void:
 	var rim := world.shape.surface_height(shaft.x, shaft.z)
 	for y in range(rim - 14, rim):
 		world.apply_block_change(Vector3i(shaft.x, y, shaft.z), Blocks.AIR)
-	# Hauteurs au milieu d'un cran : dans une pente, le côté haut du pied touche
-	# un peu avant le milieu du corps.
-	for fall: int in [5, 8, 10, 13, 20]:
+	# Pour qui voit le relief, dans la pente et au fond du puits, aux hauteurs où
+	# un cran de plus commence ; pour qui joue en cubes sur la même pente, au
+	# milieu d'un cran (vu juste à la hauteur du sol montré, il est compté là).
+	const EDGES: Array[float] = [6.0, 8.9, 9.0, 11.9, 12.0, 15.0, 20.0]
+	const MIDDLES: Array[float] = [6.0, 8.0, 10.5, 13.5, 20.0]
+	var slope := Vector2(at.x + 6.5, at.y + 0.5)
+	var pit := Vector2(shaft.x + 0.5, shaft.z + 0.5)
+	var face := -INF
+	for point in GameServer._foot_points(Vector3(slope.x, 0.0, slope.y)):
+		face = maxf(face, world.shape.surface_height(floori(point.x), floori(point.y)))
+	var lands := {"pente": [slope, _capsule_foot(world, slope.x, slope.y, 300.0), EDGES],
+		"puits": [pit, _capsule_foot(world, pit.x, pit.y, 300.0), EDGES], "cubes": [slope, face, MIDDLES]}
+	for where: String in lands:
+		var c: Vector2 = lands[where][0]
+		var land: float = lands[where][1]
 		var wrong := []
-		for case: Vector2 in [Vector2(at.x + 6.5, at.y + 0.5), Vector2(shaft.x + 0.5, shaft.z + 0.5)]:
-			var land := _capsule_foot(world, case.x, case.y, 300.0)
-			var shown := world.shown_floor(case.x, case.y, 300.0)
+		for fall: float in lands[where][2]:
+			var due := Body.damage_for(fall, 0.0)
 			for ph in BODY_TRACE_PHASES:
 				var tp := ServerPlayer.new(80, "Chute", "")
 				tp.body = Body.new()
-				tp.body.health = WS.BODY_HEALTH_MAX
-				var lost := 0
+				var hurts := []
 				for i in 40:
 					var t := i / float(WS.POSITION_REPORT_RATE)
 					var fallen := WS.PLAYER_GRAVITY * 0.5 * maxf(t - ph, 0.0) ** 2
-					tp.position = Vector3(case.x, maxf(shown + fall - fallen, land), case.y)
-					lost += tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
-				if lost != Body.damage_for(fall, 0.0):
-					wrong.append([case, ph, lost])
-		check(wrong.is_empty(), "chute de %d blocs sur la pente et au fond d'un puits : %d cran(s) (%s)" % [fall, Body.damage_for(fall, 0.0), wrong])
-	# Un joueur des cubes, sur la même grille : inchangé, à la face des blocs.
-	var tp := ServerPlayer.new(81, "Cubes", "")
-	var face := world.shape.surface_height(at.x + 6, at.y)
-	tp.position = Vector3(at.x + 6.5, face, at.y + 0.5)
-	var s := server._support_at(tp, -20.0)
-	check(s != null and absf(s.floor_y - face) < 0.001, "joueur des cubes : appui à la face de la grille")
+					tp.position = Vector3(c.x, maxf(land + fall - fallen, land), c.y)
+					var n := tp.body.on_sample(tp.position, t, server._support_at(tp, tp.body.vertical_speed(tp.position.y, t)), server._cushion_below)
+					if n > 0:
+						hurts.append(n)
+				if hurts != ([due] if due > 0 else []):
+					wrong.append([fall, ph, hurts, due])
+		check(wrong.is_empty(), "chutes de %s blocs, %s : les crans de la règle, en une fois (%s)" % [lands[where][2], where, wrong])
 	_stop_server_only()
 	_cleanup_test_world()
 
@@ -15200,9 +15247,9 @@ func _test_solo_slopes() -> void:
 
 	# Tomber sur la pente : la chute compte comme sur des cubes.
 	var land := Vector3(at.x + 6.5, world.shown_floor(at.x + 6.5, at.y + 0.5, INF), at.y + 0.5)
-	var got: bool = await _body_drop(player, land, 13, "bodies_received")
-	check(got and sp.body.health == WS.BODY_HEALTH_MAX - Body.damage_for(13.0, 0.0), "13 blocs de chute sur la pente : %d crans (%d)"
-		% [Body.damage_for(13.0, 0.0), WS.BODY_HEALTH_MAX - sp.body.health])
+	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
+	var got: bool = await _body_drop(player, player.global_position, 12, "bodies_received")
+	check(got and sp.body.health == WS.BODY_HEALTH_MAX - 2, "12 blocs de chute sur la pente : 2 crans (%d)" % [WS.BODY_HEALTH_MAX - sp.body.health])
 	await _frames(30)
 	check(absf(player.global_position.y - world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0)) < 0.2,
 		"posé sur le sol montré après la chute")
@@ -16933,7 +16980,7 @@ func _test_solo_emote_wheel_clicks() -> void:
 	check(clear, "un côté dégagé devant l'œil")
 	# L'œil sur le milieu de la pierre : arrondie par le relief sans cubes, elle
 	# n'emplit pas tous les coins de sa case.
-	_look_at(player, Vector3(stone) + Vector3.ONE * 0.5)
+	_look_toward(player, Vector3(stone) + Vector3.ONE * 0.5)
 	var original: int = _game.world.get_block(stone)
 	server._set_block(stone, Blocks.STONE)
 	await _frames(3)
@@ -16977,7 +17024,7 @@ func _test_solo_emote_wheel_clicks() -> void:
 	player.avatar.stop_emote() # debout : de nouveau en première personne
 	await _frames(60)
 	server._set_block(stone, Blocks.STONE)
-	_look_at(player, Vector3(stone) + Vector3.ONE * 0.5)
+	_look_toward(player, Vector3(stone) + Vector3.ONE * 0.5)
 	await _frames(2)
 	check(player.interaction.target == stone, "la pierre est de nouveau visée (%s)" % [player.interaction.target])
 	_mouse_button(MOUSE_BUTTON_LEFT, true)
@@ -16997,13 +17044,6 @@ func _test_solo_emote_wheel_clicks() -> void:
 	player.rotation.y = yaw0
 	player.avatar.stop_emote()
 	await _frames(30)
-
-
-## Tourne le Passeur vers `point` (le réticule dessus, en première personne).
-func _look_at(player: Player, point: Vector3) -> void:
-	var to := point - player.camera.global_position
-	player.rotation.y = atan2(-to.x, -to.z)
-	player.head.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
 
 
 ## Appui ou relâchement d'un bouton de la souris, comme s'il venait d'elle
