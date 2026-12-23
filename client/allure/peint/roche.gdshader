@@ -9,6 +9,7 @@ render_mode specular_disabled;
 #include "res://client/allure/peint/filon.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform float levee = 0.0;
+uniform float mousse = 1.0; // 0 : bois flotté et flotteurs de la grève (greve.gd)
 varying vec3 monde;
 varying vec3 normale;
 varying vec3 local;
@@ -77,7 +78,7 @@ void fragment() {
 		float sec = smoothstep(66.2, 68.0, monde.y);
 		float m = smoothstep(0.50, 0.70, n.y * 0.55 + t.r * 0.55 - UV2.x * 0.12 + (g.a - 0.5) * 0.35) * sec * mix(0.55, 0.9, ev_pays);
 		m = max(m, (1.0 - smoothstep(0.02, 0.20, UV2.x + (t.g - 0.5) * 0.16)) * 0.7 * sec);
-		c = mix(c, pe_voile(vec3(0.20, 0.31, 0.10) * (0.85 + t.g * 0.4), ev_pays), m);
+		c = mix(c, pe_voile(vec3(0.20, 0.31, 0.10) * (0.85 + t.g * 0.4), ev_pays), m * mousse);
 		c *= mix(1.0, 0.62, (1.0 - smoothstep(64.1, 64.9, monde.y + (t.g - 0.5) * 0.5)));
 		if (levee > 0.5) {
 			// Veines fines, dans le grain de la roche : de l'or pris dans la masse, qui

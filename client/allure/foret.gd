@@ -11,9 +11,10 @@ const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
 const CLE_BOULE := 1000
 const CLE_TRONC := 1001
-const CLE_BUISSON := 1002 # au pied des arbres de paroi (Allure.maillage_buisson : buisson ou corniche)
+const CLE_BUISSON := 1002 # arbuste de paroi, à la place d'un arbre (Allure.maillage_buisson)
 const PAROI_ECART := 2 # blocs de part et d'autre du pied, pour juger la pente
-const PAROI_PENTE := 7 # dénivelé, d'un bord à l'autre, à partir duquel il en faut un
+const PAROI_PENTE := 6 # dénivelé, d'un bord à l'autre, à partir duquel aucun arbre ne tient debout
+const PAROI_PRES := 44.0 # blocs : au-delà, l'arbuste de paroi allégé
 
 var world: World
 var player: Node3D
@@ -118,26 +119,37 @@ static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i
 			var h := WorldFeatures.hash2(WS.PROPS_SEED_SALT, t.x, t.y)
 			var h2 := WorldFeatures.hash2(WS.PROPS_SEED_SALT + 1, t.x, t.y)
 			var contree := shape.column(t.x, t.y).y
-			var e := a.essence(contree, h & 0xFFFF)
 			var taille := float(t.w - t.z) / TAILLE_MOYENNE
+			var x := t.x + 0.5
+			var z := t.y + 0.5
+			var pied := Vector3(x, ReliefMesh.surface_y(shape, x, z), z)
+			if p_buissons:
+				# En pleine paroi, un arbre droit flotterait : un arbuste accroché à la
+				# roche tient sa place (ses blocs, eux, sont toujours là).
+				var vide := vers_le_vide(shape, t.x, t.y)
+				if vide != Vector2i.ZERO: # +x du maillage
+					var tour := Basis(Vector3.UP, atan2(float(-vide.y), float(vide.x)) + lerpf(-0.45, 0.45, float((h2 >> 8) & 0xFF) / 255.0))
+					var ampleur := lerpf(0.90, 1.12, float(h2 & 0xFF) / 255.0)
+					_ajouter(travail, CLE_BUISSON, Transform3D(tour * Basis.from_scale(Vector3(ampleur, taille, ampleur)), pied),
+						a.teinte_arbre(contree, h2))
+					continue
+			var e := a.essence(contree, h & 0xFFFF)
 			var large := taille * lerpf(0.90, 1.14, float(h2 & 0xFF) / 255.0)
 			var penche := lerpf(0.0, 0.09, float((h2 >> 8) & 0xFF) / 255.0)
 			var vers := float((h2 >> 16) & 0xFF) / 255.0 * TAU
 			var b := Basis(Vector3(cos(vers), 0.0, sin(vers)), penche) \
 				* Basis(Vector3.UP, float((h >> 10) & 0x3FF) / 1024.0 * TAU).scaled(Vector3(large, taille, large))
-			var x := t.x + 0.5
-			var z := t.y + 0.5
-			_ajouter(travail, e * 2 + (h2 >> 24) % 2, Transform3D(b, Vector3(x, ReliefMesh.surface_y(shape, x, z), z)),
-				a.teinte_arbre(contree, h2))
-			if p_buissons:
-				var e2 := PAROI_ECART
-				var dx := shape.column(t.x + e2, t.y).x - shape.column(t.x - e2, t.y).x
-				var dz := shape.column(t.x, t.y + e2).x - shape.column(t.x, t.y - e2).x
-				if absi(dx) + absi(dz) >= PAROI_PENTE: # tourné vers le vide (+x du maillage)
-					var tour := Basis(Vector3.UP, atan2(float(dz), float(-dx))).scaled(Vector3.ONE * lerpf(0.85, 1.25, float(h2 & 0xFF) / 255.0))
-					_ajouter(travail, CLE_BUISSON, Transform3D(tour, Vector3(x, ReliefMesh.surface_y(shape, x, z), z)), Color(1, 1, 1, 1))
+			_ajouter(travail, e * 2 + (h2 >> 24) % 2, Transform3D(b, pied), a.teinte_arbre(contree, h2))
 	for cle_: int in travail:
 		out[cle_] = PackedFloat32Array(travail[cle_])
+
+
+## Le côté où la paroi tombe, en (x, z), si la pente y est trop forte pour qu'un
+## arbre s'y dresse ; nul ailleurs.
+static func vers_le_vide(shape: WorldShape, x: int, z: int) -> Vector2i:
+	var e := PAROI_ECART
+	var v := Vector2i(shape.column(x - e, z).x - shape.column(x + e, z).x, shape.column(x, z - e).x - shape.column(x, z + e).x)
+	return v if absi(v.x) + absi(v.y) >= PAROI_PENTE else Vector2i.ZERO
 
 
 ## Arbre touché par une modification : vrai s'il manque un de ses blocs, et
@@ -199,7 +211,8 @@ func _montrer(k: Vector2i, plan: Dictionary) -> void:
 			tampon[i + 7] -= node.position.y
 			tampon[i + 11] -= node.position.z
 		if c == CLE_BUISSON:
-			_instances(node, tampon, allure.maillage_buisson(), allure.matiere_arbre(), 0.0, 0.0)
+			_instances(node, tampon, allure.maillage_buisson(), allure.matiere_arbre(), 0.0, PAROI_PRES + REGION * 0.5)
+			_instances(node, tampon, allure.maillage_buisson(true), allure.matiere_arbre(), PAROI_PRES + REGION * 0.5, 0.0)
 			continue
 		if c >= CLE_BOULE:
 			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR if c == CLE_BOULE

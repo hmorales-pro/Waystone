@@ -17,6 +17,7 @@ const Filon := preload("res://client/allure/peint/filon.gd")
 const Habit := preload("res://client/allure/peint/habit.gd")
 const Lucioles := preload("res://client/allure/peint/lucioles.gd")
 const Halte := preload("res://client/allure/peint/halte.gd")
+const Greve := preload("res://client/allure/peint/greve.gd")
 const PRESENCES_MAX := 12
 
 ## La lumière des heures : heure, soleil (ou lune), force, lumière d'ombre,
@@ -40,6 +41,7 @@ const HEURES := [
 ## couche pas ses ombres sur la plage d'arrivée.
 const SOLEIL_NORD := 0.16
 const DERIVE_NUAGES := 0.0016 # rad par seconde
+const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
 ## Les feux et les lanternes s'allument dès la fin de l'après-midi.
@@ -53,6 +55,7 @@ var lointain: Node3D
 var prairie: Node3D
 var filon: Node3D
 var halte: Node3D
+var greve: Node3D
 var oiseaux: Node3D
 var graines: MultiMeshInstance3D
 var _habit: RefCounted
@@ -149,9 +152,9 @@ func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
 		return Arbres.essence(p_essence, variante, Arbres.OMBRE))
 
 
-## Les arbres poussés dans une paroi ont une corniche sous le pied.
-func maillage_buisson() -> ArrayMesh:
-	return garde("corniche", Arbres.corniche)
+## En pleine paroi, pas d'arbre droit : un arbuste tordu, accroché à la roche.
+func maillage_buisson(loin := false) -> ArrayMesh:
+	return garde("paroi_%s" % loin, Arbres.de_paroi.bind(loin))
 
 
 ## Teintes voisines : du vert d'eau au vert doré, jamais deux arbres pareils.
@@ -230,29 +233,51 @@ static func _galet(r: Roches, o: Vector3, axes: Vector3, tour: float, c: Color, 
 			r._s(o + b * (d * axes), (b * (d / axes)).normalized(), k, Vector2.ZERO)
 
 
-## Laisse de mer : algues rousses en tas aplati, et une branche rejetée.
+## Laisse de mer : une poignée de longs rubans de varech, ondulés, l'un sur
+## l'autre, avec leurs flotteurs ronds. Assez grands pour se lire de quinze pas.
 func _algues() -> ArrayMesh:
 	var a := ArbreMesh.new(31)
 	var g := a.rng
-	var teintes: Array[Color] = [Color("6d5838"), Color("7f6a3c"), Color("5f5c38"), Color("8d6a44")]
-	for k in 24:
-		var t := g.randf_range(-0.75, 0.75) + (PI if k % 2 == 0 else 0.0) # couchés dans le sens du flot
-		var d := Vector3(cos(t), 0, sin(t))
-		var o := Vector3(g.randf_range(-0.50, 0.50), 0.0, g.randf_range(-0.12, 0.12) + 0.06 * sin(k * 1.7))
-		var cote := Vector3(-d.z, 0, d.x)
-		var l := g.randf_range(0.12, 0.26)
-		var c := teintes[k % 4].srgb_to_linear()
+	var teintes: Array[Color] = [Color("7c5a2c"), Color("8f6e33"), Color("66602f"), Color("a0713a"), Color("5b4a29")]
+	const PAS_RUBAN := 6
+	for k in 8:
+		var t := g.randf_range(-0.95, 0.95) + (PI if k % 2 == 0 else 0.0) # couchés dans le sens du flot
+		var o := Vector3(g.randf_range(-0.16, 0.16), 0.02 + 0.012 * k, g.randf_range(-0.14, 0.14))
+		var l := g.randf_range(0.55, 1.05)
+		var large := g.randf_range(0.045, 0.075)
+		var c := teintes[k % teintes.size()].srgb_to_linear()
 		c.a = 0.0
-		var pts: Array[Vector3] = [o + Vector3(0, 0.015, 0), o + d * l * 0.5 + cote * g.randf_range(-0.05, 0.05) + Vector3(0, g.randf_range(0.02, 0.045), 0), o + d * l + cote * g.randf_range(-0.09, 0.09) + Vector3(0, 0.012, 0)]
-		var ls: Array[float] = [0.030, 0.042, 0.016]
-		for i in 2:
-			var p0 := pts[i] - cote * ls[i]
-			var p1 := pts[i] + cote * ls[i]
-			var q0 := pts[i + 1] - cote * ls[i + 1]
-			var q1 := pts[i + 1] + cote * ls[i + 1]
-			for v: Vector3 in [p0, q1, p1, p0, q0, q1]:
-				a._sommet(v, (Vector3.UP + d * 0.25).normalized(), c, Vector2.ZERO)
-	a.tige([Vector3(-0.62, 0.02, 0.20), Vector3(-0.10, 0.05, 0.10), Vector3(0.38, 0.045, 0.16), Vector3(0.66, 0.09, 0.05)], [0.012, 0.028, 0.022, 0.006], 5, Color("c9b79c"))
+		var vire := g.randf_range(-1.1, 1.1)
+		var p := o
+		var pd := Vector3(cos(t), 0, sin(t))
+		var pw := large * 0.5
+		for i in PAS_RUBAN:
+			var u := float(i + 1) / PAS_RUBAN
+			var d := Vector3(cos(t + vire * u + 0.35 * sin(u * 7.0 + k)), 0, sin(t + vire * u + 0.35 * sin(u * 7.0 + k)))
+			var q := p + d * l / PAS_RUBAN
+			q.y = maxf(o.y * (1.0 - u * 0.7) + 0.035 * absf(sin(u * 5.0 + k * 1.3)), 0.014)
+			var w := large * sin(PI * lerpf(0.22, 0.97, u)) * (1.0 + 0.22 * sin(u * 19.0 + k))
+			var c0 := Vector3(-pd.z, 0, pd.x) * pw
+			var c1 := Vector3(-d.z, 0, d.x) * w
+			var ton := 0.86 + 0.30 * u
+			for v: Array in [[p - c0, -1.0], [q + c1, 1.0], [p + c0, 1.0], [p - c0, -1.0], [q - c1, -1.0], [q + c1, 1.0]]:
+				a._sommet(v[0], (Vector3.UP + (Vector3(-d.z, 0, d.x) * float(v[1])) * 0.45).normalized(),
+					Color(c.r * ton, c.g * ton, c.b * ton, 0.0), Vector2.ZERO)
+			p = q
+			pd = d
+			pw = w
+		if k % 2 == 1: # flotteur
+			var r := g.randf_range(0.030, 0.045)
+			var o1 := o + Vector3(cos(t + 0.4), 0, sin(t + 0.4)) * l * 0.42 + Vector3(0, r * 0.8, 0)
+			for i in 4:
+				var a0 := TAU * i / 4.0
+				var a1 := TAU * (i + 1) / 4.0
+				for haut: float in [1.0, -0.6]:
+					var s: Array[Vector3] = [Vector3(0, haut, 0), Vector3(cos(a0), 0, sin(a0)), Vector3(cos(a1), 0, sin(a1))]
+					if haut < 0.0:
+						s = [s[0], s[2], s[1]]
+					for v in s:
+						a._sommet(o1 + v * r, v.normalized(), Color(c.r * 1.5, c.g * 1.4, c.b * 1.1, 0.0), Vector2.ZERO)
 	return a.maillage()
 
 
@@ -328,9 +353,10 @@ func semer(x: int, z: int, col: Vector3i, pente: float, r: int) -> Array:
 	if col.z == Blocks.SAND:
 		if groupe < 34 and h < 90:
 			return pose.call(PropMeshes.Kind.PEBBLES if h < 72 else PropMeshes.Kind.ROCK, 1.0)
-		# Ce que la marée a laissé : en ligne, juste au-dessus du sable mouillé.
-		if col.x == WS.SEA_LEVEL + 1 and groupe > 30 and h > 740:
-			return pose.call(PropMeshes.Kind.GRASS if h < 940 else PropMeshes.Kind.FLOWER, 1.0)
+		# Ce que la marée a laissé, par endroits, juste au-dessus du sable mouillé :
+		# peu de varech, mais grand ; des coquillages autour.
+		if col.x == WS.SEA_LEVEL + 1 and groupe > 42 and h > 800:
+			return pose.call(PropMeshes.Kind.GRASS if h < 885 else PropMeshes.Kind.FLOWER, 1.25 if h < 885 else 1.1)
 		if col.x == WS.SEA_LEVEL + 2 and h > 978:
 			return pose.call(PropMeshes.Kind.FLOWER, 0.9)
 		return []
@@ -394,6 +420,10 @@ func regler_environnement(env: Environment, soleil: DirectionalLight3D) -> void:
 	soleil.shadow_bias = 0.08
 	soleil.shadow_blur = 1.6
 	soleil.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	# Une maison ou un arbre seul garde son ombre au loin : sans elle, il flotte.
+	soleil.directional_shadow_max_distance = reglage("portee_ombres")
+	soleil.directional_shadow_split_1 = OMBRE_PRES / float(reglage("portee_ombres"))
+	soleil.directional_shadow_fade_start = 0.88
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.tonemap_exposure = 1.0
 	env.ssao_enabled = false
@@ -469,6 +499,8 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 		ciel.moon.shadow_blur = 2.2
 		ciel.moon.directional_shadow_mode = ciel.sun.directional_shadow_mode
 		ciel.moon.directional_shadow_max_distance = ciel.sun.directional_shadow_max_distance
+		ciel.moon.directional_shadow_split_1 = ciel.sun.directional_shadow_split_1
+		ciel.moon.directional_shadow_fade_start = ciel.sun.directional_shadow_fade_start
 	var pose := func(nom: String, v: Vector3, a: float) -> void:
 		RenderingServer.global_shader_parameter_set(nom, Vector4(v.x, v.y, v.z, a))
 	pose.call("peint_ombre", r[2], 1.0)
@@ -539,6 +571,15 @@ func preparer_scene(jeu: Node) -> void:
 	filon.matiere_contact = _contact()
 	filon.matiere_sol = matiere_relief()
 	jeu.add_child(filon)
+	greve = Greve.new()
+	greve.name = "Greve"
+	greve.world = jeu.world
+	greve.player = jeu.local_player
+	greve.filon = filon
+	greve.matiere = peinte("greve", "roche", {"mousse": 0.0})
+	greve.matiere_etoffe = peinte("etoffe", "etoffe")
+	greve.matiere_contact = _contact()
+	jeu.add_child(greve)
 	halte = Halte.new()
 	halte.name = "Halte"
 	halte.allure = self
@@ -550,12 +591,13 @@ func preparer_scene(jeu: Node) -> void:
 	halte.matiere_vegetal = matiere_vegetaux()
 	halte.matiere_fleur = prairie.matiere_grandes
 	halte.matiere_contact = _contact()
+	halte.matiere_seuil = peinte("seuil", "seuil")
 	halte.fougere = garde("fougere", _fougere)
 	halte.fleur = Prairie.grande_fleur()
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, filon.matiere, matiere_habillage()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, filon.matiere, greve.matiere, matiere_habillage()]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()
@@ -574,7 +616,7 @@ func preparer_scene(jeu: Node) -> void:
 
 
 func prete() -> bool:
-	return carte != null and carte.prete() and lointain.pret() and _tache_ciel < 0 and filon.pret() and halte.prete() \
+	return carte != null and carte.prete() and lointain.pret() and _tache_ciel < 0 and filon.pret() and halte.prete() and greve.prete() \
 		and (_habit == null or _habit.pret())
 
 
@@ -658,7 +700,8 @@ func _vol() -> void:
 	oiseaux.position = Vector3(at.x, maxf(shape.surface_height(floori(at.x), floori(at.y)), WS.SEA_LEVEL) + 26.0, at.y)
 
 
-## Radeaux et rames : l'eau s'ourle d'écume autour d'eux (eau.gdshader).
+## Radeaux et rames : l'eau s'ourle d'écume autour d'eux (eau.gdshader), le
+## sable garde leur ombre (relief.gdshader).
 func _flotteurs() -> void:
 	if _jeu == null or not is_instance_valid(_jeu):
 		return
@@ -694,15 +737,17 @@ func _flotteurs() -> void:
 	var n_r := r.size()
 	var n_p := perches.size()
 	var eau: ShaderMaterial = matiere_eau()
+	var sol: ShaderMaterial = matiere_relief()
 	if n_r == 0 and n_p == 0 and int(eau.get_meta("flotteurs", 0)) == 0:
 		return
 	eau.set_meta("flotteurs", n_r + n_p)
 	r.resize(4)
 	tailles.resize(4)
 	perches.resize(4)
-	eau.set_shader_parameter("radeaux", r)
-	eau.set_shader_parameter("radeaux_taille", tailles)
-	eau.set_shader_parameter("nombre_radeaux", n_r)
+	for m: ShaderMaterial in [eau, sol]: # tiré au bord, il pose aussi son ombre sur le sable
+		m.set_shader_parameter("radeaux", r)
+		m.set_shader_parameter("radeaux_taille", tailles)
+		m.set_shader_parameter("nombre_radeaux", n_r)
 	eau.set_shader_parameter("perches", perches)
 	eau.set_shader_parameter("nombre_perches", n_p)
 

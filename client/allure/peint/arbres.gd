@@ -31,51 +31,30 @@ static func essence(sorte: int, variante: int, detail: int, part := 1.0) -> Arra
 	return a.maillage()
 
 
-## Corniche d'un arbre de paroi : un ressaut de la falaise, large et peu
-## saillant, dont le dessous rentre aussitôt dans la roche (vide vers +x, paroi
-## vers -x, où tout est enfoui). Un tapis d'herbe dessus ; le tronc est planté
-## dedans.
-static func corniche() -> ArrayMesh:
+## Arbuste de paroi (vide vers +x, roche vers -x) : une souche tordue sort de la
+## roche, se couche vers le vide puis se redresse, et porte sa couronne là où
+## l'arbre a ses feuilles ; plus bas, des touffes s'appuient à la paroi. Rien
+## n'est posé dessous : ni tablette, ni terre.
+static func de_paroi(loin: bool) -> ArrayMesh:
 	var a := ArbreMesh.new(911)
-	var g := a.rng
-	const N := 9
-	var roche := Color("a08c80").srgb_to_linear()
-	var vert := Color("6f8d42").srgb_to_linear()
-	# Le long de la paroi : lèvre, ventre et pied du ressaut.
-	var fond: Array[Vector3] = []
-	var levre: Array[Vector3] = []
-	var ventre: Array[Vector3] = []
-	var pied: Array[Vector3] = []
-	for i in N:
-		var u := lerpf(-1.0, 1.0, float(i) / (N - 1))
-		var large := sqrt(maxf(0.0, 1.0 - u * u * 0.96)) * g.randf_range(0.84, 1.10)
-		var z := u * 2.5
-		fond.append(Vector3(-2.2, 0.55, z))
-		levre.append(Vector3(-0.75 + 1.65 * large, -0.10 - 0.30 * u * u + g.randf_range(-0.07, 0.07), z))
-		ventre.append(Vector3(-0.95 + 1.55 * large, -0.10 - 0.62 * large - 0.30 * u * u, z * 0.97))
-		pied.append(Vector3(-2.4, -0.5 - 2.6 * large + g.randf_range(-0.3, 0.3), z * 0.86))
-	var face := func(q: Array, c: Color, ton: float, brin: float, vers: Vector3) -> void:
-		var n: Vector3 = ((q[1] as Vector3) - q[0]).cross((q[2] as Vector3) - q[0])
-		for v: int in ([0, 2, 1] if n.dot(vers) > 0.0 else [0, 1, 2]):
-			a._sommet(q[v], (n.normalized() * signf(n.dot(vers))).lerp(vers.normalized(), 0.35).normalized(),
-				Color(c.r * ton, c.g * ton, c.b * ton, brin), Vector2(0.0, 0.5))
-	for i in N - 1:
-		for q: Array in [[fond[i], levre[i], levre[i + 1]], [fond[i], levre[i + 1], fond[i + 1]]]:
-			face.call(q, vert, 1.0, 1.0, Vector3(0.25, 1.0, 0.0))
-		# L'herbe retombe en festons sur la lèvre.
-		var bas := (levre[i] + levre[i + 1]) * 0.5 + Vector3(0.05, -g.randf_range(0.16, 0.36), 0.0)
-		face.call([levre[i], bas, levre[i + 1]], vert, 0.86, 1.0, Vector3(1.0, 0.5, 0.0))
-		for q: Array in [[levre[i], ventre[i], ventre[i + 1]], [levre[i], ventre[i + 1], levre[i + 1]]]:
-			face.call(q, roche, 1.0, 0.0, Vector3(1.0, 0.1, 0.0))
-		for q: Array in [[ventre[i], pied[i], pied[i + 1]], [ventre[i], pied[i + 1], ventre[i + 1]]]:
-			face.call(q, roche, 0.80, 0.0, Vector3(1.0, -0.7, 0.0))
-	# Quelques brins au bord du vide.
-	for k in 12:
-		var i := g.randi_range(1, N - 2)
-		var o := levre[i].lerp(fond[i], g.randf_range(0.05, 0.45)) + Vector3(0, 0, g.randf_range(-0.25, 0.25))
-		var cote := Vector3(0.0, 0.0, 0.05)
-		for v: Vector3 in [o - cote, o + Vector3(g.randf_range(0.05, 0.25), g.randf_range(0.28, 0.55), 0), o + cote]:
-			a._sommet(v, Vector3(0.4, 1.0, 0.0).normalized(), Color(vert.r, vert.g, vert.b, 1.0), Vector2(clampf(v.y, 0.0, 0.6), 0.75))
+	a.set_meta("detail", LOIN if loin else PRES)
+	a.set_meta("part", 1.0)
+	var bois := Color("7d6455")
+	var pans := 4 if loin else 7
+	_tronc(a, [Vector3(-1.30, -0.10, 0.10), Vector3(-0.30, 0.75, 0.05), Vector3(0.42, 1.55, -0.12), Vector3(0.52, 2.70, 0.06), Vector3(0.30, 4.40, 0.10)],
+		[0.46, 0.36, 0.27, 0.20, 0.09], pans, bois, 0)
+	if not loin: # deux racines mordent la roche, une branche tend vers le vide
+		a.tige([Vector3(-0.25, 0.80, 0.05), Vector3(-0.35, 0.35, 0.55), Vector3(-0.90, -0.45, 0.95)], [0.20, 0.14, 0.04], 5, bois)
+		a.tige([Vector3(-0.25, 0.75, 0.0), Vector3(-0.30, 0.10, -0.50), Vector3(-0.85, -0.80, -0.75)], [0.18, 0.12, 0.04], 5, bois)
+		a.tige([Vector3(0.45, 2.05, 0.0), Vector3(0.95, 2.70, -0.60), Vector3(1.25, 3.30, -1.10)], [0.13, 0.09, 0.05], 5, bois)
+	a.boule(Vector3(0.30, 4.45, 0.10), Vector3(1.75, 1.10, 1.95))
+	a.boule(Vector3(-0.10, 5.30, 0.55), Vector3(1.25, 0.80, 1.35))
+	a.boule(Vector3(0.95, 3.65, -1.15), Vector3(1.15, 0.78, 1.10))
+	a.boule(Vector3(0.70, 3.55, 1.35), Vector3(1.10, 0.72, 1.05))
+	a.boule(Vector3(-0.95, 3.10, 0.75), Vector3(1.05, 0.90, 1.05))
+	a.boule(Vector3(-0.75, 1.55, -1.05), Vector3(0.85, 0.62, 0.95))
+	a.boule(Vector3(-0.55, 0.70, 1.05), Vector3(0.70, 0.46, 0.80))
+	_feuillage(a, 0 if loin else 1, Color("6f9550"), 0.46, 0.8, 6 if loin else 20, 1.05 if loin else 0.70, 0.25)
 	return a.maillage()
 
 
