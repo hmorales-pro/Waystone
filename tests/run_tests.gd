@@ -299,6 +299,7 @@ func _run() -> void:
 		_test_waystone_beams_styles)
 	await _test_async("carnet à l'écran : défilement (onglet, entrée, Page↑ ↓), tampons sur une colonne", _test_journal_panel_scroll)
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
+	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
@@ -14754,6 +14755,9 @@ func _test_faint_helm_and_emote(sp: ServerPlayer, ground: Vector3) -> void:
 
 # --- Tests d'intégration : une vraie partie solo ------------------------------------
 
+## Temps laissé à une partie refusée pour revenir au menu (ms).
+const MENU_RETURN_MS := 30000
+
 var _game: Node
 var _session: Node
 
@@ -15044,6 +15048,43 @@ static func _forbidden_words(texts: PackedStringArray) -> PackedStringArray:
 		if pv.search(t) != null:
 			out.append("PV")
 	return out
+
+
+## Le serveur refuse l'entrée (WelcomeLink.receive_join_refused) : la scène de
+## partie rend la main au menu, qui dit pourquoi, au lieu de laisser le joueur
+## devant un monde vide. Ici son fichier est coupé ; un invité refusé (pseudo
+## pris…) passe par le même chemin.
+func _test_solo_join_refused() -> void:
+	_cleanup_test_world()
+	_session = root.get_node("Session")
+	var nick: String = _session.get_nickname()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	var key := Nickname.key_of(nick)
+	var path := save.get_dir().path_join(WorldSave.player_file(key))
+	save.store_player(key, {"inventory": {"1": 40}})
+	var cut := FileAccess.open(path, FileAccess.WRITE)
+	cut.store_string('{"inventory": {"1": 4')
+	cut.close()
+	_session.start_solo(TEST_WORLD, TEST_SEED, WS.RULES_DEFAULT, false, _beast_overrides(false))
+	_game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(_game)
+	current_scene = _game # le menu la remplace, comme en jeu
+	var start := Time.get_ticks_msec()
+	while (current_scene == null or current_scene == _game or not current_scene.is_node_ready()) \
+			and Time.get_ticks_msec() - start < MENU_RETURN_MS:
+		await process_frame
+	var back := current_scene != null and current_scene != _game and current_scene.scene_file_path == "res://scenes/main.tscn"
+	check(back, "entrée refusée : retour au menu")
+	if not back:
+		current_scene = null
+		_stop_game()
+		return
+	_game = null # libérée par le changement de scène
+	var said: String = (current_scene.get_node("%Status") as Label).text
+	check(said.begins_with("La sauvegarde de « %s » sur ce monde est illisible" % nick), "le menu dit pourquoi : « %s »" % said)
+	check(FileAccess.get_file_as_string(path) == '{"inventory": {"1": 4', "et le fichier du joueur est resté tel quel")
+	unload_current_scene()
+	_session.stop()
 
 
 func _test_solo_spawn() -> void:
