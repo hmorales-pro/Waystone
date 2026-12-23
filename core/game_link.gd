@@ -9,8 +9,13 @@ extends Node
 ## Nouveau message, ou message modifié : ici d'abord, puis dans scenes/game.gd
 ## et dans la liste figée du test (GAME_MESSAGES, tests/run_tests.gd), et
 ## WS.PROTOCOL_VERSION +1. Godot numérote les messages d'un nœud par ordre
-## alphabétique : un nom ajouté ou retiré en décale d'autres. Un message au
-## mauvais nombre d'arguments est ignoré sans rien dire.
+## alphabétique : un nom ajouté ou retiré en décale d'autres.
+##
+## Entre deux versions qui ne déclarent pas les mêmes arguments : un message au
+## mauvais nombre d'arguments ne fait rien dans le jeu ni à l'écran, seul le
+## journal de celui qui le reçoit a une ligne « ERROR: RPC - … Method expected ».
+## Un argument facultatif ajouté d'un seul côté, ou deux arguments de même type
+## échangés, passent sans aucune ligne : rien ne le montre, d'où le +1.
 
 
 # --- Entrée dans un monde ------------------------------------------------------------

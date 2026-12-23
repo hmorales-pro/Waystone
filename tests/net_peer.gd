@@ -895,9 +895,10 @@ func _run_client() -> void:
 		return _fail("offrande mal retirée (%d au lieu de %d)" % [_game.inventory.get_count(offer_id), have - stone.amount])
 	if not await _wait_notification(WaystoneKeeper.LIT_SELF, offer_mark):
 		return _fail("pas de message « %s »" % WaystoneKeeper.LIT_SELF)
+	# Le fragment, puis « Première lueur » : deux messages, dans cet ordre.
 	t0 = Time.get_ticks_msec()
-	while (not _game.journal.has(Journal.FRAGMENTS, lit_stone.fragment) or world.get_block(stone.top()) != Blocks.WAYSTONE_LIT) \
-			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while (not _game.journal.has(Journal.FRAGMENTS, lit_stone.fragment) or not _game.journal.has(Journal.ETAPES, Journal.FIRST_STONE) \
+			or world.get_block(stone.top()) != Blocks.WAYSTONE_LIT) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	if not _game.journal.has(Journal.FRAGMENTS, lit_stone.fragment) or not _game.journal.has(Journal.ETAPES, Journal.FIRST_STONE):
 		return _fail("fragment ou « Première lueur » absents du carnet du client")
@@ -937,12 +938,17 @@ func _run_client() -> void:
 	while world.get_block(totem) != Blocks.AIR:
 		totem += Vector3i.UP
 	_game.server.request_place.rpc_id(WS.SERVER_PEER_ID, totem, Blocks.TOTEM, player.global_position)
+	# Deux messages, dans cet ordre : la base (receive_base), puis son point de
+	# réapparition (receive_home), parfois lu à une image suivante.
 	t0 = Time.get_ticks_msec()
-	while _base_of(CLIENT_NICK).is_empty() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while (_base_of(CLIENT_NICK).is_empty() or _game.home_base != int(_base_of(CLIENT_NICK)["id"])) \
+			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	var own := _base_of(CLIENT_NICK)
-	if own.is_empty() or _game.home_base != int(own["id"]):
-		return _fail("base du client non fondée (ou pas son point de réapparition)")
+	if own.is_empty():
+		return _fail("base du client non fondée")
+	if _game.home_base != int(own["id"]):
+		return _fail("la base du client (n° %d) n'est pas devenue son point de réapparition (n° %d)" % [int(own["id"]), _game.home_base])
 	_log("base du client fondée : « %s »" % own["name"])
 	player.go_home()
 	t0 = Time.get_ticks_msec()
@@ -1686,7 +1692,8 @@ func _client_walk(player: Player) -> bool:
 		_fail("présent après l'approche au pas : %d %s, encore prêt %s, méfiante %s, messages %s"
 			% [inventory.get_item(item), item, v.has_gift(), v.is_wary(), _notice_log.slice(mark)])
 		return false
-	if not (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL):
+	# Le geste est noté après le message du présent.
+	if not await _until(player, func() -> bool: return (_game.journal as Journal).has(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL)):
 		_fail("« Approcher une bête » absent du carnet du client")
 		return false
 	# Au carnet (étape 9) : l'espèce avec sa contrée, « vue d'abord par… »,

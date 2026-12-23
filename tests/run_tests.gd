@@ -60,39 +60,42 @@ const BODY_DROP_MIN_DISTANCE := 12
 ## zone de la Pierre-Mère).
 const BODY_BASE_OFFSET := 33
 ## Messages du serveur vers un joueur (GameLink), tels que Godot les règle :
-## « nom(types) : mode, appel chez soi, fiabilité, canal », dans l'ordre où il
-## les numérote. Une ligne ajoutée, retirée ou changée ici change ce que deux
-## versions du jeu se disent : WS.PROTOCOL_VERSION +1.
+## « nom(argument: type) : mode, appel chez soi, fiabilité, canal », dans
+## l'ordre où il les numérote. Une ligne ajoutée, retirée ou changée ici change
+## ce que deux versions du jeu se disent : WS.PROTOCOL_VERSION +1. Les noms des
+## arguments ne passent pas sur le réseau, ils disent leur ordre (deux textes
+## échangés ne se voient pas aux types) : renommer sans rien échanger ne
+## demande pas de +1.
 const GAME_MESSAGES: Array[String] = [
-	"receive_animals_state(PackedByteArray) : authority, call_local, unreliable_ordered, 1",
-	"receive_base(Dictionary) : authority, call_local, reliable, 0",
-	"receive_base_removed(int) : authority, call_local, reliable, 0",
-	"receive_block_change(Vector3i, int) : authority, call_remote, reliable, 0",
-	"receive_body(Dictionary) : authority, call_local, reliable, 0",
-	"receive_discovery(String, String, String, int) : authority, call_local, reliable, 0",
-	"receive_drive_status(int) : authority, call_local, reliable, 0",
-	"receive_fainted(Vector3, String, Vector3) : authority, call_local, reliable, 0",
+	"receive_animals_state(data: PackedByteArray) : authority, call_local, unreliable_ordered, 1",
+	"receive_base(data: Dictionary) : authority, call_local, reliable, 0",
+	"receive_base_removed(base_id: int) : authority, call_local, reliable, 0",
+	"receive_block_change(pos: Vector3i, block_id: int) : authority, call_remote, reliable, 0",
+	"receive_body(state: Dictionary) : authority, call_local, reliable, 0",
+	"receive_discovery(category: String, key: String, by: String, day: int) : authority, call_local, reliable, 0",
+	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
+	"receive_fainted(home: Vector3, base_name: String, where: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_hello(Dictionary) : authority, call_local, reliable, 0",
-	"receive_home(int) : authority, call_local, reliable, 0",
-	"receive_inventory(Dictionary) : authority, call_local, reliable, 0",
-	"receive_join_refused(String) : authority, call_local, reliable, 0",
-	"receive_journal(Dictionary) : authority, call_local, reliable, 0",
-	"receive_journal_entry(String, String, Dictionary) : authority, call_local, reliable, 0",
-	"receive_journal_fact(String, String, String, int) : authority, call_local, reliable, 0",
-	"receive_message(String) : authority, call_local, reliable, 0",
-	"receive_mother(Dictionary, String) : authority, call_local, reliable, 0",
-	"receive_player_emote(int, String) : authority, call_local, reliable, 0",
-	"receive_player_gesture(int, int) : authority, call_local, unreliable, 0",
-	"receive_player_joined(Dictionary) : authority, call_local, reliable, 0",
-	"receive_player_left(int) : authority, call_local, reliable, 0",
-	"receive_players_state(Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_raft_placed(Array, String) : authority, call_local, reliable, 0",
-	"receive_rafts_state(Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_teleport(Vector3) : authority, call_local, reliable, 0",
-	"receive_time(float) : authority, call_local, unreliable_ordered, 0",
-	"receive_waystone(Dictionary, String) : authority, call_local, reliable, 0",
-	"receive_world_info(Dictionary) : authority, call_local, reliable, 0",
+	"receive_hello(info: Dictionary) : authority, call_local, reliable, 0",
+	"receive_home(base_id: int) : authority, call_local, reliable, 0",
+	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
+	"receive_join_refused(reason: String) : authority, call_local, reliable, 0",
+	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
+	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
+	"receive_journal_fact(cat: String, key: String, fact: String, day: int) : authority, call_local, reliable, 0",
+	"receive_message(text: String) : authority, call_local, reliable, 0",
+	"receive_mother(state: Dictionary, event: String) : authority, call_local, reliable, 0",
+	"receive_player_emote(peer_id: int, key: String) : authority, call_local, reliable, 0",
+	"receive_player_gesture(peer_id: int, gesture: int) : authority, call_local, unreliable, 0",
+	"receive_player_joined(entry: Dictionary) : authority, call_local, reliable, 0",
+	"receive_player_left(peer_id: int) : authority, call_local, reliable, 0",
+	"receive_players_state(states: Array) : authority, call_local, unreliable_ordered, 0",
+	"receive_raft_placed(state: Array, owner_name: String) : authority, call_local, reliable, 0",
+	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
+	"receive_teleport(pos: Vector3) : authority, call_local, reliable, 0",
+	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
+	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
 ]
 
 var _failures := 0
@@ -10440,25 +10443,26 @@ func _test_game_link() -> void:
 
 
 ## Les messages d'un script, au format de GAME_MESSAGES, d'après le réglage
-## réseau que Godot en retient (hérité compris), rangés par nom.
+## réseau que Godot en retient (hérité compris), rangés par nom. Le « _ » d'un
+## argument sans usage (tous, dans GameLink) n'est pas compté dans son nom.
 func _rpc_rows(script: GDScript) -> Array[String]:
 	var modes := {MultiplayerAPI.RPC_MODE_AUTHORITY: "authority", MultiplayerAPI.RPC_MODE_ANY_PEER: "any_peer"}
 	var transfers := {MultiplayerPeer.TRANSFER_MODE_RELIABLE: "reliable", MultiplayerPeer.TRANSFER_MODE_UNRELIABLE: "unreliable",
 		MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED: "unreliable_ordered"}
 	var config: Dictionary = script.get_rpc_config()
-	var types := {}
+	var arguments := {}
 	for method: Dictionary in script.get_script_method_list():
 		var args := PackedStringArray()
 		for arg: Dictionary in method["args"]:
-			args.append(type_string(arg["type"]))
-		if not types.has(method["name"]): # le script lui-même d'abord, puis sa base
-			types[method["name"]] = ", ".join(args)
+			args.append("%s: %s" % [str(arg["name"]).trim_prefix("_"), type_string(arg["type"])])
+		if not arguments.has(method["name"]): # le script lui-même d'abord, puis sa base
+			arguments[method["name"]] = ", ".join(args)
 	var names := config.keys().map(func(key: StringName) -> String: return String(key))
 	names.sort()
 	var rows: Array[String] = []
 	for key: String in names:
 		var c: Dictionary = config[StringName(key)]
-		rows.append("%s(%s) : %s, %s, %s, %d" % [key, types[key], modes.get(c["rpc_mode"], "?"),
+		rows.append("%s(%s) : %s, %s, %s, %d" % [key, arguments[key], modes.get(c["rpc_mode"], "?"),
 			"call_local" if c["call_local"] else "call_remote", transfers.get(c["transfer_mode"], "?"), c.get("channel", 0)])
 	return rows
 
