@@ -1,41 +1,78 @@
 extends SceneTree
-## ESSAI : écart entre la surface montrée et la grille, sur 60 000 points de terre.
+## Écart entre le sol montré (relief sans cubes, ShownGround) et la grille, sur
+## POINTS points de terre : règle WS.SHOWN_GAP. Puis ce qui dépasse du pont d'un
+## radeau amené contre une rive, là où le serveur le laisse aller.
+##   godot --headless --path . -s tools/ecart.gd
+
+const POINTS := 5000
+const RAFTS := 400
+
+
 func _initialize() -> void:
-	ReliefMesh.prepare()
+	ShownGround.prepare_tables()
 	var shape := WorldShape.new(123456789)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var n := 0
-	var below := []
-	var none := 0
-	var near := 0
+	_gaps(shape, rng)
+	_rafts(shape, rng)
+	quit()
+
+
+func _gaps(shape: WorldShape, rng: RandomNumberGenerator) -> void:
 	var diff := []
 	var slope := []
-	while n < 60000:
+	while diff.size() < POINTS:
 		var x := rng.randf_range(40.0, 2000.0)
 		var z := rng.randf_range(40.0, 2000.0)
 		var h := shape.surface_height(floori(x), floori(z))
 		if h < WS.SEA_LEVEL:
 			continue
-		n += 1
-		var y := ReliefMesh.surface_y(shape, x, z)
+		var y := ShownGround.surface_y(shape, x, z)
 		diff.append(y - h)
-		var gx := ReliefMesh.surface_y(shape, x + 0.5, z) - ReliefMesh.surface_y(shape, x - 0.5, z)
-		var gz := ReliefMesh.surface_y(shape, x, z + 0.5) - ReliefMesh.surface_y(shape, x, z - 0.5)
+		var gx := ShownGround.surface_y(shape, x + 0.5, z) - ShownGround.surface_y(shape, x - 0.5, z)
+		var gz := ShownGround.surface_y(shape, x, z + 0.5) - ShownGround.surface_y(shape, x, z - 0.5)
 		slope.append(rad_to_deg(atan(Vector2(gx, gz).length())))
-		# Comme GameServer._support_at, sans eau ni modification.
-		var best := -INF
-		var top := floori(y + WS.BODY_EDGE_SINK)
-		for d: Vector2 in [Vector2.ZERO, Vector2(0.27, 0), Vector2(-0.27, 0), Vector2(0, 0.27), Vector2(0, -0.27)]:
-			best = maxf(best, minf(top, shape.surface_height(floori(x + d.x), floori(z + d.y))))
-		var gap := y - best
-		if gap > WS.BODY_NEAR_GROUND:
-			none += 1
-		if gap <= WS.BODY_GROUND_EPSILON:
-			near += 1
 	diff.sort()
 	slope.sort()
-	print("surface montrée - face du bloc : 1 %% %.2f, médiane %.2f, 99 %% %.2f, extrêmes %.2f / %.2f" % [diff[600], diff[30000], diff[59400], diff[0], diff[-1]])
-	print("pente : médiane %.0f°, 90 %% %.0f°, 95 %% %.0f°, 99 %% %.0f° ; plus de 45° : %.1f %%, plus de 58° : %.1f %%" % [slope[30000], slope[54000], slope[57000], slope[59400], 100.0 * (60000 - slope.bsearch(45.0)) / 60000, 100.0 * (60000 - slope.bsearch(58.0)) / 60000])
-	print("relevé des chutes tel quel : appui à 0,2 près %.1f %%, aucun appui à 1,5 : %.2f %%" % [100.0 * near / n, 100.0 * none / n])
-	quit()
+	var at := func(list: Array, part: float) -> float: return list[int(part * (POINTS - 1))]
+	print("sol montré moins face du bloc : 1 %% %.2f, médiane %.2f, 99 %% %.2f, extrêmes %.2f / %.2f"
+		% [at.call(diff, 0.01), at.call(diff, 0.5), at.call(diff, 0.99), diff[0], diff[-1]])
+	print("pente : médiane %.0f°, 90 %% %.0f°, 95 %% %.0f°, 99 %% %.0f° ; plus de %.0f° : %.1f %%" % [at.call(slope, 0.5),
+		at.call(slope, 0.9), at.call(slope, 0.95), at.call(slope, 0.99), WS.RELIEF_FLOOR_ANGLE,
+		100.0 * (POINTS - slope.bsearch(WS.RELIEF_FLOOR_ANGLE)) / POINTS])
+
+
+## Radeaux contre une rive : hauteur du sol montré au-dessus du pont, sous lui.
+func _rafts(shape: WorldShape, rng: RandomNumberGenerator) -> void:
+	var deck := Raft.float_height() + WS.RAFT_DECK_HEIGHT
+	var over := []
+	while over.size() < RAFTS:
+		var p := Vector3(rng.randf_range(40.0, 2000.0), 0.0, rng.randf_range(40.0, 2000.0))
+		var yaw := rng.randf() * TAU
+		var ahead := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var shore := p + ahead * 8.0
+		if not WorldShape.is_inside(floori(shore.x), floori(shore.z)) \
+				or shape.surface_height(floori(shore.x), floori(shore.z)) < WS.SEA_LEVEL or not _floats(shape, p, yaw):
+			continue
+		var n := 0
+		while n < 60 and _floats(shape, p + ahead * 0.1, yaw):
+			p += ahead * 0.1
+			n += 1
+		if n == 60:
+			continue
+		var top := -INF
+		for q in Raft.footprint(p, yaw):
+			top = maxf(top, ShownGround.surface_y(shape, q.x, q.y))
+		over.append(top - deck)
+	over.sort()
+	var above := RAFTS - over.bsearch(0.0)
+	print("radeau contre une rive : le sol montré dépasse du pont dans %.1f %% des cas ; médiane %.2f, 90 %% %.2f, 99 %% %.2f, au plus %.2f"
+		% [100.0 * above / RAFTS, over[RAFTS / 2], over[int(RAFTS * 0.9)], over[int(RAFTS * 0.99)], over[-1]])
+
+
+func _floats(shape: WorldShape, p: Vector3, yaw: float) -> bool:
+	for q in Raft.footprint(p, yaw):
+		if not WorldShape.is_inside(floori(q.x), floori(q.y)) \
+				or shape.surface_height(floori(q.x), floori(q.y)) >= WS.SEA_LEVEL:
+			return false
+	return true

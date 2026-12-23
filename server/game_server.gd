@@ -1289,6 +1289,9 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 ## WS.BODY_NEAR_GROUND en descendant à WS.BODY_NEAR_GROUND_SPEED au plus
 ## (amorti : le plus grand des blocs d'appui les plus hauts ; 1 si de l'eau
 ## le recouvre : on tombe dans l'eau). null : en l'air.
+## Le serveur ne sait pas si ce joueur marche sur les cubes ou sur le sol montré
+## (relief sans cubes) : les deux portent (_shown_support), et l'on garde celui
+## dont la face est la plus proche de ses pieds.
 func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var pos := p.position
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
@@ -1315,6 +1318,8 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 				wet = true
 			if not Blocks.is_solid(id):
 				continue
+			if Blocks.is_solid(world.get_block(cell + Vector3i.UP)):
+				break # recouvert : le long d'une paroi, pas dessus
 			var c := 1.0 if wet else Blocks.cushion_of(id)
 			if face > best_face + WS.BODY_FALL_TOLERANCE:
 				best_face = face
@@ -1322,9 +1327,38 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 			elif face >= best_face - WS.BODY_FALL_TOLERANCE:
 				cushion = maxf(cushion, c)
 			break
+	var shown := _shown_support(pos, vertical_speed)
+	if shown != null and (best_face == -INF or absf(shown.floor_y - pos.y) < absf(best_face - pos.y)):
+		return shown
 	if best_face == -INF:
 		return null
 	return Body.Support.new(best_face, cushion)
+
+
+## Appui du sol montré (World.foothold) sous les cinq points du pied, avec les
+## mêmes portées que _support_at ; de quoi, dans une pente, tenir compte du bas
+## arrondi du corps, qui la touche de côté (son point le plus bas est un peu
+## au-dessus d'elle). Une paroi presque droite (ShownGround.FLOOR_MIN_NORMAL) ne
+## porte pas : tomber le long d'elle, c'est tomber. null : rien.
+func _shown_support(pos: Vector3, vertical_speed: float) -> Body.Support:
+	var slow := vertical_speed >= -WS.BODY_NEAR_GROUND_SPEED
+	var best := -INF
+	var cushion := 0.0
+	for point: Vector2 in _foot_points(pos):
+		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
+		if f == null or f.normal.y < ShownGround.FLOOR_MIN_NORMAL:
+			continue
+		var reach := WS.BODY_NEAR_GROUND if slow \
+			else WS.BODY_GROUND_EPSILON + WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
+		if pos.y - f.y > reach:
+			continue
+		var c := 1.0 if world.get_block(f.cell + Vector3i.UP) == Blocks.WATER else Blocks.cushion_of(world.get_block(f.cell))
+		if f.y > best + WS.BODY_FALL_TOLERANCE:
+			best = f.y
+			cushion = c
+		elif f.y >= best - WS.BODY_FALL_TOLERANCE:
+			cushion = maxf(cushion, c)
+	return null if best == -INF else Body.Support.new(best, cushion)
 
 
 ## Amorti sous la position `pos` (plus bas d'une chute vue à la remontée) :
@@ -1577,10 +1611,20 @@ func _has_solid_neighbor(pos: Vector3i) -> bool:
 	return false
 
 
+## Vrai si le corps d'un joueur occupe la case `pos`. Le serveur ne sait pas si ce
+## joueur voit la grille ou le sol montré (relief sans cubes), dont les hauteurs
+## diffèrent un peu : il ne refuse que si la case est prise dans les deux
+## lectures (World.shift_to_grid). La même règle dans les deux affichages :
+## chacun la vérifie d'abord chez lui, dans la sienne.
 func _intersects_a_player(pos: Vector3i) -> bool:
 	var block := AABB(Vector3(pos), Vector3.ONE)
 	for id: int in players:
-		if players[id].body_aabb().intersects(block):
+		var p: ServerPlayer = players[id]
+		var box := p.body_aabb()
+		if not box.intersects(block):
+			continue
+		box.position.y += world.shift_to_grid(p.position)
+		if box.intersects(block):
 			return true
 	return false
 

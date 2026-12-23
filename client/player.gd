@@ -110,8 +110,8 @@ func _ready() -> void:
 	$CollisionShape3D.position.y = WS.PLAYER_HEIGHT / 2.0
 	interaction.player = self
 	if VisualSettings.relief():
-		floor_max_angle = deg_to_rad(58.0)
-		floor_snap_length = 0.45
+		floor_max_angle = deg_to_rad(WS.RELIEF_FLOOR_ANGLE)
+		floor_snap_length = WS.RELIEF_FLOOR_SNAP
 	avatar = Passeur.new()
 	avatar.name = "Passeur"
 	avatar.setup(Appearance.sanitize(appearance, nickname))
@@ -608,6 +608,9 @@ func _physics_process(delta: float) -> void:
 		# Pas de délai max : relâcher le joueur au-dessus du vide le ferait
 		# tomber sans fin.
 		if world != null and world.is_ready_for_play() and world.is_area_loaded(global_position):
+			_watch_ground()
+			# Le serveur place sur la grille ; le sol montré ici peut être plus haut.
+			_rise_to_ground(0.0)
 			waiting_for_terrain = false
 			if not _landed_once:
 				_landed_once = true
@@ -619,6 +622,11 @@ func _physics_process(delta: float) -> void:
 	var captured := keys_active() and not is_photo_mode() and not controls_paused()
 	if driving_raft != null:
 		_drive(captured, delta)
+		_report_position(delta)
+		return
+	if not _ground_can_be_touched():
+		# Figé, plutôt que de tomber à travers un sol pas encore calculé.
+		velocity = Vector3.ZERO
 		_report_position(delta)
 		return
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
@@ -649,8 +657,66 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
 
 	move_and_slide()
+	if world != null and world.relief != null and not flying and not in_water and not is_on_floor():
+		_rise_to_ground(WS.RELIEF_SUNK)
 	_keep_inside_world()
 	_report_position(delta)
+
+
+# --- Le sol montré (relief sans cubes) ---------------------------------------------
+
+## Vrai si le sol se touche là où l'on est (toujours, avec les cubes : le
+## terrain garde ses collisions tant qu'il est chargé). En vol ou sur un radeau,
+## on n'en a pas besoin.
+func _ground_can_be_touched() -> bool:
+	return world == null or world.relief == null or flying or world.relief.is_ready_at(global_position) \
+		or raft_under() != null
+
+
+func _watch_ground() -> void:
+	if not world.block_changed.is_connected(_on_block_changed):
+		world.block_changed.connect(_on_block_changed)
+	if world.relief != null and not world.relief.square_changed.is_connected(_on_square_changed):
+		world.relief.square_changed.connect(_on_square_changed)
+
+
+## Pieds dans le sol (ou dans un bloc) de plus de `more_than` blocs : remis sur
+## la place debout juste au-dessus (World.nearest_stand). Vrai s'ils ont bougé.
+## Jamais à travers du vide : un pont au-dessus de soi n'est pas un sol.
+func _rise_to_ground(more_than: float) -> bool:
+	if world == null or not world.is_ready_for_play():
+		return false
+	var feet := global_position
+	var stand := world.nearest_stand(feet)
+	var rise := stand - feet.y
+	if is_nan(stand) or rise <= more_than:
+		return false
+	if rise > WS.SHOWN_TOUCH and not (world.is_solid_seen(feet + Vector3(0.0, WS.SHOWN_TOUCH * 0.5, 0.0))
+			and world.is_solid_seen(feet + Vector3(0.0, rise * 0.5, 0.0))):
+		return false
+	global_position.y = stand
+	velocity.y = maxf(velocity.y, 0.0)
+	return true
+
+
+## Un bloc vient de se poser (ou de changer) dans la colonne des pieds : on se
+## tient dessus. On ne tombe pas ici : c'est l'affaire de la physique.
+func _on_block_changed(pos: Vector3i, _id: int) -> void:
+	if waiting_for_terrain or flying or driving_raft != null:
+		return
+	if body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
+		_rise_to_ground(WS.SHOWN_TOUCH)
+
+
+## Le sol montré a été refait après un changement tout près : il a pu monter sous
+## les pieds (le sol reprend sa grille autour d'un bloc posé, une falaise
+## entamée ses étages).
+func _on_square_changed(key: Vector2i) -> void:
+	if waiting_for_terrain or flying or driving_raft != null:
+		return
+	var here := ReliefView.key_of(floori(global_position.x), floori(global_position.z))
+	if maxi(absi(key.x - here.x), absi(key.y - here.y)) <= 1:
+		_rise_to_ground(WS.SHOWN_TOUCH)
 
 
 ## Vrai si le corps du joueur (à mi-hauteur) est dans l'eau.

@@ -1,6 +1,8 @@
 extends SceneTree
-## ESSAI : marche tout droit, en courant, sans sauter, dans 16 directions ;
-## puis vise, creuse, pose, et mesure le délai avant que le sol change.
+## Marche tout droit, en courant, sans sauter, dans 16 directions du départ, et
+## dit ce qui arrête le Passeur ; puis vise, creuse, pose, mesure le délai avant
+## que le sol change, descend dans un puits et suit une galerie.
+##   godot --headless --path . -s tools/marche.gd [-- --relief=0]
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -38,12 +40,18 @@ func _run() -> void:
 		Input.action_press("move_forward")
 		Input.action_press("sprint")
 		var top := a.y
+		var arret := ""
+		var prec := a
 		for i in 480: # 8 s
 			await physics_frame
 			if not p.is_on_floor():
 				air += 1
 			frames += 1
 			top = maxf(top, p.global_position.y)
+			if i % 30 == 29:
+				if arret == "" and Vector2(p.global_position.x - prec.x, p.global_position.z - prec.z).length() < 0.8:
+					arret = _obstacle(game, p, i)
+				prec = p.global_position
 			if rv != null and i % 20 == 0:
 				gaps = maxf(gaps, absf(p.global_position.y - ReliefMesh.surface_y(game.world.shape, p.global_position.x, p.global_position.z)))
 		Input.action_release("move_forward")
@@ -52,6 +60,7 @@ func _run() -> void:
 		dists.append(snappedf(l, 0.1))
 		climbs.append(snappedf(p.global_position.y - a.y, 0.1))
 		total += l
+		print("DIRECTION %d : %.1f blocs, dénivelé %.1f%s" % [d, l, p.global_position.y - a.y, arret])
 	print("MARCHE relief=%s : %.1f blocs en moyenne sur 60 possibles ; %s ; dénivelés %s ; en l'air %.1f %% ; écart max au sol calculé %.2f" % [rv != null, total / 16.0, dists, climbs, 100.0 * air / frames, gaps])
 	if rv != null:
 		print("RELIEF : %d carrés, %.2f ms en moyenne, %.2f ms au pire" % [rv.built, rv.usec_total / 1000.0 / rv.built, rv.usec_max / 1000.0])
@@ -105,6 +114,30 @@ func _run() -> void:
 	game.free()
 	_rm("user://saves/__marche")
 	quit()
+
+## Ce qui arrête la marche : contacts, pente, blocs autour ; et si la grille,
+## elle aussi, ferme le passage là (moins de deux cases libres au-dessus du sol).
+func _obstacle(game: Node, p: Player, i: int) -> String:
+	var t := "\n   arrêt à %.1f s en %s, sol=%s mur=%s eau=%s" % [i / 60.0, p.global_position, p.is_on_floor(), p.is_on_wall(), p.in_water]
+	for k in p.get_slide_collision_count():
+		var c := p.get_slide_collision(k)
+		t += "\n     contact %s normale %s (%.0f°) avec %s" % [c.get_position(), c.get_normal(), rad_to_deg(c.get_normal().angle_to(Vector3.UP)), c.get_collider()]
+	var av := -p.global_basis.z
+	for k in 4:
+		var q := p.global_position + av * (k * 0.5)
+		var x := floori(q.x)
+		var z := floori(q.z)
+		t += "\n     à %.1f : colonne %d (dessus %s), montré %.2f, bloc aux pieds %d, à la tête %d" % [k * 0.5, game.world.shape.surface_height(x, z), game.world.shape.column(x, z), ReliefMesh.surface_y(game.world.shape, q.x, q.z), game.world.get_block(Vector3i(x, floori(q.y + 0.1), z)), game.world.get_block(Vector3i(x, floori(q.y + 1.1), z))]
+	var shut := false
+	for k in range(1, 4):
+		var q := p.global_position + av * (k * 0.35)
+		for side: float in [-0.3, 0.0, 0.3]:
+			var r := q + p.global_basis.x * side
+			var y: int = game.world.shape.surface_height(floori(r.x), floori(r.z))
+			for up in 2:
+				shut = shut or Blocks.is_solid(game.world.get_block(Vector3i(floori(r.x), y + up, floori(r.z))))
+	return t + ("\n     => normal : un bloc ferme aussi le passage sur la grille" if shut else "\n     => INEXPLIQUÉ")
+
 
 func _rm(dir: String) -> void:
 	var abs_dir := ProjectSettings.globalize_path(dir)
