@@ -149,7 +149,7 @@ Sortir du look « Minecraft » : relief et blocs plus détaillés (arêtes adouc
 Plus, si le style est fini à temps : l'avatar mid-poly animé (sinon au début du jalon 8).
 
 ### Étape « relief sans cubes et allures »
-On creuse et on construit toujours en blocs, mais le sol ne montre plus de cubes : la même surface, coins déplacés (`world/shown_ground.gd`), devient des pentes. C'est l'affichage par défaut ; les cubes restent en repli (`--relief=0`, et d'office avec le moteur Compatibility). Ce qui se voit est rangé dans des « allures » (`client/allure/`), qui ne changent aucune règle.
+On creuse et on construit toujours en blocs, mais le sol ne montre plus de cubes : la même surface, coins déplacés (`world/shown_ground.gd`), devient des pentes. C'est l'affichage par défaut ; les cubes restent en repli (`--relief=0`, et d'office avec le moteur Compatibility). Ce qui se voit est rangé dans des « allures » (`client/allure/`), qui ne changent aucune règle. L'allure du jeu est « l'aventure peinte » (`client/allure/peint/`, par défaut) ; celle d'avant reste (`--allure=base`).
 Règle des collisions : le Passeur marche sur le sol qu'il voit ; blocs, serveur, zones, bêtes et sauvegardes restent sur la grille, à un demi-bloc près en terrain plat. Deux joueurs aux affichages différents jouent ensemble. Ni règle, ni bloc, ni génération, ni message, ni sauvegarde ne changent (`WORLDGEN_VERSION` et protocole inchangés par cette étape).
 
 ### Étape « sauvegardes sûres » (1,5 jour) — faite
