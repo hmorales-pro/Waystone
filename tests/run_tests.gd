@@ -7111,6 +7111,32 @@ func _as_rgba8(c: Color) -> Color:
 	return Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0), roundi(c.a * 255.0))
 
 
+## Met le Passeur, en vol au-dessus du sol, là où il vise la bête `v` à travers le
+## milieu d'une case vide, à 1,8 bloc de son œil : [la case], ou [] si un arbre ou
+## une autre bête gêne à toutes les places essayées.
+func _aim_through_a_cell(player: Player, v: AnimalView) -> Array[Vector3i]:
+	var size: Vector3 = v.def["size"]
+	var heart := v.position + Vector3.UP * size.y * 0.5
+	for lift: float in [1.2, 1.5, 0.9]:
+		for side in 8:
+			var away := (Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) + Vector3.UP * lift).normalized()
+			var cell := Vector3i((heart + away * (1.2 + maxf(size.x, size.z) * 0.5)).floor())
+			if _game.world.get_block(cell) != Blocks.AIR:
+				continue
+			var middle := Vector3(cell) + Vector3.ONE * 0.5
+			var eye := middle + (middle - heart).normalized() * 1.8
+			# Les pieds dans le sol, il serait repoussé et viserait ailleurs.
+			var feet := eye - Vector3.UP * WS.PLAYER_EYE_HEIGHT
+			if feet.y < _game.world.shown_floor(eye.x, eye.z, INF) + 0.3:
+				continue
+			_teleport(player, feet)
+			_look_toward(player, heart)
+			await _frames(4)
+			if player.interaction.beast() == v and player.head.global_position.distance_to(eye) < 0.02:
+				return [cell]
+	return []
+
+
 ## Partie solo, bêtes figées : le joueur vise une bête du bout du réticule, en
 ## approche la main (E), la frappe (clic gauche) ; aide, notices, geste. Un
 ## radeau est à portée de main tout du long : la bête passe avant sa barre. En
@@ -7167,28 +7193,24 @@ func _touch_a_beast(player: Player) -> void:
 	var half: float = (v.def["size"] as Vector3).y * 0.5
 	var to := (v.position + Vector3.UP * half - eye).normalized()
 	# Une pierre seule est arrondie par le relief sans cubes et n'emplit pas les
-	# coins de sa case : l'œil se met un peu plus haut, de quoi viser à travers
-	# le milieu de la case (planches ou pierre : la même visée).
+	# coins de sa case : le Passeur se met où il vise la bête à travers le milieu
+	# d'une case vide.
 	var stand := player.global_position
-	var cell := Vector3i((eye + to * 1.2).floor())
-	if cell.y + 0.5 < eye.y + to.y * 1.2:
-		cell += Vector3i.UP
-	var middle := Vector3(cell) + Vector3.ONE * 0.5
 	var heart := v.position + Vector3.UP * half
-	_teleport(player, stand + middle - (heart - middle).normalized() * 1.2 - eye)
-	_look_toward(player, heart)
-	await _frames(4)
-	check(interaction.beast() == v, "à travers la case encore vide, on la vise")
-	var before: int = _game.world.get_block(cell)
-	for id: int in [Blocks.STONE, Blocks.PLANKS]:
-		_game.world.apply_block_change(cell, id)
-		for wait: int in [3, 30]: # tout de suite, puis le sol montré refait
-			await _frames(wait)
-			check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null,
-				"un bloc devant elle la cache (%s, %d images)" % [Blocks.get_display_name(id), wait])
-		_game.world.apply_block_change(cell, before)
-		await _frames(3)
-		check(interaction.beast() == v, "le bloc parti, on la vise de nouveau (%s)" % Blocks.get_display_name(id))
+	var cells: Array[Vector3i] = await _aim_through_a_cell(player, v)
+	check(cells.size() == 1, "une place d'où la viser à travers une case vide (%s en %s)" % [named, v.position])
+	if cells.size() == 1:
+		var cell := cells[0]
+		var before: int = _game.world.get_block(cell)
+		for id: int in [Blocks.STONE, Blocks.PLANKS]:
+			_game.world.apply_block_change(cell, id)
+			for wait: int in [3, 30]: # tout de suite, puis le sol montré refait
+				await _frames(wait)
+				check(interaction.beast() == null and interaction.target == cell and not v.aimed and v.part("body").material_overlay == null,
+					"un bloc devant elle la cache (%s, %d images)" % [Blocks.get_display_name(id), wait])
+			_game.world.apply_block_change(cell, before)
+			await _frames(3)
+			check(interaction.beast() == v, "le bloc parti, on la vise de nouveau (%s)" % Blocks.get_display_name(id))
 	_teleport(player, stand)
 	_look_toward(player, heart)
 	await _frames(4)
@@ -15429,6 +15451,38 @@ func _test_solo_slopes() -> void:
 		world.apply_block_change(dug, was)
 	await _frames(2)
 	check(world.get_block(dug) == was and world.edits.get_edit_count() == edits_before, "bloc d'origine reposé : plus aucune modification à sauvegarder")
+
+	# Un bloc naturel posé se vise aussitôt, avant que le sol soit refait, même
+	# quand le cube d'un voisin, plus haut que le sol montré, est devant lui.
+	t0 = Time.get_ticks_msec()
+	while not rv.is_idle() and Time.get_ticks_msec() - t0 < 10000:
+		await process_frame
+	rv.set_process(false)
+	var masked := 0
+	var unseen := []
+	for dx: int in [-3, -2, 2, 3, 4, 5]:
+		var put := Vector3i(floori(land.x) + dx, 0, floori(land.z))
+		put.y = world.shape.surface_height(put.x, put.z)
+		if world.get_block(put) != Blocks.AIR:
+			continue
+		var middle := Vector3(put) + Vector3.ONE * 0.5
+		var eyes: Array[Vector3] = []
+		for side in 8:
+			for lift: float in [0.2, 0.5, 0.9]:
+				var away := (Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0) + Vector3.UP * lift).normalized()
+				if rv.aim(middle + away * 1.8, -away, 1.8).is_empty():
+					eyes.append(middle + away * 1.8)
+		world.apply_block_change(put, Blocks.DIRT)
+		for eye in eyes:
+			var dir := (middle - eye).normalized()
+			var on_grid := world.get_voxel_tool().raycast(eye, dir, 3.0, BlockLibrary.GRID_MASK)
+			masked += int(on_grid != null and on_grid.position != put)
+			var seen := rv.aim(eye, dir, 3.0)
+			if seen.is_empty() or seen["position"] != put or Vector3(seen["previous"] - put).dot(dir) >= 0.0:
+				unseen.append([put, eye, seen])
+		world.apply_block_change(put, Blocks.AIR)
+	rv.set_process(true)
+	check(masked > 0 and unseen.is_empty(), "un bloc de terre posé se vise aussitôt, du côté de l'œil (%d fois derrière un cube voisin, %s)" % [masked, unseen])
 
 	# Sauter et poser sous soi, dans la pente.
 	t0 = Time.get_ticks_msec()
