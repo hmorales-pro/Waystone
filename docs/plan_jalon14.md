@@ -927,7 +927,7 @@ Avec les autres jalons :
   - `request_pack_part` commence par `GameServer._admit`, comme toute demande : c'est là qu'elle est admise d'un
     joueur en arrivée, et de lui seul (plan du 13, §4.12) ;
   - `request_pack_part` prend sa ligne dans `RPC_LIMITS` (16 par seconde, réserve 32), et `receive_pack_part` se
-    déclare dans `GameLink` si ce fichier existe ;
+    déclare dans `GameLink` (`core/game_link.gd`, créé par le socle commun) ;
   - son envoi du monde en morceaux et l'envoi des packs restent deux messages (les packs d'abord, gardés sur le
     disque ; le monde ensuite, non gardé), mais le même modèle (l'invité demande chaque morceau) et le même
     régulateur de débit ;
