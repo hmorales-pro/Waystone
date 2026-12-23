@@ -9,6 +9,8 @@ signal setup_done
 signal block_changed(pos: Vector3i, block_id: int)
 
 var shape: WorldShape
+## Relief sans cubes (client, ReliefView), ou null.
+var relief: Node3D
 var edits := ChunkEdits.new()
 var _tool: VoxelTool
 ## Blocs modifiés alors que leur chunk n'était pas chargé : s'il était en cours
@@ -24,7 +26,7 @@ func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
 	generator = WorldGenerator.new(shape, edits)
 
 	var mesher_blocky := VoxelMesherBlocky.new()
-	mesher_blocky.library = BlockLibrary.get_shared_library()
+	mesher_blocky.library = BlockLibrary.get_world_library()
 	mesher = mesher_blocky
 
 	# Monde fini : rien n'est généré en dehors de ces bornes.
@@ -63,7 +65,7 @@ func standing_y(x: int, z: int) -> int:
 ## Vrai si le terrain autour de `pos` est chargé et maillé (collisions prêtes).
 func is_area_loaded(pos: Vector3, radius: int = 2) -> bool:
 	var r := Vector3(radius, radius, radius)
-	return is_area_meshed(AABB(pos - r, r * 2.0))
+	return is_area_meshed(AABB(pos - r, r * 2.0)) and (relief == null or relief.is_ready_at(pos))
 
 
 ## Vrai si le voxel est chargé en mémoire (on peut le lire et le modifier).

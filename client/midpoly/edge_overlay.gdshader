@@ -38,12 +38,18 @@ vec3 view_normal(vec2 uv) {
 	return normalize(texture(normal_texture, uv).xyz * 2.0 - 1.0);
 }
 
+// Rugosité 1 : terrain et feuillages des allures, sans arête soulignée (Godot
+// rend ici la rugosité dans l'alpha, déjà remise de 0 à 1).
+bool plain(vec2 uv) {
+	return texture(normal_texture, uv).a >= 0.985;
+}
+
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec3 p0 = view_pos(uv, INV_PROJECTION_MATRIX);
 	float dist = -p0.z;
 	float shade = 1.0;
-	if (dist < fade_distance) {
+	if (dist < fade_distance && !plain(uv)) {
 		vec3 n0 = view_normal(uv);
 		vec2 px = 1.0 / VIEWPORT_SIZE;
 		// Rayon d'échantillonnage : edge_width blocs, projetés à cette distance.
@@ -56,6 +62,11 @@ void fragment() {
 			vec2 suv = uv + dirs[i] * px * r;
 			vec3 pi = view_pos(suv, INV_PROJECTION_MATRIX);
 			vec3 ni = view_normal(suv);
+			// Bord d'un feuillage ou du sol (pixel mêlé par l'anticrénelage).
+			if (plain(suv)) {
+				convex = -100.0;
+				concave = -100.0;
+			}
 			vec3 d = pi - p0;
 			// Écart trop grand : une autre surface (silhouette), pas une arête.
 			if (length(d) > edge_width * 3.0 || dot(n0, ni) > normal_threshold) {

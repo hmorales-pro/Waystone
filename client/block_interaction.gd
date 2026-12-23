@@ -108,6 +108,7 @@ var _tend_wait := 0.0
 func _ready() -> void:
 	_highlight = MeshInstance3D.new()
 	_highlight.mesh = _make_box_lines()
+	_highlight.set_meta("mat", _highlight.mesh.surface_get_material(0))
 	_highlight.top_level = true
 	_highlight.visible = false
 	add_child(_highlight)
@@ -371,11 +372,22 @@ func _update_target() -> void:
 		var forward := -cam.global_transform.basis.z
 		var ray := aim_ray(cam.global_position, forward, eye)
 		var hit: VoxelRaycastResult = null
+		var ground := {}
 		if float(ray[1]) > 0.0:
-			hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
+			if world.relief != null:
+				ground = world.relief.aim(ray[0], forward, ray[1])
+				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1], 1)
+			else:
+				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
+		if not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
+			hit = null
+			if within_reach(eye, ground["position"]):
+				target = ground["position"]
+				target_place = ground["previous"]
 		if hit != null and within_reach(eye, hit.position):
 			target = hit.position
 			target_place = hit.previous_position
+		_shape_highlight(world, ground if hit == null else {})
 		aimed_beast = _beast_along(ray, forward, hit)
 		if aimed_beast != null:
 			target = null
@@ -384,6 +396,31 @@ func _update_target() -> void:
 	_highlight.visible = target != null
 	if target != null:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+
+
+## ESSAI : le contour suit les coins déplacés du bloc naturel visé.
+func _shape_highlight(world: World, ground: Dictionary) -> void:
+	if world.relief == null:
+		return
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _highlight.get_meta("mat"))
+	var c := []
+	for k in 8:
+		var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
+		if ground.is_empty() or target == null:
+			c.append(Vector3(o) * 1.004 - Vector3.ONE * 0.002)
+		else:
+			var r: ReliefMesh = ground["relief"]
+			var p := Vector3i(target) + o
+			c.append(r.corner(p.x - r.x0, p.y, p.z - r.z0) + Vector3(r.x0, 0.0, r.z0) - Vector3(target)
+				+ (Vector3(o) - Vector3.ONE * 0.5) * 0.03)
+	for k in 8:
+		for ax in 3:
+			if (k >> ax) & 1 == 0:
+				mesh.surface_add_vertex(c[k])
+				mesh.surface_add_vertex(c[k | (1 << ax)])
+	mesh.surface_end()
+	_highlight.mesh = mesh
 
 
 ## Bête sur le rayon de visée `ray` (aim_ray), devant le bloc touché `hit`

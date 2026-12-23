@@ -234,6 +234,7 @@ static func face_tiles(block_id: int) -> Dictionary:
 
 
 static var _shared_library: VoxelBlockyLibrary
+static var _world_library: VoxelBlockyLibrary
 static var _shared_materials: Array[Material] = []
 ## Matériaux des structures mobiles, calculés une fois et partagés par tous
 ## les radeaux (en style mid-poly, chaque copie suit aussi le jour et la nuit :
@@ -246,6 +247,19 @@ static func get_shared_library() -> VoxelBlockyLibrary:
 	if _shared_library == null:
 		_shared_library = build_library()
 	return _shared_library
+
+
+## Bibliothèque du terrain. Avec le relief sans cubes (VisualSettings.relief),
+## les blocs dessinés par une allure (sol, arbres, ouvrages) y sont invisibles :
+## leur cube ne sert plus qu'à la visée et aux collisions (sol : aucune
+## collision, ReliefView la porte). Le bloc en main, les icônes et les outils
+## gardent les cubes visibles de la bibliothèque partagée.
+static func get_world_library() -> VoxelBlockyLibrary:
+	if not VisualSettings.relief():
+		return get_shared_library()
+	if _world_library == null:
+		_world_library = build_library(true)
+	return _world_library
 
 
 ## Matériaux de la bibliothèque partagée, dans l'ordre des index de matériau
@@ -267,7 +281,8 @@ static func get_structure_materials() -> Array[Material]:
 	return _structure_materials
 
 
-static func build_library() -> VoxelBlockyLibrary:
+## `monde` : celle du terrain (voir get_world_library).
+static func build_library(monde := false) -> VoxelBlockyLibrary:
 	var atlas_image := build_atlas_image(VisualSettings.midpoly())
 	if VisualSettings.midpoly():
 		atlas_image.generate_mipmaps()
@@ -285,7 +300,7 @@ static func build_library() -> VoxelBlockyLibrary:
 		opaque = MidPolyStyle.terrain_material(atlas, params, 0.0, false)
 		emissive = MidPolyStyle.glow_material(atlas, params)
 		light = MidPolyStyle.light_block_material(atlas, params)
-		water = MidPolyStyle.water_material()
+		water = VisualSettings.allure().matiere_eau() if monde else MidPolyStyle.water_material()
 		if VisualSettings.props_enabled():
 			# Feuillage effacé près du joueur (des boules de feuillage le remplacent).
 			leaves = MidPolyStyle.terrain_material(atlas, params, 0.0, false, true)
@@ -301,13 +316,14 @@ static func build_library() -> VoxelBlockyLibrary:
 		var own_opaque: Material = leaves if look == Blocks.LOOK_FOLIAGE and leaves != null else opaque
 		# Blocs qui éclairent (lanterne, feu de camp) : leur propre matériau (halo).
 		var own_emissive := light if not Blocks.light_of(id).is_empty() else emissive
-		models.append(_make_model(id, own_opaque, water if look == Blocks.LOOK_LIQUID else transparent, own_emissive))
+		models.append(_make_model(id, own_opaque, water if look == Blocks.LOOK_LIQUID else transparent, own_emissive, monde))
 	lib.models = models
 	lib.bake()
 	return lib
 
 
-static func _make_model(id: int, opaque: Material, transparent: Material, emissive: Material) -> VoxelBlockyModel:
+static func _make_model(id: int, opaque: Material, transparent: Material, emissive: Material,
+		monde := false) -> VoxelBlockyModel:
 	if id == Blocks.AIR:
 		return VoxelBlockyModelEmpty.new()
 	var def := Blocks.get_def(id)
@@ -333,7 +349,29 @@ static func _make_model(id: int, opaque: Material, transparent: Material, emissi
 		# (collision_aabbs) servent, elles, au raycast de visée.
 		cube.set_mesh_collision_enabled(0, false)
 		cube.collision_aabbs = []
+	if monde and ReliefMesh.is_relief(id):
+		# Montré et touché par ReliefView ; le cube ne sert plus qu'à cacher les
+		# faces de ses voisins et au rayon de grille (masque 2).
+		cube.set_material_override(0, _void_material())
+		cube.set_mesh_collision_enabled(0, false)
+		cube.collision_mask = 2
+	elif monde and (id == Blocks.LEAVES or OuvrageMesh.DESSINES.has(id)):
+		# Montré par ForetView (arbres) ou OuvrageMesh, touché par son cube.
+		cube.set_material_override(0, _void_material())
+		if not OuvrageMesh.PLEINS.has(id):
+			cube.transparency_index = 2 # ne cache pas la face d'un voisin
 	return cube
+
+
+static var _void: ShaderMaterial
+
+
+static func _void_material() -> ShaderMaterial:
+	if _void == null:
+		_void = ShaderMaterial.new()
+		_void.shader = Shader.new()
+		_void.shader.code = "shader_type spatial;\nrender_mode unshaded, shadows_disabled;\nvoid vertex() { POSITION = vec4(0.0, 0.0, 2.0, 1.0); }\nvoid fragment() { discard; }\n"
+	return _void
 
 
 static func _make_material(atlas: Texture2D, transparent: bool) -> StandardMaterial3D:

@@ -22,6 +22,8 @@ const NIGHTFALL_TEXT := "La nuit tombe."
 @export var sun: DirectionalLight3D
 @export var moon: DirectionalLight3D
 @export var world_environment: WorldEnvironment
+## Allure qui reprend le ciel et la lumière après ce nœud (client/allure/), ou null.
+var allure: Allure
 
 ## Heure affichée, en jours écoulés (voir DayCycle).
 var time: float = WS.NEW_WORLD_TIME
@@ -106,6 +108,8 @@ func apply() -> void:
 		moon.visible = moon_energy > 0.0
 	if world_environment != null and world_environment.environment != null:
 		_apply_environment(world_environment.environment)
+		if allure != null:
+			allure.appliquer_heure(self, world_environment.environment)
 	_update_period(real)
 	_check_dawn()
 

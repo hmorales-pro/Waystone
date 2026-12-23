@@ -43,6 +43,10 @@ func build_mesh() -> Mesh:
 		return null
 	var lo := Vector3i(bounds.position)
 	var size := Vector3i(bounds.size)
+	if VisualSettings.relief():
+		var ouvrage := OuvrageMesh.new()
+		if ouvrage.construire_radeau(_blocks, size, VisualSettings.allure()):
+			return ouvrage.maillage(VisualSettings.allure())
 	# Le mesher demande une bordure d'une cellule vide autour des données.
 	var buffer := VoxelBuffer.new()
 	buffer.create(size.x + 2, size.y + 2, size.z + 2)

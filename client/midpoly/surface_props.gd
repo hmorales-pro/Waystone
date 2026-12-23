@@ -24,6 +24,8 @@ const Kind := PropMeshes.Kind
 ## Floats par instance dans le tampon d'un MultiMesh : transformation 3 × 4,
 ## puis donnée personnalisée (couleur de l'instance, luminosité).
 const FLOATS_PER_INSTANCE := 16
+## Dénivelé au plus d'un coin à l'autre d'une colonne qui porte une pierre.
+const STONE_SLOPE_MAX := 1.2
 ## Sortes dessinées seulement de près (props_small_visibility ; les arbres
 ## habillés jusqu'à props_tree_visibility, le reste props_medium_visibility :
 ## voir WS.QUALITY_PRESETS).
@@ -227,13 +229,14 @@ func _make_instances(kind: int, mesh_kind: int, buffer: PackedFloat32Array, begi
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = PropMeshes.get_mesh(mesh_kind)
+	mm.mesh = VisualSettings.allure().maillage_vegetal(mesh_kind) if VisualSettings.relief() else PropMeshes.get_mesh(mesh_kind)
 	mm.instance_count = buffer.size() / FLOATS_PER_INSTANCE
 	mm.buffer = buffer
 	var mmi := MultiMeshInstance3D.new()
 	mmi.set_meta("kind", kind)
 	mmi.multimesh = mm
-	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) else MidPolyStyle.props_material()
+	mmi.material_override = MidPolyStyle.dress_material() if DRESS_KINDS.has(kind) \
+		else (VisualSettings.allure().matiere_vegetaux() if VisualSettings.relief() else MidPolyStyle.props_material())
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # voir _set_chunk_shadows
 	mmi.visibility_range_begin = begin
 	mmi.visibility_range_end = end
@@ -368,11 +371,13 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 			cells[Vector2i(cx, cz)] = cell
 			if cell.w != 0:
 				trunks[Vector2i(cell.x, cell.y)] = true
-				if cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
+				if not VisualSettings.relief() and cell.x >= x0 and cell.x < x0 + WS.PROPS_CHUNK and cell.y >= z0 and cell.y < z0 + WS.PROPS_CHUNK:
 					_plan_tree(shape, edits, prop_seed, cell, out)
 	for z in range(z0, z0 + WS.PROPS_CHUNK):
 		for x in range(x0, x0 + WS.PROPS_CHUNK):
 			if trunks.has(Vector2i(x, z)):
+				continue
+			if VisualSettings.relief() and _semer(shape, edits, prop_seed, x, z, density, out):
 				continue
 			var p := plan_column(shape, edits, prop_seed, x, z, density)
 			if p.is_empty():
@@ -387,6 +392,39 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 	for kind: int in out:
 		out[kind] = PackedFloat32Array(out[kind])
 	return out
+
+
+## Décors de la colonne (x, z) choisis par l'allure (Allure.semer) ; faux si
+## elle garde la répartition de base. Mêmes conditions que plan_column.
+static func _semer(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x: int, z: int, density: int,
+		out: Dictionary) -> bool:
+	var allure := VisualSettings.allure()
+	if not allure.seme() or not WorldShape.is_inside(x, z):
+		return false
+	var col := shape.column(x, z)
+	if col.x < WS.SEA_LEVEL:
+		return false
+	var y0 := ReliefMesh._s(shape, x, z)
+	var y1 := ReliefMesh._s(shape, x + 1, z)
+	var y2 := ReliefMesh._s(shape, x, z + 1)
+	var y3 := ReliefMesh._s(shape, x + 1, z + 1)
+	var pente := 1.0 - Vector3(y0 + y2 - y1 - y3, 2.0, y0 + y1 - y2 - y3).normalized().y
+	var liste := allure.semer(x, z, col, pente, WorldFeatures.hash2(prop_seed, x, z))
+	var e := edits.get_block(Vector3i(x, col.x - 1, z))
+	var above := edits.get_block(Vector3i(x, col.x, z))
+	if above < 0:
+		above = shape.block_at(x, col.x, z)
+	if (e >= 0 and e != col.z) or above != Blocks.AIR:
+		return true
+	if density < WS.PER_MILLE and WorldFeatures.hash2(prop_seed + WS.PROPS_DENSITY_SALT, x, z) % WS.PER_MILLE >= density:
+		return true
+	for d: Dictionary in liste:
+		var fx := 0.5 + float(d.get("dx", 0.0))
+		var fz := 0.5 + float(d.get("dz", 0.0))
+		var y := lerpf(lerpf(y0, y1, fx), lerpf(y2, y3, fx), fz)
+		var b := Basis(Vector3.UP, float(d.get("angle", 0.0))).scaled(Vector3.ONE * float(d.get("echelle", 1.0)))
+		_append(out, d["kind"], Transform3D(b, Vector3(x + fx, y, z + fz)), d.get("couleur", Color(0, 0, 0, 1)))
+	return true
 
 
 ## Élément de la colonne (x, z) : {kind, transform, custom}, ou vide. Seulement
@@ -452,6 +490,10 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 				kind = Kind.ROCK
 	if kind < 0:
 		return {}
+	if VisualSettings.relief() and (kind == Kind.ROCK or kind == Kind.PEBBLES) \
+			and (absf(ReliefMesh._s(shape, x + 1, z + 1) - ReliefMesh._s(shape, x, z)) > STONE_SLOPE_MAX
+			or absf(ReliefMesh._s(shape, x + 1, z) - ReliefMesh._s(shape, x, z + 1)) > STONE_SLOPE_MAX):
+		return {} # une pierre ne tient pas dans une pente raide
 	custom.a = lerpf(WS.PROPS_BRIGHTNESS_MIN, WS.PROPS_BRIGHTNESS_MAX, float((r >> 13) & 0xFF) / 255.0)
 	var jx := (float((r >> 4) & 0xFF) / 255.0 - 0.5) * 2.0 * WS.PROPS_JITTER
 	var jz := (float((r >> 24) & 0x3F) / 63.0 - 0.5) * 2.0 * WS.PROPS_JITTER
@@ -459,7 +501,8 @@ static func plan_column(shape: WorldShape, edits: ChunkEdits, prop_seed: int, x:
 	var scale := lerpf(WS.PROPS_SCALE_MIN, WS.PROPS_SCALE_MAX, float((r >> 16) & 0xF) / 15.0)
 	var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
 	return {"kind": kind, "custom": custom,
-		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, h, z + 0.5 + jz))}
+		"transform": Transform3D(basis, Vector3(x + 0.5 + jx, ReliefMesh.surface_y(shape, x + 0.5 + jx, z + 0.5 + jz)
+			if VisualSettings.relief() else float(h), z + 0.5 + jz))}
 
 
 ## Arbre `cell` (WorldFeatures.tree_cell) : un pan de tronc par bloc de bois
@@ -474,6 +517,10 @@ static func _plan_tree(shape: WorldShape, edits: ChunkEdits, prop_seed: int, cel
 			continue
 		filled[pos] = Blocks.LOG
 		var t := Transform3D(Basis.IDENTITY, Vector3(cell.x + 0.5, y, cell.y + 0.5))
+		if y == cell.z and VisualSettings.relief():
+			# Le pied descend jusqu'au sol montré (plus bas que le bloc en pente).
+			var foot := minf(float(y), ReliefMesh.lowest_y(shape, cell.x, cell.y) - 0.1)
+			t = t.translated_local(Vector3(0.0, foot - y, 0.0)).scaled_local(Vector3(1.0, 1.0 + y - foot, 1.0))
 		_append(out, Kind.TRUNK_BASE if y == cell.z else Kind.TRUNK, t, Color(0.0, 0.0, 0.0, 1.0))
 	var r := WS.TREE_CROWN_RADIUS
 	for dz in range(-r, r + 1):
