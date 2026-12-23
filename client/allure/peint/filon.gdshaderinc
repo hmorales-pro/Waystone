@@ -4,12 +4,12 @@ const int FI_MAX = 12;
 uniform vec4 filon_points[12]; // tracé sous la terre : xyz, rayon
 uniform int filon_nombre = 0;
 
-const vec3 FI_BORD = vec3(0.150, 0.062, 0.030);
-const vec3 FI_CORPS = vec3(0.640, 0.300, 0.052);
-const vec3 FI_CRETE = vec3(1.000, 0.690, 0.230);
+const vec3 FI_BORD = vec3(0.130, 0.050, 0.022);
+const vec3 FI_CORPS = vec3(0.780, 0.360, 0.040);
+const vec3 FI_CRETE = vec3(1.000, 0.740, 0.200);
 const vec3 FI_TERNI_BORD = vec3(0.130, 0.090, 0.066);
-const vec3 FI_TERNI = vec3(0.330, 0.225, 0.110);
-const vec3 FI_TERNI_CRETE = vec3(0.560, 0.430, 0.235);
+const vec3 FI_TERNI = vec3(0.400, 0.255, 0.090);
+const vec3 FI_TERNI_CRETE = vec3(0.690, 0.500, 0.215);
 
 float fi_eveil(vec3 p) {
 	return al_eveil(p, 90.0, 14.0);
@@ -28,7 +28,7 @@ vec3 fi_couleur(float k, float eveil) {
 vec3 fi_lueur(vec3 p, float k, float eveil) {
 	vec2 q = al_pierre(p);
 	float onde = 0.80 + 0.20 * sin(q.x * 0.55 + TIME * 0.7);
-	return vec3(1.0, 0.56, 0.16) * smoothstep(0.35, 1.0, k) * eveil * onde * mix(0.16, 0.55, max(allure_heure.z, allure_heure.w * 0.5));
+	return vec3(1.0, 0.56, 0.16) * smoothstep(0.35, 1.0, k) * eveil * onde * mix(0.26, 0.62, max(allure_heure.z, allure_heure.w * 0.5));
 }
 
 // Filon dans la paroi d'un trou : là où le tracé souterrain la traverse.

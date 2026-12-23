@@ -24,10 +24,10 @@ const HEURES := [
 	[0.000, "bcd2ff", 0.46, "64789f", "50597a", "44608c", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
 	[0.200, "bcd2ff", 0.46, "687aa4", "545c7c", "4c6794", 0.0036, "a7a8c6", 0.45, "223a6a", "7287ad", "a5b4d6", "4c5e90"],
 	[0.245, "ffb888", 0.42, "9196c6", "8f7f8c", "b2b2d0", 0.0040, "ffc7a0", 0.90, "6c94cc", "f6d6c4", "ffe0cc", "9d99c4"],
-	[0.315, "ffdfae", 0.84, "a0aed6", "b0a392", "aecde6", 0.0030, "ffe9c4", 0.80, "5fafe0", "e9f0e2", "fff8ea", "b3c0e2"],
-	[0.500, "fff1d6", 0.84, "a5b5da", "b0ac98", "aed3ea", 0.0026, "fff3da", 0.40, "4ea3dd", "dcefef", "ffffff", "b9c9e8"],
-	[0.620, "ffe3b2", 0.88, "a3addb", "b4a692", "b3cde6", 0.0028, "ffe6bc", 0.70, "58a4dc", "f0ecd8", "fff9ea", "b7bfe0"],
-	[0.690, "ffcd8a", 0.94, "9c9fd2", "b89f8c", "bcc6e2", 0.0031, "ffd89c", 0.95, "68a4d9", "ffe8c8", "fff0d2", "b1abd6"],
+	[0.315, "ffdfae", 0.94, "98a7d2", "b0a392", "aecde6", 0.0030, "ffe9c4", 0.80, "5fafe0", "e9f0e2", "fff8ea", "b3c0e2"],
+	[0.500, "fff1d6", 0.94, "9dafd8", "b0ac98", "aed3ea", 0.0026, "fff3da", 0.40, "4ea3dd", "dcefef", "ffffff", "b9c9e8"],
+	[0.620, "ffe3b2", 0.97, "9aa6d6", "b4a692", "b3cde6", 0.0028, "ffe6bc", 0.70, "58a4dc", "f0ecd8", "fff9ea", "b7bfe0"],
+	[0.690, "ffcd8a", 1.02, "9498cc", "b89f8c", "bcc6e2", 0.0031, "ffd89c", 0.95, "68a4d9", "ffe8c8", "fff0d2", "b1abd6"],
 	[0.755, "ff9d68", 0.50, "8a88c2", "9b8390", "a99fcb", 0.0038, "ffb48a", 1.00, "4f72b6", "f9c8ac", "ffd6b6", "8f86ba"],
 	[0.800, "bcd2ff", 0.40, "6d7cab", "5c5f80", "5b719f", 0.0036, "c09db4", 0.60, "2a4176", "8a92b8", "b4b4d4", "545f92"],
 	[0.860, "bcd2ff", 0.46, "64789f", "50597a", "44608c", 0.0034, "8fa9cc", 0.35, "1a2f5c", "5578a2", "9db2d6", "42568a"],
@@ -117,7 +117,7 @@ func maillage_vegetal(sorte: int) -> ArrayMesh:
 	match sorte:
 		PropMeshes.Kind.WAYSTONE_DRESS, PropMeshes.Kind.MOTHER_DRESS:
 			return garde("levee_%d" % sorte, func() -> ArrayMesh:
-				return Roches.new(8 + sorte).pierre_levee(Color("8f8c9c"), Filon.OR))
+				return Roches.new(8 + sorte).pierre_levee(Color("aaa4a8")))
 		PropMeshes.Kind.ROCK, PropMeshes.Kind.PEBBLES:
 			return garde("galets_%d" % sorte, _galets.bind(sorte))
 		PropMeshes.Kind.FERN:
@@ -194,12 +194,23 @@ func semer(x: int, z: int, col: Vector3i, pente: float, r: int) -> Array:
 	return []
 
 
+func pans_rondin() -> int:
+	return 18
+
+
+## Filet de fumée peint : peu de volutes, ourlées de lumière.
+func fumee(at: Vector3) -> Node3D:
+	var mi := AllureOutils.fumee(at, 3.8, 9)
+	mi.material_override = peinte("fumee", "fumee")
+	return mi
+
+
 func couleur_ouvrage(genre: int, id: int) -> Color:
 	match genre:
 		OuvrageMesh.Genre.POUTRE:
-			return Color("8d6246")
+			return Color("86604a")
 		OuvrageMesh.Genre.TOIT:
-			return Color("b56a4c")
+			return Color("7c8f98")
 		OuvrageMesh.Genre.METAL:
 			return Color("51485a")
 		OuvrageMesh.Genre.LUEUR:
@@ -209,7 +220,7 @@ func couleur_ouvrage(genre: int, id: int) -> Color:
 		OuvrageMesh.Genre.VITRE:
 			return Color("bfe0e6")
 	if id == Blocks.PLANKS:
-		return Color("d3a672")
+		return Color("d2ad7a")
 	return super.couleur_ouvrage(genre, id)
 
 
@@ -217,6 +228,7 @@ func couleur_ouvrage(genre: int, id: int) -> Color:
 
 func regler_environnement(env: Environment, soleil: DirectionalLight3D) -> void:
 	soleil.shadow_normal_bias = 3.0
+	soleil.shadow_bias = 0.16
 	soleil.shadow_blur = 1.6
 	soleil.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -309,7 +321,7 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 	env.ambient_light_energy = 1.0
 	env.ambient_light_sky_contribution = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.06
+	env.adjustment_saturation = lerpf(1.06, 0.90, smoothstep(0.30, -0.05, DayCycle.sun_direction(ciel.time).y))
 
 
 func force_vent() -> float:
@@ -355,6 +367,7 @@ func preparer_scene(jeu: Node) -> void:
 		m.set_shader_parameter("carte", carte.texture)
 	graines = _graines()
 	jeu.add_child(graines)
+	jeu.add_child(_halos())
 	var vol := AllureOutils.oiseaux(Vector3(776, 104, 1052), 9, 17.0, 0.9)
 	jeu.add_child(vol)
 
@@ -398,6 +411,25 @@ func _graines() -> MultiMeshInstance3D:
 	mi.material_override = matiere(load(DOSSIER + "graine.gdshader"))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3.ONE * -40.0, Vector3.ONE * 80.0)
+	return mi
+
+
+## Lueur douce dans l'œil des pierres rallumées, surtout la nuit : on la voit
+## de loin, sans rayon dans le ciel.
+func _halos() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 4:
+		for c: Vector2 in [Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			st.set_uv(c)
+			st.set_uv2(Vector2(i, 0))
+			st.add_vertex(Vector3.ZERO)
+	var mi := MeshInstance3D.new()
+	mi.name = "Halos"
+	mi.mesh = st.commit()
+	mi.material_override = matiere(load(DOSSIER + "halo.gdshader"))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-WS.WORLD_SIZE, -100, -WS.WORLD_SIZE), Vector3(WS.WORLD_SIZE * 3, 400, WS.WORLD_SIZE * 3))
 	return mi
 
 

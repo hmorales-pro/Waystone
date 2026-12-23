@@ -9,10 +9,12 @@ uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
 instance uniform float niveau = 0.0;
 
-varying vec3 monde;
 varying vec3 couleur;
 varying float haut;
 varying float vague;
+varying vec3 droit;
+varying vec4 brume;
+varying vec3 ciel_;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -25,13 +27,16 @@ void vertex() {
 	// Longues nappes hautes, larges places rases où l'œil se repose.
 	float n1 = textureLod(pinceau, pied.xz * 0.0093 + 0.13, 0.0).r;
 	float n2 = textureLod(pinceau, pied.xz * 0.037 + 0.61, 0.0).g;
-	float hautes = smoothstep(0.40, 0.72, n1 * 0.8 + n2 * 0.32);
+	float hautes = smoothstep(0.46, 0.66, n1 * 0.8 + n2 * 0.32);
 	float dune = k.a;
-	float taille = mix(mix(0.17, 0.62, hautes), 0.72, dune);
-	float presence = step(h.x * 0.96 + 0.02, k.g * mix(mix(0.55, 1.0, hautes), 1.0, dune));
+	// Là où l'herbe est rase, un velours de la couleur du sol, et quelques
+	// bouquets serrés.
+	float bouquet = smoothstep(0.57, 0.66, textureLod(pinceau, pied.xz * 0.11 + 0.21, 0.0).g) * (1.0 - hautes);
+	float taille = mix(mix(0.085 + 0.15 * bouquet, 0.52, hautes), 0.66, dune);
+	float presence = step(h.x * 0.96 + 0.02, k.g * mix(1.0, 0.62, dune));
 	taille *= mix(0.45, 1.0, smoothstep(0.0, 0.7, k.g)) * mix(0.75, 1.2, h.y);
 	// Le dernier rang s'efface en douceur, comme les touffes en trop du premier.
-	float fin = niveau < 0.5 ? mix(1.0, 1.0 - smoothstep(20.0, 30.0, d), step(0.72, h.x)) : 1.0;
+	float fin = niveau < 0.5 ? mix(1.0, 1.0 - smoothstep(16.0, 26.0, d), step(0.88, h.x)) : 1.0;
 	fin *= 1.0 - smoothstep(84.0, 102.0, d);
 	taille *= presence * fin * peint_carte.w;
 
@@ -54,7 +59,6 @@ void vertex() {
 	p.xz += (v * (0.55 + 0.5 * vague) + allure_vent.xy * 0.20 + pousse.xz) * plie;
 	p.y -= length(v) * plie * 0.22;
 	VERTEX = p;
-	monde = p;
 	haut = y;
 
 	vec4 contree = vec4(k.b, 0.0, 0.0, 0.0);
@@ -64,25 +68,33 @@ void vertex() {
 	// Épis rosés et paille, rares, par nappes.
 	float epis = step(0.80, h.z) * hautes * smoothstep(0.45, 0.65, n2);
 	c1 = mix(c1, vec3(0.80, 0.56, 0.36), epis * 0.75);
-	vec3 oyat = vec3(0.56, 0.54, 0.26);
+	vec3 oyat = vec3(0.50, 0.53, 0.22);
 	c0 = mix(c0, oyat * vec3(0.72, 0.78, 0.80), dune);
 	c1 = mix(c1, oyat * 1.35, dune);
 	float e = pe_eveil(pied);
 	c0 = pe_voile(c0, e);
 	c1 = pe_voile(c1, e);
-	couleur = mix(c0 * 0.70, c1 * (0.94 + 0.12 * UV.x), pow(y, 0.85));
-	couleur *= 1.0 + 0.20 * vague * y;
-	NORMAL = normalize(vec3(0.0, 1.0, 0.0) + mat3(MODEL_MATRIX) * NORMAL * 0.22 - vec3(v.x, 0.0, v.y) * 0.25 * y);
+	// Le pied se fond dans le sol ; plus il est ras ou loin, moins il tranche.
+	float calme = max((1.0 - hautes) * (1.0 - bouquet * 0.5), smoothstep(12.0, 44.0, d)) * (1.0 - dune);
+	vec3 sol = mix(c0, c1, 0.52);
+	c0 = mix(c0 * 0.72, sol * 0.97, calme);
+	c1 = mix(c1 * 1.03, sol * 1.07, calme * 0.85);
+	couleur = mix(c0, c1 * (0.96 + 0.08 * UV.x), pow(y, 0.85));
+	couleur *= 1.0 + 0.16 * vague * y;
+	droit = normalize(vec3(0.0, 1.0, 0.0) + mat3(MODEL_MATRIX) * NORMAL * 0.05 - vec3(v.x, 0.0, v.y) * 0.10 * y);
+	// Un brin est fin : la brume et le ciel se calculent à ses sommets.
+	brume = pe_brume(p, CAMERA_POSITION_WORLD);
+	ciel_ = pe_ambiance(vec3(0.0, 1.0, 0.0), couleur) * mix(0.80, 1.04, y);
 }
 
 void fragment() {
 	ALBEDO = couleur;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	vec3 n = normalize(NORMAL);
-	NORMAL = n;
-	pe_touche = (haut - 0.4) * 0.25;
-	pe_feuille = vec4(vec3(0.42, 0.48, 0.10) * haut, 0.0);
-	IRRADIANCE = vec4(peint_ombre.rgb * mix(0.72, 1.04, haut), 1.0);
-	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
+	// La même normale des deux côtés du brin : une nappe, pas des éclats.
+	NORMAL = normalize((VIEW_MATRIX * vec4(droit, 0.0)).xyz);
+	pe_touche = haut * 0.14;
+	pe_feuille = vec4(vec3(0.42, 0.48, 0.10) * haut, -1.0);
+	IRRADIANCE = vec4(ciel_, 1.0);
+	FOG = brume;
 }

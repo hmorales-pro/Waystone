@@ -6,6 +6,7 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 uniform sampler2D carte : filter_linear, repeat_disable;
 varying vec3 monde;
 varying vec3 couleur;
+varying vec3 droit;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -15,10 +16,10 @@ void vertex() {
 	float e = pe_eveil(o);
 	float n = textureLod(pinceau, o.xz * 0.017 + 0.23, 0.0).r;
 	float sorte = textureLod(pinceau, o.xz * 0.0071 + 0.71, 0.0).g;
-	float la = step(mix(0.60, 0.47, e) + h.x * 0.10, n) * step(0.6, k.g) * (1.0 - k.a);
+	float la = step(mix(0.58, 0.50, e) + h.x * 0.14, n) * step(0.6, k.g) * (1.0 - k.a);
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	float s = la * (1.0 - smoothstep(34.0, 46.0, d)) * mix(0.75, 1.25, h.y);
-	float tige = mix(0.24, 0.46, h.z);
+	float tige = mix(0.22, 0.42, h.z);
 	vec3 p = vec3(o.x, k.r + PE_MER - 0.02, o.z);
 	float y = r.y / max(length(MODEL_MATRIX[1].xyz), 0.001);
 	float tete = step(0.25, UV.x);
@@ -27,16 +28,17 @@ void vertex() {
 	p.xz += (al_vent(o) * 0.30 + allure_vent.xy * 0.06) * tige * min(y, 1.0);
 	VERTEX = p;
 	monde = p;
-	vec3 petale = sorte < 0.40 ? vec3(0.96, 0.93, 0.86) : (sorte < 0.55 ? vec3(0.95, 0.72, 0.30) : (sorte < 0.68 ? vec3(0.72, 0.52, 0.86) : vec3(0.95, 0.50, 0.44)));
+	vec3 petale = sorte < 0.50 ? vec3(0.93, 0.90, 0.84) : (sorte < 0.62 ? vec3(0.60, 0.50, 0.82) : vec3(0.92, 0.56, 0.58));
 	petale = pe_voile(petale, max(e, 0.4));
 	couleur = UV.x > 0.75 ? petale * mix(0.86, 1.05, UV.y) : (tete > 0.5 ? vec3(0.95, 0.66, 0.18) : vec3(0.20, 0.34, 0.10));
-	NORMAL = normalize(vec3(0.0, 1.0, 0.0) + NORMAL * 0.2);
+	droit = normalize(vec3(0.0, 1.0, 0.0) + NORMAL * 0.2);
 }
 
 void fragment() {
 	ALBEDO = couleur;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	NORMAL = normalize((VIEW_MATRIX * vec4(droit, 0.0)).xyz);
 	pe_touche = 0.1;
 	pe_feuille = vec4(couleur * 0.35, 0.0);
 	IRRADIANCE = vec4(peint_ombre.rgb, 1.0);

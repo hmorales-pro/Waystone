@@ -92,7 +92,7 @@ func construire_radeau(blocs: Dictionary, taille: Vector3i, allure: Allure) -> b
 	var planche := _couleur(Genre.PLANCHE, Blocks.PLANKS)
 	for i in taille.x:
 		var bout := 0.10 + 0.14 * float(WorldFeatures.hash2(3, i, 1) & 0xFF) / 255.0
-		_cylindre(Vector3(i + 0.5, 0.40, -bout), Vector3(i + 0.5, 0.40, taille.z + bout), 0.41, 0.39, 10, rondin, Genre.POUTRE)
+		_cylindre(Vector3(i + 0.5, 0.40, -bout), Vector3(i + 0.5, 0.40, taille.z + bout), 0.41, 0.39, allure.pans_rondin(), rondin, Genre.POUTRE)
 	var n := taille.z * 3
 	var large := float(taille.z) / n
 	for i in n:
@@ -381,7 +381,7 @@ func _rondin(c: Vector3i) -> void:
 	var pied := o - dir
 	if axe == 1:
 		pied.y = minf(pied.y, _appui(c) - 0.15) # va chercher le sol montré
-	_cylindre(pied, o + dir, RONDIN, RONDIN, 10, _couleur(Genre.POUTRE, Blocks.LOG), Genre.POUTRE)
+	_cylindre(pied, o + dir, RONDIN, RONDIN, _allure.pans_rondin(), _couleur(Genre.POUTRE, Blocks.LOG), Genre.POUTRE)
 
 
 ## Hauteur montrée de ce qui porte la case `c`.

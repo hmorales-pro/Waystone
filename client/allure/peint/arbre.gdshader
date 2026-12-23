@@ -8,6 +8,11 @@ varying vec4 teinte;
 
 void vertex() {
 	vec3 pied = MODEL_MATRIX[3].xyz;
+	// Dans les ombres (vue sans perspective), les boules s'effacent : il ne reste
+	// que les touches, et la lumière passe entre elles, tachetée.
+	if ((IN_SHADOW_PASS || PROJECTION_MATRIX[3][3] == 1.0) && COLOR.a > 0.5 && COLOR.a < 0.98) {
+		VERTEX = pied;
+	}
 	VERTEX = pied + (VERTEX - pied) * al_pousse(pied);
 	vec2 v = al_vent(VERTEX);
 	VERTEX.xz += v * UV.x * 0.15;
@@ -17,7 +22,7 @@ void vertex() {
 }
 
 void fragment() {
-	float f = COLOR.a;
+	float f = step(0.5, COLOR.a);
 	float eveil = pe_eveil(monde);
 	vec4 t = texture(pinceau, monde.xz * 0.16 + vec2(monde.y * 0.13, monde.y * 0.09));
 	vec3 c = COLOR.rgb;
@@ -38,6 +43,6 @@ void fragment() {
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	pe_touche = (t.g - 0.5) * 0.42 * f + (fil - 0.5) * 0.25 * (1.0 - f);
 	pe_feuille = vec4(vec3(0.55, 0.62, 0.14) * f, mix(0.22, 0.16, f));
-	IRRADIANCE = vec4(pe_ombre(n) * mix(1.0, mix(0.72, 1.06, h), f), 1.0);
+	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO) * mix(1.0, mix(0.72, 1.06, h), f), 1.0);
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

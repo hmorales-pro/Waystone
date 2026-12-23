@@ -9,11 +9,12 @@ const COTE := 16.0
 const RAYON := 104.0
 ## Touffes par carré, brins par touffe, pans par brin, distances [début, fin].
 const NIVEAUX := [
-	{"touffes": 1450, "brins": 5, "pans": 2, "de": 0.0, "a": 30.0, "large": 0.034},
-	{"touffes": 1050, "brins": 4, "pans": 1, "de": 30.0, "a": 62.0, "large": 0.066},
-	{"touffes": 420, "brins": 4, "pans": 1, "de": 62.0, "a": 104.0, "large": 0.15},
+	{"touffes": 1700, "brins": 7, "pans": 2, "de": 0.0, "a": 19.0, "large": 0.024},
+	{"touffes": 1500, "brins": 6, "pans": 1, "de": 19.0, "a": 36.0, "large": 0.036},
+	{"touffes": 900, "brins": 4, "pans": 1, "de": 36.0, "a": 64.0, "large": 0.068},
+	{"touffes": 420, "brins": 4, "pans": 1, "de": 64.0, "a": 104.0, "large": 0.13},
 ]
-const FLEURS := 210
+const FLEURS := 420
 const FLEURS_LOIN := 46.0
 
 var player: Node3D
@@ -53,8 +54,8 @@ static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
 	return mm
 
 
-## Touffe de brins courbes, larges au pied. UV : hasard du brin, hauteur ;
-## UV2 : pied du brin (x, z) dans la touffe.
+## Touffe de brins courbes, effilés. UV : hasard du brin, hauteur ; UV2 : pied
+## du brin (x, z) dans la touffe.
 static func _touffe(brins: int, pans: int, large: float) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 19 + brins * 7 + pans
@@ -62,36 +63,31 @@ static func _touffe(brins: int, pans: int, large: float) -> ArrayMesh:
 	var nrm := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
+	var idx := PackedInt32Array()
 	for k in brins:
 		var t := TAU * (k + rng.randf() * 0.7) / brins
 		var d := Vector3(cos(t), 0.0, sin(t))
 		var cote := Vector3(-d.z, 0.0, d.x)
-		var pied := d * rng.randf_range(0.05, 0.26)
-		var h := rng.randf_range(0.70, 1.15)
-		var courbe := rng.randf_range(0.16, 0.42)
+		var pied := d * rng.randf_range(0.03, 0.24)
+		var h := rng.randf_range(0.62, 1.12)
+		var courbe := rng.randf_range(0.18, 0.55)
+		var l := large * rng.randf_range(0.8, 1.25)
 		var g := rng.randf()
-		var pts: Array[Vector3] = []
+		var o := pos.size()
 		for i in pans + 1:
 			var u := float(i) / pans
-			pts.append(pied + Vector3.UP * h * (u - 0.12 * u * u) + d * courbe * u * u * h)
-		for i in pans:
-			var u0 := float(i) / pans
-			var u1 := float(i + 1) / pans
-			var l0 := large * (1.0 - u0 * 0.55) * (1.0 if i == 0 else 0.95)
-			var l1 := 0.0 if i == pans - 1 else large * (1.0 - u1 * 0.55)
-			var a := pts[i] - cote * l0
-			var b := pts[i] + cote * l0
-			var c := pts[i + 1] + cote * l1
-			var e := pts[i + 1] - cote * l1
-			var tri := [[a, u0], [b, u0], [c, u1]]
-			if l1 > 0.0:
-				tri.append_array([[a, u0], [c, u1], [e, u1]])
-			for v: Array in tri:
-				pos.append(v[0])
+			var c := pied + Vector3.UP * h * (u - 0.16 * u * u) + d * courbe * u * u * h
+			var demi := l * (1.0 - u * 0.42) if i < pans else 0.0
+			for s: float in ([-1.0, 1.0] if i < pans else [0.0]):
+				pos.append(c + cote * demi * s)
 				nrm.append((Vector3.UP + d * 0.35).normalized())
-				uv.append(Vector2(g, v[1]))
+				uv.append(Vector2(g, u))
 				uv2.append(Vector2(pied.x, pied.z))
-	return _maille(pos, nrm, uv, uv2)
+		if pans == 2:
+			idx.append_array([o, o + 1, o + 3, o, o + 3, o + 2, o + 2, o + 3, o + 4])
+		else:
+			idx.append_array([o, o + 1, o + 2])
+	return _maille(pos, nrm, uv, uv2, idx)
 
 
 ## Petite fleur ronde sur sa tige. UV.x : 1 pétale, 0 tige, 0,5 cœur.
@@ -106,7 +102,7 @@ static func _fleur() -> ArrayMesh:
 		nrm.append(n)
 		uv.append(Vector2(0.0, v.y))
 		uv2.append(Vector2.ZERO)
-	var r := 0.105
+	var r := 0.052
 	for k in 5:
 		var t := TAU * k / 5.0
 		var d := Vector3(cos(t), 0.30, sin(t))
@@ -122,7 +118,7 @@ static func _fleur() -> ArrayMesh:
 		var t := TAU * k / 5.0
 		var t1 := TAU * (k + 1) / 5.0
 		var o := Vector3(0, 1.045, 0)
-		for v: Vector3 in [o, o + Vector3(cos(t), -0.9, sin(t)) * 0.032, o + Vector3(cos(t1), -0.9, sin(t1)) * 0.032]:
+		for v: Vector3 in [o, o + Vector3(cos(t), -0.9, sin(t)) * 0.020, o + Vector3(cos(t1), -0.9, sin(t1)) * 0.020]:
 			pos.append(v)
 			nrm.append(n)
 			uv.append(Vector2(0.5, 1.0))
@@ -130,13 +126,16 @@ static func _fleur() -> ArrayMesh:
 	return _maille(pos, nrm, uv, uv2)
 
 
-static func _maille(pos: PackedVector3Array, nrm: PackedVector3Array, uv: PackedVector2Array, uv2: PackedVector2Array) -> ArrayMesh:
+static func _maille(pos: PackedVector3Array, nrm: PackedVector3Array, uv: PackedVector2Array, uv2: PackedVector2Array,
+		idx := PackedInt32Array()) -> ArrayMesh:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = pos
 	a[Mesh.ARRAY_NORMAL] = nrm
 	a[Mesh.ARRAY_TEX_UV] = uv
 	a[Mesh.ARRAY_TEX_UV2] = uv2
+	if not idx.is_empty():
+		a[Mesh.ARRAY_INDEX] = idx
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	return m

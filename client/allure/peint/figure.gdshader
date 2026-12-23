@@ -25,6 +25,6 @@ void fragment() {
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	pe_touche = t * 0.20 + 0.05;
 	pe_feuille = vec4(vec3(0.05, 0.03, 0.02), bordure);
-	IRRADIANCE = vec4(pe_ombre(n), 1.0);
+	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO), 1.0);
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

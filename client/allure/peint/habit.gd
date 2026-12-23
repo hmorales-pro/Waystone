@@ -63,8 +63,7 @@ func _rond(m: Mesh, piece: String, passeur: bool) -> Mesh:
 ## Pattes galbées et corps plein, à partir des pièces de la bête.
 static func _galbe(v: Vector3, piece: String) -> Vector3:
 	if piece.begins_with("leg"):
-		var k := lerpf(1.05, 1.95, smoothstep(-0.42, -0.02, v.y))
-		k = lerpf(k, 1.25, smoothstep(-0.52, -0.62, v.y))
+		var k := lerpf(1.10, 1.45, smoothstep(-0.34, -0.04, v.y))
 		return Vector3(v.x * k, v.y, v.z * k)
 	if piece == "body":
 		return Vector3(v.x * 1.16, v.y, v.z)

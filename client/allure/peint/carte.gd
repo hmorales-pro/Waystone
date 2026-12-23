@@ -1,10 +1,12 @@
 extends Node
 ## Carte des hauteurs autour du joueur, lue par l'eau (profondeur, écume), la
 ## prairie (pied des brins) et les ouvrages : r hauteur au-dessus de la mer,
-## g densité de l'herbe, b forêt, a longueur de l'herbe. Fabriquée en tâche de
+## g densité de l'herbe, b forêt, a dune (oyats du haut de plage). Fabriquée en tâche de
 ## fond à partir de la seed et des blocs construits ; affichage seulement.
 
 const COTE := 256
+const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
+const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const MARGE := 28.0 # avance du joueur avant une carte neuve
 
 var world: World
@@ -79,8 +81,13 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 		if k < 0 or k >= cols.size():
 			continue
 		var h := cols[k].x
-		if ed[p] != Blocks.AIR and p.y >= h - 1 and p.y <= h + 3 or ed[p] == Blocks.AIR and p.y >= h - 1:
+		if ed[p] != Blocks.AIR and p.y >= h - 1 and p.y <= h + 3 or ed[p] == Blocks.AIR and p.y <= h - 1:
 			bati[Vector2i(p.x, p.z)] = true
+	var pres := _pres_de_l_herbe(cols, n)
+	var nappes := FastNoiseLite.new()
+	nappes.seed = 41
+	nappes.frequency = 0.13
+	nappes.fractal_octaves = 2
 	var data := PackedFloat32Array()
 	data.resize(COTE * COTE * 4)
 	var j := 0
@@ -100,20 +107,44 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 				dense = 1.0 if c.z == Blocks.GRASS else 0.35
 				if x < COTE - 1 and z < COTE - 1:
 					var pente := maxf(absf(v[a + 1] - v[a - 1]), absf(v[a + n] - v[a - n])) * 0.5
-					dense *= 1.0 - smoothstep(0.55, 0.95, pente)
+					dense *= 1.0 - smoothstep(0.90, 1.35, pente)
 				if not bati.is_empty():
 					if bati.has(p):
 						dense = 0.0
 					else:
 						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 							if bati.has(p + d):
-								dense *= 0.45
+								dense *= 0.80
 								break
+			var dune := 0.0
+			if c.z == Blocks.SAND and hx - WS.SEA_LEVEL > OYATS_SEC and not bati.has(p):
+				# Oyats : par bouquets, de plus en plus serrés vers la prairie.
+				dune = 1.0
+				var d := pres[a]
+				dense = smoothstep(0.02, 0.34, nappes.get_noise_2d(p.x, p.y) + 0.42 * (1.0 - d / OYATS_LARGE) - 0.10) * float(d <= OYATS_LARGE)
 			data[j] = hx - 0.5 - WS.SEA_LEVEL
 			data[j + 1] = dense
 			data[j + 2] = 1.0 if c.y == Biomes.FOREST else 0.0
-			data[j + 3] = 1.0 if c.y == Biomes.MARSH else 0.0
+			data[j + 3] = dune
 			j += 4
 	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBAH)
 	out["image"] = img
+
+
+## Distance de chaque colonne à l'herbe la plus proche (en blocs, approchée),
+## en deux passes.
+static func _pres_de_l_herbe(cols: Array[Vector3i], n: int) -> PackedFloat32Array:
+	var d := PackedFloat32Array()
+	d.resize(n * n)
+	for i in n * n:
+		d[i] = 0.0 if cols[i].z == Blocks.GRASS else 99.0
+	for z in range(1, n):
+		for x in range(1, n - 1):
+			var i := z * n + x
+			d[i] = minf(d[i], minf(minf(d[i - 1], d[i - n]) + 1.0, minf(d[i - n - 1], d[i - n + 1]) + 1.41))
+	for z in range(n - 2, -1, -1):
+		for x in range(n - 2, 0, -1):
+			var i := z * n + x
+			d[i] = minf(d[i], minf(minf(d[i + 1], d[i + n]) + 1.0, minf(d[i + n + 1], d[i + n - 1]) + 1.41))
+	return d

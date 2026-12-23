@@ -40,16 +40,13 @@ void fragment() {
 	c = mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, 0.88);
 	float t = texture(pinceau, monde.xy * 0.33 + monde.zz * vec2(0.21, 0.17)).g - 0.5;
 	c *= mix(vec3(1.07, 1.03, 0.98), vec3(0.86, 0.90, 1.0), bas) * (1.0 + t * 0.2);
-	if (!FRONT_FACING) {
-		NORMAL = -NORMAL;
-		c *= 0.86;
-	}
+	c *= FRONT_FACING ? 1.0 : 0.86; // l'envers (sa normale est déjà retournée)
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	pe_touche = t * 0.2;
 	pe_feuille = vec4(c * 0.35, 0.45);
-	IRRADIANCE = vec4(pe_ombre(n), 1.0);
+	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO), 1.0);
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

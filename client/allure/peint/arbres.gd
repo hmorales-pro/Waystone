@@ -49,7 +49,10 @@ static func _feuillage(a: ArbreMesh, niveau: int, c: Color, rond: float, souple:
 		coeur += b[0]
 	coeur /= boules.size()
 	coeur.y = lerpf(bas, haut, 0.35)
+	var debut := a.pos.size()
 	a.feuillage(niveau, c, 0.05, rond, souple)
+	for i in range(debut, a.pos.size()): # seules les touches portent ombre (arbre.gdshader)
+		a.col[i].a = 0.94
 	var cl := c.srgb_to_linear()
 	var g := a.rng
 	for i in boules.size():
@@ -103,7 +106,7 @@ static func _rond(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var t := TAU * k / 6.0 + (0.5 if variante == 1 else 0.0) + g.randf() * 0.4
 		var r := g.randf_range(1.05, 1.42)
 		a.boule(Vector3(cos(t) * 1.75, 4.15 + g.randf() * 1.0, sin(t) * 1.75), Vector3(r * 1.08, r * 0.82, r * 1.08))
-	_feuillage(a, 0 if loin else 1, Color("7fa648"), 0.42, 1.0, 9 if loin else 46, 0.95 if loin else 0.50)
+	_feuillage(a, 0 if loin else 1, Color("7fa648"), 0.42, 1.0, 12 if loin else 46, 0.95 if loin else 0.50)
 
 
 static func _elance(a: ArbreMesh, variante: int, loin: bool) -> void:
@@ -117,7 +120,7 @@ static func _elance(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var r: float = lerpf(1.22, 0.62, u * u) * g.randf_range(0.92, 1.08) * (0.86 if k == 0 else 1.0)
 		var t := k * 2.4 + variante
 		a.boule(Vector3(cos(t) * 0.42 * (1.0 - u), 2.9 + u * 4.0, sin(t) * 0.42 * (1.0 - u)), Vector3(r, r * 0.95, r))
-	_feuillage(a, 0 if loin else 1, Color("a9b84c"), 0.35, 1.2, 10 if loin else 50, 0.75 if loin else 0.40)
+	_feuillage(a, 0 if loin else 1, Color("a9b84c"), 0.35, 1.2, 12 if loin else 50, 0.75 if loin else 0.40)
 
 
 static func _conifere(a: ArbreMesh, variante: int, loin: bool) -> void:

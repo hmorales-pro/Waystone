@@ -190,6 +190,11 @@ func semer(_x: int, _z: int, _col: Vector3i, _pente: float, _r: int) -> Array:
 	return []
 
 
+## Pans d'un tronc posé (thread).
+func pans_rondin() -> int:
+	return 10
+
+
 ## Fumée d'un feu de camp posé en `at` (repère du carré), ou null.
 func fumee(at: Vector3) -> Node3D:
 	return AllureOutils.fumee(at)

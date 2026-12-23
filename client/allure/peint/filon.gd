@@ -11,9 +11,9 @@ extends Node3D
 
 const Roches := preload("res://client/allure/peint/roches.gd")
 const OR := Color("e0a13c")
-const PIERRE_CLAIRE := Color("b9aca6")
-const PIERRE_BLEUE := Color("9b99a8")
-const PIERRE_ROUSSE := Color("b89c8a")
+const PIERRE_CLAIRE := Color("c6baac")
+const PIERRE_BLEUE := Color("aaa8ae")
+const PIERRE_ROUSSE := Color("c2a994")
 
 ## [x, z, étape] : 1 paillettes, 2 veine fine, 3 ramifiée, 4 racine soulevée,
 ## 5 gros affleurement au pied de la pierre.
@@ -22,7 +22,7 @@ const ANSE := [
 	[811.0, 1092.0, 2],
 	[811.4, 1079.4, 3],
 	[799.4, 1082.2, 4],
-	[796.6, 1074.6, 5],
+	[799.3, 1074.0, 5],
 ]
 const ANSE_PIERRE := Vector2(792.5, 1072.5)
 
@@ -50,43 +50,45 @@ func _point(p: Vector2, sous: float, r: float) -> Vector4:
 
 func _poser(p: Vector2, vers: Vector2, etape: int, graine: int) -> void:
 	var r := Roches.new(graine)
-	# Repère de la roche : +x regarde la source.
+	# Repère de la roche : +x regarde la source. Les veines partent du dessus,
+	# de son côté, et descendent en s'ouvrant vers celui qui arrive.
 	match etape:
 		1:
 			r.haut = 0.85
-			var b := r.bloc(Vector3(0, 0.22, 0), Vector3(0.78, 0.62, 0.64), 11, 3, PIERRE_BLEUE)
-			r.paillettes(b, Vector3(-0.35, 0.75, 0.75).normalized(), Vector3(1, 0.2, -0.3), 15, 0.036, OR)
-			r.paillettes(b, Vector3(-0.8, 0.35, 0.2).normalized(), Vector3(0.6, 1, 0.1), 9, 0.028, OR)
+			var b := r.bloc(Vector3(0, 0.22, 0), Vector3(0.80, 0.66, 0.66), 11, 3, PIERRE_BLEUE)
+			r.paillettes(b, Vector3(0.3, 0.8, -0.4).normalized(), Vector3(-0.8, -0.2, -0.7), 16, 0.042, OR)
+			r.paillettes(b, Vector3(0.1, 0.45, -0.85).normalized(), Vector3(-0.8, -0.35, 0.1), 12, 0.034, OR)
 			r.bloc(Vector3(-0.35, 0.05, 1.02), Vector3(0.42, 0.30, 0.36), 9, 2, PIERRE_CLAIRE)
 			r.bloc(Vector3(0.75, 0.02, 0.72), Vector3(0.26, 0.19, 0.30), 8, 2, PIERRE_ROUSSE)
 			r.bloc(Vector3(-1.0, 0.0, 0.42), Vector3(0.22, 0.15, 0.19), 8, 1, PIERRE_ROUSSE)
 		2:
 			r.haut = 1.0
-			var b := r.bloc(Vector3(0, 0.25, 0), Vector3(1.05, 0.78, 0.82), 12, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.85, 0.10, 0.25).normalized(), Vector3(-0.6, 1, 0.1), 0.034, 24, 2, OR)
-			r.paillettes(b, Vector3(-0.6, 0.6, 0.5).normalized(), Vector3(-0.3, -1, 0.3), 8, 0.022, OR)
+			var b := r.bloc(Vector3(0, 0.25, 0), Vector3(1.05, 0.80, 0.84), 12, 3, PIERRE_CLAIRE)
+			r.veine(b, Vector3(0.70, 0.66, 0.20).normalized(), Vector3(-0.75, 0.0, 0.62), 0.040, 24, 2, OR)
+			r.paillettes(b, Vector3(-0.4, 0.5, 0.75).normalized(), Vector3(-0.6, -0.6, 0.1), 8, 0.026, OR)
 			r.bloc(Vector3(0.9, 0.0, 0.85), Vector3(0.40, 0.26, 0.34), 9, 2, PIERRE_BLEUE)
 			r.bloc(Vector3(-1.05, 0.0, 0.70), Vector3(0.28, 0.18, 0.24), 8, 1, PIERRE_ROUSSE)
 		3:
 			r.haut = 1.45
-			var b := r.bloc(Vector3(0, 0.32, 0), Vector3(1.55, 1.12, 1.05), 14, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.96, 0.02, 0.22).normalized(), Vector3(-0.35, 0.8, 0.30), 0.066, 34, 4, OR)
-			r.veine(b, Vector3(0.90, -0.05, 0.42).normalized(), Vector3(-1.0, 0.18, 0.55), 0.040, 26, 2, OR)
-			var b2 := r.bloc(Vector3(-1.35, 0.12, 0.62), Vector3(0.75, 0.55, 0.60), 11, 3, PIERRE_BLEUE)
-			r.veine(b2, Vector3(0.7, 0.5, 0.2).normalized(), Vector3(-1, 0.1, 0.4), 0.024, 13, 1, OR)
+			var b := r.bloc(Vector3(0, 0.32, 0), Vector3(1.55, 1.14, 1.10), 14, 3, PIERRE_CLAIRE)
+			r.veine(b, Vector3(0.62, 0.78, 0.05).normalized(), Vector3(-1.0, 0.0, -0.18), 0.078, 34, 4, OR)
+			r.veine(b, Vector3(0.45, 0.86, -0.10).normalized(), Vector3(-0.55, 0.0, -1.0), 0.052, 27, 3, OR)
+			var b2 := r.bloc(Vector3(-1.45, 0.10, 0.55), Vector3(0.72, 0.52, 0.58), 11, 3, PIERRE_BLEUE)
+			r.veine(b2, Vector3(0.6, 0.8, -0.1).normalized(), Vector3(-1, 0.0, -0.4), 0.026, 14, 1, OR)
 			r.bloc(Vector3(1.55, 0.0, 0.75), Vector3(0.45, 0.30, 0.38), 9, 2, PIERRE_ROUSSE)
 		4:
 			r.haut = 1.2
 			_souche(r)
-			var b := r.bloc(Vector3(0.35, 0.10, 0.55), Vector3(1.0, 0.50, 0.72), 11, 3, PIERRE_CLAIRE)
-			r.veine(b, Vector3(0.92, 0.10, 0.1).normalized(), Vector3(-0.6, 0.6, 0.5), 0.060, 22, 3, OR)
+			var b := r.bloc(Vector3(0.25, 0.10, 0.62), Vector3(1.05, 0.56, 0.80), 11, 3, PIERRE_CLAIRE)
+			r.veine(b, Vector3(0.75, 0.65, 0.1).normalized(), Vector3(-0.75, 0.0, 0.65), 0.070, 24, 3, OR)
+			r.veine(b, Vector3(0.55, 0.80, 0.2).normalized(), Vector3(-0.25, 0.0, 1.0), 0.046, 16, 2, OR)
 		5:
 			r.haut = 1.9
-			var b := r.bloc(Vector3(0, 0.42, 0), Vector3(1.75, 1.42, 1.20), 15, 3, PIERRE_BLEUE)
-			r.veine(b, Vector3(0.97, -0.05, 0.10).normalized(), Vector3(-0.5, 0.9, 0.25), 0.105, 38, 5, OR)
-			r.veine(b, Vector3(0.93, -0.05, 0.36).normalized(), Vector3(-1.0, 0.25, 0.55), 0.070, 30, 3, OR)
+			var b := r.bloc(Vector3(0, 0.36, 0), Vector3(1.60, 1.22, 1.20), 15, 3, PIERRE_BLEUE)
+			r.veine(b, Vector3(0.66, 0.74, 0.05).normalized(), Vector3(-1.0, 0.0, 0.20), 0.110, 38, 5, OR)
+			r.veine(b, Vector3(0.58, 0.80, -0.05).normalized(), Vector3(-0.7, 0.0, -0.9), 0.078, 32, 4, OR)
 			var b2 := r.bloc(Vector3(1.75, 0.10, 0.70), Vector3(0.85, 0.58, 0.66), 11, 3, PIERRE_CLAIRE)
-			r.veine(b2, Vector3(0.85, 0.2, -0.3).normalized(), Vector3(-1, 0.45, 0.2), 0.080, 17, 2, OR)
+			r.veine(b2, Vector3(0.6, 0.8, -0.2).normalized(), Vector3(-1, 0.0, -0.3), 0.080, 18, 2, OR)
 			r.bloc(Vector3(-1.75, 0.0, 0.75), Vector3(0.52, 0.36, 0.44), 9, 2, PIERRE_ROUSSE)
 	var mi := MeshInstance3D.new()
 	mi.mesh = r.maillage()

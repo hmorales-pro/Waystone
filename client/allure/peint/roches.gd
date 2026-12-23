@@ -45,6 +45,7 @@ class Bloc:
 	var axes := Vector3.ONE
 	var normales: Array[Vector3] = []
 	var limites: Array[float] = []
+	var couleur := Color.WHITE
 
 	func rayon(d: Vector3) -> float:
 		var s := 1.0
@@ -76,6 +77,7 @@ func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Colo
 	var b := Bloc.new()
 	b.centre = centre
 	b.axes = axes
+	b.couleur = couleur
 	for i in plans:
 		var y := 1.0 - 2.0 * (i + rng.randf() * 0.8) / plans
 		var t := i * 2.39996 + rng.randf() * 0.9
@@ -106,13 +108,15 @@ func bloc(centre: Vector3, axes: Vector3, plans: int, niveau: int, couleur: Colo
 
 
 ## Ruban bombé le long de `pts` (normales `ns`, demi-largeurs `ls`) : un
-## demi-jonc à cinq arêtes, bosselé comme de l'or natif.
+## demi-jonc bosselé comme de l'or natif, pris dans une gangue sombre (`couleur` :
+## la roche où elle se perd ; UV.x de -1, la roche, à 0, le bord de l'or).
 func ruban(pts: Array[Vector3], ns: Array[Vector3], ls: Array[float], couleur: Color) -> void:
 	if pts.size() < 2:
 		return
-	const COUPES := [-1.0, -0.62, 0.0, 0.62, 1.0]
-	const HAUTS := [-0.10, 0.34, 0.52, 0.34, -0.10]
-	const CRETE := [0.0, 0.62, 1.0, 0.62, 0.0]
+	const COUPES := [-2.3, -1.0, -0.62, 0.0, 0.62, 1.0, 2.3]
+	const HAUTS := [-0.34, 0.06, 0.34, 0.46, 0.34, 0.06, -0.34]
+	const CRETE := [-1.0, 0.0, 0.62, 1.0, 0.62, 0.0, -1.0]
+	var n_coupes := COUPES.size()
 	var c := couleur.srgb_to_linear()
 	c.a = 1.0
 	var rangs: Array = []
@@ -123,15 +127,15 @@ func ruban(pts: Array[Vector3], ns: Array[Vector3], ls: Array[float], couleur: C
 		var cote := axe.cross(n).normalized()
 		if i > 0:
 			long_ += pts[i].distance_to(pts[i - 1])
-		var l := ls[i] * rng.randf_range(0.82, 1.22)
+		var l := ls[i] * rng.randf_range(0.68, 1.36)
 		var rang: Array = []
-		for k in 5:
-			var p: Vector3 = pts[i] + cote * l * float(COUPES[k]) + n * l * (float(HAUTS[k]) + (rng.randf_range(-0.07, 0.10) if k > 0 and k < 4 else 0.0))
-			var nn: Vector3 = (n + cote * float(COUPES[k]) * 0.95).normalized()
+		for k in n_coupes:
+			var p: Vector3 = pts[i] + cote * l * float(COUPES[k]) + n * l * (float(HAUTS[k]) + (rng.randf_range(-0.07, 0.10) if k > 1 and k < 5 else 0.0))
+			var nn: Vector3 = (n + cote * clampf(float(COUPES[k]), -1.0, 1.0) * (0.95 if absf(float(COUPES[k])) <= 1.0 else 0.0)).normalized()
 			rang.append([p, nn, Vector2(CRETE[k], long_)])
 		rangs.append(rang)
 	for i in pts.size() - 1:
-		for k in 4:
+		for k in n_coupes - 1:
 			var a: Array = rangs[i][k]
 			var b: Array = rangs[i][k + 1]
 			var d: Array = rangs[i + 1][k]
@@ -173,7 +177,7 @@ func veine(b: Bloc, d: Vector3, vers: Vector3, large: float, pas: int, fourches:
 		var d2 := (d + cap * avance).normalized()
 		cap = (cap - d2 * cap.dot(d2)).normalized()
 		d = d2
-	ruban(pts, ns, ls, couleur)
+	ruban(pts, ns, ls, b.couleur)
 
 
 ## Paillettes : petits grains d'or pris dans la roche, semés le long d'une ligne
@@ -202,8 +206,8 @@ func paillettes(b: Bloc, d: Vector3, vers: Vector3, nombre: int, taille: float, 
 
 
 ## Pierre levée percée d'un œil : un anneau fermé (face, chant, dos, tunnel).
-## Contient la colonne ± 0,5 de y = -1 à 1. `or_` : couleur des veines.
-func pierre_levee(couleur: Color, or_: Color) -> ArrayMesh:
+## Contient la colonne ± 0,5 de y = -1 à 1.
+func pierre_levee(couleur: Color) -> ArrayMesh:
 	var r := self
 	r.haut = 3.9
 	const TOURS := 32
@@ -266,16 +270,16 @@ func pierre_levee(couleur: Color, or_: Color) -> ArrayMesh:
 		for i in 21:
 			var t := -PI * 0.5 + TAU * i / 20.0
 			tour.append(OEIL + Vector2(cos(t) * 0.415, sin(t) * 0.475))
-		r._sur_pierre(tour, face, 0.062, 0.050, or_)
+		r._sur_pierre(tour, face, 0.062, 0.050, couleur)
 		var tronc: Array[Vector2] = [Vector2(0.10, 1.99), Vector2(0.03, 1.72), Vector2(0.12, 1.42), Vector2(0.02, 1.12), Vector2(-0.05, 0.80), Vector2(0.05, 0.46), Vector2(0.0, 0.10), Vector2(-0.10, -0.25), Vector2(-0.06, -0.7), Vector2(-0.12, -1.1)]
-		r._sur_pierre(tronc, face, 0.070, 0.105, or_)
-		r._sur_pierre([Vector2(0.10, 1.42), Vector2(0.27, 1.18), Vector2(0.36, 0.86), Vector2(0.50, 0.55), Vector2(0.52, 0.18), Vector2(0.62, -0.25), Vector2(0.60, -0.8)], face, 0.036, 0.062, or_)
-		r._sur_pierre([Vector2(-0.04, 0.82), Vector2(-0.24, 0.58), Vector2(-0.33, 0.24), Vector2(-0.50, -0.08), Vector2(-0.55, -0.6)], face, 0.034, 0.060, or_)
-		r._sur_pierre([Vector2(0.42, 0.72), Vector2(0.30, 0.42), Vector2(0.33, 0.10), Vector2(0.26, -0.35)], face, 0.022, 0.034, or_)
+		r._sur_pierre(tronc, face, 0.070, 0.105, couleur)
+		r._sur_pierre([Vector2(0.10, 1.42), Vector2(0.27, 1.18), Vector2(0.36, 0.86), Vector2(0.50, 0.55), Vector2(0.52, 0.18), Vector2(0.62, -0.25), Vector2(0.60, -0.8)], face, 0.036, 0.062, couleur)
+		r._sur_pierre([Vector2(-0.04, 0.82), Vector2(-0.24, 0.58), Vector2(-0.33, 0.24), Vector2(-0.50, -0.08), Vector2(-0.55, -0.6)], face, 0.034, 0.060, couleur)
+		r._sur_pierre([Vector2(0.42, 0.72), Vector2(0.30, 0.42), Vector2(0.33, 0.10), Vector2(0.26, -0.35)], face, 0.022, 0.034, couleur)
 	return r.maillage()
 
 
-func _sur_pierre(trace: Array[Vector2], face: float, l0: float, l1: float, or_: Color) -> void:
+func _sur_pierre(trace: Array[Vector2], face: float, l0: float, l1: float, couleur: Color) -> void:
 	var pts: Array[Vector3] = []
 	var ns: Array[Vector3] = []
 	var ls: Array[float] = []
@@ -286,7 +290,7 @@ func _sur_pierre(trace: Array[Vector2], face: float, l0: float, l1: float, or_: 
 		var pente := (_epaisseur(q.y - 0.1) - _epaisseur(q.y + 0.1)) / 0.2
 		ns.append(Vector3(q.x * 0.35, pente, face).normalized())
 		ls.append(lerpf(l0, l1, float(i) / (trace.size() - 1)))
-	ruban(pts, ns, ls, or_)
+	ruban(pts, ns, ls, couleur)
 
 
 ## Profondeur de la face de la pierre levée en `q`.

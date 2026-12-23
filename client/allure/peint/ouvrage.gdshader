@@ -73,8 +73,8 @@ void fragment() {
 		c *= 0.82 + ton * 0.34 + touche * 0.25;
 		c = mix(c, c * vec3(1.10, 0.92, 0.82), al_hash(cle + 5.0) * 0.7);
 		c *= dessous > 0.5 ? mix(0.62, 0.86, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.92, 1.10, dans / arrondi);
-		float m = smoothstep(0.50, 0.78, texture(pinceau, monde.xz * 0.055 + monde.y * 0.03).r + touche * 0.35);
-		c = mix(c, mousse * (0.80 + ton * 0.35), m * 0.62);
+		float m = smoothstep(0.48, 0.90, texture(pinceau, monde.xz * 0.055 + monde.y * 0.03).r + touche * 0.35);
+		c = mix(c, mousse * (0.80 + ton * 0.35), m * 0.34);
 	} else if (genre == 3.0) {
 		float rang = floor(p.y / 0.25);
 		float x = p.x + 0.25 * mod(rang, 2.0);
@@ -104,7 +104,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	pe_touche = touche * 0.32;
 	pe_feuille = vec4(0.0, 0.0, 0.0, 0.20);
-	IRRADIANCE = vec4(pe_ombre(n) * (1.0 - info.z * 0.35), 1.0);
+	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO) * (1.0 - info.z * 0.35), 1.0);
 	if (genre == 6.0) {
 		// Flamme peinte : trois tons, du jaune pâle au corail.
 		float k = clamp(UV.y + touche * 0.4, 0.0, 1.0);
