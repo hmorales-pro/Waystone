@@ -152,6 +152,24 @@ static func oiseaux(at: Vector3, nombre := 7, rayon := 22.0, taille := 1.0) -> M
 	return mi
 
 
+## Maillage qui s'allège avec la distance (rangs choisis par Godot d'après
+## l'erreur à l'écran ; voir GeometryInstance3D.lod_bias). Les bords ne bougent
+## pas : deux pièces voisines restent jointes. Sans index, chaque sommet se
+## désigne lui-même. Utilisable dans une tâche.
+static func allegeable(tableaux: Array, format := 0) -> ImporterMesh:
+	var a := tableaux.duplicate()
+	if a[Mesh.ARRAY_INDEX] == null:
+		var idx := PackedInt32Array()
+		idx.resize((a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		for i in idx.size():
+			idx[i] = i
+		a[Mesh.ARRAY_INDEX] = idx
+	var m := ImporterMesh.new()
+	m.add_surface(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, null, "", format)
+	m.generate_lods(60.0, 25.0, [])
+	return m
+
+
 static func _maille(pos: PackedVector3Array, uv: PackedVector2Array, uv2: PackedVector2Array, shader: Shader,
 		parametres: Dictionary) -> MeshInstance3D:
 	var a := []

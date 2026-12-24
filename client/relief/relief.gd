@@ -24,6 +24,9 @@ static var _side_col := PackedColorArray()
 static var _w0 := PackedInt32Array()
 static var _w2 := PackedInt32Array()
 static var _w1 := PackedInt32Array() # par biome
+## Allure.terrain_cache : toute l'eau du carré est dessinée ici, en nappes.
+static var _nappe := false
+static var _alleger := false # Allure.finesse_au_loin
 
 var n_ := PackedVector3Array() # normale douce par coin
 var creux_ := PackedFloat32Array()
@@ -38,6 +41,8 @@ var cu0 := PackedInt32Array()
 var cu1 := PackedInt32Array()
 var cu2 := PackedInt32Array()
 var wpos := PackedVector3Array()
+## Le même dessin, avec ses rangs éloignés (Allure.finesse_au_loin), ou null.
+var allege: ImporterMesh
 ## Ouvrages des joueurs dans ce carré (OuvrageMesh), ou null.
 var ouvrage: OuvrageMesh
 var usec := 0
@@ -48,6 +53,8 @@ static func prepare() -> void:
 	if not _w1.is_empty():
 		return
 	var allure := VisualSettings.allure()
+	_nappe = allure.terrain_cache()
+	_alleger = allure.finesse_au_loin() > 0.0
 	for id in Blocks.COUNT:
 		var glow := 1.0 if Blocks.is_emissive(id) else 0.0
 		var side := allure.couleur_sol(id, false).srgb_to_linear()
@@ -70,16 +77,37 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 	build_faces()
 	for lz in SIZE:
 		for lx in SIZE:
-			_water(lx, lz, (lz + MARGIN) * w + lx + MARGIN)
+			var i := (lz + MARGIN) * w + lx + MARGIN
+			if not _nappe and _rive(i):
+				_nappe_d_eau(lx, lz, 1, 1)
+	if _nappe:
+		_eau()
 	if not ed.is_empty():
 		ouvrage = OuvrageMesh.new()
 		ouvrage.construire(ed, Rect2i(x0, z0, SIZE, SIZE), self)
+	if _alleger and not pos.is_empty():
+		allege = AllureOutils.allegeable(tableaux(), ReliefView.FORMAT)
 	usec = Time.get_ticks_usec() - t0
+
+
+## Le dessin du sol, au format des maillages.
+func tableaux() -> Array:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = pos
+	a[Mesh.ARRAY_NORMAL] = nrm
+	a[Mesh.ARRAY_COLOR] = col
+	a[Mesh.ARRAY_TEX_UV] = uv
+	a[Mesh.ARRAY_CUSTOM0] = cu0.to_byte_array()
+	a[Mesh.ARRAY_CUSTOM1] = cu1.to_byte_array()
+	a[Mesh.ARRAY_CUSTOM2] = cu2.to_byte_array()
+	return a
 
 
 ## Libère ce qui ne sert qu'au dessin (positions, cases et hauteurs restent :
 ## collisions, visée, hauteur montrée).
 func liberer_dessin() -> void:
+	allege = null
 	nrm = PackedVector3Array()
 	col = PackedColorArray()
 	uv = PackedVector2Array()
@@ -178,19 +206,68 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 
 
 ## L'eau dépasse d'une case sous la rive : la ligne d'eau suit la pente.
-func _water(lx: int, lz: int, i: int) -> void:
+func _rive(i: int) -> bool:
 	var h := h_[i]
 	if h < WS.SEA_LEVEL or h > WS.SEA_LEVEL + 1:
-		return
-	var near := false
+		return false
 	for k: int in [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]:
-		near = near or h_[k] < WS.SEA_LEVEL
-	if not near:
-		return
-	var y := float(WS.SEA_LEVEL)
-	var a := Vector3(lx, y, lz)
-	for p: Vector3 in [a, a + Vector3(1, 0, 0), a + Vector3(1, 0, 1), a, a + Vector3(1, 0, 1), a + Vector3(0, 0, 1)]:
+		if h_[k] < WS.SEA_LEVEL:
+			return true
+	return false
+
+
+func _nappe_d_eau(lx: int, lz: int, dx: int, dz: int) -> void:
+	var a := Vector3(lx, WS.SEA_LEVEL, lz)
+	var b := a + Vector3(dx, 0, dz)
+	for p: Vector3 in [a, Vector3(b.x, a.y, a.z), b, a, b, Vector3(a.x, a.y, b.z)]:
 		wpos.append(p)
+
+
+## Toute l'eau du carré : le dessus en grands rectangles (deux triangles au
+## large au lieu de deux par bloc) et, autour de ce qu'un joueur a ouvert sous
+## l'eau, une face par bloc d'eau découvert, comme le ferait le terrain voxel.
+func _eau() -> void:
+	var haut := WS.SEA_LEVEL - 1
+	var la := PackedByteArray()
+	la.resize(SIZE * SIZE)
+	for lz in SIZE:
+		for lx in SIZE:
+			var i := (lz + MARGIN) * w + lx + MARGIN
+			var eau := h_[i] <= haut
+			if edited_cols.has(i):
+				var dessus := _id(lx, haut + 1, lz)
+				eau = _id(lx, haut, lz) == Blocks.WATER and (dessus == Blocks.AIR or _opaque[dessus] == 0)
+			la[lz * SIZE + lx] = 1 if eau or (_rive(i) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz))) else 0
+	for lz in SIZE:
+		for lx in SIZE:
+			if la[lz * SIZE + lx] == 0:
+				continue
+			var dx := 1
+			while lx + dx < SIZE and la[lz * SIZE + lx + dx] == 1:
+				dx += 1
+			var dz := 1
+			while lz + dz < SIZE and _rangee(la, lx, lz + dz, dx):
+				dz += 1
+			for z in range(lz, lz + dz):
+				for x in range(lx, lx + dx):
+					la[z * SIZE + x] = 0
+			_nappe_d_eau(lx, lz, dx, dz)
+	for p: Vector3i in ed:
+		var c := p - Vector3i(x0, 0, z0)
+		if c.x < 0 or c.z < 0 or c.x >= SIZE or c.z >= SIZE or p.y > haut or _opaque[ed[p]] == 1 or ed[p] == Blocks.WATER:
+			continue
+		for d in 6:
+			if _id(c.x + DIRS[d].x, c.y + DIRS[d].y, c.z + DIRS[d].z) == Blocks.WATER:
+				var r: Array = RING[d]
+				for k: int in [0, 1, 2, 0, 2, 3]:
+					wpos.append(Vector3(c + r[k]))
+
+
+static func _rangee(la: PackedByteArray, lx: int, lz: int, dx: int) -> bool:
+	for x in range(lx, lx + dx):
+		if la[lz * SIZE + x] == 0:
+			return false
+	return true
 
 
 # --- Requêtes ponctuelles -------------------------------------------------------

@@ -1234,8 +1234,7 @@ func _send_home(p: ServerPlayer) -> Vector3:
 func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
 	if p.body == null or not rules().body_enabled() or not p.body.accepts(reported, now):
 		return
-	var support := _support_at(p, p.body.vertical_speed(p.position.y, now))
-	var lost := p.body.on_sample(p.position, now, support, _cushion_below)
+	var lost := _sample_fall(p, now)
 	if lost <= 0:
 		return
 	print("[Serveur] « %s » perd %d cran(s) en tombant (forces %d)" % [p.nickname, lost, p.body.health])
@@ -1243,6 +1242,14 @@ func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
 		_faint(p)
 	else:
 		_send_body(p, Body.CAUSE_FALL)
+
+
+## Relève la position de `p` à l'heure `now` : son appui, puis la chute (Body).
+## Crans perdus.
+func _sample_fall(p: ServerPlayer, now: float) -> int:
+	var y := p.position.y
+	var support := _support_at(p, p.body.vertical_speed(y, now), p.body.keeps_falling(y, now))
+	return p.body.on_sample(p.position, now, support, _cushion_below)
 
 
 ## Le temps passe pour les corps des joueurs connectés : l'appétit baisse
@@ -1356,9 +1363,11 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 ## le recouvre : on tombe dans l'eau). null : en l'air.
 ## Le serveur ne sait pas si ce joueur marche sur les cubes ou sur le sol montré
 ## (relief sans cubes) : les deux portent (_grid_support, _shown_support), et l'on
-## garde celui qui est le plus proche de ses pieds. À pleine vitesse, il ne fait
-## peut-être que passer à l'une des deux hauteurs : Body.Support.lower.
-func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
+## garde celui qui est le plus proche de ses pieds. S'il tombe encore (`falling` :
+## Body.keeps_falling), il ne fait peut-être que passer devant l'une des deux
+## hauteurs, ou glisser le long d'une paroi où l'on ne tient pas : l'appui ne vaut
+## que s'il touche un sol montré où l'on tient (Body.Support.passing).
+func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Body.Support:
 	var pos := p.position
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
 		return Body.Support.new(pos.y, 0.0)
@@ -1371,10 +1380,8 @@ func _support_at(p: ServerPlayer, vertical_speed: float) -> Body.Support:
 	var shown := _shown_support(pos, reach)
 	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
 	var support := shown if on_shown else grid
-	if fast and support != null and support.natural and not (on_shown and pos.y - support.floor_y <= WS.SHOWN_TOUCH):
-		var other := _grid_support(pos, reach + WS.SHOWN_GAP) if on_shown else _shown_support(pos, reach + WS.SHOWN_GAP)
-		if other != null and other.natural and other.floor_y < support.floor_y - WS.BODY_FALL_TOLERANCE:
-			support.lower = other.floor_y
+	if falling and support != null and support.natural:
+		support.passing = not _touches_shown_floor(pos)
 	return support
 
 
@@ -1404,28 +1411,40 @@ func _grid_support(pos: Vector3, reach: float) -> Body.Support:
 	return best
 
 
-## Appui du sol montré (World.foothold), avec la même portée. Le bas du corps est
-## arrondi : dans une pente, il la touche de côté et s'arrête un peu au-dessus
-## d'elle, à la hauteur où il se pose sur le plan de chaque pan (jamais plus haut
-## que ce pan sous le point du pied, ni que les pieds eux-mêmes). Une paroi
-## presque droite (ShownGround.FLOOR_MIN_NORMAL) ne porte pas : tomber le long
-## d'elle, c'est tomber. null : rien.
+## Appui du sol montré (World.foothold), avec la même portée, à la hauteur où le
+## corps s'y pose (_rest_on), jamais au-dessus des pieds ; une paroi presque droite
+## (ShownGround.FLOOR_MIN_NORMAL) ne porte jamais. null : rien.
 func _shown_support(pos: Vector3, reach: float) -> Body.Support:
 	var best: Body.Support = null
 	for point: Vector2 in _foot_points(pos):
 		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
 		if f == null or f.normal.y < ShownGround.FLOOR_MIN_NORMAL:
 			continue
-		var away := point - Vector2(pos.x, pos.z)
-		var rest := f.y + (f.normal.x * away.x + f.normal.z * away.y) / f.normal.y \
-			+ WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
-		if away != Vector2.ZERO:
-			rest = minf(rest, f.y)
+		var rest := _rest_on(f, pos, point)
 		if pos.y - rest > reach:
 			continue
 		best = _higher_support(best, minf(rest, pos.y),
 			1.0 if world.get_block(f.cell + Vector3i.UP) == Blocks.WATER else Blocks.cushion_of(world.get_block(f.cell)), true)
 	return best
+
+
+## Hauteur des pieds `pos` d'un corps posé sur le plan du pan `f`, vu sous le point
+## du pied `point`. Le bas du corps est arrondi : dans une pente, il la touche de
+## côté et s'arrête un peu au-dessus d'elle, jamais plus haut que ce pan sous un
+## coin du pied.
+static func _rest_on(f: ShownGround.Foothold, pos: Vector3, point: Vector2) -> float:
+	var away := point - Vector2(pos.x, pos.z)
+	var rest := f.y + (f.normal.x * away.x + f.normal.z * away.y) / f.normal.y + WS.PLAYER_RADIUS * (1.0 / f.normal.y - 1.0)
+	return rest if away == Vector2.ZERO else minf(rest, f.y)
+
+
+## Vrai si les pieds `pos` touchent un pan montré où l'on tient.
+func _touches_shown_floor(pos: Vector3) -> bool:
+	for point: Vector2 in _foot_points(pos):
+		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
+		if f != null and not f.is_steep() and pos.y - _rest_on(f, pos, point) <= WS.SHOWN_TOUCH:
+			return true
+	return false
 
 
 ## Le plus haut des deux appuis (`best` : null, le premier) ; à la même hauteur,
@@ -1691,17 +1710,12 @@ func _has_solid_neighbor(pos: Vector3i) -> bool:
 ## Vrai si le corps d'un joueur occupe la case `pos`. Le serveur ne sait pas si ce
 ## joueur voit la grille ou le sol montré (relief sans cubes), dont les hauteurs
 ## diffèrent un peu : il ne refuse que si la case est prise dans les deux
-## lectures (World.shift_to_grid). La même règle dans les deux affichages :
+## lectures (World.body_fills). La même règle dans les deux affichages :
 ## chacun la vérifie d'abord chez lui, dans la sienne.
 func _intersects_a_player(pos: Vector3i) -> bool:
-	var block := AABB(Vector3(pos), Vector3.ONE)
 	for id: int in players:
 		var p: ServerPlayer = players[id]
-		var box := p.body_aabb()
-		if not box.intersects(block):
-			continue
-		box.position.y += world.shift_to_grid(p.position)
-		if box.intersects(block):
+		if world.body_fills(p.body_aabb(), p.position, pos):
 			return true
 	return false
 

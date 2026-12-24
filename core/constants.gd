@@ -99,6 +99,10 @@ const DANGER_SALT := 16
 ## Arbres et filons des packs (jalon 14). Ne change plus jamais : il placera
 ## des blocs dans des mondes sauvegardés.
 const FEATURE_SALT := 17
+## Le décalage des coins du sol montré (ShownGround). 18 et 19 sont réservés
+## (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
+## de quelques dixièmes de bloc le sol sous les pieds.
+const SHOWN_SALT := 20
 
 # --- Monde ------------------------------------------------------------------
 
@@ -1489,6 +1493,14 @@ const BODY_EDGE_SINK := 0.15
 ## effet).
 const BODY_NEAR_GROUND := 1.5
 const BODY_NEAR_GROUND_SPEED := 16.0
+## Un corps tombe encore tant qu'il descend d'au moins cette part de ce que
+## ferait une chute libre partie du plus haut vu ; en dessous, quelque chose l'a
+## arrêté. Le long d'un flanc de WS.RELIEF_FLOOR_ANGLE degrés ou plus, il garde
+## plus de 0,8 de la vitesse d'une chute libre ; reparti d'un arrêt, bien moins
+## de la moitié (Body.keeps_falling).
+const BODY_FALLING_PART := 0.5
+## Hauteur (blocs) d'une chute à partir de laquelle un arrêt se reconnaît ainsi.
+const BODY_STOP_FALL := 1.0
 ## Sans vol libre, on ne monte qu'en prenant appui : un échantillon en l'air
 ## plus haut que le précédent de plus de BODY_RISE_EPSILON prouve un appui au
 ## point le plus bas vu depuis le sommet. Une montée de plus de
@@ -1658,14 +1670,15 @@ const MIDPOLY_PROPS := true
 const MIDPOLY_EDGES := true
 ## Arguments de lancement (après --) : style et qualité.
 const STYLE_ARG := "--style="
-## Allure (client/allure/<nom>/allure.gd) choisie au lancement ; sans l'argument,
-## l'allure de base (client/allure/allure.gd).
+## Allure choisie au lancement : client/allure/<nom>/allure.gd, ou l'allure de
+## base (client/allure/allure.gd) ; sans l'argument, ALLURE_DEFAULT.
 const ALLURE_ARG := "--allure="
 const ALLURE_BASE := "base"
+const ALLURE_PEINT := "peint"
 const ALLURE_PATH := "res://client/allure/%s/allure.gd"
 ## Allure d'une partie lancée sans --allure= (un dossier de client/allure/, ou
 ## ALLURE_BASE).
-const ALLURE_DEFAULT := ALLURE_BASE
+const ALLURE_DEFAULT := ALLURE_PEINT
 const STYLE_BLOCKS := "blocs"
 const STYLE_MIDPOLY := "midpoly"
 const QUALITY_ARG := "--qualite="
@@ -1683,9 +1696,10 @@ const RELIEF_ON_ARG := "--relief=1"
 ## demi-bloc au plus de la face de la grille.
 const RELIEF_HALF_STEP := 0.5
 ## Écart au plus (blocs) entre une face de la grille et le même endroit du sol
-## montré : pente raide (mesuré sur 60 000 points : -2,36 à +2,80 ;
-## tools/ecart.gd).
-const SHOWN_GAP := 3.0
+## montré, au bord d'une falaise. Deux mondes entiers balayés, colonne par colonne
+## (tools/ecart.gd -- --mondes=1,123456789) : de −4,6 à +4,9, le reste est de la
+## marge. À balayer de nouveau si l'on touche au sol montré.
+const SHOWN_GAP := 6.0
 ## Tolérance (blocs) d'un contact avec le sol montré.
 const SHOWN_TOUCH := 0.05
 ## Fenêtres du sol montré gardées par World pour les demandes d'un point (pieds,
@@ -1803,6 +1817,36 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
+	},
+}
+## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
+## de QUALITY_PRESETS (testé : complet, ordonné en coût). Le style reste le
+## même ; ce sont les herbes au loin, la finesse des arbres et la portée des
+## ombres qui changent.
+## - herbe : rangs [touffes par carré, brins, pans, début, fin (blocs), largeur]
+##   (client/allure/peint/prairie.gd) ; portee : où les derniers s'effacent ;
+## - fleurs, fleurs_loin : petites fleurs par carré, distance ; grandes : grandes
+##   fleurs par carré (multiple de 6, un bouquet) ;
+## - arbres : distances du maillage simple, puis de la silhouette ; touches :
+##   part des touches de pinceau du feuillage ; ombres : portée de leurs ombres ;
+## - finesse : lod_bias du relief, des terres lointaines et des roches ;
+## - mousse : pas par bloc du toit ; nuit : lucioles ; halte : part des pierres
+##   et des plantes au pied des murs.
+const PEINT_PRESETS := {
+	QUALITY_LOW: {
+		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
+		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
+		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45,
+	},
+	QUALITY_MEDIUM: {
+		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
+		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
+		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 64.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7,
+	},
+	QUALITY_HIGH: {
+		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
+		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
+		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 92.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des
@@ -1951,6 +1995,13 @@ const PER_MILLE := 1000
 const PROPS_DENSITY_SALT := 7013
 ## Graine dérivée pour les éléments décoratifs (sel de WorldShape.derive_seed).
 const PROPS_SEED_SALT := 7001
+## Allure « l'aventure peinte » (affichage seul) : lucioles, objets posés autour
+## d'une halte, vols d'oiseaux. LODE_SALT a servi à un filon peint, remplacé par
+## les rochers veinés (VEIN_SALT) : gardé pour ne pas être repris.
+const FIREFLY_SALT := 7201
+const LODE_SALT := 7207
+const HALT_DECOR_SALT := 7211
+const BIRDS_SALT := 7213
 ## Densités (pour mille colonnes) par sol.
 const PROPS_GRASS_TUFT_PER_MILLE := 420
 const PROPS_FLOWER_PER_MILLE := 45

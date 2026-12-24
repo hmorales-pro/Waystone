@@ -2,6 +2,8 @@ extends SceneTree
 ## Test réseau à deux processus (lancé par tools/run_net_test.sh) :
 ##   godot --headless --path . -s tests/net_peer.gd -- --role=host --profil=test_hote
 ##   godot --headless --path . -s tests/net_peer.gd -- --role=client --profil=test_client
+## Affichage de chacun : --relief=1 (relief sans cubes) ou --relief=0 (cubes),
+## contrôlé ; chacun doit voir l'autre les pieds sur le sol qu'il affiche.
 ## Le profil (--profil=…, obligatoire) est effacé au départ : jamais le vrai.
 ## L'hôte casse un bloc avant l'arrivée du client ; le client doit le voir
 ## cassé (modifications envoyées avec la seed) et vérifier que son relief est
@@ -226,6 +228,8 @@ var _raft_drive_done := false
 var _notice_log := PackedStringArray()
 ## Dernier texte relevé de chaque message affiché (id de son Label → texte).
 var _notice_labels := {}
+## Affichage demandé sur la ligne de commande ("" : aucun).
+var _relief_asked := ""
 ## Ancre du troupeau d'accueil : celle du serveur (hôte), celle calculée par le
 ## client à son arrivée.
 var _welcome_anchor := Vector3i.ZERO
@@ -239,6 +243,8 @@ func _initialize() -> void:
 			_host_version = arg.trim_prefix("--hote=").to_int()
 		elif arg.begins_with("--invite="):
 			_client_version = arg.trim_prefix("--invite=").to_int()
+		elif arg == WS.RELIEF_ON_ARG or arg == WS.RELIEF_OFF_ARG:
+			_relief_asked = arg
 	process_frame.connect(_watch_notices)
 	create_timer(SCENARIO_MAX_SECONDS).timeout.connect(func() -> void:
 		_fail("scénario pas fini au bout de %.0f s" % SCENARIO_MAX_SECONDS))
@@ -354,6 +360,68 @@ func _start_game() -> Player:
 	return _game.local_player
 
 
+func _display_name() -> String:
+	return "cubes" if _game.world.relief == null else "relief sans cubes"
+
+
+## L'affichage de ce processus est celui demandé.
+func _display_as_asked() -> bool:
+	if _relief_asked != "" and (_game.world.relief != null) != (_relief_asked == WS.RELIEF_ON_ARG):
+		_fail("affichage demandé : %s, obtenu : %s" % [_relief_asked, _display_name()])
+		return false
+	_log("affichage : %s" % _display_name())
+	return true
+
+
+## À trois blocs au plus du départ, là où le sol montré et la grille sont le plus
+## loin l'un de l'autre (le même endroit des deux côtés) : colonne (x, z).
+func _feet_spot(world: World) -> Vector2:
+	var spawn := world.shape.find_spawn_point()
+	var best := Vector2(spawn.x, spawn.z)
+	var gap := 0.0
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var at := Vector2(floorf(spawn.x) + dx + 0.5, floorf(spawn.z) + dz + 0.5)
+			var face := world.shape.surface_height(floori(at.x), floori(at.y))
+			var open := ShownGround.is_relief(world.get_block(Vector3i(floori(at.x), face - 1, floori(at.y))))
+			for up in 3:
+				open = open and world.get_block(Vector3i(floori(at.x), face + up, floori(at.y))) == Blocks.AIR
+			var away := absf(world.shown_floor(at.x, at.y, INF) - face)
+			if open and away > gap:
+				gap = away
+				best = at
+	return best
+
+
+## Va se poser à cet endroit, puis attend d'y voir l'autre joueur (`peer`), les
+## pieds sur le sol tel qu'il est affiché ICI, quel que soit son affichage à lui.
+func _sees_feet_on_own_ground(player: Player, peer: int) -> bool:
+	var world: World = _game.world
+	var spot := _feet_spot(world)
+	player.global_position = Vector3(spot.x, world.shape.surface_height(floori(spot.x), floori(spot.y)) + 0.6, spot.y)
+	var t0 := Time.get_ticks_msec()
+	var last := "jamais vu debout sur le sol naturel"
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+		var other: RemotePlayer = _game.remote_players.get(peer)
+		if other == null or not other._ground:
+			continue
+		var at := other.global_position
+		var face := world.shape.surface_height(floori(at.x), floori(at.z))
+		if not ShownGround.is_relief(world.get_block(Vector3i(floori(at.x), face - 1, floori(at.z)))) \
+				or absf(at.y - face) > 1.0:
+			continue
+		var shown := world.shown_floor(at.x, at.z, INF)
+		var here := float(face) if world.relief == null else shown
+		var feet := other.avatar.global_position.y
+		last = "pieds reçus à %.2f, vus à %.2f ; sol affiché ici à %.2f (grille %d, sol montré %.2f)" % [at.y, feet, here, face, shown]
+		if Vector2(at.x, at.z).distance_to(spot) < 0.2 and absf(feet - here) < 0.12 and absf(shown - face) > 0.25:
+			_log("l'autre joueur vu les pieds sur le sol d'ici, en %s : %s" % [_display_name(), last])
+			return true
+	_fail("l'autre joueur n'a pas les pieds sur le sol affiché ici : %s" % last)
+	return false
+
+
 func _run_host() -> void:
 	_remove_world()
 	_remove_beasts_file()
@@ -362,6 +430,8 @@ func _run_host() -> void:
 	var player := await _start_game()
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur hôte n'a pas atterri")
+	if not _display_as_asked():
+		return
 	var world: World = _game.world
 	_game.server.emote_relayed.connect(func(peer: int, key: String) -> void: _emotes_relayed.append([peer, key]))
 	if player.avatar.appearance != HOST_LOOK:
@@ -682,6 +752,8 @@ func _run_client() -> void:
 	var player := await _start_game()
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur client n'a pas atterri")
+	if not _display_as_asked():
+		return
 	var world: World = _game.world
 	var rules_info: Dictionary = _game.world_rules_received
 	if rules_info.get("preset") != WS.RULES_BALADE or not rules_info.get("values", {}).get(WS.RULE_FREE_FLIGHT, false) \
@@ -1963,6 +2035,8 @@ func _run_voyage_host() -> void:
 	var player := await _start_game()
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur hôte n'a pas atterri")
+	if not _display_as_asked():
+		return
 	if not _game.server.rules().body_enabled() or _game.hud.body_gauges.health != WS.BODY_HEALTH_MAX:
 		return _fail("monde Voyage sans corps chez l'hôte")
 	var fainted: Array[int] = []
@@ -1976,6 +2050,8 @@ func _run_voyage_host() -> void:
 	for id: int in _game.server.players:
 		if id != WS.SERVER_PEER_ID:
 			client_id = id
+	if not await _sees_feet_on_own_ground(player, client_id):
+		return
 	if not await _voyage_host_meal(client_id):
 		return
 	var inv_before: Dictionary = _game.server.get_player(client_id).inventory.to_save()
@@ -2063,11 +2139,15 @@ func _run_voyage_client() -> void:
 	var player := await _start_game()
 	if player == null or player.waiting_for_terrain:
 		return _fail("le joueur client n'a pas atterri (Voyage)")
+	if not _display_as_asked():
+		return
 	if not _game.world_rules.body_enabled() or _game.body.get("health") != WS.BODY_HEALTH_MAX 			or not _game.hud.body_gauges.active:
 		return _fail("corps mal reçu : %s" % [_game.body])
 	if not _card_seen(_game_const("VOYAGE_NOTICE_TITLE")):
 		return _fail("carte d'annonce du Voyage absente")
 	_log("Voyage : corps plein, jauges, carte d'annonce")
+	if not await _sees_feet_on_own_ground(player, WS.SERVER_PEER_ID):
+		return
 	if not await _voyage_client_meal(player):
 		return
 	await _frames_wait(30)

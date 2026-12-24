@@ -12,14 +12,19 @@ result=0
 
 # Un scénario : l'hôte et le client, chacun dans son processus et son dossier du
 # jeu. Garde leurs sorties, et l'échec de l'un ou de l'autre dans `result`.
+# Les deux n'ont pas forcément le même affichage (`host_relief`, `client_relief` :
+# 1, relief sans cubes ; 0, cubes) : rien n'en passe par le réseau, et chacun
+# doit voir l'autre les pieds sur son propre sol.
 #   scenario <nom> <rôles> <dossier de l'hôte> <dossier du client> [options…]
+host_relief=1
+client_relief=1
 scenario() {
 	local name="$1" roles="$2" host_dir="$3" client_dir="$4"
 	shift 4
-	"$GODOT" --headless --path "$host_dir" -s tests/net_peer.gd -- "--role=${roles}host" --profil=test_hote "$@" >"$log_dir/$name (hôte).log" 2>&1 &
+	"$GODOT" --headless --path "$host_dir" -s tests/net_peer.gd -- "--role=${roles}host" --profil=test_hote "--relief=$host_relief" "$@" >"$log_dir/$name (hôte).log" 2>&1 &
 	local host_pid=$!
 	sleep 2
-	"$GODOT" --headless --path "$client_dir" -s tests/net_peer.gd -- "--role=${roles}client" --profil=test_client "$@" >"$log_dir/$name (client).log" 2>&1 || result=1
+	"$GODOT" --headless --path "$client_dir" -s tests/net_peer.gd -- "--role=${roles}client" --profil=test_client "--relief=$client_relief" "$@" >"$log_dir/$name (client).log" 2>&1 || result=1
 	wait $host_pid || result=1
 }
 
@@ -42,8 +47,9 @@ other_version() {
 }
 
 # Le jeu en Balade ; jalon 10 : un monde en Voyage (corps du Passeur).
-scenario "1 Balade" "" . .
-scenario "2 Voyage" "voyage_" . .
+# Relief chez l'un, cubes chez l'autre, chacun son tour.
+client_relief=0 scenario "1 Balade" "" . .
+host_relief=0 scenario "2 Voyage" "voyage_" . .
 
 # Deux versions du jeu : chacune est l'hôte à son tour.
 version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"

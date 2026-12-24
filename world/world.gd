@@ -210,6 +210,18 @@ func shift_to_grid(feet: Vector3) -> float:
 	return f.cell.y + 1.0 - f.y
 
 
+## Vrai si un corps `box`, les pieds en `feet`, occupe la case `pos`, qu'on lise sa
+## hauteur telle quelle ou dans le repère de la grille (shift_to_grid) : une case
+## prise dans une seule des deux lectures ne l'est pas. Le serveur et le client du
+## relief sans cubes jugent ainsi « sa propre place » de la même façon.
+func body_fills(box: AABB, feet: Vector3, pos: Vector3i) -> bool:
+	var block := AABB(Vector3(pos), Vector3.ONE)
+	if not box.intersects(block):
+		return false
+	box.position.y += shift_to_grid(feet)
+	return box.intersects(block)
+
+
 ## Fenêtre du sol montré qui contient la colonne (x, z) : le carré affiché s'il
 ## est à jour, sinon une petite, calculée une fois.
 func _shown_ground(x: int, z: int) -> ShownGround:

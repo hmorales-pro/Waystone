@@ -248,14 +248,14 @@ func can_place_at_target() -> bool:
 	return target_place != null and not player.waystones.guard_contains(target_place) and not _is_own_place(target_place)
 
 
-## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, ses pieds
-## se lisent dans le repère de la grille : sauter et poser sous soi marche comme
-## sur un cube, que le sol montré soit un peu plus haut ou plus bas.
+## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, comme le
+## serveur (World.body_fills) : sauter et poser sous soi marche comme sur un cube,
+## que le sol montré soit un peu plus haut ou plus bas.
 func _is_own_place(pos: Vector3i) -> bool:
 	var box := player.body_aabb()
 	var world := _world()
 	if world != null and world.relief != null:
-		box.position.y += world.shift_to_grid(player.global_position)
+		return world.body_fills(box, player.global_position, pos)
 	return box.intersects(AABB(Vector3(pos), Vector3.ONE))
 
 
@@ -397,7 +397,8 @@ func _update_target() -> void:
 			hidden_from = block_distance(ray[0], forward, hit.position)
 			if within_reach(eye, hit.position):
 				target = hit.position
-				target_place = hit.previous_position
+				target_place = hit.previous_position if world.relief == null \
+					else world.relief.open_cell(hit.position, hit.previous_position, forward)
 		_shape_highlight(world, ground if hit == null else {})
 		aimed_beast = _beast_along(ray, forward, hidden_from)
 		if aimed_beast != null:

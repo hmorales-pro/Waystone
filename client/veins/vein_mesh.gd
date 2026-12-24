@@ -52,14 +52,16 @@ static func rock(form: int, mirror: bool, lit: bool) -> ArrayMesh:
 
 
 ## Fleurs d'un filon éveillé : de hautes tiges claires le long des brins et au
-## pied du rocher, une silhouette qu'aucun rocher endormi n'a.
-static func flowers(form: int, mirror: bool) -> ArrayMesh:
+## pied du rocher, une silhouette qu'aucun rocher endormi n'a. `foot` : où sort
+## une tige dans une direction (celle d'une autre roche que celle-ci).
+static func flowers(form: int, mirror: bool, foot := Callable()) -> ArrayMesh:
 	var m := VeinMesh.new()
 	var n := 0
 	for strand in VeinMarks.strands(form, mirror):
 		for i in range(0, strand.size(), 1 if form != VeinSites.Form.RICH else 2):
 			var h := WorldFeatures.hash2(WS.VEIN_SALT, n, form)
-			var at := _surface(form, _direction(strand[i]))
+			var d := _direction(strand[i])
+			var at: Vector3 = foot.call(d) if foot.is_valid() else _surface(form, d)
 			m._flower(at, 0.5 + 0.35 * float(h & 0xFF) / 255.0, 0.19 + 0.08 * float((h >> 8) & 0xFF) / 255.0,
 				Vector2.from_angle(TAU * float((h >> 16) & 0xFF) / 255.0) * 0.16)
 			n += 1

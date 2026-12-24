@@ -40,10 +40,9 @@ class Support:
 	## Le bloc qui porte est du sol naturel : il a deux hauteurs, sa face sur la
 	## grille et le sol montré du relief sans cubes.
 	var natural := false
-	## L'autre de ces deux hauteurs, dans une chute rapide, si elle est plus
-	## basse : le corps ne fait peut-être que passer. L'échantillon suivant dira
-	## où il s'est posé, et la chute est comptée jusque-là. NAN : posé.
-	var lower := NAN
+	## Le corps tombe encore et ne fait peut-être que passer devant cet appui :
+	## rien n'est compté, l'échantillon suivant dira où il s'est posé.
+	var passing := false
 
 	func _init(p_floor_y: float, p_cushion: float) -> void:
 		floor_y = p_floor_y
@@ -77,9 +76,6 @@ var _wait_until := 0.0
 ## lui : le premier échantillon part de là (le Passeur a pu tomber un peu
 ## avant son premier rapport). NAN sinon.
 var _start_top := NAN
-## Appui de l'échantillon précédent, si le corps n'y passait peut-être qu'en
-## tombant (Support.lower) ; null sinon.
-var _passing: Support = null
 ## Temps accumulé vers le prochain cran regagné (s).
 var _regen_time := 0.0
 
@@ -141,7 +137,6 @@ static func damage_for(fall: float, cushion: float) -> int:
 func reset_fall() -> void:
 	_tracking = false
 	_start_top = NAN
-	_passing = null
 
 
 ## Le serveur vient de fixer la position (entrée, retour à la base,
@@ -196,12 +191,27 @@ func tracked_fall() -> float:
 	return maxf(_top - _prev_y, 0.0) if _tracking else 0.0
 
 
+## Vrai si le corps, venu de l'échantillon précédent jusqu'à `y`, tombe toujours :
+## il a descendu au moins WS.BODY_FALLING_PART de ce que ferait une chute libre
+## partie du plus haut vu. Arrêté entre les deux, il aurait repris sa vitesse à
+## zéro. Jamais plus d'un intervalle entre rapports : un rapport en retard n'a pas
+## l'air d'un arrêt ; à la même heure, toute descente est une chute.
+func keeps_falling(y: float, now: float) -> bool:
+	if not _tracking:
+		return false
+	var dt := clampf(now - _prev_t, 0.0, 1.0 / WS.POSITION_REPORT_RATE)
+	var free := sqrt(2.0 * WS.PLAYER_GRAVITY * maxf(_top - _prev_y, 0.0)) * dt + 0.5 * WS.PLAYER_GRAVITY * dt * dt
+	return _prev_y - y > WS.BODY_FALLING_PART * free
+
+
 ## Un échantillon retenu : position `pos` à l'heure `now` (s), appui
 ## `support` (null : en l'air). `cushion_below(pos) -> float` rend l'amorti
 ## sous une position (celle du plus bas d'une chute vue à la remontée).
 ## Renvoie les crans perdus (déjà retirés des forces, jamais sous 0).
 ##
-## 1. appui : chute = plus haut − face d'appui, puis on repart de là ;
+## 1. appui : chute = plus haut − face d'appui, puis on repart de là. Un corps
+##    arrêté entre deux échantillons (keeps_falling), puis reparti dans le vide,
+##    s'était posé là où il en est ;
 ## 2. en l'air et plus haut que l'échantillon précédent : sans vol libre, on
 ##    ne monte qu'en prenant appui ; au-delà de WS.BODY_RESET_RISE, c'est un
 ##    repositionnement (aucun dégât) ; sinon la chute est mesurée au plus bas
@@ -219,13 +229,16 @@ func on_sample(pos: Vector3, now: float, support: Support, cushion_below := Call
 		_prev_t = now
 		return 0
 	var lost := 0
-	if _passing != null and y < _passing.lower - WS.BODY_EDGE_SINK:
-		# Plus bas que les deux sols possibles : il s'y était posé, puis il en
-		# est reparti dans le vide ; une autre chute commence là.
-		lost = _hurt(damage_for(_top - _passing.floor_y, _passing.cushion))
-		_top = _passing.floor_y
-	_passing = support if support != null and not is_nan(support.lower) else null
-	if support != null and _passing == null:
+	var stopped := not keeps_falling(y, now)
+	if stopped and _top - _prev_y >= WS.BODY_STOP_FALL and y <= _prev_y + WS.BODY_RISE_EPSILON \
+			and (support == null or y - support.floor_y > WS.BODY_GROUND_EPSILON):
+		# Il tombait, il ne tombe plus et il est en l'air : quelque chose l'a arrêté
+		# entre les deux (le bord d'une corniche) ; une autre chute commence là.
+		var soft := support.cushion if support != null else 0.0
+		if support == null and cushion_below.is_valid():
+			soft = cushion_below.call(_low_pos)
+		support = Support.new(y, soft)
+	if support != null and not support.passing:
 		lost += _hurt(damage_for(_top - support.floor_y, support.cushion))
 		_restart(pos)
 	elif y > _prev_y + WS.BODY_RISE_EPSILON:
@@ -238,7 +251,7 @@ func on_sample(pos: Vector3, now: float, support: Support, cushion_below := Call
 		if y < _low:
 			_low = y
 			_low_pos = pos
-		if _passing != null: # sol probable : un rebond compterait jusqu'à lui
+		if support != null: # sol probable : un rebond compterait jusqu'à lui
 			_low = minf(_low, support.floor_y)
 	_prev_y = y
 	_prev_t = now

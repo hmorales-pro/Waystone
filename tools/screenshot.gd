@@ -2231,7 +2231,9 @@ func _find_biome(shape: WorldShape, from: Vector3, pred: Callable, margin: int) 
 
 
 ## Colonne de boue la plus proche de `from` (pas de 8) entourée d'un carré de
-## boue de demi-côté MUD_PATCH_HALF, ou null à plus de 1 200 blocs.
+## boue de demi-côté MUD_PATCH_HALF, hors de l'eau (sous elle, c'est l'eau qu'on
+## mesurerait : celle de l'aventure peinte cache le fond), ou null à plus de
+## 1 200 blocs.
 func _find_mud_patch(shape: WorldShape, from: Vector3) -> Variant:
 	var cx := floori(from.x)
 	var cz := floori(from.z)
@@ -2247,7 +2249,7 @@ func _is_mud_patch(shape: WorldShape, p: Vector2i) -> bool:
 	for dx in range(-MUD_PATCH_HALF, MUD_PATCH_HALF + 1):
 		for dz in range(-MUD_PATCH_HALF, MUD_PATCH_HALF + 1):
 			var col := shape.column(p.x + dx, p.y + dz)
-			if col.z != Blocks.MUD or col.x != shape.surface_height(p.x, p.y):
+			if col.z != Blocks.MUD or col.x != shape.surface_height(p.x, p.y) or col.x <= WS.SEA_LEVEL:
 				return false
 	return true
 

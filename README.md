@@ -20,6 +20,7 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 8. Le Passeur et son carnet | fait : carnet de route (J) et pistes des premières minutes, compteur de jours, règles du monde (Balade / Voyage), troisième personne (V), bras en vue subjective, mode photo (P), « Mon Passeur » (apparence), émotes (G), blocs et inventaire sauvegardés par clé texte ([`docs/plan_jalon8.md`](docs/plan_jalon8.md)) |
 | 9. Les pierres de chemin | fait : une trentaine de pierres posées par le serveur, offrandes, rayons la nuit, carte et onglet Pierres du carnet, fragments, Pierre-Mère et aurore, souvenirs par contrée ([`docs/plan_jalon9.md`](docs/plan_jalon9.md)) |
 | 10. Animaux, corps et combat léger | fait : huit espèces de bêtes par contrée, à observer, approcher, nourrir ou faire fuir, présents et objets, cuisine, outils facultatifs ; en *Voyage*, forces, chutes, évanouissement sans rien perdre et appétit doux ; onglet Bêtes du carnet ([`docs/plan_jalon10.md`](docs/plan_jalon10.md)) |
+| Relief sans cubes et « aventure peinte » | fait : pentes et falaises au lieu des marches, monde peint comme une illustration ; l'ancien affichage reste au choix (voir « Options de lancement ») |
 | 11. Transports avancés | prochain ([`docs/plan_jalon11.md`](docs/plan_jalon11.md)) |
 
 Ce qui existe :
@@ -38,7 +39,8 @@ Ce qui existe :
 
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).
 - Blocs : pierre, terre, herbe, sable, eau, planches, totem, tronc, feuillage, argile, boue, mousse luisante, charbon, neige, et les blocs fabriqués (établi, verre, briques, pierre taillée, lanterne, feu de camp, coussin de plumes, feutre, mosaïque de nacre). Atlas généré par code.
-- Style visuel mid-poly (jalon 7, `client/midpoly/`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
+- Style visuel mid-poly (jalon 7, `client/midpoly/` ; c'est lui qu'on voit avec `--relief=0`) : les blocs restent des cubes (on creuse et construit bloc par bloc, collisions exactes), mais le terrain est peint par des shaders (couleurs variées, bordure d'herbe ondulée, strates, rides de sable, flaques de boue, arêtes adoucies), avec des herbes, fleurs, fougères, roseaux et cailloux, des arbres à boules de feuillage et troncs à pans, une eau à facettes avec écume, une lumière chaude, des blocs fabriqués à motif (planches, briques, pierre taillée…) et un halo la nuit autour des lanternes. Rien de tout cela ne change une règle : la végétation est calculée à partir de la seed (la même pour tous) et disparaît quand on casse le bloc dessous. L'ancien style cubique reste disponible (`--style=blocs`).
+- **L'aventure peinte** (l'allure du jeu, `client/allure/peint/`) : le monde ressemble à une illustration peinte. Prairies d'herbe haute et de fleurs que le vent couche, arbres aux feuillages ronds, falaises et montagnes qu'on voit jusqu'à l'horizon, eau bordée d'écume, ciel de grands nuages, lumière dorée le soir ; la nuit reste claire, avec des lucioles et des fenêtres allumées. Un filon d'or affleure de roche en roche jusqu'à la pierre de chemin voisine. Autour de ce qu'on bâtit, la vie s'installe d'elle-même : pierres et fougères au pied des murs, porte et volets, tas de bûches, linge qui sèche, banc près du feu. Tout cela n'est que du décor : rien ne se ramasse, rien ne gêne le passage, et ce décor s'efface là où l'on creuse ou bâtit. Le Passeur y porte une cape courte et une longue écharpe. `--allure=base` rend l'allure d'avant.
 - Relief sans cubes (affichage par défaut, `client/relief/`) : le sol naturel devient des pentes et des falaises, sur lesquelles on marche vraiment ; on creuse et construit toujours bloc par bloc, et les ouvrages gardent leurs cubes. `--relief=0` rend le sol en cubes.
 - Joueur à la première personne avec collisions, saut, course, vol libre (selon les règles du monde), nage.
 - Le Passeur (jalon 7, `client/avatar/`) : chaque joueur est un voyageur mid-poly construit par le code (manteau, écharpe, sacoche ; environ 1 300 triangles de près, 350 au loin), sans squelette (pièces rigides). Ses animations sont calculées sur chaque machine d'après son mouvement : repos (il respire), marche, course, saut et chute, nage (crawl ou surplace), assis à la barre du radeau, écharpe qui flotte. Seuls le bloc qu'il tient en main, ses gestes (creuser, poser), relayés par le serveur quand il accepte l'action, son apparence et ses émotes passent en plus par le réseau. En vue subjective, on voit son bras droit (et le bloc tenu) et son ombre. Même avatar dans le style blocs (ce n'est pas un style de terrain).
@@ -145,14 +147,17 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 
 | Option | Effet |
 |---|---|
-| `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` pour un GPU modeste (Mac ancien) : moins de végétation et moins loin, ni arêtes soulignées, ni occlusion d'écran, ni halo. `haute` : toute la végétation, ombres de tous les arbres |
+| `--qualite=basse` / `moyenne` / `haute` | réglage graphique (défaut : `moyenne`). `basse` si le jeu saccade (Mac ancien, portable sur batterie) : herbe, fleurs et arbres détaillés moins loin, matières plus simples, pas de lucioles. `haute` : l'herbe jusqu'à 100 blocs, plus de fleurs et de décor autour des maisons |
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
-| `--relief=0` | sol en cubes, comme avant (repli ; pris d'office avec le moteur Compatibility) |
-| `--allure=nom` | une autre allure de `client/allure/` |
+| `--allure=base` | l'allure d'avant l'aventure peinte, sur le même relief sans cubes (`--allure=nom` : une autre allure de `client/allure/`) |
+| `--relief=0` | sol en cubes et style mid-poly, comme avant (repli ; avec le moteur Compatibility, le jeu prend de lui-même les cubes en couleurs unies) |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 
 ```bash
-/Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse
+tools/jouer.sh --qualite=basse                 # plus léger
+tools/jouer.sh --allure=base                   # l'allure d'avant
+tools/jouer.sh --relief=0                      # les cubes d'avant
+/Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse   # la même chose, à la main
 ```
 
 Le style et la qualité ne concernent que l'affichage : deux joueurs avec des réglages différents jouent ensemble normalement. Détail des réglages et coûts mesurés : [`docs/plan_jalon7.md`](docs/plan_jalon7.md) (`tools/mesh_cost.gd` mesure les triangles par réglage).

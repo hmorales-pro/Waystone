@@ -38,8 +38,11 @@ const STEPS_FROM := 2
 ## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
 ## sol naturel d'en face : au-delà, le décalage ne gêne plus personne.
 const ROOM := 4
-## Un pan creusé ne porte pas les pieds sous cette normale.y (presque un mur).
+## Un pan creusé n'est plus un sol, à aucune hauteur, sous cette normale.y
+## (presque un mur). Rien à voir avec la pente où l'on tient : Foothold.is_steep.
 const FLOOR_MIN_NORMAL := 0.2
+## Marge (degrés) sur la pente où l'on tient, comme le moteur physique.
+const STEEP_MARGIN := 0.6
 const THIN := 0.002 # longueur de normale (deux fois l'aire) sous laquelle une face est nulle
 const EDGE := 0.0001 # tolérance sur le bord d'un triangle
 
@@ -67,6 +70,11 @@ class Foothold:
 	var cell := Vector3i.ZERO
 	var is_top := true
 
+	## Vrai si le Passeur ne tient pas sur ce pan : plus raide que
+	## WS.RELIEF_FLOOR_ANGLE (Player.floor_max_angle), il y glisse en tombant.
+	func is_steep() -> bool:
+		return rad_to_deg(acos(clampf(normal.y, -1.0, 1.0))) > WS.RELIEF_FLOOR_ANGLE + STEEP_MARGIN
+
 
 ## Par bloc : du sol naturel (montré ici), cache la face d'un voisin, plein.
 static var _nat := PackedByteArray()
@@ -80,6 +88,7 @@ var z0 := 0
 var size := 0
 var w := 0
 var c_ := 0
+var _draw_seed := 0
 var h_ := PackedInt32Array()
 var v_ := PackedFloat32Array() # hauteur non arrondie
 var t_ := PackedInt32Array() # bloc du dessus
@@ -146,8 +155,10 @@ static func is_relief(id: int) -> bool:
 	return id >= 0 and id < _nat.size() and _nat[id] == 1
 
 
-static func jitter(cx: int, cz: int) -> Vector2:
-	var h := WorldFeatures.hash2(77, cx, cz)
+## Décalage horizontal de la verticale (cx, cz), tiré de `draw_seed` (celle du
+## sol montré de ce monde : WS.SHOWN_SALT).
+static func jitter(draw_seed: int, cx: int, cz: int) -> Vector2:
+	var h := WorldFeatures.hash2(draw_seed, cx, cz)
 	return Vector2(float(h & 0xFF) / 255.0 - 0.5, float((h >> 9) & 0xFF) / 255.0 - 0.5) * JITTER
 
 
@@ -162,6 +173,7 @@ func read(shape: WorldShape, edits: ChunkEdits, ox: int, oz: int, p_size: int, f
 	size = p_size
 	w = size + 2 * MARGIN
 	c_ = size + 3
+	_draw_seed = WorldShape.derive_seed(shape.world_seed, WS.SHOWN_SALT)
 	var n := w * w
 	h_.resize(n)
 	v_.resize(n)
@@ -200,7 +212,7 @@ func _place_corners() -> void:
 			lo_[i] = mini(mini(h_[a], h_[a + 1]), mini(h_[b], h_[b + 1]))
 			hi_[i] = maxi(maxi(h_[a], h_[a + 1]), maxi(h_[b], h_[b + 1]))
 			s_[i] = (v_[a] + v_[a + 1] + v_[b] + v_[b + 1]) * 0.25 - WS.RELIEF_HALF_STEP
-			var j := jitter(x0 - 1 + cx, z0 - 1 + cz)
+			var j := jitter(_draw_seed, x0 - 1 + cx, z0 - 1 + cz)
 			jx_[i] = j.x
 			jz_[i] = j.y
 			i += 1

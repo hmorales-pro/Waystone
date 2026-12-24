@@ -39,6 +39,9 @@ func _ready() -> void:
 	world.block_changed.connect(_on_block_changed)
 	if allure == null:
 		allure = VisualSettings.allure()
+	# Tout est dessiné par les allures : le terrain voxel (sol, eau, blocs, un
+	# maillage par cube) ne sert plus qu'aux collisions et à la visée.
+	world.visible = not allure.terrain_cache()
 
 
 func _exit_tree() -> void:
@@ -60,14 +63,14 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 
 
 static func key_of(x: int, z: int) -> Vector2i:
-	return Vector2i(floori(x / 16.0), floori(z / 16.0))
+	return Vector2i(WorldFeatures.cell_of(x, ReliefMesh.SIZE), WorldFeatures.cell_of(z, ReliefMesh.SIZE))
 
 
 ## Vrai si le sol se touche autour de `p` : sans lui, on tomberait au travers.
 func is_ready_at(p: Vector3) -> bool:
 	for d: Vector2 in [Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
 		var k := key_of(floori(p.x + d.x), floori(p.z + d.y))
-		if WorldShape.is_inside(k.x * 16, k.y * 16) and (not _chunks.has(k) or _chunks[k]["body"] == null):
+		if WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE) and (not _chunks.has(k) or _chunks[k]["body"] == null):
 			return false
 	return true
 
@@ -102,7 +105,7 @@ func _process(_delta: float) -> void:
 			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
 				var k := center + Vector2i(x, z)
 				if _jobs.size() < _jobs_max and x * x + z * z <= (radius + 0.5) * (radius + 0.5) and not _chunks.has(k) \
-						and not _jobs.has(k) and WorldShape.is_inside(k.x * 16, k.y * 16):
+						and not _jobs.has(k) and WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE):
 					_start(k)
 	for z in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
 		for x in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
@@ -127,20 +130,15 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	usec_max = maxi(usec_max, job.usec)
 	built += 1
 	var node := Node3D.new()
-	node.position = Vector3(k.x * 16, 0, k.y * 16)
+	node.position = Vector3(k.x * ReliefMesh.SIZE, 0, k.y * ReliefMesh.SIZE)
 	if not job.pos.is_empty():
 		var mesh := ArrayMesh.new()
-		var a := []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = job.pos
-		a[Mesh.ARRAY_NORMAL] = job.nrm
-		a[Mesh.ARRAY_COLOR] = job.col
-		a[Mesh.ARRAY_TEX_UV] = job.uv
-		a[Mesh.ARRAY_CUSTOM0] = job.cu0.to_byte_array()
-		a[Mesh.ARRAY_CUSTOM1] = job.cu1.to_byte_array()
-		a[Mesh.ARRAY_CUSTOM2] = job.cu2.to_byte_array()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, FORMAT)
+		if job.allege != null:
+			mesh = job.allege.get_mesh()
+		else:
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, job.tableaux(), [], {}, FORMAT)
 		mesh.surface_set_material(0, allure.matiere_relief())
+		var denivele := mesh.get_aabb().size.y
 		if not job.wpos.is_empty():
 			var w := []
 			w.resize(Mesh.ARRAY_MAX)
@@ -153,6 +151,10 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			mesh.surface_set_material(1, allure.matiere_eau())
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
+		if job.allege != null:
+			mi.lod_bias = allure.finesse_au_loin()
+		if not allure.ombre_du_relief(denivele):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
 	if job.ouvrage != null:
 		var m := job.ouvrage.maillage(allure)
@@ -165,6 +167,10 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			var fumee := allure.fumee(f)
 			if fumee != null:
 				node.add_child(fumee)
+		if allure.terrain_cache():
+			var cubes := _cubes(job)
+			if cubes != null:
+				node.add_child(cubes)
 		job.ouvrage = null
 	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
 	job.liberer_dessin()
@@ -183,6 +189,40 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 				_fresh.erase(pos)
 	if redone:
 		square_changed.emit(k)
+
+
+## Blocs du carré qu'aucune allure ne redessine (totem, établi, pierres de
+## chemin, feutre, bloc inconnu…), avec les mêmes cubes que le terrain voxel.
+func _cubes(job: ReliefMesh) -> MeshInstance3D:
+	var la := {}
+	var bas := WS.WORLD_HEIGHT
+	var haut := 0
+	for p: Vector3i in job.ed:
+		var c := p - Vector3i(job.x0, 0, job.z0)
+		if c.x < 0 or c.z < 0 or c.x >= ReliefMesh.SIZE or c.z >= ReliefMesh.SIZE or not en_cube(job.ed[p]):
+			continue
+		la[c] = job.ed[p]
+		bas = mini(bas, p.y)
+		haut = maxi(haut, p.y)
+	if la.is_empty():
+		return null
+	# Le mesher demande une bordure d'une case vide autour des données.
+	var cases := VoxelBuffer.new()
+	cases.create(ReliefMesh.SIZE + 2, haut - bas + 3, ReliefMesh.SIZE + 2)
+	for c: Vector3i in la:
+		cases.set_voxel(la[c], c.x + 1, c.y - bas + 1, c.z + 1, VoxelBuffer.CHANNEL_TYPE)
+	var mesher := VoxelMesherBlocky.new()
+	mesher.library = BlockLibrary.get_shared_library()
+	var mi := MeshInstance3D.new()
+	mi.name = "Cubes"
+	mi.mesh = mesher.build_mesh(cases, BlockLibrary.get_shared_materials())
+	mi.position.y = bas
+	return mi
+
+
+## Vrai pour un bloc que seul son cube montre.
+static func en_cube(id: int) -> bool:
+	return Blocks.is_solid(id) and id != Blocks.LEAVES and not ReliefMesh.is_relief(id) and not OuvrageMesh.DESSINES.has(id)
 
 
 func _add_body(c: Dictionary) -> void:
@@ -219,14 +259,36 @@ func ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
 
 
 ## Bloc naturel visé dans la direction `dir` (unitaire), à `length` blocs au
-## plus : {position, previous, distance, relief (carré touché, ou null : visé sur
-## la grille)} ou {}. Le sol montré suit un changement avec quelques images de
-## retard ; une case qui vient de changer se vise donc sur la grille, tout de
-## suite.
+## plus : {position, previous (case libre où poser, ou null), distance, relief
+## (carré touché, ou null : visé sur la grille)} ou {}. Le sol montré suit un
+## changement avec quelques images de retard ; une case qui vient de changer se
+## vise donc sur la grille, tout de suite.
 func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
-	var shown := _aim_shown(from, dir, length)
-	if _fresh.is_empty():
-		return shown
+	var hit := _aim_shown(from, dir, length)
+	if not _fresh.is_empty():
+		hit = _aim_fresh(hit, from, dir, length)
+	if not hit.is_empty():
+		hit["previous"] = open_cell(hit["position"], hit["previous"], dir)
+	return hit
+
+
+## Case libre où poser contre le bloc `pos` : `wanted`, sinon, quand elle est
+## prise (le sol montré déborde un peu de sa colonne, jusque sous un tronc ou un
+## mur), celle du côté qui fait le plus face au regard ; null s'il n'y en a pas.
+func open_cell(pos: Vector3i, wanted: Vector3i, dir: Vector3) -> Variant:
+	if Blocks.is_replaceable(world.get_block(wanted)):
+		return wanted
+	var best: Variant = null
+	var facing := 0.0
+	for d in ReliefMesh.DIRS:
+		var f := -dir.dot(Vector3(d))
+		if f > facing and Blocks.is_replaceable(world.get_block(pos + d)):
+			facing = f
+			best = pos + d
+	return best
+
+
+func _aim_fresh(shown: Dictionary, from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	if not shown.is_empty() and _fresh.has(shown["position"]) \
 			and not ShownGround.is_relief(world.get_block(shown["position"])):
 		# Le bloc touché vient de partir : ce qu'il découvre.
