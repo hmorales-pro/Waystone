@@ -1,7 +1,11 @@
 extends Control
-## Menu principal : Solo, Héberger, Rejoindre ; règles d'un nouveau monde
-## (Balade ou Voyage, choisies à la création, puis fixes) ; « Mon Passeur… »
-## (jalon 8) : l'apparence de son Passeur, gardée dans le profil local.
+## Menu principal, posé sur un paysage du jeu. L'essentiel d'abord : un clic
+## reprend le dernier monde joué (ou en commence un). Le reste est à une page
+## de là, dans la même feuille : un autre monde (ceux qui existent, nom et seed
+## d'un nouveau), jouer à plusieurs (héberger, rejoindre une adresse).
+## Règles d'un nouveau monde (Balade ou Voyage, choisies à la création, puis
+## fixes) ; « Mon Passeur… » (jalon 8) : l'apparence de son Passeur, gardée dans
+## le profil local.
 ## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
 ## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
 ## réglé au premier lancement (WorldSave.settle_body_choice).
@@ -10,15 +14,26 @@ extends Control
 ## (VeinTrial).
 
 const GAME_SCENE := "res://scenes/game.tscn"
-## Opacité des cartes de règles quand le monde existe (choix désactivé).
-const RULES_DISABLED_ALPHA := 0.55
-## Cartes des règles : fond, bordure (choisie ou non), marge intérieure,
-## arrondi.
-const CARD_COLOR := Color(0, 0, 0, 0.22)
-const CARD_BORDER := Color(1, 1, 1, 0.12)
-const CARD_BORDER_SELECTED := Color(1, 1, 1, 0.75)
-const CARD_MARGIN := 10.0
-const CARD_RADIUS := 6
+## Le paysage : une image du jeu, sans texte, son sujet à droite de la feuille.
+## Refaite par tools/vues.gd (1920 × 1080, --qualite=haute,
+## --essai=mer:847,3.2,1147:808.4,63.4,1127:42:0.71) puis Image.save_webp(…,
+## true, 0.93). Absente (projet pas réimporté), un ciel uni en tient lieu.
+const LANDSCAPE := "res://client/menu/paysage.webp"
+const LANDSCAPE_MAX_BYTES := 400_000
+## La feuille : largeur, place laissée à gauche, au plus dans une petite fenêtre.
+const CARD_WIDTH := 480.0
+const LEFT_MARGIN := 72.0
+const LEFT_MARGIN_PART := 0.06
+const TOP_MARGIN := 16
+## « Touches » et « Quitter », au coin bas droit de la fenêtre.
+const CORNER_MARGIN := 24.0
+## Titre : part de la hauteur de la fenêtre, bornée.
+const TITLE_PART := 0.125
+const TITLE_MIN := 52
+const SUBTITLE_SIZE := 21
+## Mondes montrés sans défiler, hauteur d'une ligne.
+const WORLDS_SHOWN := 4
+const WORLD_ROW_HEIGHT := 40.0
 
 @onready var nickname_edit: LineEdit = %Nickname
 @onready var world_name_edit: LineEdit = %WorldName
@@ -44,11 +59,15 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 func _ready() -> void:
 	ScreenScale.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	theme = UiStyle.theme()
+	_dress()
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
-	world_name_edit.text = WS.DEFAULT_WORLD_NAME
+	var worlds := WorldSave.known_worlds()
+	world_name_edit.text = worlds[0] if not worlds.is_empty() else WS.DEFAULT_WORLD_NAME
 	address_edit.text = Session.address
 	world_name_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
+	seed_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
 	var group := ButtonGroup.new()
 	balade_choice.button_group = group
 	voyage_choice.button_group = group
@@ -77,6 +96,16 @@ func _ready() -> void:
 	%HostButton.pressed.connect(_on_host)
 	%JoinButton.pressed.connect(_on_join)
 	%QuitButton.pressed.connect(func() -> void: get_tree().quit())
+	%WorldsButton.pressed.connect(_open_worlds)
+	%TogetherButton.pressed.connect(func() -> void: show_page(%TogetherPage))
+	for back: Button in [%WorldsBack, %TogetherBack, %ChooseButton]:
+		back.pressed.connect(func() -> void: show_page(%HomePage))
+	# Entrée dans un champ fait ce que dit le bouton d'à côté.
+	for field: LineEdit in [world_name_edit, seed_edit]:
+		field.text_submitted.connect(func(_t: String) -> void: show_page(%HomePage))
+	address_edit.text_submitted.connect(func(_t: String) -> void:
+		if not %JoinButton.disabled:
+			_on_join())
 	appearance_panel = AppearancePanel.new()
 	appearance_panel.name = "AppearancePanel"
 	add_child(appearance_panel)
@@ -87,18 +116,97 @@ func _ready() -> void:
 	keys_panel = KeysPanel.new()
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
-	var balade: Label = $Center/Panel/Rules/BaladeCard/Box/Description
+	var balade: Label = %BaladeCard.get_node("Box/Description")
 	balade.text = KeyLabels.fill(balade.text)
 	%KeysButton.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
 	%KeysButton.pressed.connect(open_keys)
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	_refresh_status()
+	# Au clavier tout de suite ; le contour attend une touche. Une connexion vient
+	# d'échouer : la page d'où on la retente.
+	var failed_join := not Session.last_error.is_empty() and Session.last_mode == Session.Mode.JOIN
+	show_page(%TogetherPage if failed_join else %HomePage)
 	if not Session.last_error.is_empty():
 		status_label.text = Session.last_error
 		Session.last_error = ""
 	if VeinTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
+
+
+## Le paysage, le titre et la feuille, à la taille de la fenêtre.
+func _dress() -> void:
+	if ResourceLoader.exists(LANDSCAPE):
+		%Landscape.texture = load(LANDSCAPE)
+	else:
+		var sky := GradientTexture2D.new()
+		sky.gradient = Gradient.new()
+		sky.gradient.set_color(0, UiStyle.SKY_TOP)
+		sky.gradient.set_color(1, UiStyle.SKY_BOTTOM)
+		sky.fill_to = Vector2(0.0, 1.0)
+		%Landscape.texture = sky
+	%Card.custom_minimum_size.x = CARD_WIDTH
+	%Subtitle.add_theme_font_size_override("font_size", SUBTITLE_SIZE)
+	resized.connect(_fit)
+	_fit()
+
+
+func _fit() -> void:
+	%Title.add_theme_font_size_override("font_size", clampi(roundi(size.y * TITLE_PART), TITLE_MIN, UiStyle.HERO))
+	%Margin.add_theme_constant_override("margin_left", roundi(minf(LEFT_MARGIN, size.x * LEFT_MARGIN_PART)))
+	for side in ["top", "bottom"]:
+		%Margin.add_theme_constant_override("margin_" + side, TOP_MARGIN)
+	%Corner.offset_right = -CORNER_MARGIN
+	%Corner.offset_bottom = -CORNER_MARGIN
+	%Corner.offset_left = %Corner.offset_right
+	%Corner.offset_top = %Corner.offset_bottom
+
+
+## Montre une page de la feuille (%HomePage, %WorldsPage, %TogetherPage) et y
+## met le clavier. La ligne qui dit quel monde s'ouvre (et ce qui n'a pas
+## marché) suit : en tête, ou sous les champs du nom et de la seed.
+func show_page(page: Control) -> void:
+	for p: Control in [%HomePage, %WorldsPage, %TogetherPage]:
+		p.visible = p == page
+	if status_label.get_parent() != page:
+		status_label.reparent(page, false)
+	page.move_child(status_label, %WorldRow.get_index() + 1 if page == %WorldsPage else 0)
+	var first: Control = {%HomePage: %SoloButton, %WorldsPage: world_name_edit, %TogetherPage: %HostButton}[page]
+	first.grab_focus(true)
+
+
+## Les mondes qui existent, le dernier joué d'abord : un clic en ouvre un.
+func _open_worlds() -> void:
+	for c in %WorldList.get_children():
+		%WorldList.remove_child(c)
+		c.queue_free()
+	var worlds := WorldSave.known_worlds()
+	for w in worlds:
+		var row := Button.new()
+		row.name = "World_" + w.validate_node_name()
+		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var stored := WorldSave.stored_rules(w)
+		row.text = "%s — %s" % [w, stored.display_name() if stored != null else "illisible"]
+		row.custom_minimum_size.y = WORLD_ROW_HEIGHT
+		row.pressed.connect(open_world.bind(w))
+		%WorldList.add_child(row)
+	%WorldsBox.visible = not worlds.is_empty()
+	var gap: int = %WorldList.get_theme_constant("separation")
+	var shown := mini(worlds.size(), WORLDS_SHOWN)
+	%Scroll.custom_minimum_size.y = shown * WORLD_ROW_HEIGHT + maxi(shown - 1, 0) * gap
+	show_page(%WorldsPage)
+
+
+## Reprend le monde `w` ; s'il reste un choix à faire (les forces), la première
+## page le montre d'abord.
+func open_world(w: String) -> void:
+	world_name_edit.text = w
+	_refresh_status()
+	if body_choice.visible:
+		show_page(%HomePage)
+	else:
+		_on_solo()
 
 
 ## « Mon Passeur… » : le panneau s'ouvre sur l'apparence du profil (ou
@@ -115,6 +223,13 @@ func open_appearance() -> void:
 ## prochaine partie.
 func open_keys() -> void:
 	keys_panel.open(null, GestureLessons.new(Session))
+
+
+## Échap revient à la première page, même depuis un champ (qui la garderait).
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause") and not %HomePage.visible and not appearance_panel.visible and not keys_panel.visible:
+		show_page(%HomePage)
+		get_viewport().set_input_as_handled()
 
 
 ## La touche de la page des touches, quand on n'écrit pas dans un champ (il la
@@ -148,7 +263,8 @@ func without_body() -> bool:
 func _set_rules_choice(existing: bool, stored: WorldRules = null) -> void:
 	for choice: CheckBox in [balade_choice, voyage_choice]:
 		choice.disabled = existing
-	%Rules.modulate.a = RULES_DISABLED_ALPHA if existing else 1.0
+	# Règles d'un monde existant : dites par la ligne du haut, plus à choisir.
+	%RulesBox.visible = not existing
 	if not existing:
 		_show_rules(_chosen_rules)
 	else:
@@ -166,21 +282,19 @@ func _show_rules(preset: String) -> void:
 	_style_cards()
 
 
-## Fond et bordure des cartes de règles : la carte cochée est soulignée.
+## La carte cochée a un contour épais et un papier plus clair.
 func _style_cards() -> void:
 	for pair: Array in [[%BaladeCard, balade_choice], [%VoyageCard, voyage_choice]]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = CARD_COLOR
-		style.border_color = CARD_BORDER_SELECTED if (pair[1] as CheckBox).button_pressed else CARD_BORDER
-		style.set_border_width_all(2)
-		style.set_corner_radius_all(CARD_RADIUS)
-		style.set_content_margin_all(CARD_MARGIN)
-		(pair[0] as PanelContainer).add_theme_stylebox_override("panel", style)
+		(pair[0] as PanelContainer).theme_type_variation = UiStyle.CARD_CHOSEN if (pair[1] as CheckBox).button_pressed \
+			else UiStyle.CARD
 
 
 func _refresh_status() -> void:
-	body_choice.visible = WorldSave.exists(_world_name()) and WorldSave.body_choice_due(_world_name())
-	if WorldSave.exists(_world_name()):
+	var existing := WorldSave.exists(_world_name())
+	body_choice.visible = existing and WorldSave.body_choice_due(_world_name())
+	%SoloButton.text = "Continuer « %s »" % _world_name() if existing else "Commencer"
+	%HostButton.text = "Héberger « %s »" % _world_name()
+	if existing:
 		var stored := WorldSave.stored_rules(_world_name())
 		_set_rules_choice(true, stored)
 		if stored != null:
@@ -195,7 +309,9 @@ func _refresh_status() -> void:
 				status_label.text += "\n" + notice
 	else:
 		_set_rules_choice(false)
-		status_label.text = "Nouveau monde. Seed vide = aléatoire."
+		var chosen_seed := seed_edit.text.strip_edges()
+		status_label.text = "Nouveau monde « %s », seed %s." \
+			% [_world_name(), "« %s »" % chosen_seed if not chosen_seed.is_empty() else "aléatoire"]
 
 
 func _set_buttons_enabled(enabled: bool) -> void:
@@ -210,6 +326,8 @@ func _apply_nickname() -> bool:
 		return true
 	status_label.text = "Pseudo invalide : %d à %d caractères (lettres, chiffres, espaces, « - », « _ »)." \
 		% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH]
+	show_page(%HomePage)
+	nickname_edit.grab_focus()
 	return false
 
 

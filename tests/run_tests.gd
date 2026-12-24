@@ -370,6 +370,7 @@ func _run() -> void:
 	await _test_async("menu : choix des règles d'un nouveau monde, règles d'un monde existant", _test_menu_rules)
 	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
 	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
+	await _test_async("menu : le dernier monde en un clic, la liste des mondes, à plusieurs", _test_menu_pages)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
@@ -21471,7 +21472,7 @@ func _test_menu_keys() -> void:
 	var page: KeysPanel = menu.keys_panel
 	var button: Button = menu.get_node("%KeysButton")
 	check(button.text == "Touches (%s)" % KeyLabels.of("toggle_keys") and not page.visible, "bouton du menu : « %s »" % button.text)
-	var balade: Label = menu.get_node("Center/Panel/Rules/BaladeCard/Box/Description")
+	var balade: Label = menu.get_node("%BaladeCard").get_node("Box/Description")
 	check(balade.text.contains("(%s)" % KeyLabels.of("toggle_fly")), "touche du vol libre : « %s »" % balade.text)
 	button.pressed.emit()
 	await _frames(3)
@@ -21486,6 +21487,7 @@ func _test_menu_keys() -> void:
 	await process_frame
 	check(not page.visible, "et la ferme")
 	var field: LineEdit = menu.get_node("%WorldName")
+	(menu.get_node("%WorldsButton") as Button).pressed.emit()
 	field.grab_focus()
 	var typed := _key(KEY_T)
 	typed.unicode = "t".unicode_at(0)
@@ -21580,8 +21582,83 @@ func _test_ui_sources() -> void:
 		var path := "res://client/%s.gd" % file
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
-	for path in ["res://client/hud.tscn"]:
+	for path in ["res://scenes/main.gd", "res://scenes/main.tscn", "res://client/hud.tscn"]:
 		check(by_hand.search(FileAccess.get_file_as_string(path)) == null, "%s : ni couleur ni boîte à soi" % path)
+
+
+## Menu : l'essentiel d'abord, le reste à une page de là, et les mondes qui
+## existent, le dernier joué en tête.
+func _test_menu_pages() -> void:
+	var names := ["__a", "Test menu un", "Test menu deux"]
+	for w: String in names:
+		_remove_world(w)
+	var known := WorldSave.known_worlds()
+	for i in names.size():
+		var save := WorldSave.load_or_create(names[i], 5 + i, WS.RULES_BALADE)
+		check(save != null, "(monde « %s »)" % names[i])
+		_set_world_field(names[i], "last_played_at", "2999-01-0%dT00:00:00" % (i + 1))
+	var worlds := WorldSave.known_worlds()
+	check(worlds.size() == known.size() + 2 and worlds[0] == "Test menu deux" and worlds[1] == "Test menu un", "mondes connus : le dernier joué d'abord, sans ceux des outils (%s)" % [worlds])
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var home: Control = menu.get_node("%HomePage")
+	var others: Control = menu.get_node("%WorldsPage")
+	var together: Control = menu.get_node("%TogetherPage")
+	var solo: Button = menu.get_node("%SoloButton")
+	check(menu.theme == UiStyle.theme(), "le menu a le thème de l'interface")
+	var picture := FileAccess.get_file_as_bytes(menu.LANDSCAPE).size()
+	check(picture > 0 and picture <= menu.LANDSCAPE_MAX_BYTES and menu.get_node("%Landscape").texture is CompressedTexture2D,
+		"un paysage du jeu derrière, léger (%d Ko)" % [picture / 1000])
+	check(home.visible and not others.visible and not together.visible and root.gui_get_focus_owner() == solo, "l'essentiel d'abord, prêt pour Entrée")
+	check(solo.text == "Continuer « Test menu deux »" and not solo.disabled, "un clic reprend le dernier monde joué (« %s »)" % solo.text)
+	check(not (menu.get_node("%RulesBox") as Control).visible, "monde existant : pas de règles à choisir")
+	(menu.get_node("%WorldsButton") as Button).pressed.emit()
+	await process_frame
+	var list: Control = menu.get_node("%WorldList")
+	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
+		and (list.get_child(1) as Button).text == "Test menu un — Balade", "la liste des mondes, avec leurs règles")
+	check((list.get_child(1) as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(home.visible and not others.visible, "Échap revient à la première page")
+	# Un nouveau monde : son nom et sa seed, puis ses règles et « Commencer ».
+	(menu.get_node("%WorldName") as LineEdit).text = "Test menu neuf"
+	(menu.get_node("%Seed") as LineEdit).text = "brume"
+	(menu.get_node("%Seed") as LineEdit).text_changed.emit("brume")
+	(menu.get_node("%Seed") as LineEdit).text_submitted.emit("brume")
+	var said: String = (menu.get_node("%Status") as Label).text
+	check(home.visible and solo.text == "Commencer" and (menu.get_node("%RulesBox") as Control).visible
+		and said.contains("« Test menu neuf »") and said.contains("« brume »"), "nouveau monde : son nom, sa seed et ses règles (%s)" % said)
+	# Un monde qui attend encore le choix des forces ne s'ouvre pas sans lui.
+	WorldSave.load_or_create(names[0], 5, WS.RULES_BALADE)
+	_set_world_field(names[1], "rules", {"preset": WS.RULES_VOYAGE})
+	_set_world_field(names[1], "body_offered", null)
+	menu.open_world(names[1])
+	check(home.visible and (menu.get_node("%BodyChoice") as Control).visible and solo.text.contains(names[1]), "le choix des forces d'abord")
+	(menu.get_node("%TogetherButton") as Button).pressed.emit()
+	await process_frame
+	check(together.visible and not home.visible and (menu.get_node("%Address") as LineEdit).is_visible_in_tree()
+		and (menu.get_node("%HostButton") as Button).text == "Héberger « %s »" % names[1], "à plusieurs : héberger, rejoindre")
+	# Un pseudo refusé se corrige sur la première page.
+	(menu.get_node("%Nickname") as LineEdit).text = "?"
+	(menu.get_node("%JoinButton") as Button).pressed.emit()
+	check(home.visible and (menu.get_node("%Status") as Label).text.begins_with("Pseudo invalide"), "pseudo refusé : on revient à son champ")
+	menu.free()
+	for w: String in names:
+		_remove_world(w)
+
+
+## Change un champ de world.json sans charger le monde (null : l'enlève).
+func _set_world_field(world_name: String, field: String, value: Variant) -> void:
+	var path := WorldSave.world_dir(world_name).path_join("world.json")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	data[field] = value
+	if value == null:
+		data.erase(field)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(data))
+	f.close()
 
 
 ## Cherche autour du joueur une case libre posée sur un bloc plein, et la vise

@@ -81,16 +81,36 @@ static func exists(p_world_name: String) -> bool:
 	return FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp")
 
 
+## Les mondes qui existent, le dernier joué d'abord (menu), sans les charger.
+## Ceux des outils et des tests (« __… ») n'en sont pas.
+static func known_worlds() -> PackedStringArray:
+	var played := {}
+	for w in DirAccess.get_directories_at(WS.SAVES_DIR) if DirAccess.dir_exists_absolute(WS.SAVES_DIR) else PackedStringArray():
+		if w.begins_with(WS.TOOL_WORLD_PREFIX) or not exists(w):
+			continue
+		played[w] = str(_peek(w).get("last_played_at", ""))
+	var names := played.keys()
+	names.sort_custom(func(a: String, b: String) -> bool:
+		return played[a] > played[b] if played[a] != played[b] else a < b)
+	return PackedStringArray(names)
+
+
+## world.json (ou son « .tmp ») lu sans rien charger ni réparer ; {} s'il est
+## absent ou illisible.
+static func _peek(p_world_name: String) -> Dictionary:
+	var path := world_dir(p_world_name).path_join("world.json")
+	for p in [path, path + ".tmp"]:
+		var data: Variant = _parse_json_file(p)
+		if data is Dictionary:
+			return data
+	return {}
+
+
 ## Version du générateur avec laquelle le monde a été créé (sans le charger
 ## ni afficher d'avertissement), ou -1 s'il est absent ou illisible.
 static func stored_worldgen_version(p_world_name: String) -> int:
-	var path := world_dir(p_world_name).path_join("world.json")
-	var data: Variant = _parse_json_file(path)
-	if not data is Dictionary:
-		data = _parse_json_file(path + ".tmp")
-	if not data is Dictionary:
-		return -1
-	return int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
+	var data := _peek(p_world_name)
+	return -1 if data.is_empty() else int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
 
 
 ## Règles d'un monde existant, lues sans le charger (menu), ou null s'il
@@ -98,13 +118,8 @@ static func stored_worldgen_version(p_world_name: String) -> int:
 ## Sans avertissement pour un préréglage inconnu (le menu relit à chaque
 ## frappe) : il est émis au chargement réel du monde.
 static func stored_rules(p_world_name: String) -> WorldRules:
-	var path := world_dir(p_world_name).path_join("world.json")
-	var data: Variant = _parse_json_file(path)
-	if not data is Dictionary:
-		data = _parse_json_file(path + ".tmp")
-	if not data is Dictionary:
-		return null
-	return WorldRules.from_dict((data as Dictionary).get("rules"), false)
+	var data := _peek(p_world_name)
+	return null if data.is_empty() else WorldRules.from_dict(data.get("rules"), false)
 
 
 ## Vrai si l'hôte doit d'abord choisir, une seule fois, si ce monde existant
@@ -112,14 +127,8 @@ static func stored_rules(p_world_name: String) -> WorldRules:
 ## le jalon 10 (corps actif d'après ses règles, sans « body_offered »). Lu
 ## sans charger le monde (menu) ; faux pour un monde absent ou illisible.
 static func body_choice_due(p_world_name: String) -> bool:
-	var path := world_dir(p_world_name).path_join("world.json")
-	var data: Variant = _parse_json_file(path)
-	if not data is Dictionary:
-		data = _parse_json_file(path + ".tmp")
-	if not data is Dictionary:
-		return false
-	var d: Dictionary = data
-	return d.get("body_offered") != true and WorldRules.from_dict(d.get("rules"), false).body_enabled()
+	var d := _peek(p_world_name)
+	return not d.is_empty() and d.get("body_offered") != true and WorldRules.from_dict(d.get("rules"), false).body_enabled()
 
 
 ## Choix unique de l'hôte pour un monde Voyage d'avant le jalon 10 (voir

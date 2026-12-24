@@ -27,6 +27,9 @@ var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
 var last_error := ""
+## Façon dont la dernière partie s'est ouverte (le menu revient à la page d'où
+## l'on rejoint, quand une connexion a échoué).
+var last_mode: Mode = Mode.NONE
 var _player_token := ""
 
 const PLAYER_TOKEN_FILE := "user://player_token.txt"
@@ -293,4 +296,6 @@ func stop() -> void:
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if mode != Mode.NONE:
+		last_mode = mode
 	mode = Mode.NONE

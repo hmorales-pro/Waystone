@@ -11,216 +11,344 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_main")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Landscape" type="TextureRect" parent="."]
+unique_name_in_owner = true
+texture_filter = 2
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.16, 0.24, 0.3, 1)
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 6
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Margin" type="MarginContainer" parent="."]
+unique_name_in_owner = true
 layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
+anchors_preset = 9
 anchor_bottom = 1.0
-grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 
-[node name="Panel" type="VBoxContainer" parent="Center"]
-custom_minimum_size = Vector2(600, 0)
+[node name="Column" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+alignment = 1
+
+[node name="Title" type="Label" parent="Margin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"WorldTitle"
+text = "Waystone"
+
+[node name="Subtitle" type="Label" parent="Margin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"WorldLabel"
+text = "Explorer, récolter, construire. À ton rythme."
+
+[node name="Card" type="PanelContainer" parent="Margin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pages" type="VBoxContainer" parent="Margin/Column/Card"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="HomePage" type="VBoxContainer" parent="Margin/Column/Card/Pages"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Status" type="Label" parent="Margin/Column/Card/Pages/HomePage"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"NoteLabel"
+autowrap_mode = 3
+
+[node name="RulesBox" type="VBoxContainer" parent="Margin/Column/Card/Pages/HomePage"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="RulesLabel" type="Label" parent="Margin/Column/Card/Pages/HomePage/RulesBox"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "Ses règles, choisies une fois pour toutes"
+
+[node name="Rules" type="HBoxContainer" parent="Margin/Column/Card/Pages/HomePage/RulesBox"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="Center/Panel"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 48
-text = "Waystone"
-horizontal_alignment = 1
-
-[node name="Subtitle" type="Label" parent="Center/Panel"]
-layout_mode = 2
-text = "Explorer, récolter, construire. À ton rythme."
-horizontal_alignment = 1
-
-[node name="NicknameBox" type="VBoxContainer" parent="Center/Panel"]
-layout_mode = 2
-
-[node name="NicknameLabel" type="Label" parent="Center/Panel/NicknameBox"]
-layout_mode = 2
-text = "Pseudo"
-
-[node name="NicknameRow" type="HBoxContainer" parent="Center/Panel/NicknameBox"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="Nickname" type="LineEdit" parent="Center/Panel/NicknameBox/NicknameRow"]
+[node name="BaladeCard" type="PanelContainer" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_stretch_ratio = 0.62
+theme_type_variation = &"CardPanel"
 
-[node name="PasseurButton" type="Button" parent="Center/Panel/NicknameBox/NicknameRow"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Mon Passeur…"
-
-[node name="WorldRow" type="HBoxContainer" parent="Center/Panel"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="WorldBox" type="VBoxContainer" parent="Center/Panel/WorldRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="WorldLabel" type="Label" parent="Center/Panel/WorldRow/WorldBox"]
-layout_mode = 2
-text = "Nom du monde"
-
-[node name="WorldName" type="LineEdit" parent="Center/Panel/WorldRow/WorldBox"]
-unique_name_in_owner = true
+[node name="Box" type="VBoxContainer" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/BaladeCard"]
 layout_mode = 2
 
-[node name="SeedBox" type="VBoxContainer" parent="Center/Panel/WorldRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="SeedLabel" type="Label" parent="Center/Panel/WorldRow/SeedBox"]
-layout_mode = 2
-text = "Seed (nouveau monde)"
-
-[node name="Seed" type="LineEdit" parent="Center/Panel/WorldRow/SeedBox"]
-unique_name_in_owner = true
-layout_mode = 2
-placeholder_text = "vide = aléatoire, nombre ou texte"
-
-[node name="RulesLabel" type="Label" parent="Center/Panel"]
-layout_mode = 2
-text = "Règles du monde"
-
-[node name="Rules" type="HBoxContainer" parent="Center/Panel"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="BaladeCard" type="PanelContainer" parent="Center/Panel/Rules"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Box" type="VBoxContainer" parent="Center/Panel/Rules/BaladeCard"]
-layout_mode = 2
-
-[node name="BaladeChoice" type="CheckBox" parent="Center/Panel/Rules/BaladeCard/Box"]
+[node name="BaladeChoice" type="CheckBox" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/BaladeCard/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 button_pressed = true
 text = "Balade"
 
-[node name="Description" type="Label" parent="Center/Panel/Rules/BaladeCard/Box"]
-custom_minimum_size = Vector2(240, 0)
+[node name="Description" type="Label" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/BaladeCard/Box"]
+custom_minimum_size = Vector2(130, 0)
 layout_mode = 2
+theme_type_variation = &"NoteLabel"
 text = "Explorer et bâtir sans aucun besoin. Vol libre permis ({toggle_fly})."
 autowrap_mode = 3
 
-[node name="VoyageCard" type="PanelContainer" parent="Center/Panel/Rules"]
+[node name="VoyageCard" type="PanelContainer" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+theme_type_variation = &"CardPanel"
 
-[node name="Box" type="VBoxContainer" parent="Center/Panel/Rules/VoyageCard"]
+[node name="Box" type="VBoxContainer" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/VoyageCard"]
 layout_mode = 2
 
-[node name="VoyageChoice" type="CheckBox" parent="Center/Panel/Rules/VoyageCard/Box"]
+[node name="VoyageChoice" type="CheckBox" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/VoyageCard/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Voyage"
 
-[node name="Description" type="Label" parent="Center/Panel/Rules/VoyageCard/Box"]
-custom_minimum_size = Vector2(240, 0)
+[node name="Description" type="Label" parent="Margin/Column/Card/Pages/HomePage/RulesBox/Rules/VoyageCard/Box"]
+custom_minimum_size = Vector2(200, 0)
 layout_mode = 2
+theme_type_variation = &"NoteLabel"
 text = "Le voyage compte : à pied et en radeau, sans vol libre. Une chute fait mal, au pire on s'évanouit : réveil chez soi, sac complet. L'appétit vient en marchant."
 autowrap_mode = 3
 
-[node name="BodyChoice" type="VBoxContainer" parent="Center/Panel"]
+[node name="BodyChoice" type="VBoxContainer" parent="Margin/Column/Card/Pages/HomePage"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 
-[node name="BodyChoiceLabel" type="Label" parent="Center/Panel/BodyChoice"]
+[node name="BodyChoiceLabel" type="Label" parent="Margin/Column/Card/Pages/HomePage/BodyChoice"]
 layout_mode = 2
 text = "Ce monde date d'avant les forces et l'appétit. À choisir une fois :"
 autowrap_mode = 3
 
-[node name="BodyChoiceRow" type="HBoxContainer" parent="Center/Panel/BodyChoice"]
+[node name="BodyChoiceRow" type="VBoxContainer" parent="Margin/Column/Card/Pages/HomePage/BodyChoice"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 0
 
-[node name="KeepBody" type="CheckBox" parent="Center/Panel/BodyChoice/BodyChoiceRow"]
+[node name="KeepBody" type="CheckBox" parent="Margin/Column/Card/Pages/HomePage/BodyChoice/BodyChoiceRow"]
 unique_name_in_owner = true
 layout_mode = 2
 button_pressed = true
 text = "Garder les forces et l'appétit"
 
-[node name="NoBody" type="CheckBox" parent="Center/Panel/BodyChoice/BodyChoiceRow"]
+[node name="NoBody" type="CheckBox" parent="Margin/Column/Card/Pages/HomePage/BodyChoice/BodyChoiceRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Voyage sans forces ni appétit"
 
-[node name="PlayRow" type="HBoxContainer" parent="Center/Panel"]
+[node name="SoloButton" type="Button" parent="Margin/Column/Card/Pages/HomePage"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+text = "Commencer"
+text_overrun_behavior = 3
+
+[node name="OtherRow" type="HBoxContainer" parent="Margin/Column/Card/Pages/HomePage"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="WorldsButton" type="Button" parent="Margin/Column/Card/Pages/HomePage/OtherRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Un autre monde…"
+
+[node name="TogetherButton" type="Button" parent="Margin/Column/Card/Pages/HomePage/OtherRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "À plusieurs…"
+
+[node name="Separator" type="HSeparator" parent="Margin/Column/Card/Pages/HomePage"]
+layout_mode = 2
+
+[node name="NicknameRow" type="HBoxContainer" parent="Margin/Column/Card/Pages/HomePage"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="NicknameLabel" type="Label" parent="Margin/Column/Card/Pages/HomePage/NicknameRow"]
+layout_mode = 2
+text = "Pseudo"
+
+[node name="Nickname" type="LineEdit" parent="Margin/Column/Card/Pages/HomePage/NicknameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="PasseurButton" type="Button" parent="Margin/Column/Card/Pages/HomePage/NicknameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Mon Passeur…"
+
+[node name="WorldsPage" type="VBoxContainer" parent="Margin/Column/Card/Pages"]
+unique_name_in_owner = true
+visible = false
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="SoloButton" type="Button" parent="Center/Panel/PlayRow"]
+[node name="WorldsBox" type="VBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-text = "Solo"
 
-[node name="HostButton" type="Button" parent="Center/Panel/PlayRow"]
+[node name="WorldsLabel" type="Label" parent="Margin/Column/Card/Pages/WorldsPage/WorldsBox"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "Mes mondes"
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Column/Card/Pages/WorldsPage/WorldsBox"]
+unique_name_in_owner = true
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="WorldList" type="VBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage/WorldsBox/Scroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="NewLabel" type="Label" parent="Margin/Column/Card/Pages/WorldsPage"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "Nouveau monde"
+
+[node name="WorldRow" type="HBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="WorldBox" type="VBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="WorldLabel" type="Label" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow/WorldBox"]
+layout_mode = 2
+text = "Nom du monde"
+
+[node name="WorldName" type="LineEdit" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow/WorldBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="SeedBox" type="VBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="SeedLabel" type="Label" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow/SeedBox"]
+layout_mode = 2
+text = "Seed (vide = aléatoire)"
+
+[node name="Seed" type="LineEdit" parent="Margin/Column/Card/Pages/WorldsPage/WorldRow/SeedBox"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "nombre ou texte"
+
+[node name="Row" type="HBoxContainer" parent="Margin/Column/Card/Pages/WorldsPage"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="WorldsBack" type="Button" parent="Margin/Column/Card/Pages/WorldsPage/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"QuietButton"
+text = "Retour"
+
+[node name="ChooseButton" type="Button" parent="Margin/Column/Card/Pages/WorldsPage/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Choisir ce monde"
+
+[node name="TogetherPage" type="VBoxContainer" parent="Margin/Column/Card/Pages"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="HostLabel" type="Label" parent="Margin/Column/Card/Pages/TogetherPage"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "Chez toi"
+
+[node name="HostButton" type="Button" parent="Margin/Column/Card/Pages/TogetherPage"]
+unique_name_in_owner = true
+layout_mode = 2
 text = "Héberger"
+text_overrun_behavior = 3
 
-[node name="JoinRow" type="HBoxContainer" parent="Center/Panel"]
+[node name="HostNote" type="Label" parent="Margin/Column/Card/Pages/TogetherPage"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_type_variation = &"NoteLabel"
+text = "Les autres te rejoignent avec ton adresse IP."
+autowrap_mode = 3
 
-[node name="AddressLabel" type="Label" parent="Center/Panel/JoinRow"]
+[node name="Separator" type="HSeparator" parent="Margin/Column/Card/Pages/TogetherPage"]
+layout_mode = 2
+
+[node name="JoinLabel" type="Label" parent="Margin/Column/Card/Pages/TogetherPage"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "Chez quelqu'un d'autre"
+
+[node name="AddressLabel" type="Label" parent="Margin/Column/Card/Pages/TogetherPage"]
 layout_mode = 2
 text = "Adresse IP de l'hôte"
 
-[node name="Address" type="LineEdit" parent="Center/Panel/JoinRow"]
+[node name="JoinRow" type="HBoxContainer" parent="Margin/Column/Card/Pages/TogetherPage"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Address" type="LineEdit" parent="Margin/Column/Card/Pages/TogetherPage/JoinRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="JoinButton" type="Button" parent="Center/Panel/JoinRow"]
+[node name="JoinButton" type="Button" parent="Margin/Column/Card/Pages/TogetherPage/JoinRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(140, 0)
+custom_minimum_size = Vector2(130, 0)
 layout_mode = 2
 text = "Rejoindre"
 
-[node name="LastRow" type="HBoxContainer" parent="Center/Panel"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="KeysButton" type="Button" parent="Center/Panel/LastRow"]
+[node name="TogetherBack" type="Button" parent="Margin/Column/Card/Pages/TogetherPage"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
+size_flags_horizontal = 0
+theme_type_variation = &"QuietButton"
+text = "Retour"
+
+[node name="Corner" type="HBoxContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_constants/separation = 10
+
+[node name="KeysButton" type="Button" parent="Corner"]
+unique_name_in_owner = true
+layout_mode = 2
 text = "Touches"
 
-[node name="QuitButton" type="Button" parent="Center/Panel/LastRow"]
+[node name="QuitButton" type="Button" parent="Corner"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
 text = "Quitter"
-
-[node name="Status" type="Label" parent="Center/Panel"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 48)
-layout_mode = 2
-autowrap_mode = 3
-horizontal_alignment = 1
