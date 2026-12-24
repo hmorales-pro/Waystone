@@ -417,6 +417,8 @@ func _run() -> void:
 		_test_solo_cubes)
 	await _test_async("la même partie jouée dans les deux affichages : les mêmes fichiers", _test_solo_displays_save)
 	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
+	await _test_async("filons en partie, en Voyage : tomber sur un rocher, y monter, en descendre, le voir revenir sous soi",
+		_test_solo_vein_body)
 	_stop_game()
 
 	print("")
@@ -3305,6 +3307,100 @@ func _check_rock_grass(rock: Dictionary) -> void:
 			if VeinRocks.gap(rock, Vector2(pos.x + x + 0.5, pos.z + z + 0.5)) < WS.VEIN_CLEARING - 0.75:
 				seen += int(props.has_ground_prop_at(pos.x + x, pos.z + z))
 	check(props.is_idle() and seen == 0, "rien ne pousse devant sa veine (%d)" % seen)
+
+
+## Le vrai corps du joueur, en Voyage, contre un rocher de chaque aspect : tombé
+## dessus, il y tient ; il en descend de tous côtés ; il y monte en sautant ; le
+## rocher qui revient là où il se tient le pousse sans le coincer. Aucune force
+## perdue.
+func _test_solo_vein_body() -> void:
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+	var player: Player = await _start_game(TEST_WORLD_VOYAGE, WS.RULES_VOYAGE)
+	check(player != null, "partie Voyage lancée")
+	if player == null:
+		return
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var field: VeinField = _game.vein_field
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var by_form := {} # aspect -> rocher le plus proche de l'arrivée, sur sol plat
+	for key: String in server.waystone_keeper.state.veins:
+		for r: Dictionary in server.waystone_keeper.state.veins[key]:
+			var form := VeinSites.form(r["rank"])
+			var away: float = player.global_position.distance_to(Vector3(r["pos"]))
+			if not r["rough"] and server.waystone_keeper.shows_rock(r) \
+					and (not by_form.has(form) or away < player.global_position.distance_to(Vector3(by_form[form]["pos"]))):
+				by_form[form] = r
+	check(by_form.size() == 3, "un rocher de chaque aspect")
+	for form: int in by_form:
+		var pos: Vector3i = by_form[form]["pos"]
+		var column := Vector2i(pos.x, pos.z)
+		var middle := Vector3(pos.x + 0.5, VeinField._ground(world, Vector2(pos.x + 0.5, pos.z + 0.5), pos.y), pos.z + 0.5)
+		await _settle_at(player, middle + Vector3.UP * 3.0)
+		var t0 := Time.get_ticks_msec()
+		while not field.nodes.has(column) and Time.get_ticks_msec() - t0 < 20000:
+			await physics_frame
+		check(field.nodes.has(column), "aspect %d : affiché" % form)
+		await _settle_at(player, middle + Vector3.UP * 3.0)
+		await _frames(40)
+		var up := player.global_position.y - middle.y
+		check(player.is_on_floor() and up > 0.6 and up < WS.VEIN_ROCK_HEIGHT, "aspect %d : tombé dessus, il y tient (%.2f)" % [form, up])
+		var down := await _walk_ways(player, player.global_position)
+		check(down.min() > 2.0, "aspect %d : il en descend de tous côtés (%s)" % [form, down])
+		var climbed := 0.0
+		for side in 4:
+			var dir := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 2.0)
+			var from := middle - dir * 3.6
+			from.y = VeinField._ground(world, Vector2(from.x, from.z), pos.y) + 0.1
+			await _settle_at(player, from)
+			player.rotation.y = side * PI / 2.0
+			Input.action_press("move_forward")
+			Input.action_press("jump")
+			for i in 90:
+				await physics_frame
+				var p := player.global_position
+				if player.is_on_floor() and Vector2(p.x - middle.x, p.z - middle.z).length() < 1.0:
+					climbed = maxf(climbed, p.y - middle.y)
+			Input.action_release("move_forward")
+			Input.action_release("jump")
+		check(climbed > 0.6, "aspect %d : on y monte en sautant (%.2f)" % [form, climbed])
+		# Son sol changé, le joueur debout à sa place, puis remis : il revient sous lui.
+		var under := pos + Vector3i.DOWN
+		var ground := world.get_block(under)
+		for off: Vector3 in [Vector3.ZERO, Vector3(0.8, 0.0, 0.0)]:
+			server._set_block(under, Blocks.PLANKS)
+			await _frames(4)
+			await _settle_at(player, middle + off + Vector3.UP * 0.6)
+			var stood := player.global_position
+			check(not field.nodes.has(column) and player.is_on_floor(), "aspect %d : effacé, il se tient à sa place" % form)
+			server._set_block(under, ground)
+			await _frames(60)
+			var p := player.global_position
+			check(field.nodes.has(column) and p.distance_to(stood) < 1.5 and p.y > middle.y - 0.6, "aspect %d : revenu, le joueur est à peine poussé (%.2f)"
+				% [form, p.distance_to(stood)])
+			var ways := await _walk_ways(player, p)
+			check(ways.min() > 1.0 and ways.max() > 3.0, "aspect %d : et il repart (%s)" % [form, ways])
+	check(sp.body.health == WS.BODY_HEALTH_MAX, "aucune force perdue (%.1f)" % sp.body.health)
+	_stop_game()
+	await process_frame
+	_remove_world(TEST_WORLD_VOYAGE)
+
+
+## Blocs parcourus à plat en marchant 1,2 s depuis `from` vers les quatre côtés.
+func _walk_ways(player: Player, from: Vector3) -> Array[float]:
+	var out: Array[float] = []
+	for side in 4:
+		_teleport(player, from)
+		await _frames(10)
+		player.rotation.y = side * PI / 2.0
+		Input.action_press("move_forward")
+		for i in 72:
+			await physics_frame
+		Input.action_release("move_forward")
+		out.append(snappedf(Vector2(player.global_position.x - from.x, player.global_position.z - from.z).length(), 0.1))
+	return out
 
 
 ## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans
