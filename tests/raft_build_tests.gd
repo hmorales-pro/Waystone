@@ -602,6 +602,8 @@ func _test_raft_play(relief := true) -> void:
 	await t._frames(20)
 	var hand := player.interaction
 	var hud: Hud = game.hud
+	# Les gestes appris restent dans le profil d'essai, d'une partie à l'autre.
+	hud.lessons.reset()
 	sp.inventory.add(P, 60)
 	server._send_inventory(sp)
 	hand.assign_to_selected(P)
