@@ -79,8 +79,7 @@ const HELD_NONE := ""
 const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
-var _highlight: MeshInstance3D
-var _highlight_shape := [] # ce que montre le contour : refait seulement si cela change
+var _marker := TargetMarker.new()
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
 var _inventory: Inventory
@@ -116,12 +115,7 @@ var _tend_wait := 0.0
 
 
 func _ready() -> void:
-	_highlight = MeshInstance3D.new()
-	_highlight.mesh = _make_box_lines()
-	_highlight.set_meta("mat", _highlight.mesh.surface_get_material(0))
-	_highlight.top_level = true
-	_highlight.visible = false
-	add_child(_highlight)
+	add_child(_marker)
 
 
 ## Barre reçue du serveur à l'arrivée (world_info["hotbar"]), complétée par
@@ -382,6 +376,7 @@ func _update_target() -> void:
 	target_place = null
 	aims_rock = false
 	var aimed_beast: AnimalView = null
+	var shown_on: ReliefMesh = null # carré de sol montré dont on vise un bloc
 	var world := _world()
 	var cam := get_viewport().get_camera_3d()
 	if world != null and cam != null and not player.waiting_for_terrain and not player.is_photo_mode():
@@ -422,7 +417,8 @@ func _update_target() -> void:
 				target = hit.position
 				target_place = hit.previous_position if world.relief == null \
 					else world.relief.open_cell(hit.position, hit.previous_position, forward)
-		_shape_highlight(world, ground if hit == null else {})
+		if hit == null:
+			shown_on = ground.get("relief")
 		var rock_at := vein_field.aim(ray[0], forward, ray[1]) if vein_field != null and float(ray[1]) > 0.0 else INF
 		aims_rock = rock_at < hidden_from
 		aimed_beast = _beast_along(ray, forward, minf(hidden_from, rock_at))
@@ -432,39 +428,24 @@ func _update_target() -> void:
 			target = null
 			target_place = null
 	_aim_at(aimed_beast)
-	_highlight.visible = target != null
-	if target != null:
-		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+	if target == null:
+		_marker.visible = false
+	else:
+		_marker.show_target(target, _target_corners(shown_on), can_take_target(),
+			target_place, held_block() != Blocks.AIR and can_place_at_target())
 
 
-## Relief sans cubes : le contour suit les coins déplacés du bloc naturel visé
-## (`ground` : ReliefView.aim) ; vide, celui d'un cube.
-func _shape_highlight(world: World, ground: Dictionary) -> void:
-	if world.relief == null:
-		return
-	var shape := [target, ground.get("relief")]
-	if shape == _highlight_shape:
-		return
-	_highlight_shape = shape
-	var mesh := ImmediateMesh.new()
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _highlight.get_meta("mat"))
-	var c := []
-	for k in 8:
-		var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
-		if target == null or ground.get("relief") == null:
-			c.append(Vector3(o) * 1.004 - Vector3.ONE * 0.002)
-		else:
-			var r: ReliefMesh = ground["relief"]
+## Coins du bloc visé (TargetMarker.cube_corners) ; ceux du sol montré quand on
+## vise un bloc naturel du carré `relief`.
+func _target_corners(relief: ReliefMesh) -> PackedVector3Array:
+	var c := TargetMarker.cube_corners()
+	if relief != null:
+		for k in 8:
+			var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
 			var p := Vector3i(target) + o
-			c.append(r.corner(p.x - r.x0, p.y, p.z - r.z0) + Vector3(r.x0, 0.0, r.z0) - Vector3(target)
-				+ (Vector3(o) - Vector3.ONE * 0.5) * 0.03)
-	for k in 8:
-		for ax in 3:
-			if (k >> ax) & 1 == 0:
-				mesh.surface_add_vertex(c[k])
-				mesh.surface_add_vertex(c[k | (1 << ax)])
-	mesh.surface_end()
-	_highlight.mesh = mesh
+			c[k] = relief.corner(p.x - relief.x0, p.y, p.z - relief.z0) + Vector3(relief.x0, 0.0, relief.z0) - Vector3(target) \
+				+ (Vector3(o) - Vector3.ONE * 0.5) * 2.0 * TargetMarker.GROW
+	return c
 
 
 ## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là
@@ -673,26 +654,3 @@ func _world() -> World:
 	if player == null or player.world == null or not player.world.is_ready_for_play():
 		return null
 	return player.world
-
-
-## Arêtes d'un cube légèrement plus grand qu'un bloc.
-static func _make_box_lines() -> ImmediateMesh:
-	const M := 0.002
-	var mesh := ImmediateMesh.new()
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0, 0, 0, 0.75)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var a := Vector3(-M, -M, -M)
-	var b := Vector3(1 + M, 1 + M, 1 + M)
-	var c := [
-		Vector3(a.x, a.y, a.z), Vector3(b.x, a.y, a.z), Vector3(b.x, a.y, b.z), Vector3(a.x, a.y, b.z),
-		Vector3(a.x, b.y, a.z), Vector3(b.x, b.y, a.z), Vector3(b.x, b.y, b.z), Vector3(a.x, b.y, b.z),
-	]
-	var edges := [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, mat)
-	for e in edges:
-		mesh.surface_add_vertex(c[e[0]])
-		mesh.surface_add_vertex(c[e[1]])
-	mesh.surface_end()
-	return mesh

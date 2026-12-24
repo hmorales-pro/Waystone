@@ -313,6 +313,7 @@ func _run() -> void:
 	_test("style mid-poly : pierres de minerai lisibles", _test_ore_stones)
 	_test("matière d'un bloc en main : une forme par réglage, neutre sans réglage", _test_matter_forms)
 	_test("icônes des blocs : la même matière, reconnaissable sans la couleur", _test_block_icons)
+	_test("repère de visée : ce qui sera pris, où l'on posera", _test_target_marker)
 	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
 	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
 	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
@@ -8636,7 +8637,7 @@ func _touch_a_beast(player: Player) -> void:
 	var named: String = b.herd.def["name"]
 	var item: String = b.herd.def["gift"]["item"]
 	var n: int = b.herd.def["gift"]["n"]
-	check(interaction.target == null and not interaction._highlight.visible and v.aimed and v.part("body").material_overlay != null,
+	check(interaction.target == null and not interaction._marker.visible and v.aimed and v.part("body").material_overlay != null,
 		"la bête visée s'éclaire, pas le bloc derrière elle")
 	var key := KeyLabels.of("interact")
 	check(v.has_gift() and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key], "aide : « %s »" % hud.hint_text())
@@ -11853,6 +11854,54 @@ func _faces_out(meshes: Array) -> bool:
 				if (v[i + 2] - v[i]).cross(v[i + 1] - v[i]).normalized().dot(n[i] + n[i + 1] + n[i + 2]) < -0.05:
 					return false
 	return true
+
+
+## Repère de visée : le bloc qui sera pris, la case où ira ce qu'on tient, et
+## rien d'autre.
+func _test_target_marker() -> void:
+	var cube := TargetMarker.cube_corners()
+	var up := Vector3i.UP
+	var kinds := func(m: Mesh, surface := 0) -> Dictionary: # sorte -> sommets
+		var a := m.surface_get_arrays(surface)
+		var out := {}
+		for i in (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+			var k := roundi((a[Mesh.ARRAY_TEX_UV2] as PackedVector2Array)[i].y)
+			if not out.has(k):
+				out[k] = AABB(a[Mesh.ARRAY_VERTEX][i], Vector3.ZERO)
+			out[k] = (out[k] as AABB).expand(a[Mesh.ARRAY_VERTEX][i])
+		return out
+	var solid := int(TargetMarker.SOLID)
+	var dotted := int(TargetMarker.DOTTED)
+	var face := int(TargetMarker.FACE)
+	var one := AABB(Vector3.ZERO, Vector3.ONE)
+	var near := func(a: AABB, b: AABB) -> bool: return a.position.distance_to(b.position) < 0.02 and a.end.distance_to(b.end) < 0.02
+	var take: Dictionary = kinds.call(TargetMarker.build(cube, true, up, false))
+	check(take.keys() == [solid] and near.call(take[solid], one), "à prendre : ses arêtes pleines, à ses bords")
+	var keep: Dictionary = kinds.call(TargetMarker.build(cube, false, up, false))
+	check(keep.keys() == [dotted] and near.call(keep[dotted], one), "ne se prend pas : en pointillé, aux mêmes bords")
+	for d: Vector3i in ReliefMesh.DIRS:
+		var m: Dictionary = kinds.call(TargetMarker.build(cube, true, d, true))
+		var at := AABB(Vector3(d.max(Vector3i.ZERO)), Vector3.ONE - Vector3(d.abs()))
+		check(m.has(face) and near.call(m[face], at), "à poser vers %s : cette face-là (%s)" % [d, m.get(face)])
+		var through: Dictionary = kinds.call(TargetMarker.build(cube, true, d, false), 1)
+		check(through.keys() == [solid] and near.call(through[solid], at), "au travers des herbes vers %s : les bords de cette face" % d)
+	# Le ruban de chaque trait se bâtit en espace de vue : sans ce mode, le moteur
+	# le transforme une seconde fois et le repère se dessine à côté du bloc.
+	for sh: Shader in [TargetMarker.SHADER, TargetMarker.HIDDEN_SHADER]:
+		check(sh.code.contains("skip_vertex_transform"), "%s : espace de vue" % sh.resource_path)
+	var beside: Dictionary = kinds.call(TargetMarker.build(cube, true, Vector3i(1, 1, 0), true))
+	check(not beside.has(face) and near.call(beside.get(dotted, AABB()), AABB(Vector3(1, 1, 0), Vector3.ONE)),
+		"case qui ne touche pas une face : la case elle-même, en pointillé")
+	# Refait seulement quand ce qu'il montre change.
+	var marker := TargetMarker.new()
+	root.add_child(marker)
+	marker.show_target(Vector3i(3, 4, 5), cube, true, Vector3i(3, 5, 5), true)
+	var was := marker.mesh
+	marker.show_target(Vector3i(3, 4, 5), TargetMarker.cube_corners(), true, Vector3i(3, 5, 5), true)
+	check(marker.visible and marker.mesh == was and marker.global_position == Vector3(3, 4, 5), "même visée : rien n'est refait")
+	marker.show_target(Vector3i(3, 4, 5), cube, true, Vector3i(3, 5, 5), false)
+	check(marker.mesh != was, "plus rien à poser : la face s'éteint")
+	marker.free()
 
 
 func _test_midpoly_ambience() -> void:
@@ -19199,7 +19248,7 @@ func _test_solo_cameras() -> void:
 	await _frames(2)
 	check(rig.mode == CameraRig.Mode.PHOTO and rig.camera.current, "P : mode photo")
 	check(not hud.visible and not player.arms.visible, "interface et bras masqués")
-	check(player.interaction.target == null and not player.interaction._highlight.visible, "rien n'est visé")
+	check(player.interaction.target == null and not player.interaction._marker.visible, "rien n'est visé")
 	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "le Passeur se voit")
 	var feet := player.global_position
 	var cam0 := rig.camera.global_position

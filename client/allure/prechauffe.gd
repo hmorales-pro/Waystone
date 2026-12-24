@@ -53,6 +53,10 @@ func _ready() -> void:
 		for r in rochers(_relief.allure):
 			add_child(r)
 			r.global_position = _joueur.global_position
+	var repere := TargetMarker.new()
+	add_child(repere)
+	var ici := Vector3i(_joueur.global_position)
+	repere.show_target(ici, TargetMarker.cube_corners(), true, ici + Vector3i.UP, true)
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position
