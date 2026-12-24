@@ -535,7 +535,7 @@ func _update_target() -> void:
 	var touched_from: Variant = null # case d'où le rayon touche le bloc visé
 	var world := _world()
 	var cam := get_viewport().get_camera_3d()
-	if world != null and cam != null and not player.waiting_for_terrain and not player.is_photo_mode():
+	if world != null and cam != null and not player.waiting_for_terrain and not player.is_photo_mode() and not player.is_resting():
 		# Le réticule (centre de l'écran) vise le long du rayon de la caméra
 		# courante ; la portée se mesure depuis l'œil (la caméra de tête), comme
 		# sur le serveur. En première personne, la caméra est l'œil.

@@ -537,6 +537,9 @@ func _test_home_play() -> void:
 		await t.physics_frame
 	var lies := raft.global_transform.affine_inverse() * player.global_position
 	t.check(player.avatar.current_loop_emote() == WS.REST_EMOTE and sp.emote == WS.REST_EMOTE and lies.distance_to(Vector3(-1.0, 2.0, -0.5)) < 0.05, "couché dans son lit, chez lui comme pour les autres (%s, %s)" % [lies, sp.emote])
+	t.check(not player.interaction.aims_block() and not player.interaction._marker.visible and not hud.crosshair.visible, "couché, il ne vise rien")
+	t.check(hud._hint.visible and is_equal_approx(hud._hint.size.x, hud._hint.get_combined_minimum_size().x),
+		"l'aide n'a que la largeur de son texte, même après une plus longue (%s)" % hud._hint.size)
 	t.check(sp.raft_id == raft.raft_id and server.world_time - clock < 0.01, "à bord pour le serveur, et la nuit ne passe pas plus vite")
 	r.yaw += 0.8
 	await t._frames(30)

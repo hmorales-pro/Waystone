@@ -1169,12 +1169,14 @@ func place_hint(mode: CameraRig.Mode) -> void:
 	if mode == CameraRig.Mode.FIRST:
 		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
-		# Sans hauteur à elle : l'étiquette n'a que celle de son texte.
-		_hint.offset_bottom = _hint.offset_top
 	else:
 		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 		_hint.anchor_top = WS.HINT_THIRD_PERSON_TOP
 		_hint.anchor_bottom = WS.HINT_THIRD_PERSON_TOP
+	# Sans taille à elle : l'étiquette n'a que celle de son texte du moment.
+	_hint.offset_bottom = _hint.offset_top
+	_hint.offset_left = 0.0
+	_hint.offset_right = 0.0
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
 
@@ -1213,7 +1215,7 @@ func _process(delta: float) -> void:
 	var reading := journal_panel.visible or keys_panel.visible or map_view.visible
 	_update_notices(waiting)
 	hotbar.full = bag_panel.visible
-	crosshair.visible = not waiting and not reading
+	crosshair.visible = not waiting and not reading and not player.is_resting()
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
 	# Une seule chose à lire à la fois : un panneau, puis la réponse à un clic, puis l'aide.

@@ -6,13 +6,13 @@ extends HBoxContainer
 ## vent ou le cap ont tourné. Affichage seul : le vent se calcule de la même façon chez
 ## tout le monde (Wind.at).
 
-## Taille du dessin (px), demi-longueur de la coque, et où passent les trois traits du
-## vent : de la pointe à la queue, et leur écart.
-const BOX := 34.0
-const HULL := 9.0
-const TIP := 9.5
-const TAIL := 16.0
-const APART := 4.5
+## Taille du dessin (px), demi-longueur de la coque, et la flèche du vent, d'où il vient
+## jusqu'à elle : sa queue, sa pointe et les deux côtés de celle-ci.
+const BOX := 38.0
+const HULL := 8.0
+const TAIL := 18.5
+const TIP := 8.0
+const BARB := 4.6
 ## Ce dont le vent change (au carré, il va de WS.WIND_FORCE_MIN à 1) avant qu'on le redise.
 const TURNED := 0.0001
 
@@ -55,11 +55,8 @@ func _draw_dial() -> void:
 	var c := Vector2(BOX, BOX) * 0.5
 	WaystoneMarks.draw_raft(_dial, c, HULL, 0.0, false, UiStyle.CREAM, UiStyle.WOOD, 1.4, UiStyle.OUTLINE)
 	var side := _along.orthogonal()
-	for ink: Array in [[UiStyle.OUTLINE, 4.0], [UiStyle.CREAM, 1.6]]:
-		for i: int in [-1, 0, 1]:
-			var from := c - _along * (TAIL - absf(i) * 1.5) + side * APART * i
-			var to := c - _along * (TIP + absf(i) * 2.0) + side * APART * i
-			_dial.draw_line(from, to, ink[0], ink[1], true)
-		var tip := c - _along * TIP
-		for i: float in [-1.0, 1.0]:
-			_dial.draw_line(tip, tip - _along * 3.6 + side * 3.0 * i, ink[0], ink[1], true)
+	var tip := c - _along * TIP
+	var head := PackedVector2Array([tip - _along * BARB + side * BARB, tip, tip - _along * BARB - side * BARB])
+	for ink: Array in [[UiStyle.OUTLINE, 5.0], [UiStyle.CREAM, 2.2]]:
+		_dial.draw_line(c - _along * TAIL, tip, ink[0], ink[1], true)
+		_dial.draw_polyline(head, ink[0], ink[1], true)

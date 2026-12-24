@@ -411,7 +411,7 @@ func _radeau(me: ServerPlayer) -> void:
 		await _poser(POSE)
 	if _veut("radeau_carte"):
 		server.handle_home_aboard(WS.SERVER_PEER_ID, raft.raft_id, Vector3i(0, 1, 1))
-		game.receive_vehicle_placed([991, raft.global_position + Vector3(34, 0, -22), 1.1, 0, 1, 0], {"kind": VehicleSave.KIND_RAFT, "owner_name": "Léa"})
+		game.receive_vehicle_placed([991, raft.global_position + Vector3(-10, 0, 120), 1.1, 0, 1, 0], {"kind": VehicleSave.KIND_RAFT, "owner_name": "Léa"})
 		await _a_bord(raft, Vector3(1.6, 1.02, 4.6), Vector3(-0.2, 1.7, 1.0))
 		hud.set_map_visible(true)
 		while not hud.map_view.is_ready():
@@ -430,7 +430,7 @@ func _radeau(me: ServerPlayer) -> void:
 		player.interaction.setup_hotbar(barre, game.inventory)
 		await _a_bord(raft, Vector3(1.6, 1.02, 4.6), Vector3(-0.2, 1.7, 1.0))
 		hud.open_bag()
-		hud.bag_panel.hover("waystone:bunk")
+		hud.bag_panel.hover(Blocks.BUNK)
 		await _poser(POSE)
 		await _photo("radeau_sac")
 		hud.bag_panel.close_bag()
