@@ -453,21 +453,27 @@ func _guide_piste() -> Dictionary:
 
 ## Piste d'une pierre que ce joueur a trouvée et qui dort encore : {key, stone,
 ## text}. Celle dont il a déjà l'offrande (`bag`), sinon la dernière trouvée ;
-## {} s'il n'y en a pas. Affichage seul, calculé à partir du carnet.
+## {} s'il n'y en a pas. Affichage seul, calculé à partir du carnet. Demandée à
+## chaque image : une seule phrase s'écrit, celle de la pierre choisie, sinon l'image
+## coûterait un peu plus à chaque pierre trouvée.
 static func stone_piste(j: Journal, ws: Waystones, bag: Inventory) -> Dictionary:
-	var out := {}
 	if ws == null or not j.entries.has(Journal.PIERRES):
-		return out
+		return {}
+	var asked: Waystones.Stone = null
+	var ready := false
 	for key: String in j.entries[Journal.PIERRES]:
 		var s: Waystones.Stone = ws.stones.get(key)
 		var id := Waystones.offering_id(s) if s != null and not s.lit else -1
 		if id < 0:
 			continue
-		var ready := bag != null and bag.has(id, s.amount)
-		if ready or not out.get("ready", false):
-			out = {"key": key + (".ready" if ready else ""), "stone": key, "ready": ready,
-				"text": Waystones.ready_piste(s) if ready else Waystones.need_piste(s)}
-	return out
+		var has := bag != null and bag.has(id, s.amount)
+		if has or not ready:
+			asked = s
+			ready = has
+	if asked == null:
+		return {}
+	return {"key": asked.key + (".ready" if ready else ""), "stone": asked.key, "ready": ready,
+		"text": Waystones.ready_piste(asked) if ready else Waystones.need_piste(asked)}
 
 
 func _piste_is_done(p: Dictionary) -> bool:

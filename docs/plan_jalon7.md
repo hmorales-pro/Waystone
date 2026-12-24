@@ -185,7 +185,11 @@ En allant à chaque fois dans un pays nouveau (`--court --neuf --tours=5`), seul
 deux petites réserves se remplissent, chacune avec sa limite : les fenêtres de sol
 montré (16, puis 137 au cinquième tour, vidées à 512) et la place des rochers
 veinés (56 ; une par forme et par cap, 192 au plus). Au retour au départ, la mémoire gagne 2 Mo
-sur 272 du deuxième au cinquième tour, et le temps par image ne suit pas.
+sur 272 du deuxième au cinquième tour. Cette marche-là a montré un travail de
+chaque image qui montait avec la partie : la ligne d'aide à l'écran écrivait une
+phrase par pierre de chemin trouvée et endormie, pour n'en montrer qu'une (136 µs,
+puis 320 avec cinq pierres ; un monde en a trente). Elle n'écrit plus que la sienne
+(`Hud.stone_piste`, testé).
 
 **Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
 (`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :

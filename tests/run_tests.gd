@@ -2915,6 +2915,26 @@ func _test_stone_piste() -> void:
 	asleep[0].lit = true
 	asleep[1].lit = true
 	check(Hud.stone_piste(j, ws, bag).is_empty(), "rallumées : les conseils reviennent")
+	# Demandée à chaque image : trente pierres trouvées ne coûtent pas trente fois une.
+	var many := Waystones.new()
+	var cost: Array[float] = []
+	for n: int in [1, 30]:
+		for i in range(many.stones.size(), n):
+			var s := Waystones.Stone.new()
+			s.key = "waystone:stone.%d_%d" % [i, i]
+			s.region = asleep[0].region
+			s.offering = asleep[0].offering
+			s.amount = asleep[0].amount
+			many.stones[s.key] = s
+			j.note(Journal.PIERRES, s.key, {Journal.ENTRY_DAY: 1})
+		var best := INF
+		for round in 7:
+			var began := Time.get_ticks_usec()
+			for i in 200:
+				Hud.stone_piste(j, many, null)
+			best = minf(best, Time.get_ticks_usec() - began)
+		cost.append(best)
+	check(cost[1] < cost[0] * 8.0, "trente pierres trouvées : %.1f fois le temps d'une seule" % (cost[1] / cost[0]))
 	# Le charbon ne ressemble à rien qu'on connaisse : on dit à quoi.
 	check("éclats noirs" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
 		"charbon : « %s »" % Waystones.need_text(Blocks.COAL_ORE, 4, 0))
