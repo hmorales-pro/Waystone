@@ -565,6 +565,7 @@ func preparer_scene(jeu: Node) -> void:
 	carte.name = "CartePeinte"
 	carte.world = jeu.world
 	carte.player = jeu.local_player
+	carte.rochers = jeu.vein_field
 	jeu.add_child(carte)
 	lointain = Lointain.new()
 	lointain.name = "Lointain"

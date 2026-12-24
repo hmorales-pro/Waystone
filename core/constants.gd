@@ -943,6 +943,9 @@ const VEIN_OWN_PERCENT := 115
 const VEIN_READ_DISTANCE := 10.0
 ## Haut d'un rocher au-dessus du sol (blocs).
 const VEIN_ROCK_HEIGHT := 1.2
+## Ni herbe, ni fleur, ni caillou à moins de tant de blocs de sa roche : ils
+## cacheraient la veine (affichage seulement).
+const VEIN_CLEARING := 2.0
 ## Coups de pouce : après tant de secondes de recherche sans noter de nouveau
 ## rocher de ce filon, la carte se précise. D'abord le cercle passe du début du
 ## filon à la pierre ; puis il se resserre de moitié autour d'elle. On cherche une

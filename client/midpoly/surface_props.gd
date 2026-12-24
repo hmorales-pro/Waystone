@@ -48,6 +48,8 @@ const MUSHROOM_COLORS: Array[Color] = [Color("c8452f"), Color("a8743e"), Color("
 @export var world: World
 ## Joueur local (posé par la partie à son apparition).
 var player: Node3D
+## Rochers des filons affichés : rien ne pousse autour (watch_rocks).
+var _rocks: VeinField
 
 ## Carrés affichés : Vector2i -> Node3D (un MultiMeshInstance3D par sorte).
 var _chunks := {}
@@ -93,6 +95,20 @@ func _on_block_changed(pos: Vector3i, _block_id: int) -> void:
 			var key := chunk_key(pos.x + dx, pos.z + dz)
 			if _chunks.has(key) or _jobs.has(key):
 				_dirty[key] = true
+
+
+## Rien ne pousse à moins de WS.VEIN_CLEARING blocs des rochers de `field` ; les
+## carrés autour d'un rocher qui apparaît ou s'efface sont refaits.
+func watch_rocks(field: VeinField) -> void:
+	_rocks = field
+	field.rocks_changed.connect(func(r: Dictionary) -> void:
+		var pos: Vector3i = r["pos"]
+		var away := ceili(VeinRocks.BODY[0].x + WS.VEIN_CLEARING)
+		for dx: int in [-away, away]:
+			for dz: int in [-away, away]:
+				var key := chunk_key(pos.x + dx, pos.z + dz)
+				if _chunks.has(key) or _jobs.has(key):
+					_dirty[key] = true)
 
 
 ## Graine des tirages d'éléments de ce monde (plan_…).
@@ -170,9 +186,12 @@ func _start_job(key: Vector2i) -> void:
 	var edits := world.edits
 	var prop_seed := _seed
 	var density := _density
+	var rocks: Array[Dictionary] = []
+	if _rocks != null:
+		rocks = _rocks.rocks_near(Rect2i(key * WS.PROPS_CHUNK, Vector2i.ONE * WS.PROPS_CHUNK))
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var t0 := Time.get_ticks_usec()
-		result["plan"] = plan_chunk(shape, edits, prop_seed, key, density)
+		result["plan"] = plan_chunk(shape, edits, prop_seed, key, density, rocks)
 		result["usec"] = Time.get_ticks_usec() - t0)
 	_jobs[key] = [task, result]
 
@@ -365,8 +384,10 @@ static func _block(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> int:
 ## `prop_seed` : appelable depuis un thread.
 ## `density` : part (pour mille) des éléments au sol gardés (WS.QUALITY_PRESETS,
 ## props_density) ; un réglage plus bas garde une partie de ceux d'un plus haut.
+## `rocks` : rochers de filon montrés autour (VeinField.rocks_near), que rien ne
+## doit cacher.
 static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key: Vector2i,
-		density: int = WS.PER_MILLE) -> Dictionary:
+		density: int = WS.PER_MILLE, rocks: Array[Dictionary] = []) -> Dictionary:
 	var out := {}
 	var x0 := key.x * WS.PROPS_CHUNK
 	var z0 := key.y * WS.PROPS_CHUNK
@@ -387,6 +408,8 @@ static func plan_chunk(shape: WorldShape, edits: ChunkEdits, prop_seed: int, key
 	for z in range(z0, z0 + WS.PROPS_CHUNK):
 		for x in range(x0, x0 + WS.PROPS_CHUNK):
 			if trunks.has(Vector2i(x, z)):
+				continue
+			if rocks.any(func(r: Dictionary) -> bool: return VeinRocks.gap(r, Vector2(x + 0.5, z + 0.5)) < WS.VEIN_CLEARING):
 				continue
 			if ground != null and _semer(shape, edits, prop_seed, x, z, density, ground, out):
 				continue

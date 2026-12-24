@@ -134,7 +134,7 @@ func _montrer(k: Vector2i, pieces: Array) -> void:
 	_revoir(n)
 
 
-func _revoir_tout() -> void:
+func _revoir_tout(_rocher: Dictionary) -> void:
 	for k: Vector2i in _faits:
 		_revoir(_faits[k])
 

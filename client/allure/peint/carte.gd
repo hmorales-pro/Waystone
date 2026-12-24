@@ -14,9 +14,11 @@ const MARGE := 28.0 # avance du joueur avant une carte neuve
 ## Après un bloc changé : la case est retouchée tout de suite, la carte entière
 ## refaite DELAI secondes plus tard (jamais repoussée par les blocs suivants).
 const DELAI := 0.25
+const FONDU := 0.8 # blocs : l'herbe s'éclaircit de part et d'autre de WS.VEIN_CLEARING
 
 var world: World
 var player: Node3D
+var rochers: VeinField # rien ne pousse au pied des rochers des filons montrés
 var texture := ImageTexture.new()
 ## Tout le monde, à grands pas : r hauteur au-dessus de la mer, g distance au
 ## rivage. La mer au loin garde ainsi ses nappes claires le long des côtes.
@@ -39,6 +41,16 @@ func _ready() -> void:
 	large.fill(Color(-9.0, RIVAGE_MAX, 0.0))
 	texture_large.set_image(large)
 	world.block_changed.connect(_on_block_changed)
+	if rochers != null:
+		rochers.rocks_changed.connect(_on_rocher)
+
+
+## Un rocher est apparu ou s'est effacé : l'herbe s'écarte, ou revient.
+func _on_rocher(r: Dictionary) -> void:
+	var p: Vector3i = r["pos"]
+	if not _sale and coin.x != 1 << 30 and Rect2i(coin, Vector2i.ONE * COTE).has_point(Vector2i(p.x, p.z)):
+		_sale = true
+		_attente = DELAI
 
 
 func _on_block_changed(p: Vector3i, _id: int) -> void:
@@ -108,7 +120,10 @@ func _process(delta: float) -> void:
 		_out = out
 		var s := world.shape
 		var e := world.edits
-		_tache = WorkerThreadPool.add_task(func() -> void: _peindre(s, e, o, out))
+		var pres: Array[Dictionary] = []
+		if rochers != null:
+			pres = rochers.rocks_near(Rect2i(o, Vector2i.ONE * COTE))
+		_tache = WorkerThreadPool.add_task(func() -> void: _peindre(s, e, o, out, pres))
 
 
 func _exit_tree() -> void:
@@ -143,7 +158,9 @@ static func _peindre_large(s: WorldShape, out: Dictionary) -> void:
 	out["image"] = img
 
 
-static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary) -> void:
+## `filons` : leurs rochers montrés autour (VeinField.rocks_near) ; l'herbe s'en
+## écarte, à fondu doux, pour que la veine se voie.
+static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary, filons: Array[Dictionary] = []) -> void:
 	var n := COTE + 1
 	var v := PackedFloat32Array()
 	var cols: Array[Vector3i] = []
@@ -236,6 +253,13 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 			data[j + 2] = 1.0 if c.y == Biomes.FOREST else 0.0
 			data[j + 3] = dune
 			j += 4
+	var r := ceili(VeinRocks.BODY[0].x + WS.VEIN_CLEARING + FONDU)
+	for rocher in filons:
+		var m: Vector3i = rocher["pos"]
+		for z in range(maxi(m.z - o.y - r, 0), mini(m.z - o.y + r + 1, COTE)):
+			for x in range(maxi(m.x - o.x - r, 0), mini(m.x - o.x + r + 1, COTE)):
+				var ecart := VeinRocks.gap(rocher, Vector2(o.x + x + 0.5, o.y + z + 0.5))
+				data[(z * COTE + x) * 4 + 1] *= smoothstep(WS.VEIN_CLEARING - FONDU, WS.VEIN_CLEARING + FONDU, ecart)
 	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBAH)
 	out["image"] = img

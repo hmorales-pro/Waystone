@@ -183,6 +183,7 @@ func _run() -> void:
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
 	_test("filons : relevés d'un joueur qui grimpe sur un rocher, aucune force perdue (calcul seul)", _test_vein_climb)
+	_test("filons : ni herbe ni fleur ni caillou devant une veine (deux allures)", _test_vein_clearing)
 	_test("filons : essai (option, place, journal), rien dans une partie ordinaire", _test_vein_trial)
 	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
 		_test_animals_data)
@@ -3014,6 +3015,85 @@ func _test_vein_climb() -> void:
 	_cleanup_test_world()
 
 
+## La veine d'un rocher se voit : rien ne pousse à moins de WS.VEIN_CLEARING blocs de
+## sa roche ; plus loin, rien ne change. Éléments du sol (allure de base et peinte),
+## puis herbe de l'aventure peinte (sa carte).
+func _test_vein_clearing() -> void:
+	var r := {"pos": Vector3i(10, 70, 20), "heading": 0, "rank": 0}
+	var half := VeinRocks.BODY[0]
+	check(VeinRocks.gap(r, Vector2(11.0, 20.5)) == 0.0 and is_equal_approx(VeinRocks.gap(r, Vector2(10.5 + half.x + 2.0, 20.5)), 2.0)
+		and is_equal_approx(VeinRocks.gap(r, Vector2(10.5, 20.5 - half.y - 1.0)), 1.0), "distance au bord de la roche")
+	var shape := WorldShape.new(TEST_SEED)
+	var edits := ChunkEdits.new()
+	var spawn := WaystoneSites.spawn_column(shape.find_spawn_point())
+	var stones: Array[Vector3i] = []
+	for st in WaystoneSites.plan(shape, shape.find_spawn_point()):
+		stones.append(st["pos"])
+	var seed_ := SurfaceProps.seed_of(shape)
+	var cleared := 0
+	var wrong := 0
+	var grassy: Dictionary = {} # un rocher en pleine prairie, pour l'herbe peinte
+	for list: Array in VeinSites.all_rocks(shape, stones, spawn):
+		for rock: Dictionary in list.slice(0, 3):
+			var pos: Vector3i = rock["pos"]
+			var col := shape.column(pos.x, pos.z)
+			if grassy.is_empty() and col.z == Blocks.GRASS and col.y == Biomes.PLAINS:
+				grassy = rock
+			var key := SurfaceProps.chunk_key(pos.x, pos.z)
+			var before := _ground_props(SurfaceProps.plan_chunk(shape, edits, seed_, key))
+			var after := _ground_props(SurfaceProps.plan_chunk(shape, edits, seed_, key, WS.PER_MILLE, [rock] as Array[Dictionary]))
+			for at: Vector3 in before:
+				var near := VeinRocks.gap(rock, Vector2(floorf(at.x) + 0.5, floorf(at.z) + 0.5)) < WS.VEIN_CLEARING
+				cleared += int(near)
+				if after.has(at) == near:
+					wrong += 1
+			for at: Vector3 in after:
+				if not before.has(at):
+					wrong += 1
+	check(cleared > 20 and wrong == 0, "éléments du sol : ôtés devant la veine, gardés plus loin (%d ôtés, %d faux)" % [cleared, wrong])
+	check(not grassy.is_empty(), "un rocher en prairie")
+	if grassy.is_empty():
+		return
+	var carte: Variant = load(PEINT + "carte.gd")
+	var pos: Vector3i = grassy["pos"]
+	var size: int = carte.COTE
+	var fade: float = carte.FONDU
+	var o := Vector2i(pos.x, pos.z) - Vector2i.ONE * (size / 2)
+	var plain := {}
+	var open := {}
+	carte._peindre(shape, edits, o, plain)
+	carte._peindre(shape, edits, o, open, [grassy] as Array[Dictionary])
+	var grass_before := 0.0
+	var grass_after := 0.0
+	var elsewhere := 0
+	for z in size:
+		for x in size:
+			var a: Color = plain["image"].get_pixel(x, z)
+			var b: Color = open["image"].get_pixel(x, z)
+			var gap := VeinRocks.gap(grassy, Vector2(o.x + x + 0.5, o.y + z + 0.5))
+			if gap <= WS.VEIN_CLEARING - fade:
+				grass_before += a.g
+				grass_after += b.g
+				a.g = b.g
+			if a != b and gap >= WS.VEIN_CLEARING + fade or not is_equal_approx(a.r, b.r):
+				elsewhere += 1
+	check(grass_before > 8.0 and grass_after == 0.0 and elsewhere == 0,
+		"herbe peinte : plus un brin devant la veine, le reste du pré intact (%.1f -> %.1f, %d ailleurs)" % [grass_before, grass_after, elsewhere])
+
+
+## Place de chaque élément au sol d'un carré (SurfaceProps.plan_chunk) -> true ; sans
+## les arbres ni l'habillage des pierres.
+func _ground_props(plan: Dictionary) -> Dictionary:
+	var out := {}
+	for kind: int in plan:
+		if SurfaceProps.TREE_KINDS.has(kind) or SurfaceProps.DRESS_KINDS.has(kind):
+			continue
+		var buffer: PackedFloat32Array = plan[kind]
+		for i in range(0, buffer.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+			out[Vector3(buffer[i + 3], buffer[i + 7], buffer[i + 11])] = true
+	return out
+
+
 func _test_vein_trial() -> void:
 	check(VeinTrial.option_of(PackedStringArray(["--seed=3"])) == null and VeinTrial.option_of(PackedStringArray(["--essai-filonx"])) == null,
 		"sans l'option : rien")
@@ -3092,6 +3172,7 @@ func _test_solo_veins() -> void:
 			check(hit.is_empty() or hit["position"].y < node.position.y + 0.5, "ce n'est pas du sol : la visée du relief passe au travers")
 			check(absf(field.aim(top, Vector3.DOWN, 4.0) - (top.y - node.position.y)) < 1.4 and field.aim(top, Vector3.UP, 4.0) == INF, "la sienne le trouve")
 			await _check_rock_clicks(rock)
+			await _check_rock_grass(rock)
 			_teleport(player, Vector3(pos) + Vector3(0.5, 4.0, 0.5))
 			await _frames(2)
 			_game.hud.clear_notifications()
@@ -3207,6 +3288,23 @@ func _check_rock_clicks(rock: Dictionary) -> void:
 	sp.inventory.load_dict(content)
 	server._send_inventory(sp)
 	root.size = window_size
+
+
+## Le décor s'écarte du rocher affiché (SurfaceProps.watch_rocks).
+func _check_rock_grass(rock: Dictionary) -> void:
+	var props: SurfaceProps = _game.surface_props
+	if props == null:
+		return
+	var pos: Vector3i = rock["pos"]
+	var t0 := Time.get_ticks_msec()
+	while (not props.is_idle() or not props._chunks.has(SurfaceProps.chunk_key(pos.x, pos.z))) and Time.get_ticks_msec() - t0 < 20000:
+		await process_frame
+	var seen := 0
+	for z in range(-4, 5):
+		for x in range(-4, 5):
+			if VeinRocks.gap(rock, Vector2(pos.x + x + 0.5, pos.z + z + 0.5)) < WS.VEIN_CLEARING - 0.75:
+				seen += int(props.has_ground_prop_at(pos.x + x, pos.z + z))
+	check(props.is_idle() and seen == 0, "rien ne pousse devant sa veine (%d)" % seen)
 
 
 ## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans

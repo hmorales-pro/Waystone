@@ -819,6 +819,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	vein_field.player = local_player
 	if surface_props != null:
 		surface_props.player = local_player
+		surface_props.watch_rocks(vein_field)
 	if relief_view != null:
 		relief_view.player = local_player
 		forest.player = local_player

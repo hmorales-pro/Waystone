@@ -111,6 +111,16 @@ static func _covers(form: int, heading: int, x: int, z: int) -> bool:
 	return false
 
 
+## Blocs entre le point `at` (x, z) et le bord de la roche du rocher `r`, en
+## allant droit vers son milieu ; 0 dedans.
+static func gap(r: Dictionary, at: Vector2) -> float:
+	var pos: Vector3i = r["pos"]
+	var p := at - Vector2(pos.x + 0.5, pos.z + 0.5)
+	var along := Vector2.from_angle(VeinSites.heading_angle(r["heading"]))
+	var part := (Vector2(p.dot(along), p.dot(along.orthogonal())) / BODY[VeinSites.form(r["rank"])]).length()
+	return p.length() * (1.0 - 1.0 / part) if part > 1.0 else 0.0
+
+
 ## Graine d'un rocher, tirée de sa place : tourne et retourne son dessin sans
 ## changer son sens (VeinMarks.strands(…, mirror)).
 static func seed_of(pos: Vector3i) -> int:

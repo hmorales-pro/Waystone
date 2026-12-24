@@ -17,8 +17,9 @@ extends Node3D
 ## même distance dans les trois qualités. Effacé tout près du joueur, il dit
 ## pourquoi (rock_hidden).
 
-## Un rocher est apparu ou s'est effacé : le décor qui l'évite se refait.
-signal rocks_changed
+## Le rocher `r` (Waystones.veins) est apparu ou s'est effacé : le décor qui
+## l'évite se refait autour de lui.
+signal rocks_changed(r: Dictionary)
 ## Un rocher vient de s'effacer sous les yeux du joueur : pourquoi (texte).
 signal rock_hidden(text: String)
 
@@ -87,6 +88,17 @@ func aim(from: Vector3, dir: Vector3, length: float) -> float:
 	return INF if hit.is_empty() else from.distance_to(hit["position"])
 
 
+## Rochers montrés dont l'herbe s'écarte dans le rectangle `area` (colonnes) :
+## une liste à soi, à donner à un calcul en tâche de fond.
+func rocks_near(area: Rect2i) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var around := area.grow(ceili(VeinRocks.BODY[0].x + WS.VEIN_CLEARING) + 1)
+	for column: Vector2i in nodes:
+		if around.has_point(column):
+			out.append((nodes[column] as Node3D).get_meta("rock"))
+	return out
+
+
 ## Part ouverte des fleurs d'un rocher (0 : il dort, 1 : tout ouvert).
 func bloom_of(key: String, pos: Vector3i) -> float:
 	var s: Waystones.Stone = waystones.stones.get(key) if waystones != null else null
@@ -151,7 +163,7 @@ func _review() -> void:
 				if node != null:
 					node.queue_free()
 					nodes.erase(column)
-					rocks_changed.emit()
+					rocks_changed.emit(r)
 					if away <= WS.VEIN_READ_DISTANCE and world.is_ready_for_play():
 						lost = r
 			elif node == null:
@@ -171,6 +183,7 @@ func _build(what: Dictionary) -> void:
 	node.name = "Rocher_%d_%d" % [pos.x, pos.z]
 	node.transform = placement(world, pos, r["heading"])
 	node.set_meta("key", what["key"])
+	node.set_meta("rock", r)
 	node.set_meta("pos", pos)
 	node.set_meta("form", form)
 	for part: String in ["Roche", "Fleurs"]:
@@ -188,7 +201,7 @@ func _build(what: Dictionary) -> void:
 	_dress(node, bloom_of(what["key"], pos))
 	add_child(node)
 	nodes[Vector2i(pos.x, pos.z)] = node
-	rocks_changed.emit()
+	rocks_changed.emit(r)
 
 
 ## Maillages et matières du rocher `node`, ses fleurs ouvertes à `part`.
