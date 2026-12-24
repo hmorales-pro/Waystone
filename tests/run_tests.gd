@@ -343,6 +343,7 @@ func _run() -> void:
 	_test("le Passeur : rame de gouverne en main, sur le côté, pale dans l'eau", _test_avatar_oar)
 	_test("voile de l'arrivée : le temps que le pays soit bâti, jamais au-delà, jamais sans écran", _test_arrival_veil)
 	_test("allure peinte : pierres de chemin en un seul maillage, socle compris, de près comme de loin", _test_peint_stones)
+	await _test_async("relief sans cubes : une promenade ne laisse derrière elle ni pays montré ni collision", _test_relief_left_behind)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
@@ -380,6 +381,7 @@ func _run() -> void:
 	await _test_async("image : l'écran, au menu et en jeu", _test_image_panel)
 	await _test_async("image : la scène de l'essai se bâtit sans monde et ne laisse rien", _test_image_scene)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("partie solo, joueur qui atterrit : terrain voxel que rien ne montre, bâti tout près seulement", _test_solo_hidden_terrain)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
 	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
@@ -18347,6 +18349,31 @@ func _test_solo_spawn() -> void:
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
 
 
+## L'allure du jeu montre tout : le terrain voxel, qu'elle cache, ne se bâtit plus
+## jusqu'à l'horizon ; un bloc plus lointain se lit quand même, et juste.
+func _test_solo_hidden_terrain() -> void:
+	check(WS.HIDDEN_TERRAIN_DISTANCE >= WS.PHOTO_MAX_DISTANCE + WS.PLAYER_REACH + 2 * ReliefMesh.SIZE
+		and WS.HIDDEN_TERRAIN_DISTANCE < WS.VIEW_DISTANCE, "assez loin pour viser, toucher et photographier")
+	var shown := World.new()
+	shown.setup(TEST_SEED)
+	check(shown.visible and shown.max_view_distance == WS.VIEW_DISTANCE, "terrain dessiné : jusqu'où porte la vue")
+	shown.hide_terrain()
+	check(not shown.visible and shown.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "caché ensuite : tout près seulement")
+	shown.free()
+	if _game == null or not VisualSettings.relief() or not VisualSettings.allure().terrain_cache():
+		return
+	var world: World = _game.world
+	check(not world.visible and world.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "en partie : caché, tout près seulement")
+	var at := Vector3i(_game.local_player.global_position.floor())
+	var side := 1 if at.x < WS.WORLD_SIZE / 2 else -1
+	check(world.is_block_loaded(at + Vector3i(side * ReliefMesh.SIZE, 0, 0)), "près du joueur : chargé")
+	var beyond := at + Vector3i(side * (WS.HIDDEN_TERRAIN_DISTANCE + 3 * ReliefMesh.SIZE), 0, 0)
+	var ground := world.shape.surface_height(beyond.x, beyond.z) - 1
+	beyond.y = ground
+	check(not world.is_block_loaded(beyond) and world.get_block(beyond) == world.shape.block_at(beyond.x, ground, beyond.z)
+		and world.get_block(beyond) != Blocks.AIR, "au loin : pas chargé, lu quand même")
+
+
 ## Sous WS.FALL_RESCUE_Y, le joueur remonte à une place libre de sa colonne
 ## (World.standing_y) : jamais dans un tronc ni dans un feuillage généré.
 func _test_solo_fall_rescue() -> void:
@@ -25469,6 +25496,53 @@ func _test_peint_stones() -> void:
 			holes += int(hit.is_empty() or (hit["position"] as Vector3).y < -3.02)
 	check(holes == 0, "aucun trou autour du pied de la Mère (%d points sur 256)" % holes)
 	view.free()
+	world.free()
+
+
+## Au fil d'une marche, ce qu'on quitte s'efface : carrés sortis du rond montré,
+## collisions des carrés où l'on n'est plus (une rangée de marge pour les deux).
+func _test_relief_left_behind() -> void:
+	var here := Vector2i(60, 60)
+	var reach := 4
+	for k in ReliefView.squares_around(here, reach):
+		check(ReliefView.keeps(k, here, reach), "carré à montrer, donc gardé %s" % k)
+	check(ReliefView.keeps(here + Vector2i(reach + 1, 0), here, reach) and not ReliefView.keeps(here + Vector2i(reach + 2, 0), here, reach),
+		"une rangée de marge, pas deux")
+	check(not ReliefView.keeps(here + Vector2i(reach + 1, reach + 1), here, reach), "les coins aussi s'effacent : on montre un rond")
+	var world := World.new()
+	world.shape = WorldShape.new(TEST_SEED)
+	var walker := Node3D.new()
+	var view := ReliefView.new()
+	view.allure = Allure.new()
+	view.world = world
+	view.player = walker
+	view.radius = reach
+	view.hurry = true
+	root.add_child(walker)
+	root.add_child(view)
+	var bodies := func() -> int:
+		return view._chunks.values().filter(func(c: Dictionary) -> bool: return c["body"] != null).size()
+	var go := func(k: Vector2i) -> void:
+		walker.position = Vector3(k.x + 0.5, 0.0, k.y + 0.5) * ReliefMesh.SIZE
+		await process_frame
+		var t0 := Time.get_ticks_msec()
+		while (view.shown_part() < 1.0 or not view.is_idle()) and Time.get_ticks_msec() - t0 < 30000:
+			await process_frame
+		await process_frame
+	await go.call(here)
+	var side := 2 * WS.RELIEF_COLLISION_RADIUS + 1
+	check(view._chunks.size() == ReliefView.squares_around(here, reach).size() and bodies.call() == side * side,
+		"à l'arrivée : le rond, et le sol qui se touche tout près (%d, %d)" % [view._chunks.size(), bodies.call()])
+	for step in 2: # deux fois le même tour : rien de plus la seconde
+		for d: Vector2i in [Vector2i(3, 0), Vector2i(3, 3), Vector2i(0, 3), Vector2i(-3, 3), Vector2i(-3, 0), Vector2i(-3, -3), Vector2i.ZERO]:
+			await go.call(here + d)
+			var kept: Array = view._chunks.keys().filter(func(k: Vector2i) -> bool: return ReliefView.keeps(k, here + d, reach))
+			check(kept.size() == view._chunks.size() and bodies.call() <= (side + 2) * (side + 2),
+				"tour %d, %s : %d carrés dont %d à garder, %d avec collision" % [step + 1, d, view._chunks.size(), kept.size(), bodies.call()])
+			var nodes := view.get_children().filter(func(n: Node) -> bool: return not n is LeafFooting and not n.is_queued_for_deletion())
+			check(nodes.size() == view._chunks.size() and view.is_ready_at(walker.position), "un nœud par carré gardé, et le sol se touche ici")
+	view.free()
+	walker.free()
 	world.free()
 
 

@@ -50,7 +50,8 @@ func _ready() -> void:
 		allure = VisualSettings.allure()
 	# Tout est dessiné par les allures : le terrain voxel (sol, eau, blocs, un
 	# maillage par cube) ne sert plus qu'aux collisions et à la visée.
-	world.visible = not allure.terrain_cache()
+	if allure.terrain_cache():
+		world.hide_terrain()
 
 
 func _exit_tree() -> void:
@@ -116,6 +117,10 @@ func _process(_delta: float) -> void:
 	if player == null or not is_instance_valid(player) or not world.is_ready_for_play():
 		return
 	var center := key_of(floori(player.global_position.x), floori(player.global_position.z))
+	if center != _center:
+		_center = center
+		_around = squares_around(center, radius)
+		_leave_behind(center)
 	var applied := 0
 	var per_frame := WS.ARRIVAL_PER_FRAME if hurry else _per_frame
 	var jobs_max := WS.ARRIVAL_JOBS if hurry else _jobs_max
@@ -125,17 +130,10 @@ func _process(_delta: float) -> void:
 			_apply(k, _jobs[k][1])
 			_jobs.erase(k)
 			applied += 1
-	for k: Vector2i in _chunks.keys():
-		if _far(k, center) > radius + 1:
-			_chunks[k]["node"].queue_free()
-			_chunks.erase(k)
 	for k: Vector2i in _dirty.keys():
 		if not _jobs.has(k):
 			_dirty.erase(k)
 			_start(k, true) # attendu : quelqu'un vient d'y toucher
-	if center != _center:
-		_center = center
-		_around = squares_around(center, radius)
 	for k in _around:
 		if _jobs.size() >= jobs_max:
 			break
@@ -146,6 +144,27 @@ func _process(_delta: float) -> void:
 			var k := center + Vector2i(x, z)
 			if _chunks.has(k) and _chunks[k]["body"] == null:
 				_add_body(_chunks[k])
+
+
+## Ce que le joueur laisse derrière lui : les carrés sortis du rond montré
+## s'effacent, le sol des autres ne se touche plus. Une rangée de marge dans les
+## deux cas : pas de va-et-vient quand on longe un bord. Sans cela, le pays montré
+## et ses collisions ne feraient que grandir au fil de la marche.
+func _leave_behind(center: Vector2i) -> void:
+	for k: Vector2i in _chunks.keys():
+		var c: Dictionary = _chunks[k]
+		if not keeps(k, center, radius):
+			c["node"].queue_free()
+			_chunks.erase(k)
+		elif c["body"] != null and _far(k, center) > WS.RELIEF_COLLISION_RADIUS + 1:
+			c["body"].queue_free()
+			c["body"] = null
+
+
+## Vrai si le carré `k`, déjà montré, le reste autour de `center` : le rond de
+## squares_around, une rangée de plus.
+static func keeps(k: Vector2i, center: Vector2i, reach: int) -> bool:
+	return Vector2(k - center).length_squared() <= (reach + 1.5) * (reach + 1.5)
 
 
 static func _far(a: Vector2i, b: Vector2i) -> int:
@@ -163,6 +182,12 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	usec_total += job.usec
 	usec_max = maxi(usec_max, job.usec)
 	built += 1
+	if not _dirty.has(k): # rien n'y a changé depuis le début de ce calcul
+		for pos: Vector3i in _fresh.keys():
+			if key_of(pos.x, pos.z) == k:
+				_fresh.erase(pos)
+	if not keeps(k, _center, radius):
+		return # parti ailleurs pendant ce calcul
 	var node := noeud(job)
 	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
 	job.liberer_dessin()
@@ -175,10 +200,6 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	_chunks[k] = {"node": node, "body": null, "relief": job}
 	if had_body:
 		_add_body(_chunks[k])
-	if not _dirty.has(k): # rien n'y a changé depuis le début de ce calcul
-		for pos: Vector3i in _fresh.keys():
-			if key_of(pos.x, pos.z) == k:
-				_fresh.erase(pos)
 	if redone:
 		square_changed.emit(k)
 
