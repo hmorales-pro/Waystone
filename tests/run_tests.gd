@@ -339,6 +339,7 @@ func _run() -> void:
 	_test("le Passeur : rame de gouverne en main, sur le côté, pale dans l'eau", _test_avatar_oar)
 	_test("voile de l'arrivée : le temps que le pays soit bâti, jamais au-delà, jamais sans écran", _test_arrival_veil)
 	_test("allure peinte : pierres de chemin en un seul maillage, socle compris, de près comme de loin", _test_peint_stones)
+	await _test_async("relief sans cubes : une promenade ne laisse derrière elle ni pays montré ni collision", _test_relief_left_behind)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
@@ -25448,6 +25449,53 @@ func _test_peint_stones() -> void:
 			holes += int(hit.is_empty() or (hit["position"] as Vector3).y < -3.02)
 	check(holes == 0, "aucun trou autour du pied de la Mère (%d points sur 256)" % holes)
 	view.free()
+	world.free()
+
+
+## Au fil d'une marche, ce qu'on quitte s'efface : carrés sortis du rond montré,
+## collisions des carrés où l'on n'est plus (une rangée de marge pour les deux).
+func _test_relief_left_behind() -> void:
+	var here := Vector2i(60, 60)
+	var reach := 4
+	for k in ReliefView.squares_around(here, reach):
+		check(ReliefView.keeps(k, here, reach), "carré à montrer, donc gardé %s" % k)
+	check(ReliefView.keeps(here + Vector2i(reach + 1, 0), here, reach) and not ReliefView.keeps(here + Vector2i(reach + 2, 0), here, reach),
+		"une rangée de marge, pas deux")
+	check(not ReliefView.keeps(here + Vector2i(reach + 1, reach + 1), here, reach), "les coins aussi s'effacent : on montre un rond")
+	var world := World.new()
+	world.shape = WorldShape.new(TEST_SEED)
+	var walker := Node3D.new()
+	var view := ReliefView.new()
+	view.allure = Allure.new()
+	view.world = world
+	view.player = walker
+	view.radius = reach
+	view.hurry = true
+	root.add_child(walker)
+	root.add_child(view)
+	var bodies := func() -> int:
+		return view._chunks.values().filter(func(c: Dictionary) -> bool: return c["body"] != null).size()
+	var go := func(k: Vector2i) -> void:
+		walker.position = Vector3(k.x + 0.5, 0.0, k.y + 0.5) * ReliefMesh.SIZE
+		await process_frame
+		var t0 := Time.get_ticks_msec()
+		while (view.shown_part() < 1.0 or not view.is_idle()) and Time.get_ticks_msec() - t0 < 30000:
+			await process_frame
+		await process_frame
+	await go.call(here)
+	var side := 2 * WS.RELIEF_COLLISION_RADIUS + 1
+	check(view._chunks.size() == ReliefView.squares_around(here, reach).size() and bodies.call() == side * side,
+		"à l'arrivée : le rond, et le sol qui se touche tout près (%d, %d)" % [view._chunks.size(), bodies.call()])
+	for step in 2: # deux fois le même tour : rien de plus la seconde
+		for d: Vector2i in [Vector2i(3, 0), Vector2i(3, 3), Vector2i(0, 3), Vector2i(-3, 3), Vector2i(-3, 0), Vector2i(-3, -3), Vector2i.ZERO]:
+			await go.call(here + d)
+			var kept: Array = view._chunks.keys().filter(func(k: Vector2i) -> bool: return ReliefView.keeps(k, here + d, reach))
+			check(kept.size() == view._chunks.size() and bodies.call() <= (side + 2) * (side + 2),
+				"tour %d, %s : %d carrés dont %d à garder, %d avec collision" % [step + 1, d, view._chunks.size(), kept.size(), bodies.call()])
+			var nodes := view.get_children().filter(func(n: Node) -> bool: return not n is LeafFooting and not n.is_queued_for_deletion())
+			check(nodes.size() == view._chunks.size() and view.is_ready_at(walker.position), "un nœud par carré gardé, et le sol se touche ici")
+	view.free()
+	walker.free()
 	world.free()
 
 
