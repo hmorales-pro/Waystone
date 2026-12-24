@@ -69,8 +69,12 @@ const WORLDGEN_VERSION := 2
 ## d'une pierre, événements « vein », « help » et « moved » de receive_waystone ;
 ## 33 : bâtir à bord du radeau, request_raft_break, request_raft_place et
 ## request_vehicle_structure, receive_raft_block, receive_vehicle_placed (à la
-## place de receive_raft_placed) et world_info["vehicles"] (à la place de "rafts")).
-const PROTOCOL_VERSION := 33
+## place de receive_raft_placed) et world_info["vehicles"] (à la place de "rafts") ;
+## 34 : vivre à bord, couchette (bloc 31) et sa recette, request_home_aboard, radeau
+## du chez-soi dans receive_home et world_info["home_raft"], radeau et place à bord
+## dans receive_teleport, receive_fainted et world_info["aboard"], et
+## receive_rafts_state qui ne porte plus que les radeaux qui bougent).
+const PROTOCOL_VERSION := 34
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -394,6 +398,13 @@ const RAFT_MAX_BLOCKS := 240
 const RAFT_SEAT_COLUMN := 1
 const RAFT_SEAT_EDGE := RAFT_LENGTH / 2.0 - RAFT_SEAT_BACK
 const RAFT_SEAT_CLEARANCE := 2
+## Arrivé à bord (rentrer, s'éveiller, revenir dans la partie), on n'est posé à la
+## place du barreur que si toute autre est plus loin de ce nombre de blocs.
+const RAFT_SEAT_AVOID := 6.0
+## États des radeaux : envoyés quand ils changent, le dernier ce nombre de fois de
+## suite (un paquet se perd), et tous, même immobiles, à cet intervalle (s).
+const VEHICLE_LAST_STATE_SENT := 3
+const VEHICLE_IDLE_RESEND := 5.0
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
 ## Contour en tirets de la case où un bloc prolongerait le pont : tirets par arête,
@@ -1639,6 +1650,10 @@ const MAP_STONE_LINE := 1.6
 ## Trait d'un rocher de filon noté : demi-longueur (px).
 const MAP_VEIN_RADIUS := 7.0
 const MAP_HOVER_DISTANCE := 12.0
+## Radeaux : demi-longueur de la coque (px) ; celui d'un autre ne se montre qu'à
+## MAP_RAFT_DISTANCE blocs ou moins, là où l'œil le voit déjà.
+const MAP_RAFT_RADIUS := 13.0
+const MAP_RAFT_DISTANCE := 160.0
 
 # --- Sauvegarde automatique ------------------------------------------------------
 

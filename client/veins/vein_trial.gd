@@ -117,7 +117,7 @@ func _drop_near(keeper: WaystoneKeeper) -> void:
 		return
 	p.position = drop_point(game.world.shape, best.lead, best.pos)
 	p.start_tracking(Time.get_ticks_msec())
-	game.receive_teleport.rpc_id(p.peer_id, p.position)
+	game.receive_teleport.rpc_id(p.peer_id, p.position, 0, Vector3.ZERO)
 	_last = Vector3.INF
 
 

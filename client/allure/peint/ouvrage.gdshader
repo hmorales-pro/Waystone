@@ -28,7 +28,7 @@ void vertex() {
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	lieu = mobile ? VERTEX : monde;
 	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu.
-	if (genre < 5.0) {
+	if (genre < 5.0 || genre == 10.0) {
 		vec3 o = sin(lieu.yzx * vec3(0.9, 1.1, 0.8) + lieu.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
 		VERTEX += o * (genre == 2.0 ? 0.045 : 0.015); // les murs, moins : leurs panneaux se touchent
 	}
@@ -131,6 +131,11 @@ void fragment() {
 		float d = min(abs(fract(x / 0.9 + 0.5) - 0.5) * 0.9, abs(fract(p.y / 0.5 + 0.5) - 0.5) * 0.5);
 		c *= 0.92 + ton * 0.16 + touche * 0.25;
 		c *= 1.0 - 0.28 * joint(d, 0.016);
+	}
+	if (genre == 10.0) { // laine : une trame molle, des touches larges
+		c *= 0.96 + touche * 0.34 + (texture(pinceau, p * 0.9).g - 0.5) * 0.22;
+		c *= 1.0 - 0.10 * smoothstep(0.35, 0.5, abs(fract(p.y * 15.0) - 0.5)) * clamp(1.0 - fwidth(p.y) * 12.0, 0.0, 1.0);
+		traverse = c * 0.12;
 	}
 	if (genre == 9.0) {
 		c = UV.x > 0.5 ? c * mix(0.86, 1.04, smoothstep(0.8, 1.0, UV.y) * 0.3 + 0.7) : c * mix(vec3(0.42, 0.50, 0.42), vec3(1.40, 1.24, 0.95), UV.y);

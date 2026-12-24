@@ -49,6 +49,9 @@ class RaftData:
 	## RaftWaters.version au dernier pas où il était au large (RaftShape.area), -1 sinon.
 	var open_water := -1
 	var open_look := 0 # pas avant de regarder s'il y est
+	## Dernier état envoyé, et combien de fois encore (states_to_send).
+	var sent: Array = []
+	var sends_left := 0
 
 	## Vrai si ce n'est plus le radeau simple : sa coque compte alors, et plus
 	## seulement l'écart entre les centres.
@@ -66,6 +69,7 @@ var world: World
 var waters: RaftWaters
 var rafts := {} # id -> RaftData
 var _next_id := 1
+var _all_sent_ms := 0 # dernier envoi de tous les états, même immobiles
 ## Entrées de rafts.json que ce jeu ne sait pas lire (abîmées, version plus
 ## récente) : ni montrées ni perdues, réécrites telles quelles.
 var _unread: Array = []
@@ -102,10 +106,24 @@ func raft_driven_by(peer_id: int) -> RaftData:
 	return null
 
 
-func states() -> Array:
+## États à envoyer maintenant à tous les joueurs (WS.PLAYER_SYNC_RATE fois par
+## seconde) : ceux qui ont changé, le dernier plusieurs fois (un paquet perdu
+## laisserait le radeau affiché à côté de sa place), et tous de temps en temps. Vide :
+## rien à envoyer. Qui arrive les reçoit avec le monde.
+func states_to_send(now_ms: int) -> Array:
+	var all := now_ms - _all_sent_ms >= int(WS.VEHICLE_IDLE_RESEND * 1000.0)
+	if all:
+		_all_sent_ms = now_ms
 	var out: Array = []
 	for id: int in rafts:
-		out.append(rafts[id].state())
+		var r: RaftData = rafts[id]
+		var state := r.state()
+		if state != r.sent:
+			r.sent = state
+			r.sends_left = WS.VEHICLE_LAST_STATE_SENT
+		if all or r.sends_left > 0:
+			r.sends_left = maxi(r.sends_left - 1, 0)
+			out.append(state)
 	return out
 
 

@@ -122,4 +122,5 @@ static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	pose.call(-2, 0, 0, Blocks.CAMPFIRE)
 	pose.call(-2, 0, 2, Blocks.TOTEM)
 	pose.call(-2, 0, 4, Blocks.WORKBENCH)
+	pose.call(-2, 0, 6, Blocks.BUNK)
 	return edits

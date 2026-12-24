@@ -27,9 +27,22 @@ var held_choice := Blocks.AIR
 ## ce radeau (pieds), relayés aux autres pour l'y afficher (set_raft_position).
 var raft_id := 0
 var raft_local := Vector3.ZERO
+## À qui est ce radeau (clé du propriétaire), et place à bord sauvegardée en
+## partant : {"owner", "local"}, {} s'il était à terre. Toujours par la clé, jamais
+## par le numéro : GameServer.new_player l'y repose.
+var raft_owner := ""
+var saved_aboard := {}
+## Posé à bord par le serveur (retour chez soi, retour dans la partie), pas encore
+## réveillé chez lui : il y suit le radeau, et ses rapports partis d'ailleurs ne
+## comptent pas (GameServer._waits_aboard).
+var waits_aboard := false
+var _waits_until_ms := 0
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
+## Son chez-soi est à bord : clé du propriétaire du radeau, "" s'il est à terre. Il
+## passe avant la base, qui reste le repli (GameServer._homecoming).
+var home_aboard := ""
 ## Carnet de route (jalon 8), tenu par le serveur (JournalKeeper).
 var journal := Journal.new()
 ## Vrai si la sauvegarde lue n'avait pas de carnet alors que le joueur avait
@@ -101,7 +114,7 @@ var _steps_ms_sum := 0
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts"]
+	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard"]
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -189,10 +202,24 @@ func held_block() -> int:
 
 
 ## Position sur un radeau reçue du client (id, pieds dans son repère), déjà
-## vérifiée par le serveur (GameServer.raft_position_valid) ; sinon id 0.
-func set_raft_position(id: int, local: Vector3) -> void:
+## vérifiée par le serveur (GameServer.raft_position_valid) ; sinon id 0. `owner` :
+## clé du propriétaire du radeau, pour la sauvegarde.
+func set_raft_position(id: int, local: Vector3, owner := "") -> void:
+	waits_aboard = false
 	raft_id = id
 	raft_local = local if id != 0 else Vector3.ZERO
+	raft_owner = owner if id != 0 else ""
+
+
+## Posé à bord à l'instant : on y attend son premier rapport.
+func wait_aboard(now_ms: int) -> void:
+	waits_aboard = true
+	_waits_until_ms = now_ms + int(WS.BODY_TELEPORT_GRACE * 1000.0)
+
+
+## Vrai si, après tout ce temps, un rapport parti d'ailleurs n'est plus un ancien.
+func has_waited_enough(now_ms: int) -> bool:
+	return now_ms >= _waits_until_ms
 
 
 ## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu,
@@ -225,7 +252,7 @@ func start_tracking(now_ms: int) -> void:
 	_steps_length_sum = 0.0
 	_steps_ms_sum = 0
 	if body != null:
-		body.start_wait(position, now_ms / 1000.0)
+		body.start_wait(position, now_ms / 1000.0, raft_id, raft_local)
 
 
 ## Vitesse horizontale du joueur (blocs/s), estimée d'après les positions
@@ -348,7 +375,23 @@ func to_dict() -> Dictionary:
 	var gifts: Variant = animal_gifts.to_save()
 	if gifts != null:
 		d["animal_gifts"] = gifts
+	if raft_owner != "":
+		d["aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": raft_owner, "local": [raft_local.x, raft_local.y, raft_local.z]}
+	if home_aboard != "":
+		d["home_aboard"] = home_aboard
 	return d
+
+
+## Place à bord lue dans une sauvegarde : {"owner", "local"}, {} si l'on n'était pas à
+## bord, ou sur un véhicule que ce jeu ne connaît pas (la position dans le monde sert
+## alors).
+static func aboard_of(v: Variant) -> Dictionary:
+	if not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String or not v.get("local") is Array:
+		return {}
+	var at: Array = v["local"]
+	if at.size() != 3 or not at.all(func(n: Variant) -> bool: return (n is float or n is int) and is_finite(n)):
+		return {}
+	return {"owner": v["owner"], "local": Vector3(at[0], at[1], at[2])}
 
 
 func load_dict(d: Dictionary) -> void:
@@ -371,6 +414,8 @@ func load_dict(d: Dictionary) -> void:
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
 	home_base = maxi(int(d.get("home_base", 0)), 0)
+	saved_aboard = aboard_of(d.get("aboard"))
+	home_aboard = d["home_aboard"] if d.get("home_aboard") is String else ""
 	journal.load_save(d.get("journal"))
 	journal_missing = not d.has("journal") and d.has("position")
 	body = Body.from_save(d["body"]) if d.has("body") else null

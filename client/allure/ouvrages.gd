@@ -11,11 +11,11 @@ extends RefCounted
 ## travers), CUSTOM0 (genre, hasard, ombre, mousse). Toit moussu : hasard = bosse
 ## du coussin (1 au sommet) ; BRIN : UV.x 1 pétale, UV.y hauteur (0 à 1).
 
-enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN }
+enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN, LAINE }
 
 ## Blocs dessinés ici ; leur cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
-	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH]
+	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH, Blocks.BUNK]
 ## Blocs pleins qui cachent la face d'un voisin.
 const PLEINS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]
 ## Colonnes lues autour du carré (angles, toits, lumière derrière une vitre).
@@ -31,6 +31,9 @@ const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
 const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
+const COUVERTURE := Color("b9604a") # la couchette : laine teinte, ses bandes, le drap
+const BANDES := Color("ecc98f")
+const DRAP := Color("f3e7cf")
 
 ## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
 ## (par bloc), épaisseur, part couverte, ourlet qui retombe sur la rive.
@@ -95,6 +98,8 @@ func _bloc(c: Vector3i, id: int) -> void:
 			_feu(c)
 		Blocks.WORKBENCH:
 			_etabli(c)
+		Blocks.BUNK:
+			_couchette(c)
 		_:
 			_plein(c, id)
 
@@ -769,10 +774,82 @@ func _etabli(c: Vector3i) -> void:
 	_boite(o + Vector3(0.38, 1.0, 0.54), o + Vector3(0.47, 1.075, 0.72), 2, metal, Genre.METAL)
 
 
-## Pierre ronde du foyer.
-func _caillou(o: Vector3, r: Vector3, tour: float, k: Color) -> void:
+## Couchette de marin : un coffre à tiroirs, un matelas, une couverture de laine et un
+## oreiller, dans la place d'un cube. Les tiroirs donnent du côté libre ; deux
+## couchettes bout à bout n'en font qu'une, plus longue.
+func _couchette(c: Vector3i) -> void:
+	var suite := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.BUNK
+	# Côté des tiroirs : le plus libre ; en long, si une autre la prolonge.
+	var devant := COTES[0]
+	var mieux := -1
+	for d in COTES:
+		var travers := Vector3i(d.z, 0, d.x)
+		var note := (0 if _tient(c + d) or suite.call(d) else 4) + (2 if _tient(c - d) else 0) \
+			+ (8 if suite.call(travers) or suite.call(-travers) else 0)
+		if note > mieux:
+			mieux = note
+			devant = d
+	var long := Vector3i(absi(devant.z), 0, absi(devant.x)) # de la tête vers les pieds
+	var axe := 0 if long.x != 0 else 2
+	var tete: bool = not suite.call(-long)
+	var bout: bool = not suite.call(long)
+	var o := Vector3(c)
+	var pied := _appui(c)
+	# (le long du lit, du fond vers les tiroirs, hauteur) -> boîte du monde.
+	var pose := func(lo: Vector3, hi: Vector3, sens: int, k: Color, genre: int) -> void:
+		var a := o + Vector3(long) * lo.x + Vector3.UP * lo.z
+		var b := o + Vector3(long) * hi.x + Vector3.UP * hi.z
+		var fond := 1.0 if devant.x + devant.z > 0 else -1.0
+		var p := Vector3(absi(devant.x), 0, absi(devant.z))
+		a += p * (lo.y if fond > 0.0 else 1.0 - lo.y)
+		b += p * (hi.y if fond > 0.0 else 1.0 - hi.y)
+		_boite(a.min(b), a.max(b), sens, k, genre)
+	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
+	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
+	var metal := _couleur(Genre.METAL, Blocks.LANTERN)
+	var laine := func(k: Color) -> Color: return Color(k.srgb_to_linear(), 0.0)
+	var x0 := 0.05 if tete else 0.0
+	var x1 := 0.95 if bout else 1.0
+	# Le coffre, deux tiroirs et leurs boutons.
+	pose.call(Vector3(x0, 0.06, pied - c.y), Vector3(x1, 0.90, 0.09), axe, bois, Genre.POUTRE)
+	pose.call(Vector3(x0, 0.08, 0.09), Vector3(x1, 0.90, 0.66), axe, clair.darkened(0.12), Genre.PLANCHE)
+	for i in 2:
+		var u := lerpf(x0, x1, 0.04 + 0.48 * i)
+		pose.call(Vector3(u, 0.88, 0.15), Vector3(u + 0.44 * (x1 - x0), 0.945, 0.59), axe, clair, Genre.POUTRE)
+		pose.call(Vector3(u + 0.19 * (x1 - x0), 0.94, 0.41), Vector3(u + 0.25 * (x1 - x0), 0.985, 0.47), 1, metal, Genre.METAL)
+	pose.call(Vector3(x0, 0.03, 0.66), Vector3(x1, 0.97, 0.76), axe, bois, Genre.POUTRE)
+	# Tête et pied de lit.
+	if tete:
+		var haut := 1.16 if _b.get(c + Vector3i.UP, Blocks.AIR) == Blocks.AIR else 0.99
+		pose.call(Vector3(0.0, 0.02, pied - c.y), Vector3(0.08, 0.11, haut), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(0.0, 0.89, pied - c.y), Vector3(0.08, 0.98, haut), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(0.015, 0.11, 0.70), Vector3(0.065, 0.89, haut - 0.04), 2 - axe, clair, Genre.POUTRE)
+	if bout:
+		pose.call(Vector3(0.92, 0.02, pied - c.y), Vector3(1.0, 0.11, 0.97), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(0.92, 0.89, pied - c.y), Vector3(1.0, 0.98, 0.97), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(0.935, 0.11, 0.70), Vector3(0.985, 0.89, 0.93), 2 - axe, clair, Genre.POUTRE)
+	# Matelas, couverture qui retombe devant, drap rabattu, bandes tissées.
+	var m0 := 0.075 if tete else 0.0
+	var m1 := 0.925 if bout else 1.0
+	pose.call(Vector3(m0, 0.07, 0.74), Vector3(m1, 0.93, 0.87), axe, laine.call(DRAP), Genre.LAINE)
+	var bord := 0.46 if tete else 0.0
+	pose.call(Vector3(bord, 0.055, 0.80), Vector3(m1, 0.945, 0.915), axe, laine.call(COUVERTURE), Genre.LAINE)
+	pose.call(Vector3(bord, 0.93, 0.62), Vector3(m1, 0.962, 0.90), axe, laine.call(COUVERTURE), Genre.LAINE)
+	if tete:
+		pose.call(Vector3(bord - 0.09, 0.05, 0.80), Vector3(bord + 0.02, 0.95, 0.925), axe, laine.call(DRAP), Genre.LAINE)
+	for u: float in [0.62, 0.80] if bout else [0.20, 0.38, 0.62, 0.80]:
+		pose.call(Vector3(u, 0.05, 0.90), Vector3(u + 0.055, 0.95, 0.922), axe, laine.call(BANDES), Genre.LAINE)
+		pose.call(Vector3(u, 0.95, 0.615), Vector3(u + 0.055, 0.969, 0.922), axe, laine.call(BANDES), Genre.LAINE)
+	if tete:
+		var milieu := Vector3(long) * 0.23 + Vector3(0.5 * absi(devant.x), 0.905, 0.5 * absi(devant.z))
+		var r := Vector3(0.13, 0.095, 0.34) if axe == 0 else Vector3(0.34, 0.095, 0.13)
+		_caillou(o + milieu, r, 0.0, laine.call(DRAP.lightened(0.3)), Genre.LAINE)
+
+
+## Pierre ronde du foyer (ou oreiller).
+func _caillou(o: Vector3, r: Vector3, tour: float, k: Color, genre := Genre.METAL) -> void:
 	var b := Basis(Vector3.UP, -tour)
-	var info := _custom(Genre.METAL, 0.5, 0.0)
+	var info := _custom(genre, 0.5, 0.0)
 	const C := 8
 	for i in range(1, 5):
 		for j in C:

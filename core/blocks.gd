@@ -50,8 +50,9 @@ const MOTHER_LIT := 26
 const FEATHER_CUSHION := 27
 const FELT := 28
 const SHELL_MOSAIC := 29
-# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1).
-# Blocs réservés (réglage « reserved ») : personne ne peut encore en avoir.
+# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1). La
+# couchette est ouverte ; les autres sont réservés (réglage « reserved ») :
+# personne ne peut encore en avoir.
 const SAIL := 30
 const BUNK := 31
 const PASSAGE_STONE := 32
@@ -105,6 +106,8 @@ const COUNT := 33
 ## - aboard : où il se pose (jalon 11, une des ABOARD_…) : dans le monde et à bord
 ##   d'un radeau (défaut), à bord seulement (voile, couchette), ou jamais à bord
 ##   (ce qui tient à un lieu : totem, pierres)
+## - home : on y fait son chez-soi (jalon 11, couchette) : H et le réveil d'un
+##   évanoui ramènent à côté de lui (GameServer.handle_home_aboard)
 ## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
 ##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
 ##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
@@ -195,16 +198,16 @@ const DEFS := [
 		"look": "crafted",
 		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
 			Color("cfe6d2"), Color("8f9296")]}},
-	# Blocs du jalon 11, réservés ; motifs provisoires (leur habillage du style
-	# mid-poly viendra avec eux). Toile écrue : trois laizes cousues, une
-	# bande de renfort et ses bouts de corde.
+	# Blocs du jalon 11 (ces motifs servent aux icônes et aux cubes ; l'allure
+	# peinte les dessine autrement, OuvrageMesh). Toile écrue : trois laizes
+	# cousues, une bande de renfort et ses bouts de corde.
 	{"key": "sail", "name": "Voile", "color": Color("ebe2cb"), "solid": true, "transparent": false,
 		"look": "crafted", "aboard": ABOARD_ONLY, "reserved": true,
 		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("5f7d8a")]}},
 	# Lit de planches : le matelas de feuilles, la couverture prune qui
 	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
 	{"key": "bunk", "name": "Couchette", "color": Color("b98f5c"), "top_color": Color("86607a"), "frame": Color("5b3f27"),
-		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_ONLY, "reserved": true,
+		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_ONLY, "home": true,
 		"inlay": {"pattern": "bedding", "colors": [Color("86607a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
 	# Pierre moussue : un gué de pavés en arc, d'une base à l'autre.
 	{"key": "passage_stone", "name": "Pierre de passage", "color": Color("6f7f73"), "frame": Color("3d4a43"),
@@ -378,7 +381,7 @@ static func light_sources() -> Array[int]:
 ## inconnu, les pierres de chemin (posées par le serveur seul) et les blocs
 ## réservés (is_reserved).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
-	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC]
+	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC, BUNK]
 
 
 static func is_placeable(id: int) -> bool:
@@ -402,6 +405,11 @@ static func goes_aboard(id: int) -> bool:
 
 static func goes_ashore(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("aboard", ABOARD_BOTH) != ABOARD_ONLY
+
+
+## Vrai si l'on fait son chez-soi de ce bloc (réglage « home » : la couchette).
+static func is_home(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("home", false)
 
 
 ## Vrai si le bloc est réservé à un jalon à venir (réglage « reserved »). S'il

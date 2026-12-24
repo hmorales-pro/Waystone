@@ -95,12 +95,13 @@ func receive_base_removed(_base_id: int) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func receive_home(_base_id: int) -> void:
+func receive_home(_base_id: int, _raft_id: int) -> void:
 	pass
 
 
+## `_raft_id` : posé à bord de ce radeau, à `_local` dans son repère (0 : à terre).
 @rpc("authority", "call_local", "reliable")
-func receive_teleport(_pos: Vector3) -> void:
+func receive_teleport(_pos: Vector3, _raft_id: int, _local: Vector3) -> void:
 	pass
 
 
@@ -151,7 +152,7 @@ func receive_body(_state: Dictionary) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3, _raft_id: int, _local: Vector3) -> void:
 	pass
 
 

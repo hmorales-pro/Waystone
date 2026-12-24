@@ -363,18 +363,32 @@ static func smooth_pivot(current: Vector3, target: Vector3, delta: float) -> Vec
 
 
 ## Distance du premier bloc touché depuis `from` dans la direction `dir` (comme
-## la visée : rayon voxel, et sol montré avec le relief sans cubes ; les radeaux
-## sont ignorés), INF sinon.
+## la visée : rayon voxel, et sol montré avec le relief sans cubes ; et ce qui est
+## bâti sur les radeaux), INF sinon.
 func _ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
 	var world := player.world
 	if world == null or not world.is_ready_for_play() or dir.length_squared() < 0.000001:
 		return INF
 	var d := dir.normalized()
+	var aboard := _raft_distance(from, d, length)
 	if world.relief == null:
 		var hit := world.get_voxel_tool().raycast(from, d, length)
-		return hit.distance if hit != null else INF
+		return minf(hit.distance if hit != null else INF, aboard)
 	var block := world.get_voxel_tool().raycast(from, d, length, BlockLibrary.SOLID_MASK)
-	return minf(block.distance if block != null else INF, world.relief.ray_distance(from, d, length))
+	return minf(minf(block.distance if block != null else INF, world.relief.ray_distance(from, d, length)), aboard)
+
+
+## Distance du premier bloc d'un radeau, tel qu'on le voit, INF sinon.
+func _raft_distance(from: Vector3, dir: Vector3, length: float) -> float:
+	var nearest := INF
+	for raft: Raft in player.rafts.values():
+		if not is_instance_valid(raft) or from.distance_to(raft.global_position) > length + raft.shape.radius + WS.RAFT_GRID_MAX.y + 1.0:
+			continue
+		var to_raft := raft.global_transform.affine_inverse()
+		var hit := raft.structure.raycast(to_raft * from - raft.cell_offset(), to_raft.basis * dir, length)
+		if not hit.is_empty():
+			nearest = minf(nearest, hit["distance"])
+	return nearest
 
 
 func _solid_at(p: Vector3) -> bool:

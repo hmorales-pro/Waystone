@@ -1533,7 +1533,7 @@ func _body_drop(game: Node, player: Player, ground: Vector3, height: int, counte
 	var before: int = game.get(counter)
 	sp.position = target
 	sp.start_tracking(Time.get_ticks_msec())
-	game.receive_teleport(target)
+	game.receive_teleport(target, 0, Vector3.ZERO)
 	var waited := 0
 	while game.get(counter) == before and waited < BODY_WAIT_MAX_FRAMES:
 		await physics_frame

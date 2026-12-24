@@ -7,10 +7,27 @@ extends Node3D
 ## réserve fixe de WS.MAX_BLOCK_LIGHTS lumières attribuées aux sources les
 ## plus proches. Les sources sont toujours posées par des joueurs : on les
 ## cherche dans l'index des sources des modifications du monde
-## (ChunkEdits.find_lights_near), jamais dans le relief généré. Elles
-## s'éteignent le jour. La mousse luisante n'a que son matériau émissif, pas
-## de lumière. En style mid-poly, les blocs qui brillent et éclairent
-## (lanterne, feu de camp) ont en plus un halo la nuit.
+## (ChunkEdits.find_lights_near), jamais dans le relief généré, et sur les
+## radeaux (RaftShape.lights), qu'elles suivent. Elles s'éteignent le jour. La
+## mousse luisante n'a que son matériau émissif, pas de lumière. En style mid-poly,
+## les blocs qui brillent et éclairent (lanterne, feu de camp) ont en plus un halo
+## la nuit.
+
+## Une source éclairée : son bloc, sa case, et le radeau qui la porte (null : à
+## terre).
+class Source:
+	var id: int
+	var cell: Vector3i
+	var raft: Raft
+
+	func _init(p_id: int, p_cell: Vector3i, p_raft: Raft = null) -> void:
+		id = p_id
+		cell = p_cell
+		raft = p_raft
+
+	## Où est, dans le monde, ce qui est à `offset` du coin de sa case.
+	func place(offset := Vector3.ONE * 0.5) -> Vector3:
+		return Vector3(cell) + offset if raft == null else raft.global_transform * (Vector3(cell) + offset + raft.cell_offset())
 
 @export var world: World
 @export var sky: SkyController
@@ -28,7 +45,7 @@ var _halo_on: Array[bool] = []
 ## Énergie de chaque lumière en pleine nuit (selon son bloc).
 var _base_energy: PackedFloat32Array = []
 ## Sources éclairées, dans l'ordre des lumières (les plus proches d'abord).
-var _sources: Array[Vector3i] = []
+var _sources: Array[Source] = []
 ## Toutes les sources trouvées au dernier relevé (pos -> true) : en casser
 ## une demande un nouveau relevé.
 var _known := {}
@@ -56,6 +73,11 @@ func _ready() -> void:
 		world.block_changed.connect(_on_block_changed)
 
 
+## Un radeau, ou ce qu'il porte, a changé : nouveau relevé à la prochaine image.
+func rafts_changed() -> void:
+	_dirty = true
+
+
 ## Une source posée ou cassée : nouveau relevé à la prochaine image.
 func _on_block_changed(pos: Vector3i, block_id: int) -> void:
 	if _light_ids.has(block_id) or _known.has(pos):
@@ -69,11 +91,30 @@ func _process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = WS.LIGHT_UPDATE_INTERVAL
-		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE:
+		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _is_raft_lit_near():
 			_dirty = true
 	if _dirty:
 		refresh()
+	for i in _sources.size():
+		if _sources[i].raft != null and is_instance_valid(_sources[i].raft):
+			_lights[i].position = _sources[i].place()
 	_update_energy()
+
+
+## Radeaux éclairés à portée de vue : ils bougent, l'ordre des plus proches aussi.
+func _lit_rafts() -> Array[Raft]:
+	var out: Array[Raft] = []
+	var rafts: Variant = player.get("rafts")
+	if rafts is Dictionary:
+		for raft: Raft in rafts.values():
+			if is_instance_valid(raft) and not raft.shape.lights.is_empty() \
+					and raft.global_position.distance_to(player.global_position) <= WS.BLOCK_LIGHT_VIEW:
+				out.append(raft)
+	return out
+
+
+func _is_raft_lit_near() -> bool:
+	return not _lit_rafts().is_empty()
 
 
 ## Cherche les sources autour du joueur et attribue les lumières aux plus proches.
@@ -84,22 +125,27 @@ func refresh() -> void:
 	_scan_pos = player.global_position
 	var found := world.edits.find_lights_near(Vector3i(_scan_pos.floor()), WS.BLOCK_LIGHT_VIEW)
 	var from := _scan_pos
-	found.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
-		return (Vector3(a) - from).length_squared() < (Vector3(b) - from).length_squared())
+	var all: Array[Source] = []
 	_known.clear()
 	for pos in found:
 		_known[pos] = true
-	_sources = found.slice(0, WS.MAX_BLOCK_LIGHTS)
+		all.append(Source.new(world.edits.get_block(pos), pos))
+	for raft in _lit_rafts():
+		for cell in raft.shape.lights:
+			all.append(Source.new(raft.shape.cells[cell], cell, raft))
+	all.sort_custom(func(a: Source, b: Source) -> bool:
+		return (a.place(Vector3.ZERO) - from).length_squared() < (b.place(Vector3.ZERO) - from).length_squared())
+	_sources = all.slice(0, WS.MAX_BLOCK_LIGHTS)
 	for i in _lights.size():
 		var light := _lights[i]
 		if i >= _sources.size():
 			light.visible = false
 			continue
-		var id := world.edits.get_block(_sources[i])
+		var id := _sources[i].id
 		var def := Blocks.light_of(id)
 		if i < _halo_on.size():
 			_halo_on[i] = Blocks.is_emissive(id)
-		light.position = Vector3(_sources[i]) + Vector3(0.5, 0.5, 0.5)
+		light.position = _sources[i].place()
 		light.light_color = def["color"]
 		light.omni_range = def["range"]
 		_base_energy[i] = def["energy"]
@@ -113,7 +159,7 @@ func _update_energy() -> void:
 	var shown := daylight <= WS.LIGHT_HIDE_DAYLIGHT
 	for i in _lights.size():
 		var on := shown and i < _sources.size()
-		var part := beams.glow_part(_sources[i]) if on and beams != null else 1.0
+		var part := beams.glow_part(_sources[i].cell) if on and beams != null and _sources[i].raft == null else 1.0
 		_lights[i].visible = on and part > 0.0
 		if on:
 			_lights[i].light_energy = _base_energy[i] * factor * part
@@ -127,9 +173,19 @@ func _hide_all() -> void:
 		light.visible = false
 
 
-## Sources éclairées (au plus WS.MAX_BLOCK_LIGHTS), les plus proches d'abord.
+## Sources éclairées (au plus WS.MAX_BLOCK_LIGHTS), les plus proches d'abord ; la
+## lumière n° i est à la source n° i.
+func lit_sources() -> Array[Source]:
+	return _sources
+
+
+## Celles qui sont à terre : leurs cases dans le monde.
 func get_sources() -> Array[Vector3i]:
-	return _sources.duplicate()
+	var out: Array[Vector3i] = []
+	for s in _sources:
+		if s.raft == null:
+			out.append(s.cell)
+	return out
 
 
 ## Nombre de halos allumés en ce moment (style mid-poly).

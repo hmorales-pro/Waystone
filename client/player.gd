@@ -79,6 +79,10 @@ var _fly_refused_ms := -1
 var in_water := false
 ## Tant que le terrain sous le joueur n'est pas chargé, il reste figé en l'air.
 var waiting_for_terrain := true
+## Radeau où le serveur nous a posés (null : à terre), et notre place à bord, le temps
+## que le terrain soit là.
+var _berth_raft: Raft = null
+var _berth := Vector3.ZERO
 var _landed_once := false
 var _report_timer := 0.0
 ## Dernières consignes envoyées au serveur quand on tient la barre.
@@ -313,8 +317,9 @@ static func flight_refused_text(r: WorldRules) -> String:
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
 ## de chemin visée (offrande, relecture, écoute), sinon approcher la main de
-## la bête visée, sinon prendre la barre du radeau le plus proche (même ordre
-## que l'aide du HUD, Hud.hint_text).
+## la bête visée, sinon faire son chez-soi de la couchette visée à bord, sinon
+## prendre la barre du radeau le plus proche (même ordre que l'aide du HUD,
+## Hud.hint_text).
 func interact() -> void:
 	if driving_raft == null:
 		var base := targeted_base()
@@ -325,7 +330,16 @@ func interact() -> void:
 			return
 		if interaction.tend_beast():
 			return
+		if targets_bunk():
+			server.request_home_aboard.rpc_id(WS.SERVER_PEER_ID, interaction.target_raft.raft_id, interaction.raft_cell, global_position)
+			return
 	toggle_helm()
+
+
+## Vrai si l'on vise, à bord d'un radeau, un bloc dont on fait son chez-soi.
+func targets_bunk() -> bool:
+	return server != null and interaction.target_raft != null and interaction.raft_cell != null \
+		and Blocks.is_home(interaction.target_raft.structure.get_block(interaction.raft_cell))
 
 
 ## Pierre de chemin dont on vise la colonne (socle compris) : sa clé ;
@@ -432,11 +446,15 @@ func is_owner_of(base: Dictionary) -> bool:
 ## bâtir à bord. Seulement pour l'affichage : le serveur décide.
 func is_crew_of(raft: Raft) -> bool:
 	var owner_key := Nickname.key_of(raft.owner_name)
-	return owner_key == Nickname.key_of(nickname) or bases.values().any(func(base: Dictionary) -> bool:
+	return owns(raft) or bases.values().any(func(base: Dictionary) -> bool:
 		return Nickname.key_of(str(base.get("owner_name", ""))) == owner_key and is_member_of(base))
 
 
-## H : retourner à sa base (le serveur nous y replace).
+func owns(raft: Raft) -> bool:
+	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
+
+
+## H : retourner chez soi (le serveur nous y replace).
 func go_home() -> void:
 	if server != null:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
@@ -449,7 +467,9 @@ func go_home() -> void:
 func is_near_craft_station(station: String) -> bool:
 	if world == null or not world.is_ready_for_play():
 		return false
-	return Recipes.station_near(world.edits, global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT, station)
+	var eye := global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+	return Recipes.station_near(world.edits, eye, station) or rafts.values().any(func(raft: Raft) -> bool:
+		return is_instance_valid(raft) and Recipes.station_aboard(raft.shape, raft.next_transform.affine_inverse() * eye, station))
 
 
 ## Demande au serveur de fabriquer `times` fois la recette `key` (sac). Pas de
@@ -518,14 +538,23 @@ func emote(key: String) -> String:
 	return ""
 
 
-## Replacé par le serveur : on attend que le terrain soit chargé là-bas.
-func teleport(pos: Vector3) -> void:
+## Replacé par le serveur : on attend que le terrain soit chargé là-bas. À bord de
+## `raft`, pieds en `local` dans son repère : on y reste, même s'il avance.
+func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 	if avatar != null:
 		avatar.stop_emote()
 	driving_raft = null
 	velocity = Vector3.ZERO
 	global_position = pos
+	_berth_raft = raft
+	_berth = local
 	waiting_for_terrain = true
+	_hold_berth()
+
+
+func _hold_berth() -> void:
+	if is_instance_valid(_berth_raft):
+		global_position = _berth_raft.next_transform * _berth
 
 
 ## E : prendre la barre du radeau le plus proche, ou la lâcher.
@@ -551,7 +580,7 @@ func summon_raft() -> void:
 func can_take_helm(raft: Raft) -> bool:
 	if raft.driver_peer == 0 or raft.driver_peer == multiplayer.get_unique_id():
 		return true
-	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
+	return owns(raft)
 
 
 ## Radeau assez proche pour prendre la barre, ou null.
@@ -617,10 +646,13 @@ func _physics_process(delta: float) -> void:
 		# On attend que le terrain soit maillé (donc avec ses collisions).
 		# Pas de délai max : relâcher le joueur au-dessus du vide le ferait
 		# tomber sans fin.
+		_hold_berth()
 		if world != null and world.is_ready_for_play() and world.is_area_loaded(global_position):
 			_watch_ground()
 			# Le serveur place sur la grille ; le sol montré ici peut être plus haut.
-			_rise_to_ground(0.0)
+			if not is_instance_valid(_berth_raft):
+				_rise_to_ground(0.0)
+			_berth_raft = null
 			waiting_for_terrain = false
 			if not _landed_once:
 				_landed_once = true

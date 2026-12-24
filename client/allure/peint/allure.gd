@@ -715,18 +715,17 @@ func _feux() -> void:
 	var b: BlockLights = _jeu.block_lights
 	var part := soir(_jeu.sky.time)
 	var t := Time.get_ticks_msec() * 0.001
-	for i in b._lights.size():
-		if i >= b._sources.size():
-			break
+	var sources := b.lit_sources()
+	for i in sources.size():
 		var l := b._lights[i]
-		var id: int = _jeu.world.edits.get_block(b._sources[i])
+		var id := sources[i].id
 		if id != Blocks.CAMPFIRE and id != Blocks.LANTERN:
 			continue
 		var feu := id == Blocks.CAMPFIRE
 		l.visible = part > 0.01
 		l.light_color = Color("ff9038") if feu else Color("ffb45c")
 		l.omni_range = 15.0 if feu else 9.0
-		l.position = Vector3(b._sources[i]) + Vector3(0.5, 1.15 if feu else 0.6, 0.5)
+		l.position = sources[i].place(Vector3(0.5, 1.15 if feu else 0.6, 0.5))
 		# Le feu respire : à peine, jamais un clignotement.
 		var souffle := 1.0 + (0.07 * sin(t * 5.3 + i) + 0.05 * sin(t * 8.9 + i * 2.0) if feu else 0.0)
 		l.light_energy = b._base_energy[i] * part * lerpf(2.05 if feu else 1.25, 1.30 if feu else 0.62, _jeu.sky.daylight) * souffle

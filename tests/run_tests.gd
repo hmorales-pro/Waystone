@@ -92,9 +92,9 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_body(state: Dictionary) : authority, call_local, reliable, 0",
 	"receive_discovery(category: String, key: String, by: String, day: int) : authority, call_local, reliable, 0",
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
-	"receive_fainted(home: Vector3, base_name: String, where: Vector3) : authority, call_local, reliable, 0",
+	"receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_home(base_id: int) : authority, call_local, reliable, 0",
+	"receive_home(base_id: int, raft_id: int) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
@@ -108,7 +108,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_players_state(states: Array) : authority, call_local, unreliable_ordered, 0",
 	"receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: int) : authority, call_local, reliable, 0",
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_teleport(pos: Vector3) : authority, call_local, reliable, 0",
+	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
 	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
@@ -425,6 +425,7 @@ func _run() -> void:
 	_stop_game()
 	await load("res://tests/vehicle_tests.gd").new(self).run()
 	await load("res://tests/raft_build_tests.gd").new(self).run()
+	await load("res://tests/raft_life_tests.gd").new(self).run()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -1092,10 +1093,10 @@ func _test_block_ids() -> void:
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
 	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu, les
 	# cinq blocs des pierres de chemin (posés par le serveur seul) et les
-	# trois blocs réservés ; les planches en font partie.
+	# blocs réservés ; les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
 		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
-		Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
+		Blocks.SAIL, Blocks.PASSAGE_STONE]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1121,14 +1122,14 @@ func _test_block_ids() -> void:
 		"verre transparent et solide")
 
 
-## Les trois blocs du jalon 11, posés d'avance dans la table (ids 30 à 32) :
-## connus et solides, mais personne ne peut encore en avoir, en poser ni en
+## Ceux des blocs du jalon 11, posés d'avance dans la table (ids 30 à 32), qui ne sont
+## pas encore ouverts : connus et solides, mais personne ne peut en avoir, en poser ni en
 ## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
 ## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
 ## tuiles.
 func _test_reserved_blocks() -> void:
-	var ids: Array[int] = [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
-	var names := ["Voile", "Couchette", "Pierre de passage"]
+	var ids: Array[int] = [Blocks.SAIL, Blocks.PASSAGE_STONE]
+	var names := ["Voile", "Pierre de passage"]
 	for id in Blocks.COUNT:
 		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
 	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
@@ -1154,7 +1155,7 @@ func _test_reserved_blocks() -> void:
 		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
 	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
 	# quels, jamais envoyés au joueur.
-	var stored := {"waystone:sail": 3, "waystone:bunk": 1, "32": 2, "waystone:stone": 4}
+	var stored := {"waystone:sail": 3, "32": 2, "waystone:stone": 4}
 	var bag := Inventory.new()
 	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
 	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.SAIL) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
@@ -1162,7 +1163,7 @@ func _test_reserved_blocks() -> void:
 	var slots := ["waystone:stone", "waystone:sail", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
 	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
 		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
-	_check_painted_tiles(ids)
+	_check_painted_tiles([Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE])
 	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
 	# Ancien style : un bloc de plus ne change pas le grain des autres tuiles
 	# (pixels relevés avant ces trois blocs, à une unité près).
@@ -7165,10 +7166,10 @@ class StubGame:
 	func receive_raft_block(_raft_id: int, _cell: Vector3i, _block_id: int, _revision: int) -> void:
 		pass
 
-	func receive_teleport(_position: Vector3) -> void:
+	func receive_teleport(_position: Vector3, _raft_id: int, _local: Vector3) -> void:
 		pass
 
-	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3, _raft_id: int, _local: Vector3) -> void:
 		pass
 
 	func receive_waystone(_entry: Dictionary, _event: String) -> void:
@@ -7183,7 +7184,7 @@ class StubGame:
 	func receive_base_removed(_base_id: int) -> void:
 		pass
 
-	func receive_home(_base_id: int) -> void:
+	func receive_home(_base_id: int, _raft_id: int) -> void:
 		pass
 
 
@@ -13055,7 +13056,7 @@ func _test_admit() -> void:
 		log.take()
 		server.request_set_hotbar(bar)
 		server.request_go_home()
-		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point]],
+		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point, 0, Vector3.ZERO]],
 			"expéditeur %d : admis, pour lui-même" % turn[0])
 	# Partie arrêtée (retour au menu) : plus personne n'est admis.
 	server.save_all()
@@ -16899,7 +16900,7 @@ func _body_drop(player: Player, ground: Vector3, height: int, counter: String) -
 	var before: int = _game.get(counter)
 	sp.position = target
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(target)
+	_game.receive_teleport(target, 0, Vector3.ZERO)
 	var t := 0
 	while t < 600 and _game.get(counter) == before:
 		await physics_frame
@@ -16940,7 +16941,7 @@ func _test_solo_balade_no_body() -> void:
 	_game.server._send_inventory(sp)
 	sp.position = home
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(home)
+	_game.receive_teleport(home, 0, Vector3.ZERO)
 	await _frames(30)
 
 
@@ -17507,7 +17508,7 @@ func _test_solo_body() -> void:
 	check(refusal == "" and base != null, "base fondée (%s)" % refusal)
 	sp.position = server.spawn_point
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(server.spawn_point)
+	_game.receive_teleport(server.spawn_point, 0, Vector3.ZERO)
 	await _frames(20)
 	if base != null:
 		sp.body.health = 1
@@ -17524,7 +17525,7 @@ func _test_solo_body() -> void:
 	# Mode photo : fermé avant l'écran noir ; texte avec le nom de la base.
 	player.camera_rig.enter_photo()
 	await _frames(2)
-	_game.receive_fainted(server.spawn_point, "Les Saules", ground)
+	_game.receive_fainted(server.spawn_point, "Les Saules", ground, 0, Vector3.ZERO)
 	await _frames(2)
 	check(player.camera_rig.mode != CameraRig.Mode.PHOTO, "mode photo fermé")
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Les Saules", "texte : %s" % [hud.faint_card()])
@@ -17566,7 +17567,7 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	sp.body.health = WS.BODY_HEALTH_MAX
 	sp.position = ground
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(ground)
+	_game.receive_teleport(ground, 0, Vector3.ZERO)
 	await _frames(20)
 	# Bas, puis vide : un mot à chaque passage, un seul.
 	hud.clear_notifications()
@@ -17738,7 +17739,7 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	base.owner_key = own[0]
 	base.owner_name = own[1]
 	base.name = own[2]
-	server._set_home(sp, base.id)
+	server._set_home(sp, base.id, "")
 	sp.position = Vector3(totem) + Vector3(1.5, 0.0, 0.5)
 	var refusal := server.handle_break(WS.SERVER_PEER_ID, totem)
 	check(refusal == "" and server.bases.get_base(base.id) == null, "totem cassé : base retirée (%s)" % refusal)

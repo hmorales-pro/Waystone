@@ -62,6 +62,8 @@ var hull := Rect2()
 var radius := 0.0
 ## Boîte du pont seul, au ras de l'eau (l'écume, l'ombre).
 var deck := Rect2()
+## Cases des blocs qui éclairent (BlockLights).
+var lights: Array[Vector3i] = []
 ## Case de pont où se tient le barreur, et sa place (pieds).
 var seat_cell := Vector3i.ZERO
 var seat := Vector3.ZERO
@@ -113,6 +115,8 @@ func _read_columns() -> void:
 	for c: Vector3i in cells:
 		var col := Vector2i(c.x, c.z)
 		ranks[col] = int(ranks.get(col, 0)) | (1 << c.y)
+		if not Blocks.light_of(cells[c]).is_empty():
+			lights.append(c)
 		if Blocks.is_solid(Blocks.shown(cells[c])) and not Blocks.is_solid(Blocks.shown(cells.get(c + Vector3i.UP, Blocks.AIR))):
 			var tops: PackedFloat32Array = _tops.get(col, PackedFloat32Array())
 			tops.append(c.y + 1.0)
@@ -299,6 +303,72 @@ func stands(local: Vector3) -> bool:
 ## Vrai si l'on est à bord : debout, ou en l'air le temps d'un saut.
 func is_aboard(local: Vector3) -> bool:
 	return not is_nan(support_under(local, WS.RAFT_ABOARD_HEIGHT))
+
+
+## Vrai si un des blocs `ids` est à `reach` cases ou moins (Tchebychev) de celle où
+## sont les yeux `eye`, dans le repère du radeau : un établi, un feu.
+func has_block_near(eye: Vector3, reach: int, ids: Array[int]) -> bool:
+	if not eye.is_finite() or Vector2(eye.x, eye.z).length() > radius + (reach + 1) * 2.0:
+		return false
+	var at := Vector3i((eye - OFFSET).floor())
+	for c: Vector3i in cells:
+		var d := (c - at).abs()
+		if maxi(d.x, maxi(d.y, d.z)) <= reach and ids.has(cells[c]):
+			return true
+	return false
+
+
+## Vrai si un corps debout tient, pieds en `local` : sur un bloc, et dans aucun.
+func has_room(local: Vector3) -> bool:
+	if not stands(local):
+		return false
+	var low := local - OFFSET + Vector3(-WS.PLAYER_RADIUS, WS.RAFT_DECK_TOLERANCE, -WS.PLAYER_RADIUS)
+	var high := local - OFFSET + Vector3(WS.PLAYER_RADIUS, WS.PLAYER_HEIGHT, WS.PLAYER_RADIUS)
+	var a := Vector3i(low.floor())
+	var b := Vector3i(high.floor())
+	for x in range(a.x, b.x + 1):
+		for y in range(a.y, b.y + 1):
+			for z in range(a.z, b.z + 1):
+				if cells.has(Vector3i(x, y, z)):
+					return false
+	return true
+
+
+## Place où un corps tient debout la plus proche de la case `near` (pieds, repère du
+## radeau, au milieu d'une case) : plutôt à son niveau, et pas celle du barreur s'il
+## en reste une autre. null : plus aucune.
+func place_near(near: Vector3i) -> Variant:
+	var best: Variant = null
+	var best_d := INF
+	var cols := _tops.keys()
+	cols.sort()
+	for col: Vector2i in cols:
+		for top: float in _tops[col]:
+			var feet := Vector3(col.x + 0.5, top, col.y + 0.5) + Vector3(OFFSET.x, 0.0, OFFSET.z)
+			var d := Vector3(col.x - near.x, (top - near.y) * 2.0, col.y - near.z).length()
+			if col == Vector2i(seat_cell.x, seat_cell.z):
+				d += WS.RAFT_SEAT_AVOID
+			if d < best_d and has_room(feet):
+				best = feet
+				best_d = d
+	return best
+
+
+## Où remettre à bord quelqu'un qui était en `local` : là s'il y tient encore
+## (reposé s'il sautait), sinon au plus près. null : plus de place.
+func place_at(local: Vector3) -> Variant:
+	var top := support_under(local, WS.RAFT_ABOARD_HEIGHT)
+	var feet := Vector3(local.x, top, local.z)
+	return feet if not is_nan(top) and has_room(feet) else place_near(Vector3i((local - OFFSET).floor()))
+
+
+## Où l'on se réveille à bord : la place la plus proche de la couchette (réglage
+## « home » ; la première, s'il y en a plusieurs). null : pas de couchette, ou plus
+## de place.
+func home_place() -> Variant:
+	var beds: Array = cells.keys().filter(func(c: Vector3i) -> bool: return Blocks.is_home(cells[c]))
+	beds.sort()
+	return place_near(beds[0]) if not beds.is_empty() else null
 
 
 # --- Bâtir (règles de forme ; droits, inventaire et eau : le serveur) ------------------

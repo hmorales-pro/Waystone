@@ -7,7 +7,8 @@ extends Control
 ## traits des rochers notés, losanges des pierres trouvées, vides ou pleins, étoile de la Pierre-Mère),
 ## leur nom au survol de la souris, et leur légende. Jalon 10 : le repère
 ## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
-## seulement, effacée quand on y revient : scenes/game.gd).
+## seulement, effacée quand on y revient : scenes/game.gd). Jalon 11 : les radeaux
+## (raft_layer).
 
 const BASE_OWN_COLOR := Color("f2c14e")
 const BASE_GUEST_COLOR := Color("7bd389")
@@ -42,6 +43,9 @@ const LAYER_STONE := "stone"
 const LAYER_STONE_LIT := "stone_lit"
 const LAYER_MOTHER := "mother"
 const LAYER_MOTHER_LIT := "mother_lit"
+const LAYER_RAFT := "raft"
+const LAYER_RAFT_OTHER := "raft_other"
+const RAFT_COLOR := Color("d9a566")
 const STONE_INK := Color("15201f")
 const STONE_HALO := Color(1, 1, 1, 0.8)
 const STONE_HOLLOW := Color(1, 1, 1, 0.3)
@@ -68,6 +72,12 @@ const LEGEND_STONES: Array[Dictionary] = [
 	{"text": "du côté de la pierre"}, # suite de la ligne d'avant, sans symbole
 ]
 
+## Légende des radeaux, quand il y en a sur la carte.
+const LEGEND_RAFTS: Array[Dictionary] = [
+	{"symbol": LAYER_RAFT, "text": "ton radeau, la proue en pointe"},
+	{"symbol": LAYER_RAFT_OTHER, "text": "radeau d'un autre"},
+]
+
 ## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
 ## pointillé (sole et talon), cerclée de clair pour se détacher du relief.
 const FAINT_MARK_TEXT := "Là où tu as perdu connaissance"
@@ -86,8 +96,12 @@ var faint_mark: Variant = null:
 		queue_redraw()
 ## Autres joueurs affichés (peer_id -> RemotePlayer), même dictionnaire que la partie.
 var remote_players: Dictionary = {}
-## Base de réapparition (pour la signaler sur la carte).
+## Radeaux affichés (id -> Raft), même dictionnaire que la partie.
+var rafts: Dictionary = {}
+## Base de réapparition, ou radeau où l'on a son chez-soi (pour le signaler sur la
+## carte) ; 0 : ce n'est pas là.
 var home_base_getter: Callable
+var home_raft_getter: Callable
 ## Pierre dont le nom est montré quoi qu'il arrive (tools/screenshot.gd : la
 ## souris n'y est pas) ; "" : celle que la souris survole.
 var pinned_hover := ""
@@ -176,14 +190,34 @@ static func land_color(biome: int, top: int) -> Color:
 
 ## Entrées de la légende : [{color, text}], un par biome terrestre ; avec
 ## `stones` (le monde a des pierres de chemin), puis [{symbol, text}], un par
-## symbole des pierres ({text} seul : la suite de la ligne d'avant).
-static func legend_entries(stones := false) -> Array[Dictionary]:
+## symbole des pierres ({text} seul : la suite de la ligne d'avant), puis ceux des
+## radeaux de `shown_rafts` (raft_layer).
+static func legend_entries(stones := false, shown_rafts: Array[Dictionary] = []) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for b in Biomes.LAND:
 		out.append({"color": Biomes.get_map_color(b), "text": Biomes.legend_text(b)})
 	if stones:
 		out.append_array(LEGEND_STONES)
+	for line in LEGEND_RAFTS:
+		if shown_rafts.any(func(e: Dictionary) -> bool: return e["kind"] == line["symbol"]):
+			out.append(line)
 	return out
+
+
+## Radeaux à montrer à qui se tient en `eye` : [{kind, id, name, x, z, yaw}]. Le sien
+## (`own` : vrai pour un radeau à soi) toujours ; celui d'un autre à
+## WS.MAP_RAFT_DISTANCE blocs ou moins. Dans l'ordre du dessin : le sien par-dessus.
+static func raft_layer(all: Array, eye: Vector3, own: Callable) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var mine: Array[Dictionary] = []
+	for raft: Raft in all:
+		var at := raft.position
+		var is_own: bool = own.call(raft)
+		if not is_own and Vector2(at.x - eye.x, at.z - eye.z).length() > WS.MAP_RAFT_DISTANCE:
+			continue
+		(mine if is_own else out).append({"kind": LAYER_RAFT if is_own else LAYER_RAFT_OTHER, "id": raft.raft_id,
+			"name": raft.owner_name, "x": at.x, "z": at.z, "yaw": raft.rotation.y})
+	return out + mine
 
 
 ## Symboles des pierres de chemin, CALCULÉS à partir de la liste reçue `ws`
@@ -285,8 +319,12 @@ func _draw() -> void:
 	draw_texture_rect(_texture, r, false)
 	_draw_label(font, r.position + Vector2(8, LABEL_FONT_SIZE + 6), KeyLabels.fill(TITLE), Color.WHITE)
 	var ws := _waystones()
-	_draw_legend(font, r, ws != null and ws.has_any())
-	if player == null or not is_instance_valid(player):
+	var here := player != null and is_instance_valid(player)
+	var floating: Array[Dictionary] = []
+	if here:
+		floating = raft_layer(rafts.values().filter(is_instance_valid), player.global_position, player.owns)
+	_draw_legend(font, r, ws != null and ws.has_any(), floating)
+	if not here:
 		return
 	var layer := waystone_layer(ws)
 	_draw_waystones(layer, false)
@@ -304,6 +342,12 @@ func _draw() -> void:
 		draw_circle(p, MARKER_SIZE * 0.6, color)
 		var text: String = base["name"] + (" (réapparition)" if id == home_id else "")
 		_draw_label(font, p + Vector2(MARKER_SIZE, -MARKER_SIZE), text, color)
+	var home_raft: int = home_raft_getter.call() if home_raft_getter.is_valid() else 0
+	for e in floating:
+		var at := world_to_screen(e["x"], e["z"])
+		_draw_symbol(e["kind"], at, WS.MAP_RAFT_RADIUS, e["yaw"])
+		if e["id"] == home_raft:
+			_draw_label(font, at + Vector2(WS.MAP_RAFT_RADIUS, -MARKER_SIZE), "(réapparition)", BASE_OWN_COLOR)
 	for peer_id: int in remote_players:
 		var rp := remote_players[peer_id] as RemotePlayer
 		if rp != null and is_instance_valid(rp):
@@ -417,8 +461,8 @@ static func tooltip_rect(at: Vector2, radius: float, text_size: Vector2, frame: 
 ## Elle se place dans la marge à droite de la carte pour ne cacher ni la
 ## terre ni les repères ; si l'écran est trop étroit, elle passe en bas à
 ## droite de la carte, sur un fond opaque.
-func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
-	var entries := legend_entries(stones)
+func _draw_legend(font: Font, r: Rect2, stones: bool, floating: Array[Dictionary]) -> void:
+	var entries := legend_entries(stones, floating)
 	var box := legend_rect(font, r, entries)
 	if box.intersects(r):
 		draw_rect(box, LEGEND_BACKGROUND)
@@ -465,9 +509,12 @@ func _draw_waystones(layer: Array[Dictionary], mother: bool) -> void:
 			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if is_mother else WS.MAP_STONE_RADIUS)
 
 
-## Symbole de la sorte `kind` (waystone_layer) centré en `at`, de rayon `r`.
-func _draw_symbol(kind: String, at: Vector2, r: float) -> void:
+## Symbole de la sorte `kind` (waystone_layer, raft_layer) centré en `at`, de rayon
+## `r` ; `yaw` : cap d'un radeau.
+func _draw_symbol(kind: String, at: Vector2, r: float, yaw := 0.0) -> void:
 	match kind:
+		LAYER_RAFT, LAYER_RAFT_OTHER:
+			WaystoneMarks.draw_raft(self, at, r, yaw, kind == LAYER_RAFT_OTHER, STONE_INK, RAFT_COLOR, WS.MAP_STONE_LINE, STONE_HALO)
 		LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, r, ZONE_COLOR, WS.MAP_STONE_LINE)
 		LAYER_VEIN_ZONE:

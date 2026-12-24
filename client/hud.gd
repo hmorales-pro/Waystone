@@ -44,6 +44,10 @@ var veil: ArrivalVeil
 @onready var hotbar: HBoxContainer = $Hotbar
 @onready var pause_panel: Control = $Pause
 
+## Aide devant une couchette visée à bord.
+const BUNK_CHOOSE := "{interact} : faire de ce radeau ton chez-soi"
+const BUNK_HOME := "Ton chez-soi est à bord — {go_home} : y revenir"
+const BUNK_OTHER := "Couchette du radeau de %s"
 ## Aide devant une bête visée : son nom et la touche.
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
@@ -71,6 +75,7 @@ var _hint: Label
 ## Bases connues (même dictionnaire que la partie) et base de réapparition.
 var bases: Dictionary = {}
 var home_base_getter: Callable
+var home_raft_getter: Callable
 var base_panel: BasePanel
 var map_view: MapView
 var bag_panel: BagPanel
@@ -1436,6 +1441,8 @@ func hint_text() -> String:
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
+	if player.targets_bunk():
+		return bunk_hint(player.interaction.target_raft)
 	if player.nearest_raft() != null:
 		return KeyLabels.fill("{interact} : prendre la barre du radeau")
 	if player.interaction.get_selected_block() == Blocks.TOTEM:
@@ -1464,6 +1471,13 @@ func stone_hint() -> String:
 	if have >= s.amount:
 		return "%s : offrir %d × %s (tu en as %d)" % [interact_key, s.amount, Blocks.get_display_name(id), have]
 	return "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have)
+
+
+## Aide devant la couchette visée à bord de `raft` (après la bête, avant la barre).
+func bunk_hint(raft: Raft) -> String:
+	if home_raft_getter.is_valid() and home_raft_getter.call() == raft.raft_id:
+		return KeyLabels.fill(BUNK_HOME)
+	return KeyLabels.fill(BUNK_CHOOSE) if player.is_crew_of(raft) else BUNK_OTHER % raft.owner_name
 
 
 ## Aide devant la bête visée (même ordre que Player.interact : après la

@@ -446,12 +446,18 @@ En solo la réponse est immédiate.
 
 #### g) Vivre à bord
 
-- **Lumières** : `BlockLights` accepte des « sources mobiles » données par les radeaux affichés.
-  Même réserve de 12 lampes, mêmes règles de distance.
-- **Établi, feu et repos** : `VehicleManager.station_near(eye, station)` s'ajoute à
-  `Recipes.station_near`, côté serveur comme côté client, avec la clé de poste du jalon 10 ; le
-  repos au coin du feu (jalon 10 §7.5) le lit aussi. Le totem reste interdit à bord : une zone
-  protégée ne se déplace pas.
+- **Lumières** : `BlockLights` ajoute aux blocs posés ceux des radeaux affichés
+  (`RaftShape.lights`). Même réserve de 12 lampes, mêmes règles de distance ; la lampe suit son
+  radeau, avec le halo et le vacillement que lui donne l'allure.
+- **Établi, feu et repos** : `Recipes.station_aboard(shape, eye, station)` (pur, la portée d'à
+  terre, dans le repère du radeau) s'ajoute à `Recipes.station_near`, côté serveur
+  (`GameServer._has_raft_by`) comme côté client (`Player.is_near_craft_station`), avec la clé de
+  poste du jalon 10 ; le repos au coin du feu (jalon 10 §7.5) le lit aussi. L'œil d'un passager
+  part de sa place à bord : sa position dans le monde est en retard sur un radeau qui file. Le
+  totem reste interdit à bord : une zone protégée ne se déplace pas.
+- **Dessin** : la couchette est un ouvrage de l'aventure peinte (`OuvrageMesh._couchette`), à terre
+  comme à bord : coffre à tiroirs, matelas, couverture de laine. Deux couchettes bout à bout font
+  un seul lit.
 - **Couchette** : E à bord d'un radeau dont on est l'équipage → « Ton chez-soi est maintenant à
   bord ». H et le réveil après un évanouissement y ramènent. Reposer E sur un totem redonne un
   chez-soi à terre. Une seule maison à la fois : la dernière choisie. Si la place à bord n'est
@@ -460,11 +466,16 @@ En solo la réponse est immédiate.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
   (`home_position` ne lit que le monde), et le message porte **l'id du radeau et la place dans son
   repère**. Une position du monde laisserait le joueur dans le sillage d'un radeau en marche.
-  `receive_teleport` et `receive_fainted` gagnent ces deux valeurs ; l'attente du corps
-  (`Body.accepts`) se mesure dans le même repère ; la carte du réveil dit « à bord du radeau de
-  Tom » (`_faint` n'envoie aujourd'hui que `base.name`).
-- **Carte** : symbole du radeau (coque et proue, orienté) ; pointillé pour ceux des autres,
-  seulement à moins de 160 blocs (ce qu'on voit déjà à l'œil).
+  `receive_teleport`, `receive_fainted` et `world_info["aboard"]` portent ces deux valeurs ;
+  l'attente du corps (`Body.accepts`) se mesure dans le même repère ; la carte du réveil dit « à
+  bord du radeau de Tom ». **Le serveur le tient à bord en attendant** (`ServerPlayer.waits_aboard`,
+  `GameServer._carry_waiting`) : tant que son jeu n'a pas donné de ses nouvelles depuis ce radeau
+  (`WS.BODY_TELEPORT_GRACE` au plus), il avance avec lui et ses vieux rapports ne comptent pas ;
+  sinon, dans un monde *Voyage*, la bride de marche ne lui laisserait jamais rattraper un
+  radeau qui file à 10 blocs/s.
+- **Carte** : symbole du radeau (coque et proue, orienté) : le sien où qu'il soit, puisque B et H
+  le retrouvent ; pointillé pour ceux des autres, seulement à moins de 160 blocs (ce qu'on voit
+  déjà à l'œil).
 - **Appel (B)** : au point visé d'abord ; s'il n'y a pas la place pour un grand radeau, on
   cherche plus loin du rivage (12 blocs au plus, 8 caps), et on le dit. **Nouveau** (fait dès a2,
   avec la construction) : refusé si quelqu'un d'autre de l'équipage est à bord (« Léa est à bord de ton radeau »). Aujourd'hui le radeau part de sous
@@ -521,7 +532,9 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
 | `receive_raft_block(raft_id, cell, block_id, revision)` | serveur → tous, fiable | un bloc a changé |
 | `receive_vehicle_placed(state, info)` | serveur → tous, fiable | remplace `receive_raft_placed` : `info` = `{kind, owner_name, structure, revision}` |
 | `request_vehicle_structure(id)` | client → serveur | si une révision a sauté |
-| `request_home_aboard(raft_id, cell)` | client → serveur | couchette |
+| `request_home_aboard(raft_id, cell, player_pos)` | client → serveur | couchette |
+| `receive_home(base_id, raft_id)` | serveur → client | où est son chez-soi (0 : pas là) |
+| `receive_teleport(pos, raft_id, local)`, `receive_fainted(…, raft_id, local)` | serveur → client | arrivée à bord, dans le repère du radeau |
 | `world_info["vehicles"]` | serveur → arrivant | état, structure et révision de chacun (remplace `world_info["rafts"]`, `game_server.gd:342`) |
 
 - `structure` : `PackedByteArray`, 5 octets par bloc (x, y, z, id sur 16 bits), 1,2 Ko au plus.
@@ -534,7 +547,7 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
   message perdu ne laisse pas un radeau décalé jusqu'au rappel.
 - Droits et portée : un refus à bord s'explique toujours, par le message « Radeau : … » des
   autres refus du radeau (`_raft_refusal`), sans passer par `_EXPLAINED_PREFIXES`.
-- Protocole de l'étape a2 : 33 (le filon a pris 32).
+- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34.
 
 #### j) Sauvegardes (11a)
 
@@ -1024,7 +1037,8 @@ pont d'origine. Tenu, y compris les
 ### 6.6 Test réseau
 
 `tests/net_peer.gd` et `tools/run_net_test.sh`, dans les deux scénarios existants (*Balade*,
-*Voyage*). Le client joue l'invité, l'hôte le propriétaire.
+*Voyage*) et, pour 4 et 5, dans un troisième (`raft_host`, `raft_client`). Le client joue
+l'invité, l'hôte le propriétaire.
 
 1. L'arrivant reçoit la structure d'un radeau agrandi par l'hôte **avant** son arrivée.
 2. L'invité pose et casse à bord ; l'hôte voit les mêmes cellules et la même révision.
@@ -1082,7 +1096,7 @@ Un commit par étape, message en français. Après chacune, `tools/run_tests.sh`
 | a0 | « Sauvegardes : un fichier de radeaux illisible n'est plus écrasé » | `server/world_save.gd`, `server/vehicle_manager.gd`, `server/base_manager.gd`, `server/game_server.gd` (`start`, `save_all`), `tests/vehicle_tests.gd`, `run_tests.gd` (1 ligne) | — | 0,5 |
 | a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `server/raft_waters.gd`, `client/player.gd` (barre, sauts à bord), `client/allure/ouvrages.gd` (ouvrages à bord), `tools/vehicle_bench.gd` | — | 2 |
 | a2 | « Construire à bord du radeau » | `server/game_server.gd`, `server/vehicle_manager.gd`, `server/world_save.gd` et `server/vehicle_save.gd` (`vehicles.json`), `client/block_interaction.gd`, `client/hud.gd`, `scenes/game.gd`, `core/blocks.gd` (`aboard`), `server/journal_keeper.gd`, `carnet.json`, `tests/net_peer.gd` | +1 | 2,5 |
-| a3 | « Vivre à bord : lumière, établi, couchette, carte, retour à bord » | `client/block_lights.gd`, `core/recipes.gd`, `client/player.gd`, `client/map_view.gd`, `client/camera_rig.gd`, `core/blocks.gd` (`bunk`), `world/block_library.gd`, `server/server_player.gd` (`aboard`, `home_aboard`), `server/game_server.gd` (`home_position`, états clairsemés) | +1 | 1,75, dont 0,25 au socle (les trois blocs) |
+| a3 | « Vivre à bord : lumière, établi, couchette, carte, retour à bord » | `client/block_lights.gd`, `core/recipes.gd`, `client/player.gd`, `client/map_view.gd`, `client/camera_rig.gd`, `client/allure/ouvrages.gd`, `core/blocks.gd` (`bunk`), `core/raft_shape.gd` (places à bord), `core/body.gd`, `server/server_player.gd` (`aboard`, `home_aboard`), `server/game_server.gd`, `server/vehicle_manager.gd` (états clairsemés), `scenes/game.gd`, `carnet.json`, `tests/raft_life_tests.gd`, `tests/net_peer.gd` | +1 | 1,75, dont 0,25 au socle (les trois blocs) |
 | a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`), `core/recipes.gd`, `server/vehicle_manager.gd`, `client/hud.gd`, `client/midpoly/` (habillage), `client/avatar/passeur.gd` (allure), `server/server_player.gd` (`ground_speed`) | +1 | 1,5 |
 | a5 | « Documentation et captures du radeau » | `docs/`, `vehicles/README.md`, `CLAUDE.md`, `tools/screenshot.gd` | — | 0,5 |
 
