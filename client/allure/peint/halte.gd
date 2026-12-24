@@ -10,6 +10,7 @@ const Roches := preload("res://client/allure/peint/roches.gd")
 const Contact := preload("res://client/allure/peint/contact.gd")
 
 const RAYON := 56 # blocs autour du joueur
+const LOINTAIN := 144 # portes et volets : aussi loin que se voit une maison
 const PAS := 20.0 # le joueur a bougé d'autant : à refaire
 const DELAI := 0.25 # après un bloc changé (s), jamais repoussé
 const MURS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE, Blocks.LOG, Blocks.GLASS]
@@ -17,7 +18,8 @@ const COTES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-
 const PIEDS_MAX := 84 # bords de mur garnis (qualité haute)
 const TALUS_MAX := 28
 const MASSIFS := 9 # massifs de fleurs autour du foyer
-const PORTES_MAX := 8
+const PORTES_MAX := 24 # les plus proches
+const VOLETS_MAX := 48
 const FEUX_MAX := 4
 const LUEURS_MAX := 3
 const TOIT := 8 # blocs au-dessus où l'on cherche un toit
@@ -35,6 +37,7 @@ var matiere_etoffe: Material
 var matiere_vegetal: Material
 var matiere_fleur: Material
 var matiere_contact: Material
+var matiere_seuil: Material
 var fougere: Mesh
 var fleur: Mesh
 ## Matières qui montrent la terre foulée (uniformes foulees, nombre_foulees).
@@ -50,6 +53,8 @@ var _attente := -1.0
 
 class Travail:
 	var bois: OuvrageMesh # son maillage prend ses matières sur le thread principal
+	var huis: OuvrageMesh # portes et volets, jusqu'au loin
+	var seuils: ArrayMesh # le dedans, peint derrière chaque ouverture
 	var pierres: ArrayMesh
 	var linge: ArrayMesh
 	var contact: ArrayMesh
@@ -85,7 +90,7 @@ func prete() -> bool:
 
 
 func _on_block_changed(pos: Vector3i, _id: int) -> void:
-	if _attente < 0.0 and Vector2(pos.x, pos.z).distance_to(_centre) < RAYON + 4:
+	if _attente < 0.0 and maxf(absf(pos.x - _centre.x), absf(pos.z - _centre.y)) < LOINTAIN + 4:
 		_attente = DELAI
 
 
@@ -124,6 +129,11 @@ func _montrer(t: Travail) -> void:
 			n.queue_free()
 	if t.bois != null:
 		_poser(t.bois.maillage(allure), null, "Bois")
+	if t.huis != null:
+		_poser(t.huis.maillage(allure), null, "Huis")
+	var seuils := _poser(t.seuils, matiere_seuil, "Seuils")
+	if seuils != null:
+		seuils.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_poser(t.pierres, matiere_roche, "Pierres")
 	_poser(t.linge, matiere_etoffe, "Linge")
 	var ombre := _poser(t.contact, matiere_contact, "Contact")
@@ -251,21 +261,53 @@ static func calculer(t: Travail, shape: WorldShape, edits: ChunkEdits, c: Vector
 	l.shape = shape
 	l.edits = edits
 	l.graine = WorldShape.derive_seed(shape.world_seed, WS.HALT_DECOR_SALT)
-	l.b = edits.collect_columns(c - Vector2i.ONE * RAYON, c + Vector2i.ONE * RAYON)
+	l.b = edits.collect_columns(c - Vector2i.ONE * LOINTAIN, c + Vector2i.ONE * LOINTAIN)
 	var feux: Array[Vector3i] = []
 	var lampes: Array[Vector3i] = []
 	var murs: Array[Vector3i] = []
+	var tous_feux: Array[Vector3i] = [] # et ceux du lointain
+	var tous_murs: Array[Vector3i] = []
+	var toutes_lampes: Array[Vector3i] = []
 	var cases := l.b.keys()
 	cases.sort() # l'ordre d'un dictionnaire ne compte jamais
 	for p: Vector3i in cases:
 		var id: int = l.b[p]
+		var pres := maxi(absi(p.x - c.x), absi(p.z - c.y)) <= RAYON
 		if id == Blocks.CAMPFIRE:
-			feux.append(p)
+			tous_feux.append(p)
+			if pres:
+				feux.append(p)
 		if id == Blocks.CAMPFIRE or id == Blocks.LANTERN:
-			lampes.append(p)
+			toutes_lampes.append(p)
+			if pres:
+				lampes.append(p)
 		if MURS.has(id) and p.y >= l.haut(p.x, p.z) - 1 and p.y <= l.haut(p.x, p.z) + 2:
-			l.emprise[Vector2i(p.x, p.z)] = true
-			murs.append(p)
+			tous_murs.append(p)
+			if pres:
+				l.emprise[Vector2i(p.x, p.z)] = true
+				murs.append(p)
+	if tous_murs.is_empty() and feux.is_empty():
+		return
+	# Les plus proches d'abord : au plafond, ce sont les plus lointains qui manquent.
+	var ordre := func(p: Vector3i, q: Vector3i) -> bool:
+		var dp := Vector2i(p.x, p.z).distance_squared_to(c)
+		var dq := Vector2i(q.x, q.z).distance_squared_to(c)
+		return dp < dq if dp != dq else p < q
+	tous_murs.sort_custom(ordre)
+	var huis := OuvrageMesh.new()
+	huis._allure = allure
+	var toutes_portes := _portes(l, tous_murs)
+	var portes := []
+	for e: Array in toutes_portes:
+		_battant(l, huis, e, tous_feux)
+		if maxi(absi(e[0].x - c.x), absi(e[0].z - c.y)) <= RAYON:
+			portes.append(e)
+			t.portes.append(e[0])
+	portes.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]) # le décor ne suit pas le joueur
+	t.seuils = _seuils(toutes_portes, toutes_lampes)
+	_volets(l, huis, tous_murs, toutes_portes)
+	if not huis.est_vide():
+		t.huis = huis
 	if murs.is_empty() and feux.is_empty():
 		return
 	var bois := OuvrageMesh.new()
@@ -273,10 +315,6 @@ static func calculer(t: Travail, shape: WorldShape, edits: ChunkEdits, c: Vector
 	var pierres := Roches.new(l.graine & 0xFFFF)
 	pierres.haut = 0.8
 	var ombres := Contact.new()
-	var portes := _portes(l, murs)
-	for e: Array in portes:
-		_battant(l, bois, e, feux)
-		t.portes.append(e[0])
 	_pieds(t, l, pierres, ombres, portes, c, roundi(PIEDS_MAX * garde))
 	_talus(l, pierres, c, roundi(TALUS_MAX * garde))
 	var foyers := 0
@@ -290,7 +328,6 @@ static func calculer(t: Travail, shape: WorldShape, edits: ChunkEdits, c: Vector
 		t.linge = _linge(l, bois, portes, feux)
 	_massifs(t, l, feux, portes, garde)
 	_fenetres(t, l, lampes)
-	_volets(l, bois, murs, portes)
 	t.bois = bois
 	if not pierres.pos.is_empty():
 		t.pierres = pierres.maillage()
@@ -327,35 +364,39 @@ static func _portes(l: Lieu, murs: Array[Vector3i]) -> Array:
 	return out
 
 
-## Battant de planches, ouvert vers dehors, et son encadrement.
+## Battant de planches, rabattu contre le mur, et son encadrement.
 static func _battant(l: Lieu, bois: OuvrageMesh, e: Array, feux: Array[Vector3i]) -> void:
 	var bas: Vector3i = e[0]
 	var n := Vector3(e[1])
 	var h := l.tirage(bas.x, bas.z * 3 + bas.y)
-	var s := 1.0 if h & 1 else -1.0
 	var tt: Vector3i = e[2]
-	# Les gonds du côté où le mur n'a pas de fenêtre juste à côté.
-	if l.b.get(bas + tt * int(s) * 2 + Vector3i.UP, -1) == Blocks.GLASS and l.b.get(bas - tt * int(s) * 2 + Vector3i.UP, -1) != Blocks.GLASS:
-		s = -s
-	# Ouverte vers le feu : de là, on voit la porte et non sa tranche.
+	# Les gonds du côté du feu : de là, la porte rabattue ne mord sur aucune vitre.
+	var s := 1.0 if h & 1 else -1.0
 	var pres := INF
 	for f in feux:
 		var vers := f - bas
 		if Vector2(vers.x, vers.z).length() < minf(pres, 14.0) and vers.x * tt.x + vers.z * tt.z != 0:
 			pres = Vector2(vers.x, vers.z).length()
-			s = -signf(vers.x * tt.x + vers.z * tt.z)
+			s = signf(vers.x * tt.x + vers.z * tt.z)
+	# Rabattue, elle couvre une case de mur : jamais une fenêtre, ni un bloc devant.
+	if _gene(l, e, int(s)) > _gene(l, e, -int(s)):
+		s = -s
+	var plaquee := _gene(l, e, int(s)) == 0
 	e.append(s) # côté des gonds : pas de volet là
 	var a := Vector3(e[2]) * s
-	var gond := Vector3(bas) + Vector3(0.5, 0, 0.5) + a * 0.47 + n * 0.53
+	var gond := Vector3(bas) + Vector3(0.5, 0, 0.5) + a * (0.52 if plaquee else 0.47) + n * (0.61 if plaquee else 0.53)
 	var poutre := bois._couleur(OuvrageMesh.Genre.POUTRE, Blocks.PLANKS)
 	var planche := PORTE_PEINTE.srgb_to_linear()
 	var metal := bois._couleur(OuvrageMesh.Genre.METAL, Blocks.LANTERN)
 	# Encadrement : deux montants, un linteau un peu long, un seuil usé.
 	var cadre := OuvrageMesh.new()
 	cadre._allure = bois._allure
-	cadre._boite(Vector3(-0.60, 0.0, -0.03), Vector3(-0.47, 2.02, 0.09), 1, poutre, OuvrageMesh.Genre.POUTRE)
-	cadre._boite(Vector3(0.47, 0.0, -0.03), Vector3(0.60, 2.0, 0.09), 1, poutre, OuvrageMesh.Genre.POUTRE)
-	cadre._boite(Vector3(-0.72, 1.94, -0.03), Vector3(0.70, 2.10, 0.12), 0, poutre, OuvrageMesh.Genre.POUTRE)
+	# Peint comme la porte : de loin et de biais, c'est lui qu'on voit rouge.
+	var rouge := planche * 0.86
+	rouge.a = 0.0
+	cadre._boite(Vector3(-0.60, 0.0, -0.03), Vector3(-0.47, 2.02, 0.09), 1, rouge, OuvrageMesh.Genre.POUTRE)
+	cadre._boite(Vector3(0.47, 0.0, -0.03), Vector3(0.60, 2.0, 0.09), 1, rouge, OuvrageMesh.Genre.POUTRE)
+	cadre._boite(Vector3(-0.72, 1.94, -0.03), Vector3(0.70, 2.10, 0.12), 0, rouge, OuvrageMesh.Genre.POUTRE)
 	cadre._boite(Vector3(-0.52, 0.0, -0.42), Vector3(0.52, 0.045, 0.16), 0, poutre, OuvrageMesh.Genre.POUTRE)
 	var u := Vector3(e[2])
 	var repere := Basis(u, Vector3.UP, u.cross(Vector3.UP))
@@ -376,9 +417,47 @@ static func _battant(l: Lieu, bois: OuvrageMesh, e: Array, feux: Array[Vector3i]
 		v._boite(Vector3(0.02, y, -0.060), Vector3(0.88, y + 0.12, 0.060), 0, poutre, OuvrageMesh.Genre.POUTRE)
 		v._boite(Vector3(0.0, y + 0.035, -0.068), Vector3(0.46, y + 0.085, 0.068), 0, metal, OuvrageMesh.Genre.METAL)
 	v._boite(Vector3(0.79, 0.94, -0.115), Vector3(0.825, 1.10, 0.115), 1, metal, OuvrageMesh.Genre.METAL)
-	var ouvre := deg_to_rad(102.0 + 16.0 * float((h >> 16) & 0xFF) / 255.0)
+	var ouvre := deg_to_rad((163.0 if plaquee else 98.0) + 8.0 * float((h >> 16) & 0xFF) / 255.0)
 	var d := (-a) * cos(ouvre) + n * sin(ouvre) # du gond vers le bord du battant
 	_joindre(bois, v, Transform3D(Basis(d, Vector3.UP, d.cross(Vector3.UP)), gond))
+
+
+## Ce qui empêche de rabattre le battant de la porte `e` du côté `s` (1 ou -1) :
+## 0 rien, plus il y en a, plus c'est à éviter.
+static func _gene(l: Lieu, e: Array, s: int) -> int:
+	var mur: Vector3i = (e[0] as Vector3i) + (e[2] as Vector3i) * s
+	var g := 0
+	for y in 2:
+		if l.b.get(mur + Vector3i(0, y, 0), -1) == Blocks.GLASS:
+			g += 2
+		if l.id(mur + Vector3i(0, y, 0) + (e[1] as Vector3i)) != Blocks.AIR:
+			g += 1
+	return g
+
+
+## Le dedans d'une maison, tel qu'un peintre le laisse deviner par la porte
+## ouverte : sombre et doré (seuil.gdshader). Une toile par ouverture, au ras
+## de l'embrasure, tournée vers dehors ; COLOR.r : une lampe est là.
+static func _seuils(portes: Array, lampes: Array[Vector3i]) -> ArrayMesh:
+	if portes.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for e: Array in portes:
+		var n := Vector3(e[1])
+		var droite := Vector3.UP.cross(n) # vue de dehors
+		var o := Vector3(e[0]) + Vector3(0.5, 0.0, 0.5) + n * 0.27 # plus loin, on ne verrait de biais que les planches du mur
+		var pres := INF
+		for p in lampes:
+			pres = minf(pres, Vector3(p - (e[0] as Vector3i)).length())
+		st.set_normal(n)
+		st.set_color(Color(1.0 if pres < 6.0 else 0.0, 0.0, 0.0))
+		var c := func(x: float, y: float) -> void:
+			st.set_uv(Vector2(x, y))
+			st.add_vertex(o + droite * (x - 0.5) + Vector3.UP * y * 2.0)
+		for q: Vector2 in [Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(1, 0)]:
+			c.call(q.x, q.y)
+	return st.commit()
 
 
 ## Ajoute les pièces de `de`, placées par `t`.
@@ -745,7 +824,7 @@ static func _volets(l: Lieu, bois: OuvrageMesh, murs: Array[Vector3i], portes: A
 					battant = battant or (e[1] == d and q == (e[0] as Vector3i) + (e[2] as Vector3i) * int(e[3]) + Vector3i(0, q.y - e[0].y, 0))
 				if battant:
 					continue
-				if poses >= 24:
+				if poses >= VOLETS_MAX:
 					return
 				poses += 1
 				var haut := 1.0
@@ -771,7 +850,7 @@ static func _volets(l: Lieu, bois: OuvrageMesh, murs: Array[Vector3i], portes: A
 static func _fenetres(t: Travail, l: Lieu, lampes: Array[Vector3i]) -> void:
 	var places := []
 	for p: Vector3i in l.b:
-		if l.b[p] != Blocks.GLASS:
+		if l.b[p] != Blocks.GLASS or not l.emprise.has(Vector2i(p.x, p.z)):
 			continue
 		var pres := INF
 		for q in lampes:

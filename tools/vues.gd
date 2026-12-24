@@ -20,7 +20,7 @@ const FEU := Vector2i(774, 1113)
 ## nom -> [œil, visée, champ vertical (degrés), heure, pierre rallumée, qui].
 ## Coordonnées du monde ; y de l'œil au-dessus du sol montré, ou de la mer.
 const VUES := {
-	"1_arrivee": [Vector3(832.0, 4.4, 1104.0), Vector3(799.2, 66.0, 1081.1), 34.0, 0.315, false, ["Lise"]],
+	"1_arrivee": [Vector3(831.0, 3.9, 1097.5), Vector3(824.0, 66.85, 1095.3), 42.0, 0.315, false, ["MAEL"]],
 	"2_halte": [Vector3(780.5, 1.9, 1119.5), Vector3(772.5, 71.0, 1106.0), 42.0, 0.69, false, ["Ysolde"]],
 	"3_nuit": [Vector3(783.0, 2.0, 1121.0), Vector3(776.5, 72.0, 1103.0), 46.0, 0.93, true, ["Ysolde"]],
 	"4_mer": [Vector3(845.5, 3.0, 1142.5), Vector3(816.7, 62.8, 1114.7), 40.0, 0.36, true, ["Noam", "Ysolde"]],
@@ -118,9 +118,10 @@ func _preparer() -> void:
 	root.disable_3d = false
 	cabane(HALTE, HALTE_TOURS)
 	world.apply_block_change(Vector3i(FEU.x, shape.surface_height(FEU.x, FEU.y), FEU.y), Blocks.CAMPFIRE)
-	# Sur la plage : l'arrivant, son radeau tiré au bord.
-	passeur("Lise", 821.5, 1092.5, Vector3(PIERRE))
-	radeau(901, 819.0, 1099.0, 0.9)
+	# Sur la plage : l'arrivant, son radeau tiré au bord. C'est lui qu'on retrouve
+	# devant le filon (Mael) : la casse du pseudo ne change pas l'apparence.
+	passeur("MAEL", 821.9, 1092.6, Vector3(PIERRE))
+	radeau(901, 820.8, 1098.05, 0.88)
 	# À la halte : quelqu'un près du feu, une bête qui broute à côté.
 	passeur("Ysolde", FEU.x + 2.5, FEU.y + 0.3, Vector3(FEU.x + 0.5, 0, FEU.y + 0.5), "waystone:sit")
 	bete("waystone:moss_deer", 777.0, 1103.0, 2.0, AnimalBrain.Activity.GRAZE)

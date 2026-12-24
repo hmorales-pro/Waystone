@@ -3,6 +3,9 @@ extends SceneTree
 ##   godot --headless --path . -s tests/run_tests.gd
 ## (ou tools/run_tests.sh, qui échoue aussi si Godot affiche une erreur).
 ## Code de sortie 0 = tout passe.
+## Un seul groupe : … -s tests/run_tests.gd -- --only=filons (les tests dont le
+## titre contient ce texte ; tout relancer avant de valider une étape). Si aucune
+## vérification ne tourne, c'est un échec.
 
 const TEST_WORLD := "__test_monde"
 ## Profil local des tests (Session.profile) : les souvenirs gagnés en partie,
@@ -113,6 +116,7 @@ const WELCOME_MESSAGES: Array[String] = [
 var _failures := 0
 var _checks := 0
 var _current := ""
+var _only := "" # --only=texte : seulement les tests dont le titre le contient
 
 
 func _initialize() -> void:
@@ -121,6 +125,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			_only = arg.get_slice("=", 1)
 	_use_test_profile()
 	_test("seed : parse et hash stables", _test_seed_util)
 	_test("forme du monde : déterminisme", _test_shape_determinism)
@@ -286,8 +293,10 @@ func _run() -> void:
 	_test("allure peinte : le relief éloigné s'allège sans s'ouvrir", _test_peint_allegeable)
 	_test("allure peinte : heures croissantes et complètes, feux allumés du soir au matin", _test_peint_hours)
 	_test("allure peinte : toit moussu sans fente d'un bloc à l'autre, rien sans l'allure", _test_peint_moss_roof)
-	_test("allure peinte : buissons des arbres de paroi, ravines des terres lointaines", _test_peint_cliffs)
+	_test("allure peinte : aucun arbre ne flotte en pleine paroi, ravines des terres lointaines", _test_peint_cliffs)
 	_test("allure peinte : herbe et modifications du sol, filon et halte propres à chaque monde", _test_peint_decor)
+	_test("allure peinte : porte rabattue hors des vitres, fond peint, portes et volets gardés au loin", _test_peint_doors)
+	_test("allure peinte : la grève (accueil au bord le plus proche, sable sec, pure, légère)", _test_peint_shore)
 	_test("allure peinte : la Pierre-Mère couvre son socle, la cape suit le Passeur, ce qui luit luit", _test_peint_figures)
 	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
@@ -384,12 +393,16 @@ func _run() -> void:
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
 	_cleanup_test_world()
 	_remove_profile(TEST_PROFILE)
-	quit(1 if _failures > 0 else 0)
+	if _checks == 0:
+		printerr("Aucune vérification n'a tourné (--only=%s ?)" % _only)
+	quit(1 if _failures > 0 or _checks == 0 else 0)
 
 
 # --- Mini framework ----------------------------------------------------------
 
 func _test(title: String, fn: Callable) -> void:
+	if _only != "" and not title.contains(_only):
+		return
 	_current = title
 	var before := _failures
 	fn.call()
@@ -397,6 +410,8 @@ func _test(title: String, fn: Callable) -> void:
 
 
 func _test_async(title: String, fn: Callable) -> void:
+	if _only != "" and not title.contains(_only):
+		return
 	_current = title
 	var before := _failures
 	await fn.call()
@@ -22781,12 +22796,13 @@ func _test_peint_budgets() -> void:
 				and (before["arbres"] as Vector2).x < (r["arbres"] as Vector2).x and before["mousse"] < r["mousse"],
 				"%s : plus riche que le réglage d'avant" % q)
 			check(before["grandes"] < r["grandes"] and before["halte"] < r["halte"] and before["touches"] <= r["touches"]
-				and before["finesse"] < r["finesse"] and float(before["finesse"]) > 0.0,
+				and before["finesse"] < r["finesse"] and float(before["finesse"]) > 0.0 and before["portee_ombres"] < r["portee_ombres"],
 				"%s : plus garni que le réglage d'avant" % q)
 		check(int(r["grandes"]) % 6 == 0, "%s : des bouquets entiers" % q)
+		check(float(r["ombres"]) <= float(r["portee_ombres"]), "%s : pas d'ombre d'arbre dessinée plus loin qu'elle ne se voit" % q)
 		before = r
 	check(levels == WS.PEINT_PRESETS, "réglages à côté de ceux de la qualité (core/constants.gd)")
-	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT]
+	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT]
 	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
 		WS.SHOWN_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
 	var libres := true
@@ -22912,15 +22928,21 @@ func _test_peint_moss_roof() -> void:
 	check(encore.p0 == moussu.p0 and encore.k0 == moussu.k0, "le même toit à chaque fois")
 
 
-## Un arbre poussé dans une paroi a un buisson à son pied, sans rien changer aux
-## arbres ; les ravines ne font que creuser, et deux dalles voisines se touchent.
+## En pleine paroi, un arbuste accroché à la roche remplace l'arbre, qui
+## flotterait ; partout ailleurs, les mêmes arbres. Les ravines ne font que creuser, et deux dalles voisines se touchent.
 func _test_peint_cliffs() -> void:
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	var shape := WorldShape.new(1234)
 	var edits := ChunkEdits.new()
-	var buissons := 0
+	var arbustes := 0
 	var arbres := 0
-	var pareil := true
+	var debout := 0
+	var bien_mis := true
+	var compte := func(p: Dictionary) -> int:
+		var n := 0
+		for c: int in p:
+			n += (p[c] as PackedFloat32Array).size() if c < ForetView.CLE_BOULE else 0
+		return n
 	for z in 12:
 		for x in 12:
 			var k := Vector2i(x * 3, z * 3)
@@ -22928,14 +22950,21 @@ func _test_peint_cliffs() -> void:
 			var sans := {}
 			ForetView.planter(shape, edits, peint, k, avec, true)
 			ForetView.planter(shape, edits, peint, k, sans)
-			buissons += (avec.get(ForetView.CLE_BUISSON, PackedFloat32Array()) as PackedFloat32Array).size()
-			avec.erase(ForetView.CLE_BUISSON)
-			pareil = pareil and avec == sans
-			for c: int in sans:
-				arbres += (sans[c] as PackedFloat32Array).size()
-	check(pareil and arbres > 0, "les mêmes arbres, avec ou sans buissons")
-	check(buissons > 0 and buissons * 3 < arbres, "des buissons, seulement en pente raide (%d pour %d)" % [buissons, arbres])
-	check(PasseurMesh.mesh_triangles(peint.maillage_buisson()) <= 160, "buisson léger")
+			var a: PackedFloat32Array = avec.get(ForetView.CLE_BUISSON, PackedFloat32Array())
+			arbustes += a.size()
+			debout += compte.call(avec)
+			arbres += compte.call(sans)
+			for c: int in avec: # la place : 4e, 8e et 12e nombres de chaque instance
+				var t: PackedFloat32Array = avec[c]
+				for i in range(0, t.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+					var raide := ForetView.vers_le_vide(shape, floori(t[i + 3]), floori(t[i + 11])) != Vector2i.ZERO
+					bien_mis = bien_mis and raide == (c == ForetView.CLE_BUISSON)
+	check(arbres > 0 and debout + arbustes == arbres, "un arbuste à la place d'un arbre, jamais les deux (%d + %d pour %d)" % [debout, arbustes, arbres])
+	check(bien_mis, "aucun arbre dressé en pleine paroi, aucun arbuste ailleurs")
+	check(arbustes > 0 and arbustes * 3 < arbres, "des arbustes, seulement en pente raide (%d pour %d)" % [arbustes, arbres])
+	var pres := PasseurMesh.mesh_triangles(peint.maillage_buisson())
+	var loin := PasseurMesh.mesh_triangles(peint.maillage_buisson(true))
+	check(loin < pres and pres <= 2600 and loin <= 420, "arbuste de paroi léger (%d de près, %d au loin)" % [pres, loin])
 	var lointain: Variant = load(PEINT + "lointain.gd")
 	var n: int = WS.WORLD_SIZE / (int(lointain.PAS) * int(lointain.DALLE))
 	var sommets := {}
@@ -23092,6 +23121,106 @@ func _test_peint_decor() -> void:
 			ecart = maxf(ecart, absf(lieu.sol(q.x, q.y) - vrai))
 			pentes += int(absf(vrai - haut) > 0.1)
 	check(ecart < 0.001 and pentes > 100, "halte : posée sur le sol montré, terrassements compris (écart %.4f, %d points en pente)" % [ecart, pentes])
+
+
+## Une cabane posée par quelqu'un, porte au sud, une vitre de chaque côté de la
+## porte : le battant se rabat du côté du feu, sauf sur une vitre.
+func _peint_hut(shape: WorldShape, edits: ChunkEdits, c: Vector3i, vitres: Array[int], feu: int) -> void:
+	var pose := func(x: int, y: int, z: int, id: int) -> void:
+		var q := c + Vector3i(x, y, z)
+		edits.set_block(q, id, shape.block_at(q.x, q.y, q.z))
+	for x in range(-3, 4):
+		for z in range(-2, 3):
+			for y in range(-1, 4):
+				var bord := absi(x) == 3 or absi(z) == 2
+				if y < 0 or y == 3:
+					pose.call(x, y, z, Blocks.PLANKS)
+				elif bord and not (x == 0 and z == 2 and y < 2):
+					pose.call(x, y, z, Blocks.GLASS if y == 1 and z == 2 and vitres.has(x) else Blocks.PLANKS)
+				else:
+					pose.call(x, y, z, Blocks.AIR)
+	for x in range(-3, 4):
+		for z in range(3, 6):
+			for y in 3:
+				pose.call(x, y, z, Blocks.AIR)
+	pose.call(feu, 0, 7, Blocks.CAMPFIRE)
+
+
+func _test_peint_doors() -> void:
+	var halte: Variant = load(PEINT + "halte.gd")
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	var shape := WorldShape.new(1234)
+	var spawn := shape.find_spawn_point()
+	var c := Vector3i(floori(spawn.x), shape.surface_height(floori(spawn.x), floori(spawn.z)), floori(spawn.z))
+	# [vitres du mur de la porte, côté du feu, côté attendu du battant (x)]
+	for e: Array in [[[] as Array[int], 3, 1.0], [[] as Array[int], -3, -1.0], [[1] as Array[int], 3, -1.0], [[-1] as Array[int], 3, 1.0]]:
+		var ed := ChunkEdits.new()
+		_peint_hut(shape, ed, c, e[0], e[1])
+		var t: Variant = halte.Travail.new()
+		halte.calculer(t, shape, ed, Vector2i(c.x, c.z), peint)
+		var gauche := 0.0
+		var droite := 0.0
+		for p: Vector3 in t.huis.p0:
+			var x := p.x - c.x - 0.5
+			if p.z > c.z + 3.02 and p.z < c.z + 3.6 and absf(x) > 0.75 and absf(x) < 1.6 and p.y < c.y + 2.0:
+				gauche = maxf(gauche, -x)
+				droite = maxf(droite, x)
+		check((droite > 1.2 and gauche < 1.0) if e[2] > 0.0 else (gauche > 1.2 and droite < 1.0),
+			"vitres %s, feu %d : battant rabattu au bon endroit (%.2f à gauche, %.2f à droite)" % [e[0], e[1], gauche, droite])
+		check(PasseurMesh.mesh_triangles(t.seuils) == 2 and t.portes.size() == 1, "un fond peint derrière l'ouverture")
+	# De loin, la maison garde sa porte et ses volets, et rien de plus.
+	var ed := ChunkEdits.new()
+	_peint_hut(shape, ed, c, [-2, 2], 3)
+	var pres: Variant = halte.Travail.new()
+	halte.calculer(pres, shape, ed, Vector2i(c.x, c.z), peint)
+	var loin: Variant = halte.Travail.new()
+	halte.calculer(loin, shape, ed, Vector2i(c.x + 90, c.z), peint)
+	var ici: PackedVector3Array = pres.huis.p0.duplicate()
+	var la: PackedVector3Array = loin.huis.p0.duplicate() if loin.huis != null else PackedVector3Array()
+	ici.sort() # les plus proches d'abord : l'ordre suit le joueur, pas les pièces
+	la.sort()
+	check(ici.size() > 0 and ici == la and loin.seuils != null, "à 90 blocs : la même porte, les mêmes volets")
+	check(loin.bois == null and loin.portes.is_empty() and loin.foulees.is_empty(), "à 90 blocs : aucun autre objet")
+	var absent: Variant = halte.Travail.new()
+	halte.calculer(absent, shape, ed, Vector2i(c.x + halte.LOINTAIN + 8, c.z), peint)
+	check(absent.huis == null, "au-delà de la vue : plus rien")
+	check(halte.LOINTAIN <= WS.VIEW_DISTANCE, "jamais plus loin que la vue")
+
+
+## La grève : ce que la mer a laissé, et l'accueil à la plage de l'arrivée.
+func _test_peint_shore() -> void:
+	var greve: Variant = load(PEINT + "greve.gd")
+	var accueils := 0
+	var au_sec := true
+	var pareil := true
+	var trouvailles := 0
+	for graine: int in [183137, 1234, 2026]:
+		var shape := WorldShape.new(graine)
+		var lieux: Array = greve.lieux_accueil(shape)
+		pareil = pareil and lieux == greve.lieux_accueil(shape)
+		accueils += 1 if lieux.size() >= 3 else 0
+		var out: Array = []
+		greve.calculer(out, shape, greve.ARRIVEE, lieux)
+		check(out.size() == lieux.size(), "monde %d : tout l'accueil est posé (%d)" % [graine, out.size()])
+		var spawn := shape.find_spawn_point()
+		var c := Vector2i(floori(spawn.x / greve.CASE), floori(spawn.z / greve.CASE))
+		for z in range(-3, 4):
+			for x in range(-3, 4):
+				var n := out.size()
+				greve.calculer(out, shape, c + Vector2i(x, z), lieux)
+				check(out.size() - n <= 1, "une trouvaille au plus par carré")
+				trouvailles += out.size() - n
+		var encore: Array = []
+		greve.calculer(encore, shape, greve.ARRIVEE, lieux)
+		for i in encore.size():
+			pareil = pareil and encore[i]["place"] == out[i]["place"] and encore[i]["tour"] == out[i]["tour"]
+		for e: Dictionary in out:
+			var p: Vector3 = e["place"]
+			au_sec = au_sec and p.y > WS.SEA_LEVEL + 0.6 and shape.column(floori(p.x), floori(p.z)).z == Blocks.SAND
+			check(PasseurMesh.mesh_triangles(e["maillage"]) <= 1100, "sorte %d : légère (%d triangles)" % [e["sorte"], PasseurMesh.mesh_triangles(e["maillage"])])
+	check(accueils >= 1, "un accueil sur la plage la plus proche (%d mondes sur 3)" % accueils)
+	check(trouvailles > 0 and au_sec, "des trouvailles, toujours sur le sable sec (%d)" % trouvailles)
+	check(pareil, "la même grève à chaque fois")
 
 
 ## Pierre-Mère, cape et lueurs de l'allure peinte.
