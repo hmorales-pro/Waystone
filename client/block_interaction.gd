@@ -268,6 +268,13 @@ func can_place_at_target() -> bool:
 		and not _is_own_place(target_place) and not _is_in_rock(target_place)
 
 
+## Vrai si ce que l'on tient se poserait là : un totem y demande en plus la place
+## d'une base.
+func can_place_held() -> bool:
+	var id := held_block()
+	return id != Blocks.AIR and can_place_at_target() and (id != Blocks.TOTEM or player.totem_refusal(target_place).is_empty())
+
+
 ## Vrai si la case `pos` est gardée par une pierre de chemin ou par la base d'un autre :
 ## le serveur refuserait. Demandé plusieurs fois par image pour les mêmes cases : la
 ## réponse sert WS.ZONE_ANSWER_TIME secondes.
@@ -473,7 +480,7 @@ func _update_target() -> void:
 		_marker.visible = false
 	else:
 		_marker.show_target(target, TargetMarker.side_of(target, touched_from, -cam.global_transform.basis.z), can_take_target(),
-			target_place if held_block() != Blocks.AIR and can_place_at_target() else null, shown_on)
+			target_place if can_place_held() else null, shown_on)
 
 
 ## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là

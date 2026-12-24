@@ -9,8 +9,8 @@ extends SceneTree
 ## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
 ## passeur, menu_touches. Partie (monde Voyage) :
 ## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, touches,
-## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, roue, texte,
-## evanoui.
+## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
+## roue, texte, evanoui.
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
 
 const NOM := "__ecrans"
@@ -225,7 +225,7 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _photo("texte")
 	if _veut("pierre"):
 		await _pierre()
-	if _veut("base") or _veut("objets"):
+	if _veut("base") or _veut("objets") or _veut("base_loin"):
 		await _base(me)
 	if _veut("evanoui"):
 		hud.show_faint("Tu t'évanouis…", "Tu te réveilles chez toi, le sac complet.")
@@ -284,7 +284,7 @@ func _base(me: ServerPlayer) -> void:
 		hud.clear_notifications()
 		await _poser(6)
 		await _photo("objets")
-		if not _veut("base"):
+		if not _veut("base") and not _veut("base_loin"):
 			return
 	await _poser(POSE * 2)
 	for id: int in hud.bases:
@@ -292,6 +292,10 @@ func _base(me: ServerPlayer) -> void:
 	await _poser(POSE)
 	await _photo("base")
 	hud.base_panel.close_panel()
+	if _veut("base_loin"):
+		await _placer(Vector2(c.x + 0.5, c.y - 24.0), Vector3(t) + Vector3(0.5, 1.5, 0.5))
+		await _poser(POSE)
+		await _photo("base_loin")
 
 
 func _loin(p: Vector3i) -> float:

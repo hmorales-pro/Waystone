@@ -43,7 +43,6 @@ var veil: ArrivalVeil
 
 ## Aide devant une bête visée : son nom et la touche.
 ## Le totem en main, trop près du départ.
-const TOTEM_TOO_CLOSE := "Trop près du départ pour un totem : encore %s, et ce sera bon."
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
 const BEAST_WARY := "%s se méfie de toi"
@@ -126,8 +125,6 @@ var _rules_label: Label
 ## Copie du carnet de route du joueur (scenes/game.gd) : la piste affichée
 ## en est calculée (Journal.next_piste), rien d'autre.
 var journal: Journal
-## Point d'arrivée du monde : aucune base à côté.
-var arrival := Vector3.ZERO
 ## Pistes affichées (préférence du profil local, bouton du menu pause).
 var pistes_shown := true
 ## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
@@ -1067,7 +1064,6 @@ func open_keys() -> void:
 ## d'arrivée, pour le carnet à l'écran (scenes/game.gd, à l'arrivée).
 func setup_journal(p_journal: Journal, p_discoveries: Discoveries, had_guests: Callable, p_arrival: Vector3) -> void:
 	journal = p_journal
-	arrival = p_arrival
 	journal_panel.setup(p_journal, p_discoveries, had_guests, p_arrival, nickname)
 
 
@@ -1163,8 +1159,8 @@ func _process(delta: float) -> void:
 	crosshair.visible = not waiting and not reading
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
-	# Une seule chose à lire à la fois : la réponse à un clic prend la place de l'aide.
-	_hint.text = "" if reading or not aim_help.message().is_empty() else hint_text()
+	# Une seule chose à lire à la fois : un panneau, puis la réponse à un clic, puis l'aide.
+	_hint.text = "" if is_panel_open() or not aim_help.message().is_empty() else hint_text()
 	_hint.visible = not _hint.text.is_empty()
 	_update_aim_help(delta, waiting)
 	if _slot_label.visible:
@@ -1236,7 +1232,7 @@ func aim_gestures() -> Array[Dictionary]:
 		return out
 	if not lessons.knows(GestureLessons.TAKE) and hand.can_take_target():
 		out.append({"keys": ["break_block"], "text": "prendre"})
-	if not lessons.knows(GestureLessons.PLACE) and hand.can_place_at_target():
+	if not lessons.knows(GestureLessons.PLACE) and hand.can_place_at_target() and (hand.held_block() == Blocks.AIR or hand.can_place_held()):
 		match hand.in_hand():
 			BlockInteraction.InHand.READY:
 				out.append({"keys": ["place_block"], "text": "poser : %s" % Blocks.get_display_name(hand.held_block())})
@@ -1487,8 +1483,8 @@ func hint_text() -> String:
 	return totem_hint()
 
 
-## Le totem en main : ce qu'il fera là où on le poserait, ou de combien il faut
-## encore s'éloigner du départ ; rien face au vide, ni chez soi, ni chez un autre.
+## Le totem en main : ce qu'il fera là où on le poserait, ou pourquoi une base ne s'y
+## fonde pas ; rien face au vide, ni chez soi, ni chez un autre.
 func totem_hint() -> String:
 	var hand := player.interaction
 	if hand.get_selected_block() != Blocks.TOTEM or not hand.can_place_at_target():
@@ -1496,9 +1492,9 @@ func totem_hint() -> String:
 	var at: Vector3i = hand.target_place
 	if not player.base_at(at.x, at.z).is_empty():
 		return ""
-	var steps := BaseZone.steps_from_spawn(at, Vector2i(floori(arrival.x), floori(arrival.z)))
-	if steps > 0:
-		return TOTEM_TOO_CLOSE % ["un pas" if steps == 1 else "%d pas" % steps]
+	var refusal := player.totem_refusal(at)
+	if not refusal.is_empty():
+		return refusal
 	return KeyLabels.fill("{place_block} : poser le totem, et fonder ta base ici")
 
 

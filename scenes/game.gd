@@ -467,9 +467,10 @@ func receive_base(data: Dictionary) -> void:
 	if label == null:
 		label = Label3D.new()
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.fixed_size = false
-		label.pixel_size = WS.BASE_LABEL_PIXEL_SIZE
-		label.outline_size = 12
+		label.fixed_size = true
+		label.pixel_size = WS.REMOTE_LABEL_PIXEL_SIZE
+		label.font_size = WS.REMOTE_LABEL_FONT_SIZE
+		label.outline_size = WS.REMOTE_LABEL_FONT_SIZE / 4
 		UiStyle.world_sign(label)
 		label.no_depth_test = false
 		bases_root.add_child(label)
@@ -485,10 +486,10 @@ static func base_sign(base_name: String, owner_name: String) -> String:
 	return base_name if owner_name.is_empty() or base_name.containsn(owner_name) else "%s\nchez %s" % [base_name, owner_name]
 
 
-## L'étiquette d'une base vue de `distance` blocs : [taille du pixel, opacité].
-static func base_sign_look(distance: float) -> Array:
-	return [WS.BASE_LABEL_PIXEL_SIZE * minf(1.0, distance / WS.BASE_LABEL_NEAR),
-		smoothstep(WS.BASE_LABEL_FADE.x, WS.BASE_LABEL_FADE.y, distance)]
+## Opacité de l'étiquette d'une base vue de `distance` blocs.
+static func base_sign_opacity(distance: float) -> float:
+	return smoothstep(WS.BASE_LABEL_FADE.x, WS.BASE_LABEL_FADE.y, distance) \
+		* (1.0 - smoothstep(WS.BASE_LABEL_FAR.x, WS.BASE_LABEL_FAR.y, distance))
 
 
 func _update_base_signs() -> void:
@@ -497,10 +498,9 @@ func _update_base_signs() -> void:
 		return
 	for id: int in _base_labels:
 		var label: Label3D = _base_labels[id]
-		var look := base_sign_look(cam.global_position.distance_to(label.global_position))
-		label.pixel_size = look[0]
-		label.transparency = 1.0 - float(look[1])
-		label.visible = look[1] > 0.0
+		var opacity := base_sign_opacity(cam.global_position.distance_to(label.global_position))
+		label.transparency = 1.0 - opacity
+		label.visible = opacity > 0.0
 
 
 func receive_base_removed(base_id: int) -> void:
@@ -868,6 +868,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
 	local_player.bases = bases
+	local_player.world_start = Vector2i(floori(arrival.x), floori(arrival.z))
 	local_player.waystones = waystones
 	local_player.sky = sky
 	players.add_child(local_player)

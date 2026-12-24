@@ -31,6 +31,8 @@ var driving_raft: Raft
 var rafts: Dictionary = {}
 ## Bases connues (même dictionnaire que la scène de partie) : id -> données.
 var bases: Dictionary = {}
+## Colonne du point de départ du monde : on ne fonde pas de base autour.
+var world_start := Vector2i.ZERO
 ## Pierres de chemin reçues du serveur (même objet que la scène de partie) :
 ## pas de prédiction dans une zone protégée (le serveur y refuse tout).
 var waystones := Waystones.from_network(null)
@@ -46,6 +48,9 @@ signal text_card_requested(title: String, text: String)
 const FADED_FRAGMENT_TEXT := "Rallumée autrefois. Les mots gravés se sont effacés."
 ## Touche « eat » sans rien à manger dans le sac.
 const NOTHING_TO_EAT := "Rien à manger dans ton sac."
+const TOTEM_TOO_CLOSE := "Trop près du départ pour un totem : encore %s, et ce sera bon."
+const TOTEM_NEAR_BASE := "Trop près de « %s » pour un autre totem."
+const TOTEM_NEAR_STONE := "Trop près d'une pierre de chemin pour un totem."
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -417,6 +422,22 @@ func base_at(x: int, z: int) -> Dictionary:
 		if BaseZone.contains(bases[id]["totem"], x, z):
 			return bases[id]
 	return {}
+
+
+## Pourquoi un totem ne tiendrait pas en `pos`, autant que ce joueur le sait
+## (BaseManager.creation_refusal décide) ; "" : une base peut s'y fonder.
+func totem_refusal(pos: Vector3i) -> String:
+	var steps := BaseZone.steps_from_spawn(pos, world_start)
+	if steps > 0:
+		return TOTEM_TOO_CLOSE % ["un pas" if steps == 1 else "%d pas" % steps]
+	for id: int in bases:
+		if BaseZone.overlaps(bases[id]["totem"], pos):
+			return TOTEM_NEAR_BASE % bases[id]["name"]
+	var zone := BaseZone.rect(pos)
+	for g in waystones.guard_rects():
+		if zone.intersects(g):
+			return TOTEM_NEAR_STONE
+	return ""
 
 
 ## Vrai si le joueur local est propriétaire ou invité de la base `base`.

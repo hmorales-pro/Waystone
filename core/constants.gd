@@ -401,12 +401,11 @@ const BASE_RESPAWN_SEARCH := 3
 const BASE_SPAWN_CLEARANCE := 16
 ## Hauteur (au-dessus du totem) de l'étiquette affichant le nom de la base.
 const BASE_LABEL_HEIGHT := 2.2
-## Taille de cette étiquette (mètres par pixel de texte).
-const BASE_LABEL_PIXEL_SIZE := 0.005
-## Plus près que cela (blocs), l'étiquette garde sa taille à l'écran au lieu de
-## grossir ; plus près encore, elle s'efface : on est chez soi, on le sait.
-const BASE_LABEL_NEAR := 16.0
+## Elle garde la même taille à l'écran, celle du pseudo des autres joueurs. Tout près
+## (blocs), elle s'efface : on est chez soi, on le sait. Très loin aussi : la carte
+## montre où est la base.
 const BASE_LABEL_FADE := Vector2(5.0, 9.0)
+const BASE_LABEL_FAR := Vector2(80.0, 110.0)
 
 # --- Artisanat (jalon 6) ---------------------------------------------------------
 

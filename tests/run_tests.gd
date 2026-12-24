@@ -21405,6 +21405,14 @@ func _test_solo_bases() -> void:
 	check(_has_notification("Te revoilà à « Base de %s »" % nick), "entrée dans la zone annoncée")
 	var second := server.handle_place(me, _ground_cell(Vector2i(totem.x + 3, totem.z + 3)), Blocks.TOTEM)
 	check(second.begins_with("trop près"), "pas de deuxième totem dans la zone (%s)" % second)
+	# L'écran ne promet pas un totem que le serveur refuserait, et dit pourquoi.
+	var wrong_spots := []
+	for at: Vector2i in [Vector2i(floori(s.x) + 2, cz), Vector2i(totem.x + 3, totem.z + 3), Vector2i(totem.x + 2 * WS.BASE_ZONE_HALF, totem.z),
+			Vector2i(totem.x + 2 * WS.BASE_ZONE_HALF + 1, totem.z), Vector2i(totem.x, totem.z - 2 * WS.BASE_ZONE_HALF - 1)]:
+		var spot := _ground_cell(at)
+		if player.totem_refusal(spot).is_empty() != server.bases.creation_refusal(sp, spot).is_empty():
+			wrong_spots.append([at - Vector2i(totem.x, totem.z), player.totem_refusal(spot), server.bases.creation_refusal(sp, spot)])
+	check(wrong_spots.is_empty(), "un totem se promet là où il tiendrait, et là seulement (%s)" % [wrong_spots])
 
 	# Viser le totem : aide et panneau.
 	player.interaction.target = totem
@@ -21907,10 +21915,8 @@ func _test_ui_drawings() -> void:
 	var game_scene: GDScript = load("res://scenes/game.gd")
 	check(game_scene.base_sign("Base de Lou", "Lou") == "Base de Lou" and game_scene.base_sign("Le Phare", "Lou") == "Le Phare\nchez Lou"
 		and game_scene.base_sign("Le Phare", "") == "Le Phare", "à qui est une base se dit une seule fois")
-	var near: Array = game_scene.base_sign_look(WS.BASE_LABEL_FADE.y)
-	var far: Array = game_scene.base_sign_look(WS.BASE_LABEL_NEAR * 2.0)
-	check(far == [WS.BASE_LABEL_PIXEL_SIZE, 1.0] and near[1] == 1.0 and near[0] / WS.BASE_LABEL_FADE.y <= far[0] / WS.BASE_LABEL_NEAR + 0.00001
-		and game_scene.base_sign_look(WS.BASE_LABEL_FADE.x)[1] == 0.0, "de près, le nom ne remplit pas l'écran, puis s'efface")
+	var seen: Array = [WS.BASE_LABEL_FADE.x, WS.BASE_LABEL_FADE.y, WS.BASE_LABEL_FAR.x, WS.BASE_LABEL_FAR.y].map(game_scene.base_sign_opacity)
+	check(seen == [0.0, 1.0, 1.0, 0.0], "le nom d'une base se lit de loin, et s'efface chez elle (%s)" % [seen])
 
 
 func _test_ui_sources() -> void:
