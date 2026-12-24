@@ -485,7 +485,7 @@ static func _tile(s: Sculpt, colors: Array) -> void:
 
 
 ## Un totem : le poteau et son visage sculpté, deux ailes, une coiffe.
-static func _totem(s: Sculpt, c: Color, both_ways: bool) -> void:
+static func _totem(s: Sculpt, c: Color, all_around: bool) -> void:
 	var y := Vector3.UP
 	var dark := c.darkened(0.45)
 	var eye := Color(WICK, Sculpt.GLOW)
@@ -498,18 +498,23 @@ static func _totem(s: Sculpt, c: Color, both_ways: bool) -> void:
 	for x: float in [-1.0, 1.0]:
 		s.piece()
 		s.block(Sculpt.place(Vector3(x * 0.33, 0.05, 0.0), 0.0, 0.0, x * 0.42), Vector3(0.30, 0.15, 0.07), 0.025, c.lightened(0.15), c.darkened(0.08), dark)
-	# Posé, il regarde devant et derrière : on le reconnaît d'où qu'on arrive.
-	for z: float in [1.0, -1.0] if both_ways else [1.0]:
-		var yaw := 0.0 if z > 0.0 else PI
+	# Posé, un visage de chaque côté : on le reconnaît d'où qu'on arrive. Sur les flancs,
+	# le bras est le nez.
+	for quarter: int in [0, 2, 1, 3] if all_around else [0]:
+		var yaw := PI * 0.5 * quarter
+		var side := Basis(y, yaw)
+		var front := quarter % 2 == 0
+		var turn := func(r: Vector3) -> Vector3: return r if front else Vector3(r.z, r.y, r.x)
 		for x: float in [-1.0, 1.0]:
 			s.piece()
-			s.ball(Vector3(x * 0.092, 0.08, z * 0.20), Vector3(0.055, 0.062, 0.03), eye, eye, 1)
+			s.ball(side * Vector3(x * 0.092, 0.08, 0.20), turn.call(Vector3(0.055, 0.062, 0.03)), eye, eye, 1)
 			s.piece()
-			s.ball(Vector3(x * 0.088, 0.075, z * 0.232), Vector3(0.026, 0.032, 0.014), dark.darkened(0.4), dark.darkened(0.4), 0)
+			s.ball(side * Vector3(x * 0.088, 0.075, 0.232), turn.call(Vector3(0.026, 0.032, 0.014)), dark.darkened(0.4), dark.darkened(0.4), 0)
+		if front:
+			s.piece()
+			s.block(Sculpt.place(side * Vector3(0.0, -0.06, 0.225), yaw, 0.35), Vector3(0.075, 0.13, 0.08), 0.02, c.lightened(0.2), c.darkened(0.12), dark)
 		s.piece()
-		s.block(Sculpt.place(Vector3(0.0, -0.06, z * 0.225), yaw, 0.35), Vector3(0.075, 0.13, 0.08), 0.02, c.lightened(0.2), c.darkened(0.12), dark)
-		s.piece()
-		s.block(Sculpt.place(Vector3(0.0, -0.21, z * 0.21), yaw), Vector3(0.20, 0.045, 0.03), 0.01, dark, dark, dark)
+		s.block(Sculpt.place(side * Vector3(0.0, -0.21, 0.21), yaw), Vector3(0.20, 0.045, 0.03), 0.01, dark, dark, dark)
 
 
 ## Sans forme à lui (bloc inconnu, réservé, d'un pack) : un bloc aux bords ronds,

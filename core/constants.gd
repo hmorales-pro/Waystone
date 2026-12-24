@@ -400,7 +400,7 @@ const BASE_RESPAWN_SEARCH := 3
 ## nouveaux venus ne doivent jamais apparaître dans la zone de quelqu'un.
 const BASE_SPAWN_CLEARANCE := 16
 ## Hauteur (au-dessus du totem) de l'étiquette affichant le nom de la base.
-const BASE_LABEL_HEIGHT := 2.2
+const BASE_LABEL_HEIGHT := 2.6
 ## Elle garde la même taille à l'écran, celle du pseudo des autres joueurs. Tout près
 ## (blocs), elle s'efface : on est chez soi, on le sait. Très loin aussi : la carte
 ## montre où est la base.
@@ -1637,7 +1637,7 @@ const NOTIFICATION_WIDTH := 390.0
 ## Marge de l'interface par rapport aux bords de l'écran (px).
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
-const HINT_BOTTOM_OFFSET := 172.0
+const HINT_BOTTOM_OFFSET := 180.0
 ## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
 ## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
 const HINT_THIRD_PERSON_TOP := 0.12

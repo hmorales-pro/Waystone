@@ -473,6 +473,7 @@ func receive_base(data: Dictionary) -> void:
 		label.outline_size = WS.REMOTE_LABEL_FONT_SIZE / 4
 		UiStyle.world_sign(label)
 		label.no_depth_test = false
+		label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM # de loin, il grandit vers le ciel
 		bases_root.add_child(label)
 		_base_labels[id] = label
 	label.text = base_sign(bases[id]["name"], bases[id]["owner_name"])

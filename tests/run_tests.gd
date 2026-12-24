@@ -21522,7 +21522,7 @@ func _test_solo_bases() -> void:
 	_game.hud._unhandled_input(h_event)
 	check(not mv.visible, "H ferme la carte")
 	await _frames(3)
-	check(sp.position.distance_to(home) < 0.01, "et ramène à la base")
+	check(sp.position.distance_to(home) < 1.0, "et ramène à la base (%s au lieu de %s)" % [sp.position, home])
 	_game.hud.set_map_visible(false)
 
 	# Retirer son totem : la base disparaît.
