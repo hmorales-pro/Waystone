@@ -3,6 +3,7 @@
 // À inclure : #include "res://client/allure/commun.gdshaderinc"
 
 global uniform vec4 allure_vent;     // xy : direction (x, z) unitaire ; z : force 0 à 1 ; w : phase (avance avec le temps)
+global uniform vec4 allure_vent_lieu; // le vent tourne : xy, voir al_long et al_travers ; zw : chemin fait par l'air (x, z), dans le temps de la phase
 global uniform vec4 allure_heure;    // x : heure 0 à 1 (0,25 lever, 0,5 midi, 0,75 coucher) ; y : jour ; z : nuit ; w : crépuscule (0 à 1)
 global uniform vec4 allure_soleil;   // xyz : vers l'astre qui éclaire (soleil, ou lune la nuit) ; w : énergie du soleil
 global uniform vec4 allure_joueur;   // xyz : pieds du joueur local ; w : 1 s'il est là
@@ -65,10 +66,20 @@ vec2 al_pierre(vec3 p) {
 	return r;
 }
 
+// Distance de `p` (x, z) le long du vent, et en travers : pour ce qui traverse le
+// pays avec lui. À partir du joueur, sinon tout glisserait quand le vent tourne, et
+// d'autant plus vite qu'on est loin de l'origine du monde.
+float al_long(vec2 p) {
+	return dot(p, allure_vent.xy) + allure_vent_lieu.x;
+}
+float al_travers(vec2 p) {
+	return dot(p, vec2(-allure_vent.y, allure_vent.x)) + allure_vent_lieu.y;
+}
+
 // Vent en `p` : déplacement (x, z) d'une pointe souple, de l'ordre de ±1, déjà
 // multiplié par la force. Les rafales traversent le pays dans le sens du vent.
 vec2 al_vent(vec3 p) {
-	float long_ = dot(p.xz, allure_vent.xy);
+	float long_ = al_long(p.xz);
 	float t = allure_vent.w;
 	float rafale = 0.55 + 0.45 * sin(long_ * 0.11 - t * 0.9 + al_bruit(p.xz * 0.05) * 4.0);
 	float frisson = sin(long_ * 0.9 - t * 3.1 + p.x * 0.7) * 0.35 + sin(p.z * 1.3 - t * 2.3) * 0.2;

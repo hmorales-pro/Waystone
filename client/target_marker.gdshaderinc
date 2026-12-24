@@ -24,7 +24,7 @@ varying vec3 at;
 
 void vertex() {
 	kind = UV2;
-	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	at = VERTEX; // du bloc, pas du monde : le grain ne coule pas sur un radeau qui avance
 	vec3 p = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 to_eye = normalize(-p);
 	width = half_width;

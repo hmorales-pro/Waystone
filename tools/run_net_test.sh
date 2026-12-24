@@ -56,6 +56,8 @@ other_version() {
 # Relief chez l'un, cubes chez l'autre, chacun son tour.
 client_relief=0 scenario "1 Balade" "" . .
 host_relief=0 scenario "2 Voyage" "voyage_" . .
+# Jalon 11 : le radeau devenu maison, son passager, son retour à bord.
+host_relief=1 client_relief=1 scenario "5 radeau" "raft_" . .
 
 # Deux versions du jeu : chacune est l'hôte à son tour.
 version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"

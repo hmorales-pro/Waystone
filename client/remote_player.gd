@@ -55,6 +55,9 @@ var _local_pos := Vector3.ZERO
 ## Radeau à sa barre : dernier cap vu, virage lissé.
 var _helm: Raft
 var _helm_last_yaw := 0.0
+## Radeau où il est couché, et son cap à l'image d'avant.
+var _bed_raft: Raft = null
+var _bed_yaw := 0.0
 var _turn := 0.0
 var _far := false
 var _shadow := true
@@ -147,16 +150,14 @@ func set_state(state: Array) -> void:
 	_probe_valid = false
 
 
-## Radeau affiché sur le pont duquel l'état `state` le place (6e et 7e
-## valeurs, vérifiées), ou null.
+## Radeau affiché à bord duquel l'état `state` le place (6e et 7e valeurs,
+## vérifiées), ou null.
 func _carrier_of(state: Array) -> Raft:
 	if state.size() < 7 or not state[5] is int or not state[6] is Vector3:
 		return null
 	var id: int = state[5]
-	if id == 0 or not Raft.deck_contains(state[6]):
-		return null
-	var raft: Raft = rafts.get(id)
-	return raft if is_instance_valid(raft) else null
+	var raft: Raft = rafts.get(id) if id != 0 else null
+	return raft if is_instance_valid(raft) and raft.carries(state[6]) else null
 
 
 func _add_sample(p: Vector3) -> void:
@@ -292,6 +293,13 @@ func _process(delta: float) -> void:
 			yaw_rate = angle_difference(_helm_last_yaw, helm.global_rotation.y) / delta
 		_helm_last_yaw = helm.global_rotation.y
 	_helm = helm
+	# Couché à bord, il tourne avec son lit.
+	var bed := _carrier if avatar.current_loop_emote() == WS.REST_EMOTE else null
+	if bed != null:
+		if bed == _bed_raft:
+			avatar.turn_body_by(angle_difference(_bed_yaw, bed.global_rotation.y))
+		_bed_yaw = bed.global_rotation.y
+	_bed_raft = bed
 	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), k)
 	if helm == null and _carrier == null:
 		_probe(position)
@@ -379,7 +387,7 @@ func _probe(p: Vector3) -> void:
 	var on_raft := false
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
-		on_raft = on_raft or is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * p)
+		on_raft = on_raft or is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * p, raft.shape)
 	if not _probe_valid or center != _probe_center or box != _probe_box or water_y != _probe_water_y:
 		_probe_valid = true
 		_probe_center = center

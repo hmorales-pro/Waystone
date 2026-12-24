@@ -209,6 +209,17 @@ const STARGAZE_ARM := Vector3(2.7, 0.0, 0.6)
 const STARGAZE_ELBOW := 2.25
 const STARGAZE_KNEE_UP := Vector2(0.8, -1.5)
 const STARGAZE_CHIN := 0.15
+## Se reposer (WS.REST_EMOTE ; Player._lie_down) : couché sur le côté, la tête sur
+## l'oreiller, à droite de son regard d'avant, les genoux ramenés et les mains près du
+## visage : pelotonné ainsi, il tient sur une couchette d'un bloc.
+const REST_ROOT := Vector3(-0.32, -1.13, -0.12) # la hanche sur le matelas (OuvrageMesh.LIT_MATELAS)
+const REST_TURN := Vector3(0.0, PI, PI / 2.0 - 0.10)
+const REST_HIP := Vector2(1.6, 1.75) # jambe du dessous, du dessus
+const REST_KNEE := Vector2(-2.3, -2.2)
+const REST_ARM := Vector2(1.2, 1.5)
+const REST_ELBOW := Vector2(2.0, 1.9)
+const REST_SPINE := -0.40
+const REST_CHIN := -0.28
 ## Respiration des poses en boucle (rad).
 const EMOTE_BREATH := 0.03
 
@@ -518,6 +529,20 @@ static func emote_pose(key: String, t: float, look_pitch: float) -> Dictionary:
 			for side: String in ["l", "r"]:
 				out["shoulder_" + side] = STARGAZE_ARM
 				out["elbow_" + side] = Vector3(STARGAZE_ELBOW, 0.0, 0.0)
+		WS.REST_EMOTE:
+			out["root"] = REST_ROOT
+			out["root_rot"] = REST_TURN
+			out["hips"] = Vector3.ZERO
+			out["spine"] = Vector3(REST_SPINE + EMOTE_BREATH * breath, 0.0, 0.0)
+			out["head"] = Vector3(REST_CHIN, 0.0, 0.0)
+			out["hip_l"] = Vector3(REST_HIP.x, 0.0, 0.0)
+			out["hip_r"] = Vector3(REST_HIP.y, 0.0, 0.0)
+			out["knee_l"] = Vector3(REST_KNEE.x, 0.0, 0.0)
+			out["knee_r"] = Vector3(REST_KNEE.y, 0.0, 0.0)
+			out["shoulder_l"] = Vector3(REST_ARM.x, 0.0, 0.0)
+			out["shoulder_r"] = Vector3(REST_ARM.y, 0.0, 0.0)
+			out["elbow_l"] = Vector3(REST_ELBOW.x, 0.0, 0.0)
+			out["elbow_r"] = Vector3(REST_ELBOW.y, 0.0, 0.0)
 	return out
 
 

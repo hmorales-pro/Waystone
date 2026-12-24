@@ -17,6 +17,9 @@ extends RefCounted
 
 ## Nom donné à --allure=.
 var nom := WS.ALLURE_BASE
+## Vent du moment : vers où il souffle (x, z), long de sa force (Wind.at) ; tenu à jour
+## chaque image par AllureDonnees.
+var vent := Vector2(0.8, 0.6) * Wind.MEAN_FORCE
 ## Figures d'essai de Prechauffe (Passeur, bête), à habiller comme les vraies.
 var exemplaires: Array[Node3D] = []
 var _garde := {}
@@ -83,6 +86,13 @@ func matiere_large() -> Material:
 	return matiere_eau()
 
 
+## La voile d'un radeau (sommets de VoileMesh, forme dans voile.gdshaderinc) ; ses
+## réglages sont ceux de chaque voile (« instance uniform », Raft.blow).
+func matiere_voile() -> Material:
+	return garde("voile", func() -> Material:
+		return matiere(preload("res://client/allure/voile.gdshader")))
+
+
 ## Les arbres entiers, bois et feuillage (COLOR.a : 1 feuillage, 0 bois).
 func matiere_arbre() -> Material:
 	return garde("arbre", func() -> Material:
@@ -108,8 +118,10 @@ func matiere_habillage() -> Material:
 
 
 ## Les ouvrages : planches, poteaux, toits, briques, pierre taillée, lanternes,
-## feux (sommets d'OuvrageMesh).
-func matiere_ouvrage() -> Material:
+## feux (sommets d'OuvrageMesh). `mobile` : à bord d'un radeau, une matière dont
+## les motifs dépendent du lieu les lit dans le repère du radeau, sinon ils
+## glisseraient sur le bois. Celle-ci n'en dépend pas.
+func matiere_ouvrage(_mobile := false) -> Material:
 	return garde("ouvrage", func() -> Material:
 		return matiere(preload("res://client/allure/ouvrage.gdshader"), {"bruit": MidPolyStyle.noise_texture()}))
 
@@ -341,6 +353,7 @@ func densite_brume() -> float:
 	return WS.FOG_DENSITY
 
 
+## Force moyenne du vent dans ce qui bouge (0 à 1) : les heures la font varier.
 func force_vent() -> float:
 	return 0.45
 

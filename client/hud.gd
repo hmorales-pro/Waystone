@@ -41,8 +41,18 @@ var veil: ArrivalVeil
 @onready var hotbar: HotbarStrip = $Hotbar
 @onready var pause_panel: ColorRect = $Pause
 
+## Aide au bord du pont d'un radeau.
+const DECK_EXTEND := "agrandir le pont"
+const DECK_CHOOSE := "prendre des planches, pour agrandir le pont"
+const DECK_NEED := "agrandir le pont : il faut des planches"
+## Aide devant une couchette visée à bord.
+const BUNK_CHOOSE := "{interact} : faire de cette couchette ton chez-toi"
+const BUNK_HOME := "{interact} : t'allonger — ton chez-toi : {go_home} t'y ramène de partout"
+const BUNK_OTHER := "{interact} : t'allonger sur la couchette de %s"
+const BUNK_RESTING := "{move_forward} : te lever"
+## Le totem en main, à bord d'un radeau.
+const TOTEM_ABOARD := "Un totem se pose à terre. À bord, c'est une couchette qui fait ton chez-toi."
 ## Aide devant une bête visée : son nom et la touche.
-## Le totem en main, trop près du départ.
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
 const BEAST_WARY := "%s se méfie de toi"
@@ -63,11 +73,14 @@ var _slot_label_time := 0.0
 var _notifications: VBoxContainer
 ## Pseudo du joueur local (affiché dans les infos de debug).
 var nickname := ""
+## Le vent, à la barre d'un radeau à voile.
+var wind_vane: WindVane
 ## Aide contextuelle au-dessus de la barre de blocs (radeau…).
 var _hint: Label
 ## Bases connues (même dictionnaire que la partie) et base de réapparition.
 var bases: Dictionary = {}
 var home_base_getter: Callable
+var home_raft_getter: Callable
 var base_panel: BasePanel
 var map_view: MapView
 var bag_panel: BagPanel
@@ -252,6 +265,7 @@ func _ready() -> void:
 	_build_day_line()
 	_build_piste_line()
 	_build_keys_line()
+	_build_wind_line()
 	_build_dawn_card()
 	_build_text_card()
 	_build_body_ui()
@@ -277,7 +291,7 @@ func _ready() -> void:
 	_pause_button(doors, "PhotoButton", "Mode photo (%s)" % KeyLabels.of("photo_mode"), func() -> void:
 		close_pause()
 		player.camera_rig.enter_photo())
-	_pause_button(doors.get_parent(), "HomeButton", "Retourner à ma base (%s)" % KeyLabels.of("go_home"), func() -> void:
+	_pause_button(doors.get_parent(), "HomeButton", "Rentrer chez moi (%s)" % KeyLabels.of("go_home"), func() -> void:
 		close_pause()
 		player.go_home())
 	var settings := _pause_group(pause_box)
@@ -698,6 +712,13 @@ func _build_keys_line() -> void:
 	_keys_line.visible = false
 	_keys_line.add_child(UiStyle.label("toutes les touches", UiStyle.WORLD_LABEL))
 	top_left.add_child(_keys_line)
+
+
+## Le vent, sous tout le reste : plus haut, il pousserait la piste contre l'aide de la
+## barre, en haut de l'écran elle aussi à la troisième personne.
+func _build_wind_line() -> void:
+	wind_vane = WindVane.new()
+	top_left.add_child(wind_vane)
 
 
 func _build_dawn_card() -> void:
@@ -1223,6 +1244,10 @@ func _update_day_line(waiting: bool) -> void:
 	if not top_left.visible:
 		return
 	_keys_line.visible = learning_shown and not lessons.finished()
+	var raft := player.driving_raft
+	wind_vane.visible = raft != null and is_instance_valid(raft) and raft.has_sails()
+	if wind_vane.visible:
+		wind_vane.follow(Wind.at(player.world.shape.world_seed, sky.time), raft.global_rotation.y)
 	var minute := DayCycle.total_minutes(sky.time)
 	if minute == _day_line_minute:
 		return
@@ -1245,9 +1270,18 @@ func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
 ## pas d'autre aide (bête, radeau…), jusqu'à ce qu'un bloc soit visé. Ensuite, le
 ## clic dans le vide reste muet.
 func _on_aim_missed(placing: bool) -> void:
-	if learning_shown and hint_text().is_empty() \
-			and not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
-		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, func() -> bool: return player.interaction.target != null)
+	if not learning_shown or not hint_text().is_empty():
+		return
+	if placing and learns_deck() and Blocks.is_deck(player.interaction.held_block()):
+		aim_help.say(BlockInteraction.NO_DECK_TEXT, func() -> bool: return player.interaction.target_raft != null)
+	elif not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
+		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, player.interaction.aims_block)
+
+
+## Vrai à bord d'un radeau où l'on bâtit, tant que l'on n'a encore rien posé sur aucun.
+func learns_deck() -> bool:
+	var raft := player.raft_under()
+	return raft != null and player.is_crew_of(raft) and journal != null and not journal.has(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT)
 
 
 func _update_aim_help(delta: float, waiting: bool) -> void:
@@ -1259,12 +1293,22 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
-## affichée (barre du radeau, totem, pierre, bête). La main vide, on dit
-## comment avoir un bloc à poser, s'il y en a un.
+## affichée (totem, pierre, bête, barre du radeau ; celle-ci ne gêne pas quand on
+## vise le radeau : on y apprend aussi à bâtir). La main vide, on dit comment avoir
+## un bloc à poser, s'il y en a un. Au bord du pont, tant qu'on n'a rien bâti à bord :
+## avec quoi l'agrandir.
 func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
-	if not learning_shown or lessons.finished() or hand.target == null or not hint_text().is_empty():
+	var aboard := hand.target_raft != null and player.driving_raft == null
+	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
+		return out
+	if aboard and learns_deck() and hand.aims_deck_edge():
+		if Blocks.is_deck(hand.held_block()):
+			return [{"keys": ["place_block"], "text": DECK_EXTEND}]
+		var slot := hand.deck_slot()
+		return [{"keys": ["slot_%d" % (slot + 1)] if slot >= 0 else ["toggle_bag"], "text": DECK_CHOOSE if slot >= 0 else DECK_NEED}]
+	if lessons.finished():
 		return out
 	if not lessons.knows(GestureLessons.TAKE) and hand.can_take_target():
 		out.append({"keys": ["break_block"], "text": "prendre"})
@@ -1502,6 +1546,10 @@ func _notification(what: int) -> void:
 ## en mémoire par KeyLabels : rien n'est recalculé d'une image à l'autre).
 func hint_text() -> String:
 	# Touches selon la disposition du clavier (KeyLabels), jamais en dur.
+	if player.veiled:
+		return ""
+	if player.is_resting():
+		return KeyLabels.fill(BUNK_RESTING)
 	if player.driving_raft != null:
 		return KeyLabels.fill("{move_forward} / {move_back} : avancer, reculer — {move_left} / {move_right} : tourner — {interact} : lâcher la barre")
 	var totem := player.targeted_base()
@@ -1515,6 +1563,8 @@ func hint_text() -> String:
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
+	if player.targets_bunk():
+		return bunk_hint(player.interaction.target_raft)
 	if player.nearest_raft() != null:
 		return KeyLabels.fill("{interact} : prendre la barre du radeau")
 	return totem_hint()
@@ -1526,6 +1576,8 @@ func totem_hint() -> String:
 	var hand := player.interaction
 	if hand.get_selected_block() != Blocks.TOTEM or not hand.can_place_at_target():
 		return ""
+	if hand.raft_place != null:
+		return TOTEM_ABOARD
 	var at: Vector3i = hand.target_place
 	if not player.base_at(at.x, at.z).is_empty():
 		return ""
@@ -1554,6 +1606,13 @@ func stone_hint() -> String:
 	if have >= s.amount:
 		return "%s : offrir %d × %s (tu en as %d)" % [interact_key, s.amount, Blocks.get_display_name(id), have]
 	return "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have)
+
+
+## Aide devant la couchette visée à bord de `raft` (après la bête, avant la barre).
+func bunk_hint(raft: Raft) -> String:
+	if not player.is_crew_of(raft):
+		return KeyLabels.fill(BUNK_OTHER) % raft.owner_name
+	return KeyLabels.fill(BUNK_HOME if player.rests_there() else BUNK_CHOOSE)
 
 
 ## Aide devant la bête visée (même ordre que Player.interact : après la
@@ -1640,6 +1699,9 @@ func _debug_text() -> String:
 	var t: Variant = player.interaction.target
 	if t != null:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])
+	elif player.interaction.raft_cell != null:
+		var cell: Vector3i = player.interaction.raft_cell
+		lines.append("Visé à bord : %s (%s)" % [cell, Blocks.get_display_name(player.interaction.target_raft.structure.get_block(cell))])
 	lines.append("Vol : %s (F)%s" % ["oui" if player.flying else "non", " — dans l'eau" if player.in_water else ""])
 	if animal_field != null:
 		lines.append(animal_field.debug_text())

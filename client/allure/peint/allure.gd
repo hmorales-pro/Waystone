@@ -40,9 +40,15 @@ const HEURES := [
 ## Le soleil se lève droit à l'est, à peine au nord : le matin, la forêt ne
 ## couche pas ses ombres sur la plage d'arrivée.
 const SOLEIL_NORD := 0.16
+## Les nuages passent avec le vent (ciel.gdshader) : leur vitesse sur les côtés (rad/s),
+## ce que glisse une image du ciel avant qu'une autre la relève (rad), le temps qu'elles
+## y mettent (rad), et le décalage de l'une à l'autre (rad).
+const DERIVE_NUAGES := 0.0016
+const NUAGES_GLISSE := 0.40
+const NUAGES_RELEVE := 0.10
+const NUAGES_AILLEURS := 2.4
 const ARGILE := Color("938d80") # argile creusée ou posée
 const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre ses pierres
-const DERIVE_NUAGES := 0.0016 # rad par seconde
 const HEURE_APERCU := 0.42 # « Mon Passeur » : une matinée
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
@@ -174,12 +180,23 @@ func matiere_feuilles() -> Material:
 	return matiere_arbre()
 
 
-func matiere_ouvrage() -> Material:
-	return peinte("ouvrage", "ouvrage")
+func matiere_ouvrage(mobile := false) -> Material:
+	if not mobile:
+		return peinte("ouvrage", "ouvrage")
+	# Le même shader : rien de nouveau à préparer pour la carte graphique.
+	_fichiers["ouvrage_mobile"] = "ouvrage"
+	return garde("ouvrage_mobile", func() -> Material:
+		var m: ShaderMaterial = matiere_ouvrage().duplicate()
+		m.set_shader_parameter("mobile", true)
+		return m)
 
 
 func matiere_vitre() -> Material:
 	return peinte("vitre", "vitre")
+
+
+func matiere_voile() -> Material:
+	return peinte("voile", "voile")
 
 
 func pierres_entieres() -> bool:
@@ -699,7 +716,7 @@ func preparer_scene(jeu: Node) -> void:
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage()]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()
@@ -742,12 +759,25 @@ func chaque_image(delta: float) -> void:
 	_derive += delta * DERIVE_NUAGES
 	if absf(_derive - _derive_montree) > 0.0004:
 		_derive_montree = _derive
-		ciel.set_shader_parameter("derive", _derive)
+		var n := nuages_a(_derive)
+		ciel.set_shader_parameter("vent_az", vent.angle())
+		ciel.set_shader_parameter("nappes", n[0])
+		ciel.set_shader_parameter("releve", n[1])
 	_figures()
 	_presences()
 	_flotteurs()
 	_vol()
 	_feux()
+
+
+## Où en sont les nuages après avoir dérivé de `d` rad : glissement et place de l'image
+## du ciel qu'on voit, puis de celle qui la relève (Vector4), et la part de celle-ci. Au
+## moment où elle prend la suite, rien ne saute (testé).
+static func nuages_a(d: float) -> Array:
+	var k := floorf(d / NUAGES_GLISSE + 0.5)
+	var glisse := d - k * NUAGES_GLISSE
+	return [Vector4(glisse, fposmod(k * NUAGES_AILLEURS, TAU), glisse - NUAGES_GLISSE, fposmod((k + 1.0) * NUAGES_AILLEURS, TAU)),
+		smoothstep(NUAGES_GLISSE * 0.5 - NUAGES_RELEVE, NUAGES_GLISSE * 0.5, glisse)]
 
 
 ## Part allumée des feux et des lanternes à l'heure `t` : dès la fin de
@@ -766,18 +796,19 @@ func _feux() -> void:
 	var b: BlockLights = _jeu.block_lights
 	var part := soir(_jeu.sky.time)
 	var t := Time.get_ticks_msec() * 0.001
-	for i in b._lights.size():
-		if i >= b._sources.size():
-			break
+	var sources := b.lit_sources()
+	for i in sources.size():
 		var l := b._lights[i]
-		var id: int = _jeu.world.edits.get_block(b._sources[i])
+		var id := sources[i].id
+		var feu := id == Blocks.CAMPFIRE
+		if i < b._halos.size():
+			b._halos[i].position.y = {Blocks.CAMPFIRE: -0.35, Blocks.LANTERN: -0.2}.get(id, 0.0) # la lueur, elle, reste sur la flamme
 		if id != Blocks.CAMPFIRE and id != Blocks.LANTERN:
 			continue
-		var feu := id == Blocks.CAMPFIRE
 		l.visible = part > 0.01
 		l.light_color = Color("ff9038") if feu else Color("ffb45c")
 		l.omni_range = 15.0 if feu else 9.0
-		l.position = Vector3(b._sources[i]) + Vector3(0.5, 1.15 if feu else 0.6, 0.5)
+		l.position = sources[i].place(Vector3(0.5, 1.15 if feu else 0.6, 0.5))
 		# Le feu respire : à peine, jamais un clignotement.
 		var souffle := 1.0 + (0.07 * sin(t * 5.3 + i) + 0.05 * sin(t * 8.9 + i * 2.0) if feu else 0.0)
 		l.light_energy = b._base_energy[i] * part * lerpf(2.05 if feu else 1.25, 1.30 if feu else 0.62, _jeu.sky.daylight) * souffle
@@ -815,6 +846,8 @@ func _flotteurs() -> void:
 		return
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
+	var coins := PackedVector4Array()
+	var rangs := PackedInt32Array()
 	var ici: Vector3 = _jeu.local_player.global_position
 	var proches: Array = _jeu.rafts.values().filter(func(n: Node3D) -> bool: return n.global_position.distance_to(ici) < 90.0)
 	proches.sort_custom(func(a: Node3D, b: Node3D) -> bool: return a.global_position.distance_squared_to(ici) < b.global_position.distance_squared_to(ici))
@@ -825,9 +858,14 @@ func _flotteurs() -> void:
 		var dt := maxf(_jeu.get_process_delta_time(), 0.001)
 		var vite: float = lerpf(n.get_meta("vite", 0.0), minf(Vector2(p.x - avant.x, p.z - avant.z).length() / dt, 8.0), 0.08)
 		n.set_meta("avant", p)
-		n.set_meta("vite", vite)
-		r.append(Vector4(p.x, p.z, cos(cap), sin(cap)))
-		tailles.append(Vector4(WS.RAFT_WIDTH * 0.5, WS.RAFT_LENGTH * 0.5, vite, 1.0))
+		n.set_meta("vite", vite if vite > 0.01 else 0.0)
+		var pont := (n as Raft).shape.deck
+		var milieu := n.global_transform * Vector3(pont.get_center().x, 0.0, pont.get_center().y)
+		r.append(Vector4(milieu.x, milieu.z, cos(cap), sin(cap)))
+		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite if vite > 0.01 else 0.0, 1.0))
+		var coin := RaftShape.point(Vector2i(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MIN.z) * RaftShape.STEPS) - pont.get_center()
+		coins.append(Vector4(coin.x, coin.y, 0.0, 0.0))
+		rangs.append_array((n as Raft).shape.deck_rows)
 	var perches := PackedVector4Array()
 	var mer := WS.SEA_LEVEL + 0.0
 	var gens: Array = [_jeu.local_player.avatar]
@@ -846,15 +884,20 @@ func _flotteurs() -> void:
 	var n_p := perches.size()
 	var eau: ShaderMaterial = matiere_eau()
 	var sol: ShaderMaterial = matiere_relief()
-	if n_r == 0 and n_p == 0 and int(eau.get_meta("flotteurs", 0)) == 0:
+	var montre := [r, tailles, coins, rangs, perches] # un radeau amarré ne redit rien
+	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):
 		return
-	eau.set_meta("flotteurs", n_r + n_p)
+	eau.set_meta("flotteurs", montre.map(func(a: Variant) -> Variant: return a.duplicate()))
 	r.resize(4)
 	tailles.resize(4)
+	coins.resize(4)
+	rangs.resize(4 * (WS.RAFT_GRID_MAX.z - WS.RAFT_GRID_MIN.z + 1))
 	perches.resize(4)
 	for m: ShaderMaterial in [eau, sol]: # tiré au bord, il pose aussi son ombre sur le sable
 		m.set_shader_parameter("radeaux", r)
 		m.set_shader_parameter("radeaux_taille", tailles)
+		m.set_shader_parameter("radeaux_coin", coins)
+		m.set_shader_parameter("radeaux_rangs", rangs)
 		m.set_shader_parameter("nombre_radeaux", n_r)
 	eau.set_shader_parameter("perches", perches)
 	eau.set_shader_parameter("nombre_perches", n_p)

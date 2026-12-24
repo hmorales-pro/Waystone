@@ -35,6 +35,9 @@ const LIST := [
 	{"key": "felt", "in": {"waystone:fleece": 2}, "out": Blocks.FELT, "n": 2, "station": STATION_BENCH},
 	{"key": "shell_mosaic", "in": {"waystone:crab_shell": 2, Blocks.CUT_STONE: 2}, "out": Blocks.SHELL_MOSAIC, "n": 4,
 		"station": STATION_BENCH},
+	# Pour vivre à bord de son radeau (jalon 11), à l'établi.
+	{"key": "bunk", "in": {Blocks.LEAVES: 2, Blocks.PLANKS: 4}, "out": Blocks.BUNK, "n": 1, "station": STATION_BENCH},
+	{"key": "sail", "in": {"waystone:fleece": 3, Blocks.LOG: 3}, "out": Blocks.SAIL, "n": 1, "station": STATION_BENCH},
 	# Outils facultatifs (jalon 10), à l'établi : un bois de mue chacun.
 	{"key": "axe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 1, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1,
 		"station": STATION_BENCH},
@@ -183,13 +186,22 @@ static func apply(inv: Inventory, r: Dictionary, times: int) -> bool:
 ## WS.CRAFT_STATION_REACH autour du bloc des yeux) ; toujours vrai sans poste,
 ## jamais pour un poste inconnu. Les postes sont toujours des blocs posés par
 ## des joueurs (établi, totem, feu de camp) : on ne regarde que les
-## modifications (`edits`).
+## modifications (`edits`). Ceux d'un radeau : station_aboard.
 static func station_near(edits: ChunkEdits, eye: Vector3, station: String) -> bool:
-	if station == STATION_NONE:
-		return true
+	return station == STATION_NONE \
+		or not edits.find_blocks_near(Vector3i(eye.floor()), WS.CRAFT_STATION_REACH, _station_blocks(station)).is_empty()
+
+
+## De même pour un poste posé à bord du radeau de forme `shape`, les yeux `eye` dans
+## son repère : on y fabrique du pont comme de la rive où il est amarré.
+static func station_aboard(shape: RaftShape, eye: Vector3, station: String) -> bool:
+	return station == STATION_NONE or shape.has_block_near(eye, WS.CRAFT_STATION_REACH, _station_blocks(station))
+
+
+static func _station_blocks(station: String) -> Array[int]:
 	var ids: Array[int] = []
 	ids.assign(STATIONS.get(station, []))
-	return not edits.find_blocks_near(Vector3i(eye.floor()), WS.CRAFT_STATION_REACH, ids).is_empty()
+	return ids
 
 
 ## Clés des recettes dont on a les ingrédients (au moins une fabrication), sans

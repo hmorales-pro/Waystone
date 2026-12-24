@@ -12,7 +12,9 @@ extends SceneTree
 ## l'hôte doit voir. Enfin le client se déconnecte et revient : il doit
 ## retrouver son inventaire (même pseudo et même jeton). L'hôte appelle aussi
 ## un radeau avant l'arrivée du client puis le fait naviguer : le client doit le
-## voir à son arrivée, puis le voir bouger. Bases : l'hôte fonde la sienne et
+## voir à son arrivée, puis le voir bouger. Il l'a agrandi : le client le reçoit
+## entier, y pose et y reprend un bloc (il est invité), mais pas sur le radeau d'une
+## inconnue (refus dit), et redemande un radeau dont il a manqué un bloc. Bases : l'hôte fonde la sienne et
 ## y invite le client ; le client fonde la sienne, y rentre (H) et la retrouve
 ## après reconnexion. Barre de blocs : le client envoie une barre mal formée
 ## (request_set_hotbar) ; l'hôte la sauvegarde rendue valide, et le client la
@@ -82,6 +84,12 @@ extends SceneTree
 ## (receive_fainted), forces à 6, sac intact, étape du carnet ; l'hôte voit
 ## l'évanouissement de ce client. Chaque chute est envoyée une seule fois : vue
 ## par le serveur et pas comptée, c'est un échec.
+## Jalon 11, troisième scénario (--role=raft_host / raft_client, monde
+## __test_reseau_radeau) : le radeau de l'hôte, devenu une cabane, navigue à 10
+## blocs/s ; le client marche et saute à bord, et l'hôte le voit là où il est, à un
+## demi-bloc près, dans le repère du radeau (le client écrit sa place dans RIDE_FILE).
+## Puis le client part sans descendre ; le radeau va plus loin ; il revient, à bord, à la
+## même place, et le client voit à travers la reconnexion les blocs du radeau.
 ## Deux versions du jeu (--role=version_host / version_client --hote=N
 ## --invite=N, monde __test_reseau_version) : l'un des deux processus joue une
 ## copie du jeu au protocole d'après, avec un message de plus, rangé en premier,
@@ -111,6 +119,7 @@ const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
 const WORLD_VERSION := "__test_reseau_version"
+const WORLD_RAFT := "__test_reseau_radeau"
 ## Message de plus de la copie au protocole d'après, et la phrase attendue.
 const EXTRA_MESSAGE := &"aaa_essai"
 const VERSION_REFUSAL := "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour."
@@ -139,6 +148,12 @@ const SCENARIO_MAX_SECONDS := 600.0
 const FAKE_DRIVER := 4242
 ## Premier trajet du radeau, puis va-et-vient de deux fois cette durée (ms).
 const RAFT_DRIVE_MS := 2000
+## Ce que l'hôte bâtit à bord de son radeau avant l'arrivée du client (jalon 11) :
+## une planche de plus au pont, et un mur dessus.
+const RAFT_BUILT := {Vector3i(-1, 0, 1): Blocks.PLANKS, Vector3i(-1, 1, 1): Blocks.PLANKS}
+## La case où le client, invité, pose une planche puis la reprend.
+const RAFT_GUEST_CELL := Vector3i(-1, 0, 2)
+const STRANGER_NICK := "Zoé" # absente ; son radeau, lui, est là
 ## Barre envoyée par le client : totem hors de sa case, doublon, id inconnu.
 const SENT_HOTBAR: Array[int] = [Blocks.SAND, Blocks.TOTEM, Blocks.SAND, 999, Blocks.CLAY, Blocks.LOG]
 ## Troncs donnés par l'hôte au client (il en fait une fois des planches).
@@ -209,6 +224,23 @@ const BEASTS_SETTLE := 2.0
 const BEASTS_GAP_MAX := 1.0
 const BEASTS_LEAVE := 250.0
 const UNKNOWN_EMOTE := "waystone:inexistante"
+## Radeau en route : ce que le client écrit (ses places à bord, à quelle heure), et le
+## signal de l'hôte (« reviens »). Vitesse, durée de la promenade à bord (s), retard
+## qu'on laisse à l'image de l'hôte (s), écart toléré (blocs), et ce que le radeau
+## parcourt sans lui.
+const RIDE_FILE := "user://__test_reseau_a_bord.json"
+const RIDE_BACK_FILE := "user://__test_reseau_a_bord_reviens.json"
+const RIDE_SPEED := 10.0
+const RIDE_SECONDS := 6.0
+const RIDE_LATE := 0.5
+const RIDE_GAP := 0.5
+const RIDE_AWAY := 40.0
+const RIDE_WATER := 170.0
+const RIDE_SPOT := Vector3(0.0, 1.05, 0.8)
+## Tour du pont que fait le passager (x, z, repère du radeau), et à quelle distance un
+## coin est atteint.
+const RIDE_WALK: Array[Vector2] = [Vector2(-0.9, -0.1), Vector2(-0.9, 0.8), Vector2(0.1, 0.8), Vector2(0.1, -0.1)]
+const RIDE_CORNER := 0.25
 
 var _role := ""
 ## Deux versions du jeu : protocole de l'hôte, protocole du client.
@@ -220,6 +252,7 @@ var _session: Node
 var _game: Node
 ## Vrai une fois que le barreur simulé de l'hôte a fini.
 var _raft_drive_done := false
+var _raft_guest_done := false # la planche du client vue posée, puis reprise
 ## Messages du HUD apparus depuis le début de la partie en cours, dans
 ## l'ordre (un nouveau message, ou le texte changé d'un message affiché :
 ## entrées du carnet regroupées), relevés à chaque image : un message
@@ -343,12 +376,16 @@ func _run() -> void:
 		await _run_voyage_host()
 	elif _role == "voyage_client":
 		await _run_voyage_client()
+	elif _role == "raft_host":
+		await _run_raft_host()
+	elif _role == "raft_client":
+		await _run_raft_client()
 	elif _role == "version_host":
 		await _run_version_host()
 	elif _role == "version_client":
 		await _run_version_client()
 	else:
-		_fail("--role=host, client, voyage_host, voyage_client, version_host ou version_client attendu")
+		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, version_host ou version_client attendu")
 
 
 func _start_game() -> Player:
@@ -456,6 +493,8 @@ func _run_host() -> void:
 	if raft_id == 0:
 		return _fail("l'hôte n'a pas pu appeler de radeau")
 	_log("radeau %d appelé" % raft_id)
+	if not _build_host_raft(raft_id):
+		return
 	var host_base_id := _found_host_base(player)
 	if host_base_id == 0:
 		return _fail("l'hôte n'a pas pu fonder de base")
@@ -488,6 +527,8 @@ func _run_host() -> void:
 	# Un barreur simulé fait aller et venir le radeau, en parallèle de la
 	# suite, jusqu'à ce que le client l'ait vu (il casse son bloc après).
 	_drive_host_raft(raft_id)
+	_watch_guest_aboard(raft_id)
+	_place_stranger_raft()
 
 	var theirs := client_target(world.shape)
 	t0 = Time.get_ticks_msec()
@@ -738,7 +779,7 @@ func _run_host() -> void:
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	while not _raft_drive_done:
+	while not _raft_drive_done or not _raft_guest_done:
 		await process_frame
 	_log("RÉUSSI")
 	_game.free()
@@ -842,11 +883,14 @@ func _run_client() -> void:
 	_log("le client salue, puis envoie une émote inconnue")
 
 	# Le radeau de l'hôte, reçu à l'arrivée, puis qui avance.
-	if _game.rafts.size() != 1:
-		return _fail("le client devrait voir 1 radeau, il en voit %d" % _game.rafts.size())
-	var raft: Raft = _game.rafts.values()[0]
-	if raft.owner_name != HOST_NICK:
-		return _fail("radeau au nom de « %s »" % raft.owner_name)
+	var raft := _raft_named(HOST_NICK)
+	if raft == null:
+		return _fail("le client devrait voir le radeau de l'hôte (%s)" % [_game.rafts])
+	var built := RaftShape.original().cells.duplicate()
+	built.merge(RAFT_BUILT)
+	if raft.shape.cells != built or raft.revision < RAFT_BUILT.size():
+		return _fail("radeau reçu à l'arrivée sans ce que l'hôte y a bâti : %s, révision %d" % [raft.shape.cells, raft.revision])
+	_log("le radeau agrandi de l'hôte est là à l'arrivée : %d blocs, révision %d" % [built.size(), raft.revision])
 	var raft_seen := raft.global_position
 	t0 = Time.get_ticks_msec()
 	while raft.global_position.distance_to(raft_seen) < 2.0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -1046,6 +1090,8 @@ func _run_client() -> void:
 	if not await _client_gleans(player):
 		return
 	if not await _client_fells(player):
+		return
+	if not await _client_builds_aboard(player):
 		return
 	# Pas de base près du point de départ : le client s'éloigne vers l'ouest
 	# (la base de l'hôte est à l'est), jusqu'à la terre ferme, hors de portée
@@ -1378,7 +1424,11 @@ func _client_fells(player: Player) -> bool:
 # --- Bêtes (jalon 10) ------------------------------------------------------------------
 
 func _remove_beasts_file() -> void:
-	for path: String in [BEASTS_FILE, TOUCH_FILE, WALK_FILE, WALK_GO_FILE, FEED_FILE]:
+	_remove_files([BEASTS_FILE, TOUCH_FILE, WALK_FILE, WALK_GO_FILE, FEED_FILE])
+
+
+func _remove_files(paths: Array) -> void:
+	for path: String in paths:
 		for file: String in [path, path + ".tmp"]:
 			if FileAccess.file_exists(file):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
@@ -1780,7 +1830,8 @@ func _host_touch(player: Player, guest: ServerPlayer, near: Array[AnimalKeeper.B
 	_teleport_host(player, spots[1])
 	var v := field.view_of(b.net_id, b.generation)
 	if v == null or not await _aim_at_beast(player, v) or not v.has_gift():
-		_fail("l'hôte ne vise pas la bête %s, ou n'y voit pas son présent" % b.key)
+		_fail("l'hôte ne vise pas la bête %s (il vise %s), ou n'y voit pas son présent (%s)" % [b.key, player.interaction.beast(),
+			v != null and is_instance_valid(v) and v.has_gift()])
 		return null
 	had = host_sp.inventory.get_item(item)
 	player.interact()
@@ -2077,6 +2128,238 @@ func _run_voyage_host() -> void:
 	_session.stop()
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_VOYAGE))
 	quit(0)
+
+
+## Le radeau devenu maison, en route, avec un passager (jalon 11).
+func _run_raft_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
+	_remove_files([RIDE_FILE, RIDE_BACK_FILE])
+	if _session.start_host(WORLD_RAFT, SEED, PORT) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	var server: GameServer = _game.server
+	server.animal_keeper.frozen = true
+	var course := _long_water(server.vehicles)
+	if course.is_empty():
+		return _fail("pas %d blocs d'eau d'affilée dans ce monde" % RIDE_WATER)
+	player.flying = true
+	_teleport_host(player, course[0] + Vector3(0, 4, 4))
+	if server.handle_summon_raft(WS.SERVER_PEER_ID, course[0], course[1]) != "":
+		return _fail("l'hôte n'a pas pu appeler son radeau")
+	var r: VehicleManager.RaftData = server.vehicles.raft_of_owner(server.get_player(WS.SERVER_PEER_ID).key)
+	for x in 3:
+		for y in [1, 2]:
+			server._set_raft_block(r, Vector3i(x, y, 0), Blocks.PLANKS)
+	server._set_raft_block(r, Vector3i(-1, 0, 1), Blocks.PLANKS)
+	server._set_raft_block(r, Vector3i(-1, 1, 1), Blocks.BUNK)
+	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
+	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
+	_log(CLIENT_AWAITED)
+	var guest := await _guest_aboard(r)
+	if guest == null:
+		return _fail("le client n'est pas monté à bord")
+	_log("le client est à bord, en %s" % guest.raft_local)
+	# En route : on relève où l'hôte voit son passager, dans le repère du radeau.
+	r.max_speed = RIDE_SPEED - Wind.sail_boost(1, Wind.favor(server.vehicles.wind, r.yaw))
+	var raft: Raft = _game.rafts[r.id]
+	var seen: Array = []
+	var start := r.position
+	var t0 := Time.get_ticks_msec()
+	while not FileAccess.file_exists(RIDE_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		_steer(r)
+		await process_frame
+		var other: RemotePlayer = _game.remote_players.get(guest.peer_id)
+		if other != null:
+			seen.append([Time.get_unix_time_from_system(), raft.global_transform.affine_inverse() * other.global_position])
+	if not FileAccess.file_exists(RIDE_FILE):
+		return _fail("le client n'a pas dit où il était à bord")
+	var ride: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RIDE_FILE))
+	var gap := _ride_gap(ride["places"], seen)
+	if r.speed < RIDE_SPEED - 0.5 or gap[1] < 20 or gap[0] > RIDE_GAP or not ride["jumped"] or ride["walked"] < 1.0:
+		return _fail("passager : vu à %.2f bloc(s) près sur %d places (vitesse %.1f, marché %.1f, sauté %s)"
+			% [gap[0], gap[1], r.speed, ride["walked"], ride["jumped"]])
+	# Le serveur n'a rien dit du vent : le passager trouve le même.
+	var apart := absf(server.vehicles.wind.angle_to(Vector2(ride["wind"][0], ride["wind"][1])))
+	if not ride["sail"] or apart > 0.05:
+		return _fail("voile : gonflée chez le passager %s, vents à %.3f rad l'un de l'autre" % [ride["sail"], apart])
+	_log("à %.0f blocs/s, le passager marche et saute ; l'hôte le voit à %.2f bloc près (%d places)" % [r.speed, gap[0], gap[1]])
+	# Il part sans descendre ; le radeau continue.
+	t0 = Time.get_ticks_msec()
+	while server.players.size() > 1 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		_steer(r)
+		await process_frame
+	var local := guest.raft_local
+	var left_at := r.position
+	while r.position.distance_to(left_at) < RIDE_AWAY and r.position.distance_to(start) < RIDE_WATER - 20.0:
+		_steer(r)
+		await process_frame
+	server.vehicles.stop_driving(FAKE_DRIVER)
+	if guest.raft_owner != r.owner_key or r.position.distance_to(left_at) < RIDE_AWAY * 0.5:
+		return _fail("le client est parti de « %s », le radeau n'a fait que %.0f blocs" % [guest.raft_owner, r.position.distance_to(left_at)])
+	_log("parti sans descendre, en %s ; le radeau est %.0f blocs plus loin" % [local, r.position.distance_to(left_at)])
+	_tell(RIDE_BACK_FILE, {"x": local.x, "y": local.y, "z": local.z})
+	var back := await _guest_aboard(r)
+	if back == null or back.raft_local.distance_to(local) > RIDE_GAP:
+		return _fail("revenu ailleurs qu'à bord : %s" % [back.raft_local if back != null else null])
+	_log("revenu à bord, en %s" % back.raft_local)
+	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
+	t0 = Time.get_ticks_msec()
+	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	_log("radeau : RÉUSSI")
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
+	_remove_files([RIDE_FILE, RIDE_BACK_FILE])
+	quit(0)
+
+
+## Le barreur simulé de l'hôte : tout droit.
+func _steer(r: VehicleManager.RaftData) -> void:
+	r.driver_peer = FAKE_DRIVER
+	_game.server.vehicles.set_input(FAKE_DRIVER, 1.0, 0.0, Time.get_ticks_msec())
+
+
+## Le client une fois debout à bord de `r`, d'après ses propres rapports ; null au
+## bout de TIMEOUT_MS.
+func _guest_aboard(r: VehicleManager.RaftData) -> ServerPlayer:
+	var server: GameServer = _game.server
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		for id: int in server.players:
+			var p: ServerPlayer = server.players[id]
+			if id != WS.SERVER_PEER_ID and p.raft_id == r.id and not p.waits_aboard and r.shape.stands(p.raft_local):
+				return p
+		await process_frame
+	return null
+
+
+## Le plus grand écart entre les places `told` par le passager ([heure, x, y, z]) et
+## celles où l'hôte l'a vu (`seen` : [heure, place]) dans la demi-seconde qui suit, et
+## combien de places ont pu être comparées.
+func _ride_gap(told: Array, seen: Array) -> Array:
+	var worst := 0.0
+	var n := 0
+	for place: Array in told:
+		var at := Vector3(place[1], place[2], place[3])
+		var best := INF
+		for s: Array in seen:
+			if s[0] >= place[0] and s[0] <= place[0] + RIDE_LATE:
+				best = minf(best, (s[1] as Vector3).distance_to(at))
+		if best < INF:
+			worst = maxf(worst, best)
+			n += 1
+	return [worst, n]
+
+
+## Un départ et un cap d'où l'on peut naviguer RIDE_WATER blocs tout droit, sans rien
+## rencontrer à dix blocs de part et d'autre : [place, cap], ou [].
+func _long_water(vm: VehicleManager) -> Array:
+	var from: Vector3 = _game.world.shape.find_spawn_point()
+	for ring in range(0, WS.WORLD_SIZE / 2, 32):
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+			var at := Vector3(floorf(from.x) + 0.5 + d.x * ring, Raft.float_height(), floorf(from.z) + 0.5 + d.y * ring)
+			for i in 8:
+				var yaw := TAU * i / 8.0
+				var ahead := Raft.forward_of(yaw)
+				var side := Vector3(-ahead.z, 0.0, ahead.x)
+				var free := true
+				for step in range(-8, int(RIDE_WATER) + 8, 4):
+					for off in [-10.0, 0.0, 10.0]:
+						free = free and vm.can_float_at(at + ahead * step + side * off, yaw)
+					if not free:
+						break
+				if free:
+					return [at, yaw]
+	return []
+
+
+func _run_raft_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (radeau)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (radeau)")
+	var raft := _raft_named(HOST_NICK)
+	if raft == null or not raft.shape.cells.values().has(Blocks.BUNK):
+		return _fail("la cabane de l'hôte n'est pas là")
+	await _fly_to(player, raft.global_transform * (RIDE_SPOT + Vector3(0, 1.5, 0)))
+	player.flying = false
+	player.global_position = raft.global_transform * RIDE_SPOT
+	# Il marche et saute à bord, d'un bout à l'autre, regard vers l'avant du radeau.
+	var places: Array = []
+	var jumped := false
+	var walked := 0.0
+	var last := RIDE_SPOT
+	var going := 0.0
+	var corner := 0
+	while going < RIDE_SECONDS:
+		await _with_other()
+		await physics_frame
+		var local := raft.global_transform.affine_inverse() * player.global_position
+		if raft._velocity.length() < RIDE_SPEED * 0.8:
+			continue # pas encore lancé
+		going += 1.0 / Engine.physics_ticks_per_second
+		player.rotation.y = raft.global_rotation.y
+		var to := RIDE_WALK[corner] - Vector2(local.x, local.z)
+		if to.length() < RIDE_CORNER:
+			corner = (corner + 1) % RIDE_WALK.size()
+		_hold("move_left", to.x < -RIDE_CORNER * 0.5)
+		_hold("move_right", to.x > RIDE_CORNER * 0.5)
+		_hold("move_forward", to.y < -RIDE_CORNER * 0.5)
+		_hold("move_back", to.y > RIDE_CORNER * 0.5)
+		_hold("jump", fmod(going, 1.5) > 1.3)
+		jumped = jumped or local.y > 1.6
+		walked += Vector2(local.x - last.x, local.z - last.z).length()
+		last = local
+		places.append([Time.get_unix_time_from_system(), local.x, local.y, local.z])
+		if player.raft_under() != raft:
+			return _fail("tombé du radeau, en %s" % local)
+	for key: String in ["move_left", "move_right", "move_forward", "move_back", "jump"]:
+		_hold(key, false)
+	for i in 60:
+		await _with_other()
+		await physics_frame
+	var wind: Vector2 = _game.wind()
+	_tell(RIDE_FILE, {"places": places, "jumped": jumped, "walked": walked, "wind": [wind.x, wind.y],
+		"sail": raft.has_sails() and raft.pace == Raft.Pace.SAIL and raft._sail_state[0] >= WS.SAIL_FULL_LEAST - 0.05})
+	_log("promenade à bord : %.1f blocs marchés, %s" % [walked, "sauté" if jumped else "pas sauté"])
+	for i in 30:
+		await physics_frame
+	var local := raft.global_transform.affine_inverse() * player.global_position
+	_game.free()
+	_session.stop()
+	var t0 := Time.get_ticks_msec()
+	while not FileAccess.file_exists(RIDE_BACK_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if not await _connect():
+		return _fail("reconnexion impossible (radeau)")
+	player = await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur n'a pas atterri après reconnexion (radeau)")
+	raft = _raft_named(HOST_NICK)
+	await _frames_wait(30)
+	var there := raft.global_transform.affine_inverse() * player.global_position
+	if player.raft_under() != raft or there.distance_to(local) > RIDE_GAP:
+		return _fail("revenu en %s au lieu de %s, à bord" % [there, local])
+	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
+	# jamais revenu.
+	t0 = Time.get_ticks_msec()
+	while FileAccess.file_exists(RIDE_BACK_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	_log("de retour à bord, en %s : RÉUSSI" % there)
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+func _hold(action: String, pressed: bool) -> void:
+	if pressed:
+		Input.action_press(action)
+	else:
+		Input.action_release(action)
 
 
 ## Donne des baies au client, attend le refus du ventre plein, baisse son
@@ -2389,6 +2672,117 @@ func _summon_host_raft(player: Player) -> int:
 	if server.handle_summon_raft(WS.SERVER_PEER_ID, spot, 0.0) != "":
 		return 0
 	return server.vehicles.raft_of_owner(server.get_player(WS.SERVER_PEER_ID).key).id
+
+
+## Le radeau de `nick` que ce joueur voit, ou null.
+func _raft_named(nick: String) -> Raft:
+	for raft: Raft in _game.rafts.values():
+		if raft.owner_name == nick:
+			return raft
+	return null
+
+
+## L'hôte agrandit son radeau, par le serveur, comme un vrai joueur ; ses planches
+## lui sont données puis reprises, le reste du test compte son sac.
+func _build_host_raft(raft_id: int) -> bool:
+	var server: GameServer = _game.server
+	var host := server.get_player(WS.SERVER_PEER_ID)
+	host.position = server.vehicles.get_raft(raft_id).position + Vector3.UP
+	host.inventory.add(Blocks.PLANKS, RAFT_BUILT.size())
+	for cell: Vector3i in RAFT_BUILT:
+		var refusal := server.handle_raft_place(WS.SERVER_PEER_ID, raft_id, cell, RAFT_BUILT[cell])
+		if refusal != "":
+			_fail("l'hôte ne peut pas bâtir à bord en %s : %s" % [cell, refusal])
+			return false
+	_log("l'hôte a bâti %d blocs à bord" % RAFT_BUILT.size())
+	return true
+
+
+## Un radeau de plus, à quelqu'un qui n'est pas là et n'a invité personne.
+func _place_stranger_raft() -> void:
+	var server: GameServer = _game.server
+	var spot: Variant = server.vehicles.find_open_water(_game.world.shape.find_spawn_point() + Vector3(30.0, 0, 30.0), 10.0)
+	var stranger := ServerPlayer.new(0, STRANGER_NICK, "")
+	stranger.position = spot if spot != null else Vector3.ZERO
+	var out: Array = server.vehicles.summon(stranger, spot, 0.0) if spot != null else ["pas d'eau"]
+	if out[0] != "":
+		return _fail("pas de place pour le radeau de %s : %s" % [STRANGER_NICK, out[0]])
+	for id: int in server.players:
+		_game.receive_vehicle_placed.rpc_id(id, out[1].state(), server._vehicle_info(out[1]))
+	_log("le radeau de %s est là" % STRANGER_NICK)
+
+
+## L'hôte voit le client poser une planche à bord de son radeau, puis la reprendre :
+## les mêmes blocs et la même révision que le serveur, dans sa propre copie.
+func _watch_guest_aboard(raft_id: int) -> void:
+	var raft: Raft = _game.rafts[raft_id]
+	var data: VehicleManager.RaftData = _game.server.vehicles.get_raft(raft_id)
+	var before := raft.revision
+	for there: bool in [true, false]:
+		var t0 := Time.get_ticks_msec()
+		while raft.shape.cells.has(RAFT_GUEST_CELL) != there and Time.get_ticks_msec() - t0 < TIMEOUT_MS * 3:
+			await process_frame
+		if raft.shape.cells.has(RAFT_GUEST_CELL) != there:
+			return _fail("la planche du client à bord n'a pas été %s" % ("posée" if there else "reprise"))
+		if raft.shape.cells != data.shape.cells or raft.revision != data.revision:
+			return _fail("l'hôte ne voit pas le radeau du serveur : révision %d au lieu de %d" % [raft.revision, data.revision])
+	if raft.revision != before + 2 or data.shape.cells.size() != 12 + RAFT_BUILT.size():
+		return _fail("à bord, une pose et une prise attendues : révision %d, %d blocs" % [raft.revision, data.shape.cells.size()])
+	_log("le client a posé puis repris une planche à bord : vu par l'hôte, révision %d" % raft.revision)
+	_raft_guest_done = true
+
+
+## Le client, invité de l'hôte, bâtit à bord de son radeau et reprend sa planche ; à
+## bord de celui d'une inconnue, le serveur refuse et le dit.
+func _client_builds_aboard(player: Player) -> bool:
+	var raft := _raft_named(HOST_NICK)
+	await _fly_to(player, raft.global_transform * Vector3(-0.5, 3.0, 0.0))
+	await _fly_to(player, raft.global_transform * Vector3(-0.5, 1.1, 0.0))
+	var had: int = _game.inventory.get_count(Blocks.PLANKS)
+	var revision := raft.revision
+	if not player.is_crew_of(raft):
+		_fail("le client, invité de l'hôte, devrait être de son équipage")
+		return false
+	for place: bool in [true, false]:
+		if place:
+			_game.server.request_raft_place.rpc_id(WS.SERVER_PEER_ID, raft.raft_id, RAFT_GUEST_CELL, Blocks.PLANKS, player.global_position)
+		else:
+			_game.server.request_raft_break.rpc_id(WS.SERVER_PEER_ID, raft.raft_id, RAFT_GUEST_CELL, player.global_position)
+		var t0 := Time.get_ticks_msec()
+		var expected := had - int(place)
+		while (raft.shape.cells.has(RAFT_GUEST_CELL) != place or _game.inventory.get_count(Blocks.PLANKS) != expected) \
+				and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+			await process_frame
+		if raft.shape.cells.has(RAFT_GUEST_CELL) != place or _game.inventory.get_count(Blocks.PLANKS) != expected:
+			_fail("à bord, planche mal %s : sac %s, blocs %s" % ["posée" if place else "reprise", _game.inventory.to_network(), raft.shape.cells])
+			return false
+	if raft.revision != revision + 2 or not _game.journal.has(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT):
+		_fail("révision %d (partie de %d), ou carnet sans « Bâtir à bord »" % [raft.revision, revision])
+		return false
+	var theirs := _raft_named(STRANGER_NICK)
+	if theirs == null:
+		_fail("le client ne voit pas le radeau posé après son arrivée")
+		return false
+	await _fly_to(player, theirs.global_transform * Vector3(-0.5, 3.0, 0.0))
+	var mark := _notice_mark()
+	_game.server.request_raft_place.rpc_id(WS.SERVER_PEER_ID, theirs.raft_id, RAFT_GUEST_CELL, Blocks.PLANKS, player.global_position)
+	if not await _wait_notification("seuls %s et les invités" % STRANGER_NICK, mark):
+		_fail("visiteur : refus de bâtir pas expliqué")
+		return false
+	if player.is_crew_of(theirs) or theirs.shape.cells.size() != 12 or _game.inventory.get_count(Blocks.PLANKS) != had:
+		_fail("un visiteur a changé le radeau de %s" % STRANGER_NICK)
+		return false
+	# Le radeau entier, redemandé comme après un message manqué.
+	raft.set_structure(Raft.make_structure(), 0)
+	_game.server.request_vehicle_structure.rpc_id(WS.SERVER_PEER_ID, raft.raft_id)
+	var t1 := Time.get_ticks_msec()
+	while raft.revision == 0 and Time.get_ticks_msec() - t1 < TIMEOUT_MS:
+		await process_frame
+	if raft.revision != revision + 2 or raft.shape.cells.size() != 12 + RAFT_BUILT.size():
+		_fail("radeau redemandé : révision %d, %d blocs" % [raft.revision, raft.shape.cells.size()])
+		return false
+	_log("à bord : invité, le client pose et reprend ; visiteur, il est refusé et sait pourquoi ; radeau redemandé reçu entier")
+	return true
 
 
 ## Un barreur simulé fait avancer le radeau RAFT_DRIVE_MS (lancé sans attendre :

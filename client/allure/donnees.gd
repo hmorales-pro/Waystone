@@ -7,10 +7,10 @@ extends Node
 const PIERRES := 4
 ## Secondes que met le pays à s'éveiller autour d'une pierre rallumée.
 const EVEIL_SECONDES := 9.0
-const VENT_DIRECTION := Vector2(0.8, 0.6)
 ## Heure figée (outils de capture) : phase du vent imposée, ou -1.
 var vent_fige := -1.0
 
+var world: World
 var sky: SkyController
 var waystones: Waystones
 var player: Node3D
@@ -18,13 +18,13 @@ var allure: Allure
 ## Éveil affiché par clé de pierre (0 à 1).
 var _eveil := {}
 var _phase := 0.0
+var _sens := Vector2.ZERO # du vent, à l'image d'avant
+var _lieu := Vector2.ZERO # allure_vent_lieu.xy
+var _chemin := Vector2.ZERO # allure_vent_lieu.zw
 
 
 func _process(delta: float) -> void:
-	var force := allure.force_vent() if allure != null else 0.45
-	_phase += delta * (0.6 + force)
-	RenderingServer.global_shader_parameter_set("allure_vent", Vector4(VENT_DIRECTION.x, VENT_DIRECTION.y, force,
-		vent_fige if vent_fige >= 0.0 else _phase))
+	_vent(delta)
 	if sky != null:
 		var t := sky.time
 		RenderingServer.global_shader_parameter_set("allure_heure", Vector4(fposmod(t, 1.0), sky.daylight,
@@ -39,6 +39,31 @@ func _process(delta: float) -> void:
 	_pierres(at, delta)
 	if allure != null:
 		allure.chaque_image(delta)
+
+
+## Le vent du monde (Wind.at), celui qui pousse aussi les voiles.
+func _vent(delta: float) -> void:
+	if allure == null:
+		return
+	if world != null and world.shape != null and sky != null:
+		allure.vent = Wind.at(world.shape.world_seed, sky.time)
+	var force := allure.force_vent() * allure.vent.length() / Wind.MEAN_FORCE
+	var sens := allure.vent.normalized()
+	var pas := delta * (0.6 + force)
+	_phase += pas
+	_chemin += sens * pas
+	# Quand il tourne, ce qui traverse le pays tourne autour du joueur, pas autour de
+	# l'origine du monde (al_long, al_travers).
+	if _sens != Vector2.ZERO and player != null and is_instance_valid(player):
+		var ici := Vector2(player.global_position.x, player.global_position.z)
+		var tourne := sens - _sens
+		_lieu -= Vector2(ici.dot(tourne), ici.dot(Vector2(-tourne.y, tourne.x)))
+	_sens = sens
+	var fige := vent_fige >= 0.0
+	RenderingServer.global_shader_parameter_set("allure_vent", Vector4(sens.x, sens.y, force, vent_fige if fige else _phase))
+	var chemin := sens * vent_fige if fige else _chemin
+	var lieu := Vector2.ZERO if fige else _lieu
+	RenderingServer.global_shader_parameter_set("allure_vent_lieu", Vector4(lieu.x, lieu.y, chemin.x, chemin.y))
 
 
 func _pierres(at: Vector3, delta: float) -> void:

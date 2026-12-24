@@ -13,7 +13,10 @@ extends SceneTree
 ## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, image_pause,
 ## image_pause_main (qualité pour le prochain monde), touches,
 ## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
-## roue, texte, evanoui.
+## roue, texte, evanoui. À bord d'un radeau devenu une maison (celle de
+## tools/screenshot.gd) : radeau (une case visée), radeau_bord (prolonger le pont),
+## radeau_nuit, radeau_barre (et le vent), radeau_lit, radeau_couche, radeau_carte,
+## radeau_sac (voile et couchette dans la barre et le sac).
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
 
 const NOM := "__ecrans"
@@ -34,6 +37,9 @@ const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieu
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
+const SAC_A_BORD := {"waystone:sail": 1, "waystone:bunk": 2}
+const MAISON := preload("res://tools/screenshot.gd")
+const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac"]
 const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
@@ -280,6 +286,10 @@ func _en_jeu(me: ServerPlayer) -> void:
 		hud.show_faint("Tu t'évanouis…", "Tu te réveilles chez toi, le sac complet.")
 		await _poser(3)
 		await _photo("evanoui")
+		while hud._faint_screen.visible:
+			await process_frame
+	if RADEAUX.any(_veut):
+		await _radeau(me)
 
 
 ## Le carnet de quelques jours (copie du client : le serveur n'en sait rien).
@@ -347,6 +357,101 @@ func _base(me: ServerPlayer) -> void:
 		await _photo("base_loin")
 
 
+## Au large, à bord d'une maison : la même craie, la même aide et la même carte qu'à
+## terre, et ce qui n'est qu'à bord (la barre et le vent, le lit).
+func _radeau(me: ServerPlayer) -> void:
+	hud.clear_notifications()
+	server.set_world_time(JOUR)
+	var large: Variant = server.vehicles.find_open_water(player.global_position, 40.0)
+	if large == null:
+		push_warning("pas de large près d'ici : pas d'écrans du radeau")
+		return
+	player.flying = true
+	player.global_position = large + Vector3(0, 6, 0)
+	me.position = player.global_position
+	me.start_tracking(Time.get_ticks_msec())
+	server.handle_summon_raft(WS.SERVER_PEER_ID, large, 0.0)
+	await _poser(3)
+	var raft: Raft = game.rafts.values()[0]
+	var data := server.vehicles.get_raft(raft.raft_id)
+	server.vehicles.set_structure(data, BlockStructure.from_blocks(MAISON.raft_home()))
+	game.receive_vehicle_placed(data.state(), server._vehicle_info(data))
+	while not raft.is_drawn():
+		await process_frame
+	await _pays_la(player.global_position)
+	hud.lessons.reset()
+	hud.clear_notifications()
+	player.interaction.select_slot(4) # des planches
+	for e: Array in [["radeau", JOUR, Vector3(2.2, 1.02, 4.6), Vector3(1.5, 1.9, 2.0)], ["radeau_bord", JOUR, Vector3(2.9, 1.02, 2.4), Vector3(4.1, 0.9, 2.5)],
+			["radeau_nuit", NUIT, Vector3(1.6, 1.02, 4.6), Vector3(-0.2, 1.7, 1.0)]]:
+		if _veut(e[0]):
+			server.set_world_time(e[1])
+			await _a_bord(raft, e[2], e[3])
+			await _photo(e[0])
+	server.set_world_time(JOUR)
+	if _veut("radeau_barre"):
+		# Le vent de travers, à la rame et à la voile.
+		data.yaw = wrapf(atan2(-server.vehicles.wind.x, -server.vehicles.wind.y) + 1.1, -PI, PI)
+		await _a_bord(raft, raft.shape.seat + Vector3(0, 0.02, 0), raft.shape.seat + Vector3(0, 1.4, -8))
+		server.handle_drive(WS.SERVER_PEER_ID, raft.raft_id)
+		await _poser(POSE * 2)
+		await _photo("radeau_barre")
+		server.vehicles.stop_driving(WS.SERVER_PEER_ID)
+		game.receive_drive_status(0)
+	if _veut("radeau_lit") or _veut("radeau_couche"):
+		await _a_bord(raft, Vector3(0.3, 1.02, 0.9), Vector3(-1.0, 1.6, -0.5))
+		await _photo("radeau_lit")
+		server.handle_home_aboard(WS.SERVER_PEER_ID, raft.raft_id, Vector3i(0, 1, 1))
+		await _poser(6)
+		player.interact()
+		await _poser(POSE * 3)
+		if _veut("radeau_couche"):
+			await _photo("radeau_couche")
+		player.interact()
+		await _poser(POSE)
+	if _veut("radeau_carte"):
+		server.handle_home_aboard(WS.SERVER_PEER_ID, raft.raft_id, Vector3i(0, 1, 1))
+		game.receive_vehicle_placed([991, raft.global_position + Vector3(34, 0, -22), 1.1, 0, 1, 0], {"kind": VehicleSave.KIND_RAFT, "owner_name": "Léa"})
+		await _a_bord(raft, Vector3(1.6, 1.02, 4.6), Vector3(-0.2, 1.7, 1.0))
+		hud.set_map_visible(true)
+		while not hud.map_view.is_ready():
+			await process_frame
+		await _poser(POSE)
+		await _photo("radeau_carte")
+		hud.set_map_visible(false)
+	if _veut("radeau_sac"):
+		var sac := SAC.duplicate()
+		sac.merge(SAC_A_BORD)
+		me.inventory.load_dict(sac)
+		server._send_inventory(me)
+		var barre := PackedInt32Array(BARRE)
+		barre[0] = Blocks.SAIL
+		barre[1] = Blocks.BUNK
+		player.interaction.setup_hotbar(barre, game.inventory)
+		await _a_bord(raft, Vector3(1.6, 1.02, 4.6), Vector3(-0.2, 1.7, 1.0))
+		hud.open_bag()
+		hud.bag_panel.hover("waystone:bunk")
+		await _poser(POSE)
+		await _photo("radeau_sac")
+		hud.bag_panel.close_bag()
+
+
+## Debout en `ou`, le regard vers `vers` (repère du radeau).
+func _a_bord(raft: Raft, ou: Vector3, vers: Vector3) -> void:
+	var me: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	for i in 8: # le radeau a rejoint sa place
+		await physics_frame
+	player.flying = false
+	player.global_position = raft.global_transform * ou
+	player.velocity = Vector3.ZERO
+	me.position = player.global_position
+	me.start_tracking(Time.get_ticks_msec())
+	var d := raft.global_transform * vers - player.global_position - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await _poser(POSE * 2)
+
+
 func _loin(p: Vector3i) -> float:
 	return Vector2(p.x - OEIL.x, p.z - OEIL.y).length()
 
@@ -363,14 +468,19 @@ func _placer(ou: Vector2, vers: Vector3) -> void:
 	var d := vers - p - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
 	player.rotation.y = atan2(-d.x, -d.z)
 	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await _pays_la(p)
+	player.flying = false
+	await _poser(POSE)
+
+
+## Attend que le pays autour de `p` soit bâti, sans le dessiner.
+func _pays_la(p: Vector3) -> void:
 	root.disable_3d = true
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000 and not (game.world.is_area_meshed(AABB(p - Vector3(20, 8, 20), Vector3(40, 16, 40))) \
 			and (game.world.relief == null or (game.world.relief.is_idle() and game.forest.is_idle())) and VisualSettings.allure().prete()):
 		await process_frame
 	root.disable_3d = false
-	player.flying = false
-	await _poser(POSE)
 
 
 ## Laisse l'image se poser. Les premières sans dessin 3D : beaucoup plus court

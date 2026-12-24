@@ -49,6 +49,8 @@ const APPETITE_EMPTY_NOTICE_SPRINT := "Ton ventre est vide : la fatigue ne passe
 const FAINT_TITLE := "Tu t'es évanoui…"
 const FAINT_TEXT_BASE := "Tu te réveilles près du totem de « %s ». Rien ne manque dans ton sac."
 const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manque dans ton sac."
+const FAINT_TEXT_ABOARD := "Tu te réveilles à bord de ton radeau. Rien ne manque dans ton sac."
+const FAINT_TEXT_ABOARD_OF := "Tu te réveilles à bord du radeau de %s. Rien ne manque dans ton sac."
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
@@ -67,11 +69,16 @@ var inventory := Inventory.new()
 var remote_players := {}
 ## Radeaux affichés : id -> Raft.
 var rafts := {}
+## Ceux dont on a redemandé tous les blocs (id -> true).
+var _rafts_asked := {}
 ## Bases connues : id -> {id, owner_name, name, totem (Vector3i), guests}.
 ## Toujours modifié sur place (le joueur et le HUD en gardent la référence).
 var bases := {}
 ## Base où l'on réapparaît (0 = point de départ du monde).
 var home_base := 0
+## Radeau de son chez-soi, s'il est à bord (0 : à terre) ; il passe avant la base.
+var home_raft := 0
+var home_bed := Vector3i.ZERO # et sa couchette, à bord
 var _base_labels := {} # id -> Label3D
 ## Faux si le relief calculé ici diffère de celui de l'hôte (voir
 ## WorldShape.fingerprint).
@@ -267,11 +274,15 @@ func receive_world_info(info: Dictionary) -> void:
 	for entry: Variant in info.get("players", []):
 		if entry is Dictionary:
 			_add_remote_player(entry)
-	for entry: Dictionary in info.get("rafts", []):
-		receive_raft_placed(entry["state"], str(entry["owner_name"]))
+	for entry: Dictionary in info.get("vehicles", []):
+		receive_vehicle_placed(entry["state"], entry["info"])
 	for entry: Dictionary in info.get("bases", []):
 		receive_base(entry)
-	receive_home(int(info.get("home_base", 0)))
+	receive_home(int(info.get("home_base", 0)), int(info.get("home_raft", 0)), info.get("home_bed", Vector3i.ZERO))
+	# Parti à bord, il y revient.
+	var aboard: Variant = info.get("aboard")
+	if aboard is Array and aboard.size() == 2 and aboard[0] is int and aboard[1] is Vector3 and rafts.has(aboard[0]):
+		local_player.teleport(info["spawn"], rafts[aboard[0]], aboard[1])
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
@@ -412,18 +423,44 @@ func receive_players_state(states: Array) -> void:
 
 # --- Radeaux ------------------------------------------------------------------------
 
-## Un radeau apparaît ou a été déplacé (appelé par son propriétaire).
-func receive_raft_placed(state: Array, owner_name: String) -> void:
-	if state.size() < 5:
+## Un radeau apparaît, a été déplacé (appelé par son propriétaire), ou revient en
+## entier parce qu'on en avait manqué un changement. `info` : ce qu'il est
+## (GameServer._vehicle_info).
+func receive_vehicle_placed(state: Array, info: Dictionary) -> void:
+	if state.size() < 5 or info.get("kind") != VehicleSave.KIND_RAFT:
 		return
 	var id := int(state[0])
 	var raft: Raft = rafts.get(id)
 	if raft == null:
 		raft = Raft.new()
-		raft.setup(id, owner_name)
+		raft.setup(id, str(info.get("owner_name", "")))
 		vehicles.add_child(raft)
 		rafts[id] = raft
-	raft.set_state(state, true)
+	var structure: Variant = info.get("structure")
+	var revision := int(info.get("revision", 0))
+	var changed := structure is PackedByteArray and revision != raft.revision
+	# Appelé, il saute à sa place ; rendu en entier pendant qu'il navigue, il continue.
+	raft.set_state(state, not changed)
+	if changed:
+		raft.set_structure(BlockStructure.from_bytes(structure), revision)
+	_rafts_asked.erase(id)
+	block_lights.rafts_changed()
+
+
+## Un bloc d'un radeau a changé. S'il manque une révision, on le redemande entier
+## (une fois : les suivantes attendent la réponse).
+func receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: int) -> void:
+	var raft: Raft = rafts.get(raft_id)
+	if raft == null or revision <= raft.revision:
+		return
+	if revision != raft.revision + 1:
+		if not _rafts_asked.has(raft_id):
+			_rafts_asked[raft_id] = true
+			server.request_vehicle_structure.rpc_id(WS.SERVER_PEER_ID, raft_id)
+		return
+	raft.structure.set_block(cell, block_id)
+	raft.set_structure(raft.structure, revision)
+	block_lights.rafts_changed()
 
 
 func receive_rafts_state(states: Array) -> void:
@@ -515,15 +552,17 @@ func receive_base_removed(base_id: int) -> void:
 		home_base = 0
 
 
-func receive_home(base_id: int) -> void:
+func receive_home(base_id: int, raft_id: int, bed: Vector3i) -> void:
 	home_base = base_id
+	home_raft = raft_id
+	home_bed = bed
 
 
-## Le serveur replace le joueur (retour à la base).
-func receive_teleport(pos: Vector3) -> void:
+## Le serveur replace le joueur (retour chez lui).
+func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 	teleports_received += 1
 	if local_player != null:
-		local_player.teleport(pos)
+		local_player.teleport(pos, rafts.get(raft_id), local)
 
 
 # --- Carnet de route (jalon 8) -------------------------------------------------------
@@ -669,14 +708,17 @@ func receive_body(state: Dictionary) -> void:
 ## (WS.BODY_FAINT_SCREEN_SECONDS), les commandes sont ignorées
 ## (Player.pause_controls). La carte garde un repère là où il a perdu
 ## connaissance (`where`), en mémoire seulement.
-func receive_fainted(home: Vector3, base_name: String, where: Vector3) -> void:
+func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: int, local: Vector3) -> void:
 	faints_received += 1
 	if local_player == null or not home.is_finite():
 		return
 	hud.close_everything()
-	local_player.teleport(home)
+	var raft: Raft = rafts.get(raft_id)
+	local_player.teleport(home, raft, local)
 	local_player.pause_controls(WS.BODY_FAINT_SCREEN_SECONDS)
 	var text := FAINT_TEXT_BASE % base_name if not base_name.is_empty() else FAINT_TEXT_ARRIVAL
+	if raft != null:
+		text = FAINT_TEXT_ABOARD if local_player.owns(raft) else FAINT_TEXT_ABOARD_OF % raft.owner_name
 	hud.show_faint(FAINT_TITLE, text)
 	hud.map_view.faint_mark = where if where.is_finite() else null
 
@@ -735,10 +777,26 @@ func receive_time(t: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
 	_update_base_signs()
+
+
+## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
+func wind() -> Vector2:
+	return Wind.at(world.shape.world_seed, sky.time)
+
+
+## Les voiles que l'on peut voir prennent le vent ; plus loin, elles gardent leur dernier pli.
+func _blow_sails(delta: float) -> void:
+	var now := Vector2.ZERO
+	for id: int in rafts:
+		var raft: Raft = rafts[id]
+		if raft.has_sails() and (local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE):
+			now = wind() if now == Vector2.ZERO else now
+			raft.blow(now, delta)
 
 
 ## Le voile de l'arrivée reste tant que le pays n'est pas bâti autour du joueur ;
@@ -823,6 +881,7 @@ func _setup_allure() -> void:
 	allure_data = AllureDonnees.new()
 	allure_data.name = "AllureDonnees"
 	allure_data.allure = allure
+	allure_data.world = world
 	allure_data.sky = sky
 	add_child(allure_data)
 	forest = ForetView.new()
@@ -865,6 +924,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.world = world
 	local_player.server = server
 	local_player.rafts = rafts
+	local_player.home_getter = func() -> Array: return [home_raft, home_bed]
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()
@@ -916,9 +976,12 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.setup_journal(journal, discoveries, func() -> bool: return had_guests, arrival)
 	hud.journal_panel.world_rules = world_rules
 	hud.bases = bases
-	hud.home_base_getter = func() -> int: return home_base
+	hud.home_base_getter = func() -> int: return home_base if home_raft == 0 else 0
+	hud.home_raft_getter = func() -> int: return home_raft
 	hud.map_view.remote_players = remote_players
 	hud.map_view.home_base_getter = hud.home_base_getter
+	hud.map_view.home_raft_getter = hud.home_raft_getter
+	hud.map_view.rafts = rafts
 	local_player.camera_rig.names_shown_changed.connect(_on_names_shown_changed)
 	local_player_spawned.emit(local_player)
 

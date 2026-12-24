@@ -11,7 +11,13 @@ global uniform vec4 peint_bas;
 uniform sampler2D nuages : filter_linear, repeat_enable;
 uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
 uniform float nuages_la = 0.0;
-uniform float derive = 0.0;
+// Les nuages vont avec le vent : ils viennent de l'horizon d'où il souffle, passent de
+// chaque côté et s'en vont vers l'autre. L'image ne peut pas s'étirer sans fin : une
+// seconde prend la suite, et les nuages de l'une se font pendant que ceux de l'autre se
+// défont.
+uniform float vent_az = 0.0;      // où va le vent (rad, de +x vers +z)
+uniform vec4 nappes = vec4(0.0);  // glissement (rad) et place de l'image qu'on voit, puis de celle qui vient
+uniform float releve = 0.0;       // part de celle qui vient
 uniform vec4 nuage_clair : source_color = vec4(1.0, 0.95, 0.86, 1.0);
 uniform vec4 nuage_ombre : source_color = vec4(0.62, 0.68, 0.84, 1.0);
 uniform vec4 nuage_chair : source_color = vec4(0.98, 0.92, 0.82, 1.0); // entre les deux
@@ -60,12 +66,16 @@ void sky() {
 		c += vec3(1.0, 0.86, 0.62) * (smoothstep(0.99905, 0.99935, vers) * 0.9 + pow(vers, 320.0) * 0.35) * jour;
 		float el = asin(clamp(d.y, -1.0, 1.0));
 		if (nuages_la > 0.0 && el > BAS && el < HAUT) {
-			float az = atan(d.z, d.x) + derive;
-			vec2 uv = vec2(az / TAU, 1.0 - (el - BAS) / (HAUT - BAS));
+			float az = atan(d.z, d.x);
+			float cote = sin(az - vent_az);
+			vec2 uv = vec2((az + nappes.x * cote + nappes.y) / TAU, 1.0 - (el - BAS) / (HAUT - BAS));
 			vec2 q = vec2(az * 16.0 / TAU, el * 3.4); // un nombre entier de tours : pas de couture
 			vec2 flou = (vec2(textureLod(pinceau, q * 0.75, 0.0).r, textureLod(pinceau, q * 0.75 + 0.41, 0.0).r) - 0.5) * vec2(0.0085, 0.017)
 				+ (vec2(textureLod(pinceau, q * 0.5 + 0.13, 0.0).a, textureLod(pinceau, q * 0.5 + 0.57, 0.0).a) - 0.5) * vec2(0.0026, 0.0065);
 			vec4 n = nuage_en(uv + flou);
+			if (releve > 0.0) {
+				n = mix(n, nuage_en(vec2((az + nappes.z * cote + nappes.w) / TAU, uv.y) + flou), releve);
+			}
 			float bord = smoothstep(0.30, 0.70, n.a) * nuages_la;
 			if (bord > 0.0) {
 				vec3 droite = normalize(vec3(-d.z, 0.0, d.x));

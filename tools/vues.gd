@@ -183,7 +183,8 @@ func bete(espece: String, x: float, z: float, cap: float, activite: int = Animal
 
 ## Radeau montré en (x, z), avec ou sans quelqu'un à la barre.
 func radeau(id: int, x: float, z: float, cap: float, barreur := 0) -> void:
-	game.receive_raft_placed([id, Vector3(x, Raft.float_height(), z), cap, barreur, 1], "Vues")
+	game.receive_vehicle_placed([id, Vector3(x, Raft.float_height(), z), cap, barreur, 1],
+		{"kind": VehicleSave.KIND_RAFT, "owner_name": "Vues"})
 
 
 ## Cabane de blocs ordinaires, comme un joueur la poserait : sol, murs de

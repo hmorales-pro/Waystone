@@ -47,6 +47,9 @@ const CRAFT_ONCE := "Faire"
 const CRAFT_BATCH := "%d fois"
 const OWNED_TEXT := "tu l'as déjà"
 const RECIPE_SEPARATION := 5
+## Un ingrédient plus long que ça passe à la ligne : la colonne, sans l'icône, les
+## marges de la ligne ni la barre de défilement (s'il en manque, il n'y a pas de bouton).
+const INGREDIENT_WIDTH := CRAFT_WIDTH - RECIPE_SWATCH_SIZE.x - SEPARATION - 4.0 * UiStyle.ROW_MARGIN
 const ENOUGH_COLOR := UiStyle.MOSS_INK
 const MISSING_COLOR := UiStyle.INK_SOFT
 ## Sections des objets qui ne sont pas des blocs : cases plus basses (icône,
@@ -338,7 +341,7 @@ static func info_text(entry: Variant, count: int) -> String:
 	var text := "%s — %d" % [Items.entry_name(entry), count]
 	var where := where_text(entry)
 	if not where.is_empty():
-		text += " — %s : %s" % ["se trouve" if entry is int else "se glane", where]
+		text += " — %s : %s" % ["se trouve" if entry is int else ("présent" if Glean.sources(entry).is_empty() else "se glane"), where]
 	return text
 
 
@@ -356,10 +359,11 @@ static func tool_text(key: String) -> String:
 
 
 ## Où trouver une entrée : le biome dont le bloc est la ressource, les blocs où
-## l'objet se glane ; "" sinon.
-static func where_text(entry: Variant) -> String:
+## l'objet se glane, la bête qui l'offre (`brief` : s'il y en a plusieurs, sans dire où) ;
+## "" sinon.
+static func where_text(entry: Variant, brief := false) -> String:
 	if entry is String:
-		return Glean.sources_text(entry)
+		return Animals.givers_text(entry, null, brief) if Glean.sources(entry).is_empty() else Glean.sources_text(entry)
 	var biome := Biomes.biome_of_resource(entry)
 	return Biomes.get_display_name(biome).to_lower() if biome >= 0 else ""
 
@@ -520,7 +524,7 @@ func is_station_ok(station: String) -> bool:
 ## (avec où le trouver), « Planches 2/1 » sinon.
 static func ingredient_text(entry: Variant, have: int, need: int) -> String:
 	var text := "%s %d/%d" % [Items.entry_name(entry), have, need]
-	var where := where_text(entry) if have < need else ""
+	var where := where_text(entry, true) if have < need else ""
 	return text if where.is_empty() else "%s (%s)" % [text, where]
 
 
@@ -548,7 +552,12 @@ func _rebuild_recipes() -> void:
 		_recipe_list.remove_child(c)
 		c.queue_free() # pas free() : on peut être appelé depuis un de ses boutons
 	for r in recipe_order():
-		_recipe_list.add_child(_make_recipe(r))
+		var row := _make_recipe(r)
+		_recipe_list.add_child(row)
+		for label: Label in row.find_children("Ingredient_*", "Label", true, false): # sa largeur : une fois dans le thème
+			if label.get_minimum_size().x > INGREDIENT_WIDTH:
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				label.custom_minimum_size.x = INGREDIENT_WIDTH
 	_fit_grid()
 
 

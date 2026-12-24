@@ -6,8 +6,14 @@ extends RefCounted
 ## Règles :
 ## - un radeau par joueur pour l'instant (pas encore de fabrication) : l'appeler
 ##   à nouveau le déplace ;
-## - il ne se pose et n'avance que sur l'eau (sous tout son pont) ;
-## - un seul barreur, qui doit être à côté pour prendre la barre.
+## - il ne se pose et n'avance que sur l'eau (sous tout son pont), là où rien
+##   n'arrête ce qu'on y a bâti (RaftShape, RaftWaters) ;
+## - un seul barreur, qui doit être à côté pour prendre la barre ;
+## - on bâtit à bord selon RaftShape (la forme) et ce que l'eau et les autres
+##   radeaux laissent (room_refusal) ; droits et inventaire : GameServer.
+##
+## Sauvegarde : rafts.json (où ils sont, format inchangé) et vehicles.json (leurs
+## blocs, VehicleSave), réunis à l'ouverture (load_save puis load_vehicles).
 
 class RaftData:
 	var id := 0
@@ -26,18 +32,76 @@ class RaftData:
 	var placement := 0
 	## Depuis quand (ms) le barreur est trop loin, 0 s'il est à sa place.
 	var driver_far_since_ms := 0
+	## Champs de rafts.json que cette version ne connaît pas (version plus
+	## récente du jeu) : réécrits tels quels.
+	var extra := {}
+	## Ses blocs, leur forme, et le nombre de fois où ils ont changé.
+	var structure := Raft.make_structure()
+	var shape := RaftShape.original()
+	var revision := 0
+	## Entrée de vehicles.json que ce jeu n'a pas su lire, {} sinon : gardée telle
+	## quelle. Le radeau montre alors son pont d'origine et l'on n'y bâtit pas.
+	var unread := {}
+	## Champs de cette entrée que cette version ne connaît pas.
+	var vehicle_extra := {}
+	## Vitesse maximale à la rame (blocs/s) ; les voiles y ajoutent, vers l'avant.
+	var max_speed := WS.RAFT_SPEED
+	## RaftWaters.version au dernier pas où il était au large (RaftShape.area), -1 sinon.
+	var open_water := -1
+	var open_look := 0 # pas avant de regarder s'il y est
+	## RaftWaters.version où l'on a vu qu'il tenait là où il est, -1 sinon (_can_free).
+	var fits_since := -1
+	## Dernier état envoyé, et combien de fois encore (states_to_send).
+	var sent: Array = []
+	var sends_left := 0
+
+	## Vrai si ce n'est plus le radeau simple : sa coque compte alors, et plus
+	## seulement l'écart entre les centres.
+	func has_grown() -> bool:
+		return not shape.is_default
+
+	func plan() -> Transform2D:
+		return RaftShape.plan_at(position, yaw)
 
 	func state() -> Array:
-		return [id, position, yaw, driver_peer, placement]
+		return [id, position, yaw, driver_peer, placement, pace()]
+
+	## Comment il avance (Raft.Pace) : ses voiles ne se gonflent que si le barreur va de
+	## l'avant.
+	func pace() -> int:
+		if throttle > 0.0 and shape.sails > 0:
+			return Raft.Pace.SAIL
+		return Raft.Pace.ROW if throttle != 0.0 or turn != 0.0 else Raft.Pace.REST
+
+	## Vitesse (blocs/s) où le mène la consigne du barreur, sous ce vent.
+	func wanted_speed(wind: Vector2) -> float:
+		var boost := Wind.sail_boost(shape.sails, Wind.favor(wind, yaw)) if throttle > 0.0 else 0.0
+		return throttle * (max_speed + boost)
 
 
 var world: World
+var waters: RaftWaters
 var rafts := {} # id -> RaftData
+## Vent du moment (Wind.at), posé par GameServer avant chaque pas.
+var wind := Vector2.ZERO
 var _next_id := 1
+var _all_sent_ms := 0 # dernier envoi de tous les états, même immobiles
+## Entrées de rafts.json que ce jeu ne sait pas lire (abîmées, version plus
+## récente) : ni montrées ni perdues, réécrites telles quelles.
+var _unread: Array = []
+## De même pour vehicles.json : entrées (autres véhicules, abîmées), champs du
+## fichier, et noms des blocs inconnus.
+var _unread_vehicles: Array = []
+var _vehicles_extra := {}
+var _codec := VehicleSave.new()
+
+## Champs d'un radeau lus par cette version (les autres : RaftData.extra).
+const KNOWN_KEYS: Array[String] = ["id", "owner_key", "owner_name", "position", "yaw"]
 
 
 func _init(p_world: World) -> void:
 	world = p_world
+	waters = RaftWaters.new(p_world)
 
 
 func get_raft(id: int) -> RaftData:
@@ -58,26 +122,59 @@ func raft_driven_by(peer_id: int) -> RaftData:
 	return null
 
 
-func states() -> Array:
+## États à envoyer maintenant à tous les joueurs (WS.PLAYER_SYNC_RATE fois par
+## seconde) : ceux qui ont changé, le dernier plusieurs fois (un paquet perdu
+## laisserait le radeau affiché à côté de sa place), et tous de temps en temps. Vide :
+## rien à envoyer. Qui arrive les reçoit avec le monde.
+func states_to_send(now_ms: int) -> Array:
+	var all := now_ms - _all_sent_ms >= int(WS.VEHICLE_IDLE_RESEND * 1000.0)
+	if all:
+		_all_sent_ms = now_ms
 	var out: Array = []
 	for id: int in rafts:
-		out.append(rafts[id].state())
+		var r: RaftData = rafts[id]
+		var state := r.state()
+		if state != r.sent:
+			r.sent = state
+			r.sends_left = WS.VEHICLE_LAST_STATE_SENT
+		if all or r.sends_left > 0:
+			r.sends_left = maxi(r.sends_left - 1, 0)
+			out.append(state)
 	return out
 
 
 ## Vrai si un radeau placé là flotte : de l'eau sous chaque point du pont, et
-## rien de solide au niveau du pont.
-func can_float_at(pos: Vector3, yaw: float) -> bool:
-	for p in Raft.footprint(pos, yaw):
-		var x := floori(p.x)
-		var z := floori(p.y)
-		if not WorldShape.is_inside(x, z):
-			return false
-		if world.get_block(Vector3i(x, WS.SEA_LEVEL - 1, z)) != Blocks.WATER:
-			return false
-		if Blocks.is_solid(world.get_block(Vector3i(x, WS.SEA_LEVEL, z))):
-			return false
-	return true
+## rien de plein à la hauteur de ses blocs. `shape` : sa forme (celle d'origine
+## par défaut).
+func can_float_at(pos: Vector3, yaw: float, shape: RaftShape = null) -> bool:
+	return waters.fits(shape if shape != null else RaftShape.original(), pos, yaw, true)
+
+
+## Donne au radeau `raft` les blocs `structure` (droits, inventaire et place :
+## à vérifier avant).
+func set_structure(raft: RaftData, structure: BlockStructure) -> void:
+	raft.structure = structure
+	raft.shape = RaftShape.of(structure.get_blocks())
+	raft.revision += 1
+	raft.open_water = -1
+	raft.fits_since = -1
+
+
+## Pourquoi le bloc `block_id` ne tiendrait pas dans la case `cell`, là où est le
+## radeau, "" s'il y tient (RaftWaters.room_refusal, et les autres radeaux).
+func room_refusal(raft: RaftData, cell: Vector3i, block_id := Blocks.PLANKS) -> String:
+	var refusal := waters.room_refusal(raft.shape, cell, block_id, raft.position, raft.yaw)
+	if refusal != "":
+		return refusal
+	var hull := raft.shape.hull.merge(Rect2(RaftShape.point(Vector2i(cell.x, cell.z) * RaftShape.STEPS), Vector2.ONE))
+	for id: int in rafts:
+		var o: RaftData = rafts[id]
+		if id == raft.id:
+			continue
+		var gap := RaftShape.hull_gap(hull, raft.plan(), o.shape.hull, o.plan())
+		if gap < WS.RAFT_HULL_MARGIN and gap < RaftShape.hull_gap(raft.shape.hull, raft.plan(), o.shape.hull, o.plan()):
+			return "trop près d'un autre radeau"
+	return ""
 
 
 ## Cherche, en spirale autour de `center`, un point d'eau où un radeau tient
@@ -95,27 +192,44 @@ func find_open_water(center: Vector3, run: float) -> Variant:
 	return null
 
 
-func _too_close_to_another(pos: Vector3, except_id: int) -> bool:
+## Vrai si un radeau de forme `shape` posé là serait trop près d'un autre que
+## `except_id` : WS.RAFT_MIN_SPACING entre les centres et, dès que l'un des deux
+## a grandi, WS.RAFT_HULL_MARGIN entre les coques.
+func _too_close_to_another(pos: Vector3, yaw: float, shape: RaftShape, except_id: int) -> bool:
 	for id: int in rafts:
-		if id != except_id and Vector2(pos.x, pos.z).distance_to(
-				Vector2(rafts[id].position.x, rafts[id].position.z)) < WS.RAFT_MIN_SPACING:
+		var o: RaftData = rafts[id]
+		if id == except_id:
+			continue
+		if Vector2(pos.x, pos.z).distance_to(Vector2(o.position.x, o.position.z)) < WS.RAFT_MIN_SPACING:
+			return true
+		if (o.has_grown() or not shape.is_default) \
+				and RaftShape.hull_gap(shape.hull, RaftShape.plan_at(pos, yaw), o.shape.hull, o.plan()) < WS.RAFT_HULL_MARGIN:
 			return true
 	return false
 
 
-## Le joueur appelle son radeau sur l'eau en `point` (cap `yaw`). Renvoie ""
-## et le radeau, ou la raison du refus.
-func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
+const SUMMON_NO_WATER := "pas assez d'eau par ici pour le poser, même à côté : va au bord d'une eau plus large"
+const SUMMON_TOO_FAR := "l'eau est trop loin d'ici : approche-toi du bord, à %d blocs au plus"
+
+
+## Le joueur appelle son radeau sur l'eau en `point` (cap `yaw`), ramené à
+## WS.RAFT_SUMMON_REACH de ses yeux ; s'il n'y tient pas, il se pose au plus près.
+## `bodies` : pieds de tous les joueurs, il ne se pose sur personne. Renvoie "", le
+## radeau et vrai s'il a fallu le poser nettement ailleurs, ou la raison du refus.
+func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVector3Array()) -> Array:
 	if not point.is_finite() or not is_finite(yaw):
-		return ["position invalide", null]
-	var pos := Vector3(point.x, Raft.float_height(), point.z)
-	if player.eye_position().distance_to(Vector3(point.x, WS.SEA_LEVEL, point.z)) > WS.RAFT_SUMMON_REACH:
-		return ["trop loin", null]
+		return ["position invalide", null, false]
+	var eye := player.eye_position()
+	var down := absf(eye.y - WS.SEA_LEVEL)
+	if down > WS.RAFT_SUMMON_REACH:
+		return [SUMMON_TOO_FAR % roundi(WS.RAFT_SUMMON_REACH), null, false]
+	var out := Vector2(point.x - eye.x, point.z - eye.z).limit_length(sqrt(WS.RAFT_SUMMON_REACH ** 2 - down * down))
+	var asked := Vector3(eye.x + out.x, Raft.float_height(), eye.z + out.y)
 	var raft := raft_of_owner(player.key)
-	if not can_float_at(pos, yaw):
-		return ["pas assez d'eau ici pour le radeau", null]
-	if _too_close_to_another(pos, raft.id if raft != null else 0):
-		return ["trop près d'un autre radeau", null]
+	var shape := raft.shape if raft != null else RaftShape.original()
+	var found := _mooring_near(shape, raft, asked, yaw, player.position, bodies)
+	if found.is_empty():
+		return [SUMMON_NO_WATER, null, false]
 	if raft == null:
 		raft = RaftData.new()
 		raft.id = _next_id
@@ -123,18 +237,53 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
 		raft.owner_key = player.key
 		raft.owner_name = player.nickname
 		rafts[raft.id] = raft
-	raft.position = pos
-	raft.yaw = wrapf(yaw, -PI, PI)
+	raft.position = found[0]
+	raft.yaw = wrapf(found[1], -PI, PI)
 	raft.speed = 0.0
+	raft.open_water = -1
+	raft.fits_since = waters.version
 	raft.placement += 1
-	return ["", raft]
+	return ["", raft, asked.distance_to(raft.position) > WS.RAFT_LENGTH]
+
+
+## Vrai si un radeau de forme `shape` peut se poser là. `own` : celui qu'on déplace, ou
+## null.
+func _can_moor(pos: Vector3, yaw: float, shape: RaftShape, own: RaftData, bodies: PackedVector3Array) -> bool:
+	var to_raft := Raft.transform_at(pos, yaw).affine_inverse()
+	for feet in bodies:
+		if shape.hits_body(to_raft * feet, WS.PLAYER_RADIUS + WS.RAFT_SUMMON_CLEARANCE):
+			return false
+	return not _too_close_to_another(pos, yaw, shape, own.id if own != null else 0) and can_float_at(pos, yaw, shape)
+
+
+## Place la plus proche de `pos` où tient ce radeau, plutôt en s'éloignant du joueur en
+## `from` (droit devant, de côté, puis derrière lui) : [position, cap], ou [] s'il n'y
+## en a pas à WS.RAFT_SUMMON_SEARCH blocs. Le cap le plus proche de celui demandé d'abord.
+func _mooring_near(shape: RaftShape, own: RaftData, pos: Vector3, yaw: float, from: Vector3, bodies: PackedVector3Array) -> Array:
+	var away := Vector3(pos.x - from.x, 0.0, pos.z - from.z)
+	away = away.normalized() if away.length_squared() > 0.01 else Raft.forward_of(yaw)
+	for distance in WS.RAFT_SUMMON_SEARCH + 1:
+		for side in (8 if distance > 0 else 1):
+			var at := pos + away.rotated(Vector3.UP, PI / 4.0 * _alternate(side)) * distance
+			if waters.column(floori(at.x), floori(at.z)) & 1 == 0: # sa case du milieu, à sec
+				continue
+			for i in WS.RAFT_SUMMON_HEADINGS:
+				var turned := yaw + TAU / WS.RAFT_SUMMON_HEADINGS * _alternate(i)
+				if _can_moor(at, turned, shape, own, bodies):
+					return [at, turned]
+	return []
+
+
+## 0, 1, -1, 2, -2… : d'un côté, puis de l'autre, de plus en plus loin.
+static func _alternate(i: int) -> int:
+	return (i + 1) / 2 * (1 if i % 2 == 1 else -1)
 
 
 ## Vrai si `pos` est à moins de `distance` du radeau (à l'horizontale comme
-## en hauteur).
+## en hauteur) : de son centre, ou de la place du barreur, à l'arrière d'un
+## grand pont.
 static func is_near(raft: RaftData, pos: Vector3, distance: float) -> bool:
-	return Vector2(pos.x, pos.z).distance_to(Vector2(raft.position.x, raft.position.z)) <= distance \
-		and absf(pos.y - raft.position.y) <= distance
+	return Raft.helm_in_reach(Raft.transform_at(raft.position, raft.yaw), raft.shape, pos, distance)
 
 
 ## Le joueur prend la barre du radeau `raft_id`. Le propriétaire peut reprendre
@@ -180,18 +329,10 @@ func set_input(peer_id: int, throttle: float, turn: float, now_ms: int) -> void:
 
 
 ## Vrai si le bloc `cell` du terrain recouperait un radeau (sous la ligne de
-## flottaison ou à hauteur du pont) : y poser un bloc bloquerait le radeau.
+## flottaison, à hauteur du pont ou de ce qu'on y a bâti) : y poser un bloc
+## bloquerait le radeau.
 func occupies_block(cell: Vector3i) -> bool:
-	if cell.y != WS.SEA_LEVEL - 1 and cell.y != WS.SEA_LEVEL:
-		return false
-	for id: int in rafts:
-		var r: RaftData = rafts[id]
-		if Vector2(cell.x + 0.5, cell.z + 0.5).distance_to(Vector2(r.position.x, r.position.z)) > WS.RAFT_MIN_SPACING:
-			continue
-		for p in Raft.footprint(r.position, r.yaw):
-			if floori(p.x) == cell.x and floori(p.y) == cell.z:
-				return true
-	return false
+	return rafts.values().any(func(r: RaftData) -> bool: return Raft.fills(r.position, r.yaw, r.shape, cell))
 
 
 ## Vrai si un radeau a une partie au-dessus d'une colonne du rectangle
@@ -200,23 +341,71 @@ func occupies_block(cell: Vector3i) -> bool:
 func covers_columns(rect: Rect2i) -> bool:
 	for id: int in rafts:
 		var r: RaftData = rafts[id]
-		for p in Raft.footprint(r.position, r.yaw):
+		for p in Raft.footprint(r.position, r.yaw, r.shape):
 			if rect.has_point(Vector2i(floori(p.x), floori(p.y))):
 				return true
 	return false
 
 
-## Vrai si le radeau `id` passant de `from` à `to` se rapprocherait d'un autre
-## radeau déjà à moins de RAFT_MIN_SPACING (s'éloigner reste possible).
-func _move_blocked(id: int, from: Vector3, to: Vector3) -> bool:
+## Vrai si le radeau `r` passant en `to`, cap `yaw`, se rapprocherait d'un autre
+## radeau déjà trop près (s'éloigner reste possible, tourner aussi) : à moins de
+## RAFT_MIN_SPACING entre les centres ou, dès que l'un des deux a grandi, de
+## RAFT_HULL_MARGIN entre les coques.
+func _move_blocked(r: RaftData, to: Vector3, yaw: float) -> bool:
 	for other_id: int in rafts:
-		if other_id == id:
+		if other_id == r.id:
 			continue
-		var o := Vector2(rafts[other_id].position.x, rafts[other_id].position.z)
+		var other: RaftData = rafts[other_id]
+		# Presque toujours : loin. (Deux radeaux simples : 5,5 blocs, plus que
+		# RAFT_MIN_SPACING.)
+		var near := r.shape.radius + other.shape.radius + WS.RAFT_HULL_MARGIN
+		if to.distance_squared_to(other.position) > near * near:
+			continue
+		var o := Vector2(other.position.x, other.position.z)
 		var new_d := Vector2(to.x, to.z).distance_to(o)
-		if new_d < WS.RAFT_MIN_SPACING and new_d < Vector2(from.x, from.z).distance_to(o):
+		if new_d < WS.RAFT_MIN_SPACING and new_d < Vector2(r.position.x, r.position.z).distance_to(o):
+			return true
+		if not r.has_grown() and not other.has_grown():
+			continue
+		var gap := RaftShape.hull_gap(r.shape.hull, RaftShape.plan_at(to, yaw), other.shape.hull, other.plan())
+		if gap < WS.RAFT_HULL_MARGIN and gap < RaftShape.hull_gap(r.shape.hull, r.plan(), other.shape.hull, other.plan()):
 			return true
 	return false
+
+
+## Vrai si le radeau peut passer de sa place à `to`, cap `yaw`.
+func _can_move(r: RaftData, to: Vector3, yaw: float) -> bool:
+	if _move_blocked(r, to, yaw):
+		return false
+	if not r.has_grown():
+		return waters.fits(r.shape, to, yaw, false)
+	# Au large, rien ne dépassait sous sa coque ni tout près au pas d'avant : il
+	# suffit que rien n'entre par ce large tour, quelle que soit sa forme.
+	if r.open_water == waters.version and waters.all_open(r.shape.outline, to, yaw):
+		return true
+	r.open_water = -1
+	if not waters.fits(r.shape, to, yaw, false):
+		return _can_free(r, to, yaw)
+	r.fits_since = waters.version
+	r.open_look -= 1
+	if r.open_look <= 0:
+		r.open_look = WS.RAFT_OPEN_LOOK_STEPS
+		if waters.all_open(r.shape.area, to, yaw):
+			r.open_water = waters.version
+	return true
+
+
+## Un radeau dont la maison est prise dans une rive (une version plus ancienne du jeu,
+## qui ne voyait que son pont d'origine, l'y a mené) : vrai s'il s'en dégage en allant
+## en `to`, cap `yaw`, ou au moins n'y entre pas plus, son pont d'origine à flot.
+func _can_free(r: RaftData, to: Vector3, yaw: float) -> bool:
+	if r.fits_since == waters.version:
+		return false
+	if waters.fits(r.shape, r.position, r.yaw, false):
+		r.fits_since = waters.version
+		return false
+	return waters.fits(RaftShape.original(), to, yaw, false) \
+		and waters.blocked_points(r.shape, to, yaw) <= waters.blocked_points(r.shape, r.position, r.yaw)
 
 
 ## Avance la simulation. Renvoie vrai si un radeau a bougé.
@@ -227,16 +416,27 @@ func step(delta: float, now_ms: int) -> bool:
 		if r.driver_peer == 0 or now_ms - r.last_input_ms > int(WS.RAFT_INPUT_TIMEOUT * 1000.0):
 			r.throttle = 0.0
 			r.turn = 0.0
-		r.speed = move_toward(r.speed, r.throttle * WS.RAFT_SPEED, WS.RAFT_ACCELERATION * delta)
+		r.speed = move_toward(r.speed, r.wanted_speed(wind), WS.RAFT_ACCELERATION * delta)
+		var goes := absf(r.speed) > 0.001
+		if not goes and r.turn == 0.0:
+			continue
+		var new_yaw := r.yaw
 		if r.turn != 0.0:
-			var new_yaw := wrapf(r.yaw + r.turn * WS.RAFT_TURN_SPEED * delta, -PI, PI)
-			if can_float_at(r.position, new_yaw):
-				r.yaw = new_yaw
-				moved = true
-		if absf(r.speed) > 0.001:
-			var new_pos := r.position + Raft.forward_of(r.yaw) * r.speed * delta
-			# Deux radeaux ne se chevauchent pas.
-			if not _move_blocked(id, r.position, new_pos) and can_float_at(new_pos, r.yaw):
+			new_yaw = wrapf(r.yaw + r.turn * r.shape.turn_speed() * delta, -PI, PI)
+		# En eau libre, un seul contrôle pour le virage et l'avance ; s'il échoue,
+		# l'un des deux peut encore passer sans l'autre.
+		var new_pos := r.position + Raft.forward_of(new_yaw) * r.speed * delta if goes else r.position
+		if _can_move(r, new_pos, new_yaw):
+			r.yaw = new_yaw
+			r.position = new_pos
+			moved = true
+			continue
+		if r.turn != 0.0 and goes and _can_move(r, r.position, new_yaw):
+			r.yaw = new_yaw
+			moved = true
+		if goes:
+			new_pos = r.position + Raft.forward_of(r.yaw) * r.speed * delta
+			if _can_move(r, new_pos, r.yaw):
 				r.position = new_pos
 				moved = true
 			else:
@@ -244,31 +444,120 @@ func step(delta: float, now_ms: int) -> bool:
 	return moved
 
 
-## Pour la sauvegarde (rafts.json).
+## Pour la sauvegarde (rafts.json) : les radeaux, avec leurs champs inconnus,
+## puis les entrées que ce jeu ne sait pas lire.
 func to_save() -> Array:
 	var out: Array = []
 	for id: int in rafts:
 		var r: RaftData = rafts[id]
-		out.append({"id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
-			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw})
+		var d := r.extra.duplicate(true)
+		d.merge({"id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
+			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw}, true)
+		out.append(d)
+	out.append_array(_unread.duplicate(true))
 	return out
 
 
 func load_save(data: Array) -> void:
 	rafts.clear()
-	for entry in data:
-		if not entry is Dictionary:
-			continue
-		var p: Array = entry.get("position", [])
-		if p.size() != 3:
-			continue
-		var r := RaftData.new()
-		r.id = int(entry.get("id", 0))
-		r.owner_key = str(entry.get("owner_key", ""))
-		r.owner_name = str(entry.get("owner_name", ""))
-		r.position = Vector3(float(p[0]), Raft.float_height(), float(p[2]))
-		r.yaw = float(entry.get("yaw", 0.0))
-		if r.id <= 0 or r.owner_key.is_empty() or rafts.has(r.id):
+	_unread.clear()
+	for entry: Variant in data:
+		var r := _read_raft(entry)
+		if r == null or rafts.has(r.id):
+			_unread.append(SaveData.as_read(entry))
+			if entry is Dictionary: # son numéro ne sert à aucun autre radeau
+				_next_id = maxi(_next_id, SaveData.int_of(entry.get("id")) + 1)
 			continue
 		rafts[r.id] = r
 		_next_id = maxi(_next_id, r.id + 1)
+	if not _unread.is_empty():
+		push_warning("%s : %d entrée(s) que cette version ne sait pas lire, gardée(s) telle(s) quelle(s)."
+			% [WorldSave.RAFTS_FILE, _unread.size()])
+
+
+## Radeau décrit par une entrée de rafts.json, ou null si elle ne se lit pas.
+func _read_raft(entry: Variant) -> RaftData:
+	if not entry is Dictionary or not SaveData.is_numbers(entry.get("position"), 3):
+		return null
+	var p: Array = entry["position"]
+	var r := RaftData.new()
+	r.id = SaveData.int_of(entry.get("id"))
+	r.owner_key = str(entry.get("owner_key", ""))
+	r.owner_name = str(entry.get("owner_name", ""))
+	r.position = Vector3(float(p[0]), Raft.float_height(), float(p[2]))
+	r.yaw = float(entry["yaw"]) if SaveData.is_number(entry.get("yaw")) else 0.0
+	r.extra = SaveData.unknown_fields(entry, KNOWN_KEYS)
+	return null if r.id <= 0 or r.owner_key.is_empty() else r
+
+
+## Pour la sauvegarde (vehicles.json) : les blocs de chaque radeau, puis ce que ce
+## jeu ne sait pas lire.
+func vehicles_to_save() -> Dictionary:
+	var out: Array = []
+	for id: int in rafts:
+		var r: RaftData = rafts[id]
+		if not r.unread.is_empty():
+			out.append(r.unread.duplicate(true))
+			continue
+		var d := r.vehicle_extra.duplicate(true)
+		d.merge({"kind": VehicleSave.KIND_RAFT, "id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
+			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw}, true)
+		d.merge(_codec.write_cells(r.shape.cells), true)
+		out.append(d)
+	out.append_array(_unread_vehicles.duplicate(true))
+	var file := _vehicles_extra.duplicate(true)
+	file.merge({"format": VehicleSave.FORMAT, "vehicles": out}, true)
+	return file
+
+
+## Rend leurs blocs aux radeaux (après load_save) d'après vehicles.json ; un radeau
+## qui n'est que là est repris aussi. `blocks_unknown` : WorldSave.blocks_unknown.
+## Chaque entrée va au radeau de même numéro et de même propriétaire, sinon à celui
+## de ce propriétaire (il n'en a qu'un) : une version plus ancienne du jeu a pu
+## refaire rafts.json entre-temps.
+func load_vehicles(data: Dictionary, blocks_unknown := {}) -> void:
+	_codec = VehicleSave.new(blocks_unknown)
+	_vehicles_extra = SaveData.unknown_fields(data, VehicleSave.KNOWN_FILE_KEYS)
+	_unread_vehicles.clear()
+	var entries: Array = data["vehicles"]
+	for entry: Variant in entries: # aucun de ces numéros ne sert à un autre
+		if entry is Dictionary:
+			_next_id = maxi(_next_id, SaveData.int_of(entry.get("id")) + 1)
+	var given := {} # radeaux qui ont leurs blocs
+	for entry: Variant in entries:
+		if not entry is Dictionary or str(entry.get("kind")) != VehicleSave.KIND_RAFT:
+			_unread_vehicles.append(SaveData.as_read(entry))
+			continue
+		var owner := str(entry.get("owner_key", ""))
+		var raft := get_raft(SaveData.int_of(entry.get("id")))
+		if raft == null or raft.owner_key != owner:
+			raft = raft_of_owner(owner)
+		if raft == null:
+			raft = _read_raft(entry)
+			if raft != null:
+				raft.extra = {} # ils sont à vehicles.json
+				if rafts.has(raft.id):
+					raft.id = _next_id
+					_next_id += 1
+				rafts[raft.id] = raft
+		if raft == null or given.has(raft.id):
+			_unread_vehicles.append(SaveData.as_read(entry))
+			continue
+		given[raft.id] = true
+		var cells: Variant = _codec.read_cells(entry)
+		if cells == null:
+			raft.unread = SaveData.as_read(entry)
+			push_warning("%s : ce que « %s » a bâti sur son radeau ne se lit pas, gardé tel quel."
+				% [WorldSave.VEHICLES_FILE, raft.owner_name])
+			continue
+		raft.vehicle_extra = SaveData.unknown_fields(entry, VehicleSave.KNOWN_KEYS)
+		if cells != raft.shape.cells:
+			set_structure(raft, BlockStructure.from_blocks(cells))
+	if not _unread_vehicles.is_empty():
+		push_warning("%s : %d entrée(s) que cette version ne sait pas lire, gardée(s) telle(s) quelle(s)."
+			% [WorldSave.VEHICLES_FILE, _unread_vehicles.size()])
+
+
+## Clé texte d'un bloc inconnu de ce jeu, à bord, "" s'il en est un connu.
+func unknown_block_name(id: int) -> String:
+	return _codec.block_names.get(id, "")

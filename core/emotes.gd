@@ -35,9 +35,9 @@ static func allowed_at_helm(key: String) -> bool:
 	return is_known(key) and bool(WS.EMOTES[key]["helm"])
 
 
-## Clés des émotes, dans l'ordre de la roue (touches 1 à 5).
+## Clés des émotes de la roue, dans l'ordre (touches 1 à 5).
 static func keys() -> Array:
-	return WS.EMOTES.keys()
+	return WS.EMOTES.keys().filter(func(key: String) -> bool: return WS.EMOTES[key].get("wheel", true))
 
 
 ## "" si l'émote `key` peut être jouée, sinon la raison du refus.

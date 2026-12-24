@@ -71,6 +71,9 @@ var _prev_t := 0.0
 ## Attente après un repositionnement par le serveur (start_wait).
 var _waiting := false
 var _wait_anchor := Vector3.ZERO
+## Radeau où le serveur vient de le poser (0 : à terre), et sa place à bord.
+var _wait_raft := 0
+var _wait_local := Vector3.ZERO
 var _wait_until := 0.0
 ## Hauteur du point fixé par le serveur, quand l'attente a pris fin près de
 ## lui : le premier échantillon part de là (le Passeur a pu tomber un peu
@@ -146,10 +149,14 @@ func reset_fall() -> void:
 ## `anchor`, pendant WS.BODY_TELEPORT_GRACE secondes au plus. Une chute
 ## suivie à partir de là part au plus bas du point fixé (placé en l'air, on
 ## tombe de là, même si le premier rapport arrive un peu plus bas).
-func start_wait(anchor: Vector3, now: float) -> void:
+## Posé à bord du radeau `raft_id`, à `local` dans son repère : c'est là que se
+## mesure l'écart ; le radeau, lui, a pu avancer entre-temps.
+func start_wait(anchor: Vector3, now: float, raft_id := 0, local := Vector3.ZERO) -> void:
 	reset_fall()
 	_waiting = true
 	_wait_anchor = anchor
+	_wait_raft = raft_id
+	_wait_local = local
 	_wait_until = now + WS.BODY_TELEPORT_GRACE
 
 
@@ -160,11 +167,13 @@ func is_waiting() -> bool:
 
 ## Vrai si l'échantillon `pos` reçu à l'heure `now` doit être relevé : hors
 ## de l'attente, ou s'il y met fin (assez près du point fixé, ou attente
-## finie).
-func accepts(pos: Vector3, now: float) -> bool:
+## finie). `raft_id`, `local` : le radeau où il dit être, et sa place à bord.
+func accepts(pos: Vector3, now: float, raft_id := 0, local := Vector3.ZERO) -> bool:
 	if not _waiting:
 		return true
-	if pos.distance_to(_wait_anchor) <= WS.BODY_TELEPORT_ACK_DISTANCE:
+	var there := raft_id == _wait_raft and local.distance_to(_wait_local) <= WS.BODY_TELEPORT_ACK_DISTANCE if _wait_raft != 0 \
+		else pos.distance_to(_wait_anchor) <= WS.BODY_TELEPORT_ACK_DISTANCE
+	if there:
 		_waiting = false
 		_start_top = _wait_anchor.y
 		return true

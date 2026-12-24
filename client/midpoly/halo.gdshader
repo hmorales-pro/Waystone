@@ -16,10 +16,10 @@ instance uniform float halo_strength = 0.0;
 
 void vertex() {
 	vec3 center = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
-	vec3 v = center + vec3(VERTEX.xy * halo_size, 0.0);
-	// Vers la caméra (qui regarde vers -z), sans la dépasser.
-	v.z += min(halo_forward, max(-center.z - 0.1, 0.0));
-	POSITION = PROJECTION_MATRIX * vec4(v, 1.0);
+	// Droit vers l'œil, sans le dépasser : à l'écran, il reste sur son bloc, même loin du
+	// milieu de l'image.
+	center *= 1.0 - min(halo_forward / max(length(center), 0.001), 0.9);
+	POSITION = PROJECTION_MATRIX * vec4(center + vec3(VERTEX.xy * halo_size, 0.0), 1.0);
 }
 
 void fragment() {

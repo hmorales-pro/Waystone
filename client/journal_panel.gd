@@ -60,6 +60,7 @@ const GESTURE_ICONS := {
 	Journal.FOUND_BASE: Blocks.TOTEM,
 	Journal.SUMMON_RAFT: Blocks.PLANKS,
 	Journal.TAKE_HELM: Blocks.LOG,
+	Journal.EXTEND_RAFT: Blocks.GLASS,
 	Journal.GO_HOME: Blocks.CAMPFIRE,
 	Journal.LIGHT_NIGHT: Blocks.LANTERN,
 	Journal.WELCOME_GUEST: Blocks.WORKBENCH,
@@ -682,11 +683,14 @@ static func region_resource_text(key: String) -> String:
 
 
 ## « Se trouve : marais. » d'après la ressource des biomes ; un objet qui se
-## glane : « Se glane : feuillage. » ; "" sinon.
+## glane : « Se glane : feuillage. » ; celui qu'offre une bête : « Présent : chèvre
+## des crêtes, dans la montagne. » ; "" sinon.
 static func material_found_text(e: Variant) -> String:
 	if e is String:
-		var where := Glean.sources_text(e)
-		return "" if where.is_empty() else "Se glane : %s." % where
+		if Glean.sources(e).is_empty():
+			var givers := Animals.givers_text(e)
+			return "" if givers.is_empty() else "Présent : %s." % givers
+		return "Se glane : %s." % Glean.sources_text(e)
 	var region := Journal.region_of_resource(e)
 	return "" if region.is_empty() \
 		else "Se trouve : %s." % CarnetContent.name_of(Journal.CONTREES, region).to_lower()

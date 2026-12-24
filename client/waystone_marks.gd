@@ -11,6 +11,8 @@ extends RefCounted
 ## - début d'un filon : cercle fin et plein, sans trame, un trait de veine au
 ##   milieu ; rocher noté : le trait seul, le dessin du rocher vu d'en haut ;
 ## - fragment gravé (carnet) : une spirale, comme celles des pierres.
+## Et, sur la carte, le radeau : une coque, la proue en pointe vers son cap ; en
+## pointillé si c'est celui d'un autre.
 
 ## Losange : demi-largeur (fraction de la demi-hauteur) ; trait de lueur au-dessus
 ## (fraction de la demi-hauteur).
@@ -32,9 +34,39 @@ const VEIN_ZONE_MARK := 0.42
 ## brins grossis pour rester lisibles à cette taille.
 const VEIN_WIDTH := 0.62
 const VEIN_THICKEN := 1.5
+## Coque d'un radeau (fractions de sa demi-longueur, proue vers -y) ; un côté en
+## pointillé est fait de HULL_DASHES tirets.
+const HULL: PackedVector2Array = [Vector2(0.0, -1.0), Vector2(0.58, -0.42), Vector2(0.58, 0.86), Vector2(-0.58, 0.86), Vector2(-0.58, -0.42)]
+const HULL_DASHES := 2
 ## Spirale : tours et points par tour.
 const SPIRAL_TURNS := 2.5
 const SPIRAL_STEPS := 16
+
+
+## Coque d'un radeau centrée en `c`, de demi-longueur `r`, cap `yaw` (0 : vers le
+## haut de la carte, comme Raft.forward_of). `dashed` : celui d'un autre, en pointillé
+## et sans fond.
+static func draw_raft(ci: CanvasItem, c: Vector2, r: float, yaw: float, dashed: bool, ink: Color, fill: Color,
+		width: float, halo: Color) -> void:
+	var pts := hull_points(c, r, yaw)
+	_outline(ci, pts, halo, width * 3.0)
+	if not dashed:
+		ci.draw_colored_polygon(pts, fill)
+		_outline(ci, pts, ink, width)
+		return
+	for i in pts.size():
+		var a := pts[i]
+		var side := pts[(i + 1) % pts.size()] - a
+		var step := 1.0 / (HULL_DASHES * 2 - 1)
+		for k in HULL_DASHES:
+			ci.draw_line(a + side * step * 2 * k, a + side * step * (2 * k + 1), ink, width, true)
+
+
+static func hull_points(c: Vector2, r: float, yaw: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in HULL:
+		out.append(c + p.rotated(-yaw) * r)
+	return out
 
 
 ## Losange d'une pierre de chemin, centré en `c`, de demi-hauteur `r`.

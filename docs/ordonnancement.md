@@ -120,7 +120,7 @@ Les plans ont été corrigés pour renvoyer ici ou au plan cité.
 |---|---|---|
 | 0 à 26 | jeu actuel | fait |
 | 27 à 29 | jalon 10 | fait |
-| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; réservés (`"reserved"` dans `Blocks.DEFS`) jusqu'aux étapes du 11 qui les ouvrent |
+| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; 30 et 31 ouverts par le lot 11a, 32 réservé (`"reserved"` dans `Blocks.DEFS`) jusqu'au lot 11b |
 | 33 et plus | premier qui en a besoin | sur la branche principale seulement |
 | 1024 à 4095 | packs (jalon 14) | table propre à chaque monde |
 

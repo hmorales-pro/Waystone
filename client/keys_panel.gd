@@ -58,10 +58,10 @@ const GROUPS: Array[Array] = [
 			{"keys": ["eat"], "text": "manger", "needs": NEEDS_APPETITE},
 		]},
 		{"title": "Bêtes, bases et radeau", "rows": [
-			{"keys": ["interact"], "text": "agir sur la bête, la pierre ou le totem visé ; mener un radeau, ou le laisser"},
+			{"keys": ["interact"], "text": "agir sur la bête, la pierre, le totem ou le lit visé ; mener un radeau, ou le laisser"},
 			{"keys": ["break_block"], "text": "sur une bête : la faire fuir", "needs": NEEDS_BEASTS},
 			{"keys": ["summon_raft"], "text": "appeler son radeau sur l'eau visée"},
-			{"keys": ["go_home"], "text": "retourner à sa base"},
+			{"keys": ["go_home"], "text": "rentrer chez soi : sa base, ou sa couchette à bord"},
 		]},
 		{"title": "Vue, émotes et pause", "rows": [
 			{"keys": ["toggle_view"], "text": "se voir de dos, ou par ses yeux"},

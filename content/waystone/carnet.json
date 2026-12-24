@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt » ; une matière a le sien quand il faut dire à quoi elle ressemble) ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json, mêmes noms) : l'onglet Bêtes, avec une ligne par fait noté (« text_close » : approchée calmement, dit son caractère ; « text_watched » : regardée longtemps ; « text_petted », « text_gift », « text_fed »), et ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; étape « waystone:all_animals » : toutes les espèces du jeu de base vues ; savoir-faire « waystone:feed_animal » et étape « waystone:animal_follows » : une bête nourrie dans la main, qui suit un moment (« likes » d'animals.json) ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade).",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt » ; une matière a le sien quand il faut dire à quoi elle ressemble) ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json, mêmes noms) : l'onglet Bêtes, avec une ligne par fait noté (« text_close » : approchée calmement, dit son caractère ; « text_watched » : regardée longtemps ; « text_petted », « text_gift », « text_fed »), et ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; étape « waystone:all_animals » : toutes les espèces du jeu de base vues ; savoir-faire « waystone:feed_animal » et étape « waystone:animal_follows » : une bête nourrie dans la main, qui suit un moment (« likes » d'animals.json) ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade). Jalon 11 : savoir-faire « waystone:extend_raft » (un premier bloc posé à bord) et étape « waystone:house_afloat » (trente blocs de plus que le pont d'origine) ; savoir-faire « waystone:bunk » et « waystone:sail » ; condition « when » d'une piste (forme de « done ») : elle attend que le carnet la remplisse.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -173,7 +173,7 @@
 		"waystone:fleece": {
 			"name": "Toison",
 			"text": "Une touffe chaude, laissée sur les rochers.",
-			"hint": "Les chèvres des crêtes laissent un peu de laine à qui sait les approcher.",
+			"hint": "Dans la montagne, les chèvres des crêtes laissent un peu de laine à qui les approche au pas.",
 			"log": "Ramassé une toison."
 		},
 		"waystone:crab_shell": {
@@ -244,6 +244,18 @@
 			"hint": "Les mues des crabes brillent, une fois polies et serties dans la pierre.",
 			"log": "Assemblé la première mosaïque de nacre."
 		},
+		"waystone:bunk": {
+			"name": "Couchette",
+			"text": "Un châlit de planches, un matelas de feuilles, une couverture bien bordée. Posée à bord, elle fait du radeau un chez-soi : c'est là qu'on revient, où qu'il ait dérivé, et l'on s'y allonge un moment.",
+			"hint": "Un radeau assez grand pour y bâtir le serait assez pour y dormir.",
+			"log": "Bordé la première couchette."
+		},
+		"waystone:sail": {
+			"name": "Voile",
+			"text": "Trois toisons filées et tissées, trois troncs, et le radeau n'a plus besoin de personne pour ramer. Le vent dans le dos, il file ; de face, il avance quand même.",
+			"hint": "Les chèvres des crêtes perdent assez de laine pour que le vent s'y prenne.",
+			"log": "Tissé la première voile."
+		},
 		"waystone:axe": {
 			"name": "Hache",
 			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup au pied d'un arbre, et tout le tronc vient avec. Elle reste dans le sac et ne s'use jamais.",
@@ -288,15 +300,27 @@
 		},
 		"waystone:take_helm": {
 			"name": "Tenir la barre",
-			"text": "{interact} près du radeau. {move_forward}/{move_back} pour avancer, {move_left}/{move_right} pour tourner.",
+			"text": "{interact} à l'arrière du radeau, devant la barre. {move_forward}/{move_back} pour avancer, {move_left}/{move_right} pour tourner.",
 			"hint": "Un radeau se mène à la barre.",
 			"log": "Pris la barre."
 		},
+		"waystone:extend_raft": {
+			"name": "Bâtir à bord",
+			"text": "Debout au bord du pont, regarde l'eau juste devant : {place_block} pose une planche de plus. Ensuite, des murs, un toit, un feu. Les invités de tes bases bâtissent avec toi.",
+			"hint": "Ton radeau n'a que douze planches. Pour l'instant.",
+			"log": "Posé un premier bloc à bord du radeau."
+		},
 		"waystone:go_home": {
 			"name": "Rentrer chez soi",
-			"text": "{go_home}, de n'importe où : retour au totem où tu réapparais.",
-			"hint": "Où que tu sois, une touche te ramène au totem.",
-			"log": "Rentré au totem."
+			"text": "{go_home}, de n'importe où : retour chez toi, au totem de ta base ou à ta couchette à bord.",
+			"hint": "Où que tu sois, une touche te ramène chez toi.",
+			"log": "Rentré chez soi."
+		},
+		"waystone:home_aboard": {
+			"name": "Habiter à bord",
+			"text": "{interact} devant une couchette : elle devient ton chez-toi, où qu'aille le radeau. {interact} encore, et tu t'y allonges.",
+			"hint": "On peut habiter là où l'on veut, même sur l'eau.",
+			"log": "Fait son chez-soi à bord."
 		},
 		"waystone:light_night": {
 			"name": "Allumer la nuit",
@@ -365,6 +389,12 @@
 			"text": "Un kilomètre sur l'eau, la barre en main.",
 			"hint": "Prends la barre, et laisse filer la côte.",
 			"log": "Navigué un kilomètre."
+		},
+		"waystone:house_afloat": {
+			"name": "Une maison sur l'eau",
+			"text": "Trente blocs de plus à bord : de quoi s'abriter, et partir sans rien laisser derrière soi.",
+			"hint": "Un pont assez large pour y mettre des murs…",
+			"log": "Le radeau est devenu une maison."
 		},
 		"waystone:underground": {
 			"name": "Sous la terre",
@@ -628,8 +658,8 @@
 		},
 		"waystone:crest_goat": {
 			"name": "Chèvre des crêtes",
-			"text": "Elle va de roche en roche, une collerette de laine au cou. Elle s'approche volontiers de qui ne la presse pas.",
-			"hint": "Sur les hauteurs, quelqu'un va de roche en roche.",
+			"text": "Elle va de roche en roche, une collerette de laine au cou. Elle s'approche volontiers de qui ne la presse pas, et lui laisse une toison : de quoi tisser une voile.",
+			"hint": "Dans la montagne, quelqu'un va de roche en roche et y perd un peu de laine.",
 			"log": "Vu une chèvre des crêtes.",
 			"text_close": "Curieuse : attends-la, elle viendra te flairer.",
 			"text_watched": "Regardée ruminer un long moment.",
@@ -735,7 +765,11 @@
 			"text": "Trouve un coin qui te plaît et poses-y ton totem (touche {slot_9}, puis {place_block}) : ce sera ta base.",
 			"done": {
 				"cat": "savoir_faire",
-				"key": "waystone:found_base"
+				"keys": [
+					"waystone:found_base",
+					"waystone:home_aboard"
+				],
+				"min": 1
 			},
 			"evening": false
 		},
@@ -754,6 +788,15 @@
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:take_helm"
+			},
+			"evening": false
+		},
+		{
+			"key": "waystone:piste.extend_raft",
+			"text": "Agrandis ton radeau : au bord du pont, vise l'eau juste devant et pose des planches ({place_block}).",
+			"done": {
+				"cat": "savoir_faire",
+				"key": "waystone:extend_raft"
 			},
 			"evening": false
 		},
@@ -798,6 +841,19 @@
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:tend_animal"
+			},
+			"evening": false
+		},
+		{
+			"key": "waystone:piste.sail",
+			"text": "Trois toisons, trois troncs, un établi : de quoi dresser une voile sur ton radeau.",
+			"when": {
+				"cat": "matieres",
+				"key": "waystone:fleece"
+			},
+			"done": {
+				"cat": "savoir_faire",
+				"key": "waystone:sail"
 			},
 			"evening": false
 		},

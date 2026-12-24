@@ -17,6 +17,9 @@ const EARTH_STONE := Color("b9ab93") # petits cailloux d'une motte
 const STEEL := Color("8c8f94")
 const PALE_WOOD := Color("e2c18d")
 const WICK := Color("fff1c4")
+## Le linge d'une couchette, les bandes tissées d'une couverture ou d'une voile.
+const LINEN := Color("f3e7cf")
+const STRIPE := Color("ecc98f")
 ## Épaisseur d'un signe ou d'un motif posé sur une face, et part de la face
 ## qu'ils couvrent.
 const RELIEF := 0.012
@@ -66,6 +69,8 @@ static func sculpt(id: int, turned := true) -> Sculpt:
 		Blocks.FORM_CUSHION: _cushion(s, color, def["frame"], def["inlay"]["colors"])
 		Blocks.FORM_ROLL: _roll(s, color, def["inlay"]["colors"])
 		Blocks.FORM_TILE: _tile(s, def["inlay"]["colors"])
+		Blocks.FORM_SAIL: _sail(s, color, def["inlay"]["colors"][2])
+		Blocks.FORM_BUNK: _bunk(s, color, def["top_color"], def["frame"])
 		_: _block(s, def)
 	return s
 
@@ -482,6 +487,69 @@ static func _tile(s: Sculpt, colors: Array) -> void:
 		var u := at.basis.x * 0.085
 		var v := at.basis.z * 0.085
 		s.quad(m - u - v, m + u - v, m + u + v, m - u + v, at.basis.y, c)
+
+
+## Une voile : le mât sur son pied, la vergue, la toile à bande que le vent gonfle.
+static func _sail(s: Sculpt, cloth: Color, band: Color) -> void:
+	const COLUMNS := 6
+	var at := Sculpt.place(Vector3.ZERO, 0.42)
+	var wood := Color("8a6242")
+	var spar := func(a: Vector3, b: Vector3, ra: float, rb: float, c: Color) -> void:
+		s.piece()
+		s.tube([at * a, at * b], [ra, rb], [c, c.lightened(0.08)], 7, at.basis * (Vector3.UP if absf(b.x - a.x) > 0.5 else Vector3.RIGHT), true)
+	s.piece()
+	s.block(Transform3D(at.basis, at * Vector3(0.0, -0.45, -0.02)), Vector3(0.27, 0.09, 0.27), 0.02, wood.lightened(0.15), wood, wood.darkened(0.3))
+	spar.call(Vector3(0.0, -0.42, -0.02), Vector3(0.0, 0.50, -0.02), 0.036, 0.024, wood)
+	# Ce qu'est la toile en (u, v) : u de -1 à 1 en travers, v de 0 en haut à 1 en bas.
+	var spot := func(u: float, v: float) -> Vector3:
+		return at * Vector3(u * (0.43 - 0.03 * sin(PI * v)), lerpf(0.35, -0.31, v) + 0.07 * v * v * (1.0 - u * u), 0.02 + 0.19 * sin(v * 2.3) * (1.0 - 0.75 * u * u))
+	var lean := func(u: float, v: float) -> Vector3:
+		return ((spot.call(u, v + 0.02) - spot.call(u, v - 0.02)) as Vector3).cross(spot.call(u + 0.02, v) - spot.call(u - 0.02, v)).normalized()
+	s.piece()
+	for row: Array in [[0.0, 0.26, cloth.lightened(0.10)], [0.26, 0.50, cloth.lightened(0.04)], [0.50, 0.55, STRIPE], [0.55, 0.77, band], [0.77, 0.82, STRIPE], [0.82, 1.0, cloth]]:
+		for k in COLUMNS:
+			var u0 := k * 2.0 / COLUMNS - 1.0
+			var u1 := (k + 1) * 2.0 / COLUMNS - 1.0
+			var corners := [Vector2(u0, row[0]), Vector2(u1, row[0]), Vector2(u1, row[1]), Vector2(u0, row[1])]
+			for side: float in [1.0, -1.0]: # l'endroit, et l'envers à l'ombre
+				var c: Color = row[2] if side > 0.0 else (row[2] as Color).darkened(0.22)
+				var n := corners.map(func(q: Vector2) -> Vector3: return lean.call(q.x, q.y) * side)
+				var p := range(4).map(func(i: int) -> Vector3: return spot.call(corners[i].x, corners[i].y) + n[i] * 0.007)
+				s.tri(p[0], p[1], p[2], n[0], n[1], n[2], c, c, c)
+				s.tri(p[0], p[2], p[3], n[0], n[2], n[3], c, c, c)
+	spar.call(Vector3(-0.46, 0.36, 0.02), Vector3(0.46, 0.36, 0.02), 0.028, 0.028, wood)
+	for x: float in [-1.0, 1.0]: # les écoutes, de la toile au pied
+		s.piece(false)
+		s.tube([spot.call(x, 1.0), at * Vector3(x * 0.11, -0.42, 0.04)], [0.011, 0.011], [STRIPE.darkened(0.15), STRIPE.darkened(0.15)], 4, at.basis.z, false, false)
+
+
+## Un lit de planches : ses chevets, le matelas, l'oreiller, la couverture à bandes et
+## son drap rabattu.
+static func _bunk(s: Sculpt, wood: Color, blanket: Color, dark: Color) -> void:
+	var at := Sculpt.place(Vector3(0.0, -0.10, 0.0), 0.50)
+	var part := func(o: Vector3, size: Vector3, bevel: float, c: Color) -> void:
+		s.piece()
+		s.block(Transform3D(at.basis, at * o), size, bevel, c.lightened(0.12), c, c.darkened(0.28))
+	for board: Array in [[-0.43, 0.64], [0.43, 0.40]]: # la tête, puis le pied, plus bas
+		var x: float = board[0]
+		var high: float = board[1]
+		for z: float in [-0.25, 0.25]:
+			part.call(Vector3(x, high * 0.5 - 0.30, z), Vector3(0.08, high, 0.08), 0.018, dark.lightened(0.12))
+		part.call(Vector3(x, high * 0.5 - 0.25, 0.0), Vector3(0.05, high * 0.70, 0.44), 0.014, wood)
+	part.call(Vector3(0.0, -0.15, 0.235), Vector3(0.80, 0.10, 0.05), 0.014, wood)
+	part.call(Vector3(0.0, -0.06, 0.0), Vector3(0.80, 0.15, 0.45), 0.045, LINEN)
+	part.call(Vector3(-0.29, 0.05, 0.0), Vector3(0.18, 0.12, 0.35), 0.055, LINEN.lightened(0.4))
+	part.call(Vector3(0.12, -0.045, 0.0), Vector3(0.55, 0.19, 0.51), 0.05, blanket)
+	# Les bandes, à plat sur la couverture, d'un bord à l'autre (y, z).
+	var over := [Vector2(-0.11, 0.26), Vector2(0.005, 0.26), Vector2(0.054, 0.21), Vector2(0.054, -0.21), Vector2(0.005, -0.26), Vector2(-0.11, -0.26)]
+	s.piece(false)
+	for x: float in [0.03, 0.17, 0.31]:
+		for i in over.size() - 1:
+			var a: Vector2 = over[i]
+			var b: Vector2 = over[i + 1]
+			var spot := func(e: float, p: Vector2) -> Vector3: return at * Vector3(x + e * 0.022, p.x, p.y)
+			s.quad(spot.call(-1.0, a), spot.call(1.0, a), spot.call(1.0, b), spot.call(-1.0, b), at.basis * Vector3(0.0, a.y - b.y, b.x - a.x).normalized(), STRIPE)
+	part.call(Vector3(-0.15, -0.04, 0.0), Vector3(0.08, 0.20, 0.52), 0.035, LINEN.lightened(0.2))
 
 
 ## Un totem : le poteau et son visage sculpté, deux ailes, une coiffe.

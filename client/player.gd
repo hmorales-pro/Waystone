@@ -51,6 +51,8 @@ const NOTHING_TO_EAT := "Rien à manger dans ton sac."
 const TOTEM_TOO_CLOSE := "Trop près du départ pour un totem : encore %s, et ce sera bon."
 const TOTEM_NEAR_BASE := "Trop près de « %s » pour un autre totem."
 const TOTEM_NEAR_STONE := "Trop près d'une pierre de chemin pour un totem."
+const TOTEM_ON_RAFT := "Un radeau est là : pas de place pour un totem."
+const TOTEM_ENOUGH := "Tu as déjà %d bases : retire un totem pour en fonder une autre."
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -84,7 +86,26 @@ var _fly_refused_ms := -1
 var in_water := false
 ## Tant que le terrain sous le joueur n'est pas chargé, il reste figé en l'air.
 var waiting_for_terrain := true
+## Radeau où le serveur nous a posés (null : à terre), et notre place à bord, le temps
+## que le terrain soit là.
+var _berth_raft: Raft = null
+var _berth := Vector3.ZERO
 var _landed_once := false
+## Radeau qui le portait encore au dernier pas : qui en saute, ou descend d'un toit,
+## garde son élan jusqu'en bas.
+var _carrier: Raft = null
+var _off_ticks := 0 # pas de suite, debout ailleurs que sur lui (_stands_elsewhere)
+## Couchette où il se repose (null : debout), sa case, où il était avant (repère du
+## radeau), depuis quand, et s'il s'y est pelotonné.
+var _bed_raft: Raft = null
+var _bed := Vector3i.ZERO
+var _bed_from := Vector3.ZERO
+var _bed_yaw := 0.0
+var _rest_time := 0.0
+var _curled := false
+var _rest_told := false
+## Son chez-soi à bord, d'après la partie : [id du radeau (0 : à terre), couchette].
+var home_getter: Callable
 var _report_timer := 0.0
 ## Dernières consignes envoyées au serveur quand on tient la barre.
 var _sent_throttle := 0.0
@@ -190,7 +211,7 @@ func _process(delta: float) -> void:
 	avatar.set_held(interaction.held_block())
 	avatar.update_motion(delta, {
 		"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
-		"on_ground": waiting_for_terrain or is_on_floor(),
+		"on_ground": waiting_for_terrain or is_resting() or is_on_floor(),
 		"in_water": in_water,
 		"at_helm": at_helm,
 		"look_pitch": head.rotation.x,
@@ -321,9 +342,13 @@ static func flight_refused_text(r: WorldRules) -> String:
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
 ## de chemin visée (offrande, relecture, écoute), sinon approcher la main de
-## la bête visée, sinon prendre la barre du radeau le plus proche (même ordre
-## que l'aide du HUD, Hud.hint_text).
+## la bête visée, sinon faire son chez-soi de la couchette visée à bord, ou s'y
+## allonger, sinon prendre la barre que l'on a sous la main (même ordre que l'aide du
+## HUD, Hud.hint_text).
 func interact() -> void:
+	if is_resting():
+		_get_up()
+		return
 	if driving_raft == null:
 		var base := targeted_base()
 		if not base.is_empty():
@@ -333,7 +358,97 @@ func interact() -> void:
 			return
 		if interaction.tend_beast():
 			return
+		if targets_bunk() and rests_there():
+			_lie_down(interaction.target_raft, interaction.raft_cell)
+			return
+		if targets_bunk():
+			server.request_home_aboard.rpc_id(WS.SERVER_PEER_ID, interaction.target_raft.raft_id, interaction.raft_cell, global_position)
+			return
 	toggle_helm()
+
+
+## Vrai si l'on vise, à bord d'un radeau, un bloc dont on fait son chez-soi.
+func targets_bunk() -> bool:
+	return server != null and interaction.target_raft != null and interaction.raft_cell != null \
+		and Blocks.is_home(interaction.target_raft.structure.get_block(interaction.raft_cell))
+
+
+## Vrai si, sur la couchette visée, on s'allonge : son chez-soi, ou celle d'un radeau
+## dont on n'est pas de l'équipage. Une autre devient d'abord son chez-soi.
+func rests_there() -> bool:
+	var home: Array = home_getter.call() if home_getter.is_valid() else [0, Vector3i.ZERO]
+	return not is_crew_of(interaction.target_raft) \
+		or home[0] == interaction.target_raft.raft_id and home[1] == interaction.raft_cell
+
+
+# --- Se reposer sur une couchette ---------------------------------------------------------
+# De l'affichage seul (l'émote WS.REST_EMOTE) : ni la nuit, ni le corps n'y changent rien.
+
+const REST_TEXT := "Tu te reposes. La nuit, elle, garde son rythme."
+
+
+func is_resting() -> bool:
+	return _bed_raft != null
+
+
+func _lie_down(raft: Raft, cell: Vector3i) -> void:
+	flying = false
+	_bed_raft = raft
+	# Deux couchettes bout à bout n'ont qu'un oreiller, à l'avant.
+	_bed = cell + Vector3i.FORWARD if Blocks.is_home(raft.structure.get_block(cell + Vector3i.FORWARD)) else cell
+	_bed_from = raft.next_transform.affine_inverse() * global_position
+	_bed_yaw = raft.next_transform.basis.get_euler().y
+	_rest_time = 0.0
+	_curled = false
+	head.position.y = WS.REST_EYE_HEIGHT
+	# Il dort la tête à l'avant ; on le regarde du côté le plus dégagé.
+	var clear := {}
+	for side: int in [-1, 1]:
+		clear[side] = 0
+		while clear[side] < WS.REST_CLEAR_CELLS and not raft.shape.cells.has(_bed + Vector3i.RIGHT * side * (clear[side] + 1)):
+			clear[side] += 1
+	rotation.y = _bed_yaw + (PI / 2.0 if clear[1] >= clear[-1] else -PI / 2.0)
+	head.rotation.x = WS.REST_PITCH
+	avatar.turn_body(_bed_yaw + PI / 2.0)
+	if not _rest_told:
+		_rest_told = true
+		notice_requested.emit(REST_TEXT)
+
+
+## Allongé, il suit son radeau, jusqu'au premier pas (ou au premier geste, qui arrête
+## l'émote, ou si le lit s'en va).
+func _rest(captured: bool, delta: float) -> void:
+	if not is_instance_valid(_bed_raft) or not Blocks.is_home(_bed_raft.structure.get_block(_bed)) \
+			or captured and (Input.get_vector("move_left", "move_right", "move_forward", "move_back") != Vector2.ZERO
+				or Input.is_action_pressed("jump")) \
+			or _curled and avatar.current_loop_emote() != WS.REST_EMOTE:
+		_get_up()
+		return
+	velocity = Vector3.ZERO
+	global_position = _bed_raft.next_transform * (Vector3(_bed) + Vector3(0.5, 1.0, 0.5) + _bed_raft.cell_offset())
+	var yaw := _bed_raft.next_transform.basis.get_euler().y
+	rotation.y += angle_difference(_bed_yaw, yaw)
+	_bed_yaw = yaw
+	avatar.turn_body(yaw + PI / 2.0)
+	_rest_time += delta
+	if not _curled and _rest_time >= WS.REST_SETTLE:
+		_curled = emote(WS.REST_EMOTE) == ""
+
+
+## Debout, là où il était avant, ou au plus près.
+func _get_up() -> void:
+	if is_instance_valid(_bed_raft):
+		var place: Variant = _bed_raft.shape.place_at(_bed_from)
+		global_position = _bed_raft.next_transform * (place if place != null else _bed_from)
+	_leave_bed()
+
+
+func _leave_bed() -> void:
+	if _bed_raft == null:
+		return
+	_bed_raft = null
+	head.position.y = WS.PLAYER_EYE_HEIGHT
+	avatar.stop_emote()
 
 
 ## Pierre de chemin dont on vise la colonne (socle compris) : sa clé ;
@@ -425,11 +540,16 @@ func base_at(x: int, z: int) -> Dictionary:
 
 
 ## Pourquoi un totem ne tiendrait pas en `pos`, autant que ce joueur le sait
-## (BaseManager.creation_refusal décide) ; "" : une base peut s'y fonder.
+## (GameServer.handle_place et BaseManager.creation_refusal décident) ; "" : une base
+## peut s'y fonder.
 func totem_refusal(pos: Vector3i) -> String:
+	if raft_fills(pos):
+		return TOTEM_ON_RAFT
 	var steps := BaseZone.steps_from_spawn(pos, world_start)
 	if steps > 0:
 		return TOTEM_TOO_CLOSE % ["un pas" if steps == 1 else "%d pas" % steps]
+	if bases.values().filter(is_owner_of).size() >= WS.BASE_MAX_PER_PLAYER:
+		return TOTEM_ENOUGH % WS.BASE_MAX_PER_PLAYER
 	for id: int in bases:
 		if BaseZone.overlaps(bases[id]["totem"], pos):
 			return TOTEM_NEAR_BASE % bases[id]["name"]
@@ -438,6 +558,16 @@ func totem_refusal(pos: Vector3i) -> String:
 		if zone.intersects(g):
 			return TOTEM_NEAR_STONE
 	return ""
+
+
+## Vrai si un radeau remplit la case `cell` du monde : rien ne s'y pose
+## (VehicleManager.occupies_block, vu d'ici).
+func raft_fills(cell: Vector3i) -> bool:
+	for id: int in rafts:
+		var raft: Raft = rafts[id]
+		if is_instance_valid(raft) and Raft.fills(raft.next_transform.origin, raft.next_transform.basis.get_euler().y, raft.shape, cell):
+			return true
+	return false
 
 
 ## Vrai si le joueur local est propriétaire ou invité de la base `base`.
@@ -455,7 +585,19 @@ func is_owner_of(base: Dictionary) -> bool:
 	return Nickname.key_of(str(base.get("owner_name", ""))) == Nickname.key_of(nickname)
 
 
-## H : retourner à sa base (le serveur nous y replace).
+## Vrai si l'on est de l'équipage de `raft` (BaseManager.is_crew, vu d'ici) : on peut
+## bâtir à bord. Seulement pour l'affichage : le serveur décide.
+func is_crew_of(raft: Raft) -> bool:
+	var owner_key := Nickname.key_of(raft.owner_name)
+	return owns(raft) or bases.values().any(func(base: Dictionary) -> bool:
+		return Nickname.key_of(str(base.get("owner_name", ""))) == owner_key and is_member_of(base))
+
+
+func owns(raft: Raft) -> bool:
+	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
+
+
+## H : retourner chez soi (le serveur nous y replace).
 func go_home() -> void:
 	if server != null:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
@@ -468,7 +610,9 @@ func go_home() -> void:
 func is_near_craft_station(station: String) -> bool:
 	if world == null or not world.is_ready_for_play():
 		return false
-	return Recipes.station_near(world.edits, global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT, station)
+	var eye := global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+	return Recipes.station_near(world.edits, eye, station) or rafts.values().any(func(raft: Raft) -> bool:
+		return is_instance_valid(raft) and Recipes.station_aboard(raft.shape, raft.next_transform.affine_inverse() * eye, station))
 
 
 ## Demande au serveur de fabriquer `times` fois la recette `key` (sac). Pas de
@@ -537,17 +681,31 @@ func emote(key: String) -> String:
 	return ""
 
 
-## Replacé par le serveur : on attend que le terrain soit chargé là-bas.
-func teleport(pos: Vector3) -> void:
+## Replacé par le serveur : on attend que le terrain soit chargé là-bas. À bord de
+## `raft`, pieds en `local` dans son repère : on y reste, même s'il avance.
+func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 	if avatar != null:
 		avatar.stop_emote()
+	_leave_bed()
+	_carrier = null
 	driving_raft = null
 	velocity = Vector3.ZERO
 	global_position = pos
+	_berth_raft = raft
+	_berth = local
 	waiting_for_terrain = true
+	_hold_berth()
 
 
-## E : prendre la barre du radeau le plus proche, ou la lâcher.
+func _hold_berth() -> void:
+	if is_instance_valid(_berth_raft):
+		global_position = _berth_raft.next_transform * _berth
+
+
+const HELM_ELSEWHERE := "La barre est à l'arrière du pont : mets-toi à sa place, ou tourne-toi vers elle."
+
+
+## E : prendre la barre que l'on a sous la main, ou la lâcher.
 func toggle_helm() -> void:
 	if server == null:
 		return
@@ -557,6 +715,8 @@ func toggle_helm() -> void:
 	var raft := nearest_raft()
 	if raft != null:
 		server.request_drive.rpc_id(WS.SERVER_PEER_ID, raft.raft_id)
+	elif raft_under() != null and can_take_helm(raft_under()):
+		notice_requested.emit(HELM_ELSEWHERE)
 
 
 ## B : appeler son radeau sur l'eau visée.
@@ -570,10 +730,11 @@ func summon_raft() -> void:
 func can_take_helm(raft: Raft) -> bool:
 	if raft.driver_peer == 0 or raft.driver_peer == multiplayer.get_unique_id():
 		return true
-	return Nickname.key_of(raft.owner_name) == Nickname.key_of(nickname)
+	return owns(raft)
 
 
-## Radeau assez proche pour prendre la barre, ou null.
+## Radeau dont on peut prendre la barre d'ici, ou null : à portée, et l'on est à la place
+## du barreur ou presque, ou on la regarde. Le plus proche.
 func nearest_raft() -> Raft:
 	if vehicles_root == null:
 		return null
@@ -581,26 +742,28 @@ func nearest_raft() -> Raft:
 	var best_d := INF
 	for child in vehicles_root.get_children():
 		var raft := child as Raft
-		if raft == null or not can_take_helm(raft):
+		if raft == null or not can_take_helm(raft) \
+				or not Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE):
 			continue
-		var d := Vector2(global_position.x, global_position.z).distance_to(
-			Vector2(raft.global_position.x, raft.global_position.z))
-		if d <= WS.RAFT_BOARD_DISTANCE and absf(global_position.y - raft.global_position.y) <= WS.RAFT_BOARD_DISTANCE \
-				and d < best_d:
+		var seat := raft.seat_global_position()
+		var d := Vector2(global_position.x, global_position.z).distance_to(Vector2(seat.x, seat.z))
+		var gaze := (seat + Vector3.UP * WS.PLAYER_EYE_HEIGHT * 0.5 - camera.global_position).normalized()
+		if d < best_d and (d <= WS.RAFT_HELM_AT_HAND or gaze.dot(-camera.global_transform.basis.z) >= WS.RAFT_HELM_LOOK):
 			best = raft
 			best_d = d
 	return best
 
 
-## Point de la surface de l'eau visé (là où le regard croise le niveau de la
-## mer), ou à défaut un peu devant soi.
+## Point de la surface de l'eau visé (là où le regard croise le niveau de la mer), ou un
+## peu devant soi si l'on regarde au loin : le serveur le ramène à portée, et cherche à
+## côté si le radeau n'y tient pas.
 func summon_point() -> Vector3:
 	var origin := camera.global_position
 	var dir := -camera.global_transform.basis.z
-	if dir.y < -0.01:
-		var t := (WS.SEA_LEVEL - origin.y) / dir.y
-		if t > 0.0 and t <= WS.RAFT_SUMMON_REACH:
-			return origin + dir * t
+	if dir.y < -0.01 and origin.y > WS.SEA_LEVEL:
+		var at := origin + dir * ((WS.SEA_LEVEL - origin.y) / dir.y)
+		if origin.distance_to(at) <= WS.RAFT_SUMMON_REACH:
+			return at
 	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
 	var p := global_position + flat * (WS.RAFT_LENGTH + 1.0)
 	return Vector3(p.x, WS.SEA_LEVEL, p.z)
@@ -637,10 +800,13 @@ func _physics_process(delta: float) -> void:
 		# On attend que le terrain soit maillé (donc avec ses collisions).
 		# Pas de délai max : relâcher le joueur au-dessus du vide le ferait
 		# tomber sans fin.
+		_hold_berth()
 		if world != null and world.is_ready_for_play() and world.is_area_loaded(global_position):
 			_watch_ground()
 			# Le serveur place sur la grille ; le sol montré ici peut être plus haut.
-			_rise_to_ground(0.0)
+			if not is_instance_valid(_berth_raft):
+				_rise_to_ground(0.0)
+			_berth_raft = null
 			waiting_for_terrain = false
 			if not _landed_once:
 				_landed_once = true
@@ -654,6 +820,10 @@ func _physics_process(delta: float) -> void:
 		_drive(captured, delta)
 		_report_position(delta)
 		return
+	if is_resting():
+		_rest(captured, delta)
+		_report_position(delta)
+		return
 	if not _ground_can_be_touched():
 		# Figé, plutôt que de tomber à travers un sol pas encore calculé.
 		velocity = Vector3.ZERO
@@ -663,6 +833,8 @@ func _physics_process(delta: float) -> void:
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var jump := captured and Input.is_action_pressed("jump")
 	in_water = _is_in_water()
+	var aboard: Raft = null
+	var own := Vector2.ZERO # sa vitesse à lui, sans celle du radeau
 
 	if flying:
 		var vertical := Input.get_axis("descend", "jump") if captured else 0.0
@@ -685,16 +857,38 @@ func _physics_process(delta: float) -> void:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
+		# Qui saute à bord garde l'élan du radeau : il retombe où il a sauté, et une
+		# cloison ne le rattrape pas. Debout, la physique le porte déjà, à peu près.
+		aboard = raft_under()
+		if aboard != null and _stands_elsewhere(aboard):
+			aboard = null # le radeau passe sous un pont où il est resté
+		if aboard != null:
+			own = Vector2(velocity.x, velocity.z)
+			var carried := aboard.carry_lag_at(global_position) if is_on_floor() else aboard.velocity_at(global_position)
+			velocity.x += carried.x
+			velocity.z += carried.z
 
+	_carrier = aboard
 	if world != null and world.relief != null:
 		world.relief.hold_leaves(global_position)
 	move_and_slide()
+	if aboard != null and not is_on_floor(): # il saute, il ne court pas : son Passeur le montre
+		velocity.x = own.x
+		velocity.z = own.y
 	if _steep.update(global_position, Vector3.ZERO if flying or in_water else dir, _against_slope(dir), delta):
 		notice_requested.emit(STEEP_TEXT)
 	if world != null and world.relief != null and not flying and not in_water and not is_on_floor():
 		_rise_to_ground(WS.RELIEF_SUNK)
 	_keep_inside_world()
 	_report_position(delta)
+
+
+## Vrai si le joueur est debout sur autre chose que `raft`, depuis plus d'un instant : au
+## bord d'un toit, le radeau a déjà avancé d'un pas quand il le quitte.
+func _stands_elsewhere(raft: Raft) -> bool:
+	var off := is_on_floor() and not raft.carries(raft.global_transform.affine_inverse() * global_position)
+	_off_ticks = _off_ticks + 1 if off else 0
+	return _off_ticks > WS.RAFT_OFF_TICKS
 
 
 ## Vrai si ce qui vient d'arrêter le joueur, allant vers `dir`, est un flanc trop
@@ -810,17 +1004,29 @@ func _report_position(delta: float) -> void:
 	if _report_timer > 0.0 or server == null:
 		return
 	_report_timer = 1.0 / WS.POSITION_REPORT_RATE
-	var raft := driving_raft if driving_raft != null and is_instance_valid(driving_raft) else raft_under()
-	var local := raft.global_transform.affine_inverse() * global_position if raft != null else Vector3.ZERO
-	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, rotation.y, head.rotation.x,
+	var raft := raft_under()
+	var local := Vector3.ZERO
+	if driving_raft != null and is_instance_valid(driving_raft):
+		raft = driving_raft
+		local = raft.shape.seat
+	elif raft != null:
+		local = raft.next_transform.affine_inverse() * global_position
+	# Tant qu'il se couche, les autres le voient tourné comme il va dormir.
+	var yaw := _bed_yaw + PI / 2.0 if is_resting() and not _curled else rotation.y
+	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, yaw, head.rotation.x,
 		raft.raft_id if raft != null else 0, local)
 
 
-## Radeau sur le pont duquel on se tient (Raft.deck_contains), ou null.
+## Radeau à bord duquel on est, ou null : debout sur lui, en l'air le temps d'un saut,
+## ou de plus haut si l'on en vient (en vol, il ne nous porte pas).
 func raft_under() -> Raft:
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
-		if is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * global_position):
+		if not is_instance_valid(raft):
+			continue
+		var local := raft.global_transform.affine_inverse() * global_position
+		if Raft.deck_contains(local, raft.shape) \
+				or not flying and (raft.carries(local) or raft == _carrier and raft.shape.is_above(local)):
 			return raft
 	return null
 

@@ -102,9 +102,9 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_body(state: Dictionary) : authority, call_local, reliable, 0",
 	"receive_discovery(category: String, key: String, by: String, day: int) : authority, call_local, reliable, 0",
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
-	"receive_fainted(home: Vector3, base_name: String, where: Vector3) : authority, call_local, reliable, 0",
+	"receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_home(base_id: int) : authority, call_local, reliable, 0",
+	"receive_home(base_id: int, raft_id: int, bed: Vector3i) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
@@ -116,10 +116,11 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_player_joined(entry: Dictionary) : authority, call_local, reliable, 0",
 	"receive_player_left(peer_id: int) : authority, call_local, reliable, 0",
 	"receive_players_state(states: Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_raft_placed(state: Array, owner_name: String) : authority, call_local, reliable, 0",
+	"receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: int) : authority, call_local, reliable, 0",
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_teleport(pos: Vector3) : authority, call_local, reliable, 0",
+	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
 ]
@@ -148,9 +149,15 @@ const DURATION_KEPT := 1.0
 const DURATION_UNKNOWN := 0.1
 ## Dossiers de données des tests lancés avec --donnees, à côté de ceux de Godot.
 const DATA_DIR := "waystone-tests"
-## Les tests demandés, dans l'ordre de la liste : {title, fn, lot}.
+## Tests d'un domaine, chacun dans son fichier, après les autres : run() les ajoute à la
+## liste. Chacun se joue sans partie ouverte.
+const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
+	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd"]
+## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
+var _alone := false
+var _suites: Array[RefCounted] = [] # gardés : un Callable ne retient pas son objet
 
 
 ## Avant les autoloads (Session lit le profil dès qu'il se crée).
@@ -240,7 +247,7 @@ func _list_tests() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
-	_test("blocs réservés (voile, couchette, pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
+	_test("blocs réservés (pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
 	_test("blocs réservés : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_reserved_blocks_save)
 	_test("sels du tirage au sort : tous différents, trois réservés", _test_salts)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
@@ -532,6 +539,8 @@ func _list_tests() -> void:
 		_test_solo_vein_body)
 	await _test_async("charbon en partie : une pierre noire sous le viseur donne son charbon, de face, de biais, dans le trou",
 		_test_solo_ore_aim)
+	for suite in SUITES:
+		await _add_suite(suite)
 @warning_ignore_restore("redundant_await")
 
 
@@ -547,7 +556,7 @@ func _wanted(title: String) -> bool:
 
 func _test(title: String, fn: Callable) -> void:
 	if _wanted(title):
-		_plan.append({"title": title, "fn": fn, "lot": _lot if not _lot.is_empty() else title})
+		_plan.append({"title": title, "fn": fn, "lot": _lot if not _lot.is_empty() else title, "alone": _alone})
 
 
 ## Un test qui attend (await) : même chose, _play attend toujours.
@@ -565,9 +574,19 @@ func _end_lot() -> void:
 	_lot = ""
 
 
+func _add_suite(path: String) -> void:
+	var suite: RefCounted = (load(path) as GDScript).new(self)
+	_suites.append(suite)
+	_alone = true
+	await suite.run()
+	_alone = false
+
+
 ## Joue un test ; rend sa durée (secondes).
 func _play(t: Dictionary) -> float:
 	_current = t["title"]
+	if t["alone"]:
+		_stop_game()
 	var before := _failures
 	var began := Time.get_ticks_msec()
 	await t["fn"].call()
@@ -1251,10 +1270,10 @@ func _test_block_ids() -> void:
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
 	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu, les
 	# cinq blocs des pierres de chemin (posés par le serveur seul) et les
-	# trois blocs réservés ; les planches en font partie.
+	# blocs réservés ; les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
 		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
-		Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
+		Blocks.PASSAGE_STONE]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1280,14 +1299,14 @@ func _test_block_ids() -> void:
 		"verre transparent et solide")
 
 
-## Les trois blocs du jalon 11, posés d'avance dans la table (ids 30 à 32) :
-## connus et solides, mais personne ne peut encore en avoir, en poser ni en
+## Ceux des blocs du jalon 11, posés d'avance dans la table (ids 30 à 32), qui ne sont
+## pas encore ouverts : connus et solides, mais personne ne peut en avoir, en poser ni en
 ## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
 ## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
 ## tuiles.
 func _test_reserved_blocks() -> void:
-	var ids: Array[int] = [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE]
-	var names := ["Voile", "Couchette", "Pierre de passage"]
+	var ids: Array[int] = [Blocks.PASSAGE_STONE]
+	var names := ["Pierre de passage"]
 	for id in Blocks.COUNT:
 		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
 	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
@@ -1313,15 +1332,15 @@ func _test_reserved_blocks() -> void:
 		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
 	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
 	# quels, jamais envoyés au joueur.
-	var stored := {"waystone:sail": 3, "waystone:bunk": 1, "32": 2, "waystone:stone": 4}
+	var stored := {"waystone:passage_stone": 3, "32": 2, "waystone:stone": 4}
 	var bag := Inventory.new()
 	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
-	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.SAIL) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
+	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.PASSAGE_STONE) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
 	var ground := Blocks.text_key(Blocks.AIR)
-	var slots := ["waystone:stone", "waystone:sail", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
+	var slots := ["waystone:stone", "waystone:passage_stone", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
 	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
 		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
-	_check_painted_tiles(ids)
+	_check_painted_tiles([Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE])
 	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
 	# Ancien style : un bloc de plus ne change pas le grain des autres tuiles
 	# (pixels relevés avant ces trois blocs, à une unité près).
@@ -7410,7 +7429,7 @@ func _test_solo_animals() -> void:
 	var names := _tree_of(WorldSave.world_dir(TEST_WORLD_BEASTS))
 	check(names.all(func(f: String) -> bool: return not f.contains("animal") and not f.contains("herd") and not f.contains("bete"))
 		and names.filter(func(f: String) -> bool: return not f.contains("/")).all(func(f: String) -> bool:
-			return ["world.json", "rafts.json", "bases.json", "waystones.json"].has(f)), "aucun fichier des bêtes (%s)" % [names])
+			return ["world.json", "vehicles.json", "rafts.json", "bases.json", "waystones.json"].has(f)), "aucun fichier des bêtes (%s)" % [names])
 	_stop_game()
 	await process_frame
 	_remove_world(TEST_WORLD_BEASTS)
@@ -7453,10 +7472,16 @@ class StubGame:
 	func receive_drive_status(_raft_id: int) -> void:
 		pass
 
-	func receive_teleport(_position: Vector3) -> void:
+	func receive_vehicle_placed(_state: Array, _info: Dictionary) -> void:
 		pass
 
-	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+	func receive_raft_block(_raft_id: int, _cell: Vector3i, _block_id: int, _revision: int) -> void:
+		pass
+
+	func receive_teleport(_position: Vector3, _raft_id: int, _local: Vector3) -> void:
+		pass
+
+	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3, _raft_id: int, _local: Vector3) -> void:
 		pass
 
 	func receive_waystone(_entry: Dictionary, _event: String) -> void:
@@ -7471,7 +7496,7 @@ class StubGame:
 	func receive_base_removed(_base_id: int) -> void:
 		pass
 
-	func receive_home(_base_id: int) -> void:
+	func receive_home(_base_id: int, _raft_id: int, _bed: Vector3i) -> void:
 		pass
 
 
@@ -8975,8 +9000,9 @@ func _touch_a_beast(player: Player) -> void:
 	# (le dos tourné, plus bas, l'aide passe à lui : il est bien à portée).
 	var moored := VehicleManager.RaftData.new()
 	moored.id = 9903
-	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_BOARD_DISTANCE - 0.5)
-	_game.receive_raft_placed(moored.state(), "Voisin")
+	var helm := RaftShape.original().seat
+	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_HELM_AT_HAND - 0.3) - Vector3(helm.x, 0.0, helm.z)
+	_game.receive_vehicle_placed(moored.state(), {"kind": VehicleSave.KIND_RAFT, "owner_name": "Voisin"})
 	await _frames(2)
 	check(player.nearest_raft() == _game.rafts[moored.id] and interaction.beast() == v
 		and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key],
@@ -11051,7 +11077,9 @@ func _test_appearance_choices() -> void:
 func _test_emotes() -> void:
 	check(WS.PROTOCOL_VERSION >= 16, "version du protocole : au moins 16 (Mon Passeur, émotes)")
 	var keys := Emotes.keys()
-	check(keys.size() == 5, "cinq émotes (%d)" % keys.size())
+	check(keys.size() == 5 and not keys.has(WS.REST_EMOTE), "cinq émotes sur la roue (%d) ; s'allonger demande une couchette" % keys.size())
+	check(WS.EMOTES.size() == 6 and Emotes.is_loop(WS.REST_EMOTE) and Emotes.refusal(WS.REST_EMOTE, INF, false, WS.EMOTE_MIN_INTERVAL) == "",
+		"une émote pourtant, que le serveur relaie")
 	var keys_ok := true
 	for key: String in keys:
 		keys_ok = keys_ok and key.begins_with("waystone:") and not Emotes.name_of(key).is_empty() \
@@ -11073,6 +11101,7 @@ func _test_emotes() -> void:
 		and Emotes.refusal("waystone:stargaze", INF, true, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_HELM,
 		"émote en boucle à la barre : refusée")
 	check(Emotes.refusal("waystone:wave", INF, true, WS.EMOTE_MIN_INTERVAL) == "", "saluer à la barre : permis")
+	keys = WS.EMOTES.keys()
 	# Poses : finies (aucun NaN), poids entre 0 et 1, bien jouées au milieu.
 	var finite := true
 	var weights_ok := true
@@ -12758,7 +12787,7 @@ func _test_shown_passages() -> void:
 			if shape.surface_height(c.x + k, c.y) > deep + 3:
 				cellar = minf(cellar, _shown_room(g, c.x + k, deep + 1, c.y, 2))
 		# Dehors, rien ne bouge autour de ce qu'on pose sur l'herbe.
-		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.PLANKS, Blocks.DIRT]:
+		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.WORKBENCH, Blocks.PLANKS, Blocks.DIRT]:
 			edits = ChunkEdits.new()
 			edits.set_block(Vector3i(c.x, h, c.y), id, Blocks.AIR)
 			var around := ShownGround.new()
@@ -12772,7 +12801,7 @@ func _test_shown_passages() -> void:
 					var x := c.x + dx + 0.5
 					var z := c.y + dz + 0.5
 					moved = maxf(moved, absf(around.floor_below(x, z, 300.0) - ShownGround.surface_y(shape, x, z)))
-	check(moved < 0.001, "un feu, une lanterne, un bloc posés dehors : le sol autour ne bouge pas (%.3f)" % moved)
+	check(moved < 0.001, "un feu, une lanterne, un établi, un bloc posés dehors : le sol dessous et autour ne bouge pas (%.3f)" % moved)
 	var tall := WS.PLAYER_HEIGHT + 0.04
 	check(cellar >= tall, "cave planchéiée de deux blocs : %.2f au plus bas" % cellar)
 	check(galleries > 60 and gallery >= tall, "galerie de deux blocs : %.2f au plus bas (%d cases)" % [gallery, galleries])
@@ -13479,7 +13508,7 @@ func _test_admit() -> void:
 		log.take()
 		server.request_set_hotbar(bar)
 		server.request_go_home()
-		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point]],
+		check(p.hotbar == Hotbar.sanitize(bar) and RpcLog.of(log.take(), "receive_teleport") == [[p.peer_id, server.spawn_point, 0, Vector3.ZERO]],
 			"expéditeur %d : admis, pour lui-même" % turn[0])
 	# Partie arrêtée (retour au menu) : plus personne n'est admis.
 	server.save_all()
@@ -13577,6 +13606,26 @@ func _test_hotbar_terrain_blocks() -> void:
 	check(InputMap.has_action("toggle_bag"), "touche du sac")
 
 
+## Une couchette fabriquée barre pleine : elle prend la case d'un bloc épuisé, sinon on
+## la croit perdue.
+func _test_hotbar_spent_slots() -> void:
+	var bar := Hotbar.new()
+	bar.slots = PackedInt32Array([Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.TOTEM])
+	var inv := Inventory.new()
+	for id: int in [Blocks.DIRT, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.BRICKS]:
+		inv.add(id)
+	check(not bar.auto_fill(inv) and bar.slots[0] == Blocks.STONE, "en arrivant : la barre est comme on l'a laissée")
+	inv.add(Blocks.BUNK)
+	check(bar.auto_fill(inv) and bar.slots[0] == Blocks.BUNK, "un bloc nouveau prend la première case épuisée (%s)" % [bar.slots])
+	check(not bar.auto_fill(inv) and not bar.slots.has(Blocks.BRICKS), "ce qu'on a laissé au sac y reste")
+	inv.remove(Blocks.BUNK)
+	bar.auto_fill(inv)
+	check(bar.slots[0] == Blocks.BUNK, "posé, sa case l'attend")
+	for id: int in [Blocks.GRASS, Blocks.SAND, Blocks.BUNK, Blocks.GLASS]:
+		inv.add(id)
+	check(not bar.auto_fill(inv) and not bar.slots.has(Blocks.GLASS) and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM, "aucune case épuisée : au sac")
+
+
 func _test_hotbar() -> void:
 	var bar := Hotbar.new()
 	check(bar.slots.size() == WS.HOTBAR_SIZE and bar.slots == PackedInt32Array(Hotbar.DEFAULT), "barre par défaut")
@@ -13602,6 +13651,7 @@ func _test_hotbar() -> void:
 	bar.auto_fill(inv)
 	check(not bar.slots.has(Blocks.AIR) and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
 		"barre pleine : le reste va au sac, le totem reste")
+	_test_hotbar_spent_slots()
 	# Réglage depuis le sac.
 	var b2 := Hotbar.new()
 	check(b2.assign(4, Blocks.GLOWMOSS) and b2.slots[4] == Blocks.GLOWMOSS, "mettre un bloc dans une case vide")
@@ -15683,6 +15733,14 @@ func _test_next_piste() -> void:
 	check(Journal.piste_text({"text": "Abats un tronc."}, 0.9) == "Abats un tronc." and Journal.piste_text({}, 0.9) == "", "une piste sans texte de nuit garde le sien")
 	j.note(Journal.MATIERES, "waystone:stone")
 	check(keys.call(day) == "waystone:piste.wood", "une matière : piste du bois")
+	# Son chez-soi à bord : on ne conseille plus de poser un totem.
+	var settler := Journal.new()
+	for known: Array in [[Journal.MATIERES, "waystone:stone"], [Journal.MATIERES, "waystone:log"], [Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"]]:
+		settler.note(known[0], known[1])
+	var before := str(Journal.next_piste(settler, day).get("key", ""))
+	settler.note(Journal.SAVOIR_FAIRE, Journal.HOME_ABOARD)
+	var then := str(Journal.next_piste(settler, day).get("key", ""))
+	check(before == "waystone:piste.totem" and then != before and then != "", "chez soi à bord : plus de totem à poser (« %s », puis « %s »)" % [before, then])
 	# Faites dans le désordre : sautées.
 	j.note(Journal.SAVOIR_FAIRE, "waystone:found_base")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:summon_raft")
@@ -15692,6 +15750,8 @@ func _test_next_piste() -> void:
 	j.note(Journal.SAVOIR_FAIRE, "waystone:workbench")
 	check(keys.call(day) == "waystone:piste.helm", "totem et radeau déjà faits : sautés")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:take_helm")
+	check(keys.call(day) == "waystone:piste.extend_raft", "la barre prise : bâtir à bord")
+	j.note(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT)
 	check(keys.call(day) == "waystone:piste.elsewhere", "le jour, la piste du soir attend")
 	j.note(Journal.MATIERES, "waystone:sand")
 	check(keys.call(day) == "waystone:piste.waystones", "deux matières d'autres contrées (bois et sable) : les pierres")
@@ -15708,6 +15768,10 @@ func _test_next_piste() -> void:
 	check(keys.call(day) == "waystone:piste.animal", "vue seulement : pas encore, il faut l'approcher")
 	j.note(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL)
 	check(keys.call(day) == "waystone:piste.journal", "une bête approchée : la piste du carnet")
+	j.note(Journal.MATIERES, "waystone:fleece")
+	check(keys.call(day) == "waystone:piste.sail", "une toison dans le sac : la piste de la voile")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:sail")
+	check(keys.call(day) == "waystone:piste.journal", "la voile tissée : la piste du carnet")
 	var prefix := {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
 	check(Journal.is_known_condition(prefix) and Journal.condition_met(j, prefix)
 		and not Journal.condition_met(Journal.new(), prefix), "condition {cat, prefix}")
@@ -15753,12 +15817,12 @@ func _test_carnet_content() -> void:
 		Journal.CONTREES: ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:mountains", "waystone:beach",
 			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
 		Journal.MATIERES: [],
-		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
+		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.EXTEND_RAFT, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
-			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE],
+			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
-			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT, Journal.HOUSE_AFLOAT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -15780,8 +15844,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 12,
-		"19 matières (11 blocs, 8 objets), les recettes et 12 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 14,
+		"19 matières (11 blocs, 8 objets), les recettes et 14 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -15836,7 +15900,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 12, "12 pistes (%d)" % pistes.size())
+	check(pistes.size() == 14, "14 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -15846,7 +15910,7 @@ func _test_carnet_content() -> void:
 		if p.has("night"):
 			all_texts.append(p["night"])
 		conds_ok = conds_ok and (p["key"] as String).begins_with(WS.BASE_NAMESPACE + "piste.") \
-			and Journal.is_known_condition(p["done"])
+			and Journal.is_known_condition(p["done"]) and (p["when"] == null or Journal.is_known_condition(p["when"]))
 		var cond: Dictionary = p["done"]
 		if cond.has("cat"):
 			conds_ok = conds_ok and Journal.CATEGORIES.has(cond["cat"])
@@ -15855,14 +15919,17 @@ func _test_carnet_content() -> void:
 		if p["evening"]:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
-	check(evenings == 1 and pistes[7]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
-		and pistes[9]["key"] == "waystone:piste.waystones" and pistes[10]["key"] == "waystone:piste.animal"
-		and pistes[11]["key"] == "waystone:piste.journal",
-		"ordre du plan (les pierres, puis les bêtes, avant le carnet), une seule piste du soir")
-	check(pistes[10]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[10]["text"]),
+	check(evenings == 1 and pistes[8]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
+		and pistes[7]["key"] == "waystone:piste.extend_raft" and pistes[7]["done"]["key"] == Journal.EXTEND_RAFT
+		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
+		and pistes[12]["key"] == "waystone:piste.sail" and pistes[13]["key"] == "waystone:piste.journal",
+		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), une seule piste du soir")
+	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}
+		and pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).size() == 1, "la voile : seulement pour qui connaît la toison")
+	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
-	check(pistes[9]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
-		and "{toggle_map}" in str(pistes[9]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
+	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+		and "{toggle_map}" in str(pistes[10]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
 	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
 	var region_hint := CarnetContent.field_of(Journal.PIERRES, "waystone:stone", CarnetContent.FIELD_HINT_REGION)
 	var lit_log := CarnetContent.field_of(Journal.PIERRES, "waystone:stone.3_5", CarnetContent.FIELD_LOG_LIT)
@@ -15975,7 +16042,7 @@ func _test_journal_texts() -> void:
 		and JournalPanel.material_uses_text("waystone:shed_antler") == "Sert à : hache et pioche."
 		and JournalPanel.material_uses_text("pack:galet") == ""
 		and JournalPanel.material_found_text("waystone:berries") == "Se glane : feuillage."
-		and JournalPanel.material_found_text("waystone:egg") == "", "objets : à quoi ils servent, où ils se glanent")
+		and JournalPanel.material_found_text("waystone:egg") == "Présent : outarde des prés, dans les plaines.", "objets : à quoi ils servent, où ils se glanent")
 	check(JournalPanel.entry_name(Journal.MATIERES, "waystone:berries") == "Baies"
 		and JournalPanel.entry_name(Journal.SAVOIR_FAIRE, "waystone:baked_egg") == "Œuf cuit", "objets : noms dans le carnet")
 	check(JournalPanel.region_resource_text("waystone:marsh") == "On y trouve : mousse luisante."
@@ -16052,11 +16119,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 9 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 11 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 10, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 12, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -16065,7 +16132,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 11 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 13 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)
@@ -17304,7 +17371,7 @@ func _body_drop(player: Player, ground: Vector3, height: int, counter: String) -
 	var before: int = _game.get(counter)
 	sp.position = target
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(target)
+	_game.receive_teleport(target, 0, Vector3.ZERO)
 	var t := 0
 	while t < 600 and _game.get(counter) == before:
 		await physics_frame
@@ -17345,7 +17412,7 @@ func _test_solo_balade_no_body() -> void:
 	_game.server._send_inventory(sp)
 	sp.position = home
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(home)
+	_game.receive_teleport(home, 0, Vector3.ZERO)
 	await _frames(30)
 
 
@@ -17945,7 +18012,7 @@ func _test_solo_body() -> void:
 	check(refusal == "" and base != null, "base fondée (%s)" % refusal)
 	sp.position = server.spawn_point
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(server.spawn_point)
+	_game.receive_teleport(server.spawn_point, 0, Vector3.ZERO)
 	await _frames(20)
 	if base != null:
 		sp.body.health = 1
@@ -17962,7 +18029,7 @@ func _test_solo_body() -> void:
 	# Mode photo : fermé avant l'écran noir ; texte avec le nom de la base.
 	player.camera_rig.enter_photo()
 	await _frames(2)
-	_game.receive_fainted(server.spawn_point, "Les Saules", ground)
+	_game.receive_fainted(server.spawn_point, "Les Saules", ground, 0, Vector3.ZERO)
 	await _frames(2)
 	check(player.camera_rig.mode != CameraRig.Mode.PHOTO, "mode photo fermé")
 	check(hud.faint_card().size() == 2 and hud.faint_card()[1] == _game.FAINT_TEXT_BASE % "Les Saules", "texte : %s" % [hud.faint_card()])
@@ -18004,7 +18071,7 @@ func _test_solo_appetite(sp: ServerPlayer, ground: Vector3) -> void:
 	sp.body.health = WS.BODY_HEALTH_MAX
 	sp.position = ground
 	sp.start_tracking(Time.get_ticks_msec())
-	_game.receive_teleport(ground)
+	_game.receive_teleport(ground, 0, Vector3.ZERO)
 	await _frames(20)
 	# Bas, puis vide : un mot à chaque passage, un seul.
 	hud.clear_notifications()
@@ -18176,7 +18243,7 @@ func _test_faint_bases(sp: ServerPlayer, base: BaseManager.BaseData, totem: Vect
 	base.owner_key = own[0]
 	base.owner_name = own[1]
 	base.name = own[2]
-	server._set_home(sp, base.id)
+	server._set_home(sp, base.id, "")
 	sp.position = Vector3(totem) + Vector3(1.5, 0.0, 0.5)
 	var refusal := server.handle_break(WS.SERVER_PEER_ID, totem)
 	check(refusal == "" and server.bases.get_base(base.id) == null, "totem cassé : base retirée (%s)" % refusal)
@@ -20623,7 +20690,11 @@ func _test_solo_raft() -> void:
 	await _frames(5)
 
 	# Appeler le radeau.
-	check(server.handle_summon_raft(me, spot + Vector3(40, 0, 0), 0.0) == "trop loin", "trop loin : refus")
+	_teleport(player, spot + Vector3(0, WS.RAFT_SUMMON_REACH + 2.0, 5))
+	await _frames(3)
+	check(server.handle_summon_raft(me, spot, 0.0) == VehicleManager.SUMMON_TOO_FAR % roundi(WS.RAFT_SUMMON_REACH), "de trop haut : refus, et l'on dit quoi faire")
+	_teleport(player, spot + Vector3(0, 4, 5))
+	await _frames(3)
 	check(server.handle_summon_raft(me, Vector3(NAN, 0, 0), 0.0) != "", "position invalide : refus")
 	check(server.handle_summon_raft(me, spot, 0.0) == "", "radeau appelé sur l'eau")
 	await _frames(2)
@@ -20663,8 +20734,8 @@ func _test_solo_raft() -> void:
 	other.owner_key = "j_quelqu_un"
 	other.position = spot + Vector3(0, 0, -(WS.RAFT_MIN_SPACING - 1.0))
 	vm.rafts[other.id] = other
-	check(server.handle_summon_raft(me, spot, 0.0)
-		== "trop près d'un autre radeau", "pas d'appel collé à un autre radeau")
+	check(server.handle_summon_raft(me, spot, 0.0) == "" and vm.raft_of_owner(server.get_player(me).key).position.distance_to(other.position) > WS.RAFT_MIN_SPACING - 0.001,
+		"un autre radeau tout près : il se pose à côté, jamais contre lui")
 	other.driver_peer = 4243
 	check(server.handle_drive(me, other.id) == "quelqu'un est déjà à la barre",
 		"pas de barre sur le radeau d'un autre déjà piloté")
@@ -20685,6 +20756,9 @@ func _test_solo_raft() -> void:
 	check(player.is_on_floor(), "passager debout sur le radeau")
 	var passenger_before := player.global_position
 	await process_frame
+	check(server.handle_summon_raft(me, spot + Vector3(0, 0, -8), 0.0) == GameServer.RAFT_ABOARD and vm.rafts[raft.raft_id].position.distance_to(spot_float) < 0.01,
+		"à bord, B laisse le radeau sous ses pieds, et le dit")
+	server.get_player(me).set_raft_position(0, Vector3.ZERO) # rappelé juste avant que le serveur ne le sache à bord
 	server.handle_summon_raft(me, spot + Vector3(0, 0, -8), 0.0)
 	await _frames(20)
 	var passenger_moved := player.global_position - passenger_before
@@ -21375,7 +21449,8 @@ func _test_waystone_pistes() -> void:
 	for cat_key: Array in [[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"],
 			[Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"],
 			[Journal.SAVOIR_FAIRE, Journal.FOUND_BASE], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT],
-			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
+			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT],
+			[Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
 		j.note(cat_key[0], cat_key[1])
 	check(Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, ws)).get("key") == "waystone:piste.waystones"
 		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.animal",
@@ -22439,7 +22514,11 @@ func _test_solo_learning() -> void:
 	give.call({})
 	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
 		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
+	# Du verre fait barre pleine, puis tout le reste posé : il n'est que dans le sac.
+	give.call({"waystone:stone": 1, "waystone:grass": 1, "waystone:sand": 1, "waystone:planks": 1, "waystone:log": 1,
+		"waystone:clay": 1, "waystone:mud": 1, "waystone:snow": 1, "waystone:glass": 3})
 	give.call({"waystone:glass": 3})
+	check(not hand.hotbar.slots.has(Blocks.GLASS), "barre pleine : le verre reste au sac")
 	said.clear()
 	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"] == ["toggle_bag"]), "aide : ouvrir le sac")
 	hand.press_place()
@@ -22773,6 +22852,7 @@ func _test_solo_hotbar_bag() -> void:
 	await process_frame
 	check(probe.seen == seen + 1, "sac fermé : les touches vont de nouveau au jeu")
 	probe.free()
+	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID) # E a pu prendre la barre d'un radeau tout près
 	hud.set_map_visible(true)
 	hud.open_bag()
 	check(not hud.map_view.visible and bag.visible, "ouvrir le sac ferme la carte")
@@ -23195,7 +23275,7 @@ func _test_solo_craft() -> void:
 	# l'inventaire change.
 	if bag.is_recipe_list_scrolling():
 		var list: ScrollContainer = bag._recipe_scroll
-		for i in 12:
+		for i in Recipes.LIST.size():
 			_wheel(list.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 		await _frames(2)
 		var last := bag.get_recipe_row(Recipes.LIST[Recipes.LIST.size() - 1]["key"])
@@ -23323,7 +23403,7 @@ func _test_solo_items() -> void:
 	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
 	bag.hover(null)
 	var tart_texts := bag.get_recipe_texts("berry_tart")
-	check("Tourte aux baies" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
+	check("Tourte aux baies" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1 (outarde des prés, dans les plaines)" in tart_texts
 		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
 	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
@@ -24888,7 +24968,7 @@ func _test_solo_journal_panel() -> void:
 	var all_done := {"entries": {Journal.MATIERES: {"waystone:log": {"day": 1}, "waystone:sand": {"day": 1}},
 		Journal.SAVOIR_FAIRE: {}}}
 	for key in ["waystone:planks", "waystone:workbench", Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM,
-			Journal.LIGHT_NIGHT]:
+			Journal.EXTEND_RAFT, Journal.LIGHT_NIGHT]:
 		all_done["entries"][Journal.SAVOIR_FAIRE][key] = {"day": 1}
 	_game.journal.load_save(all_done)
 	hud.set_pistes_shown(true)
@@ -25736,6 +25816,12 @@ func _test_peint_figures() -> void:
 	var levee := peint.maillage_vegetal(PropMeshes.Kind.WAYSTONE_DRESS)
 	check(mere != levee and mere.get_aabb().position.y <= -2.05 and levee.get_aabb().position.y <= -1.0,
 		"Pierre-Mère : descend sous le dessus de son socle (%.2f)" % mere.get_aabb().position.y)
+	# Un pas en contrebas (la grève), le pied est encore large : elle ne flotte pas.
+	var pied := Vector2.ZERO
+	for p: Vector3 in levee.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		if p.y < -1.0 - WS.WAYSTONE_MAX_SLOPE and p.y > -1.6 - WS.WAYSTONE_MAX_SLOPE:
+			pied = Vector2(minf(pied.x, p.x), maxf(pied.y, p.x))
+	check(pied.x < -0.55 and pied.y > 0.55, "pierre de chemin : enfoncée d'un bloc de plus que son sol (%s)" % pied)
 	var bas := Rect2()
 	for p: Vector3 in mere.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 		if p.y < -1.6:

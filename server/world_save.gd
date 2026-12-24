@@ -389,24 +389,47 @@ func store_chunk_edits(edits: ChunkEdits) -> Error:
 
 # --- Radeaux -------------------------------------------------------------------------
 
-func load_rafts() -> Array:
-	var data: Variant = _load_json("rafts.json")
-	return data if data is Array else []
+const RAFTS_FILE := "rafts.json"
 
 
+## Contenu de rafts.json (une liste, voir VehicleManager.load_save), ou null :
+## absent, ou illisible (copie « .corrompu » gardée ; le distinguer par
+## has_file(RAFTS_FILE)).
+func load_rafts() -> Variant:
+	return _load_shaped(RAFTS_FILE, func(d: Variant) -> bool: return d is Array)
+
+
+## Pleine précision : les champs qu'on ne connaît pas sont réécrits à l'identique.
 func store_rafts(data: Array) -> Error:
-	return _store_json("rafts.json", data)
+	return _store_json(RAFTS_FILE, data, true)
+
+
+## Ce qui est bâti à bord des radeaux (jalon 11).
+const VEHICLES_FILE := "vehicles.json"
+
+
+## Contenu de vehicles.json (voir VehicleSave), ou null : absent, illisible, ou
+## d'un format plus récent (copie « .corrompu » gardée ; le distinguer par
+## has_file(VEHICLES_FILE)).
+func load_vehicles() -> Variant:
+	return _load_shaped(VEHICLES_FILE, VehicleSave.is_readable)
+
+
+func store_vehicles(data: Dictionary) -> Error:
+	return _store_json(VEHICLES_FILE, data, true)
 
 
 # --- Bases -------------------------------------------------------------------------
 
-## Contenu de bases.json (voir BaseManager.load_save), ou null.
+## Contenu de bases.json (voir BaseManager.load_save), ou null : absent, ou
+## illisible (copie « .corrompu » gardée ; le distinguer par has_file).
 func load_bases() -> Variant:
-	return _load_json("bases.json")
+	return _load_shaped("bases.json", func(d: Variant) -> bool:
+		return d is Array or (d is Dictionary and d.get("bases", []) is Array))
 
 
 func store_bases(data: Dictionary) -> Error:
-	return _store_json("bases.json", data)
+	return _store_json("bases.json", data, true)
 
 
 # --- Pierres de chemin (jalon 9) -----------------------------------------------------
@@ -449,6 +472,19 @@ func _load_json(file_name: String) -> Variant:
 		push_warning("Sauvegarde illisible : %s (copie gardée en .corrompu)" % path)
 		DirAccess.copy_absolute(path, path + ".corrompu")
 	return data
+
+
+## Comme _load_json, pour un fichier dont on connaît la forme : du JSON correct
+## qui ne l'a pas (`expected` faux : abîmé à la main, ou version plus récente du
+## jeu) vaut un fichier illisible, sinon il serait lu comme vide puis écrasé.
+func _load_shaped(file_name: String, expected: Callable) -> Variant:
+	var data: Variant = _load_json(file_name)
+	if data == null or expected.call(data):
+		return data
+	var path := get_dir().path_join(file_name)
+	push_warning("Sauvegarde inattendue : %s (copie gardée en .corrompu)" % path)
+	DirAccess.copy_absolute(path, path + ".corrompu")
+	return null
 
 
 func has_file(file_name: String) -> bool:

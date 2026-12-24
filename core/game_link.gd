@@ -56,7 +56,12 @@ func receive_players_state(_states: Array) -> void:
 # --- Radeaux -------------------------------------------------------------------------
 
 @rpc("authority", "call_local", "reliable")
-func receive_raft_placed(_state: Array, _owner_name: String) -> void:
+func receive_vehicle_placed(_state: Array, _info: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_raft_block(_raft_id: int, _cell: Vector3i, _block_id: int, _revision: int) -> void:
 	pass
 
 
@@ -90,12 +95,13 @@ func receive_base_removed(_base_id: int) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func receive_home(_base_id: int) -> void:
+func receive_home(_base_id: int, _raft_id: int, _bed: Vector3i) -> void:
 	pass
 
 
+## `_raft_id` : posé à bord de ce radeau, à `_local` dans son repère (0 : à terre).
 @rpc("authority", "call_local", "reliable")
-func receive_teleport(_pos: Vector3) -> void:
+func receive_teleport(_pos: Vector3, _raft_id: int, _local: Vector3) -> void:
 	pass
 
 
@@ -146,7 +152,7 @@ func receive_body(_state: Dictionary) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3) -> void:
+func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3, _raft_id: int, _local: Vector3) -> void:
 	pass
 
 

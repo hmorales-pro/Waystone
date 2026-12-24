@@ -66,8 +66,18 @@ const WORLDGEN_VERSION := 2
 ## et receive_join_refused, inchangés, quittent Game et Game/Server ; 31 :
 ## blocs 30 à 32 dans la table des blocs, réservés au jalon 11 ; 32 : les
 ## filons, « veins » dans world_info["waystones"], signe, rayon et rochers notés
-## d'une pierre, événements « vein », « help » et « moved » de receive_waystone).
-const PROTOCOL_VERSION := 32
+## d'une pierre, événements « vein », « help » et « moved » de receive_waystone ;
+## 33 : bâtir à bord du radeau, request_raft_break, request_raft_place et
+## request_vehicle_structure, receive_raft_block, receive_vehicle_placed (à la
+## place de receive_raft_placed) et world_info["vehicles"] (à la place de "rafts") ;
+## 34 : vivre à bord, couchette (bloc 31) et sa recette, request_home_aboard, radeau
+## du chez-soi dans receive_home et world_info["home_raft"], radeau et place à bord
+## dans receive_teleport, receive_fainted et world_info["aboard"], et
+## receive_rafts_state qui ne porte plus que les radeaux qui bougent ;
+## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état ;
+## 36 : sa couchette, à bord, dans receive_home et world_info["home_bed"], et l'émote
+## « s'allonger », hors de la roue).
+const PROTOCOL_VERSION := 36
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -329,7 +339,8 @@ const MIN_BREAKABLE_Y := 1
 const STACK_MAX := 999
 ## Nombre de cases (et de touches, actions slot_1 à slot_9) de la barre de blocs.
 const HOTBAR_SIZE := 9
-## Durée (s) pendant laquelle le viseur se fie à sa dernière lecture des zones gardées.
+## Durée (s) pendant laquelle le viseur se fie à sa dernière lecture des zones gardées, et de
+## ce qui se prend ou se pose à bord d'un radeau.
 const ZONE_ANSWER_TIME := 0.5
 ## Après un changement de la barre, le client l'envoie au serveur (qui la
 ## sauvegarde) au plus une fois par ce délai (s).
@@ -359,8 +370,22 @@ const RAFT_ACCELERATION := 3.0
 const RAFT_TURN_SPEED := 1.0
 ## Distance max (depuis les yeux) pour appeler son radeau sur l'eau visée.
 const RAFT_SUMMON_REACH := 10.0
+## Un radeau qui n'a pas la place sur l'eau visée se pose à côté, plutôt plus loin du
+## joueur, à cette distance (blocs) au plus, sous un de ces caps, et sans qu'aucun de
+## ses blocs vienne à moins de cette marge d'un nageur.
+const RAFT_SUMMON_SEARCH := 12
+const RAFT_SUMMON_HEADINGS := 8
+const RAFT_SUMMON_CLEARANCE := 0.5
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
+## Il ne la prend que s'il est à sa place ou presque (blocs), ou s'il la regarde (cosinus
+## de l'angle au plus grand) : à bord, la touche ne doit pas servir à ça sans le vouloir.
+const RAFT_HELM_AT_HAND := 1.3
+const RAFT_HELM_LOOK := 0.8
+## Vue du barreur : ce qui est bâti devant lui, à tant de cases de côté, la bouche ; la
+## caméra passe alors à tant de blocs au-dessus.
+const RAFT_VIEW_HALF := 2
+const RAFT_VIEW_OVER := 1.1
 ## Un barreur qui s'éloigne plus que ça du radeau (côté serveur) lâche la barre.
 const RAFT_HELM_RELEASE_DISTANCE := 6.0
 ## Il ne la lâche que s'il reste trop loin pendant ce délai (s) : la position
@@ -384,8 +409,79 @@ const RAFT_DECK_TOLERANCE := 0.3
 ## que si elle tombe à moins de cette distance (blocs) de sa position dans le
 ## monde : sa position a toujours un peu de retard sur le radeau.
 const RAFT_PASSENGER_TOLERANCE := 6.0
-## Lissage de l'affichage du radeau (plus grand = suit plus vite).
-const RAFT_SMOOTHING := 10.0
+## Temps (s) que met un radeau affiché à rejoindre la place reçue : un peu plus
+## que l'intervalle entre deux états, pour ne pas s'arrêter si l'un tarde.
+const RAFT_GLIDE := 1.5 / PLAYER_SYNC_RATE
+## Radeau agrandi (jalon 11, RaftShape). Cases permises, bornes comprises :
+## centrées sur l'origine, le radeau tourne donc autour de son milieu ; et
+## nombre de blocs au plus.
+const RAFT_GRID_MIN := Vector3i(-3, 0, -4)
+const RAFT_GRID_MAX := Vector3i(5, 5, 7)
+const RAFT_MAX_BLOCKS := 240
+## Le barreur se tient dans la colonne du milieu, à cette distance (blocs) du
+## bord arrière du pont, avec ce nombre de cases libres au-dessus du pont.
+const RAFT_SEAT_COLUMN := 1
+const RAFT_SEAT_EDGE := RAFT_LENGTH / 2.0 - RAFT_SEAT_BACK
+const RAFT_SEAT_CLEARANCE := 2
+## Arrivé à bord (rentrer, s'éveiller, revenir dans la partie), on n'est posé à la
+## place du barreur que si toute autre est plus loin de ce nombre de blocs.
+const RAFT_SEAT_AVOID := 6.0
+## États des radeaux : envoyés quand ils changent, le dernier ce nombre de fois de
+## suite (un paquet se perd), et tous, même immobiles, à cet intervalle (s).
+const VEHICLE_LAST_STATE_SENT := 3
+const VEHICLE_IDLE_RESEND := 5.0
+## Vent (jalon 11, Wind) : jours qu'il met à faire un tour, balancement autour de ce
+## tour régulier (tours), et force la plus douce (la plus vive vaut 1).
+const WIND_TURN_DAYS := 6.0
+const WIND_SWAY := 0.05
+const WIND_FORCE_MIN := 0.5
+## Il est « dans le dos » (ou « de face ») quand le cosinus de l'angle entre le cap et
+## lui dépasse ceci : un tiers de tour chacun.
+const WIND_BEHIND := 0.5
+## Voiles qui comptent au plus, et ce qu'elles ajoutent à la vitesse du radeau
+## (blocs/s) : autant de face que de travers, davantage dans le dos,
+## jamais plus que SAIL_BOOST_MAX.
+const SAILS_MAX := 3
+const SAIL_BOOST_BASE := 1.5
+const SAIL_BOOST_WIND := 2.0
+const SAIL_BOOST_MAX := 5.0
+## Voiles à l'écran (Raft.blow) : ce qu'elles se gonflent, de face ou de travers et au
+## repos (1 : pleines, vent dans le dos) ; ce que leur vergue tourne au plus (rad), et
+## le temps qu'elles mettent à prendre le vent (s).
+const SAIL_FULL_LEAST := 0.45
+const SAIL_SLACK := 0.10
+const SAIL_BRACE_MAX := 0.7
+const SAIL_FILL_SECONDS := 0.9
+## Changement sous lequel une voile ne le redit pas à la carte graphique.
+const SAIL_STILL := 0.002
+## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
+const RAFT_HOUSE_BLOCKS := 30
+## Prises, poses et appels de radeau que le serveur accepte d'un joueur : tant d'un
+## coup, puis tant par seconde. Bien plus qu'une main (BLOCK_ACTION_REPEAT), assez peu
+## pour que refaire la forme du radeau à chaque fois ne pèse pas sur les autres.
+const RAFT_ACTIONS_BURST := 12.0
+const RAFT_ACTIONS_RATE := 10.0
+## « À bord » jusqu'à cette hauteur (blocs) au-dessus d'un bloc du radeau : un
+## passager qui saute reste du voyage. Debout : RAFT_DECK_TOLERANCE.
+const RAFT_ABOARD_HEIGHT := 1.6
+## Pas de physique de suite, debout ailleurs que sur le radeau, avant qu'il ne porte plus
+## (Player._stands_elsewhere) : un pont où l'on est resté, pas le bord d'un toit.
+const RAFT_OFF_TICKS := 3
+## Un radeau tourne à RAFT_TURN_SPEED tant que son bord le plus loin est à ce
+## rayon (blocs) ou moins, puis de moins en moins vite, jusqu'à cette part.
+const RAFT_TURN_RADIUS := 2.5
+const RAFT_TURN_MIN := 0.5
+## Dès qu'un des deux radeaux a grandi, leurs coques gardent aussi cet écart (blocs).
+const RAFT_HULL_MARGIN := 0.5
+## Colonnes d'eau gardées en mémoire par le serveur (RaftWaters) : au-delà, on
+## oublie tout et on relit.
+const RAFT_WATERS_CACHE_MAX := 65536
+## Au large, un grand radeau ne regarde que le tour de sa coque, plus loin qu'elle de
+## cette marge, un point par bloc : entre deux points, le coin d'un bloc n'entre pas
+## de plus d'un demi-bloc, il est donc vu avant de toucher la coque.
+const RAFT_OPEN_MARGIN := 0.5
+## Un grand radeau sorti du large regarde s'il y est revenu tous les N pas.
+const RAFT_OPEN_LOOK_STEPS := 15
 
 # --- Bases (jalon 5) -------------------------------------------------------------
 
@@ -1312,11 +1408,11 @@ const ANIMAL_GROUND_EVICT := 2048
 ## une autre bête.
 const ANIMAL_UNSTICK_RADIUS := 3
 ## Un joueur est calme s'il va au plus à ANIMAL_CALM_SPEED blocs/s : entre la
-## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED), et plus
-## qu'un radeau (RAFT_SPEED) : immobile sur le pont, on reste calme. Vitesse
+## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED). Vitesse
 ## mesurée par le serveur sur ANIMAL_SPEED_WINDOW secondes (ServerPlayer.
-## ground_speed) ; la marge au-dessus du radeau couvre un rapport perdu quand
-## la latence varie.
+## ground_speed), à bord d'un radeau par rapport à son pont : immobile, ou à la barre,
+## on reste calme, si vite qu'il aille. La marge au-dessus de la marche couvre un
+## rapport perdu quand la latence varie.
 const ANIMAL_CALM_SPEED := 6.0
 const ANIMAL_SPEED_WINDOW := 0.7
 ## Avant de fuir, une bête se fige ANIMAL_ALERT_SECONDS (alerte) ; elle fuit
@@ -1606,6 +1702,10 @@ const MAP_STONE_LINE := 1.6
 ## Trait d'un rocher de filon noté : demi-longueur (px).
 const MAP_VEIN_RADIUS := 7.0
 const MAP_HOVER_DISTANCE := 12.0
+## Radeaux : demi-longueur de la coque (px) ; celui d'un autre ne se montre qu'à
+## MAP_RAFT_DISTANCE blocs ou moins, là où l'œil le voit déjà.
+const MAP_RAFT_RADIUS := 13.0
+const MAP_RAFT_DISTANCE := 160.0
 
 # --- Sauvegarde automatique ------------------------------------------------------
 
@@ -2394,7 +2494,17 @@ const EMOTES := {
 	"waystone:clap": {"name": "Applaudir", "duration": 2.0, "loop": false, "helm": true},
 	"waystone:sit": {"name": "S'asseoir", "duration": 0.0, "loop": true, "helm": false},
 	"waystone:stargaze": {"name": "Regarder les étoiles", "duration": 0.0, "loop": true, "helm": false},
+	REST_EMOTE: {"name": "S'allonger", "duration": 0.0, "loop": true, "helm": false, "wheel": false},
 }
+## Hors de la roue (« wheel » faux) : celle de qui se repose sur une couchette.
+const REST_EMOTE := "waystone:rest"
+## Il y est depuis ce temps (s) quand il se pelotonne : les autres l'y ont vu aller.
+const REST_SETTLE := 0.3
+## Allongé : hauteur des yeux au-dessus du lit (blocs), sous un toit bas, et regard un
+## peu plongeant (rad) de la caméra, qui se met du côté dégagé (cases regardées).
+const REST_EYE_HEIGHT := 0.35
+const REST_PITCH := -0.15
+const REST_CLEAR_CELLS := 3
 ## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
 ## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
 const EMOTE_MIN_INTERVAL := 1.0

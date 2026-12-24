@@ -7,13 +7,16 @@ extends MeshInstance3D
 ##   ne se prend pas (une pierre de chemin, la base d'un autre, le fond du monde) ;
 ## - où ira le bloc tenu, s'il peut s'y poser : un lavis ocre sur cette même face,
 ##   plus dense vers son bord ; quand la case libre ne touche pas cette face, le bas de
-##   cette case en pointillé.
+##   cette case en pointillé ;
+## - au bord d'un pont (show_edge) : le dessus de la case qui le prolongerait, en
+##   pointillé (il n'y a encore rien à prendre), peint du même lavis ;
 ## - un charbon : ses pierres cachent le contour du sol, un liseré clair les cerne et un
 ##   voile de la même couleur les éclaire (celles des voisins cachent le liseré ;
 ##   ReliefMesh.coque).
 ## Le trait se devine au travers des herbes et du feuillage (seconde surface). Jamais
-## la couleur seule : un trait plein, un pointillé, une surface peinte. Refait
-## seulement quand l'une de ces choses change ; affichage seul.
+## la couleur seule : un trait plein, un pointillé, une surface peinte. À bord d'un
+## radeau, il se tient dans son repère (`base`) et le suit. Le maillage n'est refait que
+## quand l'une de ces choses change ; affichage seul.
 
 const SHADER := preload("res://client/target_marker.gdshader")
 const HIDDEN_SHADER := preload("res://client/target_marker_hidden.gdshader")
@@ -72,9 +75,13 @@ static func veil_material() -> StandardMaterial3D:
 
 ## Montre le bloc `pos`, touché par sa face `side` (ReliefMesh.DIRS) : il se prend
 ## (`take`) ou non ; `place` : la case où ira le bloc tenu, ou null ; `ground` : le
-## carré de sol montré où l'on vise un bloc naturel, ou null.
-func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, ground: ReliefMesh = null) -> void:
+## carré de sol montré où l'on vise un bloc naturel, ou null ; `base` : le repère où se
+## comptent les cases (le monde, ou MobileStructure.cells_transform).
+func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, ground: ReliefMesh = null, base := Transform3D.IDENTITY) -> void:
 	visible = true
+	var at := base * Transform3D(Basis.IDENTITY, Vector3(pos))
+	if global_transform != at:
+		global_transform = at
 	var wanted := [pos, side, take, place, ground]
 	if wanted == _shown:
 		return
@@ -98,7 +105,11 @@ func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, grou
 		cell = shifted(face_outline(Vector3i.DOWN), Vector3i(place) - pos)
 		wash = PackedVector3Array()
 	mesh = build(lines, take, wash, cell, rim, veil)
-	global_transform = Transform3D(Basis.IDENTITY, Vector3(pos))
+
+
+## Montre la case `cell`, au ras de l'eau, où le bloc tenu prolongerait un pont.
+func show_edge(cell: Vector3i, base: Transform3D) -> void:
+	show_target(cell, Vector3i.UP, false, cell + Vector3i.UP, null, base)
 
 
 ## La face d'un bloc par laquelle on le touche, venant de la case `from` ; celle qui

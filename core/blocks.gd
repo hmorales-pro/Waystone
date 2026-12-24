@@ -50,8 +50,9 @@ const MOTHER_LIT := 26
 const FEATHER_CUSHION := 27
 const FELT := 28
 const SHELL_MOSAIC := 29
-# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1).
-# Blocs réservés (réglage « reserved ») : personne ne peut encore en avoir.
+# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1). La
+# couchette est ouverte ; les autres sont réservés (réglage « reserved ») :
+# personne ne peut encore en avoir.
 const SAIL := 30
 const BUNK := 31
 const PASSAGE_STONE := 32
@@ -105,6 +106,18 @@ const COUNT := 33
 ## - family : famille d'outil du bloc (jalon 10), une clé texte ; l'outil de
 ##   cette famille (Items, « tool ») en prend plusieurs à la fois là où la
 ##   nature les a mis (core/tool_effects.gd). Sans outil, rien ne change.
+## - aboard : où il se pose (jalon 11, une des ABOARD_…) : dans le monde et à bord
+##   d'un radeau (défaut), à bord seulement (voile, couchette), ou jamais à bord
+##   (ce qui tient à un lieu : totem, pierres)
+## - deck : le pont d'un radeau se prolonge avec lui (jalon 11) ; les autres blocs se
+##   posent dessus
+## - sail : nombre de voiles que vaut le bloc, à bord (jalon 11, RaftShape.sails) :
+##   le vent la prend (Wind.sail_boost), et le radeau la montre dressée
+##   (VoileMesh) au lieu d'un cube
+## - clear_above : cases qui restent libres au-dessus de lui à bord (mât et toile) :
+##   demandées à la pose, puis réservées
+## - home : on y fait son chez-soi (jalon 11, couchette) : H et le réveil d'un
+##   évanoui ramènent à côté de lui (GameServer.handle_home_aboard)
 ## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
 ##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
 ##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
@@ -121,9 +134,9 @@ const DEFS := [
 	{"key": "water", "name": "Eau", "form": "drop", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
 		"look": "liquid"},
 	{"key": "planks", "name": "Planches", "form": "planks", "color": Color("a7773f"), "solid": true, "transparent": false,
-		"look": "crafted"},
+		"look": "crafted", "deck": true},
 	{"key": "totem", "name": "Totem", "form": "totem", "carved": true, "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
-		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
+		"aboard": ABOARD_NEVER, "light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "form": "log", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
 		"family": "waystone:wood"},
 	{"key": "leaves", "name": "Feuillage", "form": "leaves", "color": Color("3f7d3a"), "solid": true, "transparent": false,
@@ -158,27 +171,27 @@ const DEFS := [
 		"unbreakable": true},
 	# Pierres de chemin (jalon 9). Socle : pierre claire encadrée.
 	{"key": "waystone_foot", "name": "Socle gravé", "color": Color("b9b4a8"), "frame": Color("75705f"),
-		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true, "dress_base": true},
+		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true, "aboard": ABOARD_NEVER, "dress_base": true},
 	# Endormie : ardoise, spirale éteinte (gris pâle, froid), dessus compris.
 	{"key": "waystone_dormant", "name": "Pierre de chemin", "color": Color("4d5866"), "frame": Color("2c333c"),
 		"mark": "spiral", "mark_color": Color("98a2ad"), "solid": true, "transparent": false, "look": "crafted",
-		"unbreakable": true, "dress": "waystone"},
+		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "waystone"},
 	# Rallumée : spirale pleine avec ses rayons, turquoise, et dessus turquoise.
 	{"key": "waystone_lit", "name": "Pierre de chemin rallumée", "color": Color("4d5866"),
 		"top_color": WS.WAYSTONE_LIGHT_COLOR, "frame": Color("2c333c"), "mark": "spiral_lit",
 		"mark_color": WS.WAYSTONE_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
-		"unbreakable": true, "dress": "waystone",
+		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "waystone",
 		"light": {"color": WS.WAYSTONE_LIGHT_COLOR, "energy": 1.4, "range": 10.0},
 		"beam": {"color": WS.WAYSTONE_LIGHT_COLOR, "size": WS.BEAM_SIZE, "always": false}},
 	# Pierre-Mère : cœur noir, spirale éteinte (pierre pâle).
 	{"key": "mother_dormant", "name": "Pierre-Mère", "color": Color("24262c"), "frame": Color("4a4538"),
 		"mark": "spiral", "mark_color": Color("8f8a7c"), "solid": true, "transparent": false, "look": "crafted",
-		"unbreakable": true, "dress": "mother"},
+		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "mother"},
 	# Embrasée : spirale pleine et dessus or blanc ; sa lueur se voit aussi le jour.
 	{"key": "mother_lit", "name": "Pierre-Mère embrasée", "color": Color("24262c"),
 		"top_color": WS.MOTHER_LIGHT_COLOR, "frame": Color("4a4538"), "mark": "spiral_lit",
 		"mark_color": WS.MOTHER_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
-		"unbreakable": true, "dress": "mother",
+		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "mother",
 		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
 		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "size": WS.MOTHER_BEAM_SIZE, "always": true}},
 	# Coussin ivoire bordé de lin, piqué en quatre carreaux autour d'un bouton.
@@ -195,21 +208,22 @@ const DEFS := [
 		"look": "crafted",
 		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
 			Color("cfe6d2"), Color("8f9296")]}},
-	# Blocs du jalon 11, réservés ; motifs provisoires (leur habillage du style
-	# mid-poly viendra avec eux). Toile écrue : trois laizes cousues, une
-	# bande de renfort et ses bouts de corde.
-	{"key": "sail", "name": "Voile", "color": Color("ebe2cb"), "solid": true, "transparent": false,
-		"look": "crafted", "reserved": true,
-		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("5f7d8a")]}},
-	# Lit de planches : le matelas de feuilles, la couverture prune qui
+	# Blocs du jalon 11 (ces motifs ne servent qu'aux cubes ; sur le relief,
+	# OuvrageMesh en fait un pied de mât et un lit). Toile écrue : trois laizes
+	# cousues, sa bande rouge et des bouts de corde. À bord, ce bloc est le
+	# pied du mât ; la voile se dresse au-dessus (VoileMesh).
+	{"key": "sail", "name": "Voile", "form": "sail", "color": Color("f0e0b8"), "solid": true, "transparent": false,
+		"look": "crafted", "aboard": ABOARD_ONLY, "sail": 1, "clear_above": 3,
+		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("b8614a")]}},
+	# Lit de planches : le matelas de feuilles, la couverture terre cuite qui
 	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
-	{"key": "bunk", "name": "Couchette", "color": Color("b98f5c"), "top_color": Color("86607a"), "frame": Color("5b3f27"),
-		"solid": true, "transparent": false, "look": "crafted", "reserved": true,
-		"inlay": {"pattern": "bedding", "colors": [Color("86607a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
+	{"key": "bunk", "name": "Couchette", "form": "bunk", "color": Color("b98f5c"), "top_color": Color("b9604a"), "frame": Color("5b3f27"),
+		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_ONLY, "home": true,
+		"inlay": {"pattern": "bedding", "colors": [Color("b9604a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
 	# Pierre moussue : un gué de pavés en arc, d'une base à l'autre.
 	{"key": "passage_stone", "name": "Pierre de passage", "color": Color("6f7f73"), "frame": Color("3d4a43"),
 		"mark": "passage", "mark_color": Color("dfe6c8"), "solid": true, "transparent": false, "look": "crafted",
-		"reserved": true},
+		"aboard": ABOARD_NEVER, "reserved": true},
 ]
 
 
@@ -252,14 +266,22 @@ const FORM_FIRE := "fire"
 const FORM_CUSHION := "cushion"
 const FORM_ROLL := "roll"
 const FORM_TILE := "tile"
+const FORM_SAIL := "sail"
+const FORM_BUNK := "bunk"
 const FORMS: Array[String] = [FORM_BLOCK, FORM_ROCK, FORM_CLOD, FORM_TURF, FORM_HEAP, FORM_DROP, FORM_PLANKS, FORM_TOTEM,
 	FORM_LOG, FORM_LEAVES, FORM_LOAF, FORM_PUDDLE, FORM_MOSS, FORM_ORE, FORM_BALLS, FORM_BENCH, FORM_PANE, FORM_BRICKS,
-	FORM_ASHLAR, FORM_LANTERN, FORM_FIRE, FORM_CUSHION, FORM_ROLL, FORM_TILE]
+	FORM_ASHLAR, FORM_LANTERN, FORM_FIRE, FORM_CUSHION, FORM_ROLL, FORM_TILE, FORM_SAIL, FORM_BUNK]
 ## Habillages du style mid-poly (clé « dress » de DEFS, jalon 9) : menhir à
 ## facettes d'une pierre de chemin, éclats autour de la Pierre-Mère.
 const DRESS_WAYSTONE := "waystone"
 const DRESS_MOTHER := "mother"
 const DRESSES: Array[String] = [DRESS_WAYSTONE, DRESS_MOTHER]
+
+## Où un bloc se pose (clé « aboard » de DEFS).
+const ABOARD_BOTH := "both"
+const ABOARD_ONLY := "only"
+const ABOARD_NEVER := "never"
+const ABOARD: Array[String] = [ABOARD_BOTH, ABOARD_ONLY, ABOARD_NEVER]
 
 
 static func is_valid(id: int) -> bool:
@@ -378,7 +400,7 @@ static func light_sources() -> Array[int]:
 ## inconnu, les pierres de chemin (posées par le serveur seul) et les blocs
 ## réservés (is_reserved).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
-	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC]
+	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC, BUNK, SAIL]
 
 
 static func is_placeable(id: int) -> bool:
@@ -397,6 +419,36 @@ static func is_unlimited(id: int) -> bool:
 ## Vrai si le bloc posé montre l'objet de son icône (réglage « carved »).
 static func is_carved(id: int) -> bool:
 	return get_def(id).get("carved", false)
+
+
+## Vrai si le bloc peut se poser à bord d'un radeau, et dans le monde (réglage
+## « aboard »). Un bloc inconnu : ni l'un ni l'autre.
+static func goes_aboard(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("aboard", ABOARD_BOTH) != ABOARD_NEVER
+
+
+static func goes_ashore(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("aboard", ABOARD_BOTH) != ABOARD_ONLY
+
+
+## Vrai si le pont d'un radeau se prolonge avec ce bloc (réglage « deck »).
+static func is_deck(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("deck", false)
+
+
+## Voiles que vaut ce bloc à bord (réglage « sail »), et cases qu'il garde libres
+## au-dessus de lui (réglage « clear_above ») ; bloc inconnu : aucune.
+static func sails_of(id: int) -> int:
+	return get_def(id).get("sail", 0) if is_valid(id) else 0
+
+
+static func clear_above(id: int) -> int:
+	return get_def(id).get("clear_above", 0) if is_valid(id) else 0
+
+
+## Vrai si l'on fait son chez-soi de ce bloc (réglage « home » : la couchette).
+static func is_home(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("home", false)
 
 
 ## Vrai si le bloc est réservé à un jalon à venir (réglage « reserved »). S'il

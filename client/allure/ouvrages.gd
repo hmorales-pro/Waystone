@@ -4,19 +4,20 @@ extends RefCounted
 ## visée, règles inchangées) mais se montrent comme une construction : planches
 ## continues d'un bloc à l'autre, poteaux aux angles, poutre en haut des murs,
 ## soubassement, vitres jointes dans un seul châssis, toits en pente là où les
-## blocs montent en escalier, débord de toit partout ailleurs, lanternes et feux
-## en objets. Calculé dans un thread, avec le relief du carré.
+## blocs montent en escalier, débord de toit partout ailleurs, lanternes, feux,
+## couchettes et blocs sculptés en objets. Calculé dans un thread, avec le relief
+## du carré.
 ##
 ## Sommets : COLOR (a = lueur), UV (longueurs en blocs : x le long du fil, y en
 ## travers), CUSTOM0 (genre, hasard, ombre, mousse). Toit moussu : hasard = bosse
 ## du coussin (1 au sommet) ; BRIN : UV.x 1 pétale, UV.y hauteur (0 à 1).
 
-enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN }
+enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN, LAINE }
 
 ## Blocs dessinés ici, avec ceux que l'on sculpte (Blocks.is_carved) : `dessine` ; leur
 ## cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
-	Blocks.LANTERN, Blocks.CAMPFIRE]
+	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.BUNK, Blocks.SAIL]
 ## Blocs pleins qui cachent la face d'un voisin.
 const PLEINS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]
 ## Colonnes lues autour du carré (angles, toits, lumière derrière une vitre).
@@ -27,7 +28,11 @@ const SAILLIE := 0.045 # ce dont poteaux et poutres dépassent du mur
 const SABLIERE := 0.17 # hauteur de la poutre en haut d'un mur
 const SOUBASSEMENT := 0.2
 const DEBORD := 0.42 # débord d'un toit
+const TOIT_VOISIN := 2 # blocs : un mur épais, sous le même toit, en est aussi
 const EPAISSEUR := 0.13 # rive d'un toit
+## Ce dont un mur s'arrête sous le pan qu'il porte : l'aventure peinte fait onduler le toit
+## trois fois plus que les murs, et leur haut passerait au travers des bardeaux nus.
+const SOUS_LE_TOIT := 0.05
 const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 ## Bout scié d'un tronc, du bord au cœur : [part du rayon, ton] ; ton : 0 écorce,
@@ -38,6 +43,13 @@ const SCULPTE_HAUT := 1.04 # haut d'un bloc sculpté, depuis le bas de sa case
 const SCULPTE_LARGE := 0.98
 const SCULPTE_MAX := 1.45 # on n'étire pas un petit objet au-delà
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
+const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
+const LIT_BORD := 0.13 # la couchette : ce qui la sépare du bord de son bloc, sur les côtés
+const LIT_DEBORD := 0.16 # ce dont elle dépasse, en long
+const LIT_TETE := 0.99 # hauteurs du chevet, du pied, du matelas
+const LIT_PIED := 0.80
+const LIT_MATELAS := 0.62
+const CORDE := Color("cdb78c")
 
 ## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
 ## (par bloc), épaisseur, part couverte, ourlet qui retombe sur la rive.
@@ -68,6 +80,7 @@ var foyers := PackedVector3Array()
 
 var _b: Dictionary
 var _relief: ReliefMesh # sol d'origine, ou null (radeau)
+var _a_bord := false # sur un radeau : le sol est son pont, l'eau est dessous
 var _allure: Allure
 var _toits := {} # Vector3i -> bool (gardé)
 var _sculptes := {} # id -> Sculpt (gardé)
@@ -90,56 +103,98 @@ func construire(blocs: Dictionary, carre: Rect2i, relief: ReliefMesh, allure: Al
 	cases.sort()
 	for c: Vector3i in cases:
 		var id: int = blocs[c]
-		if not dessine(id) or not carre.has_point(Vector2i(c.x, c.z)):
-			continue
-		match id:
-			Blocks.LOG:
-				_rondin(c)
-			Blocks.GLASS:
-				_vitre(c)
-			Blocks.LANTERN:
-				_lanterne(c)
-			Blocks.CAMPFIRE:
-				_feu(c)
-			_ when Blocks.is_carved(id):
-				_sculpte(c, id)
-			_:
-				_plein(c, id)
+		if dessine(id) and carre.has_point(Vector2i(c.x, c.z)):
+			_bloc(c, id)
 
 
-## Radeau : un pont de planches posé sur des rondins, dans la même place que
-## ses blocs (dessus à y = 1). Faux si la structure n'est pas un pont plein.
-func construire_radeau(blocs: Dictionary, taille: Vector3i, allure: Allure) -> bool:
-	if taille.y != 1 or blocs.size() != taille.x * taille.z:
-		return false
-	for c: Vector3i in blocs:
-		if blocs[c] != Blocks.PLANKS:
-			return false
+func _bloc(c: Vector3i, id: int) -> void:
+	match id:
+		Blocks.LOG:
+			_rondin(c)
+		Blocks.GLASS:
+			_vitre(c)
+		Blocks.LANTERN:
+			_lanterne(c)
+		Blocks.CAMPFIRE:
+			_feu(c)
+		Blocks.BUNK:
+			_couchette(c)
+		Blocks.SAIL:
+			_pied_de_mat(c)
+		_ when Blocks.is_carved(id):
+			_sculpte(c, id)
+		_:
+			_plein(c, id)
+
+
+## À bord d'un radeau : les blocs `blocs` (case du radeau -> id montré), avec
+## les mêmes murs, toits, vitres et feux qu'à terre, sans soubassement de pierre
+## ni sol. Rend ceux qu'aucune allure ne dessine : l'appelant les montre en cubes.
+func construire_a_bord(blocs: Dictionary, allure: Allure) -> Dictionary:
 	_b = blocs
+	_a_bord = true
 	_allure = allure
+	var reste := {}
+	var pont: Array[Vector3i] = []
+	var cases := blocs.keys()
+	cases.sort()
+	for c: Vector3i in cases:
+		var id: int = blocs[c]
+		if c.y == 0 and id == Blocks.PLANKS:
+			pont.append(c)
+		elif dessine(id):
+			_bloc(c, id)
+		else:
+			reste[c] = id
+	_pont(pont)
+	return reste
+
+
+## Pont de planches posé sur des rondins, dans la place de ses blocs (dessus à
+## y = 1). Bouts des rondins et des planches dépassent un peu, chacun à sa façon,
+## là où rien ne les touche.
+func _pont(cases: Array[Vector3i]) -> void:
 	var rondin := _couleur(Genre.POUTRE, Blocks.LOG)
 	var planche := _couleur(Genre.PLANCHE, Blocks.PLANKS)
-	for i in taille.x:
-		var bout := 0.10 + 0.14 * float(WorldFeatures.hash2(3, i, 1) & 0xFF) / 255.0
-		_cylindre(Vector3(i + 0.5, 0.40, -bout), Vector3(i + 0.5, 0.40, taille.z + bout), 0.41, 0.39, allure.pans_rondin(), rondin, Genre.POUTRE)
-	var n := taille.z * 3
-	var large := float(taille.z) / n
-	for i in n:
-		var h := WorldFeatures.hash2(5, i, 2)
-		var g := 0.02 + 0.10 * float(h & 0xFF) / 255.0
-		var d := 0.02 + 0.10 * float((h >> 8) & 0xFF) / 255.0
-		var ton := 0.88 + 0.2 * float((h >> 16) & 0xFF) / 255.0
-		_boite(Vector3(-g, 0.83, i * large + 0.015), Vector3(taille.x + d, 1.0, (i + 1) * large - 0.015), 0,
-			Color(planche.r * ton, planche.g * ton, planche.b * ton, 0.0), Genre.POUTRE)
-	return true
+	for c in cases:
+		if _id(c + Vector3i.FORWARD) != Blocks.PLANKS: # un rondin par file, de l'avant vers l'arrière
+			var fin := c
+			while _id(fin + Vector3i.BACK) == Blocks.PLANKS:
+				fin += Vector3i.BACK
+			var bout := 0.10 + 0.14 * float(WorldFeatures.hash2(3, c.x, 1 + maxi(c.z, 0)) & 0xFF) / 255.0
+			_cylindre(Vector3(c.x + 0.5, 0.40, c.z - (0.0 if _b.has(c + Vector3i.FORWARD) else bout)),
+				Vector3(c.x + 0.5, 0.40, fin.z + 1.0 + (0.0 if _b.has(fin + Vector3i.BACK) else bout)),
+				0.41, 0.39, _allure.pans_rondin(), rondin, Genre.POUTRE)
+		if _id(c + Vector3i.LEFT) != Blocks.PLANKS: # et trois planches en travers par rang
+			var fin := c
+			while _id(fin + Vector3i.RIGHT) == Blocks.PLANKS:
+				fin += Vector3i.RIGHT
+			# Dessous, d'un bord à l'autre : un joint montre du bois sombre, jamais l'eau.
+			_boite(Vector3(c.x + 0.01, 0.79, c.z), Vector3(fin.x + 0.99, 0.845, c.z + 1.0), 0, rondin.darkened(0.35), Genre.POUTRE)
+			for i in range(c.z * 3, c.z * 3 + 3):
+				var h := WorldFeatures.hash2(5, i, 2)
+				var x := c.x - (0.0 if _b.has(c + Vector3i.LEFT) else 0.02 + 0.10 * float(h & 0xFF) / 255.0)
+				var x1 := fin.x + 1.0 + (0.0 if _b.has(fin + Vector3i.RIGHT) else 0.02 + 0.10 * float((h >> 8) & 0xFF) / 255.0)
+				var rang := 0
+				while x < x1:
+					var r := WorldFeatures.hash2(5, i, 2 + rang)
+					# Un pont large demande plusieurs planches bout à bout, sans jour entre elles (il se
+					# verrait comme une griffure) : leur ton les distingue.
+					var bout := x1 if x1 - x <= PLANCHE_MAX else x + PLANCHE_MAX * (0.5 + 0.35 * float((r >> 4) & 0xFF) / 255.0)
+					var ton := 0.88 + 0.2 * float((r >> 16) & 0xFF) / 255.0
+					_boite(Vector3(x, 0.83, i / 3.0 + 0.015), Vector3(bout, 1.0, (i + 1) / 3.0 - 0.015), 0,
+						Color(planche.r * ton, planche.g * ton, planche.b * ton, 0.0), Genre.POUTRE)
+					x = bout
+					rang += 1
 
 
 func est_vide() -> bool:
 	return p0.is_empty() and p1.is_empty()
 
 
-## Maillage de la construction (null : rien).
-func maillage(allure: Allure) -> ArrayMesh:
+## Maillage de la construction (null : rien). `mobile` : sur un radeau, dont les
+## matières suivent le repère.
+func maillage(allure: Allure, mobile := false) -> ArrayMesh:
 	if est_vide():
 		return null
 	var m := ArrayMesh.new()
@@ -153,7 +208,7 @@ func maillage(allure: Allure) -> ArrayMesh:
 		a[Mesh.ARRAY_CUSTOM0] = k0.to_byte_array()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
 			Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
-		m.surface_set_material(0, allure.matiere_ouvrage())
+		m.surface_set_material(0, allure.matiere_ouvrage(mobile))
 	if not p1.is_empty():
 		var a := []
 		a.resize(Mesh.ARRAY_MAX)
@@ -187,7 +242,7 @@ func _sol(c: Vector3i) -> bool:
 func _air(c: Vector3i) -> bool:
 	if _b.has(c):
 		return _b[c] == Blocks.AIR
-	return not _sol(c) and (_relief == null or c.y >= WS.SEA_LEVEL)
+	return not _sol(c) and c.y >= (0 if _a_bord else WS.SEA_LEVEL)
 
 
 func _couvre(c: Vector3i) -> bool:
@@ -196,48 +251,79 @@ func _couvre(c: Vector3i) -> bool:
 
 # --- Toits ------------------------------------------------------------------------
 
-## Vrai si la planche `c` est en haut d'un toit : rien au-dessus, et du vide
-## sur deux blocs sous elle ou sous une voisine (à une marche près).
+## Vrai si la planche `c` est en haut d'un toit : rien au-dessus, et du vide sur deux
+## blocs sous elle, sous une autre du même étage, tout près, ou sous la marche d'à côté
+## si les deux continuent le long du toit. Un haut de mur que le toit ne couvre pas
+## encore n'en est pas, ni ce qu'on pose sur un toit, qui n'en défait pas le reste.
 func _toit(c: Vector3i) -> bool:
 	var v: Variant = _toits.get(c)
 	if v != null:
 		return v
 	var oui := false
-	if _relief != null and _id(c) == Blocks.PLANKS and not _b.get(c + Vector3i.UP, Blocks.AIR) != Blocks.AIR:
-		for dy in range(-1, 2):
-			for dz in range(-1, 2):
-				for dx in range(-1, 2):
-					var n := c + Vector3i(dx, dy, dz)
-					if not oui and _id(n) == Blocks.PLANKS and _b.get(n + Vector3i.UP, Blocks.AIR) == Blocks.AIR \
-							and _air(n + Vector3i.DOWN) and _air(n + Vector3i(0, -2, 0)):
-						oui = true
+	if _planche_nue(c):
+		for dz in range(-TOIT_VOISIN, TOIT_VOISIN + 1):
+			for dx in range(-TOIT_VOISIN, TOIT_VOISIN + 1):
+				oui = oui or _sur_vide(c + Vector3i(dx, 0, dz))
+		for d in COTES:
+			for cote: Vector3i in [Vector3i(d.z, 0, d.x), Vector3i(-d.z, 0, -d.x)]:
+				if oui or not _planche_nue(c + cote):
+					continue
+				# Le bas d'un pan, sur son mur ; ou le coin d'un toit à quatre pans.
+				oui = _marche(c + d + Vector3i.UP, cote) or _planche_nue(c + d) and _sur_vide(c + d + cote + Vector3i.UP)
+				# Une faîtière sur un mur, un pan de chaque côté.
+				oui = oui or not _sur_vide(c + Vector3i.DOWN) and _marche(c + d + Vector3i.DOWN, cote) and _marche(c - d + Vector3i.DOWN, cote)
 	_toits[c] = oui
 	return oui
 
 
-## Hauteur du dessus du toit de la colonne voisine (à une marche de `y`), ou NAN.
-func _dessus(x: int, y: int, z: int) -> float:
+## Vrai si `n` et la suivante, du côté `cote`, sont une marche de toit : du vide sous l'une.
+func _marche(n: Vector3i, cote: Vector3i) -> bool:
+	return _planche_nue(n) and _planche_nue(n + cote) and (_sur_vide(n) or _sur_vide(n + cote))
+
+
+func _planche_nue(c: Vector3i) -> bool:
+	return _id(c) == Blocks.PLANKS and _b.get(c + Vector3i.UP, Blocks.AIR) == Blocks.AIR
+
+
+func _sur_vide(c: Vector3i) -> bool:
+	return _id(c) == Blocks.PLANKS and _air(c + Vector3i.DOWN) and _air(c + Vector3i(0, -2, 0))
+
+
+## Hauteur du dessus du toit d'à côté de `c`, du côté `d`, à une marche près, ou NAN.
+## Une marche n'est une pente que si elle continue d'un bloc le long du toit : seule,
+## une planche dressée à demi ne ressemblerait à rien.
+func _dessus(c: Vector3i, d: Vector3i) -> float:
 	for dy: int in [0, 1, -1]:
-		if _toit(Vector3i(x, y + dy, z)):
-			return y + dy + 1.0
+		var n := c + d + Vector3i.UP * dy
+		if _toit(n) and (dy == 0 or _pente(c, n, Vector3i(d.z, 0, d.x)) or _pente(c, n, Vector3i(-d.z, 0, -d.x))):
+			return n.y + 1.0
 	return NAN
 
 
+func _pente(c: Vector3i, n: Vector3i, cote: Vector3i) -> bool:
+	return _toit(c + cote) and _toit(n + cote)
+
+
 ## Hauteurs des quatre coins du toit `c` : [x- z-, x+ z-, x+ z+, x- z+]. Les
-## marches se fondent en pente ; au bord, la pente continue.
+## marches se fondent en pente ; au bord, celle qui descend continue.
 func _coins(c: Vector3i) -> Array[float]:
 	var t := c.y + 1.0
 	var out: Array[float] = []
 	for s: Vector2i in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)]:
-		var hx := _dessus(c.x + s.x, c.y, c.z)
+		var dx := Vector3i(s.x, 0, 0)
+		var dz := Vector3i(0, 0, s.y)
+		var hx := _dessus(c, dx)
+		var hz := _dessus(c, dz)
+		# En biais : par un voisin, puis le sien (le même coin, vu des quatre pans).
+		var hd := NAN if is_nan(hx) else _dessus(Vector3i(c.x + s.x, int(hx) - 1, c.z), dz)
+		if is_nan(hd) and not is_nan(hz):
+			hd = _dessus(Vector3i(c.x, int(hz) - 1, c.z + s.y), dx)
 		if is_nan(hx):
-			var o := _dessus(c.x - s.x, c.y, c.z)
-			hx = t if is_nan(o) else 2.0 * t - o
-		var hz := _dessus(c.x, c.y, c.z + s.y)
+			var o := _dessus(c, -dx)
+			hx = t if is_nan(o) else minf(2.0 * t - o, t)
 		if is_nan(hz):
-			var o := _dessus(c.x, c.y, c.z - s.y)
-			hz = t if is_nan(o) else 2.0 * t - o
-		var hd := _dessus(c.x + s.x, c.y, c.z + s.y)
+			var o := _dessus(c, -dz)
+			hz = t if is_nan(o) else minf(2.0 * t - o, t)
 		if is_nan(hd):
 			hd = hx + hz - t
 		out.append((t + hx + hz + hd) * 0.25)
@@ -269,7 +355,7 @@ func _plein(c: Vector3i, id: int) -> void:
 		var n := c + d
 		if _couvre(n):
 			continue
-		var plus_bas := toit and _toit(n + Vector3i.DOWN)
+		var plus_bas := toit and _dessus(c, d) < y + 0.5
 		if plus_bas:
 			continue # la pente du toit voisin la recouvre
 		var a: Vector3 # à gauche vu de dehors, en haut
@@ -287,15 +373,26 @@ func _plein(c: Vector3i, id: int) -> void:
 			_:
 				a = Vector3(x + 1, h[1], z)
 				b = Vector3(x, h[0], z)
-		var ua := a.x + a.z if d.x == 0 else a.z + a.x
-		var ub := b.x + b.z if d.x == 0 else b.z + b.x
-		_quad(a, b, Vector3(b.x, y, b.z), Vector3(a.x, y, a.z),
-			[Vector2(ua, a.y), Vector2(ub, b.y), Vector2(ub, y), Vector2(ua, y)], k, genre, 0.5, 0.0)
-	if _relief != null and id == Blocks.PLANKS:
+		if toit:
+			a.y -= SOUS_LE_TOIT
+			b.y -= SOUS_LE_TOIT
+		_pan_de_mur(a, b, y, k, genre)
+	if id == Blocks.PLANKS:
 		_charpente(c, toit)
 
 
-## Poteaux d'angle, poutre en haut du mur, soubassement.
+## Face d'un bloc, de `y` au bord a b (a à gauche, vu de dehors). Ce qui dépasse d'un
+## bloc, sous un toit en pente, est coupé là où le mur d'à côté a ses coins : tout ondule
+## un peu (peint/ouvrage.gdshader), et un bord d'un seul tenant laisserait voir une fente.
+func _pan_de_mur(a: Vector3, b: Vector3, y: float, k: Color, genre: int) -> void:
+	var a1 := Vector3(a.x, minf(a.y, y + 1.0), a.z)
+	var b1 := Vector3(b.x, minf(b.y, y + 1.0), b.z)
+	for q: Array in [[a1, b1, Vector3(b.x, y, b.z), Vector3(a.x, y, a.z)], [a, b, b1, a1]]:
+		_quad(q[0], q[1], q[2], q[3], q.map(func(p: Vector3) -> Vector2: return Vector2(p.x + p.z, p.y)), k, genre, 0.5, 0.0)
+
+
+## Poteaux d'angle, poutre en haut du mur, soubassement (à bord, une lisse de bois
+## sur le pont).
 func _charpente(c: Vector3i, toit: bool) -> void:
 	var y := float(c.y)
 	var mur := _est_plein(c + Vector3i.UP) or _est_plein(c + Vector3i.DOWN)
@@ -320,6 +417,8 @@ func _charpente(c: Vector3i, toit: bool) -> void:
 			_lisse(c, d, y + 1.0 - SABLIERE, y + 1.0 + 0.02, SAILLIE * 1.4, bois, Genre.POUTRE)
 		if pied:
 			_lisse(c, d, y - 0.05, y + SOUBASSEMENT, SAILLIE * 1.6, _couleur(Genre.TAILLE, Blocks.CUT_STONE).darkened(0.35), Genre.TAILLE)
+		elif _a_bord and c.y == 1 and _b.has(c + Vector3i.DOWN):
+			_lisse(c, d, y - 0.01, y + SABLIERE * 0.8, SAILLIE * 1.2, bois, Genre.POUTRE)
 
 
 ## Poutre couchée le long du côté `d` de la case, de y0 à y1.
@@ -361,7 +460,7 @@ func _dessus_toit(c: Vector3i, h: Array[float]) -> void:
 	var gz := ((h[2] + h[3]) - (h[0] + h[1])) * 0.5
 	var bord := {}
 	for d in COTES:
-		bord[d] = is_nan(_dessus(c.x + d.x, c.y, c.z + d.z)) and not _couvre(c + d)
+		bord[d] = is_nan(_dessus(c, d)) and not _couvre(c + d) and not _toit(c + d + Vector3i.UP) # ni sous plus haut que lui
 	# Bornes du pan, débords compris, et hauteur en tout point (bilinéaire prolongée).
 	var x0 := x - (DEBORD if bord[Vector3i(-1, 0, 0)] else 0.0)
 	var x1 := x + 1.0 + (DEBORD if bord[Vector3i(1, 0, 0)] else 0.0)
@@ -529,7 +628,7 @@ func _herbes_du_toit(c: Vector3i, y_: Callable) -> void:
 	var faite := true
 	var plus_bas := 0
 	for d in COTES:
-		var v := _dessus(c.x + d.x, c.y, c.z + d.z)
+		var v := _dessus(c, d)
 		if not is_nan(v):
 			faite = faite and v <= c.y + 1.001
 			plus_bas += int(v < c.y + 0.5)
@@ -798,10 +897,99 @@ func _feu(c: Vector3i) -> void:
 	foyers.append(o - _o + Vector3.UP * 0.6)
 
 
-## Pierre ronde du foyer.
-func _caillou(o: Vector3, r: Vector3, tour: float, k: Color) -> void:
+## Couchette : un châlit bas sur ses pieds, un matelas, un oreiller et une couverture de
+## laine bordée. La tête est toujours vers l'avant du radeau : rien de ce qu'on pose à
+## côté ne la tourne. Elle dépasse un peu de son bloc là où rien ne gêne, sinon elle
+## serait plus large que longue ; bout à bout, deux n'en font qu'une, longue, et côte à
+## côte, un grand lit.
+func _couchette(c: Vector3i) -> void:
+	var suite := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.BUNK
+	var libre := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.AIR
+	var tete: bool = not suite.call(Vector3i.FORWARD)
+	var bout: bool = not suite.call(Vector3i.BACK)
+	var o := Vector3(c)
+	var pied := _appui(c) - c.y
+	var x0 := 0.0 if suite.call(Vector3i.LEFT) else LIT_BORD
+	var x1 := 1.0 if suite.call(Vector3i.RIGHT) else 1.0 - LIT_BORD
+	var z0 := 0.0 if not tete else (-LIT_DEBORD if libre.call(Vector3i.FORWARD) else 0.02)
+	var z1 := 1.0 if not bout else (1.0 + LIT_DEBORD if libre.call(Vector3i.BACK) else 0.98)
+	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
+	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
+	var laine := func(k: Color) -> Color: return Color(k.srgb_to_linear(), 0.0)
+	var pose := func(lo: Vector3, hi: Vector3, sens: int, k: Color, genre: int) -> void: _boite(o + lo, o + hi, sens, k, genre)
+	# Chevets : deux montants, des planches entre eux, une traverse ronde ; le pied, plus bas.
+	for chevet: Array in [[tete, z0, LIT_TETE], [bout, z1 - 0.09, LIT_PIED]]:
+		if not chevet[0]:
+			continue
+		var z: float = chevet[1]
+		var haut: float = chevet[2]
+		for x: float in [x0, x1 - 0.09]:
+			pose.call(Vector3(x, pied, z), Vector3(x + 0.09, haut, z + 0.09), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(x0 + 0.06, 0.36, z + 0.025), Vector3(x1 - 0.06, haut - 0.07, z + 0.065), 0, clair, Genre.PLANCHE)
+		_cylindre(o + Vector3(x0 - 0.02, haut - 0.03, z + 0.045), o + Vector3(x1 + 0.02, haut - 0.03, z + 0.045), 0.042, 0.042, 8, bois, Genre.POUTRE)
+	# Longerons, fond, matelas.
+	for x: float in [x0 + 0.01, x1 - 0.06]:
+		pose.call(Vector3(x, 0.30, z0 + 0.05 * float(tete)), Vector3(x + 0.05, 0.47, z1 - 0.05 * float(bout)), 2, bois.lightened(0.04), Genre.POUTRE)
+	var m0 := z0 + (0.08 if tete else 0.0)
+	var m1 := z1 - (0.08 if bout else 0.0)
+	pose.call(Vector3(x0 + 0.03, 0.40, m0), Vector3(x1 - 0.03, 0.45, m1), 2, clair, Genre.POUTRE)
+	pose.call(Vector3(x0 + 0.02, 0.45, m0), Vector3(x1 - 0.02, LIT_MATELAS, m1), 2, laine.call(MatterMesh.LINEN), Genre.LAINE)
+	# Couverture qui retombe des deux côtés, drap rabattu, bandes tissées d'un bord à l'autre.
+	var c0 := m0 + (0.40 if tete else 0.0)
+	pose.call(Vector3(x0 - 0.02, 0.36, c0), Vector3(x1 + 0.02, LIT_MATELAS + 0.045, m1), 2, laine.call(Color(Blocks.get_def(Blocks.BUNK)["top_color"])), Genre.LAINE)
+	if tete:
+		pose.call(Vector3(x0 - 0.026, 0.42, c0 - 0.07), Vector3(x1 + 0.026, LIT_MATELAS + 0.056, c0 + 0.04), 0, laine.call(MatterMesh.LINEN), Genre.LAINE)
+	var bandes := 3 if tete and bout else 4
+	for i in bandes:
+		var z := lerpf(c0 + 0.04 * float(tete), m1, (i + 0.65) / bandes)
+		pose.call(Vector3(x0 - 0.025, 0.37, z), Vector3(x1 + 0.025, LIT_MATELAS + 0.051, z + 0.045), 0, laine.call(MatterMesh.STRIPE), Genre.LAINE)
+	if tete:
+		_caillou(o + Vector3((x0 + x1) * 0.5, LIT_MATELAS + 0.045, m0 + 0.17), Vector3((x1 - x0) * 0.40, 0.10, 0.145), 0.0,
+			laine.call(MatterMesh.LINEN.lightened(0.3)), Genre.LAINE)
+
+
+## Pied du mât d'une voile (le mât et la toile : VoileMesh) : un râtelier de bois
+## autour, ses cabillots, et la corde lovée qui y pend.
+func _pied_de_mat(c: Vector3i) -> void:
+	var o := Vector3(c) + Vector3(0.5, 0.0, 0.5)
+	var pied := _appui(c) - c.y
+	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
+	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
+	var corde := Color(CORDE.srgb_to_linear(), 0.0)
+	_cylindre(o + Vector3.UP * pied, o + Vector3.UP, 0.115, 0.088, 8, bois, Genre.POUTRE)
+	_boite(o + Vector3(-0.21, pied, -0.21), o + Vector3(0.21, 0.13, 0.21), 0, bois.darkened(0.1), Genre.POUTRE)
+	for x: float in [-1.0, 1.0]:
+		for z: float in [-1.0, 1.0]:
+			var p := o + Vector3(x * 0.38, 0.0, z * 0.38)
+			_boite(p + Vector3(-0.055, pied, -0.055), p + Vector3(0.055, 0.80, 0.055), 1, bois, Genre.POUTRE)
+			_boite(p + Vector3(-0.07, 0.80, -0.07), p + Vector3(0.07, 0.845, 0.07), 0, clair, Genre.POUTRE)
+	for cote in 4:
+		var d := Vector3(COTES[cote])
+		var long := Vector3(absf(d.z), 0.0, absf(d.x))
+		var m := o + d * 0.38
+		var demi := long * 0.33 + d.abs() * 0.05
+		_boite(m - demi + Vector3.UP * 0.60, m + demi + Vector3.UP * 0.70, 0 if long.x > 0.0 else 2, clair, Genre.POUTRE)
+		for i: int in [-1, 0, 1]:
+			var q := m + long * 0.20 * i
+			_cylindre(q + Vector3.UP * 0.52, q + Vector3.UP * 0.82, 0.017, 0.026, 5, bois.lightened(0.05), Genre.POUTRE)
+			if (i + cote) % 2 == 0:
+				_corde_lovee(q + d * 0.075 + Vector3.UP * 0.45, long, 0.075 + 0.012 * cote, 0.19, corde)
+
+
+## Une corde lovée qui pend, à plat dans le plan de `long` et de la verticale.
+func _corde_lovee(o: Vector3, long: Vector3, large: float, haut: float, k: Color) -> void:
+	const TOUR := 9
+	for i in TOUR:
+		var a := TAU * i / TOUR
+		var b := TAU * (i + 1) / TOUR
+		_cylindre(o + long * sin(a) * large + Vector3.UP * cos(a) * haut, o + long * sin(b) * large + Vector3.UP * cos(b) * haut,
+			0.024, 0.024, 4, k, Genre.LAINE)
+
+
+## Pierre ronde du foyer (ou oreiller).
+func _caillou(o: Vector3, r: Vector3, tour: float, k: Color, genre := Genre.METAL) -> void:
 	var b := Basis(Vector3.UP, -tour)
-	var info := _custom(Genre.METAL, 0.5, 0.0)
+	var info := _custom(genre, 0.5, 0.0)
 	const C := 8
 	for i in range(1, 5):
 		for j in C:

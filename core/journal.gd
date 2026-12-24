@@ -42,7 +42,11 @@ const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIE
 const FOUND_BASE := "waystone:found_base"
 const SUMMON_RAFT := "waystone:summon_raft"
 const TAKE_HELM := "waystone:take_helm"
+## Un premier bloc posé à bord d'un radeau (jalon 11).
+const EXTEND_RAFT := "waystone:extend_raft"
 const GO_HOME := "waystone:go_home"
+## Son chez-soi sur une couchette, à bord d'un radeau (jalon 11).
+const HOME_ABOARD := "waystone:home_aboard"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
@@ -58,6 +62,9 @@ const REST_BY_FIRE := "waystone:rest_by_fire"
 const FIRST_NIGHT := "waystone:first_night"
 const ONE_KM := "waystone:one_km"
 const LONG_VOYAGE := "waystone:long_voyage"
+## Une maison sur l'eau : le radeau porte WS.RAFT_HOUSE_BLOCKS blocs de plus que son
+## pont d'origine. À qui pose un bloc à bord ce jour-là, ou après.
+const HOUSE_AFLOAT := "waystone:house_afloat"
 const UNDERGROUND := "waystone:underground"
 const WORLD_EDGE := "waystone:world_edge"
 const ALL_REGIONS := "waystone:all_regions"
@@ -513,7 +520,7 @@ static func dated_log(journal: Journal) -> Array[Dictionary]:
 
 # --- Pistes ---------------------------------------------------------------------------
 
-## Piste à montrer (une seule) : {key, text, done, evening}, ou {} s'il n'y
+## Piste à montrer (une seule) : {key, text, when, done, evening}, ou {} s'il n'y
 ## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
 ## piste du soir passe devant les autres le soir (phase ≥
 ## WS.PISTE_EVENING_PHASE) et la nuit, jusqu'à l'aube, et attend le soir
@@ -527,7 +534,7 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 			if p.get("evening", false) and not piste_done(journal, p):
 				return p
 	for p: Dictionary in pistes:
-		if p.get("evening", false) or piste_done(journal, p):
+		if p.get("evening", false) or piste_done(journal, p) or not piste_ready(journal, p):
 			continue
 		return p
 	return {}
@@ -546,6 +553,12 @@ static func is_night(phase: float) -> bool:
 ## Ce que dit la piste `p` à cette heure : le soir ne vient plus quand il fait nuit.
 static func piste_text(p: Dictionary, phase: float) -> String:
 	return str(p["night"] if p.has("night") and is_night(phase) else p.get("text", ""))
+
+
+## Vrai si le moment est venu de proposer cette piste : sans « when » (une condition,
+## comme « done »), toujours.
+static func piste_ready(journal: Journal, piste: Dictionary) -> bool:
+	return not piste.get("when") is Dictionary or condition_met(journal, piste["when"])
 
 
 static func piste_done(journal: Journal, piste: Dictionary) -> bool:

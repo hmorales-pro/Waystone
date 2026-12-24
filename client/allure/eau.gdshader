@@ -23,7 +23,7 @@ void vertex() {
 }
 
 float vagues(vec2 p) {
-	vec2 v = allure_vent.xy * TIME;
+	vec2 v = allure_vent_lieu.zw * 0.87;
 	return texture(bruit, p * 0.035 + v * 0.010).r * 0.6 + texture(bruit, p.yx * 0.11 - v * 0.018).r * 0.3
 		+ texture(bruit, p * 0.33 + v.yx * 0.03).r * 0.1;
 }

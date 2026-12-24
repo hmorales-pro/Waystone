@@ -5,7 +5,8 @@ extends RefCounted
 ## l'arrange) et le serveur (qui la sauvegarde avec le joueur).
 ##
 ## Blocks.AIR signifie « case vide ». La dernière case garde toujours le totem.
-## Une case dont le bloc retombe à 0 le garde (grisé) : rien ne se décale.
+## Une case dont le bloc retombe à 0 le garde (grisé) : rien ne se décale, sauf pour
+## faire place à un bloc nouveau quand la barre est pleine (auto_fill).
 ## C'est une préférence d'affichage : pour poser, le serveur vérifie
 ## l'inventaire, jamais la barre.
 
@@ -16,22 +17,41 @@ const DEFAULT: Array[int] = [Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAN
 	Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM]
 
 var slots := PackedInt32Array(DEFAULT)
+## Blocs possédés au dernier auto_fill (null : aucun encore).
+var _owned: Variant = null
 
 
 ## Range chaque bloc possédé qui n'est pas encore dans la barre dans la
-## première case vide (dans l'ordre de Blocks.PLACEABLE). Renvoie true si la
-## barre a changé.
+## première case vide (dans l'ordre de Blocks.PLACEABLE). Sans case vide, un bloc
+## qu'on vient d'avoir prend celle d'un bloc épuisé : fabriqué, il se pose tout de
+## suite. Renvoie true si la barre a changé.
 func auto_fill(inv: Inventory) -> bool:
 	var changed := false
+	var owned := {}
+	for id: int in Blocks.PLACEABLE:
+		if inv.get_count(id) > 0:
+			owned[id] = true
+	var before: Dictionary = owned if _owned == null else _owned
+	_owned = owned
 	for id: int in Blocks.PLACEABLE:
 		if inv.get_count(id) <= 0 or slots.has(id):
 			continue
 		var empty := slots.find(Blocks.AIR)
 		if empty < 0 or empty >= TOTEM_SLOT:
-			break
+			empty = _spent_slot(inv) if not before.has(id) else -1
+		if empty < 0:
+			continue
 		slots[empty] = id
 		changed = true
 	return changed
+
+
+## Première case dont le bloc est épuisé, -1 s'il n'y en a pas.
+func _spent_slot(inv: Inventory) -> int:
+	for i in TOTEM_SLOT:
+		if not Blocks.is_unlimited(slots[i]) and inv.get_count(slots[i]) <= 0:
+			return i
+	return -1
 
 
 ## Met le bloc `id` (posable, ou AIR pour vider) dans la case `slot`. S'il est

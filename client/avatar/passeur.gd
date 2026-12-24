@@ -324,6 +324,17 @@ func play_emote(key: String, already := false) -> void:
 		_shot_t = 0.0
 
 
+## Tourne le corps d'un coup vers le cap `yaw` (monde), sans le regard : couché, il suit
+## son lit.
+func turn_body(yaw: float) -> void:
+	_body_yaw = yaw
+	_body_yaw_set = true
+
+
+func turn_body_by(angle: float) -> void:
+	turn_body(_body_yaw + angle)
+
+
 ## Arrête l'émote en boucle en cours (fondu de sortie) ; rien sinon.
 func stop_emote() -> void:
 	if _loop_emote != "":
@@ -490,7 +501,8 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	# allongé : la pose de l'émote garde le dessus).
 	var look := pitch * (1.0 - lying)
 	pose["spine"].x += look * LOOK_SPINE_SHARE
-	pose["head"] += Vector3(look * (1.0 - LOOK_SPINE_SHARE), clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX), 0.0)
+	var turned := clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX) * (1.0 - lying if _loop_emote == WS.REST_EMOTE else 1.0)
+	pose["head"] += Vector3(look * (1.0 - LOOK_SPINE_SHARE), turned, 0.0)
 	_body.position = Vector3(0.0, PasseurMesh.HIPS_HEIGHT, 0.0) + pose["root"]
 	_body.rotation = pose["root_rot"]
 	for joint: String in AvatarMotion.JOINTS:

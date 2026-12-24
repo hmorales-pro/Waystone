@@ -8,7 +8,7 @@ varying float la;
 void vertex() {
 	vec3 g = INSTANCE_CUSTOM.xyz; // sa place dans la boîte
 	const vec3 BOITE = vec3(34.0, 9.0, 34.0);
-	vec3 derive = vec3(allure_vent.x, 0.06, allure_vent.y) * allure_vent.w * 0.55;
+	vec3 derive = vec3(allure_vent_lieu.z, 0.06 * allure_vent.w, allure_vent_lieu.w) * 0.55;
 	vec3 p = g * BOITE + derive + vec3(sin(allure_vent.w * 0.7 + g.x * 40.0), sin(allure_vent.w * 0.5 + g.y * 50.0) * 0.6, cos(allure_vent.w * 0.6 + g.z * 40.0)) * 0.5;
 	vec3 o = CAMERA_POSITION_WORLD;
 	p = o + mod(p - o, BOITE) - BOITE * vec3(0.5, 0.35, 0.5);
