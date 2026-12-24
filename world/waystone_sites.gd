@@ -291,7 +291,9 @@ static func _cell_can_reach_inside(cell: Vector2i) -> bool:
 ##   les sites qui la tiennent aussi (keeps_near : à moins de
 ##   BIOME_MAX_TRAVEL, plage de côte) : une place de repli ne l'emporte
 ##   jamais au-delà de 900 blocs ni sur un îlot ;
-## - "offering" : clé texte du bloc demandé (offering_of) ;
+## - "rank" : son rang parmi les pierres de son biome ;
+## - "offering" : clé texte du bloc demandé (offering_of) ; dans un monde neuf, la
+##   pose la remplace par OfferingSources.offering_near ;
 ## - "rescue" : vrai pour une pierre de secours (pente relâchée ou spirale).
 ## Fonction pure de la seed et du point d'arrivée.
 static func plan(shape: WorldShape, spawn: Vector3) -> Array[Dictionary]:
@@ -411,7 +413,8 @@ static func plan_from(shape: WorldShape, spawn: Vector2i, cells: Dictionary, rel
 	var rank := {}
 	for s: Dictionary in stones:
 		var b: int = s["biome"]
-		s["offering"] = offering_of(shape.world_seed, b, rank.get(b, 0))
+		s["rank"] = rank.get(b, 0)
+		s["offering"] = offering_of(shape.world_seed, b, s["rank"])
 		rank[b] = rank.get(b, 0) + 1
 	return stones
 

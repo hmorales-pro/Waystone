@@ -857,6 +857,14 @@ const MOTHER_SHAPE: Array[Vector3i] = [
 const WAYSTONE_OFFERING_FLOOR := 4
 const WAYSTONE_OFFERING_CEIL := 8
 const OFFERING_RARITY := {"waystone:glowmoss": -1, "waystone:coal_ore": -1}
+## Mondes neufs : une pierre ne demande qu'une matière qu'on trouve à moins de
+## OFFERING_REACH blocs d'elle (à plat, moins d'une minute de marche ;
+## OfferingSources). Colonnes lues : une tous les OFFERING_SCAN_STEP blocs
+## (multiple de ORE_CELL et de OFFERING_SCAN_FINE), puis une tous les
+## OFFERING_SCAN_FINE là où la contrée donne la matière.
+const OFFERING_REACH := 224
+const OFFERING_SCAN_STEP := 16
+const OFFERING_SCAN_FINE := 4
 ## Zone floue de la carte : cercle de WAYSTONE_HINT_RADIUS blocs dont le
 ## centre est décalé de la pierre d'une fraction du rayon entre
 ## WAYSTONE_HINT_OFFSET_MIN et WAYSTONE_HINT_OFFSET (jamais au milieu, toujours

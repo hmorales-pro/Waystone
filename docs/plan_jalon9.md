@@ -399,6 +399,14 @@ contrée (`Journal.region_of` : îlots, cimes) et sa distance au départ.
   tronc, `Biomes.DEFS`), charbon = `waystone:coal_ore` (`drop_of` rend le
   bloc lui-même). Aucune n'est un bloc des pierres (22 à 26).
 
+**Depuis « le charbon en veine » (mondes neufs seulement).** Le tour de rôle passe
+les matières qu'on ne trouve pas à `WS.OFFERING_REACH` blocs de la pierre ou moins
+(`world/offering_sources.gd`, pur : gisements à nu, plaques d'argile, mousse,
+arbres de la forêt, sable, en quantité suffisante) ; si toutes sont trop loin, la
+plus proche. Champ `near_offerings` de `world.json`, écrit à la création : les
+mondes d'avant gardent leurs offrandes, même reconstruites depuis les blocs.
+Mesure sur beaucoup de graines : `tools/offerings_check.gd`.
+
 ### 3.4 Pierre-Mère (`mother_site(shape, spawn)`)
 - Premier site, en spirale, dans l'anneau de Tchebychev
   [`MOTHER_RING_MIN` = 9, `MOTHER_RING_MAX` = 12] autour du départ. Le

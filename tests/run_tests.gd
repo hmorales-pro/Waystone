@@ -245,6 +245,7 @@ func _run() -> void:
 	_test("pierres de chemin : fichier perdu, pierres reconstruites depuis les blocs", _test_waystones_adoption)
 	_test("pierres de chemin : blocs manquants reposés, découvertes, champs inconnus", _test_waystones_reconcile)
 	_test("pierres de chemin : règle fausse puis retirée", _test_waystones_rule_off)
+	_test("pierres de chemin : offrandes qu'on trouve près d'elles, dans un monde neuf seulement", _test_offerings_near)
 	_test("pierres de chemin : sans place, un autre biome du même carré s'il reste équilibré", _test_waystones_other_biome)
 	_test("pierres de chemin : Pierre-Mère dans le feuillage (pose, réconciliation)", _test_waystones_mother_leaves)
 	_test("pierres de chemin : refus du serveur, totem, joueur coincé", _test_waystones_server_rules)
@@ -9824,6 +9825,77 @@ func _test_waystones_rule_off() -> void:
 	_cleanup_test_world()
 
 
+## Monde neuf : une pierre ne demande que ce qui se trouve à WS.OFFERING_REACH blocs
+## d'elle ou moins (toutes les graines : tools/offerings_check.gd). Monde existant :
+## les offrandes d'avant, fichier des pierres perdu compris.
+func _test_offerings_near() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var plan := WaystoneSites.plan(shape, shape.find_spawn_point())
+	var sources := OfferingSources.new(shape)
+	var near := {}
+	var wrong := PackedStringArray()
+	var same := 0
+	for st: Dictionary in plan:
+		var options := WaystoneSites.offerings_for(st["biome"])
+		var o := sources.offering_near(st["biome"], st["rank"], st["pos"])
+		near[st["key"]] = o
+		same += int(o == st["offering"])
+		var away := sources.distance(st["pos"], o, WS.WORLD_SIZE)
+		if not options.has(o) or (away > WS.OFFERING_REACH
+				and options.any(func(key: String) -> bool: return sources.distance(st["pos"], key, WS.WORLD_SIZE) < away)):
+			wrong.append("%s demande %s, à %.0f" % [st["key"], o, away])
+	check(wrong.is_empty() and same < plan.size() and same > plan.size() / 3,
+		"matières proches (%d pierres sur %d gardent l'ancienne) %s" % [same, plan.size(), "; ".join(wrong)])
+	# Fonction pure : le même choix, seule ou dans un autre ordre.
+	var pure := true
+	for i in range(plan.size() - 1, 0, -7):
+		pure = pure and OfferingSources.new(shape).offering_near(plan[i]["biome"], plan[i]["rank"], plan[i]["pos"]) == near[plan[i]["key"]]
+	check(pure, "même choix hors de l'ordre de la pose")
+	# Le charbon compté est celui que la pente montre.
+	var counted := 0
+	var hidden := 0
+	for k in _ore_squares(shape, 40):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		for i in cells * cells:
+			var at := WorldFeatures.ore_outcrop(shape, k.x * cells + i % cells, k.y * cells + i / cells)
+			if at.z > 0:
+				counted += 1
+				hidden += int(not m.a_nu.has((at.x - m.x0) | ((at.y - m.z0) << 4)) or shape.block_at(at.x, m.a_nu[(at.x - m.x0) | ((at.y - m.z0) << 4)].x, at.y) != Blocks.COAL_ORE)
+	check(counted > 3 and hidden == 0, "gisements à nu : %d comptés, %d que rien ne montre" % [counted, hidden])
+	# Le serveur : monde neuf, puis fichier perdu.
+	var asked := func() -> Dictionary:
+		var server := _start_server_only()
+		var out := {}
+		for key: String in server.waystone_keeper.state.stones:
+			out[key] = (server.waystone_keeper.state.stones[key] as Waystones.Stone).offering
+		_stop_server_only()
+		return out
+	var matches := func(found: Dictionary, expected: Dictionary) -> int:
+		return found.keys().filter(func(key: String) -> bool: return expected.has(key) and found[key] != expected[key]).size()
+	_cleanup_test_world()
+	var fresh: Dictionary = asked.call()
+	check(fresh.size() >= 20 and matches.call(fresh, near) == 0, "monde neuf : les offrandes proches (%d pierres)" % fresh.size())
+	DirAccess.remove_absolute(_ws_file())
+	check(asked.call() == fresh, "fichier des pierres perdu : les mêmes offrandes")
+	# Un monde d'avant, ses pierres à poser ou à reconstruire : l'ancienne règle.
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	check(save.near_offerings and WorldSave.KNOWN_KEYS.has("near_offerings"), "un monde neuf le note")
+	save.near_offerings = false
+	save.store_to_disk()
+	var old := {}
+	for st: Dictionary in plan:
+		old[st["key"]] = st["offering"]
+	var kept: Dictionary = asked.call()
+	DirAccess.remove_absolute(_ws_file())
+	check(matches.call(kept, old) == 0 and kept != fresh and asked.call() == kept
+		and not WorldSave.load_or_create(TEST_WORLD, TEST_SEED).near_offerings, "monde d'avant : ses offrandes ne changent pas")
+	_cleanup_test_world()
+
+
 ## Pierre du plan sans place libre dans son biome : posée dans un autre biome
 ## du même carré si l'équilibre le permet, jugé sur les pierres réellement
 ## posées (une pierre sans place ne compte plus pour son biome).
@@ -9878,7 +9950,7 @@ func _test_waystones_other_biome() -> void:
 		var cands := WaystoneSites.candidates_in_cell(shape, one["cell"], sc)
 		ok = cands.has(nb) and cands[nb].any(func(site: Dictionary) -> bool: return site["pos"] == moved.pos) \
 			and int(counts.get(nb, 0)) <= int(counts[big]) - 1 \
-			and moved.offering == WaystoneSites.offering_of(TEST_SEED, nb, int(counts.get(nb, 0))) \
+			and moved.offering == OfferingSources.new(shape).offering_near(nb, int(counts.get(nb, 0)), moved.pos) \
 			and server.world.edits.get_raw_block(moved.top()) == Blocks.WAYSTONE_DORMANT
 	check(ok and not st.skipped.has(one["key"]), "sans place : posée dans un autre biome du même carré (%s)" % [moved.biome if moved != null else "aucune"])
 	_stop_server_only()

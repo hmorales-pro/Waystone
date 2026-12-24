@@ -124,6 +124,31 @@ static func ore_span_in(cell: Vector4i, x: int, z: int, h_col: int, biome_col: i
 	return Vector2i(lo, hi)
 
 
+## Gisement de la cellule (cx, cz) qui affleure, donc que le joueur peut voir :
+## Vector3i(x, z d'une colonne où il est à nu, blocs du gisement) ; ZERO s'il n'y en
+## a pas, ou si la pente ne le découvre nulle part.
+static func ore_outcrop(shape: WorldShape, cx: int, cz: int) -> Vector3i:
+	var cell := ore_cell(shape, cx, cz)
+	if cell == NONE:
+		return Vector3i.ZERO
+	var r := cell.z
+	var out := Vector3i.ZERO
+	var blocks := 0
+	for z in range(cell.y - r, cell.y + r + 1):
+		for x in range(cell.x - r, cell.x + r + 1):
+			if absi(x - cell.x) + absi(z - cell.y) > r:
+				continue
+			var col := shape.column(x, z)
+			var span := ore_span_in(cell, x, z, col.x, col.y, col.z)
+			blocks += span.y - span.x
+			if out != Vector3i.ZERO or span == EMPTY_ORE:
+				continue
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if shape.surface_height(x + d.x, z + d.y) < span.y:
+					out = Vector3i(x, z, 0)
+	return Vector3i(out.x, out.y, blocks) if out != Vector3i.ZERO else out
+
+
 ## Tranche de charbon de la colonne (x, z) (voir ore_span_in).
 static func ore_span(shape: WorldShape, x: int, z: int, h_col: int, biome_col: int, top_col: int) -> Vector2i:
 	var cell := ore_cell(shape, cell_of(x, WS.ORE_CELL), cell_of(z, WS.ORE_CELL))
