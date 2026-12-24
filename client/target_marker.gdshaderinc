@@ -41,7 +41,7 @@ void fragment() {
 		vec2 r = max(q - 0.55, 0.0) / 0.35;
 		float d = length(r);
 		ALBEDO = cream * light;
-		ALPHA = 0.30 * smoothstep(1.0, 0.72, d) * mix(0.55, 1.0, smoothstep(0.1, 0.8, d));
+		ALPHA = 0.23 * smoothstep(1.0, 0.72, d) * mix(0.55, 1.0, smoothstep(0.1, 0.8, d));
 	} else {
 		float s = UV.y * (kind.x + 2.0 * width) - width; // le long de l'arête
 		float across = length(vec2(UV.x * width, max(max(-s, s - kind.x), 0.0))) / width;

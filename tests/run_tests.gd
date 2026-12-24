@@ -11901,6 +11901,9 @@ func _test_target_marker() -> void:
 	check(marker.visible and marker.mesh == was and marker.global_position == Vector3(3, 4, 5), "même visée : rien n'est refait")
 	marker.show_target(Vector3i(3, 4, 5), cube, true, Vector3i(3, 5, 5), false)
 	check(marker.mesh != was, "plus rien à poser : la face s'éteint")
+	marker.show_target(Vector3i(3, 4, 5), cube, true, null, false)
+	check(marker.visible and (kinds.call(marker.mesh) as Dictionary).keys() == [solid] and marker.mesh.get_surface_count() == 1,
+		"bloc visé sans case libre contre lui : ses arêtes, rien de plus")
 	marker.free()
 
 
@@ -19219,7 +19222,7 @@ func _test_solo_cameras() -> void:
 	await _frames(30)
 	check(arms.held == player.interaction.held_block(), "puis tient le bloc de la case (%d / %d)"
 		% [arms.held, player.interaction.held_block()])
-	check(arms.triangle_count() <= WS.ARMS_MAX_TRIANGLES, "triangles bornés")
+	check(arms.triangle_count() <= WS.ARMS_MAX_TRIANGLES + WS.MATTER_TRIANGLES_MAX, "triangles bornés, ce qu'il tient compris")
 	player.waiting_for_terrain = true
 	rig._update_avatar()
 	check(not arms.visible, "bras cachés pendant le chargement")

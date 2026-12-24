@@ -79,7 +79,7 @@ const HELD_NONE := ""
 const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
-var _marker := TargetMarker.new()
+var _marker: TargetMarker
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
 var _inventory: Inventory
@@ -115,6 +115,7 @@ var _tend_wait := 0.0
 
 
 func _ready() -> void:
+	_marker = TargetMarker.new()
 	add_child(_marker)
 
 

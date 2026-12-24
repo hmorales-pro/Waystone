@@ -50,18 +50,20 @@ static func cube_corners() -> PackedVector3Array:
 
 ## Montre le bloc `pos`, aux coins `corners` (par rapport à lui, rangés comme
 ## ceux de cube_corners), qui se prend (`take`) ou non, touché du côté de la case
-## `beside` ; `place` : le bloc tenu s'y posera.
-func show_target(pos: Vector3i, corners: PackedVector3Array, take: bool, beside: Vector3i, place: bool) -> void:
+## `beside` (null : aucune case libre contre lui) ; `place` : le bloc tenu s'y
+## posera.
+func show_target(pos: Vector3i, corners: PackedVector3Array, take: bool, beside: Variant, place: bool) -> void:
 	visible = true
 	var wanted := [pos, corners, take, beside, place]
 	if wanted == _shown:
 		return
 	_shown = wanted
-	mesh = build(corners, take, beside - pos, place)
+	mesh = build(corners, take, Vector3i.ZERO if beside == null else Vector3i(beside) - pos, place and beside != null)
 	global_transform = Transform3D(Basis.IDENTITY, Vector3(pos))
 
 
-## Maillage du repère ; `side` : du bloc visé à la case d'où on le touche ;
+## Maillage du repère ; `side` : du bloc visé à la case d'où on le touche (zéro :
+## aucune) ;
 ## `place` : le bloc tenu s'y posera. Seconde surface : les bords de cette face,
 ## vus au travers de ce qui les cache.
 static func build(corners: PackedVector3Array, take: bool, side: Vector3i, place: bool) -> ArrayMesh:
