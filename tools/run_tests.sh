@@ -7,7 +7,7 @@
 #   tools/run_tests.sh --parts=3             trois à la fois (beaucoup de cœurs)
 #   tools/run_tests.sh "--only=filons|carte" quelques tests, d'un trait
 #   GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/run_tests.sh
-# Le reste (--envers, --durees) passe à tests/run_tests.gd. Chaque part a son dossier
+# Le reste (--durees) passe à tests/run_tests.gd. Chaque part a son dossier
 # de données : ni les sauvegardes ni le profil du joueur ne sont touchés.
 set -u
 cd "$(dirname "$0")/.."

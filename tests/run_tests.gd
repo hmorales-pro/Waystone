@@ -10,9 +10,8 @@ extends SceneTree
 ## fois). Chaque test est dans une part et une seule, dans l'ordre de la liste ; ceux
 ## qui s'appuient les uns sur les autres (_begin_lot) restent ensemble.
 ## --donnees=<nom> : un dossier de données à soi (user://), vidé avant et après.
-## --envers : les lots du dernier au premier ; un test qui comptait sur un autre sans
-## le dire s'y voit. --durees : note la durée des tests dans DURATIONS_FILE, qui sert à
-## équilibrer les parts (de temps en temps, avec tools/run_tests.sh --une-part --durees).
+## --durees : note la durée des tests dans DURATIONS_FILE, qui sert à équilibrer les
+## parts (de temps en temps, avec tools/run_tests.sh --une-part --durees).
 
 const TestParts := preload("res://tests/test_parts.gd")
 const TEST_WORLD := "__test_monde"
@@ -139,7 +138,6 @@ var _checks := 0
 var _current := ""
 var _only := "" # --only=texte : seulement les tests dont le titre le contient ; --only=a|b : l'un des deux
 var _part := Vector2i.ONE # --part=i/n : (i, n)
-var _upside_down := false # --envers
 var _noting := false # --durees
 var _data_name := "" # --donnees=nom
 
@@ -187,8 +185,6 @@ func _run() -> void:
 			_only = arg.get_slice("=", 1)
 		elif arg.begins_with("--part="):
 			_part = TestParts.read_part(arg.get_slice("=", 1))
-		elif arg == "--envers":
-			_upside_down = true
 		elif arg == "--durees":
 			_noting = true
 	if _part == Vector2i.ZERO or (not _data_name.is_empty() and not OS.get_user_data_dir().ends_with(DATA_DIR.path_join(_data_name))):
@@ -203,7 +199,7 @@ func _run() -> void:
 	if _part.y > 1:
 		print("Part %d sur %d : %d tests sur %d" % [_part.x, _part.y, _plan.filter(func(t: Dictionary) -> bool: return mine.has(t["lot"])).size(), _plan.size()])
 	var took := {}
-	for t: Dictionary in TestParts.in_order(_plan, mine, _upside_down):
+	for t: Dictionary in TestParts.in_order(_plan, mine):
 		took[t["title"]] = await _play(t)
 	_stop_game()
 	if _noting:
@@ -620,7 +616,7 @@ func _test_parts() -> void:
 		check(parts.size() == n and played == range(_plan.size()), "%d parts : chaque test une fois et une seule" % n)
 		check(heavy.max() <= maxf(total / n, longest) + longest and heavy.max() - heavy.min() <= longest, "%d parts équilibrées (%s s)" % [n, heavy])
 		check(parts == TestParts.split(lots, n), "%d parts : toujours les mêmes" % n)
-	# Une suite de tests ne se coupe pas, même à l'envers, et reste dans son ordre.
+	# Une suite de tests ne se coupe pas, et reste dans son ordre.
 	var plan: Array[Dictionary] = []
 	for e: Array in [["a", "a"], ["b", "partie"], ["c", "partie"], ["d", "d"], ["e", "partie"]]:
 		plan.append({"title": e[0], "lot": e[1]})
@@ -629,7 +625,6 @@ func _test_parts() -> void:
 	check(small.map(func(l: Dictionary) -> Array: return [l["lot"], l["seconds"]]) == [["a", 4.0], ["partie", 6.0], ["d", 0.5]], "un lot dure ce que durent ses tests")
 	check(TestParts.split(small, 2).map(func(p: Dictionary) -> Array: return names.call(TestParts.in_order(plan, p))) == [["b", "c", "e"], ["a", "d"]],
 		"les plus longs d'abord, chacun dans la part la plus légère")
-	check(names.call(TestParts.in_order(plan, TestParts.split(small, 1)[0], true)) == ["d", "b", "c", "e", "a"], "à l'envers : les lots, pas leurs tests")
 	check(TestParts.with_durations({"a": 4.0, "b": 2.0}, {"b": 0.3, "c": 1.26}, 1.0) == {"a": 4.0, "c": 1.3}, "durées : la dernière mesure compte, un test court s'oublie")
 	for text in ["0/2", "3/2", "2", "a/b", "1/0", "", "-1/2", "1/2/3"]:
 		check(TestParts.read_part(text) == Vector2i.ZERO, "--part=%s : refusé" % text)
@@ -25367,6 +25362,7 @@ func _test_peint_hours() -> void:
 func _test_peint_moss_roof() -> void:
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	var shape := WorldShape.new(1234)
+	ReliefMesh.prepare()
 	var relief := ReliefMesh.new()
 	relief.build(shape, ChunkEdits.new(), Vector2i(8, 8))
 	# Un petit toit à deux pans, posé haut au-dessus du sol.

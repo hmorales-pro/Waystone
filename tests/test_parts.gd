@@ -49,20 +49,9 @@ static func split(lots: Array[Dictionary], n: int) -> Array[Dictionary]:
 	return out
 
 
-## Les tests du plan qui sont dans `part`, dans l'ordre du plan ; `upside_down` : les
-## lots du dernier au premier, chacun dans son ordre.
-static func in_order(plan: Array[Dictionary], part: Dictionary, upside_down := false) -> Array[Dictionary]:
-	var mine := plan.filter(func(t: Dictionary) -> bool: return part.has(t["lot"]))
-	if not upside_down:
-		return mine
-	var lots: Array[String] = []
-	for t in mine:
-		if not lots.has(t["lot"]):
-			lots.push_front(t["lot"])
-	var out: Array[Dictionary] = []
-	for lot in lots:
-		out.append_array(mine.filter(func(t: Dictionary) -> bool: return t["lot"] == lot))
-	return out
+## Les tests du plan qui sont dans `part`, dans l'ordre du plan.
+static func in_order(plan: Array[Dictionary], part: Dictionary) -> Array[Dictionary]:
+	return plan.filter(func(t: Dictionary) -> bool: return part.has(t["lot"]))
 
 
 static func read_durations(path: String) -> Dictionary:
