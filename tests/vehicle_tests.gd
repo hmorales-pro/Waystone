@@ -180,8 +180,8 @@ static func deck(from: Vector2i, size: Vector2i) -> Dictionary:
 
 
 ## Le radeau d'origine devenu maison : pont de 9 × 12, cabane de 5 × 5 à l'avant
-## (porte à l'arrière, vitres, toit en pente, lanterne pendue), feu de camp, et un
-## établi, que les ouvrages ne dessinent pas.
+## (porte à l'arrière, vitres, toit en pente, lanterne pendue), feu de camp, un
+## établi, et un coussin de plumes, que les ouvrages ne dessinent pas.
 static func house() -> Dictionary:
 	var out := deck(Vector2i(-3, -4), Vector2i(9, 12))
 	for x in range(-1, 4):
@@ -198,6 +198,7 @@ static func house() -> Dictionary:
 	out[Vector3i(1, 4, -1)] = Blocks.LANTERN
 	out[Vector3i(4, 1, 5)] = Blocks.CAMPFIRE
 	out[Vector3i(-2, 1, 5)] = Blocks.WORKBENCH
+	out[Vector3i(-3, 1, 5)] = Blocks.FEATHER_CUSHION
 	return out
 
 
@@ -693,7 +694,17 @@ func _test_raft_build() -> void:
 	t._with_relief(true, func() -> void:
 		var work := OuvrageMesh.new()
 		var left := work.construire_a_bord(house(), VisualSettings.allure())
-		t.check(left == {Vector3i(-2, 1, 5): Blocks.WORKBENCH}, "seul l'établi reste en cube (%s)" % [left])
+		t.check(left == {Vector3i(-3, 1, 5): Blocks.FEATHER_CUSHION}, "seul le coussin reste en cube (%s)" % [left])
+		var bench := OuvrageMesh.new()
+		bench.construire_a_bord({Vector3i(0, 1, 0): Blocks.WORKBENCH}, VisualSettings.allure())
+		var place := AABB(Vector3(0, 1, 0), Vector3.ONE).grow(0.14)
+		var top := 0
+		var outside := 0
+		for i in bench.p0.size():
+			outside += int(not place.has_point(bench.p0[i]))
+			top += int(bench.n0[i].y > 0.99 and absf(bench.p0[i].y - 2.0) < 0.001)
+		t.check(bench.p0.size() > 300 and outside == 0 and top == 3 * 6,
+			"l'établi : un meuble à la place de son cube, trois planches au ras (%d hors du cube, %d)" % [outside, top])
 		var drawn := h.drawing()
 		drawn.prepare()
 		var mesh := drawn.mesh()

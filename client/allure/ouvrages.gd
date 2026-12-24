@@ -4,8 +4,8 @@ extends RefCounted
 ## visée, règles inchangées) mais se montrent comme une construction : planches
 ## continues d'un bloc à l'autre, poteaux aux angles, poutre en haut des murs,
 ## soubassement, vitres jointes dans un seul châssis, toits en pente là où les
-## blocs montent en escalier, débord de toit partout ailleurs, lanternes et feux
-## en objets. Calculé dans un thread, avec le relief du carré.
+## blocs montent en escalier, débord de toit partout ailleurs, lanternes, feux et
+## établis en objets. Calculé dans un thread, avec le relief du carré.
 ##
 ## Sommets : COLOR (a = lueur), UV (longueurs en blocs : x le long du fil, y en
 ## travers), CUSTOM0 (genre, hasard, ombre, mousse). Toit moussu : hasard = bosse
@@ -15,7 +15,7 @@ enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE,
 
 ## Blocs dessinés ici ; leur cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
-	Blocks.LANTERN, Blocks.CAMPFIRE]
+	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH]
 ## Blocs pleins qui cachent la face d'un voisin.
 const PLEINS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]
 ## Colonnes lues autour du carré (angles, toits, lumière derrière une vitre).
@@ -93,6 +93,8 @@ func _bloc(c: Vector3i, id: int) -> void:
 			_lanterne(c)
 		Blocks.CAMPFIRE:
 			_feu(c)
+		Blocks.WORKBENCH:
+			_etabli(c)
 		_:
 			_plein(c, id)
 
@@ -732,6 +734,39 @@ func _feu(c: Vector3i) -> void:
 		var k := feu if i > 0 else Color(1.0, 0.85, 0.45, 1.0)
 		_flamme(o + d + Vector3.UP * 0.08, haut, 0.13 if i > 0 else 0.1, k, i)
 	foyers.append(o - _o + Vector3.UP * 0.6)
+
+
+## Établi : un plateau de trois planches épaisses sur quatre pieds, une tablette où
+## dorment un rondin et une planche, un étau, et dessus le marteau, sauf si quelque
+## chose y est posé. Le plateau est au ras du cube : on s'y tient comme avant.
+func _etabli(c: Vector3i) -> void:
+	var o := Vector3(c)
+	var pied := _appui(c)
+	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
+	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
+	var metal := _couleur(Genre.METAL, Blocks.LANTERN)
+	for i in 3:
+		var ton := 0.9 + 0.2 * float(WorldFeatures.hash2(c.y * 3 + i, c.x, c.z) & 0xFF) / 255.0
+		_boite(o + Vector3(0.0, 0.87, i / 3.0 + 0.008), o + Vector3(1.0, 1.0, (i + 1) / 3.0 - 0.008), 0,
+			Color(clair.r * ton, clair.g * ton, clair.b * ton, 0.0), Genre.POUTRE)
+	for x: float in [0.07, 0.81]:
+		for z: float in [0.07, 0.81]:
+			_boite(Vector3(c.x + x, pied, c.z + z), o + Vector3(x + 0.12, 0.87, z + 0.12), 1, bois, Genre.POUTRE)
+	for z: float in [0.095, 0.835]: # bandeaux, d'un pied à l'autre
+		_boite(o + Vector3(0.19, 0.70, z), o + Vector3(0.81, 0.87, z + 0.07), 0, bois, Genre.POUTRE)
+	_boite(o + Vector3(0.05, 0.26, 0.13), o + Vector3(0.95, 0.31, 0.87), 0, clair, Genre.POUTRE)
+	_cylindre(o + Vector3(0.14, 0.40, 0.36), o + Vector3(0.84, 0.40, 0.36), 0.09, 0.085, 8, bois, Genre.POUTRE)
+	_boite(o + Vector3(0.20, 0.31, 0.58), o + Vector3(0.88, 0.36, 0.76), 0, clair, Genre.POUTRE)
+	# L'étau, du côté libre : un mors de bois et sa vis.
+	var devant := 1.0 if _tient(c + Vector3i.FORWARD) else -1.0
+	var bord := o + Vector3(0, 0, 0.5 + 0.5 * devant)
+	_boite(bord + Vector3(0.12, 0.62, minf(0.055 * devant, 0.0)), bord + Vector3(0.36, 0.985, maxf(0.055 * devant, 0.0)), 1, bois, Genre.POUTRE)
+	_cylindre(bord + Vector3(0.24, 0.74, 0.13 * devant), bord + Vector3(0.24, 0.74, -0.02 * devant), 0.024, 0.024, 6, metal, Genre.METAL)
+	_cylindre(bord + Vector3(0.15, 0.74, 0.115 * devant), bord + Vector3(0.33, 0.74, 0.115 * devant), 0.014, 0.014, 5, metal, Genre.METAL)
+	if _b.get(c + Vector3i.UP, Blocks.AIR) != Blocks.AIR:
+		return
+	_cylindre(o + Vector3(0.44, 1.025, 0.62), o + Vector3(0.76, 1.025, 0.44), 0.022, 0.026, 6, bois, Genre.POUTRE)
+	_boite(o + Vector3(0.38, 1.0, 0.54), o + Vector3(0.47, 1.075, 0.72), 2, metal, Genre.METAL)
 
 
 ## Pierre ronde du foyer.
