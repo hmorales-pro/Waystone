@@ -122,6 +122,8 @@ static func parse(text: String) -> Dictionary:
 					"done": p.get("done") if p.get("done") is Dictionary else {},
 					"evening": p.get("evening") == true,
 				})
+				if p.get("night") is String:
+					pistes[-1]["night"] = p["night"]
 	out["pistes"] = pistes
 	return out
 
@@ -193,7 +195,8 @@ static func generic_name(key: String) -> String:
 	return bare.left(1).to_upper() + bare.substr(1)
 
 
-## Pistes, dans l'ordre : [{key, text, done (condition), evening}].
+## Pistes, dans l'ordre : [{key, text, done (condition), evening}] ; `night`, facultatif :
+## ce que dit la piste une fois la nuit tombée (Journal.piste_text).
 static func pistes() -> Array:
 	var p: Variant = data().get("pistes", [])
 	return p if p is Array else []

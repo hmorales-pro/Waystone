@@ -760,6 +760,7 @@
 		{
 			"key": "waystone:piste.evening",
 			"text": "Le soir vient. Un feu de camp (deux troncs, trois pierres) éclaire la nuit.",
+			"night": "Il fait nuit. Un feu de camp (deux troncs, trois pierres) éclaire tout autour.",
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:light_night"

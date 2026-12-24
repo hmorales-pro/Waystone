@@ -675,7 +675,7 @@ const JOURNAL_BODY_FONT_SIZE := 19
 const KEY_LABELS_MAX_TEXTS := 256
 ## Pistes (une seule ligne, sous « Jour N · moment ») : la piste du soir passe
 ## devant les autres à partir de cette phase du jour (DayCycle.phase) et la
-## nuit (avant DAWN_PHASE).
+## nuit, jusqu'à l'aube (DAY_MOMENTS).
 const PISTE_EVENING_PHASE := 0.66
 ## Piste faite : trait d'encre puis effacement, en tout PISTE_DONE_FADE s ;
 ## le trait prend PISTE_STROKE_PART de ce temps. La suivante apparaît en

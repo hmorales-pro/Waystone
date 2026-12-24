@@ -413,7 +413,7 @@ passe devant les autres quand `DayCycle.phase ≥ WS.PISTE_EVENING_PHASE`
 | 5 | `waystone:piste.totem` | Trouve un coin qui te plaît et poses-y ton totem (case 9, {place_block}) : ce sera ta base. | `waystone:found_base` |
 | 6 | `waystone:piste.raft` | Face à l'eau, appelle ton radeau ({summon_raft}). | `waystone:summon_raft` |
 | 7 | `waystone:piste.helm` | Prends la barre ({interact}) et longe la côte un moment. | `waystone:take_helm` |
-| ★ | `waystone:piste.evening` | Le soir vient. Un feu de camp (deux troncs, trois pierres) éclaire la nuit. | `waystone:light_night` |
+| ★ | `waystone:piste.evening` | Le soir vient. Un feu de camp (deux troncs, trois pierres) éclaire la nuit. (la nuit tombée, champ `night` : Il fait nuit. Un feu de camp (deux troncs, trois pierres) éclaire tout autour.) | `waystone:light_night` |
 | 8 | `waystone:piste.elsewhere` | Rapporte une matière d'une autre contrée : sable, argile, bois, mousse ou charbon. | 2 de ces matières notées |
 | 9 | `waystone:piste.journal` | Tout ceci est noté dans ton carnet de route ({toggle_journal}). La suite est à toi. | carnet ouvert (commit 4) |
 

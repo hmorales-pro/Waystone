@@ -516,7 +516,7 @@ static func dated_log(journal: Journal) -> Array[Dictionary]:
 ## Piste à montrer (une seule) : {key, text, done, evening}, ou {} s'il n'y
 ## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
 ## piste du soir passe devant les autres le soir (phase ≥
-## WS.PISTE_EVENING_PHASE) et la nuit (avant WS.DAWN_PHASE), et attend le soir
+## WS.PISTE_EVENING_PHASE) et la nuit, jusqu'à l'aube, et attend le soir
 ## le reste du temps. `phase` : DayCycle.phase de l'heure du monde.
 static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetContent.pistes()) -> Dictionary:
 	if journal == null or journal.pistes_done:
@@ -535,7 +535,17 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 
 ## Vrai le soir et la nuit (voir next_piste).
 static func is_evening(phase: float) -> bool:
-	return phase >= WS.PISTE_EVENING_PHASE or phase < WS.DAWN_PHASE
+	return phase >= WS.PISTE_EVENING_PHASE or is_night(phase)
+
+
+## Vrai quand la ligne du jour dit « nuit ».
+static func is_night(phase: float) -> bool:
+	return DayCycle.moment_name(phase) == WS.DAY_MOMENT_NIGHT
+
+
+## Ce que dit la piste `p` à cette heure : le soir ne vient plus quand il fait nuit.
+static func piste_text(p: Dictionary, phase: float) -> String:
+	return str(p["night"] if p.has("night") and is_night(phase) else p.get("text", ""))
 
 
 static func piste_done(journal: Journal, piste: Dictionary) -> bool:

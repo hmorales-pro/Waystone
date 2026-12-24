@@ -15541,6 +15541,13 @@ func _test_next_piste() -> void:
 	check(keys.call(day) == "waystone:piste.break", "carnet vide : première piste")
 	check(keys.call(evening) == "waystone:piste.evening" and keys.call(0.1) == "waystone:piste.evening",
 		"le soir et la nuit : la piste du soir passe devant")
+	check(keys.call(WS.DAY_MOMENTS[0][0] + 0.001) == "waystone:piste.break", "dès l'aube, elle attend le soir")
+	# Ce qu'elle dit suit l'heure écrite juste au-dessus : le soir ne vient plus en pleine nuit.
+	var said := func(phase: float) -> String: return Journal.piste_text(Journal.next_piste(j, phase), phase)
+	for phase: float in [0.0, 0.1, 0.21, 0.67, 0.75, 0.81, 0.99]:
+		var night := DayCycle.moment_name(phase) == WS.DAY_MOMENT_NIGHT
+		check(said.call(phase).begins_with("Il fait nuit." if night else "Le soir vient."), "piste du soir à %.2f : « %s »" % [phase, said.call(phase)])
+	check(Journal.piste_text({"text": "Abats un tronc."}, 0.9) == "Abats un tronc." and Journal.piste_text({}, 0.9) == "", "une piste sans texte de nuit garde le sien")
 	j.note(Journal.MATIERES, "waystone:stone")
 	check(keys.call(day) == "waystone:piste.wood", "une matière : piste du bois")
 	# Faites dans le désordre : sautées.
@@ -15703,6 +15710,8 @@ func _test_carnet_content() -> void:
 	for p: Dictionary in pistes:
 		piste_keys[p["key"]] = true
 		all_texts.append(p["text"])
+		if p.has("night"):
+			all_texts.append(p["night"])
 		conds_ok = conds_ok and (p["key"] as String).begins_with(WS.BASE_NAMESPACE + "piste.") \
 			and Journal.is_known_condition(p["done"])
 		var cond: Dictionary = p["done"]
@@ -24296,7 +24305,10 @@ func _test_solo_journal() -> void:
 	# Le soir : la piste du soir passe devant ; le jour revenu, elle attend.
 	server.set_world_time(floorf(server.world_time) + WS.PISTE_EVENING_PHASE + 0.04)
 	await _wait_day_line()
-	check(hud.piste_key() == "waystone:piste.evening", "le soir : piste du soir (%s)" % hud.piste_key())
+	check(hud.piste_key() == "waystone:piste.evening" and hud.piste_text().begins_with("Le soir vient."), "le soir : piste du soir (%s)" % hud.piste_text())
+	server.set_world_time(floorf(server.world_time) + 0.9)
+	await _wait_day_line()
+	check(hud.piste_key() == "waystone:piste.evening" and hud.piste_text().begins_with("Il fait nuit."), "la nuit tombe : la même piste le dit (%s)" % hud.piste_text())
 	server.set_world_time(floorf(server.world_time) + 1.4)
 	await _wait_day_line()
 	check(hud.piste_key() == "waystone:piste.break", "le jour revenu : de nouveau « casser »")

@@ -132,6 +132,7 @@ var pistes_shown := true
 ## données) ; vrai pendant le trait d'encre et l'effacement.
 var _piste_line: PisteLine
 var _piste_key := ""
+var _piste_said := "" # ce qui en est écrit, touches entre accolades
 var _piste := {}
 var _piste_finishing := false
 var _piste_tween: Tween
@@ -625,6 +626,8 @@ func _update_piste() -> void:
 			_finish_piste()
 			return
 		_show_piste(next)
+	elif not next.is_empty():
+		_write_piste() # la nuit tombe pendant qu'elle est là
 	_piste_line.visible = not _piste_key.is_empty()
 
 
@@ -633,11 +636,20 @@ func _show_piste(p: Dictionary) -> void:
 		_piste_tween.kill()
 	_piste = p
 	_piste_key = str(p.get("key", ""))
-	_piste_line.text = KeyLabels.fill(str(p.get("text", "")))
+	_piste_said = ""
+	_write_piste()
 	_piste_line.stroke = 0.0
 	_piste_line.modulate.a = 0.0
 	_piste_tween = _piste_line.create_tween()
 	_piste_tween.tween_property(_piste_line, "modulate:a", WS.PISTE_ALPHA, WS.PISTE_FADE_IN)
+
+
+## Écrit la piste affichée, telle qu'elle se dit à cette heure.
+func _write_piste() -> void:
+	var said := Journal.piste_text(_piste, DayCycle.phase(sky.time)) if sky != null else str(_piste.get("text", ""))
+	if said != _piste_said or said.is_empty():
+		_piste_said = said
+		_piste_line.text = KeyLabels.fill(said)
 
 
 ## La piste affichée est faite : un trait d'encre la barre, puis elle
