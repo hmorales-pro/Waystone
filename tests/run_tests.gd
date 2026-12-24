@@ -207,6 +207,8 @@ func _run() -> void:
 		took[t["title"]] = await _play(t)
 	_stop_game()
 	if _noting:
+		if _only.is_empty() and _part.y == 1: # tout est mesuré : un test disparu s'oublie
+			known = {}
 		TestParts.write_durations(DURATIONS_FILE, TestParts.with_durations(known, took, DURATION_KEPT))
 
 	print("")
