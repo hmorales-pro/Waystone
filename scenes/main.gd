@@ -5,7 +5,8 @@ extends Control
 ## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
 ## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
 ## réglé au premier lancement (WorldSave.settle_body_choice).
-## « Touches » : la page de toutes les touches du jeu (KeysPanel).
+## « Touches » : la page de toutes les touches du jeu (KeysPanel) ; « Image » : la
+## qualité, la définition et le nombre d'images (ImagePanel).
 ## Lancé avec --essai-filon, le jeu passe le menu et ouvre un monde d'essai neuf
 ## (VeinTrial).
 
@@ -43,6 +44,8 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 func _ready() -> void:
 	ScreenScale.install(get_window())
+	ImageKeeper.install(get_window())
+	ImageReport.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
@@ -91,12 +94,14 @@ func _ready() -> void:
 	balade.text = KeyLabels.fill(balade.text)
 	%KeysButton.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
 	%KeysButton.pressed.connect(open_keys)
+	ImagePanel.attach(%KeysButton, self, false)
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	_refresh_status()
 	if not Session.last_error.is_empty():
 		status_label.text = Session.last_error
 		Session.last_error = ""
+	await ImageTrial.before_playing(self) # au premier lancement ; sinon, revient tout de suite
 	if VeinTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 

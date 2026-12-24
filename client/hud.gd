@@ -78,6 +78,7 @@ var bag_panel: BagPanel
 var journal_panel: JournalPanel
 ## La page des touches.
 var keys_panel: KeysPanel
+var image_panel: ImagePanel # posé sur la pause
 ## Aide sous le viseur, et les gestes que le joueur sait déjà faire (profil).
 var aim_help: AimHelp
 var lessons: GestureLessons
@@ -342,6 +343,7 @@ func _ready() -> void:
 	pause_box.add_child(keys_button)
 	pause_box.move_child(keys_button, %ResumeButton.get_index() + 1)
 	keys_button.pressed.connect(open_keys)
+	image_panel = ImagePanel.attach(keys_button, self, true)
 	_arms_button = Button.new()
 	_arms_button.name = "ArmsButton"
 	pause_box.add_child(_arms_button)
@@ -1293,6 +1295,7 @@ func close_everything() -> void:
 	bag_panel.close_bag()
 	journal_panel.close_journal()
 	keys_panel.close()
+	image_panel.close()
 	base_panel.close_panel()
 	set_map_visible(false)
 
