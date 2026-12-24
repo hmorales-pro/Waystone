@@ -123,10 +123,10 @@ static func prepare_tables() -> void:
 		var solid: bool = def["solid"]
 		nat.append(1 if solid and Blocks.look_of(id) == Blocks.LOOK_NATURAL and id != Blocks.LOG else 0)
 		_solid.append(1 if solid else 0)
-		# Ce qui n'emplit pas sa case (feuilles, tronc, lanterne, feu) ne cache
-		# rien du sol.
+		# Ce qui n'emplit pas sa case (feuilles, tronc, lanterne, feu, établi) ne
+		# cache rien du sol.
 		_opaque.append(1 if solid and not def["transparent"]
-			and not id in [Blocks.LEAVES, Blocks.LOG, Blocks.LANTERN, Blocks.CAMPFIRE] else 0)
+			and not id in [Blocks.LEAVES, Blocks.LOG, Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH] else 0)
 	# Arrondi (« surface nets ») : moyenne des arêtes traversées, par masque de 8 cases.
 	for m in 256:
 		var sum := Vector3.ZERO

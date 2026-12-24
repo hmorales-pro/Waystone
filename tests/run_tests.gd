@@ -12362,7 +12362,7 @@ func _test_shown_passages() -> void:
 			if shape.surface_height(c.x + k, c.y) > deep + 3:
 				cellar = minf(cellar, _shown_room(g, c.x + k, deep + 1, c.y, 2))
 		# Dehors, rien ne bouge autour de ce qu'on pose sur l'herbe.
-		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.PLANKS, Blocks.DIRT]:
+		for id: int in [Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.WORKBENCH, Blocks.PLANKS, Blocks.DIRT]:
 			edits = ChunkEdits.new()
 			edits.set_block(Vector3i(c.x, h, c.y), id, Blocks.AIR)
 			var around := ShownGround.new()
@@ -12376,7 +12376,7 @@ func _test_shown_passages() -> void:
 					var x := c.x + dx + 0.5
 					var z := c.y + dz + 0.5
 					moved = maxf(moved, absf(around.floor_below(x, z, 300.0) - ShownGround.surface_y(shape, x, z)))
-	check(moved < 0.001, "un feu, une lanterne, un bloc posés dehors : le sol autour ne bouge pas (%.3f)" % moved)
+	check(moved < 0.001, "un feu, une lanterne, un établi, un bloc posés dehors : le sol dessous et autour ne bouge pas (%.3f)" % moved)
 	var tall := WS.PLAYER_HEIGHT + 0.04
 	check(cellar >= tall, "cave planchéiée de deux blocs : %.2f au plus bas" % cellar)
 	check(galleries > 60 and gallery >= tall, "galerie de deux blocs : %.2f au plus bas (%d cases)" % [gallery, galleries])
