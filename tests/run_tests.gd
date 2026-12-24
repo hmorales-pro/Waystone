@@ -6,7 +6,15 @@ extends SceneTree
 ## Un seul groupe : … -s tests/run_tests.gd -- --only=filons (les tests dont le
 ## titre contient ce texte ; tout relancer avant de valider une étape). Si aucune
 ## vérification ne tourne, c'est un échec.
+## Une part sur deux : --part=1/2 et --part=2/2 (tools/run_tests.sh les lance à la
+## fois). Chaque test est dans une part et une seule, dans l'ordre de la liste ; ceux
+## qui s'appuient les uns sur les autres (_begin_lot) restent ensemble.
+## --donnees=<nom> : un dossier de données à soi (user://), vidé avant et après.
+## --envers : les lots du dernier au premier ; un test qui comptait sur un autre sans
+## le dire s'y voit. --durees : note la durée des tests dans DURATIONS_FILE, qui sert à
+## équilibrer les parts (de temps en temps, avec tools/run_tests.sh --une-part --durees).
 
+const TestParts := preload("res://tests/test_parts.gd")
 const TEST_WORLD := "__test_monde"
 ## Profil local des tests (Session.profile) : les souvenirs gagnés en partie,
 ## les options et l'apparence n'y touchent jamais le vrai profil du joueur.
@@ -130,6 +138,42 @@ var _failures := 0
 var _checks := 0
 var _current := ""
 var _only := "" # --only=texte : seulement les tests dont le titre le contient ; --only=a|b : l'un des deux
+var _part := Vector2i.ONE # --part=i/n : (i, n)
+var _upside_down := false # --envers
+var _noting := false # --durees
+var _data_name := "" # --donnees=nom
+
+## Durée (secondes) des tests qui en prennent DURATION_KEPT ou plus, par titre ; un
+## test absent compte DURATION_UNKNOWN, ce que les autres durent en moyenne.
+const DURATIONS_FILE := "res://tests/durees.json"
+const DURATION_KEPT := 1.0
+const DURATION_UNKNOWN := 0.1
+## Dossiers de données des tests lancés avec --donnees, à côté de ceux de Godot.
+const DATA_DIR := "waystone-tests"
+## Les tests demandés, dans l'ordre de la liste : {title, fn, lot}.
+var _plan: Array[Dictionary] = []
+var _lot := ""
+
+
+## Avant les autoloads (Session lit le profil dès qu'il se crée).
+func _init() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--donnees="):
+			_data_name = arg.get_slice("=", 1).validate_filename()
+	if _data_name.is_empty():
+		return
+	# Le même réglage sous Linux, macOS et Windows : user:// se relit à chaque accès.
+	ProjectSettings.set_setting("application/config/use_custom_user_dir", true)
+	ProjectSettings.set_setting("application/config/custom_user_dir_name", DATA_DIR.path_join(_data_name))
+	_empty_data()
+	DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir())
+
+
+## Vide le dossier de données donné par --donnees, et lui seul.
+func _empty_data() -> void:
+	var dir := OS.get_user_data_dir()
+	if not _data_name.is_empty() and dir.ends_with(DATA_DIR.path_join(_data_name)):
+		_remove_dir(dir)
 
 
 func _initialize() -> void:
@@ -141,7 +185,45 @@ func _run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			_only = arg.get_slice("=", 1)
+		elif arg.begins_with("--part="):
+			_part = TestParts.read_part(arg.get_slice("=", 1))
+		elif arg == "--envers":
+			_upside_down = true
+		elif arg == "--durees":
+			_noting = true
+	if _part == Vector2i.ZERO or (not _data_name.is_empty() and not OS.get_user_data_dir().ends_with(DATA_DIR.path_join(_data_name))):
+		printerr("Option mal écrite : --part=1/2, --donnees=nom.")
+		quit(1)
+		return
 	_use_test_profile()
+	await _list_tests()
+	var known := TestParts.read_durations(DURATIONS_FILE)
+	var lots := TestParts.lots_of(_plan, known, DURATION_UNKNOWN)
+	var mine := TestParts.split(lots, _part.y)[_part.x - 1]
+	if _part.y > 1:
+		print("Part %d sur %d : %d tests sur %d" % [_part.x, _part.y, _plan.filter(func(t: Dictionary) -> bool: return mine.has(t["lot"])).size(), _plan.size()])
+	var took := {}
+	for t: Dictionary in TestParts.in_order(_plan, mine, _upside_down):
+		took[t["title"]] = await _play(t)
+	_stop_game()
+	if _noting:
+		TestParts.write_durations(DURATIONS_FILE, TestParts.with_durations(known, took, DURATION_KEPT))
+
+	print("")
+	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
+	_cleanup_test_world()
+	_remove_profile(TEST_PROFILE)
+	_empty_data()
+	if _checks == 0:
+		printerr("Aucune vérification n'a tourné (--only=%s ?)" % _only)
+	quit(1 if _failures > 0 or _checks == 0 else 0)
+
+
+## La liste des tests, dans l'ordre. Rien ne se joue ici : _test et _test_async
+## notent seulement ce qui est demandé.
+@warning_ignore_start("redundant_await")
+func _list_tests() -> void:
+	_test("tests : la découpe en parts (chacun une fois, équilibrée, ordre et suites gardés)", _test_parts)
 	_test("seed : parse et hash stables", _test_seed_util)
 	_test("forme du monde : déterminisme", _test_shape_determinism)
 	_test("forme du monde : bords = océan profond", _test_shape_edges)
@@ -394,6 +476,7 @@ func _run() -> void:
 	await _test_async("menu : le dernier monde en un clic, la liste des mondes, à plusieurs", _test_menu_pages)
 	await _test_async("image : l'écran, au menu et en jeu", _test_image_panel)
 	await _test_async("image : la scène de l'essai se bâtit sans monde et ne laisse rien", _test_image_scene)
+	_begin_lot("la partie du monde de test") # chacun reprend la partie où l'autre la laisse
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
 	await _test_async("partie solo, joueur qui atterrit : terrain voxel que rien ne montre, bâti tout près seulement", _test_solo_hidden_terrain)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
@@ -440,6 +523,7 @@ func _run() -> void:
 	await _test_async("souvenirs en partie : gagnés à la contrée, vétéran, profil, Mon Passeur, serveur", _test_solo_souvenirs)
 	await _test_async("carnet de route à l'écran (J) : touches, panneaux, request_journal, dernière piste", _test_solo_journal_panel)
 	await _test_async("la Pierre-Mère s'embrase : carte, cœur, aurore, aube, épilogue, revoir, absent, venu après", _test_solo_mother)
+	_end_lot() # ceux qui suivent ouvrent leur propre partie
 	await _test_async("relief sans cubes en partie : pente montée et descendue, chute, sol absent, casser, poser, branche basse",
 		_test_solo_slopes)
 	await _test_async("partie solo en cubes (--relief=0) : départ, casser, poser, refus, boules de feuillage et leurs ombres",
@@ -450,15 +534,7 @@ func _run() -> void:
 		_test_solo_vein_body)
 	await _test_async("charbon en partie : une pierre noire sous le viseur donne son charbon, de face, de biais, dans le trou",
 		_test_solo_ore_aim)
-	_stop_game()
-
-	print("")
-	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
-	_cleanup_test_world()
-	_remove_profile(TEST_PROFILE)
-	if _checks == 0:
-		printerr("Aucune vérification n'a tourné (--only=%s ?)" % _only)
-	quit(1 if _failures > 0 or _checks == 0 else 0)
+@warning_ignore_restore("redundant_await")
 
 
 # --- Mini framework ----------------------------------------------------------
@@ -472,21 +548,34 @@ func _wanted(title: String) -> bool:
 
 
 func _test(title: String, fn: Callable) -> void:
-	if not _wanted(title):
-		return
-	_current = title
-	var before := _failures
-	fn.call()
-	print(("  OK   " if _failures == before else "  ÉCHEC ") + title)
+	if _wanted(title):
+		_plan.append({"title": title, "fn": fn, "lot": _lot if not _lot.is_empty() else title})
 
 
+## Un test qui attend (await) : même chose, _play attend toujours.
 func _test_async(title: String, fn: Callable) -> void:
-	if not _wanted(title):
-		return
-	_current = title
+	_test(title, fn)
+
+
+## Les tests qui suivent, jusqu'à _end_lot, s'appuient les uns sur les autres : joués
+## dans la même part, dans cet ordre.
+func _begin_lot(lot: String) -> void:
+	_lot = lot
+
+
+func _end_lot() -> void:
+	_lot = ""
+
+
+## Joue un test ; rend sa durée (secondes).
+func _play(t: Dictionary) -> float:
+	_current = t["title"]
 	var before := _failures
-	await fn.call()
-	print(("  OK   " if _failures == before else "  ÉCHEC ") + title)
+	var began := Time.get_ticks_msec()
+	await t["fn"].call()
+	var seconds := (Time.get_ticks_msec() - began) / 1000.0
+	print(("  OK   " if _failures == before else "  ÉCHEC ") + _current + (" (%.1f s)" % seconds if seconds >= 1.0 else ""))
+	return seconds
 
 
 func check(cond: bool, msg: String) -> void:
@@ -497,6 +586,53 @@ func check(cond: bool, msg: String) -> void:
 
 
 # --- Tests unitaires ---------------------------------------------------------
+
+## Le partage de la suite elle-même, puis celui de lots inventés.
+func _test_parts() -> void:
+	var titles := {}
+	for t: Dictionary in _plan:
+		titles[t["title"]] = titles.get(t["title"], 0) + 1
+	check(titles.values().max() == 1, "un titre, un test (%s)" % [titles.keys().filter(func(k: String) -> bool: return titles[k] > 1)])
+	var lots := TestParts.lots_of(_plan, TestParts.read_durations(DURATIONS_FILE), DURATION_UNKNOWN)
+	var total := 0.0
+	var longest := 0.0
+	for l: Dictionary in lots:
+		total += l["seconds"]
+		longest = maxf(longest, l["seconds"])
+	for n in [1, 2, 3, 5]:
+		var parts := TestParts.split(lots, n)
+		var played: Array = []
+		var heavy: Array[float] = []
+		for part: Dictionary in parts:
+			var mine := TestParts.in_order(_plan, part)
+			var at := mine.map(func(t: Dictionary) -> int: return _plan.find(t))
+			var sorted := at.duplicate()
+			sorted.sort()
+			check(at == sorted, "%d parts : l'ordre de la liste est gardé" % n)
+			played.append_array(at)
+			var weight := 0.0
+			for l: Dictionary in lots:
+				weight += l["seconds"] if part.has(l["lot"]) else 0.0
+			heavy.append(weight)
+		played.sort()
+		check(parts.size() == n and played == range(_plan.size()), "%d parts : chaque test une fois et une seule" % n)
+		check(heavy.max() <= maxf(total / n, longest) + longest and heavy.max() - heavy.min() <= longest, "%d parts équilibrées (%s s)" % [n, heavy])
+		check(parts == TestParts.split(lots, n), "%d parts : toujours les mêmes" % n)
+	# Une suite de tests ne se coupe pas, même à l'envers, et reste dans son ordre.
+	var plan: Array[Dictionary] = []
+	for e: Array in [["a", "a"], ["b", "partie"], ["c", "partie"], ["d", "d"], ["e", "partie"]]:
+		plan.append({"title": e[0], "lot": e[1]})
+	var names := func(some: Array) -> Array: return some.map(func(t: Dictionary) -> String: return t["title"])
+	var small := TestParts.lots_of(plan, {"a": 4.0, "b": 2.0, "c": 3.0, "e": 1.0}, 0.5)
+	check(small.map(func(l: Dictionary) -> Array: return [l["lot"], l["seconds"]]) == [["a", 4.0], ["partie", 6.0], ["d", 0.5]], "un lot dure ce que durent ses tests")
+	check(TestParts.split(small, 2).map(func(p: Dictionary) -> Array: return names.call(TestParts.in_order(plan, p))) == [["b", "c", "e"], ["a", "d"]],
+		"les plus longs d'abord, chacun dans la part la plus légère")
+	check(names.call(TestParts.in_order(plan, TestParts.split(small, 1)[0], true)) == ["d", "b", "c", "e", "a"], "à l'envers : les lots, pas leurs tests")
+	check(TestParts.with_durations({"a": 4.0, "b": 2.0}, {"b": 0.3, "c": 1.26}, 1.0) == {"a": 4.0, "c": 1.3}, "durées : la dernière mesure compte, un test court s'oublie")
+	for text in ["0/2", "3/2", "2", "a/b", "1/0", "", "-1/2", "1/2/3"]:
+		check(TestParts.read_part(text) == Vector2i.ZERO, "--part=%s : refusé" % text)
+	check(TestParts.read_part("2/3") == Vector2i(2, 3), "--part=2/3")
+
 
 func _test_seed_util() -> void:
 	check(SeedUtil.parse("") == null, "vide -> null")
