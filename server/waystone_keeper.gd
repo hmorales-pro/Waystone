@@ -88,6 +88,9 @@ var proximity_checks := 0
 ## dernier cercle où il est entré, à défaut du dernier filon qu'il a lu. En
 ## mémoire seulement.
 var _searching := {}
+## Marche récente de chaque joueur (sa clé -> [repère à plat (Vector2), secondes
+## passées sans s'en éloigner de WS.VEIN_SEARCH_STEP blocs]). En mémoire seulement.
+var _strolls := {}
 
 ## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
 signal relit(key: String, by: String)
@@ -743,6 +746,7 @@ func player_sampled(p: ServerPlayer, elapsed := WS.JOURNAL_SAMPLE_INTERVAL) -> v
 	if not m.placed or Waystones.horizontal_distance(p.position, m.pos) <= WS.WAYSTONE_FOUND_DISTANCE:
 		var at: Array = [m.pos.x, m.pos.z] if m.placed else []
 		server.journal_keeper.note(p, Journal.PIERRES, WS.MOTHER_KEY, {Journal.ENTRY_AT: at} if m.placed else {})
+	_stroll(p, elapsed)
 	_search(p, _read_veins(p), elapsed)
 
 
@@ -780,8 +784,9 @@ func _read_veins(p: ServerPlayer) -> String:
 ## Le joueur `p` cherche une seule pierre à la fois : celle du cercle le plus
 ## proche où il se trouve ; hors de tout cercle, celle du rocher qu'il vient de
 ## lire (`read`) ; sinon la dernière, où qu'il s'égare. `elapsed` secondes de plus
-## pour elle, une seule fois à plusieurs, jamais dans une base ; au bout de
-## WS.VEIN_PATIENCE sans nouveau rocher, la carte se précise.
+## pour elle, une seule fois à plusieurs, s'il marche (_is_strolling) et jamais
+## dans une base ; au bout de WS.VEIN_PATIENCE sans nouveau rocher, la carte se
+## précise.
 func _search(p: ServerPlayer, read: String, elapsed: float) -> void:
 	var key := _circle_at(p.position)
 	if key.is_empty():
@@ -815,16 +820,32 @@ func _circle_at(at: Vector3) -> String:
 
 
 ## Vrai si c'est le temps de `p` qui compte pour la pierre `key` : de ceux qui la
-## cherchent hors d'une base, le premier arrivé (une minute à trois reste une
-## minute).
+## cherchent en marchant, hors d'une base, le premier arrivé (une minute à trois
+## reste une minute).
 func _counts_for(p: ServerPlayer, key: String) -> bool:
-	if _is_home(p):
+	if not _is_strolling(p) or _is_home(p):
 		return false
 	for id: int in server.players:
 		var other: ServerPlayer = server.players[id]
-		if id < p.peer_id and _searching.get(other.key) == key and not _is_home(other):
+		if id < p.peer_id and _searching.get(other.key) == key and _is_strolling(other) and not _is_home(other):
 			return false
 	return true
+
+
+## Marche de `p` relevée : le repère le suit dès qu'il s'en éloigne assez. Au
+## premier relevé, il arrive : il ne marche pas encore.
+func _stroll(p: ServerPlayer, elapsed: float) -> void:
+	var at := Vector2(p.position.x, p.position.z)
+	if not _strolls.has(p.key):
+		_strolls[p.key] = [at, INF]
+	elif at.distance_to(_strolls[p.key][0]) >= WS.VEIN_SEARCH_STEP:
+		_strolls[p.key] = [at, 0.0]
+	else:
+		_strolls[p.key][1] += elapsed
+
+
+func _is_strolling(p: ServerPlayer) -> bool:
+	return _strolls.has(p.key) and _strolls[p.key][1] < WS.VEIN_SEARCH_PAUSE
 
 
 func _is_home(p: ServerPlayer) -> bool:
@@ -1084,6 +1105,7 @@ func epilogue_entry(p: ServerPlayer, absent: bool) -> Dictionary:
 ## carnet ne réécrit jamais une entrée), sauvegardé tout de suite. Un joueur
 ## venu après, ou présent ce soir-là, ne reçoit rien.
 func player_entered(p: ServerPlayer) -> void:
+	_strolls.erase(p.key) # il réapparaît, il n'a pas marché jusqu'ici
 	if not is_active():
 		return
 	var m := state.mother

@@ -949,6 +949,12 @@ const VEIN_ROCK_HEIGHT := 1.2
 ## seule pierre à la fois : celle du dernier cercle où l'on est entré, où qu'on
 ## aille ensuite (qui s'égare loin du cercle est aidé aussi).
 const VEIN_PATIENCE: Array[float] = [300.0, 180.0]
+## Chercher, c'est marcher : le temps ne court que pour un joueur qui s'est
+## éloigné de VEIN_SEARCH_STEP blocs (à plat) d'où il était, et encore
+## VEIN_SEARCH_PAUSE secondes après (il regarde sa carte, il souffle). Qui reste
+## sur place (il bâtit, il a posé sa souris) ne cherche pas.
+const VEIN_SEARCH_STEP := 8.0
+const VEIN_SEARCH_PAUSE := 20.0
 ## Part du rayon que garde le cercle resserré.
 const VEIN_TIGHT := 0.5
 ## Distance d'affichage d'un rocher (blocs) : la même dans les trois qualités, ce

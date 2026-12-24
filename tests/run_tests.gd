@@ -176,6 +176,7 @@ func _run() -> void:
 	_test("filons : ce qu'une pierre en retient (fichier d'avant, aller-retour, réseau, coups de pouce)", _test_vein_state)
 	_test("filons : le serveur note, compte le temps et précise la carte (seul, à plusieurs, dans une base, en vol)",
 		_test_vein_search)
+	_test("filons : qui reste sur place ne cherche pas (arrivée, chantier, pause, à deux)", _test_vein_idle)
 	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
@@ -2418,6 +2419,7 @@ func _test_vein_search() -> void:
 	var p := _vein_player(server, 7, "Ada", far)
 	# En vol haut, rien ne se lit ; le temps de recherche, lui, court.
 	k.player_sampled(p, 1.0)
+	_vein_stroll(k, p, far, 1.0, 1.0)
 	check(s.seen.is_empty() and not p.journal.has(Journal.ETAPES, Journal.FIRST_VEIN) and is_equal_approx(s.searched, 1.0),
 		"en volant haut : rien n'est noté (%s)" % s.searched)
 	# Sol modifié : le rocher ne se montre plus, on ne le lit pas.
@@ -2453,27 +2455,24 @@ func _test_vein_search() -> void:
 	q.position = away
 	s.searched = 0.0
 	for i in 10:
-		k.player_sampled(p, 10.0)
-		k.player_sampled(q, 10.0)
+		_vein_stroll(k, p, away, 10.0)
+		_vein_stroll(k, q, away, 10.0)
 	check(is_equal_approx(s.searched, 100.0), "à deux : 100 s cherchées en 100 s (%s)" % s.searched)
 	server.players.erase(8)
-	for i in 19:
-		k.player_sampled(p, 10.0)
+	_vein_stroll(k, p, away, 190.0)
 	check(s.help == 0 and events.call().is_empty(), "à 290 s : rien encore")
-	k.player_sampled(p, 10.0)
+	_vein_stroll(k, p, away, 10.0)
 	calls = log.take()
 	check(s.help == 1 and s.searched == 0.0 and Waystones.hint_of(s) == Waystones.Hint.STONE
 		and is_equal_approx(s.radius, WS.WAYSTONE_HINT_RADIUS) and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius,
 		"à 300 s : la carte montre où dort la pierre")
 	check(RpcLog.of(calls, "receive_waystone").size() == 1 and RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool:
 		return c[1] == WaystoneKeeper.MAP_CLEARER), "et le dit")
-	for i in 18:
-		k.player_sampled(p, 10.0)
+	_vein_stroll(k, p, away, 180.0)
 	check(s.help == 2 and is_equal_approx(s.radius, WS.WAYSTONE_HINT_RADIUS * WS.VEIN_TIGHT)
 		and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius, "à 180 s de plus : cercle resserré, la pierre dedans")
 	events.call()
-	for i in 100:
-		k.player_sampled(p, 10.0)
+	_vein_stroll(k, p, away, 1000.0)
 	check(s.help == 2 and events.call().is_empty(), "ensuite, plus rien : on cherche")
 	# Écrit tout de suite, relu à l'identique ; puis trouvée : cercle et traits effacés.
 	var on_disk: Dictionary = server.save.load_waystones()["stones"][s.key]
@@ -2498,16 +2497,18 @@ func _test_vein_search() -> void:
 	log = _give_stub_game(server)
 	k = server.waystone_keeper
 	s = _first_vein_stone(k)
-	p = _vein_player(server, 7, "Ada", _barren_spot(server, k))
+	away = _barren_spot(server, k)
+	p = _vein_player(server, 7, "Ada", away)
 	k._searching[p.key] = s.key
 	k.player_sampled(p, 5.0)
+	_vein_stroll(k, p, away, 5.0, 5.0)
 	check(is_equal_approx(s.searched, 5.0), "hors de tout cercle, il cherche toujours la dernière (%s)" % s.searched)
 	var b := BaseManager.BaseData.new()
 	b.id = 1
 	b.owner_key = p.key
 	b.totem = Vector3i(p.position.floor())
 	server.bases.bases[1] = b
-	k.player_sampled(p, 5.0)
+	_vein_stroll(k, p, away, 50.0, 5.0)
 	check(is_equal_approx(s.searched, 5.0), "dans une base : le temps ne court pas")
 	server.bases.bases.clear()
 	server.players.clear()
@@ -2516,12 +2517,83 @@ func _test_vein_search() -> void:
 	_cleanup_test_world()
 
 
-## Endroit loin de tout cercle, de tout rocher et de toute pierre.
+## `p` marche `seconds` secondes autour de `at`, un relevé toutes les `step`
+## secondes : d'un relevé au suivant, il s'est éloigné assez pour chercher.
+func _vein_stroll(k: WaystoneKeeper, p: ServerPlayer, at: Vector3, seconds: float, step := 10.0) -> void:
+	for i in roundi(seconds / step):
+		p.position = at if p.position.distance_to(at) > 1.0 else at + Vector3(WS.VEIN_SEARCH_STEP + 1.0, 0.0, 0.0)
+		k.player_sampled(p, step)
+
+
+## Qui reste sur place ne cherche pas : ni phrase, ni cercle qui change, quoi
+## qu'il attende. Le temps ne court que pour ceux qui marchent.
+func _test_vein_idle() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var k := server.waystone_keeper
+	var s := _first_vein_stone(k)
+	if s == null:
+		check(false, "une pierre révélée dont le filon a un début")
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	var untouched := func() -> bool:
+		var calls := log.take()
+		return RpcLog.of(calls, "receive_waystone").is_empty() and not RpcLog.of(calls, "receive_message").any(
+			func(c: Array) -> bool: return c[1] == WaystoneKeeper.MAP_CLEARER) \
+			and k.state.stones.values().all(func(x: Waystones.Stone) -> bool: return x.help == 0 and x.searched == 0.0)
+	# À l'arrivée, un quart d'heure sans toucher à rien ; puis au milieu du cercle.
+	var p := _vein_player(server, 7, "Ada", server.spawn_point)
+	log.take()
+	for i in 900:
+		k.player_sampled(p, 1.0)
+	check(untouched.call(), "immobile un quart d'heure à l'arrivée : la carte ne change pas")
+	var middle := Vector3(s.zone.x, 200.0, s.zone.y)
+	k._strolls.erase(p.key)
+	for i in 900: # il bâtit : quelques pas, toujours au même endroit
+		p.position = middle + Vector3(3.0 * sin(i * 0.7), 0.0, 3.0 * cos(i * 0.4))
+		k.player_sampled(p, 1.0)
+	check(k._searching.get(p.key) == s.key and untouched.call(), "à trois pas près pendant un quart d'heure, dans le cercle : rien non plus")
+	# Il s'arrête en route : sa pause compte un peu, pas plus.
+	_vein_stroll(k, p, middle, 10.0, 1.0)
+	var walked := s.searched
+	for i in 600:
+		k.player_sampled(p, 1.0)
+	check(walked >= 8.0 and s.searched - walked < WS.VEIN_SEARCH_PAUSE and s.help == 0,
+		"il s'arrête dix minutes : %d s cherchées, puis %d" % [walked, s.searched])
+	# Un ami immobile ne lui prend pas sa recherche, même entré le premier.
+	var q := _vein_player(server, 9, "Bo", middle)
+	k.player_sampled(q, 1.0)
+	var before := s.searched
+	for i in 20:
+		k.player_sampled(p, 1.0)
+		_vein_stroll(k, q, middle, 1.0, 1.0)
+	check(is_equal_approx(s.searched - before, 20.0), "l'un attend, l'autre cherche : le temps du second compte (%s)" % (s.searched - before))
+	# Il quitte le jeu et revient ailleurs : arriver n'est pas marcher.
+	server.players.erase(9)
+	p.position = middle + Vector3(20.0, 0.0, 0.0)
+	k.player_entered(p)
+	before = s.searched
+	for i in 30:
+		k.player_sampled(p, 1.0)
+	check(s.searched == before, "revenu ailleurs, sans marcher : rien ne court")
+	_vein_stroll(k, p, middle, WS.VEIN_PATIENCE[0], 1.0)
+	check(s.help == 1, "en marchant, l'aide vient")
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Endroit loin de tout cercle, de tout rocher et de toute pierre, et le suivant
+## à un pas de là (_vein_stroll).
 func _barren_spot(server: GameServer, k: WaystoneKeeper) -> Vector3:
 	for z in range(200, WS.WORLD_SIZE - 200, 90):
 		for x in range(200, WS.WORLD_SIZE - 200, 90):
 			var at := Vector3(x, 90.0, z)
-			var clear := k._circle_at(at).is_empty()
+			var clear := k._circle_at(at).is_empty() and k._circle_at(at + Vector3(WS.VEIN_SEARCH_STEP + 1.0, 0.0, 0.0)).is_empty()
 			for key: String in k.state.stones:
 				clear = clear and Waystones.horizontal_distance(at, (k.state.stones[key] as Waystones.Stone).pos) > 60.0
 				for r: Dictionary in k.state.veins.get(key, []):
