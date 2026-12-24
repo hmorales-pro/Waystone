@@ -17,6 +17,8 @@ extends RefCounted
 
 ## Nom donné à --allure=.
 var nom := WS.ALLURE_BASE
+## Figures d'essai de Prechauffe (Passeur, bête), à habiller comme les vraies.
+var exemplaires: Array[Node3D] = []
 var _garde := {}
 
 
@@ -303,9 +305,22 @@ func preparer_scene(_jeu: Node) -> void:
 	pass
 
 
-## Vrai quand les nœuds de l'allure ont fini de se préparer (outils de capture).
+## Vrai si le maillage d'une pierre de chemin (et de la Pierre-Mère, socle
+## compris) la montre en entier : ses cubes ne se dessinent plus, ni de près ni de
+## loin. Une pierre à qui il manque un bloc garde ses cubes.
+func pierres_entieres() -> bool:
+	return false
+
+
+## Vrai quand les nœuds de l'allure ont fini de se préparer (voile de l'arrivée,
+## outils de capture).
 func prete() -> bool:
 	return true
+
+
+## Derrière le voile de l'arrivée (`oui`) : préparer au plus vite.
+func presser(_oui: bool) -> void:
+	pass
 
 
 ## À chaque image (sur le thread principal).

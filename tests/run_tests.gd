@@ -11336,7 +11336,8 @@ func _test_forest() -> void:
 			if absf(buf[i + 7] - ShownGround.surface_y(shape, buf[i + 3], buf[i + 11])) > 0.01:
 				wrong += 1
 	check(wrong == 0, "le pied de chaque arbre sur le sol montré (%d fautes)" % wrong)
-	# Une feuille cassée : l'arbre montre ses blocs restants ; tous cassés : rien.
+	# Une feuille cassée : l'arbre reste entier ; trop de feuilles, ou un rondin : il
+	# montre ses blocs restants ; tous cassés : rien.
 	var tree := trees[trees.size() / 2]
 	var blocks: Array[Vector3i] = []
 	var r := WS.TREE_CROWN_RADIUS
@@ -11346,10 +11347,24 @@ func _test_forest() -> void:
 				var p := Vector3i(tree.x + dx, y, tree.y + dz)
 				if [Blocks.LEAVES, Blocks.LOG].has(shape.block_at(p.x, p.y, p.z)):
 					blocks.append(p)
-	var leaf: Vector3i = blocks.filter(func(p: Vector3i) -> bool: return shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)[0]
-	edits.set_block(leaf, Blocks.AIR, Blocks.LEAVES)
+	var leaves := blocks.filter(func(p: Vector3i) -> bool: return shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)
+	check(ForetView.blocs_de(shape, tree).size() == blocks.size(), "les blocs de l'arbre, d'après la seed (%d)" % blocks.size())
+	edits.set_block(leaves[0], Blocks.AIR, Blocks.LEAVES)
+	check(plan_of.call(region) == before, "une feuille prise : l'arbre ne change pas sous les yeux")
+	var trunk := Vector3i(tree.x, tree.z, tree.y)
+	edits.set_block(trunk, Blocks.AIR, Blocks.LOG)
 	var cut := _forest_counts(plan_of.call(region))
-	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z and cut.z > 0, "une feuille prise : tronc et feuillage restants (%s)" % cut)
+	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z - 1 and cut.z > 0, "un rondin pris : tronc et feuillage restants (%s)" % cut)
+	edits.set_block(trunk, Blocks.LOG, Blocks.LOG)
+	check(plan_of.call(region) == before, "remis : l'arbre entier revient")
+	for p: Vector3i in leaves.slice(0, ceili(leaves.size() * 0.5)):
+		edits.set_block(p, Blocks.AIR, Blocks.LEAVES)
+	cut = _forest_counts(plan_of.call(region))
+	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z and cut.z > 0, "la moitié des feuilles prises : ses blocs restants (%s)" % cut)
+	# Aucune feuille restante n'est invisible : elle, ou une voisine, porte une boule.
+	for p: Vector3i in leaves.slice(0, leaves.size() - 1):
+		edits.set_block(p, Blocks.AIR, Blocks.LEAVES)
+	check(_forest_counts(plan_of.call(region)).z == 1, "la dernière feuille se voit encore")
 	for p in blocks:
 		edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
 	check(_forest_counts(plan_of.call(region)) == Vector3i(trees.size() - 1, 0, 0), "arbre abattu : plus rien de lui")
@@ -11374,8 +11389,7 @@ func _test_forest() -> void:
 
 
 ## Bibliothèque du terrain : le sol naturel ne se touche que par sa surface
-## montrée ; le feuillage garde sa moitié haute (on tient dessus, un mur de
-## feuilles arrête) et se vise par son cube entier ; les ouvrages, leur cube.
+## montrée, le feuillage par LeafFooting ; les ouvrages, leur cube.
 func _test_world_library() -> void:
 	_with_relief(false, func() -> void:
 		check(BlockLibrary.get_world_library() == BlockLibrary.get_shared_library(), "cubes : la bibliothèque d'avant"))
@@ -11389,14 +11403,13 @@ func _test_world_library() -> void:
 				natural += 1
 				check(model.collision_mask == BlockLibrary.GRID_MASK and not model.is_mesh_collision_enabled(0),
 					"%s : touché par le sol montré seulement" % Blocks.get_display_name(id))
+			elif id == Blocks.LEAVES:
+				check(model.collision_mask == BlockLibrary.FOLIAGE_MASK and not model.is_mesh_collision_enabled(0)
+					and model.collision_aabbs == [AABB(Vector3.ZERO, Vector3.ONE)], "feuillage : visé par ce qu'on en dessine, touché par LeafFooting")
 			elif Blocks.is_solid(id):
 				check(model.collision_mask & BlockLibrary.SOLID_MASK != 0 and model.is_mesh_collision_enabled(0)
 					and model.collision_aabbs == [AABB(Vector3.ZERO, Vector3.ONE)], "%s : touché et visé dans sa case" % Blocks.get_display_name(id))
-		check(natural >= 6 and not ShownGround.is_relief(Blocks.PLANKS) and not ShownGround.is_relief(Blocks.LOG), "sol naturel : %d blocs" % natural)
-		var leaves := lib.get_model(Blocks.LEAVES) as VoxelBlockyModelMesh
-		var box := leaves.mesh.get_aabb()
-		check(box.position.is_equal_approx(Vector3(0.0, WS.RELIEF_HALF_STEP, 0.0)) and box.end.is_equal_approx(Vector3.ONE),
-			"feuillage : sa moitié haute se touche (%s)" % box))
+		check(natural >= 6 and not ShownGround.is_relief(Blocks.PLANKS) and not ShownGround.is_relief(Blocks.LOG), "sol naturel : %d blocs" % natural))
 
 
 func _test_world_save() -> void:
@@ -15718,6 +15731,8 @@ func _test_solo_slopes() -> void:
 	sp.position = server_at
 	player.set_physics_process(true)
 	await _check_aim_open_cells(player, hand)
+	await _check_aim_foliage(player)
+	await _check_leaf_footing(player)
 
 	# Une branche basse au-dessus d'une bosse : elle ne bloque pas la tête.
 	var low := _low_branch(world)
@@ -15789,6 +15804,118 @@ func _check_aim_open_cells(player: Player, hand: BlockInteraction) -> void:
 	ground.y = world.shape.surface_height(ground.x, ground.z) - 1
 	check(rv.open_cell(ground, ground + Vector3i.DOWN, Vector3.UP) == null, "bloc sans côté libre en vue : pas de place")
 	check(rv.open_cell(ground, ground + Vector3i.DOWN, Vector3.DOWN) == ground + Vector3i.UP, "sinon, la case libre qui fait face")
+
+
+## Viser un arbre : on vise ce qui est dessiné. Rien de dessiné devant soi : rien
+## de visé, et rien de caché derrière une feuille qu'on ne voit pas.
+func _check_aim_foliage(player: Player) -> void:
+	var world: World = _game.world
+	var forest: ForetView = _game.forest
+	var here := player.global_position
+	var t0 := Time.get_ticks_msec()
+	while forest.avancement() < 1.0 and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+	check(forest.avancement() == 1.0, "la forêt est là autour du joueur")
+	var c0 := Vector2i(WorldFeatures.cell_of(floori(here.x), WS.TREE_CELL), WorldFeatures.cell_of(floori(here.z), WS.TREE_CELL))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var seen := 0
+	var blind := 0 # une feuille sur le rayon, mais rien de dessiné
+	var wrong := []
+	var target_tree := Vector4i.ZERO
+	for dz in range(-6, 7):
+		for dx in range(-6, 7):
+			var t := WorldFeatures.tree_cell(world.shape, c0.x + dx, c0.y + dz)
+			if t.w == 0 or forest._entier(c0 + Vector2i(dx, dz)).is_empty():
+				continue
+			target_tree = t
+			for i in 12:
+				var from := Vector3(t.x + 0.5, t.z, t.y + 0.5) + Vector3(cos(i * TAU / 12.0), 0.0, sin(i * TAU / 12.0)) * 3.6
+				from.y = world.shape.surface_height(floori(from.x), floori(from.z)) + WS.PLAYER_EYE_HEIGHT
+				var to := Vector3(t.x + 0.5, t.w, t.y + 0.5) + Vector3(rng.randf_range(-2.4, 2.4), rng.randf_range(-1.6, 1.4), rng.randf_range(-2.4, 2.4))
+				var dir := (to - from).normalized()
+				var drawn := INF
+				for cz in range(-2, 3):
+					for cx in range(-2, 3):
+						var e: Array = forest._entier(c0 + Vector2i(dx + cx, dz + cz))
+						if not e.is_empty():
+							drawn = minf(drawn, forest.distance_dessin(e, from, dir))
+				var hit := forest.aim(from, dir, WS.PLAYER_REACH)
+				if drawn > WS.PLAYER_REACH:
+					blind += int(world.get_voxel_tool().raycast(from, dir, WS.PLAYER_REACH, BlockLibrary.FOLIAGE_MASK) != null)
+					if not hit.is_empty():
+						wrong.append(["invisible", from, dir, hit])
+				elif not hit.is_empty():
+					seen += 1
+					var p: Vector3i = hit["position"]
+					if not [Blocks.LEAVES, Blocks.LOG].has(world.get_block(p)) or hit["distance"] < drawn - 0.01 \
+							or (from + dir * float(hit["distance"])).distance_to(Vector3(p) + Vector3.ONE * 0.5) > ForetView.VISEE_ECART + ForetView.VISEE_DEDANS:
+						wrong.append(["ailleurs", from, dir, hit])
+	check(seen > 60 and blind > 10 and wrong.is_empty(), "viser un arbre : ce qui est dessiné (%d visées ; %d feuilles invisibles ignorées ; %s)"
+		% [seen, blind, wrong.slice(0, 2)])
+	check(world.get_voxel_tool().raycast(Vector3(target_tree.x + 0.5, target_tree.w + 6.0, target_tree.y + 0.5), Vector3.DOWN, 5.9,
+		BlockLibrary.SOLID_MASK) == null, "le reste de la visée passe à travers les feuilles")
+	# Des feuilles posées, seules : leur cube, comme tout bloc posé.
+	var spot := Vector3i(floori(here.x), floori(here.y) + 6, floori(here.z))
+	if world.get_block(spot) == Blocks.AIR and world.get_block(spot + Vector3i.UP) == Blocks.AIR:
+		world.apply_block_change(spot, Blocks.LEAVES)
+		var hit := forest.aim(Vector3(spot) + Vector3(0.5, -3.0, 0.5), Vector3.UP, WS.PLAYER_REACH)
+		check(hit.get("position") == spot and hit.get("previous") == spot + Vector3i.DOWN and absf(hit["distance"] - 3.0) < 0.01,
+			"une feuille posée se vise par son cube (%s)" % hit)
+		world.apply_block_change(spot, Blocks.AIR)
+		check(forest.aim(Vector3(spot) + Vector3(0.5, -3.0, 0.5), Vector3.UP, 4.0).is_empty(), "reprise : plus rien à viser")
+
+
+## Le feuillage d'un arbre entier laisse passer dessous et à côté (rien ne montre
+## ses cubes) et porte qui tombe dessus ; une feuille posée arrête de tous côtés.
+func _check_leaf_footing(player: Player) -> void:
+	var world: World = _game.world
+	var forest: ForetView = _game.forest
+	var relief: ReliefView = world.relief
+	var back := player.global_transform
+	player.set_physics_process(false)
+	var c0 := Vector2i(WorldFeatures.cell_of(floori(back.origin.x), WS.TREE_CELL), WorldFeatures.cell_of(floori(back.origin.z), WS.TREE_CELL))
+	var trees := 0
+	var stopped := 0 # une couronne qui arrête la marche
+	var fallen := 0 # une couronne à travers laquelle on tombe
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var e := forest._entier(c0 + Vector2i(dx, dz))
+			if e.is_empty():
+				continue
+			trees += 1
+			var t: Vector4i = e[3]
+			var top := t.w
+			while world.get_block(Vector3i(t.x, top, t.y)) == Blocks.LEAVES:
+				top += 1
+			for i in 4:
+				var side := Vector3([1, -1, 0, 0][i], 0.0, [0, 0, 1, -1][i])
+				# À la hauteur des feuilles, vers elles, sans aller jusqu'au tronc.
+				var at := Transform3D(Basis.IDENTITY, Vector3(t.x + 0.5, t.w - 1.6, t.y + 0.5) + side * 3.4)
+				relief.hold_leaves(at.origin)
+				await physics_frame
+				var hit := KinematicCollision3D.new()
+				if player.test_move(at, -side * 1.6, hit) and hit.get_collider() is LeafFooting:
+					stopped += 1
+			var above := Transform3D(Basis.IDENTITY, Vector3(t.x + 0.5, top + 0.6, t.y + 0.5))
+			relief.hold_leaves(above.origin)
+			await physics_frame
+			fallen += int(not player.test_move(above, Vector3.DOWN))
+	check(trees >= 3 and stopped == 0, "sous une couronne, rien d'invisible n'arrête (%d arbres, %d arrêts)" % [trees, stopped])
+	check(fallen == 0, "on tient sur une couronne (%d chutes au travers)" % fallen)
+	var spot := Vector3i(floori(back.origin.x), floori(back.origin.y) + 9, floori(back.origin.z))
+	if world.get_block(spot) == Blocks.AIR and world.get_block(spot + Vector3i.UP) == Blocks.AIR and world.get_block(spot + Vector3i.RIGHT * 2) == Blocks.AIR:
+		world.apply_block_change(spot, Blocks.LEAVES)
+		var beside := Transform3D(Basis.IDENTITY, Vector3(spot) + Vector3(2.0, 0.1, 0.5))
+		relief.hold_leaves(beside.origin)
+		await physics_frame
+		check(player.test_move(beside, Vector3.LEFT * 1.5), "une feuille posée arrête")
+		world.apply_block_change(spot, Blocks.AIR)
+		relief.hold_leaves(beside.origin)
+		await physics_frame
+		check(not player.test_move(beside, Vector3.LEFT * 1.5), "reprise : elle n'arrête plus")
+	player.global_transform = back
+	player.set_physics_process(true)
 
 
 ## Endroit où une feuille d'origine est à moins de WS.PLAYER_HEIGHT au-dessus du

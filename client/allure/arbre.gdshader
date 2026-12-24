@@ -5,6 +5,7 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx, world_vertex_coords;
 #include "res://client/allure/commun.gdshaderinc"
 uniform sampler2D bruit : filter_linear_mipmap, repeat_enable;
+uniform vec4 effaces[4]; // couronnes devant l'œil (ForetView) : leur cœur, la part effacée
 varying vec3 monde;
 varying vec4 teinte;
 
@@ -12,6 +13,14 @@ void vertex() {
 	vec3 pied = MODEL_MATRIX[3].xyz;
 	VERTEX = pied + (VERTEX - pied) * al_pousse(pied);
 	VERTEX.xz += al_vent(VERTEX) * UV.x * 0.16;
+	// Une couronne effacée se referme sur son cœur ; son ombre reste.
+	if (COLOR.a > 0.45 && !IN_SHADOW_PASS) {
+		for (int i = 0; i < 4; i++) {
+			if (effaces[i].w > 0.0 && distance(pied.xz, effaces[i].xz) < 0.2) {
+				VERTEX = mix(VERTEX, effaces[i].xyz, smoothstep(0.0, 1.0, effaces[i].w));
+			}
+		}
+	}
 	monde = VERTEX;
 	teinte = INSTANCE_CUSTOM;
 }

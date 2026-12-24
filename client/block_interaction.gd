@@ -71,6 +71,7 @@ const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
 var _highlight: MeshInstance3D
+var _highlight_shape := [] # ce que montre le contour : refait seulement si cela change
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
 var _inventory: Inventory
@@ -380,14 +381,24 @@ func _update_target() -> void:
 		var ray := aim_ray(cam.global_position, forward, eye)
 		var hit: VoxelRaycastResult = null
 		var ground := {}
+		var leaf := {} # feuillage dessiné sur le rayon (ForetView.aim)
 		var hidden_from := INF # au-delà, le sol ou un bloc cache ce qu'on vise
 		if float(ray[1]) > 0.0:
 			if world.relief != null:
 				ground = world.relief.aim(ray[0], forward, ray[1])
 				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1], BlockLibrary.SOLID_MASK)
+				leaf = world.relief.aim_foliage(ray[0], forward, ray[1])
 			else:
 				hit = world.get_voxel_tool().raycast(ray[0], forward, ray[1])
-		if not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
+		if not leaf.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > leaf["distance"]) \
+				and (ground.is_empty() or ground["distance"] > leaf["distance"]):
+			hit = null
+			ground = {}
+			hidden_from = leaf["distance"]
+			if within_reach(eye, leaf["position"]):
+				target = leaf["position"]
+				target_place = world.relief.open_cell(leaf["position"], leaf["previous"], forward)
+		elif not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
 			hit = null
 			hidden_from = ground["distance"]
 			if within_reach(eye, ground["position"], WS.RELIEF_REACH_MARGIN):
@@ -415,6 +426,10 @@ func _update_target() -> void:
 func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if world.relief == null:
 		return
+	var shape := [target, ground.get("relief")]
+	if shape == _highlight_shape:
+		return
+	_highlight_shape = shape
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _highlight.get_meta("mat"))
 	var c := []

@@ -656,6 +656,8 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
 
+	if world != null and world.relief != null:
+		world.relief.hold_leaves(global_position)
 	move_and_slide()
 	if world != null and world.relief != null and not flying and not in_water and not is_on_floor():
 		_rise_to_ground(WS.RELIEF_SUNK)

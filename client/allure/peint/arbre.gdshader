@@ -5,6 +5,7 @@ render_mode specular_disabled, world_vertex_coords, cull_disabled;
 #define PE_OMBRE_TENDRE 0.42
 #define PE_VERT 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
+uniform vec4 effaces[4]; // couronnes devant l'œil (ForetView) : leur cœur, la part effacée
 varying vec3 monde;
 varying vec4 teinte;
 
@@ -14,6 +15,14 @@ void vertex() {
 	vec2 v = al_vent(VERTEX);
 	VERTEX.xz += v * UV.x * 0.15;
 	VERTEX.y += sin(allure_vent.w * 2.1 + VERTEX.x * 1.7 + VERTEX.z * 1.3) * UV.x * 0.022;
+	// Une couronne effacée se referme sur son cœur ; son ombre reste.
+	if (COLOR.a > 0.45 && !IN_SHADOW_PASS) {
+		for (int i = 0; i < 4; i++) {
+			if (effaces[i].w > 0.0 && distance(pied.xz, effaces[i].xz) < 0.2) {
+				VERTEX = mix(VERTEX, effaces[i].xyz, smoothstep(0.0, 1.0, effaces[i].w));
+			}
+		}
+	}
 	monde = VERTEX;
 	teinte = INSTANCE_CUSTOM;
 }
