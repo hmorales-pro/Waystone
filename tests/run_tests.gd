@@ -21643,7 +21643,25 @@ func _test_menu_pages() -> void:
 	# Un pseudo refusé se corrige sur la première page.
 	(menu.get_node("%Nickname") as LineEdit).text = "?"
 	(menu.get_node("%JoinButton") as Button).pressed.emit()
-	check(home.visible and (menu.get_node("%Status") as Label).text.begins_with("Pseudo invalide"), "pseudo refusé : on revient à son champ")
+	var line: Label = menu.get_node("%Status")
+	check(home.visible and line.text.begins_with("Pseudo invalide"), "pseudo refusé : on revient à son champ")
+	check(line.theme_type_variation == UiStyle.NEWS_LABEL, "ce qui n'a pas marché se remarque")
+	(menu.get_node("%WorldName") as LineEdit).text_changed.emit("")
+	check(line.theme_type_variation == UiStyle.NOTE_LABEL, "le reste est discret")
+	menu.free()
+	# Connexion perdue : la page d'où on la retente, le message bien visible.
+	var session := root.get_node("Session")
+	var mode: int = session.last_mode
+	session.last_mode = session.Mode.JOIN
+	session.last_error = "La connexion avec l'hôte a été perdue."
+	menu = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	line = menu.get_node("%Status")
+	check((menu.get_node("%TogetherPage") as Control).visible and line.is_visible_in_tree() and line.text.begins_with("La connexion")
+		and line.theme_type_variation == UiStyle.NEWS_LABEL and root.gui_get_focus_owner() == menu.get_node("%JoinButton")
+		and session.last_error.is_empty(), "connexion perdue : on la retente d'une touche")
+	session.last_mode = mode
 	menu.free()
 	for w: String in names:
 		_remove_world(w)

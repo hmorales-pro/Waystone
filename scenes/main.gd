@@ -17,7 +17,7 @@ const GAME_SCENE := "res://scenes/game.tscn"
 ## Le paysage : une image du jeu, sans texte, son sujet à droite de la feuille.
 ## Refaite par tools/vues.gd (1920 × 1080, --qualite=haute,
 ## --essai=mer:847,3.2,1147:808.4,63.4,1127:42:0.71) puis Image.save_webp(…,
-## true, 0.93). Absente (projet pas réimporté), un ciel uni en tient lieu.
+## true, 0.93). Absente (projet pas réimporté), un dégradé en tient lieu.
 const LANDSCAPE := "res://client/menu/paysage.webp"
 const LANDSCAPE_MAX_BYTES := 400_000
 ## La feuille : largeur, place laissée à gauche, au plus dans une petite fenêtre.
@@ -112,7 +112,7 @@ func _ready() -> void:
 	%PasseurButton.pressed.connect(open_appearance)
 	appearance_panel.closed.connect(func(validated: bool) -> void:
 		if validated:
-			status_label.text = "Ton Passeur est prêt : on le verra ainsi dans tous les mondes.")
+			_say("Ton Passeur est prêt : on le verra ainsi dans tous les mondes."))
 	keys_panel = KeysPanel.new()
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
@@ -127,8 +127,10 @@ func _ready() -> void:
 	# d'échouer : la page d'où on la retente.
 	var failed_join := not Session.last_error.is_empty() and Session.last_mode == Session.Mode.JOIN
 	show_page(%TogetherPage if failed_join else %HomePage)
+	if failed_join:
+		%JoinButton.grab_focus(true)
 	if not Session.last_error.is_empty():
-		status_label.text = Session.last_error
+		_say(Session.last_error)
 		Session.last_error = ""
 	if VeinTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
@@ -139,12 +141,12 @@ func _dress() -> void:
 	if ResourceLoader.exists(LANDSCAPE):
 		%Landscape.texture = load(LANDSCAPE)
 	else:
-		var sky := GradientTexture2D.new()
-		sky.gradient = Gradient.new()
-		sky.gradient.set_color(0, UiStyle.SKY_TOP)
-		sky.gradient.set_color(1, UiStyle.SKY_BOTTOM)
-		sky.fill_to = Vector2(0.0, 1.0)
-		%Landscape.texture = sky
+		var sea := GradientTexture2D.new()
+		sea.gradient = Gradient.new()
+		sea.gradient.set_color(0, UiStyle.SEA_TOP)
+		sea.gradient.set_color(1, UiStyle.SEA_BOTTOM)
+		sea.fill_to = Vector2(0.0, 1.0)
+		%Landscape.texture = sea
 	%Card.custom_minimum_size.x = CARD_WIDTH
 	%Subtitle.add_theme_font_size_override("font_size", SUBTITLE_SIZE)
 	resized.connect(_fit)
@@ -289,29 +291,34 @@ func _style_cards() -> void:
 			else UiStyle.CARD
 
 
+## Quel monde s'ouvre et avec quelles règles : une ligne discrète, sauf s'il ne
+## peut pas l'être ou s'il vient d'une autre version.
 func _refresh_status() -> void:
 	var existing := WorldSave.exists(_world_name())
 	body_choice.visible = existing and WorldSave.body_choice_due(_world_name())
 	%SoloButton.text = "Continuer « %s »" % _world_name() if existing else "Commencer"
 	%HostButton.text = "Héberger « %s »" % _world_name()
-	if existing:
-		var stored := WorldSave.stored_rules(_world_name())
-		_set_rules_choice(true, stored)
-		if stored != null:
-			status_label.text = "Le monde « %s » existe : il sera repris (règles : %s, %s)." \
-				% [_world_name(), stored.display_name(), stored.summary()]
-		else:
-			status_label.text = "Le monde « %s » existe, mais son fichier world.json est illisible : il ne pourra pas être ouvert (règles inconnues)." % _world_name()
-		var v := WorldSave.stored_worldgen_version(_world_name())
-		if v >= 0:
-			var notice := WorldSave.version_notice(v)
-			if not notice.is_empty():
-				status_label.text += "\n" + notice
-	else:
+	if not existing:
 		_set_rules_choice(false)
 		var chosen_seed := seed_edit.text.strip_edges()
-		status_label.text = "Nouveau monde « %s », seed %s." \
-			% [_world_name(), "« %s »" % chosen_seed if not chosen_seed.is_empty() else "aléatoire"]
+		_say("Nouveau monde « %s », seed %s." \
+			% [_world_name(), "« %s »" % chosen_seed if not chosen_seed.is_empty() else "aléatoire"], false)
+		return
+	var stored := WorldSave.stored_rules(_world_name())
+	_set_rules_choice(true, stored)
+	var text := "Le monde « %s » existe, mais son fichier world.json est illisible : il ne pourra pas être ouvert (règles inconnues)." % _world_name()
+	if stored != null:
+		text = "Le monde « %s » existe : il sera repris (règles : %s, %s)." % [_world_name(), stored.display_name(), stored.summary()]
+	var v := WorldSave.stored_worldgen_version(_world_name())
+	var notice := WorldSave.version_notice(v) if v >= 0 else ""
+	_say(text + ("\n" + notice if not notice.is_empty() else ""), stored == null or not notice.is_empty())
+
+
+## La ligne en tête d'une page : `news`, ce qui vient de se passer ou n'a pas
+## marché, plus grand et plus gras ; sinon discrète.
+func _say(text: String, news := true) -> void:
+	status_label.text = text
+	status_label.theme_type_variation = UiStyle.NEWS_LABEL if news else UiStyle.NOTE_LABEL
 
 
 func _set_buttons_enabled(enabled: bool) -> void:
@@ -324,8 +331,8 @@ func _apply_nickname() -> bool:
 	if Session.set_nickname(nickname_edit.text):
 		nickname_edit.text = Session.get_nickname()
 		return true
-	status_label.text = "Pseudo invalide : %d à %d caractères (lettres, chiffres, espaces, « - », « _ »)." \
-		% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH]
+	_say("Pseudo invalide : %d à %d caractères (lettres, chiffres, espaces, « - », « _ »)." \
+		% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH])
 	show_page(%HomePage)
 	nickname_edit.grab_focus()
 	return false
@@ -344,7 +351,7 @@ func _on_host() -> void:
 	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules(),
 		without_body())
 	if err != OK:
-		status_label.text = "Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err]
+		_say("Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err])
 		return
 	get_tree().change_scene_to_file(GAME_SCENE)
 
@@ -357,11 +364,11 @@ func _on_join() -> void:
 	var address := address_edit.text.strip_edges()
 	var err := Session.join(address)
 	if err != OK:
-		status_label.text = "Connexion impossible (erreur %d)." % err
+		_say("Connexion impossible (erreur %d)." % err)
 		return
 	_connecting = true
 	_set_buttons_enabled(false)
-	status_label.text = "Connexion à %s…" % address
+	_say("Connexion à %s…" % address)
 
 
 func _on_connected() -> void:
@@ -376,4 +383,4 @@ func _on_connection_failed() -> void:
 	_connecting = false
 	Session.stop()
 	_set_buttons_enabled(true)
-	status_label.text = "Impossible de joindre l'hôte (adresse, port %d ou pare-feu ?)." % WS.DEFAULT_PORT
+	_say("Impossible de joindre l'hôte (adresse, port %d ou pare-feu ?)." % WS.DEFAULT_PORT)

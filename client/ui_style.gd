@@ -44,9 +44,12 @@ const SHADOW := Color("2a1d1640")
 const NIGHT := Color("1d1510")
 const SUN := Color("ffd36b")
 const MOON := Color("e3e8f6")
-## Le ciel derrière le voile de l'arrivée, et derrière un menu sans paysage.
+## Le ciel derrière le voile de l'arrivée.
 const SKY_TOP := Color("cfe3e2")
 const SKY_BOTTOM := Color("f7e6c8")
+## Le large derrière un menu sans paysage : le titre crème s'y détache.
+const SEA_TOP := Color("7fa9b0")
+const SEA_BOTTOM := Color("3d6f7d")
 ## Cerne des textes écrits sur le monde.
 const OUTLINE := Color("33241aeb")
 const CLEAR := Color("f7eedc00")
@@ -80,6 +83,8 @@ const TITLE_LABEL := &"TitleLabel"
 const HEADING_LABEL := &"HeadingLabel"
 const SOFT_LABEL := &"SoftLabel"
 const NOTE_LABEL := &"NoteLabel"
+## Ce qui vient de se passer, ou n'a pas marché : à lire tout de suite.
+const NEWS_LABEL := &"NewsLabel"
 ## Ce qui est là, ce qui manque encore : plein et gras, ou fin et pâle.
 const DONE_LABEL := &"DoneLabel"
 const AWAY_LABEL := &"AwayLabel"
@@ -281,6 +286,7 @@ static func _labels(t: Theme) -> void:
 	_label(t, HEADING_LABEL, HEADING, INK, bold())
 	_label(t, SOFT_LABEL, TEXT, INK_SOFT, font())
 	_label(t, NOTE_LABEL, SMALL, INK_SOFT, font())
+	_label(t, NEWS_LABEL, TEXT, INK, bold())
 	_label(t, DONE_LABEL, SMALL, MOSS_INK, bold())
 	_label(t, AWAY_LABEL, SMALL, OCHRE_INK, italic())
 	_label(t, SLIP_LABEL, TEXT, INK, font())
