@@ -47,10 +47,12 @@ func _ready() -> void:
 		rochers.rocks_changed.connect(_on_rocher)
 
 
-## Un rocher est apparu ou s'est effacé : l'herbe s'écarte, ou revient.
+## Un rocher est apparu ou s'est effacé : l'herbe s'écarte, ou revient. La carte
+## qui se calcule (la première, à l'arrivée) est partie sans lui : à refaire aussi.
 func _on_rocher(r: Dictionary) -> void:
 	var p: Vector3i = r["pos"]
-	if not _sale and coin.x != 1 << 30 and Rect2i(coin, Vector2i.ONE * COTE).has_point(Vector2i(p.x, p.z)):
+	var ou: Vector2i = _out["coin"] if _tache >= 0 else coin
+	if not _sale and ou.x != 1 << 30 and Rect2i(ou, Vector2i.ONE * COTE).has_point(Vector2i(p.x, p.z)):
 		_sale = true
 		_attente = DELAI
 

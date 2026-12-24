@@ -182,6 +182,7 @@ func _run() -> void:
 	_test("filons : la voisine d'une pierre rallumée montre un filon, même lu en partie", _test_vein_neighbor)
 	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
+	_test("filons : la piste d'une pierre trouvée passe devant les conseils", _test_stone_piste)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
 	_test("filons : relevés d'un joueur qui grimpe sur un rocher, aucune force perdue (calcul seul)", _test_vein_climb)
 	_test("filons : ni herbe ni fleur ni caillou devant une veine (deux allures)", _test_vein_clearing)
@@ -245,6 +246,7 @@ func _run() -> void:
 	_test("pierres de chemin : fichier perdu, pierres reconstruites depuis les blocs", _test_waystones_adoption)
 	_test("pierres de chemin : blocs manquants reposés, découvertes, champs inconnus", _test_waystones_reconcile)
 	_test("pierres de chemin : règle fausse puis retirée", _test_waystones_rule_off)
+	_test("pierres de chemin : offrandes qu'on trouve près d'elles, dans un monde neuf seulement", _test_offerings_near)
 	_test("pierres de chemin : sans place, un autre biome du même carré s'il reste équilibré", _test_waystones_other_biome)
 	_test("pierres de chemin : Pierre-Mère dans le feuillage (pose, réconciliation)", _test_waystones_mother_leaves)
 	_test("pierres de chemin : refus du serveur, totem, joueur coincé", _test_waystones_server_rules)
@@ -329,6 +331,12 @@ func _run() -> void:
 	_test("allure peinte : la grève (accueil au bord le plus proche, sable sec, pure, légère)", _test_peint_shore)
 	_test("allure peinte : la Pierre-Mère couvre son socle, la cape suit le Passeur, ce qui luit luit", _test_peint_figures)
 	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
+	_test("relief sans cubes : le sol se voit sous une pierre de chemin", _test_relief_under_stone)
+	_test("relief sans cubes : pousser contre une pente trop raide se dit, une fois", _test_steep_watch)
+	_test("relief sans cubes : tout charbon à nu montre ses pierres, chacune à son bloc, cernées quand on les vise", _test_relief_ore)
+	_test("relief sans cubes : une veine noircit la roche tant qu'il y reste du charbon, et se calcule vite", _test_relief_ore_halo)
+	_test("relief sans cubes : le contour cerne ce qu'on voit du bloc visé", _test_relief_outline)
+	_test("relief sans cubes : au bord d'un trou, le sol d'origine garde sa matière", _test_relief_hole_rim)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -394,6 +402,7 @@ func _run() -> void:
 	await _test_async("pierres de chemin en partie : rayon de nuit, allumage, menhir allumé", _test_solo_waystone_display)
 	await _test_async("filons en partie : rochers affichés, posés au sol, qui arrêtent, visés, cachés, éveillés", _test_solo_veins)
 	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
+	await _test_async("carte de texte : cachée par la pause, et ce qui la suit attend qu'elle soit lue", _test_solo_text_card_pause)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -422,6 +431,8 @@ func _run() -> void:
 	await _test_async("corps du Passeur en Voyage : jauges, chute, évanouissement, réveil, carte, reprise", _test_solo_body)
 	await _test_async("filons en partie, en Voyage : tomber sur un rocher, y monter, en descendre, le voir revenir sous soi",
 		_test_solo_vein_body)
+	await _test_async("charbon en partie : une pierre noire sous le viseur donne son charbon, de face, de biais, dans le trou",
+		_test_solo_ore_aim)
 	_stop_game()
 	await load("res://tests/vehicle_tests.gd").new(self).run()
 	await load("res://tests/raft_build_tests.gd").new(self).run()
@@ -2502,7 +2513,8 @@ func _test_vein_search() -> void:
 	check(s.seen.size() == 1 and s.has_seen(lead.x, lead.z) and Waystones.hint_of(s) == Waystones.Hint.NONE,
 		"approché : noté, plus de cercle (%s)" % [s.seen])
 	check(got.size() == 1 and got[0][2] == "vein" and RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool:
-		return c[1] == WaystoneKeeper.VEIN_NOTED), "annoncé à tous, la phrase à lui")
+		return c[1] == WaystoneKeeper.VEIN_NOTED_CIRCLE % Waystones.of_region(s.region)), "annoncé à tous ; à lui, de quelle pierre, et où est passé le cercle (%s)"
+		% [RpcLog.of(calls, "receive_message")])
 	check(s.searched <= 1.0 and p.journal.has(Journal.ETAPES, Journal.FIRST_VEIN)
 		and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_VEIN), "le temps repart de zéro ; étape du carnet, à lui seul")
 	k.player_sampled(p, 1.0)
@@ -2877,6 +2889,39 @@ func _set_waystone_rule(on: bool) -> void:
 	save.store_to_disk()
 
 
+## Une pierre trouvée qui attend passe devant les conseils du début : ce qu'il lui
+## faut et où, puis qu'on a de quoi ; rallumée, elle laisse la place.
+func _test_stone_piste() -> void:
+	var ws := _screen_waystones()
+	var j := Journal.new()
+	var bag := Inventory.new()
+	check(Hud.stone_piste(j, ws, bag).is_empty() and Hud.stone_piste(j, null, bag).is_empty(), "rien de trouvé : rien")
+	var keys: Array = ws.stones.keys()
+	keys.sort()
+	var asleep: Array[Waystones.Stone] = []
+	for key: String in keys:
+		var s: Waystones.Stone = ws.stones[key]
+		s.lit = false
+		if Waystones.offering_id(s) >= 0:
+			asleep.append(s)
+	check(asleep.size() >= 2, "deux pierres connues")
+	for s in asleep.slice(0, 2):
+		j.note(Journal.PIERRES, s.key, {Journal.ENTRY_DAY: 1})
+	var p := Hud.stone_piste(j, ws, bag)
+	check(p["stone"] == asleep[1].key and not p["ready"] and Waystones.where_found(Waystones.offering_id(asleep[1])) in p["text"]
+		and not "{" in p["text"], "la dernière trouvée, ce qu'elle attend et où : « %s »" % p["text"])
+	bag.add(Waystones.offering_id(asleep[0]), asleep[0].amount)
+	var ready := Hud.stone_piste(j, ws, bag)
+	if Waystones.offering_id(asleep[0]) != Waystones.offering_id(asleep[1]):
+		check(ready["stone"] == asleep[0].key and ready["ready"] and ready["key"] != asleep[0].key, "de quoi rallumer l'autre : elle d'abord (« %s »)" % ready["text"])
+	asleep[0].lit = true
+	asleep[1].lit = true
+	check(Hud.stone_piste(j, ws, bag).is_empty(), "rallumées : les conseils reviennent")
+	# Le charbon ne ressemble à rien qu'on connaisse : on dit à quoi.
+	check("pierres noires" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
+		"charbon : « %s »" % Waystones.need_text(Blocks.COAL_ORE, 4, 0))
+
+
 func _test_vein_map() -> void:
 	var ws := _screen_waystones()
 	var s: Waystones.Stone = ws.stones["waystone:stone.6_6"]
@@ -2914,6 +2959,22 @@ func _test_vein_map() -> void:
 	check(of_stone.call().size() == 1, "rallumée : le losange seul")
 	var texts := MapView.LEGEND_STONES.map(func(e: Dictionary) -> String: return e["text"])
 	check("un filon commence par ici" in texts and "une pierre dort par ici" in texts, "légende : les deux signes en mots")
+	# On note un rocher debout à côté : ni l'étoile de la Mère (rang 1), ni la flèche
+	# du joueur (après elle) ne couvrent son trait.
+	check(MapView.layer_rank(MapView.LAYER_VEIN) > MapView.layer_rank(MapView.LAYER_MOTHER)
+		and MapView.layer_rank(MapView.LAYER_MOTHER_LIT) == 1 and MapView.layer_rank(MapView.LAYER_STONE) == 0
+		and MapView.layer_rank(MapView.LAYER_VEIN_ZONE) == 0, "le trait d'un rocher noté passe devant")
+	var mother := Vector2(100, 100)
+	var clear := MapView.beside_mother(Vector2(95, 103), mother, 0.0)
+	check(is_equal_approx(clear.distance_to(mother), WS.MAP_MOTHER_RADIUS * MapView.MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS) and (clear - mother).dot(Vector2(-5, 3)) > 0.0
+		and MapView.beside_mother(mother, mother, 0.0).x < 90.0 and MapView.beside_mother(Vector2(150, 90), mother, 0.0) == Vector2(150, 90)
+		and MapView.beside_mother(Vector2(95, 103), Vector2.INF, 0.0) == Vector2(95, 103), "ni son étoile ne s'y mêle : il s'écarte à son bord (%s)" % clear)
+	var beside := MapView.sign_place({"kind": MapView.LAYER_VEIN_ZONE, "radius": 60.0}, Vector2(91, 104), mother)
+	check(is_equal_approx(beside.distance_to(mother), WS.MAP_MOTHER_RADIUS * MapView.MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS),
+		"le signe d'un cercle non plus : le premier filon commence souvent à côté d'elle (%s)" % beside)
+	var arrow := MapView.arrow_points(Vector2.ZERO, 0.0, 10.0)
+	check(arrow[0].is_equal_approx(Vector2(0, -10)) and (arrow[0] - (arrow[1] + arrow[3]) / 2.0).length() > 1.5 * arrow[1].distance_to(arrow[3])
+		and arrow[2].y < arrow[1].y, "la flèche du joueur montre une pointe, vers le nord à l'arrivée (%s)" % [arrow])
 
 
 func _test_vein_shapes() -> void:
@@ -2940,6 +3001,13 @@ func _test_vein_shapes() -> void:
 	# Le rocher pointe où la carte le dit.
 	var axis := Basis(Vector3.UP, -VeinSites.heading_angle(10)) * Vector3.RIGHT
 	check(Vector2(axis.x, axis.z).distance_to(Vector2.from_angle(VeinSites.heading_angle(10))) < 0.001, "repère : x vers la source")
+	# Sans relief (cubes), l'allure peinte n'est pas tenue à jour : la nuit, ses
+	# rochers resteraient éclairés comme en plein jour.
+	_with_relief(false, func() -> void:
+		var mat := VeinField.look().matiere_filon(false) as ShaderMaterial
+		check(VeinField.look().get_script() == Allure and mat.get_shader_parameter("night_glow") != null
+			and VeinField.look() == VeinField.look(), "en cubes : rochers de l'allure de base, qui suivent la nuit"))
+	_with_relief(true, func() -> void: check(VeinField.look() == VisualSettings.allure(), "sur le relief : ceux de l'allure"))
 
 
 ## Les mêmes rochers dans l'aventure peinte : le même dessin de veines, une roche
@@ -3068,6 +3136,15 @@ func _test_vein_clearing() -> void:
 	var size: int = carte.COTE
 	var fade: float = carte.FONDU
 	var o := Vector2i(pos.x, pos.z) - Vector2i.ONE * (size / 2)
+	# Rocher apparu pendant le calcul de la première carte : elle est à refaire.
+	var first: Variant = carte.new()
+	first._on_rocher(grassy)
+	var idle: bool = first._sale
+	first._tache = 1
+	first._out = {"coin": o}
+	first._on_rocher(grassy)
+	check(not idle and first._sale, "un rocher apparu pendant la première carte la fait refaire")
+	first.free()
 	var plain := {}
 	var open := {}
 	carte._peindre(shape, edits, o, plain)
@@ -3116,6 +3193,7 @@ func _test_vein_trial() -> void:
 	for st in WaystoneSites.plan(shape, shape.find_spawn_point()):
 		stones.append(st["pos"])
 	var ok := true
+	var seen := 0
 	for k in stones.size():
 		var start := VeinSites.lead(VeinSites.rocks(shape, stones, k, spawn), spawn)
 		if start.is_empty():
@@ -3123,7 +3201,9 @@ func _test_vein_trial() -> void:
 		var at := VeinTrial.drop_point(shape, start["pos"], stones[k])
 		var gap := Vector2(at.x - start["pos"].x, at.z - start["pos"].z).length()
 		ok = ok and gap < WS.VEIN_TRIAL_DISTANCE + 2.0 and at.y > WS.SEA_LEVEL
+		seen += int(VeinTrial.in_sight(shape, at, start["pos"]))
 	check(ok, "déposé à pied sec, près du début du filon")
+	check(seen >= stones.size() * 2 / 3, "le plus souvent, on voit son premier rocher (%d filons sur %d)" % [seen, stones.size()])
 
 
 ## Les rochers chez le joueur : posés où le serveur le dit, sur le sol montré,
@@ -3299,12 +3379,58 @@ func _check_rock_clicks(rock: Dictionary) -> void:
 	_look_toward(player, node.position + Vector3(0.0, 0.0, 6.2))
 	await _frames(4)
 	check(hand.can_take_target(), "le sol d'à côté se prend toujours")
+	await _check_rock_edge(rock, said, actions)
 	server.block_action.disconnect(on_action)
 	hand.refused.disconnect(on_refused)
 	hud.learning_shown = learning
 	sp.inventory.load_dict(content)
 	server._send_inventory(sp)
 	root.size = window_size
+
+
+## Poser au pied du rocher `rock`, tout autour : la case au-dessus du sol visé est
+## déjà dans sa roche. Le bloc est refusé et le joueur sait quoi faire ; sinon il
+## tient, et le rocher est toujours là. `said`, `actions` : réponses et demandes.
+func _check_rock_edge(rock: Dictionary, said: Array, actions: Array) -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var hand := player.interaction
+	var pos: Vector3i = rock["pos"]
+	var column := Vector2i(pos.x, pos.z)
+	var middle := Vector2(pos.x + 0.5, pos.z + 0.5)
+	var refused := 0
+	var placed := 0
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	sp.inventory.add(Blocks.DIRT, 20)
+	_game.server._send_inventory(sp)
+	for i in 12:
+		var out := Vector2.from_angle(i * TAU / 12.0)
+		var far := 0.0
+		while VeinRocks.gap(rock, middle + out * far) < 0.15:
+			far += 0.05
+		var foot := middle + out * far
+		var stand := middle + out * (far + 2.6)
+		_teleport(player, Vector3(stand.x, VeinField._ground(world, stand, pos.y) + 0.1, stand.y))
+		_look_toward(player, Vector3(foot.x, VeinField._ground(world, foot, pos.y), foot.y))
+		await _frames(6)
+		if hand.aims_rock or hand.target_place == null:
+			continue
+		said.clear()
+		actions.clear()
+		_mouse_button(MOUSE_BUTTON_RIGHT, true)
+		await _frames(3)
+		_mouse_button(MOUSE_BUTTON_RIGHT, false)
+		await _frames(3)
+		if said == [BlockInteraction.ROCK_PLACE_TEXT]:
+			refused += 1
+		for a: Array in actions:
+			placed += 1
+			_game.server._set_block(pos + a[1], Blocks.AIR)
+		if not _game.vein_field.nodes.has(column):
+			break
+	check(_game.vein_field.nodes.has(column) and refused >= 1 and refused + placed >= 8,
+		"poser au pied du rocher : %d refus dits, %d blocs posés, il est toujours là" % [refused, placed])
+	await _frames(4)
 
 
 ## Le décor s'écarte du rocher affiché (SurfaceProps.watch_rocks).
@@ -9587,6 +9713,13 @@ func _test_waystones_adoption() -> void:
 	check(same, "mêmes clés, mêmes places (offrande du plan)")
 	check((st.stones[lit.key] as Waystones.Stone).lit and st.next_fragment_index == 2, "pierre rallumée reconnue, fil des fragments continué")
 	check(st.mother.placed and st.mother.pos == mother_pos and server.world.edits.get_edit_count() == count, "Mère reconnue, aucun bloc de plus")
+	# Le premier regard d'un nouveau joueur la montre ; ensuite, le sien est gardé.
+	var fresh := server.new_player(41, "", "Premier regard", {})
+	var to_mother := (Vector3(mother_pos) + Vector3(0.5, 0.0, 0.5) - fresh.position) * Vector3(1, 0, 1)
+	check((Basis(Vector3.UP, fresh.yaw) * Vector3.FORWARD).dot(to_mother.normalized()) > 0.99, "à l'arrivée, on regarde la Pierre-Mère")
+	fresh.set_look(1.25, 0.0)
+	server.save.store_player(fresh.key, fresh.to_dict())
+	check(is_equal_approx(server.new_player(41, "", "Premier regard", {}).yaw, 1.25), "revenu : son dernier regard")
 	_stop_server_only()
 	check(FileAccess.file_exists(_ws_file()), "waystones.json réécrit")
 	_cleanup_test_world()
@@ -9706,6 +9839,78 @@ func _test_waystones_rule_off() -> void:
 	_cleanup_test_world()
 
 
+## Monde neuf : une pierre ne demande que ce qui se trouve à WS.OFFERING_REACH blocs
+## d'elle ou moins (toutes les graines : tools/offerings_check.gd). Monde existant :
+## les offrandes d'avant, fichier des pierres perdu compris.
+func _test_offerings_near() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var plan := WaystoneSites.plan(shape, shape.find_spawn_point())
+	var sources := OfferingSources.new(shape)
+	var near := {}
+	var wrong := PackedStringArray()
+	var same := 0
+	for st: Dictionary in plan:
+		var options := WaystoneSites.offerings_for(st["biome"])
+		var o := sources.offering_near(st["biome"], st["rank"], st["pos"])
+		near[st["key"]] = o
+		same += int(o == st["offering"])
+		var away := sources.distance(st["pos"], o, WS.WORLD_SIZE)
+		if not options.has(o) or (away > WS.OFFERING_REACH
+				and options.any(func(key: String) -> bool: return sources.distance(st["pos"], key, WS.WORLD_SIZE) < away)):
+			wrong.append("%s demande %s, à %.0f" % [st["key"], o, away])
+	check(wrong.is_empty() and same < plan.size() and same > plan.size() / 3,
+		"matières proches (%d pierres sur %d gardent l'ancienne) %s" % [same, plan.size(), "; ".join(wrong)])
+	# Fonction pure : le même choix, seule ou dans un autre ordre.
+	var pure := true
+	for i in range(plan.size() - 1, 0, -7):
+		pure = pure and OfferingSources.new(shape).offering_near(plan[i]["biome"], plan[i]["rank"], plan[i]["pos"]) == near[plan[i]["key"]]
+	check(pure, "même choix hors de l'ordre de la pose")
+	# Le charbon compté est celui que la pente montre.
+	var counted := 0
+	var hidden := 0
+	for k in _ore_squares(shape, 40):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		for i in cells * cells:
+			var at := WorldFeatures.ore_outcrop(shape, k.x * cells + i % cells, k.y * cells + i / cells)
+			if at.z > 0:
+				counted += 1
+				hidden += int(not m.a_nu.has((at.x - m.x0) | ((at.y - m.z0) << 4)) or shape.block_at(at.x, m.a_nu[(at.x - m.x0) | ((at.y - m.z0) << 4)].x, at.y) != Blocks.COAL_ORE)
+				hidden += int(not m.grappes.keys().any(func(c: Vector3i) -> bool: return Vector2i(c.x, c.z) / WS.ORE_CELL == Vector2i(i % cells, i / cells)))
+	check(counted > 3 and hidden == 0, "gisements à nu : %d comptés, %d que rien ne montre" % [counted, hidden])
+	# Le serveur : monde neuf, puis fichier perdu.
+	var asked := func() -> Dictionary:
+		var server := _start_server_only()
+		var out := {}
+		for key: String in server.waystone_keeper.state.stones:
+			out[key] = (server.waystone_keeper.state.stones[key] as Waystones.Stone).offering
+		_stop_server_only()
+		return out
+	var matches := func(found: Dictionary, expected: Dictionary) -> int:
+		return found.keys().filter(func(key: String) -> bool: return expected.has(key) and found[key] != expected[key]).size()
+	_cleanup_test_world()
+	var fresh: Dictionary = asked.call()
+	check(fresh.size() >= 20 and matches.call(fresh, near) == 0, "monde neuf : les offrandes proches (%d pierres)" % fresh.size())
+	DirAccess.remove_absolute(_ws_file())
+	check(asked.call() == fresh, "fichier des pierres perdu : les mêmes offrandes")
+	# Un monde d'avant, ses pierres à poser ou à reconstruire : l'ancienne règle.
+	_cleanup_test_world()
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	check(save.near_offerings and WorldSave.KNOWN_KEYS.has("near_offerings"), "un monde neuf le note")
+	save.near_offerings = false
+	save.store_to_disk()
+	var old := {}
+	for st: Dictionary in plan:
+		old[st["key"]] = st["offering"]
+	var kept: Dictionary = asked.call()
+	DirAccess.remove_absolute(_ws_file())
+	check(matches.call(kept, old) == 0 and kept != fresh and asked.call() == kept
+		and not WorldSave.load_or_create(TEST_WORLD, TEST_SEED).near_offerings, "monde d'avant : ses offrandes ne changent pas")
+	_cleanup_test_world()
+
+
 ## Pierre du plan sans place libre dans son biome : posée dans un autre biome
 ## du même carré si l'équilibre le permet, jugé sur les pierres réellement
 ## posées (une pierre sans place ne compte plus pour son biome).
@@ -9760,7 +9965,7 @@ func _test_waystones_other_biome() -> void:
 		var cands := WaystoneSites.candidates_in_cell(shape, one["cell"], sc)
 		ok = cands.has(nb) and cands[nb].any(func(site: Dictionary) -> bool: return site["pos"] == moved.pos) \
 			and int(counts.get(nb, 0)) <= int(counts[big]) - 1 \
-			and moved.offering == WaystoneSites.offering_of(TEST_SEED, nb, int(counts.get(nb, 0))) \
+			and moved.offering == OfferingSources.new(shape).offering_near(nb, int(counts.get(nb, 0)), moved.pos) \
 			and server.world.edits.get_raw_block(moved.top()) == Blocks.WAYSTONE_DORMANT
 	check(ok and not st.skipped.has(one["key"]), "sans place : posée dans un autre biome du même carré (%s)" % [moved.biome if moved != null else "aucune"])
 	_stop_server_only()
@@ -12430,6 +12635,34 @@ func _shown_descent(world: World, length: int) -> Array:
 				k += 1
 			if good:
 				best = [Vector2i(x, z), drop]
+	return best
+
+
+## Pied d'une pente naturelle trop raide pour monter, la plus en face des x
+## croissants, sur un sol où l'on tient (Vector3.INF : aucune autour du départ).
+func _steep_foot(world: World) -> Vector3:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var held := cos(deg_to_rad(WS.RELIEF_FLOOR_ANGLE))
+	var best := Vector3.INF
+	var facing := 0.5
+	for z in range(floori(spawn.z) - 720, floori(spawn.z) + 720, 6):
+		for x in range(floori(spawn.x) - 720, floori(spawn.x) + 720, 5):
+			var h := shape.surface_height(x, z)
+			if h <= WS.SEA_LEVEL + 1 or shape.surface_height(x + 4, z) - h < 6:
+				continue
+			var stand := world.foothold(x + 0.5, z + 0.5, 300.0)
+			var least := 1.0 if stand != null and stand.normal.y > held + 0.1 else 0.0
+			for part: float in [1.5, 2.0, 2.5, 3.0]:
+				if least > facing:
+					var f := world.foothold(x + 0.5 + part, z + 0.5, 300.0)
+					least = minf(least, -f.normal.x) if f != null and f.normal.y < held - 0.03 else 0.0
+			for up in 5:
+				if world.get_block(Vector3i(x, h + up, z)) != Blocks.AIR:
+					least = 0.0
+			if least > facing:
+				facing = least
+				best = Vector3(x + 0.5, stand.y + 0.05, z + 0.5)
 	return best
 
 
@@ -17076,6 +17309,22 @@ func _test_solo_slopes() -> void:
 	check(not player.waiting_for_terrain and player.global_position.y > world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0) - 0.05
 		and absf(player.global_position.y - far.y) <= WS.SHOWN_GAP, "arrivé loin : sur le sol, pas dessous (%s, grille %.0f)" % [player.global_position, far.y])
 
+	# Pousser contre une pente trop raide : on glisse le long, c'est dit une fois.
+	var foot := _steep_foot(world)
+	check(foot != Vector3.INF, "une pente trop raide dans le pays")
+	if foot != Vector3.INF:
+		var steep_said := [0]
+		var hear := func(text: String) -> void: steep_said[0] += int(text == Player.STEEP_TEXT)
+		player.notice_requested.connect(hear)
+		await _settle_at(player, foot)
+		player.rotation.y = -PI / 2.0
+		Input.action_press("move_forward")
+		for i in roundi((WS.STEEP_SECONDS + 3.0) * Engine.physics_ticks_per_second):
+			await physics_frame
+		Input.action_release("move_forward")
+		player.notice_requested.disconnect(hear)
+		check(steep_said[0] == 1, "« %s » dit une fois au pied de la pente (%d ; %s)" % [Player.STEEP_TEXT, steep_said[0], player.global_position - foot])
+
 	# Casser et poser sur la pente, en visant vraiment.
 	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
 	player.rotation.y = PI / 2.0 # vers le haut de la pente
@@ -17281,6 +17530,7 @@ func _check_aim_foliage(player: Player) -> void:
 	var blind := 0 # une feuille sur le rayon, mais rien de dessiné
 	var wrong := []
 	var target_tree := Vector4i.ZERO
+	var nose := [] # [cellule, œil, regard] : une feuille devant l'œil
 	for dz in range(-6, 7):
 		for dx in range(-6, 7):
 			var t := WorldFeatures.tree_cell(world.shape, c0.x + dx, c0.y + dz)
@@ -17309,10 +17559,26 @@ func _check_aim_foliage(player: Player) -> void:
 					if not [Blocks.LEAVES, Blocks.LOG].has(world.get_block(p)) or hit["distance"] < drawn - 0.01 \
 							or (from + dir * float(hit["distance"])).distance_to(Vector3(p) + Vector3.ONE * 0.5) > ForetView.VISEE_ECART + ForetView.VISEE_DEDANS:
 						wrong.append(["ailleurs", from, dir, hit])
+					elif nose.is_empty() and world.get_block(p) == Blocks.LEAVES \
+							and absf(forest.distance_dessin(forest._entier(c0 + Vector2i(dx, dz)), from, dir) - drawn) < 0.01:
+						nose = [c0 + Vector2i(dx, dz), from + dir * (drawn - 0.3), dir]
 	check(seen > 60 and blind > 10 and wrong.is_empty(), "viser un arbre : ce qui est dessiné (%d visées ; %d feuilles invisibles ignorées ; %s)"
 		% [seen, blind, wrong.slice(0, 2)])
 	check(world.get_voxel_tool().raycast(Vector3(target_tree.x + 0.5, target_tree.w + 6.0, target_tree.y + 0.5), Vector3.DOWN, 5.9,
 		BlockLibrary.SOLID_MASK) == null, "le reste de la visée passe à travers les feuilles")
+	# L'œil contre une feuille : sa couronne s'efface (elle remplirait l'écran), et
+	# on ne vise plus ses feuilles, que rien ne montre.
+	check(not nose.is_empty(), "une feuille droit devant")
+	if not nose.is_empty():
+		var tree: Array = forest._entier(nose[0])
+		check(forest._feuille_au_nez(tree, nose[1], nose[2]) and not forest._feuille_au_nez(tree, nose[1] - nose[2], nose[2]),
+			"à 0,3 bloc de l'œil, elle s'efface ; à 1,3, non")
+		var before := forest._effaces
+		check(not forest.aim(nose[1], nose[2], 1.0).is_empty(), "montrée, elle se vise")
+		forest._effaces = [[nose[0], 1.0, Vector3.ZERO]]
+		var through := forest.aim(nose[1], nose[2], 1.0)
+		check(through.is_empty() or not (tree[4] as Array).has(through["position"]), "effacée, elle ne se vise plus (%s)" % through)
+		forest._effaces = before
 	# Des feuilles posées, seules : leur cube, comme tout bloc posé.
 	var spot := Vector3i(floori(here.x), floori(here.y) + 6, floori(here.z))
 	if world.get_block(spot) == Blocks.AIR and world.get_block(spot + Vector3i.UP) == Blocks.AIR:
@@ -19792,6 +20058,8 @@ func _test_solo_waystone_offer() -> void:
 	var cs: Waystones.Stone = _game.waystones.stones[key]
 	check(cs.lit and cs.fragment == expected_fragment and [key, "lit"] in events
 		and (neighbor.is_empty() or [neighbor, "revealed"] in events), "le client reçoit la pierre et la voisine (%s)" % [events])
+	check(neighbor.is_empty() or hud._notes_after_card.any(func(n: Array) -> bool: return str(n[0]).begins_with("Ta carte (")),
+		"et la carte montre du nouveau : il le saura (%s)" % [hud._notes_after_card])
 	check(player.inventory.get_count(id) == 2, "et son inventaire")
 	check(_count_notifications(WaystoneKeeper.LIT_SELF) >= 1 and _count_notifications(WaystoneKeeper.OFFER_LIT) >= 1,
 		"« Pierre de chemin rallumée. », puis « Cette pierre brûle déjà. »")
@@ -20073,6 +20341,32 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
 		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
 	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+
+
+## Le menu pause cache la carte de texte, qui reprend ensuite ; ce qui doit être dit
+## après elle attend qu'elle soit lue.
+func _test_solo_text_card_pause() -> void:
+	var hud: Hud = _game.hud
+	hud.show_text_card("Entre deux pierres", "Une pierre seule ne sert à rien.")
+	hud.clear_notifications()
+	hud.notify_after_card("Après la carte.")
+	await _frames(2)
+	hud.open_pause()
+	await _frames(2)
+	var alpha: float = hud._text_card.modulate.a
+	check(not hud._text_title.is_visible_in_tree() and not hud._text_body.is_visible_in_tree(), "en pause : la carte n'est plus sur le menu")
+	await create_timer(WS.FRAGMENT_CARD_FADE_IN).timeout
+	check(is_equal_approx(hud._text_card.modulate.a, alpha), "et elle attend")
+	hud.close_pause()
+	await _frames(3)
+	check(hud._text_title.is_visible_in_tree() and hud.text_card().size() == 2, "le jeu repris : elle est là")
+	await create_timer(WS.NOTE_AFTER_CARD_DELAY).timeout
+	check(_count_notifications("Après la carte.") == 0, "ce qui la suit attend qu'elle soit lue")
+	hud._text_tween.kill()
+	hud._text_card.visible = false
+	await _frames(3)
+	check(_count_notifications("Après la carte.") == 1, "puis se dit, une fois")
+	hud.clear_notifications()
 
 
 ## La carte de texte d'un fragment reçu en marchant (lu en passant à 20
@@ -24056,10 +24350,20 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
-	var t_stone := Time.get_ticks_msec()
-	while hud.is_piste_finishing() and Time.get_ticks_msec() - t_stone < 5000:
-		await process_frame
+	var piste_struck := func() -> void:
+		var since := Time.get_ticks_msec()
+		while hud.is_piste_finishing() and Time.get_ticks_msec() - since < 5000:
+			await process_frame
+		await _frames(3)
+	await piste_struck.call()
+	# Tant qu'elle attend son offrande, c'est d'elle qu'on parle.
+	var asleep: Waystones.Stone = _game.waystones.stones["waystone:stone.4_4"]
+	check(hud.piste_key().begins_with(asleep.key) and hud.piste_text().contains(Blocks.get_display_name(Waystones.offering_id(asleep))),
+		"la pierre trouvée passe avant (%s : %s)" % [hud.piste_key(), hud.piste_text()])
+	asleep.lit = true
 	await _frames(3)
+	check(hud.is_piste_finishing(), "rallumée : sa piste se raye")
+	await piste_struck.call()
 	check(hud.piste_key() == "waystone:piste.journal", "piste du carnet affichée (%s)" % hud.piste_key())
 	await create_timer(WS.JOURNAL_REQUEST_INTERVAL + 0.1).timeout
 	hud.open_journal()
@@ -24073,6 +24377,7 @@ func _test_solo_journal_panel() -> void:
 		await process_frame
 	await _frames(3)
 	check(hud.piste_key() == "" and hud.piste_text() == "", "plus de piste ensuite")
+	asleep.lit = false
 	# Annonce aux anciens (jalon 9) : regardée une fois par session ; un
 	# nouveau monde n'y a pas droit. Pistes finies sans pierre au carnet :
 	# une carte de texte, une seule fois.
@@ -24907,6 +25212,541 @@ func _test_peint_figures() -> void:
 		luisantes += 1
 		check(luit, "%s luit" % cle)
 	check(luisantes > 0, "au moins une bête luisante")
+
+
+## Une pierre se dessine plus étroite que ses blocs : sans le sol dessous, on
+## verrait à travers le monde à son pied. Un bloc plein, lui, le cache.
+func _test_relief_under_stone() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var c := Vector3i(floori(spawn.x), 0, floori(spawn.z))
+	c.y = shape.surface_height(c.x, c.z)
+	var under := func(id: int) -> int:
+		var edits := ChunkEdits.new()
+		edits.set_block(c, id, Blocks.AIR)
+		var m := ReliefMesh.new()
+		m.build(shape, edits, ReliefView.key_of(c.x, c.z))
+		var code := (c.x - m.x0) | ((c.z - m.z0) << 4) | ((c.y - 1) << 8) | (ShownGround.UP << 16)
+		return m.cells.count(code)
+	for id: int in Blocks.dressed_blocks() + [Blocks.WAYSTONE_FOOT]:
+		check(under.call(id) == 2, "le sol se voit sous : %s" % Blocks.get_display_name(id))
+	check(under.call(Blocks.PLANKS) == 0, "pas sous des planches, qui le cachent")
+
+
+func _test_steep_watch() -> void:
+	# `step` : pas par image, le joueur poussant vers `dir` ; rend l'instant (s) de
+	# chaque annonce en 80 s.
+	var run := func(step: Vector3, dir: Vector3, touch: Callable) -> Array[float]:
+		var w := SteepWatch.new()
+		var out: Array[float] = []
+		var at := Vector3.ZERO
+		for i in 80 * 60:
+			at += step
+			if w.update(at, dir, touch.call(i), 1.0 / 60.0):
+				out.append(i / 60.0)
+		return out
+	var jumping := func(i: int) -> bool: return i % 60 < 25 # contre la pente entre deux sauts
+	var said: Array[float] = run.call(Vector3.ZERO, Vector3.RIGHT, jumping)
+	check(said.size() == 2 and said[0] >= WS.STEEP_SECONDS and said[0] < WS.STEEP_SECONDS + 1.5
+		and said[1] - said[0] >= WS.STEEP_QUIET_SECONDS, "sur place contre la pente : dit, puis pas avant une minute (%s)" % [said])
+	check((run.call(Vector3.ZERO, Vector3.RIGHT, func(_i: int) -> bool: return false) as Array).is_empty(), "contre un mur : rien")
+	check((run.call(Vector3.ZERO, Vector3.ZERO, jumping) as Array).is_empty(), "sans pousser : rien")
+	check((run.call(Vector3(0.06, 0.0, 0.0), Vector3.RIGHT, jumping) as Array).is_empty(), "on avance quand même : rien")
+	check((run.call(Vector3(0.012, 0.0, 0.03), Vector3.RIGHT, jumping) as Array).size() == 2, "on glisse de côté, le long de la pente : dit")
+
+
+## Ce qu'on voit du carré `m` depuis `from` (son repère) vers `dir`, sans le moteur
+## physique : [distance de la première pierre noire, sa case, distance du sol].
+func _ore_on_ray(m: ReliefMesh, from: Vector3, dir: Vector3) -> Array:
+	var out := [INF, Vector3i(-1, -1, -1), INF]
+	for tris: Array in [[m.grappe_pos, 0], [m.pos, 2]]:
+		var pts: PackedVector3Array = tris[0]
+		for i in range(0, pts.size(), 3):
+			if (pts[i + 2] - pts[i]).cross(pts[i + 1] - pts[i]).dot(dir) >= 0.0:
+				continue
+			var hit: Variant = Geometry3D.ray_intersects_triangle(from, dir, pts[i], pts[i + 1], pts[i + 2])
+			if hit == null or from.distance_to(hit) >= out[tris[1]]:
+				continue
+			out[tris[1]] = from.distance_to(hit)
+			if tris[1] == 0:
+				var code := m.grappe_cells[i / 3]
+				out[1] = Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15)
+	return out
+
+
+## Milieu des pierres de la case `c`, et vers où elles regardent.
+func _ore_front(m: ReliefMesh, c: Vector3i) -> Array[Vector3]:
+	var middle := Vector3.ZERO
+	var out := Vector3.ZERO
+	var span: Vector2i = m.grappes[c]
+	for t in range(span.x, span.y):
+		var a := m.grappe_pos[t * 3]
+		middle += (a + m.grappe_pos[t * 3 + 1] + m.grappe_pos[t * 3 + 2]) / 3.0
+		out += (m.grappe_pos[t * 3 + 2] - a).cross(m.grappe_pos[t * 3 + 1] - a)
+	return [middle / (span.y - span.x), out.normalized()]
+
+
+## Le charbon d'origine : des grappes de pierres noires là où la pente le met à nu, et
+## nulle part ailleurs ; découvert en creusant, ou posé, il se voit aussi ; pris, ses
+## pierres s'en vont et celles des autres restent. Chaque pierre dit son bloc et un
+## côté libre où poser, et un liseré la cerne quand on la vise. Ni la peau du sol ni
+## ses collisions n'en savent rien.
+func _test_relief_ore() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var shown := {}
+	var bare: ReliefMesh = null
+	var rich: ReliefMesh = null
+	var wrong := 0
+	var veins := 0
+	var hidden := []
+	var lone := 0
+	var dots := []
+	var astray := 0
+	var far := 0.0
+	var most := 0
+	var rims := 0
+	var rimless := []
+	var loose := 0
+	for k in _ore_squares(shape, 200):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		if m.minerai.is_empty():
+			bare = m
+			wrong += m.grappes.size()
+			continue
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		for i in cells * cells:
+			var vein := Vector2i(i % cells, i / cells)
+			if WorldFeatures.ore_outcrop(shape, k.x * cells + vein.x, k.y * cells + vein.y).z > 0:
+				veins += 1
+				if not m.grappes.keys().any(func(c: Vector3i) -> bool: return Vector2i(c.x, c.z) / WS.ORE_CELL == vein):
+					hidden.append([k, vein])
+				var open: Array = m.a_nu.keys().filter(func(col: int) -> bool: return Vector2i(col & 15, col >> 4) / WS.ORE_CELL == vein)
+				if open.size() != 1 or m.a_nu[open[0]].y - m.a_nu[open[0]].x != 1:
+					continue
+				# Un seul bloc à nu : une couture, pas un point noir dans un rond.
+				var one := Vector3i(open[0] & 15, m.a_nu[open[0]].x, open[0] >> 4)
+				if one.x < 2 or one.z < 2 or one.x > 13 or one.z > 13 or not m.grappes.has(one):
+					continue
+				var length := 0.0
+				for a in range(m.grappes[one].x, m.grappes[one].y):
+					for b in range(m.grappes[one].x, a):
+						length = maxf(length, m.grappe_pos[a * 3].distance_to(m.grappe_pos[b * 3]))
+				lone += 1
+				if length < 1.7:
+					dots.append([k, one, length])
+		most = maxi(most, m.grappe_pos.size() / 3)
+		check(m.grappe_cells.size() == m.grappe_pos.size() / 3, "chaque facette dit son bloc")
+		for c: Vector3i in m.grappes:
+			var w := c + Vector3i(m.x0, 0, m.z0)
+			shown[w] = true
+			wrong += int(shape.block_at(w.x, w.y, w.z) != Blocks.COAL_ORE)
+			for t in range(m.grappes[c].x, m.grappes[c].y):
+				var code := m.grappe_cells[t]
+				var side := w + ReliefMesh.DIRS[code >> 16]
+				astray += int(Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15) != c or Blocks.is_solid(shape.block_at(side.x, side.y, side.z)))
+				for i in range(t * 3, t * 3 + 3):
+					var p := m.grappe_pos[i]
+					far = maxf(far, p.distance_to(p.clamp(Vector3(c), Vector3(c) + Vector3.ONE)))
+			if rims >= 12 or c.x < 3 or c.z < 3 or c.x > 12 or c.z > 12:
+				continue
+			# Le liseré et le voile, d'où l'on prend : l'un tout autour des pierres,
+			# l'autre sur celles que rien ne cache.
+			rims += 1
+			var front := _ore_front(m, c)
+			var eye := front[0] + (front[1] + Vector3.UP * 0.3).normalized() * 3.5
+			var rim := m.coque(c, BlockInteraction.VEIN_RIM)
+			var veil := m.coque(c, BlockInteraction.VEIN_VEIL)
+			var from: int = m.grappes[c].x * 3
+			var seen := Vector2i.ZERO # sommets du liseré, facettes du voile
+			for i in rim.size():
+				var t := i / 3 * 3
+				var out := (rim[t + 2] - rim[t]).cross(rim[t + 1] - rim[t])
+				var to := rim[i] - eye
+				if out.dot(to) > 0.0:
+					var on := _ore_on_ray(m, eye, to.normalized())
+					seen.x += int(minf(on[0], on[2]) > to.length() - 0.001)
+				elif i == t:
+					to = (veil[i] + veil[i + 1] + veil[i + 2]) / 3.0 - eye
+					var on := _ore_on_ray(m, eye, to.normalized())
+					seen.y += int(minf(on[0], on[2]) > to.length() - 0.001)
+				loose += int(absf(rim[i].distance_to(m.grappe_pos[from + i]) - BlockInteraction.VEIN_RIM) > 0.001)
+			if seen.x == 0 or seen.y < 4:
+				rimless.append([w, seen])
+		if rich == null or m.grappes.size() > rich.grappes.size():
+			rich = m
+	check(shown.size() >= 8 and wrong == 0, "grappes : %d charbons montrés, tous vrais (%d faux)" % [shown.size(), wrong])
+	check(veins > 8 and hidden.is_empty(), "%d veines à nu, toutes se montrent (sauf %s)" % [veins, hidden])
+	check(lone > 5 and dots.is_empty(), "%d veines d'un seul bloc à nu, étirées en couture (sauf %s)" % [lone, dots])
+	check(astray == 0 and far < 1.8 and most <= WS.ORE_TRIANGLES_MAX,
+		"chaque pierre à son bloc (%d ailleurs), %.2f bloc de lui au plus ; %d triangles au plus par carré" % [astray, far, most])
+	check(rims > 5 and rimless.is_empty() and loose == 0, "charbon visé : le liseré et le voile se voient sur ses pierres (%d vues ; sauf %s ; %d sommets décollés)" % [rims, rimless, loose])
+	if rich == null or bare == null or rich.grappes.size() < 2:
+		check(false, "un carré avec du charbon, un sans")
+		return
+	# Pris : sa grappe s'en va, celles des autres charbons d'origine restent.
+	var key := Vector2i(rich.x0, rich.z0) / ReliefMesh.SIZE
+	var taken: Vector3i = rich.grappes.keys()[0]
+	var pick := ChunkEdits.new()
+	pick.set_block(taken + Vector3i(rich.x0, 0, rich.z0), Blocks.AIR, Blocks.COAL_ORE)
+	var picked := ReliefMesh.new()
+	picked.build(shape, pick, key)
+	var lost := rich.grappes.keys().filter(func(c: Vector3i) -> bool: return not picked.grappes.has(c))
+	check(not picked.grappes.has(taken) and lost.size() <= 2, "un charbon pris : ses pierres s'en vont, les autres restent (%s)" % [lost])
+	# Creusé jusqu'à un charbon caché : il se découvre, noir.
+	var deep := Vector3i(-1, 0, 0)
+	for col: int in rich.minerai:
+		var c := Vector3i(col & 15, rich.minerai[col].x, col >> 4)
+		if c.x > 0 and c.x < 15 and not rich.grappes.has(c) and rich.bloc_vrai(c) == Blocks.COAL_ORE:
+			deep = c
+	check(deep.x >= 0, "un charbon caché")
+	if deep.x >= 0:
+		var world_cell := deep + Vector3i(rich.x0, 0, rich.z0)
+		var edits := ChunkEdits.new()
+		for y in range(world_cell.y, rich.hauteur(deep.x - 1, deep.z)):
+			edits.set_block(Vector3i(world_cell.x - 1, y, world_cell.z), Blocks.AIR, shape.block_at(world_cell.x - 1, y, world_cell.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, key)
+		check(dug.grappes.has(deep), "découvert en creusant : ses pierres se voient")
+	# Posé sur un sol sans charbon : pareil ; un autre bloc : rien.
+	for id: int in [Blocks.COAL_ORE, Blocks.STONE]:
+		var edits := ChunkEdits.new()
+		var top := Vector3i(8, bare.hauteur(8, 8), 8)
+		edits.set_block(top + Vector3i(bare.x0, 0, bare.z0), id, Blocks.AIR)
+		var laid := ReliefMesh.new()
+		laid.build(shape, edits, Vector2i(bare.x0, bare.z0) / ReliefMesh.SIZE)
+		check(laid.grappes.has(top) == (id == Blocks.COAL_ORE), "%s posé : grappes %s" % [Blocks.get_display_name(id), laid.grappes.size()])
+	check(rich.coque(taken, 0.0).size() > 0 and picked.coque(taken, 0.0).is_empty() and bare.coque(Vector3i(8, 70, 8), 0.0).is_empty(),
+		"pas de liseré sans pierres")
+	check(rich.cells.size() == rich.pos.size() / 3 and rich.grappe_pos.size() == rich.grappe_nrm.size()
+		and rich.grappe_pos.size() == rich.grappe_col.size(), "à part : la peau du sol et ses collisions sans elles")
+
+
+## Carrés les plus proches du départ où il y a du charbon sous terre, et un sans.
+func _ore_squares(shape: WorldShape, count: int) -> Array[Vector2i]:
+	var keys: Array[Vector2i] = []
+	var none := Vector2i(-1, -1)
+	var spawn := shape.find_spawn_point()
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 40):
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		var found := false
+		for i in cells * cells:
+			found = found or WorldFeatures.ore_cell(shape, k.x * cells + i % cells, k.y * cells + i / cells) != WorldFeatures.NONE
+		if found:
+			keys.append(k)
+		elif none.x < 0:
+			none = k
+		if keys.size() >= count:
+			break
+	keys.append(none)
+	return keys
+
+
+## La roche noircie autour d'une veine : là où il y en a à nu seulement, pareille
+## des deux côtés du bord de deux carrés, jamais lue comme un bloc creusé, et tant
+## qu'il reste du charbon à prendre ; un carré à veine s'allège au loin comme les
+## autres, et ne coûte guère plus.
+func _test_relief_ore_halo() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var dark := 0
+	var stray := 0
+	var seams := 0
+	var broken := 0
+	var costs: Array[float] = [] # d'un carré à veine, en fois celui d'un carré sans
+	var keys := _ore_squares(shape, 60)
+	for k in keys:
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		var halo := {} # coin -> noir
+		for i in m.pos.size():
+			var kind := (m.cu2[i] >> 16) & 0xFF
+			if kind == 0 or kind == 255:
+				continue
+			dark += 1
+			stray += int(kind > ReliefMesh.SUIE)
+			var near := false
+			for z in range(-3, 4):
+				for x in range(-3, 4):
+					var at := Vector2i(m.x0 + roundi(m.pos[i].x) + x, m.z0 + roundi(m.pos[i].z) + z)
+					var ore := WorldFeatures.ore_cell(shape, WorldFeatures.cell_of(at.x, WS.ORE_CELL), WorldFeatures.cell_of(at.y, WS.ORE_CELL))
+					near = near or (ore != WorldFeatures.NONE and absi(at.x - ore.x) + absi(at.y - ore.y) <= ore.z)
+			stray += int(not near)
+			halo[m.pos[i]] = kind
+		var next := ReliefMesh.new()
+		next.build(shape, ChunkEdits.new(), k + Vector2i(1, 0))
+		var other := {}
+		for i in next.pos.size():
+			if next.pos[i].x < 0.5:
+				other[next.pos[i] + Vector3(ReliefMesh.SIZE, 0, 0)] = (next.cu2[i] >> 16) & 0xFF
+		for i in m.pos.size():
+			if other.has(m.pos[i]) and m.pos[i].x > ReliefMesh.SIZE - 0.5:
+				seams += int(halo.has(m.pos[i]))
+				broken += int(other[m.pos[i]] != (m.cu2[i] >> 16) & 0xFF)
+		if m.grappes.is_empty():
+			continue
+		# L'un après l'autre, le meilleur de cinq : la machine des tests est partagée,
+		# et sa vitesse change d'une seconde à l'autre.
+		var best := Vector2i(1 << 30, 1 << 30)
+		for i in 5:
+			for j in 2:
+				var again := ReliefMesh.new()
+				again.build(shape, ChunkEdits.new(), k if j == 0 else keys[-1])
+				best[j] = mini(best[j], again.usec)
+		costs.append(float(best.x) / best.y)
+	_check_ore_followed(shape)
+	check(dark > 100 and stray == 0, "roche noircie : %d sommets, %d hors de portée d'une veine" % [dark, stray])
+	check(seams > 0 and broken == 0, "au bord de deux carrés : %d sommets noircis, %d différents" % [seams, broken])
+	costs.sort()
+	check(costs.size() > 3 and costs[costs.size() / 2] <= WS.ORE_SQUARE_COST_MAX, "un carré à veine coûte autant qu'un autre, ou presque (en fois : %s)" % [costs])
+
+
+## Suivre le noir : on prend ce qui se voit, puis ce que cela découvre. Les veines
+## donnent ce que compte WorldFeatures.ore_outcrop (à un ou deux blocs près, tenus par
+## une arête : la roche reste noire, un coup de plus les découvre), et la roche
+## autour reste noire jusqu'au dernier.
+func _check_ore_followed(shape: WorldShape) -> void:
+	var followed := 0
+	var counted := 0
+	var taken := 0
+	var over := 0
+	var faded := []
+	var heavy := 0
+	for k in _ore_squares(shape, 300):
+		var veins := []
+		for i in 4:
+			var out := WorldFeatures.ore_outcrop(shape, k.x * 2 + i % 2, k.y * 2 + i / 2)
+			if out.z > 0:
+				veins.append([Vector2i(i % 2, i / 2), out.z])
+		if veins.size() != 1 or followed >= 20: # une seule : le noir est à elle
+			continue
+		followed += 1
+		var edits := ChunkEdits.new()
+		var got := 0
+		while true:
+			var m := ReliefMesh.new()
+			m.build(shape, edits, k)
+			heavy += int(m.allege == null or m.allege.get_surface_lod_count(0) == 0)
+			var black := false
+			for i in m.pos.size():
+				var kind := (m.cu2[i] >> 16) & 0xFF
+				black = black or kind > ReliefMesh.SUIE / 2 and kind < 255 and Vector2i(m.pos[i].x, m.pos[i].z) / WS.ORE_CELL == veins[0][0]
+			if black != (got < veins[0][1]):
+				faded.append([k, got, veins[0][1]])
+			if m.grappes.is_empty() or got > veins[0][1]:
+				break
+			var c: Vector3i = m.grappes.keys()[0]
+			edits.set_block(c + Vector3i(m.x0, 0, m.z0), Blocks.AIR, Blocks.COAL_ORE)
+			got += 1
+		counted += veins[0][1]
+		taken += got
+		over += int(got > veins[0][1])
+	check(followed >= 20 and over == 0 and taken >= counted * 0.95, "en suivant le noir, toute la veine (%d suivies : %d blocs sur %d)" % [followed, taken, counted])
+	check(faded.size() <= followed / 10, "la roche reste noire jusqu'au dernier charbon (sauf %s)" % [faded])
+	check(heavy == 0, "un carré à veine s'allège au loin (%d non)" % heavy)
+
+
+## Prendre du charbon pour de vrai (moteur physique, main du joueur). D'où que l'on
+## regarde une veine, la pierre noire sous le viseur donne son bloc ; un clic après
+## l'autre sans bouger, chacun prend du charbon tant qu'on en a sous le viseur, et le
+## liseré dit lequel.
+func _test_solo_ore_aim() -> void:
+	_stop_game()
+	_cleanup_test_world()
+	var player := await _start_game()
+	check(player != null, "un monde neuf")
+	if player == null:
+		return
+	var world: World = _game.world
+	var server: GameServer = _game.server
+	var rv: ReliefView = _game.relief_view
+	var hand: BlockInteraction = player.interaction
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.flying = true
+	var rays := 0
+	var wrong := []
+	var too_far := 0
+	var clicks := 0
+	var silent := []
+	var rims := 0
+	var visited := 0
+	for k in _ore_squares(world.shape, 300):
+		if visited >= 4:
+			break
+		var plan := ReliefMesh.new()
+		plan.build(world.shape, world.edits, k)
+		var spots := plan.grappes.keys().filter(func(c: Vector3i) -> bool: return c.x > 3 and c.z > 3 and c.x < 12 and c.z < 12)
+		if spots.is_empty() or plan.grappes.size() < 2:
+			continue
+		var c: Vector3i = spots[0]
+		var origin := Vector3(plan.x0, 0, plan.z0)
+		var front := _ore_front(plan, c)
+		var away := Vector3(front[1].x, 0.0, front[1].z)
+		away = away.normalized() if away.length() > 0.05 else Vector3.RIGHT
+		visited += 1
+		# Dix rayons sur dix, de trois côtés, de près et de loin.
+		for back: float in [2.8, 4.6]:
+			for turn: float in [-0.7, 0.0, 0.7]:
+				var eye := front[0] + (away.rotated(Vector3.UP, turn) + Vector3.UP * 0.35).normalized() * back
+				await _settle_at(player, origin + eye - Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+				await _relief_settled()
+				var m := rv.square_at(plan.x0 + c.x, plan.z0 + c.z)
+				var base := Basis.looking_at(front[0] - eye)
+				for i in 100:
+					var dir := (front[0] + base.x * (i % 10 - 4.5) * 0.24 + base.y * (i / 10 - 4.5) * 0.24 - eye).normalized()
+					var seen := _ore_on_ray(m, eye, dir)
+					if seen[0] > WS.PLAYER_REACH - 0.01 or seen[0] > seen[2] - 0.01:
+						continue
+					var hit := rv.aim(origin + eye, dir, WS.PLAYER_REACH)
+					if not hit.is_empty() and hit["distance"] < seen[0] - 0.01:
+						continue # le sol d'un autre carré passe devant
+					rays += 1
+					if hit.is_empty() or hit["position"] != seen[1] + Vector3i(origin) or world.get_block(hit["position"]) != Blocks.COAL_ORE:
+						wrong.append([k, eye, dir, seen, hit])
+					too_far += int(not BlockInteraction.within_reach(origin + eye, seen[1] + Vector3i(origin), WS.RELIEF_REACH_MARGIN))
+		# Un clic après l'autre, sans bouger.
+		var feet := player.global_position
+		var look := origin + front[0] - player.camera.global_position
+		player.rotation.y = atan2(-look.x, -look.z)
+		player.head.rotation.x = atan2(look.y, Vector2(look.x, look.z).length())
+		for turn in 12:
+			player.global_position = feet
+			await _relief_settled()
+			var cam := player.camera.global_transform
+			var seen := _ore_on_ray(rv.square_at(plan.x0 + c.x, plan.z0 + c.z), cam.origin - origin, -cam.basis.z)
+			if seen[0] > WS.PLAYER_REACH - 0.01 or seen[0] > seen[2] - 0.01:
+				break
+			clicks += 1
+			var had := sp.inventory.get_count(Blocks.COAL_ORE)
+			var drawn := range(hand._highlight.mesh.get_surface_count()).map(func(i: int) -> Material: return hand._highlight.mesh.surface_get_material(i))
+			rims += int(hand._highlight.visible and hand._rim_material in drawn and hand._veil_material in drawn)
+			if not hand.press_break() or sp.inventory.get_count(Blocks.COAL_ORE) != had + 1:
+				silent.append([k, turn, seen, hand.target])
+				break
+	check(visited >= 3 and rays > 200 and wrong.is_empty(), "%d veines, %d fois une pierre noire sous le viseur : son charbon (%d fois autre chose ; %s)"
+		% [visited, rays, wrong.size(), wrong.slice(0, 2)])
+	check(too_far <= rays / 50, "presque toujours à portée quand sa pierre l'est (%d trop loin)" % too_far)
+	check(clicks >= 6 and silent.is_empty() and rims == clicks, "%d clics sans bouger, un charbon à chaque fois (%s), cerné %d fois" % [clicks, silent, rims])
+
+
+## Le contour du bloc visé : fermé, au ras du sol montré, à la hauteur du bloc,
+## sans un trait qui traverse la pente ou le milieu de sa propre face.
+func _test_relief_outline() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var steep := 0
+	var flat := 0
+	var out_of_block := 0
+	var loose := 0
+	for k in _ore_squares(shape, 12):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		for z in range(0, 16, 3):
+			for x in range(0, 16, 3):
+				var top := m.hauteur(x, z)
+				var low := top - 1
+				var feet := [] # pieds de la pente, d'un côté ou de l'autre
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					feet.append(m.hauteur(x + d.x, z + d.y))
+					low = mini(low, feet[-1])
+				for y in range(low, top):
+					var c := Vector3i(x, y, z)
+					var lines := m.contour(c, 0.0)
+					if lines.is_empty():
+						continue
+					steep += int(y < top - 1)
+					flat += int(top - low == 1)
+					var ends := {}
+					for i in lines.size():
+						var p := lines[i]
+						# Dans une pente qui couvre plusieurs blocs, sa tranche seulement
+						# (le bloc du bas prend aussi ce qui descend sous lui).
+						if y < top - 1 and (p.y > y + 1.01 or (not feet.has(y) and p.y < y - 0.01)):
+							out_of_block += 1
+						var at := Vector3i((p * 64.0).round())
+						ends[at] = int(ends.get(at, 0)) + 1
+					for at: Vector3i in ends:
+						loose += int(ends[at] < 2)
+	check(steep > 10 and flat > 10, "des blocs de pente (%d) et de plat (%d)" % [steep, flat])
+	check(out_of_block == 0, "à flanc de pente, le contour tient dans la hauteur du bloc (%d points dehors)" % out_of_block)
+	check(loose <= (steep + flat) / 20, "contours fermés (%d bouts libres)" % loose)
+
+
+## Un bloc creusé dans un pré en pente découvre les flancs d'origine de ses voisins,
+## tout minces : ils gardent la pente de la peau, donc son herbe. Avant, leur
+## propre pente (presque verticale) y faisait peindre des éclats de roche rose.
+func _test_relief_hole_rim() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var rims := 0
+	var stony := 0
+	var holes := 0
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 12):
+		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
+		var col := shape.column(c.x, c.z)
+		if col.y != Biomes.PLAINS or col.x <= WS.SEA_LEVEL + 2:
+			continue
+		var bare := ReliefMesh.new()
+		bare.build(shape, ChunkEdits.new(), k)
+		var slopes := {}
+		for i in bare.pos.size():
+			slopes[Vector2i(roundi(bare.pos[i].x * 8), roundi(bare.pos[i].z * 8))] = bare.uv[i].x
+		var edits := ChunkEdits.new()
+		for x in 3:
+			var h := shape.surface_height(c.x + x, c.z)
+			edits.set_block(Vector3i(c.x + x, h - 1, c.z), Blocks.AIR, shape.block_at(c.x + x, h - 1, c.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, k)
+		holes += 1
+		for t in dug.cells.size():
+			if dug.cells[t] >> 16 == ShownGround.UP or (dug.cu2[t * 3] >> 16) & 0xFF == 255:
+				continue
+			rims += 1
+			for i in range(t * 3, t * 3 + 3):
+				var before: Variant = slopes.get(Vector2i(roundi(dug.pos[i].x * 8), roundi(dug.pos[i].z * 8)))
+				stony += int(before != null and dug.uv[i].x > float(before) + 0.15)
+	check(holes > 5 and rims > 0 and stony == 0, "%d trous, %d flancs d'origine découverts, %d sommets devenus roche" % [holes, rims, stony])
+	# Une motte d'herbe entamée : verte dans un pré, brune là où la pente montrait
+	# déjà de la roche (un carré vert vif au milieu d'une paroi beige).
+	var green := ReliefMesh._top_col[Blocks.GRASS]
+	var meadow := 0
+	var cliff := 0
+	var patches := 0
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 40):
+		if cliff > 20:
+			break
+		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
+		var col := shape.column(c.x, c.z)
+		var drop := absi(shape.surface_height(c.x + 2, c.z) - shape.surface_height(c.x - 2, c.z))
+		if col.z != Blocks.GRASS or col.x <= WS.SEA_LEVEL + 2 or drop < 8 and meadow > 40:
+			continue
+		var edits := ChunkEdits.new()
+		for x in 3:
+			var h := shape.surface_height(c.x + x, c.z)
+			edits.set_block(Vector3i(c.x + x, h - 1, c.z), Blocks.AIR, shape.block_at(c.x + x, h - 1, c.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, k)
+		for t in dug.cells.size():
+			var code := dug.cells[t]
+			if (dug.cu2[t * 3] >> 16) & 0xFF != 255 or dug._id(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15) != Blocks.GRASS \
+					or (dug.pos[t * 3 + 2] - dug.pos[t * 3]).cross(dug.pos[t * 3 + 1] - dug.pos[t * 3]).normalized().y > ReliefMesh.STEEP:
+				continue
+			var base := (((code >> 4) & 15) + 1) * dug.c_ + (code & 15) + 1
+			var slope := 0.0
+			for i: int in [base, base + 1, base + dug.c_, base + dug.c_ + 1]:
+				slope += (1.0 - dug.n_[i].y) * 0.25
+			var is_green := dug.col[t * 3].is_equal_approx(green)
+			if slope > ReliefMesh.ROCHEUX.x:
+				cliff += 1
+				patches += int(is_green)
+			elif slope < ReliefMesh.ROCHEUX.y:
+				meadow += 1
+				patches += int(not is_green)
+	check(cliff > 3 and meadow > 3 and patches == 0, "mottes entamées : %d dans une paroi, %d dans un pré, %d de la mauvaise couleur" % [cliff, meadow, patches])
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes

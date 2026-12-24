@@ -57,6 +57,11 @@ func _ready() -> void:
 	voile.material_override = _relief.allure.matiere_voile()
 	add_child(voile)
 	voile.global_position = _joueur.global_position
+	var facette := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
+	var cerne := MeshInstance3D.new() # le liseré et le voile d'un charbon visé
+	cerne.mesh = _joueur.interaction.outline_mesh(PackedVector3Array(), facette, facette)
+	add_child(cerne)
+	cerne.global_position = _joueur.global_position
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position
@@ -105,7 +110,7 @@ static func rochers(allure: Allure) -> Array[MeshInstance3D]:
 
 
 ## Une cabane qui n'existe pas : murs de chaque matière, porte, vitre, toit,
-## lanterne, feu, et les blocs montrés par leur cube.
+## lanterne, feu, charbon, et les blocs montrés par leur cube.
 static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	var edits := ChunkEdits.new()
 	var o := Vector3i(k.x * ReliefMesh.SIZE + 5, 0, k.y * ReliefMesh.SIZE + 5)
@@ -127,6 +132,7 @@ static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	pose.call(-2, 0, 0, Blocks.CAMPFIRE)
 	pose.call(-2, 0, 2, Blocks.TOTEM)
 	pose.call(-2, 0, 4, Blocks.WORKBENCH)
-	pose.call(-2, 0, 6, Blocks.BUNK)
-	pose.call(0, 0, 6, Blocks.SAIL)
+	pose.call(-2, 0, 8, Blocks.BUNK)
+	pose.call(0, 0, 8, Blocks.SAIL)
+	pose.call(-2, 0, 6, Blocks.COAL_ORE) # les grappes d'une veine
 	return edits

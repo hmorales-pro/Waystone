@@ -105,6 +105,9 @@ var _controls_paused_until_ms := -1
 var veiled := false
 ## Offrandes demandées au serveur (tests).
 var offers_sent := 0
+## Pente trop raide pour monter : dit, une fois de temps en temps.
+const STEEP_TEXT := "Trop raide pour monter : contourne, ou creuse-toi des marches."
+var _steep := SteepWatch.new()
 
 
 func _ready() -> void:
@@ -714,10 +717,22 @@ func _physics_process(delta: float) -> void:
 	if aboard != null and not is_on_floor(): # il saute, il ne court pas : son Passeur le montre
 		velocity.x = own.x
 		velocity.z = own.y
+	if _steep.update(global_position, Vector3.ZERO if flying or in_water else dir, _against_slope(dir), delta):
+		notice_requested.emit(STEEP_TEXT)
 	if world != null and world.relief != null and not flying and not in_water and not is_on_floor():
 		_rise_to_ground(WS.RELIEF_SUNK)
 	_keep_inside_world()
 	_report_position(delta)
+
+
+## Vrai si ce qui vient d'arrêter le joueur, allant vers `dir`, est un flanc trop
+## raide (ni un sol, ni un mur).
+func _against_slope(dir: Vector3) -> bool:
+	for i in get_slide_collision_count():
+		var n := get_slide_collision(i).get_normal()
+		if n.y > WS.STEEP_NORMAL_MIN and n.y < cos(floor_max_angle) and dir.dot(n) < 0.0:
+			return true
+	return false
 
 
 # --- Le sol montré (relief sans cubes) ---------------------------------------------

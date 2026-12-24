@@ -325,6 +325,8 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 			save.archive_player(LEGACY_HOST_KEY)
 	if data.is_empty():
 		p.position = spawn_point
+		if waystone_keeper != null:
+			p.set_look(waystone_keeper.first_look(spawn_point), 0.0)
 	else:
 		p.load_dict(data)
 		p.animal_gifts.prune(DayCycle.day_number(world_time))

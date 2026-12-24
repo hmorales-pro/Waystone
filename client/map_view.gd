@@ -19,7 +19,11 @@ const DEEP_WATER_COLOR := Color("0b2d5b")
 const BACKGROUND_COLOR := Color(0, 0, 0, 0.6)
 const MARKER_SIZE := 7.0
 ## Longueur de la flèche du joueur (fois MARKER_SIZE).
-const PLAYER_ARROW_SCALE := 1.6
+const PLAYER_ARROW_SCALE := 1.9
+## Forme de la flèche (fractions de sa longueur devant le joueur) : demi-largeur
+## et recul des ailes, creux de l'arrière. Longue et creusée : on voit la pointe.
+const PLAYER_ARROW_WING := Vector2(0.52, 0.72)
+const PLAYER_ARROW_NOTCH := 0.34
 const ZONE_LINE_WIDTH := 2.0
 const LABEL_FONT_SIZE := 14
 ## Légende des biomes, à droite de la carte, hors de l'image (px).
@@ -327,7 +331,7 @@ func _draw() -> void:
 	if not here:
 		return
 	var layer := waystone_layer(ws)
-	_draw_waystones(layer, false)
+	_draw_waystones(layer, 0)
 	var home_id: int = home_base_getter.call() if home_base_getter.is_valid() else 0
 	for id: int in player.bases:
 		var base: Dictionary = player.bases[id]
@@ -354,10 +358,13 @@ func _draw() -> void:
 			var q := world_to_screen(rp.position.x, rp.position.z)
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
 			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
+	# La Pierre-Mère par-dessus les pseudos : elle est à quelques blocs de
+	# l'arrivée, là où l'on se trouve au début. La flèche passe devant elle (on se
+	# cherche d'abord soi-même ; son cercle dépasse), et un rocher noté devant la
+	# flèche : on le note debout à côté, elle le cachait.
+	_draw_waystones(layer, 1)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
-	# La Pierre-Mère par-dessus le joueur et les pseudos : elle est à
-	# quelques blocs de l'arrivée, là où l'on se trouve au début.
-	_draw_waystones(layer, true)
+	_draw_waystones(layer, 2)
 	# Le repère passe devant elle : on s'évanouit souvent près de l'arrivée, et
 	# son étoile cachait l'empreinte et le début du texte.
 	if faint_mark is Vector3:
@@ -488,25 +495,51 @@ func _waystones() -> Waystones:
 	return player.waystones if player != null and is_instance_valid(player) else null
 
 
-## Les pierres de chemin (`layer` : waystone_layer) : sans `mother`, les
-## zones et les losanges, sous les bases et les joueurs ; avec, l'étoile de
-## la Pierre-Mère, par-dessus eux.
-func _draw_waystones(layer: Array[Dictionary], mother: bool) -> void:
+## Rang où se dessine un symbole (waystone_layer) : 0, les zones et les losanges,
+## sous les bases et les joueurs ; 1, l'étoile de la Pierre-Mère, sous la flèche du
+## joueur ; 2, les rochers notés, par-dessus tout cela.
+static func layer_rank(kind: String) -> int:
+	return 2 if kind == LAYER_VEIN else int(kind.begins_with(LAYER_MOTHER))
+
+
+## Les symboles du rang `rank` (layer_rank) de `layer`.
+func _draw_waystones(layer: Array[Dictionary], rank: int) -> void:
 	var px := map_rect().size.x / float(WS.WORLD_SIZE)
+	var mother := Vector2.INF
 	for e in layer:
-		var is_mother := str(e["kind"]).begins_with(LAYER_MOTHER)
-		if is_mother != mother:
+		if layer_rank(e["kind"]) == 1:
+			mother = world_to_screen(e["x"], e["z"])
+	for e in layer:
+		if layer_rank(e["kind"]) != rank:
 			continue
 		var at := world_to_screen(e["x"], e["z"])
 		if e["kind"] == LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, e["radius"] * px, ZONE_COLOR, WS.MAP_STONE_LINE)
 		elif e["kind"] == LAYER_VEIN_ZONE:
-			WaystoneMarks.draw_vein_zone(self, at, e["radius"] * px, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE, WS.MAP_VEIN_RADIUS)
+			WaystoneMarks.draw_vein_zone(self, at, e["radius"] * px, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE, WS.MAP_VEIN_RADIUS,
+				sign_place(e, at, mother))
 		elif e["kind"] == LAYER_VEIN:
-			WaystoneMarks.draw_vein(self, at, WS.MAP_VEIN_RADIUS, e["angle"], e["form"], STONE_INK, WS.MAP_STONE_LINE * 0.8,
+			WaystoneMarks.draw_vein(self, sign_place(e, at, mother), WS.MAP_VEIN_RADIUS, e["angle"], e["form"], STONE_INK, WS.MAP_STONE_LINE * 0.8,
 				STONE_HALO, e["mirror"])
 		else:
-			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if is_mother else WS.MAP_STONE_RADIUS)
+			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if rank == 1 else WS.MAP_STONE_RADIUS)
+
+
+## Place du trait de `e` (waystone_layer), rocher noté ou cercle « un filon
+## commence par ici » centré en `at`, la Pierre-Mère étant en `mother`.
+static func sign_place(e: Dictionary, at: Vector2, mother: Vector2) -> Vector2:
+	return beside_mother(at, mother, e.get("angle", PI / 2.0))
+
+
+## Trait et étoile de la Pierre-Mère, l'un sur l'autre, ne se liraient ni l'un ni
+## l'autre : le trait s'écarte jusqu'au bord de son anneau, du même côté (`angle`,
+## celui de la veine : à l'opposé, juste sur elle).
+static func beside_mother(at: Vector2, mother: Vector2, angle: float) -> Vector2:
+	var clear := WS.MAP_MOTHER_RADIUS * MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS
+	if not mother.is_finite() or at.distance_to(mother) >= clear:
+		return at
+	var out := at - mother if at.distance_to(mother) > 0.5 else -Vector2.from_angle(angle)
+	return mother + out.normalized() * clear
 
 
 ## Symbole de la sorte `kind` (waystone_layer, raft_layer) centré en `at`, de rayon
@@ -577,9 +610,16 @@ func _draw_label(font: Font, at: Vector2, text: String, color: Color) -> void:
 
 ## Flèche dans la direction du regard (yaw 0 = vers -Z, le haut de la carte).
 func _draw_player_arrow(at: Vector2, yaw: float) -> void:
-	var fwd := Vector2(-sin(yaw), -cos(yaw))
-	var side := Vector2(-fwd.y, fwd.x)
-	var s := MARKER_SIZE * PLAYER_ARROW_SCALE
-	var pts := PackedVector2Array([at + fwd * s, at - fwd * s * 0.6 + side * s * 0.7, at - fwd * s * 0.6 - side * s * 0.7])
-	draw_colored_polygon(pts, PLAYER_COLOR)
+	var pts := arrow_points(at, yaw, MARKER_SIZE * PLAYER_ARROW_SCALE)
+	# Deux moitiés : creusée, la flèche entière n'est pas convexe.
+	draw_colored_polygon(PackedVector2Array([pts[0], pts[1], pts[2]]), PLAYER_COLOR)
+	draw_colored_polygon(PackedVector2Array([pts[0], pts[2], pts[3]]), PLAYER_COLOR)
 	draw_polyline(pts + PackedVector2Array([pts[0]]), Color.BLACK, 1.5)
+
+
+## Pointe, aile, creux de l'arrière et autre aile de la flèche de longueur `s`.
+static func arrow_points(at: Vector2, yaw: float, s: float) -> PackedVector2Array:
+	var fwd := Vector2(-sin(yaw), -cos(yaw)) * s
+	var side := Vector2(-fwd.y, fwd.x) * PLAYER_ARROW_WING.x
+	var back := at - fwd * PLAYER_ARROW_WING.y
+	return PackedVector2Array([at + fwd, back + side, at - fwd * PLAYER_ARROW_NOTCH, back - side])

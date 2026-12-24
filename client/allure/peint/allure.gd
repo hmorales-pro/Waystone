@@ -47,6 +47,8 @@ const DERIVE_NUAGES := 0.0016
 const NUAGES_GLISSE := 0.40
 const NUAGES_RELEVE := 0.10
 const NUAGES_AILLEURS := 2.4
+const ARGILE := Color("938d80") # argile creusée ou posée
+const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre ses pierres
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
@@ -129,6 +131,21 @@ static func _shader(fichier: String) -> Shader:
 
 func matiere_relief() -> Material:
 	return peinte("relief", "relief")
+
+
+func matiere_minerai() -> Material:
+	return peinte("minerai", "charbon")
+
+
+## L'argile creusée ou posée : une terre grise et chaude, pas le gris mauve du bloc,
+## qui ferait une plaque de papier au milieu d'un pré.
+func couleur_sol(id: int, dessus: bool) -> Color:
+	match id:
+		Blocks.CLAY:
+			return ARGILE
+		Blocks.COAL_ORE:
+			return CHARBON
+	return super(id, dessus)
 
 
 ## Rien du terrain voxel ne se voit dans cette allure : ne plus le dessiner.
