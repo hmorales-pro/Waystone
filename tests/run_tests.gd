@@ -3307,6 +3307,16 @@ func _check_rock_grass(rock: Dictionary) -> void:
 			if VeinRocks.gap(rock, Vector2(pos.x + x + 0.5, pos.z + z + 0.5)) < WS.VEIN_CLEARING - 0.75:
 				seen += int(props.has_ground_prop_at(pos.x + x, pos.z + z))
 	check(props.is_idle() and seen == 0, "rien ne pousse devant sa veine (%d)" % seen)
+	# Qu'il y ait eu ou non de l'herbe ici, un rocher qui change fait refaire le décor.
+	var field: VeinField = _game.vein_field
+	var key := SurfaceProps.chunk_key(pos.x, pos.z)
+	check(field.rocks_near(Rect2i(key * WS.PROPS_CHUNK, Vector2i.ONE * WS.PROPS_CHUNK)).has(rock), "le décor connaît le rocher")
+	var carte: Node = VisualSettings.allure().get("carte") if VisualSettings.relief() else null
+	while carte != null and (carte._sale or not carte.prete()) and Time.get_ticks_msec() - t0 < 30000:
+		await process_frame
+	field.rocks_changed.emit(rock)
+	check(props._rocks == field and props._dirty.has(key), "un rocher change : le carré est refait")
+	check(carte == null or carte.rochers == field and carte._sale, "et la carte de l'herbe peinte aussi")
 
 
 ## Le vrai corps du joueur, en Voyage, contre un rocher de chaque aspect : tombé
