@@ -124,9 +124,11 @@ static func ore_span_in(cell: Vector4i, x: int, z: int, h_col: int, biome_col: i
 	return Vector2i(lo, hi)
 
 
-## Gisement de la cellule (cx, cz) qui affleure, donc que le joueur peut voir :
-## Vector3i(x, z d'une colonne où il est à nu, blocs du gisement) ; ZERO s'il n'y en
-## a pas, ou si la pente ne le découvre nulle part.
+## Gisement de la cellule (cx, cz) qui affleure, donc que le joueur peut voir (un
+## bloc à nu montre toujours ses pierres noires, ReliefMesh._au_bord) : Vector3i(x, z
+## d'une colonne où il est à nu, blocs du gisement, enfouis compris : on les prend
+## de proche en proche, en suivant le noir ; un sur cent ne tient aux autres que par
+## une arête) ; ZERO s'il n'y en a pas, ou si la pente ne le découvre nulle part.
 static func ore_outcrop(shape: WorldShape, cx: int, cz: int) -> Vector3i:
 	var cell := ore_cell(shape, cx, cz)
 	if cell == NONE:

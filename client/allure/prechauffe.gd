@@ -63,6 +63,11 @@ func _ready() -> void:
 	add_child(repere)
 	var ici := Vector3i(_joueur.global_position)
 	repere.show_target(ici, Vector3i.UP, true, ici + Vector3i.UP)
+	var facette := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
+	var cerne := MeshInstance3D.new() # le liseré et le voile d'un charbon visé
+	cerne.mesh = TargetMarker.build(PackedVector3Array(), true, PackedVector3Array(), PackedVector3Array(), facette, facette)
+	add_child(cerne)
+	cerne.global_position = _joueur.global_position
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position

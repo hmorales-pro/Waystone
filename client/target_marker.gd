@@ -8,6 +8,9 @@ extends MeshInstance3D
 ## - où ira le bloc tenu, s'il peut s'y poser : un lavis ocre sur cette même face,
 ##   plus dense vers son bord ; quand la case libre ne touche pas cette face, le bas de
 ##   cette case en pointillé.
+## - un charbon : ses pierres cachent le contour du sol, un liseré clair les cerne et un
+##   voile de la même couleur les éclaire (celles des voisins cachent le liseré ;
+##   ReliefMesh.coque).
 ## Le trait se devine au travers des herbes et du feuillage (seconde surface). Jamais
 ## la couleur seule : un trait plein, un pointillé, une surface peinte. Refait
 ## seulement quand l'une de ces choses change ; affichage seul.
@@ -19,11 +22,17 @@ const DOTTED := 1.0
 const WASH := 2.0
 ## Le repère se tient un cheveu devant ce qu'il borde (blocs).
 const LIFT := 0.004
+## Liseré et voile d'un charbon (blocs).
+const RIM := 0.028
+const VEIL := 0.004
+const VEIL_FORCE := 0.06
 ## Coins ronds d'une face, comme ceux d'un trait fait à la main.
 const CORNER := 0.09
 const CORNER_STEPS := 3
 
 static var _materials := {} # shader -> matière
+static var _rim: StandardMaterial3D
+static var _veil: StandardMaterial3D
 
 var _shown := [] # ce qu'il montre
 
@@ -42,6 +51,25 @@ static func material(shader := SHADER) -> ShaderMaterial:
 	return _materials[shader]
 
 
+## L'envers des pierres gonflées : leur bord seulement.
+static func rim_material() -> StandardMaterial3D:
+	if _rim == null:
+		_rim = StandardMaterial3D.new()
+		_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_rim.albedo_color = UiStyle.COAL_RIM
+		_rim.cull_mode = BaseMaterial3D.CULL_FRONT
+	return _rim
+
+
+static func veil_material() -> StandardMaterial3D:
+	if _veil == null:
+		_veil = StandardMaterial3D.new()
+		_veil.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_veil.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_veil.albedo_color = Color(UiStyle.COAL_RIM, VEIL_FORCE)
+	return _veil
+
+
 ## Montre le bloc `pos`, touché par sa face `side` (ReliefMesh.DIRS) : il se prend
 ## (`take`) ou non ; `place` : la case où ira le bloc tenu, ou null ; `ground` : le
 ## carré de sol montré où l'on vise un bloc naturel, ou null.
@@ -53,19 +81,23 @@ func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, grou
 	_shown = wanted
 	var lines := PackedVector3Array()
 	var wash := PackedVector3Array()
+	var rim := PackedVector3Array()
+	var veil := PackedVector3Array()
 	if ground != null:
 		var corner := Vector3i(ground.x0, 0, ground.z0)
 		lines = shifted(ground.contour(pos - corner, LIFT), corner - pos)
 		if place != null:
 			wash = shifted(_ground_wash(ground.morceaux(pos - corner)), corner - pos)
-	if lines.is_empty():
+		rim = shifted(ground.coque(pos - corner, RIM), corner - pos)
+		veil = shifted(ground.coque(pos - corner, VEIL), corner - pos)
+	if lines.is_empty() and rim.is_empty():
 		lines = face_outline(side)
 		wash = face_wash(side) if place != null else PackedVector3Array()
 	var cell := PackedVector3Array()
 	if place != null and Vector3i(place) - pos != side and ground == null:
 		cell = shifted(face_outline(Vector3i.DOWN), Vector3i(place) - pos)
 		wash = PackedVector3Array()
-	mesh = build(lines, take, wash, cell)
+	mesh = build(lines, take, wash, cell, rim, veil)
 	global_transform = Transform3D(Basis.IDENTITY, Vector3(pos))
 
 
@@ -84,8 +116,21 @@ static func side_of(pos: Vector3i, from: Variant, forward: Vector3) -> Vector3i:
 
 ## Maillage du repère, par rapport au bloc : `lines` deux points par trait, en
 ## pointillé si le bloc ne se prend pas ; `wash` trois points par triangle peint, le
-## bord d'abord (_fan) ; `cell` : la case d'à côté, toujours en pointillé.
-static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Array(), cell := PackedVector3Array()) -> ArrayMesh:
+## bord d'abord (_fan) ; `cell` : la case d'à côté, toujours en pointillé ; `rim` et
+## `veil` : les pierres d'un charbon, en triangles.
+static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Array(), cell := PackedVector3Array(),
+		rim := PackedVector3Array(), veil := PackedVector3Array()) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for stones: Array in [[rim, rim_material()], [veil, veil_material()]]:
+		if (stones[0] as PackedVector3Array).is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = stones[0]
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(out.get_surface_count() - 1, stones[1])
+	if lines.is_empty() and wash.is_empty() and cell.is_empty():
+		return out
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in wash.size():
@@ -95,12 +140,13 @@ static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Ar
 		st.add_vertex(wash[i])
 	_ribbons(st, lines, SOLID if take else DOTTED)
 	_ribbons(st, cell, DOTTED)
-	var out := st.commit()
-	out.surface_set_material(0, material())
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_ribbons(st, lines, SOLID if take else DOTTED)
 	st.commit(out)
-	out.surface_set_material(1, material(HIDDEN_SHADER))
+	out.surface_set_material(out.get_surface_count() - 1, material())
+	if not lines.is_empty():
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_ribbons(st, lines, SOLID if take else DOTTED)
+		st.commit(out)
+		out.surface_set_material(out.get_surface_count() - 1, material(HIDDEN_SHADER))
 	return out
 
 

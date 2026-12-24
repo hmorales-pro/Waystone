@@ -7,7 +7,8 @@ extends RefCounted
 ##
 ## On lit une colonne tous les WS.OFFERING_SCAN_STEP blocs, en carrés de plus en
 ## plus grands autour de la pierre ; là où la contrée donne la matière, on compte
-## ce qui se voit vraiment. Une matière « se trouve » à la distance où il y en a
+## ce qui se voit vraiment, et ce qu'une veine de charbon donne en la suivant depuis
+## ses pierres noires. Une matière « se trouve » à la distance où il y en a
 ## de quoi payer la plus grosse offrande.
 
 ## Tronc que donne au moins un arbre (blocs).
@@ -69,7 +70,7 @@ static func _ring(c: Vector2i, r: int) -> Array[Vector2i]:
 
 
 ## Ce que donne le carré `c` de OFFERING_SCAN_STEP de côté : {matière : [nombre de
-## blocs visibles, colonne où en trouver]}. La contrée se lit en son milieu.
+## blocs, colonne où l'on en voit]}. La contrée se lit en son milieu.
 func _square(c: Vector2i) -> Dictionary:
 	if _seen.has(c):
 		return _seen[c]

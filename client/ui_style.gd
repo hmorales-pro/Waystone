@@ -26,6 +26,7 @@ const PAPER_DEEP := Color("dfcca6")
 ## Papier des champs où l'on écrit.
 const FIELD := Color("fffaf0")
 const CREAM := Color("fff6e3")
+const COAL_RIM := Color("dbe6f7") # le liseré d'un charbon visé, plus froid que la craie
 const INK := Color("3b2a1d")
 const INK_SOFT := Color("6a523c")
 const WOOD := Color("b98f5e")
