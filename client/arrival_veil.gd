@@ -3,19 +3,19 @@ extends TextureRect
 ## Voile de l'arrivée : cache le pays tant qu'il n'est pas bâti autour du joueur
 ## (sinon la mer nue, des arbres dans le ciel), puis s'efface en fondu. Le monde
 ## se dessine dessous dès le début : la carte graphique prépare ses programmes à
-## ce moment-là. Affichage seulement (Hud, scenes/game.gd) ; jamais dans une
-## partie sans écran.
+## ce moment-là. Un petit rivage s'y peint à mesure que le pays arrive. Affichage
+## seulement (Hud, scenes/game.gd) ; jamais dans une partie sans écran.
 
 ## Le voile vient de se lever (il s'efface encore quelques instants).
 signal lifted
 
 ## Vrai tant qu'il cache le pays.
 var up := false
-## Part bâtie montrée par le trait (0 à 1), qui ne recule jamais.
+## Part bâtie, montrée par la peinture (0 à 1), qui ne recule jamais.
 var progress := 0.0
 var _calm := 0 # images d'affilée où tout est là
 var _since := 0.0 # secondes depuis que le sol porte le joueur
-var _bar: ProgressBar
+var _sketch: RegionSketch
 var _tween: Tween
 
 
@@ -34,17 +34,11 @@ func _init() -> void:
 	t.fill_to = Vector2.DOWN
 	texture = t
 	visible = false
-	_bar = ProgressBar.new()
-	_bar.show_percentage = false
-	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar.max_value = 1.0
-	_bar.step = 0.0
-	add_child(_bar)
-	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_bar.offset_left = -WS.ARRIVAL_BAR_SIZE.x / 2.0
-	_bar.offset_right = WS.ARRIVAL_BAR_SIZE.x / 2.0
-	_bar.offset_top = WS.ARRIVAL_BAR_DOWN
-	_bar.offset_bottom = WS.ARRIVAL_BAR_DOWN + WS.ARRIVAL_BAR_SIZE.y
+	_sketch = RegionSketch.create(RegionSketch.ARRIVAL, WS.ARRIVAL_SKETCH_SIZE)
+	add_child(_sketch)
+	_sketch.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_sketch.offset_top -= WS.ARRIVAL_SKETCH_UP
+	_sketch.offset_bottom -= WS.ARRIVAL_SKETCH_UP
 
 
 ## Faux sans écran (tests, serveur) : le voile ne se met jamais tout seul.
@@ -59,7 +53,7 @@ func raise() -> void:
 	progress = 0.0
 	_calm = 0
 	_since = 0.0
-	_bar.value = 0.0
+	_sketch.drawn = 0.0
 	modulate.a = 1.0
 	visible = true
 
@@ -85,7 +79,7 @@ func follow(delta: float, landed: bool, built: float, ready: bool) -> void:
 	if not up:
 		return
 	progress = maxf(progress, minf(built, 1.0 if ready else 0.95))
-	_bar.value = progress
+	_sketch.drawn = progress
 	if not landed:
 		_calm = 0
 		return

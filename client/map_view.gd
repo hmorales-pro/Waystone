@@ -1,7 +1,7 @@
 class_name MapView
 extends Control
-## Carte simple du monde (touche M) : le relief vu du dessus, calculé à partir
-## de la seed (pas des blocs modifiés), avec les bases (zone et nom), le joueur
+## Carte du monde (touche M) : le pays vu du dessus, calculé à partir de la seed
+## (pas des blocs modifiés) et montré à l'aquarelle (map_wash.gdshader), avec les bases (zone et nom), le joueur
 ## et les autres joueurs. Jalon 9 : les pierres de chemin, d'après la liste
 ## reçue du serveur (waystone_layer : début d'un filon, zone floue d'une pierre,
 ## traits des rochers notés, losanges des pierres trouvées, vides ou pleins, étoile de la Pierre-Mère),
@@ -9,7 +9,7 @@ extends Control
 ## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
 ## seulement, effacée quand on y revient : scenes/game.gd).
 
-const BASE_OWN_COLOR := Color("f2c14e")
+const BASE_OWN_COLOR := UiStyle.OCHRE
 const BASE_GUEST_COLOR := Color("7bd389")
 const BASE_OTHER_COLOR := UiStyle.CREAM
 const PLAYER_COLOR := Color("e63946")
@@ -17,6 +17,8 @@ const OTHER_PLAYER_COLOR := Color("4cc9f0")
 const DEEP_WATER_COLOR := Color("2c5d86")
 const SHALLOW_WATER_COLOR := Color("63b4bd")
 const MARKER_SIZE := 7.0
+## Le totem d'une base (px).
+const BASE_ICON := 24.0
 ## Longueur de la flèche du joueur (fois MARKER_SIZE).
 const PLAYER_ARROW_SCALE := 1.9
 ## Forme de la flèche (fractions de sa longueur devant le joueur) : demi-largeur
@@ -34,7 +36,14 @@ const SIDE_GAP := 8.0
 const SIDE_LINE := 24.0
 const TITLE_SIZE := 27
 const TITLE_STROKE := Vector2(130.0, 8.0)
-## Légende des biomes et des pierres, au bas de la colonne (px).
+## Rose des vents, au bas de la colonne : son rayon, sa place depuis le coin de la
+## carte, et l'écart à la légende sans lequel on s'en passe (px).
+const ROSE_RADIUS := 34.0
+const ROSE_AT := Vector2(74.0, -64.0)
+const ROSE_ROOM := 66.0
+## Part de papier dans les couleurs du sol (map_wash.gdshader), légende comprise.
+const WASH := 0.2
+## Légende des biomes et des pierres, sous le titre (px).
 const LEGEND_SWATCH := 14.0
 const LEGEND_LINE := 23.0
 const LEGEND_MARGIN := 10.0
@@ -58,9 +67,8 @@ const STONE_INK := UiStyle.INK
 const STONE_HALO := Color(UiStyle.CREAM, 0.85)
 const STONE_HOLLOW := Color(UiStyle.CREAM, 0.35)
 const ZONE_COLOR := UiStyle.CREAM
-## Cercle autour de l'étoile de la Pierre-Mère (part de son rayon) : elle se
-## dessine par-dessus le joueur et les pseudos (elle est près de l'arrivée,
-## là où l'on est au début) et reste reconnaissable.
+## Cercle autour de l'étoile de la Pierre-Mère (part de son rayon) : le joueur, au
+## début, est dessus ; elle dépasse autour de sa flèche et reste reconnaissable.
 const MOTHER_RING_SCALE := 1.3
 ## Nom d'une pierre survolée : écart au symbole, marge intérieure, fond et
 ## liseré (lisible sur le relief), marge au bord de la carte.
@@ -108,8 +116,11 @@ var _open_mouse := Vector2.INF
 
 var _texture: ImageTexture
 var _tooltip_style := UiStyle.slip(TOOLTIP_PADDING)
-var _sheet := UiStyle.sheet()
+var _sheet := UiStyle.sheet(UiStyle.PANEL_MARGIN, true)
 var _stroke: UiStroke
+## Le pays, derrière ce que la carte dessine elle-même, et la feuille dessous.
+var _wash: TextureRect
+var _back: Control
 var _task_id := -1
 var _image: Image
 
@@ -119,6 +130,22 @@ func _ready() -> void:
 	_stroke = UiStroke.create(TITLE_STROKE.x)
 	_stroke.size = TITLE_STROKE
 	add_child(_stroke)
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_back = Control.new()
+	_back.draw.connect(_draw_sheet)
+	_wash = TextureRect.new()
+	_wash.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://client/map_wash.gdshader")
+	for colors: Array in [["paper", UiStyle.PAPER], ["ink", UiStyle.INK], ["shallow", SHALLOW_WATER_COLOR], ["deep", DEEP_WATER_COLOR]]:
+		paint.set_shader_parameter(colors[0], colors[1])
+	paint.set_shader_parameter("wash", WASH)
+	_wash.material = paint
+	for behind: Control in [_back, _wash]:
+		behind.show_behind_parent = true
+		behind.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(behind)
+	_back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visibility_changed.connect(func() -> void:
@@ -145,6 +172,7 @@ func _poll_task() -> void:
 	_task_id = -1
 	if _image != null:
 		_texture = ImageTexture.create_from_image(_image)
+		_wash.texture = _texture
 		_image = null
 
 
@@ -156,10 +184,11 @@ func _exit_tree() -> void:
 
 ## Image du relief : un pixel pour WS.MAP_SCALE × WS.MAP_SCALE blocs. Couleur
 ## du bloc de surface teintée par le biome, ombrée selon la pente ; l'eau fonce
-## avec la profondeur. N'utilise que la seed (appelable depuis un thread).
+## avec la profondeur. Alpha : la hauteur, 0,5 et plus pour la terre, moins sous la
+## mer. N'utilise que la seed (appelable depuis un thread).
 static func build_image(shape: WorldShape) -> Image:
 	var n := WS.WORLD_SIZE / WS.MAP_SCALE
-	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
 	for z in n:
 		var west := shape.surface_height(0, z * WS.MAP_SCALE)
 		for x in n:
@@ -169,10 +198,12 @@ static func build_image(shape: WorldShape) -> Image:
 			if h < WS.SEA_LEVEL:
 				var depth := clampf(float(WS.SEA_LEVEL - h) / float(WS.SEA_LEVEL - WS.OCEAN_FLOOR), 0.0, 1.0)
 				c = SHALLOW_WATER_COLOR.lerp(DEEP_WATER_COLOR, sqrt(depth))
+				c.a = 0.49 * (1.0 - depth)
 			else:
 				c = land_color(col.y, col.z)
 				c = c.lightened(clampf((h - west) * WS.MAP_RELIEF_SHADING, 0.0, 0.5)) if h >= west \
 					else c.darkened(clampf((west - h) * WS.MAP_RELIEF_SHADING, 0.0, 0.5))
+				c.a = 0.51 + 0.49 * clampf(float(h - WS.SEA_LEVEL) / WS.SEA_LEVEL, 0.0, 1.0)
 			img.set_pixel(x, z, c)
 			west = h
 	return img
@@ -296,18 +327,24 @@ func world_to_screen(x: float, z: float) -> Vector2:
 	return r.position + Vector2(x, z) / float(WS.WORLD_SIZE) * r.size
 
 
+## Le pays assombri derrière, et la feuille.
+func _draw_sheet() -> void:
+	var r := map_rect()
+	_back.draw_rect(Rect2(Vector2.ZERO, size), UiStyle.DUSK)
+	_back.draw_style_box(_sheet, Rect2(r.position, r.size + Vector2(SIDE_WIDTH if has_column() else 0.0, 0.0)).grow(SHEET_MARGIN))
+
+
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), UiStyle.DUSK)
 	var r := map_rect()
 	var font := UiStyle.bold()
-	draw_style_box(_sheet, Rect2(r.position, r.size + Vector2(SIDE_WIDTH if has_column() else 0.0, 0.0)).grow(SHEET_MARGIN))
+	_back.queue_redraw()
+	_wash.position = r.position
+	_wash.size = r.size
 	_draw_title(r)
 	if _texture == null:
 		draw_string(font, Vector2(r.position.x, r.get_center().y), "Carte en préparation…", HORIZONTAL_ALIGNMENT_CENTER, r.size.x,
 			UiStyle.HEADING, UiStyle.INK_SOFT)
 		return
-	draw_texture_rect(_texture, r, false)
-	draw_rect(r, UiStyle.WOOD, false, 1.0)
 	if not has_column():
 		_draw_slip(font, r.position + Vector2.ONE * LEGEND_MARGIN, KeyLabels.fill(TITLE))
 	var ws := _waystones()
@@ -316,6 +353,12 @@ func _draw() -> void:
 		return
 	var layer := waystone_layer(ws)
 	_draw_waystones(layer, 0)
+	# La Pierre-Mère d'abord : elle est à quelques blocs de l'arrivée, là où l'on se
+	# trouve au début et où l'on bâtit souvent. Les bases, les joueurs et la flèche
+	# passent devant elle (on se cherche d'abord soi-même ; son cercle dépasse), et un
+	# rocher noté devant la flèche : on le note debout à côté, elle le cachait.
+	_draw_waystones(layer, 1)
+	var stars := _mother_places(layer)
 	var home_id: int = home_base_getter.call() if home_base_getter.is_valid() else 0
 	for id: int in player.bases:
 		var base: Dictionary = player.bases[id]
@@ -327,20 +370,16 @@ func _draw() -> void:
 		draw_rect(Rect2(a, b - a), color, false, ZONE_LINE_WIDTH)
 		var t: Vector3i = base["totem"]
 		var p := world_to_screen(t.x + 0.5, t.z + 0.5)
-		draw_circle(p, MARKER_SIZE * 0.6, color)
-		var text: String = base["name"] + (" (réapparition)" if id == home_id else "")
-		_draw_label(font, p + Vector2(MARKER_SIZE, -MARKER_SIZE), text, color)
+		draw_texture_rect(BlockIcons.icon(Blocks.TOTEM), Rect2(p - Vector2.ONE * BASE_ICON / 2.0, Vector2.ONE * BASE_ICON), false)
+		var text: String = base["name"] + (" (chez toi)" if id == home_id else "")
+		_draw_label_near(font, p, text, stars, r)
 	for peer_id: int in remote_players:
 		var rp := remote_players[peer_id] as RemotePlayer
 		if rp != null and is_instance_valid(rp):
 			var q := world_to_screen(rp.position.x, rp.position.z)
+			draw_circle(q, MARKER_SIZE * 0.7 + 1.5, UiStyle.OUTLINE)
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
-			_draw_label(font, q + Vector2(MARKER_SIZE, MARKER_SIZE), rp.nickname, OTHER_PLAYER_COLOR)
-	# La Pierre-Mère par-dessus les pseudos : elle est à quelques blocs de
-	# l'arrivée, là où l'on se trouve au début. La flèche passe devant elle (on se
-	# cherche d'abord soi-même ; son cercle dépasse), et un rocher noté devant la
-	# flèche : on le note debout à côté, elle le cachait.
-	_draw_waystones(layer, 1)
+			_draw_label_near(font, q, rp.nickname, stars, r)
 	_draw_player_arrow(world_to_screen(player.global_position.x, player.global_position.z), player.rotation.y)
 	_draw_waystones(layer, 2)
 	# Le repère passe devant elle : on s'évanouit souvent près de l'arrivée, et
@@ -351,7 +390,7 @@ func _draw() -> void:
 		draw_faint_mark(self, at, FAINT_MARK_SIZE)
 		var text_size := font.get_string_size(FAINT_MARK_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
 		var box := faint_label_rect(at, text_size, _faint_obstacles(layer), r)
-		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT, UiStyle.CREAM)
+		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT)
 	# Nom de la pierre survolée, par-dessus tout le reste, sur un fond, gardé
 	# dans le cadre de la carte (retourné à gauche ou vers le haut au bord).
 	var hovered := hovered_entry(layer)
@@ -383,12 +422,23 @@ static func draw_faint_mark(canvas: CanvasItem, at: Vector2, r: float) -> void:
 ## son cercle, la flèche du joueur (x, y et rayon, à l'écran).
 func _faint_obstacles(layer: Array[Dictionary]) -> Array[Vector3]:
 	var at := world_to_screen(player.global_position.x, player.global_position.z)
-	var out: Array[Vector3] = [Vector3(at.x, at.y, MARKER_SIZE * PLAYER_ARROW_SCALE)]
+	return [Vector3(at.x, at.y, MARKER_SIZE * PLAYER_ARROW_SCALE)] + _mother_places(layer)
+
+
+## L'étoile de la Pierre-Mère et son cercle, à l'écran (x, y, rayon).
+func _mother_places(layer: Array[Dictionary]) -> Array[Vector3]:
+	var out: Array[Vector3] = []
 	for e in layer:
 		if str(e["kind"]).begins_with(LAYER_MOTHER):
-			at = world_to_screen(e["x"], e["z"])
+			var at := world_to_screen(e["x"], e["z"])
 			out.append(Vector3(at.x, at.y, WS.MAP_MOTHER_RADIUS * MOTHER_RING_SCALE + WS.MAP_STONE_LINE * 1.5))
 	return out
+
+
+## Un nom à côté de ce qui est en `at`, là où il ne couvre aucun des `obstacles`.
+func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Vector3], frame: Rect2) -> void:
+	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
+	_draw_label(font, faint_label_rect(at, text_size, obstacles, frame).position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), text)
 
 
 ## Cadre (écran) du texte du repère posé en `at`, de taille `text_size` : à
@@ -437,14 +487,16 @@ static func tooltip_rect(at: Vector2, radius: float, text_size: Vector2, frame: 
 
 
 ## Légende biome → ressource, puis les symboles des pierres (`stones`).
-## Elle se place au bas de la colonne de droite pour ne cacher ni la terre ni
-## les repères ; si l'écran est trop étroit, elle passe en bas à droite de la
-## carte, sur son papier.
+## Elle se place dans la colonne de droite, sous le titre, pour ne cacher ni la terre
+## ni les repères, et la rose des vents au-dessous ; si l'écran est trop étroit, elle
+## passe en bas à droite de la carte, sur son papier.
 func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 	var entries := legend_entries(stones)
 	var box := legend_rect(font, r, entries)
 	if box.intersects(r):
 		draw_style_box(_tooltip_style, box)
+	elif r.end.y + ROSE_AT.y - ROSE_RADIUS >= box.end.y + ROSE_ROOM - ROSE_RADIUS:
+		_draw_rose(Vector2(r.end.x, r.end.y) + ROSE_AT)
 	var y := box.position.y + LEGEND_MARGIN + LEGEND_SWATCH
 	for e in entries:
 		var at := Vector2(box.position.x + LEGEND_MARGIN, y)
@@ -456,14 +508,30 @@ func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 				symbol_scale /= MOTHER_RING_SCALE
 			# Les cercles, clairs, se lisent comme sur la carte : sur le vert.
 			if e["symbol"] in [LAYER_ZONE, LAYER_VEIN_ZONE]:
-				draw_style_box(UiStyle.box(Biomes.get_map_color(Biomes.FOREST), 4), sw.grow(1.0))
+				RegionSketch.blot(self, sw.get_center(), LEGEND_SWATCH * 0.72, Biomes.get_map_color(Biomes.FOREST).lerp(UiStyle.PAPER, WASH))
 			_draw_symbol(e["symbol"], sw.get_center(), LEGEND_SWATCH * symbol_scale)
 		elif e.has("color"):
-			draw_rect(sw, e["color"])
-			draw_rect(sw, UiStyle.INK, false, 1.0)
+			RegionSketch.blot(self, sw.get_center(), LEGEND_SWATCH * 0.62, (e["color"] as Color).lerp(UiStyle.PAPER, WASH))
 		draw_string(font, at + Vector2(LEGEND_SWATCH + LEGEND_TEXT_GAP, 0), e["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE,
 			UiStyle.INK)
 		y += LEGEND_LINE
+
+
+## La rose des vents : quatre branches à l'encre, le nord en haut (-Z).
+func _draw_rose(at: Vector2) -> void:
+	draw_arc(at, ROSE_RADIUS * 0.62, 0.0, TAU, 40, Color(UiStyle.INK_SOFT, 0.5), 1.2, true)
+	for i in 8:
+		var long := ROSE_RADIUS if i % 2 == 0 else ROSE_RADIUS * 0.5
+		var a := TAU * i / 8.0 - PI / 2.0
+		var tip := at + Vector2.from_angle(a) * long
+		for s: float in [-1.0, 1.0]:
+			var side := at + Vector2.from_angle(a + s * PI / 4.0) * ROSE_RADIUS * (0.20 if i % 2 == 0 else 0.13)
+			var half := PackedVector2Array([at, tip, side])
+			draw_colored_polygon(half, UiStyle.INK_SOFT if s > 0.0 else UiStyle.PAPER)
+			draw_polyline(PackedVector2Array([tip, side, at]), UiStyle.INK_SOFT, 1.0, true)
+	var font := UiStyle.title_font()
+	var width := font.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, UiStyle.SMALL).x
+	draw_string(font, at + Vector2(-width / 2.0, -ROSE_RADIUS - 5.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, UiStyle.SMALL, UiStyle.INK)
 
 
 ## Pierres reçues (celles du joueur local : Player.waystones), null sans.
@@ -471,9 +539,8 @@ func _waystones() -> Waystones:
 	return player.waystones if player != null and is_instance_valid(player) else null
 
 
-## Rang où se dessine un symbole (waystone_layer) : 0, les zones et les losanges,
-## sous les bases et les joueurs ; 1, l'étoile de la Pierre-Mère, sous la flèche du
-## joueur ; 2, les rochers notés, par-dessus tout cela.
+## Rang où se dessine un symbole (waystone_layer) : 0, les zones et les losanges ; 1,
+## l'étoile de la Pierre-Mère, sous les bases et la flèche du joueur ; 2, les rochers notés, par-dessus tout cela.
 static func layer_rank(kind: String) -> int:
 	return 2 if kind == LAYER_VEIN else int(kind.begins_with(LAYER_MOTHER))
 
@@ -562,16 +629,22 @@ func hovered_entry(layer: Array[Dictionary]) -> Dictionary:
 	return best
 
 
-## Rectangle (écran) occupé par la légende : collé au bas de la carte, à sa
-## droite s'il y a la place, sinon dans son coin bas droit.
+## Rectangle (écran) occupé par la légende : à droite de la carte, sous le titre,
+## s'il y a la place, sinon dans son coin bas droit.
 func legend_rect(font: Font, r: Rect2, entries: Array[Dictionary]) -> Rect2:
 	var text_w := 0.0
 	for e in entries:
 		text_w = maxf(text_w, font.get_string_size(e["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE).x)
 	var w := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_TEXT_GAP + text_w
 	var h := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_LINE * (entries.size() - 1)
-	var x := r.end.x + SIDE_GAP if has_column() else r.end.x - w
-	return Rect2(x, r.end.y - h, w, h)
+	if has_column():
+		return Rect2(r.end.x + SIDE_GAP, r.position.y + _title_height(), w, h)
+	return Rect2(r.end - Vector2(w, h), Vector2(w, h))
+
+
+## Ce que prennent le titre et les touches, en haut de la colonne (px).
+func _title_height() -> float:
+	return UiStyle.title_font().get_height(TITLE_SIZE) + TITLE_STROKE.y + SIDE_LINE * (TITLE.count(" — ") + 0.7)
 
 
 ## En haut de la colonne : le titre et son coup de pinceau, puis une ligne par
@@ -600,9 +673,10 @@ func _draw_slip(font: Font, at: Vector2, text: String) -> void:
 		LABEL_FONT_SIZE, UiStyle.INK)
 
 
-func _draw_label(font: Font, at: Vector2, text: String, color: Color) -> void:
-	draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, LABEL_OUTLINE, UiStyle.OUTLINE)
-	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, color)
+## Un nom écrit sur la carte, à l'encre, cerné de papier.
+func _draw_label(font: Font, at: Vector2, text: String) -> void:
+	draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, LABEL_OUTLINE, UiStyle.PAPER)
+	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, UiStyle.INK)
 
 
 ## Flèche dans la direction du regard (yaw 0 = vers -Z, le haut de la carte).

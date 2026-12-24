@@ -2,8 +2,7 @@ class_name JournalMark
 extends Control
 ## Petits dessins du carnet de route à l'écran (jalon 8), faits à la main
 ## dans _draw (aucune image) :
-## - COLOR_SQUARE : carré de la couleur d'une contrée sur la carte, bordé
-##   d'encre ;
+## - COLOR_BLOT : tache d'aquarelle de la couleur d'une contrée sur la carte ;
 ## - PENCIL_SQUARE : carré en pointillés au crayon (page encore vide) ;
 ## - STAMP : tampon rond d'une étape franchie, à l'encre, double cercle et
 ##   jour au milieu ;
@@ -14,7 +13,7 @@ extends Control
 ## Une étape franchie se distingue d'une autre par la forme (trait plein,
 ## jour écrit), pas seulement par la couleur.
 
-enum Kind { COLOR_SQUARE, PENCIL_SQUARE, STAMP, STAMP_EMPTY, DIAMOND, DIAMOND_LIT, STAR, STAR_LIT, SPIRAL }
+enum Kind { COLOR_BLOT, PENCIL_SQUARE, STAMP, STAMP_EMPTY, DIAMOND, DIAMOND_LIT, STAR, STAR_LIT, SPIRAL }
 
 ## Pointillés : longueur d'un trait et d'un blanc (px), épaisseur.
 const DASH := 3.0
@@ -33,13 +32,13 @@ const CIRCLE_DASHES := 18
 const STONE_MARK_SCALE := 0.82
 const STONE_LIT_SCALE := 0.62
 
-var kind := Kind.COLOR_SQUARE
-var color := Color.WHITE
+var kind := Kind.COLOR_BLOT
+var color := UiStyle.CREAM
 ## Jour écrit dans le tampon (0 : aucun).
 var day := 0
 
 
-static func create(p_kind: Kind, side: float, p_color: Color = Color.WHITE, p_day: int = 0) -> JournalMark:
+static func create(p_kind: Kind, side: float, p_color: Color = UiStyle.CREAM, p_day: int = 0) -> JournalMark:
 	var m := JournalMark.new()
 	m.kind = p_kind
 	m.color = p_color
@@ -54,10 +53,8 @@ func _draw() -> void:
 	var side := minf(size.x, size.y)
 	var r := Rect2((size - Vector2(side, side)) / 2.0, Vector2(side, side))
 	match kind:
-		Kind.COLOR_SQUARE:
-			var inner := r.grow(-side * 0.12)
-			draw_rect(inner, color)
-			draw_rect(inner, UiStyle.INK, false, LINE_WIDTH)
+		Kind.COLOR_BLOT:
+			RegionSketch.blot(self, r.get_center(), side * 0.36, color)
 		Kind.PENCIL_SQUARE:
 			_dashed_rect(r.grow(-side * 0.14), UiStyle.INK_SOFT)
 		Kind.STAMP:

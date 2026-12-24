@@ -136,6 +136,8 @@ const ROW_GAP := 2
 const ROW_PADDING := 4
 const ROW_ICON := 26.0
 const DETAIL_ICON := 48.0
+## Le paysage d'une contrée, en tête de sa page (px ; toute la largeur).
+const REGION_DRAWING := 178.0
 ## Dessin d'une bête sur sa page (au plus AnimalIcons.SIDE : jamais agrandi).
 const BEAST_DRAWING := 112.0
 const STAMP_SIDE := 40.0
@@ -987,12 +989,12 @@ static func entry_hint(e: Dictionary) -> String:
 	return KeyLabels.fill(h if h is String else hint_text(e["cat"], e["key"]))
 
 
-## Icône d'une entrée notée : carré de couleur (contrée), icône du bloc ou de
+## Icône d'une entrée notée : tache de couleur (contrée), icône du bloc ou de
 ## l'objet (matière, recette, geste), dessin (bête), losange (pierre de chemin,
 ## plein si elle est rallumée), étoile (Pierre-Mère), spirale (fragment).
 func _icon(cat: String, key: String, side: float) -> Control:
 	if cat == Journal.CONTREES:
-		return JournalMark.create(JournalMark.Kind.COLOR_SQUARE, side, region_color(key))
+		return JournalMark.create(JournalMark.Kind.COLOR_BLOT, side, region_color(key))
 	if cat == Journal.FRAGMENTS:
 		return JournalMark.create(JournalMark.Kind.SPIRAL, side)
 	if cat == Journal.BETES:
@@ -1039,7 +1041,10 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 		return
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", PARAGRAPH_GAP)
-	head.add_child(_icon(cat, key, BEAST_DRAWING if cat == Journal.BETES else DETAIL_ICON))
+	if cat == Journal.CONTREES and RegionSketch.has(key):
+		_detail.add_child(RegionSketch.create(key, Vector2(0.0, REGION_DRAWING)))
+	else:
+		head.add_child(_icon(cat, key, BEAST_DRAWING if cat == Journal.BETES else DETAIL_ICON))
 	var title := _label(entry_name(cat, key, waystones), DETAIL_TITLE_FONT_SIZE, _ink(), UiStyle.title_font())
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1484,10 +1489,7 @@ func _draw() -> void:
 	if _book.size.x <= 0.0:
 		return
 	var cover: Color = WS.AVATAR_PALETTE[COVER_COLOR_KEY]
-	var cover_box := UiStyle.sheet()
-	cover_box.bg_color = cover
-	cover_box.set_corner_radius_all(COVER_RADIUS)
-	draw_style_box(cover_box, _book)
+	draw_style_box(UiStyle.cover(cover, COVER_RADIUS), _book)
 	var pages := _book.grow(-COVER_BORDER)
 	var paper := _paper()
 	draw_rect(pages, paper)
