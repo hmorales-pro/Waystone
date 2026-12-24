@@ -2154,14 +2154,15 @@ func _run_raft_host() -> void:
 			server._set_raft_block(r, Vector3i(x, y, 0), Blocks.PLANKS)
 	server._set_raft_block(r, Vector3i(-1, 0, 1), Blocks.PLANKS)
 	server._set_raft_block(r, Vector3i(-1, 1, 1), Blocks.BUNK)
-	_log("le radeau est une cabane de %d blocs" % r.shape.cells.size())
+	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
+	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
 	_log(CLIENT_AWAITED)
 	var guest := await _guest_aboard(r)
 	if guest == null:
 		return _fail("le client n'est pas monté à bord")
 	_log("le client est à bord, en %s" % guest.raft_local)
 	# En route : on relève où l'hôte voit son passager, dans le repère du radeau.
-	r.max_speed = RIDE_SPEED
+	r.max_speed = RIDE_SPEED - Wind.sail_boost(1, Wind.favor(server.vehicles.wind, r.yaw))
 	var raft: Raft = _game.rafts[r.id]
 	var seen: Array = []
 	var start := r.position
@@ -2179,6 +2180,10 @@ func _run_raft_host() -> void:
 	if r.speed < RIDE_SPEED - 0.5 or gap[1] < 20 or gap[0] > RIDE_GAP or not ride["jumped"] or ride["walked"] < 1.0:
 		return _fail("passager : vu à %.2f bloc(s) près sur %d places (vitesse %.1f, marché %.1f, sauté %s)"
 			% [gap[0], gap[1], r.speed, ride["walked"], ride["jumped"]])
+	# Le serveur n'a rien dit du vent : le passager trouve le même.
+	var apart := absf(server.vehicles.wind.angle_to(Vector2(ride["wind"][0], ride["wind"][1])))
+	if not ride["sail"] or apart > 0.05:
+		return _fail("voile : gonflée chez le passager %s, vents à %.3f rad l'un de l'autre" % [ride["sail"], apart])
 	_log("à %.0f blocs/s, le passager marche et saute ; l'hôte le voit à %.2f bloc près (%d places)" % [r.speed, gap[0], gap[1]])
 	# Il part sans descendre ; le radeau continue.
 	t0 = Time.get_ticks_msec()
@@ -2316,7 +2321,9 @@ func _run_raft_client() -> void:
 	for i in 60:
 		await _with_other()
 		await physics_frame
-	_tell(RIDE_FILE, {"places": places, "jumped": jumped, "walked": walked})
+	var wind: Vector2 = _game.wind()
+	_tell(RIDE_FILE, {"places": places, "jumped": jumped, "walked": walked, "wind": [wind.x, wind.y],
+		"sail": raft.has_sails() and raft.pace == Raft.Pace.SAIL and raft._sail_state[0] >= WS.SAIL_FULL_LEAST - 0.05})
 	_log("promenade à bord : %.1f blocs marchés, %s" % [walked, "sauté" if jumped else "pas sauté"])
 	for i in 30:
 		await physics_frame

@@ -15,7 +15,7 @@ enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE,
 
 ## Blocs dessinés ici ; leur cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
-	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH, Blocks.BUNK]
+	Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WORKBENCH, Blocks.BUNK, Blocks.SAIL]
 ## Blocs pleins qui cachent la face d'un voisin.
 const PLEINS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE]
 ## Colonnes lues autour du carré (angles, toits, lumière derrière une vitre).
@@ -34,6 +34,7 @@ const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
 const COUVERTURE := Color("b9604a") # la couchette : laine teinte, ses bandes, le drap
 const BANDES := Color("ecc98f")
 const DRAP := Color("f3e7cf")
+const CORDE := Color("cdb78c")
 
 ## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
 ## (par bloc), épaisseur, part couverte, ourlet qui retombe sur la rive.
@@ -100,6 +101,8 @@ func _bloc(c: Vector3i, id: int) -> void:
 			_etabli(c)
 		Blocks.BUNK:
 			_couchette(c)
+		Blocks.SAIL:
+			_pied_de_mat(c)
 		_:
 			_plein(c, id)
 
@@ -844,6 +847,44 @@ func _couchette(c: Vector3i) -> void:
 		var milieu := Vector3(long) * 0.23 + Vector3(0.5 * absi(devant.x), 0.905, 0.5 * absi(devant.z))
 		var r := Vector3(0.13, 0.095, 0.34) if axe == 0 else Vector3(0.34, 0.095, 0.13)
 		_caillou(o + milieu, r, 0.0, laine.call(DRAP.lightened(0.3)), Genre.LAINE)
+
+
+## Pied du mât d'une voile (le mât et la toile : VoileMesh) : un râtelier de bois
+## autour, ses cabillots, et la corde lovée qui y pend.
+func _pied_de_mat(c: Vector3i) -> void:
+	var o := Vector3(c) + Vector3(0.5, 0.0, 0.5)
+	var pied := _appui(c) - c.y
+	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
+	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
+	var corde := Color(CORDE.srgb_to_linear(), 0.0)
+	_cylindre(o + Vector3.UP * pied, o + Vector3.UP, 0.115, 0.088, 8, bois, Genre.POUTRE)
+	_boite(o + Vector3(-0.21, pied, -0.21), o + Vector3(0.21, 0.13, 0.21), 0, bois.darkened(0.1), Genre.POUTRE)
+	for x: float in [-1.0, 1.0]:
+		for z: float in [-1.0, 1.0]:
+			var p := o + Vector3(x * 0.38, 0.0, z * 0.38)
+			_boite(p + Vector3(-0.055, pied, -0.055), p + Vector3(0.055, 0.80, 0.055), 1, bois, Genre.POUTRE)
+			_boite(p + Vector3(-0.07, 0.80, -0.07), p + Vector3(0.07, 0.845, 0.07), 0, clair, Genre.POUTRE)
+	for cote in 4:
+		var d := Vector3(COTES[cote])
+		var long := Vector3(absf(d.z), 0.0, absf(d.x))
+		var m := o + d * 0.38
+		var demi := long * 0.33 + d.abs() * 0.05
+		_boite(m - demi + Vector3.UP * 0.60, m + demi + Vector3.UP * 0.70, 0 if long.x > 0.0 else 2, clair, Genre.POUTRE)
+		for i: int in [-1, 0, 1]:
+			var q := m + long * 0.20 * i
+			_cylindre(q + Vector3.UP * 0.52, q + Vector3.UP * 0.82, 0.017, 0.026, 5, bois.lightened(0.05), Genre.POUTRE)
+			if (i + cote) % 2 == 0:
+				_corde_lovee(q + d * 0.075 + Vector3.UP * 0.45, long, 0.075 + 0.012 * cote, 0.19, corde)
+
+
+## Une corde lovée qui pend, à plat dans le plan de `long` et de la verticale.
+func _corde_lovee(o: Vector3, long: Vector3, large: float, haut: float, k: Color) -> void:
+	const TOUR := 9
+	for i in TOUR:
+		var a := TAU * i / TOUR
+		var b := TAU * (i + 1) / TOUR
+		_cylindre(o + long * sin(a) * large + Vector3.UP * cos(a) * haut, o + long * sin(b) * large + Vector3.UP * cos(b) * haut,
+			0.024, 0.024, 4, k, Genre.LAINE)
 
 
 ## Pierre ronde du foyer (ou oreiller).

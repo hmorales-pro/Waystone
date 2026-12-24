@@ -9,11 +9,19 @@ extends MobileStructure
 ## le joueur). Les fonctions statiques prennent la forme du radeau ; sans elle,
 ## celle d'origine.
 
+## Comment il avance (état reçu du serveur) : arrêté, à la rame, à la voile.
+enum Pace { REST, ROW, SAIL }
+
 var raft_id := 0
 var owner_name := ""
 ## Joueur à la barre (peer id), 0 si personne.
 var driver_peer := 0
+var pace := Pace.REST
 var shape: RaftShape
+var _sails: Array[Node] = [] # MeshInstance3D, un par voile (VoileMesh)
+## Ce que le vent leur fait, à cet instant (réglages de voile.gdshaderinc) : gonflée,
+## tournée, tremblante, et le vent dans le repère du radeau. Vide : pas encore.
+var _sail_state: Array = []
 
 
 func setup(p_id: int, p_owner_name: String) -> void:
@@ -26,6 +34,52 @@ func setup(p_id: int, p_owner_name: String) -> void:
 func set_structure(p_structure: BlockStructure, p_revision := 0) -> void:
 	shape = RaftShape.of(p_structure.get_blocks())
 	super(p_structure, p_revision)
+
+
+## Les blocs, et les voiles dressées au-dessus de leurs pieds de mât.
+func _show(drawing: BlockStructure.Drawing) -> void:
+	super(drawing)
+	var sails: Array[Node] = []
+	for cell in shape.sail_cells:
+		var sail := MeshInstance3D.new()
+		sail.mesh = VoileMesh.maillage(VoileMesh.largeurs(shape.cells, cell))
+		sail.material_override = VisualSettings.allure().matiere_voile()
+		sail.position = Vector3(cell) + Vector3(0.5, 0.0, 0.5) + cell_offset()
+		sails.append(sail)
+	_replace(_sails, sails)
+	_set_sails()
+
+
+func has_sails() -> bool:
+	return not _sails.is_empty()
+
+
+## Le vent prend les voiles (affichage seul) : pleines quand le barreur va de l'avant,
+## surtout s'il l'a dans le dos ; lâches sinon. Les vergues s'orientent vers lui.
+func blow(wind: Vector2, delta: float) -> void:
+	var c := Wind.favor(wind, global_rotation.y)
+	var along := wind.normalized().rotated(global_rotation.y) # repère du radeau (x, z)
+	var full := WS.SAIL_FULL_LEAST + (1.0 - WS.SAIL_FULL_LEAST) * maxf(c, 0.0) if pace == Pace.SAIL else WS.SAIL_SLACK
+	var shiver := (0.22 if pace == Pace.SAIL else 0.45) * wind.length() * (1.5 - 0.5 * c)
+	var brace := -clampf(atan2(along.x, -along.y) * 0.5, -WS.SAIL_BRACE_MAX, WS.SAIL_BRACE_MAX)
+	var want := [full, brace, shiver, along]
+	if _sail_state.is_empty():
+		_sail_state = want
+	else:
+		var part := 1.0 - exp(-delta / WS.SAIL_FILL_SECONDS)
+		for i in want.size():
+			_sail_state[i] = lerp(_sail_state[i], want[i], part)
+	_set_sails()
+
+
+func _set_sails() -> void:
+	if _sail_state.is_empty():
+		return
+	for sail: MeshInstance3D in _sails:
+		sail.set_instance_shader_parameter("gonfle", _sail_state[0])
+		sail.set_instance_shader_parameter("brasse", _sail_state[1])
+		sail.set_instance_shader_parameter("fremit", _sail_state[2])
+		sail.set_instance_shader_parameter("souffle", _sail_state[3])
 
 
 func cell_offset() -> Vector3:
@@ -105,9 +159,10 @@ static func _shape(of_shape: RaftShape) -> RaftShape:
 	return of_shape if of_shape != null else RaftShape.original()
 
 
-## Nouvel état reçu du serveur : [id, position, yaw, driver_peer, placement].
+## Nouvel état reçu du serveur : [id, position, yaw, driver_peer, placement, allure (Pace)].
 ## Un état d'un placement plus ancien que le dernier reçu est ignoré ; un
 ## placement plus récent fait sauter le radeau à sa place.
 func set_state(state: Array, snap: bool = false) -> void:
 	if state.size() >= 5 and _move_to(state[1], state[2], int(state[4]), snap):
 		driver_peer = state[3]
+		pace = clampi(int(state[5]), Pace.REST, Pace.SAIL) as Pace if state.size() > 5 else Pace.REST

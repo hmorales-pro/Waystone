@@ -73,8 +73,9 @@ const WORLDGEN_VERSION := 2
 ## 34 : vivre à bord, couchette (bloc 31) et sa recette, request_home_aboard, radeau
 ## du chez-soi dans receive_home et world_info["home_raft"], radeau et place à bord
 ## dans receive_teleport, receive_fainted et world_info["aboard"], et
-## receive_rafts_state qui ne porte plus que les radeaux qui bougent).
-const PROTOCOL_VERSION := 34
+## receive_rafts_state qui ne porte plus que les radeaux qui bougent ;
+## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état).
+const PROTOCOL_VERSION := 35
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -405,6 +406,28 @@ const RAFT_SEAT_AVOID := 6.0
 ## suite (un paquet se perd), et tous, même immobiles, à cet intervalle (s).
 const VEHICLE_LAST_STATE_SENT := 3
 const VEHICLE_IDLE_RESEND := 5.0
+## Vent (jalon 11, Wind) : jours qu'il met à faire un tour, balancement autour de ce
+## tour régulier (tours), et force la plus douce (la plus vive vaut 1).
+const WIND_TURN_DAYS := 6.0
+const WIND_SWAY := 0.05
+const WIND_FORCE_MIN := 0.5
+## Il est « dans le dos » (ou « de face ») quand le cosinus de l'angle entre le cap et
+## lui dépasse ceci : un tiers de tour chacun.
+const WIND_BEHIND := 0.5
+## Voiles qui comptent au plus, et ce qu'elles ajoutent à la vitesse du radeau
+## (blocs/s) : autant de face que de travers, davantage dans le dos,
+## jamais plus que SAIL_BOOST_MAX.
+const SAILS_MAX := 3
+const SAIL_BOOST_BASE := 1.5
+const SAIL_BOOST_WIND := 2.0
+const SAIL_BOOST_MAX := 5.0
+## Voiles à l'écran (Raft.blow) : ce qu'elles se gonflent, de face ou de travers et au
+## repos (1 : pleines, vent dans le dos) ; ce que leur vergue tourne au plus (rad), et
+## le temps qu'elles mettent à prendre le vent (s).
+const SAIL_FULL_LEAST := 0.45
+const SAIL_SLACK := 0.10
+const SAIL_BRACE_MAX := 0.7
+const SAIL_FILL_SECONDS := 0.9
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
 ## Contour en tirets de la case où un bloc prolongerait le pont : tirets par arête,
@@ -1356,11 +1379,11 @@ const ANIMAL_GROUND_EVICT := 2048
 ## une autre bête.
 const ANIMAL_UNSTICK_RADIUS := 3
 ## Un joueur est calme s'il va au plus à ANIMAL_CALM_SPEED blocs/s : entre la
-## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED), et plus
-## qu'un radeau (RAFT_SPEED) : immobile sur le pont, on reste calme. Vitesse
+## marche (PLAYER_WALK_SPEED) et la course (PLAYER_SPRINT_SPEED). Vitesse
 ## mesurée par le serveur sur ANIMAL_SPEED_WINDOW secondes (ServerPlayer.
-## ground_speed) ; la marge au-dessus du radeau couvre un rapport perdu quand
-## la latence varie.
+## ground_speed), à bord d'un radeau par rapport à son pont : immobile, ou à la barre,
+## on reste calme, si vite qu'il aille. La marge au-dessus de la marche couvre un
+## rapport perdu quand la latence varie.
 const ANIMAL_CALM_SPEED := 6.0
 const ANIMAL_SPEED_WINDOW := 0.7
 ## Avant de fuir, une bête se fige ANIMAL_ALERT_SECONDS (alerte) ; elle fuit

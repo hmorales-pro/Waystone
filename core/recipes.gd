@@ -37,6 +37,7 @@ const LIST := [
 		"station": STATION_BENCH},
 	# Pour vivre à bord de son radeau (jalon 11), à l'établi.
 	{"key": "bunk", "in": {Blocks.LEAVES: 2, Blocks.PLANKS: 4}, "out": Blocks.BUNK, "n": 1, "station": STATION_BENCH},
+	{"key": "sail", "in": {"waystone:fleece": 3, Blocks.LOG: 3}, "out": Blocks.SAIL, "n": 1, "station": STATION_BENCH},
 	# Outils facultatifs (jalon 10), à l'établi : un bois de mue chacun.
 	{"key": "axe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 1, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1,
 		"station": STATION_BENCH},

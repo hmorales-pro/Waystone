@@ -741,9 +741,23 @@ func receive_time(t: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
+
+
+## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
+func wind() -> Vector2:
+	return Wind.at(world.shape.world_seed, sky.time)
+
+
+func _blow_sails(delta: float) -> void:
+	var now := Vector2.ZERO
+	for id: int in rafts:
+		if rafts[id].has_sails():
+			now = wind() if now == Vector2.ZERO else now
+			rafts[id].blow(now, delta)
 
 
 ## Le voile de l'arrivée reste tant que le pays n'est pas bâti autour du joueur ;
@@ -828,6 +842,7 @@ func _setup_allure() -> void:
 	allure_data = AllureDonnees.new()
 	allure_data.name = "AllureDonnees"
 	allure_data.allure = allure
+	allure_data.world = world
 	allure_data.sky = sky
 	add_child(allure_data)
 	forest = ForetView.new()

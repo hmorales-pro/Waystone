@@ -52,11 +52,11 @@ void fragment() {
 	float peinte = min(prof, rivage * 0.21);
 	peinte = mix(rivage * 0.21, peinte, dans);
 
-	vec2 v = allure_vent.xy;
-	vec2 p = vec2(dot(xz, vec2(-v.y, v.x)), dot(xz, v));
-	float a = texture(pinceau, xz * 0.013 + v * t * 0.0052).r;
+	vec2 air = allure_vent_lieu.zw;
+	vec2 p = vec2(al_travers(xz), al_long(xz));
+	float a = texture(pinceau, xz * 0.013 + air * 0.0045).r;
 	p.y += (a - 0.5) * 9.0;
-	float large_ = textureLod(pinceau, xz * 0.013 + v * t * 0.0052, 4.0).r; // la même, sans ses détails
+	float large_ = textureLod(pinceau, xz * 0.013 + air * 0.0045, 4.0).r; // la même, sans ses détails
 	// Trois tailles de touches, choisies par la distance : jamais de fourmillement.
 	float b1 = brosse(p, 9.0, -t * 0.020);
 	float b2 = brosse(p + 31.0, 26.0, -t * 0.009);
@@ -64,7 +64,7 @@ void fragment() {
 	float w1 = 1.0 - smoothstep(26.0, 80.0, dist);
 	float w3 = smoothstep(70.0, 260.0, dist);
 	float touche = mix(mix(b2, b1 * 0.55 + b2 * 0.45, w1), b3, w3);
-	float fin = texture(pinceau, xz * 0.085 - v.yx * t * 0.014 + a * 0.12).a;
+	float fin = texture(pinceau, xz * 0.085 - air.yx * 0.012 + a * 0.12).a;
 
 	vec3 vue = normalize(CAMERA_POSITION_WORLD - monde);
 	float creux = peinte + (a - 0.5) * 1.6;

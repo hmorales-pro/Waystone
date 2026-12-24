@@ -323,7 +323,7 @@ func _raft_take_refusal() -> String:
 ## De même pour poser dans la case visée.
 func _raft_place_refusal() -> String:
 	return RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name] if not player.is_crew_of(target_raft) \
-		else target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0)
+		else target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, held_block())
 
 
 ## Vrai si le Passeur occupe la case visée du radeau.

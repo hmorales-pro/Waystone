@@ -64,6 +64,9 @@ var radius := 0.0
 var deck := Rect2()
 ## Cases des blocs qui éclairent (BlockLights).
 var lights: Array[Vector3i] = []
+## Voiles dressées à bord (réglage « sail » des blocs), et leurs cases.
+var sails := 0
+var sail_cells: Array[Vector3i] = []
 ## Case de pont où se tient le barreur, et sa place (pieds).
 var seat_cell := Vector3i.ZERO
 var seat := Vector3.ZERO
@@ -114,9 +117,12 @@ func _read_columns() -> void:
 	var deck_hi := hi
 	for c: Vector3i in cells:
 		var col := Vector2i(c.x, c.z)
-		ranks[col] = int(ranks.get(col, 0)) | (1 << c.y)
+		ranks[col] = int(ranks.get(col, 0)) | _ranks_of(c, cells[c])
 		if not Blocks.light_of(cells[c]).is_empty():
 			lights.append(c)
+		if Blocks.sails_of(cells[c]) > 0:
+			sails += Blocks.sails_of(cells[c])
+			sail_cells.append(c)
 		if Blocks.is_solid(Blocks.shown(cells[c])) and not Blocks.is_solid(Blocks.shown(cells.get(c + Vector3i.UP, Blocks.AIR))):
 			var tops: PackedFloat32Array = _tops.get(col, PackedFloat32Array())
 			tops.append(c.y + 1.0)
@@ -152,12 +158,20 @@ static func _need_of(bits: int) -> int:
 	return (1 << (top + 2)) - (1 << low)
 
 
-## Ce que demanderait la colonne de `cell` avec un bloc de plus dans cette case.
-func need_with(cell: Vector3i) -> int:
-	var bits := 1 << cell.y
+## Rangs que prend le bloc `id` en `cell`, un bit chacun : le sien, et ceux du mât
+## au-dessus d'une voile (dans la grille), pour qu'il ne passe pas dans la roche.
+static func _ranks_of(cell: Vector3i, id: int) -> int:
+	var top := mini(cell.y + Blocks.clear_above(id), WS.RAFT_GRID_MAX.y)
+	return (1 << (top + 1)) - (1 << cell.y)
+
+
+## Ce que demanderait la colonne de `cell` avec le bloc `id` dans cette case.
+func need_with(cell: Vector3i, id := Blocks.PLANKS) -> int:
+	var bits := _ranks_of(cell, id)
 	for y in range(WS.RAFT_GRID_MIN.y, WS.RAFT_GRID_MAX.y + 1):
-		if cells.has(Vector3i(cell.x, y, cell.z)):
-			bits |= 1 << y
+		var c := Vector3i(cell.x, y, cell.z)
+		if cells.has(c):
+			bits |= _ranks_of(c, cells[c])
 	return _need_of(bits)
 
 
@@ -378,9 +392,9 @@ func prolongs_deck(cell: Vector3i) -> bool:
 	return cell.y == 0 and not cells.has(cell) and SIDES.any(func(d: Vector3i) -> bool: return d.y == 0 and cells.has(cell + d))
 
 
-## Pourquoi un bloc ne peut pas se poser en `cell`, "" s'il le peut. `helm_held` :
+## Pourquoi le bloc `id` ne peut pas se poser en `cell`, "" s'il le peut. `helm_held` :
 ## quelqu'un tient la barre, sa place ne bouge pas.
-func place_refusal(cell: Vector3i, helm_held := false) -> String:
+func place_refusal(cell: Vector3i, helm_held := false, id := Blocks.PLANKS) -> String:
 	if not in_grid(cell):
 		return "le radeau ne va pas plus loin de ce côté"
 	if cells.has(cell):
@@ -392,12 +406,26 @@ func place_refusal(cell: Vector3i, helm_held := false) -> String:
 	# Au ras de l'eau, un pont se prolonge bord à bord ; plus haut, toute face tient.
 	if not SIDES.any(func(d: Vector3i) -> bool: return cells.has(cell + d) and (cell.y > 0 or d.y == 0)):
 		return "il faut toucher un bloc du radeau"
+	if is_mast_room(cell):
+		return "il y a une voile ici"
+	if Blocks.sails_of(id) > 0 and cell.y == 0:
+		return "un mât se dresse sur le pont"
+	for i in range(1, Blocks.clear_above(id) + 1):
+		if cells.has(cell + Vector3i.UP * i):
+			return "il faut %d cases libres au-dessus (%s)" % [Blocks.clear_above(id), Blocks.get_display_name(id)]
 	if helm_held:
 		var after := cells.duplicate()
 		after[cell] = Blocks.PLANKS
 		if seat_cell_in(after) != seat_cell:
 			return "la barre est tenue"
 	return ""
+
+
+## Vrai si la case doit rester libre : le mât et la toile d'une voile, plus bas dans
+## la même colonne, y montent.
+func is_mast_room(cell: Vector3i) -> bool:
+	return sail_cells.any(func(c: Vector3i) -> bool:
+		return c.x == cell.x and c.z == cell.z and cell.y > c.y and cell.y <= c.y + Blocks.clear_above(cells[c]))
 
 
 ## Pourquoi le bloc `cell` ne peut pas se prendre, "" s'il le peut.

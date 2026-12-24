@@ -1,10 +1,10 @@
 class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
-## vitre, feuilles posées, Passeur de dos, bête, rochers des filons, lumière d'une
-## lanterne), dessiné
-## quelques images derrière le voile (ArrivalVeil) : la carte graphique prépare
-## ses programmes là, plutôt qu'à la première planche posée. Affichage seul,
+## vitre, feuilles posées, Passeur de dos, bête, rochers des filons, voile d'un
+## radeau, lumière d'une lanterne), dessiné quelques images derrière le voile
+## (ArrivalVeil) : la carte graphique prépare ses programmes là, plutôt qu'à la
+## première planche posée. Affichage seul,
 ## effacé avant que le voile se lève ; rien n'entre dans le monde.
 
 const COTE := 4 # blocs : côté de la cabane
@@ -52,6 +52,11 @@ func _ready() -> void:
 		for r in rochers(_relief.allure):
 			add_child(r)
 			r.global_position = _joueur.global_position
+	var voile := MeshInstance3D.new()
+	voile.mesh = VoileMesh.maillage(Vector2(VoileMesh.LARGE, VoileMesh.LARGE))
+	voile.material_override = _relief.allure.matiere_voile()
+	add_child(voile)
+	voile.global_position = _joueur.global_position
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position
@@ -123,4 +128,5 @@ static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	pose.call(-2, 0, 2, Blocks.TOTEM)
 	pose.call(-2, 0, 4, Blocks.WORKBENCH)
 	pose.call(-2, 0, 6, Blocks.BUNK)
+	pose.call(0, 0, 6, Blocks.SAIL)
 	return edits

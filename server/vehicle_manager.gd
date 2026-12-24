@@ -44,7 +44,7 @@ class RaftData:
 	var unread := {}
 	## Champs de cette entrée que cette version ne connaît pas.
 	var vehicle_extra := {}
-	## Vitesse maximale (blocs/s).
+	## Vitesse maximale à la rame (blocs/s) ; les voiles y ajoutent, vers l'avant.
 	var max_speed := WS.RAFT_SPEED
 	## RaftWaters.version au dernier pas où il était au large (RaftShape.area), -1 sinon.
 	var open_water := -1
@@ -62,12 +62,26 @@ class RaftData:
 		return RaftShape.plan_at(position, yaw)
 
 	func state() -> Array:
-		return [id, position, yaw, driver_peer, placement]
+		return [id, position, yaw, driver_peer, placement, pace()]
+
+	## Comment il avance (Raft.Pace) : ses voiles ne se gonflent que si le barreur va de
+	## l'avant.
+	func pace() -> int:
+		if throttle > 0.0 and shape.sails > 0:
+			return Raft.Pace.SAIL
+		return Raft.Pace.ROW if throttle != 0.0 or turn != 0.0 else Raft.Pace.REST
+
+	## Vitesse (blocs/s) où le mène la consigne du barreur, sous ce vent.
+	func wanted_speed(wind: Vector2) -> float:
+		var boost := Wind.sail_boost(shape.sails, Wind.favor(wind, yaw)) if throttle > 0.0 else 0.0
+		return throttle * (max_speed + boost)
 
 
 var world: World
 var waters: RaftWaters
 var rafts := {} # id -> RaftData
+## Vent du moment (Wind.at), posé par GameServer avant chaque pas.
+var wind := Vector2.ZERO
 var _next_id := 1
 var _all_sent_ms := 0 # dernier envoi de tous les états, même immobiles
 ## Entrées de rafts.json que ce jeu ne sait pas lire (abîmées, version plus
@@ -143,13 +157,13 @@ func set_structure(raft: RaftData, structure: BlockStructure) -> void:
 	raft.open_water = -1
 
 
-## Pourquoi le bloc de la case `cell` ne tiendrait pas là où est le radeau, "" s'il
-## y tient. On ne regarde que ce qu'il demande de plus : un radeau déjà mal pris peut
-## encore se bâtir de l'autre côté.
-func room_refusal(raft: RaftData, cell: Vector3i) -> String:
+## Pourquoi le bloc `block_id` ne tiendrait pas dans la case `cell`, là où est le
+## radeau, "" s'il y tient. On ne regarde que ce qu'il demande de plus : un radeau déjà
+## mal pris peut encore se bâtir de l'autre côté.
+func room_refusal(raft: RaftData, cell: Vector3i, block_id := Blocks.PLANKS) -> String:
 	var col := Vector2i(cell.x, cell.z)
 	var hull := raft.shape.hull.merge(Rect2(RaftShape.point(col * RaftShape.STEPS), Vector2.ONE))
-	var more := raft.shape.need_with(cell) & ~int(raft.shape.needs.get(col, 0))
+	var more := raft.shape.need_with(cell, block_id) & ~int(raft.shape.needs.get(col, 0))
 	if not waters.column_fits(col, more, raft.position, raft.yaw):
 		return "il faut de l'eau dessous" if cell.y == 0 else "le terrain gêne ici"
 	for id: int in rafts:
@@ -392,7 +406,7 @@ func step(delta: float, now_ms: int) -> bool:
 		if r.driver_peer == 0 or now_ms - r.last_input_ms > int(WS.RAFT_INPUT_TIMEOUT * 1000.0):
 			r.throttle = 0.0
 			r.turn = 0.0
-		r.speed = move_toward(r.speed, r.throttle * r.max_speed, WS.RAFT_ACCELERATION * delta)
+		r.speed = move_toward(r.speed, r.wanted_speed(wind), WS.RAFT_ACCELERATION * delta)
 		var goes := absf(r.speed) > 0.001
 		if not goes and r.turn == 0.0:
 			continue

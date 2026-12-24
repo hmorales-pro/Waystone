@@ -40,7 +40,13 @@ const HEURES := [
 ## Le soleil se lève droit à l'est, à peine au nord : le matin, la forêt ne
 ## couche pas ses ombres sur la plage d'arrivée.
 const SOLEIL_NORD := 0.16
-const DERIVE_NUAGES := 0.0016 # rad par seconde
+## Les nuages passent avec le vent (ciel.gdshader) : leur vitesse sur les côtés (rad/s),
+## ce que glisse une image du ciel avant qu'une autre la relève (rad), le temps qu'elles
+## y mettent (rad), et le décalage de l'une à l'autre (rad).
+const DERIVE_NUAGES := 0.0016
+const NUAGES_GLISSE := 0.40
+const NUAGES_RELEVE := 0.10
+const NUAGES_AILLEURS := 2.4
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
@@ -159,6 +165,10 @@ func matiere_ouvrage(mobile := false) -> Material:
 
 func matiere_vitre() -> Material:
 	return peinte("vitre", "vitre")
+
+
+func matiere_voile() -> Material:
+	return peinte("voile", "voile")
 
 
 func pierres_entieres() -> bool:
@@ -691,12 +701,25 @@ func chaque_image(delta: float) -> void:
 	_derive += delta * DERIVE_NUAGES
 	if absf(_derive - _derive_montree) > 0.0004:
 		_derive_montree = _derive
-		ciel.set_shader_parameter("derive", _derive)
+		var n := nuages_a(_derive)
+		ciel.set_shader_parameter("vent_az", vent.angle())
+		ciel.set_shader_parameter("nappes", n[0])
+		ciel.set_shader_parameter("releve", n[1])
 	_figures()
 	_presences()
 	_flotteurs()
 	_vol()
 	_feux()
+
+
+## Où en sont les nuages après avoir dérivé de `d` rad : glissement et place de l'image
+## du ciel qu'on voit, puis de celle qui la relève (Vector4), et la part de celle-ci. Au
+## moment où elle prend la suite, rien ne saute (testé).
+static func nuages_a(d: float) -> Array:
+	var k := floorf(d / NUAGES_GLISSE + 0.5)
+	var glisse := d - k * NUAGES_GLISSE
+	return [Vector4(glisse, fposmod(k * NUAGES_AILLEURS, TAU), glisse - NUAGES_GLISSE, fposmod((k + 1.0) * NUAGES_AILLEURS, TAU)),
+		smoothstep(NUAGES_GLISSE * 0.5 - NUAGES_RELEVE, NUAGES_GLISSE * 0.5, glisse)]
 
 
 ## Part allumée des feux et des lanternes à l'heure `t` : dès la fin de

@@ -108,6 +108,7 @@ var _steps_length := PackedFloat32Array()
 var _steps_ms := PackedInt32Array()
 var _steps_length_sum := 0.0
 var _steps_ms_sum := 0
+var _world_step := 0.0 # le dernier, vu du monde
 
 
 ## Champs de la sauvegarde lus par cette version (les autres vont dans
@@ -205,6 +206,9 @@ func held_block() -> int:
 ## vérifiée par le serveur (GameServer.raft_position_valid) ; sinon id 0. `owner` :
 ## clé du propriétaire du radeau, pour la sauvegarde.
 func set_raft_position(id: int, local: Vector3, owner := "") -> void:
+	if raft_id != 0:
+		var on_deck := Vector2(local.x - raft_local.x, local.z - raft_local.z).length()
+		_restate_step(on_deck if id == raft_id else _world_step)
 	waits_aboard = false
 	raft_id = id
 	raft_local = local if id != 0 else Vector3.ZERO
@@ -268,6 +272,13 @@ func ground_speed(now_ms: int) -> float:
 	var ms := _steps_ms_sum + maxi(now_ms - _last_report_ms, 0)
 	var seconds := maxf(ms / 1000.0, _steps_ms.size() / WS.POSITION_REPORT_RATE)
 	return _steps_length_sum / maxf(seconds, WS.ANIMAL_SPEED_WINDOW)
+
+
+## Longueur du dernier déplacement noté, une fois sue la place à bord.
+func _restate_step(length: float) -> void:
+	if not _steps_length.is_empty():
+		_steps_length_sum += length - _steps_length[-1]
+		_steps_length[-1] = length
 
 
 ## Note un déplacement horizontal de `length` blocs en `ms` millisecondes, et
@@ -347,7 +358,10 @@ func accept_reported_position(p: Vector3, now_ms: int, rules: WorldRules = null,
 			accepted = false
 		_walk_budget = maxf(_walk_budget - flat.length(), 0.0)
 	_move_budget = maxf(_move_budget - position.distance_to(next), 0.0)
-	_note_step(Vector2(next.x - position.x, next.z - position.z).length(), elapsed_ms)
+	# À bord, ce qu'il marche sur le pont se saura par set_raft_position : le chemin
+	# du radeau n'est pas le sien.
+	_world_step = Vector2(next.x - position.x, next.z - position.z).length()
+	_note_step(0.0 if raft_id != 0 else _world_step, elapsed_ms)
 	position = next
 	return accepted
 

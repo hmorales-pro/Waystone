@@ -518,7 +518,7 @@ static func dated_log(journal: Journal) -> Array[Dictionary]:
 
 # --- Pistes ---------------------------------------------------------------------------
 
-## Piste à montrer (une seule) : {key, text, done, evening}, ou {} s'il n'y
+## Piste à montrer (une seule) : {key, text, when, done, evening}, ou {} s'il n'y
 ## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
 ## piste du soir passe devant les autres le soir (phase ≥
 ## WS.PISTE_EVENING_PHASE) et la nuit (avant WS.DAWN_PHASE), et attend le soir
@@ -532,7 +532,7 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 			if p.get("evening", false) and not piste_done(journal, p):
 				return p
 	for p: Dictionary in pistes:
-		if p.get("evening", false) or piste_done(journal, p):
+		if p.get("evening", false) or piste_done(journal, p) or not piste_ready(journal, p):
 			continue
 		return p
 	return {}
@@ -541,6 +541,12 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 ## Vrai le soir et la nuit (voir next_piste).
 static func is_evening(phase: float) -> bool:
 	return phase >= WS.PISTE_EVENING_PHASE or phase < WS.DAWN_PHASE
+
+
+## Vrai si le moment est venu de proposer cette piste : sans « when » (une condition,
+## comme « done »), toujours.
+static func piste_ready(journal: Journal, piste: Dictionary) -> bool:
+	return not piste.get("when") is Dictionary or condition_met(journal, piste["when"])
 
 
 static func piste_done(journal: Journal, piste: Dictionary) -> bool:

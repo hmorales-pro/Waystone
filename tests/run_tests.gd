@@ -158,7 +158,7 @@ func _run() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
-	_test("blocs réservés (voile, couchette, pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
+	_test("blocs réservés (pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
 	_test("blocs réservés : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_reserved_blocks_save)
 	_test("sels du tirage au sort : tous différents, trois réservés", _test_salts)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
@@ -426,6 +426,7 @@ func _run() -> void:
 	await load("res://tests/vehicle_tests.gd").new(self).run()
 	await load("res://tests/raft_build_tests.gd").new(self).run()
 	await load("res://tests/raft_life_tests.gd").new(self).run()
+	await load("res://tests/raft_sail_tests.gd").new(self).run()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -1096,7 +1097,7 @@ func _test_block_ids() -> void:
 	# blocs réservés ; les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
 		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
-		Blocks.SAIL, Blocks.PASSAGE_STONE]
+		Blocks.PASSAGE_STONE]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1128,8 +1129,8 @@ func _test_block_ids() -> void:
 ## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
 ## tuiles.
 func _test_reserved_blocks() -> void:
-	var ids: Array[int] = [Blocks.SAIL, Blocks.PASSAGE_STONE]
-	var names := ["Voile", "Pierre de passage"]
+	var ids: Array[int] = [Blocks.PASSAGE_STONE]
+	var names := ["Pierre de passage"]
 	for id in Blocks.COUNT:
 		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
 	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
@@ -1155,12 +1156,12 @@ func _test_reserved_blocks() -> void:
 		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
 	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
 	# quels, jamais envoyés au joueur.
-	var stored := {"waystone:sail": 3, "32": 2, "waystone:stone": 4}
+	var stored := {"waystone:passage_stone": 3, "32": 2, "waystone:stone": 4}
 	var bag := Inventory.new()
 	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
-	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.SAIL) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
+	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.PASSAGE_STONE) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
 	var ground := Blocks.text_key(Blocks.AIR)
-	var slots := ["waystone:stone", "waystone:sail", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
+	var slots := ["waystone:stone", "waystone:passage_stone", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
 	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
 		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
 	_check_painted_tiles([Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE])
@@ -15305,6 +15306,10 @@ func _test_next_piste() -> void:
 	check(keys.call(day) == "waystone:piste.animal", "vue seulement : pas encore, il faut l'approcher")
 	j.note(Journal.SAVOIR_FAIRE, Journal.TEND_ANIMAL)
 	check(keys.call(day) == "waystone:piste.journal", "une bête approchée : la piste du carnet")
+	j.note(Journal.MATIERES, "waystone:fleece")
+	check(keys.call(day) == "waystone:piste.sail", "une toison dans le sac : la piste de la voile")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:sail")
+	check(keys.call(day) == "waystone:piste.journal", "la voile tissée : la piste du carnet")
 	var prefix := {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
 	check(Journal.is_known_condition(prefix) and Journal.condition_met(j, prefix)
 		and not Journal.condition_met(Journal.new(), prefix), "condition {cat, prefix}")
@@ -15433,7 +15438,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 13, "13 pistes (%d)" % pistes.size())
+	check(pistes.size() == 14, "14 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -15441,7 +15446,7 @@ func _test_carnet_content() -> void:
 		piste_keys[p["key"]] = true
 		all_texts.append(p["text"])
 		conds_ok = conds_ok and (p["key"] as String).begins_with(WS.BASE_NAMESPACE + "piste.") \
-			and Journal.is_known_condition(p["done"])
+			and Journal.is_known_condition(p["done"]) and (p["when"] == null or Journal.is_known_condition(p["when"]))
 		var cond: Dictionary = p["done"]
 		if cond.has("cat"):
 			conds_ok = conds_ok and Journal.CATEGORIES.has(cond["cat"])
@@ -15453,8 +15458,10 @@ func _test_carnet_content() -> void:
 	check(evenings == 1 and pistes[8]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
 		and pistes[7]["key"] == "waystone:piste.extend_raft" and pistes[7]["done"]["key"] == Journal.EXTEND_RAFT
 		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
-		and pistes[12]["key"] == "waystone:piste.journal",
-		"ordre du plan (les pierres, puis les bêtes, avant le carnet), une seule piste du soir")
+		and pistes[12]["key"] == "waystone:piste.sail" and pistes[13]["key"] == "waystone:piste.journal",
+		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), une seule piste du soir")
+	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}
+		and pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).size() == 1, "la voile : seulement pour qui connaît la toison")
 	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
 	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}

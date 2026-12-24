@@ -119,6 +119,7 @@ static func parse(text: String) -> Dictionary:
 				pistes.append({
 					"key": p["key"],
 					"text": p["text"],
+					"when": p.get("when") if p.get("when") is Dictionary else null,
 					"done": p.get("done") if p.get("done") is Dictionary else {},
 					"evening": p.get("evening") == true,
 				})

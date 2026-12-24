@@ -226,6 +226,10 @@ allure_vent={
 "type": "vec4",
 "value": Vector4(0.8, 0.6, 0.45, 0)
 }
+allure_vent_lieu={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 allure_heure={
 "type": "vec4",
 "value": Vector4(0.5, 1, 0, 0)

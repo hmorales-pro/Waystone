@@ -312,7 +312,7 @@ bloc ») :
 |---|---|
 | `aboard` | `"both"` par défaut (monde et radeau), `"only"` (voile, couchette), `"never"` (totem, pierre de passage, pierres de chemin) |
 | `sail` | nombre de voiles que le bloc vaut (1) |
-| `clear_above` | cases libres demandées au-dessus à la pose (voile : 3) |
+| `clear_above` | cases libres demandées au-dessus à la pose (voile : 3) ; elles le restent ensuite, et comptent dans la hauteur du radeau sous une arche (`RaftShape.is_mast_room`) |
 | `dress` | habillage mid-poly : `"sail"`, `"bunk"`, `"passage"` ajoutés à `DRESSES` |
 
 ### 4.1 Lot 11a : le radeau
@@ -494,8 +494,19 @@ En solo la réponse est immédiate.
 `Wind.at(seed, world_time, band) -> Vector2`, fonction pure de la seed, de l'heure du monde et
 d'une bande d'altitude (`WS.WIND_SALT` = 15, réservé). La direction tourne lentement (un tour en
 plusieurs jours de jeu), sans saut entre deux instants. Client et serveur trouvent la même valeur sans rien
-s'envoyer : la seed et l'heure sont déjà connues des deux. L'afficheur montre une flèche et un
-mot (« vent d'ouest, soutenu ») pendant qu'on tient la barre d'un radeau à voile.
+s'envoyer : la seed et l'heure sont déjà connues des deux. Pendant qu'on tient la barre d'un
+radeau à voile, l'afficheur (`client/wind_vane.gd`) montre un petit radeau vu de dessus, le vent
+qui passe dessus, et des mots : « vent d'ouest, dans le dos » (« de travers », « de face »). La
+**force** (0,5 à 1) ne sert qu'à l'image : elle n'entre pas dans la vitesse, donc on ne la dit
+pas (le plan écrivait « soutenu », qui aurait laissé croire à une règle).
+
+**Le vent se voit partout** (allure peinte, écrite depuis ce plan) : `Allure.vent` est ce même
+vent ; l'herbe se couche, la fumée et les graines partent, les vagues courent et les nuages
+glissent dans son sens. Quand il tourne, `allure_vent_lieu` recale les rafales autour du joueur :
+rien ne balaie le pays. La toile (`client/allure/voile.gd`, une vergue, une voile de laine, une
+flamme au mât) a une matière par allure (`Allure.matiere_voile`) ; elle se gonfle et brasse dans
+le shader, sans refaire de maillage. Le pied du mât est un ouvrage comme les autres. Le mât
+n'arrête pas le joueur, seul son pied a une collision.
 
 Vitesse maximale, avec `n` voiles (3 comptent au plus) et `c` = cosinus de l'angle entre le cap
 et le vent :
@@ -539,15 +550,16 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
 
 - `structure` : `PackedByteArray`, 5 octets par bloc (x, y, z, id sur 16 bits), 1,2 Ko au plus.
   Ids au-dessus de 1023 possibles (packs).
-- L'état d'un véhicule gagne une valeur : l'**allure** (0 arrêt, 1 rame, 2 voile), pour que les
-  autres voient la voile gonflée et le barreur sans rame.
+- L'état d'un véhicule gagne une valeur, la dernière : l'**allure** (`Raft.Pace` : 0 arrêt,
+  1 rame, 2 voile), pour que les autres voient la voile gonflée. La longue rame du barreur est
+  devenue une rame de gouverne : il la garde sous voile.
 - Les états ne partent que pour les véhicules qui ont changé, plus un rappel complet toutes les
   5 s (`WS.VEHICLE_IDLE_RESEND`, créée ici et reprise telle quelle par le jalon 13, qui n'ajoute que
   le filtre de distance) ; le dernier état avant l'arrêt part trois fois, pour qu'un
   message perdu ne laisse pas un radeau décalé jusqu'au rappel.
 - Droits et portée : un refus à bord s'explique toujours, par le message « Radeau : … » des
   autres refus du radeau (`_raft_refusal`), sans passer par `_EXPLAINED_PREFIXES`.
-- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34.
+- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34 ; a4 : 35.
 
 #### j) Sauvegardes (11a)
 
@@ -872,8 +884,9 @@ Fichier du joueur, champ `companion` : `{"species": "waystone:ambler", "name": "
   pont d'origine : comptés sur le radeau, pas un compteur de poses), « À deux endroits
   à la fois » (premier passage), « Plus haut que les oiseaux » (montgolfière au-dessus de la
   neige).
-- Pistes : agrandir le radeau après `summon_raft` ; la voile quand on connaît la toison ; la
-  pierre de passage après le dénouement.
+- Pistes : agrandir le radeau après `summon_raft` ; la voile quand on connaît la toison
+  (condition `when` d'une piste, `Journal.piste_ready` : tant qu'elle n'est pas remplie, la piste
+  se tait) ; la pierre de passage après le dénouement.
 - Tous ces textes sont à relire : ils font la voix du jeu.
 
 ### 4.7 Récapitulatif des protocoles
@@ -977,7 +990,11 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_home` | couchette, H, réveil à bord, radeau immobile **et à 10 blocs/s** ; plus de l'équipage : base ; pas de base : point d'arrivée |
 | `_test_raft_sail_aboard` | vraie partie, radeau devenu maison, 10 blocs/s en virant : debout il ne glisse pas (3 cm au plus en 1 s), il saute et retombe à sa place, il marche et saute contre les murs dedans et dehors sans passer au travers ; le dessin suit les blocs sans retenir l'image |
 | `_test_raft_jump_aboard` | un saut à 10 blocs/s en *Voyage* garde le passager « à bord » ; une chute de 12 blocs sur le pont coûte toujours 2 crans, premier rapport à 1,5 bloc compris |
-| `_test_wind` | même seed et même heure : même vent ; continu ; borné ; apport jamais négatif ; table §4.1 h |
+| `_test_wind` | même seed et même heure : même vent ; continu ; borné ; nommé d'où il vient ; apport jamais négatif |
+| `_test_raft_sail_speeds` | la table §4.1 h, tenue par le serveur ; en arrière, la voile n'y fait rien |
+| `_test_raft_sail_rules` | sur le pont, trois cases libres au-dessus qui le restent, hauteur sous une arche, recette, reprise |
+| `_test_raft_sail_mesh`, `_test_wind_look` | la toile (largeur entre deux murs, faces, budget de triangles) ; nuages, rafales et vagues suivent un vent qui tourne sans saut |
+| `_test_raft_sail_play` | vraie partie : elle se gonfle, retombe, la vergue tourne, le vent est dit au barreur |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
 | `_test_raft_states_sparse` | radeau immobile depuis 1 s : au plus un état toutes les 5 s |
 
@@ -1097,7 +1114,7 @@ Un commit par étape, message en français. Après chacune, `tools/run_tests.sh`
 | a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `server/raft_waters.gd`, `client/player.gd` (barre, sauts à bord), `client/allure/ouvrages.gd` (ouvrages à bord), `tools/vehicle_bench.gd` | — | 2 |
 | a2 | « Construire à bord du radeau » | `server/game_server.gd`, `server/vehicle_manager.gd`, `server/world_save.gd` et `server/vehicle_save.gd` (`vehicles.json`), `client/block_interaction.gd`, `client/hud.gd`, `scenes/game.gd`, `core/blocks.gd` (`aboard`), `server/journal_keeper.gd`, `carnet.json`, `tests/net_peer.gd` | +1 | 2,5 |
 | a3 | « Vivre à bord : lumière, établi, couchette, carte, retour à bord » | `client/block_lights.gd`, `core/recipes.gd`, `client/player.gd`, `client/map_view.gd`, `client/camera_rig.gd`, `client/allure/ouvrages.gd`, `core/blocks.gd` (`bunk`), `core/raft_shape.gd` (places à bord), `core/body.gd`, `server/server_player.gd` (`aboard`, `home_aboard`), `server/game_server.gd`, `server/vehicle_manager.gd` (états clairsemés), `scenes/game.gd`, `carnet.json`, `tests/raft_life_tests.gd`, `tests/net_peer.gd` | +1 | 1,75, dont 0,25 au socle (les trois blocs) |
-| a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`), `core/recipes.gd`, `server/vehicle_manager.gd`, `client/hud.gd`, `client/midpoly/` (habillage), `client/avatar/passeur.gd` (allure), `server/server_player.gd` (`ground_speed`) | +1 | 1,5 |
+| a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`, `clear_above`), `core/raft_shape.gd` (mât), `core/recipes.gd`, `server/vehicle_manager.gd`, `server/server_player.gd` (`ground_speed`), `vehicles/raft.gd` (toile), `client/hud.gd` et `client/wind_vane.gd`, `client/allure/` (voile, vent de l'herbe, de l'eau et du ciel), `carnet.json`, `tests/raft_sail_tests.gd`, `tests/net_peer.gd` | +1 | 1,5 |
 | a5 | « Documentation et captures du radeau » | `docs/`, `vehicles/README.md`, `CLAUDE.md`, `tools/screenshot.gd` | — | 0,5 |
 
 ### Lot 11b — 3,5 j

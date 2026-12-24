@@ -70,6 +70,8 @@ var _slot_label_time := 0.0
 var _notifications: VBoxContainer
 ## Pseudo du joueur local (affiché dans les infos de debug).
 var nickname := ""
+## Le vent, à la barre d'un radeau à voile.
+var wind_vane: WindVane
 ## Aide contextuelle au-dessus de la barre de blocs (radeau…).
 var _hint: Label
 ## Bases connues (même dictionnaire que la partie) et base de réapparition.
@@ -596,6 +598,8 @@ func _build_day_line() -> void:
 	_day_label.name = "DayLabel"
 	_day_label.add_theme_color_override("font_color", Color(1, 1, 1, WS.DAY_LINE_ALPHA))
 	line.add_child(_day_label)
+	wind_vane = WindVane.new(_outlined_label(WS.PISTE_FONT_SIZE))
+	top_left.add_child(wind_vane)
 
 
 ## « [T] toutes les touches », sous la piste, tant que le joueur apprend.
@@ -1087,6 +1091,10 @@ func _update_day_line(waiting: bool) -> void:
 	if not top_left.visible:
 		return
 	_keys_line.visible = learning_shown and not lessons.finished()
+	var raft := player.driving_raft
+	wind_vane.visible = raft != null and is_instance_valid(raft) and raft.has_sails()
+	if wind_vane.visible:
+		wind_vane.follow(Wind.at(player.world.shape.world_seed, sky.time), raft.global_rotation.y)
 	var minute := DayCycle.total_minutes(sky.time)
 	if minute == _day_line_minute:
 		return

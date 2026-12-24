@@ -355,8 +355,8 @@ func _test_raft_aboard_only() -> void:
 	for id: int in never:
 		t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), id) == "« %s » se pose à terre, pas à bord" % Blocks.get_display_name(id), "refusé à bord : %s" % Blocks.get_display_name(id))
 	t.check(v._messages(all[2]).size() == never.size() and r.shape.cells.size() == 12, "chaque refus est dit ; rien n'a bougé")
-	for id: int in [Blocks.AIR, Blocks.WATER, Blocks.SAIL, Blocks.UNKNOWN, 1500, -3]:
-		t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), id) == "bloc non posable", "ni l'air, ni l'eau, ni un bloc réservé ou inconnu (%d)" % id)
+	for id: int in [Blocks.AIR, Blocks.WATER, Blocks.UNKNOWN, 1500, -3]:
+		t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), id) == "bloc non posable", "ni l'air, ni l'eau, ni un bloc inconnu (%d)" % id)
 	t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), Blocks.STONE) == "pas dans l'inventaire", "ni ce qu'on n'a pas")
 	# Tout ce qu'un joueur peut avoir se pose à bord et se reprend.
 	var kept := true

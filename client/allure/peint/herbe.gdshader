@@ -65,7 +65,7 @@ void vertex() {
 	}
 
 	vec2 v = al_vent(pied);
-	float long_ = dot(pied.xz, allure_vent.xy);
+	float long_ = al_long(pied.xz);
 	vague = smoothstep(0.35, 1.0, sin(long_ * 0.16 - allure_vent.w * 1.25 + n1 * 7.0) * 0.5 + 0.5);
 	float y = UV.y;
 	float plie = y * y * taille;

@@ -17,6 +17,9 @@ extends RefCounted
 
 ## Nom donné à --allure=.
 var nom := WS.ALLURE_BASE
+## Vent du moment : vers où il souffle (x, z), long de sa force (Wind.at) ; tenu à jour
+## chaque image par AllureDonnees.
+var vent := Vector2(0.8, 0.6) * Wind.MEAN_FORCE
 ## Figures d'essai de Prechauffe (Passeur, bête), à habiller comme les vraies.
 var exemplaires: Array[Node3D] = []
 var _garde := {}
@@ -69,6 +72,13 @@ func terrain_cache() -> bool:
 ## eau, ou une matière plus simple ; null : pas de mer au loin.
 func matiere_large() -> Material:
 	return matiere_eau()
+
+
+## La voile d'un radeau (sommets de VoileMesh, forme dans voile.gdshaderinc) ; ses
+## réglages sont ceux de chaque voile (« instance uniform », Raft.blow).
+func matiere_voile() -> Material:
+	return garde("voile", func() -> Material:
+		return matiere(preload("res://client/allure/voile.gdshader")))
 
 
 ## Les arbres entiers, bois et feuillage (COLOR.a : 1 feuillage, 0 bois).
@@ -324,6 +334,7 @@ func densite_brume() -> float:
 	return WS.FOG_DENSITY
 
 
+## Force moyenne du vent dans ce qui bouge (0 à 1) : les heures la font varier.
 func force_vent() -> float:
 	return 0.45
 

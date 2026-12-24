@@ -613,6 +613,7 @@ func _physics_process(delta: float) -> void:
 		journal_keeper.tick(delta)
 		journal_keeper.time_changed(before, world_time)
 		_release_far_drivers(Time.get_ticks_msec())
+		vehicles.wind = Wind.at(world.shape.world_seed, world_time)
 		vehicles.step(delta, Time.get_ticks_msec())
 		_carry_waiting()
 		animal_keeper.step(delta, Time.get_ticks_msec())
@@ -900,11 +901,11 @@ func _raft_place_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: V
 		return "bloc non posable"
 	if not p.inventory.has(block_id):
 		return "pas dans l'inventaire"
-	refusal = raft.shape.place_refusal(cell, raft.driver_peer != 0)
+	refusal = raft.shape.place_refusal(cell, raft.driver_peer != 0, block_id)
 	if refusal == "" and _player_in_raft_cell(raft, cell):
 		refusal = "un joueur est là"
 	if refusal == "":
-		refusal = vehicles.room_refusal(raft, cell)
+		refusal = vehicles.room_refusal(raft, cell, block_id)
 	return refusal if refusal != "" else _raft_zone_refusal(p, raft, cell)
 
 
