@@ -78,6 +78,7 @@ var bases := {}
 var home_base := 0
 ## Radeau de son chez-soi, s'il est à bord (0 : à terre) ; il passe avant la base.
 var home_raft := 0
+var home_bed := Vector3i.ZERO # et sa couchette, à bord
 var _base_labels := {} # id -> Label3D
 ## Faux si le relief calculé ici diffère de celui de l'hôte (voir
 ## WorldShape.fingerprint).
@@ -277,7 +278,7 @@ func receive_world_info(info: Dictionary) -> void:
 		receive_vehicle_placed(entry["state"], entry["info"])
 	for entry: Dictionary in info.get("bases", []):
 		receive_base(entry)
-	receive_home(int(info.get("home_base", 0)), int(info.get("home_raft", 0)))
+	receive_home(int(info.get("home_base", 0)), int(info.get("home_raft", 0)), info.get("home_bed", Vector3i.ZERO))
 	# Parti à bord, il y revient.
 	var aboard: Variant = info.get("aboard")
 	if aboard is Array and aboard.size() == 2 and aboard[0] is int and aboard[1] is Vector3 and rafts.has(aboard[0]):
@@ -525,9 +526,10 @@ func receive_base_removed(base_id: int) -> void:
 		home_base = 0
 
 
-func receive_home(base_id: int, raft_id: int) -> void:
+func receive_home(base_id: int, raft_id: int, bed: Vector3i) -> void:
 	home_base = base_id
 	home_raft = raft_id
+	home_bed = bed
 
 
 ## Le serveur replace le joueur (retour chez lui).
@@ -893,6 +895,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.world = world
 	local_player.server = server
 	local_player.rafts = rafts
+	local_player.home_getter = func() -> Array: return [home_raft, home_bed]
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
 	local_player.nickname = Session.get_nickname()

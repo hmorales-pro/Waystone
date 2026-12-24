@@ -63,7 +63,8 @@ const ROCK_TAKE_TEXT := "Ce rocher ne se prend pas : un filon affleure ici."
 const RAFT_TEXT := "Radeau : %s."
 const NOT_ABOARD_TEXT := "« %s » se pose à terre, pas à bord"
 const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : pose un peu plus loin."
-## Réponse du HUD à un clic sans bloc à portée (missed).
+## Réponses du HUD à un clic sans bloc à portée (missed), et pour prolonger un pont.
+const NO_DECK_TEXT := "Rien à portée : vise l'eau tout au bord du pont, ou un bloc du radeau."
 const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
 
 var player: Player
@@ -125,6 +126,7 @@ var _held_timer := 0.0
 ## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
 var gesture_tool := ""
 var _target_beast: AnimalView
+var _waters: RaftWaters # l'eau autour des radeaux, pour y bâtir
 ## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
 ## l'inventaire : {"id", "way" (+1 prise, -1 pose), "count" (nombre avant),
 ## "pos", "left" (bloc que l'action y laisse), "press", "until" (ms)}. En solo
@@ -340,10 +342,30 @@ func _raft_take_refusal() -> String:
 		else target_raft.shape.break_refusal(raft_cell, target_raft.driver_peer != 0)
 
 
-## De même pour poser dans la case visée.
-func _raft_place_refusal() -> String:
-	return RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name] if not player.is_crew_of(target_raft) \
-		else target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, held_block())
+## De même pour poser `block` dans la case visée, là où est le radeau.
+func _raft_place_refusal(block := held_block()) -> String:
+	if not player.is_crew_of(target_raft):
+		return RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name]
+	var refusal := target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, block)
+	if refusal != "" or _world() == null:
+		return refusal
+	if _waters == null or _waters.world != _world():
+		_waters = RaftWaters.new(_world())
+	var at := target_raft.next_transform
+	return _waters.room_refusal(target_raft.shape, raft_place, block, at.origin, at.basis.get_euler().y)
+
+
+## Vrai si l'on vise le bord du pont, là où des planches le prolongeraient.
+func aims_deck_edge() -> bool:
+	return raft_place != null and raft_cell == null and _raft_place_refusal(Blocks.PLANKS) == ""
+
+
+## Case de la barre d'où prolonger un pont, -1 s'il n'y en a pas.
+func deck_slot() -> int:
+	for i in hotbar.slots.size():
+		if Blocks.is_deck(hotbar.slots[i]) and _can_place_from(hotbar.slots[i]):
+			return i
+	return -1
 
 
 ## Vrai si le Passeur occupe la case visée du radeau.

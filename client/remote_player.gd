@@ -55,6 +55,9 @@ var _local_pos := Vector3.ZERO
 ## Radeau à sa barre : dernier cap vu, virage lissé.
 var _helm: Raft
 var _helm_last_yaw := 0.0
+## Radeau où il est couché, et son cap à l'image d'avant.
+var _bed_raft: Raft = null
+var _bed_yaw := 0.0
 var _turn := 0.0
 var _far := false
 var _shadow := true
@@ -289,6 +292,13 @@ func _process(delta: float) -> void:
 			yaw_rate = angle_difference(_helm_last_yaw, helm.global_rotation.y) / delta
 		_helm_last_yaw = helm.global_rotation.y
 	_helm = helm
+	# Couché à bord, il tourne avec son lit.
+	var bed := _carrier if avatar.current_loop_emote() == WS.REST_EMOTE else null
+	if bed != null:
+		if bed == _bed_raft:
+			avatar.turn_body_by(angle_difference(_bed_yaw, bed.global_rotation.y))
+		_bed_yaw = bed.global_rotation.y
+	_bed_raft = bed
 	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), k)
 	if helm == null and _carrier == null:
 		_probe(position)

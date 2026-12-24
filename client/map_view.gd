@@ -36,7 +36,7 @@ const LEGEND_BACKGROUND := Color(0, 0, 0, 0.7)
 ## Rayon des symboles des pierres dans la légende (part de LEGEND_SWATCH).
 const LEGEND_SYMBOL_SCALE := 0.45
 ## Titre (touches selon le clavier, KeyLabels.fill).
-const TITLE := "Carte du monde — {toggle_map} ou {pause} pour fermer — {go_home} : retourner à sa base"
+const TITLE := "Carte du monde — {toggle_map} ou {pause} pour fermer — {go_home} : rentrer chez soi"
 ## Pierres de chemin : sortes de symboles (waystone_layer), encre, liseré
 ## clair qui les détache du relief, fond d'un losange vide ; zones floues ;
 ## plein turquoise des pierres, or blanc de la Mère (WS.*_LIGHT_COLOR).
@@ -81,6 +81,11 @@ const LEGEND_RAFTS: Array[Dictionary] = [
 	{"symbol": LAYER_RAFT, "text": "ton radeau, la proue en pointe"},
 	{"symbol": LAYER_RAFT_OTHER, "text": "radeau d'un autre"},
 ]
+
+## Chez soi à bord, et taille du radeau sous la flèche du joueur (raft_radius).
+const HOME_OWN_TEXT := "Ton chez-soi, sur ton radeau"
+const HOME_OTHER_TEXT := "Ton chez-soi, sur le radeau de %s"
+const RAFT_ABOARD_SCALE := 2.0
 
 ## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
 ## pointillé (sole et talon), cerclée de clair pour se détacher du relief.
@@ -224,6 +229,19 @@ static func raft_layer(all: Array, eye: Vector3, own: Callable) -> Array[Diction
 	return out + mine
 
 
+## Rayon du symbole d'un radeau en `at` (écran) : celui que cacherait la flèche du
+## joueur, en `arrow`, dépasse tout autour d'elle.
+static func raft_radius(at: Vector2, arrow: Vector2) -> float:
+	return WS.MAP_RAFT_RADIUS * (RAFT_ABOARD_SCALE if at.distance_to(arrow) < WS.MAP_RAFT_RADIUS else 1.0)
+
+
+## Texte à côté du radeau `e` (raft_layer) si l'on y habite (`home_raft`), "" sinon.
+static func raft_label(e: Dictionary, home_raft: int) -> String:
+	if e["id"] != home_raft:
+		return ""
+	return HOME_OWN_TEXT if e["kind"] == LAYER_RAFT else HOME_OTHER_TEXT % e["name"]
+
+
 ## Symboles des pierres de chemin, CALCULÉS à partir de la liste reçue `ws`
 ## (elle est envoyée en entier : rien de secret) : [{kind, key, x, z}], en
 ## coordonnées du monde, dans l'ordre du dessin :
@@ -349,9 +367,11 @@ func _draw() -> void:
 	var home_raft: int = home_raft_getter.call() if home_raft_getter.is_valid() else 0
 	for e in floating:
 		var at := world_to_screen(e["x"], e["z"])
-		_draw_symbol(e["kind"], at, WS.MAP_RAFT_RADIUS, e["yaw"])
-		if e["id"] == home_raft:
-			_draw_label(font, at + Vector2(WS.MAP_RAFT_RADIUS, -MARKER_SIZE), "(réapparition)", BASE_OWN_COLOR)
+		var radius := raft_radius(at, world_to_screen(player.global_position.x, player.global_position.z))
+		_draw_symbol(e["kind"], at, radius, e["yaw"])
+		var text := raft_label(e, home_raft)
+		if text != "":
+			_draw_label(font, at + Vector2(radius, -MARKER_SIZE), text, BASE_OWN_COLOR)
 	for peer_id: int in remote_players:
 		var rp := remote_players[peer_id] as RemotePlayer
 		if rp != null and is_instance_valid(rp):

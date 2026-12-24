@@ -23,6 +23,11 @@ static func is_number(v: Variant) -> bool:
 	return (v is float or v is int) and is_finite(v)
 
 
+## Vecteur d'un tableau de trois nombres (is_numbers).
+static func vector_of(v: Array) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2]))
+
+
 ## Nombre entier lu dans un fichier, `fallback` si ce n'en est pas un.
 static func int_of(v: Variant, fallback := 0) -> int:
 	return int(v) if is_number(v) else fallback

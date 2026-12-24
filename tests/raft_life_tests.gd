@@ -131,10 +131,10 @@ func _test_raft_home() -> void:
 		and server.handle_home_aboard(99, 1, Vector3i(0, 1, 0)) == "joueur inconnu", "un établi n'est pas un lit")
 	t.check(tom.home_aboard == "", "rien n'a changé")
 	log.take()
-	t.check(server.handle_home_aboard(5, 1, Vector3i(0, 1, 0)) == "" and tom.home_aboard == r.owner_key, "chez-soi à bord")
+	t.check(server.handle_home_aboard(5, 1, Vector3i(0, 1, 0)) == "" and tom.home_aboard == r.owner_key and tom.home_bed == Vector3i(0, 1, 0), "chez-soi à bord")
 	var said: Array[Dictionary] = log.take()
-	t.check(t.RpcLog.of(said, "receive_home") == [[5, 0, 1]] and t.RpcLog.of(said, "receive_message") == [[5, GameServer.HOME_ABOARD_OWN]], "dit, et envoyé à son jeu")
-	t.check(ServerPlayer.KNOWN_KEYS.has("home_aboard") and tom.to_dict()["home_aboard"] == r.owner_key, "gardé dans son fichier")
+	t.check(t.RpcLog.of(said, "receive_home") == [[5, 0, 1, Vector3i(0, 1, 0)]] and t.RpcLog.of(said, "receive_message") == [[5, GameServer.HOME_ABOARD_OWN]], "dit, et envoyé à son jeu")
+	t.check(ServerPlayer.KNOWN_KEYS.has("home_aboard") and tom.to_dict()["home_aboard"]["owner"] == r.owner_key, "gardé dans son fichier")
 	var bed := Vector3(RaftShape.OFFSET.x + 0.5, 1, RaftShape.OFFSET.z + 0.5)
 	for speed: float in [0.0, 10.0]:
 		# Parti à terre, il rentre.
@@ -185,10 +185,10 @@ func _test_raft_home_lost() -> void:
 	t.check(t.RpcLog.of(log.take(), "receive_message").back() == [6, GameServer.HOME_ABOARD % "Tom"], "« du radeau de Tom »")
 	# Tom lui retire l'invitation.
 	t.check(server.handle_base_guest(5, 4, "Léa", false) == "" and lea.home_aboard == "", "plus invitée : plus chez elle à bord")
-	t.check(t.RpcLog.of(log.take(), "receive_home").back() == [6, 0, 0], "et son jeu le sait")
+	t.check(t.RpcLog.of(log.take(), "receive_home").back() == [6, 0, 0, Vector3i.ZERO], "et son jeu le sait")
 	# La couchette de Tom a été reprise : retour à terre, et l'on dit pourquoi.
 	server.handle_home_aboard(5, 1, Vector3i(0, 1, 0))
-	server._set_home(tom, 4, tom.home_aboard)
+	server._set_home(tom, 4, tom.home_aboard, tom.home_bed)
 	server._set_raft_block(r, Vector3i(0, 1, 0), Blocks.AIR)
 	log.take()
 	t.check(server.handle_go_home(5) == "" and tom.raft_id == 0 and tom.position.distance_to(Vector3(base.totem)) < 8.0, "sans couchette : à sa base (%s)" % tom.position)

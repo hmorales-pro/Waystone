@@ -74,8 +74,10 @@ const WORLDGEN_VERSION := 2
 ## du chez-soi dans receive_home et world_info["home_raft"], radeau et place à bord
 ## dans receive_teleport, receive_fainted et world_info["aboard"], et
 ## receive_rafts_state qui ne porte plus que les radeaux qui bougent ;
-## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état).
-const PROTOCOL_VERSION := 35
+## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état ;
+## 36 : sa couchette, à bord, dans receive_home et world_info["home_bed"], et l'émote
+## « s'allonger », hors de la roue).
+const PROTOCOL_VERSION := 36
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -361,12 +363,22 @@ const RAFT_ACCELERATION := 3.0
 const RAFT_TURN_SPEED := 1.0
 ## Distance max (depuis les yeux) pour appeler son radeau sur l'eau visée.
 const RAFT_SUMMON_REACH := 10.0
-## Un radeau agrandi qui n'a pas la place sur l'eau visée se pose plus loin du
-## joueur, à cette distance (blocs) au plus, sous un de ces caps.
+## Un radeau qui n'a pas la place sur l'eau visée se pose à côté, plutôt plus loin du
+## joueur, à cette distance (blocs) au plus, sous un de ces caps, et sans qu'aucun de
+## ses blocs vienne à moins de cette marge d'un nageur.
 const RAFT_SUMMON_SEARCH := 12
 const RAFT_SUMMON_HEADINGS := 8
+const RAFT_SUMMON_CLEARANCE := 0.5
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
+## Il ne la prend que s'il est à sa place ou presque (blocs), ou s'il la regarde (cosinus
+## de l'angle au plus grand) : à bord, la touche ne doit pas servir à ça sans le vouloir.
+const RAFT_HELM_AT_HAND := 1.3
+const RAFT_HELM_LOOK := 0.8
+## Vue du barreur : ce qui est bâti devant lui, à tant de cases de côté, la bouche ; la
+## caméra passe alors à tant de blocs au-dessus.
+const RAFT_VIEW_HALF := 2
+const RAFT_VIEW_OVER := 1.1
 ## Un barreur qui s'éloigne plus que ça du radeau (côté serveur) lâche la barre.
 const RAFT_HELM_RELEASE_DISTANCE := 6.0
 ## Il ne la lâche que s'il reste trop loin pendant ce délai (s) : la position
@@ -435,6 +447,11 @@ const SAIL_BRACE_MAX := 0.7
 const SAIL_FILL_SECONDS := 0.9
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
+## Prises, poses et appels de radeau que le serveur accepte d'un joueur : tant d'un
+## coup, puis tant par seconde. Bien plus qu'une main (BLOCK_ACTION_REPEAT), assez peu
+## pour que refaire la forme du radeau à chaque fois ne pèse pas sur les autres.
+const RAFT_ACTIONS_BURST := 12.0
+const RAFT_ACTIONS_RATE := 10.0
 ## Contour en tirets de la case où un bloc prolongerait le pont : tirets par arête,
 ## et part de la longueur qu'ils remplissent.
 const RAFT_EDGE_DASHES := 5
@@ -444,6 +461,9 @@ const RAFT_EDGE_COLOR := Color(1.0, 0.95, 0.8, 0.9)
 ## « À bord » jusqu'à cette hauteur (blocs) au-dessus d'un bloc du radeau : un
 ## passager qui saute reste du voyage. Debout : RAFT_DECK_TOLERANCE.
 const RAFT_ABOARD_HEIGHT := 1.6
+## Pas de physique de suite, debout ailleurs que sur le radeau, avant qu'il ne porte plus
+## (Player._stands_elsewhere) : un pont où l'on est resté, pas le bord d'un toit.
+const RAFT_OFF_TICKS := 3
 ## Un radeau tourne à RAFT_TURN_SPEED tant que son bord le plus loin est à ce
 ## rayon (blocs) ou moins, puis de moins en moins vite, jusqu'à cette part.
 const RAFT_TURN_RADIUS := 2.5
@@ -2475,7 +2495,17 @@ const EMOTES := {
 	"waystone:clap": {"name": "Applaudir", "duration": 2.0, "loop": false, "helm": true},
 	"waystone:sit": {"name": "S'asseoir", "duration": 0.0, "loop": true, "helm": false},
 	"waystone:stargaze": {"name": "Regarder les étoiles", "duration": 0.0, "loop": true, "helm": false},
+	REST_EMOTE: {"name": "S'allonger", "duration": 0.0, "loop": true, "helm": false, "wheel": false},
 }
+## Hors de la roue (« wheel » faux) : celle de qui se repose sur une couchette.
+const REST_EMOTE := "waystone:rest"
+## Il y est depuis ce temps (s) quand il se pelotonne : les autres l'y ont vu aller.
+const REST_SETTLE := 0.3
+## Allongé : hauteur des yeux au-dessus du lit (blocs), sous un toit bas, et regard un
+## peu plongeant (rad) de la caméra, qui se met du côté dégagé (cases regardées).
+const REST_EYE_HEIGHT := 0.35
+const REST_PITCH := -0.15
+const REST_CLEAR_CELLS := 3
 ## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
 ## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
 const EMOTE_MIN_INTERVAL := 1.0

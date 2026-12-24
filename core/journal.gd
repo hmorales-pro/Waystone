@@ -45,6 +45,8 @@ const TAKE_HELM := "waystone:take_helm"
 ## Un premier bloc posé à bord d'un radeau (jalon 11).
 const EXTEND_RAFT := "waystone:extend_raft"
 const GO_HOME := "waystone:go_home"
+## Son chez-soi sur une couchette, à bord d'un radeau (jalon 11).
+const HOME_ABOARD := "waystone:home_aboard"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"

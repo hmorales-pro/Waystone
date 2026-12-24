@@ -49,6 +49,8 @@ class RaftData:
 	## RaftWaters.version au dernier pas où il était au large (RaftShape.area), -1 sinon.
 	var open_water := -1
 	var open_look := 0 # pas avant de regarder s'il y est
+	## RaftWaters.version où l'on a vu qu'il tenait là où il est, -1 sinon (_can_free).
+	var fits_since := -1
 	## Dernier état envoyé, et combien de fois encore (states_to_send).
 	var sent: Array = []
 	var sends_left := 0
@@ -155,17 +157,16 @@ func set_structure(raft: RaftData, structure: BlockStructure) -> void:
 	raft.shape = RaftShape.of(structure.get_blocks())
 	raft.revision += 1
 	raft.open_water = -1
+	raft.fits_since = -1
 
 
 ## Pourquoi le bloc `block_id` ne tiendrait pas dans la case `cell`, là où est le
-## radeau, "" s'il y tient. On ne regarde que ce qu'il demande de plus : un radeau déjà
-## mal pris peut encore se bâtir de l'autre côté.
+## radeau, "" s'il y tient (RaftWaters.room_refusal, et les autres radeaux).
 func room_refusal(raft: RaftData, cell: Vector3i, block_id := Blocks.PLANKS) -> String:
-	var col := Vector2i(cell.x, cell.z)
-	var hull := raft.shape.hull.merge(Rect2(RaftShape.point(col * RaftShape.STEPS), Vector2.ONE))
-	var more := raft.shape.need_with(cell, block_id) & ~int(raft.shape.needs.get(col, 0))
-	if not waters.column_fits(col, more, raft.position, raft.yaw):
-		return "il faut de l'eau dessous" if cell.y == 0 else "le terrain gêne ici"
+	var refusal := waters.room_refusal(raft.shape, cell, block_id, raft.position, raft.yaw)
+	if refusal != "":
+		return refusal
+	var hull := raft.shape.hull.merge(Rect2(RaftShape.point(Vector2i(cell.x, cell.z) * RaftShape.STEPS), Vector2.ONE))
 	for id: int in rafts:
 		var o: RaftData = rafts[id]
 		if id == raft.id:
@@ -207,27 +208,28 @@ func _too_close_to_another(pos: Vector3, yaw: float, shape: RaftShape, except_id
 	return false
 
 
-## Le joueur appelle son radeau sur l'eau en `point` (cap `yaw`). Renvoie "", le
-## radeau et vrai s'il a fallu le poser ailleurs que demandé, ou la raison du refus.
-func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
+const SUMMON_NO_WATER := "pas assez d'eau par ici pour le poser, même à côté : va au bord d'une eau plus large"
+const SUMMON_TOO_FAR := "l'eau est trop loin d'ici : approche-toi du bord, à %d blocs au plus"
+
+
+## Le joueur appelle son radeau sur l'eau en `point` (cap `yaw`), ramené à
+## WS.RAFT_SUMMON_REACH de ses yeux ; s'il n'y tient pas, il se pose au plus près.
+## `bodies` : pieds de tous les joueurs, il ne se pose sur personne. Renvoie "", le
+## radeau et vrai s'il a fallu le poser nettement ailleurs, ou la raison du refus.
+func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVector3Array()) -> Array:
 	if not point.is_finite() or not is_finite(yaw):
 		return ["position invalide", null, false]
-	var pos := Vector3(point.x, Raft.float_height(), point.z)
-	if player.eye_position().distance_to(Vector3(point.x, WS.SEA_LEVEL, point.z)) > WS.RAFT_SUMMON_REACH:
-		return ["trop loin", null, false]
+	var eye := player.eye_position()
+	var down := absf(eye.y - WS.SEA_LEVEL)
+	if down > WS.RAFT_SUMMON_REACH:
+		return [SUMMON_TOO_FAR % roundi(WS.RAFT_SUMMON_REACH), null, false]
+	var out := Vector2(point.x - eye.x, point.z - eye.z).limit_length(sqrt(WS.RAFT_SUMMON_REACH ** 2 - down * down))
+	var asked := Vector3(eye.x + out.x, Raft.float_height(), eye.z + out.y)
 	var raft := raft_of_owner(player.key)
 	var shape := raft.shape if raft != null else RaftShape.original()
-	var refusal := _mooring_refusal(pos, yaw, shape, raft)
-	var elsewhere := false
-	if refusal != "" and raft != null and raft.has_grown():
-		var found := _mooring_near(raft, pos, yaw, player.position)
-		if not found.is_empty():
-			refusal = ""
-			elsewhere = true
-			pos = found[0]
-			yaw = found[1]
-	if refusal != "":
-		return [refusal, null, false]
+	var found := _mooring_near(shape, raft, asked, yaw, player.position, bodies)
+	if found.is_empty():
+		return [SUMMON_NO_WATER, null, false]
 	if raft == null:
 		raft = RaftData.new()
 		raft.id = _next_id
@@ -235,39 +237,46 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float) -> Array:
 		raft.owner_key = player.key
 		raft.owner_name = player.nickname
 		rafts[raft.id] = raft
-	raft.position = pos
-	raft.yaw = wrapf(yaw, -PI, PI)
+	raft.position = found[0]
+	raft.yaw = wrapf(found[1], -PI, PI)
 	raft.speed = 0.0
 	raft.open_water = -1
+	raft.fits_since = waters.version
 	raft.placement += 1
-	return ["", raft, elsewhere]
+	return ["", raft, asked.distance_to(raft.position) > WS.RAFT_LENGTH]
 
 
-## Pourquoi un radeau de forme `shape` ne peut pas se poser là, "" s'il le peut.
-## `own` : celui qu'on déplace, ou null.
-func _mooring_refusal(pos: Vector3, yaw: float, shape: RaftShape, own: RaftData) -> String:
-	if not can_float_at(pos, yaw, shape):
-		return "pas assez d'eau ici pour le radeau"
-	if _too_close_to_another(pos, yaw, shape, own.id if own != null else 0):
-		return "trop près d'un autre radeau"
-	return ""
+## Vrai si un radeau de forme `shape` peut se poser là. `own` : celui qu'on déplace, ou
+## null.
+func _can_moor(pos: Vector3, yaw: float, shape: RaftShape, own: RaftData, bodies: PackedVector3Array) -> bool:
+	var to_raft := Raft.transform_at(pos, yaw).affine_inverse()
+	for feet in bodies:
+		if shape.hits_body(to_raft * feet, WS.PLAYER_RADIUS + WS.RAFT_SUMMON_CLEARANCE):
+			return false
+	return not _too_close_to_another(pos, yaw, shape, own.id if own != null else 0) and can_float_at(pos, yaw, shape)
 
 
-## Place la plus proche de `pos` où tient un radeau agrandi, en s'éloignant du
-## joueur en `from` (droit devant, puis de côté) : [position, cap], ou [] si rien
-## n'est assez grand à WS.RAFT_SUMMON_SEARCH blocs. Le cap le plus proche de celui
-## demandé d'abord.
-func _mooring_near(raft: RaftData, pos: Vector3, yaw: float, from: Vector3) -> Array:
+## Place la plus proche de `pos` où tient ce radeau, plutôt en s'éloignant du joueur en
+## `from` (droit devant, de côté, puis derrière lui) : [position, cap], ou [] s'il n'y
+## en a pas à WS.RAFT_SUMMON_SEARCH blocs. Le cap le plus proche de celui demandé d'abord.
+func _mooring_near(shape: RaftShape, own: RaftData, pos: Vector3, yaw: float, from: Vector3, bodies: PackedVector3Array) -> Array:
 	var away := Vector3(pos.x - from.x, 0.0, pos.z - from.z)
 	away = away.normalized() if away.length_squared() > 0.01 else Raft.forward_of(yaw)
-	for distance in range(0, WS.RAFT_SUMMON_SEARCH + 1):
-		for side in ([0.0] if distance == 0 else [0.0, PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0]):
-			var at := pos + away.rotated(Vector3.UP, side) * distance
+	for distance in WS.RAFT_SUMMON_SEARCH + 1:
+		for side in (8 if distance > 0 else 1):
+			var at := pos + away.rotated(Vector3.UP, PI / 4.0 * _alternate(side)) * distance
+			if waters.column(floori(at.x), floori(at.z)) & 1 == 0: # sa case du milieu, à sec
+				continue
 			for i in WS.RAFT_SUMMON_HEADINGS:
-				var turn := TAU / WS.RAFT_SUMMON_HEADINGS * ((i + 1) / 2) * (1.0 if i % 2 == 0 else -1.0)
-				if _mooring_refusal(at, yaw + turn, raft.shape, raft) == "":
-					return [at, yaw + turn]
+				var turned := yaw + TAU / WS.RAFT_SUMMON_HEADINGS * _alternate(i)
+				if _can_moor(at, turned, shape, own, bodies):
+					return [at, turned]
 	return []
+
+
+## 0, 1, -1, 2, -2… : d'un côté, puis de l'autre, de plus en plus loin.
+static func _alternate(i: int) -> int:
+	return (i + 1) / 2 * (1 if i % 2 == 1 else -1)
 
 
 ## Vrai si `pos` est à moins de `distance` du radeau (à l'horizontale comme
@@ -389,13 +398,27 @@ func _can_move(r: RaftData, to: Vector3, yaw: float) -> bool:
 		return true
 	r.open_water = -1
 	if not waters.fits(r.shape, to, yaw, false):
-		return false
+		return _can_free(r, to, yaw)
+	r.fits_since = waters.version
 	r.open_look -= 1
 	if r.open_look <= 0:
 		r.open_look = WS.RAFT_OPEN_LOOK_STEPS
 		if waters.all_open(r.shape.area, to, yaw):
 			r.open_water = waters.version
 	return true
+
+
+## Un radeau dont la maison est prise dans une rive (une version plus ancienne du jeu,
+## qui ne voyait que son pont d'origine, l'y a mené) : vrai s'il s'en dégage en allant
+## en `to`, cap `yaw`, ou au moins n'y entre pas plus, son pont d'origine à flot.
+func _can_free(r: RaftData, to: Vector3, yaw: float) -> bool:
+	if r.fits_since == waters.version:
+		return false
+	if waters.fits(r.shape, r.position, r.yaw, false):
+		r.fits_since = waters.version
+		return false
+	return waters.fits(RaftShape.original(), to, yaw, false) \
+		and waters.blocked_points(r.shape, to, yaw) <= waters.blocked_points(r.shape, r.position, r.yaw)
 
 
 ## Avance la simulation. Renvoie vrai si un radeau a bougé.

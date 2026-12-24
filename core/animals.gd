@@ -171,6 +171,22 @@ static func for_region(region: String, reg: Variant = null) -> Array[Dictionary]
 	return out
 
 
+## Qui offre l'objet `item`, et où (sac, carnet) : « chèvre des crêtes, dans la
+## montagne » ; "" si personne.
+static func givers_text(item: String, reg: Variant = null) -> String:
+	var r := resolve(reg)
+	var out := PackedStringArray()
+	for key in keys(r):
+		var def := species(key, r)
+		if (def["gift"] as Dictionary).get("item") != item:
+			continue
+		var where := PackedStringArray()
+		for region: String in def["regions"]:
+			where.append(Waystones.in_region(region))
+		out.append("%s, %s" % [str(def["name"]).to_lower(), Journal.join_and(where)])
+	return " ; ".join(out)
+
+
 ## Contrées que les espèces peuvent habiter : celles du carnet
 ## (Journal.region_of), terrestres puis îlots, cimes et large.
 static func known_regions() -> Array[String]:

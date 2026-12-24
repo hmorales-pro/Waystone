@@ -1,12 +1,16 @@
 class_name RaftWaters
 extends RefCounted
-## Ce que le monde offre à un radeau, colonne par colonne (serveur) : de l'eau
+## Ce que le monde offre à un radeau, colonne par colonne (serveur, et le joueur qui
+## bâtit à bord : il ne vise que ce qui se pose) : de l'eau
 ## au niveau de la mer, et jusqu'où l'air est libre au-dessus. Chaque colonne
 ## est lue une fois, gardée, et oubliée quand un de ses blocs change.
 ##
 ## Jamais de voxel lu : un radeau peut naviguer loin de l'hôte, où rien n'est
 ## chargé. Le relief et les arbres viennent de la seed, le reste de ChunkEdits ;
 ## c'est exactement ce que dirait World.get_block (testé), en bien moins cher.
+
+const NEEDS_WATER := "il faut de l'eau dessous"
+const NEEDS_AIR := "le terrain gêne ici"
 
 const CS := WS.CHUNK_SIZE
 ## Niveau du monde du bit 0 : la surface de la mer.
@@ -52,6 +56,16 @@ func fits(shape: RaftShape, pos: Vector3, yaw: float, whole: bool) -> bool:
 	return true
 
 
+## Points d'un radeau de forme `shape`, tout ce qu'il couvre, que le monde arrête.
+func blocked_points(shape: RaftShape, pos: Vector3, yaw: float) -> int:
+	var at: PackedVector2Array = RaftShape.plan_at(pos, yaw) * shape.points
+	var n := 0
+	for i in at.size():
+		if column(floori(at[i].x), floori(at[i].y)) & shape.point_needs[i] != shape.point_needs[i]:
+			n += 1
+	return n
+
+
 ## Vrai si le monde laisse à la colonne `col` d'un radeau en `pos`, cap `yaw`, les
 ## niveaux `need` : sous tous ses points (WS.RAFT_FOOTPRINT_STEP), bords compris.
 func column_fits(col: Vector2i, need: int, pos: Vector3, yaw: float) -> bool:
@@ -60,6 +74,16 @@ func column_fits(col: Vector2i, need: int, pos: Vector3, yaw: float) -> bool:
 		for j in RaftShape.STEPS + 1:
 			at.append(RaftShape.point(col * RaftShape.STEPS + Vector2i(i, j)))
 	return need == 0 or _all_have(need, RaftShape.plan_at(pos + Vector3(1.0, 0.0, 1.0), yaw) * at)
+
+
+## Pourquoi le bloc `block_id` ne tiendrait pas dans la case `cell` d'un radeau de
+## forme `shape`, là où il est, "" s'il y tient. On ne regarde que ce qu'il demande de
+## plus : un radeau déjà mal pris peut encore se bâtir de l'autre côté.
+func room_refusal(shape: RaftShape, cell: Vector3i, block_id: int, pos: Vector3, yaw: float) -> String:
+	var col := Vector2i(cell.x, cell.z)
+	if column_fits(col, shape.need_with(cell, block_id) & ~int(shape.needs.get(col, 0)), pos, yaw):
+		return ""
+	return NEEDS_WATER if cell.y == 0 else NEEDS_AIR
 
 
 ## Vrai si toute colonne sous `points` (repère du radeau) est du large (OPEN).

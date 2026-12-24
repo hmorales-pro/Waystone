@@ -51,6 +51,7 @@ var _sources: Array[Source] = []
 var _known := {}
 var _light_ids: Array[int] = Blocks.light_sources()
 var _scan_pos := Vector3.INF
+var _scan_rafts := {} # id de radeau -> où il était au dernier relevé (Transform3D)
 var _timer := 0.0
 var _dirty := true
 
@@ -91,7 +92,7 @@ func _process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = WS.LIGHT_UPDATE_INTERVAL
-		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _is_raft_lit_near():
+		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _has_lit_raft_moved():
 			_dirty = true
 	if _dirty:
 		refresh()
@@ -101,7 +102,7 @@ func _process(delta: float) -> void:
 	_update_energy()
 
 
-## Radeaux éclairés à portée de vue : ils bougent, l'ordre des plus proches aussi.
+## Radeaux éclairés à portée de vue.
 func _lit_rafts() -> Array[Raft]:
 	var out: Array[Raft] = []
 	var rafts: Variant = player.get("rafts")
@@ -113,8 +114,27 @@ func _lit_rafts() -> Array[Raft]:
 	return out
 
 
-func _is_raft_lit_near() -> bool:
-	return not _lit_rafts().is_empty()
+## Vrai si, à l'heure où les lumières se voient, un radeau éclairé est arrivé, parti ou
+## a bougé (une de ses lampes, de plus de WS.LIGHT_REFRESH_DISTANCE) depuis le relevé.
+func _has_lit_raft_moved() -> bool:
+	if not _is_dark():
+		return false
+	var lit := _lit_rafts()
+	if lit.size() != _scan_rafts.size():
+		return true
+	for raft in lit:
+		if not _scan_rafts.has(raft.raft_id):
+			return true
+		var was: Transform3D = _scan_rafts[raft.raft_id]
+		var turned := absf(angle_difference(was.basis.get_euler().y, raft.global_rotation.y)) * raft.shape.radius
+		if was.origin.distance_to(raft.global_position) + turned > WS.LIGHT_REFRESH_DISTANCE:
+			return true
+	return false
+
+
+## Vrai si les lumières se voient à cette heure.
+func _is_dark() -> bool:
+	return sky == null or sky.daylight <= WS.LIGHT_HIDE_DAYLIGHT
 
 
 ## Cherche les sources autour du joueur et attribue les lumières aux plus proches.
@@ -130,7 +150,9 @@ func refresh() -> void:
 	for pos in found:
 		_known[pos] = true
 		all.append(Source.new(world.edits.get_block(pos), pos))
+	_scan_rafts.clear()
 	for raft in _lit_rafts():
+		_scan_rafts[raft.raft_id] = raft.global_transform
 		for cell in raft.shape.lights:
 			all.append(Source.new(raft.shape.cells[cell], cell, raft))
 	all.sort_custom(func(a: Source, b: Source) -> bool:
@@ -156,7 +178,7 @@ func refresh() -> void:
 func _update_energy() -> void:
 	var daylight := sky.daylight if sky != null else 0.0
 	var factor := lerpf(1.0, WS.DAY_LIGHT_FACTOR, daylight)
-	var shown := daylight <= WS.LIGHT_HIDE_DAYLIGHT
+	var shown := _is_dark()
 	for i in _lights.size():
 		var on := shown and i < _sources.size()
 		var part := beams.glow_part(_sources[i].cell) if on and beams != null and _sources[i].raft == null else 1.0

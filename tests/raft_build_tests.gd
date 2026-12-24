@@ -550,7 +550,8 @@ func _test_raft_recall() -> void:
 	t.check(server.handle_summon_raft(5, Vector3(1104, 0, 1104), 0.0) == "" and vm.can_float_at(r.position, r.yaw, r.shape), "un grand radeau appelé dans une crique")
 	var away := Vector2(r.position.x - 1104.0, r.position.z - 1104.0).length()
 	var said: Array = t.RpcLog.of(log.take(), "receive_message")
-	t.check(away > 0.5 and away <= WS.RAFT_SUMMON_SEARCH + 0.01 and said.size() == 1 and "un peu plus loin" in said[0][1], "il se pose à %.1f blocs de là, et on le dit (%s)" % [away, said])
+	t.check(away > 0.5 and away <= WS.RAFT_SUMMON_SEARCH + 0.01 and said.size() == int(away > WS.RAFT_LENGTH) and (said.is_empty() or "un peu plus loin" in said[0][1]),
+		"il se pose à %.1f blocs de là, et on le dit si c'est loin (%s)" % [away, said])
 	t.check(r.shape.cells == v.house(), "entier")
 	for x in range(1060, 1160):
 		for z in range(1060, 1160):
@@ -614,7 +615,7 @@ func _test_raft_play(relief := true) -> void:
 	t.check(hand.target_raft == raft and hand.raft_cell == null and hand.raft_place == Vector3i(-1, 0, 1) and hand.target == null and hand.can_place_at_target(),
 		"au bord du pont, on vise la case voisine (%s)" % [hand.raft_place])
 	t.check(hand._highlight.visible and hand._highlight.mesh == hand._edge_dashes and hand._highlight.global_position.distance_to(raft.global_transform * Vector3(-2.5, 0, -1.0)) < 0.01, "montrée en tirets, à sa place")
-	t.check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["text"] == "poser : Planches"), "l'aide sous le viseur propose de poser (%s)" % [hud.aim_gestures()])
+	t.check(hud.aim_gestures() == ([{"keys": ["place_block"], "text": Hud.DECK_EXTEND}] as Array[Dictionary]), "l'aide sous le viseur propose d'agrandir (%s)" % [hud.aim_gestures()])
 	var placed: Array = []
 	hand.block_placed.connect(func(id: int, first: bool) -> void: placed.append([id, first]))
 	var had: int = game.inventory.get_count(P)
@@ -657,6 +658,9 @@ func _test_raft_play(relief := true) -> void:
 	var held := raft.structure
 	raft.set_structure(Raft.make_structure(), 0)
 	server._set_raft_block(server.vehicles.get_raft(raft.raft_id), Vector3i(-2, 0, 1), P)
+	for i in 60:
+		if raft.structure == held or not game._rafts_asked.is_empty():
+			await t._frames(1)
 	t.check(raft.revision == server.vehicles.get_raft(raft.raft_id).revision and raft.shape.cells == server.vehicles.get_raft(raft.raft_id).shape.cells
 		and raft.structure != held and game._rafts_asked.is_empty(), "une révision manque : redemandé, et reçu entier")
 	# Le radeau d'un autre : on le vise, on n'y touche pas.

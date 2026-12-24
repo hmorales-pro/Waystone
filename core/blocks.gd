@@ -106,6 +106,8 @@ const COUNT := 33
 ## - aboard : où il se pose (jalon 11, une des ABOARD_…) : dans le monde et à bord
 ##   d'un radeau (défaut), à bord seulement (voile, couchette), ou jamais à bord
 ##   (ce qui tient à un lieu : totem, pierres)
+## - deck : le pont d'un radeau se prolonge avec lui (jalon 11) ; les autres blocs se
+##   posent dessus
 ## - sail : nombre de voiles que vaut le bloc, à bord (jalon 11, RaftShape.sails) :
 ##   le vent la prend (Wind.sail_boost), et le radeau la montre dressée
 ##   (VoileMesh) au lieu d'un cube
@@ -129,7 +131,7 @@ const DEFS := [
 	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
 		"look": "liquid"},
 	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false,
-		"look": "crafted"},
+		"look": "crafted", "deck": true},
 	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"aboard": ABOARD_NEVER, "light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
@@ -411,6 +413,11 @@ static func goes_aboard(id: int) -> bool:
 
 static func goes_ashore(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("aboard", ABOARD_BOTH) != ABOARD_ONLY
+
+
+## Vrai si le pont d'un radeau se prolonge avec ce bloc (réglage « deck »).
+static func is_deck(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("deck", false)
 
 
 ## Voiles que vaut ce bloc à bord (réglage « sail »), et cases qu'il garde libres

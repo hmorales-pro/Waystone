@@ -817,7 +817,11 @@ func _test_raft_jump_aboard() -> void:
 	t.check(p.body.health == WS.BODY_HEALTH_MAX, "et n'y perd rien")
 	p.set_raft_position(1, spot + Vector3(0, 1.0, 0))
 	t.check(server._support_at(p, -20.0) == null and server._support_at(p, -5.0) != null, "un bloc plus haut : un appui, sauf s'il tombe vite")
-	t.check(not server.raft_position_valid(p, 1, spot + Vector3(0, WS.RAFT_ABOARD_HEIGHT + 0.1, 0)), "trop haut : plus à bord")
+	var above := spot + Vector3(0, WS.RAFT_ABOARD_HEIGHT + 0.1, 0)
+	t.check(server.raft_position_valid(p, 1, above), "plus haut, il est encore du voyage : il en vient")
+	p.set_raft_position(0, Vector3.ZERO)
+	t.check(not server.raft_position_valid(p, 1, above), "venu d'ailleurs, trop haut : pas à bord")
+	p.set_raft_position(1, spot + Vector3(0, 1.0, 0))
 	# Douze blocs de haut, le premier rapport à bord à 1,5 bloc du pont : deux crans.
 	# S'il rebondit aussitôt, exactement ce que coûte la même chute sur un plancher
 	# à terre.

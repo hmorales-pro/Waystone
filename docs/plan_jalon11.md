@@ -342,7 +342,8 @@ bloc ») :
   Godot porte celui qui est debout avec un pas de retard ; en virage il glissait vers
   l'extérieur (5 blocs par minute à 10 blocs/s) : `Player` ajoute ce qui manque
   (`carry_lag_at`). Le dessin d'un grand radeau se calcule dans un thread (§5.1).
-- `server/raft_waters.gd` (`RaftWaters`) : eau et hauteur libre de chaque colonne, lues dans la
+- `core/raft_waters.gd` (`RaftWaters`, partagé : le client y lit le même refus que le serveur
+  avant de proposer de poser) : eau et hauteur libre de chaque colonne, lues dans la
   seed et `ChunkEdits` (jamais un voxel), gardées, oubliées par `World.block_changed`.
 - `server/vehicle_manager.gd` : `RaftData.structure`, `shape`, `revision`, `max_speed`, `extra`.
 - `core/wind.gd` (`Wind`, pur) : §4.1 h.
@@ -363,7 +364,9 @@ Poser (`request_raft_place`) est accepté si, dans l'ordre :
 1. le joueur est de l'**équipage** : propriétaire, ou invité d'une des bases du propriétaire.
    Sinon : « Radeau : tu peux monter sur celui de Tom, mais seuls Tom et les invités de ses
    bases y bâtissent » (`RaftShape.NOT_CREW`, le même texte chez le joueur et au serveur) ;
-2. le bloc est permis à bord (`aboard`), le joueur en a un ;
+2. le bloc est permis à bord (`aboard`), le joueur en a un ; **au ras de l'eau, des planches et
+   rien d'autre** (réglage `deck`, `RaftShape.DECK_ONLY`) : un tronc posé là donnait un poteau à
+   côté du pont ;
 3. la cellule est dans la grille, vide, et il reste de la place (240 blocs) ;
 4. elle touche un bloc du radeau **par une face** (au niveau 0 : un bloc du pont) ;
 5. elle n'est pas une des cases libres du siège (§ d), ni dans un joueur ;
@@ -383,7 +386,12 @@ Casser (`request_raft_break`) passe les mêmes contrôles 0, 1 et 7, et demande 
   `handle_break` le vérifie déjà à terre) ;
 - **rien ne se détache** : tout ce qui reste est relié par des faces au pont d'origine. Sinon :
   « d'autres blocs tiennent à celui-ci » ;
-- le siège reste possible.
+- le siège reste possible (« c'est la dernière place pour la barre »).
+
+**Cadence** : prendre, poser et appeler passent par `ServerPlayer.takes_raft_turn` : 12 d'un
+coup, puis 10 par seconde (`WS.RAFT_ACTIONS_BURST`, `RAFT_ACTIONS_RATE`), plus qu'aucune main. Chaque
+geste refait la forme du radeau et part chez tous ; à terre, cette cadence attend le jalon 13.
+Une structure redemandée part au plus une fois par envoi de l'état des joueurs.
 
 Un bloc de bord n'est jamais « d'origine » : **ni glanage, ni effet de la hache ou de la pioche**
 (jalon 10 §6.5 et §8). Sinon un feuillage posé puis cassé à bord donnerait des baies sans fin, et
@@ -398,10 +406,15 @@ du bord arrière, ce qui redonne exactement 1,2 derrière le centre pour 3 × 4 
 la poupe et `passeur.gd` ne change pas.
 
 - Les deux cases au-dessus du siège doivent rester libres.
+- Il reste toujours une place : ni une pose ni une prise ne ferme la dernière de l'axe.
 - Tant que quelqu'un tient la barre, la colonne x = 1 ne s'allonge ni ne se raccourcit (« la
   barre est tenue »).
 - La barre se prend à 3,5 blocs du siège **ou** du centre : jamais plus strict qu'aujourd'hui.
   Le lâcher à distance se mesure depuis le siège.
+- L'écran ne la propose, et E ne la prend, qu'à sa place (1,3 bloc) ou en la regardant : à portée
+  de tout un pont, « E : prendre la barre » restait affiché en permanence. De dos, E dit où elle est.
+- **La vue du barreur** passe par-dessus ce qui est bâti devant lui (`CameraRig.helm_rise`,
+  `RaftShape.house_top`) ; le mât et sa toile ne comptent pas.
 
 #### e) Viser à bord
 
@@ -442,7 +455,9 @@ En solo la réponse est immédiate.
 - **Virage** : `RAFT_TURN_SPEED × clamp(2,5 / demi-diagonale, 0,5, 1)`. Le radeau de base tourne
   comme avant ; le plus grand, deux fois moins vite.
 - **Bloqué contre une rive** : le radeau agrandi pourrait ne plus pouvoir tourner dans une
-  crique. Marche arrière permise (elle existe déjà) et B le remet au large.
+  crique. Marche arrière permise (elle existe déjà) et B le remet au large. **Pris dedans** (une
+  ancienne version l'y a mené, la rive a été bâtie) : il bouge si son pont d'origine reste à flot
+  et qu'il n'y entre pas plus (`VehicleManager._can_free`).
 
 #### g) Vivre à bord
 
@@ -460,9 +475,13 @@ En solo la réponse est immédiate.
   un seul lit.
 - **Couchette** : E à bord d'un radeau dont on est l'équipage → « Ton chez-soi est maintenant à
   bord ». H et le réveil après un évanouissement y ramènent. Reposer E sur un totem redonne un
-  chez-soi à terre. Une seule maison à la fois : la dernière choisie. Si la place à bord n'est
+  chez-soi à terre. Une seule maison à la fois : la dernière choisie, et **la couchette choisie**
+  (sa case), une autre du même radeau si elle n'est plus là. Si la place à bord n'est
   pas libre ou si l'on n'est plus de l'équipage : la base, sinon le point d'arrivée. **La
-  couchette n'est ni un sommeil ni un moyen de passer la nuit.**
+  couchette n'est ni un sommeil ni un moyen de passer la nuit** ; mais E sur la sienne (ou sur
+  celle d'un radeau où l'on est en visite) fait **s'y allonger**, jusqu'au premier pas : affichage
+  seul, l'émote `WS.REST_EMOTE`, hors de la roue. Rien n'invitait sinon à s'en servir, et l'on
+  croyait à une panne.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
   (`home_position` ne lit que le monde), et le message porte **l'id du radeau et la place dans son
   repère**. Une position du monde laisserait le joueur dans le sillage d'un radeau en marche.
@@ -476,14 +495,16 @@ En solo la réponse est immédiate.
 - **Carte** : symbole du radeau (coque et proue, orienté) : le sien où qu'il soit, puisque B et H
   le retrouvent ; pointillé pour ceux des autres, seulement à moins de 160 blocs (ce qu'on voit
   déjà à l'œil).
-- **Appel (B)** : au point visé d'abord ; s'il n'y a pas la place pour un grand radeau, on
-  cherche plus loin du rivage (12 blocs au plus, 8 caps), et on le dit. **Nouveau** (fait dès a2,
+- **Appel (B)** : au point visé d'abord, ramené à portée (24 blocs) ; s'il n'y a pas la place, pour
+  un grand radeau comme pour un petit, on cherche autour (12 blocs au plus, 8 côtés, 8 caps),
+  jamais sur un nageur, et on le dit s'il est à plus d'une longueur. Un refus dit quoi faire. **Nouveau** (fait dès a2,
   avec la construction) : refusé si quelqu'un d'autre de l'équipage est à bord (« Léa est à bord de ton radeau »). Aujourd'hui le radeau part de sous
   ses pieds ; avec une maison dessus, ce serait brutal. Un simple visiteur, lui, ne peut pas
   bloquer l'appel : il tombe à l'eau, comme aujourd'hui. Un invité qui s'incruste : lui retirer
   l'invitation suffit.
 - **Saut à bord** : deux notions, à ne pas mélanger. **À bord** (position, bride) : jusqu'à 1,6
-  bloc au-dessus d'un pont ; un passager qui saute le reste (§2.2). **Appui** (chutes, *Voyage*) :
+  bloc au-dessus d'un pont ; un passager qui saute, ou qui descend d'un toit, le reste tant qu'il
+  est au-dessus du radeau (`RaftShape.is_above`) (§2.2). **Appui** (chutes, *Voyage*) :
   le dessus du bloc du radeau sous les pieds, à 0,3 bloc au plus, avec l'amorti de ce bloc
   (`cushion`) ; plus haut, on est en l'air. Avec une seule tolérance de 1,6, une chute de 12 blocs
   sur le pont en compterait 10,4 : 1 cran au lieu de 2.
@@ -544,7 +565,7 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
 | `receive_vehicle_placed(state, info)` | serveur → tous, fiable | remplace `receive_raft_placed` : `info` = `{kind, owner_name, structure, revision}` |
 | `request_vehicle_structure(id)` | client → serveur | si une révision a sauté |
 | `request_home_aboard(raft_id, cell, player_pos)` | client → serveur | couchette |
-| `receive_home(base_id, raft_id)` | serveur → client | où est son chez-soi (0 : pas là) |
+| `receive_home(base_id, raft_id, bed)` | serveur → client | où est son chez-soi (0 : pas là), et la case de sa couchette (aussi `world_info["home_bed"]`) |
 | `receive_teleport(pos, raft_id, local)`, `receive_fainted(…, raft_id, local)` | serveur → client | arrivée à bord, dans le repère du radeau |
 | `world_info["vehicles"]` | serveur → arrivant | état, structure et révision de chacun (remplace `world_info["rafts"]`, `game_server.gd:342`) |
 
@@ -559,7 +580,7 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
   message perdu ne laisse pas un radeau décalé jusqu'au rappel.
 - Droits et portée : un refus à bord s'explique toujours, par le message « Radeau : … » des
   autres refus du radeau (`_raft_refusal`), sans passer par `_EXPLAINED_PREFIXES`.
-- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34 ; a4 : 35.
+- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34 ; a4 : 35 ; a5 : 36.
 
 #### j) Sauvegardes (11a)
 
@@ -599,11 +620,15 @@ savent lire.
 
 Fichier du joueur, champs nouveaux dans `KNOWN_KEYS` :
 
-- `aboard` : `{"kind": "waystone:raft", "owner": <clé du propriétaire>, "local": [x, y, z]}`,
-  écrit s'il est à bord d'un véhicule, montgolfière comprise. À son
+- `aboard` : `{"kind": "waystone:raft", "owner": <clé du propriétaire>, "local": [x, y, z],
+  "at": <sa position dans le monde>}`,
+  écrit s'il est à bord d'un véhicule, montgolfière comprise. `at` n'est plus la position du
+  fichier : une version plus ancienne l'a mené ailleurs depuis, sa position vaut mieux. À son
   retour il est posé sur le pont, là où il était si la place est libre, sinon ailleurs sur le
   pont, sinon à sa position sauvegardée comme aujourd'hui.
-- `home_aboard` : clé du propriétaire du radeau, vide sinon.
+- `home_aboard` : `{"kind", "owner": <clé du propriétaire du radeau>, "bed": [x, y, z], "base":
+  <sa base au même moment>}`, absent sinon. `base` a changé : il a choisi une base depuis avec
+  une version plus ancienne, c'est elle. Une sorte inconnue est gardée telle quelle.
 
 Une référence durable à un radeau passe **toujours par la clé du propriétaire**, jamais par
 `id`.
@@ -945,6 +970,9 @@ maisons : le budget tient, sans grande marge.
 Ces budgets valent pour 8 joueurs (`WS.MAX_PLAYERS`). Les 16 d'un serveur dédié ne sont promis
 qu'après le banc du jalon 13 (son étape 12), qui rejoue `vehicle_bench.gd` à 16.
 
+Un bloc de plus à bord : 4 ms sur cette machine **au repos** ; partagée, le même code a donné de
+2,8 à 5,8 ms (a5). MESURE_A5
+
 Budget du serveur dépassé : réduire la grille (7 × 10) avant de multiplier les caches.
 
 ### 5.3 Chargement du terrain
@@ -994,6 +1022,7 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_sail_speeds` | la table §4.1 h, tenue par le serveur ; en arrière, la voile n'y fait rien |
 | `_test_raft_sail_rules` | sur le pont, trois cases libres au-dessus qui le restent, hauteur sous une arche, recette, reprise |
 | `_test_raft_sail_mesh`, `_test_wind_look` | la toile (largeur entre deux murs, faces, budget de triangles) ; nuages, rafales et vagues suivent un vent qui tourne sans saut |
+| `tests/raft_home_tests.gd` (a5) | d'après une vraie partie : la barre garde une place, l'appel épargne les nageurs, se dégager d'une rive, cadence, sa couchette et pas une autre, aller-retour par une version plus ancienne ; et en partie : agrandir, la barre, s'allonger, descendre du toit en marche |
 | `_test_raft_sail_play` | vraie partie : elle se gonfle, retombe, la vergue tourne, le vent est dit au barreur |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
 | `_test_raft_states_sparse` | radeau immobile depuis 1 s : au plus un état toutes les 5 s |
@@ -1111,7 +1140,7 @@ Un commit par étape, message en français. Après chacune, `tools/run_tests.sh`
 | # | Commit | Fichiers principaux | Protocole | Effort |
 |---|---|---|---|---|
 | a0 | « Sauvegardes : un fichier de radeaux illisible n'est plus écrasé » | `server/world_save.gd`, `server/vehicle_manager.gd`, `server/base_manager.gd`, `server/game_server.gd` (`start`, `save_all`), `tests/vehicle_tests.gd`, `run_tests.gd` (1 ligne) | — | 0,5 |
-| a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `server/raft_waters.gd`, `client/player.gd` (barre, sauts à bord), `client/allure/ouvrages.gd` (ouvrages à bord), `tools/vehicle_bench.gd` | — | 2 |
+| a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `core/raft_waters.gd`, `client/player.gd` (barre, sauts à bord), `client/allure/ouvrages.gd` (ouvrages à bord), `tools/vehicle_bench.gd` | — | 2 |
 | a2 | « Construire à bord du radeau » | `server/game_server.gd`, `server/vehicle_manager.gd`, `server/world_save.gd` et `server/vehicle_save.gd` (`vehicles.json`), `client/block_interaction.gd`, `client/hud.gd`, `scenes/game.gd`, `core/blocks.gd` (`aboard`), `server/journal_keeper.gd`, `carnet.json`, `tests/net_peer.gd` | +1 | 2,5 |
 | a3 | « Vivre à bord : lumière, établi, couchette, carte, retour à bord » | `client/block_lights.gd`, `core/recipes.gd`, `client/player.gd`, `client/map_view.gd`, `client/camera_rig.gd`, `client/allure/ouvrages.gd`, `core/blocks.gd` (`bunk`), `core/raft_shape.gd` (places à bord), `core/body.gd`, `server/server_player.gd` (`aboard`, `home_aboard`), `server/game_server.gd`, `server/vehicle_manager.gd` (états clairsemés), `scenes/game.gd`, `carnet.json`, `tests/raft_life_tests.gd`, `tests/net_peer.gd` | +1 | 1,75, dont 0,25 au socle (les trois blocs) |
 | a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`, `clear_above`), `core/raft_shape.gd` (mât), `core/recipes.gd`, `server/vehicle_manager.gd`, `server/server_player.gd` (`ground_speed`), `vehicles/raft.gd` (toile), `client/hud.gd` et `client/wind_vane.gd`, `client/allure/` (voile, vent de l'herbe, de l'eau et du ciel), `carnet.json`, `tests/raft_sail_tests.gd`, `tests/net_peer.gd` | +1 | 1,5 |
@@ -1167,7 +1196,8 @@ jouable, moins vivant.
 3. On ferme et on rouvre : chaque bloc, la lanterne allumée et le joueur à bord sont là.
 4. `vehicles.json` abîmé à la main : le jeu s'ouvre, le dit, et le fichier reste intact.
 5. Quatre joueurs marchent sur un radeau à 10 blocs/s sans décrocher (écart < 0,5 bloc).
-6. Banc : 8 grands radeaux sous 0,3 ms par pas ; formes en peigne comprises.
+6. Banc : 8 grands radeaux sous 0,3 ms par pas ; 0,5 pour la pire des formes, un pont tout en
+   dents (§5.2).
 7. Un visiteur ne peut ni casser ni poser à bord ; il peut monter et barrer.
 
 **11b**

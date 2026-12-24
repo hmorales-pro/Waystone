@@ -2204,6 +2204,7 @@ func _run_raft_host() -> void:
 	if back == null or back.raft_local.distance_to(local) > RIDE_GAP:
 		return _fail("revenu ailleurs qu'à bord : %s" % [back.raft_local if back != null else null])
 	_log("revenu à bord, en %s" % back.raft_local)
+	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -2343,6 +2344,11 @@ func _run_raft_client() -> void:
 	var there := raft.global_transform.affine_inverse() * player.global_position
 	if player.raft_under() != raft or there.distance_to(local) > RIDE_GAP:
 		return _fail("revenu en %s au lieu de %s, à bord" % [there, local])
+	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
+	# jamais revenu.
+	t0 = Time.get_ticks_msec()
+	while FileAccess.file_exists(RIDE_BACK_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
 	_log("de retour à bord, en %s : RÉUSSI" % there)
 	_game.free()
 	_session.stop()

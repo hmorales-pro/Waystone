@@ -94,7 +94,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
 	"receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
-	"receive_home(base_id: int, raft_id: int) : authority, call_local, reliable, 0",
+	"receive_home(base_id: int, raft_id: int, bed: Vector3i) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_journal_entry(category: String, key: String, entry: Dictionary) : authority, call_local, reliable, 0",
@@ -438,6 +438,7 @@ func _run() -> void:
 	await load("res://tests/raft_build_tests.gd").new(self).run()
 	await load("res://tests/raft_life_tests.gd").new(self).run()
 	await load("res://tests/raft_sail_tests.gd").new(self).run()
+	await load("res://tests/raft_home_tests.gd").new(self).run()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -7311,7 +7312,7 @@ class StubGame:
 	func receive_base_removed(_base_id: int) -> void:
 		pass
 
-	func receive_home(_base_id: int, _raft_id: int) -> void:
+	func receive_home(_base_id: int, _raft_id: int, _bed: Vector3i) -> void:
 		pass
 
 
@@ -8815,7 +8816,8 @@ func _touch_a_beast(player: Player) -> void:
 	# (le dos tourné, plus bas, l'aide passe à lui : il est bien à portée).
 	var moored := VehicleManager.RaftData.new()
 	moored.id = 9903
-	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_BOARD_DISTANCE - 0.5)
+	var helm := RaftShape.original().seat
+	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_HELM_AT_HAND - 0.3) - Vector3(helm.x, 0.0, helm.z)
 	_game.receive_vehicle_placed(moored.state(), {"kind": VehicleSave.KIND_RAFT, "owner_name": "Voisin"})
 	await _frames(2)
 	check(player.nearest_raft() == _game.rafts[moored.id] and interaction.beast() == v
@@ -10893,7 +10895,9 @@ func _test_appearance_choices() -> void:
 func _test_emotes() -> void:
 	check(WS.PROTOCOL_VERSION >= 16, "version du protocole : au moins 16 (Mon Passeur, émotes)")
 	var keys := Emotes.keys()
-	check(keys.size() == 5, "cinq émotes (%d)" % keys.size())
+	check(keys.size() == 5 and not keys.has(WS.REST_EMOTE), "cinq émotes sur la roue (%d) ; s'allonger demande une couchette" % keys.size())
+	check(WS.EMOTES.size() == 6 and Emotes.is_loop(WS.REST_EMOTE) and Emotes.refusal(WS.REST_EMOTE, INF, false, WS.EMOTE_MIN_INTERVAL) == "",
+		"une émote pourtant, que le serveur relaie")
 	var keys_ok := true
 	for key: String in keys:
 		keys_ok = keys_ok and key.begins_with("waystone:") and not Emotes.name_of(key).is_empty() \
@@ -10915,6 +10919,7 @@ func _test_emotes() -> void:
 		and Emotes.refusal("waystone:stargaze", INF, true, WS.EMOTE_MIN_INTERVAL) == Emotes.REFUSAL_HELM,
 		"émote en boucle à la barre : refusée")
 	check(Emotes.refusal("waystone:wave", INF, true, WS.EMOTE_MIN_INTERVAL) == "", "saluer à la barre : permis")
+	keys = WS.EMOTES.keys()
 	# Poses : finies (aucun NaN), poids entre 0 et 1, bien jouées au milieu.
 	var finite := true
 	var weights_ok := true
@@ -13388,6 +13393,26 @@ func _test_hotbar_terrain_blocks() -> void:
 	check(InputMap.has_action("toggle_bag"), "touche du sac")
 
 
+## Une couchette fabriquée barre pleine : elle prend la case d'un bloc épuisé, sinon on
+## la croit perdue.
+func _test_hotbar_spent_slots() -> void:
+	var bar := Hotbar.new()
+	bar.slots = PackedInt32Array([Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.TOTEM])
+	var inv := Inventory.new()
+	for id: int in [Blocks.DIRT, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.BRICKS]:
+		inv.add(id)
+	check(not bar.auto_fill(inv) and bar.slots[0] == Blocks.STONE, "en arrivant : la barre est comme on l'a laissée")
+	inv.add(Blocks.BUNK)
+	check(bar.auto_fill(inv) and bar.slots[0] == Blocks.BUNK, "un bloc nouveau prend la première case épuisée (%s)" % [bar.slots])
+	check(not bar.auto_fill(inv) and not bar.slots.has(Blocks.BRICKS), "ce qu'on a laissé au sac y reste")
+	inv.remove(Blocks.BUNK)
+	bar.auto_fill(inv)
+	check(bar.slots[0] == Blocks.BUNK, "posé, sa case l'attend")
+	for id: int in [Blocks.GRASS, Blocks.SAND, Blocks.BUNK, Blocks.GLASS]:
+		inv.add(id)
+	check(not bar.auto_fill(inv) and not bar.slots.has(Blocks.GLASS) and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM, "aucune case épuisée : au sac")
+
+
 func _test_hotbar() -> void:
 	var bar := Hotbar.new()
 	check(bar.slots.size() == WS.HOTBAR_SIZE and bar.slots == PackedInt32Array(Hotbar.DEFAULT), "barre par défaut")
@@ -13413,6 +13438,7 @@ func _test_hotbar() -> void:
 	bar.auto_fill(inv)
 	check(not bar.slots.has(Blocks.AIR) and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
 		"barre pleine : le reste va au sac, le totem reste")
+	_test_hotbar_spent_slots()
 	# Réglage depuis le sac.
 	var b2 := Hotbar.new()
 	check(b2.assign(4, Blocks.GLOWMOSS) and b2.slots[4] == Blocks.GLOWMOSS, "mettre un bloc dans une case vide")
@@ -15512,6 +15538,14 @@ func _test_next_piste() -> void:
 		"le soir et la nuit : la piste du soir passe devant")
 	j.note(Journal.MATIERES, "waystone:stone")
 	check(keys.call(day) == "waystone:piste.wood", "une matière : piste du bois")
+	# Son chez-soi à bord : on ne conseille plus de poser un totem.
+	var settler := Journal.new()
+	for known: Array in [[Journal.MATIERES, "waystone:stone"], [Journal.MATIERES, "waystone:log"], [Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"]]:
+		settler.note(known[0], known[1])
+	var before := str(Journal.next_piste(settler, day).get("key", ""))
+	settler.note(Journal.SAVOIR_FAIRE, Journal.HOME_ABOARD)
+	var then := str(Journal.next_piste(settler, day).get("key", ""))
+	check(before == "waystone:piste.totem" and then != before and then != "", "chez soi à bord : plus de totem à poser (« %s », puis « %s »)" % [before, then])
 	# Faites dans le désordre : sautées.
 	j.note(Journal.SAVOIR_FAIRE, "waystone:found_base")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:summon_raft")
@@ -20434,7 +20468,11 @@ func _test_solo_raft() -> void:
 	await _frames(5)
 
 	# Appeler le radeau.
-	check(server.handle_summon_raft(me, spot + Vector3(40, 0, 0), 0.0) == "trop loin", "trop loin : refus")
+	_teleport(player, spot + Vector3(0, WS.RAFT_SUMMON_REACH + 2.0, 5))
+	await _frames(3)
+	check(server.handle_summon_raft(me, spot, 0.0) == VehicleManager.SUMMON_TOO_FAR % roundi(WS.RAFT_SUMMON_REACH), "de trop haut : refus, et l'on dit quoi faire")
+	_teleport(player, spot + Vector3(0, 4, 5))
+	await _frames(3)
 	check(server.handle_summon_raft(me, Vector3(NAN, 0, 0), 0.0) != "", "position invalide : refus")
 	check(server.handle_summon_raft(me, spot, 0.0) == "", "radeau appelé sur l'eau")
 	await _frames(2)
@@ -20474,8 +20512,8 @@ func _test_solo_raft() -> void:
 	other.owner_key = "j_quelqu_un"
 	other.position = spot + Vector3(0, 0, -(WS.RAFT_MIN_SPACING - 1.0))
 	vm.rafts[other.id] = other
-	check(server.handle_summon_raft(me, spot, 0.0)
-		== "trop près d'un autre radeau", "pas d'appel collé à un autre radeau")
+	check(server.handle_summon_raft(me, spot, 0.0) == "" and vm.raft_of_owner(server.get_player(me).key).position.distance_to(other.position) > WS.RAFT_MIN_SPACING - 0.001,
+		"un autre radeau tout près : il se pose à côté, jamais contre lui")
 	other.driver_peer = 4243
 	check(server.handle_drive(me, other.id) == "quelqu'un est déjà à la barre",
 		"pas de barre sur le radeau d'un autre déjà piloté")

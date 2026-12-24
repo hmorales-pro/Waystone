@@ -27,8 +27,8 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
   (`can_float_at`) : il s'arrête au bord au lieu de monter sur la terre, sous une
   arche trop basse et devant un autre radeau. Le serveur refuse de poser un bloc du
   monde là où est un radeau (`occupies_block`).
-- `server/raft_waters.gd` (`RaftWaters`) : ce que le monde offre, colonne par
-  colonne, gardé en mémoire. Banc : `tools/vehicle_bench.gd`.
+- `core/raft_waters.gd` (`RaftWaters`) : ce que le monde offre, colonne par
+  colonne, gardé en mémoire ; le client y lit les refus du serveur avant de proposer. Banc : `tools/vehicle_bench.gd`.
 - Placement d'un coup (`Raft.set_state(…, true)`) : `sync_to_physics` est coupé
   pendant deux pas de physique, sinon AnimatableBody3D ramène le radeau à son
   ancienne place et le fait glisser jusqu'à la nouvelle avec ses passagers.
@@ -37,8 +37,8 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 
 - `request_summon_raft(point, cap)` : appeler son radeau (un par joueur ; le
   rappeler le déplace). Le serveur vérifie la portée, l'eau, l'écart avec les
-  autres radeaux, puis diffuse `receive_vehicle_placed(état, {kind, owner_name,
-  structure, revision})`. Pas la place pour un grand radeau : posé un peu plus loin.
+  autres radeaux et les nageurs, puis diffuse `receive_vehicle_placed(état, {kind, owner_name,
+  structure, revision})`. Pas la place, ou visé trop loin : posé au plus près.
   Refusé si un ami de l'équipage est à bord.
 - `request_drive(id)` / `request_stop_driving()` : prendre ou lâcher la barre
   (un seul barreur, qui doit être près du radeau, et le lâche s'il s'en éloigne
@@ -59,10 +59,13 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 
 - **Qui** : l'équipage, c'est-à-dire le propriétaire et les invités de ses bases
   (`BaseManager.is_crew`). Un visiteur monte, navigue, et lit pourquoi il ne bâtit pas.
-- **Quoi** : réglage `aboard` de `Blocks.DEFS` (`Blocks.goes_aboard`, `goes_ashore`).
+- **Quoi** : réglage `aboard` de `Blocks.DEFS` (`Blocks.goes_aboard`, `goes_ashore`) ; au ras
+  de l'eau, `deck` (les planches).
 - **Où** : `RaftShape.place_refusal` et `break_refusal` pour la forme (rien ne se
   détache, les 12 planches d'origine restent), `VehicleManager.room_refusal` pour l'eau,
   le terrain et les autres radeaux, puis les zones des pierres et des bases.
+- **Combien** : `ServerPlayer.takes_raft_turn`, plus qu'aucune main, assez peu pour que refaire
+  la forme à chaque geste ne pèse pas sur les autres.
 - **Viser** : `BlockInteraction` lance le rayon dans le repère du radeau ; debout au
   bord, l'eau juste devant est la case voisine du pont (contour en tirets).
 
@@ -71,7 +74,8 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 - **Poste, feu, lampes** : `RaftShape.has_block_near` et `lights` ; les recettes, le repos au
   coin du feu et `BlockLights` regardent les radeaux comme le terrain.
 - **Couchette** (`request_home_aboard`) : le chez-soi d'un membre de l'équipage. H et le réveil
-  mènent à bord, où que soit le radeau et même s'il file ; sinon à la base, sinon au départ.
+  mènent à celle qu'il a choisie, où que soit le radeau et même s'il file ; sinon à la base,
+  sinon au départ. E sur la sienne : il s'y allonge (affichage seul, la nuit garde son rythme).
 - **Parti à bord, on y revient** : le fichier du joueur garde la clé du propriétaire et la
   place sur le pont.
 - **Carte** : `MapView.raft_layer`, le sien toujours, celui d'un autre s'il est tout près.

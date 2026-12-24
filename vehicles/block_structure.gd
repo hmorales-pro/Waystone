@@ -213,47 +213,55 @@ func build_collision_shapes(merged := false) -> Array[CollisionShape3D]:
 ## Boîtes pleines de la structure (coordonnées locales). Fusion : chaque boîte
 ## grandit en largeur, puis en longueur, puis en hauteur.
 func solid_boxes(merged: bool) -> Array[AABB]:
-	var left := {}
+	var solid: Array[Vector3i] = []
 	for c: Vector3i in _blocks:
 		if Blocks.is_solid(Blocks.shown(_blocks[c])):
-			left[c] = true
+			solid.append(c)
 	var out: Array[AABB] = []
 	if not merged:
-		for c: Vector3i in left:
+		for c in solid:
 			out.append(AABB(Vector3(c), Vector3.ONE))
 		return out
+	# Les cases pleines qui restent, à plat : rangée par rangée, étage par étage (un
+	# bloc de plus à bord doit tenir dans une image, docs/plan_jalon11.md §5.2).
 	var from := Vector3i(get_bounds().position)
-	var to := Vector3i(get_bounds().end)
-	for y in range(from.y, to.y): # de bas en haut : les ponts d'abord
-		for z in range(from.z, to.z):
-			for x in range(from.x, to.x):
-				if left.has(Vector3i(x, y, z)):
-					out.append(_take_box(left, Vector3i(x, y, z)))
+	var size := Vector3i(get_bounds().size)
+	var left := PackedByteArray()
+	left.resize(size.x * size.y * size.z)
+	for c in solid:
+		var p := c - from
+		left[p.x + size.x * (p.z + size.z * p.y)] = 1
+	var i := left.find(1) # de bas en haut : les ponts d'abord
+	while i >= 0:
+		var p := Vector3i(i % size.x, i / (size.x * size.z), (i / size.x) % size.z)
+		out.append(AABB(Vector3(from + p), Vector3(_take_box(left, size, p, i))))
+		i = left.find(1, i)
 	return out
 
 
-## Retire de `left` la plus grande boîte qui y commence en `c`, et la rend.
-static func _take_box(left: Dictionary, c: Vector3i) -> AABB:
-	var size := Vector3i.ONE
-	for axis: int in [Vector3i.AXIS_X, Vector3i.AXIS_Z, Vector3i.AXIS_Y]:
-		while _all_in(left, c, size, axis):
-			size[axis] += 1
-	for x in size.x:
-		for y in size.y:
-			for z in size.z:
-				left.erase(c + Vector3i(x, y, z))
-	return AABB(Vector3(c), Vector3(size))
+## Retire de `left` la plus grande boîte qui y commence en `p` (rang `at`), et rend
+## sa taille.
+static func _take_box(left: PackedByteArray, size: Vector3i, p: Vector3i, at: int) -> Vector3i:
+	var row := size.x
+	var floor_size := size.x * size.z
+	var box := Vector3i.ONE
+	while p.x + box.x < size.x and left[at + box.x] == 1:
+		box.x += 1
+	while p.z + box.z < size.z and _is_full(left, at + box.z * row, box.x, 1, row):
+		box.z += 1
+	while p.y + box.y < size.y and _is_full(left, at + box.y * floor_size, box.x, box.z, row):
+		box.y += 1
+	for y in box.y:
+		for z in box.z:
+			for x in box.x:
+				left[at + x + z * row + y * floor_size] = 0
+	return box
 
 
-## Vrai si la boîte de `size` cases en `c` peut grandir d'un rang sur `axis`.
-static func _all_in(left: Dictionary, c: Vector3i, size: Vector3i, axis: int) -> bool:
-	var slab := size
-	slab[axis] = 1
-	var from := c
-	from[axis] += size[axis]
-	for x in slab.x:
-		for y in slab.y:
-			for z in slab.z:
-				if not left.has(from + Vector3i(x, y, z)):
-					return false
+## Vrai si les `wide` × `long` cases d'un même étage, à partir du rang `at`, sont pleines.
+static func _is_full(left: PackedByteArray, at: int, wide: int, long: int, row: int) -> bool:
+	for z in long:
+		for x in wide:
+			if left[at + x + z * row] == 0:
+				return false
 	return true

@@ -229,7 +229,9 @@ func _update_avatar() -> void:
 			var helm := player.driving_raft != null and is_instance_valid(player.driving_raft)
 			fade = avatar_fade(body_screen_rect(camera.global_transform,
 				Transform3D(Basis(Vector3.UP, player.rotation.y), player.global_position), view, camera.fov),
-				avatar_screen_rect(pitch, helm, view, camera.fov), view)
+				avatar_screen_rect(pitch, helm, view, camera.fov, helm_rise(player.driving_raft.shape) if helm else 0.0), view)
+			if player.is_resting():
+				fade = 0.0
 		player.avatar.set_fade(fade)
 	if player.arms != null:
 		player.arms.visible = first and arms_shown and not player.waiting_for_terrain \
@@ -242,9 +244,10 @@ func _follow(delta: float) -> void:
 	var eye := player.head.global_position
 	var look := player.camera.global_basis.orthonormalized()
 	var helm := player.driving_raft != null and is_instance_valid(player.driving_raft)
-	var wanted := WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE
+	var rise := helm_rise(player.driving_raft.shape) if helm else 0.0
+	var wanted := WS.THIRD_PERSON_HELM_DISTANCE + rise if helm else WS.THIRD_PERSON_DISTANCE
 	var offset := Basis(Vector3.UP, player.rotation.y) * (WS.THIRD_PERSON_HELM_OFFSET if helm
-		else WS.THIRD_PERSON_SHOULDER)
+		else (Vector3.ZERO if player.is_resting() else WS.THIRD_PERSON_SHOULDER)) + Vector3.UP * rise
 	var first_frame := not _pivot.is_finite()
 	_pivot = smooth_pivot(_pivot, eye + offset, delta)
 	# Le pivot ne passe pas dans un mur (épaule contre une paroi).
@@ -306,22 +309,30 @@ static func body_screen_rect(cam: Transform3D, body: Transform3D, view_size: Vec
 	return Rect2(lo, hi - lo)
 
 
+## Ce dont la caméra de barre monte pour voir par-dessus la maison que porte un radeau
+## de forme `shape` ; elle recule d'autant, le Passeur reste à l'image.
+static func helm_rise(shape: RaftShape) -> float:
+	if shape.house_top <= WS.RAFT_DECK_HEIGHT:
+		return 0.0
+	return maxf(shape.house_top + WS.RAFT_VIEW_OVER - WS.RAFT_DECK_HEIGHT - WS.PLAYER_EYE_HEIGHT - WS.THIRD_PERSON_HELM_OFFSET.y, 0.0)
+
+
 ## Caméra de troisième personne, sans mur, au recul `distance` (blocs ;
 ## défaut : le recul entier), pour un regard de tangage `pitch` (rad,
 ## positif vers le haut), le Passeur aux pieds à l'origine, de cap nul ;
-## `helm` : à la barre (tests).
-static func free_camera(pitch: float, helm: bool, distance := -1.0) -> Transform3D:
+## `helm` : à la barre (tests), `rise` plus haut (helm_rise).
+static func free_camera(pitch: float, helm: bool, distance := -1.0, rise := 0.0) -> Transform3D:
 	var eye := Vector3(0.0, WS.PLAYER_EYE_HEIGHT, 0.0)
 	var look := Basis(Vector3.RIGHT, pitch)
 	var offset := WS.THIRD_PERSON_HELM_OFFSET if helm else WS.THIRD_PERSON_SHOULDER
-	var d := distance if distance >= 0.0 else (WS.THIRD_PERSON_HELM_DISTANCE if helm else WS.THIRD_PERSON_DISTANCE)
-	return Transform3D(look, third_person_position(eye + offset, look, INF, -INF, d))
+	var d := distance if distance >= 0.0 else (WS.THIRD_PERSON_HELM_DISTANCE + rise if helm else WS.THIRD_PERSON_DISTANCE)
+	return Transform3D(look, third_person_position(eye + offset + Vector3.UP * rise, look, INF, -INF, d))
 
 
 ## Rectangle de l'écran où se tient le Passeur en troisième personne, sans
 ## mur (free_camera ; body_screen_rect) (tests).
-static func avatar_screen_rect(pitch: float, helm: bool, view_size: Vector2, fov: float) -> Rect2:
-	return body_screen_rect(free_camera(pitch, helm), Transform3D.IDENTITY, view_size, fov)
+static func avatar_screen_rect(pitch: float, helm: bool, view_size: Vector2, fov: float, rise := 0.0) -> Rect2:
+	return body_screen_rect(free_camera(pitch, helm, -1.0, rise), Transform3D.IDENTITY, view_size, fov)
 
 
 ## Recul permis (blocs) : `wanted`, ou moins si un bloc est touché à

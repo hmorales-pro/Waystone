@@ -45,9 +45,14 @@ var veil: ArrivalVeil
 @onready var pause_panel: Control = $Pause
 
 ## Aide devant une couchette visée à bord.
-const BUNK_CHOOSE := "{interact} : faire de ce radeau ton chez-soi"
-const BUNK_HOME := "Ton chez-soi est à bord — {go_home} : y revenir"
-const BUNK_OTHER := "Couchette du radeau de %s"
+## Au bord du pont.
+const DECK_EXTEND := "agrandir le pont"
+const DECK_CHOOSE := "prendre des planches, pour agrandir le pont"
+const DECK_NEED := "agrandir le pont : il faut des planches"
+const BUNK_CHOOSE := "{interact} : faire de cette couchette ton chez-soi"
+const BUNK_HOME := "{interact} : t'allonger — ton chez-soi : {go_home} t'y ramène de partout"
+const BUNK_OTHER := "{interact} : t'allonger sur la couchette de %s"
+const BUNK_RESTING := "{move_forward} : te lever"
 ## Aide devant une bête visée : son nom et la touche.
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
@@ -1201,9 +1206,18 @@ func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
 ## pas d'autre aide (bête, radeau…), jusqu'à ce qu'un bloc soit visé. Ensuite, le
 ## clic dans le vide reste muet.
 func _on_aim_missed(placing: bool) -> void:
-	if learning_shown and hint_text().is_empty() \
-			and not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
+	if not learning_shown or not hint_text().is_empty():
+		return
+	if placing and learns_deck() and Blocks.is_deck(player.interaction.held_block()):
+		aim_help.say(BlockInteraction.NO_DECK_TEXT, func() -> bool: return player.interaction.target_raft != null)
+	elif not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
 		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, player.interaction.aims_block)
+
+
+## Vrai à bord d'un radeau où l'on bâtit, tant que l'on n'a encore rien posé sur aucun.
+func learns_deck() -> bool:
+	var raft := player.raft_under()
+	return raft != null and player.is_crew_of(raft) and journal != null and not journal.has(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT)
 
 
 func _update_aim_help(delta: float, waiting: bool) -> void:
@@ -1216,12 +1230,20 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
 ## affichée (totem, pierre, bête, barre du radeau ; celle-ci ne gêne pas quand on
 ## vise le radeau : on y apprend aussi à bâtir). La main vide, on dit comment avoir
-## un bloc à poser, s'il y en a un.
+## un bloc à poser, s'il y en a un. Au bord du pont, tant qu'on n'a rien bâti à bord :
+## avec quoi l'agrandir.
 func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or lessons.finished() or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
+	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
+		return out
+	if aboard and learns_deck() and hand.aims_deck_edge():
+		if Blocks.is_deck(hand.held_block()):
+			return [{"keys": ["place_block"], "text": DECK_EXTEND}]
+		var slot := hand.deck_slot()
+		return [{"keys": ["slot_%d" % (slot + 1)] if slot >= 0 else ["toggle_bag"], "text": DECK_CHOOSE if slot >= 0 else DECK_NEED}]
+	if lessons.finished():
 		return out
 	if not lessons.knows(GestureLessons.TAKE) and hand.can_take_target():
 		out.append({"keys": ["break_block"], "text": "prendre"})
@@ -1520,6 +1542,10 @@ func _notification(what: int) -> void:
 ## en mémoire par KeyLabels : rien n'est recalculé d'une image à l'autre).
 func hint_text() -> String:
 	# Touches selon la disposition du clavier (KeyLabels), jamais en dur.
+	if player.veiled:
+		return ""
+	if player.is_resting():
+		return KeyLabels.fill(BUNK_RESTING)
 	if player.driving_raft != null:
 		return KeyLabels.fill("{move_forward} / {move_back} : avancer, reculer — {move_left} / {move_right} : tourner — {interact} : lâcher la barre")
 	var totem := player.targeted_base()
@@ -1567,9 +1593,9 @@ func stone_hint() -> String:
 
 ## Aide devant la couchette visée à bord de `raft` (après la bête, avant la barre).
 func bunk_hint(raft: Raft) -> String:
-	if home_raft_getter.is_valid() and home_raft_getter.call() == raft.raft_id:
-		return KeyLabels.fill(BUNK_HOME)
-	return KeyLabels.fill(BUNK_CHOOSE) if player.is_crew_of(raft) else BUNK_OTHER % raft.owner_name
+	if not player.is_crew_of(raft):
+		return KeyLabels.fill(BUNK_OTHER) % raft.owner_name
+	return KeyLabels.fill(BUNK_HOME if player.rests_there() else BUNK_CHOOSE)
 
 
 ## Aide devant la bête visée (même ordre que Player.interact : après la

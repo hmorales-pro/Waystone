@@ -406,6 +406,7 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"home_base": p.home_base,
 		# Radeau de son chez-soi, et radeau où il se trouve (protocole 34) : 0, à terre.
 		"home_raft": _home_raft_id(p),
+		"home_bed": p.home_bed,
 		"aboard": [p.raft_id, p.raft_local],
 		"time": world_time,
 		# Préréglage et valeurs résolues (jalon 8, protocole 13).
@@ -554,11 +555,12 @@ func _carry_waiting() -> void:
 
 ## Vrai si le joueur `p` peut être à bord du radeau `raft_id`, à `local` dans son
 ## repère : le radeau existe, `local` est sur son pont, sur ce qu'on y a bâti, ou
-## juste au-dessus le temps d'un saut (RaftShape.is_aboard), et à moins de
-## WS.RAFT_PASSENGER_TOLERANCE de la position du joueur.
+## juste au-dessus le temps d'un saut (RaftShape.is_aboard) ; plus haut, le temps de
+## descendre d'un toit, s'il y était déjà ; et à moins de WS.RAFT_PASSENGER_TOLERANCE
+## de la position du joueur.
 func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 	var raft := vehicles.get_raft(raft_id) if raft_id != 0 and vehicles != null else null
-	if raft == null or not raft.shape.is_aboard(local):
+	if raft == null or not (raft.shape.is_aboard(local) or p.raft_id == raft_id and raft.shape.is_above(local)):
 		return false
 	var at := Raft.transform_at(raft.position, raft.yaw) * local
 	return at.distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
@@ -595,6 +597,7 @@ func _take_over_key(key: String) -> int:
 
 ## Envoie à chaque joueur la position et le regard de tous les joueurs.
 func _broadcast_player_states() -> void:
+	_send_wanted_structures()
 	var raft_states := vehicles.states_to_send(Time.get_ticks_msec())
 	if not raft_states.is_empty():
 		for id: int in players:
@@ -678,14 +681,14 @@ func _release_helm(raft: VehicleManager.RaftData, reason: String) -> void:
 const RAFT_NOT_KEPT := "la sauvegarde des radeaux de ce monde est abîmée (une copie est gardée)." \
 	+ " Celui-ci restera avec toi jusqu'à la fin de la partie, pas au-delà"
 
-## Son radeau, trop grand pour l'eau visée, est venu au plus près.
+## Son radeau n'avait pas la place sur l'eau visée : il est venu au plus près.
 const RAFT_FARTHER := "Ton radeau n'avait pas la place ici : il t'attend un peu plus loin."
 
 
 ## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
 @rpc("any_peer", "call_local", "reliable")
 func request_summon_raft(point: Vector3, yaw: float) -> void:
-	if not _admit(&"request_summon_raft"):
+	if not _admit(&"request_summon_raft") or not _takes_raft_turn():
 		return
 	handle_summon_raft(_sender(), point, yaw)
 
@@ -703,7 +706,10 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 		if aboard != null:
 			return _raft_refusal(peer_id, "%s est à bord de ton radeau" % aboard.nickname)
 		previous_driver = own.driver_peer
-	var result := vehicles.summon(p, point, yaw)
+	var bodies := PackedVector3Array()
+	for id: int in players:
+		bodies.append(players[id].position)
+	var result := vehicles.summon(p, point, yaw, bodies)
 	if result[0] != "":
 		return _raft_refusal(peer_id, result[0])
 	var raft: VehicleManager.RaftData = result[1]
@@ -809,7 +815,7 @@ const NOT_HOME := "tu peux monter sur celui de %s, mais seuls %s et les invités
 ## position au moment du clic (voir request_break).
 @rpc("any_peer", "call_local", "reliable")
 func request_raft_break(raft_id: int, cell: Vector3i, player_pos: Vector3) -> void:
-	if not _admit(&"request_raft_break"):
+	if not _admit(&"request_raft_break") or not _takes_raft_turn():
 		return
 	_update_position(_sender(), player_pos)
 	handle_raft_break(_sender(), raft_id, cell)
@@ -818,7 +824,7 @@ func request_raft_break(raft_id: int, cell: Vector3i, player_pos: Vector3) -> vo
 ## Il veut poser `block_id` dans la case `cell` du radeau `raft_id`.
 @rpc("any_peer", "call_local", "reliable")
 func request_raft_place(raft_id: int, cell: Vector3i, block_id: int, player_pos: Vector3) -> void:
-	if not _admit(&"request_raft_place"):
+	if not _admit(&"request_raft_place") or not _takes_raft_turn():
 		return
 	_update_position(_sender(), player_pos)
 	handle_raft_place(_sender(), raft_id, cell, block_id)
@@ -829,9 +835,28 @@ func request_raft_place(raft_id: int, cell: Vector3i, block_id: int, player_pos:
 func request_vehicle_structure(vehicle_id: int) -> void:
 	if not _admit(&"request_vehicle_structure"):
 		return
-	var raft := vehicles.get_raft(vehicle_id)
-	if raft != null:
-		game.receive_vehicle_placed.rpc_id(_sender(), raft.state(), _vehicle_info(raft))
+	if vehicles.get_raft(vehicle_id) != null:
+		get_player(_sender()).structures_wanted[vehicle_id] = true
+
+
+## Les radeaux redemandés en entier (request_vehicle_structure) partent d'ici, un par
+## joueur à chaque envoi des positions : redemander sans cesse n'en envoie pas plus.
+func _send_wanted_structures() -> void:
+	for id: int in players:
+		var wanted: Dictionary = players[id].structures_wanted
+		if wanted.is_empty():
+			continue
+		var raft_id: int = wanted.keys()[0]
+		wanted.erase(raft_id)
+		var raft := vehicles.get_raft(raft_id)
+		if raft != null:
+			game.receive_vehicle_placed.rpc_id(id, raft.state(), _vehicle_info(raft))
+
+
+## Vrai si celui qui demande peut encore agir à bord ou appeler son radeau : une main
+## n'atteint jamais cette cadence (ServerPlayer.takes_raft_turn), rien n'est dit.
+func _takes_raft_turn() -> bool:
+	return get_player(_sender()).takes_raft_turn(Time.get_ticks_msec())
 
 
 ## Prend un bloc à bord si c'est permis. Renvoie "" si c'est fait, sinon la raison
@@ -1006,7 +1031,7 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 		% [base.name, 2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1])
 	# Première base (ou l'ancienne a disparu) : elle devient le point de réapparition.
 	if not _is_member_of(p, p.home_base):
-		_set_home(p, base.id, p.home_aboard)
+		_set_home(p, base.id, p.home_aboard, p.home_bed)
 	_store_bases_now()
 	journal_keeper.gesture(p, Journal.FOUND_BASE)
 
@@ -1050,7 +1075,7 @@ func _remove_base(base: BaseManager.BaseData) -> void:
 		game.receive_base_removed.rpc_id(id, base.id)
 		var other: ServerPlayer = players[id]
 		if other.home_base == base.id:
-			_set_home(other, 0, other.home_aboard)
+			_set_home(other, 0, other.home_aboard, other.home_bed)
 			if other.home_aboard == "":
 				game.receive_message.rpc_id(id, "La base « %s » n'existe plus : tu réapparaîtras au point de départ." % base.name)
 	_drop_lost_homes_aboard()
@@ -1063,11 +1088,13 @@ func _broadcast_base(base: BaseManager.BaseData) -> void:
 
 
 ## Un seul chez-soi, le dernier choisi : à bord du radeau de `aboard` (clé de son
-## propriétaire), ou à la base `base_id` si c'est "". À bord, la base reste le repli.
-func _set_home(p: ServerPlayer, base_id: int, aboard: String) -> void:
+## propriétaire), dans la couchette `bed`, ou à la base `base_id` si c'est "". À bord,
+## la base reste le repli.
+func _set_home(p: ServerPlayer, base_id: int, aboard: String, bed := Vector3i.ZERO) -> void:
 	p.home_base = base_id
 	p.home_aboard = aboard
-	game.receive_home.rpc_id(p.peer_id, base_id, _home_raft_id(p))
+	p.home_bed = bed
+	game.receive_home.rpc_id(p.peer_id, base_id, _home_raft_id(p), bed)
 
 
 ## Radeau de son chez-soi, 0 s'il est à terre (ou si ce radeau n'est plus là).
@@ -1148,7 +1175,7 @@ func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) 
 			game.receive_message.rpc_id(id, "%s t'invite dans sa base « %s »." % [p.nickname, base.name])
 		elif other.home_base == base_id:
 			# L'invité qui perd l'accès perd aussi ce point de réapparition.
-			_set_home(other, 0, other.home_aboard)
+			_set_home(other, 0, other.home_aboard, other.home_bed)
 	if add:
 		journal_keeper.gesture(p, Journal.WELCOME_GUEST)
 	else:
@@ -1173,6 +1200,7 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 		return _base_refusal(peer_id, "base inconnue")
 	if not base.is_member(p.key):
 		return _base_refusal(peer_id, "tu n'es pas invité dans cette base")
+	p.home_unread = null
 	_set_home(p, base_id, "")
 	game.receive_message.rpc_id(peer_id, "Tu réapparaîtras à « %s »." % base.name)
 	return ""
@@ -1202,7 +1230,9 @@ func handle_home_aboard(peer_id: int, raft_id: int, cell: Vector3i) -> String:
 		refusal = "il faut une couchette"
 	if refusal != "":
 		return _raft_refusal(peer_id, refusal)
-	_set_home(p, p.home_base, raft.owner_key)
+	p.home_unread = null
+	_set_home(p, p.home_base, raft.owner_key, cell)
+	journal_keeper.note(p, Journal.SAVOIR_FAIRE, Journal.HOME_ABOARD)
 	game.receive_message.rpc_id(peer_id, HOME_ABOARD_OWN if raft.owner_key == p.key else HOME_ABOARD % raft.owner_name)
 	return ""
 
@@ -1557,7 +1587,7 @@ func _send_home(p: ServerPlayer) -> void:
 	if vehicles.stop_driving(p.peer_id) != 0:
 		game.receive_drive_status.rpc_id(p.peer_id, 0)
 	var raft := vehicles.get_raft(_home_raft_id(p))
-	var place: Variant = raft.shape.home_place() if raft != null and bases.is_crew(raft.owner_key, p.key) else null
+	var place: Variant = raft.shape.home_place(p.home_bed) if raft != null and bases.is_crew(raft.owner_key, p.key) else null
 	if place != null:
 		_put_aboard(p, raft, place)
 	else:
@@ -1565,7 +1595,7 @@ func _send_home(p: ServerPlayer) -> void:
 			game.receive_message.rpc_id(p.peer_id, HOME_ABOARD_LOST)
 		var base := bases.get_base(p.home_base)
 		if base != null and not base.is_member(p.key):
-			_set_home(p, 0, p.home_aboard)
+			_set_home(p, 0, p.home_aboard, p.home_bed)
 			base = null
 		p.position = home_position(base)
 		p.set_raft_position(0, Vector3.ZERO)

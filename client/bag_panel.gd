@@ -341,7 +341,7 @@ static func info_text(entry: Variant, count: int) -> String:
 	var text := "%s — %d" % [Items.entry_name(entry), count]
 	var where := where_text(entry)
 	if not where.is_empty():
-		text += " — %s : %s" % ["se trouve" if entry is int else "se glane", where]
+		text += " — %s : %s" % ["se trouve" if entry is int else ("présent" if Glean.sources(entry).is_empty() else "se glane"), where]
 	return text
 
 
@@ -359,10 +359,10 @@ static func tool_text(key: String) -> String:
 
 
 ## Où trouver une entrée : le biome dont le bloc est la ressource, les blocs où
-## l'objet se glane ; "" sinon.
+## l'objet se glane, la bête qui l'offre ; "" sinon.
 static func where_text(entry: Variant) -> String:
 	if entry is String:
-		return Glean.sources_text(entry)
+		return Animals.givers_text(entry) if Glean.sources(entry).is_empty() else Glean.sources_text(entry)
 	var biome := Biomes.biome_of_resource(entry)
 	return Biomes.get_display_name(biome).to_lower() if biome >= 0 else ""
 

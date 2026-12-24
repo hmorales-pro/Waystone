@@ -40,9 +40,14 @@ var _waits_until_ms := 0
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0
-## Son chez-soi est à bord : clé du propriétaire du radeau, "" s'il est à terre. Il
-## passe avant la base, qui reste le repli (GameServer._homecoming).
+## Son chez-soi est à bord : clé du propriétaire du radeau, "" s'il est à terre, et la
+## couchette choisie (sa case). Il passe avant la base, qui reste le repli
+## (GameServer._send_home).
 var home_aboard := ""
+var home_bed := Vector3i.ZERO
+## Le même, sur un véhicule que ce jeu ne connaît pas : gardé tel quel tant qu'il n'en
+## choisit pas un autre.
+var home_unread: Variant = null
 ## Carnet de route (jalon 8), tenu par le serveur (JournalKeeper).
 var journal := Journal.new()
 ## Vrai si la sauvegarde lue n'avait pas de carnet alors que le joueur avait
@@ -78,6 +83,12 @@ var glean: Variant = null
 ## Présents reçus des bêtes (AnimalGifts) ; aucun champ « animal_gifts » écrit
 ## tant qu'il n'y en a pas.
 var animal_gifts := AnimalGifts.new()
+## Radeaux qu'il a redemandés en entier (id -> true), pas encore envoyés.
+var structures_wanted := {}
+## Ce qu'il peut encore faire à bord d'ici un instant (takes_raft_turn), et depuis quand
+## c'est compté (ms). Jamais sauvegardés.
+var _raft_turns: float = WS.RAFT_ACTIONS_BURST
+var _raft_turns_ms := 0
 ## Heures (horloge du gardien des bêtes, secondes) des dernières demandes
 ## prises en compte : approcher la main d'une bête, la frapper
 ## (AnimalKeeper.takes_tend_turn, takes_hit_turn). Jamais sauvegardées.
@@ -116,6 +127,11 @@ var _world_step := 0.0 # le dernier, vu du monde
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
 	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard"]
+
+
+## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
+## relu puis réécrit perd ses dernières décimales.
+const SAME_PLACE := 0.01
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:
@@ -175,6 +191,17 @@ static func proof_matches(data: Dictionary, p_proof: String, world_uid: String) 
 	if owner.is_empty() and data.has("token"):
 		owner = PlayerToken.proof(str(data["token"]), world_uid)
 	return owner.is_empty() or owner == p_proof
+
+
+## Vrai si, à l'heure `now_ms`, il peut encore prendre, poser ou appeler un radeau :
+## WS.RAFT_ACTIONS_BURST d'un coup, puis WS.RAFT_ACTIONS_RATE par seconde.
+func takes_raft_turn(now_ms: int) -> bool:
+	_raft_turns = minf(_raft_turns + maxi(now_ms - _raft_turns_ms, 0) / 1000.0 * WS.RAFT_ACTIONS_RATE, WS.RAFT_ACTIONS_BURST)
+	_raft_turns_ms = now_ms
+	if _raft_turns < 1.0:
+		return false
+	_raft_turns -= 1.0
+	return true
 
 
 ## Regard reçu du client (valeurs bornées).
@@ -389,23 +416,44 @@ func to_dict() -> Dictionary:
 	var gifts: Variant = animal_gifts.to_save()
 	if gifts != null:
 		d["animal_gifts"] = gifts
+	# Une version d'avant la vie à bord garde ces deux champs sans les lire : la position
+	# et la base du moment, notées avec eux, disent s'ils valent encore (load_dict).
 	if raft_owner != "":
-		d["aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": raft_owner, "local": [raft_local.x, raft_local.y, raft_local.z]}
+		d["aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": raft_owner, "local": [raft_local.x, raft_local.y, raft_local.z],
+			"at": d["position"]}
 	if home_aboard != "":
-		d["home_aboard"] = home_aboard
+		d["home_aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": home_aboard, "bed": [home_bed.x, home_bed.y, home_bed.z],
+			"base": home_base}
+	elif home_unread != null:
+		d["home_aboard"] = home_unread
 	return d
 
 
 ## Place à bord lue dans une sauvegarde : {"owner", "local"}, {} si l'on n'était pas à
-## bord, ou sur un véhicule que ce jeu ne connaît pas (la position dans le monde sert
-## alors).
-static func aboard_of(v: Variant) -> Dictionary:
-	if not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String or not v.get("local") is Array:
+## bord, sur un véhicule que ce jeu ne connaît pas, ou si l'on a été ailleurs depuis
+## (`position`, celle du fichier, n'est plus celle notée en partant : une version plus
+## ancienne du jeu) ; la position dans le monde sert alors.
+static func aboard_of(v: Variant, position: Variant = null) -> Dictionary:
+	if not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String \
+			or not SaveData.is_numbers(v.get("local"), 3):
 		return {}
-	var at: Array = v["local"]
-	if at.size() != 3 or not at.all(func(n: Variant) -> bool: return (n is float or n is int) and is_finite(n)):
+	var left: Variant = v.get("at")
+	if SaveData.is_numbers(left, 3) and SaveData.is_numbers(position, 3) \
+			and SaveData.vector_of(left).distance_to(SaveData.vector_of(position)) > SAME_PLACE:
 		return {}
-	return {"owner": v["owner"], "local": Vector3(at[0], at[1], at[2])}
+	return {"owner": v["owner"], "local": SaveData.vector_of(v["local"])}
+
+
+## Chez-soi à bord lu dans une sauvegarde : {"owner", "bed"}, {} s'il est à terre, sur un
+## véhicule que ce jeu ne connaît pas, ou si une version plus ancienne a choisi depuis
+## une autre base (`base`, celle du fichier) ; la même, on ne peut pas le savoir.
+static func home_aboard_of(v: Variant, base: int) -> Dictionary:
+	if not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String \
+			or not SaveData.is_numbers(v.get("bed"), 3):
+		return {}
+	if base != 0 and base != SaveData.int_of(v.get("base")):
+		return {}
+	return {"owner": v["owner"], "bed": Vector3i(SaveData.vector_of(v["bed"]))}
 
 
 func load_dict(d: Dictionary) -> void:
@@ -428,8 +476,12 @@ func load_dict(d: Dictionary) -> void:
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
 	home_base = maxi(int(d.get("home_base", 0)), 0)
-	saved_aboard = aboard_of(d.get("aboard"))
-	home_aboard = d["home_aboard"] if d.get("home_aboard") is String else ""
+	saved_aboard = aboard_of(d.get("aboard"), d.get("position"))
+	var home := home_aboard_of(d.get("home_aboard"), home_base)
+	home_aboard = home.get("owner", "")
+	home_bed = home.get("bed", Vector3i.ZERO)
+	var elsewhere: bool = d.get("home_aboard") is Dictionary and d["home_aboard"].get("kind") != VehicleSave.KIND_RAFT
+	home_unread = SaveData.as_read(d["home_aboard"]) if elsewhere else null
 	journal.load_save(d.get("journal"))
 	journal_missing = not d.has("journal") and d.has("position")
 	body = Body.from_save(d["body"]) if d.has("body") else null
