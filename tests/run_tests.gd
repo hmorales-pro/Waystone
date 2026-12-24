@@ -182,7 +182,7 @@ func _run() -> void:
 	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
-	_test("filons : grimper sur un rocher ne coûte aucune force (Voyage)", _test_vein_climb)
+	_test("filons : relevés d'un joueur qui grimpe sur un rocher, aucune force perdue (calcul seul)", _test_vein_climb)
 	_test("filons : essai (option, place, journal), rien dans une partie ordinaire", _test_vein_trial)
 	_test("bêtes : données (animals.json, défauts et avertissements, illisible, registre figé, espèce inconnue)",
 		_test_animals_data)
@@ -388,7 +388,7 @@ func _run() -> void:
 	await _test_async("pierres de chemin en partie : Mère, zone protégée, refus expliqués", _test_solo_waystones)
 	await _test_async("pierres de chemin en partie : trouvée, offrande, fragment, témoins, aide", _test_solo_waystone_offer)
 	await _test_async("pierres de chemin en partie : rayon de nuit, allumage, menhir allumé", _test_solo_waystone_display)
-	await _test_async("filons en partie : rochers affichés, posés au sol, qui arrêtent, cachés, éveillés", _test_solo_veins)
+	await _test_async("filons en partie : rochers affichés, posés au sol, qui arrêtent, visés, cachés, éveillés", _test_solo_veins)
 	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
@@ -2307,18 +2307,45 @@ func _test_vein_rocks() -> void:
 	check(VeinRocks.unpack(null).is_empty() and VeinRocks.unpack([1, 2, 3, 4, 5]).is_empty()
 		and VeinRocks.unpack(PackedInt32Array([1, 2, 3])).is_empty(), "liste mal formée : aucun rocher")
 	var pos := Vector3i(100, 70, 200)
+	var rock := {"pos": pos, "heading": 0, "rank": VeinSites.Form.THIN} # le plus petit, couché vers +x
 	var none: Array[Vector3i] = []
 	var edits := ChunkEdits.new()
-	check(VeinRocks.shows(edits, none, pos), "sol d'origine : il se montre")
+	check(VeinRocks.shows(edits, none, rock), "sol d'origine : il se montre")
 	for d: Vector3i in [Vector3i(0, -1, 0), Vector3i(1, -1, 0), Vector3i(0, -1, -1), Vector3i.ZERO, Vector3i(-1, 0, 0)]:
 		var e := ChunkEdits.new()
 		e.set_block(pos + d, Blocks.AIR if d.y < 0 else Blocks.PLANKS, Blocks.GRASS if d.y < 0 else Blocks.AIR)
-		check(not VeinRocks.shows(e, none, pos) and VeinRocks.depends_on(pos, pos + d), "sol ou place modifiés (%s) : caché" % d)
-	for d: Vector3i in [Vector3i(1, -1, 1), Vector3i(2, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -2, 0)]:
+		check(not VeinRocks.shows(e, none, rock) and VeinRocks.depends_on(rock, pos + d), "sol ou place modifiés (%s) : caché" % d)
+	for d: Vector3i in [Vector3i(1, -1, 1), Vector3i(2, 0, 0), Vector3i(0, 0, 2), Vector3i(1, 1, 0), Vector3i(0, 2, 0), Vector3i(0, -2, 0)]:
 		edits.set_block(pos + d, Blocks.PLANKS, Blocks.AIR)
-		check(VeinRocks.shows(edits, none, pos) and not VeinRocks.depends_on(pos, pos + d), "à côté (%s) : rien ne change" % d)
+		check(VeinRocks.shows(edits, none, rock) and not VeinRocks.depends_on(rock, pos + d), "à côté (%s) : rien ne change" % d)
 	var totem: Array[Vector3i] = [pos + Vector3i(3, 0, 0)]
-	check(not VeinRocks.shows(ChunkEdits.new(), totem, pos), "dans une base : caché")
+	check(not VeinRocks.shows(ChunkEdits.new(), totem, rock), "dans une base : caché")
+	# La roche dépasse ses cinq colonnes : un mur bâti dedans la cache, un mur à côté non.
+	for form in 3:
+		check(is_equal_approx(VeinRocks.BODY[form].x, VeinMesh.AXES[form].x) and is_equal_approx(VeinRocks.BODY[form].y, VeinMesh.AXES[form].z),
+			"aspect %d : la place comptée est celle qui arrête le joueur" % form)
+		for heading: int in [0, 5, 8, 16, 40]:
+			var r := {"pos": pos, "heading": heading, "rank": form}
+			var along := Vector2.from_angle(VeinSites.heading_angle(heading))
+			for z in range(-3, 4):
+				for x in range(-3, 4):
+					var e := ChunkEdits.new()
+					e.set_block(pos + Vector3i(x, 0, z), Blocks.PLANKS, Blocks.AIR)
+					# Ce que la roche mord vraiment de cette case : des points serrés.
+					var inside := 0
+					for i in 400:
+						var at := Vector2(x, z) + Vector2(i % 20 + 0.5, i / 20 + 0.5) / 20.0 - Vector2(0.5, 0.5)
+						if (Vector2(at.dot(along), at.dot(along.orthogonal())) / VeinRocks.BODY[form]).length() < 1.0:
+							inside += 1
+					var hidden := not VeinRocks.shows(e, none, r)
+					check((hidden or inside < 90) and (not hidden or inside > 0) and hidden == VeinRocks.depends_on(r, pos + Vector3i(x, 0, z)),
+						"aspect %d, cap %d, bloc posé en (%d, %d) : %s (mordu à %d %%)" % [form, heading, x, z, "caché" if hidden else "montré", inside / 4])
+	var above := ChunkEdits.new()
+	above.set_block(pos + Vector3i.UP, Blocks.PLANKS, Blocks.AIR)
+	check(not VeinRocks.shows(above, none, rock) and VeinRocks.depends_on(rock, pos + Vector3i.UP), "un bloc juste au-dessus : la roche y entrerait, elle se cache")
+	var bump := ChunkEdits.new()
+	bump.set_block(pos + Vector3i(1, 0, 1), Blocks.AIR, Blocks.GRASS)
+	check(VeinRocks.shows(bump, none, rock), "une bosse creusée au bord : la roche reste")
 	# Trait de la carte : le même dessin que sur le rocher, tourné vers la source.
 	for form in 3:
 		var lines := WaystoneMarks.vein_lines(Vector2(50, 50), 10.0, PI / 2.0, form)
@@ -2648,18 +2675,19 @@ func _test_vein_circle_moves() -> void:
 	var p := _vein_player(server, 7, "Ada", server.spawn_point)
 	var honest := func() -> bool: # chaque signe « filon » entoure un rocher qui se montre
 		return k.state.stones.values().all(func(x: Waystones.Stone) -> bool:
-			return Waystones.hint_of(x) != Waystones.Hint.VEIN or (k.shows_rock(x.lead)
+			return Waystones.hint_of(x) != Waystones.Hint.VEIN or (k.shows_rock(k.start_rock(x))
 				and x.zone.distance_to(Vector2(x.lead.x + 0.5, x.lead.z + 0.5)) <= x.radius))
 	check(honest.call(), "à l'ouverture : chaque cercle entoure un rocher montré")
 	# Une base fondée à côté du premier rocher.
 	var first: Vector3i = s.lead
+	var first_rock := k.start_rock(s)
 	var zone := s.zone
 	s.searched = 40.0
 	log.take()
 	server._create_base(p, first + Vector3i(3, 0, 0))
 	var calls := log.take()
 	var moved := RpcLog.of(calls, "receive_waystone").filter(func(c: Array) -> bool: return c[2] == "moved")
-	check(not k.shows_rock(first) and s.lead != first and s.zone != zone and honest.call()
+	check(not k.shows_rock(first_rock) and s.lead != first and s.zone != zone and honest.call()
 		and Waystones.hint_of(s) == Waystones.Hint.VEIN, "une base dessus : le cercle passe à un autre rocher (%s, puis %s)" % [first, s.lead])
 	check(moved.any(func(c: Array) -> bool: return c[1]["key"] == s.key and c[1]["zone"] == s.zone) and s.searched == 0.0,
 		"la carte de chacun suit, le temps repart de zéro")
@@ -2674,13 +2702,13 @@ func _test_vein_circle_moves() -> void:
 		server._set_block((s.lead as Vector3i) + Vector3i.DOWN, Blocks.AIR)
 		check(s.zone != zone and honest.call(), "sol creusé sous le début du filon : le cercle s'en va")
 		rounds += 1
-	check(rounds <= n and k.state.veins[s.key].all(func(r: Dictionary) -> bool: return not k.shows_rock(r["pos"]))
+	check(rounds <= n and k.state.veins[s.key].all(func(r: Dictionary) -> bool: return not k.shows_rock(r))
 		and Waystones.hint_of(s) == Waystones.Hint.STONE and s.help == 1
 		and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius, "plus un rocher : le cercle de la pierre")
 	# La base s'en va : le premier rocher revient, la carte ne revient pas en arrière.
 	zone = s.zone
 	server._remove_base(server.bases.bases.values()[0])
-	check(k.shows_rock(first) and s.help == 1 and s.zone == zone, "base retirée : le rocher revient, le cercle reste")
+	check(k.shows_rock(first_rock) and s.help == 1 and s.zone == zone, "base retirée : le rocher revient, le cercle reste")
 	server.players.clear()
 	_drop_stub_game(server)
 	_stop_server_only()
@@ -2690,7 +2718,7 @@ func _test_vein_circle_moves() -> void:
 	var hidden := Vector3i.ZERO
 	server = _start_server_only()
 	for r: Dictionary in server.waystone_keeper.state.veins[key]:
-		if not server.waystone_keeper.shows_rock(r["pos"]):
+		if not server.waystone_keeper.shows_rock(r):
 			hidden = r["pos"]
 	_stop_server_only()
 	(d["stones"][key] as Dictionary).erase("help")
@@ -2699,7 +2727,7 @@ func _test_vein_circle_moves() -> void:
 	server = _start_server_only()
 	k = server.waystone_keeper
 	s = k.state.stones[key]
-	check(not k.shows_rock(hidden) and s.lead == first and Waystones.hint_of(s) == Waystones.Hint.VEIN and k.shows_rock(first)
+	check(s.lead == first and Waystones.hint_of(s) == Waystones.Hint.VEIN and k.shows_rock(first_rock)
 		and Waystones.vec3i_of(server.save.load_waystones()["stones"][key]["lead"]) == first,
 		"rouvert : le cercle quitte le rocher caché pour le seul qui se montre")
 	_stop_server_only()
@@ -3010,8 +3038,8 @@ func _test_vein_trial() -> void:
 
 
 ## Les rochers chez le joueur : posés où le serveur le dit, sur le sol montré,
-## avec un corps que la visée ignore ; cachés quand le sol change ; éveillés de
-## proche en proche ; rien n'en coûte au corps.
+## avec un corps qui arrête le joueur et sa visée ; cachés quand le sol change, et
+## le joueur tout près l'apprend ; éveillés de proche en proche.
 func _test_solo_veins() -> void:
 	var own := _game == null # --only=filons : aucune partie n'est ouverte
 	if own:
@@ -3029,7 +3057,7 @@ func _test_solo_veins() -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = k.state.stones[key]
-		if not c.lit and k.state.veins[key].all(func(r: Dictionary) -> bool: return k.shows_rock(r["pos"])):
+		if not c.lit and k.state.veins[key].all(func(r: Dictionary) -> bool: return k.shows_rock(r)):
 			s = c
 			break
 	check(s != null, "un filon entier endormi")
@@ -3061,7 +3089,12 @@ func _test_solo_veins() -> void:
 			check(not hit.is_empty() and hit["position"].y > node.position.y + 0.7, "il arrête le joueur (%s)" % [hit.get("position")])
 			q = PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 4.0, ReliefView.AIM_LAYER)
 			hit = space.intersect_ray(q)
-			check(hit.is_empty() or hit["position"].y < node.position.y + 0.5, "la visée passe au travers")
+			check(hit.is_empty() or hit["position"].y < node.position.y + 0.5, "ce n'est pas du sol : la visée du relief passe au travers")
+			check(absf(field.aim(top, Vector3.DOWN, 4.0) - (top.y - node.position.y)) < 1.4 and field.aim(top, Vector3.UP, 4.0) == INF, "la sienne le trouve")
+			await _check_rock_clicks(rock)
+			_teleport(player, Vector3(pos) + Vector3(0.5, 4.0, 0.5))
+			await _frames(2)
+			_game.hud.clear_notifications()
 			# Noté en passant ; puis le sol change : il disparaît, et revient.
 			k.player_sampled(server.get_player(WS.SERVER_PEER_ID), 1.0)
 			await _frames(2)
@@ -3070,10 +3103,21 @@ func _test_solo_veins() -> void:
 			var ground := world.get_block(under)
 			server._set_block(under, Blocks.PLANKS)
 			await _frames(3)
-			check(not field.nodes.has(column), "sol remplacé : il ne se montre plus")
+			check(not field.nodes.has(column) and _count_notifications(VeinField.GROUND_CHANGED_TEXT) == 1,
+				"sol remplacé : il ne se montre plus, et le joueur l'apprend (%s)" % [_game.hud.get_notification_texts()])
 			server._set_block(under, ground)
 			await _frames(4)
-			check(field.nodes.has(column) and k.shows_rock(pos), "sol d'origine remis : il revient")
+			check(field.nodes.has(column) and k.shows_rock(rock), "sol d'origine remis : il revient")
+			_game.hud.clear_notifications()
+			field.bases[-1] = {"totem": pos + Vector3i(3, 0, 0)}
+			field.refresh()
+			await _frames(3)
+			check(not field.nodes.has(column) and _count_notifications(VeinField.IN_BASE_TEXT) == 1
+				and _count_notifications(VeinField.GROUND_CHANGED_TEXT) == 0, "une base autour : il s'efface, et le joueur l'apprend")
+			field.bases.erase(-1)
+			field.refresh()
+			await _frames(4)
+			check(field.nodes.has(column), "base retirée : il revient")
 			# Éveil : la pierre se rallume (copie du client seulement).
 			var cs: Waystones.Stone = _game.waystones.stones[s.key]
 			cs.lit = true
@@ -3093,6 +3137,76 @@ func _test_solo_veins() -> void:
 	if own:
 		_stop_game()
 		_cleanup_test_world()
+
+
+## Le premier réflexe : cliquer sur le rocher `rock`. De quatre côtés, il est visé, rien
+## n'est proposé ; un appui le dit une fois, et rien n'est pris ni posé au travers,
+## bouton gardé compris, même quand le regard glisse ensuite sur le sol.
+func _check_rock_clicks(rock: Dictionary) -> void:
+	var player: Player = _game.local_player
+	var server: GameServer = _game.server
+	var hand := player.interaction
+	var hud: Hud = _game.hud
+	var pos: Vector3i = rock["pos"]
+	var node: Node3D = _game.vein_field.nodes[Vector2i(pos.x, pos.z)]
+	var actions := []
+	var on_action := func(_peer: int, action: String, at: Vector3i, _refusal: String) -> void: actions.append([action, at - pos])
+	server.block_action.connect(on_action)
+	var said := []
+	var on_refused := func(text: String) -> void: said.append(text)
+	hand.refused.connect(on_refused)
+	var window_size := root.size
+	root.size = Vector2i(1280, 720)
+	var learning := hud.learning_shown
+	hud.learning_shown = true
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var content := sp.inventory.to_save()
+	sp.inventory.add(Blocks.DIRT, 5)
+	server._send_inventory(sp)
+	hand.select_slot(1)
+	check(hand.held_block() == Blocks.DIRT, "de la terre en main")
+	var sides := 0
+	for side in 4:
+		var dir := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 2.0)
+		var at := node.position - dir * 2.9
+		at.y = VeinField._ground(_game.world, Vector2(at.x, at.z), pos.y) + 0.1
+		_teleport(player, at)
+		for height: float in [0.3, 0.6]:
+			_look_toward(player, node.position + Vector3.UP * height)
+			await _frames(4)
+			if not hand.aims_rock:
+				continue # une bosse le cache, d'ici
+			sides += 1
+			check(hand.target == null and hand.target_place == null and hud.aim_gestures().is_empty(), "côté %d : rien à prendre ni à poser" % side)
+			said.clear()
+			_mouse_button(MOUSE_BUTTON_LEFT, true)
+			await _frames(40)
+			check(said == [BlockInteraction.ROCK_TAKE_TEXT] and hud.aim_help.message() == BlockInteraction.ROCK_TAKE_TEXT,
+				"côté %d, clic gardé : dit une seule fois (%s)" % [side, said])
+			_look_toward(player, at + dir * 0.8) # le sol à ses pieds
+			await _frames(40)
+			check(hand.target != null and not hand.aims_rock, "côté %d : le regard glisse sur le sol" % side)
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
+			_look_toward(player, node.position + Vector3.UP * height)
+			await _frames(4)
+			_mouse_button(MOUSE_BUTTON_RIGHT, true)
+			await _frames(20)
+			_mouse_button(MOUSE_BUTTON_RIGHT, false)
+			await _frames(2)
+			check(said == [BlockInteraction.ROCK_TAKE_TEXT, BlockInteraction.ROCK_PLACE_TEXT], "côté %d, clic droit : dit aussi (%s)" % [side, said])
+	check(sides >= 4 and actions.is_empty() and _game.vein_field.nodes.has(Vector2i(pos.x, pos.z)),
+		"%d essais : aucun bloc pris ni posé, le rocher est là (%s)" % [sides, actions])
+	# Témoin : à côté du rocher, le même clic prend bien le sol.
+	_teleport(player, node.position + Vector3(0.0, 1.0, 5.0))
+	_look_toward(player, node.position + Vector3(0.0, 0.0, 6.2))
+	await _frames(4)
+	check(hand.can_take_target(), "le sol d'à côté se prend toujours")
+	server.block_action.disconnect(on_action)
+	hand.refused.disconnect(on_refused)
+	hud.learning_shown = learning
+	sp.inventory.load_dict(content)
+	server._send_inventory(sp)
+	root.size = window_size
 
 
 ## Le chercheur aveugle (tools/vein_seeker.gd) ne reçoit que ce qu'il voit : sans

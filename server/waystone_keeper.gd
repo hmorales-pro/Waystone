@@ -228,10 +228,10 @@ func _compute_veins() -> void:
 			(state.stones[keys[k]] as Waystones.Stone).veined = true
 
 
-## Vrai si le rocher de sol `pos` se montre (VeinRocks.shows : la même réponse
-## que chez les joueurs).
-func shows_rock(pos: Vector3i) -> bool:
-	return VeinRocks.shows(_world().edits, _totems(), pos)
+## Vrai si le rocher `r` (de state.veins) se montre (VeinRocks.shows : la même
+## réponse que chez les joueurs).
+func shows_rock(r: Dictionary) -> bool:
+	return VeinRocks.shows(_world().edits, _totems(), r)
 
 
 func _totems() -> Array[Vector3i]:
@@ -248,7 +248,7 @@ func _start_vein(s: Waystones.Stone, from: Vector2i) -> void:
 	var shown: Array[Dictionary] = []
 	for r: Dictionary in state.veins.get(s.key, []):
 		var pos: Vector3i = r["pos"]
-		if not s.has_seen(pos.x, pos.z) and shows_rock(pos):
+		if not s.has_seen(pos.x, pos.z) and shows_rock(r):
 			shown.append(r)
 	var start := VeinSites.lead(shown, from)
 	s.start_at(start.get("pos"))
@@ -263,9 +263,10 @@ func bases_changed() -> void:
 func _on_block_changed(cell: Vector3i, _id: int) -> void:
 	for key: String in state.veins:
 		var s: Waystones.Stone = state.stones[key]
-		if s.lead == null or not VeinRocks.depends_on(s.lead, cell):
+		if Waystones.hint_of(s) != Waystones.Hint.VEIN:
 			continue
-		if _review_start(s):
+		var start := start_rock(s)
+		if (start.is_empty() or VeinRocks.depends_on(start, cell)) and _review_start(s):
 			store_file()
 
 
@@ -283,7 +284,10 @@ func _review_starts() -> bool:
 ## il passe à la pierre, comme au premier coup de pouce. Sans phrase : personne
 ## n'a rien trouvé. Vrai si le cercle a changé.
 func _review_start(s: Waystones.Stone) -> bool:
-	if Waystones.hint_of(s) != Waystones.Hint.VEIN or _shows_start(s):
+	if Waystones.hint_of(s) != Waystones.Hint.VEIN:
+		return false
+	var start := start_rock(s)
+	if not start.is_empty() and shows_rock(start):
 		return false
 	var old: Vector3i = s.lead
 	_start_vein(s, Vector2i(old.x, old.z))
@@ -297,10 +301,12 @@ func _review_start(s: Waystones.Stone) -> bool:
 	return true
 
 
-## Vrai si le rocher que le cercle de `s` entoure est toujours de son filon, et
-## se montre.
-func _shows_start(s: Waystones.Stone) -> bool:
-	return state.veins[s.key].any(func(r: Dictionary) -> bool: return r["pos"] == s.lead) and shows_rock(s.lead)
+## Rocher par où commence le filon de `s` ; {} s'il n'est plus de son filon.
+func start_rock(s: Waystones.Stone) -> Dictionary:
+	for r: Dictionary in state.veins.get(s.key, []):
+		if r["pos"] == s.lead:
+			return r
+	return {}
 
 
 ## Montre sur la carte où commence le filon de `s`, vu de la colonne `from`.
@@ -818,7 +824,7 @@ func _read_veins(p: ServerPlayer) -> String:
 			continue
 		for r: Dictionary in state.veins[key]:
 			var pos: Vector3i = r["pos"]
-			if p.position.distance_to(VeinRocks.middle(pos)) > WS.VEIN_READ_DISTANCE or not shows_rock(pos):
+			if p.position.distance_to(VeinRocks.middle(pos)) > WS.VEIN_READ_DISTANCE or not shows_rock(r):
 				continue
 			server.journal_keeper.note(p, Journal.ETAPES, Journal.FIRST_VEIN)
 			if s.found:

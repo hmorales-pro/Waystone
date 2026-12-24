@@ -11,18 +11,27 @@ extends Node3D
 ## à WS.VEIN_WAKE_SPEED blocs par seconde.
 ##
 ## Formes et matières viennent de l'allure (Allure.maillage_filon…). Un rocher
-## arrête le joueur (chez ce client seulement : couche BODY_LAYER, que ne voit pas
-## la visée, faite sur les blocs) ; ni les bêtes, ni les radeaux, ni le serveur ne
-## le connaissent. Il est posé sur le sol montré et n'existe que près du joueur
-## (WS.VEIN_ROCK_VIEW), à la même distance dans les trois qualités.
+## arrête le joueur et sa visée (aim : on ne prend rien au travers), chez ce client
+## seulement ; ni les bêtes, ni les radeaux, ni le serveur ne le connaissent. Il est
+## posé sur le sol montré et n'existe que près du joueur (WS.VEIN_ROCK_VIEW), à la
+## même distance dans les trois qualités. Effacé tout près du joueur, il dit
+## pourquoi (rock_hidden).
 
 ## Un rocher est apparu ou s'est effacé : le décor qui l'évite se refait.
 signal rocks_changed
+## Un rocher vient de s'effacer sous les yeux du joueur : pourquoi (texte).
+signal rock_hidden(text: String)
 
 enum State { ASLEEP, AWAKE, HIDDEN }
 
 ## Couche des corps du terrain et du relief (ReliefView.LAYER).
 const BODY_LAYER := 1
+## Couche de la visée des rochers : à part, pour que ni le sol ni les murs n'y
+## répondent (BlockInteraction._update_target).
+const AIM_LAYER := 1 << 10
+## Pourquoi un rocher s'efface.
+const GROUND_CHANGED_TEXT := "Le rocher du filon s'efface : on a creusé ou bâti à sa place. Remets tout comme avant, il reviendra."
+const IN_BASE_TEXT := "Le rocher du filon s'efface : il est dans une base."
 ## Enfoncement dans le sol montré, et part de la pente que le rocher suit.
 const SINK := 0.06
 const LEAN := 0.7
@@ -58,12 +67,24 @@ func _ready() -> void:
 
 ## État du rocher `r` (Waystones.veins) de la pierre `key`.
 func state_of(key: String, r: Dictionary) -> State:
-	var totems: Array[Vector3i] = []
-	for id: int in bases:
-		totems.append(bases[id]["totem"])
-	if not VeinRocks.shows(world.edits, totems, r["pos"]):
+	if not VeinRocks.shows(world.edits, _totems(), r):
 		return State.HIDDEN
 	return State.AWAKE if bloom_of(key, r["pos"]) > 0.0 else State.ASLEEP
+
+
+func _totems() -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for id: int in bases:
+		out.append(bases[id]["totem"])
+	return out
+
+
+## Distance (blocs) du premier rocher sur le rayon de visée, INF s'il n'y en a pas
+## avant `length`. Debout dessus, on le vise encore ; de l'intérieur, non.
+func aim(from: Vector3, dir: Vector3, length: float) -> float:
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir.normalized() * length, AIM_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return INF if hit.is_empty() else from.distance_to(hit["position"])
 
 
 ## Part ouverte des fleurs d'un rocher (0 : il dort, 1 : tout ouvert).
@@ -97,7 +118,7 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 		return
 	for key: String in waystones.veins:
 		for r: Dictionary in waystones.veins[key]:
-			if VeinRocks.depends_on(r["pos"], pos):
+			if VeinRocks.depends_on(r, pos):
 				refresh()
 				return
 
@@ -118,6 +139,7 @@ func _process(_delta: float) -> void:
 ## Rochers à montrer près du joueur ; efface les autres.
 func _review() -> void:
 	_todo.clear()
+	var lost := {} # un rocher effacé tout près
 	for key: String in waystones.veins:
 		for r: Dictionary in waystones.veins[key]:
 			var pos: Vector3i = r["pos"]
@@ -130,11 +152,15 @@ func _review() -> void:
 					node.queue_free()
 					nodes.erase(column)
 					rocks_changed.emit()
+					if away <= WS.VEIN_READ_DISTANCE and world.is_ready_for_play():
+						lost = r
 			elif node == null:
 				_todo.append({"key": key, "rock": r, "away": away})
 			else:
 				_dress(node, bloom_of(key, pos))
 	_todo.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["away"] < b["away"])
+	if not lost.is_empty(): # d'une base, ou du sol : d'origine, il se montrerait
+		rock_hidden.emit(IN_BASE_TEXT if VeinRocks.shows(world.edits, [] as Array[Vector3i], lost) else GROUND_CHANGED_TEXT)
 
 
 func _build(what: Dictionary) -> void:
@@ -153,7 +179,7 @@ func _build(what: Dictionary) -> void:
 		mi.visibility_range_end = WS.VEIN_ROCK_VIEW
 		node.add_child(mi)
 	var body := StaticBody3D.new()
-	body.collision_layer = BODY_LAYER
+	body.collision_layer = BODY_LAYER | AIM_LAYER
 	body.collision_mask = 0
 	var shape := CollisionShape3D.new()
 	shape.shape = _hull(form)

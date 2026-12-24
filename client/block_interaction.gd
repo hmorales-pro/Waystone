@@ -16,6 +16,9 @@ extends Node3D
 ## vient de prendre (_settle_asked) ; un clic qui ne peut rien faire dit
 ## pourquoi, une fois par appui (refused).
 ##
+## Rochers des filons (VeinField) : ce ne sont pas des blocs. On les vise, on ne
+## les prend pas, on ne pose rien dessus, et l'on ne prend rien au travers.
+##
 ## Bêtes (jalon 10) : la plus proche gagne entre le bloc et la bête sous le
 ## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
 ## (Player.interact) ; rien n'est prédit, le serveur décide.
@@ -50,6 +53,8 @@ const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
+const ROCK_TAKE_TEXT := "Ce rocher ne se prend pas : un filon affleure ici."
+const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : vise le sol à côté."
 ## Réponse du HUD à un clic sans bloc à portée (missed).
 const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
 
@@ -62,6 +67,10 @@ var target: Variant = null
 var target_place: Variant = null
 ## Bêtes affichées, et celle qu'on vise (beast) : jamais avec un bloc.
 var animal_field: AnimalField
+## Rochers des filons affichés, et vrai si l'on en vise un (jamais avec un bloc ni
+## une bête).
+var vein_field: VeinField
+var aims_rock := false
 
 ## Action gardée (bouton maintenu) : seule celle dont l'appui est arrivé ici
 ## (_unhandled_input) se répète. Un clic pris par la roue des émotes ne
@@ -332,11 +341,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_held_action = HELD_NONE
 	elif event.is_action_pressed("break_block"):
 		press_break()
-		_held_action = HELD_BREAK
+		# Appuyé sur un rocher, le bouton gardé ne prend ni ne pose rien à côté :
+		# le rocher s'effacerait sans que personne l'ait voulu.
+		_held_action = HELD_NONE if aims_rock else HELD_BREAK
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
 		press_place()
-		_held_action = HELD_PLACE
+		_held_action = HELD_NONE if aims_rock else HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
 
@@ -368,6 +379,7 @@ func _physics_process(delta: float) -> void:
 func _update_target() -> void:
 	target = null
 	target_place = null
+	aims_rock = false
 	var aimed_beast: AnimalView = null
 	var world := _world()
 	var cam := get_viewport().get_camera_3d()
@@ -400,8 +412,12 @@ func _update_target() -> void:
 				target_place = hit.previous_position if world.relief == null \
 					else world.relief.open_cell(hit.position, hit.previous_position, forward)
 		_shape_highlight(world, ground if hit == null else {})
-		aimed_beast = _beast_along(ray, forward, hidden_from)
+		var rock_at := vein_field.aim(ray[0], forward, ray[1]) if vein_field != null and float(ray[1]) > 0.0 else INF
+		aims_rock = rock_at < hidden_from
+		aimed_beast = _beast_along(ray, forward, minf(hidden_from, rock_at))
 		if aimed_beast != null:
+			aims_rock = false
+		if aimed_beast != null or aims_rock:
 			target = null
 			target_place = null
 	_aim_at(aimed_beast)
@@ -533,6 +549,9 @@ func press_break() -> bool:
 func try_break() -> bool:
 	var again := _press_tried
 	_press_tried = true
+	if aims_rock:
+		_refuse(ROCK_TAKE_TEXT)
+		return false
 	if target == null:
 		if not again:
 			missed.emit(false)
@@ -575,6 +594,9 @@ func try_place() -> bool:
 	if block == Blocks.AIR:
 		if not again:
 			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))
+		return false
+	if aims_rock:
+		_refuse(ROCK_PLACE_TEXT)
 		return false
 	if target_place == null:
 		if not again:

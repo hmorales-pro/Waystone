@@ -609,7 +609,7 @@ func _run_host() -> void:
 		var s: Waystones.Stone = keeper.state.stones[key]
 		if s != stone and not s.lit and not s.found and vein == null:
 			for r: Dictionary in keeper.state.veins.get(key, []):
-				if keeper.shows_rock(r["pos"]) and not s.has_seen(r["pos"].x, r["pos"].z):
+				if keeper.shows_rock(r) and not s.has_seen(r["pos"].x, r["pos"].z):
 					vein = s
 					rock = r
 	if vein == null:

@@ -807,6 +807,8 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.animal_field = animal_field
 	animal_field.sky = sky
 	local_player.interaction.animal_field = animal_field
+	local_player.interaction.vein_field = vein_field
+	vein_field.rock_hidden.connect(hud.notify)
 	hud.set_rules(world_rules)
 	hud.journal = journal
 	hud.waystones = waystones
