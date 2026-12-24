@@ -388,8 +388,8 @@ Casser (`request_raft_break`) passe les mêmes contrôles 0, 1 et 7, et demande 
   « d'autres blocs tiennent à celui-ci » ;
 - le siège reste possible (« c'est la dernière place pour la barre »).
 
-**Cadence** : prendre, poser et appeler passent par `ServerPlayer.takes_raft_turn` : 12 d'un
-coup, puis 10 par seconde (`WS.RAFT_ACTIONS_BURST`, `RAFT_ACTIONS_RATE`), plus qu'aucune main. Chaque
+**Cadence** : prendre, poser et appeler passent par `ServerPlayer.takes_raft_turn`, dans
+`GameServer._admit` : 12 d'un coup, puis 10 par seconde (`WS.RAFT_ACTIONS_BURST`, `RAFT_ACTIONS_RATE`), plus qu'aucune main. Chaque
 geste refait la forme du radeau et part chez tous ; à terre, cette cadence attend le jalon 13.
 Une structure redemandée part au plus une fois par envoi de l'état des joueurs.
 

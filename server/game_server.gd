@@ -447,24 +447,30 @@ func body_info(p: ServerPlayer) -> Variant:
 
 # --- Actions des joueurs (RPC client -> serveur) ------------------------------------
 
+## Demandes qui ont une cadence (ServerPlayer.takes_raft_turn) : chacune refait la forme
+## d'un radeau, ou lui cherche une place. Une main ne l'atteint jamais, rien n'est dit.
+const RAFT_PACED: Array[StringName] = [&"request_raft_break", &"request_raft_place", &"request_summon_raft"]
+
+
 ## Première ligne de CHAQUE demande (testé), avec le nom de cette demande :
 ## 	if not _admit(&"request_…"):
 ## 		return
 ## Vrai si la partie est en cours et si l'expéditeur y est entré, joueur local
 ## (peer 1) compris ; sinon la demande est ignorée sans un mot : connexion pas
 ## encore entrée, ou message arrivé après le départ ou l'arrêt. Une condition
-## commune à toutes les demandes s'ajoute ici, jamais dans chacune : `_request`
-## dira laquelle est freinée (jalon 13) ou interdite à terre (jalon 15). Les
-## handle_* s'appellent aussi sans passer par ici (tests, mods plus tard) : ils
-## gardent leur réponse à un joueur inconnu.
+## commune à toutes les demandes s'ajoute ici, jamais dans chacune : `request`
+## dit laquelle est freinée (RAFT_PACED ; les autres au jalon 13) ou interdite à
+## terre (jalon 15). Les handle_* s'appellent aussi sans passer par ici (tests, mods
+## plus tard) : ils gardent leur réponse à un joueur inconnu.
 ## À prévoir ce jour-là (docs/plan_jalon13.md §4.12) :
 ## - casser et poser ne pourront plus se taire : l'écran du joueur a déjà changé
 ##   le bloc (BlockInteraction._predict). `_admit` n'a pas la position : c'est la
 ##   demande qui rendra le vrai bloc, `_reject(_sender(), pos)` avant `return` ;
 ## - la suite du monde ou des packs vient d'un joueur accepté mais pas encore
 ##   entré (« en arrivée ») : `_admit` l'admettra de lui, et de lui seul.
-func _admit(_request: StringName) -> bool:
-	return is_running() and players.has(_sender())
+func _admit(request: StringName) -> bool:
+	return is_running() and players.has(_sender()) \
+		and (request not in RAFT_PACED or get_player(_sender()).takes_raft_turn(Time.get_ticks_msec()))
 
 
 ## Qui envoie la demande en cours.
@@ -689,7 +695,7 @@ const RAFT_FARTHER := "Ton radeau n'avait pas la place ici : il t'attend un peu 
 ## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
 @rpc("any_peer", "call_local", "reliable")
 func request_summon_raft(point: Vector3, yaw: float) -> void:
-	if not _admit(&"request_summon_raft") or not _takes_raft_turn():
+	if not _admit(&"request_summon_raft"):
 		return
 	handle_summon_raft(_sender(), point, yaw)
 
@@ -819,7 +825,7 @@ const NOT_HOME := "tu peux monter sur celui de %s, mais seuls %s et les invités
 ## position au moment du clic (voir request_break).
 @rpc("any_peer", "call_local", "reliable")
 func request_raft_break(raft_id: int, cell: Vector3i, player_pos: Vector3) -> void:
-	if not _admit(&"request_raft_break") or not _takes_raft_turn():
+	if not _admit(&"request_raft_break"):
 		return
 	_update_position(_sender(), player_pos)
 	handle_raft_break(_sender(), raft_id, cell)
@@ -828,7 +834,7 @@ func request_raft_break(raft_id: int, cell: Vector3i, player_pos: Vector3) -> vo
 ## Il veut poser `block_id` dans la case `cell` du radeau `raft_id`.
 @rpc("any_peer", "call_local", "reliable")
 func request_raft_place(raft_id: int, cell: Vector3i, block_id: int, player_pos: Vector3) -> void:
-	if not _admit(&"request_raft_place") or not _takes_raft_turn():
+	if not _admit(&"request_raft_place"):
 		return
 	_update_position(_sender(), player_pos)
 	handle_raft_place(_sender(), raft_id, cell, block_id)
@@ -855,12 +861,6 @@ func _send_wanted_structures() -> void:
 		var raft := vehicles.get_raft(raft_id)
 		if raft != null:
 			game.receive_vehicle_placed.rpc_id(id, raft.state(), _vehicle_info(raft))
-
-
-## Vrai si celui qui demande peut encore agir à bord ou appeler son radeau : une main
-## n'atteint jamais cette cadence (ServerPlayer.takes_raft_turn), rien n'est dit.
-func _takes_raft_turn() -> bool:
-	return get_player(_sender()).takes_raft_turn(Time.get_ticks_msec())
 
 
 ## Prend un bloc à bord si c'est permis. Renvoie "" si c'est fait, sinon la raison
