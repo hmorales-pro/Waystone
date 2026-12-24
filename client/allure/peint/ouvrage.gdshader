@@ -92,7 +92,9 @@ void fragment() {
 		float ton = al_hash(cle);
 		c *= 0.82 + ton * 0.34 + touche * 0.25;
 		c = mix(c, c * vec3(1.10, 0.92, 0.82), al_hash(cle + 5.0) * 0.7);
-		c *= dessous > 0.5 ? mix(0.62, 0.86, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.92, 1.10, dans / arrondi);
+		// Chaque écaille claire au bord, l'ombre franche dessous : de haut, ce sont encore
+		// des bardeaux, pas un chemin de terre.
+		c *= dessous > 0.5 ? mix(0.44, 0.78, (dans - arrondi) / max(1.0 - arrondi, 0.05)) : mix(0.90, 1.20, dans / arrondi);
 		// Coussins : le volume vient du maillage ; ici le velours, les touches et
 		// les creux, en trois verts, du sapin des creux au miel des sommets.
 		// Projetés du lieu, de dessus ou de face : jamais étirés sur la pente

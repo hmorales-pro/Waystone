@@ -6,6 +6,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
 #include "res://client/allure/peint/peint.gdshaderinc"
+#include "res://client/allure/peint/radeau.gdshaderinc"
 
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform sampler2D carte_large : filter_linear, repeat_disable; // le monde entier (carte.gd)
@@ -14,10 +15,6 @@ uniform vec3 bord : source_color = vec3(0.67, 0.925, 0.835);
 uniform vec3 milieu : source_color = vec3(0.32, 0.775, 0.755);
 uniform vec3 fond : source_color = vec3(0.085, 0.395, 0.610);
 uniform vec3 ecume : source_color = vec3(1.0, 0.98, 0.93);
-// Ce qui flotte (allure.gd) : le radeau ourle l'eau d'écume et y pose son ombre.
-uniform vec4 radeaux[4]; // centre (x, z), cap (cos, sin)
-uniform vec4 radeaux_taille[4]; // demi-largeur, demi-longueur, vitesse, hauteur du pont sur l'eau
-uniform int nombre_radeaux = 0;
 uniform vec4 perches[4]; // là où une rame perce l'eau : x, z, rayon, 0
 uniform int nombre_perches = 0;
 
@@ -87,21 +84,18 @@ void fragment() {
 			continue;
 		}
 		vec2 cs = radeaux[i].zw;
-		vec2 l = vec2(v0.x * cs.x - v0.y * cs.y, v0.x * cs.y + v0.y * cs.x);
-		vec2 vo = v0 + allure_soleil.xz / max(allure_soleil.y, 0.30) * tr.w;
-		vec2 lo = vec2(vo.x * cs.x - vo.y * cs.y, vo.x * cs.y + vo.y * cs.x);
-		vec2 q = abs(lo) - tr.xy;
-		vec2 q2 = abs(l) - tr.xy;
-		float o = max(1.0 - smoothstep(-0.25, 0.35, max(q.x, q.y) + (fin - 0.5) * 0.35), 1.0 - smoothstep(-0.10, 0.42, max(q2.x, q2.y)));
+		vec2 l = ra_local(v0, cs);
+		vec2 lo = ra_local(v0 + allure_soleil.xz / max(allure_soleil.y, 0.30) * tr.w, cs);
+		float autour = ra_coque(i, l, vec2(0.0));
+		float o = max(1.0 - smoothstep(-0.25, 0.35, ra_coque(i, lo, vec2(0.0)) + (fin - 0.5) * 0.35), 1.0 - smoothstep(-0.10, 0.42, autour));
 		c = mix(c, c * vec3(0.30, 0.50, 0.58), o * 0.86);
 		// Rondins côte à côte, dans la longueur : l'écume suit chacun.
-		float entre = abs(fract(l.x + tr.x) - 0.5) - 0.36;
-		float bord_l = max(max(entre, abs(l.x) - tr.x + 0.10), abs(l.y) - tr.y - 0.16);
+		float bord_l = ra_coque(i, l, vec2(-0.12, 0.14));
 		float vit = clamp(tr.z * 0.35, 0.0, 1.0);
 		float large = 0.055 + 0.045 * sin(t * 1.3 + l.x * 2.1 + l.y * 1.7) + 0.10 * vit + (fin - 0.5) * 0.20;
 		mousse_ = max(mousse_, (1.0 - smoothstep(large, large + 0.05, bord_l)) * step(-0.12, bord_l));
 		// Une onde qui s'en va, brisée.
-		float onde = max(q2.x, q2.y) - 0.42 - 0.16 * sin(t * 0.7 + float(i));
+		float onde = autour - 0.42 - 0.16 * sin(t * 0.7 + float(i));
 		mousse_ = max(mousse_, 0.60 * (1.0 - smoothstep(0.018, 0.055, abs(onde + (fin - 0.5) * 0.30))) * smoothstep(0.46, 0.60, b1));
 		// Le sillage, seulement quand il avance.
 		float sil = smoothstep(tr.y, tr.y + 0.6, l.y) * (1.0 - smoothstep(tr.y + 2.0, tr.y + 6.5, l.y)) * (1.0 - smoothstep(0.10, 0.45, abs(abs(l.x) - tr.x - (l.y - tr.y) * 0.22) + (fin - 0.5) * 0.4));
@@ -136,13 +130,23 @@ void fragment() {
 	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour);
 
 	// Écume : vagues molles qui montent sur le sable, un voile puis un liseré.
+	// Le sol montré coupe l'eau en triangles : sur une grève en pente douce, elle s'éteint
+	// juste avant, à la profondeur de la carte, qui n'a pas d'arêtes ; un peu plus tôt au
+	// loin, où le relief s'allège (Allure.finesse_au_loin) et coupe plus grossièrement.
 	float e = 0.0;
+	float lisse = 0.0;
 	if (dans > 0.5 && prof < 2.6) {
 		float bruit = (a - 0.5) * 1.6 + (fin - 0.5) * 0.35;
 		float souffle = 0.5 + 0.5 * sin(t * 0.55 + a * 9.0 + dot(xz, vec2(0.05, 0.08)));
 		float rive = prof - sol * step(0.0, sol);
-		float ligne = 0.10 + souffle * 0.20;
+		float marge = 0.12 * smoothstep(9.0, 30.0, dist);
+		float ligne = 0.14 + marge + souffle * 0.20;
 		e = 1.0 - smoothstep(ligne, ligne + 0.05, rive + (fin - 0.5) * 0.16);
+		if (prof < 0.20 + marge) {
+			vec2 pas = vec2(1.0 / peint_carte.z, 0.0);
+			float pente = length(vec2(texture(carte, uv + pas).r - texture(carte, uv - pas).r, texture(carte, uv + pas.yx).r - texture(carte, uv - pas.yx).r)) * 0.5;
+			lisse = (1.0 - smoothstep(0.05 + marge, 0.11 + marge, prof - (fin - 0.5) * 0.05)) * (1.0 - smoothstep(0.35, 0.70, pente));
+		}
 	}
 	// Lignes d'écume calmes : deux traits de pinceau qui suivent le rivage,
 	// longs, à peine courbés, le second plus pâle.
@@ -182,7 +186,7 @@ void fragment() {
 	al = mix(al, 0.98, f);
 	ALBEDO = vec3(0.0);
 	EMISSION = mix(c + eclat, blanc, clamp(e, 0.0, 1.0) * 0.92);
-	ALPHA = mix(al, 0.96, e);
+	ALPHA = mix(al, 0.96, e) * (1.0 - lisse);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	pe_touche = 0.0;

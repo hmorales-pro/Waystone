@@ -805,6 +805,8 @@ func _flotteurs() -> void:
 		return
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
+	var coins := PackedVector4Array()
+	var rangs := PackedInt32Array()
 	var ici: Vector3 = _jeu.local_player.global_position
 	var proches: Array = _jeu.rafts.values().filter(func(n: Node3D) -> bool: return n.global_position.distance_to(ici) < 90.0)
 	proches.sort_custom(func(a: Node3D, b: Node3D) -> bool: return a.global_position.distance_squared_to(ici) < b.global_position.distance_squared_to(ici))
@@ -820,6 +822,9 @@ func _flotteurs() -> void:
 		var milieu := n.global_transform * Vector3(pont.get_center().x, 0.0, pont.get_center().y)
 		r.append(Vector4(milieu.x, milieu.z, cos(cap), sin(cap)))
 		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite, 1.0))
+		var coin := RaftShape.point(Vector2i(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MIN.z) * RaftShape.STEPS) - pont.get_center()
+		coins.append(Vector4(coin.x, coin.y, 0.0, 0.0))
+		rangs.append_array((n as Raft).shape.deck_rows)
 	var perches := PackedVector4Array()
 	var mer := WS.SEA_LEVEL + 0.0
 	var gens: Array = [_jeu.local_player.avatar]
@@ -843,10 +848,14 @@ func _flotteurs() -> void:
 	eau.set_meta("flotteurs", n_r + n_p)
 	r.resize(4)
 	tailles.resize(4)
+	coins.resize(4)
+	rangs.resize(4 * (WS.RAFT_GRID_MAX.z - WS.RAFT_GRID_MIN.z + 1))
 	perches.resize(4)
 	for m: ShaderMaterial in [eau, sol]: # tiré au bord, il pose aussi son ombre sur le sable
 		m.set_shader_parameter("radeaux", r)
 		m.set_shader_parameter("radeaux_taille", tailles)
+		m.set_shader_parameter("radeaux_coin", coins)
+		m.set_shader_parameter("radeaux_rangs", rangs)
 		m.set_shader_parameter("nombre_radeaux", n_r)
 	eau.set_shader_parameter("perches", perches)
 	eau.set_shader_parameter("nombre_perches", n_p)

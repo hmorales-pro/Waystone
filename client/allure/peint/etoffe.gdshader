@@ -4,6 +4,7 @@ shader_type spatial;
 render_mode specular_disabled, cull_disabled, world_vertex_coords;
 #include "res://client/allure/peint/peint.gdshaderinc"
 instance uniform float assis = 0.0; // 1 : la cape s'étale au sol
+instance uniform float couche = 0.0; // 1 : tout se serre contre le dos, sur le lit
 instance uniform float pied = -1000.0; // hauteur du sol sous les pieds
 varying vec3 monde;
 varying float bas;
@@ -32,11 +33,14 @@ void vertex() {
 		vec3 p = vec3(cote * (0.050 + 0.035 * s) + w.x * 0.46 * s * s + sin(s * 3.4 - t * 1.5 + ph) * 0.060 * s,
 			0.455 - l * s * (1.0 - 0.32 * leve) + 0.030 * sin(min(s * 9.0, PI)) + onde2 * 0.085 * s,
 			0.115 + 0.075 * smoothstep(0.0, 0.16, s) + l * s * 0.47 + leve * 0.42 + (onde * 0.5 + 0.5) * 0.115 * s);
+		vec3 serre = vec3(cote * (0.045 + 0.05 * s), 0.455 - l * s * 0.72, 0.125 + 0.07 * smoothstep(0.0, 0.16, s) + 0.03 * s);
+		p = mix(p, serre, couche);
 		// Ils se vrillent en sens contraires : du dos comme de profil, on voit une étoffe.
 		float tors = (sin(s * 2.6 - t * 1.2 + ph) * 0.40 + cote * 0.95) * smoothstep(0.05, 0.85, s);
 		vec3 large = vec3(cos(tors), 0.10 * cote, sin(tors) * 0.8);
 		p += large * UV.x * mix(0.042, 0.074, smoothstep(0.0, 0.35, s));
 		VERTEX = (MODEL_MATRIX * vec4(p, 1.0)).xyz;
+		VERTEX.y = max(VERTEX.y, pied + 0.045 + 0.02 * s); // couché, ils se posent aussi
 		NORMAL = normalize(r * vec3(-sin(tors), 0.40 + onde2 * 0.30 * s, cos(tors)));
 		bas = s;
 		raye = 1.0;
@@ -44,6 +48,11 @@ void vertex() {
 		float u = UV.y * UV.y;
 		VERTEX.xz += (v * 0.10 + allure_vent.xy * 0.035) * u;
 		VERTEX += NORMAL * sin(UV.x * 16.0 + t * 2.2) * 0.014 * u;
+		if (couche > 0.0) {
+			vec3 l = transpose(mat3(MODEL_MATRIX)) * (VERTEX - o);
+			l.xz *= vec2(1.0 - 0.18 * UV.y * couche, 1.0 - 0.40 * UV.y * couche);
+			VERTEX = o + mat3(MODEL_MATRIX) * l;
+		}
 		if (assis > 0.0) {
 			// Assis : elle tombe droit des épaules, puis s'étale en plis au sol.
 			vec3 l = transpose(mat3(MODEL_MATRIX)) * (VERTEX - o);

@@ -28,6 +28,9 @@ func run() -> void:
 	t._test("radeau maison : où trouver de quoi tisser une voile", _test_where_fleece)
 	t._test("radeau maison : son chez-soi à bord, sur la carte", _test_map_home)
 	t._test("radeau maison : la barre voit par-dessus la cabane", _test_helm_view)
+	t._test("radeau maison : un pont sans jour, écume case par case", _test_deck_drawing)
+	t._test("radeau maison : toit commencé, toit chargé", _test_roof_drawing)
+	t._test("radeau maison : la couchette ne tourne pas, et ressemble à un lit", _test_bunk_drawing)
 	await t._test_async("radeau maison en partie : agrandir, la barre, dormir, descendre du toit", _test_home_play)
 
 
@@ -253,6 +256,8 @@ func _test_where_fleece() -> void:
 	t.check("montagne" in Animals.givers_text("waystone:fleece") and "chèvre" in Animals.givers_text("waystone:fleece"), "la toison : « %s »" % Animals.givers_text("waystone:fleece"))
 	t.check("montagne" in BagPanel.info_text("waystone:fleece", 0) and "montagne" in JournalPanel.material_found_text("waystone:fleece"), "dit au sac et au carnet (« %s », « %s »)" % [BagPanel.info_text("waystone:fleece", 0), JournalPanel.material_found_text("waystone:fleece")])
 	t.check("montagne" in CarnetContent.field_of(Journal.MATIERES, "waystone:fleece", CarnetContent.FIELD_HINT), "et avant d'en avoir vu une")
+	var line := BagPanel.ingredient_text("waystone:feather", 0, 4)
+	t.check("sterne" in line and " ou " in line and "lagopède" in line and not "îlots," in line and "montagne" in BagPanel.ingredient_text("waystone:fleece", 0, 1), "sur la ligne d'une recette, plus court (« %s »)" % line)
 	# Tout objet qu'une recette demande se trouve quelque part, et on dit où.
 	var lost := []
 	for recipe: Dictionary in Recipes.LIST:
@@ -316,6 +321,117 @@ static func _top_at(seen: PackedVector3Array, p: Vector2) -> float:
 		if k >= -0.0001 and l >= -0.0001 and k + l <= 1.0001:
 			best = maxf(best, seen[i].y + (seen[i + 1].y - seen[i].y) * k + (seen[i + 2].y - seen[i].y) * l)
 	return best
+
+
+func _test_deck_drawing() -> void:
+	t._with_relief(true, func() -> void:
+		var cells := RaftShape.original().cells.duplicate()
+		for c: Vector3i in [Vector3i(3, 0, 0), Vector3i(3, 0, 1), Vector3i(-1, 0, 2), Vector3i(1, 0, 4), Vector3i(4, 0, 1)]:
+			cells[c] = P
+		var work := _drawn(cells)
+		var seen := _seen_from_above(work)
+		var holes := 0
+		var asked := 0
+		for c: Vector3i in cells:
+			for x: float in [0.05, 0.5, 0.95]:
+				for z: float in [0.001, 1.0 / 3.0, 0.5, 2.0 / 3.0, 0.999]: # les joints
+					asked += 1
+					holes += int(_top_at(seen, Vector2(c.x + x, c.z + z)) < 0.75)
+		t.check(holes == 0, "un pont agrandi ne montre l'eau par aucun joint (%d points sur %d)" % [holes, asked])
+		# L'écume et l'ombre suivent ses cases, pas sa boîte.
+		var shape := RaftShape.of(cells)
+		var wrong := 0
+		for x in range(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MAX.x + 1):
+			for z in range(WS.RAFT_GRID_MIN.z, WS.RAFT_GRID_MAX.z + 1):
+				var bit := (shape.deck_rows[z - WS.RAFT_GRID_MIN.z] >> (x - WS.RAFT_GRID_MIN.x)) & 1
+				wrong += int((bit == 1) != cells.has(Vector3i(x, 0, z)))
+		t.check(wrong == 0 and shape.deck_rows.size() == 12, "les rangs lus par l'eau sont ceux du pont (%d faux)" % wrong))
+
+
+func _test_roof_drawing() -> void:
+	t._with_relief(true, func() -> void:
+		# Quatre murs, un toit à moitié posé, et une planche seule posée dessus.
+		var cells := RaftShape.original().cells.duplicate()
+		for x in 3:
+			for z in 4:
+				if x != 1 or z in [0, 3]:
+					for y in [1, 2]:
+						cells[Vector3i(x, y, z)] = P
+		for x in 3:
+			for z in 2:
+				cells[Vector3i(x, 3, z)] = P
+		var flat := _drawn(cells)
+		var roof := func(work: OuvrageMesh, c: Vector3i) -> bool: return work._toits.get(c, false)
+		t.check(range(3).all(func(x: int) -> bool: return roof.call(flat, Vector3i(x, 3, 0)) and roof.call(flat, Vector3i(x, 3, 1))), "un demi-toit est d'un seul tenant")
+		t.check(range(3).all(func(x: int) -> bool: return not roof.call(flat, Vector3i(x, 2, 2)) and not roof.call(flat, Vector3i(x, 2, 3))), "et le haut des murs qu'il ne couvre pas reste un mur")
+		var heights := func(work: OuvrageMesh) -> Vector2:
+			var out := Vector2(INF, -INF)
+			for i in work.p0.size():
+				if work.k0[i] & 0xFF == OuvrageMesh.Genre.TOIT and work.n0[i].y > 0.3:
+					out = Vector2(minf(out.x, work.p0[i].y), maxf(out.y, work.p0[i].y))
+			return out
+		# Pans de mousse qui montent ou descendent d'un bord à l'autre d'un triangle.
+		var tilted := func(work: OuvrageMesh) -> int:
+			var out := 0
+			for i in range(0, work.p0.size(), 3):
+				if work.k0[i] & 0xFF == OuvrageMesh.Genre.TOIT and work.n0[i].y > 0.3:
+					var ys := [work.p0[i].y, work.p0[i + 1].y, work.p0[i + 2].y]
+					out += int(ys.max() - ys.min() > 0.35)
+			return out
+		var plain: Vector2 = heights.call(flat)
+		t.check(tilted.call(flat) == 0 and plain.y < 4.4, "plat, à une seule hauteur (%d pans de travers, %s)" % [tilted.call(flat), plain])
+		var top := Vector3i(0, 4, 0)
+		cells[top] = P
+		cells[top + Vector3i.RIGHT] = P
+		var loaded := _drawn(cells)
+		var left := range(3).filter(func(x: int) -> bool: return roof.call(loaded, Vector3i(x, 3, 1)))
+		t.check(left.size() == 3 and roof.call(loaded, Vector3i(2, 3, 0)) and not roof.call(loaded, top), "deux planches posées dessus ne défont pas le reste du toit, et n'en sont pas")
+		t.check(tilted.call(loaded) == 0, "ni ne le dresse de travers (%d pans)" % tilted.call(loaded))
+		# Un vrai toit à deux pans garde ses pentes.
+		var gable := _drawn(v.house())
+		var slopes: Vector2 = heights.call(gable)
+		t.check(slopes.x < 4.0 and slopes.y > 5.3, "un toit à deux pans : toujours en pente (%s)" % slopes))
+
+
+func _test_bunk_drawing() -> void:
+	t._with_relief(true, func() -> void:
+		var bed := Vector3i(0, 1, 1)
+		# Ce que dessine la couchette de `bed`, seule, au milieu des blocs `cells`.
+		var points := func(cells: Dictionary) -> PackedVector3Array:
+			var work := OuvrageMesh.new()
+			work._b = cells
+			work._a_bord = true
+			work._allure = VisualSettings.allure()
+			work._couchette(bed)
+			return work.p0
+		var box := func(cells: Dictionary) -> AABB:
+			var all: PackedVector3Array = points.call(cells)
+			var out := AABB(all[0], Vector3.ZERO)
+			for p in all:
+				out = out.expand(p)
+			return out
+		# La tête, plus haute, du même côté quoi qu'on pose autour.
+		var head := func(cells: Dictionary) -> float:
+			var best := Vector3(0, -INF, 0)
+			for p: Vector3 in points.call(cells):
+				if p.y > best.y:
+					best = p
+			return best.z
+		var alone := {bed: Blocks.BUNK}
+		var turned := []
+		for d in RaftShape.SIDES:
+			for id: int in [P, Blocks.GLASS, Blocks.LANTERN]:
+				if absf(head.call(alone.merged({bed + d: id})) - head.call(alone)) > 0.3:
+					turned.append([d, id])
+		t.check(head.call(alone) < bed.z + 0.3 and turned.is_empty(), "la tête vers l'avant, toujours (%s)" % [turned])
+		var one: AABB = box.call(alone)
+		t.check(one.size.z > one.size.x * 1.3 and one.size.y < 1.05 and one.end.y < 2.05, "plus longue que large, et basse (%s)" % one)
+		var walled: AABB = box.call(alone.merged({bed + Vector3i.FORWARD: P, bed + Vector3i.BACK: P}))
+		t.check(walled.position.z >= bed.z - 0.001 and walled.end.z <= bed.z + 1.001, "entre deux cloisons, elle n'entre pas dedans (%s)" % walled)
+		var two: AABB = box.call(alone.merged({bed + Vector3i.BACK: Blocks.BUNK}))
+		var over := 1.0 + PasseurMesh.HIPS_HEIGHT + AvatarMotion.REST_ROOT.y - OuvrageMesh.LIT_MATELAS
+		t.check(over > 0.08 and over < 0.2, "couché, il touche le matelas : le bassin à %.2f" % over)
+		t.check(is_equal_approx(two.end.z, bed.z + 1.0) and absf(two.position.z - one.position.z) < 0.001, "deux bout à bout : un long lit, sans pied au milieu (%s)" % two))
 
 
 # --- En partie ---------------------------------------------------------------------------

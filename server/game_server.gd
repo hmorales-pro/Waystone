@@ -682,6 +682,7 @@ const RAFT_NOT_KEPT := "la sauvegarde des radeaux de ce monde est abîmée (une 
 	+ " Celui-ci restera avec toi jusqu'à la fin de la partie, pas au-delà"
 
 ## Son radeau n'avait pas la place sur l'eau visée : il est venu au plus près.
+const RAFT_ABOARD := "tu es déjà à bord ; descends-en pour l'appeler ailleurs"
 const RAFT_FARTHER := "Ton radeau n'avait pas la place ici : il t'attend un peu plus loin."
 
 
@@ -702,6 +703,9 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	var previous_driver := 0
 	var own := vehicles.raft_of_owner(p.key)
 	if own != null:
+		# Chez soi, B ne retire pas la maison de sous ses propres pieds.
+		if p.raft_id == own.id:
+			return _raft_refusal(peer_id, RAFT_ABOARD)
 		var aboard := _crew_aboard(own, p)
 		if aboard != null:
 			return _raft_refusal(peer_id, "%s est à bord de ton radeau" % aboard.nickname)

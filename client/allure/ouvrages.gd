@@ -26,6 +26,7 @@ const SAILLIE := 0.045 # ce dont poteaux et poutres dépassent du mur
 const SABLIERE := 0.17 # hauteur de la poutre en haut d'un mur
 const SOUBASSEMENT := 0.2
 const DEBORD := 0.42 # débord d'un toit
+const TOIT_VOISIN := 2 # blocs : un mur épais, sous le même toit, en est aussi
 const EPAISSEUR := 0.13 # rive d'un toit
 ## Ce dont un mur s'arrête sous le pan qu'il porte : l'aventure peinte fait onduler le toit
 ## trois fois plus que les murs, et leur haut passerait au travers des bardeaux nus.
@@ -34,6 +35,11 @@ const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
 const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
+const LIT_BORD := 0.13 # la couchette : ce qui la sépare du bord de son bloc, sur les côtés
+const LIT_DEBORD := 0.16 # ce dont elle dépasse, en long
+const LIT_TETE := 0.99 # hauteurs du chevet, du pied, du matelas
+const LIT_PIED := 0.80
+const LIT_MATELAS := 0.62
 const COUVERTURE := Color("b9604a") # la couchette : laine teinte, ses bandes, le drap
 const BANDES := Color("ecc98f")
 const DRAP := Color("f3e7cf")
@@ -152,6 +158,8 @@ func _pont(cases: Array[Vector3i]) -> void:
 			var fin := c
 			while _id(fin + Vector3i.RIGHT) == Blocks.PLANKS:
 				fin += Vector3i.RIGHT
+			# Dessous, d'un bord à l'autre : un joint montre du bois sombre, jamais l'eau.
+			_boite(Vector3(c.x + 0.01, 0.79, c.z), Vector3(fin.x + 0.99, 0.845, c.z + 1.0), 0, rondin.darkened(0.35), Genre.POUTRE)
 			for i in range(c.z * 3, c.z * 3 + 3):
 				var h := WorldFeatures.hash2(5, i, 2)
 				var x := c.x - (0.0 if _b.has(c + Vector3i.LEFT) else 0.02 + 0.10 * float(h & 0xFF) / 255.0)
@@ -232,48 +240,79 @@ func _couvre(c: Vector3i) -> bool:
 
 # --- Toits ------------------------------------------------------------------------
 
-## Vrai si la planche `c` est en haut d'un toit : rien au-dessus, et du vide
-## sur deux blocs sous elle ou sous une voisine (à une marche près).
+## Vrai si la planche `c` est en haut d'un toit : rien au-dessus, et du vide sur deux
+## blocs sous elle, sous une autre du même étage, tout près, ou sous la marche d'à côté
+## si les deux continuent le long du toit. Un haut de mur que le toit ne couvre pas
+## encore n'en est pas, ni ce qu'on pose sur un toit, qui n'en défait pas le reste.
 func _toit(c: Vector3i) -> bool:
 	var v: Variant = _toits.get(c)
 	if v != null:
 		return v
 	var oui := false
-	if _id(c) == Blocks.PLANKS and not _b.get(c + Vector3i.UP, Blocks.AIR) != Blocks.AIR:
-		for dy in range(-1, 2):
-			for dz in range(-1, 2):
-				for dx in range(-1, 2):
-					var n := c + Vector3i(dx, dy, dz)
-					if not oui and _id(n) == Blocks.PLANKS and _b.get(n + Vector3i.UP, Blocks.AIR) == Blocks.AIR \
-							and _air(n + Vector3i.DOWN) and _air(n + Vector3i(0, -2, 0)):
-						oui = true
+	if _planche_nue(c):
+		for dz in range(-TOIT_VOISIN, TOIT_VOISIN + 1):
+			for dx in range(-TOIT_VOISIN, TOIT_VOISIN + 1):
+				oui = oui or _sur_vide(c + Vector3i(dx, 0, dz))
+		for d in COTES:
+			for cote: Vector3i in [Vector3i(d.z, 0, d.x), Vector3i(-d.z, 0, -d.x)]:
+				if oui or not _planche_nue(c + cote):
+					continue
+				# Le bas d'un pan, sur son mur ; ou le coin d'un toit à quatre pans.
+				oui = _marche(c + d + Vector3i.UP, cote) or _planche_nue(c + d) and _sur_vide(c + d + cote + Vector3i.UP)
+				# Une faîtière sur un mur, un pan de chaque côté.
+				oui = oui or not _sur_vide(c + Vector3i.DOWN) and _marche(c + d + Vector3i.DOWN, cote) and _marche(c - d + Vector3i.DOWN, cote)
 	_toits[c] = oui
 	return oui
 
 
-## Hauteur du dessus du toit de la colonne voisine (à une marche de `y`), ou NAN.
-func _dessus(x: int, y: int, z: int) -> float:
+## Vrai si `n` et la suivante, du côté `cote`, sont une marche de toit : du vide sous l'une.
+func _marche(n: Vector3i, cote: Vector3i) -> bool:
+	return _planche_nue(n) and _planche_nue(n + cote) and (_sur_vide(n) or _sur_vide(n + cote))
+
+
+func _planche_nue(c: Vector3i) -> bool:
+	return _id(c) == Blocks.PLANKS and _b.get(c + Vector3i.UP, Blocks.AIR) == Blocks.AIR
+
+
+func _sur_vide(c: Vector3i) -> bool:
+	return _id(c) == Blocks.PLANKS and _air(c + Vector3i.DOWN) and _air(c + Vector3i(0, -2, 0))
+
+
+## Hauteur du dessus du toit d'à côté de `c`, du côté `d`, à une marche près, ou NAN.
+## Une marche n'est une pente que si elle continue d'un bloc le long du toit : seule,
+## une planche dressée à demi ne ressemblerait à rien.
+func _dessus(c: Vector3i, d: Vector3i) -> float:
 	for dy: int in [0, 1, -1]:
-		if _toit(Vector3i(x, y + dy, z)):
-			return y + dy + 1.0
+		var n := c + d + Vector3i.UP * dy
+		if _toit(n) and (dy == 0 or _pente(c, n, Vector3i(d.z, 0, d.x)) or _pente(c, n, Vector3i(-d.z, 0, -d.x))):
+			return n.y + 1.0
 	return NAN
 
 
+func _pente(c: Vector3i, n: Vector3i, cote: Vector3i) -> bool:
+	return _toit(c + cote) and _toit(n + cote)
+
+
 ## Hauteurs des quatre coins du toit `c` : [x- z-, x+ z-, x+ z+, x- z+]. Les
-## marches se fondent en pente ; au bord, la pente continue.
+## marches se fondent en pente ; au bord, celle qui descend continue.
 func _coins(c: Vector3i) -> Array[float]:
 	var t := c.y + 1.0
 	var out: Array[float] = []
 	for s: Vector2i in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)]:
-		var hx := _dessus(c.x + s.x, c.y, c.z)
+		var dx := Vector3i(s.x, 0, 0)
+		var dz := Vector3i(0, 0, s.y)
+		var hx := _dessus(c, dx)
+		var hz := _dessus(c, dz)
+		# En biais : par un voisin, puis le sien (le même coin, vu des quatre pans).
+		var hd := NAN if is_nan(hx) else _dessus(Vector3i(c.x + s.x, int(hx) - 1, c.z), dz)
+		if is_nan(hd) and not is_nan(hz):
+			hd = _dessus(Vector3i(c.x, int(hz) - 1, c.z + s.y), dx)
 		if is_nan(hx):
-			var o := _dessus(c.x - s.x, c.y, c.z)
-			hx = t if is_nan(o) else 2.0 * t - o
-		var hz := _dessus(c.x, c.y, c.z + s.y)
+			var o := _dessus(c, -dx)
+			hx = t if is_nan(o) else minf(2.0 * t - o, t)
 		if is_nan(hz):
-			var o := _dessus(c.x, c.y, c.z - s.y)
-			hz = t if is_nan(o) else 2.0 * t - o
-		var hd := _dessus(c.x + s.x, c.y, c.z + s.y)
+			var o := _dessus(c, -dz)
+			hz = t if is_nan(o) else minf(2.0 * t - o, t)
 		if is_nan(hd):
 			hd = hx + hz - t
 		out.append((t + hx + hz + hd) * 0.25)
@@ -305,7 +344,7 @@ func _plein(c: Vector3i, id: int) -> void:
 		var n := c + d
 		if _couvre(n):
 			continue
-		var plus_bas := toit and _toit(n + Vector3i.DOWN)
+		var plus_bas := toit and _dessus(c, d) < y + 0.5
 		if plus_bas:
 			continue # la pente du toit voisin la recouvre
 		var a: Vector3 # à gauche vu de dehors, en haut
@@ -410,7 +449,7 @@ func _dessus_toit(c: Vector3i, h: Array[float]) -> void:
 	var gz := ((h[2] + h[3]) - (h[0] + h[1])) * 0.5
 	var bord := {}
 	for d in COTES:
-		bord[d] = is_nan(_dessus(c.x + d.x, c.y, c.z + d.z)) and not _couvre(c + d)
+		bord[d] = is_nan(_dessus(c, d)) and not _couvre(c + d) and not _toit(c + d + Vector3i.UP) # ni sous plus haut que lui
 	# Bornes du pan, débords compris, et hauteur en tout point (bilinéaire prolongée).
 	var x0 := x - (DEBORD if bord[Vector3i(-1, 0, 0)] else 0.0)
 	var x1 := x + 1.0 + (DEBORD if bord[Vector3i(1, 0, 0)] else 0.0)
@@ -578,7 +617,7 @@ func _herbes_du_toit(c: Vector3i, y_: Callable) -> void:
 	var faite := true
 	var plus_bas := 0
 	for d in COTES:
-		var v := _dessus(c.x + d.x, c.y, c.z + d.z)
+		var v := _dessus(c, d)
 		if not is_nan(v):
 			faite = faite and v <= c.y + 1.001
 			plus_bas += int(v < c.y + 0.5)
@@ -791,76 +830,55 @@ func _etabli(c: Vector3i) -> void:
 	_boite(o + Vector3(0.38, 1.0, 0.54), o + Vector3(0.47, 1.075, 0.72), 2, metal, Genre.METAL)
 
 
-## Couchette de marin : un coffre à tiroirs, un matelas, une couverture de laine et un
-## oreiller, dans la place d'un cube. Les tiroirs donnent du côté libre ; deux
-## couchettes bout à bout n'en font qu'une, plus longue.
+## Couchette : un châlit bas sur ses pieds, un matelas, un oreiller et une couverture de
+## laine bordée. La tête est toujours vers l'avant du radeau : rien de ce qu'on pose à
+## côté ne la tourne. Elle dépasse un peu de son bloc là où rien ne gêne, sinon elle
+## serait plus large que longue ; bout à bout, deux n'en font qu'une, longue, et côte à
+## côte, un grand lit.
 func _couchette(c: Vector3i) -> void:
 	var suite := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.BUNK
-	# Côté des tiroirs : le plus libre ; en long, si une autre la prolonge.
-	var devant := COTES[0]
-	var mieux := -1
-	for d in COTES:
-		var travers := Vector3i(d.z, 0, d.x)
-		var note := (0 if _tient(c + d) or suite.call(d) else 4) + (2 if _tient(c - d) else 0) \
-			+ (8 if suite.call(travers) or suite.call(-travers) else 0)
-		if note > mieux:
-			mieux = note
-			devant = d
-	var long := Vector3i(absi(devant.z), 0, absi(devant.x)) # de la tête vers les pieds
-	var axe := 0 if long.x != 0 else 2
-	var tete: bool = not suite.call(-long)
-	var bout: bool = not suite.call(long)
+	var libre := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.AIR
+	var tete: bool = not suite.call(Vector3i.FORWARD)
+	var bout: bool = not suite.call(Vector3i.BACK)
 	var o := Vector3(c)
-	var pied := _appui(c)
-	# (le long du lit, du fond vers les tiroirs, hauteur) -> boîte du monde.
-	var pose := func(lo: Vector3, hi: Vector3, sens: int, k: Color, genre: int) -> void:
-		var a := o + Vector3(long) * lo.x + Vector3.UP * lo.z
-		var b := o + Vector3(long) * hi.x + Vector3.UP * hi.z
-		var fond := 1.0 if devant.x + devant.z > 0 else -1.0
-		var p := Vector3(absi(devant.x), 0, absi(devant.z))
-		a += p * (lo.y if fond > 0.0 else 1.0 - lo.y)
-		b += p * (hi.y if fond > 0.0 else 1.0 - hi.y)
-		_boite(a.min(b), a.max(b), sens, k, genre)
+	var pied := _appui(c) - c.y
+	var x0 := 0.0 if suite.call(Vector3i.LEFT) else LIT_BORD
+	var x1 := 1.0 if suite.call(Vector3i.RIGHT) else 1.0 - LIT_BORD
+	var z0 := 0.0 if not tete else (-LIT_DEBORD if libre.call(Vector3i.FORWARD) else 0.02)
+	var z1 := 1.0 if not bout else (1.0 + LIT_DEBORD if libre.call(Vector3i.BACK) else 0.98)
 	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
 	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
-	var metal := _couleur(Genre.METAL, Blocks.LANTERN)
 	var laine := func(k: Color) -> Color: return Color(k.srgb_to_linear(), 0.0)
-	var x0 := 0.05 if tete else 0.0
-	var x1 := 0.95 if bout else 1.0
-	# Le coffre, deux tiroirs et leurs boutons.
-	pose.call(Vector3(x0, 0.06, pied - c.y), Vector3(x1, 0.90, 0.09), axe, bois, Genre.POUTRE)
-	pose.call(Vector3(x0, 0.08, 0.09), Vector3(x1, 0.90, 0.66), axe, clair.darkened(0.12), Genre.PLANCHE)
-	for i in 2:
-		var u := lerpf(x0, x1, 0.04 + 0.48 * i)
-		pose.call(Vector3(u, 0.88, 0.15), Vector3(u + 0.44 * (x1 - x0), 0.945, 0.59), axe, clair, Genre.POUTRE)
-		pose.call(Vector3(u + 0.19 * (x1 - x0), 0.94, 0.41), Vector3(u + 0.25 * (x1 - x0), 0.985, 0.47), 1, metal, Genre.METAL)
-	pose.call(Vector3(x0, 0.03, 0.66), Vector3(x1, 0.97, 0.76), axe, bois, Genre.POUTRE)
-	# Tête et pied de lit.
+	var pose := func(lo: Vector3, hi: Vector3, sens: int, k: Color, genre: int) -> void: _boite(o + lo, o + hi, sens, k, genre)
+	# Chevets : deux montants, des planches entre eux, une traverse ronde ; le pied, plus bas.
+	for chevet: Array in [[tete, z0, LIT_TETE], [bout, z1 - 0.09, LIT_PIED]]:
+		if not chevet[0]:
+			continue
+		var z: float = chevet[1]
+		var haut: float = chevet[2]
+		for x: float in [x0, x1 - 0.09]:
+			pose.call(Vector3(x, pied, z), Vector3(x + 0.09, haut, z + 0.09), 1, bois, Genre.POUTRE)
+		pose.call(Vector3(x0 + 0.06, 0.36, z + 0.025), Vector3(x1 - 0.06, haut - 0.07, z + 0.065), 0, clair, Genre.PLANCHE)
+		_cylindre(o + Vector3(x0 - 0.02, haut - 0.03, z + 0.045), o + Vector3(x1 + 0.02, haut - 0.03, z + 0.045), 0.042, 0.042, 8, bois, Genre.POUTRE)
+	# Longerons, fond, matelas.
+	for x: float in [x0 + 0.01, x1 - 0.06]:
+		pose.call(Vector3(x, 0.30, z0 + 0.05 * float(tete)), Vector3(x + 0.05, 0.47, z1 - 0.05 * float(bout)), 2, bois.lightened(0.04), Genre.POUTRE)
+	var m0 := z0 + (0.08 if tete else 0.0)
+	var m1 := z1 - (0.08 if bout else 0.0)
+	pose.call(Vector3(x0 + 0.03, 0.40, m0), Vector3(x1 - 0.03, 0.45, m1), 2, clair, Genre.POUTRE)
+	pose.call(Vector3(x0 + 0.02, 0.45, m0), Vector3(x1 - 0.02, LIT_MATELAS, m1), 2, laine.call(DRAP), Genre.LAINE)
+	# Couverture qui retombe des deux côtés, drap rabattu, bandes tissées d'un bord à l'autre.
+	var c0 := m0 + (0.40 if tete else 0.0)
+	pose.call(Vector3(x0 - 0.02, 0.36, c0), Vector3(x1 + 0.02, LIT_MATELAS + 0.045, m1), 2, laine.call(COUVERTURE), Genre.LAINE)
 	if tete:
-		var haut := 1.16 if _b.get(c + Vector3i.UP, Blocks.AIR) == Blocks.AIR else 0.99
-		pose.call(Vector3(0.0, 0.02, pied - c.y), Vector3(0.08, 0.11, haut), 1, bois, Genre.POUTRE)
-		pose.call(Vector3(0.0, 0.89, pied - c.y), Vector3(0.08, 0.98, haut), 1, bois, Genre.POUTRE)
-		pose.call(Vector3(0.015, 0.11, 0.70), Vector3(0.065, 0.89, haut - 0.04), 2 - axe, clair, Genre.POUTRE)
-	if bout:
-		pose.call(Vector3(0.92, 0.02, pied - c.y), Vector3(1.0, 0.11, 0.97), 1, bois, Genre.POUTRE)
-		pose.call(Vector3(0.92, 0.89, pied - c.y), Vector3(1.0, 0.98, 0.97), 1, bois, Genre.POUTRE)
-		pose.call(Vector3(0.935, 0.11, 0.70), Vector3(0.985, 0.89, 0.93), 2 - axe, clair, Genre.POUTRE)
-	# Matelas, couverture qui retombe devant, drap rabattu, bandes tissées.
-	var m0 := 0.075 if tete else 0.0
-	var m1 := 0.925 if bout else 1.0
-	pose.call(Vector3(m0, 0.07, 0.74), Vector3(m1, 0.93, 0.87), axe, laine.call(DRAP), Genre.LAINE)
-	var bord := 0.46 if tete else 0.0
-	pose.call(Vector3(bord, 0.055, 0.80), Vector3(m1, 0.945, 0.915), axe, laine.call(COUVERTURE), Genre.LAINE)
-	pose.call(Vector3(bord, 0.93, 0.62), Vector3(m1, 0.962, 0.90), axe, laine.call(COUVERTURE), Genre.LAINE)
+		pose.call(Vector3(x0 - 0.026, 0.42, c0 - 0.07), Vector3(x1 + 0.026, LIT_MATELAS + 0.056, c0 + 0.04), 0, laine.call(DRAP), Genre.LAINE)
+	var bandes := 3 if tete and bout else 4
+	for i in bandes:
+		var z := lerpf(c0 + 0.04 * float(tete), m1, (i + 0.65) / bandes)
+		pose.call(Vector3(x0 - 0.025, 0.37, z), Vector3(x1 + 0.025, LIT_MATELAS + 0.051, z + 0.045), 0, laine.call(BANDES), Genre.LAINE)
 	if tete:
-		pose.call(Vector3(bord - 0.09, 0.05, 0.80), Vector3(bord + 0.02, 0.95, 0.925), axe, laine.call(DRAP), Genre.LAINE)
-	for u: float in [0.62, 0.80] if bout else [0.20, 0.38, 0.62, 0.80]:
-		pose.call(Vector3(u, 0.05, 0.90), Vector3(u + 0.055, 0.95, 0.922), axe, laine.call(BANDES), Genre.LAINE)
-		pose.call(Vector3(u, 0.95, 0.615), Vector3(u + 0.055, 0.969, 0.922), axe, laine.call(BANDES), Genre.LAINE)
-	if tete:
-		var milieu := Vector3(long) * 0.23 + Vector3(0.5 * absi(devant.x), 0.905, 0.5 * absi(devant.z))
-		var r := Vector3(0.13, 0.095, 0.34) if axe == 0 else Vector3(0.34, 0.095, 0.13)
-		_caillou(o + milieu, r, 0.0, laine.call(DRAP.lightened(0.3)), Genre.LAINE)
+		_caillou(o + Vector3((x0 + x1) * 0.5, LIT_MATELAS + 0.045, m0 + 0.17), Vector3((x1 - x0) * 0.40, 0.10, 0.145), 0.0,
+			laine.call(DRAP.lightened(0.3)), Genre.LAINE)
 
 
 ## Pied du mât d'une voile (le mât et la toile : VoileMesh) : un râtelier de bois

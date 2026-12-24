@@ -251,7 +251,10 @@ func _vetir(n: Node3D, assis: bool) -> void:
 		var k: float = move_toward(n.get_meta("assis", 0.0), 1.0 if assis else 0.0, 0.05)
 		n.set_meta("assis", k)
 		cape.set_instance_shader_parameter("assis", k)
-		cape.set_instance_shader_parameter("pied", n.global_position.y if n.is_visible_in_tree() else -1000.0)
+		var l: float = move_toward(n.get_meta("couche", 0.0), 1.0 if n.current_loop_emote() == WS.REST_EMOTE else 0.0, 0.05)
+		n.set_meta("couche", l)
+		cape.set_instance_shader_parameter("couche", l)
+		cape.set_instance_shader_parameter("pied", _sous(n) if n.is_visible_in_tree() else -1000.0)
 		return
 	var dos: Node3D = n.get_pivot("spine")
 	var c := Appearance.colors_of(n.appearance)
@@ -262,6 +265,12 @@ func _vetir(n: Node3D, assis: bool) -> void:
 	mi.custom_aabb = AABB(Vector3(-1.5, -1.0, -1.5), Vector3(3.0, 2.4, 3.0))
 	dos.add_child(mi)
 	n.set_meta("cape", mi)
+
+
+## Hauteur sous laquelle son étoffe ne descend pas : le sol à ses pieds ; allongé, son
+## matelas (le Passeur est alors posé sur le haut du bloc de sa couchette).
+static func _sous(n: Node3D) -> float:
+	return n.global_position.y - (1.0 - OuvrageMesh.LIT_MATELAS if n.current_loop_emote() == WS.REST_EMOTE else 0.0)
 
 
 ## Cape courte à capuche tombée, ouverte devant ; deux pans d'écharpe qui

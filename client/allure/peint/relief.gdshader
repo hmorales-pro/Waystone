@@ -5,6 +5,7 @@ render_mode specular_disabled;
 #define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
 #include "res://client/allure/peint/filon.gdshaderinc"
+#include "res://client/allure/peint/radeau.gdshaderinc"
 
 uniform vec3 sable : source_color = vec3(0.935, 0.862, 0.735);
 uniform vec3 sable_mouille : source_color = vec3(0.735, 0.625, 0.490);
@@ -16,9 +17,6 @@ uniform vec3 roche_sombre : source_color = vec3(0.510, 0.442, 0.448);
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
-uniform vec4 radeaux[4]; // tirés au bord (allure.gd) : centre (x, z), cap (cos, sin)
-uniform vec4 radeaux_taille[4]; // demi-largeur, demi-longueur, vitesse, hauteur du pont sur l'eau
-uniform int nombre_radeaux = 0;
 uniform vec4 foulees[8]; // terre foulée : du feu à l'entrée (x, z, x, z)
 uniform int nombre_foulees = 0;
 uniform float roche_pente = 0.20;
@@ -149,10 +147,11 @@ void fragment() {
 
 	float autres = max(m.y + m.z + m.w + divers.x + r0, 0.001);
 	vec3 terre = argile * (0.90 + (t1.g - 0.5) * 0.25);
-	// La nuit, le sable s'éteint sans virer au mauve : peu de bleu, sinon le ciel
-	// bleu et la lueur orange d'un feu s'y mêlent en violet. La terre, pareil.
+	// La nuit, le sable s'éteint sans virer au mauve (moins de bleu : le ciel et la lueur
+	// orange d'un feu s'y mêleraient en violet) ni à l'olive (assez de bleu, et de rouge,
+	// pour rester du sable). La terre, pareil.
 	const vec3 GRIS = vec3(0.32, 0.52, 0.16);
-	clair = mix(clair, dot(clair, GRIS) * vec3(0.72, 0.70, 0.22), 0.94 * allure_heure.z);
+	clair = mix(clair, dot(clair, GRIS) * vec3(0.80, 0.665, 0.43), 0.94 * allure_heure.z);
 	vec3 boue_ = mix(boue, dot(boue, GRIS) * vec3(1.06, 0.98, 0.62), 0.85 * allure_heure.z);
 	vec3 sol = (clair * m.y + neige * m.z + boue_ * m.w + terre * divers.x + pierre_c * r0) / autres;
 	vec3 c = mix(sol, vert, fh);
@@ -263,14 +262,13 @@ void fragment() {
 			continue;
 		}
 		vec2 cs = radeaux[i].zw;
-		vec2 vo = v0 + allure_soleil.xz / max(allure_soleil.y, 0.45) * 0.55;
-		vec2 dessous = abs(vec2(v0.x * cs.x - v0.y * cs.y, v0.x * cs.y + v0.y * cs.x)) - radeaux_taille[i].xy;
-		vec2 couche = abs(vec2(vo.x * cs.x - vo.y * cs.y, vo.x * cs.y + vo.y * cs.x)) - radeaux_taille[i].xy;
-		float o = 1.0 - smoothstep(-0.10, 0.55, max(dessous.x, dessous.y) + (t2.g - 0.5) * 0.3);
-		pose = max(pose, sous * max(o, 0.86 * (1.0 - smoothstep(-0.12, 0.30, max(couche.x, couche.y) + (t2.g - 0.5) * 0.3))));
+		float dessous = ra_coque(i, ra_local(v0, cs), vec2(0.0));
+		float couche = ra_coque(i, ra_local(v0 + allure_soleil.xz / max(allure_soleil.y, 0.45) * 0.55, cs), vec2(0.0));
+		float o = 1.0 - smoothstep(-0.10, 0.55, dessous + (t2.g - 0.5) * 0.3);
+		pose = max(pose, sous * max(o, 0.86 * (1.0 - smoothstep(-0.12, 0.30, couche + (t2.g - 0.5) * 0.3))));
 	}
 	ALBEDO *= mix(vec3(1.0), vec3(0.50, 0.42, 0.38), pose * pose);
-	vec3 sur_sable = mix(vec3(1.22, 0.95, 0.78), vec3(1.02, 1.02, 0.64), allure_heure.z);
+	vec3 sur_sable = mix(vec3(1.22, 0.95, 0.78), vec3(1.12, 1.00, 0.76), allure_heure.z);
 	vec3 sur_roche = mix(vec3(1.20, 0.90, 0.83), vec3(0.96, 0.98, 1.00), allure_heure.z);
 	IRRADIANCE = vec4(amb * mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(masse, pierre * 0.7)), 1.0);
 

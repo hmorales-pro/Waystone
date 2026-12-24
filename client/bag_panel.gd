@@ -51,6 +51,8 @@ const RECIPE_SWATCH_SIZE := Vector2(30, 30)
 const RECIPE_SWATCH_SIZE_BLOCKS := Vector2(24, 24)
 const RECIPE_BUTTON_WIDTH := 46.0
 const RECIPE_PADDING := 6
+## Un ingrédient plus long que ça passe à la ligne : la colonne, sans l'icône ni les boutons.
+const INGREDIENT_WIDTH := CRAFT_WIDTH - RECIPE_SWATCH_SIZE.x - 2.0 * (RECIPE_BUTTON_WIDTH + RECIPE_PADDING) - 4.0 * SEPARATION
 const RECIPE_SEPARATION := 4
 const RECIPE_COLOR := Color(0.16, 0.17, 0.2)
 const ENOUGH_COLOR := Color(0.56, 0.85, 0.56)
@@ -359,10 +361,11 @@ static func tool_text(key: String) -> String:
 
 
 ## Où trouver une entrée : le biome dont le bloc est la ressource, les blocs où
-## l'objet se glane, la bête qui l'offre ; "" sinon.
-static func where_text(entry: Variant) -> String:
+## l'objet se glane, la bête qui l'offre (`brief` : s'il y en a plusieurs, sans dire où) ;
+## "" sinon.
+static func where_text(entry: Variant, brief := false) -> String:
 	if entry is String:
-		return Animals.givers_text(entry) if Glean.sources(entry).is_empty() else Glean.sources_text(entry)
+		return Animals.givers_text(entry, null, brief) if Glean.sources(entry).is_empty() else Glean.sources_text(entry)
 	var biome := Biomes.biome_of_resource(entry)
 	return Biomes.get_display_name(biome).to_lower() if biome >= 0 else ""
 
@@ -522,7 +525,7 @@ func is_station_ok(station: String) -> bool:
 ## (avec où le trouver), « Planches 2/1 » sinon.
 static func ingredient_text(entry: Variant, have: int, need: int) -> String:
 	var text := "%s %d/%d" % [Items.entry_name(entry), have, need]
-	var where := where_text(entry) if have < need else ""
+	var where := where_text(entry, true) if have < need else ""
 	return text if where.is_empty() else "%s (%s)" % [text, where]
 
 
@@ -595,6 +598,9 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 		var label := _small_label(ingredient_text(e, have, need), ENOUGH_COLOR if have >= need else MISSING_COLOR)
 		label.name = "Ingredient_%s" % node_key(e)
 		flow.add_child(label)
+		if label.get_minimum_size().x > INGREDIENT_WIDTH:
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			label.custom_minimum_size.x = INGREDIENT_WIDTH
 	for times: int in [1, WS.CRAFT_BATCH_BUTTON]:
 		var button := Button.new()
 		button.name = "Craft_%d" % times

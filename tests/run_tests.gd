@@ -20534,6 +20534,9 @@ func _test_solo_raft() -> void:
 	check(player.is_on_floor(), "passager debout sur le radeau")
 	var passenger_before := player.global_position
 	await process_frame
+	check(server.handle_summon_raft(me, spot + Vector3(0, 0, -8), 0.0) == GameServer.RAFT_ABOARD and vm.rafts[raft.raft_id].position.distance_to(spot_float) < 0.01,
+		"à bord, B laisse le radeau sous ses pieds, et le dit")
+	server.get_player(me).set_raft_position(0, Vector3.ZERO) # rappelé juste avant que le serveur ne le sache à bord
 	server.handle_summon_raft(me, spot + Vector3(0, 0, -8), 0.0)
 	await _frames(20)
 	var passenger_moved := player.global_position - passenger_before
@@ -22320,6 +22323,7 @@ func _test_solo_hotbar_bag() -> void:
 	await process_frame
 	check(probe.seen == seen + 1, "sac fermé : les touches vont de nouveau au jeu")
 	probe.free()
+	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID) # E a pu prendre la barre d'un radeau tout près
 	hud.set_map_visible(true)
 	hud.open_bag()
 	check(not hud.map_view.visible and bag.visible, "ouvrir le sac ferme la carte")
@@ -22680,7 +22684,7 @@ func _test_solo_craft() -> void:
 	# l'inventaire change.
 	if bag.is_recipe_list_scrolling():
 		var list: ScrollContainer = bag._recipe_scroll
-		for i in 12:
+		for i in Recipes.LIST.size():
 			_wheel(list.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 		await _frames(2)
 		var last := bag.get_recipe_row(Recipes.LIST[Recipes.LIST.size() - 1]["key"])
@@ -22808,7 +22812,7 @@ func _test_solo_items() -> void:
 	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
 	bag.hover(null)
 	var tart_texts := bag.get_recipe_texts("berry_tart")
-	check("Tourte aux baies ×1" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
+	check("Tourte aux baies ×1" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1 (outarde des prés, dans les plaines)" in tart_texts
 		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
 	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
@@ -25181,6 +25185,12 @@ func _test_peint_figures() -> void:
 	var levee := peint.maillage_vegetal(PropMeshes.Kind.WAYSTONE_DRESS)
 	check(mere != levee and mere.get_aabb().position.y <= -2.05 and levee.get_aabb().position.y <= -1.0,
 		"Pierre-Mère : descend sous le dessus de son socle (%.2f)" % mere.get_aabb().position.y)
+	# Un pas en contrebas (la grève), le pied est encore large : elle ne flotte pas.
+	var pied := Vector2.ZERO
+	for p: Vector3 in levee.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		if p.y < -1.0 - WS.WAYSTONE_MAX_SLOPE and p.y > -1.6 - WS.WAYSTONE_MAX_SLOPE:
+			pied = Vector2(minf(pied.x, p.x), maxf(pied.y, p.x))
+	check(pied.x < -0.55 and pied.y > 0.55, "pierre de chemin : enfoncée d'un bloc de plus que son sol (%s)" % pied)
 	var bas := Rect2()
 	for p: Vector3 in mere.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 		if p.y < -1.6:

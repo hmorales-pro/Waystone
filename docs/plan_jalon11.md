@@ -471,15 +471,16 @@ En solo la réponse est immédiate.
   part de sa place à bord : sa position dans le monde est en retard sur un radeau qui file. Le
   totem reste interdit à bord : une zone protégée ne se déplace pas.
 - **Dessin** : la couchette est un ouvrage de l'aventure peinte (`OuvrageMesh._couchette`), à terre
-  comme à bord : coffre à tiroirs, matelas, couverture de laine. Deux couchettes bout à bout font
-  un seul lit.
+  comme à bord : châlit bas qui déborde un peu de sa case, chevet, matelas, couverture de laine, la
+  tête toujours vers l'avant (−z) : elle ne tourne pas quand on bâtit à côté. Deux bout à bout
+  font un seul lit, deux côte à côte un grand.
 - **Couchette** : E à bord d'un radeau dont on est l'équipage → « Ton chez-soi est maintenant à
   bord ». H et le réveil après un évanouissement y ramènent. Reposer E sur un totem redonne un
   chez-soi à terre. Une seule maison à la fois : la dernière choisie, et **la couchette choisie**
   (sa case), une autre du même radeau si elle n'est plus là. Si la place à bord n'est
   pas libre ou si l'on n'est plus de l'équipage : la base, sinon le point d'arrivée. **La
   couchette n'est ni un sommeil ni un moyen de passer la nuit** ; mais E sur la sienne (ou sur
-  celle d'un radeau où l'on est en visite) fait **s'y allonger**, jusqu'au premier pas : affichage
+  celle d'un radeau où l'on est en visite) fait **s'y allonger** (sur le côté, pelotonné : il tient sur un bloc), jusqu'au premier pas : affichage
   seul, l'émote `WS.REST_EMOTE`, hors de la roue. Rien n'invitait sinon à s'en servir, et l'on
   croyait à une panne.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
@@ -497,8 +498,9 @@ En solo la réponse est immédiate.
   déjà à l'œil).
 - **Appel (B)** : au point visé d'abord, ramené à portée (24 blocs) ; s'il n'y a pas la place, pour
   un grand radeau comme pour un petit, on cherche autour (12 blocs au plus, 8 côtés, 8 caps),
-  jamais sur un nageur, et on le dit s'il est à plus d'une longueur. Un refus dit quoi faire. **Nouveau** (fait dès a2,
-  avec la construction) : refusé si quelqu'un d'autre de l'équipage est à bord (« Léa est à bord de ton radeau »). Aujourd'hui le radeau part de sous
+  jamais sur un nageur, et on le dit s'il est à plus d'une longueur. Un refus dit quoi faire.
+  À bord de son propre radeau, B ne fait rien et le dit : une vraie partie l'a montré, un appui de
+  trop retirait la maison de sous ses pieds. **Nouveau** (fait dès a2, avec la construction) : refusé si quelqu'un d'autre de l'équipage est à bord (« Léa est à bord de ton radeau »). Aujourd'hui le radeau part de sous
   ses pieds ; avec une maison dessus, ce serait brutal. Un simple visiteur, lui, ne peut pas
   bloquer l'appel : il tombe à l'eau, comme aujourd'hui. Un invité qui s'incruste : lui retirer
   l'invitation suffit.
@@ -971,7 +973,7 @@ Ces budgets valent pour 8 joueurs (`WS.MAX_PLAYERS`). Les 16 d'un serveur dédi�
 qu'après le banc du jalon 13 (son étape 12), qui rejoue `vehicle_bench.gd` à 16.
 
 Un bloc de plus à bord : 4 ms sur cette machine **au repos** ; partagée, le même code a donné de
-2,8 à 5,8 ms (a5). MESURE_A5
+2,8 à 5,8 ms. La fusion des boîtes de collision allégée (a5) : 3,1 ms, puis 1,2 sur une autre image.
 
 Budget du serveur dépassé : réduire la grille (7 × 10) avant de multiplier les caches.
 
@@ -1022,7 +1024,7 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_sail_speeds` | la table §4.1 h, tenue par le serveur ; en arrière, la voile n'y fait rien |
 | `_test_raft_sail_rules` | sur le pont, trois cases libres au-dessus qui le restent, hauteur sous une arche, recette, reprise |
 | `_test_raft_sail_mesh`, `_test_wind_look` | la toile (largeur entre deux murs, faces, budget de triangles) ; nuages, rafales et vagues suivent un vent qui tourne sans saut |
-| `tests/raft_home_tests.gd` (a5) | d'après une vraie partie : la barre garde une place, l'appel épargne les nageurs, se dégager d'une rive, cadence, sa couchette et pas une autre, aller-retour par une version plus ancienne ; et en partie : agrandir, la barre, s'allonger, descendre du toit en marche |
+| `tests/raft_home_tests.gd` (a5) | d'après une vraie partie : la barre garde une place, l'appel épargne les nageurs, se dégager d'une rive, cadence, sa couchette et pas une autre, aller-retour par une version plus ancienne, ce qui se dessine (pont sans jour, toit commencé, lit) ; et en partie : agrandir, la barre, s'allonger, descendre du toit en marche |
 | `_test_raft_sail_play` | vraie partie : elle se gonfle, retombe, la vergue tourne, le vent est dit au barreur |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
 | `_test_raft_states_sparse` | radeau immobile depuis 1 s : au plus un état toutes les 5 s |
