@@ -1829,6 +1829,8 @@ const QUALITY_PRESETS := {
 ##   fleurs par carré (multiple de 6, un bouquet) ;
 ## - arbres : distances du maillage simple, puis de la silhouette ; touches :
 ##   part des touches de pinceau du feuillage ; ombres : portée de leurs ombres ;
+## - portee_ombres : distance (blocs) où les ombres du soleil et de la lune
+##   s'arrêtent ; celles des arbres ne vont pas plus loin ;
 ## - finesse : lod_bias du relief, des terres lointaines et des roches ;
 ## - mousse : pas par bloc du toit ; nuit : lucioles ; halte : part des pierres
 ##   et des plantes au pied des murs.
@@ -1836,17 +1838,17 @@ const PEINT_PRESETS := {
 	QUALITY_LOW: {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
-		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45,
+		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
 		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
-		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 64.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7,
+		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 104.0, "portee_ombres": 136.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7,
 	},
 	QUALITY_HIGH: {
 		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
 		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
-		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 92.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0,
+		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0,
 	},
 }
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des
@@ -1996,12 +1998,13 @@ const PROPS_DENSITY_SALT := 7013
 ## Graine dérivée pour les éléments décoratifs (sel de WorldShape.derive_seed).
 const PROPS_SEED_SALT := 7001
 ## Allure « l'aventure peinte » (affichage seul) : lucioles, objets posés autour
-## d'une halte, vols d'oiseaux. LODE_SALT a servi à un filon peint, remplacé par
+## d'une halte, vols d'oiseaux, ce que la mer a laissé. LODE_SALT a servi à un filon peint, remplacé par
 ## les rochers veinés (VEIN_SALT) : gardé pour ne pas être repris.
 const FIREFLY_SALT := 7201
 const LODE_SALT := 7207
 const HALT_DECOR_SALT := 7211
 const BIRDS_SALT := 7213
+const SHORE_DECOR_SALT := 7219
 ## Densités (pour mille colonnes) par sol.
 const PROPS_GRASS_TUFT_PER_MILLE := 420
 const PROPS_FLOWER_PER_MILLE := 45

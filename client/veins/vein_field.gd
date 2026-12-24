@@ -16,6 +16,9 @@ extends Node3D
 ## le connaissent. Il est posé sur le sol montré et n'existe que près du joueur
 ## (WS.VEIN_ROCK_VIEW), à la même distance dans les trois qualités.
 
+## Un rocher est apparu ou s'est effacé : le décor qui l'évite se refait.
+signal rocks_changed
+
 enum State { ASLEEP, AWAKE, HIDDEN }
 
 ## Couche des corps du terrain et du relief (ReliefView.LAYER).
@@ -126,6 +129,7 @@ func _review() -> void:
 				if node != null:
 					node.queue_free()
 					nodes.erase(column)
+					rocks_changed.emit()
 			elif node == null:
 				_todo.append({"key": key, "rock": r, "away": away})
 			else:
@@ -158,6 +162,7 @@ func _build(what: Dictionary) -> void:
 	_dress(node, bloom_of(what["key"], pos))
 	add_child(node)
 	nodes[Vector2i(pos.x, pos.z)] = node
+	rocks_changed.emit()
 
 
 ## Maillages et matières du rocher `node`, ses fleurs ouvertes à `part`.

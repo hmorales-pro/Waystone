@@ -204,9 +204,10 @@ func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
 	return maillage_arbre(p_essence, variante, true)
 
 
-## Buisson au pied d'un arbre poussé en pleine paroi : un maillage (origine au
-## pied de l'arbre, +x vers le vide), ou null. Affichage seulement.
-func maillage_buisson() -> ArrayMesh:
+## Arbuste accroché à la roche, montré à la place d'un arbre poussé en pleine
+## paroi : un maillage (origine au pied de l'arbre, +x vers le vide, tronc de 5
+## blocs) ou null (l'arbre se montre partout). Affichage seulement.
+func maillage_buisson(_loin := false) -> ArrayMesh:
 	return null
 
 

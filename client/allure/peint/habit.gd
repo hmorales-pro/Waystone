@@ -360,21 +360,28 @@ static func _cape(manteau: Color, echarpe: Color) -> ArrayMesh:
 ## sangle, le regard un peu ailleurs. S'ajoute à la pose du jeu, qui la réécrit
 ## à chaque image.
 const REPOS := {
-	"hips": Vector3(0.0, 0.10, 0.055), "spine": Vector3(-0.03, -0.16, -0.085), "head": Vector3(0.02, 0.22, 0.05),
-	"hip_l": Vector3(-0.02, 0.10, -0.06), "hip_r": Vector3(0.24, -0.16, 0.05), "knee_r": Vector3(-0.42, 0.0, 0.0),
-	"shoulder_l": Vector3(0.10, 0.0, -0.05), "elbow_l": Vector3(0.28, 0.0, 0.0),
-	"shoulder_r": Vector3(-0.10, 0.0, 0.10), "elbow_r": Vector3(0.36, 0.0, 0.0),
+	"hips": Vector3(0.0, 0.16, 0.085), "spine": Vector3(-0.02, -0.26, -0.135), "head": Vector3(0.04, 0.32, 0.075),
+	"hip_l": Vector3(-0.03, 0.12, -0.085), "hip_r": Vector3(0.36, -0.24, 0.10), "knee_r": Vector3(-0.60, 0.0, 0.0),
+	"shoulder_l": Vector3(0.16, 0.0, -0.15), "elbow_l": Vector3(0.42, 0.0, 0.0),
+	"shoulder_r": Vector3(-0.18, 0.0, 0.20), "elbow_r": Vector3(0.62, 0.0, 0.0),
 }
+const SOUFFLE := 1.15 # rad par seconde : le poids va et vient
 
 
 func _detendre(n: Node3D) -> void:
 	if n.state != AvatarMotion.State.IDLE or n.current_emote() != "" or n.current_gesture() != 0:
 		return
+	# L'allure du jeu change en fondu : le repos aussi, sans saut.
+	var total := 0.0
+	for s: int in n._weights:
+		total += n._weights[s]
+	var part: float = n._weights.get(AvatarMotion.State.IDLE, 1.0) / maxf(total, 0.001)
+	part *= 0.90 + 0.10 * sin(n._time * SOUFFLE)
 	var pose: Dictionary = n.get_meta("repos", {})
 	for j: String in REPOS:
 		var p: Node3D = n.get_pivot(j)
 		if pose.has(j) and p.rotation.is_equal_approx(pose[j]):
 			continue
-		p.rotation += REPOS[j]
+		p.rotation += REPOS[j] * part
 		pose[j] = p.rotation
 	n.set_meta("repos", pose)
