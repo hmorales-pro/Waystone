@@ -147,8 +147,14 @@ func matiere_feuilles() -> Material:
 	return matiere_arbre()
 
 
-func matiere_ouvrage() -> Material:
-	return peinte("ouvrage", "ouvrage")
+func matiere_ouvrage(mobile := false) -> Material:
+	if not mobile:
+		return peinte("ouvrage", "ouvrage")
+	# Le même shader : rien de nouveau à préparer pour la carte graphique.
+	return garde("ouvrage_mobile", func() -> Material:
+		var m: ShaderMaterial = matiere_ouvrage().duplicate()
+		m.set_shader_parameter("mobile", true)
+		return m)
 
 
 func matiere_vitre() -> Material:
@@ -642,7 +648,7 @@ func preparer_scene(jeu: Node) -> void:
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage()]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()
@@ -769,8 +775,10 @@ func _flotteurs() -> void:
 		var vite: float = lerpf(n.get_meta("vite", 0.0), minf(Vector2(p.x - avant.x, p.z - avant.z).length() / dt, 8.0), 0.08)
 		n.set_meta("avant", p)
 		n.set_meta("vite", vite)
-		r.append(Vector4(p.x, p.z, cos(cap), sin(cap)))
-		tailles.append(Vector4(WS.RAFT_WIDTH * 0.5, WS.RAFT_LENGTH * 0.5, vite, 1.0))
+		var pont := (n as Raft).shape.deck
+		var milieu := n.global_transform * Vector3(pont.get_center().x, 0.0, pont.get_center().y)
+		r.append(Vector4(milieu.x, milieu.z, cos(cap), sin(cap)))
+		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite, 1.0))
 	var perches := PackedVector4Array()
 	var mer := WS.SEA_LEVEL + 0.0
 	var gens: Array = [_jeu.local_player.avatar]

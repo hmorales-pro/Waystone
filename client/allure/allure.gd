@@ -96,8 +96,10 @@ func matiere_habillage() -> Material:
 
 
 ## Les ouvrages : planches, poteaux, toits, briques, pierre taillée, lanternes,
-## feux (sommets d'OuvrageMesh).
-func matiere_ouvrage() -> Material:
+## feux (sommets d'OuvrageMesh). `mobile` : à bord d'un radeau, une matière dont
+## les motifs dépendent du lieu les lit dans le repère du radeau, sinon ils
+## glisseraient sur le bois. Celle-ci n'en dépend pas.
+func matiere_ouvrage(_mobile := false) -> Material:
 	return garde("ouvrage", func() -> Material:
 		return matiere(preload("res://client/allure/ouvrage.gdshader"), {"bruit": MidPolyStyle.noise_texture()}))
 

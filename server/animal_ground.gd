@@ -73,7 +73,7 @@ var _columns := {} # Vector2i -> int (voir plus haut)
 var _trees := {} # cellule d'arbre (Vector2i) -> Vector4i (WorldFeatures.tree_cell)
 var _new_left := WS.ANIMAL_GROUND_NEW_PER_FRAME
 var _raft_columns := {} # Vector2i -> nombre de radeaux qui la couvrent
-var _raft_places := {} # id -> [position, cap, colonnes] du dernier relevé
+var _raft_places := {} # id -> [position, cap, colonnes, révision] du dernier relevé
 
 
 func _init(p_shape: WorldShape, p_edits: ChunkEdits, p_spawn: Vector3, p_bases: BaseManager = null,
@@ -201,23 +201,23 @@ func zones_changed(rect: Rect2i) -> void:
 
 
 ## Relève les colonnes couvertes par les radeaux (une fois par image, après
-## VehicleManager.step) : seulement celles d'un radeau qui a bougé, est apparu
-## ou a disparu (un monde garde un radeau par joueur passé, presque tous à
+## VehicleManager.step) : seulement celles d'un radeau qui a bougé ou grandi, est
+## apparu ou a disparu (un monde garde un radeau par joueur passé, presque tous à
 ## l'arrêt).
 func update_rafts(vehicles: VehicleManager) -> void:
 	for id: int in vehicles.rafts:
 		var r: VehicleManager.RaftData = vehicles.rafts[id]
 		var was: Variant = _raft_places.get(id)
 		if was != null:
-			if was[0] == r.position and was[1] == r.yaw:
+			if was[0] == r.position and was[1] == r.yaw and was[3] == r.revision:
 				continue
 			_uncover(was[2])
 		var columns := {}
-		for p in Raft.footprint(r.position, r.yaw):
+		for p in Raft.footprint(r.position, r.yaw, r.shape):
 			columns[Vector2i(floori(p.x), floori(p.y))] = true
 		for c: Vector2i in columns:
 			_raft_columns[c] = int(_raft_columns.get(c, 0)) + 1
-		_raft_places[id] = [r.position, r.yaw, columns]
+		_raft_places[id] = [r.position, r.yaw, columns, r.revision]
 		rafts_read += 1
 	if _raft_places.size() > vehicles.rafts.size():
 		for id: int in _raft_places.keys():

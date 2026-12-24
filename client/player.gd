@@ -558,8 +558,7 @@ func nearest_raft() -> Raft:
 			continue
 		var d := Vector2(global_position.x, global_position.z).distance_to(
 			Vector2(raft.global_position.x, raft.global_position.z))
-		if d <= WS.RAFT_BOARD_DISTANCE and absf(global_position.y - raft.global_position.y) <= WS.RAFT_BOARD_DISTANCE \
-				and d < best_d:
+		if Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE) and d < best_d:
 			best = raft
 			best_d = d
 	return best
@@ -636,6 +635,8 @@ func _physics_process(delta: float) -> void:
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var jump := captured and Input.is_action_pressed("jump")
 	in_water = _is_in_water()
+	var aboard: Raft = null
+	var own := Vector2.ZERO # sa vitesse à lui, sans celle du radeau
 
 	if flying:
 		var vertical := Input.get_axis("descend", "jump") if captured else 0.0
@@ -658,10 +659,21 @@ func _physics_process(delta: float) -> void:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
+		# Qui saute à bord garde l'élan du radeau : il retombe où il a sauté, et une
+		# cloison ne le rattrape pas. Debout, la physique le porte déjà, à peu près.
+		aboard = raft_under()
+		if aboard != null:
+			own = Vector2(velocity.x, velocity.z)
+			var carried := aboard.carry_lag_at(global_position) if is_on_floor() else aboard.velocity_at(global_position)
+			velocity.x += carried.x
+			velocity.z += carried.z
 
 	if world != null and world.relief != null:
 		world.relief.hold_leaves(global_position)
 	move_and_slide()
+	if aboard != null and not is_on_floor(): # il saute, il ne court pas : son Passeur le montre
+		velocity.x = own.x
+		velocity.z = own.y
 	if world != null and world.relief != null and not flying and not in_water and not is_on_floor():
 		_rise_to_ground(WS.RELIEF_SUNK)
 	_keep_inside_world()
@@ -771,17 +783,26 @@ func _report_position(delta: float) -> void:
 	if _report_timer > 0.0 or server == null:
 		return
 	_report_timer = 1.0 / WS.POSITION_REPORT_RATE
-	var raft := driving_raft if driving_raft != null and is_instance_valid(driving_raft) else raft_under()
-	var local := raft.global_transform.affine_inverse() * global_position if raft != null else Vector3.ZERO
+	var raft := raft_under()
+	var local := Vector3.ZERO
+	if driving_raft != null and is_instance_valid(driving_raft):
+		raft = driving_raft
+		local = raft.shape.seat
+	elif raft != null:
+		local = raft.next_transform.affine_inverse() * global_position
 	server.report_position.rpc_id(WS.SERVER_PEER_ID, global_position, rotation.y, head.rotation.x,
 		raft.raft_id if raft != null else 0, local)
 
 
-## Radeau sur le pont duquel on se tient (Raft.deck_contains), ou null.
+## Radeau à bord duquel on est, ou null : debout sur lui, ou en l'air le temps
+## d'un saut (en vol, il ne nous porte pas).
 func raft_under() -> Raft:
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
-		if is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * global_position):
+		if not is_instance_valid(raft):
+			continue
+		var local := raft.global_transform.affine_inverse() * global_position
+		if Raft.deck_contains(local, raft.shape) or (not flying and raft.carries(local)):
 			return raft
 	return null
 

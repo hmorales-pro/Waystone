@@ -244,7 +244,8 @@ void fragment() {
 	for (int i = 0; i < nombre_radeaux; i++) {
 		vec2 v0 = monde.xz - radeaux[i].xy;
 		float sous = 1.0 - smoothstep(radeaux_taille[i].w - 0.45, radeaux_taille[i].w - 0.10, haut);
-		if (dot(v0, v0) > 64.0 || sous <= 0.0) {
+		float large_ = radeaux_taille[i].x + radeaux_taille[i].y + 4.5;
+		if (dot(v0, v0) > large_ * large_ || sous <= 0.0) {
 			continue;
 		}
 		vec2 cs = radeaux[i].zw;

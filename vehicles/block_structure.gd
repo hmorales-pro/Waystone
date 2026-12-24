@@ -1,23 +1,73 @@
 class_name BlockStructure
 extends RefCounted
-## Petite grille de blocs qui n'appartient pas au terrain : la base des
-## structures mobiles (radeau, puis radeau agrandissable, chariot…).
-## Les blocs sont affichés avec la même bibliothèque que le terrain (même
-## atlas, mêmes matériaux) et ont leurs propres collisions. Coordonnées
-## locales : la cellule (x, y, z) occupe le cube [x, x+1] × [y, y+1] × [z, z+1].
+## Petite grille de blocs qui n'appartient pas au terrain : les blocs d'une
+## structure mobile (radeau, et plus tard la montgolfière).
+## Les blocs sont affichés comme ceux du terrain (mêmes ouvrages, même
+## bibliothèque) et ont leurs propres collisions. Coordonnées locales : la
+## cellule (x, y, z) occupe le cube [x, x+1] × [y, y+1] × [z, z+1].
+##
+## Un bloc inconnu de ce jeu garde son id d'origine (get_raw_block) et se montre
+## en caisse fantôme (Blocks.UNKNOWN), comme dans ChunkEdits.
 
-var _blocks := {} # Vector3i -> id de bloc
+var _blocks := {} # Vector3i -> id de bloc, d'origine
+var _bounds := AABB()
+var _bounds_known := false
+
+
+## Dessin des blocs. `prepare` fait tout le calcul, sans rien envoyer à la carte
+## graphique : un thread peut s'en charger. `mesh` envoie (thread principal).
+class Drawing:
+	var _shown: Dictionary # Vector3i -> id montré
+	var _allure: Allure # null : en cubes
+	var _work: OuvrageMesh
+	var _left: Dictionary # ce qu'aucune allure ne dessine
+
+	func _init(shown: Dictionary, allure: Allure) -> void:
+		_shown = shown
+		_allure = allure
+
+	func prepare() -> void:
+		_left = _shown
+		if _allure != null:
+			_work = OuvrageMesh.new()
+			_left = _work.construire_a_bord(_shown, _allure)
+
+	func mesh() -> Mesh:
+		return BlockStructure._cubes(_left, _work.maillage(_allure, true) if _work != null else null)
+
+	## Feux allumés (haut des flammes, coordonnées locales) : leur fumée s'y met.
+	func hearths() -> PackedVector3Array:
+		return _work.foyers if _work != null else PackedVector3Array()
+
+
+## Structure faite des blocs `blocks` (Vector3i -> id).
+static func from_blocks(blocks: Dictionary) -> BlockStructure:
+	var s := BlockStructure.new()
+	s._blocks = blocks.duplicate()
+	return s
 
 
 func set_block(cell: Vector3i, block_id: int) -> void:
+	_bounds_known = false
 	if block_id == Blocks.AIR:
 		_blocks.erase(cell)
 	else:
 		_blocks[cell] = block_id
 
 
+## Bloc tel qu'on le montre.
 func get_block(cell: Vector3i) -> int:
+	return Blocks.shown(_blocks.get(cell, Blocks.AIR))
+
+
+## Id d'origine, même inconnu de ce jeu.
+func get_raw_block(cell: Vector3i) -> int:
 	return _blocks.get(cell, Blocks.AIR)
+
+
+## Toutes les cellules occupées : Vector3i -> id d'origine (copie).
+func get_blocks() -> Dictionary:
+	return _blocks.duplicate()
 
 
 func get_block_count() -> int:
@@ -26,56 +76,159 @@ func get_block_count() -> int:
 
 ## Boîte englobante des cellules occupées (coordonnées locales).
 func get_bounds() -> AABB:
-	if _blocks.is_empty():
-		return AABB()
+	if _bounds_known or _blocks.is_empty():
+		return _bounds if _bounds_known else AABB()
 	var lo := Vector3i(1 << 30, 1 << 30, 1 << 30)
 	var hi := -lo
 	for c: Vector3i in _blocks:
 		lo = lo.min(c)
 		hi = hi.max(c)
-	return AABB(Vector3(lo), Vector3(hi - lo + Vector3i.ONE))
+	_bounds = AABB(Vector3(lo), Vector3(hi - lo + Vector3i.ONE))
+	_bounds_known = true
+	return _bounds
 
 
-## Maillage des blocs (faces cachées retirées par le mesher de Voxel Tools).
-func build_mesh() -> Mesh:
-	var bounds := get_bounds()
-	if bounds.size == Vector3.ZERO:
-		return null
-	var lo := Vector3i(bounds.position)
-	var size := Vector3i(bounds.size)
-	if VisualSettings.relief():
-		var ouvrage := OuvrageMesh.new()
-		if ouvrage.construire_radeau(_blocks, size, VisualSettings.allure()):
-			return ouvrage.maillage(VisualSettings.allure())
-	# Le mesher demande une bordure d'une cellule vide autour des données.
-	var buffer := VoxelBuffer.new()
-	buffer.create(size.x + 2, size.y + 2, size.z + 2)
+## Premier bloc touché par un rayon (coordonnées locales) de `length` blocs au
+## plus : {cell, normal (face touchée, nulle si l'on part de dedans), distance},
+## ou {} si rien ne l'est.
+func raycast(from: Vector3, dir: Vector3, length: float) -> Dictionary:
+	if not from.is_finite() or not dir.is_finite() or dir.is_zero_approx():
+		return {}
+	var d := dir.normalized()
+	# D'abord la boîte : la plupart des rayons passent à côté.
+	var box := get_bounds()
+	if not box.has_point(from) and box.intersects_segment(from, from + d * length) == null:
+		return {}
+	var cell := Vector3i(from.floor())
+	var step := Vector3i(d.sign())
+	# Distance le long du rayon à la prochaine face de chaque axe, et entre deux faces.
+	var next := Vector3(INF, INF, INF)
+	var each := Vector3(INF, INF, INF)
+	for i in 3:
+		if step[i] != 0:
+			each[i] = absf(1.0 / d[i])
+			next[i] = (cell[i] + (1 if step[i] > 0 else 0) - from[i]) / d[i]
+	var normal := Vector3i.ZERO
+	var travelled := 0.0
+	while travelled <= length:
+		if _blocks.has(cell):
+			return {"cell": cell, "normal": normal, "distance": travelled}
+		var axis := next.min_axis_index()
+		travelled = next[axis]
+		next[axis] += each[axis]
+		cell[axis] += step[axis]
+		normal = Vector3i.ZERO
+		normal[axis] = -step[axis]
+	return {}
+
+
+## Dessin des blocs, à préparer. Avec le relief sans cubes, l'allure les dessine en
+## ouvrages, comme à terre ; ce qu'elle ne dessine pas reste en cubes.
+func drawing() -> Drawing:
+	var shown := {}
 	for c: Vector3i in _blocks:
+		shown[c] = Blocks.shown(_blocks[c])
+	return Drawing.new(shown, VisualSettings.allure() if VisualSettings.relief() else null)
+
+
+## Maillage des blocs, tout de suite.
+func build_mesh() -> Mesh:
+	var d := drawing()
+	d.prepare()
+	return d.mesh()
+
+
+## Ajoute à `mesh` les blocs `blocks` en cubes (faces cachées retirées par le
+## mesher de Voxel Tools), aux coordonnées locales.
+static func _cubes(blocks: Dictionary, mesh: ArrayMesh) -> ArrayMesh:
+	if blocks.is_empty():
+		return mesh
+	var lo := Vector3i(1 << 30, 1 << 30, 1 << 30)
+	var hi := -lo
+	for c: Vector3i in blocks:
+		lo = lo.min(c)
+		hi = hi.max(c)
+	# Le mesher demande une bordure d'une cellule vide autour des données, et la
+	# retire lui-même : son maillage commence à la première cellule de données.
+	var size := hi - lo + Vector3i.ONE * 3
+	var buffer := VoxelBuffer.new()
+	buffer.create(size.x, size.y, size.z)
+	for c: Vector3i in blocks:
 		var p := c - lo + Vector3i.ONE
-		buffer.set_voxel(_blocks[c], p.x, p.y, p.z, VoxelBuffer.CHANNEL_TYPE)
+		buffer.set_voxel(blocks[c], p.x, p.y, p.z, VoxelBuffer.CHANNEL_TYPE)
 	var mesher := VoxelMesherBlocky.new()
 	mesher.library = BlockLibrary.get_shared_library()
-	var mesh := mesher.build_mesh(buffer, BlockLibrary.get_structure_materials())
-	return mesh
+	var cubes := mesher.build_mesh(buffer, BlockLibrary.get_structure_materials())
+	if cubes == null:
+		return mesh
+	var out := mesh if mesh != null else ArrayMesh.new()
+	for i in cubes.get_surface_count():
+		var arrays := cubes.surface_get_arrays(i)
+		var at: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, Vector3(lo)) * at
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, cubes.surface_get_format(i) & ~Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+		out.surface_set_material(out.get_surface_count() - 1, cubes.surface_get_material(i))
+	return out
 
 
-## Décalage à appliquer au maillage pour qu'il tombe sur les cellules locales.
-## Le mesher retire lui-même la bordure : son maillage commence à la première
-## cellule de données, c'est-à-dire au coin bas de get_bounds().
-func mesh_offset() -> Vector3:
-	return get_bounds().position
-
-
-## Formes de collision : une boîte par bloc solide.
-func build_collision_shapes() -> Array[CollisionShape3D]:
+## Formes de collision des blocs solides : une boîte par bloc, ou, `merged`, le
+## moins de boîtes possible, sans arête au milieu d'un pont ni d'un mur.
+func build_collision_shapes(merged := false) -> Array[CollisionShape3D]:
 	var out: Array[CollisionShape3D] = []
-	for c: Vector3i in _blocks:
-		if not Blocks.is_solid(_blocks[c]):
-			continue
+	for box: AABB in solid_boxes(merged):
 		var shape := BoxShape3D.new()
-		shape.size = Vector3.ONE
+		shape.size = box.size
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
-		cs.position = Vector3(c) + Vector3.ONE * 0.5
+		cs.position = box.get_center()
 		out.append(cs)
 	return out
+
+
+## Boîtes pleines de la structure (coordonnées locales). Fusion : chaque boîte
+## grandit en largeur, puis en longueur, puis en hauteur.
+func solid_boxes(merged: bool) -> Array[AABB]:
+	var left := {}
+	for c: Vector3i in _blocks:
+		if Blocks.is_solid(Blocks.shown(_blocks[c])):
+			left[c] = true
+	var out: Array[AABB] = []
+	if not merged:
+		for c: Vector3i in left:
+			out.append(AABB(Vector3(c), Vector3.ONE))
+		return out
+	var from := Vector3i(get_bounds().position)
+	var to := Vector3i(get_bounds().end)
+	for y in range(from.y, to.y): # de bas en haut : les ponts d'abord
+		for z in range(from.z, to.z):
+			for x in range(from.x, to.x):
+				if left.has(Vector3i(x, y, z)):
+					out.append(_take_box(left, Vector3i(x, y, z)))
+	return out
+
+
+## Retire de `left` la plus grande boîte qui y commence en `c`, et la rend.
+static func _take_box(left: Dictionary, c: Vector3i) -> AABB:
+	var size := Vector3i.ONE
+	for axis: int in [Vector3i.AXIS_X, Vector3i.AXIS_Z, Vector3i.AXIS_Y]:
+		while _all_in(left, c, size, axis):
+			size[axis] += 1
+	for x in size.x:
+		for y in size.y:
+			for z in size.z:
+				left.erase(c + Vector3i(x, y, z))
+	return AABB(Vector3(c), Vector3(size))
+
+
+## Vrai si la boîte de `size` cases en `c` peut grandir d'un rang sur `axis`.
+static func _all_in(left: Dictionary, c: Vector3i, size: Vector3i, axis: int) -> bool:
+	var slab := size
+	slab[axis] = 1
+	var from := c
+	from[axis] += size[axis]
+	for x in slab.x:
+		for y in slab.y:
+			for z in slab.z:
+				if not left.has(from + Vector3i(x, y, z)):
+					return false
+	return true

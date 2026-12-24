@@ -500,12 +500,13 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		sample_body(p, pos, Time.get_ticks_msec() / 1000.0)
 
 
-## Vrai si le joueur `p` peut être sur le pont du radeau `raft_id`, à
-## `local` dans son repère : le radeau existe, `local` est sur son pont, et
-## à moins de WS.RAFT_PASSENGER_TOLERANCE de la position du joueur.
+## Vrai si le joueur `p` peut être à bord du radeau `raft_id`, à `local` dans son
+## repère : le radeau existe, `local` est sur son pont, sur ce qu'on y a bâti, ou
+## juste au-dessus le temps d'un saut (RaftShape.is_aboard), et à moins de
+## WS.RAFT_PASSENGER_TOLERANCE de la position du joueur.
 func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 	var raft := vehicles.get_raft(raft_id) if raft_id != 0 and vehicles != null else null
-	if raft == null or not Raft.deck_contains(local):
+	if raft == null or not raft.shape.is_aboard(local):
 		return false
 	var at := Raft.transform_at(raft.position, raft.yaw) * local
 	return at.distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
@@ -1266,7 +1267,8 @@ func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
 func _sample_fall(p: ServerPlayer, now: float) -> int:
 	var y := p.position.y
 	var support := _support_at(p, p.body.vertical_speed(y, now), p.body.keeps_falling(y, now))
-	return p.body.on_sample(p.position, now, support, _cushion_below)
+	# À bord, l'eau sous le radeau n'amortit rien.
+	return p.body.on_sample(p.position, now, support, _cushion_below if p.raft_id == 0 else Callable())
 
 
 ## Le temps passe pour les corps des joueurs connectés : l'appétit baisse
@@ -1370,11 +1372,11 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 
 
 ## Appui sous `p` (qui descend à `vertical_speed` blocs/s, négatif en
-## descente ; -INF : inconnue, comptée comme rapide) : sur un radeau ou à sa
-## barre, le pont (amorti 0) ; dans l'eau (pieds ou corps), aucun dégât ; sur
-## un bloc plein, sous un des cinq points du pied, à au plus
-## WS.BODY_GROUND_EPSILON de sa face du haut (ou un peu au-dessus des pieds,
-## jusqu'à WS.BODY_EDGE_SINK : posé sur une arête), ou à au plus
+## descente ; -INF : inconnue, comptée comme rapide) : à la barre d'un radeau, sa
+## place (amorti 0) ; à son bord, un de ses blocs, aux mêmes distances qu'à terre ;
+## dans l'eau (pieds ou corps), aucun dégât ; sur un bloc plein, sous un des cinq
+## points du pied, à au plus WS.BODY_GROUND_EPSILON de sa face du haut (ou un peu
+## au-dessus des pieds, jusqu'à WS.BODY_EDGE_SINK : posé sur une arête), ou à au plus
 ## WS.BODY_NEAR_GROUND en descendant à WS.BODY_NEAR_GROUND_SPEED au plus
 ## (amorti : le plus grand des blocs d'appui les plus hauts ; 1 si de l'eau
 ## le recouvre : on tombe dans l'eau). null : en l'air.
@@ -1386,12 +1388,17 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 ## que s'il touche un sol montré où l'on tient (Body.Support.passing).
 func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Body.Support:
 	var pos := p.position
+	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
-		return Body.Support.new(pos.y, 0.0)
+		var raft := vehicles.get_raft(p.raft_id)
+		if raft == null or raft.driver_peer == p.peer_id:
+			return Body.Support.new(pos.y, 0.0)
+		# À bord, le bloc du radeau sous ses pieds, cherché aussi loin qu'à terre.
+		var top := raft.shape.support_under(p.raft_local, WS.RAFT_DECK_TOLERANCE if fast else WS.BODY_NEAR_GROUND)
+		return null if is_nan(top) else Body.Support.new(pos.y - (p.raft_local.y - top), raft.shape.cushion_under(p.raft_local, top))
 	var feet := Vector3i(pos.floor())
 	if world.get_block(feet) == Blocks.WATER or world.get_block(feet + Vector3i.UP) == Blocks.WATER:
 		return Body.Support.new(pos.y, 1.0)
-	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
 	var reach := WS.BODY_GROUND_EPSILON if fast else WS.BODY_NEAR_GROUND
 	var grid := _grid_support(pos, reach)
 	var shown := _shown_support(pos, reach)

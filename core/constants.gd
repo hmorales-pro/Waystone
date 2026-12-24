@@ -373,8 +373,38 @@ const RAFT_DECK_TOLERANCE := 0.3
 ## que si elle tombe à moins de cette distance (blocs) de sa position dans le
 ## monde : sa position a toujours un peu de retard sur le radeau.
 const RAFT_PASSENGER_TOLERANCE := 6.0
-## Lissage de l'affichage du radeau (plus grand = suit plus vite).
-const RAFT_SMOOTHING := 10.0
+## Temps (s) que met un radeau affiché à rejoindre la place reçue : un peu plus
+## que l'intervalle entre deux états, pour ne pas s'arrêter si l'un tarde.
+const RAFT_GLIDE := 1.5 / PLAYER_SYNC_RATE
+## Radeau agrandi (jalon 11, RaftShape). Cases permises, bornes comprises :
+## centrées sur l'origine, le radeau tourne donc autour de son milieu ; et
+## nombre de blocs au plus.
+const RAFT_GRID_MIN := Vector3i(-3, 0, -4)
+const RAFT_GRID_MAX := Vector3i(5, 5, 7)
+const RAFT_MAX_BLOCKS := 240
+## Le barreur se tient dans la colonne du milieu, à cette distance (blocs) du
+## bord arrière du pont, avec ce nombre de cases libres au-dessus du pont.
+const RAFT_SEAT_COLUMN := 1
+const RAFT_SEAT_EDGE := RAFT_LENGTH / 2.0 - RAFT_SEAT_BACK
+const RAFT_SEAT_CLEARANCE := 2
+## « À bord » jusqu'à cette hauteur (blocs) au-dessus d'un bloc du radeau : un
+## passager qui saute reste du voyage. Debout : RAFT_DECK_TOLERANCE.
+const RAFT_ABOARD_HEIGHT := 1.6
+## Un radeau tourne à RAFT_TURN_SPEED tant que son bord le plus loin est à ce
+## rayon (blocs) ou moins, puis de moins en moins vite, jusqu'à cette part.
+const RAFT_TURN_RADIUS := 2.5
+const RAFT_TURN_MIN := 0.5
+## Dès qu'un des deux radeaux a grandi, leurs coques gardent aussi cet écart (blocs).
+const RAFT_HULL_MARGIN := 0.5
+## Colonnes d'eau gardées en mémoire par le serveur (RaftWaters) : au-delà, on
+## oublie tout et on relit.
+const RAFT_WATERS_CACHE_MAX := 65536
+## Au large, un grand radeau ne regarde que le tour de sa coque, plus loin qu'elle de
+## cette marge, un point par bloc : entre deux points, le coin d'un bloc n'entre pas
+## de plus d'un demi-bloc, il est donc vu avant de toucher la coque.
+const RAFT_OPEN_MARGIN := 0.5
+## Un grand radeau sorti du large regarde s'il y est revenu tous les N pas.
+const RAFT_OPEN_LOOK_STEPS := 15
 
 # --- Bases (jalon 5) -------------------------------------------------------------
 

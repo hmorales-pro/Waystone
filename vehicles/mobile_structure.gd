@@ -1,0 +1,206 @@
+class_name MobileStructure
+extends AnimatableBody3D
+## Des blocs qui se déplacent (le radeau ; plus tard la montgolfière) : maillage,
+## collisions et mouvement affichés chez tous les joueurs, hôte compris. C'est le
+## serveur qui calcule où elle est ; ici on suit en douceur l'état reçu. Comme
+## c'est un AnimatableBody3D déplacé dans _physics_process, les joueurs debout
+## dessus sont emportés ; celui qui saute l'est par Player (velocity_at).
+
+var structure: BlockStructure
+## Nombre de fois où les blocs ont changé, d'après le serveur.
+var revision := 0
+## Où elle va, et le temps (s) qu'elle met encore à y arriver.
+var _target_position := Vector3.ZERO
+var _target_yaw := 0.0
+var _time_left := 0.0
+var _has_state := false
+## Pas de physique restant avant de réactiver sync_to_physics après un
+## placement d'un coup.
+var _resync_frames := 0
+## Numéro du dernier placement reçu (voir VehicleManager.RaftData.placement).
+var _placement := -1
+## Couches de collision, coupées pendant un placement d'un coup.
+var _collision_layer_saved := 0
+## Où elle sera à la fin de ce pas de physique : d'ici là, sync_to_physics lui
+## laisse sa place d'avant (global_transform).
+var next_transform := Transform3D.IDENTITY
+## Ce que ce pas lui fait faire : son mouvement, vitesse (blocs/s), rotation (rad/s).
+var _step := Transform3D.IDENTITY
+var _velocity := Vector3.ZERO
+var _spin := 0.0
+## Vitesse et rotation du pas d'avant : celles que la physique donne, à ce pas-ci,
+## à qui se tient debout dessus.
+var _late_velocity := Vector3.ZERO
+var _late_spin := 0.0
+## Ce qui arrête et ce qui montre : refait quand un bloc change.
+var _solid: Array[Node] = []
+var _seen: Array[Node] = []
+## Dessin que calcule un thread (numéro de sa tâche), et celui d'après, ou null.
+var _task := -1
+var _drawing: BlockStructure.Drawing
+var _next: BlockStructure.Drawing
+
+
+func _init() -> void:
+	sync_to_physics = true
+	process_physics_priority = -1 # avant ses passagers : ils la suivent au même pas
+
+
+func _exit_tree() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
+
+## Décalage des cellules vers l'origine du nœud.
+func cell_offset() -> Vector3:
+	return Vector3.ZERO
+
+
+## Vrai si les collisions se fusionnent en grandes boîtes.
+func _merges_boxes() -> bool:
+	return true
+
+
+## Vrai si le dessin est assez simple pour se faire tout de suite.
+func _draws_at_once() -> bool:
+	return false
+
+
+## Donne ses blocs à la structure. Les collisions changent tout de suite ; le
+## dessin (maillage, fumée des feux) suit quelques images après, calculé dans un
+## thread : une cabane et son toit de mousse demandent plus qu'une image.
+func set_structure(p_structure: BlockStructure, p_revision := 0) -> void:
+	structure = p_structure
+	revision = p_revision
+	var shapes: Array[Node] = []
+	for cs in structure.build_collision_shapes(_merges_boxes()):
+		cs.position += cell_offset()
+		shapes.append(cs)
+	_replace(_solid, shapes)
+	_next = structure.drawing()
+	if _draws_at_once() and _task < 0:
+		_next.prepare()
+		_show(_next)
+		_next = null
+
+
+func _process(_delta: float) -> void:
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		if _next == null:
+			_show(_drawing)
+		_drawing = null
+	if _next != null:
+		_drawing = _next
+		_next = null
+		_task = WorkerThreadPool.add_task(_drawing.prepare)
+
+
+## Vrai si ce qu'on voit est bien ses blocs (aucun dessin en cours).
+func is_drawn() -> bool:
+	return _task < 0 and _next == null
+
+
+func _show(drawing: BlockStructure.Drawing) -> void:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.mesh = drawing.mesh()
+	mesh_instance.position = cell_offset()
+	var nodes: Array[Node] = [mesh_instance]
+	for at in drawing.hearths():
+		var smoke := VisualSettings.allure().fumee(at + cell_offset())
+		if smoke != null:
+			nodes.append(smoke)
+	_replace(_seen, nodes)
+
+
+## Met les nœuds `fresh` à la place de ceux de `list`.
+func _replace(list: Array[Node], fresh: Array[Node]) -> void:
+	for node in list:
+		remove_child(node)
+		node.queue_free()
+	list.assign(fresh)
+	for node in fresh:
+		add_child(node)
+
+
+## Transformation d'une structure placée en `pos` avec le cap `yaw`.
+static func transform_at(pos: Vector3, yaw: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw), pos)
+
+
+## Vitesse (monde, blocs/s) à ce pas du point `at` de la structure : ce que garde
+## un passager qui saute.
+func velocity_at(at: Vector3) -> Vector3:
+	return (_step * at - at) * Engine.physics_ticks_per_second
+
+
+## Ce qui manque à la physique de Godot pour porter celui qui est debout en `at` :
+## elle a un pas de retard, et en virage il glisserait sans fin vers l'extérieur.
+func carry_lag_at(at: Vector3) -> Vector3:
+	return velocity_at(at) - _late_velocity - Vector3(0.0, _late_spin, 0.0).cross(at - global_position)
+
+
+## Où elle va, reçu du serveur. Un placement plus ancien que le dernier reçu est
+## ignoré (faux) ; un plus récent la fait sauter à sa place.
+func _move_to(pos: Vector3, yaw: float, placement: int, snap: bool) -> bool:
+	if placement < _placement:
+		return false
+	if placement > _placement:
+		snap = true
+		_placement = placement
+	_target_position = pos
+	_target_yaw = yaw
+	_time_left = WS.RAFT_GLIDE
+	if snap or not _has_state:
+		# Placement d'un coup. Avec sync_to_physics, AnimatableBody3D annule une
+		# position donnée par le code hors du pas de physique (cas des RPC) :
+		# le radeau reviendrait à l'ancienne place puis glisserait jusqu'à la
+		# nouvelle en emportant ses passagers. On coupe donc la synchronisation
+		# et on ne la remet qu'après deux pas de physique. Le moteur physique
+		# déduirait aussi une vitesse énorme du saut et l'appliquerait aux
+		# joueurs debout dessus : on coupe les collisions pendant ces deux pas.
+		if _resync_frames == 0:
+			_collision_layer_saved = collision_layer
+		collision_layer = 0
+		sync_to_physics = false
+		next_transform = transform_at(_target_position, _target_yaw)
+		global_transform = next_transform
+		_step = Transform3D.IDENTITY
+		_velocity = Vector3.ZERO
+		_spin = 0.0
+		_late_velocity = Vector3.ZERO
+		_late_spin = 0.0
+		_resync_frames = 2
+	_has_state = true
+	return true
+
+
+func _physics_process(delta: float) -> void:
+	if not _has_state:
+		return
+	if _resync_frames > 0:
+		_resync_frames -= 1
+		if _resync_frames == 0:
+			sync_to_physics = true
+			collision_layer = _collision_layer_saved
+		return
+	# Droit vers la place reçue, à vitesse constante, pour y être un peu après
+	# l'arrivée de l'état suivant : elle ne s'arrête pas entre deux états, et ne
+	# dépasse jamais le dernier.
+	var part := clampf(delta / _time_left, 0.0, 1.0) if _time_left > 0.0 else 1.0
+	_time_left -= delta
+	var from := global_position
+	var from_yaw := global_rotation.y
+	var pos := from.lerp(_target_position, part)
+	var yaw := lerp_angle(from_yaw, _target_yaw, part)
+	next_transform = transform_at(pos, yaw)
+	_step = next_transform * global_transform.affine_inverse()
+	global_transform = next_transform
+	_late_velocity = _velocity
+	_late_spin = _spin
+	_velocity = (pos - from) / delta
+	_spin = angle_difference(from_yaw, yaw) / delta

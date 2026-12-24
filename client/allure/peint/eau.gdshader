@@ -81,12 +81,13 @@ void fragment() {
 	float mousse_ = 0.0;
 	for (int i = 0; i < nombre_radeaux; i++) {
 		vec2 v0 = xz - radeaux[i].xy;
-		if (dot(v0, v0) > 144.0) {
+		vec4 tr = radeaux_taille[i];
+		float large_ = tr.x + tr.y + 8.5; // jusqu'au bout du sillage
+		if (dot(v0, v0) > large_ * large_) {
 			continue;
 		}
 		vec2 cs = radeaux[i].zw;
 		vec2 l = vec2(v0.x * cs.x - v0.y * cs.y, v0.x * cs.y + v0.y * cs.x);
-		vec4 tr = radeaux_taille[i];
 		vec2 vo = v0 + allure_soleil.xz / max(allure_soleil.y, 0.30) * tr.w;
 		vec2 lo = vec2(vo.x * cs.x - vo.y * cs.y, vo.x * cs.y + vo.y * cs.x);
 		vec2 q = abs(lo) - tr.xy;

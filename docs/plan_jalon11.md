@@ -321,15 +321,28 @@ bloc ») :
 
 - `core/raft_shape.gd` (`RaftShape`, **logique pure**, sans nœud ni monde) : cellules permises,
   validité d'une pose ou d'une casse, siège, hauteurs par colonne, contour, « est-ce que ce
-  point est sur un pont ? », boîte au sol, encodage.
+  point est sur un pont ? », boîte au sol, encodage (a2, avec la sauvegarde et le réseau).
 - `vehicles/block_structure.gd` : garde l'id d'origine des blocs inconnus et montre
   `Blocks.UNKNOWN` ; `raycast(from, dir, length)` par parcours de cubes ; collisions en boîtes
-  fusionnées **à partir de a2** (un test actuel compte une boîte par bloc,
-  `run_tests.gd:10765`).
+  fusionnées dès a1 pour un radeau qui a grandi ; le pont d'origine garde une boîte par planche
+  (un test actuel les compte).
+- **À bord, les ouvrages peints** (depuis le relief sans cubes, que ce plan ne connaissait
+  pas) : `OuvrageMesh.construire_a_bord` (`client/allure/ouvrages.gd`) dessine les blocs du
+  radeau comme à terre — murs charpentés, toit de mousse, vitres jointes, lanterne, feu —, pose
+  le pont sur ses rondins et rend les blocs qu'aucune allure ne dessine, montrés en cubes. Leur
+  matière est `Allure.matiere_ouvrage(true)` : ses motifs suivent le radeau, pas le monde.
+  Sans relief (`--relief=0`), tout reste en cubes.
 - `vehicles/mobile_structure.gd` (`MobileStructure`, extrait de `raft.gd`) : nœud
-  `AnimatableBody3D`, lissage vers l'état reçu, révision de la structure. `Raft` en hérite ; la
-  montgolfière aussi au lot 11e.
-- `server/vehicle_manager.gd` : `RaftData.structure`, `revision`, `_extra`.
+  `AnimatableBody3D`, mouvement vers l'état reçu, révision de la structure. `Raft` en hérite ; la
+  montgolfière aussi au lot 11e. Le lissage exponentiel d'avant ralentissait entre deux états
+  (vitesse affichée à ± 50 %) : on va droit vers la place reçue, à vitesse constante
+  (`WS.RAFT_GLIDE`), et `velocity_at` donne à celui qui saute l'élan du radeau. La physique de
+  Godot porte celui qui est debout avec un pas de retard ; en virage il glissait vers
+  l'extérieur (5 blocs par minute à 10 blocs/s) : `Player` ajoute ce qui manque
+  (`carry_lag_at`). Le dessin d'un grand radeau se calcule dans un thread (§5.1).
+- `server/raft_waters.gd` (`RaftWaters`) : eau et hauteur libre de chaque colonne, lues dans la
+  seed et `ChunkEdits` (jamais un voxel), gardées, oubliées par `World.block_changed`.
+- `server/vehicle_manager.gd` : `RaftData.structure`, `shape`, `revision`, `max_speed`, `extra`.
 - `core/wind.gd` (`Wind`, pur) : §4.1 h.
 
 #### b) Repères
@@ -415,6 +428,10 @@ En solo la réponse est immédiate.
   basse** : une branche passe au-dessus d'un pont plat puis touche la cabane du milieu, que le
   seul bord du pont ne verrait jamais. Le reste est déjà bon : il était libre au pas précédent, et
   `occupies_block` interdit d'y poser quoi que ce soit. La grille pleine sert au moment de placer.
+  Le contrôle se fait à chaque pas, une fois pour le virage et l'avance ensemble (deux de plus
+  seulement s'il échoue) : la sonde tous les 0,25 bloc n'a pas été nécessaire (§5.1). **Au
+  large**, un radeau qui a grandi ne regarde que le tour de sa coque, un demi-bloc plus loin,
+  un point par bloc : si rien n'y entre, rien ne touche la coque, quelle que soit sa forme.
 - **Autres radeaux** : 5 blocs entre les centres comme aujourd'hui ; si l'un des deux a grandi,
   en plus, deux boîtes orientées (axes séparateurs) avec une marge de 0,5. Deux radeaux
   d'origine gardent donc exactement leur règle. S'éloigner est toujours permis.
@@ -859,32 +876,40 @@ juste après le jalon 10 et **avant a2** (`ordonnancement.md` §4).
 
 ## 5. Performances
 
-### 5.1 Ce que coûte un grand radeau (calculé, pas mesuré)
+### 5.1 Ce que coûte un grand radeau (calculé avant, mesuré à l'étape a1)
 
-| Mesure | 3 × 4 aujourd'hui | 9 × 12 sans rien faire | 9 × 12 avec ce plan |
+| Mesure | 3 × 4 avant a1 | 9 × 12 sans rien faire | 9 × 12 depuis a1 |
 |---|---|---|---|
-| Points testés par contrôle | 63 | 475 | 84 (contour d'un pont plat) ; pire forme (peigne, ou hauteurs toutes différentes) : jusqu'à 475 |
-| Contrôles par seconde (avance et tourne) | 120 | 120 | ~40 + ~15 à 10 blocs/s, tous les 0,25 bloc |
-| Lectures de blocs par seconde | 15 000 | 114 000 | ~9 000 pour un pont plat ; 30 000 à 50 000 avec une cabane de 6 de haut, **avant** le cache des colonnes |
-| Boîtes de collision | 12 | jusqu'à 240 | ~10 à 40 après fusion |
-| Reconstruction du maillage | jamais | — | un radeau à la fois, seulement quand un bloc change |
+| Points testés par contrôle | 63 | 475 | au large 46 (le tour de la coque, un par bloc) ; près d'une rive 84 pour un pont plat, ~140 avec une cabane, 475 pour la pire forme (peigne) |
+| Contrôles par seconde (avance et tourne) | 120 | 120 | 60 (virage et avance ensemble), jusqu'à 180 en frottant une rive |
+| Colonnes lues par pas, pour 8 radeaux à 10 blocs/s | — | — | 3 à 8 : les autres sont déjà connues |
+| Boîtes de collision | 12 | jusqu'à 240 | ~10 à 40 après fusion ; toujours 12 pour le pont d'origine |
+| Dessin | une fois | — | un radeau à la fois, seulement quand un bloc change, dans un thread (23 à 39 ms) |
 
-Trois moyens, dans l'ordre : contour, contrôle tous les 0,25 bloc parcouru (sonde en avance),
-cache « eau libre jusqu'à telle hauteur » par colonne, vidé par `World.block_changed`.
+Trois moyens, dans l'ordre : contour, cache « eau libre jusqu'à telle hauteur » par colonne, vidé
+par `World.block_changed` (`RaftWaters`), et au large le tour de la coque seulement. Le contrôle
+tous les 0,25 bloc avec sonde en avance, prévu ici, n'a pas été nécessaire : on regarde à chaque
+pas, le radeau s'arrête au ras de la rive comme avant.
 
 ### 5.2 Budgets à tenir
 
 | Quoi | Budget | Outil |
 |---|---|---|
-| Serveur, 8 grands radeaux qui avancent et tournent, **dont 4 loin de l'hôte** (voxels non chargés : `World.get_block` retombe sur `WorldShape.block_at`, bien plus lent) | 0,3 ms par pas de physique | `tools/vehicle_bench.gd` (nouveau) |
-| Client, 8 grands radeaux à l'écran | +0,5 ms par image, réglage moyen | même outil, mode affichage |
-| Un bloc posé à bord : maillage et collisions | 4 ms | idem |
+| Serveur, 8 grands radeaux qui avancent et tournent, **dont 4 loin de l'hôte** (voxels non chargés : `World.get_block` retombe sur `WorldShape.block_at`, bien plus lent) | 0,3 ms par pas de physique ; 0,5 pour la pire forme (peigne) | `tools/vehicle_bench.gd` |
+| Client, 8 grands radeaux à l'écran | +0,5 ms par image, réglage moyen | à mesurer sur une vraie carte graphique (pas fait en a1) |
+| Un bloc posé à bord : forme et collisions, puis envoi du maillage sur une autre image | 4 ms chacune | `tools/vehicle_bench.gd` |
 | Visée avec 4 radeaux proches | 0,05 ms | idem |
 | Réseau, radeaux immobiles | un état toutes les 5 s au lieu de 10 par seconde | test |
 | Réseau, 16 véhicules en marche | ~10 Ko/s par joueur au plus | calcul, puis test réseau |
 | Lampes | toujours 12 au plus, blocs, bord et ceintures compris | test |
 | Compagnons | 8 bêtes de plus au pire : dans le budget du jalon 10 | `tools/animal_bench.gd` |
 | Montgolfière | 17 lectures par contrôle ; 0,05 ms | banc |
+
+Mesuré en a1, sur 4 cœurs à 2,8 GHz partagés avec d'autres travaux (chaque pas compte pour le plus
+court de quatre passages) : 0,17 ms par pas pour 8 radeaux d'origine, 0,23 pour 8 maisons au large,
+0,25 contre une rive, 0,29 pour 8 peignes ; un bloc de plus à bord 2,4 ms puis 1,6 ; visée
+0,008 ms. Sans ces quatre passages, la même machine chargée a donné jusqu'à 0,45 ms pour les
+maisons : le budget tient, sans grande marge.
 
 Ces budgets valent pour 8 joueurs (`WS.MAX_PLAYERS`). Les 16 d'un serveur dédié ne sont promis
 qu'après le banc du jalon 13 (son étape 12), qui rejoue `vehicle_bench.gd` à 16.
@@ -918,6 +943,7 @@ chacun : `tests/vehicle_tests.gd`, `tests/travel_tests.gd`, `tests/gear_tests.gd
 | `_test_raft_shape_rules` | bornes de la grille, 240 blocs, pose par une face, casse qui détacherait refusée, 12 planches intouchables |
 | `_test_raft_seat` | le siège recule avec le pont ; ses deux cases restent libres ; colonne figée pendant la barre |
 | `_test_raft_contour` | sur 200 formes tirées au hasard (graine fixe) : contour et grille pleine donnent la même réponse, un bloc de roche glissant par pas de 0,25 **à chaque niveau** (sous le pont, puis suspendu : il doit arrêter une cabane posée au milieu) |
+| `_test_raft_open_water` | au large, ne regarder que le tour de la coque mène exactement la même route que tout le contour, 90 s entre des écueils, blocs posés à côté compris |
 | `_test_raft_clearance` | une cabane haute s'arrête sous une arche, un pont plat passe |
 | `_test_raft_sat` | deux boîtes tournées : contact, frôlement, éloignement toujours permis |
 | `_test_raft_raycast` | cellule et face visées, radeau tourné ; pose sur la tranche du pont depuis le pont |
@@ -929,6 +955,7 @@ chacun : `tests/vehicle_tests.gd`, `tests/travel_tests.gd`, `tests/gear_tests.gd
 | `_test_raft_rejoin` | déconnecté à bord, radeau déplacé, retour sur le pont ; pont plein : place voisine ; radeau absent : position d'avant |
 | `_test_raft_recall` | appel refusé si l'équipage est à bord, permis avec un visiteur ; un grand radeau trouve sa place au large |
 | `_test_raft_home` | couchette, H, réveil à bord, radeau immobile **et à 10 blocs/s** ; plus de l'équipage : base ; pas de base : point d'arrivée |
+| `_test_raft_sail_aboard` | vraie partie, radeau devenu maison, 10 blocs/s en virant : debout il ne glisse pas (3 cm au plus en 1 s), il saute et retombe à sa place, il marche et saute contre les murs dedans et dehors sans passer au travers ; le dessin suit les blocs sans retenir l'image |
 | `_test_raft_jump_aboard` | un saut à 10 blocs/s en *Voyage* garde le passager « à bord » ; une chute de 12 blocs sur le pont coûte toujours 2 crans, premier rapport à 1,5 bloc compris |
 | `_test_wind` | même seed et même heure : même vent ; continu ; borné ; apport jamais négatif ; table §4.1 h |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
@@ -937,7 +964,8 @@ chacun : `tests/vehicle_tests.gd`, `tests/travel_tests.gd`, `tests/gear_tests.gd
 Les tests existants du radeau (§2.6) doivent passer **sans être modifiés** à la fin de l'étape
 a1 : c'est son contrôle principal. Deux conséquences : les fonctions statiques de `Raft` gardent
 leur signature (la forme est un argument facultatif), et un `RaftData.new()` sans structure a le
-pont d'origine. La ligne 10765 change en a2, avec la fusion des boîtes.
+pont d'origine. Tenu, y compris les
+12 boîtes du pont d'origine : la fusion ne sert qu'à un radeau qui a grandi.
 
 ### 6.2 Lot 11b
 
@@ -1045,7 +1073,7 @@ Un commit par étape, message en français. Après chacune, `tools/run_tests.sh`
 | # | Commit | Fichiers principaux | Protocole | Effort |
 |---|---|---|---|---|
 | a0 | « Sauvegardes : un fichier de radeaux illisible n'est plus écrasé » | `server/world_save.gd`, `server/vehicle_manager.gd`, `server/base_manager.gd`, `server/game_server.gd` (`start`, `save_all`), `tests/vehicle_tests.gd`, `run_tests.gd` (1 ligne) | — | 0,5 |
-| a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `client/player.gd` (barre), `tools/vehicle_bench.gd` | — | 2 |
+| a1 | « Radeau : une structure de blocs variable (même radeau qu'avant) » | `core/raft_shape.gd`, `vehicles/block_structure.gd`, `vehicles/mobile_structure.gd`, `vehicles/raft.gd`, `server/vehicle_manager.gd`, `server/raft_waters.gd`, `client/player.gd` (barre, sauts à bord), `client/allure/ouvrages.gd` (ouvrages à bord), `tools/vehicle_bench.gd` | — | 2 |
 | a2 | « Construire à bord du radeau » | `server/game_server.gd`, `server/vehicle_manager.gd`, `server/world_save.gd` (`vehicles.json`), `client/block_interaction.gd`, `client/hud.gd`, `scenes/game.gd`, `core/blocks.gd` (`aboard`), `server/journal_keeper.gd`, `carnet.json`, `tests/net_peer.gd` | +1 | 2,5 |
 | a3 | « Vivre à bord : lumière, établi, couchette, carte, retour à bord » | `client/block_lights.gd`, `core/recipes.gd`, `client/player.gd`, `client/map_view.gd`, `client/camera_rig.gd`, `core/blocks.gd` (`bunk`), `world/block_library.gd`, `server/server_player.gd` (`aboard`, `home_aboard`), `server/game_server.gd` (`home_position`, états clairsemés) | +1 | 1,75, dont 0,25 au socle (les trois blocs) |
 | a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`), `core/recipes.gd`, `server/vehicle_manager.gd`, `client/hud.gd`, `client/midpoly/` (habillage), `client/avatar/passeur.gd` (allure), `server/server_player.gd` (`ground_speed`) | +1 | 1,5 |

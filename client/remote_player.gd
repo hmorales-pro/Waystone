@@ -146,16 +146,14 @@ func set_state(state: Array) -> void:
 	_probe_valid = false
 
 
-## Radeau affiché sur le pont duquel l'état `state` le place (6e et 7e
-## valeurs, vérifiées), ou null.
+## Radeau affiché à bord duquel l'état `state` le place (6e et 7e valeurs,
+## vérifiées), ou null.
 func _carrier_of(state: Array) -> Raft:
 	if state.size() < 7 or not state[5] is int or not state[6] is Vector3:
 		return null
 	var id: int = state[5]
-	if id == 0 or not Raft.deck_contains(state[6]):
-		return null
-	var raft: Raft = rafts.get(id)
-	return raft if is_instance_valid(raft) else null
+	var raft: Raft = rafts.get(id) if id != 0 else null
+	return raft if is_instance_valid(raft) and raft.carries(state[6]) else null
 
 
 func _add_sample(p: Vector3) -> void:
@@ -378,7 +376,7 @@ func _probe(p: Vector3) -> void:
 	var on_raft := false
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
-		on_raft = on_raft or is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * p)
+		on_raft = on_raft or is_instance_valid(raft) and Raft.deck_contains(raft.global_transform.affine_inverse() * p, raft.shape)
 	if not _probe_valid or center != _probe_center or box != _probe_box or water_y != _probe_water_y:
 		_probe_valid = true
 		_probe_center = center

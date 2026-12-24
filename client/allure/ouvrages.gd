@@ -30,6 +30,7 @@ const EPAISSEUR := 0.13 # rive d'un toit
 const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
+const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
 
 ## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
 ## (par bloc), épaisseur, part couverte, ourlet qui retombe sur la rive.
@@ -60,6 +61,7 @@ var foyers := PackedVector3Array()
 
 var _b: Dictionary
 var _relief: ReliefMesh # sol d'origine, ou null (radeau)
+var _a_bord := false # sur un radeau : le sol est son pont, l'eau est dessous
 var _allure: Allure
 var _toits := {} # Vector3i -> bool (gardé)
 var _coussins: FastNoiseLite
@@ -77,54 +79,89 @@ func construire(blocs: Dictionary, carre: Rect2i, relief: ReliefMesh, allure: Al
 	cases.sort()
 	for c: Vector3i in cases:
 		var id: int = blocs[c]
-		if not DESSINES.has(id) or not carre.has_point(Vector2i(c.x, c.z)):
-			continue
-		match id:
-			Blocks.LOG:
-				_rondin(c)
-			Blocks.GLASS:
-				_vitre(c)
-			Blocks.LANTERN:
-				_lanterne(c)
-			Blocks.CAMPFIRE:
-				_feu(c)
-			_:
-				_plein(c, id)
+		if DESSINES.has(id) and carre.has_point(Vector2i(c.x, c.z)):
+			_bloc(c, id)
 
 
-## Radeau : un pont de planches posé sur des rondins, dans la même place que
-## ses blocs (dessus à y = 1). Faux si la structure n'est pas un pont plein.
-func construire_radeau(blocs: Dictionary, taille: Vector3i, allure: Allure) -> bool:
-	if taille.y != 1 or blocs.size() != taille.x * taille.z:
-		return false
-	for c: Vector3i in blocs:
-		if blocs[c] != Blocks.PLANKS:
-			return false
+func _bloc(c: Vector3i, id: int) -> void:
+	match id:
+		Blocks.LOG:
+			_rondin(c)
+		Blocks.GLASS:
+			_vitre(c)
+		Blocks.LANTERN:
+			_lanterne(c)
+		Blocks.CAMPFIRE:
+			_feu(c)
+		_:
+			_plein(c, id)
+
+
+## À bord d'un radeau : les blocs `blocs` (case du radeau -> id montré), avec
+## les mêmes murs, toits, vitres et feux qu'à terre, sans soubassement de pierre
+## ni sol. Rend ceux qu'aucune allure ne dessine : l'appelant les montre en cubes.
+func construire_a_bord(blocs: Dictionary, allure: Allure) -> Dictionary:
 	_b = blocs
+	_a_bord = true
 	_allure = allure
+	var reste := {}
+	var pont: Array[Vector3i] = []
+	var cases := blocs.keys()
+	cases.sort()
+	for c: Vector3i in cases:
+		var id: int = blocs[c]
+		if c.y == 0 and id == Blocks.PLANKS:
+			pont.append(c)
+		elif DESSINES.has(id):
+			_bloc(c, id)
+		else:
+			reste[c] = id
+	_pont(pont)
+	return reste
+
+
+## Pont de planches posé sur des rondins, dans la place de ses blocs (dessus à
+## y = 1). Bouts des rondins et des planches dépassent un peu, chacun à sa façon,
+## là où rien ne les touche.
+func _pont(cases: Array[Vector3i]) -> void:
 	var rondin := _couleur(Genre.POUTRE, Blocks.LOG)
 	var planche := _couleur(Genre.PLANCHE, Blocks.PLANKS)
-	for i in taille.x:
-		var bout := 0.10 + 0.14 * float(WorldFeatures.hash2(3, i, 1) & 0xFF) / 255.0
-		_cylindre(Vector3(i + 0.5, 0.40, -bout), Vector3(i + 0.5, 0.40, taille.z + bout), 0.41, 0.39, allure.pans_rondin(), rondin, Genre.POUTRE)
-	var n := taille.z * 3
-	var large := float(taille.z) / n
-	for i in n:
-		var h := WorldFeatures.hash2(5, i, 2)
-		var g := 0.02 + 0.10 * float(h & 0xFF) / 255.0
-		var d := 0.02 + 0.10 * float((h >> 8) & 0xFF) / 255.0
-		var ton := 0.88 + 0.2 * float((h >> 16) & 0xFF) / 255.0
-		_boite(Vector3(-g, 0.83, i * large + 0.015), Vector3(taille.x + d, 1.0, (i + 1) * large - 0.015), 0,
-			Color(planche.r * ton, planche.g * ton, planche.b * ton, 0.0), Genre.POUTRE)
-	return true
+	for c in cases:
+		if _id(c + Vector3i.FORWARD) != Blocks.PLANKS: # un rondin par file, de l'avant vers l'arrière
+			var fin := c
+			while _id(fin + Vector3i.BACK) == Blocks.PLANKS:
+				fin += Vector3i.BACK
+			var bout := 0.10 + 0.14 * float(WorldFeatures.hash2(3, c.x, 1 + maxi(c.z, 0)) & 0xFF) / 255.0
+			_cylindre(Vector3(c.x + 0.5, 0.40, c.z - (0.0 if _b.has(c + Vector3i.FORWARD) else bout)),
+				Vector3(c.x + 0.5, 0.40, fin.z + 1.0 + (0.0 if _b.has(fin + Vector3i.BACK) else bout)),
+				0.41, 0.39, _allure.pans_rondin(), rondin, Genre.POUTRE)
+		if _id(c + Vector3i.LEFT) != Blocks.PLANKS: # et trois planches en travers par rang
+			var fin := c
+			while _id(fin + Vector3i.RIGHT) == Blocks.PLANKS:
+				fin += Vector3i.RIGHT
+			for i in range(c.z * 3, c.z * 3 + 3):
+				var h := WorldFeatures.hash2(5, i, 2)
+				var x := c.x - (0.0 if _b.has(c + Vector3i.LEFT) else 0.02 + 0.10 * float(h & 0xFF) / 255.0)
+				var x1 := fin.x + 1.0 + (0.0 if _b.has(fin + Vector3i.RIGHT) else 0.02 + 0.10 * float((h >> 8) & 0xFF) / 255.0)
+				var rang := 0
+				while x < x1:
+					var r := WorldFeatures.hash2(5, i, 2 + rang)
+					# Un pont large demande plusieurs planches bout à bout.
+					var bout := x1 if x1 - x <= PLANCHE_MAX else x + PLANCHE_MAX * (0.5 + 0.35 * float((r >> 4) & 0xFF) / 255.0)
+					var ton := 0.88 + 0.2 * float((r >> 16) & 0xFF) / 255.0
+					_boite(Vector3(x, 0.83, i / 3.0 + 0.015), Vector3(bout - (0.015 if bout < x1 else 0.0), 1.0, (i + 1) / 3.0 - 0.015), 0,
+						Color(planche.r * ton, planche.g * ton, planche.b * ton, 0.0), Genre.POUTRE)
+					x = bout
+					rang += 1
 
 
 func est_vide() -> bool:
 	return p0.is_empty() and p1.is_empty()
 
 
-## Maillage de la construction (null : rien).
-func maillage(allure: Allure) -> ArrayMesh:
+## Maillage de la construction (null : rien). `mobile` : sur un radeau, dont les
+## matières suivent le repère.
+func maillage(allure: Allure, mobile := false) -> ArrayMesh:
 	if est_vide():
 		return null
 	var m := ArrayMesh.new()
@@ -138,7 +175,7 @@ func maillage(allure: Allure) -> ArrayMesh:
 		a[Mesh.ARRAY_CUSTOM0] = k0.to_byte_array()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
 			Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
-		m.surface_set_material(0, allure.matiere_ouvrage())
+		m.surface_set_material(0, allure.matiere_ouvrage(mobile))
 	if not p1.is_empty():
 		var a := []
 		a.resize(Mesh.ARRAY_MAX)
@@ -172,7 +209,7 @@ func _sol(c: Vector3i) -> bool:
 func _air(c: Vector3i) -> bool:
 	if _b.has(c):
 		return _b[c] == Blocks.AIR
-	return not _sol(c) and (_relief == null or c.y >= WS.SEA_LEVEL)
+	return not _sol(c) and c.y >= (0 if _a_bord else WS.SEA_LEVEL)
 
 
 func _couvre(c: Vector3i) -> bool:
@@ -188,7 +225,7 @@ func _toit(c: Vector3i) -> bool:
 	if v != null:
 		return v
 	var oui := false
-	if _relief != null and _id(c) == Blocks.PLANKS and not _b.get(c + Vector3i.UP, Blocks.AIR) != Blocks.AIR:
+	if _id(c) == Blocks.PLANKS and not _b.get(c + Vector3i.UP, Blocks.AIR) != Blocks.AIR:
 		for dy in range(-1, 2):
 			for dz in range(-1, 2):
 				for dx in range(-1, 2):
@@ -276,11 +313,12 @@ func _plein(c: Vector3i, id: int) -> void:
 		var ub := b.x + b.z if d.x == 0 else b.z + b.x
 		_quad(a, b, Vector3(b.x, y, b.z), Vector3(a.x, y, a.z),
 			[Vector2(ua, a.y), Vector2(ub, b.y), Vector2(ub, y), Vector2(ua, y)], k, genre, 0.5, 0.0)
-	if _relief != null and id == Blocks.PLANKS:
+	if id == Blocks.PLANKS:
 		_charpente(c, toit)
 
 
-## Poteaux d'angle, poutre en haut du mur, soubassement.
+## Poteaux d'angle, poutre en haut du mur, soubassement (à bord, une lisse de bois
+## sur le pont).
 func _charpente(c: Vector3i, toit: bool) -> void:
 	var y := float(c.y)
 	var mur := _est_plein(c + Vector3i.UP) or _est_plein(c + Vector3i.DOWN)
@@ -305,6 +343,8 @@ func _charpente(c: Vector3i, toit: bool) -> void:
 			_lisse(c, d, y + 1.0 - SABLIERE, y + 1.0 + 0.02, SAILLIE * 1.4, bois, Genre.POUTRE)
 		if pied:
 			_lisse(c, d, y - 0.05, y + SOUBASSEMENT, SAILLIE * 1.6, _couleur(Genre.TAILLE, Blocks.CUT_STONE).darkened(0.35), Genre.TAILLE)
+		elif _a_bord and c.y == 1 and _b.has(c + Vector3i.DOWN):
+			_lisse(c, d, y - 0.01, y + SABLIERE * 0.8, SAILLIE * 1.2, bois, Genre.POUTRE)
 
 
 ## Poutre couchée le long du côté `d` de la case, de y0 à y1.
