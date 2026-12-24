@@ -884,7 +884,11 @@ static func of_region(region: String) -> String:
 
 ## Où trouver le bloc `block_id` : « dans les plaines » (champ « where » de
 ## la contrée dont il est la ressource), sinon « ailleurs sur l'île ».
+## Un bloc qui se cherche dit lui-même où (champ « where » de la matière).
 static func where_found(block_id: int) -> String:
+	var own := CarnetContent.field_of(Journal.MATIERES, Blocks.text_key(block_id), CarnetContent.FIELD_WHERE)
+	if not own.is_empty():
+		return own
 	var region := Journal.region_of_resource(block_id)
 	if region.is_empty():
 		return "ailleurs sur l'île"

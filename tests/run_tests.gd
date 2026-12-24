@@ -328,6 +328,7 @@ func _run() -> void:
 	_test("allure peinte : la grève (accueil au bord le plus proche, sable sec, pure, légère)", _test_peint_shore)
 	_test("allure peinte : la Pierre-Mère couvre son socle, la cape suit le Passeur, ce qui luit luit", _test_peint_figures)
 	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
+	_test("relief sans cubes : le charbon des pentes se voit, là où le viseur le prend", _test_relief_ore)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -24886,6 +24887,115 @@ func _test_peint_figures() -> void:
 		luisantes += 1
 		check(luit, "%s luit" % cle)
 	check(luisantes > 0, "au moins une bête luisante")
+
+
+## Case que le viseur prendrait en tirant sur `at` le long de -`n` (ReliefView.aim,
+## sans le moteur physique) : la première face du carré `m` sur le rayon.
+func _aimed_cell(m: ReliefMesh, at: Vector3, n: Vector3) -> Vector3i:
+	var best := INF
+	var out := Vector3i(-1, -1, -1)
+	var from := at + n * 0.8
+	for i in range(0, m.pos.size(), 3):
+		var hit: Variant = Geometry3D.ray_intersects_triangle(from, -n, m.pos[i], m.pos[i + 1], m.pos[i + 2])
+		if hit == null or from.distance_to(hit) >= best:
+			continue
+		best = from.distance_to(hit)
+		var normal := (m.pos[i + 2] - m.pos[i]).cross(m.pos[i + 1] - m.pos[i]).normalized()
+		out = m.case_visee(m.cells[i / 3], hit, normal)[0]
+	return out
+
+
+## Le charbon d'origine : des éclats noirs sur les pentes qui le découvrent, et
+## nulle part ailleurs ; découvert en creusant, ou posé, il se voit aussi. Ni la
+## peau du sol ni les collisions n'en savent rien.
+func _test_relief_ore() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var at := Vector3i(-1, 0, 0) # une pierre qui demande du charbon
+	var spawn := shape.find_spawn_point()
+	for st in WaystoneSites.plan(shape, spawn):
+		var p: Vector3i = st["pos"]
+		if st["offering"] == "waystone:coal_ore" and (at.x < 0 or Vector3(p).distance_to(spawn) < Vector3(at).distance_to(spawn)):
+			at = p
+	check(at.x >= 0, "une pierre demande du charbon")
+	# Les carrés les plus proches d'elle où il y en a sous terre, et le sien.
+	var keys: Array[Vector2i] = []
+	for k in ReliefView.squares_around(ReliefView.key_of(at.x, at.z), 24):
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		for i in cells * cells:
+			if WorldFeatures.ore_cell(shape, k.x * cells + i % cells, k.y * cells + i / cells) != WorldFeatures.NONE:
+				keys.append(k)
+				break
+		if keys.size() >= 80:
+			break
+	keys.append(ReliefView.key_of(at.x, at.z))
+	var shown := {}
+	var bare: ReliefMesh = null
+	var rich: ReliefMesh = null
+	var wrong := 0
+	var missed := 0
+	var time := 0
+	var squares := 0
+	for k in keys:
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		squares += 1
+		time += m.usec
+		if m.minerai.is_empty():
+			bare = m
+			wrong += m.eclat_cases.size()
+			continue
+		var here := {}
+		for i in m.eclat_cases.size():
+			var c := m.eclat_cases[i]
+			if here.has(c):
+				continue
+			here[c] = true
+			var w := c + Vector3i(m.x0, 0, m.z0)
+			shown[w] = true
+			if shape.block_at(w.x, w.y, w.z) != Blocks.COAL_ORE:
+				wrong += 1
+			# Viser son milieu, de face.
+			var facing := Vector3.ZERO
+			for j in range(i, m.eclat_cases.size()):
+				if m.eclat_pos[j * 3] == m.eclat_pos[i * 3]:
+					facing += m.eclat_nrm[j * 3]
+			if _aimed_cell(m, m.eclat_pos[i * 3], facing.normalized()) != c:
+				missed += 1
+		if rich == null or here.size() > 1:
+			rich = m
+	check(shown.size() >= 8 and wrong == 0, "éclats : %d charbons montrés autour de %s, tous vrais (%d faux)" % [shown.size(), at, wrong])
+	check(missed <= shown.size() / 20, "le viseur prend le charbon qu'on voit (%d à côté sur %d)" % [missed, shown.size()])
+	print("  charbon : %d montrés dans %d carrés, %.1f ms par carré" % [shown.size(), squares, time / 1000.0 / squares])
+	if rich == null or bare == null:
+		check(false, "un carré avec du charbon, un sans")
+		return
+	# Creusé jusqu'à un charbon caché : il se découvre, noir.
+	var key := Vector2i(rich.x0, rich.z0) / ReliefMesh.SIZE
+	var deep := Vector3i(-1, 0, 0)
+	for col: int in rich.minerai:
+		var c := Vector3i(col & 15, rich.minerai[col].x, col >> 4)
+		if c.x > 0 and c.x < 15 and not rich.eclat_cases.has(c) and rich.bloc_vrai(c) == Blocks.COAL_ORE:
+			deep = c
+	check(deep.x >= 0, "un charbon caché")
+	if deep.x >= 0:
+		var world_cell := deep + Vector3i(rich.x0, 0, rich.z0)
+		var edits := ChunkEdits.new()
+		for y in range(world_cell.y, rich.hauteur(deep.x - 1, deep.z)):
+			edits.set_block(Vector3i(world_cell.x - 1, y, world_cell.z), Blocks.AIR, shape.block_at(world_cell.x - 1, y, world_cell.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, key)
+		check(dug.eclat_cases.has(deep), "découvert en creusant : ses éclats se voient")
+	# Posé sur un sol sans charbon : pareil ; un autre bloc : rien.
+	for id: int in [Blocks.COAL_ORE, Blocks.STONE]:
+		var edits := ChunkEdits.new()
+		var top := Vector3i(8, bare.hauteur(8, 8), 8)
+		edits.set_block(top + Vector3i(bare.x0, 0, bare.z0), id, Blocks.AIR)
+		var laid := ReliefMesh.new()
+		laid.build(shape, edits, Vector2i(bare.x0, bare.z0) / ReliefMesh.SIZE)
+		check(laid.eclat_cases.has(top) == (id == Blocks.COAL_ORE), "%s posé : éclats %s" % [Blocks.get_display_name(id), laid.eclat_cases.size()])
+	check(rich.cells.size() == rich.pos.size() / 3 and rich.eclat_pos.size() == rich.eclat_cases.size() * 3
+		and rich.eclat_pos.size() == rich.eclat_nrm.size() and rich.eclat_pos.size() == rich.eclat_col.size(), "à part : la peau du sol et ses collisions sans eux")
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes
