@@ -127,6 +127,9 @@ const VOYAGE_DROP_MS := 1000
 const VOYAGE_SEEN_TOLERANCE := 0.01
 const SEED := 424242
 const PORT := 24699
+## Dit par chaque hôte quand son monde est prêt : tools/run_net_test.sh lance alors
+## le client (à tenir d'accord avec lui).
+const CLIENT_AWAITED := "client attendu"
 const TIMEOUT_MS := 60000
 ## Durée au bout de laquelle un scénario est arrêté (secondes ; il en prend une
 ## trentaine) : sans elle, une erreur de script au milieu l'arrêterait sans
@@ -456,9 +459,10 @@ func _run_host() -> void:
 	var host_base_id := _found_host_base(player)
 	if host_base_id == 0:
 		return _fail("l'hôte n'a pas pu fonder de base")
-	_log("base %d fondée ; en attente du client…" % host_base_id)
+	_log("base %d fondée" % host_base_id)
 	_game.server.set_world_time(HOST_TIME)
 	_log("heure du monde : %s" % DayCycle.clock_text(HOST_TIME))
+	_log(CLIENT_AWAITED)
 
 	var t0 := Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -2004,6 +2008,7 @@ func _run_voyage_host() -> void:
 		return _fail("monde Voyage sans corps chez l'hôte")
 	var fainted: Array[int] = []
 	_game.server.fainted.connect(func(peer: int) -> void: fainted.append(peer))
+	_log(CLIENT_AWAITED)
 	var t0 := Time.get_ticks_msec()
 	while _game.server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -2470,6 +2475,7 @@ func _run_version_host() -> void:
 		if peer != WS.SERVER_PEER_ID:
 			joins.append(int(data.get("protocol", 0))))
 	root.add_child(_game)
+	_log(CLIENT_AWAITED)
 	var t0 := Time.get_ticks_msec()
 	while gone.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
