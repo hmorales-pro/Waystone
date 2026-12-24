@@ -99,6 +99,16 @@ func rocks_near(area: Rect2i) -> Array[Dictionary]:
 	return out
 
 
+## Vrai si un bloc posé en `cell` effacerait un rocher affiché.
+func fills_rock(cell: Vector3i) -> bool:
+	for z in range(-VeinRocks.BODY_REACH, VeinRocks.BODY_REACH + 1):
+		for x in range(-VeinRocks.BODY_REACH, VeinRocks.BODY_REACH + 1):
+			var node: Node3D = nodes.get(Vector2i(cell.x + x, cell.z + z))
+			if node != null and VeinRocks.fills(node.get_meta("rock"), cell):
+				return true
+	return false
+
+
 ## Part ouverte des fleurs d'un rocher (0 : il dort, 1 : tout ouvert).
 func bloom_of(key: String, pos: Vector3i) -> float:
 	var s: Waystones.Stone = waystones.stones.get(key) if waystones != null else null
@@ -206,7 +216,7 @@ func _build(what: Dictionary) -> void:
 
 ## Maillages et matières du rocher `node`, ses fleurs ouvertes à `part`.
 func _dress(node: Node3D, part: float) -> void:
-	var allure := VisualSettings.allure()
+	var allure := look()
 	var awake := part > 0.0
 	var form: int = node.get_meta("form")
 	var mirror := VeinRocks.is_mirrored(node.get_meta("pos"))
@@ -238,13 +248,26 @@ func _open_flowers() -> void:
 			_waking.erase(key)
 
 
+static var _plain: Allure
+
+
+## Allure des rochers : celle de la partie ; sans relief (cubes), aucune ne suit
+## l'heure pour eux, ce sont les formes simples de l'allure de base.
+static func look() -> Allure:
+	if VisualSettings.relief():
+		return VisualSettings.allure()
+	if _plain == null:
+		_plain = Allure.new()
+	return _plain
+
+
 ## Le reflet d'un filon ne se voit que la nuit.
 func _follow_night() -> void:
 	var night := 1.0 - (sky.daylight if sky != null else 1.0)
 	if absf(night - _night) < 0.01:
 		return
 	_night = night
-	var allure := VisualSettings.allure()
+	var allure := look()
 	for mat: Material in [allure.matiere_filon(false), allure.matiere_filon(true), allure.matiere_fleurs_filon()]:
 		if mat is ShaderMaterial:
 			(mat as ShaderMaterial).set_shader_parameter("night", night)

@@ -54,7 +54,7 @@ const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
 const ROCK_TAKE_TEXT := "Ce rocher ne se prend pas : un filon affleure ici."
-const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : vise le sol à côté."
+const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : pose un peu plus loin."
 ## Réponse du HUD à un clic sans bloc à portée (missed).
 const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
 
@@ -255,7 +255,8 @@ func can_take_target() -> bool:
 ## Vrai si un bloc peut se poser devant le bloc visé : place ni protégée, ni
 ## occupée par soi-même.
 func can_place_at_target() -> bool:
-	return target_place != null and not player.waystones.guard_contains(target_place) and not _is_own_place(target_place)
+	return target_place != null and not player.waystones.guard_contains(target_place) \
+		and not _is_own_place(target_place) and not _is_in_rock(target_place)
 
 
 ## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, comme le
@@ -267,6 +268,13 @@ func _is_own_place(pos: Vector3i) -> bool:
 	if world != null and world.relief != null:
 		return world.body_fills(box, player.global_position, pos)
 	return box.intersects(AABB(Vector3(pos), Vector3.ONE))
+
+
+## Vrai si un bloc posé en `pos` effacerait un rocher de filon qu'on voit : le
+## sol à son pied se vise, la case au-dessus est déjà dans la roche. Le serveur,
+## lui, l'accepterait : la place reste libre à qui creuse d'abord le sol.
+func _is_in_rock(pos: Vector3i) -> bool:
+	return vein_field != null and vein_field.fills_rock(pos)
 
 
 ## Dit pourquoi ce clic n'a rien fait, une fois par appui (jamais répété tant
@@ -618,6 +626,10 @@ func try_place() -> bool:
 			missed.emit(true)
 		return false
 	var pos: Vector3i = target_place
+	if _is_in_rock(pos):
+		if not again:
+			_refuse(ROCK_PLACE_TEXT)
+		return false
 	if _is_own_place(pos):
 		if not again: # on ne s'emmure pas soi-même
 			_refuse(OWN_PLACE_TEXT)

@@ -2972,6 +2972,13 @@ func _test_vein_shapes() -> void:
 	# Le rocher pointe où la carte le dit.
 	var axis := Basis(Vector3.UP, -VeinSites.heading_angle(10)) * Vector3.RIGHT
 	check(Vector2(axis.x, axis.z).distance_to(Vector2.from_angle(VeinSites.heading_angle(10))) < 0.001, "repère : x vers la source")
+	# Sans relief (cubes), l'allure peinte n'est pas tenue à jour : la nuit, ses
+	# rochers resteraient éclairés comme en plein jour.
+	_with_relief(false, func() -> void:
+		var mat := VeinField.look().matiere_filon(false) as ShaderMaterial
+		check(VeinField.look().get_script() == Allure and mat.get_shader_parameter("night_glow") != null
+			and VeinField.look() == VeinField.look(), "en cubes : rochers de l'allure de base, qui suivent la nuit"))
+	_with_relief(true, func() -> void: check(VeinField.look() == VisualSettings.allure(), "sur le relief : ceux de l'allure"))
 
 
 ## Les mêmes rochers dans l'aventure peinte : le même dessin de veines, une roche
@@ -3100,6 +3107,15 @@ func _test_vein_clearing() -> void:
 	var size: int = carte.COTE
 	var fade: float = carte.FONDU
 	var o := Vector2i(pos.x, pos.z) - Vector2i.ONE * (size / 2)
+	# Rocher apparu pendant le calcul de la première carte : elle est à refaire.
+	var first: Variant = carte.new()
+	first._on_rocher(grassy)
+	var idle: bool = first._sale
+	first._tache = 1
+	first._out = {"coin": o}
+	first._on_rocher(grassy)
+	check(not idle and first._sale, "un rocher apparu pendant la première carte la fait refaire")
+	first.free()
 	var plain := {}
 	var open := {}
 	carte._peindre(shape, edits, o, plain)
@@ -3331,12 +3347,58 @@ func _check_rock_clicks(rock: Dictionary) -> void:
 	_look_toward(player, node.position + Vector3(0.0, 0.0, 6.2))
 	await _frames(4)
 	check(hand.can_take_target(), "le sol d'à côté se prend toujours")
+	await _check_rock_edge(rock, said, actions)
 	server.block_action.disconnect(on_action)
 	hand.refused.disconnect(on_refused)
 	hud.learning_shown = learning
 	sp.inventory.load_dict(content)
 	server._send_inventory(sp)
 	root.size = window_size
+
+
+## Poser au pied du rocher `rock`, tout autour : la case au-dessus du sol visé est
+## déjà dans sa roche. Le bloc est refusé et le joueur sait quoi faire ; sinon il
+## tient, et le rocher est toujours là. `said`, `actions` : réponses et demandes.
+func _check_rock_edge(rock: Dictionary, said: Array, actions: Array) -> void:
+	var player: Player = _game.local_player
+	var world: World = _game.world
+	var hand := player.interaction
+	var pos: Vector3i = rock["pos"]
+	var column := Vector2i(pos.x, pos.z)
+	var middle := Vector2(pos.x + 0.5, pos.z + 0.5)
+	var refused := 0
+	var placed := 0
+	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
+	sp.inventory.add(Blocks.DIRT, 20)
+	_game.server._send_inventory(sp)
+	for i in 12:
+		var out := Vector2.from_angle(i * TAU / 12.0)
+		var far := 0.0
+		while VeinRocks.gap(rock, middle + out * far) < 0.15:
+			far += 0.05
+		var foot := middle + out * far
+		var stand := middle + out * (far + 2.6)
+		_teleport(player, Vector3(stand.x, VeinField._ground(world, stand, pos.y) + 0.1, stand.y))
+		_look_toward(player, Vector3(foot.x, VeinField._ground(world, foot, pos.y), foot.y))
+		await _frames(6)
+		if hand.aims_rock or hand.target_place == null:
+			continue
+		said.clear()
+		actions.clear()
+		_mouse_button(MOUSE_BUTTON_RIGHT, true)
+		await _frames(3)
+		_mouse_button(MOUSE_BUTTON_RIGHT, false)
+		await _frames(3)
+		if said == [BlockInteraction.ROCK_PLACE_TEXT]:
+			refused += 1
+		for a: Array in actions:
+			placed += 1
+			_game.server._set_block(pos + a[1], Blocks.AIR)
+		if not _game.vein_field.nodes.has(column):
+			break
+	check(_game.vein_field.nodes.has(column) and refused >= 1 and refused + placed >= 8,
+		"poser au pied du rocher : %d refus dits, %d blocs posés, il est toujours là" % [refused, placed])
+	await _frames(4)
 
 
 ## Le décor s'écarte du rocher affiché (SurfaceProps.watch_rocks).
