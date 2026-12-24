@@ -472,19 +472,26 @@ func _draw_waystones(layer: Array[Dictionary], rank: int) -> void:
 		if e["kind"] == LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, e["radius"] * px, ZONE_COLOR, WS.MAP_STONE_LINE)
 		elif e["kind"] == LAYER_VEIN_ZONE:
-			WaystoneMarks.draw_vein_zone(self, at, e["radius"] * px, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE, WS.MAP_VEIN_RADIUS)
+			WaystoneMarks.draw_vein_zone(self, at, e["radius"] * px, ZONE_COLOR, STONE_INK, WS.MAP_STONE_LINE, WS.MAP_VEIN_RADIUS,
+				sign_place(e, at, mother))
 		elif e["kind"] == LAYER_VEIN:
-			WaystoneMarks.draw_vein(self, beside_mother(at, mother, e["angle"]), WS.MAP_VEIN_RADIUS, e["angle"], e["form"], STONE_INK, WS.MAP_STONE_LINE * 0.8,
+			WaystoneMarks.draw_vein(self, sign_place(e, at, mother), WS.MAP_VEIN_RADIUS, e["angle"], e["form"], STONE_INK, WS.MAP_STONE_LINE * 0.8,
 				STONE_HALO, e["mirror"])
 		else:
 			_draw_symbol(e["kind"], at, WS.MAP_MOTHER_RADIUS if rank == 1 else WS.MAP_STONE_RADIUS)
 
 
-## Place du trait d'un rocher noté en `at` : trait et étoile de la Pierre-Mère, l'un
-## sur l'autre, ne se liraient ni l'un ni l'autre ; il s'écarte jusqu'à son bord,
-## du même côté (`angle`, celui de la veine : à l'opposé, juste sur elle).
+## Place du trait de `e` (waystone_layer), rocher noté ou cercle « un filon
+## commence par ici » centré en `at`, la Pierre-Mère étant en `mother`.
+static func sign_place(e: Dictionary, at: Vector2, mother: Vector2) -> Vector2:
+	return beside_mother(at, mother, e.get("angle", PI / 2.0))
+
+
+## Trait et étoile de la Pierre-Mère, l'un sur l'autre, ne se liraient ni l'un ni
+## l'autre : le trait s'écarte jusqu'au bord de son anneau, du même côté (`angle`,
+## celui de la veine : à l'opposé, juste sur elle).
 static func beside_mother(at: Vector2, mother: Vector2, angle: float) -> Vector2:
-	var clear := WS.MAP_MOTHER_RADIUS + WS.MAP_VEIN_RADIUS
+	var clear := WS.MAP_MOTHER_RADIUS * MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS
 	if not mother.is_finite() or at.distance_to(mother) >= clear:
 		return at
 	var out := at - mother if at.distance_to(mother) > 0.5 else -Vector2.from_angle(angle)

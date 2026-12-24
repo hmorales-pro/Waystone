@@ -2955,9 +2955,12 @@ func _test_vein_map() -> void:
 		and MapView.layer_rank(MapView.LAYER_VEIN_ZONE) == 0, "le trait d'un rocher noté passe devant")
 	var mother := Vector2(100, 100)
 	var clear := MapView.beside_mother(Vector2(95, 103), mother, 0.0)
-	check(is_equal_approx(clear.distance_to(mother), WS.MAP_MOTHER_RADIUS + WS.MAP_VEIN_RADIUS) and (clear - mother).dot(Vector2(-5, 3)) > 0.0
+	check(is_equal_approx(clear.distance_to(mother), WS.MAP_MOTHER_RADIUS * MapView.MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS) and (clear - mother).dot(Vector2(-5, 3)) > 0.0
 		and MapView.beside_mother(mother, mother, 0.0).x < 90.0 and MapView.beside_mother(Vector2(150, 90), mother, 0.0) == Vector2(150, 90)
 		and MapView.beside_mother(Vector2(95, 103), Vector2.INF, 0.0) == Vector2(95, 103), "ni son étoile ne s'y mêle : il s'écarte à son bord (%s)" % clear)
+	var beside := MapView.sign_place({"kind": MapView.LAYER_VEIN_ZONE, "radius": 60.0}, Vector2(91, 104), mother)
+	check(is_equal_approx(beside.distance_to(mother), WS.MAP_MOTHER_RADIUS * MapView.MOTHER_RING_SCALE + WS.MAP_VEIN_RADIUS),
+		"le signe d'un cercle non plus : le premier filon commence souvent à côté d'elle (%s)" % beside)
 	var arrow := MapView.arrow_points(Vector2.ZERO, 0.0, 10.0)
 	check(arrow[0].is_equal_approx(Vector2(0, -10)) and (arrow[0] - (arrow[1] + arrow[3]) / 2.0).length() > 1.5 * arrow[1].distance_to(arrow[3])
 		and arrow[2].y < arrow[1].y, "la flèche du joueur montre une pointe, vers le nord à l'arrivée (%s)" % [arrow])
