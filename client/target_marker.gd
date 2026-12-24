@@ -1,24 +1,27 @@
 class_name TargetMarker
 extends MeshInstance3D
-## Repère de ce que fera le prochain clic (BlockInteraction) :
-## - le bloc qui sera pris : ses arêtes, avec une équerre claire à chaque coin ;
-##   en pointillé, sans équerre, s'il ne se prend pas (une pierre de chemin, le
-##   fond du monde) ;
-## - la case où ira le bloc tenu, s'il peut s'y poser : la face éclaircie, du
-##   côté de cette case ; ou la case elle-même en pointillé quand elle ne touche
-##   pas une face du bloc visé.
-## Les bords de la face visée se devinent au travers des herbes et du feuillage
-## (seconde surface) : on sait toujours quel bloc est visé.
-## Jamais la couleur seule : la forme change. Refait seulement quand l'une de ces
-## choses change ; affichage seul.
+## Repère de ce que fera le prochain clic (BlockInteraction), tracé à la craie sur ce
+## que l'on vise, jamais en cage autour :
+## - ce qui sera pris : le bord de la face visée d'un bloc, ou le contour de ce que
+##   le sol montre du bloc (ReliefMesh.contour, au ras de l'herbe) ; en pointillé s'il
+##   ne se prend pas (une pierre de chemin, la base d'un autre, le fond du monde) ;
+## - où ira le bloc tenu, s'il peut s'y poser : un lavis ocre sur cette même face,
+##   plus dense vers son bord ; quand la case libre ne touche pas cette face, le bas de
+##   cette case en pointillé.
+## Le trait se devine au travers des herbes et du feuillage (seconde surface). Jamais
+## la couleur seule : un trait plein, un pointillé, une surface peinte. Refait
+## seulement quand l'une de ces choses change ; affichage seul.
 
 const SHADER := preload("res://client/target_marker.gdshader")
 const HIDDEN_SHADER := preload("res://client/target_marker_hidden.gdshader")
 const SOLID := 0.0
 const DOTTED := 1.0
-const FACE := 2.0
-## Le repère entoure le bloc d'un cheveu (blocs).
-const GROW := 0.004
+const WASH := 2.0
+## Le repère se tient un cheveu devant ce qu'il borde (blocs).
+const LIFT := 0.004
+## Coins ronds d'une face, comme ceux d'un trait fait à la main.
+const CORNER := 0.09
+const CORNER_STEPS := 3
 
 static var _materials := {} # shader -> matière
 
@@ -39,86 +42,134 @@ static func material(shader := SHADER) -> ShaderMaterial:
 	return _materials[shader]
 
 
-## Coins d'un bloc entier, par rapport à lui : le coin k est en
-## (k & 1, k >> 1 & 1, k >> 2), un peu en dehors.
-static func cube_corners() -> PackedVector3Array:
-	var out := PackedVector3Array()
-	for k in 8:
-		out.append(Vector3(k & 1, (k >> 1) & 1, k >> 2) * (1.0 + 2.0 * GROW) - Vector3.ONE * GROW)
-	return out
-
-
-## Montre le bloc `pos`, aux coins `corners` (par rapport à lui, rangés comme
-## ceux de cube_corners), qui se prend (`take`) ou non, touché du côté de la case
-## `beside` (null : aucune case libre contre lui) ; `place` : le bloc tenu s'y
-## posera.
-func show_target(pos: Vector3i, corners: PackedVector3Array, take: bool, beside: Variant, place: bool) -> void:
+## Montre le bloc `pos`, touché par sa face `side` (ReliefMesh.DIRS) : il se prend
+## (`take`) ou non ; `place` : la case où ira le bloc tenu, ou null ; `ground` : le
+## carré de sol montré où l'on vise un bloc naturel, ou null.
+func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, ground: ReliefMesh = null) -> void:
 	visible = true
-	var wanted := [pos, corners, take, beside, place]
+	var wanted := [pos, side, take, place, ground]
 	if wanted == _shown:
 		return
 	_shown = wanted
-	mesh = build(corners, take, Vector3i.ZERO if beside == null else Vector3i(beside) - pos, place and beside != null)
+	var lines := PackedVector3Array()
+	var wash := PackedVector3Array()
+	if ground != null:
+		var corner := Vector3i(ground.x0, 0, ground.z0)
+		lines = shifted(ground.contour(pos - corner, LIFT), corner - pos)
+		if place != null:
+			wash = shifted(_ground_wash(ground.morceaux(pos - corner)), corner - pos)
+	if lines.is_empty():
+		lines = face_outline(side)
+		wash = face_wash(side) if place != null else PackedVector3Array()
+	var cell := PackedVector3Array()
+	if place != null and Vector3i(place) - pos != side and ground == null:
+		cell = shifted(face_outline(Vector3i.DOWN), Vector3i(place) - pos)
+		wash = PackedVector3Array()
+	mesh = build(lines, take, wash, cell)
 	global_transform = Transform3D(Basis.IDENTITY, Vector3(pos))
 
 
-## Maillage du repère ; `side` : du bloc visé à la case d'où on le touche (zéro :
-## aucune) ;
-## `place` : le bloc tenu s'y posera. Seconde surface : les bords de cette face,
-## vus au travers de ce qui les cache.
-static func build(corners: PackedVector3Array, take: bool, side: Vector3i, place: bool) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var kind := SOLID if take else DOTTED
-	_edges(st, corners, kind)
-	var face := face_of(side)
-	if place and face.is_empty():
-		var there := cube_corners()
-		for k in 8:
-			there[k] += Vector3(side)
-		_edges(st, there, DOTTED)
-	elif place:
-		for i: int in [0, 1, 2, 0, 2, 3]:
-			st.set_normal(Vector3(side))
-			st.set_uv(Vector2(1.0 if i == 1 or i == 2 else 0.0, i >> 1))
-			st.set_uv2(Vector2(1.0, FACE))
-			st.add_vertex(corners[face[i]])
-	var out := st.commit()
-	out.surface_set_material(0, material())
-	if not face.is_empty():
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_edges(st, corners, kind, face)
-		st.commit(out)
-		out.surface_set_material(1, material(HIDDEN_SHADER))
+## La face d'un bloc par laquelle on le touche, venant de la case `from` ; celle qui
+## regarde le joueur (`forward` : son regard) si cette case ne la touche pas.
+static func side_of(pos: Vector3i, from: Variant, forward: Vector3) -> Vector3i:
+	if from != null:
+		var d := Vector3i(from) - pos
+		if absi(d.x) + absi(d.y) + absi(d.z) == 1:
+			return d
+	var axis := forward.abs().max_axis_index()
+	var out := Vector3i.ZERO
+	out[axis] = -1 if forward[axis] > 0.0 else 1
 	return out
 
 
-## Les quatre coins de la face tournée vers `side`, dans l'ordre ([] si ce n'est
-## pas la direction d'une face).
-static func face_of(side: Vector3i) -> Array[int]:
-	if absi(side.x) + absi(side.y) + absi(side.z) != 1:
-		return []
+## Maillage du repère, par rapport au bloc : `lines` deux points par trait, en
+## pointillé si le bloc ne se prend pas ; `wash` trois points par triangle peint, le
+## bord d'abord (_fan) ; `cell` : la case d'à côté, toujours en pointillé.
+static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Array(), cell := PackedVector3Array()) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in wash.size():
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(1.0 if i % 3 == 2 else 0.0, 0.0)) # 1 au milieu
+		st.set_uv2(Vector2(1.0, WASH))
+		st.add_vertex(wash[i])
+	_ribbons(st, lines, SOLID if take else DOTTED)
+	_ribbons(st, cell, DOTTED)
+	var out := st.commit()
+	out.surface_set_material(0, material())
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_ribbons(st, lines, SOLID if take else DOTTED)
+	st.commit(out)
+	out.surface_set_material(1, material(HIDDEN_SHADER))
+	return out
+
+
+static func shifted(points: PackedVector3Array, by: Vector3i) -> PackedVector3Array:
+	return Transform3D(Basis.IDENTITY, Vector3(by)) * points
+
+
+## Tour de la face `side` d'un bloc : un carré aux coins ronds.
+static func _ring(side: Vector3i) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var n := Vector3(side)
 	var ax := side.abs().max_axis_index()
-	var at := (1 << ax) if side[ax] > 0 else 0
-	var u := 1 << ((ax + 1) % 3)
-	var v := 1 << ((ax + 2) % 3)
-	return [at, at | u, at | u | v, at | v]
+	var u := Vector3.ZERO
+	u[(ax + 1) % 3] = 1.0
+	var v := Vector3.ZERO
+	v[(ax + 2) % 3] = 1.0
+	var middle := Vector3.ONE * 0.5 + n * (0.5 + LIFT)
+	for quarter in 4:
+		var turn := PI * 0.5 * quarter
+		var center := Vector2(0.5 - CORNER, 0.5 - CORNER).rotated(turn)
+		for k in CORNER_STEPS + 1:
+			var p := center + Vector2.from_angle(turn + PI * 0.5 * k / CORNER_STEPS) * CORNER
+			out.append(middle + u * p.x + v * p.y)
+	return out
 
 
-## Les arêtes du bloc aux coins `c` ; `only` : celles qui joignent ces coins-là
-## seulement (vide : toutes).
-static func _edges(st: SurfaceTool, c: PackedVector3Array, kind: float, only: Array[int] = []) -> void:
-	for k in 8:
-		for ax in 3:
-			if (k >> ax) & 1 == 1 or not (only.is_empty() or (only.has(k) and only.has(k | (1 << ax)))):
-				continue
-			var a := c[k]
-			var b := c[k | (1 << ax)]
-			var long := a.distance_to(b)
-			if long < 0.01:
-				continue
-			for e: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(1, 1), Vector2(-1, 0), Vector2(1, 1), Vector2(-1, 1)]:
-				st.set_normal((b - a) / long)
-				st.set_uv(e)
-				st.set_uv2(Vector2(long, kind))
-				st.add_vertex(a if e.y == 0.0 else b)
+static func face_outline(side: Vector3i) -> PackedVector3Array:
+	var ring := _ring(side)
+	var out := PackedVector3Array()
+	for i in ring.size():
+		out.append(ring[i])
+		out.append(ring[(i + 1) % ring.size()])
+	return out
+
+
+static func face_wash(side: Vector3i) -> PackedVector3Array:
+	return _fan(_ring(side), Vector3.ZERO)
+
+
+static func _ground_wash(pieces: Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for piece: Array in pieces:
+		out.append_array(_fan(piece[0], (piece[1] as Vector3) * LIFT))
+	return out
+
+
+## Surface d'un contour convexe, en triangles autour de son milieu (dernier point de
+## chacun).
+static func _fan(ring: PackedVector3Array, lift: Vector3) -> PackedVector3Array:
+	var middle := Vector3.ZERO
+	for p in ring:
+		middle += p / ring.size()
+	var out := PackedVector3Array()
+	for i in ring.size():
+		for p: Vector3 in [ring[i], ring[(i + 1) % ring.size()], middle]:
+			out.append(p + lift)
+	return out
+
+
+## Un ruban par trait, que le shader tourne vers l'œil.
+static func _ribbons(st: SurfaceTool, lines: PackedVector3Array, kind: float) -> void:
+	for i in range(0, lines.size(), 2):
+		var a := lines[i]
+		var b := lines[i + 1]
+		var long := a.distance_to(b)
+		if long < 0.01:
+			continue
+		for e: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(1, 1), Vector2(-1, 0), Vector2(1, 1), Vector2(-1, 1)]:
+			st.set_normal((b - a) / long)
+			st.set_uv(e)
+			st.set_uv2(Vector2(long, kind))
+			st.add_vertex(a if e.y == 0.0 else b)

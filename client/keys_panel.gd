@@ -28,9 +28,9 @@ const GROUPS: Array[Array] = [
 	[
 		{"title": "Prendre et poser", "rows": [
 			{"keys": ["break_block"], "text": "prendre le bloc visé"},
-			{"keys": ["place_block"], "text": "poser le bloc de la case choisie"},
+			{"keys": ["place_block"], "text": "poser le bloc que tu tiens"},
 			{"keys": ["break_block", "ou", "place_block"], "text": "garder appuyé : en prendre, en poser plusieurs"},
-			{"keys": ["slot_1", "à", "slot_9", "ou", "hotbar_next"], "text": "choisir la case, en bas de l'écran",
+			{"keys": ["slot_1", "à", "slot_9", "ou", "hotbar_next"], "text": "choisir ce que tu tiens, en bas de l'écran",
 				"also": ["slot_2", "slot_3", "slot_4", "slot_5", "slot_6", "slot_7", "slot_8", "hotbar_prev"]},
 		]},
 		{"title": "Se déplacer", "rows": [
@@ -52,7 +52,7 @@ const GROUPS: Array[Array] = [
 	],
 	[
 		{"title": "Sac, carte et carnet", "rows": [
-			{"keys": ["toggle_bag"], "text": "sac : voir tous ses blocs, en mettre un dans la case choisie, fabriquer"},
+			{"keys": ["toggle_bag"], "text": "sac : voir tous ses blocs, en mettre un dans la barre, fabriquer"},
 			{"keys": ["toggle_map"], "text": "carte"},
 			{"keys": ["toggle_journal"], "text": "carnet de route"},
 			{"keys": ["eat"], "text": "manger", "needs": NEEDS_APPETITE},
@@ -76,7 +76,7 @@ const TITLE := "Touches"
 ## Une ligne de plus sur Mac. Le clic droit d'un pavé tactile : deux doigts
 ## (réglage d'usine de macOS), ou ctrl + clic (Godot en fait un clic droit) ;
 ## glisser deux doigts n'y tourne pas la molette.
-const MAC_NOTE := "Pavé tactile : {place_block} à deux doigts (ou ctrl + clic) ; choisir une case avec {slot_1} à {slot_9}."
+const MAC_NOTE := "Pavé tactile : {place_block} à deux doigts (ou ctrl + clic) ; choisir un bloc avec {slot_1} à {slot_9}."
 const REVIEW_TEXT := "Revoir l'aide"
 const REVIEWED_TEXT := "Aide remise sous le viseur"
 const CLOSE_TEXT := "Fermer ({pause})"

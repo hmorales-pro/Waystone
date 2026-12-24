@@ -408,8 +408,11 @@ func targeted_base() -> Dictionary:
 
 ## Base dont la zone contient la position du joueur, ou {}.
 func current_base() -> Dictionary:
-	var x := floori(global_position.x)
-	var z := floori(global_position.z)
+	return base_at(floori(global_position.x), floori(global_position.z))
+
+
+## Base dont la zone contient la colonne (x, z), ou {}.
+func base_at(x: int, z: int) -> Dictionary:
 	for id: int in bases:
 		if BaseZone.contains(bases[id]["totem"], x, z):
 			return bases[id]

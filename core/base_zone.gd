@@ -37,5 +37,11 @@ static func clean_name(raw: String) -> String:
 ## Vrai si une base fondée en `totem` serait trop près du point d'apparition
 ## du monde (colonne `spawn`).
 static func too_close_to_spawn(totem: Vector3i, spawn: Vector2i) -> bool:
-	var d := WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE
-	return absi(totem.x - spawn.x) <= d and absi(totem.z - spawn.y) <= d
+	return steps_from_spawn(totem, spawn) > 0
+
+
+## Blocs dont il faut encore s'éloigner du point d'apparition pour fonder une base ;
+## 0 : on est assez loin.
+static func steps_from_spawn(totem: Vector3i, spawn: Vector2i) -> int:
+	return maxi(0, WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1
+		- maxi(absi(totem.x - spawn.x), absi(totem.z - spawn.y)))

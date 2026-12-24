@@ -48,7 +48,7 @@ enum InHand { READY, OTHER_SLOT, BAG_ONLY, NOTHING }
 
 ## Réponses aux clics sans effet (KeyLabels.fill).
 const NOTHING_TEXT := "Rien à poser : prends d'abord un bloc ({break_block})."
-const OTHER_SLOT_TEXT := "Rien à poser dans cette case : choisis-en une autre ({slot_1} à {slot_9})."
+const OTHER_SLOT_TEXT := "Tu n'as rien en main : choisis un bloc de ta barre ({slot_1} à {slot_9})."
 const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag}) et choisis un bloc."
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
@@ -80,6 +80,9 @@ const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
 var _marker: TargetMarker
+## Réponses de is_kept_from_me (case -> gardée), et quand les oublier (ms).
+var _zones := {}
+var _zones_until := 0
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
 var _inventory: Inventory
@@ -138,6 +141,17 @@ func get_selected_block() -> int:
 func select_slot(slot: int) -> void:
 	selected_slot = posmod(slot, WS.HOTBAR_SIZE)
 	selection_changed.emit(selected_slot)
+
+
+## Molette : la place suivante (`way` 1) ou d'avant (-1) où il y a de quoi poser ; les
+## autres ne se montrent pas dans la barre. Il y a toujours le totem.
+func step_slot(way: int) -> void:
+	for i in WS.HOTBAR_SIZE:
+		var slot := posmod(selected_slot + way * (i + 1), WS.HOTBAR_SIZE)
+		var id := hotbar.slots[slot]
+		if id != Blocks.AIR and (Blocks.is_unlimited(id) or _inventory.has(id)):
+			select_slot(slot)
+			return
 
 
 ## Met le bloc `id` (ou AIR pour vider) dans la case choisie (depuis le sac).
@@ -238,20 +252,34 @@ func _can_place_from(id: int) -> bool:
 
 
 ## Vrai si le bloc visé peut se prendre (l'aide sous le viseur le propose) :
-## ni incassable, ni protégé par une pierre de chemin.
+## ni incassable, ni protégé par une pierre de chemin ou par la base d'un autre.
 func can_take_target() -> bool:
 	if target == null or _world() == null:
 		return false
 	var pos: Vector3i = target
 	return pos.y >= WS.MIN_BREAKABLE_Y and not Blocks.is_unbreakable(_world().get_block(pos)) \
-		and not player.waystones.guard_contains(pos)
+		and not is_kept_from_me(pos)
 
 
 ## Vrai si un bloc peut se poser devant le bloc visé : place ni protégée, ni
 ## occupée par soi-même.
 func can_place_at_target() -> bool:
-	return target_place != null and not player.waystones.guard_contains(target_place) \
+	return target_place != null and not is_kept_from_me(target_place) \
 		and not _is_own_place(target_place) and not _is_in_rock(target_place)
+
+
+## Vrai si la case `pos` est gardée par une pierre de chemin ou par la base d'un autre :
+## le serveur refuserait. Demandé plusieurs fois par image pour les mêmes cases : la
+## réponse sert WS.ZONE_ANSWER_TIME secondes.
+func is_kept_from_me(pos: Vector3i) -> bool:
+	var now := Time.get_ticks_msec()
+	if now >= _zones_until:
+		_zones.clear()
+		_zones_until = now + int(WS.ZONE_ANSWER_TIME * 1000.0)
+	if not _zones.has(pos):
+		var base := player.base_at(pos.x, pos.z)
+		_zones[pos] = player.waystones.guard_contains(pos) or (not base.is_empty() and not player.is_member_of(base))
+	return _zones[pos]
 
 
 ## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, comme le
@@ -335,9 +363,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("slot_%d" % (i + 1)):
 			select_slot(i)
 	if event.is_action_pressed("hotbar_next"):
-		select_slot(selected_slot + 1)
+		step_slot(1)
 	elif event.is_action_pressed("hotbar_prev"):
-		select_slot(selected_slot - 1)
+		step_slot(-1)
 	elif event.is_action_pressed("break_block") and beast() != null:
 		hit_beast()
 		# Un clic, un coup : le bouton gardé ne répète rien, pas même sur le
@@ -386,6 +414,7 @@ func _update_target() -> void:
 	aims_rock = false
 	var aimed_beast: AnimalView = null
 	var shown_on: ReliefMesh = null # carré de sol montré dont on vise un bloc
+	var touched_from: Variant = null # case d'où le rayon touche le bloc visé
 	var world := _world()
 	var cam := get_viewport().get_camera_3d()
 	if world != null and cam != null and not player.waiting_for_terrain and not player.is_photo_mode():
@@ -413,17 +442,20 @@ func _update_target() -> void:
 			hidden_from = leaf["distance"]
 			if within_reach(eye, leaf["position"]):
 				target = leaf["position"]
+				touched_from = leaf["previous"]
 				target_place = world.relief.open_cell(leaf["position"], leaf["previous"], forward)
 		elif not ground.is_empty() and (hit == null or block_distance(ray[0], forward, hit.position) > ground["distance"]):
 			hit = null
 			hidden_from = ground["distance"]
 			if within_reach(eye, ground["position"], WS.RELIEF_REACH_MARGIN):
 				target = ground["position"]
+				touched_from = ground["previous"]
 				target_place = ground["previous"]
 		if hit != null:
 			hidden_from = block_distance(ray[0], forward, hit.position)
 			if within_reach(eye, hit.position):
 				target = hit.position
+				touched_from = hit.previous_position
 				target_place = hit.previous_position if world.relief == null \
 					else world.relief.open_cell(hit.position, hit.previous_position, forward)
 		if hit == null:
@@ -440,21 +472,8 @@ func _update_target() -> void:
 	if target == null:
 		_marker.visible = false
 	else:
-		_marker.show_target(target, _target_corners(shown_on), can_take_target(),
-			target_place, held_block() != Blocks.AIR and can_place_at_target())
-
-
-## Coins du bloc visé (TargetMarker.cube_corners) ; ceux du sol montré quand on
-## vise un bloc naturel du carré `relief`.
-func _target_corners(relief: ReliefMesh) -> PackedVector3Array:
-	var c := TargetMarker.cube_corners()
-	if relief != null:
-		for k in 8:
-			var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
-			var p := Vector3i(target) + o
-			c[k] = relief.corner(p.x - relief.x0, p.y, p.z - relief.z0) + Vector3(relief.x0, 0.0, relief.z0) - Vector3(target) \
-				+ (Vector3(o) - Vector3.ONE * 0.5) * 2.0 * TargetMarker.GROW
-	return c
+		_marker.show_target(target, TargetMarker.side_of(target, touched_from, -cam.global_transform.basis.z), can_take_target(),
+			target_place if held_block() != Blocks.AIR and can_place_at_target() else null, shown_on)
 
 
 ## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là

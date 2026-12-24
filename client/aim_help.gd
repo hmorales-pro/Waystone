@@ -1,7 +1,7 @@
 class_name AimHelp
 extends PanelContainer
-## Aide juste sous le viseur (en haut de l'écran en troisième personne, où le
-## Passeur est sous le centre) : les gestes à apprendre, chacun avec le dessin
+## Aide au-dessus de la barre, pour ne pas cacher ce qu'on vise (en haut de
+## l'écran en troisième personne, où le Passeur est sous le centre) : les gestes à apprendre, chacun avec le dessin
 ## de sa touche (InputGlyph), ou une courte réponse à un clic qui n'a rien fait.
 ## Une seule chose à la fois : une réponse prend la place des gestes, une
 ## nouvelle celle de l'ancienne. Quoi montrer est décidé par le HUD
@@ -32,16 +32,15 @@ func _ready() -> void:
 	modulate.a = 0.0
 
 
-## Place selon la vue ; `below_hint` : l'aide contextuelle est affichée, en
-## troisième personne on se met dessous.
-func place(first_person: bool, below_hint: bool) -> void:
+## Place selon la vue : celle de l'aide contextuelle, jamais les deux à la fois (Hud).
+func place(first_person: bool) -> void:
 	anchor_left = 0.5
 	anchor_right = 0.5
-	anchor_top = 0.5 if first_person else WS.HINT_THIRD_PERSON_TOP
+	anchor_top = 1.0 if first_person else WS.HINT_THIRD_PERSON_TOP
 	anchor_bottom = anchor_top
 	offset_left = 0.0
 	offset_right = 0.0
-	offset_top = WS.AIM_HELP_BELOW_CROSSHAIR if first_person else (WS.AIM_HELP_BELOW_HINT if below_hint else 0.0)
+	offset_top = -WS.HINT_BOTTOM_OFFSET if first_person else 0.0
 	offset_bottom = offset_top
 	grow_horizontal = Control.GROW_DIRECTION_BOTH
 	grow_vertical = Control.GROW_DIRECTION_END
