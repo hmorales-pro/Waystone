@@ -72,10 +72,10 @@ class Stone:
 	## veine, aspect (VeinSites.Form), …], tels que lus. Une position, pas un
 	## numéro : un réglage futur ne fausse pas une vieille carte.
 	var seen: Array[Array] = []
-	## « lead », « seen » et entrées de « seen » illisibles : réécrits tels
-	## quels (les deux premiers, tant que rien ne les remplace).
-	var lead_unread: Variant = null
-	var seen_unread: Variant = null
+	## Champs du filon illisibles (clé -> valeur lue) : ils comptent comme
+	## absents, et sont réécrits tels quels tant que rien ne les remplace.
+	## `seen_odd` : entrées illisibles de « seen », gardées de même.
+	var unread := {}
 	var seen_odd: Array = []
 	## Centre et rayon du cercle de la carte (calculés par le serveur, reçus
 	## par le client), et signe reçu (Waystones.Hint ; -1 : à déduire).
@@ -102,19 +102,29 @@ class Stone:
 		}, true)
 		# Champs du filon : facultatifs, écrits seulement s'ils disent quelque
 		# chose (un monde sans filon garde le fichier d'avant).
+		d.merge(unread.duplicate(true), true)
 		if lead != null:
 			d["lead"] = [lead.x, lead.y, lead.z]
-		elif lead_unread != null:
-			d["lead"] = lead_unread
 		if help > 0:
 			d["help"] = help
 		if searched >= 1.0:
 			d["searched"] = floori(searched)
 		if not seen.is_empty() or not seen_odd.is_empty():
 			d["seen"] = seen.duplicate(true) + seen_odd.duplicate(true)
-		elif seen_unread != null:
-			d["seen"] = seen_unread
 		return d
+
+	## Le filon commence en `at` (null : aucun rocher à montrer).
+	func start_at(at: Variant) -> void:
+		lead = at
+		unread.erase("lead")
+
+	## Le temps de recherche repart de zéro ; `new_help` : coup de pouce reçu.
+	func restart_search(new_help := help) -> void:
+		searched = 0.0
+		unread.erase("searched")
+		if new_help != help:
+			help = new_help
+			unread.erase("help")
 
 	## Vrai si le rocher de la colonne (x, z) est déjà noté.
 	func has_seen(x: int, z: int) -> bool:
@@ -278,17 +288,17 @@ static func _stone_from(key: Variant, v: Variant) -> Stone:
 
 
 ## Champs du filon d'une pierre lue (absents dans un monde d'avant : cercle
-## autour de la pierre, aucune aide, aucun rocher noté).
+## autour de la pierre, aucune aide, aucun rocher noté). Un champ d'une forme
+## inconnue compte comme absent et reste dans `unread`.
 static func _read_vein(s: Stone, d: Dictionary) -> void:
 	s.lead = vec3i_of(d.get("lead"))
-	if s.lead == null and d.get("lead") != null:
-		s.lead_unread = SaveData.as_read(d["lead"])
-	s.help = maxi(_int(d.get("help"), 0), 0)
-	var time: Variant = d.get("searched")
-	s.searched = maxf(float(time), 0.0) if (time is float or time is int) and is_finite(float(time)) else 0.0
+	if d.has("lead") and s.lead == null:
+		s.unread["lead"] = SaveData.as_read(d["lead"])
+	s.help = _vein_count(s, d, "help")
+	s.searched = _vein_count(s, d, "searched")
 	var list: Variant = d.get("seen", [])
 	if not list is Array:
-		s.seen_unread = SaveData.as_read(list)
+		s.unread["seen"] = SaveData.as_read(list)
 		return
 	for raw: Variant in list:
 		var e: Variant = SaveData.as_read(raw)
@@ -297,6 +307,18 @@ static func _read_vein(s: Stone, d: Dictionary) -> void:
 			s.seen.append(e)
 		else:
 			s.seen_odd.append(e)
+
+
+## Nombre entier, positif et raisonnable du champ `field` d'une pierre lue ; 0
+## s'il est absent, ou d'une autre forme (gardée).
+static func _vein_count(s: Stone, d: Dictionary, field: String) -> int:
+	if not d.has(field):
+		return 0
+	var v: Variant = d[field]
+	if (v is int or (v is float and is_finite(v) and v == floorf(v))) and v >= 0 and v < 1e9:
+		return int(v)
+	s.unread[field] = SaveData.as_read(v)
+	return 0
 
 
 static func _mother_from(v: Variant) -> Mother:

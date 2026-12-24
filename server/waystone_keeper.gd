@@ -246,8 +246,7 @@ func _start_vein(s: Waystones.Stone, from: Vector2i) -> void:
 		if shows_rock(r["pos"]):
 			shown.append(r)
 	var start := VeinSites.lead(shown, from)
-	s.lead = start["pos"] if not start.is_empty() else null
-	s.lead_unread = null
+	s.start_at(start.get("pos"))
 
 
 ## Montre sur la carte où commence le filon de `s`, vu de la colonne `from`.
@@ -773,7 +772,7 @@ func _read_veins(p: ServerPlayer) -> String:
 			if s.has_seen(pos.x, pos.z):
 				continue
 			s.seen.append([pos.x, pos.z, r["heading"], VeinSites.form(r["rank"])])
-			s.searched = 0.0
+			s.restart_search()
 			_compute_zone(s)
 			store_file()
 			broadcast(key, "vein")
@@ -855,8 +854,7 @@ func _is_home(p: ServerPlayer) -> bool:
 ## Coup de pouce : le cercle passe à la pierre, puis se resserre. Une pierre pas
 ## encore révélée (son filon lu par hasard) l'est alors.
 func _give_help(s: Waystones.Stone) -> void:
-	s.help = Waystones.next_help(s)
-	s.searched = 0.0
+	s.restart_search(Waystones.next_help(s))
 	s.revealed = true
 	_compute_zone(s)
 	store_file()

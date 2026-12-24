@@ -2365,6 +2365,31 @@ func _test_vein_state() -> void:
 	var back: Dictionary = JSON.parse_string(JSON.stringify(os.to_save()))
 	check(os.lead == null and os.help == 0 and os.has_seen(1, 2) and os.has_seen(4, 5), "illisible : comme absent, le reste lu")
 	check(back["lead"] == {"x": 3.0} and "abîmé" in back["seen"] and back["seen"][0].size() == 5, "et gardé tel quel (%s)" % [back])
+	# Chaque champ, d'une forme que ce jeu ne lit pas : il compte pour rien, et le
+	# fichier le garde à l'identique, jusque dans une seconde écriture.
+	var shapes := {"help": [{"palier": 2}, 1.5, -1, "deux", [1], true, null], "searched": [{"s": 12}, 1e300, -3, 12.5, "long", null],
+		"lead": [[1, 2], [1.5, 2, 3], "ici", null], "seen": [{"0": [1, 2, 3, 0]}, "partout", 7]}
+	for field: String in shapes:
+		for value: Variant in shapes[field]:
+			var strange := stone.duplicate(true)
+			strange["found_day"] = 3
+			strange[field] = value
+			var read := Waystones.from_save(JSON.parse_string(JSON.stringify({"stones": {"waystone:stone.3_5": strange}, "mother": {}})))
+			var rs: Waystones.Stone = read.stones["waystone:stone.3_5"]
+			check(rs.help == 0 and rs.searched == 0.0 and rs.lead == null and rs.seen.is_empty()
+				and Waystones.hint_of(rs) == Waystones.Hint.STONE, "« %s » = %s : compte pour rien" % [field, value])
+			var text := JSON.stringify(read.to_save())
+			var twice := JSON.stringify(Waystones.from_save(JSON.parse_string(text)).to_save())
+			var kept: Dictionary = JSON.parse_string(text)["stones"]["waystone:stone.3_5"]
+			check(kept.has(field) and kept[field] == JSON.parse_string(JSON.stringify(value)) and twice == text,
+				"« %s » = %s : gardé tel quel (%s)" % [field, value, kept.get(field)])
+	# Ce que ce jeu écrit lui-même remplace ce qu'il n'avait pas su lire.
+	var given := Waystones.from_save({"stones": {"waystone:stone.3_5": odd}, "mother": {}})
+	var gs: Waystones.Stone = given.stones["waystone:stone.3_5"]
+	gs.restart_search(Waystones.next_help(gs))
+	gs.start_at(Vector3i(1, 2, 3))
+	var after: Dictionary = gs.to_save()
+	check(after["help"] == 2 and after["lead"] == [1, 2, 3] and not after.has("searched"), "un coup de pouce donné, un début choisi : écrits (%s)" % [after])
 	# Réseau : le signe et les rochers notés, jamais le début du filon ni le temps.
 	os = old.stones["waystone:stone.3_5"]
 	old.veins = {"waystone:stone.3_5": [{"pos": Vector3i(800, 70, 1300), "heading": 12, "rank": 2, "branch": 0}]}
