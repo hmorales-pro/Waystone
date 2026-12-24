@@ -599,7 +599,7 @@ func _run() -> void:
 		await process_frame
 	var player: Player = game.local_player
 	var cam: Camera3D = player.camera
-	while player.waiting_for_terrain:
+	while player.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	# Vue subjective et bras visibles, quel que soit le profil (non retenu) :
 	# les captures restent comparables d'une machine à l'autre.
@@ -1387,7 +1387,7 @@ func _voyage_shots(session: Node) -> void:
 	while game.local_player == null:
 		await process_frame
 	var player: Player = game.local_player
-	while player.waiting_for_terrain:
+	while player.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	# Jalon 10 : à la première entrée, la carte d'annonce du Voyage ; on la
 	# capture, puis on attend qu'elle s'efface (8d reste comparable).

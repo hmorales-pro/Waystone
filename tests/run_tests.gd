@@ -304,6 +304,8 @@ func _run() -> void:
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
 	_test("le Passeur : bloc tenu et gestes (serveur, réseau, protocole)", _test_avatar_network_rules)
 	_test("le Passeur : rame de gouverne en main, sur le côté, pale dans l'eau", _test_avatar_oar)
+	_test("voile de l'arrivée : le temps que le pays soit bâti, jamais au-delà, jamais sans écran", _test_arrival_veil)
+	_test("allure peinte : pierres de chemin en un seul maillage, socle compris, de près comme de loin", _test_peint_stones)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
@@ -23517,6 +23519,127 @@ func _test_relief_water_sheets() -> void:
 		if Blocks.is_solid(id):
 			var n := int(ReliefMesh.is_relief(id)) + int(OuvrageMesh.DESSINES.has(id)) + int(id == Blocks.LEAVES) + int(ReliefView.en_cube(id))
 			check(n == 1, "%s : montré une seule fois" % Blocks.DEFS[id]["key"])
+
+
+## Voile de l'arrivée : il cache le pays tant qu'il en manque, se lève quand tout
+## est là depuis quelques images, au plus tard au bout de WS.ARRIVAL_PATIENCE, et
+## ne se met jamais tout seul sans écran.
+func _test_arrival_veil() -> void:
+	var veil := ArrivalVeil.new()
+	check(not veil.up and not veil.visible and not ArrivalVeil.has_screen(), "sans écran : pas de voile")
+	veil.follow(0.1, true, 1.0, true)
+	check(not veil.up, "le suivre ne le met pas")
+	var lifts := [0]
+	veil.lifted.connect(func() -> void: lifts[0] += 1)
+	veil.raise()
+	check(veil.up and veil.visible and veil.modulate.a == 1.0, "mis : il cache tout, d'un coup")
+	for i in 100:
+		veil.follow(0.1, false, 0.0, true)
+	check(veil.up, "le sol ne porte pas encore : il reste, même longtemps")
+	for i in 60:
+		veil.follow(0.1, true, 8.0 / 349.0, true)
+	check(veil.up and veil.progress < 0.1, "huit carrés sur 349 : il reste")
+	for i in 60:
+		veil.follow(0.1, true, 1.0, false)
+	check(veil.up and veil.progress < 1.0, "les terres lointaines manquent : il reste")
+	for i in WS.ARRIVAL_CALM_FRAMES - 1:
+		veil.follow(0.1, true, 1.0, true)
+	veil.follow(0.1, true, 0.9, true)
+	check(veil.up and veil.progress == 1.0, "un manque remet le compte à zéro, le trait ne recule pas")
+	for i in WS.ARRIVAL_CALM_FRAMES:
+		check(veil.up, "image %d : encore là" % i)
+		veil.follow(0.01, true, 1.0, true)
+	check(not veil.up and not veil.visible and lifts[0] == 1, "tout est là : il se lève, une fois")
+	veil.raise()
+	var waited := 0.0
+	while veil.up and waited < WS.ARRIVAL_PATIENCE * 2.0:
+		veil.follow(0.5, true, 0.5, false)
+		waited += 0.5
+	check(is_equal_approx(waited, WS.ARRIVAL_PATIENCE), "quelque chose manque toujours : il se lève quand même (%.1f s)" % waited)
+	veil.free()
+	# Ce qu'il attend : tous les carrés du relief montrés autour du joueur.
+	var around := ReliefView.squares_around(Vector2i(60, 60), 10)
+	var last := 0
+	var sorted := true
+	var once := {}
+	for k in around:
+		var d := ReliefView._far(k, Vector2i(60, 60))
+		sorted = sorted and d >= last
+		last = d
+		once[k] = true
+	check(around.size() == 349 and once.size() == 349 and sorted, "349 carrés, du plus proche au plus loin (%d)" % around.size())
+	check(ReliefView.squares_around(Vector2i.ZERO, 10).size() < 110, "au bord du monde : ceux du monde seulement")
+	# Ses exemplaires ne touchent pas au monde.
+	var shape := WorldShape.new(TEST_SEED)
+	var hut := Prechauffe.cabane(shape, Vector2i(60, 60))
+	var ids := {}
+	var inside := true
+	for p: Vector3i in hut.collect_columns(Vector2i(950, 950), Vector2i(990, 990)):
+		ids[hut.get_block(p)] = true
+		inside = inside and ReliefView.key_of(p.x, p.z) == Vector2i(60, 60)
+	check(inside, "la cabane d'essai tient dans son carré")
+	var missing := OuvrageMesh.DESSINES.filter(func(id: int) -> bool: return not ids.has(id))
+	check(missing.is_empty(), "la cabane d'essai porte tout ce que l'allure construit (manque : %s)" % [missing])
+
+
+## Allure peinte : une pierre de chemin et la Pierre-Mère se montrent par un seul
+## maillage, socle compris, d'aussi loin que le relief ; à qui il manque un bloc,
+## ses cubes.
+func _test_peint_stones() -> void:
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	check(peint.pierres_entieres() and not Allure.new().pierres_entieres(), "l'allure peinte montre les pierres en entier")
+	var shape := WorldShape.new(1234)
+	var world := World.new()
+	world.shape = shape
+	world.edits = ChunkEdits.new()
+	var view := ReliefView.new()
+	view.allure = peint
+	view.world = world
+	# À cheval sur deux carrés : le socle d'une pierre est montré par sa pierre.
+	var k := Vector2i(60, 60)
+	var foot := Vector3i(k.x * ReliefMesh.SIZE + ReliefMesh.SIZE - 1, 90, k.y * ReliefMesh.SIZE + 5)
+	for d in WS.MOTHER_SHAPE:
+		world.edits.set_block(foot + d, Blocks.MOTHER_DORMANT if d.y == 3 else Blocks.WAYSTONE_FOOT, Blocks.AIR)
+	var way := Vector3i(k.x * ReliefMesh.SIZE + 3, 90, k.y * ReliefMesh.SIZE + 3)
+	world.edits.set_block(way, Blocks.WAYSTONE_FOOT, Blocks.AIR)
+	world.edits.set_block(way + Vector3i.UP, Blocks.WAYSTONE_DORMANT, Blocks.AIR)
+	world.edits.set_block(way + Vector3i(3, 0, 3), Blocks.TOTEM, Blocks.AIR)
+	var build := func(key: Vector2i) -> Array:
+		var job := ReliefMesh.new()
+		job.build(shape, world.edits, key)
+		var node := Node3D.new()
+		node.position = Vector3(job.x0, 0, job.z0)
+		var shown := view._stones(job, node)
+		var cubes := view._cubes(job, shown)
+		var n := node.get_child_count()
+		node.free()
+		var faces := 0
+		if cubes != null:
+			faces = cubes.mesh.get_faces().size() / 3
+			cubes.free()
+		return [n, faces]
+	var here: Array = build.call(k)
+	var beside: Array = build.call(k + Vector2i(1, 0))
+	check(here[0] == 2 and here[1] > 0 and here[1] <= 12, "la Mère et une pierre, un maillage chacune ; en cube, le totem seul %s" % [here])
+	check(beside == [0, 0], "carré d'à côté : ni maillage de trop, ni cube du socle %s" % [beside])
+	world.edits.set_block(foot + Vector3i.UP, Blocks.STONE, Blocks.AIR)
+	here = build.call(k)
+	check(here[0] == 1 and here[1] > 12, "la Mère à qui manque un bloc : ses cubes et leurs signes %s" % [here])
+	# Son maillage couvre tout le socle, jusqu'en bas d'une pente d'un bloc.
+	var base := AABB(Vector3(-1.5, -4.0, -1.5), Vector3(3.0, 1.9, 3.0))
+	var box := peint.maillage_vegetal(PropMeshes.Kind.MOTHER_DRESS).get_aabb()
+	check(box.encloses(base), "le socle de la Mère est couvert (%s)" % box)
+	# Le sol n'est pas dessiné sous le socle : vu de dessus, aucun trou dans son carré.
+	var solid := peint.maillage_vegetal(PropMeshes.Kind.MOTHER_DRESS).generate_triangle_mesh()
+	var holes := 0
+	for z in 16:
+		for x in 16:
+			var from := Vector3(-1.5 + (x + 0.5) * 3.0 / 16.0, 6.0, -1.5 + (z + 0.5) * 3.0 / 16.0)
+			var hit := solid.intersect_ray(from, Vector3.DOWN)
+			holes += int(hit.is_empty() or (hit["position"] as Vector3).y < -3.02)
+	check(holes == 0, "aucun trou autour du pied de la Mère (%d points sur 256)" % holes)
+	view.free()
+	world.free()
 
 
 func _has_notification(part: String) -> bool:

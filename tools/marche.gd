@@ -17,7 +17,7 @@ func _run() -> void:
 	while game.local_player == null:
 		await process_frame
 	var p: Player = game.local_player
-	while p.waiting_for_terrain:
+	while p.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	var rv: ReliefView = game.relief_view
 	for i in 120:
@@ -32,7 +32,7 @@ func _run() -> void:
 	for d in 16:
 		p.teleport(start + Vector3(0, 0.3, 0))
 		p.rotation.y = d * TAU / 16.0
-		while p.waiting_for_terrain:
+		while p.waiting_for_terrain or game.hud.veil.up:
 			await process_frame
 		for i in 30:
 			await physics_frame
@@ -65,7 +65,7 @@ func _run() -> void:
 	if rv != null:
 		print("RELIEF : %d carrés, %.2f ms en moyenne, %.2f ms au pire" % [rv.built, rv.usec_total / 1000.0 / rv.built, rv.usec_max / 1000.0])
 	p.teleport(start + Vector3(0, 0.3, 0))
-	while p.waiting_for_terrain:
+	while p.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	for i in 30:
 		await physics_frame
@@ -100,7 +100,7 @@ func _run() -> void:
 	for i in 60:
 		await physics_frame
 	p.teleport(Vector3(c.x + 0.5, h + 0.8, c.z + 0.5))
-	while p.waiting_for_terrain:
+	while p.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	for i in 90:
 		await physics_frame

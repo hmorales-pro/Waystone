@@ -97,6 +97,8 @@ var emote_wheel: EmoteWheel
 ## Commandes ignorées jusqu'à cette heure (ms ; pause_controls) : écran de
 ## l'évanouissement.
 var _controls_paused_until_ms := -1
+## Le voile de l'arrivée cache le pays (scenes/game.gd) : rien à faire à l'aveugle.
+var veiled := false
 ## Offrandes demandées au serveur (tests).
 var offers_sent := 0
 
@@ -145,9 +147,10 @@ func pause_controls(seconds: float) -> void:
 	_controls_paused_until_ms = Time.get_ticks_msec() + int(ceilf(maxf(seconds, 0.0) * 1000.0))
 
 
-## Vrai tant que les commandes sont ignorées (pause_controls).
+## Vrai tant que les commandes sont ignorées (pause_controls, ou le voile de
+## l'arrivée devant les yeux).
 func controls_paused() -> bool:
-	return Time.get_ticks_msec() < _controls_paused_until_ms
+	return veiled or Time.get_ticks_msec() < _controls_paused_until_ms
 
 
 ## Anime son Passeur et ses bras d'après son propre mouvement ; à la barre,

@@ -38,6 +38,8 @@ const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. 
 
 @onready var crosshair: Label = $Crosshair
 @onready var loading: Label = $Loading
+## Voile de l'arrivée (scenes/game.gd le suit et le lève).
+var veil: ArrivalVeil
 @onready var debug_label: Label = $Debug
 @onready var hotbar: HBoxContainer = $Hotbar
 @onready var pause_panel: Control = $Pause
@@ -199,6 +201,17 @@ func _ready() -> void:
 	debug_label.visible = false
 	crosshair.visible = false
 	loading.visible = true
+	loading.add_theme_color_override("font_color", WS.ARRIVAL_VEIL_INK)
+	loading.add_theme_color_override("font_outline_color", WS.ARRIVAL_VEIL_BOTTOM)
+	loading.add_theme_constant_override("outline_size", 6)
+	# Tout au fond : rien d'autre du HUD ne se montre pendant qu'il est là, sauf
+	# les messages et la pause, qui passent devant.
+	veil = ArrivalVeil.new()
+	add_child(veil)
+	move_child(veil, 0)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if ArrivalVeil.has_screen():
+		veil.raise()
 	pause_panel.visible = false
 	hotbar.visible = false
 	%ResumeButton.pressed.connect(close_pause)
@@ -1033,7 +1046,7 @@ func close_pause() -> void:
 func _process(delta: float) -> void:
 	if player == null or not is_instance_valid(player):
 		return
-	var waiting := player.waiting_for_terrain
+	var waiting := player.waiting_for_terrain or veil.up
 	loading.visible = waiting
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():

@@ -28,7 +28,7 @@ func _run() -> void:
 		var y := world.shape.surface_height(q.x + 3, q.y) + 1.6
 		p.teleport(Vector3(q.x + 5, y + 3.0, q.y + 0.5))
 		p.set_physics_process(true)
-		while p.waiting_for_terrain or not game.relief_view.is_idle():
+		while p.waiting_for_terrain or game.hud.veil.up or not game.relief_view.is_idle():
 			await process_frame
 		p.set_physics_process(false)
 		for k in 4:

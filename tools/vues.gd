@@ -73,7 +73,7 @@ func _run() -> void:
 	server = game.server
 	world = game.world
 	shape = world.shape
-	while player.waiting_for_terrain:
+	while player.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
 	game.hud.visible = false
 	game.animal_field.enabled = true
