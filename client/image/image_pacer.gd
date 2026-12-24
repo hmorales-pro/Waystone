@@ -113,8 +113,9 @@ static func _lower(s: Dictionary, ms: float, gpu: float, room: float, top: int, 
 	if gpu > 0.0: # d'un coup là où elle devrait tenir : un changement au lieu de trois
 		while to < bottom and predicted(gpu, s["step"], to) > room * WS.PACER_GPU_TARGET:
 			to += 1
-	elif ms > room * 1.6:
-		to = mini(to + 1, bottom)
+	elif ms > room * WS.PACER_FAR: # très en retard : tout compté par point, faute de mieux
+		while to < bottom and predicted(ms, s["step"], to) > room * WS.PACER_SLOW:
+			to += 1
 	s["step"] = to
 	s["hold"] = WS.PACER_HOLD
 	s["calm"] = 0.0

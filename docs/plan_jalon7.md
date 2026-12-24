@@ -146,6 +146,11 @@ règles du jeu, le réseau ou les sauvegardes.
 - **`tools/jouer.sh --mesure`** (`ImageReport`) : l'essai avant et après avoir joué
   dit si l'ordinateur chauffe (la même scène coûte plus) ou si le jeu s'alourdit
   (la partie coûte plus, pas la scène), processeur et carte graphique à part.
+  Chaque changement de définition en jouant y est noté avec sa raison.
+
+**Pas encore vérifié sur un Mac** : le temps que Metal donne pour la carte
+graphique, l'agrandissement MetalFX, le coût du lissage des bords, et la chaleur.
+Le premier `--mesure` rendu par le créateur dira si l'ordre et la marge sont bons.
 
 **Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
 (`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :
@@ -177,7 +182,9 @@ ombres. Écart moyen sur 255, image de 960 × 540.)
   Retina, c'est lui et la taille de l'image qui remplissent la mémoire partagée
   d'un Mac : seule la définition l'allège. D'où l'ordre choisi.
 - Allégé dans « moyenne », sans différence à l'œil : portée des ombres 136 → 112
-  blocs, celles des arbres 104 → 88. Dans « moyenne » allégée et « basse » : les
+  blocs, celles des arbres 104 → 88 ; agrandissement de la lueur (`glow_smooth`) :
+  3 lectures de texture par point au lieu de 12, regardé de nuit devant un feu et
+  une pierre rallumée. Dans « moyenne » allégée et « basse » : les
   dunes molles du sol, relevées aux coins des blocs et non à chaque point (elles
   manquaient en « basse »).
 

@@ -100,7 +100,10 @@ func _process(_delta: float) -> void:
 	_window_ms += clock.frame_ms
 	if _window_ms < WS.PACER_WINDOW * 1000.0:
 		return
+	var before: int = pacer["step"]
 	pacer = ImagePacer.next(pacer, ImagePacer.window(_frames, _gpus, room), room, plan["top"], plan["bottom"])
+	if pacer["step"] != before:
+		ImageReport.note_change(before, pacer["step"], pacer["why"])
 	_forget_window()
 	_apply_scale()
 

@@ -25614,6 +25614,11 @@ func _test_image_pacer() -> void:
 		var steps := _pace(storm, 900, known)
 		check(steps.slice(60, 140).max() > 0 and steps[-1] == 0, "retour au calme : la définition remonte (carte connue : %s)" % known)
 		check(_changes(steps) <= 12 and steps[40] > 0, "sans hésiter : baisse en dix secondes, %d changements en tout" % _changes(steps))
+	# Une image dont presque rien ne dépend des points : essayée une fois, rendue.
+	var heavy := func(_t: int, s: float) -> float: return 60.0 + 3.0 * s * s
+	for known: bool in [true, false]:
+		var steps := _pace(heavy, 240, known)
+		check(steps.max() > 0 and steps[-1] == 0 and _changes(steps) <= 3, "baisser n'a rien donné : la définition est rendue (carte connue : %s)" % known)
 	# Le processeur freine : moins de points n'y change rien.
 	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
 	check(_changes(_pace(light, 600, true, 5, 25.0)) == 0, "processeur en retard, carte à l'aise : la définition reste")
@@ -25763,6 +25768,8 @@ func _test_image_report() -> void:
 	text = text_of.call(same, drawn)
 	check(text.contains("la carte graphique (") and not text.contains("le processeur ("), "la carte graphique, si c'est elle")
 	check(text_of.call(same, eased).contains("ne s'est pas alourdi"), "une carte graphique à l'aise, qui prend son temps : rien à dire")
+	var told := ImageReport.compose({}, [first], [], PackedStringArray(), PackedStringArray([ImageReport.change_text(65.0, 0, 2, ImagePacer.WHY_SLOW)]))
+	check(told.contains("1:05  pleine → 77 % (ralentit)") and not text.contains("Définition changée"), "chaque changement de définition est noté, avec sa raison")
 	text = text_of.call([first], hot)
 	check(text.contains("Reviens au menu") and text.contains("chauffe sans doute"), "sans second essai : le petit calcul le laisse penser")
 	# À définition égale : la carte graphique qui coûte moins parce qu'on a baissé la

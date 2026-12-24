@@ -137,8 +137,9 @@ static func remember(session: Node, t: Dictionary) -> void:
 
 ## {quality, light, top et bottom (rangs des définitions la plus haute et la plus
 ## basse), cap, auto} dans une fenêtre de `pixels` : le choix du joueur, sinon
-## celui de l'essai `t` ({} : aucun), sinon les réglages d'office. En automatique, la définition se règle entre `top` et
-## `bottom` (ImagePacer) ; à la main, elle est fixe. Fonction pure (testée).
+## celui de l'essai `t` ({} : aucun), sinon les réglages d'office. En automatique,
+## la définition se règle entre `top` et `bottom` (ImagePacer) ; à la main, elle
+## est fixe. Fonction pure (testée).
 static func plan(c: Dictionary, t: Dictionary, pixels: Vector2i) -> Dictionary:
 	if not c["auto"]:
 		var step := nearest_step(c["scale"])

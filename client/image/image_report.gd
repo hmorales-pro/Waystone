@@ -28,6 +28,8 @@ static var _rows_since := 0
 
 var rows: Array[Dictionary] = []
 var _lines := PackedStringArray()
+## Changements de définition en jouant (note_change), les premiers gardés.
+var _changes := PackedStringArray()
 var _clock: ImageClock
 var _frames := PackedFloat32Array()
 var _sums := {"script": 0.0, "physics": 0.0, "render": 0.0, "gpu": 0.0}
@@ -61,6 +63,16 @@ static func note_trial(result: Dictionary) -> void:
 	var node := (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
 	if node != null:
 		node.write(true)
+
+
+## La définition vient de changer en jouant (ImageKeeper) : du rang `from` au rang
+## `to`, pour la raison `why` (ImagePacer.WHY_*).
+static func note_change(from: int, to: int, why: String) -> void:
+	var node := (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
+	if node == null or node._changes.size() >= WS.IMAGE_REPORT_ROWS_MAX:
+		return
+	node._changes.append(change_text((Time.get_ticks_msec() - node._began) / 1000.0, from, to, why))
+	print(node._changes[-1])
 
 
 func _ready() -> void:
@@ -172,7 +184,7 @@ static func gauge() -> float:
 func write(aloud: bool) -> void:
 	if trials.is_empty() and rows.is_empty():
 		return
-	var text := compose(machine(get_window()) if is_inside_tree() else {}, trials, rows, _lines)
+	var text := compose(machine(get_window()) if is_inside_tree() else {}, trials, rows, _lines, _changes)
 	var file := FileAccess.open(WS.IMAGE_REPORT_FILE, FileAccess.WRITE)
 	if file != null:
 		file.store_string(text)
@@ -204,7 +216,8 @@ static func machine(window: Window) -> Dictionary:
 
 # --- Le texte (fonctions pures, testées) ------------------------------------------------
 
-static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines: PackedStringArray) -> String:
+static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines: PackedStringArray,
+		changes := PackedStringArray()) -> String:
 	var out := PackedStringArray(["WAYSTONE : COMMENT TOURNE CET ORDINATEUR", ""])
 	out.append_array(summary(p_trials, p_rows))
 	out.append_array(["", "--- Les chiffres ---"])
@@ -219,7 +232,15 @@ static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines
 		out.append_array(lines)
 		out.append_array(["", "script, phys, prépa : le processeur (le jeu, les chocs, l'image à préparer) ; carte : la carte graphique (0 : elle ne le dit pas ; elle ralentit d'elle-même quand elle est à l'aise).",
 			"étalon : un petit calcul toujours pareil ; s'il s'allonge, le processeur ralentit. blocs : ceux que l'on a changés dans ce monde."])
+	if not changes.is_empty():
+		out.append_array(["", "Définition changée en jouant"])
+		out.append_array(changes)
 	return "\n".join(out) + "\n"
+
+
+static func change_text(seconds: float, from: int, to: int, why: String) -> String:
+	return "  %d:%02d  %s → %s (%s)" % [int(seconds) / 60, int(seconds) % 60, ImageSettings.scale_text(WS.IMAGE_SCALES[from]),
+		ImageSettings.scale_text(WS.IMAGE_SCALES[to]), why]
 
 
 static func usable(trial: Dictionary) -> bool:

@@ -2600,6 +2600,7 @@ const PACER_SETTLE := 8.0
 const PACER_WINDOW := 1.0
 const PACER_SLOW := 1.12
 const PACER_CALM := 1.05
+const PACER_FAR := 1.6 # très en retard : plusieurs crans d'un coup
 const PACER_OUTLIERS := 0.15
 const PACER_LATE := 0.1
 const PACER_LATE_FRAME := 1.5
