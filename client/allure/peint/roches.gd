@@ -14,6 +14,7 @@ var haut := 1.0
 ## Pierre levée : bas du maillage, largeur et œil. La Pierre-Mère descend plus
 ## bas (son socle est un bloc sous elle) et porte plus large.
 const OEIL := Vector2(0.10, 2.46)
+const SOCLE_HAUT := -2.03 # dessus du socle de la Pierre-Mère
 var _bas := -1.35
 var _carrure := 1.0
 var _ouvert := Vector2(0.33, 0.39)
@@ -216,8 +217,9 @@ func paillettes(b: Bloc, d: Vector3, vers: Vector3, nombre: int, taille: float, 
 
 
 ## La Pierre-Mère : la grande pierre à l'œil large, et contre elle deux pierres
-## plus basses qui s'y appuient. Contient la colonne ± 0,5 de y = -2 à 1 : son
-## socle ne se voit plus.
+## plus basses qui s'y appuient. Contient la colonne ± 0,5 de y = -2 à 1. Son
+## socle de 3 × 3 blocs (y = -3 à -2) est un cercle de grosses pierres au dessus
+## usé, là où l'on marche ; il descend assez pour une pente d'un bloc.
 func pierre_mere(couleur: Color) -> ArrayMesh:
 	_bas = -2.45
 	_carrure = 1.26
@@ -232,6 +234,25 @@ func pierre_mere(couleur: Color) -> ArrayMesh:
 			pos[i] = t * pos[i]
 			nrm[i] = t.basis * nrm[i]
 			uv2[i] = Vector2(clampf(pos[i].y / haut, 0.0, 1.0), 0.0)
+	# Le sol n'est pas dessiné sous le socle : elles en couvrent tout le carré, les
+	# coins surtout, sans trop déborder (rien n'y arrête le joueur ni sa caméra).
+	var marches: Array = [[Vector3(0.0, -3.6, 0.0), Vector3(1.75, 1.8, 1.75)]]
+	for k in 8:
+		var coin := k % 2 == 1
+		var c := Vector2.from_angle(TAU * k / 8.0) * (1.60 if coin else 1.06)
+		var large := 0.86 if coin else 0.76
+		marches.append([Vector3(c.x, -3.6 - rng.randf() * 0.12, c.y),
+			Vector3(large + rng.randf() * 0.08, 1.8, large + rng.randf() * 0.08)])
+	for e: Array in marches:
+		var de := pos.size()
+		bloc(Vector3.ZERO, e[1], 11, 2, couleur.darkened(rng.randf_range(0.02, 0.12)), 0.80)
+		for i in range(de, pos.size()):
+			pos[i] += e[0]
+			var trop := pos[i].y - SOCLE_HAUT
+			if trop > 0.0: # usé à hauteur du pas
+				pos[i].y = SOCLE_HAUT + trop * 0.12
+				nrm[i] = nrm[i].lerp(Vector3.UP, 0.85).normalized()
+			uv2[i] = Vector2.ZERO
 	return maillage()
 
 

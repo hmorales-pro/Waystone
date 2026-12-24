@@ -59,6 +59,8 @@ var oiseaux: Node3D
 var graines: MultiMeshInstance3D
 var _habit: RefCounted
 var _pinceau := ImageTexture.new()
+var _tache_pinceau := -1
+var _peint: Array[Image] = []
 var _tache_ciel := -1
 var _nuages: Image
 var _soleil := Vector3(0.4, 0.8, 0.2)
@@ -69,7 +71,27 @@ var _jeu: Node
 
 
 func _init() -> void:
-	_pinceau.set_image(Nuages.pinceau())
+	# Le bruit des pinceaux prend près d'une seconde : dans un thread, derrière le
+	# voile de l'arrivée ; d'ici là, un gris uni.
+	var gris := Image.create(4, 4, true, Image.FORMAT_RGBA8)
+	gris.fill(Color(0.5, 0.5, 0.5, 0.5))
+	_pinceau.set_image(gris)
+	var out := _peint
+	_tache_pinceau = WorkerThreadPool.add_task(func() -> void: out.append(Nuages.pinceau()), true)
+
+
+func _notification(quoi: int) -> void:
+	if quoi == NOTIFICATION_PREDELETE and _tache_pinceau >= 0:
+		WorkerThreadPool.wait_for_task_completion(_tache_pinceau)
+
+
+## Le pinceau calculé remplace le gris, une fois.
+func _prendre_pinceau() -> void:
+	if _tache_pinceau >= 0 and WorkerThreadPool.is_task_completed(_tache_pinceau):
+		WorkerThreadPool.wait_for_task_completion(_tache_pinceau)
+		_tache_pinceau = -1
+		_pinceau.set_image(_peint[0])
+		_peint.clear()
 
 
 ## Réglage de la qualité choisie (REGLAGES).
@@ -131,6 +153,10 @@ func matiere_ouvrage() -> Material:
 
 func matiere_vitre() -> Material:
 	return peinte("vitre", "vitre")
+
+
+func pierres_entieres() -> bool:
+	return true
 
 
 func matiere_habillage() -> Material:
@@ -386,6 +412,11 @@ func semer(x: int, z: int, col: Vector3i, pente: float, r: int) -> Array:
 		if col.x == WS.SEA_LEVEL + 2 and h > 978:
 			return pose.call(PropMeshes.Kind.FLOWER, 0.9)
 		return []
+	if col.z == Blocks.MUD and pente < 0.6:
+		# Roseaux en grandes touffes, une pierre moussue ici ou là.
+		if groupe < 62 and h < 230:
+			return pose.call(PropMeshes.Kind.REED, 1.25)
+		return pose.call(PropMeshes.Kind.ROCK, 1.1) if groupe > 90 and h < 40 else []
 	if col.z != Blocks.GRASS or pente > 0.35:
 		return []
 	match col.y:
@@ -630,11 +661,17 @@ func preparer_scene(jeu: Node) -> void:
 
 
 func prete() -> bool:
-	return carte != null and carte.prete() and lointain.pret() and _tache_ciel < 0 and halte.prete() and greve.prete() \
+	return _tache_pinceau < 0 and carte != null and carte.prete() and lointain.pret() and _tache_ciel < 0 and halte.prete() and greve.prete() \
 		and (_habit == null or _habit.pret())
 
 
+func presser(oui: bool) -> void:
+	if lointain != null and is_instance_valid(lointain):
+		lointain.taches_max = Lointain.TACHES_PRESSEES if oui else Lointain.TACHES
+
+
 func chaque_image(delta: float) -> void:
+	_prendre_pinceau()
 	RenderingServer.global_shader_parameter_set("allure_soleil", Vector4(_soleil.x, _soleil.y, _soleil.z, 1.0))
 	if _tache_ciel >= 0 and WorkerThreadPool.is_task_completed(_tache_ciel):
 		WorkerThreadPool.wait_for_task_completion(_tache_ciel)
@@ -831,6 +868,13 @@ func _presences() -> void:
 	prairie.ajuster(_jeu.local_player.camera.global_position)
 
 
+func _habiller_bete(v: AnimalView) -> void:
+	var pieces: Array = []
+	for p: String in v._parts:
+		pieces.append([v._parts[p], p])
+	_habit.suivre(v, pieces, false, v.def)
+
+
 ## Le Passeur et les bêtes prennent la matière peinte et leurs formes rondes.
 func _figures() -> void:
 	if _jeu == null or not is_instance_valid(_jeu):
@@ -843,11 +887,12 @@ func _figures() -> void:
 		var a: Passeur = _jeu.remote_players[id].avatar
 		_habit.suivre(a, a._parts, true)
 	_habit.suivre(_jeu.local_player.avatar, _jeu.local_player.avatar._parts, true)
+	for n in exemplaires:
+		if n is Passeur:
+			_habit.suivre(n, n._parts, true)
+		else:
+			_habiller_bete(n)
 	for id: int in _jeu.animal_field.views:
-		var v: AnimalView = _jeu.animal_field.views[id]
-		var pieces: Array = []
-		for p: String in v._parts:
-			pieces.append([v._parts[p], p])
-		_habit.suivre(v, pieces, false, v.def)
+		_habiller_bete(_jeu.animal_field.views[id])
 	for cle: String in _jeu.animal_field._far:
 		_habit.de_loin(_jeu.animal_field._far[cle])

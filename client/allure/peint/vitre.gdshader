@@ -1,16 +1,18 @@
 // Vitres peintes : un carreau qui prend le ciel en biais et s'emplit de miel au
-// soir. COLOR.a : 1 si une lumière est tout près derrière.
+// soir devant une lampe (COLOR.a : 1 si une lumière est tout près derrière) ;
+// sans lampe, il reste sombre et l'on voit la nuit au travers.
 shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled;
 #include "res://client/allure/peint/peint.gdshaderinc"
 varying vec3 monde;
+const float SANS_LUMIERE = 0.18; // part du soir dans un carreau qu'aucune lampe n'éclaire
 
 void vertex() {
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	float soir = clamp(allure_heure.z + allure_heure.w * 0.8 + smoothstep(0.58, 0.67, allure_heure.x), 0.0, 1.0) * mix(0.94, 1.0, COLOR.a);
+	float soir = clamp(allure_heure.z + allure_heure.w * 0.8 + smoothstep(0.58, 0.67, allure_heure.x), 0.0, 1.0) * mix(SANS_LUMIERE, 1.0, COLOR.a);
 	float t = texture(pinceau, UV * 0.35).g;
 	float r = smoothstep(0.35, 0.55, fract((UV.x + UV.y) * 0.5 + t * 0.15)) * (1.0 - smoothstep(0.60, 0.80, fract((UV.x + UV.y) * 0.5 + t * 0.15)));
 	// De loin, un carreau est une tache claire : le ciel du bord, sans croix.

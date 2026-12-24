@@ -81,6 +81,9 @@ var forest: ForetView
 var trails: SentiersView
 var far_sea: MerLointaine
 var allure_data: AllureDonnees
+## Derrière le voile de l'arrivée, une fois par partie (_update_arrival).
+var _warm_up: Prechauffe
+var _warmed := false
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
@@ -697,9 +700,42 @@ func receive_time(t: float) -> void:
 		sky.sync_time(t)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
+
+
+## Le voile de l'arrivée reste tant que le pays n'est pas bâti autour du joueur ;
+## il revient si le serveur le replace là où presque rien n'est encore montré.
+## Derrière lui, tout se prépare au plus vite.
+func _update_arrival(delta: float) -> void:
+	var veil := hud.veil
+	if local_player == null or not is_instance_valid(local_player):
+		return
+	if not veil.up and local_player.waiting_for_terrain and ArrivalVeil.has_screen() and relief_view != null \
+			and relief_view.shown_part() < WS.ARRIVAL_SEEN_ENOUGH:
+		veil.raise()
+	if veil.up:
+		var landed := not local_player.waiting_for_terrain
+		if relief_view == null:
+			veil.follow(delta, landed, 1.0, true)
+		else:
+			if landed and _warm_up == null and not _warmed:
+				_warmed = true
+				_warm_up = Prechauffe.poser(relief_view, forest, local_player)
+				add_child(_warm_up)
+			veil.follow(delta, landed, (relief_view.shown_part() + forest.avancement()) / 2.0,
+				VisualSettings.allure().prete() and (_warm_up == null or _warm_up.pret()))
+	if not veil.up and _warm_up != null:
+		_warm_up.queue_free()
+		_warm_up = null
+	if local_player.veiled != veil.up:
+		local_player.veiled = veil.up
+		if relief_view != null:
+			relief_view.hurry = veil.up
+			forest.presse = veil.up
+			VisualSettings.allure().presser(veil.up)
 
 
 ## Le repère « Là où tu as perdu connaissance » s'efface quand on y revient.
