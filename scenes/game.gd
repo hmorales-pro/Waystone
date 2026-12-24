@@ -759,6 +759,7 @@ func _setup_allure() -> void:
 	forest.world = world
 	forest.allure = allure
 	add_child(forest)
+	relief_view.forest = forest
 	if allure.matiere_large() != null:
 		far_sea = MerLointaine.new()
 		far_sea.name = "MerLointaine"

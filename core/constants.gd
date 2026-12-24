@@ -2497,6 +2497,26 @@ const PHOTO_FOV_STEP := 5.0
 const PHOTO_DIR := "user://photos"
 const PHOTO_FLASH_TIME := 0.3
 
+# --- Arrivée (client/arrival_veil.gd) ----------------------------------------------
+## Voile de l'arrivée : ses deux tons (haut, bas), l'encre du texte et du trait.
+const ARRIVAL_VEIL_TOP := Color("cfe3e2")
+const ARRIVAL_VEIL_BOTTOM := Color("f7e6c8")
+const ARRIVAL_VEIL_INK := Color("5b4632")
+## Trait de progression : taille, et distance sous le milieu de l'écran (pixels).
+const ARRIVAL_BAR_SIZE := Vector2(220.0, 4.0)
+const ARRIVAL_BAR_DOWN := 34.0
+## Images d'affilée où tout est là avant qu'il se lève ; durée du fondu (s).
+const ARRIVAL_CALM_FRAMES := 10
+const ARRIVAL_FADE := 0.7
+## Secondes après que le sol est là où il se lève quoi qu'il manque.
+const ARRIVAL_PATIENCE := 25.0
+## Replacé (retour à la base) : le voile ne revient que si moins de cette part du
+## pays est déjà montrée autour de la destination.
+const ARRIVAL_SEEN_ENOUGH := 0.8
+## Derrière le voile : carrés du relief calculés à la fois, mis en place par image.
+const ARRIVAL_JOBS := 16
+const ARRIVAL_PER_FRAME := 24
+
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2
 const NICKNAME_MAX_LENGTH := 16

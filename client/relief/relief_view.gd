@@ -19,15 +19,22 @@ const FORMAT := (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIF
 var allure: Allure
 var world: World
 var player: Node3D
+var forest: ForetView # ce qu'on vise d'un arbre est ce qu'elle dessine
+var _leaves: LeafFooting
 var radius := WS.VIEW_DISTANCE / ReliefMesh.SIZE
 var _jobs_max: int = VisualSettings.get_value("relief_jobs")
 var _per_frame: int = VisualSettings.get_value("relief_per_frame")
 var _chunks := {} # Vector2i -> {node, body, relief}
 var _jobs := {}
 var _dirty := {}
+var _center := Vector2i(1 << 30, 0)
+var _around: Array[Vector2i] = [] # à montrer autour de _center, du plus proche au plus loin
 ## Cases changées dont le carré n'est pas encore refait : la visée les lit sur la
 ## grille en attendant (aim).
 var _fresh := {}
+## Derrière le voile de l'arrivée : tous les fils du calcul, et tant pis pour la
+## fluidité que personne ne voit.
+var hurry := false
 var usec_total := 0
 var usec_max := 0
 var built := 0
@@ -37,6 +44,8 @@ var tris := 0
 func _ready() -> void:
 	ReliefMesh.prepare()
 	world.block_changed.connect(_on_block_changed)
+	_leaves = LeafFooting.new(world)
+	add_child(_leaves)
 	if allure == null:
 		allure = VisualSettings.allure()
 	# Tout est dessiné par les allures : le terrain voxel (sol, eau, blocs, un
@@ -79,13 +88,39 @@ func is_idle() -> bool:
 	return _jobs.is_empty() and _dirty.is_empty()
 
 
+## Part (0 à 1) du relief à montrer autour du joueur qui l'est.
+func shown_part() -> float:
+	if player == null or not is_instance_valid(player) or not world.is_ready_for_play():
+		return 0.0
+	var wanted := squares_around(key_of(floori(player.global_position.x), floori(player.global_position.z)), radius)
+	var there := 0
+	for k in wanted:
+		there += int(_chunks.has(k))
+	return 1.0 if wanted.is_empty() else float(there) / float(wanted.size())
+
+
+## Carrés du monde à montrer autour de `center`, du plus proche au plus loin.
+static func squares_around(center: Vector2i, reach: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for r in reach + 1:
+		for z in range(-r, r + 1):
+			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
+				var k := center + Vector2i(x, z)
+				if x * x + z * z <= (reach + 0.5) * (reach + 0.5) \
+						and WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE):
+					out.append(k)
+	return out
+
+
 func _process(_delta: float) -> void:
 	if player == null or not is_instance_valid(player) or not world.is_ready_for_play():
 		return
 	var center := key_of(floori(player.global_position.x), floori(player.global_position.z))
 	var applied := 0
+	var per_frame := WS.ARRIVAL_PER_FRAME if hurry else _per_frame
+	var jobs_max := WS.ARRIVAL_JOBS if hurry else _jobs_max
 	for k: Vector2i in _jobs.keys():
-		if applied < _per_frame and WorkerThreadPool.is_task_completed(_jobs[k][0]):
+		if applied < per_frame and WorkerThreadPool.is_task_completed(_jobs[k][0]):
 			WorkerThreadPool.wait_for_task_completion(_jobs[k][0])
 			_apply(k, _jobs[k][1])
 			_jobs.erase(k)
@@ -98,15 +133,14 @@ func _process(_delta: float) -> void:
 		if not _jobs.has(k):
 			_dirty.erase(k)
 			_start(k, true) # attendu : quelqu'un vient d'y toucher
-	for r in radius + 1:
-		if _jobs.size() >= _jobs_max:
+	if center != _center:
+		_center = center
+		_around = squares_around(center, radius)
+	for k in _around:
+		if _jobs.size() >= jobs_max:
 			break
-		for z in range(-r, r + 1):
-			for x in ([-r, r] if absi(z) != r else range(-r, r + 1)):
-				var k := center + Vector2i(x, z)
-				if _jobs.size() < _jobs_max and x * x + z * z <= (radius + 0.5) * (radius + 0.5) and not _chunks.has(k) \
-						and not _jobs.has(k) and WorldShape.is_inside(k.x * ReliefMesh.SIZE, k.y * ReliefMesh.SIZE):
-					_start(k)
+		if not _chunks.has(k) and not _jobs.has(k):
+			_start(k, hurry)
 	for z in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
 		for x in range(-WS.RELIEF_COLLISION_RADIUS, WS.RELIEF_COLLISION_RADIUS + 1):
 			var k := center + Vector2i(x, z)
@@ -129,8 +163,30 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 	usec_total += job.usec
 	usec_max = maxi(usec_max, job.usec)
 	built += 1
+	var node := noeud(job)
+	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
+	job.liberer_dessin()
+	add_child(node)
+	var had_body := false
+	var redone := _chunks.has(k)
+	if redone:
+		had_body = _chunks[k]["body"] != null
+		_chunks[k]["node"].queue_free()
+	_chunks[k] = {"node": node, "body": null, "relief": job}
+	if had_body:
+		_add_body(_chunks[k])
+	if not _dirty.has(k): # rien n'y a changé depuis le début de ce calcul
+		for pos: Vector3i in _fresh.keys():
+			if key_of(pos.x, pos.z) == k:
+				_fresh.erase(pos)
+	if redone:
+		square_changed.emit(k)
+
+
+## Ce qui dessine le carré calculé `job` : sol, eau, ouvrages, fumées, cubes.
+func noeud(job: ReliefMesh) -> Node3D:
 	var node := Node3D.new()
-	node.position = Vector3(k.x * ReliefMesh.SIZE, 0, k.y * ReliefMesh.SIZE)
+	node.position = Vector3(job.x0, 0, job.z0)
 	if not job.pos.is_empty():
 		var mesh := ArrayMesh.new()
 		if job.allege != null:
@@ -168,38 +224,70 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 			if fumee != null:
 				node.add_child(fumee)
 		if allure.terrain_cache():
-			var cubes := _cubes(job)
+			var stones := {} if not allure.pierres_entieres() else _stones(job, node)
+			var cubes := _cubes(job, stones)
 			if cubes != null:
 				node.add_child(cubes)
 		job.ouvrage = null
-	# Les tableaux du dessin ne servent plus (la carte graphique a sa copie).
-	job.liberer_dessin()
-	add_child(node)
-	var had_body := false
-	var redone := _chunks.has(k)
-	if redone:
-		had_body = _chunks[k]["body"] != null
-		_chunks[k]["node"].queue_free()
-	_chunks[k] = {"node": node, "body": null, "relief": job}
-	if had_body:
-		_add_body(_chunks[k])
-	if not _dirty.has(k): # rien n'y a changé depuis le début de ce calcul
-		for pos: Vector3i in _fresh.keys():
-			if key_of(pos.x, pos.z) == k:
-				_fresh.erase(pos)
-	if redone:
-		square_changed.emit(k)
+	return node
+
+
+## Pierres de chemin du carré, chacune d'un seul maillage de l'allure, visible
+## d'aussi loin que le relief (SurfaceProps.plan_dress : ce qui l'habille).
+## Renvoie les blocs qu'elles montrent, ceux des pierres voisines compris.
+func _stones(job: ReliefMesh, node: Node3D) -> Dictionary:
+	var shown := {}
+	for p: Vector3i in job.ed:
+		var dress := Blocks.dress_of(job.ed[p])
+		if dress == "":
+			continue
+		var plan := SurfaceProps.plan_dress(world.shape, world.edits, 0, p)
+		if plan.is_empty():
+			continue
+		for q in stone_blocks(p, dress):
+			shown[q] = true
+		if key_of(p.x, p.z) != key_of(job.x0, job.z0):
+			continue
+		var mm := MultiMesh.new() # d'une instance : ses données sont lues par le shader
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = allure.maillage_vegetal(plan[0]["kind"])
+		mm.instance_count = 1
+		mm.set_instance_transform(0, Transform3D((plan[0]["transform"] as Transform3D).basis, Vector3.ZERO))
+		mm.set_instance_custom_data(0, plan[0]["custom"])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Pierre"
+		mmi.multimesh = mm
+		mmi.material_override = allure.matiere_habillage()
+		mmi.position = (plan[0]["transform"] as Transform3D).origin - node.position
+		node.add_child(mmi)
+	return shown
+
+
+## Blocs de la pierre dont le bloc habillé `p` est le cœur.
+static func stone_blocks(p: Vector3i, dress: String) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var span := Blocks.dress_span(dress)
+	for dy in span:
+		out.append(p - Vector3i(0, dy, 0))
+	if dress == Blocks.DRESS_MOTHER:
+		for d in WS.MOTHER_SHAPE:
+			if d.y == 0:
+				out.append(p + d - Vector3i(0, span, 0))
+	return out
 
 
 ## Blocs du carré qu'aucune allure ne redessine (totem, établi, pierres de
 ## chemin, feutre, bloc inconnu…), avec les mêmes cubes que le terrain voxel.
-func _cubes(job: ReliefMesh) -> MeshInstance3D:
+## `stones` : ceux que montre déjà un maillage de pierre.
+func _cubes(job: ReliefMesh, stones := {}) -> MeshInstance3D:
 	var la := {}
 	var bas := WS.WORLD_HEIGHT
 	var haut := 0
 	for p: Vector3i in job.ed:
 		var c := p - Vector3i(job.x0, 0, job.z0)
-		if c.x < 0 or c.z < 0 or c.x >= ReliefMesh.SIZE or c.z >= ReliefMesh.SIZE or not en_cube(job.ed[p]):
+		if c.x < 0 or c.z < 0 or c.x >= ReliefMesh.SIZE or c.z >= ReliefMesh.SIZE or not en_cube(job.ed[p]) \
+				or (stones.has(p) and (Blocks.is_dress_base(job.ed[p]) or Blocks.dress_of(job.ed[p]) != "")):
 			continue
 		la[c] = job.ed[p]
 		bas = mini(bas, p.y)
@@ -270,6 +358,19 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	if not hit.is_empty():
 		hit["previous"] = open_cell(hit["position"], hit["previous"], dir)
 	return hit
+
+
+## Le feuillage autour des pieds du Passeur, avant qu'il bouge (LeafFooting).
+func hold_leaves(feet: Vector3) -> void:
+	_leaves.hold(feet, forest if is_instance_valid(forest) else null)
+
+
+## Feuillage visé (ForetView.aim) ; sans forêt montrée, son cube.
+func aim_foliage(from: Vector3, dir: Vector3, length: float) -> Dictionary:
+	if forest != null and is_instance_valid(forest):
+		return forest.aim(from, dir, length)
+	var hit := world.get_voxel_tool().raycast(from, dir, length, BlockLibrary.FOLIAGE_MASK)
+	return {} if hit == null else {"position": hit.position, "previous": hit.previous_position, "distance": hit.distance}
 
 
 ## Case libre où poser contre le bloc `pos` : `wanted`, sinon, quand elle est
