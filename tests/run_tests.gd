@@ -25671,6 +25671,8 @@ func _test_relief_ore() -> void:
 	var wrong := 0
 	var veins := 0
 	var hidden := []
+	var lone := 0
+	var dots := []
 	var astray := 0
 	var far := 0.0
 	var most := 0
@@ -25691,6 +25693,20 @@ func _test_relief_ore() -> void:
 				veins += 1
 				if not m.grappes.keys().any(func(c: Vector3i) -> bool: return Vector2i(c.x, c.z) / WS.ORE_CELL == vein):
 					hidden.append([k, vein])
+				var open: Array = m.a_nu.keys().filter(func(col: int) -> bool: return Vector2i(col & 15, col >> 4) / WS.ORE_CELL == vein)
+				if open.size() != 1 or m.a_nu[open[0]].y - m.a_nu[open[0]].x != 1:
+					continue
+				# Un seul bloc à nu : une couture, pas un point noir dans un rond.
+				var one := Vector3i(open[0] & 15, m.a_nu[open[0]].x, open[0] >> 4)
+				if one.x < 2 or one.z < 2 or one.x > 13 or one.z > 13 or not m.grappes.has(one):
+					continue
+				var length := 0.0
+				for a in range(m.grappes[one].x, m.grappes[one].y):
+					for b in range(m.grappes[one].x, a):
+						length = maxf(length, m.grappe_pos[a * 3].distance_to(m.grappe_pos[b * 3]))
+				lone += 1
+				if length < 1.7:
+					dots.append([k, one, length])
 		most = maxi(most, m.grappe_pos.size() / 3)
 		check(m.grappe_cells.size() == m.grappe_pos.size() / 3, "chaque facette dit son bloc")
 		for c: Vector3i in m.grappes:
@@ -25733,6 +25749,7 @@ func _test_relief_ore() -> void:
 			rich = m
 	check(shown.size() >= 8 and wrong == 0, "grappes : %d charbons montrés, tous vrais (%d faux)" % [shown.size(), wrong])
 	check(veins > 8 and hidden.is_empty(), "%d veines à nu, toutes se montrent (sauf %s)" % [veins, hidden])
+	check(lone > 5 and dots.is_empty(), "%d veines d'un seul bloc à nu, étirées en couture (sauf %s)" % [lone, dots])
 	check(astray == 0 and far < 1.8 and most <= WS.ORE_TRIANGLES_MAX,
 		"chaque pierre à son bloc (%d ailleurs), %.2f bloc de lui au plus ; %d triangles au plus par carré" % [astray, far, most])
 	check(rims > 5 and rimless.is_empty() and loose == 0, "charbon visé : le liseré et le voile se voient sur ses pierres (%d vues ; sauf %s ; %d sommets décollés)" % [rims, rimless, loose])
