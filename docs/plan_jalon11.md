@@ -1078,9 +1078,9 @@ dit. `--only=` accepte ces noms.
 |---|---|---|
 | `11a1_radeau_origine` | le radeau 3 × 4, identique à `1d_radeau` | oui |
 | `11a2_contour_pose` | contour en pointillé sur l'eau au bord du pont | oui |
-| `11a3_maison_a_bord` | cabane, établi, lanterne, couchette | oui |
-| `11a4_maison_nuit` | la même de nuit, reflet de la lanterne | oui |
-| `11a5_voile_gonflee` | voile vent dans le dos, puis de travers (la forme change, pas la couleur) | oui |
+| `11a3_maison_a_bord`, `11a3_maison_dedans` | cabane, établi, feu, voile ; dedans, la couchette | oui |
+| `11a4_maison_nuit` | la même de nuit, feu et lanternes | oui |
+| `11a5_voile_gonflee`, `11a5_voile_de_travers` | voile vent dans le dos, puis de travers (la forme change, pas la couleur) | oui |
 | `11a6_carte_radeau` | symboles sur la carte, le sien et celui d'un autre | non |
 | `11b1_recette_grise` | recette de passage grisée avec sa condition | non |
 | `11b2_pierre_passage` | la pierre dans une base | oui |

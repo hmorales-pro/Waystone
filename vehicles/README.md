@@ -47,8 +47,9 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 - `request_raft_input(gaz, barre)` : consignes du barreur (valeurs entre -1 et 1),
   répétées 10 fois par seconde ; sans consigne pendant `WS.RAFT_INPUT_TIMEOUT`,
   le radeau ralentit jusqu'à l'arrêt.
-- L'état de tous les radeaux part avec celui des joueurs (`receive_rafts_state`,
-  10 Hz).
+- L'état des radeaux qui ont changé part avec celui des joueurs (`receive_rafts_state`,
+  10 Hz), le dernier trois fois, plus un rappel de tous toutes les 5 s. Un état :
+  `[id, position, cap, barreur, numéro de placement, allure]`.
 - `request_raft_place(id, case, bloc, position)` / `request_raft_break(id, case,
   position)` : bâtir à bord (étape a2 du jalon 11). Le serveur décide seul, rien n'est
   prédit ; chaque joueur reçoit `receive_raft_block(id, case, bloc, révision)`. Une
@@ -65,6 +66,26 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 - **Viser** : `BlockInteraction` lance le rayon dans le repère du radeau ; debout au
   bord, l'eau juste devant est la case voisine du pont (contour en tirets).
 
+## Vivre à bord
+
+- **Poste, feu, lampes** : `RaftShape.has_block_near` et `lights` ; les recettes, le repos au
+  coin du feu et `BlockLights` regardent les radeaux comme le terrain.
+- **Couchette** (`request_home_aboard`) : le chez-soi d'un membre de l'équipage. H et le réveil
+  mènent à bord, où que soit le radeau et même s'il file ; sinon à la base, sinon au départ.
+- **Parti à bord, on y revient** : le fichier du joueur garde la clé du propriétaire et la
+  place sur le pont.
+- **Carte** : `MapView.raft_layer`, le sien toujours, celui d'un autre s'il est tout près.
+
+## Le vent et la voile
+
+- `core/wind.gd` (`Wind.at`) : le vent, fonction de la seed et de l'heure ; chacun le calcule,
+  rien ne l'envoie. Vitesse : `WS.RAFT_SPEED` + `Wind.sail_boost` (de 1,5 à 5 blocs/s), en avant
+  seulement. Il ne ralentit jamais.
+- Bloc `Blocks.SAIL` : son pied est un ouvrage, sa toile un maillage à part (`VoileMesh`), un
+  nœud par voile, que `Raft.blow` gonfle et tourne par quatre valeurs de shader. Deux murs la
+  bornent (`VoileMesh.largeurs`). Trois cases restent libres au-dessus de son pied.
+- `client/wind_vane.gd` : ce que lit le barreur, « vent d'ouest, dans le dos ».
+
 ## Sauvegarde
 
 `vehicles.json` (`server/vehicle_save.gd`) garde les blocs, par clé texte ; `rafts.json`
@@ -77,6 +98,5 @@ tableau complet : `docs/plan_jalon11.md` §4.1 j, testé ligne par ligne
 
 ## Pour la suite
 
-Lumière, établi et couchette à bord, puis la voile : étapes a3 et a4 du jalon 11
-(`docs/plan_jalon11.md`). Montgolfière : hériter de `MobileStructure`, avec d'autres
-règles de déplacement.
+Montgolfière (lot 11e de `docs/plan_jalon11.md`) : hériter de `MobileStructure`, avec
+d'autres règles de déplacement, et une autre bande de `Wind.at`.
