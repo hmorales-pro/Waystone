@@ -331,6 +331,18 @@ func _test_raft_home_play() -> void:
 	var aboard := lamps.lit_sources().filter(func(s: BlockLights.Source) -> bool: return s.raft == raft)
 	t.check(aboard.size() == 1 and aboard[0].id == Blocks.LANTERN and lamps.get_visible_count() >= 1, "la lanterne de bord éclaire la nuit")
 	var off: Vector3 = lamps._lights[lamps.lit_sources().find(aboard[0])].position - raft.global_position
+	# Un feu : l'allure pose sa lumière un peu plus haut que lui, mais la lueur reste sur les flammes.
+	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.CAMPFIRE)
+	await t._frames(4)
+	var fire := lamps.lit_sources().filter(func(s: BlockLights.Source) -> bool: return s.id == Blocks.CAMPFIRE and s.raft == raft)
+	t.check(fire.size() == 1 and lamps._halos.size() == lamps._lights.size(), "le feu de bord éclaire aussi")
+	if fire.size() == 1 and not lamps._halos.is_empty():
+		var i := lamps.lit_sources().find(fire[0])
+		var flames: Vector3 = fire[0].place(Vector3(0.5, 0.0, 0.5))
+		var glow := lamps._halos[i].global_position - flames
+		t.check(absf(glow.x) < 0.05 and absf(glow.z) < 0.05 and glow.y > 0.4 and glow.y < 0.9, "sa lueur est sur ses flammes (%s)" % glow)
+	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.AIR)
+	await t._frames(4)
 	# Caméra : la cloison derrière soi la retient.
 	t.check(player.camera_rig._ray_distance(raft.global_transform * Vector3(0.0, 2.2, 0.5), raft.global_transform.basis * Vector3.FORWARD, 5.0) < 2.1
 		and player.camera_rig._ray_distance(raft.global_transform * Vector3(0.0, 2.2, 0.5), raft.global_transform.basis * Vector3.BACK, 5.0) == INF,

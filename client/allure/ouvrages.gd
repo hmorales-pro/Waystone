@@ -27,6 +27,9 @@ const SABLIERE := 0.17 # hauteur de la poutre en haut d'un mur
 const SOUBASSEMENT := 0.2
 const DEBORD := 0.42 # débord d'un toit
 const EPAISSEUR := 0.13 # rive d'un toit
+## Ce dont un mur s'arrête sous le pan qu'il porte : l'aventure peinte fait onduler le toit
+## trois fois plus que les murs, et leur haut passerait au travers des bardeaux nus.
+const SOUS_LE_TOIT := 0.05
 const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
@@ -156,10 +159,11 @@ func _pont(cases: Array[Vector3i]) -> void:
 				var rang := 0
 				while x < x1:
 					var r := WorldFeatures.hash2(5, i, 2 + rang)
-					# Un pont large demande plusieurs planches bout à bout.
+					# Un pont large demande plusieurs planches bout à bout, sans jour entre elles (il se
+					# verrait comme une griffure) : leur ton les distingue.
 					var bout := x1 if x1 - x <= PLANCHE_MAX else x + PLANCHE_MAX * (0.5 + 0.35 * float((r >> 4) & 0xFF) / 255.0)
 					var ton := 0.88 + 0.2 * float((r >> 16) & 0xFF) / 255.0
-					_boite(Vector3(x, 0.83, i / 3.0 + 0.015), Vector3(bout - (0.015 if bout < x1 else 0.0), 1.0, (i + 1) / 3.0 - 0.015), 0,
+					_boite(Vector3(x, 0.83, i / 3.0 + 0.015), Vector3(bout, 1.0, (i + 1) / 3.0 - 0.015), 0,
 						Color(planche.r * ton, planche.g * ton, planche.b * ton, 0.0), Genre.POUTRE)
 					x = bout
 					rang += 1
@@ -319,12 +323,22 @@ func _plein(c: Vector3i, id: int) -> void:
 			_:
 				a = Vector3(x + 1, h[1], z)
 				b = Vector3(x, h[0], z)
-		var ua := a.x + a.z if d.x == 0 else a.z + a.x
-		var ub := b.x + b.z if d.x == 0 else b.z + b.x
-		_quad(a, b, Vector3(b.x, y, b.z), Vector3(a.x, y, a.z),
-			[Vector2(ua, a.y), Vector2(ub, b.y), Vector2(ub, y), Vector2(ua, y)], k, genre, 0.5, 0.0)
+		if toit:
+			a.y -= SOUS_LE_TOIT
+			b.y -= SOUS_LE_TOIT
+		_pan_de_mur(a, b, y, k, genre)
 	if id == Blocks.PLANKS:
 		_charpente(c, toit)
+
+
+## Face d'un bloc, de `y` au bord a b (a à gauche, vu de dehors). Ce qui dépasse d'un
+## bloc, sous un toit en pente, est coupé là où le mur d'à côté a ses coins : tout ondule
+## un peu (peint/ouvrage.gdshader), et un bord d'un seul tenant laisserait voir une fente.
+func _pan_de_mur(a: Vector3, b: Vector3, y: float, k: Color, genre: int) -> void:
+	var a1 := Vector3(a.x, minf(a.y, y + 1.0), a.z)
+	var b1 := Vector3(b.x, minf(b.y, y + 1.0), b.z)
+	for q: Array in [[a1, b1, Vector3(b.x, y, b.z), Vector3(a.x, y, a.z)], [a, b, b1, a1]]:
+		_quad(q[0], q[1], q[2], q[3], q.map(func(p: Vector3) -> Vector2: return Vector2(p.x + p.z, p.y)), k, genre, 0.5, 0.0)
 
 
 ## Poteaux d'angle, poutre en haut du mur, soubassement (à bord, une lisse de bois

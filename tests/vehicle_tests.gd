@@ -717,6 +717,33 @@ func _test_raft_build() -> void:
 		for i in work.p0.size():
 			mossy += int(work.p0[i].y > 3.9 and work.n0[i].y > 0.5)
 		t.check(mossy > 0, "un toit sur la cabane")
+		# Un pignon : tout ondule un peu dans le shader, un bord d'un seul tenant contre
+		# deux murs superposés laisserait une fente.
+		var gable := OuvrageMesh.new()
+		gable.construire_a_bord(load("res://tools/screenshot.gd").raft_home(), VisualSettings.allure())
+		var split := 0
+		var tall := 0
+		for i in gable.p0.size():
+			var p := gable.p0[i]
+			var q := gable.p0[i + 1 if i % 3 < 2 else i - 2]
+			if gable.k0[i] & 0xFF != OuvrageMesh.Genre.PLANCHE or Vector2(p.x - q.x, p.z - q.z).length() > 0.0001:
+				continue
+			tall = maxi(tall, int(maxf(p.y, q.y)))
+			split += int(ceilf(minf(p.y, q.y) + 0.001) < maxf(p.y, q.y) - 0.001)
+		t.check(split == 0 and tall == 5, "pignon : aucun bord ne passe devant les coins du mur d'à côté (%d)" % split)
+		# Le toit ondule plus que les murs : leur haut s'arrête assez bas pour ne jamais
+		# passer au travers (vu de nuit, au feu, en points orange sur les bardeaux).
+		var roofs := {}
+		for i in gable.p0.size():
+			if gable.k0[i] & 0xFF == OuvrageMesh.Genre.TOIT and gable.n0[i].y > 0.3:
+				var key := Vector2i(roundi(gable.p0[i].x * 1000.0), roundi(gable.p0[i].z * 1000.0))
+				roofs[key] = minf(gable.p0[i].y, roofs.get(key, INF))
+		var below := INF
+		for i in gable.p0.size():
+			var key := Vector2i(roundi(gable.p0[i].x * 1000.0), roundi(gable.p0[i].z * 1000.0))
+			if gable.k0[i] & 0xFF == OuvrageMesh.Genre.PLANCHE and roofs.has(key):
+				below = minf(below, roofs[key] - gable.p0[i].y)
+		t.check(below > 0.07 and below < 0.2, "le haut d'un mur reste sous le toit qu'il porte (%.3f)" % below)
 		var before := OuvrageMesh.new()
 		before.construire_a_bord(RaftShape.original().cells, VisualSettings.allure())
 		var low := 0

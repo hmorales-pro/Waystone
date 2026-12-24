@@ -128,9 +128,20 @@ const GIFT_BLOCKS_COLUMNS := [
 	[Blocks.SHELL_MOSAIC, Blocks.SHELL_MOSAIC],
 	[Blocks.SHELL_MOSAIC, Blocks.CUT_STONE],
 ]
-## 11a : les blocs réservés du jalon 11 (voile, couchette, pierre de passage)
-## et leurs motifs provisoires, parmi des blocs auxquels on pourrait les
-## confondre.
+## Jalon 11 : le radeau devient une maison. 11a1 : tel qu'on l'appelle ; 11a2 : ce
+## que l'on vise au bord du pont ; 11a3 et 11a4 : la maison, de jour puis de nuit ;
+## 11a5 : la voile, vent dans le dos puis de travers (Léa à la barre, radeau tenu sur
+## place) ; 11a6 : la carte, le sien et celui d'un autre. Au large, à RAFT_SHOTS_RUN
+## blocs d'eau devant lui, donc loin de toute zone protégée.
+const RAFT_SHOTS := ["11a1_radeau_origine", "11a2_contour_pose", "11a3_maison_a_bord", "11a3_maison_dedans", "11a4_maison_nuit",
+	"11a5_voile_gonflee", "11a5_voile_de_travers", "11a6_carte_radeau"]
+const RAFT_SHOTS_RUN := 24.0
+const RAFT_SHOTS_TIME := 0.36
+const RAFT_SHOTS_SAIL_FRAMES := 90
+const RAFT_SHOTS_OTHER := Vector3(34.0, 0.0, -22.0)
+const RAFT_SHOTS_FAR := 991
+## Motifs des blocs du jalon 11 (voile, couchette, pierre de passage) en cubes,
+## parmi des blocs auxquels on pourrait les confondre.
 const RESERVED_BLOCKS_SHOT := "11a_blocs_reserves"
 const RESERVED_BLOCKS_COLUMNS := [
 	[Blocks.PLANKS, Blocks.FEATHER_CUSHION],
@@ -641,7 +652,9 @@ func _run() -> void:
 	if _wants(BEAST_SHOTS):
 		await _beast_shots(game, player)
 	# --only : rien d'autre à prendre, le reste du monde n'est pas préparé.
-	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
+	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + RAFT_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
+		if _wants(RAFT_SHOTS):
+			await _raft_shots(game, player)
 		game.free()
 		_finish()
 		return
@@ -1009,6 +1022,8 @@ func _run() -> void:
 		await _beast_late_shots(game, player)
 		if _wants([FOLLOW_SHOT]):
 			await _follow_shot(game, player)
+	if _wants(RAFT_SHOTS):
+		await _raft_shots(game, player)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -1022,6 +1037,110 @@ func _finish() -> void:
 	_remove_capture_profile()
 	print("Captures enregistrées dans ", ProjectSettings.globalize_path(_out))
 	quit(1 if _failures > 0 else 0)
+
+
+# --- Le radeau qui devient une maison (jalon 11) ---------------------------------
+
+## Une maison à bord : pont de 7 × 11, cabane au toit en pente, vitres, couchette et
+## lanterne dedans, établi, feu et lanterne derrière, voile devant.
+static func raft_home() -> Dictionary:
+	var out := Raft.make_structure().get_blocks().duplicate()
+	for x in range(-2, 5):
+		for z in range(-4, 7):
+			out[Vector3i(x, 0, z)] = Blocks.PLANKS
+	for x in range(-1, 4):
+		var roof: int = [3, 4, 5, 4, 3][x + 1]
+		for z in range(0, 4):
+			out[Vector3i(x, roof, z)] = Blocks.PLANKS
+			if x in [-1, 3] or z in [0, 3]:
+				for y in range(1, roof):
+					out[Vector3i(x, y, z)] = Blocks.PLANKS
+	for y in [1, 2]:
+		out.erase(Vector3i(1, y, 3)) # la porte, vers la barre
+	for c: Vector3i in [Vector3i(-1, 2, 1), Vector3i(-1, 2, 2), Vector3i(3, 2, 1), Vector3i(3, 2, 2), Vector3i(1, 2, 0)]:
+		out[c] = Blocks.GLASS
+	out[Vector3i(0, 1, 1)] = Blocks.BUNK
+	out[Vector3i(1, 4, 1)] = Blocks.LANTERN
+	out[Vector3i(-2, 1, 5)] = Blocks.WORKBENCH
+	out[Vector3i(4, 1, 5)] = Blocks.CAMPFIRE
+	out[Vector3i(-2, 1, -4)] = Blocks.LANTERN
+	out[Vector3i(1, 1, -2)] = Blocks.SAIL
+	return out
+
+
+func _raft_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var me := WS.SERVER_PEER_ID
+	var water: Variant = server.vehicles.find_open_water(player.global_position, RAFT_SHOTS_RUN)
+	if water == null:
+		push_warning("pas de large près du départ : pas de captures du radeau")
+		return
+	player.flying = true
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.camera_rig.set_arms_shown(false)
+	_place(server, player, water + RAFT_VIEW_OFFSET)
+	server.handle_summon_raft(me, water, 0.0)
+	await _settle(3)
+	var raft: Raft = game.rafts.values()[0]
+	var data := server.vehicles.get_raft(raft.raft_id)
+	await _wait_horizon(game.world, player.head.global_position)
+	await _raft_shot("11a1_radeau_origine", raft, Vector3(5.5, 3.6, 5.5), Vector3(0.0, 0.8, 0.0))
+	if _wants(["11a2_contour_pose"]):
+		# Debout au bord, des planches en main, le regard sur l'eau juste devant.
+		server.get_player(me).inventory.add(Blocks.PLANKS, 30)
+		server._send_inventory(server.get_player(me))
+		player.interaction.select_slot(0)
+		player.interaction.assign_to_selected(Blocks.PLANKS)
+		await _raft_shot("11a2_contour_pose", raft, Vector3(0.0, 1.0 + WS.PLAYER_EYE_HEIGHT, 1.2), Vector3(2.0, 1.0, 1.0))
+	server.vehicles.set_structure(data, BlockStructure.from_blocks(raft_home()))
+	game.receive_vehicle_placed(data.state(), server._vehicle_info(data))
+	var waited := 0
+	while not raft.is_drawn() and waited < HORIZON_LOAD_MAX_FRAMES:
+		await process_frame
+		waited += 1
+	await _raft_shot("11a3_maison_a_bord", raft, Vector3(8.0, 4.2, 9.0), Vector3(0.0, 1.9, 0.5))
+	await _raft_shot("11a3_maison_dedans", raft, Vector3(0.6, 2.62, 1.35), Vector3(-0.9, 1.5, -0.6))
+	await _raft_shot("11a4_maison_nuit", raft, Vector3(-8.0, 3.2, 8.0), Vector3(0.0, 1.8, 0.5), NIGHT_TIME)
+	if _wants(["11a5_voile_gonflee", "11a5_voile_de_travers"]):
+		server.set_world_time(RAFT_SHOTS_TIME)
+		data.driver_peer = 43
+		for side: Array in [["11a5_voile_gonflee", 0.0], ["11a5_voile_de_travers", PI / 2.0]]:
+			if not _wants([side[0]]):
+				continue
+			var wind := Wind.at(server.world.shape.world_seed, RAFT_SHOTS_TIME)
+			data.yaw = wrapf(atan2(-wind.x, -wind.y) + side[1], -PI, PI)
+			# Ce que la voile donne, la rame l'enlève : il tient sa place sous l'œil.
+			data.max_speed = -Wind.sail_boost(data.shape.sails, Wind.favor(wind, data.yaw))
+			var seat := Raft.transform_at(data.position, data.yaw) * data.shape.seat
+			game.receive_player_joined({"id": 43, "nickname": "Léa", "state": [43, seat, data.yaw, -0.05, Blocks.AIR, raft.raft_id, data.shape.seat]})
+			_sailing = true
+			_hold_helm(server.vehicles, 43, Vector2(1.0, 0.0))
+			await _settle(RAFT_SHOTS_SAIL_FRAMES)
+			await _raft_shot(side[0], raft, Vector3(8.5, 3.4, -5.5), Vector3(0.0, 2.2, 0.0), RAFT_SHOTS_TIME)
+			_sailing = false
+			await _settle(2)
+			game.receive_player_left(43)
+		data.driver_peer = 0
+		data.max_speed = WS.RAFT_SPEED
+	if _wants(["11a6_carte_radeau"]):
+		game.receive_vehicle_placed([RAFT_SHOTS_FAR, raft.global_position + RAFT_SHOTS_OTHER, 1.1, 0, 1, 0],
+			{"kind": VehicleSave.KIND_RAFT, "owner_name": "Léa"})
+		game.hud.set_map_visible(true)
+		while not game.hud.map_view.is_ready():
+			await process_frame
+		await _settle(10)
+		await _shot_ui("11a6_carte_radeau")
+		game.hud.set_map_visible(false)
+
+
+## Capture `shot_name` prise de `eye` vers `at`, dans le repère du radeau.
+func _raft_shot(shot_name: String, raft: Raft, eye: Vector3, at: Vector3, t := RAFT_SHOTS_TIME) -> void:
+	if not _wants([shot_name]):
+		return
+	var player: Player = _game.local_player
+	_aim(_game.server, player, raft.global_transform * eye, raft.global_transform * at)
+	await _settle(SKY_SETTLE_FRAMES)
+	await _shot(shot_name, t)
 
 
 

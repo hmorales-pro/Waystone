@@ -307,6 +307,10 @@ func _test_raft_sail_play() -> void:
 	await t._frames(20)
 	t.check(player.driving_raft == raft and hud.wind_vane.visible and hud.wind_vane.text().begins_with("vent ") and hud.wind_vane.text().ends_with(Wind.BEHIND),
 		"à la barre : « %s »" % hud.wind_vane.text())
+	var said := Rect2(hud.wind_vane.global_position, hud.wind_vane.get_combined_minimum_size())
+	var above := hud.top_left.get_children().filter(func(l: Control) -> bool: return l.visible and l.global_position.y > said.position.y)
+	t.check(not said.intersects(Rect2(hud._hint.global_position, hud._hint.get_combined_minimum_size())) and above.is_empty(),
+		"dit sous la piste, à l'écart de l'aide de la barre (%s)" % said)
 	var slack: float = raft._sail_state[0]
 	Input.action_press("move_forward")
 	for i in 200:

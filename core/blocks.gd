@@ -205,11 +205,11 @@ const DEFS := [
 			Color("cfe6d2"), Color("8f9296")]}},
 	# Blocs du jalon 11 (ces motifs servent aux icônes et aux cubes ; l'allure
 	# peinte les dessine autrement, OuvrageMesh). Toile écrue : trois laizes
-	# cousues, une bande de renfort et ses bouts de corde. À bord, ce cube est le
+	# cousues, sa bande rouge et des bouts de corde. À bord, ce cube est le
 	# pied du mât ; la voile se dresse au-dessus (VoileMesh).
-	{"key": "sail", "name": "Voile", "color": Color("ebe2cb"), "solid": true, "transparent": false,
+	{"key": "sail", "name": "Voile", "color": Color("f0e0b8"), "solid": true, "transparent": false,
 		"look": "crafted", "aboard": ABOARD_ONLY, "sail": 1, "clear_above": 3,
-		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("5f7d8a")]}},
+		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("b8614a")]}},
 	# Lit de planches : le matelas de feuilles, la couverture prune qui
 	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
 	{"key": "bunk", "name": "Couchette", "color": Color("b98f5c"), "top_color": Color("86607a"), "frame": Color("5b3f27"),

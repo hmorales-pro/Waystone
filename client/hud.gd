@@ -254,6 +254,7 @@ func _ready() -> void:
 	_build_day_line()
 	_build_piste_line()
 	_build_keys_line()
+	_build_wind_line()
 	_build_dawn_card()
 	_build_text_card()
 	_build_body_ui()
@@ -598,8 +599,6 @@ func _build_day_line() -> void:
 	_day_label.name = "DayLabel"
 	_day_label.add_theme_color_override("font_color", Color(1, 1, 1, WS.DAY_LINE_ALPHA))
 	line.add_child(_day_label)
-	wind_vane = WindVane.new(_outlined_label(WS.PISTE_FONT_SIZE))
-	top_left.add_child(wind_vane)
 
 
 ## « [T] toutes les touches », sous la piste, tant que le joueur apprend.
@@ -612,6 +611,13 @@ func _build_keys_line() -> void:
 	label.text = "toutes les touches"
 	_keys_line.add_child(label)
 	top_left.add_child(_keys_line)
+
+
+## Le vent, sous tout le reste : plus haut, il pousserait la piste contre l'aide de la
+## barre, en haut de l'écran elle aussi à la troisième personne.
+func _build_wind_line() -> void:
+	wind_vane = WindVane.new(_outlined_label(WS.PISTE_FONT_SIZE))
+	top_left.add_child(wind_vane)
 
 
 func _build_dawn_card() -> void:

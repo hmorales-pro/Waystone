@@ -742,9 +742,11 @@ func _feux() -> void:
 	for i in sources.size():
 		var l := b._lights[i]
 		var id := sources[i].id
+		var feu := id == Blocks.CAMPFIRE
+		if i < b._halos.size():
+			b._halos[i].position.y = {Blocks.CAMPFIRE: -0.35, Blocks.LANTERN: -0.2}.get(id, 0.0) # la lueur, elle, reste sur la flamme
 		if id != Blocks.CAMPFIRE and id != Blocks.LANTERN:
 			continue
-		var feu := id == Blocks.CAMPFIRE
 		l.visible = part > 0.01
 		l.light_color = Color("ff9038") if feu else Color("ffb45c")
 		l.omni_range = 15.0 if feu else 9.0
