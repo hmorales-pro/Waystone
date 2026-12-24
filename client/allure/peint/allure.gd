@@ -43,6 +43,7 @@ const SOLEIL_NORD := 0.16
 const ARGILE := Color("938d80") # argile creusée ou posée
 const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre ses pierres
 const DERIVE_NUAGES := 0.0016 # rad par seconde
+const HEURE_APERCU := 0.42 # « Mon Passeur » : une matinée
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
@@ -553,6 +554,39 @@ static func vers_soleil(t: float) -> Vector3:
 	return d.normalized()
 
 
+## Les couleurs de l'heure `r` (heure_de), lues par toutes les matières.
+static func _poser(r: Array, brume_min: float) -> void:
+	var pose := func(nom: String, v: Vector3, a: float) -> void:
+		RenderingServer.global_shader_parameter_set(nom, Vector4(v.x, v.y, v.z, a))
+	pose.call("peint_ombre", r[2], 1.0)
+	pose.call("peint_rebond", r[3], 1.0)
+	pose.call("peint_brume", r[4], maxf(r[5], brume_min))
+	pose.call("peint_halo", r[6], r[7])
+	pose.call("peint_haut", r[8], 1.0)
+	pose.call("peint_bas", r[9], 1.0)
+
+
+## La lumière d'une matinée dans le pays : les couleurs que l'on choisit au menu sont
+## celles que l'on portera.
+func regler_apercu(env: Environment, soleil: DirectionalLight3D) -> void:
+	var r := heure_de(HEURE_APERCU)
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = 1.0
+	env.ambient_light_color = _couleur(r[2])
+	env.ambient_light_energy = 1.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.10
+	soleil.light_color = _couleur(r[0])
+	soleil.light_energy = r[1]
+	soleil.light_specular = 0.0
+	_poser(r, 0.0)
+
+
+func habiller_apercu(passeur: Passeur) -> void:
+	_prendre_pinceau()
+	_tailleur().suivre(passeur, passeur._parts, true)
+
+
 func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 	var r := heure_de(ciel.time)
 	var jour := ciel.sun.visible
@@ -580,14 +614,7 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 		ciel.moon.directional_shadow_max_distance = ciel.sun.directional_shadow_max_distance
 		ciel.moon.directional_shadow_split_1 = ciel.sun.directional_shadow_split_1
 		ciel.moon.directional_shadow_fade_start = ciel.sun.directional_shadow_fade_start
-	var pose := func(nom: String, v: Vector3, a: float) -> void:
-		RenderingServer.global_shader_parameter_set(nom, Vector4(v.x, v.y, v.z, a))
-	pose.call("peint_ombre", r[2], 1.0)
-	pose.call("peint_rebond", r[3], 1.0)
-	pose.call("peint_brume", r[4], maxf(r[5], env.fog_density if env.fog_density > WS.FOG_DENSITY * 1.2 else 0.0))
-	pose.call("peint_halo", r[6], r[7])
-	pose.call("peint_haut", r[8], 1.0)
-	pose.call("peint_bas", r[9], 1.0)
+	_poser(r, env.fog_density if env.fog_density > WS.FOG_DENSITY * 1.2 else 0.0)
 	var c: ShaderMaterial = env.sky.sky_material
 	c.set_shader_parameter("nuage_clair", _couleur(r[10]))
 	c.set_shader_parameter("nuage_ombre", _couleur(r[11]))
@@ -896,14 +923,19 @@ func _habiller_bete(v: AnimalView) -> void:
 	_habit.suivre(v, pieces, false, v.def)
 
 
-## Le Passeur et les bêtes prennent la matière peinte et leurs formes rondes.
-func _figures() -> void:
-	if _jeu == null or not is_instance_valid(_jeu):
-		return
+func _tailleur() -> RefCounted:
 	if _habit == null:
 		_habit = Habit.new()
 		_habit.matiere = peinte("figure", "figure")
 		_habit.etoffe = peinte("etoffe", "etoffe")
+	return _habit
+
+
+## Le Passeur et les bêtes prennent la matière peinte et leurs formes rondes.
+func _figures() -> void:
+	if _jeu == null or not is_instance_valid(_jeu):
+		return
+	_tailleur()
 	for id: int in _jeu.remote_players:
 		var a: Passeur = _jeu.remote_players[id].avatar
 		_habit.suivre(a, a._parts, true)

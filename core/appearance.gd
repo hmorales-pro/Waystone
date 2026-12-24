@@ -152,9 +152,29 @@ static func random_contrasted(rng: RandomNumberGenerator) -> Dictionary:
 	return out
 
 
-## Vrai si l'écharpe de l'apparence `a` (valide) se détache de son manteau.
+## Vrai si l'écharpe de l'apparence `a` (valide) se voit sur son manteau. Plus large
+## que `contrasts`, qui choisit des paires sûres : une écharpe rouille sur un manteau
+## ocre n'en est pas une, elle se voit pourtant très bien.
 static func scarf_visible(a: Dictionary) -> bool:
-	return contrasts(WS.AVATAR_PALETTE[a["coat"]], WS.AVATAR_PALETTE[a["scarf"]])
+	var coat: Color = WS.AVATAR_PALETTE[a["coat"]]
+	var scarf: Color = WS.AVATAR_PALETTE[a["scarf"]]
+	return contrasts(coat, scarf) or color_distance(coat, scarf) >= WS.AVATAR_SCARF_DISTANCE
+
+
+## Écart entre deux couleurs tel que l'œil le voit (distance dans OKLab : 0 pour deux
+## couleurs égales, 1 du noir au blanc).
+static func color_distance(a: Color, b: Color) -> float:
+	return _oklab(a).distance_to(_oklab(b))
+
+
+static func _oklab(c: Color) -> Vector3:
+	var k := c.srgb_to_linear()
+	var l := pow(0.4122214708 * k.r + 0.5363325363 * k.g + 0.0514459929 * k.b, 1.0 / 3.0)
+	var m := pow(0.2119034982 * k.r + 0.6806995451 * k.g + 0.1073969566 * k.b, 1.0 / 3.0)
+	var s := pow(0.0883024619 * k.r + 0.2817188376 * k.g + 0.6299787005 * k.b, 1.0 / 3.0)
+	return Vector3(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+		1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+		0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
 
 
 ## Couleurs de l'apparence (déjà valide) : {skin, hair, coat, scarf, trousers}.

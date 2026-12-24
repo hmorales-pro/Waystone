@@ -11,7 +11,10 @@ extends Control
 ##
 ## - Aperçu 3D : un vrai Passeur dans un SubViewport qui a son propre monde
 ##   (lumière, environnement, sol), qui tourne lentement ; glisser pour le
-##   tourner. Rendu seulement quand le panneau est ouvert.
+##   tourner. Rendu seulement quand le panneau est ouvert. L'allure du jeu
+##   l'habille et l'éclaire (Allure.habiller_apercu, regler_apercu) : ce que
+##   l'on choisit est ce que l'on portera.
+## - Au clavier : les flèches vont d'un choix à l'autre, Entrée le prend.
 ## - Chaque pastille a son nom (survol), et le choix courant est écrit à
 ##   droite de sa ligne : on ne choisit jamais par la couleur seule.
 ## - Conseil, sans blocage, si l'écharpe se voit peu sur le manteau
@@ -69,6 +72,8 @@ var nickname := ""
 var _viewport: SubViewport
 var _turntable: Node3D
 var _passeur: Passeur
+var _env: Environment
+var _sun: DirectionalLight3D
 var _yaw := START_YAW
 var _dragging := false
 var _choice_names := {} # clé d'apparence -> Label
@@ -140,12 +145,12 @@ func _build_preview() -> Control:
 	_viewport.own_world_3d = true
 	_viewport.size = PREVIEW_SIZE
 	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_viewport.transparent_bg = true # le ciel est peint derrière
 	container.add_child(_viewport)
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = UiStyle.SKY_TOP
+	_env = env
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color.WHITE
+	env.ambient_light_color = UiStyle.CREAM
 	env.ambient_light_energy = AMBIENT_ENERGY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var world_env := WorldEnvironment.new()
@@ -155,6 +160,7 @@ func _build_preview() -> Control:
 	sun.rotation = SUN_ROTATION
 	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
+	_sun = sun
 	_viewport.add_child(sun)
 	var ground := MeshInstance3D.new()
 	var disc := CylinderMesh.new()
@@ -178,6 +184,10 @@ func _build_preview() -> Control:
 	var frame := PanelContainer.new()
 	frame.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.SKY_TOP, UiStyle.CARD_RADIUS))
 	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	var sky := TextureRect.new()
+	sky.texture = UiStyle.wash(UiStyle.SKY_TOP, UiStyle.SKY_BOTTOM)
+	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	frame.add_child(sky)
 	frame.add_child(container)
 	return frame
 
@@ -197,7 +207,6 @@ func _build_row(key: String, title: String) -> Control:
 		var b := Button.new()
 		b.name = choice.validate_node_name()
 		b.tooltip_text = Appearance.name_of(choice)
-		b.focus_mode = Control.FOCUS_NONE
 		b.theme_type_variation = UiStyle.CHOICE_BUTTON
 		if key in SHORT_ROWS:
 			b.text = str(WS.SOUVENIR_LABELS.get(choice, Appearance.name_of(choice)))
@@ -238,7 +247,10 @@ func open(a: Dictionary, p_nickname: String, owned: Array = []) -> void:
 	_yaw = START_YAW
 	visible = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if VisualSettings.relief():
+		VisualSettings.allure().regler_apercu(_env, _sun)
 	_refresh()
+	(_choice_buttons["build"][appearance["build"]] as Button).grab_focus(true)
 
 
 func _close(validated: bool) -> void:
@@ -325,6 +337,7 @@ func _refresh() -> void:
 func _style_choice(key: String, choice: String, b: Button, selected: bool) -> void:
 	if key == "souvenir":
 		b.disabled = not can_wear(choice)
+		b.focus_mode = Control.FOCUS_NONE if b.disabled else Control.FOCUS_ALL
 		b.tooltip_text = Appearance.name_of(choice) if can_wear(choice) else NOT_BROUGHT_BACK % [
 			Appearance.name_of(choice), CarnetContent.name_of(Journal.CONTREES, Souvenirs.region_of(choice))]
 	if key in WORD_ROWS:
@@ -332,8 +345,9 @@ func _style_choice(key: String, choice: String, b: Button, selected: bool) -> vo
 		return
 	# Appearance.colors_of a les mêmes clés : skin, hair, coat, scarf, trousers.
 	var color: Color = Appearance.colors_of(_with(key, choice))[key]
-	for state: String in ["normal", "hover", "pressed", "focus"]:
+	for state: String in ["normal", "hover", "pressed"]:
 		b.add_theme_stylebox_override(state, UiStyle.swatch(color, SWATCH, selected, state == "hover"))
+	b.add_theme_stylebox_override("focus", UiStyle.swatch_focus(SWATCH))
 
 
 ## L'apparence en cours avec `choice` pour la clé `key` (couleur d'une pastille).
@@ -361,6 +375,8 @@ func _process(delta: float) -> void:
 		_yaw += TURN_SPEED * delta
 	_turntable.rotation.y = _yaw
 	_passeur.update_motion(delta, {})
+	if VisualSettings.relief():
+		VisualSettings.allure().habiller_apercu(_passeur)
 
 
 func _on_preview_input(event: InputEvent) -> void:

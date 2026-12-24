@@ -1,8 +1,11 @@
 extends Control
 ## Menu principal, posé sur un paysage du jeu. L'essentiel d'abord : un clic
 ## reprend le dernier monde joué (ou en commence un). Le reste est à une page
-## de là, dans la même feuille : un autre monde (ceux qui existent, nom et seed
+## de là, dans la même feuille : un autre monde (ceux qui existent, nom et graine
 ## d'un nouveau), jouer à plusieurs (héberger, rejoindre une adresse).
+## Un seul monde est choisi (`_world`), et c'est lui que les deux pages ouvrent :
+## sa fiche (règles d'un monde neuf, choix des forces) et le pseudo suivent la page
+## montrée, pour qu'aucun bouton n'engage ce qu'on n'a pas sous les yeux.
 ## Règles d'un nouveau monde (Balade ou Voyage, choisies à la création, puis
 ## fixes) ; « Mon Passeur… » (jalon 8) : l'apparence de son Passeur, gardée dans
 ## le profil local.
@@ -34,6 +37,11 @@ const SUBTITLE_SIZE := 21
 ## Mondes montrés sans défiler, hauteur d'une ligne.
 const WORLDS_SHOWN := 4
 const WORLD_ROW_HEIGHT := 40.0
+## Titre de l'hôte, sans et avec les règles d'un monde neuf à choisir dessous.
+const HOST_TITLE := "Chez toi"
+const HOST_TITLE_NEW := "Chez toi, règles choisies pour de bon"
+## Hauteur de la feuille dans la plus petite fenêtre (elle défile).
+const SHEET_MIN := 160.0
 
 @onready var nickname_edit: LineEdit = %Nickname
 @onready var world_name_edit: LineEdit = %WorldName
@@ -51,6 +59,10 @@ var appearance_panel: AppearancePanel
 ## La page des touches, par-dessus le menu.
 var keys_panel: KeysPanel
 var _connecting := false
+## Le monde choisi, et la page d'où l'on est allé en chercher un autre.
+var _world := ""
+var _worlds_for: Control
+var _world_before := ""
 ## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
 ## par un monde existant, dont le choix montre alors les règles).
 var _chosen_rules: String = WS.RULES_DEFAULT
@@ -63,11 +75,13 @@ func _ready() -> void:
 	_dress()
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
-	var worlds := WorldSave.known_worlds()
-	world_name_edit.text = worlds[0] if not worlds.is_empty() else WS.DEFAULT_WORLD_NAME
+	_worlds_for = %HomePage
+	_world = last_world(WorldSave.known_worlds())
+	if _world.is_empty():
+		_world = _fresh_name()
 	address_edit.text = Session.address
-	world_name_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
-	seed_edit.text_changed.connect(func(_t: String) -> void: _refresh_status())
+	for field: LineEdit in [world_name_edit, seed_edit]:
+		field.text_changed.connect(func(_t: String) -> void: _choose_new())
 	var group := ButtonGroup.new()
 	balade_choice.button_group = group
 	voyage_choice.button_group = group
@@ -97,12 +111,14 @@ func _ready() -> void:
 	%JoinButton.pressed.connect(_on_join)
 	%QuitButton.pressed.connect(func() -> void: get_tree().quit())
 	%WorldsButton.pressed.connect(_open_worlds)
+	%HostWorldsButton.pressed.connect(_open_worlds)
 	%TogetherButton.pressed.connect(func() -> void: show_page(%TogetherPage))
-	for back: Button in [%WorldsBack, %TogetherBack, %ChooseButton]:
-		back.pressed.connect(func() -> void: show_page(%HomePage))
+	%TogetherBack.pressed.connect(func() -> void: show_page(%HomePage))
+	%WorldsBack.pressed.connect(_leave_worlds)
+	%ChooseButton.pressed.connect(_take_new)
 	# Entrée dans un champ fait ce que dit le bouton d'à côté.
 	for field: LineEdit in [world_name_edit, seed_edit]:
-		field.text_submitted.connect(func(_t: String) -> void: show_page(%HomePage))
+		field.text_submitted.connect(func(_t: String) -> void: _take_new())
 	address_edit.text_submitted.connect(func(_t: String) -> void:
 		if not %JoinButton.disabled:
 			_on_join())
@@ -111,11 +127,16 @@ func _ready() -> void:
 	add_child(appearance_panel)
 	%PasseurButton.pressed.connect(open_appearance)
 	appearance_panel.closed.connect(func(validated: bool) -> void:
+		%PasseurButton.grab_focus(true)
 		if validated:
 			_say("Ton Passeur est prêt : on le verra ainsi dans tous les mondes."))
 	keys_panel = KeysPanel.new()
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
+	keys_panel.closed.connect(func() -> void: %KeysButton.grab_focus(true))
+	# Sous un panneau, le menu ne prend plus le clavier.
+	for panel: Control in [appearance_panel, keys_panel]:
+		panel.visibility_changed.connect(_keep_keyboard)
 	var balade: Label = %BaladeCard.get_node("Box/Description")
 	balade.text = KeyLabels.fill(balade.text)
 	%KeysButton.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
@@ -141,16 +162,29 @@ func _dress() -> void:
 	if ResourceLoader.exists(LANDSCAPE):
 		%Landscape.texture = load(LANDSCAPE)
 	else:
-		var sea := GradientTexture2D.new()
-		sea.gradient = Gradient.new()
-		sea.gradient.set_color(0, UiStyle.SEA_TOP)
-		sea.gradient.set_color(1, UiStyle.SEA_BOTTOM)
-		sea.fill_to = Vector2(0.0, 1.0)
-		%Landscape.texture = sea
+		%Landscape.texture = UiStyle.wash(UiStyle.SEA_TOP, UiStyle.SEA_BOTTOM)
 	%Card.custom_minimum_size.x = CARD_WIDTH
 	%Subtitle.add_theme_font_size_override("font_size", SUBTITLE_SIZE)
 	resized.connect(_fit)
+	%Pages.minimum_size_changed.connect(_fit_sheet, CONNECT_DEFERRED)
 	_fit()
+
+
+## La feuille ne dépasse jamais de la fenêtre : trop haute, elle défile.
+func _fit_sheet() -> void:
+	var above := 0.0
+	for c: Control in [%Title, %Subtitle]:
+		if not c.visible:
+			continue
+		above += c.get_combined_minimum_size().y + %Column.get_theme_constant("separation")
+	var paper := (%Card.get_theme_stylebox("panel") as StyleBox).get_minimum_size().y
+	%Sheet.custom_minimum_size.y = minf(%Pages.get_combined_minimum_size().y, maxf(size.y - 2.0 * TOP_MARGIN - above - paper, SHEET_MIN))
+
+
+func _keep_keyboard() -> void:
+	var covered := appearance_panel.visible or keys_panel.visible
+	for c: Control in [%Margin, %Corner]:
+		c.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if covered else Control.FOCUS_BEHAVIOR_INHERITED
 
 
 func _fit() -> void:
@@ -162,23 +196,61 @@ func _fit() -> void:
 	%Corner.offset_bottom = -CORNER_MARGIN
 	%Corner.offset_left = %Corner.offset_right
 	%Corner.offset_top = %Corner.offset_bottom
+	_fit_sheet()
 
 
 ## Montre une page de la feuille (%HomePage, %WorldsPage, %TogetherPage) et y
-## met le clavier. La ligne qui dit quel monde s'ouvre (et ce qui n'a pas
-## marché) suit : en tête, ou sous les champs du nom et de la seed.
+## met le clavier. Ce qu'elle engage la suit : la ligne qui dit quel monde s'ouvre
+## (et ce qui n'a pas marché), la fiche de ce monde, au-dessus du bouton qui
+## l'ouvre, et le pseudo.
 func show_page(page: Control) -> void:
 	for p: Control in [%HomePage, %WorldsPage, %TogetherPage]:
 		p.visible = p == page
-	if status_label.get_parent() != page:
-		status_label.reparent(page, false)
-	page.move_child(status_label, %WorldRow.get_index() + 1 if page == %WorldsPage else 0)
+	_bring(status_label, page, %WorldRow if page == %WorldsPage else null)
+	var opens: Control = {%HomePage: %SoloButton, %TogetherPage: %HostRow}.get(page)
+	if opens != null:
+		_bring(%WorldSheet, page, opens, 0)
+		_bring(%NicknameRow, page, %Separator2 if page == %TogetherPage else page.get_child(-1))
+	%Subtitle.visible = page == %HomePage
+	_shorten()
+	%Sheet.scroll_vertical = 0
 	var first: Control = {%HomePage: %SoloButton, %WorldsPage: world_name_edit, %TogetherPage: %HostButton}[page]
+	# Un choix fait une fois pour toutes ne se règle pas d'une touche en passant.
+	if opens != null and body_choice.visible:
+		first = keep_body_choice
 	first.grab_focus(true)
 
 
-## Les mondes qui existent, le dernier joué d'abord : un clic en ouvre un.
+## « À plusieurs » porte aussi le monde et le pseudo : ce que ses boutons disent déjà
+## s'y tait, pour que tout y tienne sans défiler.
+func _shorten() -> void:
+	var together: bool = %TogetherPage.visible
+	status_label.visible = not status_label.text.is_empty() and (not together or status_label.theme_type_variation == UiStyle.NEWS_LABEL)
+	%RulesLabel.visible = not together
+	%HostLabel.text = HOST_TITLE_NEW if %RulesBox.visible else HOST_TITLE
+
+
+## Met `c` dans la page `page`, juste avant ou après (`after`) `beside` ; en tête si
+## `beside` est null.
+func _bring(c: Control, page: Control, beside: Control, after := 1) -> void:
+	if c.get_parent() != page:
+		c.reparent(page, false)
+	if beside == c:
+		return
+	var at := 0 if beside == null else beside.get_index() + after
+	page.move_child(c, at - 1 if beside != null and c.get_index() < beside.get_index() else at)
+
+
+## Les mondes qui existent, le dernier joué d'abord : un clic en ouvre un, ou le
+## choisit pour l'ouvrir aux autres. Dessous, de quoi en commencer un.
 func _open_worlds() -> void:
+	_worlds_for = %TogetherPage if %TogetherPage.visible else %HomePage
+	_world_before = _world
+	%WorldsLabel.text = "Lequel ouvrir aux autres ?" if _worlds_for == %TogetherPage else "Mes mondes"
+	world_name_edit.text = ""
+	world_name_edit.placeholder_text = _fresh_name()
+	seed_edit.text = ""
+	_say("", false)
 	for c in %WorldList.get_children():
 		%WorldList.remove_child(c)
 		c.queue_free()
@@ -200,15 +272,54 @@ func _open_worlds() -> void:
 	show_page(%WorldsPage)
 
 
-## Reprend le monde `w` ; s'il reste un choix à faire (les forces), la première
-## page le montre d'abord.
+## Prend le monde `w`. Pour jouer seul, il s'ouvre ; pour jouer à plusieurs, ou
+## s'il reste un choix à faire (les forces), la page qui l'ouvre le montre d'abord.
 func open_world(w: String) -> void:
-	world_name_edit.text = w
+	_world = w
 	_refresh_status()
-	if body_choice.visible:
-		show_page(%HomePage)
+	if body_choice.visible or _worlds_for == %TogetherPage:
+		show_page(_worlds_for)
 	else:
 		_on_solo()
+
+
+## Le monde neuf que décrivent les champs (sans nom : celui qu'ils proposent).
+func _choose_new() -> void:
+	var typed := world_name_edit.text.strip_edges().validate_filename()
+	_world = typed if not typed.is_empty() else _fresh_name()
+	_refresh_status()
+
+
+func _take_new() -> void:
+	_choose_new()
+	show_page(_worlds_for)
+
+
+## Sans en avoir pris un autre : le monde d'avant reste choisi.
+func _leave_worlds() -> void:
+	_world = _world_before
+	seed_edit.text = ""
+	_refresh_status()
+	show_page(_worlds_for)
+
+
+## Un nom qui n'est pas encore pris.
+static func _fresh_name() -> String:
+	var n := WS.DEFAULT_WORLD_NAME
+	var i := 2
+	while WorldSave.exists(n):
+		n = "%s %d" % [WS.DEFAULT_WORLD_NAME, i]
+		i += 1
+	return n
+
+
+## Le monde à reprendre parmi `worlds` (le dernier joué d'abord) : pas un monde
+## d'essai (VeinTrial), qui reste dans la liste. "" s'il n'y en a pas.
+static func last_world(worlds: PackedStringArray) -> String:
+	for w in worlds:
+		if not VeinTrial.is_trial(w):
+			return w
+	return ""
 
 
 ## « Mon Passeur… » : le panneau s'ouvre sur l'apparence du profil (ou
@@ -230,7 +341,10 @@ func open_keys() -> void:
 ## Échap revient à la première page, même depuis un champ (qui la garderait).
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause") and not %HomePage.visible and not appearance_panel.visible and not keys_panel.visible:
-		show_page(%HomePage)
+		if %WorldsPage.visible:
+			_leave_worlds()
+		else:
+			show_page(%HomePage)
 		get_viewport().set_input_as_handled()
 
 
@@ -240,11 +354,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_keys") and not appearance_panel.visible:
 		open_keys()
 		get_viewport().set_input_as_handled()
-
-
-func _world_name() -> String:
-	var n := world_name_edit.text.strip_edges().validate_filename()
-	return n if not n.is_empty() else WS.DEFAULT_WORLD_NAME
 
 
 ## Préréglage des règles choisi pour un nouveau monde.
@@ -294,22 +403,22 @@ func _style_cards() -> void:
 ## Quel monde s'ouvre et avec quelles règles : une ligne discrète, sauf s'il ne
 ## peut pas l'être ou s'il vient d'une autre version.
 func _refresh_status() -> void:
-	var existing := WorldSave.exists(_world_name())
-	body_choice.visible = existing and WorldSave.body_choice_due(_world_name())
-	%SoloButton.text = "Continuer « %s »" % _world_name() if existing else "Commencer"
-	%HostButton.text = "Héberger « %s »" % _world_name()
+	var existing := WorldSave.exists(_world)
+	body_choice.visible = existing and WorldSave.body_choice_due(_world)
+	%SoloButton.text = "Continuer « %s »" % _world if existing else "Commencer"
+	%HostButton.text = "Héberger « %s »" % _world
 	if not existing:
 		_set_rules_choice(false)
 		var chosen_seed := seed_edit.text.strip_edges()
-		_say("Nouveau monde « %s », seed %s." \
-			% [_world_name(), "« %s »" % chosen_seed if not chosen_seed.is_empty() else "aléatoire"], false)
+		_say("Nouveau monde « %s », %s." \
+			% [_world, "de la graine « %s »" % chosen_seed if not chosen_seed.is_empty() else "tiré au hasard"], false)
 		return
-	var stored := WorldSave.stored_rules(_world_name())
+	var stored := WorldSave.stored_rules(_world)
 	_set_rules_choice(true, stored)
-	var text := "Le monde « %s » existe, mais son fichier world.json est illisible : il ne pourra pas être ouvert (règles inconnues)." % _world_name()
+	var text := "« %s » ne peut pas s'ouvrir : son fichier world.json est illisible (règles inconnues)." % _world
 	if stored != null:
-		text = "Le monde « %s » existe : il sera repris (règles : %s, %s)." % [_world_name(), stored.display_name(), stored.summary()]
-	var v := WorldSave.stored_worldgen_version(_world_name())
+		text = "« %s » t'attend là où tu l'as laissé. %s : %s." % [_world, stored.display_name(), stored.summary()]
+	var v := WorldSave.stored_worldgen_version(_world)
 	var notice := WorldSave.version_notice(v) if v >= 0 else ""
 	_say(text + ("\n" + notice if not notice.is_empty() else ""), stored == null or not notice.is_empty())
 
@@ -319,6 +428,7 @@ func _refresh_status() -> void:
 func _say(text: String, news := true) -> void:
 	status_label.text = text
 	status_label.theme_type_variation = UiStyle.NEWS_LABEL if news else UiStyle.NOTE_LABEL
+	_shorten()
 
 
 func _set_buttons_enabled(enabled: bool) -> void:
@@ -333,7 +443,6 @@ func _apply_nickname() -> bool:
 		return true
 	_say("Pseudo invalide : %d à %d caractères (lettres, chiffres, espaces, « - », « _ »)." \
 		% [WS.NICKNAME_MIN_LENGTH, WS.NICKNAME_MAX_LENGTH])
-	show_page(%HomePage)
 	nickname_edit.grab_focus()
 	return false
 
@@ -341,14 +450,14 @@ func _apply_nickname() -> bool:
 func _on_solo() -> void:
 	if not _apply_nickname():
 		return
-	Session.start_solo(_world_name(), SeedUtil.parse(seed_edit.text), selected_rules(), without_body())
+	Session.start_solo(_world, SeedUtil.parse(seed_edit.text), selected_rules(), without_body())
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _on_host() -> void:
 	if not _apply_nickname():
 		return
-	var err := Session.start_host(_world_name(), SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules(),
+	var err := Session.start_host(_world, SeedUtil.parse(seed_edit.text), WS.DEFAULT_PORT, selected_rules(),
 		without_body())
 	if err != OK:
 		_say("Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err])

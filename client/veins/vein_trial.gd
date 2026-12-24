@@ -18,6 +18,7 @@ extends Node
 const OPTION := "--essai-filon"
 const LOG_FILE := "user://essai_filon.txt"
 const WORLD_NAME := "Essai du filon %d"
+const WORLD_PREFIX := "Essai du filon "
 const NOTICE := "Monde d'essai. Tes recherches sont notées dans un fichier de cet ordinateur, et nulle part ailleurs."
 const REGIONS := {
 	"foret": Biomes.FOREST, "forêt": Biomes.FOREST, "plaine": Biomes.PLAINS, "marais": Biomes.MARSH,
@@ -52,6 +53,12 @@ static func option_of(args: PackedStringArray) -> Variant:
 		if arg.begins_with(OPTION + "="):
 			return arg.trim_prefix(OPTION + "=").strip_edges().to_lower()
 	return null
+
+
+## Vrai si `world_name` est un monde d'essai : le menu ne le propose pas à la place
+## du vrai monde du joueur.
+static func is_trial(world_name: String) -> bool:
+	return world_name.begins_with(WORLD_PREFIX) and world_name.trim_prefix(WORLD_PREFIX).is_valid_int()
 
 
 ## Prépare l'essai demandé au lancement (une seule fois : revenu au menu, on y

@@ -339,6 +339,17 @@ func force_vent() -> float:
 	return 0.45
 
 
+## « Mon Passeur », au menu : la lumière sous laquelle il se montre (`env` et
+## `soleil` ne servent qu'à lui, et aucune partie n'est en cours).
+func regler_apercu(_env: Environment, _soleil: DirectionalLight3D) -> void:
+	pass
+
+
+## « Mon Passeur » : à chaque image, l'habit que ce Passeur aura dans le pays.
+func habiller_apercu(_passeur: Passeur) -> void:
+	pass
+
+
 # --- Image et scène ----------------------------------------------------------------
 
 ## Nœud de post-traitement, enfant de la caméra (quad plein écran), ou null.
