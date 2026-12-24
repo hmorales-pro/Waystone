@@ -9,8 +9,7 @@ extends RefCounted
 ##
 ## Repère : le poing à l'origine ; le manche suit X (la tête vers +X, du côté
 ## du pouce), le coup part vers -Z, les flancs sont de part et d'autre de Y.
-## C'est celui de la main de PasseurMesh.first_person_parts, au décalage du
-## poing près (PasseurMesh.FP_GRIP_AT).
+## C'est celui de la main d'ArmMesh, au décalage du poing près (ArmMesh.GRIP_AT).
 
 ## Manche : bouts (x) et sections (demi-largeur le long de Z, demi-épaisseur le
 ## long de Y), du talon à la tête ; le talon, un peu évasé, retient la main.

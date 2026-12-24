@@ -113,6 +113,7 @@ vec3 pe_pointe(vec3 pied, float ton) {
 	return pied * vec3(1.30, 1.22, 1.05) + vec3(0.075, 0.055, 0.010) * (0.4 + ton);
 }
 
+// PE_SOLEIL : la matière dit quelle part du soleil elle reçoit (sun_share).
 void light() {
 	float nl = dot(NORMAL, LIGHT);
 	vec3 l = LIGHT_COLOR / PI;
@@ -125,6 +126,9 @@ void light() {
 #endif
 	l = mix(l, dot(l, vec3(0.30, 0.55, 0.15)) * vec3(1.12, 1.01, 0.62), vert * (LIGHT_IS_DIRECTIONAL ? 0.72 : 0.34));
 	if (LIGHT_IS_DIRECTIONAL) {
+#ifdef PE_SOLEIL
+		l *= sun_share(normalize((INV_VIEW_MATRIX * vec4(LIGHT, 0.0)).xyz));
+#endif
 		float t = nl + pe_touche;
 		// Là où l'ombre est tendre, sa limite aussi : une nappe, pas une tache.
 		float mol = max(tendre - 0.20, 0.0) * 0.8;

@@ -2088,7 +2088,7 @@ const HALO_STRENGTH := 0.7
 ## lu avec ses mipmaps (pas de scintillement des joints au loin).
 const STYLE_TILE_PX := 32
 ## Minerai (charbon) : pierres à facettes dessinées par le shader du terrain
-## (terrain.gdshaderinc) et, à l'identique, par les icônes (BlockIcons).
+## (terrain.gdshaderinc).
 ## Grille de ORE_STONE_GRID × ORE_STONE_GRID cellules par face ; part des cellules qui
 ## portent une pierre (au moins une par face) ; rayon des pierres (fraction de
 ## la cellule, min et max) ; côtés du polygone et leur irrégularité (angles
@@ -2117,15 +2117,13 @@ const ORE_STONE_LIGHT_DIR := Vector2(-0.6, 0.8)
 ## que les pierres se détachent même sur une face à l'ombre.
 const ORE_STONE_RIM := 0.07
 const ORE_STONE_RIM_COLOR := Color(0.8, 0.82, 0.86)
-## Icônes des blocs (barre, sac, recettes) en style mid-poly : petit cube vu
-## en perspective isométrique, peint avec l'atlas du style. Côté de l'image
-## (pixels), suréchantillonnage (bords lisses), teinte des trois faces visibles
-## (dessus, côté gauche, côté droit).
-const ICON_PX := 64
+## Icônes des blocs et des objets (barre, sac, recettes) : côté de l'image
+## (pixels ; deux fois la plus grande pastille, pour un écran Retina),
+## suréchantillonnage de celles des blocs (bords lisses).
+const ICON_PX := 96
 const ICON_SUPERSAMPLE := 2
-const ICON_SHADE_TOP := 1.0
-const ICON_SHADE_LEFT := 0.82
-const ICON_SHADE_RIGHT := 0.64
+## Matière d'un bloc tenue en main (MatterMesh) : triangles au plus.
+const MATTER_TRIANGLES_MAX := 560
 
 # --- Le Passeur : avatar des joueurs (jalon 7) -----------------------------------
 # Un corps mid-poly en pièces rigides (client/avatar/), sans squelette.
@@ -2204,8 +2202,8 @@ const AVATAR_DIG_TIME := 0.32
 const AVATAR_PLACE_TIME := 0.36
 const AVATAR_TEND_TIME := 0.9
 const AVATAR_EAT_TIME := 0.8
-## Côté (blocs) du bloc tenu en main.
-const AVATAR_HELD_SIZE := 0.13
+## Côté (blocs) de ce qu'il tient en main.
+const AVATAR_HELD_SIZE := 0.17
 ## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
 ## vitesse (blocs/s) qui les soulève à l'horizontale.
 const AVATAR_SCARF_STIFFNESS := 60.0
@@ -2421,18 +2419,19 @@ const FP_ARMS_SCALE := 0.15
 ## distance au bord droit, y : distance au haut, en hauteurs d'écran), à
 ## FP_VIEW_DEPTH blocs devant l'œil (taille réelle), et le bras garde la
 ## taille qu'il a avec la focale FP_VIEW_FOV (degrés, celle du jeu) quelle que
-## soit la focale. Il reste au-dessus de la barre de blocs (Hud.hotbar_rect) :
-## si l'écran est bas, le poignet remonte pour que le bras (qui descend au
-## plus de FP_VIEW_REACH_BELOW hauteurs d'écran sous le poignet, main sortie
-## comprise) reste au-dessus ; si l'écran est étroit et que la barre passe
-## sous le poignet, il remonte encore de FP_VIEW_BAR_SLOPE fois ce qu'elle
-## dépasse (la manche descend en biais vers la droite). Le bras ne va jamais
-## dans le tiers central de l'écran (FP_VIEW_MIN_X : sa limite gauche, part
-## de la largeur), ni au-dessus de FP_VIEW_HIGHEST (part de la hauteur depuis
-## le haut : fenêtre minuscule).
-const FP_VIEW_ANCHOR := Vector2(0.24, 0.68)
-const FP_VIEW_DEPTH := 0.7
+## soit la focale. À côté de la barre de blocs (Hud.hotbar_rect), il est tout
+## en bas ; si l'écran est étroit et que la barre arrive à moins de
+## FP_VIEW_REACH_LEFT (hauteurs d'écran) du poignet, il passe au-dessus d'elle :
+## le poignet remonte pour que le bras (qui descend au plus de
+## FP_VIEW_REACH_BELOW sous le poignet, main sortie comprise) la laisse voir,
+## et encore de FP_VIEW_BAR_SLOPE fois ce qu'elle dépasse (la manche descend en
+## biais vers la droite). Le bras ne va jamais dans le tiers central de l'écran
+## (FP_VIEW_MIN_X : sa limite gauche, part de la largeur), ni au-dessus de
+## FP_VIEW_HIGHEST (part de la hauteur depuis le haut : fenêtre minuscule).
+const FP_VIEW_ANCHOR := Vector2(0.235, 0.80)
+const FP_VIEW_DEPTH := 0.72
 const FP_VIEW_FOV := 80.0
+const FP_VIEW_REACH_LEFT := 0.16
 const FP_VIEW_REACH_BELOW := 0.21
 const FP_VIEW_BAR_SLOPE := 0.6
 const FP_VIEW_HIGHEST := 0.5
@@ -2449,11 +2448,11 @@ const FP_ARMS_SWITCH_TIME := 0.15
 ## que BLOCK_ACTION_REPEAT : clic maintenu, il ne quitte pas la main.
 const FP_TOOL_SWITCH_TIME := 0.1
 const FP_TOOL_LINGER := 0.35
-## Bras dessiné (manche et main), bloc tenu ou outil compris : triangles au plus.
-const ARMS_MAX_TRIANGLES := 400
+## Bras dessiné (manche et main) : triangles au plus, sans ce qu'il tient.
+const ARMS_MAX_TRIANGLES := 650
 ## Bras en vue subjective discret : au repos, bloc tenu, il couvre au plus
 ## cette part de l'écran (pixels, écran 16:9, focale du jeu, toutes carrures).
-const FP_ARMS_MAX_SCREEN_SHARE := 0.03
+const FP_ARMS_MAX_SCREEN_SHARE := 0.022
 ## Lumière du bras en vue subjective : il ne reçoit pas les ombres (collé à
 ## l'œil, il serait dans celle de la tête du Passeur), il les imite. Si un
 ## bloc cache le soleil à l'œil (rayon vers le soleil d'au plus

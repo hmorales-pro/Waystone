@@ -54,6 +54,9 @@ const CRAFT_BENCH_MAX_MS := 5.0
 ## confondent à l'œil (le sable et la lanterne : 0,08 ; les planches et les
 ## briques, que l'on distingue : 0,10).
 const SWATCH_CLOSE_GAP := 0.09
+## Ressemblance (BlockIcons.likeness) à partir de laquelle deux icônes se
+## prennent l'une pour l'autre sans la couleur.
+const ICON_LIKENESS_MAX := 0.6
 ## Priorité de traitement du nœud qui suit les _process de l'image (_after_process_probe).
 const AFTER_PROCESS_PRIORITY := 1000000
 ## Corps du Passeur (jalon 10) : monde Voyage des tests en partie ; traces de
@@ -307,7 +310,9 @@ func _run() -> void:
 	_test("carte : image du relief", _test_map_image)
 	_test("style mid-poly : matériaux et paramètres des tuiles", _test_midpoly_materials)
 	_test("style mid-poly : apparences des blocs, atlas du style sans grain", _test_block_looks)
-	_test("style mid-poly : pierres de minerai lisibles, icônes des blocs", _test_ore_stones_and_icons)
+	_test("style mid-poly : pierres de minerai lisibles", _test_ore_stones)
+	_test("matière d'un bloc en main : une forme par réglage, neutre sans réglage", _test_matter_forms)
+	_test("icônes des blocs : la même matière, reconnaissable sans la couleur", _test_block_icons)
 	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
 	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
 	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
@@ -10166,14 +10171,10 @@ func _test_quality_presets() -> void:
 	check(not d["quality_explicit"] and b["quality_explicit"] and not u["quality_explicit"],
 		"--qualite= donné : réglage explicite (valeur inconnue : non)")
 	# Style blocs sans --qualite= : l'ancien aspect (ombres du soleil de
-	# scenes/game.tscn, sur 120 blocs ; pastilles d'avant le jalon 7).
+	# scenes/game.tscn, sur 120 blocs).
 	check(VisualSettings.shadows_from_quality(true, false) and VisualSettings.shadows_from_quality(false, true)
 		and not VisualSettings.shadows_from_quality(false, false), "style blocs : ombres du réglage seulement si --qualite= est donné")
 	check(is_equal_approx(_scene_sun_shadow_distance(), 120.0), "style blocs : ombre du soleil sur 120 blocs par défaut")
-	check(Hud.slot_swatch_size(false) == Vector2(32, 24) and BagPanel.swatch_size(false) == Vector2(32, 24)
-		and BagPanel.recipe_swatch_size(false) == Vector2(24, 24), "style blocs : pastilles aux anciennes tailles")
-	check(Hud.slot_swatch_size(true) == Hud.SLOT_SWATCH_SIZE and BagPanel.swatch_size(true) == BagPanel.SWATCH_SIZE
-		and BagPanel.recipe_swatch_size(true) == BagPanel.RECIPE_SWATCH_SIZE, "mid-poly : pastilles carrées")
 	var launched := VisualSettings.parse_args(OS.get_cmdline_user_args())
 	check(VisualSettings.quality() == launched["quality"] and VisualSettings.midpoly() == launched["midpoly"],
 		"réglage du lancement (%s, %s)" % [VisualSettings.quality(), "mid-poly" if VisualSettings.midpoly() else "blocs"])
@@ -10259,30 +10260,28 @@ func _test_avatar_mesh() -> void:
 	for joint: String in PasseurMesh.LAYOUT:
 		attached = attached and (joint in joints or joint.begins_with("tail_"))
 	check(attached, "chaque pièce suit un pivot (pas de peau, pas de squelette)")
-	# Bloc tenu : petit, et de la bonne couleur pour chaque bloc posable.
-	var held := PasseurMesh.held_mesh(Blocks.PLANKS)
-	check(held != null and PasseurMesh.mesh_triangles(held) == PasseurMesh.HELD_TRIANGLES, "bloc tenu : un petit cube")
-	check(held.get_aabb().size.x <= WS.AVATAR_HELD_SIZE + 0.001, "bloc tenu : petit (%s)" % held.get_aabb().size)
-	check(held.surface_get_material(0) != null and PasseurMesh.held_mesh(Blocks.LANTERN).surface_get_material(0) != null,
-		"bloc tenu : avec un matériau (couleurs du bloc, lueur de la lanterne)")
+	var matter := PasseurMesh.mesh_triangles(MatterMesh.mesh(Blocks.PLANKS))
 	# Un Passeur monté : triangles affichés selon la version, bloc en main.
 	var p := Passeur.new()
 	p.setup(base)
 	root.add_child(p)
-	# Rame (à la barre) et bloc tenu ne s'affichent jamais ensemble : le
-	# budget compte les deux (pire cas), l'affichage au repos ni l'un ni l'autre.
+	# La rame (à la barre) est comptée dans le budget, pas affichée au repos.
 	var oar_near := PasseurMesh.mesh_triangles(PasseurMesh.parts(base, false)["oar"])
 	var oar_far := PasseurMesh.mesh_triangles(PasseurMesh.parts(base, true)["oar"])
 	var near_shown := p.triangle_count()
-	check(near_shown == PasseurMesh.triangle_count(base, false) - oar_near - PasseurMesh.HELD_TRIANGLES,
+	check(near_shown == PasseurMesh.triangle_count(base, false) - oar_near,
 		"affiché de près : %d triangles" % near_shown)
 	p.set_far(true)
-	check(p.triangle_count() == PasseurMesh.triangle_count(base, true) - oar_far - PasseurMesh.HELD_TRIANGLES,
+	check(p.triangle_count() == PasseurMesh.triangle_count(base, true) - oar_far,
 		"affiché au loin : %d triangles" % p.triangle_count())
 	p.set_far(false)
 	p.set_held(Blocks.PLANKS)
 	p.update_motion(0.016, {})
-	check(p.triangle_count() == near_shown + PasseurMesh.HELD_TRIANGLES, "le bloc tenu s'affiche")
+	check(p.triangle_count() == near_shown + matter and p._held.mesh == MatterMesh.mesh(Blocks.PLANKS)
+		and is_equal_approx(p._held.scale.x, WS.AVATAR_HELD_SIZE), "ce qu'il tient s'affiche, petit")
+	for i in 30:
+		p.update_motion(0.05, {})
+	check(p._held.global_basis.y.normalized().y > 0.9, "et reste droit dans la main (%.2f)" % p._held.global_basis.y.normalized().y)
 	p.set_shadow_mode(GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	check(p.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "mode d'ombre appliqué")
 	# Appels de dessin : pièces d'un même pivot fusionnées ; au loin, moins encore.
@@ -10538,7 +10537,7 @@ func _test_avatar_motion() -> void:
 		for i in 20:
 			eater.update_motion(0.05, {})
 			eater_arms.update_motion(0.05, {})
-		check(eater.is_held_shown() and eater._held.scale.is_equal_approx(Vector3.ONE) and eater_arms._held.visible
+		check(eater.is_held_shown() and eater._held.scale.is_equal_approx(Vector3.ONE * WS.AVATAR_HELD_SIZE) and eater_arms._held.visible
 			and eater_arms._held_pivot.scale.is_equal_approx(Vector3.ONE) and hand_shadow.call() == 1.0, "geste %d fini : la pierre en main, entière" % g)
 	eater.free()
 	eater_arms.free()
@@ -11078,7 +11077,8 @@ func _test_fp_arms_tool() -> void:
 			arms._apply_pose(FirstPersonArms.pose(WS.GESTURE_DIG, 0.5, {"tool": 1.0}))
 			seen[arms._tool.mesh] = true
 			var n := arms.triangle_count()
-			check(arms._tool.visible and n <= WS.ARMS_MAX_TRIANGLES, "%s, carrure %s : %d triangles (au plus %d)" % [key, build, n, WS.ARMS_MAX_TRIANGLES])
+			check(arms._tool.visible and n - PasseurMesh.mesh_triangles(arms._tool.mesh) <= WS.ARMS_MAX_TRIANGLES,
+				"%s, carrure %s : %d triangles, outil compris" % [key, build, n])
 	check(seen.size() == 2 and arms._tool.material_override == arms._material, "deux outils, deux maillages partagés, la lumière du bras")
 	var bare := ToolMesh.build("pack:inconnue", Color.RED)
 	check(PasseurMesh.mesh_triangles(bare) > 0 and PasseurMesh.mesh_triangles(bare) < PasseurMesh.mesh_triangles(ToolMesh.mesh("waystone:axe")),
@@ -11087,7 +11087,7 @@ func _test_fp_arms_tool() -> void:
 	arms.set_held(Blocks.STONE)
 	for i in 20:
 		arms.update_motion(0.05, {})
-	var hand_hold: Mesh = arms._fp_parts[PasseurMesh.FP_HAND_HOLD]
+	var hand_hold: Mesh = arms._fp_parts[ArmMesh.HOLD]
 	check(arms._held.visible and not arms._tool.visible and arms._hand_mesh.mesh == hand_hold, "au départ : la pierre en main, pas d'outil")
 	# Un geste à la main nue n'en montre pas.
 	arms.play_gesture(WS.GESTURE_DIG)
@@ -11109,7 +11109,7 @@ func _test_fp_arms_tool() -> void:
 			overlap = overlap or (arms._held.visible and arms._tool.visible)
 			if t > WS.FP_TOOL_SWITCH_TIME + 0.01:
 				stays = stays and arms._tool.visible and arms._tool.scale.is_equal_approx(Vector3.ONE)
-	check(stays and not overlap and arms._hand_mesh.mesh == arms._fp_parts[PasseurMesh.FP_HAND_GRIP]
+	check(stays and not overlap and arms._hand_mesh.mesh == arms._fp_parts[ArmMesh.GRIP]
 		and arms._hand_material.get_shader_parameter("held_shadow") == 0.0, "clic maintenu : la hache reste, main fermée, jamais avec le bloc")
 	for i in 30:
 		arms.update_motion(0.05, {})
@@ -11158,22 +11158,17 @@ func _test_fp_arms_pose() -> void:
 		"changement de case : la main sort par le bas à droite")
 	var dig_end: Vector3 = FirstPersonArms.pose(WS.GESTURE_DIG, 1.0, {})["hand"]
 	check(dig_end.is_equal_approx(FirstPersonArms.REST_HAND), "geste fini : la main revient")
-	# Triangles bornés, pour les trois carrures (bloc tenu compris) ; le bloc
-	# tenu est le cube du monde (12 triangles, matériaux de la vue subjective).
+	# Triangles bornés, pour les trois carrures, sans ce qu'il tient (sa propre
+	# borne : _test_matter_forms).
 	var arms := FirstPersonArms.new()
 	for build: String in WS.AVATAR_BUILDS:
 		var a := Appearance.from_nickname("Yuki")
 		a["build"] = build
 		arms.setup(a)
 		arms._show_held(Blocks.LANTERN)
-		var n := arms.triangle_count()
-		check(n > 12 and n <= WS.ARMS_MAX_TRIANGLES, "carrure %s : %d triangles (au plus %d)"
-			% [build, n, WS.ARMS_MAX_TRIANGLES])
-	var planks := FirstPersonArms.held_block_mesh(Blocks.PLANKS)
-	check(planks != null and PasseurMesh.mesh_triangles(planks) == 12 and FirstPersonArms.held_block_mesh(Blocks.PLANKS) == planks,
-		"bloc tenu : le cube du monde, calculé une fois")
-	check(planks.get_aabb().position.is_equal_approx(Vector3.ZERO) and planks.get_aabb().size.is_equal_approx(Vector3.ONE),
-		"bloc tenu : de 0 à 1 sur chaque axe")
+		var n := arms.triangle_count() - PasseurMesh.mesh_triangles(arms._held.mesh)
+		check(arms._held.mesh == MatterMesh.mesh(Blocks.LANTERN) and n > 100 and n <= WS.ARMS_MAX_TRIANGLES,
+			"carrure %s : %d triangles (au plus %d), et la matière partagée du bloc" % [build, n, WS.ARMS_MAX_TRIANGLES])
 	# Discret : au repos, bloc tenu, pas plus d'écran qu'un petit coin, pour
 	# toutes les carrures.
 	var share_view := Vector2(1280, 720)
@@ -11190,97 +11185,36 @@ func _test_fp_arms_pose() -> void:
 	check(widest > 0.0 and widest <= WS.FP_ARMS_MAX_SCREEN_SHARE, "bras discret : %.1f %% de l'écran (au plus %.1f %%)"
 		% [widest * 100.0, WS.FP_ARMS_MAX_SCREEN_SHARE * 100.0])
 	arms.setup(Appearance.from_nickname("Yuki"))
-	# Volume de la manche (style) : section à pans coupés (grands pans et
-	# biseaux éclaircis), revers à la couleur de la tenue
-	# (Appearance.cuff_color), creux sous le revers et plis plus sombres, et
-	# un dégradé qui s'assombrit vers le coude ; le poignet se détache de la
-	# main (plus sombre que la paume et le dos de la main).
+	# Manche et mains : aux couleurs du Passeur (manteau, revers, galon de
+	# l'écharpe, peau), rondes, plus sombres vers le coude et au poignet.
 	for nick: String in ["Yuki", "Tom", "Inès", "Léa"]:
 		var look := Appearance.from_nickname(nick)
-		var lc := Appearance.colors_of(look)
-		var coat: Color = lc["coat"]
-		var skin: Color = lc["skin"]
-		var cuff := Appearance.cuff_color(coat, skin, PasseurMesh.CUFF_SHADE)
-		# Lu sur le maillage : couleur de chaque anneau du profil (celle des
-		# grands pans : les biseaux sont éclaircis), du poignet au coude, et
-		# sa forme (demi-côté) ; les rôles se déduisent de la forme, pas des
-		# indices de teinte du profil.
-		var sleeve := PasseurMesh.first_person_parts(look)["sleeve"] as Mesh
-		var arrays := sleeve.surface_get_arrays(0)
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-		var ring_color: Array[Color] = []
-		var ring_size: Array[float] = []
-		var lighter_bevel := false
-		for p: Array in PasseurMesh.FP_SLEEVE_PROFILE:
-			var y := float(p[0]) - PasseurMesh.FP_SLEEVE
-			var at_ring: Array[Color] = []
-			for i in verts.size():
-				if absf(verts[i].y - y) < 0.0001:
-					at_ring.append(colors[i])
-			var darkest: Color = at_ring[0]
-			for c in at_ring:
-				if c.get_luminance() < darkest.get_luminance():
-					darkest = c
-			for c in at_ring:
-				lighter_bevel = lighter_bevel or _same_color(c, darkest.lightened(PasseurMesh.FP_SLEEVE_BEVEL_LIGHT))
-			ring_color.append(darkest)
-			ring_size.append(float(p[1]))
-		var n := ring_size.size()
-		# Creux sous le revers : premier rétrécissement ; le revers est
-		# l'anneau le plus large avant lui, la lèvre le tout premier.
-		var hollow := -1
-		for i in range(1, n - 1):
-			if hollow < 0 and ring_size[i] < ring_size[i - 1] and ring_size[i] <= ring_size[i + 1]:
-				hollow = i
-		var cuff_ring := 0
-		for i in range(maxi(hollow, 0)):
-			if ring_size[i] > ring_size[cuff_ring]:
-				cuff_ring = i
-		# Pli : la bosse (plus large) qui suit le creux, puis son creux.
-		var bump := hollow + 1
-		var fold := bump + 1
-		check(hollow > 1 and fold < n - 1 and ring_size[fold] < ring_size[bump],
-			"%s : revers, creux sous le revers puis un pli (forme du profil)" % nick)
-		check(_same_color(ring_color[cuff_ring], cuff) and ring_color[0].get_luminance() < cuff.get_luminance(),
-			"%s : revers à la couleur de la tenue, lèvre plus sombre" % nick)
-		check(ring_color[hollow].get_luminance() < coat.get_luminance()
-			and ring_color[hollow].get_luminance() < ring_color[bump].get_luminance(),
-			"%s : creux sous le revers plus sombre que la manche" % nick)
-		check(ring_color[fold].get_luminance() < ring_color[bump].get_luminance(), "%s : creux du pli plus sombre que sa bosse" % nick)
-		var coat_ring := -1
-		for i in range(fold + 1, n - 1):
-			if _same_color(ring_color[i], coat):
-				coat_ring = i
-		check(coat_ring > 0 and ring_color[n - 1].get_luminance() < coat.get_luminance(),
-			"%s : manche au manteau, plus sombre vers le coude (dégradé le long du bras)" % nick)
-		# Section à pans coupés : sur un anneau, côtés alternés longs (grands
-		# pans) et courts (biseaux), là où une manche tournée a des côtés égaux.
-		var ring: Array[Vector3] = []
-		var mid_y := float(PasseurMesh.FP_SLEEVE_PROFILE[coat_ring if coat_ring > 0 else n - 1][0]) - PasseurMesh.FP_SLEEVE
-		for v in verts:
-			if absf(v.y - mid_y) < 0.0001 and not ring.any(func(o: Vector3) -> bool: return o.is_equal_approx(v)):
-				ring.append(v)
-		ring.sort_custom(func(a: Vector3, b: Vector3) -> bool: return atan2(a.z, a.x) < atan2(b.z, b.x))
-		var long_sides := 0
-		var short_sides := 0
-		var longest := 0.0
-		for i in ring.size():
-			longest = maxf(longest, ring[i].distance_to(ring[(i + 1) % ring.size()]))
-		for i in ring.size():
-			var side := ring[i].distance_to(ring[(i + 1) % ring.size()])
-			if side > longest * 0.9:
-				long_sides += 1
-			elif side < longest * 0.7:
-				short_sides += 1
-		check(ring.size() == 8 and long_sides == 4 and short_sides == 4 and lighter_bevel,
-			"%s : manche à pans coupés (4 grands pans, 4 biseaux éclaircis ; %d sommets)" % [nick, ring.size()])
-		var hand := PasseurMesh.first_person_parts(look)["hand_rest"] as Mesh
-		var wrist := skin.darkened(PasseurMesh.FP_WRIST_SHADE)
-		var has_wrist := false
-		for c: Color in hand.surface_get_arrays(0)[Mesh.ARRAY_COLOR]:
-			has_wrist = has_wrist or _same_color(c, wrist)
-		check(has_wrist and wrist.get_luminance() < skin.get_luminance(), "%s : poignet plus sombre que la main" % nick)
+		var c := Appearance.colors_of(look)
+		var tones := ArmMesh.tones(look)
+		var parts := PasseurMesh.first_person_parts(look)
+		check(tones[ArmMesh.Tone.COAT] == c["coat"]
+			and tones[ArmMesh.Tone.CUFF] == Appearance.cuff_color(c["coat"], c["skin"], PasseurMesh.CUFF_SHADE)
+			and tones[ArmMesh.Tone.INSIDE].get_luminance() < tones[ArmMesh.Tone.CUFF].get_luminance()
+			and tones[ArmMesh.Tone.FOLD].get_luminance() < tones[ArmMesh.Tone.COAT].get_luminance()
+			and tones[ArmMesh.Tone.ELBOW].get_luminance() < tones[ArmMesh.Tone.COAT].get_luminance(),
+			"%s : manche au manteau, revers de sa tenue, creux plus sombres" % nick)
+		var sleeve: Array = (parts[ArmMesh.SLEEVE] as Mesh).surface_get_arrays(0)
+		var angles := {}
+		var used := {}
+		for i in (sleeve[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+			var v: Vector3 = sleeve[Mesh.ARRAY_VERTEX][i]
+			angles[roundi(atan2(v.z, v.x) * 100.0)] = true
+			for t in tones.size():
+				if _same_color(sleeve[Mesh.ARRAY_COLOR][i], tones[t]):
+					used[t] = true
+		check(angles.size() >= ArmMesh.SIDES and used.size() == tones.size(), "%s : manche ronde, toutes ses teintes (%s)" % [nick, used.keys()])
+		for hand in ArmMesh.HANDS:
+			var tint: PackedColorArray = (parts[hand] as Mesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			var wrist := (c["skin"] as Color).darkened(ArmMesh.WRIST_SHADE)
+			check(Array(tint).any(func(q: Color) -> bool: return _same_color(q, wrist))
+				and Array(tint).any(func(q: Color) -> bool: return _same_color(q, c["skin"])),
+				"%s, %s : à sa peau, poignet plus sombre" % [nick, hand])
+	check(_faces_out(PasseurMesh.first_person_parts(Appearance.from_nickname("Yuki")).values()), "bras : toutes les faces tournées vers dehors")
 
 	# Place à l'écran : pour toutes les formes d'écran et focales, toutes les
 	# poses, main vide ou bloc tenu, aucun triangle sur la barre de blocs ni
@@ -11347,25 +11281,17 @@ func _test_fp_arms_pose() -> void:
 			check(farthest < WS.PLAYER_RADIUS, "%s : tient dans le corps (%.3f)" % [label, farthest])
 			check(sleeve_out, "%s : la manche sort de l'écran" % label)
 	arms._show_tool("")
-	# Bloc tenu vu de trois quarts : le dessus et deux côtés tournés vers
-	# l'œil, assez pour se lire (pas une plaque vue par la tranche).
+	# Ce qu'on tient se voit comme son icône : de face, le dessus vers l'œil.
 	arms._show_held(Blocks.PLANKS)
-	var three_quarter := true
+	var like_icon := true
 	for view: Vector2 in [Vector2(1280, 720), Vector2(960, 720), Vector2(2560, 1080)]:
 		arms.apply_layout(WS.FP_VIEW_FOV, view)
-		for g: int in [0, WS.GESTURE_PLACE]:
-			arms._apply_pose(FirstPersonArms.pose(g, 0.4 if g != 0 else 1.0, {}))
-			var xf := arms._relative(arms._held)
-			var to_eye := -(xf * (Vector3.ONE * 0.5)).normalized()
-			# Au repos, nettement ; en posant, le bloc penche vers là où il va.
-			var least := 0.3 if g == 0 else 0.1
-			var seen := 0
-			for n: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
-				if (xf.basis.inverse().transposed() * n).normalized().dot(to_eye) > least:
-					seen += 1
-			var top := (xf.basis.inverse().transposed() * Vector3.UP).normalized().dot(to_eye)
-			three_quarter = three_quarter and seen == 3 and top > least
-	check(three_quarter, "bloc tenu : de trois quarts (dessus et deux côtés vers l'œil)")
+		arms._apply_pose(FirstPersonArms.pose(0, 1.0, {}))
+		var xf := arms._relative(arms._held)
+		var to_eye := -xf.origin.normalized()
+		like_icon = like_icon and is_equal_approx((xf.basis.z.normalized()).dot(to_eye), cos(FirstPersonArms.HELD_VIEW_PITCH)) \
+			and is_equal_approx((xf.basis.y.normalized()).dot(to_eye), sin(FirstPersonArms.HELD_VIEW_PITCH))
+	check(like_icon, "ce qu'on tient : de face et penché vers l'œil, comme son icône")
 	# Même place et même taille à l'écran quelle que soit la focale.
 	arms._show_held(Blocks.PLANKS)
 	arms._apply_pose(FirstPersonArms.pose(0, 1.0, {}))
@@ -11377,37 +11303,42 @@ func _test_fp_arms_pose() -> void:
 		"même place quelle que soit la focale (%s / %s)" % [r70, r90])
 
 	# Lumière : le bras reçoit les lumières de la scène (sa fonction light()),
-	# pas d'ombres ; plein, dessiné après le voile des arêtes ; le bloc tenu a
-	# la peinture du terrain avec la même lumière.
+	# pas d'ombres ; plein, dessiné après le voile des arêtes. Sa matière est
+	# celle de l'allure ; sans relief (style blocs, cubes, Compatibility), la
+	# lumière du moteur : Burley, GGX, liseré, réglés comme le Passeur.
 	var mat := arms._material
-	check(mat.shader == FirstPersonArms.VIEWMODEL_SHADER, "bras : matériau de vue subjective")
-	var code := mat.shader.code + FileAccess.get_file_as_string("res://client/avatar/viewmodel_light.gdshaderinc")
-	check(code.contains("void light()") and code.contains("shadows_disabled") and code.contains("sun_visibility")
-		and code.contains("sky_visibility"), "bras : éclairé par la scène, sans ses ombres, soleil et ciel réglables")
-	check(mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY, "bras : dessiné après le voile des arêtes")
-	# Même lumière que le Passeur vu en troisième personne : le calcul du
-	# moteur (Burley, GGX, liseré), avec la rugosité, le spéculaire et le
-	# liseré de son matériau (pas de reflet plus fort : main délavée).
+	var plain: Array[ShaderMaterial] = []
+	_with_relief(false, func() -> void: plain.append(FirstPersonArms._view_material()))
+	var painted := VisualSettings.allure().matiere_vue() if VisualSettings.relief() else null
+	check(plain[0].shader == FirstPersonArms.VIEWMODEL_SHADER and mat.shader == (FirstPersonArms.VIEWMODEL_SHADER if painted == null
+		else painted.shader) and mat != painted, "bras : la matière de l'allure, la sienne ; sinon la lumière du moteur")
+	var shade := "res://client/avatar/viewmodel_shade.gdshaderinc"
+	for m: ShaderMaterial in [mat, plain[0]]:
+		check(m.shader.code.contains("shadows_disabled") and m.shader.code.contains(shade) and m.shader.code.contains("sky_visibility")
+			and m.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY, "%s : sans les ombres de la scène, dessiné après le voile des arêtes"
+			% m.shader.resource_path)
+	var code := plain[0].shader.code
 	var avatar_mat := PasseurMesh.material()
-	check(code.contains("fd90_minus_1") and code.contains("rim_light") and not code.contains("SPECULAR_POWER"),
-		"bras : diffus, reflet et liseré du moteur")
-	check(is_equal_approx(mat.get_shader_parameter("roughness_value"), avatar_mat.roughness)
-		and is_equal_approx(mat.get_shader_parameter("view_specular"), avatar_mat.metallic_specular)
-		and is_equal_approx(mat.get_shader_parameter("view_rim"), avatar_mat.rim)
-		and is_equal_approx(mat.get_shader_parameter("view_rim_tint"), avatar_mat.rim_tint),
+	check(code.contains("sun_share") and code.contains("fd90_minus_1") and code.contains("rim_light")
+		and FileAccess.get_file_as_string("res://client/allure/peint/peint.gdshaderinc").contains("sun_share"),
+		"bras : le soleil coupé à l'ombre, dans les deux")
+	check(is_equal_approx(plain[0].get_shader_parameter("roughness_value"), avatar_mat.roughness)
+		and is_equal_approx(plain[0].get_shader_parameter("view_specular"), avatar_mat.metallic_specular)
+		and is_equal_approx(plain[0].get_shader_parameter("view_rim"), avatar_mat.rim)
+		and is_equal_approx(plain[0].get_shader_parameter("view_rim_tint"), avatar_mat.rim_tint),
 		"bras : rugosité, spéculaire et liseré du matériau du Passeur")
-	# Le bloc tenu fait de l'ombre à la main (comme sur le Passeur) : repère
-	# du maillage de la main -> cube du bloc ; rien sans bloc en main.
+	# Ce qu'on tient fait de l'ombre à la main : repère du maillage de la main ->
+	# cube du bloc ; rien quand elle est vide.
 	var hand_mat := arms._hand_mesh.material_override as ShaderMaterial
-	check(hand_mat != mat and hand_mat.shader == FirstPersonArms.VIEWMODEL_SHADER
-		and code.contains("HELD_SHADOW"), "main : son matériau, avec l'ombre du bloc tenu")
+	check(hand_mat != mat and hand_mat.shader == mat.shader and arms._held.material_override == mat
+		and FileAccess.get_file_as_string(shade).contains("held_cover"), "main : son matériau, avec l'ombre de ce qu'elle tient")
 	var held_was := arms.held
 	arms._show_held(Blocks.PLANKS)
 	arms._apply_pose(arms.pose(0, 1.0, {}))
 	var to_block := arms.held_shadow_transform()
-	var centre := (arms._relative(arms._hand_mesh).affine_inverse() * arms._relative(arms._held)) * (Vector3.ONE * 0.5)
+	var centre := (arms._relative(arms._hand_mesh).affine_inverse() * arms._relative(arms._held)).origin
 	check(is_equal_approx(hand_mat.get_shader_parameter("held_shadow"), 1.0)
-		and (to_block * centre).is_equal_approx(Vector3.ONE * 0.5)
+		and (to_block * centre).length() < 0.001
 		and (hand_mat.get_shader_parameter("held_from_model") as Transform3D).is_equal_approx(to_block),
 		"bloc en main : la main sait où est le bloc (centre %s)" % (to_block * centre))
 	arms._show_held(Blocks.AIR)
@@ -11431,13 +11362,6 @@ func _test_fp_arms_pose() -> void:
 		swapped += int(gone and arms._held.visible)
 	check(flat.is_empty() and swapped == 11, "outil en main : le bloc tenu n'est jamais écrasé à rien (%s, %d)" % [flat, swapped])
 	arms._show_held(held_was)
-	if VisualSettings.midpoly():
-		var block_mats := arms.materials().slice(2)
-		var all_view := not block_mats.is_empty()
-		for m: Material in block_mats:
-			all_view = all_view and m is ShaderMaterial and (m as ShaderMaterial).shader == MidPolyStyle.VIEWMODEL_BLOCK_SHADER \
-				and m.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY
-		check(all_view, "bloc tenu : peinture du terrain, lumière de la vue subjective")
 	arms.set_light(Vector3(0, 1, 1), 0.0, WS.FP_ARMS_COVER_SHADE)
 	var st := arms.light_state()
 	check(is_equal_approx(st["sun"], 0.0) and is_equal_approx(st["sky"], WS.FP_ARMS_COVER_SHADE)
@@ -11455,19 +11379,6 @@ func _test_fp_arms_pose() -> void:
 	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), -1.0), "même lumière : matériaux inchangés")
 	arms.set_light(Vector3.UP, 0.5, 1.0)
 	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), 0.5), "lumière changée : renvoyée")
-	mat.set_shader_parameter("sun_visibility", -1.0)
-	arms._show_held(arms.held)
-	arms.set_light(Vector3.UP, 0.5, 1.0)
-	check(is_equal_approx(mat.get_shader_parameter("sun_visibility"), 0.5), "bloc tenu changé : lumière renvoyée")
-	# Ancien style (ou verre) : la couleur s'assombrit à l'ombre.
-	var classic := StandardMaterial3D.new()
-	classic.albedo_color = Color(0.8, 0.6, 0.4)
-	var fp := FirstPersonArms.view_material(classic) as BaseMaterial3D
-	check(fp != null and fp.disable_receive_shadows and fp.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS
-		and fp.render_priority == WS.FP_ARMS_RENDER_PRIORITY and FirstPersonArms.view_material(classic) == fp,
-		"ancien style : copie sans ombres reçues, dessinée après, une par matériau")
-	FirstPersonArms._fallback.erase(fp.get_instance_id())
-	FirstPersonArms._view_materials.erase(classic.get_instance_id())
 	arms.free()
 
 
@@ -11796,7 +11707,7 @@ func _test_block_looks() -> void:
 			"joint au bord de la tuile de %d pixels : %s" % [half, Blocks.get_def(id)["key"]])
 
 
-func _test_ore_stones_and_icons() -> void:
+func _test_ore_stones() -> void:
 	# Pierres de minerai : au moins une par face, une part raisonnable de la
 	# face (lisibles, sans la couvrir), des facettes claires et sombres, une
 	# ombre portée ; toujours les mêmes pour une même face.
@@ -11841,64 +11752,107 @@ func _test_ore_stones_and_icons() -> void:
 	check(WS.ORE_STONE_HIGHLIGHT.get_luminance() > Blocks.ore_color(Blocks.COAL_ORE).get_luminance() * 2.0
 		and WS.ORE_STONE_HIGHLIGHT.get_luminance() < rock_lum,
 		"minerai : facettes claires (pas des trous noirs), pierres plus sombres que la roche")
-	# Icônes : une par bloc posable (et le totem), toutes différentes, coins
-	# transparents ; l'herbe a un dessus vert et des côtés de terre ; le charbon
-	# montre ses pierres sombres sur la pierre ; le feuillage est une boule.
-	var seen := {}
+
+
+## Matière d'un bloc (MatterMesh) : dans la main, dans la barre et chez les
+## autres. Un réglage de Blocks.DEFS, jamais un cas particulier.
+func _test_matter_forms() -> void:
 	var shown: Array[int] = Blocks.PLACEABLE.duplicate()
 	shown.append_array(Blocks.UNLIMITED)
+	var forms := {}
+	for id in Blocks.COUNT:
+		var key: String = Blocks.get_def(id)["key"]
+		var form := Blocks.form_of(id)
+		check(Blocks.FORMS.has(form), "%s : forme connue (%s)" % [key, form])
+		if not shown.has(id):
+			# Ce qu'on ne peut pas avoir : une forme neutre, honnête, jamais un
+			# objet que le bloc n'est pas (l'eau a la sienne : une goutte).
+			check(form == Blocks.FORM_BLOCK or id == Blocks.WATER, "%s : un bloc tout simple" % key)
+			continue
+		check(form != Blocks.FORM_BLOCK and not forms.has(form), "%s : une forme à lui (%s)" % [key, form])
+		forms[form] = true
+	# Un bloc d'un pack, sans réglage : le bloc simple, à ses couleurs.
+	check(not Blocks.get_def(Blocks.UNKNOWN).has("form") and Blocks.form_of(Blocks.UNKNOWN) == Blocks.FORM_BLOCK,
+		"sans réglage : le bloc tout simple")
+	var again := true
+	for id in Blocks.COUNT:
+		if id == Blocks.AIR:
+			continue
+		var key: String = Blocks.get_def(id)["key"]
+		var s := MatterMesh.sculpt(id)
+		var m := MatterMesh.mesh(id)
+		var box := m.get_aabb()
+		check(s.triangle_count() == PasseurMesh.mesh_triangles(m) and s.triangle_count() > 0
+			and s.triangle_count() <= WS.MATTER_TRIANGLES_MAX, "%s : %d triangles (au plus %d)" % [key, s.triangle_count(), WS.MATTER_TRIANGLES_MAX])
+		check(box.size[box.size.max_axis_index()] > 0.6 and AABB(Vector3.ONE * -0.56, Vector3.ONE * 1.12).encloses(box),
+			"%s : tient dans la main (%s)" % [key, box])
+		check(_faces_out([m]), "%s : toutes les faces tournées vers dehors" % key)
+		var twin := MatterMesh.sculpt(id)
+		again = again and m == MatterMesh.mesh(id) and range(s.pieces.size()).all(func(i: int) -> bool:
+			return s.pieces[i].pos == twin.pieces[i].pos and s.pieces[i].col == twin.pieces[i].col)
+		# Ce qui éclaire luit aussi dans la main.
+		if Blocks.get_def(id).has("light") and shown.has(id):
+			check(m.get_surface_count() == 2 and m.surface_get_material(1) == PasseurMesh.glow_material(), "%s : luit dans la main" % key)
+	check(again, "matières : gardées, et toujours les mêmes")
+
+
+## Icônes : la même matière, peinte sans carte graphique ; chacune se reconnaît
+## sans sa couleur, à la taille de la barre.
+func _test_block_icons() -> void:
+	var shown: Array[int] = Blocks.PLACEABLE.duplicate()
+	shown.append_array(Blocks.UNLIMITED)
+	shown.append(Blocks.UNKNOWN)
+	var images: Array[Image] = []
 	for id in shown:
 		var img := BlockIcons.build_image(id)
-		check(img.get_width() == WS.ICON_PX and img.get_height() == WS.ICON_PX and img.get_pixel(0, 0).a == 0.0,
-			"icône de %s : taille, fond transparent" % Blocks.get_def(id)["key"])
-		var key := Marshalls.raw_to_base64(img.get_data()).sha256_text()
-		check(not seen.has(key), "icône de %s distincte" % Blocks.get_def(id)["key"])
-		seen[key] = true
-	var grass := BlockIcons.build_image(Blocks.GRASS)
-	var s := WS.ICON_PX
-	var top_px := grass.get_pixel(s / 2, int(s * 0.25))
-	var side_px := grass.get_pixel(int(s * 0.3), int(s * 0.8))
-	check(top_px.g > top_px.r and top_px.g > top_px.b and side_px.r > side_px.g, "icône de l'herbe : dessus vert, côtés de terre")
-	var coal := BlockIcons.build_image(Blocks.COAL_ORE)
-	var stone := BlockIcons.build_image(Blocks.STONE)
-	var darker := 0
-	for y in s:
-		for x in s:
-			if coal.get_pixel(x, y).a > 0.0 and coal.get_pixel(x, y).get_luminance() < stone.get_pixel(x, y).get_luminance() * 0.6:
-				darker += 1
-	check(darker > s * s / 50, "icône du charbon : pierres sombres sur la pierre")
-	var leaves := BlockIcons.build_image(Blocks.LEAVES)
-	check(leaves.get_pixel(s / 2, s / 2).a > 0.0 and leaves.get_pixel(s / 2, 1).a == 0.0, "icône du feuillage : une boule")
-	# La lanterne a sa forme (corps étroit, anse au-dessus), pas celle d'une caisse.
-	check(Blocks.icon_shape(Blocks.LANTERN) == Blocks.ICON_LANTERN and Blocks.icon_shape(Blocks.PLANKS) == Blocks.ICON_CUBE,
-		"forme d'icône : lanterne pour la lanterne, cube sinon")
-	var all_shapes := true
-	for id in Blocks.COUNT:
-		all_shapes = all_shapes and Blocks.ICON_SHAPES.has(Blocks.icon_shape(id))
-	check(all_shapes, "formes d'icône toutes connues")
-	var lantern_box := _opaque_box(BlockIcons.build_image(Blocks.LANTERN))
-	var cube_box := _opaque_box(BlockIcons.build_image(Blocks.PLANKS))
-	check(lantern_box.size.x < cube_box.size.x * 0.85 and lantern_box.size.x > cube_box.size.x * 0.4,
-		"icône de la lanterne : plus étroite qu'un cube (%d / %d px)" % [lantern_box.size.x, cube_box.size.x])
-	check(lantern_box.position.y < cube_box.position.y + s * 0.2 and absf(lantern_box.get_center().x - s * 0.5) < s * 0.08,
-		"icône de la lanterne : anse au-dessus, au milieu")
-	# Préchargement (au lancement de la partie, en parallèle) : toutes les
-	# icônes de l'interface prêtes, identiques à celles calculées une à une.
+		images.append(img)
+		var box := _opaque_box(img)
+		check(img.get_size() == Vector2i(WS.ICON_PX, WS.ICON_PX) and img.get_pixel(0, 0).a < 0.05
+			and maxi(box.size.x, box.size.y) >= WS.ICON_PX * 0.9 and mini(box.position.x, box.position.y) >= 0
+			and maxi(box.end.x, box.end.y) <= WS.ICON_PX, "icône de %s : remplit son carré, fond transparent" % Blocks.get_def(id)["key"])
+	var alike := PackedStringArray()
+	var closest := 0.0
+	for i in shown.size():
+		for j in i:
+			var like := BlockIcons.likeness(images[i], images[j])
+			closest = maxf(closest, like)
+			if like > ICON_LIKENESS_MAX:
+				alike.append("%s/%s %.2f" % [Blocks.get_display_name(shown[j]), Blocks.get_display_name(shown[i]), like])
+	check(alike.is_empty() and is_equal_approx(BlockIcons.likeness(images[0], images[0]), 1.0),
+		"icônes reconnaissables sans leur couleur (au plus %.2f ; trop proches : %s)" % [closest, ", ".join(alike)])
+	check(BlockIcons.icon(Blocks.AIR) == null and BlockIcons.icon(-1) == null, "air ou id inconnu : pas d'icône")
+	# Préparées une fois, au lancement de la partie, en parallèle.
 	BlockIcons.warm_up()
-	var all_ready := true
-	for id in shown:
-		all_ready = all_ready and BlockIcons._icons.has(id)
-	check(all_ready, "icônes : toutes prêtes après le préchargement")
-	var parallel := BlockIcons.build_images([Blocks.COAL_ORE, Blocks.LEAVES] as Array[int])
-	check(parallel[0].get_data() == coal.get_data() and parallel[1].get_data() == leaves.get_data(),
+	check(Blocks.PLACEABLE.all(func(id: int) -> bool: return BlockIcons._icons.has(id)) and BlockIcons._icons.has(Blocks.TOTEM)
+		and BlockIcons.icon(Blocks.LOG) == BlockIcons.icon(Blocks.LOG), "icônes : toutes prêtes après le préchargement, gardées")
+	var parallel := BlockIcons.build_images([shown[0], shown[7]] as Array[int])
+	check(parallel[0].get_data() == images[0].get_data() and parallel[1].get_data() == images[7].get_data(),
 		"icônes : calculées en parallèle = calculées une à une")
-	if VisualSettings.midpoly():
+	# La pastille : la même dans tous les styles.
+	for style: bool in [true, false]:
+		var keep := VisualSettings._midpoly
+		VisualSettings._midpoly = style
 		var sw := BlockSwatch.create(Blocks.BRICKS, Vector2(32, 32))
-		check(sw.get_icon() == BlockIcons.icon(Blocks.BRICKS) and sw.get_fill_color() == Blocks.swatch_color(Blocks.BRICKS),
-			"pastille : l'icône du bloc")
+		check(sw.get_icon() == BlockIcons.icon(Blocks.BRICKS), "pastille : l'icône du bloc, en %s" % ("mid-poly" if style else "blocs"))
 		sw.set_block(Blocks.AIR)
 		check(sw.get_icon() == null, "pastille vide : pas d'icône")
 		sw.free()
+		VisualSettings._midpoly = keep
+
+
+## Vrai si chaque triangle des maillages `meshes` montre au-dehors la face que
+## dit sa normale (sens de Godot : horaire vu du dehors).
+func _faces_out(meshes: Array) -> bool:
+	for m: Mesh in meshes:
+		for k in m.get_surface_count():
+			var a := m.surface_get_arrays(k)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+			for i in range(0, v.size(), 3):
+				# Une marge : les normales gardées sont arrondies, un liseré très fin peut tomber sur zéro.
+				if (v[i + 2] - v[i]).cross(v[i + 1] - v[i]).normalized().dot(n[i] + n[i + 1] + n[i + 2]) < -0.05:
+					return false
+	return true
 
 
 func _test_midpoly_ambience() -> void:
@@ -13214,31 +13168,6 @@ func _test_hotbar() -> void:
 	garbled["hotbar"] = "n'importe quoi"
 	legacy.load_dict(garbled)
 	check(legacy.hotbar == PackedInt32Array(Hotbar.DEFAULT), "barre illisible : barre par défaut")
-	# Pastilles de l'interface : chaque bloc posable a la sienne, distincte.
-	var colors := {}
-	for id: int in Blocks.PLACEABLE:
-		colors[Blocks.swatch_color(id).to_html()] = true
-	check(colors.size() == Blocks.PLACEABLE.size() and Blocks.swatch_color(Blocks.GRASS) == Blocks.get_def(Blocks.GRASS)["top_color"],
-		"pastilles distinctes (le charbon ne ressemble pas à la pierre)")
-	# Deux pastilles de teinte voisine se distinguent par leur bordure (lanterne
-	# et sable, feu de camp et totem, établi et terre).
-	var shown: Array[int] = Blocks.PLACEABLE.duplicate()
-	shown.append_array(Blocks.UNLIMITED)
-	var alike := PackedStringArray()
-	for i in shown.size():
-		for j in range(i + 1, shown.size()):
-			var a := shown[i]
-			var b := shown[j]
-			if _color_gap(Blocks.swatch_color(a), Blocks.swatch_color(b)) <= SWATCH_CLOSE_GAP \
-					and _color_gap(Blocks.swatch_border(a), Blocks.swatch_border(b)) <= SWATCH_CLOSE_GAP:
-				alike.append("%s/%s" % [Blocks.get_display_name(a), Blocks.get_display_name(b)])
-	check(alike.is_empty(), "pastilles voisines distinguées par leur bordure (semblables : %s)" % ", ".join(alike))
-	check(Blocks.swatch_border(Blocks.LANTERN) == Blocks.get_def(Blocks.LANTERN)["frame"]
-		and Blocks.swatch_border(Blocks.CAMPFIRE) == Blocks.get_def(Blocks.CAMPFIRE)["color"]
-		and Blocks.swatch_border(Blocks.WORKBENCH) == Blocks.get_def(Blocks.WORKBENCH)["color"]
-		and Blocks.swatch_border(Blocks.SAND).a == 0.0 and Blocks.swatch_border(Blocks.TOTEM).a == 0.0
-		and Blocks.swatch_border(Blocks.COAL_ORE).a == 0.0,
-		"bordures : cadre de la lanterne, côtés du feu de camp et de l'établi ; aucune pour le sable, le totem, le charbon")
 
 
 func _test_world_version_notice() -> void:
@@ -18538,7 +18467,7 @@ func _test_solo_avatars() -> void:
 	await _frames(3)
 	check(rp.avatar.far and rp.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 		"au loin : version simplifiée, sans ombre")
-	check(rp.avatar.triangle_count() <= WS.AVATAR_FAR_TRIANGLES_MAX + PasseurMesh.HELD_TRIANGLES, "au loin : peu de triangles")
+	check(rp.avatar.triangle_count() <= WS.AVATAR_FAR_TRIANGLES_MAX + WS.MATTER_TRIANGLES_MAX, "au loin : peu de triangles")
 	_game.receive_players_state([[78, spot + Vector3(2, 0, 0), 0.0, 0.0]])
 	await _frames(3)
 	check(not rp.avatar.far and rp.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
@@ -19184,7 +19113,7 @@ func _test_solo_cameras() -> void:
 	check(rig.mode == CameraRig.Mode.FIRST and player.camera.current and player.arms.visible, "V : retour à la première personne")
 	check(hud.hint_top_fraction() > 0.5, "première personne : l'aide revient au-dessus de la barre")
 	var arm_mat := player.arms._material
-	check(arm_mat.shader == FirstPersonArms.VIEWMODEL_SHADER and arm_mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY,
+	check(arm_mat.render_priority > WS.EDGE_OVERLAY_RENDER_PRIORITY,
 		"bras éclairés comme le monde, dessinés après le voile des arêtes")
 	check(Hud.hotbar_rect(root.get_visible_rect().size).is_equal_approx(hud.hotbar.get_global_rect()),
 		"place de la barre calculée = celle de l'interface (%s / %s)"
@@ -22488,19 +22417,14 @@ func _test_solo_craft() -> void:
 		full[id] = 1
 	_set_inventory(full)
 	await _frames(3)
-	# Pastilles bordées dans le sac, les recettes et la barre.
+	# La même icône dans le sac, les recettes et la barre.
 	var lantern_sw := _swatch_in(bag.find_child("Item_lantern", true, false))
-	var sand_sw := _swatch_in(bag.find_child("Item_sand", true, false))
 	var fire_sw := _swatch_in(bag.get_recipe_row("campfire"))
 	var totem_sw: BlockSwatch = hud._slots[Hotbar.TOTEM_SLOT]["swatch"]
-	check(lantern_sw != null and lantern_sw.get_border_color() == Blocks.get_def(Blocks.LANTERN)["frame"]
-		and sand_sw != null and sand_sw.get_border_color().a == 0.0
-		and sand_sw.get_fill_color() == Blocks.swatch_color(Blocks.SAND),
-		"sac : la lanterne a un cadre, pas le sable")
-	check(fire_sw != null and fire_sw.block_id == Blocks.CAMPFIRE
-		and fire_sw.get_border_color() == Blocks.swatch_border(Blocks.CAMPFIRE)
-		and totem_sw.block_id == Blocks.TOTEM and totem_sw.get_border_color().a == 0.0,
-		"recette du feu de camp bordée, totem de la barre sans bordure")
+	check(lantern_sw != null and lantern_sw.get_icon() == BlockIcons.icon(Blocks.LANTERN)
+		and fire_sw != null and fire_sw.block_id == Blocks.CAMPFIRE and fire_sw.get_icon() == BlockIcons.icon(Blocks.CAMPFIRE)
+		and totem_sw.block_id == Blocks.TOTEM and totem_sw.get_icon() == BlockIcons.icon(Blocks.TOTEM),
+		"sac, recettes et barre : l'icône de chaque bloc")
 	var screen := root.get_visible_rect()
 	var rect := bag.get_panel_rect()
 	check(screen.encloses(rect) and rect.end.y <= screen.size.y - WS.BAG_BOTTOM_OFFSET and not bag.is_grid_scrolling(),

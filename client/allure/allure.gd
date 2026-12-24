@@ -109,6 +109,13 @@ func matiere_vitre() -> Material:
 		return matiere(preload("res://client/allure/vitre.gdshader")))
 
 
+## La main du joueur en vue subjective, sa manche et ce qu'il tient : un shader
+## qui inclut client/avatar/viewmodel_shade.gdshaderinc. null : la lumière du
+## moteur (client/avatar/viewmodel.gdshader).
+func matiere_vue() -> ShaderMaterial:
+	return null
+
+
 # --- Couleurs --------------------------------------------------------------------
 
 ## Couleur d'un bloc du sol, dessus ou côté : relief creusé ou posé, et couleur

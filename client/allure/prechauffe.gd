@@ -1,11 +1,11 @@
 class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
-## vitre, feuilles posées, Passeur de dos, bête, rochers des filons, lumière d'une
-## lanterne), dessiné
-## quelques images derrière le voile (ArrivalVeil) : la carte graphique prépare
-## ses programmes là, plutôt qu'à la première planche posée. Affichage seul,
-## effacé avant que le voile se lève ; rien n'entre dans le monde.
+## vitre, feuilles posées, Passeur de dos et ce qu'il tient, bête, rochers des
+## filons, repère de visée, lumière d'une lanterne), dessiné quelques images
+## derrière le voile (ArrivalVeil) : la carte graphique prépare ses programmes là,
+## plutôt qu'à la première planche posée. Affichage seul, effacé avant que le
+## voile se lève ; rien n'entre dans le monde.
 
 const COTE := 4 # blocs : côté de la cabane
 const TOUJOURS := 4096.0 # blocs : dessiné même derrière l'œil
@@ -35,6 +35,7 @@ func _ready() -> void:
 	_montrer(_foret.exemplaires(_joueur.global_position))
 	var passeur := Passeur.new()
 	passeur.setup(_joueur.avatar.appearance)
+	passeur.set_held(Blocks.PLANKS)
 	add_child(passeur)
 	passeur.global_position = _joueur.global_position
 	_relief.allure.exemplaires.append(passeur)

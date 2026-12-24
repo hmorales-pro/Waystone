@@ -1,7 +1,8 @@
-// Bras en vue subjective (FirstPersonArms) : couleurs des sommets (sRGB),
-// éclairé par la scène comme le monde autour du joueur (viewmodel_light),
-// avec la rugosité, le spéculaire et le liseré du matériau du Passeur
-// (réglés par FirstPersonArms d'après PasseurMesh.material).
+// Bras en vue subjective (FirstPersonArms) et ce qu'il tient, quand l'allure n'a
+// pas sa matière (Allure.matiere_vue) : couleurs des sommets (sRGB), éclairé par
+// la scène comme le Passeur vu en troisième personne : le calcul du moteur
+// (Burley pour le diffus, GGX pour le reflet, liseré), avec la rugosité, le
+// spéculaire et le liseré de son matériau (FirstPersonArms.match_material).
 // Dessiné dans la passe transparente (alpha 1, donc plein) : hors du
 // prépassage de profondeur, il n'entre pas dans l'occlusion ambiante d'écran
 // (SSAO), qui dessinerait un halo sombre autour de la main près d'un mur ; il
@@ -9,43 +10,60 @@
 shader_type spatial;
 render_mode shadows_disabled, depth_draw_always, cull_back;
 
-#define HELD_SHADOW
-#include "res://client/avatar/viewmodel_light.gdshaderinc"
+#include "res://client/avatar/viewmodel_shade.gdshaderinc"
 
 uniform float roughness_value = 0.85;
-// Ombre du bloc tenu sur la main (le bras ne reçoit pas les ombres de la
-// scène ; le Passeur, si) : du repère du maillage à celui du bloc (cube de
-// 0 à 1), et 1 si un bloc est tenu (matériau de la main seulement).
-uniform mat4 held_from_model = mat4(1.0);
-uniform float held_shadow = 0.0;
-varying vec3 held_origin;
-varying vec3 held_ray;
+// Réflectance (0,16 × s²) et liseré (0 : aucun) du matériau d'origine.
+uniform float view_specular : hint_range(0.0, 1.0) = 0.5;
+uniform float view_rim : hint_range(0.0, 1.0) = 0.0;
+uniform float view_rim_tint : hint_range(0.0, 1.0) = 0.0;
+const float GLOW_ENERGY = 0.9;
 
 void vertex() {
-	held_origin = (held_from_model * vec4(VERTEX, 1.0)).xyz;
-	vec3 sun_model = inverse(mat3(MODEL_MATRIX)) * sun_direction;
-	held_ray = (held_from_model * vec4(sun_model, 0.0)).xyz;
-}
-
-// 1 si le rayon de `o` dans la direction `d` traverse le cube [0, 1]³.
-float crosses_unit_cube(vec3 o, vec3 d) {
-	vec3 inv = 1.0 / mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
-	vec3 t0 = (vec3(0.0) - o) * inv;
-	vec3 t1 = (vec3(1.0) - o) * inv;
-	vec3 tmin = min(t0, t1);
-	vec3 tmax = max(t0, t1);
-	float enter = max(max(tmin.x, tmin.y), tmin.z);
-	float leave = min(min(tmax.x, tmax.y), tmax.z);
-	return (leave > max(enter, 0.0)) ? 1.0 : 0.0;
+	VIEW_VERTEX
 }
 
 void fragment() {
-	held_shade = held_shadow * crosses_unit_cube(held_origin, held_ray);
+	held_shade = held_cover();
 	vec3 c = COLOR.rgb;
 	ALBEDO = mix(pow((c + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), c * (1.0 / 12.92), lessThan(c, vec3(0.04045)));
 	ROUGHNESS = roughness_value;
 	SPECULAR = view_specular;
+	EMISSION = COLOR.a < 0.5 ? ALBEDO * GLOW_ENERGY : vec3(0.0);
 	AO = sky_visibility;
 	AO_LIGHT_AFFECT = 0.0;
 	ALPHA = 1.0;
+}
+
+float schlick_weight(float u) {
+	float m = clamp(1.0 - u, 0.0, 1.0);
+	float m2 = m * m;
+	return m2 * m2 * m;
+}
+
+void light() {
+	float vis = LIGHT_IS_DIRECTIONAL ? sun_share(normalize((INV_VIEW_MATRIX * vec4(LIGHT, 0.0)).xyz)) : 1.0;
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	float ndv = max(dot(NORMAL, VIEW), 1e-4);
+	vec3 h = normalize(VIEW + LIGHT);
+	float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);
+	float ldh = clamp(dot(LIGHT, h), 0.0, 1.0);
+	vec3 lit = vis * ATTENUATION * LIGHT_COLOR;
+	// Diffus de Burley (celui du moteur par défaut).
+	float fd90_minus_1 = 2.0 * ldh * ldh * ROUGHNESS - 0.5;
+	float fdv = 1.0 + fd90_minus_1 * schlick_weight(ndv);
+	float fdl = 1.0 + fd90_minus_1 * schlick_weight(ndl);
+	DIFFUSE_LIGHT += lit * (fdv * fdl * ndl / PI);
+	// Liseré : comme le moteur, ni ombre ni angle de la lumière.
+	float rim_light = pow(max(1e-4, 1.0 - ndv), max(0.0, (1.0 - ROUGHNESS) * 16.0));
+	DIFFUSE_LIGHT += rim_light * view_rim * mix(vec3(1.0), ALBEDO, view_rim_tint) * LIGHT_COLOR;
+	// Reflet GGX (Schlick, Smith corrélé), diélectrique.
+	float a = ROUGHNESS * ROUGHNESS;
+	float k = a / (1.0 - ndh * ndh + ndh * a * ndh * a);
+	float d = k * k / PI;
+	float g = 0.5 / mix(2.0 * ndl * ndv, ndl + ndv, a);
+	float f0 = 0.16 * view_specular * view_specular;
+	float f90 = clamp(f0 * 49.5, 0.0, 1.0);
+	float f = f0 + (f90 - f0) * schlick_weight(ldh);
+	SPECULAR_LIGHT += lit * (d * g * f * ndl * SPECULAR_AMOUNT);
 }

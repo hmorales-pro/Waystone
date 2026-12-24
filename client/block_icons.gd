@@ -1,39 +1,26 @@
 class_name BlockIcons
 extends RefCounted
-## Icônes des blocs pour l'interface (barre, sac, recettes) dans le style
-## mid-poly (jalon 7) : un petit cube vu en perspective isométrique, ses trois
-## faces visibles peintes avec l'atlas du style (BlockLibrary.build_atlas_image)
-## et teintées comme sous le soleil (dessus clair, côtés plus sombres). Les
-## pierres de minerai sont celles du shader du terrain (MidPolyStyle.ore_stone) ;
-## le feuillage, comme dans le monde, est une boule à facettes. L'icône a donc
-## l'allure du bloc posé. Calculées une fois : toutes au chargement de la
-## partie (warm_up, en parallèle), sinon à la demande.
+## Icônes des blocs pour l'interface (barre, sac, recettes) : la matière du bloc
+## (MatterMesh), la même que dans la main, vue du même œil. Peinte par du code,
+## sans carte graphique, donc la même dans tous les styles et tous les moteurs :
+## lumière en tons doux comme dans le pays, et chaque pièce cernée à l'encre comme
+## les icônes des objets (ItemIcons).
+## Calculées une fois : toutes au chargement de la partie (warm_up, en
+## parallèle), sinon à la demande.
 
-## Taille du cube dans l'image (arête, fraction du côté de l'image) : le cube
-## isométrique fait deux arêtes de haut et √3 arêtes de large.
-const CUBE_EDGE := 0.47
-## Boule de feuillage : rayon (fraction du côté), nombre de facettes, teinte
-## de la facette la plus sombre et de la plus claire, centre clair décalé vers
-## la lumière (fraction du rayon).
-const BALL_RADIUS := 0.42
-const BALL_FACETS := 8
-const BALL_SHADE_MIN := 0.62
-const BALL_SHADE_MAX := 1.12
-const BALL_CENTER_SHIFT := 0.3
-## Face du minerai dessinée dans l'icône (graine fixe : toujours la même icône).
-const ORE_ICON_SEED := Vector3(1.0, 2.0, 3.0)
-## Lanterne (Blocks.ICON_LANTERN), en arêtes du cube : corps vitré plus
-## étroit qu'un bloc (largeur, hauteur), chapeau et socle sombres plus larges
-## (largeur, épaisseur), anse dressée sur le chapeau (demi-largeur, hauteur,
-## épaisseur ; en arêtes), lueur derrière (rayon, en part de l'image ;
-## opacité au centre).
-const LANTERN_BODY := Vector2(0.6, 0.62)
-const LANTERN_CAP := Vector2(0.78, 0.11)
-const LANTERN_HANDLE := Vector3(0.2, 0.32, 0.08)
-const LANTERN_GLOW_RADIUS := 0.5
-const LANTERN_GLOW_ALPHA := 0.75
+## Vers la lumière, dans le repère de l'œil (x à droite, y en haut, z vers l'œil).
+const LIGHT := Vector3(-0.49, 0.68, 0.54)
+## Teinte de l'ombre et de la pleine lumière, et nombre de tons de l'une à l'autre.
+const SHADE := Color(0.55, 0.56, 0.68)
+const LIT := Color(1.10, 1.06, 0.99)
+const TONES := 40
+const MARGIN := 0.02 # part du côté, autour du trait
+## Un triangle dont les couleurs diffèrent se coupe en quatre, tant qu'il est plus
+## grand que cela (part du côté).
+const FINE := 0.05
+## Écart de clarté au-delà duquel deux points ne se ressemblent plus (likeness).
+const LIKE_GAP := 0.25
 
-static var _atlas: Image
 static var _icons := {}
 
 
@@ -61,10 +48,8 @@ static func warm_up() -> void:
 
 
 ## Images des icônes des blocs `ids` (comme build_image), calculées en
-## parallèle. Chaque tâche ne touche que son image, créée ici ; l'atlas et les
-## définitions des blocs ne sont que lus.
+## parallèle. Chaque tâche ne touche que son image, créée ici.
 static func build_images(ids: Array[int]) -> Array[Image]:
-	_ensure_atlas()
 	var images: Array[Image] = []
 	for id in ids:
 		images.append(_blank())
@@ -75,207 +60,213 @@ static func build_images(ids: Array[int]) -> Array[Image]:
 
 ## Image de l'icône du bloc `id` (WS.ICON_PX de côté, fond transparent).
 static func build_image(id: int) -> Image:
-	_ensure_atlas()
 	var img := _blank()
 	_render(id, img)
 	return img
 
 
-static func _ensure_atlas() -> void:
-	if _atlas == null:
-		_atlas = BlockLibrary.build_atlas_image(true)
+## Ressemblance de deux icônes sans leur couleur (0 : rien de commun, 1 : la
+## même) : part de leur surface où toutes deux montrent quelque chose, et à peu
+## près aussi clair. Ce que voit un joueur qui ne distingue pas les teintes
+## (tests, tools/icones.gd).
+static func likeness(a: Image, b: Image) -> float:
+	var same := 0.0
+	var seen := 0.0
+	for y in range(1, a.get_height(), 3):
+		for x in range(1, a.get_width(), 3):
+			var p := a.get_pixel(x, y)
+			var q := b.get_pixel(x, y)
+			seen += maxf(p.a, q.a)
+			same += minf(p.a, q.a) * maxf(1.0 - absf(p.get_luminance() - q.get_luminance()) / LIKE_GAP, 0.0)
+	return same / maxf(seen, 1.0)
 
 
-## Image transparente de WS.ICON_PX × WS.ICON_SUPERSAMPLE pixels de côté.
+## Image transparente de WS.ICON_PX × WS.ICON_SUPERSAMPLE pixels de côté, de la
+## couleur du trait : le lissage ne blanchit pas les bords.
 static func _blank() -> Image:
 	var size := WS.ICON_PX * WS.ICON_SUPERSAMPLE
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
+	img.fill(Color(ItemIcons.OUTLINE_COLOR, 0.0))
 	return img
 
 
 ## Peint l'icône du bloc `id` dans `img` (vierge, sur-échantillonnée), puis la
-## réduit à WS.ICON_PX (bords adoucis). Ne lit que l'atlas : sans risque
-## depuis un autre fil.
+## réduit à WS.ICON_PX (bords adoucis). Sans état partagé : sans risque depuis un
+## autre fil.
 static func _render(id: int, img: Image) -> void:
-	if Blocks.look_of(id) == Blocks.LOOK_FOLIAGE:
-		_paint_ball(img, id)
-	elif Blocks.icon_shape(id) == Blocks.ICON_LANTERN:
-		_paint_lantern(img, id)
-	else:
-		_paint_cube(img, id)
+	var view := Basis(Vector3.RIGHT, FirstPersonArms.HELD_VIEW_PITCH)
+	var shape := MatterMesh.sculpt(id)
+	# Toute la matière dans l'image, trait compris.
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for p in shape.pieces:
+		for v in p.pos:
+			var q := view * v
+			lo = lo.min(Vector2(q.x, q.y))
+			hi = hi.max(Vector2(q.x, q.y))
+	var side := img.get_width()
+	var ink := ItemIcons.OUTLINE * side
+	var k := (side - 2.0 * (ink + MARGIN * side)) / maxf(hi.x - lo.x, hi.y - lo.y)
+	var mid := (lo + hi) * 0.5
+	# Pixels : x à droite, y en bas, z vers l'œil.
+	var to_image := Transform3D(Basis.from_scale(Vector3(k, -k, k)) * view, Vector3(side * 0.5 - mid.x * k, side * 0.5 + mid.y * k, 0.0))
+	var work := Work.new()
+	work.fine = side * FINE
+	for p in shape.pieces:
+		_piece(p, view, to_image, ink, work)
+	img.set_data(side, side, false, Image.FORMAT_RGBA8, _paint(work, side))
 	img.resize(WS.ICON_PX, WS.ICON_PX, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
 
 
-## Cube isométrique : sommet du dessus en haut, axe x vers la droite et le
-## bas, axe z vers la gauche et le bas. Faces visibles : le dessus, le côté
-## z = 1 (à gauche) et le côté x = 1 (à droite).
-static func _paint_cube(img: Image, id: int) -> void:
-	var size := float(img.get_width())
-	var s := size * CUBE_EDGE
-	var cos30 := sqrt(3.0) / 2.0
-	var ax := Vector2(cos30, 0.5) * s
-	var az := Vector2(-cos30, 0.5) * s
-	var down := Vector2(0.0, s)
-	var top := Vector2(size / 2.0, (size - 2.0 * s) / 2.0)
-	var tiles := BlockLibrary.face_tiles(id)
-	var ore := Blocks.ore_color(id)
-	for py in img.get_height():
-		for px in img.get_width():
-			var p := Vector2(px + 0.5, py + 0.5)
-			# Dessus : top + u·ax + w·az.
-			var uw := _solve(p - top, ax, az)
-			if _inside(uw):
-				_put(img, px, py, _face_color(tiles["top"], uw, ore, Vector3.UP), WS.ICON_SHADE_TOP)
-				continue
-			# Côté gauche (z = 1) : top + az + u·ax + v·down (v vers le bas).
-			var uv := _solve(p - top - az, ax, down)
-			if _inside(uv):
-				_put(img, px, py, _face_color(tiles["side"], uv, ore, Vector3.BACK), WS.ICON_SHADE_LEFT)
-				continue
-			# Côté droit (x = 1) : top + ax + w·az + v·down ; la tuile va de
-			# l'arête avant (w = 1) au bord droit (w = 0).
-			var wv := _solve(p - top - ax, az, down)
-			if _inside(wv):
-				_put(img, px, py, _face_color(tiles["side"], Vector2(1.0 - wv.x, wv.y), ore, Vector3.RIGHT),
-					WS.ICON_SHADE_RIGHT)
+## Triangles à peindre : trois points (pixels, z vers l'œil), trois tons, et les
+## couleurs de ces tons.
+class Work:
+	var points := PackedVector3Array()
+	var tones := PackedFloat32Array()
+	var palettes: Array[PackedInt32Array] = []
+	var fine := 0.0
+	var _known := {} # couleur -> ses tons
+
+	func add(a: Vector3, b: Vector3, c: Vector3, ta: float, tb: float, tc: float, palette: PackedInt32Array) -> void:
+		points.append(a)
+		points.append(b)
+		points.append(c)
+		tones.append(ta)
+		tones.append(tb)
+		tones.append(tc)
+		palettes.append(palette)
+
+	## De l'ombre à la pleine lumière ; ce qui luit (Sculpt.GLOW) garde sa couleur.
+	func palette_of(color: Color) -> PackedInt32Array:
+		var key := color.to_rgba32()
+		if not _known.has(key):
+			var out := PackedInt32Array()
+			for i in TONES + 1:
+				var nl := float(i) / (TONES - 1) * 2.0 - 1.0
+				var t := SHADE.lerp(LIT, 0.82 * smoothstep(-0.16, 0.40, nl) + 0.18 * smoothstep(0.45, 0.90, nl))
+				if color.a < 0.5:
+					t = Color.WHITE
+				out.append(Color(minf(color.r * t.r, 1.0), minf(color.g * t.g, 1.0), minf(color.b * t.b, 1.0)).to_abgr32())
+			_known[key] = out
+		return _known[key]
 
 
-## Lanterne : lueur chaude derrière, socle, corps vitré étroit (les tuiles
-## de la lanterne : cadre, vitres, flamme), chapeau et son anse. Même cube
-## isométrique que _paint_cube, posé au même endroit (le bas au même point).
-static func _paint_lantern(img: Image, id: int) -> void:
-	var size := float(img.get_width())
-	var s := size * CUBE_EDGE
-	var cos30 := sqrt(3.0) / 2.0
-	var ax := Vector2(cos30, 0.5) * s
-	var az := Vector2(-cos30, 0.5) * s
-	var down := Vector2(0.0, s)
-	# Milieu du bas du cube de _paint_cube : le socle de la lanterne y est posé.
-	var bottom := Vector2(size / 2.0, (size - 2.0 * s) / 2.0) + (ax + az) * 0.5 + down
-	var def := Blocks.get_def(id)
-	var glow: Color = Blocks.light_of(id).get("color", def["color"])
-	var frame: Color = def.get("frame", def["color"])
-	var tiles := BlockLibrary.face_tiles(id)
-	# Lueur : halo rond, plus fort au centre du corps.
-	var center := bottom - down * LANTERN_BODY.y * 0.5
-	var radius := size * LANTERN_GLOW_RADIUS
-	for py in img.get_height():
-		for px in img.get_width():
-			var k := 1.0 - Vector2(px + 0.5, py + 0.5).distance_to(center) / radius
-			if k > 0.0:
-				img.set_pixel(px, py, Color(glow.r, glow.g, glow.b, LANTERN_GLOW_ALPHA * k * k))
-	var cap_h := LANTERN_CAP.y
-	var body_bottom := bottom - down * cap_h
-	var body_top := body_bottom - down * LANTERN_BODY.y
-	var flat := func(_face: int, _uv: Vector2) -> Color: return frame
-	_paint_box(img, bottom, Vector3(LANTERN_CAP.x, cap_h, LANTERN_CAP.x), ax, az, down, flat)
-	_paint_box(img, body_bottom, Vector3(LANTERN_BODY.x, LANTERN_BODY.y, LANTERN_BODY.x), ax, az, down,
-		func(face: int, uv: Vector2) -> Color:
-			return _face_color(tiles["top"] if face == 0 else tiles["side"], uv, Color.TRANSPARENT, Vector3.UP))
-	_paint_box(img, body_top, Vector3(LANTERN_CAP.x, cap_h, LANTERN_CAP.x), ax, az, down, flat)
-	# Anse : un arceau dressé au milieu du chapeau.
-	var lid := body_top - down * cap_h
-	var rx := s * LANTERN_HANDLE.x
-	var ry := s * LANTERN_HANDLE.y
-	for py in img.get_height():
-		for px in img.get_width():
-			var q := (Vector2(px + 0.5, py + 0.5) - lid) / Vector2(rx, ry)
-			if q.y <= 0.0 and absf(q.length() - 1.0) * minf(rx, ry) < s * LANTERN_HANDLE.z * 0.5:
-				_put(img, px, py, frame.lightened(BlockLibrary.STYLE_LANTERN_RING_LIGHTEN), WS.ICON_SHADE_LEFT)
-
-
-## Pavé isométrique (mêmes axes que _paint_cube) dont le milieu du bas est en
-## `bottom`, de dimensions `dims` (en arêtes : x, hauteur, z). `color` rend la
-## couleur d'une face (0 : dessus, 1 : côté gauche, 2 : côté droit) au point
-## uv de la face ; elle est ensuite teintée comme sous le soleil.
-static func _paint_box(img: Image, bottom: Vector2, dims: Vector3, ax: Vector2, az: Vector2, down: Vector2,
-		color: Callable) -> void:
-	var bx := ax * dims.x
-	var bz := az * dims.z
-	var bd := down * dims.y
-	var top := bottom - bd - (bx + bz) * 0.5
-	var shades := [WS.ICON_SHADE_TOP, WS.ICON_SHADE_LEFT, WS.ICON_SHADE_RIGHT]
-	for py in img.get_height():
-		for px in img.get_width():
-			var p := Vector2(px + 0.5, py + 0.5)
-			var face := -1
-			var uv := Vector2.ZERO
-			var a := _solve(p - top, bx, bz)
-			if _inside(a):
-				face = 0
-				uv = a
+## Une pièce : ses faces tournées vers l'œil, et un trait le long de ce qui la
+## borde (une arête qu'une seule face visible touche), un peu derrière elle : la
+## pièce le cache de son côté.
+static func _piece(p: Sculpt.Piece, view: Basis, to_image: Transform3D, ink: float, work: Work) -> void:
+	var index := {} # point -> son numéro
+	var edges := {} # arête -> [faces visibles, bout, bout]
+	for i in range(0, p.pos.size(), 3):
+		var a := to_image * p.pos[i]
+		var b := to_image * p.pos[i + 1]
+		var c := to_image * p.pos[i + 2]
+		# Le sens de Godot (horaire vu du dehors) le reste ici : y va vers le bas.
+		if (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) <= 0.0:
+			continue
+		_face(a, b, c, _tone(view * p.nrm[i]), _tone(view * p.nrm[i + 1]), _tone(view * p.nrm[i + 2]), p.col[i], p.col[i + 1], p.col[i + 2], work)
+		if not p.inked:
+			continue
+		var v: Array[Vector3] = [a, b, c]
+		var ids: Array[int] = []
+		for j in 3:
+			var key := Vector3i((p.pos[i + j] * 4096.0).round())
+			if not index.has(key):
+				index[key] = index.size()
+			ids.append(index[key])
+		for j in 3:
+			var l := (j + 1) % 3
+			var key := Vector2i(mini(ids[j], ids[l]), maxi(ids[j], ids[l]))
+			if edges.has(key):
+				edges[key][0] += 1
 			else:
-				a = _solve(p - top - bz, bx, bd)
-				if _inside(a):
-					face = 1
-					uv = a
-				else:
-					a = _solve(p - top - bx, bz, bd)
-					if _inside(a):
-						face = 2
-						uv = Vector2(1.0 - a.x, a.y)
-			if face >= 0:
-				_put(img, px, py, color.call(face, uv), shades[face])
+				edges[key] = [1, v[j], v[l]]
+	var black := work.palette_of(Color(ItemIcons.OUTLINE_COLOR, Sculpt.GLOW))
+	for e: Array in edges.values():
+		if e[0] != 1:
+			continue
+		var a: Vector3 = e[1]
+		var b: Vector3 = e[2]
+		var dir := Vector3(b.x - a.x, b.y - a.y, 0.0).normalized() * ink
+		var out := Vector3(-dir.y, dir.x, 0.0)
+		var behind := Vector3(0.0, 0.0, ink * 0.5)
+		a -= dir * 0.4 + behind
+		b += dir * 0.4 - behind
+		work.add(a - out, a + out, b + out, 0.0, 0.0, 0.0, black)
+		work.add(a - out, b + out, b - out, 0.0, 0.0, 0.0, black)
 
 
-## Couleur d'une face au point `uv` de sa tuile (y vers le bas), minerai compris.
-static func _face_color(tile: Vector2i, uv: Vector2, ore: Color, side: Vector3) -> Color:
-	var t := WS.STYLE_TILE_PX
-	var x := clampi(int(uv.x * t), 0, t - 1)
-	var y := clampi(int(uv.y * t), 0, t - 1)
-	var c := _atlas.get_pixel(tile.x * t + x, tile.y * t + y)
-	if ore.a > 0.0:
-		# Mêmes coordonnées que le shader : v vers le haut sur les côtés.
-		var face_uv := uv if side == Vector3.UP else Vector2(uv.x, 1.0 - uv.y)
-		var stone := MidPolyStyle.ore_stone(face_uv, ORE_ICON_SEED + side * 3.0, WS.ORE_STONE_SHARE)
-		if stone["inside"]:
-			var lit := ore.lerp(WS.ORE_STONE_HIGHLIGHT, stone["shade"])
-			var plate := ore.lerp(WS.ORE_STONE_HIGHLIGHT, WS.ORE_STONE_TABLE_LIGHT)
-			c = plate if stone["table"] else lit
-			if stone["rim"]:
-				c = WS.ORE_STONE_RIM_COLOR
-		elif stone["shadow"]:
-			c = c.darkened(WS.ORE_STONE_SHADOW_DARKEN)
-	return c
+## Ton d'une normale `n` (repère de l'œil), de 0 à TONES - 1.
+static func _tone(n: Vector3) -> float:
+	return (n.dot(LIGHT) * 0.5 + 0.5) * (TONES - 1)
 
 
-## Boule de feuillage : polygone de BALL_FACETS facettes autour d'un centre
-## décalé vers la lumière, chacune teintée selon son orientation.
-static func _paint_ball(img: Image, id: int) -> void:
-	var size := float(img.get_width())
-	var center := Vector2(size, size) / 2.0
-	var radius := size * BALL_RADIUS
-	var light := Vector2(WS.ORE_STONE_LIGHT_DIR.x, -WS.ORE_STONE_LIGHT_DIR.y).normalized() # y vers le bas
-	var apex := center + light * radius * BALL_CENTER_SHIFT
-	var color: Color = Blocks.get_def(id)["color"]
-	var step := TAU / BALL_FACETS
-	for py in img.get_height():
-		for px in img.get_width():
-			var p := Vector2(px + 0.5, py + 0.5)
-			var d := p - center
-			var a := fposmod(d.angle(), TAU)
-			var k := floorf(a / step)
-			# Polygone régulier : distance au côté du secteur.
-			var mid := (k + 0.5) * step
-			if d.dot(Vector2(cos(mid), sin(mid))) > radius * cos(step / 2.0):
-				continue
-			# Facette : secteur vu depuis le sommet décalé.
-			var fa := fposmod((p - apex).angle(), TAU)
-			var fmid := (floorf(fa / step) + 0.5) * step
-			var t := 0.5 + 0.5 * Vector2(cos(fmid), sin(fmid)).dot(light)
-			_put(img, px, py, color, lerpf(BALL_SHADE_MIN, BALL_SHADE_MAX, t))
+## Une face, coupée tant que ses couleurs diffèrent et qu'elle est grande.
+static func _face(a: Vector3, b: Vector3, c: Vector3, ta: float, tb: float, tc: float, ca: Color, cb: Color, cc: Color, work: Work) -> void:
+	if (ca.is_equal_approx(cb) and ca.is_equal_approx(cc)) or maxf(maxf(Vector2(a.x - b.x, a.y - b.y).length(),
+			Vector2(b.x - c.x, b.y - c.y).length()), Vector2(c.x - a.x, c.y - a.y).length()) < work.fine:
+		work.add(a, b, c, ta, tb, tc, work.palette_of(ca.lerp(cb, 0.5).lerp(cc, 1.0 / 3.0)))
+		return
+	var ab := (a + b) * 0.5
+	var bc := (b + c) * 0.5
+	var ac := (a + c) * 0.5
+	var tab := (ta + tb) * 0.5
+	var tbc := (tb + tc) * 0.5
+	var tac := (ta + tc) * 0.5
+	var cab := ca.lerp(cb, 0.5)
+	var cbc := cb.lerp(cc, 0.5)
+	var cac := ca.lerp(cc, 0.5)
+	_face(a, ab, ac, ta, tab, tac, ca, cab, cac, work)
+	_face(ab, b, bc, tab, tb, tbc, cab, cb, cbc, work)
+	_face(ac, bc, c, tac, tbc, tc, cac, cbc, cc, work)
+	_face(ab, bc, ac, tab, tbc, tac, cab, cbc, cac, work)
 
 
-## Coordonnées (a, b) de `p` dans la base (u, v).
-static func _solve(p: Vector2, u: Vector2, v: Vector2) -> Vector2:
-	var det := u.x * v.y - u.y * v.x
-	return Vector2((p.x * v.y - p.y * v.x) / det, (u.x * p.y - u.y * p.x) / det)
-
-
-static func _inside(ab: Vector2) -> bool:
-	return ab.x >= 0.0 and ab.x <= 1.0 and ab.y >= 0.0 and ab.y <= 1.0
-
-
-static func _put(img: Image, px: int, py: int, c: Color, shade: float) -> void:
-	img.set_pixel(px, py, Color(c.r * shade, c.g * shade, c.b * shade, c.a))
+## Peint les triangles, chacun devant ou derrière les autres point par point :
+## les pixels (RGBA) d'une image de côté `side`.
+static func _paint(work: Work, side: int) -> PackedByteArray:
+	var depth := PackedFloat32Array()
+	depth.resize(side * side)
+	depth.fill(-INF)
+	var pixels := PackedInt32Array()
+	pixels.resize(side * side)
+	pixels.fill(Color(ItemIcons.OUTLINE_COLOR, 0.0).to_abgr32())
+	for n in work.palettes.size():
+		var a := work.points[n * 3]
+		var b := work.points[n * 3 + 1]
+		var c := work.points[n * 3 + 2]
+		var area := (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+		if absf(area) < 0.001:
+			continue
+		var palette := work.palettes[n]
+		var ta := work.tones[n * 3]
+		var tb := work.tones[n * 3 + 1] - ta
+		var tc := work.tones[n * 3 + 2] - ta
+		var zx := ((b.z - a.z) * (c.y - a.y) - (c.z - a.z) * (b.y - a.y)) / area
+		var zy := ((c.z - a.z) * (b.x - a.x) - (b.z - a.z) * (c.x - a.x)) / area
+		var tx := (tb * (c.y - a.y) - tc * (b.y - a.y)) / area
+		var ty := (tc * (b.x - a.x) - tb * (c.x - a.x)) / area
+		var corners := [a, b, c]
+		for y in range(maxi(ceili(minf(a.y, minf(b.y, c.y)) - 0.5), 0), mini(ceili(maxf(a.y, maxf(b.y, c.y)) - 0.5), side)):
+			var at := y + 0.5
+			var x0 := INF
+			var x1 := -INF
+			var p := c
+			for q: Vector3 in corners:
+				if (p.y <= at) != (q.y <= at):
+					var x := p.x + (at - p.y) / (q.y - p.y) * (q.x - p.x)
+					x0 = minf(x0, x)
+					x1 = maxf(x1, x)
+				p = q
+			var from := maxi(ceili(x0 - 0.5), 0)
+			var to := mini(ceili(x1 - 0.5), side)
+			var z := a.z + zx * (from + 0.5 - a.x) + zy * (at - a.y)
+			var t := ta + tx * (from + 0.5 - a.x) + ty * (at - a.y)
+			for i in range(y * side + from, y * side + to):
+				if z > depth[i]:
+					depth[i] = z
+					pixels[i] = palette[int(t)]
+				z += zx
+				t += tx
+	return pixels.to_byte_array()

@@ -24,9 +24,10 @@ const PARENTS := {
 	"hand_l": "elbow_l", "hand_r": "elbow_r",
 	"hip_l": "hips", "hip_r": "hips", "knee_l": "hip_l", "knee_r": "hip_r",
 }
-## Bloc tenu : position dans la main droite (devant la paume) et inclinaison.
+## Matière tenue : position dans la main droite (devant la paume) et tour sur
+## elle-même ; elle reste droite quand l'avant-bras se lève (_process).
 const HELD_OFFSET := Vector3(0.0, -0.075, -0.07)
-const HELD_TILT := Vector3(0.2, 0.5, 0.0)
+const HELD_TURN := 0.5
 ## Rame de gouverne du barreur, dans le repère des pieds (assis à la barre ;
 ## z > 0 vers l'arrière) : elle s'appuie sur la poupe, à droite (x, hauteur
 ## au-dessus du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK
@@ -188,7 +189,6 @@ func _build() -> void:
 	_held = MeshInstance3D.new()
 	_held.name = "held"
 	_held.position = HELD_OFFSET
-	_held.rotation = HELD_TILT
 	_held.visible = false
 	_pivots["hand_r"].add_child(_held)
 	_apply_meshes()
@@ -291,7 +291,7 @@ func set_held(id: int) -> void:
 		return
 	held = id
 	if id != Blocks.AIR:
-		_held.mesh = PasseurMesh.held_mesh(id)
+		_held.mesh = MatterMesh.mesh(id)
 		_held.cast_shadow = _part_shadow("held")
 
 
@@ -367,7 +367,7 @@ func triangle_count() -> int:
 		if mi.is_visible_in_tree():
 			n += PasseurMesh.mesh_triangles(mi.mesh)
 	if _held.is_visible_in_tree():
-		n += PasseurMesh.HELD_TRIANGLES
+		n += PasseurMesh.mesh_triangles(_held.mesh)
 	return n
 
 
@@ -503,7 +503,8 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	var share := AvatarMotion.held_share(current_gesture(), _gesture_t)
 	_held.visible = held != Blocks.AIR and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5
 	if share > 0.0:
-		_held.scale = Vector3.ONE * share
+		var raised: float = pose["shoulder_r"].x + pose["elbow_r"].x
+		_held.basis = Basis(Vector3.RIGHT, -raised) * Basis(Vector3.UP, HELD_TURN) * Basis.from_scale(Vector3.ONE * WS.AVATAR_HELD_SIZE * share)
 	_emote_drop = minf(joint_transform("head").origin.y - _rest_head_y, 0.0) if _loop_emote != "" else 0.0
 
 

@@ -27,10 +27,7 @@ signal closed
 const COLUMNS := 5
 const COLUMNS_WIDE := 6
 const ITEM_SIZE := Vector2(104, 84)
-## Pastilles : carrées en mid-poly (motif du bloc), comme avant le jalon 7
-## en style blocs (couleur unie).
-const SWATCH_SIZE := Vector2(36, 36)
-const SWATCH_SIZE_BLOCKS := Vector2(32, 24)
+const SWATCH_SIZE := Vector2(42, 42)
 ## Entre les deux colonnes, et de chaque côté de leur trait.
 const COLUMN_GAP := 14
 const SEPARATION := 8
@@ -40,8 +37,7 @@ const ITEM_FONT_SIZE := 15
 const ITEM_FONT_SIZE_MIN := 12
 ## Colonne Fabrication.
 const CRAFT_WIDTH := 480.0
-const RECIPE_SWATCH_SIZE := Vector2(30, 30)
-const RECIPE_SWATCH_SIZE_BLOCKS := Vector2(24, 24)
+const RECIPE_SWATCH_SIZE := Vector2(38, 38)
 const RECIPE_BUTTON_WIDTH := 46.0
 const RECIPE_SEPARATION := 5
 const ENOUGH_COLOR := UiStyle.MOSS_INK
@@ -546,7 +542,7 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", SEPARATION)
 	row.add_child(line)
-	var swatch := ItemIcons.swatch(r["out"], recipe_swatch_size(VisualSettings.midpoly()))
+	var swatch := ItemIcons.swatch(r["out"], RECIPE_SWATCH_SIZE)
 	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(swatch)
 	var text := VBoxContainer.new()
@@ -641,9 +637,9 @@ func _make_item(id: int) -> Button:
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 0)
+	box.add_theme_constant_override("separation", -2)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var swatch := BlockSwatch.create(id, swatch_size(VisualSettings.midpoly()))
+	var swatch := BlockSwatch.create(id, SWATCH_SIZE)
 	swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(swatch)
 	var name_label := _item_label(Blocks.get_display_name(id))
@@ -755,13 +751,3 @@ func _collect_texts(node: Node, out: PackedStringArray) -> void:
 		elif c is Button and not c.text.is_empty():
 			out.append(c.text)
 		_collect_texts(c, out)
-
-
-## Taille de la pastille d'un bloc du sac selon le style.
-static func swatch_size(midpoly: bool) -> Vector2:
-	return SWATCH_SIZE if midpoly else SWATCH_SIZE_BLOCKS
-
-
-## Taille de la pastille d'une recette selon le style.
-static func recipe_swatch_size(midpoly: bool) -> Vector2:
-	return RECIPE_SWATCH_SIZE if midpoly else RECIPE_SWATCH_SIZE_BLOCKS

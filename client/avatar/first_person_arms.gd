@@ -1,19 +1,15 @@
 class_name FirstPersonArms
 extends Node3D
 ## Bras droit du joueur en vue subjective (jalon 8, client seul) : une vue
-## discrète dans le coin en bas à droite de l'écran, comme dans les bons jeux
-## à la première personne (au plus WS.FP_ARMS_MAX_SCREEN_SHARE de l'écran). La
-## manche à la couleur de son manteau, à pans coupés et plis, avec le revers
-## de sa tenue (Appearance.cuff_color, comme son Passeur), une main à doigts
-## à sa peau
-## (PasseurMesh.first_person_parts) et le bloc qu'il tient, posé dans la
-## paume, avec l'allure du bloc posé dans le monde (même atlas, même
-## peinture : held_block_mesh).
+## discrète dans le coin en bas à droite de l'écran (au plus
+## WS.FP_ARMS_MAX_SCREEN_SHARE de l'écran) : la manche et la main de son
+## Passeur (ArmMesh), et la matière du bloc qu'il tient, posée dans la paume
+## (MatterMesh : la même que dans la barre et dans la main des autres).
 ##
 ## Place à l'écran : le poignet est posé sur un point de l'écran
 ## (WS.FP_VIEW_ANCHOR : distance au bord droit et au haut, en hauteurs
-## d'écran), à WS.FP_VIEW_DEPTH devant l'œil ; le bras sort par le bord
-## droit. Il garde la même place et la même taille à l'écran quelle que soit
+## d'écran), à WS.FP_VIEW_DEPTH devant l'œil ; le bras sort par le coin.
+## Il garde la même place et la même taille à l'écran quelle que soit
 ## la forme de la fenêtre (4:3, 16:9, 21:9…) et la focale (view_scale : il
 ## est posé pour la focale WS.FP_VIEW_FOV, puis étiré en largeur et en
 ## hauteur autour de l'œil, ce qui donne exactement la même image) :
@@ -31,7 +27,8 @@ extends Node3D
 ## ambiance) mais pas ses ombres (collé à l'œil, il serait dans celle de la
 ## tête du Passeur) ; le joueur lui dit si le soleil lui est caché et s'il est
 ## à couvert (Player.light_exposure), et le matériau coupe le soleil et
-## baisse l'ambiance du ciel en conséquence (viewmodel_light.gdshaderinc).
+## baisse l'ambiance du ciel en conséquence. Ce matériau est celui de l'allure
+## (Allure.matiere_vue), sinon la lumière du moteur (viewmodel.gdshader).
 ## Le Passeur en ombre seule projette l'ombre du joueur.
 ##
 ## Animations (pose) : fonctions pures, dérivées de celles du Passeur
@@ -49,9 +46,8 @@ const VIEWMODEL_SHADER := preload("res://client/avatar/viewmodel.gdshader")
 ## blocs, pour la focale WS.FP_VIEW_FOV), d'origine le poignet au repos.
 ## L'avant-bras vient du bas à droite, de derrière l'œil, et pointe vers
 ## l'avant, la gauche et un peu le haut (FOREARM_DIR, du coude vers le
-## poignet) ; sa manche (PasseurMesh.FP_SLEEVE) sort toujours de l'écran par
-## le bord droit. Pendant un geste, il bascule avec le poignet
-## (FOREARM_FOLLOW : part de la bascule du poignet).
+## poignet) ; sa manche (ArmMesh.LENGTH) sort toujours de l'écran. Pendant un
+## geste, il bascule avec le poignet (FOREARM_FOLLOW : part de sa bascule).
 const REST_HAND := Vector3.ZERO
 const FOREARM_DIR := Vector3(-0.35, 0.55, -0.75)
 const FOREARM_FOLLOW := 0.5
@@ -92,22 +88,19 @@ const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
 ## vers le centre).
 const HAND_HOLD := Vector3(0.1, 0.0, 0.2)
 const HAND_REST := Vector3(0.0, 0.0, 1.9)
-## Bloc tenu : côté (blocs), position de son centre dans le repère de la main
-## (posé sur la paume, entre le poignet et le bout des doigts). Il est
-## toujours vu de trois quarts, comme une icône : tourné de HELD_VIEW_YAW
-## autour de sa verticale et penché de HELD_VIEW_PITCH vers l'œil (rad), par
-## rapport à la ligne qui va de l'œil au bloc ; on en voit le dessus et deux
-## côtés, quelle que soit sa place à l'écran. Il suit le poignet pendant les
-## gestes.
-const HELD_SIZE := 0.085
-const HELD_AT := Vector3(0.0, 0.055, -0.07)
+## Ce qu'il tient : côté (blocs), position de son centre dans le repère de la
+## main (posé sur la paume, entre le poignet et le bout des doigts). On le voit
+## toujours comme son icône (BlockIcons) : de face et penché de HELD_VIEW_PITCH
+## vers l'œil (rad), par rapport à la ligne qui va de l'œil à lui, quelle que
+## soit sa place à l'écran. Il suit le poignet pendant les gestes.
+const HELD_SIZE := 0.1
+const HELD_AT := Vector3(0.0, 0.058, -0.07)
 const HELD_VIEW_PITCH := 0.45
-const HELD_VIEW_YAW := PI / 4.0
 ## Part affichée sous laquelle le bloc tenu ou l'outil ne se montre plus : à
 ## la fin de l'échange, l'arrondi laisse parfois une part infime (jamais tout à
 ## fait 0), qui rendrait la matrice du bloc impossible à inverser.
 const SHARE_MIN := 0.001
-## Outil dans le poing (PasseurMesh.FP_GRIP_AT) : la main se tourne de
+## Outil dans le poing (ArmMesh.GRIP_AT) : la main se tourne de
 ## HAND_TOOL, le manche dressé, et se tient un peu plus à droite (TOOL_SHIFT) :
 ## la tête reste hors du milieu de l'écran, même carré. Le poignet casse moins
 ## à l'élan et plus au coup qu'à main nue (rad).
@@ -133,8 +126,8 @@ var _hand_mesh: MeshInstance3D
 var _held_pivot: Node3D
 var _held: MeshInstance3D
 var _tool: MeshInstance3D
-## Matériaux du bras : la manche, et la main (la même lumière, plus l'ombre
-## du bloc tenu : held_shadow_transform).
+## Matériaux du bras : la manche, l'outil et ce qu'il tient ; et la main (la
+## même lumière, plus l'ombre de ce qu'elle tient : held_shadow_transform).
 var _material: ShaderMaterial
 var _hand_material: ShaderMaterial
 var _fp_parts := {}
@@ -157,24 +150,12 @@ var _swim := 0.0
 var _sun := 1.0
 var _sky := 1.0
 var _sun_direction := Vector3.UP
-## Matériaux du bras et du bloc tenu (refaits avec le bloc tenu) et lumière
-## qui leur a été envoyée en dernier ({} : à envoyer).
-var _mats: Array[Material] = []
+## Lumière envoyée en dernier aux deux matériaux ({} : à envoyer).
 var _sent_light := {}
 var _bob := {}
 ## Focale et taille de l'écran de la dernière mise en place (layout).
 var _layout_fov := 0.0
 var _layout_size := Vector2.ZERO
-
-## Maillages des blocs tenus (id -> Mesh) et matériaux de vue subjective
-## (id d'instance du matériau d'origine -> copie) : au plus un par bloc et par
-## matériau de la bibliothèque, partagés.
-static var _block_meshes := {}
-static var _view_materials := {}
-## Matériaux du bloc tenu qui ne sont pas de la vue subjective (ancien style,
-## verre) : [matériau, couleur d'origine] ; leur couleur est assombrie à
-## l'ombre à la place.
-static var _fallback := {}
 
 
 func _init() -> void:
@@ -202,28 +183,38 @@ func _init() -> void:
 	_held = MeshInstance3D.new()
 	_held.name = "held"
 	_held.scale = Vector3.ONE * HELD_SIZE
-	_held.position = -Vector3.ONE * HELD_SIZE * 0.5 # le maillage du bloc va de 0 à 1
 	_held.visible = false
 	_held_pivot.add_child(_held)
 	_tool = MeshInstance3D.new()
 	_tool.name = "tool"
 	_tool.visible = false
 	_hand.add_child(_tool)
-	_material = ShaderMaterial.new()
-	_material.shader = VIEWMODEL_SHADER
-	_material.render_priority = WS.FP_ARMS_RENDER_PRIORITY
-	match_material(_material, PasseurMesh.material())
+	_material = _view_material()
 	_hand_material = _material.duplicate() as ShaderMaterial
 	_hand_material.set_shader_parameter("held_shadow", 0.0)
 	for mi: MeshInstance3D in [_fore, _hand_mesh, _held, _tool]:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_fore.material_override = _material
-	_tool.material_override = _material
+	for mi: MeshInstance3D in [_fore, _held, _tool]:
+		mi.material_override = _material
 	_hand_mesh.material_override = _hand_material
-	_collect_materials()
 	apply_layout(WS.FP_VIEW_FOV, Vector2(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height")))
 	_apply_pose(pose(0, 1.0, {}))
+
+
+## Matériau de la vue subjective, à ce bras seul : la matière des figures de
+## l'allure, sinon celle du Passeur sous la lumière du moteur (style blocs,
+## cubes, Compatibility).
+static func _view_material() -> ShaderMaterial:
+	var mat: ShaderMaterial = VisualSettings.allure().matiere_vue() if VisualSettings.relief() else null
+	if mat != null:
+		mat = mat.duplicate() as ShaderMaterial
+	else:
+		mat = ShaderMaterial.new()
+		mat.shader = VIEWMODEL_SHADER
+		match_material(mat, PasseurMesh.material())
+	mat.render_priority = WS.FP_ARMS_RENDER_PRIORITY
+	return mat
 
 
 ## Règle le matériau de vue subjective `view` comme le matériau du Passeur
@@ -240,7 +231,7 @@ static func match_material(view: ShaderMaterial, src: BaseMaterial3D) -> void:
 func setup(a: Dictionary) -> void:
 	appearance = a
 	_fp_parts = PasseurMesh.first_person_parts(a)
-	_fore.mesh = _fp_parts["sleeve"]
+	_fore.mesh = _fp_parts[ArmMesh.SLEEVE]
 	_set_hand_mesh()
 
 
@@ -248,17 +239,20 @@ func setup(a: Dictionary) -> void:
 
 ## Point du poignet au repos dans le repère de la caméra (taille réelle) pour
 ## la focale WS.FP_VIEW_FOV et un écran de `view_size` pixels :
-## WS.FP_VIEW_ANCHOR (depuis le bord droit et le haut, en hauteurs d'écran),
-## remonté si l'écran est si bas ou si étroit que le bras toucherait la barre
-## de blocs (Hud.hotbar_rect), jamais au-dessus de WS.FP_VIEW_HIGHEST.
+## WS.FP_VIEW_ANCHOR (depuis le bord droit et le haut, en hauteurs d'écran), à
+## côté de la barre de blocs (Hud.hotbar_rect) ; remonté au-dessus d'elle si
+## l'écran est trop étroit pour les deux, jamais plus haut que
+## WS.FP_VIEW_HIGHEST.
 static func anchor(view_size: Vector2) -> Vector3:
 	var t := tan(deg_to_rad(WS.FP_VIEW_FOV) * 0.5)
 	var h := maxf(view_size.y, 1.0)
 	var aspect := view_size.x / h
 	var bar := Hud.hotbar_rect(view_size)
-	var under := maxf(WS.FP_VIEW_ANCHOR.x - (view_size.x - bar.end.x) / h, 0.0)
-	var from_top := clampf(bar.position.y / h - WS.FP_VIEW_REACH_BELOW - WS.FP_VIEW_BAR_SLOPE * under,
-		WS.FP_VIEW_HIGHEST, WS.FP_VIEW_ANCHOR.y)
+	var beside := (view_size.x - bar.end.x) / h
+	var from_top := WS.FP_VIEW_ANCHOR.y
+	if beside < WS.FP_VIEW_ANCHOR.x + WS.FP_VIEW_REACH_LEFT:
+		from_top = clampf(bar.position.y / h - WS.FP_VIEW_REACH_BELOW
+			- WS.FP_VIEW_BAR_SLOPE * maxf(WS.FP_VIEW_ANCHOR.x - beside, 0.0), WS.FP_VIEW_HIGHEST, from_top)
 	var ndc := Vector2(1.0 - 2.0 * WS.FP_VIEW_ANCHOR.x / aspect, 1.0 - 2.0 * from_top)
 	return Vector3(ndc.x * t * aspect, ndc.y * t, -1.0) * WS.FP_VIEW_DEPTH
 
@@ -305,56 +299,12 @@ func start_switch() -> void:
 		_switch_t = 0.0
 
 
-## Maillage du bloc `id` tenu en main : le cube du bloc tel que le monde le
-## dessine (même bibliothèque, mêmes tuiles de l'atlas, faces et cadre
-## compris), de 0 à 1 sur chaque axe, avec les matériaux de la vue subjective
-## (view_material). Calculé une fois par bloc.
-static func held_block_mesh(id: int) -> Mesh:
-	if not _block_meshes.has(id):
-		var buffer := VoxelBuffer.new()
-		buffer.create(3, 3, 3) # le mesher demande une bordure vide d'une cellule
-		buffer.set_voxel(id, 1, 1, 1, VoxelBuffer.CHANNEL_TYPE)
-		var mesher := VoxelMesherBlocky.new()
-		mesher.library = BlockLibrary.get_shared_library()
-		var mesh := mesher.build_mesh(buffer, BlockLibrary.get_shared_materials()) as ArrayMesh
-		if mesh != null:
-			for s in mesh.get_surface_count():
-				mesh.surface_set_material(s, view_material(mesh.surface_get_material(s)))
-		_block_meshes[id] = mesh
-	return _block_meshes[id]
-
-
-## Matériau de vue subjective tiré d'un matériau de la bibliothèque : la
-## peinture du terrain avec la lumière de la vue subjective (style mid-poly,
-## MidPolyStyle.viewmodel_copy) ; sinon (ancien style, verre) une copie sans
-## ombres reçues, dessinée pleine après le reste, assombrie à l'ombre par sa
-## couleur. Une copie par matériau d'origine.
-static func view_material(src: Material) -> Material:
-	if src == null:
-		return null
-	var key := src.get_instance_id()
-	if not _view_materials.has(key):
-		var copy: Material = MidPolyStyle.viewmodel_copy(src)
-		if copy == null and src is BaseMaterial3D:
-			var fp := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
-			fp.disable_receive_shadows = true
-			if fp.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
-				fp.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			fp.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
-			fp.render_priority = WS.FP_ARMS_RENDER_PRIORITY
-			_fallback[fp.get_instance_id()] = [fp, fp.albedo_color]
-			copy = fp
-		_view_materials[key] = copy if copy != null else src
-	return _view_materials[key]
-
-
 func _show_held(id: int) -> void:
 	held = id
 	_set_block_shown(id != Blocks.AIR)
 	_set_hand_mesh()
 	if id != Blocks.AIR:
-		_held.mesh = held_block_mesh(id)
-	_collect_materials()
+		_held.mesh = MatterMesh.mesh(id)
 
 
 ## Main ouverte sous le bloc tenu, au repos sans bloc, fermée sur un outil
@@ -362,8 +312,8 @@ func _show_held(id: int) -> void:
 func _set_hand_mesh(grips: bool = false) -> void:
 	if _fp_parts.is_empty():
 		return
-	var hand := PasseurMesh.FP_HAND_HOLD if held != Blocks.AIR else PasseurMesh.FP_HAND_REST
-	_hand_mesh.mesh = _fp_parts[PasseurMesh.FP_HAND_GRIP if grips else hand]
+	var hand := ArmMesh.HOLD if held != Blocks.AIR else ArmMesh.REST
+	_hand_mesh.mesh = _fp_parts[ArmMesh.GRIP if grips else hand]
 
 
 ## Outil `key` prêt dans la main ("" : aucun) ; il ne s'y montre que le temps
@@ -379,15 +329,6 @@ func _show_tool(key: String) -> void:
 func _set_block_shown(shown: bool) -> void:
 	_held.visible = shown
 	_hand_material.set_shader_parameter("held_shadow", 1.0 if shown else 0.0)
-
-
-## Matériaux du bras et du bloc tenu ; la lumière leur sera renvoyée.
-func _collect_materials() -> void:
-	_mats = [_material, _hand_material]
-	if _held.mesh != null:
-		for s in _held.mesh.get_surface_count():
-			_mats.append(_held.mesh.surface_get_material(s))
-	_sent_light = {}
 
 
 # --- Gestes et mouvement ----------------------------------------------------------
@@ -452,8 +393,8 @@ func update_motion(delta: float, m: Dictionary) -> void:
 
 ## Lumière reçue : direction du soleil (monde), soleil visible (0 à 1) et
 ## ambiance du ciel (0 à 1) visées, rejointes d'au plus `step` (1 : tout de
-## suite). Réglée sur le matériau du bras et ceux du bloc tenu, seulement
-## si elle a changé depuis le dernier envoi (ou si le bloc tenu a changé).
+## suite). Envoyée aux matériaux seulement si elle a changé depuis la dernière
+## fois.
 func set_light(sun_direction: Vector3, sun: float, sky: float, step: float = 1.0) -> void:
 	_sun_direction = sun_direction.normalized() if sun_direction.length_squared() > 0.0 else Vector3.UP
 	_sun = move_toward(_sun, sun, step)
@@ -463,18 +404,10 @@ func set_light(sun_direction: Vector3, sun: float, sky: float, step: float = 1.0
 			and (_sent_light["sun_direction"] as Vector3).dot(_sun_direction) >= LIGHT_DIRECTION_DOT:
 		return
 	_sent_light = {"sun": _sun, "sky": _sky, "sun_direction": _sun_direction}
-	for mat in _mats:
-		if mat is ShaderMaterial:
-			var sm := mat as ShaderMaterial
-			sm.set_shader_parameter("sun_direction", _sun_direction)
-			sm.set_shader_parameter("sun_visibility", _sun)
-			sm.set_shader_parameter("sky_visibility", _sky)
-		elif mat != null and _fallback.has(mat.get_instance_id()):
-			# Ancien style : pas de lumière à part, la couleur s'assombrit.
-			var entry: Array = _fallback[mat.get_instance_id()]
-			var shade := lerpf(WS.FP_ARMS_COVER_SHADE, 1.0, minf(_sun, _sky))
-			var base: Color = entry[1]
-			(entry[0] as BaseMaterial3D).albedo_color = Color(base.r * shade, base.g * shade, base.b * shade, base.a)
+	for mat: ShaderMaterial in [_material, _hand_material]:
+		mat.set_shader_parameter("sun_direction", _sun_direction)
+		mat.set_shader_parameter("sun_visibility", _sun)
+		mat.set_shader_parameter("sky_visibility", _sky)
 
 
 ## Lumière reçue actuelle : {sun, sky, sun_direction} (tests).
@@ -563,7 +496,7 @@ func _apply_pose(p: Dictionary) -> void:
 	var side := along.cross(Vector3.UP).normalized()
 	var fwd := side.cross(-along).normalized()
 	# Manche le long de -Y (du coude, à l'origine, au poignet).
-	_fore.transform = Transform3D(Basis(side, -along, fwd), wrist - along * PasseurMesh.FP_SLEEVE)
+	_fore.transform = Transform3D(Basis(side, -along, fwd), wrist - along * ArmMesh.LENGTH)
 	# La main dans l'axe de l'avant-bras, paume vers le haut (bloc tenu) ou
 	# tournée vers le centre (main vide, outil), poignet cassé selon le geste.
 	var grip := float(p.get("grip", 0.0)) if not tool.is_empty() else 0.0
@@ -574,23 +507,23 @@ func _apply_pose(p: Dictionary) -> void:
 	var tool_share := float(p.get("tool", 0.0)) if not tool.is_empty() else 0.0
 	_tool.visible = tool_share > 0.0
 	if tool_share > 0.0:
-		_tool.transform = Transform3D(Basis.from_scale(Vector3.ONE * tool_share), PasseurMesh.FP_GRIP_AT)
+		_tool.transform = Transform3D(Basis.from_scale(Vector3.ONE * tool_share), ArmMesh.GRIP_AT)
 	var share := float(p.get("held", 1.0)) if held != Blocks.AIR else 0.0
 	_set_block_shown(share > 0.0)
 	if share <= 0.0:
 		return
-	# Bloc tenu de trois quarts face à l'œil (repère de la vue, sans la
-	# bascule du pas), tourné avec le poignet.
+	# Face à l'œil et penché vers lui (repère de la vue, sans la bascule du pas),
+	# tourné avec le poignet.
 	var block_dir := (_frame.position + wrist + _hand.basis * HELD_AT).normalized()
 	var facing := Basis(Vector3.RIGHT, wrist_turn) * Basis.looking_at(block_dir, Vector3.UP) \
-		* Basis(Vector3.RIGHT, HELD_VIEW_PITCH) * Basis(Vector3.UP, HELD_VIEW_YAW)
+		* Basis(Vector3.RIGHT, HELD_VIEW_PITCH)
 	_held_pivot.basis = _hand.basis.inverse() * facing * Basis.from_scale(Vector3.ONE * share)
 	_hand_material.set_shader_parameter("held_from_model", held_shadow_transform())
 
 
-## Du repère du maillage de la main à celui du bloc tenu (cube de 0 à 1) :
-## la main est à l'ombre du bloc là où le rayon vers le soleil le traverse,
-## comme celle du Passeur (le bras ne reçoit pas les ombres de la scène).
+## Du repère du maillage de la main à celui de ce qu'elle tient (un cube de côté
+## 1 centré en 0) : elle est à son ombre là où le rayon vers le soleil passe près
+## de son cœur (le bras ne reçoit pas les ombres de la scène).
 func held_shadow_transform() -> Transform3D:
 	return (_held_pivot.transform * _held.transform).affine_inverse() * _hand_mesh.transform
 
@@ -710,8 +643,3 @@ func hand_global_position() -> Vector3:
 ## mise à l'échelle) : ce que l'on verrait d'un bras de vraie taille (tests).
 func hand_unscaled_position() -> Vector3:
 	return _relative(_hand).origin
-
-
-## Matériaux du bras et du bloc tenu (tests).
-func materials() -> Array[Material]:
-	return _mats.duplicate()

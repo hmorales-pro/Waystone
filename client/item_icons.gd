@@ -13,7 +13,7 @@ extends RefCounted
 ## puis réduite. Calculée une fois par forme et couleur, à la demande.
 
 ## Suréchantillonnage (bords lisses) et trait autour des pièces (part du côté).
-const SUPERSAMPLE := 4
+const SUPERSAMPLE := 3
 const OUTLINE := 0.028
 const OUTLINE_COLOR := Color(0.13, 0.1, 0.09)
 ## Teinte de la facette la plus sombre et de la plus claire, et décalage du

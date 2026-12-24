@@ -163,6 +163,10 @@ func matiere_habillage() -> Material:
 	return peinte("levee", "roche", {"levee": 1.0})
 
 
+func matiere_vue() -> ShaderMaterial:
+	return peinte("main", "main")
+
+
 # --- Filons ----------------------------------------------------------------------
 # Les rochers veinés que pose VeinField. L'or endormi est terni ; la nuit, un
 # reflet pâle le laisse lire de près.

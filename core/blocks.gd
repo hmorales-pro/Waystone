@@ -89,9 +89,10 @@ const COUNT := 33
 ##   voit les cubes et leurs signes
 ## - beam : lueur ronde visible de loin quand il est posé {color, size,
 ##   always} (always : visible aussi le jour, et à toute distance)
-## - icon : forme de son icône dans l'interface (une des ICON_SHAPES,
-##   ICON_CUBE si absent) : la lanterne a la sienne (corps étroit, chapeau,
-##   anse et lueur), sinon on la prendrait pour une caisse
+## - form : ce qu'on voit de lui quand il n'est pas posé, dans la main et dans
+##   l'interface (une des FORMS, dessinée par MatterMesh) : une bûche, un tas de
+##   sable, une lanterne… Absent : FORM_BLOCK, un bloc tout simple à ses couleurs,
+##   avec son cadre, son signe et son motif (bloc inconnu, réservé, d'un pack)
 ## - cushion : amortit les chutes (jalon 10, corps du Passeur en Voyage), de
 ##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
 ##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
@@ -109,43 +110,43 @@ const COUNT := 33
 ##   retirer ce réglage et l'ajouter à PLACEABLE
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
-	{"key": "stone", "name": "Pierre", "color": Color("8a8d91"), "solid": true, "transparent": false,
+	{"key": "stone", "name": "Pierre", "form": "rock", "color": Color("8a8d91"), "solid": true, "transparent": false,
 		"family": "waystone:stone"},
-	{"key": "dirt", "name": "Terre", "color": Color("7a5533"), "solid": true, "transparent": false},
-	{"key": "grass", "name": "Herbe", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
+	{"key": "dirt", "name": "Terre", "form": "clod", "color": Color("7a5533"), "solid": true, "transparent": false},
+	{"key": "grass", "name": "Herbe", "form": "turf", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
 		"glean": {"item": "waystone:seeds", "per_mille": 150}},
-	{"key": "sand", "name": "Sable", "color": Color("d8c58a"), "solid": true, "transparent": false},
-	{"key": "water", "name": "Eau", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
+	{"key": "sand", "name": "Sable", "form": "heap", "color": Color("d8c58a"), "solid": true, "transparent": false},
+	{"key": "water", "name": "Eau", "form": "drop", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
 		"look": "liquid"},
-	{"key": "planks", "name": "Planches", "color": Color("a7773f"), "solid": true, "transparent": false,
+	{"key": "planks", "name": "Planches", "form": "planks", "color": Color("a7773f"), "solid": true, "transparent": false,
 		"look": "crafted"},
-	{"key": "totem", "name": "Totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
+	{"key": "totem", "name": "Totem", "form": "totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
-	{"key": "log", "name": "Tronc", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
+	{"key": "log", "name": "Tronc", "form": "log", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
 		"family": "waystone:wood"},
-	{"key": "leaves", "name": "Feuillage", "color": Color("3f7d3a"), "solid": true, "transparent": false,
+	{"key": "leaves", "name": "Feuillage", "form": "leaves", "color": Color("3f7d3a"), "solid": true, "transparent": false,
 		"look": "foliage", "cushion": 0.5, "glean": {"item": "waystone:berries", "per_mille": 120}},
-	{"key": "clay", "name": "Argile", "color": Color("a3a9b5"), "solid": true, "transparent": false},
-	{"key": "mud", "name": "Boue", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false,
+	{"key": "clay", "name": "Argile", "form": "loaf", "color": Color("a3a9b5"), "solid": true, "transparent": false},
+	{"key": "mud", "name": "Boue", "form": "puddle", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false,
 		"glean": {"item": "waystone:mushroom", "per_mille": 200}},
-	{"key": "glowmoss", "name": "Mousse luisante", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
+	{"key": "glowmoss", "name": "Mousse luisante", "form": "moss", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
 		"transparent": false, "emissive": true},
-	{"key": "coal_ore", "name": "Charbon", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false,
+	{"key": "coal_ore", "name": "Charbon", "form": "ore", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false,
 		"family": "waystone:stone"},
-	{"key": "snow", "name": "Neige", "color": Color("f2f5f7"), "solid": true, "transparent": false,
+	{"key": "snow", "name": "Neige", "form": "balls", "color": Color("f2f5f7"), "solid": true, "transparent": false,
 		"cushion": 0.5},
-	{"key": "workbench", "name": "Établi", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
+	{"key": "workbench", "name": "Établi", "form": "bench", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
 		"solid": true, "transparent": false, "look": "crafted"},
-	{"key": "glass", "name": "Verre", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
+	{"key": "glass", "name": "Verre", "form": "pane", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
 		"look": "glass"},
-	{"key": "bricks", "name": "Briques", "color": Color("b5523b"), "solid": true, "transparent": false,
+	{"key": "bricks", "name": "Briques", "form": "bricks", "color": Color("b5523b"), "solid": true, "transparent": false,
 		"look": "crafted"},
-	{"key": "cut_stone", "name": "Pierre taillée", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
+	{"key": "cut_stone", "name": "Pierre taillée", "form": "ashlar", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
 		"transparent": false, "look": "crafted"},
 	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
-		"transparent": false, "emissive": true, "look": "crafted", "icon": "lantern",
+		"transparent": false, "emissive": true, "look": "crafted", "form": "lantern",
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
-	{"key": "campfire", "name": "Feu de camp", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
+	{"key": "campfire", "name": "Feu de camp", "form": "fire", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
 		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
 	# Caisse fantôme : un bloc que ce jeu ne connaît pas (gris lilas, cadre,
 	# point d'interrogation sur les côtés ; dessus à part, sans le signe, qui y
@@ -179,16 +180,16 @@ const DEFS := [
 		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
 		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "size": WS.MOTHER_BEAM_SIZE, "always": true}},
 	# Coussin ivoire bordé de lin, piqué en quatre carreaux autour d'un bouton.
-	{"key": "feather_cushion", "name": "Coussin de plumes", "color": Color("eee3cc"), "frame": Color("bfa678"),
+	{"key": "feather_cushion", "name": "Coussin de plumes", "form": "cushion", "color": Color("eee3cc"), "frame": Color("bfa678"),
 		"solid": true, "transparent": false, "look": "crafted", "cushion": 1.0,
 		"inlay": {"pattern": "quilt", "colors": [Color("d3c3a0"), Color("fffaf0"), Color("a88a58")]}},
 	# Laine foulée, chaude et grise : brins épars, ourlet cousu au gros fil.
-	{"key": "felt", "name": "Feutre", "color": Color("b5a08a"), "solid": true, "transparent": false,
+	{"key": "felt", "name": "Feutre", "form": "roll", "color": Color("b5a08a"), "solid": true, "transparent": false,
 		"look": "crafted", "cushion": 0.5,
 		"inlay": {"pattern": "wool", "colors": [Color("a08b75"), Color("c6b39d"), Color("efe4cf")]}},
 	# Éclats de mue de crabe polis, chacun son reflet, sertis dans la pierre
 	# (dernière couleur : les joints).
-	{"key": "shell_mosaic", "name": "Mosaïque de nacre", "color": Color("d9d0e6"), "solid": true, "transparent": false,
+	{"key": "shell_mosaic", "name": "Mosaïque de nacre", "form": "tile", "color": Color("d9d0e6"), "solid": true, "transparent": false,
 		"look": "crafted",
 		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
 			Color("cfe6d2"), Color("8f9296")]}},
@@ -222,11 +223,36 @@ const LOOK_CRAFTED := "crafted"
 const LOOK_GLASS := "glass"
 const LOOK_LIQUID := "liquid"
 const LOOKS: Array[String] = [LOOK_NATURAL, LOOK_FOLIAGE, LOOK_CRAFTED, LOOK_GLASS, LOOK_LIQUID]
-## Formes d'icône (clé « icon » de DEFS, BlockIcons) : un cube isométrique, ou
-## une lanterne.
-const ICON_CUBE := "cube"
-const ICON_LANTERN := "lantern"
-const ICON_SHAPES: Array[String] = [ICON_CUBE, ICON_LANTERN]
+## Formes d'un bloc qui n'est pas posé (clé « form » de DEFS, MatterMesh). Deux
+## blocs qu'un joueur peut avoir n'ont jamais la même (testé) : ils se
+## reconnaissent sans leur couleur.
+const FORM_BLOCK := "block"
+const FORM_ROCK := "rock"
+const FORM_CLOD := "clod"
+const FORM_TURF := "turf"
+const FORM_HEAP := "heap"
+const FORM_DROP := "drop"
+const FORM_PLANKS := "planks"
+const FORM_TOTEM := "totem"
+const FORM_LOG := "log"
+const FORM_LEAVES := "leaves"
+const FORM_LOAF := "loaf"
+const FORM_PUDDLE := "puddle"
+const FORM_MOSS := "moss"
+const FORM_ORE := "ore"
+const FORM_BALLS := "balls"
+const FORM_BENCH := "bench"
+const FORM_PANE := "pane"
+const FORM_BRICKS := "bricks"
+const FORM_ASHLAR := "ashlar"
+const FORM_LANTERN := "lantern"
+const FORM_FIRE := "fire"
+const FORM_CUSHION := "cushion"
+const FORM_ROLL := "roll"
+const FORM_TILE := "tile"
+const FORMS: Array[String] = [FORM_BLOCK, FORM_ROCK, FORM_CLOD, FORM_TURF, FORM_HEAP, FORM_DROP, FORM_PLANKS, FORM_TOTEM,
+	FORM_LOG, FORM_LEAVES, FORM_LOAF, FORM_PUDDLE, FORM_MOSS, FORM_ORE, FORM_BALLS, FORM_BENCH, FORM_PANE, FORM_BRICKS,
+	FORM_ASHLAR, FORM_LANTERN, FORM_FIRE, FORM_CUSHION, FORM_ROLL, FORM_TILE]
 ## Habillages du style mid-poly (clé « dress » de DEFS, jalon 9) : menhir à
 ## facettes d'une pierre de chemin, éclats autour de la Pierre-Mère.
 const DRESS_WAYSTONE := "waystone"
@@ -306,28 +332,9 @@ static func is_solid(id: int) -> bool:
 	return is_valid(id) and get_def(id)["solid"]
 
 
-## Couleur de la pastille d'un bloc dans l'interface (barre, sac) : sa face du
-## dessus, ou ses mouchetures pour un minerai (sinon on le confondrait avec la
-## pierre).
-static func swatch_color(id: int) -> Color:
-	var def := get_def(id)
-	return def.get("speckle", def.get("top_color", def["color"]))
-
-
-## Bordure de la pastille : la couleur des côtés du bloc s'ils diffèrent du
-## dessus (feu de camp, établi, tronc, herbe…), sinon son cadre (lanterne,
-## pierre taillée), sinon transparente (pas de bordure). Sans elle, la lanterne
-## ressemblerait au sable, le feu de camp au totem et l'établi à la terre.
-static func swatch_border(id: int) -> Color:
-	var def := get_def(id)
-	if def.has("top_color"):
-		return def["color"]
-	return def.get("frame", Color.TRANSPARENT)
-
-
-## Forme de l'icône du bloc (une des ICON_SHAPES).
-static func icon_shape(id: int) -> String:
-	return get_def(id).get("icon", ICON_CUBE)
+## Forme du bloc dans la main et dans l'interface (une des FORMS).
+static func form_of(id: int) -> String:
+	return get_def(id).get("form", FORM_BLOCK)
 
 
 ## Apparence du bloc dans le style mid-poly (une des LOOKS).

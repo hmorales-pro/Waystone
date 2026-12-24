@@ -38,6 +38,11 @@ func suivre(n: Node3D, parts: Array, passeur: bool, espece := {}) -> void:
 		if passeur and (piece == "thigh" or piece == "shin"):
 			mi.set_instance_shader_parameter("ample", (0.034 if piece == "thigh" else 0.022) if assis else 0.006)
 	if passeur:
+		if n.held != Blocks.AIR:
+			var tenu: MeshInstance3D = n._held # déjà rond (MatterMesh)
+			if tenu.material_override != matiere:
+				tenu.material_override = matiere
+			tenu.set_instance_shader_parameter("pied", n.global_position.y)
 		_vetir(n, assis)
 		_detendre(n)
 

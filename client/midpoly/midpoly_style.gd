@@ -13,7 +13,6 @@ const WATER_SHADER := preload("res://client/midpoly/water.gdshader")
 const PROPS_SHADER := preload("res://client/midpoly/props.gdshader")
 const EDGE_SHADER := preload("res://client/midpoly/edge_overlay.gdshader")
 const HALO_SHADER := preload("res://client/midpoly/halo.gdshader")
-const VIEWMODEL_BLOCK_SHADER := preload("res://client/midpoly/viewmodel_block.gdshader")
 const DRESS_SHADER := preload("res://client/midpoly/dress.gdshader")
 
 ## Sortes de tuiles (canal b de la texture des paramètres, voir terrain.gdshader).
@@ -288,33 +287,6 @@ static func model_space_copy(mat: Material) -> Material:
 				_night_params.append([copy, entry[1], entry[2], entry[3]])
 		return copy
 	return mat
-
-
-## Copie pour le bloc tenu en vue subjective (FirstPersonArms) d'un matériau
-## de terrain : même peinture, motif attaché au maillage, lumière de la vue
-## subjective (viewmodel_block.gdshader). Elle suit aussi le jour et la nuit.
-## null si `mat` n'est pas un matériau de terrain mid-poly.
-static func viewmodel_copy(mat: Material) -> ShaderMaterial:
-	if not (mat is ShaderMaterial and ((mat as ShaderMaterial).shader == TERRAIN_SHADER
-			or (mat as ShaderMaterial).shader == LEAVES_SHADER)):
-		return null
-	var src := mat as ShaderMaterial
-	var copy := ShaderMaterial.new()
-	copy.shader = VIEWMODEL_BLOCK_SHADER
-	for u: Dictionary in VIEWMODEL_BLOCK_SHADER.get_shader_uniform_list():
-		var value: Variant = src.get_shader_parameter(u["name"])
-		if value != null:
-			copy.set_shader_parameter(u["name"], value)
-	copy.set_shader_parameter("use_model_space", true)
-	# Reflet de la lumière de la vue subjective : celui du bloc posé.
-	var spec: Variant = src.get_shader_parameter("specular_value")
-	if spec != null:
-		copy.set_shader_parameter("view_specular", spec)
-	copy.render_priority = WS.FP_ARMS_RENDER_PRIORITY
-	for entry: Array in _night_params.duplicate():
-		if entry[0] == mat:
-			_night_params.append([copy, entry[1], entry[2], entry[3]])
-	return copy
 
 
 ## Eau à facettes (voir water.gdshader).

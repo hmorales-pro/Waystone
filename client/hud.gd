@@ -23,10 +23,10 @@ const SLOT_SIZE := Vector2(64, 64)
 const HOTBAR_SEPARATION := 6.0
 const HOTBAR_TOP := 90.0
 const HOTBAR_BOTTOM := 16.0
-## Pastille d'une case : carrée en mid-poly (motif du bloc), comme avant le
-## jalon 7 en style blocs (couleur unie).
-const SLOT_SWATCH_SIZE := Vector2(34, 34)
-const SLOT_SWATCH_SIZE_BLOCKS := Vector2(32, 24)
+## Icône d'une case (matière du bloc) ; le compte remonte sous elle.
+const SLOT_SWATCH_SIZE := Vector2(44, 44)
+## Le nombre monte un peu sur le bas de l'icône.
+const SLOT_COUNT_LIFT := 8
 const SLOT_EMPTY_ALPHA := 0.3
 ## Un message : largeur de son texte, au plus celle-ci (px, marges du papier en
 ## plus), sur plusieurs lignes au-delà.
@@ -1275,10 +1275,10 @@ func _build_hotbar() -> void:
 				panel.accept_event())
 		var box := VBoxContainer.new()
 		box.alignment = BoxContainer.ALIGNMENT_CENTER
-		box.add_theme_constant_override("separation", 2)
+		box.add_theme_constant_override("separation", -SLOT_COUNT_LIFT)
 		var key := UiStyle.label(str(i + 1), UiStyle.SLOT_LABEL, UiStyle.TINY)
 		key.position = SLOT_KEY_AT
-		var swatch := BlockSwatch.create(Blocks.AIR, slot_swatch_size(VisualSettings.midpoly())) # le clic va à la case
+		var swatch := BlockSwatch.create(Blocks.AIR, SLOT_SWATCH_SIZE) # le clic va à la case
 		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		var count := UiStyle.label("", UiStyle.SLOT_LABEL)
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1556,8 +1556,3 @@ func _debug_text() -> String:
 		if sp != null and sp.body != null:
 			lines.append("Chute suivie (serveur) : %.1f blocs" % sp.body.tracked_fall())
 	return "\n".join(lines)
-
-
-## Taille de la pastille d'une case de la barre selon le style.
-static func slot_swatch_size(midpoly: bool) -> Vector2:
-	return SLOT_SWATCH_SIZE if midpoly else SLOT_SWATCH_SIZE_BLOCKS

@@ -212,11 +212,9 @@ void fragment() {
 	// Part du lointain (0 : proche, rien ne change), blocs d'aspect naturel
 	// seulement (posés ou non : voir far_start).
 	float far = 0.0;
-#ifndef VIEWMODEL
 	if (!use_model_space && params.g < 0.5) {
 		far = smoothstep(far_start, far_end, distance(v_world_pos, CAMERA_POSITION_WORLD));
 	}
-#endif
 
 	// Côté d'herbe : la limite herbe / terre ondule le long de la face.
 	vec2 sample_f = f;
@@ -331,11 +329,4 @@ void fragment() {
 	ROUGHNESS = mix(roughness_value, wet_roughness, wet);
 	SPECULAR = mix(specular_value, 0.5, wet);
 	EMISSION = col * emission_energy;
-#ifdef VIEWMODEL
-	// Vue subjective : plein, dans la passe transparente ; ambiance du ciel
-	// réduite sous un toit (voir viewmodel_light).
-	ALPHA = 1.0;
-	AO = sky_visibility;
-	AO_LIGHT_AFFECT = 0.0;
-#endif
 }

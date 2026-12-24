@@ -180,80 +180,11 @@ const LAYOUT := {
 	"tail_1_0": ["tail_0"], "tail_1_1": ["tail_1"], "tail_1_2": ["tail_2"],
 	"oar": ["oar"],
 }
-## Triangles du bloc tenu en main (un cube).
-const HELD_TRIANGLES := 12
-## Bras en vue subjective (first_person_parts) : longueur de la manche
-## montrée (du bord de l'écran au poignet), paume (largeur, épaisseur, longueur), longueur de la
-## première phalange de chaque doigt (de l'auriculaire, côté -X, à l'index,
-## côté du pouce), hauteur de la seconde (relevée ou repliée), longueur du
-## pouce (blocs).
-const FP_SLEEVE := 0.3
-const FP_PALM := Vector3(0.075, 0.032, 0.07)
-const FP_FINGER_LENGTHS: Array[float] = [0.022, 0.028, 0.03, 0.027]
-const FP_FINGER_TIP := 0.032
-const FP_THUMB_LENGTH := 0.04
-## Mains de la vue subjective (clés de first_person_parts) : sous un bloc tenu,
-## au repos, fermée sur le manche d'un outil.
-const FP_HAND_HOLD := "hand_hold"
-const FP_HAND_REST := "hand_rest"
-const FP_HAND_GRIP := "hand_grip"
-const FP_HANDS: Array[String] = [FP_HAND_HOLD, FP_HAND_REST, FP_HAND_GRIP]
-## Main qui tient un bloc (repère de la main, voir first_person_parts) : le
-## bloc s'y pose penché (FirstPersonArms : de trois quarts face à l'œil), son
-## arête basse du fond juste au bout des premières phalanges. Les secondes
-## phalanges remontent le long de sa face du fond (inclinaison de
-## FP_HOLD_CURL, rad, depuis l'axe des doigts vers la paume) et en dépassent
-## l'arête basse : on les voit à gauche du bloc. Le pouce se dresse le long de
-## son flanc (direction FP_HOLD_THUMB_DIR, puis la dernière phalange se
-## recourbe vers le bloc selon FP_HOLD_THUMB_TIP_DIR) : on le voit à droite
-## du bloc, la peau se lit ainsi des deux côtés du cube.
-const FP_HOLD_CURL := 1.0
-const FP_HOLD_THUMB_DIR := Vector3(-0.18, 0.9, -0.3)
-const FP_HOLD_THUMB_TIP_DIR := Vector3(-0.6, 0.6, -0.5)
-## Main fermée sur le manche d'un outil (ToolMesh, qui suit X) : axe du manche
-## (y, z), contre la paume et au creux des doigts, son épaisseur (demi) et
-## celle des phalanges qui l'entourent.
-const FP_GRIP_AT := Vector3(0.0, 0.026, -0.076)
-const FP_GRIP_HANDLE := 0.0105
-const FP_GRIP_FINGER := 0.015
-## Manche en vue subjective : section à pans coupés (un carré de demi-côté s
-## dont les quatre coins sont abattus de FP_SLEEVE_BEVEL × s : quatre grands
-## pans et quatre biseaux étroits, qui accrochent la lumière), profil du
-## poignet (d = 0) vers le coude (d = FP_SLEEVE), en blocs, [d, s, teinte] :
-## le revers retourné (lèvre, bord, haut du revers replié sur la manche), le
-## creux sous le revers, puis deux plis (bosse, creux) et la manche qui
-## s'élargit vers le coude. Teintes (FP_SLEEVE_TONES) : 0 lèvre du revers, 1
-## revers, 2 arête du revers, 3 creux sous le revers, 4 bosse d'un pli, 5
-## creux d'un pli, 6 manche, 7 vers le coude.
-const FP_SLEEVE_BEVEL := 0.42
-const FP_SLEEVE_PROFILE := [
-	[0.0, 0.036, 0], [0.004, 0.046, 1], [0.038, 0.048, 1], [0.044, 0.045, 2], [0.049, 0.04, 3],
-	[0.095, 0.043, 4], [0.125, 0.041, 5], [0.185, 0.045, 6], [FP_SLEEVE, 0.052, 7]]
-## Teintes du profil (FP_SLEEVE_PROFILE) : [revers (true) ou manteau (false),
-## éclairci (positif) ou assombri (négatif)]. La manche s'assombrit vers le
-## coude (occlusion peinte, près du corps) : un léger dégradé le long du bras.
-const FP_SLEEVE_TONES := [[true, -0.2], [true, 0.0], [true, 0.08], [false, -0.28], [false, 0.04],
-	[false, -0.1], [false, 0.0], [false, -0.16]]
-## Éclaircissement des biseaux de la manche (arêtes peintes, comme le liseré
-## des blocs du style mid-poly).
-const FP_SLEEVE_BEVEL_LIGHT := 0.07
-## Main en vue subjective : poignet plus étroit et plus mince que la paume
-## (parts de sa largeur et de son épaisseur) et assombri (dans l'ombre du
-## revers) ; jointures en relief sur le dos de la main (épaisseur,
-## profondeur, blocs ; largeur : part de celle de la paume ; éclaircies).
-const FP_WRIST_WIDTH := 0.72
-const FP_WRIST_THICKNESS := 0.9
-const FP_WRIST_SHADE := 0.14
-const FP_KNUCKLES := Vector2(0.007, 0.013)
-const FP_KNUCKLES_WIDTH := 0.94
-const FP_KNUCKLE_LIGHT := 0.07
 
 ## Maillages par apparence (Appearance.cache_key|far) et nombre de Passeurs
-## qui l'utilisent (cache_key). Les blocs tenus (au plus un par bloc posable,
-## 12 triangles chacun) restent : leur nombre est borné.
+## qui l'utilisent (cache_key).
 static var _cache := {}
 static var _users := {}
-static var _held_cache := {}
 static var _material: StandardMaterial3D
 static var _glow_material: StandardMaterial3D
 static var _souvenir_glow_material: StandardMaterial3D
@@ -318,11 +249,11 @@ static func is_cached(a: Dictionary) -> bool:
 	return _cache.has("%s|%s" % [key, false]) or _cache.has("%s|%s" % [key, true])
 
 
-## Triangles d'un personnage complet (toutes ses pièces, rame et bloc tenu
-## compris : le pire cas).
+## Triangles d'un personnage complet (toutes ses pièces, rame comprise, sans ce
+## qu'il tient : WS.MATTER_TRIANGLES_MAX au plus).
 static func triangle_count(a: Dictionary, far: bool) -> int:
 	var meshes := parts(a, far)
-	var n := HELD_TRIANGLES
+	var n := 0
 	for joint: String in LAYOUT:
 		for part: String in LAYOUT[joint]:
 			n += mesh_triangles(meshes[part])
@@ -337,174 +268,13 @@ static func mesh_triangles(mesh: ArrayMesh) -> int:
 	return n
 
 
-## Pièces du bras en vue subjective (FirstPersonArms) pour l'apparence `a` :
-## "sleeve" (avant-bras : manche et revers, sans la main, du coude en y = 0
-## jusqu'au poignet en y = -FP_SLEEVE ; plus longue que celle du Passeur,
-## elle sort de l'écran), et trois
-## mains à doigts : "hand_hold" (paume vers le haut, doigts relevés autour du
-## bloc tenu), "hand_rest" (main vide, doigts repliés) et "hand_grip" (fermée
-## sur le manche d'un outil, FP_GRIP_AT). Repère des mains :
-## le poignet à l'origine, les doigts vers -Z, la paume vers +Y, le pouce
-## vers +X (main droite). Gardées avec les autres pièces de l'apparence.
+## Pièces du bras en vue subjective (ArmMesh.build) pour l'apparence `a`, gardées
+## avec les autres.
 static func first_person_parts(a: Dictionary) -> Dictionary:
 	var key := "%s|fp" % Appearance.cache_key(a)
 	if not _cache.has(key):
-		_cache[key] = _build_first_person(a)
+		_cache[key] = ArmMesh.build(a)
 	return _cache[key]
-
-
-static func _build_first_person(a: Dictionary) -> Dictionary:
-	var t: float = BUILD_THICKNESS.get(a.get("build", ""), 1.0)
-	var c := Appearance.colors_of(a)
-	var coat: Color = c["coat"]
-	var skin: Color = c["skin"]
-	var out := {}
-	# Manche : à pans coupés, revers retourné au poignet (même couleur que
-	# celui du Passeur), plis, dégradé vers le coude.
-	var st := _begin()
-	_fp_sleeve(st, t, coat, Appearance.cuff_color(coat, skin, CUFF_SHADE))
-	out["sleeve"] = st.commit()
-	for hand in FP_HANDS:
-		out[hand] = _fp_hand(skin, t, hand)
-	return out
-
-
-## Couleur d'un anneau de la manche en vue subjective (FP_SLEEVE_TONES).
-static func fp_sleeve_tone(tone: int, coat: Color, cuff: Color) -> Color:
-	var entry: Array = FP_SLEEVE_TONES[tone]
-	var base: Color = cuff if entry[0] else coat
-	var k: float = entry[1]
-	return base.lightened(k) if k > 0.0 else base.darkened(-k)
-
-
-## Coins d'un anneau à pans coupés de la manche (demi-côté `half`, à la
-## hauteur `y`), dans l'ordre des angles : un grand pan, puis un biseau.
-static func _bevel_ring(y: float, half: float) -> Array[Vector3]:
-	var cut := half * (1.0 - FP_SLEEVE_BEVEL)
-	var out: Array[Vector3] = []
-	for corner in 4:
-		var a := TAU * corner / 4.0
-		var u := Vector3(cos(a), 0.0, sin(a))
-		var v := Vector3(-sin(a), 0.0, cos(a))
-		out.append(u * half + v * -cut + Vector3(0.0, y, 0.0))
-		out.append(u * half + v * cut + Vector3(0.0, y, 0.0))
-	return out
-
-
-## Manche en vue subjective (FP_SLEEVE_PROFILE), du poignet en y = -FP_SLEEVE
-## au coude en y = 0, fermée côté poignet (au fond du revers).
-static func _fp_sleeve(st: SurfaceTool, t: float, coat: Color, cuff: Color) -> void:
-	var rings: Array = []
-	var colors: Array[Color] = []
-	for p: Array in FP_SLEEVE_PROFILE:
-		rings.append(_bevel_ring(float(p[0]) - FP_SLEEVE, float(p[1]) * t))
-		colors.append(fp_sleeve_tone(int(p[2]), coat, cuff))
-	var sides: int = (rings[0] as Array).size()
-	for i in rings.size() - 1:
-		var lo: Array[Vector3] = rings[i]
-		var hi: Array[Vector3] = rings[i + 1]
-		for k in sides:
-			var k1 := (k + 1) % sides
-			# Pans impairs : les biseaux, éclaircis.
-			var light := FP_SLEEVE_BEVEL_LIGHT if k % 2 == 1 else 0.0
-			var c0 := colors[i].lightened(light)
-			var c1 := colors[i + 1].lightened(light)
-			_quad_tri(st, lo[k], lo[k1], hi[k1], c0, c0, c1)
-			_quad_tri(st, lo[k], hi[k1], hi[k], c0, c1, c1)
-	var bottom: Array[Vector3] = rings[0]
-	for k in range(1, sides - 1):
-		_quad_tri(st, bottom[0], bottom[k + 1], bottom[k], colors[0], colors[0], colors[0])
-
-
-## Main droite en vue subjective (voir first_person_parts) : poignet, paume,
-## quatre doigts à deux phalanges et le pouce, en pavés à facettes. `hand`
-## (FP_HANDS) : bloc posé sur la paume, doigts recourbés par-dessus son arête
-## basse du fond, pouce dressé contre son flanc (FP_HOLD_CURL,
-## FP_HOLD_THUMB_DIR) ; doigts repliés vers la paume (main au repos) ; ou
-## refermés sur un manche, le pouce par-dessus.
-static func _fp_hand(skin: Color, t: float, hand: String) -> ArrayMesh:
-	var hold := hand == FP_HAND_HOLD
-	var grip := hand == FP_HAND_GRIP
-	var st := _begin()
-	var palm_side := skin.lightened(0.04)
-	var back := skin
-	var under := skin.darkened(LOW_SHADE)
-	var w := FP_PALM.x * t
-	# Poignet (sort du revers), plus étroit et plus sombre que la main, et
-	# paume ; jointures en relief sur le dos de la main (-Y).
-	var wrist := skin.darkened(FP_WRIST_SHADE)
-	_box(st, Vector3(0.0, 0.0, 0.012), Vector3(w * FP_WRIST_WIDTH, FP_PALM.y * t * FP_WRIST_THICKNESS, 0.04), wrist, wrist,
-		wrist.darkened(LOW_SHADE))
-	_box(st, Vector3(0.0, 0.0, -FP_PALM.z * 0.5), Vector3(w, FP_PALM.y * t, FP_PALM.z), palm_side, back, under)
-	var knuckles := skin.lightened(FP_KNUCKLE_LIGHT)
-	_box(st, Vector3(0.0, -FP_PALM.y * t * 0.5, -FP_PALM.z + FP_KNUCKLES.y * 0.5),
-		Vector3(w * FP_KNUCKLES_WIDTH, FP_KNUCKLES.x * 2.0, FP_KNUCKLES.y), knuckles, knuckles, knuckles)
-	var finger := w / 4.0
-	# Autour d'un manche : dessus des doigts refermés (y), au ras du manche.
-	var over := FP_GRIP_AT.y + FP_GRIP_HANDLE + FP_GRIP_FINGER * 0.5
-	if grip:
-		# Premières phalanges d'un seul tenant : derrière le manche, on ne les
-		# distingue pas.
-		var reach := FP_FINGER_LENGTHS[0]
-		_box(st, Vector3(0.0, 0.0, -FP_PALM.z - reach * 0.5), Vector3(w * 0.98, FP_PALM.y * t * 0.8, reach), back, back, under)
-	for i in 4:
-		var x := -w * 0.5 + finger * (i + 0.5)
-		# Doigts alternés un peu plus sombres : ils se lisent un à un.
-		var tone := skin.darkened(0.06 * (i % 2))
-		var reach := FP_FINGER_LENGTHS[i]
-		if grip:
-			# Le bout du doigt devant le manche, puis replié par-dessus.
-			var front := -FP_PALM.z - reach
-			_box(st, Vector3(x, over * 0.5, front + FP_GRIP_FINGER * 0.5),
-				Vector3(finger * 0.9, over + FP_GRIP_FINGER, FP_GRIP_FINGER), tone, tone.lightened(0.03), tone)
-			_box(st, Vector3(x, over, front + FP_FINGER_TIP * 0.65 + FP_GRIP_FINGER * 0.5),
-				Vector3(finger * 0.86, FP_GRIP_FINGER, FP_FINGER_TIP * 1.3), tone.lightened(0.04), tone,
-				tone.darkened(LOW_SHADE))
-			continue
-		var seg := Vector3(finger * 0.86, FP_PALM.y * t * 0.8, reach)
-		_box(st, Vector3(x, 0.0, -FP_PALM.z - reach * 0.5), seg, tone.lightened(0.04), tone, tone.darkened(LOW_SHADE))
-		var tip := Vector3(finger * 0.84, FP_FINGER_TIP, seg.y)
-		var tip_z := -FP_PALM.z - reach - seg.y * 0.5
-		if hold:
-			# Recourbé par-dessus l'arête basse du fond du bloc, le long de
-			# sa face du fond (vers +Y, la paume, et -Z).
-			var curl := Transform3D(Basis(Vector3.RIGHT, FP_HOLD_CURL), Vector3(x, 0.0, -FP_PALM.z - reach))
-			_box(st, Vector3(0.0, 0.0, -FP_FINGER_TIP * 0.5), Vector3(tip.x, seg.y, FP_FINGER_TIP), tone,
-				tone.lightened(0.03), tone.darkened(LOW_SHADE), curl)
-		else:
-			# Replié vers la paume (+Y) : un poing lâche.
-			_box(st, Vector3(x, FP_FINGER_TIP * 0.5 - seg.y * 0.5, tip_z + seg.y), tip, tone, tone,
-				tone.darkened(LOW_SHADE))
-	# Pouce : à la base de la paume, côté +X, dressé (bloc tenu) ou couché
-	# le long de l'index replié.
-	var thumb := Vector3(finger * 1.1, FP_PALM.y * t * 0.85, FP_THUMB_LENGTH)
-	_box(st, Vector3(w * 0.5 + thumb.x * 0.3, FP_PALM.y * 0.2, -FP_PALM.z * 0.3), thumb, palm_side, back, under)
-	if hold:
-		# Dressé le long du flanc du bloc, la dernière phalange recourbée
-		# vers lui (deux pavés orientés : leur longueur suit -Z).
-		var root := Vector3(w * 0.5 + thumb.x * 0.2, FP_PALM.y * 0.3, FP_PALM.z * 0.12)
-		var up := _along(FP_HOLD_THUMB_DIR, root)
-		_box(st, Vector3(0.0, 0.0, -FP_THUMB_LENGTH * 0.5), Vector3(thumb.x * 0.9, thumb.y * 0.8, FP_THUMB_LENGTH),
-			back, palm_side, under, up)
-		var tip_root := up * Vector3(0.0, 0.0, -FP_THUMB_LENGTH)
-		_box(st, Vector3(0.0, 0.0, -FP_FINGER_TIP * 0.4), Vector3(thumb.x * 0.8, thumb.y * 0.7, FP_FINGER_TIP * 0.8),
-			back, palm_side, under, _along(FP_HOLD_THUMB_TIP_DIR, tip_root))
-	elif grip:
-		# Passé par-dessus le manche, à côté de l'index.
-		_box(st, Vector3(w * 0.5 + thumb.x * 0.3, over, FP_GRIP_AT.z + FP_GRIP_HANDLE),
-			Vector3(thumb.x, FP_GRIP_FINGER, FP_THUMB_LENGTH), palm_side, back, under)
-	else:
-		_box(st, Vector3(w * 0.25, FP_PALM.y * 0.9, -FP_PALM.z - thumb.y * 0.5),
-			Vector3(thumb.x * 1.2, thumb.y, thumb.x), back, back, under)
-	return st.commit()
-
-
-## Repère d'un pavé dont la longueur (-Z) suit `dir`, posé en `origin` ; sa
-## largeur (+X) reste à l'horizontale.
-static func _along(dir: Vector3, origin: Vector3) -> Transform3D:
-	var z := -dir.normalized()
-	var x := Vector3.UP.cross(z).normalized() if absf(z.y) < 0.99 else Vector3.RIGHT
-	return Transform3D(Basis(x, z.cross(x), z), origin)
 
 
 ## Matériau partagé de toutes les pièces : couleurs des sommets, mat.
@@ -514,27 +284,11 @@ static func material() -> StandardMaterial3D:
 	return _material
 
 
-## Petit cube du bloc `id` tenu en main (couleurs du bloc, dessus compris).
-static func held_mesh(id: int) -> ArrayMesh:
-	if not _held_cache.has(id):
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var side := Blocks.swatch_color(id)
-		side.a = 1.0
-		var top: Color = Blocks.get_def(id).get("top_color", side)
-		top.a = 1.0
-		_box(st, Vector3.ZERO, Vector3.ONE * WS.AVATAR_HELD_SIZE, top, side, side.darkened(LOW_SHADE))
-		var mesh := st.commit()
-		# Couleurs des sommets : le matériau du Passeur (lumineux si le bloc
-		# éclaire, comme la lanterne).
-		if Blocks.is_emissive(id):
-			if _glow_material == null:
-				_glow_material = _make_material(true)
-			mesh.surface_set_material(0, _glow_material)
-		else:
-			mesh.surface_set_material(0, material())
-		_held_cache[id] = mesh
-	return _held_cache[id]
+## Le même, qui brille (flamme, lueur d'une matière tenue : MatterMesh).
+static func glow_material() -> StandardMaterial3D:
+	if _glow_material == null:
+		_glow_material = _make_material(true)
+	return _glow_material
 
 
 ## Matériau du tronc qui porte un souvenir brillant sans éclairer (brin de
