@@ -25481,6 +25481,43 @@ func _test_relief_hole_rim() -> void:
 				var before: Variant = slopes.get(Vector2i(roundi(dug.pos[i].x * 8), roundi(dug.pos[i].z * 8)))
 				stony += int(before != null and dug.uv[i].x > float(before) + 0.15)
 	check(holes > 5 and rims > 0 and stony == 0, "%d trous, %d flancs d'origine découverts, %d sommets devenus roche" % [holes, rims, stony])
+	# Une motte d'herbe entamée : verte dans un pré, brune là où la pente montrait
+	# déjà de la roche (un carré vert vif au milieu d'une paroi beige).
+	var green := ReliefMesh._top_col[Blocks.GRASS]
+	var meadow := 0
+	var cliff := 0
+	var patches := 0
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 40):
+		if cliff > 20:
+			break
+		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
+		var col := shape.column(c.x, c.z)
+		var drop := absi(shape.surface_height(c.x + 2, c.z) - shape.surface_height(c.x - 2, c.z))
+		if col.z != Blocks.GRASS or col.x <= WS.SEA_LEVEL + 2 or drop < 8 and meadow > 40:
+			continue
+		var edits := ChunkEdits.new()
+		for x in 3:
+			var h := shape.surface_height(c.x + x, c.z)
+			edits.set_block(Vector3i(c.x + x, h - 1, c.z), Blocks.AIR, shape.block_at(c.x + x, h - 1, c.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, k)
+		for t in dug.cells.size():
+			var code := dug.cells[t]
+			if (dug.cu2[t * 3] >> 16) & 0xFF != 255 or dug._id(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15) != Blocks.GRASS \
+					or (dug.pos[t * 3 + 2] - dug.pos[t * 3]).cross(dug.pos[t * 3 + 1] - dug.pos[t * 3]).normalized().y > ReliefMesh.STEEP:
+				continue
+			var base := (((code >> 4) & 15) + 1) * dug.c_ + (code & 15) + 1
+			var slope := 0.0
+			for i: int in [base, base + 1, base + dug.c_, base + dug.c_ + 1]:
+				slope += (1.0 - dug.n_[i].y) * 0.25
+			var is_green := dug.col[t * 3].is_equal_approx(green)
+			if slope > ReliefMesh.ROCHEUX.x:
+				cliff += 1
+				patches += int(is_green)
+			elif slope < ReliefMesh.ROCHEUX.y:
+				meadow += 1
+				patches += int(not is_green)
+	check(cliff > 3 and meadow > 3 and patches == 0, "mottes entamées : %d dans une paroi, %d dans un pré, %d de la mauvaise couleur" % [cliff, meadow, patches])
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes

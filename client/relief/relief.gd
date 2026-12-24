@@ -48,6 +48,9 @@ const TEINTES := Vector2(0.55, 1.75) # écart de teinte d'une facette à l'autre
 ## hauteur. À deux colonnes, plus rien : un carré n'en lit pas davantage.
 const SUIE := 100
 const SUIE_PERTE := Vector2(0.5, 0.2)
+## Pente de la peau (1 - normale.y) au-delà de laquelle une allure y peint de la
+## roche, dans un pré et en montagne : une motte d'herbe entamée n'y est plus verte.
+const ROCHEUX := Vector2(0.42, 0.27)
 const BORD_MIN := 0.002 # blocs : deux points plus proches n'en font qu'un (contour)
 
 static var _top_col := PackedColorArray()
@@ -313,10 +316,11 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 		bloc = bloc_vrai(Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15))
 	var hasard := (WorldFeatures.hash2(code, x0 + (code & 15), z0 + ((code >> 4) & 15)) & 0xFF) << 24
 	if not nature:
-		# Une motte d'herbe entamée reste verte sur ses côtés : pas de flanc de terre.
-		var k := _top_col[bloc] if n.y > STEEP or bloc == Blocks.GRASS else _side_col[bloc]
-		var pente := Vector2(1.0 - maxf(n.y, 0.0), 0.5)
+		# Une motte d'herbe entamée reste verte sur ses côtés (pas de flanc de terre),
+		# sauf là où la peau montrait de la roche : un carré vert y jurerait.
 		var base := (((code >> 4) & 15) + 1) * c_ + (code & 15) + 1
+		var k := _top_col[bloc] if n.y > STEEP or bloc == Blocks.GRASS and not _en_roche(code, base) else _side_col[bloc]
+		var pente := Vector2(1.0 - maxf(n.y, 0.0), 0.5)
 		for v in 3:
 			nrm.append(n)
 			col.append(k)
@@ -354,6 +358,19 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 	cu2.append(c2_[iq] | hasard)
 	cu2.append(c2_[ir] | hasard)
 	return true
+
+
+## Vrai si la peau d'origine de ce bloc est trop raide pour qu'on y voie de l'herbe.
+## `base` : premier coin de sa colonne. Une motte posée par un joueur reste verte.
+func _en_roche(code: int, base: int) -> bool:
+	var lx := code & 15
+	var lz := (code >> 4) & 15
+	var y := (code >> 8) & 0xFF
+	var i := (lz + MARGIN) * w + lx + MARGIN
+	if y >= h_[i] or ed.has(Vector3i(x0 + lx, y, z0 + lz)):
+		return false
+	var pente := 1.0 - (n_[base].y + n_[base + 1].y + n_[base + c_].y + n_[base + c_ + 1].y) * 0.25
+	return pente > (ROCHEUX.y if b_[i] == Biomes.MOUNTAINS else ROCHEUX.x)
 
 
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
