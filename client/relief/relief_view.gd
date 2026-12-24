@@ -50,7 +50,8 @@ func _ready() -> void:
 		allure = VisualSettings.allure()
 	# Tout est dessiné par les allures : le terrain voxel (sol, eau, blocs, un
 	# maillage par cube) ne sert plus qu'aux collisions et à la visée.
-	world.visible = not allure.terrain_cache()
+	if allure.terrain_cache():
+		world.hide_terrain()
 
 
 func _exit_tree() -> void:

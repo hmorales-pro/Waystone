@@ -375,6 +375,7 @@ func _run() -> void:
 	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
 	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("partie solo, joueur qui atterrit : terrain voxel que rien ne montre, bâti tout près seulement", _test_solo_hidden_terrain)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
 	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
@@ -18340,6 +18341,31 @@ func _test_solo_spawn() -> void:
 	check(player.is_on_floor(), "le joueur touche le sol")
 	var sp: ServerPlayer = _game.server.get_player(WS.SERVER_PEER_ID)
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
+
+
+## L'allure du jeu montre tout : le terrain voxel, qu'elle cache, ne se bâtit plus
+## jusqu'à l'horizon ; un bloc plus lointain se lit quand même, et juste.
+func _test_solo_hidden_terrain() -> void:
+	check(WS.HIDDEN_TERRAIN_DISTANCE >= WS.PHOTO_MAX_DISTANCE + WS.PLAYER_REACH + 2 * ReliefMesh.SIZE
+		and WS.HIDDEN_TERRAIN_DISTANCE < WS.VIEW_DISTANCE, "assez loin pour viser, toucher et photographier")
+	var shown := World.new()
+	shown.setup(TEST_SEED)
+	check(shown.visible and shown.max_view_distance == WS.VIEW_DISTANCE, "terrain dessiné : jusqu'où porte la vue")
+	shown.hide_terrain()
+	check(not shown.visible and shown.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "caché ensuite : tout près seulement")
+	shown.free()
+	if _game == null or not VisualSettings.relief() or not VisualSettings.allure().terrain_cache():
+		return
+	var world: World = _game.world
+	check(not world.visible and world.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "en partie : caché, tout près seulement")
+	var at := Vector3i(_game.local_player.global_position.floor())
+	var side := 1 if at.x < WS.WORLD_SIZE / 2 else -1
+	check(world.is_block_loaded(at + Vector3i(side * ReliefMesh.SIZE, 0, 0)), "près du joueur : chargé")
+	var beyond := at + Vector3i(side * (WS.HIDDEN_TERRAIN_DISTANCE + 3 * ReliefMesh.SIZE), 0, 0)
+	var ground := world.shape.surface_height(beyond.x, beyond.z) - 1
+	beyond.y = ground
+	check(not world.is_block_loaded(beyond) and world.get_block(beyond) == world.shape.block_at(beyond.x, ground, beyond.z)
+		and world.get_block(beyond) != Blocks.AIR, "au loin : pas chargé, lu quand même")
 
 
 ## Sous WS.FALL_RESCUE_Y, le joueur remonte à une place libre de sa colonne

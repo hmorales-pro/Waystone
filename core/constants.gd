@@ -270,6 +270,10 @@ const MAX_BIOME_STEP := 4
 
 ## Distance d'affichage du joueur local (en blocs).
 const VIEW_DISTANCE := 160
+## Portée du terrain voxel quand il n'est plus dessiné (World.hide_terrain) : la
+## visée, les ouvrages qu'on touche et la caméra du mode photo, avec de l'avance
+## pour le vol libre.
+const HIDDEN_TERRAIN_DISTANCE := 64
 ## Brume normale, et brume maximale au bord du monde (elle s'épaissit à
 ## l'approche du bord pour cacher la fin du monde).
 const FOG_DENSITY := 0.0035
