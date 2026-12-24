@@ -332,6 +332,8 @@ func _run() -> void:
 	_test("relief sans cubes : le sol se voit sous une pierre de chemin", _test_relief_under_stone)
 	_test("relief sans cubes : pousser contre une pente trop raide se dit, une fois", _test_steep_watch)
 	_test("relief sans cubes : le charbon des pentes se voit, là où le viseur le prend", _test_relief_ore)
+	_test("relief sans cubes : une veine noircit la roche autour, et se calcule vite", _test_relief_ore_halo)
+	_test("relief sans cubes : le contour cerne ce qu'on voit du bloc visé", _test_relief_outline)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -2907,7 +2909,7 @@ func _test_stone_piste() -> void:
 	asleep[1].lit = true
 	check(Hud.stone_piste(j, ws, bag).is_empty(), "rallumées : les conseils reviennent")
 	# Le charbon ne ressemble à rien qu'on connaisse : on dit à quoi.
-	check("éclats noirs" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
+	check("pierres noires" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
 		"charbon : « %s »" % Waystones.need_text(Blocks.COAL_ORE, 4, 0))
 
 
@@ -25173,77 +25175,62 @@ func _aimed_cell(m: ReliefMesh, at: Vector3, n: Vector3) -> Vector3i:
 	return out
 
 
-## Le charbon d'origine : des éclats noirs sur les pentes qui le découvrent, et
-## nulle part ailleurs ; découvert en creusant, ou posé, il se voit aussi. Ni la
-## peau du sol ni les collisions n'en savent rien.
+## Le charbon d'origine : des grappes de pierres noires sur les pentes qui le
+## découvrent, et nulle part ailleurs ; découvert en creusant, ou posé, il se voit
+## aussi ; pris, ses pierres s'en vont et celles des autres restent. Ni la peau du
+## sol ni les collisions n'en savent rien.
 func _test_relief_ore() -> void:
 	ReliefMesh.prepare()
 	var shape := WorldShape.new(TEST_SEED)
-	var at := Vector3i(-1, 0, 0) # une pierre qui demande du charbon
-	var spawn := shape.find_spawn_point()
-	for st in WaystoneSites.plan(shape, spawn):
-		var p: Vector3i = st["pos"]
-		if st["offering"] == "waystone:coal_ore" and (at.x < 0 or Vector3(p).distance_to(spawn) < Vector3(at).distance_to(spawn)):
-			at = p
-	check(at.x >= 0, "une pierre demande du charbon")
-	# Les carrés les plus proches d'elle où il y en a sous terre, et le sien.
-	var keys: Array[Vector2i] = []
-	for k in ReliefView.squares_around(ReliefView.key_of(at.x, at.z), 24):
-		var cells := ReliefMesh.SIZE / WS.ORE_CELL
-		for i in cells * cells:
-			if WorldFeatures.ore_cell(shape, k.x * cells + i % cells, k.y * cells + i / cells) != WorldFeatures.NONE:
-				keys.append(k)
-				break
-		if keys.size() >= 80:
-			break
-	keys.append(ReliefView.key_of(at.x, at.z))
 	var shown := {}
 	var bare: ReliefMesh = null
 	var rich: ReliefMesh = null
 	var wrong := 0
 	var missed := 0
-	var time := 0
-	var squares := 0
-	for k in keys:
+	var outside := 0
+	var most := 0
+	for k in _ore_squares(shape, 80):
 		var m := ReliefMesh.new()
 		m.build(shape, ChunkEdits.new(), k)
-		squares += 1
-		time += m.usec
 		if m.minerai.is_empty():
 			bare = m
-			wrong += m.eclat_cases.size()
+			wrong += m.grappes.size()
 			continue
-		var here := {}
-		for i in m.eclat_cases.size():
-			var c := m.eclat_cases[i]
-			if here.has(c):
-				continue
-			here[c] = true
+		most = maxi(most, m.grappe_pos.size() / 3)
+		for c: Vector3i in m.grappes:
 			var w := c + Vector3i(m.x0, 0, m.z0)
 			shown[w] = true
 			if shape.block_at(w.x, w.y, w.z) != Blocks.COAL_ORE:
 				wrong += 1
-			# Viser son milieu, de face.
-			var facing := Vector3.ZERO
-			for j in range(i, m.eclat_cases.size()):
-				if m.eclat_pos[j * 3] == m.eclat_pos[i * 3]:
-					facing += m.eclat_nrm[j * 3]
-			if _aimed_cell(m, m.eclat_pos[i * 3], facing.normalized()) != c:
-				missed += 1
-		if rich == null or here.size() > 1:
+			# Viser de face le milieu de ce qu'on en voit.
+			var parts := m.morceaux(c)
+			parts.sort_custom(func(a: Array, b: Array) -> bool: return a[0].size() > b[0].size())
+			missed += int(parts.is_empty() or _aimed_cell(m, ReliefMesh._milieu(parts[0][0]), parts[0][1]) != c)
+			var box := AABB(Vector3(c), Vector3.ONE).grow(1.0)
+			for i in range(m.grappes[c].x * 3, m.grappes[c].y * 3):
+				outside += int(not box.has_point(m.grappe_pos[i]))
+		if rich == null or m.grappes.size() > rich.grappes.size():
 			rich = m
-	check(shown.size() >= 8 and wrong == 0, "éclats : %d charbons montrés autour de %s, tous vrais (%d faux)" % [shown.size(), at, wrong])
+	check(shown.size() >= 8 and wrong == 0, "grappes : %d charbons montrés, tous vrais (%d faux)" % [shown.size(), wrong])
 	check(missed <= shown.size() / 20, "le viseur prend le charbon qu'on voit (%d à côté sur %d)" % [missed, shown.size()])
-	print("  charbon : %d montrés dans %d carrés, %.1f ms par carré" % [shown.size(), squares, time / 1000.0 / squares])
-	if rich == null or bare == null:
+	check(outside == 0 and most <= WS.ORE_TRIANGLES_MAX, "les pierres restent à leur case (%d sommets loin) ; %d triangles au plus par carré" % [outside, most])
+	if rich == null or bare == null or rich.grappes.size() < 2:
 		check(false, "un carré avec du charbon, un sans")
 		return
-	# Creusé jusqu'à un charbon caché : il se découvre, noir.
+	# Pris : sa grappe s'en va, celles des autres charbons d'origine restent.
 	var key := Vector2i(rich.x0, rich.z0) / ReliefMesh.SIZE
+	var taken: Vector3i = rich.grappes.keys()[0]
+	var pick := ChunkEdits.new()
+	pick.set_block(taken + Vector3i(rich.x0, 0, rich.z0), Blocks.AIR, Blocks.COAL_ORE)
+	var picked := ReliefMesh.new()
+	picked.build(shape, pick, key)
+	var lost := rich.grappes.keys().filter(func(c: Vector3i) -> bool: return not picked.grappes.has(c))
+	check(not picked.grappes.has(taken) and lost.size() <= 2, "un charbon pris : ses pierres s'en vont, les autres restent (%s)" % [lost])
+	# Creusé jusqu'à un charbon caché : il se découvre, noir.
 	var deep := Vector3i(-1, 0, 0)
 	for col: int in rich.minerai:
 		var c := Vector3i(col & 15, rich.minerai[col].x, col >> 4)
-		if c.x > 0 and c.x < 15 and not rich.eclat_cases.has(c) and rich.bloc_vrai(c) == Blocks.COAL_ORE:
+		if c.x > 0 and c.x < 15 and not rich.grappes.has(c) and rich.bloc_vrai(c) == Blocks.COAL_ORE:
 			deep = c
 	check(deep.x >= 0, "un charbon caché")
 	if deep.x >= 0:
@@ -25253,7 +25240,7 @@ func _test_relief_ore() -> void:
 			edits.set_block(Vector3i(world_cell.x - 1, y, world_cell.z), Blocks.AIR, shape.block_at(world_cell.x - 1, y, world_cell.z))
 		var dug := ReliefMesh.new()
 		dug.build(shape, edits, key)
-		check(dug.eclat_cases.has(deep), "découvert en creusant : ses éclats se voient")
+		check(dug.grappes.has(deep), "découvert en creusant : ses pierres se voient")
 	# Posé sur un sol sans charbon : pareil ; un autre bloc : rien.
 	for id: int in [Blocks.COAL_ORE, Blocks.STONE]:
 		var edits := ChunkEdits.new()
@@ -25261,9 +25248,129 @@ func _test_relief_ore() -> void:
 		edits.set_block(top + Vector3i(bare.x0, 0, bare.z0), id, Blocks.AIR)
 		var laid := ReliefMesh.new()
 		laid.build(shape, edits, Vector2i(bare.x0, bare.z0) / ReliefMesh.SIZE)
-		check(laid.eclat_cases.has(top) == (id == Blocks.COAL_ORE), "%s posé : éclats %s" % [Blocks.get_display_name(id), laid.eclat_cases.size()])
-	check(rich.cells.size() == rich.pos.size() / 3 and rich.eclat_pos.size() == rich.eclat_cases.size() * 3
-		and rich.eclat_pos.size() == rich.eclat_nrm.size() and rich.eclat_pos.size() == rich.eclat_col.size(), "à part : la peau du sol et ses collisions sans eux")
+		check(laid.grappes.has(top) == (id == Blocks.COAL_ORE), "%s posé : grappes %s" % [Blocks.get_display_name(id), laid.grappes.size()])
+	check(rich.cells.size() == rich.pos.size() / 3 and rich.grappe_pos.size() == rich.grappe_nrm.size()
+		and rich.grappe_pos.size() == rich.grappe_col.size(), "à part : la peau du sol et ses collisions sans elles")
+
+
+## Carrés les plus proches du départ où il y a du charbon sous terre, et un sans.
+func _ore_squares(shape: WorldShape, count: int) -> Array[Vector2i]:
+	var keys: Array[Vector2i] = []
+	var none := Vector2i(-1, -1)
+	var spawn := shape.find_spawn_point()
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 40):
+		var cells := ReliefMesh.SIZE / WS.ORE_CELL
+		var found := false
+		for i in cells * cells:
+			found = found or WorldFeatures.ore_cell(shape, k.x * cells + i % cells, k.y * cells + i / cells) != WorldFeatures.NONE
+		if found:
+			keys.append(k)
+		elif none.x < 0:
+			none = k
+		if keys.size() >= count:
+			break
+	keys.append(none)
+	return keys
+
+
+## La roche noircie autour d'une veine : là où il y en a à nu seulement, pareille
+## des deux côtés du bord de deux carrés, jamais lue comme un bloc creusé ; et un
+## carré à veine ne coûte guère plus qu'un autre.
+func _test_relief_ore_halo() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var dark := 0
+	var stray := 0
+	var seams := 0
+	var broken := 0
+	var with_ore: Array[int] = []
+	var without: Array[int] = []
+	for k in _ore_squares(shape, 60):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		var halo := {} # coin -> noir
+		for i in m.pos.size():
+			var kind := (m.cu2[i] >> 16) & 0xFF
+			if kind == 0 or kind == 255:
+				continue
+			dark += 1
+			stray += int(kind > ReliefMesh.SUIE)
+			var near := false
+			for z in range(-3, 4):
+				for x in range(-3, 4):
+					var at := Vector2i(m.x0 + roundi(m.pos[i].x) + x, m.z0 + roundi(m.pos[i].z) + z)
+					var ore := WorldFeatures.ore_cell(shape, WorldFeatures.cell_of(at.x, WS.ORE_CELL), WorldFeatures.cell_of(at.y, WS.ORE_CELL))
+					near = near or (ore != WorldFeatures.NONE and absi(at.x - ore.x) + absi(at.y - ore.y) <= ore.z)
+			stray += int(not near)
+			halo[m.pos[i]] = kind
+		var next := ReliefMesh.new()
+		next.build(shape, ChunkEdits.new(), k + Vector2i(1, 0))
+		var other := {}
+		for i in next.pos.size():
+			if next.pos[i].x < 0.5:
+				other[next.pos[i] + Vector3(ReliefMesh.SIZE, 0, 0)] = (next.cu2[i] >> 16) & 0xFF
+		for i in m.pos.size():
+			if other.has(m.pos[i]) and m.pos[i].x > ReliefMesh.SIZE - 0.5:
+				seams += int(halo.has(m.pos[i]))
+				broken += int(other[m.pos[i]] != (m.cu2[i] >> 16) & 0xFF)
+		# Le meilleur de trois : la machine des tests est partagée.
+		for i in 2:
+			var again := ReliefMesh.new()
+			again.build(shape, ChunkEdits.new(), k)
+			m.usec = mini(m.usec, again.usec)
+		(without if m.grappes.is_empty() else with_ore).append(m.usec)
+	check(dark > 100 and stray == 0, "roche noircie : %d sommets, %d hors de portée d'une veine" % [dark, stray])
+	check(seams > 0 and broken == 0, "au bord de deux carrés : %d sommets noircis, %d différents" % [seams, broken])
+	if with_ore.is_empty() or without.is_empty():
+		check(false, "des carrés avec et sans veine")
+		return
+	with_ore.sort()
+	without.sort()
+	var ratio := float(with_ore[with_ore.size() / 2]) / without[without.size() / 2]
+	check(ratio <= WS.ORE_SQUARE_COST_MAX, "un carré à veine : %.1f ms, sans : %.1f ms (%.2f fois)" % [with_ore[with_ore.size() / 2] / 1000.0, without[without.size() / 2] / 1000.0, ratio])
+
+
+## Le contour du bloc visé : fermé, au ras du sol montré, à la hauteur du bloc,
+## sans un trait qui traverse la pente ou le milieu de sa propre face.
+func _test_relief_outline() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var steep := 0
+	var flat := 0
+	var out_of_block := 0
+	var loose := 0
+	for k in _ore_squares(shape, 12):
+		var m := ReliefMesh.new()
+		m.build(shape, ChunkEdits.new(), k)
+		for z in range(0, 16, 3):
+			for x in range(0, 16, 3):
+				var top := m.hauteur(x, z)
+				var low := top - 1
+				var feet := [] # pieds de la pente, d'un côté ou de l'autre
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					feet.append(m.hauteur(x + d.x, z + d.y))
+					low = mini(low, feet[-1])
+				for y in range(low, top):
+					var c := Vector3i(x, y, z)
+					var lines := m.contour(c, 0.0)
+					if lines.is_empty():
+						continue
+					steep += int(y < top - 1)
+					flat += int(top - low == 1)
+					var ends := {}
+					for i in lines.size():
+						var p := lines[i]
+						# Dans une pente qui couvre plusieurs blocs, sa tranche seulement
+						# (le bloc du bas prend aussi ce qui descend sous lui).
+						if y < top - 1 and (p.y > y + 1.01 or (not feet.has(y) and p.y < y - 0.01)):
+							out_of_block += 1
+						var at := Vector3i((p * 64.0).round())
+						ends[at] = int(ends.get(at, 0)) + 1
+					for at: Vector3i in ends:
+						loose += int(ends[at] < 2)
+	check(steep > 10 and flat > 10, "des blocs de pente (%d) et de plat (%d)" % [steep, flat])
+	check(out_of_block == 0, "à flanc de pente, le contour tient dans la hauteur du bloc (%d points dehors)" % out_of_block)
+	check(loose <= (steep + flat) / 20, "contours fermés (%d bouts libres)" % loose)
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes

@@ -40,6 +40,7 @@ const HEURES := [
 ## Le soleil se lève droit à l'est, à peine au nord : le matin, la forêt ne
 ## couche pas ses ombres sur la plage d'arrivée.
 const SOLEIL_NORD := 0.16
+const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre ses pierres
 const DERIVE_NUAGES := 0.0016 # rad par seconde
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
@@ -123,6 +124,15 @@ static func _shader(fichier: String) -> Shader:
 
 func matiere_relief() -> Material:
 	return peinte("relief", "relief")
+
+
+func matiere_minerai() -> Material:
+	return peinte("minerai", "charbon")
+
+
+## Le charbon creusé ou posé : une roche noircie, entre les pierres de sa grappe.
+func couleur_sol(id: int, dessus: bool) -> Color:
+	return CHARBON if id == Blocks.COAL_ORE else super(id, dessus)
 
 
 ## Rien du terrain voxel ne se voit dans cette allure : ne plus le dessiner.

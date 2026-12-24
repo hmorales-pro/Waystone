@@ -79,7 +79,10 @@ const HELD_NONE := ""
 const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
+const HIGHLIGHT_LIFT := 0.02 # blocs : le contour au-dessus du sol montré
+
 var _highlight: MeshInstance3D
+var _box_lines: ImmediateMesh # le contour d'un cube
 var _highlight_shape := [] # ce que montre le contour : refait seulement si cela change
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
@@ -117,8 +120,8 @@ var _tend_wait := 0.0
 
 func _ready() -> void:
 	_highlight = MeshInstance3D.new()
-	_highlight.mesh = _make_box_lines()
-	_highlight.set_meta("mat", _highlight.mesh.surface_get_material(0))
+	_box_lines = _make_box_lines()
+	_highlight.mesh = _box_lines
 	_highlight.top_level = true
 	_highlight.visible = false
 	add_child(_highlight)
@@ -445,8 +448,9 @@ func _update_target() -> void:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
 
 
-## Relief sans cubes : le contour suit les coins déplacés du bloc naturel visé
-## (`ground` : ReliefView.aim) ; vide, celui d'un cube.
+## Relief sans cubes : le contour cerne ce que le sol montre du bloc naturel visé
+## (`ground` : ReliefView.aim, ReliefMesh.contour) ; vide, ou rien à cerner, celui
+## d'un cube.
 func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if world.relief == null:
 		return
@@ -454,23 +458,18 @@ func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if shape == _highlight_shape:
 		return
 	_highlight_shape = shape
+	var lines := PackedVector3Array()
+	var r: ReliefMesh = ground.get("relief")
+	if target != null and r != null:
+		var origin := Vector3i(r.x0, 0, r.z0)
+		lines = Transform3D(Basis(), Vector3(origin - (target as Vector3i))) * r.contour(target - origin, HIGHLIGHT_LIFT)
+	if lines.is_empty():
+		_highlight.mesh = _box_lines
+		return
 	var mesh := ImmediateMesh.new()
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _highlight.get_meta("mat"))
-	var c := []
-	for k in 8:
-		var o := Vector3i(k & 1, (k >> 1) & 1, k >> 2)
-		if target == null or ground.get("relief") == null:
-			c.append(Vector3(o) * 1.004 - Vector3.ONE * 0.002)
-		else:
-			var r: ReliefMesh = ground["relief"]
-			var p := Vector3i(target) + o
-			c.append(r.corner(p.x - r.x0, p.y, p.z - r.z0) + Vector3(r.x0, 0.0, r.z0) - Vector3(target)
-				+ (Vector3(o) - Vector3.ONE * 0.5) * 0.03)
-	for k in 8:
-		for ax in 3:
-			if (k >> ax) & 1 == 0:
-				mesh.surface_add_vertex(c[k])
-				mesh.surface_add_vertex(c[k | (1 << ax)])
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _box_lines.surface_get_material(0))
+	for p in lines:
+		mesh.surface_add_vertex(p)
 	mesh.surface_end()
 	_highlight.mesh = mesh
 

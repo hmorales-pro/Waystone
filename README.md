@@ -34,7 +34,7 @@ Ce qui existe :
   | Forêt | bois (beaucoup d'arbres) |
   | Plaine | argile (plaques grises, plaine plus plate) |
   | Marais | mousse luisante (autour des mares de boue ; elle brille la nuit) |
-  | Montagne | charbon (affleure en éclats noirs sur les pentes, jamais loin sous la surface), neige au sommet |
+  | Montagne | charbon (affleure en grappes de pierres noires sur les pentes, jamais loin sous la surface), neige au sommet |
   | Plage et îlots | sable |
 
   Tout est à moins de 900 blocs du point de départ : il faut voyager, mais sans y passer la soirée. Arbres et gisements de charbon sont générés par la seed (même seed = mêmes arbres).

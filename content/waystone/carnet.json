@@ -124,8 +124,8 @@
 		"waystone:coal_ore": {
 			"name": "Charbon",
 			"text": "De la pierre veinée de noir. Il chauffe le four de l'établi.",
-			"hint": "En éclats noirs, sur les pentes de la montagne.",
-			"where": "dans la montagne, en éclats noirs sur les pentes",
+			"hint": "Des grappes de pierres noires, sur les pentes de la montagne.",
+			"where": "dans la montagne, en grappes de pierres noires sur les pentes",
 			"log": "Trouvé du charbon."
 		},
 		"waystone:snow": {

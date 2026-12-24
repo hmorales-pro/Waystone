@@ -212,13 +212,13 @@ func noeud(job: ReliefMesh) -> Node3D:
 		if not allure.ombre_du_relief(denivele):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
-	if not job.eclat_pos.is_empty(): # à part : le sol s'allège au loin, pas eux
-		var eclats := ArrayMesh.new()
-		eclats.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, job.tableaux_eclats(), [], {}, FORMAT)
-		eclats.surface_set_material(0, allure.matiere_relief())
+	if not job.grappe_pos.is_empty():
+		var grappes := ArrayMesh.new()
+		grappes.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, job.tableaux_grappes(), [], {}, FORMAT)
+		grappes.surface_set_material(0, allure.matiere_minerai())
 		var me := MeshInstance3D.new()
 		me.name = "Minerai"
-		me.mesh = eclats
+		me.mesh = grappes
 		me.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(me)
 	if job.ouvrage != null:

@@ -251,6 +251,11 @@ const ORE_CENTER_SPREAD := 4
 const ORE_RADIUS_MIN := 1
 const ORE_RADIUS_MAX := 2
 const ORE_MAX_DEPTH := 8
+## Affichage d'une veine sur le relief sans cubes (ReliefMesh) : triangles de
+## pierres au plus dans un carré de 16, et coût au plus d'un carré à veine, en
+## fois celui d'un carré ordinaire (testés).
+const ORE_TRIANGLES_MAX := 1500
+const ORE_SQUARE_COST_MAX := 1.5
 
 # --- Point d'apparition --------------------------------------------------------
 

@@ -100,12 +100,13 @@ void fragment() {
 	pierre *= 1.0 - m.z * 0.45;
 	pierre = max(pierre, r0 * (1.0 - fh));
 	float creuse = step(0.5, divers.z);
+	float suie = divers.z * 2.55 * (1.0 - creuse); // autour d'une veine : 0 à ReliefMesh.SUIE
 	vec4 rg = vec4(0.5);
 	vec4 rf = vec4(0.5);
 	vec3 pierre_c = roche;
 	float masse = 0.0;
 	vec3 pli = vec3(0.0);
-	if (pierre > 0.004 || r0 > 0.004 || creuse > 0.5) {
+	if (pierre > 0.004 || r0 > 0.004 || suie > 0.004 || creuse > 0.5) {
 		// Les marches du relief s'effacent : la montagne prend la lumière par
 		// grandes masses (pente lue dans la carte des hauteurs, sur 12 blocs).
 		vec2 uvc = (monde.xz - peint_carte.xy) / peint_carte.z;
@@ -159,6 +160,14 @@ void fragment() {
 	n = normalize(n + vec3(0.0, 0.75 * fh * (1.0 - pierre), 0.0));
 
 	c = mix(c, pierre_c, pierre);
+
+	// Autour d'une veine, la roche se charge de noir : une tache aux bords brossés,
+	// qui coule dans la pente ; au cœur, presque la couleur du charbon.
+	if (suie > 0.004) {
+		float b = suie + (rf.g - 0.5) * 0.70 + (rg.b - 0.5) * 0.30 + (rf.b - 0.5) * 0.25;
+		c = mix(c, dot(c, vec3(0.30, 0.55, 0.15)) * vec3(0.46, 0.47, 0.58), smoothstep(0.18, 0.50, b) * 0.80);
+		c = mix(c, vec3(0.036, 0.040, 0.056), smoothstep(0.50, 0.86, b) * 0.82);
+	}
 
 	// Creusé ou posé : la couleur du bloc, en pans peints.
 	vec3 lueur_filon = vec3(0.0);
