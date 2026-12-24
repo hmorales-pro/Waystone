@@ -33,8 +33,10 @@ static func mesh(id: int) -> ArrayMesh:
 	return _meshes[id]
 
 
-## Les pièces du bloc `id`. Pure : utilisable depuis un thread.
-static func sculpt(id: int) -> Sculpt:
+## Les pièces du bloc `id` ; `turned` faux : bien de face, pour le poser dans le monde
+## (Blocks.is_carved), l'icône et la main le montrent de trois quarts. Pure :
+## utilisable depuis un thread.
+static func sculpt(id: int, turned := true) -> Sculpt:
 	var s := Sculpt.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7 + id
@@ -47,7 +49,7 @@ static func sculpt(id: int) -> Sculpt:
 		Blocks.FORM_HEAP: _heap(s, rng, color)
 		Blocks.FORM_DROP: _drop(s, color)
 		Blocks.FORM_PLANKS: _planks(s, color)
-		Blocks.FORM_TOTEM: _totem(s, color)
+		Blocks.FORM_TOTEM: _totem(s, color, not turned)
 		Blocks.FORM_LOG: _log(s, color, def["top_color"])
 		Blocks.FORM_LEAVES: _leaves(s, color)
 		Blocks.FORM_LOAF: _loaf(s, color)
@@ -55,7 +57,7 @@ static func sculpt(id: int) -> Sculpt:
 		Blocks.FORM_MOSS: _moss(s, rng, color, def["top_color"])
 		Blocks.FORM_ORE: _ore(s, rng, color, def["speckle"])
 		Blocks.FORM_BALLS: _balls(s, rng, color)
-		Blocks.FORM_BENCH: _bench(s, color, def["top_color"], def["frame"])
+		Blocks.FORM_BENCH: _bench(s, color, def["top_color"], def["frame"], 0.46 if turned else 0.0)
 		Blocks.FORM_PANE: _pane(s, color)
 		Blocks.FORM_BRICKS: _bricks(s, color)
 		Blocks.FORM_ASHLAR: _ashlar(s, color, def["frame"])
@@ -327,8 +329,8 @@ static func _pane(s: Sculpt, glass: Color) -> void:
 
 
 ## Une table d'artisan : plateau, quatre pieds, une entretoise, un maillet.
-static func _bench(s: Sculpt, c: Color, top: Color, dark: Color) -> void:
-	var at := Sculpt.place(Vector3(0.0, -0.06, 0.0), 0.46)
+static func _bench(s: Sculpt, c: Color, top: Color, dark: Color, yaw: float) -> void:
+	var at := Sculpt.place(Vector3(0.0, -0.06, 0.0), yaw)
 	for x: float in [-0.32, 0.32]:
 		for z: float in [-0.19, 0.19]:
 			s.piece()
@@ -483,7 +485,7 @@ static func _tile(s: Sculpt, colors: Array) -> void:
 
 
 ## Un totem : le poteau et son visage sculpté, deux ailes, une coiffe.
-static func _totem(s: Sculpt, c: Color) -> void:
+static func _totem(s: Sculpt, c: Color, both_ways: bool) -> void:
 	var y := Vector3.UP
 	var dark := c.darkened(0.45)
 	var eye := Color(WICK, Sculpt.GLOW)
@@ -496,14 +498,18 @@ static func _totem(s: Sculpt, c: Color) -> void:
 	for x: float in [-1.0, 1.0]:
 		s.piece()
 		s.block(Sculpt.place(Vector3(x * 0.33, 0.05, 0.0), 0.0, 0.0, x * 0.42), Vector3(0.30, 0.15, 0.07), 0.025, c.lightened(0.15), c.darkened(0.08), dark)
+	# Posé, il regarde devant et derrière : on le reconnaît d'où qu'on arrive.
+	for z: float in [1.0, -1.0] if both_ways else [1.0]:
+		var yaw := 0.0 if z > 0.0 else PI
+		for x: float in [-1.0, 1.0]:
+			s.piece()
+			s.ball(Vector3(x * 0.092, 0.08, z * 0.20), Vector3(0.055, 0.062, 0.03), eye, eye, 1)
+			s.piece()
+			s.ball(Vector3(x * 0.088, 0.075, z * 0.232), Vector3(0.026, 0.032, 0.014), dark.darkened(0.4), dark.darkened(0.4), 0)
 		s.piece()
-		s.ball(Vector3(x * 0.092, 0.08, 0.20), Vector3(0.055, 0.062, 0.03), eye, eye, 1)
+		s.block(Sculpt.place(Vector3(0.0, -0.06, z * 0.225), yaw, 0.35), Vector3(0.075, 0.13, 0.08), 0.02, c.lightened(0.2), c.darkened(0.12), dark)
 		s.piece()
-		s.ball(Vector3(x * 0.088, 0.075, 0.232), Vector3(0.026, 0.032, 0.014), dark.darkened(0.4), dark.darkened(0.4), 0)
-	s.piece()
-	s.block(Sculpt.place(Vector3(0.0, -0.06, 0.225), 0.0, 0.35), Vector3(0.075, 0.13, 0.08), 0.02, c.lightened(0.2), c.darkened(0.12), dark)
-	s.piece()
-	s.block(Sculpt.place(Vector3(0.0, -0.21, 0.21), 0.0), Vector3(0.20, 0.045, 0.03), 0.01, dark, dark, dark)
+		s.block(Sculpt.place(Vector3(0.0, -0.21, z * 0.21), yaw), Vector3(0.20, 0.045, 0.03), 0.01, dark, dark, dark)
 
 
 ## Sans forme à lui (bloc inconnu, réservé, d'un pack) : un bloc aux bords ronds,

@@ -321,7 +321,7 @@ func _cubes(job: ReliefMesh, stones := {}) -> MeshInstance3D:
 
 ## Vrai pour un bloc que seul son cube montre.
 static func en_cube(id: int) -> bool:
-	return Blocks.is_solid(id) and id != Blocks.LEAVES and not ReliefMesh.is_relief(id) and not OuvrageMesh.DESSINES.has(id)
+	return Blocks.is_solid(id) and id != Blocks.LEAVES and not ReliefMesh.is_relief(id) and not OuvrageMesh.dessine(id)
 
 
 func _add_body(c: Dictionary) -> void:

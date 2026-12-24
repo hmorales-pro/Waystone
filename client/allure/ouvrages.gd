@@ -13,7 +13,8 @@ extends RefCounted
 
 enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN }
 
-## Blocs dessinés ici ; leur cube du monde n'est plus dessiné (BlockLibrary).
+## Blocs dessinés ici, avec ceux que l'on sculpte (Blocks.is_carved) : `dessine` ; leur
+## cube du monde n'est plus dessiné (BlockLibrary).
 const DESSINES: Array[int] = [Blocks.PLANKS, Blocks.LOG, Blocks.GLASS, Blocks.BRICKS, Blocks.CUT_STONE,
 	Blocks.LANTERN, Blocks.CAMPFIRE]
 ## Blocs pleins qui cachent la face d'un voisin.
@@ -29,6 +30,13 @@ const DEBORD := 0.42 # débord d'un toit
 const EPAISSEUR := 0.13 # rive d'un toit
 const CHASSIS := 0.085 # largeur du châssis d'une vitre
 const RONDIN := 0.40 # rayon d'un tronc posé
+## Bout scié d'un tronc, du bord au cœur : [part du rayon, ton] ; ton : 0 écorce,
+## 1 bois clair, entre les deux un cerne.
+const CERNES := [[0.90, 0.0], [0.86, 1.0], [0.60, 0.94], [0.54, 0.5], [0.47, 0.96], [0.22, 0.5]]
+const ECORCE := 0.05 # creux de ses sillons, en part du rayon
+const SCULPTE_HAUT := 1.04 # haut d'un bloc sculpté, depuis le bas de sa case
+const SCULPTE_LARGE := 0.98
+const SCULPTE_MAX := 1.45 # on n'étire pas un petit objet au-delà
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
 
 ## Toit moussu (Allure.mousse_du_toit) : taille des coussins et des nappes
@@ -62,9 +70,14 @@ var _b: Dictionary
 var _relief: ReliefMesh # sol d'origine, ou null (radeau)
 var _allure: Allure
 var _toits := {} # Vector3i -> bool (gardé)
+var _sculptes := {} # id -> Sculpt (gardé)
 var _coussins: FastNoiseLite
 var _nappes: FastNoiseLite
 var _o := Vector3.ZERO # origine du maillage
+
+
+static func dessine(id: int) -> bool:
+	return DESSINES.has(id) or Blocks.is_carved(id)
 
 
 ## Blocs `blocs` (case du monde -> id) dont la colonne est dans `carre`.
@@ -77,7 +90,7 @@ func construire(blocs: Dictionary, carre: Rect2i, relief: ReliefMesh, allure: Al
 	cases.sort()
 	for c: Vector3i in cases:
 		var id: int = blocs[c]
-		if not DESSINES.has(id) or not carre.has_point(Vector2i(c.x, c.z)):
+		if not dessine(id) or not carre.has_point(Vector2i(c.x, c.z)):
 			continue
 		match id:
 			Blocks.LOG:
@@ -88,6 +101,8 @@ func construire(blocs: Dictionary, carre: Rect2i, relief: ReliefMesh, allure: Al
 				_lanterne(c)
 			Blocks.CAMPFIRE:
 				_feu(c)
+			_ when Blocks.is_carved(id):
+				_sculpte(c, id)
 			_:
 				_plein(c, id)
 
@@ -584,7 +599,96 @@ func _rondin(c: Vector3i) -> void:
 	var pied := o - dir
 	if axe == 1:
 		pied.y = minf(pied.y, _appui(c) - 0.15) # va chercher le sol montré
-	_cylindre(pied, o + dir, RONDIN, RONDIN, _allure.pans_rondin(), _couleur(Genre.POUTRE, Blocks.LOG), Genre.POUTRE)
+	var pas := Vector3i.ZERO
+	pas[axe] = 1
+	_buche(pied, o + dir, not _bouche(c - pas), not _bouche(c + pas))
+
+
+## Vrai si ce qui est en `c` cache le bout du tronc qui le touche.
+func _bouche(c: Vector3i) -> bool:
+	return _couvre(c) or _id(c) == Blocks.LOG
+
+
+## Un tronc de `a` à `b` : l'écorce en sillons, et ses cernes aux bouts que l'on voit.
+func _buche(a: Vector3, b: Vector3, bout_a: bool, bout_b: bool) -> void:
+	var axe := (b - a).normalized()
+	var u := axe.cross(Vector3.FORWARD if absf(axe.z) < 0.9 else Vector3.RIGHT).normalized()
+	var v := axe.cross(u)
+	var ecorce := _couleur(Genre.POUTRE, Blocks.LOG)
+	var coeur := Color(Blocks.get_def(Blocks.LOG)["top_color"]).srgb_to_linear()
+	coeur = Color(coeur.lightened(0.32), 0.0)
+	var n := _allure.pans_rondin() # une arête sur deux est un creux
+	var info := _custom(Genre.POUTRE, 0.4, 0.0)
+	var tour: Array[Vector3] = []
+	var rayon: Array[float] = []
+	for i in n:
+		var t := TAU * i / n
+		tour.append(u * cos(t) + v * sin(t))
+		rayon.append(RONDIN * (1.0 - (ECORCE if i % 2 == 1 else ECORCE * 0.4 * (1.0 + sin(i * 2.6)))))
+	for i in n:
+		var j := (i + 1) % n
+		var ki := _ton(ecorce, 0.62 if i % 2 == 1 else 1.12)
+		var kj := _ton(ecorce, 0.62 if j % 2 == 1 else 1.12)
+		var l := a.distance_to(b)
+		for e: Array in [[a, i, 0.0], [b, j, l], [a, j, 0.0], [a, i, 0.0], [b, i, l], [b, j, l]]:
+			_pose([(e[0] as Vector3) + tour[e[1]] * rayon[e[1]], tour[e[1]], Vector2(e[2], RONDIN * TAU * i / n), info], ki if e[1] == i else kj)
+	for bout: Array in [[a, -axe, bout_a], [b, axe, bout_b]]:
+		if not bout[2]:
+			continue
+		var o: Vector3 = bout[0]
+		var dehors: Vector3 = bout[1]
+		for s in n:
+			var i := s if dehors.dot(axe) < 0.0 else (s + 1) % n
+			var j := (s + 1) % n if dehors.dot(axe) < 0.0 else s
+			var de := 1.0 # part du rayon, au bord de l'anneau
+			var ton := 0.0
+			for c in CERNES.size() + 1:
+				var vers: float = CERNES[c][0] if c < CERNES.size() else 0.0
+				var suite: float = CERNES[c][1] if c < CERNES.size() else ton
+				var coins := [[o + tour[i] * rayon[i] * de, ton], [o + tour[j] * rayon[j] * de, ton],
+					[o + tour[j] * rayon[j] * vers, suite], [o + tour[i] * rayon[i] * vers, suite]]
+				for k: int in ([0, 1, 2, 0, 2, 3] if vers > 0.0 else [0, 1, 2]):
+					var p: Vector3 = coins[k][0]
+					_pose([p, dehors, Vector2((p - o).dot(u), (p - o).dot(v)), info], _ton(ecorce, 0.7).lerp(coeur, coins[k][1]))
+				de = vers
+				ton = suite
+
+
+static func _ton(k: Color, f: float) -> Color:
+	return Color(k.r * f, k.g * f, k.b * f, k.a)
+
+
+## Bloc sculpté (Blocks.is_carved) : l'objet de son icône (MatterMesh) à la taille du
+## cube, posé sur le sol montré et tourné vers un côté libre, le même tant que rien
+## ne vient s'y mettre.
+func _sculpte(c: Vector3i, id: int) -> void:
+	if not _sculptes.has(id):
+		_sculptes[id] = MatterMesh.sculpt(id, false)
+	var pieces: Array = (_sculptes[id] as Sculpt).pieces
+	var place := AABB(pieces[0].pos[0], Vector3.ZERO)
+	for piece: Sculpt.Piece in pieces:
+		for p in piece.pos:
+			place = place.expand(p)
+	var face := COTES[0]
+	var h := WorldFeatures.hash2(c.y, c.x, c.z)
+	for i in COTES.size():
+		face = COTES[(h + i) % COTES.size()]
+		if not _couvre(c + face):
+			break
+	var tour := Basis(Vector3.UP, atan2(face.x, face.z))
+	var pied := maxf(_appui(c), c.y - 0.5)
+	var large := minf(SCULPTE_MAX, SCULPTE_LARGE / maxf(place.size.x, place.size.z))
+	var ech := Vector3(large, (c.y + SCULPTE_HAUT - pied) / place.size.y, large)
+	var o := Vector3(c.x + 0.5, pied - place.position.y * ech.y, c.z + 0.5)
+	for i in pieces.size():
+		var piece: Sculpt.Piece = pieces[i]
+		var info := _custom(Genre.POUTRE, fposmod(i * 0.381, 1.0), 0.0)
+		for k in piece.pos.size():
+			var p := piece.pos[k] * ech
+			var n := (piece.nrm[k] / ech).normalized()
+			var teinte := piece.col[k].srgb_to_linear()
+			teinte.a = 1.0 if piece.col[k].a < 0.5 else 0.0 # ce qui luit
+			_pose([o + tour * p, tour * n, Vector2(p.x, p.z) if absf(n.y) > 0.6 else Vector2(p.y, p.x + p.z), info], teinte)
 
 
 ## Hauteur montrée de ce qui porte la case `c`.

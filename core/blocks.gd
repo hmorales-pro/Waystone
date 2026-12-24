@@ -93,6 +93,8 @@ const COUNT := 33
 ##   l'interface (une des FORMS, dessinée par MatterMesh) : une bûche, un tas de
 ##   sable, une lanterne… Absent : FORM_BLOCK, un bloc tout simple à ses couleurs,
 ##   avec son cadre, son signe et son motif (bloc inconnu, réservé, d'un pack)
+## - carved : posé, il montre cet objet-là, grandeur nature, à la place d'un cube
+##   (OuvrageMesh, sur le relief sans cubes) : l'établi, le totem
 ## - cushion : amortit les chutes (jalon 10, corps du Passeur en Voyage), de
 ##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
 ##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
@@ -120,7 +122,7 @@ const DEFS := [
 		"look": "liquid"},
 	{"key": "planks", "name": "Planches", "form": "planks", "color": Color("a7773f"), "solid": true, "transparent": false,
 		"look": "crafted"},
-	{"key": "totem", "name": "Totem", "form": "totem", "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
+	{"key": "totem", "name": "Totem", "form": "totem", "carved": true, "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
 	{"key": "log", "name": "Tronc", "form": "log", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
 		"family": "waystone:wood"},
@@ -135,7 +137,7 @@ const DEFS := [
 		"family": "waystone:stone"},
 	{"key": "snow", "name": "Neige", "form": "balls", "color": Color("f2f5f7"), "solid": true, "transparent": false,
 		"cushion": 0.5},
-	{"key": "workbench", "name": "Établi", "form": "bench", "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
+	{"key": "workbench", "name": "Établi", "form": "bench", "carved": true, "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
 		"solid": true, "transparent": false, "look": "crafted"},
 	{"key": "glass", "name": "Verre", "form": "pane", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
 		"look": "glass"},
@@ -390,6 +392,11 @@ const UNLIMITED: Array[int] = [TOTEM]
 
 static func is_unlimited(id: int) -> bool:
 	return UNLIMITED.has(id)
+
+
+## Vrai si le bloc posé montre l'objet de son icône (réglage « carved »).
+static func is_carved(id: int) -> bool:
+	return get_def(id).get("carved", false)
 
 
 ## Vrai si le bloc est réservé à un jalon à venir (réglage « reserved »). S'il

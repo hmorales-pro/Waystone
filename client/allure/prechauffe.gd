@@ -53,10 +53,16 @@ func _ready() -> void:
 		for r in rochers(_relief.allure):
 			add_child(r)
 			r.global_position = _joueur.global_position
+	# Ce que l'on tient, en main ou au bout du bras.
+	for id: int in [Blocks.PLANKS, Blocks.LANTERN]:
+		var tenu := MeshInstance3D.new()
+		tenu.mesh = MatterMesh.mesh(id)
+		add_child(tenu)
+		tenu.global_position = _joueur.global_position
 	var repere := TargetMarker.new()
 	add_child(repere)
 	var ici := Vector3i(_joueur.global_position)
-	repere.show_target(ici, TargetMarker.cube_corners(), true, ici + Vector3i.UP, true)
+	repere.show_target(ici, Vector3i.UP, true, ici + Vector3i.UP)
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position
@@ -105,7 +111,7 @@ static func rochers(allure: Allure) -> Array[MeshInstance3D]:
 
 
 ## Une cabane qui n'existe pas : murs de chaque matière, porte, vitre, toit,
-## lanterne, feu, charbon, et les blocs montrés par leur cube.
+## lanterne, feu, charbon, totem, établi, et un bloc montré par son cube.
 static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	var edits := ChunkEdits.new()
 	var o := Vector3i(k.x * ReliefMesh.SIZE + 5, 0, k.y * ReliefMesh.SIZE + 5)
@@ -128,4 +134,5 @@ static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	pose.call(-2, 0, 2, Blocks.TOTEM)
 	pose.call(-2, 0, 4, Blocks.WORKBENCH)
 	pose.call(-2, 0, 6, Blocks.COAL_ORE) # les grappes d'une veine
+	pose.call(-2, 0, 8, Blocks.FELT)
 	return edits

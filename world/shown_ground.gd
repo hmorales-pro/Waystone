@@ -126,9 +126,9 @@ static func prepare_tables() -> void:
 		var solid: bool = def["solid"]
 		nat.append(1 if solid and Blocks.look_of(id) == Blocks.LOOK_NATURAL and id != Blocks.LOG else 0)
 		_solid.append(1 if solid else 0)
-		# Ce qui n'emplit pas sa case (feuilles, tronc, lanterne, feu) ne cache
-		# rien du sol.
-		_opaque.append(1 if solid and not def["transparent"]
+		# Ce qui n'emplit pas sa case (feuilles, tronc, lanterne, feu, établi, totem)
+		# ne cache rien du sol.
+		_opaque.append(1 if solid and not def["transparent"] and not Blocks.is_carved(id)
 			and not id in [Blocks.LEAVES, Blocks.LOG, Blocks.LANTERN, Blocks.CAMPFIRE] else 0)
 		_hides.append(1 if _opaque[id] == 1 and Blocks.dress_of(id).is_empty() and not Blocks.is_dress_base(id) else 0)
 	# Arrondi (« surface nets ») : moyenne des arêtes traversées, par masque de 8 cases.

@@ -385,7 +385,7 @@ static func _make_model(id: int, opaque: Material, transparent: Material, emissi
 		cube.set_mesh_collision_enabled(0, false)
 		cube.transparency_index = LEAVES_TRANSPARENCY
 		cube.collision_mask = FOLIAGE_MASK
-	elif monde and OuvrageMesh.DESSINES.has(id):
+	elif monde and OuvrageMesh.dessine(id):
 		# Montré par OuvrageMesh, touché par son cube.
 		cube.set_material_override(0, _void_material())
 		if not OuvrageMesh.PLEINS.has(id):
