@@ -70,12 +70,11 @@ const ROW_MARGIN := 6
 const GAP := 10
 const PANEL_RADII: Array[int] = [20, 15, 19, 14]
 const CARD_RADIUS := 11
-const SLOT_RADIUS := 14
 const BUTTON_RADIUS := 10
 ## Épaisseur du bas d'un bouton : on le voit s'enfoncer.
 const BUTTON_FOOT := 3
 const FOCUS_WIDTH := 2
-const SHADOW_SIZE := 14
+const COVER_SHADOW := 14
 
 # --- Variations du thème (Control.theme_type_variation) ------------------------------
 
@@ -109,11 +108,9 @@ const CARD_CHOSEN := &"CardChosenPanel"
 ## Ligne d'une liste (recette, provision) : la même carte, plus serrée.
 const ROW := &"RowPanel"
 const SLIP := &"SlipPanel"
-## Cases de la barre : pleine, vide, choisie (plus grande, contour épais).
-const SLOT := &"SlotPanel"
-const SLOT_EMPTY := &"SlotEmptyPanel"
-const SLOT_CHOSEN := &"SlotChosenPanel"
+## Un nombre dans la barre ou le sac, cerné de papier ; le numéro d'une touche, dessous.
 const SLOT_LABEL := &"SlotLabel"
+const SLOT_KEY := &"SlotKey"
 ## Le viseur : un point crème cerné d'encre.
 const CROSSHAIR := &"CrosshairPanel"
 
@@ -186,17 +183,28 @@ static func box(fill: Color, radius: int, border := Color.TRANSPARENT, width := 
 
 
 ## Un panneau : une feuille coupée à la main (coins un peu inégaux), posée sur
-## le monde avec son ombre douce.
-static func sheet(margin := PANEL_MARGIN) -> StyleBoxFlat:
-	var s := box(PAPER, 0, Color.TRANSPARENT, 0, Vector2(margin, margin))
-	s.corner_radius_top_left = PANEL_RADII[0]
-	s.corner_radius_top_right = PANEL_RADII[1]
-	s.corner_radius_bottom_right = PANEL_RADII[2]
-	s.corner_radius_bottom_left = PANEL_RADII[3]
+## le monde avec son grain et son ombre douce (UiPaper).
+static func sheet(margin := PANEL_MARGIN, sketched := false) -> UiPaper:
+	return UiPaper.create(margin, sketched)
+
+
+## La couverture d'un livre, posée comme une feuille.
+static func cover(color: Color, radius: int) -> StyleBoxFlat:
+	var s := box(color, radius)
 	s.shadow_color = SHADOW
-	s.shadow_size = SHADOW_SIZE
+	s.shadow_size = COVER_SHADOW
 	s.shadow_offset = Vector2(0, 4)
 	return s
+
+
+## Un ciel ou une mer peints : `top` en haut, `bottom` en bas.
+static func wash(top: Color, bottom: Color) -> GradientTexture2D:
+	var t := GradientTexture2D.new()
+	t.gradient = Gradient.new()
+	t.gradient.set_color(0, top)
+	t.gradient.set_color(1, bottom)
+	t.fill_to = Vector2.DOWN
+	return t
 
 
 ## Une carte dans un panneau ; choisie : contour épais en plus du papier clair.
@@ -225,18 +233,6 @@ static func _button(fill: Color, edge: Color, foot := BUTTON_FOOT, margin := Vec
 	return s
 
 
-## Une case de la barre : papier léger, le monde se devine derrière. Choisie :
-## papier plein, contour ocre épais, et elle dépasse des autres.
-static func slot(filled: bool, chosen := false) -> StyleBoxFlat:
-	if chosen:
-		var up := box(FIELD, SLOT_RADIUS + 2, OCHRE, 4)
-		up.set_expand_margin_all(4)
-		up.shadow_color = SHADOW
-		up.shadow_size = 6
-		return up
-	return box(Color(PAPER, 0.74 if filled else 0.16), SLOT_RADIUS, Color(PAPER, 0.95 if filled else 0.5), 1)
-
-
 ## Une pastille de couleur (tenue du Passeur) : prise, un contour épais et
 ## décollé ; survolée, un contour moyen.
 static func swatch(color: Color, side: float, chosen := false, hovered := false) -> StyleBoxFlat:
@@ -246,6 +242,11 @@ static func swatch(color: Color, side: float, chosen := false, hovered := false)
 		s.set_corner_radius_all(int(side / 2.0) + 3)
 		s.set_expand_margin_all(3)
 	return s
+
+
+## Le tour d'une pastille que le clavier désigne.
+static func swatch_focus(side: float) -> StyleBoxFlat:
+	return _focus(int(side / 2.0) + 3)
 
 
 ## Contour du contrôle que le clavier désigne : autour, jamais à la place.
@@ -292,6 +293,8 @@ static func _labels(t: Theme) -> void:
 	_label(t, SLIP_LABEL, TEXT, INK, font())
 	t.set_stylebox("normal", SLIP_LABEL, slip())
 	_label(t, SLOT_LABEL, SMALL, INK, bold())
+	_outline(t, SLOT_LABEL, PAPER)
+	_label(t, SLOT_KEY, TINY, INK_SOFT, bold())
 	for e: Array in [[WORLD_LABEL, TEXT, world_font()], [WORLD_TITLE, TITLE, title_font()], [WORLD_SMALL, SMALL, world_font()]]:
 		_label(t, e[0], e[1], CREAM, e[2])
 		_outline(t, e[0], OUTLINE)
@@ -403,8 +406,7 @@ static func _fields(t: Theme) -> void:
 static func _panels(t: Theme) -> void:
 	t.set_stylebox("panel", "PanelContainer", sheet())
 	t.set_stylebox("panel", "Panel", sheet())
-	for e: Array in [[CARD, card()], [CARD_CHOSEN, card(true)], [ROW, card(false, ROW_MARGIN)], [SLIP, slip()],
-			[SLOT, slot(true)], [SLOT_EMPTY, slot(false)], [SLOT_CHOSEN, slot(true, true)]]:
+	for e: Array in [[CARD, card()], [CARD_CHOSEN, card(true)], [ROW, card(false, ROW_MARGIN)], [SLIP, slip()]]:
 		t.set_type_variation(e[0], "PanelContainer")
 		t.set_stylebox("panel", e[0], e[1])
 	t.set_type_variation(CROSSHAIR, "Panel")
