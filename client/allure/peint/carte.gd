@@ -9,6 +9,8 @@ const PAS_LARGE := 8 # blocs par point de la carte du monde entier
 const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
 const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
+const AU_MUR := 0.25 # densité de l'herbe dans la case d'un mur
+const MARAIS := 0.75 # densité des îlots d'herbe sur la boue
 const RIVAGE_MAX := 60.0 # au-delà, c'est le large
 const MARGE := 28.0 # avance du joueur avant une carte neuve
 ## Après un bloc changé : la case est retouchée tout de suite, la carte entière
@@ -174,7 +176,8 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 		else: # le sol est descendu : l'herbe le suit
 			v[k] -= float(ote)
 		# Un autre dessus que le sol d'origine : planches, pierres, dalle...
-		var dessus: int = ed.get(Vector3i(co.x, h - 1 - ote, co.y), Blocks.GRASS)
+		# Creusé, le sol montre sa terre nue : rien n'y pousse.
+		var dessus: int = ed.get(Vector3i(co.x, h - 1 - ote, co.y), Blocks.GRASS if ote == 0 else Blocks.DIRT)
 		if dessus != Blocks.AIR and dessus != Blocks.GRASS:
 			bati[co] = true
 		for y in range(h, h + 4):
@@ -217,14 +220,17 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary)
 					dense *= 1.0 - smoothstep(0.90, 1.35, pente)
 				if not bati.is_empty():
 					if bati.has(p):
-						# Au pied d'un mur, l'herbe monte jusqu'aux planches (les brins de
-						# trop restent dans l'épaisseur du mur).
-						dense *= 0.7 if murs.has(p) and _au_bord(bati, p) else 0.0
+						# Au pied d'un mur, quelques brins montent jusqu'aux planches ; plus
+						# serrés, ils perceraient le plancher.
+						dense *= AU_MUR if murs.has(p) and _au_bord(bati, p) else 0.0
 					else:
 						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 							if bati.has(p + d):
 								dense *= 0.80
 								break
+			elif c.z == Blocks.MUD and not bati.has(p) and hx - WS.SEA_LEVEL > 0.6:
+				# Marais : des îlots de laîches, la boue nue entre eux.
+				dense = MARAIS * smoothstep(-0.10, 0.22, nappes.get_noise_2d(p.x * 0.8, p.y * 0.8))
 			var dune := -rive[a]
 			if c.z == Blocks.SAND and hx - WS.SEA_LEVEL > OYATS_SEC and not bati.has(p):
 				# Oyats : par bouquets, de plus en plus serrés vers la prairie.

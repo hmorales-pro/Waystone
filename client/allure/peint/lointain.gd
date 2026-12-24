@@ -10,6 +10,10 @@ const RAVINES := 18.0 # creux des ravines sur les pentes de roche les plus raide
 const RAVINE_RAIDE := 2.4 # pente où elles sont les plus profondes
 const SOUS := 1.6 # un peu sous le vrai sol, pour ne jamais le percer
 
+const TACHES := 2 # dalles calculées à la fois
+const TACHES_PRESSEES := 12 # derrière le voile de l'arrivée
+
+var taches_max := TACHES
 var shape: WorldShape
 var matiere: Material
 var finesse := 1.0 # GeometryInstance3D.lod_bias
@@ -34,11 +38,11 @@ func _process(_d: float) -> void:
 			WorkerThreadPool.wait_for_task_completion(_taches[i][0])
 			_montrer(_taches[i][1])
 			_taches.remove_at(i)
-	while _taches.size() < 2 and not _suite.is_empty():
+	while _taches.size() < taches_max and not _suite.is_empty():
 		var out := []
 		var k: Vector2i = _suite.pop_front()
 		var s := shape
-		_taches.append([WorkerThreadPool.add_task(func() -> void: _dalle(s, k, out)), out])
+		_taches.append([WorkerThreadPool.add_task(func() -> void: _dalle(s, k, out), taches_max > TACHES), out])
 	if pret():
 		set_process(false)
 

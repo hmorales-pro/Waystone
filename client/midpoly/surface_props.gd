@@ -198,6 +198,12 @@ func _collect_jobs() -> void:
 		_set_chunk_shadows(key, _chunks[key])
 
 
+## Vrai si les pierres de chemin sont montrées par le relief (ReliefView), et de
+## plus loin qu'ici.
+static func stones_elsewhere() -> bool:
+	return VisualSettings.relief() and VisualSettings.allure().pierres_entieres()
+
+
 func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 	var node := Node3D.new()
 	node.name = "Props_%d_%d" % [key.x, key.y]
@@ -205,7 +211,7 @@ func _make_chunk_node(key: Vector2i, plan: Dictionary) -> Node3D:
 	add_child(node)
 	for kind: int in plan:
 		var buffer: PackedFloat32Array = plan[kind]
-		if buffer.is_empty():
+		if buffer.is_empty() or (DRESS_KINDS.has(kind) and stones_elsewhere()):
 			continue
 		var end := _medium_visibility
 		if SMALL_KINDS.has(kind):

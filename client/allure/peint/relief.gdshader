@@ -49,7 +49,9 @@ void fragment() {
 	vec4 m = matiere;
 	float r0 = clamp(1.0 - dot(m, vec4(1.0)) - divers.x - divers.y, 0.0, 1.0);
 	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
-	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + br * 0.65);
+	// Sur la boue, elle verdit là où la carte sème des laîches.
+	float dense = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g * peint_carte.w;
+	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + m.w * dense * 1.15 + br * 0.65);
 
 	// Herbe.
 	float ton;
@@ -205,7 +207,8 @@ void fragment() {
 	}
 	// Le matin et le soir, une grève en pente douce tourne le dos au soleil : elle
 	// se dore d'une lumière rasante au lieu de tomber, grise, dans son ombre.
-	float plage = m.y * (1.0 - fh) * (1.0 - pierre);
+	// Un sol seulement : le plafond d'une galerie de sable resterait orange.
+	float plage = m.y * (1.0 - fh) * (1.0 - pierre) * smoothstep(0.05, 0.35, normalize(normale).y);
 	float rase = plage * (1.0 - allure_heure.z) * (1.0 - smoothstep(0.08, 0.32, dot(normalize(normale), allure_soleil.xyz)))
 		* smoothstep(0.02, 0.14, allure_soleil.y);
 	n = normalize(n + biais + vec3(0.0, 0.55 * rase, 0.0));
@@ -214,7 +217,6 @@ void fragment() {
 	float creux = smoothstep(0.55, 1.0, UV.y) * (1.0 - masse);
 	c *= 1.0 - creux * 0.16;
 	// Pied des hautes herbes : plus profond.
-	float dense = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g * peint_carte.w;
 	c *= 1.0 - 0.12 * fh * dense * (1.0 - pierre) * (1.0 - foule);
 	ALBEDO = c;
 	ROUGHNESS = 1.0;

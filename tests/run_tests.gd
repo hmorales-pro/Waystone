@@ -22928,7 +22928,13 @@ func _test_peint_budgets() -> void:
 		check(int(r["grandes"]) % 6 == 0, "%s : des bouquets entiers" % q)
 		check(float(r["ombres"]) <= float(r["portee_ombres"]), "%s : pas d'ombre d'arbre dessinée plus loin qu'elle ne se voit" % q)
 		before = r
-	check(levels == WS.PEINT_PRESETS, "réglages à côté de ceux de la qualité (core/constants.gd)")
+	check(levels.keys() == WS.QUALITY_LEVELS, "un réglage par qualité du jeu, et rien d'autre (%s)" % [levels.keys()])
+	var kept := VisualSettings.quality()
+	for q: String in WS.QUALITY_LEVELS:
+		VisualSettings._quality = q
+		check(peint.reglage("herbe") == levels[q]["herbe"] and peint.reglage("portee_ombres") == levels[q]["portee_ombres"],
+			"%s : l'allure lit le réglage de la qualité choisie" % q)
+	VisualSettings._quality = kept
 	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT]
 	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
 		WS.SHOWN_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
@@ -23136,6 +23142,38 @@ func _test_peint_decor() -> void:
 	check(carte.creuse(ed, Vector2i(5, 5), 64) == mini(4, carte.APLANI_MAX + 1), "trou ouvert : sa profondeur, comptée jusqu'au point où tout est mis à plat")
 	ed.erase(Vector3i(5, 62, 5))
 	check(carte.creuse(ed, Vector2i(5, 5), 64) == 1, "un bloc laissé arrête le trou")
+	# L'herbe : ni au fond d'un trou d'un bloc, ni sur un plancher ; au marais, des
+	# îlots sur la boue (et des roseaux).
+	var pays := WorldShape.new(987654)
+	var coin: Vector2i = Vector2i(812, 822) - Vector2i.ONE * (int(carte.COTE) / 2)
+	var pre := Vector2i.ZERO
+	var boue := 0
+	var ilots := 0
+	var roseaux := 0
+	var vierge := {}
+	carte._peindre(pays, ChunkEdits.new(), coin, vierge)
+	var allure: Allure = load(PEINT + "allure.gd").new()
+	for z in range(4, carte.COTE - 6):
+		for x in range(4, carte.COTE - 6):
+			var g: float = (vierge["image"] as Image).get_pixel(x, z).g
+			var c := pays.column(coin.x + x, coin.y + z)
+			if c.z == Blocks.MUD:
+				boue += 1
+				ilots += int(g > 0.3)
+				roseaux += allure.semer(coin.x + x, coin.y + z, c, 0.0, WorldFeatures.hash2(3, x, z)).size()
+			elif pre == Vector2i.ZERO and c.z == Blocks.GRASS and g > 0.95:
+				pre = Vector2i(x, z)
+	check(boue > 1000 and ilots > boue * 0.2 and ilots < boue * 0.8 and roseaux > boue * 0.03,
+		"marais : îlots d'herbe et roseaux sur la boue (%d, %d et %d)" % [boue, ilots, roseaux])
+	check(pre != Vector2i.ZERO, "un pré au bord du marais")
+	for plancher in 2:
+		var travaux := ChunkEdits.new()
+		var q: Vector2i = coin + pre
+		var dessus := Vector3i(q.x, pays.surface_height(q.x, q.y) - 1, q.y)
+		travaux.set_block(dessus, Blocks.PLANKS if plancher == 1 else Blocks.AIR, Blocks.GRASS)
+		var peinte := {}
+		carte._peindre(pays, travaux, coin, peinte)
+		check((peinte["image"] as Image).get_pixel(pre.x, pre.y).g == 0.0, "pas d'herbe %s" % ["au fond d'un trou", "sur un plancher"][plancher])
 
 	var filon: Variant = load(PEINT + "filon.gd")
 	var traces := []

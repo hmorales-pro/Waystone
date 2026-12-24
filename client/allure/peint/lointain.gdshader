@@ -2,7 +2,7 @@
 // dessiné. COLOR : matière ; a : part de ravine, comblée là où ces terres
 // rejoignent le terrain dessiné (pas de marche entre les deux).
 shader_type spatial;
-render_mode specular_disabled;
+render_mode specular_disabled, cull_disabled; // un triangle retourné par une ravine : pas de trou
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform float portee = 150.0;
 uniform float ravines = 18.0; // blocs (lointain.gd)
