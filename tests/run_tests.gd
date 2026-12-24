@@ -25000,6 +25000,17 @@ func _test_arrival_veil() -> void:
 	check(inside, "la cabane d'essai tient dans son carré")
 	var missing := OuvrageMesh.DESSINES.filter(func(id: int) -> bool: return not ids.has(id))
 	check(missing.is_empty(), "la cabane d'essai porte tout ce que l'allure construit (manque : %s)" % [missing])
+	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
+	for allure: Allure in [Allure.new(), peint]:
+		var rocks := Prechauffe.rochers(allure)
+		var matters := {}
+		for r in rocks:
+			matters[r.material_override] = true
+		check(rocks.size() == 8 and matters.has(allure.matiere_filon(false)) and matters.has(allure.matiere_filon(true))
+			and matters.has(allure.matiere_fleurs_filon()) and rocks.all(func(r: MeshInstance3D) -> bool: return r.mesh != null),
+			"chaque rocher de filon est préparé derrière le voile, endormi, éveillé, en fleurs")
+		for r in rocks:
+			r.free()
 
 
 ## Allure peinte : une pierre de chemin et la Pierre-Mère se montrent par un seul

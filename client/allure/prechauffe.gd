@@ -1,7 +1,8 @@
 class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
-## vitre, feuilles posées, Passeur de dos, bête, lumière d'une lanterne), dessiné
+## vitre, feuilles posées, Passeur de dos, bête, rochers des filons, lumière d'une
+## lanterne), dessiné
 ## quelques images derrière le voile (ArrivalVeil) : la carte graphique prépare
 ## ses programmes là, plutôt qu'à la première planche posée. Affichage seul,
 ## effacé avant que le voile se lève ; rien n'entre dans le monde.
@@ -47,6 +48,10 @@ func _ready() -> void:
 		bete.set_shadow(true)
 		bete.set_near(true)
 		_relief.allure.exemplaires.append(bete)
+	if not _joueur.waystones.veins.is_empty():
+		for r in rochers(_relief.allure):
+			add_child(r)
+			r.global_position = _joueur.global_position
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position
@@ -75,6 +80,23 @@ func _process(_delta: float) -> void:
 
 func _montrer(n: Node3D) -> void:
 	add_child(n)
+
+
+## Un rocher de filon de chaque dessin (VeinField en demandera les maillages un à
+## un, au fil de la marche), dont un éveillé avec ses fleurs.
+static func rochers(allure: Allure) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	var pieces: Array = [[allure.maillage_filon(0, false, true), allure.matiere_filon(true)],
+		[allure.maillage_fleurs_filon(0, false), allure.matiere_fleurs_filon()]]
+	for aspect in VeinRocks.BODY.size():
+		for miroir: bool in [false, true]:
+			pieces.append([allure.maillage_filon(aspect, miroir, false), allure.matiere_filon(false)])
+	for p: Array in pieces:
+		var mi := MeshInstance3D.new()
+		mi.mesh = p[0]
+		mi.material_override = p[1]
+		out.append(mi)
+	return out
 
 
 ## Une cabane qui n'existe pas : murs de chaque matière, porte, vitre, toit,
