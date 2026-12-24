@@ -13,11 +13,9 @@ extends Control
 ## pulser la jauge et passer un léger voile sombre sur les bords (jamais de
 ## flash ni de rouge).
 
-const INK := Color(1, 1, 1, 0.92)
-const OUTLINE := Color(0, 0, 0, 0.6)
 ## Épaisseur du contour d'un cran vide et de l'ombre des formes.
 const LINE_WIDTH := 1.6
-const SHADOW_WIDTH := 3.4
+const SHADOW_WIDTH := 4.4
 ## Largeur réservée à l'icône, devant les crans.
 const ICON_WIDTH := 22.0
 ## Agrandissement d'une jauge qui pulse (blessure).
@@ -172,11 +170,11 @@ func _draw_pip(c: Vector2, r: float, full: bool) -> void:
 	var pts := PackedVector2Array([c + Vector2(0, -r), c + Vector2(r, 0), c + Vector2(0, r), c + Vector2(-r, 0)])
 	var closed := pts.duplicate()
 	closed.append(pts[0])
-	draw_polyline(closed, OUTLINE, SHADOW_WIDTH, true)
+	draw_polyline(closed, UiStyle.OUTLINE, SHADOW_WIDTH, true)
 	if full:
-		draw_colored_polygon(pts, INK)
+		draw_colored_polygon(pts, UiStyle.CREAM)
 	else:
-		draw_polyline(closed, INK, LINE_WIDTH, true)
+		draw_polyline(closed, UiStyle.CREAM, LINE_WIDTH, true)
 
 
 ## Icône des forces : un souffle (trois traits courbes).
@@ -188,14 +186,14 @@ func _draw_breath(at: Vector2, h: float) -> void:
 		for k in 7:
 			var t := k / 6.0
 			pts.append(Vector2(at.x + 1.0 + t * w, y + sin(t * TAU) * 1.6))
-		draw_polyline(pts, OUTLINE, SHADOW_WIDTH, true)
-		draw_polyline(pts, INK, LINE_WIDTH, true)
+		draw_polyline(pts, UiStyle.OUTLINE, SHADOW_WIDTH, true)
+		draw_polyline(pts, UiStyle.CREAM, LINE_WIDTH, true)
 
 
 ## Icône de l'appétit : un bol.
 func _draw_bowl(at: Vector2, h: float) -> void:
 	var c := at + Vector2((ICON_WIDTH - 4.0) * 0.5, h * 0.35)
 	var r := (ICON_WIDTH - 8.0) * 0.5
-	draw_arc(c, r, 0.0, PI, 12, OUTLINE, SHADOW_WIDTH, true)
-	draw_arc(c, r, 0.0, PI, 12, INK, LINE_WIDTH, true)
-	draw_line(c + Vector2(-r - 1.0, 0.0), c + Vector2(r + 1.0, 0.0), INK, LINE_WIDTH, true)
+	draw_arc(c, r, 0.0, PI, 12, UiStyle.OUTLINE, SHADOW_WIDTH, true)
+	draw_arc(c, r, 0.0, PI, 12, UiStyle.CREAM, LINE_WIDTH, true)
+	draw_line(c + Vector2(-r - 1.0, 0.0), c + Vector2(r + 1.0, 0.0), UiStyle.CREAM, LINE_WIDTH, true)

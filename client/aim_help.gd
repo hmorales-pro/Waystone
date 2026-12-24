@@ -7,10 +7,6 @@ extends PanelContainer
 ## nouvelle celle de l'ancienne. Quoi montrer est décidé par le HUD
 ## (Hud.aim_gestures) ; affichage seul.
 
-const BACK_COLOR := Color(0.05, 0.06, 0.07, 0.62)
-const RADIUS := 8
-const PADDING := Vector2(12, 5)
-const FONT_SIZE := 16
 const GLYPH_HEIGHT := 28.0
 const GESTURE_GAP := 18
 const TEXT_GAP := 7
@@ -26,14 +22,8 @@ var _message_done := Callable()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = BACK_COLOR
-	style.set_corner_radius_all(RADIUS)
-	style.content_margin_left = PADDING.x
-	style.content_margin_right = PADDING.x
-	style.content_margin_top = PADDING.y
-	style.content_margin_bottom = PADDING.y
-	add_theme_stylebox_override("panel", style)
+	theme = UiStyle.theme()
+	theme_type_variation = UiStyle.SLIP
 	_box = HBoxContainer.new()
 	_box.add_theme_constant_override("separation", GESTURE_GAP)
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -113,18 +103,11 @@ func _build(content: Array) -> void:
 		c.queue_free()
 	for part: Variant in content:
 		if part is String:
-			_box.add_child(_text(part))
+			_box.add_child(UiStyle.label(part))
 			continue
-		var gesture := InputGlyph.row(part["keys"], GLYPH_HEIGHT, FONT_SIZE)
+		var gesture := InputGlyph.row(part["keys"], GLYPH_HEIGHT)
 		gesture.add_theme_constant_override("separation", TEXT_GAP)
-		gesture.add_child(_text(part["text"]))
+		gesture.add_child(UiStyle.label(part["text"]))
 		_box.add_child(gesture)
 	reset_size()
 
-
-static func _text(text: String) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", FONT_SIZE)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return label

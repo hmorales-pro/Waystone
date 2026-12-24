@@ -4,9 +4,8 @@ extends Label
 ## texte ; quand la piste est faite, un trait d'encre la barre de gauche à
 ## droite (`stroke`, de 0 à 1), puis elle s'efface (voir Hud._finish_piste).
 
-## Hauteur du trait (fraction de la hauteur de la ligne) et son ombre.
+## Hauteur du trait (fraction de la hauteur de la ligne).
 const STROKE_HEIGHT := 0.55
-const SHADOW_COLOR := Color(0, 0, 0, 0.6)
 
 ## Part du trait déjà tracé (0 : aucun, 1 : tout le texte).
 var stroke := 0.0:
@@ -24,5 +23,5 @@ func _draw() -> void:
 	var y := size.y * STROKE_HEIGHT
 	var end := Vector2(width * stroke, y)
 	# Une ombre sous l'encre, comme le contour du texte : lisible sur le ciel.
-	draw_line(Vector2(0.0, y + 1.0), end + Vector2(0.0, 1.0), SHADOW_COLOR, WS.PISTE_INK_WIDTH + 1.0, true)
-	draw_line(Vector2(0.0, y), end, WS.PISTE_INK_COLOR, WS.PISTE_INK_WIDTH, true)
+	draw_line(Vector2(0.0, y + 1.0), end + Vector2(0.0, 1.0), UiStyle.OUTLINE, WS.PISTE_INK_WIDTH + 2.0, true)
+	draw_line(Vector2(0.0, y), end, UiStyle.CREAM, WS.PISTE_INK_WIDTH, true)

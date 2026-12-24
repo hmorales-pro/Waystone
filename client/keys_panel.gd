@@ -81,24 +81,21 @@ const REVIEW_TEXT := "Revoir l'aide"
 const REVIEWED_TEXT := "Aide remise sous le viseur"
 const CLOSE_TEXT := "Fermer ({pause})"
 
-const BACKDROP_COLOR := Color(0, 0, 0, 0.45)
-const PANEL_COLOR := Color(0.11, 0.12, 0.14)
-const PANEL_RADIUS := 8
-const HEADING_COLOR := Color(1.0, 0.85, 0.45)
-const TEXT_COLOR := Color(0.92, 0.92, 0.92)
-const NOTE_COLOR := Color(0.72, 0.74, 0.78)
 const SCREEN_MARGIN := 12.0
-const MARGIN := 18
+## Marge du panneau dans une petite fenêtre (moins de ROOMY_HEIGHT de haut) ;
+## ailleurs, celle de tous les panneaux.
+const MARGIN := 14
+const ROOMY_HEIGHT := 700.0
+const TITLE_STROKE_WIDTH := 100.0
 const WIDTH := 1040.0
 const COLUMN_GAP := 32
-const GROUP_GAP := 8
-const ROW_GAP := 3
+const GROUP_GAP := 6
+const ROW_GAP := 2
 const KEYS_GAP := 10
 const KEYS_WIDTH := 130.0
-const GLYPH_HEIGHT := 23.0
-const TITLE_FONT_SIZE := 22
-const HEADING_FONT_SIZE := 17
-const FONT_SIZE := 15
+const GLYPH_HEIGHT := 22.0
+const HEADING_FONT_SIZE := 19
+const FONT_SIZE := UiStyle.SMALL
 
 ## Règles du monde ouvert ; null au menu.
 var rules: WorldRules
@@ -114,19 +111,15 @@ var _review_button: Button
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = UiStyle.theme()
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 	var backdrop := ColorRect.new()
-	backdrop.color = BACKDROP_COLOR
+	backdrop.color = UiStyle.DUSK
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(backdrop)
 	_panel = PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_COLOR
-	style.set_corner_radius_all(PANEL_RADIUS)
-	style.set_content_margin_all(MARGIN)
-	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
 	resized.connect(_fit)
 
@@ -211,11 +204,9 @@ func _build() -> void:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", COLUMN_GAP)
 	_box.add_child(header)
-	var title := _label(TITLE, TITLE_FONT_SIZE, TEXT_COLOR)
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	header.add_child(title)
+	header.add_child(UiStroke.title(TITLE, TITLE_STROKE_WIDTH))
 	if is_mac():
-		var note := _label(KeyLabels.fill(MAC_NOTE), FONT_SIZE, NOTE_COLOR)
+		var note := _label(KeyLabels.fill(MAC_NOTE), UiStyle.NOTE_LABEL)
 		note.name = "MacNote"
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -252,14 +243,14 @@ func _column(groups: Array) -> VBoxContainer:
 	for group: Dictionary in groups:
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", ROW_GAP)
-		box.add_child(_label(group["title"], HEADING_FONT_SIZE, HEADING_COLOR))
+		box.add_child(_label(group["title"], UiStyle.HEADING_LABEL, HEADING_FONT_SIZE))
 		for r: Dictionary in group["rows"]:
 			var line := HBoxContainer.new()
 			line.add_theme_constant_override("separation", KEYS_GAP)
 			var keys := InputGlyph.row(r["keys"], GLYPH_HEIGHT, FONT_SIZE)
 			keys.custom_minimum_size.x = KEYS_WIDTH
 			line.add_child(keys)
-			var text := _label(r["text"], FONT_SIZE, TEXT_COLOR)
+			var text := _label(r["text"], &"Label", FONT_SIZE)
 			text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			line.add_child(text)
@@ -283,6 +274,7 @@ func _fit() -> void:
 	var columns: Control = scroll.get_node("Columns")
 	var room := size - Vector2.ONE * 2.0 * SCREEN_MARGIN
 	var width := minf(WIDTH, room.x)
+	_panel.add_theme_stylebox_override("panel", UiStyle.sheet(MARGIN if size.y < ROOMY_HEIGHT else UiStyle.PANEL_MARGIN))
 	# Les textes à la ligne ne donnent leur hauteur qu'une fois leur largeur
 	# connue : la page se place, puis se replace à l'image suivante.
 	_panel.modulate.a = 0.0
@@ -306,12 +298,9 @@ func fits() -> bool:
 	return columns.size.y <= scroll.size.y + 0.5 and get_global_rect().encloses(_panel.get_global_rect())
 
 
-static func _label(text: String, font_size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.text = text
+static func _label(text: String, kind: StringName, font_size := 0) -> Label:
+	var label := UiStyle.label(text, kind, font_size)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
 	return label
 
 

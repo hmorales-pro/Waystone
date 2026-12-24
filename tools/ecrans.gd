@@ -1,0 +1,351 @@
+extends SceneTree
+## Une image de chaque écran de l'interface, toujours dans le même monde et au
+## même endroit : pour voir d'un coup ce que change une retouche du thème
+## (client/ui_style.gd).
+##   godot --path . --resolution 1280x720 -s tools/ecrans.gd -- --out=DOSSIER
+##     [--ecrans=menu,pause,sac] [--qualite=…] [--style=…] [--relief=0]
+##     [--echelle=2] (écran Retina : ScreenScale, avec --resolution 2560x1440)
+## Menus : menu (monde neuf), menu_monde (monde existant), menu_choix (monde
+## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
+## passeur, menu_touches. Partie (monde Voyage) :
+## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, touches,
+## sac, carte, carnet, carnet_betes, base, roue, texte, evanoui.
+## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
+
+const NOM := "__ecrans"
+const GRAINE := 183137
+## Une plage devant un pré, la mer à gauche : ciel, herbe et sable à l'image.
+const OEIL := Vector2(817.4, 1082.6)
+const VISEE := Vector3(803.0, 70.4, 1076.8)
+const JOUR := 1.42
+const SOIR := 1.74
+const NUIT := 1.95
+const POSE := 25
+## Dernières images d'une pose, dessinées en entier (reflet du ciel compris).
+const IMAGES_3D := 6
+const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches"]
+const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
+	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
+	"waystone:berries": 4, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
+const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
+	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
+
+var out := "/tmp"
+var echelle := 0.0
+var voulus := PackedStringArray()
+var game: Node
+var player: Player
+var server: GameServer
+var hud: Hud
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.trim_prefix("--out=")
+		elif a.begins_with("--ecrans="):
+			voulus = a.trim_prefix("--ecrans=").split(",", false)
+		elif a.begins_with("--echelle="):
+			echelle = a.trim_prefix("--echelle=").to_float()
+	_run.call_deferred()
+
+
+func _run() -> void:
+	DirAccess.make_dir_recursive_absolute(out)
+	var session: Node = root.get_node("Session")
+	session.profile = NOM
+	session._nickname = "Voyageur 225"
+	_effacer()
+	if echelle > 0.0:
+		var retina := ScreenScale.new()
+		retina.name = ScreenScale.NODE_NAME
+		retina.screen_scale = echelle
+		root.add_child(retina)
+	if _veut("menu"):
+		var menu := await _menu(NOM)
+		await _photo("menu")
+		menu.free()
+	for e: Array in [["menu_mondes", "%WorldsButton"], ["menu_plusieurs", "%TogetherButton"]]:
+		if _veut(e[0]):
+			var menu := await _menu(NOM)
+			(menu.get_node(e[1]) as Button).pressed.emit()
+			await _poser(POSE)
+			await _photo(e[0])
+			menu.free()
+	if _veut("passeur"):
+		var menu := await _menu(NOM)
+		menu.open_appearance()
+		await _poser(60)
+		await _photo("passeur")
+		menu.free()
+	if _veut("menu_touches"):
+		var menu := await _menu(NOM)
+		menu.open_keys()
+		await _poser(POSE)
+		await _photo("menu_touches")
+		menu.free()
+	var partie := voulus.is_empty()
+	for e in voulus:
+		partie = partie or not e in MENUS or e in ["menu_monde", "menu_choix"]
+	if partie:
+		await _partie(session)
+	if _veut("menu_monde"):
+		var menu := await _menu(NOM)
+		await _photo("menu_monde")
+		menu.free()
+	if _veut("menu_choix"):
+		_vieillir()
+		var menu := await _menu(NOM)
+		await _photo("menu_choix")
+		menu.free()
+	_effacer()
+	quit()
+
+
+func _veut(nom: String) -> bool:
+	return voulus.is_empty() or voulus.has(nom)
+
+
+## Le menu, le monde `monde` écrit dans son champ.
+func _menu(monde: String) -> Control:
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	var champ: LineEdit = menu.get_node("%WorldName")
+	champ.text = monde
+	champ.text_changed.emit(monde)
+	await _poser(POSE)
+	return menu
+
+
+func _partie(session: Node) -> void:
+	session.start_solo(NOM, GRAINE, WS.RULES_VOYAGE, false, {WS.RULE_ANIMALS: false})
+	game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	while game.local_player == null:
+		await process_frame
+	player = game.local_player
+	server = game.server
+	hud = game.hud
+	if _veut("arrivee"):
+		await _poser(4)
+		await _photo("arrivee")
+	while player.waiting_for_terrain or hud.veil.up:
+		await process_frame
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.camera_rig.set_arms_shown(true)
+	hud.set_pistes_shown(true)
+	var me: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	await _placer(OEIL, VISEE)
+	server.set_world_time(JOUR)
+	me.inventory.load_dict(SAC)
+	server._send_inventory(me)
+	player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
+	server.handle_set_hotbar(WS.SERVER_PEER_ID, PackedInt32Array(BARRE))
+	player.interaction.select_slot(4)
+	me.body.health = 6
+	me.body.appetite = 3
+	server._send_body(me, Body.CAUSE_NONE)
+	# Les cartes de l'arrivée (règles du monde) passent d'abord.
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000 and (not hud.text_card().is_empty() or not hud.queued_text_cards().is_empty() \
+			or hud.dawn_card_text() != ""):
+		await process_frame
+	await _en_jeu(me)
+	game.free()
+
+
+func _en_jeu(me: ServerPlayer) -> void:
+	hud.clear_notifications()
+	if _veut("jour"):
+		await _poser(POSE)
+		await _photo("jour")
+	for e: Array in [["message", JOUR], ["soir", SOIR], ["nuit", NUIT]]:
+		if _veut(e[0]):
+			server.set_world_time(e[1])
+			await _poser(POSE * 2)
+			hud.clear_notifications()
+			hud.notify("Tom a rejoint la partie")
+			hud.notify("Carnet : Tronc, Feuillage ✎")
+			hud.notify("Nouvelle recette possible : Lanterne")
+			player.interaction.select_slot(1)
+			player.interaction.select_slot(4)
+			await _poser(6)
+			await _photo(e[0])
+	hud.clear_notifications()
+	var tete := player.head.rotation.x
+	for e: Array in [["aide", JOUR], ["aide_nuit", NUIT]]:
+		if _veut(e[0]):
+			server.set_world_time(e[1])
+			hud.lessons.reset()
+			player.head.rotation.x = -0.55
+			await _poser(POSE * 2)
+			await _photo(e[0])
+	server.set_world_time(JOUR)
+	player.head.rotation.x = tete
+	if _veut("pause"):
+		hud.open_pause()
+		await _poser(POSE)
+		await _photo("pause")
+		hud.close_pause()
+	if _veut("touches"):
+		hud.open_keys()
+		await _poser(POSE)
+		await _photo("touches")
+		hud.keys_panel.close()
+	if _veut("sac"):
+		hud.open_bag()
+		hud.bag_panel.hover("waystone:seed_cake")
+		await _poser(POSE)
+		await _photo("sac")
+		hud.bag_panel.close_bag()
+	if _veut("carte"):
+		hud.set_map_visible(true)
+		while not hud.map_view.is_ready():
+			await process_frame
+		await _poser(POSE)
+		await _photo("carte")
+		hud.set_map_visible(false)
+	if _veut("carnet") or _veut("carnet_betes"):
+		await _carnet()
+	if _veut("roue"):
+		hud.emote_wheel.open()
+		hud.emote_wheel.move_cursor(Vector2(90, -90))
+		await _poser(5)
+		await _photo("roue")
+		hud.emote_wheel.close()
+	if _veut("texte"):
+		hud.show_text_card("Fragment", "« J'ai laissé la lampe allumée sur le seuil. Celui qui viendra après moi saura que la porte n'était pas fermée. »")
+		var t := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t < 2500:
+			await process_frame
+		await _photo("texte")
+	if _veut("pierre"):
+		await _pierre()
+	if _veut("base"):
+		await _base(me)
+	if _veut("evanoui"):
+		hud.show_faint("Tu t'évanouis…", "Tu te réveilles chez toi, le sac complet.")
+		await _poser(3)
+		await _photo("evanoui")
+
+
+## Le carnet de quelques jours (copie du client : le serveur n'en sait rien).
+func _carnet() -> void:
+	var panel := hud.journal_panel
+	var j: Journal = game.journal
+	var ici := [floori(game.arrival.x) + 40, floori(game.arrival.z) - 30]
+	for e: Array in [[Journal.CONTREES, "waystone:forest"], [Journal.CONTREES, "waystone:plains"], [Journal.CONTREES, "waystone:beach"],
+			[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"], [Journal.SAVOIR_FAIRE, "waystone:planks"],
+			[Journal.BETES, "waystone:moss_deer"], [Journal.BETES, "waystone:sand_crab"]]:
+		j.note(e[0], e[1], {Journal.ENTRY_DAY: 1, Journal.ENTRY_AT: ici})
+	for e: Array in [["carnet", JournalPanel.Tab.REGIONS], ["carnet_betes", JournalPanel.Tab.BEASTS]]:
+		if not _veut(e[0]):
+			continue
+		panel.world_time = 3.6
+		panel.open_journal()
+		panel.select_tab(e[1])
+		await _poser(POSE)
+		await _photo(e[0])
+		panel.close_journal()
+
+
+## L'aide devant la pierre la plus proche.
+func _pierre() -> void:
+	var pres: Waystones.Stone = null
+	for s: Waystones.Stone in game.waystones.stones.values():
+		if pres == null or _loin(s.pos) < _loin(pres.pos):
+			pres = s
+	if pres == null:
+		return
+	await _placer(Vector2(pres.pos.x + 3.4, pres.pos.z + 1.2), Vector3(pres.pos) + Vector3(0.5, 1.4, 0.5))
+	await _poser(POSE * 2)
+	await _photo("pierre")
+
+
+## Le panneau de base, ouvert devant un totem fondé loin du départ.
+func _base(me: ServerPlayer) -> void:
+	var c := Vector2i(floori(server.spawn_point.x) + WS.BASE_ZONE_HALF + WS.BASE_SPAWN_CLEARANCE + 1, floori(server.spawn_point.z))
+	var shape: WorldShape = game.world.shape
+	while shape.surface_height(c.x, c.y) <= WS.SEA_LEVEL + 1 \
+			or server.bases.creation_refusal(me, Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)) != "":
+		c.x += 1
+	var t := Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)
+	await _placer(Vector2(c.x + 0.5, c.y - 3.0), Vector3(t) + Vector3(0.5, 0.6, 0.5))
+	print("BASE ", server.handle_place(WS.SERVER_PEER_ID, t, Blocks.TOTEM))
+	await _poser(POSE * 2)
+	for id: int in hud.bases:
+		hud.open_base_panel(id)
+	await _poser(POSE)
+	await _photo("base")
+	hud.base_panel.close_panel()
+
+
+func _loin(p: Vector3i) -> float:
+	return Vector2(p.x - OEIL.x, p.z - OEIL.y).length()
+
+
+func _placer(ou: Vector2, vers: Vector3) -> void:
+	player.flying = true
+	var y: float = game.world.shape.surface_height(floori(ou.x), floori(ou.y)) + 1.2
+	var p := Vector3(ou.x, y, ou.y)
+	var me: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	me.position = p
+	me.start_tracking(Time.get_ticks_msec())
+	player.global_position = p
+	player.velocity = Vector3.ZERO
+	var d := vers - p - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	root.disable_3d = true
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000 and not (game.world.is_area_meshed(AABB(p - Vector3(20, 8, 20), Vector3(40, 16, 40))) \
+			and (game.world.relief == null or (game.world.relief.is_idle() and game.forest.is_idle())) and VisualSettings.allure().prete()):
+		await process_frame
+	root.disable_3d = false
+	player.flying = false
+	await _poser(POSE)
+
+
+## Laisse l'image se poser. Les premières sans dessin 3D : beaucoup plus court
+## en rendu logiciel, et l'interface s'anime pareil.
+func _poser(images: int) -> void:
+	for i in images:
+		root.disable_3d = i < images - IMAGES_3D
+		await process_frame
+	root.disable_3d = false
+
+
+func _photo(nom: String) -> void:
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out.path_join(nom + ".png"))
+	print("ECRAN ", nom)
+
+
+## Le monde tel qu'avant le corps du Passeur : le menu propose son choix.
+func _vieillir() -> void:
+	var chemin := WS.SAVES_DIR.path_join(NOM).path_join("world.json")
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(chemin))
+	if d is Dictionary:
+		(d as Dictionary).erase("body_offered")
+		var f := FileAccess.open(chemin, FileAccess.WRITE)
+		f.store_string(JSON.stringify(d))
+
+
+## Le profil et le monde de l'outil, et eux seuls.
+func _effacer() -> void:
+	var session: Node = root.get_node("Session")
+	for base: String in [session.PROFILE_FILE, session.PLAYER_TOKEN_FILE]:
+		var p := ProjectSettings.globalize_path(session._profile_path(base))
+		if p.contains(NOM) and FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+	_vider(ProjectSettings.globalize_path(WS.SAVES_DIR.path_join(NOM)))
+
+
+func _vider(d: String) -> void:
+	if not d.contains(NOM) or not DirAccess.dir_exists_absolute(d):
+		return
+	for f in DirAccess.get_files_at(d):
+		DirAccess.remove_absolute(d.path_join(f))
+	for s in DirAccess.get_directories_at(d):
+		_vider(d.path_join(s))
+	DirAccess.remove_absolute(d)

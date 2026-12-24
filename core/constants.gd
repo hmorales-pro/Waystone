@@ -543,15 +543,13 @@ const DAWN_CARD_FADE_IN := 0.8
 const DAWN_CARD_HOLD := 2.5
 const DAWN_CARD_FADE_OUT := 1.2
 ## Taille du texte de la carte de l'aube (« Jour 4 ») et de sa ligne du dessous.
-const DAWN_CARD_FONT_SIZE := 34
-const DAWN_CARD_SUBTITLE_FONT_SIZE := 18
+const DAWN_CARD_FONT_SIZE := 46
+const DAWN_CARD_SUBTITLE_FONT_SIZE := 20
 ## Hauteur de la carte de l'aube (fraction de la hauteur de l'écran, depuis
 ## le haut) : au tiers supérieur.
 const DAWN_CARD_TOP := 0.22
-## Ligne « Jour N · moment » : taille du texte, opacité du blanc, taille de
-## l'icône dessinée (soleil ou lune sur un petit arc), écart icône-texte.
-const DAY_LINE_FONT_SIZE := 15
-const DAY_LINE_ALPHA := 0.85
+## Ligne « Jour N · moment » : taille de l'icône dessinée (soleil ou lune sur un
+## petit arc), écart icône-texte.
 const DAY_ICON_SIZE := Vector2(30, 18)
 const DAY_ICON_GAP := 6
 
@@ -652,20 +650,12 @@ const JOURNAL_NOTIFY_MAX_NAMES := 3
 ## (request_journal) : au plus une réponse par JOURNAL_REQUEST_INTERVAL (s) et
 ## par joueur ; le reste du temps, les entrées arrivent une à une.
 const JOURNAL_REQUEST_INTERVAL := 1.0
-## Le carnet à l'écran : encre brun-noir du texte, gris « au crayon » des
-## pages encore vides (toujours en italique et précédées de « …… » : jamais
-## d'information par la couleur seule), encre des tampons d'étape. Le papier
-## est l'écru de la palette du Passeur (AVATAR_PALETTE « waystone:ecru »).
-const JOURNAL_INK_COLOR := Color("2c2a26")
-const JOURNAL_PENCIL_COLOR := Color("8a8378")
-const JOURNAL_STAMP_COLOR := Color("8c3b2f")
-const JOURNAL_PAPER_KEY := "waystone:ecru"
 ## Le carnet occupe JOURNAL_HEIGHT_FRACTION de la hauteur de l'écran et au
 ## plus JOURNAL_MAX_WIDTH px de large (rubans des onglets en plus) ; texte
 ## courant de JOURNAL_BODY_FONT_SIZE px (16 au moins : lisible en 1280 × 720).
 const JOURNAL_HEIGHT_FRACTION := 0.9
 const JOURNAL_MAX_WIDTH := 1040.0
-const JOURNAL_BODY_FONT_SIZE := 17
+const JOURNAL_BODY_FONT_SIZE := 19
 ## Textes à touches (« {interact} : … ») gardés remplis par KeyLabels.fill :
 ## au-delà, la mémoire est vidée (les textes du jeu sont bien moins nombreux).
 const KEY_LABELS_MAX_TEXTS := 256
@@ -679,10 +669,8 @@ const PISTE_EVENING_PHASE := 0.66
 const PISTE_DONE_FADE := 1.5
 const PISTE_STROKE_PART := 0.4
 const PISTE_FADE_IN := 0.4
-## Ligne de piste : taille du texte, opacité, couleur et épaisseur du trait.
-const PISTE_FONT_SIZE := 16
+## Ligne de piste : opacité, épaisseur du trait.
 const PISTE_ALPHA := 0.9
-const PISTE_INK_COLOR := Color("f2e6c8")
 const PISTE_INK_WIDTH := 2.0
 
 # --- Lumières des blocs (jalon 6) --------------------------------------------------
@@ -1015,8 +1003,8 @@ const FRAGMENT_CARD_STEP := 1.0
 const FRAGMENT_CARD_MIN_READ := 1.0
 const FRAGMENT_CARD_STILL_RADIUS := 0.25
 const FRAGMENT_CARD_STILL_TIME := 0.3
-const FRAGMENT_CARD_TITLE_SIZE := 26
-const FRAGMENT_CARD_TEXT_SIZE := 18
+const FRAGMENT_CARD_TITLE_SIZE := 28
+const FRAGMENT_CARD_TEXT_SIZE := 20
 const FRAGMENT_CARD_WIDTH := 620.0
 ## Haut de la carte de texte (fraction de la hauteur de l'écran).
 const FRAGMENT_CARD_TOP := 0.2
@@ -1625,11 +1613,11 @@ const REFUSED_DISCONNECT_DELAY := 0.5
 const JOIN_TIMEOUT := 15.0
 ## Durée d'affichage des messages « X a rejoint la partie » (s).
 const NOTIFICATION_DURATION := 5.0
-const NOTIFICATION_WIDTH := 420.0
+const NOTIFICATION_WIDTH := 390.0
 ## Marge de l'interface par rapport aux bords de l'écran (px).
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
-const HINT_BOTTOM_OFFSET := 150.0
+const HINT_BOTTOM_OFFSET := 172.0
 ## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
 ## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
 const HINT_THIRD_PERSON_TOP := 0.12
@@ -1641,7 +1629,7 @@ const HINT_THIRD_PERSON_TOP := 0.12
 ## répond à un clic sans effet y reste AIM_MESSAGE_SECONDS s.
 const LESSON_SUCCESSES := 3
 const AIM_HELP_BELOW_CROSSHAIR := 34.0
-const AIM_HELP_BELOW_HINT := 34.0
+const AIM_HELP_BELOW_HINT := 42.0
 const AIM_HELP_FADE := 0.15
 const AIM_MESSAGE_SECONDS := 3.0
 ## Au-delà de ce délai (s), une prise ou une pose demandée au serveur n'attend
@@ -2498,10 +2486,6 @@ const PHOTO_DIR := "user://photos"
 const PHOTO_FLASH_TIME := 0.3
 
 # --- Arrivée (client/arrival_veil.gd) ----------------------------------------------
-## Voile de l'arrivée : ses deux tons (haut, bas), l'encre du texte et du trait.
-const ARRIVAL_VEIL_TOP := Color("cfe3e2")
-const ARRIVAL_VEIL_BOTTOM := Color("f7e6c8")
-const ARRIVAL_VEIL_INK := Color("5b4632")
 ## Trait de progression : taille, et distance sous le milieu de l'écran (pixels).
 const ARRIVAL_BAR_SIZE := Vector2(220.0, 4.0)
 const ARRIVAL_BAR_DOWN := 34.0
@@ -2532,3 +2516,5 @@ const FINGERPRINT_GRID := 48
 ## le jeu exporté. Sur Mac : ~/Library/Application Support/Godot/app_userdata/Waystone/saves
 const SAVES_DIR := "user://saves"
 const DEFAULT_WORLD_NAME := "monde"
+## Mondes des outils et des tests : jamais proposés dans le menu.
+const TOOL_WORLD_PREFIX := "__"

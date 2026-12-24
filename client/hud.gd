@@ -23,26 +23,30 @@ const SLOT_SIZE := Vector2(64, 64)
 const HOTBAR_SEPARATION := 6.0
 const HOTBAR_TOP := 90.0
 const HOTBAR_BOTTOM := 16.0
-const SLOT_COLOR := Color(0, 0, 0, 0.45)
-const SLOT_SELECTED_COLOR := Color(1, 1, 1, 0.85)
 ## Pastille d'une case : carrée en mid-poly (motif du bloc), comme avant le
 ## jalon 7 en style blocs (couleur unie).
 const SLOT_SWATCH_SIZE := Vector2(34, 34)
 const SLOT_SWATCH_SIZE_BLOCKS := Vector2(32, 24)
 const SLOT_EMPTY_ALPHA := 0.3
-const SLOT_KEY_COLOR := Color(1, 1, 1, 0.6)
-const SLOT_FONT_SIZE := 13
+## Un message : largeur de son texte, au plus celle-ci (px, marges du papier en
+## plus), sur plusieurs lignes au-delà.
+const NOTICE_TEXT_WIDTH := WS.NOTIFICATION_WIDTH - WS.HUD_MARGIN - 24.0
+const NOTICE_GAP := 6
+const SLOT_KEY_AT := Vector2(7, 1)
+## Coup de pinceau sous « Pause » et sous le titre d'une carte de texte (px).
+const PAUSE_STROKE_WIDTH := 110.0
+const TEXT_CARD_STROKE_WIDTH := 130.0
 ## Annonce aux anciens (jalon 9) : carte de texte, une fois par session.
 const VETERAN_NOTICE_TITLE := "Pierres de chemin"
 const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. La carte ({toggle_map}) montre où chercher."
 
-@onready var crosshair: Label = $Crosshair
+@onready var crosshair: Control = $Crosshair
 @onready var loading: Label = $Loading
 ## Voile de l'arrivée (scenes/game.gd le suit et le lève).
 var veil: ArrivalVeil
 @onready var debug_label: Label = $Debug
 @onready var hotbar: HBoxContainer = $Hotbar
-@onready var pause_panel: Control = $Pause
+@onready var pause_panel: ColorRect = $Pause
 
 ## Aide devant une bête visée : son nom et la touche.
 const BEAST_TEND := "%s — %s : approcher la main"
@@ -58,7 +62,7 @@ var inventory: Inventory
 var sky: SkyController
 ## Bêtes affichées (jalon 10), pour leur compte dans le debug.
 var animal_field: AnimalField
-var _slots: Array[Dictionary] = [] # { panel, swatch, count }
+var _slots: Array[Dictionary] = [] # { panel, swatch, count, key }
 ## Nom du bloc choisi, affiché un moment au-dessus de la barre.
 var _slot_label: Label
 var _slot_label_time := 0.0
@@ -160,7 +164,7 @@ var waystones: Waystones:
 ## carte de l'aube : titre, texte ; depuis quand elle est là (ms) ; où le
 ## joueur s'est arrêté pour la lire (effacée au premier pas), `_text_settled`
 ## faux tant qu'il bouge (le repère le suit, depuis `_text_still_ms`).
-var _text_card: VBoxContainer
+var _text_card: PanelContainer
 var _text_title: Label
 var _text_body: Label
 var _text_tween: Tween
@@ -198,12 +202,13 @@ var _veteran_wait := 0.0
 
 
 func _ready() -> void:
+	# Un CanvasLayer ne transmet pas de thème : chaque écran posé ici le reçoit.
+	for c in get_children():
+		_give_theme(c)
+	child_entered_tree.connect(_give_theme)
 	debug_label.visible = false
 	crosshair.visible = false
 	loading.visible = true
-	loading.add_theme_color_override("font_color", WS.ARRIVAL_VEIL_INK)
-	loading.add_theme_color_override("font_outline_color", WS.ARRIVAL_VEIL_BOTTOM)
-	loading.add_theme_constant_override("outline_size", 6)
 	# Tout au fond : rien d'autre du HUD ne se montre pendant qu'il est là, sauf
 	# les messages et la pause, qui passent devant.
 	veil = ArrivalVeil.new()
@@ -212,6 +217,7 @@ func _ready() -> void:
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if ArrivalVeil.has_screen():
 		veil.raise()
+	pause_panel.color = UiStyle.DUSK
 	pause_panel.visible = false
 	hotbar.visible = false
 	%ResumeButton.pressed.connect(close_pause)
@@ -224,24 +230,20 @@ func _ready() -> void:
 	_notifications.offset_right = -WS.HUD_MARGIN
 	_notifications.offset_top = WS.HUD_MARGIN
 	_notifications.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notifications.add_theme_constant_override("separation", NOTICE_GAP)
 	add_child(_notifications)
-	_hint = Label.new()
+	_hint = UiStyle.label("", UiStyle.SLIP_LABEL)
 	_hint.name = "Hint"
 	place_hint(CameraRig.Mode.FIRST)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hint.add_theme_constant_override("outline_size", 6)
-	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint.visible = false
 	add_child(_hint)
-	_slot_label = Label.new()
+	_slot_label = UiStyle.label("", UiStyle.WORLD_LABEL)
 	_slot_label.name = "SlotLabel"
 	_slot_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_slot_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_slot_label.offset_top = -WS.HOTBAR_LABEL_BOTTOM_OFFSET
 	_slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_slot_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_slot_label.add_theme_constant_override("outline_size", 6)
-	_slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slot_label.visible = false
 	add_child(_slot_label)
 	_build_day_line()
@@ -250,11 +252,12 @@ func _ready() -> void:
 	_build_dawn_card()
 	_build_text_card()
 	_build_body_ui()
-	_rules_label = Label.new()
-	_rules_label.name = "RulesLine"
-	_rules_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_rules_label.modulate = Color(1, 1, 1, WS.DAY_LINE_ALPHA)
 	var pause_box := %ResumeButton.get_parent()
+	var stroke := UiStroke.create(PAUSE_STROKE_WIDTH)
+	pause_box.add_child(stroke)
+	pause_box.move_child(stroke, %ResumeButton.get_index())
+	_rules_label = UiStyle.label("", UiStyle.NOTE_LABEL)
+	_rules_label.name = "RulesLine"
 	pause_box.add_child(_rules_label)
 	pause_box.move_child(_rules_label, %ResumeButton.get_index())
 	var session := _session()
@@ -263,12 +266,27 @@ func _ready() -> void:
 	aim_help.name = "AimHelp"
 	add_child(aim_help)
 	pistes_shown = session == null or session.get_pistes_shown()
-	_pistes_button = Button.new()
-	_pistes_button.name = "PistesButton"
-	pause_box.add_child(_pistes_button)
-	pause_box.move_child(_pistes_button, %QuitButton.get_index())
-	_pistes_button.pressed.connect(func() -> void: set_pistes_shown(not pistes_shown, true))
+	# Reprendre d'abord ; ce qui s'ouvre, puis les réglages ; partir, à part.
+	var doors := _pause_group(pause_box)
+	_pause_button(doors, "JournalButton", "Carnet de route (%s)" % KeyLabels.of("toggle_journal"), func() -> void:
+		close_pause()
+		open_journal())
+	_pause_button(doors, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
+	_pause_button(doors, "PhotoButton", "Mode photo (%s)" % KeyLabels.of("photo_mode"), func() -> void:
+		close_pause()
+		player.camera_rig.enter_photo())
+	_pause_button(doors, "HomeButton", "Retourner à ma base (%s)" % KeyLabels.of("go_home"), func() -> void:
+		close_pause()
+		player.go_home())
+	var settings := _pause_group(pause_box)
+	_pistes_button = _pause_button(settings, "PistesButton", "", func() -> void: set_pistes_shown(not pistes_shown, true))
+	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
+		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
+		_refresh_arms_button())
 	_refresh_pistes_button()
+	var leaving := HSeparator.new()
+	pause_box.add_child(leaving)
+	pause_box.move_child(leaving, %QuitButton.get_index())
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -298,6 +316,10 @@ func _ready() -> void:
 	emote_wheel.chosen.connect(func(key: String) -> void:
 		if player != null:
 			player.emote(key))
+	# Le voile de l'évanouissement, puis la pause, passent devant ce qui se lit en
+	# jouant (jauges, aide sous le viseur, pistes), derrière les panneaux.
+	for front: Control in [_faint_screen, pause_panel]:
+		move_child(front, map_view.get_index() - 1)
 	# Les messages passent devant les panneaux : le sac, large, occupe le coin
 	# où ils s'affichent (refus d'une fabrication, nouvelle recette possible).
 	move_child(_notifications, get_child_count() - 1)
@@ -307,59 +329,57 @@ func _ready() -> void:
 		player.server.request_base_guest.rpc_id(WS.SERVER_PEER_ID, id, n, add))
 	base_panel.home_requested.connect(func(id: int) -> void:
 		player.server.request_set_home.rpc_id(WS.SERVER_PEER_ID, id))
-	var home_button := Button.new()
-	home_button.name = "HomeButton"
-	home_button.text = "Retourner à ma base (%s)" % KeyLabels.of("go_home")
-	%QuitButton.get_parent().add_child(home_button)
-	%QuitButton.get_parent().move_child(home_button, %QuitButton.get_index())
-	home_button.pressed.connect(func() -> void:
-		close_pause()
-		player.go_home())
-	var journal_button := Button.new()
-	journal_button.name = "JournalButton"
-	journal_button.text = "Carnet de route (%s)" % KeyLabels.of("toggle_journal")
-	%QuitButton.get_parent().add_child(journal_button)
-	%QuitButton.get_parent().move_child(journal_button, home_button.get_index())
-	journal_button.pressed.connect(func() -> void:
-		close_pause()
-		open_journal())
-	var photo_button := Button.new()
-	photo_button.name = "PhotoButton"
-	photo_button.text = "Mode photo (%s)" % KeyLabels.of("photo_mode")
-	%QuitButton.get_parent().add_child(photo_button)
-	%QuitButton.get_parent().move_child(photo_button, home_button.get_index())
-	photo_button.pressed.connect(func() -> void:
-		close_pause()
-		player.camera_rig.enter_photo())
-	var keys_button := Button.new()
-	keys_button.name = "KeysButton"
-	keys_button.text = "Touches (%s)" % KeyLabels.of("toggle_keys")
-	pause_box.add_child(keys_button)
-	pause_box.move_child(keys_button, %ResumeButton.get_index() + 1)
-	keys_button.pressed.connect(open_keys)
-	_arms_button = Button.new()
-	_arms_button.name = "ArmsButton"
-	pause_box.add_child(_arms_button)
-	pause_box.move_child(_arms_button, _pistes_button.get_index() + 1)
-	_arms_button.pressed.connect(func() -> void:
-		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
-		_refresh_arms_button())
+
+
+func _give_theme(c: Node) -> void:
+	if c is Control and (c as Control).theme == null:
+		(c as Control).theme = UiStyle.theme()
+
+
+## Deux colonnes de boutons dans la pause, avant « revenir au menu ».
+func _pause_group(pause_box: Node) -> GridContainer:
+	var line := HSeparator.new()
+	var grid := GridContainer.new()
+	grid.columns = 2
+	for gap in ["h_separation", "v_separation"]:
+		grid.add_theme_constant_override(gap, UiStyle.GAP)
+	for c: Control in [line, grid]:
+		pause_box.add_child(c)
+		pause_box.move_child(c, %QuitButton.get_index())
+	return grid
+
+
+func _pause_button(group: Container, button_name: String, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.name = button_name
+	button.text = text
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.pressed.connect(action)
+	group.add_child(button)
+	return button
 
 
 ## Affiche un message quelques secondes, puis il s'efface. Revient le
 ## message (son texte peut encore changer : voir journal_noted).
 func notify(text: String) -> Label:
 	print("[HUD] ", text)
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.custom_minimum_size.x = WS.NOTIFICATION_WIDTH - WS.HUD_MARGIN
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 6)
+	var label := UiStyle.label(text, UiStyle.SLIP_LABEL)
+	label.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_notifications.add_child(label)
-	_start_fade(label)
+	_set_notice(label, text)
 	return label
+
+
+## (Ré)écrit un message : le papier suit son texte, et le message reste à
+## l'écran aussi longtemps qu'un nouveau.
+func _set_notice(label: Label, text: String) -> void:
+	label.text = text
+	var paper := label.get_theme_stylebox("normal").get_minimum_size().x
+	var wide := label.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		label.get_theme_font_size("font_size")).x > NOTICE_TEXT_WIDTH
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wide else TextServer.AUTOWRAP_OFF
+	label.custom_minimum_size.x = NOTICE_TEXT_WIDTH + paper if wide else 0.0
+	_start_fade(label)
 
 
 ## Le message reste WS.NOTIFICATION_DURATION secondes (à partir de
@@ -393,9 +413,8 @@ func journal_noted(category: String, key: String) -> void:
 	_carnet_last_ms = now
 	if grouped:
 		_carnet_names.append(entry_name)
-		_carnet_label.text = carnet_notice(_carnet_names)
+		_set_notice(_carnet_label, carnet_notice(_carnet_names))
 		print("[HUD] ", _carnet_label.text)
-		_start_fade(_carnet_label)
 	else:
 		_carnet_names = PackedStringArray([entry_name])
 		_carnet_label = notify(carnet_notice(_carnet_names))
@@ -464,10 +483,7 @@ static func carnet_notice(names: PackedStringArray) -> String:
 func _build_piste_line() -> void:
 	_piste_line = PisteLine.new()
 	_piste_line.name = "PisteLine"
-	_piste_line.add_theme_font_size_override("font_size", WS.PISTE_FONT_SIZE)
-	_piste_line.add_theme_color_override("font_outline_color", Color.BLACK)
-	_piste_line.add_theme_constant_override("outline_size", 6)
-	_piste_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_piste_line.theme_type_variation = UiStyle.WORLD_LABEL
 	_piste_line.visible = false
 	top_left.add_child(_piste_line)
 
@@ -561,16 +577,6 @@ func _finish_piste() -> void:
 		_piste = {})
 
 
-## Texte d'un HUD avec l'ombre (contour noir) des autres textes.
-static func _outlined_label(font_size: int) -> Label:
-	var label := Label.new()
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 6)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return label
-
-
 func _build_day_line() -> void:
 	top_left = VBoxContainer.new()
 	top_left.name = "TopLeft"
@@ -587,21 +593,18 @@ func _build_day_line() -> void:
 	_day_icon.name = "DayIcon"
 	_day_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(_day_icon)
-	_day_label = _outlined_label(WS.DAY_LINE_FONT_SIZE)
+	_day_label = UiStyle.label("", UiStyle.WORLD_LABEL)
 	_day_label.name = "DayLabel"
-	_day_label.add_theme_color_override("font_color", Color(1, 1, 1, WS.DAY_LINE_ALPHA))
 	line.add_child(_day_label)
 
 
 ## « [T] toutes les touches », sous la piste, tant que le joueur apprend.
 func _build_keys_line() -> void:
-	_keys_line = InputGlyph.row(["toggle_keys"], WS.PISTE_FONT_SIZE + 4.0)
+	_keys_line = InputGlyph.row(["toggle_keys"])
 	_keys_line.name = "KeysLine"
 	_keys_line.modulate.a = WS.PISTE_ALPHA
 	_keys_line.visible = false
-	var label := _outlined_label(WS.PISTE_FONT_SIZE)
-	label.text = "toutes les touches"
-	_keys_line.add_child(label)
+	_keys_line.add_child(UiStyle.label("toutes les touches", UiStyle.WORLD_LABEL))
 	top_left.add_child(_keys_line)
 
 
@@ -616,11 +619,10 @@ func _build_dawn_card() -> void:
 	_dawn_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dawn_card.visible = false
 	add_child(_dawn_card)
-	_dawn_title = _outlined_label(WS.DAWN_CARD_FONT_SIZE)
+	_dawn_title = UiStyle.label("", UiStyle.WORLD_TITLE, WS.DAWN_CARD_FONT_SIZE)
 	_dawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_dawn_card.add_child(_dawn_title)
-	_dawn_sub = _outlined_label(WS.DAWN_CARD_SUBTITLE_FONT_SIZE)
-	_dawn_sub.text = SkyController.DAWN_TEXT
+	_dawn_sub = UiStyle.label(SkyController.DAWN_TEXT, UiStyle.WORLD_LABEL, WS.DAWN_CARD_SUBTITLE_FONT_SIZE)
 	_dawn_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_dawn_card.add_child(_dawn_sub)
 
@@ -645,24 +647,26 @@ func show_dawn_card(day: int, subtitle: String = SkyController.DAWN_TEXT) -> voi
 
 
 func _build_text_card() -> void:
-	_text_card = VBoxContainer.new()
+	_text_card = PanelContainer.new()
 	_text_card.name = "TextCard"
 	_text_card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_text_card.anchor_top = WS.FRAGMENT_CARD_TOP
 	_text_card.anchor_bottom = WS.FRAGMENT_CARD_TOP
 	_text_card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_text_card.alignment = BoxContainer.ALIGNMENT_CENTER
 	_text_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_text_card.visible = false
 	add_child(_text_card)
-	_text_title = _outlined_label(WS.FRAGMENT_CARD_TITLE_SIZE)
-	_text_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_text_card.add_child(_text_title)
-	_text_body = _outlined_label(WS.FRAGMENT_CARD_TEXT_SIZE)
-	_text_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var page := VBoxContainer.new()
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_theme_constant_override("separation", UiStyle.GAP)
+	_text_card.add_child(page)
+	_text_title = UiStyle.label("", UiStyle.TITLE_LABEL, WS.FRAGMENT_CARD_TITLE_SIZE)
+	page.add_child(_text_title)
+	page.add_child(UiStroke.create(TEXT_CARD_STROKE_WIDTH, 4.0))
+	_text_body = UiStyle.label("", &"Label", WS.FRAGMENT_CARD_TEXT_SIZE)
 	_text_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text_body.custom_minimum_size.x = WS.FRAGMENT_CARD_WIDTH
-	_text_card.add_child(_text_body)
+	page.add_child(_text_body)
 
 
 ## Carte de texte : le titre, puis le texte ; apparaît, reste, s'efface
@@ -676,6 +680,7 @@ func show_text_card(title: String, text: String) -> void:
 	text_cards_shown += 1
 	_text_title.text = title
 	_text_body.text = text
+	_text_card.reset_size() # la feuille se refait à la taille du texte
 	if player != null and is_instance_valid(player):
 		_text_from = player.global_position
 	_text_since_ms = Time.get_ticks_msec()
@@ -989,6 +994,7 @@ func _on_panel_closed() -> void:
 
 func open_pause() -> void:
 	pause_panel.visible = true
+	%ResumeButton.grab_focus(true) # au clavier tout de suite ; le contour attend une touche
 	_refresh_arms_button()
 	player.set_mouse_captured(false)
 
@@ -1017,6 +1023,8 @@ func place_hint(mode: CameraRig.Mode) -> void:
 	if mode == CameraRig.Mode.FIRST:
 		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
+		# Sans hauteur à elle : l'étiquette n'a que celle de son texte.
+		_hint.offset_bottom = _hint.offset_top
 	else:
 		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 		_hint.anchor_top = WS.HINT_THIRD_PERSON_TOP
@@ -1059,6 +1067,7 @@ func _process(delta: float) -> void:
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
 	_hint.text = "" if reading else hint_text()
+	_hint.visible = not _hint.text.is_empty()
 	_update_aim_help(delta, waiting)
 	if _slot_label.visible:
 		_slot_label_time -= delta
@@ -1148,9 +1157,9 @@ func _build_body_ui() -> void:
 	_hurt_veil.stretch_mode = TextureRect.STRETCH_SCALE
 	_hurt_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var gradient := Gradient.new()
-	gradient.set_color(0, Color(0, 0, 0, 0))
-	gradient.set_color(1, Color(0, 0, 0, 1))
-	gradient.add_point(0.55, Color(0, 0, 0, 0))
+	gradient.set_color(0, Color(UiStyle.NIGHT, 0.0))
+	gradient.set_color(1, UiStyle.NIGHT)
+	gradient.add_point(0.55, Color(UiStyle.NIGHT, 0.0))
 	var tex := GradientTexture2D.new()
 	tex.gradient = gradient
 	tex.fill = GradientTexture2D.FILL_RADIAL
@@ -1169,7 +1178,7 @@ func _build_body_ui() -> void:
 	_gauge_box.add_child(body_gauges)
 	_faint_screen = ColorRect.new()
 	_faint_screen.name = "FaintScreen"
-	_faint_screen.color = Color.BLACK
+	_faint_screen.color = UiStyle.NIGHT
 	_faint_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_faint_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_faint_screen.visible = false
@@ -1181,10 +1190,10 @@ func _build_body_ui() -> void:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 12)
 	_faint_screen.add_child(box)
-	_faint_title = _outlined_label(WS.FRAGMENT_CARD_TITLE_SIZE)
+	_faint_title = UiStyle.label("", UiStyle.WORLD_TITLE)
 	_faint_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_faint_title)
-	_faint_body = _outlined_label(WS.FRAGMENT_CARD_TEXT_SIZE)
+	_faint_body = UiStyle.label("", UiStyle.WORLD_LABEL, WS.FRAGMENT_CARD_TEXT_SIZE)
 	_faint_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_faint_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_faint_body.custom_minimum_size.x = WS.FRAGMENT_CARD_WIDTH
@@ -1267,17 +1276,12 @@ func _build_hotbar() -> void:
 		var box := VBoxContainer.new()
 		box.alignment = BoxContainer.ALIGNMENT_CENTER
 		box.add_theme_constant_override("separation", 2)
-		var key := Label.new()
-		key.text = str(i + 1)
-		key.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
-		key.add_theme_color_override("font_color", SLOT_KEY_COLOR)
-		key.position = Vector2(4, 0)
+		var key := UiStyle.label(str(i + 1), UiStyle.SLOT_LABEL, UiStyle.TINY)
+		key.position = SLOT_KEY_AT
 		var swatch := BlockSwatch.create(Blocks.AIR, slot_swatch_size(VisualSettings.midpoly())) # le clic va à la case
 		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		var count := Label.new()
-		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var count := UiStyle.label("", UiStyle.SLOT_LABEL)
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		count.add_theme_font_size_override("font_size", SLOT_FONT_SIZE)
 		box.add_child(swatch)
 		box.add_child(count)
 		panel.add_child(box)
@@ -1287,7 +1291,7 @@ func _build_hotbar() -> void:
 		corner.add_child(key)
 		panel.add_child(corner)
 		hotbar.add_child(panel)
-		_slots.append({"panel": panel, "swatch": swatch, "count": count})
+		_slots.append({"panel": panel, "swatch": swatch, "count": count, "key": key})
 
 
 func _refresh_hotbar() -> void:
@@ -1306,13 +1310,11 @@ func _refresh_hotbar() -> void:
 			s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else SLOT_EMPTY_ALPHA
 			s["count"].text = "∞" if unlimited else str(n)
 		s["panel"].tooltip_text = "%d : %s" % [i + 1, slot_name(i)]
-		var style := StyleBoxFlat.new()
-		style.bg_color = SLOT_COLOR
-		style.set_corner_radius_all(6)
-		if i == player.interaction.selected_slot:
-			style.border_color = SLOT_SELECTED_COLOR
-			style.set_border_width_all(3)
-		s["panel"].add_theme_stylebox_override("panel", style)
+		var chosen := i == player.interaction.selected_slot
+		var bare := id == Blocks.AIR and not chosen
+		s["panel"].theme_type_variation = UiStyle.SLOT_CHOSEN if chosen else (UiStyle.SLOT_EMPTY if bare else UiStyle.SLOT)
+		# Case vide : son numéro est écrit sur le monde, pas sur du papier.
+		s["key"].theme_type_variation = UiStyle.WORLD_SMALL if bare else UiStyle.SLOT_LABEL
 
 
 ## Oublie les annonces passées et tient pour connues les recettes que
@@ -1358,9 +1360,8 @@ func _check_new_items() -> void:
 		var note: Dictionary = _item_notes.get(key, {})
 		if not note.is_empty() and is_instance_valid(note["label"]) and not note["label"].is_queued_for_deletion():
 			note["n"] += gained
-			note["label"].text = item_notice(key, note["n"])
+			_set_notice(note["label"], item_notice(key, note["n"]))
 			print("[HUD] ", note["label"].text)
-			_start_fade(note["label"])
 		else:
 			_item_notes[key] = {"label": notify(item_notice(key, gained)), "n": gained}
 	remember_current_items()
@@ -1374,9 +1375,8 @@ func notify_message(text: String) -> void:
 		var label: Variant = _item_notes[key]["label"]
 		if is_instance_valid(label) and not label.is_queued_for_deletion() and text.begins_with(label.text + ","):
 			_item_notes.erase(key) # l'objet suivant aura sa propre annonce
-			label.text = text
+			_set_notice(label, text)
 			print("[HUD] ", text)
-			_start_fade(label)
 			return
 	notify(text)
 

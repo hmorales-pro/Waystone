@@ -14,7 +14,12 @@ const MODULE_FILE := "res://addons/zylann.voxel/voxel.gdextension"
 ## dépend sont connues.
 const GAME_SCRIPT := "res://scenes/game.gd"
 const COMMAND := "tools/jouer.sh"
-const BACKGROUND := Color(0.16, 0.24, 0.3)
+## Papier et encre de l'interface, recopiés de UiStyle (aucune classe du projet
+## ici ; testé : les mêmes).
+const BACKGROUND := Color("f7eedc")
+const INK := Color("3b2a1d")
+const BUTTON := Color("eddfc4")
+const BUTTON_EDGE := Color("b98f5e")
 const TEXT_WIDTH := 760.0
 const TEXT_MARGIN := 16.0
 ## Au-dessus de toutes les couches du jeu.
@@ -78,11 +83,13 @@ func _screen(text: String) -> CanvasLayer:
 	var title := Label.new()
 	title.text = "Waystone ne peut pas démarrer"
 	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", INK)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 	var body := Label.new()
 	body.text = text
 	body.add_theme_font_size_override("font_size", 18)
+	body.add_theme_color_override("font_color", INK)
 	var fit := func() -> void:
 		body.custom_minimum_size.x = minf(TEXT_WIDTH, back.size.x - 2.0 * TEXT_MARGIN)
 	back.resized.connect(fit)
@@ -93,6 +100,16 @@ func _screen(text: String) -> CanvasLayer:
 	quit.text = "Quitter"
 	quit.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	quit.custom_minimum_size = Vector2(200, 44)
+	for state in ["normal", "hover", "pressed"]:
+		var face := StyleBoxFlat.new()
+		face.bg_color = BACKGROUND if state == "hover" else BUTTON
+		face.border_color = INK if state == "hover" else BUTTON_EDGE
+		face.set_border_width_all(1)
+		face.border_width_bottom = 1 if state == "pressed" else 3
+		face.set_corner_radius_all(10)
+		quit.add_theme_stylebox_override(state, face)
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		quit.add_theme_color_override(state, INK)
 	quit.pressed.connect(func() -> void: get_tree().quit(1))
 	box.add_child(quit)
 	# Le menu, derrière, ne doit pas prendre le clavier.

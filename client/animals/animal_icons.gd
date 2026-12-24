@@ -144,7 +144,7 @@ static func _paint(facets: Dictionary) -> Image:
 	var colors: PackedColorArray = facets["colors"]
 	# Fond transparent mais de la couleur du trait : le lissage ne noircit ni
 	# ne blanchit les bords.
-	var clear := Color(WS.JOURNAL_INK_COLOR, 0.0)
+	var clear := Color(UiStyle.INK, 0.0)
 	var pixels := PackedInt32Array()
 	pixels.resize(side * side)
 	pixels.fill(clear.to_abgr32())
@@ -160,7 +160,7 @@ static func _paint(facets: Dictionary) -> Image:
 			hi = hi.max(p)
 		var scale := side * (1.0 - 2.0 * MARGIN) / maxf(maxf(hi.x - lo.x, hi.y - lo.y), 0.001)
 		var center := (lo + hi) / 2.0
-		var ink := Color(WS.JOURNAL_INK_COLOR, 1.0).to_abgr32()
+		var ink := UiStyle.INK.to_abgr32()
 		for t in colors.size():
 			var corners: Array[Vector3] = []
 			for i in 3:

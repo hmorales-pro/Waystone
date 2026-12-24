@@ -21,12 +21,13 @@ var _tween: Tween
 
 func _init() -> void:
 	name = "ArrivalVeil"
+	theme = UiStyle.theme()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	stretch_mode = TextureRect.STRETCH_SCALE
 	var g := Gradient.new()
-	g.set_color(0, WS.ARRIVAL_VEIL_TOP)
-	g.set_color(1, WS.ARRIVAL_VEIL_BOTTOM)
+	g.set_color(0, UiStyle.SKY_TOP)
+	g.set_color(1, UiStyle.SKY_BOTTOM)
 	var t := GradientTexture2D.new()
 	t.gradient = g
 	t.fill_from = Vector2.ZERO
@@ -38,11 +39,6 @@ func _init() -> void:
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar.max_value = 1.0
 	_bar.step = 0.0
-	for part: Array in [["background", Color(WS.ARRIVAL_VEIL_INK, 0.18)], ["fill", Color(WS.ARRIVAL_VEIL_INK, 0.75)]]:
-		var box := StyleBoxFlat.new()
-		box.bg_color = part[1]
-		box.set_corner_radius_all(2)
-		_bar.add_theme_stylebox_override(part[0], box)
 	add_child(_bar)
 	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_bar.offset_left = -WS.ARRIVAL_BAR_SIZE.x / 2.0

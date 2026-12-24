@@ -11,26 +11,34 @@ extends Control
 
 const BASE_OWN_COLOR := Color("f2c14e")
 const BASE_GUEST_COLOR := Color("7bd389")
-const BASE_OTHER_COLOR := Color(1, 1, 1, 0.85)
+const BASE_OTHER_COLOR := UiStyle.CREAM
 const PLAYER_COLOR := Color("e63946")
 const OTHER_PLAYER_COLOR := Color("4cc9f0")
-const DEEP_WATER_COLOR := Color("0b2d5b")
-const BACKGROUND_COLOR := Color(0, 0, 0, 0.6)
+const DEEP_WATER_COLOR := Color("2c5d86")
+const SHALLOW_WATER_COLOR := Color("63b4bd")
 const MARKER_SIZE := 7.0
 ## Longueur de la flèche du joueur (fois MARKER_SIZE).
 const PLAYER_ARROW_SCALE := 1.6
 const ZONE_LINE_WIDTH := 2.0
-const LABEL_FONT_SIZE := 14
-## Légende des biomes, à droite de la carte, hors de l'image (px).
-const LEGEND_SWATCH := 12.0
-const LEGEND_LINE := 20.0
+const LABEL_FONT_SIZE := UiStyle.SMALL
+const LABEL_OUTLINE := 5
+## La feuille où la carte est posée : son bord autour de l'image, et la colonne
+## de droite (titre, touches, légende), absente d'un écran trop étroit (px).
+const SHEET_MARGIN := 14.0
+const SIDE_WIDTH := 306.0
+const SIDE_GAP := 8.0
+const SIDE_LINE := 24.0
+const TITLE_SIZE := 27
+const TITLE_STROKE := Vector2(130.0, 8.0)
+## Légende des biomes et des pierres, au bas de la colonne (px).
+const LEGEND_SWATCH := 14.0
+const LEGEND_LINE := 23.0
 const LEGEND_MARGIN := 10.0
-const LEGEND_TEXT_GAP := 6.0
-## Fond de la légende quand elle doit passer sur la carte (écran trop étroit).
-const LEGEND_BACKGROUND := Color(0, 0, 0, 0.7)
+const LEGEND_TEXT_GAP := 8.0
 ## Rayon des symboles des pierres dans la légende (part de LEGEND_SWATCH).
 const LEGEND_SYMBOL_SCALE := 0.45
-## Titre (touches selon le clavier, KeyLabels.fill).
+## Titre, puis les touches (selon le clavier, KeyLabels.fill) : une ligne pour
+## chaque partie dans la colonne.
 const TITLE := "Carte du monde — {toggle_map} ou {pause} pour fermer — {go_home} : retourner à sa base"
 ## Pierres de chemin : sortes de symboles (waystone_layer), encre, liseré
 ## clair qui les détache du relief, fond d'un losange vide ; zones floues ;
@@ -42,10 +50,10 @@ const LAYER_STONE := "stone"
 const LAYER_STONE_LIT := "stone_lit"
 const LAYER_MOTHER := "mother"
 const LAYER_MOTHER_LIT := "mother_lit"
-const STONE_INK := Color("15201f")
-const STONE_HALO := Color(1, 1, 1, 0.8)
-const STONE_HOLLOW := Color(1, 1, 1, 0.3)
-const ZONE_COLOR := Color("fdf6e3")
+const STONE_INK := UiStyle.INK
+const STONE_HALO := Color(UiStyle.CREAM, 0.85)
+const STONE_HOLLOW := Color(UiStyle.CREAM, 0.35)
+const ZONE_COLOR := UiStyle.CREAM
 ## Cercle autour de l'étoile de la Pierre-Mère (part de son rayon) : elle se
 ## dessine par-dessus le joueur et les pseudos (elle est près de l'arrivée,
 ## là où l'on est au début) et reste reconnaissable.
@@ -54,8 +62,6 @@ const MOTHER_RING_SCALE := 1.3
 ## liseré (lisible sur le relief), marge au bord de la carte.
 const TOOLTIP_GAP := 6.0
 const TOOLTIP_PADDING := Vector2(8.0, 5.0)
-const TOOLTIP_BACKGROUND := Color(0.04, 0.06, 0.07, 0.86)
-const TOOLTIP_BORDER := Color(1, 1, 1, 0.3)
 const TOOLTIP_MARGIN := 6.0
 ## Légende des pierres (symboles dessinés, pas de caractère Unicode).
 const LEGEND_STONES: Array[Dictionary] = [
@@ -71,8 +77,8 @@ const LEGEND_STONES: Array[Dictionary] = [
 ## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
 ## pointillé (sole et talon), cerclée de clair pour se détacher du relief.
 const FAINT_MARK_TEXT := "Là où tu as perdu connaissance"
-const FAINT_MARK_INK := Color("15201f")
-const FAINT_MARK_HALO := Color(1, 1, 1, 0.85)
+const FAINT_MARK_INK := UiStyle.INK
+const FAINT_MARK_HALO := UiStyle.CREAM
 const FAINT_MARK_SIZE := 12.0
 const FAINT_MARK_DASHES := 14
 ## Écart entre l'empreinte et son texte (px).
@@ -97,12 +103,18 @@ var pinned_hover := ""
 var _open_mouse := Vector2.INF
 
 var _texture: ImageTexture
-var _tooltip_style: StyleBoxFlat
+var _tooltip_style := UiStyle.slip(TOOLTIP_PADDING)
+var _sheet := UiStyle.sheet()
+var _stroke: UiStroke
 var _task_id := -1
 var _image: Image
 
 
 func _ready() -> void:
+	theme = UiStyle.theme()
+	_stroke = UiStroke.create(TITLE_STROKE.x)
+	_stroke.size = TITLE_STROKE
+	add_child(_stroke)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visibility_changed.connect(func() -> void:
@@ -144,8 +156,6 @@ func _exit_tree() -> void:
 static func build_image(shape: WorldShape) -> Image:
 	var n := WS.WORLD_SIZE / WS.MAP_SCALE
 	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
-	var water: Color = Blocks.get_def(Blocks.WATER)["color"]
-	water.a = 1.0
 	for z in n:
 		var west := shape.surface_height(0, z * WS.MAP_SCALE)
 		for x in n:
@@ -154,7 +164,7 @@ static func build_image(shape: WorldShape) -> Image:
 			var c: Color
 			if h < WS.SEA_LEVEL:
 				var depth := clampf(float(WS.SEA_LEVEL - h) / float(WS.SEA_LEVEL - WS.OCEAN_FLOOR), 0.0, 1.0)
-				c = water.lerp(DEEP_WATER_COLOR, depth)
+				c = SHALLOW_WATER_COLOR.lerp(DEEP_WATER_COLOR, sqrt(depth))
 			else:
 				c = land_color(col.y, col.z)
 				c = c.lightened(clampf((h - west) * WS.MAP_RELIEF_SHADING, 0.0, 0.5)) if h >= west \
@@ -263,10 +273,17 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
-## Rectangle (écran) où la carte est dessinée.
+## Rectangle (écran) où la carte est dessinée : elle laisse à sa droite la
+## colonne du titre et de la légende, l'ensemble au milieu de l'écran.
 func map_rect() -> Rect2:
 	var side := size.y * WS.MAP_SCREEN_FRACTION
-	return Rect2((size - Vector2(side, side)) / 2.0, Vector2(side, side))
+	var column := SIDE_WIDTH if has_column() else 0.0
+	return Rect2(Vector2((size.x - side - column) / 2.0, (size.y - side) / 2.0), Vector2(side, side))
+
+
+## Vrai si l'écran est assez large pour la colonne à droite de la carte.
+func has_column() -> bool:
+	return size.y * WS.MAP_SCREEN_FRACTION + SIDE_WIDTH + 2.0 * SHEET_MARGIN <= size.x
 
 
 ## Position d'un point du monde (x, z) sur l'écran.
@@ -276,14 +293,19 @@ func world_to_screen(x: float, z: float) -> Vector2:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	draw_rect(Rect2(Vector2.ZERO, size), UiStyle.DUSK)
 	var r := map_rect()
-	var font := get_theme_default_font()
+	var font := UiStyle.bold()
+	draw_style_box(_sheet, Rect2(r.position, r.size + Vector2(SIDE_WIDTH if has_column() else 0.0, 0.0)).grow(SHEET_MARGIN))
+	_draw_title(r)
 	if _texture == null:
-		draw_string(font, r.get_center(), "Carte en préparation…", HORIZONTAL_ALIGNMENT_CENTER, -1, LABEL_FONT_SIZE * 2)
+		draw_string(font, Vector2(r.position.x, r.get_center().y), "Carte en préparation…", HORIZONTAL_ALIGNMENT_CENTER, r.size.x,
+			UiStyle.HEADING, UiStyle.INK_SOFT)
 		return
 	draw_texture_rect(_texture, r, false)
-	_draw_label(font, r.position + Vector2(8, LABEL_FONT_SIZE + 6), KeyLabels.fill(TITLE), Color.WHITE)
+	draw_rect(r, UiStyle.WOOD, false, 1.0)
+	if not has_column():
+		_draw_slip(font, r.position + Vector2.ONE * LEGEND_MARGIN, KeyLabels.fill(TITLE))
 	var ws := _waystones()
 	_draw_legend(font, r, ws != null and ws.has_any())
 	if player == null or not is_instance_valid(player):
@@ -322,7 +344,7 @@ func _draw() -> void:
 		draw_faint_mark(self, at, FAINT_MARK_SIZE)
 		var text_size := font.get_string_size(FAINT_MARK_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
 		var box := faint_label_rect(at, text_size, _faint_obstacles(layer), r)
-		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT, Color.WHITE)
+		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT, UiStyle.CREAM)
 	# Nom de la pierre survolée, par-dessus tout le reste, sur un fond, gardé
 	# dans le cadre de la carte (retourné à gauche ou vers le haut au bord).
 	var hovered := hovered_entry(layer)
@@ -332,16 +354,10 @@ func _draw() -> void:
 		var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
 		var radius := WS.MAP_MOTHER_RADIUS if str(hovered["kind"]).begins_with(LAYER_MOTHER) else WS.MAP_STONE_RADIUS
 		var box := tooltip_rect(at, radius, text_size, r)
-		if _tooltip_style == null:
-			_tooltip_style = StyleBoxFlat.new()
-			_tooltip_style.bg_color = TOOLTIP_BACKGROUND
-			_tooltip_style.border_color = TOOLTIP_BORDER
-			_tooltip_style.set_border_width_all(1)
-			_tooltip_style.set_corner_radius_all(4)
 		draw_style_box(_tooltip_style, box)
 		var baseline := box.position + Vector2(TOOLTIP_PADDING.x,
 			TOOLTIP_PADDING.y + font.get_ascent(LABEL_FONT_SIZE))
-		draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Color.WHITE)
+		draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, UiStyle.INK)
 
 
 ## Empreinte de pas en pointillé (sole et talon) centrée en `at`, de demi-
@@ -414,14 +430,14 @@ static func tooltip_rect(at: Vector2, radius: float, text_size: Vector2, frame: 
 
 
 ## Légende biome → ressource, puis les symboles des pierres (`stones`).
-## Elle se place dans la marge à droite de la carte pour ne cacher ni la
-## terre ni les repères ; si l'écran est trop étroit, elle passe en bas à
-## droite de la carte, sur un fond opaque.
+## Elle se place au bas de la colonne de droite pour ne cacher ni la terre ni
+## les repères ; si l'écran est trop étroit, elle passe en bas à droite de la
+## carte, sur son papier.
 func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 	var entries := legend_entries(stones)
 	var box := legend_rect(font, r, entries)
 	if box.intersects(r):
-		draw_rect(box, LEGEND_BACKGROUND)
+		draw_style_box(_tooltip_style, box)
 	var y := box.position.y + LEGEND_MARGIN + LEGEND_SWATCH
 	for e in entries:
 		var at := Vector2(box.position.x + LEGEND_MARGIN, y)
@@ -431,11 +447,15 @@ func _draw_legend(font: Font, r: Rect2, stones := false) -> void:
 			var symbol_scale := LEGEND_SYMBOL_SCALE
 			if str(e["symbol"]).begins_with(LAYER_MOTHER):
 				symbol_scale /= MOTHER_RING_SCALE
+			# Les cercles, clairs, se lisent comme sur la carte : sur le vert.
+			if e["symbol"] in [LAYER_ZONE, LAYER_VEIN_ZONE]:
+				draw_style_box(UiStyle.box(Biomes.get_map_color(Biomes.FOREST), 4), sw.grow(1.0))
 			_draw_symbol(e["symbol"], sw.get_center(), LEGEND_SWATCH * symbol_scale)
 		elif e.has("color"):
 			draw_rect(sw, e["color"])
-			draw_rect(sw, Color.BLACK, false, 1.0)
-		_draw_label(font, at + Vector2(LEGEND_SWATCH + LEGEND_TEXT_GAP, 0), e["text"], Color.WHITE)
+			draw_rect(sw, UiStyle.INK, false, 1.0)
+		draw_string(font, at + Vector2(LEGEND_SWATCH + LEGEND_TEXT_GAP, 0), e["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE,
+			UiStyle.INK)
 		y += LEGEND_LINE
 
 
@@ -517,14 +537,38 @@ func legend_rect(font: Font, r: Rect2, entries: Array[Dictionary]) -> Rect2:
 		text_w = maxf(text_w, font.get_string_size(e["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE).x)
 	var w := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_TEXT_GAP + text_w
 	var h := LEGEND_MARGIN * 2.0 + LEGEND_SWATCH + LEGEND_LINE * (entries.size() - 1)
-	var x := r.end.x + LEGEND_MARGIN
-	if x + w > size.x:
-		x = r.end.x - w
+	var x := r.end.x + SIDE_GAP if has_column() else r.end.x - w
 	return Rect2(x, r.end.y - h, w, h)
 
 
+## En haut de la colonne : le titre et son coup de pinceau, puis une ligne par
+## touche.
+func _draw_title(r: Rect2) -> void:
+	_stroke.visible = has_column()
+	if not has_column():
+		return
+	var lines := KeyLabels.fill(TITLE).split(" — ")
+	var title := UiStyle.title_font()
+	var at := Vector2(r.end.x + SIDE_GAP + LEGEND_MARGIN, r.position.y + title.get_ascent(TITLE_SIZE))
+	draw_string(title, at, lines[0], HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE, UiStyle.INK)
+	_stroke.position = at + Vector2(0.0, title.get_descent(TITLE_SIZE))
+	at.y += title.get_descent(TITLE_SIZE) + TITLE_STROKE.y
+	for i in range(1, lines.size()):
+		at.y += SIDE_LINE
+		draw_string(UiStyle.font(), at, lines[i].left(1).to_upper() + lines[i].substr(1), HORIZONTAL_ALIGNMENT_LEFT, -1,
+			LABEL_FONT_SIZE, UiStyle.INK_SOFT)
+
+
+## Un texte sur son papier, coin haut gauche en `at`.
+func _draw_slip(font: Font, at: Vector2, text: String) -> void:
+	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
+	draw_style_box(_tooltip_style, Rect2(at, text_size + TOOLTIP_PADDING * 2.0))
+	draw_string(font, at + TOOLTIP_PADDING + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		LABEL_FONT_SIZE, UiStyle.INK)
+
+
 func _draw_label(font: Font, at: Vector2, text: String, color: Color) -> void:
-	draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, 4, Color.BLACK)
+	draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, LABEL_OUTLINE, UiStyle.OUTLINE)
 	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, color)
 
 
@@ -535,4 +579,4 @@ func _draw_player_arrow(at: Vector2, yaw: float) -> void:
 	var s := MARKER_SIZE * PLAYER_ARROW_SCALE
 	var pts := PackedVector2Array([at + fwd * s, at - fwd * s * 0.6 + side * s * 0.7, at - fwd * s * 0.6 - side * s * 0.7])
 	draw_colored_polygon(pts, PLAYER_COLOR)
-	draw_polyline(pts + PackedVector2Array([pts[0]]), Color.BLACK, 1.5)
+	draw_polyline(pts + PackedVector2Array([pts[0]]), UiStyle.OUTLINE, 2.0, true)

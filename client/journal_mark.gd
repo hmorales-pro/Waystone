@@ -57,25 +57,25 @@ func _draw() -> void:
 		Kind.COLOR_SQUARE:
 			var inner := r.grow(-side * 0.12)
 			draw_rect(inner, color)
-			draw_rect(inner, WS.JOURNAL_INK_COLOR, false, LINE_WIDTH)
+			draw_rect(inner, UiStyle.INK, false, LINE_WIDTH)
 		Kind.PENCIL_SQUARE:
-			_dashed_rect(r.grow(-side * 0.14), WS.JOURNAL_PENCIL_COLOR)
+			_dashed_rect(r.grow(-side * 0.14), UiStyle.INK_SOFT)
 		Kind.STAMP:
 			_stamp(r.get_center(), side / 2.0 - LINE_WIDTH)
 		Kind.STAMP_EMPTY:
-			_dashed_circle(r.get_center(), side / 2.0 - LINE_WIDTH, WS.JOURNAL_PENCIL_COLOR)
+			_dashed_circle(r.get_center(), side / 2.0 - LINE_WIDTH, UiStyle.INK_SOFT)
 		Kind.DIAMOND:
 			WaystoneMarks.draw_diamond(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, false,
-				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+				UiStyle.INK, color, LINE_WIDTH)
 		Kind.DIAMOND_LIT:
 			var h := side / 2.0 * STONE_LIT_SCALE
 			WaystoneMarks.draw_diamond(self, r.get_center() + Vector2(0.0, side / 2.0 - h - LINE_WIDTH), h, true,
-				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+				UiStyle.INK, color, LINE_WIDTH)
 		Kind.STAR, Kind.STAR_LIT:
 			WaystoneMarks.draw_star(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, kind == Kind.STAR_LIT,
-				WS.JOURNAL_INK_COLOR, color, LINE_WIDTH)
+				UiStyle.INK, color, LINE_WIDTH)
 		Kind.SPIRAL:
-			WaystoneMarks.draw_spiral(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, WS.JOURNAL_INK_COLOR,
+			WaystoneMarks.draw_spiral(self, r.get_center(), side / 2.0 * STONE_MARK_SCALE, UiStyle.INK,
 				LINE_WIDTH)
 
 

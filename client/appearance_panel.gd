@@ -40,25 +40,13 @@ const SCARF_HINT := "L'écharpe se voit peu sur ce manteau."
 ## Mise en page (px) : aperçu, pastille, épaisseur du contour du choix,
 ## largeur des noms de ligne et du choix courant, marges.
 const PREVIEW_SIZE := Vector2i(300, 400)
-const SWATCH := 22.0
-const SWATCH_BORDER_SELECTED := 3
+const SWATCH := 24.0
+const SWATCH_GAP := 7
 const ROW_NAME_WIDTH := 84.0
 const CHOICE_NAME_WIDTH := 132.0
-const MARGIN := 18
+const BODY_GAP := 22
 const SEPARATION := 10
-const TITLE_FONT_SIZE := 26
-## Couleurs de l'interface : voile sur le menu, contour d'une pastille
-## (choisie, survolée, autre), fond de l'aperçu, texte du conseil.
-const DIM := Color(0, 0, 0, 0.6)
-## Fond plein du panneau (le menu ne doit pas se lire au travers).
-const PANEL_COLOR := Color("1b2329")
-const PANEL_RADIUS := 10
-const BORDER_SELECTED := Color(1, 1, 1)
-const BORDER_HOVER := Color(1, 1, 1, 0.6)
-const BORDER := Color(0, 0, 0, 0.45)
-const PREVIEW_BG := Color("27343d")
-const GROUND_COLOR := Color("4b5a3f")
-const HINT_COLOR := Color("f0c674")
+const TITLE_STROKE_WIDTH := 150.0
 ## Aperçu : caméra (position, point visé), sol (rayon, épaisseur), lumière
 ## (angles, énergie) ; rotation lente (rad/s), glisser (rad par pixel).
 const CAMERA_AT := Vector3(0.0, 1.15, 3.1)
@@ -93,34 +81,24 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = UiStyle.theme()
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var dim := ColorRect.new()
-	dim.color = DIM
+	dim.color = UiStyle.DUSK
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_COLOR
-	style.set_corner_radius_all(PANEL_RADIUS)
-	panel.add_theme_stylebox_override("panel", style)
 	center.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, MARGIN)
-	panel.add_child(margin)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", SEPARATION)
-	margin.add_child(box)
-	var title := Label.new()
-	title.text = "Mon Passeur"
-	title.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
-	box.add_child(title)
+	panel.add_child(box)
+	box.add_child(UiStroke.title("Mon Passeur", TITLE_STROKE_WIDTH))
 	var body := HBoxContainer.new()
-	body.add_theme_constant_override("separation", MARGIN)
+	body.add_theme_constant_override("separation", BODY_GAP)
 	box.add_child(body)
 	body.add_child(_build_preview())
 	var rows := VBoxContainer.new()
@@ -129,9 +107,8 @@ func _ready() -> void:
 	body.add_child(rows)
 	for row: Array in ROWS:
 		rows.add_child(_build_row(row[0], row[1]))
-	_hint = Label.new()
+	_hint = UiStyle.label("", UiStyle.AWAY_LABEL)
 	_hint.name = "ScarfHint"
-	_hint.add_theme_color_override("font_color", HINT_COLOR)
 	rows.add_child(_hint)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
@@ -142,6 +119,9 @@ func _ready() -> void:
 		var button := Button.new()
 		button.name = b[0]
 		button.text = b[1]
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if b[0] == "ValidateButton":
+			button.theme_type_variation = UiStyle.PRIMARY_BUTTON
 		button.pressed.connect(b[2])
 		buttons.add_child(button)
 	_rng.randomize()
@@ -163,7 +143,7 @@ func _build_preview() -> Control:
 	container.add_child(_viewport)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = PREVIEW_BG
+	env.background_color = UiStyle.SKY_TOP
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color.WHITE
 	env.ambient_light_energy = AMBIENT_ENERGY
@@ -182,7 +162,7 @@ func _build_preview() -> Control:
 	disc.bottom_radius = GROUND_RADIUS
 	disc.height = GROUND_HEIGHT
 	var ground_mat := StandardMaterial3D.new()
-	ground_mat.albedo_color = GROUND_COLOR
+	ground_mat.albedo_color = UiStyle.MOSS
 	disc.material = ground_mat
 	ground.mesh = disc
 	ground.position.y = -GROUND_HEIGHT / 2.0
@@ -194,7 +174,12 @@ func _build_preview() -> Control:
 	_turntable = Node3D.new()
 	_turntable.name = "Plateau"
 	_viewport.add_child(_turntable)
-	return container
+	# Une vignette aux coins ronds, comme la feuille.
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.SKY_TOP, UiStyle.CARD_RADIUS))
+	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	frame.add_child(container)
+	return frame
 
 
 ## Une ligne : son nom, ses choix (mots ou pastilles, chacun nommé au
@@ -203,9 +188,8 @@ func _build_preview() -> Control:
 func _build_row(key: String, title: String) -> Control:
 	var row := HBoxContainer.new()
 	row.name = "Row_" + key
-	row.add_theme_constant_override("separation", 4)
-	var label := Label.new()
-	label.text = title
+	row.add_theme_constant_override("separation", 4 if key in WORD_ROWS else SWATCH_GAP)
+	var label := UiStyle.label(title, UiStyle.SOFT_LABEL)
 	label.custom_minimum_size.x = ROW_NAME_WIDTH
 	row.add_child(label)
 	var buttons := {}
@@ -214,6 +198,7 @@ func _build_row(key: String, title: String) -> Control:
 		b.name = choice.validate_node_name()
 		b.tooltip_text = Appearance.name_of(choice)
 		b.focus_mode = Control.FOCUS_NONE
+		b.theme_type_variation = UiStyle.CHOICE_BUTTON
 		if key in SHORT_ROWS:
 			b.text = str(WS.SOUVENIR_LABELS.get(choice, Appearance.name_of(choice)))
 			b.toggle_mode = true
@@ -222,6 +207,7 @@ func _build_row(key: String, title: String) -> Control:
 			b.toggle_mode = true
 		else:
 			b.custom_minimum_size = Vector2(SWATCH, SWATCH)
+			b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.pressed.connect(func() -> void: set_choice(key, choice))
 		row.add_child(b)
 		buttons[choice] = b
@@ -347,13 +333,7 @@ func _style_choice(key: String, choice: String, b: Button, selected: bool) -> vo
 	# Appearance.colors_of a les mêmes clés : skin, hair, coat, scarf, trousers.
 	var color: Color = Appearance.colors_of(_with(key, choice))[key]
 	for state: String in ["normal", "hover", "pressed", "focus"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = color
-		style.set_corner_radius_all(int(SWATCH / 2.0))
-		var border := SWATCH_BORDER_SELECTED if selected else (2 if state == "hover" else 1)
-		style.set_border_width_all(border)
-		style.border_color = BORDER_SELECTED if selected else (BORDER_HOVER if state == "hover" else BORDER)
-		b.add_theme_stylebox_override(state, style)
+		b.add_theme_stylebox_override(state, UiStyle.swatch(color, SWATCH, selected, state == "hover"))
 
 
 ## L'apparence en cours avec `choice` pour la clé `key` (couleur d'une pastille).

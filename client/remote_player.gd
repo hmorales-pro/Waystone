@@ -108,6 +108,7 @@ func _build(appearance: Dictionary) -> void:
 	_label.pixel_size = WS.REMOTE_LABEL_PIXEL_SIZE
 	_label.font_size = WS.REMOTE_LABEL_FONT_SIZE
 	_label.outline_size = WS.REMOTE_LABEL_FONT_SIZE / 4
+	UiStyle.world_sign(_label)
 	_label.position.y = WS.PLAYER_HEIGHT + WS.REMOTE_LABEL_OFFSET
 	add_child(_label)
 

@@ -8,6 +8,7 @@ extends Panel
 ##   cube peint comme le bloc posé ; couleur et bordure restent connues (tests).
 
 const BORDER_PX := 3
+const SWATCH_RADIUS := 5
 
 var block_id := Blocks.AIR
 var _fill := Color.TRANSPARENT
@@ -38,12 +39,7 @@ func set_block(id: int) -> void:
 	if _icon != null:
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	else:
-		var style := StyleBoxFlat.new()
-		style.bg_color = _fill
-		if _border.a > 0.0:
-			style.border_color = _border
-			style.set_border_width_all(BORDER_PX)
-		add_theme_stylebox_override("panel", style)
+		add_theme_stylebox_override("panel", UiStyle.box(_fill, SWATCH_RADIUS, _border, BORDER_PX if _border.a > 0.0 else 0))
 	queue_redraw()
 
 

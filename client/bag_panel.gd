@@ -10,7 +10,7 @@ extends CenterContainer
 ##   compte), puis « Outils » ; chaque section seulement si elle a quelque
 ##   chose.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
-##   « possédé/requis » (vert s'il y en a assez, sinon gris avec où le
+##   « possédé/requis » (gras s'il y en a assez, sinon pâle avec où le
 ##   trouver), le poste qui manque (« près d'un feu de camp »), et les boutons
 ##   ×1 et ×5. Celles des postes à portée passent en premier, le feu avant
 ##   l'établi. Le serveur fabrique (pas de prédiction ici).
@@ -31,31 +31,21 @@ const ITEM_SIZE := Vector2(104, 84)
 ## en style blocs (couleur unie).
 const SWATCH_SIZE := Vector2(36, 36)
 const SWATCH_SIZE_BLOCKS := Vector2(32, 24)
-const SLOT_TAG_COLOR := Color(1.0, 0.85, 0.45)
-const MARGIN := 16
+## Entre les deux colonnes, et de chaque côté de leur trait.
+const COLUMN_GAP := 14
 const SEPARATION := 8
-const ITEM_FONT_SIZE := 13
+const TITLE_STROKE_WIDTH := 64.0
+const ITEM_FONT_SIZE := 15
 ## Un nom trop long pour sa case s'écrit plus petit, jusque-là.
-const ITEM_FONT_SIZE_MIN := 10
-## Fond opaque : le monde (et les étiquettes des bases) ne doit pas gêner la
-## lecture.
-const PANEL_COLOR := Color(0.11, 0.12, 0.14)
-const PANEL_RADIUS := 8
+const ITEM_FONT_SIZE_MIN := 12
 ## Colonne Fabrication.
 const CRAFT_WIDTH := 480.0
-const TITLE_FONT_SIZE := 22
-const HEADER_FONT_SIZE := 17
-const RECIPE_FONT_SIZE := 14
-const INGREDIENT_FONT_SIZE := 13
 const RECIPE_SWATCH_SIZE := Vector2(30, 30)
 const RECIPE_SWATCH_SIZE_BLOCKS := Vector2(24, 24)
 const RECIPE_BUTTON_WIDTH := 46.0
-const RECIPE_PADDING := 6
-const RECIPE_SEPARATION := 4
-const RECIPE_COLOR := Color(0.16, 0.17, 0.2)
-const ENOUGH_COLOR := Color(0.56, 0.85, 0.56)
-const MISSING_COLOR := Color(0.6, 0.6, 0.62)
-const STATION_COLOR := Color(1.0, 0.72, 0.4)
+const RECIPE_SEPARATION := 5
+const ENOUGH_COLOR := UiStyle.MOSS_INK
+const MISSING_COLOR := UiStyle.INK_SOFT
 ## Sections des objets qui ne sont pas des blocs : cases plus basses (icône,
 ## nom, nombre), trois par ligne ; deux quand la nourriture a son bouton.
 const PROVISIONS_TITLE := "Provisions et trouvailles"
@@ -64,7 +54,6 @@ const PROVISION_COLUMNS := 3
 const PROVISION_COLUMNS_FOOD := 2
 const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
-const PROVISION_PADDING := 5
 ## Sous les provisions, dans un monde sans appétit.
 const NO_HUNGER_NOTE := "Dans ce monde, on n'a pas besoin de manger. Les bêtes, elles, aiment bien."
 ## Sous les outils : ils ne vont pas dans la barre, rien n'est à choisir.
@@ -121,6 +110,7 @@ var _hovered: Variant = null
 
 
 func _ready() -> void:
+	theme = UiStyle.theme()
 	# Centré dans l'espace au-dessus du nom du bloc et de la barre : choisir une
 	# case (1 à 9, clic sur la barre) doit rester visible, sac ouvert.
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -134,27 +124,22 @@ func _ready() -> void:
 	item_rect_changed.connect(_fit_grid)
 	get_viewport().size_changed.connect(_fit_grid)
 	_panel = PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_COLOR
-	style.set_corner_radius_all(PANEL_RADIUS)
-	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, MARGIN)
-	_panel.add_child(margin)
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", SEPARATION)
-	margin.add_child(_box)
-	var title := Label.new()
-	title.text = "Sac"
-	title.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
-	_box.add_child(title)
-	_target_label = Label.new()
+	_panel.add_child(_box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", UiStyle.PANEL_MARGIN)
+	_box.add_child(head)
+	head.add_child(UiStroke.title("Sac", TITLE_STROKE_WIDTH))
+	_target_label = UiStyle.label("", UiStyle.SOFT_LABEL)
 	_target_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_box.add_child(_target_label)
+	_target_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_target_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_target_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	head.add_child(_target_label)
 	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", MARGIN)
+	columns.add_theme_constant_override("separation", COLUMN_GAP)
 	_box.add_child(columns)
 	# Colonne Inventaire.
 	var left := VBoxContainer.new()
@@ -182,18 +167,12 @@ func _ready() -> void:
 	_empty_label.text = KeyLabels.fill("Ton sac est vide : vise un bloc, {break_block} pour le prendre.")
 	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	left.add_child(_empty_label)
-	_info = Label.new()
-	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	left.add_child(_info)
 	# Colonne Fabrication.
 	var right := VBoxContainer.new()
 	right.add_theme_constant_override("separation", SEPARATION)
 	right.custom_minimum_size.x = CRAFT_WIDTH
 	columns.add_child(right)
-	var craft_title := Label.new()
-	craft_title.text = "Fabrication"
-	craft_title.add_theme_font_size_override("font_size", HEADER_FONT_SIZE)
-	right.add_child(craft_title)
+	right.add_child(UiStyle.label("Fabrication", UiStyle.HEADING_LABEL))
 	_recipe_list = VBoxContainer.new()
 	_recipe_list.add_theme_constant_override("separation", RECIPE_SEPARATION)
 	_recipe_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -205,7 +184,12 @@ func _ready() -> void:
 	# grandit après coup, on recalcule alors la place.
 	_recipe_list.minimum_size_changed.connect(_fit_grid, CONNECT_DEFERRED)
 	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_theme_constant_override("separation", SEPARATION)
+	_info = UiStyle.label("", UiStyle.SOFT_LABEL)
+	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_info)
 	_clear_button = Button.new()
 	_clear_button.focus_mode = Control.FOCUS_NONE
 	_clear_button.pressed.connect(func() -> void: interaction.assign_to_selected(Blocks.AIR))
@@ -426,10 +410,7 @@ func _rebuild_grid() -> void:
 func _add_section(title: String, keys: Array[String], columns: int) -> void:
 	if keys.is_empty():
 		return
-	var label := Label.new()
-	label.text = title
-	label.add_theme_font_size_override("font_size", HEADER_FONT_SIZE)
-	_items_box.add_child(label)
+	_items_box.add_child(UiStyle.label(title, UiStyle.HEADING_LABEL))
 	var grid := GridContainer.new()
 	grid.columns = columns
 	grid.add_theme_constant_override("h_separation", SEPARATION)
@@ -441,7 +422,7 @@ func _add_section(title: String, keys: Array[String], columns: int) -> void:
 
 ## Note discrète sous une section.
 func _add_note(text: String) -> void:
-	var note := _small_label(text, MISSING_COLOR)
+	var note := UiStyle.label(text, UiStyle.NOTE_LABEL)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_items_box.add_child(note)
 
@@ -470,9 +451,13 @@ func _fit_grid() -> void:
 	# Place laissée par les marges (pas `size` : il ne descend pas sous la
 	# taille minimale du panneau).
 	var height := get_parent_area_size().y - offset_top + offset_bottom
-	var room := maxf(height - others, ITEM_SIZE.y)
-	_scroll.custom_minimum_size.y = minf(_content.get_combined_minimum_size().y, room)
-	_recipe_scroll.custom_minimum_size.y = minf(_recipe_list.get_combined_minimum_size().y, room)
+	# Chaque colonne a la même hauteur, dont elle retire ce qu'elle porte
+	# d'autre (le titre de la fabrication, le mot d'un sac vide).
+	var left := (_scroll.get_parent() as Control).get_combined_minimum_size().y
+	var right := (_recipe_scroll.get_parent() as Control).get_combined_minimum_size().y
+	var column := height - others + maxf(left, right)
+	_scroll.custom_minimum_size.y = minf(_content.get_combined_minimum_size().y, maxf(column - left, ITEM_SIZE.y))
+	_recipe_scroll.custom_minimum_size.y = minf(_recipe_list.get_combined_minimum_size().y, maxf(column - right, ITEM_SIZE.y))
 
 
 ## Rectangle du panneau à l'écran (pour les tests).
@@ -557,11 +542,7 @@ func _rebuild_recipes() -> void:
 func _make_recipe(r: Dictionary) -> PanelContainer:
 	var row := PanelContainer.new()
 	row.name = "Recipe_%s" % r["key"]
-	var style := StyleBoxFlat.new()
-	style.bg_color = RECIPE_COLOR
-	style.set_corner_radius_all(PANEL_RADIUS)
-	style.set_content_margin_all(RECIPE_PADDING)
-	row.add_theme_stylebox_override("panel", style)
+	row.theme_type_variation = UiStyle.ROW
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", SEPARATION)
 	row.add_child(line)
@@ -576,13 +557,10 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", SEPARATION)
 	text.add_child(head)
-	var title := Label.new()
-	title.text = "%s ×%d" % [Recipes.get_display_name(r), r["n"]]
-	title.add_theme_font_size_override("font_size", RECIPE_FONT_SIZE)
-	head.add_child(title)
+	head.add_child(UiStyle.label("%s ×%d" % [Recipes.get_display_name(r), r["n"]], UiStyle.SLOT_LABEL))
 	var station_ok := is_station_ok(r["station"])
 	if not station_ok:
-		var hint := _small_label(Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), STATION_COLOR)
+		var hint := UiStyle.label(Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), UiStyle.AWAY_LABEL)
 		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(hint)
 	var flow := HFlowContainer.new()
@@ -592,13 +570,14 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	for e: Variant in ingredients:
 		var have := inventory.count_of(e)
 		var need: int = ingredients[e]
-		var label := _small_label(ingredient_text(e, have, need), ENOUGH_COLOR if have >= need else MISSING_COLOR)
+		var label := UiStyle.label(ingredient_text(e, have, need), UiStyle.DONE_LABEL if have >= need else UiStyle.NOTE_LABEL)
 		label.name = "Ingredient_%s" % node_key(e)
 		flow.add_child(label)
 	for times: int in [1, WS.CRAFT_BATCH_BUTTON]:
 		var button := Button.new()
 		button.name = "Craft_%d" % times
 		button.text = "×%d" % times
+		button.theme_type_variation = UiStyle.SMALL_BUTTON
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size.x = RECIPE_BUTTON_WIDTH
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -611,14 +590,6 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 		button.pressed.connect(func() -> void: craft(key, times))
 		line.add_child(button)
 	return row
-
-
-func _small_label(text: String, color: Color) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", INGREDIENT_FONT_SIZE)
-	l.add_theme_color_override("font_color", color)
-	return l
 
 
 ## Ligne d'une recette (pour les tests et les captures), ou null.
@@ -649,7 +620,8 @@ func get_recipe_button(key: String, times: int) -> Button:
 	return null if row == null else row.find_child("Craft_%d" % times, true, false)
 
 
-## Couleur du texte d'un ingrédient affiché (vert : assez ; gris : il en manque).
+## Couleur du texte d'un ingrédient affiché (assez, ou il en manque ; le gras le
+## dit aussi).
 func get_ingredient_color(key: String, entry: Variant) -> Color:
 	var row := get_recipe_row(key)
 	if row == null:
@@ -662,12 +634,14 @@ func _make_item(id: int) -> Button:
 	var count := inventory.get_count(id)
 	var button := Button.new()
 	button.name = "Item_%s" % node_key(id)
+	button.theme_type_variation = UiStyle.TILE_BUTTON
 	button.custom_minimum_size = ITEM_SIZE
 	button.focus_mode = Control.FOCUS_NONE
 	button.tooltip_text = info_text(id, count)
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 0)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var swatch := BlockSwatch.create(id, swatch_size(VisualSettings.midpoly()))
 	swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -677,7 +651,7 @@ func _make_item(id: int) -> Button:
 	var in_bar := interaction.hotbar.slots.find(id)
 	var count_label := _item_label(str(count) if in_bar < 0 else "%d — case %d" % [count, in_bar + 1])
 	if in_bar >= 0:
-		count_label.add_theme_color_override("font_color", SLOT_TAG_COLOR)
+		count_label.theme_type_variation = UiStyle.DONE_LABEL
 	box.add_child(count_label)
 	button.add_child(box)
 	button.pressed.connect(func() -> void: click_item(id))
@@ -702,11 +676,7 @@ func _make_provision(key: String, columns: int) -> PanelContainer:
 		(grid_width(COLUMNS) - (columns - 1) * SEPARATION) / columns, PROVISION_HEIGHT)
 	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cell.tooltip_text = info_text(key, count)
-	var style := StyleBoxFlat.new()
-	style.bg_color = RECIPE_COLOR
-	style.set_corner_radius_all(PANEL_RADIUS)
-	style.set_content_margin_all(PROVISION_PADDING)
-	cell.add_theme_stylebox_override("panel", style)
+	cell.theme_type_variation = UiStyle.ROW
 	var line := HBoxContainer.new()
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(line)
@@ -733,7 +703,7 @@ func _make_provision(key: String, columns: int) -> PanelContainer:
 		button.text = EAT_TEXT
 		button.focus_mode = Control.FOCUS_NONE
 		button.mouse_filter = Control.MOUSE_FILTER_PASS # la case reste survolée
-		button.add_theme_font_size_override("font_size", ITEM_FONT_SIZE)
+		button.theme_type_variation = UiStyle.SMALL_BUTTON
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		button.tooltip_text = EAT_TOOLTIP_ONE if food == 1 else EAT_TOOLTIP % food
 		button.pressed.connect(func() -> void: eat(key))

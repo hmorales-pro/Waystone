@@ -10,7 +10,8 @@ signal guest_requested(base_id: int, nickname: String, add: bool)
 signal home_requested(base_id: int)
 signal closed
 
-const PANEL_WIDTH := 420.0
+const PANEL_WIDTH := 460.0
+const TITLE_STROKE_WIDTH := 110.0
 
 var base_id := 0
 var _box: VBoxContainer
@@ -20,17 +21,14 @@ var _shown := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = UiStyle.theme()
 	visible = false
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = PANEL_WIDTH
 	add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 16)
-	panel.add_child(margin)
 	_box = VBoxContainer.new()
-	_box.add_theme_constant_override("separation", 8)
-	margin.add_child(_box)
+	_box.add_theme_constant_override("separation", UiStyle.GAP)
+	panel.add_child(_box)
 
 
 ## Affiche (ou met à jour) la base. `is_owner` / `is_member` : droits du
@@ -45,10 +43,10 @@ func show_base(base: Dictionary, is_owner: bool, is_member: bool, is_home: bool)
 	for c in _box.get_children():
 		_box.remove_child(c)
 		c.queue_free() # pas free() : on peut être appelé depuis un de ses boutons
-	var title := Label.new()
-	title.text = str(base["name"])
-	title.add_theme_font_size_override("font_size", 22)
+	var title := UiStyle.label(str(base["name"]), UiStyle.TITLE_LABEL)
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_box.add_child(title)
+	_box.add_child(UiStroke.create(TITLE_STROKE_WIDTH))
 	_add_text("Propriétaire : %s" % base["owner_name"])
 	var guests: Array = base.get("guests", [])
 
@@ -87,6 +85,7 @@ func show_base(base: Dictionary, is_owner: bool, is_member: bool, is_home: bool)
 			_box.add_child(home)
 	var close := Button.new()
 	close.text = "Fermer (Échap)"
+	close.theme_type_variation = UiStyle.QUIET_BUTTON
 	close.pressed.connect(close_panel)
 	_box.add_child(close)
 

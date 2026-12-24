@@ -118,12 +118,9 @@ const COVER_BORDER := 10.0
 const PAGE_MARGIN_X := 28
 const PAGE_MARGIN_TOP := 18
 const PAGE_MARGIN_BOTTOM := 12
-const HEADER_HEIGHT := 34.0
+const HEADER_HEIGHT := 38.0
 const SPINE_SHADE_WIDTH := 30.0
 const SPINE_SHADE := 0.13
-const SHADOW_OFFSET := Vector2(6, 8)
-const SHADOW_COLOR := Color(0, 0, 0, 0.4)
-const BACKDROP_COLOR := Color(0, 0, 0, 0.35)
 const COVER_RADIUS := 8
 const RIBBON_WIDTH := 132.0
 const RIBBON_SELECTED_EXTRA := 16.0
@@ -131,6 +128,9 @@ const RIBBON_HEIGHT := 40.0
 const RIBBON_GAP := 8.0
 const RIBBON_TOP := 64.0
 const RIBBON_RADIUS := 6
+## Part du papier dans la couleur des rubans : des rubans de tissu, pas des
+## boutons vifs, où l'encre se lit partout.
+const RIBBON_FADED := 0.52
 const RIBBON_PADDING := 14
 const ROW_GAP := 2
 const ROW_PADDING := 4
@@ -148,17 +148,16 @@ const SELECTED_BORDER := 3
 const META_ALPHA := 0.75
 ## Contraste minimal (WCAG, texte court et gras d'un bouton : 3:1) entre le
 ## nom d'un ruban et sa couleur ; en pratique de 4,3:1 (rouille) à 7:1.
-const RIBBON_MIN_CONTRAST := 3.0
+const RIBBON_MIN_CONTRAST := UiStyle.TEXT_CONTRAST
 ## Tailles du texte (le corps : WS.JOURNAL_BODY_FONT_SIZE).
-const TITLE_FONT_SIZE := 24
-const HEADER_FONT_SIZE := 18
-const HEADING_FONT_SIZE := 19
-const SMALL_FONT_SIZE := 16
-const DETAIL_TITLE_FONT_SIZE := 26
-const RIBBON_FONT_SIZE := 17
-## Italique et gras simulés (police par défaut).
-const ITALIC_SLANT := 0.2
-const BOLD_EMBOLDEN := 0.7
+const TITLE_FONT_SIZE := UiStyle.TITLE
+## Le titre rapetisse jusque-là pour qu'un long pseudo y tienne en entier.
+const TITLE_FONT_SIZE_MIN := UiStyle.HEADING
+const HEADER_FONT_SIZE := UiStyle.TEXT
+const HEADING_FONT_SIZE := UiStyle.HEADING
+const SMALL_FONT_SIZE := UiStyle.SMALL
+const DETAIL_TITLE_FONT_SIZE := UiStyle.TITLE
+const RIBBON_FONT_SIZE := UiStyle.TEXT
 
 ## Copie du carnet (le serveur fait foi), découvertes du monde, « un second
 ## pseudo est venu ? », point d'arrivée, pseudo du joueur, heure du monde.
@@ -201,21 +200,15 @@ var _footer_left: Label
 var _footer_right: Label
 ## Bouton « Revoir l'aurore » du détail affiché (null sans).
 var _aurora_button: Button
-var _italic: FontVariation
-var _bold: FontVariation
+var _italic := UiStyle.italic()
+var _bold := UiStyle.bold()
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	theme = UiStyle.theme()
 	visible = false
-	var base := get_theme_default_font()
-	_italic = FontVariation.new()
-	_italic.base_font = base
-	_italic.variation_transform = Transform2D(Vector2(1.0, ITALIC_SLANT), Vector2(0.0, 1.0), Vector2.ZERO)
-	_bold = FontVariation.new()
-	_bold.base_font = base
-	_bold.variation_embolden = BOLD_EMBOLDEN
 	for i in TAB_NAMES.size():
 		var b := Button.new()
 		b.name = "Ribbon_%d" % i
@@ -223,7 +216,7 @@ func _ready() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", RIBBON_FONT_SIZE)
-		var text_color := ribbon_text_color(WS.AVATAR_PALETTE[TAB_COLOR_KEYS[i]])
+		var text_color := ribbon_text_color(ribbon_color(TAB_COLOR_KEYS[i]))
 		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			b.add_theme_color_override(state, text_color)
 		b.pressed.connect(func() -> void: select_tab(i))
@@ -231,11 +224,12 @@ func _ready() -> void:
 		_ribbons.append(b)
 	_left = _page_box("LeftPage")
 	_right = _page_box("RightPage")
-	_title_label = _label("", TITLE_FONT_SIZE, _ink(), _bold)
+	_title_label = _label("", TITLE_FONT_SIZE, _ink(), UiStyle.title_font())
 	_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title_label.custom_minimum_size.y = HEADER_HEIGHT
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_title_label.resized.connect(_fit_title)
 	_left.add_child(_title_label)
 	_left.add_child(_rule())
 	_tab_heading = _label("", HEADING_FONT_SIZE, _ink(META_ALPHA), _bold)
@@ -666,7 +660,7 @@ static func region_color(key: String) -> Color:
 		Journal.REGION_PEAKS:
 			return Blocks.get_def(Blocks.SNOW)["color"]
 	var b := region_biome(key)
-	return Biomes.get_map_color(b) if b >= 0 else WS.JOURNAL_PENCIL_COLOR
+	return Biomes.get_map_color(b) if b >= 0 else UiStyle.INK_SOFT
 
 
 ## Biome dont la contrée `key` porte le nom (« waystone:marsh »), -1 sinon.
@@ -878,6 +872,7 @@ func refresh(keep_selection := true) -> void:
 		keep = _id(_entries[selected]["cat"], _entries[selected]["key"])
 	var j := journal if journal != null else Journal.new()
 	_title_label.text = "Carnet de route de %s" % nickname
+	_fit_title()
 	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
 	_tab_heading.text = TAB_NAMES[tab].to_upper()
 	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
@@ -1045,7 +1040,7 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", PARAGRAPH_GAP)
 	head.add_child(_icon(cat, key, BEAST_DRAWING if cat == Journal.BETES else DETAIL_ICON))
-	var title := _label(entry_name(cat, key, waystones), DETAIL_TITLE_FONT_SIZE, _ink(), _bold)
+	var title := _label(entry_name(cat, key, waystones), DETAIL_TITLE_FONT_SIZE, _ink(), UiStyle.title_font())
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(title)
@@ -1124,19 +1119,13 @@ func _build_mother_end(j: Journal) -> void:
 	b.focus_mode = Control.FOCUS_NONE
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.add_theme_font_size_override("font_size", WS.JOURNAL_BODY_FONT_SIZE)
-	var color: Color = WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY]
+	var color := ribbon_color(MOTHER_LIT_COLOR_KEY)
 	var text_color := ribbon_text_color(color)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(state, text_color)
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
-		var st := StyleBoxFlat.new()
-		st.bg_color = color.lightened(0.08) if state.begins_with("hover") else color
-		st.set_corner_radius_all(RIBBON_RADIUS)
-		st.content_margin_left = RIBBON_PADDING
-		st.content_margin_right = RIBBON_PADDING
-		st.content_margin_top = ROW_PADDING
-		st.content_margin_bottom = ROW_PADDING
-		b.add_theme_stylebox_override(state, st)
+		b.add_theme_stylebox_override(state, UiStyle.box(color.lightened(0.08) if state.begins_with("hover") else color,
+			RIBBON_RADIUS, Color.TRANSPARENT, 0, Vector2(RIBBON_PADDING, ROW_PADDING)))
 	b.pressed.connect(func() -> void: aurora_requested.emit())
 	_detail.add_child(b)
 	_aurora_button = b
@@ -1376,7 +1365,7 @@ func _stamp_cell(j: Journal, key: String) -> Control:
 	var mark: JournalMark
 	if j.has(Journal.ETAPES, key):
 		var day := Journal.entry_day(j.entries[Journal.ETAPES][key])
-		mark = JournalMark.create(JournalMark.Kind.STAMP, STAMP_SIDE, WS.JOURNAL_STAMP_COLOR, day)
+		mark = JournalMark.create(JournalMark.Kind.STAMP, STAMP_SIDE, UiStyle.RUST_INK, day)
 		var stamp_name := CarnetContent.name_of(Journal.ETAPES, key)
 		if is_new(Journal.ETAPES, key):
 			stamp_name += "  " + NEW_MARK
@@ -1460,6 +1449,14 @@ func _place(page: Control, r: Rect2) -> void:
 	margin.size = r.size
 
 
+func _fit_title() -> void:
+	var font_size := TITLE_FONT_SIZE
+	while font_size > TITLE_FONT_SIZE_MIN and UiStyle.title_font().get_string_size(_title_label.text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > _title_label.size.x:
+		font_size -= 1
+	_title_label.add_theme_font_size_override("font_size", font_size)
+
+
 func _layout_ribbons() -> void:
 	for i in _ribbons.size():
 		var b := _ribbons[i]
@@ -1467,10 +1464,9 @@ func _layout_ribbons() -> void:
 		var w := RIBBON_WIDTH + (RIBBON_SELECTED_EXTRA if on else 0.0)
 		b.position = Vector2(_book.end.x - COVER_BORDER / 2.0, _book.position.y + RIBBON_TOP + i * (RIBBON_HEIGHT + RIBBON_GAP))
 		b.size = Vector2(w, RIBBON_HEIGHT)
-		var color: Color = WS.AVATAR_PALETTE[TAB_COLOR_KEYS[i]]
+		var color := ribbon_color(TAB_COLOR_KEYS[i])
 		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
-			var st := StyleBoxFlat.new()
-			st.bg_color = color.lightened(0.08) if state.begins_with("hover") else color
+			var st := UiStyle.box(color.lightened(0.08) if state.begins_with("hover") else color, 0)
 			st.corner_radius_top_right = RIBBON_RADIUS
 			st.corner_radius_bottom_right = RIBBON_RADIUS
 			st.content_margin_left = COVER_BORDER + RIBBON_PADDING
@@ -1484,15 +1480,11 @@ func _layout_ribbons() -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKDROP_COLOR)
+	draw_rect(Rect2(Vector2.ZERO, size), UiStyle.DUSK)
 	if _book.size.x <= 0.0:
 		return
 	var cover: Color = WS.AVATAR_PALETTE[COVER_COLOR_KEY]
-	var shadow := StyleBoxFlat.new()
-	shadow.bg_color = SHADOW_COLOR
-	shadow.set_corner_radius_all(COVER_RADIUS)
-	draw_style_box(shadow, Rect2(_book.position + SHADOW_OFFSET, _book.size))
-	var cover_box := StyleBoxFlat.new()
+	var cover_box := UiStyle.sheet()
 	cover_box.bg_color = cover
 	cover_box.set_corner_radius_all(COVER_RADIUS)
 	draw_style_box(cover_box, _book)
@@ -1578,12 +1570,8 @@ func _label(text: String, font_size: int, color: Color, font: Font = null) -> La
 
 
 func _row_style(on: bool) -> StyleBoxFlat:
-	var st := StyleBoxFlat.new()
-	st.bg_color = _ink(SELECTED_BG_ALPHA) if on else Color.TRANSPARENT
-	st.content_margin_left = ROW_PADDING + SELECTED_BORDER
-	st.content_margin_right = ROW_PADDING
-	st.content_margin_top = ROW_PADDING
-	st.content_margin_bottom = ROW_PADDING
+	var st := UiStyle.box(_ink(SELECTED_BG_ALPHA) if on else Color.TRANSPARENT, 0, Color.TRANSPARENT, 0, Vector2(ROW_PADDING, ROW_PADDING))
+	st.content_margin_left += SELECTED_BORDER
 	if on:
 		st.border_color = _ink()
 		st.border_width_left = SELECTED_BORDER
@@ -1604,6 +1592,11 @@ static func _id(cat: String, key: String) -> String:
 	return cat + "|" + key
 
 
+## Couleur d'un ruban : celle de la palette du Passeur, passée au soleil.
+static func ribbon_color(key: String) -> Color:
+	return (WS.AVATAR_PALETTE[key] as Color).lerp(UiStyle.PAPER_SHADE, RIBBON_FADED)
+
+
 ## Couleur du nom d'un ruban : l'encre sur un ruban clair, le papier sur un
 ## ruban foncé (celle des deux qui contraste le plus).
 static func ribbon_text_color(ribbon: Color) -> Color:
@@ -1614,23 +1607,16 @@ static func ribbon_text_color(ribbon: Color) -> Color:
 
 ## Rapport de contraste WCAG entre deux couleurs (1 à 21).
 static func contrast_ratio(a: Color, b: Color) -> float:
-	var la := _relative_luminance(a)
-	var lb := _relative_luminance(b)
-	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
-
-
-static func _relative_luminance(c: Color) -> float:
-	var l := c.srgb_to_linear()
-	return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+	return UiStyle.contrast(a, b)
 
 
 static func _paper() -> Color:
-	return WS.AVATAR_PALETTE[WS.JOURNAL_PAPER_KEY]
+	return UiStyle.PAPER
 
 
 static func _ink(alpha: float = 1.0) -> Color:
-	return Color(WS.JOURNAL_INK_COLOR, alpha)
+	return Color(UiStyle.INK, alpha)
 
 
 static func _pencil() -> Color:
-	return WS.JOURNAL_PENCIL_COLOR
+	return UiStyle.INK_SOFT

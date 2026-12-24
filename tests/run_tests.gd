@@ -353,6 +353,7 @@ func _run() -> void:
 	_test("carnet : content/waystone/carnet.json complet et en clés texte", _test_carnet_content)
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	_test("page des touches : toutes les actions, rien en dur, selon le monde ; dessins", _test_keys_page)
+	_test("interface : une seule source, lisible partout, polices libres", _test_ui_style)
 	_test("écran Retina : l'interface grandit avec la fenêtre, pas la vitesse du regard", _test_screen_scale)
 	_test("aide sous le viseur : apprise, gardée dans le profil, à revoir, profil illisible intact", _test_gesture_lessons)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
@@ -15602,10 +15603,10 @@ func _test_journal_texts() -> void:
 		"« tom » revenu en « Tom » : c'est soi")
 	# Rubans : le nom se lit sur sa couleur (encre sur un ruban clair).
 	for i in JournalPanel.TAB_COLOR_KEYS.size():
-		var ribbon: Color = WS.AVATAR_PALETTE[JournalPanel.TAB_COLOR_KEYS[i]]
+		var ribbon := JournalPanel.ribbon_color(JournalPanel.TAB_COLOR_KEYS[i])
 		var ratio := JournalPanel.contrast_ratio(JournalPanel.ribbon_text_color(ribbon), ribbon)
 		check(ratio >= JournalPanel.RIBBON_MIN_CONTRAST, "ruban « %s » lisible (contraste %.1f:1)" % [JournalPanel.TAB_NAMES[i], ratio])
-	check(JournalPanel.ribbon_text_color(WS.AVATAR_PALETTE["waystone:ocre"]) == Color(WS.JOURNAL_INK_COLOR, 1.0)
+	check(JournalPanel.ribbon_text_color(JournalPanel.ribbon_color("waystone:ocre")) == UiStyle.INK
 		and is_equal_approx(JournalPanel.contrast_ratio(Color.BLACK, Color.WHITE), 21.0), "ocre : à l'encre ; noir sur blanc 21:1")
 	# Journal daté : calculé, regroupé par jour, plus récent en haut ; entrées
 	# inconnues et jours absents ignorés.
@@ -20624,7 +20625,7 @@ func _test_map_image() -> void:
 	# La légende ne cache pas la carte quand l'écran a de la marge ; sinon elle
 	# passe dans le coin bas droit, sur un fond.
 	var view := MapView.new()
-	var font := ThemeDB.fallback_font
+	var font := UiStyle.bold()
 	view.size = Vector2(1280, 720)
 	var r := view.map_rect()
 	var box := view.legend_rect(font, r, legend)
@@ -21009,7 +21010,7 @@ func _test_map_waystones() -> void:
 	check(view.hovered_entry(at_mouse).is_empty(), "la souris n'a pas bougé depuis l'ouverture : aucun nom")
 	view._open_mouse = mouse + Vector2(5, 5)
 	check(view.hovered_entry(at_mouse).get("key") == WS.MOTHER_KEY, "la souris a bougé : la Mère survolée")
-	var font := ThemeDB.fallback_font
+	var font := UiStyle.bold()
 	var r := view.map_rect()
 	var box := view.legend_rect(font, r, MapView.legend_entries(true))
 	check(not box.intersects(r) and box.end.x <= view.size.x and box.position.y >= 0.0,
@@ -21493,6 +21494,94 @@ func _test_menu_keys() -> void:
 	check(not page.visible and "t" in field.text, "dans un champ, la lettre s'écrit (« %s »)" % field.text)
 	menu.free()
 	root.size = headless_size
+
+
+## L'interface n'a qu'une source (UiStyle) : le même thème pour tous les
+## écrans, aucune couleur ni boîte à soi, un texte toujours lisible, des
+## polices libres et légères.
+func _test_ui_style() -> void:
+	var need := UiStyle.TEXT_CONTRAST
+	var papers := {"papier": UiStyle.PAPER, "carte": UiStyle.PAPER_SHADE, "papier foncé": UiStyle.PAPER_DEEP, "champ": UiStyle.FIELD}
+	for paper: String in papers:
+		for ink: Color in [UiStyle.INK, UiStyle.INK_SOFT] + ([] if paper == "papier foncé" else [UiStyle.OCHRE_INK, UiStyle.MOSS_INK, UiStyle.RUST_INK]):
+			check(UiStyle.contrast(ink, papers[paper]) >= need, "encre %s sur %s : %.1f" % [ink.to_html(false), paper, UiStyle.contrast(ink, papers[paper])])
+	# Devant le monde : ciel, herbe, neige et nuit derrière un papier léger, ou
+	# derrière le cerne d'un texte crème.
+	var t := UiStyle.theme()
+	for behind: Color in [Color("b8d1eb"), Color("6f9a3f"), Color("ffffff"), Color("0a0f1c")]:
+		for on: StringName in [UiStyle.SLIP, UiStyle.SLOT, UiStyle.SLOT_CHOSEN]:
+			var seen := UiStyle.over((t.get_stylebox("panel", on) as StyleBoxFlat).bg_color, behind)
+			check(UiStyle.contrast(UiStyle.INK, seen) >= need, "%s devant %s : %.1f" % [on, behind.to_html(false), UiStyle.contrast(UiStyle.INK, seen)])
+		for kind: StringName in [UiStyle.WORLD_LABEL, UiStyle.WORLD_TITLE, UiStyle.WORLD_SMALL]:
+			var edge := UiStyle.over(t.get_color("font_outline_color", kind), behind)
+			check(UiStyle.contrast(t.get_color("font_color", kind), edge) >= need and t.get_constant("outline_size", kind) >= 4,
+				"%s cerné devant %s : %.1f" % [kind, behind.to_html(false), UiStyle.contrast(t.get_color("font_color", kind), edge)])
+	for sky: Color in [UiStyle.SKY_TOP, UiStyle.SKY_BOTTOM]:
+		check(UiStyle.contrast(t.get_color("font_color", UiStyle.VEIL_LABEL), sky) >= need, "voile de l'arrivée : l'encre se lit")
+	check(UiStyle.contrast(UiStyle.CREAM, UiStyle.NIGHT) >= need, "évanouissement : le texte se lit")
+	# Chaque bouton, dans chaque état ; et l'état change une forme, pas
+	# seulement une couleur.
+	for kind: StringName in [&"Button", UiStyle.PRIMARY_BUTTON, UiStyle.CHOICE_BUTTON, UiStyle.QUIET_BUTTON, UiStyle.SMALL_BUTTON]:
+		for state: String in ["normal", "hover", "pressed", "disabled"]:
+			var box: StyleBoxFlat = t.get_stylebox(state, kind)
+			var ink: Color = t.get_color("font_color" if state == "normal" else "font_%s_color" % state, kind)
+			var ratio := UiStyle.contrast(ink, UiStyle.over(box.bg_color, UiStyle.PAPER))
+			check(ratio >= need, "%s %s : %.1f" % [kind, state, ratio])
+		var focus: StyleBoxFlat = t.get_stylebox("focus", kind)
+		check(focus.border_width_left >= 2 and not focus.draw_center and UiStyle.contrast(focus.border_color, UiStyle.PAPER) >= 3.0,
+			"%s : contour du clavier visible" % kind)
+	var width := func(kind: StringName) -> int: return (t.get_stylebox("panel", kind) as StyleBoxFlat).border_width_left
+	check(width.call(UiStyle.CARD_CHOSEN) > width.call(UiStyle.CARD) and width.call(UiStyle.SLOT_CHOSEN) > width.call(UiStyle.SLOT)
+		and (t.get_stylebox("panel", UiStyle.SLOT_CHOSEN) as StyleBoxFlat).expand_margin_top > 0.0, "carte et case choisies : contour épais, case plus grande")
+	check(t.get_stylebox("pressed", UiStyle.CHOICE_BUTTON).border_width_left > t.get_stylebox("normal", UiStyle.CHOICE_BUTTON).border_width_left
+		and t.get_stylebox("pressed", "Button").border_width_bottom < t.get_stylebox("normal", "Button").border_width_bottom, "choix pris : contour épais ; bouton appuyé : enfoncé")
+	_test_ui_fonts()
+	_test_ui_sources()
+	# Avant le jeu : l'écran du contrôle et la fenêtre qui s'ouvre, sans UiStyle.
+	var check_colors: Dictionary = (load("res://core/startup_check.gd") as GDScript).get_script_constant_map()
+	check(check_colors["BACKGROUND"] == UiStyle.PAPER and check_colors["INK"] == UiStyle.INK and check_colors["BUTTON"] == UiStyle.PAPER_SHADE
+		and check_colors["BUTTON_EDGE"] == UiStyle.WOOD, "contrôle au démarrage : les couleurs de l'interface")
+	check((ProjectSettings.get_setting("application/boot_splash/bg_color") as Color).to_html() == UiStyle.SKY_BOTTOM.to_html(),
+		"la fenêtre s'ouvre sur le ciel du jeu")
+	for script: GDScript in [KeysPanel, BagPanel, JournalPanel, AppearancePanel, BasePanel, MapView, EmoteWheel, AimHelp, ArrivalVeil]:
+		var panel: Control = script.new()
+		root.add_child(panel)
+		check(panel.theme == t, "%s : le thème de l'interface, même seul" % script.get_global_name())
+		panel.free()
+
+
+func _test_ui_fonts() -> void:
+	var weight := 0
+	var files := DirAccess.get_files_at(UiStyle.FONT_DIR)
+	for f in files:
+		if f.ends_with(".woff2"):
+			weight += FileAccess.get_file_as_bytes(UiStyle.FONT_DIR + f).size()
+	check(weight > 0 and weight < 300_000, "polices : %d Ko" % [weight / 1000])
+	for licence in ["LICENCE_alegreya_sans.txt", "LICENCE_bellota.txt"]:
+		check(licence in files and FileAccess.get_file_as_string(UiStyle.FONT_DIR + licence).contains("SIL OPEN FONT LICENSE"), "%s : libre" % licence)
+	# Tous les accents du français (« Ÿ », de quelques noms de lieux, vient de la
+	# police de Godot, comme ce qui n'est pas une lettre : « ∞ »).
+	var letters := "àâäçéèêëîïôöùûüÿœæÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŒÆ«»’—–…·×°€0123456789"
+	for f: Font in [UiStyle.font(), UiStyle.bold(), UiStyle.italic(), UiStyle.title_font()]:
+		check(f is FontVariation, "police trouvée")
+		if f is FontVariation:
+			var base := (f as FontVariation).base_font
+			check(Array(letters.split("")).all(func(c: String) -> bool: return base.has_char(c.unicode_at(0))),
+				"%s : tous les accents du français" % base.get_font_name())
+			check(not f.fallbacks.is_empty() and f.has_char("Ÿ".unicode_at(0)) and f.has_char("∞".unicode_at(0)), "%s : le reste vient de Godot" % base.get_font_name())
+
+
+## Aucune couleur ni boîte écrite à la main dans un écran : elles sont toutes
+## dans UiStyle (ici, les noms des écrans ; les repères de la carte sont au monde).
+func _test_ui_sources() -> void:
+	var by_hand := RegEx.create_from_string("Color\\(\"|Color\\([0-9.]|Color\\.(WHITE|BLACK)|StyleBoxFlat\\.new|ThemeDB")
+	for file in ["hud", "bag_panel", "keys_panel", "base_panel", "aim_help", "input_glyph", "body_gauges", "journal_panel", "emote_wheel",
+			"arrival_veil", "day_icon", "piste_line", "ui_stroke"]:
+		var path := "res://client/%s.gd" % file
+		var found := by_hand.search(FileAccess.get_file_as_string(path))
+		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
+	for path in ["res://client/hud.tscn"]:
+		check(by_hand.search(FileAccess.get_file_as_string(path)) == null, "%s : ni couleur ni boîte à soi" % path)
 
 
 ## Cherche autour du joueur une case libre posée sur un bloc plein, et la vise

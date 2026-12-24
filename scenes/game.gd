@@ -466,6 +466,7 @@ func receive_base(data: Dictionary) -> void:
 		label.fixed_size = false
 		label.pixel_size = WS.BASE_LABEL_PIXEL_SIZE
 		label.outline_size = 12
+		UiStyle.world_sign(label)
 		label.no_depth_test = false
 		bases_root.add_child(label)
 		_base_labels[id] = label

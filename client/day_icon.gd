@@ -5,14 +5,10 @@ extends Control
 ## la lune (la nuit) posé sur l'arc selon l'avancée de la journée ou de la
 ## nuit (lever à gauche, coucher à droite).
 
-const ARC_COLOR := Color(1, 1, 1, 0.55)
-const OUTLINE_COLOR := Color(0, 0, 0, 0.55)
-const SUN_COLOR := Color("ffd36b")
-const MOON_COLOR := Color("dfe6ff")
 ## Épaisseur de l'arc, de son ombre ; rayon du soleil, de la lune ; part du
 ## rayon de la lune laissée à l'ombre (croissant).
-const ARC_WIDTH := 1.5
-const OUTLINE_WIDTH := 3.5
+const ARC_WIDTH := 1.8
+const OUTLINE_WIDTH := 4.5
 const SUN_RADIUS := 5.0
 const MOON_RADIUS := 5.0
 const MOON_INNER := 0.3
@@ -44,20 +40,20 @@ func _draw() -> void:
 	var radius := s.x * 0.5 - SUN_RADIUS
 	var center := Vector2(s.x * 0.5, s.y - 1.5)
 	# Horizon et course, avec une ombre comme les textes du HUD.
-	draw_line(Vector2(0.5, center.y), Vector2(s.x - 0.5, center.y), OUTLINE_COLOR, OUTLINE_WIDTH)
-	draw_arc(center, radius, PI, TAU, 24, OUTLINE_COLOR, OUTLINE_WIDTH, true)
-	draw_line(Vector2(0.5, center.y), Vector2(s.x - 0.5, center.y), ARC_COLOR, ARC_WIDTH)
-	draw_arc(center, radius, PI, TAU, 24, ARC_COLOR, ARC_WIDTH, true)
+	draw_line(Vector2(0.5, center.y), Vector2(s.x - 0.5, center.y), UiStyle.OUTLINE, OUTLINE_WIDTH)
+	draw_arc(center, radius, PI, TAU, 24, UiStyle.OUTLINE, OUTLINE_WIDTH, true)
+	draw_line(Vector2(0.5, center.y), Vector2(s.x - 0.5, center.y), UiStyle.CREAM, ARC_WIDTH)
+	draw_arc(center, radius, PI, TAU, 24, UiStyle.CREAM, ARC_WIDTH, true)
 	var a := arc_progress(time)
 	var angle := PI + float(a[0]) * PI
 	var at := center + Vector2(cos(angle), sin(angle)) * radius
 	if a[1]:
-		draw_circle(at, SUN_RADIUS + 1.0, OUTLINE_COLOR)
-		draw_circle(at, SUN_RADIUS, SUN_COLOR)
+		draw_circle(at, SUN_RADIUS + 1.5, UiStyle.OUTLINE)
+		draw_circle(at, SUN_RADIUS, UiStyle.SUN)
 	else:
 		var pts := _crescent(at, MOON_RADIUS)
-		draw_circle(at, MOON_RADIUS + 1.0, OUTLINE_COLOR)
-		draw_colored_polygon(pts, MOON_COLOR)
+		draw_circle(at, MOON_RADIUS + 1.5, UiStyle.OUTLINE)
+		draw_colored_polygon(pts, UiStyle.MOON)
 
 
 ## Croissant de lune éclairé à droite : demi-cercle extérieur, puis retour

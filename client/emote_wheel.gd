@@ -30,20 +30,17 @@ const LABEL_WIDTH := 130.0
 const ARC_POINTS := 20
 const GAP := 6.0
 const PART_INNER := INNER + 6.0
-## Couleurs : part, part choisie, part grisée (à la barre), centre, curseur.
-const COLOR_PART := Color(0.07, 0.09, 0.11, 0.78)
-const COLOR_SELECTED := Color(0.93, 0.74, 0.38, 0.92)
-const COLOR_OFF := Color(0.07, 0.09, 0.11, 0.45)
-const COLOR_CENTER := Color(0.07, 0.09, 0.11, 0.6)
-const COLOR_EDGE := Color(1, 1, 1, 0.22)
-const COLOR_CURSOR := Color(1, 1, 1, 0.85)
-const TEXT_ON := Color(1, 1, 1)
-const TEXT_SELECTED := Color(0.08, 0.06, 0.03)
-const TEXT_OFF := Color(1, 1, 1, 0.45)
+## La part choisie s'avance vers le joueur, une part grisée (à la barre) reste
+## en retrait (px sur le rayon) ; opacité du papier, épaisseurs des contours.
+const REACH := 10.0
+const OFF_REACH := -26.0
+const PAPER_ALPHA := 0.92
+const EDGE := 1.5
+const EDGE_SELECTED := 4.0
 const CURSOR_RADIUS := 5.0
-const FONT_SIZE := 17
-const HELP_FONT_SIZE := 15
-## Aide écrite sous la roue (touches selon le clavier : KeyLabels).
+## Aide écrite au-dessus de la roue (touches selon le clavier : KeyLabels), et
+## son écart.
+const HELP_GAP := 24.0
 const HELP_TEXT := "Relâcher {emote_menu} sur une émote · au centre : annuler · touches 1 à 5"
 
 var player: Player
@@ -57,23 +54,17 @@ var _help: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	theme = UiStyle.theme()
 	visible = false
 	for key: String in Emotes.keys():
-		var l := Label.new()
+		var l := UiStyle.label("", UiStyle.HEADING_LABEL, UiStyle.TEXT)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size = Vector2(LABEL_WIDTH, 0.0)
-		l.add_theme_font_size_override("font_size", FONT_SIZE)
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(l)
 		_labels.append(l)
-	_help = Label.new()
-	_help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_help.add_theme_font_size_override("font_size", HELP_FONT_SIZE)
-	_help.add_theme_color_override("font_outline_color", Color.BLACK)
-	_help.add_theme_constant_override("outline_size", 6)
-	_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_help = UiStyle.label("", UiStyle.SLIP_LABEL)
 	add_child(_help)
 	resized.connect(_layout)
 
@@ -168,10 +159,7 @@ func _refresh() -> void:
 		var l := _labels[i]
 		var key: String = keys[i]
 		l.text = "%d\n%s" % [i + 1, Emotes.name_of(key)]
-		var color := TEXT_SELECTED if i == selected else TEXT_ON
-		if is_off(key):
-			color = TEXT_OFF
-		l.add_theme_color_override("font_color", color)
+		l.theme_type_variation = UiStyle.NOTE_LABEL if is_off(key) else UiStyle.HEADING_LABEL
 	_help.text = KeyLabels.fill(HELP_TEXT)
 	_layout()
 	queue_redraw()
@@ -185,24 +173,25 @@ func _layout() -> void:
 		l.size = Vector2(LABEL_WIDTH, l.get_minimum_size().y)
 		var dir := Vector2(sin(step * i), -cos(step * i))
 		l.position = center + dir * RADIUS * LABEL_AT - l.size / 2.0
-	_help.size = Vector2(size.x, _help.get_minimum_size().y)
-	_help.position = Vector2(0.0, center.y + RADIUS + 14.0)
+	_help.size = _help.get_minimum_size()
+	# Au-dessus : en bas, il y a les jauges et la barre.
+	_help.position = Vector2(center.x - _help.size.x * 0.5, center.y - RADIUS - HELP_GAP - _help.size.y).floor()
 
 
 ## Contour de la part `index` sur `count` autour de `center` (pixels) : arc
 ## extérieur puis arc intérieur. Ses bords sont parallèles aux rayons qui la
 ## séparent de ses voisines, à GAP / 2 de chacun (séparateurs de largeur
 ## constante, centrés).
-static func part_polygon(index: int, count: int, center: Vector2) -> PackedVector2Array:
+static func part_polygon(index: int, count: int, center: Vector2, outer := RADIUS) -> PackedVector2Array:
 	var step := TAU / maxf(count, 1)
 	var points := PackedVector2Array()
-	for r: float in [RADIUS, PART_INNER]:
+	for r: float in [outer, PART_INNER]:
 		var margin := asin(clampf(GAP * 0.5 / r, 0.0, 1.0))
 		var from := step * (index - 0.5) + margin
 		var to := step * (index + 0.5) - margin
 		for k in ARC_POINTS + 1:
 			var u := float(k) / ARC_POINTS
-			var a := lerpf(from, to, u if r == RADIUS else 1.0 - u)
+			var a := lerpf(from, to, u if r == outer else 1.0 - u)
 			points.append(center + Vector2(sin(a), -cos(a)) * r)
 	return points
 
@@ -211,14 +200,13 @@ func _draw() -> void:
 	var center := size / 2.0
 	var keys := Emotes.keys()
 	for i in keys.size():
-		var points := part_polygon(i, keys.size(), center)
-		var color := COLOR_SELECTED if i == selected else COLOR_PART
-		if is_off(keys[i]) and i != selected:
-			color = COLOR_OFF
-		draw_colored_polygon(points, color)
+		var on := i == selected
+		var off := is_off(keys[i])
+		var points := part_polygon(i, keys.size(), center, RADIUS + (OFF_REACH if off else (REACH if on else 0.0)))
+		draw_colored_polygon(points, UiStyle.FIELD if on else Color(UiStyle.PAPER_SHADE if off else UiStyle.PAPER, PAPER_ALPHA))
 		var edge := points.duplicate()
 		edge.append(points[0])
-		draw_polyline(edge, COLOR_EDGE, 1.5, true)
-	draw_circle(center, INNER, COLOR_CENTER)
-	draw_arc(center, INNER, 0.0, TAU, 40, COLOR_EDGE, 1.5, true)
-	draw_circle(center + _cursor, CURSOR_RADIUS, COLOR_CURSOR)
+		draw_polyline(edge, UiStyle.OCHRE if on else Color(UiStyle.WOOD, 0.6), EDGE_SELECTED if on else EDGE, true)
+	draw_circle(center, INNER, Color(UiStyle.PAPER, PAPER_ALPHA))
+	draw_arc(center, INNER, 0.0, TAU, 40, Color(UiStyle.WOOD, 0.6), EDGE, true)
+	draw_circle(center + _cursor, CURSOR_RADIUS, UiStyle.INK)
