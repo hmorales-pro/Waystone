@@ -56,7 +56,12 @@ func receive_players_state(_states: Array) -> void:
 # --- Radeaux -------------------------------------------------------------------------
 
 @rpc("authority", "call_local", "reliable")
-func receive_raft_placed(_state: Array, _owner_name: String) -> void:
+func receive_vehicle_placed(_state: Array, _info: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_raft_block(_raft_id: int, _cell: Vector3i, _block_id: int, _revision: int) -> void:
 	pass
 
 

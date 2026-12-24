@@ -19,6 +19,9 @@ extends RefCounted
 const OFFSET := Vector3(-WS.RAFT_WIDTH / 2.0, 0.0, -WS.RAFT_LENGTH / 2.0)
 ## Points d'une case par côté (WS.RAFT_FOOTPRINT_STEP).
 const STEPS := roundi(1.0 / WS.RAFT_FOOTPRINT_STEP)
+## Refus dit à qui n'est pas de l'équipage (deux fois le nom du propriétaire), par
+## le serveur comme par l'écran de celui qui clique.
+const NOT_CREW := "tu peux monter sur celui de %s, mais seuls %s et les invités de ses bases y bâtissent"
 const SIDES: Array[Vector3i] = [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.UP, Vector3i.DOWN, Vector3i.BACK, Vector3i.FORWARD]
 
 ## Cases occupées : Vector3i -> id de bloc, tel que gardé (inconnus compris).
@@ -116,20 +119,13 @@ func _read_columns() -> void:
 			_tops[col] = tops
 	for col: Vector2i in ranks:
 		var bits: int = ranks[col]
-		var top := 0
-		while bits >> (top + 1) != 0:
-			top += 1
-		var low := 0
-		while bits & (1 << low) == 0:
-			low += 1
-		# Niveaux low à top + 1 : un masque plein, moins ce qui est sous le surplomb.
-		var need := (1 << (top + 2)) - (1 << low)
+		var need := _need_of(bits)
 		needs[col] = need
 		all_needs |= need
 		var a := Vector2(col) + Vector2(OFFSET.x, OFFSET.z)
 		lo = lo.min(a)
 		hi = hi.max(a + Vector2.ONE)
-		if low == 0:
+		if bits & 1 != 0:
 			deck_lo = deck_lo.min(a)
 			deck_hi = deck_hi.max(a + Vector2.ONE)
 		radius = maxf(radius, maxf(a.abs().x, absf(a.x + 1.0)) ** 2 + maxf(a.abs().y, absf(a.y + 1.0)) ** 2)
@@ -137,6 +133,28 @@ func _read_columns() -> void:
 	if not cells.is_empty():
 		hull = Rect2(lo, hi - lo)
 		deck = Rect2(deck_lo, deck_hi - deck_lo) if deck_hi.x > deck_lo.x else hull
+
+
+## Ce que demande une colonne dont les rangs occupés sont `bits` : les niveaux du
+## plus bas à celui au-dessus du plus haut, un masque plein moins ce qui est sous
+## le surplomb.
+static func _need_of(bits: int) -> int:
+	var top := 0
+	while bits >> (top + 1) != 0:
+		top += 1
+	var low := 0
+	while bits & (1 << low) == 0:
+		low += 1
+	return (1 << (top + 2)) - (1 << low)
+
+
+## Ce que demanderait la colonne de `cell` avec un bloc de plus dans cette case.
+func need_with(cell: Vector3i) -> int:
+	var bits := 1 << cell.y
+	for y in range(WS.RAFT_GRID_MIN.y, WS.RAFT_GRID_MAX.y + 1):
+		if cells.has(Vector3i(cell.x, y, cell.z)):
+			bits |= 1 << y
+	return _need_of(bits)
 
 
 func _read_grid() -> void:
@@ -156,7 +174,7 @@ func _read_grid() -> void:
 	var at := PackedVector2Array()
 	var asked := PackedInt32Array()
 	for p: Vector2i in keys:
-		at.append(_point(p))
+		at.append(point(p))
 		asked.append(all[p])
 	points = at
 	point_needs = asked
@@ -194,7 +212,7 @@ func _around(step: float, filled: bool) -> PackedVector2Array:
 
 
 ## Point (repère du radeau) numéro `p` de la grille au pas de WS.RAFT_FOOTPRINT_STEP.
-static func _point(p: Vector2i) -> Vector2:
+static func point(p: Vector2i) -> Vector2:
 	return Vector2(p) * WS.RAFT_FOOTPRINT_STEP + Vector2(OFFSET.x, OFFSET.z)
 
 
@@ -203,7 +221,7 @@ static func _by_need(from: Dictionary) -> Dictionary:
 	for p: Vector2i in from:
 		var need: int = from[p]
 		var at: PackedVector2Array = out.get(need, PackedVector2Array())
-		at.append(_point(p))
+		at.append(point(p))
 		out[need] = at
 	return out
 
@@ -284,6 +302,11 @@ func is_aboard(local: Vector3) -> bool:
 
 
 # --- Bâtir (règles de forme ; droits, inventaire et eau : le serveur) ------------------
+
+## Vrai si la case `cell`, vide, au ras de l'eau, touche le pont par un côté.
+func prolongs_deck(cell: Vector3i) -> bool:
+	return cell.y == 0 and not cells.has(cell) and SIDES.any(func(d: Vector3i) -> bool: return d.y == 0 and cells.has(cell + d))
+
 
 ## Pourquoi un bloc ne peut pas se poser en `cell`, "" s'il le peut. `helm_held` :
 ## quelqu'un tient la barre, sa place ne bouge pas.

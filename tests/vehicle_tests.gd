@@ -72,17 +72,17 @@ func _test_vehicle_save_unreadable() -> void:
 		server.players[5] = tom
 		var log: Object = t._give_stub_game(server)
 		var first := server.handle_summon_raft(5, water, 0.0)
-		var told := _messages(log)
-		var second := server.handle_summon_raft(5, water, 0.0)
-		t.check(first == "" and second == "" and server.vehicles.rafts.size() == 1, "on peut quand même appeler un radeau")
-		t.check(told.size() == 1 and "copie est gardée" in told[0] and _messages(log).is_empty(),
-			"on dit, une seule fois, qu'il ne sera pas gardé (%s)" % [told])
+		t.check(first == "" and server.vehicles.rafts.size() == 1, "on peut quand même appeler un radeau")
+		t.check(_messages(log).is_empty(), "rien à dire : vehicles.json, lui, le gardera")
 		t._drop_stub_game(server)
 		server.players.clear()
 		server.save_all()
 		t.check(FileAccess.get_file_as_string(_file(RAFTS)) == text, "rafts.json illisible : gardé à l'octet près")
 		t._stop_server_only()
 		t.check(FileAccess.get_file_as_string(_file(RAFTS)) == text, "et encore en quittant")
+		server = t._start_server_only()
+		t.check(server.vehicles.rafts.size() == 1 and server.vehicles.raft_of_owner(Nickname.key_of("Tom")) != null, "à la réouverture, son radeau est là")
+		t._stop_server_only()
 	# Absent : un monde neuf écrit ses radeaux, comme avant.
 	t._cleanup_test_world()
 	var fresh: GameServer = t._start_server_only()
@@ -839,7 +839,7 @@ func _test_raft_sail_aboard() -> void:
 		return
 	var r := _raft(vm, 7, house(), center + Vector3(20.0, 0, 0))
 	r.driver_peer = 4242
-	game.receive_raft_placed(r.state(), "Essai")
+	game.receive_vehicle_placed(r.state(), {"kind": VehicleSave.KIND_RAFT, "owner_name": "Essai"})
 	var raft: Raft = game.rafts[7]
 	raft.set_structure(BlockStructure.from_blocks(house()), 1)
 	var size := func() -> float:
@@ -850,6 +850,15 @@ func _test_raft_sail_aboard() -> void:
 		if not raft.is_drawn():
 			await t.physics_frame
 	t.check(raft.is_drawn() and size.call() > 9.0 and raft.structure.get_block_count() == raft.shape.cells.size(), "puis la maison est là (%.1f)" % size.call())
+	var drawings := {}
+	for i in 60: # un bloc changé à chaque image, plus vite que le dessin ne se calcule
+		raft.set_structure(BlockStructure.from_blocks(house()), 1)
+		await t.process_frame
+		drawings[raft._seen[0].get_instance_id()] = true
+	t.check(drawings.size() > 2, "en bâtissant sans s'arrêter, on voit ce qu'on bâtit (%d dessins)" % drawings.size())
+	for i in 120:
+		if not raft.is_drawn():
+			await t.physics_frame
 	r.max_speed = FAST
 	t.check(raft.find_children("*", "CollisionShape3D", true, false).size() <= 32, "grandes boîtes à bord")
 	# De quoi prendre sa vitesse, sans passager.

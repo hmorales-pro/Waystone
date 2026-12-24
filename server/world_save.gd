@@ -387,6 +387,21 @@ func store_rafts(data: Array) -> Error:
 	return _store_json(RAFTS_FILE, data, true)
 
 
+## Ce qui est bâti à bord des radeaux (jalon 11).
+const VEHICLES_FILE := "vehicles.json"
+
+
+## Contenu de vehicles.json (voir VehicleSave), ou null : absent, illisible, ou
+## d'un format plus récent (copie « .corrompu » gardée ; le distinguer par
+## has_file(VEHICLES_FILE)).
+func load_vehicles() -> Variant:
+	return _load_shaped(VEHICLES_FILE, VehicleSave.is_readable)
+
+
+func store_vehicles(data: Dictionary) -> Error:
+	return _store_json(VEHICLES_FILE, data, true)
+
+
 # --- Bases -------------------------------------------------------------------------
 
 ## Contenu de bases.json (voir BaseManager.load_save), ou null : absent, ou

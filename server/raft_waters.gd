@@ -52,6 +52,16 @@ func fits(shape: RaftShape, pos: Vector3, yaw: float, whole: bool) -> bool:
 	return true
 
 
+## Vrai si le monde laisse à la colonne `col` d'un radeau en `pos`, cap `yaw`, les
+## niveaux `need` : sous tous ses points (WS.RAFT_FOOTPRINT_STEP), bords compris.
+func column_fits(col: Vector2i, need: int, pos: Vector3, yaw: float) -> bool:
+	var at := PackedVector2Array()
+	for i in RaftShape.STEPS + 1:
+		for j in RaftShape.STEPS + 1:
+			at.append(RaftShape.point(col * RaftShape.STEPS + Vector2i(i, j)))
+	return need == 0 or _all_have(need, RaftShape.plan_at(pos + Vector3(1.0, 0.0, 1.0), yaw) * at)
+
+
 ## Vrai si toute colonne sous `points` (repère du radeau) est du large (OPEN).
 func all_open(points: PackedVector2Array, pos: Vector3, yaw: float) -> bool:
 	var at: PackedVector2Array = RaftShape.plan_at(pos + Vector3(1.0, 0.0, 1.0), yaw) * points

@@ -71,6 +71,9 @@ var start_error := ""
 var _bases_unreadable := false
 ## rafts.json existait mais n'a pas pu être lu : ni chargé, ni réécrit (start).
 var _rafts_unreadable := false
+## vehicles.json existait mais n'a pas pu être lu : on ne bâtit pas à bord dans
+## cette partie, et le fichier n'est pas réécrit (start).
+var _vehicles_unreadable := false
 var spawn_point := Vector3.ZERO
 var players := {} # peer_id (int) -> ServerPlayer
 ## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
@@ -123,6 +126,14 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 		push_warning("%s illisible : les radeaux ne seront ni chargés ni réécrits dans cette partie" % WorldSave.RAFTS_FILE
 			+ " (réparer le fichier, une copie est en %s.corrompu)" % WorldSave.RAFTS_FILE)
 	vehicles.load_save(saved_rafts if saved_rafts is Array else [])
+	# Leurs blocs ; et les radeaux eux-mêmes si rafts.json n'a pas pu les donner.
+	var saved_vehicles: Variant = save.load_vehicles()
+	_vehicles_unreadable = saved_vehicles == null and save.has_file(WorldSave.VEHICLES_FILE)
+	if _vehicles_unreadable:
+		push_warning("%s illisible ou plus récent : les radeaux n'ont que leur pont, on ne bâtit pas à bord et le fichier"
+			% WorldSave.VEHICLES_FILE + " n'est pas réécrit dans cette partie (une copie est en %s.corrompu)" % WorldSave.VEHICLES_FILE)
+	elif saved_vehicles != null:
+		vehicles.load_vehicles(saved_vehicles, save.blocks_unknown)
 	bases = BaseManager.new()
 	bases.set_spawn(spawn_point)
 	var saved_bases: Variant = save.load_bases()
@@ -343,6 +354,10 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
 	p.body_new = false # la carte d'annonce est partie avec world_info
+	# Son radeau n'a que son pont d'origine : ce qu'il y a bâti n'est pas perdu.
+	var own := vehicles.raft_of_owner(p.key)
+	if own != null and _keeps_unread(own):
+		_raft_refusal(peer_id, BUILD_UNREAD)
 	# Absent quand la Pierre-Mère s'est embrasée : l'épilogue lui arrive
 	# maintenant, APRÈS world_info (« Pendant ton absence… », une fois).
 	if waystone_keeper != null:
@@ -380,7 +395,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"inventory": p.inventory.to_network(),
 		"hotbar": p.hotbar,
 		"players": roster,
-		"rafts": _raft_entries(),
+		# Radeaux et leurs blocs (protocole 33).
+		"vehicles": _vehicle_entries(),
 		"bases": _base_entries(),
 		"home_base": p.home_base,
 		"time": world_time,
@@ -619,9 +635,13 @@ func _release_helm(raft: VehicleManager.RaftData, reason: String) -> void:
 
 # --- Radeaux (RPC client -> serveur) ---------------------------------------------------
 
-## Dit à qui appelle un radeau dans un monde dont rafts.json est illisible.
+## Dit à qui appelle un radeau dans un monde dont les deux fichiers des radeaux
+## (rafts.json et vehicles.json) sont illisibles.
 const RAFT_NOT_KEPT := "la sauvegarde des radeaux de ce monde est abîmée (une copie est gardée)." \
 	+ " Celui-ci restera avec toi jusqu'à la fin de la partie, pas au-delà"
+
+## Son radeau, trop grand pour l'eau visée, est venu au plus près.
+const RAFT_FARTHER := "Ton radeau n'avait pas la place ici : il t'attend un peu plus loin."
 
 
 ## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
@@ -641,18 +661,23 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	var previous_driver := 0
 	var own := vehicles.raft_of_owner(p.key)
 	if own != null:
+		var aboard := _crew_aboard(own, p)
+		if aboard != null:
+			return _raft_refusal(peer_id, "%s est à bord de ton radeau" % aboard.nickname)
 		previous_driver = own.driver_peer
 	var result := vehicles.summon(p, point, yaw)
 	if result[0] != "":
 		return _raft_refusal(peer_id, result[0])
 	var raft: VehicleManager.RaftData = result[1]
+	if result[2]:
+		game.receive_message.rpc_id(peer_id, RAFT_FARTHER)
 	# Le propriétaire rappelle son radeau : celui qui était à la barre la perd.
 	if previous_driver != 0 and raft.driver_peer == previous_driver:
 		_release_helm(raft, "%s a rappelé son radeau" % p.nickname)
 	for id: int in players:
-		game.receive_raft_placed.rpc_id(id, raft.state(), raft.owner_name)
+		game.receive_vehicle_placed.rpc_id(id, raft.state(), _vehicle_info(raft))
 	# Un radeau de cette partie seulement : on le dit quand il apparaît, une fois.
-	if own == null and _rafts_unreadable:
+	if own == null and _rafts_unreadable and _vehicles_unreadable:
 		_raft_refusal(peer_id, RAFT_NOT_KEPT)
 	journal_keeper.gesture(p, Journal.SUMMON_RAFT)
 	return ""
@@ -709,12 +734,200 @@ func _raft_refusal(peer_id: int, reason: String) -> String:
 	return reason
 
 
-func _raft_entries() -> Array:
+## Quelqu'un d'autre que `p` de l'équipage, à bord de `raft` (le radeau de `p`) :
+## on ne lui retire pas sa maison de sous les pieds. null : personne, ou des
+## visiteurs seulement.
+func _crew_aboard(raft: VehicleManager.RaftData, p: ServerPlayer) -> ServerPlayer:
+	for id: int in players:
+		var other: ServerPlayer = players[id]
+		if other != p and other.raft_id == raft.id and bases.is_crew(raft.owner_key, other.key):
+			return other
+	return null
+
+
+## Tous les radeaux, pour qui arrive : leur état et ce qui les compose.
+func _vehicle_entries() -> Array:
 	var out: Array = []
 	for id: int in vehicles.rafts:
 		var r: VehicleManager.RaftData = vehicles.rafts[id]
-		out.append({"state": r.state(), "owner_name": r.owner_name})
+		out.append({"state": r.state(), "info": _vehicle_info(r)})
 	return out
+
+
+## Ce qu'un joueur doit savoir d'un radeau pour le montrer, en plus de son état :
+## ses blocs et leur révision (receive_raft_block donne la suite).
+func _vehicle_info(raft: VehicleManager.RaftData) -> Dictionary:
+	return {"kind": VehicleSave.KIND_RAFT, "owner_name": raft.owner_name,
+		"structure": raft.structure.to_bytes(), "revision": raft.revision}
+
+
+# --- Bâtir à bord (jalon 11) ------------------------------------------------------------
+
+const BUILD_UNREAD := "ce qui est bâti à bord n'a pas pu être relu. C'est gardé tel quel, et l'on n'y touche pas dans cette partie"
+
+
+## Le joueur veut prendre le bloc `cell` du radeau `raft_id`. `player_pos` : sa
+## position au moment du clic (voir request_break).
+@rpc("any_peer", "call_local", "reliable")
+func request_raft_break(raft_id: int, cell: Vector3i, player_pos: Vector3) -> void:
+	if not _admit(&"request_raft_break"):
+		return
+	_update_position(_sender(), player_pos)
+	handle_raft_break(_sender(), raft_id, cell)
+
+
+## Il veut poser `block_id` dans la case `cell` du radeau `raft_id`.
+@rpc("any_peer", "call_local", "reliable")
+func request_raft_place(raft_id: int, cell: Vector3i, block_id: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_raft_place"):
+		return
+	_update_position(_sender(), player_pos)
+	handle_raft_place(_sender(), raft_id, cell, block_id)
+
+
+## Il a manqué un changement de ce radeau : tous ses blocs, à lui seul.
+@rpc("any_peer", "call_local", "reliable")
+func request_vehicle_structure(vehicle_id: int) -> void:
+	if not _admit(&"request_vehicle_structure"):
+		return
+	var raft := vehicles.get_raft(vehicle_id)
+	if raft != null:
+		game.receive_vehicle_placed.rpc_id(_sender(), raft.state(), _vehicle_info(raft))
+
+
+## Prend un bloc à bord si c'est permis. Renvoie "" si c'est fait, sinon la raison
+## du refus. Jamais de glanage ni d'outil : aucun bloc de bord n'est d'origine.
+func handle_raft_break(peer_id: int, raft_id: int, cell: Vector3i) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	_end_emote(p)
+	var raft := vehicles.get_raft(raft_id)
+	var refusal := _raft_break_refusal(p, raft, cell)
+	if refusal != "":
+		return _raft_refusal(peer_id, refusal)
+	var id := raft.structure.get_raw_block(cell)
+	_set_raft_block(raft, cell, Blocks.AIR)
+	p.inventory.add(Blocks.drop_of(id))
+	_send_inventory(p)
+	_broadcast_gesture(peer_id, WS.GESTURE_DIG)
+	journal_keeper.block_gathered(p, id)
+	return ""
+
+
+## Pose un bloc à bord si c'est permis. Renvoie "" ou la raison du refus.
+func handle_raft_place(peer_id: int, raft_id: int, cell: Vector3i, block_id: int) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	_end_emote(p)
+	var raft := vehicles.get_raft(raft_id)
+	var refusal := _raft_place_refusal(p, raft, cell, block_id)
+	if refusal != "":
+		return _raft_refusal(peer_id, refusal)
+	p.inventory.remove(block_id)
+	_set_raft_block(raft, cell, block_id)
+	_send_inventory(p)
+	_broadcast_gesture(peer_id, WS.GESTURE_PLACE)
+	journal_keeper.block_placed_aboard(p, block_id, raft.shape)
+	return ""
+
+
+## Raison pour laquelle `p` ne peut pas prendre ce bloc à bord, "" s'il le peut.
+func _raft_break_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: Vector3i) -> String:
+	var refusal := _raft_common_refusal(p, raft, cell)
+	if refusal != "":
+		return refusal
+	refusal = raft.shape.break_refusal(cell, raft.driver_peer != 0)
+	if refusal != "":
+		return refusal
+	var id := raft.structure.get_raw_block(cell)
+	if not Blocks.is_valid(id):
+		return "bloc inconnu (%s, %s) : gardé tel quel" % [vehicles.unknown_block_name(id), Blocks.unknown_origin(id)]
+	if Blocks.is_reserved(id):
+		return "bloc d'une version plus récente du jeu (%s) : gardé tel quel" % Blocks.get_display_name(id)
+	if not Blocks.is_breakable(id):
+		return "ne se casse pas (%s)" % Blocks.get_display_name(id)
+	if not p.inventory.can_add(Blocks.drop_of(id)):
+		return "inventaire plein" # sinon le bloc serait perdu
+	return _raft_zone_refusal(p, raft, cell)
+
+
+## De même pour poser `block_id` en `cell`.
+func _raft_place_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: Vector3i, block_id: int) -> String:
+	var refusal := _raft_common_refusal(p, raft, cell)
+	if refusal != "":
+		return refusal
+	if Blocks.is_valid(block_id) and not Blocks.goes_aboard(block_id):
+		return "« %s » se pose à terre, pas à bord" % Blocks.get_display_name(block_id)
+	if not Blocks.is_placeable(block_id):
+		return "bloc non posable"
+	if not p.inventory.has(block_id):
+		return "pas dans l'inventaire"
+	refusal = raft.shape.place_refusal(cell, raft.driver_peer != 0)
+	if refusal == "" and _player_in_raft_cell(raft, cell):
+		refusal = "un joueur est là"
+	if refusal == "":
+		refusal = vehicles.room_refusal(raft, cell)
+	return refusal if refusal != "" else _raft_zone_refusal(p, raft, cell)
+
+
+## Ce que prendre et poser à bord demandent d'abord : un radeau à portée, dont on
+## est de l'équipage, et dont on a pu relire les blocs.
+func _raft_common_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: Vector3i) -> String:
+	if raft == null:
+		return "radeau inconnu"
+	var eye := _feet_on_raft(p, raft) + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+	var corner := Vector3(cell) + Raft.local_offset()
+	if eye.distance_to(eye.clamp(corner, corner + Vector3.ONE)) > WS.PLAYER_REACH + WS.REACH_TOLERANCE:
+		return "trop loin"
+	if not bases.is_crew(raft.owner_key, p.key):
+		return RaftShape.NOT_CREW % [raft.owner_name, raft.owner_name]
+	return BUILD_UNREAD if _keeps_unread(raft) else ""
+
+
+## Pieds de `p` dans le repère de `raft`. À bord, ce qu'il en a dit lui-même : sa
+## position dans le monde a du retard sur un radeau qui avance ; sa hauteur, elle,
+## n'en dépend pas, et celle du dernier message est plus fraîche.
+func _feet_on_raft(p: ServerPlayer, raft: VehicleManager.RaftData) -> Vector3:
+	if p.raft_id == raft.id:
+		return Vector3(p.raft_local.x, p.position.y - raft.position.y, p.raft_local.z)
+	return Raft.transform_at(raft.position, raft.yaw).affine_inverse() * p.position
+
+
+## Vrai si le corps d'un joueur est dans la case `cell` du radeau (pieds à
+## WS.RAFT_DECK_TOLERANCE près : il a pu finir son saut entre-temps).
+func _player_in_raft_cell(raft: VehicleManager.RaftData, cell: Vector3i) -> bool:
+	var box := AABB(Vector3(cell) + Raft.local_offset(), Vector3.ONE)
+	for id: int in players:
+		var feet := _feet_on_raft(players[id], raft)
+		var low := feet + Vector3(-WS.PLAYER_RADIUS, WS.RAFT_DECK_TOLERANCE, -WS.PLAYER_RADIUS)
+		if AABB(low, Vector3(WS.PLAYER_RADIUS * 2.0, WS.PLAYER_HEIGHT - WS.RAFT_DECK_TOLERANCE, WS.PLAYER_RADIUS * 2.0)).intersects(box):
+			return true
+	return false
+
+
+## Refus tiré de l'endroit du monde où est cette case : zone d'une pierre de
+## chemin, base d'un autre. Amarré chez lui, on s'écarte d'abord.
+func _raft_zone_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: Vector3i) -> String:
+	var at := Vector3i((Raft.transform_at(raft.position, raft.yaw)
+		* (Vector3(cell) + Raft.local_offset() + Vector3.ONE * 0.5)).floor())
+	var refusal := waystone_keeper.build_refusal(at)
+	return refusal if refusal != "" else bases.build_refusal(p.key, at)
+
+
+## Vrai si ce que ce radeau porte n'a pas pu être lu : on n'y touche pas.
+func _keeps_unread(raft: VehicleManager.RaftData) -> bool:
+	return _vehicles_unreadable or not raft.unread.is_empty()
+
+
+## Change un bloc du radeau, chez tous les joueurs (l'hôte aussi : son écran a sa
+## propre copie du radeau).
+func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: int) -> void:
+	raft.structure.set_block(cell, block_id)
+	vehicles.set_structure(raft, raft.structure)
+	for id: int in players:
+		game.receive_raft_block.rpc_id(id, raft.id, cell, block_id, raft.revision)
 
 
 # --- Bases ---------------------------------------------------------------------------
@@ -723,7 +936,7 @@ func _raft_entries() -> Array:
 ## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
-	"ne se casse pas", "autour d'une pierre"]
+	"ne se casse pas", "autour d'une pierre", "se pose à bord", "un radeau est là"]
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
@@ -1670,6 +1883,8 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 		var unlimited := Blocks.is_unlimited(block_id)
 		if not Blocks.is_placeable(block_id) and not unlimited:
 			refusal = "bloc non posable"
+		elif not Blocks.goes_ashore(block_id):
+			refusal = "se pose à bord d'un radeau (%s)" % Blocks.get_display_name(block_id)
 		elif not unlimited and not p.inventory.has(block_id):
 			refusal = "pas dans l'inventaire"
 		elif not Blocks.is_replaceable(world.get_block(pos)):
@@ -1777,6 +1992,10 @@ func save_all() -> void:
 	var errors: Array[Error] = [save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
+	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
+	# de quoi rendre chaque radeau entier.
+	if not _vehicles_unreadable:
+		errors.append(save.store_vehicles(vehicles.vehicles_to_save()))
 	if not _rafts_unreadable:
 		errors.append(save.store_rafts(vehicles.to_save()))
 	if not _bases_unreadable:

@@ -1106,7 +1106,7 @@ func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
 func _on_aim_missed(placing: bool) -> void:
 	if learning_shown and hint_text().is_empty() \
 			and not lessons.knows(GestureLessons.PLACE if placing else GestureLessons.TAKE):
-		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, func() -> bool: return player.interaction.target != null)
+		aim_help.say(BlockInteraction.NO_BLOCK_TEXT, player.interaction.aims_block)
 
 
 func _update_aim_help(delta: float, waiting: bool) -> void:
@@ -1117,12 +1117,14 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
-## affichée (barre du radeau, totem, pierre, bête). La main vide, on dit
-## comment avoir un bloc à poser, s'il y en a un.
+## affichée (totem, pierre, bête, barre du radeau ; celle-ci ne gêne pas quand on
+## vise le radeau : on y apprend aussi à bâtir). La main vide, on dit comment avoir
+## un bloc à poser, s'il y en a un.
 func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
-	if not learning_shown or lessons.finished() or hand.target == null or not hint_text().is_empty():
+	var aboard := hand.target_raft != null and player.driving_raft == null
+	if not learning_shown or lessons.finished() or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
 		return out
 	if not lessons.knows(GestureLessons.TAKE) and hand.can_take_target():
 		out.append({"keys": ["break_block"], "text": "prendre"})
@@ -1544,6 +1546,9 @@ func _debug_text() -> String:
 	var t: Variant = player.interaction.target
 	if t != null:
 		lines.append("Visé : %s (%s)" % [str(t), Blocks.get_display_name(world.get_block(t))])
+	elif player.interaction.raft_cell != null:
+		var cell: Vector3i = player.interaction.raft_cell
+		lines.append("Visé à bord : %s (%s)" % [cell, Blocks.get_display_name(player.interaction.target_raft.structure.get_block(cell))])
 	lines.append("Vol : %s (F)%s" % ["oui" if player.flying else "non", " — dans l'eau" if player.in_water else ""])
 	if animal_field != null:
 		lines.append(animal_field.debug_text())

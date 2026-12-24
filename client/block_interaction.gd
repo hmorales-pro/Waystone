@@ -19,6 +19,12 @@ extends Node3D
 ## Rochers des filons (VeinField) : ce ne sont pas des blocs. On les vise, on ne
 ## les prend pas, on ne pose rien dessus, et l'on ne prend rien au travers.
 ##
+## À bord d'un radeau (jalon 11) : ses blocs se visent dans son propre repère, et le
+## plus proche gagne entre lui, le monde et la bête (target_raft). Debout sur le
+## pont, on ne voit pas la tranche de ses planches : le rayon qui sort du pont au ras
+## de l'eau vise la case voisine, montrée en tirets, où un bloc le prolongerait. Rien
+## n'est prédit : le bloc change à la réponse du serveur.
+##
 ## Bêtes (jalon 10) : la plus proche gagne entre le bloc et la bête sous le
 ## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
 ## (Player.interact) ; rien n'est prédit, le serveur décide.
@@ -54,6 +60,8 @@ const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
 const ROCK_TAKE_TEXT := "Ce rocher ne se prend pas : un filon affleure ici."
+const RAFT_TEXT := "Radeau : %s."
+const NOT_ABOARD_TEXT := "« %s » se pose à terre, pas à bord"
 const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : vise le sol à côté."
 ## Réponse du HUD à un clic sans bloc à portée (missed).
 const NO_BLOCK_TEXT := "Aucun bloc à portée : approche-toi, ou vise le sol près de toi."
@@ -65,6 +73,12 @@ var selected_slot := 0
 ## Bloc visé (position) et case libre devant lui, ou null.
 var target: Variant = null
 var target_place: Variant = null
+## Radeau visé (null : aucun ; jamais avec un bloc du monde), et dans ses cases :
+## le bloc visé et la case libre devant lui, ou null. Au bord du pont, il n'y a que
+## la case libre.
+var target_raft: Raft
+var raft_cell: Variant = null
+var raft_place: Variant = null
 ## Bêtes affichées, et celle qu'on vise (beast) : jamais avec un bloc.
 var animal_field: AnimalField
 ## Rochers des filons affichés, et vrai si l'on en vise un (jamais avec un bloc ni
@@ -80,6 +94,8 @@ const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
 var _highlight: MeshInstance3D
+var _box_lines := _make_box_lines()
+var _edge_dashes: Mesh
 var _highlight_shape := [] # ce que montre le contour : refait seulement si cela change
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
@@ -110,6 +126,9 @@ var _press := 0
 var _press_done := -1
 var _refusal_said := false
 var _press_tried := false
+## Dernière demande à bord de cet appui : pas deux fois la même tant que le radeau
+## n'a pas changé (le serveur l'a refusée, ou n'a pas encore répondu).
+var _raft_sent := []
 ## Attente (s) avant de pouvoir frapper, ou approcher la main, de nouveau.
 var _hit_wait := 0.0
 var _tend_wait := 0.0
@@ -117,8 +136,8 @@ var _tend_wait := 0.0
 
 func _ready() -> void:
 	_highlight = MeshInstance3D.new()
-	_highlight.mesh = _make_box_lines()
-	_highlight.set_meta("mat", _highlight.mesh.surface_get_material(0))
+	_highlight.mesh = _box_lines
+	_highlight.set_meta("mat", _box_lines.surface_get_material(0))
 	_highlight.top_level = true
 	_highlight.visible = false
 	add_child(_highlight)
@@ -188,6 +207,21 @@ func _ask(id: int, way: int, pos: Vector3i) -> void:
 		"pos": pos, "left": Blocks.AIR if way > 0 else id, "until": Time.get_ticks_msec() + int(WS.BLOCK_CONFIRM_SECONDS * 1000.0)})
 
 
+## De même pour la case `cell` de `raft`.
+func _ask_aboard(id: int, way: int, raft: Raft, cell: Vector3i) -> void:
+	var before := _asked.size()
+	_ask(id, way, cell)
+	if _asked.size() > before:
+		_asked.back()["raft"] = raft
+
+
+## Vrai si la case de la demande `a` est dans l'état que l'action devait laisser.
+func _is_done(a: Dictionary) -> bool:
+	if a.has("raft"):
+		return is_instance_valid(a["raft"]) and (a["raft"] as Raft).structure.get_block(a["pos"]) == a["left"]
+	return _world().get_block(a["pos"]) == a["left"]
+
+
 ## L'inventaire vient de changer : si c'est l'effet d'une prise ou d'une pose
 ## demandée, elle est faite. Un bloc pris la main vide (case choisie sans rien à
 ## poser, donc jamais celle du totem) amène sa case dans la main, comme la
@@ -195,7 +229,8 @@ func _ask(id: int, way: int, pos: Vector3i) -> void:
 ## Une demande refusée n'attend plus rien : le monde n'est pas dans l'état
 ## qu'elle devait laisser (en solo, il n'a pas changé ; chez un client distant,
 ## le serveur a annulé la prédiction). Sans quoi le gain suivant du même bloc
-## (une fabrication) passerait pour elle.
+## (une fabrication) passerait pour elle. À bord, rien n'est prédit : une demande
+## attend que son bloc ait changé, le temps de WS.BLOCK_CONFIRM_SECONDS.
 func _settle_asked() -> void:
 	var world := _world()
 	if _asked.is_empty() or world == null:
@@ -203,10 +238,10 @@ func _settle_asked() -> void:
 		return
 	var now := Time.get_ticks_msec()
 	_asked = _asked.filter(func(a: Dictionary) -> bool:
-		return now < a["until"] and world.get_block(a["pos"]) == a["left"])
+		return now < a["until"] and (a.has("raft") or _is_done(a)))
 	var settled := {}
 	for a in _asked:
-		if (_inventory.get_count(a["id"]) - int(a["count"])) * int(a["way"]) > 0:
+		if _is_done(a) and (_inventory.get_count(a["id"]) - int(a["count"])) * int(a["way"]) > 0:
 			settled = a
 			break
 	_asked.erase(settled)
@@ -245,6 +280,8 @@ func _can_place_from(id: int) -> bool:
 ## Vrai si le bloc visé peut se prendre (l'aide sous le viseur le propose) :
 ## ni incassable, ni protégé par une pierre de chemin.
 func can_take_target() -> bool:
+	if raft_cell != null:
+		return _raft_take_refusal() == "" and not Blocks.is_unbreakable(target_raft.structure.get_block(raft_cell))
 	if target == null or _world() == null:
 		return false
 	var pos: Vector3i = target
@@ -255,6 +292,8 @@ func can_take_target() -> bool:
 ## Vrai si un bloc peut se poser devant le bloc visé : place ni protégée, ni
 ## occupée par soi-même.
 func can_place_at_target() -> bool:
+	if raft_place != null:
+		return _raft_place_refusal() == "" and not _is_own_raft_place()
 	return target_place != null and not player.waystones.guard_contains(target_place) and not _is_own_place(target_place)
 
 
@@ -267,6 +306,32 @@ func _is_own_place(pos: Vector3i) -> bool:
 	if world != null and world.relief != null:
 		return world.body_fills(box, player.global_position, pos)
 	return box.intersects(AABB(Vector3(pos), Vector3.ONE))
+
+
+## Vrai si l'on vise un bloc à portée, du monde ou d'un radeau.
+func aims_block() -> bool:
+	return target != null or raft_cell != null
+
+
+## Pourquoi le bloc visé à bord ne peut pas se prendre, "" s'il le peut (le serveur
+## vérifie tout de nouveau, et le reste).
+func _raft_take_refusal() -> String:
+	return RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name] if not player.is_crew_of(target_raft) \
+		else target_raft.shape.break_refusal(raft_cell, target_raft.driver_peer != 0)
+
+
+## De même pour poser dans la case visée.
+func _raft_place_refusal() -> String:
+	return RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name] if not player.is_crew_of(target_raft) \
+		else target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0)
+
+
+## Vrai si le Passeur occupe la case visée du radeau.
+func _is_own_raft_place() -> bool:
+	var feet := target_raft.next_transform.affine_inverse() * player.global_position
+	var r := WS.PLAYER_RADIUS
+	return AABB(feet + Vector3(-r, WS.SHOWN_TOUCH, -r), Vector3(r * 2.0, WS.PLAYER_HEIGHT - WS.SHOWN_TOUCH, r * 2.0)) \
+		.intersects(AABB(Vector3(raft_place) + target_raft.cell_offset(), Vector3.ONE))
 
 
 ## Dit pourquoi ce clic n'a rien fait, une fois par appui (jamais répété tant
@@ -282,6 +347,7 @@ func _new_press() -> void:
 	_explained_block = null
 	_refusal_said = false
 	_press_tried = false
+	_raft_sent = []
 
 
 func _mark_hotbar_dirty() -> void:
@@ -380,6 +446,9 @@ func _physics_process(delta: float) -> void:
 func _update_target() -> void:
 	target = null
 	target_place = null
+	target_raft = null
+	raft_cell = null
+	raft_place = null
 	aims_rock = false
 	var aimed_beast: AnimalView = null
 	var world := _world()
@@ -422,7 +491,11 @@ func _update_target() -> void:
 				target = hit.position
 				target_place = hit.previous_position if world.relief == null \
 					else world.relief.open_cell(hit.position, hit.previous_position, forward)
-		_shape_highlight(world, ground if hit == null else {})
+		hidden_from = _aim_aboard(ray, forward, eye, hidden_from)
+		if target_raft != null:
+			_shape_aboard()
+		else:
+			_shape_highlight(world, ground if hit == null else {})
 		var rock_at := vein_field.aim(ray[0], forward, ray[1]) if vein_field != null and float(ray[1]) > 0.0 else INF
 		aims_rock = rock_at < hidden_from
 		aimed_beast = _beast_along(ray, forward, minf(hidden_from, rock_at))
@@ -431,16 +504,82 @@ func _update_target() -> void:
 		if aimed_beast != null or aims_rock:
 			target = null
 			target_place = null
+			target_raft = null
+			raft_cell = null
+			raft_place = null
 	_aim_at(aimed_beast)
-	_highlight.visible = target != null
-	if target != null:
+	_highlight.visible = target != null or raft_cell != null or raft_place != null and _shows_edge()
+	if not _highlight.visible:
+		return
+	if target_raft != null:
+		var cell: Vector3i = raft_cell if raft_cell != null else raft_place
+		_highlight.global_transform = target_raft.next_transform * Transform3D(Basis(), Vector3(cell) + target_raft.cell_offset())
+	else:
 		_highlight.global_transform = Transform3D(Basis(), Vector3(target))
+
+
+## Cherche le radeau sur le rayon de visée `ray`, plus près que `hidden_from` (là où
+## le monde l'arrête). S'il y en a un, il remplace le bloc du monde. Rend la distance
+## au-delà de laquelle tout est caché.
+func _aim_aboard(ray: Array, forward: Vector3, eye: Vector3, hidden_from: float) -> float:
+	var length: float = ray[1]
+	if length <= 0.0:
+		return hidden_from
+	var edge := {}
+	for id: int in player.rafts:
+		var raft: Raft = player.rafts[id]
+		if not is_instance_valid(raft) \
+				or eye.distance_to(raft.next_transform.origin) > WS.PLAYER_REACH + raft.shape.radius + WS.RAFT_GRID_MAX.y + 1.0:
+			continue
+		var to_raft := raft.next_transform.affine_inverse()
+		var from := to_raft * (ray[0] as Vector3) - raft.cell_offset()
+		var dir := to_raft.basis * forward
+		var hit := raft.structure.raycast(from, dir, minf(length, hidden_from))
+		if not hit.is_empty():
+			if hit["distance"] < hidden_from:
+				hidden_from = hit["distance"]
+				target = null
+				target_place = null
+				target_raft = raft
+				raft_cell = hit["cell"]
+				raft_place = hit["cell"] + hit["normal"] if hit["normal"] != Vector3i.ZERO else null
+		elif dir.y < 0.0 and raft.shape.is_aboard(to_raft * player.global_position):
+			var at := (from.y - WS.RAFT_DECK_HEIGHT) / -dir.y
+			var cell := Vector3i((from + dir * at).floor()) * Vector3i(1, 0, 1)
+			if at > 0.0 and at <= length and raft.shape.prolongs_deck(cell):
+				edge = {"raft": raft, "cell": cell, "distance": at}
+	if not edge.is_empty() and edge["distance"] < hidden_from:
+		target = null
+		target_place = null
+		target_raft = edge["raft"]
+		raft_cell = null
+		raft_place = edge["cell"]
+	return hidden_from
+
+
+## Vrai si le contour en tirets sert à quelque chose : on tient de quoi prolonger ce
+## pont, et le droit de le faire.
+func _shows_edge() -> bool:
+	return Blocks.is_placeable(held_block()) and Blocks.goes_aboard(held_block()) and _raft_place_refusal() == ""
+
+
+## À bord : le contour d'un cube, ou les tirets d'une case où prolonger le pont.
+func _shape_aboard() -> void:
+	var shape := ["radeau", raft_cell == null]
+	if shape == _highlight_shape:
+		return
+	_highlight_shape = shape
+	if raft_cell == null and _edge_dashes == null:
+		_edge_dashes = _make_edge_dashes()
+	_highlight.mesh = _edge_dashes if raft_cell == null else _box_lines
 
 
 ## Relief sans cubes : le contour suit les coins déplacés du bloc naturel visé
 ## (`ground` : ReliefView.aim) ; vide, celui d'un cube.
 func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if world.relief == null:
+		_highlight.mesh = _box_lines
+		_highlight_shape = []
 		return
 	var shape := [target, ground.get("relief")]
 	if shape == _highlight_shape:
@@ -567,6 +706,8 @@ func try_break() -> bool:
 	if aims_rock:
 		_refuse(ROCK_TAKE_TEXT)
 		return false
+	if raft_cell != null:
+		return _take_aboard(again)
 	if target == null:
 		if not again:
 			missed.emit(false)
@@ -613,6 +754,8 @@ func try_place() -> bool:
 	if aims_rock:
 		_refuse(ROCK_PLACE_TEXT)
 		return false
+	if raft_place != null:
+		return _place_aboard(block, again)
 	if target_place == null:
 		if not again:
 			missed.emit(true)
@@ -631,6 +774,53 @@ func try_place() -> bool:
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)
 	_send_gesture(WS.GESTURE_PLACE)
+	return true
+
+
+## Demande de prendre le bloc visé à bord. `again` : bouton gardé, on ne dit plus
+## rien (les refus de forme se disent ici, le serveur dit les autres).
+func _take_aboard(again: bool) -> bool:
+	var refusal := _raft_take_refusal()
+	if refusal != "":
+		if not again:
+			_refuse(RAFT_TEXT % refusal)
+		return false
+	var cell: Vector3i = raft_cell
+	var id := target_raft.structure.get_block(cell)
+	var drop := Blocks.drop_of(id)
+	if Blocks.is_breakable(id) and not player.inventory.can_add(drop):
+		_refuse(FULL_TEXT % [player.inventory.get_count(drop), Blocks.get_display_name(drop)])
+		return false
+	if not _is_new_aboard([target_raft.raft_id, target_raft.revision, cell, HELD_BREAK]):
+		return false
+	_ask_aboard(drop, 1, target_raft, cell)
+	player.server.request_raft_break.rpc_id(WS.SERVER_PEER_ID, target_raft.raft_id, cell, player.global_position)
+	_send_gesture(WS.GESTURE_DIG)
+	return true
+
+
+## Demande de poser `block` dans la case visée à bord.
+func _place_aboard(block: int, again: bool) -> bool:
+	var refusal := _raft_place_refusal()
+	if refusal == "" and not Blocks.goes_aboard(block):
+		refusal = NOT_ABOARD_TEXT % Blocks.get_display_name(block)
+	if refusal != "" or _is_own_raft_place():
+		if not again:
+			_refuse(RAFT_TEXT % refusal if refusal != "" else OWN_PLACE_TEXT)
+		return false
+	var cell: Vector3i = raft_place
+	if not _is_new_aboard([target_raft.raft_id, target_raft.revision, cell, HELD_PLACE]):
+		return false
+	_ask_aboard(block, -1, target_raft, cell)
+	player.server.request_raft_place.rpc_id(WS.SERVER_PEER_ID, target_raft.raft_id, cell, block, player.global_position)
+	_send_gesture(WS.GESTURE_PLACE)
+	return true
+
+
+func _is_new_aboard(asked: Array) -> bool:
+	if asked == _raft_sent:
+		return false
+	_raft_sent = asked
 	return true
 
 
@@ -695,4 +885,28 @@ static func _make_box_lines() -> ImmediateMesh:
 		mesh.surface_add_vertex(c[e[0]])
 		mesh.surface_add_vertex(c[e[1]])
 	mesh.surface_end()
+	return mesh
+
+
+## Case à prolonger : le tour du dessus en tirets, et de quoi voir où il descend.
+static func _make_edge_dashes() -> Mesh:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = WS.RAFT_EDGE_COLOR
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := WS.RAFT_EDGE_DASHES
+	var size := WS.RAFT_EDGE_DASH_WIDTH
+	var part := BoxMesh.new()
+	for k in n:
+		var along := (k + 0.5) / n
+		var long := WS.RAFT_EDGE_DASH_FILL / n
+		for side in [0.0, 1.0]:
+			part.size = Vector3(long, size, size)
+			st.append_from(part, 0, Transform3D(Basis(), Vector3(along, 1.0, side)))
+			part.size = Vector3(size, size, long)
+			st.append_from(part, 0, Transform3D(Basis(), Vector3(side, 1.0, along)))
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
 	return mesh

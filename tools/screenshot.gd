@@ -3619,8 +3619,8 @@ func _waystone_carnet_shots(game: Node, player: Player) -> void:
 		for e: Array in [[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"],
 				[Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"],
 				[Journal.SAVOIR_FAIRE, Journal.FOUND_BASE], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT],
-				[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT],
-				[Journal.PIERRES, WS.MOTHER_KEY]]:
+				[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT],
+				[Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT], [Journal.PIERRES, WS.MOTHER_KEY]]:
 			j.note(e[0], e[1], {Journal.ENTRY_DAY: 1})
 		hud.clear_notifications()
 		hud.set_pistes_shown(true)

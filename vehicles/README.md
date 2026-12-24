@@ -37,7 +37,9 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
 
 - `request_summon_raft(point, cap)` : appeler son radeau (un par joueur ; le
   rappeler le déplace). Le serveur vérifie la portée, l'eau, l'écart avec les
-  autres radeaux, puis diffuse `receive_raft_placed`.
+  autres radeaux, puis diffuse `receive_vehicle_placed(état, {kind, owner_name,
+  structure, revision})`. Pas la place pour un grand radeau : posé un peu plus loin.
+  Refusé si un ami de l'équipage est à bord.
 - `request_drive(id)` / `request_stop_driving()` : prendre ou lâcher la barre
   (un seul barreur, qui doit être près du radeau, et le lâche s'il s'en éloigne
   de plus de `WS.RAFT_HELM_RELEASE_DISTANCE`). Le propriétaire peut reprendre
@@ -46,11 +48,35 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
   répétées 10 fois par seconde ; sans consigne pendant `WS.RAFT_INPUT_TIMEOUT`,
   le radeau ralentit jusqu'à l'arrêt.
 - L'état de tous les radeaux part avec celui des joueurs (`receive_rafts_state`,
-  10 Hz). Les radeaux sont sauvegardés dans `rafts.json`.
+  10 Hz).
+- `request_raft_place(id, case, bloc, position)` / `request_raft_break(id, case,
+  position)` : bâtir à bord (étape a2 du jalon 11). Le serveur décide seul, rien n'est
+  prédit ; chaque joueur reçoit `receive_raft_block(id, case, bloc, révision)`. Une
+  révision a sauté : `request_vehicle_structure(id)` rend le radeau entier.
+
+## Bâtir à bord
+
+- **Qui** : l'équipage, c'est-à-dire le propriétaire et les invités de ses bases
+  (`BaseManager.is_crew`). Un visiteur monte, navigue, et lit pourquoi il ne bâtit pas.
+- **Quoi** : réglage `aboard` de `Blocks.DEFS` (`Blocks.goes_aboard`, `goes_ashore`).
+- **Où** : `RaftShape.place_refusal` et `break_refusal` pour la forme (rien ne se
+  détache, les 12 planches d'origine restent), `VehicleManager.room_refusal` pour l'eau,
+  le terrain et les autres radeaux, puis les zones des pierres et des bases.
+- **Viser** : `BlockInteraction` lance le rayon dans le repère du radeau ; debout au
+  bord, l'eau juste devant est la case voisine du pont (contour en tirets).
+
+## Sauvegarde
+
+`vehicles.json` (`server/vehicle_save.gd`) garde les blocs, par clé texte ; `rafts.json`
+garde son format d'avant, que les versions plus anciennes lisent toujours : à
+l'ouverture, les blocs viennent de l'un et la place de l'autre. Ce qui ne se lit pas
+(fichier abîmé, entrée, bloc ou sorte de véhicule inconnus) est gardé et réécrit tel
+quel ; un radeau dont l'entrée ne se lit pas n'a que son pont et ne se modifie pas. Le
+tableau complet : `docs/plan_jalon11.md` §4.1 j, testé ligne par ligne
+(`tests/raft_build_tests.gd`).
 
 ## Pour la suite
 
-Poser et prendre des blocs à bord : étape a2 du jalon 11 (`docs/plan_jalon11.md`) ;
-le serveur donne ses blocs à un radeau par `VehicleManager.set_structure`, l'affichage
-par `Raft.set_structure`. Montgolfière : hériter de `MobileStructure`, avec d'autres
+Lumière, établi et couchette à bord, puis la voile : étapes a3 et a4 du jalon 11
+(`docs/plan_jalon11.md`). Montgolfière : hériter de `MobileStructure`, avec d'autres
 règles de déplacement.

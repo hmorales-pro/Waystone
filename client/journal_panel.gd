@@ -60,6 +60,7 @@ const GESTURE_ICONS := {
 	Journal.FOUND_BASE: Blocks.TOTEM,
 	Journal.SUMMON_RAFT: Blocks.PLANKS,
 	Journal.TAKE_HELM: Blocks.LOG,
+	Journal.EXTEND_RAFT: Blocks.GLASS,
 	Journal.GO_HOME: Blocks.CAMPFIRE,
 	Journal.LIGHT_NIGHT: Blocks.LANTERN,
 	Journal.WELCOME_GUEST: Blocks.WORKBENCH,

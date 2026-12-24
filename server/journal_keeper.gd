@@ -210,6 +210,15 @@ func block_placed(p: ServerPlayer, block_id: int) -> void:
 		note(p, Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT)
 
 
+## Bloc posé à bord d'un radeau, devenu de forme `shape` : comme à terre, le geste,
+## et l'étape quand le pont porte de quoi faire une maison.
+func block_placed_aboard(p: ServerPlayer, block_id: int, shape: RaftShape) -> void:
+	block_placed(p, block_id)
+	gesture(p, Journal.EXTEND_RAFT)
+	if shape.cells.size() - RaftShape.original().cells.size() >= WS.RAFT_HOUSE_BLOCKS:
+		note(p, Journal.ETAPES, Journal.HOUSE_AFLOAT)
+
+
 ## Fabrication réussie : le savoir-faire de la recette, et la matière du
 ## produit s'il en est une.
 func crafted(p: ServerPlayer, recipe: Dictionary) -> void:

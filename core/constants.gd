@@ -66,8 +66,11 @@ const WORLDGEN_VERSION := 2
 ## et receive_join_refused, inchangés, quittent Game et Game/Server ; 31 :
 ## blocs 30 à 32 dans la table des blocs, réservés au jalon 11 ; 32 : les
 ## filons, « veins » dans world_info["waystones"], signe, rayon et rochers notés
-## d'une pierre, événements « vein », « help » et « moved » de receive_waystone).
-const PROTOCOL_VERSION := 32
+## d'une pierre, événements « vein », « help » et « moved » de receive_waystone ;
+## 33 : bâtir à bord du radeau, request_raft_break, request_raft_place et
+## request_vehicle_structure, receive_raft_block, receive_vehicle_placed (à la
+## place de receive_raft_placed) et world_info["vehicles"] (à la place de "rafts")).
+const PROTOCOL_VERSION := 33
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -348,6 +351,10 @@ const RAFT_ACCELERATION := 3.0
 const RAFT_TURN_SPEED := 1.0
 ## Distance max (depuis les yeux) pour appeler son radeau sur l'eau visée.
 const RAFT_SUMMON_REACH := 10.0
+## Un radeau agrandi qui n'a pas la place sur l'eau visée se pose plus loin du
+## joueur, à cette distance (blocs) au plus, sous un de ces caps.
+const RAFT_SUMMON_SEARCH := 12
+const RAFT_SUMMON_HEADINGS := 8
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
 ## Un barreur qui s'éloigne plus que ça du radeau (côté serveur) lâche la barre.
@@ -387,6 +394,14 @@ const RAFT_MAX_BLOCKS := 240
 const RAFT_SEAT_COLUMN := 1
 const RAFT_SEAT_EDGE := RAFT_LENGTH / 2.0 - RAFT_SEAT_BACK
 const RAFT_SEAT_CLEARANCE := 2
+## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
+const RAFT_HOUSE_BLOCKS := 30
+## Contour en tirets de la case où un bloc prolongerait le pont : tirets par arête,
+## et part de la longueur qu'ils remplissent.
+const RAFT_EDGE_DASHES := 5
+const RAFT_EDGE_DASH_FILL := 0.55
+const RAFT_EDGE_DASH_WIDTH := 0.045
+const RAFT_EDGE_COLOR := Color(1.0, 0.95, 0.8, 0.9)
 ## « À bord » jusqu'à cette hauteur (blocs) au-dessus d'un bloc du radeau : un
 ## passager qui saute reste du voyage. Debout : RAFT_DECK_TOLERANCE.
 const RAFT_ABOARD_HEIGHT := 1.6

@@ -91,8 +91,7 @@ func _process(_delta: float) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		if _next == null:
-			_show(_drawing)
+		_show(_drawing) # même si un bloc a changé depuis : en bâtissant vite, on voit ce qu'on bâtit
 		_drawing = null
 	if _next != null:
 		_drawing = _next

@@ -47,6 +47,31 @@ static func from_blocks(blocks: Dictionary) -> BlockStructure:
 	return s
 
 
+## Octets par bloc sur le réseau : la case (x, y, z), puis l'id sur 16 bits.
+const BYTES_PER_BLOCK := 5
+
+
+## Les blocs pour le réseau, ids d'origine compris ; relus par from_bytes.
+func to_bytes() -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(_blocks.size() * BYTES_PER_BLOCK)
+	var at := 0
+	for c: Vector3i in _blocks:
+		out.encode_s8(at, c.x)
+		out.encode_s8(at + 1, c.y)
+		out.encode_s8(at + 2, c.z)
+		out.encode_u16(at + 3, _blocks[c])
+		at += BYTES_PER_BLOCK
+	return out
+
+
+static func from_bytes(bytes: PackedByteArray) -> BlockStructure:
+	var s := BlockStructure.new()
+	for at in range(0, bytes.size() - BYTES_PER_BLOCK + 1, BYTES_PER_BLOCK):
+		s.set_block(Vector3i(bytes.decode_s8(at), bytes.decode_s8(at + 1), bytes.decode_s8(at + 2)), bytes.decode_u16(at + 3))
+	return s
+
+
 func set_block(cell: Vector3i, block_id: int) -> void:
 	_bounds_known = false
 	if block_id == Blocks.AIR:

@@ -63,6 +63,8 @@ var inventory := Inventory.new()
 var remote_players := {}
 ## Radeaux affichés : id -> Raft.
 var rafts := {}
+## Ceux dont on a redemandé tous les blocs (id -> true).
+var _rafts_asked := {}
 ## Bases connues : id -> {id, owner_name, name, totem (Vector3i), guests}.
 ## Toujours modifié sur place (le joueur et le HUD en gardent la référence).
 var bases := {}
@@ -263,8 +265,8 @@ func receive_world_info(info: Dictionary) -> void:
 	for entry: Variant in info.get("players", []):
 		if entry is Dictionary:
 			_add_remote_player(entry)
-	for entry: Dictionary in info.get("rafts", []):
-		receive_raft_placed(entry["state"], str(entry["owner_name"]))
+	for entry: Dictionary in info.get("vehicles", []):
+		receive_vehicle_placed(entry["state"], entry["info"])
 	for entry: Dictionary in info.get("bases", []):
 		receive_base(entry)
 	receive_home(int(info.get("home_base", 0)))
@@ -408,18 +410,42 @@ func receive_players_state(states: Array) -> void:
 
 # --- Radeaux ------------------------------------------------------------------------
 
-## Un radeau apparaît ou a été déplacé (appelé par son propriétaire).
-func receive_raft_placed(state: Array, owner_name: String) -> void:
-	if state.size() < 5:
+## Un radeau apparaît, a été déplacé (appelé par son propriétaire), ou revient en
+## entier parce qu'on en avait manqué un changement. `info` : ce qu'il est
+## (GameServer._vehicle_info).
+func receive_vehicle_placed(state: Array, info: Dictionary) -> void:
+	if state.size() < 5 or info.get("kind") != VehicleSave.KIND_RAFT:
 		return
 	var id := int(state[0])
 	var raft: Raft = rafts.get(id)
 	if raft == null:
 		raft = Raft.new()
-		raft.setup(id, owner_name)
+		raft.setup(id, str(info.get("owner_name", "")))
 		vehicles.add_child(raft)
 		rafts[id] = raft
-	raft.set_state(state, true)
+	var structure: Variant = info.get("structure")
+	var revision := int(info.get("revision", 0))
+	var changed := structure is PackedByteArray and revision != raft.revision
+	# Appelé, il saute à sa place ; rendu en entier pendant qu'il navigue, il continue.
+	raft.set_state(state, not changed)
+	if changed:
+		raft.set_structure(BlockStructure.from_bytes(structure), revision)
+	_rafts_asked.erase(id)
+
+
+## Un bloc d'un radeau a changé. S'il manque une révision, on le redemande entier
+## (une fois : les suivantes attendent la réponse).
+func receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: int) -> void:
+	var raft: Raft = rafts.get(raft_id)
+	if raft == null or revision <= raft.revision:
+		return
+	if revision != raft.revision + 1:
+		if not _rafts_asked.has(raft_id):
+			_rafts_asked[raft_id] = true
+			server.request_vehicle_structure.rpc_id(WS.SERVER_PEER_ID, raft_id)
+		return
+	raft.structure.set_block(cell, block_id)
+	raft.set_structure(raft.structure, revision)
 
 
 func receive_rafts_state(states: Array) -> void:

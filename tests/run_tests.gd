@@ -106,10 +106,11 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_player_joined(entry: Dictionary) : authority, call_local, reliable, 0",
 	"receive_player_left(peer_id: int) : authority, call_local, reliable, 0",
 	"receive_players_state(states: Array) : authority, call_local, unreliable_ordered, 0",
-	"receive_raft_placed(state: Array, owner_name: String) : authority, call_local, reliable, 0",
+	"receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: int) : authority, call_local, reliable, 0",
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
 	"receive_teleport(pos: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
 ]
@@ -423,6 +424,7 @@ func _run() -> void:
 		_test_solo_vein_body)
 	_stop_game()
 	await load("res://tests/vehicle_tests.gd").new(self).run()
+	await load("res://tests/raft_build_tests.gd").new(self).run()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -7114,7 +7116,7 @@ func _test_solo_animals() -> void:
 	var names := _tree_of(WorldSave.world_dir(TEST_WORLD_BEASTS))
 	check(names.all(func(f: String) -> bool: return not f.contains("animal") and not f.contains("herd") and not f.contains("bete"))
 		and names.filter(func(f: String) -> bool: return not f.contains("/")).all(func(f: String) -> bool:
-			return ["world.json", "rafts.json", "bases.json", "waystones.json"].has(f)), "aucun fichier des bêtes (%s)" % [names])
+			return ["world.json", "vehicles.json", "rafts.json", "bases.json", "waystones.json"].has(f)), "aucun fichier des bêtes (%s)" % [names])
 	_stop_game()
 	await process_frame
 	_remove_world(TEST_WORLD_BEASTS)
@@ -7157,7 +7159,10 @@ class StubGame:
 	func receive_drive_status(_raft_id: int) -> void:
 		pass
 
-	func receive_raft_placed(_state: Array, _owner_name: String) -> void:
+	func receive_vehicle_placed(_state: Array, _info: Dictionary) -> void:
+		pass
+
+	func receive_raft_block(_raft_id: int, _cell: Vector3i, _block_id: int, _revision: int) -> void:
 		pass
 
 	func receive_teleport(_position: Vector3) -> void:
@@ -8683,7 +8688,7 @@ func _touch_a_beast(player: Player) -> void:
 	var moored := VehicleManager.RaftData.new()
 	moored.id = 9903
 	moored.position = player.global_position + Vector3(-to.x, 0.0, -to.z).normalized() * (WS.RAFT_BOARD_DISTANCE - 0.5)
-	_game.receive_raft_placed(moored.state(), "Voisin")
+	_game.receive_vehicle_placed(moored.state(), {"kind": VehicleSave.KIND_RAFT, "owner_name": "Voisin"})
 	await _frames(2)
 	check(player.nearest_raft() == _game.rafts[moored.id] and interaction.beast() == v
 		and hud.hint_text() == "%s a quelque chose pour toi — %s : approcher la main" % [named, key],
@@ -15281,6 +15286,8 @@ func _test_next_piste() -> void:
 	j.note(Journal.SAVOIR_FAIRE, "waystone:workbench")
 	check(keys.call(day) == "waystone:piste.helm", "totem et radeau déjà faits : sautés")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:take_helm")
+	check(keys.call(day) == "waystone:piste.extend_raft", "la barre prise : bâtir à bord")
+	j.note(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT)
 	check(keys.call(day) == "waystone:piste.elsewhere", "le jour, la piste du soir attend")
 	j.note(Journal.MATIERES, "waystone:sand")
 	check(keys.call(day) == "waystone:piste.waystones", "deux matières d'autres contrées (bois et sable) : les pierres")
@@ -15342,12 +15349,12 @@ func _test_carnet_content() -> void:
 		Journal.CONTREES: ["waystone:forest", "waystone:plains", "waystone:marsh", "waystone:mountains", "waystone:beach",
 			Journal.REGION_ISLETS, Journal.REGION_OPEN_SEA, Journal.REGION_PEAKS],
 		Journal.MATIERES: [],
-		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.GO_HOME,
+		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.EXTEND_RAFT, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
 			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
-			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT],
+			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT, Journal.HOUSE_AFLOAT],
 		# Jalon 9 : la famille de toutes les pierres et la Mère ; 15 fragments
 		# puis une gravure par contrée terrestre, îlots et cimes compris.
 		Journal.PIERRES: ["waystone:stone", WS.MOTHER_KEY],
@@ -15369,8 +15376,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 12,
-		"19 matières (11 blocs, 8 objets), les recettes et 12 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 13,
+		"19 matières (11 blocs, 8 objets), les recettes et 13 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -15425,7 +15432,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 12, "12 pistes (%d)" % pistes.size())
+	check(pistes.size() == 13, "13 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -15442,14 +15449,15 @@ func _test_carnet_content() -> void:
 		if p["evening"]:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
-	check(evenings == 1 and pistes[7]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
-		and pistes[9]["key"] == "waystone:piste.waystones" and pistes[10]["key"] == "waystone:piste.animal"
-		and pistes[11]["key"] == "waystone:piste.journal",
+	check(evenings == 1 and pistes[8]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
+		and pistes[7]["key"] == "waystone:piste.extend_raft" and pistes[7]["done"]["key"] == Journal.EXTEND_RAFT
+		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
+		and pistes[12]["key"] == "waystone:piste.journal",
 		"ordre du plan (les pierres, puis les bêtes, avant le carnet), une seule piste du soir")
-	check(pistes[10]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[10]["text"]),
+	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
-	check(pistes[9]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
-		and "{toggle_map}" in str(pistes[9]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
+	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+		and "{toggle_map}" in str(pistes[10]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
 	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
 	var region_hint := CarnetContent.field_of(Journal.PIERRES, "waystone:stone", CarnetContent.FIELD_HINT_REGION)
 	var lit_log := CarnetContent.field_of(Journal.PIERRES, "waystone:stone.3_5", CarnetContent.FIELD_LOG_LIT)
@@ -15639,11 +15647,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 9 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 10 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 10, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 11, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -15652,7 +15660,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 11 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 12 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)
@@ -20867,7 +20875,8 @@ func _test_waystone_pistes() -> void:
 	for cat_key: Array in [[Journal.MATIERES, "waystone:log"], [Journal.MATIERES, "waystone:sand"],
 			[Journal.SAVOIR_FAIRE, "waystone:planks"], [Journal.SAVOIR_FAIRE, "waystone:workbench"],
 			[Journal.SAVOIR_FAIRE, Journal.FOUND_BASE], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT],
-			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
+			[Journal.SAVOIR_FAIRE, Journal.TAKE_HELM], [Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT],
+			[Journal.SAVOIR_FAIRE, Journal.LIGHT_NIGHT]]:
 		j.note(cat_key[0], cat_key[1])
 	check(Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, ws)).get("key") == "waystone:piste.waystones"
 		and Journal.next_piste(j, 0.4, Hud.pistes_for_world(all, none)).get("key") == "waystone:piste.animal",
@@ -24021,7 +24030,7 @@ func _test_solo_journal_panel() -> void:
 	var all_done := {"entries": {Journal.MATIERES: {"waystone:log": {"day": 1}, "waystone:sand": {"day": 1}},
 		Journal.SAVOIR_FAIRE: {}}}
 	for key in ["waystone:planks", "waystone:workbench", Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM,
-			Journal.LIGHT_NIGHT]:
+			Journal.EXTEND_RAFT, Journal.LIGHT_NIGHT]:
 		all_done["entries"][Journal.SAVOIR_FAIRE][key] = {"day": 1}
 	_game.journal.load_save(all_done)
 	hud.set_pistes_shown(true)

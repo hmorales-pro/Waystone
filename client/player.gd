@@ -428,6 +428,14 @@ func is_owner_of(base: Dictionary) -> bool:
 	return Nickname.key_of(str(base.get("owner_name", ""))) == Nickname.key_of(nickname)
 
 
+## Vrai si l'on est de l'équipage de `raft` (BaseManager.is_crew, vu d'ici) : on peut
+## bâtir à bord. Seulement pour l'affichage : le serveur décide.
+func is_crew_of(raft: Raft) -> bool:
+	var owner_key := Nickname.key_of(raft.owner_name)
+	return owner_key == Nickname.key_of(nickname) or bases.values().any(func(base: Dictionary) -> bool:
+		return Nickname.key_of(str(base.get("owner_name", ""))) == owner_key and is_member_of(base))
+
+
 ## H : retourner à sa base (le serveur nous y replace).
 func go_home() -> void:
 	if server != null:

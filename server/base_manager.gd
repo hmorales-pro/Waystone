@@ -102,6 +102,13 @@ func count_of(owner_key: String) -> int:
 	return n
 
 
+## Vrai si le joueur `player_key` est de l'équipage de `owner_key` : lui-même, ou
+## un invité d'une de ses bases (qui bâtit à bord de son radeau).
+func is_crew(owner_key: String, player_key: String) -> bool:
+	return player_key == owner_key or bases.values().any(func(b: BaseData) -> bool:
+		return b.owner_key == owner_key and b.guests.has(player_key))
+
+
 ## Raison pour laquelle le joueur `player_key` ne peut pas modifier le bloc
 ## `cell` (zone d'un autre), ou "".
 func build_refusal(player_key: String, cell: Vector3i) -> String:

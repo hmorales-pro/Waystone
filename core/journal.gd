@@ -42,6 +42,8 @@ const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIE
 const FOUND_BASE := "waystone:found_base"
 const SUMMON_RAFT := "waystone:summon_raft"
 const TAKE_HELM := "waystone:take_helm"
+## Un premier bloc posé à bord d'un radeau (jalon 11).
+const EXTEND_RAFT := "waystone:extend_raft"
 const GO_HOME := "waystone:go_home"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
@@ -58,6 +60,9 @@ const REST_BY_FIRE := "waystone:rest_by_fire"
 const FIRST_NIGHT := "waystone:first_night"
 const ONE_KM := "waystone:one_km"
 const LONG_VOYAGE := "waystone:long_voyage"
+## Une maison sur l'eau : le radeau porte WS.RAFT_HOUSE_BLOCKS blocs de plus que son
+## pont d'origine. À qui pose un bloc à bord ce jour-là, ou après.
+const HOUSE_AFLOAT := "waystone:house_afloat"
 const UNDERGROUND := "waystone:underground"
 const WORLD_EDGE := "waystone:world_edge"
 const ALL_REGIONS := "waystone:all_regions"
