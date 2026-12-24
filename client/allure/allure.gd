@@ -29,6 +29,12 @@ func garde(cle: String, fabrique: Callable) -> Variant:
 	return _garde[cle]
 
 
+## Le réglage de qualité vient de s'alléger : les matières déjà faites le prennent
+## (l'essai de l'image). Rien ici : aucune n'en dépend.
+func revoir_matieres() -> void:
+	pass
+
+
 ## Matériau d'un shader et de ses paramètres.
 static func matiere(shader: Shader, parametres := {}) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()

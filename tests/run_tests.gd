@@ -327,6 +327,11 @@ func _run() -> void:
 	_test("style mid-poly : eau à facettes, ambiance chaude, lueurs, troncs", _test_midpoly_ambience)
 	_test("réglages de qualité et bascule de style : complets, ordonnés, arguments", _test_quality_presets)
 	_test("allure peinte : réglages complets et ordonnés en coût, arbres de plus en plus légers", _test_peint_budgets)
+	_test("image : du temps mesuré au réglage (définition d'abord, qualité en dernier)", _test_image_choice)
+	_test("image : tenir la fluidité (stable, lente dérive, à-coups, retour au calme, processeur)", _test_image_pacer)
+	_test("image : réglages gardés, essais par écran, plafond, moyenne allégée", _test_image_settings)
+	_test("image : compte rendu à recopier (chauffe ou s'alourdit, rien de personnel)", _test_image_report)
+	_test("image : l'essai attend une carte prête, puis juste assez ; l'écran qui change de cadence se voit", _test_image_trial_waits)
 	_test("allure peinte : le relief éloigné s'allège sans s'ouvrir", _test_peint_allegeable)
 	_test("allure peinte : heures croissantes et complètes, feux allumés du soir au matin", _test_peint_hours)
 	_test("allure peinte : toit moussu sans fente d'un bloc à l'autre, rien sans l'allure", _test_peint_moss_roof)
@@ -350,6 +355,7 @@ func _run() -> void:
 	_test("le Passeur : rame de gouverne en main, sur le côté, pale dans l'eau", _test_avatar_oar)
 	_test("voile de l'arrivée : le temps que le pays soit bâti, jamais au-delà, jamais sans écran", _test_arrival_veil)
 	_test("allure peinte : pierres de chemin en un seul maillage, socle compris, de près comme de loin", _test_peint_stones)
+	await _test_async("relief sans cubes : une promenade ne laisse derrière elle ni pays montré ni collision", _test_relief_left_behind)
 	_test("caméras : troisième personne (mur, eau, lissage), visée depuis l'œil, photo bornée", _test_camera_math)
 	_test("caméras : transitions (V, barre, retour au mode d'avant)", _test_camera_transitions)
 	_test("troisième personne : cadrage (au milieu, au-dessus de la barre), effacé contre un mur", _test_third_person_framing)
@@ -386,7 +392,10 @@ func _run() -> void:
 	await _test_async("partie solo : entrée refusée, le menu dit pourquoi", _test_solo_join_refused)
 	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("menu : le dernier monde en un clic, la liste des mondes, à plusieurs", _test_menu_pages)
+	await _test_async("image : l'écran, au menu et en jeu", _test_image_panel)
+	await _test_async("image : la scène de l'essai se bâtit sans monde et ne laisse rien", _test_image_scene)
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
+	await _test_async("partie solo, joueur qui atterrit : terrain voxel que rien ne montre, bâti tout près seulement", _test_solo_hidden_terrain)
 	await _test_async("bêtes en partie solo : réveil autour du joueur, sommeil au loin, dossier du monde inchangé",
 		_test_solo_animals)
 	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
@@ -2921,6 +2930,26 @@ func _test_stone_piste() -> void:
 	asleep[0].lit = true
 	asleep[1].lit = true
 	check(Hud.stone_piste(j, ws, bag).is_empty(), "rallumées : les conseils reviennent")
+	# Demandée à chaque image : trente pierres trouvées ne coûtent pas trente fois une.
+	var many := Waystones.new()
+	var cost: Array[float] = []
+	for n: int in [1, 30]:
+		for i in range(many.stones.size(), n):
+			var s := Waystones.Stone.new()
+			s.key = "waystone:stone.%d_%d" % [i, i]
+			s.region = asleep[0].region
+			s.offering = asleep[0].offering
+			s.amount = asleep[0].amount
+			many.stones[s.key] = s
+			j.note(Journal.PIERRES, s.key, {Journal.ENTRY_DAY: 1})
+		var best := INF
+		for round in 7:
+			var began := Time.get_ticks_usec()
+			for i in 200:
+				Hud.stone_piste(j, many, null)
+			best = minf(best, Time.get_ticks_usec() - began)
+		cost.append(best)
+	check(cost[1] < cost[0] * 8.0, "trente pierres trouvées : %.1f fois le temps d'une seule" % (cost[1] / cost[0]))
 	# Le charbon ne ressemble à rien qu'on connaisse : on dit à quoi.
 	check("pierres noires" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
 		"charbon : « %s »" % Waystones.need_text(Blocks.COAL_ORE, 4, 0))
@@ -18432,6 +18461,31 @@ func _test_solo_spawn() -> void:
 	check(sp.position.distance_to(player.global_position) < 0.5, "le serveur reçoit la position du joueur")
 
 
+## L'allure du jeu montre tout : le terrain voxel, qu'elle cache, ne se bâtit plus
+## jusqu'à l'horizon ; un bloc plus lointain se lit quand même, et juste.
+func _test_solo_hidden_terrain() -> void:
+	check(WS.HIDDEN_TERRAIN_DISTANCE >= WS.PHOTO_MAX_DISTANCE + WS.PLAYER_REACH + 2 * ReliefMesh.SIZE
+		and WS.HIDDEN_TERRAIN_DISTANCE < WS.VIEW_DISTANCE, "assez loin pour viser, toucher et photographier")
+	var shown := World.new()
+	shown.setup(TEST_SEED)
+	check(shown.visible and shown.max_view_distance == WS.VIEW_DISTANCE, "terrain dessiné : jusqu'où porte la vue")
+	shown.hide_terrain()
+	check(not shown.visible and shown.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "caché ensuite : tout près seulement")
+	shown.free()
+	if _game == null or not VisualSettings.relief() or not VisualSettings.allure().terrain_cache():
+		return
+	var world: World = _game.world
+	check(not world.visible and world.max_view_distance == WS.HIDDEN_TERRAIN_DISTANCE, "en partie : caché, tout près seulement")
+	var at := Vector3i(_game.local_player.global_position.floor())
+	var side := 1 if at.x < WS.WORLD_SIZE / 2 else -1
+	check(world.is_block_loaded(at + Vector3i(side * ReliefMesh.SIZE, 0, 0)), "près du joueur : chargé")
+	var beyond := at + Vector3i(side * (WS.HIDDEN_TERRAIN_DISTANCE + 3 * ReliefMesh.SIZE), 0, 0)
+	var ground := world.shape.surface_height(beyond.x, beyond.z) - 1
+	beyond.y = ground
+	check(not world.is_block_loaded(beyond) and world.get_block(beyond) == world.shape.block_at(beyond.x, ground, beyond.z)
+		and world.get_block(beyond) != Blocks.AIR, "au loin : pas chargé, lu quand même")
+
+
 ## Sous WS.FALL_RESCUE_Y, le joueur remonte à une place libre de sa colonne
 ## (World.standing_y) : jamais dans un tronc ni dans un feuillage généré.
 func _test_solo_fall_rescue() -> void:
@@ -21875,7 +21929,7 @@ func _test_ui_style() -> void:
 		and check_colors["BUTTON_EDGE"] == UiStyle.WOOD, "contrôle au démarrage : les couleurs de l'interface")
 	check((ProjectSettings.get_setting("application/boot_splash/bg_color") as Color).to_html() == UiStyle.SKY_BOTTOM.to_html(),
 		"la fenêtre s'ouvre sur le ciel du jeu")
-	for script: GDScript in [KeysPanel, BagPanel, JournalPanel, AppearancePanel, BasePanel, MapView, EmoteWheel, AimHelp, ArrivalVeil]:
+	for script: GDScript in [KeysPanel, ImagePanel, BagPanel, JournalPanel, AppearancePanel, BasePanel, MapView, EmoteWheel, AimHelp, ArrivalVeil]:
 		var panel: Control = script.new()
 		root.add_child(panel)
 		check(panel.theme == t, "%s : le thème de l'interface, même seul" % script.get_global_name())
@@ -21927,7 +21981,12 @@ func _test_ui_sources() -> void:
 		var path := "res://client/%s.gd" % file
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
-	for path in ["res://scenes/main.gd", "res://scenes/main.tscn", "res://client/hud.tscn"]:
+	var pages := ["res://scenes/main.gd", "res://scenes/main.tscn", "res://client/hud.tscn"]
+	for file in DirAccess.get_files_at("res://client/image"): # l'essai et l'écran « Image »
+		if file.ends_with(".gd"):
+			pages.append("res://client/image/" + file)
+	check(pages.size() > 10 and not FileAccess.file_exists("res://client/image/image_look.gd"), "l'essai et « Image » : pas d'allure à eux")
+	for path: String in pages:
 		check(by_hand.search(FileAccess.get_file_as_string(path)) == null, "%s : ni couleur ni boîte à soi" % path)
 
 
@@ -22432,6 +22491,24 @@ func _check_keys_page(player: Player, hud: Hud) -> void:
 	check(page.visible and not hud.pause_panel.visible, "la page remplace la pause")
 	hud.close_everything()
 	check(not page.visible, "évanouissement : elle se ferme avec le reste")
+	# L'écran « Image » se pose sur la pause : Échap rend la pause, pas le jeu.
+	hud.open_pause()
+	(hud.pause_panel.find_child("ImageButton", true, false) as Button).pressed.emit()
+	await _frames(2)
+	check(hud.image_panel.visible and hud.pause_panel.visible and hud.pause_panel.modulate.a == 0.0, "« Image » s'ouvre sur la pause, qui ne se montre plus")
+	check(hud.image_panel.is_ancestor_of(root.gui_get_focus_owner()) and hud.pause_panel.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED,
+		"et le clavier avec lui, plus dans la pause")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(hud.image_panel.visible and not page.visible, "il garde les touches")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(not hud.image_panel.visible and hud.pause_panel.visible and hud.pause_panel.modulate.a == 1.0 and root.gui_get_focus_owner() == hud.pause_panel.find_child("ImageButton", true, false),
+		"Échap rend la pause, et le clavier")
+	hud.image_panel.open()
+	hud.close_everything()
+	check(not hud.image_panel.visible, "évanouissement : il se ferme aussi")
+	hud.close_pause()
 	# Un monde Voyage, et la ligne du pavé tactile sur Mac.
 	page.os_name = "macOS"
 	page.open(WorldRules.with_preset(WS.RULES_VOYAGE), hud.lessons)
@@ -26304,11 +26381,738 @@ func _test_peint_stones() -> void:
 	world.free()
 
 
+## Au fil d'une marche, ce qu'on quitte s'efface : carrés sortis du rond montré,
+## collisions des carrés où l'on n'est plus (une rangée de marge pour les deux).
+func _test_relief_left_behind() -> void:
+	var here := Vector2i(60, 60)
+	var reach := 4
+	for k in ReliefView.squares_around(here, reach):
+		check(ReliefView.keeps(k, here, reach), "carré à montrer, donc gardé %s" % k)
+	check(ReliefView.keeps(here + Vector2i(reach + 1, 0), here, reach) and not ReliefView.keeps(here + Vector2i(reach + 2, 0), here, reach),
+		"une rangée de marge, pas deux")
+	check(not ReliefView.keeps(here + Vector2i(reach + 1, reach + 1), here, reach), "les coins aussi s'effacent : on montre un rond")
+	var world := World.new()
+	world.shape = WorldShape.new(TEST_SEED)
+	var walker := Node3D.new()
+	var view := ReliefView.new()
+	view.allure = Allure.new()
+	view.world = world
+	view.player = walker
+	view.radius = reach
+	view.hurry = true
+	root.add_child(walker)
+	root.add_child(view)
+	var bodies := func() -> int:
+		return view._chunks.values().filter(func(c: Dictionary) -> bool: return c["body"] != null).size()
+	var go := func(k: Vector2i) -> void:
+		walker.position = Vector3(k.x + 0.5, 0.0, k.y + 0.5) * ReliefMesh.SIZE
+		await process_frame
+		var t0 := Time.get_ticks_msec()
+		while (view.shown_part() < 1.0 or not view.is_idle()) and Time.get_ticks_msec() - t0 < 30000:
+			await process_frame
+		await process_frame
+	await go.call(here)
+	var side := 2 * WS.RELIEF_COLLISION_RADIUS + 1
+	check(view._chunks.size() == ReliefView.squares_around(here, reach).size() and bodies.call() == side * side,
+		"à l'arrivée : le rond, et le sol qui se touche tout près (%d, %d)" % [view._chunks.size(), bodies.call()])
+	for step in 2: # deux fois le même tour : rien de plus la seconde
+		for d: Vector2i in [Vector2i(3, 0), Vector2i(3, 3), Vector2i(0, 3), Vector2i(-3, 3), Vector2i(-3, 0), Vector2i(-3, -3), Vector2i.ZERO]:
+			await go.call(here + d)
+			var kept: Array = view._chunks.keys().filter(func(k: Vector2i) -> bool: return ReliefView.keeps(k, here + d, reach))
+			check(kept.size() == view._chunks.size() and bodies.call() <= (side + 2) * (side + 2),
+				"tour %d, %s : %d carrés dont %d à garder, %d avec collision" % [step + 1, d, view._chunks.size(), kept.size(), bodies.call()])
+			var nodes := view.get_children().filter(func(n: Node) -> bool: return not n is LeafFooting and not n.is_queued_for_deletion())
+			check(nodes.size() == view._chunks.size() and view.is_ready_at(walker.position), "un nœud par carré gardé, et le sol se touche ici")
+	# Un carré où affleure une veine : ses pierres, que l'on vise, s'en vont avec le sol.
+	var vein := ReliefMesh.new()
+	vein.pos = PackedVector3Array([Vector3.ZERO, Vector3.BACK, Vector3.RIGHT])
+	vein.grappe_pos = vein.pos
+	var square := {"node": Node3D.new(), "body": null, "relief": vein}
+	view.add_child(square["node"])
+	view._chunks[here + Vector2i(reach, 0)] = square
+	var solids := func() -> int: return square["node"].find_children("*", "StaticBody3D", true, false).size()
+	for i in 2:
+		view._add_body(square)
+		check(solids.call() == 2, "tout près : le sol, et les pierres de la veine")
+		view._leave_behind(here)
+		await process_frame
+		check(square["body"] == null and solids.call() == 0, "quitté : ni l'un ni les autres (%d)" % solids.call())
+	view.free()
+	walker.free()
+	world.free()
+
+
 func _has_notification(part: String) -> bool:
 	for text in _game.hud.get_notification_texts():
 		if part in text:
 			return true
 	return false
+
+
+# --- Image : l'essai, la fluidité en jeu, l'écran, le compte rendu (client/image) ---------
+
+## Un ordinateur d'essai : temps d'une image (ms) à la définition `scale` d'un
+## écran de `mpx` millions de points.
+static func _computer(fixed: float, per_mpx: float, cpu := 3.0) -> Dictionary:
+	return {"fixed": fixed, "per_mpx": per_mpx, "cpu": cpu, "gpu": true}
+
+
+func _test_image_choice() -> void:
+	var window := Vector2i(1280, 720)
+	var mac := Vector2i(2560, 1600)
+	# Deux mesures d'un même coût (4 ms, puis 2 ms par million de points).
+	var cost := func(s: float) -> float: return 4.0 + 2.0 * ImageChoice.megapixels(window, s)
+	var samples := [{"scale": 2.0, "gpu": cost.call(2.0), "cpu": 3.0, "frame": 24.0}, {"scale": 1.0, "gpu": cost.call(1.0), "cpu": 2.5, "frame": 14.0}]
+	var m := ImageChoice.model(samples, window)
+	check(is_equal_approx(m["fixed"], 4.0) and is_equal_approx(m["per_mpx"], 2.0) and m["gpu"] and m["cpu"] == 2.5,
+		"deux définitions donnent la part fixe et la part par point %s" % [m])
+	check(is_equal_approx(ImageChoice.time_at(m, mac, 0.5), 4.0 + 2.0 * 1.024), "et le temps à toute autre taille")
+	samples[0]["gpu"] = 0.0
+	var by_frame := ImageChoice.model(samples, window)
+	check(not by_frame["gpu"] and by_frame["per_mpx"] > 3.0, "une carte graphique qui ne dit pas son temps : celui d'une image")
+	samples[0]["frame"] = 10.0
+	var alone := ImageChoice.model([{"scale": 0.5, "gpu": 8.0, "cpu": 4.0, "frame": 9.0}], window)
+	check(alone["fixed"] == 0.0 and is_equal_approx(ImageChoice.time_at(alone, window, 1.0), 32.0), "une seule mesure (ordinateur très lent) : tout compté par point")
+	check(ImageChoice.model(samples, window)["per_mpx"] == 0.0 and ImageChoice.model([], window).is_empty(), "jamais de part négative, rien sans mesure")
+	var odd := [{"scale": 2.0, "gpu": 0.1, "cpu": 3.0, "frame": 30.0}, {"scale": 1.0, "gpu": 0.1, "cpu": 3.0, "frame": 15.0}]
+	check(not ImageChoice.model(odd, window)["gpu"] and ImageChoice.model(odd, window)["per_mpx"] > 5.0, "un temps de carte graphique qui n'explique rien : celui d'une image")
+	var waits := [{"scale": 2.0, "gpu": 0.0, "cpu": 3.0, "frame": 16.7}, {"scale": 1.0, "gpu": 0.0, "cpu": 3.0, "frame": 16.6}]
+	var tied := ImageChoice.choose({ImageChoice.FULL: ImageChoice.model(waits, window, 1000.0 / 60.0)}, window * 2)
+	check(tied["quality"] == WS.QUALITY_MEDIUM and tied["step"] == 0, "images calées sur l'écran, rien d'autre de connu : moyenne, le jeu s'adaptera %s" % tied)
+	# Calées sur l'écran à la plus basse définition seulement (4 ms, plus 16 ms à la
+	# pleine) : la part fixe n'en sort pas, « moyenne » reste possible.
+	waits = [{"scale": 1.0, "gpu": 0.0, "cpu": 3.0, "frame": 20.0}, {"scale": 0.5, "gpu": 0.0, "cpu": 3.0, "frame": 16.7}]
+	tied = ImageChoice.model(waits, mac, 1000.0 / 60.0)
+	check(tied["fixed"] == 0.0 and ImageChoice.choose({ImageChoice.FULL: tied}, mac)["quality"] == WS.QUALITY_MEDIUM,
+		"calées en bas seulement : moyenne, pas « basse » au plancher %s" % ImageChoice.choose({ImageChoice.FULL: tied}, mac))
+	# Plancher : 800 lignes, entre la moitié et les trois quarts.
+	check(WS.IMAGE_SCALES[ImageChoice.floor_step(1600)] == 0.5 and WS.IMAGE_SCALES[ImageChoice.floor_step(720)] == 0.77
+		and WS.IMAGE_SCALES[ImageChoice.floor_step(2234)] == 0.5, "plancher de la définition selon la hauteur de l'écran")
+	# Du plus rapide au plus lent, en « moyenne » et en « moyenne » allégée.
+	var fast := ImageChoice.choose({ImageChoice.FULL: _computer(0.8, 0.4, 2.0)}, mac)
+	check(fast == {"quality": WS.QUALITY_HIGH, "light": false, "step": 0, "held": true}, "très à l'aise : haute")
+	var usual := {ImageChoice.FULL: _computer(3.5, 2.6)}
+	var c := ImageChoice.choose(usual, mac)
+	check(c["quality"] == WS.QUALITY_MEDIUM and not c["light"] and c["step"] > 0 and c["held"]
+		and ImageChoice.time_at(usual[ImageChoice.FULL], mac, WS.IMAGE_SCALES[c["step"]]) <= 10.0,
+		"un portable à écran fin : moyenne, la définition baisse d'abord %s" % [c])
+	check(ImageChoice.choose(usual, window)["step"] == 0, "la même machine dans une petite fenêtre : pleine définition")
+	var slow := {ImageChoice.FULL: _computer(9.0, 3.0), ImageChoice.LIGHT: _computer(6.0, 2.0)}
+	check(ImageChoice.needs_light(slow[ImageChoice.FULL], mac) and not ImageChoice.needs_light(usual[ImageChoice.FULL], mac),
+		"l'allégée n'est mesurée que si la pleine ne tient pas")
+	c = ImageChoice.choose(slow, mac)
+	check(c["quality"] == WS.QUALITY_MEDIUM and c["light"], "plus lent : moyenne allégée avant basse %s" % [c])
+	c = ImageChoice.choose({ImageChoice.FULL: _computer(16.0, 4.0), ImageChoice.LIGHT: _computer(12.0, 3.0)}, mac)
+	check(c["quality"] == WS.QUALITY_LOW and c["held"], "bien plus lent : basse %s" % [c])
+	c = ImageChoice.choose({ImageChoice.FULL: _computer(60.0, 9.0), ImageChoice.LIGHT: _computer(50.0, 8.0)}, mac)
+	check(c["quality"] == WS.QUALITY_LOW and not c["held"] and c["step"] == ImageChoice.floor_step(mac.y), "trop lent : basse au plancher, et c'est dit")
+	# Les chiffres d'un vrai essai sur une machine très lente : baisser n'y rapporte
+	# que 3 %, l'image perdrait en netteté pour rien ; et l'allégée ne la sauverait pas.
+	var stuck := _computer(395.36, 37.70, 6.0)
+	c = ImageChoice.choose({ImageChoice.FULL: stuck}, window)
+	check(c["quality"] == WS.QUALITY_LOW and c["step"] == 0 and not c["held"]
+		and ImageChoice.window_step({ImageChoice.FULL: stuck}, c, window) == 0, "baisser ne rapporte rien : pleine définition %s" % [c])
+	check(not ImageChoice.needs_light(stuck, window), "réponse évidente : l'allégée n'est pas mesurée")
+	check(ImageChoice.light_makes_sense(_computer(9.0, 3.0), _computer(7.0, 2.5), mac)
+		and not ImageChoice.light_makes_sense(stuck, _computer(0.0, 2713.79), window), "une allégée plus chère que la pleine : mesure écartée")
+	check(ImageChoice.choose({ImageChoice.FULL: _computer(2.0, 1.0, 14.0)}, mac)["quality"] == WS.QUALITY_LOW, "un processeur lent compte aussi")
+	check(ImageChoice.choose({}, mac)["quality"] == WS.QUALITY_DEFAULT, "sans mesure : le réglage d'office")
+	# Jamais mieux sur une machine plus lente.
+	var rank := func(k: Dictionary) -> int:
+		var order: int = {WS.QUALITY_HIGH: 0, WS.QUALITY_MEDIUM: 1, WS.QUALITY_LOW: 3}[k["quality"]] + int(k["light"])
+		return order * 10 + k["step"]
+	var last := -1
+	var ordered := true
+	for i in 60:
+		var k := 0.2 + i * 0.12
+		c = ImageChoice.choose({ImageChoice.FULL: _computer(3.0 * k, 1.8 * k), ImageChoice.LIGHT: _computer(2.4 * k, 1.4 * k)}, mac)
+		if c["quality"] != WS.QUALITY_LOW: # « basse », plus légère, peut reprendre de la définition
+			ordered = ordered and rank.call(c) >= last
+			last = rank.call(c)
+	check(ordered and last > 10, "plus la machine est lente, plus on baisse, dans l'ordre : définition, allégée, basse")
+	check(ImageChoice.signature("A", "metal", mac) != ImageChoice.signature("A", "metal", window)
+		and ImageChoice.signature("A", "metal", mac) != ImageChoice.signature("B", "metal", mac), "un autre écran, une autre carte : un autre essai")
+
+
+## Joue `seconds` secondes : `cost` rend le temps (ms) que demande une image à la
+## seconde t et à la définition s ; l'écran (60 par seconde) ne montre que des
+## images entières, comme en vrai. Revient les rangs, seconde par seconde ;
+## `whys` : les raisons, `idle` : part de l'image qu'une carte à l'aise remplit
+## quand même, `last` : le dernier état.
+static func _pace(cost: Callable, seconds: int, gpu_known: bool, bottom := 5, cpu := 0.0, from := 0, whys := [], idle := 0.0,
+		last := {}) -> Array[int]:
+	var room := 1000.0 / 60.0
+	var state := ImagePacer.start(from)
+	var out: Array[int] = []
+	for t in seconds:
+		var need: float = cost.call(t, WS.IMAGE_SCALES[state["step"]])
+		var wanted := maxf(need, cpu)
+		var frames := PackedFloat32Array()
+		var gpus := PackedFloat32Array()
+		var debt := 0.0
+		var spent := 0.0
+		while spent < 1000.0:
+			debt += maxf(wanted, room)
+			var shown := maxf(1.0, floorf(debt / room + 0.0001)) * room
+			debt -= shown
+			frames.append(shown)
+			spent += shown
+			if gpu_known:
+				gpus.append(maxf(need, room * idle))
+		state = ImagePacer.next(state, ImagePacer.window(frames, gpus, room), room, ImagePacer.bounds(from, bottom))
+		out.append(state["step"])
+		if not (state["why"] as String).is_empty():
+			whys.append(state["why"])
+	last.merge(state, true)
+	return out
+
+
+static func _changes(steps: Array[int]) -> int:
+	var n := 0
+	for i in range(1, steps.size()):
+		n += int(steps[i] != steps[i - 1])
+	return n
+
+
+func _test_image_pacer() -> void:
+	var stable := func(_t: int, s: float) -> float: return 4.0 + 9.0 * s * s
+	for known: bool in [true, false]:
+		check(_changes(_pace(stable, 600, known)) == 0, "images à l'heure : la définition ne bouge pas (carte connue : %s)" % known)
+	# L'ordinateur chauffe : de 14 à 24 ms en dix minutes, puis reste chaud.
+	var warm := func(t: int, s: float) -> float: return (3.0 + 11.0 * s * s) * (1.0 + 0.7 * minf(t / 600.0, 1.0))
+	for known: bool in [true, false]:
+		var steps := _pace(warm, 1800, known)
+		var ups := 0
+		var late := 0 # secondes en retard une fois l'ordinateur chaud pour de bon
+		for i in range(1, steps.size()):
+			ups += int(steps[i] < steps[i - 1])
+			late += int(i > 700 and warm.call(i, WS.IMAGE_SCALES[steps[i]]) > 1000.0 / 60.0 * WS.PACER_SLOW)
+		check(steps[-1] > 0 and warm.call(1800, WS.IMAGE_SCALES[steps[-1]]) <= 1000.0 / 60.0 * WS.PACER_SLOW,
+			"lente dérive : la définition baisse jusqu'à tenir (rang %d, carte connue : %s)" % [steps[-1], known])
+		check(ups <= (3 if known else 6) and late <= 20, "lente dérive : pas de va-et-vient (%d remontées en 30 min, %d s en retard sur les 1 100 dernières, carte connue : %s)"
+			% [ups, late, known])
+	# Un monde s'ouvre, on marche : trois secondes pénibles, puis une image longue
+	# par seconde.
+	var room := 1000.0 / 60.0
+	var frames := PackedFloat32Array()
+	for i in 60:
+		frames.append(50.0)
+	for second in 90:
+		for i in 52:
+			frames.append(room)
+		frames.append(130.0)
+	check(ImagePacer.replay(frames, room, ImagePacer.bounds(0, 5)).max() == 0, "à-coups d'un chargement : rien ne change")
+	# Une épreuve de deux minutes, puis le calme.
+	var storm := func(t: int, s: float) -> float: return (3.0 + 9.0 * s * s) * (1.9 if t >= 30 and t < 150 else 1.0)
+	for known: bool in [true, false]:
+		var steps := _pace(storm, 900, known)
+		check(steps.slice(60, 140).max() > 0 and steps[-1] == 0, "retour au calme : la définition remonte (carte connue : %s)" % known)
+		check(_changes(steps) <= 12 and steps[40] > 0, "sans hésiter : baisse en dix secondes, %d changements en tout" % _changes(steps))
+	# La même épreuve, avec une carte qui, à l'aise, ralentit d'elle-même jusqu'à
+	# remplir 70 % du temps : son chiffre refuse la remontée, le long calme l'emporte.
+	for hard: float in [1.9, 3.0]:
+		var trial := func(t: int, s: float) -> float: return (3.0 + 9.0 * s * s) * (hard if t >= 30 and t < 150 else 1.0)
+		var steps := _pace(trial, 3600, true, 5, 0.0, 0, [], 0.7)
+		check(steps.slice(60, 140).max() > 0 and steps[-1] == 0 and _changes(steps) <= 8,
+			"épreuve x%.1f, carte qui prend son temps : la pleine définition revient (%d changements)" % [hard, _changes(steps)])
+	# Une image dont presque rien ne dépend des points : essayée une fois, comparée au
+	# même endroit, rendue ; et la qualité est dite trop lourde.
+	var heavy := func(_t: int, s: float) -> float: return 60.0 + 3.0 * s * s
+	for known: bool in [true, false]:
+		var whys := []
+		var last := {}
+		var steps := _pace(heavy, 240, known, 5, 0.0, 0, whys, 0.0, last)
+		check(steps.max() > 0 and steps[-1] == 0 and _changes(steps) <= 3, "baisser n'a rien donné : la définition est rendue (carte connue : %s)" % known)
+		check(whys.has(ImagePacer.WHY_USELESS) and last["heavy"] >= WS.PACER_HEAVY_TIME, "et il est dit que baisser n'y change rien, pas que ce n'est pas l'image %s" % [whys])
+	# Les coûts mesurés par l'essai le disent déjà : on ne baisse même pas.
+	var fixed := ImagePacer.bounds(0, 2, 0, ImageChoice.costs(_computer(395.36, 37.70), Vector2i(1280, 720)))
+	var slow_window := ImagePacer.window(PackedFloat32Array([400.0, 400.0, 400.0]), PackedFloat32Array([400.0, 400.0, 400.0]), room)
+	var stuck := ImagePacer.start(0)
+	for i in 30:
+		stuck = ImagePacer.next(stuck, slow_window, room, fixed)
+	check(stuck["step"] == 0 and stuck["heavy"] >= WS.PACER_HEAVY_TIME, "l'essai a vu que baisser ne rapporte rien : rien ne bouge, la qualité est trop lourde")
+	# On entre dans une forêt pendant la descente : le lieu coûte plus, et baisser sert
+	# quand même. Jamais la pleine définition au pire moment, sinon le temps de comparer.
+	for known: bool in [true, false]:
+		for bottom: int in [2, 4]:
+			var wrong := 0
+			var longest := 0
+			for f in range(3, 11, 2):
+				for more: float in [1.3, 1.5]:
+					for at in range(4, 25, 3):
+						var wood := func(t: int, s: float) -> float: return (f + (20.0 - f) * s * s) * (more if t >= at else 1.0)
+						if wood.call(99, WS.IMAGE_SCALES[bottom]) > wood.call(99, 1.0) * 0.85:
+							continue
+						var whys := []
+						var steps := _pace(wood, 120, known, bottom, 0.0, 0, whys)
+						wrong += int(whys.has(ImagePacer.WHY_USELESS))
+						longest = maxi(longest, steps.slice(40).count(0))
+			check(wrong == 0 and longest <= 4, "de la plaine à la forêt, plancher %d %%, carte connue %s : jamais rendue à tort (%d fois, %d s)"
+				% [roundi(WS.IMAGE_SCALES[bottom] * 100.0), known, wrong, longest])
+	# Une chauffe que le plancher ne rattrape pas : la définition reste en bas, et la
+	# qualité est dite trop lourde.
+	var cooking := func(t: int, s: float) -> float: return (4.0 + 9.0 * s * s) * (1.0 + 1.2 * minf(t / 1200.0, 1.0))
+	var end := {}
+	var kept := _pace(cooking, 1800, true, 2, 0.0, 0, [], 0.0, end)
+	check(kept[-1] == 2 and end["heavy"] >= WS.PACER_HEAVY_TIME, "chauffe forte dans une petite fenêtre : au plancher, et une qualité plus légère est demandée")
+	_pace(stable, 600, true, 5, 0.0, 0, [], 0.0, end)
+	check(end["heavy"] == 0.0, "à l'heure : jamais")
+	# Un essai pris pendant que l'ordinateur était occupé : le jeu remonte au-dessus de
+	# lui si la carte dit qu'elle a de la marge ; muette ou juste, non.
+	var easy := func(_t: int, s: float) -> float: return 3.0 + 8.0 * s * s
+	check(_pace(easy, 3600, true, 5, 0.0, 5)[-1] <= 2, "essai pris au mauvais moment, carte connue : la définition remonte")
+	check(_pace(easy, 3600, false, 5, 0.0, 3).min() == 3, "carte muette : jamais mieux que l'essai")
+	check(_pace(func(_t: int, s: float) -> float: return 4.0 + 12.0 * s * s, 3600, true, 5, 0.0, 3).min() == 3, "sans la marge de l'essai : on y reste")
+	# Le processeur freine : moins de points n'y change rien.
+	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
+	check(_changes(_pace(light, 600, true, 5, 25.0)) == 0, "processeur en retard, carte à l'aise : la définition reste")
+	var blind := _pace(light, 1800, false, 5, 25.0)
+	check(blind[-1] == 0 and blind.count(0) > 1500, "carte muette : essaie, voit que c'est inutile, rend la définition et attend (%d s pleines sur 1800)" % blind.count(0))
+	# Des images manquées, rares mais sans fin, comptent ; une de temps en temps, non.
+	var often := func(_t: int, s: float) -> float: return 10.0 + 9.3 * s * s
+	check(_pace(often, 60, true)[-1] > 0, "une image sur six manquée sans fin : c'est une lenteur")
+	# Carte muette, mais le temps du processeur explique tout : la définition reste.
+	var busy := ImagePacer.window(PackedFloat32Array([30.0, 30.0, 30.0]), PackedFloat32Array(), room, PackedFloat32Array([27.0, 27.0, 27.0]))
+	var state := ImagePacer.start(0)
+	for i in 200:
+		state = ImagePacer.next(state, busy, room, ImagePacer.bounds(0, 5))
+	check(state["step"] == 0, "carte muette, processeur en retard : la définition reste")
+	# Bornes : la fenêtre change de taille.
+	var one := ImagePacer.window(PackedFloat32Array([room]), PackedFloat32Array(), room)
+	state = ImagePacer.next(ImagePacer.start(4), one, room, ImagePacer.bounds(0, 2))
+	check(state["step"] == 2, "jamais sous le plancher de la fenêtre")
+	state = ImagePacer.next(ImagePacer.start(0), one, room, ImagePacer.bounds(3, 3, 3))
+	check(state["step"] == 3, "choisie à la main : fixe")
+	var given := PackedFloat32Array()
+	ImagePacer.bounds(0, 5, 0, given)
+	check(given.is_empty(), "les bornes ne touchent pas au plan reçu (sinon chaque relecture le croirait changé)")
+
+
+## Profil d'essai, en mémoire.
+class FakeProfile:
+	extends Node
+	var options := {}
+	var refuses := false # comme un profil qui ne se lit pas
+
+	func get_option(key: String, default: Variant) -> Variant:
+		return options.get(key, default)
+
+	func set_option(key: String, value: Variant) -> Error:
+		if refuses:
+			return ERR_PARSE_ERROR
+		options[key] = value
+		return OK
+
+
+static func _image_trial(signature: String, quality := WS.QUALITY_MEDIUM, step := 2, factor := 1.0) -> Dictionary:
+	var m := _computer(3.5 * factor, 2.0 * factor, 3.0 * factor)
+	return {"signature": signature, "skipped": false, "models": {ImageChoice.FULL: m}, "whole": true, "seconds": 9.0,
+		"choice": {"quality": quality, "light": false, "step": step, "held": true}, "window": Vector2i(1280, 720), "screen": Vector2i(2560, 1600),
+		"measured": [{"kind": ImageChoice.FULL, "scale": 2.0, "gpu": 10.8 * factor, "cpu": 3.0, "frame": 11.0, "frames": 90}]}
+
+
+func _test_image_settings() -> void:
+	check(not ImageSettings.active() and not root.has_node(ImageKeeper.NODE_NAME) and Engine.max_fps == 0 and root.scaling_3d_scale == 1.0,
+		"tests, outils, captures : ni essai, ni plafond, ni définition changée")
+	var profile := FakeProfile.new()
+	check(ImageSettings.chosen(profile) == {"auto": true, "quality": WS.QUALITY_DEFAULT, "scale": 1.0, "cap": WS.IMAGE_CAP_DEFAULT},
+		"d'office : automatique, 60 images par seconde")
+	check(ImageSettings.sanitize({"auto": 3, "quality": "ultra", "scale": "x", "cap": 47}) == {"auto": true, "quality": WS.QUALITY_DEFAULT,
+		"scale": 1.0, "cap": WS.IMAGE_CAP_DEFAULT} and ImageSettings.sanitize({"scale": 0.7})["scale"] == 0.67, "profil retouché : valeurs sûres")
+	ImageSettings.choose(profile, {"auto": false, "quality": WS.QUALITY_LOW, "scale": 0.77, "cap": 30})
+	check(ImageSettings.chosen(profile) == {"auto": false, "quality": WS.QUALITY_LOW, "scale": 0.77, "cap": 30}, "un choix est gardé")
+	# Essais : un par carte et écran, les plus récents, un essai abîmé est à refaire.
+	for i in WS.IMAGE_TRIALS_KEPT + 2:
+		ImageSettings.remember(profile, _image_trial("s%d" % i))
+	ImageSettings.remember(profile, _image_trial("s3", WS.QUALITY_HIGH, 0), true)
+	var list: Array = profile.options[ImageSettings.OPT_TRIALS]
+	check(list.size() == WS.IMAGE_TRIALS_KEPT and ImageSettings.trial(profile, "s3")["choice"]["quality"] == WS.QUALITY_HIGH
+		and ImageSettings.trial(profile, "s0").is_empty(), "les derniers essais sont gardés, un seul par écran")
+	list.append_array([12, {"signature": "abîmé", "choice": 3}, {"signature": "coupé", "models": {}, "choice": {}}])
+	check(ImageSettings.trial(profile, "abîmé").is_empty() and ImageSettings.trial(profile, "coupé").is_empty()
+		and ImageSettings.find_trial("rien", "s3").is_empty(), "un essai illisible est à refaire, sans erreur")
+	check(ImageSettings.is_readable(_image_trial("s")), "un bon essai se lit")
+	for bad: Array in [["choice", "step", 99], ["choice", "step", -1], ["choice", "step", "2"], ["choice", "light", "non"], ["choice", "held", 1],
+			["choice", "quality", "ultra"], ["model", "fixed", "x"], ["model", "per_mpx", []], ["model", "cpu", NAN], ["model", "fixed", -3.0], ["model", "gpu", 1]]:
+		var t := _image_trial("s")
+		(t["choice"] if bad[0] == "choice" else t["models"][ImageChoice.FULL])[bad[1]] = bad[2]
+		check(not ImageSettings.is_readable(t), "essai retouché (%s : %s) : à refaire" % [bad[1], bad[2]])
+	# Ce qu'on garde de deux essais du même écran.
+	var hurried := _image_trial("s", WS.QUALITY_MEDIUM, 5, 2.2)
+	var calm := _image_trial("s", WS.QUALITY_MEDIUM, 1)
+	var first := ImageSettings.settle_trial({}, hurried, false)
+	check(first["passes"] == 1 and ImageSettings.to_confirm(first), "un essai qui allège se refait, à un autre lancement")
+	var second := ImageSettings.settle_trial(first, calm, false)
+	check(second["choice"]["step"] == 1 and second["passes"] == 2 and not ImageSettings.to_confirm(second), "le plus rapide des deux reste, une fois pour toutes")
+	check(ImageSettings.settle_trial(ImageSettings.settle_trial({}, calm, false), hurried, false)["choice"]["step"] == 1, "dans un ordre comme dans l'autre")
+	check(ImageSettings.settle_trial(second, hurried, true)["choice"]["step"] == 5, "refait à la demande : il remplace")
+	check(not ImageSettings.to_confirm(ImageSettings.settle_trial({}, _image_trial("s", WS.QUALITY_MEDIUM, 0), false)), "rien d'allégé : rien à confirmer")
+	var passed := {"signature": "s", "skipped": true}
+	for asked: bool in [true, false]:
+		check(ImageSettings.settle_trial(second, passed, asked) == second, "Échap n'efface jamais un bon essai")
+	check(ImageSettings.settle_trial({}, passed, false) == passed and not ImageSettings.to_confirm(passed), "passé la première fois : gardé comme tel")
+	# Trop lent en jeu : une qualité en dessous, jusqu'à un essai demandé.
+	ImageSettings.remember(profile, _image_trial("ici"))
+	check(ImageSettings.ease(profile, WS.QUALITY_LOW) == "" and ImageSettings.eased(profile) == "", "« basse » : rien de plus léger")
+	check(ImageSettings.ease(profile, WS.QUALITY_MEDIUM) == WS.QUALITY_LOW and ImageSettings.eased(profile) == WS.QUALITY_LOW, "de moyenne à basse")
+	var after := ImageSettings.plan(ImageSettings.sanitize({}), ImageSettings.trial(profile, "ici"), Vector2i(2560, 1600), ImageSettings.eased(profile))
+	check(after["quality"] == WS.QUALITY_LOW and not after["light"], "le prochain monde s'ouvre en basse, malgré l'essai")
+	check(ImageSettings.plan(ImageSettings.sanitize({"auto": false, "quality": WS.QUALITY_HIGH}), {}, Vector2i(2560, 1600), WS.QUALITY_LOW)["quality"] == WS.QUALITY_HIGH,
+		"à la main, le joueur décide")
+	ImageSettings.remember(profile, {"signature": "ici", "skipped": true}, true)
+	ImageSettings.remember(profile, _image_trial("ici"))
+	check(ImageSettings.eased(profile) == WS.QUALITY_LOW, "ni un essai passé, ni un essai de lui-même ne l'oublie")
+	ImageSettings.remember(profile, _image_trial("ici"), true)
+	check(ImageSettings.eased(profile) == "", "un essai demandé l'oublie")
+	check(ImageKeeper.heavy_text(WS.QUALITY_MEDIUM, false).contains("basse") and ImageKeeper.heavy_text(WS.QUALITY_LOW, false) == ""
+		and ImageKeeper.heavy_text(WS.QUALITY_MEDIUM, true).contains("lancé"), "et le joueur l'apprend")
+	# Profil illisible : jamais réécrit, mais les choix et l'essai valent jusqu'à la fermeture.
+	var broken := FakeProfile.new()
+	broken.refuses = true
+	ImageSettings.choose(broken, {"auto": false, "quality": WS.QUALITY_LOW, "scale": 0.59, "cap": 30})
+	ImageSettings.remember(broken, _image_trial("s"))
+	check(broken.options.is_empty() and ImageSettings.chosen(broken) == {"auto": false, "quality": WS.QUALITY_LOW, "scale": 0.59, "cap": 30}
+		and ImageSettings.usable(ImageSettings.trial(broken, "s")), "profil illisible : choix et essai tenus en mémoire")
+	ImageSettings.memory.clear()
+	broken.free()
+	# Aller-retour par un vrai fichier de profil.
+	var cfg := ConfigFile.new()
+	cfg.set_value("options", "e", ImageSettings.with_trial([], _image_trial("s")))
+	var back := ConfigFile.new()
+	back.parse(cfg.encode_to_text())
+	check(ImageSettings.find_trial(back.get_value("options", "e"), "s") == _image_trial("s"), "écrit puis relu : le même essai")
+	profile.free()
+	# Ce qui s'applique.
+	var auto := ImageSettings.sanitize({})
+	var retina := Vector2i(2560, 1600)
+	var p := ImageSettings.plan(auto, {}, retina)
+	check(p["quality"] == WS.QUALITY_DEFAULT and p["start"] == 0 and p["bottom"] == ImageChoice.floor_step(1600) and p["cap"] == 60,
+		"sans essai (ou passé) : réglages d'office, la définition peut baisser en jouant")
+	check(ImageSettings.plan(auto, {"skipped": true}, retina) == p, "essai passé : pareil")
+	var trial := _image_trial("s")
+	p = ImageSettings.plan(auto, trial, retina)
+	var small := ImageSettings.plan(auto, trial, Vector2i(1280, 720))
+	check(p["start"] > small["start"] and small["start"] == 0 and p["start"] <= p["bottom"] and p["top"] == 0, "la définition de départ suit la taille de la fenêtre")
+	check(p["cost"].size() == WS.IMAGE_SCALES.size() and p["cost"][0] == 1.0 and p["cost"][5] > 0.25 and p["cost"][5] < 1.0,
+		"le jeu sait ce que rapporte chaque définition %s" % p["cost"])
+	p = ImageSettings.plan(ImageSettings.sanitize({"auto": false, "quality": WS.QUALITY_HIGH, "scale": 0.59, "cap": 120}), trial, retina)
+	check(p["quality"] == WS.QUALITY_HIGH and p["top"] == p["bottom"] and p["start"] == p["top"] and WS.IMAGE_SCALES[p["top"]] == 0.59 and p["cap"] == 120,
+		"à la main : rien ne bouge tout seul")
+	check(ImageSettings.max_fps_for(60, 60.0) == 0 and ImageSettings.max_fps_for(60, 59.94) == 0 and ImageSettings.max_fps_for(60, 120.0) == 60
+		and ImageSettings.max_fps_for(60, -1.0) == 60 and ImageSettings.max_fps_for(0, 120.0) == 0, "plafond : inutile quand l'écran le tient déjà")
+	check(is_equal_approx(ImageSettings.room_for(60, 120.0), 1000.0 / 60.0) and ImageSettings.room_for(60, 50.0) == 20.0
+		and is_equal_approx(ImageSettings.room_for(0, 120.0), 1000.0 / 120.0) and is_equal_approx(ImageSettings.room_for(0, -1.0), 1000.0 / 60.0),
+		"temps prévu d'une image : le plafond, ou l'écran s'il est plus lent")
+	# « Moyenne » allégée : entre basse et moyenne, lue par tous les réglages.
+	for pair: Array in [[WS.QUALITY_PRESETS, WS.QUALITY_LIGHT], [WS.PEINT_PRESETS, WS.PEINT_LIGHT]]:
+		for key: String in pair[1]:
+			var v := float(pair[1][key])
+			check(v >= float(pair[0][WS.QUALITY_LOW][key]) and v < float(pair[0][WS.QUALITY_MEDIUM][key]), "allégée, %s : entre basse et moyenne" % key)
+	VisualSettings.quality()
+	var kept := [VisualSettings._quality, VisualSettings._quality_explicit, VisualSettings._light, VisualSettings._allure]
+	VisualSettings._quality_explicit = false
+	VisualSettings.choose(WS.QUALITY_MEDIUM, true)
+	check(VisualSettings.get_value("shadow_atlas") == WS.QUALITY_LIGHT["shadow_atlas"]
+		and load(PEINT + "allure.gd").reglage("detail") == false and VisualSettings.get_value("props_radius") == WS.QUALITY_PRESETS[WS.QUALITY_MEDIUM]["props_radius"],
+		"allégée : ses valeurs, et celles de moyenne pour le reste")
+	check(not VisualSettings._quality_wanted, "choisie par l'essai : le style blocs garde son ancien aspect")
+	VisualSettings.choose(WS.QUALITY_LOW, true, true)
+	check(VisualSettings._quality_wanted, "choisie par le joueur : il la suit")
+	VisualSettings._quality_wanted = false
+	check(not VisualSettings.is_light() and VisualSettings.quality() == WS.QUALITY_LOW, "seule moyenne s'allège")
+	VisualSettings._quality_explicit = true
+	VisualSettings.choose(WS.QUALITY_HIGH)
+	check(VisualSettings.quality() == WS.QUALITY_LOW, "--qualite= l'emporte toujours")
+	VisualSettings._quality = kept[0]
+	VisualSettings._quality_explicit = kept[1]
+	VisualSettings._light = kept[2]
+	VisualSettings._allure = kept[3]
+	VisualSettings._allure_setting = [kept[0], kept[2]]
+
+
+## Une ligne du compte rendu.
+static func _image_row(minute: float, fps: float, script: float, gpu: float, gauge := 0.5, nodes := 900) -> Dictionary:
+	return {"time": minute * 60.0, "fps": fps, "worst": 24.0, "script": script, "physics": 0.4, "render": 1.0, "gpu": gpu, "scale": 0.77,
+		"pixels": Vector2i(2560, 1600), "gauge": gauge, "nodes": nodes, "memory": 300.0, "video": 500.0, "draws": 700, "shapes": 900.0,
+		"jobs": 0, "edits": 12, "region": "plaine", "hour": "14 h 20", "focused": true}
+
+
+func _test_image_report() -> void:
+	check(ImageReport.asked(PackedStringArray(["--mesure"])) and not ImageReport.asked(PackedStringArray(["--qualite=basse"])), "option de lancement")
+	var text_of := func(trials: Array, rows: Array) -> String:
+		var lines := PackedStringArray()
+		for r: Dictionary in rows:
+			lines.append(ImageReport.row_text(r))
+		var text := ImageReport.compose({"processeur": "Essai"}, trials, rows, lines)
+		check(text.count("\n") > rows.size() and text.contains("Les chiffres"), "les phrases, puis les chiffres")
+		return text.get_slice("--- Les chiffres ---", 0)
+	var calm: Array[Dictionary] = []
+	var heavy: Array[Dictionary] = []
+	var hot: Array[Dictionary] = []
+	for i in 20:
+		calm.append(_image_row(i / 6.0, 60.0, 3.0, 9.0))
+		heavy.append(_image_row(i / 6.0, 60.0 - i, 3.0 + i * 0.4, 9.0, 0.5, 900 + i * 40))
+		hot.append(_image_row(i / 6.0, 60.0 - i, 3.0 + i * 0.1, 9.0 + i * 0.35, 0.5 + i * 0.02))
+	var first := _image_trial("s")
+	var alone: String = text_of.call([first], [])
+	check(alone.contains("tient 60 images par seconde en qualité moyenne") and alone.contains("Quoi faire : joue quelques minutes"), "l'essai seul : ce que tient l'ordinateur, puis quoi faire")
+	var same: Array[Dictionary] = [first, _image_trial("s")]
+	var text: String = text_of.call(same, calm)
+	check(text.contains("le même temps, à 5 % près") and text.contains("ne s'est pas alourdi") and text.contains("Quoi faire : rien"), "rien ne change : c'est dit")
+	# Un écart se dit, même petit : jamais « le même temps » pour 14 % de plus.
+	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.14)], hot)
+	check(text.contains("14 % de temps en plus") and text.contains("ralentit un peu") and not text.contains("même temps") and not text.contains("ne ralentit pas"),
+		"14 % de plus : dit tel quel, sans conclure trop vite")
+	check(ImageReport.same_scene_text(-0.2, false).contains("20 % de temps en moins") and ImageReport.same_scene_text(0.17, true).contains("hasard"),
+		"moins long, ou mesuré sur trop peu d'images : dit aussi")
+	var few := _image_trial("s")
+	few["measured"][0]["frames"] = 5
+	check(ImageReport._few_frames([first, few]) and not ImageReport._few_frames([first]), "cinq images : peu")
+	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.4)], hot)
+	check(text.contains("40 % de temps en plus : ton ordinateur chauffe") and text.contains("ne s'est pas alourdi"),
+		"même scène plus chère à la fin : l'ordinateur chauffe, pas le jeu")
+	check(text.contains("Quoi faire : branche"), "et quoi faire")
+	var said := ImageReport.compose({}, same, heavy, PackedStringArray(["une ligne"]))
+	check(said.count("Quoi faire") == 2 and said.find(ImageReport.SHORT_TITLE) > said.find("une ligne"), "les phrases reviennent tout en bas, après les chiffres")
+	check(text_of.call(same, calm.slice(0, 5)).contains("En jouant : 60 images par seconde en moyenne, sur 50 secondes"), "une partie courte, ou coupée : une phrase quand même")
+	var short: Array[Dictionary] = []
+	for i in 5:
+		short.append(_image_row(i / 6.0, 20.0, 3.0, 40.0))
+	check(text_of.call(same, short).contains("Quoi faire : dans « Image »"), "courte et lente : quoi faire, tout de suite")
+	var part := _image_trial("s")
+	part["whole"] = false
+	check("\n".join(ImageReport.trial_lines(part)).contains("n'a pas fini de se bâtir"), "« scène incomplète » s'explique")
+	text = text_of.call(same, heavy)
+	check(text.contains("ne ralentit pas") and text.contains("Le jeu demande plus à la fin") and text.contains("le processeur")
+		and not text.contains("la carte graphique ("), "même scène, même coût, partie plus chère : le jeu s'alourdit, et où")
+	var drawn: Array[Dictionary] = []
+	var eased: Array[Dictionary] = []
+	for i in 20:
+		drawn.append(_image_row(i / 6.0, 60.0 - i, 3.0, 9.0 + i * 0.5))
+		eased.append(_image_row(i / 6.0, 60.0, 3.0, 5.0 + i * 0.3))
+	text = text_of.call(same, drawn)
+	check(text.contains("la carte graphique (") and not text.contains("le processeur ("), "la carte graphique, si c'est elle")
+	check(text_of.call(same, eased).contains("ne s'est pas alourdi"), "une carte graphique à l'aise, qui prend son temps : rien à dire")
+	var told := ImageReport.compose({}, [first], [], PackedStringArray(), PackedStringArray([ImageReport.note_text(65.0, ImageReport.change_text(0, 2, ImagePacer.WHY_SLOW))]))
+	check(told.contains("1:05  pleine → 77 % (ralentit)") and not text.contains("L'image changée"), "chaque changement de définition est noté, avec sa raison")
+	text = text_of.call([first], hot)
+	check(text.contains("Reviens au menu") and text.contains("chauffe sans doute"), "sans second essai : le petit calcul le laisse penser")
+	# À définition égale : la carte graphique qui coûte moins parce qu'on a baissé la
+	# définition n'est pas une carte plus rapide.
+	var lower := calm.duplicate(true)
+	for i in range(10, 20):
+		lower[i]["scale"] = 0.5
+		lower[i]["gpu"] = ImageChoice.time_at(first["models"][ImageChoice.FULL], Vector2i(2560, 1600), 0.5) \
+			* 9.0 / ImageChoice.time_at(first["models"][ImageChoice.FULL], Vector2i(2560, 1600), 0.77)
+	check(is_equal_approx(ImageReport.compare([first], lower)["gpu"], 1.0), "carte graphique comparée à définition égale")
+	check(text_of.call([{}], []).contains("n'a pas eu lieu"), "essai interrompu : dit, sans erreur")
+	check(is_equal_approx(ImageReport.worst(PackedFloat32Array([10, 10, 50, 10])), 50.0) and ImageReport.worst(PackedFloat32Array()) == 0.0
+		and ImageReport.gauge() > 0.0, "pires images, petit calcul")
+	# Rien de personnel : ni compte, ni chemin, ni monde.
+	var about := str(ImageReport.machine(root))
+	var home := OS.get_environment("HOME")
+	check(not about.contains("user://") and (home.is_empty() or not about.contains(home)), "l'ordinateur, jamais qui s'en sert %s" % about)
+	check(ImageReport.shown_path("/Users/lea/Library/mesure.txt", "/Users/lea") == "~/Library/mesure.txt", "dans le terminal, le chemin sans le nom du compte")
+
+
+func _test_image_trial_waits() -> void:
+	var a := func(ms: float, n: int) -> PackedFloat32Array:
+		var out := PackedFloat32Array()
+		out.resize(n)
+		out.fill(ms)
+		return out
+	# Une image de trois secondes : la carte prépare ses programmes, on ne mesure pas.
+	check(not ImageTrial.is_warm(PackedFloat32Array([3300.0]), 3.3) and not ImageTrial.is_warm(PackedFloat32Array([450.0, 440.0, 3300.0]), 4.2),
+		"une image qui traîne : la carte n'est pas prête")
+	check(ImageTrial.is_warm(PackedFloat32Array([3300.0, 450.0, 440.0]), 4.2) and ImageTrial.is_enough(a.call(440.0, 3), 1.3),
+		"ordinateur très lent : trois images suffisent")
+	check(not ImageTrial.is_warm(a.call(8.0, 5), 0.04) and not ImageTrial.is_warm(a.call(8.0, 20), 0.16) and ImageTrial.is_warm(a.call(8.0, 50), 0.4)
+		and not ImageTrial.is_enough(a.call(8.0, 50), 0.4) and ImageTrial.is_enough(a.call(8.0, 140), 1.12), "ordinateur rapide : assez de temps")
+	# L'écran passe de 60 à 120 images par seconde sans que la fenêtre bouge.
+	var before := [Engine.max_fps, root.scaling_3d_scale, root.scaling_3d_mode]
+	var screen := [60.0, Vector2i(2560, 1600)]
+	var keeper := ImageKeeper.new()
+	keeper.read_screen = func() -> Array: return screen.duplicate()
+	root.add_child(keeper)
+	check(Engine.max_fps == 0, "écran à 60 : il tient le plafond tout seul")
+	screen[0] = 120.0
+	keeper.look_at_screen(WS.IMAGE_SCREEN_POLL * 0.6)
+	check(Engine.max_fps == 0, "l'écran n'est pas demandé à chaque image")
+	keeper.look_at_screen(WS.IMAGE_SCREEN_POLL * 0.6)
+	check(Engine.max_fps == WS.IMAGE_CAP_DEFAULT and is_equal_approx(keeper.room, 1000.0 / 60.0), "écran passé à 120 : le plafond revient")
+	keeper.free()
+	Engine.max_fps = before[0]
+	root.scaling_3d_mode = before[2]
+	root.scaling_3d_scale = before[1]
+
+
+## La scène de l'essai se bâtit en entier, sans monde, sans serveur, sans prendre
+## la souris, et ne laisse rien derrière elle.
+func _test_image_scene() -> void:
+	var clocks := [ImageClock.new(), ImageClock.new()]
+	for c: ImageClock in clocks:
+		root.add_child(c)
+	clocks[0].free()
+	check(ImageClock._running == 1, "une horloge s'arrête : l'autre mesure encore la carte graphique")
+	clocks[1].free()
+	var saves := DirAccess.get_directories_at("user://saves") if DirAccess.dir_exists_absolute("user://saves") else PackedStringArray()
+	var nodes := root.find_children("*", "", true, false).filter(func(n: Node) -> bool: return not n.name.begins_with("VoxelEngineUpdater")).size()
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var kept := VisualSettings._allure
+	var scene := ImageScene.new()
+	root.add_child(scene)
+	var began := Time.get_ticks_msec()
+	while not scene.is_whole() and Time.get_ticks_msec() - began < 60000:
+		await process_frame
+	check(scene.is_whole(), "scène entière en %.1f s" % ((Time.get_ticks_msec() - began) / 1000.0))
+	check(scene.local_player.camera.current and scene.block_lights.get_sources().size() >= 2 and scene.world.edits.get_edit_count() > 40,
+		"l'œil du Passeur, une cabane, son feu et sa lanterne")
+	var at := scene.local_player.global_position
+	for i in 5:
+		await process_frame
+	check(scene.local_player.global_position == at and scene.find_children("*", "VoxelViewer", true, false).is_empty(), "le Passeur ne bouge pas, aucun terrain chargé")
+	scene.lighten()
+	check(VisualSettings.is_light() and scene.sun.directional_shadow_max_distance == WS.PEINT_LIGHT["portee_ombres"], "allégée sans rien rebâtir : ombres")
+	VisualSettings._light = false
+	VisualSettings._allure = kept
+	scene.settle()
+	scene.clear()
+	for i in 3:
+		await process_frame
+	# Voxel Tools pose lui-même un nœud sous la fenêtre, au premier terrain.
+	var left := root.find_children("*", "", true, false).filter(func(n: Node) -> bool: return not n.name.begins_with("VoxelEngineUpdater"))
+	check(left.size() == nodes and int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans,
+		"rien ne reste (%d nœuds avant ; après : %s)" % [nodes, left])
+	var after := DirAccess.get_directories_at("user://saves") if DirAccess.dir_exists_absolute("user://saves") else PackedStringArray()
+	check(after == saves, "aucun monde créé")
+	check(ImageTrial.screen_factor(Vector2i(1280, 720), Vector2i(2560, 1440)) == 2.0 and ImageTrial.screen_factor(Vector2i(1920, 1080), Vector2i(1280, 720)) == 1.0,
+		"mesuré à la taille de l'écran, même dans une petite fenêtre")
+
+
+## L'écran « Image » : du menu, tout se choisit et se garde ; en jeu, la qualité
+## attend le prochain monde, et il le dit.
+func _test_image_panel() -> void:
+	var session: Node = root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_image"
+	_remove_profile("__test_image")
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	check(menu.visible and not root.has_node("ImageTrial"), "sans écran : pas d'essai, le menu tout de suite")
+	var button: Button = menu.get_node("%ImageButton")
+	var panel: ImagePanel = menu.get_node("ImagePanel")
+	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
+	check(corner == ["KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
+	button.pressed.emit()
+	await process_frame
+	check(root.gui_get_focus_owner() is Button and root.gui_get_focus_owner().text == ImagePanel.AUTO_TEXT
+		and (menu.get_node("%Corner") as Control).focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED, "le clavier y entre, plus dans le menu dessous")
+	root.push_input(_key(KEY_T))
+	await process_frame
+	check(panel.visible and not menu.keys_panel.visible, "la touche des touches ne passe pas dessous")
+	var texts := _panel_texts(panel)
+	check(panel.visible and ImagePanel.AUTO_TEXT in texts and not WS.QUALITY_HIGH in texts and VisualSettings.quality() in texts,
+		"ouvert : automatique, ce qui sert en ce moment, rien d'autre à choisir")
+	_press_text(panel, ImagePanel.MANUAL_TEXT)
+	await process_frame
+	texts = _panel_texts(panel)
+	check(WS.QUALITY_HIGH in texts and "77 %" in texts and ImagePanel.CAP_SCREEN_TEXT in texts, "à la main : qualité, définition, images par seconde")
+	_press_text(panel, "77 %")
+	_press_text(panel, "30")
+	await process_frame
+	check(ImageSettings.chosen(session) == {"auto": false, "quality": VisualSettings.quality(), "scale": 0.77, "cap": 30}, "chaque choix est gardé")
+	var box: Control = panel._panel
+	check(root.get_visible_rect().encloses(box.get_global_rect()), "tient dans 1152 × 648")
+	var place := box.get_global_rect()
+	var way: Vector2 = _button_place(panel, ImagePanel.MANUAL_TEXT)
+	_press_text(panel, ImagePanel.AUTO_TEXT)
+	await _frames(2)
+	check(box.get_global_rect() == place and _button_place(panel, ImagePanel.MANUAL_TEXT) == way, "rien ne saute sous la souris d'un choix à l'autre")
+	# Ce qui est dit de l'essai suit ce qui se passe vraiment.
+	var was := [VisualSettings._quality, VisualSettings._quality_explicit]
+	VisualSettings._quality_explicit = false
+	panel._rebuild()
+	check(ImagePanel.TRIAL_NONE in _panel_texts(panel) and ImagePanel.AUTO_NO_TRIAL in _panel_texts(panel), "sans essai, on ne dit pas que le jeu le suit")
+	ImageSettings.remember(session, _image_trial(ImageSettings.signature(root)))
+	panel._rebuild()
+	check(ImageTrial.said(_image_trial("s")) in _panel_texts(panel) and ImagePanel.AUTO_NOTE in _panel_texts(panel), "essai fait : ce qu'il a trouvé")
+	await _frames(2)
+	check(box.get_global_rect() == place, "au même endroit une fois l'essai fait")
+	ImageSettings.ease(session, WS.QUALITY_MEDIUM)
+	panel._rebuild()
+	check(ImagePanel.EASED % ["moyenne", "basse"] in _panel_texts(panel), "trop lent en jeu : le jeu a pris plus léger, et c'est dit")
+	await _frames(2)
+	check(box.get_global_rect() == place, "l'écran garde sa taille avec ce message")
+	VisualSettings._quality_explicit = true
+	panel._rebuild()
+	check(ImagePanel.QUALITY_FORCED % VisualSettings.quality() in _panel_texts(panel) and ImagePanel.AUTO_FORCED in _panel_texts(panel)
+		and not ImagePanel.TRIAL_NONE in _panel_texts(panel), "--qualite= : dit pourquoi il n'y a pas d'essai, et quoi faire")
+	await _frames(2)
+	check(box.get_global_rect() == place, "et avec celui-là")
+	_press_text(panel, ImagePanel.MANUAL_TEXT)
+	await _frames(2)
+	check(VisualSettings.quality() in _panel_texts(panel) and _button_place(panel, "haute") == Vector2.INF and _button_place(panel, "77 %") != Vector2.INF
+		and box.get_global_rect() == place, "--qualite= à la main : la qualité se lit, le reste se choisit")
+	_press_text(panel, ImagePanel.AUTO_TEXT)
+	VisualSettings._quality = was[0]
+	VisualSettings._quality_explicit = was[1]
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(not panel.visible and root.gui_get_focus_owner() == button, "Échap le ferme, le clavier revient sur son bouton")
+	menu.free()
+	# Ce que l'essai a trouvé : une phrase, sans chiffre.
+	var figures := RegEx.create_from_string("[0-9%×]")
+	for quality: String in WS.QUALITY_LEVELS:
+		for light: bool in [false, true]:
+			for held: bool in [false, true]:
+				var t := _image_trial("s", quality)
+				t["choice"].merge({"light": light, "held": held}, true)
+				var said := ImageTrial.said(t)
+				check(ImageSettings.quality_text(quality, light) in said and said.count(".") == 1 and figures.search(said) == null, "l'essai dit : « %s »" % said)
+	var in_game := ImagePanel.new()
+	in_game.in_game = true
+	root.add_child(in_game)
+	in_game.open()
+	var explicit := VisualSettings._quality_explicit
+	VisualSettings._quality_explicit = false
+	_press_text(in_game, ImagePanel.MANUAL_TEXT)
+	_press_text(in_game, "haute")
+	await process_frame
+	check(ImagePanel.QUALITY_LATER % [VisualSettings.quality(), "haute"] in _panel_texts(in_game) and VisualSettings.quality() != WS.QUALITY_HIGH, "en jeu : la qualité attend le prochain monde, et c'est dit")
+	VisualSettings._quality_explicit = explicit
+	in_game._ask_trial()
+	check(ImageSettings.again and ImagePanel.TRIAL_LATER in _panel_texts(in_game), "en jeu : l'essai attend le retour au menu")
+	ImageSettings.again = false
+	in_game.free()
+	root.size = headless_size
+	_remove_profile("__test_image")
+	session.profile = keep_profile
+
+
+static func _panel_texts(panel: ImagePanel) -> PackedStringArray:
+	var out := PackedStringArray()
+	for n: Node in panel.find_children("*", "Label", true, false) + panel.find_children("*", "Button", true, false):
+		if not n.is_queued_for_deletion():
+			out.append(n.get("text"))
+	return out
+
+
+static func _button_place(panel: ImagePanel, text: String) -> Vector2:
+	for b: Button in panel.find_children("*", "Button", true, false):
+		if b.text == text and not b.is_queued_for_deletion():
+			return b.global_position
+	return Vector2.INF
+
+
+static func _press_text(panel: ImagePanel, text: String) -> void:
+	for b: Button in panel.find_children("*", "Button", true, false):
+		if b.text == text and not b.is_queued_for_deletion():
+			b.pressed.emit()
+			return
 
 
 # --- Utilitaires -------------------------------------------------------------

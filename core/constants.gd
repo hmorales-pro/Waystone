@@ -275,6 +275,10 @@ const MAX_BIOME_STEP := 4
 
 ## Distance d'affichage du joueur local (en blocs).
 const VIEW_DISTANCE := 160
+## Portée du terrain voxel quand il n'est plus dessiné (World.hide_terrain) : la
+## visée, les ouvrages qu'on touche et la caméra du mode photo, avec de l'avance
+## pour le vol libre.
+const HIDDEN_TERRAIN_DISTANCE := 64
 ## Brume normale, et brume maximale au bord du monde (elle s'épaissit à
 ## l'approche du bord pour cacher la fin du monde).
 const FOG_DENSITY := 0.0035
@@ -1781,6 +1785,8 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ## - ssao_quality : occlusion ambiante d'écran (-1 : aucune, sinon
 ##   RenderingServer.EnvironmentSSAOQuality) ;
 ## - glow : lueur des zones très claires ; halo : halo des blocs qui éclairent ;
+##   glow_smooth : lueur agrandie avec douceur (12 lectures par point au lieu de
+##   3, à peine de différence : ses étages sont déjà flous) ;
 ## - sun_shadow_distance : portée des ombres du soleil (blocs) ;
 ## - shadow_atlas : côté (pixels) de la carte des ombres du soleil ;
 ## - soft_shadow_quality : douceur des ombres (RenderingServer.ShadowQuality) ;
@@ -1804,7 +1810,7 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   lointaine, à moins de triangles.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
-	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "halo", "sun_shadow_distance",
+	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
 	"relief_jobs", "relief_per_frame", "tree_lod_distance"]
@@ -1813,7 +1819,7 @@ const QUALITY_PRESETS := {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
 		"props_medium_visibility": 40.0, "props_tree_visibility": 72.0, "leaf_hide_distance": 56.0,
 		"leaf_lod_distance": 24.0, "props_shadow_chunks": 1, "edge_samples": 0, "ssao_quality": -1,
-		"glow": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
+		"glow": false, "glow_smooth": false, "halo": false, "sun_shadow_distance": 64.0, "shadow_atlas": 2048,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
@@ -1824,7 +1830,7 @@ const QUALITY_PRESETS := {
 		"props_medium_visibility": 52.0, "props_tree_visibility": 96.0, "leaf_hide_distance": 72.0,
 		"leaf_lod_distance": 36.0, "props_shadow_chunks": 2, "edge_samples": 4,
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
-		"glow": true, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
+		"glow": true, "glow_smooth": false, "halo": true, "sun_shadow_distance": 96.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
@@ -1835,7 +1841,7 @@ const QUALITY_PRESETS := {
 		"props_medium_visibility": 64.0, "props_tree_visibility": 112.0, "leaf_hide_distance": 88.0,
 		"leaf_lod_distance": 48.0, "props_shadow_chunks": 6, "edge_samples": 8,
 		"ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
-		"glow": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
+		"glow": true, "glow_smooth": true, "halo": true, "sun_shadow_distance": 120.0, "shadow_atlas": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
@@ -1856,24 +1862,30 @@ const QUALITY_PRESETS := {
 ##   s'arrêtent ; celles des arbres ne vont pas plus loin ;
 ## - finesse : lod_bias du relief, des terres lointaines et des roches ;
 ## - mousse : pas par bloc du toit ; nuit : lucioles ; halte : part des pierres
-##   et des plantes au pied des murs.
+##   et des plantes au pied des murs ;
+## - detail : toutes les lectures de textures des shaders (faux : PE_SIMPLE).
 const PEINT_PRESETS := {
 	QUALITY_LOW: {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
-		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45,
+		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "detail": false,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
 		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
-		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 104.0, "portee_ombres": 136.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7,
+		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 88.0, "portee_ombres": 112.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7, "detail": true,
 	},
 	QUALITY_HIGH: {
 		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
 		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
-		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0,
+		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0, "detail": true,
 	},
 }
+## « Moyenne » allégée (VisualSettings.is_light) : le pays de « moyenne », moins ce
+## qui coûte sans presque se voir. Un choix de l'essai de l'image, jamais un
+## quatrième réglage ; chaque valeur entre « basse » et « moyenne » (testé).
+const QUALITY_LIGHT := {"shadow_atlas": 2048, "avatar_shadow_distance": 16.0}
+const PEINT_LIGHT := {"portee_ombres": 96.0, "ombres": 72.0, "detail": false}
 ## Moteur de rendu requis par la passe des arêtes et la SSAO (tampon des
 ## normales) : ailleurs (Mobile, Compatibility), elles sont sautées.
 const RENDERER_FORWARD_PLUS := "forward_plus"
@@ -2530,6 +2542,139 @@ const ARRIVAL_SEEN_ENOUGH := 0.8
 ## Derrière le voile : carrés du relief calculés à la fois, mis en place par image.
 const ARRIVAL_JOBS := 16
 const ARRIVAL_PER_FRAME := 24
+
+# --- Image : l'essai avant de jouer, la fluidité en jeu (client/image/) ---------------
+## Lancement : refaire l'essai et tenir le compte rendu (ImageReport).
+const IMAGE_REPORT_ARG := "--mesure"
+## Version de l'essai : à augmenter quand sa scène, ses réglages ou son choix
+## changent ; chacun le refait alors une fois.
+const IMAGE_TRIAL_VERSION := 2
+## Essais gardés dans le profil, un par couple carte graphique et écran.
+const IMAGE_TRIALS_KEPT := 4
+## Fois où un essai se fait de lui-même, chacune à un lancement différent, quand
+## il a dû alléger quelque chose : un ordinateur occupé ou déjà chaud peut faire
+## croire à une carte lente, rien ne fait croire à une carte rapide. On garde le
+## meilleur.
+const IMAGE_TRIAL_PASSES := 2
+## Scène de l'essai : toujours le même monde (jamais créé ni sauvegardé), l'œil et
+## ce qu'il regarde (y : au-dessus du sol montré), le champ (degrés), l'heure.
+const IMAGE_TRIAL_SEED := 183137
+const IMAGE_TRIAL_EYE := Vector3(780.5, 1.9, 1119.5)
+const IMAGE_TRIAL_LOOK := Vector3(772.5, 1.5, 1106.0)
+const IMAGE_TRIAL_FOV := 80.0
+const IMAGE_TRIAL_TIME := 0.69
+## Durées (s) : l'essai entier au plus ; la scène a ce temps-là pour se bâtir ;
+## une mesure ; la même en chauffant avant (tampons neufs, programmes préparés).
+const IMAGE_TRIAL_TIMEOUT := 18.0
+const IMAGE_TRIAL_BUILD_TIME := 10.0
+const IMAGE_TRIAL_SAMPLE_TIME := 1.1
+const IMAGE_TRIAL_WARM_TIME := 0.35
+const IMAGE_TRIAL_WARM_FRAMES := 6
+const IMAGE_TRIAL_SAMPLE_FRAMES := 5
+## Images d'une mesure (et de sa chauffe) quand chacune prend plus de ce temps
+## (ms) : la réponse est évidente, inutile de faire attendre.
+const IMAGE_TRIAL_LEAST_FRAMES := 3
+const IMAGE_TRIAL_LONG_FRAME := 100.0
+## La chauffe dure tant que la dernière image prend ce facteur de plus que la plus
+## courte : la carte prépare encore ses programmes.
+const IMAGE_TRIAL_WARM_CALM := 1.5
+## Secondes où l'essai montre ce qu'il a trouvé (une touche suffit pour passer).
+const IMAGE_TRIAL_RESULT_TIME := 4.0
+## Définitions mesurées : deux suffisent à séparer la part fixe d'une image de la
+## part par point.
+const IMAGE_TRIAL_SCALES: Array[float] = [1.0, 0.5]
+## Définitions du monde (part du côté de la fenêtre), de la pleine à la plus
+## basse. L'interface est toujours à pleine définition.
+const IMAGE_SCALES: Array[float] = [1.0, 0.85, 0.77, 0.67, 0.59, 0.5]
+## Lignes du monde sous lesquelles l'automatique ne descend pas, bornées entre
+## ces deux définitions : un écran Retina a plus de points à céder qu'un autre.
+const IMAGE_FLOOR_LINES := 800.0
+const IMAGE_FLOOR_MIN := 0.5
+const IMAGE_FLOOR_MAX := 0.77
+## Images par seconde : plafonds proposés (0 : celles de l'écran), le premier choix.
+const IMAGE_CAPS: Array[int] = [30, 60, 120, 0]
+const IMAGE_CAP_DEFAULT := 60
+## Part du temps d'une image que l'essai s'autorise. Il mesure un ordinateur
+## encore frais, à pleine vitesse, sans bêtes ni amis : le reste est la marge
+## pour la chaleur et pour ce qui vit dans une vraie partie.
+const IMAGE_BUDGET_SHARE := 0.6
+## « Moyenne » allégée ne se mesure que si la pleine, au plancher de la définition,
+## ne dépasse pas ce facteur du temps voulu : au-delà, elle ne tiendrait pas non plus.
+const IMAGE_LIGHT_REACH := 2.0
+## Baisser la définition vaut la peine si l'image y gagne au moins cette part de
+## son temps : la même règle pour l'essai (ImageChoice) et en jeu (ImagePacer).
+const IMAGE_LEAST_GAIN := 0.06
+## La même pour le processeur, et ce que l'essai ajoute quand sa scène n'a pas eu
+## le temps d'être entière.
+const IMAGE_CPU_SHARE := 0.55
+const IMAGE_UNFINISHED_FACTOR := 1.25
+## Un temps de carte graphique est tenu pour faux si, avec celui du processeur, il
+## explique moins que cette part d'images que la définition allonge d'autant ;
+## écart toléré autour du temps de l'écran (ImageChoice.model).
+const IMAGE_ODD_SHARE := 0.5
+const IMAGE_ODD_GROWTH := 1.15
+const IMAGE_SCREEN_MARGIN := 0.04
+## « Haute » d'elle-même seulement si « moyenne » ne prend, à pleine définition,
+## que cette part du temps d'une image.
+const IMAGE_HIGH_SHARE := 0.22
+## En jeu (ImagePacer) : secondes laissées à un monde qui s'ouvre. Puis une
+## fenêtre d'une seconde est lente quand ses images durent ce facteur de plus que
+## prévu (calme en dessous de l'autre), les plus longues écartées ; ou quand une
+## part d'entre elles est manquée (une image manquée : ce facteur de plus que prévu).
+const PACER_SETTLE := 8.0
+const PACER_WINDOW := 1.0
+const PACER_SLOW := 1.12
+const PACER_CALM := 1.05
+const PACER_FAR := 1.6 # très en retard : plusieurs crans d'un coup
+const PACER_OUTLIERS := 0.15
+const PACER_LATE := 0.1
+const PACER_LATE_FRAME := 1.5
+## Secondes lentes avant de baisser, délai après un changement, calme demandé
+## avant de remonter, doublé à chaque remontée manquée jusqu'au plafond ; une
+## remontée est manquée si l'on ralentit dans ce délai-là.
+const PACER_SLOW_TIME := 4.0
+const PACER_HOLD := 4.0
+const PACER_CALM_TIME := 45.0
+const PACER_CALM_MAX := 900.0
+const PACER_RAISE_TRIAL := 60.0
+## Tout en bas et toujours en retard : la définition de départ est rendue pendant
+## la preuve (secondes ; sa première fenêtre ne compte pas), et l'on compare, au
+## même endroit, l'une juste après l'autre. Si baisser ne fait rien gagner
+## (IMAGE_LEAST_GAIN), elle reste rendue. Repos avant de refaire la preuve, doublé
+## à chaque fois jusqu'au plafond.
+const PACER_PROOF_TIME := 3.0
+const PACER_REST := 300.0
+const PACER_REST_MAX := 2400.0
+## Le processeur ou la carte graphique est en cause s'il prend cette part de
+## l'image ; part du temps prévu visée après une baisse, et permise avant une
+## remontée (au-dessus du départ de l'essai : IMAGE_BUDGET_SHARE, sa marge).
+const PACER_SHARE := 0.7
+const PACER_GPU_TARGET := 0.85
+const PACER_GPU_RAISE := 0.8
+## Une carte à l'aise ralentit d'elle-même et annonce un temps plus long. Quand ce
+## temps refuse la remontée mais que le calme dure ce facteur de l'attente, on
+## essaie quand même, jusqu'au départ de l'essai.
+const PACER_DOUBT := 4.0
+## Secondes de retard que la définition ne peut plus rattraper (moins celles de
+## calme) avant de prendre une qualité plus légère au prochain monde ouvert.
+const PACER_HEAVY_TIME := 30.0
+## Secondes entre deux regards à l'écran : sa cadence peut changer sans que la
+## fenêtre bouge (économie d'énergie, autre écran).
+const IMAGE_SCREEN_POLL := 1.0
+## Rang de passage des sondes d'ImageClock : avant et après tout le reste.
+const IMAGE_CLOCK_PRIORITY := 1 << 30
+## Compte rendu (--mesure) : fichier de cet ordinateur, secondes entre deux
+## lignes, premières secondes d'un monde laissées de côté, lignes comparées au
+## début et à la fin, lignes gardées, écart qui compte.
+const IMAGE_REPORT_FILE := "user://mesure.txt"
+const IMAGE_REPORT_STEP := 10.0
+const IMAGE_REPORT_SETTLE := 20.0
+const IMAGE_REPORT_ENDS := 6
+const IMAGE_REPORT_ROWS_MAX := 2160
+const IMAGE_REPORT_RISE := 1.15
+const IMAGE_REPORT_SAME := 0.05 # « le même temps » : pas plus d'écart que cela
+const IMAGE_REPORT_FEW := 20 # images d'une mesure : en dessous, le hasard y pèse
+const IMAGE_REPORT_FALL := 0.95 # images par seconde, fin sur début : en dessous, ça ralentit
 
 # --- Pseudos -----------------------------------------------------------------
 const NICKNAME_MIN_LENGTH := 2

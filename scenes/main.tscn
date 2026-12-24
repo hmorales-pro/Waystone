@@ -378,6 +378,11 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "Touches"
 
+[node name="ImageButton" type="Button" parent="Corner"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Image"
+
 [node name="QuitButton" type="Button" parent="Corner"]
 unique_name_in_owner = true
 layout_mode = 2

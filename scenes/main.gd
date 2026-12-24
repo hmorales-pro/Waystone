@@ -12,7 +12,8 @@ extends Control
 ## Jalon 10 : pour un monde Voyage d'avant les forces du Passeur, un choix
 ## unique (garder les forces et l'appétit, ou Voyage sans forces ni appétit),
 ## réglé au premier lancement (WorldSave.settle_body_choice).
-## « Touches » : la page de toutes les touches du jeu (KeysPanel).
+## « Touches » : la page de toutes les touches du jeu (KeysPanel) ; « Image » : la
+## qualité, la définition et le nombre d'images (ImagePanel).
 ## Lancé avec --essai-filon, le jeu passe le menu et ouvre un monde d'essai neuf
 ## (VeinTrial).
 
@@ -28,7 +29,7 @@ const CARD_WIDTH := 480.0
 const LEFT_MARGIN := 72.0
 const LEFT_MARGIN_PART := 0.06
 const TOP_MARGIN := 16
-## « Touches » et « Quitter », au coin bas droit de la fenêtre.
+## « Touches », « Image » et « Quitter », au coin bas droit de la fenêtre.
 const CORNER_MARGIN := 24.0
 ## Titre : part de la hauteur de la fenêtre, bornée.
 const TITLE_PART := 0.125
@@ -58,6 +59,8 @@ const SHEET_MIN := 160.0
 var appearance_panel: AppearancePanel
 ## La page des touches, par-dessus le menu.
 var keys_panel: KeysPanel
+## La qualité, la définition et le nombre d'images, par-dessus le menu.
+var image_panel: ImagePanel
 var _connecting := false
 ## Le monde choisi, et la page d'où l'on est allé en chercher un autre.
 var _world := ""
@@ -70,6 +73,8 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 func _ready() -> void:
 	ScreenScale.install(get_window())
+	ImageKeeper.install(get_window())
+	ImageReport.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	theme = UiStyle.theme()
 	_dress()
@@ -134,8 +139,13 @@ func _ready() -> void:
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
 	keys_panel.closed.connect(func() -> void: %KeysButton.grab_focus(true))
+	image_panel = ImagePanel.new()
+	image_panel.name = "ImagePanel"
+	add_child(image_panel)
+	%ImageButton.pressed.connect(image_panel.open)
+	image_panel.closed.connect(func() -> void: %ImageButton.grab_focus(true))
 	# Sous un panneau, le menu ne prend plus le clavier.
-	for panel: Control in [appearance_panel, keys_panel]:
+	for panel: Control in [appearance_panel, keys_panel, image_panel]:
 		panel.visibility_changed.connect(_keep_keyboard)
 	var balade: Label = %BaladeCard.get_node("Box/Description")
 	balade.text = KeyLabels.fill(balade.text)
@@ -153,6 +163,9 @@ func _ready() -> void:
 	if not Session.last_error.is_empty():
 		_say(Session.last_error)
 		Session.last_error = ""
+	await ImageTrial.before_playing(self) # au premier lancement ; sinon, revient tout de suite
+	if get_viewport().gui_get_focus_owner() == null:
+		_first_choice().grab_focus(true) # l'essai a caché le menu : le clavier revient
 	if VeinTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
@@ -181,8 +194,13 @@ func _fit_sheet() -> void:
 	%Sheet.custom_minimum_size.y = minf(%Pages.get_combined_minimum_size().y, maxf(size.y - 2.0 * TOP_MARGIN - above - paper, SHEET_MIN))
 
 
+## Vrai si un panneau est ouvert sur le menu.
+func _is_covered() -> bool:
+	return appearance_panel.visible or keys_panel.visible or image_panel.visible
+
+
 func _keep_keyboard() -> void:
-	var covered := appearance_panel.visible or keys_panel.visible
+	var covered := _is_covered()
 	for c: Control in [%Margin, %Corner]:
 		c.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if covered else Control.FOCUS_BEHAVIOR_INHERITED
 
@@ -214,11 +232,17 @@ func show_page(page: Control) -> void:
 	%Subtitle.visible = page == %HomePage
 	_shorten()
 	%Sheet.scroll_vertical = 0
-	var first: Control = {%HomePage: %SoloButton, %WorldsPage: world_name_edit, %TogetherPage: %HostButton}[page]
+	_first_choice().grab_focus(true)
+
+
+## Où le clavier se pose sur la page montrée.
+func _first_choice() -> Control:
+	if %WorldsPage.visible:
+		return world_name_edit
 	# Un choix fait une fois pour toutes ne se règle pas d'une touche en passant.
-	if opens != null and body_choice.visible:
-		first = keep_body_choice
-	first.grab_focus(true)
+	if body_choice.visible:
+		return keep_body_choice
+	return %SoloButton if %HomePage.visible else %HostButton
 
 
 ## « À plusieurs » porte aussi le monde et le pseudo : ce que ses boutons disent déjà
@@ -340,7 +364,7 @@ func open_keys() -> void:
 
 ## Échap revient à la première page, même depuis un champ (qui la garderait).
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and not %HomePage.visible and not appearance_panel.visible and not keys_panel.visible:
+	if event.is_action_pressed("pause") and not %HomePage.visible and not _is_covered():
 		if %WorldsPage.visible:
 			_leave_worlds()
 		else:
@@ -351,7 +375,7 @@ func _input(event: InputEvent) -> void:
 ## La touche de la page des touches, quand on n'écrit pas dans un champ (il la
 ## garde alors pour lui).
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_action_pressed("toggle_keys") and not appearance_panel.visible:
+	if event.is_action_pressed("toggle_keys") and not _is_covered():
 		open_keys()
 		get_viewport().set_input_as_handled()
 

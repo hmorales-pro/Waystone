@@ -75,6 +75,7 @@ var bag_panel: BagPanel
 var journal_panel: JournalPanel
 ## La page des touches.
 var keys_panel: KeysPanel
+var image_panel: ImagePanel # posé sur la pause
 ## Aide sous le viseur, et les gestes que le joueur sait déjà faire (profil).
 var aim_help: AimHelp
 var lessons: GestureLessons
@@ -267,19 +268,20 @@ func _ready() -> void:
 	aim_help.name = "AimHelp"
 	add_child(aim_help)
 	pistes_shown = session == null or session.get_pistes_shown()
-	# Reprendre d'abord ; ce qui s'ouvre, puis les réglages ; partir, à part.
+	# Reprendre d'abord ; le jeu, puis les réglages ; partir, à part.
 	var doors := _pause_group(pause_box)
 	_pause_button(doors, "JournalButton", "Carnet de route (%s)" % KeyLabels.of("toggle_journal"), func() -> void:
 		close_pause()
 		open_journal())
-	_pause_button(doors, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
 	_pause_button(doors, "PhotoButton", "Mode photo (%s)" % KeyLabels.of("photo_mode"), func() -> void:
 		close_pause()
 		player.camera_rig.enter_photo())
-	_pause_button(doors, "HomeButton", "Retourner à ma base (%s)" % KeyLabels.of("go_home"), func() -> void:
+	_pause_button(doors.get_parent(), "HomeButton", "Retourner à ma base (%s)" % KeyLabels.of("go_home"), func() -> void:
 		close_pause()
 		player.go_home())
 	var settings := _pause_group(pause_box)
+	_pause_button(settings, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
+	var image_button := _pause_button(settings, "ImageButton", ImagePanel.TITLE_TEXT, func() -> void: image_panel.open())
 	_pistes_button = _pause_button(settings, "PistesButton", "", func() -> void: set_pistes_shown(not pistes_shown, true))
 	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
 		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
@@ -311,6 +313,18 @@ func _ready() -> void:
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
 	keys_panel.closed.connect(_on_panel_closed)
+	image_panel = ImagePanel.new()
+	image_panel.name = "ImagePanel"
+	image_panel.in_game = true
+	add_child(image_panel)
+	# La pause reste ouverte dessous, sans se montrer ni garder le clavier : un seul
+	# papier à la fois.
+	image_panel.visibility_changed.connect(func() -> void:
+		pause_panel.modulate.a = 0.0 if image_panel.visible else 1.0
+		pause_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if image_panel.visible else Control.FOCUS_BEHAVIOR_INHERITED)
+	image_panel.closed.connect(func() -> void:
+		if image_button.is_visible_in_tree():
+			image_button.grab_focus(true))
 	emote_wheel = EmoteWheel.new()
 	emote_wheel.name = "EmoteWheel"
 	add_child(emote_wheel)
@@ -334,14 +348,18 @@ func _give_theme(c: Node) -> void:
 		(c as Control).theme = UiStyle.theme()
 
 
-## Deux colonnes de boutons dans la pause, avant « revenir au menu ».
+## Deux colonnes de boutons dans la pause, avant « revenir au menu » ; un bouton
+## ajouté à leur parent prend toute la largeur, dessous.
 func _pause_group(pause_box: Node) -> GridContainer:
 	var line := HSeparator.new()
+	var group := VBoxContainer.new()
+	group.add_theme_constant_override("separation", UiStyle.GAP)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	for gap in ["h_separation", "v_separation"]:
 		grid.add_theme_constant_override(gap, UiStyle.GAP)
-	for c: Control in [line, grid]:
+	group.add_child(grid)
+	for c: Control in [line, group]:
 		pause_box.add_child(c)
 		pause_box.move_child(c, %QuitButton.get_index())
 	return grid
@@ -484,21 +502,27 @@ func _guide_piste() -> Dictionary:
 
 ## Piste d'une pierre que ce joueur a trouvée et qui dort encore : {key, stone,
 ## text}. Celle dont il a déjà l'offrande (`bag`), sinon la dernière trouvée ;
-## {} s'il n'y en a pas. Affichage seul, calculé à partir du carnet.
+## {} s'il n'y en a pas. Affichage seul, calculé à partir du carnet. Demandée à
+## chaque image : une seule phrase s'écrit, celle de la pierre choisie, sinon l'image
+## coûterait un peu plus à chaque pierre trouvée.
 static func stone_piste(j: Journal, ws: Waystones, bag: Inventory) -> Dictionary:
-	var out := {}
 	if ws == null or not j.entries.has(Journal.PIERRES):
-		return out
+		return {}
+	var asked: Waystones.Stone = null
+	var ready := false
 	for key: String in j.entries[Journal.PIERRES]:
 		var s: Waystones.Stone = ws.stones.get(key)
 		var id := Waystones.offering_id(s) if s != null and not s.lit else -1
 		if id < 0:
 			continue
-		var ready := bag != null and bag.has(id, s.amount)
-		if ready or not out.get("ready", false):
-			out = {"key": key + (".ready" if ready else ""), "stone": key, "ready": ready,
-				"text": Waystones.ready_piste(s) if ready else Waystones.need_piste(s)}
-	return out
+		var has := bag != null and bag.has(id, s.amount)
+		if has or not ready:
+			asked = s
+			ready = has
+	if asked == null:
+		return {}
+	return {"key": asked.key + (".ready" if ready else ""), "stone": asked.key, "ready": ready,
+		"text": Waystones.ready_piste(asked) if ready else Waystones.need_piste(asked)}
 
 
 func _piste_is_done(p: Dictionary) -> bool:
@@ -1321,6 +1345,7 @@ func close_everything() -> void:
 	bag_panel.close_bag()
 	journal_panel.close_journal()
 	keys_panel.close()
+	image_panel.close()
 	base_panel.close_panel()
 	set_map_visible(false)
 

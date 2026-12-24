@@ -124,6 +124,111 @@ noirs, eau blanche) : l'ancien style cubique est pris à la place, avec un
 avertissement (`VisualSettings.midpoly_supported`). Jamais d'erreur. Le projet
 reste en Forward+ (le défaut, y compris sur Mac par MoltenVK).
 
+## L'image selon l'ordinateur (essai, tenue en jeu, compte rendu)
+
+Ajouté après le jalon 10, sur un retour d'essai : « ça finit par ramer » en
+moyenne, fluide en basse. Tout est dans `client/image/`, rien ne change dans les
+règles du jeu, le réseau ou les sauvegardes.
+
+- **L'essai** (`ImageTrial`, une vingtaine de secondes au plus, Échap pour
+  passer) dessine un coin du jeu peint, toujours le même, à deux définitions, à la
+  taille de l'écran. On en tire la part fixe et la part par point (`ImageChoice`),
+  puis le réglage le plus beau qui tient 60 images par seconde en n'y passant que
+  60 % du temps (`WS.IMAGE_BUDGET_SHARE` : la marge pour la chaleur et les lieux
+  plus chers) : d'abord moins de définition, puis « moyenne » allégée, enfin
+  « basse ». Il dit ce qu'il a trouvé pendant quatre secondes. Sur un ordinateur
+  très lent, trois images par mesure suffisent et l'allégée n'est pas mesurée. Une
+  mesure attend que la carte ait fini de préparer ses programmes (`is_warm`).
+- **Gardé** dans le profil par carte graphique, écran et version de l'essai. Un
+  essai peut être trop lent par accident (ordinateur occupé, déjà chaud), jamais
+  trop rapide : s'il a allégé quelque chose, il se refait une fois, à un autre
+  lancement, et le plus rapide des deux reste. Échap ne remplace jamais un bon
+  essai. Avec un profil illisible (jamais réécrit), tout vaut jusqu'à la fermeture.
+- **En jeu** (`ImageKeeper`, `ImagePacer`) : 60 images par seconde au plus ; quatre
+  secondes de vrai ralentissement baissent la définition d'un cran ou plus,
+  quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
+  ne tient pas. Elle peut dépasser celle de l'essai si la carte graphique dit
+  qu'elle y garde sa marge. Un chargement ne compte pas ; si le processeur freine,
+  on n'y touche pas.
+- **Tout en bas et toujours en retard** : on ne compare jamais avec le début de la
+  descente (le lieu a pu changer), on rend la définition trois secondes et l'on
+  compare sur place. Baisser fait gagner 6 % ou plus (`WS.IMAGE_LEAST_GAIN`, la
+  même règle que l'essai) : on reste en bas ; sinon la définition est rendue.
+- **Quand la définition n'y peut plus rien** depuis trente secondes de retard : le
+  prochain monde s'ouvre une qualité en dessous (`ImageSettings.ease`), et le jeu
+  le dit. « Refaire l'essai » l'oublie. Jamais en pleine partie : tout le pays
+  montré serait à rebâtir.
+- **L'écran « Image »** (`ImagePanel`), au menu et dans la pause, dans le papier
+  des autres écrans (`UiStyle`). Sa place ne bouge pas quand on change un choix.
+  L'essai y dit son résultat en une phrase, sans chiffre (`ImageTrial.said`).
+- **`tools/jouer.sh --mesure`** (`ImageReport`) : l'essai avant et après avoir joué
+  dit si l'ordinateur chauffe (la même scène coûte plus) ou si le jeu s'alourdit
+  (la partie coûte plus, pas la scène), processeur et carte graphique à part.
+  L'écart entre les deux essais est dit tel quel, « le même temps » à 5 % près
+  seulement. Chaque changement en jouant y est noté avec sa raison, et le compte
+  rendu finit par quoi faire.
+
+**Avec `--qualite=`**, l'essai ne se fait pas : la qualité est donnée. L'écran
+« Image » le dit.
+
+**Pas encore vérifié sur un Mac** : le temps que Metal donne pour la carte
+graphique, l'agrandissement MetalFX, le coût du lissage des bords, la chaleur, et
+si le ralentissement ressenti a disparu. Le premier `--mesure` rendu par le
+créateur dira si l'ordre et la marge sont bons.
+
+**Ce que le jeu gardait en marchant** (`tools/derive.gd`, sans écran) : le sol à
+collision passait de 37 carrés à l'arrivée à 111 dès le deuxième tour, puis n'en
+bougeait plus ; il reste entre 36 et 42. Le terrain voxel, que l'aventure peinte
+cache, se bâtissait encore jusqu'à l'horizon (160 blocs) ; il s'arrête à 64. Gain
+mesuré ici : environ un demi-millième de seconde par image, et un tiers de
+processeur en moins pendant les trajets. C'est un gaspillage retiré, trop petit
+pour expliquer à lui seul un jeu qui rame. Rien d'autre ne monte de tour en tour.
+En allant à chaque fois dans un pays nouveau (`--court --neuf --tours=5`), seules
+deux petites réserves se remplissent, chacune avec sa limite : les fenêtres de sol
+montré (16, puis 137 au cinquième tour, vidées à 512) et la place des rochers
+veinés (56 ; une par forme et par cap, 192 au plus). Au retour au départ, la mémoire gagne 2 Mo
+sur 272 du deuxième au cinquième tour. Cette marche-là a montré un travail de
+chaque image qui montait avec la partie : la ligne d'aide à l'écran écrivait une
+phrase par pierre de chemin trouvée et endormie, pour n'en montrer qu'une (136 µs,
+puis 320 avec cinq pierres ; un monde en a trente). Elle n'écrit plus que la sienne
+(`Hud.stone_piste`, testé).
+
+**Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
+(`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :
+les comptes sont justes, les temps n'y disent rien d'un Mac) :
+
+| « moyenne », avec de « basse »… | triangles vus | triangles d'ombre | appels vus | appels d'ombre | écart d'image |
+|---|---|---|---|---|---|
+| rien (la référence) | 258 000 | 38 000 | 316 | 149 | 1,7 à 1,9 (l'herbe et le feu bougent) |
+| ses ombres d'avant (136 blocs) | 258 000 | 44 000 | 316 | 171 | 1,8 : aucun |
+| la portée des ombres (64 blocs) | 258 000 | 26 000 | 316 | 82 | 1,9 : pentes lointaines éclaircies |
+| l'herbe | 177 000 | 44 000 | 296 | 171 | 4,8 : visible |
+| les fleurs | 241 000 | 44 000 | 309 | 171 | 1,6 |
+| les arbres, la finesse, le décor | 256 000 à 258 000 | 43 000 à 44 000 | 314 à 316 | 171 | faible |
+| la lueur (aucune) | 258 000 | 44 000 | 316 | 171 | 1,9 le soir ; manque la nuit |
+| les shaders simples (`detail`) | 258 000 | 38 000 | 316 | 149 | 2,4 (6,2 sans les dunes molles) |
+| « moyenne » allégée | 258 000 | 33 000 | 316 | 126 | 2,8 |
+| tout (« basse ») | 154 000 | 24 000 | 284 | 82 | 7,2 |
+
+(Les lignes à 44 000 triangles d'ombre ont été relevées avant l'allégement des
+ombres. Écart moyen sur 255, image de 960 × 540.)
+
+- La part fixe, c'est l'herbe d'abord (les trois quarts des triangles de plus),
+  puis les fleurs et les ombres du soleil.
+- La part par point : sol en herbe 9 lectures de texture au lieu de 6, sable 13 au
+  lieu de 10, roche 24 au lieu de 19, ciel et nuages 9 à 10 au lieu de 6 à 7 ; la
+  lueur ajoute ses passes de flou. La SSAO et les arêtes ne servent pas dans
+  l'aventure peinte (coût nul).
+- Le lissage des bords (MSAA 2×) est le même dans les trois réglages. Sur un écran
+  Retina, c'est lui et la taille de l'image qui remplissent la mémoire partagée
+  d'un Mac : seule la définition l'allège. D'où l'ordre choisi.
+- Allégé dans « moyenne » (donc aussi dans ses captures), sans différence à l'œil : portée des ombres 136 → 112
+  blocs, celles des arbres 104 → 88 ; agrandissement de la lueur (`glow_smooth`) :
+  3 lectures de texture par point au lieu de 12, regardé de nuit devant un feu et
+  une pierre rallumée. Dans « moyenne » allégée et « basse » : les
+  dunes molles du sol, relevées aux coins des blocs et non à chaque point (elles
+  manquaient en « basse », dont l'image change donc un peu).
+
 ## Règles de Voxel Tools apprises
 
 - **Le mesher blocky ne retire que les « côtés »** : les triangles posés sur une

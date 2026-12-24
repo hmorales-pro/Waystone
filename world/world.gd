@@ -35,12 +35,21 @@ func setup(world_seed: int, p_edits: ChunkEdits = null) -> void:
 
 	# Monde fini : rien n'est généré en dehors de ces bornes.
 	bounds = AABB(Vector3.ZERO, Vector3(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE))
-	max_view_distance = WS.VIEW_DISTANCE
+	max_view_distance = WS.VIEW_DISTANCE if visible else WS.HIDDEN_TERRAIN_DISTANCE
 	generate_collisions = true
 
 	_tool = get_voxel_tool()
 	_tool.channel = VoxelBuffer.CHANNEL_TYPE
 	setup_done.emit()
+
+
+## Plus rien de ce terrain n'est dessiné (ReliefView et les allures montrent tout) :
+## il ne sert plus qu'à viser, à toucher les ouvrages et à lire les blocs tout près
+## du joueur ; plus loin, get_block déduit. Bâtir jusqu'à l'horizon des cubes que
+## personne ne voit coûte, à chaque pas, du calcul et de la mémoire.
+func hide_terrain() -> void:
+	visible = false
+	max_view_distance = WS.HIDDEN_TERRAIN_DISTANCE
 
 
 func is_ready_for_play() -> bool:

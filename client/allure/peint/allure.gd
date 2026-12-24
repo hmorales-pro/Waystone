@@ -61,6 +61,7 @@ var greve: Node3D
 var oiseaux: Node3D
 var graines: MultiMeshInstance3D
 var _habit: RefCounted
+var _fichiers := {} # clé d'une matière peinte -> nom de son shader
 var _pinceau := ImageTexture.new()
 var _tache_pinceau := -1
 var _peint: Array[Image] = []
@@ -99,27 +100,35 @@ func _prendre_pinceau() -> void:
 
 ## Réglage de la qualité choisie (REGLAGES).
 static func reglage(cle: String) -> Variant:
-	return REGLAGES.get(VisualSettings.quality(), REGLAGES["moyenne"])[cle]
+	return VisualSettings.pick(REGLAGES, WS.PEINT_LIGHT, cle)
 
 
 ## Matériau peint : le shader du dossier, avec ses images communes.
 func peinte(cle: String, fichier: String, parametres := {}) -> ShaderMaterial:
+	_fichiers[cle] = fichier
 	return garde(cle, func() -> Material:
 		var p := {"pinceau": _pinceau}
 		p.merge(parametres, true)
 		return matiere(_shader(fichier), p))
 
 
-## Le shader du dossier ; en qualité basse, sa version allégée : les mêmes
-## couleurs, moins de lectures de textures par point (#ifdef PE_SIMPLE).
+## Le shader du dossier ; sans le réglage « detail », sa version allégée : les
+## mêmes couleurs, moins de lectures de textures par point (#ifdef PE_SIMPLE).
 static func _shader(fichier: String) -> Shader:
 	var s: Shader = load(DOSSIER + fichier + ".gdshader")
-	if VisualSettings.quality() != "basse" or not s.code.contains("PE_SIMPLE"):
+	if reglage("detail") or not s.code.contains("PE_SIMPLE"):
 		return s
 	var simple := Shader.new()
 	var i := s.code.find("#include")
 	simple.code = s.code.insert(i, "#define PE_SIMPLE\n")
 	return simple
+
+
+## Les matières déjà faites prennent les shaders du réglage du moment (l'essai de
+## l'image, qui l'allège sans rebâtir sa scène).
+func revoir_matieres() -> void:
+	for cle: String in _fichiers:
+		(_garde[cle] as ShaderMaterial).shader = _shader(_fichiers[cle])
 
 
 # --- Matières --------------------------------------------------------------------

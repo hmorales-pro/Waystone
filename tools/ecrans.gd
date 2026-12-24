@@ -7,8 +7,11 @@ extends SceneTree
 ##     [--echelle=2] (écran Retina : ScreenScale, avec --resolution 2560x1440)
 ## Menus : menu (monde neuf), menu_monde (monde existant), menu_choix (monde
 ## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
-## passeur, menu_touches. Partie (monde Voyage) :
-## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, touches,
+## passeur, menu_touches, essai (l'essai de l'image, en cours), essai_dit et
+## essai_juste (ce qu'il a trouvé), image (l'écran « Image »), image_essai (essai
+## fait), image_main (à la main). Partie (monde Voyage) :
+## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, image_pause,
+## image_pause_main (qualité pour le prochain monde), touches,
 ## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
 ## roue, texte, evanoui.
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
@@ -26,7 +29,8 @@ const NUIT := 1.95
 const POSE := 25
 ## Dernières images d'une pose, dessinées en entier (reflet du ciel compris).
 const IMAGES_3D := 6
-const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches"]
+const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches",
+	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main"]
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
@@ -87,6 +91,7 @@ func _run() -> void:
 		await _poser(POSE)
 		await _photo("menu_touches")
 		menu.free()
+	await _image()
 	var partie := voulus.is_empty()
 	for e in voulus:
 		partie = partie or not e in MENUS or e in ["menu_monde", "menu_choix"]
@@ -103,6 +108,38 @@ func _run() -> void:
 		menu.free()
 	_effacer()
 	quit()
+
+
+## L'essai de l'image, tel qu'il se montre (rien n'est mesuré ici), et l'écran « Image ».
+func _image() -> void:
+	for e: Array in [["essai", 0.45, ""], ["essai_dit", 1.0, ImageTrial.said(_trouve(true))], ["essai_juste", 1.0, ImageTrial.said(_trouve(false))]]:
+		if _veut(e[0]):
+			var essai := ImageTrial.new()
+			essai._bar.value = e[1]
+			if not e[2].is_empty():
+				essai._write(e[2], ImageTrial.RESULT_NOTE_TEXT)
+			root.add_child(essai)
+			await _poser(POSE)
+			await _photo(e[0])
+			essai.free()
+	for e: Array in [["image", ""], ["image_essai", "essai"], ["image_main", ImagePanel.MANUAL_TEXT]]:
+		if _veut(e[0]):
+			var menu := await _menu(NEUF)
+			if e[1] == "essai":
+				ImageSettings.remember(root.get_node("Session"), _trouve(true))
+			menu.image_panel.open()
+			if e[1] == ImagePanel.MANUAL_TEXT:
+				menu.image_panel._choose_way(false)
+			await _poser(POSE)
+			await _photo(e[0])
+			menu.image_panel._choose_way(true)
+			menu.free()
+
+
+## Un essai fini, sur cet écran.
+func _trouve(fluide: bool) -> Dictionary:
+	return {"signature": ImageSettings.signature(root), "skipped": false, "models": {ImageChoice.FULL: {"fixed": 3.5, "per_mpx": 2.0, "cpu": 3.0, "gpu": true}},
+		"choice": {"quality": WS.QUALITY_MEDIUM if fluide else WS.QUALITY_LOW, "light": false, "step": 2, "held": fluide}, "screen": Vector2i(2560, 1600)}
 
 
 func _veut(nom: String) -> bool:
@@ -191,6 +228,18 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _poser(POSE)
 		await _photo("pause")
 		hud.close_pause()
+	for e: Array in [["image_pause", ""], ["image_pause_main", WS.QUALITY_HIGH]]:
+		if _veut(e[0]):
+			hud.open_pause()
+			hud.image_panel.open()
+			if not e[1].is_empty():
+				hud.image_panel._choose_way(false)
+				hud.image_panel._choose("quality", e[1])
+			await _poser(POSE)
+			await _photo(e[0])
+			hud.image_panel._choose_way(true)
+			hud.close_everything()
+			hud.close_pause()
 	if _veut("touches"):
 		hud.open_keys()
 		await _poser(POSE)
