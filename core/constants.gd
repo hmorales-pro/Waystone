@@ -2546,9 +2546,14 @@ const ARRIVAL_PER_FRAME := 24
 const IMAGE_REPORT_ARG := "--mesure"
 ## Version de l'essai : à augmenter quand sa scène, ses réglages ou son choix
 ## changent ; chacun le refait alors une fois.
-const IMAGE_TRIAL_VERSION := 1
+const IMAGE_TRIAL_VERSION := 2
 ## Essais gardés dans le profil, un par couple carte graphique et écran.
 const IMAGE_TRIALS_KEPT := 4
+## Fois où un essai se fait de lui-même, chacune à un lancement différent, quand
+## il a dû alléger quelque chose : un ordinateur occupé ou déjà chaud peut faire
+## croire à une carte lente, rien ne fait croire à une carte rapide. On garde le
+## meilleur.
+const IMAGE_TRIAL_PASSES := 2
 ## Scène de l'essai : toujours le même monde (jamais créé ni sauvegardé), l'œil et
 ## ce qu'il regarde (y : au-dessus du sol montré), le champ (degrés), l'heure.
 const IMAGE_TRIAL_SEED := 183137
@@ -2558,13 +2563,21 @@ const IMAGE_TRIAL_FOV := 80.0
 const IMAGE_TRIAL_TIME := 0.69
 ## Durées (s) : l'essai entier au plus ; la scène a ce temps-là pour se bâtir ;
 ## une mesure ; la même en chauffant avant (tampons neufs, programmes préparés).
-const IMAGE_TRIAL_TIMEOUT := 20.0
-const IMAGE_TRIAL_BUILD_TIME := 11.0
+const IMAGE_TRIAL_TIMEOUT := 18.0
+const IMAGE_TRIAL_BUILD_TIME := 10.0
 const IMAGE_TRIAL_SAMPLE_TIME := 1.1
 const IMAGE_TRIAL_WARM_TIME := 0.35
 const IMAGE_TRIAL_WARM_FRAMES := 6
 const IMAGE_TRIAL_SAMPLE_FRAMES := 5
-const IMAGE_TRIAL_LEAST_FRAMES := 2 # quand le temps est passé
+## Images d'une mesure (et de sa chauffe) quand chacune prend plus de ce temps
+## (ms) : la réponse est évidente, inutile de faire attendre.
+const IMAGE_TRIAL_LEAST_FRAMES := 3
+const IMAGE_TRIAL_LONG_FRAME := 100.0
+## La chauffe dure tant que la dernière image prend ce facteur de plus que la plus
+## courte : la carte prépare encore ses programmes.
+const IMAGE_TRIAL_WARM_CALM := 1.5
+## Secondes où l'essai montre ce qu'il a trouvé (une touche suffit pour passer).
+const IMAGE_TRIAL_RESULT_TIME := 4.0
 ## Définitions mesurées : deux suffisent à séparer la part fixe d'une image de la
 ## part par point.
 const IMAGE_TRIAL_SCALES: Array[float] = [1.0, 0.5]
@@ -2583,6 +2596,12 @@ const IMAGE_CAP_DEFAULT := 60
 ## encore frais, à pleine vitesse, sans bêtes ni amis : le reste est la marge
 ## pour la chaleur et pour ce qui vit dans une vraie partie.
 const IMAGE_BUDGET_SHARE := 0.6
+## « Moyenne » allégée ne se mesure que si la pleine, au plancher de la définition,
+## ne dépasse pas ce facteur du temps voulu : au-delà, elle ne tiendrait pas non plus.
+const IMAGE_LIGHT_REACH := 2.0
+## Baisser la définition vaut la peine si l'image y gagne au moins cette part de
+## son temps : la même règle pour l'essai (ImageChoice) et en jeu (ImagePacer).
+const IMAGE_LEAST_GAIN := 0.06
 ## La même pour le processeur, et ce que l'essai ajoute quand sa scène n'a pas eu
 ## le temps d'être entière.
 const IMAGE_CPU_SHARE := 0.55
@@ -2616,17 +2635,30 @@ const PACER_HOLD := 4.0
 const PACER_CALM_TIME := 45.0
 const PACER_CALM_MAX := 900.0
 const PACER_RAISE_TRIAL := 60.0
-## Tout en bas sans rien y gagner : ce n'est pas l'image qui freine. On rend la
-## définition, et l'on n'y touche plus pendant ce temps, doublé à chaque fois
-## jusqu'au plafond. Gain attendu, au moins.
-const PACER_USELESS_HOLD := 300.0
-const PACER_USELESS_MAX := 2400.0
-const PACER_USELESS_GAIN := 0.06
-## La carte graphique n'est en cause que si elle prend cette part de l'image ;
-## part visée après une baisse, et permise avant une remontée.
-const PACER_GPU_SHARE := 0.7
+## Tout en bas et toujours en retard : la définition de départ est rendue pendant
+## la preuve (secondes ; sa première fenêtre ne compte pas), et l'on compare, au
+## même endroit, l'une juste après l'autre. Si baisser ne fait rien gagner
+## (IMAGE_LEAST_GAIN), elle reste rendue. Repos avant de refaire la preuve, doublé
+## à chaque fois jusqu'au plafond.
+const PACER_PROOF_TIME := 3.0
+const PACER_REST := 300.0
+const PACER_REST_MAX := 2400.0
+## Le processeur ou la carte graphique est en cause s'il prend cette part de
+## l'image ; part du temps prévu visée après une baisse, et permise avant une
+## remontée (au-dessus du départ de l'essai : IMAGE_BUDGET_SHARE, sa marge).
+const PACER_SHARE := 0.7
 const PACER_GPU_TARGET := 0.85
 const PACER_GPU_RAISE := 0.8
+## Une carte à l'aise ralentit d'elle-même et annonce un temps plus long. Quand ce
+## temps refuse la remontée mais que le calme dure ce facteur de l'attente, on
+## essaie quand même, jusqu'au départ de l'essai.
+const PACER_DOUBT := 4.0
+## Secondes de retard que la définition ne peut plus rattraper (moins celles de
+## calme) avant de prendre une qualité plus légère au prochain monde ouvert.
+const PACER_HEAVY_TIME := 30.0
+## Secondes entre deux regards à l'écran : sa cadence peut changer sans que la
+## fenêtre bouge (économie d'énergie, autre écran).
+const IMAGE_SCREEN_POLL := 1.0
 ## Rang de passage des sondes d'ImageClock : avant et après tout le reste.
 const IMAGE_CLOCK_PRIORITY := 1 << 30
 ## Compte rendu (--mesure) : fichier de cet ordinateur, secondes entre deux
@@ -2638,6 +2670,8 @@ const IMAGE_REPORT_SETTLE := 20.0
 const IMAGE_REPORT_ENDS := 6
 const IMAGE_REPORT_ROWS_MAX := 2160
 const IMAGE_REPORT_RISE := 1.15
+const IMAGE_REPORT_SAME := 0.05 # « le même temps » : pas plus d'écart que cela
+const IMAGE_REPORT_FEW := 20 # images d'une mesure : en dessous, le hasard y pèse
 const IMAGE_REPORT_FALL := 0.95 # images par seconde, fin sur début : en dessous, ça ralentit
 
 # --- Pseudos -----------------------------------------------------------------

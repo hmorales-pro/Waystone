@@ -13,23 +13,31 @@ const TITLE_TEXT := "Image"
 const AUTO_TEXT := "Automatique"
 const MANUAL_TEXT := "À la main"
 const AUTO_NOTE := "Le jeu choisit d'après l'essai, puis adapte la définition du monde s'il ralentit."
+const AUTO_NO_TRIAL := "Le jeu part de la qualité moyenne et adapte la définition du monde s'il ralentit."
+const AUTO_FORCED := "Le jeu garde cette qualité et adapte la définition du monde s'il ralentit."
 const MANUAL_NOTE := "Rien ne change tout seul. Si ça ralentit, baisse d'abord la définition du monde."
 const QUALITY_TEXT := "Qualité"
 const SCALE_TEXT := "Définition du monde"
 const CAP_TEXT := "Images par seconde"
 const CAP_SCREEN_TEXT := "l'écran"
-const QUALITY_LATER := "La qualité change au prochain monde ouvert."
-const QUALITY_FORCED := "Qualité donnée au lancement : %s."
+const QUALITY_LATER := "Ce monde reste en qualité %s ; le prochain monde ouvert sera en %s."
+const QUALITY_FORCED := "Qualité donnée au lancement : %s. Sans cette option (--qualite), le jeu mesure ton ordinateur et choisit lui-même."
+const EASED := "Ça ralentissait encore en qualité %s : le jeu reste en %s. « Refaire l'essai » pour revenir en arrière."
+const NOT_KEPT := "Ton profil ne se lit pas : ces choix valent jusqu'à la fermeture du jeu."
 const TRIAL_TEXT := "Refaire l'essai"
 const TRIAL_LATER := "L'essai se fera au retour au menu."
 const TRIAL_NONE := "Pas encore d'essai sur cet écran."
 const CLOSE_TEXT := "Fermer ({pause})"
-const NOW_TEXT := "En ce moment : qualité %s, %s, %d images par seconde au plus."
+const CAP_MOST_TEXT := "%d au plus"
 
 const WIDTH := 660.0
 const LABEL_WIDTH := 190.0
 const GAP := 12
 const ROW_GAP := 6
+## Hauteurs gardées, texte ou pas : rien ne saute sous la souris quand on choisit,
+## et l'écran est au même endroit au menu et en jeu.
+const TWO_LINES := 56.0
+const ROW_HEIGHT := 38.0
 
 ## Dans une partie : la qualité et l'essai attendent.
 var in_game := false
@@ -37,6 +45,7 @@ var in_game := false
 var _shown_quality := ""
 var _profile: Node
 var _box: VBoxContainer
+var _choices: VBoxContainer
 var _panel: PanelContainer
 
 
@@ -121,22 +130,26 @@ func _build() -> void:
 	var auto: bool = c["auto"]
 	_box.add_child(ImageLook.label(TITLE_TEXT, ImageLook.TITLE_LABEL))
 	var trial := ImageSettings.trial(_profile, ImageSettings.signature(get_window()))
-	if VisualSettings.relief():
-		_box.add_child(_text(ImageReport.verdict(trial) if ImageReport.usable(trial) else TRIAL_NONE))
+	_box.add_child(_text(_trial_text(trial), &"", TWO_LINES))
 	var ways := HBoxContainer.new()
 	ways.name = "Ways"
 	ways.add_theme_constant_override("separation", ROW_GAP)
 	_box.add_child(ways)
 	for way: Array in [[AUTO_TEXT, true], [MANUAL_TEXT, false]]:
 		ways.add_child(_choice(way[0], auto == way[1], _choose_way.bind(way[1])))
-	_box.add_child(_text(AUTO_NOTE if auto else MANUAL_NOTE, ImageLook.NOTE_LABEL))
+	# Ce qui demande l'attention passe avant l'explication habituelle.
+	var note := _quality_note(c)
+	if note.is_empty():
+		_box.add_child(_text(_auto_note(trial) if auto else MANUAL_NOTE, ImageLook.NOTE_LABEL, TWO_LINES))
+	else:
+		_box.add_child(_text(note, &"", TWO_LINES))
+	_choices = VBoxContainer.new()
+	_choices.add_theme_constant_override("separation", ROW_GAP)
+	_box.add_child(_choices)
 	if auto:
-		_box.add_child(_text(now_text(), ImageLook.NOTE_LABEL))
+		_add_now()
 	else:
 		_add_choices(c)
-	var note := _quality_note(c)
-	if not note.is_empty() or (in_game and not auto): # sa ligne est gardée : rien ne saute sous la souris
-		_box.add_child(_text(note, ImageLook.NOTE_LABEL))
 	var footer := HBoxContainer.new()
 	footer.name = "Footer"
 	footer.add_theme_constant_override("separation", GAP)
@@ -172,37 +185,69 @@ func _add_choices(c: Dictionary) -> void:
 		caps.append([str(cap) if cap > 0 else CAP_SCREEN_TEXT, cap])
 	for line: Array in [["quality", QUALITY_TEXT, qualities], ["scale", SCALE_TEXT, scales], ["cap", CAP_TEXT, caps]]:
 		var key: String = line[0]
-		var row := HBoxContainer.new()
-		row.name = key.capitalize()
-		row.add_theme_constant_override("separation", ROW_GAP)
-		var label := ImageLook.label(line[1])
-		label.custom_minimum_size.x = LABEL_WIDTH
-		row.add_child(label)
+		var row := _add_row(key.capitalize(), line[1])
 		for o: Array in line[2]:
 			var b := _choice(o[0], c[key] == o[1], _choose.bind(key, o[1]))
 			b.disabled = key == "quality" and VisualSettings.quality_is_explicit()
 			row.add_child(b)
-		_box.add_child(row)
 
 
-## Ce que le jeu fait en ce moment, en une phrase.
-func now_text() -> String:
+## En automatique : les mêmes lignes, à la même place, avec ce qui sert en ce moment.
+func _add_now() -> void:
 	var keeper := ImageKeeper.of(get_window())
 	var scale := keeper.scale() if keeper != null else 1.0
-	return NOW_TEXT % [_quality_now(), "pleine définition" if scale >= 0.999 else "définition %s" % ImageSettings.scale_text(scale),
-		WS.IMAGE_CAP_DEFAULT]
+	for line: Array in [["Quality", QUALITY_TEXT, _quality_now()],
+			["Scale", SCALE_TEXT, ImageSettings.scale_text(scale)], ["Cap", CAP_TEXT, CAP_MOST_TEXT % WS.IMAGE_CAP_DEFAULT]]:
+		_add_row(line[0], line[1]).add_child(ImageLook.label(line[2]))
 
 
-func _quality_note(c: Dictionary) -> String:
+func _add_row(row_name: String, text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = row_name
+	row.custom_minimum_size.y = ROW_HEIGHT
+	row.add_theme_constant_override("separation", ROW_GAP)
+	var label := ImageLook.label(text)
+	label.custom_minimum_size.x = LABEL_WIDTH
+	row.add_child(label)
+	_choices.add_child(row)
+	return row
+
+
+## Ce que l'essai a trouvé, ou pourquoi il n'y en a pas.
+func _trial_text(trial: Dictionary) -> String:
 	if VisualSettings.quality_is_explicit():
 		return QUALITY_FORCED % VisualSettings.quality()
-	var plan := ImageSettings.plan(c, ImageSettings.trial(_profile, ImageSettings.signature(get_window())), get_window().size)
-	return QUALITY_LATER if in_game and ImageSettings.quality_text(plan["quality"], plan["light"]) != _shown_quality else ""
+	if not VisualSettings.relief(): # la scène de l'essai est celle du relief
+		return ""
+	return ImageReport.verdict(trial) if ImageSettings.usable(trial) else TRIAL_NONE
 
 
-func _text(text: String, variation := &"") -> Label:
+static func _auto_note(trial: Dictionary) -> String:
+	if VisualSettings.quality_is_explicit():
+		return AUTO_FORCED
+	return AUTO_NOTE if VisualSettings.relief() and ImageSettings.usable(trial) else AUTO_NO_TRIAL
+
+
+## Ce qu'il faut savoir du choix : pas gardé, plus léger que l'essai, ou pour plus tard.
+func _quality_note(c: Dictionary) -> String:
+	if not ImageSettings.memory.is_empty():
+		return NOT_KEPT
+	if VisualSettings.quality_is_explicit():
+		return ""
+	var most := ImageSettings.eased(_profile)
+	var plan := ImageSettings.plan(c, ImageSettings.trial(_profile, ImageSettings.signature(get_window())), get_window().size, most)
+	var next := ImageSettings.quality_text(plan["quality"], plan["light"])
+	if in_game and next != _shown_quality:
+		return QUALITY_LATER % [_shown_quality, next]
+	if c["auto"] and not most.is_empty():
+		return EASED % [WS.QUALITY_LEVELS[mini(WS.QUALITY_LEVELS.find(most) + 1, WS.QUALITY_LEVELS.size() - 1)], most]
+	return ""
+
+
+func _text(text: String, variation := &"", height := 0.0) -> Label:
 	var l := ImageLook.label(text, variation)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.y = height
 	return l
 
 
@@ -246,15 +291,20 @@ func _apply(c: Dictionary) -> void:
 ## Refait le contenu ; le clavier reste sur la même case.
 func _rebuild() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
-	var at := Vector2i(-1, -1)
+	var at: Array[int] = [] # rang de la case dans sa ligne, de la ligne dans la sienne…
 	if focused != null and _box.is_ancestor_of(focused):
-		at = Vector2i(focused.get_parent().get_index(), focused.get_index())
+		var n: Node = focused
+		while n != _box:
+			at.push_front(n.get_index())
+			n = n.get_parent()
 	_build()
-	if at.x < 0 or at.x >= _box.get_child_count():
-		return
-	var row := _box.get_child(at.x)
-	if at.y < row.get_child_count() and row.get_child(at.y) is Button:
-		(row.get_child(at.y) as Button).grab_focus()
+	var now: Node = _box
+	for i in at:
+		if i >= now.get_child_count():
+			return
+		now = now.get_child(i)
+	if now is Button:
+		(now as Button).grab_focus()
 
 
 func _ask_trial() -> void:

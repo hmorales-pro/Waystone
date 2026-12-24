@@ -25,8 +25,10 @@ const LIGHT := "allegee"
 ##
 ## `screen_ms` : temps entre deux images de l'écran (0 : inconnu). Une carte qui
 ## ne dit pas son temps, sur un système qui attend l'écran quand même, montre ce
-## temps-là à toute définition : elle tient la cadence, on ne sait pas de combien ;
-## compté comme juste ce qu'il faut, le jeu s'adaptera.
+## temps-là dès qu'elle tient la cadence, on ne sait pas de combien. À toute
+## définition : compté comme juste ce qu'il faut, le jeu s'adaptera. À la plus
+## basse seulement : elle ne dit pas la part fixe, on s'en tient à la plus haute,
+## tout compté par point.
 static func model(samples: Array, pixels: Vector2i, screen_ms := 0.0) -> Dictionary:
 	if samples.is_empty():
 		return {}
@@ -48,9 +50,12 @@ static func model(samples: Array, pixels: Vector2i, screen_ms := 0.0) -> Diction
 	var per := float(last[key]) / maxf(low, 0.0001)
 	if high - low > 0.0001:
 		per = maxf(0.0, (float(first[key]) - float(last[key])) / (high - low))
-	if not known and screen_ms > 0.0 and samples.all(func(s: Dictionary) -> bool:
-			return absf(float(s["frame"]) - screen_ms) < screen_ms * WS.IMAGE_SCREEN_MARGIN):
+	var waits := func(s: Dictionary) -> bool:
+		return not known and screen_ms > 0.0 and absf(float(s["frame"]) - screen_ms) < screen_ms * WS.IMAGE_SCREEN_MARGIN
+	if samples.all(waits):
 		return {"fixed": 0.0, "per_mpx": frame_ms(WS.IMAGE_CAP_DEFAULT) * WS.IMAGE_BUDGET_SHARE * 0.99 / maxf(high, 0.0001), "cpu": cpu, "gpu": false}
+	if waits.call(last):
+		return {"fixed": 0.0, "per_mpx": float(first["frame"]) / maxf(high, 0.0001), "cpu": cpu, "gpu": false}
 	return {"fixed": maxf(0.0, float(last[key]) - per * low), "per_mpx": per, "cpu": cpu, "gpu": known}
 
 
@@ -77,6 +82,23 @@ static func floor_step(height: int) -> int:
 		if WS.IMAGE_SCALES[i] >= least - 0.001:
 			return i
 	return 0
+
+
+## Coût relatif d'une image à chaque définition (WS.IMAGE_SCALES) dans une fenêtre
+## de `pixels`, 1 à la pleine (ImagePacer.bounds).
+static func costs(m: Dictionary, pixels: Vector2i) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var whole := maxf(time_at(m, pixels, 1.0), 0.0001)
+	for s in WS.IMAGE_SCALES:
+		out.append(time_at(m, pixels, s) / whole)
+	return out
+
+
+## Le plancher quand rien ne tient ; la pleine définition si s'y rendre ne fait
+## presque rien gagner : une image moins nette pour rien.
+static func last_step(m: Dictionary, pixels: Vector2i) -> int:
+	var least := floor_step(pixels.y)
+	return least if costs(m, pixels)[least] <= 1.0 - WS.IMAGE_LEAST_GAIN else 0
 
 
 ## Rang de la plus haute définition qui tient en `budget` ms ; -1 si même le
@@ -110,7 +132,13 @@ static func choose(models: Dictionary, screen: Vector2i, cap := WS.IMAGE_CAP_DEF
 	# que ce qu'on a mesuré de plus léger.
 	var least: Dictionary = models.get(LIGHT, full)
 	var last := step_for(least, screen, room)
-	return {"quality": WS.QUALITY_LOW, "light": false, "step": last if last >= 0 else floor_step(screen.y), "held": last >= 0}
+	return {"quality": WS.QUALITY_LOW, "light": false, "step": last if last >= 0 else last_step(least, screen), "held": last >= 0}
+
+
+## Le modèle qui parle pour cette qualité : « basse », jamais mesurée, prend celui
+## de « moyenne » allégée, sinon de la pleine.
+static func model_for(models: Dictionary, quality: String, light: bool) -> Dictionary:
+	return models[LIGHT] if (light or quality == WS.QUALITY_LOW) and models.has(LIGHT) else models[FULL]
 
 
 ## Rang de la définition dans une fenêtre de `pixels`, une fois la qualité choisie
@@ -118,16 +146,34 @@ static func choose(models: Dictionary, screen: Vector2i, cap := WS.IMAGE_CAP_DEF
 static func window_step(models: Dictionary, choice: Dictionary, pixels: Vector2i, cap := WS.IMAGE_CAP_DEFAULT) -> int:
 	if choice["quality"] == WS.QUALITY_HIGH:
 		return 0
-	var low: bool = choice["quality"] == WS.QUALITY_LOW
-	var m: Dictionary = models[LIGHT] if (low or choice["light"]) and models.has(LIGHT) else models[FULL]
-	var step := step_for(m, pixels, frame_ms(cap) * (1.0 if low else WS.IMAGE_BUDGET_SHARE))
-	return step if step >= 0 else floor_step(pixels.y)
+	var m := model_for(models, choice["quality"], choice["light"])
+	var step := step_for(m, pixels, frame_ms(cap) * (1.0 if choice["quality"] == WS.QUALITY_LOW else WS.IMAGE_BUDGET_SHARE))
+	return step if step >= 0 else last_step(m, pixels)
 
 
-## Vrai s'il faut aussi mesurer « moyenne » allégée : la pleine ne tient pas.
+## Vrai s'il faut aussi mesurer « moyenne » allégée : la pleine ne tient pas, de
+## peu. Bien au-delà, l'allégée ne tiendrait pas non plus.
 static func needs_light(full: Dictionary, screen: Vector2i, cap := WS.IMAGE_CAP_DEFAULT) -> bool:
-	var c := choose({FULL: full}, screen, cap)
-	return c["quality"] == WS.QUALITY_LOW
+	return choose({FULL: full}, screen, cap)["quality"] == WS.QUALITY_LOW and float(full["cpu"]) <= frame_ms(cap) * WS.IMAGE_CPU_SHARE * WS.IMAGE_LIGHT_REACH \
+		and time_at(full, screen, WS.IMAGE_SCALES[floor_step(screen.y)]) <= frame_ms(cap) * WS.IMAGE_BUDGET_SHARE * WS.IMAGE_LIGHT_REACH
+
+
+## La mesure de « moyenne » allégée se tient : elle ne coûte pas plus que la
+## pleine. Sinon la carte préparait encore ses programmes, et elle ne dit rien.
+static func light_makes_sense(full: Dictionary, light: Dictionary, screen: Vector2i) -> bool:
+	return time_at(light, screen, 1.0) <= time_at(full, screen, 1.0) * (1.0 + WS.IMAGE_LEAST_GAIN)
+
+
+## De deux essais du même écran, celui qui a trouvé l'ordinateur le plus rapide :
+## un essai peut être trop lent par accident (ordinateur occupé, déjà chaud),
+## jamais trop rapide.
+static func quicker(a: Dictionary, b: Dictionary, screen: Vector2i) -> Dictionary:
+	return b if time_at(b["models"][FULL], screen, 1.0) < time_at(a["models"][FULL], screen, 1.0) else a
+
+
+## Vrai si l'essai a dû alléger quelque chose.
+static func eases(choice: Dictionary) -> bool:
+	return choice["step"] > 0 or choice["light"] or choice["quality"] == WS.QUALITY_LOW
 
 
 ## Ce qui a produit un essai : s'il change, on le refait.

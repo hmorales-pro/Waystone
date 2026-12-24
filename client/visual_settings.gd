@@ -20,6 +20,9 @@ static var _allure: Allure
 ## Vrai si --qualite= a été donné (sinon le style blocs garde les ombres
 ## d'avant le jalon 7, celles de scenes/game.tscn).
 static var _quality_explicit := false
+## Vrai si la qualité vient du joueur (écran « Image ») ou de ce que le jeu a
+## constaté : le style blocs la suit alors aussi, comme avec --qualite=.
+static var _quality_wanted := false
 ## « Moyenne » allégée : ce qui coûte sans presque se voir prend les valeurs de
 ## WS.QUALITY_LIGHT et WS.PEINT_LIGHT (choix de l'essai de l'image, ImageChoice).
 static var _light := false
@@ -91,9 +94,11 @@ static func configure(midpoly: bool, quality: String, relief_on := WS.RELIEF_STY
 
 ## Qualité choisie par l'écran « Image » ou par l'essai (ImageSettings), au menu :
 ## elle vaut pour le prochain monde ouvert. `--qualite=` l'emporte toujours.
-static func choose(p_quality: String, light := false) -> void:
+## `wanted` : voir _quality_wanted.
+static func choose(p_quality: String, light := false, wanted := false) -> void:
 	_ensure()
 	if not _quality_explicit and WS.QUALITY_LEVELS.has(p_quality):
+		_quality_wanted = wanted
 		_take(p_quality, light and p_quality == WS.QUALITY_MEDIUM)
 
 
@@ -202,17 +207,17 @@ static func edge_samples() -> int:
 
 
 ## Vrai si le réglage de qualité règle les ombres du soleil (portée, carte,
-## douceur) : toujours en mid-poly ; en style blocs, seulement si --qualite=
-## est donné (sinon l'ancien aspect : réglages de scenes/game.tscn et du
-## projet). Fonction pure (testée).
-static func shadows_from_quality(is_midpoly: bool, quality_explicit: bool) -> bool:
-	return is_midpoly or quality_explicit
+## douceur) : toujours en mid-poly ; en style blocs, seulement si la qualité a été
+## demandée (--qualite=, ou _quality_wanted ; sinon l'ancien aspect : réglages de
+## scenes/game.tscn et du projet). Fonction pure (testée).
+static func shadows_from_quality(is_midpoly: bool, wanted: bool) -> bool:
+	return is_midpoly or wanted
 
 
 ## Réglages de rendu du réglage de qualité : ombres du soleil (portée, carte,
 ## douceur ; voir shadows_from_quality), occlusion ambiante d'écran.
 static func apply_rendering(sun: DirectionalLight3D) -> void:
-	if not shadows_from_quality(midpoly(), _quality_explicit):
+	if not shadows_from_quality(midpoly(), _quality_explicit or _quality_wanted):
 		return
 	if sun != null:
 		sun.directional_shadow_max_distance = get_value("sun_shadow_distance")

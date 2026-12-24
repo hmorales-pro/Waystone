@@ -14,6 +14,11 @@ const OPT_QUALITY := "image_qualite"
 const OPT_SCALE := "image_definition"
 const OPT_CAP := "image_plafond"
 const OPT_TRIALS := "image_essais"
+const OPT_EASED := "image_plus_legere"
+
+## Ce que le profil n'a pas voulu garder (illisible, il n'est jamais réécrit) :
+## vaut jusqu'à la fermeture du jeu.
+static var memory := {}
 
 ## « Refaire l'essai » demandé pendant une partie : au retour au menu.
 static var again := false
@@ -31,12 +36,23 @@ static func profile() -> Node:
 	return (Engine.get_main_loop() as SceneTree).root.get_node("Session")
 
 
+static func _read(session: Node, key: String, default: Variant) -> Variant:
+	return memory[key] if memory.has(key) else session.get_option(key, default)
+
+
+static func _write(session: Node, key: String, value: Variant) -> void:
+	if session.set_option(key, value) == OK:
+		memory.erase(key)
+	else:
+		memory[key] = value
+
+
 # --- Ce que le joueur a choisi ---------------------------------------------------
 
 ## {auto, quality, scale (part du côté), cap}, valeurs sûres.
 static func chosen(session: Node) -> Dictionary:
-	return sanitize({"auto": session.get_option(OPT_AUTO, true), "quality": session.get_option(OPT_QUALITY, WS.QUALITY_DEFAULT),
-		"scale": session.get_option(OPT_SCALE, 1.0), "cap": session.get_option(OPT_CAP, WS.IMAGE_CAP_DEFAULT)})
+	return sanitize({"auto": _read(session, OPT_AUTO, true), "quality": _read(session, OPT_QUALITY, WS.QUALITY_DEFAULT),
+		"scale": _read(session, OPT_SCALE, 1.0), "cap": _read(session, OPT_CAP, WS.IMAGE_CAP_DEFAULT)})
 
 
 ## Un profil retouché à la main ne casse rien : une valeur inconnue reprend celle
@@ -55,8 +71,8 @@ static func sanitize(c: Dictionary) -> Dictionary:
 static func choose(session: Node, c: Dictionary) -> void:
 	var s := sanitize(c)
 	for pair: Array in [[OPT_AUTO, s["auto"]], [OPT_QUALITY, s["quality"]], [OPT_SCALE, s["scale"]], [OPT_CAP, s["cap"]]]:
-		if var_to_str(session.get_option(pair[0], "")) != var_to_str(pair[1]):
-			session.set_option(pair[0], pair[1])
+		if var_to_str(_read(session, pair[0], "")) != var_to_str(pair[1]):
+			_write(session, pair[0], pair[1])
 
 
 ## Rang de la définition proposée la plus proche de `scale`.
@@ -90,7 +106,7 @@ static func signature(window: Window) -> String:
 ## L'essai de cet ordinateur et de cet écran : {models, choice, …} ; {} s'il est à
 ## faire ; {skipped: true} s'il a été passé.
 static func trial(session: Node, p_signature: String) -> Dictionary:
-	return find_trial(session.get_option(OPT_TRIALS, []), p_signature)
+	return find_trial(_read(session, OPT_TRIALS, []), p_signature)
 
 
 static func find_trial(list: Variant, p_signature: String) -> Dictionary:
@@ -105,18 +121,28 @@ static func is_skipped(t: Dictionary) -> bool:
 	return t.get("skipped") is bool and t["skipped"]
 
 
+static func usable(t: Dictionary) -> bool:
+	return not t.is_empty() and not is_skipped(t)
+
+
 ## Un essai écrit par une version plus récente, ou abîmé, est à refaire.
 static func is_readable(t: Dictionary) -> bool:
 	if is_skipped(t):
 		return true
 	var c: Variant = t.get("choice")
 	var models: Variant = t.get("models")
-	if not c is Dictionary or not models is Dictionary or not (models as Dictionary).get(ImageChoice.FULL) is Dictionary:
+	if not c is Dictionary or not models is Dictionary or not (models as Dictionary).has(ImageChoice.FULL):
 		return false
 	for m: Variant in (models as Dictionary).values():
-		if not m is Dictionary or not (m as Dictionary).has_all(["fixed", "per_mpx", "cpu", "gpu"]):
+		if not m is Dictionary or not m.get("gpu") is bool \
+				or not ["fixed", "per_mpx", "cpu"].all(func(k: String) -> bool: return _is_time(m.get(k))):
 			return false
-	return WS.QUALITY_LEVELS.has(str((c as Dictionary).get("quality"))) and (c as Dictionary).has_all(["light", "step", "held"])
+	return c.get("quality") is String and WS.QUALITY_LEVELS.has(c["quality"]) and c.get("light") is bool and c.get("held") is bool \
+		and c.get("step") is int and c["step"] >= 0 and c["step"] < WS.IMAGE_SCALES.size()
+
+
+static func _is_time(v: Variant) -> bool:
+	return (v is float or v is int) and is_finite(v) and v >= 0
 
 
 ## La liste avec l'essai `t` en tête, les plus anciens oubliés (pure, testée).
@@ -129,28 +155,78 @@ static func with_trial(list: Variant, t: Dictionary) -> Array:
 	return out
 
 
-static func remember(session: Node, t: Dictionary) -> void:
-	session.set_option(OPT_TRIALS, with_trial(session.get_option(OPT_TRIALS, []), t))
+## Ce qu'on garde après l'essai `t`, quand on avait `old` ({} : aucun). Passé, il
+## n'efface jamais un bon essai. Demandé par le joueur (`asked`), il remplace ; fait
+## de lui-même, le plus rapide des deux reste (ImageChoice.quicker). `passes` : fois
+## où il s'est fait. Fonction pure (testée).
+static func settle_trial(old: Dictionary, t: Dictionary, asked: bool) -> Dictionary:
+	if is_skipped(t):
+		return old if usable(old) else t
+	var out := t
+	if usable(old) and not asked:
+		out = ImageChoice.quicker(old, t, t["screen"])
+	out = out.duplicate()
+	var before: Variant = old.get("passes")
+	out["passes"] = WS.IMAGE_TRIAL_PASSES if asked else (before if before is int else 0) + 1
+	return out
+
+
+## Vrai si l'essai gardé est à confirmer à un autre lancement : il a allégé quelque
+## chose, et l'ordinateur était peut-être occupé.
+static func to_confirm(t: Dictionary) -> bool:
+	var passes: Variant = t.get("passes")
+	return usable(t) and ImageChoice.eases(t["choice"]) and (passes if passes is int else 0) < WS.IMAGE_TRIAL_PASSES
+
+
+static func remember(session: Node, t: Dictionary, asked := false) -> void:
+	_write(session, OPT_TRIALS, with_trial(_read(session, OPT_TRIALS, []), settle_trial(trial(session, t["signature"]), t, asked)))
+	if asked and not is_skipped(t) and not eased(session).is_empty():
+		_write(session, OPT_EASED, "")
+
+
+# --- Ce que le jeu a constaté --------------------------------------------------------
+
+## En jouant, cette qualité ne tient pas, même au plancher de la définition
+## (ImageKeeper) : en automatique, le prochain monde s'ouvre dans celle d'en
+## dessous. Un essai demandé par le joueur l'oublie. Rend la nouvelle qualité, ""
+## s'il n'y a pas plus léger.
+static func ease(session: Node, quality: String) -> String:
+	var rank := WS.QUALITY_LEVELS.find(quality)
+	if rank <= 0:
+		return ""
+	_write(session, OPT_EASED, WS.QUALITY_LEVELS[rank - 1])
+	return WS.QUALITY_LEVELS[rank - 1]
+
+
+## La plus haute qualité que l'automatique prend, "" sans limite.
+static func eased(session: Node) -> String:
+	var q: Variant = _read(session, OPT_EASED, "")
+	return q if q is String and WS.QUALITY_LEVELS.has(q) else ""
 
 
 # --- Ce qui s'applique ---------------------------------------------------------------
 
-## {quality, light, top et bottom (rangs des définitions la plus haute et la plus
-## basse), cap, auto} dans une fenêtre de `pixels` : le choix du joueur, sinon
-## celui de l'essai `t` ({} : aucun), sinon les réglages d'office. En automatique,
-## la définition se règle entre `top` et `bottom` (ImagePacer) ; à la main, elle
-## est fixe. Fonction pure (testée).
-static func plan(c: Dictionary, t: Dictionary, pixels: Vector2i) -> Dictionary:
+## {auto, quality, light, top, start et bottom (rangs des définitions permises et de
+## départ), cap, cost (ImagePacer.bounds)} dans une fenêtre de `pixels` : le choix
+## du joueur, sinon celui de l'essai `t` ({} : aucun), sinon les réglages d'office ;
+## `most` : la plus haute qualité permise (eased). En automatique, la définition
+## part de `start` et se règle entre `top` et `bottom` (ImagePacer) ; à la main,
+## elle est fixe. Fonction pure (testée).
+static func plan(c: Dictionary, t: Dictionary, pixels: Vector2i, most := "") -> Dictionary:
 	if not c["auto"]:
 		var step := nearest_step(c["scale"])
-		return {"auto": false, "quality": c["quality"], "light": false, "top": step, "bottom": step, "cap": c["cap"]}
-	var out := {"auto": true, "quality": WS.QUALITY_DEFAULT, "light": false, "top": 0,
-		"bottom": ImageChoice.floor_step(pixels.y), "cap": WS.IMAGE_CAP_DEFAULT}
-	if t.is_empty() or is_skipped(t):
-		return out
-	out["quality"] = t["choice"]["quality"]
-	out["light"] = t["choice"]["light"]
-	out["top"] = mini(ImageChoice.window_step(t["models"], t["choice"], pixels), out["bottom"])
+		return {"auto": false, "quality": c["quality"], "light": false, "top": step, "start": step, "bottom": step, "cap": c["cap"],
+			"cost": PackedFloat32Array()}
+	var choice := {"quality": WS.QUALITY_DEFAULT, "light": false}
+	if usable(t):
+		choice = t["choice"]
+	if not most.is_empty() and WS.QUALITY_LEVELS.find(choice["quality"]) > WS.QUALITY_LEVELS.find(most):
+		choice = {"quality": most, "light": false}
+	var out := {"auto": true, "quality": choice["quality"], "light": choice["light"], "top": 0, "start": 0,
+		"bottom": ImageChoice.floor_step(pixels.y), "cap": WS.IMAGE_CAP_DEFAULT, "cost": PackedFloat32Array()}
+	if usable(t):
+		out["start"] = mini(ImageChoice.window_step(t["models"], choice, pixels), out["bottom"])
+		out["cost"] = ImageChoice.costs(ImageChoice.model_for(t["models"], choice["quality"], choice["light"]), pixels)
 	return out
 
 
@@ -158,14 +234,15 @@ static func plan(c: Dictionary, t: Dictionary, pixels: Vector2i) -> Dictionary:
 static func current(session: Node, window: Window) -> Dictionary:
 	var c := chosen(session)
 	# Un essai vaut pour la qualité qu'il a choisie, pas pour celle du lancement.
-	var used: bool = c["auto"] and not VisualSettings.quality_is_explicit()
-	return plan(c, trial(session, signature(window)) if used else {}, window.size)
+	if VisualSettings.quality_is_explicit() or not c["auto"]:
+		return plan(c, {}, window.size)
+	return plan(c, trial(session, signature(window)), window.size, eased(session))
 
 
 ## La qualité du prochain monde ouvert (au menu ; `--qualite=` l'emporte).
 static func apply_quality(session: Node, window: Window) -> void:
 	var p := current(session, window)
-	VisualSettings.choose(p["quality"], p["light"])
+	VisualSettings.choose(p["quality"], p["light"], not p["auto"] or not eased(session).is_empty())
 
 
 ## Images par seconde données à Engine.max_fps pour un plafond `cap` sur un écran

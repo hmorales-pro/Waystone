@@ -3,8 +3,9 @@ extends Node
 ## Le compte rendu à recopier : `tools/jouer.sh --mesure` refait l'essai de
 ## l'image, laisse jouer en relevant une ligne toutes les WS.IMAGE_REPORT_STEP
 ## secondes, et refait le même essai au retour au menu. Le tout s'écrit dans le
-## terminal et dans WS.IMAGE_REPORT_FILE : quelques phrases d'abord, les chiffres
-## ensuite. Sans l'option, ce nœud n'existe pas et rien n'est écrit.
+## terminal et dans WS.IMAGE_REPORT_FILE : quelques phrases et quoi faire, les
+## chiffres, puis les mêmes phrases (dans un terminal, on finit sur le bas). Sans
+## l'option, ce nœud n'existe pas et rien n'est écrit.
 ##
 ## Il départage un ordinateur qui chauffe d'un jeu qui s'alourdit : la même scène,
 ## mesurée au début et à la fin, ne coûte plus cher que si l'ordinateur ralentit ;
@@ -14,6 +15,10 @@ extends Node
 ## dans ce fichier (testé).
 
 const NODE_NAME := "ImageReport"
+const FIGURES_TITLE := "--- Les chiffres ---"
+const SHORT_TITLE := "--- En bref ---"
+const KEPT_LINE := "définition gardée (%s)"
+const EASED_LINE := "qualité trop lourde, même en baissant la définition : plus légère au prochain monde"
 ## Un petit calcul, toujours le même : son temps ne change que si le processeur
 ## ralentit.
 const GAUGE_LOOPS := 6000
@@ -68,10 +73,15 @@ static func note_trial(result: Dictionary) -> void:
 ## La définition vient de changer en jouant (ImageKeeper) : du rang `from` au rang
 ## `to`, pour la raison `why` (ImagePacer.WHY_*).
 static func note_change(from: int, to: int, why: String) -> void:
+	note(change_text(from, to, why))
+
+
+## Une ligne de plus sous « L'image changée en jouant ».
+static func note(text: String) -> void:
 	var node := (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
 	if node == null or node._changes.size() >= WS.IMAGE_REPORT_ROWS_MAX:
 		return
-	node._changes.append(change_text((Time.get_ticks_msec() - node._began) / 1000.0, from, to, why))
+	node._changes.append(note_text((Time.get_ticks_msec() - node._began) / 1000.0, text))
 	print(node._changes[-1])
 
 
@@ -218,9 +228,10 @@ static func machine(window: Window) -> Dictionary:
 
 static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines: PackedStringArray,
 		changes := PackedStringArray()) -> String:
+	var said := summary(p_trials, p_rows)
 	var out := PackedStringArray(["WAYSTONE : COMMENT TOURNE CET ORDINATEUR", ""])
-	out.append_array(summary(p_trials, p_rows))
-	out.append_array(["", "--- Les chiffres ---"])
+	out.append_array(said)
+	out.append_array(["", FIGURES_TITLE])
 	for key: String in p_machine:
 		out.append("%s : %s" % [key, p_machine[key]])
 	for i in p_trials.size():
@@ -233,21 +244,28 @@ static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines
 		out.append_array(["", "script, phys, prépa : le processeur (le jeu, les chocs, l'image à préparer) ; carte : la carte graphique (0 : elle ne le dit pas ; elle ralentit d'elle-même quand elle est à l'aise).",
 			"étalon : un petit calcul toujours pareil ; s'il s'allonge, le processeur ralentit. blocs : ceux que l'on a changés dans ce monde."])
 	if not changes.is_empty():
-		out.append_array(["", "Définition changée en jouant"])
+		out.append_array(["", "L'image changée en jouant"])
 		out.append_array(changes)
+	if not lines.is_empty():
+		out.append_array(["", SHORT_TITLE])
+		out.append_array(said)
 	return "\n".join(out) + "\n"
 
 
-static func change_text(seconds: float, from: int, to: int, why: String) -> String:
-	return "  %d:%02d  %s → %s (%s)" % [int(seconds) / 60, int(seconds) % 60, ImageSettings.scale_text(WS.IMAGE_SCALES[from]),
-		ImageSettings.scale_text(WS.IMAGE_SCALES[to]), why]
+static func change_text(from: int, to: int, why: String) -> String:
+	return "%s → %s (%s)" % [ImageSettings.scale_text(WS.IMAGE_SCALES[from]), ImageSettings.scale_text(WS.IMAGE_SCALES[to]), why]
+
+
+static func note_text(seconds: float, text: String) -> String:
+	return "  %d:%02d  %s" % [int(seconds) / 60, int(seconds) % 60, text]
 
 
 static func usable(trial: Dictionary) -> bool:
 	return trial.has("models") and trial.has("choice")
 
 
-## Quelques phrases : ce que tient l'ordinateur, puis ce qui a changé en jouant.
+## Quelques phrases : ce que tient l'ordinateur, ce qui a changé en jouant, et quoi
+## faire.
 static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	var out := PackedStringArray()
 	var good := p_trials.filter(usable)
@@ -257,17 +275,25 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 		out.append(verdict(good[0]))
 	var seen := p_rows.filter(func(r: Dictionary) -> bool: return r["focused"])
 	if seen.size() < WS.IMAGE_REPORT_ENDS * 2:
-		out.append("Joue quelques minutes, là où ça ralentit, puis reviens au menu : la suite s'écrira ici.")
+		var fps := INF
+		if not seen.is_empty():
+			fps = _mean(seen, func(r: Dictionary) -> float: return r["fps"])
+			out.append("En jouant : %d images par seconde en moyenne, sur %d secondes. C'est trop court pour dire si ça ralentit."
+				% [roundi(fps), roundi(seen.size() * WS.IMAGE_REPORT_STEP)])
+		if fps < WS.IMAGE_CAP_DEFAULT * WS.IMAGE_REPORT_FALL:
+			out.append("Quoi faire : " + advice(fps, false, false))
+		else:
+			out.append("Quoi faire : joue quelques minutes, là où ça ralentit, puis reviens au menu ; la suite s'écrira ici.")
 		return out
 	var c := compare(good, seen)
 	out.append("En jouant : %d images par seconde au début, %d à la fin." % [roundi(c["fps_start"]), roundi(c["fps_end"])])
+	var hot := false
 	if good.size() >= 2:
-		if c["trial"] >= WS.IMAGE_REPORT_RISE or c["trial_cpu"] >= WS.IMAGE_REPORT_RISE:
-			out.append("La même scène, mesurée avant et après, demande %d %% de temps en plus : ton ordinateur chauffe et ralentit."
-				% roundi((maxf(c["trial"], c["trial_cpu"]) - 1.0) * 100.0))
-		else:
-			out.append("La même scène, mesurée avant et après, demande le même temps : ton ordinateur ne ralentit pas.")
+		var more: float = maxf(c["trial"], c["trial_cpu"]) - 1.0
+		hot = more >= WS.IMAGE_REPORT_RISE - 1.0
+		out.append(same_scene_text(more, _few_frames(good)))
 	elif c["gauge"] >= WS.IMAGE_REPORT_RISE:
+		hot = true
 		out.append("Le même petit calcul prend %d %% de temps en plus à la fin : ton ordinateur chauffe sans doute." % roundi((c["gauge"] - 1.0) * 100.0))
 	if good.size() < 2:
 		out.append("Reviens au menu : l'essai se refera, et dira si ton ordinateur chauffe.")
@@ -283,7 +309,43 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	else:
 		out.append("Le jeu demande plus à la fin qu'au début : %s. C'est le lieu, ou ce qui s'est accumulé ; nœuds %+d %%, mémoire %+d %%, appels de dessin %+d %%."
 			% [" et ".join(heavier), roundi((c["nodes"] - 1.0) * 100.0), roundi((c["memory"] - 1.0) * 100.0), roundi((c["draws"] - 1.0) * 100.0)])
+	out.append("Quoi faire : " + advice(c["fps_end"], hot, not heavier.is_empty()))
 	return out
+
+
+## La même scène, mesurée avant et après : `more`, la part de temps en plus. On ne
+## dit « le même temps » que de près ; entre les deux, l'écart est dit tel quel.
+static func same_scene_text(more: float, few: bool) -> String:
+	var percent := roundi(absf(more) * 100.0)
+	var out := "La même scène, mesurée avant et après, demande "
+	if absf(more) <= WS.IMAGE_REPORT_SAME:
+		out += "le même temps, à %d %% près : ton ordinateur ne ralentit pas." % roundi(WS.IMAGE_REPORT_SAME * 100.0)
+	elif more < 0.0:
+		out += "%d %% de temps en moins : ton ordinateur ne ralentit pas." % percent
+	elif more < WS.IMAGE_REPORT_RISE - 1.0:
+		out += "%d %% de temps en plus : ton ordinateur ralentit un peu. La chaleur, peut-être, ou un autre programme." % percent
+	else:
+		out += "%d %% de temps en plus : ton ordinateur chauffe et ralentit." % percent
+	return out + (" (Très peu d'images mesurées : l'écart peut être du hasard.)" if few else "")
+
+
+static func _few_frames(good: Array) -> bool:
+	for t: Dictionary in good:
+		for s: Dictionary in t["measured"]:
+			if s["frames"] < WS.IMAGE_REPORT_FEW:
+				return true
+	return false
+
+
+## Une chose à essayer, la plus utile d'abord.
+static func advice(fps_end: float, hot: bool, heavier: bool) -> String:
+	if fps_end >= WS.IMAGE_CAP_DEFAULT * WS.IMAGE_REPORT_FALL:
+		return "rien, le jeu est fluide."
+	if hot:
+		return "branche l'ordinateur et laisse-le respirer ; dans « Image », 30 images par seconde le font moins chauffer."
+	if heavier:
+		return "garde ce compte rendu, il dit où chercher. En attendant, quitte le monde et rouvre-le ; si rien ne change, c'est le lieu : prends la qualité « basse » dans « Image »."
+	return "dans « Image », choisis la qualité « basse », puis rouvre ton monde. En « basse » déjà, baisse la définition ou choisis 30 images par seconde."
 
 
 static func verdict(trial: Dictionary) -> String:
@@ -309,6 +371,8 @@ static func trial_lines(trial: Dictionary) -> PackedStringArray:
 	out.append("  choix : %s, définition %s en plein écran ; scène %s, %.0f s" % [
 		ImageSettings.quality_text(trial["choice"]["quality"], trial["choice"]["light"]),
 		ImageSettings.scale_text(WS.IMAGE_SCALES[trial["choice"]["step"]]), "entière" if trial["whole"] else "incomplète", trial["seconds"]])
+	if not trial["whole"]:
+		out.append("  (scène incomplète : elle n'a pas fini de se bâtir dans le temps donné ; les mesures sont comptées %d %% plus lourdes)" % roundi((WS.IMAGE_UNFINISHED_FACTOR - 1.0) * 100.0))
 	return out
 
 

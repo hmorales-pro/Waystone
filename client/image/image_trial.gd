@@ -6,24 +6,36 @@ extends CanvasLayer
 ## de l'écran, et ImageChoice en tire la qualité et la définition. Échap passe :
 ## le jeu part alors des réglages d'office, et s'adapte en jouant.
 ##
-## Le résultat est gardé dans le profil avec ce qui l'a produit (ImageSettings) :
-## refait seulement si la carte graphique, l'écran ou WS.IMAGE_TRIAL_VERSION
-## changent, ou si on le demande.
+## Il dit ensuite ce qu'il a trouvé. Le résultat est gardé dans le profil avec ce
+## qui l'a produit (ImageSettings) : refait si la carte graphique, l'écran ou
+## WS.IMAGE_TRIAL_VERSION changent, si on le demande, et une fois de plus à un autre
+## lancement quand il a dû alléger quelque chose (WS.IMAGE_TRIAL_PASSES).
 
 const TITLE_TEXT := "On règle l'image pour ton ordinateur…"
-const NOTE_TEXT := "Quelques secondes, puis on joue. {pause} pour passer."
+const NOTE_TEXT := "Vingt secondes au plus, puis on joue. {pause} pour passer."
+const AGAIN_TITLE_TEXT := "On vérifie le réglage de l'image…"
+const AGAIN_NOTE_TEXT := "Une seconde et dernière mesure, au cas où l'ordinateur aurait été occupé la première fois. {pause} pour passer."
+const RESULT_NOTE_TEXT := "Tout se change dans « Image », au menu et dans la pause."
 const VEIL_LAYER := 120
+const TEXT_WIDTH := 760.0
 ## Part du trait pour bâtir la scène ; le reste pour les mesures.
 const BUILD_SHARE := 0.6
 
 var _scene: ImageScene
 var _clock: ImageClock
 var _bar: ProgressBar
+var _title: Label
+var _note: Label
 var _began := 0
 var _skipped := false
+## Le résultat se lit : n'importe quelle touche, ou un clic, le ferme.
+var _telling := false
+var _read := false
 ## La fenêtre a perdu la main : macOS bride ce qu'on ne regarde pas, l'essai ne
 ## vaudrait rien.
 var _left := false
+## Un essai s'est déjà fait dans ce lancement : le suivant attend le prochain.
+static var _played := false
 
 
 ## Au menu : fait l'essai s'il le faut, puis règle la qualité. Attendu par
@@ -36,10 +48,11 @@ static func before_playing(menu: Control) -> void:
 	var due := is_due(menu)
 	var result := {}
 	if due:
+		var asked := ImageSettings.again
 		ImageSettings.again = false
 		menu.visible = false
 		await menu.get_tree().process_frame # ImageKeeper et ImageReport s'installent
-		result = await play(window)
+		result = await play(window, asked)
 		menu.visible = true
 	ImageSettings.apply_quality(ImageSettings.profile(), window)
 	ImageKeeper.refresh_in(window)
@@ -53,8 +66,10 @@ static func is_due(menu: Control) -> bool:
 	if ImageSettings.again or ImageReport.wants_trial():
 		return true
 	var profile := ImageSettings.profile()
-	return ImageSettings.chosen(profile)["auto"] and not VisualSettings.quality_is_explicit() \
-		and ImageSettings.trial(profile, ImageSettings.signature(menu.get_window())).is_empty()
+	if not ImageSettings.chosen(profile)["auto"] or VisualSettings.quality_is_explicit():
+		return false
+	var kept := ImageSettings.trial(profile, ImageSettings.signature(menu.get_window()))
+	return kept.is_empty() or (not _played and ImageSettings.to_confirm(kept) and ImageSettings.eased(profile).is_empty())
 
 
 ## La scène de l'essai est celle du relief sans cubes : pas d'essai sans lui.
@@ -62,16 +77,38 @@ static func is_possible() -> bool:
 	return ImageSettings.active() and VisualSettings.relief()
 
 
-## Joue l'essai et garde son résultat. Revient ce qu'il a donné ({} : rien
-## d'utilisable, il sera refait au prochain lancement).
-static func play(window: Window) -> Dictionary:
+## Joue l'essai, garde son résultat (`asked` : le joueur l'a demandé) et le dit.
+## Revient ce qu'il a donné ({} : rien d'utilisable, il sera refait au prochain
+## passage au menu).
+static func play(window: Window, asked := false) -> Dictionary:
+	var profile := ImageSettings.profile()
 	var trial := ImageTrial.new()
+	if not asked and ImageSettings.usable(ImageSettings.trial(profile, ImageSettings.signature(window))):
+		trial._write(AGAIN_TITLE_TEXT, AGAIN_NOTE_TEXT)
 	window.add_child(trial)
 	var result: Dictionary = await trial._run(window)
-	trial.queue_free()
 	if not result.is_empty():
-		ImageSettings.remember(ImageSettings.profile(), result)
+		ImageSettings.remember(profile, result, asked)
+	if ImageSettings.usable(result):
+		_played = true
+		await trial._tell(ImageReport.verdict(ImageSettings.trial(profile, result["signature"])))
+	trial.queue_free()
 	return result
+
+
+func _write(title: String, note: String) -> void:
+	_title.text = title
+	_note.text = KeyLabels.fill(note)
+
+
+## Ce que l'essai a trouvé, le temps de le lire.
+func _tell(text: String) -> void:
+	_bar.value = 1.0
+	_write(text, RESULT_NOTE_TEXT)
+	_telling = true
+	var began := Time.get_ticks_msec()
+	while not _read and Time.get_ticks_msec() - began < WS.IMAGE_TRIAL_RESULT_TIME * 1000.0:
+		await get_tree().process_frame
 
 
 func _init() -> void:
@@ -100,13 +137,17 @@ func _init() -> void:
 		line.bg_color = part[1]
 		line.set_corner_radius_all(2)
 		_bar.add_theme_stylebox_override(part[0], line)
-	var title := ImageLook.label(TITLE_TEXT, ImageLook.HEADING_LABEL)
-	var note := ImageLook.label(KeyLabels.fill(NOTE_TEXT), ImageLook.NOTE_LABEL)
-	for l: Label in [title, note]:
+	_title = ImageLook.label("", ImageLook.HEADING_LABEL)
+	_note = ImageLook.label("", ImageLook.NOTE_LABEL)
+	for l: Label in [_title, _note]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(title)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = TEXT_WIDTH
+		l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_write(TITLE_TEXT, NOTE_TEXT)
+	box.add_child(_title)
 	box.add_child(_bar)
-	box.add_child(note)
+	box.add_child(_note)
 
 
 static func _sky() -> GradientTexture2D:
@@ -121,7 +162,9 @@ static func _sky() -> GradientTexture2D:
 
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause"):
+	if _telling:
+		_read = _read or (event.is_pressed() and not event.is_echo())
+	elif event.is_action_pressed("pause"):
 		_skipped = true
 	if not event is InputEventMouseMotion:
 		get_viewport().set_input_as_handled()
@@ -163,10 +206,11 @@ func _run(window: Window) -> Dictionary:
 	_scene = ImageScene.new()
 	window.add_child(_scene)
 	while not _stopped() and _seconds() < WS.IMAGE_TRIAL_BUILD_TIME and not _scene.is_whole():
-		_bar.value = maxf(_bar.value, _scene.progress() * BUILD_SHARE)
+		_advance(maxf(_scene.progress(), _seconds() / WS.IMAGE_TRIAL_BUILD_TIME) * BUILD_SHARE)
 		await get_tree().process_frame
 	var whole := _scene.is_whole()
 	_scene.settle()
+	_advance(BUILD_SHARE)
 	var measured: Array = []
 	var models := {}
 	for kind: String in [ImageChoice.FULL, ImageChoice.LIGHT]:
@@ -176,20 +220,24 @@ func _run(window: Window) -> Dictionary:
 			_scene.lighten()
 		var samples: Array = []
 		for i in range(WS.IMAGE_TRIAL_SCALES.size() - 1, -1, -1): # déjà à la plus basse
-			if _late() and not samples.is_empty():
+			if _late() and not (samples.is_empty() and models.is_empty()):
 				break
-			var s := await _sample(window, full * WS.IMAGE_TRIAL_SCALES[i])
+			# Le trait compte les mesures qui restent, autant pour l'allégée que pour l'autre.
+			var part := _bar.value + (1.0 - _bar.value) / (i + 1) * (0.7 if kind == ImageChoice.FULL else 1.0)
+			var s := await _sample(window, full * WS.IMAGE_TRIAL_SCALES[i], part)
 			if s.is_empty():
 				break
 			samples.push_front(s)
 			s["kind"] = kind
 			measured.append(s)
-		if _stopped() or samples.is_empty():
+		if _stopped() or samples.is_empty() or (kind == ImageChoice.LIGHT and samples.size() < WS.IMAGE_TRIAL_SCALES.size()):
 			break
-		models[kind] = ImageChoice.model(samples, window.size, 1000.0 / refresh if refresh > 0.0 else 0.0)
+		var model := ImageChoice.model(samples, window.size, 1000.0 / refresh if refresh > 0.0 else 0.0)
 		if not whole:
 			for key in ["fixed", "per_mpx", "cpu"]:
-				models[kind][key] *= WS.IMAGE_UNFINISHED_FACTOR
+				model[key] *= WS.IMAGE_UNFINISHED_FACTOR
+		if kind == ImageChoice.FULL or ImageChoice.light_makes_sense(models[ImageChoice.FULL], model, screen):
+			models[kind] = model
 	window.focus_exited.disconnect(leave)
 	_scene.clear()
 	_scene = null
@@ -218,35 +266,62 @@ static func _set_scale(window: Window, scale: float) -> void:
 	window.scaling_3d_scale = scale
 
 
+## Le trait avance, jamais ne recule.
+func _advance(to: float) -> void:
+	_bar.value = clampf(to, _bar.value, 1.0)
+
+
 ## Une mesure à cette définition : {scale, gpu, cpu, frame (ms), frames} ; {} si
-## l'essai s'arrête avant. Un ordinateur très lent n'a pas le temps de tout
-## mesurer : quelques images lui suffisent, c'est lui qui en a le plus besoin.
-func _sample(window: Window, scale: float) -> Dictionary:
+## l'essai s'arrête avant. Un ordinateur très lent n'a pas à tout mesurer : quelques
+## images suffisent, la réponse est évidente. `bar` : où mener le trait.
+func _sample(window: Window, scale: float, bar: float) -> Dictionary:
 	_set_scale(window, scale)
+	var from := _bar.value
+	var planned := WS.IMAGE_TRIAL_WARM_TIME + WS.IMAGE_TRIAL_SAMPLE_TIME
 	var began := _seconds()
-	var warm := 0
+	var warm := PackedFloat32Array()
 	# Tampons neufs, programmes que la carte prépare : ces images-là ne comptent pas.
-	while warm < WS.IMAGE_TRIAL_WARM_FRAMES or _seconds() - began < WS.IMAGE_TRIAL_WARM_TIME:
+	while not is_warm(warm, _seconds() - began):
 		await get_tree().process_frame
-		warm += 1
+		warm.append(_clock.frame_ms)
+		_advance(lerpf(from, bar, minf((_seconds() - began) / planned, 1.0)))
 		if _stopped():
 			return {}
-		if _late():
+		if _late() and warm.size() >= WS.IMAGE_TRIAL_LEAST_FRAMES:
 			break
-	began = _seconds()
+	var counted := _seconds()
 	var frames := PackedFloat32Array()
 	var gpus := PackedFloat32Array()
 	var cpus := PackedFloat32Array()
-	while frames.size() < WS.IMAGE_TRIAL_SAMPLE_FRAMES or _seconds() - began < WS.IMAGE_TRIAL_SAMPLE_TIME:
+	while not is_enough(frames, _seconds() - counted):
 		await get_tree().process_frame
 		frames.append(_clock.frame_ms)
 		gpus.append(_clock.gpu_ms)
 		cpus.append(_clock.cpu_ms())
+		_advance(lerpf(from, bar, minf((_seconds() - began) / planned, 1.0)))
 		if _stopped():
 			return {}
-		if _late() and frames.size() >= WS.IMAGE_TRIAL_LEAST_FRAMES:
-			break
-		_bar.value = minf(1.0, maxf(_bar.value, BUILD_SHARE) + get_process_delta_time() * (1.0 - BUILD_SHARE)
-			/ (WS.IMAGE_TRIAL_SAMPLE_TIME * 2.0 * WS.IMAGE_TRIAL_SCALES.size()))
+	_advance(bar)
 	return {"scale": scale, "gpu": ImageClock.median(gpus), "cpu": ImageClock.median(cpus), "frame": ImageClock.median(frames),
 		"frames": frames.size()}
+
+
+## Vrai si la carte est prête, après ces images (ms) et ces secondes : assez
+## d'images, et la dernière ne traîne plus derrière la plus courte. La première
+## porte le changement de réglage. Fonction pure (testée), comme is_enough.
+static func is_warm(warm: PackedFloat32Array, seconds: float) -> bool:
+	if warm.size() < WS.IMAGE_TRIAL_LEAST_FRAMES:
+		return false
+	var best := INF
+	for f in warm:
+		best = minf(best, f)
+	if warm[-1] > best * WS.IMAGE_TRIAL_WARM_CALM:
+		return false
+	return best > WS.IMAGE_TRIAL_LONG_FRAME or (warm.size() >= WS.IMAGE_TRIAL_WARM_FRAMES and seconds >= WS.IMAGE_TRIAL_WARM_TIME)
+
+
+## Vrai si ces images suffisent à une mesure.
+static func is_enough(frames: PackedFloat32Array, seconds: float) -> bool:
+	if frames.size() >= WS.IMAGE_TRIAL_LEAST_FRAMES and ImageClock.median(frames) > WS.IMAGE_TRIAL_LONG_FRAME:
+		return true
+	return frames.size() >= WS.IMAGE_TRIAL_SAMPLE_FRAMES and seconds >= WS.IMAGE_TRIAL_SAMPLE_TIME
