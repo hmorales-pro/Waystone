@@ -18457,9 +18457,19 @@ func _test_solo_waystone_display() -> void:
 	await _frames(2)
 	beams.freeze_elapsed = -1.0
 	check(not beams.is_igniting(top) and beams.glow_part(top) == 1.0 and beams.get_drawn_count() == night, "allumée")
-	# Habillage (style mid-poly) : le menhir de la pierre, allumé, sans ombre à lui.
+	# Le menhir de la pierre, allumé : par le relief si l'allure montre ses pierres
+	# d'un seul maillage, sinon habillage de ses cubes, sans ombre à lui.
 	var props: SurfaceProps = _game.surface_props
-	if props != null:
+	if SurfaceProps.stones_elsewhere():
+		var t0 := Time.get_ticks_msec()
+		while not _game.relief_view.is_idle() and Time.get_ticks_msec() - t0 < 30000:
+			await process_frame
+		var shown := 0
+		for mmi: MultiMeshInstance3D in _game.relief_view.find_children("*", "MultiMeshInstance3D", true, false):
+			shown += int(mmi.get_meta("haut", null) == top and int(mmi.multimesh.buffer[SurfaceProps.FLOATS_PER_INSTANCE - 1]) % 2 == 1
+				and mmi.material_override == VisualSettings.allure().matiere_habillage())
+		check(shown == 1, "le menhir allumé de la pierre, montré par le relief (%d)" % shown)
+	elif props != null:
 		var waited := 0
 		while not props.is_idle() and waited < 600:
 			await process_frame
@@ -21346,6 +21356,10 @@ func _hold_break_gaps(stone: Vector3i, items: Dictionary) -> Array:
 	player.head.rotation.x = 0.0
 	_teleport(player, Vector3(stone) + Vector3(0.5, 0.5 - WS.PLAYER_EYE_HEIGHT, 3.5))
 	_set_inventory(items)
+	# Arrivé de loin : le sol se montre (et se vise) après quelques images.
+	var t0 := Time.get_ticks_msec()
+	while _game.world.relief != null and not _game.world.relief.is_ready_at(player.global_position) and Time.get_ticks_msec() - t0 < 30000:
+		await process_frame
 	server._set_block(stone, Blocks.STONE)
 	await _frames(3)
 	check(player.interaction.target == stone, "la pierre est sous le réticule (%s)" % [player.interaction.target])
@@ -21657,7 +21671,7 @@ func _check_forest_ranks(forest: ForetView) -> void:
 	var trees := [0, 0, 0, 0]
 	var seen := 0
 	for mmi: MultiMeshInstance3D in forest.find_children("*", "MultiMeshInstance3D", true, false):
-		if mmi.material_override != allure.matiere_arbre() or mmi.multimesh.mesh == allure.maillage_buisson():
+		if mmi.material_override != allure.matiere_arbre() or mmi.multimesh.mesh in [allure.maillage_buisson(), allure.maillage_buisson(true)]:
 			continue
 		var n := mmi.multimesh.instance_count
 		var shadow := mmi.cast_shadow
@@ -21896,7 +21910,7 @@ func _test_solo_surface_props() -> void:
 		_check_leaf_blobs(props, player)
 	else:
 		await _check_forest_shown(player)
-	# Une colonne avec un élément, hors de toute base, la plus proche (le
+	# Une colonne avec un élément, hors de toute zone gardée, la plus proche (le
 	# joueur s'en approche : l'endroit où l'a laissé le test précédent
 	# dépend des lumières déjà posées, pierres rallumées comprises).
 	var me := WS.SERVER_PEER_ID
@@ -21909,7 +21923,8 @@ func _test_solo_surface_props() -> void:
 					continue
 				var x := p.x + dx
 				var z := p.z + dz
-				if props.has_ground_prop_at(x, z) and server.bases.base_at(x, z) == null:
+				if props.has_ground_prop_at(x, z) and server.bases.base_at(x, z) == null \
+						and not _game.waystones.guard_contains(Vector3i(x, world.shape.surface_height(x, z) - 1, z)):
 					target = Vector3i(x, world.shape.surface_height(x, z) - 1, z)
 	check(target.x >= 0, "un élément près du joueur (%s)" % p)
 	if target.x < 0:

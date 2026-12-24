@@ -235,14 +235,14 @@ func pierre_mere(couleur: Color) -> ArrayMesh:
 			nrm[i] = t.basis * nrm[i]
 			uv2[i] = Vector2(clampf(pos[i].y / haut, 0.0, 1.0), 0.0)
 	# Le sol n'est pas dessiné sous le socle : elles en couvrent tout le carré, les
-	# coins surtout.
+	# coins surtout, sans trop déborder (rien n'y arrête le joueur ni sa caméra).
 	var marches: Array = [[Vector3(0.0, -3.6, 0.0), Vector3(1.75, 1.8, 1.75)]]
 	for k in 8:
 		var coin := k % 2 == 1
-		var c := Vector2.from_angle(TAU * k / 8.0) * (1.66 if coin else 1.12)
-		var large := 0.90 if coin else 0.78
+		var c := Vector2.from_angle(TAU * k / 8.0) * (1.60 if coin else 1.06)
+		var large := 0.86 if coin else 0.76
 		marches.append([Vector3(c.x, -3.6 - rng.randf() * 0.12, c.y),
-			Vector3(large + rng.randf() * 0.10, 1.8, large + rng.randf() * 0.10)])
+			Vector3(large + rng.randf() * 0.08, 1.8, large + rng.randf() * 0.08)])
 	for e: Array in marches:
 		var de := pos.size()
 		bloc(Vector3.ZERO, e[1], 11, 2, couleur.darkened(rng.randf_range(0.02, 0.12)), 0.80)

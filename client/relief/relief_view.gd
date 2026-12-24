@@ -253,10 +253,12 @@ func _stones(job: ReliefMesh, node: Node3D) -> Dictionary:
 		mm.use_custom_data = true
 		mm.mesh = allure.maillage_vegetal(plan[0]["kind"])
 		mm.instance_count = 1
-		mm.set_instance_transform(0, Transform3D((plan[0]["transform"] as Transform3D).basis, Vector3.ZERO))
-		mm.set_instance_custom_data(0, plan[0]["custom"])
+		var une := {}
+		SurfaceProps._append(une, 0, Transform3D((plan[0]["transform"] as Transform3D).basis, Vector3.ZERO), plan[0]["custom"])
+		mm.buffer = PackedFloat32Array(une[0])
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Pierre"
+		mmi.set_meta("haut", p) # bloc habillé, celui qui s'allume
 		mmi.multimesh = mm
 		mmi.material_override = allure.matiere_habillage()
 		mmi.position = (plan[0]["transform"] as Transform3D).origin - node.position
