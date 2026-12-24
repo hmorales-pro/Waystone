@@ -69,6 +69,8 @@ var save: WorldSave
 var start_error := ""
 ## bases.json existait mais n'a pas pu être lu (voir start).
 var _bases_unreadable := false
+## rafts.json existait mais n'a pas pu être lu : ni chargé, ni réécrit (start).
+var _rafts_unreadable := false
 var spawn_point := Vector3.ZERO
 var players := {} # peer_id (int) -> ServerPlayer
 ## Empreinte du relief, envoyée aux clients (voir WorldShape.fingerprint).
@@ -115,7 +117,12 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	spawn_point = world.shape.find_spawn_point()
 	fingerprint = world.shape.fingerprint()
 	vehicles = VehicleManager.new(world)
-	vehicles.load_save(save.load_rafts())
+	var saved_rafts: Variant = save.load_rafts()
+	_rafts_unreadable = saved_rafts == null and save.has_file(WorldSave.RAFTS_FILE)
+	if _rafts_unreadable:
+		push_warning("%s illisible : les radeaux ne seront ni chargés ni réécrits dans cette partie" % WorldSave.RAFTS_FILE
+			+ " (réparer le fichier, une copie est en %s.corrompu)" % WorldSave.RAFTS_FILE)
+	vehicles.load_save(saved_rafts if saved_rafts is Array else [])
 	bases = BaseManager.new()
 	bases.set_spawn(spawn_point)
 	var saved_bases: Variant = save.load_bases()
@@ -611,6 +618,11 @@ func _release_helm(raft: VehicleManager.RaftData, reason: String) -> void:
 
 # --- Radeaux (RPC client -> serveur) ---------------------------------------------------
 
+## Dit à qui appelle un radeau dans un monde dont rafts.json est illisible.
+const RAFT_NOT_KEPT := "la sauvegarde des radeaux de ce monde est abîmée (une copie est gardée)." \
+	+ " Celui-ci restera avec toi jusqu'à la fin de la partie, pas au-delà"
+
+
 ## Le joueur appelle son radeau sur l'eau en `point`, cap `yaw`.
 @rpc("any_peer", "call_local", "reliable")
 func request_summon_raft(point: Vector3, yaw: float) -> void:
@@ -638,6 +650,9 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 		_release_helm(raft, "%s a rappelé son radeau" % p.nickname)
 	for id: int in players:
 		game.receive_raft_placed.rpc_id(id, raft.state(), raft.owner_name)
+	# Un radeau de cette partie seulement : on le dit quand il apparaît, une fois.
+	if own == null and _rafts_unreadable:
+		_raft_refusal(peer_id, RAFT_NOT_KEPT)
 	journal_keeper.gesture(p, Journal.SUMMON_RAFT)
 	return ""
 
@@ -1754,7 +1769,9 @@ func save_all() -> void:
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
-		save.store_chunk_edits(world.edits), save.store_rafts(vehicles.to_save())]
+		save.store_chunk_edits(world.edits)]
+	if not _rafts_unreadable:
+		errors.append(save.store_rafts(vehicles.to_save()))
 	if not _bases_unreadable:
 		errors.append(save.store_bases(bases.to_save()))
 	for id: int in players:

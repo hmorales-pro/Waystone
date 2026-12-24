@@ -17,6 +17,8 @@ class BaseData:
 	var totem := Vector3i.ZERO
 	## Invités : clé de pseudo -> pseudo affiché.
 	var guests := {}
+	## Champs de bases.json que cette version ne connaît pas : réécrits tels quels.
+	var extra := {}
 
 	func is_member(player_key: String) -> bool:
 		return player_key == owner_key or guests.has(player_key)
@@ -27,9 +29,15 @@ class BaseData:
 			"guests": guests.values()}
 
 	func to_save() -> Dictionary:
-		return {"id": id, "owner_key": owner_key, "owner_name": owner_name, "name": name,
-			"totem": [totem.x, totem.y, totem.z], "guests": guests}
+		var d := extra.duplicate(true)
+		d.merge({"id": id, "owner_key": owner_key, "owner_name": owner_name, "name": name,
+			"totem": [totem.x, totem.y, totem.z], "guests": guests}, true)
+		return d
 
+
+## Champs lus par cette version, d'une base et du fichier entier.
+const KNOWN_BASE_KEYS: Array[String] = ["id", "owner_key", "owner_name", "name", "totem", "guests"]
+const KNOWN_KEYS: Array[String] = ["next_id", "bases"]
 
 var bases := {} # id -> BaseData
 ## Colonne du point d'apparition du monde (voir set_spawn) : pas de base autour.
@@ -39,6 +47,10 @@ var has_spawn := false
 ## set_waystone_guards) : aucune zone de base ne les touche.
 var waystone_guards: Array[Rect2i] = []
 var _next_id := 1
+## Ce que cette version ne sait pas lire de bases.json (champs du fichier,
+## entrées abîmées ou plus récentes) : réécrit tel quel.
+var _extra := {}
+var _unread: Array = []
 
 
 ## Le point d'apparition du monde : aucune zone de base ne doit l'approcher.
@@ -187,42 +199,59 @@ func to_save() -> Dictionary:
 	var out: Array = []
 	for id: int in bases:
 		out.append(bases[id].to_save())
-	return {"next_id": _next_id, "bases": out}
+	out.append_array(_unread.duplicate(true))
+	var d := _extra.duplicate(true)
+	d.merge({"next_id": _next_id, "bases": out}, true)
+	return d
 
 
 ## Relit bases.json : {"next_id", "bases"} (ou la liste seule).
 func load_save(saved: Variant) -> void:
 	bases.clear()
 	_next_id = 1
+	_extra = {}
+	_unread.clear()
 	var data: Array = []
 	if saved is Dictionary:
 		var list: Variant = saved.get("bases", [])
 		if list is Array:
 			data = list
-		var n: Variant = saved.get("next_id", 1)
-		if n is float or n is int:
-			_next_id = maxi(1, int(n))
+		_next_id = maxi(1, SaveData.int_of(saved.get("next_id"), 1))
+		_extra = SaveData.unknown_fields(saved, KNOWN_KEYS)
 	elif saved is Array:
 		data = saved
-	for entry in data:
-		if not entry is Dictionary:
+	for entry: Variant in data:
+		var base := _read_base(entry)
+		if base == null or bases.has(base.id):
+			_unread.append(SaveData.as_read(entry))
+			if entry is Dictionary: # un numéro ne resert jamais
+				_next_id = maxi(_next_id, SaveData.int_of(entry.get("id")) + 1)
 			continue
-		var t: Variant = entry.get("totem", [])
-		if not t is Array or t.size() != 3:
-			continue
-		var base := BaseData.new()
-		base.id = int(entry.get("id", 0))
-		base.owner_key = str(entry.get("owner_key", ""))
-		base.owner_name = str(entry.get("owner_name", ""))
-		base.name = BaseZone.clean_name(str(entry.get("name", "")))
-		base.totem = Vector3i(int(t[0]), int(t[1]), int(t[2]))
-		var guests: Variant = entry.get("guests", {})
-		if guests is Dictionary:
-			for k in guests:
-				base.guests[str(k)] = str(guests[k])
-		if base.id <= 0 or base.owner_key.is_empty() or bases.has(base.id):
-			continue
-		if base.name.is_empty():
-			base.name = "Base de %s" % base.owner_name
 		bases[base.id] = base
 		_next_id = maxi(_next_id, base.id + 1)
+	if not _unread.is_empty():
+		push_warning("bases.json : %d entrée(s) que cette version ne sait pas lire, gardée(s) telle(s) quelle(s)."
+			% _unread.size())
+
+
+## Base décrite par une entrée de bases.json, ou null si elle ne se lit pas.
+func _read_base(entry: Variant) -> BaseData:
+	if not entry is Dictionary or not SaveData.is_numbers(entry.get("totem"), 3):
+		return null
+	var t: Array = entry["totem"]
+	var base := BaseData.new()
+	base.id = SaveData.int_of(entry.get("id"))
+	base.owner_key = str(entry.get("owner_key", ""))
+	base.owner_name = str(entry.get("owner_name", ""))
+	base.name = BaseZone.clean_name(str(entry.get("name", "")))
+	base.totem = Vector3i(int(t[0]), int(t[1]), int(t[2]))
+	base.extra = SaveData.unknown_fields(entry, KNOWN_BASE_KEYS)
+	var guests: Variant = entry.get("guests", {})
+	if guests is Dictionary:
+		for k: Variant in guests:
+			base.guests[str(k)] = str(guests[k])
+	if base.id <= 0 or base.owner_key.is_empty():
+		return null
+	if base.name.is_empty():
+		base.name = "Base de %s" % base.owner_name
+	return base

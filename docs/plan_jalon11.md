@@ -134,6 +134,9 @@ Aucune touche nouvelle : `project.godot` ne change pas (l'action de B garde son 
   déjà présent aujourd'hui**, que ce jalon rendrait grave (on y perdrait une maison). Les bases
   ont déjà la bonne parade (`game_server.gd:101-106`, `_bases_unreadable`), mais `BaseData`
   (`server/base_manager.gd:12`) perd elle aussi les champs inconnus.
+  **Corrigé à l'étape a0** : fichier illisible jamais réécrit (`GameServer._rafts_unreadable`),
+  champs et entrées inconnus gardés pour les radeaux, les bases et le fichier des bases, et du
+  JSON correct d'une autre forme (`WorldSave._load_shaped`) compte comme illisible.
 - `game_server.gd:467-471` : l'état de **tous** les radeaux part à **tous** les joueurs dix fois
   par seconde, même s'ils ne bougent pas.
 - `game_server.gd:429` `raft_position_valid()` accepte la position d'un passager dans le repère
@@ -545,7 +548,7 @@ savent lire.
 | Les deux illisibles | aucun radeau chargé, aucun des deux réécrit |
 | Bloc de la palette inconnu | gardé tel quel, montré `Blocks.UNKNOWN`, ne se casse pas |
 | Véhicule d'une sorte inconnue (`kind`) | gardé tel quel, jamais montré, réécrit à l'identique |
-| Champ inconnu | gardé (`_extra`), pour les radeaux et pour les bases |
+| Champ inconnu | gardé (`RaftData.extra`, `BaseData.extra`), pour les radeaux et pour les bases |
 | Monde du jalon 11 ouvert par une ancienne version | radeau 3 × 4 à la bonne place ; la cabane revient en rouvrant avec la bonne version |
 
 Fichier du joueur, champs nouveaux dans `KNOWN_KEYS` :
@@ -909,7 +912,8 @@ chacun : `tests/vehicle_tests.gd`, `tests/travel_tests.gd`, `tests/gear_tests.gd
 | Test | Ce qu'il prouve |
 |---|---|
 | `_test_vehicle_save_matrix` | chaque ligne du tableau §4.1 j, fichiers écrits à la main ; `vehicles.json` illisible : octets inchangés après `save_all` |
-| `_test_vehicle_save_unknown` | bloc inconnu, sorte inconnue et champs inconnus (radeau **et** base) relus puis réécrits à l'identique |
+| `_test_vehicle_save_unreadable` (a0) | `rafts.json` et `bases.json` illisibles ou d'une autre forme : octets inchangés après `save_all`, et le joueur qui appelle un radeau l'apprend une fois |
+| `_test_vehicle_save_unknown` | champs inconnus (radeau **et** base) et entrées illisibles relus puis réécrits à l'identique (a0) ; bloc inconnu, sorte inconnue (a2) |
 | `_test_raft_shape_default` | la forme d'origine redonne exactement siège (1,2), points au sol, `deck_contains` et place d'aujourd'hui |
 | `_test_raft_shape_rules` | bornes de la grille, 240 blocs, pose par une face, casse qui détacherait refusée, 12 planches intouchables |
 | `_test_raft_seat` | le siège recule avec le pont ; ses deux cases restent libres ; colonne figée pendant la barre |

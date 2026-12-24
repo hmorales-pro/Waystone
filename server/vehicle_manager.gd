@@ -26,6 +26,9 @@ class RaftData:
 	var placement := 0
 	## Depuis quand (ms) le barreur est trop loin, 0 s'il est à sa place.
 	var driver_far_since_ms := 0
+	## Champs de rafts.json que cette version ne connaît pas (version plus
+	## récente du jeu) : réécrits tels quels.
+	var extra := {}
 
 	func state() -> Array:
 		return [id, position, yaw, driver_peer, placement]
@@ -34,6 +37,12 @@ class RaftData:
 var world: World
 var rafts := {} # id -> RaftData
 var _next_id := 1
+## Entrées de rafts.json que ce jeu ne sait pas lire (abîmées, version plus
+## récente) : ni montrées ni perdues, réécrites telles quelles.
+var _unread: Array = []
+
+## Champs d'un radeau lus par cette version (les autres : RaftData.extra).
+const KNOWN_KEYS: Array[String] = ["id", "owner_key", "owner_name", "position", "yaw"]
 
 
 func _init(p_world: World) -> void:
@@ -244,31 +253,47 @@ func step(delta: float, now_ms: int) -> bool:
 	return moved
 
 
-## Pour la sauvegarde (rafts.json).
+## Pour la sauvegarde (rafts.json) : les radeaux, avec leurs champs inconnus,
+## puis les entrées que ce jeu ne sait pas lire.
 func to_save() -> Array:
 	var out: Array = []
 	for id: int in rafts:
 		var r: RaftData = rafts[id]
-		out.append({"id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
-			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw})
+		var d := r.extra.duplicate(true)
+		d.merge({"id": r.id, "owner_key": r.owner_key, "owner_name": r.owner_name,
+			"position": [r.position.x, r.position.y, r.position.z], "yaw": r.yaw}, true)
+		out.append(d)
+	out.append_array(_unread.duplicate(true))
 	return out
 
 
 func load_save(data: Array) -> void:
 	rafts.clear()
-	for entry in data:
-		if not entry is Dictionary:
-			continue
-		var p: Array = entry.get("position", [])
-		if p.size() != 3:
-			continue
-		var r := RaftData.new()
-		r.id = int(entry.get("id", 0))
-		r.owner_key = str(entry.get("owner_key", ""))
-		r.owner_name = str(entry.get("owner_name", ""))
-		r.position = Vector3(float(p[0]), Raft.float_height(), float(p[2]))
-		r.yaw = float(entry.get("yaw", 0.0))
-		if r.id <= 0 or r.owner_key.is_empty() or rafts.has(r.id):
+	_unread.clear()
+	for entry: Variant in data:
+		var r := _read_raft(entry)
+		if r == null or rafts.has(r.id):
+			_unread.append(SaveData.as_read(entry))
+			if entry is Dictionary: # son numéro ne sert à aucun autre radeau
+				_next_id = maxi(_next_id, SaveData.int_of(entry.get("id")) + 1)
 			continue
 		rafts[r.id] = r
 		_next_id = maxi(_next_id, r.id + 1)
+	if not _unread.is_empty():
+		push_warning("%s : %d entrée(s) que cette version ne sait pas lire, gardée(s) telle(s) quelle(s)."
+			% [WorldSave.RAFTS_FILE, _unread.size()])
+
+
+## Radeau décrit par une entrée de rafts.json, ou null si elle ne se lit pas.
+func _read_raft(entry: Variant) -> RaftData:
+	if not entry is Dictionary or not SaveData.is_numbers(entry.get("position"), 3):
+		return null
+	var p: Array = entry["position"]
+	var r := RaftData.new()
+	r.id = SaveData.int_of(entry.get("id"))
+	r.owner_key = str(entry.get("owner_key", ""))
+	r.owner_name = str(entry.get("owner_name", ""))
+	r.position = Vector3(float(p[0]), Raft.float_height(), float(p[2]))
+	r.yaw = float(entry["yaw"]) if SaveData.is_number(entry.get("yaw")) else 0.0
+	r.extra = SaveData.unknown_fields(entry, KNOWN_KEYS)
+	return null if r.id <= 0 or r.owner_key.is_empty() else r

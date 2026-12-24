@@ -422,6 +422,7 @@ func _run() -> void:
 	await _test_async("filons en partie, en Voyage : tomber sur un rocher, y monter, en descendre, le voir revenir sous soi",
 		_test_solo_vein_body)
 	_stop_game()
+	await load("res://tests/vehicle_tests.gd").new(self).run()
 
 	print("")
 	print("%d vérifications, %d échec(s), %d ms" % [_checks, _failures, Time.get_ticks_msec() - t0])
@@ -7154,6 +7155,9 @@ class StubGame:
 		pass
 
 	func receive_drive_status(_raft_id: int) -> void:
+		pass
+
+	func receive_raft_placed(_state: Array, _owner_name: String) -> void:
 		pass
 
 	func receive_teleport(_position: Vector3) -> void:

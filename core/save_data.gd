@@ -13,6 +13,21 @@ static func unknown_fields(d: Dictionary, known: Array[String]) -> Dictionary:
 	return out
 
 
+## Vrai si `v` est une liste de `count` nombres finis : une position lue dans un
+## fichier que n'importe qui a pu abîmer.
+static func is_numbers(v: Variant, count: int) -> bool:
+	return v is Array and v.size() == count and v.all(func(n: Variant) -> bool: return is_number(n))
+
+
+static func is_number(v: Variant) -> bool:
+	return (v is float or v is int) and is_finite(v)
+
+
+## Nombre entier lu dans un fichier, `fallback` si ce n'en est pas un.
+static func int_of(v: Variant, fallback := 0) -> int:
+	return int(v) if is_number(v) else fallback
+
+
 ## Valeur gardée telle quelle. JSON relit tous les nombres en flottants : un
 ## nombre entier redevient entier, jusque dans les tableaux et dictionnaires,
 ## pour être réécrit à l'identique (« 12 », pas « 12.0 »).
