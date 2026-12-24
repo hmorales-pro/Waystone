@@ -52,7 +52,7 @@ const GROUPS: Array[Array] = [
 	],
 	[
 		{"title": "Sac, carte et carnet", "rows": [
-			{"keys": ["toggle_bag"], "text": "sac : voir tous ses blocs, en mettre un dans la barre, fabriquer"},
+			{"keys": ["toggle_bag"], "text": "sac : voir tous ses blocs, en garder un sous la main, fabriquer"},
 			{"keys": ["toggle_map"], "text": "carte"},
 			{"keys": ["toggle_journal"], "text": "carnet de route"},
 			{"keys": ["eat"], "text": "manger", "needs": NEEDS_APPETITE},
