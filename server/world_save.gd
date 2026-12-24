@@ -52,6 +52,10 @@ var had_guests := false
 ## choix unique dans le menu (garder les forces et l'appétit, ou Voyage sans
 ## forces ni appétit, écrit comme réglage explicite). Écrit seulement s'il est vrai.
 var body_offered := false
+## Vrai dans un monde créé depuis que les pierres ne demandent que des matières
+## proches (OfferingSources) ; les autres gardent l'ancienne règle, même si leurs
+## pierres sont à reconstruire. Écrit seulement s'il est vrai.
+var near_offerings := false
 ## Champs de world.json que cette version ne connaît pas (version plus
 ## récente du jeu : carnet…) : réécrits tels quels.
 var _extra := {}
@@ -59,7 +63,7 @@ var _extra := {}
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
 	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules", "discoveries", "had_guests",
-	"body_offered"]
+	"body_offered", "near_offerings"]
 
 ## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
 ## s'il a réussi) : affiché dans le menu (voir GameServer.start).
@@ -183,6 +187,7 @@ static func load_or_create(p_world_name: String, p_seed: Variant,
 		save.created_at = Time.get_datetime_string_from_system(true)
 		save.rules = WorldRules.with_preset(rules_preset)
 		save.body_offered = true # monde du jalon 10 : rien à choisir
+		save.near_offerings = true
 	if save.uid.is_empty(): # nouveau monde, ou monde d'avant les identifiants
 		save.uid = PlayerToken.generate()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
@@ -213,6 +218,8 @@ func to_dict() -> Dictionary:
 	}, true)
 	if body_offered:
 		d["body_offered"] = true
+	if near_offerings:
+		d["near_offerings"] = true
 	return d
 
 
@@ -251,6 +258,7 @@ func from_dict(d: Dictionary) -> Error:
 	discoveries.load_save(d.get("discoveries"))
 	had_guests = d.get("had_guests") == true
 	body_offered = d.get("body_offered") == true
+	near_offerings = d.get("near_offerings") == true
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])

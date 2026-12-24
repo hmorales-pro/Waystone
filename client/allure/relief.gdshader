@@ -67,6 +67,10 @@ void fragment() {
 	pierre *= 1.0 - m.z * 0.45;
 	c = mix(c, strates, pierre);
 
+	// Autour d'une veine (genre de 0 à ReliefMesh.SUIE) : la roche noircit.
+	float suie = divers.z * 2.55 * step(divers.z, 0.45);
+	c = mix(c, c * vec3(0.36, 0.38, 0.46), smoothstep(0.20, 0.75, suie + n * 0.5));
+
 	// Creusé ou posé par un joueur : la couleur du bloc.
 	c = mix(c, COLOR.rgb * (0.92 + 0.16 * divers.w), step(0.5, divers.z));
 

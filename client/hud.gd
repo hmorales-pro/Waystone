@@ -194,6 +194,11 @@ var faint_screens_shown := 0
 var _rules: WorldRules
 ## Cartes de texte montrées (tests).
 var text_cards_shown := 0
+## Cartes (texte, aube) tenues, cachées derrière la pause : elles reprennent où
+## elles en étaient.
+var _cards_held := false
+## Messages à dire une fois la carte de texte lue : [texte, heure au plus tôt (ms)].
+var _notes_after_card: Array[Array] = []
 ## Annonce aux anciens (jalon 9) : regardée une fois par session, quand le
 ## terrain est là depuis WS.VETERAN_NOTICE_DELAY s (veteran_notice_due).
 var veteran_notice_checked := false
@@ -445,11 +450,48 @@ static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = n
 		return (stones or cond.get("cat") != Journal.PIERRES) and (beasts or not about_beasts))
 
 
-## La piste du moment (Journal.next_piste, pistes de ce monde), {} sans.
+## La piste du moment : une pierre trouvée qui attend passe devant les conseils
+## du début (ils parleraient d'autre chose, parfois du contraire), sauf celui du
+## soir ; {} sans.
 func current_piste() -> Dictionary:
+	var guide := _guide_piste()
+	if guide.is_empty() or guide.get("evening", false):
+		return guide
+	var asked := stone_piste(journal, waystones, inventory)
+	return guide if asked.is_empty() else asked
+
+
+## Le conseil du moment (Journal.next_piste, pistes de ce monde), {} sans.
+func _guide_piste() -> Dictionary:
 	if journal == null or journal.pistes_done or sky == null:
 		return {}
 	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules))
+
+
+## Piste d'une pierre que ce joueur a trouvée et qui dort encore : {key, stone,
+## text}. Celle dont il a déjà l'offrande (`bag`), sinon la dernière trouvée ;
+## {} s'il n'y en a pas. Affichage seul, calculé à partir du carnet.
+static func stone_piste(j: Journal, ws: Waystones, bag: Inventory) -> Dictionary:
+	var out := {}
+	if ws == null or not j.entries.has(Journal.PIERRES):
+		return out
+	for key: String in j.entries[Journal.PIERRES]:
+		var s: Waystones.Stone = ws.stones.get(key)
+		var id := Waystones.offering_id(s) if s != null and not s.lit else -1
+		if id < 0:
+			continue
+		var ready := bag != null and bag.has(id, s.amount)
+		if ready or not out.get("ready", false):
+			out = {"key": key + (".ready" if ready else ""), "stone": key, "ready": ready,
+				"text": Waystones.ready_piste(s) if ready else Waystones.need_piste(s)}
+	return out
+
+
+func _piste_is_done(p: Dictionary) -> bool:
+	if not p.has("stone"):
+		return Journal.piste_done(journal, p)
+	var s: Waystones.Stone = waystones.stones.get(p["stone"]) if waystones != null else null
+	return s != null and s.lit
 
 
 ## Vrai si l'annonce aux anciens est à faire : les pistes sont finies (le
@@ -541,7 +583,7 @@ func _update_piste() -> void:
 	var next := current_piste()
 	var next_key := str(next.get("key", ""))
 	if next_key != _piste_key:
-		if not _piste_key.is_empty() and Journal.piste_done(journal, _piste):
+		if not _piste_key.is_empty() and _piste_is_done(_piste):
 			_finish_piste()
 			return
 		_show_piste(next)
@@ -644,6 +686,8 @@ func show_dawn_card(day: int, subtitle: String = SkyController.DAWN_TEXT) -> voi
 	_dawn_tween.tween_interval(WS.DAWN_CARD_HOLD)
 	_dawn_tween.tween_property(_dawn_card, "modulate:a", 0.0, WS.DAWN_CARD_FADE_OUT)
 	_dawn_tween.tween_callback(func() -> void: _dawn_card.visible = false)
+	if _cards_held:
+		_dawn_tween.pause()
 
 
 func _build_text_card() -> void:
@@ -695,6 +739,8 @@ func show_text_card(title: String, text: String) -> void:
 	_text_tween.tween_property(_text_card, "modulate:a", 1.0, WS.FRAGMENT_CARD_FADE_IN)
 	_text_tween.tween_interval(WS.FRAGMENT_CARD_HOLD)
 	_fade_text_card(_text_tween)
+	if _cards_held:
+		_text_tween.pause()
 
 
 func _fade_text_card(tween: Tween) -> void:
@@ -708,6 +754,36 @@ func _fade_text_card(tween: Tween) -> void:
 func queue_text_card(title: String, text: String) -> void:
 	print("[HUD] (en attente) %s — %s" % [title, text])
 	_text_queue.append(PackedStringArray([title, text]))
+
+
+## Dit `text` quand aucune carte de texte n'est à lire (elle prend toute
+## l'attention), au plus tôt dans WS.NOTE_AFTER_CARD_DELAY : la carte qui vient du
+## même événement arrive juste après.
+func notify_after_card(text: String) -> void:
+	_notes_after_card.append([text, Time.get_ticks_msec() + int(WS.NOTE_AFTER_CARD_DELAY * 1000.0)])
+
+
+func _update_notes_after_card() -> void:
+	if _text_card.visible or not _text_queue.is_empty() or is_panel_open():
+		return
+	while not _notes_after_card.is_empty() and Time.get_ticks_msec() >= int(_notes_after_card[0][1]):
+		notify(_notes_after_card.pop_front()[0])
+
+
+## Le menu pause est au milieu de l'écran, où passent les cartes : elles
+## attendent qu'il se ferme.
+func _hold_cards(held: bool) -> void:
+	if held == _cards_held:
+		return
+	_cards_held = held
+	for label: Label in [_text_title, _text_body, _dawn_title, _dawn_sub]:
+		label.visible = not held
+	for tween: Tween in [_text_tween, _dawn_tween]:
+		if tween != null and tween.is_valid():
+			if held:
+				tween.pause()
+			else:
+				tween.play()
 
 
 ## Cartes de texte en attente (tests).
@@ -951,7 +1027,7 @@ func open_journal() -> void:
 	journal_panel.open_journal()
 	player.set_mouse_captured(false)
 	if journal != null and sky != null:
-		var piste := current_piste()
+		var piste := _guide_piste()
 		var cond: Variant = piste.get("done")
 		if cond is Dictionary and (cond as Dictionary).get("ui") == Journal.UI_JOURNAL:
 			journal.pistes_done = true
@@ -1076,8 +1152,10 @@ func _process(delta: float) -> void:
 	_update_biome(delta)
 	_update_day_line(waiting)
 	_update_piste()
+	_hold_cards(pause_panel.visible)
 	_update_text_card()
 	_update_text_queue(waiting)
+	_update_notes_after_card()
 	_update_veteran_notice(delta, waiting)
 	if debug_label.visible:
 		debug_label.text = _debug_text()

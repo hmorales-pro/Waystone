@@ -29,6 +29,10 @@ const MOTHER_LIT_TITLE := "La Pierre-Mère s'embrase."
 const MOTHER_LIT_TEXT := "Cette nuit, le ciel s'en souviendra."
 const MOTHER_ABSENT_TEXT := "Pendant ton absence, la Pierre-Mère s'est embrasée (jour %d). Ton carnet en parle."
 const AURORA_REPLAY_NOTICE := "L'aurore passe au nord."
+## Une pierre rallumée en révèle une autre : ce que la carte a de neuf, son filon
+## ou (monde d'avant les filons) elle-même. KeyLabels.fill.
+const NEW_VEIN_NOTICE := "Ta carte ({toggle_map}) montre un nouveau filon."
+const NEW_STONE_NOTICE := "Ta carte ({toggle_map}) montre où dort une autre pierre."
 ## Corps du Passeur (jalon 10) : annonce à la première entrée dans un monde
 ## Voyage (une fois par joueur), blessure, évanouissement.
 const VOYAGE_NOTICE_TITLE := "Voyage"
@@ -586,6 +590,10 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 	if event == "lit" and local_player != null \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
+	if event == "revealed" and local_player != null:
+		var hint := Waystones.hint_of(stone)
+		if hint != Waystones.Hint.NONE:
+			hud.notify_after_card(KeyLabels.fill(NEW_VEIN_NOTICE if hint == Waystones.Hint.VEIN else NEW_STONE_NOTICE))
 	if local_player != null:
 		hud.journal_updated() # onglet Pierres ouvert : la pierre change d'état
 	waystone_received.emit(key, event)

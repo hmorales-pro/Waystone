@@ -60,9 +60,11 @@ const OFFER_NOT_A_STONE := "pas une pierre de chemin"
 ## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
 const LIT_SELF := "Pierre de chemin rallumée."
 const LIT_OTHERS := "%s a rallumé la %s."
-## Filons : à qui note un rocher ; à qui cherche une pierre quand sa carte se
-## précise.
-const VEIN_NOTED := "Un filon affleure ici. C'est noté sur ta carte."
+## Filons : à qui note un rocher, avec la contrée de sa pierre (le carnet la dit
+## aussi) ; la même, quand le cercle de ce filon s'efface de la carte ; à qui
+## cherche une pierre quand sa carte se précise.
+const VEIN_NOTED := "Le filon de la pierre %s affleure ici. C'est noté sur ta carte."
+const VEIN_NOTED_CIRCLE := "Le filon de la pierre %s affleure ici. C'est noté sur ta carte, à la place du cercle."
 const MAP_CLEARER := "Ta carte s'est précisée : une pierre dort par ici."
 ## Suffixe de la clé qui tire le décalage du cercle d'une pierre quand son
 ## filon en a eu un autre : le même décalage pour les deux trahirait la pierre.
@@ -79,6 +81,9 @@ var placed_keys: Array[String] = []
 var adopted_keys: Array[String] = []
 var restored_cells: Array[Vector3i] = []
 var conflict_cells: Array[Vector3i] = []
+## Matières proches des pierres, le temps de la pose ; null dans un monde d'avant
+## (WorldSave.near_offerings) : l'ancien tour de rôle.
+var _sources: OfferingSources
 ## Positions sauvegardées des joueurs (pose dans un monde existant).
 var _player_positions: Array[Vector3] = []
 ## Relevés « pierres trouvées » faits (au plus un par seconde et par joueur,
@@ -175,6 +180,7 @@ func _lay_out(place := true) -> void:
 	var spawn := server.spawn_point
 	state.placed_day = _day()
 	var plan := WaystoneSites.plan(shape, spawn)
+	_sources = OfferingSources.new(shape) if server.save.near_offerings else null
 	_load_player_positions()
 	_adopt(plan)
 	if place:
@@ -185,6 +191,7 @@ func _lay_out(place := true) -> void:
 	for key in state.reveal_initial(spawn):
 		_start_vein(state.stones[key], WaystoneSites.spawn_column(spawn))
 	_compute_zones()
+	_sources = null
 	store_now()
 	check_mother(true)
 	print("[Serveur] Pierres de chemin : %d posée(s), %d adoptée(s), %d sans place, Pierre-Mère %s (%d ms)"
@@ -406,9 +413,9 @@ func _adopt(plan: Array[Dictionary]) -> void:
 		s.biome = WaystoneSites.biome_key(b)
 		s.region = WaystoneSites.region_at(shape, pos.x, pos.z, b, pos.y) if Biomes.is_valid(b) else ""
 		if not st.is_empty():
-			s.offering = st["offering"]
+			s.offering = _offering(st["biome"], st["rank"], pos)
 		else:
-			s.offering = WaystoneSites.offering_of(seed_value, b, int(rank.get(b, 0)))
+			s.offering = _offering(b, int(rank.get(b, 0)), pos)
 			rank[b] = int(rank.get(b, 0)) + 1
 		s.amount = WaystoneSites.amount_of(seed_value, key, s.offering, amounts)
 		s.lit = raw == Blocks.WAYSTONE_LIT
@@ -451,7 +458,7 @@ func _place_plan(plan: Array[Dictionary]) -> void:
 		if site.is_empty():
 			homeless.append(st)
 			continue
-		_lay_stone(key, site, st["offering"])
+		_lay_stone(key, site, st["rank"])
 		_count_stone(st, counts, near)
 	for st: Dictionary in homeless:
 		var key: String = st["key"]
@@ -463,7 +470,7 @@ func _place_plan(plan: Array[Dictionary]) -> void:
 			print("[Serveur] Pierre de chemin %s : aucune place libre, pas posée" % key)
 			continue
 		var b: int = site["biome"]
-		_lay_stone(key, site, WaystoneSites.offering_of(seed_value, b, int(ranks[b])))
+		_lay_stone(key, site, int(ranks[b]))
 		ranks[b] = int(ranks[b]) + 1
 		counts[b] = int(counts[b]) + 1
 
@@ -477,18 +484,24 @@ func _count_stone(st: Dictionary, counts: Dictionary, near: Dictionary) -> void:
 
 
 ## Pose la pierre `key` sur `site` (socle et haut endormi) et la note.
-func _lay_stone(key: String, site: Dictionary, offering: String) -> void:
+func _lay_stone(key: String, site: Dictionary, rank: int) -> void:
 	var s := Waystones.Stone.new()
 	s.key = key
 	s.pos = site["pos"]
 	s.biome = WaystoneSites.biome_key(site["biome"])
 	s.region = site["region"]
-	s.offering = offering
-	s.amount = WaystoneSites.amount_of(server.save.world_seed, key, offering, server.rules().offering_range())
+	s.offering = _offering(site["biome"], rank, site["pos"])
+	s.amount = WaystoneSites.amount_of(server.save.world_seed, key, s.offering, server.rules().offering_range())
 	_put(s.pos, Blocks.WAYSTONE_FOOT)
 	_put(s.top(), Blocks.WAYSTONE_DORMANT)
 	state.stones[key] = s
 	placed_keys.append(key)
+
+
+## Ce que demande la `rank`-ième pierre du biome `biome`, en `pos`.
+func _offering(biome: int, rank: int, pos: Vector3i) -> String:
+	return WaystoneSites.offering_of(server.save.world_seed, biome, rank) if _sources == null \
+		else _sources.offering_near(biome, rank, pos)
 
 
 ## Pose d'un bloc au démarrage. Le terrain n'est pas encore chargé : le
@@ -753,6 +766,15 @@ func network_state() -> Dictionary:
 	return state.to_network()
 
 
+## Cap du premier regard d'un joueur qui arrive en `at` : la Pierre-Mère, à
+## quelques blocs, plutôt qu'un pré au hasard. Sans elle : le nord.
+func first_look(at: Vector3) -> float:
+	if state == null or state.mother == null or not state.mother.placed:
+		return 0.0
+	var to := Vector3(state.mother.pos) + Vector3(0.5, 0.0, 0.5) - at
+	return atan2(-to.x, -to.z)
+
+
 # --- Règles ------------------------------------------------------------------------
 
 ## Raison du refus de casser ou de poser en `cell` (zone protégée), ou "".
@@ -832,12 +854,15 @@ func _read_veins(p: ServerPlayer) -> String:
 			read = key
 			if s.has_seen(pos.x, pos.z):
 				continue
+			var circled := Waystones.hint_of(s) == Waystones.Hint.VEIN
 			s.seen.append([pos.x, pos.z, r["heading"], VeinSites.form(r["rank"])])
 			s.restart_search()
 			_compute_zone(s)
 			store_file()
 			broadcast(key, "vein")
-			server.game.receive_message.rpc_id(p.peer_id, VEIN_NOTED)
+			circled = circled and Waystones.hint_of(s) == Waystones.Hint.NONE
+			server.game.receive_message.rpc_id(p.peer_id,
+				(VEIN_NOTED_CIRCLE if circled else VEIN_NOTED) % Waystones.of_region(s.region))
 	return read
 
 

@@ -99,7 +99,9 @@ func begin() -> void:
 
 
 ## Révèle la pierre de la contrée demandée la plus proche, et pose le joueur à
-## WS.VEIN_TRIAL_DISTANCE blocs du début de son filon, du côté opposé à elle.
+## WS.VEIN_TRIAL_DISTANCE blocs du début de son filon, du côté opposé à elle,
+## tourné vers ce début (son cercle est sur la carte) : ailleurs, un autre filon
+## peut se voir avant le sien.
 func _drop_near(keeper: WaystoneKeeper) -> void:
 	var p: ServerPlayer = game.server.players.get(multiplayer.get_unique_id())
 	var region := WaystoneSites.biome_key(biome)
@@ -118,12 +120,16 @@ func _drop_near(keeper: WaystoneKeeper) -> void:
 	p.position = drop_point(game.world.shape, best.lead, best.pos)
 	p.start_tracking(Time.get_ticks_msec())
 	game.receive_teleport.rpc_id(p.peer_id, p.position)
+	if game.local_player != null:
+		game.local_player.rotation.y = atan2(p.position.x - best.lead.x - 0.5, p.position.z - best.lead.z - 0.5)
 	_last = Vector3.INF
 
 
 ## Place à pied sec à WS.VEIN_TRIAL_DISTANCE blocs de `start`, le plus à l'opposé
-## de `stone` possible.
+## de `stone` possible ; de préférence une d'où ce rocher se voit, jusqu'à un quart
+## de tour de là.
 static func drop_point(shape: WorldShape, start: Vector3i, stone: Vector3i) -> Vector3:
+	var best := Vector3.INF
 	var away := Vector2(start.x - stone.x, start.z - stone.z).angle()
 	for k in 32:
 		var turn := (k + 1) / 2 * (1 if k % 2 == 1 else -1) * TAU / 32.0
@@ -133,8 +139,31 @@ static func drop_point(shape: WorldShape, start: Vector3i, stone: Vector3i) -> V
 		var h := shape.surface_height(x, z)
 		if WorldShape.is_inside(x, z) and h > WS.SEA_LEVEL + 1 \
 				and WorldFeatures.tree_span(shape, x, z, h) == WorldFeatures.EMPTY_TREE:
-			return Vector3(x + 0.5, h + 1.0, z + 0.5)
-	return Vector3(start.x + 0.5, start.y + 4.0, start.z + 0.5)
+			var place := Vector3(x + 0.5, h + 1.0, z + 0.5)
+			if k <= 16 and in_sight(shape, place, start):
+				return place
+			if best == Vector3.INF:
+				best = place
+	return best if best != Vector3.INF else Vector3(start.x + 0.5, start.y + 4.0, start.z + 0.5)
+
+
+## Vrai si, debout en `at`, rien du monde d'origine (relief, arbres) ne cache le
+## rocher posé en `start`.
+static func in_sight(shape: WorldShape, at: Vector3, start: Vector3i) -> bool:
+	var eye := at + Vector3.UP * (WS.PLAYER_EYE_HEIGHT - 1.0)
+	var goal := Vector3(start) + Vector3(0.5, 1.0, 0.5)
+	var steps := ceili(eye.distance_to(goal))
+	for i in range(1, steps - 2): # tout contre lui, son propre sol
+		var p := eye.lerp(goal, float(i) / steps)
+		var x := floori(p.x)
+		var z := floori(p.z)
+		var h := shape.surface_height(x, z)
+		if p.y < h:
+			return false
+		var tree := WorldFeatures.tree_span(shape, x, z, h)
+		if tree != WorldFeatures.EMPTY_TREE and (p.y >= tree.x and p.y < tree.y or p.y >= tree.z and p.y < tree.w):
+			return false
+	return true
 
 
 func _process(_delta: float) -> void:

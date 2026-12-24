@@ -884,7 +884,11 @@ static func of_region(region: String) -> String:
 
 ## Où trouver le bloc `block_id` : « dans les plaines » (champ « where » de
 ## la contrée dont il est la ressource), sinon « ailleurs sur l'île ».
+## Un bloc qui se cherche dit lui-même où (champ « where » de la matière).
 static func where_found(block_id: int) -> String:
+	var own := CarnetContent.field_of(Journal.MATIERES, Blocks.text_key(block_id), CarnetContent.FIELD_WHERE)
+	if not own.is_empty():
+		return own
 	var region := Journal.region_of_resource(block_id)
 	if region.is_empty():
 		return "ailleurs sur l'île"
@@ -902,6 +906,19 @@ static func in_region(region: String) -> String:
 static func need_text(offering_id: int, amount: int, have: int) -> String:
 	return "%d × %s (tu en as %d) — on en trouve %s" % [amount, Blocks.get_display_name(offering_id), have,
 		where_found(offering_id)]
+
+
+## Piste d'une pierre trouvée : ce qu'elle attend, et où ; puis, l'offrande en
+## poche, qu'il ne reste qu'à la porter.
+static func need_piste(s: Stone) -> String:
+	var id := offering_id(s)
+	return "La pierre %s attend %d × %s : on en trouve %s." % [of_region(s.region), s.amount,
+		Blocks.get_display_name(id), where_found(id)]
+
+
+static func ready_piste(s: Stone) -> String:
+	return "Tu as de quoi rallumer la pierre %s : apporte-lui %d × %s." % [of_region(s.region), s.amount,
+		Blocks.get_display_name(offering_id(s))]
 
 
 ## Id du bloc demandé par la pierre (-1 : offrande inconnue de ce jeu).

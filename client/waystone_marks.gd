@@ -90,14 +90,14 @@ static func draw_zone(ci: CanvasItem, c: Vector2, r: float, ink: Color, width: f
 
 
 ## « Un filon commence par ici » : cercle fin de rayon `r`, sans trame, avec au
-## milieu un petit trait de veine (toujours le même : ce n'est pas un rocher noté,
-## il ne dit aucune direction, d'où sa pointe vers le bas).
+## milieu, ou en `at`, un petit trait de veine (toujours le même : ce n'est pas un
+## rocher noté, il ne dit aucune direction, d'où sa pointe vers le bas).
 static func draw_vein_zone(ci: CanvasItem, c: Vector2, r: float, ink: Color, dark: Color, width: float,
-		mark := 0.0) -> void:
+		mark := 0.0, at := Vector2.INF) -> void:
 	ci.draw_circle(c, r, Color(ink, ink.a * VEIN_ZONE_FILL_ALPHA))
 	ci.draw_arc(c, r, 0.0, TAU, 48, Color(dark, 0.45), width * 1.8, true)
 	ci.draw_arc(c, r, 0.0, TAU, 48, ink, width * 0.8, true)
-	draw_vein(ci, c, mark if mark > 0.0 else r * VEIN_ZONE_MARK, PI / 2.0, VeinSites.Form.THIN, dark, width * 0.8, ink)
+	draw_vein(ci, at if at.is_finite() else c, mark if mark > 0.0 else r * VEIN_ZONE_MARK, PI / 2.0, VeinSites.Form.THIN, dark, width * 0.8, ink)
 
 
 ## Trait d'un rocher noté : ses brins (VeinMarks) vus d'en haut, centrés en

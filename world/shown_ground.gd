@@ -79,6 +79,9 @@ class Foothold:
 ## Par bloc : du sol naturel (montré ici), cache la face d'un voisin, plein.
 static var _nat := PackedByteArray()
 static var _opaque := PackedByteArray()
+## Ce qui cache la face du sol contre lui : l'opaque, sauf une pierre habillée et
+## son socle (réglages `dress`, `dress_base`), dessinés plus étroits que leurs blocs.
+static var _hides := PackedByteArray()
 static var _solid := PackedByteArray()
 static var _net := PackedVector3Array()
 
@@ -127,6 +130,7 @@ static func prepare_tables() -> void:
 		# rien du sol.
 		_opaque.append(1 if solid and not def["transparent"]
 			and not id in [Blocks.LEAVES, Blocks.LOG, Blocks.LANTERN, Blocks.CAMPFIRE] else 0)
+		_hides.append(1 if _opaque[id] == 1 and Blocks.dress_of(id).is_empty() and not Blocks.is_dress_base(id) else 0)
 	# Arrondi (« surface nets ») : moyenne des arêtes traversées, par masque de 8 cases.
 	for m in 256:
 		var sum := Vector3.ZERO
@@ -298,7 +302,7 @@ func _edited_column(lx: int, lz: int, i: int) -> void:
 		for d in 6:
 			var n := DIRS[d]
 			var o := _id(lx + n.x, y + n.y, lz + n.z) if y + n.y >= 0 else Blocks.STONE
-			if _nat[o] == 1 or _opaque[o] == 1:
+			if _nat[o] == 1 or _hides[o] == 1:
 				continue
 			# Peau d'origine : le bloc est naturel et la case l'était déjà ouverte.
 			_face(lx, y, lz, d, id, not pose and y + n.y >= h_[i + n.x + n.z * w])

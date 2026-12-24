@@ -251,6 +251,11 @@ const ORE_CENTER_SPREAD := 4
 const ORE_RADIUS_MIN := 1
 const ORE_RADIUS_MAX := 2
 const ORE_MAX_DEPTH := 8
+## Affichage d'une veine sur le relief sans cubes (ReliefMesh) : triangles de
+## pierres au plus dans un carré de 16, et coût au plus d'un carré à veine, en
+## fois celui d'un carré ordinaire (testés).
+const ORE_TRIANGLES_MAX := 1500
+const ORE_SQUARE_COST_MAX := 1.5
 
 # --- Point d'apparition --------------------------------------------------------
 
@@ -840,6 +845,14 @@ const MOTHER_SHAPE: Array[Vector3i] = [
 const WAYSTONE_OFFERING_FLOOR := 4
 const WAYSTONE_OFFERING_CEIL := 8
 const OFFERING_RARITY := {"waystone:glowmoss": -1, "waystone:coal_ore": -1}
+## Mondes neufs : une pierre ne demande qu'une matière qu'on trouve à moins de
+## OFFERING_REACH blocs d'elle (à plat, moins d'une minute de marche ;
+## OfferingSources). Colonnes lues : une tous les OFFERING_SCAN_STEP blocs
+## (multiple de ORE_CELL et de OFFERING_SCAN_FINE), puis une tous les
+## OFFERING_SCAN_FINE là où la contrée donne la matière.
+const OFFERING_REACH := 224
+const OFFERING_SCAN_STEP := 16
+const OFFERING_SCAN_FINE := 4
 ## Zone floue de la carte : cercle de WAYSTONE_HINT_RADIUS blocs dont le
 ## centre est décalé de la pierre d'une fraction du rayon entre
 ## WAYSTONE_HINT_OFFSET_MIN et WAYSTONE_HINT_OFFSET (jamais au milieu, toujours
@@ -1003,6 +1016,8 @@ const FRAGMENT_CARD_STEP := 1.0
 const FRAGMENT_CARD_MIN_READ := 1.0
 const FRAGMENT_CARD_STILL_RADIUS := 0.25
 const FRAGMENT_CARD_STILL_TIME := 0.3
+## Un message qui suit une carte de texte attend au moins ce temps (s).
+const NOTE_AFTER_CARD_DELAY := 1.0
 const FRAGMENT_CARD_TITLE_SIZE := 28
 const FRAGMENT_CARD_TEXT_SIZE := 20
 const FRAGMENT_CARD_WIDTH := 620.0
@@ -1707,6 +1722,16 @@ const SHOWN_WINDOWS_MAX := 512
 ## tient (degrés), et marche descendue sans décoller (blocs).
 const RELIEF_FLOOR_ANGLE := 58.0
 const RELIEF_FLOOR_SNAP := 0.45
+## Pousser contre une pente trop raide : dit au bout de STEEP_SECONDS sans avoir
+## gagné STEEP_GAIN blocs vers elle (en marchant, il en ferait quatre fois plus ;
+## de biais, on en grignote toujours un peu), dont STEEP_TOUCH_PART contre elle (un saut en
+## décolle), puis plus rien pendant STEEP_QUIET_SECONDS. En deçà de
+## STEEP_NORMAL_MIN (part verticale de la normale), c'est un mur.
+const STEEP_SECONDS := 3.0
+const STEEP_GAIN := 3.0
+const STEEP_TOUCH_PART := 0.3
+const STEEP_QUIET_SECONDS := 60.0
+const STEEP_NORMAL_MIN := 0.08
 ## Sans appui, les pieds enfoncés de plus que cela sous le sol montré (blocs)
 ## sont remis dessus : on ne tombe jamais à travers le sol.
 const RELIEF_SUNK := 0.3

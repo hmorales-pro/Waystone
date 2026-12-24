@@ -105,7 +105,7 @@ static func rochers(allure: Allure) -> Array[MeshInstance3D]:
 
 
 ## Une cabane qui n'existe pas : murs de chaque matière, porte, vitre, toit,
-## lanterne, feu, et les blocs montrés par leur cube.
+## lanterne, feu, charbon, et les blocs montrés par leur cube.
 static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	var edits := ChunkEdits.new()
 	var o := Vector3i(k.x * ReliefMesh.SIZE + 5, 0, k.y * ReliefMesh.SIZE + 5)
@@ -127,4 +127,5 @@ static func cabane(shape: WorldShape, k: Vector2i) -> ChunkEdits:
 	pose.call(-2, 0, 0, Blocks.CAMPFIRE)
 	pose.call(-2, 0, 2, Blocks.TOTEM)
 	pose.call(-2, 0, 4, Blocks.WORKBENCH)
+	pose.call(-2, 0, 6, Blocks.COAL_ORE) # les grappes d'une veine
 	return edits

@@ -50,6 +50,7 @@ const EFFACES_MAX := 4 # effaces[] du shader
 const EFFACE_VITESSE := 6.0 # par seconde
 const EFFACE_RECUL_MAX := 8.0 # blocs : au-delà, la caméra n'est plus derrière le Passeur
 const EFFACE_AUTOUR := 2.4 # blocs
+const EFFACE_DEVANT := 0.6 # blocs : une feuille si près de l'œil remplit l'écran
 
 
 ## Part (0 à 1) des régions à montrer autour du joueur qui le sont.
@@ -263,7 +264,7 @@ static func blocs_de(shape: WorldShape, t: Vector4i) -> Array[Vector3i]:
 ## vise ce qui est dessiné : la couronne d'un arbre entier (et le bloc de
 ## l'arbre le plus proche du point touché), la boule d'une feuille montrée seule
 ## (son cube). Une feuille d'un arbre entier qu'aucun trait ne montre là ne se
-## vise pas, et ne cache rien.
+## vise pas, et ne cache rien ; un arbre effacé autour de l'œil (_degager) non plus.
 func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var best := {}
 	var near := length
@@ -273,7 +274,7 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	for cz in range(floori((lo.z - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.z + VISEE_DEBORD) / WS.TREE_CELL) + 1):
 		for cx in range(floori((lo.x - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.x + VISEE_DEBORD) / WS.TREE_CELL) + 1):
 			var e := _entier(Vector2i(cx, cz))
-			if e.is_empty():
+			if e.is_empty() or _est_efface(Vector2i(cx, cz)):
 				continue
 			var d := distance_dessin(e, from, dir)
 			if d >= near:
@@ -362,6 +363,7 @@ func _degager(delta: float) -> void:
 		tete = oeil
 		recul = 0.0
 	var devant := {}
+	var regard := -cam.global_basis.z
 	var lo := oeil.min(tete)
 	var hi := oeil.max(tete)
 	for cz in range(floori((lo.z - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.z + VISEE_DEBORD) / WS.TREE_CELL) + 1):
@@ -369,7 +371,8 @@ func _degager(delta: float) -> void:
 			var e := _entier(Vector2i(cx, cz))
 			if e.is_empty() or hi.y < (e[1] as Transform3D).origin.y + 0.5 or lo.y > (e[3] as Vector4i).w + 5.0:
 				continue
-			if recul > 0.3 and distance_dessin(e, tete, (oeil - tete) / recul) < recul + 0.4 or _entoure(e, oeil):
+			if recul > 0.3 and distance_dessin(e, tete, (oeil - tete) / recul) < recul + 0.4 \
+					or _feuille_au_nez(e, oeil, regard) or _entoure(e, oeil):
 				devant[Vector2i(cx, cz)] = e
 	if devant.is_empty() and _effaces.is_empty():
 		return
@@ -387,6 +390,22 @@ func _degager(delta: float) -> void:
 		u.append(Vector4(e[2].x, e[2].y, e[2].z, e[1]))
 	u.resize(EFFACES_MAX) # part nulle : aucun arbre
 	(allure.matiere_arbre() as ShaderMaterial).set_shader_parameter("effaces", u)
+
+
+## Vrai si la couronne de la cellule `c` ne se voit plus : on ne vise pas au travers
+## de l'écran une feuille que rien ne montre.
+func _est_efface(c: Vector2i) -> bool:
+	return _effaces.any(func(e: Array) -> bool: return e[0] == c and e[1] > 0.5)
+
+
+## Vrai si une feuille de l'arbre `e` (pas son bois) est droit devant l'œil, tout
+## contre lui : elle ne laisserait voir qu'un aplat vert.
+func _feuille_au_nez(e: Array, oeil: Vector3, regard: Vector3) -> bool:
+	var d := distance_dessin(e, oeil, regard)
+	if d >= EFFACE_DEVANT:
+		return false
+	var hit := _bloc_vise(e, oeil + regard * d, regard)
+	return not hit.is_empty() and world.get_block(hit["position"]) == Blocks.LEAVES
 
 
 ## Vrai si le point `o` est pris dans l'arbre dessiné : touché presque de tous côtés.

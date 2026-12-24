@@ -80,6 +80,12 @@ static func depends_on(r: Dictionary, cell: Vector3i) -> bool:
 	return (d.y < 1 and absi(d.x) + absi(d.z) <= 1) or body_cells(r["rank"], r["heading"]).has(d)
 
 
+## Vrai si un bloc posé en `cell` cacherait le rocher `r` (shows).
+static func fills(r: Dictionary, cell: Vector3i) -> bool:
+	var d: Vector3i = cell - r["pos"]
+	return FEET.has(d) or FEET.has(d + Vector3i.UP) or body_cells(r["rank"], r["heading"]).has(d)
+
+
 static var _body_cells := {} # aspect et cap -> Array[Vector3i] (fil principal seulement)
 
 

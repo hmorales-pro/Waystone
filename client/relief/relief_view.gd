@@ -212,6 +212,15 @@ func noeud(job: ReliefMesh) -> Node3D:
 		if not allure.ombre_du_relief(denivele):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
+	if not job.grappe_pos.is_empty():
+		var grappes := ArrayMesh.new()
+		grappes.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, job.tableaux_grappes(), [], {}, FORMAT)
+		grappes.surface_set_material(0, allure.matiere_minerai())
+		var me := MeshInstance3D.new()
+		me.name = "Minerai"
+		me.mesh = grappes
+		me.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(me)
 	if job.ouvrage != null:
 		var m := job.ouvrage.maillage(allure)
 		if m != null:
@@ -426,22 +435,6 @@ func _aim_shown(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	if hit.is_empty() or int(hit.get("face_index", -1)) < 0:
 		return {}
 	var job: ReliefMesh = hit["collider"].get_meta("relief")
-	var code := job.cells[int(hit["face_index"])]
-	var cell := Vector3i(job.x0 + (code & 15), (code >> 8) & 0xFF, job.z0 + ((code >> 4) & 15))
-	var side := ReliefMesh.DIRS[code >> 16]
-	if side == Vector3i.UP:
-		# Dans une pente raide, une seule face couvre plusieurs blocs : celui
-		# qu'on vise est à la hauteur du point touché, ouvert sur le côté.
-		var point: Vector3 = hit["position"]
-		var normal: Vector3 = hit["normal"]
-		var top := cell
-		var best := normal.y * 0.5
-		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
-			var low := job.hauteur(top.x + d.x - job.x0, top.z + d.z - job.z0)
-			var y := maxi(floori(point.y), low)
-			var facing := normal.dot(Vector3(d))
-			if y < top.y and facing > best and job.visable(Vector3i(top.x, y, top.z), d):
-				best = facing
-				side = d
-				cell = Vector3i(top.x, y, top.z)
-	return {"position": cell, "previous": cell + side, "distance": from.distance_to(hit["position"]), "relief": job}
+	var seen := job.case_visee(job.cells[int(hit["face_index"])], hit["position"], hit["normal"])
+	var cell := seen[0] + Vector3i(job.x0, 0, job.z0)
+	return {"position": cell, "previous": cell + seen[1], "distance": from.distance_to(hit["position"]), "relief": job}

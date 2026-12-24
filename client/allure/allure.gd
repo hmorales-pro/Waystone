@@ -52,6 +52,12 @@ func matiere_relief() -> Material:
 			"roche_pente": 0.24, "roche_fondu": 0.12}))
 
 
+## Les pierres du minerai qui affleure (grappes de ReliefMesh : COLOR, une teinte
+## par facette ; le reste des sommets, comme un bloc posé).
+func matiere_minerai() -> Material:
+	return matiere_relief()
+
+
 ## L'eau (surface à y = WS.SEA_LEVEL, sommets sans couleur).
 func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())
