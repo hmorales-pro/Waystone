@@ -52,6 +52,11 @@ func _ready() -> void:
 		for r in rochers(_relief.allure):
 			add_child(r)
 			r.global_position = _joueur.global_position
+	var facette := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
+	var cerne := MeshInstance3D.new() # le liseré et le voile d'un charbon visé
+	cerne.mesh = _joueur.interaction.outline_mesh(PackedVector3Array(), facette, facette)
+	add_child(cerne)
+	cerne.global_position = _joueur.global_position
 	var lumiere := OmniLight3D.new()
 	add_child(lumiere)
 	lumiere.global_position = _joueur.camera.global_position

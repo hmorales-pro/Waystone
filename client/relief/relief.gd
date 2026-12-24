@@ -11,11 +11,12 @@ extends ShownGround
 ##   CUSTOM2  argile, mousse luisante, genre (0 naturel, 1 creusé ou posé ; entre
 ##            0 et SUIE : roche noircie autour d'une veine), hasard par face
 ## Le minerai (Blocks.ore_color : le charbon) se montre à part, en grappes de
-## pierres à facettes posées exactement là où le viseur le trouve (_grappes) : la
-## peau du sol ne connaît que le bloc du dessus de chaque colonne, elle le
-## peindrait comme la roche. Elle se noircit seulement autour (_noircir).
-## Un bloc reste un bloc : une face montrée correspond toujours à une case et à
-## un côté (cells).
+## pierres à facettes (_grappes) : la peau du sol ne connaît que le bloc du dessus
+## de chaque colonne, elle le peindrait comme la roche. Elle se noircit seulement
+## autour (_noircir). Ces pierres débordent de leur bloc : ce sont elles que l'on
+## vise, et chacune donne le sien (grappe_cells, ReliefView.aim).
+## Un bloc reste un bloc : une face montrée, ou une pierre, correspond toujours à
+## une case et à un côté (cells).
 
 const SIZE := 16
 const STEEP := 0.55 # normale.y sous laquelle un bloc creusé montre son côté
@@ -25,10 +26,12 @@ const QUART := 63
 ## Grappes de minerai : pierres toutes taillées (_tailler), tirées parmi MODELES.
 ## Une face en porte une grosse au milieu, de GROSSE fois le côté du carré de même
 ## surface (bornée par RAYONS, en blocs), et des petites autour (part de la
-## grosse), à ECART du chemin vers les coins : jamais hors de la case. Entre deux
-## charbons qui se touchent, une pierre de LIEN fois la plus petite des deux
-## grosses : la veine ne fait qu'une. Sous AIRE_MIN (blocs carrés), un morceau de
-## face n'en porte pas.
+## grosse), à ECART du chemin vers les coins. Entre deux charbons qui se touchent,
+## une pierre de LIEN fois la plus petite des deux grosses : la veine ne fait
+## qu'une. Une veine dont un seul bloc est à nu (pierre de SEULE au moins) s'étire en
+## une couture (TRAINE : place le long et en travers, part de la grosse), en biais
+## dans la pente (TRAINE_BIAIS, radians) : sans cela, un point noir dans un rond. Sous AIRE_MIN (blocs carrés), un morceau de face n'en porte
+## pas : le bloc se montre au bord (_au_bord).
 const MODELES := 12
 const GROSSE := 0.62
 const RAYONS := Vector2(0.21, 0.68)
@@ -36,6 +39,15 @@ const PETITES: Array[float] = [0.78, 0.64, 0.50]
 const ECART := 0.52
 const LIEN := 0.86
 const LIEN_MAX := 2.2 # blocs entre deux grosses pierres à relier
+const SEULE := 0.44
+const TRAINE: Array[Vector3] = [Vector3(0.52, 0.10, 0.80), Vector3(0.95, -0.08, 0.60), Vector3(1.28, 0.07, 0.38),
+	Vector3(-0.50, -0.14, 0.70), Vector3(-0.88, 0.05, 0.50), Vector3(-1.16, -0.05, 0.30)]
+const TRAINE_BIAIS := Vector2(0.55, 1.05)
+const TRAINE_CREUX := 0.7 # blocs : au-delà, la pierre serait sur un autre pan
+## Bloc à nu que la pente arrondie cache : demi-côté du morceau de sol qui porte ses
+## pierres, et distance (blocs) sous laquelle celles d'un voisin le montrent déjà.
+const BORD := 0.36
+const BORD_LIBRE := 0.55
 ## Cases qui touchent un bloc, sur une pente : au-dessus, au-dessous, à côté.
 const VOISINES: Array[Vector3i] = [Vector3i(0, 1, 0), Vector3i(0, -1, 0),
 	Vector3i(1, -1, 0), Vector3i(1, 0, 0), Vector3i(1, 1, 0), Vector3i(-1, -1, 0), Vector3i(-1, 0, 0), Vector3i(-1, 1, 0),
@@ -82,12 +94,15 @@ var wpos := PackedVector3Array()
 ## Le même dessin, avec ses rangs éloignés (Allure.finesse_au_loin), ou null.
 var allege: ImporterMesh
 ## Minerai d'origine par colonne (lx | lz << 4 -> y du bas, y du haut exclu), ce
-## qui en est à nu, et ses grappes : triangles, normales et couleurs du dessin.
+## que la pente d'origine en met à nu, et ses grappes : triangles, normales et
+## couleurs du dessin, et pour chaque triangle le bloc qu'il montre et le côté par
+## où il sort (comme cells).
 var minerai := {}
 var a_nu := {}
 var grappe_pos := PackedVector3Array()
 var grappe_nrm := PackedVector3Array()
 var grappe_col := PackedColorArray()
+var grappe_cells := PackedInt32Array()
 ## Par case montrée (repère du carré) : [premier triangle de sa grappe, le suivant].
 var grappes := {}
 ## Ouvrages des joueurs dans ce carré (OuvrageMesh), ou null.
@@ -137,9 +152,7 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 	if not ed.is_empty():
 		ouvrage = OuvrageMesh.new()
 		ouvrage.construire(ed, Rect2i(x0, z0, SIZE, SIZE), self)
-	# Un carré où affleure une veine garde tous ses triangles : allégé, son sol
-	# passerait devant les pierres ou les laisserait en l'air.
-	if _alleger and not pos.is_empty() and grappe_pos.is_empty():
+	if _alleger and not pos.is_empty():
 		allege = AllureOutils.allegeable(tableaux(), ReliefView.FORMAT)
 	usec = Time.get_ticks_usec() - t0
 
@@ -180,7 +193,7 @@ func tableaux_grappes() -> Array:
 
 
 ## Libère ce qui ne sert qu'au dessin (positions, cases et hauteurs restent :
-## collisions, visée, hauteur montrée).
+## collisions, visée, hauteur montrée, contour).
 func liberer_dessin() -> void:
 	allege = null
 	nrm = PackedVector3Array()
@@ -197,15 +210,15 @@ func liberer_dessin() -> void:
 	c1_ = PackedInt32Array()
 	c2_ = PackedInt32Array()
 	v_ = PackedFloat32Array()
-	grappe_pos = PackedVector3Array()
 	grappe_nrm = PackedVector3Array()
 	grappe_col = PackedColorArray()
-	grappes.clear()
 
 
 ## Minerai d'origine des colonnes du carré (WorldFeatures.ore_span_in) et, jusqu'à
 ## MARGIN colonnes autour, la roche que noircit ce qui en est à nu : deux carrés
-## voisins noircissent pareil le bord qu'ils partagent.
+## voisins noircissent pareil le bord qu'ils partagent. Elle reste noire tant qu'il
+## y a du charbon dans la veine : ses premiers blocs pris, la tache mène encore au
+## trou où l'on voit la suite.
 func _lire_minerai(shape: WorldShape) -> void:
 	if not b_.has(Biomes.MOUNTAINS):
 		return
@@ -216,6 +229,7 @@ func _lire_minerai(shape: WorldShape) -> void:
 			var r := gisement.z
 			if r == 0:
 				continue
+			var reste := _en_reste(shape, gisement)
 			for lz in range(maxi(gisement.y - r - z0, -MARGIN), mini(gisement.y + r - z0, bout) + 1):
 				for lx in range(maxi(gisement.x - r - x0, -MARGIN), mini(gisement.x + r - x0, bout) + 1):
 					var i := (lz + MARGIN) * w + lx + MARGIN
@@ -227,27 +241,47 @@ func _lire_minerai(shape: WorldShape) -> void:
 						minerai[lx | (lz << 4)] = tranche
 						if nue.x < nue.y:
 							a_nu[lx | (lz << 4)] = nue
-					if nue.x < nue.y:
+					if reste and nue.x < nue.y:
 						_noircir(lx, lz, nue)
 
 
 ## Part de la tranche de minerai qu'une pente d'origine découvre (y du bas, y du
-## haut exclu), sans ce qu'un joueur a pris ; vide : (0, 0).
+## haut exclu) ; vide : (0, 0).
 func _nue(shape: WorldShape, lx: int, lz: int, tranche: Vector2i) -> Vector2i:
 	var bas := tranche.y
 	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		var x := lx + d.x
 		var z := lz + d.y
 		# Juste hors de la fenêtre : la colonne se calcule (rare).
-		var dedans := x >= -MARGIN and z >= -MARGIN and x < SIZE + MARGIN and z < SIZE + MARGIN
-		bas = mini(bas, h_[(z + MARGIN) * w + x + MARGIN] if dedans else shape.surface_height(x0 + x, z0 + z))
-	var out := Vector2i(maxi(bas, tranche.x), tranche.y)
-	if not ed.is_empty():
-		while out.x < out.y and ed.has(Vector3i(x0 + lx, out.x, z0 + lz)):
-			out.x += 1
-		while out.x < out.y and ed.has(Vector3i(x0 + lx, out.y - 1, z0 + lz)):
-			out.y -= 1
-	return out if out.x < out.y else Vector2i.ZERO
+		bas = mini(bas, h_[(z + MARGIN) * w + x + MARGIN] if _lue(x, z) else shape.surface_height(x0 + x, z0 + z))
+	return Vector2i(maxi(bas, tranche.x), tranche.y) if bas < tranche.y else Vector2i.ZERO
+
+
+## Vrai si la colonne (lx, lz) est dans la fenêtre lue.
+func _lue(lx: int, lz: int) -> bool:
+	return lx >= -MARGIN and lz >= -MARGIN and lx < SIZE + MARGIN and lz < SIZE + MARGIN
+
+
+## Vrai s'il reste du charbon d'origine dans le gisement (WorldFeatures.ore_cell).
+## Il tient dans OuvrageMesh.PORTEE colonnes autour du carré : `ed` dit tout de lui.
+func _en_reste(shape: WorldShape, gisement: Vector4i) -> bool:
+	var r := gisement.z
+	var boite := AABB(Vector3(gisement.x - r, gisement.w - r, gisement.y - r), Vector3.ONE * (2 * r))
+	var pris := {}
+	for p: Vector3i in ed:
+		if boite.has_point(Vector3(p)):
+			pris[p] = true
+	if pris.is_empty():
+		return true
+	for z in range(gisement.y - r, gisement.y + r + 1):
+		for x in range(gisement.x - r, gisement.x + r + 1):
+			var i := (z - z0 + MARGIN) * w + x - x0 + MARGIN
+			var col := Vector3i(h_[i], b_[i], t_[i]) if _lue(x - x0, z - z0) else shape.column(x, z)
+			var tranche := WorldFeatures.ore_span_in(gisement, x, z, col.x, col.y, col.z)
+			for y in range(tranche.x, tranche.y):
+				if not pris.has(Vector3i(x, y, z)):
+					return true
+	return false
 
 
 ## Noircit les coins autour de la colonne (lx, lz), dont le minerai est à nu
@@ -411,7 +445,7 @@ static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3, annule: b
 
 # --- Grappes de minerai -----------------------------------------------------------
 
-## Une grappe sur chaque bloc de minerai que le sol montre : à nu dans une pente
+## Une grappe sur chaque bloc de minerai que l'on peut prendre : à nu dans une pente
 ## d'origine, découvert en creusant, ou posé.
 func _grappes() -> void:
 	var colonnes := {} # lx | lz << 4 -> hauteurs où il peut s'en montrer
@@ -425,15 +459,32 @@ func _grappes() -> void:
 			var c := p - Vector3i(x0, 0, z0)
 			if _ore[ed[p]].a > 0.0 and c.x >= 0 and c.z >= 0 and c.x < SIZE and c.z < SIZE:
 				colonnes[c.x | (c.z << 4)] = Vector2i(0, WS.WORLD_HEIGHT)
-	var par_case := {} # case -> {face (code) -> morceaux [[sommets, normale], …]}
+	var par_case := {} # case -> {face (cells) -> morceaux [[sommets, normale, code des pierres], …]}
 	for c: int in colonnes:
 		_ranger(c & 15, c >> 4, colonnes[c], par_case)
-	var grosses := {} # case -> [milieu, axe, rayon] de ses grosses pierres
+	var milieux: Array[Vector3] = [] # des faces qui portent une grosse pierre
+	for c: Vector3i in par_case.keys():
+		for face: int in par_case[c].keys():
+			var mesure := _mesurer(par_case[c][face])
+			if mesure[0] < AIRE_MIN:
+				par_case[c].erase(face)
+			else:
+				milieux.append(mesure[1])
+		if par_case[c].is_empty():
+			par_case.erase(c)
+	var par_veine := {} # cellule du gisement -> blocs que la pente d'origine met à nu
+	for c: int in a_nu:
+		_au_bord(c & 15, c >> 4, a_nu[c], par_case, milieux)
+		var veine := Vector2i(c & 15, c >> 4) / WS.ORE_CELL
+		par_veine[veine] = int(par_veine.get(veine, 0)) + a_nu[c].y - a_nu[c].x
+	var grosses := {} # case -> [milieu, axe, rayon, normale du sol] de ses grosses pierres
 	for c: Vector3i in par_case:
 		var debut := grappe_pos.size() / 3
-		_grappe(c, bloc_vrai(c), par_case[c], grosses)
-		if grappe_pos.size() / 3 > debut:
-			grappes[c] = Vector2i(debut, grappe_pos.size() / 3)
+		var seule: bool = c.y == a_nu.get(c.x | (c.z << 4), Vector2i(-1, -1)).x and par_veine[Vector2i(c.x, c.z) / WS.ORE_CELL] == 1
+		_grappe(c, bloc_vrai(c), par_case[c], grosses, SEULE if seule else RAYONS.x)
+		if seule:
+			_trainee(c, bloc_vrai(c), par_case[c].values()[0][0][2], grosses[c][0])
+		grappes[c] = Vector2i(debut, grappe_pos.size() / 3)
 
 
 ## Range dans `par_case` les morceaux du sol de la colonne (lx, lz) qui montrent
@@ -442,11 +493,73 @@ func _ranger(lx: int, lz: int, entre: Vector2i, par_case: Dictionary) -> void:
 	for t in range(starts[lz * SIZE + lx], starts[lz * SIZE + lx + 1]):
 		for m: Array in _tranches(t, entre):
 			if _ore[bloc_vrai(m[0])].a > 0.0:
-				(par_case.get_or_add(m[0], {}).get_or_add(cells[t], []) as Array).append([m[1], m[2]])
+				(par_case.get_or_add(m[0], {}).get_or_add(cells[t], []) as Array).append([m[1], m[2], _code(m[0], m[4])])
+
+
+static func _code(c: Vector3i, cote: Vector3i) -> int:
+	return c.x | (c.z << 4) | (c.y << 8) | (DIRS.find(cote) << 16)
+
+
+## Range dans `par_case` les blocs à nu de la colonne (lx, lz), hauteurs `nue`, que
+## la pente arrondie ne montre pas (elle passe devant, ou le viseur y prend le bloc
+## du dessus) : un petit morceau de sol tout contre, au plus près du côté ouvert,
+## ajouté à `milieux`.
+func _au_bord(lx: int, lz: int, nue: Vector2i, par_case: Dictionary, milieux: Array[Vector3]) -> void:
+	for y in range(nue.x, nue.y):
+		var c := Vector3i(lx, y, lz)
+		if par_case.has(c) or _ore[bloc_vrai(c)].a == 0.0:
+			continue
+		var place := [] # [ce qui le sépare de la hauteur du bloc, son avancée, point, normale, côté]
+		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			if _solid[_id(lx + d.x, y, lz + d.z)] == 0:
+				var ici := _sur_la_peau(c, d)
+				if place.is_empty() or [ici[0], ici[1]] < [place[0], place[1]]:
+					place = ici
+		if place.is_empty():
+			continue
+		var o: Vector3 = place[2]
+		if milieux.any(func(m: Vector3) -> bool: return o.distance_to(m) < BORD_LIBRE):
+			continue
+		milieux.append(o)
+		var n: Vector3 = place[3]
+		var u := n.cross(Vector3(place[4]).cross(Vector3.UP)).normalized() * BORD
+		var v := n.cross(u)
+		var code := _code(c, place[4])
+		par_case[c] = {code: [[PackedVector3Array([o - u - v, o + u - v, o + u + v, o - u + v]), n, code]]}
+
+
+## Point de la peau à la hauteur du bloc `c`, en avançant de lui vers le côté `d` :
+## de son bord d'en face au bout de la colonne voisine.
+func _sur_la_peau(c: Vector3i, d: Vector3i) -> Array:
+	var haut := c.y + 0.5
+	var bords := [] # [milieu du bord, normale de la peau]
+	for pas in 3:
+		var a := Vector3i(c.x + (d.x * pas if d.x > 0 else 1 + d.x * pas), c.y + 1, c.z + (d.z * pas if d.z > 0 else 1 + d.z * pas))
+		if d.x == 0:
+			a.x = c.x
+		else:
+			a.z = c.z
+		var b := a + Vector3i(absi(d.z), 0, absi(d.x))
+		var ia := (a.z + 1) * c_ + a.x + 1
+		var ib := (b.z + 1) * c_ + b.x + 1
+		# Entre lo_ et hi_, un coin est sur la peau (ShownGround.corner).
+		bords.append([(corner_cached(a.x, clampi(a.y, lo_[ia], hi_[ia]), a.z)
+			+ corner_cached(b.x, clampi(b.y, lo_[ib], hi_[ib]), b.z)) * 0.5, n_[ia] + n_[ib]])
+	var best := []
+	for k in 2:
+		var p: Vector3 = bords[k][0]
+		var q: Vector3 = bords[k + 1][0]
+		var t := clampf((p.y - haut) / (p.y - q.y), 0.0, 1.0) if absf(p.y - q.y) > 0.01 else (1.0 if k == 0 else 0.0)
+		var o := p.lerp(q, t)
+		var n := (bords[k][1] as Vector3).lerp(bords[k + 1][1], t)
+		var ici := [snappedf(absf(o.y - haut), 0.01), absf(k + t - 1.0), o, n.normalized() if n.length() > 0.01 else Vector3.UP, d]
+		if best.is_empty() or [ici[0], ici[1]] < [best[0], best[1]]:
+			best = ici
+	return best
 
 
 ## Le triangle `t` coupé par blocs : [case que le viseur y prend (case_visee),
-## sommets, normale], pour ce qui touche les hauteurs `entre`. Une seule face
+## sommets, normale, y, côté], pour ce qui touche les hauteurs `entre`. Une seule face
 ## couvre plusieurs blocs dans une pente raide ; ailleurs, un seul morceau.
 func _tranches(t: int, entre := Vector2i(0, WS.WORLD_HEIGHT)) -> Array:
 	var p := pos[t * 3]
@@ -456,7 +569,7 @@ func _tranches(t: int, entre := Vector2i(0, WS.WORLD_HEIGHT)) -> Array:
 	var n := (r - p).cross(q - p).normalized()
 	var tout := PackedVector3Array([p, q, r])
 	if code >> 16 != UP:
-		return [[Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15), tout, n]]
+		return [[Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15), tout, n, 0, DIRS[code >> 16]]]
 	var out := []
 	var bas := floori(minf(p.y, minf(q.y, r.y)))
 	var haut := floori(maxf(p.y, maxf(q.y, r.y)))
@@ -464,11 +577,11 @@ func _tranches(t: int, entre := Vector2i(0, WS.WORLD_HEIGHT)) -> Array:
 		var part := tout if bas == haut else _entre(tout, y, y + 1)
 		if part.size() < 3:
 			continue
-		var c := case_visee(code, _milieu(part), n)[0]
-		if not out.is_empty() and out[-1][0] == c: # la même case : un seul morceau
+		var vise := case_visee(code, _milieu(part), n)
+		if not out.is_empty() and out[-1][0] == vise[0]: # la même case : un seul morceau
 			out[-1][1] = _entre(tout, out[-1][3], y + 1)
 		else:
-			out.append([c, part, n, y])
+			out.append([vise[0], part, n, y, vise[1]])
 	return out
 
 
@@ -483,41 +596,45 @@ func morceaux(c: Vector3i) -> Array:
 	return out
 
 
+## Aire, milieu, normale moyenne et sommets de morceaux [[sommets, normale, …], …].
+static func _mesurer(morceaux_: Array) -> Array:
+	var aire := 0.0
+	var milieu := Vector3.ZERO
+	var n := Vector3.ZERO
+	var coins := PackedVector3Array()
+	for m: Array in morceaux_:
+		var part: PackedVector3Array = m[0]
+		var centre := _milieu(part)
+		var a := 0.0
+		for k in part.size():
+			a += (part[k] - centre).cross(part[(k + 1) % part.size()] - centre).length() * 0.5
+		aire += a
+		milieu += centre * a
+		n += (m[1] as Vector3) * a
+		coins.append_array(part)
+	return [aire, milieu / aire if aire > 0.0 else milieu, n.normalized(), coins]
+
+
 ## La grappe de la case `c`, bloc `id` : sur chaque face qui la montre, une grosse
-## pierre et quelques petites autour, à demi prises dans la roche.
-func _grappe(c: Vector3i, id: int, faces: Dictionary, grosses: Dictionary) -> void:
+## pierre (de rayon `mini_` au moins) et quelques petites autour, à demi prises dans
+## la roche.
+func _grappe(c: Vector3i, id: int, faces: Dictionary, grosses: Dictionary, mini_: float) -> void:
 	var tirage := WorldFeatures.hash2(c.y, x0 + c.x, z0 + c.z)
 	var ici := []
 	for face: int in faces:
-		var aire := 0.0
-		var milieu := Vector3.ZERO
-		var n := Vector3.ZERO
-		var coins := PackedVector3Array()
-		for m: Array in faces[face]:
-			var part: PackedVector3Array = m[0]
-			var centre := _milieu(part)
-			var a := 0.0
-			for k in part.size():
-				a += (part[k] - centre).cross(part[(k + 1) % part.size()] - centre).length() * 0.5
-			aire += a
-			milieu += centre * a
-			n += (m[1] as Vector3) * a
-			coins.append_array(part)
-		if aire < AIRE_MIN:
-			continue
-		milieu /= aire
-		n = n.normalized()
-		var axe := n.lerp(Vector3.UP, REDRESSE).normalized()
-		var grosse := clampf(sqrt(aire) * GROSSE, RAYONS.x, RAYONS.y)
-		_pierre(id, milieu, axe, grosse, tirage)
-		ici.append([milieu, axe, grosse])
+		var mesure := _mesurer(faces[face])
+		var code: int = faces[face][0][2]
+		var milieu: Vector3 = mesure[1]
+		var coins: PackedVector3Array = mesure[3]
+		var axe := (mesure[2] as Vector3).lerp(Vector3.UP, REDRESSE).normalized()
+		var grosse := clampf(sqrt(mesure[0]) * GROSSE, mini_, RAYONS.y)
+		_pierre(id, milieu, axe, grosse, tirage, code)
+		ici.append([milieu, axe, grosse, mesure[2]])
 		var pas := maxi(coins.size() / PETITES.size(), 1)
 		for k in PETITES.size():
 			tirage = WorldFeatures.hash2(tirage, k, face)
 			_pierre(id, milieu.lerp(coins[((tirage & 0xFF) % pas + k * pas) % coins.size()], ECART), axe,
-				grosse * PETITES[k], tirage)
-	if ici.is_empty():
-		return
+				grosse * PETITES[k], tirage, code)
 	grosses[c] = ici
 	for d: Vector3i in VOISINES:
 		for a: Array in grosses.get(c + d, []):
@@ -525,18 +642,67 @@ func _grappe(c: Vector3i, id: int, faces: Dictionary, grosses: Dictionary) -> vo
 			if (a[0] as Vector3).distance_to(b[0]) < LIEN_MAX:
 				tirage = WorldFeatures.hash2(tirage, d.x + d.z, d.y)
 				_pierre(id, (a[0] as Vector3).lerp(b[0], 0.5), ((a[1] as Vector3) + (b[1] as Vector3)).normalized(),
-					minf(a[2], b[2]) * LIEN, tirage)
+					minf(a[2], b[2]) * LIEN, tirage, faces.values()[0][0][2])
 				break
 
 
-## Une pierre taillée de rayon `r`, plantée en `o` le long de `axe`.
-func _pierre(id: int, o: Vector3, axe: Vector3, r: float, tirage: int) -> void:
+## Une veine dont un seul bloc est à nu : autour de sa grosse pierre `g` ([milieu, axe,
+## rayon, normale du sol]), une couture de pierres plus petites, en biais dans la pente.
+func _trainee(c: Vector3i, id: int, code: int, g: Array) -> void:
+	var n: Vector3 = g[3]
+	var plat := n.cross(Vector3.UP)
+	plat = plat.normalized() if plat.length() > 0.05 else Vector3.RIGHT
+	var tirage := WorldFeatures.hash2(code, x0 + c.x, z0 + c.z)
+	var biais := lerpf(TRAINE_BIAIS.x, TRAINE_BIAIS.y, (tirage & 0xFF) / 255.0) * (1.0 if tirage & 0x100 else -1.0)
+	var le_long := plat.rotated(n, biais)
+	for t in TRAINE:
+		var o := _plaquer((g[0] as Vector3) + le_long * t.x + n.cross(le_long) * t.y, n)
+		if o != Vector3.INF:
+			tirage = WorldFeatures.hash2(tirage, c.y, code)
+			_pierre(id, o, g[1], g[2] * t.z, tirage, code)
+
+
+## Point du sol montré le plus près de `o` le long de `n`, à TRAINE_CREUX blocs au
+## plus ; Vector3.INF s'il n'y en a pas dans ce carré.
+func _plaquer(o: Vector3, n: Vector3) -> Vector3:
+	var a := o + n * TRAINE_CREUX
+	var b := o - n * TRAINE_CREUX
+	var best := Vector3.INF
+	for lz in range(maxi(floori(minf(a.z, b.z)), 0), mini(floori(maxf(a.z, b.z)), SIZE - 1) + 1):
+		for lx in range(maxi(floori(minf(a.x, b.x)), 0), mini(floori(maxf(a.x, b.x)), SIZE - 1) + 1):
+			for t in range(starts[lz * SIZE + lx], starts[lz * SIZE + lx + 1]):
+				var ici: Variant = Geometry3D.segment_intersects_triangle(a, b, pos[t * 3], pos[t * 3 + 1], pos[t * 3 + 2])
+				if ici != null and o.distance_to(ici) < o.distance_to(best):
+					best = ici
+	return best
+
+
+## Une pierre taillée de rayon `r`, plantée en `o` le long de `axe` ; `code` : le bloc
+## qu'elle montre et son côté.
+func _pierre(id: int, o: Vector3, axe: Vector3, r: float, tirage: int, code: int) -> void:
 	var cote := axe.cross(Vector3.RIGHT if absf(axe.x) < 0.7 else Vector3.BACK).normalized()
 	var b := Basis(cote, axe, cote.cross(axe)) * Basis(Vector3.UP, (tirage >> 8 & 0xFF) / 255.0 * TAU)
 	var modele: Array = _taillees[id][(tirage >> 16) % MODELES]
 	grappe_pos.append_array(Transform3D(b.scaled(Vector3.ONE * r), o) * (modele[0] as PackedVector3Array))
 	grappe_nrm.append_array(Transform3D(b, Vector3.ZERO) * (modele[1] as PackedVector3Array))
 	grappe_col.append_array(modele[2])
+	for t in (modele[2] as PackedColorArray).size() / 3:
+		grappe_cells.append(code)
+
+
+## Les pierres de la case `c` gonflées de `releve` blocs : un liseré tout autour, une
+## fois dessinées par leur envers. Le contour du sol, lui, passe dessous.
+func coque(c: Vector3i, releve: float) -> PackedVector3Array:
+	var plage: Vector2i = grappes.get(c, Vector2i.ZERO)
+	var part := grappe_pos.slice(plage.x * 3, plage.y * 3)
+	var dehors := {} # sommet -> somme des normales de ses facettes
+	for i in range(0, part.size(), 3):
+		var n := (part[i + 2] - part[i]).cross(part[i + 1] - part[i]).normalized()
+		for k in 3:
+			dehors[part[i + k]] = dehors.get(part[i + k], Vector3.ZERO) + n
+	for i in part.size():
+		part[i] += (dehors[part[i]] as Vector3).normalized() * releve
+	return part
 
 
 ## Une pierre de rayon 1, pied sous le sol (y < 0) : l'enveloppe de quelques points

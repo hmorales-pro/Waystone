@@ -80,9 +80,18 @@ const HELD_BREAK := "break"
 const HELD_PLACE := "place"
 
 const HIGHLIGHT_LIFT := 0.02 # blocs : le contour au-dessus du sol montré
+## Charbon visé : ses pierres cachent le contour du sol. Un liseré clair les cerne, et
+## un voile de la même couleur les éclaire (celles des voisins cachent le liseré).
+## Épaisseurs en blocs.
+const VEIN_RIM := 0.028
+const VEIN_RIM_COLOR := Color(0.86, 0.90, 0.97)
+const VEIN_VEIL := 0.004
+const VEIN_VEIL_COLOR := Color(VEIN_RIM_COLOR, 0.06)
 
 var _highlight: MeshInstance3D
 var _box_lines: ImmediateMesh # le contour d'un cube
+var _rim_material: StandardMaterial3D
+var _veil_material: StandardMaterial3D
 var _highlight_shape := [] # ce que montre le contour : refait seulement si cela change
 var _repeat_timer := 0.0
 var _held_action := HELD_NONE
@@ -121,7 +130,16 @@ var _tend_wait := 0.0
 func _ready() -> void:
 	_highlight = MeshInstance3D.new()
 	_box_lines = _make_box_lines()
+	_rim_material = StandardMaterial3D.new()
+	_rim_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_rim_material.albedo_color = VEIN_RIM_COLOR
+	_rim_material.cull_mode = BaseMaterial3D.CULL_FRONT # l'envers des pierres gonflées : leur bord seulement
+	_veil_material = StandardMaterial3D.new()
+	_veil_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_veil_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_veil_material.albedo_color = VEIN_VEIL_COLOR
 	_highlight.mesh = _box_lines
+	_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_highlight.top_level = true
 	_highlight.visible = false
 	add_child(_highlight)
@@ -449,8 +467,8 @@ func _update_target() -> void:
 
 
 ## Relief sans cubes : le contour cerne ce que le sol montre du bloc naturel visé
-## (`ground` : ReliefView.aim, ReliefMesh.contour) ; vide, ou rien à cerner, celui
-## d'un cube.
+## (`ground` : ReliefView.aim, ReliefMesh.contour), le liseré et le voile les pierres
+## d'un charbon (ReliefMesh.coque) ; vide, ou rien à cerner, celui d'un cube.
 func _shape_highlight(world: World, ground: Dictionary) -> void:
 	if world.relief == null:
 		return
@@ -459,19 +477,30 @@ func _shape_highlight(world: World, ground: Dictionary) -> void:
 		return
 	_highlight_shape = shape
 	var lines := PackedVector3Array()
+	var rim := PackedVector3Array()
+	var veil := PackedVector3Array()
 	var r: ReliefMesh = ground.get("relief")
 	if target != null and r != null:
 		var origin := Vector3i(r.x0, 0, r.z0)
-		lines = Transform3D(Basis(), Vector3(origin - (target as Vector3i))) * r.contour(target - origin, HIGHLIGHT_LIFT)
-	if lines.is_empty():
-		_highlight.mesh = _box_lines
-		return
+		var here := Transform3D(Basis(), Vector3(origin - (target as Vector3i)))
+		lines = here * r.contour(target - origin, HIGHLIGHT_LIFT)
+		rim = here * r.coque(target - origin, VEIN_RIM)
+		veil = here * r.coque(target - origin, VEIN_VEIL)
+	_highlight.mesh = _box_lines if lines.is_empty() and rim.is_empty() else outline_mesh(lines, rim, veil)
+
+
+## Contour `lines` (traits), liseré `rim` et voile `veil` (triangles, ReliefMesh.coque).
+func outline_mesh(lines: PackedVector3Array, rim: PackedVector3Array, veil: PackedVector3Array) -> ImmediateMesh:
 	var mesh := ImmediateMesh.new()
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _box_lines.surface_get_material(0))
-	for p in lines:
-		mesh.surface_add_vertex(p)
-	mesh.surface_end()
-	_highlight.mesh = mesh
+	for part: Array in [[lines, Mesh.PRIMITIVE_LINES, _box_lines.surface_get_material(0)],
+			[rim, Mesh.PRIMITIVE_TRIANGLES, _rim_material], [veil, Mesh.PRIMITIVE_TRIANGLES, _veil_material]]:
+		if (part[0] as PackedVector3Array).is_empty():
+			continue
+		mesh.surface_begin(part[1], part[2])
+		for p: Vector3 in part[0]:
+			mesh.surface_add_vertex(p)
+		mesh.surface_end()
+	return mesh
 
 
 ## Bête sur le rayon de visée `ray` (aim_ray), à moins de `hidden_from` blocs (là
