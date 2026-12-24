@@ -720,6 +720,7 @@ func _block_refusal_message(peer_id: int, refusal: String) -> void:
 func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 	var base := bases.create(p, totem)
 	animal_keeper.zones_changed(BaseZone.rect(totem))
+	waystone_keeper.bases_changed()
 	print("[Serveur] « %s » fonde « %s » en %s" % [p.nickname, base.name, totem])
 	_broadcast_base(base)
 	game.receive_message.rpc_id(p.peer_id, "Base « %s » fondée : zone de %d × %d blocs protégée."
@@ -763,6 +764,7 @@ func _is_member_of(p: ServerPlayer, base_id: int) -> bool:
 func _remove_base(base: BaseManager.BaseData) -> void:
 	bases.remove(base.id)
 	animal_keeper.zones_changed(BaseZone.rect(base.totem))
+	waystone_keeper.bases_changed()
 	_store_bases_now()
 	print("[Serveur] Base « %s » retirée" % base.name)
 	for id: int in players:

@@ -26,7 +26,7 @@ const JOURNAL_CATEGORY := Journal.PIERRES
 const KNOWN_KEYS: Array[String] = ["version", "layout_version", "placed_day", "stones", "skipped", "mother",
 	"next_fragment"]
 const STONE_KNOWN_KEYS: Array[String] = ["pos", "biome", "region", "offering", "amount", "revealed", "found",
-	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment", "lead", "help", "searched", "seen"]
+	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment", "lead", "known", "help", "searched", "seen"]
 const MOTHER_KNOWN_KEYS: Array[String] = ["pos", "ground", "lit", "lit_day", "lit_time", "participants",
 	"absent_keys"]
 
@@ -64,6 +64,13 @@ class Stone:
 	## révélation ; null : cercle autour de la pierre (mondes d'avant les
 	## filons, filon sans rocher visible).
 	var lead: Variant = null
+	## Rochers déjà notés au moment où ce cercle a été montré (lus par hasard,
+	## avant la révélation) : le signe a servi au premier de plus.
+	var known := 0
+	## Faux si ce monde ne montre pas de rochers (règle « pierres » fausse) ou si
+	## la pierre n'en a aucun : son cercle est alors autour d'elle. Posé par le
+	## serveur à l'ouverture, jamais sauvegardé.
+	var veined := true
 	## Coups de pouce reçus (0 à 2 : WS.VEIN_PATIENCE).
 	var help := 0
 	## Secondes de recherche depuis le dernier rocher noté de ce filon.
@@ -105,6 +112,8 @@ class Stone:
 		d.merge(unread.duplicate(true), true)
 		if lead != null:
 			d["lead"] = [lead.x, lead.y, lead.z]
+		if known > 0:
+			d["known"] = known
 		if help > 0:
 			d["help"] = help
 		if searched >= 1.0:
@@ -116,7 +125,13 @@ class Stone:
 	## Le filon commence en `at` (null : aucun rocher à montrer).
 	func start_at(at: Variant) -> void:
 		lead = at
+		known = seen.size()
 		unread.erase("lead")
+		unread.erase("known")
+
+	## Vrai si l'on sait où commence son filon, et que ce monde le montre.
+	func has_start() -> bool:
+		return lead != null and veined
 
 	## Le temps de recherche repart de zéro ; `new_help` : coup de pouce reçu.
 	func restart_search(new_help := help) -> void:
@@ -294,6 +309,7 @@ static func _read_vein(s: Stone, d: Dictionary) -> void:
 	s.lead = vec3i_of(d.get("lead"))
 	if d.has("lead") and s.lead == null:
 		s.unread["lead"] = SaveData.as_read(d["lead"])
+	s.known = _vein_count(s, d, "known")
 	s.help = _vein_count(s, d, "help")
 	s.searched = _vein_count(s, d, "searched")
 	var list: Variant = d.get("seen", [])
@@ -499,9 +515,10 @@ static func _stone_from_network(e: Variant) -> Stone:
 
 
 ## Signe de la carte d'une pierre (Hint). Trouvée ou rallumée : rien de flou.
-## Chez le serveur, déduit de son état : le filon tant qu'aucun de ses rochers
-## n'est noté (le signe a servi) ; la pierre dès le premier coup de pouce, ou
-## sans début de filon connu ; resserrée au second. Chez le client, celui reçu.
+## Chez le serveur, déduit de son état : le filon tant qu'aucun rocher n'est
+## noté depuis que le cercle est montré (ensuite, le signe a servi) ; la pierre
+## dès le premier coup de pouce, ou sans début de filon ; resserrée au second.
+## Chez le client, celui reçu.
 static func hint_of(s: Stone) -> Hint:
 	if s.found or s.lit or not s.revealed:
 		return Hint.NONE
@@ -509,15 +526,15 @@ static func hint_of(s: Stone) -> Hint:
 		return s.hint as Hint
 	if s.help >= WS.VEIN_PATIENCE.size():
 		return Hint.STONE_TIGHT
-	if s.help > 0 or s.lead == null:
+	if s.help > 0 or not s.has_start():
 		return Hint.STONE
-	return Hint.VEIN if s.seen.is_empty() else Hint.NONE
+	return Hint.VEIN if s.seen.size() <= s.known else Hint.NONE
 
 
 ## Coup de pouce suivant de la pierre `s` : 1, le cercle passe à la pierre ;
 ## 2, il se resserre (d'emblée, s'il l'entoure déjà sans aide).
 static func next_help(s: Stone) -> int:
-	return maxi(s.help, 1 if s.lead == null and s.revealed else 0) + 1
+	return maxi(s.help, 1 if not s.has_start() and s.revealed else 0) + 1
 
 
 ## Secondes de recherche avant ce coup de pouce, INF s'il n'y en a plus.

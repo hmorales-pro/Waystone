@@ -177,6 +177,8 @@ func _run() -> void:
 	_test("filons : le serveur note, compte le temps et précise la carte (seul, à plusieurs, dans une base, en vol)",
 		_test_vein_search)
 	_test("filons : qui reste sur place ne cherche pas (arrivée, chantier, pause, à deux)", _test_vein_idle)
+	_test("filons : le cercle quitte un rocher caché par une base ou un chantier", _test_vein_circle_moves)
+	_test("filons : la voisine d'une pierre rallumée montre un filon, même lu en partie", _test_vein_neighbor)
 	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
@@ -2629,6 +2631,125 @@ func _barren_spot(server: GameServer, k: WaystoneKeeper) -> Vector3:
 	return server.spawn_point
 
 
+## « Un filon commence par ici » n'entoure jamais un rocher caché : le signe
+## passe à un autre rocher, puis à la pierre quand plus aucun ne se montre.
+func _test_vein_circle_moves() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var k := server.waystone_keeper
+	var s := _first_vein_stone(k)
+	if s == null:
+		check(false, "une pierre révélée dont le filon a un début")
+		_drop_stub_game(server)
+		_stop_server_only()
+		return
+	var p := _vein_player(server, 7, "Ada", server.spawn_point)
+	var honest := func() -> bool: # chaque signe « filon » entoure un rocher qui se montre
+		return k.state.stones.values().all(func(x: Waystones.Stone) -> bool:
+			return Waystones.hint_of(x) != Waystones.Hint.VEIN or (k.shows_rock(x.lead)
+				and x.zone.distance_to(Vector2(x.lead.x + 0.5, x.lead.z + 0.5)) <= x.radius))
+	check(honest.call(), "à l'ouverture : chaque cercle entoure un rocher montré")
+	# Une base fondée à côté du premier rocher.
+	var first: Vector3i = s.lead
+	var zone := s.zone
+	s.searched = 40.0
+	log.take()
+	server._create_base(p, first + Vector3i(3, 0, 0))
+	var calls := log.take()
+	var moved := RpcLog.of(calls, "receive_waystone").filter(func(c: Array) -> bool: return c[2] == "moved")
+	check(not k.shows_rock(first) and s.lead != first and s.zone != zone and honest.call()
+		and Waystones.hint_of(s) == Waystones.Hint.VEIN, "une base dessus : le cercle passe à un autre rocher (%s, puis %s)" % [first, s.lead])
+	check(moved.any(func(c: Array) -> bool: return c[1]["key"] == s.key and c[1]["zone"] == s.zone) and s.searched == 0.0,
+		"la carte de chacun suit, le temps repart de zéro")
+	check(not RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool: return c[1] == WaystoneKeeper.MAP_CLEARER),
+		"sans phrase : personne n'a rien trouvé")
+	check(Waystones.vec3i_of(server.save.load_waystones()["stones"][s.key]["lead"]) == s.lead, "écrit tout de suite")
+	# On creuse sous chacun des suivants : à la fin, la pierre.
+	var n: int = k.state.veins[s.key].size()
+	var rounds := 0
+	while Waystones.hint_of(s) == Waystones.Hint.VEIN and rounds <= n:
+		zone = s.zone
+		server._set_block((s.lead as Vector3i) + Vector3i.DOWN, Blocks.AIR)
+		check(s.zone != zone and honest.call(), "sol creusé sous le début du filon : le cercle s'en va")
+		rounds += 1
+	check(rounds <= n and k.state.veins[s.key].all(func(r: Dictionary) -> bool: return not k.shows_rock(r["pos"]))
+		and Waystones.hint_of(s) == Waystones.Hint.STONE and s.help == 1
+		and s.zone.distance_to(Vector2(s.pos.x + 0.5, s.pos.z + 0.5)) <= s.radius, "plus un rocher : le cercle de la pierre")
+	# La base s'en va : le premier rocher revient, la carte ne revient pas en arrière.
+	zone = s.zone
+	server._remove_base(server.bases.bases.values()[0])
+	check(k.shows_rock(first) and s.help == 1 and s.zone == zone, "base retirée : le rocher revient, le cercle reste")
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	# Un monde enregistré avec un cercle autour d'un rocher caché : remis d'aplomb à l'ouverture.
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))
+	var key := s.key
+	var hidden := Vector3i.ZERO
+	server = _start_server_only()
+	for r: Dictionary in server.waystone_keeper.state.veins[key]:
+		if not server.waystone_keeper.shows_rock(r["pos"]):
+			hidden = r["pos"]
+	_stop_server_only()
+	(d["stones"][key] as Dictionary).erase("help")
+	d["stones"][key]["lead"] = [hidden.x, hidden.y, hidden.z]
+	_ws_store_file(JSON.stringify(d))
+	server = _start_server_only()
+	k = server.waystone_keeper
+	s = k.state.stones[key]
+	check(not k.shows_rock(hidden) and s.lead == first and Waystones.hint_of(s) == Waystones.Hint.VEIN and k.shows_rock(first)
+		and Waystones.vec3i_of(server.save.load_waystones()["stones"][key]["lead"]) == first,
+		"rouvert : le cercle quitte le rocher caché pour le seul qui se montre")
+	_stop_server_only()
+	_cleanup_test_world()
+
+
+## Un rocher lu par hasard avant que sa pierre soit révélée ne prive pas la
+## carte du signe.
+func _test_vein_neighbor() -> void:
+	_cleanup_test_world()
+	var server := _start_server_only()
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	var k := server.waystone_keeper
+	var hidden: Array[Waystones.Stone] = []
+	for key: String in k.state.stones:
+		var x: Waystones.Stone = k.state.stones[key]
+		if not x.revealed and k.state.veins.has(key) and k.state.veins[key].size() >= 3:
+			hidden.append(x)
+	check(hidden.size() >= 2, "des pierres pas encore révélées")
+	var s := hidden[0]
+	var rocks: Array = k.state.veins[s.key]
+	var p := _vein_player(server, 7, "Ada", VeinRocks.middle(rocks[-1]["pos"]))
+	k.player_sampled(p, 1.0)
+	check(s.seen.size() == 1 and Waystones.hint_of(s) == Waystones.Hint.NONE, "un rocher lu par hasard : noté, aucun cercle")
+	k.reveal(s, Vector2i(rocks[-1]["pos"].x, rocks[-1]["pos"].z))
+	check(Waystones.hint_of(s) == Waystones.Hint.VEIN and s.lead != rocks[-1]["pos"] and not s.has_seen(s.lead.x, s.lead.z),
+		"révélée ensuite : un filon commence par ici, à un autre rocher")
+	var again: Waystones.Stone = Waystones.from_save(JSON.parse_string(JSON.stringify(k.state.to_save()))).stones[s.key]
+	check(Waystones.hint_of(again) == Waystones.Hint.VEIN, "et encore après avoir rouvert le monde")
+	p.position = VeinRocks.middle(rocks[-1]["pos"])
+	k.player_sampled(p, 1.0)
+	check(Waystones.hint_of(s) == Waystones.Hint.VEIN, "repasser devant le rocher déjà lu n'efface rien")
+	p.position = VeinRocks.middle(s.lead)
+	k.player_sampled(p, 1.0)
+	check(s.seen.size() == 2 and Waystones.hint_of(s) == Waystones.Hint.NONE, "un nouveau rocher noté : le signe a servi")
+	# Tous déjà lus : c'est la pierre que la carte montre.
+	var t := hidden[1]
+	for r: Dictionary in k.state.veins[t.key]:
+		t.seen.append([r["pos"].x, r["pos"].z, r["heading"], VeinSites.form(r["rank"])])
+	k.reveal(t, Vector2i(s.pos.x, s.pos.z))
+	check(t.lead == null and Waystones.hint_of(t) == Waystones.Hint.STONE
+		and t.zone.distance_to(Vector2(t.pos.x + 0.5, t.pos.z + 0.5)) <= t.radius, "tous lus : une pierre dort par ici")
+	log.take()
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	_cleanup_test_world()
+
+
 ## Un monde d'avant les filons s'ouvre sans rien perdre ; pas de pierres, pas de
 ## rochers.
 func _test_vein_old_world() -> void:
@@ -2664,6 +2785,44 @@ func _test_vein_old_world() -> void:
 	server = _start_server_only()
 	check(server.waystone_keeper.state == null or server.waystone_keeper.state.veins.is_empty(), "règle fausse : aucun rocher")
 	_stop_server_only()
+	# Règle devenue fausse dans un monde qui a déjà ses pierres et ses cercles :
+	# aucun rocher, donc aucun signe de filon, ni recherche ; le fichier ne perd rien.
+	_cleanup_test_world()
+	_start_server_only()
+	_stop_server_only()
+	var before := FileAccess.get_file_as_string(_ws_file())
+	_set_waystone_rule(false)
+	server = _start_server_only()
+	server.set_physics_process(false)
+	var log := _give_stub_game(server)
+	k = server.waystone_keeper
+	var circles := k.state.stones.values().filter(func(x: Waystones.Stone) -> bool: return x.revealed)
+	check(not circles.is_empty() and k.state.veins.is_empty() and circles.any(func(x: Waystones.Stone) -> bool: return x.lead != null)
+		and circles.all(func(x: Waystones.Stone) -> bool: return (Waystones.hint_of(x) == Waystones.Hint.STONE
+			and x.zone.distance_to(Vector2(x.pos.x + 0.5, x.pos.z + 0.5)) <= x.radius)),
+		"règle fausse après coup : les cercles entourent les pierres, plus de filon")
+	var stone := Vector2(circles[0].pos.x, circles[0].pos.z)
+	var edge: Vector2 = stone + (circles[0].zone - stone).normalized() * (WS.WAYSTONE_FOUND_DISTANCE * 2.0) # trop loin pour la trouver
+	var p := _vein_player(server, 7, "Ada", Vector3(edge.x, 200.0, edge.y))
+	check(k._circle_at(p.position) == circles[0].key, "il est dans le cercle")
+	log.take()
+	_vein_stroll(k, p, p.position, 1200.0)
+	check(RpcLog.of(log.take(), "receive_message").is_empty() and circles.all(func(x: Waystones.Stone) -> bool: return x.help == 0 and x.searched == 0.0),
+		"et rien ne se précise en cherchant")
+	k.store_file()
+	server.players.clear()
+	_drop_stub_game(server)
+	_stop_server_only()
+	var kept: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ws_file()))["stones"]
+	var was: Dictionary = JSON.parse_string(before)["stones"]
+	for key: String in was:
+		check(kept[key] == was[key], "%s : gardée telle quelle (%s, puis %s)" % [key, was[key], kept.get(key)])
+	_set_waystone_rule(true)
+	server = _start_server_only()
+	k = server.waystone_keeper
+	check(k.state.stones.values().any(func(x: Waystones.Stone) -> bool: return Waystones.hint_of(x) == Waystones.Hint.VEIN),
+		"règle remise : les filons et leurs signes reviennent")
+	_stop_server_only()
 	_cleanup_test_world()
 	WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
 	_ws_store_file("{pas du json")
@@ -2672,6 +2831,12 @@ func _test_vein_old_world() -> void:
 	check(Waystones.from_network(state).veins.is_empty(), "fichier illisible : aucun rocher")
 	_stop_server_only()
 	_cleanup_test_world()
+
+
+func _set_waystone_rule(on: bool) -> void:
+	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
+	save.rules.overrides[WS.RULE_WAYSTONES] = on
+	save.store_to_disk()
 
 
 func _test_vein_map() -> void:
@@ -6671,6 +6836,15 @@ class StubGame:
 		pass
 
 	func receive_block_change(_pos: Vector3i, _block_id: int) -> void:
+		pass
+
+	func receive_base(_data: Dictionary) -> void:
+		pass
+
+	func receive_base_removed(_base_id: int) -> void:
+		pass
+
+	func receive_home(_base_id: int) -> void:
 		pass
 
 

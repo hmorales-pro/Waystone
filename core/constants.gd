@@ -66,7 +66,7 @@ const WORLDGEN_VERSION := 2
 ## et receive_join_refused, inchangés, quittent Game et Game/Server ; 31 :
 ## blocs 30 à 32 dans la table des blocs, réservés au jalon 11 ; 32 : les
 ## filons, « veins » dans world_info["waystones"], signe, rayon et rochers notés
-## d'une pierre, événements « vein » et « help » de receive_waystone).
+## d'une pierre, événements « vein », « help » et « moved » de receive_waystone).
 const PROTOCOL_VERSION := 32
 
 # --- Ids de blocs -------------------------------------------------------------

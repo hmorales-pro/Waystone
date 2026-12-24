@@ -121,13 +121,13 @@ func setup() -> void:
 		state = Waystones.from_save(data)
 		status = Status.ACTIVE
 		_compute_veins()
+		var changed := _review_starts()
 		_compute_zones()
-		var changed := false
 		if state.layout_version > WS.WAYSTONE_LAYOUT_VERSION:
 			push_warning("waystones.json d'une version plus récente de la pose (%d) : rien n'est reposé" % state.layout_version)
 		else:
 			_reconcile()
-			changed = not restored_cells.is_empty()
+			changed = changed or not restored_cells.is_empty()
 		changed = _reconcile_discoveries() or changed
 		if changed:
 			store_now()
@@ -161,6 +161,7 @@ func setup() -> void:
 	var rects: Array[Rect2i] = []
 	if state != null:
 		rects = state.guard_rects()
+		_world().block_changed.connect(_on_block_changed)
 	server.bases.set_waystone_guards(rects)
 
 
@@ -211,6 +212,8 @@ func _load_player_positions() -> void:
 ## noms n'en a pas.
 func _compute_veins() -> void:
 	state.veins = {}
+	for key: String in state.stones:
+		(state.stones[key] as Waystones.Stone).veined = false
 	if not server.rules().waystones_enabled():
 		return
 	var keys := state.stones.keys()
@@ -222,6 +225,7 @@ func _compute_veins() -> void:
 	for k in keys.size():
 		if not (all[k] as Array).is_empty():
 			state.veins[keys[k]] = all[k]
+			(state.stones[keys[k]] as Waystones.Stone).veined = true
 
 
 ## Vrai si le rocher de sol `pos` se montre (VeinRocks.shows : la même réponse
@@ -238,15 +242,65 @@ func _totems() -> Array[Vector3i]:
 
 
 ## Choisit le début du filon de `s` (révélée à l'instant), vu de la colonne
-## `from`, parmi ses rochers qui se montrent ; aucun : le cercle reste autour de
-## la pierre.
+## `from`, parmi ses rochers qui se montrent et que personne n'a notés ; aucun :
+## le cercle est autour de la pierre.
 func _start_vein(s: Waystones.Stone, from: Vector2i) -> void:
 	var shown: Array[Dictionary] = []
 	for r: Dictionary in state.veins.get(s.key, []):
-		if shows_rock(r["pos"]):
+		var pos: Vector3i = r["pos"]
+		if not s.has_seen(pos.x, pos.z) and shows_rock(pos):
 			shown.append(r)
 	var start := VeinSites.lead(shown, from)
 	s.start_at(start.get("pos"))
+
+
+## Une base est née ou a disparu : aucun cercle n'entoure un rocher caché.
+func bases_changed() -> void:
+	if is_active() and _review_starts():
+		store_file()
+
+
+func _on_block_changed(cell: Vector3i, _id: int) -> void:
+	for key: String in state.veins:
+		var s: Waystones.Stone = state.stones[key]
+		if s.lead == null or not VeinRocks.depends_on(s.lead, cell):
+			continue
+		if _review_start(s):
+			store_file()
+
+
+## Vrai si un cercle a changé de place (_review_start).
+func _review_starts() -> bool:
+	var changed := false
+	for key: String in state.veins:
+		changed = _review_start(state.stones[key]) or changed
+	return changed
+
+
+## « Un filon commence par ici » doit rester vrai : si le rocher qu'entoure le
+## cercle de `s` ne se montre plus (une base, un bloc posé, son sol creusé), le
+## cercle passe au début de filon le plus proche de lui ; sans rocher à montrer,
+## il passe à la pierre, comme au premier coup de pouce. Sans phrase : personne
+## n'a rien trouvé. Vrai si le cercle a changé.
+func _review_start(s: Waystones.Stone) -> bool:
+	if Waystones.hint_of(s) != Waystones.Hint.VEIN or _shows_start(s):
+		return false
+	var old: Vector3i = s.lead
+	_start_vein(s, Vector2i(old.x, old.z))
+	if s.lead == null:
+		s.start_at(old)
+		s.restart_search(1)
+	else:
+		s.restart_search()
+	_compute_zone(s)
+	broadcast(s.key, "moved")
+	return true
+
+
+## Vrai si le rocher que le cercle de `s` entoure est toujours de son filon, et
+## se montre.
+func _shows_start(s: Waystones.Stone) -> bool:
+	return state.veins[s.key].any(func(r: Dictionary) -> bool: return r["pos"] == s.lead) and shows_rock(s.lead)
 
 
 ## Montre sur la carte où commence le filon de `s`, vu de la colonne `from`.
@@ -272,13 +326,14 @@ func _compute_zones() -> void:
 
 ## Cercle de la pierre `s` selon son signe : autour du début de son filon, ou
 ## d'elle ; resserré, il garde la pierre dedans. Un cercle révélé avant les
-## filons (sans « lead ») reste où il était.
+## filons (sans « lead ») reste où il était. Avec un début de filon connu, celui
+## de la pierre se tire d'une autre clé, même s'il n'a jamais été montré.
 func _compute_zone(s: Waystones.Stone) -> void:
 	var seed_value := server.save.world_seed
 	s.radius = WS.WAYSTONE_HINT_RADIUS
 	if s.lead == null:
 		s.zone = WaystoneSites.hint_center(seed_value, s.key, s.pos)
-	elif s.help == 0:
+	elif s.help == 0 and s.has_start():
 		s.zone = WaystoneSites.hint_center(seed_value, s.key, s.lead)
 	else:
 		s.zone = WaystoneSites.hint_center(seed_value, s.key + STONE_CIRCLE_SUFFIX, s.pos)
@@ -787,6 +842,8 @@ func _read_veins(p: ServerPlayer) -> String:
 ## dans une base ; au bout de WS.VEIN_PATIENCE sans nouveau rocher, la carte se
 ## précise.
 func _search(p: ServerPlayer, read: String, elapsed: float) -> void:
+	if state.veins.is_empty():
+		return # un monde sans rochers ne fait rien chercher
 	var key := _circle_at(p.position)
 	if key.is_empty():
 		key = read if not read.is_empty() else str(_searching.get(p.key, ""))
@@ -1001,8 +1058,9 @@ func witnesses(key: String, donor: ServerPlayer) -> Array[ServerPlayer]:
 
 
 ## Diffuse l'entrée de la pierre `key` à tous les joueurs (événement
-## "found", "revealed", "lit", "vein" : un rocher de son filon noté, ou "help" :
-## son cercle se précise).
+## "found", "revealed", "lit", "vein" : un rocher de son filon noté, "help" :
+## son cercle se précise, ou "moved" : il entourait un rocher qui ne se montre
+## plus).
 func broadcast(key: String, event: String) -> void:
 	var s: Waystones.Stone = state.stones.get(key)
 	if s == null:

@@ -179,6 +179,8 @@ func _on_waystone(key: String, event: String) -> void:
 			_write("Coup de pouce %d : %s. La pierre est à %d blocs." % [search["helps"],
 				"la carte montre où dort la pierre" if search["helps"] == 1 else "le cercle de la pierre se resserre",
 				_flat(at, s.pos)])
+		"moved":
+			_write("Le cercle de la pierre %s change de place : il entourait un rocher qui ne se montre plus." % _region_words(s))
 		"found":
 			_write("PIERRE TROUVÉE (%s) : %s de recherche, rochers lus : %d, coups de pouce : %d, blocs marchés : %d." % [
 				_region_words(s), clock_text(_clock - search["time"]), s.seen.size() - search["rocks"],

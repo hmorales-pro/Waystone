@@ -16,8 +16,8 @@ const MENU_SCENE := "res://scenes/main.tscn"
 
 signal local_player_spawned(player: Player)
 ## Une pierre de chemin reçue du serveur (receive_waystone) : sa clé et
-## l'événement ("found", "revealed", "lit", "vein", "help"), pour les tests et
-## l'essai du filon (VeinTrial).
+## l'événement ("found", "revealed", "lit", "vein", "help", "moved"), pour les
+## tests et l'essai du filon (VeinTrial).
 signal waystone_received(key: String, event: String)
 ## La Pierre-Mère reçue du serveur (receive_mother : "lit"), pour les tests.
 signal mother_received(event: String)
@@ -565,7 +565,7 @@ func receive_had_guests() -> void:
 ## Une pierre de chemin a changé (protocole 18) : trouvée pour la première
 ## fois dans le monde ("found"), zone floue révélée ("revealed"), rallumée
 ## ("lit"), un rocher de son filon noté ("vein"), son cercle qui se précise
-## ("help"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
+## ("help") ou change de place ("moved"). Elle remplace sa copie, sur place (le joueur et le HUD gardent
 ## la référence). Rallumée : son allumage commence (WaystoneBeams : spirale
 ## et lumière, puis la lueur ; client seul). Rallumée par soi : le Passeur et
 ## ses bras posent (le geste d'une offrande acceptée, jamais d'un refus). Le
