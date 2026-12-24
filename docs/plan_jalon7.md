@@ -130,27 +130,58 @@ Ajouté après le jalon 10, sur un retour d'essai : « ça finit par ramer » en
 moyenne, fluide en basse. Tout est dans `client/image/`, rien ne change dans les
 règles du jeu, le réseau ou les sauvegardes.
 
-- **L'essai** (`ImageTrial`, 20 s au plus, Échap pour passer) dessine un coin du
-  jeu peint, toujours le même, à deux définitions, à la taille de l'écran. On en
-  tire la part fixe et la part par point (`ImageChoice`), puis le réglage le plus
-  beau qui tient 60 images par seconde en n'y passant que 60 % du temps
-  (`WS.IMAGE_BUDGET_SHARE` : la marge pour la chaleur et les lieux plus chers) :
-  d'abord moins de définition, puis « moyenne » allégée, enfin « basse ». Gardé
-  dans le profil par carte graphique, écran et version de l'essai.
+- **L'essai** (`ImageTrial`, une vingtaine de secondes au plus, Échap pour
+  passer) dessine un coin du jeu peint, toujours le même, à deux définitions, à la
+  taille de l'écran. On en tire la part fixe et la part par point (`ImageChoice`),
+  puis le réglage le plus beau qui tient 60 images par seconde en n'y passant que
+  60 % du temps (`WS.IMAGE_BUDGET_SHARE` : la marge pour la chaleur et les lieux
+  plus chers) : d'abord moins de définition, puis « moyenne » allégée, enfin
+  « basse ». Il dit ce qu'il a trouvé pendant quatre secondes. Sur un ordinateur
+  très lent, trois images par mesure suffisent et l'allégée n'est pas mesurée. Une
+  mesure attend que la carte ait fini de préparer ses programmes (`is_warm`).
+- **Gardé** dans le profil par carte graphique, écran et version de l'essai. Un
+  essai peut être trop lent par accident (ordinateur occupé, déjà chaud), jamais
+  trop rapide : s'il a allégé quelque chose, il se refait une fois, à un autre
+  lancement, et le plus rapide des deux reste. Échap ne remplace jamais un bon
+  essai. Avec un profil illisible (jamais réécrit), tout vaut jusqu'à la fermeture.
 - **En jeu** (`ImageKeeper`, `ImagePacer`) : 60 images par seconde au plus ; quatre
   secondes de vrai ralentissement baissent la définition d'un cran ou plus,
   quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
-  ne tient pas. Un chargement ne compte pas ; si le processeur freine, ou si
-  baisser n'a rien donné, on n'y touche plus.
+  ne tient pas. Elle peut dépasser celle de l'essai si la carte graphique dit
+  qu'elle y garde sa marge. Un chargement ne compte pas ; si le processeur freine,
+  on n'y touche pas.
+- **Tout en bas et toujours en retard** : on ne compare jamais avec le début de la
+  descente (le lieu a pu changer), on rend la définition trois secondes et l'on
+  compare sur place. Baisser fait gagner 6 % ou plus (`WS.IMAGE_LEAST_GAIN`, la
+  même règle que l'essai) : on reste en bas ; sinon la définition est rendue.
+- **Quand la définition n'y peut plus rien** depuis trente secondes de retard : le
+  prochain monde s'ouvre une qualité en dessous (`ImageSettings.ease`), et le jeu
+  le dit. « Refaire l'essai » l'oublie. Jamais en pleine partie : tout le pays
+  montré serait à rebâtir.
 - **L'écran « Image »** (`ImagePanel`), au menu et dans la pause.
 - **`tools/jouer.sh --mesure`** (`ImageReport`) : l'essai avant et après avoir joué
   dit si l'ordinateur chauffe (la même scène coûte plus) ou si le jeu s'alourdit
   (la partie coûte plus, pas la scène), processeur et carte graphique à part.
-  Chaque changement de définition en jouant y est noté avec sa raison.
+  L'écart entre les deux essais est dit tel quel, « le même temps » à 5 % près
+  seulement. Chaque changement en jouant y est noté avec sa raison, et le compte
+  rendu finit par quoi faire.
+
+**Avec `--qualite=`**, l'essai ne se fait pas : la qualité est donnée. L'écran
+« Image » le dit.
 
 **Pas encore vérifié sur un Mac** : le temps que Metal donne pour la carte
-graphique, l'agrandissement MetalFX, le coût du lissage des bords, et la chaleur.
-Le premier `--mesure` rendu par le créateur dira si l'ordre et la marge sont bons.
+graphique, l'agrandissement MetalFX, le coût du lissage des bords, la chaleur, et
+si le ralentissement ressenti a disparu. Le premier `--mesure` rendu par le
+créateur dira si l'ordre et la marge sont bons.
+
+**Ce que le jeu gardait en marchant** (`tools/derive.gd`, sans écran) : le sol à
+collision passait de 37 carrés à l'arrivée à 111 dès le deuxième tour, puis n'en
+bougeait plus ; il reste entre 36 et 42. Le terrain voxel, que l'aventure peinte
+cache, se bâtissait encore jusqu'à l'horizon (160 blocs) ; il s'arrête à 64. Gain
+mesuré ici : environ un demi-millième de seconde par image, et un tiers de
+processeur en moins pendant les trajets. C'est un gaspillage retiré, trop petit
+pour expliquer à lui seul un jeu qui rame. Rien d'autre ne monte de tour en tour,
+ni en allant à chaque fois dans un pays nouveau (`--court --neuf --tours=5`).
 
 **Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
 (`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :
@@ -181,12 +212,12 @@ ombres. Écart moyen sur 255, image de 960 × 540.)
 - Le lissage des bords (MSAA 2×) est le même dans les trois réglages. Sur un écran
   Retina, c'est lui et la taille de l'image qui remplissent la mémoire partagée
   d'un Mac : seule la définition l'allège. D'où l'ordre choisi.
-- Allégé dans « moyenne », sans différence à l'œil : portée des ombres 136 → 112
+- Allégé dans « moyenne » (donc aussi dans ses captures), sans différence à l'œil : portée des ombres 136 → 112
   blocs, celles des arbres 104 → 88 ; agrandissement de la lueur (`glow_smooth`) :
   3 lectures de texture par point au lieu de 12, regardé de nuit devant un feu et
   une pierre rallumée. Dans « moyenne » allégée et « basse » : les
   dunes molles du sol, relevées aux coins des blocs et non à chaque point (elles
-  manquaient en « basse »).
+  manquaient en « basse », dont l'image change donc un peu).
 
 ## Règles de Voxel Tools apprises
 

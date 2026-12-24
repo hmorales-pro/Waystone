@@ -147,7 +147,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 
 | Option | Effet |
 |---|---|
-| `--mesure` | mesure cet ordinateur : refait l'essai de l'image, laisse jouer en notant une ligne toutes les dix secondes, puis refait l'essai au retour au menu. Le compte rendu s'écrit dans le terminal et dans `mesure.txt`, dans le dossier des données du jeu ; il dit si l'ordinateur chauffe ou si le jeu s'alourdit. Rien n'est envoyé, rien de personnel n'y figure |
+| `--mesure` | mesure cet ordinateur : refait l'essai de l'image, laisse jouer en notant une ligne toutes les dix secondes, puis refait l'essai au retour au menu. Le compte rendu s'écrit dans le terminal et dans `mesure.txt`, dans le dossier des données du jeu ; il dit si l'ordinateur chauffe ou si le jeu s'alourdit, et quoi faire. Rien n'est envoyé, rien de personnel n'y figure |
 | `--qualite=basse` / `moyenne` / `haute` | réglage graphique, à la place de celui choisi dans le jeu (menu ou pause, « Image »). `basse` si le jeu saccade (Mac ancien, portable sur batterie) : herbe, fleurs et arbres détaillés moins loin, matières plus simples, pas de lucioles. `haute` : l'herbe jusqu'à 100 blocs, plus de fleurs et de décor autour des maisons |
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
 | `--allure=base` | l'allure d'avant l'aventure peinte, sur le même relief sans cubes (`--allure=nom` : une autre allure de `client/allure/`) |
@@ -164,7 +164,7 @@ tools/jouer.sh --essai-filon                   # essayer les filons, dans un mon
 /Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse   # la même chose, à la main
 ```
 
-Au premier lancement, un essai de quelques secondes mesure l'ordinateur et choisit la qualité et la définition du monde (l'interface reste nette) ; en jeu, le nombre d'images par seconde est plafonné à 60 et la définition s'adapte si les images ralentissent. Tout se règle aussi à la main : « Image », au menu et dans la pause.
+Au premier lancement, un essai (vingt secondes au plus) mesure l'ordinateur, choisit la qualité et la définition du monde (l'interface reste nette) et dit ce qu'il a trouvé ; s'il a dû alléger quelque chose, il se vérifie une fois au lancement suivant. En jeu, le nombre d'images par seconde est plafonné à 60 et la définition s'adapte si les images ralentissent ; si cela ne suffit pas, le jeu le dit et prend une qualité plus légère au prochain monde ouvert. Tout se règle aussi à la main : « Image », au menu et dans la pause. **Avec `--qualite=`, cet essai ne se fait pas** : lance `tools/jouer.sh` sans option pour que le jeu choisisse.
 
 Le style et la qualité ne concernent que l'affichage : deux joueurs avec des réglages différents jouent ensemble normalement. Détail des réglages et coûts mesurés : [`docs/plan_jalon7.md`](docs/plan_jalon7.md) (`tools/mesh_cost.gd` mesure les triangles par réglage).
 
