@@ -16945,6 +16945,16 @@ func _settle_at(player: Player, pos: Vector3) -> void:
 	await _frames(30)
 
 
+## Attend que le sol montré suive les derniers changements (plus ou moins
+## d'images selon la machine), puis que la caméra et la visée l'aient lu.
+func _relief_settled() -> void:
+	var relief: ReliefView = _game.world.relief
+	var t0 := Time.get_ticks_msec()
+	while relief != null and not relief.is_idle() and Time.get_ticks_msec() - t0 < 30000:
+		await process_frame
+	await _frames(2)
+
+
 ## Marche tout droit vers `to_x` (cap ±x), `frames` images au plus : [images en
 ## l'air, plus grand écart entre les pieds et le sol montré, plus bas sous lui].
 func _walk_slope(player: Player, to_x: float, sprint: bool, frames: int) -> Array:
@@ -19111,6 +19121,7 @@ func _test_solo_cameras() -> void:
 	for c in wall:
 		server._set_block(c, Blocks.STONE)
 	await _frames(2)
+	await _relief_settled()
 	var cam_pos := rig.camera.global_position
 	check(cam_pos.z < wall_z and cam_pos.z >= eye.z - 0.001, "mur dans le dos : la caméra reste devant (z %.2f, mur %d)"
 		% [cam_pos.z, wall_z])
@@ -19887,9 +19898,7 @@ func _test_solo_waystone_display() -> void:
 	# d'un seul maillage, sinon habillage de ses cubes, sans ombre à lui.
 	var props: SurfaceProps = _game.surface_props
 	if SurfaceProps.stones_elsewhere():
-		var t0 := Time.get_ticks_msec()
-		while not _game.relief_view.is_idle() and Time.get_ticks_msec() - t0 < 30000:
-			await process_frame
+		await _relief_settled()
 		var shown := 0
 		for mmi: MultiMeshInstance3D in _game.relief_view.find_children("*", "MultiMeshInstance3D", true, false):
 			shown += int(mmi.get_meta("haut", null) == top and int(mmi.multimesh.buffer[SurfaceProps.FLOATS_PER_INSTANCE - 1]) % 2 == 1

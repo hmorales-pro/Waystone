@@ -23,7 +23,13 @@ scenario() {
 	shift 4
 	"$GODOT" --headless --path "$host_dir" -s tests/net_peer.gd -- "--role=${roles}host" --profil=test_hote "--relief=$host_relief" "$@" >"$log_dir/$name (hôte).log" 2>&1 &
 	local host_pid=$!
-	sleep 2
+	# Le client vient quand l'hôte a préparé son monde (CLIENT_AWAITED de
+	# tests/net_peer.gd), pas avant : plus ou moins long selon la machine.
+	local waited=0
+	until grep -qs "client attendu" "$log_dir/$name (hôte).log" || ! kill -0 $host_pid 2>/dev/null || [ $waited -ge 120 ]; do
+		sleep 0.5
+		waited=$((waited + 1))
+	done
 	"$GODOT" --headless --path "$client_dir" -s tests/net_peer.gd -- "--role=${roles}client" --profil=test_client "--relief=$client_relief" "$@" >"$log_dir/$name (client).log" 2>&1 || result=1
 	wait $host_pid || result=1
 }
