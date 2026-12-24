@@ -25,8 +25,9 @@ extends SceneTree
 ## (médiane par image, en µs), qu'il appelle lui-même pour les chronométrer.
 ## Le premier passage quelque part trouve un pays à peine bâti : ce qui compte est
 ## ce qui monte à chaque tour. Écrit DOSSIER/derive.json, imprime les tableaux ;
-## code de sortie 1 si un compte est monté à chacun des deux derniers tours, ou si
-## le sol se touche plus loin qu'il ne doit (CORPS_AU_PLUS).
+## code de sortie 1 si un compte est monté à chacun des deux derniers tours (sauf une
+## réserve sous sa limite : RESERVES), ou si le sol se touche plus loin qu'il ne
+## doit (CORPS_AU_PLUS).
 
 const NOM := "__derive"
 const GRAINE := 183137
@@ -50,6 +51,11 @@ const COURT_PAS := 100 # --court : assez loin pour que le pays montré change de
 const ATTENTE_MS := 4000 # rien n'avance plus depuis ce temps-là
 ## Variables dont la taille ne dit rien : calculs jetés, tampons d'un seul carré.
 const TAMPONS := ["ReliefMesh", "ShownGround", "OuvrageMesh", "ArbreMesh"]
+## Réserves gardées exprès, avec leur limite : elles se remplissent en pays nouveau
+## (--neuf) sans être une fuite. Au-delà de la limite, c'en est une.
+const RESERVES := {"listes.World._shown": WS.SHOWN_WINDOWS_MAX, "tenus.ShownGround": WS.SHOWN_WINDOWS_MAX,
+	"listes.vein_rocks.gd(static)._body_cells": WS.VEIN_CAPS * (VeinSites.Form.THIN + 1)}
+const DANS_RESERVE := "listes.ShownGround." # ce que chacune de ces fenêtres contient
 
 var out := "/tmp/derive"
 var tours := 3
@@ -829,9 +835,14 @@ func _comparer() -> int:
 			var monte := c != "moteur.carres_calcules" # un compte de travaux faits : il ne redescend jamais
 			for i in range(maxi(1, v.size() - 2), v.size()):
 				monte = monte and v[i] - v[i - 1] > maxf(2.0, v[i - 1] * marge / 100.0)
-			if monte:
-				print("  HAUSSE %s : %s" % [c, " → ".join(v.map(func(n: int) -> String: return str(n)))])
-				hausses[c] = true
+			if not monte or c.begins_with(DANS_RESERVE):
+				continue
+			var suite := " → ".join(v.map(func(n: int) -> String: return str(n)))
+			if RESERVES.has(c) and v[-1] <= RESERVES[c]:
+				print("  réserve %s : %s (%d au plus)" % [c, suite, RESERVES[c]])
+				continue
+			print("  HAUSSE %s : %s" % [c, suite])
+			hausses[c] = true
 	print("LIEUX (premier tour, contre l'arrivée de jour)")
 	var base: Dictionary = releves[0]
 	for r in releves:

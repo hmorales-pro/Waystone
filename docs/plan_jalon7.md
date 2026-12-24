@@ -180,8 +180,12 @@ bougeait plus ; il reste entre 36 et 42. Le terrain voxel, que l'aventure peinte
 cache, se bâtissait encore jusqu'à l'horizon (160 blocs) ; il s'arrête à 64. Gain
 mesuré ici : environ un demi-millième de seconde par image, et un tiers de
 processeur en moins pendant les trajets. C'est un gaspillage retiré, trop petit
-pour expliquer à lui seul un jeu qui rame. Rien d'autre ne monte de tour en tour,
-ni en allant à chaque fois dans un pays nouveau (`--court --neuf --tours=5`).
+pour expliquer à lui seul un jeu qui rame. Rien d'autre ne monte de tour en tour.
+En allant à chaque fois dans un pays nouveau (`--court --neuf --tours=5`), seules
+deux petites réserves se remplissent, chacune avec sa limite : les fenêtres de sol
+montré (16, puis 137 au cinquième tour, vidées à 512) et la place des rochers
+veinés (56 ; une par forme et par cap, 192 au plus). Au retour au départ, la mémoire gagne 2 Mo
+sur 272 du deuxième au cinquième tour, et le temps par image ne suit pas.
 
 **Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
 (`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :
