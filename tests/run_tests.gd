@@ -329,6 +329,8 @@ func _run() -> void:
 	_test("allure peinte : la grève (accueil au bord le plus proche, sable sec, pure, légère)", _test_peint_shore)
 	_test("allure peinte : la Pierre-Mère couvre son socle, la cape suit le Passeur, ce qui luit luit", _test_peint_figures)
 	_test("relief sans terrain voxel : la même eau en grandes nappes, cubes restants", _test_relief_water_sheets)
+	_test("relief sans cubes : le sol se voit sous une pierre de chemin", _test_relief_under_stone)
+	_test("relief sans cubes : pousser contre une pente trop raide se dit, une fois", _test_steep_watch)
 	_test("relief sans cubes : le charbon des pentes se voit, là où le viseur le prend", _test_relief_ore)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
@@ -3177,6 +3179,7 @@ func _test_vein_trial() -> void:
 	for st in WaystoneSites.plan(shape, shape.find_spawn_point()):
 		stones.append(st["pos"])
 	var ok := true
+	var seen := 0
 	for k in stones.size():
 		var start := VeinSites.lead(VeinSites.rocks(shape, stones, k, spawn), spawn)
 		if start.is_empty():
@@ -3184,7 +3187,9 @@ func _test_vein_trial() -> void:
 		var at := VeinTrial.drop_point(shape, start["pos"], stones[k])
 		var gap := Vector2(at.x - start["pos"].x, at.z - start["pos"].z).length()
 		ok = ok and gap < WS.VEIN_TRIAL_DISTANCE + 2.0 and at.y > WS.SEA_LEVEL
+		seen += int(VeinTrial.in_sight(shape, at, start["pos"]))
 	check(ok, "déposé à pied sec, près du début du filon")
+	check(seen >= stones.size() * 2 / 3, "le plus souvent, on voit son premier rocher (%d filons sur %d)" % [seen, stones.size()])
 
 
 ## Les rochers chez le joueur : posés où le serveur le dit, sur le sol montré,
@@ -9688,6 +9693,13 @@ func _test_waystones_adoption() -> void:
 	check(same, "mêmes clés, mêmes places (offrande du plan)")
 	check((st.stones[lit.key] as Waystones.Stone).lit and st.next_fragment_index == 2, "pierre rallumée reconnue, fil des fragments continué")
 	check(st.mother.placed and st.mother.pos == mother_pos and server.world.edits.get_edit_count() == count, "Mère reconnue, aucun bloc de plus")
+	# Le premier regard d'un nouveau joueur la montre ; ensuite, le sien est gardé.
+	var fresh := server.new_player(41, "", "Premier regard", {})
+	var to_mother := (Vector3(mother_pos) + Vector3(0.5, 0.0, 0.5) - fresh.position) * Vector3(1, 0, 1)
+	check((Basis(Vector3.UP, fresh.yaw) * Vector3.FORWARD).dot(to_mother.normalized()) > 0.99, "à l'arrivée, on regarde la Pierre-Mère")
+	fresh.set_look(1.25, 0.0)
+	server.save.store_player(fresh.key, fresh.to_dict())
+	check(is_equal_approx(server.new_player(41, "", "Premier regard", {}).yaw, 1.25), "revenu : son dernier regard")
 	_stop_server_only()
 	check(FileAccess.file_exists(_ws_file()), "waystones.json réécrit")
 	_cleanup_test_world()
@@ -12531,6 +12543,34 @@ func _shown_descent(world: World, length: int) -> Array:
 				k += 1
 			if good:
 				best = [Vector2i(x, z), drop]
+	return best
+
+
+## Pied d'une pente naturelle trop raide pour monter, la plus en face des x
+## croissants, sur un sol où l'on tient (Vector3.INF : aucune autour du départ).
+func _steep_foot(world: World) -> Vector3:
+	var shape := world.shape
+	var spawn := shape.find_spawn_point()
+	var held := cos(deg_to_rad(WS.RELIEF_FLOOR_ANGLE))
+	var best := Vector3.INF
+	var facing := 0.5
+	for z in range(floori(spawn.z) - 720, floori(spawn.z) + 720, 6):
+		for x in range(floori(spawn.x) - 720, floori(spawn.x) + 720, 5):
+			var h := shape.surface_height(x, z)
+			if h <= WS.SEA_LEVEL + 1 or shape.surface_height(x + 4, z) - h < 6:
+				continue
+			var stand := world.foothold(x + 0.5, z + 0.5, 300.0)
+			var least := 1.0 if stand != null and stand.normal.y > held + 0.1 else 0.0
+			for part: float in [1.5, 2.0, 2.5, 3.0]:
+				if least > facing:
+					var f := world.foothold(x + 0.5 + part, z + 0.5, 300.0)
+					least = minf(least, -f.normal.x) if f != null and f.normal.y < held - 0.03 else 0.0
+			for up in 5:
+				if world.get_block(Vector3i(x, h + up, z)) != Blocks.AIR:
+					least = 0.0
+			if least > facing:
+				facing = least
+				best = Vector3(x + 0.5, stand.y + 0.05, z + 0.5)
 	return best
 
 
@@ -17168,6 +17208,22 @@ func _test_solo_slopes() -> void:
 	check(not player.waiting_for_terrain and player.global_position.y > world.shown_floor(player.global_position.x, player.global_position.z, player.global_position.y + 1.0) - 0.05
 		and absf(player.global_position.y - far.y) <= WS.SHOWN_GAP, "arrivé loin : sur le sol, pas dessous (%s, grille %.0f)" % [player.global_position, far.y])
 
+	# Pousser contre une pente trop raide : on glisse le long, c'est dit une fois.
+	var foot := _steep_foot(world)
+	check(foot != Vector3.INF, "une pente trop raide dans le pays")
+	if foot != Vector3.INF:
+		var steep_said := [0]
+		var hear := func(text: String) -> void: steep_said[0] += int(text == Player.STEEP_TEXT)
+		player.notice_requested.connect(hear)
+		await _settle_at(player, foot)
+		player.rotation.y = -PI / 2.0
+		Input.action_press("move_forward")
+		for i in roundi((WS.STEEP_SECONDS + 3.0) * Engine.physics_ticks_per_second):
+			await physics_frame
+		Input.action_release("move_forward")
+		player.notice_requested.disconnect(hear)
+		check(steep_said[0] == 1, "« %s » dit une fois au pied de la pente (%d ; %s)" % [Player.STEEP_TEXT, steep_said[0], player.global_position - foot])
+
 	# Casser et poser sur la pente, en visant vraiment.
 	await _settle_at(player, land + Vector3(0.0, 0.05, 0.0))
 	player.rotation.y = PI / 2.0 # vers le haut de la pente
@@ -17373,6 +17429,7 @@ func _check_aim_foliage(player: Player) -> void:
 	var blind := 0 # une feuille sur le rayon, mais rien de dessiné
 	var wrong := []
 	var target_tree := Vector4i.ZERO
+	var nose := [] # [cellule, œil, regard] : une feuille devant l'œil
 	for dz in range(-6, 7):
 		for dx in range(-6, 7):
 			var t := WorldFeatures.tree_cell(world.shape, c0.x + dx, c0.y + dz)
@@ -17401,10 +17458,26 @@ func _check_aim_foliage(player: Player) -> void:
 					if not [Blocks.LEAVES, Blocks.LOG].has(world.get_block(p)) or hit["distance"] < drawn - 0.01 \
 							or (from + dir * float(hit["distance"])).distance_to(Vector3(p) + Vector3.ONE * 0.5) > ForetView.VISEE_ECART + ForetView.VISEE_DEDANS:
 						wrong.append(["ailleurs", from, dir, hit])
+					elif nose.is_empty() and world.get_block(p) == Blocks.LEAVES \
+							and absf(forest.distance_dessin(forest._entier(c0 + Vector2i(dx, dz)), from, dir) - drawn) < 0.01:
+						nose = [c0 + Vector2i(dx, dz), from + dir * (drawn - 0.3), dir]
 	check(seen > 60 and blind > 10 and wrong.is_empty(), "viser un arbre : ce qui est dessiné (%d visées ; %d feuilles invisibles ignorées ; %s)"
 		% [seen, blind, wrong.slice(0, 2)])
 	check(world.get_voxel_tool().raycast(Vector3(target_tree.x + 0.5, target_tree.w + 6.0, target_tree.y + 0.5), Vector3.DOWN, 5.9,
 		BlockLibrary.SOLID_MASK) == null, "le reste de la visée passe à travers les feuilles")
+	# L'œil contre une feuille : sa couronne s'efface (elle remplirait l'écran), et
+	# on ne vise plus ses feuilles, que rien ne montre.
+	check(not nose.is_empty(), "une feuille droit devant")
+	if not nose.is_empty():
+		var tree: Array = forest._entier(nose[0])
+		check(forest._feuille_au_nez(tree, nose[1], nose[2]) and not forest._feuille_au_nez(tree, nose[1] - nose[2], nose[2]),
+			"à 0,3 bloc de l'œil, elle s'efface ; à 1,3, non")
+		var before := forest._effaces
+		check(not forest.aim(nose[1], nose[2], 1.0).is_empty(), "montrée, elle se vise")
+		forest._effaces = [[nose[0], 1.0, Vector3.ZERO]]
+		var through := forest.aim(nose[1], nose[2], 1.0)
+		check(through.is_empty() or not (tree[4] as Array).has(through["position"]), "effacée, elle ne se vise plus (%s)" % through)
+		forest._effaces = before
 	# Des feuilles posées, seules : leur cube, comme tout bloc posé.
 	var spot := Vector3i(floori(here.x), floori(here.y) + 6, floori(here.z))
 	if world.get_block(spot) == Blocks.AIR and world.get_block(spot + Vector3i.UP) == Blocks.AIR:
@@ -25037,6 +25110,48 @@ func _test_peint_figures() -> void:
 		luisantes += 1
 		check(luit, "%s luit" % cle)
 	check(luisantes > 0, "au moins une bête luisante")
+
+
+## Une pierre se dessine plus étroite que ses blocs : sans le sol dessous, on
+## verrait à travers le monde à son pied. Un bloc plein, lui, le cache.
+func _test_relief_under_stone() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var c := Vector3i(floori(spawn.x), 0, floori(spawn.z))
+	c.y = shape.surface_height(c.x, c.z)
+	var under := func(id: int) -> int:
+		var edits := ChunkEdits.new()
+		edits.set_block(c, id, Blocks.AIR)
+		var m := ReliefMesh.new()
+		m.build(shape, edits, ReliefView.key_of(c.x, c.z))
+		var code := (c.x - m.x0) | ((c.z - m.z0) << 4) | ((c.y - 1) << 8) | (ShownGround.UP << 16)
+		return m.cells.count(code)
+	for id: int in Blocks.dressed_blocks() + [Blocks.WAYSTONE_FOOT]:
+		check(under.call(id) == 2, "le sol se voit sous : %s" % Blocks.get_display_name(id))
+	check(under.call(Blocks.PLANKS) == 0, "pas sous des planches, qui le cachent")
+
+
+func _test_steep_watch() -> void:
+	# `step` : pas par image, le joueur poussant vers `dir` ; rend l'instant (s) de
+	# chaque annonce en 80 s.
+	var run := func(step: Vector3, dir: Vector3, touch: Callable) -> Array[float]:
+		var w := SteepWatch.new()
+		var out: Array[float] = []
+		var at := Vector3.ZERO
+		for i in 80 * 60:
+			at += step
+			if w.update(at, dir, touch.call(i), 1.0 / 60.0):
+				out.append(i / 60.0)
+		return out
+	var jumping := func(i: int) -> bool: return i % 60 < 25 # contre la pente entre deux sauts
+	var said: Array[float] = run.call(Vector3.ZERO, Vector3.RIGHT, jumping)
+	check(said.size() == 2 and said[0] >= WS.STEEP_SECONDS and said[0] < WS.STEEP_SECONDS + 1.5
+		and said[1] - said[0] >= WS.STEEP_QUIET_SECONDS, "sur place contre la pente : dit, puis pas avant une minute (%s)" % [said])
+	check((run.call(Vector3.ZERO, Vector3.RIGHT, func(_i: int) -> bool: return false) as Array).is_empty(), "contre un mur : rien")
+	check((run.call(Vector3.ZERO, Vector3.ZERO, jumping) as Array).is_empty(), "sans pousser : rien")
+	check((run.call(Vector3(0.06, 0.0, 0.0), Vector3.RIGHT, jumping) as Array).is_empty(), "on avance quand même : rien")
+	check((run.call(Vector3(0.012, 0.0, 0.03), Vector3.RIGHT, jumping) as Array).size() == 2, "on glisse de côté, le long de la pente : dit")
 
 
 ## Case que le viseur prendrait en tirant sur `at` le long de -`n` (ReliefView.aim,

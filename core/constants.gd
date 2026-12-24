@@ -1721,6 +1721,16 @@ const SHOWN_WINDOWS_MAX := 512
 ## tient (degrés), et marche descendue sans décoller (blocs).
 const RELIEF_FLOOR_ANGLE := 58.0
 const RELIEF_FLOOR_SNAP := 0.45
+## Pousser contre une pente trop raide : dit au bout de STEEP_SECONDS sans avoir
+## gagné STEEP_GAIN blocs vers elle (en marchant, il en ferait quatre fois plus ;
+## de biais, on en grignote toujours un peu), dont STEEP_TOUCH_PART contre elle (un saut en
+## décolle), puis plus rien pendant STEEP_QUIET_SECONDS. En deçà de
+## STEEP_NORMAL_MIN (part verticale de la normale), c'est un mur.
+const STEEP_SECONDS := 3.0
+const STEEP_GAIN := 3.0
+const STEEP_TOUCH_PART := 0.3
+const STEEP_QUIET_SECONDS := 60.0
+const STEEP_NORMAL_MIN := 0.08
 ## Sans appui, les pieds enfoncés de plus que cela sous le sol montré (blocs)
 ## sont remis dessus : on ne tombe jamais à travers le sol.
 const RELIEF_SUNK := 0.3

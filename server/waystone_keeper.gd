@@ -755,6 +755,15 @@ func network_state() -> Dictionary:
 	return state.to_network()
 
 
+## Cap du premier regard d'un joueur qui arrive en `at` : la Pierre-Mère, à
+## quelques blocs, plutôt qu'un pré au hasard. Sans elle : le nord.
+func first_look(at: Vector3) -> float:
+	if state == null or state.mother == null or not state.mother.placed:
+		return 0.0
+	var to := Vector3(state.mother.pos) + Vector3(0.5, 0.0, 0.5) - at
+	return atan2(-to.x, -to.z)
+
+
 # --- Règles ------------------------------------------------------------------------
 
 ## Raison du refus de casser ou de poser en `cell` (zone protégée), ou "".
