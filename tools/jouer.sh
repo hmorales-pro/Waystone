@@ -4,6 +4,7 @@
 # fichiers), puis démarre.
 #   tools/jouer.sh                    jouer
 #   tools/jouer.sh --qualite=basse    avec une option du jeu (voir README)
+#   tools/jouer.sh --mesure           mesurer cet ordinateur, puis jouer (voir README)
 #   tools/jouer.sh --essai-filon      essayer les filons, dans un monde neuf (voir README)
 #   GODOT=/chemin/vers/godot tools/jouer.sh
 set -euo pipefail

@@ -124,6 +124,63 @@ noirs, eau blanche) : l'ancien style cubique est pris à la place, avec un
 avertissement (`VisualSettings.midpoly_supported`). Jamais d'erreur. Le projet
 reste en Forward+ (le défaut, y compris sur Mac par MoltenVK).
 
+## L'image selon l'ordinateur (essai, tenue en jeu, compte rendu)
+
+Ajouté après le jalon 10, sur un retour d'essai : « ça finit par ramer » en
+moyenne, fluide en basse. Tout est dans `client/image/`, rien ne change dans les
+règles du jeu, le réseau ou les sauvegardes.
+
+- **L'essai** (`ImageTrial`, 20 s au plus, Échap pour passer) dessine un coin du
+  jeu peint, toujours le même, à deux définitions, à la taille de l'écran. On en
+  tire la part fixe et la part par point (`ImageChoice`), puis le réglage le plus
+  beau qui tient 60 images par seconde en n'y passant que 60 % du temps
+  (`WS.IMAGE_BUDGET_SHARE` : la marge pour la chaleur et les lieux plus chers) :
+  d'abord moins de définition, puis « moyenne » allégée, enfin « basse ». Gardé
+  dans le profil par carte graphique, écran et version de l'essai.
+- **En jeu** (`ImageKeeper`, `ImagePacer`) : 60 images par seconde au plus ; quatre
+  secondes de vrai ralentissement baissent la définition d'un cran ou plus,
+  quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
+  ne tient pas. Un chargement ne compte pas ; si le processeur freine, ou si
+  baisser n'a rien donné, on n'y touche plus.
+- **L'écran « Image »** (`ImagePanel`), au menu et dans la pause.
+- **`tools/jouer.sh --mesure`** (`ImageReport`) : l'essai avant et après avoir joué
+  dit si l'ordinateur chauffe (la même scène coûte plus) ou si le jeu s'alourdit
+  (la partie coûte plus, pas la scène), processeur et carte graphique à part.
+
+**Ce que « moyenne » ajoute à « basse »**, une famille de réglages à la fois
+(`tools/cout_image.gd`, scène de l'essai, le soir ; une carte graphique simulée :
+les comptes sont justes, les temps n'y disent rien d'un Mac) :
+
+| « moyenne », avec de « basse »… | triangles vus | triangles d'ombre | appels vus | appels d'ombre | écart d'image |
+|---|---|---|---|---|---|
+| rien (la référence) | 258 000 | 38 000 | 316 | 149 | 1,7 à 1,9 (l'herbe et le feu bougent) |
+| ses ombres d'avant (136 blocs) | 258 000 | 44 000 | 316 | 171 | 1,8 : aucun |
+| la portée des ombres (64 blocs) | 258 000 | 26 000 | 316 | 82 | 1,9 : pentes lointaines éclaircies |
+| l'herbe | 177 000 | 44 000 | 296 | 171 | 4,8 : visible |
+| les fleurs | 241 000 | 44 000 | 309 | 171 | 1,6 |
+| les arbres, la finesse, le décor | 256 000 à 258 000 | 43 000 à 44 000 | 314 à 316 | 171 | faible |
+| la lueur (aucune) | 258 000 | 44 000 | 316 | 171 | 1,9 le soir ; manque la nuit |
+| les shaders simples (`detail`) | 258 000 | 38 000 | 316 | 149 | 2,4 (6,2 sans les dunes molles) |
+| « moyenne » allégée | 258 000 | 33 000 | 316 | 126 | 2,8 |
+| tout (« basse ») | 154 000 | 24 000 | 284 | 82 | 7,2 |
+
+(Les lignes à 44 000 triangles d'ombre ont été relevées avant l'allégement des
+ombres. Écart moyen sur 255, image de 960 × 540.)
+
+- La part fixe, c'est l'herbe d'abord (les trois quarts des triangles de plus),
+  puis les fleurs et les ombres du soleil.
+- La part par point : sol en herbe 9 lectures de texture au lieu de 6, sable 13 au
+  lieu de 10, roche 24 au lieu de 19, ciel et nuages 9 à 10 au lieu de 6 à 7 ; la
+  lueur ajoute ses passes de flou. La SSAO et les arêtes ne servent pas dans
+  l'aventure peinte (coût nul).
+- Le lissage des bords (MSAA 2×) est le même dans les trois réglages. Sur un écran
+  Retina, c'est lui et la taille de l'image qui remplissent la mémoire partagée
+  d'un Mac : seule la définition l'allège. D'où l'ordre choisi.
+- Allégé dans « moyenne », sans différence à l'œil : portée des ombres 136 → 112
+  blocs, celles des arbres 104 → 88. Dans « moyenne » allégée et « basse » : les
+  dunes molles du sol, relevées aux coins des blocs et non à chaque point (elles
+  manquaient en « basse »).
+
 ## Règles de Voxel Tools apprises
 
 - **Le mesher blocky ne retire que les « côtés »** : les triangles posés sur une
