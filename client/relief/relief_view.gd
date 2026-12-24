@@ -148,8 +148,9 @@ func _process(_delta: float) -> void:
 
 ## Ce que le joueur laisse derrière lui : les carrés sortis du rond montré
 ## s'effacent, le sol des autres ne se touche plus. Une rangée de marge dans les
-## deux cas : pas de va-et-vient quand on longe un bord. Sans cela, le pays montré
-## et ses collisions ne feraient que grandir au fil de la marche.
+## deux cas : pas de va-et-vient quand on longe un bord. Sans cela, on garderait
+## après une marche jusqu'à trois fois plus de collisions qu'à l'arrivée (tous les
+## carrés montrés, au plus), que le moteur physique relit à chaque pas.
 func _leave_behind(center: Vector2i) -> void:
 	for k: Vector2i in _chunks.keys():
 		var c: Dictionary = _chunks[k]

@@ -6,6 +6,10 @@ extends SceneTree
 ##   godot --path . --resolution 480x270 -s tools/derive.gd -- --out=DOSSIER
 ##     [--tours=3] [--court]  trois tours tout près, de jour, sans bêtes : une minute
 ##                            environ sans écran, pour dire si quelque chose s'accumule
+##     [--neuf]               avec --court : le lieu « loin » change de direction à
+##                            chaque tour (pays nouveau, --tours=5 pour revenir au
+##                            premier) ; une liste rangée par lieu et jamais vidée ne se
+##                            voit pas quand on repasse toujours aux mêmes endroits
 ##     [--blocs=500,2000]     à la fin : même endroit avec autant de blocs posés autour
 ##     [--betes=0]            sans les bêtes (leur nombre varie d'un tour à l'autre)
 ##     [--marge=2]            hausse (%) d'un tour au suivant à partir de laquelle on le dit
@@ -21,7 +25,8 @@ extends SceneTree
 ## (médiane par image, en µs), qu'il appelle lui-même pour les chronométrer.
 ## Le premier passage quelque part trouve un pays à peine bâti : ce qui compte est
 ## ce qui monte à chaque tour. Écrit DOSSIER/derive.json, imprime les tableaux ;
-## code de sortie 1 si un compte est monté à chacun des deux derniers tours.
+## code de sortie 1 si un compte est monté à chacun des deux derniers tours, ou si
+## le sol se touche plus loin qu'il ne doit (CORPS_AU_PLUS).
 
 const NOM := "__derive"
 const GRAINE := 183137
@@ -37,6 +42,10 @@ const IMAGES_DESSIN := 5
 ## Vol entre deux lieux : au-dessus du sol (blocs), et patience par trajet (s).
 const VOL_HAUT := 12.0
 const VOL_PATIENCE := 60.0
+## Carrés de sol à collision, au plus, où que l'on aille : ceux que ReliefView pose
+## autour du joueur et leur rangée de marge. Au-delà, il en oublie derrière lui.
+const CORPS_AU_PLUS := (2 * WS.RELIEF_COLLISION_RADIUS + 3) * (2 * WS.RELIEF_COLLISION_RADIUS + 3)
+const NEUF_LOIN := 430 # --neuf : blocs du départ au lieu « loin »
 const COURT_PAS := 100 # --court : assez loin pour que le pays montré change de moitié
 const ATTENTE_MS := 4000 # rien n'avance plus depuis ce temps-là
 ## Variables dont la taille ne dit rien : calculs jetés, tampons d'un seul carré.
@@ -51,6 +60,7 @@ var marge := 2.0
 var large := LARGE
 var budget := INF
 var detail := false
+var neuf := false
 var seuls := PackedStringArray()
 var heures := HEURES.duplicate()
 var game: Node
@@ -100,6 +110,8 @@ func _initialize() -> void:
 					heures.erase(h)
 		elif a.begins_with("--budget="):
 			budget = float(a.trim_prefix("--budget="))
+		elif a == "--neuf":
+			neuf = true
 		elif a == "--detail":
 			detail = true
 	_run.call_deferred()
@@ -141,11 +153,14 @@ func _run() -> void:
 	for tour in range(1, tours + 1):
 		var debut_tour := Time.get_ticks_msec()
 		for l: String in lieux:
-			await _aller(lieux[l], tour, l)
+			var c: Vector2i = lieux[l]
+			if neuf and l == "loin":
+				c = _pays_neuf(lieux["arrivee"], tour)
+			await _aller(c, tour, l)
 			if l == "halte":
-				await _chantier(lieux[l])
+				await _chantier(c)
 			for h: String in heures:
-				await _relever(l, lieux[l], h, tour)
+				await _relever(l, c, h, tour)
 		var fin := Time.get_ticks_msec()
 		print("TOUR %d en %.0f s" % [tour, (fin - debut_tour) / 1000.0])
 		_ecrire()
@@ -156,7 +171,7 @@ func _run() -> void:
 		await _relever("halte+%d" % n, lieux["halte"], "jour", tours)
 	var hausses := _comparer()
 	_ecrire()
-	print("DERIVE finie en %.0f s ; %d compte(s) en hausse à chacun des derniers tours ; %s" % [
+	print("DERIVE finie en %.0f s ; %d compte(s) en hausse à chacun des derniers tours, ou de trop ; %s" % [
 		(Time.get_ticks_msec() - t0) / 1000.0, hausses, out.path_join("derive.json")])
 	process_frame.disconnect(_image)
 	physics_frame.disconnect(_physique)
@@ -214,6 +229,12 @@ func _choisir_lieux() -> Dictionary:
 		liste[suivant] = ici
 		trouves.erase(suivant)
 	return liste
+
+
+## À chaque tour une autre direction, sans sortir du monde.
+static func _pays_neuf(depart: Vector2i, tour: int) -> Vector2i:
+	var vers: Vector2i = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)][(tour - 1) % 4]
+	return (depart + vers * NEUF_LOIN).clamp(Vector2i.ONE * PAS, Vector2i.ONE * (WS.WORLD_SIZE - PAS))
 
 
 ## Terrain à peu près plat, hors des zones protégées, à 30 blocs ou plus du départ.
@@ -473,6 +494,8 @@ func _relever(lieu: String, c: Vector2i, heure: String, tour: int) -> void:
 	r["cpu"] = -1.0 if court else await _au_repos()
 	var comptes := _compter()
 	comptes["moteur.carres_calcules"] = world.relief.built if world.relief != null else 0
+	comptes["relief.sol_touche"] = world.relief._chunks.values().filter(func(k: Dictionary) -> bool: return k["body"] != null).size() \
+		if world.relief != null else 0
 	r["dessin"] = await _dessiner() if DisplayServer.get_name() != "headless" else {}
 	r["rendu_ms"] = _rendu_ms
 	for k: String in r["dessin"]:
@@ -785,9 +808,13 @@ func _comparer() -> int:
 			par_lieu[k] = []
 		par_lieu[k].append(r)
 	var hausses := {}
+	var sol: int = releves.map(func(r: Dictionary) -> int: return r["comptes"]["relief.sol_touche"]).max()
+	if sol > CORPS_AU_PLUS:
+		print("  TROP de sol à collision : %d carrés, %d au plus" % [sol, CORPS_AU_PLUS])
+		hausses["relief.sol_touche"] = true
 	for k: String in par_lieu:
 		var l: Array = par_lieu[k]
-		if l.size() < 2:
+		if l.size() < 2 or (neuf and k.begins_with("loin")): # jamais le même endroit : rien à comparer
 			continue
 		print("COMPARE %s : µs/image %s ; µs/pas %s" % [k,
 			" → ".join(l.map(func(r: Dictionary) -> String: return "%.0f" % r["us_image"])),

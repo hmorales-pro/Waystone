@@ -197,7 +197,9 @@ var _welcome := {}
 var _welcome_choices: Array[Dictionary] = []
 ## Proposition pure de chaque cellule déjà regardée (Vector2i -> troupeau, {}
 ## sans troupeau), et celle retenue à la place quand le monde l'a refusée,
-## tant qu'un joueur reste près de la cellule.
+## tant qu'un joueur reste près de la cellule. Les propositions restent gardées :
+## une par cellule du monde au plus (HerdSites.cells_per_side() au carré, un
+## millier de petits dictionnaires une fois tout le pays parcouru).
 var _proposals := {}
 var _replaced := {}
 var _cell_queue: Array[Vector2i] = []
