@@ -330,6 +330,7 @@ func _run() -> void:
 	_test("allure peinte : le relief éloigné s'allège sans s'ouvrir", _test_peint_allegeable)
 	_test("allure peinte : heures croissantes et complètes, feux allumés du soir au matin", _test_peint_hours)
 	_test("allure peinte : toit moussu sans fente d'un bloc à l'autre, rien sans l'allure", _test_peint_moss_roof)
+	_test("allure : l'établi, le totem et le tronc posés comme leur icône", _test_peint_carved_blocks)
 	_test("allure peinte : aucun arbre ne flotte en pleine paroi, ravines des terres lointaines", _test_peint_cliffs)
 	_test("allure peinte : herbe et modifications du sol, halte propre à chaque monde", _test_peint_decor)
 	_test("allure peinte : porte rabattue hors des vitres, fond peint, portes et volets gardés au loin", _test_peint_doors)
@@ -9439,7 +9440,7 @@ func _test_base_waystone_guards() -> void:
 	# Près du départ, la zone de la Mère est touchée aussi : le message du départ reste.
 	var mother_rects: Array[Rect2i] = [Rect2i(1008, 998, 5, 5)]
 	bm.set_waystone_guards(mother_rects)
-	check(bm.creation_refusal(alice, Vector3i(1002, 70, 1000)) == "trop près du point de départ du monde",
+	check(bm.creation_refusal(alice, Vector3i(1002, 70, 1000)).begins_with("trop près du départ"),
 		"ordre des refus : le départ d'abord")
 
 
@@ -10871,8 +10872,12 @@ func _test_appearance_choices() -> void:
 	check(coats.size() >= 8, "au hasard : des manteaux variés (%d)" % coats.size())
 	var dull := valid.duplicate()
 	dull["coat"] = "waystone:marine"
-	dull["scarf"] = "waystone:ciel"
+	dull["scarf"] = "waystone:iris"
 	check(not Appearance.scarf_visible(dull) and Appearance.scarf_visible(valid), "écharpe peu visible repérée")
+	for pair: Array in [["ocre", "rouille"], ["marine", "ciel"], ["lin", "rouille"]]:
+		dull["coat"] = "waystone:" + pair[0]
+		dull["scarf"] = "waystone:" + pair[1]
+		check(Appearance.scarf_visible(dull), "%s sur %s : elle se voit, aucun conseil" % [pair[1], pair[0]])
 
 
 ## Émotes (G) : clés texte, refus (inconnue, trop rapprochée, en boucle à la
@@ -11280,7 +11285,7 @@ func _test_fp_arms_tool() -> void:
 			arms._apply_pose(FirstPersonArms.pose(WS.GESTURE_DIG, 0.5, {"tool": 1.0}))
 			seen[arms._tool.mesh] = true
 			var n := arms.triangle_count()
-			check(arms._tool.visible and n - PasseurMesh.mesh_triangles(arms._tool.mesh) <= WS.ARMS_MAX_TRIANGLES,
+			check(arms._tool.visible and n <= WS.ARMS_MAX_TRIANGLES,
 				"%s, carrure %s : %d triangles, outil compris" % [key, build, n])
 	check(seen.size() == 2 and arms._tool.material_override == arms._material, "deux outils, deux maillages partagés, la lumière du bras")
 	var bare := ToolMesh.build("pack:inconnue", Color.RED)
@@ -11456,10 +11461,12 @@ func _test_fp_arms_pose() -> void:
 								behind = true
 								continue
 							for k in range(0, tris.size(), 3):
-								var tri := [tris[k], tris[k + 1], tris[k + 2]]
-								if _triangle_meets_rect(tri, Rect2(Vector2.ZERO, view)):
-									worst_left = minf(worst_left, minf(tris[k].x, minf(tris[k + 1].x, tris[k + 2].x)))
-								on_bar = on_bar or _triangle_meets_rect(tri, bar)
+								# Le calcul entier seulement pour un triangle qui peut changer la réponse.
+								var left := minf(tris[k].x, minf(tris[k + 1].x, tris[k + 2].x))
+								if left < worst_left and _triangle_meets_rect([tris[k], tris[k + 1], tris[k + 2]], Rect2(Vector2.ZERO, view)):
+									worst_left = left
+								if not on_bar and left < bar.end.x and maxf(tris[k].y, maxf(tris[k + 1].y, tris[k + 2].y)) > bar.position.y:
+									on_bar = _triangle_meets_rect([tris[k], tris[k + 1], tris[k + 2]], bar)
 							nearest = minf(nearest, arms.nearest_depth() * WS.FP_ARMS_SCALE)
 							# La manche sort toujours de l'écran (par la droite ou le bas).
 							arms._hand_mesh.visible = false
@@ -12061,8 +12068,6 @@ func _faces_out(meshes: Array) -> bool:
 ## Repère de visée : le bloc qui sera pris, la case où ira ce qu'on tient, et
 ## rien d'autre.
 func _test_target_marker() -> void:
-	var cube := TargetMarker.cube_corners()
-	var up := Vector3i.UP
 	var kinds := func(m: Mesh, surface := 0) -> Dictionary: # sorte -> sommets
 		var a := m.surface_get_arrays(surface)
 		var out := {}
@@ -12074,38 +12079,63 @@ func _test_target_marker() -> void:
 		return out
 	var solid := int(TargetMarker.SOLID)
 	var dotted := int(TargetMarker.DOTTED)
-	var face := int(TargetMarker.FACE)
-	var one := AABB(Vector3.ZERO, Vector3.ONE)
+	var wash := int(TargetMarker.WASH)
 	var near := func(a: AABB, b: AABB) -> bool: return a.position.distance_to(b.position) < 0.02 and a.end.distance_to(b.end) < 0.02
-	var take: Dictionary = kinds.call(TargetMarker.build(cube, true, up, false))
-	check(take.keys() == [solid] and near.call(take[solid], one), "à prendre : ses arêtes pleines, à ses bords")
-	var keep: Dictionary = kinds.call(TargetMarker.build(cube, false, up, false))
-	check(keep.keys() == [dotted] and near.call(keep[dotted], one), "ne se prend pas : en pointillé, aux mêmes bords")
 	for d: Vector3i in ReliefMesh.DIRS:
-		var m: Dictionary = kinds.call(TargetMarker.build(cube, true, d, true))
 		var at := AABB(Vector3(d.max(Vector3i.ZERO)), Vector3.ONE - Vector3(d.abs()))
-		check(m.has(face) and near.call(m[face], at), "à poser vers %s : cette face-là (%s)" % [d, m.get(face)])
-		var through: Dictionary = kinds.call(TargetMarker.build(cube, true, d, false), 1)
-		check(through.keys() == [solid] and near.call(through[solid], at), "au travers des herbes vers %s : les bords de cette face" % d)
+		var line := TargetMarker.face_outline(d)
+		var take: Dictionary = kinds.call(TargetMarker.build(line, true))
+		check(take.keys() == [solid] and near.call(take[solid], at), "à prendre, touché vers %s : le bord de cette face seule, plein (%s)" % [d, take])
+		var keep: Dictionary = kinds.call(TargetMarker.build(line, false))
+		check(keep.keys() == [dotted] and near.call(keep[dotted], at), "ne se prend pas : la même, en pointillé")
+		var place: Dictionary = kinds.call(TargetMarker.build(line, true, TargetMarker.face_wash(d)))
+		check(place.has(wash) and near.call(place[wash], at) and place.has(solid), "à poser vers %s : cette face-là est peinte" % d)
+		var through: Dictionary = kinds.call(TargetMarker.build(line, true, TargetMarker.face_wash(d)), 1)
+		check(through.keys() == [solid] and near.call(through[solid], at), "au travers des herbes vers %s : le trait seul" % d)
+		check(TargetMarker.side_of(Vector3i(3, 4, 5), Vector3i(3, 4, 5) + d, Vector3.DOWN) == d, "la face touchée vient du rayon")
+	check(TargetMarker.side_of(Vector3i.ZERO, Vector3i(1, 1, 0), Vector3(0.2, -0.9, 0.1)) == Vector3i.UP
+		and TargetMarker.side_of(Vector3i.ZERO, null, Vector3(0.9, -0.2, 0.1)) == Vector3i.LEFT, "sans face touchée : celle qui regarde le joueur")
 	# Le ruban de chaque trait se bâtit en espace de vue : sans ce mode, le moteur
 	# le transforme une seconde fois et le repère se dessine à côté du bloc.
 	for sh: Shader in [TargetMarker.SHADER, TargetMarker.HIDDEN_SHADER]:
 		check(sh.code.contains("skip_vertex_transform"), "%s : espace de vue" % sh.resource_path)
-	var beside: Dictionary = kinds.call(TargetMarker.build(cube, true, Vector3i(1, 1, 0), true))
-	check(not beside.has(face) and near.call(beside.get(dotted, AABB()), AABB(Vector3(1, 1, 0), Vector3.ONE)),
-		"case qui ne touche pas une face : la case elle-même, en pointillé")
 	# Refait seulement quand ce qu'il montre change.
 	var marker := TargetMarker.new()
 	root.add_child(marker)
-	marker.show_target(Vector3i(3, 4, 5), cube, true, Vector3i(3, 5, 5), true)
+	var pos := Vector3i(3, 4, 5)
+	marker.show_target(pos, Vector3i.UP, true, pos + Vector3i.UP)
 	var was := marker.mesh
-	marker.show_target(Vector3i(3, 4, 5), TargetMarker.cube_corners(), true, Vector3i(3, 5, 5), true)
-	check(marker.visible and marker.mesh == was and marker.global_position == Vector3(3, 4, 5), "même visée : rien n'est refait")
-	marker.show_target(Vector3i(3, 4, 5), cube, true, Vector3i(3, 5, 5), false)
-	check(marker.mesh != was, "plus rien à poser : la face s'éteint")
-	marker.show_target(Vector3i(3, 4, 5), cube, true, null, false)
-	check(marker.visible and (kinds.call(marker.mesh) as Dictionary).keys() == [solid] and marker.mesh.get_surface_count() == 1,
-		"bloc visé sans case libre contre lui : ses arêtes, rien de plus")
+	marker.show_target(pos, Vector3i.UP, true, pos + Vector3i.UP)
+	check(marker.visible and marker.mesh == was and marker.global_position == Vector3(pos), "même visée : rien n'est refait")
+	marker.show_target(pos, Vector3i.UP, true, null)
+	check(marker.mesh != was and (kinds.call(marker.mesh) as Dictionary).keys() == [solid], "plus rien à poser : le lavis s'en va")
+	marker.show_target(pos, Vector3i.UP, true, pos + Vector3i(1, 1, 0))
+	var beside: Dictionary = kinds.call(marker.mesh)
+	check(not beside.has(wash) and near.call(beside.get(dotted, AABB()), AABB(Vector3(1, 1, 0), Vector3(1, 0, 1))),
+		"case qui ne touche pas cette face : son sol, en pointillé (%s)" % beside)
+	# Sur le sol montré : au ras de ce qu'on voit, dans la pente comme à plat, jamais
+	# un cube autour.
+	ReliefMesh.prepare()
+	var ground := ReliefMesh.new()
+	ground.build(WorldShape.new(TEST_SEED), ChunkEdits.new(), Vector2i(2, 1))
+	var off := 0
+	var seen := 0
+	for x in range(0, 16, 5):
+		for z in range(0, 16, 5):
+			var c := Vector3i(ground.x0 + x, ground.hauteur(x, z) - 1, ground.z0 + z)
+			marker.show_target(c, Vector3i.UP, true, c + Vector3i.UP, ground)
+			var pieces := ground.morceaux(c - Vector3i(ground.x0, 0, ground.z0))
+			if pieces.is_empty():
+				continue
+			seen += 1
+			var drawn: Dictionary = kinds.call(marker.mesh)
+			var on := AABB((pieces[0][0] as PackedVector3Array)[0], Vector3.ZERO)
+			for piece: Array in pieces:
+				for p: Vector3 in piece[0]:
+					on = on.expand(p)
+			on.position += Vector3(ground.x0, 0.0, ground.z0) - Vector3(c)
+			off += int(not drawn.has(wash) or not on.grow(0.02).encloses(drawn[solid]) or not on.grow(0.02).encloses(drawn[wash]))
+	check(seen > 8 and off == 0, "sur le sol montré : au ras de ce qu'il montre du bloc (%d cases, %d à côté)" % [seen, off])
 	marker.free()
 
 
@@ -18132,7 +18162,7 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(balade.disabled and voyage.disabled and voyage.button_pressed and not balade.button_pressed,
 		"monde existant : choix désactivé, ses règles cochées")
-	check(status.text == "Le monde « %s » existe : il sera repris (règles : Voyage, sans vol libre · forces et appétit)." % TEST_WORLD,
+	check(status.text == "« %s » t'attend là où tu l'as laissé. Voyage : sans vol libre · forces et appétit." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
 	# Jalon 10 (question 11) : un monde Voyage d'avant les forces du Passeur
@@ -18856,7 +18886,7 @@ func _test_solo_passeur_emotes() -> void:
 	root.add_child(panel)
 	var dull := mine.duplicate()
 	dull["coat"] = "waystone:marine"
-	dull["scarf"] = "waystone:ciel"
+	dull["scarf"] = "waystone:iris"
 	panel.open(dull, nick)
 	await _frames(2)
 	check(panel.visible and panel.preview_passeur() != null and panel.preview_passeur().appearance == dull,
@@ -19665,7 +19695,7 @@ func _test_solo_unknown_block() -> void:
 	check(refusal.begins_with("bloc inconnu") and "%d" % UNKNOWN_TEST_ID in refusal and "version" in refusal,
 		"casser : refusé, avec son origine probable (%s)" % refusal)
 	await _frames(2)
-	check(_count_notifications("bloc inconnu") >= 1, "le joueur voit pourquoi")
+	check(_count_notifications("Bloc inconnu") >= 1, "le joueur voit pourquoi")
 	var sp: ServerPlayer = server.get_player(me)
 	sp.inventory.add(Blocks.STONE, 1)
 	check(not server.handle_place(me, pos, Blocks.STONE).is_empty(), "poser dessus : refusé")
@@ -19710,7 +19740,7 @@ func _test_solo_unbreakable_block() -> void:
 	var refusal := server.handle_break(me, pos)
 	check(refusal == "ne se casse pas (Pierre de chemin)", "casser : refusé, message tiré du nom du bloc (%s)" % refusal)
 	await _frames(2)
-	check(_count_notifications("Refusé : ne se casse pas (Pierre de chemin)") >= 1, "le joueur voit pourquoi")
+	check(_count_notifications("Pierre de chemin : ça ne se casse pas.") >= 1, "le joueur voit pourquoi")
 	check(sp.inventory.to_network() == before and world.get_block(pos) == Blocks.WAYSTONE_DORMANT,
 		"inventaire et bloc inchangés")
 	sp.inventory.add(Blocks.STONE, 1)
@@ -19726,7 +19756,7 @@ func _test_solo_unbreakable_block() -> void:
 		refusal = server.handle_break(me, pos)
 		check(refusal == why and world.get_block(pos) == id, "bloc réservé %d : refusé, gardé, raison donnée (%s)" % [id, refusal])
 		await _frames(2)
-		check(_count_notifications("Refusé : " + why) == 1, "bloc réservé %d : le joueur voit pourquoi" % id)
+		check(_count_notifications(GameServer.refusal_text(why)) == 1, "bloc réservé %d : le joueur voit pourquoi" % id)
 		check(server.handle_place(me, pos + Vector3i.UP, id) == "bloc non posable", "bloc réservé %d : ne se pose pas" % id)
 	world.apply_block_change(pos, Blocks.WAYSTONE_DORMANT)
 	# Côté client : pas de prédiction, une explication par clic.
@@ -19776,7 +19806,7 @@ func _test_solo_waystones() -> void:
 	var before := sp.inventory.to_network()
 	check(server.handle_break(me, m.heart()) == "ne se casse pas (Pierre-Mère)", "le cœur de la Mère ne se casse pas")
 	await _frames(2)
-	check(_count_notifications("Refusé : ne se casse pas (Pierre-Mère)") >= 1, "le joueur voit pourquoi (Mère)")
+	check(_count_notifications("Pierre-Mère : ça ne se casse pas.") >= 1, "le joueur voit pourquoi (Mère)")
 	# Le sol sous le bord de la zone protégée (hors du socle).
 	var gx := m.pos.x + WS.MOTHER_GUARD_HALF
 	var gz := m.pos.z
@@ -19786,7 +19816,7 @@ func _test_solo_waystones() -> void:
 	var above := ground + Vector3i.UP
 	check(server.handle_place(me, above, Blocks.STONE) == WaystoneKeeper.GUARD_REFUSAL, "poser dans la zone protégée : refusé")
 	await _frames(2)
-	check(_count_notifications("Refusé : " + WaystoneKeeper.GUARD_REFUSAL) >= 2, "le joueur voit pourquoi (zone protégée)")
+	check(_count_notifications(GameServer.refusal_text(WaystoneKeeper.GUARD_REFUSAL)) >= 2, "le joueur voit pourquoi (zone protégée)")
 	check(world.get_block(ground) == ground_block and Blocks.is_replaceable(world.get_block(above))
 		and sp.inventory.to_network() == before, "blocs et inventaire inchangés")
 	# Côté client : le clic part au serveur pour l'explication, sans prédiction.
@@ -19820,7 +19850,7 @@ func _test_solo_waystones() -> void:
 	server.bases.bases[base.id] = base
 	check(server.bases.base_at(gx, gz) == base and server.bases.base_at(ox, gz) == base, "base autour de la Mère (ancienne version)")
 	check(server.handle_break(me, ground) == WaystoneKeeper.GUARD_REFUSAL
-		and server.handle_place(me, outside, Blocks.STONE).begins_with("zone de la base"),
+		and server.handle_place(me, outside, Blocks.STONE).begins_with("tu es chez"),
 		"base d'un autre : zone de la pierre d'abord, puis la base")
 	base.owner_key = sp.key
 	check(server.handle_break(me, ground) == WaystoneKeeper.GUARD_REFUSAL
@@ -19835,7 +19865,7 @@ func _test_solo_waystones() -> void:
 
 
 ## Jalon 9, étape 4 : rallumer une pierre en partie (trouvée à 20 blocs,
-## refus sans « Refusé : », offrande tout ou rien, fragment, témoins à 32
+## refus dits doucement, offrande tout ou rien, fragment, témoins à 32
 ## blocs, voisine révélée, sauvegardes, aide et cartes de texte).
 func _test_solo_waystone_offer() -> void:
 	var player: Player = _game.local_player
@@ -19911,7 +19941,7 @@ func _test_solo_waystone_offer() -> void:
 	check(hint == "Cette pierre attend %s." % Waystones.need_text(id, s.amount, s.amount - 2) and "tu en as %d" % (s.amount - 2) in hint,
 		"aide : « %s »" % hint)
 
-	# Refus : rien de retiré, un message clair sans « Refusé : ».
+	# Refus : rien de retiré, un message clair.
 	hud.clear_notifications()
 	var before := sp.inventory.to_network()
 	var refusals := {}
@@ -19937,7 +19967,7 @@ func _test_solo_waystone_offer() -> void:
 	for expected: String in refusals:
 		check(refusals[expected] == expected and _count_notifications(expected) >= 1, "refus : « %s »" % refusals[expected])
 	check(not_a_stone == WaystoneKeeper.OFFER_NOT_A_STONE and _count_notifications(not_a_stone) == 0, "pas une pierre : aucun message")
-	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+	check(_count_refusals() == 0, "jamais un refus de bloc devant une pierre")
 	sp.inventory.remove(id, 2)
 	check(sp.inventory.to_network() == before and not s.lit and world.get_block(top) == Blocks.WAYSTONE_DORMANT,
 		"refusée : inventaire et pierre inchangés")
@@ -20300,7 +20330,7 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 	await _frames(3)
 	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
 		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
-	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+	check(_count_refusals() == 0, "jamais un refus de bloc devant une pierre")
 
 
 ## Le menu pause cache la carte de texte, qui reprend ensuite ; ce qui doit être dit
@@ -20792,7 +20822,7 @@ func _test_base_rules() -> void:
 	check(bm.creation_refusal(alice, Vector3i(-5, 70, 5)) == "hors du monde", "pas hors du monde")
 	var guarded := BaseManager.new()
 	guarded.set_spawn(Vector3(t) + Vector3(0.5, 0, 0.5))
-	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du point de départ du monde"
+	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du départ : une base se fonde 1 pas plus loin"
 		and guarded.creation_refusal(alice, t + Vector3i(d_spawn + 1, 0, 0)) == "",
 		"pas de base autour du point de départ du monde")
 	check(bm.set_guest(alice, a1.id, "z".repeat(1_000_000), true) == "pseudo invalide", "pseudo démesuré refusé")
@@ -20804,7 +20834,7 @@ func _test_base_rules() -> void:
 	# Droits : seuls le propriétaire et ses invités construisent dans la zone.
 	var inside := t + Vector3i(5, -3, -5)
 	check(bm.build_refusal(alice.key, inside) == "", "le propriétaire construit chez lui")
-	check(bm.build_refusal(bob.key, inside) == "zone de la base « Base de Alice » (Alice)", "un autre non")
+	check(bm.build_refusal(bob.key, inside) == "tu es chez Alice : il faut y être invité pour prendre ou poser", "un autre non")
 	check(bm.build_refusal(bob.key, Vector3i(500, 70, 500)) == "", "hors des zones : libre")
 	check(bm.set_guest(bob, a1.id, "Bob", true) == "seul le propriétaire choisit les invités", "Bob ne s'invite pas")
 	check(bm.set_guest(alice, a1.id, "bob", true) == "", "Alice invite Bob")
@@ -20890,8 +20920,15 @@ func _test_map_image() -> void:
 			if (col.y == Biomes.FOREST or col.y == Biomes.PLAINS) and col.z == Blocks.GRASS and not px.has(col.y) \
 					and shape.surface_height((x - 1) * WS.MAP_SCALE, z * WS.MAP_SCALE) == col.x:
 				px[col.y] = img.get_pixel(x, z)
-	check(px.size() == 2 and px[Biomes.FOREST].is_equal_approx(Color(forest.to_html(false)))
-		and px[Biomes.PLAINS].is_equal_approx(Color(plains.to_html(false))), "carte : pixels teintés par biome")
+	check(px.size() == 2 and px[Biomes.FOREST].to_html(false) == forest.to_html(false)
+		and px[Biomes.PLAINS].to_html(false) == plains.to_html(false), "carte : pixels teintés par biome")
+	# L'alpha dit la hauteur au shader (map_wash) : 0,5 et plus pour la terre.
+	var shores := 0
+	for z in range(0, n, 3):
+		for x in range(0, n, 3):
+			var above := shape.surface_height(x * WS.MAP_SCALE, z * WS.MAP_SCALE) >= WS.SEA_LEVEL
+			shores += int(above != (img.get_pixel(x, z).a >= 0.5))
+	check(shores == 0, "carte : la terre et la mer se distinguent par l'alpha (%d erreurs)" % shores)
 	var legend := MapView.legend_entries()
 	check(legend.size() == 5, "carte : légende de 5 biomes")
 	check(legend[0]["text"] == "Forêt — bois" and legend[2]["text"] == "Marais — mousse luisante", "carte : textes de légende")
@@ -20904,6 +20941,8 @@ func _test_map_image() -> void:
 	var box := view.legend_rect(font, r, legend)
 	check(not box.intersects(r) and box.end.x <= view.size.x and box.end.y <= r.end.y + 0.01,
 		"carte : légende dans la marge, hors de l'image")
+	check(box.position.y > r.position.y + 60.0 and view.legend_rect(font, r, MapView.legend_entries(true)).end.y <= r.end.y,
+		"carte : légende sous le titre, pierres comprises")
 	view.size = Vector2(720, 720)
 	r = view.map_rect()
 	box = view.legend_rect(font, r, legend)
@@ -21324,7 +21363,7 @@ func _test_solo_bases() -> void:
 	await _frames(20)
 	var cz := floori(s.z)
 	var near_spawn := _ground_cell(Vector2i(floori(s.x) + 2, cz))
-	check(server.handle_place(me, near_spawn, Blocks.TOTEM) == "trop près du point de départ du monde",
+	check(server.handle_place(me, near_spawn, Blocks.TOTEM).begins_with("trop près du départ"),
 		"pas de base autour du point de départ du monde")
 	check(server.bases.bases.is_empty(), "(aucune base créée)")
 	# Première terre assez loin du point de départ (et dont la zone ne touche
@@ -21353,16 +21392,21 @@ func _test_solo_bases() -> void:
 	check(sp.inventory.get_count(Blocks.STONE) == stone_before and sp.inventory.get_count(Blocks.TOTEM) == 0,
 		"le totem ne coûte rien")
 	check(_game.bases_root.get_child_count() == 1, "étiquette au-dessus du totem")
-	check(_has_notification("fondée"), "message de fondation")
 	await _frames(2)
-	check(_has_notification("Tu entres dans"), "entrée dans la zone annoncée")
+	check(_has_notification("Te voilà chez toi") and not _has_notification("Te revoilà"), "fonder une base : dit une fois")
+	_teleport(player, by_totem + Vector3(2 * WS.BASE_ZONE_HALF, 0.0, 0.0))
+	await _frames(3)
+	check(_has_notification("Tu quittes « Base de %s »" % nick), "sortie de la zone annoncée")
+	_teleport(player, by_totem)
+	await _frames(3)
+	check(_has_notification("Te revoilà à « Base de %s »" % nick), "entrée dans la zone annoncée")
 	var second := server.handle_place(me, _ground_cell(Vector2i(totem.x + 3, totem.z + 3)), Blocks.TOTEM)
 	check(second.begins_with("trop près"), "pas de deuxième totem dans la zone (%s)" % second)
 
 	# Viser le totem : aide et panneau.
 	player.interaction.target = totem
 	check(int(player.targeted_base().get("id", 0)) == base.id, "totem visé reconnu")
-	check(_game.hud.hint_text().begins_with("E : gérer la base"), "aide : gérer la base")
+	check(_game.hud.hint_text().begins_with("E : t'occuper de"), "aide : gérer la base")
 	check(server.handle_base_rename(me, base.id, "Le Port") == "", "renommer")
 	(sp.journal.entries[Journal.SAVOIR_FAIRE] as Dictionary).erase(Journal.WELCOME_GUEST)
 	check(server.handle_base_guest(me, base.id, "", true) != ""
@@ -21378,7 +21422,7 @@ func _test_solo_bases() -> void:
 	var texts: PackedStringArray = _game.hud.base_panel.get_texts()
 	check(_game.hud.base_panel.visible and "Le Port" in texts and "  Léa" in texts and "Inviter" in texts
 		and "Renommer" in texts, "panneau de base : nom, invités, actions (%s)" % ", ".join(texts))
-	check(texts.has("C'est ton point de réapparition (H pour y revenir)."), "panneau : point de réapparition")
+	check(texts.has(KeyLabels.fill(BasePanel.HOME_TEXT)), "panneau : point de réapparition")
 	server.handle_base_guest(me, base.id, "Léa", false)
 	await _frames(2)
 	check(not "  Léa" in _game.hud.base_panel.get_texts(), "le panneau suit les changements")
@@ -21401,14 +21445,14 @@ func _test_solo_bases() -> void:
 	while _game.world.get_block(bob_cell) != Blocks.AIR:
 		bob_cell += Vector3i.UP
 	sp.inventory.add(Blocks.STONE, 5)
-	check(server.handle_place(me, bob_cell, Blocks.STONE).begins_with("zone de la base"), "poser chez Bob : refusé")
-	check(server.handle_break(me, bob_cell + Vector3i.DOWN).begins_with("zone de la base"), "casser chez Bob : refusé")
+	check(server.handle_place(me, bob_cell, Blocks.STONE).begins_with("tu es chez Bob"), "poser chez Bob : refusé")
+	check(server.handle_break(me, bob_cell + Vector3i.DOWN).begins_with("tu es chez Bob"), "casser chez Bob : refusé")
 	check(server.handle_break(me, bob_totem) == "seul Bob peut retirer ce totem", "son totem non plus")
 	check(server.handle_set_home(me, bob_base.id) == "tu n'es pas invité dans cette base", "pas de réapparition chez Bob")
 	await _frames(2)
-	check(_has_notification("Refusé : zone de la base"), "le refus est expliqué")
+	check(_has_notification("Tu es chez Bob"), "le refus est expliqué")
 	player.interaction.target = bob_totem
-	check(_game.hud.hint_text() == "E : base « Base de Bob » de Bob", "aide sur le totem d'un autre")
+	check(_game.hud.hint_text() == "E : voir la base de Bob", "aide sur le totem d'un autre")
 	check(server.bases.set_guest(bob, bob_base.id, nick, true) == "", "Bob m'invite")
 	server._broadcast_base(bob_base)
 	await _frames(2)
@@ -21783,9 +21827,10 @@ func _test_ui_style() -> void:
 	# derrière le cerne d'un texte crème.
 	var t := UiStyle.theme()
 	for behind: Color in [Color("b8d1eb"), Color("6f9a3f"), Color("ffffff"), Color("0a0f1c")]:
-		for on: StringName in [UiStyle.SLIP, UiStyle.SLOT, UiStyle.SLOT_CHOSEN]:
-			var seen := UiStyle.over((t.get_stylebox("panel", on) as StyleBoxFlat).bg_color, behind)
-			check(UiStyle.contrast(UiStyle.INK, seen) >= need, "%s devant %s : %.1f" % [on, behind.to_html(false), UiStyle.contrast(UiStyle.INK, seen)])
+		for on: Color in [(t.get_stylebox("panel", UiStyle.SLIP) as StyleBoxFlat).bg_color, Color(UiStyle.PAPER, HotbarStrip.STROKE_FORCE)]:
+			for ink: Color in [UiStyle.INK, UiStyle.INK_SOFT]:
+				var ratio := UiStyle.contrast(ink, UiStyle.over(on, behind))
+				check(ratio >= need, "message et barre devant %s : %.1f" % [behind.to_html(false), ratio])
 		for kind: StringName in [UiStyle.WORLD_LABEL, UiStyle.WORLD_TITLE, UiStyle.WORLD_SMALL]:
 			var edge := UiStyle.over(t.get_color("font_outline_color", kind), behind)
 			check(UiStyle.contrast(t.get_color("font_color", kind), edge) >= need and t.get_constant("outline_size", kind) >= 4,
@@ -21805,12 +21850,13 @@ func _test_ui_style() -> void:
 		check(focus.border_width_left >= 2 and not focus.draw_center and UiStyle.contrast(focus.border_color, UiStyle.PAPER) >= 3.0,
 			"%s : contour du clavier visible" % kind)
 	var width := func(kind: StringName) -> int: return (t.get_stylebox("panel", kind) as StyleBoxFlat).border_width_left
-	check(width.call(UiStyle.CARD_CHOSEN) > width.call(UiStyle.CARD) and width.call(UiStyle.SLOT_CHOSEN) > width.call(UiStyle.SLOT)
-		and (t.get_stylebox("panel", UiStyle.SLOT_CHOSEN) as StyleBoxFlat).expand_margin_top > 0.0, "carte et case choisies : contour épais, case plus grande")
+	check(width.call(UiStyle.CARD_CHOSEN) > width.call(UiStyle.CARD) and HotbarStrip.ICON_CHOSEN > HotbarStrip.ICON * 1.2,
+		"carte choisie : contour épais ; bloc tenu : plus grand")
 	check(t.get_stylebox("pressed", UiStyle.CHOICE_BUTTON).border_width_left > t.get_stylebox("normal", UiStyle.CHOICE_BUTTON).border_width_left
 		and t.get_stylebox("pressed", "Button").border_width_bottom < t.get_stylebox("normal", "Button").border_width_bottom, "choix pris : contour épais ; bouton appuyé : enfoncé")
 	_test_ui_fonts()
 	_test_ui_sources()
+	_test_ui_drawings()
 	# Avant le jeu : l'écran du contrôle et la fenêtre qui s'ouvre, sans UiStyle.
 	var check_colors: Dictionary = (load("res://core/startup_check.gd") as GDScript).get_script_constant_map()
 	check(check_colors["BACKGROUND"] == UiStyle.PAPER and check_colors["INK"] == UiStyle.INK and check_colors["BUTTON"] == UiStyle.PAPER_SHADE
@@ -21847,10 +21893,27 @@ func _test_ui_fonts() -> void:
 
 ## Aucune couleur ni boîte écrite à la main dans un écran : elles sont toutes
 ## dans UiStyle (ici, les noms des écrans ; les repères de la carte sont au monde).
+## Les petits dessins : un paysage pour chaque contrée du jeu, le même à chaque
+## fois, et l'étiquette d'une base, qui dit une seule fois à qui elle est, ne grossit
+## pas quand on s'approche et s'efface chez elle.
+func _test_ui_drawings() -> void:
+	var regions: Dictionary = CarnetContent.data()[Journal.CONTREES]
+	var bare := regions.keys().filter(func(k: String) -> bool: return k.begins_with("waystone:") and not RegionSketch.has(k))
+	check(regions.size() >= 8 and bare.is_empty(), "un paysage pour chaque contrée (sans : %s)" % [bare])
+	check(not RegionSketch.has("pack:brume"), "contrée d'un pack : sa tache de couleur")
+	var game_scene: GDScript = load("res://scenes/game.gd")
+	check(game_scene.base_sign("Base de Lou", "Lou") == "Base de Lou" and game_scene.base_sign("Le Phare", "Lou") == "Le Phare\nchez Lou"
+		and game_scene.base_sign("Le Phare", "") == "Le Phare", "à qui est une base se dit une seule fois")
+	var near: Array = game_scene.base_sign_look(WS.BASE_LABEL_FADE.y)
+	var far: Array = game_scene.base_sign_look(WS.BASE_LABEL_NEAR * 2.0)
+	check(far == [WS.BASE_LABEL_PIXEL_SIZE, 1.0] and near[1] == 1.0 and near[0] / WS.BASE_LABEL_FADE.y <= far[0] / WS.BASE_LABEL_NEAR + 0.00001
+		and game_scene.base_sign_look(WS.BASE_LABEL_FADE.x)[1] == 0.0, "de près, le nom ne remplit pas l'écran, puis s'efface")
+
+
 func _test_ui_sources() -> void:
 	var by_hand := RegEx.create_from_string("Color\\(\"|Color\\([0-9.]|Color\\.(WHITE|BLACK)|StyleBoxFlat\\.new|ThemeDB")
-	for file in ["hud", "bag_panel", "keys_panel", "base_panel", "aim_help", "input_glyph", "body_gauges", "journal_panel", "emote_wheel",
-			"arrival_veil", "day_icon", "piste_line", "ui_stroke"]:
+	for file in ["hud", "appearance_panel", "target_marker", "bag_panel", "keys_panel", "base_panel", "aim_help", "input_glyph", "body_gauges", "journal_panel", "emote_wheel",
+			"arrival_veil", "day_icon", "piste_line", "ui_stroke", "ui_paper", "hotbar_strip", "journal_mark"]:
 		var path := "res://client/%s.gd" % file
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
@@ -21907,19 +21970,71 @@ func _test_menu_pages() -> void:
 	_set_world_field(names[1], "rules", {"preset": WS.RULES_VOYAGE})
 	_set_world_field(names[1], "body_offered", null)
 	menu.open_world(names[1])
-	check(home.visible and (menu.get_node("%BodyChoice") as Control).visible and solo.text.contains(names[1]), "le choix des forces d'abord")
+	var body: Control = menu.get_node("%BodyChoice")
+	check(home.visible and body.is_visible_in_tree() and solo.text.contains(names[1])
+		and root.gui_get_focus_owner() == menu.get_node("%KeepBody"), "le choix des forces d'abord, et le clavier dessus : Entrée ne l'enjambe pas")
 	(menu.get_node("%TogetherButton") as Button).pressed.emit()
 	await process_frame
 	check(together.visible and not home.visible and (menu.get_node("%Address") as LineEdit).is_visible_in_tree()
 		and (menu.get_node("%HostButton") as Button).text == "Héberger « %s »" % names[1], "à plusieurs : héberger, rejoindre")
-	# Un pseudo refusé se corrige sur la première page.
+	check(body.is_visible_in_tree() and body.global_position.y < (menu.get_node("%HostButton") as Control).global_position.y
+		and root.gui_get_focus_owner() == menu.get_node("%KeepBody"), "héberger ce monde montre aussi le choix des forces, avant son bouton")
+	# Héberger un autre monde que le dernier joué, sans repasser par l'accueil.
+	(menu.get_node("%HostWorldsButton") as Button).pressed.emit()
+	await process_frame
+	check(others.visible and list.get_child_count() == worlds.size(), "un autre monde à héberger : la même liste")
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	check(together.visible and (menu.get_node("%HostButton") as Button).text == "Héberger « %s »" % names[1], "Échap revient à plusieurs, le monde n'a pas changé")
+	(menu.get_node("%HostWorldsButton") as Button).pressed.emit()
+	menu.open_world(names[2])
+	check(together.visible and (menu.get_node("%HostButton") as Button).text == "Héberger « %s »" % names[2] and not body.visible,
+		"le monde pris s'héberge, il ne s'ouvre pas tout seul")
+	(menu.get_node("%HostWorldsButton") as Button).pressed.emit()
+	(menu.get_node("%WorldName") as LineEdit).text = "Test menu neuf"
+	(menu.get_node("%ChooseButton") as Button).pressed.emit()
+	check(together.visible and (menu.get_node("%RulesBox") as Control).is_visible_in_tree()
+		and (menu.get_node("%HostButton") as Button).text.contains("Test menu neuf"), "un monde neuf à héberger : ses règles se choisissent là")
+	# Dans une fenêtre ordinaire, un monde neuf s'héberge sans défiler ; dans une petite,
+	# la feuille tient, le reste défile.
+	var wide := root.size
+	root.size = Vector2i(1280, 720)
+	await _frames(3)
+	var sheet: ScrollContainer = menu.get_node("%Sheet")
+	check(not sheet.get_v_scroll_bar().visible and (menu.get_node("%HostLabel") as Label).text.contains("règles"),
+		"à plusieurs, monde neuf : tout se voit d'un coup (%s sur %s)" % [(menu.get_node("%Pages") as Control).size.y, sheet.size.y])
+	for small: Vector2i in [Vector2i(1152, 648), Vector2i(1024, 576), Vector2i(960, 540)]:
+		root.size = small
+		await _frames(3)
+		var paper := (menu.get_node("%Card") as Control).get_global_rect()
+		check(paper.position.y >= 0.0 and paper.end.y <= menu.size.y, "menu dans %s : la feuille tient (%s sur %s)" % [small, paper, menu.size])
+	root.size = wide
+	# Un panneau ouvert garde le clavier, et le rend là où il l'a pris.
+	menu.show_page(home)
+	var passeur: Button = menu.get_node("%PasseurButton")
+	passeur.grab_focus()
+	menu.open_appearance()
+	var owner := root.gui_get_focus_owner()
+	check(owner != null and menu.appearance_panel.is_ancestor_of(owner), "« Mon Passeur » au clavier : on est sur un choix (%s)" % owner)
+	var coat: Dictionary = menu.appearance_panel._choice_buttons["coat"]
+	check(coat.values().all(func(b: Button) -> bool: return b.focus_mode == Control.FOCUS_ALL), "chaque couleur s'atteint au clavier")
+	menu.appearance_panel.cancel()
+	check(root.gui_get_focus_owner() == passeur, "fermé : le clavier revient au bouton")
+	menu.show_page(together)
+	# Un pseudo refusé se corrige sur la même page.
 	(menu.get_node("%Nickname") as LineEdit).text = "?"
 	(menu.get_node("%JoinButton") as Button).pressed.emit()
 	var line: Label = menu.get_node("%Status")
-	check(home.visible and line.text.begins_with("Pseudo invalide"), "pseudo refusé : on revient à son champ")
+	check(together.visible and line.text.begins_with("Pseudo invalide") and line.is_visible_in_tree()
+		and (menu.get_node("%Nickname") as LineEdit).is_visible_in_tree() and root.gui_get_focus_owner() == menu.get_node("%Nickname"),
+		"pseudo refusé : son champ est là, sur la page d'où l'on rejoint")
 	check(line.theme_type_variation == UiStyle.NEWS_LABEL, "ce qui n'a pas marché se remarque")
 	(menu.get_node("%WorldName") as LineEdit).text_changed.emit("")
 	check(line.theme_type_variation == UiStyle.NOTE_LABEL, "le reste est discret")
+	var main_script: GDScript = load("res://scenes/main.gd")
+	check(main_script.last_world(PackedStringArray([VeinTrial.WORLD_NAME % 3, "Ailleurs"])) == "Ailleurs"
+		and main_script.last_world(PackedStringArray([VeinTrial.WORLD_NAME % 3])).is_empty() and not VeinTrial.is_trial("Essai du filon perdu"),
+		"un monde d'essai n'est jamais proposé à la place du sien")
 	menu.free()
 	# Connexion perdue : la page d'où on la retente, le message bien visible.
 	var session := root.get_node("Session")
@@ -22176,14 +22291,18 @@ func _check_aim_help_places(player: Player, hud: Hud) -> void:
 	var rig := player.camera_rig
 	var hand := player.interaction
 	var slot := hand.selected_slot
-	check(is_equal_approx(help.anchor_top, 0.5) and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_CROSSHAIR),
-		"première personne : sous le viseur")
+	check(is_equal_approx(help.anchor_top, 1.0) and is_equal_approx(help.offset_top, -WS.HINT_BOTTOM_OFFSET),
+		"première personne : au-dessus de la barre, la case visée reste dégagée")
 	rig.set_preferred(CameraRig.Mode.THIRD)
 	await _frames(3)
 	check(is_equal_approx(help.anchor_top, WS.HINT_THIRD_PERSON_TOP) and is_zero_approx(help.offset_top), "troisième personne : en haut de l'écran")
 	hand.select_slot(Hotbar.TOTEM_SLOT)
 	await _frames(3)
-	check(not hud.hint_text().is_empty() and is_equal_approx(help.offset_top, WS.AIM_HELP_BELOW_HINT), "sous l'autre aide, s'il y en a une")
+	check(not hud.hint_text().is_empty() and hud._hint.visible and not help.visible, "l'autre aide prend sa place (« %s », %s)" % [hud.hint_text(), help.visible])
+	help.say("Un mot.")
+	await _frames(1)
+	check(not hud._hint.visible and help.visible, "une réponse passe avant elle : une seule chose à lire")
+	help.clear_message()
 	rig.set_preferred(CameraRig.Mode.FIRST)
 	await _frames(3)
 	check(hand.target != null and hud.aim_gestures().is_empty() and help.texts().is_empty(), "le totem en main a son aide : pas les gestes")
@@ -22237,7 +22356,8 @@ func _check_aim_missed(player: Player, hud: Hud) -> void:
 		_look(player, away)
 		hand.select_slot(Hotbar.TOTEM_SLOT)
 		await _frames(2)
-		check(not press.call() and help.message().is_empty(), "une autre aide affichée : rien")
+		check(hud.hint_text().is_empty() and not press.call() and help.message() == BlockInteraction.NO_BLOCK_TEXT, "le totem en main, face au vide : pareil")
+		help.clear_message()
 		hand.select_slot(slot)
 		var known: int = hud.lessons._done[gesture]
 		hud.lessons._done[gesture] = WS.LESSON_SUCCESSES
@@ -22339,8 +22459,9 @@ func _test_solo_hotbar_bag() -> void:
 	await _frames(1)
 	check(inter.hotbar.slots[4] == Blocks.GLOWMOSS, "bloc ramassé rangé dans la première case vide")
 	var counts := hud.get_hotbar_counts()
-	check(counts[0] == "2" and counts[1] == "0" and counts[4] == "3" and counts[5] == "" and counts[8] == "∞",
-		"HUD : nombres, case à 0, case vide, totem (%s)" % ", ".join(counts))
+	check(counts == PackedStringArray(["2", "", "", "", "3", "", "", "", ""]),
+		"HUD : un nombre pour ce qu'on a, rien pour ce qui manque ni pour le totem (%s)" % ", ".join(counts))
+	_check_hotbar_strip(hud, inter)
 	check(inter.is_hotbar_sync_pending() and sp.hotbar[4] != Blocks.GLOWMOSS,
 		"pas envoyée tout de suite au serveur (au plus une fois par %.1f s)" % WS.HOTBAR_SYNC_DELAY)
 	inter.select_slot(4)
@@ -22360,7 +22481,7 @@ func _test_solo_hotbar_bag() -> void:
 		inter.select_slot(slot)
 		inter.target_place = _feet(player) + Vector3i(2, 0, 0)
 		check(not inter.try_place(), "case %d (%s) : rien à poser" % [slot + 1, hud.slot_name(slot)])
-	check(hud.slot_name(6) == "case vide (Tab : sac)", "nom d'une case vide")
+	check(hud.slot_name(6) == "rien ici (Tab : sac)", "nom d'une place vide")
 
 	# Le sac (Tab).
 	root.push_input(_key(KEY_TAB))
@@ -22374,15 +22495,15 @@ func _test_solo_hotbar_bag() -> void:
 	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height"))
 	await process_frame
-	var slot_rect: Rect2 = hud._slots[5]["panel"].get_global_rect()
+	var slot_rect: Rect2 = hud.hotbar.places[5]["panel"].get_global_rect()
 	_click(slot_rect.get_center())
 	await process_frame
 	check(inter.selected_slot == 5, "sac ouvert : clic au milieu de la case 6 (case choisie : %d)" % (inter.selected_slot + 1))
-	_click(hud._slots[7]["panel"].get_global_rect().position + Vector2(3, 3))
+	_click(hud.hotbar.places[7]["panel"].get_global_rect().position + Vector2(3, 3))
 	await process_frame
 	check(inter.selected_slot == 7, "sac ouvert : clic au bord de la case 8 (case choisie : %d)" % (inter.selected_slot + 1))
 	var texts := bag.get_texts()
-	check("Mousse luisante" in texts and "3 — case 5" in texts and "2 — case 1" in texts,
+	check("Mousse luisante" in texts and "3 · touche 5" in texts and "2 · touche 1" in texts,
 		"sac : nom, nombre et case de la barre (%s)" % ", ".join(texts))
 	bag.hover(Blocks.GLOWMOSS)
 	check("Mousse luisante — 3 — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
@@ -22404,12 +22525,12 @@ func _test_solo_hotbar_bag() -> void:
 	check(bag.click_item(Blocks.GLOWMOSS) and inter.hotbar.slots[2] == Blocks.GLOWMOSS
 		and inter.hotbar.slots[4] == Blocks.GRASS, "clic : le bloc va dans la case choisie (échange)")
 	await process_frame
-	check("3 — case 3" in bag.get_texts() and hud.get_hotbar_counts()[2] == "3", "sac et barre à jour")
+	check("3 · touche 3" in bag.get_texts() and hud.get_hotbar_counts()[2] == "3", "sac et barre à jour")
 	inter.select_slot(Hotbar.TOTEM_SLOT)
 	await process_frame
 	check(not bag.click_item(Blocks.STONE) and inter.hotbar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
 		"la case 9 garde le totem")
-	check(bag.get_texts()[1].begins_with("La case 9 garde le totem"), "et le sac le dit")
+	check(BagPanel.TARGET_TOTEM_TEXT in bag.get_texts(), "et le sac le dit")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(not bag.visible and not hud.pause_panel.visible, "Échap ferme le sac (sans ouvrir la pause)")
@@ -22483,6 +22604,68 @@ func _test_solo_hotbar_bag() -> void:
 	inter.select_slot(0)
 
 
+## Sous la main (HotbarStrip) : en jeu, ce qu'on possède et le bloc tenu, serrés
+## au milieu ; sac ouvert, les neuf places. Le compte du bloc tenu, et un moment
+## celui qui vient de changer. La molette ne passe que par ce qu'on a.
+func _check_hotbar_strip(hud: Hud, inter: BlockInteraction) -> void:
+	var bar := hud.hotbar
+	var shown := func() -> Array: return range(WS.HOTBAR_SIZE).filter(func(i: int) -> bool: return bar.places[i]["panel"].visible)
+	inter.select_slot(0)
+	check(shown.call() == [0, 4, 8], "barre : ce qu'on possède et le totem (%s)" % [shown.call()])
+	inter.select_slot(1)
+	check(shown.call() == [0, 1, 4, 8] and bar.places[1]["swatch"].modulate.a < 0.5 and not bar.places[1]["count"].visible,
+		"bloc choisi qu'on n'a plus : pâle, sans zéro (%s)" % [shown.call()])
+	inter.select_slot(0)
+	var x := shown.call().map(func(i: int) -> float: return bar.places[i]["panel"].position.x) as Array
+	check(x[0] < x[1] and x[1] < x[2] and x[2] - x[0] < bar.size.x * 0.5
+		and absf((x[0] + x[2] + HotbarStrip.PLACE.x) / 2.0 - bar.size.x / 2.0) <= HotbarStrip.CHOSEN_ROOM * 1.5, "serrés au milieu, dans l'ordre (%s)" % [x])
+	bar.inventory.add(bar.slots[4])
+	bar.refresh()
+	bar.inventory.remove(bar.slots[4])
+	bar.refresh()
+	check(bar.places[0]["count"].visible and bar.places[4]["count"].visible, "le compte du bloc tenu, et de celui qu'on vient de prendre")
+	bar._count_until.clear()
+	bar.refresh()
+	check(bar.places[0]["count"].visible and not bar.places[4]["count"].visible, "un moment plus tard : du bloc tenu seulement")
+	check(bar.places[0]["swatch"].size.x > bar.places[4]["swatch"].size.x, "le bloc tenu est plus grand")
+	for way: int in [1, -1]:
+		var seen: Array[int] = []
+		for i in 3:
+			inter.step_slot(way)
+			seen.append(inter.selected_slot)
+		check(seen == ([4, 8, 0] if way > 0 else [8, 4, 0]), "molette : seulement ce qu'on a (%s)" % [seen])
+	bar.full = true
+	check(shown.call() == range(WS.HOTBAR_SIZE) and bar.places[4]["count"].visible, "sac ouvert : les neuf places, et les comptes")
+	check(bar.places.all(func(p: Dictionary) -> bool: return Rect2(Vector2.ZERO, bar.size).grow(HotbarStrip.STROKE_SAG + 1.0).encloses(p["panel"].get_rect())),
+		"dans la place calculée pour elle (Hud.hotbar_rect)")
+	bar.full = false
+
+
+## Les messages : deux à la fois, les suivants attendent ; derrière un panneau ils se
+## cachent et leur temps s'arrête ; sac ouvert, c'est lui qui dit le dernier.
+func _check_notices(hud: Hud) -> void:
+	hud.clear_notifications()
+	for text in ["Un.", "Deux.", "Trois."]:
+		hud.notify(text)
+	await _frames(2)
+	var labels := hud._notifications.get_children()
+	var lit := func() -> Array: return labels.map(func(l: Label) -> bool: return l.is_visible_in_tree())
+	check(lit.call() == [true, true, false] and not (labels[2].get_meta("fade") as Tween).is_running(), "deux messages à la fois (%s)" % [lit.call()])
+	hud.set_map_visible(true)
+	await _frames(2)
+	check(not true in lit.call() and labels.all(func(l: Label) -> bool: return not (l.get_meta("fade") as Tween).is_running()),
+		"carte ouverte : aucun message devant, ils attendent")
+	hud.set_map_visible(false)
+	hud.open_bag()
+	await _frames(2)
+	check(not true in lit.call() and hud.bag_panel._info.text == "Trois." and (labels[2].get_meta("fade") as Tween).is_running(),
+		"sac ouvert : il dit le dernier (« %s »)" % hud.bag_panel._info.text)
+	hud.bag_panel.close_bag()
+	await _frames(2)
+	check(lit.call() == [true, true, false], "refermé : ils reprennent")
+	hud.clear_notifications()
+
+
 func _test_hotbar_saved() -> void:
 	var server: GameServer = _game.server
 	var me := WS.SERVER_PEER_ID
@@ -22547,6 +22730,11 @@ func _set_inventory(counts: Dictionary) -> void:
 	_game.server._send_inventory(sp)
 
 
+## Refus d'une action sur un bloc, à l'écran.
+func _count_refusals() -> int:
+	return Array(_game.hud.get_notification_texts()).filter(GameServer.is_refusal_text).size()
+
+
 func _count_notifications(part: String) -> int:
 	var n := 0
 	for text in _game.hud.get_notification_texts():
@@ -22605,7 +22793,7 @@ func _test_solo_craft() -> void:
 	check(sp.inventory.to_save() == before, "refus : inventaire intact")
 	await _frames(1)
 	check(_has_notification("Fabrication : %s." % Recipes.station_refusal("bench")), "le refus est expliqué au joueur")
-	check(hud._notifications.get_index() > bag.get_index(), "les messages s'affichent devant le sac")
+	await _check_notices(hud)
 
 	# Le sac, loin de tout établi : colonne Fabrication.
 	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.PLANKS: 2})
@@ -22763,7 +22951,7 @@ func _test_solo_craft() -> void:
 	# La même icône dans le sac, les recettes et la barre.
 	var lantern_sw := _swatch_in(bag.find_child("Item_lantern", true, false))
 	var fire_sw := _swatch_in(bag.get_recipe_row("campfire"))
-	var totem_sw: BlockSwatch = hud._slots[Hotbar.TOTEM_SLOT]["swatch"]
+	var totem_sw: BlockSwatch = hud.hotbar.places[Hotbar.TOTEM_SLOT]["swatch"]
 	check(lantern_sw != null and lantern_sw.get_icon() == BlockIcons.icon(Blocks.LANTERN)
 		and fire_sw != null and fire_sw.block_id == Blocks.CAMPFIRE and fire_sw.get_icon() == BlockIcons.icon(Blocks.CAMPFIRE)
 		and totem_sw.block_id == Blocks.TOTEM and totem_sw.get_icon() == BlockIcons.icon(Blocks.TOTEM),
@@ -22906,7 +23094,7 @@ func _test_solo_items() -> void:
 	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
 	bag.hover(null)
 	var tart_texts := bag.get_recipe_texts("berry_tart")
-	check("Tourte aux baies ×1" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
+	check("Tourte aux baies" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
 		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
 	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
@@ -23031,7 +23219,7 @@ func _test_solo_tools() -> void:
 	check(actions == [["casser", foot, ""]] and sp.journal.stat(Journal.STAT_GATHERED) == float(height),
 		"une seule action, %d blocs ramassés au carnet (%s)" % [height, sp.journal.stat(Journal.STAT_GATHERED)])
 	await _frames(1)
-	check(_game.inventory.to_save() == sp.inventory.to_save() and not _has_notification("Refusé"), "le client reçoit tout, sans message")
+	check(_game.inventory.to_save() == sp.inventory.to_save() and _count_refusals() == 0, "le client reçoit tout, sans message")
 	# Au milieu du tronc : ce qui est dessous reste.
 	refill.call()
 	_set_inventory({"waystone:axe": 1})
@@ -23096,7 +23284,7 @@ func _test_solo_tools() -> void:
 		"plus loin que la portée : le bout du tronc reste (%d sur %d)" % [standing.call(), height])
 	refill.call()
 	await _frames(1)
-	check(not _has_notification("Refusé"), "séries arrêtées : aucun message (%s)" % [hud.get_notification_texts()])
+	check(_count_refusals() == 0, "séries arrêtées : aucun message (%s)" % [hud.get_notification_texts()])
 	server.block_action.disconnect(count_action)
 
 	# La pioche, dans la roche : le bloc derrière, sur l'axe du regard.
@@ -23157,7 +23345,7 @@ func _test_solo_tools() -> void:
 	check(server.handle_break(me, rock) == "" and world.get_block(behind) == Blocks.STONE and sp.inventory.get_count(Blocks.STONE) == 1,
 		"base d'un autre : son bloc reste")
 	await _frames(1)
-	check(not _has_notification("Refusé"), "sans message")
+	check(_count_refusals() == 0, "sans message")
 	server.bases.remove(base.id)
 	heal.call()
 
@@ -24978,6 +25166,42 @@ func _test_peint_moss_roof() -> void:
 	check(encore.p0 == moussu.p0 and encore.k0 == moussu.k0, "le même toit à chaque fois")
 
 
+## Un bloc sculpté (Blocks.is_carved) se pose comme son icône le montre : l'objet dans
+## sa case, posé sur le sol, tourné vers un côté libre ; un tronc montre ses cernes
+## aux bouts que l'on voit, et eux seuls.
+func _test_peint_carved_blocks() -> void:
+	var carre := Rect2i(128, 128, 16, 16)
+	var pose := func(blocs: Dictionary) -> OuvrageMesh:
+		var m := OuvrageMesh.new()
+		m.construire(blocs, carre, null, Allure.new())
+		return m
+	for id: int in [Blocks.TOTEM, Blocks.WORKBENCH]:
+		check(Blocks.is_carved(id) and not ReliefView.en_cube(id) and not ReliefMesh.is_relief(id), "%s : sculpté, plus un cube" % Blocks.get_display_name(id))
+		var c := Vector3i(134, 80, 134)
+		var m: OuvrageMesh = pose.call({c: id})
+		var box := AABB(m.p0[0], Vector3.ZERO)
+		var turned_out := 0
+		for i in range(0, m.p0.size(), 3):
+			for k in 3:
+				box = box.expand(m.p0[i + k])
+			turned_out += int((m.p0[i + 2] - m.p0[i]).cross(m.p0[i + 1] - m.p0[i]).dot(m.n0[i]) >= -0.0001)
+		var at := box.position + Vector3(carre.position.x, 0.0, carre.position.y) - Vector3(c)
+		check(m.p0.size() / 3 == MatterMesh.sculpt(id, false).triangle_count() and m.p0.size() / 3 >= MatterMesh.sculpt(id).triangle_count(),
+			"les faces de l'icône (%d)" % (m.p0.size() / 3))
+		check(at.x >= -0.01 and at.z >= -0.01 and (at + box.size).x <= 1.01 and (at + box.size).z <= 1.01 and is_equal_approx(at.y, 0.0)
+			and box.size.y > 0.9 and box.size.y < 1.1, "dans sa case, à la taille du cube (%s, %s)" % [at, box.size])
+		check(turned_out == m.p0.size() / 3, "ses faces regardent dehors (%d sur %d)" % [turned_out, m.p0.size() / 3])
+	var ends := func(m: OuvrageMesh, axis: Vector3) -> int:
+		var n := 0
+		for i in range(0, m.p0.size(), 3):
+			if absf(m.n0[i].dot(axis)) > 0.99:
+				n += 1 if (m.p0[i + 2] - m.p0[i]).cross(m.p0[i + 1] - m.p0[i]).dot(m.n0[i]) > 0.0 else 1000
+		return n
+	var one: int = ends.call(pose.call({Vector3i(134, 80, 134): Blocks.LOG}), Vector3.UP)
+	var two: int = ends.call(pose.call({Vector3i(134, 80, 134): Blocks.LOG, Vector3i(134, 81, 134): Blocks.LOG}), Vector3.UP)
+	check(one > 100 and one < 1000 and two == one, "deux troncs l'un sur l'autre : un seul bout en bas, un seul en haut (%d, %d)" % [one, two])
+
+
 ## En pleine paroi, un arbuste accroché à la roche remplace l'arbre, qui
 ## flotterait ; partout ailleurs, les mêmes arbres. Les ravines ne font que creuser, et deux dalles voisines se touchent.
 func _test_peint_cliffs() -> void:
@@ -25692,7 +25916,7 @@ func _test_relief_water_sheets() -> void:
 	# Tout bloc plein est montré par quelqu'un.
 	for id in range(1, Blocks.COUNT):
 		if Blocks.is_solid(id):
-			var n := int(ReliefMesh.is_relief(id)) + int(OuvrageMesh.DESSINES.has(id)) + int(id == Blocks.LEAVES) + int(ReliefView.en_cube(id))
+			var n := int(ReliefMesh.is_relief(id)) + int(OuvrageMesh.dessine(id)) + int(id == Blocks.LEAVES) + int(ReliefView.en_cube(id))
 			check(n == 1, "%s : montré une seule fois" % Blocks.DEFS[id]["key"])
 
 
@@ -25753,8 +25977,8 @@ func _test_arrival_veil() -> void:
 		ids[hut.get_block(p)] = true
 		inside = inside and ReliefView.key_of(p.x, p.z) == Vector2i(60, 60)
 	check(inside, "la cabane d'essai tient dans son carré")
-	var missing := OuvrageMesh.DESSINES.filter(func(id: int) -> bool: return not ids.has(id))
-	check(missing.is_empty(), "la cabane d'essai porte tout ce que l'allure construit (manque : %s)" % [missing])
+	var missing := range(Blocks.COUNT).filter(func(id: int) -> bool: return OuvrageMesh.dessine(id) and not ids.has(id))
+	check(missing.is_empty() and ids.keys().any(ReliefView.en_cube), "la cabane d'essai porte tout ce que l'allure construit (manque : %s)" % [missing])
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	for allure: Allure in [Allure.new(), peint]:
 		var rocks := Prechauffe.rochers(allure)
@@ -25789,7 +26013,7 @@ func _test_peint_stones() -> void:
 	var way := Vector3i(k.x * ReliefMesh.SIZE + 3, 90, k.y * ReliefMesh.SIZE + 3)
 	world.edits.set_block(way, Blocks.WAYSTONE_FOOT, Blocks.AIR)
 	world.edits.set_block(way + Vector3i.UP, Blocks.WAYSTONE_DORMANT, Blocks.AIR)
-	world.edits.set_block(way + Vector3i(3, 0, 3), Blocks.TOTEM, Blocks.AIR)
+	world.edits.set_block(way + Vector3i(3, 0, 3), Blocks.FELT, Blocks.AIR)
 	var build := func(key: Vector2i) -> Array:
 		var job := ReliefMesh.new()
 		job.build(shape, world.edits, key)
@@ -25806,7 +26030,7 @@ func _test_peint_stones() -> void:
 		return [n, faces]
 	var here: Array = build.call(k)
 	var beside: Array = build.call(k + Vector2i(1, 0))
-	check(here[0] == 2 and here[1] > 0 and here[1] <= 12, "la Mère et une pierre, un maillage chacune ; en cube, le totem seul %s" % [here])
+	check(here[0] == 2 and here[1] > 0 and here[1] <= 12, "la Mère et une pierre, un maillage chacune ; en cube, le feutre seul %s" % [here])
 	check(beside == [0, 0], "carré d'à côté : ni maillage de trop, ni cube du socle %s" % [beside])
 	world.edits.set_block(foot + Vector3i.UP, Blocks.STONE, Blocks.AIR)
 	here = build.call(k)

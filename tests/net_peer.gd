@@ -971,7 +971,7 @@ func _run_client() -> void:
 	await _fly_to(player, Vector3(heart.x + 0.5, maxi(heart.y, world.standing_y(heart.x, beside_z)), beside_z + 0.5))
 	var mother_mark := _notice_mark()
 	_game.server.request_break.rpc_id(WS.SERVER_PEER_ID, heart, player.global_position)
-	if not await _wait_notification("Refusé : ne se casse pas (Pierre-Mère)", mother_mark):
+	if not await _wait_notification("Pierre-Mère : ça ne se casse pas.", mother_mark):
 		return _fail("casser la Pierre-Mère : refus non expliqué")
 	if world.get_block(heart) != Blocks.MOTHER_DORMANT:
 		return _fail("la Pierre-Mère a disparu chez le client")
@@ -1364,7 +1364,7 @@ func _client_fells(player: Player) -> bool:
 		_fail("arbre mal coupé : %d troncs debout, sac %s" % [left, _game.inventory.to_network()])
 		return false
 	for text in _notice_log.slice(mark):
-		if text.contains("Refusé"):
+		if GameServer.is_refusal_text(text):
 			_fail("un message de refus pendant la coupe : « %s »" % text)
 			return false
 	if hand.held_block() != Blocks.LOG:

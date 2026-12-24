@@ -71,11 +71,11 @@ Ce qui existe :
 - **Forces et appétit** (mondes *Voyage*) : une chute de neuf blocs ou plus fait mal ; l'eau et le coussin de plumes l'amortissent entièrement, le feuillage, la neige et le feutre de moitié. À bout de forces, on s'évanouit : on se réveille à sa base (sinon au départ) **sans rien perdre**, et la carte montre l'endroit. L'appétit vient lentement (une cinquantaine de minutes) et ne blesse jamais : le ventre vide, on ne court plus et les forces ne reviennent plus. **R** mange ce qu'on a de mieux adapté (ou le bouton « Manger » du sac). Près d'un feu de camp ou de son totem, les forces reviennent trois fois plus vite. En *Balade*, rien de tout cela n'existe.
 - **Vues** : première personne, troisième personne (**V**, la caméra au-dessus de l'épaule s'arrête devant les murs ; automatique à la barre du radeau). On vise toujours depuis l'œil, avec la même portée. **Mode photo** (**P**) : interface masquée, caméra libre autour du joueur (16 blocs au plus, sans traverser le terrain ; Z Q S D, souris, Espace / Ctrl, molette pour la focale), **N** montre ou masque les pseudos, clic ou Entrée enregistre l'image dans le dossier `photos/` des données du jeu (`user://photos`), P ou Échap pour sortir.
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé. Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
-- Barre de 9 cases (touches 1 à 9, molette) : chaque nouveau bloc ramassé va dans la première case vide, une case épuisée garde son bloc (grisé) ; la case 9 est toujours le totem. Elle est sauvegardée avec le joueur.
-- Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la case choisie. Dessous, les provisions, les trouvailles et les outils. À côté, la fabrication.
+- Barre de 9 places (touches 1 à 9, molette) : elle ne montre que ce que l'on porte. Chaque nouveau bloc ramassé va dans la première place libre, une place épuisée garde son bloc (sac ouvert, on la voit, pâle) ; la 9 est toujours le totem. Elle est sauvegardée avec le joueur.
+- Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la barre, à la place choisie. Dessous, les provisions, les trouvailles et les outils. À côté, la fabrication.
 - Tout passe par le serveur : il vérifie la portée, l'inventaire, que le bloc touche quelque chose et qu'aucun joueur n'est dedans, puis diffuse le changement.
 - Sauvegarde : les blocs modifiés (écart par rapport à la seed) vont dans `chunks/x_y_z.bin`, l'inventaire, la barre, la position, le carnet de route, les forces et la mémoire des présents dans `players/` (blocs et objets par clé texte `waystone:…`), et `world.json` garde aussi les règles, la table des blocs et les découvertes. Sauvegarde auto toutes les 30 s et en quittant (Échap → « Sauvegarder et revenir au menu »).
-- Menu : un clic reprend le dernier monde joué, ou en commence un (règles au choix, *Balade* ou *Voyage*) ; « Un autre monde… » ouvre un de ceux qui existent d'un clic, ou en nomme un nouveau (seed : vide = aléatoire, nombre, ou texte) ; « À plusieurs… » : héberger, ou rejoindre une adresse IP. Pseudo et « Mon Passeur… » en bas.
+- Menu : un clic reprend le dernier monde joué, ou en commence un (règles au choix, *Balade* ou *Voyage*) ; « Un autre monde… » ouvre un de ceux qui existent d'un clic, ou en nomme un nouveau (sa graine, la seed : vide = au hasard, nombre, ou texte) ; « À plusieurs… » : héberger, ou rejoindre une adresse IP. Le pseudo et « Mon Passeur… » suivent d'une page à l'autre ; dans une petite fenêtre, la feuille défile.
 - `world.json` sauvegardé dans `user://saves/<monde>/` : on retrouve le même monde en relançant.
 - Multijoueur : chacun voit les autres (leur Passeur, tête qui suit le regard, pseudo au-dessus) et les blocs cassés ou posés en direct. Messages « X a rejoint / a quitté la partie ».
 - Pseudos : un joueur retrouve son inventaire et sa position sur chaque monde grâce à son pseudo (sans tenir compte des majuscules). Un jeton secret, créé au premier lancement (`user://player_token.txt`), empêche quelqu'un d'autre de le reprendre : chaque monde ne reçoit qu'une preuve calculée à partir du jeton et de l'identifiant du monde, jamais le jeton lui-même. Un pseudo déjà en jeu ou appartenant à un autre joueur du monde est refusé avec un message. Revenir juste après un plantage remplace l'ancienne connexion. **Changer d'ordinateur** : copier `player_token.txt` (dans le dossier de données de Godot pour Waystone) sur le nouveau, sinon le pseudo y sera refusé sur les mondes déjà visités ; l'hôte peut aussi supprimer `players/j_<pseudo>.json` du monde (l'inventaire est alors perdu).
@@ -104,14 +104,14 @@ Ce qui existe :
 
   La lanterne est l'objectif du jalon 6 : elle demande la plage, la montagne, le marais et la forêt.
 - Jour et nuit : un jour dure 20 minutes (l'heure est celle du serveur, sauvegardée avec le monde ; un monde neuf commence au matin). La nuit dure environ un tiers du cycle, reste claire (on voit où l'on marche) et ne change aucune règle : rien ne vous attaque (les bêtes, elles, ont leurs heures). Le ciel passe par le crépuscule, la lune éclaire en bleu ; le feu de camp, la lanterne et le totem éclairent autour d'eux la nuit (les 12 plus proches), la mousse luisante brille. Messages « Le soleil se lève » et « La nuit tombe ».
-- Carte (**M**) : le monde vu du dessus, calculé à partir de la seed (les blocs modifiés n'y apparaissent pas), teinté par biome avec une légende (biome → ressource), avec les zones des bases (les siennes en jaune, celles où l'on est invité en vert), le joueur et les autres joueurs.
+- Carte (**M**) : le monde vu du dessus, calculé à partir de la seed (les blocs modifiés n'y apparaissent pas), peint à l'aquarelle aux couleurs des contrées, avec une légende (biome → ressource), avec les zones des bases (les siennes en jaune, celles où l'on est invité en vert), le joueur et les autres joueurs.
 - Architecture serveur autoritaire dès le départ : en solo, un serveur local invisible envoie la seed au joueur par le même RPC qu'en réseau.
 
 ## Contrôles
 
-L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui de la case choisie**. Tant qu'on apprend, le jeu le rappelle sous le viseur ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi (viser trop loin : seulement le temps d'apprendre). Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
+L'essentiel : **viser un bloc, clic gauche pour le prendre, clic droit pour poser celui que l'on tient**. Tant qu'on apprend, le jeu le rappelle en bas de l'écran ; un bloc pris la main vide vient dans la main ; un clic qui ne peut rien faire dit pourquoi (viser trop loin : seulement le temps d'apprendre). Toutes les touches sont dans le jeu, avec les lettres de son clavier : **T**, ou le bouton « Touches » du menu et de la pause.
 
-Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et la case se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette). Sur un écran Retina, l'interface grandit avec la fenêtre : agrandie ou en plein écran, les textes retrouvent leur taille normale.
+Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + clic), et le bloc tenu se choisit avec 1 à 9 (glisser deux doigts ne tourne pas la molette). Sur un écran Retina, l'interface grandit avec la fenêtre : agrandie ou en plein écran, les textes retrouvent leur taille normale.
 
 | Touche | Action |
 |---|---|
@@ -122,9 +122,9 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | Ctrl | descendre en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
 | Clic gauche | prendre le bloc visé (maintenir pour enchaîner) ; sur une bête : la faire fuir |
-| Clic droit | poser le bloc de la case choisie (maintenir pour enchaîner) |
-| 1 à 9, molette | choisir la case de la barre de blocs (9 : totem) |
-| Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la case choisie ; fabrication (×1, ×5) |
+| Clic droit | poser le bloc que l'on tient (maintenir pour enchaîner) |
+| 1 à 9, molette | choisir ce que l'on tient dans la barre (9 : totem) |
+| Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la barre ; fabrication (une fois, cinq fois) |
 | E (en visant un totem) | gérer la base |
 | E (en visant une pierre de chemin endormie) | faire son offrande |
 | E (en visant une bête) | approcher la main, ou lui donner à manger |

@@ -9,10 +9,13 @@ extends SceneTree
 ## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
 ## passeur, menu_touches. Partie (monde Voyage) :
 ## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, touches,
-## sac, carte, carnet, carnet_betes, base, roue, texte, evanoui.
+## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, roue, texte,
+## evanoui.
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
 
 const NOM := "__ecrans"
+## Le monde neuf que montre le menu (rien n'en est écrit).
+const NEUF := "Les trois îles"
 const GRAINE := 183137
 ## Une plage devant un pré, la mer à gauche : ciel, herbe et sable à l'image.
 const OEIL := Vector2(817.4, 1082.6)
@@ -26,7 +29,7 @@ const IMAGES_3D := 6
 const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches"]
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
-	"waystone:berries": 4, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
+	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
 const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
@@ -62,24 +65,24 @@ func _run() -> void:
 		retina.screen_scale = echelle
 		root.add_child(retina)
 	if _veut("menu"):
-		var menu := await _menu(NOM)
+		var menu := await _menu(NEUF)
 		await _photo("menu")
 		menu.free()
 	for e: Array in [["menu_mondes", "%WorldsButton"], ["menu_plusieurs", "%TogetherButton"]]:
 		if _veut(e[0]):
-			var menu := await _menu(NOM)
+			var menu := await _menu(NEUF)
 			(menu.get_node(e[1]) as Button).pressed.emit()
 			await _poser(POSE)
 			await _photo(e[0])
 			menu.free()
 	if _veut("passeur"):
-		var menu := await _menu(NOM)
+		var menu := await _menu(NEUF)
 		menu.open_appearance()
 		await _poser(60)
 		await _photo("passeur")
 		menu.free()
 	if _veut("menu_touches"):
-		var menu := await _menu(NOM)
+		var menu := await _menu(NEUF)
 		menu.open_keys()
 		await _poser(POSE)
 		await _photo("menu_touches")
@@ -127,7 +130,8 @@ func _partie(session: Node) -> void:
 	server = game.server
 	hud = game.hud
 	if _veut("arrivee"):
-		await _poser(4)
+		while hud.veil.up and hud.veil.progress < 0.6:
+			await process_frame
 		await _photo("arrivee")
 	while player.waiting_for_terrain or hud.veil.up:
 		await process_frame
@@ -221,7 +225,7 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _photo("texte")
 	if _veut("pierre"):
 		await _pierre()
-	if _veut("base"):
+	if _veut("base") or _veut("objets"):
 		await _base(me)
 	if _veut("evanoui"):
 		hud.show_faint("Tu t'évanouis…", "Tu te réveilles chez toi, le sac complet.")
@@ -272,6 +276,16 @@ func _base(me: ServerPlayer) -> void:
 	var t := Vector3i(c.x, shape.surface_height(c.x, c.y), c.y)
 	await _placer(Vector2(c.x + 0.5, c.y - 3.0), Vector3(t) + Vector3(0.5, 0.6, 0.5))
 	print("BASE ", server.handle_place(WS.SERVER_PEER_ID, t, Blocks.TOTEM))
+	if _veut("objets"):
+		for e: Array in [[1, 0, Blocks.WORKBENCH], [-1, 0, Blocks.LOG], [-1, 1, Blocks.LOG], [-2, 0, Blocks.LANTERN], [2, 0, Blocks.LOG], [2, -1, Blocks.LOG]]:
+			var at := Vector2i(t.x + e[0], t.z + mini(e[1], 0))
+			server.handle_place(WS.SERVER_PEER_ID, Vector3i(at.x, shape.surface_height(at.x, at.y) + maxi(e[1], 0), at.y), e[2])
+		await _poser(POSE * 3)
+		hud.clear_notifications()
+		await _poser(6)
+		await _photo("objets")
+		if not _veut("base"):
+			return
 	await _poser(POSE * 2)
 	for id: int in hud.bases:
 		hud.open_base_panel(id)
