@@ -277,7 +277,7 @@
 		"waystone:found_base": {
 			"name": "Fonder une base",
 			"text": "Pose ton totem où tu veux : une zone de 33 × 33 blocs devient la tienne.",
-			"hint": "La dernière case de ta barre garde toujours un totem.",
+			"hint": "La dernière place de ta barre garde toujours un totem.",
 			"log": "Fondé une base."
 		},
 		"waystone:summon_raft": {
@@ -732,7 +732,7 @@
 		},
 		{
 			"key": "waystone:piste.totem",
-			"text": "Trouve un coin qui te plaît et poses-y ton totem (case 9, {place_block}) : ce sera ta base.",
+			"text": "Trouve un coin qui te plaît et poses-y ton totem (touche {slot_9}, puis {place_block}) : ce sera ta base.",
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:found_base"

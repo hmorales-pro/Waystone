@@ -96,7 +96,7 @@ func build_refusal(player_key: String, cell: Vector3i) -> String:
 	var base := base_at(cell.x, cell.z)
 	if base == null or base.is_member(player_key):
 		return ""
-	return "zone de la base « %s » (%s)" % [base.name, base.owner_name]
+	return "tu es chez %s : il faut y être invité pour prendre ou poser" % base.owner_name
 
 
 ## Le joueur pose un totem en `cell` : vérifie qu'une base peut naître là.
@@ -105,9 +105,9 @@ func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 	if not WorldShape.is_inside(cell.x, cell.z):
 		return "hors du monde"
 	if has_spawn and BaseZone.too_close_to_spawn(cell, spawn_column):
-		return "trop près du point de départ du monde"
+		return "trop près du départ : une base se fonde %d pas plus loin" % BaseZone.steps_from_spawn(cell, spawn_column)
 	if count_of(player.key) >= WS.BASE_MAX_PER_PLAYER:
-		return "tu as déjà %d bases (retire un totem)" % WS.BASE_MAX_PER_PLAYER
+		return "tu as déjà %d bases : retire un totem pour en fonder une autre" % WS.BASE_MAX_PER_PLAYER
 	for id: int in bases:
 		var other: BaseData = bases[id]
 		if BaseZone.overlaps(other.totem, cell):

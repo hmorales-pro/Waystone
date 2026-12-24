@@ -474,9 +474,33 @@ func receive_base(data: Dictionary) -> void:
 		label.no_depth_test = false
 		bases_root.add_child(label)
 		_base_labels[id] = label
-	label.text = "%s\n(%s)" % [bases[id]["name"], bases[id]["owner_name"]]
+	label.text = base_sign(bases[id]["name"], bases[id]["owner_name"])
 	label.position = Vector3(totem) + Vector3(0.5, WS.BASE_LABEL_HEIGHT, 0.5)
 	vein_field.refresh() # un rocher ne se montre pas dans une base
+
+
+## Ce qu'annonce de loin une base : son nom, et à qui elle est quand il ne le dit
+## pas déjà (« Base de Lou »).
+static func base_sign(base_name: String, owner_name: String) -> String:
+	return base_name if owner_name.is_empty() or base_name.containsn(owner_name) else "%s\nchez %s" % [base_name, owner_name]
+
+
+## L'étiquette d'une base vue de `distance` blocs : [taille du pixel, opacité].
+static func base_sign_look(distance: float) -> Array:
+	return [WS.BASE_LABEL_PIXEL_SIZE * minf(1.0, distance / WS.BASE_LABEL_NEAR),
+		smoothstep(WS.BASE_LABEL_FADE.x, WS.BASE_LABEL_FADE.y, distance)]
+
+
+func _update_base_signs() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	for id: int in _base_labels:
+		var label: Label3D = _base_labels[id]
+		var look := base_sign_look(cam.global_position.distance_to(label.global_position))
+		label.pixel_size = look[0]
+		label.transparency = 1.0 - float(look[1])
+		label.visible = look[1] > 0.0
 
 
 func receive_base_removed(base_id: int) -> void:
@@ -713,6 +737,7 @@ func _process(delta: float) -> void:
 	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
+	_update_base_signs()
 
 
 ## Le voile de l'arrivée reste tant que le pays n'est pas bâti autour du joueur ;

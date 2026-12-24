@@ -11,6 +11,8 @@ signal home_requested(base_id: int)
 signal closed
 
 const PANEL_WIDTH := 460.0
+const OWN_TEXT := "Tu es chez toi."
+const HOME_TEXT := "C'est ici que tu reviens, avec {go_home} ou en t'évanouissant."
 const TITLE_STROKE_WIDTH := 110.0
 
 var base_id := 0
@@ -47,13 +49,13 @@ func show_base(base: Dictionary, is_owner: bool, is_member: bool, is_home: bool)
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_box.add_child(title)
 	_box.add_child(UiStroke.create(TITLE_STROKE_WIDTH))
-	_add_text("Propriétaire : %s" % base["owner_name"])
+	_add_text(OWN_TEXT if is_owner else "La base de %s." % base["owner_name"])
 	var guests: Array = base.get("guests", [])
 
 	if is_owner:
 		var rename := _add_field("Nouveau nom", "Renommer", WS.BASE_NAME_MAX_LENGTH)
 		rename[1].pressed.connect(func() -> void: rename_requested.emit(base_id, rename[0].text))
-		_add_text("Invités (peuvent construire ici et y réapparaître) :")
+		_add_text("Tes invités peuvent bâtir ici, et y revenir comme chez eux :")
 		if guests.is_empty():
 			_add_text("  personne pour l'instant")
 		for g: String in guests:
@@ -72,15 +74,19 @@ func show_base(base: Dictionary, is_owner: bool, is_member: bool, is_home: bool)
 			guest_requested.emit(base_id, invite[0].text, true)
 			invite[0].text = "")
 	else:
-		_add_text("Invités : %s" % (", ".join(guests) if not guests.is_empty() else "aucun"))
-		_add_text("Tu es invité ici." if is_member else "Zone protégée : seuls le propriétaire et ses invités y construisent.")
+		if is_member:
+			_add_text("Tu es de ses invités : fais comme chez toi.")
+		else:
+			_add_text("Pour bâtir ici, il faut une invitation.")
+		if not guests.is_empty():
+			_add_text("Invités : %s" % ", ".join(guests))
 
 	if is_member:
 		if is_home:
-			_add_text("C'est ton point de réapparition (H pour y revenir).")
+			_add_text(KeyLabels.fill(HOME_TEXT))
 		else:
 			var home := Button.new()
-			home.text = "En faire mon point de réapparition"
+			home.text = "En faire mon chez-moi"
 			home.pressed.connect(func() -> void: home_requested.emit(base_id))
 			_box.add_child(home)
 	var close := Button.new()

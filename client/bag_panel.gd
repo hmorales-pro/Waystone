@@ -3,18 +3,19 @@ extends CenterContainer
 ## Le sac (Tab), en deux colonnes.
 ## - Inventaire : tous les blocs que l'on possède, avec leur nombre. Au survol,
 ##   où les trouver (« se trouve : marais » pour la ressource d'un biome). Un
-##   clic met le bloc dans la case choisie de la barre (touches 1 à 9 pour
-##   changer de case, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
+##   clic met le bloc à la place choisie de la barre (touches 1 à 9 pour en
+##   changer, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
 ##   (Items, jalon 10) et ne va pas dans la barre : « Provisions et
 ##   trouvailles » (avec un bouton « Manger » sur la nourriture là où l'appétit
 ##   compte), puis « Outils » ; chaque section seulement si elle a quelque
 ##   chose.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (gras s'il y en a assez, sinon pâle avec où le
-##   trouver), le poste qui manque (« près d'un feu de camp »), et les boutons
-##   ×1 et ×5. Celles des postes à portée passent en premier, le feu avant
+##   trouver), le poste qui manque (« près d'un feu de camp »), et ce qui se peut
+##   faire : « Faire », « 5 fois ». Celles des postes à portée passent en premier, le feu avant
 ##   l'établi. Le serveur fabrique (pas de prédiction ici).
-## Tab ou Échap ferme.
+## Tab ou Échap ferme. En bas, l'information de ce qu'on survole, sinon la dernière
+## nouvelle (`news`) : les messages ne passent pas devant le sac.
 ##
 ## Tant que le sac est ouvert, les touches ne vont pas au jeu (il les garde
 ## toutes, sauf J et T : le carnet ou la page des touches s'ouvre à sa place) ;
@@ -22,12 +23,14 @@ extends CenterContainer
 
 signal closed
 
-## Blocs par ligne ; un de plus quand la fenêtre est assez large (tous les
-## blocs tiennent alors sans défiler en 1280 × 720).
-const COLUMNS := 5
-const COLUMNS_WIDE := 6
-const ITEM_SIZE := Vector2(104, 84)
-const SWATCH_SIZE := Vector2(42, 42)
+## Blocs par ligne : le sac reste petit tant qu'il porte peu de choses ; un de plus
+## au-delà de COLUMNS_FEW blocs, ou avec des provisions, si la fenêtre est assez large
+## (tous les blocs tiennent alors sans défiler en 1280 × 720).
+const COLUMNS := 4
+const COLUMNS_WIDE := 5
+const COLUMNS_FEW := 12
+const ITEM_SIZE := Vector2(104, 78)
+const SWATCH_SIZE := Vector2(40, 40)
 ## Entre les deux colonnes, et de chaque côté de leur trait.
 const COLUMN_GAP := 14
 const SEPARATION := 8
@@ -36,18 +39,21 @@ const ITEM_FONT_SIZE := 15
 ## Un nom trop long pour sa case s'écrit plus petit, jusque-là.
 const ITEM_FONT_SIZE_MIN := 12
 ## Colonne Fabrication.
-const CRAFT_WIDTH := 480.0
+const CRAFT_WIDTH := 400.0
+## La liste des recettes défile au-delà de cette hauteur (px), ou de celle des blocs.
+const CRAFT_HEIGHT := 340.0
 const RECIPE_SWATCH_SIZE := Vector2(38, 38)
-const RECIPE_BUTTON_WIDTH := 46.0
+const CRAFT_ONCE := "Faire"
+const CRAFT_BATCH := "%d fois"
+const OWNED_TEXT := "tu l'as déjà"
 const RECIPE_SEPARATION := 5
 const ENOUGH_COLOR := UiStyle.MOSS_INK
 const MISSING_COLOR := UiStyle.INK_SOFT
 ## Sections des objets qui ne sont pas des blocs : cases plus basses (icône,
-## nom, nombre), trois par ligne ; deux quand la nourriture a son bouton.
+## nom, nombre), deux par ligne.
 const PROVISIONS_TITLE := "Provisions et trouvailles"
 const TOOLS_TITLE := "Outils"
-const PROVISION_COLUMNS := 3
-const PROVISION_COLUMNS_FOOD := 2
+const PROVISION_COLUMNS := 2
 const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
 ## Sous les provisions, dans un monde sans appétit.
@@ -60,6 +66,10 @@ const TOOL_EFFECT_TEXTS := {
 	WS.TOOL_EFFECT_COLUMN: "ce qui est au-dessus vient aussi",
 	WS.TOOL_EFFECT_BEHIND: "ce qui est derrière vient aussi",
 }
+## En tête du sac (la place choisie est soulignée dans la barre, dessous), et en bas.
+const TARGET_TEXT := "Clique sur un bloc pour l'avoir sous la main."
+const TARGET_TOTEM_TEXT := "Cette place garde le totem : choisis-en une autre, en bas."
+const HOVER_TEXT := "Survole un bloc pour savoir où il se trouve."
 ## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
 const EAT_TEXT := "Manger"
 const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
@@ -70,6 +80,12 @@ var interaction: BlockInteraction
 ## Règles du monde (Hud.set_rules) : avec appétit, la nourriture se mange d'ici
 ## (bouton) ; sans, une note le dit.
 var rules := WorldRules.new()
+## Dernier message du jeu (Hud._update_notices), "" s'il n'y en a pas.
+var news := "":
+	set(v):
+		if v != news:
+			news = v
+			_update_info()
 ## Place laissée sous le sac (px depuis le bas de l'écran) : le nom du bloc et la
 ## barre, et les jauges du corps quand le monde en a (Hud._place_gauges).
 var bottom: float = WS.BAG_BOTTOM_OFFSET:
@@ -187,6 +203,7 @@ func _ready() -> void:
 	_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_info)
 	_clear_button = Button.new()
+	_clear_button.theme_type_variation = UiStyle.QUIET_BUTTON
 	_clear_button.focus_mode = Control.FOCUS_NONE
 	_clear_button.pressed.connect(func() -> void: interaction.assign_to_selected(Blocks.AIR))
 	row.add_child(_clear_button)
@@ -359,14 +376,10 @@ func _refresh() -> void:
 		return
 	var slot := interaction.selected_slot
 	var block := interaction.get_selected_block()
-	if slot == Hotbar.TOTEM_SLOT:
-		_target_label.text = "La case %d garde le totem : choisis une autre case (touches 1 à %d)." \
-			% [slot + 1, Hotbar.TOTEM_SLOT]
-	else:
-		_target_label.text = "Clic sur un bloc : il va dans la case %d de la barre (touches 1 à 9 pour changer de case)." \
-			% (slot + 1)
-	_clear_button.text = "Vider la case %d" % (slot + 1)
-	_clear_button.disabled = slot == Hotbar.TOTEM_SLOT or block == Blocks.AIR
+	_target_label.text = TARGET_TOTEM_TEXT if slot == Hotbar.TOTEM_SLOT else TARGET_TEXT
+	_clear_button.visible = slot != Hotbar.TOTEM_SLOT and block != Blocks.AIR
+	if _clear_button.visible:
+		_clear_button.text = "Ôter %s de la barre" % Blocks.get_display_name(block).to_lower()
 	var key := str([inventory.to_network(), interaction.hotbar.slots, slot])
 	if key != _shown:
 		_shown = key
@@ -392,7 +405,7 @@ func _rebuild_grid() -> void:
 	_grid.visible = not ids.is_empty()
 	for id in ids:
 		_grid.add_child(_make_item(id))
-	_add_section(PROVISIONS_TITLE, provisions, PROVISION_COLUMNS_FOOD if rules.appetite_enabled() else PROVISION_COLUMNS)
+	_add_section(PROVISIONS_TITLE, provisions, PROVISION_COLUMNS)
 	if not rules.appetite_enabled() and provisions.any(func(k: String) -> bool: return Items.food_value(k) > 0):
 		_add_note(NO_HUNGER_NOTE)
 	_add_section(TOOLS_TITLE, tools, PROVISION_COLUMNS)
@@ -428,15 +441,18 @@ static func grid_width(columns: int) -> float:
 	return columns * ITEM_SIZE.x + (columns - 1) * SEPARATION
 
 
-## Blocs par ligne : COLUMNS_WIDE si le panneau tient alors dans la fenêtre.
+## Blocs par ligne : COLUMNS_WIDE s'il y a de quoi, et si le panneau tient alors
+## dans la fenêtre.
 func _fit_columns() -> void:
 	var frame := _panel.get_combined_minimum_size().x - _scroll.get_combined_minimum_size().x
-	_grid.columns = COLUMNS_WIDE if frame + grid_width(COLUMNS_WIDE) <= get_parent_area_size().x else COLUMNS
+	var many := _grid.get_child_count() > COLUMNS_FEW or _items_box.get_child_count() > 0
+	_grid.columns = COLUMNS_WIDE if many and frame + grid_width(COLUMNS_WIDE) <= get_parent_area_size().x else COLUMNS
 	_scroll.custom_minimum_size.x = grid_width(_grid.columns)
 
 
-## Hauteur de la grille et de la liste des recettes : tout si elles tiennent
-## au-dessus de la barre, sinon ce qui reste (elles défilent).
+## Hauteur de la grille et de la liste des recettes : la grille entière si elle tient
+## au-dessus de la barre, sinon ce qui reste (elle défile) ; les recettes s'arrêtent
+## avec elle, ou à CRAFT_HEIGHT.
 func _fit_grid() -> void:
 	if _scroll == null:
 		return
@@ -453,6 +469,7 @@ func _fit_grid() -> void:
 	var right := (_recipe_scroll.get_parent() as Control).get_combined_minimum_size().y
 	var column := height - others + maxf(left, right)
 	_scroll.custom_minimum_size.y = minf(_content.get_combined_minimum_size().y, maxf(column - left, ITEM_SIZE.y))
+	column = minf(column, maxf(left + _scroll.custom_minimum_size.y, CRAFT_HEIGHT))
 	_recipe_scroll.custom_minimum_size.y = minf(_recipe_list.get_combined_minimum_size().y, maxf(column - right, ITEM_SIZE.y))
 
 
@@ -553,10 +570,12 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", SEPARATION)
 	text.add_child(head)
-	head.add_child(UiStyle.label("%s ×%d" % [Recipes.get_display_name(r), r["n"]], UiStyle.SLOT_LABEL))
+	var made := Recipes.get_display_name(r)
+	head.add_child(UiStyle.label(made if r["n"] == 1 else "%s ×%d" % [made, r["n"]], UiStyle.SLOT_LABEL))
 	var station_ok := is_station_ok(r["station"])
-	if not station_ok:
-		var hint := UiStyle.label(Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), UiStyle.AWAY_LABEL)
+	var owned := Recipes.is_owned(inventory, r)
+	if owned or not station_ok:
+		var hint := UiStyle.label(OWNED_TEXT if owned else Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), UiStyle.AWAY_LABEL)
 		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(hint)
 	var flow := HFlowContainer.new()
@@ -572,13 +591,16 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	for times: int in [1, WS.CRAFT_BATCH_BUTTON]:
 		var button := Button.new()
 		button.name = "Craft_%d" % times
-		button.text = "×%d" % times
+		button.text = CRAFT_ONCE if times == 1 else CRAFT_BATCH % times
 		button.theme_type_variation = UiStyle.SMALL_BUTTON
 		button.focus_mode = Control.FOCUS_NONE
-		button.custom_minimum_size.x = RECIPE_BUTTON_WIDTH
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var refusal := Recipes.refusal(inventory, r, times, station_ok)
 		button.disabled = not refusal.is_empty()
+		# Un bouton quand on peut ; ce qui manque se lit dans la ligne. Sinon (sac
+		# plein), le premier reste là, grisé, et son infobulle dit pourquoi.
+		button.visible = not button.disabled or times == 1 and station_ok and not owned \
+			and Recipes.missing(inventory, r, times).is_empty()
 		# Infobulle : ce que l'on obtient, ou pourquoi c'est impossible.
 		button.tooltip_text = "Fabriquer %d %s" % [r["n"] * times, Recipes.get_display_name(r)] \
 			if refusal.is_empty() else "Impossible : %s" % refusal
@@ -645,7 +667,7 @@ func _make_item(id: int) -> Button:
 	var name_label := _item_label(Blocks.get_display_name(id))
 	box.add_child(name_label)
 	var in_bar := interaction.hotbar.slots.find(id)
-	var count_label := _item_label(str(count) if in_bar < 0 else "%d — case %d" % [count, in_bar + 1])
+	var count_label := _item_label(str(count) if in_bar < 0 else "%d · touche %d" % [count, in_bar + 1])
 	if in_bar >= 0:
 		count_label.theme_type_variation = UiStyle.DONE_LABEL
 	box.add_child(count_label)
@@ -729,10 +751,14 @@ static func item_font_size(text: String, font: Font, room := ITEM_SIZE.x) -> int
 
 
 func _update_info() -> void:
+	if _info == null:
+		return
+	var told := _hovered == null and not news.is_empty()
+	_info.theme_type_variation = UiStyle.NEWS_LABEL if told else UiStyle.SOFT_LABEL
 	if _hovered != null and inventory != null:
 		_info.text = info_text(_hovered, inventory.count_of(_hovered))
 	else:
-		_info.text = "Survole un bloc pour savoir où il se trouve."
+		_info.text = news if told else HOVER_TEXT
 
 
 ## Textes affichés (pour les tests).

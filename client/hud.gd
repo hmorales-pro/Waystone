@@ -17,22 +17,15 @@ signal quit_requested
 ## la partie fait passer l'aurore (client/aurora.gd).
 signal aurora_requested
 
-const SLOT_SIZE := Vector2(64, 64)
-## Barre de blocs (hud.tscn) : écart entre les cases, haut et bas de la barre
-## comptés depuis le bas de l'écran (pixels).
-const HOTBAR_SEPARATION := 6.0
-const HOTBAR_TOP := 90.0
-const HOTBAR_BOTTOM := 16.0
-## Icône d'une case (matière du bloc) ; le compte remonte sous elle.
-const SLOT_SWATCH_SIZE := Vector2(44, 44)
-## Le nombre monte un peu sur le bas de l'icône.
-const SLOT_COUNT_LIFT := 8
-const SLOT_EMPTY_ALPHA := 0.3
+const LOADING_HALF := 20.0 # demi-hauteur de la phrase d'attente (px)
 ## Un message : largeur de son texte, au plus celle-ci (px, marges du papier en
 ## plus), sur plusieurs lignes au-delà.
 const NOTICE_TEXT_WIDTH := WS.NOTIFICATION_WIDTH - WS.HUD_MARGIN - 24.0
 const NOTICE_GAP := 6
-const SLOT_KEY_AT := Vector2(7, 1)
+## Messages montrés à la fois ; les suivants attendent leur tour, et ceux qui sont
+## là passent alors plus vite.
+const NOTICES_SHOWN := 2
+const NOTICE_HASTE := 1.7
 ## Coup de pinceau sous « Pause » et sous le titre d'une carte de texte (px).
 const PAUSE_STROKE_WIDTH := 110.0
 const TEXT_CARD_STROKE_WIDTH := 130.0
@@ -45,10 +38,12 @@ const VETERAN_NOTICE_TEXT := "Des pierres de chemin dorment dans les contrées. 
 ## Voile de l'arrivée (scenes/game.gd le suit et le lève).
 var veil: ArrivalVeil
 @onready var debug_label: Label = $Debug
-@onready var hotbar: HBoxContainer = $Hotbar
+@onready var hotbar: HotbarStrip = $Hotbar
 @onready var pause_panel: ColorRect = $Pause
 
 ## Aide devant une bête visée : son nom et la touche.
+## Le totem en main, trop près du départ.
+const TOTEM_TOO_CLOSE := "Trop près du départ pour un totem : encore %s, et ce sera bon."
 const BEAST_TEND := "%s — %s : approcher la main"
 const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
 const BEAST_WARY := "%s se méfie de toi"
@@ -62,7 +57,6 @@ var inventory: Inventory
 var sky: SkyController
 ## Bêtes affichées (jalon 10), pour leur compte dans le debug.
 var animal_field: AnimalField
-var _slots: Array[Dictionary] = [] # { panel, swatch, count, key }
 ## Nom du bloc choisi, affiché un moment au-dessus de la barre.
 var _slot_label: Label
 var _slot_label_time := 0.0
@@ -96,6 +90,8 @@ var emote_wheel: EmoteWheel
 var journal_requests := 0
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
 var _current_base_id := 0
+## Bases connues à l'image d'avant (_update_base_ui).
+var _bases_met := {}
 ## Annonce du biome : dernier biome relevé sous le joueur, depuis combien de
 ## temps (s), et dernier biome annoncé (-1 : aucun).
 var _biome_seen := -1
@@ -130,6 +126,8 @@ var _rules_label: Label
 ## Copie du carnet de route du joueur (scenes/game.gd) : la piste affichée
 ## en est calculée (Journal.next_piste), rien d'autre.
 var journal: Journal
+## Point d'arrivée du monde : aucune base à côté.
+var arrival := Vector3.ZERO
 ## Pistes affichées (préférence du profil local, bouton du menu pause).
 var pistes_shown := true
 ## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
@@ -214,8 +212,8 @@ func _ready() -> void:
 	debug_label.visible = false
 	crosshair.visible = false
 	loading.visible = true
-	# Tout au fond : rien d'autre du HUD ne se montre pendant qu'il est là, sauf
-	# les messages et la pause, qui passent devant.
+	# Tout au fond : rien d'autre du HUD ne se montre pendant qu'il est là, sauf la
+	# pause, qui passe devant ; les messages attendent.
 	veil = ArrivalVeil.new()
 	add_child(veil)
 	move_child(veil, 0)
@@ -225,6 +223,7 @@ func _ready() -> void:
 	pause_panel.color = UiStyle.DUSK
 	pause_panel.visible = false
 	hotbar.visible = false
+	hotbar.slot_clicked.connect(func(i: int) -> void: player.interaction.select_slot(i))
 	%ResumeButton.pressed.connect(close_pause)
 	%QuitButton.pressed.connect(func() -> void: quit_requested.emit())
 	_notifications = VBoxContainer.new()
@@ -325,9 +324,6 @@ func _ready() -> void:
 	# jouant (jauges, aide sous le viseur, pistes), derrière les panneaux.
 	for front: Control in [_faint_screen, pause_panel]:
 		move_child(front, map_view.get_index() - 1)
-	# Les messages passent devant les panneaux : le sac, large, occupe le coin
-	# où ils s'affichent (refus d'une fabrication, nouvelle recette possible).
-	move_child(_notifications, get_child_count() - 1)
 	base_panel.rename_requested.connect(func(id: int, n: String) -> void:
 		player.server.request_base_rename.rpc_id(WS.SERVER_PEER_ID, id, n))
 	base_panel.guest_requested.connect(func(id: int, n: String, add: bool) -> void:
@@ -373,6 +369,27 @@ func notify(text: String) -> Label:
 	_notifications.add_child(label)
 	_set_notice(label, text)
 	return label
+
+
+## Deux messages au plus à la fois, les autres attendent. Derrière un panneau, la
+## carte, la pause ou le voile de l'arrivée, tous se cachent et leur temps s'arrête ;
+## sac ouvert, c'est lui qui dit le dernier (refus d'une fabrication, recette
+## nouvelle), et leur temps passe.
+func _update_notices(waiting: bool) -> void:
+	var in_bag := bag_panel.visible and not waiting
+	var hidden := waiting or is_panel_open() or _faint_screen.visible
+	_notifications.visible = not hidden
+	var alive: Array[Node] = _notifications.get_children().filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
+	bag_panel.news = (alive.back() as Label).text if in_bag and not alive.is_empty() else ""
+	for i in alive.size():
+		var label: Label = alive[i]
+		label.visible = i < NOTICES_SHOWN
+		var tween: Tween = label.get_meta("fade")
+		if in_bag or label.visible and not hidden:
+			tween.set_speed_scale(NOTICE_HASTE if alive.size() > NOTICES_SHOWN else 1.0)
+			tween.play()
+		else:
+			tween.pause()
 
 
 ## (Ré)écrit un message : le papier suit son texte, et le message reste à
@@ -881,7 +898,6 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	player = p_player
 	world = p_world
 	inventory = p_inventory
-	_build_hotbar()
 	inventory.changed.connect(_refresh_hotbar)
 	player.interaction.hotbar_changed.connect(_refresh_hotbar)
 	player.interaction.selection_changed.connect(func(_s: int) -> void:
@@ -1049,9 +1065,10 @@ func open_keys() -> void:
 
 ## Copie du carnet, découvertes, « un second pseudo est venu ? » et point
 ## d'arrivée, pour le carnet à l'écran (scenes/game.gd, à l'arrivée).
-func setup_journal(p_journal: Journal, p_discoveries: Discoveries, had_guests: Callable, arrival: Vector3) -> void:
+func setup_journal(p_journal: Journal, p_discoveries: Discoveries, had_guests: Callable, p_arrival: Vector3) -> void:
 	journal = p_journal
-	journal_panel.setup(p_journal, p_discoveries, had_guests, arrival, nickname)
+	arrival = p_arrival
+	journal_panel.setup(p_journal, p_discoveries, had_guests, p_arrival, nickname)
 
 
 ## Le carnet a changé (entrée notée, carnet à jour reçu, découverte) : le
@@ -1132,17 +1149,22 @@ func _process(delta: float) -> void:
 		return
 	var waiting := player.waiting_for_terrain or veil.up
 	loading.visible = waiting
+	# Sous le petit rivage du voile, sinon au milieu de l'écran.
+	loading.offset_top = WS.ARRIVAL_SKETCH_SIZE.y / 2.0 - WS.ARRIVAL_SKETCH_UP if veil.up else -LOADING_HALF
+	loading.offset_bottom = loading.offset_top + LOADING_HALF * 2.0
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()
-	# Le carnet ou la page des touches couvre presque tout l'écran : barre,
-	# viseur, aide et messages (qui passeraient dessus) reviennent ensuite.
-	var reading := journal_panel.visible or keys_panel.visible
-	_notifications.visible = not reading
+	# Le carnet, la page des touches ou la carte couvre presque tout l'écran :
+	# barre, viseur et aide reviennent ensuite.
+	var reading := journal_panel.visible or keys_panel.visible or map_view.visible
+	_update_notices(waiting)
+	hotbar.full = bag_panel.visible
 	crosshair.visible = not waiting and not reading
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
-	_hint.text = "" if reading else hint_text()
+	# Une seule chose à lire à la fois : la réponse à un clic prend la place de l'aide.
+	_hint.text = "" if reading or not aim_help.message().is_empty() else hint_text()
 	_hint.visible = not _hint.text.is_empty()
 	_update_aim_help(delta, waiting)
 	if _slot_label.visible:
@@ -1198,8 +1220,9 @@ func _on_aim_missed(placing: bool) -> void:
 
 func _update_aim_help(delta: float, waiting: bool) -> void:
 	var shown := not waiting and not is_panel_open() and not emote_wheel.visible and not player.controls_paused()
-	aim_help.place(player.camera_rig.mode == CameraRig.Mode.FIRST, not _hint.text.is_empty())
-	aim_help.update(delta, aim_gestures() if shown else ([] as Array[Dictionary]), shown)
+	aim_help.place(player.camera_rig.mode == CameraRig.Mode.FIRST)
+	# L'autre aide est à la même place : pas de fondu entre les deux.
+	aim_help.update(delta, aim_gestures() if shown else ([] as Array[Dictionary]), shown and _hint.text.is_empty())
 
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
@@ -1332,67 +1355,14 @@ func faint_card() -> PackedStringArray:
 # --- Barre de blocs ----------------------------------------------------------------
 
 ## Rectangle de la barre de blocs (pixels) sur un écran de `view_size` :
-## centrée en bas (mêmes mesures que hud.tscn, vérifié par les tests).
+## au plus large, centrée en bas (HotbarStrip).
 static func hotbar_rect(view_size: Vector2) -> Rect2:
-	var w := WS.HOTBAR_SIZE * SLOT_SIZE.x + (WS.HOTBAR_SIZE - 1) * HOTBAR_SEPARATION
-	return Rect2(Vector2((view_size.x - w) * 0.5, view_size.y - HOTBAR_TOP), Vector2(w, HOTBAR_TOP - HOTBAR_BOTTOM))
-
-
-func _build_hotbar() -> void:
-	for c in hotbar.get_children():
-		c.queue_free()
-	_slots.clear()
-	for i in WS.HOTBAR_SIZE:
-		var panel := PanelContainer.new()
-		panel.custom_minimum_size = SLOT_SIZE
-		# Sac ouvert (souris libre) : un clic sur une case la choisit.
-		panel.gui_input.connect(func(e: InputEvent) -> void:
-			if bag_panel.visible and e is InputEventMouseButton and e.pressed \
-					and e.button_index == MOUSE_BUTTON_LEFT:
-				player.interaction.select_slot(i)
-				panel.accept_event())
-		var box := VBoxContainer.new()
-		box.alignment = BoxContainer.ALIGNMENT_CENTER
-		box.add_theme_constant_override("separation", -SLOT_COUNT_LIFT)
-		var key := UiStyle.label(str(i + 1), UiStyle.SLOT_LABEL, UiStyle.TINY)
-		key.position = SLOT_KEY_AT
-		var swatch := BlockSwatch.create(Blocks.AIR, SLOT_SWATCH_SIZE) # le clic va à la case
-		swatch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		var count := UiStyle.label("", UiStyle.SLOT_LABEL)
-		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		box.add_child(swatch)
-		box.add_child(count)
-		panel.add_child(box)
-		# Numéro de la touche dans le coin (hors du conteneur, qui le centrerait).
-		var corner := Control.new()
-		corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		corner.add_child(key)
-		panel.add_child(corner)
-		hotbar.add_child(panel)
-		_slots.append({"panel": panel, "swatch": swatch, "count": count, "key": key})
+	return HotbarStrip.rect_in(view_size)
 
 
 func _refresh_hotbar() -> void:
-	if player == null or not is_instance_valid(player):
-		return
-	var slots := player.interaction.hotbar.slots
-	for i in _slots.size():
-		var s := _slots[i]
-		var id := slots[i]
-		var unlimited := Blocks.is_unlimited(id)
-		var n := inventory.get_count(id)
-		s["swatch"].set_block(id)
-		if id == Blocks.AIR:
-			s["count"].text = ""
-		else:
-			s["swatch"].modulate.a = 1.0 if n > 0 or unlimited else SLOT_EMPTY_ALPHA
-			s["count"].text = "∞" if unlimited else str(n)
-		s["panel"].tooltip_text = "%d : %s" % [i + 1, slot_name(i)]
-		var chosen := i == player.interaction.selected_slot
-		var bare := id == Blocks.AIR and not chosen
-		s["panel"].theme_type_variation = UiStyle.SLOT_CHOSEN if chosen else (UiStyle.SLOT_EMPTY if bare else UiStyle.SLOT)
-		# Case vide : son numéro est écrit sur le monde, pas sur du papier.
-		s["key"].theme_type_variation = UiStyle.WORLD_SMALL if bare else UiStyle.SLOT_LABEL
+	if player != null and is_instance_valid(player):
+		hotbar.show_slots(player.interaction.hotbar.slots, player.interaction.selected_slot, inventory)
 
 
 ## Oublie les annonces passées et tient pour connues les recettes que
@@ -1467,14 +1437,14 @@ static func item_notice(key: String, n: int) -> String:
 ## Nom affiché pour la case `i` de la barre.
 func slot_name(i: int) -> String:
 	var id := player.interaction.hotbar.slots[i]
-	return "case vide (%s : sac)" % KeyLabels.of("toggle_bag") if id == Blocks.AIR else Blocks.get_display_name(id)
+	return "rien ici (%s : sac)" % KeyLabels.of("toggle_bag") if id == Blocks.AIR else Blocks.get_display_name(id)
 
 
-## Textes des cases de la barre (pour les tests) : nombre de blocs ou "".
+## Compte de chaque place de la barre (pour les tests), "" s'il n'y a rien à compter.
 func get_hotbar_counts() -> PackedStringArray:
 	var out := PackedStringArray()
-	for s in _slots:
-		out.append(s["count"].text)
+	for i in WS.HOTBAR_SIZE:
+		out.append(hotbar.count_text(i))
 	return out
 
 
@@ -1504,8 +1474,8 @@ func hint_text() -> String:
 	var totem := player.targeted_base()
 	if not totem.is_empty():
 		if player.is_member_of(totem):
-			return "%s : gérer la base « %s »" % [KeyLabels.of("interact"), totem["name"]]
-		return "%s : base « %s » de %s" % [KeyLabels.of("interact"), totem["name"], totem["owner_name"]]
+			return "%s : t'occuper de « %s »" % [KeyLabels.of("interact"), totem["name"]]
+		return "%s : voir la base de %s" % [KeyLabels.of("interact"), totem["owner_name"]]
 	var stone := stone_hint()
 	if not stone.is_empty():
 		return stone
@@ -1514,11 +1484,22 @@ func hint_text() -> String:
 		return beast
 	if player.nearest_raft() != null:
 		return KeyLabels.fill("{interact} : prendre la barre du radeau")
-	if player.interaction.get_selected_block() == Blocks.TOTEM:
-		return KeyLabels.capitalized(KeyLabels.of("place_block")) \
-			+ " : poser un totem pour fonder une base (zone de %d × %d blocs)" \
-			% [2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1]
-	return ""
+	return totem_hint()
+
+
+## Le totem en main : ce qu'il fera là où on le poserait, ou de combien il faut
+## encore s'éloigner du départ ; rien face au vide, ni chez soi, ni chez un autre.
+func totem_hint() -> String:
+	var hand := player.interaction
+	if hand.get_selected_block() != Blocks.TOTEM or not hand.can_place_at_target():
+		return ""
+	var at: Vector3i = hand.target_place
+	if not player.base_at(at.x, at.z).is_empty():
+		return ""
+	var steps := BaseZone.steps_from_spawn(at, Vector2i(floori(arrival.x), floori(arrival.z)))
+	if steps > 0:
+		return TOTEM_TOO_CLOSE % ["un pas" if steps == 1 else "%d pas" % steps]
+	return KeyLabels.fill("{place_block} : poser le totem, et fonder ta base ici")
 
 
 ## Aide devant la pierre de chemin visée (même ordre que Player.interact :
@@ -1571,10 +1552,14 @@ func _update_base_ui() -> void:
 	var here_id := int(here.get("id", 0))
 	if here_id != _current_base_id:
 		if here_id != 0:
-			notify("Tu entres dans « %s » (%s)." % [here["name"], here["owner_name"]])
+			# Une base qui vient de naître là où l'on est : son totem l'a déjà dit.
+			if _bases_met.has(here_id):
+				notify("Te revoilà à « %s »." % here["name"] if player.is_member_of(here)
+					else "Tu arrives chez %s." % here["owner_name"])
 		elif bases.has(_current_base_id):
 			notify("Tu quittes « %s »." % bases[_current_base_id]["name"])
 		_current_base_id = here_id
+	_bases_met = bases.duplicate()
 	if base_panel.visible:
 		if bases.has(base_panel.base_id):
 			_refresh_base_panel(base_panel.base_id)

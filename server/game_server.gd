@@ -708,15 +708,29 @@ func _raft_entries() -> Array:
 ## Refus d'une action sur un bloc qui méritent une explication (zones
 ## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
 ## (trop loin…) se comprennent d'eux-mêmes.
-const _EXPLAINED_PREFIXES := ["zone de", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
-	"ne se casse pas", "autour d'une pierre"]
+const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
+	UNBREAKABLE_REFUSAL, "autour d'une pierre"]
+const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 
 func _block_refusal_message(peer_id: int, refusal: String) -> void:
 	for prefix: String in _EXPLAINED_PREFIXES:
 		if refusal.begins_with(prefix) and players.has(peer_id):
-			game.receive_message.rpc_id(peer_id, "Refusé : %s." % refusal)
+			game.receive_message.rpc_id(peer_id, refusal_text(refusal))
 			return
+
+
+## Un refus, dit au joueur en une phrase.
+static func refusal_text(refusal: String) -> String:
+	if refusal.begins_with(UNBREAKABLE_REFUSAL):
+		return "%s : ça ne se casse pas." % refusal.trim_prefix(UNBREAKABLE_REFUSAL + " (").trim_suffix(")")
+	return "%s%s." % [refusal.left(1).to_upper(), refusal.substr(1)]
+
+
+## Vrai si `text` est un refus d'une action sur un bloc (refusal_text).
+static func is_refusal_text(text: String) -> bool:
+	return text.ends_with(refusal_text(UNBREAKABLE_REFUSAL + " ()")) \
+		or _EXPLAINED_PREFIXES.any(func(p: String) -> bool: return text.begins_with(p.left(1).to_upper() + p.substr(1)))
 
 
 func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
@@ -725,8 +739,7 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 	waystone_keeper.bases_changed()
 	print("[Serveur] « %s » fonde « %s » en %s" % [p.nickname, base.name, totem])
 	_broadcast_base(base)
-	game.receive_message.rpc_id(p.peer_id, "Base « %s » fondée : zone de %d × %d blocs protégée."
-		% [base.name, 2 * WS.BASE_ZONE_HALF + 1, 2 * WS.BASE_ZONE_HALF + 1])
+	game.receive_message.rpc_id(p.peer_id, "Te voilà chez toi : seuls toi et tes invités pouvez bâtir autour de ce totem.")
 	# Première base (ou l'ancienne a disparu) : elle devient le point de réapparition.
 	if not _is_member_of(p, p.home_base):
 		_set_home(p, base.id)
@@ -774,7 +787,7 @@ func _remove_base(base: BaseManager.BaseData) -> void:
 		var other: ServerPlayer = players[id]
 		if other.home_base == base.id:
 			_set_home(other, 0)
-			game.receive_message.rpc_id(id, "La base « %s » n'existe plus : tu réapparaîtras au point de départ." % base.name)
+			game.receive_message.rpc_id(id, "La base « %s » n'existe plus : tu reviendras au point de départ." % base.name)
 
 
 func _broadcast_base(base: BaseManager.BaseData) -> void:
@@ -869,7 +882,7 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 	if not base.is_member(p.key):
 		return _base_refusal(peer_id, "tu n'es pas invité dans cette base")
 	_set_home(p, base_id)
-	game.receive_message.rpc_id(peer_id, "Tu réapparaîtras à « %s »." % base.name)
+	game.receive_message.rpc_id(peer_id, "« %s » est maintenant ton chez-toi." % base.name)
 	return ""
 
 
@@ -1600,7 +1613,7 @@ func break_refusal(p: ServerPlayer, pos: Vector3i) -> String:
 	if Blocks.is_unbreakable(current):
 		# Réglage « unbreakable » (pierres de chemin, blocs d'un pack) :
 		# message tiré de la définition, jamais propre à un bloc.
-		return "ne se casse pas (%s)" % Blocks.get_display_name(current)
+		return "%s (%s)" % [UNBREAKABLE_REFUSAL, Blocks.get_display_name(current)]
 	if not Blocks.is_breakable(current):
 		return "rien à casser"
 	var totem_base := _totem_base_at(pos)

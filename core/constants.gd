@@ -325,6 +325,8 @@ const MIN_BREAKABLE_Y := 1
 const STACK_MAX := 999
 ## Nombre de cases (et de touches, actions slot_1 à slot_9) de la barre de blocs.
 const HOTBAR_SIZE := 9
+## Durée (s) pendant laquelle le viseur se fie à sa dernière lecture des zones gardées.
+const ZONE_ANSWER_TIME := 0.5
 ## Après un changement de la barre, le client l'envoie au serveur (qui la
 ## sauvegarde) au plus une fois par ce délai (s).
 const HOTBAR_SYNC_DELAY := 1.0
@@ -401,6 +403,10 @@ const BASE_SPAWN_CLEARANCE := 16
 const BASE_LABEL_HEIGHT := 2.2
 ## Taille de cette étiquette (mètres par pixel de texte).
 const BASE_LABEL_PIXEL_SIZE := 0.005
+## Plus près que cela (blocs), l'étiquette garde sa taille à l'écran au lieu de
+## grossir ; plus près encore, elle s'efface : on est chez soi, on le sait.
+const BASE_LABEL_NEAR := 16.0
+const BASE_LABEL_FADE := Vector2(5.0, 9.0)
 
 # --- Artisanat (jalon 6) ---------------------------------------------------------
 
@@ -1638,13 +1644,9 @@ const HINT_BOTTOM_OFFSET := 172.0
 const HINT_THIRD_PERSON_TOP := 0.12
 ## Aide sous le viseur (prendre, poser), le temps d'apprendre : un geste cesse
 ## d'y être montré après LESSON_SUCCESSES appuis réussis (comptés dans le
-## profil local, GestureLessons). Haut de l'aide : AIM_HELP_BELOW_CROSSHAIR px
-## sous le viseur ; en troisième personne, AIM_HELP_BELOW_HINT px sous l'aide
-## contextuelle. Elle apparaît et s'efface en AIM_HELP_FADE s ; ce qu'elle
+## profil local, GestureLessons), à la place de l'aide contextuelle. Elle apparaît et s'efface en AIM_HELP_FADE s ; ce qu'elle
 ## répond à un clic sans effet y reste AIM_MESSAGE_SECONDS s.
 const LESSON_SUCCESSES := 3
-const AIM_HELP_BELOW_CROSSHAIR := 34.0
-const AIM_HELP_BELOW_HINT := 42.0
 const AIM_HELP_FADE := 0.15
 const AIM_MESSAGE_SECONDS := 3.0
 ## Au-delà de ce délai (s), une prise ou une pose demandée au serveur n'attend
@@ -2280,6 +2282,9 @@ const AVATAR_TROUSERS_CHOICES: Array[String] = ["waystone:sapin", "waystone:mari
 const AVATAR_CONTRAST_HUE := 0.1
 const AVATAR_CONTRAST_SATURATION := 0.3
 const AVATAR_CONTRAST_LUMA := 0.12
+## Écart de couleur (OKLab, voir Appearance.color_distance) en dessous duquel une
+## écharpe se perd sur son manteau : le conseil de « Mon Passeur », pas un tirage.
+const AVATAR_SCARF_DISTANCE := 0.125
 ## Teintes de peau et couleurs de cheveux.
 const AVATAR_SKIN_TONES := {
 	"waystone:peau_claire": Color("f3d2b5"), "waystone:peau_doree": Color("e5b48f"),
@@ -2473,8 +2478,9 @@ const FP_ARMS_SWITCH_TIME := 0.15
 ## que BLOCK_ACTION_REPEAT : clic maintenu, il ne quitte pas la main.
 const FP_TOOL_SWITCH_TIME := 0.1
 const FP_TOOL_LINGER := 0.35
-## Bras dessiné (manche et main) : triangles au plus, sans ce qu'il tient.
-const ARMS_MAX_TRIANGLES := 650
+## Bras dessiné (manche et main) : triangles au plus, avec l'outil du sac ; un bloc
+## tenu s'y ajoute (MATTER_TRIANGLES_MAX).
+const ARMS_MAX_TRIANGLES := 740
 ## Bras en vue subjective discret : au repos, bloc tenu, il couvre au plus
 ## cette part de l'écran (pixels, écran 16:9, focale du jeu, toutes carrures).
 const FP_ARMS_MAX_SCREEN_SHARE := 0.022
@@ -2510,9 +2516,10 @@ const PHOTO_DIR := "user://photos"
 const PHOTO_FLASH_TIME := 0.3
 
 # --- Arrivée (client/arrival_veil.gd) ----------------------------------------------
-## Trait de progression : taille, et distance sous le milieu de l'écran (pixels).
-const ARRIVAL_BAR_SIZE := Vector2(220.0, 4.0)
-const ARRIVAL_BAR_DOWN := 34.0
+## Le rivage qui s'y peint : sa taille, et de combien il monte au-dessus du milieu de
+## l'écran pour laisser la place à la phrase (pixels).
+const ARRIVAL_SKETCH_SIZE := Vector2(640.0, 300.0)
+const ARRIVAL_SKETCH_UP := 34.0
 ## Images d'affilée où tout est là avant qu'il se lève ; durée du fondu (s).
 const ARRIVAL_CALM_FRAMES := 10
 const ARRIVAL_FADE := 0.7
@@ -2539,6 +2546,6 @@ const FINGERPRINT_GRID := 48
 ## Dossier des sauvegardes. user:// car res:// est en lecture seule une fois
 ## le jeu exporté. Sur Mac : ~/Library/Application Support/Godot/app_userdata/Waystone/saves
 const SAVES_DIR := "user://saves"
-const DEFAULT_WORLD_NAME := "monde"
+const DEFAULT_WORLD_NAME := "Mon archipel"
 ## Mondes des outils et des tests : jamais proposés dans le menu.
 const TOOL_WORLD_PREFIX := "__"
