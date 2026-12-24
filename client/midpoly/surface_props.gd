@@ -212,6 +212,7 @@ func _collect_jobs() -> void:
 			_chunks.erase(key)
 		var center := chunk_key(floori(player.global_position.x), floori(player.global_position.z))
 		if _chebyshev(key, center) > _radius + 1:
+			_dirty.erase(key) # rien à refaire là où l'on n'est plus
 			continue
 		_chunks[key] = _make_chunk_node(key, result["plan"])
 		_set_chunk_shadows(key, _chunks[key])

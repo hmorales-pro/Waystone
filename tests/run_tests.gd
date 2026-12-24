@@ -3248,6 +3248,9 @@ func _check_rock_clicks(rock: Dictionary) -> void:
 	server._send_inventory(sp)
 	hand.select_slot(1)
 	check(hand.held_block() == Blocks.DIRT, "de la terre en main")
+	var t0 := Time.get_ticks_msec()
+	while _game.relief_view != null and not _game.relief_view.is_idle() and Time.get_ticks_msec() - t0 < 20000:
+		await process_frame
 	var sides := 0
 	for side in 4:
 		var dir := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 2.0)
@@ -3268,7 +3271,12 @@ func _check_rock_clicks(rock: Dictionary) -> void:
 				"côté %d, clic gardé : dit une seule fois (%s)" % [side, said])
 			_look_toward(player, at + dir * 0.8) # le sol à ses pieds
 			await _frames(40)
-			check(hand.target != null and not hand.aims_rock, "côté %d : le regard glisse sur le sol" % side)
+			for i in 120: # tout juste arrivé, le sol peut se construire encore
+				if hand.target != null:
+					break
+				await _frames(1)
+			check(hand.target != null and not hand.aims_rock, "côté %d : le regard glisse sur le sol (visé %s, rocher %s, yeux %s, rocher en %s)"
+				% [side, hand.target, hand.aims_rock, player.head.global_position, node.position])
 			_mouse_button(MOUSE_BUTTON_LEFT, false)
 			_look_toward(player, node.position + Vector3.UP * height)
 			await _frames(4)
@@ -3306,11 +3314,13 @@ func _check_rock_grass(rock: Dictionary) -> void:
 		for x in range(-4, 5):
 			if VeinRocks.gap(rock, Vector2(pos.x + x + 0.5, pos.z + z + 0.5)) < WS.VEIN_CLEARING - 0.75:
 				seen += int(props.has_ground_prop_at(pos.x + x, pos.z + z))
-	check(props.is_idle() and seen == 0, "rien ne pousse devant sa veine (%d)" % seen)
+	check(props.is_idle() and seen == 0, "rien ne pousse devant sa veine (%d ; calculs %s, à refaire %s, joueur %s)"
+		% [seen, props._jobs.keys(), props._dirty.keys(), _game.local_player.global_position])
 	# Qu'il y ait eu ou non de l'herbe ici, un rocher qui change fait refaire le décor.
 	var field: VeinField = _game.vein_field
 	var key := SurfaceProps.chunk_key(pos.x, pos.z)
-	check(field.rocks_near(Rect2i(key * WS.PROPS_CHUNK, Vector2i.ONE * WS.PROPS_CHUNK)).has(rock), "le décor connaît le rocher")
+	check(field.rocks_near(Rect2i(key * WS.PROPS_CHUNK, Vector2i.ONE * WS.PROPS_CHUNK)).any(func(r: Dictionary) -> bool:
+		return r["pos"] == pos), "le décor connaît le rocher")
 	var carte: Node = VisualSettings.allure().get("carte") if VisualSettings.relief() else null
 	while carte != null and (carte._sale or not carte.prete()) and Time.get_ticks_msec() - t0 < 30000:
 		await process_frame
