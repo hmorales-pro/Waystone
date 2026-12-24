@@ -1015,6 +1015,8 @@ const FRAGMENT_CARD_STEP := 1.0
 const FRAGMENT_CARD_MIN_READ := 1.0
 const FRAGMENT_CARD_STILL_RADIUS := 0.25
 const FRAGMENT_CARD_STILL_TIME := 0.3
+## Un message qui suit une carte de texte attend au moins ce temps (s).
+const NOTE_AFTER_CARD_DELAY := 1.0
 const FRAGMENT_CARD_TITLE_SIZE := 26
 const FRAGMENT_CARD_TEXT_SIZE := 18
 const FRAGMENT_CARD_WIDTH := 620.0

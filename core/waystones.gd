@@ -908,6 +908,19 @@ static func need_text(offering_id: int, amount: int, have: int) -> String:
 		where_found(offering_id)]
 
 
+## Piste d'une pierre trouvée : ce qu'elle attend, et où ; puis, l'offrande en
+## poche, qu'il ne reste qu'à la porter.
+static func need_piste(s: Stone) -> String:
+	var id := offering_id(s)
+	return "La pierre %s attend %d × %s : on en trouve %s." % [of_region(s.region), s.amount,
+		Blocks.get_display_name(id), where_found(id)]
+
+
+static func ready_piste(s: Stone) -> String:
+	return "Tu as de quoi rallumer la pierre %s : apporte-lui %d × %s." % [of_region(s.region), s.amount,
+		Blocks.get_display_name(offering_id(s))]
+
+
 ## Id du bloc demandé par la pierre (-1 : offrande inconnue de ce jeu).
 static func offering_id(s: Stone) -> int:
 	var id := Blocks.id_of(s.offering)

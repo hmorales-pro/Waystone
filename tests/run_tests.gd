@@ -181,6 +181,7 @@ func _run() -> void:
 	_test("filons : la voisine d'une pierre rallumée montre un filon, même lu en partie", _test_vein_neighbor)
 	_test("filons : monde d'avant (cercle inchangé), règle fausse, fichier illisible", _test_vein_old_world)
 	_test("filons : carte (deux signes, traits, légende) et page au crayon", _test_vein_map)
+	_test("filons : la piste d'une pierre trouvée passe devant les conseils", _test_stone_piste)
 	_test("filons : rocher et fleurs de l'allure de base, éveil de proche en proche", _test_vein_shapes)
 	_test("filons : relevés d'un joueur qui grimpe sur un rocher, aucune force perdue (calcul seul)", _test_vein_climb)
 	_test("filons : ni herbe ni fleur ni caillou devant une veine (deux allures)", _test_vein_clearing)
@@ -394,6 +395,7 @@ func _run() -> void:
 	await _test_async("pierres de chemin en partie : rayon de nuit, allumage, menhir allumé", _test_solo_waystone_display)
 	await _test_async("filons en partie : rochers affichés, posés au sol, qui arrêtent, visés, cachés, éveillés", _test_solo_veins)
 	await _test_async("carte de texte : lisible en marchant, effacée au premier pas après l'arrêt", _test_solo_text_card_steps)
+	await _test_async("carte de texte : cachée par la pause, et ce qui la suit attend qu'elle soit lue", _test_solo_text_card_pause)
 	await _test_async("partie solo : les modifications survivent au rechargement", _test_solo_reload)
 	await _test_async("radeau : appeler, prendre la barre, naviguer, échouer, passager", _test_solo_raft)
 	await _test_async("radeau : sauvegardé avec le monde", _test_solo_raft_reload)
@@ -2498,7 +2500,8 @@ func _test_vein_search() -> void:
 	check(s.seen.size() == 1 and s.has_seen(lead.x, lead.z) and Waystones.hint_of(s) == Waystones.Hint.NONE,
 		"approché : noté, plus de cercle (%s)" % [s.seen])
 	check(got.size() == 1 and got[0][2] == "vein" and RpcLog.of(calls, "receive_message").any(func(c: Array) -> bool:
-		return c[1] == WaystoneKeeper.VEIN_NOTED), "annoncé à tous, la phrase à lui")
+		return c[1] == WaystoneKeeper.VEIN_NOTED_CIRCLE % Waystones.of_region(s.region)), "annoncé à tous ; à lui, de quelle pierre, et où est passé le cercle (%s)"
+		% [RpcLog.of(calls, "receive_message")])
 	check(s.searched <= 1.0 and p.journal.has(Journal.ETAPES, Journal.FIRST_VEIN)
 		and not server.save.discoveries.has(Journal.ETAPES, Journal.FIRST_VEIN), "le temps repart de zéro ; étape du carnet, à lui seul")
 	k.player_sampled(p, 1.0)
@@ -2871,6 +2874,39 @@ func _set_waystone_rule(on: bool) -> void:
 	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
 	save.rules.overrides[WS.RULE_WAYSTONES] = on
 	save.store_to_disk()
+
+
+## Une pierre trouvée qui attend passe devant les conseils du début : ce qu'il lui
+## faut et où, puis qu'on a de quoi ; rallumée, elle laisse la place.
+func _test_stone_piste() -> void:
+	var ws := _screen_waystones()
+	var j := Journal.new()
+	var bag := Inventory.new()
+	check(Hud.stone_piste(j, ws, bag).is_empty() and Hud.stone_piste(j, null, bag).is_empty(), "rien de trouvé : rien")
+	var keys: Array = ws.stones.keys()
+	keys.sort()
+	var asleep: Array[Waystones.Stone] = []
+	for key: String in keys:
+		var s: Waystones.Stone = ws.stones[key]
+		s.lit = false
+		if Waystones.offering_id(s) >= 0:
+			asleep.append(s)
+	check(asleep.size() >= 2, "deux pierres connues")
+	for s in asleep.slice(0, 2):
+		j.note(Journal.PIERRES, s.key, {Journal.ENTRY_DAY: 1})
+	var p := Hud.stone_piste(j, ws, bag)
+	check(p["stone"] == asleep[1].key and not p["ready"] and Waystones.where_found(Waystones.offering_id(asleep[1])) in p["text"]
+		and not "{" in p["text"], "la dernière trouvée, ce qu'elle attend et où : « %s »" % p["text"])
+	bag.add(Waystones.offering_id(asleep[0]), asleep[0].amount)
+	var ready := Hud.stone_piste(j, ws, bag)
+	if Waystones.offering_id(asleep[0]) != Waystones.offering_id(asleep[1]):
+		check(ready["stone"] == asleep[0].key and ready["ready"] and ready["key"] != asleep[0].key, "de quoi rallumer l'autre : elle d'abord (« %s »)" % ready["text"])
+	asleep[0].lit = true
+	asleep[1].lit = true
+	check(Hud.stone_piste(j, ws, bag).is_empty(), "rallumées : les conseils reviennent")
+	# Le charbon ne ressemble à rien qu'on connaisse : on dit à quoi.
+	check("éclats noirs" in Waystones.need_text(Blocks.COAL_ORE, 4, 0) and Waystones.where_found(Blocks.CLAY) == "dans les plaines",
+		"charbon : « %s »" % Waystones.need_text(Blocks.COAL_ORE, 4, 0))
 
 
 func _test_vein_map() -> void:
@@ -19773,6 +19809,8 @@ func _test_solo_waystone_offer() -> void:
 	var cs: Waystones.Stone = _game.waystones.stones[key]
 	check(cs.lit and cs.fragment == expected_fragment and [key, "lit"] in events
 		and (neighbor.is_empty() or [neighbor, "revealed"] in events), "le client reçoit la pierre et la voisine (%s)" % [events])
+	check(neighbor.is_empty() or hud._notes_after_card.any(func(n: Array) -> bool: return str(n[0]).begins_with("Ta carte (")),
+		"et la carte montre du nouveau : il le saura (%s)" % [hud._notes_after_card])
 	check(player.inventory.get_count(id) == 2, "et son inventaire")
 	check(_count_notifications(WaystoneKeeper.LIT_SELF) >= 1 and _count_notifications(WaystoneKeeper.OFFER_LIT) >= 1,
 		"« Pierre de chemin rallumée. », puis « Cette pierre brûle déjà. »")
@@ -20054,6 +20092,32 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
 		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
 	check(_count_notifications("Refusé") == 0, "jamais « Refusé : » devant une pierre")
+
+
+## Le menu pause cache la carte de texte, qui reprend ensuite ; ce qui doit être dit
+## après elle attend qu'elle soit lue.
+func _test_solo_text_card_pause() -> void:
+	var hud: Hud = _game.hud
+	hud.show_text_card("Entre deux pierres", "Une pierre seule ne sert à rien.")
+	hud.clear_notifications()
+	hud.notify_after_card("Après la carte.")
+	await _frames(2)
+	hud.open_pause()
+	await _frames(2)
+	var alpha: float = hud._text_card.modulate.a
+	check(not hud._text_title.is_visible_in_tree() and not hud._text_body.is_visible_in_tree(), "en pause : la carte n'est plus sur le menu")
+	await create_timer(WS.FRAGMENT_CARD_FADE_IN).timeout
+	check(is_equal_approx(hud._text_card.modulate.a, alpha), "et elle attend")
+	hud.close_pause()
+	await _frames(3)
+	check(hud._text_title.is_visible_in_tree() and hud.text_card().size() == 2, "le jeu repris : elle est là")
+	await create_timer(WS.NOTE_AFTER_CARD_DELAY).timeout
+	check(_count_notifications("Après la carte.") == 0, "ce qui la suit attend qu'elle soit lue")
+	hud._text_tween.kill()
+	hud._text_card.visible = false
+	await _frames(3)
+	check(_count_notifications("Après la carte.") == 1, "puis se dit, une fois")
+	hud.clear_notifications()
 
 
 ## La carte de texte d'un fragment reçu en marchant (lu en passant à 20
@@ -24036,10 +24100,20 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
-	var t_stone := Time.get_ticks_msec()
-	while hud.is_piste_finishing() and Time.get_ticks_msec() - t_stone < 5000:
-		await process_frame
+	var piste_struck := func() -> void:
+		var since := Time.get_ticks_msec()
+		while hud.is_piste_finishing() and Time.get_ticks_msec() - since < 5000:
+			await process_frame
+		await _frames(3)
+	await piste_struck.call()
+	# Tant qu'elle attend son offrande, c'est d'elle qu'on parle.
+	var asleep: Waystones.Stone = _game.waystones.stones["waystone:stone.4_4"]
+	check(hud.piste_key().begins_with(asleep.key) and hud.piste_text().contains(Blocks.get_display_name(Waystones.offering_id(asleep))),
+		"la pierre trouvée passe avant (%s : %s)" % [hud.piste_key(), hud.piste_text()])
+	asleep.lit = true
 	await _frames(3)
+	check(hud.is_piste_finishing(), "rallumée : sa piste se raye")
+	await piste_struck.call()
 	check(hud.piste_key() == "waystone:piste.journal", "piste du carnet affichée (%s)" % hud.piste_key())
 	await create_timer(WS.JOURNAL_REQUEST_INTERVAL + 0.1).timeout
 	hud.open_journal()
@@ -24053,6 +24127,7 @@ func _test_solo_journal_panel() -> void:
 		await process_frame
 	await _frames(3)
 	check(hud.piste_key() == "" and hud.piste_text() == "", "plus de piste ensuite")
+	asleep.lit = false
 	# Annonce aux anciens (jalon 9) : regardée une fois par session ; un
 	# nouveau monde n'y a pas droit. Pistes finies sans pierre au carnet :
 	# une carte de texte, une seule fois.

@@ -60,9 +60,11 @@ const OFFER_NOT_A_STONE := "pas une pierre de chemin"
 ## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
 const LIT_SELF := "Pierre de chemin rallumée."
 const LIT_OTHERS := "%s a rallumé la %s."
-## Filons : à qui note un rocher ; à qui cherche une pierre quand sa carte se
-## précise.
-const VEIN_NOTED := "Un filon affleure ici. C'est noté sur ta carte."
+## Filons : à qui note un rocher, avec la contrée de sa pierre (le carnet la dit
+## aussi) ; la même, quand le cercle de ce filon s'efface de la carte ; à qui
+## cherche une pierre quand sa carte se précise.
+const VEIN_NOTED := "Le filon de la pierre %s affleure ici. C'est noté sur ta carte."
+const VEIN_NOTED_CIRCLE := "Le filon de la pierre %s affleure ici. C'est noté sur ta carte, à la place du cercle."
 const MAP_CLEARER := "Ta carte s'est précisée : une pierre dort par ici."
 ## Suffixe de la clé qui tire le décalage du cercle d'une pierre quand son
 ## filon en a eu un autre : le même décalage pour les deux trahirait la pierre.
@@ -832,12 +834,15 @@ func _read_veins(p: ServerPlayer) -> String:
 			read = key
 			if s.has_seen(pos.x, pos.z):
 				continue
+			var circled := Waystones.hint_of(s) == Waystones.Hint.VEIN
 			s.seen.append([pos.x, pos.z, r["heading"], VeinSites.form(r["rank"])])
 			s.restart_search()
 			_compute_zone(s)
 			store_file()
 			broadcast(key, "vein")
-			server.game.receive_message.rpc_id(p.peer_id, VEIN_NOTED)
+			circled = circled and Waystones.hint_of(s) == Waystones.Hint.NONE
+			server.game.receive_message.rpc_id(p.peer_id,
+				(VEIN_NOTED_CIRCLE if circled else VEIN_NOTED) % Waystones.of_region(s.region))
 	return read
 
 
