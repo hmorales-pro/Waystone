@@ -21489,8 +21489,9 @@ func _test_solo_bases() -> void:
 	var home := server.home_position(base)
 	check(Vector2(home.x - totem.x - 0.5, home.z - totem.z - 0.5).length() <= WS.BASE_RESPAWN_SEARCH * 1.5,
 		"réapparition à côté du totem")
-	check(player.global_position.distance_to(home) < 0.6 and sp.position.distance_to(home) < 0.01,
-		"le joueur y est (client et serveur)")
+	# Le serveur a pu recevoir déjà un rapport du joueur, posé sur le sol montré.
+	check(player.global_position.distance_to(home) < 0.6 and sp.position.distance_to(home) < 0.6,
+		"le joueur y est (client %s et serveur %s, au lieu de %s)" % [player.global_position, sp.position, home])
 	var feet := Vector3i(home.floor())
 	check(_game.world.get_block(feet) == Blocks.AIR and Blocks.is_solid(_game.world.get_block(feet + Vector3i.DOWN)),
 		"debout sur le sol, pas dans un bloc")
@@ -21522,7 +21523,7 @@ func _test_solo_bases() -> void:
 	_game.hud._unhandled_input(h_event)
 	check(not mv.visible, "H ferme la carte")
 	await _frames(3)
-	check(sp.position.distance_to(home) < 1.0, "et ramène à la base (%s au lieu de %s)" % [sp.position, home])
+	check(sp.position.distance_to(home) < 0.6, "et ramène à la base (%s au lieu de %s)" % [sp.position, home])
 	_game.hud.set_map_visible(false)
 
 	# Retirer son totem : la base disparaît.
