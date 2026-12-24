@@ -335,6 +335,7 @@ func _run() -> void:
 	_test("relief sans cubes : le charbon des pentes se voit, là où le viseur le prend", _test_relief_ore)
 	_test("relief sans cubes : une veine noircit la roche autour, et se calcule vite", _test_relief_ore_halo)
 	_test("relief sans cubes : le contour cerne ce qu'on voit du bloc visé", _test_relief_outline)
+	_test("relief sans cubes : au bord d'un trou, le sol d'origine garde sa matière", _test_relief_hole_rim)
 	_test("le Passeur : triangles par version (proche, loin), bloc tenu", _test_avatar_mesh)
 	_test("le Passeur : apparence tirée du pseudo, nettoyage", _test_appearance)
 	_test("le Passeur : allure et pose déduites du mouvement", _test_avatar_motion)
@@ -25443,6 +25444,43 @@ func _test_relief_outline() -> void:
 	check(steep > 10 and flat > 10, "des blocs de pente (%d) et de plat (%d)" % [steep, flat])
 	check(out_of_block == 0, "à flanc de pente, le contour tient dans la hauteur du bloc (%d points dehors)" % out_of_block)
 	check(loose <= (steep + flat) / 20, "contours fermés (%d bouts libres)" % loose)
+
+
+## Un bloc creusé dans un pré en pente découvre les flancs d'origine de ses voisins,
+## tout minces : ils gardent la pente de la peau, donc son herbe. Avant, leur
+## propre pente (presque verticale) y faisait peindre des éclats de roche rose.
+func _test_relief_hole_rim() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var spawn := shape.find_spawn_point()
+	var rims := 0
+	var stony := 0
+	var holes := 0
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 12):
+		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
+		var col := shape.column(c.x, c.z)
+		if col.y != Biomes.PLAINS or col.x <= WS.SEA_LEVEL + 2:
+			continue
+		var bare := ReliefMesh.new()
+		bare.build(shape, ChunkEdits.new(), k)
+		var slopes := {}
+		for i in bare.pos.size():
+			slopes[Vector2i(roundi(bare.pos[i].x * 8), roundi(bare.pos[i].z * 8))] = bare.uv[i].x
+		var edits := ChunkEdits.new()
+		for x in 3:
+			var h := shape.surface_height(c.x + x, c.z)
+			edits.set_block(Vector3i(c.x + x, h - 1, c.z), Blocks.AIR, shape.block_at(c.x + x, h - 1, c.z))
+		var dug := ReliefMesh.new()
+		dug.build(shape, edits, k)
+		holes += 1
+		for t in dug.cells.size():
+			if dug.cells[t] >> 16 == ShownGround.UP or (dug.cu2[t * 3] >> 16) & 0xFF == 255:
+				continue
+			rims += 1
+			for i in range(t * 3, t * 3 + 3):
+				var before: Variant = slopes.get(Vector2i(roundi(dug.pos[i].x * 8), roundi(dug.pos[i].z * 8)))
+				stony += int(before != null and dug.uv[i].x > float(before) + 0.15)
+	check(holes > 5 and rims > 0 and stony == 0, "%d trous, %d flancs d'origine découverts, %d sommets devenus roche" % [holes, rims, stony])
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes

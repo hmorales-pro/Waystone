@@ -174,6 +174,11 @@ void fragment() {
 	if (creuse > 0.5) {
 		vec3 k = COLOR.rgb * (0.86 + 0.20 * rf.b + (rf.g - 0.5) * 0.25);
 		c = mix(k, k * vec3(0.92, 0.96, 1.06), 0.5);
+		// Des touches larges, d'un pan à l'autre : la terre remuée, pas du papier.
+		vec3 fa = abs(n);
+		vec2 pd = fa.y > max(fa.x, fa.z) ? monde.xz : (fa.x > fa.z ? monde.zy : monde.xy);
+		vec4 td = texture(pinceau, pd * 0.16 + 0.43);
+		c *= mix(vec3(0.72, 0.75, 0.82), vec3(1.10, 1.05, 0.96), smoothstep(0.34, 0.62, td.g * 0.6 + td.b * 0.4));
 		// Un talus resté en herbe garde la couleur du pré.
 		// (plus sombre au pied, brossé dans le sens de la pente).
 		float pre_creuse = step(COLOR.r * 1.05, COLOR.g) * step(COLOR.b * 1.3, COLOR.g);

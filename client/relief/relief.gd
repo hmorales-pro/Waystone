@@ -19,7 +19,7 @@ extends ShownGround
 
 const SIZE := 16
 const STEEP := 0.55 # normale.y sous laquelle un bloc creusé montre son côté
-const FLANK_BLEND := 0.45 # part de la normale de la face dans un flanc
+const FLANK_BLEND := 0.25 # part de la normale de la face dans un flanc
 ## Part d'un bloc dans une couleur de coin (quatre colonnes font 252 sur 255).
 const QUART := 63
 ## Grappes de minerai : pierres toutes taillées (_tailler), tirées parmi MODELES.
@@ -328,6 +328,12 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 	var na := n_[ip]
 	var nb := n_[iq]
 	var nc := n_[ir]
+	# La pente est celle de la peau, même pour un flanc : il n'y en a qu'au bord
+	# d'un trou, où un sol en herbe doit rester de l'herbe (sinon l'allure y peint
+	# un éclat de roche).
+	uv.append(Vector2(1.0 - na.y, creux_[ip]))
+	uv.append(Vector2(1.0 - nb.y, creux_[iq]))
+	uv.append(Vector2(1.0 - nc.y, creux_[ir]))
 	if code >> 16 != UP:
 		na = na.lerp(n, FLANK_BLEND).normalized()
 		nb = nb.lerp(n, FLANK_BLEND).normalized()
@@ -338,9 +344,6 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 	col.append(cc_[ip])
 	col.append(cc_[iq])
 	col.append(cc_[ir])
-	uv.append(Vector2(1.0 - na.y, creux_[ip]))
-	uv.append(Vector2(1.0 - nb.y, creux_[iq]))
-	uv.append(Vector2(1.0 - nc.y, creux_[ir]))
 	cu0.append(c0_[ip])
 	cu0.append(c0_[iq])
 	cu0.append(c0_[ir])
