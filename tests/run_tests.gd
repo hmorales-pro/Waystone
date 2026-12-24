@@ -22013,7 +22013,11 @@ func _test_solo_learning() -> void:
 	give.call({})
 	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
 		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
+	# Du verre fait barre pleine, puis tout le reste posé : il n'est que dans le sac.
+	give.call({"waystone:stone": 1, "waystone:grass": 1, "waystone:sand": 1, "waystone:planks": 1, "waystone:log": 1,
+		"waystone:clay": 1, "waystone:mud": 1, "waystone:snow": 1, "waystone:glass": 3})
 	give.call({"waystone:glass": 3})
+	check(not hand.hotbar.slots.has(Blocks.GLASS), "barre pleine : le verre reste au sac")
 	said.clear()
 	check(hud.aim_gestures().any(func(g: Dictionary) -> bool: return g["keys"] == ["toggle_bag"]), "aide : ouvrir le sac")
 	hand.press_place()
