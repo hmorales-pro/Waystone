@@ -29,6 +29,17 @@ varying vec3 normale;
 varying vec4 matiere; // herbe, sable, neige, boue
 varying vec4 contree; // forêt, marais, montagne, plage
 varying vec4 divers;  // argile, mousse luisante, creusé, hasard de la face
+#ifdef PE_SIMPLE
+varying vec2 dune;    // pente des dunes molles, relevée aux coins du sol
+#endif
+
+// Dunes molles du sable et de l'herbe : la lumière basse les accroche. `lod` :
+// flou de la lecture.
+vec2 pente_dune(vec2 p, float lod) {
+	const float P = 1.6;
+	float g0 = textureLod(pinceau, p * 0.019, lod).r;
+	return vec2(textureLod(pinceau, (p + vec2(P, 0.0)) * 0.019, lod).r - g0, textureLod(pinceau, (p + vec2(0.0, P)) * 0.019, lod).r - g0);
+}
 
 void vertex() {
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -36,6 +47,9 @@ void vertex() {
 	matiere = CUSTOM0;
 	contree = CUSTOM1;
 	divers = CUSTOM2;
+#ifdef PE_SIMPLE
+	dune = pente_dune(monde.xz, 2.0); // un coin par bloc : le grain fin y ferait du bruit
+#endif
 }
 
 void fragment() {
@@ -180,13 +194,15 @@ void fragment() {
 	float bp = pierre * (1.0 - creuse) + creuse * 0.5;
 	float ang = rg.b * TAU + rf.b * 2.0; // un seul tour : pas de rayures entre deux éclats
 	vec3 biais = vec3(cos(ang), sin(ang * 1.7) * 0.6, sin(ang)) * bp * 0.46 + pli;
-#ifndef PE_SIMPLE
-	// Dunes molles du sable et de l'herbe : la lumière basse les accroche.
+#ifdef PE_SIMPLE
+	vec2 pente = dune;
+#else
+	// Dunes molles (pente_dune), à chaque point.
 	const float P = 1.6;
 	float g0 = texture(pinceau, monde.xz * 0.019).r;
 	vec2 pente = vec2(texture(pinceau, (monde.xz + vec2(P, 0.0)) * 0.019).r - g0, texture(pinceau, (monde.xz + vec2(0.0, P)) * 0.019).r - g0);
-	biais += vec3(-pente.x, 0.0, -pente.y) * mix(1.1, 1.0, m.y) * (1.0 - bp); // jamais jusqu'à l'ombre
 #endif
+	biais += vec3(-pente.x, 0.0, -pente.y) * mix(1.1, 1.0, m.y) * (1.0 - bp); // jamais jusqu'à l'ombre
 	// Rides du vent sur le sable sec : par nappes éparses, de deux vents qui se
 	// croisent, tordues et sans suite d'un bout à l'autre de la plage. Jamais
 	// assez creuses pour qu'un soleil bas y couche des bandes d'ombre. Elles se

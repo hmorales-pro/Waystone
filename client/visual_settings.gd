@@ -20,6 +20,13 @@ static var _allure: Allure
 ## Vrai si --qualite= a été donné (sinon le style blocs garde les ombres
 ## d'avant le jalon 7, celles de scenes/game.tscn).
 static var _quality_explicit := false
+## « Moyenne » allégée : ce qui coûte sans presque se voir prend les valeurs de
+## WS.QUALITY_LIGHT et WS.PEINT_LIGHT (choix de l'essai de l'image, ImageChoice).
+static var _light := false
+## Réglage pour lequel l'allure gardée a été faite.
+static var _allure_setting := []
+## Valeurs imposées une à une, par-dessus tout (tools/cout_image.gd).
+static var imposed := {}
 
 
 ## Lit les arguments de lancement (après --) : {midpoly : bool, relief : bool,
@@ -79,6 +86,62 @@ static func configure(midpoly: bool, quality: String, relief_on := WS.RELIEF_STY
 	_relief = relief_on
 	_quality = quality if WS.QUALITY_LEVELS.has(quality) else WS.QUALITY_DEFAULT
 	_quality_explicit = true
+	_light = false
+
+
+## Qualité choisie par l'écran « Image » ou par l'essai (ImageSettings), au menu :
+## elle vaut pour le prochain monde ouvert. `--qualite=` l'emporte toujours.
+static func choose(p_quality: String, light := false) -> void:
+	_ensure()
+	if not _quality_explicit and WS.QUALITY_LEVELS.has(p_quality):
+		_take(p_quality, light and p_quality == WS.QUALITY_MEDIUM)
+
+
+## L'essai de l'image mesure toujours le même réglage, quel que soit celui du jeu :
+## revient ce qu'il faut rendre ensuite à `give_back`.
+static func borrow(p_quality: String) -> Array:
+	_ensure()
+	var own := [_quality, _light]
+	_take(p_quality, false)
+	return own
+
+
+static func give_back(own: Array) -> void:
+	_take(own[0], own[1])
+
+
+## Refait l'allure à la prochaine demande, allégée ou non (tools/cout_image.gd).
+static func remake(light: bool) -> void:
+	_allure = null
+	_take(_quality, light)
+
+
+## « Moyenne » allégée, sans refaire l'allure : qui l'appelle remet lui-même ce
+## qui est déjà montré à ce réglage (ImageScene.lighten).
+static func lighten() -> void:
+	_light = true
+	_allure_setting = [_quality, _light]
+
+
+## L'allure garde ses matières et ses maillages, faits pour un réglage : elle est
+## refaite à la prochaine demande s'il change (jamais pendant une partie).
+static func _take(p_quality: String, light: bool) -> void:
+	_quality = p_quality
+	_light = light
+	if _allure_setting != [_quality, _light]:
+		_allure = null
+	if MidPolyStyle.leaves_material != null:
+		MidPolyStyle.leaves_material.set_shader_parameter("hide_distance", float(get_value("leaf_hide_distance")))
+
+
+## Vrai si `--qualite=` a été donné au lancement.
+static func quality_is_explicit() -> bool:
+	_ensure()
+	return _quality_explicit
+
+
+static func is_light() -> bool:
+	return _light
 
 
 ## Vrai si le style mid-poly est actif (faux : ancien style cubique).
@@ -100,7 +163,17 @@ static func quality() -> String:
 
 ## Valeur `key` (WS.QUALITY_KEYS) du réglage de qualité actif.
 static func get_value(key: String) -> Variant:
-	return WS.QUALITY_PRESETS[quality()][key]
+	return pick(WS.QUALITY_PRESETS, WS.QUALITY_LIGHT, key)
+
+
+## Valeur `key` d'une table de réglages (`presets` : qualité -> valeurs ; `light` :
+## celles que « moyenne » allégée remplace).
+static func pick(presets: Dictionary, light: Dictionary, key: String) -> Variant:
+	if imposed.has(key):
+		return imposed[key]
+	if _light and light.has(key):
+		return light[key]
+	return presets[quality()][key]
 
 
 ## Vrai si le moteur de rendu `method` (RenderingServer.get_current_rendering_method)
@@ -145,6 +218,7 @@ static func apply_rendering(sun: DirectionalLight3D) -> void:
 		sun.directional_shadow_max_distance = get_value("sun_shadow_distance")
 	RenderingServer.directional_shadow_atlas_set_size(get_value("shadow_atlas"), true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(get_value("soft_shadow_quality"))
+	RenderingServer.environment_glow_set_use_bicubic_upscale(get_value("glow_smooth"))
 	if ssao_enabled():
 		RenderingServer.environment_set_ssao_quality(get_value("ssao_quality"), WS.SSAO_HALF_SIZE,
 			WS.SSAO_ADAPTIVE_TARGET, WS.SSAO_BLUR_PASSES, WS.SSAO_FADEOUT_FROM, WS.SSAO_FADEOUT_TO)
@@ -171,6 +245,7 @@ static func allure() -> Allure:
 	_ensure()
 	if _allure == null:
 		_allure = charger_allure(_allure_name)
+		_allure_setting = [_quality, _light]
 	return _allure
 
 

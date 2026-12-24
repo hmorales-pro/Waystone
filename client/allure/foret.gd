@@ -519,6 +519,11 @@ func _montrer_fin(node: Node3D, c: int, tampon: PackedFloat32Array) -> void:
 
 ## Rang de chaque maillage selon la distance de l'œil au centre de sa région,
 ## puis de son quart (à plat).
+## Les distances de l'allure ont changé : le rang de chaque arbre est à refaire.
+func revoir_distances() -> void:
+	_choisi = Vector2.INF
+
+
 func _choisir(at: Vector2) -> void:
 	var loin := allure.distance_arbre_loin()
 	var horizon := allure.distance_arbre_horizon()
