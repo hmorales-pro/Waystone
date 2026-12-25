@@ -463,6 +463,8 @@ func receive_base(data: Dictionary) -> void:
 		guests.append(str(g))
 	bases[id] = {"id": id, "owner_name": str(data.get("owner_name", "")),
 		"name": str(data.get("name", "")), "totem": totem, "guests": guests}
+	if hud != null:
+		hud.bases_changed()
 	var label: Label3D = _base_labels.get(id)
 	if label == null:
 		label = Label3D.new()
@@ -506,6 +508,8 @@ func _update_base_signs() -> void:
 
 func receive_base_removed(base_id: int) -> void:
 	bases.erase(base_id)
+	if hud != null:
+		hud.bases_changed()
 	vein_field.refresh()
 	var label: Label3D = _base_labels.get(base_id)
 	if label != null:

@@ -329,9 +329,16 @@ func _refresh() -> void:
 		for choice: String in buttons:
 			_style_choice(key, choice, buttons[choice], choice == appearance[key])
 		if _choice_names.has(key):
-			(_choice_names[key] as Label).text = Appearance.name_of(appearance[key])
+			(_choice_names[key] as Label).text = _name_beside(key, appearance[key])
 	_hint.text = "" if Appearance.scarf_visible(appearance) else SCARF_HINT
 	_rebuild_passeur()
+
+
+## Le nom entier du choix, s'il en dit plus que son bouton (« Gland » : « Gland de
+## bois » ; « Aucun » : rien à ajouter).
+static func _name_beside(key: String, choice: String) -> String:
+	var full := Appearance.name_of(choice)
+	return "" if key in SHORT_ROWS and WS.SOUVENIR_LABELS.get(choice) == full else full
 
 
 func _style_choice(key: String, choice: String, b: Button, selected: bool) -> void:

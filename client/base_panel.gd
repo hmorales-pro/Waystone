@@ -12,10 +12,15 @@ signal closed
 
 const PANEL_WIDTH := 460.0
 const OWN_TEXT := "Tu es chez toi."
-const HOME_TEXT := "C'est ici que tu reviens, avec {go_home} ou en t'évanouissant."
+const HOME_TEXT := "C'est ici que tu reviens, avec {go_home}."
+## Dans un monde où l'on peut s'évanouir (WorldRules.body_enabled).
+const HOME_TEXT_FAINT := "C'est ici que tu reviens, avec {go_home} ou en t'évanouissant."
+const CLOSE_TEXT := "Fermer ({pause})"
 const TITLE_STROKE_WIDTH := 110.0
 
 var base_id := 0
+## Règles du monde (Hud.set_rules).
+var rules := WorldRules.new()
 var _box: VBoxContainer
 ## Dernières données affichées (pour ne reconstruire que si elles changent).
 var _shown := ""
@@ -83,15 +88,15 @@ func show_base(base: Dictionary, is_owner: bool, is_member: bool, is_home: bool)
 
 	if is_member:
 		if is_home:
-			_add_text(KeyLabels.fill(HOME_TEXT))
+			_add_text(KeyLabels.fill(HOME_TEXT_FAINT if rules.body_enabled() else HOME_TEXT))
 		else:
 			var home := Button.new()
 			home.text = "En faire mon chez-moi"
 			home.pressed.connect(func() -> void: home_requested.emit(base_id))
 			_box.add_child(home)
 	var close := Button.new()
-	close.text = "Fermer (Échap)"
-	close.theme_type_variation = UiStyle.QUIET_BUTTON
+	close.text = KeyLabels.fill(CLOSE_TEXT)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close.pressed.connect(close_panel)
 	_box.add_child(close)
 

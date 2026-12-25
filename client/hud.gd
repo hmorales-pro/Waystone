@@ -90,8 +90,10 @@ var emote_wheel: EmoteWheel
 var journal_requests := 0
 ## Base dans laquelle se trouve le joueur (id), pour annoncer entrée et sortie.
 var _current_base_id := 0
-## Bases connues à l'image d'avant (_update_base_ui).
+## Bases déjà connues avant cette image (_update_base_ui), et vrai s'il faut les
+## relire : une base est arrivée, a changé ou a disparu (bases_changed).
 var _bases_met := {}
+var _bases_stale := true
 ## Annonce du biome : dernier biome relevé sous le joueur, depuis combien de
 ## temps (s), et dernier biome annoncé (-1 : aucun).
 var _biome_seen := -1
@@ -905,6 +907,7 @@ func day_line_text() -> String:
 func set_rules(rules: WorldRules) -> void:
 	_rules = rules
 	bag_panel.rules = rules
+	base_panel.rules = rules
 	if rules.body_enabled():
 		_rules_label.text = "Règles du monde : %s — %s" % [rules.display_name(), rules.summary()]
 	else:
@@ -1612,7 +1615,9 @@ func _update_base_ui() -> void:
 		elif bases.has(_current_base_id):
 			notify("Tu quittes « %s »." % bases[_current_base_id]["name"])
 		_current_base_id = here_id
-	_bases_met = bases.duplicate()
+	if _bases_stale:
+		_bases_stale = false
+		_bases_met = bases.duplicate()
 	if base_panel.visible:
 		if bases.has(base_panel.base_id):
 			_refresh_base_panel(base_panel.base_id)

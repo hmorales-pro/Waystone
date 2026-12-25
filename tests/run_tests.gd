@@ -16639,6 +16639,7 @@ func _test_solo_souvenirs() -> void:
 	panel.open(look, "Léa", [WS.SOUVENIR_ACORN])
 	await _frames(2)
 	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE, "porté mais pas rapporté : aucun")
+	check(panel.choice_text("souvenir").is_empty(), "« Aucun » : écrit sur son bouton, pas deux fois sur la ligne")
 	var row := panel.find_child("Row_souvenir", true, false)
 	var acorn_b: Button = row.find_child(WS.SOUVENIR_ACORN.validate_node_name(), true, false) if row != null else null
 	var hat_b: Button = row.find_child(WS.SOUVENIR_STRAW_HAT.validate_node_name(), true, false) if row != null else null
@@ -16646,7 +16647,7 @@ func _test_solo_souvenirs() -> void:
 		and hat_b != null and hat_b.disabled and hat_b.tooltip_text == "Chapeau de paille — pas encore rapporté (Plaine)",
 		"boutons : mot court, nom au survol ; pas rapporté : grisé, avec sa contrée")
 	panel.set_choice("souvenir", WS.SOUVENIR_STRAW_HAT)
-	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE and panel.choice_text("souvenir") == "Aucun",
+	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE and panel.choice_text("souvenir").is_empty(),
 		"pas encore rapporté : refusé")
 	panel.set_choice("souvenir", WS.SOUVENIR_ACORN)
 	await _frames(1)
@@ -21672,7 +21673,21 @@ func _test_solo_bases() -> void:
 	var texts: PackedStringArray = _game.hud.base_panel.get_texts()
 	check(_game.hud.base_panel.visible and "Le Port" in texts and "  Léa" in texts and "Inviter" in texts
 		and "Renommer" in texts, "panneau de base : nom, invités, actions (%s)" % ", ".join(texts))
-	check(texts.has(KeyLabels.fill(BasePanel.HOME_TEXT)), "panneau : point de réapparition")
+	check(texts.has(KeyLabels.fill(BasePanel.HOME_TEXT)) and not "\n".join(texts).contains("évanou"),
+		"panneau : point de réapparition, sans parler de s'évanouir en Balade")
+	_game.hud.base_panel.close_panel()
+	_game.hud.base_panel.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
+	_game.hud.open_base_panel(base.id)
+	check(_game.hud.base_panel.get_texts().has(KeyLabels.fill(BasePanel.HOME_TEXT_FAINT)), "en Voyage : on y revient aussi en s'évanouissant")
+	_game.hud.base_panel.close_panel()
+	_game.hud.base_panel.rules = _game.hud._rules
+	_game.hud.open_base_panel(base.id)
+	var close: Button = _game.hud.base_panel._box.get_child(-1)
+	check(close.text == KeyLabels.fill(BasePanel.CLOSE_TEXT) and close.theme_type_variation == &"", "« Fermer » est un vrai bouton")
+	# Rien de neuf : la liste des bases n'est pas recopiée à chaque image.
+	var met: Dictionary = _game.hud._bases_met
+	await _frames(3)
+	check(is_same(met, _game.hud._bases_met) and met.keys() == _game.bases.keys(), "bases connues : relues seulement quand elles changent")
 	server.handle_base_guest(me, base.id, "Léa", false)
 	await _frames(2)
 	check(not "  Léa" in _game.hud.base_panel.get_texts(), "le panneau suit les changements")
@@ -22274,7 +22289,15 @@ func _test_menu_pages() -> void:
 	check(coat.values().all(func(b: Button) -> bool: return b.focus_mode == Control.FOCUS_ALL), "chaque couleur s'atteint au clavier")
 	menu.appearance_panel.cancel()
 	check(root.gui_get_focus_owner() == passeur, "fermé : le clavier revient au bouton")
+	# Validé (sans toucher au profil) : la ligne du monde reste dessous, la suite en parle.
+	(menu.get_node("%WorldName") as LineEdit).text_changed.emit("Test menu tout neuf")
+	var world_line: String = (menu.get_node("%Status") as Label).text
+	menu.appearance_panel._close(true)
+	check(world_line.contains("Nouveau monde") and (menu.get_node("%Status") as Label).text == menu.PASSEUR_READY + "\n" + world_line,
+		"Passeur validé : « %s »" % (menu.get_node("%Status") as Label).text)
 	menu.show_page(together)
+	menu.appearance_panel._close(true)
+	check((menu.get_node("%Status") as Label).text == menu.PASSEUR_READY, "à plusieurs : le monde est nommé plus bas")
 	# Un pseudo refusé se corrige sur la même page.
 	(menu.get_node("%Nickname") as LineEdit).text = "?"
 	(menu.get_node("%JoinButton") as Button).pressed.emit()

@@ -41,6 +41,7 @@ const WORLD_ROW_HEIGHT := 40.0
 ## Titre de l'hôte, sans et avec les règles d'un monde neuf à choisir dessous.
 const HOST_TITLE := "Chez toi"
 const HOST_TITLE_NEW := "Chez toi, règles choisies pour de bon"
+const PASSEUR_READY := "Ton Passeur est prêt : on le verra ainsi dans tous les mondes."
 ## Hauteur de la feuille dans la plus petite fenêtre (elle défile).
 const SHEET_MIN := 160.0
 
@@ -134,7 +135,7 @@ func _ready() -> void:
 	appearance_panel.closed.connect(func(validated: bool) -> void:
 		%PasseurButton.grab_focus(true)
 		if validated:
-			_say("Ton Passeur est prêt : on le verra ainsi dans tous les mondes."))
+			_say_passeur_ready())
 	keys_panel = KeysPanel.new()
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
@@ -453,6 +454,13 @@ func _say(text: String, news := true) -> void:
 	status_label.text = text
 	status_label.theme_type_variation = UiStyle.NEWS_LABEL if news else UiStyle.NOTE_LABEL
 	_shorten()
+
+
+## Mon Passeur validé : la ligne du monde reste dessous, c'est de lui que parle la suite
+## de la page (« Ses règles… »). « À plusieurs » dit déjà quel monde s'ouvre.
+func _say_passeur_ready() -> void:
+	_refresh_status()
+	_say(PASSEUR_READY + ("\n" + status_label.text if %HomePage.visible else ""))
 
 
 func _set_buttons_enabled(enabled: bool) -> void:
