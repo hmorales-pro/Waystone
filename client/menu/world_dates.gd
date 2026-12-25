@@ -54,5 +54,10 @@ static func moment_text(utc: String, p_now := now(), p_bias := bias()) -> String
 	var day := day_text(utc, p_now, p_bias)
 	if day.is_empty():
 		return ""
-	var t := Time.get_time_dict_from_unix_time(seconds(utc) + p_bias * 60)
-	return "%s%s à %d%sh%s%02d" % [day, "," if day.begins_with("il y a") else "", t["hour"], TIED, TIED, t["minute"]]
+	return "%s%s à %s" % [day, "," if day.begins_with("il y a") else "", hour_text(seconds(utc), p_bias)]
+
+
+## L'heure de l'ordinateur à `at` (secondes, temps universel) : « 21 h 14 ».
+static func hour_text(at: int, p_bias := bias()) -> String:
+	var t := Time.get_time_dict_from_unix_time(at + p_bias * 60)
+	return "%d%sh%s%02d" % [t["hour"], TIED, TIED, t["minute"]]

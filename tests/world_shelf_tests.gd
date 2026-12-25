@@ -700,13 +700,15 @@ func _test_bin() -> void:
 	t.check(not FileAccess.file_exists(WorldSave.world_dir(back["name"]).path_join("corbeille.json")), "sans son étiquette")
 	# Son dossier effacé à la main : il ne reste que ses copies.
 	SafeFile.erase_tree(WorldSave.world_dir(back["name"]))
+	t.check(WorldShelf.bin().size() == 1, "un monde du même nom ne dit pas où sont les siennes : dans le doute, rien")
+	SafeFile.erase_tree(WorldSave.world_dir(HERE))
 	b = WorldShelf.bin()
-	t.check(b.size() == 2 and b[0]["only_copies"] and b[0]["id"] == "copies:A~1" and b[0]["name"] == "A" and b[0]["day"] == 5, "ses copies seulement : %s" % [b])
+	t.check(b.size() == 2 and b[0]["only_copies"] and b[0]["id"] == "copies:A~1" and b[0]["name"] == HERE and b[0]["day"] == 5, "ses copies seulement, sous le dernier nom du monde : %s" % [b])
 	back = WorldShelf.take_back("copies:A~1")
-	t.check(back["ok"] and WorldBackups.read_all(WorldSave.world_dir("A")) == _world("hier") and WorldBackups.folder_of(WorldSave.world_dir("A")) == "A~1", "refait de la dernière copie : %s" % [back])
+	t.check(back["ok"] and WorldBackups.read_all(WorldSave.world_dir(HERE)) == _world("hier") and WorldBackups.folder_of(WorldSave.world_dir(HERE)) == "A~1", "refait de la dernière copie : %s" % [back])
 	t.check(WorldShelf.bin().size() == 1, "il n'est plus à la corbeille")
 	# Un lien illisible : dans le doute, aucune copie n'est dite « sans monde ».
-	SafeFile.erase_tree(WorldSave.world_dir("A"))
+	SafeFile.erase_tree(WorldSave.world_dir(HERE))
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "abîmé")
 	t.check(WorldShelf.bin().size() == 1, "dans le doute, on ne propose pas de les effacer")
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "{\"dossier\": \"W~1\"}")
