@@ -6,7 +6,23 @@ extends RefCounted
 ## Un refus redit mot pour mot s'efface et revient, pour qu'on voie que le clic a compté.
 const BLINK_FROM := 0.25
 const BLINK_TIME := 0.35
+const TITLE_LINES := 3
 const SCROLL_GAP := 6
+
+## Le dernier geste venait d'une touche : le contour du bouton choisi reste alors visible
+## d'une page à l'autre. À la souris, il attend une touche.
+static var by_key := false
+
+
+## Le clavier va sur `c`.
+static func focus(c: Control) -> void:
+	c.grab_focus(not by_key)
+
+
+## Ce que `event` dit du dernier geste.
+static func notice(event: InputEvent) -> void:
+	if event.is_pressed():
+		by_key = by_key and not event is InputEventMouseButton or event is InputEventKey or event is InputEventJoypadButton
 
 
 static func clear(page: Control) -> void:
@@ -15,19 +31,23 @@ static func clear(page: Control) -> void:
 		c.queue_free() # pas free() : on peut venir d'un de ses boutons
 
 
-## Le clavier sur le premier bouton ou champ qui se prend ; le contour attend une touche.
+## Le clavier sur le premier bouton ou champ qui se prend.
 static func focus_first(page: Control) -> void:
 	if not page.is_visible_in_tree():
 		return
 	for c: Control in page.find_children("*", "Control", true, false):
 		if c.focus_mode == Control.FOCUS_ALL and c.is_visible_in_tree() and (c is LineEdit or c is Button and not (c as Button).disabled):
-			c.grab_focus(true)
+			focus(c)
 			return
 
 
+## `words` : une phrase courte, ou le nom d'un monde, qui passe à la ligne s'il est long.
 static func title(words: String, stroke: float) -> VBoxContainer:
 	var t := UiStroke.title(words, stroke)
-	(t.get_node("Text") as Label).text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var l: Label = t.get_node("Text")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.max_lines_visible = TITLE_LINES
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return t
 
 

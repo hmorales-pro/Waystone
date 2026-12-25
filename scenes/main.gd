@@ -43,6 +43,8 @@ const ROWS_LEAST := 2
 const WORLDS_GAP := 6
 ## Une page qui vient de changer ne prend pas le second clic d'un double-clic (ms).
 const PAGE_GUARD_MS := 350
+## Plus longtemps devant ce qui efface pour de bon : un double-clic lent, compris.
+const ERASE_GUARD_MS := 1000
 ## Un travail plus long que cela se dit (ms).
 const WORK_SAID_MS := 400
 ## Titre de l'hôte, sans et avec les règles d'un monde neuf à choisir dessous.
@@ -99,6 +101,7 @@ func _ready() -> void:
 	ImageReport.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	theme = UiStyle.theme()
+	MenuPage.by_key = false # on arrive, ou l'on revient d'une partie : à la souris d'abord
 	_dress()
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
@@ -112,6 +115,7 @@ func _ready() -> void:
 	world_name_edit.max_length = WS.WORLD_NAME_MAX
 	for field: LineEdit in [world_name_edit, seed_edit]:
 		field.text_changed.connect(func(_t: String) -> void: _choose_new())
+	world_name_edit.text_change_rejected.connect(func(_t: String) -> void: _say(WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, false))
 	var group := ButtonGroup.new()
 	balade_choice.button_group = group
 	voyage_choice.button_group = group
@@ -138,6 +142,7 @@ func _ready() -> void:
 				card.accept_event())
 	%SoloButton.pressed.connect(_launch.bind(false))
 	%HostButton.pressed.connect(_launch.bind(true))
+	%HostButton.resized.connect(_name_host)
 	%JoinButton.pressed.connect(_on_join)
 	%QuitButton.pressed.connect(func() -> void: get_tree().quit())
 	%WorldsButton.pressed.connect(_open_worlds)
@@ -157,18 +162,18 @@ func _ready() -> void:
 	add_child(appearance_panel)
 	%PasseurButton.pressed.connect(open_appearance)
 	appearance_panel.closed.connect(func(validated: bool) -> void:
-		%PasseurButton.grab_focus(true)
+		MenuPage.focus(%PasseurButton)
 		if validated:
 			_say_passeur_ready())
 	keys_panel = KeysPanel.new()
 	keys_panel.name = "KeysPanel"
 	add_child(keys_panel)
-	keys_panel.closed.connect(func() -> void: %KeysButton.grab_focus(true))
+	keys_panel.closed.connect(func() -> void: MenuPage.focus(%KeysButton))
 	image_panel = ImagePanel.new()
 	image_panel.name = "ImagePanel"
 	add_child(image_panel)
 	%ImageButton.pressed.connect(image_panel.open)
-	image_panel.closed.connect(func() -> void: %ImageButton.grab_focus(true))
+	image_panel.closed.connect(func() -> void: MenuPage.focus(%ImageButton))
 	# Sous un panneau, le menu ne prend plus le clavier.
 	for panel: Control in [appearance_panel, keys_panel, image_panel]:
 		panel.visibility_changed.connect(_keep_keyboard)
@@ -185,7 +190,7 @@ func _ready() -> void:
 		_say_last_error()
 	await ImageTrial.before_playing(self) # au premier lancement ; sinon, revient tout de suite
 	if get_viewport().gui_get_focus_owner() == null:
-		_first_choice().grab_focus(true) # l'essai a caché le menu : le clavier revient
+		MenuPage.focus(_first_choice()) # l'essai a caché le menu : le clavier revient
 	if VeinTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
@@ -197,7 +202,7 @@ func _say_last_error() -> void:
 	if failed_join or (hosting and Session.bag_elsewhere):
 		show_page(%TogetherPage)
 	if failed_join:
-		%JoinButton.grab_focus(true)
+		MenuPage.focus(%JoinButton)
 	_say(Session.last_error)
 	if Session.bag_elsewhere:
 		_offer([[WorldTexts.BAG_IS_MINE, func() -> void: _launch(hosting, false, true)]])
@@ -345,7 +350,7 @@ func show_page(page: Control) -> void:
 		_bring(offers, page, status_label)
 		_review()
 	_shorten()
-	_first_choice().grab_focus(true)
+	MenuPage.focus(_first_choice())
 
 
 ## Où le clavier se pose sur la page montrée.
@@ -420,7 +425,7 @@ func _list_worlds() -> void:
 		line.card_requested.connect(open_card.bind(line.world))
 		%WorldList.add_child(line)
 		if line.world == world:
-			(line.more_button if on_more else line.open_button).grab_focus(true)
+			MenuPage.focus(line.more_button if on_more else line.open_button)
 	var bin: int = _seen_worlds[2]
 	var count := %WorldList.get_child_count()
 	%TrashButton.visible = bin > 0
@@ -486,19 +491,20 @@ func _back_to_worlds(said := "", w := "") -> void:
 	show_page(%WorldsPage)
 	for row: WorldRow in %WorldList.get_children():
 		if row.world == w:
-			(row.more_button if from_card else row.open_button).grab_focus(true)
+			MenuPage.focus(row.more_button if from_card else row.open_button)
 
 
 ## On revient à cette fenêtre, ou à cette page : un monde a pu s'ouvrir, se refermer ou
 ## partir entre-temps. Ce qui n'a pas changé reste tel quel, ce qu'on vient d'y dire aussi.
+## Ce qui a changé prend la place d'une page neuve : le clic qui ramène ici visait l'ancienne.
 func _review() -> void:
 	if %WorldsPage.visible:
 		if _seen_worlds != _read_worlds():
 			worlds_news.say("")
 			_list_worlds()
-			_fit_sheet.call_deferred()
+			_on_page_turned()
 			if get_viewport().gui_get_focus_owner() == null:
-				_first_choice().grab_focus(true)
+				MenuPage.focus(_first_choice())
 	elif world_card.visible:
 		if world_card.is_stale():
 			if WorldShelf.entry(world_card.world).is_empty():
@@ -506,9 +512,10 @@ func _review() -> void:
 			elif world_card.view == WorldCard.View.CARD:
 				world_card.open(world_card.world)
 	elif trash_page.visible:
-		if not trash_page.asking and trash_page.is_stale():
+		if trash_page.is_stale(): # la question ne nommait plus ce qu'elle effacerait
 			trash_page.open()
 	elif _seen != _read_world():
+		_on_page_turned()
 		if not _seen[0].is_empty() and WorldShelf.entry(_world).is_empty():
 			_on_gone(_world)
 		else:
@@ -541,7 +548,7 @@ func work(said: String, job: Callable) -> Variant:
 	_working = false
 	_page_since = Time.get_ticks_msec()
 	if is_instance_valid(held) and held.is_visible_in_tree():
-		held.grab_focus(true)
+		MenuPage.focus(held)
 	return out[0]
 
 
@@ -617,8 +624,10 @@ func open_keys() -> void:
 ## Échap remonte d'un cran, même depuis un champ (qui la garderait).
 func _input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
+	MenuPage.notice(event)
+	var guard := ERASE_GUARD_MS if trash_page.visible and trash_page.asking else PAGE_GUARD_MS
 	if _working and (click != null or event is InputEventKey) \
-			or click != null and click.pressed and click.button_index == MOUSE_BUTTON_LEFT and Time.get_ticks_msec() - _page_since < PAGE_GUARD_MS:
+			or click != null and click.pressed and click.button_index == MOUSE_BUTTON_LEFT and Time.get_ticks_msec() - _page_since < guard:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("pause") and not %HomePage.visible and not _is_covered():
@@ -689,6 +698,16 @@ func _read_world() -> Array:
 	return [WorldShelf.entry(_world), WorldShelf.is_open(_world)]
 
 
+## Le monde qu'on ouvrirait aux autres : sur le bouton, ou, trop long pour lui, dessous.
+func _name_host() -> void:
+	var b: Button = %HostButton
+	var named := WorldTexts.HOST % WorldTexts.shown(_world)
+	var room := b.size.x - b.get_theme_stylebox("normal").get_minimum_size().x
+	var fits := room <= 0.0 or b.get_theme_font("font").get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x <= room
+	b.text = named if fits else WorldTexts.HOST_THIS
+	%HostNote.text = WorldTexts.HOST_NOTE if fits else WorldTexts.HOST_NOTE_NAMED % WorldTexts.shown(_world)
+
+
 ## Quel monde s'ouvre et avec quelles règles : une ligne discrète, sauf s'il ne
 ## peut pas l'être ou s'il vient d'une autre version.
 func _refresh_status() -> void:
@@ -699,7 +718,7 @@ func _refresh_status() -> void:
 	_offer([])
 	body_choice.visible = existing and WorldSave.body_choice_due(_world)
 	%SoloButton.text = "Commencer" if not existing else WorldTexts.SEE_WORLD if broken else "Continuer « %s »" % WorldTexts.shown(_world)
-	%HostButton.text = "Héberger « %s »" % WorldTexts.shown(_world)
+	_name_host()
 	%WorldsButton.text = WorldTexts.WORLDS_BUTTON if existing else WorldTexts.OTHER_WORLD_BUTTON
 	if not existing:
 		_set_rules_choice(false)

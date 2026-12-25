@@ -4,7 +4,7 @@ extends RefCounted
 
 ## Dans l'ordre où elles se font.
 const NOMS := ["mondes", "mondes_un", "mondes_trois", "mondes_40", "mondes_vide", "mondes_refus", "mondes_muet", "mondes_jete",
-	"mondes_accueil", "mondes_accueil_muet", "mondes_accueil_abime", "mondes_accueil_sac", "mondes_accueil_repris", "mondes_plusieurs_muet",
+	"mondes_accueil", "mondes_accueil_muet", "mondes_accueil_abime", "mondes_accueil_sac", "mondes_accueil_repris", "mondes_plusieurs_muet", "mondes_plusieurs_long",
 	"mondes_fiche", "mondes_fiche_ailleurs", "mondes_fiche_muet", "mondes_fiche_abime", "mondes_fiche_seule", "mondes_fiche_double", "mondes_fiche_travail",
 	"mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste"]
 const BASE := "user://__ecrans_mondes"
@@ -68,6 +68,10 @@ func _une(quoi: String, nom: String) -> void:
 		await menu._open_worlds()
 	var fiche: WorldCard = menu.world_card
 	match quoi:
+		"plusieurs_long":
+			menu._world = LONG
+			menu._refresh_status()
+			menu.show_page(menu.get_node("%TogetherPage"))
 		"refus": await menu.open_world(AILLEURS)
 		"muet":
 			menu.open_world(A)

@@ -109,12 +109,12 @@ func _build_card() -> void:
 		if e["mend"]:
 			add_child(MenuPage.text(WorldTexts.HOME_MEND, UiStyle.AWAY_LABEL))
 		var play := MenuPage.button(WorldTexts.CHOOSE if choosing else WorldTexts.PLAY, func() -> void: play_requested.emit(world), UiStyle.PRIMARY_BUTTON)
-		var other_name := MenuPage.button(WorldTexts.RENAME, show_view.bind(View.RENAME))
+		var other_name := MenuPage.button(WorldTexts.RENAME, _enter.bind(View.RENAME))
 		play.visible = not news.asks() # « Réessayer » le remplace
 		add_child(play)
 		add_child(MenuPage.pair(other_name, MenuPage.button(WorldTexts.DUPLICATE, _duplicate)))
 		MenuPage.down(play, other_name)
-		add_child(MenuPage.button(WorldTexts.GO_BACK, show_view.bind(View.COPIES), &"", not copies.is_empty()))
+		add_child(MenuPage.button(WorldTexts.GO_BACK, _enter.bind(View.COPIES), &"", not copies.is_empty()))
 		add_child(MenuPage.text(WorldTexts.copies_note(copies), UiStyle.NOTE_LABEL))
 	add_child(HSeparator.new())
 	add_child(MenuPage.footer(back, MenuPage.button(WorldTexts.TRASH, _throw_away, UiStyle.QUIET_BUTTON)))
@@ -135,6 +135,7 @@ func _build_rename() -> void:
 	yes.name = "RenameYes"
 	add_child(MenuPage.pair(MenuPage.button(WorldTexts.RENAME_NO, back), yes))
 	field.text_changed.connect(func(_t: String) -> void: _judge_name())
+	field.text_change_rejected.connect(func(_t: String) -> void: line.text = WorldTexts.NAME_LONGEST % field.max_length)
 	field.text_submitted.connect(func(_t: String) -> void:
 		if not yes.disabled:
 			_rename())
@@ -193,6 +194,16 @@ func _build_confirm() -> void:
 
 
 # --- Gestes ------------------------------------------------------------------------------
+
+## Vers son nouveau nom, ou ses copies : pas la peine d'y aller si le monde est tenu. Le
+## geste, lui, regardera de nouveau.
+func _enter(v: View) -> void:
+	var found: WorldHold.Found = await work.call(WorldTexts.A_MOMENT, WorldHold.look.bind(WorldSave.world_dir(world), WS.HOLD_LOOK_WAIT_MS))
+	if found == WorldHold.Found.FREE:
+		show_view(v)
+	else:
+		open(world, WorldTexts.refusal(found, world))
+
 
 func _rename() -> void:
 	var from := world

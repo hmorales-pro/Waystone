@@ -336,6 +336,7 @@ layout_mode = 2
 text = "Un autre monde…"
 
 [node name="HostNote" type="Label" parent="Margin/Column/Card/Sheet/Pages/TogetherPage"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"NoteLabel"
 text = "Les autres te rejoignent avec ton adresse IP."

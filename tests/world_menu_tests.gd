@@ -16,6 +16,8 @@ func run() -> void:
 	_add("écran, au clavier : la liste, la fiche, renommer, revenir en arrière, Échap", _test_keys)
 	_add("écran, à la souris : dupliquer, jeter, récupérer, vider en deux gestes", _test_mouse)
 	_add("écran : ouvert ailleurs, dit partout, rien d'éteint, relu au retour de la fenêtre", _test_elsewhere)
+	_add("écran : effacer ne se fait ni d'un double-clic, ni d'après une liste périmée", _test_erasing)
+	_add("écran : le contour du clavier suit d'une page à l'autre ; un titre long se lit en entier", _test_seen_well)
 	_add("écran : un monde abîmé, un monde qui ne s'ouvre plus", _test_broken)
 	_add("écran : la liste se refait sans déplacer le clavier ; un monde parti se dit", _test_review)
 	_add("écran : à plusieurs on choisit, un nom déjà pris est ce monde, le choix suit un nouveau nom", _test_choosing)
@@ -91,6 +93,11 @@ func _click(c: Control, button := MOUSE_BUTTON_LEFT, now := false) -> void:
 	if not now:
 		await _ms(_menu.PAGE_GUARD_MS + 20)
 	await _click_at(c.get_global_transform_with_canvas() * (c.size / 2.0), button)
+
+
+func _erase() -> void:
+	await _ms(_menu.ERASE_GUARD_MS)
+	await _click(_button("Effacer pour de bon"))
 
 
 func _click_at(at: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
@@ -182,7 +189,8 @@ func _test_keys() -> void:
 	t.check(_on() == "Mes mondes…", "bas : ses mondes (%s)" % _on())
 	await _press(KEY_ENTER)
 	t.check(_page() == "WorldsPage" and _on() == ONE, "Entrée : la liste, sur le dernier joué (%s, %s)" % [_page(), _on()])
-	t.check(_row(ONE).note.text == "aujourd'hui · Balade" or _row(ONE).note.text == "hier · Balade", "sa dernière partie et ses règles (%s)" % _row(ONE).note.text)
+	var note := RegEx.create_from_string("^(aujourd'hui|hier) à \\d+ h \\d\\d · Balade$")
+	t.check(note.search(_row(ONE).note.text.replace("\u00a0", " ")) != null, "sa dernière partie, heure comprise, et ses règles (%s)" % _row(ONE).note.text)
 	t.check(not (_menu.get_node("%TrashButton") as Control).visible, "corbeille vide : pas de bouton")
 	await _press(KEY_DOWN)
 	t.check(_on() == TWO, "bas : le suivant (%s)" % _on())
@@ -270,12 +278,14 @@ func _test_mouse() -> void:
 	await _press(KEY_ESCAPE)
 	t.check(_page() == "corbeille" and not _menu.trash_page.asking and WorldShelf.bin().size() == 1, "Échap : rien d'effacé")
 	await _click(_button("Vider la corbeille…"))
-	await _click(_button("Effacer pour de bon"))
+	await _erase()
 	t.check(WorldShelf.bin().is_empty() and _page() == "WorldsPage" and news.said() == "La corbeille est vide.", "vidée au second geste (%s)" % news.said())
 
 
 func _test_elsewhere() -> void:
 	_plain(ONE, 0.01)
+	_backup("A~1", YESTERDAY, "hier", ONE)
+	_put(WorldSave.world_dir(ONE).path_join("copies.json"), '{"format": 1, "dossier": "A~1"}')
 	_plain(TWO, 1.0)
 	var other := WorldHold.take(WorldSave.world_dir(ONE))
 	_busy.append(other)
@@ -296,6 +306,10 @@ func _test_elsewhere() -> void:
 	t.check(_page() == "fiche 0" and _menu.world_card.news.said() == WorldTexts.WHY_OPEN_ELSEWHERE % ONE and WorldShelf.bin().is_empty() and other.is_mine(), "ni jeté (%s)" % _menu.world_card.news.said())
 	await _click(_button("Reprendre"))
 	t.check(_page() == "fiche 0" and _menu.world_card.news.said() == WorldTexts.WHY_OPEN_ELSEWHERE % ONE, "ni ouvert")
+	for asked: String in ["Renommer", "Revenir en arrière…"]:
+		_menu.open_card(ONE)
+		await _click(_button(asked))
+		t.check(_page() == "fiche 0" and _menu.world_card.news.said() == WorldTexts.WHY_OPEN_ELSEWHERE % ONE, "« %s » : refusé tout de suite, pas au bout (%s)" % [asked, _page()])
 	other.release()
 	await _back_to_window()
 	t.check(_page() == "fiche 0" and _shown_text().contains("dernière partie") and not _menu.world_card.news.visible, "refermé là-bas : de retour ici, la fiche redevient ordinaire (%s)" % _shown_text())
@@ -329,6 +343,93 @@ func _test_elsewhere() -> void:
 	WorldHold.patience_ms = 4000
 	await _back_to_window()
 	t.check(_status().contains("t'attend") and not _menu.offers.visible, "mort : il s'ouvre de nouveau, sans rien toucher (%s)" % _status())
+
+
+func _test_erasing() -> void:
+	_plain(ONE, 0.01)
+	_plain(TWO, 1.0)
+	_plain(THREE, 2.0)
+	WorldShelf.throw_away(THREE)
+	await _open_menu()
+	await _click(_menu.get_node("%WorldsButton"))
+	await _click(_menu.get_node("%TrashButton"))
+	await _click(_button("Vider la corbeille…"))
+	# Un double-clic lent : 440 ms entre les deux, sur ce que la page a mis là.
+	await _ms(440)
+	await _click(_button("Effacer pour de bon"), MOUSE_BUTTON_LEFT, true)
+	t.check(WorldShelf.bin().size() == 1 and _menu.trash_page.asking, "le second clic d'un double-clic lent n'efface rien")
+	await _ms(300)
+	await _click(_button("Effacer pour de bon"), MOUSE_BUTTON_LEFT, true)
+	t.check(WorldShelf.bin().size() == 1, "ni le troisième, avant une seconde")
+	# Jeté d'une autre fenêtre pendant que la question attend : elle ne le nommait pas.
+	WorldShelf.throw_away(TWO)
+	await _erase()
+	t.check(WorldShelf.bin().size() == 1 and WorldShelf.bin()[0]["name"] == TWO and _page() == "corbeille" and not _menu.trash_page.asking
+		and _menu.trash_page.news.said() == WorldTexts.EMPTIED_BUT and _shown_text().contains(TWO), "effacé ce que la question nommait ; l'autre est là, et ça se dit (%s)" % _shown_text())
+	await _click(_button("Vider la corbeille…"))
+	WorldShelf.throw_away(ONE)
+	await _back_to_window()
+	t.check(not _menu.trash_page.asking and _shown_text().contains(ONE) and _shown_text().contains(TWO) and WorldShelf.bin().size() == 2, "au retour de la fenêtre, la question périmée laisse la place à la liste (%s)" % _shown_text())
+	# Le clic qui ramène à cette fenêtre visait la liste d'avant.
+	for i in 6:
+		_plain("Monde %d" % i, i)
+	_menu.show_page(_menu.get_node("%WorldsPage"))
+	await _back_to_window()
+	await _ms(_menu.PAGE_GUARD_MS + 20)
+	var at := _row("Monde 1").more_button.get_global_rect().get_center()
+	WorldShelf.throw_away("Monde 0")
+	_menu.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await _click_at(at)
+	t.check(_page() == "WorldsPage", "le clic qui ramène à la fenêtre ne tombe pas sur la ligne qui a pris la place (%s)" % _page())
+	await _click(_row("Monde 2").more_button)
+	t.check(_page() == "fiche 0" and _menu.world_card.world == "Monde 2", "le suivant compte")
+
+
+func _outlined() -> bool:
+	var f: Control = t.root.gui_get_focus_owner()
+	return f != null and f.has_focus(true)
+
+
+func _test_seen_well() -> void:
+	var long := "Un très long nom d'archipel, 32".rpad(WS.WORLD_NAME_MAX, "e")
+	_plain(ONE, 0.01)
+	_plain(long, 1.0)
+	await _open_menu()
+	t.check(not _outlined(), "on arrive : pas de contour")
+	await _press(KEY_DOWN)
+	await _press(KEY_ENTER)
+	t.check(_page() == "WorldsPage" and _outlined(), "au clavier, la page d'après montre où l'on est (%s)" % _on())
+	await _press(KEY_RIGHT)
+	await _press(KEY_ENTER)
+	t.check(_page() == "fiche 0" and _outlined(), "la fiche aussi (%s)" % _on())
+	await _press(KEY_ESCAPE)
+	t.check(_page() == "WorldsPage" and _outlined(), "et au retour")
+	await _click(_row(long).more_button)
+	t.check(_page() == "fiche 0" and not _outlined(), "à la souris : pas de contour")
+	var title: Label = _menu.world_card.get_child(0).get_node("Text")
+	t.check(title.text.contains("archipel") and title.get_visible_line_count() == title.get_line_count(), "le nom le plus long se lit en entier (%s : %d lignes sur %d)" % [title.text, title.get_visible_line_count(), title.get_line_count()])
+	# Trop long pour le bouton d'à côté : il s'y lit quand même, dessous.
+	_plain("Les MMMMMMMMMMMMM", 2.0)
+	for name: String in [long, "Les MMMMMMMMMMMMM", ONE]:
+		_menu._world = name
+		_menu.show_page(_menu.get_node("%TogetherPage"))
+		await t.process_frame
+		var host: Button = _menu.get_node("%HostButton")
+		var room := host.size.x - host.get_theme_stylebox("normal").get_minimum_size().x
+		var wide := host.get_theme_font("font").get_string_size(host.text, HORIZONTAL_ALIGNMENT_LEFT, -1, host.get_theme_font_size("font_size")).x
+		t.check(_shown_text().contains("« %s »" % name) if name != ONE else host.text.contains(name), "le monde à héberger se lit en entier (%s)" % host.text)
+		t.check(wide <= room, "et tient dans le bouton : « %s » %d sur %d" % [host.text, wide, room])
+	_menu.open_card(long)
+	# Un signe de trop se dit, dans la fiche comme pour un monde neuf.
+	await _click(_button("Renommer"))
+	await _type("a".repeat(WS.WORLD_NAME_MAX + 1))
+	t.check((_menu.world_card.get_node("NameLine") as Label).text == WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, "un signe de trop se dit (%s)" % (_menu.world_card.get_node("NameLine") as Label).text)
+	await _press(KEY_ESCAPE)
+	await _press(KEY_ESCAPE)
+	var field: LineEdit = _menu.get_node("%WorldName")
+	field.grab_focus()
+	await _type("a".repeat(WS.WORLD_NAME_MAX + 1))
+	t.check(_shown_text().contains(WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX), "pour un monde neuf aussi (%s)" % _shown_text())
 
 
 func _test_broken() -> void:
@@ -469,13 +570,14 @@ func _test_sizes() -> void:
 			if n == 40 and s.x == 1920:
 				t.check((_menu.get_node("%Scroll") as Control).custom_minimum_size.y > 500.0, "une grande fenêtre en montre plus")
 			_menu.free()
+	_plain(ONE, 50.0)
 	# Le plus long des refus, dans une petite fenêtre : la devise laisse sa place, puis le
 	# titre du jeu, qui la reprend avec la page d'après.
 	t.root.size = Vector2i(960, 540)
 	await _open_menu()
 	var title: Control = _menu.get_node("%Title")
 	var choices := [[WorldTexts.RETRY, func() -> void: pass], [WorldTexts.OPEN_ANYWAY, func() -> void: pass]]
-	for turn: Array in [["accueil", _menu.show_page.bind(_menu.get_node("%HomePage"))], ["mondes", _menu._open_worlds], ["fiche", _menu.open_card.bind(long % 0)]]:
+	for turn: Array in [["accueil", _menu.show_page.bind(_menu.get_node("%HomePage"))], ["mondes", _menu._open_worlds], ["fiche", _menu.open_card.bind(ONE)]]:
 		await (turn[1] as Callable).call()
 		for i in 4:
 			await t.process_frame
