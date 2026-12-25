@@ -2869,6 +2869,9 @@ const BACKUP_WEEKS := 4
 const BACKUP_VERSIONS := 3
 const BACKUP_SPACE_KEPT := 100_000_000
 const BACKUP_TMP_AGE := 3600
+## Un fichier inconnu, dans le dossier d'un monde, plus gros que cela (octets) n'entre pas
+## dans ses copies : elles se préparent en mémoire.
+const BACKUP_FILE_MAX := 256_000_000
 ## Un enregistrement raté se redit toutes les tant de secondes.
 const SAVE_FAILED_REMINDER := 120.0
 ## Longueur du nom d'un monde neuf ou renommé (un nom d'avant, plus long, reste).

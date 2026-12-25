@@ -390,7 +390,7 @@ func _judge_coupures() -> void:
 			elif s != before and s != after:
 				bad.append([i, s])
 			var copies := _good_copies()
-			if copies.has("ABÎMÉE") or not WorldShelf._jobs().is_empty():
+			if copies.has("ABÎMÉE") or not Array(WorldShelf._jobs()).all(WorldShelf._is_waiting) or not WorldShelf._doomed().is_empty():
 				bad.append([i, "copies", copies, WorldShelf._jobs()])
 			if gesture != "copie" and not mine in (s[0] + s[1]).map(func(x: Array) -> String: return x[1]) + copies:
 				bad.append([i, "le monde d'aujourd'hui a disparu"])
@@ -446,7 +446,7 @@ func _geste() -> void:
 		"renommer": func() -> Dictionary: return WorldShelf.rename(HERE, "Chez Zoé & Léa"),
 		"corbeille": func() -> Dictionary: return WorldShelf.throw_away(HERE),
 		"dupliquer": func() -> Dictionary: return WorldShelf.make_double(HERE),
-		"vider": func() -> Dictionary: return WorldShelf.empty_bin(),
+		"vider": func() -> Dictionary: return WorldShelf.empty_bin(["Vieux~1"]),
 		"recuperer": func() -> Dictionary: return WorldShelf.take_back("Vieux~1"),
 	}
 	WorldHold.tick_ms = 1 # sinon, l'attente du témoin ferait l'essentiel du geste

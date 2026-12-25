@@ -14,6 +14,7 @@ const OPEN_ANYWAY := "L'ouvrir quand même"
 ## Le sac de ce pseudo vient d'un autre ordinateur (GameServer.check_join).
 const BAG_ELSEWHERE := "Ce monde connaît déjà « %s », mais pas depuis cet ordinateur. Si c'est toi, reprends son sac. Sinon, choisis un autre pseudo."
 const BAG_IS_MINE := "C'est moi, reprendre son sac"
+const BAG_UNREADABLE := "Le sac de « %s » ne se lit plus dans ce monde, et aucune copie ne l'avait. Rien n'est effacé : on saura peut-être le réparer. Pour y jouer en attendant, choisis un autre pseudo."
 ## Ce que dit un travail qui dure, quand il n'a pas mieux à dire.
 const A_MOMENT := "Un instant…"
 
@@ -24,6 +25,13 @@ const SEE_WORLD := "Voir ce monde"
 const HOME_WAITS := "« %s » t'attend là où tu l'as laissé. %s : %s."
 const HOME_MEND := "Un petit morceau est abîmé : le jeu le reprendra de sa copie en l'ouvrant."
 const HOME_OPEN_ELSEWHERE := "« %s » est déjà ouvert dans une autre fenêtre du jeu. Quitte-le là-bas pour le reprendre ici, ou choisis un autre monde."
+
+# --- À plusieurs ------------------------------------------------------------------------------
+const HOST := "Héberger « %s »"
+const HOST_NOTE := "Les autres te rejoignent avec ton adresse IP."
+## Un nom trop long pour le bouton : il se lit dessous, en entier.
+const HOST_THIS := "Héberger ce monde"
+const HOST_NOTE_NAMED := "Ce sera « %s ». " + HOST_NOTE
 
 # --- Liste ------------------------------------------------------------------------------------
 const LIST_TITLE := "Mes mondes"
@@ -66,6 +74,7 @@ const RENAME_YES := "Valider"
 const RENAME_NO := "Annuler"
 const NAME_TAKEN := "Tu as déjà un monde « %s »."
 const NAME_BECOMES := "Il s'appellera « %s »."
+const NAME_LONGEST := "Un nom fait %d signes au plus."
 
 # --- Copies ---------------------------------------------------------------------------------------
 const COPIES_TITLE := "Revenir en arrière"
@@ -107,6 +116,8 @@ const EMPTYING := "La corbeille se vide…"
 const EMPTIED := "La corbeille est vide."
 const EMPTY_LEFT := "« %s » est encore là : un autre programme s'en sert. Le reste est effacé."
 const EMPTY_LEFT_MANY := "%s sont encore là : un autre programme s'en sert. Le reste est effacé."
+const EMPTY_LEFT_OTHER := "Il reste ici %s, et le reste est effacé. Réessaie dans un instant."
+const EMPTIED_BUT := "C'est effacé. Ce qui est encore ici vient d'y arriver."
 ## Noms cités dans une phrase ; les autres se comptent.
 const NAMES_SAID := 4
 
@@ -215,7 +226,7 @@ static func row_note(e: Dictionary, open: bool) -> String:
 		return ROW_OPEN_ELSEWHERE
 	if e["mend"]:
 		return ROW_MEND
-	return _joined([WorldDates.day_text(e["played_at"]), e["rules"]])
+	return _joined([WorldDates.row_text(e["played_at"]), e["rules"]])
 
 
 ## La ligne de l'accueil pour un monde prêt.
@@ -270,13 +281,17 @@ static func empty_text(names: Array) -> String:
 
 ## Ce qui est resté dans la corbeille qu'on vidait (`left`), sur `count` mondes.
 static func empty_failed(left: Array, count: int, reason: WorldShelf.Why) -> String:
-	if left.size() >= count or reason != WorldShelf.Why.IN_USE:
+	if left.size() >= count:
 		return why(reason, left[0])
+	if reason != WorldShelf.Why.IN_USE:
+		return EMPTY_LEFT_OTHER % _names(left)
 	return EMPTY_LEFT % shown(left[0]) if left.size() == 1 else EMPTY_LEFT_MANY % _names(left)
 
 
 static func _names(names: Array) -> String:
 	var said := names.slice(0, NAMES_SAID).map(func(n: String) -> String: return "« %s »" % shown(n))
+	if names.size() == 1:
+		return said[0]
 	var last := "%d autres" % (names.size() - said.size()) if names.size() > said.size() else str(said.pop_back())
 	return "%s et %s" % [", ".join(said), last]
 

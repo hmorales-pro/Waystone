@@ -114,20 +114,6 @@ static func exists(p_world_name: String) -> bool:
 	return FileAccess.file_exists(path) or FileAccess.file_exists(path + SafeFile.TMP)
 
 
-## Les mondes qui existent, le dernier joué d'abord (menu), sans les charger.
-## Ceux des outils et des tests (« __… ») n'en sont pas.
-static func known_worlds() -> PackedStringArray:
-	var played := {}
-	for w in DirAccess.get_directories_at(saves_root) if DirAccess.dir_exists_absolute(saves_root) else PackedStringArray():
-		if w.begins_with(WS.TOOL_WORLD_PREFIX) or not exists(w):
-			continue
-		played[w] = str(_peek(w).get("last_played_at", ""))
-	var names := played.keys()
-	names.sort_custom(func(a: String, b: String) -> bool:
-		return played[a] > played[b] if played[a] != played[b] else a < b)
-	return PackedStringArray(names)
-
-
 ## world.json (ou son « .tmp ») lu sans rien charger ni réparer ; {} s'il est
 ## absent ou illisible.
 static func _peek(p_world_name: String) -> Dictionary:
@@ -138,7 +124,7 @@ static func _peek(p_world_name: String) -> Dictionary:
 ## ni afficher d'avertissement), ou -1 s'il est absent ou illisible.
 static func stored_worldgen_version(p_world_name: String) -> int:
 	var data := _peek(p_world_name)
-	return -1 if data.is_empty() else int(data.get("worldgen_version", WS.WORLDGEN_VERSION))
+	return -1 if data.is_empty() else SaveData.int_of(data.get("worldgen_version"), WS.WORLDGEN_VERSION)
 
 
 ## Règles d'un monde existant, lues sans le charger (menu), ou null s'il
@@ -156,7 +142,7 @@ static func stored_rules(p_world_name: String) -> WorldRules:
 ## sans charger le monde (menu) ; faux pour un monde absent ou illisible.
 static func body_choice_due(p_world_name: String) -> bool:
 	var d := _peek(p_world_name)
-	return not d.is_empty() and d.get("body_offered") != true and WorldRules.from_dict(d.get("rules"), false).body_enabled()
+	return not d.is_empty() and not SaveData.is_true(d.get("body_offered")) and WorldRules.from_dict(d.get("rules"), false).body_enabled()
 
 
 ## Choix unique de l'hôte pour un monde Voyage d'avant le jalon 10 (voir
@@ -266,16 +252,16 @@ func from_dict(d: Dictionary) -> Error:
 	blocks_unknown = table["unknown"]
 	_extra = SaveData.unknown_fields(d, KNOWN_KEYS)
 	world_seed = str(d["seed"]).to_int()
-	var s: Array = d.get("size", [WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE])
-	size = Vector3i(int(s[0]), int(s[1]), int(s[2]))
+	if SaveData.is_numbers(d.get("size"), 3):
+		size = Vector3i(SaveData.vector_of(d["size"]))
 	# Format 1 : sans table, ids dans les joueurs ; il passe au format 2 à
 	# la première écriture. Un format plus récent n'est jamais rabaissé.
-	var read_format := int(d.get("format_version", WS.SAVE_FORMAT_LEGACY))
+	var read_format := SaveData.int_of(d.get("format_version"), WS.SAVE_FORMAT_LEGACY)
 	format_version = maxi(read_format, WS.SAVE_FORMAT_VERSION)
 	if read_format > WS.SAVE_FORMAT_VERSION:
 		push_warning("Monde « %s » au format de sauvegarde %d, jeu au format %d : ce qu'il a de plus récent est gardé tel quel."
 			% [world_name, read_format, WS.SAVE_FORMAT_VERSION])
-	worldgen_version = int(d.get("worldgen_version", WS.WORLDGEN_VERSION))
+	worldgen_version = SaveData.int_of(d.get("worldgen_version"), WS.WORLDGEN_VERSION)
 	created_at = str(d.get("created_at", ""))
 	last_played_at = str(d.get("last_played_at", ""))
 	uid = str(d.get("uid", ""))
@@ -284,9 +270,9 @@ func from_dict(d: Dictionary) -> Error:
 	world_time = DayCycle.sanitize(d.get("world_time"))
 	rules = WorldRules.from_dict(d.get("rules"))
 	discoveries.load_save(d.get("discoveries"))
-	had_guests = d.get("had_guests") == true
-	body_offered = d.get("body_offered") == true
-	near_offerings = d.get("near_offerings") == true
+	had_guests = SaveData.is_true(d.get("had_guests"))
+	body_offered = SaveData.is_true(d.get("body_offered"))
+	near_offerings = SaveData.is_true(d.get("near_offerings"))
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])
@@ -323,7 +309,7 @@ func _put(rel: String, bytes: PackedByteArray) -> Error:
 	var path := get_dir().path_join(rel)
 	var err := SafeFile.make_dir(path.get_base_dir())
 	if err == OK:
-		err = SafeFile.store(path, bytes, not _tired)
+		err = SafeFile.store(path, bytes, not _tired, func() -> bool: return not _is_lost())
 	if err != OK:
 		_tired = true
 		return err
@@ -367,7 +353,7 @@ func store_unwritten() -> Error:
 
 
 ## Garde en « .corrompu » ce qui ne se lit pas, avant qu'une écriture ne le remplace.
-func _keep_hurt(rel: String) -> void:
+func keep_hurt(rel: String) -> void:
 	var bytes: Variant = SafeFile.read(get_dir().path_join(rel))
 	if bytes != null:
 		_put(rel + HURT, bytes)
@@ -378,7 +364,7 @@ func _keep_hurt(rel: String) -> void:
 func _take_tmp(rel: String) -> void:
 	if dry or _is_lost():
 		return
-	_keep_hurt(rel)
+	keep_hurt(rel)
 	var path := get_dir().path_join(rel)
 	var bytes: Variant = SafeFile.read(path + SafeFile.TMP)
 	if bytes != null and SafeFile.take_tmp(path) == OK:
@@ -448,7 +434,7 @@ func _load_chunk_file(edits: ChunkEdits, file_name: String) -> void:
 		_take_tmp(CHUNKS.path_join(file_name))
 		return
 	push_warning("Chunk sauvegardé illisible, ignoré (copie gardée en .corrompu) : %s" % file_name)
-	_keep_hurt(CHUNKS.path_join(file_name))
+	keep_hurt(CHUNKS.path_join(file_name))
 
 
 ## Écrit les chunks modifiés depuis la dernière sauvegarde. Un chunk revenu à son état
@@ -553,7 +539,7 @@ func _load_json(file_name: String) -> Variant:
 			return from_tmp
 	if data == null and FileAccess.file_exists(path):
 		push_warning("Sauvegarde illisible : %s (copie gardée en .corrompu)" % path)
-		_keep_hurt(file_name)
+		keep_hurt(file_name)
 	return data
 
 
@@ -565,7 +551,7 @@ func _load_shaped(file_name: String, expected: Callable) -> Variant:
 	if data == null or expected.call(data):
 		return data
 	push_warning("Sauvegarde inattendue : %s (copie gardée en .corrompu)" % get_dir().path_join(file_name))
-	_keep_hurt(file_name)
+	keep_hurt(file_name)
 	return null
 
 
@@ -621,7 +607,7 @@ func is_player_unreadable(key: String) -> bool:
 	var data: Variant = _load_json(file)
 	if data != null and not data is Dictionary:
 		push_warning("Sauvegarde de joueur inattendue : %s (copie gardée en .corrompu)" % file)
-		_keep_hurt(file)
+		keep_hurt(file)
 	return not data is Dictionary
 
 

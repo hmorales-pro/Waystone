@@ -37,8 +37,9 @@ static func pause(ms: int) -> void:
 ## Écrit `path` d'un coup. Un échec laisse l'ancien fichier entier ; si c'est le dernier
 ## geste (renommer) qui a échoué, le « .tmp » reste, complet : sous Windows, l'ancien est
 ## effacé juste avant, et ce « .tmp » est alors le seul bon. `patient` faux : un seul
-## essai, quand un autre fichier vient déjà d'attendre pour rien.
-static func store(path: String, bytes: PackedByteArray, patient := true) -> Error:
+## essai, quand un autre fichier vient déjà d'attendre pour rien. `still` : redemandé juste
+## avant de poser ; faux, l'ancien reste (un jeu figé, qui se réveille, a perdu son monde).
+static func store(path: String, bytes: PackedByteArray, patient := true, still := Callable()) -> Error:
 	var tmp := path + TMP
 	if FileAccess.file_exists(tmp) and not FileAccess.file_exists(path):
 		var kept := take_tmp(path, patient)
@@ -48,9 +49,12 @@ static func store(path: String, bytes: PackedByteArray, patient := true) -> Erro
 	if err != OK:
 		return err
 	err = _write(tmp, bytes)
-	if err != OK or read(tmp) != bytes:
+	if err != OK or read(tmp, patient) != bytes:
 		remove(tmp)
 		return err if err != OK else ERR_FILE_CANT_WRITE
+	if still.is_valid() and not still.call():
+		remove(tmp)
+		return ERR_LOCKED
 	return take_tmp(path, patient)
 
 

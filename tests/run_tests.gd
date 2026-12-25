@@ -153,7 +153,8 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
-	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_menu_tests.gd"]
+	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
+	"res://tests/world_menu_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -19037,7 +19038,7 @@ func _test_solo_join_rules() -> void:
 	hurt.store_string('{"inventory": {"1": 4')
 	hurt.close()
 	var hurt_refusal := server.check_join(9, WS.PROTOCOL_VERSION, tok, "Abime")
-	check("illisible" in hurt_refusal and FileAccess.get_file_as_string(hurt_path) == '{"inventory": {"1": 4'
+	check("ne se lit plus" in hurt_refusal and not "corrompu" in hurt_refusal and FileAccess.get_file_as_string(hurt_path) == '{"inventory": {"1": 4'
 		and FileAccess.file_exists(hurt_path + ".corrompu"), "sauvegarde illisible : entrée refusée, fichier intact (%s)" % hurt_refusal)
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION - 1)
 		.begins_with("Version du monde"), "autre version du générateur refusée")
@@ -22302,12 +22303,12 @@ func _test_menu_pages() -> void:
 	var names := ["__a", "Test menu un", "Test menu deux"]
 	for w: String in names:
 		_remove_world(w)
-	var known := WorldSave.known_worlds()
+	var known := WorldShelf.list()
 	for i in names.size():
 		var save := WorldSave.load_or_create(names[i], 5 + i, WS.RULES_BALADE)
 		check(save != null, "(monde « %s »)" % names[i])
 		_set_world_field(names[i], "last_played_at", "2999-01-0%dT00:00:00" % (i + 1))
-	var worlds := WorldSave.known_worlds()
+	var worlds := WorldShelf.list().map(func(e: Dictionary) -> String: return e["name"])
 	check(worlds.size() == known.size() + 2 and worlds[0] == "Test menu deux" and worlds[1] == "Test menu un", "mondes connus : le dernier joué d'abord, sans ceux des outils (%s)" % [worlds])
 	var menu: Control = load("res://scenes/main.tscn").instantiate()
 	root.add_child(menu)

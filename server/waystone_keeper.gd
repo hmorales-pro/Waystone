@@ -145,8 +145,7 @@ func setup() -> void:
 		status = Status.UNREADABLE
 		if data != null:
 			# Du JSON valide, mais pas un dictionnaire : gardé pour être réparé.
-			var path := save.get_dir().path_join(WorldSave.WAYSTONES_FILE)
-			DirAccess.copy_absolute(path, path + ".corrompu")
+			save.keep_hurt(WorldSave.WAYSTONES_FILE)
 		push_warning("waystones.json illisible : les pierres de chemin ne seront ni posées ni réécrites dans cette partie"
 			+ " (réparer le fichier, une copie est en waystones.json.corrompu)")
 	elif server._bases_unreadable:

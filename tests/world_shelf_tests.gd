@@ -28,6 +28,7 @@ func run() -> void:
 
 
 func _leave() -> void:
+	WorldBackups.file_max = WS.BACKUP_FILE_MAX
 	for b: Object in _busy:
 		if b is WorldHold:
 			b.release()
@@ -61,8 +62,10 @@ func _lay(dir: String, files: Dictionary) -> void:
 
 
 ## Trois mondes : le mien (avec une copie d'hier), un voisin, un vieux à la corbeille.
-## `odd` : un fichier au nom qu'un autre système refuserait, donc hors des copies.
+## `odd` : un fichier inconnu trop gros, donc hors des copies.
 func _set_scene(odd := false) -> void:
+	_landed_elsewhere()
+	WorldBackups.file_max = 90 if odd else WS.BACKUP_FILE_MAX
 	var probe := SafeFile.probe
 	SafeFile.probe = Callable()
 	SafeFile.erase_tree(_base)
@@ -70,7 +73,7 @@ func _set_scene(odd := false) -> void:
 	_lay(mine, _world("moi"))
 	_put(mine.path_join("copies.json"), '{"format": 1, "dossier": "A~1"}')
 	if odd:
-		_put(mine.path_join("note 12:30.txt"), "à moi")
+		_put(mine.path_join("film.mp4"), "x".repeat(91))
 	_lay(WorldSave.world_dir("Voisin"), _world("voisin"))
 	var old := WorldShelf.trash().path_join("Vieux~1")
 	_lay(old, _world("vieux"))
@@ -79,6 +82,41 @@ func _set_scene(odd := false) -> void:
 	_put(WorldBackups.root().path_join("V~9/x.zip"), "peu importe")
 	_backup("A~1", YESTERDAY, "hier")
 	SafeFile.probe = probe
+
+
+func _link(to: String, at: String) -> bool:
+	return DirAccess.open(at.get_base_dir()).create_link(ProjectSettings.globalize_path(to), ProjectSettings.globalize_path(at)) == OK
+
+
+## Un jeu relancé ne sait plus rien des retours en arrière qui attendent au chantier.
+func _landed_elsewhere() -> void:
+	WorldShelf._landed.clear()
+
+
+## Le jeu relancé finit ce que l'autre a laissé.
+func _relaunch() -> int:
+	_landed_elsewhere()
+	return WorldShelf.repair()
+
+
+## Une heure passe, puis le jeu se relance.
+func _much_later() -> void:
+	for job in WorldShelf._jobs():
+		var path := WorldShelf.yard().path_join(job).path_join("note.json")
+		var note := SafeFile.read_json(path)
+		if note.has("quand"):
+			note["quand"] = int(note["quand"]) - WS.BACKUP_TMP_AGE - 1
+			_put(path, JSON.stringify(note))
+	_relaunch()
+
+
+## Rien n'attend au chantier (`waiting` : sauf un retour abouti).
+func _yard_is_quiet(waiting := false) -> bool:
+	return WorldShelf._doomed().is_empty() and Array(WorldShelf._jobs()).all(func(job: String) -> bool: return waiting and WorldShelf._is_waiting(job))
+
+
+func _empty_bin() -> Dictionary:
+	return WorldShelf.empty_bin(WorldShelf.bin().map(func(e: Dictionary) -> String: return e["id"]))
 
 
 func _backup(folder: String, id: String, tag: String, world := HERE, why := WorldBackups.OPENED) -> void:
@@ -346,41 +384,40 @@ func _test_backups() -> void:
 	# Ce qu'une copie ne peut pas porter se dit, et n'empêche rien.
 	var dir := _base.path_join("saves/Drôle")
 	_lay(dir, _world("a"))
-	_put(dir.path_join("note 12:30.txt"), "x")
 	_put(dir.path_join(".DS_Store"), "x")
 	_put(dir.path_join("copies.json"), "{}")
 	_put(dir.path_join(".verrou/prise_1/fiche.json"), "{}")
-	DirAccess.open(dir).create_link(ProjectSettings.globalize_path(_base), ProjectSettings.globalize_path(dir.path_join("lien")))
+	var linked := _link(_base, dir.path_join("lien"))
 	var left := []
 	var read: Variant = WorldBackups.read_all(dir, left)
-	left.sort()
-	t.check(read == _world("a") and left == ["lien", "note 12:30.txt"], "lu : %s, laissé : %s" % [(read as Dictionary).keys() if read != null else null, left])
+	t.check(read == _world("a") and left == (["lien"] if linked else []), "lu : %s, laissé : %s" % [(read as Dictionary).keys() if read != null else null, left])
 	t.check(not WorldBackups.is_inside("../x") and not WorldBackups.is_inside("a//b") and not WorldBackups.is_inside("/etc") and WorldBackups.is_inside("players/j_zoé.json"), "aucun chemin ne sort du monde")
 
 
 func _test_folders() -> void:
 	_set_scene()
 	var dir := WorldSave.world_dir(HERE)
-	t.check(WorldBackups.own_folder(dir, "uid_moi") == "A~1", "les siennes")
+	t.check(WorldBackups.own_folder(dir) == "A~1", "les siennes")
 	# Un double fait à la main : même lien. Celui qu'on ouvre en reçoit un à lui, avec les mêmes copies.
 	var twin := WorldSave.world_dir("Mon archipel copie")
 	_lay(twin, _world("moi"))
 	_put(twin.path_join("copies.json"), '{"format": 1, "dossier": "A~1"}')
-	var other := WorldBackups.own_folder(twin, "uid_moi")
+	var other := WorldBackups.own_folder(twin)
 	t.check(other != "A~1" and WorldBackups.folder_of(twin) == other and SafeFile.files(WorldBackups.root().path_join(other)) == PackedStringArray([YESTERDAY]), "double du Finder : %s" % other)
-	t.check(WorldBackups.own_folder(dir, "uid_moi") == "A~1" and SafeFile.files(WorldBackups.root().path_join("A~1")).size() == 1, "l'original garde les siennes")
+	t.check(WorldBackups.own_folder(dir) == "A~1" and SafeFile.files(WorldBackups.root().path_join("A~1")).size() == 1, "l'original garde les siennes")
 	# Vider un double qui partage encore : les copies de l'autre restent.
 	var binned := WorldShelf.trash().path_join("Double~1")
 	_lay(binned, _world("moi"))
 	_put(binned.path_join("copies.json"), '{"format": 1, "dossier": "A~1"}')
-	t.check(WorldShelf.empty_bin()["ok"] and SafeFile.dirs(WorldShelf.trash()).is_empty(), "corbeille vidée")
+	t.check(_empty_bin()["ok"] and SafeFile.dirs(WorldShelf.trash()).is_empty(), "corbeille vidée")
 	t.check(FileAccess.file_exists(WorldBackups.root().path_join("A~1").path_join(YESTERDAY)) and not DirAccess.dir_exists_absolute(WorldBackups.root().path_join("V~9")),
 		"les copies du monde vivant restent, celles du vieux sont parties")
 	# Lien perdu : repris si c'est bien lui.
 	_backup("Voisin~5", YESTERDAY, "voisin", "Voisin")
-	t.check(WorldBackups.own_folder(WorldSave.world_dir("Voisin"), "uid_voisin") == "Voisin~5", "lien perdu : retrouvé")
+	t.check(WorldBackups.own_folder(WorldSave.world_dir("Voisin")) == "Voisin~5", "lien perdu : retrouvé")
 	DirAccess.remove_absolute(WorldSave.world_dir("Voisin").path_join("copies.json"))
-	t.check(WorldBackups.own_folder(WorldSave.world_dir("Voisin"), "un autre") != "Voisin~5", "un autre monde du même nom : pas les siennes")
+	_lay(WorldSave.world_dir("Voisin"), _world("un autre"))
+	t.check(WorldBackups.own_folder(WorldSave.world_dir("Voisin")) != "Voisin~5", "un autre monde du même nom : pas les siennes")
 
 
 # --- Raccommoder ---------------------------------------------------------------------------------
@@ -475,7 +512,7 @@ func _ops() -> Dictionary:
 		"dupliquer": func() -> Dictionary: return WorldShelf.make_double(HERE),
 		"mettre à la corbeille": func() -> Dictionary: return WorldShelf.throw_away(HERE),
 		"récupérer": func() -> Dictionary: return WorldShelf.take_back("Vieux~1"),
-		"vider la corbeille": func() -> Dictionary: return WorldShelf.empty_bin(),
+		"vider la corbeille": func() -> Dictionary: return WorldShelf.empty_bin(["Vieux~1"]),
 		"revenir en arrière": func() -> Dictionary: return WorldShelf.go_back(HERE, YESTERDAY),
 		"revenir en arrière, sans pouvoir tout copier": func() -> Dictionary: return WorldShelf.go_back(HERE, YESTERDAY),
 	}
@@ -496,7 +533,9 @@ func _test_each_step(title: String) -> void:
 	t.check(op.call()["ok"], "sans coupure")
 	var n := _steps
 	var after := _shown()
-	t.check(after != before and WorldShelf._jobs().is_empty(), "%d gestes" % n)
+	t.check(after != before and _yard_is_quiet(back), "%d gestes" % n)
+	_much_later()
+	t.check(_shown() == after and _yard_is_quiet() and mine in _marks(after) + _copied_marks(), "une heure après : le chantier est vide, et rien d'autre n'a changé")
 	var olds := 0
 	for k in n:
 		_set_scene(odd)
@@ -505,10 +544,12 @@ func _test_each_step(title: String) -> void:
 		_calm()
 		var name := "coupé au geste %d" % k
 		_quiet(_marks(_shown()).slice(0, _shown()[0].size()).all(func(m: String) -> bool: return m in _marks(before) + _marks(after)), name + " : une version plus ancienne ne verrait que des mondes")
-		WorldShelf.repair()
+		_relaunch()
 		var s := _shown()
 		_quiet(s == before or s == after, "%s : %s" % [name, s])
-		_quiet(WorldShelf._jobs().is_empty(), name + " : chantier vide")
+		_quiet(_yard_is_quiet(back), name + " : chantier vide")
+		_much_later()
+		_quiet(_shown() == s and _yard_is_quiet(), "%s, une heure après : %s" % [name, _shown()])
 		_quiet(mine in _marks(s) + _copied_marks(), name + " : le monde d'aujourd'hui")
 		if s == before:
 			olds += 1
@@ -526,11 +567,11 @@ func _test_each_step(title: String) -> void:
 				var name := "%d refus « %s » dès le geste %d (rendu : %s)" % [m, only, k, WorldShelf.Why.find_key(told["why"])]
 				_quiet(mine in _marks(_shown()) + _copied_marks() + _yard_marks(), name + " : le monde d'aujourd'hui")
 				_quiet(told["ok"] or _shown() == before or told["why"] == WorldShelf.Why.LATER, name + " : refusé, rien n'a changé : %s" % [_shown()])
-				WorldShelf.repair()
+				_much_later()
 				var s := _shown()
 				if s != before and s != after: # ancien à la corbeille plutôt qu'en copie
 					_quiet(back and _marks(s).has(mine) and _marks(s).size() == _marks(before).size() + 1, "%s : réparé %s" % [name, s])
-				_quiet(mine in _marks(s) + _copied_marks() and WorldShelf._jobs().is_empty(), name + " : réparé, il est là")
+				_quiet(mine in _marks(s) + _copied_marks() and _yard_is_quiet(), name + " : réparé, il est là")
 				_quiet(told["ok"] or told["why"] == WorldShelf.Why.LATER or s == before, name + " : refusé, et pourtant fait plus tard")
 				refused += int(not told["ok"])
 	t.check(refused > 0, "%d gestes refusés" % refused)
@@ -554,7 +595,7 @@ func _test_held_meanwhile() -> void:
 	var free: Array[String] = []
 	var looked := [0]
 	SafeFile.probe = func(what: String, path: String) -> Error:
-		if not WorldShelf._jobs().is_empty() and DirAccess.dir_exists_absolute(home):
+		if not _yard_is_quiet(true) and DirAccess.dir_exists_absolute(home): # tant que le geste n'est pas fini
 			looked[0] += 1
 			if WorldHold.look(home) != WorldHold.Found.OPEN_HERE:
 				free.append("%s %s" % [what, path.get_file()])
@@ -576,23 +617,23 @@ func _quiet(good: bool, what: String) -> void:
 func _test_repair() -> void:
 	_set_scene()
 	var yard := WorldShelf.yard()
-	t.check(WorldShelf.repair() == 0 and not DirAccess.dir_exists_absolute(yard), "rien à faire : rien de créé")
+	t.check(_relaunch() == 0 and not DirAccess.dir_exists_absolute(yard), "rien à faire : rien de créé")
 	_put(yard.path_join("travail~a/note.json"), '{"quoi": "mise_a_jour", "format": 2}')
 	_put(yard.path_join("travail~a/ancien/world.json"), "le seul")
 	_put(yard.path_join("travail~b/note.json"), PackedByteArray([0, 0]))
 	_put(yard.path_join("travail~b/ancien/world.json"), "{}")
 	_put(yard.path_join("travail~c/note.json.tmp"), "")
-	WorldShelf.repair()
+	_relaunch()
 	t.check(_text(yard.path_join("travail~a/ancien/world.json")) == "le seul", "un travail d'une version plus récente attend")
 	t.check(Array(WorldShelf._jobs()) == ["travail~a"] and SafeFile.dirs(WorldShelf.trash()).size() == 2, "note illisible : le monde va à la corbeille ; travail pas commencé : effacé")
 	# Une note oubliée ne désigne jamais un autre monde.
 	_set_scene()
 	_fail(0, 9999, "effacer")
-	WorldShelf.empty_bin()
+	_empty_bin()
 	_calm()
 	_lay(WorldSave.world_dir("Vieux"), _world("autre vieux"))
 	WorldShelf.throw_away("Vieux")
-	WorldShelf.repair()
+	_relaunch()
 	t.check(_shown()[1].size() == 1 and _shown()[1][0][1] == _mark(WorldShelf.trash().path_join(SafeFile.dirs(WorldShelf.trash())[0])) and _shown()[1][0][1] != "PAS UN MONDE",
 		"le second « Vieux » est toujours à la corbeille : %s" % [_shown()[1]])
 	# Le nom repris entre les deux renommages d'un retour.
@@ -608,10 +649,10 @@ func _test_repair() -> void:
 		_lay(WorldSave.world_dir(HERE), _world("intrus"))
 		if blocked:
 			_fail(0, 2 * WS.FILE_TRIES, "renommer")
-			WorldShelf.repair()
+			_relaunch()
 			_calm()
 			t.check(_yard_marks().size() == 2, "rien ne bouge : les deux attendent au chantier")
-		WorldShelf.repair()
+		_relaunch()
 		t.check(_shown()[0].size() == 3 and _shown()[1].size() == 2 and WorldShelf._jobs().is_empty(), "l'intrus reste, le monde revient sous un autre nom, l'ancien est à la corbeille : %s" % [_shown()])
 	# Chantier resté pris par un port muet : on n'attend pas le joueur pour autant.
 	_set_scene()
@@ -619,18 +660,19 @@ func _test_repair() -> void:
 	_leave_claim(yard, 3, {"port": _listener().get_local_port()})
 	_put(yard.path_join("travail~a/note.json"), '{"quoi": "double", "format": 1}')
 	_put(yard.path_join("travail~a/extrait/x"), "1")
-	t.check(WorldShelf.repair() == 1 and WorldShelf._jobs().is_empty(), "port muet : réparé quand même")
+	t.check(_relaunch() == 1 and WorldShelf._jobs().is_empty(), "port muet : réparé quand même")
 	var busy := WorldHold.take(yard)
 	_busy.append(busy)
 	_put(yard.path_join("travail~a/note.json"), '{"quoi": "double", "format": 1}')
-	t.check(WorldShelf.repair() == -1 and WorldShelf._jobs().size() == 1, "un vrai jeu au travail : on le laisse finir")
+	t.check(_relaunch() == -1 and WorldShelf._jobs().size() == 1, "un vrai jeu au travail : on le laisse finir")
+	busy.release()
 	# Une création coupée avant world.json, un monde tenu en train de naître.
 	DirAccess.make_dir_recursive_absolute(WorldSave.world_dir("Coupé/.verrou/prise_1"))
 	_put(WorldSave.world_dir("Coupé 2/world.json.tmp"), "{\"se")
 	_put(WorldSave.world_dir("Presque/world.json.tmp"), _world("a")["world.json"])
 	var born := WorldHold.take(WorldSave.world_dir("Naissant"))
 	_busy.append(born)
-	WorldShelf.repair()
+	_relaunch()
 	var left := Array(SafeFile.dirs(WorldSave.saves_root))
 	t.check(not left.has("Coupé") and not left.has("Coupé 2") and left.has("Presque") and left.has("Naissant"), "retirés : %s" % [left])
 	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
@@ -712,15 +754,15 @@ func _test_bin() -> void:
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "abîmé")
 	t.check(WorldShelf.bin().size() == 1, "dans le doute, on ne propose pas de les effacer")
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "{\"dossier\": \"W~1\"}")
-	t.check(WorldShelf.empty_bin()["ok"] and WorldShelf.bin().is_empty() and SafeFile.dirs(WorldBackups.root()).is_empty(), "vidée, copies comprises")
+	t.check(_empty_bin()["ok"] and WorldShelf.bin().is_empty() and SafeFile.dirs(WorldBackups.root()).is_empty(), "vidée, copies comprises")
 	# Le double garde l'identifiant ; il aura ses propres copies.
 	_set_scene()
 	var twin := WorldShelf.make_double(HERE, "Le même")
 	t.check(twin["ok"] and twin["name"] == "Le même" and WorldBackups.read_all(WorldSave.world_dir("Le même")) == _world("moi")
-		and WorldBackups.folder_of(WorldSave.world_dir("Le même")).is_empty(), "double : même contenu, pas les mêmes copies")
+		and WorldShelf.copies("Le même").is_empty() and WorldShelf.copies(HERE).size() == 1, "double : même contenu, pas les mêmes copies")
 	_set_scene(true)
 	twin = WorldShelf.make_double(HERE)
-	t.check(twin["ok"] and twin["left"] == ["note 12:30.txt"], "ce qu'il n'a pas pu emporter se dit : %s" % [twin])
+	t.check(twin["ok"] and twin["left"] == ["film.mp4"], "ce qu'il n'a pas pu emporter se dit : %s" % [twin])
 	# Revenir, puis revenir de ce retour.
 	_set_scene()
 	var went := WorldShelf.go_back(HERE, YESTERDAY)

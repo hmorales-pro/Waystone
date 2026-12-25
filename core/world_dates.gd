@@ -7,6 +7,8 @@ extends RefCounted
 ## `bias` (minutes d'avance de l'ordinateur) sont donnés.
 
 const MONTHS: Array[String] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+const TODAY := "aujourd'hui"
+const YESTERDAY := "hier"
 ## Au-delà, on donne la date.
 const DAYS_COUNTED := 6
 const DAY := 86400
@@ -39,14 +41,20 @@ static func day_text(utc: String, p_now := now(), p_bias := bias()) -> String:
 	var here := p_now + p_bias * 60
 	var days := floori(float(here) / DAY) - floori(float(then) / DAY)
 	if days == 0:
-		return "aujourd'hui"
+		return TODAY
 	if days == 1:
-		return "hier"
+		return YESTERDAY
 	if days > 1 and days <= DAYS_COUNTED:
 		return "il y a %d jours" % days
 	var d := Time.get_date_dict_from_unix_time(then)
 	var text := "le %s %s" % ["1er" if d["day"] == 1 else str(d["day"]), MONTHS[d["month"] - 1]]
 	return text if d["year"] == Time.get_date_dict_from_unix_time(here)["year"] else "%s %d" % [text, d["year"]]
+
+
+## Dans la liste : l'heure aussi quand c'est tout frais, pour deux mondes du même jour.
+static func row_text(utc: String, p_now := now(), p_bias := bias()) -> String:
+	var day := day_text(utc, p_now, p_bias)
+	return moment_text(utc, p_now, p_bias) if day in [TODAY, YESTERDAY] else day
 
 
 ## Le jour et l'heure : « hier à 21 h 14 », « il y a 3 jours, à 10 h 02 ».

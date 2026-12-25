@@ -99,10 +99,13 @@ func take_back(id: String, named: String) -> void:
 		left.emit(WorldTexts.TAKEN_BACK_AS % [WorldTexts.shown(named), WorldTexts.shown(done["name"])], done["name"])
 
 
+## Seulement ce que la question a nommé : ce qu'une autre fenêtre vient de jeter reste là.
 func _empty() -> void:
-	var count := _seen.size()
-	var done: Dictionary = await work.call(WorldTexts.EMPTYING, WorldShelf.empty_bin)
-	if done["ok"]:
+	var ids := _seen.map(func(e: Dictionary) -> String: return e["id"])
+	var done: Dictionary = await work.call(WorldTexts.EMPTYING, WorldShelf.empty_bin.bind(ids))
+	if not done["ok"]:
+		show_view(false, WorldTexts.empty_failed(done["left"], ids.size(), done["why"]))
+	elif WorldShelf.bin().is_empty():
 		left.emit(WorldTexts.EMPTIED, "")
 	else:
-		show_view(false, WorldTexts.empty_failed(done["left"], count, done["why"]))
+		show_view(false, WorldTexts.EMPTIED_BUT)

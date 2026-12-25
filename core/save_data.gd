@@ -33,6 +33,11 @@ static func int_of(v: Variant, fallback := 0) -> int:
 	return int(v) if is_number(v) else fallback
 
 
+## Vrai si `v` est vrai, et rien d'autre : comparer un texte à un booléen arrête la fonction.
+static func is_true(v: Variant) -> bool:
+	return v is bool and v
+
+
 ## Valeur gardée telle quelle. JSON relit tous les nombres en flottants : un
 ## nombre entier redevient entier, jusque dans les tableaux et dictionnaires,
 ## pour être réécrit à l'identique (« 12 », pas « 12.0 »).

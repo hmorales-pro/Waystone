@@ -4,13 +4,18 @@ extends RefCounted
 ## jeter et les récupérer. Pour le menu ; un monde ouvert (WorldHold) ne bouge pas.
 ##
 ## À côté de saves/ : copies/ (WorldBackups), corbeille/ (les mondes jetés, tels quels) et
-## chantier/ (ce qui demande plusieurs gestes). Renommer, jeter, récupérer sont UN seul
-## renommage : rien à réparer. Dupliquer, revenir en arrière et vider se préparent dans un
-## dossier du chantier, avec une note qui dit quoi, et finissent par settle : la même
-## fonction que la réparation du lancement suivant (repair), si le jeu est coupé en route.
+## chantier/ (ce qui demande plusieurs gestes). Renommer, jeter, récupérer, effacer de la
+## corbeille sont UN seul renommage : rien à réparer, et rien à écrire, même quand le disque
+## est plein. Dupliquer et revenir en arrière se préparent dans un dossier du chantier, avec
+## une note qui dit quoi, et finissent par settle : la même fonction que la réparation du
+## lancement suivant (repair), si le jeu est coupé en route.
 ##
-## Le monde d'avant (« ancien ») ne s'efface jamais directement : il revient à sa place, va
-## à la corbeille, ou s'efface une fois relue une copie qui le contient en entier.
+## Le monde d'avant (« ancien ») ne s'efface jamais directement. Un système garde ce qu'on
+## écrit en mémoire jusqu'à une minute : après une coupure de courant, les renommages sont
+## faits et les fichiers neufs sont vides. L'ancien attend donc au chantier
+## (WS.BACKUP_TMP_AGE) ; au lancement suivant, si le monde qui a pris sa place n'est pas
+## arrivé jusqu'au disque, il la reprend. Sinon il s'efface, une fois relue une copie qui le
+## contient en entier, ou va à la corbeille.
 ##
 ## Une fonction dure parfois des secondes (gros monde, fichier tenu par un autre
 ## programme) : l'appeler dans un fil. Elles rendent une raison, jamais une phrase.
@@ -23,23 +28,28 @@ enum State { READY, OPEN_ELSEWHERE, UNREADABLE }
 enum Why { NONE, OPEN_ELSEWHERE, SILENT, ELSEWHERE, DISK_FULL, IN_USE, GONE, LATER, OTHER }
 
 const FORMAT := 1
+## Au chantier : un travail, travail~<numéro>~… ; un monde ou un dossier de copies qui n'a
+## plus qu'à disparaître, efface~….
 const JOB := "travail"
+const DOOMED := "efface"
 ## Ce que dit la note d'un travail (`quoi`).
-const ERASE := "effacer"
 const DOUBLE := "double"
 const GO_BACK := "retour"
-## Dossiers d'un travail : le monde qui s'écrit ; entier et vérifié ; celui d'avant ; ce
-## qui n'a plus qu'à disparaître.
+## Dossiers d'un travail : le monde qui s'écrit ; entier et vérifié ; celui d'avant ; celui
+## qui n'est pas arrivé jusqu'au disque.
 const DRAFT := "extrait"
 const WHOLE := "monde"
 const OLD := "ancien"
-const DOOMED := "a_effacer"
-const DOOMED_COPIES := "copies"
+const FAILED_ONE := "abime"
 ## Un nom qu'on ne sait plus.
 const NAMELESS := "Monde"
 ## Dans la corbeille, un monde dont il ne reste que les copies : ce mot et leur dossier.
 const COPIES_ONLY := "copies:"
 const RESERVED: Array[String] = ["CON", "PRN", "AUX", "NUL"]
+
+## Les retours en arrière qui attendent et n'ont plus à être regardés avant leur heure : ceux
+## de ce jeu, et ceux qu'il a trouvés en bon état. Une coupure de courant l'aurait arrêté.
+static var _landed := {}
 
 
 # --- Où ------------------------------------------------------------------------------------
@@ -75,21 +85,28 @@ static func _names() -> Array:
 	return Array(_worlds_in(WorldSave.saves_root)).filter(func(n: String) -> bool: return not n.begins_with(WS.TOOL_WORLD_PREFIX))
 
 
-## Vrai si le dossier `dir` n'a rien d'un monde : sa création a été coupée avant que
-## `world.json` y soit (ce qu'il en reste ne se lit pas).
+## Vrai si le dossier `dir` n'est pas là, ou n'a rien d'un monde : sa création a été coupée
+## avant que `world.json` y soit, ou une coupure de courant a vidé tout ce qu'on venait d'y
+## écrire (un double tout neuf), et aucune copie ne le referait.
 static func is_shell(dir: String) -> bool:
-	for sub in SafeFile.dirs(dir):
-		if sub != WorldHold.DIR:
-			return false
-	for f in SafeFile.files(dir):
-		if WorldBackups.OURS.has(f) or WorldBackups.JUNK.has(f):
-			continue
-		if f != WorldSave.WORLD_FILE + SafeFile.TMP:
-			return false
-		var bytes: Variant = SafeFile.read(dir.path_join(f))
-		if bytes == null or WorldMend.is_good(WorldSave.WORLD_FILE, bytes):
-			return false
-	return true
+	if not DirAccess.dir_exists_absolute(dir):
+		return true
+	var world: Variant = SafeFile.read(dir.path_join(WorldSave.WORLD_FILE), false)
+	if world != null and not _is_blank(world):
+		return false
+	var left := []
+	var files: Variant = WorldBackups.read_all(dir, left)
+	if files == null or not left.is_empty():
+		return false
+	var started: String = WorldSave.WORLD_FILE + SafeFile.TMP
+	if files.has(started) and not WorldMend.is_good(WorldSave.WORLD_FILE, files[started]):
+		files.erase(started)
+	return files.values().all(_is_blank) and (files.is_empty() or _best(WorldBackups.known_folder(dir, files)).is_empty())
+
+
+## Vide ou rien que des zéros : ce que laisse une coupure de courant.
+static func _is_blank(bytes: PackedByteArray) -> bool:
+	return bytes.count(0) == bytes.size()
 
 
 # --- Les noms --------------------------------------------------------------------------------
@@ -128,13 +145,18 @@ static func taken_by(name: String, but := "") -> String:
 	return ""
 
 
-## `wanted`, ou « X 2 », « X 3 »… s'il est pris.
+## `wanted`, ou « X 2 », « X 3 »… s'il est pris (et « X 3 » pour « X 2 »).
 static func free_name(wanted: String) -> String:
 	var n := wanted
+	var stem := wanted
 	var i := 2
+	var end := wanted.get_slice(" ", wanted.get_slice_count(" ") - 1)
+	if end != wanted and end.length() <= 2 and end.is_valid_int() and end.to_int() > 1:
+		stem = wanted.trim_suffix(" " + end)
+		i = end.to_int() + 1
 	while not taken_by(n).is_empty():
-		n = "%s %d" % [wanted.left(maxi(wanted.length(), WS.WORLD_NAME_MAX) if wanted.length() + 1 + str(i).length() <= WS.WORLD_NAME_MAX
-			else WS.WORLD_NAME_MAX - 1 - str(i).length()).strip_edges(), i]
+		n = "%s %d" % [stem if stem.length() + 1 + str(i).length() <= WS.WORLD_NAME_MAX
+			else stem.left(WS.WORLD_NAME_MAX - 1 - str(i).length()).strip_edges(), i]
 		i += 1
 	return n
 
@@ -164,12 +186,12 @@ static func entry(w: String) -> Dictionary:
 	var world := SafeFile.read_json(dir.path_join(WorldSave.WORLD_FILE), true)
 	if not world.is_empty():
 		return _line(w, State.READY, world.get("last_played_at"), world.get("rules"),
-			DayCycle.day_number(DayCycle.sanitize(world.get("world_time"))), world.get("had_guests") == true, false)
-	var copy := _best(WorldBackups.folder_of(dir))
+			DayCycle.day_number(DayCycle.sanitize(world.get("world_time"))), SaveData.is_true(world.get("had_guests")), false)
+	var copy := _best(WorldBackups.known_folder(dir))
 	if copy.is_empty():
 		return _line(w, State.UNREADABLE, "", null, 1, false, false)
 	var a: Dictionary = copy["about"]
-	return _line(w, State.READY, a.get("quand"), a.get("regles"), int(a.get("jour", 1)), false, true)
+	return _line(w, State.READY, a.get("quand"), a.get("regles"), SaveData.int_of(a.get("jour"), 1), false, true)
 
 
 static func _line(name: String, state: State, played_at: Variant, rules: Variant, day: int, had_guests: bool, to_mend: bool) -> Dictionary:
@@ -197,8 +219,8 @@ static func is_open(name: String) -> bool:
 ## jeu, qu'on ne sait pas lire ici.
 static func copies(name: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for e in WorldBackups.entries(WorldBackups.folder_of(WorldSave.world_dir(name))):
-		out.append({"id": e["id"], "made_at": str(e["about"].get("quand", "")), "day": int(e["about"].get("jour", 1)), "why": e["why"],
+	for e in WorldBackups.entries(WorldBackups.known_folder(WorldSave.world_dir(name))):
+		out.append({"id": e["id"], "made_at": str(e["about"].get("quand", "")), "day": SaveData.int_of(e["about"].get("jour"), 1), "why": e["why"],
 			"readable": e["state"] == OK, "newer": e["state"] == ERR_UNAVAILABLE})
 	return out
 
@@ -219,14 +241,14 @@ static func bin() -> Array[Dictionary]:
 	for folder in _orphans():
 		var a: Dictionary = _best(folder)["about"]
 		out.append({"id": COPIES_ONLY + folder, "name": _copied_name(folder, a), "thrown_at": str(a.get("quand", "")),
-			"rules": WorldRules.from_dict(a.get("regles"), false).display_name(), "day": int(a.get("jour", 1)), "known": true, "only_copies": true})
+			"rules": WorldRules.from_dict(a.get("regles"), false).display_name(), "day": SaveData.int_of(a.get("jour"), 1), "known": true, "only_copies": true})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a["thrown_at"] > b["thrown_at"] if a["thrown_at"] != b["thrown_at"] else a["id"] < b["id"])
 	return out
 
 
-## Dossiers de copies que plus aucun monde ne désigne. Dans le doute (un lien qui ne se lit
-## pas, un monde du même nom qui a perdu le sien, un effacement en cours) : aucun, ou pas
+## Dossiers de copies que plus aucun monde ne désigne, au chantier non plus. Dans le doute
+## (un lien qui ne se lit pas, un monde du même nom qui a perdu le sien) : aucun, ou pas
 ## celui-là.
 static func _orphans() -> PackedStringArray:
 	var out := PackedStringArray()
@@ -234,8 +256,11 @@ static func _orphans() -> PackedStringArray:
 	var known := WorldBackups.designated("", unsure)
 	if not unsure.is_empty():
 		return out
+	for doomed in _doomed():
+		known[WorldBackups.folder_of(yard().path_join(doomed))] = true
 	for job in _jobs():
-		known[str(SafeFile.read_json(yard().path_join(job).path_join(SafeFile.NOTE)).get("copies", ""))] = true
+		for part: String in [DRAFT, WHOLE, OLD]:
+			known[WorldBackups.folder_of(yard().path_join(job).path_join(part))] = true
 	for folder in _worlds_in(WorldBackups.root()):
 		if known.has(folder) or folder.ends_with(SafeFile.TMP):
 			continue
@@ -291,6 +316,7 @@ static func rename(name: String, wanted: String) -> Dictionary:
 static func throw_away(name: String) -> Dictionary:
 	var from := WorldSave.world_dir(name)
 	var id := once(name)
+	SafeFile.make_dir(yard()) # vider la corbeille n'aura plus rien à créer, même disque plein
 	var err := _move(from, trash().path_join(id), func() -> Error: return _tag(from, name))
 	if err != OK and FileAccess.file_exists(from.path_join(WorldBackups.TRASH_TAG)):
 		SafeFile.remove(from.path_join(WorldBackups.TRASH_TAG))
@@ -346,13 +372,14 @@ static func make_double(name: String, wanted := "") -> Dictionary:
 		if files == null:
 			return [ERR_BUSY, ""]
 		called[0] = free_name(clean_name(wanted) if not clean_name(wanted).is_empty() else name)
-		return _raise(files, called[0], ""))
+		return _raise(files, called[0], once(called[0])))
 	return _done(err, called[0], left_out)
 
 
 ## Refait un monde de la dernière copie de `folder`, dont le monde a disparu.
 static func _rebuild(folder: String) -> Dictionary:
 	var called := [stem_of(folder)]
+	var left_out := []
 	var err := _work("", func(_hold: WorldHold) -> Array:
 		if not _orphans().has(folder):
 			return [ERR_FILE_NOT_FOUND, ""]
@@ -360,20 +387,22 @@ static func _rebuild(folder: String) -> Dictionary:
 			var copy := WorldBackups.check(WorldBackups.root().path_join(folder).path_join(e["id"]))
 			if copy["ok"]:
 				called[0] = free_name(_copied_name(folder, copy["about"]))
+				left_out.append_array(copy["left"])
 				return _raise(copy["files"], called[0], folder)
 		return [ERR_FILE_CORRUPT, ""])
-	return _done(err, called[0])
+	return _done(err, called[0], left_out)
 
 
 ## Écrit un monde entier dans le chantier, le relit, puis lui donne sa place. Rend [erreur,
-## travail].
+## travail]. `folder` : ses copies ; un double en aura à lui, jamais celles d'un double
+## d'avant, effacé à la main, qui avait le même nom et le même identifiant.
 static func _raise(files: Dictionary, name: String, folder: String) -> Array:
 	var job := _job({"quoi": DOUBLE})
 	if job.is_empty():
 		return [ERR_FILE_CANT_WRITE, ""]
 	var err := _lay(files, job.path_join(DRAFT))
-	if err == OK and not folder.is_empty():
-		err = SafeFile.store_json(job.path_join(DRAFT).path_join(WorldBackups.LINK), {"format": FORMAT, "dossier": folder})
+	if err == OK:
+		err = WorldBackups.link(job.path_join(DRAFT), folder)
 	if err == OK:
 		err = SafeFile.move_dir(job.path_join(DRAFT), WorldSave.world_dir(name))
 	return [err, job]
@@ -383,25 +412,30 @@ static func _raise(files: Dictionary, name: String, folder: String) -> Array:
 ## copie de plus ; si elle ne peut pas se faire, il va à la corbeille (`binned`).
 static func go_back(name: String, id: String) -> Dictionary:
 	var from := WorldSave.world_dir(name)
-	var had := _worlds_in(trash()).size()
+	var made := [""]
+	var left_out := []
 	var err := _work(from, func(hold: WorldHold) -> Array:
-		var folder := WorldBackups.folder_of(from)
-		var copy := WorldBackups.check(WorldBackups.root().path_join(folder).path_join(id)) if not folder.is_empty() and _is_folder(id) else {"ok": false}
-		if not copy["ok"]:
-			return [ERR_FILE_CORRUPT, ""]
 		var missing := []
 		var today: Variant = WorldBackups.read_all(from, missing)
-		var kept := ""
-		if today != null:
-			var made := WorldBackups.keep(folder, today, name, WorldBackups.BEFORE_RETURN, missing, 0)
-			kept = folder.path_join(made["id"]) if made["err"] == OK else ""
-		var job := _job({"quoi": GO_BACK, "monde": name, "gardee": kept})
+		if today == null and WorldBackups.folder_of(from).is_empty():
+			return [ERR_BUSY, ""] # sans ses fichiers, on ne sait pas quelles copies sont les siennes
+		var folder := WorldBackups.own_folder(from, today)
+		if folder.is_empty():
+			return [ERR_FILE_CANT_WRITE, ""]
+		var copy := WorldBackups.check(WorldBackups.root().path_join(folder).path_join(id)) if _is_folder(id) else {"ok": false}
+		if not copy["ok"]:
+			return [ERR_FILE_CORRUPT, ""]
+		left_out.append_array(copy["left"])
+		if today != null: # sans elle, _is_kept dira non
+			WorldBackups.keep(folder, today, name, WorldBackups.BEFORE_RETURN, missing, 0)
+		var job := _job({"quoi": GO_BACK, "monde": name, "quand": int(Time.get_unix_time_from_system())})
 		if job.is_empty():
 			return [ERR_FILE_CANT_WRITE, ""]
+		made[0] = job.get_file()
 		var draft := job.path_join(DRAFT)
-		var e := _lay(copy["files"], draft)
+		var e := _lay(_as_played(copy["files"], today), draft)
 		if e == OK:
-			e = SafeFile.store_json(draft.path_join(WorldBackups.LINK), {"format": FORMAT, "dossier": folder})
+			e = WorldBackups.link(draft, folder)
 		if e == OK:
 			e = hold.lend_to(draft) # à nous dès qu'il prend sa place
 		if e == OK:
@@ -409,35 +443,73 @@ static func go_back(name: String, id: String) -> Dictionary:
 		if e == OK:
 			e = SafeFile.move_dir(from, job.path_join(OLD))
 		return [e, job])
-	var out := _done(err, name)
-	out["binned"] = err == OK and _worlds_in(trash()).size() > had
+	var out := _done(err, name, left_out)
+	out["binned"] = err == OK and not _landed.has(made[0])
 	return out
 
 
-## Efface pour de bon tout ce qui est dans la corbeille, monde par monde, avec leurs
-## copies. `left` : les noms de ceux qui y sont encore ; `why` : pourquoi, pour le premier.
-static func empty_bin() -> Dictionary:
+## Les fichiers `copy` avec la date de la dernière partie de `today` : on y a joué ce
+## jour-là, et le monde garde sa place dans la liste. Le reste de `world.json` à l'octet.
+static func _as_played(copy: Dictionary, today: Variant) -> Dictionary:
+	const KEY := "last_played_at"
+	var now: Variant = SafeFile.parse(today[WorldSave.WORLD_FILE]) if today != null and today.has(WorldSave.WORLD_FILE) else null
+	var world: Variant = SafeFile.parse(copy[WorldSave.WORLD_FILE]) if copy.has(WorldSave.WORLD_FILE) else null
+	if not now is Dictionary or not world is Dictionary or WorldDates.seconds(str(now.get(KEY))) < 0:
+		return copy
+	var said := RegEx.create_from_string('("%s"\\s*:\\s*)"[^"\\\\]*"' % KEY)
+	var bytes := said.sub((copy[WorldSave.WORLD_FILE] as PackedByteArray).get_string_from_utf8(), '$1"%s"' % now[KEY]).to_utf8_buffer()
+	world[KEY] = now[KEY]
+	if SafeFile.parse(bytes) != world: # rien d'autre ne doit changer
+		return copy
+	var out := copy.duplicate()
+	out[WorldSave.WORLD_FILE] = bytes
+	return out
+
+
+## Efface pour de bon les mondes `ids` de la corbeille, un par un, avec leurs copies : ceux
+## que le joueur a sous les yeux, jamais ce qui y est arrivé depuis. `left` : les noms de
+## ceux qui y sont encore ; `why` : pourquoi, pour le premier.
+static func empty_bin(ids: Array) -> Dictionary:
 	var left := []
 	var first := OK
 	for e in bin():
-		var err := _erase(e["id"])
-		if err != OK:
+		var err := _erase(e["id"]) if ids.has(e["id"]) else OK
+		if not err in [OK, ERR_FILE_NOT_FOUND]: # récupéré à l'instant dans une autre fenêtre
 			left.append(e["name"])
 			first = err if first == OK else first
-	var out := _done(first, left[0] if not left.is_empty() else "", left)
-	return out
+	return _done(first, left[0] if not left.is_empty() else "", left)
 
 
+## Un seul renommage, vers le chantier : ensuite, le monde n'est plus nulle part où on le
+## verrait. Pas de prise : de deux jeux, l'un l'efface, l'autre ne le trouve plus.
 static func _erase(id: String) -> Error:
-	if id.begins_with(COPIES_ONLY):
-		return _work("", func(_hold: WorldHold) -> Array:
-			var folder := id.trim_prefix(COPIES_ONLY)
-			var job := _job({"quoi": ERASE, "monde": "", "copies": folder}) if _orphans().has(folder) else ""
-			return [OK if not job.is_empty() else ERR_FILE_CANT_WRITE, job])
-	var dir := trash().path_join(id)
-	return _work(dir, func(_hold: WorldHold) -> Array:
-		var job := _job({"quoi": ERASE, "monde": id, "copies": WorldBackups.folder_of(dir)})
-		return [OK if not job.is_empty() else ERR_FILE_CANT_WRITE, job])
+	var from := WorldBackups.root().path_join(id.trim_prefix(COPIES_ONLY)) if id.begins_with(COPIES_ONLY) else trash().path_join(id)
+	var doomed := yard().path_join(once(DOOMED))
+	var err := SafeFile.make_dir(yard())
+	if err == OK:
+		err = SafeFile.move_dir(from, doomed)
+	if err == OK:
+		_finish_erasing(doomed)
+	return err
+
+
+## Efface ce que `doomed` contient, et avec un monde ses copies, sauf si un autre les désigne
+## (double fait à la main) ou si l'on ne sait pas. Ce qui résiste attend repair.
+static func _finish_erasing(doomed: String) -> void:
+	var folder := WorldBackups.folder_of(doomed)
+	var unsure := []
+	if not folder.is_empty() and not WorldBackups.designated("", unsure).has(folder) and unsure.is_empty():
+		var gone := [WorldBackups.root().path_join(folder)]
+		for job in _jobs(): # et le monde d'avant un retour, qui attend encore
+			if WorldBackups.folder_of(yard().path_join(job).path_join(OLD)) == folder:
+				gone.append(yard().path_join(job).path_join(OLD))
+		for dir: String in gone:
+			var to := yard().path_join(once(DOOMED))
+			if DirAccess.dir_exists_absolute(dir):
+				if SafeFile.move_dir(dir, to) != OK:
+					return # le monde garde son lien : on saura encore quelles copies effacer
+				SafeFile.erase_tree(to)
+	SafeFile.erase_tree(doomed)
 
 
 ## Fait un travail du chantier, en tenant le chantier et le monde `dir` ("" : aucun).
@@ -480,16 +552,23 @@ static func _site() -> WorldHold:
 	return hold
 
 
+## Les travaux du chantier, le dernier commencé d'abord : de deux retours du même monde,
+## c'est le second qui se défait le premier.
 static func _jobs() -> PackedStringArray:
-	var out := PackedStringArray()
-	for n in _worlds_in(yard()):
-		if n.begins_with(JOB + "~"):
-			out.append(n)
+	var out := PackedStringArray(Array(_worlds_in(yard())).filter(func(n: String) -> bool: return n.begins_with(JOB + "~")))
+	out.sort()
+	out.reverse()
 	return out
 
 
+static func _doomed() -> Array:
+	return Array(_worlds_in(yard())).filter(func(n: String) -> bool: return n.begins_with(DOOMED + "~"))
+
+
 static func _job(note: Dictionary) -> String:
-	var job := yard().path_join(once(JOB))
+	var last := _jobs()
+	var n := 1 if last.is_empty() else last[0].get_slice("~", 1).to_int() + 1
+	var job := yard().path_join(once("%s~%s" % [JOB, str(n).pad_zeros(WorldBackups.ID_DIGITS)]))
 	note["format"] = FORMAT
 	if SafeFile.make_dir(job) == OK and SafeFile.store_json(job.path_join(SafeFile.NOTE), note) == OK:
 		return job
@@ -518,76 +597,129 @@ static func _lay(files: Dictionary, dir: String) -> Error:
 
 ## Finit, ou défait, ce que raconte un dossier du chantier. Rend OK si le geste demandé a
 ## abouti, ERR_SKIP s'il attend encore ici. Recommencée autant de fois qu'il le faut, elle
-## finit au même point.
-static func settle(job: String) -> Error:
+## finit au même point. `later` : ce n'est plus le jeu qui l'a commencé (repair).
+static func settle(job: String, later := false) -> Error:
 	var path := job.path_join(SafeFile.NOTE) # son « .tmp » seul : le geste n'avait pas commencé
 	if FileAccess.file_exists(path) and SafeFile.read(path) == null:
 		return ERR_SKIP # tenue par un autre programme : on ne sait pas encore
 	var note := SafeFile.read_json(path)
-	var old := DirAccess.dir_exists_absolute(job.path_join(OLD))
-	match str(note.get("quoi", "")):
-		ERASE:
-			return _settle_erase(job, note)
-		GO_BACK when old:
-			return _settle_back(job, note)
-		GO_BACK, DOUBLE: # rien n'avait bougé, ou tout est fait
-			SafeFile.erase_tree(job)
-			return OK
-	if not note.is_empty():
+	var what := str(note.get("quoi", GO_BACK)) # seul un retour laisse un « ancien »
+	if what == GO_BACK and DirAccess.dir_exists_absolute(job.path_join(OLD)):
+		return _settle_back(job, note, later)
+	if not what in [GO_BACK, DOUBLE]:
 		return ERR_SKIP # noté par une version plus récente : à elle
-	if old:
-		return _bin_old(job, NAMELESS)
-	SafeFile.erase_tree(job)
+	SafeFile.erase_tree(job) # rien n'avait bougé, ou tout est fait
 	return OK
 
 
-static func _settle_erase(job: String, note: Dictionary) -> Error:
-	var world := str(note.get("monde", ""))
-	if _is_folder(world) and DirAccess.dir_exists_absolute(trash().path_join(world)):
-		var err := SafeFile.move_dir(trash().path_join(world), job.path_join(WHOLE))
-		if err != OK:
-			return _forget(job, err)
-	var folder := str(note.get("copies", ""))
-	if _is_folder(folder) and DirAccess.dir_exists_absolute(WorldBackups.root().path_join(folder)):
-		# Un double fait à la main désigne peut-être les mêmes copies : elles restent alors.
-		var unsure := []
-		var shared := WorldBackups.designated("", unsure).has(folder) or not unsure.is_empty()
-		if not shared and SafeFile.move_dir(WorldBackups.root().path_join(folder), job.path_join(DOOMED_COPIES)) != OK:
-			if world.is_empty():
-				return _forget(job, ERR_BUSY)
-			return OK # le monde est parti ; ses copies, à la prochaine réparation
-	SafeFile.erase_tree(job)
-	return OK
-
-
-static func _settle_back(job: String, note: Dictionary) -> Error:
-	var name := str(note.get("monde", ""))
-	if not _is_folder(name):
-		return _bin_old(job, NAMELESS)
+static func _settle_back(job: String, note: Dictionary, later: bool) -> Error:
+	var old := job.path_join(OLD)
+	var whole := job.path_join(WHOLE)
+	var name := _back_to(old, note)
 	var home := WorldSave.world_dir(name)
-	if DirAccess.dir_exists_absolute(job.path_join(WHOLE)):
+	if DirAccess.dir_exists_absolute(whole):
+		if later and _is_hurt(whole):
+			return _undo_back(job, home) # la coupure est passée par là
 		if DirAccess.dir_exists_absolute(home): # la place a été prise
 			home = WorldSave.world_dir(free_name(name))
-		if SafeFile.move_dir(job.path_join(WHOLE), home) != OK:
-			if DirAccess.dir_exists_absolute(home) or SafeFile.move_dir(job.path_join(OLD), home) != OK:
+		if SafeFile.move_dir(whole, home) != OK:
+			if DirAccess.dir_exists_absolute(home) or SafeFile.move_dir(old, home) != OK:
 				return ERR_SKIP
 			SafeFile.erase_tree(job)
 			return ERR_BUSY
-	if not _is_kept(job.path_join(OLD), str(note.get("gardee", ""))):
+	elif DirAccess.dir_exists_absolute(job.path_join(FAILED_ONE)):
+		return _undo_back(job, home)
+	elif later and not _landed.has(job.get_file()):
+		var hold := WorldHold.take(home) if DirAccess.dir_exists_absolute(home) else null
+		if hold != null and not hold.is_held():
+			return ERR_SKIP # on y joue ailleurs : ce jeu-là l'a regardé avant
+		var undone: Variant = _undo_back(job, home, hold) if hold != null and _never_landed(home, WorldBackups.folder_of(old)) else null
+		if hold != null:
+			hold.release()
+		if undone != null:
+			return undone
+	if not _is_kept(old):
 		return _bin_old(job, name)
-	if SafeFile.move_dir(job.path_join(OLD), job.path_join(DOOMED)) == OK:
+	if later and absi(int(Time.get_unix_time_from_system()) - SaveData.int_of(note.get("quand"))) > WS.BACKUP_TMP_AGE:
+		# Sans son lien : ses copies sont celles du monde qui vit.
+		var link := old.path_join(WorldBackups.LINK)
+		var doomed := yard().path_join(once(DOOMED))
+		if FileAccess.file_exists(link) and SafeFile.remove(link) != OK or SafeFile.move_dir(old, doomed) != OK:
+			return ERR_SKIP
 		SafeFile.erase_tree(job)
+		SafeFile.erase_tree(doomed)
+		return OK
+	_landed[job.get_file()] = true
 	return OK
 
 
-## Vrai si la copie `kept` (dossier/fichier) se relit et contient tout le monde `old`.
-static func _is_kept(old: String, kept: String) -> bool:
-	if not WorldBackups.is_inside(kept):
+## Le monde que ce travail ramenait en arrière. La note ne se lit plus : le dernier nom que
+## donnent ses copies.
+static func _back_to(old: String, note: Dictionary) -> String:
+	var said: Variant = note.get("monde")
+	if said is String and _is_folder(said):
+		return said
+	var folder := WorldBackups.folder_of(old)
+	var best := _best(folder)
+	return _copied_name(folder, best["about"]) if not best.is_empty() else NAMELESS
+
+
+## Défait un retour : « ancien » reprend la place `home`. Le monde abîmé qui s'y trouve
+## (`hold` : sa prise) ne contient rien que n'ait la copie dont il venait.
+static func _undo_back(job: String, home: String, hold: WorldHold = null) -> Error:
+	if DirAccess.dir_exists_absolute(home):
+		if hold == null:
+			home = WorldSave.world_dir(free_name(home.get_file()))
+		elif SafeFile.move_dir(home, job.path_join(FAILED_ONE)) == OK:
+			hold.dir = job.path_join(FAILED_ONE)
+		else:
+			return ERR_SKIP
+	SafeFile.erase_tree(job.path_join(OLD).path_join(WorldHold.DIR)) # la prise du jeu coupé
+	if SafeFile.move_dir(job.path_join(OLD), home) != OK:
+		return ERR_SKIP
+	SafeFile.erase_tree(job)
+	return OK
+
+
+static func _is_hurt(dir: String) -> bool:
+	var files: Variant = WorldBackups.read_all(dir)
+	return files != null and not WorldMend.hurt(files).is_empty()
+
+
+## Vrai si le monde `dir`, remis d'une copie de `folder`, n'est pas arrivé jusqu'au disque :
+## des morceaux manquent ou ne se lisent pas, et tout ce qui se lit vient encore d'une même
+## copie. On n'y a donc pas joué. De `world.json`, réécrit dès l'ouverture, on ne regarde que
+## s'il se lit.
+static func _never_landed(dir: String, folder: String) -> bool:
+	if not WorldBackups.folder_of(dir) in ["", folder]:
 		return false
-	var copy := WorldBackups.check(WorldBackups.root().path_join(kept))
+	var files: Variant = WorldBackups.read_all(dir)
+	if files == null or WorldMend.hurt(files).is_empty():
+		return false
+	var good: Array = files.keys().filter(func(rel: String) -> bool:
+		return rel != WorldSave.WORLD_FILE and (WorldMend.is_good(rel, files[rel]) if WorldMend.is_known(rel) else not _is_blank(files[rel])))
+	var found := good.is_empty()
+	for e in WorldBackups.entries(folder):
+		var copy: Dictionary = WorldBackups.check(WorldBackups.root().path_join(folder).path_join(e["id"]))["files"]
+		if not copy.is_empty() and copy.keys().all(func(rel: String) -> bool:
+				return copy[rel] == files.get(rel) or (rel == WorldSave.WORLD_FILE and files.has(rel) and WorldMend.is_good(rel, files[rel]))):
+			return false # elle y est tout entière : ce qui ne se lit pas ne s'y lisait déjà plus
+		found = found or good.all(func(rel: String) -> bool: return copy.get(rel) == files[rel])
+	return found
+
+
+## Vrai si une copie du monde `old`, de celles qui restent, se relit et le contient tout
+## entier.
+static func _is_kept(old: String) -> bool:
 	var missing := []
-	var files: Variant = WorldBackups.read_all(old, missing) if copy["ok"] else null
-	return files != null and missing.is_empty() and WorldBackups.sameness(files) == WorldBackups.sameness(copy["files"])
+	var files: Variant = WorldBackups.read_all(old, missing)
+	if files == null or not missing.is_empty():
+		return false
+	var folder := WorldBackups.folder_of(old)
+	var same := WorldBackups.sameness(files)
+	return WorldBackups.entries(folder).any(func(e: Dictionary) -> bool:
+		return WorldBackups.FOREVER.has(e["why"]) and str(e["about"].get("pareil")) == same \
+			and WorldBackups.sameness(WorldBackups.check(WorldBackups.root().path_join(folder).path_join(e["id"]))["files"]) == same)
 
 
 ## Le monde d'avant va à la corbeille. Le geste, lui, a eu lieu : s'il n'y arrive pas,
@@ -600,19 +732,18 @@ static func _bin_old(job: String, name: String) -> Error:
 	return OK
 
 
-## Un effacement refusé ne doit pas se faire plus tard dans le dos du joueur : sa note part
-## d'abord. Si même elle ne part pas, on le dit (« le jeu finira »).
-static func _forget(job: String, err: Error) -> Error:
-	if SafeFile.remove(job.path_join(SafeFile.NOTE)) != OK:
-		return ERR_SKIP
-	SafeFile.erase_tree(job)
-	return err
+## Vrai si ce travail n'a rien à faire maintenant : un retour abouti, qui attend son heure.
+static func _is_waiting(job: String) -> bool:
+	var at := yard().path_join(job)
+	return _landed.has(job) and DirAccess.dir_exists_absolute(at.path_join(OLD)) \
+		and absi(int(Time.get_unix_time_from_system()) - SaveData.int_of(SafeFile.read_json(at.path_join(SafeFile.NOTE)).get("quand"))) <= WS.BACKUP_TMP_AGE
 
 
 ## Vrai si repair a quelque chose à finir ou à retirer : il peut alors durer (l'appeler
 ## dans un fil).
 static func is_unfinished() -> bool:
-	return not _jobs().is_empty() or _names().any(func(w: String) -> bool: return is_shell(WorldSave.world_dir(w)))
+	return not _doomed().is_empty() or not Array(_jobs()).all(_is_waiting) \
+		or _names().any(func(w: String) -> bool: return is_shell(WorldSave.world_dir(w)))
 
 
 ## Finit ce qu'un jeu coupé a laissé, et retire ce qui n'a jamais été un monde. Au
@@ -620,6 +751,19 @@ static func is_unfinished() -> bool:
 ## faire : trois dossiers regardés. Rend le nombre de travaux finis, -1 si un autre jeu est
 ## au chantier.
 static func repair() -> int:
+	for doomed: String in _doomed():
+		_finish_erasing(yard().path_join(doomed))
+	var n := 0
+	var todo := Array(_jobs()).filter(func(job: String) -> bool: return not _is_waiting(job))
+	if not todo.is_empty():
+		var site := _site()
+		if not site.is_held():
+			return -1
+		for job: String in todo:
+			if settle(yard().path_join(job), true) != ERR_SKIP:
+				n += 1
+		site.release()
+	# Après les travaux : un monde vidé par une coupure de courant est peut-être l'un d'eux.
 	for w: String in _names():
 		var dir := WorldSave.world_dir(w)
 		if is_shell(dir):
@@ -630,16 +774,6 @@ static func repair() -> int:
 	for folder in _worlds_in(WorldBackups.root()):
 		if folder.ends_with(SafeFile.TMP) and _is_old(WorldBackups.root().path_join(folder)):
 			SafeFile.erase_tree(WorldBackups.root().path_join(folder))
-	if _jobs().is_empty():
-		return 0
-	var site := _site()
-	if not site.is_held():
-		return -1
-	var n := 0
-	for job in _jobs():
-		if settle(yard().path_join(job)) != ERR_SKIP:
-			n += 1
-	site.release()
 	return n
 
 

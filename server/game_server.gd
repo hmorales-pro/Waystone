@@ -307,8 +307,7 @@ func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
 			return "Le pseudo « %s » est déjà utilisé dans cette partie." % other.nickname
 	if save.is_player_unreadable(key):
 		# Ni nouveau joueur (il perdrait tout, fichier écrasé), ni pseudo libre.
-		return "La sauvegarde de « %s » sur ce monde est illisible (copie gardée : %s.corrompu). Répare-la, ou choisis un autre pseudo." \
-			% [nick, WorldSave.player_file(key)]
+		return WorldTexts.BAG_UNREADABLE % nick
 	if is_bag_elsewhere(peer_id, key, proof):
 		return WorldTexts.BAG_ELSEWHERE % nick if peer_id == WS.SERVER_PEER_ID \
 			else "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick

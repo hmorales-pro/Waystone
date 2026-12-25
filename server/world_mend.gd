@@ -30,7 +30,7 @@ static func is_good(rel: String, bytes: PackedByteArray) -> bool:
 	var data: Variant = SafeFile.parse(bytes)
 	match rel:
 		WorldSave.WORLD_FILE:
-			return data is Dictionary and (int(data.get("format_version", 0)) > WS.SAVE_FORMAT_VERSION or str(data.get("seed", "")).is_valid_int())
+			return data is Dictionary and (SaveData.int_of(data.get("format_version")) > WS.SAVE_FORMAT_VERSION or str(data.get("seed", "")).is_valid_int())
 		WorldSave.RAFTS_FILE, WorldSave.BASES_FILE:
 			return data is Array or data is Dictionary
 	return data is Dictionary

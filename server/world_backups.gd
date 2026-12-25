@@ -17,6 +17,7 @@ const EXTENSION := ".zip"
 const TRASH_TAG := "corbeille.json"
 ## Ce qui n'appartient qu'à cet ordinateur, ou à personne : dans aucune copie ni double.
 const OURS: Array[String] = [WorldHold.DIR, LINK, LINK + SafeFile.TMP, TRASH_TAG, TRASH_TAG + SafeFile.TMP]
+const OUR_DIRS: Array[String] = [WorldSave.CHUNKS, WorldSave.PLAYERS]
 const JUNK: Array[String] = [".DS_Store", "Thumbs.db", "desktop.ini"]
 const FORMAT := 1
 const ID_DIGITS := 6
@@ -36,21 +37,25 @@ static func root() -> String:
 	return WorldSave.saves_root.get_base_dir().path_join(WS.COPIES_FOLDER)
 
 
+## Au-delà, un fichier inconnu reste hors des copies (les tests le raccourcissent).
+static var file_max := WS.BACKUP_FILE_MAX
+
+
 # --- Lire un monde ----------------------------------------------------------------------
 
 ## Tous les fichiers du monde `dir` (chemin -> octets), cachés et inconnus compris, sans
-## OURS ni JUNK. null si un fichier du jeu ne s'ouvre pas (`stuck` le nomme) : un autre
-## programme le tient. `left_out` reçoit ce qui reste de côté : lien, nom qu'un autre
-## système refuserait, fichier inconnu qui ne s'ouvre pas.
-static func read_all(dir: String, left_out: Array = [], stuck: Array = []) -> Variant:
+## OURS ni JUNK. null si un fichier du jeu ne s'ouvre pas : un autre programme le tient. Un
+## lien se suit s'il mène à ce que le jeu lit (`chunks` posé sur un autre disque).
+## `left_out` reçoit ce qui reste de côté : les autres liens, un fichier inconnu qui ne
+## s'ouvre pas ou trop gros pour tenir en mémoire (file_max).
+static func read_all(dir: String, left_out: Array = []) -> Variant:
 	var out := {}
 	var todo: Array[String] = [""]
 	while not todo.is_empty():
 		var rel: String = todo.pop_back()
 		var d := DirAccess.open(dir.path_join(rel))
 		if d == null:
-			if rel in ["", WorldSave.CHUNKS, WorldSave.PLAYERS]:
-				stuck.append(rel)
+			if rel.is_empty() or rel in OUR_DIRS:
 				return null
 			left_out.append(rel)
 			continue
@@ -58,7 +63,7 @@ static func read_all(dir: String, left_out: Array = [], stuck: Array = []) -> Va
 		for name in d.get_directories():
 			if rel.is_empty() and OURS.has(name):
 				continue
-			if d.is_link(name) or not is_safe(name):
+			if not is_plain(name) or (d.is_link(name) and not rel.path_join(name) in OUR_DIRS):
 				left_out.append(rel.path_join(name))
 			else:
 				todo.append(rel.path_join(name))
@@ -66,15 +71,22 @@ static func read_all(dir: String, left_out: Array = [], stuck: Array = []) -> Va
 			var file := rel.path_join(name)
 			if JUNK.has(name) or OURS.has(file):
 				continue
-			var bytes: Variant = null if d.is_link(name) or not is_safe(name) else SafeFile.read(dir.path_join(file))
+			var ours := WorldMend.is_known(file)
+			var takes := ours or (is_plain(name) and not d.is_link(name) and FileAccess.get_size(dir.path_join(file)) <= file_max)
+			var bytes: Variant = SafeFile.read(dir.path_join(file)) if takes else null
 			if bytes != null:
 				out[file] = bytes
-			elif WorldMend.is_known(file) and FileAccess.file_exists(dir.path_join(file)):
-				stuck.append(file)
+			elif ours and FileAccess.file_exists(dir.path_join(file)):
 				return null
 			else:
 				left_out.append(file)
 	return out
+
+
+## Vrai si `name` est un nom et non un chemin, et que ce système-ci l'accepte : sur un Mac
+## ou Linux, « 12:30.txt » en est un.
+static func is_plain(name: String) -> bool:
+	return not name in ["", ".", ".."] and not name.contains("/") and not name.contains("\\") and (OS.get_name() != "Windows" or is_safe(name))
 
 
 ## Vrai si `name` peut être le nom d'un fichier sur les trois systèmes.
@@ -85,9 +97,9 @@ static func is_safe(name: String) -> bool:
 	return not name.is_empty() and not name.ends_with(".") and not name.ends_with(" ")
 
 
-## Vrai si le chemin `rel` d'une archive reste dans le dossier du monde.
+## Vrai si le chemin `rel` d'une archive reste dans le dossier du monde, et peut s'écrire ici.
 static func is_inside(rel: String) -> bool:
-	return Array(rel.split("/")).all(is_safe)
+	return Array(rel.split("/")).all(is_plain)
 
 
 ## Empreinte de tout le contenu : chemins, tailles et octets, dans l'ordre des chemins.
@@ -168,14 +180,15 @@ static func pack(files: Dictionary, path: String, about: Dictionary, reserve := 
 	return SafeFile.store(path, z)
 
 
-## Relit une copie en entier : {ok, about, files}.
+## Relit une copie en entier : {ok, about, files, left}. `left` : ce qu'elle contient et que
+## ce système ne peut pas écrire (un « 12:30.txt » du Mac, sous Windows) ; il y reste.
 static func check(path: String) -> Dictionary:
 	var bytes: Variant = SafeFile.read(path)
-	return _open(bytes) if bytes != null else {"ok": false, "about": {}, "files": {}}
+	return _open(bytes if bytes != null else PackedByteArray())
 
 
 static func _open(z: PackedByteArray) -> Dictionary:
-	var out := {"ok": false, "about": {}, "files": {}}
+	var out := {"ok": false, "about": {}, "files": {}, "left": []}
 	var all: Variant = ZipFast.unpack(z)
 	if all == null:
 		return out
@@ -183,9 +196,13 @@ static func _open(z: PackedByteArray) -> Dictionary:
 		if name == MANIFEST:
 			var about: Variant = SafeFile.parse(all[name])
 			out["about"] = about if about is Dictionary else {}
-		elif name.begins_with(INSIDE) and is_inside(name.trim_prefix(INSIDE)):
+		elif name.begins_with(INSIDE):
 			out["files"][name.trim_prefix(INSIDE)] = all[name]
-	out["ok"] = int(out["about"].get("format", 0)) == FORMAT and str(out["about"].get("empreinte")) == print_of(out["files"])
+	out["ok"] = SaveData.int_of(out["about"].get("format")) == FORMAT and str(out["about"].get("empreinte")) == print_of(out["files"])
+	for name: String in out["files"].keys():
+		if not is_inside(name):
+			out["files"].erase(name)
+			out["left"].append(name)
 	return out
 
 
@@ -220,7 +237,7 @@ static func entries(folder: String) -> Array[Dictionary]:
 		if not f.ends_with(EXTENSION) or parts.size() < 3 or not parts[0].is_valid_int():
 			continue
 		var card := about(dir.path_join(f))
-		var state := ERR_FILE_CORRUPT if card.is_empty() else (OK if int(card.get("format", 0)) == FORMAT else ERR_UNAVAILABLE)
+		var state := ERR_FILE_CORRUPT if card.is_empty() else (OK if SaveData.int_of(card.get("format")) == FORMAT else ERR_UNAVAILABLE)
 		out.append({"id": f, "n": parts[0].to_int(), "why": str(card.get("raison", parts[2])), "about": card, "state": state})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["n"] > b["n"] if a["n"] != b["n"] else a["id"] > b["id"])
 	return out
@@ -262,7 +279,7 @@ static func keep(folder: String, files: Dictionary, world_name: String, why: Str
 static func _rotate(folder: String) -> void:
 	var known := entries(folder).filter(func(e: Dictionary) -> bool: return e["state"] == OK)
 	var stay := kept(known.map(func(e: Dictionary) -> Dictionary:
-		return {"n": e["n"], "day": int(e["about"].get("jour_local", 0)), "why": e["why"]}))
+		return {"n": e["n"], "day": SaveData.int_of(e["about"].get("jour_local")), "why": e["why"]}))
 	for e: Dictionary in known:
 		if not stay.has(e["n"]):
 			SafeFile.remove(root().path_join(folder).path_join(e["id"]))
@@ -313,8 +330,8 @@ static func is_first_of_version(folder: String) -> bool:
 	for e in entries(folder):
 		if e["state"] == OK:
 			var a: Dictionary = e["about"]
-			return int(a.get("sauvegarde", 0)) < WS.SAVE_FORMAT_VERSION or int(a.get("protocole", 0)) < WS.PROTOCOL_VERSION \
-				or int(a.get("relief", 0)) < WS.WORLDGEN_VERSION
+			return SaveData.int_of(a.get("sauvegarde")) < WS.SAVE_FORMAT_VERSION or SaveData.int_of(a.get("protocole")) < WS.PROTOCOL_VERSION \
+				or SaveData.int_of(a.get("relief")) < WS.WORLDGEN_VERSION
 	return true
 
 
@@ -323,7 +340,7 @@ static func is_first_of_version(folder: String) -> bool:
 ## Dossier de copies que désigne le monde `dir`, "" sans lien lisible.
 static func folder_of(dir: String) -> String:
 	var said: Variant = SafeFile.read_json(dir.path_join(LINK), true).get("dossier")
-	return said if said is String and is_safe(said) else ""
+	return said if said is String and is_plain(said) else ""
 
 
 ## Dossiers que désignent les mondes, rangés ou jetés, autres que `but` : {dossier ->
@@ -344,41 +361,77 @@ static func designated(but := "", unsure: Array = []) -> Dictionary:
 
 
 ## Le dossier de copies du monde `dir` : celui de son lien ; sans lien, celui qui l'attend
-## encore (même nom, même identifiant). "" sans l'un ni l'autre.
-static func known_folder(dir: String, uid: String) -> String:
+## encore. "" sans l'un ni l'autre. `files` : le contenu du monde, lu ici s'il le faut.
+static func known_folder(dir: String, files: Variant = null) -> String:
 	var linked := folder_of(dir)
-	return linked if not linked.is_empty() else _lost(dir.get_file(), uid, designated(dir))
+	return linked if not linked.is_empty() else _lost(dir, files)
 
 
 ## Le même, pour y écrire, le monde étant tenu : noté dans le monde, et à lui seul. Un
 ## neuf s'il n'en avait pas, ou, avec les mêmes copies, si un autre monde le désigne aussi
 ## (double fait à la main). "" si le disque refuse.
-static func own_folder(dir: String, uid: String) -> String:
+static func own_folder(dir: String, files: Variant = null) -> String:
 	var linked := folder_of(dir)
 	if not linked.is_empty() and not designated(dir).has(linked):
 		return linked
-	var folder := known_folder(dir, uid) if linked.is_empty() else ""
+	var folder := _lost(dir, files) if linked.is_empty() else ""
 	if folder.is_empty():
 		folder = WorldShelf.once(dir.get_file())
 		if not linked.is_empty() and not _copy_folder(linked, folder):
 			return ""
-	return folder if SafeFile.store_json(dir.path_join(LINK), {"format": FORMAT, "dossier": folder}) == OK else ""
+	return folder if link(dir, folder) == OK else ""
 
 
-## Le dossier de copies de `world_name` que plus aucun monde ne désigne, le plus récent.
-static func _lost(world_name: String, uid: String, others: Dictionary) -> String:
+## Note dans le monde `dir` que ses copies sont dans `folder`.
+static func link(dir: String, folder: String) -> Error:
+	return SafeFile.store_json(dir.path_join(LINK), {"format": FORMAT, "dossier": folder})
+
+
+## Le dossier de copies de ce monde que plus aucun monde ne désigne, le plus récent. Son nom
+## ne suffit pas, un autre monde a pu le porter : c'est l'identifiant qui le dit, ou, s'il ne
+## se lit plus (`world.json` abîmé lui aussi), le reste du monde (_is_another).
+static func _lost(dir: String, files: Variant) -> String:
 	var best := ""
 	var when := ""
+	var others := {}
 	for folder in SafeFile.dirs(root()):
-		if others.has(folder) or folder.get_slice("~", 0) != world_name or uid.is_empty():
+		var known := entries(folder).filter(func(e: Dictionary) -> bool: return e["state"] == OK)
+		if known.is_empty() or folder.ends_with(SafeFile.TMP) \
+				or not dir.get_file() in [WorldShelf.stem_of(folder), str(known[0]["about"].get("monde"))]:
 			continue
-		for e in entries(folder):
-			if e["state"] == OK:
-				if str(e["about"].get("uid", "")) == uid and str(e["about"].get("quand", "")) > when:
-					best = folder
-					when = str(e["about"]["quand"])
-				break
+		if others.is_empty():
+			others = designated(dir)
+			files = files if files != null else read_all(dir)
+		var a: Dictionary = known[0]["about"]
+		if files == null or others.has(folder) or str(a.get("quand")) <= when:
+			continue
+		var uid := uid_of(files)
+		if str(a.get("uid", "")) == uid if not uid.is_empty() else not _is_another(files, check(root().path_join(folder).path_join(known[0]["id"]))["files"]):
+			best = folder
+			when = str(a.get("quand"))
 	return best
+
+
+## Vrai si le monde `files`, dont l'identifiant ne se lit pas, n'est pas celui de la copie
+## `copy` : la graine est autre, le même joueur y a une autre preuve (elle est propre au
+## monde), ou aucun de ses morceaux de pays n'y est. Rien ne se lit plus : on ne sait pas, et
+## il n'y a rien à perdre.
+static func _is_another(files: Dictionary, copy: Dictionary) -> bool:
+	var mine := _world_of(files)
+	var theirs := _world_of(copy)
+	if not mine.is_empty() and not theirs.is_empty() and str(mine.get("seed")) != str(theirs.get("seed")):
+		return true
+	var land := 0
+	var same := 0
+	for rel: String in files:
+		if not WorldMend.is_known(rel) or not WorldMend.is_good(rel, files[rel]):
+			continue
+		if rel.begins_with(WorldSave.PLAYERS + "/") and copy.has(rel) and WorldMend.is_good(rel, copy[rel]):
+			return str(SafeFile.parse(files[rel]).get("proof")) != str(SafeFile.parse(copy[rel]).get("proof"))
+		if rel.begins_with(WorldSave.CHUNKS + "/"):
+			land += 1
+			same += int(copy.get(rel) == files[rel])
+	return land > 0 and same == 0
 
 
 static func _copy_folder(from: String, to: String) -> bool:

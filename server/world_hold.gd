@@ -204,9 +204,10 @@ func _write_note(done: bool) -> Error:
 		"depuis": Time.get_datetime_string_from_system(true), "libre": done})
 
 
-## Cet ordinateur, sans rien dire de lui.
+## Cet ordinateur, sans rien dire de lui. Windows donne à beaucoup d'ordinateurs le même
+## identifiant : son nom les départage.
 static func machine() -> String:
-	return OS.get_unique_id().sha256_text().left(16)
+	return (OS.get_unique_id() + OS.get_environment("COMPUTERNAME")).sha256_text().left(16)
 
 
 static func _examine(root: String, n: int, patience: int) -> Found:
@@ -217,11 +218,11 @@ static func _examine(root: String, n: int, patience: int) -> Found:
 		if top_of(root) != n:
 			return Found.FREE # une autre a pris la suite : take recommence
 		note = _read_note(root, n)
-	if note.is_empty() or note.get("libre") == true:
+	if note.is_empty() or SaveData.is_true(note.get("libre")):
 		return Found.FREE
 	if str(note.get("machine")) != machine():
 		return Found.ELSEWHERE
-	var port := int(note.get("port", 0))
+	var port := SaveData.int_of(note.get("port"))
 	if port <= 0:
 		return Found.SILENT
 	# Le port est-il encore pris ? L'essayer répond tout de suite, sur les trois systèmes ;

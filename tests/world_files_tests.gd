@@ -559,6 +559,7 @@ func _test_opening() -> void:
 			_peek_open(WORLD)
 			_calm()
 			SafeFile.erase_tree(dir.path_join(".verrou")) # le jeu est mort : ce port n'écoute plus
+			WorldShelf._landed.clear()
 			WorldShelf.repair()
 			var again := _peek_open(WORLD, not fresh)
 			if again[0] != "" or (again[1] as WorldSave).world_seed != 7 or (not fresh and _text(dir.path_join("mods/x.dat")) != "inconnu"):

@@ -70,13 +70,13 @@ func open(p_world_name: String, must_exist := false, force := false) -> String:
 	return refusal
 
 
-## Un monde neuf ne garde rien d'un dossier resté vide : ni une création coupée, ni les
-## copies d'un autre monde du même nom.
+## Un monde neuf ne garde rien d'un dossier resté vide (WorldShelf.is_shell) : ni une
+## création coupée, ni les copies d'un autre monde du même nom.
 func _clear(dir: String) -> String:
-	for f: String in [WorldBackups.LINK + SafeFile.TMP, WorldBackups.LINK, WorldSave.WORLD_FILE + SafeFile.TMP]:
-		if FileAccess.file_exists(dir.path_join(f)) and SafeFile.remove(dir.path_join(f)) != OK:
-			return WorldTexts.NO_ROOM % WorldTexts.shown(world_name)
-	return ""
+	var errors := Array(SafeFile.dirs(dir)).filter(func(d: String) -> bool: return d != WorldHold.DIR) \
+		.map(func(d: String) -> Error: return SafeFile.erase_tree(dir.path_join(d))) \
+		+ Array(SafeFile.files(dir)).map(func(f: String) -> Error: return SafeFile.remove(dir.path_join(f)))
+	return "" if errors.all(func(err: Error) -> bool: return err == OK) else WorldTexts.NO_ROOM % WorldTexts.shown(world_name)
 
 
 func _look_over(dir: String) -> String:
@@ -84,10 +84,10 @@ func _look_over(dir: String) -> String:
 	if read == null:
 		return WorldTexts.WHY_IN_USE % WorldTexts.shown(world_name)
 	files = read
-	mended = WorldMend.mend(dir, files, WorldBackups.known_folder(dir, WorldBackups.uid_of(files)))
+	mended = WorldMend.mend(dir, files, WorldBackups.known_folder(dir, files))
 	if mended["lost"].has(WorldSave.WORLD_FILE):
 		return WorldTexts.UNREADABLE % WorldTexts.shown(world_name)
-	_folder = WorldBackups.own_folder(dir, WorldBackups.uid_of(files))
+	_folder = WorldBackups.own_folder(dir, files)
 	# Avant toute écriture. Celle d'avant une nouvelle version du jeu est attendue : ce
 	# jeu-ci va peut-être écrire ce que l'ancien ne saurait plus lire.
 	var first := WorldBackups.is_first_of_version(_folder)
@@ -114,6 +114,11 @@ func close(played := true) -> void:
 	_reap(true)
 	if played and _save != null and not _cut_kept and (_save.dry or not _save.unwritten.is_empty()):
 		_keep_cut()
+	elif played and _new and not _folder.is_empty() and not _save.dry and WorldBackups.entries(_folder).is_empty():
+		# La première partie de ce monde a été courte : une copie, pour qu'il en ait une.
+		_copy_failure_told = true # il n'y a plus d'écran où le dire
+		_copy(_save.mirror, WorldBackups.PLAYED)
+		_reap(true)
 	if _new and WorldShelf.is_shell(hold.dir): # il n'a pas pu naître
 		SafeFile.erase_tree(hold.dir)
 	hold.release()
@@ -169,7 +174,7 @@ func after_save(err: Error) -> Error:
 		_failing = false
 		_server.save_back.emit()
 	if _folder.is_empty(): # monde neuf : noté dès qu'il vit, pour qu'une partie interrompue y aille
-		_folder = WorldBackups.own_folder(hold.dir, _save.uid)
+		_folder = WorldBackups.own_folder(hold.dir, _save.mirror)
 	if _played >= WS.BACKUP_INTERVAL and _thread == null:
 		_played = 0.0
 		_copy(_save.mirror.duplicate(), WorldBackups.PLAYED)
