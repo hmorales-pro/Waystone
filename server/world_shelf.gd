@@ -254,21 +254,18 @@ static func bin() -> Array[Dictionary]:
 
 
 ## Dossiers de copies que plus aucun monde ne désigne, au chantier non plus. Dans le doute
-## (un lien qui ne se lit pas, un monde du même nom qui a perdu le sien) : aucun, ou pas
-## celui-là.
+## (un lien qui ne se lit pas, un monde du même nom qui a perdu le sien) : pas celui-là.
 static func _orphans() -> PackedStringArray:
 	var out := PackedStringArray()
 	var unsure := []
 	var known := WorldBackups.designated("", unsure)
-	if not unsure.is_empty():
-		return out
 	for doomed in _doomed():
 		known[WorldBackups.folder_of(yard().path_join(doomed))] = true
 	for job in _jobs():
 		for part: String in [DRAFT, WHOLE, OLD]:
 			known[WorldBackups.folder_of(yard().path_join(job).path_join(part))] = true
 	for folder in _worlds_in(WorldBackups.root()):
-		if known.has(folder) or folder.ends_with(SafeFile.TMP):
+		if known.has(folder) or folder.ends_with(SafeFile.TMP) or WorldBackups.is_in_doubt(folder, unsure):
 			continue
 		var best := _best(folder)
 		if not best.is_empty() and not [stem_of(folder), _copied_name(folder, best["about"])].any(_has_no_link):
@@ -532,7 +529,7 @@ static func _finish_erasing(doomed: String) -> void:
 ## Vrai si aucun monde, rangé ou jeté, ne se sert des copies `folder`, et qu'on en est sûr.
 static func _is_alone(folder: String) -> bool:
 	var unsure := []
-	return DirAccess.open(WorldSave.saves_root) != null and not WorldBackups.designated("", unsure).has(folder) and unsure.is_empty()
+	return DirAccess.open(WorldSave.saves_root) != null and not WorldBackups.designated("", unsure).has(folder) and not WorldBackups.is_in_doubt(folder, unsure)
 
 
 ## Vrai si un geste du chantier n'est pas fini : un monde y attend peut-être sa place.

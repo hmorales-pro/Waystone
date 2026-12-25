@@ -752,9 +752,20 @@ func _test_bin() -> void:
 	# Un lien illisible : dans le doute, aucune copie n'est dite « sans monde ».
 	SafeFile.erase_tree(WorldSave.world_dir(HERE))
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "abîmé")
-	t.check(WorldShelf.bin().size() == 1, "dans le doute, on ne propose pas de les effacer")
+	t.check(WorldShelf.bin().size() == 2, "le lien abîmé d'un monde ne cache pas les copies d'un autre")
+	for doubt: PackedByteArray in [_world("hier")["world.json"], "abîmé".to_utf8_buffer()]:
+		_put(WorldSave.world_dir("Voisin").path_join("world.json"), doubt)
+		t.check(WorldShelf.bin().size() == 1, "dans le doute, on ne propose pas de les effacer")
+	_put(WorldSave.world_dir("Voisin").path_join("world.json"), _world("voisin")["world.json"])
 	_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "{\"dossier\": \"W~1\"}")
 	t.check(_empty_bin()["ok"] and WorldShelf.bin().is_empty() and SafeFile.dirs(WorldBackups.root()).is_empty(), "vidée, copies comprises")
+	for other: bool in [true, false]:
+		_set_scene()
+		_put(WorldSave.world_dir("Voisin").path_join("copies.json"), "abîmé")
+		if not other:
+			_put(WorldSave.world_dir("Voisin").path_join("world.json"), _world("hier")["world.json"])
+		WorldShelf.throw_away(HERE)
+		t.check(_empty_bin()["ok"] and DirAccess.dir_exists_absolute(WorldBackups.root().path_join("A~1")) == not other, "vidée : ses copies s'effacent, sauf si elles sont peut-être à celui dont le lien est abîmé (%s)" % other)
 	# Le double garde l'identifiant ; il aura ses propres copies.
 	_set_scene()
 	var twin := WorldShelf.make_double(HERE, "Le même")

@@ -360,6 +360,17 @@ static func designated(but := "", unsure: Array = []) -> Dictionary:
 	return out
 
 
+## Vrai si les copies `folder` sont peut-être à l'un des mondes `unsure` (designated) : elles
+## portent son identifiant, ou l'on ne sait pas lire celui des uns ou des autres.
+static func is_in_doubt(folder: String, unsure: Array) -> bool:
+	if unsure.is_empty():
+		return false
+	var uids := entries(folder).map(func(e: Dictionary) -> String: return str(e["about"].get("uid", "")) if e["state"] == OK else "")
+	return uids.is_empty() or uids.has("") or unsure.any(func(dir: String) -> bool:
+		var uid := str(SafeFile.read_json(dir.path_join(WorldSave.WORLD_FILE), true).get("uid", ""))
+		return uid.is_empty() or uids.has(uid))
+
+
 ## Le dossier de copies du monde `dir` : celui de son lien ; sans lien, celui qui l'attend
 ## encore. "" sans l'un ni l'autre. `files` : le contenu du monde, lu ici s'il le faut.
 static func known_folder(dir: String, files: Variant = null) -> String:
