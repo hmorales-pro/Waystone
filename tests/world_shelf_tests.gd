@@ -157,11 +157,13 @@ func _copied_marks() -> Array:
 	return out
 
 
+## Les mondes du chantier, sans les dossiers vides où un retour note ce qu'il doit savoir.
 func _yard_marks() -> Array:
 	var out := []
 	for job in WorldShelf._jobs():
-		for part in SafeFile.dirs(WorldShelf.yard().path_join(job)):
-			out.append(_mark(WorldShelf.yard().path_join(job).path_join(part)))
+		for part: String in [WorldShelf.DRAFT, WorldShelf.WHOLE, WorldShelf.OLD, WorldShelf.FAILED_ONE]:
+			if DirAccess.dir_exists_absolute(WorldShelf.yard().path_join(job).path_join(part)):
+				out.append(_mark(WorldShelf.yard().path_join(job).path_join(part)))
 	return out
 
 
