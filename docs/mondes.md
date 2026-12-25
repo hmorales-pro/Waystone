@@ -22,7 +22,9 @@ une. Trois réponses :
    seul renommage. Coupure de courant comprise : voir « Le courant », plus bas.
 3. **Un jeu mort ne bloque pas son monde** : la prise est un port local, que le système rend
    aussitôt. Un jeu qui ne répond pas, lui, se dit, et le joueur peut passer outre.
-4. **Une copie impossible n'empêche jamais de jouer.** Elle se dit, une fois.
+4. **Une copie impossible n'empêche jamais de jouer.** Elle se dit, une fois. Sur un disque où il
+   ne reste plus un octet, c'est la prise qui ne s'écrit pas : le monde ne s'ouvre pas, et le jeu
+   dit pourquoi.
 5. **Ce qu'on ne comprend pas se garde** : fichiers inconnus, formats plus récents, notes d'une
    version plus récente. Ils sont copiés aussi.
 
@@ -37,6 +39,7 @@ user://saves/<monde>/        comme avant, plus :
 user://copies/<nom>~<8 signes>/<numéro>_<date>_<raison>_<4 signes>.zip
 user://corbeille/<nom>~<8 signes>/ le monde entier, avec corbeille.json (nom, date)
 user://chantier/travail~<numéro>~<8 signes>/   un geste : note.json et ce qu'il prépare
+    nom/<monde>/, copie/<copie>/, joue/        d'un retour en arrière : trois dossiers vides
 user://chantier/efface~<8 signes>/             un monde effacé, en train de disparaître
 ```
 
@@ -57,9 +60,21 @@ l'écriture. Donc :
 - le monde d'avant (`ancien`) attend une heure dans le chantier. Au lancement suivant, si celui
   qui a pris sa place n'est pas arrivé jusqu'au disque et que personne n'y a joué, il la reprend.
   Il part ensuite, à condition qu'une copie relue le contienne en entier ; sinon, à la corbeille ;
+- la note du geste s'est vidée elle aussi. Ce qu'il faut en savoir est donc dit par des dossiers
+  vides, dont le nom tient aussi bien qu'un renommage : le monde (`nom`, qui suit s'il est
+  renommé), la copie choisie (`copie`), et si l'on y a joué depuis (`joue`) ;
+- « personne n'y a joué » : tout ce qui se lit encore dans le monde vient de la copie choisie, et
+  d'elle seule. Une partie où l'on n'a posé aucun bloc y ressemble ; après une minute et demie de
+  jeu, `joue` le dit, et le retour ne se défait plus ;
 - un double tout neuf que la coupure a vidé s'en va, l'original n'ayant pas bougé ;
 - vider la corbeille n'écrit rien : un renommage par monde. C'est aussi ce qui marche quand le
   disque est plein, et c'est là qu'on en a besoin.
+
+**À qui sont les copies.** Un monde copié à la main dans l'Explorateur désigne les copies de
+l'original, jusqu'à ce que le jeu l'ouvre. L'effacer ne doit donc pas les emporter : elles ne
+partent que si aucun monde, rangé ou jeté, ne les désigne. Un monde au milieu d'un retour en
+arrière n'est ni l'un ni l'autre : tant qu'un geste n'est pas fini, elles attendent. Un lien
+illisible fait douter des copies qui portent l'identifiant de ce monde, pas de toutes.
 
 | Fichier | Rôle |
 |---|---|
@@ -117,7 +132,11 @@ l'écran (un nombre qui n'aide à rien décider tant que le disque n'est pas ple
   "--only=mondes"`. À regarder là-bas : antivirus ou Explorateur qui tient un dossier, réveil
   d'un Mac, fenêtre ralentie en arrière-plan (l'autre lirait « ne répond pas »).
 - Coupure de courant en jouant : un morceau abîmé revient à l'état de la dernière copie, 30
-  minutes de jeu au plus.
+  minutes de jeu au plus. Un monde neuf a la sienne dès son premier enregistrement (30 s).
+- Un monde dont `world.json` et `copies.json` sont illisibles tous les deux, et où un joueur a
+  changé de jeton depuis la dernière copie : ses copies ne se rattachent plus toutes seules
+  (`WorldBackups._is_another`). Rien ne s'efface, elles restent dans `copies/` ; plus indulgent, on
+  lui donnerait un jour celles d'un autre.
 - Un double fait dans la minute qui précède une coupure peut n'être qu'à moitié là. L'original,
   lui, est intact : « Dupliquer » en refait un.
 - Un seul monde ne s'efface pas de la corbeille sans les autres : personne ne l'a demandé, et la
