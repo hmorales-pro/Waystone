@@ -5,7 +5,7 @@
 global uniform vec4 allure_vent;     // xy : direction (x, z) unitaire ; z : force 0 à 1 ; w : phase (avance avec le temps)
 global uniform vec4 allure_vent_lieu; // le vent tourne : xy, voir al_long et al_travers ; zw : chemin fait par l'air (x, z), dans le temps de la phase
 global uniform vec4 allure_heure;    // x : heure 0 à 1 (0,25 lever, 0,5 midi, 0,75 coucher) ; y : jour ; z : nuit ; w : crépuscule (0 à 1)
-global uniform vec4 allure_soleil;   // xyz : vers l'astre qui éclaire (soleil, ou lune la nuit) ; w : énergie du soleil
+global uniform vec4 allure_soleil;   // xyz : vers l'astre qui éclaire (soleil, ou lune la nuit) ; w : énergie du soleil, ou dans l'aventure peinte ce qu'on voit de l'astre
 global uniform vec4 allure_joueur;   // xyz : pieds du joueur local ; w : 1 s'il est là
 global uniform vec4 allure_pierre_0; // les 4 pierres de chemin les plus proches : xyz ; w : -1 aucune, 0 endormie, jusqu'à 1 éveillée
 global uniform vec4 allure_pierre_1;

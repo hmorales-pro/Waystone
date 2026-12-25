@@ -60,10 +60,10 @@ void sky() {
 			float e = step(0.80, r) * (1.0 - smoothstep(taille * 0.4, taille, distance(fract(q), o)));
 			c += vec3(1.0, 0.95, 0.84) * e * nuit * smoothstep(0.02, 0.30, h) * (0.5 + 0.5 * fract(r * 91.0));
 			// Lune : disque plein, halo large.
-			c += vec3(0.95, 0.92, 0.80) * (smoothstep(0.99925, 0.99945, vers) + (pow(vers, 220.0) * 0.30 + pow(vers, 18.0) * 0.10)) * nuit;
+			c += vec3(0.95, 0.92, 0.80) * (smoothstep(0.99925, 0.99945, vers) + (pow(vers, 220.0) * 0.30 + pow(vers, 18.0) * 0.10)) * nuit * allure_soleil.w;
 		}
 		float jour = 1.0 - nuit;
-		c += vec3(1.0, 0.86, 0.62) * (smoothstep(0.99905, 0.99935, vers) * 0.9 + pow(vers, 320.0) * 0.35) * jour;
+		c += vec3(1.0, 0.86, 0.62) * (smoothstep(0.99905, 0.99935, vers) * 0.9 + pow(vers, 320.0) * 0.35) * jour * allure_soleil.w;
 		float el = asin(clamp(d.y, -1.0, 1.0));
 		if (nuages_la > 0.0 && el > BAS && el < HAUT) {
 			float az = atan(d.z, d.x);

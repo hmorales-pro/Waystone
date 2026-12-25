@@ -113,7 +113,7 @@ void fragment() {
 	}
 
 	float jour = 1.0 - allure_heure.z;
-	vec3 lum = peint_ombre.rgb * 0.95 + vec3(1.0, 0.93, 0.80) * 0.56 * jour * clamp(allure_soleil.w, 0.0, 1.0);
+	vec3 lum = peint_ombre.rgb * 0.95 + vec3(1.0, 0.93, 0.80) * 0.56 * jour;
 	c *= lum;
 	// Le ciel, seulement en rasant, en nappe lisse.
 	float f = pow(1.0 - clamp(vue.y, 0.0, 1.0), 5.0);
@@ -127,7 +127,7 @@ void fragment() {
 	float spec = pow(max(dot(r, allure_soleil.xyz), 0.0), 60.0);
 	float eclats = smoothstep(0.50, 0.66, mix(b1, touche, smoothstep(30.0, 90.0, dist)));
 	vec3 or_ = mix(vec3(1.0, 0.86, 0.60), vec3(0.62, 0.72, 0.86), allure_heure.z);
-	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour);
+	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour) * allure_soleil.w;
 
 	// Écume : vagues molles qui montent sur le sable, un voile puis un liseré.
 	// Le sol montré coupe l'eau en triangles : sur une grève en pente douce, elle s'éteint

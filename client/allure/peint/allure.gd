@@ -40,6 +40,14 @@ const HEURES := [
 ## Le soleil se lève droit à l'est, à peine au nord : le matin, la forêt ne
 ## couche pas ses ombres sur la plage d'arrivée.
 const SOLEIL_NORD := 0.16
+## La relève du soleil et de la lune, tant qu'il est encore sous l'horizon (hauteurs :
+## DayCycle.sun_elevation) : la lune, son halo et ses ombres s'effacent, la lumière du
+## ciel passe d'un bord à l'autre sans qu'on y voie d'astre, puis le levant s'éclaire. Le
+## soir, à l'envers.
+const RELEVE_LUNE := -0.45
+const RELEVE_SOLEIL := -0.075
+## Énergie du soleil (SkyController) où il a remplacé la lune sur le sol.
+const SOLEIL_SEUL := 0.25
 ## Les nuages passent avec le vent (ciel.gdshader) : leur vitesse sur les côtés (rad/s),
 ## ce que glisse une image du ciel avant qu'une autre la relève (rad), le temps qu'elles
 ## y mettent (rad), et le décalage de l'une à l'autre (rad).
@@ -74,6 +82,7 @@ var _peint: Array[Image] = []
 var _tache_ciel := -1
 var _nuages: Image
 var _soleil := Vector3(0.4, 0.8, 0.2)
+var _astre := 1.0 # ce qu'on voit de lui, de son halo et de ses reflets : 0 au milieu de la relève
 var _derive := 0.0
 var _derive_montree := -1.0
 var _nuages_la := 0.0
@@ -621,19 +630,23 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 		for i in r.size():
 			r[i] = lerp(r[i], n[i], ciel.dim)
 	var haut := DayCycle.sky_up()
+	var part := clampf(ciel.sun.light_energy / SOLEIL_SEUL, 0.0, 1.0) if jour else 0.0
+	var vers := vers_soleil(ciel.time)
 	if jour:
-		_soleil = vers_soleil(ciel.time)
-		ciel.sun.basis = Basis.looking_at(-_soleil, haut)
+		ciel.sun.basis = Basis.looking_at(-vers, haut)
 		ciel.sun.light_color = _couleur(r[0])
-		ciel.sun.light_energy = float(r[1]) * clampf(ciel.sun.light_energy / 0.25, 0.0, 1.0)
+		ciel.sun.light_energy = float(r[1]) * part
 		ciel.sun.light_specular = 0.0
-	else:
-		_soleil = ciel.moon.basis.z
+	var releve := clampf(inverse_lerp(RELEVE_LUNE, RELEVE_SOLEIL, DayCycle.sun_elevation(ciel.time)), 0.0, 1.0) * (1.0 - ciel.dim)
+	_soleil = ciel.moon.basis.z.slerp(vers, smoothstep(0.35, 0.65, releve))
+	_astre = smoothstep(0.15, 0.50, absf(releve - 0.5))
+	r[7] *= _astre
 	if ciel.moon.visible:
 		ciel.moon.light_color = Color("bcd2ff")
-		ciel.moon.light_energy = (float(r[1]) if not jour else 0.0) * clampf(ciel.moon.light_energy / WS.MOON_ENERGY, 0.0, 1.0)
+		ciel.moon.light_energy = float(r[1]) * (1.0 - part) * clampf(ciel.moon.light_energy / WS.MOON_ENERGY, 0.0, 1.0)
 		ciel.moon.light_specular = 0.0
-		ciel.moon.shadow_enabled = not ciel.sun.shadow_enabled
+		ciel.moon.shadow_opacity = 1.0 - smoothstep(0.0, 0.5, releve)
+		ciel.moon.shadow_enabled = ciel.moon.shadow_opacity > 0.0
 		ciel.moon.shadow_normal_bias = ciel.sun.shadow_normal_bias
 		ciel.moon.shadow_blur = 2.2
 		ciel.moon.directional_shadow_mode = ciel.sun.directional_shadow_mode
@@ -746,7 +759,7 @@ func presser(oui: bool) -> void:
 
 func chaque_image(delta: float) -> void:
 	_prendre_pinceau()
-	RenderingServer.global_shader_parameter_set("allure_soleil", Vector4(_soleil.x, _soleil.y, _soleil.z, 1.0))
+	RenderingServer.global_shader_parameter_set("allure_soleil", Vector4(_soleil.x, _soleil.y, _soleil.z, _astre))
 	if _tache_ciel >= 0 and WorkerThreadPool.is_task_completed(_tache_ciel):
 		WorkerThreadPool.wait_for_task_completion(_tache_ciel)
 		_tache_ciel = -1

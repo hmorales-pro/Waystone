@@ -28,6 +28,7 @@ func run() -> void:
 	t._test("dormir : le corps en Voyage", _test_body)
 	t._test("dormir : bêtes, glanage et présents du nouveau jour", _test_new_day)
 	t._test("dormir : la nuit file à l'écran", _test_sky)
+	t._test("ciel : du soleil à la lune, rien ne saute", _test_handover)
 	await t._test_async("dormir en partie : du lit au matin", _test_play)
 
 
@@ -402,6 +403,48 @@ func _test_sky() -> void:
 	late.sync_time(12.5)
 	t.check(not late.is_night_passing() and late.time == 12.5, "l'heure est changée pendant ce temps : on la suit")
 	late.free()
+
+
+## L'aventure peinte, de part et d'autre du jour, minute par minute (la nuit qui passe en
+## montre plusieurs par image) : la lumière du sol, l'astre et ses reflets glissent.
+func _test_handover() -> void:
+	var sky := SkyController.new()
+	sky.sun = DirectionalLight3D.new()
+	sky.moon = DirectionalLight3D.new()
+	sky.world_environment = WorldEnvironment.new()
+	sky.world_environment.environment = Environment.new()
+	sky.world_environment.environment.sky = Sky.new()
+	sky.world_environment.environment.sky.sky_material = ShaderMaterial.new()
+	var look: Object = load("res://client/allure/peint/allure.gd").new()
+	sky.allure = look
+	var minute := 1.0 / (24.0 * 60.0)
+	for span: Array in [["le matin", 4.0, 8.0], ["le soir", 16.0, 20.0]]:
+		var worst := {"lumière": 0.0, "astre": 0.0, "tourne": 0.0, "ombres": 0.0}
+		var last := []
+		var hidden := false
+		for i in int((span[2] - span[1]) * 60.0):
+			sky.time = 3.0 + span[1] / 24.0 + i * minute
+			sky.apply()
+			var lit := 0.0
+			for l: DirectionalLight3D in [sky.sun, sky.moon]:
+				lit += l.light_energy if l.visible else 0.0
+			var shade := sky.moon.shadow_opacity if sky.moon.visible and sky.moon.shadow_enabled else 0.0
+			var now := [lit, look._astre, look._soleil, shade * sky.moon.light_energy]
+			hidden = hidden or now[1] == 0.0
+			if not last.is_empty():
+				worst["lumière"] = maxf(worst["lumière"], absf(now[0] - last[0]))
+				worst["astre"] = maxf(worst["astre"], absf(now[1] - last[1]))
+				worst["tourne"] = maxf(worst["tourne"], (now[2] as Vector3).angle_to(last[2]) * now[1])
+				worst["ombres"] = maxf(worst["ombres"], absf(now[3] - last[3]))
+			last = now
+		t.check(hidden and worst["lumière"] < 0.05 and worst["astre"] < 0.1 and worst["tourne"] < 0.02 and worst["ombres"] < 0.05, "%s, d'une minute à l'autre : %s" % [span[0], worst])
+	for case: Array in [["la nuit", 3.9, sky.moon, sky.sun], ["le jour", 3.4, sky.sun, sky.moon]]:
+		sky.time = case[1]
+		sky.apply()
+		t.check(case[2].visible and not case[3].visible and look._astre == 1.0 and look._soleil.is_equal_approx(case[2].basis.z)
+			and is_equal_approx(case[2].light_energy, look.heure_de(sky.time)[1]), "%s : un seul astre, tout entier" % case[0])
+	for node: Node in [sky.sun, sky.moon, sky.world_environment, sky]:
+		node.free()
 
 
 func _test_play() -> void:
