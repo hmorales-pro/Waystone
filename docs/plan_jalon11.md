@@ -498,7 +498,8 @@ En solo la réponse est immédiate.
   de lit, `core/bed.gd` : une couchette où rien n'est posé juste au-dessus, désignée par
   `[radeau ou 0, case]` ; le serveur, le joueur et ceux qui le voient la lisent tous. On dort l'un
   à terre, l'autre à bord. On se relève d'où l'on venait, sinon là où l'on peut sortir sans
-  traverser un mur, sinon sur le lit. Aucun message nouveau : une version d'avant ouvre ce monde,
+  traverser un mur, sinon sur le lit. Le soir, une fois le feu et l'établi connus, une piste la
+  propose (`waystone:piste.bunk`). Aucun message nouveau : une version d'avant ouvre ce monde,
   garde le lit et le montre ; on ne s'y couche pas.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
   (`home_position` ne lit que le monde), et le message porte **l'id du radeau et la place dans son

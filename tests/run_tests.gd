@@ -15813,7 +15813,15 @@ func _test_next_piste() -> void:
 	check(keys.call(day) == "waystone:piste.waystones", "deux matières d'autres contrées (bois et sable) : les pierres")
 	check(keys.call(evening) == "waystone:piste.evening", "le soir : la piste du soir")
 	j.note(Journal.SAVOIR_FAIRE, "waystone:light_night")
-	check(keys.call(evening) == "waystone:piste.waystones", "feu posé : plus de piste du soir")
+	check(keys.call(evening) == "waystone:piste.bunk" and Journal.piste_recipe(Journal.next_piste(j, evening)) == "bunk", "feu posé : une couchette, que le sac met en tête")
+	check(keys.call(day) == "waystone:piste.waystones", "le jour, elle attend le soir")
+	for phase: float in [WS.PISTE_EVENING_PHASE, 0.1]:
+		check(said.call(phase).begins_with("Il fait nuit." if DayCycle.moment_name(phase) == WS.DAY_MOMENT_NIGHT else "Le soir vient."), "couchette, à %.2f : « %s »" % [phase, said.call(phase)])
+	var bare := Journal.new()
+	bare.note(Journal.SAVOIR_FAIRE, "waystone:light_night")
+	check(str(Journal.next_piste(bare, evening).get("key")) == "waystone:piste.break", "sans établi, on ne la propose pas")
+	j.note(Journal.SAVOIR_FAIRE, "waystone:bunk")
+	check(keys.call(evening) == "waystone:piste.waystones", "un feu, un lit : plus de piste du soir")
 	# Jalon 9 : la piste des pierres, faite par une pierre de chemin (préfixe),
 	# pas par la Pierre-Mère ; elle passe avant celle du carnet.
 	j.note(Journal.PIERRES, WS.MOTHER_KEY)
@@ -15958,7 +15966,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 14, "14 pistes (%d)" % pistes.size())
+	check(pistes.size() == 15, "15 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -15977,21 +15985,22 @@ func _test_carnet_content() -> void:
 		if p["evening"]:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
-	check(evenings == 1 and pistes[8]["key"] == "waystone:piste.evening" and pistes[0]["key"] == "waystone:piste.break"
+	check(evenings == 2 and pistes[8]["key"] == "waystone:piste.evening" and pistes[9]["key"] == "waystone:piste.bunk" and pistes[0]["key"] == "waystone:piste.break"
 		and pistes[7]["key"] == "waystone:piste.extend_raft" and pistes[7]["done"]["key"] == Journal.EXTEND_RAFT
-		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
-		and pistes[12]["key"] == "waystone:piste.sail" and pistes[13]["key"] == "waystone:piste.journal",
-		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), une seule piste du soir")
-	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
+		and pistes[11]["key"] == "waystone:piste.waystones" and pistes[12]["key"] == "waystone:piste.animal"
+		and pistes[13]["key"] == "waystone:piste.sail" and pistes[14]["key"] == "waystone:piste.journal",
+		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), deux pistes du soir : le feu, puis le lit")
+	check(pistes[13]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
 	var waiting := pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).map(func(p: Dictionary) -> String: return p["key"])
-	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.sail"],
-		"pistes qui attendent leur moment : le radeau, son pont, sa voile (%s)" % [waiting])
+	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.bunk", "waystone:piste.sail"],
+		"pistes qui attendent leur moment : le radeau, son pont, le lit, la voile (%s)" % [waiting])
+	check(Recipes.find("bunk")["in"] == {Blocks.LEAVES: 2, Blocks.PLANKS: 4} and Recipes.find("bunk")["station"] == Recipes.STATION_BENCH, "la couchette coûte ce que dit sa piste")
 	check(pistes[7]["when"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.recipe_key("planks")},
 		"agrandir le pont : seulement pour qui a déjà fait des planches")
-	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
+	check(pistes[12]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[12]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
-	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
-		and "{toggle_map}" in str(pistes[10]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
+	check(pistes[11]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+		and "{toggle_map}" in str(pistes[11]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
 	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
 	var region_hint := CarnetContent.field_of(Journal.PIERRES, "waystone:stone", CarnetContent.FIELD_HINT_REGION)
 	var lit_log := CarnetContent.field_of(Journal.PIERRES, "waystone:stone.3_5", CarnetContent.FIELD_LOG_LIT)
@@ -23221,7 +23230,7 @@ func _count_notifications(part: String) -> int:
 func _check_recipes_first(hud: Hud, bag: BagPanel) -> void:
 	var order := func() -> Array: return bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
 	var asked := CarnetContent.pistes().map(Journal.piste_recipe).filter(func(key: String) -> bool: return not key.is_empty())
-	check(asked == ["planks", "workbench", "sail"], "les pistes qui demandent une fabrication (%s)" % [asked])
+	check(asked == ["planks", "workbench", "bunk", "sail"], "les pistes qui demandent une fabrication (%s)" % [asked])
 	var shown_before := hud.pistes_shown
 	hud.pistes_shown = true
 	hud.open_bag()
@@ -27675,6 +27684,9 @@ func _test_image_panel() -> void:
 	check(ImageSettings.again and ImagePanel.TRIAL_LATER in _panel_texts(in_game), "en jeu : l'essai attend le retour au menu")
 	ImageSettings.again = false
 	in_game.free()
+	# « Automatique » a pris la qualité allégée du profil d'essai : les parties d'après la garderaient.
+	VisualSettings._take(was[0], false)
+	VisualSettings._quality_wanted = false
 	root.size = headless_size
 	_remove_profile("__test_image")
 	session.profile = keep_profile
@@ -27684,9 +27696,6 @@ static func _panel_texts(panel: ImagePanel) -> PackedStringArray:
 	var out := PackedStringArray()
 	for n: Node in panel.find_children("*", "Label", true, false) + panel.find_children("*", "Button", true, false):
 		if not n.is_queued_for_deletion():
-	# « Automatique » a pris la qualité allégée du profil d'essai : les parties d'après la garderaient.
-	VisualSettings._take(was[0], false)
-	VisualSettings._quality_wanted = false
 			out.append(n.get("text"))
 	return out
 

@@ -527,8 +527,8 @@ const PLACE_SHORE := "shore"
 
 
 ## Piste à montrer (une seule) : {key, text, when, done, evening}, ou {} s'il n'y
-## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
-## piste du soir passe devant les autres le soir (phase ≥
+## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; une
+## piste du soir (un feu, puis un lit) passe devant les autres le soir (phase ≥
 ## WS.PISTE_EVENING_PHASE) et la nuit, jusqu'à l'aube, et attend le soir
 ## le reste du temps. `phase` : DayCycle.phase de l'heure du monde. `place` (PLACE_…) :
 ## là où est le joueur ; une piste de cet endroit (« at ») passe devant les autres, une
@@ -539,7 +539,7 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 	var evening := is_evening(phase)
 	if evening:
 		for p: Dictionary in pistes:
-			if p.get("evening", false) and not piste_done(journal, p):
+			if p.get("evening", false) and not piste_done(journal, p) and piste_ready(journal, p):
 				return p
 	var first := {}
 	for p: Dictionary in pistes:

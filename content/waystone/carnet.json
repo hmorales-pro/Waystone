@@ -823,6 +823,20 @@
 			"evening": true
 		},
 		{
+			"key": "waystone:piste.bunk",
+			"text": "Le soir vient. Une couchette (deux feuillages, quatre planches, à l'établi), et tu dormirais jusqu'au matin.",
+			"night": "Il fait nuit. Sur une couchette (deux feuillages, quatre planches, à l'établi), tu dormirais jusqu'au matin.",
+			"when": {
+				"cat": "savoir_faire",
+				"key": "waystone:workbench"
+			},
+			"done": {
+				"cat": "savoir_faire",
+				"key": "waystone:bunk"
+			},
+			"evening": true
+		},
+		{
 			"key": "waystone:piste.elsewhere",
 			"text": "Rapporte une matière d'une autre contrée : sable, argile, bois, mousse ou charbon.",
 			"done": {
