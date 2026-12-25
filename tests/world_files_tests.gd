@@ -641,7 +641,8 @@ func _test_play() -> void:
 	var heard := _listen(s)
 	var zoe := _enter(s, 1, "Zoé", 12)
 	s.save_all()
-	t.check(_copies_of(WORLD).is_empty(), "au début, pas de copie")
+	_settle(s)
+	t.check(_copies_of(WORLD).size() == 1, "au début, sa première copie")
 	s._set_block(A, Blocks.PLANKS)
 	s.guard._played = WS.BACKUP_INTERVAL
 	s.save_all()
@@ -649,7 +650,7 @@ func _test_play() -> void:
 	s.save_all()
 	_settle(s)
 	var c := _copies_of(WORLD)
-	t.check(c.size() == 1 and c[0]["why"] == WorldBackups.PLAYED and _files_in(c[0], WORLD).has(WorldSave.chunk_file(ChunkEdits.chunk_of(A)))
+	t.check(c.size() == 2 and c[0]["why"] == WorldBackups.PLAYED and _files_in(c[0], WORLD).has(WorldSave.chunk_file(ChunkEdits.chunk_of(A)))
 		and heard.is_empty(), "après une demi-heure de jeu, une copie d'un seul instant")
 	# Le disque refuse, puis accepte.
 	Engine.print_error_messages = false

@@ -601,26 +601,52 @@ func _test_first_copy() -> void:
 	var zoe := _enter(s, 1, "Zoé", 12)
 	s._set_block(A, Blocks.PLANKS)
 	s.save_all()
-	t.check(_copies_of(WORLD).is_empty(), "en jouant, pas encore")
+	_settle(s)
+	var c := _copies_of(WORLD)
+	var chunk := WorldSave.chunk_file(ChunkEdits.chunk_of(A))
+	t.check(c.size() == 1 and c[0]["why"] == WorldBackups.PLAYED and _files_in(c[0], WORLD).has(chunk) and _files_in(c[0], WORLD).has(WorldSave.player_file(zoe.key)),
+		"dès le premier enregistrement : une copie, avec le pays et le sac %s" % [c.size()])
+	s._set_block(A + Vector3i(0, 0, 40), Blocks.PLANKS)
+	s.save_all()
+	_settle(s)
+	t.check(_copies_of(WORLD).size() == 1, "et pas une à chaque enregistrement")
 	s.shutdown()
 	_shut(s)
-	var c := _copies_of(WORLD)
-	t.check(c.size() == 1 and c[0]["why"] == WorldBackups.PLAYED and _files_in(c[0], WORLD).has(WorldSave.chunk_file(ChunkEdits.chunk_of(A)))
-		and _files_in(c[0], WORLD).has(WorldSave.player_file(zoe.key)), "refermé : une copie, avec ce qu'on vient d'y faire %s" % [c.size()])
+	c = _copies_of(WORLD)
+	t.check(c.size() == 2 and _files_in(c[0], WORLD).has(WorldSave.chunk_file(ChunkEdits.chunk_of(A + Vector3i(0, 0, 40)))), "refermé : une autre, avec ce qu'on y a fait depuis %s" % [c.size()])
 	s = _open(WORLD)
 	s.shutdown()
 	_shut(s)
-	t.check(_copies_of(WORLD).size() == 1, "rouvert et refermé : pas une de plus")
+	t.check(_copies_of(WORLD).size() == 2, "rouvert et refermé : pas une de plus")
+	# Un fichier abîmé avant même que la première partie soit finie.
+	s = _open("Neuf")
+	_enter(s, 1, "Zoé", 12)
+	s._set_block(A, Blocks.PLANKS)
+	s.save_all()
+	_settle(s)
+	_put(WorldSave.world_dir("Neuf").path_join(chunk), "coupé net")
+	SafeFile.probe = func(_what: String, _path: String) -> Error: return ERR_SKIP # tué là
+	Engine.print_error_messages = false
+	_shut(s)
+	Engine.print_error_messages = true
+	_calm()
+	_relaunch()
+	s = _open("Neuf")
+	t.check(s.get_meta("err") == OK and s.save.load_chunk_edits().get_block(A) == Blocks.PLANKS, "une première partie coupée net : ce qui est abîmé se reprend de sa copie")
+	_shut(s)
 	# Impossible : on s'en va quand même, sans rien à dire.
 	s = _open("Autre monde")
 	var heard := _listen(s)
 	s.save_all()
+	_settle(s)
 	var copies := WorldBackups.root()
 	SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.begins_with(copies) else OK
+	s._set_block(A, Blocks.PLANKS)
+	s.save_all()
 	s.shutdown()
 	_shut(s)
 	_calm()
-	t.check(heard.is_empty() and WorldHold.look(WorldSave.world_dir("Autre monde")) == WorldHold.Found.FREE, "disque plein : refermé quand même")
+	t.check(heard.is_empty() and _copies_of("Autre monde").size() == 1 and WorldHold.look(WorldSave.world_dir("Autre monde")) == WorldHold.Found.FREE, "disque plein : refermé quand même")
 
 
 func _test_played_at() -> void:

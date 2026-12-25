@@ -115,8 +115,8 @@ func close(played := true) -> void:
 	_reap(true)
 	if played and _save != null and not _cut_kept and (_save.dry or not _save.unwritten.is_empty()):
 		_keep_cut()
-	elif played and _new and not _folder.is_empty() and not _save.dry and WorldBackups.entries(_folder).is_empty():
-		# La première partie de ce monde a été courte : une copie, pour qu'il en ait une.
+	elif played and _new and not _folder.is_empty() and not _save.dry and WorldBackups.entries(_folder).size() <= 1:
+		# La première partie de ce monde a été courte : une copie de ce qu'on y a fait.
 		_copy_failure_told = true # il n'y a plus d'écran où le dire
 		_copy(_save.mirror, WorldBackups.PLAYED)
 		_reap(true)
@@ -177,9 +177,12 @@ func after_save(err: Error) -> Error:
 	if not _landed and _played >= WS.BACKUP_LANDED_AFTER:
 		_landed = true
 		WorldShelf.live_in(world_name)
-	if _folder.is_empty(): # monde neuf : noté dès qu'il vit, pour qu'une partie interrompue y aille
+	# Un monde neuf a ses copies, et la première, dès qu'il vit : une demi-heure sans elle,
+	# une partie interrompue ou un fichier abîmé n'auraient rien à quoi revenir.
+	var unborn := _folder.is_empty() and _thread == null
+	if unborn:
 		_folder = WorldBackups.own_folder(hold.dir, _save.mirror)
-	if _played >= WS.BACKUP_INTERVAL and _thread == null:
+	if (_played >= WS.BACKUP_INTERVAL or (unborn and not _folder.is_empty())) and _thread == null:
 		_played = 0.0
 		_copy(_save.mirror.duplicate(), WorldBackups.PLAYED)
 	return OK
