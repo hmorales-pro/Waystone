@@ -88,11 +88,14 @@ func _look_over(dir: String) -> String:
 	mended = WorldMend.mend(dir, files, WorldBackups.known_folder(dir, files))
 	if mended["lost"].has(WorldSave.WORLD_FILE):
 		return WorldTexts.UNREADABLE % WorldTexts.shown(world_name)
+	var bare := not FileAccess.file_exists(dir.path_join(WorldBackups.LINK)) # d'un jeu qui ne faisait pas de copies
 	_folder = WorldBackups.own_folder(dir, files)
 	# Avant toute écriture. Celle d'avant une nouvelle version du jeu est attendue : ce
-	# jeu-ci va peut-être écrire ce que l'ancien ne saurait plus lire.
+	# jeu-ci va peut-être écrire ce que l'ancien ne saurait plus lire. La première d'un double
+	# l'est aussi, mais elle ne se dit pas « d'avant la mise à jour ».
 	var first := WorldBackups.is_first_of_version(_folder)
-	_copy(files, WorldBackups.VERSION if first else WorldBackups.OPENED)
+	var updated := first and (bare or WorldBackups.entries(_folder).any(func(e: Dictionary) -> bool: return e["state"] == OK))
+	_copy(files, WorldBackups.VERSION if updated else WorldBackups.OPENED)
 	while first and _thread != null and _thread.is_alive():
 		OS.delay_msec(WS.HOLD_TICK_MS)
 	return ""

@@ -324,7 +324,7 @@ static func random_tag(bytes: int) -> String:
 	return Crypto.new().generate_random_bytes(bytes).hex_encode()
 
 
-## Vrai s'il faut une copie VERSION : pas encore de copie, ou la dernière vient d'un format,
+## Vrai si ce jeu n'a encore rien copié ici : pas de copie, ou la dernière vient d'un format,
 ## d'un protocole ou d'un relief plus ancien.
 static func is_first_of_version(folder: String) -> bool:
 	for e in entries(folder):

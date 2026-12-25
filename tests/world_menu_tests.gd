@@ -653,10 +653,10 @@ func _test_words() -> void:
 	t.check(WorldTexts.empty_failed(["B"], 3, WorldShelf.Why.IN_USE) == WorldTexts.EMPTY_LEFT % "B" and WorldTexts.empty_failed(["B", "C"], 3, WorldShelf.Why.IN_USE).begins_with("« B » et « C » sont encore là"), "vidée en partie : ce qui reste")
 	t.check(WorldTexts.leave_failed(false, true, ONE, "18 h 05").contains("le disque est plein. Si tu pars maintenant") and WorldTexts.leave_failed(true, false, ONE, "18 h 05").contains(ONE), "partir : pourquoi, et ce qu'on risque")
 	var notes := {}
-	for c: Dictionary in [{"why": WorldBackups.OPENED}, {"why": WorldBackups.BEFORE_RETURN}, {"why": WorldBackups.CUT}, {"newer": true, "readable": false}, {"readable": false}]:
+	for c: Dictionary in [{"why": WorldBackups.OPENED}, {"why": WorldBackups.BEFORE_RETURN}, {"why": WorldBackups.CUT}, {"why": WorldBackups.VERSION}, {"newer": true, "readable": false}, {"readable": false}]:
 		c.merge({"day": 12, "newer": false, "readable": true, "why": WorldBackups.OPENED, "made_at": ""})
 		notes[WorldTexts.copy_note(c).replace("\u00a0", " ")] = true
-	t.check(notes.keys() == ["jour 12", "jour 12 · avant ton retour en arrière", "jour 12 · partie interrompue", "d'une version plus récente du jeu", "ne se lit plus"], "au bout d'une copie (%s)" % [notes.keys()])
+	t.check(notes.keys() == ["jour 12", "jour 12 · avant ton retour en arrière", "jour 12 · partie interrompue", "jour 12 · avant la mise à jour du jeu", "d'une version plus récente du jeu", "ne se lit plus"], "au bout d'une copie (%s)" % [notes.keys()])
 
 
 # --- En vrai --------------------------------------------------------------------------------

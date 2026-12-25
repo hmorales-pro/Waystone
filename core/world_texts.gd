@@ -83,6 +83,7 @@ const COPIES_QUESTION := "À quel moment revenir ?"
 const COPY_DAY := "jour\u00a0%d"
 const COPY_BEFORE_RETURN := "jour\u00a0%d · avant ton retour en arrière"
 const COPY_CUT := "jour\u00a0%d · partie interrompue"
+const COPY_BEFORE_UPDATE := "jour\u00a0%d · avant la mise à jour du jeu"
 const COPY_NEWER := "d'une version plus récente du jeu"
 const COPY_UNREADABLE := "ne se lit plus"
 const COPY_UNDATED := "à une date inconnue"
@@ -264,6 +265,7 @@ static func copy_note(c: Dictionary) -> String:
 	match c["why"]:
 		WorldBackups.BEFORE_RETURN: return COPY_BEFORE_RETURN % c["day"]
 		WorldBackups.CUT: return COPY_CUT % c["day"]
+		WorldBackups.VERSION: return COPY_BEFORE_UPDATE % c["day"]
 	return COPY_DAY % c["day"]
 
 

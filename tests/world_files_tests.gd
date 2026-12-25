@@ -512,6 +512,9 @@ func _test_opening() -> void:
 	_put(dir.path_join("bases.json"), "{\"next_id\": 1, \"bases\": []}")
 	_peek_open(WORLD, true)
 	t.check(_copies_of(WORLD).size() == 2 and _copies_of(WORLD)[0]["why"] == WorldBackups.OPENED, "autre chose dedans : une copie d'ouverture")
+	var twin: String = WorldShelf.make_double(WORLD)["name"]
+	_peek_open(twin, true)
+	t.check(_copies_of(twin).size() == 1 and _copies_of(twin)[0]["why"] == WorldBackups.OPENED, "la première d'un double fait par ce jeu ne se dit pas « avant la mise à jour » (%s)" % [_copies_of(twin).map(func(e: Dictionary) -> String: return e["why"])])
 	# Copies impossibles : on joue quand même, et c'est dit.
 	_put(dir.path_join("bases.json"), "{\"next_id\": 2, \"bases\": []}")
 	var copies := WorldBackups.root()
