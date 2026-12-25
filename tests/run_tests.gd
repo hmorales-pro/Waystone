@@ -18714,7 +18714,7 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	paused = false
 	var layers := node.find_children("*", "CanvasLayer", true, false)
 	var buttons := node.find_children("*", "Button", true, false)
-	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == text)
+	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.replace("\u00a0", " ") == text)
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
 		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")

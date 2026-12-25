@@ -165,7 +165,8 @@ func _screen(text: String, heading: String, may_play: bool) -> CanvasLayer:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 	var body := Label.new()
-	body.text = text
+	# Une ligne ne se coupe ni dans des guillemets vides, ni devant « : ».
+	body.text = text.replace("« ", "«\u00a0").replace(" »", "\u00a0»").replace(" :", "\u00a0:")
 	body.add_theme_font_size_override("font_size", 18)
 	body.add_theme_color_override("font_color", INK)
 	var fit := func() -> void:
