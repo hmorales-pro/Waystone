@@ -15,6 +15,8 @@ const TITLE_TEXT := "On règle l'image pour ton ordinateur…"
 const NOTE_TEXT := "Vingt secondes au plus, puis on joue. {pause} pour passer."
 const AGAIN_TITLE_TEXT := "On vérifie le réglage de l'image…"
 const AGAIN_NOTE_TEXT := "Une seconde et dernière mesure, au cas où l'ordinateur aurait été occupé la première fois. {pause} pour passer."
+const COMPARE_TITLE_TEXT := "On mesure encore ton ordinateur…"
+const COMPARE_NOTE_TEXT := "La même mesure qu'avant de jouer, pour comparer. {pause} pour passer."
 const FLUID_TEXT := "Sur ton ordinateur, le jeu est fluide en qualité %s."
 const SLOW_TEXT := "Même en qualité %s, le jeu ralentira par moments sur ton ordinateur."
 const RESULT_NOTE_TEXT := "Tout se change dans « Image », au menu et dans la pause."
@@ -87,8 +89,9 @@ static func is_possible() -> bool:
 static func play(window: Window, asked := false) -> Dictionary:
 	var profile := ImageSettings.profile()
 	var trial := ImageTrial.new()
-	if not asked and ImageSettings.usable(ImageSettings.trial(profile, ImageSettings.signature(window))):
-		trial._write(AGAIN_TITLE_TEXT, AGAIN_NOTE_TEXT)
+	var kept := ImageSettings.usable(ImageSettings.trial(profile, ImageSettings.signature(window)))
+	var words := words_for(kept and not asked, ImageReport.asked(), not ImageReport.trials.is_empty())
+	trial._write(words[0], words[1])
 	window.add_child(trial)
 	var result: Dictionary = await trial._run(window)
 	if not result.is_empty():
@@ -98,6 +101,17 @@ static func play(window: Window, asked := false) -> Dictionary:
 		await trial._tell(said(ImageSettings.trial(profile, result["signature"])))
 	trial.queue_free()
 	return result
+
+
+## [titre, note] du voile : `again` : un essai est gardé et le joueur n'en a pas
+## redemandé ; `measuring` : `--mesure`, où l'essai revient à chaque passage au menu
+## (`before` : il s'est déjà fait dans ce lancement).
+static func words_for(again: bool, measuring: bool, before: bool) -> PackedStringArray:
+	if again and measuring and before:
+		return [COMPARE_TITLE_TEXT, COMPARE_NOTE_TEXT]
+	if again and not measuring:
+		return [AGAIN_TITLE_TEXT, AGAIN_NOTE_TEXT]
+	return [TITLE_TEXT, NOTE_TEXT]
 
 
 ## Ce que l'essai `trial` a trouvé, en une phrase (les chiffres : ImageReport.verdict).

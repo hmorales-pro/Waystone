@@ -27312,6 +27312,11 @@ func _test_image_trial_waits() -> void:
 		"ordinateur très lent : trois images suffisent")
 	check(not ImageTrial.is_warm(a.call(8.0, 5), 0.04) and not ImageTrial.is_warm(a.call(8.0, 20), 0.16) and ImageTrial.is_warm(a.call(8.0, 50), 0.4)
 		and not ImageTrial.is_enough(a.call(8.0, 50), 0.4) and ImageTrial.is_enough(a.call(8.0, 140), 1.12), "ordinateur rapide : assez de temps")
+	# Ce que dit le voile : « seconde et dernière » n'est vrai qu'une fois, sans --mesure.
+	check(ImageTrial.words_for(false, false, false)[0] == ImageTrial.TITLE_TEXT and ImageTrial.words_for(true, false, false)[0] == ImageTrial.AGAIN_TITLE_TEXT
+		and ImageTrial.words_for(true, true, false)[0] == ImageTrial.TITLE_TEXT, "premier essai, essai à confirmer, essai d'une mesure")
+	check(ImageTrial.words_for(true, true, true)[1].contains("pour comparer") and not ImageTrial.words_for(true, true, true)[1].contains("dernière"),
+		"--mesure, au retour au menu : la même mesure, pour comparer")
 	# L'écran passe de 60 à 120 images par seconde sans que la fenêtre bouge.
 	var before := [Engine.max_fps, root.scaling_3d_scale, root.scaling_3d_mode]
 	var screen := [60.0, Vector2i(2560, 1600)]
