@@ -475,6 +475,14 @@ func _test_review() -> void:
 	WorldShelf.throw_away("Monde 09")
 	await _back_to_window()
 	t.check(_on() == "Monde 00", "le sien parti : le clavier sur le premier (%s)" % _on())
+	# Celui qui revient se voit, même tout en bas, et même sans contour du clavier.
+	scroll.scroll_vertical = 0
+	_menu.open_trash()
+	await _settled()
+	_menu.trash_page.take_back(WorldShelf.bin().filter(func(e: Dictionary) -> bool: return e["name"] == "Monde 11")[0]["id"], "Monde 11")
+	await _settled()
+	await t.process_frame
+	t.check(_on() == "Monde 11" and scroll.scroll_vertical > 0 and scroll.get_global_rect().grow(1.0).encloses(_row("Monde 11").get_global_rect()), "récupéré : la liste va jusqu'à lui (%s, %d)" % [_on(), scroll.scroll_vertical])
 	_menu.open_card("Monde 05")
 	WorldShelf.throw_away("Monde 05")
 	await _back_to_window()

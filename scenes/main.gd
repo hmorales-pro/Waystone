@@ -492,6 +492,10 @@ func _back_to_worlds(said := "", w := "") -> void:
 	for row: WorldRow in %WorldList.get_children():
 		if row.world == w:
 			MenuPage.focus(row.more_button if from_card else row.open_button)
+			await get_tree().process_frame # la liste a sa hauteur, et a repris son défilement
+			if is_instance_valid(row):
+				%Scroll.ensure_control_visible(row)
+			return
 
 
 ## On revient à cette fenêtre, ou à cette page : un monde a pu s'ouvrir, se refermer ou
