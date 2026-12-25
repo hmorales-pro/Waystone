@@ -1,0 +1,16 @@
+WAYSTONE {version}
+
+JOUER
+
+Sors le jeu du .zip et ouvre Waystone d'un double-clic. Garde ensemble les fichiers
+de ce dossier. S'il ne s'ouvre pas : chmod +x Waystone
+
+À PLUSIEURS
+
+Tout le monde doit avoir la même version du jeu.
+
+TES MONDES
+
+Ils ne sont pas dans ce dossier. Pour changer de version, remplace ce dossier par
+le nouveau : tu retrouves tout. Ils sont ici :
+~/.local/share/godot/app_userdata/Waystone

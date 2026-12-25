@@ -5,6 +5,9 @@ extends Node
 ## encore les nouvelles classes). On le dit clairement, avec la commande à
 ## lancer, avant que le menu ne soit utilisable.
 ##
+## Dans la version à télécharger, il n'y a ni projet ni commande : s'il manque
+## quelque chose, c'est un fichier resté dans l'archive ou perdu en route.
+##
 ## Premier autoload, et sans aucune classe du projet (WS, Session…) : il doit
 ## se charger même quand elles ne se chargent plus.
 
@@ -17,6 +20,13 @@ const COMMAND := "tools/jouer.sh"
 ## Où lancer la commande, selon le système : le terminal de Windows ne la connaît pas.
 const TERMINAL := "un terminal"
 const TERMINAL_WINDOWS := "Git Bash (il vient avec Git)"
+## Version à télécharger. Sous Windows, un double-clic dans le .zip ne sort que le
+## programme, sans le fichier du terrain qui va avec.
+const PACKAGE_PARTIAL := "Il manque un fichier du jeu à côté du programme."
+const PACKAGE_BROKEN := "Ce jeu est abîmé, ou il lui manque une partie."
+const PACKAGE_FIX := "Ferme le jeu, télécharge-le à nouveau, et garde ensemble tous ses fichiers."
+const PACKAGE_FIX_WINDOWS := "Ferme le jeu. Si tu l'as ouvert dans le .zip, sors-le d'abord : clic droit sur le .zip, « Extraire tout », puis ouvre Waystone dans le nouveau dossier.\n\nSinon, télécharge-le à nouveau, et garde ensemble tous ses fichiers."
+const PACKAGE_WORLDS := "Tes mondes ne risquent rien : ils sont rangés ailleurs."
 ## Papier et encre de l'interface, recopiés de UiStyle (aucune classe du projet
 ## ici ; testé : les mêmes).
 const BACKGROUND := Color("f7eedc")
@@ -49,10 +59,13 @@ static func compiles(path: String) -> bool:
 
 ## Texte à montrer, vide si tout va bien. `loaded` : le module est chargé ;
 ## `present` : son dossier est dans le projet ; `compiled` : la partie se compile ;
-## `system` : celui de l'ordinateur.
-static func problem(loaded: bool, present: bool, compiled: bool, system := OS.get_name()) -> String:
+## `system` : celui de l'ordinateur ; `packaged` : la version à télécharger.
+static func problem(loaded: bool, present: bool, compiled: bool, system := OS.get_name(), packaged := OS.has_feature("template")) -> String:
 	if loaded and compiled:
 		return ""
+	if packaged:
+		return "%s\n\n%s\n\n%s" % [PACKAGE_BROKEN if loaded else PACKAGE_PARTIAL,
+			PACKAGE_FIX_WINDOWS if system == "Windows" and not loaded else PACKAGE_FIX, PACKAGE_WORLDS]
 	var cause := "Il manque Voxel Tools, le module qui dessine le terrain : il ne vient pas avec le dépôt."
 	var effect := "Cette commande installe ce qui manque, prépare le projet et lance le jeu."
 	if loaded:

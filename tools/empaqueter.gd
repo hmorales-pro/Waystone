@@ -1,0 +1,74 @@
+extends SceneTree
+## Ajoute à chaque paquet fabriqué ce qui se lit à côté du jeu : Lis-moi.txt (jouer,
+## la première ouverture, où sont les mondes) et Licences.txt (Godot, Voxel Tools,
+## polices). Appelé par tools/fabriquer.sh, seul :
+##   godot --headless --path . -s tools/empaqueter.gd -- --dossier=DOSSIER "--version=0.11.0 (abc1234)"
+## DOSSIER : un sous-dossier par système (mac, windows, linux), et dedans
+## Waystone.zip, tel que Godot l'a exporté.
+
+const ARCHIVE := "Waystone.zip"
+const TEXTES := "res://tools/paquet/lis_moi_%s.txt"
+const LICENCES := {"Voxel Tools": "res://addons/zylann.voxel/LICENSE.md", "Dans Voxel Tools": "res://tools/paquet/licences_voxel.txt",
+	"Police Alegreya Sans": "res://client/polices/LICENCE_alegreya_sans.txt", "Police Bellota": "res://client/polices/LICENCE_bellota.txt"}
+
+
+func _initialize() -> void:
+	var dossier := ""
+	var version := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--dossier="):
+			dossier = a.trim_prefix("--dossier=")
+		elif a.begins_with("--version="):
+			version = a.trim_prefix("--version=")
+	var licences := _licences()
+	for systeme in DirAccess.get_directories_at(dossier):
+		var archive := dossier.path_join(systeme).path_join(ARCHIVE)
+		var texte := FileAccess.get_file_as_string(TEXTES % systeme)
+		var zip := ZIPPacker.new()
+		if texte.is_empty() or licences.is_empty() or not FileAccess.file_exists(archive) \
+				or zip.open(archive, ZIPPacker.APPEND_ADDINZIP) != OK:
+			printerr("Rien à ajouter à ", archive)
+			quit(1)
+			return
+		for f: Array in [["Lis-moi.txt", texte.replace("{version}", version)], ["Licences.txt", licences]]:
+			zip.start_file(f[0], 0x1a4, int(Time.get_unix_time_from_system()))
+			zip.write_file(_octets(f[1], systeme == "windows"))
+			zip.close_file()
+		if zip.close() != OK:
+			printerr("L'archive ne se ferme pas : ", archive)
+			quit(1)
+			return
+		print("Lis-moi.txt et Licences.txt : ", systeme)
+	quit()
+
+
+## Le Bloc-notes de Windows lit partout l'UTF-8 marqué et ses fins de ligne à lui.
+func _octets(texte: String, windows: bool) -> PackedByteArray:
+	if not windows:
+		return texte.to_utf8_buffer()
+	return PackedByteArray([0xef, 0xbb, 0xbf]) + texte.replace("\r\n", "\n").replace("\n", "\r\n").to_utf8_buffer()
+
+
+## Les notices que chaque licence demande de joindre ; vide s'il en manque une.
+func _licences() -> String:
+	var out := PackedStringArray(["Waystone est fait avec ces programmes et ces polices, libres. Voici leurs licences.",
+		_titre("Godot Engine (https://godotengine.org)"), Engine.get_license_text()])
+	for nom: String in LICENCES:
+		var texte := FileAccess.get_file_as_string(LICENCES[nom])
+		if texte.is_empty():
+			printerr("Licence illisible : ", LICENCES[nom])
+			return ""
+		out.append_array([_titre(nom), texte])
+	out.append(_titre("Dans Godot Engine"))
+	for c: Dictionary in Engine.get_copyright_info():
+		out.append(c["name"])
+		for part: Dictionary in c["parts"]:
+			out.append("    © %s — %s" % [", ".join(part["copyright"] as Array), part["license"]])
+	var info := Engine.get_license_info()
+	for nom: String in info:
+		out.append_array([_titre(nom), info[nom]])
+	return "\n".join(out) + "\n"
+
+
+func _titre(nom: String) -> String:
+	return "\n%s\n%s\n" % [nom, "=".repeat(nom.length())]

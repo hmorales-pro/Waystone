@@ -1,0 +1,27 @@
+WAYSTONE {version}
+
+JOUER
+
+1. Sors d'abord le jeu du .zip : clic droit sur le .zip, « Extraire tout ».
+2. Dans le nouveau dossier, ouvre Waystone d'un double-clic. Garde ensemble les
+   fichiers de ce dossier : le jeu a besoin des deux.
+
+LA PREMIÈRE FOIS, WINDOWS REFUSE
+
+C'est normal : Windows ne connaît pas ce jeu. À faire une seule fois :
+
+Dans « Windows a protégé votre ordinateur », clique sur « Informations
+complémentaires », puis sur « Exécuter quand même ».
+
+À PLUSIEURS
+
+Si Windows demande si Waystone peut passer le pare-feu, réponds « Autoriser ».
+Tout le monde doit avoir la même version du jeu, sur Mac comme sur Windows.
+
+TES MONDES
+
+Ils ne sont pas dans ce dossier. Pour changer de version, remplace ce dossier par
+le nouveau : tu retrouves tout. Ils sont ici (à coller dans la barre d'adresse d'un
+dossier) : %APPDATA%\Godot\app_userdata\Waystone
+
+Il faut Windows 10 ou 11, en 64 bits.

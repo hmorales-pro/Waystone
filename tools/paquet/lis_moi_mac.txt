@@ -1,0 +1,29 @@
+WAYSTONE {version}
+
+JOUER
+
+1. Glisse Waystone dans ton dossier Applications (ou laisse-le où tu veux).
+2. Ouvre-le d'un double-clic.
+
+LA PREMIÈRE FOIS, TON MAC REFUSE
+
+C'est normal : Apple ne connaît pas ce jeu. À faire une seule fois :
+
+1. Dans le message, clique sur « Terminé », pas sur « Placer dans la corbeille ».
+2. Ouvre Réglages Système, puis « Confidentialité et sécurité », et descends
+   jusqu'à « Sécurité ».
+3. À la ligne qui parle de Waystone, clique sur « Ouvrir quand même », confirme,
+   et donne ton mot de passe.
+
+Sur macOS 14 ou plus ancien : clic droit sur Waystone, « Ouvrir », puis « Ouvrir ».
+
+À PLUSIEURS
+
+Ton Mac demande si Waystone peut accéder au réseau local : réponds « Autoriser ».
+Tout le monde doit avoir la même version du jeu, sur Mac comme sur Windows.
+
+TES MONDES
+
+Ils ne sont pas dans ce dossier. Pour changer de version, remplace Waystone par la
+nouvelle : tu retrouves tout. Ils sont ici (dans le Finder, menu Aller, « Aller au
+dossier ») : ~/Library/Application Support/Godot/app_userdata/Waystone

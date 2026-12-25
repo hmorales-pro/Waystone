@@ -362,6 +362,7 @@ func _list_tests() -> void:
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("vocabulaire : aucun mot interdit dans les textes du jeu", _test_vocabulary)
 	_test("démarrage : module du terrain absent, message clair", _test_startup_check)
+	_test("versions à télécharger : tout le jeu, rien d'autre, les mêmes mondes", _test_packages)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
 	_test("compteur de jours : moments, aube franchie une seule fois", _test_day_counter)
@@ -18544,6 +18545,17 @@ func _test_startup_check() -> void:
 	# Windows : la commande se lance dans Git Bash, son terminal ne la connaît pas.
 	check(script.problem(false, false, false, "Windows").contains("ouvre Git Bash") and script.problem(false, false, false, "macOS").contains("ouvre un terminal"),
 		"où lancer la commande, selon le système")
+	# Version à télécharger : ni projet, ni commande, ni module à installer.
+	var alone: String = script.problem(false, false, false, "Windows", true)
+	var torn: String = script.problem(false, true, false, "macOS", true)
+	var broken: String = script.problem(true, true, false, "Windows", true)
+	check(script.problem(true, true, true, "Windows", true).is_empty(), "version à télécharger, tout est là : rien à dire")
+	check(alone.contains("Extraire tout") and not torn.contains(".zip") and not broken.contains(".zip") and broken.contains("abîmé"),
+		"version à télécharger : le .zip pas sorti, un fichier perdu, un jeu abîmé")
+	for t in [alone, torn, broken]:
+		check(not t.contains("tools/") and not t.contains("projet") and not t.contains("terminal") and not t.contains("Voxel") and t.contains("mondes"),
+			"version à télécharger : aucun mot du projet, et les mondes sont saufs")
+	check(_forbidden_words(PackedStringArray([alone, torn, broken])).is_empty(), "version à télécharger : vocabulaire")
 	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
 	# suite du nom : « variable inconnue », et l'installation s'arrête.
 	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
@@ -18566,6 +18578,95 @@ func _test_startup_check() -> void:
 		var said := str(out[0]).strip_edges()
 		check(code == 1 and said.begins_with("Godot n'est pas ici : ") and said.ends_with(case[1]) and said.contains(here) == (case[0] == "rien/godot"),
 			"tools/jouer.sh, GODOT=%s : « %s »" % [case[0], said])
+
+
+## Les réglages d'export et tools/fabriquer.sh. Un fichier qui n'est pas une ressource
+## Godot ne part que si un filtre le nomme ; oublié, le jeu tourne sans bêtes ni carnet.
+func _test_packages() -> void:
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "export_presets.cfg se lit")
+	var platforms := {"Mac": "macOS", "Windows": "Windows Desktop", "Linux": "Linux"}
+	var sections := {}
+	for i in platforms.size():
+		var part := "preset.%d" % i
+		sections[cfg.get_value(part, "name", "")] = part
+	check(sections.keys() == platforms.keys(), "un réglage par système : %s" % [sections.keys()])
+	# Ce que le jeu lit lui-même (FileAccess), et les licences des polices.
+	var needed := _files_under("res://content")
+	for file in _files_under("res://client/polices"):
+		if file.ends_with(".txt"):
+			needed.append(file)
+	check(needed.size() >= 5 and needed.has(WS.CARNET_CONTENT_PATH) and needed.has(WS.ITEMS_CONTENT_PATH) and needed.has(WS.ANIMALS_CONTENT_PATH),
+		"fichiers que le jeu lit lui-même : %d" % needed.size())
+	var own := ["core/session.gd", "client/ui_style.gd", "world/world.gd", "server/game_server.gd", "vehicles/raft.gd", "scenes/main.tscn"]
+	for name: String in platforms:
+		var part: String = sections.get(name, "")
+		check(cfg.get_value(part, "platform", "") == platforms[name] and cfg.get_value(part, "export_filter", "") == "all_resources", "%s : toutes les ressources" % name)
+		var taken := PackedStringArray((cfg.get_value(part, "include_filter", "") as String).split(",", false))
+		var left := PackedStringArray((cfg.get_value(part, "exclude_filter", "") as String).split(",", false))
+		for file in needed:
+			check(_matches(file, taken) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
+		for file: String in own:
+			check(FileAccess.file_exists("res://" + file) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
+		for file in ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/waystone.svg", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]:
+			check(_matches(file, left) and not _matches(file, taken), "%s : %s n'y a rien à faire" % [name, file])
+		var options := part + ".options"
+		check(cfg.get_value(options, "debug/export_console_wrapper", 1) == 0, "%s : pas de fenêtre de console" % name)
+		if name == "Mac":
+			check(cfg.get_value(options, "binary_format/architecture", "") == "universal" and cfg.get_value(options, "display/high_res", false), "Mac : les deux processeurs, écran Retina")
+			# Signature ad hoc de Godot ; la bibliothèque du terrain est signée pareil, sans équipe.
+			check(cfg.get_value(options, "codesign/codesign", 0) == 1 and cfg.get_value(options, "codesign/entitlements/disable_library_validation", false), "Mac : signé, et le module du terrain se charge")
+			check(cfg.get_value(options, "codesign/entitlements/app_sandbox/enabled", true) == false, "Mac : pas de bac à sable, qui rangerait les mondes ailleurs")
+			check((cfg.get_value(options, "application/additional_plist_content", "") as String).contains("<key>NSLocalNetworkUsageDescription</key>"), "Mac : dit pourquoi le réseau local")
+			check(cfg.get_value(options, "application/bundle_identifier", "") == "jeu.waystone", "Mac : le nom du paquet ne change plus, les autorisations y tiennent")
+		else:
+			# Le jeu dans le programme : sans la bibliothèque d'à côté, il s'ouvre et le dit.
+			check(cfg.get_value(options, "binary_format/embed_pck", false) and cfg.get_value(options, "binary_format/architecture", "") == "x86_64", "%s : un programme, 64 bits" % name)
+	# Le jeu n'a besoin d'aucun fichier laissé de côté.
+	var outside := RegEx.create_from_string("res://(tests|tools|docs|build)/")
+	for folder in ["core", "server", "client", "scenes", "vehicles", "world"]:
+		for file in _files_under("res://" + folder):
+			if file.get_extension() in ["gd", "tscn", "gdshader", "gdshaderinc"]:
+				if outside.search(FileAccess.get_file_as_string(file)) != null:
+					check(false, "%s demande un fichier qui ne part pas" % file)
+	# Les mêmes mondes et le même profil que tools/jouer.sh : user:// vient du nom du jeu.
+	# (Les tests ont le leur, réglé en mémoire : c'est le fichier qui compte.)
+	var project := FileAccess.get_file_as_string("res://project.godot")
+	check(project.contains("config/name=\"Waystone\"") and not project.contains("use_custom_user_dir"), "les mondes restent dans app_userdata/Waystone")
+	var version: String = ProjectSettings.get_setting("application/config/version")
+	check(RegEx.create_from_string("^\\d+\\.\\d+\\.\\d+$").search(version) != null, "numéro de version : %s" % version)
+	for icon: String in [ProjectSettings.get_setting("application/config/icon"), ProjectSettings.get_setting("application/config/macos_native_icon")]:
+		check(FileAccess.file_exists(icon) and not icon.is_empty(), "icône : %s" % icon)
+	for system: String in ["mac", "windows", "linux"]:
+		var text := FileAccess.get_file_as_string("res://tools/paquet/lis_moi_%s.txt" % system)
+		check(text.contains("{version}") and text.contains("app_userdata") and text.contains("Waystone") and _forbidden_words(PackedStringArray([text])).is_empty(),
+			"Lis-moi.txt (%s) : la version, et où sont les mondes" % system)
+	var here := ProjectSettings.globalize_path("res://")
+	for case: Array in [["GODOT='/rien/godot'", "", "Godot n'est pas ici : /rien/godot"], ["", "amiga", "Je ne connais pas « amiga »"]]:
+		var out: Array = []
+		var code := OS.execute("bash", ["-c", "cd '%s' && %s tools/fabriquer.sh %s" % [here, case[0], case[1]]], out, true)
+		if code < 0:
+			print("    (pas de bash ici : tools/fabriquer.sh n'est pas essayé)")
+			break
+		check(code == 1 and str(out[0]).begins_with(case[2]), "tools/fabriquer.sh : « %s »" % str(out[0]).strip_edges())
+
+
+## Tous les fichiers sous `path`, sous-dossiers compris.
+func _files_under(path: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for file in DirAccess.get_files_at(path):
+		out.append(path.path_join(file))
+	for folder in DirAccess.get_directories_at(path):
+		out.append_array(_files_under(path.path_join(folder)))
+	return out
+
+
+## Comme l'export de Godot : un filtre se compare au chemin entier, « * » passant les « / ».
+func _matches(file: String, filters: PackedStringArray) -> bool:
+	for f in filters:
+		if file.trim_prefix("res://").matchn(f.strip_edges()):
+			return true
+	return false
 
 
 ## Écran du contrôle : rien sur un projet sain ; sinon tout s'arrête derrière
