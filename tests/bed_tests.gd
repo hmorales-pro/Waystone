@@ -388,8 +388,13 @@ func _test_seen() -> void:
 				var lea := RemotePlayer.new()
 				t.root.add_child(lea)
 				lea.setup(6, "Léa", world)
+				if not already: # d'un bond dans son lit, et l'émote juste après
+					for step: Vector3 in [Vector3(2.5, 0, 0), Vector3(2.5, 0, 0), Vector3.ZERO]:
+						lea.set_state([6, Bed.lying_in(spot) + step, 2.0, 0.0, 0, 0, Vector3.ZERO])
+						for i in 3:
+							lea._process(1.0 / 30.0)
 				lea.set_state([6, Bed.lying_in(spot), 2.0, 0.0, 0, 0, Vector3.ZERO])
-				t.check(lea.bed() == null, "sur le lit, debout : elle n'est pas couchée")
+				t.check(lea.bed() == null and (already or lea.get_velocity().length() > WS.AVATAR_WALK_MIN_SPEED), "sur le lit, debout : elle n'est pas couchée")
 				lea.play_emote(WS.REST_EMOTE, already)
 				for i in 60:
 					lea._process(1.0 / 30.0)
@@ -403,6 +408,8 @@ func _test_seen() -> void:
 				server._set_block(spot, Blocks.AIR)
 				t.check(lea.bed() == null, "le lit s'en va : plus de lit")
 				server._set_block(spot, Blocks.BUNK)
+				lea.play_emote("")
+				t.check(lea.bed() == null, "elle se relève quand le serveur le dit")
 				lea.free())
 	b._close(server)
 
@@ -504,6 +511,7 @@ func _test_play(relief := true) -> void:
 		var gone := player.global_position.distance_to(from)
 		t.check(not player.is_resting() and stands.call() and (gone < 0.3 if case[3] else gone > 0.5 and gone < 4.0) and sp.body.health == WS.BODY_HEALTH_MAX,
 			"%s : debout, là où il y a la place (%s)" % [case[0], player.global_position - Vector3(flat)])
+		t.check(sp.emote == "" and server.night_keeper.bed_of(sp) == null, "%s : le serveur le sait debout" % case[0])
 		if case[0] == "un bloc posé sur lui":
 			t._look_toward(player, Vector3(flat) + Vector3(0.5, 0.7, 0.5))
 			await t._frames(3)

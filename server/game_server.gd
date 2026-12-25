@@ -530,8 +530,10 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		else:
 			p.set_raft_position(0, Vector3.ZERO)
 		# Émote en boucle : finie au premier déplacement (les arrivants ne le
-		# voient plus assis ; les autres l'ont déjà vu se lever).
-		if p.emote != "" and p.emote_moved():
+		# voient plus assis ; les autres l'ont déjà vu se lever, sauf d'un lit).
+		if p.emote == WS.REST_EMOTE and p.emote_moved():
+			_end_emote(p)
+		elif p.emote != "" and p.emote_moved():
 			p.clear_emote()
 		# Corps (Voyage) : relevé ici seulement, après le radeau (sinon il
 		# aurait un rapport de retard) ; jamais sur les positions jointes aux
@@ -1298,11 +1300,15 @@ func request_emote(key: String) -> void:
 
 
 ## Renvoie "" si l'émote est relayée, sinon la raison du refus (seul le refus
-## à la barre est expliqué au joueur : son écran l'a déjà refusée).
+## à la barre est expliqué au joueur : son écran l'a déjà refusée). Clé vide : il se
+## relève de son lit (Player._leave_bed).
 func handle_emote(peer_id: int, key: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
+	if key is String and key.is_empty():
+		_end_emote(p)
+		return ""
 	if key is String and key == WS.REST_EMOTE and p.emote == key and not p.emote_moved():
 		return "" # toujours couché (Player._rest le redit)
 	var now := Time.get_ticks_msec()
@@ -1324,7 +1330,8 @@ func handle_emote(peer_id: int, key: Variant) -> String:
 ## déplacement (casser, poser ou fabriquer, même refusé ; la barre ; le
 ## retour à la base) : effacée, et les autres le voient se lever
 ## (receive_player_emote avec une clé vide). Au premier pas, chacun le voit
-## de lui-même : rien n'est envoyé (handle_report_position).
+## de lui-même : rien n'est envoyé (handle_report_position). Couché dans un lit,
+## seul ce message le relève (Passeur.update_motion).
 func _end_emote(p: ServerPlayer) -> void:
 	if p == null or p.emote == "":
 		return

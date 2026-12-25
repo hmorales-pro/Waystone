@@ -232,7 +232,7 @@ func play_gesture(gesture: int) -> void:
 ## est ignorée. `already` : une émote en boucle déjà en cours à son arrivée
 ## (on le voit tout de suite assis, sans transition). Clé vide : il se lève
 ## (le serveur a mis fin à son émote en boucle : action, barre, retour à la
-## base ; GameServer._end_emote).
+## base, lit quitté ; GameServer._end_emote).
 func play_emote(key: String, already := false) -> void:
 	if key.is_empty():
 		avatar.stop_emote()

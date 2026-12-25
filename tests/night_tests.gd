@@ -219,8 +219,14 @@ func _test_real_bed() -> void:
 	server._set_raft_block(r, BED, Blocks.AIR)
 	_run_server(server, LONG)
 	t.check(night.call() and _heard(log, 5)[0] == 0, "son lit est pris sous lui : il ne dort plus")
-	# Son jeu redit qu'il est couché : ni un refus, ni un message de plus aux autres.
+	# Il se relève sur son lit, sans un pas : seul son jeu peut le dire.
 	server._set_raft_block(r, BED, Blocks.BUNK)
+	_lie(server, tom)
+	_run_server(server, 1.0)
+	t.check(server.handle_emote(5, "") == "" and tom.emote == "" and server.night_keeper.bed_of(tom) == null, "levé, sans bouger")
+	_run_server(server, LONG)
+	t.check(night.call(), "debout sur son lit : la nuit garde son rythme")
+	# Son jeu redit qu'il est couché : ni un refus, ni un message de plus aux autres.
 	_lie(server, tom)
 	log.take()
 	t.check(server.handle_emote(5, WS.REST_EMOTE) == "" and log.take().is_empty(), "toujours couché : rien à relayer")
@@ -248,6 +254,11 @@ func _test_together() -> void:
 		_run_server(server, STEP)
 	calls = log.take()
 	t.check(_said(calls, 6).is_empty() and _said(calls, 7).is_empty() and _said(calls, 5).size() == 10, "dix allers-retours : pas un mot de plus aux autres")
+	var seen: Array = t.RpcLog.of(calls, "receive_player_emote").filter(func(c: Array) -> bool: return c[0] == 6).map(func(c: Array) -> String: return c[2])
+	var rises := []
+	for i in 10:
+		rises.append_array(["", WS.REST_EMOTE])
+	t.check(seen == rises, "mais ils le voient se lever et se recoucher (%d)" % seen.size())
 	# Dans le même lit : non, et on le lui dit.
 	_lie(server, lea)
 	_run_server(server, STEP)

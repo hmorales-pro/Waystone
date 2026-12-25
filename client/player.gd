@@ -570,6 +570,9 @@ func _leave_bed() -> void:
 	_bed = []
 	head.position.y = WS.PLAYER_EYE_HEIGHT
 	avatar.stop_emote()
+	# Debout au même endroit, sur son lit, rien d'autre ne le dirait au serveur.
+	if _curled and server != null:
+		server.request_emote.rpc_id(WS.SERVER_PEER_ID, "")
 
 
 ## Pierre de chemin dont on vise la colonne (socle compris) : sa clé ;

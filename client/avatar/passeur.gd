@@ -440,8 +440,10 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_body_yaw = look_yaw
 		_body_yaw_set = true
 	var old_body := _body_yaw
-	if _loop_emote != "" and not _loop_stopping and AvatarMotion.emote_should_stop(flat_speed, velocity.y,
-			on_ground, in_water, at_helm):
+	# Couché, le serveur dit quand il se relève : d'un bond dans son lit, sa vitesse, chez
+	# les autres, est encore celle du bond quand l'émote arrive.
+	if _loop_emote != "" and _loop_emote != WS.REST_EMOTE and not _loop_stopping \
+			and AvatarMotion.emote_should_stop(flat_speed, velocity.y, on_ground, in_water, at_helm):
 		stop_emote()
 	if at_helm:
 		_body_yaw = float(m.get("helm_yaw", look_yaw))

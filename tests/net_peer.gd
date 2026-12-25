@@ -2223,6 +2223,9 @@ func _run_raft_host() -> void:
 	var asked := NightRest.line(false, [CLIENT_NICK], [])
 	if waited > 0.0 or floorf(server.world_time) != night or asked not in _game.hud.get_notification_texts():
 		return _fail("un seul dort : %s, l'hôte a lu %s" % [DayCycle.clock_text(server.world_time), _game.hud.get_notification_texts()])
+	var lying: Variant = (_game.remote_players[back.peer_id] as RemotePlayer).bed()
+	if lying != [r.id, GUEST_BED]:
+		return _fail("le client dort, l'hôte ne le voit pas couché (%s)" % [lying])
 	# Son lit est à terre : une même nuit pour tous, où qu'ils dorment.
 	var ashore := Vector3i(server.spawn_point.floor()) + HOST_BED
 	ashore.y = _game.world.standing_y(ashore.x, ashore.z)
