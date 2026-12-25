@@ -269,6 +269,8 @@ func _test_odd_names() -> void:
 	_lay(WorldSave.world_dir("Toi~moi"), _world("deux"))
 	_backup("Toi~moi~5", YESTERDAY, "deux", "Toi~moi")
 	t.check(WorldBackups.own_folder(WorldSave.world_dir("Toi~moi")) == "Toi~moi~5", "« Toi~moi » retrouve ses copies")
+	_lay(WorldShelf.trash().path_join("Toi~moi~7"), _world("trois")) # sans sa fiche : il ne reste que son dossier
+	t.check(WorldShelf.bin().any(func(e: Dictionary) -> bool: return e["name"] == "Toi~moi"), "et garde son nom à la corbeille")
 	# chunks/ et players/ posés sur un autre disque par un lien : ce sont ceux du monde.
 	_set_scene()
 	var away := _base.path_join("autre disque")
@@ -299,6 +301,9 @@ func _test_odd_values() -> void:
 	var good: Dictionary = JSON.parse_string((_world("moi")["world.json"] as PackedByteArray).get_string_from_utf8())
 	var dir := WorldSave.world_dir(HERE)
 	good["uid"] = "ab".repeat(WS.PLAYER_TOKEN_MAX_LENGTH / 2)
+	var marks: Array[String] = ["had_guests", "body_offered", "near_offerings"] # lues les dernières
+	for m in marks:
+		good[m] = true
 	for key: String in ["had_guests", "body_offered", "near_offerings", "size", "format_version", "worldgen_version", "last_played_at", "world_time", "rules", "blocks", "discoveries"]:
 		for odd: Variant in ["oui", 3, [1], {"a": 1}, null]:
 			if (key == "format_version" and odd is int) or (key == "blocks" and odd is Dictionary):
@@ -312,8 +317,9 @@ func _test_odd_values() -> void:
 			WorldSave.body_choice_due(HERE)
 			var opened := _peek_open(HERE, true)
 			Engine.print_error_messages = true
-			_quiet(listed and opened[0] == "" and opened[1] != null and opened[1].size == Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE) and opened[1].uid == good["uid"],
-				"%s = %s : dans la liste (%s), ouvert (%s)" % [key, odd, listed, opened[0]])
+			var kept: bool = opened[1] != null and marks.all(func(m: String) -> bool: return opened[1].get(m) == (m != key))
+			_quiet(listed and opened[0] == "" and kept and opened[1].size == Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE) and opened[1].uid == good["uid"],
+				"%s = %s : dans la liste (%s), le reste lu (%s), ouvert (%s)" % [key, odd, listed, kept, opened[0]])
 	# Et dans la fiche d'une copie.
 	_set_scene()
 	var n := 10

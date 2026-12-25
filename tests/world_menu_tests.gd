@@ -379,6 +379,8 @@ func _test_erasing() -> void:
 	var at := _row("Monde 1").more_button.get_global_rect().get_center()
 	WorldShelf.throw_away("Monde 0")
 	_menu.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await _settled() # la liste neuve est à sa place, et « Monde 2 » sous la souris
+	t.check(_row("Monde 2").more_button.get_global_rect().has_point(at), "une ligne a pris la place d'une autre")
 	await _click_at(at)
 	t.check(_page() == "WorldsPage", "le clic qui ramène à la fenêtre ne tombe pas sur la ligne qui a pris la place (%s)" % _page())
 	await _click(_row("Monde 2").more_button)
@@ -407,7 +409,8 @@ func _test_seen_well() -> void:
 	await _click(_row(long).more_button)
 	t.check(_page() == "fiche 0" and not _outlined(), "à la souris : pas de contour")
 	var title: Label = _menu.world_card.get_child(0).get_node("Text")
-	t.check(title.text.contains("archipel") and title.get_visible_line_count() == title.get_line_count(), "le nom le plus long se lit en entier (%s : %d lignes sur %d)" % [title.text, title.get_visible_line_count(), title.get_line_count()])
+	var wide_title := title.get_theme_font("font").get_string_size(title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, title.get_theme_font_size("font_size")).x
+	t.check(title.text.contains("archipel") and title.get_visible_line_count() == title.get_line_count() and wide_title <= title.size.x * title.get_line_count(), "le nom le plus long se lit en entier (%s : %d lignes sur %d)" % [title.text, title.get_visible_line_count(), title.get_line_count()])
 	# Trop long pour le bouton d'à côté : il s'y lit quand même, dessous.
 	_plain("Les MMMMMMMMMMMMM", 2.0)
 	for name: String in [long, "Les MMMMMMMMMMMMM", ONE]:
