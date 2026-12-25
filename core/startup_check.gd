@@ -25,7 +25,7 @@ const TERMINAL_WINDOWS := "Git Bash (il vient avec Git)"
 const PACKAGE_PARTIAL := "Il manque un fichier du jeu à côté du programme."
 const PACKAGE_BROKEN := "Ce jeu est abîmé, ou il lui manque une partie."
 const PACKAGE_FIX := "Ferme le jeu, télécharge-le à nouveau, et garde ensemble tous ses fichiers."
-const PACKAGE_FIX_WINDOWS := "Ferme le jeu. Si tu l'as ouvert dans le .zip, sors-le d'abord : clic droit sur le .zip, « Extraire tout », puis ouvre Waystone dans le nouveau dossier.\n\nSinon, télécharge-le à nouveau, et garde ensemble tous ses fichiers."
+const PACKAGE_FIX_WINDOWS := "Ferme le jeu. Si tu l'as ouvert dans le .zip, sors-le d'abord :\nclic droit sur le .zip, « Extraire tout », puis ouvre Waystone dans le nouveau dossier.\n\nSinon, télécharge-le à nouveau, et garde ensemble tous ses fichiers."
 const PACKAGE_WORLDS := "Tes mondes ne risquent rien : ils sont rangés ailleurs."
 ## Papier et encre de l'interface, recopiés de UiStyle (aucune classe du projet
 ## ici ; testé : les mêmes).
