@@ -20037,7 +20037,7 @@ func _test_solo_cameras() -> void:
 	check(rig.mode == CameraRig.Mode.PHOTO and rig.camera.current, "P : mode photo")
 	check(not hud.visible and not player.arms.visible, "interface et bras masqués")
 	check(player.interaction.target == null and not player.interaction._marker.visible, "rien n'est visé")
-	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "le Passeur se voit")
+	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON and player.avatar._fade >= 1.0, "le Passeur se voit, sauf de dedans")
 	var feet := player.global_position
 	var cam0 := rig.camera.global_position
 	Input.action_press("move_forward")
@@ -20045,7 +20045,7 @@ func _test_solo_cameras() -> void:
 	Input.action_release("move_forward")
 	check(Vector2(player.global_position.x - feet.x, player.global_position.z - feet.z).length() < 0.01,
 		"le Passeur ne bouge plus")
-	check(rig.camera.global_position.distance_to(cam0) > 1.0, "la caméra libre, si")
+	check(rig.camera.global_position.distance_to(cam0) > 1.0 and player.avatar._fade == 0.0, "la caméra libre, si, et elle le voit")
 	check(server.get_player(me).position.distance_to(player.global_position) < 0.5, "sa position part toujours au serveur")
 	for k: Key in [KEY_TAB, KEY_M, KEY_J, KEY_E]:
 		root.push_input(_key(k))
