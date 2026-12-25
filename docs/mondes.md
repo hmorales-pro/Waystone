@@ -7,8 +7,8 @@ La demande : jouer plusieurs parties, parfois plusieurs fenêtres à la fois, sa
 une. Trois réponses :
 1. un monde ouvert dans une fenêtre du jeu ne s'ouvre pas dans une autre, et le jeu dit pourquoi ;
 2. le jeu garde tout seul quelques copies de chaque monde, et on revient à l'une d'elles d'un bouton ;
-3. la liste des mondes dit quand on y a joué, et permet de renommer, dupliquer, supprimer ; un
-   monde supprimé attend dans une corbeille.
+3. la liste des mondes dit quand on y a joué, et permet de renommer, dupliquer, jeter ; un
+   monde jeté attend dans une corbeille.
 
 ## 1. Cinq règles
 

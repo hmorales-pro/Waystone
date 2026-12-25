@@ -135,7 +135,7 @@ func _build_rename() -> void:
 	yes.name = "RenameYes"
 	add_child(MenuPage.pair(MenuPage.button(WorldTexts.RENAME_NO, back), yes))
 	field.text_changed.connect(func(_t: String) -> void: _judge_name())
-	field.text_change_rejected.connect(func(_t: String) -> void: line.text = WorldTexts.NAME_LONGEST % field.max_length)
+	field.text_change_rejected.connect(func(_t: String) -> void: line.text = WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX)
 	field.text_submitted.connect(func(_t: String) -> void:
 		if not yes.disabled:
 			_rename())

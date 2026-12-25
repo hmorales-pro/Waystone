@@ -79,7 +79,7 @@ Ce qui existe :
 - **Ranger ses mondes** : dans « Mes mondes… », « ••• » (ou le clic droit) ouvre la fiche d'un monde. On peut le **renommer**, le **dupliquer**, **revenir en arrière** à l'une de ses copies (ce qu'on quitte devient une copie de plus), ou le **mettre à la corbeille**. La corbeille se montre en haut de la liste dès qu'il y a quelque chose dedans ; un monde s'y récupère d'un clic, et elle ne se vide que si on le demande, deux fois ; seuls s'effacent alors les mondes que la question nommait.
 - **Plusieurs parties à la fois** : deux fenêtres du jeu peuvent ouvrir deux mondes différents. Le même monde ne s'ouvre qu'une fois, et le jeu dit pourquoi ; un jeu planté rend le sien tout de suite. S'il est figé, le menu propose « Réessayer » puis « L'ouvrir quand même » : ce que l'autre fenêtre n'avait pas enregistré ira dans une copie.
 - **Copies de secours**, faites toutes seules : à l'ouverture, à la fin de la toute première partie, avant une nouvelle version du jeu, puis toutes les 30 minutes de jeu. Restent les 5 dernières, une par jour joué (7) et une par semaine (4). Un fichier abîmé par une coupure de courant est repris tout seul de la dernière copie où il est bon. Un disque plein n'empêche pas de jouer : le jeu le dit et réessaie ; si le monde ne peut pas s'enregistrer, partir se demande deux fois.
-- **Où sont les mondes** : dans le dossier de données de Godot, un dossier par monde sous `saves/`, les copies (des `.zip` ordinaires) sous `copies/`, les mondes supprimés sous `corbeille/`.
+- **Où sont les mondes** : dans le dossier de données de Godot, un dossier par monde sous `saves/`, les copies (des `.zip` ordinaires) sous `copies/`, les mondes mis à la corbeille sous `corbeille/`.
 
   | Système | Dossier |
   |---|---|

@@ -266,7 +266,7 @@ func _test_mouse() -> void:
 	await _back_to_window()
 	t.check((_menu.get_node("%TrashButton") as Button).text == "Corbeille (2)", "jetés depuis une autre fenêtre : au retour, la liste le sait")
 	await _click(_menu.get_node("%TrashButton"))
-	t.check(_page() == "corbeille" and _shown_text().contains("supprimé aujourd'hui · Balade · jour 4"), "la corbeille : quand, règles, jour (%s)" % _shown_text())
+	t.check(_page() == "corbeille" and _shown_text().contains("jeté aujourd'hui · Balade · jour 4"), "la corbeille : quand, règles, jour (%s)" % _shown_text())
 	var second: Array = _menu.trash_page.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Récupérer")
 	t.check(second.size() == 2, "un bouton chacun")
 	_menu.trash_page.take_back(WorldShelf.bin().filter(func(e: Dictionary) -> bool: return e["name"] == THREE)[0]["id"], THREE)
@@ -427,6 +427,13 @@ func _test_seen_well() -> void:
 	await _click(_button("Renommer"))
 	await _type("a".repeat(WS.WORLD_NAME_MAX + 1))
 	t.check((_menu.world_card.get_node("NameLine") as Label).text == WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, "un signe de trop se dit (%s)" % (_menu.world_card.get_node("NameLine") as Label).text)
+	# Un nom d'avant, plus long : la limite dite reste celle d'un nom neuf.
+	var older := long + " et tous ses îlots"
+	_plain(older, 3.0)
+	_menu.open_card(older)
+	await _click(_button("Renommer"))
+	await _type("a".repeat(older.length() + 1))
+	t.check((_menu.world_card.get_node("NameLine") as Label).text == WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, "un nom d'avant, plus long : la même limite se dit (%s)" % (_menu.world_card.get_node("NameLine") as Label).text)
 	await _press(KEY_ESCAPE)
 	await _press(KEY_ESCAPE)
 	var field: LineEdit = _menu.get_node("%WorldName")
@@ -637,6 +644,7 @@ func _test_words() -> void:
 	var words := RegEx.create_from_string("(?i)verrou|\\buid|json|fichier|erreur|processus|chunk|backup|restaur|instance|\\bvous\\b|\\bvotre")
 	var texts: Dictionary = (WorldTexts as GDScript).get_script_constant_map()
 	var caught := texts.values().filter(func(v: Variant) -> bool: return v is String and words.search(v) != null)
+	t.check(not texts.values().any(func(v: Variant) -> bool: return v is String and v.contains("supprim")), "un monde se met à la corbeille, il ne se « supprime » pas")
 	t.check(texts.size() > 80 and caught.is_empty(), "%d textes, aucun mot technique (%s)" % [texts.size(), caught])
 	t.check(WorldTexts.empty_text(["A", "B", "C", "D", "E", "F"]) == "6 mondes et leurs copies seront effacés pour de bon : « A », « B », « C », « D » et 2 autres. Personne ne pourra les retrouver.",
 		WorldTexts.empty_text(["A", "B", "C", "D", "E", "F"]))
