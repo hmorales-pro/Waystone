@@ -27408,6 +27408,29 @@ func _test_image_panel() -> void:
 	_press_text(panel, ImagePanel.AUTO_TEXT)
 	VisualSettings._quality = was[0]
 	VisualSettings._quality_explicit = was[1]
+	# Petite fenêtre : l'écran s'y resserre, son titre et ses boutons restent là, le reste défile.
+	_press_text(panel, ImagePanel.MANUAL_TEXT)
+	for small: Vector2i in [Vector2i(800, 450), Vector2i(640, 480), Vector2i(640, 360)]:
+		root.size = small
+		await _frames(3)
+		var view := root.get_visible_rect()
+		var done: Button = panel._footer.get_child(-1)
+		check(view.encloses(box.get_global_rect()) and box.get_global_rect().encloses(panel._footer.get_global_rect())
+			and panel._scroll.get_global_rect().encloses(panel._box.get_global_rect()) == not panel._scroll.get_v_scroll_bar().visible
+			and panel._box.size.x <= panel._scroll.size.x and done.is_visible_in_tree(), "« Image » dans %s : tient (%s)" % [small, box.get_global_rect()])
+		# Au clavier, un choix hors de vue vient de lui-même.
+		var choices := panel._box.find_children("*", "Button", true, false)
+		var last: Button = choices.back()
+		(choices[0] as Button).grab_focus()
+		last.grab_focus()
+		await _frames(2)
+		check(panel._scroll.get_global_rect().grow(1.0).encloses(last.get_global_rect()), "dans %s : le dernier choix s'atteint au clavier (%s, %s)"
+			% [small, last.get_global_rect(), panel._scroll.get_global_rect()])
+	root.size = Vector2i(1152, 648)
+	await _frames(3)
+	_press_text(panel, ImagePanel.AUTO_TEXT)
+	await _frames(2)
+	check(box.get_global_rect() == place and not panel._scroll.get_v_scroll_bar().visible, "fenêtre rendue : comme avant, sans défiler")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(not panel.visible and root.gui_get_focus_owner() == button, "Échap le ferme, le clavier revient sur son bouton")

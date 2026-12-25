@@ -4,7 +4,8 @@ extends Control
 ## automatique, ou la qualité, la définition et le nombre d'images choisis à la
 ## main ; « Refaire l'essai ». Chaque choix est gardé et appliqué tout de suite, sauf
 ## la qualité, qui vaut au prochain monde ouvert : l'écran le dit. En jeu, il se pose
-## sur la pause, qui reste ouverte dessous.
+## sur la pause, qui reste ouverte dessous. Dans une petite fenêtre, il se resserre et
+## défile entre son titre et ses boutons.
 
 signal closed
 
@@ -32,6 +33,9 @@ const CAP_MOST_TEXT := "%d au plus"
 const WIDTH := 660.0
 const TITLE_STROKE_WIDTH := 80.0
 const LABEL_WIDTH := 190.0
+## Place laissée autour dans une petite fenêtre, et hauteur montrée au moins.
+const SCREEN_MARGIN := 12.0
+const SCROLL_MIN := 80.0
 const GAP := 12
 const ROW_GAP := 6
 ## Hauteurs gardées, texte ou pas : rien ne saute sous la souris quand on choisit,
@@ -44,7 +48,11 @@ var in_game := false
 ## Qualité du monde ouvert, pour dire si le choix attend le prochain.
 var _shown_quality := ""
 var _profile: Node
+## Le titre, ce qui défile au besoin (`_box`), et les boutons du bas.
+var _sheet: VBoxContainer
+var _scroll: ScrollContainer
 var _box: VBoxContainer
+var _footer: HBoxContainer
 var _choices: VBoxContainer
 var _panel: PanelContainer
 
@@ -65,8 +73,26 @@ func _ready() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	_panel = PanelContainer.new()
-	_panel.custom_minimum_size.x = WIDTH
 	center.add_child(_panel)
+	_sheet = VBoxContainer.new()
+	_sheet.add_theme_constant_override("separation", GAP)
+	_panel.add_child(_sheet)
+	_sheet.add_child(UiStroke.title(TITLE_TEXT, TITLE_STROKE_WIDTH))
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_sheet.add_child(_scroll)
+	_box = VBoxContainer.new()
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box.add_theme_constant_override("separation", GAP)
+	_scroll.add_child(_box)
+	_footer = HBoxContainer.new()
+	_footer.name = "Footer"
+	_footer.add_theme_constant_override("separation", GAP)
+	_sheet.add_child(_footer)
+	resized.connect(_fit)
+	# Les textes à la ligne ne donnent leur hauteur qu'une fois leur largeur connue.
+	_box.minimum_size_changed.connect(_fit, CONNECT_DEFERRED)
 
 
 func open() -> void:
@@ -105,16 +131,24 @@ static func _quality_now() -> String:
 
 # --- Contenu ---------------------------------------------------------------------------
 
+## Largeur et hauteur : celles du contenu, ou ce que laisse la fenêtre.
+func _fit() -> void:
+	var room := size - Vector2.ONE * 2.0 * SCREEN_MARGIN
+	_panel.custom_minimum_size.x = minf(WIDTH, room.x)
+	var others := _panel.get_combined_minimum_size().y - _scroll.get_combined_minimum_size().y
+	var wanted := _box.get_combined_minimum_size().y
+	_scroll.custom_minimum_size.y = minf(wanted, maxf(room.y - others, SCROLL_MIN))
+	# Le contour du bouton choisi au clavier déborde un peu : coupé seulement s'il le faut.
+	_scroll.clip_contents = _scroll.custom_minimum_size.y < wanted
+
+
 func _build() -> void:
-	if _box != null:
-		_panel.remove_child(_box)
-		_box.queue_free()
-	_box = VBoxContainer.new()
-	_box.add_theme_constant_override("separation", GAP)
-	_panel.add_child(_box)
+	for part: Control in [_box, _footer]: # les mêmes, vidés : ce qui défile reste à sa place
+		for n in part.get_children():
+			part.remove_child(n)
+			n.queue_free()
 	var c := ImageSettings.chosen(_profile)
 	var auto: bool = c["auto"]
-	_box.add_child(UiStroke.title(TITLE_TEXT, TITLE_STROKE_WIDTH))
 	var trial := ImageSettings.trial(_profile, ImageSettings.signature(get_window()))
 	_box.add_child(_text(_trial_text(trial), &"Label", TWO_LINES))
 	var ways := HBoxContainer.new()
@@ -137,27 +171,24 @@ func _build() -> void:
 		_add_now()
 	else:
 		_add_choices(c)
-	var footer := HBoxContainer.new()
-	footer.name = "Footer"
-	footer.add_theme_constant_override("separation", GAP)
-	_box.add_child(footer)
 	if VisualSettings.relief():
 		var again := Button.new()
 		again.name = "TrialButton"
 		again.text = TRIAL_TEXT
 		again.disabled = ImageSettings.again
 		again.pressed.connect(_ask_trial)
-		footer.add_child(again)
+		_footer.add_child(again)
 		if ImageSettings.again:
-			footer.add_child(UiStyle.label(TRIAL_LATER, UiStyle.NOTE_LABEL))
+			_footer.add_child(UiStyle.label(TRIAL_LATER, UiStyle.NOTE_LABEL))
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(gap)
+	_footer.add_child(gap)
 	var done := Button.new()
 	done.name = "CloseButton"
 	done.text = KeyLabels.fill(CLOSE_TEXT)
 	done.pressed.connect(close)
-	footer.add_child(done)
+	_footer.add_child(done)
+	_fit()
 
 
 func _add_choices(c: Dictionary) -> void:
@@ -195,7 +226,7 @@ func _add_row(row_name: String, text: String) -> HBoxContainer:
 	row.custom_minimum_size.y = ROW_HEIGHT
 	row.add_theme_constant_override("separation", ROW_GAP)
 	var label := UiStyle.label(text)
-	label.custom_minimum_size.x = LABEL_WIDTH
+	label.custom_minimum_size.x = minf(LABEL_WIDTH, size.x * LABEL_WIDTH / WIDTH)
 	row.add_child(label)
 	_choices.add_child(row)
 	return row
@@ -281,13 +312,13 @@ func _rebuild() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	var shown := focused != null and focused.has_focus(true) # contour montré : au clavier
 	var at: Array[int] = [] # rang de la case dans sa ligne, de la ligne dans la sienne…
-	if focused != null and _box.is_ancestor_of(focused):
+	if focused != null and _sheet.is_ancestor_of(focused):
 		var n: Node = focused
-		while n != _box:
+		while n != _sheet:
 			at.push_front(n.get_index())
 			n = n.get_parent()
 	_build()
-	var now: Node = _box
+	var now: Node = _sheet
 	for i in at:
 		if i >= now.get_child_count():
 			return
