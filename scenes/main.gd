@@ -82,6 +82,7 @@ func _ready() -> void:
 	nickname_edit.max_length = WS.NICKNAME_MAX_LENGTH
 	nickname_edit.text = Session.get_nickname()
 	_worlds_for = %HomePage
+	WorldShelf.repair() # ce qu'un jeu coupé a laissé, avant de lire la liste
 	_world = last_world(WorldSave.known_worlds())
 	if _world.is_empty():
 		_world = _fresh_name()
@@ -271,6 +272,7 @@ func _bring(c: Control, page: Control, beside: Control, after := 1) -> void:
 func _open_worlds() -> void:
 	_worlds_for = %TogetherPage if %TogetherPage.visible else %HomePage
 	_world_before = _world
+	WorldShelf.repair()
 	%WorldsLabel.text = "Lequel ouvrir aux autres ?" if _worlds_for == %TogetherPage else "Mes mondes"
 	world_name_edit.text = ""
 	world_name_edit.placeholder_text = _fresh_name()
@@ -330,12 +332,7 @@ func _leave_worlds() -> void:
 
 ## Un nom qui n'est pas encore pris.
 static func _fresh_name() -> String:
-	var n := WS.DEFAULT_WORLD_NAME
-	var i := 2
-	while WorldSave.exists(n):
-		n = "%s %d" % [WS.DEFAULT_WORLD_NAME, i]
-		i += 1
-	return n
+	return WorldShelf.free_name(WS.DEFAULT_WORLD_NAME)
 
 
 ## Le monde à reprendre parmi `worlds` (le dernier joué d'abord) : pas un monde
@@ -482,6 +479,7 @@ func _apply_nickname() -> bool:
 func _on_solo() -> void:
 	if not _apply_nickname():
 		return
+	Session.must_exist = WorldSave.exists(_world)
 	Session.start_solo(_world, SeedUtil.parse(seed_edit.text), selected_rules(), without_body())
 	get_tree().change_scene_to_file(GAME_SCENE)
 
@@ -494,6 +492,7 @@ func _on_host() -> void:
 	if err != OK:
 		_say("Impossible d'ouvrir le port %d (erreur %d)." % [WS.DEFAULT_PORT, err])
 		return
+	Session.must_exist = WorldSave.exists(_world)
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 

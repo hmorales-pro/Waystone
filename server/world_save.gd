@@ -74,6 +74,12 @@ var unwritten := {}
 var dry := false
 ## Un fichier vient de refuser malgré plusieurs essais : les suivants n'en ont qu'un.
 var _tired := false
+## La prise de ce jeu sur le monde, vérifiée avant chaque écriture (WorldGuard ; null :
+## monde d'outil ou de test).
+var hold: WorldHold
+## Empreintes de tous les world.json de ce jeu, écrits ou tentés depuis l'ouverture : un
+## autre contenu sur le disque vient d'un autre jeu (WorldGuard).
+var world_prints := {}
 
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
@@ -186,10 +192,13 @@ func get_dir() -> String:
 ## `rules_preset` (ignoré pour un monde existant : ses règles ne changent pas).
 ## Un monde qu'on ne peut pas ouvrir (illisible, table des blocs en
 ## conflit) n'est jamais réécrit : null, et la raison dans last_open_error.
+## `guard` : le gardien qui le tient déjà.
 static func load_or_create(p_world_name: String, p_seed: Variant,
-		rules_preset: String = WS.RULES_DEFAULT) -> WorldSave:
+		rules_preset: String = WS.RULES_DEFAULT, guard: WorldGuard = null) -> WorldSave:
 	last_open_error = ""
 	var save := WorldSave.new(p_world_name)
+	if guard != null:
+		guard.watch(save)
 	if exists(p_world_name):
 		var err := save.load_from_disk()
 		if not save.block_conflicts.is_empty():
@@ -210,6 +219,7 @@ static func load_or_create(p_world_name: String, p_seed: Variant,
 		save.uid = PlayerToken.generate()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	if save.store_to_disk() != OK:
+		last_open_error = WorldTexts.NO_ROOM % WorldTexts.shown(p_world_name)
 		return null
 	return save
 
@@ -303,9 +313,13 @@ func store_to_disk() -> Error:
 ## Écrit `bytes` dans le fichier `rel` du monde : le reflet d'abord, puis le disque.
 func _put(rel: String, bytes: PackedByteArray) -> Error:
 	mirror[rel] = bytes
+	if rel == WORLD_FILE:
+		world_prints[SafeFile.print_of(bytes)] = true
 	if dry:
 		return OK
 	unwritten[rel] = true
+	if _is_lost():
+		return ERR_LOCKED
 	var path := get_dir().path_join(rel)
 	var err := SafeFile.make_dir(path.get_base_dir())
 	if err == OK:
@@ -318,6 +332,11 @@ func _put(rel: String, bytes: PackedByteArray) -> Error:
 	return OK
 
 
+## Vrai si un autre jeu tient le monde, ou si son dossier n'est plus là : rien n'y va.
+func _is_lost() -> bool:
+	return hold != null and not hold.is_mine()
+
+
 ## Retire le fichier `rel` du monde. Son « .tmp » d'abord : seul, il serait repris au
 ## prochain chargement.
 func _drop(rel: String) -> Error:
@@ -326,6 +345,8 @@ func _drop(rel: String) -> Error:
 	unwritten.erase(rel)
 	if dry:
 		return OK
+	if _is_lost():
+		return ERR_LOCKED
 	for file: String in [rel + SafeFile.TMP, rel]:
 		if has_file(file):
 			var err := SafeFile.remove(get_dir().path_join(file))
@@ -355,7 +376,7 @@ func _keep_hurt(rel: String) -> void:
 ## Le « .tmp » complet d'une écriture coupée prend la place de `rel` ; ce qu'il y avait
 ## est gardé. Renommé, jamais réécrit : c'est le seul bon.
 func _take_tmp(rel: String) -> void:
-	if dry:
+	if dry or _is_lost():
 		return
 	_keep_hurt(rel)
 	var path := get_dir().path_join(rel)

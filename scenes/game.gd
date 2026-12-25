@@ -182,8 +182,10 @@ func _ready() -> void:
 		add_child(trial)
 		local_player_spawned.connect(func(_p: Player) -> void: trial.begin.call_deferred())
 	if multiplayer.is_server():
+		_watch_saves()
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
-			Session.without_body, Session.session_overrides)
+			Session.without_body, Session.session_overrides, Session.must_exist, Session.force_open)
+		Session.opening_done()
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
 				else "Impossible de démarrer le monde (erreur %d)." % err
@@ -194,6 +196,20 @@ func _ready() -> void:
 	if not multiplayer.is_server():
 		# Un hôte d'avant le nœud Welcome (protocole 29 ou moins) ne répond jamais.
 		get_tree().create_timer(WS.JOIN_TIMEOUT).timeout.connect(_on_join_timeout)
+
+
+## Ce que le serveur dit de la sauvegarde, à celui qui tient le monde : solo ou hôte.
+func _watch_saves() -> void:
+	var world_name := Session.world_name
+	server.mended.connect(func(report: Dictionary) -> void:
+		hud.notify(WorldTexts.mended(report, world_name, WorldSave.player_file(Nickname.key_of(Session.get_nickname())))))
+	server.backup_failed.connect(func(full: bool) -> void: hud.notify(WorldTexts.COPY_FAILED_FULL if full else WorldTexts.COPY_FAILED))
+	server.save_failed.connect(func(_err: Error, taken: bool) -> void:
+		hud.notify(WorldTexts.save_failed(taken, WorldShelf.is_disk_full(), world_name)))
+	server.save_back.connect(func() -> void: hud.notify(WorldTexts.SAVE_BACK))
+	server.world_taken.connect(func(moved: bool) -> void:
+		Session.last_error = (WorldTexts.MOVED if moved else WorldTexts.TAKEN_OVER) % WorldTexts.shown(world_name)
+		quit_to_menu.call_deferred())
 
 
 ## Réponse du serveur à request_hello : sa version ({protocol, world_uid}). La

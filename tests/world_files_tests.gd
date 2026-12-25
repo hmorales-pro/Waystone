@@ -33,6 +33,12 @@ func run() -> void:
 	_add("ce que le disque refuse est gardé et réécrit : le sac d'un invité parti, un chunk sur trois", _test_unwritten)
 	_add("le reflet d'un monde est le disque, à l'octet, après une vraie partie", _test_mirror)
 	_add("le jeton du joueur a un double ; profil et jeton coupés se retrouvent", _test_token)
+	_add("un monde déjà ouvert refuse de s'ouvrir une deuxième fois, et le jeu dit pourquoi", _test_one_game)
+	_add("en vrai : refusé ou repris, la partie rend la main au menu, qui dit pourquoi", _test_at_menu)
+	_add("ouvrir un monde : copié d'abord, jamais remplacé, entier si l'ouverture est coupée", _test_opening)
+	_add("un monde repris ailleurs ne reçoit plus un octet, et la partie est dans une copie", _test_taken)
+	_add("en jouant : une copie de temps en temps, un enregistrement raté se dit et se rattrape", _test_play)
+	_add("un vrai monde dont un fichier est abîmé s'ouvre et se joue, quel que soit ce fichier", _test_mended_plays)
 
 
 func _add(title: String, fn: Callable) -> void:
@@ -369,3 +375,346 @@ func _test_token() -> void:
 		"un « .tmp » coupé ne compte pas")
 	clean.call()
 	session.free()
+
+
+# --- Un monde ouvert (WorldGuard) ----------------------------------------------------------
+
+const WORLD := "Mon archipel"
+
+
+## Ce que le serveur dit de ses sauvegardes, dans l'ordre.
+func _listen(s: GameServer) -> Array:
+	var heard := []
+	s.world_taken.connect(func(moved: bool) -> void: heard.append(["repris", moved]))
+	s.save_failed.connect(func(_err: Error, taken: bool) -> void: heard.append(["raté", taken]))
+	s.save_back.connect(func() -> void: heard.append(["arrangé"]))
+	s.backup_failed.connect(func(full: bool) -> void: heard.append(["copie ratée", full]))
+	s.mended.connect(func(report: Dictionary) -> void: heard.append(["raccommodé", report["repaired"].keys(), report["lost"]]))
+	return heard
+
+
+## Attend le fil de copie, comme les images suivantes de la partie le feraient.
+func _settle(s: GameServer) -> void:
+	while s.guard._thread != null:
+		OS.delay_msec(5)
+		s.guard.tick(0.0)
+
+
+## Un autre jeu a pris le monde pendant que celui-ci dormait.
+func _take_over(dir: String) -> void:
+	_put(dir.path_join(".verrou/prise_99/fiche.json"), JSON.stringify({"format": 1, "cle": "autre", "port": 0, "machine": WorldHold.machine(), "libre": false}))
+
+
+func _copies_of(world: String) -> Array[Dictionary]:
+	return WorldBackups.entries(WorldBackups.folder_of(WorldSave.world_dir(world)))
+
+
+func _files_in(e: Dictionary, world: String) -> Dictionary:
+	return WorldBackups.check(WorldBackups.root().path_join(WorldBackups.folder_of(WorldSave.world_dir(world))).path_join(e["id"]))["files"]
+
+
+func _test_one_game() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	var first := _open(WORLD)
+	t.check(first.get_meta("err") == OK and first.guard.hold.is_mine() and first.save.mirror.has("world.json"), "ouvert et tenu")
+	first.save_all()
+	var there := _tree(dir)
+	var second := _open(WORLD)
+	t.check(second.get_meta("err") != OK and second.start_error == WorldTexts.WHY_OPEN_ELSEWHERE % WORLD and second.save == null, "la seconde fois, refusé : %s" % second.start_error)
+	_shut(second)
+	t.check(first.guard.hold.is_mine() and _gap(there, _tree(dir)).is_empty() and first.save_all() == OK, "le premier n'a rien senti")
+	_shut(first)
+	t.check(WorldHold.look(dir) == WorldHold.Found.FREE, "refermé : rendu")
+	second = _open(WORLD)
+	t.check(second.get_meta("err") == OK and second.save.world_seed == 424242, "il se rouvre")
+	second.shutdown()
+	t.check(WorldHold.look(dir) == WorldHold.Found.FREE and second.guard.hold == null, "retour au menu : rendu")
+	_shut(second)
+	# Un monde choisi dans la liste, parti entre-temps : pas d'autre monde à sa place.
+	var gone := GameServer.new()
+	gone.world = World.new()
+	t.root.add_child(gone)
+	_open_worlds.append(gone)
+	t.check(gone.start("Parti", 1, WS.RULES_DEFAULT, false, {}, true) != OK and gone.start_error == WorldTexts.WHY_GONE % "Parti"
+		and not DirAccess.dir_exists_absolute(WorldSave.world_dir("Parti")), "parti : dit, rien de créé")
+	# Mondes des outils et des tests : comme avant, ni prise ni copie.
+	var tool_world := _open("__outil")
+	var again := _open("__outil")
+	t.check(again.get_meta("err") == OK and again.guard == null and not DirAccess.dir_exists_absolute(WorldSave.world_dir("__outil/.verrou"))
+		and not FileAccess.file_exists(WorldSave.world_dir("__outil/copies.json")), "les mondes « __ » n'ont rien de tout cela")
+	_shut(again)
+	_shut(tool_world)
+
+
+## Une partie, comme le jeu l'ouvre ; rend ce que dit le menu quand elle lui rend la main.
+func _told_at_menu(once_open: Callable) -> String:
+	var session: Node = t.root.get_node("Session")
+	session.must_exist = true
+	session.start_solo(WORLD, null, WS.RULES_DEFAULT, false, {WS.RULE_ANIMALS: false})
+	var game: Node = load("res://scenes/game.tscn").instantiate()
+	t.root.add_child(game)
+	t.current_scene = game
+	if game.server.is_running():
+		once_open.call()
+	var start := Time.get_ticks_msec()
+	while (t.current_scene == null or t.current_scene == game or not t.current_scene.is_node_ready()) and Time.get_ticks_msec() - start < 20_000:
+		await t.process_frame
+	var said := "(toujours en partie)"
+	if t.current_scene != null and t.current_scene != game:
+		said = (t.current_scene.get_node("%Status") as Label).text
+	t.unload_current_scene()
+	session.stop()
+	t.check(not session.must_exist and not session.force_open, "ce qui valait pour cette ouverture est oublié")
+	return said
+
+
+func _test_at_menu() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	_peek_open(WORLD)
+	var other := WorldHold.take(dir)
+	var said := await _told_at_menu(Callable())
+	t.check(said == WorldTexts.WHY_OPEN_ELSEWHERE % WORLD and other.is_mine(), "ouvert ailleurs : « %s »" % said)
+	other.release()
+	said = await _told_at_menu(_take_over.bind(dir))
+	t.check(said == WorldTexts.TAKEN_OVER % WORLD, "repris en pleine partie : « %s »" % said)
+	t.check(_copies_of(WORLD).any(func(e: Dictionary) -> bool: return e["why"] == WorldBackups.CUT), "et sa partie est dans une copie")
+
+
+## Ouvre et referme un monde sans le jouer (rapide) ; rend [refus, monde].
+func _peek_open(world: String, must_exist := false, heard := []) -> Array:
+	var s := GameServer.new()
+	s.backup_failed.connect(func(full: bool) -> void: heard.append(full))
+	var guard := WorldGuard.for_world(s, world)
+	var refusal := guard.open(world, must_exist)
+	var save: WorldSave = null
+	if refusal.is_empty():
+		save = WorldSave.load_or_create(world, 7, WS.RULES_DEFAULT, guard)
+		if save == null:
+			refusal = WorldSave.last_open_error
+		guard.close(save != null)
+	s.free()
+	return [refusal, save]
+
+
+func _test_opening() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	t.check(_peek_open(WORLD)[0] == "" and _text(dir.path_join("world.json")).contains("\"7\""), "un monde neuf")
+	t.check(_copies_of(WORLD).is_empty(), "sans copie : il n'y a rien à copier")
+	_put(dir.path_join("mods/x.dat"), "inconnu")
+	var before := _tree(dir)
+	_peek_open(WORLD, true)
+	var c := _copies_of(WORLD)
+	t.check(c.size() == 1 and c[0]["why"] == WorldBackups.VERSION and _gap(_files_in(c[0], WORLD), before).is_empty(), "rouvert : copié tel qu'il était, avant toute écriture, l'inconnu compris")
+	_peek_open(WORLD, true)
+	t.check(_copies_of(WORLD).size() == 1, "rien n'a changé : pas d'autre copie")
+	_put(dir.path_join("bases.json"), "{\"next_id\": 1, \"bases\": []}")
+	_peek_open(WORLD, true)
+	t.check(_copies_of(WORLD).size() == 2 and _copies_of(WORLD)[0]["why"] == WorldBackups.OPENED, "autre chose dedans : une copie d'ouverture")
+	# Copies impossibles : on joue quand même, et c'est dit.
+	_put(dir.path_join("bases.json"), "{\"next_id\": 2, \"bases\": []}")
+	var copies := WorldBackups.root()
+	SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.begins_with(copies) else OK
+	var heard := []
+	t.check(_peek_open(WORLD, true, heard)[0] == "" and heard.size() == 1 and _copies_of(WORLD).size() == 2, "copie impossible : ouvert quand même, dit une fois (%s)" % [heard])
+	_calm()
+	# Rien ne s'écrit nulle part : il ne s'ouvre pas, et rien n'a changé.
+	before = _tree(dir)
+	_fail(0, 99999)
+	t.check(_peek_open(WORLD, true)[0] == WorldTexts.NO_ROOM % WORLD and _peek_open("Neuf")[0] == WorldTexts.NO_ROOM % "Neuf", "disque plein : dit")
+	_calm()
+	t.check(_gap(before, _tree(dir)).is_empty() and not DirAccess.dir_exists_absolute(WorldSave.world_dir("Neuf")), "rien n'a changé, rien de créé")
+	# Abîmé, sans copie : refusé, rien de réécrit, et il n'en naît pas un autre à sa place.
+	_put(WorldSave.world_dir("Triste/world.json"), "abîmé")
+	_put(WorldSave.world_dir("Triste/chunks/0_0_0.bin"), "x")
+	t.check(_peek_open("Triste")[0] == WorldTexts.UNREADABLE % "Triste" and _text(WorldSave.world_dir("Triste/world.json")) == "abîmé", "abîmé, sans copie : refusé, laissé")
+	DirAccess.remove_absolute(WorldSave.world_dir("Triste/world.json"))
+	t.check(_peek_open("Triste")[0] == WorldTexts.UNREADABLE % "Triste" and not FileAccess.file_exists(WorldSave.world_dir("Triste/world.json")), "world.json disparu : pas un monde neuf par-dessus")
+	# Un dossier vide garde les traces d'un autre monde du même nom : elles ne sont pas au neuf.
+	_put(WorldSave.world_dir("Vide/copies.json"), "{\"format\": 1, \"dossier\": \"Vide~1\"}")
+	_put(WorldSave.world_dir("Vide/world.json.tmp"), "{\"se")
+	_peek_open("Vide")
+	t.check(WorldSave.exists("Vide") and WorldBackups.folder_of(WorldSave.world_dir("Vide")) != "Vide~1", "un monde neuf n'hérite pas des copies d'un autre")
+	# Coupé à chaque geste de l'ouverture, d'un monde neuf ou d'un monde qui existe.
+	for fresh: bool in [true, false]:
+		SafeFile.erase_tree(dir)
+		if not fresh:
+			_peek_open(WORLD)
+			_put(dir.path_join("mods/x.dat"), "inconnu")
+		_calm()
+		_peek_open(WORLD)
+		var n := _steps
+		var bad := []
+		for k in n:
+			SafeFile.erase_tree(dir)
+			if not fresh:
+				_calm()
+				_peek_open(WORLD)
+				_put(dir.path_join("mods/x.dat"), "inconnu")
+			_cut(k)
+			_peek_open(WORLD)
+			_calm()
+			SafeFile.erase_tree(dir.path_join(".verrou")) # le jeu est mort : ce port n'écoute plus
+			WorldShelf.repair()
+			var again := _peek_open(WORLD, not fresh)
+			if again[0] != "" or (again[1] as WorldSave).world_seed != 7 or (not fresh and _text(dir.path_join("mods/x.dat")) != "inconnu"):
+				bad.append([k, again[0]])
+		t.check(n > 5 and bad.is_empty(), "%s, coupé à chacun des %d gestes : il se rouvre entier %s" % ["monde neuf" if fresh else "monde connu", n, bad])
+
+
+func _test_taken() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	for how: String in ["un autre jeu l'a pris", "une version sans verrou l'a ouvert", "pris au milieu d'une sauvegarde", "dossier déplacé", "copie impossible d'abord"]:
+		SafeFile.erase_tree(dir)
+		var s := _open(WORLD)
+		var heard := _listen(s)
+		var zoe := _enter(s, 1, "Zoé", 12)
+		s._set_block(A, Blocks.PLANKS)
+		s.save_all()
+		s._set_block(A + Vector3i(40, 0, 0), Blocks.PLANKS)
+		zoe.inventory.add(Blocks.PLANKS, 30)
+		var moved := how.begins_with("dossier")
+		if how.begins_with("une version"):
+			_put(dir.path_join("world.json"), _text(dir.path_join("world.json")).replace("\"last_played_at\"", "\"jamais vu\": 1,\n\"last_played_at\""))
+		elif moved:
+			DirAccess.rename_absolute(dir, dir + " ailleurs")
+		elif not how.begins_with("pris au"):
+			_take_over(dir)
+		var there := _tree(dir)
+		var late := "" # le fichier qui s'écrivait à cet instant se finit : prendre de force l'attend
+		if how.begins_with("pris au"):
+			_calm()
+			SafeFile.probe = func(_what: String, path: String) -> Error:
+				_steps += 1
+				if _steps == 3:
+					_take_over(dir)
+					there.merge(_tree(dir), true)
+					late = path.get_file().trim_suffix(SafeFile.TMP)
+				return OK
+			Engine.print_error_messages = false
+			s.save_all()
+			Engine.print_error_messages = true
+			_calm()
+		elif moved:
+			s.guard.tick(1.0)
+			t.check(heard.is_empty(), "%s : on attend un peu" % how)
+			s.guard.hold._gone_since -= WS.HOLD_GONE_MS
+			s.guard.tick(1.0)
+		elif how.begins_with("copie"):
+			var copies := WorldBackups.root()
+			SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.begins_with(copies) else OK
+			s.guard.tick(1.0)
+			t.check(heard == [["raté", true]] and s.save.dry, "%s : dit, on ne part pas" % how)
+			_calm()
+			s.save_all()
+		else:
+			s.guard.tick(1.0)
+		t.check(heard.has(["repris", moved]) and heard.size() == (2 if how.begins_with("copie") else 1), "%s : %s" % [how, heard])
+		s._set_block(A + Vector3i(80, 0, 0), Blocks.PLANKS)
+		s.save_all()
+		_shut(s)
+		var now := _tree(dir)
+		for state: Dictionary in [there, now]:
+			state.erase(late)
+		t.check(_gap(there, now).is_empty(), "%s : plus un octet n'y va %s" % [how, _gap(there, now)])
+		var home := WorldBackups.folder_of(dir if not moved else dir + " ailleurs") # celles de ce monde, même neuf
+		var cut := {}
+		for e in WorldBackups.entries(home):
+			if e["why"] == WorldBackups.CUT:
+				cut = WorldBackups.check(WorldBackups.root().path_join(home).path_join(e["id"]))["files"]
+		t.check(cut.has(WorldSave.chunk_file(ChunkEdits.chunk_of(A + Vector3i(40, 0, 0)))) and cut.has("waystones.json")
+			and _planks(SafeFile.parse(cut.get(WorldSave.player_file(zoe.key), PackedByteArray()))) == 42, "%s : le dernier bloc et le sac sont dans la copie" % how)
+		for d: String in [WorldBackups.root(), dir + " ailleurs"]:
+			SafeFile.erase_tree(d)
+
+
+func _test_play() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	var s := _open(WORLD)
+	var heard := _listen(s)
+	var zoe := _enter(s, 1, "Zoé", 12)
+	s.save_all()
+	t.check(_copies_of(WORLD).is_empty(), "au début, pas de copie")
+	s._set_block(A, Blocks.PLANKS)
+	s.guard._played = WS.BACKUP_INTERVAL
+	s.save_all()
+	s._set_block(A, Blocks.AIR) # pendant que le fil écrit
+	s.save_all()
+	_settle(s)
+	var c := _copies_of(WORLD)
+	t.check(c.size() == 1 and c[0]["why"] == WorldBackups.PLAYED and _files_in(c[0], WORLD).has(WorldSave.chunk_file(ChunkEdits.chunk_of(A)))
+		and heard.is_empty(), "après une demi-heure de jeu, une copie d'un seul instant")
+	# Le disque refuse, puis accepte.
+	Engine.print_error_messages = false
+	_fail(0, 99999)
+	SafeFile.probe = func(_what: String, _path: String) -> Error: return ERR_FILE_CANT_WRITE
+	zoe.inventory.add(Blocks.PLANKS, 30)
+	t.check(s.save_all() != OK and s.save_all() != OK and heard == [["raté", false]], "enregistrement raté : dit une fois (%s)" % [heard])
+	s.guard._told_at -= int(WS.SAVE_FAILED_REMINDER * 1000.0)
+	s.save_all()
+	t.check(heard.size() == 2, "rappelé plus tard")
+	_calm()
+	t.check(s.save_all() == OK and heard.back() == ["arrangé"] and _planks(SafeFile.read_json(dir.path_join(WorldSave.player_file(zoe.key)))) == 42, "arrangé : dit, et tout y est")
+	# On s'en va alors que le monde ne prend plus rien : la partie est gardée à côté.
+	zoe.inventory.add(Blocks.PLANKS, 8)
+	SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.begins_with(dir) else OK
+	s.save_all()
+	_shut(s)
+	_calm()
+	Engine.print_error_messages = true
+	c = _copies_of(WORLD)
+	t.check(c[0]["why"] == WorldBackups.CUT and _planks(SafeFile.parse(_files_in(c[0], WORLD)[WorldSave.player_file(zoe.key)])) == 50, "parti sans pouvoir enregistrer : tout est dans une copie")
+	# Un morceau et le sac abîmés : repris, et dits au joueur dès la première image.
+	_put(dir.path_join(WorldSave.player_file(zoe.key)), PackedByteArray([0, 0, 0]))
+	_put(dir.path_join("chunks/3_3_3.bin"), PackedByteArray([0]))
+	s = _open(WORLD)
+	heard = _listen(s)
+	s.guard.tick(0.1)
+	var me := WorldSave.player_file(zoe.key)
+	t.check(heard == [["raccommodé", [me], ["chunks/3_3_3.bin"]]] and _planks(s.save.load_player(zoe.key)) >= 12, "raccommodé : %s" % [heard])
+	t.check(WorldTexts.mended(s.guard.mended, WORLD, me).begins_with("Ton sac") and WorldTexts.mended(s.guard.mended, WORLD, "").contains("Un petit morceau"), "dit : %s" % WorldTexts.mended(s.guard.mended, WORLD, me))
+	t.check(WorldTexts.mended({"repaired": {}, "lost": ["chunks/3_3_3.bin"]}, WORLD, me) == WorldTexts.LOST_LAND % WORLD and WorldTexts.mended({"repaired": {}, "lost": []}, WORLD, me) == "", "perdu, ou rien")
+	_shut(s)
+
+
+func _test_mended_plays() -> void:
+	var dir := WorldSave.world_dir(WORLD)
+	var s := _open(WORLD)
+	var zoe := _enter(s, 1, "Zoé", 12)
+	s._set_block(A, Blocks.PLANKS)
+	s.vehicles.load_save([{"id": 3, "owner_key": zoe.key, "owner_name": "Zoé", "position": [900.0, 63.65, 900.0], "yaw": 0.5}])
+	s.save_all()
+	_shut(s)
+	s = _open(WORLD) # sa copie d'ouverture : hier
+	zoe = s.new_player(1, PlayerToken.proof(TOKEN % "encore", s.save.uid), "Zoé", {})
+	s.players[1] = zoe
+	s._set_block(A + Vector3i(1, 0, 0), Blocks.PLANKS)
+	s._set_block(A + Vector3i(40, 0, 0), Blocks.PLANKS) # un morceau que la copie n'a pas
+	zoe.inventory.add(Blocks.PLANKS, 30)
+	s.vehicles.load_save([{"id": 3, "owner_key": zoe.key, "owner_name": "Zoé", "position": [910.0, 63.65, 900.0], "yaw": 0.5}])
+	s.save_all()
+	_shut(s)
+	var whole := _tree(dir)
+	var copies := WorldBackups.root().path_join(WorldBackups.folder_of(dir))
+	var yesterday := SafeFile.files(copies)
+	for rel: String in ["world.json", "rafts.json", "vehicles.json", "bases.json", "waystones.json", WorldSave.player_file(zoe.key), WorldSave.chunk_file(ChunkEdits.chunk_of(A))]:
+		for f: String in _tree(dir):
+			DirAccess.remove_absolute(dir.path_join(f))
+		for f in SafeFile.files(copies):
+			if not yesterday.has(f): # celles que ces essais ont faites depuis
+				DirAccess.remove_absolute(copies.path_join(f))
+		for f: String in whole:
+			_put(dir.path_join(f), whole[f])
+		_put(dir.path_join(rel), PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0]))
+		s = _open(WORLD)
+		if s.get_meta("err") != OK:
+			t.check(false, "%s : « %s »" % [rel, s.start_error])
+			_shut(s)
+			continue
+		t.check(s.guard.mended["repaired"].keys() == [rel] and s.guard.mended["lost"].is_empty(), "%s : %s" % [rel, s.guard.mended])
+		zoe = s.new_player(1, PlayerToken.proof(TOKEN % "encore", s.save.uid), "Zoé", {})
+		s.players[1] = zoe
+		t.check(s.world.edits.get_block(A) == Blocks.PLANKS and s.world.edits.get_block(A + Vector3i(40, 0, 0)) == Blocks.PLANKS
+			and zoe.inventory.get_count(Blocks.PLANKS) == (12 if rel == WorldSave.player_file(zoe.key) else 42)
+			and s.vehicles.rafts.size() == 1 and s.waystone_keeper.state.stones.size() >= 20 and s.save.world_seed == 424242, "%s : tout y est" % rel)
+		t.check(s.save_all() == OK and WorldMend.hurt(WorldBackups.read_all(dir)).is_empty(), "%s : il se joue et s'enregistre" % rel)
+		_shut(s)

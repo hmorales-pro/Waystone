@@ -50,6 +50,19 @@ signal emote_relayed(peer_id: int, key: String)
 signal emote_ended(peer_id: int)
 ## Un joueur s'est évanoui (Voyage, jalon 10), pour les tests.
 signal fainted(peer_id: int)
+## Le monde a été repris par un autre jeu, ou son dossier a disparu (`moved`) : plus rien
+## ne s'y écrit, la partie est gardée dans une copie. Il faut revenir au menu.
+signal world_taken(moved: bool)
+## Le monde ne s'enregistre pas : au premier échec, puis toutes les
+## WS.SAVE_FAILED_REMINDER s ; le jeu réessaie seul. `taken` : le monde a été repris, et la
+## copie de cette partie ne se fait pas non plus.
+signal save_failed(err: Error, taken: bool)
+## Il s'enregistre de nouveau.
+signal save_back
+## Une copie de secours n'a pas pu se faire (`full` : faute de place). Dit une fois.
+signal backup_failed(full: bool)
+## Des morceaux du monde ne se lisaient plus : `report`, voir WorldMend.mend.
+signal mended(report: Dictionary)
 
 ## Nœud de partie qui reçoit les messages côté client (receive_*, déclarés dans
 ## GameLink). Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -64,6 +77,8 @@ signal fainted(peer_id: int)
 const LEGACY_HOST_KEY := "hote"
 
 var save: WorldSave
+## Tient le monde, en fait des copies ; null pour un monde d'outil ou de test.
+var guard: WorldGuard
 ## Pourquoi start a échoué, en clair pour le joueur ("" sinon) : le menu
 ## l'affiche (WorldSave.last_open_error).
 var start_error := ""
@@ -103,13 +118,20 @@ var world_time: float = WS.NEW_WORLD_TIME
 ## (seed null = aléatoire). `without_body` : choix unique de l'hôte pour un
 ## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
 ## une fois la question réglée. `session_overrides` : réglages de cette
-## partie seulement (WorldRules.session_overrides), jamais écrits.
+## partie seulement (WorldRules.session_overrides), jamais écrits. `must_exist`, `force` :
+## voir WorldGuard.open.
 func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
-		without_body := false, session_overrides := {}) -> Error:
+		without_body := false, session_overrides := {}, must_exist := false, force := false) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
-	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset)
+	guard = WorldGuard.for_world(self, world_name)
+	start_error = guard.open(world_name, must_exist, force) if guard != null else ""
+	if not start_error.is_empty():
+		return ERR_LOCKED
+	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard)
 	if save == null:
 		start_error = WorldSave.last_open_error
+		if guard != null:
+			guard.close(false)
 		return ERR_CANT_CREATE
 	if save.settle_body_choice(without_body):
 		save.store_to_disk()
@@ -629,6 +651,8 @@ func _physics_process(delta: float) -> void:
 		_carry_waiting()
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
+		if guard != null:
+			guard.tick(delta)
 
 
 # --- Heure du monde -------------------------------------------------------------------
@@ -2176,6 +2200,8 @@ func save_all() -> Error:
 	# Le monde peut déjà avoir été libéré (retour au menu, qui a sauvegardé avant).
 	if save == null or not is_instance_valid(world):
 		return OK
+	if guard != null:
+		guard.before_save()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
@@ -2201,7 +2227,7 @@ func save_all() -> Error:
 			break
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
-	return err
+	return guard.after_save(err) if guard != null else err
 
 
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde
@@ -2212,7 +2238,11 @@ func shutdown() -> void:
 			t.stop()
 	players.clear()
 	save = null
+	if guard != null:
+		guard.close()
 
 
 func _exit_tree() -> void:
 	save_all()
+	if guard != null:
+		guard.close()

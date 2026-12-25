@@ -23,6 +23,10 @@ var without_body := false
 ## sur ceux du monde, jamais écrits dans sa sauvegarde ; vides d'ordinaire
 ## (tests et captures : {WS.RULE_ANIMALS: false}, une partie sans bêtes).
 var session_overrides := {}
+## Pour la prochaine ouverture seulement (opening_done les remet à faux) : le monde doit
+## exister (WorldGuard.open) ; l'ouvrir même si un jeu qui ne répond pas le tenait.
+var must_exist := false
+var force_open := false
 var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
@@ -291,6 +295,12 @@ func _store_token() -> Error:
 
 func is_server() -> bool:
 	return mode == Mode.SOLO or mode == Mode.HOST
+
+
+## Remet à faux ce qui ne vaut que pour une ouverture.
+func opening_done() -> void:
+	must_exist = false
+	force_open = false
 
 
 ## Prépare une partie solo : serveur local invisible, sans socket réseau.
