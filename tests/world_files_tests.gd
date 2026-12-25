@@ -580,6 +580,7 @@ func _test_taken() -> void:
 		var zoe := _enter(s, 1, "Zoé", 12)
 		s._set_block(A, Blocks.PLANKS)
 		s.save_all()
+		_settle(s) # sa première copie se fait dans un fil : ses gestes ne se comptent pas ici
 		s._set_block(A + Vector3i(40, 0, 0), Blocks.PLANKS)
 		zoe.inventory.add(Blocks.PLANKS, 30)
 		var moved := how.begins_with("dossier")

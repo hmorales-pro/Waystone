@@ -624,7 +624,7 @@ func _test_first_copy() -> void:
 	s._set_block(A, Blocks.PLANKS)
 	s.save_all()
 	_settle(s)
-	_put(WorldSave.world_dir("Neuf").path_join(chunk), "coupé net")
+	_lose_power([WorldSave.world_dir("Neuf").path_join(chunk)])
 	SafeFile.probe = func(_what: String, _path: String) -> Error: return ERR_SKIP # tué là
 	Engine.print_error_messages = false
 	_shut(s)
