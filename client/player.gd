@@ -116,6 +116,9 @@ var _input_resend_timer := 0.0
 var _helm_last_yaw := 0.0
 var _helm_turn := 0.0
 var _was_at_helm := false
+## Regard (tangage, cap) laissé à l'image d'avant en se tournant vers la proue ; infini :
+## il ne tourne pas (_look_ahead).
+var _look_turned := Vector2.INF
 ## Dernière émote jouée (ms ; -1 : aucune) : au plus une par
 ## WS.EMOTE_MIN_INTERVAL, comme le vérifie le serveur.
 var _last_emote_ms := -1
@@ -203,6 +206,7 @@ func _process(delta: float) -> void:
 		raft_yaw = driving_raft.global_rotation.y
 		if not _was_at_helm:
 			_helm_last_yaw = raft_yaw
+		_look_ahead(raft_yaw, delta)
 		_helm_turn = lerpf(_helm_turn, clampf(angle_difference(_helm_last_yaw, raft_yaw) / delta
 			/ WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), 1.0 - exp(-WS.AVATAR_VELOCITY_SMOOTHING * delta))
 		_helm_last_yaw = raft_yaw
@@ -235,6 +239,23 @@ func _process(delta: float) -> void:
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
 		})
+
+
+## La barre prise, souvent en regardant la poupe : le regard se tourne vers la proue, une
+## fois. Qui le tourne pendant ce temps le garde.
+func _look_ahead(raft_yaw: float, delta: float) -> void:
+	var look := Vector2(head.rotation.x, rotation.y)
+	if not _was_at_helm:
+		_look_turned = look
+	if not look.is_equal_approx(_look_turned):
+		_look_turned = Vector2.INF
+		return
+	var w := 1.0 - exp(-WS.RAFT_HELM_LOOK_TURN * delta)
+	look = Vector2(lerpf(look.x, WS.RAFT_HELM_PITCH, w), lerp_angle(look.y, raft_yaw, w))
+	head.rotation.x = look.x
+	rotation.y = look.y
+	var there := absf(angle_difference(look.y, raft_yaw)) < 0.01 and absf(look.x - WS.RAFT_HELM_PITCH) < 0.01
+	_look_turned = Vector2.INF if there else look
 
 
 ## Direction vers le soleil (monde) : celle de la lumière du ciel.
@@ -402,18 +423,30 @@ func _lie_down(raft: Raft, cell: Vector3i) -> void:
 	_rest_time = 0.0
 	_curled = false
 	head.position.y = WS.REST_EYE_HEIGHT
-	# Il dort la tête à l'avant ; on le regarde du côté le plus dégagé.
-	var clear := {}
-	for side: int in [-1, 1]:
-		clear[side] = 0
-		while clear[side] < WS.REST_CLEAR_CELLS and not raft.shape.cells.has(_bed + Vector3i.RIGHT * side * (clear[side] + 1)):
-			clear[side] += 1
-	rotation.y = _bed_yaw + (PI / 2.0 if clear[1] >= clear[-1] else -PI / 2.0)
+	# Il dort la tête à l'avant ; on le regarde de là où la caméra a la place.
+	var from := clear_side(raft.shape.cells, _bed)
+	rotation.y = _bed_yaw + atan2(from.x, from.z)
 	head.rotation.x = WS.REST_PITCH
 	avatar.turn_body(_bed_yaw + PI / 2.0)
 	if not _rest_told:
 		_rest_told = true
 		notice_requested.emit(REST_TEXT)
+
+
+## D'où regarder qui est couché en `bed` : le côté le plus dégagé à la hauteur de ses
+## yeux, au-dessus du lit (un établi contre lui n'y gêne pas) ; d'un flanc plutôt que des
+## pieds ou de la tête, à égalité.
+static func clear_side(cells: Dictionary, bed: Vector3i) -> Vector3i:
+	var best := Vector3i.RIGHT
+	var most := -1
+	for side: Vector3i in [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.BACK, Vector3i.FORWARD]:
+		var clear := 0
+		while clear < WS.REST_CLEAR_CELLS and not cells.has(bed + Vector3i.UP + side * (clear + 1)):
+			clear += 1
+		if clear > most:
+			best = side
+			most = clear
+	return best
 
 
 ## Allongé, il suit son radeau, jusqu'au premier pas (ou au premier geste, qui arrête
@@ -735,7 +768,7 @@ func can_take_helm(raft: Raft) -> bool:
 
 
 ## Radeau dont on peut prendre la barre d'ici, ou null : à portée, et l'on est à la place
-## du barreur ou presque, ou on la regarde. Le plus proche.
+## du barreur ou presque, ou on la regarde, sans un mur devant. Le plus proche.
 func nearest_raft() -> Raft:
 	if vehicles_root == null:
 		return null
@@ -749,10 +782,22 @@ func nearest_raft() -> Raft:
 		var seat := raft.seat_global_position()
 		var d := Vector2(global_position.x, global_position.z).distance_to(Vector2(seat.x, seat.z))
 		var gaze := (seat + Vector3.UP * WS.PLAYER_EYE_HEIGHT * 0.5 - camera.global_position).normalized()
-		if d < best_d and (d <= WS.RAFT_HELM_AT_HAND or gaze.dot(-camera.global_transform.basis.z) >= WS.RAFT_HELM_LOOK):
+		if d < best_d and (d <= WS.RAFT_HELM_AT_HAND
+				or gaze.dot(-camera.global_transform.basis.z) >= WS.RAFT_HELM_LOOK and _sees_helm(raft)):
 			best = raft
 			best_d = d
 	return best
+
+
+## Vrai si rien de bâti ne cache la place du barreur : par-dessus un muret, on y prend
+## encore la barre ; à travers une cloison, non.
+func _sees_helm(raft: Raft) -> bool:
+	var from := raft.global_transform.affine_inverse() * camera.global_position - raft.cell_offset()
+	for up: float in [0.5, 1.0]:
+		var way := raft.shape.seat + Vector3.UP * WS.PLAYER_EYE_HEIGHT * up - raft.cell_offset() - from
+		if way.length() < 0.01 or raft.structure.raycast(from, way.normalized(), way.length()).is_empty():
+			return true
+	return false
 
 
 ## Point de la surface de l'eau visé (là où le regard croise le niveau de la mer), ou un

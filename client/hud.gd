@@ -51,6 +51,7 @@ const BUNK_REST := "t'allonger"
 const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
+const HELM_TAKE := "prendre la barre du radeau"
 ## Le totem en main, à bord d'un radeau.
 const TOTEM_ABOARD := "Un totem se pose à terre. À bord, c'est une couchette qui fait ton chez-toi."
 ## Aide devant une bête visée : son nom, ce qu'elle pense de ce joueur, et le geste.
@@ -1305,15 +1306,15 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
-## affichée (totem, pierre, bête, barre du radeau ; celle-ci ne gêne pas quand on
-## vise le radeau : on y apprend aussi à bâtir). La main vide, on dit comment avoir
+## affichée (totem, pierre, bête ; la barre d'un radeau se dit à leur suite : hint). La main vide, on dit comment avoir
 ## un bloc à poser, s'il y en a un. Au bord du pont, tant qu'on n'a rien bâti à bord :
 ## avec quoi l'agrandir.
 func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
+	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) \
+			or not (aboard or _first_hint().is_empty() and totem_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
 		if Blocks.is_deck(hand.held_block()):
@@ -1560,8 +1561,23 @@ func _notification(what: int) -> void:
 
 
 ## Aide affichée selon la situation du joueur : des gestes à la façon d'AimHelp,
-## [] s'il n'y a rien à dire.
+## [] s'il n'y a rien à dire. La barre sous la main se dit après les gestes à apprendre
+## (aim_gestures) ou le totem tenu, jamais à leur place.
 func hint() -> Array[Dictionary]:
+	var out := _first_hint()
+	if player.veiled or not out.is_empty():
+		return out
+	out = totem_hint()
+	if player.nearest_raft() != null:
+		if out.is_empty():
+			out = aim_gestures()
+		out.append(_gesture(["interact"], HELM_TAKE))
+	return out
+
+
+## Aide de ce que l'on fait, ou de ce que l'on vise et qui prend la touche E (même ordre
+## que Player.interact), [] sinon.
+func _first_hint() -> Array[Dictionary]:
 	if player.veiled:
 		return []
 	if player.is_resting():
@@ -1579,11 +1595,7 @@ func hint() -> Array[Dictionary]:
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
-	if player.targets_bunk():
-		return bunk_hint(player.interaction.target_raft)
-	if player.nearest_raft() != null:
-		return [_gesture(["interact"], "prendre la barre du radeau")]
-	return totem_hint()
+	return bunk_hint(player.interaction.target_raft) if player.targets_bunk() else ([] as Array[Dictionary])
 
 
 ## La même, en une phrase (« E : lâcher la barre »).

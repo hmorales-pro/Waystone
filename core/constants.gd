@@ -382,6 +382,10 @@ const RAFT_BOARD_DISTANCE := 3.5
 ## de l'angle au plus grand) : à bord, la touche ne doit pas servir à ça sans le vouloir.
 const RAFT_HELM_AT_HAND := 1.3
 const RAFT_HELM_LOOK := 0.8
+## La barre prise, le regard se tourne vers la proue : tangage (rad), et rapidité (par
+## seconde) ; il y est en une demi-seconde.
+const RAFT_HELM_PITCH := -0.15
+const RAFT_HELM_LOOK_TURN := 7.0
 ## Vue du barreur : ce qui est bâti devant lui, à tant de cases de côté, la bouche ; la
 ## caméra passe alors à tant de blocs au-dessus.
 const RAFT_VIEW_HALF := 2
@@ -2505,6 +2509,9 @@ const REST_SETTLE := 0.3
 const REST_EYE_HEIGHT := 0.35
 const REST_PITCH := -0.15
 const REST_CLEAR_CELLS := 3
+## Recul de la caméra (blocs) sous lequel, dans une alcôve, le dormeur s'efface : sa cape
+## couvrirait l'image.
+const REST_CLOSE := 0.9
 ## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
 ## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
 const EMOTE_MIN_INTERVAL := 1.0

@@ -230,12 +230,12 @@ func _update_avatar() -> void:
 			fade = avatar_fade(body_screen_rect(camera.global_transform,
 				Transform3D(Basis(Vector3.UP, player.rotation.y), player.global_position), view, camera.fov),
 				avatar_screen_rect(pitch, helm, view, camera.fov, helm_rise(player.driving_raft.shape) if helm else 0.0), view)
-			if player.is_resting():
-				fade = 0.0
+			if player.is_resting(): # la boîte d'un corps debout n'y dit rien
+				fade = clampf(inverse_lerp(WS.REST_CLOSE, WS.REST_CLOSE * 0.6, distance), 0.0, 1.0)
 		player.avatar.set_fade(fade)
 	if player.arms != null:
 		player.arms.visible = first and arms_shown and not player.waiting_for_terrain \
-			and player.driving_raft == null
+			and player.driving_raft == null and not player.is_resting()
 
 
 ## Troisième personne : pivot lissé (épaule, ou au-dessus du barreur),
