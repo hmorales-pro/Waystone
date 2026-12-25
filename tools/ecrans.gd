@@ -152,7 +152,7 @@ func _image() -> void:
 
 ## Un compte rendu gardé, qui donne le plus long des conseils.
 func _compte_rendu() -> void:
-	FileAccess.open(ImageReport.path, FileAccess.WRITE).store_string(ImageReport.TO_DO + ImageReport.advice(40.0, false, true))
+	FileAccess.open(ImageReport.path, FileAccess.WRITE).store_string(ImageReport.TO_DO + ImageReport.advice(40.0, false, true, WS.QUALITY_MEDIUM))
 
 
 ## Un essai fini, sur cet écran.

@@ -213,7 +213,7 @@ func _read(game: Node) -> Dictionary:
 	for kind: Variant in (VoxelEngine.get_stats().get("tasks", {}) as Dictionary).values():
 		jobs += int(kind)
 	var p := player.global_position
-	return {"time": (Time.get_ticks_msec() - _began) / 1000.0, "fps": n / _span, "worst": worst(_frames),
+	return {"time": (Time.get_ticks_msec() - _began) / 1000.0, "quality": VisualSettings.quality(), "fps": n / _span, "worst": worst(_frames),
 		"script": _sums["script"] / n, "physics": _sums["physics"] / n, "render": _sums["render"] / n, "gpu": _sums["gpu"] / n,
 		"scale": window.scaling_3d_scale, "pixels": window.size, "gauge": gauge(),
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
@@ -310,7 +310,8 @@ static func compose(p_machine: Dictionary, p_trials: Array, p_rows: Array, lines
 		out.append_array(["", "En jouant (une ligne toutes les %d secondes)" % roundi(WS.IMAGE_REPORT_STEP), COLUMNS, UNITS])
 		out.append_array(lines)
 		out.append_array(["", "script, phys, prépa : le processeur (le jeu, les chocs, l'image à préparer) ; carte : la carte graphique (0 : elle ne le dit pas ; elle ralentit d'elle-même quand elle est à l'aise).",
-			"étalon : un petit calcul toujours pareil ; s'il s'allonge, le processeur ralentit. blocs : ceux que l'on a changés dans ce monde."])
+			"étalon : un petit calcul toujours pareil ; s'il s'allonge, le processeur ralentit. blocs : ceux que l'on a changés dans ce monde.",
+			"mém. : toujours 0 dans la version à télécharger, elle ne la compte pas. vidéo : la mémoire de la carte graphique."])
 	if not changes.is_empty():
 		out.append_array(["", "L'image changée en jouant"])
 		out.append_array(changes)
@@ -349,7 +350,7 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 			out.append("En jouant : %d images par seconde en moyenne, sur %d secondes. C'est trop court pour dire si ça ralentit."
 				% [roundi(fps), roundi(seen.size() * WS.IMAGE_REPORT_STEP)])
 		if fps < WS.IMAGE_CAP_DEFAULT * WS.IMAGE_REPORT_FALL:
-			out.append(TO_DO + advice(fps, false, false))
+			out.append(TO_DO + advice(fps, false, false, seen[-1]["quality"]))
 		else:
 			out.append(TO_DO + PLAY_ON)
 		return out
@@ -383,7 +384,7 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 		out.append("Les images ralentissent, sans que le processeur ni la carte graphique demandent nettement plus : les chiffres disent quand.")
 	else:
 		out.append("Les images ralentissent, et ce n'est pas le processeur : la carte graphique, sans doute, mais elle ne dit pas son temps.")
-	out.append(TO_DO + advice(c["fps_end"], hot, slower or not heavier.is_empty()))
+	out.append(TO_DO + advice(c["fps_end"], hot, slower or not heavier.is_empty(), seen[-1]["quality"]))
 	return out
 
 
@@ -453,15 +454,18 @@ static func _few_frames(good: Array) -> bool:
 	return false
 
 
-## Une chose à essayer, la plus utile d'abord.
-static func advice(fps_end: float, hot: bool, heavier: bool) -> String:
+## Une chose à essayer, la plus utile d'abord ; `quality` : celle où l'on jouait, on ne
+## conseille pas ce qui est déjà fait.
+static func advice(fps_end: float, hot: bool, heavier: bool, quality: String) -> String:
 	if fps_end >= WS.IMAGE_CAP_DEFAULT * WS.IMAGE_REPORT_FALL:
 		return "rien, le jeu est fluide."
 	if hot:
 		return "branche l'ordinateur et laisse-le respirer ; dans « Image », 30 images par seconde le font moins chauffer."
+	var low := quality == WS.QUALITY_LOW
 	if heavier:
-		return "garde ce compte rendu, il dit où chercher. En attendant, quitte le monde et rouvre-le ; si rien ne change, c'est le lieu : prends la qualité « basse » dans « Image »."
-	return "dans « Image », choisis la qualité « basse », puis rouvre ton monde. En « basse » déjà, baisse la définition ou choisis 30 images par seconde."
+		return "garde ce compte rendu, il dit où chercher. En attendant, quitte le monde et rouvre-le ; si rien ne change, c'est le lieu : %s dans « Image »." % [
+			"baisse la définition" if low else "prends la qualité « basse »"]
+	return "dans « Image », " + ("baisse la définition, ou choisis 30 images par seconde." if low else "choisis la qualité « basse », puis rouvre ton monde.")
 
 
 static func verdict(trial: Dictionary) -> String:

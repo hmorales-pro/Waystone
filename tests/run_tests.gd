@@ -27502,7 +27502,7 @@ func _test_image_settings() -> void:
 static func _image_row(minute: float, fps: float, script: float, gpu: float, gauge := 0.5, nodes := 900) -> Dictionary:
 	return {"time": minute * 60.0, "fps": fps, "worst": 24.0, "script": script, "physics": 0.4, "render": 1.0, "gpu": gpu, "scale": 0.77,
 		"pixels": Vector2i(2560, 1600), "gauge": gauge, "nodes": nodes, "memory": 300.0, "video": 500.0, "draws": 700, "shapes": 900.0,
-		"jobs": 0, "edits": 12, "region": "plaine", "hour": "14 h 20", "focused": true}
+		"jobs": 0, "edits": 12, "region": "plaine", "hour": "14 h 20", "focused": true, "quality": WS.QUALITY_MEDIUM}
 
 
 func _test_image_report() -> void:
@@ -27563,7 +27563,13 @@ func _test_image_report() -> void:
 	var short: Array[Dictionary] = []
 	for i in 5:
 		short.append(_image_row(i / 6.0, 20.0, 3.0, 40.0))
-	check(text_of.call(same, short).contains("Quoi faire : dans « Image »"), "courte et lente : quoi faire, tout de suite")
+	check(text_of.call(same, short).contains("Quoi faire : dans « Image », choisis la qualité « basse »"), "courte et lente : quoi faire, tout de suite")
+	for rows: Array in [short, heavy]:
+		var low := rows.duplicate(true)
+		for r: Dictionary in low:
+			r["quality"] = WS.QUALITY_LOW
+		var told_low: String = text_of.call(same, low)
+		check(told_low.contains("baisse la définition") and not told_low.contains("la qualité « basse »"), "déjà en « basse » : on ne conseille pas d'y passer (« %s »)" % told_low)
 	var part := _image_trial("s")
 	part["whole"] = false
 	check("\n".join(ImageReport.trial_lines(part)).contains("n'a pas fini de se bâtir"), "« scène incomplète » s'explique")
