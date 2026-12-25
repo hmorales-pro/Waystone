@@ -13,7 +13,27 @@ func _init(tests: Object) -> void:
 
 
 func run() -> void:
+	t._test("versions à télécharger : un monde apporté d'un autre ordinateur rend son sac à son joueur", _test_carried_world)
 	await t._test_async("versions à télécharger : l'hôte coupé du réseau garde sa partie, qui se rouvre", _test_host_cut_off)
+
+
+## Le Lis-moi dit de copier le dossier du monde, et de garder le même pseudo.
+func _test_carried_world() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only()
+	var here := PlayerToken.proof(PlayerToken.generate(), server.save.uid)
+	var elsewhere := PlayerToken.proof(PlayerToken.generate(), server.save.uid)
+	var zoe := server.new_player(1, elsewhere, "Zoé", {})
+	zoe.inventory.add(Blocks.DIRT, 5)
+	server.save.store_player(zoe.key, zoe.to_dict())
+	var refusal := func(peer: int) -> String: return server.check_join(peer, WS.PROTOCOL_VERSION, here, "Zoé")
+	t.check(refusal.call(WS.SERVER_PEER_ID) == "" and refusal.call(2) != "", "son sac est à celui qui ouvre le monde, pas à un invité")
+	var back := server.new_player(WS.SERVER_PEER_ID, here, "Zoé", {})
+	t.check(back.inventory.get_count(Blocks.DIRT) == 5 and back.to_dict()["proof"] == here, "il le reprend, et il est à cet ordinateur maintenant")
+	server.save.had_guests = true
+	t.check(refusal.call(WS.SERVER_PEER_ID) != "", "d'autres y ont joué : ce n'est peut-être pas lui")
+	t._stop_server_only()
+	t._cleanup_test_world()
 
 
 ## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le

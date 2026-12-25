@@ -39,7 +39,8 @@ dossier ») : ~/Library/Application Support/Godot/app_userdata/Waystone
 Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
 - s'il n'a jamais servi à jouer, copie-y tout ce dossier Waystone. Sur Windows, il
   se range dans %APPDATA%\Godot\app_userdata ;
-- sinon, copie seulement ton monde : c'est un dossier, dans « saves ».
+- sinon, copie seulement ton monde : c'est un dossier, dans « saves ». Garde le même
+  pseudo, ton sac t'y attend ; si des amis y ont joué, il te faut un autre pseudo.
 
 MERCI
 
