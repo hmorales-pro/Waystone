@@ -41,13 +41,12 @@ var veil: ArrivalVeil
 @onready var hotbar: HotbarStrip = $Hotbar
 @onready var pause_panel: ColorRect = $Pause
 
-## Aide devant une bête visée : son nom et la touche.
-## Le totem en main, trop près du départ.
-const BEAST_TEND := "%s — %s : approcher la main"
-const BEAST_GIFT := "%s a quelque chose pour toi — %s : approcher la main"
+## Aide devant une bête visée : son nom, ce qu'elle pense de ce joueur, et le geste.
+const BEAST_GIFT := "%s a quelque chose pour toi"
 const BEAST_WARY := "%s se méfie de toi"
-const BEAST_FEED := "%s — %s : donner à manger (%s)"
-const BEAST_FOLLOWS := "%s te suit — %s : approcher la main"
+const BEAST_FOLLOWS := "%s te suit"
+const BEAST_TEND := "approcher la main"
+const BEAST_FEED := "donner à manger (%s)"
 
 var player: Player
 var world: World
@@ -63,8 +62,9 @@ var _slot_label_time := 0.0
 var _notifications: VBoxContainer
 ## Pseudo du joueur local (affiché dans les infos de debug).
 var nickname := ""
-## Aide contextuelle au-dessus de la barre de blocs (radeau…).
-var _hint: Label
+## Aide contextuelle au-dessus de la barre de blocs (radeau, bête, totem…) : les
+## mêmes touches et la même souris dessinées que l'aide des premiers gestes.
+var _hint: AimHelp
 ## Bases connues (même dictionnaire que la partie) et base de réapparition.
 var bases: Dictionary = {}
 var home_base_getter: Callable
@@ -238,11 +238,9 @@ func _ready() -> void:
 	_notifications.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notifications.add_theme_constant_override("separation", NOTICE_GAP)
 	add_child(_notifications)
-	_hint = UiStyle.label("", UiStyle.SLIP_LABEL)
+	_hint = AimHelp.new()
 	_hint.name = "Hint"
 	place_hint(CameraRig.Mode.FIRST)
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.visible = false
 	add_child(_hint)
 	_slot_label = UiStyle.label("", UiStyle.WORLD_LABEL)
 	_slot_label.name = "SlotLabel"
@@ -951,7 +949,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	player.interaction.block_taken.connect(_on_gesture_done.bind(GestureLessons.TAKE))
 	player.interaction.block_placed.connect(_on_gesture_done.bind(GestureLessons.PLACE))
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
-	player.interaction.refused.connect(aim_help.say)
+	player.interaction.refused.connect(_on_aim_refused)
 	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
@@ -1152,16 +1150,7 @@ func _on_camera_mode_changed(mode: CameraRig.Mode) -> void:
 ## pas couvrir le Passeur, qui est sous le centre de l'image (le barreur
 ## surtout, vu de haut et de loin).
 func place_hint(mode: CameraRig.Mode) -> void:
-	if mode == CameraRig.Mode.FIRST:
-		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-		_hint.offset_top = -WS.HINT_BOTTOM_OFFSET
-		# Sans hauteur à elle : l'étiquette n'a que celle de son texte.
-		_hint.offset_bottom = _hint.offset_top
-	else:
-		_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-		_hint.anchor_top = WS.HINT_THIRD_PERSON_TOP
-		_hint.anchor_bottom = WS.HINT_THIRD_PERSON_TOP
-	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.place(mode == CameraRig.Mode.FIRST)
 
 
 ## Hauteur de l'aide contextuelle (fraction de la hauteur de l'écran, depuis
@@ -1203,8 +1192,8 @@ func _process(delta: float) -> void:
 	hotbar.visible = not waiting and not reading
 	_place_gauges(not waiting and not reading)
 	# Une seule chose à lire à la fois : un panneau, puis la réponse à un clic, puis l'aide.
-	_hint.text = "" if is_panel_open() or not aim_help.message().is_empty() else hint_text()
-	_hint.visible = not _hint.text.is_empty()
+	var hint_now := hint() if not is_panel_open() and aim_help.message().is_empty() else ([] as Array[Dictionary])
+	_hint.update(delta, hint_now, not hint_now.is_empty())
 	_update_aim_help(delta, waiting)
 	if _slot_label.visible:
 		_slot_label_time -= delta
@@ -1248,6 +1237,13 @@ func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
 		lessons.succeeded(gesture)
 
 
+## Un clic qui ne peut rien faire dit pourquoi, sauf si l'aide affichée le dit déjà
+## (le totem en main, trop près du départ) : elle suit chaque pas.
+func _on_aim_refused(text: String) -> void:
+	if text != hint_text():
+		aim_help.say(text)
+
+
 ## Un clic sans bloc à portée : on le dit tant que le geste s'apprend, s'il n'y a
 ## pas d'autre aide (bête, radeau…), jusqu'à ce qu'un bloc soit visé. Ensuite, le
 ## clic dans le vide reste muet.
@@ -1261,7 +1257,7 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 	var shown := not waiting and not is_panel_open() and not emote_wheel.visible and not player.controls_paused()
 	aim_help.place(player.camera_rig.mode == CameraRig.Mode.FIRST)
 	# L'autre aide est à la même place : pas de fondu entre les deux.
-	aim_help.update(delta, aim_gestures() if shown else ([] as Array[Dictionary]), shown and _hint.text.is_empty())
+	aim_help.update(delta, aim_gestures() if shown else ([] as Array[Dictionary]), shown and not _hint.visible)
 
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
@@ -1455,7 +1451,8 @@ func _check_new_items() -> void:
 	remember_current_items()
 
 
-## Message du serveur. S'il commence par l'annonce d'un objet encore à l'écran
+## Message du serveur. Déjà à l'écran (un bouton gardé redemande, et chaque refus
+## revient) : il y reste plus longtemps, une seule fois. S'il commence par l'annonce d'un objet encore à l'écran
 ## (« + 1 Œuf », puis « + 1 Œuf, présent de l'outarde »), il la complète au
 ## lieu de la répéter.
 func notify_message(text: String) -> void:
@@ -1465,6 +1462,10 @@ func notify_message(text: String) -> void:
 			_item_notes.erase(key) # l'objet suivant aura sa propre annonce
 			_set_notice(label, text)
 			print("[HUD] ", text)
+			return
+	for label: Label in _notifications.get_children():
+		if label.text == text and not label.is_queued_for_deletion():
+			_start_fade(label)
 			return
 	notify(text)
 
@@ -1505,17 +1506,16 @@ func _notification(what: int) -> void:
 		KeyLabels.forget()
 
 
-## Aide affichée selon la situation du joueur (libellés des touches gardés
-## en mémoire par KeyLabels : rien n'est recalculé d'une image à l'autre).
-func hint_text() -> String:
-	# Touches selon la disposition du clavier (KeyLabels), jamais en dur.
+## Aide affichée selon la situation du joueur : des gestes à la façon d'AimHelp,
+## [] s'il n'y a rien à dire.
+func hint() -> Array[Dictionary]:
 	if player.driving_raft != null:
-		return KeyLabels.fill("{move_forward} / {move_back} : avancer, reculer — {move_left} / {move_right} : tourner — {interact} : lâcher la barre")
+		return [_gesture(["move_forward", "move_back"], "avancer, reculer"),
+			_gesture(["move_left", "move_right"], "tourner"), _gesture(["interact"], "lâcher la barre")]
 	var totem := player.targeted_base()
 	if not totem.is_empty():
-		if player.is_member_of(totem):
-			return "%s : t'occuper de « %s »" % [KeyLabels.of("interact"), totem["name"]]
-		return "%s : voir la base de %s" % [KeyLabels.of("interact"), totem["owner_name"]]
+		return [_gesture(["interact"], "t'occuper de « %s »" % totem["name"] if player.is_member_of(totem)
+			else "voir la base de %s" % totem["owner_name"])]
 	var stone := stone_hint()
 	if not stone.is_empty():
 		return stone
@@ -1523,66 +1523,78 @@ func hint_text() -> String:
 	if not beast.is_empty():
 		return beast
 	if player.nearest_raft() != null:
-		return KeyLabels.fill("{interact} : prendre la barre du radeau")
+		return [_gesture(["interact"], "prendre la barre du radeau")]
 	return totem_hint()
+
+
+## La même, en une phrase (« E : lâcher la barre »).
+func hint_text() -> String:
+	return AimHelp.written(hint())
+
+
+## Un geste d'une aide ; sans touche, des mots seuls.
+static func _gesture(keys: Array, text: String) -> Dictionary:
+	return {"keys": keys, "text": text}
 
 
 ## Le totem en main : ce qu'il fera là où on le poserait, ou pourquoi une base ne s'y
 ## fonde pas ; rien face au vide, ni chez soi, ni chez un autre.
-func totem_hint() -> String:
+func totem_hint() -> Array[Dictionary]:
 	var hand := player.interaction
 	if hand.get_selected_block() != Blocks.TOTEM or not hand.can_place_at_target():
-		return ""
+		return []
 	var at: Vector3i = hand.target_place
 	if not player.base_at(at.x, at.z).is_empty():
-		return ""
+		return []
 	var refusal := player.totem_refusal(at)
-	if not refusal.is_empty():
-		return refusal
-	return KeyLabels.fill("{place_block} : poser le totem, et fonder ta base ici")
+	return [_gesture(["place_block"], "poser le totem, et fonder ta base ici") if refusal.is_empty() else _gesture([], refusal)]
 
 
 ## Aide devant la pierre de chemin visée (même ordre que Player.interact :
-## après le totem, avant le radeau), "" si aucune.
-func stone_hint() -> String:
+## après le totem, avant le radeau), [] si aucune.
+func stone_hint() -> Array[Dictionary]:
 	var key := player.targeted_stone()
 	if key.is_empty():
-		return ""
-	var interact_key := KeyLabels.of("interact")
+		return []
 	if key == WS.MOTHER_KEY:
-		return "%s : écouter la Pierre-Mère" % interact_key
+		return [_gesture(["interact"], "écouter la Pierre-Mère")]
 	var s: Waystones.Stone = waystones.stones[key]
 	if s.lit:
-		return "%s : relire la pierre" % interact_key
+		return [_gesture(["interact"], "relire la pierre")]
 	var id := Waystones.offering_id(s)
 	if id < 0:
-		return Waystones.OFFERING_UNKNOWN_TEXT
+		return [_gesture([], Waystones.OFFERING_UNKNOWN_TEXT)]
 	var have := inventory.get_count(id) if inventory != null else 0
 	if have >= s.amount:
-		return "%s : offrir %d × %s (tu en as %d)" % [interact_key, s.amount, Blocks.get_display_name(id), have]
-	return "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have)
+		return [_gesture(["interact"], "offrir %d × %s (tu en as %d)" % [s.amount, Blocks.get_display_name(id), have])]
+	return [_gesture([], "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have))]
 
 
 ## Aide devant la bête visée (même ordre que Player.interact : après la
 ## pierre, avant le radeau) : son nom, ce qu'elle pense de ce joueur, et ce que
 ## fera la main approchée (même ordre que AnimalKeeper.tend : un présent, la
-## nourrir, une caresse) ; "" si aucune. Frapper n'y est pas proposé.
-func beast_hint() -> String:
+## nourrir, une caresse) ; [] si aucune. Frapper n'y est pas proposé.
+func beast_hint() -> Array[Dictionary]:
 	var v := player.interaction.beast()
 	if v == null:
-		return ""
+		return []
 	var beast_name: String = v.def["name"]
 	if v.is_wary():
-		return BEAST_WARY % beast_name
-	var interact_key := KeyLabels.of("interact")
+		return [_gesture([], BEAST_WARY % beast_name)]
+	var tend := _gesture(["interact"], BEAST_TEND)
 	if v.has_gift():
-		return BEAST_GIFT % [beast_name, interact_key]
+		return [_gesture([], BEAST_GIFT % beast_name), tend]
 	if v.follows():
-		return BEAST_FOLLOWS % [beast_name, interact_key]
+		return [_gesture([], BEAST_FOLLOWS % beast_name), tend]
 	var treat: Variant = Animals.treat_in(v.def, inventory)
 	if treat != null:
-		return BEAST_FEED % [beast_name, interact_key, Items.entry_name(treat)]
-	return BEAST_TEND % [beast_name, interact_key]
+		tend = _gesture(["interact"], BEAST_FEED % Items.entry_name(treat))
+	return [_gesture([], beast_name), tend]
+
+
+## La partie vient de recevoir ou d'oublier une base.
+func bases_changed() -> void:
+	_bases_stale = true
 
 
 ## Annonce l'entrée et la sortie d'une zone de base ; garde le panneau de base

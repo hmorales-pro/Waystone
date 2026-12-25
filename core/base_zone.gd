@@ -40,6 +40,12 @@ static func too_close_to_spawn(totem: Vector3i, spawn: Vector2i) -> bool:
 	return steps_from_spawn(totem, spawn) > 0
 
 
+## Refus d'un totem posé `steps` blocs trop près du départ : la même phrase sous le
+## viseur (Player.totem_refusal) et chez le serveur (BaseManager).
+static func too_close_text(steps: int) -> String:
+	return "trop près du départ pour un totem : encore %s, et ce sera bon" % ("un pas" if steps == 1 else "%d pas" % steps)
+
+
 ## Blocs dont il faut encore s'éloigner du point d'apparition pour fonder une base ;
 ## 0 : on est assez loin.
 static func steps_from_spawn(totem: Vector3i, spawn: Vector2i) -> int:

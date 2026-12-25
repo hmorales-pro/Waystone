@@ -48,7 +48,6 @@ signal text_card_requested(title: String, text: String)
 const FADED_FRAGMENT_TEXT := "Rallumée autrefois. Les mots gravés se sont effacés."
 ## Touche « eat » sans rien à manger dans le sac.
 const NOTHING_TO_EAT := "Rien à manger dans ton sac."
-const TOTEM_TOO_CLOSE := "Trop près du départ pour un totem : encore %s, et ce sera bon."
 const TOTEM_NEAR_BASE := "Trop près de « %s » pour un autre totem."
 const TOTEM_NEAR_STONE := "Trop près d'une pierre de chemin pour un totem."
 
@@ -429,7 +428,7 @@ func base_at(x: int, z: int) -> Dictionary:
 func totem_refusal(pos: Vector3i) -> String:
 	var steps := BaseZone.steps_from_spawn(pos, world_start)
 	if steps > 0:
-		return TOTEM_TOO_CLOSE % ["un pas" if steps == 1 else "%d pas" % steps]
+		return GameServer.refusal_text(BaseZone.too_close_text(steps))
 	for id: int in bases:
 		if BaseZone.overlaps(bases[id]["totem"], pos):
 			return TOTEM_NEAR_BASE % bases[id]["name"]

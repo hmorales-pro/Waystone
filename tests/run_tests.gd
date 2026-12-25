@@ -20052,7 +20052,7 @@ func _test_solo_waystones() -> void:
 	var above := ground + Vector3i.UP
 	check(server.handle_place(me, above, Blocks.STONE) == WaystoneKeeper.GUARD_REFUSAL, "poser dans la zone protégée : refusé")
 	await _frames(2)
-	check(_count_notifications(GameServer.refusal_text(WaystoneKeeper.GUARD_REFUSAL)) >= 2, "le joueur voit pourquoi (zone protégée)")
+	check(_count_notifications(GameServer.refusal_text(WaystoneKeeper.GUARD_REFUSAL)) == 1, "le joueur voit pourquoi, une fois pour les deux refus (zone protégée)")
 	check(world.get_block(ground) == ground_block and Blocks.is_replaceable(world.get_block(above))
 		and sp.inventory.to_network() == before, "blocs et inventaire inchangés")
 	# Côté client : le clic part au serveur pour l'explication, sans prédiction.
@@ -21060,7 +21060,7 @@ func _test_base_rules() -> void:
 	check(bm.creation_refusal(alice, Vector3i(-5, 70, 5)) == "hors du monde", "pas hors du monde")
 	var guarded := BaseManager.new()
 	guarded.set_spawn(Vector3(t) + Vector3(0.5, 0, 0.5))
-	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du départ : une base se fonde 1 pas plus loin"
+	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du départ pour un totem : encore un pas, et ce sera bon"
 		and guarded.creation_refusal(alice, t + Vector3i(d_spawn + 1, 0, 0)) == "",
 		"pas de base autour du point de départ du monde")
 	check(bm.set_guest(alice, a1.id, "z".repeat(1_000_000), true) == "pseudo invalide", "pseudo démesuré refusé")
@@ -22533,6 +22533,31 @@ func _test_solo_learning() -> void:
 	await _frames(2)
 
 
+## Le totem en main trop près du départ : l'aide affichée dit déjà pourquoi. Un clic
+## gardé n'envoie rien, ne pose rien et ne le redit pas à chaque image.
+func _check_totem_held(player: Player, hud: Hud) -> void:
+	var hand := player.interaction
+	var target: Variant = hand.target
+	var place: Variant = hand.target_place
+	var near := _ground_cell(Vector2i(player.world_start.x + 3, player.world_start.y))
+	hand.target = near + Vector3i.DOWN
+	hand.target_place = near
+	var asked: Array = []
+	var on_place := func(_peer: int, action: String, pos: Vector3i, _refusal: String) -> void: asked.append([action, pos])
+	_game.server.block_action.connect(on_place)
+	hud.aim_help.clear_message()
+	var notes := hud.get_notification_texts()
+	var steps := BaseZone.steps_from_spawn(near, player.world_start)
+	check(steps > 1 and hud.hint_text() == GameServer.refusal_text(BaseZone.too_close_text(steps)), "totem en main près du départ : « %s »" % hud.hint_text())
+	for i in 5:
+		check(not hand.try_place(), "totem trop près du départ : rien ne part")
+	check(asked.is_empty() and hud.get_notification_texts() == notes and hud.aim_help.message().is_empty(),
+		"clic gardé : ni demande au serveur, ni message qui s'empile (%s, %s, « %s »)" % [asked, hud.get_notification_texts(), hud.aim_help.message()])
+	_game.server.block_action.disconnect(on_place)
+	hand.target = target
+	hand.target_place = place
+
+
 ## L'aide sous le viseur, un bloc en main et les deux gestes montrés : sa place
 ## selon la vue ; absente du mode photo, de la roue des émotes, d'un
 ## évanouissement ; aucun geste quand une autre aide est affichée.
@@ -22549,6 +22574,10 @@ func _check_aim_help_places(player: Player, hud: Hud) -> void:
 	hand.select_slot(Hotbar.TOTEM_SLOT)
 	await _frames(3)
 	check(not hud.hint_text().is_empty() and hud._hint.visible and not help.visible, "l'autre aide prend sa place (« %s », %s)" % [hud.hint_text(), help.visible])
+	check(hud._hint.anchor_top == help.anchor_top and hud._hint.offset_top == help.offset_top and AimHelp.written(hud.hint()) == hud.hint_text()
+		and hud.hint_text().begins_with(KeyLabels.of("place_block")) == not hud._hint.find_children("*", "InputGlyph", true, false).is_empty(),
+		"à la même place, et sa touche est dessinée comme celles des autres aides")
+	_check_totem_held(player, hud)
 	help.say("Un mot.")
 	await _frames(1)
 	check(not hud._hint.visible and help.visible, "une réponse passe avant elle : une seule chose à lire")

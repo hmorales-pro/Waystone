@@ -5,7 +5,8 @@ extends PanelContainer
 ## de sa touche (InputGlyph), ou une courte réponse à un clic qui n'a rien fait.
 ## Une seule chose à la fois : une réponse prend la place des gestes, une
 ## nouvelle celle de l'ancienne. Quoi montrer est décidé par le HUD
-## (Hud.aim_gestures) ; affichage seul.
+## (Hud.aim_gestures). L'aide devant ce qu'on vise (Hud.hint : totem, pierre, bête,
+## radeau) a la même forme et la même place, jamais en même temps. Affichage seul.
 
 const GLYPH_HEIGHT := 28.0
 const GESTURE_GAP := 18
@@ -60,8 +61,8 @@ func clear_message() -> void:
 	_message = ""
 
 
-## À chaque image. `gestures` : [{"keys": rangée d'InputGlyph.row, "text"}],
-## vide : aucun. `shown` faux (panneau, chargement) : tout disparaît, réponse
+## À chaque image. `gestures` : [{"keys": rangée d'InputGlyph.row (vide : des mots
+## seuls), "text"}], vide : aucun. `shown` faux (panneau, chargement) : tout disparaît, réponse
 ## comprise.
 func update(delta: float, gestures: Array[Dictionary], shown: bool) -> void:
 	_gestures = gestures
@@ -88,6 +89,17 @@ func texts() -> PackedStringArray:
 	for g in _gestures:
 		out.append(g["text"])
 	return out
+
+
+## `gestures` écrits en une phrase : « Loutre — E : approcher la main ».
+static func written(gestures: Array[Dictionary]) -> String:
+	var parts := PackedStringArray()
+	for g in gestures:
+		var keys := PackedStringArray()
+		for action: String in g["keys"]:
+			keys.append(KeyLabels.of(action))
+		parts.append(g["text"] if keys.is_empty() else "%s : %s" % [" / ".join(keys), g["text"]])
+	return " — ".join(parts)
 
 
 ## Réponse affichée, "" sinon.
