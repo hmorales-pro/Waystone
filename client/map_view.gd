@@ -97,9 +97,10 @@ const LEGEND_RAFTS: Array[Dictionary] = [
 ]
 
 ## Chez soi à bord, et taille du radeau sous la flèche du joueur (raft_radius).
-const HOME_OWN_TEXT := "Ton chez-toi, sur ton radeau"
-const HOME_OTHER_TEXT := "Ton chez-toi, sur le radeau de %s"
-const RAFT_ABOARD_SCALE := 2.0
+const HOME_OWN_TEXT := "Chez toi"
+const HOME_OTHER_TEXT := "Chez toi, radeau de %s"
+const RAFT_ABOARD_SCALE := 1.6
+const RAFT_CLEAR := 0.25
 
 ## Repère du dernier évanouissement (jalon 10) : une empreinte de pas en
 ## pointillé (sole et talon), cerclée de clair pour se détacher du relief.
@@ -271,7 +272,8 @@ static func raft_layer(all: Array, eye: Vector3, own: Callable) -> Array[Diction
 
 
 ## Rayon du symbole d'un radeau en `at` (écran) : celui que cacherait la flèche du
-## joueur, en `arrow`, dépasse tout autour d'elle.
+## joueur, en `arrow`, dépasse tout autour d'elle ; il se dessine alors sans son bois : on
+## voit l'eau où il est.
 static func raft_radius(at: Vector2, arrow: Vector2) -> float:
 	return WS.MAP_RAFT_RADIUS * (RAFT_ABOARD_SCALE if at.distance_to(arrow) < WS.MAP_RAFT_RADIUS else 1.0)
 
@@ -434,7 +436,7 @@ func _draw() -> void:
 	for e in floating:
 		var at := world_to_screen(e["x"], e["z"])
 		var radius := raft_radius(at, arrow)
-		_draw_symbol(e["kind"], at, radius, e["yaw"])
+		_draw_symbol(e["kind"], at, radius, e["yaw"], radius > WS.MAP_RAFT_RADIUS)
 		var text := raft_label(e, home_raft)
 		if text != "":
 			_draw_label_near(font, at, text, stars, r, radius)
@@ -510,7 +512,7 @@ func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Ve
 ## Cadre (écran) du texte du repère posé en `at`, de taille `text_size` : à
 ## droite de l'empreinte (ou d'un symbole de rayon `radius`), sinon à gauche,
 ## dessous ou dessus, le premier qui tient dans la carte `frame` sans toucher un
-## des `obstacles` (x, y, rayon) ; aucun : à droite.
+## des `obstacles` (x, y, rayon) ; aucun : à droite, sans sortir de la carte.
 static func faint_label_rect(at: Vector2, text_size: Vector2, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE) -> Rect2:
 	var gap := radius + FAINT_MARK_TEXT_GAP
 	var places := [Vector2(at.x + gap, at.y - text_size.y * 0.5), Vector2(at.x - gap - text_size.x, at.y - text_size.y * 0.5),
@@ -521,7 +523,7 @@ static func faint_label_rect(at: Vector2, text_size: Vector2, obstacles: Array[V
 				var c := Vector2(o.x, o.y)
 				return c.distance_to(c.clamp(box.position, box.end)) >= o.z):
 			return box
-	return Rect2(places[0], text_size)
+	return Rect2(places[0].clamp(frame.position, (frame.end - text_size).max(frame.position)), text_size)
 
 
 static func _ellipse(c: Vector2, radii: Vector2) -> PackedVector2Array:
@@ -652,11 +654,12 @@ static func beside_mother(at: Vector2, mother: Vector2, angle: float) -> Vector2
 
 
 ## Symbole de la sorte `kind` (waystone_layer, raft_layer) centré en `at`, de rayon
-## `r` ; `yaw` : cap d'un radeau.
-func _draw_symbol(kind: String, at: Vector2, r: float, yaw := 0.0) -> void:
+## `r` ; `yaw` : cap d'un radeau, `clear` : on voit la carte au travers.
+func _draw_symbol(kind: String, at: Vector2, r: float, yaw := 0.0, clear := false) -> void:
 	match kind:
 		LAYER_RAFT, LAYER_RAFT_OTHER:
-			WaystoneMarks.draw_raft(self, at, r, yaw, kind == LAYER_RAFT_OTHER, STONE_INK, RAFT_COLOR, WS.MAP_STONE_LINE, STONE_HALO)
+			WaystoneMarks.draw_raft(self, at, r, yaw, kind == LAYER_RAFT_OTHER, STONE_INK, Color(RAFT_COLOR, RAFT_CLEAR if clear else 1.0),
+				WS.MAP_STONE_LINE, STONE_HALO)
 		LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, r, ZONE_COLOR, WS.MAP_STONE_LINE)
 		LAYER_VEIN_ZONE:

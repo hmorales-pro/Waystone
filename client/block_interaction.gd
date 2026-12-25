@@ -290,10 +290,12 @@ func _can_place_from(id: int) -> bool:
 
 
 ## Vrai si le bloc visé peut se prendre (l'aide sous le viseur le propose) :
-## ni incassable, ni protégé par une pierre de chemin ou par la base d'un autre.
+## ni incassable, ni protégé par une pierre de chemin ou par la base d'un autre (à
+## bord, l'endroit du monde où est le radeau).
 func can_take_target() -> bool:
 	if raft_cell != null:
-		return _raft_take_refusal() == "" and not Blocks.is_unbreakable(target_raft.structure.get_block(raft_cell))
+		return _raft_take_refusal() == "" and not Blocks.is_unbreakable(target_raft.structure.get_block(raft_cell)) \
+			and not is_kept_from_me(Raft.world_cell(target_raft.next_transform, raft_cell))
 	if target == null or _world() == null:
 		return false
 	var pos: Vector3i = target
@@ -302,12 +304,32 @@ func can_take_target() -> bool:
 
 
 ## Vrai si un bloc peut se poser devant le bloc visé : place ni protégée, ni
-## occupée par soi-même.
+## occupée par soi-même ou par un autre.
 func can_place_at_target() -> bool:
 	if raft_place != null:
-		return _raft_place_refusal() == "" and not _is_own_raft_place()
+		return _goes_in_raft_place(held_block()) and not _is_own_raft_place()
 	return target_place != null and not is_kept_from_me(target_place) \
-		and not _is_own_place(target_place) and not _is_in_rock(target_place)
+		and not _is_own_place(target_place) and not _is_someone_there() and not _is_in_rock(target_place)
+
+
+## Vrai si `block` irait dans la case visée à bord : ce que dira le serveur.
+func _goes_in_raft_place(block: int) -> bool:
+	return _raft_place_refusal(block) == "" and not is_kept_from_me(Raft.world_cell(target_raft.next_transform, raft_place)) \
+		and not _is_someone_there()
+
+
+## Vrai si un autre joueur occupe la place visée, à bord ou à terre.
+func _is_someone_there() -> bool:
+	var on_raft := target_raft.global_transform.affine_inverse() if raft_place != null else Transform3D()
+	for id: int in player.others:
+		var other: RemotePlayer = player.others[id]
+		if not is_instance_valid(other):
+			continue
+		var feet := other.global_position
+		if Raft.body_fills(on_raft * feet, raft_place) if raft_place != null \
+				else _world() != null and _world().body_fills(Player.body_box(feet), feet, target_place):
+			return true
+	return false
 
 
 ## Vrai si ce que l'on tient se poserait là : un bloc qui va à bord, ou à terre ; un
@@ -358,28 +380,35 @@ func _raft_take_refusal() -> String:
 		return target_raft.shape.break_refusal(raft_cell, target_raft.driver_peer != 0))
 
 
-## De même pour poser `block` dans la case visée, là où est le radeau.
+## De même pour poser `block` dans la case visée. Ce que dit la forme du radeau se
+## garde ; la place qu'il a là où il est se redemande toujours : il avance.
 func _raft_place_refusal(block := held_block()) -> String:
-	if _world() != null and (_waters == null or _waters.world != _world()):
+	var refusal := _raft_answer(raft_place, block, func() -> String:
+		return target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, block))
+	if refusal != "" or _world() == null:
+		return refusal
+	var at := target_raft.next_transform
+	return raft_waters().room_refusal(target_raft.shape, raft_place, block, at.origin, at.basis.get_euler().y)
+
+
+## L'eau autour du joueur, comme la lit le serveur pour les radeaux.
+func raft_waters() -> RaftWaters:
+	if _waters == null or _waters.world != _world():
 		_waters = RaftWaters.new(_world())
-	return _raft_answer(raft_place, block, func() -> String:
-		var refusal := target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, block)
-		if refusal != "" or _world() == null:
-			return refusal
-		var at := target_raft.next_transform
-		return _waters.room_refusal(target_raft.shape, raft_place, block, at.origin, at.basis.get_euler().y))
+	return _waters
 
 
 ## Réponse de `ask` pour le bloc `block` (AIR : le prendre) dans la case `cell` du radeau
 ## visé, après les droits à bord. Le repère, l'aide et le clic demandent la même plusieurs
 ## fois par image, et chacune relit tout le radeau : elle sert WS.ZONE_ANSWER_TIME
-## secondes, tant que rien n'a bougé. Un nouvel appui en demande une neuve.
+## secondes, tant qu'aucun bloc du radeau n'a changé. Rien de ce qui dépend de l'endroit
+## où il est ne se demande ici. Un nouvel appui en demande une neuve.
 func _raft_answer(cell: Vector3i, block: int, ask: Callable) -> String:
 	var now := Time.get_ticks_msec()
 	if now >= _raft_answers_until:
 		_raft_answers.clear()
 		_raft_answers_until = now + int(WS.ZONE_ANSWER_TIME * 1000.0)
-	var key := [target_raft.raft_id, target_raft.revision, target_raft.driver_peer != 0, cell, block, _waters, _waters.version if _waters != null else 0]
+	var key := [target_raft.raft_id, target_raft.revision, target_raft.driver_peer != 0, cell, block]
 	if not _raft_answers.has(key):
 		_raft_answers[key] = ask.call() if player.is_crew_of(target_raft) else RaftShape.NOT_CREW % [target_raft.owner_name, target_raft.owner_name]
 	return _raft_answers[key]
@@ -387,7 +416,7 @@ func _raft_answer(cell: Vector3i, block: int, ask: Callable) -> String:
 
 ## Vrai si l'on vise le bord du pont, là où des planches le prolongeraient.
 func aims_deck_edge() -> bool:
-	return raft_place != null and raft_cell == null and _raft_place_refusal(Blocks.PLANKS) == ""
+	return raft_place != null and raft_cell == null and _goes_in_raft_place(Blocks.PLANKS)
 
 
 ## Case de la barre d'où prolonger un pont, -1 s'il n'y en a pas.

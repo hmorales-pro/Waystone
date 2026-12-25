@@ -520,12 +520,20 @@ static func dated_log(journal: Journal) -> Array[Dictionary]:
 
 # --- Pistes ---------------------------------------------------------------------------
 
+## Endroits qui font passer une piste devant les autres : à bord d'un radeau, au bord d'une
+## eau où il tiendrait.
+const PLACE_ABOARD := "aboard"
+const PLACE_SHORE := "shore"
+
+
 ## Piste à montrer (une seule) : {key, text, when, done, evening}, ou {} s'il n'y
 ## en a plus (pistes_done, ou toutes faites). Une piste faite est sautée ; la
 ## piste du soir passe devant les autres le soir (phase ≥
 ## WS.PISTE_EVENING_PHASE) et la nuit, jusqu'à l'aube, et attend le soir
-## le reste du temps. `phase` : DayCycle.phase de l'heure du monde.
-static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetContent.pistes()) -> Dictionary:
+## le reste du temps. `phase` : DayCycle.phase de l'heure du monde. `place` (PLACE_…) :
+## là où est le joueur ; une piste de cet endroit (« at ») passe devant les autres, une
+## piste de la terre ferme (« ashore ») attend qu'il ait quitté son radeau.
+static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetContent.pistes(), place := "") -> Dictionary:
 	if journal == null or journal.pistes_done:
 		return {}
 	var evening := is_evening(phase)
@@ -533,11 +541,16 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 		for p: Dictionary in pistes:
 			if p.get("evening", false) and not piste_done(journal, p):
 				return p
+	var first := {}
 	for p: Dictionary in pistes:
-		if p.get("evening", false) or piste_done(journal, p) or not piste_ready(journal, p):
+		if p.get("evening", false) or piste_done(journal, p) or not piste_ready(journal, p) \
+				or place == PLACE_ABOARD and p.get("ashore", false):
 			continue
-		return p
-	return {}
+		if not place.is_empty() and p.get("at", "") == place:
+			return p
+		if first.is_empty():
+			first = p
+	return first
 
 
 ## Vrai le soir et la nuit (voir next_piste).

@@ -50,9 +50,9 @@ const MOTHER_LIT := 26
 const FEATHER_CUSHION := 27
 const FELT := 28
 const SHELL_MOSAIC := 29
-# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1). La
-# couchette est ouverte ; les autres sont réservés (réglage « reserved ») :
-# personne ne peut encore en avoir.
+# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1). La voile
+# et la couchette sont ouvertes ; la pierre de passage est réservée (réglage
+# « reserved ») : personne ne peut encore en avoir.
 const SAIL := 30
 const BUNK := 31
 const PASSAGE_STONE := 32

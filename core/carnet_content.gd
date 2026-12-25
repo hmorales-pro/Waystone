@@ -123,6 +123,10 @@ static func parse(text: String) -> Dictionary:
 					"done": p.get("done") if p.get("done") is Dictionary else {},
 					"evening": p.get("evening") == true,
 				})
+				if p.get("at") is String:
+					pistes[-1]["at"] = p["at"]
+				if p.get("ashore") == true:
+					pistes[-1]["ashore"] = true
 				if p.get("night") is String:
 					pistes[-1]["night"] = p["night"]
 	out["pistes"] = pistes

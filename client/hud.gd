@@ -53,6 +53,7 @@ const BUNK_REST := "t'allonger"
 const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
+const HELM_TAKE := "prendre la barre du radeau"
 ## Le totem en main, à bord d'un radeau.
 const TOTEM_ABOARD := "Un totem se pose à terre. À bord, c'est une couchette qui fait ton chez-toi."
 ## Aide devant une bête visée : son nom, ce qu'elle pense de ce joueur, et le geste.
@@ -117,6 +118,7 @@ var _biome_seen := -1
 var _biome_seen_time := 0.0
 var _biome_announced := -1
 var _biome_check_timer := 0.0
+var _by_water := false # au bord d'une eau à radeau (_is_by_water), relevé avec le biome
 ## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
 ## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
 var _recipes_known := {}
@@ -436,6 +438,10 @@ func _update_notices(waiting: bool) -> void:
 	var in_bag := bag_panel.visible and not waiting
 	var hidden := waiting or is_panel_open() or _faint_screen.visible
 	_notifications.visible = not hidden
+	# Un long conseil va jusque sous eux : ils se mettent plus bas que lui.
+	var line := Rect2(_piste_line.global_position, _piste_line.get_combined_minimum_size())
+	var meets := _piste_line.is_visible_in_tree() and line.end.x > _notifications.get_parent_area_size().x + _notifications.offset_left
+	_notifications.offset_top = line.end.y + NOTICE_GAP if meets else WS.HUD_MARGIN
 	var alive: Array[Node] = _notifications.get_children().filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
 	bag_panel.news = (alive.back() as Label).text if in_bag and not alive.is_empty() else ""
 	for i in alive.size():
@@ -539,7 +545,26 @@ func current_piste() -> Dictionary:
 func _guide_piste() -> Dictionary:
 	if journal == null or journal.pistes_done or sky == null:
 		return {}
-	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules))
+	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules), _piste_place())
+
+
+## Où est le joueur, pour les conseils qui y ont leur place (Journal.PLACE_…), "" ailleurs.
+func _piste_place() -> String:
+	if player == null or not is_instance_valid(player):
+		return ""
+	if player.driving_raft != null or player.raft_under() != null:
+		return Journal.PLACE_ABOARD
+	return Journal.PLACE_SHORE if _by_water else ""
+
+
+## Vrai au bord d'une eau où son radeau viendrait, tant qu'il ne l'a jamais appelé
+## (ensuite, on ne la cherche plus).
+func _is_by_water() -> bool:
+	if journal == null or journal.pistes_done or journal.has(Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT) or not world.is_ready_for_play():
+		return false
+	var p := player.global_position
+	return absf(p.y - WS.SEA_LEVEL) < WS.RAFT_SHORE_REACH \
+		and player.interaction.raft_waters().has_room_near(RaftShape.original(), p, WS.RAFT_SHORE_LEAVE if _by_water else WS.RAFT_SHORE_REACH)
 
 
 ## Piste d'une pierre que ce joueur a trouvée et qui dort encore : {key, stone,
@@ -1286,11 +1311,11 @@ func _process(delta: float) -> void:
 		debug_label.text = _debug_text()
 
 
-## « Jour N · moment » et l'icône ; cachés pendant le chargement et quand
-## l'écran F3 (même coin) est ouvert.
+## « Jour N · moment », l'icône et le conseil au-dessous ; cachés pendant le chargement,
+## quand l'écran F3 (même coin) est ouvert, et sous un papier qui en couperait les mots.
 func _update_day_line(waiting: bool) -> void:
 	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible \
-		and not journal_panel.visible and not keys_panel.visible
+		and not journal_panel.visible and not keys_panel.visible and not map_view.visible and not _bag_covers_top_left()
 	if not top_left.visible:
 		return
 	_keys_line.visible = learning_shown and not lessons.finished()
@@ -1304,6 +1329,11 @@ func _update_day_line(waiting: bool) -> void:
 	_day_line_minute = minute
 	_day_label.text = DayCycle.day_line_text(sky.time)
 	_day_icon.time = sky.time
+
+
+## Vrai si le sac ouvert passe sur les lignes en haut à gauche : une petite fenêtre.
+func _bag_covers_top_left() -> bool:
+	return bag_panel.visible and bag_panel.paper_rect().intersects(Rect2(top_left.global_position, top_left.get_combined_minimum_size()))
 
 
 # --- Apprendre à prendre et à poser --------------------------------------------------
@@ -1353,15 +1383,15 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
-## affichée (totem, pierre, bête, barre du radeau ; celle-ci ne gêne pas quand on
-## vise le radeau : on y apprend aussi à bâtir). La main vide, on dit comment avoir
+## affichée (totem, pierre, bête ; la barre d'un radeau se dit à leur suite : hint). La main vide, on dit comment avoir
 ## un bloc à poser, s'il y en a un. Au bord du pont, tant qu'on n'a rien bâti à bord :
 ## avec quoi l'agrandir.
 func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) or not (aboard or hint_text().is_empty()):
+	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) \
+			or not (aboard or _first_hint().is_empty() and totem_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
 		if Blocks.is_deck(hand.held_block()):
@@ -1608,8 +1638,23 @@ func _notification(what: int) -> void:
 
 
 ## Aide affichée selon la situation du joueur : des gestes à la façon d'AimHelp,
-## [] s'il n'y a rien à dire.
+## [] s'il n'y a rien à dire. La barre sous la main se dit après les gestes à apprendre
+## (aim_gestures) ou le totem tenu, jamais à leur place.
 func hint() -> Array[Dictionary]:
+	var out := _first_hint()
+	if player.veiled or not out.is_empty():
+		return out
+	out = totem_hint()
+	if player.nearest_raft() != null:
+		if out.is_empty():
+			out = aim_gestures()
+		out.append(_gesture(["interact"], HELM_TAKE))
+	return out
+
+
+## Aide de ce que l'on fait, ou de ce que l'on vise et qui prend la touche E (même ordre
+## que Player.interact), [] sinon.
+func _first_hint() -> Array[Dictionary]:
 	if player.veiled:
 		return []
 	if player.is_resting():
@@ -1627,11 +1672,7 @@ func hint() -> Array[Dictionary]:
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
-	if player.targets_bunk():
-		return bunk_hint(player.interaction.target_raft)
-	if player.nearest_raft() != null:
-		return [_gesture(["interact"], "prendre la barre du radeau")]
-	return totem_hint()
+	return bunk_hint(player.interaction.target_raft) if player.targets_bunk() else ([] as Array[Dictionary])
 
 
 ## La même, en une phrase (« E : lâcher la barre »).
@@ -1748,8 +1789,14 @@ func _update_biome(delta: float) -> void:
 	if _biome_check_timer > 0.0:
 		return
 	_biome_check_timer = WS.BIOME_CHECK_INTERVAL
+	_by_water = _is_by_water()
 	var p := player.global_position
-	var biome := world.shape.biome_at(floori(p.x), floori(p.z))
+	var column := world.shape.column(floori(p.x), floori(p.z))
+	var biome := column.y
+	# Un lac, ou l'eau le long d'une côte, n'a pas de nom à dire : l'océan s'annonce au large.
+	if biome == Biomes.OCEAN and Journal.region_of(biome, 0.0, p.y, column.x) != Journal.REGION_OPEN_SEA:
+		_biome_seen = -1
+		return
 	if biome != _biome_seen:
 		_biome_seen = biome
 		_biome_seen_time = 0.0

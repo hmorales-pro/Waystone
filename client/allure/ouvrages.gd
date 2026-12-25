@@ -29,6 +29,7 @@ const SABLIERE := 0.17 # hauteur de la poutre en haut d'un mur
 const SOUBASSEMENT := 0.2
 const DEBORD := 0.42 # débord d'un toit
 const TOIT_VOISIN := 2 # blocs : un mur épais, sous le même toit, en est aussi
+const TROU := 2 # blocs : un vide de cette largeur au plus, entre deux pans, est un trou du toit
 const EPAISSEUR := 0.13 # rive d'un toit
 ## Ce dont un mur s'arrête sous le pan qu'il porte : l'aventure peinte fait onduler le toit
 ## trois fois plus que les murs, et leur haut passerait au travers des bardeaux nus.
@@ -300,6 +301,17 @@ func _dessus(c: Vector3i, d: Vector3i) -> float:
 	return NAN
 
 
+## Vrai si le vide à côté du toit `c`, du côté `d`, n'est qu'un trou : le même toit reprend
+## en face. Le débord ne va pas au-dessus : il le cacherait à qui bâtit, et ferait une
+## fente au plafond.
+func _trou(c: Vector3i, d: Vector3i) -> bool:
+	for k in range(2, TROU + 2):
+		for dy: int in [0, 1, -1]:
+			if _toit(c + d * k + Vector3i.UP * dy):
+				return true
+	return false
+
+
 func _pente(c: Vector3i, n: Vector3i, cote: Vector3i) -> bool:
 	return _toit(c + cote) and _toit(n + cote)
 
@@ -392,10 +404,11 @@ func _pan_de_mur(a: Vector3, b: Vector3, y: float, k: Color, genre: int) -> void
 
 
 ## Poteaux d'angle, poutre en haut du mur, soubassement (à bord, une lisse de bois
-## sur le pont).
+## sur le pont). Un seul rang n'est pas un mur : ses planches restent nues, à bord comme à
+## terre (le pont n'est pas un rang), sinon chacune ressemble à une caisse.
 func _charpente(c: Vector3i, toit: bool) -> void:
 	var y := float(c.y)
-	var mur := _est_plein(c + Vector3i.UP) or _est_plein(c + Vector3i.DOWN)
+	var mur := _est_plein(c + Vector3i.UP) or _est_plein(c + Vector3i.DOWN) and not (_a_bord and c.y == 1)
 	if not mur or toit:
 		return
 	var bois := _couleur(Genre.POUTRE, Blocks.PLANKS)
@@ -459,13 +472,15 @@ func _dessus_toit(c: Vector3i, h: Array[float]) -> void:
 	var gx := ((h[1] + h[2]) - (h[0] + h[3])) * 0.5
 	var gz := ((h[2] + h[3]) - (h[0] + h[1])) * 0.5
 	var bord := {}
+	var avance := {}
 	for d in COTES:
 		bord[d] = is_nan(_dessus(c, d)) and not _couvre(c + d) and not _toit(c + d + Vector3i.UP) # ni sous plus haut que lui
+		avance[d] = DEBORD if bord[d] and not _trou(c, d) else 0.0
 	# Bornes du pan, débords compris, et hauteur en tout point (bilinéaire prolongée).
-	var x0 := x - (DEBORD if bord[Vector3i(-1, 0, 0)] else 0.0)
-	var x1 := x + 1.0 + (DEBORD if bord[Vector3i(1, 0, 0)] else 0.0)
-	var z0 := z - (DEBORD if bord[Vector3i(0, 0, -1)] else 0.0)
-	var z1 := z + 1.0 + (DEBORD if bord[Vector3i(0, 0, 1)] else 0.0)
+	var x0: float = x - avance[Vector3i(-1, 0, 0)]
+	var x1: float = x + 1.0 + avance[Vector3i(1, 0, 0)]
+	var z0: float = z - avance[Vector3i(0, 0, -1)]
+	var z1: float = z + 1.0 + avance[Vector3i(0, 0, 1)]
 	var y_ := func(px: float, pz: float) -> float:
 		var fx := px - x
 		var fz := pz - z

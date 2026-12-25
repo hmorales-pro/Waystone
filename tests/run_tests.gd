@@ -152,8 +152,8 @@ const DATA_DIR := "waystone-tests"
 ## Tests d'un domaine, chacun dans son fichier, après les autres : run() les ajoute à la
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
-	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/world_files_tests.gd",
-	"res://tests/world_shelf_tests.gd", "res://tests/world_menu_tests.gd"]
+	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
+	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_menu_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -15972,8 +15972,12 @@ func _test_carnet_content() -> void:
 		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
 		and pistes[12]["key"] == "waystone:piste.sail" and pistes[13]["key"] == "waystone:piste.journal",
 		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), une seule piste du soir")
-	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}
-		and pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).size() == 1, "la voile : seulement pour qui connaît la toison")
+	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
+	var waiting := pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).map(func(p: Dictionary) -> String: return p["key"])
+	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.sail"],
+		"pistes qui attendent leur moment : le radeau, son pont, sa voile (%s)" % [waiting])
+	check(pistes[7]["when"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.recipe_key("planks")},
+		"agrandir le pont : seulement pour qui a déjà fait des planches")
 	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
 	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
@@ -23208,7 +23212,7 @@ func _count_notifications(part: String) -> int:
 func _check_recipes_first(hud: Hud, bag: BagPanel) -> void:
 	var order := func() -> Array: return bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
 	var asked := CarnetContent.pistes().map(Journal.piste_recipe).filter(func(key: String) -> bool: return not key.is_empty())
-	check(asked == ["planks", "workbench"], "les pistes qui demandent une fabrication (%s)" % [asked])
+	check(asked == ["planks", "workbench", "sail"], "les pistes qui demandent une fabrication (%s)" % [asked])
 	var shown_before := hud.pistes_shown
 	hud.pistes_shown = true
 	hud.open_bag()
@@ -26662,13 +26666,48 @@ func _test_relief_water_sheets() -> void:
 		var voulu := 0
 		for z in 16:
 			for x in 16:
-				var i := (z + ReliefMesh.MARGIN) * relief.w + x + ReliefMesh.MARGIN
-				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(i) else 0
+				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(shape, x, z) else 0
 		var aire := 0.0
 		for i in range(0, relief.wpos.size(), 3):
 			aire += (relief.wpos[i + 1] - relief.wpos[i]).cross(relief.wpos[i + 2] - relief.wpos[i]).length() * 0.5
 		check(voulu > 0 and absf(aire - voulu) < 0.01, "carré %s : toute l'eau, une fois (%.1f pour %d)" % [k, aire, voulu])
 		check(relief.wpos.size() / 3 < voulu, "carré %s : moins de triangles que de blocs d'eau (%d)" % [k, relief.wpos.size() / 3])
+	# Le bord de la nappe est sous le sol montré : la ligne d'eau suit la pente, jamais
+	# l'escalier des cases, même au bout d'une grève presque plate. À sec sans eau tout
+	# près : pas de nappe.
+	var bords := 0
+	var nus := 0
+	var creux := 0.0
+	var seules := 0
+	for graine: int in [123, 1234, 183137]:
+		var pays := WorldShape.new(graine)
+		for q in range(0, WS.WORLD_SIZE / 16, 9):
+			for z in range(0, WS.WORLD_SIZE / 16, 9):
+				var ici := ReliefMesh.new()
+				ici.build(pays, ChunkEdits.new(), Vector2i(q, z))
+				var mouille := {}
+				for i in range(0, ici.wpos.size(), 6): # un rectangle : ses deux premiers triangles
+					var coin := ici.wpos[i]
+					for cz in range(int(coin.z), int(ici.wpos[i + 2].z)):
+						for cx in range(int(coin.x), int(ici.wpos[i + 2].x)):
+							mouille[Vector2i(cx, cz)] = true
+				for c: Vector2i in mouille:
+					var eau := false
+					for r in range(-ReliefMesh.GREVE, ReliefMesh.GREVE + 1):
+						for k in range(-ReliefMesh.GREVE, ReliefMesh.GREVE + 1):
+							eau = eau or pays.surface_height(ici.x0 + c.x + k, ici.z0 + c.y + r) < WS.SEA_LEVEL
+					seules += int(not eau)
+					for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var sec := c + d
+						if mouille.has(sec) or sec.x < 0 or sec.y < 0 or sec.x > 15 or sec.y > 15:
+							continue
+						bords += 1
+						var y := ici.top_corners(ici.x0 + sec.x, ici.hauteur(sec.x, sec.y), ici.z0 + sec.y)
+						var fond: float = WS.SEA_LEVEL - minf(minf(y.x, y.y), minf(y.z, y.w))
+						nus += int(fond > 0.0)
+						creux = maxf(creux, fond)
+	check(bords > 300 and nus <= bords / 100, "rives : le bord de l'eau est sous le sol (%d bords, %d à l'air, de %.2f bloc au plus)" % [bords, nus, creux])
+	check(seules == 0, "aucune flaque loin de l'eau (%d cases)" % seules)
 	# Un bloc posé dans la mer perce la nappe ; retiré, l'eau d'à côté se voit.
 	var trou := Vector3i(large.x * 16 + 7, haut, large.y * 16 + 7)
 	var pose := ChunkEdits.new()

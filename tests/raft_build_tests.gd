@@ -556,12 +556,24 @@ func _test_raft_recall() -> void:
 	t.check(away > 0.5 and away <= WS.RAFT_SUMMON_SEARCH + 0.01 and said.size() == int(away > WS.RAFT_LENGTH) and (said.is_empty() or "un peu plus loin" in said[0][1]),
 		"il se pose à %.1f blocs de là, et on le dit si c'est loin (%s)" % [away, said])
 	t.check(r.shape.cells == v.house(), "entier")
-	for x in range(1060, 1160):
-		for z in range(1060, 1160):
+	for x in range(1040, 1170):
+		for z in range(1040, 1170):
 			sea.rocks[Vector2i(x, z)] = 0 if absi(x - 1104) + absi(z - 1104) > 6 else RaftWaters.OPEN
 	sea._known.clear()
 	var was := r.position
-	t.check(server.handle_summon_raft(5, Vector3(1104, 0, 1104), 0.0).begins_with("pas assez d'eau") and r.position == was, "une mare : il reste où il est")
+	t.check(server.handle_summon_raft(5, Vector3(1104, 0, 1104), 0.0) == VehicleManager.SUMMON_NO_WATER and r.position == was, "une mare : il reste où il est")
+	# La mer à trente pas : on ne lui dit pas qu'il n'y a pas assez d'eau.
+	for x in range(1130, 1170):
+		for z in range(1040, 1170):
+			sea.rocks[Vector2i(x, z)] = RaftWaters.OPEN
+	sea._known.clear()
+	t.check(server.handle_summon_raft(5, Vector3(1104, 0, 1104), 0.0) == VehicleManager.SUMMON_WATER_AWAY and r.position == was, "la mer un peu plus loin : « %s »" % VehicleManager.SUMMON_WATER_AWAY)
+	# Une crique où un radeau neuf tiendrait, pas cette maison.
+	for x in range(1130, 1170):
+		for z in range(1040, 1170):
+			sea.rocks[Vector2i(x, z)] = RaftWaters.OPEN if x < 1138 and absi(z - 1100) < 4 else 0
+	sea._known.clear()
+	t.check(sea.has_room_near(RaftShape.original(), tom.position, WS.RAFT_SHORE_FAR) and server.handle_summon_raft(5, Vector3(1104, 0, 1104), 0.0) == VehicleManager.SUMMON_NO_WATER, "une crique trop étroite pour sa maison : on ne l'y envoie pas")
 	sea.rocks = {}
 	sea._known.clear()
 	# Un ami de l'équipage à bord : on ne le lui retire pas ; un visiteur, si.

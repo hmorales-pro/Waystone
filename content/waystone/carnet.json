@@ -1,5 +1,5 @@
 {
-	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt » ; une matière a le sien quand il faut dire à quoi elle ressemble) ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json, mêmes noms) : l'onglet Bêtes, avec une ligne par fait noté (« text_close » : approchée calmement, dit son caractère ; « text_watched » : regardée longtemps ; « text_petted », « text_gift », « text_fed »), et ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; étape « waystone:all_animals » : toutes les espèces du jeu de base vues ; savoir-faire « waystone:feed_animal » et étape « waystone:animal_follows » : une bête nourrie dans la main, qui suit un moment (« likes » d'animals.json) ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade). Jalon 11 : savoir-faire « waystone:extend_raft » (un premier bloc posé à bord) et étape « waystone:house_afloat » (trente blocs de plus que le pont d'origine) ; savoir-faire « waystone:bunk » et « waystone:sail » ; condition « when » d'une piste (forme de « done ») : elle attend que le carnet la remplisse.",
+	"_comment": "Carnet de route de Waystone (jalon 8) : noms, textes, indices et ligne du journal daté (« log ») de chaque entrée, par catégorie, et pistes des premières minutes. Clés texte « waystone:… » ; touches entre accolades ({action} de l'InputMap), remplacées selon le clavier. Un pack ajoutera son propre fichier sur ce modèle. Jalon 9 : contrées « of » (« de la forêt ») et « where » (« en forêt » ; une matière a le sien quand il faut dire à quoi elle ressemble) ; pierres de chemin (« waystone:stone » décrit toutes les « waystone:stone.<x>_<z> », gabarits {de_contree}, {offrande}, {amount}, {lieu_offrande}, {lit_by}, {lit_day} remplis à l'affichage ; « text_lit » : pierre rallumée), fragments et gravures ; étape « waystone:mother_lit » : épilogue en morceaux (« epilogue », « epilogue_travel » ou « epilogue_walk », « epilogue_with », « epilogue_absent », « epilogue_end »), gabarits {day}, {regions}, {on_foot}, {by_raft}, {participants} remplis à l'affichage. Jalon 10 : étape « waystone:first_faint » (Voyage : évanoui, réveillé chez soi ; jamais « découverte d'abord par ») ; matières et recettes qui ne sont pas des blocs (objets de items.json : baies, œuf cuit…) ; section « betes » (clés d'animals.json, mêmes noms) : l'onglet Bêtes, avec une ligne par fait noté (« text_close » : approchée calmement, dit son caractère ; « text_watched » : regardée longtemps ; « text_petted », « text_gift », « text_fed »), et ce que le jeu dit en recevant un présent (« gift_log », gabarits {n} et {item}), quand la bête n'a rien aujourd'hui (« empty_log ») et quand on l'a chassée (« shoo_log ») ; étape « waystone:all_animals » : toutes les espèces du jeu de base vues ; savoir-faire « waystone:feed_animal » et étape « waystone:animal_follows » : une bête nourrie dans la main, qui suit un moment (« likes » d'animals.json) ; savoir-faire « waystone:eat » et « waystone:rest_by_fire » : Voyage seulement (leur page vide n'est pas montrée en Balade). Jalon 11 : savoir-faire « waystone:extend_raft » (un premier bloc posé à bord) et étape « waystone:house_afloat » (trente blocs de plus que le pont d'origine) ; savoir-faire « waystone:bunk » et « waystone:sail » ; condition « when » d'une piste (forme de « done ») : elle attend que le carnet la remplisse. « at » (« aboard » : à bord d'un radeau ; « shore » : au bord d'une eau où il tiendrait) : là, elle passe devant les autres ; « ashore » : jamais à bord.",
 	"contrees": {
 		"waystone:forest": {
 			"name": "Forêt",
@@ -763,6 +763,7 @@
 		{
 			"key": "waystone:piste.totem",
 			"text": "Trouve un coin qui te plaît et poses-y ton totem (touche {slot_9}, puis {place_block}) : ce sera ta base.",
+			"ashore": true,
 			"done": {
 				"cat": "savoir_faire",
 				"keys": [
@@ -776,6 +777,11 @@
 		{
 			"key": "waystone:piste.raft",
 			"text": "Face à l'eau, appelle ton radeau ({summon_raft}).",
+			"at": "shore",
+			"when": {
+				"cat": "matieres",
+				"any": true
+			},
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:summon_raft"
@@ -785,6 +791,7 @@
 		{
 			"key": "waystone:piste.helm",
 			"text": "Prends la barre ({interact}) et longe la côte un moment.",
+			"at": "aboard",
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:take_helm"
@@ -794,6 +801,11 @@
 		{
 			"key": "waystone:piste.extend_raft",
 			"text": "Agrandis ton radeau : au bord du pont, vise l'eau juste devant et pose des planches ({place_block}).",
+			"at": "aboard",
+			"when": {
+				"cat": "savoir_faire",
+				"key": "waystone:planks"
+			},
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:extend_raft"

@@ -376,12 +376,29 @@ const RAFT_SUMMON_REACH := 10.0
 const RAFT_SUMMON_SEARCH := 12
 const RAFT_SUMMON_HEADINGS := 8
 const RAFT_SUMMON_CLEARANCE := 0.5
+## Chercher de l'eau où il tiendrait (RaftWaters.has_room_near) : tant de directions, un
+## regard tous les tant de blocs. Au bord de l'eau, à RAFT_SHORE_REACH blocs ou moins, le
+## conseil du radeau vient, et reste jusqu'à RAFT_SHORE_LEAVE ; appelé trop loin d'elle, le
+## refus la signale à RAFT_SHORE_FAR blocs ou moins.
+const RAFT_SHORE_LOOKS := 16
+const RAFT_SHORE_STEP := 4.0
+const RAFT_SHORE_REACH := 8.0
+const RAFT_SHORE_LEAVE := 16.0
+const RAFT_SHORE_FAR := 48.0
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
 ## Il ne la prend que s'il est à sa place ou presque (blocs), ou s'il la regarde (cosinus
 ## de l'angle au plus grand) : à bord, la touche ne doit pas servir à ça sans le vouloir.
 const RAFT_HELM_AT_HAND := 1.3
 const RAFT_HELM_LOOK := 0.8
+## À l'eau, il la prend de tout autour, à tant de blocs du pont : elle le hisse à bord.
+const RAFT_SWIM_REACH := 1.5
+## La barre prise, le regard se tourne vers la proue : tangage (rad), et rapidité (par
+## seconde) ; il y est en une demi-seconde. Un cap changé de plus que ça (rad) entre deux
+## images : le joueur a tourné la tête, on la lui laisse.
+const RAFT_HELM_PITCH := -0.15
+const RAFT_HELM_LOOK_TURN := 7.0
+const RAFT_HELM_LOOK_KEPT := 0.0001
 ## Vue du barreur : ce qui est bâti devant lui, à tant de cases de côté, la bouche ; la
 ## caméra passe alors à tant de blocs au-dessus.
 const RAFT_VIEW_HALF := 2
@@ -1742,6 +1759,8 @@ const NOTIFICATION_WIDTH := 390.0
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
 const HINT_BOTTOM_OFFSET := 180.0
+## Sous l'eau, l'image est multipliée par cette teinte (UnderwaterTint).
+const UNDERWATER_TINT := Color(0.42, 0.78, 0.88)
 ## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
 ## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
 const HINT_THIRD_PERSON_TOP := 0.12
@@ -2505,6 +2524,9 @@ const REST_SETTLE := 0.3
 const REST_EYE_HEIGHT := 0.35
 const REST_PITCH := -0.15
 const REST_CLEAR_CELLS := 3
+## Recul de la caméra (blocs) sous lequel, dans une alcôve, le dormeur s'efface : sa cape
+## couvrirait l'image.
+const REST_CLOSE := 0.9
 ## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
 ## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
 const EMOTE_MIN_INTERVAL := 1.0

@@ -1015,23 +1015,15 @@ func _has_raft_by(p: ServerPlayer, test: Callable) -> bool:
 	return false
 
 
-## Vrai si le corps d'un joueur est dans la case `cell` du radeau (pieds à
-## WS.RAFT_DECK_TOLERANCE près : il a pu finir son saut entre-temps).
+## Vrai si le corps d'un joueur est dans la case `cell` du radeau.
 func _player_in_raft_cell(raft: VehicleManager.RaftData, cell: Vector3i) -> bool:
-	var box := AABB(Vector3(cell) + Raft.local_offset(), Vector3.ONE)
-	for id: int in players:
-		var feet := _feet_on_raft(players[id], raft)
-		var low := feet + Vector3(-WS.PLAYER_RADIUS, WS.RAFT_DECK_TOLERANCE, -WS.PLAYER_RADIUS)
-		if AABB(low, Vector3(WS.PLAYER_RADIUS * 2.0, WS.PLAYER_HEIGHT - WS.RAFT_DECK_TOLERANCE, WS.PLAYER_RADIUS * 2.0)).intersects(box):
-			return true
-	return false
+	return players.values().any(func(p: ServerPlayer) -> bool: return Raft.body_fills(_feet_on_raft(p, raft), cell))
 
 
 ## Refus tiré de l'endroit du monde où est cette case : zone d'une pierre de
 ## chemin, base d'un autre. Amarré chez lui, on s'écarte d'abord.
 func _raft_zone_refusal(p: ServerPlayer, raft: VehicleManager.RaftData, cell: Vector3i) -> String:
-	var at := Vector3i((Raft.transform_at(raft.position, raft.yaw)
-		* (Vector3(cell) + Raft.local_offset() + Vector3.ONE * 0.5)).floor())
+	var at := Raft.world_cell(Raft.transform_at(raft.position, raft.yaw), cell)
 	var refusal := waystone_keeper.build_refusal(at)
 	return refusal if refusal != "" else bases.build_refusal(p.key, at)
 

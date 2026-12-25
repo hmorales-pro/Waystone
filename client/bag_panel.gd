@@ -820,6 +820,11 @@ func _update_info() -> void:
 		_info.text = news if told else HOVER_TEXT
 
 
+## Place du papier à l'écran.
+func paper_rect() -> Rect2:
+	return _panel.get_global_rect()
+
+
 ## Textes affichés (pour les tests).
 func get_texts() -> PackedStringArray:
 	var out := PackedStringArray()

@@ -113,6 +113,19 @@ static func local_offset() -> Vector3:
 	return RaftShape.OFFSET
 
 
+## Case du monde où est le milieu de la case `cell` d'un radeau placé en `at`.
+static func world_cell(at: Transform3D, cell: Vector3i) -> Vector3i:
+	return Vector3i((at * (Vector3(cell) + local_offset() + Vector3.ONE * 0.5)).floor())
+
+
+## Vrai si un corps, les pieds en `feet` (repère du radeau), est dans la case `cell` ;
+## à WS.RAFT_DECK_TOLERANCE près sous ses pieds : il a pu finir son saut entre-temps.
+static func body_fills(feet: Vector3, cell: Vector3i) -> bool:
+	var low := feet + Vector3(-WS.PLAYER_RADIUS, WS.RAFT_DECK_TOLERANCE, -WS.PLAYER_RADIUS)
+	return AABB(low, Vector3(WS.PLAYER_RADIUS * 2.0, WS.PLAYER_HEIGHT - WS.RAFT_DECK_TOLERANCE, WS.PLAYER_RADIUS * 2.0)) \
+		.intersects(AABB(Vector3(cell) + local_offset(), Vector3.ONE))
+
+
 ## Hauteur de l'origine d'un radeau qui flotte.
 static func float_height() -> float:
 	return WS.SEA_LEVEL - WS.RAFT_DRAFT
@@ -175,6 +188,15 @@ static func helm_in_reach(at: Transform3D, of_shape: RaftShape, pos: Vector3, di
 	var seat := at * _shape(of_shape).seat
 	return minf(Vector2(pos.x, pos.z).distance_to(Vector2(at.origin.x, at.origin.z)),
 		Vector2(pos.x, pos.z).distance_to(Vector2(seat.x, seat.z))) <= distance
+
+
+## Vrai si un nageur en `pos` est contre le pont d'un radeau placé en `at`, de quelque
+## côté que ce soit.
+static func hull_in_reach(at: Transform3D, of_shape: RaftShape, pos: Vector3) -> bool:
+	var local := at.affine_inverse() * pos
+	var p := Vector2(local.x, local.z)
+	var deck := _shape(of_shape).deck
+	return absf(local.y) <= WS.RAFT_BOARD_DISTANCE and p.distance_to(p.clamp(deck.position, deck.end)) <= WS.RAFT_SWIM_REACH
 
 
 static func _shape(of_shape: RaftShape) -> RaftShape:
