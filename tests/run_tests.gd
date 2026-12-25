@@ -18548,15 +18548,29 @@ func _test_startup_check() -> void:
 		"où lancer la commande, selon le système")
 	# Version à télécharger : ni projet, ni commande, ni module à installer.
 	var alone: String = script.problem(false, false, false, "Windows", true)
-	var torn: String = script.problem(false, true, false, "macOS", true)
+	var torn: String = script.problem(false, false, false, "macOS", true)
 	var broken: String = script.problem(true, true, false, "Windows", true)
+	var texts := [alone, torn, broken]
 	check(script.problem(true, true, true, "Windows", true).is_empty(), "version à télécharger, tout est là : rien à dire")
 	check(alone.contains("Extraire tout") and not torn.contains(".zip") and not broken.contains(".zip") and broken.contains("abîmé"),
 		"version à télécharger : le .zip pas sorti, un fichier perdu, un jeu abîmé")
-	for t in [alone, torn, broken]:
+	# Le fichier est là, et l'ordinateur n'en veut pas : quoi faire, selon le système.
+	for case: Array in [["macOS", "« Ouvrir quand même »"], ["Windows", "« Historique de protection »"], ["Linux", "télécharge-le"]]:
+		var blocked: String = script.problem(false, true, false, case[0], true)
+		check(blocked.begins_with(script.PACKAGE_BLOCKED) and blocked.contains(case[1]), "fichier bloqué par %s : où le permettre" % case[0])
+		texts.append(blocked)
+	check(script.library_beside("res://addons/zylann.voxel/bin") and not script.library_beside("res://core") and not script.library_beside("res://nulle part"),
+		"la bibliothèque du terrain se reconnaît à son nom")
+	# Carte graphique trop ancienne : le jeu s'ouvre en plus simple, et le dit.
+	check(script.PLAIN_RENDERER == WS.RENDERER_COMPATIBILITY and script.plainer(WS.RENDERER_FORWARD_PLUS).is_empty(), "le dessin prévu : rien à dire")
+	for system in ["Windows", "macOS"]:
+		var plain: String = script.plainer(WS.RENDERER_COMPATIBILITY, system)
+		check(plain.contains("jouer quand même") and plain.contains("Windows Update") == (system == "Windows"), "carte trop ancienne, %s : jouer quand même, ou se mettre à jour" % system)
+		check(_forbidden_words(PackedStringArray([plain])).is_empty() and not plain.contains("Vulkan"), "et sans jargon")
+	for t: String in texts:
 		check(not t.contains("tools/") and not t.contains("projet") and not t.contains("terminal") and not t.contains("Voxel") and t.contains("mondes"),
 			"version à télécharger : aucun mot du projet, et les mondes sont saufs")
-	check(_forbidden_words(PackedStringArray([alone, torn, broken])).is_empty(), "version à télécharger : vocabulaire")
+	check(_forbidden_words(PackedStringArray(texts)).is_empty(), "version à télécharger : vocabulaire")
 	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
 	# suite du nom : « variable inconnue », et l'installation s'arrête.
 	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
@@ -18686,6 +18700,16 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
 		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
+	node.free()
+	# Quand on peut jouer quand même : le premier bouton rend la partie.
+	node = script.new()
+	root.add_child(node)
+	node.show_problem(text, script.PLAIN_TITLE, true)
+	was_paused = paused
+	buttons = node.find_children("*", "Button", true, false)
+	(buttons[0] as Button).pressed.emit()
+	check(was_paused and not paused and buttons.size() == 2 and buttons[0].text == script.PLAY and node.get_child(0).is_queued_for_deletion(), "« Jouer quand même » : l'écran s'en va, le jeu continue")
+	paused = false
 	node.free()
 	# Le reste du jeu : sans script (la version à télécharger ferait tourner même ceux qui
 	# ne se compilent pas, et se fermerait d'un coup), caché, et bientôt parti.
