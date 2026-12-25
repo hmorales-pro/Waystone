@@ -23206,7 +23206,7 @@ func _count_notifications(part: String) -> int:
 func _check_recipes_first(hud: Hud, bag: BagPanel) -> void:
 	var order := func() -> Array: return bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
 	var asked := CarnetContent.pistes().map(Journal.piste_recipe).filter(func(key: String) -> bool: return not key.is_empty())
-	check(asked == ["planks", "workbench"], "les pistes qui demandent une fabrication (%s)" % [asked])
+	check(asked == ["planks", "workbench", "sail"], "les pistes qui demandent une fabrication (%s)" % [asked])
 	var shown_before := hud.pistes_shown
 	hud.pistes_shown = true
 	hud.open_bag()

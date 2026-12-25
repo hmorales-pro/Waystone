@@ -376,6 +376,15 @@ const RAFT_SUMMON_REACH := 10.0
 const RAFT_SUMMON_SEARCH := 12
 const RAFT_SUMMON_HEADINGS := 8
 const RAFT_SUMMON_CLEARANCE := 0.5
+## Chercher de l'eau où il tiendrait (RaftWaters.has_room_near) : tant de directions, un
+## regard tous les tant de blocs. Au bord de l'eau, à RAFT_SHORE_REACH blocs ou moins, le
+## conseil du radeau vient, et reste jusqu'à RAFT_SHORE_LEAVE ; appelé trop loin d'elle, le
+## refus la signale à RAFT_SHORE_FAR blocs ou moins.
+const RAFT_SHORE_LOOKS := 16
+const RAFT_SHORE_STEP := 4.0
+const RAFT_SHORE_REACH := 8.0
+const RAFT_SHORE_LEAVE := 16.0
+const RAFT_SHORE_FAR := 48.0
 ## Distance max (joueur → centre du radeau) pour prendre la barre.
 const RAFT_BOARD_DISTANCE := 3.5
 ## Il ne la prend que s'il est à sa place ou presque (blocs), ou s'il la regarde (cosinus

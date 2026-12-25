@@ -56,6 +56,18 @@ func fits(shape: RaftShape, pos: Vector3, yaw: float, whole: bool) -> bool:
 	return true
 
 
+## Vrai si un radeau de forme `shape` tiendrait sur l'eau à `reach` blocs ou moins de
+## `from`, la poupe vers lui.
+func has_room_near(shape: RaftShape, from: Vector3, reach: float) -> bool:
+	for i in WS.RAFT_SHORE_LOOKS:
+		var dir := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / WS.RAFT_SHORE_LOOKS)
+		for step in range(1, int(reach / WS.RAFT_SHORE_STEP) + 1):
+			var at := from + dir * step * WS.RAFT_SHORE_STEP
+			if column(floori(at.x), floori(at.z)) & 1 == 1 and fits(shape, at, atan2(-dir.x, -dir.z), true):
+				return true
+	return false
+
+
 ## Points d'un radeau de forme `shape`, tout ce qu'il couvre, que le monde arrête.
 func blocked_points(shape: RaftShape, pos: Vector3, yaw: float) -> int:
 	var at: PackedVector2Array = RaftShape.plan_at(pos, yaw) * shape.points

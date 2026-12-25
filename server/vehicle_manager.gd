@@ -209,6 +209,7 @@ func _too_close_to_another(pos: Vector3, yaw: float, shape: RaftShape, except_id
 
 
 const SUMMON_NO_WATER := "pas assez d'eau par ici pour le poser, même à côté : va au bord d'une eau plus large"
+const SUMMON_WATER_AWAY := "il y a de l'eau pour lui un peu plus loin : approche-toi du bord"
 const SUMMON_TOO_FAR := "l'eau est trop loin d'ici : approche-toi du bord, à %d blocs au plus"
 
 
@@ -229,7 +230,7 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVe
 	var shape := raft.shape if raft != null else RaftShape.original()
 	var found := _mooring_near(shape, raft, asked, yaw, player.position, bodies)
 	if found.is_empty():
-		return [SUMMON_NO_WATER, null, false]
+		return [SUMMON_WATER_AWAY if waters.has_room_near(shape, player.position, WS.RAFT_SHORE_FAR) else SUMMON_NO_WATER, null, false]
 	if raft == null:
 		raft = RaftData.new()
 		raft.id = _next_id
