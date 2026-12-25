@@ -145,6 +145,7 @@ func after_save(err: Error) -> Error:
 	if hold == null:
 		return err
 	if not _save.dry and err != OK and _is_taken(): # repris pendant qu'elle se faisait
+		_save.dry = true
 		return _server.save_all()
 	if _save.dry:
 		if not _cut_kept:

@@ -19,6 +19,7 @@ func run() -> void:
 	_add("une écriture coupée se reprend de son « .tmp »", _test_mend_tmp)
 	for op: String in _ops():
 		_add("%s : coupé ou refusé à chaque geste, rien n'est perdu" % op, _test_each_step.bind(op))
+	_add("pendant un retour en arrière, aucun autre jeu n'ouvre le monde", _test_held_meanwhile)
 	_add("ce qui attend au chantier se finit au lancement suivant, ou reste", _test_repair)
 	_add("noms permis, noms libres", _test_names)
 	_add("la liste montre tout ce qui n'a pas été jeté", _test_list)
@@ -184,6 +185,7 @@ func _test_hold() -> void:
 		and mine.is_mine(), "un second jeu ne l'a pas, même de force")
 	mine.release()
 	t.check(not mine.is_mine() and WorldHold.look(dir) == WorldHold.Found.FREE, "rendu")
+	t.check(WorldHold._read_note(dir.path_join(".verrou"), 1).get("libre") == true, "et sa fiche le dit : porté sur un autre ordinateur, le monde s'y ouvre")
 	var again := WorldHold.take(dir)
 	_busy.append(again)
 	t.check(again.is_held() and again.number == 2 and WorldHold.numbers_of(dir.path_join(".verrou")) == [2], "repris, la prise d'avant est retirée")
@@ -317,8 +319,8 @@ func _test_backups() -> void:
 	t.check(_keep("X~1", later, WorldBackups.CUT)["made"], "la même, mais abîmée : refaite")
 	# Trente copies : les anciennes s'en vont, jamais retour ni interrompue, ni l'illisible ni celle d'un jeu plus récent.
 	var newer := ZipFast.pack({"copie.json": '{"format": 99, "raison": "ouverture"}'.to_utf8_buffer()}, ["copie.json"] as Array[String])
-	_put(WorldBackups.root().path_join("X~1/000002_x_ouverture_zzzz.zip"), newer)
-	_put(WorldBackups.root().path_join("X~1/000002_x_ouverture_yyyy.zip"), "pas un zip")
+	_put(WorldBackups.root().path_join("X~1/000012_x_ouverture_zzzz.zip"), newer)
+	_put(WorldBackups.root().path_join("X~1/000011_x_ouverture_yyyy.zip"), "pas un zip")
 	for i in 30:
 		files["note.txt"] = PackedByteArray([i])
 		_keep("X~1", files, WorldBackups.PLAYED)
@@ -416,6 +418,10 @@ func _test_mend() -> void:
 	dir = WorldSave.world_dir(HERE)
 	DirAccess.remove_absolute(dir.path_join("world.json"))
 	_put(WorldBackups.root().path_join("A~1/000003_x_partie_bbbb.zip"), "abîmée")
+	var other := _world("retouchée") # l'archive se défait, sa fiche parle d'un autre contenu
+	var card := WorldBackups.describe(_world("hier"), HERE, WorldBackups.PLAYED)
+	_put(WorldBackups.root().path_join("A~1/000005_x_partie_dddd.zip"),
+		ZipFast.pack({"copie.json": JSON.stringify(card).to_utf8_buffer(), "monde/world.json": other["world.json"]}, ["copie.json"] as Array[String]))
 	_backup("A~1", "000004_x_retour_cccc.zip", "avant retour", HERE, WorldBackups.BEFORE_RETURN)
 	files = WorldBackups.read_all(dir)
 	done = WorldMend.mend(dir, files, "A~1")
@@ -539,6 +545,24 @@ func _test_each_step(title: String) -> void:
 				"le fichier écrit nº %d perd sa moitié en silence : %s, %s" % [k, told, s])
 	WorldHold.tick_ms = WS.HOLD_TICK_MS
 	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
+
+
+func _test_held_meanwhile() -> void:
+	WorldHold.tick_ms = 1
+	_set_scene()
+	var home := WorldSave.world_dir(HERE)
+	var free: Array[String] = []
+	var looked := [0]
+	SafeFile.probe = func(what: String, path: String) -> Error:
+		if not WorldShelf._jobs().is_empty() and DirAccess.dir_exists_absolute(home):
+			looked[0] += 1
+			if WorldHold.look(home) != WorldHold.Found.OPEN_HERE:
+				free.append("%s %s" % [what, path.get_file()])
+		return OK
+	var told := WorldShelf.go_back(HERE, YESTERDAY)
+	_calm()
+	t.check(told["ok"] and looked[0] > 20 and free.is_empty(), "%d gestes regardés, libre à : %s" % [looked[0], free])
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
 
 
 ## Une vérification parmi des centaines : comptée seulement si elle échoue.

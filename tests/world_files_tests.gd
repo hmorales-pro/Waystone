@@ -118,9 +118,10 @@ func _fail(step: int, count: int, only := "") -> void:
 ## Du fichier numéro `n` qui s'écrit, le disque ne garde que la moitié, et ne le dit pas.
 func _lose(n: int) -> void:
 	_calm()
+	var left := [n] # une fonction anonyme garde une copie d'un nombre, pas d'un tableau
 	SafeFile.written = func(path: String) -> void:
-		n -= 1
-		if n == 0:
+		left[0] -= 1
+		if left[0] == 0:
 			var bytes := FileAccess.get_file_as_bytes(path)
 			_put(path, bytes.slice(0, bytes.size() / 2))
 
@@ -524,6 +525,9 @@ func _test_opening() -> void:
 	t.check(_peek_open(WORLD, true)[0] == WorldTexts.NO_ROOM % WORLD and _peek_open("Neuf")[0] == WorldTexts.NO_ROOM % "Neuf", "disque plein : dit")
 	_calm()
 	t.check(_gap(before, _tree(dir)).is_empty() and not DirAccess.dir_exists_absolute(WorldSave.world_dir("Neuf")), "rien n'a changé, rien de créé")
+	SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.contains("world.json") else OK
+	t.check(_peek_open("Neuf")[0] == WorldTexts.NO_ROOM % "Neuf" and not DirAccess.dir_exists_absolute(WorldSave.world_dir("Neuf")), "un monde qui n'a pas pu naître ne laisse pas son dossier")
+	_calm()
 	# Abîmé, sans copie : refusé, rien de réécrit, et il n'en naît pas un autre à sa place.
 	_put(WorldSave.world_dir("Triste/world.json"), "abîmé")
 	_put(WorldSave.world_dir("Triste/chunks/0_0_0.bin"), "x")
@@ -564,7 +568,8 @@ func _test_opening() -> void:
 
 func _test_taken() -> void:
 	var dir := WorldSave.world_dir(WORLD)
-	for how: String in ["un autre jeu l'a pris", "une version sans verrou l'a ouvert", "pris au milieu d'une sauvegarde", "dossier déplacé", "copie impossible d'abord"]:
+	for how: String in ["un autre jeu l'a pris", "une version sans verrou l'a ouvert", "pris au geste 2 d'une sauvegarde",
+			"pris au geste 3 d'une sauvegarde", "pris au geste 7 d'une sauvegarde", "dossier déplacé", "copie impossible d'abord"]:
 		SafeFile.erase_tree(dir)
 		var s := _open(WORLD)
 		var heard := _listen(s)
@@ -581,15 +586,15 @@ func _test_taken() -> void:
 		elif not how.begins_with("pris au"):
 			_take_over(dir)
 		var there := _tree(dir)
-		var late := "" # le fichier qui s'écrivait à cet instant se finit : prendre de force l'attend
+		var late := [""] # le fichier qui s'écrivait à cet instant se finit : prendre de force l'attend
 		if how.begins_with("pris au"):
 			_calm()
 			SafeFile.probe = func(_what: String, path: String) -> Error:
 				_steps += 1
-				if _steps == 3:
+				if _steps == how.get_slice(" ", 3).to_int():
 					_take_over(dir)
 					there.merge(_tree(dir), true)
-					late = path.get_file().trim_suffix(SafeFile.TMP)
+					late[0] = path.trim_prefix(dir + "/").trim_suffix(SafeFile.TMP)
 				return OK
 			Engine.print_error_messages = false
 			s.save_all()
@@ -615,7 +620,8 @@ func _test_taken() -> void:
 		_shut(s)
 		var now := _tree(dir)
 		for state: Dictionary in [there, now]:
-			state.erase(late)
+			state.erase(late[0])
+			state.erase(late[0] + SafeFile.TMP)
 		t.check(_gap(there, now).is_empty(), "%s : plus un octet n'y va %s" % [how, _gap(there, now)])
 		var home := WorldBackups.folder_of(dir if not moved else dir + " ailleurs") # celles de ce monde, même neuf
 		var cut := {}
@@ -649,15 +655,19 @@ func _test_play() -> void:
 	_fail(0, 99999)
 	SafeFile.probe = func(_what: String, _path: String) -> Error: return ERR_FILE_CANT_WRITE
 	zoe.inventory.add(Blocks.PLANKS, 30)
-	t.check(s.save_all() != OK and s.save_all() != OK and heard == [["raté", false]], "enregistrement raté : dit une fois (%s)" % [heard])
+	var failed := s.save_all() != OK and s.save_all() != OK
+	var once := heard.duplicate()
 	s.guard._told_at -= int(WS.SAVE_FAILED_REMINDER * 1000.0)
 	s.save_all()
-	t.check(heard.size() == 2, "rappelé plus tard")
 	_calm()
+	Engine.print_error_messages = true
+	t.check(failed and once == [["raté", false]], "enregistrement raté : dit une fois (%s)" % [once])
+	t.check(heard.size() == 2, "rappelé plus tard")
 	t.check(s.save_all() == OK and heard.back() == ["arrangé"] and _planks(SafeFile.read_json(dir.path_join(WorldSave.player_file(zoe.key)))) == 42, "arrangé : dit, et tout y est")
 	# On s'en va alors que le monde ne prend plus rien : la partie est gardée à côté.
 	zoe.inventory.add(Blocks.PLANKS, 8)
 	SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.begins_with(dir) else OK
+	Engine.print_error_messages = false
 	s.save_all()
 	_shut(s)
 	_calm()
