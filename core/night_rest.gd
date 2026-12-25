@@ -12,6 +12,7 @@ extends RefCounted
 const DAY_TEXT := "Tu te reposes. Dès que la nuit tombe, tu peux dormir jusqu'au matin."
 const ALONE_TEXT := "Tu t'endors. La nuit va passer."
 const ALL_TEXT := "Vous dormez tous. La nuit va passer."
+const WAITING_TEXT := "Tu dors. La nuit passera quand %s aussi."
 ## Le lit est à quelqu'un d'autre pour l'instant (son pseudo) ; dit aussi par l'aide.
 const TAKEN_TEXT := "%s y est déjà : il te faut une autre couchette."
 
@@ -88,8 +89,13 @@ static func line(sleeps_too: bool, sleepers: Array, awake: Array) -> String:
 		return "%s. La nuit passera quand tu dormiras aussi." % who if awake.is_empty() \
 			else "%s. La nuit passera quand vous dormirez tous : encore %d." % [who, awake.size() + 1]
 	if not awake.is_empty():
-		return "Tu dors. La nuit passera quand %s aussi." % _they(awake, "dormira", "dormiront")
+		return WAITING_TEXT % _they(awake, "dormira", "dormiront")
 	return ALONE_TEXT if sleepers.is_empty() else ALL_TEXT
+
+
+## Vrai pour ce que `line` dit à qui dort : faux dès qu'il se relève.
+static func is_sleeper_text(text: String) -> bool:
+	return text in [ALONE_TEXT, ALL_TEXT] or text.begins_with(WAITING_TEXT.get_slice("%s", 0))
 
 
 static func _they(names: Array, one: String, several: String) -> String:

@@ -824,8 +824,8 @@
 		},
 		{
 			"key": "waystone:piste.bunk",
-			"text": "Le soir vient. Une couchette (deux feuillages, quatre planches, à l'établi), et tu dormirais jusqu'au matin.",
-			"night": "Il fait nuit. Sur une couchette (deux feuillages, quatre planches, à l'établi), tu dormirais jusqu'au matin.",
+			"text": "Le soir vient. Dormir sur une couchette (deux feuillages, quatre planches, à l'établi) ferait passer la nuit.",
+			"night": "Il fait nuit. Dormir sur une couchette (deux feuillages, quatre planches, à l'établi) la ferait passer.",
 			"when": {
 				"cat": "savoir_faire",
 				"key": "waystone:workbench"

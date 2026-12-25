@@ -557,14 +557,26 @@ func _test_play(relief := true) -> void:
 	server._set_block(flat + Vector3i.BACK, Blocks.BUNK)
 	t.check(player.free_bed([Bed.ASHORE, flat + Vector3i.BACK]) == [Bed.ASHORE, flat + Vector3i.BACK], "un second lit au bout : il y a une place")
 	server._set_block(flat + Vector3i.BACK, Blocks.AIR)
-	game.receive_player_left(77)
-	await t._frames(3)
+	# La nuit, l'aide dit ce que fait un lit : seul, puis avec Léa debout.
 	server.set_world_time(floorf(server.world_time) + 0.95)
 	var tonight := server.world_time
-	sp.last_emote_ms = -1
-	player.interact()
-	await frames.call(WS.REST_SETTLE + 0.5)
-	t.check(player.is_resting() and server.night_keeper.rest.sleeps(sp.key) and NightRest.ALONE_TEXT in hud.get_notification_texts(), "la nuit, il dort")
+	game.receive_player_emote(77, "")
+	await t._frames(3)
+	t.check(hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_SLEEP_TOO)], "la nuit, à deux : « %s »" % hud.hint_text())
+	game.receive_player_left(77)
+	await t._frames(3)
+	t.check(hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_SLEEP)], "la nuit, seul : « %s »" % hud.hint_text())
+	for again: bool in [false, true]:
+		sp.last_emote_ms = -1
+		player.interact()
+		await frames.call(WS.REST_SETTLE + WS.EMOTE_MIN_INTERVAL)
+		t.check(player.is_resting() and server.night_keeper.rest.sleeps(sp.key) and NightRest.ALONE_TEXT in hud.get_notification_texts(), "la nuit, il dort")
+		if not again: # il se ravise
+			player.interact()
+			await t._frames(3)
+			t.check(not player.is_resting() and not NightRest.ALONE_TEXT in hud.get_notification_texts(), "relevé avant le matin : « La nuit va passer » s'en va (%s)" % [hud.get_notification_texts()])
+			t._look_toward(player, Vector3(flat) + Vector3(0.5, 0.7, 0.5)) # couché, il regardait ailleurs
+			await t._frames(3)
 	server.night_keeper.rest.settled = WS.SLEEP_SETTLE
 	await t._frames(3)
 	t.check(game.sky.is_night_passing() and server.world_time > tonight + 0.2, "et c'est le matin")

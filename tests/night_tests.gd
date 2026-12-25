@@ -69,6 +69,9 @@ func _test_rule() -> void:
 
 
 func _test_lines() -> void:
+	for line: Array in [[true, [], [], true], [true, ["Léa"], [], true], [true, [], ["Léa"], true], [true, ["Léa"], ["Max", "Zoé"], true], [false, ["Tom"], [], false], [false, ["Tom"], ["Max"], false]]:
+		var text := NightRest.line(line[0], line[1], line[2])
+		t.check(NightRest.is_sleeper_text(text) == line[3], "dit à qui dort, ou non : « %s »" % text)
 	for c: Array in [[true, [], [], NightRest.ALONE_TEXT], [true, ["Tom"], [], NightRest.ALL_TEXT],
 			[true, [], ["Tom"], "Tu dors. La nuit passera quand Tom dormira aussi."],
 			[true, ["Max"], ["Tom", "Léa"], "Tu dors. La nuit passera quand Tom et Léa dormiront aussi."],

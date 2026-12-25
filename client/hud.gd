@@ -48,6 +48,8 @@ const DECK_NEED := "agrandir le pont : il faut des planches"
 ## Aide devant une couchette visée.
 const BUNK_CHOOSE := "faire de cette couchette ton chez-toi"
 const BUNK_REST := "t'allonger"
+const BUNK_SLEEP := "dormir jusqu'au matin"
+const BUNK_SLEEP_TOO := "dormir : la nuit passe quand vous dormez tous"
 const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
@@ -425,6 +427,11 @@ func _update_notices(waiting: bool) -> void:
 	var line := Rect2(_piste_line.global_position, _piste_line.get_combined_minimum_size())
 	var meets := _piste_line.is_visible_in_tree() and line.end.x > _notifications.get_parent_area_size().x + _notifications.offset_left
 	_notifications.offset_top = line.end.y + NOTICE_GAP if meets else WS.HUD_MARGIN
+	# Relevé avant que la nuit ne passe : « Tu t'endors. La nuit va passer. » ne vaut plus.
+	if not player.is_resting() and not (sky != null and sky.is_night_passing()):
+		for label: Label in _notifications.get_children():
+			if NightRest.is_sleeper_text(label.text):
+				label.queue_free()
 	var alive: Array[Node] = _notifications.get_children().filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
 	bag_panel.news = (alive.back() as Label).text if in_bag and not alive.is_empty() else ""
 	for i in alive.size():
@@ -1674,17 +1681,19 @@ func stone_hint() -> Array[Dictionary]:
 
 
 ## Aide devant le lit visé (après la bête, avant la barre) : à terre, on s'y allonge, sans
-## plus ; à bord, la couchette fait aussi son chez-soi.
+## plus ; à bord, la couchette fait aussi son chez-soi. La nuit, elle dit qu'on y dort.
 func bunk_hint(bed: Array) -> Array[Dictionary]:
 	if player.rests_there(bed) and player.bed_refusal(bed) != "":
 		return [_gesture([], player.bed_refusal(bed))]
+	var night := sky != null and NightRest.is_night(sky.time)
+	var rest := BUNK_REST if not night else BUNK_SLEEP if player.others.is_empty() else BUNK_SLEEP_TOO
 	if bed[0] == Bed.ASHORE:
-		return [_gesture(["interact"], BUNK_REST)]
+		return [_gesture(["interact"], rest)]
 	var raft: Raft = player.rafts[bed[0]]
 	if not player.is_crew_of(raft):
-		return [_gesture(["interact"], BUNK_OTHER % raft.owner_name)]
+		return [_gesture(["interact"], rest if night else BUNK_OTHER % raft.owner_name)]
 	if player.rests_there(bed):
-		return [_gesture(["interact"], BUNK_REST), _gesture(["go_home"], BUNK_HOME)]
+		return [_gesture(["interact"], rest), _gesture(["go_home"], BUNK_HOME)]
 	return [_gesture(["interact"], BUNK_CHOOSE)]
 
 
