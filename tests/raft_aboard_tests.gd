@@ -217,6 +217,17 @@ func _test_aboard_play() -> void:
 	for y in [2, 1]:
 		server._set_raft_block(r, Vector3i(1, y, 2), Blocks.AIR)
 	await t._frames(2)
+	var stood := player.global_position
+	player.flying = true
+	t._teleport(player, raft.global_transform * (seat - Vector3(0, 2.5, 0)))
+	await t._frames(2)
+	t.check(player.nearest_raft() == null, "sous le pont, tout contre elle : sa main ne passe pas au travers")
+	t._teleport(player, raft.global_transform * (seat + Vector3(0, -1.9, 1.0)))
+	await t._frames(2)
+	t.check(player.nearest_raft() == raft, "dans l'eau, derrière la poupe : elle le hisse à bord")
+	t._teleport(player, stood)
+	player.flying = false
+	await t._frames(5)
 
 	# La barre prise en regardant la poupe : le regard vient à la proue, tout seul, une fois.
 	await b._look(player, raft, seat + Vector3(0, 0.8, 0))
