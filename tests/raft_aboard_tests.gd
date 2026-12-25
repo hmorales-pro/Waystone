@@ -305,6 +305,26 @@ func _test_aboard_play() -> void:
 	chosen = player.rotation.y
 	await t._frames(20)
 	t.check(player.driving_raft == raft and is_equal_approx(player.rotation.y, chosen), "s'il tourne la tête pendant ce temps, on la lui laisse")
+	# De même sous tous les caps : le demi-tour passe par l'angle où Godot change de signe.
+	var astray := []
+	for i in 8:
+		var cap := wrapf(0.3 + TAU / 8 * i, -PI, PI)
+		r.yaw = cap
+		r.placement += 1
+		for k in 30:
+			if absf(angle_difference(raft.global_rotation.y, cap)) > 0.001:
+				await t._frames(1)
+		player.rotation.y = cap + 3.0 * (1 if i % 2 == 0 else -1)
+		player._was_at_helm = false # il vient de la prendre
+		for k in 200:
+			if turned.call() > 0.05:
+				await t._frames(1)
+		if turned.call() > 0.05:
+			astray.append([snappedf(cap, 0.01), snappedf(turned.call(), 0.01)])
+	t.check(astray.is_empty(), "sous huit caps, il finit toujours face à la proue (sauf cap, écart : %s)" % [astray])
+	r.yaw = 0.0
+	r.placement += 1
+	await t._frames(10)
 	player.interact()
 	await t._frames(3)
 

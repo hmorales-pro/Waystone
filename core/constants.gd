@@ -394,9 +394,11 @@ const RAFT_HELM_LOOK := 0.8
 ## À l'eau, il la prend de tout autour, à tant de blocs du pont : elle le hisse à bord.
 const RAFT_SWIM_REACH := 1.5
 ## La barre prise, le regard se tourne vers la proue : tangage (rad), et rapidité (par
-## seconde) ; il y est en une demi-seconde.
+## seconde) ; il y est en une demi-seconde. Un cap changé de plus que ça (rad) entre deux
+## images : le joueur a tourné la tête, on la lui laisse.
 const RAFT_HELM_PITCH := -0.15
 const RAFT_HELM_LOOK_TURN := 7.0
+const RAFT_HELM_LOOK_KEPT := 0.0001
 ## Vue du barreur : ce qui est bâti devant lui, à tant de cases de côté, la bouche ; la
 ## caméra passe alors à tant de blocs au-dessus.
 const RAFT_VIEW_HALF := 2

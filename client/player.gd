@@ -247,7 +247,8 @@ func _look_ahead(raft_yaw: float, delta: float) -> void:
 	var look := Vector2(head.rotation.x, rotation.y)
 	if not _was_at_helm:
 		_look_turned = look
-	if not look.is_equal_approx(_look_turned):
+	# Au passage du demi-tour, Godot relit le même cap avec l'autre signe.
+	if not is_equal_approx(look.x, _look_turned.x) or absf(angle_difference(look.y, _look_turned.y)) > WS.RAFT_HELM_LOOK_KEPT:
 		_look_turned = Vector2.INF
 		return
 	var w := 1.0 - exp(-WS.RAFT_HELM_LOOK_TURN * delta)
