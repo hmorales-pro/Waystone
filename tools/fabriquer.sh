@@ -137,6 +137,8 @@ for s in $systems; do
 	# copie sans le signer : le jeu n'a plus de signature valable, macOS le dirait
 	# « endommagé ». Nommer son dossier suffit ; seulement le temps de cet export.
 	if [ "$s" = mac ]; then
+		"$GODOT" --headless --path . -s tools/modele_mac.gd -- "--modele=$templates/$(template_of mac)" >"$log" 2>&1 \
+			|| fail "Le modèle du Mac ne se prépare pas (tout est dans $log)."
 		cp -p "$extension" "$work/voxel.gdextension"
 		sed 's#^\(macos\.release *= *"[^"]*\.framework\)/[^"]*"#\1"#' "$work/voxel.gdextension" >"$extension"
 	fi

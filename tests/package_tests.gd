@@ -15,6 +15,7 @@ func _init(tests: Object) -> void:
 func run() -> void:
 	t._test("versions à télécharger : un monde apporté d'un autre ordinateur rend son sac à son joueur", _test_carried_world)
 	t._test("versions à télécharger : tout signe écrit à l'écran part avec le jeu", _test_signs)
+	t._test("versions à télécharger : un identifiant à soi pour chaque version Mac", _test_mac_model)
 	await t._test_async("versions à télécharger : l'hôte coupé du réseau garde sa partie, qui se rouvre", _test_host_cut_off)
 
 
@@ -60,6 +61,29 @@ func _test_signs() -> void:
 		for code: int in signs:
 			if code > 32 and not f.has_char(code):
 				t.check(false, "« %s » manque aux polices du jeu : %s" % [String.chr(code), signs[code]])
+
+
+func _test_mac_model() -> void:
+	# Un programme Mac, en tout petit : son en-tête, une commande quelconque, son identifiant.
+	var program := PackedByteArray()
+	program.resize(32 + 16 + 24 + 8)
+	program.encode_u32(0, 0xfeedfacf)
+	program.encode_u32(16, 2)
+	program.encode_u32(20, 16 + 24)
+	program.encode_u32(32, 0x19)
+	program.encode_u32(36, 16)
+	program.encode_u32(48, 0x1b)
+	program.encode_u32(52, 24)
+	var model: GDScript = load("res://tools/modele_mac.gd")
+	var one: PackedByteArray = model.with_own_id(program)
+	var other: PackedByteArray = model.with_own_id(program)
+	t.check(one.size() == program.size() and one.slice(56, 72) != program.slice(56, 72) and one.slice(56, 72) != other.slice(56, 72), "un identifiant neuf à chaque fois")
+	t.check(one.slice(0, 56) == program.slice(0, 56) and one.slice(72) == program.slice(72), "et rien d'autre ne change")
+	program.encode_u32(48, 0x1a)
+	t.check(model.with_own_id(program).is_empty() and model.with_own_id("pas un programme".to_utf8_buffer()).is_empty(), "sans identifiant à changer : refusé")
+	var cfg := ConfigFile.new()
+	cfg.load("res://export_presets.cfg")
+	t.check(cfg.get_value("preset.0.options", "custom_template/release", "") == model.MADE, "la version Mac part de ce modèle")
 
 
 ## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le
