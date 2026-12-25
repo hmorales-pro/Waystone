@@ -18623,7 +18623,7 @@ func _test_packages() -> void:
 			check(_matches(file, taken) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
 		for file: String in own:
 			check(FileAccess.file_exists("res://" + file) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
-		for file in ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/waystone.svg", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]:
+		for file in ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/icone.webp", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]:
 			check(_matches(file, left) and not _matches(file, taken), "%s : %s n'y a rien à faire" % [name, file])
 		var options := part + ".options"
 		check(cfg.get_value(options, "debug/export_console_wrapper", 1) == 0, "%s : pas de fenêtre de console" % name)
@@ -18650,8 +18650,21 @@ func _test_packages() -> void:
 	check(project.contains("config/name=\"Waystone\"") and not project.contains("use_custom_user_dir"), "les mondes restent dans app_userdata/Waystone")
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	check(RegEx.create_from_string("^\\d+\\.\\d+\\.\\d+$").search(version) != null, "numéro de version : %s" % version)
-	for icon: String in [ProjectSettings.get_setting("application/config/icon"), ProjectSettings.get_setting("application/config/macos_native_icon")]:
-		check(FileAccess.file_exists(icon) and not icon.is_empty(), "icône : %s" % icon)
+	# L'icône : une image par taille dans celles du Mac et de Windows, à l'œil comme en petit.
+	check(FileAccess.file_exists(ProjectSettings.get_setting("application/config/icon")), "icône : la fenêtre et le gestionnaire de projets")
+	var icns := FileAccess.get_file_as_bytes(ProjectSettings.get_setting("application/config/macos_native_icon"))
+	check(icns.slice(0, 4).get_string_from_ascii() == "icns" and icns.size() == (icns[4] << 24 | icns[5] << 16 | icns[6] << 8 | icns[7]), "icône : celle du Mac est entière")
+	var ico_path: String = ProjectSettings.get_setting("application/config/windows_native_icon")
+	var ico := FileAccess.get_file_as_bytes(ico_path)
+	var sizes := []
+	for i in ico.decode_u16(4):
+		var image := Image.new()
+		var at := ico.decode_u32(6 + 16 * i + 12)
+		check(image.load_png_from_buffer(ico.slice(at, at + ico.decode_u32(6 + 16 * i + 8))) == OK, "icône : l'image %d de Windows se lit" % i)
+		sizes.append(image.get_width())
+	check(sizes == [16, 32, 48, 64, 128, 256], "icône : les tailles de Windows (%s)" % [sizes])
+	check(_matches(ico_path, PackedStringArray((cfg.get_value(sections["Windows"], "include_filter", "") as String).split(",", false))),
+		"icône : celle de Windows part avec le jeu, sa fenêtre la lit")
 	for system: String in ["mac", "windows", "linux"]:
 		var text := FileAccess.get_file_as_string("res://tools/paquet/lis_moi_%s.txt" % system)
 		check(text.contains("{version}") and text.contains("app_userdata") and text.contains("Waystone") and _forbidden_words(PackedStringArray([text])).is_empty(),

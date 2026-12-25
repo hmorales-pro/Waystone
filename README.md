@@ -189,7 +189,7 @@ tools/fabriquer.sh --modeles   # la première fois : télécharge les modèles d
 tools/fabriquer.sh             # ensuite ; ou seulement : tools/fabriquer.sh mac windows
 ```
 
-Les archives sont dans `build/`, avec `VERSION.txt` (version, commit, date). Un Mac, un PC ou Linux les fabrique toutes. Le numéro de version se change à un seul endroit : `config/version` dans `project.godot`. Les réglages d'export sont dans `export_presets.cfg`, les textes joints dans `tools/paquet/`. Un fichier que le jeu lit lui-même et qui n'est pas une ressource Godot doit être nommé par `include_filter` (testé). L'icône se refait avec `tools/icone_jeu.gd`.
+Les archives sont dans `build/`, avec `VERSION.txt` (version, commit, date). Un Mac, un PC ou Linux les fabrique toutes. Le numéro de version se change à un seul endroit : `config/version` dans `project.godot`. Les réglages d'export sont dans `export_presets.cfg`, les textes joints dans `tools/paquet/`. Un fichier que le jeu lit lui-même et qui n'est pas une ressource Godot doit être nommé par `include_filter` (testé). L'icône est une image du jeu : `tools/icone_photo.gd` la prend, `tools/icone_jeu.gd` en tire celles de la fenêtre, de Windows et du Mac.
 
 ## Installation sur Mac
 
