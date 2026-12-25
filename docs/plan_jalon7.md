@@ -148,7 +148,8 @@ règles du jeu, le réseau ou les sauvegardes.
   secondes de vrai ralentissement baissent la définition d'un cran ou plus,
   quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
   ne tient pas. Elle peut dépasser celle de l'essai si la carte graphique dit
-  qu'elle y garde sa marge. Un chargement ne compte pas ; si le processeur freine,
+  qu'elle y garde sa marge ; une carte qui ne dit pas son temps (Metal, parfois)
+  l'essaie aussi, un cran à la fois, après un calme plus long. Un chargement ne compte pas ; si le processeur freine,
   on n'y touche pas.
 - **Tout en bas et toujours en retard** : on ne compare jamais avec le début de la
   descente (le lieu a pu changer), on rend la définition trois secondes et l'on
@@ -164,8 +165,9 @@ règles du jeu, le réseau ou les sauvegardes.
 - **`tools/jouer.sh --mesure`** (`ImageReport`) : l'essai avant et après avoir joué
   dit si l'ordinateur chauffe (la même scène coûte plus) ou si le jeu s'alourdit
   (la partie coûte plus, pas la scène), processeur et carte graphique à part.
-  L'écart entre les deux essais est dit tel quel, « le même temps » à 5 % près
-  seulement. Chaque changement en jouant y est noté avec sa raison, et le compte
+  L'écart entre les deux essais, sur le temps d'une image entière, est dit tel
+  quel, en millisecondes, « le même temps » à 5 % ou à une milliseconde près
+  seulement : trois dixièmes de milliseconde de plus n'accusent pas l'ordinateur. Chaque changement en jouant y est noté avec sa raison, et le compte
   rendu finit par quoi faire.
 
 **Avec `--qualite=`**, l'essai ne se fait pas : la qualité est donnée. L'écran

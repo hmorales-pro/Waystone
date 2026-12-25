@@ -195,6 +195,7 @@ func _run(window: Window) -> Dictionary:
 	Engine.max_fps = 0
 	var screen := ImageSettings.screen_pixels(window)
 	var refresh := ImageSettings.screen_refresh(window)
+	var screen_ms := 1000.0 / refresh if refresh > 0.0 else 0.0
 	var full := screen_factor(window.size, screen)
 	_set_scale(window, full * WS.IMAGE_TRIAL_SCALES[-1])
 	_scene = ImageScene.new()
@@ -226,7 +227,7 @@ func _run(window: Window) -> Dictionary:
 			measured.append(s)
 		if _stopped() or samples.is_empty() or (kind == ImageChoice.LIGHT and samples.size() < WS.IMAGE_TRIAL_SCALES.size()):
 			break
-		var model := ImageChoice.model(samples, window.size, 1000.0 / refresh if refresh > 0.0 else 0.0)
+		var model := ImageChoice.model(samples, window.size, screen_ms)
 		if not whole:
 			for key in ["fixed", "per_mpx", "cpu"]:
 				model[key] *= WS.IMAGE_UNFINISHED_FACTOR
@@ -246,7 +247,7 @@ func _run(window: Window) -> Dictionary:
 	if _left or not models.has(ImageChoice.FULL):
 		return {}
 	return {"signature": signature, "skipped": false, "models": models, "choice": ImageChoice.choose(models, screen),
-		"measured": measured, "whole": whole, "seconds": _seconds(), "window": window.size, "screen": screen}
+		"measured": measured, "whole": whole, "seconds": _seconds(), "window": window.size, "screen": screen, "screen_ms": screen_ms}
 
 
 ## Définition (scaling_3d_scale) qui dessine, dans cette fenêtre, autant de points

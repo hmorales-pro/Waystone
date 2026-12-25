@@ -39,7 +39,7 @@ static func start(step: int) -> Dictionary:
 
 ## Entre quelles définitions se tenir (rangs) : `from`, celle de départ (l'essai) ;
 ## `bottom`, la plus basse ; `top`, la plus haute, permise au-dessus du départ si
-## la carte graphique y garde sa marge. `cost` : coût relatif d'une image à chaque
+## la carte graphique y garde sa marge (muette : après un long calme, cran par cran). `cost` : coût relatif d'une image à chaque
 ## rang (ImageChoice.costs) ; vide : tout compté par point.
 static func bounds(from: int, bottom: int, top := 0, cost := PackedFloat32Array()) -> Dictionary:
 	var costs := cost
@@ -200,11 +200,12 @@ static func _prove(s: Dictionary, w: Dictionary, room: float, b: Dictionary) -> 
 static func _raise(s: Dictionary, room: float, b: Dictionary) -> Dictionary:
 	var to: int = s["step"] - 1
 	var gpu := predicted(s["peak"], s["step"], to, b)
+	var patient: bool = s["long"] >= s["wait"] * WS.PACER_DOUBT
 	var fits: bool
-	if to < b["start"]: # mieux que l'essai (pris un mauvais jour ?) : seulement si la carte le dit, et avec sa marge
-		fits = gpu > 0.0 and gpu <= room * WS.IMAGE_BUDGET_SHARE
+	if to < b["start"]: # mieux que l'essai (pris un mauvais jour ?) : si la carte le dit, avec sa marge ; muette, après un long calme
+		fits = gpu <= room * WS.IMAGE_BUDGET_SHARE if gpu > 0.0 else patient
 	else:
-		fits = gpu <= room * WS.PACER_GPU_RAISE or s["long"] >= s["wait"] * WS.PACER_DOUBT
+		fits = gpu <= room * WS.PACER_GPU_RAISE or patient
 	s["calm"] = 0.0
 	s["peak"] = 0.0
 	if not fits:

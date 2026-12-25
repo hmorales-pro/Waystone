@@ -26804,10 +26804,19 @@ func _test_image_pacer() -> void:
 	_pace(stable, 600, true, 5, 0.0, 0, [], 0.0, end)
 	check(end["heavy"] == 0.0, "à l'heure : jamais")
 	# Un essai pris pendant que l'ordinateur était occupé : le jeu remonte au-dessus de
-	# lui si la carte dit qu'elle a de la marge ; muette ou juste, non.
+	# lui si la carte dit qu'elle a de la marge ; juste, non.
 	var easy := func(_t: int, s: float) -> float: return 3.0 + 8.0 * s * s
 	check(_pace(easy, 3600, true, 5, 0.0, 5)[-1] <= 2, "essai pris au mauvais moment, carte connue : la définition remonte")
-	check(_pace(easy, 3600, false, 5, 0.0, 3).min() == 3, "carte muette : jamais mieux que l'essai")
+	# Muette (attendu sous Metal), elle ne peut pas le dire : un long calme le permet, cran
+	# par cran, sinon un essai pris un mauvais jour la garderait en bas pour toujours.
+	var patient := _pace(easy, 3600, false, 5, 0.0, 5)
+	var first_climb := range(patient.size()).filter(func(t: int) -> bool: return patient[t] < 5)
+	check(patient[-1] == 0 and first_climb[0] >= WS.PACER_CALM_TIME * WS.PACER_DOUBT - 2,
+		"essai pris au mauvais moment, carte muette : la définition remonte, sans se presser (rang %d à la fin, premier cran à %d s)" % [patient[-1], first_climb[0]])
+	var tight := func(_t: int, s: float) -> float: return 4.0 + 16.0 * s * s
+	var climbed := _pace(tight, 7200, false, 5, 0.0, 3)
+	var late_at_top := climbed.count(0)
+	check(climbed[-1] == 1 and climbed.min() == 0 and late_at_top <= 60, "elle s'arrête là où ça ralentirait (%d s en retard sur deux heures)" % late_at_top)
 	check(_pace(func(_t: int, s: float) -> float: return 4.0 + 12.0 * s * s, 3600, true, 5, 0.0, 3).min() == 3, "sans la marge de l'essai : on y reste")
 	# Le processeur freine : moins de points n'y change rien.
 	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
@@ -26854,7 +26863,17 @@ static func _image_trial(signature: String, quality := WS.QUALITY_MEDIUM, step :
 	var m := _computer(3.5 * factor, 2.0 * factor, 3.0 * factor)
 	return {"signature": signature, "skipped": false, "models": {ImageChoice.FULL: m}, "whole": true, "seconds": 9.0,
 		"choice": {"quality": quality, "light": false, "step": step, "held": true}, "window": Vector2i(1280, 720), "screen": Vector2i(2560, 1600),
-		"measured": [{"kind": ImageChoice.FULL, "scale": 2.0, "gpu": 10.8 * factor, "cpu": 3.0, "frame": 11.0, "frames": 90}]}
+		"measured": [{"kind": ImageChoice.FULL, "scale": 2.0, "gpu": 10.8 * factor, "cpu": 3.0 * factor, "frame": 11.0 * factor, "frames": 90}]}
+
+
+## Un essai dont l'image prend `frame` ms, la carte graphique `gpu` (0 : elle ne le
+## dit pas), le processeur `cpu` ; `screen_ms` : la cadence de l'écran.
+static func _timed_trial(frame: float, gpu: float, cpu: float, screen_ms := 0.0) -> Dictionary:
+	var out := _image_trial("s")
+	out["models"][ImageChoice.FULL]["gpu"] = gpu > 0.0
+	out["screen_ms"] = screen_ms
+	(out["measured"][0] as Dictionary).merge({"frame": frame, "gpu": gpu, "cpu": cpu}, true)
+	return out
 
 
 func _test_image_settings() -> void:
@@ -27009,13 +27028,30 @@ func _test_image_report() -> void:
 	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.14)], hot)
 	check(text.contains("14 % de temps en plus") and text.contains("ralentit un peu") and not text.contains("même temps") and not text.contains("ne ralentit pas"),
 		"14 % de plus : dit tel quel, sans conclure trop vite")
-	check(ImageReport.same_scene_text(-0.2, false).contains("20 % de temps en moins") and ImageReport.same_scene_text(0.17, true).contains("hasard"),
-		"moins long, ou mesuré sur trop peu d'images : dit aussi")
+	# C'est l'image entière qui compte : un demi-dixième de seconde de processeur en plus
+	# n'accuse pas un ordinateur dont l'image va plus vite.
+	var scene_text := func(before: Array, after: Array, few := false) -> String:
+		return ImageReport.same_scene_text(ImageReport.same_scene(_timed_trial.callv(before), _timed_trial.callv(after)), few)
+	check(scene_text.call([14.0, 12.0, 5.0], [11.2, 9.0, 5.0]).contains("20 % de temps en moins")
+		and scene_text.call([14.0, 12.0, 5.0], [16.4, 14.0, 5.0], true).contains("hasard"), "moins long, ou mesuré sur trop peu d'images : dit aussi")
+	for pair: Array in [[[406.1, 400.0, 2.6], [396.9, 390.0, 3.2]], [[12.4, 12.0, 2.6], [11.4, 11.0, 3.2]], [[16.67, 12.0, 2.6, 16.67], [16.67, 11.0, 3.2, 16.67]]]:
+		var told_scene: String = scene_text.callv(pair)
+		check(not told_scene.contains("chauffe") and not told_scene.contains("en plus"), "l'image ne ralentit pas, le processeur prend 0,6 ms de plus : rien n'est accusé (« %s »)" % told_scene)
+	var strained: String = scene_text.call([12.0, 11.5, 3.0], [18.0, 17.0, 3.4])
+	check(strained.contains("50 % de temps en plus (12.0 → 18.0 ms), surtout pour la carte graphique : ton ordinateur chauffe"), "et ce qui ralentit est nommé (« %s »)" % strained)
+	check(scene_text.call([16.67, 9.0, 4.0, 16.67], [16.67, 9.5, 8.0, 16.67]).contains("surtout pour le processeur"), "images retenues par l'écran : ce que chacun annonce")
+	check(scene_text.call([16.67, 0.0, 4.0, 16.67], [16.67, 0.0, 4.2, 16.67]).contains("tient la cadence de l'écran"), "retenues, et carte muette : on dit ce que l'on sait, pas plus")
+	var resized := _timed_trial(11.0 * 1.6, 10.8 * 1.6, 3.0)
+	var m: Dictionary = first["models"][ImageChoice.FULL]
+	resized["window"] = Vector2i(1920, 1080)
+	var points := ImageChoice.time_at(m, resized["window"], 2.0) / ImageChoice.time_at(m, first["window"], 2.0)
+	resized["measured"][0].merge({"gpu": 10.8 * points, "frame": 11.0 * points}, true)
+	check(absf(ImageReport.same_scene(first, resized)["more"]) < 0.001, "fenêtre agrandie entre les deux : à points égaux")
 	var few := _image_trial("s")
 	few["measured"][0]["frames"] = 5
 	check(ImageReport._few_frames([first, few]) and not ImageReport._few_frames([first]), "cinq images : peu")
 	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.4)], hot)
-	check(text.contains("40 % de temps en plus : ton ordinateur chauffe") and text.contains("ne s'est pas alourdi"),
+	check(text.contains("40 % de temps en plus (") and text.contains(" : ton ordinateur chauffe et ralentit") and text.contains("ne s'est pas alourdi"),
 		"même scène plus chère à la fin : l'ordinateur chauffe, pas le jeu")
 	check(text.contains("Quoi faire : branche"), "et quoi faire")
 	var said := ImageReport.compose({}, same, heavy, PackedStringArray(["une ligne"]))
@@ -27039,6 +27075,16 @@ func _test_image_report() -> void:
 	text = text_of.call(same, drawn)
 	check(text.contains("la carte graphique (") and not text.contains("le processeur ("), "la carte graphique, si c'est elle")
 	check(text_of.call(same, eased).contains("ne s'est pas alourdi"), "une carte graphique à l'aise, qui prend son temps : rien à dire")
+	# Une carte qui ne dit pas son temps (attendu sous Metal) : les images, elles, le disent.
+	var silent: Array[Dictionary] = []
+	var steady: Array[Dictionary] = []
+	for i in 20:
+		silent.append(_image_row(i / 6.0, 60.0 - i, 3.0, 0.0))
+		steady.append(_image_row(i / 6.0, 60.0, 3.0 + i * 0.05, 0.0))
+	text = text_of.call([_timed_trial(16.67, 0.0, 3.0, 16.67), _timed_trial(16.67, 0.0, 3.1, 16.67)], silent)
+	check(not text.contains("ne s'est pas alourdi") and text.contains("Les images ralentissent") and text.contains("elle ne dit pas son temps")
+		and text.contains("Quoi faire : garde ce compte rendu"), "carte muette, de 60 à 43 images par seconde : jamais « ne s'est pas alourdi » (« %s »)" % text)
+	check(text_of.call(same, steady).contains("ne s'est pas alourdi"), "carte muette, images à l'heure, 0,7 ms de processeur en plus : rien à dire")
 	var told := ImageReport.compose({}, [first], [], PackedStringArray(), PackedStringArray([ImageReport.note_text(65.0, ImageReport.change_text(0, 2, ImagePacer.WHY_SLOW))]))
 	check(told.contains("1:05  pleine → 77 % (ralentit)") and not text.contains("L'image changée"), "chaque changement de définition est noté, avec sa raison")
 	text = text_of.call([first], hot)
@@ -27058,7 +27104,15 @@ func _test_image_report() -> void:
 	var about := str(ImageReport.machine(root))
 	var home := OS.get_environment("HOME")
 	check(not about.contains("user://") and (home.is_empty() or not about.contains(home)), "l'ordinateur, jamais qui s'en sert %s" % about)
-	check(ImageReport.shown_path("/Users/lea/Library/mesure.txt", "/Users/lea") == "~/Library/mesure.txt", "dans le terminal, le chemin sans le nom du compte")
+	# Le chemin, sans le nom du compte : macOS, Linux, et Windows, dont le terminal (Git
+	# Bash) écrit autrement le même dossier.
+	for case: Array in [["/Users/lea/Library/mesure.txt", ["/Users/lea"], "~/Library/mesure.txt"], ["/home/lea/.local/mesure.txt", ["/home/lea/", ""], "~/.local/mesure.txt"],
+			["C:/Users/Léa B/AppData/Roaming/mesure.txt", ["/c/Users/Léa B", "C:\\Users\\Léa B"], "%USERPROFILE%/AppData/Roaming/mesure.txt"],
+			["C:\\Users\\lea\\AppData\\mesure.txt", ["", "c:\\users\\LEA"], "%USERPROFILE%/AppData/mesure.txt"], ["D:/Profils/lea/mesure.txt", ["", "D:\\Profils\\lea"], "%USERPROFILE%/mesure.txt"],
+			["C:/Users/lea/mesure.txt", [], "%USERPROFILE%/mesure.txt"], ["/Users/lea", [], "~"], ["/opt/jeux/mesure.txt", ["/"], "/opt/jeux/mesure.txt"],
+			["/home/leandre/mesure.txt", ["/home/lea"], "~/mesure.txt"]]:
+		var shown := ImageReport.shown_path(case[0], PackedStringArray(case[1]))
+		check(shown == case[2], "dans le terminal, %s : %s" % [case[0], shown])
 
 
 func _test_image_trial_waits() -> void:
