@@ -65,8 +65,8 @@ func _licences() -> String:
 		for part: Dictionary in c["parts"]:
 			out.append("    © %s — %s" % [", ".join(part["copyright"] as Array), part["license"]])
 	var info := Engine.get_license_info()
-	for nom: String in info:
-		out.append_array([_titre(nom), info[nom]])
+	for nom: String in info: # Godot rend les siennes avec un « © » mal lu
+		out.append_array([_titre(nom), (info[nom] as String).replace("Â©", "©")])
 	return "\n".join(out) + "\n"
 
 
