@@ -33,7 +33,7 @@ func _initialize() -> void:
 			return
 		for f: Array in [["Lis-moi.txt", texte.replace("{version}", version)], ["Licences.txt", licences]]:
 			zip.start_file(f[0], 0x1a4, int(Time.get_unix_time_from_system()))
-			zip.write_file(_octets(f[1], systeme == "windows"))
+			zip.write_file(octets(f[1], systeme))
 			zip.close_file()
 		if zip.close() != OK:
 			printerr("L'archive ne se ferme pas : ", archive)
@@ -43,11 +43,12 @@ func _initialize() -> void:
 	quit()
 
 
-## Le Bloc-notes de Windows lit partout l'UTF-8 marqué et ses fins de ligne à lui.
-func _octets(texte: String, windows: bool) -> PackedByteArray:
-	if not windows:
-		return texte.to_utf8_buffer()
-	return PackedByteArray([0xef, 0xbb, 0xbf]) + texte.replace("\r\n", "\n").replace("\n", "\r\n").to_utf8_buffer()
+## Marqué comme de l'UTF-8 : sans quoi TextEdit, sur Mac, et de vieux Blocs-notes y
+## lisent « Ã© ». Fins de ligne à lui pour Windows. Linux n'attend rien de tout cela.
+static func octets(texte: String, systeme: String) -> PackedByteArray:
+	if systeme == "windows":
+		texte = texte.replace("\r\n", "\n").replace("\n", "\r\n")
+	return (PackedByteArray() if systeme == "linux" else PackedByteArray([0xef, 0xbb, 0xbf])) + texte.to_utf8_buffer()
 
 
 ## Les notices que chaque licence demande de joindre ; vide s'il en manque une.

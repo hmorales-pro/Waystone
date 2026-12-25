@@ -9,8 +9,7 @@ JOUER
 LA PREMIÈRE FOIS, WINDOWS REFUSE
 
 C'est normal : Windows ne connaît pas ce jeu. À faire une fois par version :
-
-Dans « Windows a protégé votre ordinateur », clique sur « Informations
+dans « Windows a protégé votre ordinateur », clique sur « Informations
 complémentaires », puis sur « Exécuter quand même ».
 
 Si c'est le « Contrôle intelligent des applications » de Windows 11 qui le bloque,

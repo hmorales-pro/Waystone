@@ -3,7 +3,8 @@ WAYSTONE {version}
 JOUER
 
 Sors le jeu du .zip et ouvre Waystone d'un double-clic. Garde ensemble les fichiers
-de ce dossier. S'il ne s'ouvre pas : chmod +x Waystone
+de ce dossier. S'il ne s'ouvre pas, ouvre un terminal dans ce dossier et écris
+./Waystone (ou, si c'est refusé, chmod +x Waystone, puis ./Waystone).
 
 À PLUSIEURS, SUR LE MÊME RÉSEAU
 

@@ -16,6 +16,7 @@ func run() -> void:
 	t._test("versions à télécharger : un monde apporté d'un autre ordinateur rend son sac à son joueur", _test_carried_world)
 	t._test("versions à télécharger : tout signe écrit à l'écran part avec le jeu", _test_signs)
 	t._test("versions à télécharger : un identifiant à soi pour chaque version Mac", _test_mac_model)
+	t._test("versions à télécharger : des textes qui se lisent partout, toutes les licences", _test_joined_texts)
 	await t._test_async("versions à télécharger : l'hôte coupé du réseau garde sa partie, qui se rouvre", _test_host_cut_off)
 
 
@@ -84,6 +85,20 @@ func _test_mac_model() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load("res://export_presets.cfg")
 	t.check(cfg.get_value("preset.0.options", "custom_template/release", "") == model.MADE, "la version Mac part de ce modèle")
+
+
+func _test_joined_texts() -> void:
+	var packer: GDScript = load("res://tools/empaqueter.gd")
+	for file: String in t._files_under("res://client/polices"):
+		if file.ends_with(".txt"):
+			t.check(file in packer.LICENCES.values(), "Licences.txt : %s y est" % file)
+	var in_godot := FileAccess.get_file_as_string("res://tools/paquet/licences_godot.txt")
+	t.check("res://tools/paquet/licences_godot.txt" in packer.LICENCES.values() and in_godot.contains("The Brenwill Workshop") and in_godot.contains("Mesa"),
+		"Licences.txt : ce que la liste de Godot oublie, MoltenVK et Mesa")
+	for system: String in ["mac", "windows", "linux"]:
+		var bytes: PackedByteArray = packer.octets("À lire\n", system)
+		t.check((bytes.slice(0, 3) == PackedByteArray([0xef, 0xbb, 0xbf])) == (system != "linux") and bytes.get_string_from_utf8().ends_with("À lire" + ("\r\n" if system == "windows" else "\n")),
+			"Lis-moi.txt (%s) : ses accents se lisent" % system)
 
 
 ## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le
