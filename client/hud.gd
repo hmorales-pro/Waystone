@@ -1269,9 +1269,12 @@ func _on_gesture_done(_id: int, first: bool, gesture: String) -> void:
 
 
 ## Un clic qui ne peut rien faire dit pourquoi, sauf si l'aide affichée le dit déjà
-## (le totem en main, trop près du départ) : elle suit chaque pas.
+## (le totem en main, trop près du départ) : elle suit chaque pas, et la réponse au
+## clic d'avant, qui la cachait, s'en va.
 func _on_aim_refused(text: String) -> void:
-	if text != hint_text():
+	if text == hint_text():
+		aim_help.clear_message()
+	else:
 		aim_help.say(text)
 
 

@@ -77,6 +77,9 @@ const TARGET_TOTEM_TEXT := "Cette place garde le totem : choisis-en une autre, e
 const HOVER_TEXT := "Survole un bloc pour savoir d'où il vient."
 ## Lignes gardées pour ce texte : rien ne bouge sous la souris quand il en prend deux.
 const INFO_LINES := 2
+## Les deux lignes se serrent : la police de secours, plus haute, les écarte de trop, et un
+## sac plein tient tout juste sans défiler en 1280 × 720.
+const INFO_SPACING := -6
 ## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
 const EAT_TEXT := "Manger"
 const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
@@ -216,7 +219,7 @@ func _ready() -> void:
 	_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_info.max_lines_visible = INFO_LINES
-	_info.custom_minimum_size.y = INFO_LINES * _info.get_line_height()
+	_info.add_theme_constant_override("line_spacing", INFO_SPACING)
 	row.add_child(_info)
 	_clear_button = Button.new()
 	_clear_button.theme_type_variation = UiStyle.QUIET_BUTTON
@@ -229,6 +232,15 @@ func _ready() -> void:
 	close.pressed.connect(close_bag)
 	row.add_child(close)
 	_box.add_child(row)
+	# Une fois là : la hauteur d'une ligne est celle du thème.
+	_info.custom_minimum_size.y = info_height(_info)
+
+
+## Place de INFO_LINES lignes de `label`, ce que prend le texte le plus long : rien ne
+## bouge sous la souris.
+static func info_height(label: Label) -> float:
+	return INFO_LINES * label.get_line_height() + (INFO_LINES - 1) * label.get_theme_constant("line_spacing") \
+		+ label.get_theme_stylebox("normal").get_minimum_size().y
 
 
 ## À appeler une fois : inventaire local et barre du joueur.

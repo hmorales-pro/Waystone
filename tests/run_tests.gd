@@ -22684,6 +22684,10 @@ func _check_totem_held(player: Player, hud: Hud) -> void:
 		check(not hand.try_place(), "totem trop près du départ : rien ne part")
 	check(asked.is_empty() and hud.get_notification_texts() == notes and hud.aim_help.message().is_empty(),
 		"clic gardé : ni demande au serveur, ni message qui s'empile (%s, %s, « %s »)" % [asked, hud.get_notification_texts(), hud.aim_help.message()])
+	hud.aim_help.say("Réponse à un clic d'avant, ailleurs.")
+	hand._new_press()
+	hand.try_place()
+	check(hud.aim_help.message().is_empty(), "la réponse d'avant ne cache pas ce refus (« %s »)" % hud.aim_help.message())
 	_game.server.block_action.disconnect(on_place)
 	hand.target = target
 	hand.target_place = place
@@ -22938,17 +22942,26 @@ func _test_solo_hotbar_bag() -> void:
 	check(BagPanel.info_text(Blocks.CLAY) == "Argile — se trouve : plaine" and BagPanel.info_text(Blocks.LOG) == "Tronc — se trouve : forêt"
 		and BagPanel.info_text(Blocks.DIRT) == "Terre — sous l'herbe, presque partout.", "textes « se trouve » (« %s »)" % BagPanel.info_text(Blocks.DIRT))
 	# Le sac promet de dire d'où vient ce qu'on survole : il le dit pour tout, sur deux lignes
-	# au plus, sans bouger.
+	# au plus, sans bouger. Un bloc sous la main : le bouton « Ôter… » laisse le moins de place.
 	var silent: Array[String] = []
 	var tall: Array[String] = []
+	var doubles := 0
+	inter.select_slot(0)
+	await process_frame
+	await process_frame
 	var bag_place := bag._box.get_global_rect()
 	for entry: Variant in Blocks.PLACEABLE + Items.registry().keys():
 		bag.hover(entry)
+		await process_frame # la mise en page se refait aux images suivantes
+		await process_frame
+		doubles += int(bag._info.get_line_count() == BagPanel.INFO_LINES)
 		if not bag._info.text.contains(" — "):
 			silent.append(bag._info.text)
 		if bag._info.get_line_count() > BagPanel.INFO_LINES or bag._box.get_global_rect() != bag_place:
 			tall.append(bag._info.text)
-	check(silent.is_empty() and tall.is_empty(), "survol : chaque bloc et chaque objet dit d'où il vient (%s), à sa place (%s)" % [silent, tall])
+	check(silent.is_empty() and tall.is_empty() and doubles > 0,
+		"survol : chaque bloc et chaque objet dit d'où il vient (%s), à sa place (%s), %d sur deux lignes" % [silent, tall, doubles])
+	inter.select_slot(7)
 	var bubbles := bag._grid.find_children("*", "Control", true, false).filter(func(c: Control) -> bool: return not c.tooltip_text.is_empty())
 	check(bubbles.is_empty(), "aucune bulle ne couvre la case d'à côté (%s)" % [bubbles])
 	bag.hover(Blocks.GLOWMOSS)
@@ -26164,6 +26177,7 @@ func _test_relief_ore() -> void:
 	var loose := 0
 	var slivers := 0
 	var strays := 0
+	var stains := 0
 	for k in _ore_squares(shape, 200):
 		var m := ReliefMesh.new()
 		m.build(shape, ChunkEdits.new(), k)
@@ -26213,6 +26227,8 @@ func _test_relief_ore() -> void:
 			var line := m.contour(c, 0.0)
 			var small := faces.values().filter(func(f: Array) -> bool: return ReliefMesh._mesurer(f)[0] < ReliefMesh.AIRE_MIN)
 			slivers += small.size()
+			for part: Array in m.reperes(c):
+				stains += int(small.any(func(f: Array) -> bool: return f[0][2] == part[2]))
 			for f: Array in small:
 				for i in range(0, line.size(), 2):
 					var on := func(parts: Array) -> bool: return parts.any(func(part: Array) -> bool: return ReliefMesh.a_ce_bord(part[0], line[i], line[i + 1]))
@@ -26251,6 +26267,7 @@ func _test_relief_ore() -> void:
 		"chaque pierre à son bloc (%d ailleurs), %.2f bloc de lui au plus ; %d triangles au plus par carré" % [astray, far, most])
 	check(rims > 5 and rimless.is_empty() and loose == 0, "charbon visé : le liseré et le voile se voient sur ses pierres (%d vues ; sauf %s ; %d sommets décollés)" % [rims, rimless, loose])
 	check(slivers > 3 and strays == 0, "charbon visé : aucun petit triangle perdu à côté de ses pierres (%d éclats de face, %d traits)" % [slivers, strays])
+	check(stains == 0, "ni peint : un bloc en main, le lavis laisse aussi ces éclats (%d peints)" % stains)
 	if rich == null or bare == null or rich.grappes.size() < 2:
 		check(false, "un carré avec du charbon, un sans")
 		return
@@ -27088,28 +27105,23 @@ func _test_image_pacer() -> void:
 	# lui si la carte dit qu'elle a de la marge ; juste, non.
 	var easy := func(_t: int, s: float) -> float: return 3.0 + 8.0 * s * s
 	check(_pace(easy, 3600, true, 5, 0.0, 5)[-1] <= 2, "essai pris au mauvais moment, carte connue : la définition remonte")
-	# Muette (attendu sous Metal), elle ne peut pas le dire : un long calme permet un cran
-	# de mieux, mais jamais au-delà de ce que l'essai voyait tenir avec un peu de marge.
-	# `seen` : de combien l'essai s'est trompé (1 : juste) ; le jeu en part comme en vrai.
+	# Muette (attendu sous Metal), elle ne peut pas le dire : jamais mieux que l'essai, même
+	# après deux heures de calme. La marge de l'essai reste entière pour un lieu plus cher
+	# et pour la chaleur : ni image en retard, ni va-et-vient.
 	var screen := Vector2i(2560, 1600)
-	var silent := func(need: Callable, seen: float, seconds := 7200) -> Array:
-		var points := ImageChoice.megapixels(screen, 1.0)
-		var least: float = need.call(0, 0.0)
-		var m := _computer(least * seen, (need.call(0, 1.0) - least) / points * seen)
-		var p := ImageSettings.plan(ImageSettings.sanitize({}), {"signature": "s", "skipped": false, "models": {ImageChoice.FULL: m},
-			"choice": {"quality": WS.QUALITY_MEDIUM, "light": false, "step": 0, "held": true}, "screen": screen}, screen)
-		return [p, _pace(need, seconds, false, 5, 0.0, p["start"], [], 0.0, {}, ImagePacer.bounds(p["start"], p["bottom"], p["top"], p["cost"], p["trial_ms"]))]
-	var patient: Array = silent.call(easy, 1.6)
-	var from_there: int = patient[0]["start"]
-	var first_climb := range(patient[1].size()).filter(func(t: int) -> bool: return patient[1][t] < from_there)
-	check(from_there == 4 and patient[1][-1] == 2 and first_climb[0] >= WS.PACER_CALM_TIME * WS.PACER_DOUBT - 2,
-		"essai pris au mauvais moment, carte muette : la définition remonte, sans se presser (de %d à %d, premier cran à %s s)" % [from_there, patient[1][-1], first_climb.slice(0, 1)])
 	for need: Callable in [easy, func(_t: int, s: float) -> float: return 4.0 + 16.0 * s * s, func(_t: int, s: float) -> float: return 6.0 + 9.0 * s * s,
 			func(_t: int, s: float) -> float: return 2.0 + 30.0 * s * s]:
-		var just: Array = silent.call(need, 1.0)
-		var most: float = need.call(0, WS.IMAGE_SCALES[just[1].min()])
-		check(most <= room * WS.PACER_GPU_RAISE, "carte muette, essai juste : jamais à plein, même après deux heures de calme (%.1f ms sur %.1f)" % [most, room])
-	check(_pace(easy, 3600, false, 5, 0.0, 5).min() == 5, "carte muette et rien de l'essai : on ne devine pas")
+		var least: float = need.call(0, 0.0)
+		var m := _computer(least, (need.call(0, 1.0) - least) / ImageChoice.megapixels(screen, 1.0))
+		m["gpu"] = false
+		var p := ImageSettings.plan(ImageSettings.sanitize({}), {"signature": "s", "skipped": false, "models": {ImageChoice.FULL: m},
+			"choice": {"quality": WS.QUALITY_MEDIUM, "light": false, "step": 0, "held": true}, "screen": screen}, screen)
+		check(not p["gpu"], "un temps de carte que l'essai n'a pas cru, le jeu ne le croit pas non plus")
+		var end_state := {}
+		var travels := func(t: int, s: float) -> float: return need.call(t, s) * (1.4 if t % 480 >= 240 else 1.0)
+		var trip := _pace(travels, 7200, false, p["bottom"], 0.0, p["start"], [], 0.0, end_state, ImagePacer.bounds(p["start"], p["bottom"], p["top"], p["cost"]))
+		check(trip.min() == p["start"] and _changes(trip) == 0 and end_state["heavy"] == 0.0,
+			"carte muette : jamais mieux que l'essai, et un lieu 1,4 fois plus cher passe sans rien changer (départ %d, %d à %d)" % [p["start"], trip.min(), trip.max()])
 	check(_pace(func(_t: int, s: float) -> float: return 4.0 + 12.0 * s * s, 3600, true, 5, 0.0, 3).min() == 3, "sans la marge de l'essai : on y reste")
 	# Le processeur freine : moins de points n'y change rien.
 	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
@@ -27377,6 +27389,10 @@ func _test_image_report() -> void:
 	text = text_of.call([_timed_trial(16.67, 0.0, 3.0, 16.67), _timed_trial(16.67, 0.0, 3.1, 16.67)], silent)
 	check(not text.contains("ne s'est pas alourdi") and text.contains("Les images ralentissent") and text.contains("elle ne dit pas son temps")
 		and text.contains("Quoi faire : garde ce compte rendu"), "carte muette, de 60 à 43 images par seconde : jamais « ne s'est pas alourdi » (« %s »)" % text)
+	# Là où l'écran retient les images de l'essai, le seul processeur ne fait pas une chauffe.
+	text = text_of.call([_timed_trial(16.67, 0.0, 3.0, 16.67), _timed_trial(16.67, 0.0, 4.2, 16.67)], silent)
+	check(text.contains("Les images ralentissent") and not text.contains("ne s'est pas alourdi") and not text.contains("Quoi faire : branche"),
+		"essais retenus par l'écran, processeur de 3,0 à 4,2 ms : le bilan ne se contredit pas (« %s »)" % text)
 	check(text_of.call(same, steady).contains("ne s'est pas alourdi"), "carte muette, images à l'heure, 0,7 ms de processeur en plus : rien à dire")
 	var told := ImageReport.compose({}, [first], [], PackedStringArray(), PackedStringArray([ImageReport.note_text(65.0, ImageReport.change_text(0, 2, ImagePacer.WHY_SLOW))]))
 	check(told.contains("1:05  pleine → 77 % (ralentit)") and not text.contains("L'image changée"), "chaque changement de définition est noté, avec sa raison")

@@ -39,16 +39,15 @@ static func start(step: int) -> Dictionary:
 
 ## Entre quelles définitions se tenir (rangs) : `from`, celle de départ (l'essai) ;
 ## `bottom`, la plus basse ; `top`, la plus haute, permise au-dessus du départ si
-## la carte graphique y garde sa marge (muette : _raise). `cost` : coût relatif d'une
+## la carte graphique dit qu'elle y garde sa marge. `cost` : coût relatif d'une
 ## image à chaque rang (ImageChoice.costs) ; vide : tout compté par point.
-## `trial_ms` : temps que l'essai prévoit au départ (0 : inconnu).
-static func bounds(from: int, bottom: int, top := 0, cost := PackedFloat32Array(), trial_ms := 0.0) -> Dictionary:
+static func bounds(from: int, bottom: int, top := 0, cost := PackedFloat32Array()) -> Dictionary:
 	var costs := cost
 	if costs.is_empty():
 		costs = PackedFloat32Array() # jamais dans le tableau reçu : c'est celui du plan
 		for s in WS.IMAGE_SCALES:
 			costs.append(s * s)
-	return {"start": from, "bottom": maxi(bottom, from), "top": mini(top, from), "cost": costs, "trial_ms": trial_ms}
+	return {"start": from, "bottom": maxi(bottom, from), "top": mini(top, from), "cost": costs}
 
 
 ## Résume une fenêtre d'images : `frames`, `gpus` et `cpus` en ms (gpus vide ou
@@ -199,21 +198,19 @@ static func _prove(s: Dictionary, w: Dictionary, room: float, b: Dictionary) -> 
 
 
 ## Un cran de mieux, s'il tient. Au-dessus du départ (l'essai, pris un mauvais jour ?),
-## la carte doit montrer qu'elle y garde la marge de l'essai. Muette, elle ne peut pas :
-## un long calme, et seulement là où l'essai lui-même voyait encore un peu de marge. Des
-## images à l'heure ne disent pas si la carte est à l'aise ou à bout ; sans cette
-## limite, elle finirait par travailler à plein, et par chauffer.
+## la carte doit montrer qu'elle y garde la marge de l'essai. Muette, elle ne peut pas, et
+## l'on n'y va jamais : des images à l'heure ne disent pas si elle est à l'aise ou à bout.
+## La marge de l'essai est celle de la chaleur et des lieux plus chers ; un cran de plus la
+## mangerait, et le jeu finirait par ralentir. Un essai pris un mauvais jour se refait
+## (WS.IMAGE_TRIAL_PASSES, ou « Refaire l'essai »).
 static func _raise(s: Dictionary, room: float, b: Dictionary) -> Dictionary:
 	var to: int = s["step"] - 1
 	var gpu := predicted(s["peak"], s["step"], to, b)
-	var patient: bool = s["long"] >= s["wait"] * WS.PACER_DOUBT
 	var fits: bool
-	if to < b["start"] and gpu > 0.0:
-		fits = gpu <= room * WS.IMAGE_BUDGET_SHARE
-	elif to < b["start"]:
-		fits = patient and b["trial_ms"] > 0.0 and predicted(b["trial_ms"], b["start"], to, b) <= room * WS.PACER_GPU_RAISE
+	if to < b["start"]:
+		fits = gpu > 0.0 and gpu <= room * WS.IMAGE_BUDGET_SHARE
 	else:
-		fits = gpu <= room * WS.PACER_GPU_RAISE or patient
+		fits = gpu <= room * WS.PACER_GPU_RAISE or s["long"] >= s["wait"] * WS.PACER_DOUBT
 	s["calm"] = 0.0
 	s["peak"] = 0.0
 	if not fits:

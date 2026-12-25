@@ -303,7 +303,7 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	var hot := false
 	if good.size() >= 2:
 		var scene: Dictionary = c["scene"]
-		hot = scene["more"] >= WS.IMAGE_REPORT_RISE - 1.0 and scene["ms"] >= WS.IMAGE_REPORT_LEAST_MS
+		hot = not scene["waits"] and scene["more"] >= WS.IMAGE_REPORT_RISE - 1.0 and scene["ms"] >= WS.IMAGE_REPORT_LEAST_MS
 		out.append(same_scene_text(scene, _few_frames(good)))
 	else:
 		if c["gauge"] >= WS.IMAGE_REPORT_RISE:
