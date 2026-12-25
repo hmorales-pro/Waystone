@@ -5,11 +5,12 @@ extends RefCounted
 ## Dans l'ordre où elles se font.
 const NOMS := ["mondes", "mondes_un", "mondes_trois", "mondes_40", "mondes_vide", "mondes_refus", "mondes_muet", "mondes_jete",
 	"mondes_accueil", "mondes_accueil_muet", "mondes_accueil_abime", "mondes_accueil_sac", "mondes_accueil_repris", "mondes_plusieurs_muet", "mondes_plusieurs_long",
-	"mondes_fiche", "mondes_fiche_ailleurs", "mondes_fiche_muet", "mondes_fiche_abime", "mondes_fiche_seule", "mondes_fiche_double", "mondes_fiche_travail",
+	"mondes_fiche", "mondes_fiche_ailleurs", "mondes_fiche_muet", "mondes_fiche_abime", "mondes_fiche_seule", "mondes_fiche_double", "mondes_fiche_long", "mondes_fiche_travail",
 	"mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste", "mondes_recupere"]
 const BASE := "user://__ecrans_mondes"
 const A := "Mon archipel"
 const LONG := "Le grand pays des collines bleues et de la mer d'en bas"
+const TRES_LONG := "L'archipel des mille et une pierres qui chantent au vent du large"
 const AILLEURS := "Chez les cousins"
 const ABIME := "La crique aux loutres"
 const SEUL := "Île verte"
@@ -86,6 +87,7 @@ func _une(quoi: String, nom: String) -> void:
 		"fiche_ailleurs": menu.open_card(AILLEURS)
 		"fiche_abime": menu.open_card(ABIME)
 		"fiche_seule": menu.open_card(SEUL)
+		"fiche_long": menu.open_card(_monde(TRES_LONG, 4.0, WS.RULES_BALADE, 7, 2))
 		"fiche_double":
 			menu.open_card(LONG)
 			await fiche._duplicate()
