@@ -239,12 +239,47 @@ func _test_aboard_play() -> void:
 	player.flying = true
 	t._teleport(player, raft.global_transform * (seat - Vector3(0, 2.5, 0)))
 	await t._frames(2)
-	t.check(player.nearest_raft() == null, "sous le pont, tout contre elle : sa main ne passe pas au travers")
-	t._teleport(player, raft.global_transform * (seat + Vector3(0, -1.9, 1.0)))
+	t.check(player.nearest_raft() == raft, "sous le pont, dans l'eau : elle l'en sort")
+	# À l'eau, on ne remonte à bord que par elle : elle s'offre de tout autour, même
+	# derrière une rambarde ou une cabane, et de la proue d'un grand pont.
+	var bare := r.structure
+	for grown: Array in [["une rambarde tout autour", RaftShape.original().cells.duplicate()], ["la maison", v.house()]]:
+		var cells: Dictionary = grown[1]
+		var deck := RaftShape.of(cells).deck
+		if cells.size() == 12:
+			for c: Vector3i in RaftShape.original().cells:
+				if c.x in [0, WS.RAFT_WIDTH - 1] or c.z in [0, WS.RAFT_LENGTH - 1]:
+					cells[c + Vector3i.UP] = P
+		server.vehicles.set_structure(r, BlockStructure.from_blocks(cells))
+		raft.set_structure(BlockStructure.from_blocks(cells), r.revision)
+		await t._frames(3)
+		var missed: Array[Vector2] = []
+		var around := deck.grow(WS.PLAYER_RADIUS + 0.05)
+		for i in 12:
+			var way := Vector2.from_angle(TAU * (i + 0.5) / 12)
+			var p := around.get_center() + way * minf(around.size.x * 0.5 / absf(way.x), around.size.y * 0.5 / absf(way.y))
+			for y: float in [63.1, 63.7]: # au plus bas et au plus haut de la nage, à la surface
+				t._teleport(player, raft.global_transform * Vector3(p.x, y - Raft.float_height(), p.y))
+				await t.physics_frame
+				if player.nearest_raft() != raft or not hud.hint_text().contains(Hud.HELM_TAKE):
+					missed.append(p)
+		t.check(missed.is_empty(), "à la nage contre %s : de tout autour, E hisse à bord (sauf %s)" % [grown[0], missed])
+	var deck := r.shape.deck
+	t._teleport(player, raft.global_transform * Vector3(0.0, -0.3, deck.position.y - 2.0))
 	await t._frames(2)
-	t.check(player.nearest_raft() == raft, "dans l'eau, derrière la poupe : elle le hisse à bord")
-	t._teleport(player, stood)
+	t.check(player.nearest_raft() == null and server.vehicles.start_driving(sp, r.id) == "trop loin du radeau", "deux blocs devant la proue : non, ni pour l'écran, ni pour le serveur")
 	player.flying = false
+	t._teleport(player, raft.global_transform * Vector3(0.0, -0.3, deck.position.y - 0.4))
+	await t._frames(2)
+	player.interact()
+	await t._frames(20)
+	t.check(player.driving_raft == raft and sp.position.distance_to(raft.seat_global_position()) < 0.5 and sp.raft_id == r.id,
+		"tombé à la proue, E : le voilà à la barre, %.0f blocs plus loin" % (r.shape.seat.z - deck.position.y))
+	player.interact()
+	await t._frames(3)
+	server.vehicles.set_structure(r, bare)
+	raft.set_structure(BlockStructure.from_blocks(bare.get_blocks()), r.revision)
+	t._teleport(player, stood)
 	await t._frames(5)
 
 	# La barre prise en regardant la poupe : le regard vient à la proue, tout seul, une fois.

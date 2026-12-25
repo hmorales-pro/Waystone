@@ -190,6 +190,15 @@ static func helm_in_reach(at: Transform3D, of_shape: RaftShape, pos: Vector3, di
 		Vector2(pos.x, pos.z).distance_to(Vector2(seat.x, seat.z))) <= distance
 
 
+## Vrai si un nageur en `pos` est contre le pont d'un radeau placé en `at`, de quelque
+## côté que ce soit.
+static func hull_in_reach(at: Transform3D, of_shape: RaftShape, pos: Vector3) -> bool:
+	var local := at.affine_inverse() * pos
+	var p := Vector2(local.x, local.z)
+	var deck := _shape(of_shape).deck
+	return absf(local.y) <= WS.RAFT_BOARD_DISTANCE and p.distance_to(p.clamp(deck.position, deck.end)) <= WS.RAFT_SWIM_REACH
+
+
 static func _shape(of_shape: RaftShape) -> RaftShape:
 	return of_shape if of_shape != null else RaftShape.original()
 

@@ -768,25 +768,35 @@ func can_take_helm(raft: Raft) -> bool:
 
 
 ## Radeau dont on peut prendre la barre d'ici, ou null : à portée, et l'on est à la place
-## du barreur ou presque, ou on la regarde, sans rien de bâti devant. Le plus proche.
+## du barreur ou presque, ou on la regarde, sans rien de bâti devant. À l'eau, il suffit
+## d'en toucher la coque ou presque : c'est le seul moyen d'y remonter. Le plus proche.
 func nearest_raft() -> Raft:
 	if vehicles_root == null:
 		return null
 	var best: Raft = null
 	var best_d := INF
+	var afloat := has_feet_in_water()
 	for child in vehicles_root.get_children():
 		var raft := child as Raft
-		if raft == null or not can_take_helm(raft) \
-				or not Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE):
+		if raft == null or not can_take_helm(raft):
+			continue
+		var in_reach := Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE)
+		if not in_reach and not (afloat and Raft.hull_in_reach(raft.global_transform, raft.shape, global_position)):
 			continue
 		var seat := raft.seat_global_position()
 		var d := Vector2(global_position.x, global_position.z).distance_to(Vector2(seat.x, seat.z))
 		var gaze := (seat + Vector3.UP * WS.PLAYER_EYE_HEIGHT * 0.5 - camera.global_position).normalized()
-		if d < best_d and (d <= WS.RAFT_HELM_AT_HAND or gaze.dot(-camera.global_transform.basis.z) >= WS.RAFT_HELM_LOOK) \
-				and _sees_helm(raft):
+		if d < best_d and (afloat or (d <= WS.RAFT_HELM_AT_HAND or gaze.dot(-camera.global_transform.basis.z) >= WS.RAFT_HELM_LOOK) \
+				and _sees_helm(raft)):
 			best = raft
 			best_d = d
 	return best
+
+
+## Vrai si les pieds sont dans l'eau : qui remonte à la surface y reste (_is_in_water, à
+## mi-corps, dit non un instant sur deux).
+func has_feet_in_water() -> bool:
+	return world != null and world.is_ready_for_play() and world.get_block(Vector3i(global_position.floor())) == Blocks.WATER
 
 
 ## Vrai si rien de bâti ne cache la place du barreur : par-dessus un muret, on y prend

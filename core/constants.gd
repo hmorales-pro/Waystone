@@ -391,6 +391,8 @@ const RAFT_BOARD_DISTANCE := 3.5
 ## de l'angle au plus grand) : à bord, la touche ne doit pas servir à ça sans le vouloir.
 const RAFT_HELM_AT_HAND := 1.3
 const RAFT_HELM_LOOK := 0.8
+## À l'eau, il la prend de tout autour, à tant de blocs du pont : elle le hisse à bord.
+const RAFT_SWIM_REACH := 1.5
 ## La barre prise, le regard se tourne vers la proue : tangage (rad), et rapidité (par
 ## seconde) ; il y est en une demi-seconde.
 const RAFT_HELM_PITCH := -0.15

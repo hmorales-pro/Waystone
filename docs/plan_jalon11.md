@@ -413,6 +413,8 @@ la poupe et `passeur.gd` ne change pas.
   Le lâcher à distance se mesure depuis le siège.
 - L'écran ne la propose, et E ne la prend, qu'à sa place (1,3 bloc) ou en la regardant : à portée
   de tout un pont, « E : prendre la barre » restait affiché en permanence. De dos, E dit où elle est.
+  À l'eau, au contraire, elle s'offre de tout autour du pont (1,5 bloc), murs ou pas : on ne
+  remonte à bord que par elle, un nageur n'atteint pas le dessus du pont.
 - **La vue du barreur** passe par-dessus ce qui est bâti devant lui (`CameraRig.helm_rise`,
   `RaftShape.house_top`) ; le mât et sa toile ne comptent pas.
 

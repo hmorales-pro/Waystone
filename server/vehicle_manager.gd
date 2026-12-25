@@ -289,14 +289,16 @@ static func is_near(raft: RaftData, pos: Vector3, distance: float) -> bool:
 
 ## Le joueur prend la barre du radeau `raft_id`. Le propriétaire peut reprendre
 ## la barre de son radeau à quelqu'un d'autre (l'appelant prévient l'ancien
-## barreur : lire driver_peer avant l'appel).
+## barreur : lire driver_peer avant l'appel). À portée : de sa place, du milieu du pont, ou
+## de tout autour, pour un nageur (Player.nearest_raft).
 func start_driving(player: ServerPlayer, raft_id: int) -> String:
 	var raft := get_raft(raft_id)
 	if raft == null:
 		return "radeau inconnu"
 	if raft.driver_peer != 0 and raft.driver_peer != player.peer_id and raft.owner_key != player.key:
 		return "quelqu'un est déjà à la barre"
-	if not is_near(raft, player.position, WS.RAFT_BOARD_DISTANCE):
+	if not is_near(raft, player.position, WS.RAFT_BOARD_DISTANCE) \
+			and not Raft.hull_in_reach(Raft.transform_at(raft.position, raft.yaw), raft.shape, player.position):
 		return "trop loin du radeau"
 	stop_driving(player.peer_id)
 	raft.driver_peer = player.peer_id
