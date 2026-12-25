@@ -15971,8 +15971,12 @@ func _test_carnet_content() -> void:
 		and pistes[10]["key"] == "waystone:piste.waystones" and pistes[11]["key"] == "waystone:piste.animal"
 		and pistes[12]["key"] == "waystone:piste.sail" and pistes[13]["key"] == "waystone:piste.journal",
 		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), une seule piste du soir")
-	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}
-		and pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).size() == 1, "la voile : seulement pour qui connaît la toison")
+	check(pistes[12]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
+	var waiting := pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).map(func(p: Dictionary) -> String: return p["key"])
+	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.sail"],
+		"pistes qui attendent leur moment : le radeau, son pont, sa voile (%s)" % [waiting])
+	check(pistes[7]["when"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.recipe_key("planks")},
+		"agrandir le pont : seulement pour qui a déjà fait des planches")
 	check(pistes[11]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[11]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
 	check(pistes[10]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
