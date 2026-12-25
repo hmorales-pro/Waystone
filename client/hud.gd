@@ -114,6 +114,9 @@ var _day_label: Label
 ## Minute de jeu affichée par la ligne du jour (-1 : rien encore) : texte et
 ## icône ne sont refaits que quand elle change (environ 0,8 s réelle).
 var _day_line_minute := -1
+## Ce qui passe au milieu de l'écran (carte de l'aube, carte de texte) : le menu
+## pause, qui s'ouvre là, le cache d'un bloc (_hold_cards).
+var _cards: Control
 ## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
 var _dawn_card: VBoxContainer
 var _dawn_title: Label
@@ -252,6 +255,11 @@ func _ready() -> void:
 	_build_day_line()
 	_build_piste_line()
 	_build_keys_line()
+	_cards = Control.new()
+	_cards.name = "Cards"
+	_cards.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_cards)
 	_build_dawn_card()
 	_build_text_card()
 	_build_body_ui()
@@ -710,7 +718,7 @@ func _build_dawn_card() -> void:
 	_dawn_card.alignment = BoxContainer.ALIGNMENT_CENTER
 	_dawn_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dawn_card.visible = false
-	add_child(_dawn_card)
+	_cards.add_child(_dawn_card)
 	_dawn_title = UiStyle.label("", UiStyle.WORLD_TITLE, WS.DAWN_CARD_FONT_SIZE)
 	_dawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_dawn_card.add_child(_dawn_title)
@@ -749,7 +757,7 @@ func _build_text_card() -> void:
 	_text_card.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_text_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_text_card.visible = false
-	add_child(_text_card)
+	_cards.add_child(_text_card)
 	var page := VBoxContainer.new()
 	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	page.add_theme_constant_override("separation", UiStyle.GAP)
@@ -821,13 +829,12 @@ func _update_notes_after_card() -> void:
 
 
 ## Le menu pause est au milieu de l'écran, où passent les cartes : elles
-## attendent qu'il se ferme.
+## attendent qu'il se ferme, feuille et trait compris.
 func _hold_cards(held: bool) -> void:
 	if held == _cards_held:
 		return
 	_cards_held = held
-	for label: Label in [_text_title, _text_body, _dawn_title, _dawn_sub]:
-		label.visible = not held
+	_cards.visible = not held
 	for tween: Tween in [_text_tween, _dawn_tween]:
 		if tween != null and tween.is_valid():
 			if held:

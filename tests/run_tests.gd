@@ -20540,15 +20540,17 @@ func _test_solo_text_card_pause() -> void:
 	hud.clear_notifications()
 	hud.notify_after_card("Après la carte.")
 	await _frames(2)
+	var sheet: Rect2 = hud._text_card.get_global_rect()
 	hud.open_pause()
 	await _frames(2)
 	var alpha: float = hud._text_card.modulate.a
-	check(not hud._text_title.is_visible_in_tree() and not hud._text_body.is_visible_in_tree(), "en pause : la carte n'est plus sur le menu")
+	check(not hud._text_card.is_visible_in_tree() and not hud._dawn_card.is_visible_in_tree() and hud.text_card().size() == 2,
+		"en pause : plus rien de la carte sur le menu, ni sa feuille ni son trait")
 	await create_timer(WS.FRAGMENT_CARD_FADE_IN).timeout
 	check(is_equal_approx(hud._text_card.modulate.a, alpha), "et elle attend")
 	hud.close_pause()
 	await _frames(3)
-	check(hud._text_title.is_visible_in_tree() and hud.text_card().size() == 2, "le jeu repris : elle est là")
+	check(hud._text_body.is_visible_in_tree() and hud._text_card.get_global_rect() == sheet, "le jeu repris : elle est là, à sa place")
 	await create_timer(WS.NOTE_AFTER_CARD_DELAY).timeout
 	check(_count_notifications("Après la carte.") == 0, "ce qui la suit attend qu'elle soit lue")
 	hud._text_tween.kill()
