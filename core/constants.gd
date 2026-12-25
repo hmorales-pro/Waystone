@@ -2531,7 +2531,7 @@ const EMOTES := {
 	"waystone:stargaze": {"name": "Regarder les étoiles", "duration": 0.0, "loop": true, "helm": false},
 	REST_EMOTE: {"name": "S'allonger", "duration": 0.0, "loop": true, "helm": false, "wheel": false},
 }
-## Hors de la roue (« wheel » faux) : celle de qui se repose sur une couchette.
+## Hors de la roue (« wheel » faux) : celle de qui est couché dans un lit (core/bed.gd).
 const REST_EMOTE := "waystone:rest"
 ## Il y est depuis ce temps (s) quand il se pelotonne : les autres l'y ont vu aller.
 const REST_SETTLE := 0.3
@@ -2546,6 +2546,10 @@ const REST_CLEAR_CELLS := 3
 ## Recul de la caméra (blocs) sous lequel, dans une alcôve, le dormeur s'efface : sa cape
 ## couvrirait l'image.
 const REST_CLOSE := 0.9
+## Dans une pièce, elle ne recule pas sous le linteau de la porte, qui prendrait le haut de
+## l'image : ce qu'il lui faut de libre au-dessus d'elle (blocs), si ce recul lui reste.
+const REST_HEADROOM := 0.5
+const REST_VIEW_LEAST := 2.0
 ## Au plus une émote par EMOTE_MIN_INTERVAL secondes (client et serveur) ; le
 ## serveur tolère EMOTE_INTERVAL_TOLERANCE de moins (gigue du réseau).
 const EMOTE_MIN_INTERVAL := 1.0

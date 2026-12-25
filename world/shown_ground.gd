@@ -80,7 +80,8 @@ class Foothold:
 static var _nat := PackedByteArray()
 static var _opaque := PackedByteArray()
 ## Ce qui cache la face du sol contre lui : l'opaque, sauf une pierre habillée et
-## son socle (réglages `dress`, `dress_base`), dessinés plus étroits que leurs blocs.
+## son socle (réglages `dress`, `dress_base`), dessinés plus étroits que leurs blocs, et
+## un lit (`home`), sur ses pieds : on voit l'herbe dessous, et la paroi derrière.
 static var _hides := PackedByteArray()
 static var _solid := PackedByteArray()
 static var _net := PackedVector3Array()
@@ -130,7 +131,8 @@ static func prepare_tables() -> void:
 		# ne cache rien du sol.
 		_opaque.append(1 if solid and not def["transparent"] and not Blocks.is_carved(id)
 			and not id in [Blocks.LEAVES, Blocks.LOG, Blocks.LANTERN, Blocks.CAMPFIRE] else 0)
-		_hides.append(1 if _opaque[id] == 1 and Blocks.dress_of(id).is_empty() and not Blocks.is_dress_base(id) else 0)
+		_hides.append(1 if _opaque[id] == 1 and Blocks.dress_of(id).is_empty() and not Blocks.is_dress_base(id)
+			and not Blocks.is_home(id) else 0)
 	# Arrondi (« surface nets ») : moyenne des arêtes traversées, par masque de 8 cases.
 	for m in 256:
 		var sum := Vector3.ZERO

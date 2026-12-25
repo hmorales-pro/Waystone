@@ -325,7 +325,7 @@ func _test_raft_home_play() -> void:
 	# La couchette sous le viseur : elle se dit, et E en fait son chez-soi.
 	await b._look(player, raft, Vector3(-1.0, 1.7, -0.5))
 	var hud: Hud = game.hud
-	t.check(player.targets_bunk() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "couchette visée : « %s »" % hud.hint_text())
+	t.check(not player.aimed_bed().is_empty() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "couchette visée : « %s »" % hud.hint_text())
 	player.interact()
 	await t._frames(3)
 	t.check(game.home_raft == raft.raft_id and sp.home_aboard == r.owner_key and player.driving_raft == null and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_REST), Hud._gesture(["go_home"], Hud.BUNK_HOME)],
@@ -341,7 +341,7 @@ func _test_raft_home_play() -> void:
 	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.CAMPFIRE)
 	await t._frames(4)
 	var fire := lamps.lit_sources().filter(func(s: BlockLights.Source) -> bool: return s.id == Blocks.CAMPFIRE and s.raft == raft)
-	t.check(fire.size() == 1 and lamps._halos.size() == lamps._lights.size(), "le feu de bord éclaire aussi")
+	t.check(fire.size() == 1 and lamps._halos.size() == lamps._lights.size(), "le feu de bord éclaire aussi (%d halos, qualité %s)" % [lamps._halos.size(), VisualSettings.quality()])
 	if fire.size() == 1 and not lamps._halos.is_empty():
 		var i := lamps.lit_sources().find(fire[0])
 		var flames: Vector3 = fire[0].place(Vector3(0.5, 0.0, 0.5))

@@ -75,8 +75,9 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
   coin du feu et `BlockLights` regardent les radeaux comme le terrain.
 - **Couchette** (`request_home_aboard`) : le chez-soi d'un membre de l'équipage. H et le réveil
   mènent à celle qu'il a choisie, où que soit le radeau et même s'il file ; sinon à la base,
-  sinon au départ. E sur la sienne : il s'y allonge. Une couchette, un dormeur. La nuit, quand
-  tous les joueurs dorment, le matin vient (`core/night_rest.gd`, `server/night_keeper.gd`).
+  sinon au départ. E sur la sienne : il s'y allonge, comme dans un lit à terre (`core/bed.gd`,
+  la même définition pour les deux). Un lit, un dormeur. La nuit, quand tous les joueurs
+  dorment, le matin vient (`core/night_rest.gd`, `server/night_keeper.gd`).
 - **Parti à bord, on y revient** : le fichier du joueur garde la clé du propriétaire et la
   place sur le pont.
 - **Carte** : `MapView.raft_layer`, le sien toujours, celui d'un autre s'il est tout près.

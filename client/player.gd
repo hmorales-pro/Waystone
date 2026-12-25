@@ -96,11 +96,11 @@ var _landed_once := false
 ## garde son élan jusqu'en bas.
 var _carrier: Raft = null
 var _off_ticks := 0 # pas de suite, debout ailleurs que sur lui (_stands_elsewhere)
-## Couchette où il se repose (null : debout), sa case, où il était avant (repère du
-## radeau), depuis quand, et s'il s'y est pelotonné.
-var _bed_raft: Raft = null
-var _bed := Vector3i.ZERO
-var _bed_from := Vector3.ZERO
+## Lit où il est couché (son adresse, core/bed.gd ; vide : debout), où il était avant
+## (repère de ce lit ; null : nulle part où revenir), depuis quand, et s'il s'y est
+## pelotonné.
+var _bed := []
+var _bed_from: Variant = null
 var _bed_yaw := 0.0
 var _rest_time := 0.0
 var _curled := false
@@ -364,8 +364,8 @@ static func flight_refused_text(r: WorldRules) -> String:
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
 ## de chemin visée (offrande, relecture, écoute), sinon approcher la main de
-## la bête visée, sinon faire son chez-soi de la couchette visée à bord, ou s'y
-## allonger, sinon prendre la barre que l'on a sous la main (même ordre que l'aide du
+## la bête visée, sinon s'allonger sur la couchette visée (à bord, en faire d'abord son
+## chez-soi), sinon prendre la barre que l'on a sous la main (même ordre que l'aide du
 ## HUD, Hud.hint_text).
 func interact() -> void:
 	if is_resting():
@@ -380,84 +380,116 @@ func interact() -> void:
 			return
 		if interaction.tend_beast():
 			return
-		if targets_bunk() and rests_there():
-			var raft := interaction.target_raft
-			var bed: Variant = free_bed(raft, interaction.raft_cell)
-			if bed != null:
-				_lie_down(raft, bed)
+		var aimed := aimed_bed()
+		if not aimed.is_empty() and rests_there(aimed):
+			var bed := free_bed(aimed)
+			if bed.is_empty():
+				notice_requested.emit(bed_refusal(aimed))
 			else:
-				notice_requested.emit(NightRest.TAKEN_TEXT % sleeper_in(raft, interaction.raft_cell))
+				_lie_down(bed)
 			return
-		if targets_bunk():
-			server.request_home_aboard.rpc_id(WS.SERVER_PEER_ID, interaction.target_raft.raft_id, interaction.raft_cell, global_position)
+		if not aimed.is_empty():
+			server.request_home_aboard.rpc_id(WS.SERVER_PEER_ID, aimed[0], aimed[1], global_position)
 			return
 	toggle_helm()
 
 
-## Vrai si l'on vise, à bord d'un radeau, un bloc dont on fait son chez-soi.
-func targets_bunk() -> bool:
-	return server != null and interaction.target_raft != null and interaction.raft_cell != null \
-		and Blocks.is_home(interaction.target_raft.structure.get_block(interaction.raft_cell))
-
-
-## Vrai si, sur la couchette visée, on s'allonge : son chez-soi, ou celle d'un radeau
-## dont on n'est pas de l'équipage. Une autre devient d'abord son chez-soi.
-func rests_there() -> bool:
-	var home: Array = home_getter.call() if home_getter.is_valid() else [0, Vector3i.ZERO]
-	return not is_crew_of(interaction.target_raft) \
-		or home[0] == interaction.target_raft.raft_id and home[1] == interaction.raft_cell
-
-
-# --- Se coucher sur une couchette ---------------------------------------------------------
+# --- Se coucher ------------------------------------------------------------------------------
 # Ici, il s'allonge (l'émote WS.REST_EMOTE), rien de plus. S'il dort, si la nuit passe, et ce
-# qu'on lui en dit : le serveur, qui regarde lui-même où il est (NightKeeper).
+# qu'on lui en dit : le serveur, qui regarde lui-même où il est (NightKeeper). Un lit se
+# désigne par son adresse (core/bed.gd), à terre comme à bord.
+
+## Le lit visé, [] si l'on n'en vise pas.
+func aimed_bed() -> Array:
+	var raft := interaction.target_raft
+	var bed := [Bed.ASHORE, interaction.target] if raft == null else [raft.raft_id, interaction.raft_cell]
+	return bed if server != null and bed[1] != null and Blocks.is_home(_blocks_by(bed).call(bed[1])) else []
+
+
+## Vrai si, visant ce lit, on s'allonge : à terre, toujours ; à bord, sur son chez-soi, ou
+## sur celui d'un radeau dont on n'est pas de l'équipage. Un autre devient d'abord son
+## chez-soi.
+func rests_there(bed: Array) -> bool:
+	return bed[0] == Bed.ASHORE or not is_crew_of(rafts[bed[0]]) or home_getter.is_valid() and home_getter.call() == bed
+
 
 func is_resting() -> bool:
-	return _bed_raft != null
+	return not _bed.is_empty()
 
 
-## Où l'on se couche quand on vise la couchette `cell` : deux bout à bout n'ont qu'un
-## oreiller, à l'avant ; quelqu'un y est, l'autre bout est encore une place. null : c'est pris.
-func free_bed(raft: Raft, cell: Vector3i) -> Variant:
-	for bed: Vector3i in [cell + Vector3i.FORWARD, cell]:
-		if Blocks.is_home(raft.structure.get_block(bed)) and sleeper_in(raft, bed) == "":
-			return bed
-	return null
+## Ce que porte chaque case autour du lit `bed`, dans son repère.
+func _blocks_by(bed: Array) -> Callable:
+	return world.get_block if bed[0] == Bed.ASHORE else (rafts[bed[0]] as Raft).structure.get_block
 
 
-## Pseudo de qui est déjà couché en `bed`, ou "".
-func sleeper_in(raft: Raft, bed: Vector3i) -> String:
+## Le repère de ses cases : le monde, ou celles du radeau, là où il est à ce pas.
+func _frame_of(bed: Array) -> Transform3D:
+	if bed[0] == Bed.ASHORE:
+		return Transform3D.IDENTITY
+	var raft: Raft = rafts[bed[0]]
+	return raft.next_transform.translated_local(raft.cell_offset())
+
+
+## Où l'on se couche quand on vise le lit `bed` : deux bout à bout n'ont qu'un oreiller, à
+## l'avant ; quelqu'un y est, l'autre bout est encore une place. [] : nulle part.
+func free_bed(bed: Array) -> Array:
+	for cell: Vector3i in [bed[1] + Vector3i.FORWARD, bed[1]]:
+		if Bed.is_open(cell, _blocks_by(bed)) and sleeper_in([bed[0], cell]) == "":
+			return [bed[0], cell]
+	return []
+
+
+## Pourquoi l'on ne peut pas s'y coucher ("" : on le peut).
+func bed_refusal(bed: Array) -> String:
+	if not free_bed(bed).is_empty():
+		return ""
+	var there := sleeper_in(bed)
+	return NightRest.TAKEN_TEXT % there if there != "" else Bed.COVERED_TEXT
+
+
+## Pseudo de qui est déjà couché dans le lit `bed`, ou "".
+func sleeper_in(bed: Array) -> String:
 	for id: int in others:
-		if (others[id] as RemotePlayer).bed_aboard(raft) == bed:
+		if (others[id] as RemotePlayer).bed() == bed:
 			return others[id].nickname
 	return ""
 
 
-func _lie_down(raft: Raft, bed: Vector3i) -> void:
+func _lie_down(bed: Array) -> void:
 	flying = false
-	_bed_raft = raft
+	in_water = false
+	_bed_from = _frame_of(bed).affine_inverse() * global_position
+	if bed[0] == Bed.ASHORE:
+		if raft_under() != null: # le temps de dormir, il aura pu dériver
+			_bed_from = null
+		_carrier = null
 	_bed = bed
-	_bed_from = raft.next_transform.affine_inverse() * global_position
-	_bed_yaw = raft.next_transform.basis.get_euler().y
+	_bed_yaw = _frame_of(bed).basis.get_euler().y
 	_rest_time = 0.0
 	_curled = false
 	head.position.y = WS.REST_EYE_HEIGHT
 	# Il dort la tête à l'avant ; on le regarde de là où la caméra a la place.
-	var from := clear_side(raft.shape.cells, _bed)
+	var from := clear_side(_is_full_by.bind(bed), bed[1])
 	rotation.y = _bed_yaw + atan2(from.x, from.z)
 	head.rotation.x = WS.REST_PITCH
 	avatar.turn_body(_bed_yaw + PI / 2.0)
 
 
+## Vrai si la case `cell`, près du lit `bed`, se voit pleine.
+func _is_full_by(cell: Vector3i, bed: Array) -> bool:
+	return world.is_solid_seen(Vector3(cell) + Vector3.ONE * 0.5) if bed[0] == Bed.ASHORE \
+		else Blocks.is_solid(_blocks_by(bed).call(cell))
+
+
 ## D'où regarder qui est couché en `bed` : le côté le plus dégagé à la hauteur de ses
 ## yeux, au-dessus du lit (un établi contre lui n'y gêne pas) ; d'un flanc plutôt que des
-## pieds ou de la tête, à égalité.
-static func clear_side(cells: Dictionary, bed: Vector3i) -> Vector3i:
+## pieds ou de la tête, à égalité. `is_full(case)` : ce qui bouche la vue.
+static func clear_side(is_full: Callable, bed: Vector3i) -> Vector3i:
 	var best := Vector3i.RIGHT
 	var most := -1
 	for side: Vector3i in [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.BACK, Vector3i.FORWARD]:
 		var clear := 0
-		while clear < WS.REST_CLEAR_CELLS and not cells.has(bed + Vector3i.UP + side * (clear + 1)):
+		while clear < WS.REST_CLEAR_CELLS and not is_full.call(bed + Vector3i.UP + side * (clear + 1)):
 			clear += 1
 		if clear > most:
 			best = side
@@ -465,18 +497,24 @@ static func clear_side(cells: Dictionary, bed: Vector3i) -> Vector3i:
 	return best
 
 
-## Allongé, il suit son radeau, jusqu'au premier pas (ou au premier geste, qui arrête
-## l'émote, ou si le lit s'en va).
+## Vrai si le radeau du lit où il est couché n'est plus là.
+func _bed_is_gone() -> bool:
+	return _bed[0] != Bed.ASHORE and not is_instance_valid(rafts.get(_bed[0]))
+
+
+## Allongé, il reste sur son lit (et suit son radeau) jusqu'au premier pas, ou au premier
+## geste, qui arrête l'émote ; ou si le lit s'en va, ou si l'on pose quelque chose dessus.
 func _rest(captured: bool, delta: float) -> void:
-	if not is_instance_valid(_bed_raft) or not Blocks.is_home(_bed_raft.structure.get_block(_bed)) \
+	if _bed_is_gone() or not Bed.is_open(_bed[1], _blocks_by(_bed)) \
 			or captured and (Input.get_vector("move_left", "move_right", "move_forward", "move_back") != Vector2.ZERO
 				or Input.is_action_pressed("jump")) \
 			or _curled and avatar.current_loop_emote() != WS.REST_EMOTE:
 		_get_up()
 		return
+	var frame := _frame_of(_bed)
 	velocity = Vector3.ZERO
-	global_position = _bed_raft.next_transform * RaftShape.lying_in(_bed)
-	var yaw := _bed_raft.next_transform.basis.get_euler().y
+	global_position = frame * Bed.lying_in(_bed[1])
+	var yaw := frame.basis.get_euler().y
 	rotation.y += angle_difference(_bed_yaw, yaw)
 	_bed_yaw = yaw
 	avatar.turn_body(yaw + PI / 2.0)
@@ -489,18 +527,47 @@ func _rest(captured: bool, delta: float) -> void:
 		server.request_emote.rpc_id(WS.SERVER_PEER_ID, WS.REST_EMOTE)
 
 
-## Debout, là où il était avant, ou au plus près.
+## Debout, là où il était avant s'il y tient encore, sinon au plus près du lit.
 func _get_up() -> void:
-	if is_instance_valid(_bed_raft):
-		var place: Variant = _bed_raft.shape.place_at(_bed_from)
-		global_position = _bed_raft.next_transform * (place if place != null else _bed_from)
+	if _bed[0] == Bed.ASHORE:
+		global_position = _place_ashore()
+	elif not _bed_is_gone():
+		var raft: Raft = rafts[_bed[0]]
+		var from: Vector3 = _bed_from + raft.cell_offset()
+		var place: Variant = raft.shape.place_at(from)
+		global_position = raft.next_transform * (place if place != null else from)
 	_leave_bed()
 
 
+## Où se relever d'un lit à terre ; sur lui, s'il n'y a de place nulle part.
+func _place_ashore() -> Vector3:
+	if _bed_from != null:
+		if world.get_block(Vector3i((_bed_from as Vector3).floor())) == Blocks.WATER:
+			return _bed_from # il nageait
+		var y := world.nearest_stand(_bed_from)
+		var back := Vector3(_bed_from.x, y, _bed_from.z)
+		if not is_nan(y) and y <= _bed_from.y + WS.RELIEF_HALF_STEP and _has_room(back):
+			return back
+	var cell: Variant = Bed.way_out(_bed[1], world.get_block)
+	return Vector3(cell.x + 0.5, world.feet_y(cell.x + 0.5, cell.z + 0.5, cell.y), cell.z + 0.5) if cell != null else global_position
+
+
+## Vrai si le corps tient debout, les pieds en `feet` : rien de plein à ses flancs ni à sa
+## tête (en bas, la pente a le droit de le toucher).
+func _has_room(feet: Vector3) -> bool:
+	var r := WS.PLAYER_RADIUS * WS.BODY_FOOT_SPREAD
+	for y: float in [WS.PLAYER_HEIGHT * 0.5, WS.PLAYER_HEIGHT]:
+		for x: float in [-r, r]:
+			for z: float in [-r, r]:
+				if world.is_solid_seen(feet + Vector3(x, y, z)):
+					return false
+	return true
+
+
 func _leave_bed() -> void:
-	if _bed_raft == null:
+	if not is_resting():
 		return
-	_bed_raft = null
+	_bed = []
 	head.position.y = WS.PLAYER_EYE_HEIGHT
 	avatar.stop_emote()
 
@@ -1016,7 +1083,7 @@ func _rise_to_ground(more_than: float) -> bool:
 ## Un bloc vient de se poser (ou de changer) dans la colonne des pieds : on se
 ## tient dessus. On ne tombe pas ici : c'est l'affaire de la physique.
 func _on_block_changed(pos: Vector3i, _id: int) -> void:
-	if waiting_for_terrain or flying or driving_raft != null:
+	if waiting_for_terrain or flying or driving_raft != null or is_resting():
 		return
 	if body_aabb().intersects(AABB(Vector3(pos), Vector3.ONE)):
 		_rise_to_ground(WS.SHOWN_TOUCH)
@@ -1026,7 +1093,7 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 ## les pieds (le sol reprend sa grille autour d'un bloc posé, une falaise
 ## entamée ses étages).
 func _on_square_changed(key: Vector2i) -> void:
-	if waiting_for_terrain or flying or driving_raft != null:
+	if waiting_for_terrain or flying or driving_raft != null or is_resting():
 		return
 	var here := ReliefView.key_of(floori(global_position.x), floori(global_position.z))
 	if maxi(absi(key.x - here.x), absi(key.y - here.y)) <= 1:
@@ -1080,7 +1147,7 @@ func _report_position(delta: float) -> void:
 	if _report_timer > 0.0 or server == null:
 		return
 	_report_timer = 1.0 / WS.POSITION_REPORT_RATE
-	var raft := raft_under()
+	var raft: Raft = rafts.get(_bed[0]) if is_resting() else raft_under()
 	var local := Vector3.ZERO
 	if driving_raft != null and is_instance_valid(driving_raft):
 		raft = driving_raft

@@ -331,10 +331,6 @@ func turn_body(yaw: float) -> void:
 	_body_yaw_set = true
 
 
-func turn_body_by(angle: float) -> void:
-	turn_body(_body_yaw + angle)
-
-
 ## Arrête l'émote en boucle en cours (fondu de sortie) ; rien sinon.
 func stop_emote() -> void:
 	if _loop_emote != "":
@@ -531,6 +527,8 @@ func _apply_emotes(pose: Dictionary, delta: float, look_pitch: float) -> float:
 			_loop_fade = maxf(_loop_fade - delta / AvatarMotion.EMOTE_FADE_OUT, 0.0) \
 				if delta > 0.0 else _loop_fade
 		var e := AvatarMotion.emote_pose(_loop_emote, _loop_t, look_pitch)
+		if _loop_emote == WS.REST_EMOTE and not VisualSettings.relief():
+			e["root"] += Vector3.UP * (1.0 - OuvrageMesh.LIT_MATELAS) # en cubes, son lit en est un : dessus
 		loop_weight = float(e["weight"]) * _loop_fade
 		_blend_emote(pose, e, loop_weight)
 		if _loop_stopping and _loop_fade <= 0.0:

@@ -55,9 +55,6 @@ var _local_pos := Vector3.ZERO
 ## Radeau à sa barre : dernier cap vu, virage lissé.
 var _helm: Raft
 var _helm_last_yaw := 0.0
-## Radeau où il est couché, et son cap à l'image d'avant.
-var _bed_raft: Raft = null
-var _bed_yaw := 0.0
 var _turn := 0.0
 var _far := false
 var _shadow := true
@@ -150,9 +147,16 @@ func set_state(state: Array) -> void:
 	_probe_valid = false
 
 
-## Le lit de `raft` où il est couché (sa case), ou null.
-func bed_aboard(raft: Raft) -> Variant:
-	return raft.shape.bed_under(_local_target) if _carrier == raft and avatar.current_loop_emote() == WS.REST_EMOTE else null
+## Le lit où il est couché (son adresse, core/bed.gd), ou null : ce qu'en dirait le serveur
+## (NightKeeper.bed_of).
+func bed() -> Variant:
+	if avatar.current_loop_emote() != WS.REST_EMOTE:
+		return null
+	if is_instance_valid(_carrier):
+		var aboard: Variant = _carrier.shape.bed_under(_local_target)
+		return [_carrier.raft_id, aboard] if aboard != null else null
+	var ashore: Variant = Bed.under(_target_position, world.get_block) if world != null else null
+	return [Bed.ASHORE, ashore] if ashore != null else null
 
 
 ## Radeau affiché à bord duquel l'état `state` le place (6e et 7e valeurs,
@@ -298,13 +302,9 @@ func _process(delta: float) -> void:
 			yaw_rate = angle_difference(_helm_last_yaw, helm.global_rotation.y) / delta
 		_helm_last_yaw = helm.global_rotation.y
 	_helm = helm
-	# Couché à bord, il tourne avec son lit.
-	var bed := _carrier if avatar.current_loop_emote() == WS.REST_EMOTE else null
-	if bed != null:
-		if bed == _bed_raft:
-			avatar.turn_body_by(angle_difference(_bed_yaw, bed.global_rotation.y))
-		_bed_yaw = bed.global_rotation.y
-	_bed_raft = bed
+	var in_bed: Variant = bed()
+	if in_bed != null: # la tête sur l'oreiller, même s'il s'est couché avant qu'on arrive
+		avatar.turn_body((0.0 if in_bed[0] == Bed.ASHORE else _carrier.global_rotation.y) + PI / 2.0)
 	_turn = lerpf(_turn, clampf(yaw_rate / WS.AVATAR_HELM_FULL_TURN, -1.0, 1.0), k)
 	if helm == null and _carrier == null:
 		_probe(position)

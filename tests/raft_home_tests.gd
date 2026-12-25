@@ -427,7 +427,7 @@ func _test_bunk_drawing() -> void:
 				if p.y > best.y:
 					best = p
 			return best.z
-		var alone := {bed: Blocks.BUNK}
+		var alone := {bed: Blocks.BUNK, bed + Vector3i.DOWN: P, bed + Vector3i(0, -1, 1): P}
 		var turned := []
 		for d in RaftShape.SIDES:
 			for id: int in [P, Blocks.GLASS, Blocks.LANTERN]:
@@ -440,7 +440,7 @@ func _test_bunk_drawing() -> void:
 		t.check(walled.position.z >= bed.z - 0.001 and walled.end.z <= bed.z + 1.001, "entre deux cloisons, elle n'entre pas dedans (%s)" % walled)
 		var two: AABB = box.call(alone.merged({bed + Vector3i.BACK: Blocks.BUNK}))
 		var over := 1.0 + PasseurMesh.HIPS_HEIGHT + AvatarMotion.REST_ROOT.y - OuvrageMesh.LIT_MATELAS
-		t.check(over > 0.08 and over < 0.2, "couché, il touche le matelas : le bassin à %.2f" % over)
+		t.check(over > 0.12 and over < 0.24, "couché, il touche le matelas : le bassin à %.2f" % over)
 		t.check(is_equal_approx(two.end.z, bed.z + 1.0) and absf(two.position.z - one.position.z) < 0.001, "deux bout à bout : un long lit, sans pied au milieu (%s)" % two))
 
 
@@ -532,7 +532,7 @@ func _test_home_play() -> void:
 	t._teleport(player, raft.global_transform * Vector3(0.0, 1.05, 0.6))
 	await t._frames(20)
 	await _look(player, raft, Vector3(-1.0, 1.6, -0.5))
-	t.check(player.targets_bunk() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "« %s »" % hud.hint_text())
+	t.check(not player.aimed_bed().is_empty() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "« %s »" % hud.hint_text())
 	player.interact()
 	await t._frames(3)
 	t.check(hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_REST), Hud._gesture(["go_home"], Hud.BUNK_HOME)] and not player.is_resting(), "chez soi ; « %s »" % hud.hint_text())

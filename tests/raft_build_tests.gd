@@ -348,7 +348,7 @@ func _test_raft_aboard_only() -> void:
 	var never := range(Blocks.COUNT).filter(func(id: int) -> bool: return not Blocks.goes_aboard(id))
 	var only := range(Blocks.COUNT).filter(func(id: int) -> bool: return not Blocks.goes_ashore(id))
 	t.check(never == [Blocks.TOTEM, Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT, Blocks.PASSAGE_STONE]
-		and only == [Blocks.SAIL, Blocks.BUNK], "jamais à bord : ce qui tient à un lieu ; à bord seulement : voile et couchette (%s, %s)" % [never, only])
+		and only == [Blocks.SAIL], "jamais à bord : ce qui tient à un lieu ; à bord seulement : la voile (%s, %s)" % [never, only])
 	t.check(not Blocks.goes_aboard(1500) and not Blocks.goes_ashore(-1), "bloc inconnu : nulle part")
 	var all := _sea()
 	var server: GameServer = all[0]

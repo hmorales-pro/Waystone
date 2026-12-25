@@ -154,7 +154,7 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
-	"res://tests/night_tests.gd"]
+	"res://tests/night_tests.gd", "res://tests/bed_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -26796,7 +26796,7 @@ func _test_arrival_veil() -> void:
 	check(inside, "la cabane d'essai tient dans son carré")
 	var missing := range(Blocks.COUNT).filter(func(id: int) -> bool: return OuvrageMesh.dessine(id) and not ids.has(id))
 	check(missing == [Blocks.SAIL, Blocks.BUNK] and ids.keys().any(ReliefView.en_cube),
-		"la cabane d'essai porte tout ce que l'allure construit, sauf ce qui est du radeau (manque : %s)" % [missing])
+		"la cabane d'essai porte tout ce que l'allure construit, sauf la voile et la couchette (manque : %s)" % [missing])
 	for id: int in missing: # la toile, elle, a son exemplaire à côté (Prechauffe._ready)
 		var alone := OuvrageMesh.new()
 		alone.construire_a_bord({Vector3i.ZERO: id}, VisualSettings.allure())

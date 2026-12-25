@@ -45,7 +45,7 @@ var veil: ArrivalVeil
 const DECK_EXTEND := "agrandir le pont"
 const DECK_CHOOSE := "prendre des planches, pour agrandir le pont"
 const DECK_NEED := "agrandir le pont : il faut des planches"
-## Aide devant une couchette visée à bord.
+## Aide devant une couchette visée.
 const BUNK_CHOOSE := "faire de cette couchette ton chez-toi"
 const BUNK_REST := "t'allonger"
 const BUNK_HOME := "revenir ici, de partout"
@@ -1624,7 +1624,8 @@ func _first_hint() -> Array[Dictionary]:
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
-	return bunk_hint(player.interaction.target_raft) if player.targets_bunk() else ([] as Array[Dictionary])
+	var bed := player.aimed_bed()
+	return bunk_hint(bed) if not bed.is_empty() else ([] as Array[Dictionary])
 
 
 ## La même, en une phrase (« E : lâcher la barre »).
@@ -1672,14 +1673,17 @@ func stone_hint() -> Array[Dictionary]:
 	return [_gesture([], "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have))]
 
 
-## Aide devant la couchette visée à bord de `raft` (après la bête, avant la barre).
-func bunk_hint(raft: Raft) -> Array[Dictionary]:
-	var cell: Vector3i = player.interaction.raft_cell
-	if player.rests_there() and player.free_bed(raft, cell) == null:
-		return [_gesture([], NightRest.TAKEN_TEXT % player.sleeper_in(raft, cell))]
+## Aide devant le lit visé (après la bête, avant la barre) : à terre, on s'y allonge, sans
+## plus ; à bord, la couchette fait aussi son chez-soi.
+func bunk_hint(bed: Array) -> Array[Dictionary]:
+	if player.rests_there(bed) and player.bed_refusal(bed) != "":
+		return [_gesture([], player.bed_refusal(bed))]
+	if bed[0] == Bed.ASHORE:
+		return [_gesture(["interact"], BUNK_REST)]
+	var raft: Raft = player.rafts[bed[0]]
 	if not player.is_crew_of(raft):
 		return [_gesture(["interact"], BUNK_OTHER % raft.owner_name)]
-	if player.rests_there():
+	if player.rests_there(bed):
 		return [_gesture(["interact"], BUNK_REST), _gesture(["go_home"], BUNK_HOME)]
 	return [_gesture(["interact"], BUNK_CHOOSE)]
 

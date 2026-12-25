@@ -96,13 +96,14 @@ func _test_plank_and_hole() -> void:
 func _test_clear_side() -> void:
 	var bed := Vector3i(1, 1, 1)
 	var cells := {bed: Blocks.BUNK}
-	t.check(Player.clear_side(cells, bed) == Vector3i.RIGHT, "rien autour : d'un flanc")
+	var is_full := func(c: Vector3i) -> bool: return cells.has(c)
+	t.check(Player.clear_side(is_full, bed) == Vector3i.RIGHT, "rien autour : d'un flanc")
 	cells[bed + Vector3i.RIGHT] = Blocks.WORKBENCH
-	t.check(Player.clear_side(cells, bed) == Vector3i.RIGHT, "un établi contre le lit, plus bas que les yeux, n'y gêne pas")
+	t.check(Player.clear_side(is_full, bed) == Vector3i.RIGHT, "un établi contre le lit, plus bas que les yeux, n'y gêne pas")
 	cells[bed + Vector3i(1, 1, 0)] = P
-	t.check(Player.clear_side(cells, bed) == Vector3i.LEFT, "un mur à droite : de l'autre flanc")
+	t.check(Player.clear_side(is_full, bed) == Vector3i.LEFT, "un mur à droite : de l'autre flanc")
 	cells[bed + Vector3i(-1, 1, 0)] = P
-	t.check(Player.clear_side(cells, bed) == Vector3i.BACK, "entre deux murs : des pieds, là où il y a la place")
+	t.check(Player.clear_side(is_full, bed) == Vector3i.BACK, "entre deux murs : des pieds, là où il y a la place")
 
 
 func _test_room_near() -> void:

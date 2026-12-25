@@ -256,6 +256,10 @@ func _follow(delta: float) -> void:
 	var pivot := eye + to_pivot.normalized() * clampf(reach - WS.THIRD_PERSON_MARGIN, 0.0, to_pivot.length()) \
 		if to_pivot.length() > 0.001 else eye
 	var hit := _ray_distance(pivot, look.z, wanted + WS.THIRD_PERSON_MARGIN)
+	if player.is_resting():
+		var above := _ray_distance(pivot + Vector3.UP * WS.REST_HEADROOM, look.z, wanted + WS.THIRD_PERSON_MARGIN)
+		if above >= WS.REST_VIEW_LEAST:
+			hit = minf(hit, above)
 	var allowed := allowed_distance(wanted, hit)
 	distance = allowed if first_frame else follow_distance(distance, allowed, delta)
 	var water_min := -INF if eye.y < WS.SEA_LEVEL else WS.SEA_LEVEL + WS.THIRD_PERSON_WATER_CLEARANCE

@@ -20,14 +20,14 @@ func _init(p_server: GameServer) -> void:
 	server = p_server
 
 
-## Le lit où `p` est couché, ou null. Seul endroit qui sait où un lit peut être : à bord d'un
-## radeau aujourd'hui (réglage « aboard » de la couchette).
+## Le lit où `p` est couché (son adresse, core/bed.gd), ou null. Seul endroit du serveur qui
+## sait où un lit peut être : à bord du radeau où il est, sinon dans le monde.
 func bed_of(p: ServerPlayer) -> Variant:
 	if p.emote != WS.REST_EMOTE or p.waits_aboard:
 		return null
 	var raft := server.vehicles.get_raft(p.raft_id)
-	var cell: Variant = raft.shape.bed_under(p.raft_local) if raft != null else null
-	return [raft.id, cell] if cell != null else null
+	var cell: Variant = raft.shape.bed_under(p.raft_local) if raft != null else Bed.under(p.position, server.world.get_block)
+	return [raft.id if raft != null else Bed.ASHORE, cell] if cell != null else null
 
 
 func step(delta: float) -> void:

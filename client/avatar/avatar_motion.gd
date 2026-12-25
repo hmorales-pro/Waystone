@@ -211,15 +211,16 @@ const STARGAZE_KNEE_UP := Vector2(0.8, -1.5)
 const STARGAZE_CHIN := 0.15
 ## Se reposer (WS.REST_EMOTE ; Player._lie_down) : couché sur le côté, la tête sur
 ## l'oreiller, à droite de son regard d'avant, les genoux ramenés et les mains près du
-## visage : pelotonné ainsi, il tient sur une couchette d'un bloc.
-const REST_ROOT := Vector3(-0.32, -1.13, -0.12) # la hanche sur le matelas (OuvrageMesh.LIT_MATELAS)
+## visage : pelotonné ainsi, il tient entre le chevet et le pied d'une couchette
+## (OuvrageMesh.LIT_…), sans les traverser.
+const REST_ROOT := Vector3(-0.345, -1.10, -0.24) # la hanche sur le matelas (OuvrageMesh.LIT_MATELAS)
 const REST_TURN := Vector3(0.0, PI, PI / 2.0 - 0.10)
-const REST_HIP := Vector2(1.6, 1.75) # jambe du dessous, du dessus
-const REST_KNEE := Vector2(-2.3, -2.2)
+const REST_HIP := Vector2(1.86, 1.86) # jambe du dessous, du dessus
+const REST_KNEE := Vector2(-2.5, -2.5)
 const REST_ARM := Vector2(1.2, 1.5)
 const REST_ELBOW := Vector2(2.0, 1.9)
-const REST_SPINE := -0.40
-const REST_CHIN := -0.28
+const REST_SPINE := -0.59
+const REST_CHIN := -0.44
 ## Respiration des poses en boucle (rad).
 const EMOTE_BREATH := 0.03
 

@@ -107,8 +107,8 @@ const COUNT := 33
 ##   cette famille (Items, « tool ») en prend plusieurs à la fois là où la
 ##   nature les a mis (core/tool_effects.gd). Sans outil, rien ne change.
 ## - aboard : où il se pose (jalon 11, une des ABOARD_…) : dans le monde et à bord
-##   d'un radeau (défaut), à bord seulement (voile, couchette), ou jamais à bord
-##   (ce qui tient à un lieu : totem, pierres)
+##   d'un radeau (défaut), à bord seulement (voile), ou jamais à bord (ce qui tient à
+##   un lieu : totem, pierres)
 ## - deck : le pont d'un radeau se prolonge avec lui (jalon 11) ; les autres blocs se
 ##   posent dessus
 ## - sail : nombre de voiles que vaut le bloc, à bord (jalon 11, RaftShape.sails) :
@@ -116,8 +116,10 @@ const COUNT := 33
 ##   (VoileMesh) au lieu d'un cube
 ## - clear_above : cases qui restent libres au-dessus de lui à bord (mât et toile) :
 ##   demandées à la pose, puis réservées
-## - home : on y fait son chez-soi (jalon 11, couchette) : H et le réveil d'un
-##   évanoui ramènent à côté de lui (GameServer.handle_home_aboard)
+## - home : un lit (jalon 11, couchette) : on s'y allonge, et la nuit on y dort
+##   (core/bed.gd). À bord, on en fait aussi son chez-soi : H et le réveil d'un
+##   évanoui ramènent à côté de lui (GameServer.handle_home_aboard) ; à terre, le
+##   chez-soi reste le totem
 ## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
 ##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
 ##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
@@ -218,7 +220,7 @@ const DEFS := [
 	# Lit de planches : le matelas de feuilles, la couverture terre cuite qui
 	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
 	{"key": "bunk", "name": "Couchette", "form": "bunk", "color": Color("b98f5c"), "top_color": Color("b9604a"), "frame": Color("5b3f27"),
-		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_ONLY, "home": true,
+		"solid": true, "transparent": false, "look": "crafted", "home": true,
 		"inlay": {"pattern": "bedding", "colors": [Color("b9604a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
 	# Pierre moussue : un gué de pavés en arc, d'une base à l'autre.
 	{"key": "passage_stone", "name": "Pierre de passage", "color": Color("6f7f73"), "frame": Color("3d4a43"),
@@ -446,7 +448,7 @@ static func clear_above(id: int) -> int:
 	return get_def(id).get("clear_above", 0) if is_valid(id) else 0
 
 
-## Vrai si l'on fait son chez-soi de ce bloc (réglage « home » : la couchette).
+## Vrai si ce bloc est un lit (réglage « home » : la couchette).
 static func is_home(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("home", false)
 

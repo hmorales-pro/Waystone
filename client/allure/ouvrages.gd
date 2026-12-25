@@ -46,9 +46,10 @@ const SCULPTE_MAX := 1.45 # on n'étire pas un petit objet au-delà
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
 const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
 const LIT_BORD := 0.13 # la couchette : ce qui la sépare du bord de son bloc, sur les côtés
-const LIT_DEBORD := 0.16 # ce dont elle dépasse, en long
+const LIT_DEBORD := 0.32 # ce dont elle dépasse au pied, si la place y est
 const LIT_TETE := 0.99 # hauteurs du chevet, du pied, du matelas
 const LIT_PIED := 0.80
+const LIT_PIED_BAS := 0.61 # sans la place : les pieds de qui y dort passent par-dessus
 const LIT_MATELAS := 0.62
 const CORDE := Color("cdb78c")
 
@@ -913,27 +914,31 @@ func _feu(c: Vector3i) -> void:
 
 
 ## Couchette : un châlit bas sur ses pieds, un matelas, un oreiller et une couverture de
-## laine bordée. La tête est toujours vers l'avant du radeau : rien de ce qu'on pose à
-## côté ne la tourne. Elle dépasse un peu de son bloc là où rien ne gêne, sinon elle
-## serait plus large que longue ; bout à bout, deux n'en font qu'une, longue, et côte à
-## côte, un grand lit.
+## laine bordée. La tête est toujours du même côté (−z : à bord, vers l'avant) : rien de ce
+## qu'on pose à côté ne la tourne, et l'oreiller y a toujours la même place : c'est là que
+## se couche le Passeur (AvatarMotion.REST_ROOT). Son pied dépasse de son bloc là où rien
+## ne gêne et où le sol continue, sinon elle serait plus large que longue ; bout à bout,
+## deux n'en font qu'une, longue, et côte à côte, un grand lit.
 func _couchette(c: Vector3i) -> void:
 	var suite := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.BUNK
-	var libre := func(d: Vector3i) -> bool: return _b.get(c + d, Blocks.AIR) == Blocks.AIR
 	var tete: bool = not suite.call(Vector3i.FORWARD)
 	var bout: bool = not suite.call(Vector3i.BACK)
+	var devant := c + Vector3i.BACK
+	var sous := devant + Vector3i.DOWN
+	var longue: bool = _b.get(devant, Blocks.AIR) == Blocks.AIR and not _sol(devant) \
+		and (_sol(sous) or Blocks.is_solid(_b.get(sous, Blocks.AIR)))
 	var o := Vector3(c)
 	var pied := _appui(c) - c.y
 	var x0 := 0.0 if suite.call(Vector3i.LEFT) else LIT_BORD
 	var x1 := 1.0 if suite.call(Vector3i.RIGHT) else 1.0 - LIT_BORD
-	var z0 := 0.0 if not tete else (-LIT_DEBORD if libre.call(Vector3i.FORWARD) else 0.02)
-	var z1 := 1.0 if not bout else (1.0 + LIT_DEBORD if libre.call(Vector3i.BACK) else 0.98)
+	var z0 := 0.02 if tete else 0.0
+	var z1 := 1.0 if not bout else (1.0 + LIT_DEBORD if longue else 0.98)
 	var bois := _couleur(Genre.POUTRE, Blocks.LOG)
 	var clair := _couleur(Genre.PLANCHE, Blocks.PLANKS)
 	var laine := func(k: Color) -> Color: return Color(k.srgb_to_linear(), 0.0)
 	var pose := func(lo: Vector3, hi: Vector3, sens: int, k: Color, genre: int) -> void: _boite(o + lo, o + hi, sens, k, genre)
 	# Chevets : deux montants, des planches entre eux, une traverse ronde ; le pied, plus bas.
-	for chevet: Array in [[tete, z0, LIT_TETE], [bout, z1 - 0.09, LIT_PIED]]:
+	for chevet: Array in [[tete, z0, LIT_TETE], [bout, z1 - 0.09, LIT_PIED if longue else LIT_PIED_BAS]]:
 		if not chevet[0]:
 			continue
 		var z: float = chevet[1]
@@ -954,7 +959,7 @@ func _couchette(c: Vector3i) -> void:
 	pose.call(Vector3(x0 - 0.02, 0.36, c0), Vector3(x1 + 0.02, LIT_MATELAS + 0.045, m1), 2, laine.call(Color(Blocks.get_def(Blocks.BUNK)["top_color"])), Genre.LAINE)
 	if tete:
 		pose.call(Vector3(x0 - 0.026, 0.42, c0 - 0.07), Vector3(x1 + 0.026, LIT_MATELAS + 0.056, c0 + 0.04), 0, laine.call(MatterMesh.LINEN), Genre.LAINE)
-	var bandes := 3 if tete and bout else 4
+	var bandes := maxi(roundi((m1 - c0) / 0.25), 1)
 	for i in bandes:
 		var z := lerpf(c0 + 0.04 * float(tete), m1, (i + 0.65) / bandes)
 		pose.call(Vector3(x0 - 0.025, 0.37, z), Vector3(x1 + 0.025, LIT_MATELAS + 0.051, z + 0.045), 0, laine.call(MatterMesh.STRIPE), Genre.LAINE)

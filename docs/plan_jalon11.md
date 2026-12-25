@@ -310,7 +310,7 @@ bloc ») :
 
 | Réglage | Sens |
 |---|---|
-| `aboard` | `"both"` par défaut (monde et radeau), `"only"` (voile, couchette), `"never"` (totem, pierre de passage, pierres de chemin) |
+| `aboard` | `"both"` par défaut (monde et radeau), `"only"` (voile ; la couchette aussi à l'origine, ouverte à terre depuis), `"never"` (totem, pierre de passage, pierres de chemin) |
 | `sail` | nombre de voiles que le bloc vaut (1) |
 | `clear_above` | cases libres demandées au-dessus à la pose (voile : 3) ; elles le restent ensuite, et comptent dans la hauteur du radeau sous une arche (`RaftShape.is_mast_room`) |
 | `dress` | habillage mid-poly : `"sail"`, `"bunk"`, `"passage"` ajoutés à `DRESSES` |
@@ -491,7 +491,15 @@ En solo la réponse est immédiate.
   qu'il voit : sur une vraie couchette, une personne par couchette. Qui charge encore le pays
   n'est pas attendu. L'appétit ne bouge pas, les forces reviennent de ce que la nuit aurait
   rendu ; ni radeau ni bête n'avance pendant ce temps. À l'écran, la nuit file en sept secondes.
-  Pas de règle du monde : cela vaut partout. Protocole 37. Les lits à terre restent à demander.
+  Pas de règle du monde : cela vaut partout. Protocole 37.
+- **Lits à terre** (décidé après coup, à la demande du porteur du projet) : la même couchette se
+  pose dans une maison, selon les règles de tous les blocs. E : on s'y allonge tout de suite ;
+  elle ne change pas de chez-soi (à terre, c'est le totem, et le carnet le dit). Une seule notion
+  de lit, `core/bed.gd` : une couchette où rien n'est posé juste au-dessus, désignée par
+  `[radeau ou 0, case]` ; le serveur, le joueur et ceux qui le voient la lisent tous. On dort l'un
+  à terre, l'autre à bord. On se relève d'où l'on venait, sinon là où l'on peut sortir sans
+  traverser un mur, sinon sur le lit. Aucun message nouveau : une version d'avant ouvre ce monde,
+  garde le lit et le montre ; on ne s'y couche pas.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
   (`home_position` ne lit que le monde), et le message porte **l'id du radeau et la place dans son
   repère**. Une position du monde laisserait le joueur dans le sillage d'un radeau en marche.
@@ -1019,7 +1027,7 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_raycast` | cellule et face visées, radeau tourné ; pose sur la tranche du pont depuis le pont |
 | `_test_raft_build_rights` | propriétaire oui, invité d'une base oui, visiteur non (avec message), invité retiré non ; trop loin, base d'un autre et zone d'une pierre sous la case : non |
 | `_test_raft_occupies` | un bloc du monde ne se pose pas dans une cabane, à aucun niveau |
-| `_test_raft_aboard_only` | voile et couchette refusées à terre ; totem et pierre de passage refusés à bord |
+| `_test_raft_aboard_only` | voile refusée à terre ; totem et pierre de passage refusés à bord |
 | `_test_raft_nothing_lost` | 3 000 poses et prises au hasard par trois amis : à chaque geste, sacs + radeau font le même compte, tout tient, la copie faite des seuls messages est celle du serveur ; relu de la sauvegarde : pareil |
 | `_test_raft_play` | vraie partie, sur le relief puis en cubes : prolonger le pont, bâtir, prendre, refus dits une fois, radeau d'un autre, révision manquée, monde rouvert |
 | `_test_raft_inventory` | poser retire un bloc, casser le rend, un refus ne change rien ; sac plein : casse refusée ; ni glanage ni hache à bord |
@@ -1034,7 +1042,8 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_sail_rules` | sur le pont, trois cases libres au-dessus qui le restent, hauteur sous une arche, recette, reprise |
 | `_test_raft_sail_mesh`, `_test_wind_look` | la toile (largeur entre deux murs, faces, budget de triangles) ; nuages, rafales et vagues suivent un vent qui tourne sans saut |
 | `tests/raft_home_tests.gd` (a5) | d'après une vraie partie : la barre garde une place, l'appel épargne les nageurs, se dégager d'une rive, cadence, sa couchette et pas une autre, aller-retour par une version plus ancienne, ce qui se dessine (pont sans jour, toit commencé, lit) ; et en partie : agrandir, la barre, s'allonger, descendre du toit en marche |
-| `tests/night_tests.gd` | dormir : la règle, ce qui se dit, seul, de jour, un vrai lit, à deux, un départ, une arrivée, le corps, le jour nouveau, la nuit qui file ; et en partie. Le réseau : `tests/net_peer.gd`, scénario du radeau |
+| `tests/night_tests.gd` | dormir : la règle, ce qui se dit, seul, de jour, un vrai lit, à deux, un départ, une arrivée, le corps, le jour nouveau, la nuit qui file ; et en partie. Le réseau : `tests/net_peer.gd`, scénario du radeau (l'hôte dort à terre, son invité à bord) |
+| `tests/bed_tests.gd` | lits à terre : la définition, la même qu'à bord ; se relever ; la pose, comme une planche ; la nuit, l'un à terre et l'autre à bord ; le corps en *Voyage* ; le dessin ; vu des autres ; et en partie, sur le plat, dans une pente, en cabane, muré, sur le relief puis en cubes |
 | `_test_raft_sail_play` | vraie partie : elle se gonfle, retombe, la vergue tourne, le vent est dit au barreur |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
 | `_test_raft_states_sparse` | radeau immobile depuis 1 s : au plus un état toutes les 5 s |

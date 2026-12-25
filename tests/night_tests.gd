@@ -191,7 +191,7 @@ func _test_real_bed() -> void:
 	tom.set_raft_position(0, Vector3.ZERO)
 	tom.start_emote(WS.REST_EMOTE, 0)
 	_run_server(server, LONG)
-	t.check(night.call(), "à terre non plus")
+	t.check(night.call(), "à l'eau non plus")
 	# Dans le lit, mais assis, ou sans rien dire.
 	_go(server, tom, RaftShape.lying_in(BED))
 	tom.last_emote_ms = -1
@@ -429,7 +429,7 @@ func _test_play() -> void:
 	player.interact()
 	t.check(hud.hint_text() == NightRest.TAKEN_TEXT % "Léa" and told == [NightRest.TAKEN_TEXT % "Léa"] and not player.is_resting(), "prise : « %s »" % hud.hint_text())
 	server._set_raft_block(r, bed + Vector3i.BACK, Blocks.BUNK)
-	t.check(player.free_bed(raft, bed + Vector3i.BACK) == bed + Vector3i.BACK and player.free_bed(raft, bed) == null, "au bout d'un long lit, il reste une place")
+	t.check(player.free_bed([r.id, bed + Vector3i.BACK]) == [r.id, bed + Vector3i.BACK] and player.free_bed([r.id, bed]).is_empty(), "au bout d'un long lit, il reste une place")
 	server._set_raft_block(r, bed + Vector3i.BACK, Blocks.AIR)
 	game.receive_player_left(77)
 	await t._frames(3)
