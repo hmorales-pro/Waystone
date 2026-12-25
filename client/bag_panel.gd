@@ -73,6 +73,8 @@ const TOOL_EFFECT_TEXTS := {
 const TARGET_TEXT := "Clique sur un bloc pour l'avoir sous la main."
 const TARGET_TOTEM_TEXT := "Cette place garde le totem : choisis-en une autre, en bas."
 const HOVER_TEXT := "Survole un bloc pour savoir où il se trouve."
+## Lignes gardées pour ce texte : rien ne bouge sous la souris quand il en prend deux.
+const INFO_LINES := 2
 ## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
 const EAT_TEXT := "Manger"
 const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
@@ -204,6 +206,9 @@ func _ready() -> void:
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_info.max_lines_visible = INFO_LINES
+	_info.custom_minimum_size.y = INFO_LINES * _info.get_line_height()
 	row.add_child(_info)
 	_clear_button = Button.new()
 	_clear_button.theme_type_variation = UiStyle.QUIET_BUTTON

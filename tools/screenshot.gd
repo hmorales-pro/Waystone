@@ -3922,14 +3922,19 @@ func _settle_for(names: Array, frames: int) -> void:
 ## Attend que le terrain soit chargé et maillé autour de `pos` (comme les
 ## autres vues : is_area_loaded), puis jusqu'à HORIZON_LOAD_RADIUS blocs
 ## (l'horizon : rives et îlots au loin), au plus HORIZON_LOAD_MAX_FRAMES
-## images en tout ; puis l'affichage se pose.
+## images en tout ; puis l'affichage se pose. Terrain caché (World.hide_terrain) : il
+## ne se bâtit que tout près, l'horizon est celui du relief et de la forêt.
 func _wait_horizon(world: World, pos: Vector3) -> void:
 	var waited := 0
 	while not world.is_area_loaded(pos, 4) and waited < HORIZON_LOAD_MAX_FRAMES:
 		await process_frame
 		waited += 1
 	var r := Vector3(HORIZON_LOAD_RADIUS, HORIZON_LOAD_HEIGHT, HORIZON_LOAD_RADIUS)
-	while not world.is_area_meshed(AABB(pos - r, r * 2.0)) and waited < HORIZON_LOAD_MAX_FRAMES:
+	var there := func() -> bool:
+		if world.visible:
+			return world.is_area_meshed(AABB(pos - r, r * 2.0))
+		return _game.relief_view.shown_part() >= 1.0 and _game.forest.avancement() >= 1.0
+	while not there.call() and waited < HORIZON_LOAD_MAX_FRAMES:
 		await process_frame
 		waited += 1
 	print("  horizon chargé en %d images%s" % [waited, " (délai dépassé)" if waited >= HORIZON_LOAD_MAX_FRAMES else ""])

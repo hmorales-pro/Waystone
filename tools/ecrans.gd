@@ -16,7 +16,7 @@ extends SceneTree
 ## roue, texte, evanoui. À bord d'un radeau devenu une maison (celle de
 ## tools/screenshot.gd) : radeau (une case visée), radeau_bord (prolonger le pont),
 ## radeau_nuit, radeau_barre (et le vent), radeau_lit, radeau_couche, radeau_carte,
-## radeau_sac (voile et couchette dans la barre et le sac).
+## radeau_sac (voile et couchette dans la barre et le sac), radeau_carnet.
 ## (nécessite un affichage ; sur un serveur Linux : xvfb-run).
 
 const NOM := "__ecrans"
@@ -39,7 +39,7 @@ const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "way
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
 const SAC_A_BORD := {"waystone:sail": 1, "waystone:bunk": 2}
 const MAISON := preload("res://tools/screenshot.gd")
-const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac"]
+const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac", "radeau_carnet"]
 const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
@@ -434,6 +434,24 @@ func _radeau(me: ServerPlayer) -> void:
 		await _poser(POSE)
 		await _photo("radeau_sac")
 		hud.bag_panel.close_bag()
+	if _veut("radeau_carnet"):
+		await _carnet_a_bord()
+
+
+## La page de la couchette, quand on habite à bord (copie du client).
+func _carnet_a_bord() -> void:
+	var panel := hud.journal_panel
+	for cle: String in ["waystone:planks", "waystone:summon_raft", "waystone:take_helm", "waystone:extend_raft", "waystone:bunk", "waystone:home_aboard"]:
+		game.journal.note(Journal.SAVOIR_FAIRE, cle, {Journal.ENTRY_DAY: 2, Journal.ENTRY_AT: [floori(player.global_position.x), floori(player.global_position.z)]})
+	panel.open_journal()
+	panel.select_tab(JournalPanel.Tab.SKILLS)
+	for i in panel.entry_count():
+		panel.select_entry(i)
+		if panel.selected_key() == "waystone:home_aboard":
+			break
+	await _poser(POSE)
+	await _photo("radeau_carnet")
+	panel.close_journal()
 
 
 ## Debout en `ou`, le regard vers `vers` (repère du radeau).

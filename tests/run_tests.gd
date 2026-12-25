@@ -15835,6 +15835,8 @@ func _test_carnet_content() -> void:
 	for region: String in WS.JOURNAL_LAND_REGIONS + [Journal.REGION_ISLETS, Journal.REGION_PEAKS]:
 		expected[Journal.FRAGMENTS].append(WS.WAYSTONE_ENGRAVING_PREFIX + region.trim_prefix(WS.BASE_NAMESPACE))
 	check(expected[Journal.FRAGMENTS].size() == 22, "15 fragments et 7 gravures attendus")
+	for gesture: String in expected[Journal.SAVOIR_FAIRE]:
+		check(JournalPanel.GESTURE_ICONS.has(gesture), "%s : son icône, sinon la case vide d'une entrée pas encore trouvée" % gesture)
 	for id in Blocks.COUNT:
 		if Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and id != Blocks.UNKNOWN \
 				and not Recipes.makes(id):
@@ -23256,6 +23258,7 @@ func _test_solo_craft() -> void:
 	for id: int in Blocks.PLACEABLE:
 		full[id] = 1
 	_set_inventory(full)
+	hud.clear_notifications() # le sac dit aussi le dernier message : long, il prend une ligne de plus
 	await _frames(3)
 	# La même icône dans le sac, les recettes et la barre.
 	var lantern_sw := _swatch_in(bag.find_child("Item_lantern", true, false))
@@ -23275,7 +23278,7 @@ func _test_solo_craft() -> void:
 	# l'inventaire change.
 	if bag.is_recipe_list_scrolling():
 		var list: ScrollContainer = bag._recipe_scroll
-		for i in Recipes.LIST.size():
+		for i in 2 * Recipes.LIST.size(): # un cran fait un peu moins d'une ligne
 			_wheel(list.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 		await _frames(2)
 		var last := bag.get_recipe_row(Recipes.LIST[Recipes.LIST.size() - 1]["key"])
@@ -26539,7 +26542,12 @@ func _test_arrival_veil() -> void:
 		inside = inside and ReliefView.key_of(p.x, p.z) == Vector2i(60, 60)
 	check(inside, "la cabane d'essai tient dans son carré")
 	var missing := range(Blocks.COUNT).filter(func(id: int) -> bool: return OuvrageMesh.dessine(id) and not ids.has(id))
-	check(missing.is_empty() and ids.keys().any(ReliefView.en_cube), "la cabane d'essai porte tout ce que l'allure construit (manque : %s)" % [missing])
+	check(missing == [Blocks.SAIL, Blocks.BUNK] and ids.keys().any(ReliefView.en_cube),
+		"la cabane d'essai porte tout ce que l'allure construit, sauf ce qui est du radeau (manque : %s)" % [missing])
+	for id: int in missing: # la toile, elle, a son exemplaire à côté (Prechauffe._ready)
+		var alone := OuvrageMesh.new()
+		alone.construire_a_bord({Vector3i.ZERO: id}, VisualSettings.allure())
+		check(not alone.p0.is_empty() and alone.p1.is_empty(), "%s : la matière des planches, déjà préparée par la cabane" % Blocks.text_key(id))
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	for allure: Allure in [Allure.new(), peint]:
 		var rocks := Prechauffe.rochers(allure)

@@ -280,6 +280,12 @@ func _test_raft_map() -> void:
 	t.check(is_equal_approx(layer[1]["yaw"], 0.7) and layer[1]["x"] == 900.0 and layer[1]["z"] == 200.0, "à sa place, à son cap")
 	t.check(MapView.legend_entries(false, layer).size() == 7 and MapView.legend_entries(false, layer.slice(1)).size() == 6 and MapView.legend_entries().size() == 5,
 		"la légende n'explique que ce qui se voit")
+	var view := MapView.new()
+	view.size = Vector2(1280, 720)
+	var page := view.map_rect()
+	var whole := view.legend_rect(UiStyle.bold(), page, MapView.legend_entries(true, layer))
+	t.check(not whole.intersects(page) and whole.end.x <= view.size.x and whole.end.y <= page.end.y, "pierres et radeaux compris, elle tient dans la marge (%s)" % whole)
+	view.free()
 	# La proue montre le cap, comme la flèche du joueur et comme le radeau avance.
 	for yaw: float in [0.0, 0.7, -2.4]:
 		var bow := WaystoneMarks.hull_points(Vector2(50, 50), 10.0, yaw)[0] - Vector2(50, 50)
