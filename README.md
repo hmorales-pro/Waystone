@@ -173,6 +173,24 @@ Au premier lancement, un essai (vingt secondes au plus) mesure l'ordinateur, cho
 
 Le style et la qualité ne concernent que l'affichage : deux joueurs avec des réglages différents jouent ensemble normalement. Détail des réglages et coûts mesurés : [`docs/plan_jalon7.md`](docs/plan_jalon7.md) (`tools/mesh_cost.gd` mesure les triangles par réglage).
 
+## Jouer sans rien installer
+
+Une archive par système, `Waystone-<version>-mac.zip` et `Waystone-<version>-windows.zip` : on l'ouvre, on double-clique sur Waystone. Ni Godot, ni Git, ni terminal. Les mondes, le profil et l'image choisie sont les mêmes qu'avec `tools/jouer.sh`, et on peut passer de l'un à l'autre. La première fois, il faut dire oui (le jeu n'a pas de signature payante) :
+
+- **Mac** : clique sur « Terminé » dans le message, puis Réglages Système → « Confidentialité et sécurité » → « Sécurité » → « Ouvrir quand même ».
+- **Windows** : sors le jeu du `.zip` (clic droit, « Extraire tout »), ouvre Waystone, puis « Informations complémentaires » → « Exécuter quand même ».
+
+Le `Lis-moi.txt` de chaque archive le redit. À plusieurs, tout le monde prend la même version ; Mac et Windows jouent ensemble. Les [options de lancement](#options-de-lancement) marchent aussi, dans un terminal : `open -n -a Waystone --args -- --qualite=basse` sur Mac, `Waystone.exe -- --qualite=basse` sur Windows.
+
+### Les fabriquer
+
+```bash
+tools/fabriquer.sh --modeles   # la première fois : télécharge les modèles d'export de Godot (1,3 Go, vérifiés)
+tools/fabriquer.sh             # ensuite ; ou seulement : tools/fabriquer.sh mac windows
+```
+
+Les archives sont dans `build/`, avec `VERSION.txt` (version, commit, date). Un Mac, un PC ou Linux les fabrique toutes. Le numéro de version se change à un seul endroit : `config/version` dans `project.godot`. Les réglages d'export sont dans `export_presets.cfg`, les textes joints dans `tools/paquet/`. Un fichier que le jeu lit lui-même et qui n'est pas une ressource Godot doit être nommé par `include_filter` (testé). L'icône se refait avec `tools/icone_jeu.gd`.
+
 ## Installation sur Mac
 
 1. **Godot 4.8** (ou plus récent) :
@@ -295,7 +313,7 @@ docs/      cadrage, plans des jalons
 ## Points d'attention
 
 - **Photos** : enregistrées dans le dossier `photos/` des données de Godot pour Waystone (`user://photos`, à côté de `saves/`), une image PNG datée par photo.
-- **Exporter le jeu** : les fichiers `content/**/*.json` ne sont pas des ressources Godot et ne partent pas dans l'export par défaut. Dans le préréglage d'export (onglet Ressources), ajouter `content/*.json` au « Filtre pour exporter les fichiers/dossiers non-ressources ». Sans eux, le jeu tourne, mais le carnet de route n'a que des textes génériques et il n'y a ni bêtes ni objets (la sortie du jeu le signale au premier accès).
+- **Exporter le jeu** : par `tools/fabriquer.sh` (voir « Les fabriquer »). Les fichiers `content/**/*.json` ne sont pas des ressources Godot : sans `include_filter`, le jeu tourne, mais le carnet de route n'a que des textes génériques et il n'y a ni bêtes ni objets. L'éditeur les fait aussi (Projet → Exporter), mais la version Mac n'y est pas signée comme il faut : voir `tools/fabriquer.sh`.
 
 - **Déterminisme Mac / Linux** : en multi, le client recalcule le terrain à partir de la seed. Le bruit est en virgule flottante : un serveur Linux et un client Mac (ARM) pourraient différer d'un bloc à de rares endroits. L'hôte envoie une empreinte du relief (`WorldShape.fingerprint`, 2 304 colonnes réparties sur tout le monde) : si celle du client diffère, un message l'avertit. Pas encore vérifié sur un vrai couple Mac / PC. En cas d'écart, le secours prévu est l'envoi des chunks par le serveur (pas encore fait).
 - **Mise à jour du relief** : changer `world/world_shape.gd` change tous les mondes existants. Incrémenter `WS.WORLDGEN_VERSION` (un avertissement s'affiche au chargement d'un ancien monde).
