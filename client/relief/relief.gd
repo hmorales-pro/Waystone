@@ -411,17 +411,13 @@ func _en_roche(code: int, base: int) -> bool:
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
 ## par trait, relevés de `releve` blocs. Dans une pente raide, une seule face
 ## couvre plusieurs blocs : seule la part du bloc visé est cernée, jamais ses
-## coins cachés, dont les traits couraient au travers de la pente. Un minerai se
-## montre par ses pierres : un éclat de face trop petit pour en porter (AIRE_MIN)
-## ne ferait qu'un petit triangle perdu à côté d'elles.
+## coins cachés, dont les traits couraient au travers de la pente.
 func contour(c: Vector3i, releve: float) -> PackedVector3Array:
 	var faces := {} # face (cells) -> ses morceaux
-	for m: Array in morceaux(c):
+	for m: Array in reperes(c):
 		(faces.get_or_add(m[2], []) as Array).append(m)
 	var traits := []
 	for face: int in faces:
-		if grappes.has(c) and _mesurer(faces[face])[0] < AIRE_MIN:
-			continue
 		var bords := [] # [a, b, normale] qu'aucun autre morceau de la face ne partage
 		for m: Array in faces[face]:
 			var part: PackedVector3Array = m[0]
@@ -611,6 +607,23 @@ func morceaux(c: Vector3i) -> Array:
 		for m: Array in _tranches(t):
 			if m[0] == c:
 				out.append([m[1], m[2], cells[t]])
+	return out
+
+
+## Les morceaux de la case `c` que le repère de visée cerne et peint. Un minerai se
+## montre par ses pierres : un éclat de face trop petit pour en porter (AIRE_MIN) ne
+## ferait qu'un petit triangle perdu à côté d'elles.
+func reperes(c: Vector3i) -> Array:
+	var tous := morceaux(c)
+	if not grappes.has(c):
+		return tous
+	var faces := {} # face (cells) -> ses morceaux
+	for m: Array in tous:
+		(faces.get_or_add(m[2], []) as Array).append(m)
+	var out := []
+	for face: Array in faces.values():
+		if _mesurer(face)[0] >= AIRE_MIN:
+			out.append_array(face)
 	return out
 
 

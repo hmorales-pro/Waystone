@@ -87,7 +87,7 @@ func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, grou
 		var corner := Vector3i(ground.x0, 0, ground.z0)
 		lines = shifted(ground.contour(pos - corner, LIFT), corner - pos)
 		if place != null:
-			wash = ground_wash(ground.morceaux(pos - corner))
+			wash = ground_wash(ground.reperes(pos - corner))
 			wash[0] = shifted(wash[0], corner - pos)
 		rim = shifted(ground.coque(pos - corner, RIM), corner - pos)
 		veil = shifted(ground.coque(pos - corner, VEIL), corner - pos)
@@ -189,7 +189,7 @@ static func face_wash(side: Vector3i) -> Array:
 	return _wash([_ring(side)], Vector3.ZERO)
 
 
-## Le lavis de ce que le sol montre d'une case (ReliefMesh.morceaux) : [points, trois par
+## Le lavis de ce que le sol montre d'une case (ReliefMesh.reperes) : [points, trois par
 ## triangle ; profondeur de chacun, de 0 au bord à 1 au milieu]. Le sol montre souvent
 ## une face en plusieurs triangles : ils ne font qu'une surface, relevée d'un seul tenant
 ## et dense à ses seuls bords (ceux du trait), jamais le long d'une couture.

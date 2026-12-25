@@ -148,10 +148,11 @@ règles du jeu, le réseau ou les sauvegardes.
   secondes de vrai ralentissement baissent la définition d'un cran ou plus,
   quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
   ne tient pas. Elle peut dépasser celle de l'essai si la carte graphique dit
-  qu'elle y garde sa marge. Une carte qui ne dit pas son temps (Metal, sans doute)
-  essaie aussi, un cran à la fois, après un calme de trois minutes, mais seulement
-  là où l'essai voyait encore une marge : des images à l'heure ne disent pas si elle
-  est à l'aise ou à bout, et à bout elle chaufferait. Un chargement ne compte pas ;
+  qu'elle y garde sa marge. Une carte qui ne dit pas son temps (Metal, sans doute),
+  ou dont l'essai n'a pas cru le temps, ne la dépasse jamais : des images à l'heure
+  ne disent pas si elle est à l'aise ou à bout, et cette marge est celle de la
+  chaleur et des lieux plus chers. Un essai pris un mauvais jour se refait au
+  lancement suivant, ou par « Refaire l'essai ». Un chargement ne compte pas ;
   si le processeur freine, on n'y touche pas.
 - **Tout en bas et toujours en retard** : on ne compare jamais avec le début de la
   descente (le lieu a pu changer), on rend la définition trois secondes et l'on

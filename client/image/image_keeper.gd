@@ -122,7 +122,7 @@ func _process(delta: float) -> void:
 		_forget_window()
 		return
 	_frames.append(clock.frame_ms)
-	if clock.gpu_ms > 0.0:
+	if plan["gpu"] and clock.gpu_ms > 0.0:
 		_gpus.append(clock.gpu_ms)
 	_cpus.append(clock.cpu_ms())
 	_window_ms += clock.frame_ms
@@ -130,7 +130,7 @@ func _process(delta: float) -> void:
 		return
 	var before: int = pacer["step"]
 	pacer = ImagePacer.next(pacer, ImagePacer.window(_frames, _gpus, room, _cpus), room,
-		ImagePacer.bounds(plan["start"], plan["bottom"], plan["top"], plan["cost"], plan["trial_ms"]))
+		ImagePacer.bounds(plan["start"], plan["bottom"], plan["top"], plan["cost"]))
 	if pacer["step"] != before:
 		ImageReport.note_change(before, pacer["step"], pacer["why"])
 	elif not (pacer["why"] as String).is_empty(): # comparé, et rien à changer
