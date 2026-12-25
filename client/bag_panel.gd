@@ -2,7 +2,8 @@ class_name BagPanel
 extends CenterContainer
 ## Le sac (Tab), en deux colonnes.
 ## - Inventaire : tous les blocs que l'on possède, avec leur nombre. Au survol,
-##   où les trouver (« se trouve : marais » pour la ressource d'un biome). Un
+##   d'où ils viennent (« se trouve : marais » pour la ressource d'un biome, sinon ce
+##   qu'en dit le carnet), écrit en bas : jamais une bulle sur la case d'à côté. Un
 ##   clic met le bloc à la place choisie de la barre (touches 1 à 9 pour en
 ##   changer, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
 ##   (Items, jalon 10) et ne va pas dans la barre : « Provisions et
@@ -12,8 +13,9 @@ extends CenterContainer
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (gras s'il y en a assez, sinon pâle avec où le
 ##   trouver), le poste qui manque (« près d'un feu de camp »), et ce qui se peut
-##   faire : « Faire », « 5 fois ». Celles des postes à portée passent en premier, le feu avant
-##   l'établi. Le serveur fabrique (pas de prédiction ici).
+##   faire : « Faire », « 5 fois ». En tête, celle que la piste demande et celles qui se
+##   peuvent ; puis celles des postes à portée, le feu avant l'établi (recipe_order).
+##   Le serveur fabrique (pas de prédiction ici).
 ## Tab ou Échap ferme. En bas, l'information de ce qu'on survole, sinon la dernière
 ## nouvelle (`news`) : les messages ne passent pas devant le sac.
 ##
@@ -69,7 +71,9 @@ const TOOL_EFFECT_TEXTS := {
 ## En tête du sac (la place choisie est soulignée dans la barre, dessous), et en bas.
 const TARGET_TEXT := "Clique sur un bloc pour l'avoir sous la main."
 const TARGET_TOTEM_TEXT := "Cette place garde le totem : choisis-en une autre, en bas."
-const HOVER_TEXT := "Survole un bloc pour savoir où il se trouve."
+const HOVER_TEXT := "Survole un bloc pour savoir d'où il vient."
+## Lignes gardées pour ce texte : rien ne bouge sous la souris quand il en prend deux.
+const INFO_LINES := 2
 ## Bouton de la nourriture, dans un monde où l'appétit compte, et son infobulle.
 const EAT_TEXT := "Manger"
 const EAT_TOOLTIP_ONE := "Rend 1 cran d'appétit"
@@ -80,6 +84,8 @@ var interaction: BlockInteraction
 ## Règles du monde (Hud.set_rules) : avec appétit, la nourriture se mange d'ici
 ## (bouton) ; sans, une note le dit.
 var rules := WorldRules.new()
+## Recette que la piste du moment demande (Hud.open_bag), "" s'il n'y en a pas.
+var wanted := ""
 ## Dernier message du jeu (Hud._update_notices), "" s'il n'y en a pas.
 var news := "":
 	set(v):
@@ -103,6 +109,10 @@ var _recipe_list: VBoxContainer
 ## Dernier état affiché des recettes, et postes à portée (clé de
 ## Recipes.STATIONS -> vrai ou faux).
 var _shown_recipes := ""
+## Recettes en tête de la liste (clés), depuis l'ouverture du sac : la voulue, puis
+## celles qui se peuvent. Une de plus s'y met à la suite, aucune n'en sort : ce qu'on
+## vient de cliquer reste sous la souris.
+var _first: Array[String] = []
 var _stations := {}
 var _station_timer := 0.0
 var _panel: PanelContainer
@@ -201,6 +211,9 @@ func _ready() -> void:
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_info.max_lines_visible = INFO_LINES
+	_info.custom_minimum_size.y = INFO_LINES * _info.get_line_height()
 	row.add_child(_info)
 	_clear_button = Button.new()
 	_clear_button.theme_type_variation = UiStyle.QUIET_BUTTON
@@ -228,6 +241,7 @@ func open_bag() -> void:
 	visible = true
 	_shown = ""
 	_shown_recipes = ""
+	_first.clear()
 	_stations = _check_stations()
 	_station_timer = WS.CRAFT_STATION_CHECK_INTERVAL
 	_scroll.scroll_vertical = 0
@@ -247,6 +261,7 @@ func _process(delta: float) -> void:
 	var now := _check_stations()
 	if now != _stations:
 		_stations = now
+		_first.clear()
 		_refresh()
 
 
@@ -329,17 +344,22 @@ func click_item(id: int) -> bool:
 	return interaction.assign_to_selected(id)
 
 
-## Texte d'information d'une entrée : « Mousse luisante — 3 — se trouve :
-## marais », « Baies — 3 — se glane : feuillage » ; un outil, qu'on a ou pas,
-## dit ce qu'il fait.
-static func info_text(entry: Variant, count: int) -> String:
+## D'où vient une entrée : « Mousse luisante — se trouve : marais », « Baies — se
+## glane : feuillage » ; sans contrée à elle, ce qu'en dit le carnet (« Pierre — il
+## suffit de creuser un peu. ») ; un outil dit ce qu'il fait. Son nombre est dans sa case.
+static func info_text(entry: Variant) -> String:
 	if entry is String and Items.kind(entry) == WS.ITEM_KIND_TOOL:
 		return tool_text(entry)
-	var text := "%s — %d" % [Items.entry_name(entry), count]
-	var where := where_text(entry)
-	if not where.is_empty():
-		text += " — %s : %s" % ["se trouve" if entry is int else "se glane", where]
-	return text
+	var said := where_text(entry)
+	if not said.is_empty():
+		said = "%s : %s" % ["se trouve" if entry is int else "se glane", said]
+	else:
+		var key := Items.entry_save_key(entry)
+		for cat: String in [Journal.MATIERES, Journal.SAVOIR_FAIRE]:
+			if said.is_empty():
+				said = KeyLabels.fill(CarnetContent.field_of(cat, key, CarnetContent.FIELD_HINT))
+		said = said.left(1).to_lower() + said.substr(1)
+	return Items.entry_name(entry) if said.is_empty() else "%s — %s" % [Items.entry_name(entry), said]
 
 
 ## Ce que fait l'outil `key` : « Pioche — pierre, charbon : ce qui est derrière
@@ -379,7 +399,7 @@ func _refresh() -> void:
 	_target_label.text = TARGET_TOTEM_TEXT if slot == Hotbar.TOTEM_SLOT else TARGET_TEXT
 	_clear_button.visible = slot != Hotbar.TOTEM_SLOT and block != Blocks.AIR
 	if _clear_button.visible:
-		_clear_button.text = "Ôter %s de la barre" % Blocks.get_display_name(block).to_lower()
+		_clear_button.text = "Ôter « %s » de la barre" % Blocks.get_display_name(block)
 	var key := str([inventory.to_network(), interaction.hotbar.slots, slot])
 	if key != _shown:
 		_shown = key
@@ -530,9 +550,19 @@ static func ingredient_text(entry: Variant, have: int, need: int) -> String:
 const STATIONS_FIRST: Array[String] = [Recipes.STATION_FIRE, Recipes.STATION_BENCH]
 
 
-## Recettes dans l'ordre affiché : celles des postes à portée d'abord
-## (STATIONS_FIRST), puis les autres, chaque fois dans l'ordre de Recipes.LIST.
+## Recettes dans l'ordre affiché : celles de la tête (_first), puis celles des postes à
+## portée (STATIONS_FIRST), puis les autres, chaque fois dans l'ordre de Recipes.LIST.
 func recipe_order() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for key in _first:
+		out.append(Recipes.find(key))
+	for r in _station_order():
+		if not out.has(r):
+			out.append(r)
+	return out
+
+
+func _station_order() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for station in STATIONS_FIRST:
 		if is_station_ok(station):
@@ -543,7 +573,17 @@ func recipe_order() -> Array[Dictionary]:
 	return out
 
 
+## Met en tête la recette voulue et celles qui se peuvent maintenant.
+func _raise_recipes() -> void:
+	if _first.is_empty() and not Recipes.find(wanted).is_empty():
+		_first.append(wanted)
+	for r in _station_order():
+		if not _first.has(r["key"]) and Recipes.refusal(inventory, r, 1, is_station_ok(r["station"])).is_empty():
+			_first.append(r["key"])
+
+
 func _rebuild_recipes() -> void:
+	_raise_recipes()
 	for c in _recipe_list.get_children():
 		_recipe_list.remove_child(c)
 		c.queue_free() # pas free() : on peut être appelé depuis un de ses boutons
@@ -655,7 +695,6 @@ func _make_item(id: int) -> Button:
 	button.theme_type_variation = UiStyle.TILE_BUTTON
 	button.custom_minimum_size = ITEM_SIZE
 	button.focus_mode = Control.FOCUS_NONE
-	button.tooltip_text = info_text(id, count)
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -693,7 +732,6 @@ func _make_provision(key: String, columns: int) -> PanelContainer:
 	cell.custom_minimum_size = Vector2(
 		(grid_width(COLUMNS) - (columns - 1) * SEPARATION) / columns, PROVISION_HEIGHT)
 	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cell.tooltip_text = info_text(key, count)
 	cell.theme_type_variation = UiStyle.ROW
 	var line := HBoxContainer.new()
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -755,8 +793,8 @@ func _update_info() -> void:
 		return
 	var told := _hovered == null and not news.is_empty()
 	_info.theme_type_variation = UiStyle.NEWS_LABEL if told else UiStyle.SOFT_LABEL
-	if _hovered != null and inventory != null:
-		_info.text = info_text(_hovered, inventory.count_of(_hovered))
+	if _hovered != null:
+		_info.text = info_text(_hovered)
 	else:
 		_info.text = news if told else HOVER_TEXT
 

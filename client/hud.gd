@@ -1064,6 +1064,7 @@ func open_bag() -> void:
 	if map_view.visible:
 		set_map_visible(false)
 	journal_panel.close_journal()
+	bag_panel.wanted = Journal.piste_recipe(current_piste()) if pistes_shown and journal != null else ""
 	bag_panel.open_bag()
 	player.set_mouse_captured(false)
 

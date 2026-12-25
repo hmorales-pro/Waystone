@@ -14525,8 +14525,8 @@ func _test_tool_effects() -> void:
 	check(not Recipes.is_owned(inv, Recipes.find("planks")), "un bloc n'est jamais « déjà à soi »")
 
 	# Sac : ce que fait l'outil, d'après ses données ; pas de nombre.
-	check(BagPanel.info_text("waystone:axe", 1) == "Hache — tronc : ce qui est au-dessus vient aussi", BagPanel.info_text("waystone:axe", 1))
-	check(BagPanel.info_text("waystone:pickaxe", 1) == "Pioche — pierre, charbon : ce qui est derrière vient aussi", BagPanel.info_text("waystone:pickaxe", 1))
+	check(BagPanel.info_text("waystone:axe") == "Hache — tronc : ce qui est au-dessus vient aussi", BagPanel.info_text("waystone:axe"))
+	check(BagPanel.info_text("waystone:pickaxe") == "Pioche — pierre, charbon : ce qui est derrière vient aussi", BagPanel.info_text("waystone:pickaxe"))
 	check(WS.TOOL_EFFECTS.all(func(e: String) -> bool: return BagPanel.TOOL_EFFECT_TEXTS.has(e)), "un texte par effet")
 
 
@@ -22807,10 +22807,26 @@ func _test_solo_hotbar_bag() -> void:
 	check("Mousse luisante" in texts and "3 · touche 5" in texts and "2 · touche 1" in texts,
 		"sac : nom, nombre et case de la barre (%s)" % ", ".join(texts))
 	bag.hover(Blocks.GLOWMOSS)
-	check("Mousse luisante — 3 — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
-	check(BagPanel.info_text(Blocks.CLAY, 2) == "Argile — 2 — se trouve : plaine"
-		and BagPanel.info_text(Blocks.LOG, 1) == "Tronc — 1 — se trouve : forêt"
-		and BagPanel.info_text(Blocks.DIRT, 5) == "Terre — 5", "textes « se trouve »")
+	check("Mousse luisante — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
+	check(BagPanel.info_text(Blocks.CLAY) == "Argile — se trouve : plaine" and BagPanel.info_text(Blocks.LOG) == "Tronc — se trouve : forêt"
+		and BagPanel.info_text(Blocks.DIRT) == "Terre — sous l'herbe, presque partout.", "textes « se trouve » (« %s »)" % BagPanel.info_text(Blocks.DIRT))
+	# Le sac promet de dire d'où vient ce qu'on survole : il le dit pour tout, sur deux lignes
+	# au plus, sans bouger.
+	var silent: Array[String] = []
+	var tall: Array[String] = []
+	var bag_place := bag._box.get_global_rect()
+	for entry: Variant in Blocks.PLACEABLE + Items.registry().keys():
+		bag.hover(entry)
+		if not bag._info.text.contains(" — "):
+			silent.append(bag._info.text)
+		if bag._info.get_line_count() > BagPanel.INFO_LINES or bag._box.get_global_rect() != bag_place:
+			tall.append(bag._info.text)
+	check(silent.is_empty() and tall.is_empty(), "survol : chaque bloc et chaque objet dit d'où il vient (%s), à sa place (%s)" % [silent, tall])
+	var bubbles := bag._grid.find_children("*", "Control", true, false).filter(func(c: Control) -> bool: return not c.tooltip_text.is_empty())
+	check(bubbles.is_empty(), "aucune bulle ne couvre la case d'à côté (%s)" % [bubbles])
+	bag.hover(Blocks.GLOWMOSS)
+	check(bag._clear_button.text == "Ôter « %s » de la barre" % Blocks.get_display_name(inter.get_selected_block()) or not bag._clear_button.visible,
+		"« %s »" % bag._clear_button.text)
 	# Les touches ne vont pas au jeu : M n'ouvre pas la carte, E rien ; 1 à 9
 	# choisissent la case.
 	var probe := KeyProbe.new()
@@ -23044,6 +23060,39 @@ func _count_notifications(part: String) -> int:
 	return n
 
 
+## En tête de la liste : la recette que la piste demande, même avant d'en avoir de quoi,
+## puis ce qui se peut ; rien n'y bouge pendant qu'on fabrique.
+func _check_recipes_first(hud: Hud, bag: BagPanel) -> void:
+	var order := func() -> Array: return bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
+	var asked := CarnetContent.pistes().map(Journal.piste_recipe).filter(func(key: String) -> bool: return not key.is_empty())
+	check(asked == ["planks", "workbench"], "les pistes qui demandent une fabrication (%s)" % [asked])
+	var shown_before := hud.pistes_shown
+	hud.pistes_shown = true
+	hud.open_bag()
+	check(bag.wanted == Journal.piste_recipe(hud.current_piste()), "le sac s'ouvre avec la recette de la piste (« %s »)" % bag.wanted)
+	hud.pistes_shown = false
+	hud.open_bag()
+	check(bag.wanted.is_empty(), "sans pistes à l'écran : aucune recette voulue")
+	hud.pistes_shown = shown_before
+	_set_inventory({Blocks.STONE: 3, Blocks.LOG: 3})
+	bag.wanted = "workbench"
+	bag.open_bag()
+	await _frames(1)
+	check(order.call().slice(0, 3) == ["workbench", "planks", "campfire"] and order.call().size() == Recipes.LIST.size()
+		and bag._recipe_list.get_child(0) == bag.get_recipe_row("workbench"), "la recette de la piste, puis ce qui se peut (%s)" % [order.call()])
+	var before: Array = order.call()
+	bag.get_recipe_button("planks", 1).pressed.emit()
+	await _frames(2)
+	check(_game.inventory.get_count(Blocks.PLANKS) == 4 and order.call() == before, "planches faites : la liste ne bouge pas sous la souris")
+	_set_inventory({})
+	await _frames(1)
+	check(order.call() == before, "ce qui ne se peut plus y reste, jusqu'à la prochaine ouverture")
+	bag.wanted = ""
+	bag.open_bag()
+	check(bag.recipe_order() == Recipes.LIST, "rouvert sans rien : l'ordre des recettes")
+	bag.close_bag()
+
+
 func _test_solo_craft() -> void:
 	var player: Player = _game.local_player
 	var server: GameServer = _game.server
@@ -23114,6 +23163,8 @@ func _test_solo_craft() -> void:
 	check(bag.get_recipe_row("planks") != null and Recipes.LIST.size() == bag._recipe_list.get_child_count(),
 		"toutes les recettes sont affichées")
 	bag.close_bag()
+	await _check_recipes_first(hud, bag)
+	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.PLANKS: 2})
 
 	# Poser l'établi à côté (comme un vrai bloc : il passe par le serveur).
 	var bench := _ground_cell(Vector2i(spot.x + 3, spot.z))
@@ -23387,19 +23438,21 @@ func _test_solo_items() -> void:
 		and BagPanel.NO_HUNGER_NOTE in texts, "sections du sac, note de la Balade (%s)" % [texts])
 	check(_forbidden_words(texts).is_empty(), "aucun mot interdit dans le sac (%s)" % [_forbidden_words(texts)])
 	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
-	check(cell != null and not cell is BaseButton and cell.tooltip_text == "Baies — 3 — se glane : feuillage", "une case, pas un bouton (rien dans la barre)")
+	check(cell != null and not cell is BaseButton and cell.tooltip_text.is_empty(), "une case, pas un bouton (rien dans la barre), sans bulle")
 	check(bag.get_eat_button(berries) == null and cell.find_children("*", "BaseButton", true, false).is_empty(), "Balade : pas de bouton « Manger »")
 	bag.hover(berries)
-	check(bag._info.text == "Baies — 3 — se glane : feuillage", "survol : « %s »" % bag._info.text)
+	check(bag._info.text == "Baies — se glane : feuillage", "survol : « %s »" % bag._info.text)
 	bag.hover(Blocks.STONE)
-	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
+	check(bag._info.text == "Pierre — il suffit de creuser un peu.", "survol d'un bloc après un objet : « %s »" % bag._info.text)
 	bag.hover(null)
 	var tart_texts := bag.get_recipe_texts("berry_tart")
 	check("Tourte aux baies" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1" in tart_texts
 		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
 	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
-	check(bag.recipe_order()[0]["key"] == "planks", "sans poste à portée : l'ordre des recettes")
+	bag.wanted = ""
+	bag.open_bag()
+	check(bag.recipe_order() == Recipes.LIST, "sans poste à portée, sans piste, rien de possible : l'ordre des recettes")
 	# En Voyage, pas de note : la nourriture y sert à manger.
 	var rules_before := bag.rules
 	bag.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
@@ -23699,7 +23752,7 @@ func _test_solo_tools() -> void:
 	var texts := _label_texts(hud.bag_panel)
 	check("Hache" in texts and "Pioche" in texts and BagPanel.TOOLS_NOTE in texts, "sac : les outils et leur note (%s)" % [texts])
 	hud.bag_panel.hover("waystone:axe")
-	check(hud.bag_panel._info.text == BagPanel.info_text("waystone:axe", 1), "survol : « %s »" % hud.bag_panel._info.text)
+	check(hud.bag_panel._info.text == BagPanel.info_text("waystone:axe"), "survol : « %s »" % hud.bag_panel._info.text)
 	hud.bag_panel.close_bag()
 
 	sp.journal.load_save(journal_start)

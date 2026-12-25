@@ -548,6 +548,17 @@ static func piste_text(p: Dictionary, phase: float) -> String:
 	return str(p["night"] if p.has("night") and is_night(phase) else p.get("text", ""))
 
 
+## Recette que la piste `p` demande de fabriquer (sa clé courte), "" si ce n'en est
+## pas une : le sac la met en tête (BagPanel.wanted).
+static func piste_recipe(p: Dictionary) -> String:
+	var cond: Variant = p.get("done")
+	if cond is Dictionary and cond.get("cat") == SAVOIR_FAIRE:
+		for r: Dictionary in Recipes.LIST:
+			if recipe_key(r["key"]) == cond.get("key"):
+				return r["key"]
+	return ""
+
+
 static func piste_done(journal: Journal, piste: Dictionary) -> bool:
 	var cond: Variant = piste.get("done", {})
 	return condition_met(journal, cond if cond is Dictionary else {})
