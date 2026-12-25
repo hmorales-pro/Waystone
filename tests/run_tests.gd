@@ -18625,7 +18625,12 @@ func _test_packages() -> void:
 			check(_matches(file, taken) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
 		for file: String in own:
 			check(FileAccess.file_exists("res://" + file) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
-		for file in ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/icone.webp", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]:
+		var beside := ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/icone.webp", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]
+		# Les icônes des autres systèmes : Godot les mettrait partout de lui-même.
+		beside.append((ProjectSettings.get_setting("application/config/macos_native_icon") as String).trim_prefix("res://"))
+		if name != "Windows":
+			beside.append((ProjectSettings.get_setting("application/config/windows_native_icon") as String).trim_prefix("res://"))
+		for file: String in beside:
 			check(_matches(file, left) and not _matches(file, taken), "%s : %s n'y a rien à faire" % [name, file])
 		var options := part + ".options"
 		check(cfg.get_value(options, "debug/export_console_wrapper", 1) == 0, "%s : pas de fenêtre de console" % name)
