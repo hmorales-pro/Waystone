@@ -29,6 +29,8 @@ var driving_raft: Raft
 ## Radeaux affichés (id -> Raft), ceux de la partie : on dit au serveur sur
 ## lequel on se tient (les autres nous y affichent).
 var rafts: Dictionary = {}
+## Les autres joueurs affichés (id -> RemotePlayer), ceux de la partie.
+var others: Dictionary = {}
 ## Bases connues (même dictionnaire que la scène de partie) : id -> données.
 var bases: Dictionary = {}
 ## Colonne du point de départ du monde : on ne fonde pas de base autour.
@@ -1032,5 +1034,10 @@ func raft_under() -> Raft:
 
 ## Boîte englobante du corps (pour ne pas poser un bloc sur soi).
 func body_aabb() -> AABB:
+	return body_box(global_position)
+
+
+## De même pour un corps, les pieds en `feet`.
+static func body_box(feet: Vector3) -> AABB:
 	var r := WS.PLAYER_RADIUS
-	return AABB(global_position - Vector3(r, 0.0, r), Vector3(r * 2.0, WS.PLAYER_HEIGHT, r * 2.0))
+	return AABB(feet - Vector3(r, 0.0, r), Vector3(r * 2.0, WS.PLAYER_HEIGHT, r * 2.0))

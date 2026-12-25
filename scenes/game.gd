@@ -928,6 +928,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.world = world
 	local_player.server = server
 	local_player.rafts = rafts
+	local_player.others = remote_players
 	local_player.home_getter = func() -> Array: return [home_raft, home_bed]
 	local_player.inventory = inventory
 	local_player.vehicles_root = vehicles
