@@ -18709,7 +18709,7 @@ func _test_solo_join_refused() -> void:
 		return
 	_game = null # libérée par le changement de scène
 	var said: String = (current_scene.get_node("%Status") as Label).text
-	check(said.begins_with("La sauvegarde de « %s » sur ce monde est illisible" % nick), "le menu dit pourquoi : « %s »" % said)
+	check(said == WorldTexts.BAG_UNREADABLE % nick, "le menu dit pourquoi : « %s »" % said)
 	check(FileAccess.get_file_as_string(path) == '{"inventory": {"1": 4', "et le fichier du joueur est resté tel quel")
 	unload_current_scene()
 	_session.stop()
