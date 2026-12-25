@@ -366,6 +366,19 @@ func _test_aboard_play() -> void:
 	player.global_position = back
 	t.check(UnderwaterTint.is_under(game.world, near - Vector3(0, 1.5, 0)) and not UnderwaterTint.is_under(game.world, near + Vector3(0, 0.5, 0))
 		and not UnderwaterTint.is_under(game.world, Vector3(WS.WORLD_SIZE / 2.0, 30.0, WS.WORLD_SIZE / 2.0)), "la teinte de l'eau : sous la surface, ni au-dessus, ni dans une galerie")
+	# Elle suit la caméra qui filme, pas la tête : en photo ou de dos, l'une nage sans l'autre.
+	var tint: UnderwaterTint = game.get_children().filter(func(n: Node) -> bool: return n is UnderwaterTint)[0]
+	var filming := Camera3D.new()
+	game.add_child(filming)
+	filming.make_current()
+	var shown := []
+	for at: Vector3 in [near - Vector3(0, 1.5, 0), near + Vector3(0, 0.5, 0)]:
+		filming.global_position = at
+		tint._process(0.0)
+		shown.append(tint.visible)
+	t.check(shown == [true, false], "caméra sous l'eau, puis au-dessus, la tête à l'air : teinte, puis rien (%s)" % [shown])
+	filming.queue_free()
+	player.camera.make_current()
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()

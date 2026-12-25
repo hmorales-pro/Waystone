@@ -21,8 +21,11 @@ func _ready() -> void:
 	visible = false
 
 
+## D'après la caméra qui filme : en troisième personne ou en photo, elle n'est pas là où
+## est la tête.
 func _process(_delta: float) -> void:
-	visible = is_instance_valid(player) and not player.waiting_for_terrain and is_under(world, player.camera.global_position)
+	var filming := get_viewport().get_camera_3d()
+	visible = is_instance_valid(player) and not player.waiting_for_terrain and filming != null and is_under(world, filming.global_position)
 
 
 ## Vrai si l'image prise d'`eye` est sous la surface de l'eau.
