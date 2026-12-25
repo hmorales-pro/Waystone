@@ -272,6 +272,16 @@ func _test_map_home() -> void:
 	t.check(MapView.raft_radius(here, here) >= WS.MAP_RAFT_RADIUS * 1.5 and MapView.raft_radius(here, here + Vector2(80, 0)) == WS.MAP_RAFT_RADIUS, "sous la flèche du joueur, le radeau dépasse")
 	var e := {"id": 3, "kind": MapView.LAYER_RAFT, "name": "Tom"}
 	t.check(MapView.raft_label(e, 3) == MapView.HOME_OWN_TEXT and MapView.raft_label(e, 0) == "" and "Léa" in MapView.raft_label({"id": 3, "kind": MapView.LAYER_RAFT_OTHER, "name": "Léa"}, 3), "« %s »" % MapView.raft_label(e, 3))
+	# Le nom à l'est de la carte, serré entre deux étoiles : jamais hors du papier.
+	var frame := Rect2(100, 50, 600, 600)
+	var words := Vector2(150, 20)
+	var stars: Array[Vector3] = []
+	for x in range(100, 701, 30):
+		for y in range(50, 651, 30):
+			stars.append(Vector3(x, y, 20.0))
+	for at: Vector2 in [Vector2(690, 300), Vector2(690, 55), Vector2(690, 645)]:
+		for obstacles: Array[Vector3] in [([] as Array[Vector3]), stars]:
+			t.check(frame.encloses(MapView.faint_label_rect(at, words, obstacles, frame, WS.MAP_RAFT_RADIUS)), "au bord est (%s, %d étoiles) : écrit dans la carte" % [at, obstacles.size()])
 
 
 func _test_helm_view() -> void:
@@ -538,6 +548,12 @@ func _test_home_play() -> void:
 	var lies := raft.global_transform.affine_inverse() * player.global_position
 	t.check(player.avatar.current_loop_emote() == WS.REST_EMOTE and sp.emote == WS.REST_EMOTE and lies.distance_to(Vector3(-1.0, 2.0, -0.5)) < 0.05, "couché dans son lit, chez lui comme pour les autres (%s, %s)" % [lies, sp.emote])
 	t.check(not player.interaction.aims_block() and not player.interaction._marker.visible and not hud.crosshair.visible, "couché, il ne vise rien")
+	var rig := player.camera_rig
+	rig.toggle_view(false)
+	await t._frames(3)
+	t.check(rig.mode == CameraRig.Mode.FIRST and not player.arms.visible, "vu par ses yeux, couché : pas de bras levé devant lui")
+	rig.toggle_view(false)
+	await t._frames(3)
 	t.check(hud._hint.visible and is_equal_approx(hud._hint.size.x, hud._hint.get_combined_minimum_size().x),
 		"l'aide n'a que la largeur de son texte, même après une plus longue (%s)" % hud._hint.size)
 	t.check(sp.raft_id == raft.raft_id and server.world_time - clock < 0.01, "à bord pour le serveur, et la nuit ne passe pas plus vite")
