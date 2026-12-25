@@ -47,6 +47,7 @@ static func title(words: String, stroke: float) -> VBoxContainer:
 	var l: Label = t.get_node("Text")
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.max_lines_visible = TITLE_LINES
+	l.add_theme_constant_override("line_spacing", 0) # négatif, Godot compte un pixel de moins et coupe la troisième ligne
 	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return t
 

@@ -428,9 +428,12 @@ func _test_seen_well() -> void:
 	await _type("a".repeat(WS.WORLD_NAME_MAX + 1))
 	t.check((_menu.world_card.get_node("NameLine") as Label).text == WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, "un signe de trop se dit (%s)" % (_menu.world_card.get_node("NameLine") as Label).text)
 	# Un nom d'avant, plus long : la limite dite reste celle d'un nom neuf.
-	var older := long + " et tous ses îlots"
+	var older := "Un très long nom d'archipel, au loin, avec tous ses îlots et ses récifs"
 	_plain(older, 3.0)
 	_menu.open_card(older)
+	await _settled()
+	title = _menu.world_card.get_child(0).get_node("Text")
+	t.check(title.get_line_count() == MenuPage.TITLE_LINES and title.get_visible_line_count() == title.get_line_count(), "un nom d'avant, sur trois lignes, se lit en entier (%d lignes sur %d)" % [title.get_visible_line_count(), title.get_line_count()])
 	await _click(_button("Renommer"))
 	await _type("a".repeat(older.length() + 1))
 	t.check((_menu.world_card.get_node("NameLine") as Label).text == WorldTexts.NAME_LONGEST % WS.WORLD_NAME_MAX, "un nom d'avant, plus long : la même limite se dit (%s)" % (_menu.world_card.get_node("NameLine") as Label).text)
