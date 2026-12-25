@@ -220,11 +220,26 @@ theme_override_constants/separation = 12
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="WorldsLabel" type="Label" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox"]
+[node name="WorldsHead" type="HBoxContainer" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox"]
+layout_mode = 2
+
+[node name="WorldsLabel" type="Label" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox/WorldsHead"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
 theme_type_variation = &"HeadingLabel"
 text = "Mes mondes"
+
+[node name="TrashButton" type="Button" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox/WorldsHead"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"QuietButton"
+
+[node name="NoWorlds" type="Label" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"NoteLabel"
 
 [node name="Scroll" type="ScrollContainer" parent="Margin/Column/Card/Sheet/Pages/WorldsPage/WorldsBox"]
 unique_name_in_owner = true

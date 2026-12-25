@@ -309,9 +309,16 @@ func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
 		# Ni nouveau joueur (il perdrait tout, fichier écrasé), ni pseudo libre.
 		return "La sauvegarde de « %s » sur ce monde est illisible (copie gardée : %s.corrompu). Répare-la, ou choisis un autre pseudo." \
 			% [nick, WorldSave.player_file(key)]
-	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid) and not _is_the_owner(peer_id):
-		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
+	if is_bag_elsewhere(peer_id, key, proof):
+		return WorldTexts.BAG_ELSEWHERE % nick if peer_id == WS.SERVER_PEER_ID \
+			else "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
 	return ""
+
+
+## Vrai si le sac de ce pseudo est à une autre preuve, et que ce joueur ne peut pas le
+## reprendre sans rien dire. Le joueur local, lui, peut dire « c'est moi » (claim_local).
+func is_bag_elsewhere(peer_id: int, key: String, proof: String) -> bool:
+	return not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid) and not _is_the_owner(peer_id)
 
 
 ## Vrai pour le joueur local d'un monde où personne d'autre n'a joué : apporté d'un autre

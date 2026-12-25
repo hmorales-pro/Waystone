@@ -33,6 +33,8 @@ var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
 var last_error := ""
+## Ce refus-là se lève d'un « c'est moi, reprendre son sac » : le menu le propose.
+var bag_elsewhere := false
 ## Façon dont la dernière partie s'est ouverte (le menu revient à la page d'où
 ## l'on rejoint, quand une connexion a échoué).
 var last_mode: Mode = Mode.NONE

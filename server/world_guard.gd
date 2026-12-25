@@ -16,6 +16,10 @@ var hold: WorldHold
 ## Ce que l'ouverture a raccommodé, et ce qui est perdu (WorldMend.mend).
 var mended := {"repaired": {}, "lost": []}
 
+## La dernière fois que tout était sur le disque (secondes, temps universel) : à
+## l'ouverture, puis à chaque sauvegarde réussie.
+var saved_at := 0
+
 var _server: GameServer
 var _save: WorldSave
 var _new := false
@@ -58,6 +62,7 @@ func open(p_world_name: String, must_exist := false, force := false) -> String:
 	if not taken.is_held():
 		return WorldTexts.refusal(taken.refusal, world_name)
 	hold = taken
+	saved_at = int(Time.get_unix_time_from_system())
 	_new = WorldShelf.is_shell(dir) # regardé une fois pris : un autre jeu a pu y passer
 	var refusal := _clear(dir) if _new else _look_over(dir)
 	if not refusal.is_empty():
@@ -159,6 +164,7 @@ func after_save(err: Error) -> Error:
 		if hold.state() == WorldHold.Held.MINE: # sinon, on saura bientôt ce qu'il est devenu
 			_tell_failure(err, false)
 		return err
+	saved_at = int(Time.get_unix_time_from_system())
 	if _failing:
 		_failing = false
 		_server.save_back.emit()
@@ -177,6 +183,11 @@ func _tell_failure(err: Error, taken: bool) -> void:
 	_failing = true
 	_told_at = now
 	_server.save_failed.emit(err, taken)
+
+
+## Repris par un autre jeu : plus rien ne s'écrit dans le monde.
+func is_taken() -> bool:
+	return _save != null and _save.dry
 
 
 ## Vrai si le monde n'est plus à ce jeu : une autre prise, ou plus de dossier ; ou un

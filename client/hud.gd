@@ -13,6 +13,8 @@ extends CanvasLayer
 ## (AimHelp, GestureLessons), et la page de toutes les touches (KeysPanel).
 
 signal quit_requested
+## Partir quand même, alors que le monde n'a pas pu s'enregistrer (ask_leave).
+signal leave_requested
 ## « Revoir l'aurore » choisi dans le carnet (jalon 9) : le carnet se ferme,
 ## la partie fait passer l'aurore (client/aurora.gd).
 signal aurora_requested
@@ -223,6 +225,12 @@ var veteran_notice_shown := false
 var _veteran_wait := 0.0
 
 
+## La pause quand le monde n'a pas pu s'enregistrer (ask_leave).
+var _leave_text: Label
+var _leave_button: Button
+var _quit_text := ""
+
+
 func _ready() -> void:
 	# Un CanvasLayer ne transmet pas de thème : chaque écran posé ici le reçoit.
 	for c in get_children():
@@ -315,6 +323,15 @@ func _ready() -> void:
 	var leaving := HSeparator.new()
 	pause_box.add_child(leaving)
 	pause_box.move_child(leaving, %QuitButton.get_index())
+	_leave_text = UiStyle.label("", UiStyle.NEWS_LABEL)
+	_leave_text.name = "LeaveText"
+	_leave_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pause_box.add_child(_leave_text)
+	pause_box.move_child(_leave_text, %QuitButton.get_index())
+	_quit_text = %QuitButton.text
+	_leave_button = _pause_button(pause_box, "LeaveButton", WorldTexts.LEAVE_ANYWAY, func() -> void: leave_requested.emit())
+	_leave_button.theme_type_variation = UiStyle.QUIET_BUTTON
+	_show_leave("")
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -1150,10 +1167,40 @@ func _on_panel_closed() -> void:
 
 
 func open_pause() -> void:
+	_show_leave("")
 	pause_panel.visible = true
 	%ResumeButton.grab_focus(true) # au clavier tout de suite ; le contour attend une touche
 	_refresh_arms_button()
-	player.set_mouse_captured(false)
+	if player != null:
+		player.set_mouse_captured(false)
+
+
+## Le monde n'a pas pu s'enregistrer en partant : la pause s'ouvre, ou reste, dit ce qu'on
+## risque de perdre, et partir se demande une seconde fois. Une fois arrangé
+## (leave_settled), elle redevient la pause ordinaire.
+func ask_leave(text: String) -> void:
+	if not pause_panel.visible:
+		close_everything()
+		open_pause()
+	_show_leave(text)
+	%QuitButton.grab_focus(true)
+
+
+func leave_settled() -> void:
+	_show_leave("")
+
+
+func _show_leave(text: String) -> void:
+	var again := not text.is_empty() and text == _leave_text.text
+	_leave_text.text = text
+	_leave_text.visible = not text.is_empty()
+	_leave_button.visible = not text.is_empty()
+	# Une question à la fois ; et tout tient, même dans une petite fenêtre.
+	for c: Control in _leave_text.get_parent().get_children().slice(%ResumeButton.get_index() + 1, _leave_text.get_index() - 1):
+		c.visible = text.is_empty()
+	%QuitButton.text = _quit_text if text.is_empty() else WorldTexts.LEAVE_RETRY
+	if again:
+		MenuPage.blink(_leave_text)
 
 
 func _refresh_arms_button() -> void:
@@ -1196,7 +1243,8 @@ func _on_photo_mode_left(photos: int) -> void:
 
 func close_pause() -> void:
 	pause_panel.visible = false
-	player.set_mouse_captured(true)
+	if player != null:
+		player.set_mouse_captured(true)
 
 
 func _process(delta: float) -> void:

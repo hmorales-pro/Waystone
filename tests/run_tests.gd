@@ -153,7 +153,7 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/world_files_tests.gd",
-	"res://tests/world_shelf_tests.gd"]
+	"res://tests/world_shelf_tests.gd", "res://tests/world_menu_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -18484,7 +18484,7 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(balade.disabled and voyage.disabled and not balade.button_pressed and not voyage.button_pressed,
 		"monde illisible : choix désactivé, aucune carte cochée")
-	check(status.text.contains("illisible") and status.text.contains("règles inconnues"), "statut : « %s »" % status.text)
+	check(status.text == WorldTexts.UNREADABLE % TEST_WORLD, "statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "monde illisible : le choix pour un nouveau monde n'a pas changé")
 	name_edit.text = TEST_WORLD + "_neuf"
 	name_edit.text_changed.emit(name_edit.text)
@@ -22283,10 +22283,11 @@ func _test_ui_sources() -> void:
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
 	var pages := ["res://scenes/main.gd", "res://scenes/main.tscn", "res://client/hud.tscn"]
-	for file in DirAccess.get_files_at("res://client/image"): # l'essai et l'écran « Image »
-		if file.ends_with(".gd"):
-			pages.append("res://client/image/" + file)
-	check(pages.size() > 10 and not FileAccess.file_exists("res://client/image/image_look.gd"), "l'essai et « Image » : pas d'allure à eux")
+	for dir: String in ["res://client/image/", "res://client/menu/"]: # l'essai et l'écran « Image », les pages des mondes
+		for file in DirAccess.get_files_at(dir):
+			if file.ends_with(".gd"):
+				pages.append(dir + file)
+	check(pages.size() > 16 and not FileAccess.file_exists("res://client/image/image_look.gd"), "l'essai et « Image » : pas d'allure à eux")
 	for path: String in pages:
 		check(by_hand.search(FileAccess.get_file_as_string(path)) == null, "%s : ni couleur ni boîte à soi" % path)
 
@@ -22322,8 +22323,8 @@ func _test_menu_pages() -> void:
 	await process_frame
 	var list: Control = menu.get_node("%WorldList")
 	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
-		and (list.get_child(1) as Button).text == "Test menu un — Balade", "la liste des mondes, avec leurs règles")
-	check((list.get_child(1) as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+		and list.get_child(1).world == "Test menu un" and list.get_child(1).note.text.ends_with("Balade"), "la liste des mondes, avec leurs règles")
+	check((list.get_child(1).open_button as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(home.visible and not others.visible, "Échap revient à la première page")
