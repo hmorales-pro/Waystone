@@ -18686,6 +18686,13 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
 		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
 	node.free()
+	# Le reste du jeu : sans script (la version à télécharger ferait tourner même ceux qui
+	# ne se compilent pas, et se fermerait d'un coup), caché, et bientôt parti.
+	var menu := UiStroke.new()
+	var part := UiStroke.new()
+	menu.add_child(part)
+	script._put_away(menu)
+	check(menu.get_script() == null and part.get_script() == null and not menu.visible and menu.is_queued_for_deletion(), "le menu cassé ne tourne pas derrière l'écran")
 
 
 ## Vocabulaire (plan du jalon 10, §1) dans tout ce que le jeu peut écrire :

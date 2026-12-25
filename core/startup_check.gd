@@ -48,7 +48,21 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		get_tree().quit(1)
 		return
+	for node in get_tree().root.get_children():
+		if node != self:
+			_put_away(node)
 	show_problem(text)
+
+
+## Le reste du jeu est déjà là, avec des scripts à moitié chargés ; il n'a pas encore
+## commencé. La version à télécharger les ferait tourner quand même, et se fermerait
+## d'un coup avant qu'on ait pu lire : plus de scripts, rien à montrer, et il s'en va.
+static func _put_away(node: Node) -> void:
+	for n: Node in [node] + node.find_children("*", "", true, false):
+		n.set_script(null)
+	if node is CanvasItem:
+		(node as CanvasItem).hide()
+	node.queue_free()
 
 
 ## Vrai si le script `path` se charge et peut servir.
