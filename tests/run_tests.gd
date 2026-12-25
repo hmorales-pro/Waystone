@@ -18606,6 +18606,8 @@ func _test_packages() -> void:
 		var part := "preset.%d" % i
 		sections[cfg.get_value(part, "name", "")] = part
 	check(sections.keys() == platforms.keys(), "un réglage par système : %s" % [sections.keys()])
+	# Sans ces règles, une espace insécable coupe la ligne dans les versions à télécharger seulement.
+	check(ProjectSettings.get_setting("internationalization/locale/include_text_server_data", false) == true, "les règles de coupure des lignes partent avec le jeu")
 	# Ce que le jeu lit lui-même (FileAccess), et les licences des polices.
 	var needed := _files_under("res://content")
 	for file in _files_under("res://client/polices"):
