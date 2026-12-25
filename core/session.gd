@@ -24,9 +24,11 @@ var without_body := false
 ## (tests et captures : {WS.RULE_ANIMALS: false}, une partie sans bêtes).
 var session_overrides := {}
 ## Pour la prochaine ouverture seulement (opening_done les remet à faux) : le monde doit
-## exister (WorldGuard.open) ; l'ouvrir même si un jeu qui ne répond pas le tenait.
+## exister (WorldGuard.open) ; l'ouvrir même si un jeu qui ne répond pas le tenait ;
+## « c'est moi, reprendre son sac » (GameServer.claim_local).
 var must_exist := false
 var force_open := false
+var claim_local := false
 var address: String = WS.DEFAULT_ADDRESS
 var port: int = WS.DEFAULT_PORT
 ## Dernière erreur à afficher au joueur dans le menu (puis effacée).
@@ -301,6 +303,7 @@ func is_server() -> bool:
 func opening_done() -> void:
 	must_exist = false
 	force_open = false
+	claim_local = false
 
 
 ## Prépare une partie solo : serveur local invisible, sans socket réseau.

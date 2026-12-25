@@ -76,6 +76,10 @@ signal mended(report: Dictionary)
 ## l'hôte si son pseudo n'en a pas encore.
 const LEGACY_HOST_KEY := "hote"
 
+## Le joueur local a dit « c'est moi » : il reprend le sac de son pseudo, dont la preuve
+## vient d'un autre ordinateur (check_join).
+var claim_local := false
+
 var save: WorldSave
 ## Tient le monde, en fait des copies ; null pour un monde d'outil ou de test.
 var guard: WorldGuard
@@ -305,9 +309,15 @@ func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
 		# Ni nouveau joueur (il perdrait tout, fichier écrasé), ni pseudo libre.
 		return "La sauvegarde de « %s » sur ce monde est illisible (copie gardée : %s.corrompu). Répare-la, ou choisis un autre pseudo." \
 			% [nick, WorldSave.player_file(key)]
-	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid):
+	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid) and not _is_the_owner(peer_id):
 		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
 	return ""
+
+
+## Vrai pour le joueur local d'un monde où personne d'autre n'a joué : apporté d'un autre
+## ordinateur, ou jeton perdu, son sac reste le sien. Jamais pour un invité.
+func _is_the_owner(peer_id: int) -> bool:
+	return peer_id == WS.SERVER_PEER_ID and (claim_local or (not save.had_guests and save.player_keys().size() == 1))
 
 
 func _on_peer_disconnected(peer_id: int) -> void:

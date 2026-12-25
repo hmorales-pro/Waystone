@@ -39,6 +39,7 @@ func run() -> void:
 	_add("un monde repris ailleurs ne reçoit plus un octet, et la partie est dans une copie", _test_taken)
 	_add("en jouant : une copie de temps en temps, un enregistrement raté se dit et se rattrape", _test_play)
 	_add("un vrai monde dont un fichier est abîmé s'ouvre et se joue, quel que soit ce fichier", _test_mended_plays)
+	_add("monde apporté d'un autre ordinateur : le joueur local retrouve son sac", _test_whose_bag)
 
 
 func _add(title: String, fn: Callable) -> void:
@@ -464,7 +465,7 @@ func _told_at_menu(once_open: Callable) -> String:
 		said = (t.current_scene.get_node("%Status") as Label).text
 	t.unload_current_scene()
 	session.stop()
-	t.check(not session.must_exist and not session.force_open, "ce qui valait pour cette ouverture est oublié")
+	t.check(not session.must_exist and not session.force_open and not session.claim_local, "ce qui valait pour cette ouverture est oublié")
 	return said
 
 
@@ -718,3 +719,21 @@ func _test_mended_plays() -> void:
 			and s.vehicles.rafts.size() == 1 and s.waystone_keeper.state.stones.size() >= 20 and s.save.world_seed == 424242, "%s : tout y est" % rel)
 		t.check(s.save_all() == OK and WorldMend.hurt(WorldBackups.read_all(dir)).is_empty(), "%s : il se joue et s'enregistre" % rel)
 		_shut(s)
+
+
+func _test_whose_bag() -> void:
+	var s := _open("__essai mondes")
+	var here := PlayerToken.proof(TOKEN % "autre0", s.save.uid)
+	var other := PlayerToken.proof(TOKEN % "encore", s.save.uid)
+	var zoe := _enter(s, 1, "Zoé", 12)
+	s.save.store_player(zoe.key, zoe.to_dict())
+	s.players.erase(1)
+	var join := func(peer: int, proof: String) -> String: return s.check_join(peer, WS.PROTOCOL_VERSION, proof, "Zoé")
+	t.check(join.call(1, here) == "" and join.call(2, other) != "", "monde apporté d'un autre ordinateur : son sac est à celui qui l'ouvre, pas à un invité")
+	var back := s.new_player(1, here, "Zoé", {})
+	s.save.store_player(back.key, back.to_dict())
+	t.check(_planks(s.save.load_player(back.key)) == 12 and join.call(1, here) == "" and s.save.load_player(back.key)["proof"] == here, "il le reprend, et le sac est à cet ordinateur maintenant")
+	s.save.had_guests = true
+	t.check(join.call(1, other) != "", "d'autres y ont joué : ce n'est peut-être pas lui")
+	s.claim_local = true
+	t.check(join.call(1, other) == "" and join.call(2, other) != "", "« c'est moi » : pour lui seul")

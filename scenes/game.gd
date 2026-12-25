@@ -183,6 +183,7 @@ func _ready() -> void:
 		local_player_spawned.connect(func(_p: Player) -> void: trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
+		server.claim_local = Session.claim_local
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
 			Session.without_body, Session.session_overrides, Session.must_exist, Session.force_open)
 		Session.opening_done()
