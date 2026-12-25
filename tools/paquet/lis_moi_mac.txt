@@ -7,23 +7,40 @@ JOUER
 
 LA PREMIÈRE FOIS, TON MAC REFUSE
 
-C'est normal : Apple ne connaît pas ce jeu. À faire une seule fois :
+C'est normal : Apple ne connaît pas ce jeu. À faire une fois par version :
 
 1. Dans le message, clique sur « Terminé », pas sur « Placer dans la corbeille ».
-2. Ouvre Réglages Système, puis « Confidentialité et sécurité », et descends
-   jusqu'à « Sécurité ».
+2. Dans l'heure, ouvre Réglages Système, « Confidentialité et sécurité », et
+   descends jusqu'à « Sécurité ».
 3. À la ligne qui parle de Waystone, clique sur « Ouvrir quand même », confirme,
    et donne ton mot de passe.
 
 Sur macOS 14 ou plus ancien : clic droit sur Waystone, « Ouvrir », puis « Ouvrir ».
 
-À PLUSIEURS
+À PLUSIEURS, SUR LE MÊME RÉSEAU
 
-Ton Mac demande si Waystone peut accéder au réseau local : réponds « Autoriser ».
-Tout le monde doit avoir la même version du jeu, sur Mac comme sur Windows.
+Tout le monde a la même version du jeu, sur Mac comme sur Windows, et son pseudo.
+
+1. L'un ouvre son monde : « À plusieurs… », « Héberger ». Son adresse : Réglages
+   Système, « Réseau », sa connexion, « Détails… », « Adresse IP ».
+2. Les autres : « À plusieurs… », cette adresse, « Rejoindre ».
+
+Ton Mac demande si Waystone peut accéder au réseau local : réponds « Autoriser »,
+et recommence si la première fois a raté. Pour changer d'avis : Réglages Système,
+« Confidentialité et sécurité », « Réseau local ».
 
 TES MONDES
 
 Ils ne sont pas dans ce dossier. Pour changer de version, remplace Waystone par la
 nouvelle : tu retrouves tout. Ils sont ici (dans le Finder, menu Aller, « Aller au
 dossier ») : ~/Library/Application Support/Godot/app_userdata/Waystone
+
+Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
+- s'il n'a jamais servi à jouer, copie-y tout ce dossier Waystone. Sur Windows, il
+  se range dans %APPDATA%\Godot\app_userdata ;
+- sinon, copie seulement ton monde : c'est un dossier, dans « saves ».
+
+MERCI
+
+Waystone est fait avec Godot Engine, Voxel Tools, et les polices Alegreya Sans et
+Bellota. Leurs licences sont dans Licences.txt.

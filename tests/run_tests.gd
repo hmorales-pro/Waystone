@@ -18656,6 +18656,11 @@ func _test_packages() -> void:
 		var text := FileAccess.get_file_as_string("res://tools/paquet/lis_moi_%s.txt" % system)
 		check(text.contains("{version}") and text.contains("app_userdata") and text.contains("Waystone") and _forbidden_words(PackedStringArray([text])).is_empty(),
 			"Lis-moi.txt (%s) : la version, et où sont les mondes" % system)
+		# Ce qu'il fait faire dans le jeu s'y appelle bien ainsi.
+		var menu_text := FileAccess.get_file_as_string("res://scenes/main.tscn")
+		for button in ["À plusieurs…", "Héberger", "Rejoindre"]:
+			check(text.contains("« %s »" % button) and menu_text.contains("text = \"%s\"" % button), "Lis-moi.txt (%s) : « %s »" % [system, button])
+		check(text.contains("« saves »") and text.contains("Licences.txt") and text.count("\n") <= 50, "Lis-moi.txt (%s) : emporter un monde, les licences, et court" % system)
 	var here := ProjectSettings.globalize_path("res://")
 	for case: Array in [["GODOT='/rien/godot'", "", "Godot n'est pas ici : /rien/godot"], ["", "amiga", "Je ne connais pas « amiga »"]]:
 		var out: Array = []

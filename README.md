@@ -175,12 +175,12 @@ Le style et la qualité ne concernent que l'affichage : deux joueurs avec des r�
 
 ## Jouer sans rien installer
 
-Une archive par système, `Waystone-<version>-mac.zip` et `Waystone-<version>-windows.zip` : on l'ouvre, on double-clique sur Waystone. Ni Godot, ni Git, ni terminal. Les mondes, le profil et l'image choisie sont les mêmes qu'avec `tools/jouer.sh`, et on peut passer de l'un à l'autre. La première fois, il faut dire oui (le jeu n'a pas de signature payante) :
+Une archive par système, `Waystone-<version>-mac.zip` et `Waystone-<version>-windows.zip` : on l'ouvre, on double-clique sur Waystone. Ni Godot, ni Git, ni terminal. Les mondes, le profil et l'image choisie sont les mêmes qu'avec `tools/jouer.sh`, et on peut passer de l'un à l'autre. La première fois qu'on ouvre une version, il faut dire oui (le jeu n'a pas de signature payante) :
 
-- **Mac** : clique sur « Terminé » dans le message, puis Réglages Système → « Confidentialité et sécurité » → « Sécurité » → « Ouvrir quand même ».
-- **Windows** : sors le jeu du `.zip` (clic droit, « Extraire tout »), ouvre Waystone, puis « Informations complémentaires » → « Exécuter quand même ».
+- **Mac** : clique sur « Terminé » dans le message, puis, dans l'heure, Réglages Système → « Confidentialité et sécurité » → « Sécurité » → « Ouvrir quand même ».
+- **Windows** : sors le jeu du `.zip` (clic droit, « Extraire tout »), ouvre Waystone, puis « Informations complémentaires » → « Exécuter quand même ». Le « Contrôle intelligent des applications » de Windows 11, s'il est allumé, refuse tout jeu sans signature, sans bouton pour passer.
 
-Le `Lis-moi.txt` de chaque archive le redit. À plusieurs, tout le monde prend la même version ; Mac et Windows jouent ensemble. Les [options de lancement](#options-de-lancement) marchent aussi, dans un terminal : `open -n -a Waystone --args -- --qualite=basse` sur Mac, `Waystone.exe -- --qualite=basse` sur Windows.
+Le `Lis-moi.txt` de chaque archive le redit, avec comment jouer à plusieurs et emporter ses mondes d'un ordinateur à l'autre ; `Licences.txt` remercie Godot, Voxel Tools et les polices, licences entières. Si l'ordinateur bloque un fichier du jeu, ou si sa carte graphique ne sait pas le dessiner comme il est, une page du jeu le dit, avec quoi faire. À plusieurs, tout le monde prend la même version ; Mac et Windows jouent ensemble. Les [options de lancement](#options-de-lancement) marchent aussi, dans un terminal : `open -n -a Waystone --args -- --qualite=basse` sur Mac, `Waystone.exe -- --qualite=basse` sur Windows.
 
 ### Les fabriquer
 

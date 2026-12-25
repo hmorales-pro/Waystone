@@ -51,7 +51,7 @@ func _octets(texte: String, windows: bool) -> PackedByteArray:
 
 ## Les notices que chaque licence demande de joindre ; vide s'il en manque une.
 func _licences() -> String:
-	var out := PackedStringArray(["Waystone est fait avec ces programmes et ces polices, libres. Voici leurs licences.",
+	var out := PackedStringArray(["Waystone est fait avec ces programmes et ces polices, libres. Merci à celles et ceux qui les font. Voici leurs licences, en entier.",
 		_titre("Godot Engine (https://godotengine.org)"), Engine.get_license_text()])
 	for nom: String in LICENCES:
 		var texte := FileAccess.get_file_as_string(LICENCES[nom])
