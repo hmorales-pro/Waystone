@@ -174,6 +174,12 @@ func receive_time(_t: float) -> void:
 	pass
 
 
+## Tout le monde a dormi : il est maintenant `_morning` (l'heure du monde).
+@rpc("authority", "call_local", "reliable")
+func receive_night_passed(_morning: float) -> void:
+	pass
+
+
 @rpc("authority", "call_local", "reliable")
 func receive_message(_text: String) -> void:
 	pass

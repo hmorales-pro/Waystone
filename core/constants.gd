@@ -76,8 +76,9 @@ const WORLDGEN_VERSION := 2
 ## receive_rafts_state qui ne porte plus que les radeaux qui bougent ;
 ## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état ;
 ## 36 : sa couchette, à bord, dans receive_home et world_info["home_bed"], et l'émote
-## « s'allonger », hors de la roue).
-const PROTOCOL_VERSION := 36
+## « s'allonger », hors de la roue ;
+## 37 : dormir fait passer la nuit, receive_night_passed).
+const PROTOCOL_VERSION := 37
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -646,6 +647,21 @@ const TIME_CATCHUP := 2.0
 ## de jour, avec une marge pour ne pas annoncer deux fois de suite.
 const DAWN_DAYLIGHT := 0.5
 const DAYLIGHT_HYSTERESIS := 0.1
+
+# --- Dormir -------------------------------------------------------------------------
+# Tous les joueurs présents dorment en même temps, la nuit : le matin vient (NightRest).
+
+## Phase du réveil, 6 h 43 : juste après la carte de l'aube (DAWN_PHASE), en plein jour
+## (le soleil éclaire autant qu'à midi à partir de SUN_RISE_FULL).
+const WAKE_PHASE := 0.28
+## Tous couchés depuis ce temps (s), la nuit passe : de quoi se raviser.
+const SLEEP_SETTLE := 3.0
+## Ce qu'elle met à filer à l'écran (s) ; une image en retard ne la fait pas avancer de plus
+## de NIGHT_PASS_STEP (s) : jamais une coupure.
+const NIGHT_PASS_SECONDS := 7.0
+const NIGHT_PASS_STEP := 0.1
+## On est couché dans un lit à cette distance de son milieu ou moins (blocs).
+const BED_REACH := 0.3
 
 # --- Compteur de jours (jalon 8) ---------------------------------------------------
 
@@ -2501,8 +2517,8 @@ const AVATAR_CHOICE_NAMES := {
 
 # --- Émotes (jalon 8, touche G) -----------------------------------------------------
 # Désignées par leur clé texte (jamais un indice), relayées par le serveur
-# seulement après vérification (GameServer.handle_emote). Purement visuelles :
-# aucune règle de jeu n'en dépend.
+# seulement après vérification (GameServer.handle_emote). Purement visuelles,
+# sauf REST_EMOTE, la nuit et dans un vrai lit (NightKeeper).
 
 ## Émotes connues, dans l'ordre de la roue (touches 1 à 5 quand elle est
 ## ouverte) : nom affiché, durée (s ; 0 : en boucle jusqu'au premier pas),
@@ -2519,6 +2535,9 @@ const EMOTES := {
 const REST_EMOTE := "waystone:rest"
 ## Il y est depuis ce temps (s) quand il se pelotonne : les autres l'y ont vu aller.
 const REST_SETTLE := 0.3
+## Il le redit au serveur de temps en temps (s) : des positions perdues en route, ou deux
+## demandes trop serrées, et on le croirait debout toute la nuit.
+const REST_REPEAT := 3.0
 ## Allongé : hauteur des yeux au-dessus du lit (blocs), sous un toit bas, et regard un
 ## peu plongeant (rad) de la caméra, qui se met du côté dégagé (cases regardées).
 const REST_EYE_HEIGHT := 0.35

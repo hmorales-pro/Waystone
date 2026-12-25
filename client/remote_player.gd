@@ -150,6 +150,11 @@ func set_state(state: Array) -> void:
 	_probe_valid = false
 
 
+## Le lit de `raft` où il est couché (sa case), ou null.
+func bed_aboard(raft: Raft) -> Variant:
+	return raft.shape.bed_under(_local_target) if _carrier == raft and avatar.current_loop_emote() == WS.REST_EMOTE else null
+
+
 ## Radeau affiché à bord duquel l'état `state` le place (6e et 7e valeurs,
 ## vérifiées), ou null.
 func _carrier_of(state: Array) -> Raft:

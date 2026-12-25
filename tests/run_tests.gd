@@ -111,6 +111,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_journal_fact(cat: String, key: String, fact: String, day: int) : authority, call_local, reliable, 0",
 	"receive_message(text: String) : authority, call_local, reliable, 0",
 	"receive_mother(state: Dictionary, event: String) : authority, call_local, reliable, 0",
+	"receive_night_passed(morning: float) : authority, call_local, reliable, 0",
 	"receive_player_emote(peer_id: int, key: String) : authority, call_local, reliable, 0",
 	"receive_player_gesture(peer_id: int, gesture: int) : authority, call_local, unreliable, 0",
 	"receive_player_joined(entry: Dictionary) : authority, call_local, reliable, 0",
@@ -152,7 +153,8 @@ const DATA_DIR := "waystone-tests"
 ## Tests d'un domaine, chacun dans son fichier, après les autres : run() les ajoute à la
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
-	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd"]
+	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
+	"res://tests/night_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -7486,6 +7488,15 @@ class StubGame:
 		pass
 
 	func receive_fainted(_home: Vector3, _base_name: String, _where: Vector3, _raft_id: int, _local: Vector3) -> void:
+		pass
+
+	func receive_night_passed(_morning: float) -> void:
+		pass
+
+	func receive_had_guests() -> void:
+		pass
+
+	func receive_player_left(_peer_id: int) -> void:
 		pass
 
 	func receive_waystone(_entry: Dictionary, _event: String) -> void:

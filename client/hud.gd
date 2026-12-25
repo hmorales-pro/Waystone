@@ -1674,6 +1674,9 @@ func stone_hint() -> Array[Dictionary]:
 
 ## Aide devant la couchette visée à bord de `raft` (après la bête, avant la barre).
 func bunk_hint(raft: Raft) -> Array[Dictionary]:
+	var cell: Vector3i = player.interaction.raft_cell
+	if player.rests_there() and player.free_bed(raft, cell) == null:
+		return [_gesture([], NightRest.TAKEN_TEXT % player.sleeper_in(raft, cell))]
 	if not player.is_crew_of(raft):
 		return [_gesture(["interact"], BUNK_OTHER % raft.owner_name)]
 	if player.rests_there():

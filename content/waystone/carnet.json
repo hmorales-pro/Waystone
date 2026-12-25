@@ -246,7 +246,7 @@
 		},
 		"waystone:bunk": {
 			"name": "Couchette",
-			"text": "Un châlit de planches, un matelas de feuilles, une couverture bien bordée. Posée à bord, elle fait du radeau un chez-soi : c'est là qu'on revient, où qu'il ait dérivé, et l'on s'y allonge un moment.",
+			"text": "Un châlit de planches, un matelas de feuilles, une couverture bien bordée. Posée à bord, elle fait du radeau un chez-soi : c'est là qu'on revient, où qu'il ait dérivé. Que tous dorment à la fois, une fois la nuit tombée, et le matin vient.",
 			"hint": "Un radeau assez grand pour y bâtir le serait assez pour y dormir.",
 			"log": "Bordé la première couchette."
 		},
@@ -318,7 +318,7 @@
 		},
 		"waystone:home_aboard": {
 			"name": "Habiter à bord",
-			"text": "{interact} devant une couchette : elle devient ton chez-toi, où qu'aille le radeau. {interact} encore, et tu t'y allonges.",
+			"text": "{interact} devant une couchette : elle devient ton chez-toi, où qu'aille le radeau. {interact} encore, et tu t'y allonges ; la nuit, tu y dors jusqu'au matin, si personne ne veille.",
 			"hint": "On peut habiter là où l'on veut, même sur l'eau.",
 			"log": "Fait son chez-soi à bord."
 		},

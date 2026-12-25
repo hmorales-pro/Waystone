@@ -89,6 +89,8 @@ var waystone_keeper: WaystoneKeeper
 var animal_keeper: AnimalKeeper
 ## Glanage (jalon 10) : ce que cachent les blocs d'origine.
 var gleaner := Gleaner.new()
+## Qui dort, et la nuit qui passe quand tous dorment.
+var night_keeper := NightKeeper.new(self)
 var _autosave_timer: Timer
 var _sync_timer: Timer
 var _animal_timer: Timer
@@ -521,6 +523,7 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		return
 	_update_position(peer_id, pos)
 	if p != null:
+		p.arrived = true
 		p.set_look(yaw, pitch)
 		if raft_position_valid(p, raft_id, raft_local):
 			p.set_raft_position(raft_id, raft_local, vehicles.get_raft(raft_id).owner_key)
@@ -629,6 +632,7 @@ func _physics_process(delta: float) -> void:
 		_carry_waiting()
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
+		night_keeper.step(delta)
 
 
 # --- Heure du monde -------------------------------------------------------------------
@@ -1299,6 +1303,8 @@ func handle_emote(peer_id: int, key: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
+	if key is String and key == WS.REST_EMOTE and p.emote == key and not p.emote_moved():
+		return "" # toujours couché (Player._rest le redit)
 	var now := Time.get_ticks_msec()
 	var since := INF if p.last_emote_ms < 0 else (now - p.last_emote_ms) / 1000.0
 	var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null

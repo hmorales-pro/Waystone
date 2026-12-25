@@ -424,6 +424,17 @@ func home_place(bed: Variant = null) -> Variant:
 	return place_near(beds[0]) if not beds.is_empty() else null
 
 
+## Milieu du lit `cell` (réglage « home »), là où l'on y est couché.
+static func lying_in(cell: Vector3i) -> Vector3:
+	return Vector3(cell) + Vector3(0.5, 1.0, 0.5) + OFFSET
+
+
+## Le lit où l'on est couché quand on est en `local` (sa case), ou null.
+func bed_under(local: Vector3) -> Variant:
+	var cell := Vector3i((local - OFFSET + Vector3.DOWN * 0.5).floor())
+	return cell if cells.has(cell) and Blocks.is_home(cells[cell]) and local.distance_to(lying_in(cell)) <= WS.BED_REACH else null
+
+
 # --- Bâtir (règles de forme ; droits, inventaire et eau : le serveur) ------------------
 
 ## Vrai si la case `cell`, vide, au ras de l'eau, touche le pont par un côté.

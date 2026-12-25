@@ -311,6 +311,16 @@ func regen(delta: float, needs_food := true) -> bool:
 	return true
 
 
+## Il a dormi `seconds` secondes du monde : les forces que ce temps aurait rendues, pas plus ;
+## l'appétit ne bouge pas. Vrai si des crans ont été regagnés.
+func sleep(seconds: float, needs_food := true) -> bool:
+	var before := health
+	while seconds > 0.0:
+		regen(minf(seconds, WS.BODY_REGEN_SECONDS), needs_food)
+		seconds -= WS.BODY_REGEN_SECONDS
+	return health > before
+
+
 # --- Appétit -----------------------------------------------------------------------------
 
 ## Crans d'un appétit de `value` : un cran entamé compte encore (plein à 10,

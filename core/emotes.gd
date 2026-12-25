@@ -3,8 +3,8 @@ extends RefCounted
 ## Émotes du Passeur (jalon 8, touche G) : règles partagées par le client
 ## (qui joue l'émote tout de suite) et le serveur (qui la vérifie avant de la
 ## relayer aux autres). Chaque émote est désignée par sa clé texte
-## (WS.EMOTES, « waystone:wave »), jamais par un indice. Purement visuelles :
-## aucune règle de jeu n'en dépend.
+## (WS.EMOTES, « waystone:wave »), jamais par un indice. Purement visuelles,
+## sauf une : qui s'allonge (WS.REST_EMOTE) dans un vrai lit, la nuit, dort (NightKeeper).
 
 ## Raisons d'un refus (affichées au joueur pour la barre seulement).
 const REFUSAL_UNKNOWN := "émote inconnue"

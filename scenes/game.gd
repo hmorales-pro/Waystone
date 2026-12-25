@@ -780,6 +780,12 @@ func receive_time(t: float) -> void:
 		sky.sync_time(t)
 
 
+## Tout le monde a dormi : la nuit file, puis le jour se lève.
+func receive_night_passed(morning: float) -> void:
+	if local_player != null:
+		sky.pass_night(morning)
+
+
 func _process(delta: float) -> void:
 	_blow_sails(delta)
 	_update_arrival(delta)

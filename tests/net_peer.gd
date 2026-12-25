@@ -89,7 +89,9 @@ extends SceneTree
 ## blocs/s ; le client marche et saute à bord, et l'hôte le voit là où il est, à un
 ## demi-bloc près, dans le repère du radeau (le client écrit sa place dans RIDE_FILE).
 ## Puis le client part sans descendre ; le radeau va plus loin ; il revient, à bord, à la
-## même place, et le client voit à travers la reconnexion les blocs du radeau.
+## même place, et le client voit à travers la reconnexion les blocs du radeau. Enfin, la
+## nuit : le client dort seul, elle garde son rythme et l'hôte apprend ce qu'on attend ;
+## l'hôte se couche aussi, et chacun voit le jour se lever.
 ## Deux versions du jeu (--role=version_host / version_client --hote=N
 ## --invite=N, monde __test_reseau_version) : l'un des deux processus joue une
 ## copie du jeu au protocole d'après, avec un message de plus, rangé en premier,
@@ -241,6 +243,9 @@ const RIDE_SPOT := Vector3(0.0, 1.05, 0.8)
 ## coin est atteint.
 const RIDE_WALK: Array[Vector2] = [Vector2(-0.9, -0.1), Vector2(-0.9, 0.8), Vector2(0.1, 0.8), Vector2(0.1, -0.1)]
 const RIDE_CORNER := 0.25
+## Leurs couchettes, la nuit : celle de l'hôte, et celle qu'il pose pour le client.
+const HOST_BED := Vector3i(-1, 1, 1)
+const GUEST_BED := Vector3i(0, 1, 3)
 
 var _role := ""
 ## Deux versions du jeu : protocole de l'hôte, protocole du client.
@@ -2153,7 +2158,7 @@ func _run_raft_host() -> void:
 		for y in [1, 2]:
 			server._set_raft_block(r, Vector3i(x, y, 0), Blocks.PLANKS)
 	server._set_raft_block(r, Vector3i(-1, 0, 1), Blocks.PLANKS)
-	server._set_raft_block(r, Vector3i(-1, 1, 1), Blocks.BUNK)
+	server._set_raft_block(r, HOST_BED, Blocks.BUNK)
 	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
 	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
 	_log(CLIENT_AWAITED)
@@ -2204,6 +2209,27 @@ func _run_raft_host() -> void:
 	if back == null or back.raft_local.distance_to(local) > RIDE_GAP:
 		return _fail("revenu ailleurs qu'à bord : %s" % [back.raft_local if back != null else null])
 	_log("revenu à bord, en %s" % back.raft_local)
+	# La nuit : le client dort, l'hôte est debout.
+	_teleport_host(player, raft.global_transform * Vector3(0, 3, 0))
+	server.set_world_time(floorf(server.world_time) + 0.95)
+	server._set_raft_block(r, GUEST_BED, Blocks.BUNK)
+	if not await _until(player, func() -> bool: return server.night_keeper.rest.sleeps(back.key)):
+		return _fail("la nuit : le serveur ne voit pas le client dormir")
+	var night := floorf(server.world_time)
+	var waited: float = server.night_keeper.rest.settled
+	for i in int((WS.SLEEP_SETTLE + 1.0) * Engine.physics_ticks_per_second):
+		await _with_other()
+		await physics_frame
+	var asked := NightRest.line(false, [CLIENT_NICK], [])
+	if waited > 0.0 or floorf(server.world_time) != night or asked not in _game.hud.get_notification_texts():
+		return _fail("un seul dort : %s, l'hôte a lu %s" % [DayCycle.clock_text(server.world_time), _game.hud.get_notification_texts()])
+	player._lie_down(raft, HOST_BED)
+	if not await _until(player, func() -> bool: return floorf(server.world_time) > night):
+		return _fail("tous dorment, et la nuit ne passe pas")
+	var cards: int = _game.hud.dawn_cards_shown
+	if not await _until(player, func() -> bool: return _game.hud.dawn_cards_shown > cards and not _game.sky.is_night_passing()):
+		return _fail("le jour ne se lève pas chez l'hôte (%s)" % _game.sky.clock_text())
+	_log("tous deux dorment : %s" % DayCycle.clock_text(server.world_time))
 	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -2344,6 +2370,19 @@ func _run_raft_client() -> void:
 	var there := raft.global_transform.affine_inverse() * player.global_position
 	if player.raft_under() != raft or there.distance_to(local) > RIDE_GAP:
 		return _fail("revenu en %s au lieu de %s, à bord" % [there, local])
+	# La nuit : sa couchette est posée, il s'y couche, et attend l'hôte.
+	if not await _until(player, func() -> bool: return raft.structure.get_block(GUEST_BED) == Blocks.BUNK and _game.sky.is_night()):
+		return _fail("ni la nuit, ni sa couchette")
+	var cards: int = _game.hud.dawn_cards_shown
+	player._lie_down(raft, GUEST_BED)
+	if not await _until(player, func() -> bool: return _game.sky.is_night_passing()):
+		return _fail("la nuit ne passe pas chez le client (%s, « %s »)" % [_game.sky.clock_text(), _game.hud.get_notification_texts()])
+	if not await _until(player, func() -> bool: return not _game.sky.is_night_passing()):
+		return _fail("la nuit n'en finit pas chez le client")
+	await _frames_wait(5)
+	if _game.sky.is_night() or DayCycle.phase(_game.sky.time) < WS.WAKE_PHASE - WS.TIME_SNAP or _game.hud.dawn_cards_shown != cards + 1 or not player.is_resting():
+		return _fail("au matin : %s, %d carte(s) de plus, au lit : %s" % [_game.sky.clock_text(), _game.hud.dawn_cards_shown - cards, player.is_resting()])
+	_log("la nuit a passé, il est %s" % _game.sky.clock_text())
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
 	t0 = Time.get_ticks_msec()

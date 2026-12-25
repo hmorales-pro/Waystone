@@ -5,7 +5,8 @@ extends RefCounted
 ## l'heure ; les clients s'en servent pour le ciel, le soleil, la lune et les
 ## lumières (client/sky_controller.gd, client/block_lights.gd).
 ##
-## La nuit est courte, claire et sans menace : aucune règle de jeu n'en dépend.
+## La nuit est courte, claire et sans menace. Une seule règle en dépend : on y dort, et
+## quand tous dorment, elle passe (core/night_rest.gd).
 
 const HOURS_PER_DAY := 24
 const MINUTES_PER_HOUR := 60

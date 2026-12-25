@@ -37,6 +37,9 @@ var saved_aboard := {}
 ## comptent pas (GameServer._waits_aboard).
 var waits_aboard := false
 var _waits_until_ms := 0
+## Il a fini de charger le pays (premier rapport de position) : avant, il ne compte pas
+## parmi les présents dont on attend le sommeil (NightKeeper).
+var arrived := false
 ## Base où le joueur réapparaît (id dans BaseManager), 0 = point d'apparition
 ## du monde.
 var home_base := 0

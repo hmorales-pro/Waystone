@@ -104,7 +104,6 @@ var _bed_from := Vector3.ZERO
 var _bed_yaw := 0.0
 var _rest_time := 0.0
 var _curled := false
-var _rest_told := false
 ## Son chez-soi à bord, d'après la partie : [id du radeau (0 : à terre), couchette].
 var home_getter: Callable
 var _report_timer := 0.0
@@ -382,7 +381,12 @@ func interact() -> void:
 		if interaction.tend_beast():
 			return
 		if targets_bunk() and rests_there():
-			_lie_down(interaction.target_raft, interaction.raft_cell)
+			var raft := interaction.target_raft
+			var bed: Variant = free_bed(raft, interaction.raft_cell)
+			if bed != null:
+				_lie_down(raft, bed)
+			else:
+				notice_requested.emit(NightRest.TAKEN_TEXT % sleeper_in(raft, interaction.raft_cell))
 			return
 		if targets_bunk():
 			server.request_home_aboard.rpc_id(WS.SERVER_PEER_ID, interaction.target_raft.raft_id, interaction.raft_cell, global_position)
@@ -404,21 +408,35 @@ func rests_there() -> bool:
 		or home[0] == interaction.target_raft.raft_id and home[1] == interaction.raft_cell
 
 
-# --- Se reposer sur une couchette ---------------------------------------------------------
-# De l'affichage seul (l'émote WS.REST_EMOTE) : ni la nuit, ni le corps n'y changent rien.
-
-const REST_TEXT := "Tu te reposes. La nuit, elle, garde son rythme."
-
+# --- Se coucher sur une couchette ---------------------------------------------------------
+# Ici, il s'allonge (l'émote WS.REST_EMOTE), rien de plus. S'il dort, si la nuit passe, et ce
+# qu'on lui en dit : le serveur, qui regarde lui-même où il est (NightKeeper).
 
 func is_resting() -> bool:
 	return _bed_raft != null
 
 
-func _lie_down(raft: Raft, cell: Vector3i) -> void:
+## Où l'on se couche quand on vise la couchette `cell` : deux bout à bout n'ont qu'un
+## oreiller, à l'avant ; quelqu'un y est, l'autre bout est encore une place. null : c'est pris.
+func free_bed(raft: Raft, cell: Vector3i) -> Variant:
+	for bed: Vector3i in [cell + Vector3i.FORWARD, cell]:
+		if Blocks.is_home(raft.structure.get_block(bed)) and sleeper_in(raft, bed) == "":
+			return bed
+	return null
+
+
+## Pseudo de qui est déjà couché en `bed`, ou "".
+func sleeper_in(raft: Raft, bed: Vector3i) -> String:
+	for id: int in others:
+		if (others[id] as RemotePlayer).bed_aboard(raft) == bed:
+			return others[id].nickname
+	return ""
+
+
+func _lie_down(raft: Raft, bed: Vector3i) -> void:
 	flying = false
 	_bed_raft = raft
-	# Deux couchettes bout à bout n'ont qu'un oreiller, à l'avant.
-	_bed = cell + Vector3i.FORWARD if Blocks.is_home(raft.structure.get_block(cell + Vector3i.FORWARD)) else cell
+	_bed = bed
 	_bed_from = raft.next_transform.affine_inverse() * global_position
 	_bed_yaw = raft.next_transform.basis.get_euler().y
 	_rest_time = 0.0
@@ -429,9 +447,6 @@ func _lie_down(raft: Raft, cell: Vector3i) -> void:
 	rotation.y = _bed_yaw + atan2(from.x, from.z)
 	head.rotation.x = WS.REST_PITCH
 	avatar.turn_body(_bed_yaw + PI / 2.0)
-	if not _rest_told:
-		_rest_told = true
-		notice_requested.emit(REST_TEXT)
 
 
 ## D'où regarder qui est couché en `bed` : le côté le plus dégagé à la hauteur de ses
@@ -460,7 +475,7 @@ func _rest(captured: bool, delta: float) -> void:
 		_get_up()
 		return
 	velocity = Vector3.ZERO
-	global_position = _bed_raft.next_transform * (Vector3(_bed) + Vector3(0.5, 1.0, 0.5) + _bed_raft.cell_offset())
+	global_position = _bed_raft.next_transform * RaftShape.lying_in(_bed)
 	var yaw := _bed_raft.next_transform.basis.get_euler().y
 	rotation.y += angle_difference(_bed_yaw, yaw)
 	_bed_yaw = yaw
@@ -468,6 +483,10 @@ func _rest(captured: bool, delta: float) -> void:
 	_rest_time += delta
 	if not _curled and _rest_time >= WS.REST_SETTLE:
 		_curled = emote(WS.REST_EMOTE) == ""
+		_rest_time = 0.0 if _curled else _rest_time
+	elif _curled and _rest_time >= WS.REST_REPEAT:
+		_rest_time = 0.0
+		server.request_emote.rpc_id(WS.SERVER_PEER_ID, WS.REST_EMOTE)
 
 
 ## Debout, là où il était avant, ou au plus près.

@@ -6,8 +6,9 @@ extends Node
 ## L'heure vient du serveur (world_info["time"], puis receive_time toutes les
 ## WS.TIME_SYNC_INTERVAL secondes). Entre deux, l'horloge avance seule ; à
 ## chaque heure reçue elle se recale d'un coup si l'écart dépasse
-## WS.TIME_SNAP, sinon elle rattrape en douceur. Rien de tout cela ne change
-## une règle de jeu : la nuit est seulement plus sombre (mais reste claire).
+## WS.TIME_SNAP, sinon elle rattrape en douceur. Quand tout le monde a dormi
+## (receive_night_passed), la nuit file en quelques secondes (pass_night). Rien de tout
+## cela ne change une règle de jeu : la nuit est seulement plus sombre (mais reste claire).
 
 ## Annonce « La nuit tombe » (notification du HUD).
 signal announced(text: String)
@@ -45,11 +46,51 @@ var _period_known := false
 ## Heure jusqu'où l'aube a été cherchée (DayCycle.dawn_crossed) ; ne recule
 ## pas quand l'horloge se recale un peu en arrière (pas de seconde carte).
 var _dawn_checked := 0.0
+## La nuit file (pass_night) : partie de `_night_from`, il est déjà `_night_to` chez le
+## serveur ; depuis `_night_seconds`, ou -1 quand elle ne file pas.
+var _night_from := 0.0
+var _night_to := 0.0
+var _night_seconds := -1.0
+
+
+## Tout le monde a dormi, il est déjà `morning` : l'image y va en WS.NIGHT_PASS_SECONDS, la
+## lune puis l'aube, par les mêmes réglages qu'à toute heure (la carte de l'aube paraît au
+## lever, comme les autres matins). Le Passeur, lui, fait ce qu'il veut pendant ce temps.
+func pass_night(morning: float) -> void:
+	morning = DayCycle.sanitize(morning, time)
+	if not running or morning <= time or morning - time > 1.0:
+		sync_time(morning)
+		return
+	_night_from = time
+	_night_to = morning
+	_night_seconds = 0.0
+	_catch_up = 0.0
+
+
+func is_night_passing() -> bool:
+	return _night_seconds >= 0.0
+
+
+## Un pas de la nuit qui file : lente à s'endormir, lente à se lever.
+func _run_night(delta: float) -> void:
+	_night_seconds += minf(delta, WS.NIGHT_PASS_STEP)
+	_night_to += delta / WS.DAY_LENGTH
+	var k := _night_seconds / WS.NIGHT_PASS_SECONDS
+	time = lerpf(_night_from, _night_to, smoothstep(0.0, 1.0, k))
+	if k >= 1.0:
+		_night_seconds = -1.0
 
 
 ## Heure reçue du serveur.
 func sync_time(t: float) -> void:
 	t = DayCycle.sanitize(t, time)
+	if is_night_passing():
+		if absf(t - _night_to) <= WS.TIME_SNAP:
+			_night_to = t
+			return
+		if t >= _night_from - WS.TIME_SNAP and t < _night_to:
+			return # une heure d'avant, arrivée après
+		_night_seconds = -1.0
 	var gap := t - time
 	if not running or absf(gap) > WS.TIME_SNAP:
 		if not running or gap < 0.0:
@@ -65,6 +106,10 @@ func sync_time(t: float) -> void:
 
 func _process(delta: float) -> void:
 	if not running:
+		return
+	if is_night_passing():
+		_run_night(delta)
+		apply()
 		return
 	time += delta / WS.DAY_LENGTH
 	if _catch_up != 0.0:
@@ -182,4 +227,5 @@ func _update_period(real: float) -> void:
 		_is_night = false
 	elif not _is_night and real < WS.DAWN_DAYLIGHT - WS.DAYLIGHT_HYSTERESIS:
 		_is_night = true
-		announced.emit(NIGHTFALL_TEXT)
+		if not is_night_passing(): # endormi dès la tombée : le matin est déjà là
+			announced.emit(NIGHTFALL_TEXT)
