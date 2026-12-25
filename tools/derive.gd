@@ -54,7 +54,9 @@ const TAMPONS := ["ReliefMesh", "ShownGround", "OuvrageMesh", "ArbreMesh"]
 ## Réserves gardées exprès, avec leur limite : elles se remplissent en pays nouveau
 ## (--neuf) sans être une fuite. Au-delà de la limite, c'en est une.
 const RESERVES := {"listes.World._shown": WS.SHOWN_WINDOWS_MAX, "tenus.ShownGround": WS.SHOWN_WINDOWS_MAX,
-	"listes.vein_rocks.gd(static)._body_cells": WS.VEIN_CAPS * (VeinSites.Form.THIN + 1)}
+	"listes.vein_rocks.gd(static)._body_cells": WS.VEIN_CAPS * (VeinSites.Form.THIN + 1),
+	# L'eau lue pour les radeaux, chez le serveur et chez le joueur (et les arbres de ces colonnes).
+	"listes.RaftWaters._known": 2 * WS.RAFT_WATERS_CACHE_MAX, "listes.RaftWaters._trees": 2 * WS.RAFT_WATERS_CACHE_MAX}
 const DANS_RESERVE := "listes.ShownGround." # ce que chacune de ces fenêtres contient
 
 var out := "/tmp/derive"
