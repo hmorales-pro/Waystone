@@ -227,7 +227,8 @@ static func machine(window: Window) -> Dictionary:
 	var memory := OS.get_memory_info()
 	var screen := ImageSettings.screen_pixels(window)
 	var refresh := ImageSettings.screen_refresh(window)
-	return {"système": "%s %s" % [OS.get_name(), OS.get_version()], "processeur": "%s (%d cœurs)" % [OS.get_processor_name(), OS.get_processor_count()],
+	return {"jeu": "Waystone %s%s" % [ProjectSettings.get_setting("application/config/version"), " (version téléchargée)" if OS.has_feature("template") else ""],
+		"système": "%s %s" % [OS.get_name(), OS.get_version()], "processeur": "%s (%d cœurs)" % [OS.get_processor_name(), OS.get_processor_count()],
 		"mémoire": "%d Go" % roundi(float(memory.get("physical", 0)) / 1073741824.0),
 		"carte graphique": "%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_driver_name()],
 		"écran": "%d × %d, %s" % [screen.x, screen.y, "%d images par seconde" % roundi(refresh) if refresh > 0.0 else "cadence inconnue"],
@@ -319,8 +320,9 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	if c["gpu"] / maxf(c["scene"]["gpu"], 1.0) >= WS.IMAGE_REPORT_RISE and slower:
 		heavier.append("la carte graphique (%d %% de plus, à définition égale)" % roundi((c["gpu"] - 1.0) * 100.0))
 	if not heavier.is_empty():
-		out.append("Le jeu demande plus à la fin qu'au début : %s. C'est le lieu, ou ce qui s'est accumulé ; nœuds %+d %%, mémoire %+d %%, appels de dessin %+d %%."
-			% [" et ".join(heavier), roundi((c["nodes"] - 1.0) * 100.0), roundi((c["memory"] - 1.0) * 100.0), roundi((c["draws"] - 1.0) * 100.0)])
+		out.append("Le jeu demande plus à la fin qu'au début : %s. C'est le lieu, ou ce qui s'est accumulé ; nœuds %+d %%, %sappels de dessin %+d %%."
+			% [" et ".join(heavier), roundi((c["nodes"] - 1.0) * 100.0), "mémoire %+d %%, " % roundi((c["memory"] - 1.0) * 100.0) if c["memory_known"] else "",
+				roundi((c["draws"] - 1.0) * 100.0)])
 	elif not slower or hot:
 		out.append("Le jeu ne s'est pas alourdi entre le début et la fin.")
 	elif c["gpu_known"]:
@@ -453,7 +455,9 @@ static func compare(good: Array, seen: Array) -> Dictionary:
 	var known := _mean(start, of.call("gpu")) > 0.0 and _mean(end, of.call("gpu")) > 0.0
 	var out := {"fps_start": _mean(start, of.call("fps")), "fps_end": _mean(end, of.call("fps")),
 		"cpu": _ratio(start, end, cpu), "cpu_ms": _mean(end, cpu) - _mean(start, cpu), "gpu": _ratio(start, end, gpu) if known else 1.0,
-		"gpu_known": known, "scene": {"gpu": 1.0}}
+		"gpu_known": known, "scene": {"gpu": 1.0},
+		# La version à télécharger ne compte pas sa mémoire : 0.
+		"memory_known": _mean(start, of.call("memory")) > 0.0}
 	for key: String in ["gauge", "nodes", "memory", "draws"]:
 		out[key] = _ratio(start, end, of.call(key))
 	if good.size() >= 2:

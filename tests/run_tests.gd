@@ -27411,6 +27411,11 @@ func _test_image_report() -> void:
 	text = text_of.call(same, heavy)
 	check(text.contains("ne ralentit pas") and text.contains("Le jeu demande plus à la fin") and text.contains("le processeur")
 		and not text.contains("la carte graphique ("), "même scène, même coût, partie plus chère : le jeu s'alourdit, et où")
+	var uncounted := heavy.duplicate(true)
+	for r in uncounted:
+		r["memory"] = 0.0
+	check(text.contains("mémoire +") and not text_of.call(same, uncounted).contains("mémoire") and text_of.call(same, uncounted).contains("nœuds +"),
+		"version à télécharger, mémoire pas comptée : on n'en dit rien")
 	var drawn: Array[Dictionary] = []
 	var eased: Array[Dictionary] = []
 	for i in 20:
@@ -27558,8 +27563,10 @@ func _test_image_panel() -> void:
 	var button: Button = menu.get_node("%ImageButton")
 	var panel: ImagePanel = menu.get_node("ImagePanel")
 	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
-	check(corner == ["KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+	check(corner == ["Version", "KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
 		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
+	var version: Label = menu.get_node("%Corner/Version")
+	check(version.text == "Version %s" % ProjectSettings.get_setting("application/config/version") and version.visible, "la version du jeu se lit au menu")
 	button.pressed.emit()
 	await process_frame
 	check(root.gui_get_focus_owner() is Button and root.gui_get_focus_owner().text == ImagePanel.AUTO_TEXT
