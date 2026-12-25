@@ -26855,11 +26855,12 @@ func _test_image_choice() -> void:
 ## seconde t et à la définition s ; l'écran (60 par seconde) ne montre que des
 ## images entières, comme en vrai. Revient les rangs, seconde par seconde ;
 ## `whys` : les raisons, `idle` : part de l'image qu'une carte à l'aise remplit
-## quand même, `last` : le dernier état.
+## quand même, `last` : le dernier état, `b` : les bornes ({} : tout compté par point).
 static func _pace(cost: Callable, seconds: int, gpu_known: bool, bottom := 5, cpu := 0.0, from := 0, whys := [], idle := 0.0,
-		last := {}) -> Array[int]:
+		last := {}, b := {}) -> Array[int]:
 	var room := 1000.0 / 60.0
 	var state := ImagePacer.start(from)
+	var limits := b if not b.is_empty() else ImagePacer.bounds(from, bottom)
 	var out: Array[int] = []
 	for t in seconds:
 		var need: float = cost.call(t, WS.IMAGE_SCALES[state["step"]])
@@ -26876,7 +26877,7 @@ static func _pace(cost: Callable, seconds: int, gpu_known: bool, bottom := 5, cp
 			spent += shown
 			if gpu_known:
 				gpus.append(maxf(need, room * idle))
-		state = ImagePacer.next(state, ImagePacer.window(frames, gpus, room), room, ImagePacer.bounds(from, bottom))
+		state = ImagePacer.next(state, ImagePacer.window(frames, gpus, room), room, limits)
 		out.append(state["step"])
 		if not (state["why"] as String).is_empty():
 			whys.append(state["why"])
@@ -26978,16 +26979,28 @@ func _test_image_pacer() -> void:
 	# lui si la carte dit qu'elle a de la marge ; juste, non.
 	var easy := func(_t: int, s: float) -> float: return 3.0 + 8.0 * s * s
 	check(_pace(easy, 3600, true, 5, 0.0, 5)[-1] <= 2, "essai pris au mauvais moment, carte connue : la définition remonte")
-	# Muette (attendu sous Metal), elle ne peut pas le dire : un long calme le permet, cran
-	# par cran, sinon un essai pris un mauvais jour la garderait en bas pour toujours.
-	var patient := _pace(easy, 3600, false, 5, 0.0, 5)
-	var first_climb := range(patient.size()).filter(func(t: int) -> bool: return patient[t] < 5)
-	check(patient[-1] == 0 and first_climb[0] >= WS.PACER_CALM_TIME * WS.PACER_DOUBT - 2,
-		"essai pris au mauvais moment, carte muette : la définition remonte, sans se presser (rang %d à la fin, premier cran à %d s)" % [patient[-1], first_climb[0]])
-	var tight := func(_t: int, s: float) -> float: return 4.0 + 16.0 * s * s
-	var climbed := _pace(tight, 7200, false, 5, 0.0, 3)
-	var late_at_top := climbed.count(0)
-	check(climbed[-1] == 1 and climbed.min() == 0 and late_at_top <= 60, "elle s'arrête là où ça ralentirait (%d s en retard sur deux heures)" % late_at_top)
+	# Muette (attendu sous Metal), elle ne peut pas le dire : un long calme permet un cran
+	# de mieux, mais jamais au-delà de ce que l'essai voyait tenir avec un peu de marge.
+	# `seen` : de combien l'essai s'est trompé (1 : juste) ; le jeu en part comme en vrai.
+	var screen := Vector2i(2560, 1600)
+	var silent := func(need: Callable, seen: float, seconds := 7200) -> Array:
+		var points := ImageChoice.megapixels(screen, 1.0)
+		var least: float = need.call(0, 0.0)
+		var m := _computer(least * seen, (need.call(0, 1.0) - least) / points * seen)
+		var p := ImageSettings.plan(ImageSettings.sanitize({}), {"signature": "s", "skipped": false, "models": {ImageChoice.FULL: m},
+			"choice": {"quality": WS.QUALITY_MEDIUM, "light": false, "step": 0, "held": true}, "screen": screen}, screen)
+		return [p, _pace(need, seconds, false, 5, 0.0, p["start"], [], 0.0, {}, ImagePacer.bounds(p["start"], p["bottom"], p["top"], p["cost"], p["trial_ms"]))]
+	var patient: Array = silent.call(easy, 1.6)
+	var from_there: int = patient[0]["start"]
+	var first_climb := range(patient[1].size()).filter(func(t: int) -> bool: return patient[1][t] < from_there)
+	check(from_there == 4 and patient[1][-1] == 2 and first_climb[0] >= WS.PACER_CALM_TIME * WS.PACER_DOUBT - 2,
+		"essai pris au mauvais moment, carte muette : la définition remonte, sans se presser (de %d à %d, premier cran à %s s)" % [from_there, patient[1][-1], first_climb.slice(0, 1)])
+	for need: Callable in [easy, func(_t: int, s: float) -> float: return 4.0 + 16.0 * s * s, func(_t: int, s: float) -> float: return 6.0 + 9.0 * s * s,
+			func(_t: int, s: float) -> float: return 2.0 + 30.0 * s * s]:
+		var just: Array = silent.call(need, 1.0)
+		var most: float = need.call(0, WS.IMAGE_SCALES[just[1].min()])
+		check(most <= room * WS.PACER_GPU_RAISE, "carte muette, essai juste : jamais à plein, même après deux heures de calme (%.1f ms sur %.1f)" % [most, room])
+	check(_pace(easy, 3600, false, 5, 0.0, 5).min() == 5, "carte muette et rien de l'essai : on ne devine pas")
 	check(_pace(func(_t: int, s: float) -> float: return 4.0 + 12.0 * s * s, 3600, true, 5, 0.0, 3).min() == 3, "sans la marge de l'essai : on y reste")
 	# Le processeur freine : moins de points n'y change rien.
 	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
@@ -27209,7 +27222,7 @@ func _test_image_report() -> void:
 		var told_scene: String = scene_text.callv(pair)
 		check(not told_scene.contains("chauffe") and not told_scene.contains("en plus"), "l'image ne ralentit pas, le processeur prend 0,6 ms de plus : rien n'est accusé (« %s »)" % told_scene)
 	var strained: String = scene_text.call([12.0, 11.5, 3.0], [18.0, 17.0, 3.4])
-	check(strained.contains("50 % de temps en plus (12.0 → 18.0 ms), surtout pour la carte graphique : ton ordinateur chauffe"), "et ce qui ralentit est nommé (« %s »)" % strained)
+	check(strained.contains("50 % de temps en plus (12,0 → 18,0 ms), surtout pour la carte graphique : ton ordinateur chauffe"), "et ce qui ralentit est nommé (« %s »)" % strained)
 	check(scene_text.call([16.67, 9.0, 4.0, 16.67], [16.67, 9.5, 8.0, 16.67]).contains("surtout pour le processeur"), "images retenues par l'écran : ce que chacun annonce")
 	check(scene_text.call([16.67, 0.0, 4.0, 16.67], [16.67, 0.0, 4.2, 16.67]).contains("tient la cadence de l'écran"), "retenues, et carte muette : on dit ce que l'on sait, pas plus")
 	var resized := _timed_trial(11.0 * 1.6, 10.8 * 1.6, 3.0)

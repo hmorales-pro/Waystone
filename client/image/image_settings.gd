@@ -207,7 +207,7 @@ static func eased(session: Node) -> String:
 # --- Ce qui s'applique ---------------------------------------------------------------
 
 ## {auto, quality, light, top, start et bottom (rangs des définitions permises et de
-## départ), cap, cost (ImagePacer.bounds)} dans une fenêtre de `pixels` : le choix
+## départ), cap, cost et trial_ms (ImagePacer.bounds)} dans une fenêtre de `pixels` : le choix
 ## du joueur, sinon celui de l'essai `t` ({} : aucun), sinon les réglages d'office ;
 ## `most` : la plus haute qualité permise (eased). En automatique, la définition
 ## part de `start` et se règle entre `top` et `bottom` (ImagePacer) ; à la main,
@@ -216,17 +216,19 @@ static func plan(c: Dictionary, t: Dictionary, pixels: Vector2i, most := "") -> 
 	if not c["auto"]:
 		var step := nearest_step(c["scale"])
 		return {"auto": false, "quality": c["quality"], "light": false, "top": step, "start": step, "bottom": step, "cap": c["cap"],
-			"cost": PackedFloat32Array()}
+			"cost": PackedFloat32Array(), "trial_ms": 0.0}
 	var choice := {"quality": WS.QUALITY_DEFAULT, "light": false}
 	if usable(t):
 		choice = t["choice"]
 	if not most.is_empty() and WS.QUALITY_LEVELS.find(choice["quality"]) > WS.QUALITY_LEVELS.find(most):
 		choice = {"quality": most, "light": false}
 	var out := {"auto": true, "quality": choice["quality"], "light": choice["light"], "top": 0, "start": 0,
-		"bottom": ImageChoice.floor_step(pixels.y), "cap": WS.IMAGE_CAP_DEFAULT, "cost": PackedFloat32Array()}
+		"bottom": ImageChoice.floor_step(pixels.y), "cap": WS.IMAGE_CAP_DEFAULT, "cost": PackedFloat32Array(), "trial_ms": 0.0}
 	if usable(t):
 		out["start"] = mini(ImageChoice.window_step(t["models"], choice, pixels), out["bottom"])
-		out["cost"] = ImageChoice.costs(ImageChoice.model_for(t["models"], choice["quality"], choice["light"]), pixels)
+		var m := ImageChoice.model_for(t["models"], choice["quality"], choice["light"])
+		out["cost"] = ImageChoice.costs(m, pixels)
+		out["trial_ms"] = ImageChoice.time_at(m, pixels, WS.IMAGE_SCALES[out["start"]])
 	return out
 
 

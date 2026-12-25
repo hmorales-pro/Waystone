@@ -371,7 +371,7 @@ static func _widest(trial: Dictionary) -> Dictionary:
 static func same_scene_text(scene: Dictionary, few: bool) -> String:
 	var more: float = scene["more"]
 	var percent := roundi(absf(more) * 100.0)
-	var figures := " (%.1f → %.1f ms)" % [scene["from"], scene["to"]]
+	var figures := (" (%.1f → %.1f ms)" % [scene["from"], scene["to"]]).replace(".", ",")
 	var why: String = figures + (", " + WHO_TEXTS[scene["who"]] if WHO_TEXTS.has(scene["who"]) else "")
 	var out := "La même scène, mesurée avant et après, demande "
 	if absf(more) <= WS.IMAGE_REPORT_SAME:

@@ -2653,9 +2653,10 @@ const PACER_GPU_TARGET := 0.85
 const PACER_GPU_RAISE := 0.8
 ## Une carte à l'aise ralentit d'elle-même et annonce un temps plus long. Quand ce
 ## temps refuse la remontée mais que le calme dure ce facteur de l'attente, on
-## essaie quand même, jusqu'au départ de l'essai. De même au-dessus de ce départ pour
-## une carte qui ne dit pas son temps (attendu sous Metal) : elle ne peut pas montrer
-## sa marge, et un essai pris un mauvais jour la garderait en bas pour toujours.
+## essaie quand même, jusqu'au départ de l'essai. Au-dessus de ce départ, une carte qui
+## ne dit pas son temps (attendu sous Metal) attend autant, et s'arrête où l'essai ne
+## prévoyait plus la marge de PACER_GPU_RAISE : un essai pris un mauvais jour se
+## rattrape un peu, une carte bien mesurée ne travaille jamais à plein pour autant.
 const PACER_DOUBT := 4.0
 ## Secondes de retard que la définition ne peut plus rattraper (moins celles de
 ## calme) avant de prendre une qualité plus légère au prochain monde ouvert.

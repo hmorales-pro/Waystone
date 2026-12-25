@@ -148,9 +148,11 @@ règles du jeu, le réseau ou les sauvegardes.
   secondes de vrai ralentissement baissent la définition d'un cran ou plus,
   quarante-cinq secondes de calme la remontent, de plus en plus rarement si elle
   ne tient pas. Elle peut dépasser celle de l'essai si la carte graphique dit
-  qu'elle y garde sa marge ; une carte qui ne dit pas son temps (Metal, parfois)
-  l'essaie aussi, un cran à la fois, après un calme plus long. Un chargement ne compte pas ; si le processeur freine,
-  on n'y touche pas.
+  qu'elle y garde sa marge. Une carte qui ne dit pas son temps (Metal, sans doute)
+  essaie aussi, un cran à la fois, après un calme de trois minutes, mais seulement
+  là où l'essai voyait encore une marge : des images à l'heure ne disent pas si elle
+  est à l'aise ou à bout, et à bout elle chaufferait. Un chargement ne compte pas ;
+  si le processeur freine, on n'y touche pas.
 - **Tout en bas et toujours en retard** : on ne compare jamais avec le début de la
   descente (le lieu a pu changer), on rend la définition trois secondes et l'on
   compare sur place. Baisser fait gagner 6 % ou plus (`WS.IMAGE_LEAST_GAIN`, la
@@ -167,8 +169,9 @@ règles du jeu, le réseau ou les sauvegardes.
   (la partie coûte plus, pas la scène), processeur et carte graphique à part.
   L'écart entre les deux essais, sur le temps d'une image entière, est dit tel
   quel, en millisecondes, « le même temps » à 5 % ou à une milliseconde près
-  seulement : trois dixièmes de milliseconde de plus n'accusent pas l'ordinateur. Chaque changement en jouant y est noté avec sa raison, et le compte
-  rendu finit par quoi faire.
+  seulement : trois dixièmes de milliseconde de plus n'accusent pas l'ordinateur.
+  Chaque changement en jouant y est noté avec sa raison, et le compte rendu finit
+  par quoi faire.
 
 **Avec `--qualite=`**, l'essai ne se fait pas : la qualité est donnée. L'écran
 « Image » le dit.
