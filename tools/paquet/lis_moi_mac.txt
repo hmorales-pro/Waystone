@@ -25,9 +25,10 @@ Tout le monde a la même version du jeu, sur Mac comme sur Windows, et son pseud
    Système, « Réseau », sa connexion, « Détails… », « Adresse IP ».
 2. Les autres : « À plusieurs… », cette adresse, « Rejoindre ».
 
-Ton Mac demande si Waystone peut accéder au réseau local : réponds « Autoriser »,
-et recommence si la première fois a raté. Pour changer d'avis : Réglages Système,
-« Confidentialité et sécurité », « Réseau local ».
+Quand tu rejoins un monde, ou que le premier ami arrive dans le tien, ton Mac demande
+si Waystone peut accéder au réseau local : réponds « Autoriser », et recommencez si
+la première fois a raté. S'il ne demande rien, ou pour changer d'avis : Réglages
+Système, « Confidentialité et sécurité », « Réseau local ».
 
 TES MONDES
 

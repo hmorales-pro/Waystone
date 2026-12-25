@@ -152,7 +152,7 @@ const DATA_DIR := "waystone-tests"
 ## Tests d'un domaine, chacun dans son fichier, après les autres : run() les ajoute à la
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
-	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd"]
+	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd", "res://tests/package_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""

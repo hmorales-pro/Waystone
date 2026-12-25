@@ -1,0 +1,78 @@
+extends RefCounted
+## Tests de ce que demandent les versions à télécharger, ouvertes sans terminal et d'un
+## ordinateur à l'autre : appelés par tests/run_tests.gd, dont ils emploient les outils
+## (`t`). Mêmes options : --only=télécharger.
+
+const PORT := 24687
+
+var t: Object
+
+
+func _init(tests: Object) -> void:
+	t = tests
+
+
+func run() -> void:
+	await t._test_async("versions à télécharger : l'hôte coupé du réseau garde sa partie, qui se rouvre", _test_host_cut_off)
+
+
+## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le
+## réseau de l'hôte : ENet se ferme de lui-même, comme ici.
+func _test_host_cut_off() -> void:
+	t._cleanup_test_world()
+	var player: Player = await t._start_game()
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var session: Node = t._session
+	var net: MultiplayerAPI = game.multiplayer
+	var open := ENetMultiplayerPeer.new()
+	t.check(open.create_server(PORT, WS.MAX_PLAYERS) == OK, "la partie s'ouvre aux autres")
+	net.multiplayer_peer = open
+	session.mode = session.Mode.HOST
+	session.port = PORT
+	var friend := await _friend_at_the_door()
+	var id := friend.get_unique_id()
+	t.check(net.get_peers().has(id), "un ami arrive")
+	server._on_join_requested(id, {"protocol": WS.PROTOCOL_VERSION, "worldgen_version": WS.WORLDGEN_VERSION, "nickname": "Ami",
+		"proof": PlayerToken.proof(PlayerToken.generate(), server.save.uid)})
+	server.get_player(id).inventory.add(Blocks.DIRT, 5)
+	t.check(server.players.size() == 2 and game.remote_players.has(id), "il est dans la partie")
+	open.close()
+	await t._frames(3)
+	t.check(t._game == game and not game._leaving and server.is_running() and player.is_inside_tree(), "coupé : la partie de l'hôte continue")
+	t.check(server.players.keys() == [WS.SERVER_PEER_ID] and game.remote_players.is_empty(), "les autres sont sortis, chez lui aussi")
+	t.check(server.save.load_player(Nickname.key_of("Ami"))["inventory"].values() == [5.0], "le sac de l'ami est gardé")
+	t.check(net.is_server() and server.handle_break(WS.SERVER_PEER_ID, Vector3i.ZERO) != "", "ses gestes passent encore par le serveur")
+	t.check(_notices(game).has(game.HOST_CUT), "et c'est dit (%s)" % [_notices(game)])
+	friend.close()
+	friend = await _friend_at_the_door()
+	t.check(net.get_peers() == PackedInt32Array([friend.get_unique_id()]), "elle s'est rouverte : on y revient")
+	# Personne n'était entré : l'ordinateur n'a pas laissé répondre à celui qui frappait.
+	net.multiplayer_peer.close()
+	await t._frames(3)
+	t.check(_notices(game).has(game.HOST_NOT_ALLOWED), "refusé avant d'entrer : la permission à donner est dite")
+	friend.close()
+	session.mode = session.Mode.SOLO
+	t._stop_game()
+	t._cleanup_test_world()
+
+
+func _notices(game: Node) -> Array:
+	return game.hud._notifications.get_children().map(func(l: Label) -> String: return l.text)
+
+
+## Quelqu'un frappe à la porte : son côté du réseau, une fois entré (ou au bout de 5 s).
+func _friend_at_the_door() -> ENetMultiplayerPeer:
+	var friend := ENetMultiplayerPeer.new()
+	friend.create_client("127.0.0.1", PORT)
+	var began := Time.get_ticks_msec()
+	while friend.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING and Time.get_ticks_msec() - began < 5000:
+		friend.poll()
+		await t.process_frame
+	for i in 5: # sa dernière réponse, que l'hôte attend pour le compter
+		friend.poll()
+		await t.process_frame
+	return friend

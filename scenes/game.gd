@@ -51,6 +51,9 @@ const FAINT_TEXT_BASE := "Tu te réveilles près du totem de « %s ». Rien ne m
 const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manque dans ton sac."
 const FAINT_TEXT_ABOARD := "Tu te réveilles à bord de ton radeau. Rien ne manque dans ton sac."
 const FAINT_TEXT_ABOARD_OF := "Tu te réveilles à bord du radeau de %s. Rien ne manque dans ton sac."
+## L'hôte coupé du réseau (_on_host_cut_off) : personne n'était encore entré, ou si.
+const HOST_NOT_ALLOWED := "Un ami veut te rejoindre, mais ton ordinateur empêche Waystone de lui répondre. S'il te demande la permission, réponds « Autoriser »."
+const HOST_CUT := "Le réseau s'est coupé : tes amis sont sortis de la partie. Ils peuvent la rejoindre de nouveau."
 
 @onready var world: World = $World
 @onready var players: Node3D = $Players
@@ -1005,8 +1008,35 @@ func _flush_hotbar() -> void:
 
 
 func _on_server_disconnected() -> void:
+	if Session.is_server():
+		_on_host_cut_off()
+		return
 	Session.last_error = "La connexion avec l'hôte a été perdue."
 	quit_to_menu()
+
+
+## Chez l'hôte, un seul envoi refusé par le système ferme tout le réseau (ENet) : un Mac
+## refuse le premier tant qu'on n'a pas répondu « Autoriser » ; le Wi-Fi se coupe aussi.
+## Sa partie continue, et se rouvre : l'ami qui frappe encore entre dès que c'est permis.
+func _on_host_cut_off() -> void:
+	hud.notify_message(HOST_CUT if server.players.size() > 1 else HOST_NOT_ALLOWED)
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	server.drop_guests()
+	_reopen_after(WS.HOST_REOPEN_DELAY)
+
+
+func _reopen_after(delay: float) -> void:
+	get_tree().create_timer(delay).timeout.connect(_reopen.bind(delay))
+
+
+func _reopen(waited: float) -> void:
+	if _leaving:
+		return
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(Session.port, WS.MAX_PLAYERS) == OK:
+		multiplayer.multiplayer_peer = peer
+	else:
+		_reopen_after(waited * 2.0)
 
 
 ## Sauvegarde (si serveur), arrête proprement le terrain puis revient au menu.
@@ -1015,7 +1045,7 @@ func quit_to_menu() -> void:
 		return
 	_leaving = true
 	_flush_hotbar()
-	if multiplayer.is_server():
+	if Session.is_server(): # et non multiplayer : coupé du réseau, il ne le sait plus
 		server.save_all()
 		server.shutdown()
 	# Libérer le terrain tout de suite (et pas seulement au changement de

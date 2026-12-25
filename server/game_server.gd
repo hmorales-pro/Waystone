@@ -299,14 +299,29 @@ func _remove_player(peer_id: int) -> bool:
 	var p := get_player(peer_id)
 	if p == null:
 		return false
-	save.store_player(p.key, p.to_dict())
 	players.erase(peer_id)
-	journal_keeper.player_left(peer_id)
-	animal_keeper.player_left(p)
-	vehicles.stop_driving(peer_id)
-	for id: int in players:
-		game.receive_player_left.rpc_id(id, peer_id)
+	_say_goodbye(p)
 	return true
+
+
+## `p` n'est plus dans `players`.
+func _say_goodbye(p: ServerPlayer) -> void:
+	save.store_player(p.key, p.to_dict())
+	journal_keeper.player_left(p.peer_id)
+	animal_keeper.player_left(p)
+	vehicles.stop_driving(p.peer_id)
+	for id: int in players:
+		game.receive_player_left.rpc_id(id, p.peer_id)
+
+
+## L'hôte est coupé du réseau (Game._on_host_cut_off) : tous les autres partent d'un coup,
+## sauvegardés, sans que rien soit envoyé à ceux qu'on ne joint plus.
+func drop_guests() -> void:
+	var gone: Array = players.values().filter(func(p: ServerPlayer) -> bool: return p.peer_id != WS.SERVER_PEER_ID)
+	for p: ServerPlayer in gone:
+		players.erase(p.peer_id)
+	for p: ServerPlayer in gone:
+		_say_goodbye(p)
 
 
 ## Le joueur qui entre, prêt (sauvegarde reprise, apparence `appearance`
