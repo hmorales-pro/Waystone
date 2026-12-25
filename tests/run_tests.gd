@@ -199,7 +199,11 @@ func _run() -> void:
 	if _part.y > 1:
 		print("Part %d sur %d : %d tests sur %d" % [_part.x, _part.y, _plan.filter(func(t: Dictionary) -> bool: return mine.has(t["lot"])).size(), _plan.size()])
 	var took := {}
+	var lot := ""
 	for t: Dictionary in TestParts.in_order(_plan, mine):
+		if t["lot"] != lot: # la partie d'un lot ne reste pas ouverte derrière les autres tests
+			_stop_game()
+			lot = t["lot"]
 		took[t["title"]] = await _play(t)
 	_stop_game()
 	if _noting:
@@ -21991,6 +21995,9 @@ func _test_screen_scale() -> void:
 	check(shown.call(Vector2i(3840, 2160), 1.0) == 1.0, "écran ordinaire : inchangé, même en grand")
 	var size_before := root.size
 	var scale_before := root.content_scale_factor
+	# Celui qu'un menu a pu laisser dans la fenêtre lui rendrait une autre échelle, sans fin.
+	if root.has_node(ScreenScale.NODE_NAME):
+		root.get_node(ScreenScale.NODE_NAME).free()
 	var node := ScreenScale.new()
 	node.screen_scale = 2.0
 	root.add_child(node)
