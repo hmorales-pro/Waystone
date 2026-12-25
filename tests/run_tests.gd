@@ -27662,6 +27662,8 @@ func _test_image_panel() -> void:
 	var keep_profile: String = session.profile
 	session.profile = "__test_image"
 	_remove_profile("__test_image")
+	var setting := [VisualSettings.quality(), VisualSettings.is_light()]
+	var wanted := VisualSettings._quality_wanted
 	var headless_size := root.size
 	root.size = Vector2i(1152, 648)
 	var menu: Control = load("res://scenes/main.tscn").instantiate()
@@ -27779,6 +27781,9 @@ func _test_image_panel() -> void:
 	check(ImageSettings.again and ImagePanel.TRIAL_LATER in _panel_texts(in_game), "en jeu : l'essai attend le retour au menu")
 	ImageSettings.again = false
 	in_game.free()
+	# « Automatique » a choisi la qualité du prochain monde : les tests d'après gardent la leur.
+	VisualSettings.give_back(setting)
+	VisualSettings._quality_wanted = wanted
 	root.size = headless_size
 	_remove_profile("__test_image")
 	session.profile = keep_profile
