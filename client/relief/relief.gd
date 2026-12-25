@@ -30,8 +30,9 @@ const QUART := 63
 ## une pierre de LIEN fois la plus petite des deux grosses : la veine ne fait
 ## qu'une. Une veine dont un seul bloc est à nu (pierre de SEULE au moins) s'étire en
 ## une couture (TRAINE : place le long et en travers, part de la grosse), en biais
-## dans la pente (TRAINE_BIAIS, radians) : sans cela, un point noir dans un rond. Sous AIRE_MIN (blocs carrés), un morceau de face n'en porte
-## pas : le bloc se montre au bord (_au_bord).
+## dans la pente (TRAINE_BIAIS, radians) : sans cela, un point noir dans un rond.
+## Sous AIRE_MIN (blocs carrés), un morceau de face n'en porte pas : le bloc se
+## montre au bord (_au_bord).
 const MODELES := 12
 const GROSSE := 0.62
 const RAYONS := Vector2(0.21, 0.68)
@@ -410,17 +411,23 @@ func _en_roche(code: int, base: int) -> bool:
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
 ## par trait, relevés de `releve` blocs. Dans une pente raide, une seule face
 ## couvre plusieurs blocs : seule la part du bloc visé est cernée, jamais ses
-## coins cachés, dont les traits couraient au travers de la pente.
+## coins cachés, dont les traits couraient au travers de la pente. Un minerai se
+## montre par ses pierres : un éclat de face trop petit pour en porter (AIRE_MIN)
+## ne ferait qu'un petit triangle perdu à côté d'elles.
 func contour(c: Vector3i, releve: float) -> PackedVector3Array:
-	var faces := {} # face (cells) -> bords [a, b, normale] qu'aucun autre morceau ne partage
+	var faces := {} # face (cells) -> ses morceaux
 	for m: Array in morceaux(c):
-		var part: PackedVector3Array = m[0]
-		var bords: Array = faces.get_or_add(m[2], [])
-		for k in part.size():
-			_un_bord(bords, part[k], part[(k + 1) % part.size()], m[1], true)
+		(faces.get_or_add(m[2], []) as Array).append(m)
 	var traits := []
 	for face: int in faces:
-		for b: Array in faces[face]:
+		if grappes.has(c) and _mesurer(faces[face])[0] < AIRE_MIN:
+			continue
+		var bords := [] # [a, b, normale] qu'aucun autre morceau de la face ne partage
+		for m: Array in faces[face]:
+			var part: PackedVector3Array = m[0]
+			for k in part.size():
+				_un_bord(bords, part[k], part[(k + 1) % part.size()], m[1], true)
+		for b: Array in bords:
 			_un_bord(traits, b[0], b[1], b[2], false)
 	var out := PackedVector3Array()
 	for b: Array in traits:
@@ -434,13 +441,24 @@ static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3, annule: b
 	if a.distance_to(b) < BORD_MIN:
 		return
 	for i in bords.size():
-		var p: Vector3 = bords[i][0]
-		var q: Vector3 = bords[i][1]
-		if (p.distance_to(b) < BORD_MIN and q.distance_to(a) < BORD_MIN) or (p.distance_to(a) < BORD_MIN and q.distance_to(b) < BORD_MIN):
+		if _meme_bord(bords[i][0], bords[i][1], a, b):
 			if annule:
 				bords.remove_at(i)
 			return
 	bords.append([a, b, n])
+
+
+static func _meme_bord(p: Vector3, q: Vector3, a: Vector3, b: Vector3) -> bool:
+	return (p.distance_to(b) < BORD_MIN and q.distance_to(a) < BORD_MIN) or (p.distance_to(a) < BORD_MIN and q.distance_to(b) < BORD_MIN)
+
+
+## Vrai si (a, b) est un bord de ce contour : deux morceaux d'une face qui le partagent
+## s'y touchent, ce n'est pas un bord de la face.
+static func a_ce_bord(part: PackedVector3Array, a: Vector3, b: Vector3) -> bool:
+	for k in part.size():
+		if _meme_bord(part[k], part[(k + 1) % part.size()], a, b):
+			return true
+	return false
 
 
 # --- Grappes de minerai -----------------------------------------------------------

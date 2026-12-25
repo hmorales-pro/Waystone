@@ -50,13 +50,18 @@ static func model(samples: Array, pixels: Vector2i, screen_ms := 0.0) -> Diction
 	var per := float(last[key]) / maxf(low, 0.0001)
 	if high - low > 0.0001:
 		per = maxf(0.0, (float(first[key]) - float(last[key])) / (high - low))
-	var waits := func(s: Dictionary) -> bool:
-		return not known and screen_ms > 0.0 and absf(float(s["frame"]) - screen_ms) < screen_ms * WS.IMAGE_SCREEN_MARGIN
+	var waits := func(s: Dictionary) -> bool: return not known and waits_for_screen(s["frame"], screen_ms)
 	if samples.all(waits):
 		return {"fixed": 0.0, "per_mpx": frame_ms(WS.IMAGE_CAP_DEFAULT) * WS.IMAGE_BUDGET_SHARE * 0.99 / maxf(high, 0.0001), "cpu": cpu, "gpu": false}
 	if waits.call(last):
 		return {"fixed": 0.0, "per_mpx": float(first["frame"]) / maxf(high, 0.0001), "cpu": cpu, "gpu": false}
 	return {"fixed": maxf(0.0, float(last[key]) - per * low), "per_mpx": per, "cpu": cpu, "gpu": known}
+
+
+## Vrai si une image de `frame` ms n'a fait qu'attendre l'écran (`screen_ms` entre deux
+## images, 0 : inconnu).
+static func waits_for_screen(frame: float, screen_ms: float) -> bool:
+	return screen_ms > 0.0 and absf(frame - screen_ms) < screen_ms * WS.IMAGE_SCREEN_MARGIN
 
 
 ## Points dessinés (millions) dans une fenêtre de `pixels` à la définition `scale`.

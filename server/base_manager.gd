@@ -124,7 +124,7 @@ func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 	if not WorldShape.is_inside(cell.x, cell.z):
 		return "hors du monde"
 	if has_spawn and BaseZone.too_close_to_spawn(cell, spawn_column):
-		return "trop près du départ : une base se fonde %d pas plus loin" % BaseZone.steps_from_spawn(cell, spawn_column)
+		return BaseZone.too_close_text(BaseZone.steps_from_spawn(cell, spawn_column))
 	if count_of(player.key) >= WS.BASE_MAX_PER_PLAYER:
 		return "tu as déjà %d bases : retire un totem pour en fonder une autre" % WS.BASE_MAX_PER_PLAYER
 	for id: int in bases:

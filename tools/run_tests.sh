@@ -24,7 +24,7 @@ for option in "$@"; do
 	esac
 done
 case "$parts" in
-	''|0|*[!0-9]*) echo "--parts= : un nombre, 1 ou plus." >&2; exit 1 ;;
+	''|0*|*[!0-9]*) echo "--parts= : un nombre, 1 ou plus (sans zéro devant)." >&2; exit 1 ;;
 esac
 
 logs="$(mktemp -d "${TMPDIR:-/tmp}/waystone-tests.XXXXXX")"
@@ -86,6 +86,10 @@ done
 if [ "$parts" -gt 1 ]; then
 	echo "TOTAL : ${checks} vérifications, ${failures} échec(s), en ${parts} parts, ${SECONDS} s"
 	grep -hE "^    \[|^  ÉCHEC" "$logs"/*.log 2>/dev/null
+fi
+if [ "$checks" = 0 ] && [ "$bad" = 0 ]; then
+	echo "Aucune vérification n'a tourné." >&2
+	bad=1
 fi
 [ "$bad" = 0 ] || echo "Les tests ne passent pas." >&2
 exit "$bad"

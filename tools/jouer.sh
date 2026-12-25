@@ -7,10 +7,13 @@
 #   tools/jouer.sh --mesure           mesurer cet ordinateur, puis jouer (voir README)
 #   tools/jouer.sh --essai-filon      essayer les filons, dans un monde neuf (voir README)
 #   GODOT=/chemin/vers/godot tools/jouer.sh
+# Sur Windows, dans Git Bash (il vient avec Git) :
+#   GODOT="C:/Jeux/Godot_v4.8-stable_win64.exe" tools/jouer.sh
 set -euo pipefail
 GODOT="${GODOT:-}"
 case "$GODOT" in
 	/*) ;;
+	[A-Za-z]:[/\\]*) GODOT="${GODOT//\\//}" ;; # chemin complet de Windows, avec \ ou /
 	*/*) GODOT="$PWD/$GODOT" ;;
 esac
 cd "$(dirname "$0")/.."
@@ -29,8 +32,17 @@ if [ -z "$GODOT" ]; then
 	done
 fi
 if [ -z "$GODOT" ]; then
-	echo "Godot est introuvable. Sur Mac : brew install --cask godot" >&2
-	echo "Ou indique où il est : GODOT=/chemin/vers/godot tools/jouer.sh" >&2
+	where="/chemin/vers/godot"
+	case "$(uname -s)" in
+		Darwin) how="Pour l'installer : brew install --cask godot" ;;
+		MINGW* | MSYS* | CYGWIN*)
+			how="Pour l'installer : winget install GodotEngine.GodotEngine, puis ouvre un nouveau Git Bash. Ou télécharge-le sur godotengine.org."
+			where='"C:/Jeux/Godot_v4.8-stable_win64.exe"'
+			;;
+		*) how="Pour l'installer : godotengine.org, ou les paquets de ton système." ;;
+	esac
+	echo "Godot est introuvable. $how" >&2
+	echo "S'il est déjà là, dis où : GODOT=$where tools/jouer.sh" >&2
 	exit 1
 fi
 

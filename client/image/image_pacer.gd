@@ -39,15 +39,16 @@ static func start(step: int) -> Dictionary:
 
 ## Entre quelles définitions se tenir (rangs) : `from`, celle de départ (l'essai) ;
 ## `bottom`, la plus basse ; `top`, la plus haute, permise au-dessus du départ si
-## la carte graphique y garde sa marge. `cost` : coût relatif d'une image à chaque
-## rang (ImageChoice.costs) ; vide : tout compté par point.
-static func bounds(from: int, bottom: int, top := 0, cost := PackedFloat32Array()) -> Dictionary:
+## la carte graphique y garde sa marge (muette : _raise). `cost` : coût relatif d'une
+## image à chaque rang (ImageChoice.costs) ; vide : tout compté par point.
+## `trial_ms` : temps que l'essai prévoit au départ (0 : inconnu).
+static func bounds(from: int, bottom: int, top := 0, cost := PackedFloat32Array(), trial_ms := 0.0) -> Dictionary:
 	var costs := cost
 	if costs.is_empty():
 		costs = PackedFloat32Array() # jamais dans le tableau reçu : c'est celui du plan
 		for s in WS.IMAGE_SCALES:
 			costs.append(s * s)
-	return {"start": from, "bottom": maxi(bottom, from), "top": mini(top, from), "cost": costs}
+	return {"start": from, "bottom": maxi(bottom, from), "top": mini(top, from), "cost": costs, "trial_ms": trial_ms}
 
 
 ## Résume une fenêtre d'images : `frames`, `gpus` et `cpus` en ms (gpus vide ou
@@ -197,14 +198,22 @@ static func _prove(s: Dictionary, w: Dictionary, room: float, b: Dictionary) -> 
 	return s
 
 
+## Un cran de mieux, s'il tient. Au-dessus du départ (l'essai, pris un mauvais jour ?),
+## la carte doit montrer qu'elle y garde la marge de l'essai. Muette, elle ne peut pas :
+## un long calme, et seulement là où l'essai lui-même voyait encore un peu de marge. Des
+## images à l'heure ne disent pas si la carte est à l'aise ou à bout ; sans cette
+## limite, elle finirait par travailler à plein, et par chauffer.
 static func _raise(s: Dictionary, room: float, b: Dictionary) -> Dictionary:
 	var to: int = s["step"] - 1
 	var gpu := predicted(s["peak"], s["step"], to, b)
+	var patient: bool = s["long"] >= s["wait"] * WS.PACER_DOUBT
 	var fits: bool
-	if to < b["start"]: # mieux que l'essai (pris un mauvais jour ?) : seulement si la carte le dit, et avec sa marge
-		fits = gpu > 0.0 and gpu <= room * WS.IMAGE_BUDGET_SHARE
+	if to < b["start"] and gpu > 0.0:
+		fits = gpu <= room * WS.IMAGE_BUDGET_SHARE
+	elif to < b["start"]:
+		fits = patient and b["trial_ms"] > 0.0 and predicted(b["trial_ms"], b["start"], to, b) <= room * WS.PACER_GPU_RAISE
 	else:
-		fits = gpu <= room * WS.PACER_GPU_RAISE or s["long"] >= s["wait"] * WS.PACER_DOUBT
+		fits = gpu <= room * WS.PACER_GPU_RAISE or patient
 	s["calm"] = 0.0
 	s["peak"] = 0.0
 	if not fits:

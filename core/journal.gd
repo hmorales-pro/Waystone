@@ -561,6 +561,17 @@ static func piste_ready(journal: Journal, piste: Dictionary) -> bool:
 	return not piste.get("when") is Dictionary or condition_met(journal, piste["when"])
 
 
+## Recette que la piste `p` demande de fabriquer (sa clé courte), "" si ce n'en est
+## pas une : le sac la met en tête (BagPanel.wanted).
+static func piste_recipe(p: Dictionary) -> String:
+	var cond: Variant = p.get("done")
+	if cond is Dictionary and cond.get("cat") == SAVOIR_FAIRE:
+		for r: Dictionary in Recipes.LIST:
+			if recipe_key(r["key"]) == cond.get("key"):
+				return r["key"]
+	return ""
+
+
 static func piste_done(journal: Journal, piste: Dictionary) -> bool:
 	var cond: Variant = piste.get("done", {})
 	return condition_met(journal, cond if cond is Dictionary else {})

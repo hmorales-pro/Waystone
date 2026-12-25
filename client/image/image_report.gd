@@ -19,6 +19,12 @@ const FIGURES_TITLE := "--- Les chiffres ---"
 const SHORT_TITLE := "--- En bref ---"
 const KEPT_LINE := "définition gardée (%s)"
 const EASED_LINE := "qualité trop lourde, même en baissant la définition : plus légère au prochain monde"
+## Ce qui allonge une image (same_scene), et comment le dire.
+const WHO_TEXTS := {"gpu": "surtout pour la carte graphique", "cpu": "surtout pour le processeur"}
+## Le dossier du compte, pour cacher son nom (shown_path) : macOS et Linux, Windows.
+const HOME_MARK := "~"
+const HOME_MARK_WINDOWS := "%USERPROFILE%"
+const HOME_PATTERN := "(?i)^([a-z]:|/[a-z])?/(users|home)/[^/]+(?=/|$)"
 ## Un petit calcul, toujours le même : son temps ne change que si le processeur
 ## ralentit.
 const GAUGE_LOOPS := 6000
@@ -204,9 +210,16 @@ func write(aloud: bool) -> void:
 
 
 ## Le chemin du fichier, sans le nom du compte de l'ordinateur : le terminal aussi
-## se recopie.
-static func shown_path(path: String, home := OS.get_environment("HOME")) -> String:
-	return "~" + path.trim_prefix(home) if not home.is_empty() and path.begins_with(home) else path
+## se recopie. `homes` : les dossiers du compte, que chaque système écrit à sa façon
+## (C:\Users\lea, /c/Users/lea) ; ailleurs, c'est la forme du chemin qui le dit.
+static func shown_path(path: String, homes := PackedStringArray([OS.get_environment("HOME"), OS.get_environment("USERPROFILE")])) -> String:
+	var plain := path.replace("\\", "/")
+	var mark := HOME_MARK_WINDOWS if plain.substr(1, 1) == ":" else HOME_MARK
+	for home in homes:
+		var start := home.replace("\\", "/").trim_suffix("/") + "/"
+		if start.length() > 1 and plain.to_lower().begins_with(start.to_lower()):
+			return mark + plain.substr(start.length() - 1)
+	return RegEx.create_from_string(HOME_PATTERN).sub(plain, mark)
 
 
 ## Ce qui décrit l'ordinateur, et rien de qui s'en sert.
@@ -289,43 +302,90 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	out.append("En jouant : %d images par seconde au début, %d à la fin." % [roundi(c["fps_start"]), roundi(c["fps_end"])])
 	var hot := false
 	if good.size() >= 2:
-		var more: float = maxf(c["trial"], c["trial_cpu"]) - 1.0
-		hot = more >= WS.IMAGE_REPORT_RISE - 1.0
-		out.append(same_scene_text(more, _few_frames(good)))
-	elif c["gauge"] >= WS.IMAGE_REPORT_RISE:
-		hot = true
-		out.append("Le même petit calcul prend %d %% de temps en plus à la fin : ton ordinateur chauffe sans doute." % roundi((c["gauge"] - 1.0) * 100.0))
-	if good.size() < 2:
+		var scene: Dictionary = c["scene"]
+		hot = scene["more"] >= WS.IMAGE_REPORT_RISE - 1.0 and scene["ms"] >= WS.IMAGE_REPORT_LEAST_MS
+		out.append(same_scene_text(scene, _few_frames(good)))
+	else:
+		if c["gauge"] >= WS.IMAGE_REPORT_RISE:
+			hot = true
+			out.append("Le même petit calcul prend %d %% de temps en plus à la fin : ton ordinateur chauffe sans doute." % roundi((c["gauge"] - 1.0) * 100.0))
 		out.append("Reviens au menu : l'essai se refera, et dira si ton ordinateur chauffe.")
+	var slower: bool = c["fps_end"] < c["fps_start"] * WS.IMAGE_REPORT_FALL
 	var heavier := PackedStringArray()
-	if c["cpu"] / maxf(c["gauge"], 1.0) >= WS.IMAGE_REPORT_RISE:
+	if c["cpu"] / maxf(c["gauge"], 1.0) >= WS.IMAGE_REPORT_RISE and c["cpu_ms"] >= WS.IMAGE_REPORT_LEAST_MS:
 		heavier.append("le processeur (%d %% de plus)" % roundi((c["cpu"] - 1.0) * 100.0))
 	# À l'aise, une carte graphique ralentit d'elle-même et met plus longtemps :
 	# son temps ne dit quelque chose que si les images ralentissent aussi.
-	if c["gpu"] / maxf(c["trial"], 1.0) >= WS.IMAGE_REPORT_RISE and c["fps_end"] < c["fps_start"] * WS.IMAGE_REPORT_FALL:
+	if c["gpu"] / maxf(c["scene"]["gpu"], 1.0) >= WS.IMAGE_REPORT_RISE and slower:
 		heavier.append("la carte graphique (%d %% de plus, à définition égale)" % roundi((c["gpu"] - 1.0) * 100.0))
-	if heavier.is_empty():
-		out.append("Le jeu ne s'est pas alourdi entre le début et la fin.")
-	else:
+	if not heavier.is_empty():
 		out.append("Le jeu demande plus à la fin qu'au début : %s. C'est le lieu, ou ce qui s'est accumulé ; nœuds %+d %%, mémoire %+d %%, appels de dessin %+d %%."
 			% [" et ".join(heavier), roundi((c["nodes"] - 1.0) * 100.0), roundi((c["memory"] - 1.0) * 100.0), roundi((c["draws"] - 1.0) * 100.0)])
-	out.append("Quoi faire : " + advice(c["fps_end"], hot, not heavier.is_empty()))
+	elif not slower or hot:
+		out.append("Le jeu ne s'est pas alourdi entre le début et la fin.")
+	elif c["gpu_known"]:
+		out.append("Les images ralentissent, sans que le processeur ni la carte graphique demandent nettement plus : les chiffres disent quand.")
+	else:
+		out.append("Les images ralentissent, et ce n'est pas le processeur : la carte graphique, sans doute, mais elle ne dit pas son temps.")
+	out.append("Quoi faire : " + advice(c["fps_end"], hot, slower or not heavier.is_empty()))
 	return out
 
 
-## La même scène, mesurée avant et après : `more`, la part de temps en plus. On ne
-## dit « le même temps » que de près ; entre les deux, l'écart est dit tel quel.
-static func same_scene_text(more: float, few: bool) -> String:
+## Ce que la même scène demande de plus au dernier essai qu'au premier : `more` (part)
+## et `ms`, sur le temps d'une image entière ; `who`, ce qui l'allonge (WHO_TEXTS, ou
+## ""), `gpu` et `cpu`, leur temps rapporté au début. `waits` : les deux fois, l'écran
+## a retenu les images (l'essai demande de ne pas l'attendre, un système peut refuser) :
+## leur temps ne dit rien, on s'en remet à ce que chacun annonce.
+static func same_scene(first: Dictionary, last: Dictionary) -> Dictionary:
+	var a := _widest(first)
+	var b := _widest(last)
+	# Une autre taille de fenêtre entre-temps : ramené au même nombre de points.
+	var m: Dictionary = last["models"][ImageChoice.FULL]
+	var points := ImageChoice.time_at(m, first["window"], a["scale"]) / maxf(ImageChoice.time_at(m, last["window"], b["scale"]), 0.001)
+	var was := {"frame": float(a["frame"]), "gpu": float(a["gpu"]), "cpu": float(a["cpu"])}
+	var now := {"frame": float(b["frame"]) * points, "gpu": float(b["gpu"]) * points, "cpu": float(b["cpu"])}
+	if was["gpu"] <= 0.0 or now["gpu"] <= 0.0:
+		was["gpu"] = 0.0
+		now["gpu"] = 0.0
+	var gap := func(key: String) -> float: return now[key] - was[key]
+	var who := "gpu" if gap.call("gpu") >= gap.call("cpu") else "cpu"
+	var waits := ImageChoice.waits_for_screen(a["frame"], first.get("screen_ms", 0.0)) and ImageChoice.waits_for_screen(b["frame"], last.get("screen_ms", 0.0))
+	var key := who if waits else "frame"
+	return {"more": now[key] / was[key] - 1.0 if was[key] > 0.0 else 0.0, "ms": gap.call(key), "from": was[key], "to": now[key],
+		"who": who if gap.call(who) > 0.0 and gap.call(who) >= gap.call(key) * 0.5 else "", "waits": waits and was["gpu"] <= 0.0,
+		"gpu": now["gpu"] / was["gpu"] if was["gpu"] > 0.0 else 1.0, "cpu": now["cpu"] / was["cpu"] if was["cpu"] > 0.0 else 1.0}
+
+
+## La mesure de « moyenne » pleine à la plus haute définition.
+static func _widest(trial: Dictionary) -> Dictionary:
+	var out: Dictionary = trial["measured"][0]
+	for s: Dictionary in trial["measured"]:
+		if s["kind"] == ImageChoice.FULL and s["scale"] > out["scale"]:
+			out = s
+	return out
+
+
+## La même scène, mesurée avant et après (same_scene). On ne dit « le même temps » que
+## de près, et un écart que personne ne sentirait n'accuse pas l'ordinateur ; entre les
+## deux, il est dit tel quel, avec ce qui l'explique.
+static func same_scene_text(scene: Dictionary, few: bool) -> String:
+	var more: float = scene["more"]
 	var percent := roundi(absf(more) * 100.0)
+	var figures := (" (%.1f → %.1f ms)" % [scene["from"], scene["to"]]).replace(".", ",")
+	var why: String = figures + (", " + WHO_TEXTS[scene["who"]] if WHO_TEXTS.has(scene["who"]) else "")
 	var out := "La même scène, mesurée avant et après, demande "
 	if absf(more) <= WS.IMAGE_REPORT_SAME:
 		out += "le même temps, à %d %% près : ton ordinateur ne ralentit pas." % roundi(WS.IMAGE_REPORT_SAME * 100.0)
+	elif absf(scene["ms"]) < WS.IMAGE_REPORT_LEAST_MS:
+		out += "le même temps, à %d ms près%s : ton ordinateur ne ralentit pas." % [ceili(WS.IMAGE_REPORT_LEAST_MS), figures]
 	elif more < 0.0:
-		out += "%d %% de temps en moins : ton ordinateur ne ralentit pas." % percent
+		out += "%d %% de temps en moins%s : ton ordinateur ne ralentit pas." % [percent, figures]
 	elif more < WS.IMAGE_REPORT_RISE - 1.0:
-		out += "%d %% de temps en plus : ton ordinateur ralentit un peu. La chaleur, peut-être, ou un autre programme." % percent
+		out += "%d %% de temps en plus%s : ton ordinateur ralentit un peu. La chaleur, peut-être, ou un autre programme." % [percent, why]
 	else:
-		out += "%d %% de temps en plus : ton ordinateur chauffe et ralentit." % percent
+		out += "%d %% de temps en plus%s : ton ordinateur chauffe et ralentit." % [percent, why]
+	if scene["waits"]:
+		out = "La même scène, mesurée avant et après, tient la cadence de l'écran les deux fois : ton ordinateur ne ralentit pas au point que ça se voie."
 	return out + (" (Très peu d'images mesurées : l'écart peut être du hasard.)" if few else "")
 
 
@@ -377,8 +437,9 @@ static func trial_lines(trial: Dictionary) -> PackedStringArray:
 
 
 ## La fin rapportée au début : 1 quand rien ne change. `gpu` est ramené à la même
-## définition par le premier essai ; `trial` et `trial_cpu` comparent le premier et
-## le dernier essai (1 s'il n'y en a qu'un).
+## définition par le premier essai, et ne vaut que si `gpu_known` (la carte dit son
+## temps) ; `cpu_ms` : ce que le processeur prend de plus, en ms ; `scene` compare le
+## premier et le dernier essai (rien ne change s'il n'y en a qu'un).
 static func compare(good: Array, seen: Array) -> Dictionary:
 	var ends := WS.IMAGE_REPORT_ENDS
 	var start := seen.slice(0, ends)
@@ -389,15 +450,14 @@ static func compare(good: Array, seen: Array) -> Dictionary:
 		var expected := ImageChoice.time_at(m, r["pixels"], r["scale"]) if not m.is_empty() else 1.0
 		return r["gpu"] / maxf(expected, 0.001)
 	var of := func(key: String) -> Callable: return func(r: Dictionary) -> float: return float(r[key])
-	var out := {"fps_start": _mean(start, of.call("fps")), "fps_end": _mean(end, of.call("fps")), "trial": 1.0, "trial_cpu": 1.0,
-		"cpu": _ratio(start, end, cpu), "gpu": _ratio(start, end, gpu)}
+	var known := _mean(start, of.call("gpu")) > 0.0 and _mean(end, of.call("gpu")) > 0.0
+	var out := {"fps_start": _mean(start, of.call("fps")), "fps_end": _mean(end, of.call("fps")),
+		"cpu": _ratio(start, end, cpu), "cpu_ms": _mean(end, cpu) - _mean(start, cpu), "gpu": _ratio(start, end, gpu) if known else 1.0,
+		"gpu_known": known, "scene": {"gpu": 1.0}}
 	for key: String in ["gauge", "nodes", "memory", "draws"]:
 		out[key] = _ratio(start, end, of.call(key))
 	if good.size() >= 2:
-		var last: Dictionary = good[-1]["models"][ImageChoice.FULL]
-		var screen: Vector2i = good[0]["screen"]
-		out["trial"] = ImageChoice.time_at(last, screen, 1.0) / maxf(ImageChoice.time_at(m, screen, 1.0), 0.001)
-		out["trial_cpu"] = float(last["cpu"]) / maxf(float(m["cpu"]), 0.001)
+		out["scene"] = same_scene(good[0], good[-1])
 	return out
 
 

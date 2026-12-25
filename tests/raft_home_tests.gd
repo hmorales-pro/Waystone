@@ -254,7 +254,7 @@ func _test_deck_only() -> void:
 
 func _test_where_fleece() -> void:
 	t.check("montagne" in Animals.givers_text("waystone:fleece") and "chèvre" in Animals.givers_text("waystone:fleece"), "la toison : « %s »" % Animals.givers_text("waystone:fleece"))
-	t.check("montagne" in BagPanel.info_text("waystone:fleece", 0) and "montagne" in JournalPanel.material_found_text("waystone:fleece"), "dit au sac et au carnet (« %s », « %s »)" % [BagPanel.info_text("waystone:fleece", 0), JournalPanel.material_found_text("waystone:fleece")])
+	t.check("montagne" in BagPanel.info_text("waystone:fleece") and "montagne" in JournalPanel.material_found_text("waystone:fleece"), "dit au sac et au carnet (« %s », « %s »)" % [BagPanel.info_text("waystone:fleece"), JournalPanel.material_found_text("waystone:fleece")])
 	t.check("montagne" in CarnetContent.field_of(Journal.MATIERES, "waystone:fleece", CarnetContent.FIELD_HINT), "et avant d'en avoir vu une")
 	var line := BagPanel.ingredient_text("waystone:feather", 0, 4)
 	t.check("sterne" in line and " ou " in line and "lagopède" in line and not "îlots," in line and "montagne" in BagPanel.ingredient_text("waystone:fleece", 0, 1), "sur la ligne d'une recette, plus court (« %s »)" % line)
@@ -522,17 +522,17 @@ func _test_home_play() -> void:
 	t._teleport(player, raft.global_transform * Vector3(0.0, 1.05, 0.6))
 	await t._frames(20)
 	await _look(player, raft, Vector3(-1.0, 1.6, -0.5))
-	t.check(player.targets_bunk() and hud.hint_text() == KeyLabels.fill(Hud.BUNK_CHOOSE), "« %s »" % hud.hint_text())
+	t.check(player.targets_bunk() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "« %s »" % hud.hint_text())
 	player.interact()
 	await t._frames(3)
-	t.check(hud.hint_text() == KeyLabels.fill(Hud.BUNK_HOME) and not player.is_resting(), "chez soi ; « %s »" % hud.hint_text())
+	t.check(hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_REST), Hud._gesture(["go_home"], Hud.BUNK_HOME)] and not player.is_resting(), "chez soi ; « %s »" % hud.hint_text())
 	var stood := raft.global_transform.affine_inverse() * player.global_position
 	var clock := server.world_time
 	sp.last_emote_ms = -1
 	told.clear()
 	player.interact()
 	await t._frames(2)
-	t.check(player.is_resting() and told == [Player.REST_TEXT] and hud.hint_text() == KeyLabels.fill(Hud.BUNK_RESTING), "E encore : allongé (%s)" % [told])
+	t.check(player.is_resting() and told == [Player.REST_TEXT] and hud.hint() == [Hud._gesture(["move_forward"], Hud.BUNK_RISE)], "E encore : allongé (%s)" % [told])
 	for i in int((WS.REST_SETTLE + 0.5) * Engine.physics_ticks_per_second):
 		await t.physics_frame
 	var lies := raft.global_transform.affine_inverse() * player.global_position

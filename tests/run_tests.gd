@@ -206,7 +206,11 @@ func _run() -> void:
 	if _part.y > 1:
 		print("Part %d sur %d : %d tests sur %d" % [_part.x, _part.y, _plan.filter(func(t: Dictionary) -> bool: return mine.has(t["lot"])).size(), _plan.size()])
 	var took := {}
+	var lot := ""
 	for t: Dictionary in TestParts.in_order(_plan, mine):
+		if t["lot"] != lot: # la partie d'un lot ne reste pas ouverte derrière les autres tests
+			_stop_game()
+			lot = t["lot"]
 		took[t["title"]] = await _play(t)
 	_stop_game()
 	if _noting:
@@ -7778,7 +7782,7 @@ func _test_animal_texts() -> void:
 		and AnimalTexts.empty(DEER) == "Le daguet moussu n'a rien pour toi aujourd'hui."
 		and AnimalTexts.shoo(DEER) == "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain.", "textes du plan")
 	var pack := {"pack:griffon": Animals.species_def("pack:griffon", {"name": "Griffon"}, [])}
-	check(AnimalTexts.gift("pack:griffon", "waystone:egg", 2, pack) == "+ 2 Œuf, présent (Griffon)"
+	check(AnimalTexts.gift("pack:griffon", "waystone:egg", 2, pack) == "+ 2 Œufs, présent (Griffon)"
 		and AnimalTexts.empty("pack:griffon", pack) == "Griffon : rien pour toi aujourd'hui."
 		and AnimalTexts.shoo("pack:griffon", pack).begins_with("Griffon : ") and AnimalTexts.shoo("pack:rien").begins_with("Rien : "),
 		"espèce sans texte : gabarit commun")
@@ -12330,6 +12334,43 @@ func _test_target_marker() -> void:
 			on.position += Vector3(ground.x0, 0.0, ground.z0) - Vector3(c)
 			off += int(not drawn.has(wash) or not on.grow(0.02).encloses(drawn[solid]) or not on.grow(0.02).encloses(drawn[wash]))
 	check(seen > 8 and off == 0, "sur le sol montré : au ras de ce qu'il montre du bloc (%d cases, %d à côté)" % [seen, off])
+	# Le lavis d'une pente, faite de triangles : dense le long du trait seulement, et
+	# d'un seul tenant (aucune barre le long d'une couture, aucune fente).
+	var seams := 0
+	var bars := 0
+	var holes := 0
+	var missing := 0
+	for x in 16:
+		for z in 16:
+			var c := Vector3i(x, ground.hauteur(x, z) - 1, z)
+			var pieces := ground.morceaux(c)
+			if pieces.is_empty():
+				continue
+			var contour := ground.contour(c, 0.0)
+			var painted := TargetMarker.ground_wash(pieces, 0.0)
+			var sides := {} # bord de triangle -> combien de triangles
+			for i in range(0, painted[0].size(), 3):
+				for k in 3:
+					var a: int = i + k
+					var b: int = i + (k + 1) % 3
+					var ends := [painted[0][a], painted[0][b]]
+					ends.sort()
+					sides[ends] = sides.get(ends, 0) + 1
+					if painted[1][a] == 0.0 and painted[1][b] == 0.0:
+						var drawn := false
+						for t in range(0, contour.size(), 2):
+							drawn = drawn or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+						bars += int(not drawn)
+			for ends: Array in sides:
+				var length: float = (ends[0] as Vector3).distance_to(ends[1])
+				var edge := false
+				for t in range(0, contour.size(), 2):
+					edge = edge or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+				holes += int(length > ReliefMesh.BORD_MIN and not edge and sides[ends] != 2)
+			seams += int(pieces.size() > 1)
+			missing += int(painted[0].size() != painted[1].size() or painted[0].is_empty())
+	check(seams > 60 and bars == 0 and holes == 0 and missing == 0,
+		"lavis d'une pente : d'un seul tenant, dense à son bord seulement (%d cases en plusieurs morceaux, %d barres, %d fentes)" % [seams, bars, holes])
 	marker.free()
 
 
@@ -14219,6 +14260,10 @@ func _test_items_content() -> void:
 	check(warnings.size() == 9, "un avertissement par défaut trouvé (%s)" % [warnings])
 	check(not Items.is_known("pack:absent") and Items.display_name("pack:absent") != "" and Items.max_of("pack:absent") == WS.STACK_MAX,
 		"objet inconnu : une définition neutre, pas d'erreur")
+	# Un nom après un nombre s'accorde : « + 1 Graine d'herbes », « + 2 Œufs ».
+	check(Hud.item_notice("waystone:seeds", 1) == "+ 1 Graine d'herbes" and Hud.item_notice("waystone:seeds", 2) == "+ 2 Graines d'herbes"
+		and Hud.item_notice("waystone:egg", 1) == "+ 1 Œuf" and Hud.item_notice("waystone:egg", 2) == "+ 2 Œufs"
+		and Items.counted_name("pack:absent", 2) == Items.display_name("pack:absent"), "un objet, deux objets")
 
 	# Entrées : un id et une clé ne sont jamais la même chose.
 	check(Items.same_entry(3, 3) and Items.same_entry("waystone:egg", "waystone:egg") and not Items.same_entry(3, "3")
@@ -14534,8 +14579,8 @@ func _test_tool_effects() -> void:
 	check(not Recipes.is_owned(inv, Recipes.find("planks")), "un bloc n'est jamais « déjà à soi »")
 
 	# Sac : ce que fait l'outil, d'après ses données ; pas de nombre.
-	check(BagPanel.info_text("waystone:axe", 1) == "Hache — tronc : ce qui est au-dessus vient aussi", BagPanel.info_text("waystone:axe", 1))
-	check(BagPanel.info_text("waystone:pickaxe", 1) == "Pioche — pierre, charbon : ce qui est derrière vient aussi", BagPanel.info_text("waystone:pickaxe", 1))
+	check(BagPanel.info_text("waystone:axe") == "Hache — tronc : ce qui est au-dessus vient aussi", BagPanel.info_text("waystone:axe"))
+	check(BagPanel.info_text("waystone:pickaxe") == "Pioche — pierre, charbon : ce qui est derrière vient aussi", BagPanel.info_text("waystone:pickaxe"))
 	check(WS.TOOL_EFFECTS.all(func(e: String) -> bool: return BagPanel.TOOL_EFFECT_TEXTS.has(e)), "un texte par effet")
 
 
@@ -16667,6 +16712,7 @@ func _test_solo_souvenirs() -> void:
 	panel.open(look, "Léa", [WS.SOUVENIR_ACORN])
 	await _frames(2)
 	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE, "porté mais pas rapporté : aucun")
+	check(panel.choice_text("souvenir").is_empty(), "« Aucun » : écrit sur son bouton, pas deux fois sur la ligne")
 	var row := panel.find_child("Row_souvenir", true, false)
 	var acorn_b: Button = row.find_child(WS.SOUVENIR_ACORN.validate_node_name(), true, false) if row != null else null
 	var hat_b: Button = row.find_child(WS.SOUVENIR_STRAW_HAT.validate_node_name(), true, false) if row != null else null
@@ -16674,7 +16720,7 @@ func _test_solo_souvenirs() -> void:
 		and hat_b != null and hat_b.disabled and hat_b.tooltip_text == "Chapeau de paille — pas encore rapporté (Plaine)",
 		"boutons : mot court, nom au survol ; pas rapporté : grisé, avec sa contrée")
 	panel.set_choice("souvenir", WS.SOUVENIR_STRAW_HAT)
-	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE and panel.choice_text("souvenir") == "Aucun",
+	check(panel.appearance["souvenir"] == WS.SOUVENIR_NONE and panel.choice_text("souvenir").is_empty(),
 		"pas encore rapporté : refusé")
 	panel.set_choice("souvenir", WS.SOUVENIR_ACORN)
 	await _frames(1)
@@ -18491,6 +18537,9 @@ func _test_startup_check() -> void:
 		if RegEx.create_from_string("(?m)^[^#\n]*\\b%s\\b" % c["class"]).search(source) != null:
 			used.append(c["class"])
 	check(used.is_empty() and not source.contains("Session."), "contrôle : aucune classe du projet (%s)" % [used])
+	# Windows : la commande se lance dans Git Bash, son terminal ne la connaît pas.
+	check(script.problem(false, false, false, "Windows").contains("ouvre Git Bash") and script.problem(false, false, false, "macOS").contains("ouvre un terminal"),
+		"où lancer la commande, selon le système")
 	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
 	# suite du nom : « variable inconnue », et l'installation s'arrête.
 	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
@@ -18500,6 +18549,19 @@ func _test_startup_check() -> void:
 		if file.ends_with(".sh"):
 			var found := glued.search(FileAccess.get_file_as_string("res://tools/" + file))
 			check(found == null, "tools/%s : écrire ${NOM} devant un accent (%s)" % [file, found.get_string() if found != null else ""])
+	# Un chemin complet de Windows est pris tel quel par les scripts (avant, il se cherchait
+	# sous le dossier du projet). Celui-ci n'existe pas : ils s'arrêtent sans rien lancer.
+	var here := ProjectSettings.globalize_path("res://")
+	for case: Array in [["C:/rien ici/Godot.exe", "C:/rien ici/Godot.exe"], ["C:\\rien\\Godot.exe", "C:/rien/Godot.exe"], ["rien/godot", "/rien/godot"]]:
+		var out: Array = []
+		# Sans « $ » : Godot passe par un autre shell, qui le remplacerait.
+		var code := OS.execute("bash", ["-c", "cd '%s' && GODOT='%s' tools/jouer.sh" % [here, case[0]]], out, true)
+		if code < 0:
+			print("    (pas de bash ici : tools/jouer.sh n'est pas essayé)")
+			break
+		var said := str(out[0]).strip_edges()
+		check(code == 1 and said.begins_with("Godot n'est pas ici : ") and said.ends_with(case[1]) and said.contains(here) == (case[0] == "rien/godot"),
+			"tools/jouer.sh, GODOT=%s : « %s »" % [case[0], said])
 
 
 ## Écran du contrôle : rien sur un projet sain ; sinon tout s'arrête derrière
@@ -20084,7 +20146,7 @@ func _test_solo_waystones() -> void:
 	var above := ground + Vector3i.UP
 	check(server.handle_place(me, above, Blocks.STONE) == WaystoneKeeper.GUARD_REFUSAL, "poser dans la zone protégée : refusé")
 	await _frames(2)
-	check(_count_notifications(GameServer.refusal_text(WaystoneKeeper.GUARD_REFUSAL)) >= 2, "le joueur voit pourquoi (zone protégée)")
+	check(_count_notifications(GameServer.refusal_text(WaystoneKeeper.GUARD_REFUSAL)) == 1, "le joueur voit pourquoi, une fois pour les deux refus (zone protégée)")
 	check(world.get_block(ground) == ground_block and Blocks.is_replaceable(world.get_block(above))
 		and sp.inventory.to_network() == before, "blocs et inventaire inchangés")
 	# Côté client : le clic part au serveur pour l'explication, sans prédiction.
@@ -20609,15 +20671,17 @@ func _test_solo_text_card_pause() -> void:
 	hud.clear_notifications()
 	hud.notify_after_card("Après la carte.")
 	await _frames(2)
+	var sheet: Rect2 = hud._text_card.get_global_rect()
 	hud.open_pause()
 	await _frames(2)
 	var alpha: float = hud._text_card.modulate.a
-	check(not hud._text_title.is_visible_in_tree() and not hud._text_body.is_visible_in_tree(), "en pause : la carte n'est plus sur le menu")
+	check(not hud._text_card.is_visible_in_tree() and not hud._dawn_card.is_visible_in_tree() and hud.text_card().size() == 2,
+		"en pause : plus rien de la carte sur le menu, ni sa feuille ni son trait")
 	await create_timer(WS.FRAGMENT_CARD_FADE_IN).timeout
 	check(is_equal_approx(hud._text_card.modulate.a, alpha), "et elle attend")
 	hud.close_pause()
 	await _frames(3)
-	check(hud._text_title.is_visible_in_tree() and hud.text_card().size() == 2, "le jeu repris : elle est là")
+	check(hud._text_body.is_visible_in_tree() and hud._text_card.get_global_rect() == sheet, "le jeu repris : elle est là, à sa place")
 	await create_timer(WS.NOTE_AFTER_CARD_DELAY).timeout
 	check(_count_notifications("Après la carte.") == 0, "ce qui la suit attend qu'elle soit lue")
 	hud._text_tween.kill()
@@ -21097,7 +21161,7 @@ func _test_base_rules() -> void:
 	check(bm.creation_refusal(alice, Vector3i(-5, 70, 5)) == "hors du monde", "pas hors du monde")
 	var guarded := BaseManager.new()
 	guarded.set_spawn(Vector3(t) + Vector3(0.5, 0, 0.5))
-	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du départ : une base se fonde 1 pas plus loin"
+	check(guarded.creation_refusal(alice, t + Vector3i(d_spawn, 0, 0)) == "trop près du départ pour un totem : encore un pas, et ce sera bon"
 		and guarded.creation_refusal(alice, t + Vector3i(d_spawn + 1, 0, 0)) == "",
 		"pas de base autour du point de départ du monde")
 	check(bm.set_guest(alice, a1.id, "z".repeat(1_000_000), true) == "pseudo invalide", "pseudo démesuré refusé")
@@ -21706,7 +21770,21 @@ func _test_solo_bases() -> void:
 	var texts: PackedStringArray = _game.hud.base_panel.get_texts()
 	check(_game.hud.base_panel.visible and "Le Port" in texts and "  Léa" in texts and "Inviter" in texts
 		and "Renommer" in texts, "panneau de base : nom, invités, actions (%s)" % ", ".join(texts))
-	check(texts.has(KeyLabels.fill(BasePanel.HOME_TEXT)), "panneau : point de réapparition")
+	check(texts.has(KeyLabels.fill(BasePanel.HOME_TEXT)) and not "\n".join(texts).contains("évanou"),
+		"panneau : point de réapparition, sans parler de s'évanouir en Balade")
+	_game.hud.base_panel.close_panel()
+	_game.hud.base_panel.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
+	_game.hud.open_base_panel(base.id)
+	check(_game.hud.base_panel.get_texts().has(KeyLabels.fill(BasePanel.HOME_TEXT_FAINT)), "en Voyage : on y revient aussi en s'évanouissant")
+	_game.hud.base_panel.close_panel()
+	_game.hud.base_panel.rules = _game.hud._rules
+	_game.hud.open_base_panel(base.id)
+	var close: Button = _game.hud.base_panel._box.get_child(-1)
+	check(close.text == KeyLabels.fill(BasePanel.CLOSE_TEXT) and close.theme_type_variation == &"", "« Fermer » est un vrai bouton")
+	# Rien de neuf : la liste des bases n'est pas recopiée à chaque image.
+	var met: Dictionary = _game.hud._bases_met
+	await _frames(3)
+	check(is_same(met, _game.hud._bases_met) and met.keys() == _game.bases.keys(), "bases connues : relues seulement quand elles changent")
 	server.handle_base_guest(me, base.id, "Léa", false)
 	await _frames(2)
 	check(not "  Léa" in _game.hud.base_panel.get_texts(), "le panneau suit les changements")
@@ -21994,6 +22072,9 @@ func _test_screen_scale() -> void:
 	check(shown.call(Vector2i(3840, 2160), 1.0) == 1.0, "écran ordinaire : inchangé, même en grand")
 	var size_before := root.size
 	var scale_before := root.content_scale_factor
+	# Celui qu'un menu a pu laisser dans la fenêtre lui rendrait une autre échelle, sans fin.
+	if root.has_node(ScreenScale.NODE_NAME):
+		root.get_node(ScreenScale.NODE_NAME).free()
 	var node := ScreenScale.new()
 	node.screen_scale = 2.0
 	root.add_child(node)
@@ -22308,7 +22389,15 @@ func _test_menu_pages() -> void:
 	check(coat.values().all(func(b: Button) -> bool: return b.focus_mode == Control.FOCUS_ALL), "chaque couleur s'atteint au clavier")
 	menu.appearance_panel.cancel()
 	check(root.gui_get_focus_owner() == passeur, "fermé : le clavier revient au bouton")
+	# Validé (sans toucher au profil) : la ligne du monde reste dessous, la suite en parle.
+	(menu.get_node("%WorldName") as LineEdit).text_changed.emit("Test menu tout neuf")
+	var world_line: String = (menu.get_node("%Status") as Label).text
+	menu.appearance_panel._close(true)
+	check(world_line.contains("Nouveau monde") and (menu.get_node("%Status") as Label).text == menu.PASSEUR_READY + "\n" + world_line,
+		"Passeur validé : « %s »" % (menu.get_node("%Status") as Label).text)
 	menu.show_page(together)
+	menu.appearance_panel._close(true)
+	check((menu.get_node("%Status") as Label).text == menu.PASSEUR_READY, "à plusieurs : le monde est nommé plus bas")
 	# Un pseudo refusé se corrige sur la même page.
 	(menu.get_node("%Nickname") as LineEdit).text = "?"
 	(menu.get_node("%JoinButton") as Button).pressed.emit()
@@ -22575,6 +22664,31 @@ func _test_solo_learning() -> void:
 	await _frames(2)
 
 
+## Le totem en main trop près du départ : l'aide affichée dit déjà pourquoi. Un clic
+## gardé n'envoie rien, ne pose rien et ne le redit pas à chaque image.
+func _check_totem_held(player: Player, hud: Hud) -> void:
+	var hand := player.interaction
+	var target: Variant = hand.target
+	var place: Variant = hand.target_place
+	var near := _ground_cell(Vector2i(player.world_start.x + 3, player.world_start.y))
+	hand.target = near + Vector3i.DOWN
+	hand.target_place = near
+	var asked: Array = []
+	var on_place := func(_peer: int, action: String, pos: Vector3i, _refusal: String) -> void: asked.append([action, pos])
+	_game.server.block_action.connect(on_place)
+	hud.aim_help.clear_message()
+	var notes := hud.get_notification_texts()
+	var steps := BaseZone.steps_from_spawn(near, player.world_start)
+	check(steps > 1 and hud.hint_text() == GameServer.refusal_text(BaseZone.too_close_text(steps)), "totem en main près du départ : « %s »" % hud.hint_text())
+	for i in 5:
+		check(not hand.try_place(), "totem trop près du départ : rien ne part")
+	check(asked.is_empty() and hud.get_notification_texts() == notes and hud.aim_help.message().is_empty(),
+		"clic gardé : ni demande au serveur, ni message qui s'empile (%s, %s, « %s »)" % [asked, hud.get_notification_texts(), hud.aim_help.message()])
+	_game.server.block_action.disconnect(on_place)
+	hand.target = target
+	hand.target_place = place
+
+
 ## L'aide sous le viseur, un bloc en main et les deux gestes montrés : sa place
 ## selon la vue ; absente du mode photo, de la roue des émotes, d'un
 ## évanouissement ; aucun geste quand une autre aide est affichée.
@@ -22591,6 +22705,10 @@ func _check_aim_help_places(player: Player, hud: Hud) -> void:
 	hand.select_slot(Hotbar.TOTEM_SLOT)
 	await _frames(3)
 	check(not hud.hint_text().is_empty() and hud._hint.visible and not help.visible, "l'autre aide prend sa place (« %s », %s)" % [hud.hint_text(), help.visible])
+	check(hud._hint.anchor_top == help.anchor_top and hud._hint.offset_top == help.offset_top and AimHelp.written(hud.hint()) == hud.hint_text()
+		and hud.hint_text().begins_with(KeyLabels.of("place_block")) == not hud._hint.find_children("*", "InputGlyph", true, false).is_empty(),
+		"à la même place, et sa touche est dessinée comme celles des autres aides")
+	_check_totem_held(player, hud)
 	help.say("Un mot.")
 	await _frames(1)
 	check(not hud._hint.visible and help.visible, "une réponse passe avant elle : une seule chose à lire")
@@ -22816,10 +22934,26 @@ func _test_solo_hotbar_bag() -> void:
 	check("Mousse luisante" in texts and "3 · touche 5" in texts and "2 · touche 1" in texts,
 		"sac : nom, nombre et case de la barre (%s)" % ", ".join(texts))
 	bag.hover(Blocks.GLOWMOSS)
-	check("Mousse luisante — 3 — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
-	check(BagPanel.info_text(Blocks.CLAY, 2) == "Argile — 2 — se trouve : plaine"
-		and BagPanel.info_text(Blocks.LOG, 1) == "Tronc — 1 — se trouve : forêt"
-		and BagPanel.info_text(Blocks.DIRT, 5) == "Terre — 5", "textes « se trouve »")
+	check("Mousse luisante — se trouve : marais" in bag.get_texts(), "survol : où le trouver")
+	check(BagPanel.info_text(Blocks.CLAY) == "Argile — se trouve : plaine" and BagPanel.info_text(Blocks.LOG) == "Tronc — se trouve : forêt"
+		and BagPanel.info_text(Blocks.DIRT) == "Terre — sous l'herbe, presque partout.", "textes « se trouve » (« %s »)" % BagPanel.info_text(Blocks.DIRT))
+	# Le sac promet de dire d'où vient ce qu'on survole : il le dit pour tout, sur deux lignes
+	# au plus, sans bouger.
+	var silent: Array[String] = []
+	var tall: Array[String] = []
+	var bag_place := bag._box.get_global_rect()
+	for entry: Variant in Blocks.PLACEABLE + Items.registry().keys():
+		bag.hover(entry)
+		if not bag._info.text.contains(" — "):
+			silent.append(bag._info.text)
+		if bag._info.get_line_count() > BagPanel.INFO_LINES or bag._box.get_global_rect() != bag_place:
+			tall.append(bag._info.text)
+	check(silent.is_empty() and tall.is_empty(), "survol : chaque bloc et chaque objet dit d'où il vient (%s), à sa place (%s)" % [silent, tall])
+	var bubbles := bag._grid.find_children("*", "Control", true, false).filter(func(c: Control) -> bool: return not c.tooltip_text.is_empty())
+	check(bubbles.is_empty(), "aucune bulle ne couvre la case d'à côté (%s)" % [bubbles])
+	bag.hover(Blocks.GLOWMOSS)
+	check(bag._clear_button.text == "Ôter « %s » de la barre" % Blocks.get_display_name(inter.get_selected_block()) or not bag._clear_button.visible,
+		"« %s »" % bag._clear_button.text)
 	# Les touches ne vont pas au jeu : M n'ouvre pas la carte, E rien ; 1 à 9
 	# choisissent la case.
 	var probe := KeyProbe.new()
@@ -23054,6 +23188,39 @@ func _count_notifications(part: String) -> int:
 	return n
 
 
+## En tête de la liste : la recette que la piste demande, même avant d'en avoir de quoi,
+## puis ce qui se peut ; rien n'y bouge pendant qu'on fabrique.
+func _check_recipes_first(hud: Hud, bag: BagPanel) -> void:
+	var order := func() -> Array: return bag.recipe_order().map(func(r: Dictionary) -> String: return r["key"])
+	var asked := CarnetContent.pistes().map(Journal.piste_recipe).filter(func(key: String) -> bool: return not key.is_empty())
+	check(asked == ["planks", "workbench"], "les pistes qui demandent une fabrication (%s)" % [asked])
+	var shown_before := hud.pistes_shown
+	hud.pistes_shown = true
+	hud.open_bag()
+	check(bag.wanted == Journal.piste_recipe(hud.current_piste()), "le sac s'ouvre avec la recette de la piste (« %s »)" % bag.wanted)
+	hud.pistes_shown = false
+	hud.open_bag()
+	check(bag.wanted.is_empty(), "sans pistes à l'écran : aucune recette voulue")
+	hud.pistes_shown = shown_before
+	_set_inventory({Blocks.STONE: 3, Blocks.LOG: 3})
+	bag.wanted = "workbench"
+	bag.open_bag()
+	await _frames(1)
+	check(order.call().slice(0, 3) == ["workbench", "planks", "campfire"] and order.call().size() == Recipes.LIST.size()
+		and bag._recipe_list.get_child(0) == bag.get_recipe_row("workbench"), "la recette de la piste, puis ce qui se peut (%s)" % [order.call()])
+	var before: Array = order.call()
+	bag.get_recipe_button("planks", 1).pressed.emit()
+	await _frames(2)
+	check(_game.inventory.get_count(Blocks.PLANKS) == 4 and order.call() == before, "planches faites : la liste ne bouge pas sous la souris")
+	_set_inventory({})
+	await _frames(1)
+	check(order.call() == before, "ce qui ne se peut plus y reste, jusqu'à la prochaine ouverture")
+	bag.wanted = ""
+	bag.open_bag()
+	check(bag.recipe_order() == Recipes.LIST, "rouvert sans rien : l'ordre des recettes")
+	bag.close_bag()
+
+
 func _test_solo_craft() -> void:
 	var player: Player = _game.local_player
 	var server: GameServer = _game.server
@@ -23124,6 +23291,8 @@ func _test_solo_craft() -> void:
 	check(bag.get_recipe_row("planks") != null and Recipes.LIST.size() == bag._recipe_list.get_child_count(),
 		"toutes les recettes sont affichées")
 	bag.close_bag()
+	await _check_recipes_first(hud, bag)
+	_set_inventory({Blocks.WORKBENCH: 1, Blocks.SAND: 6, Blocks.COAL_ORE: 2, Blocks.PLANKS: 2})
 
 	# Poser l'établi à côté (comme un vrai bloc : il passe par le serveur).
 	var bench := _ground_cell(Vector2i(spot.x + 3, spot.z))
@@ -23360,7 +23529,7 @@ func _test_solo_items() -> void:
 	check(sp.journal.has(Journal.MATIERES, berries) and sp.journal.stat(Journal.STAT_GATHERED) == 2.0, "première baie notée au carnet ; seuls les blocs comptent comme ramassés")
 	await _frames(1)
 	check(_game.inventory.get_item(berries) == 1 and _game.journal.has(Journal.MATIERES, berries), "client : baie reçue et notée")
-	check(_has_notification("+ 1 Baies"), "annonce : « + 1 Baies » (%s)" % [hud.get_notification_texts()])
+	check(_has_notification("+ 1 Baie"), "annonce : « + 1 Baie » (%s)" % [hud.get_notification_texts()])
 	# Reposé à l'identique, la modification disparaît : le bloc est de nouveau
 	# « d'origine », mais on a déjà glané là aujourd'hui.
 	check(server.handle_place(me, full[0], Blocks.LEAVES) == "" and world.edits.get_raw_block(full[0]) < 0, "feuillage reposé : plus aucune modification")
@@ -23398,19 +23567,21 @@ func _test_solo_items() -> void:
 		and BagPanel.NO_HUNGER_NOTE in texts, "sections du sac, note de la Balade (%s)" % [texts])
 	check(_forbidden_words(texts).is_empty(), "aucun mot interdit dans le sac (%s)" % [_forbidden_words(texts)])
 	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
-	check(cell != null and not cell is BaseButton and cell.tooltip_text == "Baies — 3 — se glane : feuillage", "une case, pas un bouton (rien dans la barre)")
+	check(cell != null and not cell is BaseButton and cell.tooltip_text.is_empty(), "une case, pas un bouton (rien dans la barre), sans bulle")
 	check(bag.get_eat_button(berries) == null and cell.find_children("*", "BaseButton", true, false).is_empty(), "Balade : pas de bouton « Manger »")
 	bag.hover(berries)
-	check(bag._info.text == "Baies — 3 — se glane : feuillage", "survol : « %s »" % bag._info.text)
+	check(bag._info.text == "Baies — se glane : feuillage", "survol : « %s »" % bag._info.text)
 	bag.hover(Blocks.STONE)
-	check(bag._info.text == "Pierre — 2", "survol d'un bloc après un objet : « %s »" % bag._info.text)
+	check(bag._info.text == "Pierre — il suffit de creuser un peu.", "survol d'un bloc après un objet : « %s »" % bag._info.text)
 	bag.hover(null)
 	var tart_texts := bag.get_recipe_texts("berry_tart")
 	check("Tourte aux baies" in tart_texts and "Baies 3/4 (feuillage)" in tart_texts and "Œuf 0/1 (outarde des prés, dans les plaines)" in tart_texts
 		and Recipes.STATION_NEAR["fire"] in tart_texts, "tourte : ingrédients et feu de camp qui manquent (%s)" % [tart_texts])
 	check(bag.get_ingredient_color("seed_cake", "waystone:seeds") == BagPanel.ENOUGH_COLOR
 		and bag.get_ingredient_color("berry_tart", berries) == BagPanel.MISSING_COLOR, "ingrédients en vert ou en gris")
-	check(bag.recipe_order()[0]["key"] == "planks", "sans poste à portée : l'ordre des recettes")
+	bag.wanted = ""
+	bag.open_bag()
+	check(bag.recipe_order() == Recipes.LIST, "sans poste à portée, sans piste, rien de possible : l'ordre des recettes")
 	# En Voyage, pas de note : la nourriture y sert à manger.
 	var rules_before := bag.rules
 	bag.rules = WorldRules.with_preset(WS.RULES_VOYAGE)
@@ -23710,7 +23881,7 @@ func _test_solo_tools() -> void:
 	var texts := _label_texts(hud.bag_panel)
 	check("Hache" in texts and "Pioche" in texts and BagPanel.TOOLS_NOTE in texts, "sac : les outils et leur note (%s)" % [texts])
 	hud.bag_panel.hover("waystone:axe")
-	check(hud.bag_panel._info.text == BagPanel.info_text("waystone:axe", 1), "survol : « %s »" % hud.bag_panel._info.text)
+	check(hud.bag_panel._info.text == BagPanel.info_text("waystone:axe"), "survol : « %s »" % hud.bag_panel._info.text)
 	hud.bag_panel.close_bag()
 
 	sp.journal.load_save(journal_start)
@@ -25991,6 +26162,8 @@ func _test_relief_ore() -> void:
 	var rims := 0
 	var rimless := []
 	var loose := 0
+	var slivers := 0
+	var strays := 0
 	for k in _ore_squares(shape, 200):
 		var m := ReliefMesh.new()
 		m.build(shape, ChunkEdits.new(), k)
@@ -26032,6 +26205,18 @@ func _test_relief_ore() -> void:
 				for i in range(t * 3, t * 3 + 3):
 					var p := m.grappe_pos[i]
 					far = maxf(far, p.distance_to(p.clamp(Vector3(c), Vector3(c) + Vector3.ONE)))
+			# Un éclat de face, trop petit pour porter une pierre : jamais cerné, sauf
+			# le long d'une vraie face du même charbon.
+			var faces := {}
+			for part: Array in m.morceaux(c):
+				(faces.get_or_add(part[2], []) as Array).append(part)
+			var line := m.contour(c, 0.0)
+			var small := faces.values().filter(func(f: Array) -> bool: return ReliefMesh._mesurer(f)[0] < ReliefMesh.AIRE_MIN)
+			slivers += small.size()
+			for f: Array in small:
+				for i in range(0, line.size(), 2):
+					var on := func(parts: Array) -> bool: return parts.any(func(part: Array) -> bool: return ReliefMesh.a_ce_bord(part[0], line[i], line[i + 1]))
+					strays += int(on.call(f) and not faces.values().any(func(other: Array) -> bool: return not small.has(other) and on.call(other)))
 			if rims >= 12 or c.x < 3 or c.z < 3 or c.x > 12 or c.z > 12:
 				continue
 			# Le liseré et le voile, d'où l'on prend : l'un tout autour des pierres,
@@ -26065,6 +26250,7 @@ func _test_relief_ore() -> void:
 	check(astray == 0 and far < 1.8 and most <= WS.ORE_TRIANGLES_MAX,
 		"chaque pierre à son bloc (%d ailleurs), %.2f bloc de lui au plus ; %d triangles au plus par carré" % [astray, far, most])
 	check(rims > 5 and rimless.is_empty() and loose == 0, "charbon visé : le liseré et le voile se voient sur ses pierres (%d vues ; sauf %s ; %d sommets décollés)" % [rims, rimless, loose])
+	check(slivers > 3 and strays == 0, "charbon visé : aucun petit triangle perdu à côté de ses pierres (%d éclats de face, %d traits)" % [slivers, strays])
 	if rich == null or bare == null or rich.grappes.size() < 2:
 		check(false, "un carré avec du charbon, un sans")
 		return
@@ -26778,11 +26964,12 @@ func _test_image_choice() -> void:
 ## seconde t et à la définition s ; l'écran (60 par seconde) ne montre que des
 ## images entières, comme en vrai. Revient les rangs, seconde par seconde ;
 ## `whys` : les raisons, `idle` : part de l'image qu'une carte à l'aise remplit
-## quand même, `last` : le dernier état.
+## quand même, `last` : le dernier état, `b` : les bornes ({} : tout compté par point).
 static func _pace(cost: Callable, seconds: int, gpu_known: bool, bottom := 5, cpu := 0.0, from := 0, whys := [], idle := 0.0,
-		last := {}) -> Array[int]:
+		last := {}, b := {}) -> Array[int]:
 	var room := 1000.0 / 60.0
 	var state := ImagePacer.start(from)
+	var limits := b if not b.is_empty() else ImagePacer.bounds(from, bottom)
 	var out: Array[int] = []
 	for t in seconds:
 		var need: float = cost.call(t, WS.IMAGE_SCALES[state["step"]])
@@ -26799,7 +26986,7 @@ static func _pace(cost: Callable, seconds: int, gpu_known: bool, bottom := 5, cp
 			spent += shown
 			if gpu_known:
 				gpus.append(maxf(need, room * idle))
-		state = ImagePacer.next(state, ImagePacer.window(frames, gpus, room), room, ImagePacer.bounds(from, bottom))
+		state = ImagePacer.next(state, ImagePacer.window(frames, gpus, room), room, limits)
 		out.append(state["step"])
 		if not (state["why"] as String).is_empty():
 			whys.append(state["why"])
@@ -26898,10 +27085,31 @@ func _test_image_pacer() -> void:
 	_pace(stable, 600, true, 5, 0.0, 0, [], 0.0, end)
 	check(end["heavy"] == 0.0, "à l'heure : jamais")
 	# Un essai pris pendant que l'ordinateur était occupé : le jeu remonte au-dessus de
-	# lui si la carte dit qu'elle a de la marge ; muette ou juste, non.
+	# lui si la carte dit qu'elle a de la marge ; juste, non.
 	var easy := func(_t: int, s: float) -> float: return 3.0 + 8.0 * s * s
 	check(_pace(easy, 3600, true, 5, 0.0, 5)[-1] <= 2, "essai pris au mauvais moment, carte connue : la définition remonte")
-	check(_pace(easy, 3600, false, 5, 0.0, 3).min() == 3, "carte muette : jamais mieux que l'essai")
+	# Muette (attendu sous Metal), elle ne peut pas le dire : un long calme permet un cran
+	# de mieux, mais jamais au-delà de ce que l'essai voyait tenir avec un peu de marge.
+	# `seen` : de combien l'essai s'est trompé (1 : juste) ; le jeu en part comme en vrai.
+	var screen := Vector2i(2560, 1600)
+	var silent := func(need: Callable, seen: float, seconds := 7200) -> Array:
+		var points := ImageChoice.megapixels(screen, 1.0)
+		var least: float = need.call(0, 0.0)
+		var m := _computer(least * seen, (need.call(0, 1.0) - least) / points * seen)
+		var p := ImageSettings.plan(ImageSettings.sanitize({}), {"signature": "s", "skipped": false, "models": {ImageChoice.FULL: m},
+			"choice": {"quality": WS.QUALITY_MEDIUM, "light": false, "step": 0, "held": true}, "screen": screen}, screen)
+		return [p, _pace(need, seconds, false, 5, 0.0, p["start"], [], 0.0, {}, ImagePacer.bounds(p["start"], p["bottom"], p["top"], p["cost"], p["trial_ms"]))]
+	var patient: Array = silent.call(easy, 1.6)
+	var from_there: int = patient[0]["start"]
+	var first_climb := range(patient[1].size()).filter(func(t: int) -> bool: return patient[1][t] < from_there)
+	check(from_there == 4 and patient[1][-1] == 2 and first_climb[0] >= WS.PACER_CALM_TIME * WS.PACER_DOUBT - 2,
+		"essai pris au mauvais moment, carte muette : la définition remonte, sans se presser (de %d à %d, premier cran à %s s)" % [from_there, patient[1][-1], first_climb.slice(0, 1)])
+	for need: Callable in [easy, func(_t: int, s: float) -> float: return 4.0 + 16.0 * s * s, func(_t: int, s: float) -> float: return 6.0 + 9.0 * s * s,
+			func(_t: int, s: float) -> float: return 2.0 + 30.0 * s * s]:
+		var just: Array = silent.call(need, 1.0)
+		var most: float = need.call(0, WS.IMAGE_SCALES[just[1].min()])
+		check(most <= room * WS.PACER_GPU_RAISE, "carte muette, essai juste : jamais à plein, même après deux heures de calme (%.1f ms sur %.1f)" % [most, room])
+	check(_pace(easy, 3600, false, 5, 0.0, 5).min() == 5, "carte muette et rien de l'essai : on ne devine pas")
 	check(_pace(func(_t: int, s: float) -> float: return 4.0 + 12.0 * s * s, 3600, true, 5, 0.0, 3).min() == 3, "sans la marge de l'essai : on y reste")
 	# Le processeur freine : moins de points n'y change rien.
 	var light := func(_t: int, s: float) -> float: return 2.0 + 4.0 * s * s
@@ -26948,7 +27156,17 @@ static func _image_trial(signature: String, quality := WS.QUALITY_MEDIUM, step :
 	var m := _computer(3.5 * factor, 2.0 * factor, 3.0 * factor)
 	return {"signature": signature, "skipped": false, "models": {ImageChoice.FULL: m}, "whole": true, "seconds": 9.0,
 		"choice": {"quality": quality, "light": false, "step": step, "held": true}, "window": Vector2i(1280, 720), "screen": Vector2i(2560, 1600),
-		"measured": [{"kind": ImageChoice.FULL, "scale": 2.0, "gpu": 10.8 * factor, "cpu": 3.0, "frame": 11.0, "frames": 90}]}
+		"measured": [{"kind": ImageChoice.FULL, "scale": 2.0, "gpu": 10.8 * factor, "cpu": 3.0 * factor, "frame": 11.0 * factor, "frames": 90}]}
+
+
+## Un essai dont l'image prend `frame` ms, la carte graphique `gpu` (0 : elle ne le
+## dit pas), le processeur `cpu` ; `screen_ms` : la cadence de l'écran.
+static func _timed_trial(frame: float, gpu: float, cpu: float, screen_ms := 0.0) -> Dictionary:
+	var out := _image_trial("s")
+	out["models"][ImageChoice.FULL]["gpu"] = gpu > 0.0
+	out["screen_ms"] = screen_ms
+	(out["measured"][0] as Dictionary).merge({"frame": frame, "gpu": gpu, "cpu": cpu}, true)
+	return out
 
 
 func _test_image_settings() -> void:
@@ -27103,13 +27321,30 @@ func _test_image_report() -> void:
 	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.14)], hot)
 	check(text.contains("14 % de temps en plus") and text.contains("ralentit un peu") and not text.contains("même temps") and not text.contains("ne ralentit pas"),
 		"14 % de plus : dit tel quel, sans conclure trop vite")
-	check(ImageReport.same_scene_text(-0.2, false).contains("20 % de temps en moins") and ImageReport.same_scene_text(0.17, true).contains("hasard"),
-		"moins long, ou mesuré sur trop peu d'images : dit aussi")
+	# C'est l'image entière qui compte : un demi-dixième de seconde de processeur en plus
+	# n'accuse pas un ordinateur dont l'image va plus vite.
+	var scene_text := func(before: Array, after: Array, few := false) -> String:
+		return ImageReport.same_scene_text(ImageReport.same_scene(_timed_trial.callv(before), _timed_trial.callv(after)), few)
+	check(scene_text.call([14.0, 12.0, 5.0], [11.2, 9.0, 5.0]).contains("20 % de temps en moins")
+		and scene_text.call([14.0, 12.0, 5.0], [16.4, 14.0, 5.0], true).contains("hasard"), "moins long, ou mesuré sur trop peu d'images : dit aussi")
+	for pair: Array in [[[406.1, 400.0, 2.6], [396.9, 390.0, 3.2]], [[12.4, 12.0, 2.6], [11.4, 11.0, 3.2]], [[16.67, 12.0, 2.6, 16.67], [16.67, 11.0, 3.2, 16.67]]]:
+		var told_scene: String = scene_text.callv(pair)
+		check(not told_scene.contains("chauffe") and not told_scene.contains("en plus"), "l'image ne ralentit pas, le processeur prend 0,6 ms de plus : rien n'est accusé (« %s »)" % told_scene)
+	var strained: String = scene_text.call([12.0, 11.5, 3.0], [18.0, 17.0, 3.4])
+	check(strained.contains("50 % de temps en plus (12,0 → 18,0 ms), surtout pour la carte graphique : ton ordinateur chauffe"), "et ce qui ralentit est nommé (« %s »)" % strained)
+	check(scene_text.call([16.67, 9.0, 4.0, 16.67], [16.67, 9.5, 8.0, 16.67]).contains("surtout pour le processeur"), "images retenues par l'écran : ce que chacun annonce")
+	check(scene_text.call([16.67, 0.0, 4.0, 16.67], [16.67, 0.0, 4.2, 16.67]).contains("tient la cadence de l'écran"), "retenues, et carte muette : on dit ce que l'on sait, pas plus")
+	var resized := _timed_trial(11.0 * 1.6, 10.8 * 1.6, 3.0)
+	var m: Dictionary = first["models"][ImageChoice.FULL]
+	resized["window"] = Vector2i(1920, 1080)
+	var points := ImageChoice.time_at(m, resized["window"], 2.0) / ImageChoice.time_at(m, first["window"], 2.0)
+	resized["measured"][0].merge({"gpu": 10.8 * points, "frame": 11.0 * points}, true)
+	check(absf(ImageReport.same_scene(first, resized)["more"]) < 0.001, "fenêtre agrandie entre les deux : à points égaux")
 	var few := _image_trial("s")
 	few["measured"][0]["frames"] = 5
 	check(ImageReport._few_frames([first, few]) and not ImageReport._few_frames([first]), "cinq images : peu")
 	text = text_of.call([first, _image_trial("s", WS.QUALITY_MEDIUM, 2, 1.4)], hot)
-	check(text.contains("40 % de temps en plus : ton ordinateur chauffe") and text.contains("ne s'est pas alourdi"),
+	check(text.contains("40 % de temps en plus (") and text.contains(" : ton ordinateur chauffe et ralentit") and text.contains("ne s'est pas alourdi"),
 		"même scène plus chère à la fin : l'ordinateur chauffe, pas le jeu")
 	check(text.contains("Quoi faire : branche"), "et quoi faire")
 	var said := ImageReport.compose({}, same, heavy, PackedStringArray(["une ligne"]))
@@ -27133,6 +27368,16 @@ func _test_image_report() -> void:
 	text = text_of.call(same, drawn)
 	check(text.contains("la carte graphique (") and not text.contains("le processeur ("), "la carte graphique, si c'est elle")
 	check(text_of.call(same, eased).contains("ne s'est pas alourdi"), "une carte graphique à l'aise, qui prend son temps : rien à dire")
+	# Une carte qui ne dit pas son temps (attendu sous Metal) : les images, elles, le disent.
+	var silent: Array[Dictionary] = []
+	var steady: Array[Dictionary] = []
+	for i in 20:
+		silent.append(_image_row(i / 6.0, 60.0 - i, 3.0, 0.0))
+		steady.append(_image_row(i / 6.0, 60.0, 3.0 + i * 0.05, 0.0))
+	text = text_of.call([_timed_trial(16.67, 0.0, 3.0, 16.67), _timed_trial(16.67, 0.0, 3.1, 16.67)], silent)
+	check(not text.contains("ne s'est pas alourdi") and text.contains("Les images ralentissent") and text.contains("elle ne dit pas son temps")
+		and text.contains("Quoi faire : garde ce compte rendu"), "carte muette, de 60 à 43 images par seconde : jamais « ne s'est pas alourdi » (« %s »)" % text)
+	check(text_of.call(same, steady).contains("ne s'est pas alourdi"), "carte muette, images à l'heure, 0,7 ms de processeur en plus : rien à dire")
 	var told := ImageReport.compose({}, [first], [], PackedStringArray(), PackedStringArray([ImageReport.note_text(65.0, ImageReport.change_text(0, 2, ImagePacer.WHY_SLOW))]))
 	check(told.contains("1:05  pleine → 77 % (ralentit)") and not text.contains("L'image changée"), "chaque changement de définition est noté, avec sa raison")
 	text = text_of.call([first], hot)
@@ -27152,7 +27397,15 @@ func _test_image_report() -> void:
 	var about := str(ImageReport.machine(root))
 	var home := OS.get_environment("HOME")
 	check(not about.contains("user://") and (home.is_empty() or not about.contains(home)), "l'ordinateur, jamais qui s'en sert %s" % about)
-	check(ImageReport.shown_path("/Users/lea/Library/mesure.txt", "/Users/lea") == "~/Library/mesure.txt", "dans le terminal, le chemin sans le nom du compte")
+	# Le chemin, sans le nom du compte : macOS, Linux, et Windows, dont le terminal (Git
+	# Bash) écrit autrement le même dossier.
+	for case: Array in [["/Users/lea/Library/mesure.txt", ["/Users/lea"], "~/Library/mesure.txt"], ["/home/lea/.local/mesure.txt", ["/home/lea/", ""], "~/.local/mesure.txt"],
+			["C:/Users/Léa B/AppData/Roaming/mesure.txt", ["/c/Users/Léa B", "C:\\Users\\Léa B"], "%USERPROFILE%/AppData/Roaming/mesure.txt"],
+			["C:\\Users\\lea\\AppData\\mesure.txt", ["", "c:\\users\\LEA"], "%USERPROFILE%/AppData/mesure.txt"], ["D:/Profils/lea/mesure.txt", ["", "D:\\Profils\\lea"], "%USERPROFILE%/mesure.txt"],
+			["C:/Users/lea/mesure.txt", [], "%USERPROFILE%/mesure.txt"], ["/Users/lea", [], "~"], ["/opt/jeux/mesure.txt", ["/"], "/opt/jeux/mesure.txt"],
+			["/home/leandre/mesure.txt", ["/home/lea"], "~/mesure.txt"]]:
+		var shown := ImageReport.shown_path(case[0], PackedStringArray(case[1]))
+		check(shown == case[2], "dans le terminal, %s : %s" % [case[0], shown])
 
 
 func _test_image_trial_waits() -> void:
@@ -27168,6 +27421,11 @@ func _test_image_trial_waits() -> void:
 		"ordinateur très lent : trois images suffisent")
 	check(not ImageTrial.is_warm(a.call(8.0, 5), 0.04) and not ImageTrial.is_warm(a.call(8.0, 20), 0.16) and ImageTrial.is_warm(a.call(8.0, 50), 0.4)
 		and not ImageTrial.is_enough(a.call(8.0, 50), 0.4) and ImageTrial.is_enough(a.call(8.0, 140), 1.12), "ordinateur rapide : assez de temps")
+	# Ce que dit le voile : « seconde et dernière » n'est vrai qu'une fois, sans --mesure.
+	check(ImageTrial.words_for(false, false, false)[0] == ImageTrial.TITLE_TEXT and ImageTrial.words_for(true, false, false)[0] == ImageTrial.AGAIN_TITLE_TEXT
+		and ImageTrial.words_for(true, true, false)[0] == ImageTrial.TITLE_TEXT, "premier essai, essai à confirmer, essai d'une mesure")
+	check(ImageTrial.words_for(true, true, true)[1].contains("pour comparer") and not ImageTrial.words_for(true, true, true)[1].contains("dernière"),
+		"--mesure, au retour au menu : la même mesure, pour comparer")
 	# L'écran passe de 60 à 120 images par seconde sans que la fenêtre bouge.
 	var before := [Engine.max_fps, root.scaling_3d_scale, root.scaling_3d_mode]
 	var screen := [60.0, Vector2i(2560, 1600)]
@@ -27300,6 +27558,29 @@ func _test_image_panel() -> void:
 	_press_text(panel, ImagePanel.AUTO_TEXT)
 	VisualSettings._quality = was[0]
 	VisualSettings._quality_explicit = was[1]
+	# Petite fenêtre : l'écran s'y resserre, son titre et ses boutons restent là, le reste défile.
+	_press_text(panel, ImagePanel.MANUAL_TEXT)
+	for small: Vector2i in [Vector2i(800, 450), Vector2i(640, 480), Vector2i(640, 360)]:
+		root.size = small
+		await _frames(3)
+		var view := root.get_visible_rect()
+		var done: Button = panel._footer.get_child(-1)
+		check(view.encloses(box.get_global_rect()) and box.get_global_rect().encloses(panel._footer.get_global_rect())
+			and panel._scroll.get_global_rect().encloses(panel._box.get_global_rect()) == not panel._scroll.get_v_scroll_bar().visible
+			and panel._box.size.x <= panel._scroll.size.x and done.is_visible_in_tree(), "« Image » dans %s : tient (%s)" % [small, box.get_global_rect()])
+		# Au clavier, un choix hors de vue vient de lui-même.
+		var choices := panel._box.find_children("*", "Button", true, false)
+		var last: Button = choices.back()
+		(choices[0] as Button).grab_focus()
+		last.grab_focus()
+		await _frames(2)
+		check(panel._scroll.get_global_rect().grow(1.0).encloses(last.get_global_rect()), "dans %s : le dernier choix s'atteint au clavier (%s, %s)"
+			% [small, last.get_global_rect(), panel._scroll.get_global_rect()])
+	root.size = Vector2i(1152, 648)
+	await _frames(3)
+	_press_text(panel, ImagePanel.AUTO_TEXT)
+	await _frames(2)
+	check(box.get_global_rect() == place and not panel._scroll.get_v_scroll_bar().visible, "fenêtre rendue : comme avant, sans défiler")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(not panel.visible and root.gui_get_focus_owner() == button, "Échap le ferme, le clavier revient sur son bouton")

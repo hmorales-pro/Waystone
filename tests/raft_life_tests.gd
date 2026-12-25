@@ -325,10 +325,10 @@ func _test_raft_home_play() -> void:
 	# La couchette sous le viseur : elle se dit, et E en fait son chez-soi.
 	await b._look(player, raft, Vector3(-1.0, 1.7, -0.5))
 	var hud: Hud = game.hud
-	t.check(player.targets_bunk() and hud.hint_text() == KeyLabels.fill(Hud.BUNK_CHOOSE), "couchette visée : « %s »" % hud.hint_text())
+	t.check(player.targets_bunk() and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_CHOOSE)], "couchette visée : « %s »" % hud.hint_text())
 	player.interact()
 	await t._frames(3)
-	t.check(game.home_raft == raft.raft_id and sp.home_aboard == r.owner_key and player.driving_raft == null and hud.hint_text() == KeyLabels.fill(Hud.BUNK_HOME),
+	t.check(game.home_raft == raft.raft_id and sp.home_aboard == r.owner_key and player.driving_raft == null and hud.hint() == [Hud._gesture(["interact"], Hud.BUNK_REST), Hud._gesture(["go_home"], Hud.BUNK_HOME)],
 		"E : chez-soi à bord, sans prendre la barre (« %s »)" % hud.hint_text())
 	# La lanterne de bord éclaire, et suit le radeau.
 	server.set_world_time(floorf(server.world_time) + 0.95)

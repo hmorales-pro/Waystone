@@ -817,6 +817,11 @@ func try_place() -> bool:
 		# serveur, rien à prédire ni à retirer de l'inventaire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
+	if block == Blocks.TOTEM and not is_kept_from_me(pos): # chez un autre, c'est le serveur qui répond
+		var refusal := player.totem_refusal(pos)
+		if not refusal.is_empty():
+			_refuse(refusal)
+			return false
 	_ask(block, -1, pos)
 	_predict(pos, block)
 	player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position)

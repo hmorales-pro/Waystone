@@ -683,7 +683,7 @@ func _test_raft_play(relief := true) -> void:
 	hand.select_slot(WS.HOTBAR_SIZE - 1)
 	await _look(player, raft, Vector3(1.0, 1.0, -0.5))
 	t.check(not hand.press_place() and said.size() == 1 and "se pose à terre" in said[0], "un totem à bord : « %s »" % [said])
-	t.check(hud.totem_hint() == Hud.TOTEM_ABOARD and hand._marker.visible and hand._marker._shown[3] == null, "l'aide l'avait dit, et rien n'était peint")
+	t.check(hud.totem_hint() == [Hud._gesture([], Hud.TOTEM_ABOARD)] and hand._marker.visible and hand._marker._shown[3] == null, "l'aide l'avait dit, et rien n'était peint")
 	hand.select_slot(0)
 	# Prendre : le bloc du haut d'abord.
 	await _look(player, raft, Vector3(-1.6, 1.4, -0.5))
