@@ -2170,15 +2170,17 @@ func _send_inventory(p: ServerPlayer) -> void:
 
 # --- Sauvegarde -----------------------------------------------------------------
 
-func save_all() -> void:
+## Écrit tout ce qui a changé. Rend la première erreur : ce qui n'a pas pu s'écrire est
+## gardé (WorldSave.unwritten, chunks à refaire) et retenté à la sauvegarde suivante.
+func save_all() -> Error:
 	# Le monde peut déjà avoir été libéré (retour au menu, qui a sauvegardé avant).
 	if save == null or not is_instance_valid(world):
-		return
+		return OK
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
-	var errors: Array[Error] = [save.store_to_disk(),
+	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
@@ -2199,6 +2201,7 @@ func save_all() -> void:
 			break
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
+	return err
 
 
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde

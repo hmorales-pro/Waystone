@@ -2804,3 +2804,17 @@ const SAVES_DIR := "user://saves"
 const DEFAULT_WORLD_NAME := "Mon archipel"
 ## Mondes des outils et des tests : jamais proposés dans le menu.
 const TOOL_WORLD_PREFIX := "__"
+
+# --- Mondes rangés : écrire sans perdre, un seul jeu à la fois, copies, corbeille ----
+
+## Dossiers à côté de saves/, jamais dedans : une version plus ancienne du jeu n'y
+## verrait que des mondes (WorldShelf, WorldBackups).
+const COPIES_FOLDER := "copies"
+const TRASH_FOLDER := "corbeille"
+const YARD_FOLDER := "chantier"
+## Un antivirus, l'Explorateur ou une synchronisation tient parfois un fichier un court
+## moment : essais, et attente entre deux (ms) pour poser un fichier, puis pour en ouvrir
+## un ou déplacer un dossier.
+const FILE_TRIES := 10
+const FILE_RETRY_MS := 10
+const DIR_RETRY_MS := 100

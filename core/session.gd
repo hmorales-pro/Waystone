@@ -32,7 +32,12 @@ var last_error := ""
 var last_mode: Mode = Mode.NONE
 var _player_token := ""
 
+## Le jeton n'a pas encore pu s'écrire : retenté à chaque fois qu'on le demande.
+var _token_unsaved := false
+
 const PLAYER_TOKEN_FILE := "user://player_token.txt"
+## Double du jeton : perdu, son joueur ne retrouverait plus son sac dans aucun monde.
+const TOKEN_COPY := ".copie"
 ## Profil choisi en ligne de commande (`-- --profil=nom`) : pseudo et jeton
 ## séparés, pour lancer deux joueurs sur la même machine (tests, essais).
 var profile := ""
@@ -189,13 +194,23 @@ func add_souvenirs(gained: Dictionary) -> Error:
 func _load_profile(cfg: ConfigFile) -> Error:
 	var path := _profile_path(PROFILE_FILE)
 	if not FileAccess.file_exists(path):
+		# Coupé entre l'ancien effacé et le neuf posé (Windows) : le « .tmp » est le profil.
+		if FileAccess.file_exists(path + SafeFile.TMP) and _read_profile(cfg, path + SafeFile.TMP) == OK:
+			SafeFile.take_tmp(path)
+			return OK
+		cfg.clear()
 		return ERR_FILE_NOT_FOUND
+	var err := _read_profile(cfg, path)
+	if err != OK:
+		push_warning("Profil %s illisible (%s) : valeurs par défaut, il n'est pas réécrit." % [path, error_string(err)])
+	return err
+
+
+static func _read_profile(cfg: ConfigFile, path: String) -> Error:
 	var loud := Engine.print_error_messages
 	Engine.print_error_messages = false
 	var err := cfg.load(path)
 	Engine.print_error_messages = loud
-	if err != OK:
-		push_warning("Profil %s illisible (%s) : valeurs par défaut, il n'est pas réécrit." % [path, error_string(err)])
 	return err
 
 
@@ -208,16 +223,11 @@ func _load_for_edit(cfg: ConfigFile) -> Error:
 	return OK if err == ERR_FILE_NOT_FOUND else err
 
 
-## Écrit le profil d'un coup : dans un « .tmp », puis renommé par-dessus
-## l'ancien (un arrêt brutal ne laisse jamais un profil coupé).
+## Écrit le profil d'un coup (SafeFile) : un arrêt brutal ou un disque plein ne laisse
+## jamais un profil coupé.
 func _save_profile(cfg: ConfigFile) -> Error:
 	var path := _profile_path(PROFILE_FILE)
-	var tmp := path + ".tmp"
-	var err := cfg.save(tmp)
-	if err == OK:
-		err = DirAccess.rename_absolute(tmp, path)
-	else:
-		DirAccess.remove_absolute(tmp)
+	var err := SafeFile.store(path, cfg.encode_to_text().to_utf8_buffer())
 	if err != OK:
 		push_warning("Profil %s non enregistré : %s" % [path, error_string(err)])
 	return err
@@ -226,18 +236,57 @@ func _save_profile(cfg: ConfigFile) -> Error:
 ## Jeton aléatoire, secret, créé une fois puis gardé dans user://. Il prouve
 ## au serveur que ce joueur est bien le propriétaire de son pseudo sur un
 ## monde (personne d'autre ne peut reprendre son pseudo et son inventaire).
+## Il a un double (TOKEN_COPY), repris si le premier ne se lit plus.
 func get_player_token() -> String:
-	if not _player_token.is_empty():
-		return _player_token
-	var stored := FileAccess.get_file_as_string(_profile_path(PLAYER_TOKEN_FILE)).strip_edges()
-	if PlayerToken.is_valid(stored):
-		_player_token = stored
-		return _player_token
-	_player_token = PlayerToken.generate()
-	var f := FileAccess.open(_profile_path(PLAYER_TOKEN_FILE), FileAccess.WRITE)
-	if f != null:
-		f.store_string(_player_token)
+	if _player_token.is_empty():
+		_player_token = _stored_token()
+	if _token_unsaved:
+		_token_unsaved = _store_token() != OK
 	return _player_token
+
+
+## Le jeton gardé ; à défaut, un neuf. Ce qui reste à écrire se note dans
+## _token_unsaved.
+func _stored_token() -> String:
+	var path := _profile_path(PLAYER_TOKEN_FILE)
+	var there := {}
+	for p: String in [path, path + SafeFile.TMP, path + TOKEN_COPY, path + TOKEN_COPY + SafeFile.TMP]:
+		var bytes: Variant = SafeFile.read(p)
+		if bytes != null:
+			there[p] = (bytes as PackedByteArray).get_string_from_ascii().strip_edges()
+	# Un jeton coupé (écrit par une version d'avant) a encore l'air d'un jeton : le plus
+	# long est le bon.
+	var best := ""
+	for p: String in there:
+		if PlayerToken.is_valid(there[p]) and (there[p] as String).length() > best.length():
+			best = there[p]
+	if not best.is_empty():
+		_token_unsaved = there.get(path) != best or there.get(path + TOKEN_COPY) != best
+		return best
+	# Un fichier là mais qu'on ne peut pas ouvrir porte peut-être le bon : un jeton pour
+	# cette fois, sans rien écrire par-dessus.
+	_token_unsaved = there.has(path) or not FileAccess.file_exists(path)
+	return PlayerToken.generate()
+
+
+func _store_token() -> Error:
+	var path := _profile_path(PLAYER_TOKEN_FILE)
+	var bytes := _player_token.to_ascii_buffer()
+	for p: String in [path, path + TOKEN_COPY]:
+		var old: Variant = SafeFile.read(p)
+		if old == null and FileAccess.file_exists(p):
+			return ERR_FILE_CANT_OPEN
+		if old == bytes:
+			continue
+		# Ce qui n'est pas un jeton est peut-être le sien, abîmé : gardé à côté.
+		if p == path and old != null and not (old as PackedByteArray).is_empty() \
+				and not PlayerToken.is_valid((old as PackedByteArray).get_string_from_ascii().strip_edges()):
+			SafeFile.store(path + WorldSave.HURT, old)
+		var err := SafeFile.store(p, bytes)
+		if err != OK:
+			push_warning("Jeton du joueur non enregistré : %s" % error_string(err))
+			return err
+	return OK
 
 
 func is_server() -> bool:
