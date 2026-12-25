@@ -421,6 +421,10 @@ func _update_notices(waiting: bool) -> void:
 	var in_bag := bag_panel.visible and not waiting
 	var hidden := waiting or is_panel_open() or _faint_screen.visible
 	_notifications.visible = not hidden
+	# Un long conseil va jusque sous eux : ils se mettent plus bas que lui.
+	var line := Rect2(_piste_line.global_position, _piste_line.get_combined_minimum_size())
+	var meets := _piste_line.is_visible_in_tree() and line.end.x > _notifications.get_parent_area_size().x + _notifications.offset_left
+	_notifications.offset_top = line.end.y + NOTICE_GAP if meets else WS.HUD_MARGIN
 	var alive: Array[Node] = _notifications.get_children().filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
 	bag_panel.news = (alive.back() as Label).text if in_bag and not alive.is_empty() else ""
 	for i in alive.size():

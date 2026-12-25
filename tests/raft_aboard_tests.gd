@@ -379,6 +379,20 @@ func _test_aboard_play() -> void:
 	t.check(shown == [true, false], "caméra sous l'eau, puis au-dessus, la tête à l'air : teinte, puis rien (%s)" % [shown])
 	filming.queue_free()
 	player.camera.make_current()
+	# Un long conseil et un message de deux lignes : l'un sous l'autre, jamais mêlés.
+	var window: Vector2i = t.root.size
+	t.root.size = Vector2i(1280, 720)
+	hud._piste_finishing = true # elle reste telle qu'on l'écrit
+	hud._piste_line.text = "Dans chaque contrée dort une pierre de chemin. La carte (M) montre où un filon affleure : remonte-le jusqu'à elle."
+	hud.notify(Player.HELM_ELSEWHERE)
+	await t._frames(3)
+	var said := Rect2(hud._piste_line.global_position, hud._piste_line.get_combined_minimum_size())
+	t.check(said.size.x > 500.0 and not hud._notifications.get_global_rect().intersects(said), "un long conseil : les messages viennent dessous (%s, %s)" % [said, hud._notifications.get_global_rect()])
+	hud._piste_line.text = "Court."
+	await t._frames(3)
+	t.check(hud._notifications.offset_top == WS.HUD_MARGIN, "court : ils restent en haut (%s)" % hud._notifications.get_global_rect())
+	hud._piste_finishing = false
+	t.root.size = window
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
