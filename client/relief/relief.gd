@@ -65,6 +65,8 @@ const SUIE_PERTE := Vector2(0.5, 0.2)
 ## roche, dans un pré et en montagne : une motte d'herbe entamée n'y est plus verte.
 const ROCHEUX := Vector2(0.42, 0.27)
 const BORD_MIN := 0.002 # blocs : deux points plus proches n'en font qu'un (contour)
+## Cases à sec que la nappe d'eau couvre encore, là où le sol montré est sous la mer (_rive).
+const GREVE := 24
 
 static var _top_col := PackedColorArray()
 static var _side_col := PackedColorArray()
@@ -106,6 +108,7 @@ var grappe_col := PackedColorArray()
 var grappe_cells := PackedInt32Array()
 ## Par case montrée (repère du carré) : [premier triangle de sa grappe, le suivant].
 var grappes := {}
+var _alentour := PackedVector2Array() # eau à GREVE cases du carré au plus (_pres_de_l_eau)
 ## Ouvrages des joueurs dans ce carré (OuvrageMesh), ou null.
 var ouvrage: OuvrageMesh
 var usec := 0
@@ -145,11 +148,10 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 	_grappes()
 	for lz in SIZE:
 		for lx in SIZE:
-			var i := (lz + MARGIN) * w + lx + MARGIN
-			if not _nappe and _rive(i):
+			if not _nappe and _rive(shape, lx, lz):
 				_nappe_d_eau(lx, lz, 1, 1)
 	if _nappe:
-		_eau()
+		_eau(shape)
 	if not ed.is_empty():
 		ouvrage = OuvrageMesh.new()
 		ouvrage.construire(ed, Rect2i(x0, z0, SIZE, SIZE), self)
@@ -204,6 +206,7 @@ func liberer_dessin() -> void:
 	cu1 = PackedInt32Array()
 	cu2 = PackedInt32Array()
 	wpos = PackedVector3Array()
+	_alentour = PackedVector2Array()
 	n_ = PackedVector3Array()
 	creux_ = PackedFloat32Array()
 	cc_ = PackedColorArray()
@@ -795,13 +798,36 @@ static func _entre(poly: PackedVector3Array, bas: float, haut: float) -> PackedV
 	return poly
 
 
-## L'eau dépasse d'une case sous la rive : la ligne d'eau suit la pente.
-func _rive(i: int) -> bool:
-	var h := h_[i]
-	if h < WS.SEA_LEVEL or h > WS.SEA_LEVEL + 1:
+## Vrai si la colonne (lx, lz), à sec sur la grille, montre son sol plus bas que la mer,
+## à GREVE cases de l'eau au plus : la nappe passe dessus aussi. La ligne d'eau suit alors
+## la pente, jusqu'au bout d'une grève ; arrêtée à une case de l'eau, elle y faisait un
+## escalier. Une cuvette de pré sans eau tout près reste à sec.
+func _rive(shape: WorldShape, lx: int, lz: int) -> bool:
+	var h := h_[(lz + MARGIN) * w + lx + MARGIN]
+	if h < WS.SEA_LEVEL:
 		return false
-	for k: int in [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]:
-		if h_[k] < WS.SEA_LEVEL:
+	for k in 4:
+		var cx := lx + (k & 1)
+		var cz := lz + (k >> 1)
+		# Le coin d'origine d'abord : il écarte presque tout, sans calcul.
+		if s_[(cz + 1) * c_ + cx + 1] < WS.SEA_LEVEL and _c(cx, h, cz, Vector3i.ZERO).y < WS.SEA_LEVEL:
+			return _pres_de_l_eau(shape, lx, lz)
+	return false
+
+
+func _pres_de_l_eau(shape: WorldShape, lx: int, lz: int) -> bool:
+	for z in range(lz - MARGIN, lz + MARGIN + 1):
+		for x in range(lx - MARGIN, lx + MARGIN + 1):
+			if h_[(z + MARGIN) * w + x + MARGIN] < WS.SEA_LEVEL:
+				return true
+	if _alentour.is_empty(): # rare : une colonne sur deux dans chaque sens, une fois
+		_alentour.append(Vector2.INF)
+		for z in range(-GREVE, SIZE + GREVE, 2):
+			for x in range(-GREVE, SIZE + GREVE, 2):
+				if (h_[(z + MARGIN) * w + x + MARGIN] if _lue(x, z) else shape.surface_height(x0 + x, z0 + z)) < WS.SEA_LEVEL:
+					_alentour.append(Vector2(x, z))
+	for p in _alentour:
+		if p.distance_squared_to(Vector2(lx, lz)) <= GREVE * GREVE:
 			return true
 	return false
 
@@ -816,7 +842,7 @@ func _nappe_d_eau(lx: int, lz: int, dx: int, dz: int) -> void:
 ## Toute l'eau du carré : le dessus en grands rectangles (deux triangles au
 ## large au lieu de deux par bloc) et, autour de ce qu'un joueur a ouvert sous
 ## l'eau, une face par bloc d'eau découvert, comme le ferait le terrain voxel.
-func _eau() -> void:
+func _eau(shape: WorldShape) -> void:
 	var haut := WS.SEA_LEVEL - 1
 	var la := PackedByteArray()
 	la.resize(SIZE * SIZE)
@@ -827,7 +853,7 @@ func _eau() -> void:
 			if edited_cols.has(i):
 				var dessus := _id(lx, haut + 1, lz)
 				eau = _id(lx, haut, lz) == Blocks.WATER and (dessus == Blocks.AIR or _opaque[dessus] == 0)
-			la[lz * SIZE + lx] = 1 if eau or (_rive(i) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz))) else 0
+			la[lz * SIZE + lx] = 1 if eau or (_rive(shape, lx, lz) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz))) else 0
 	for lz in SIZE:
 		for lx in SIZE:
 			if la[lz * SIZE + lx] == 0:

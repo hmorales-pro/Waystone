@@ -26660,13 +26660,48 @@ func _test_relief_water_sheets() -> void:
 		var voulu := 0
 		for z in 16:
 			for x in 16:
-				var i := (z + ReliefMesh.MARGIN) * relief.w + x + ReliefMesh.MARGIN
-				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(i) else 0
+				voulu += 1 if shape.surface_height(k.x * 16 + x, k.y * 16 + z) < WS.SEA_LEVEL or relief._rive(shape, x, z) else 0
 		var aire := 0.0
 		for i in range(0, relief.wpos.size(), 3):
 			aire += (relief.wpos[i + 1] - relief.wpos[i]).cross(relief.wpos[i + 2] - relief.wpos[i]).length() * 0.5
 		check(voulu > 0 and absf(aire - voulu) < 0.01, "carré %s : toute l'eau, une fois (%.1f pour %d)" % [k, aire, voulu])
 		check(relief.wpos.size() / 3 < voulu, "carré %s : moins de triangles que de blocs d'eau (%d)" % [k, relief.wpos.size() / 3])
+	# Le bord de la nappe est sous le sol montré : la ligne d'eau suit la pente, jamais
+	# l'escalier des cases, même au bout d'une grève presque plate. À sec sans eau tout
+	# près : pas de nappe.
+	var bords := 0
+	var nus := 0
+	var creux := 0.0
+	var seules := 0
+	for graine: int in [123, 1234, 183137]:
+		var pays := WorldShape.new(graine)
+		for q in range(0, WS.WORLD_SIZE / 16, 9):
+			for z in range(0, WS.WORLD_SIZE / 16, 9):
+				var ici := ReliefMesh.new()
+				ici.build(pays, ChunkEdits.new(), Vector2i(q, z))
+				var mouille := {}
+				for i in range(0, ici.wpos.size(), 6): # un rectangle : ses deux premiers triangles
+					var coin := ici.wpos[i]
+					for cz in range(int(coin.z), int(ici.wpos[i + 2].z)):
+						for cx in range(int(coin.x), int(ici.wpos[i + 2].x)):
+							mouille[Vector2i(cx, cz)] = true
+				for c: Vector2i in mouille:
+					var eau := false
+					for r in range(-ReliefMesh.GREVE, ReliefMesh.GREVE + 1):
+						for k in range(-ReliefMesh.GREVE, ReliefMesh.GREVE + 1):
+							eau = eau or pays.surface_height(ici.x0 + c.x + k, ici.z0 + c.y + r) < WS.SEA_LEVEL
+					seules += int(not eau)
+					for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var sec := c + d
+						if mouille.has(sec) or sec.x < 0 or sec.y < 0 or sec.x > 15 or sec.y > 15:
+							continue
+						bords += 1
+						var y := ici.top_corners(ici.x0 + sec.x, ici.hauteur(sec.x, sec.y), ici.z0 + sec.y)
+						var fond: float = WS.SEA_LEVEL - minf(minf(y.x, y.y), minf(y.z, y.w))
+						nus += int(fond > 0.0)
+						creux = maxf(creux, fond)
+	check(bords > 300 and nus <= bords / 100, "rives : le bord de l'eau est sous le sol (%d bords, %d à l'air, de %.2f bloc au plus)" % [bords, nus, creux])
+	check(seules == 0, "aucune flaque loin de l'eau (%d cases)" % seules)
 	# Un bloc posé dans la mer perce la nappe ; retiré, l'eau d'à côté se voit.
 	var trou := Vector3i(large.x * 16 + 7, haut, large.y * 16 + 7)
 	var pose := ChunkEdits.new()

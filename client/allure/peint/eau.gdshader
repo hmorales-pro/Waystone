@@ -138,13 +138,15 @@ void fragment() {
 	if (dans > 0.5 && prof < 2.6) {
 		float bruit = (a - 0.5) * 1.6 + (fin - 0.5) * 0.35;
 		float souffle = 0.5 + 0.5 * sin(t * 0.55 + a * 9.0 + dot(xz, vec2(0.05, 0.08)));
-		float rive = prof - sol * step(0.0, sol);
 		float marge = 0.12 * smoothstep(9.0, 30.0, dist);
-		float ligne = 0.14 + marge + souffle * 0.20;
-		e = 1.0 - smoothstep(ligne, ligne + 0.05, rive + (fin - 0.5) * 0.16);
-		if (prof < 0.20 + marge) {
+		if (prof < 0.47 + marge) {
 			vec2 pas = vec2(1.0 / peint_carte.z, 0.0);
 			float pente = length(vec2(texture(carte, uv + pas).r - texture(carte, uv - pas).r, texture(carte, uv + pas.yx).r - texture(carte, uv - pas.yx).r)) * 0.5;
+			// Un ruban d'un bloc au plus : là où le fond est presque plat, une même
+			// profondeur couvrirait toute la grève de blanc.
+			float plat = min(pente * 4.0, 1.0);
+			float ligne = 0.14 + marge + souffle * 0.20 * plat;
+			e = 1.0 - smoothstep(ligne, ligne + 0.05 * plat + 0.005, prof + (fin - 0.5) * 0.16 * plat);
 			lisse = (1.0 - smoothstep(0.05 + marge, 0.11 + marge, prof - (fin - 0.5) * 0.05)) * (1.0 - smoothstep(0.35, 0.70, pente));
 		}
 	}

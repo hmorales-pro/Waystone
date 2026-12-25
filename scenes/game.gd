@@ -988,6 +988,10 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.map_view.home_raft_getter = hud.home_raft_getter
 	hud.map_view.rafts = rafts
 	local_player.camera_rig.names_shown_changed.connect(_on_names_shown_changed)
+	var under := UnderwaterTint.new()
+	under.world = world
+	under.player = local_player
+	add_child(under)
 	local_player_spawned.emit(local_player)
 
 

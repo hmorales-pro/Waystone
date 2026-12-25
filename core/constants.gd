@@ -1755,6 +1755,8 @@ const NOTIFICATION_WIDTH := 390.0
 const HUD_MARGIN := 16.0
 ## Hauteur de l'aide contextuelle au-dessus du bas de l'écran (px).
 const HINT_BOTTOM_OFFSET := 180.0
+## Sous l'eau, l'image est multipliée par cette teinte (UnderwaterTint).
+const UNDERWATER_TINT := Color(0.42, 0.78, 0.88)
 ## En troisième personne (barre comprise), l'aide passe en haut de l'écran,
 ## à cette fraction de sa hauteur (le Passeur est sous le centre de l'image).
 const HINT_THIRD_PERSON_TOP := 0.12
