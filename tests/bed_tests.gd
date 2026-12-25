@@ -525,6 +525,27 @@ func _test_play(relief := true) -> void:
 			t.check(Vector3i(player.global_position.floor()) == flat + UP, "au fond d'un puits : debout sur son lit")
 		for c: Vector3i in case[1]:
 			server._set_block(c, Blocks.AIR)
+	# Au bord d'un étage, le milieu du corps au-dessus du vide : il y reste.
+	var floor_y := 4
+	var storey := {flat + Vector3i(-2, floor_y + 1, 0): Blocks.BUNK}
+	for x in range(-3, 1):
+		for z in range(-1, 2):
+			storey[flat + Vector3i(x, floor_y, z)] = P
+	for c: Vector3i in storey:
+		server._set_block(c, storey[c])
+	for x: float in [0.5, 1.0 + WS.PLAYER_RADIUS * 0.4]:
+		await t._settle_at(player, Vector3(flat) + Vector3(x, floor_y + 1.02, 0.5))
+		await t._relief_settled()
+		var from := player.global_position
+		sp.last_emote_ms = -1
+		player._lie_down([Bed.ASHORE, flat + Vector3i(-2, floor_y + 1, 0)])
+		await frames.call(0.6)
+		var lying := player.is_resting()
+		player.interact()
+		await frames.call(0.7)
+		t.check(lying and not player.is_resting() and player.is_on_floor() and player.global_position.distance_to(from) < 0.1, "à l'étage, à %.2f du bord : levé d'où il venait (%s)" % [1.0 - x, player.global_position - from])
+	for c: Vector3i in storey:
+		server._set_block(c, Blocks.AIR)
 	# Quelqu'un y dort déjà ; puis la nuit, seul.
 	server._set_block(flat, Blocks.BUNK)
 	await t._settle_at(player, Vector3(side) + Vector3(0.5, 0.2, 0.5))

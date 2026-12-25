@@ -544,12 +544,24 @@ func _place_ashore() -> Vector3:
 	if _bed_from != null:
 		if world.get_block(Vector3i((_bed_from as Vector3).floor())) == Blocks.WATER:
 			return _bed_from # il nageait
-		var y := world.nearest_stand(_bed_from)
+		var y := _footing(_bed_from)
 		var back := Vector3(_bed_from.x, y, _bed_from.z)
-		if not is_nan(y) and y <= _bed_from.y + WS.RELIEF_HALF_STEP and _has_room(back):
+		if not is_nan(y) and _has_room(back):
 			return back
 	var cell: Variant = Bed.way_out(_bed[1], world.get_block)
 	return Vector3(cell.x + 0.5, world.feet_y(cell.x + 0.5, cell.z + 0.5, cell.y), cell.z + 0.5) if cell != null else global_position
+
+
+## Hauteur de ce qui le portait en `at` : le sol sous le milieu du corps ou, au bord d'un
+## étage ou d'un ponton, ce que ses pieds touchent encore. NAN : rien.
+func _footing(at: Vector3) -> float:
+	var best := NAN
+	var r := WS.PLAYER_RADIUS * WS.BODY_FOOT_SPREAD
+	for off: Vector3 in [Vector3.ZERO, Vector3(-r, 0, -r), Vector3(r, 0, -r), Vector3(-r, 0, r), Vector3(r, 0, r)]:
+		var y := world.nearest_stand(at + off)
+		if y <= at.y + WS.RELIEF_HALF_STEP and (is_nan(best) or y > best + WS.RELIEF_HALF_STEP):
+			best = y
+	return best
 
 
 ## Vrai si le corps tient debout, les pieds en `feet` : rien de plein à ses flancs ni à sa
