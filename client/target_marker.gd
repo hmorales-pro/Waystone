@@ -80,23 +80,24 @@ func show_target(pos: Vector3i, side: Vector3i, take: bool, place: Variant, grou
 		return
 	_shown = wanted
 	var lines := PackedVector3Array()
-	var wash := PackedVector3Array()
+	var wash := [PackedVector3Array(), PackedFloat32Array()]
 	var rim := PackedVector3Array()
 	var veil := PackedVector3Array()
 	if ground != null:
 		var corner := Vector3i(ground.x0, 0, ground.z0)
 		lines = shifted(ground.contour(pos - corner, LIFT), corner - pos)
 		if place != null:
-			wash = shifted(_ground_wash(ground.morceaux(pos - corner)), corner - pos)
+			wash = ground_wash(ground.morceaux(pos - corner))
+			wash[0] = shifted(wash[0], corner - pos)
 		rim = shifted(ground.coque(pos - corner, RIM), corner - pos)
 		veil = shifted(ground.coque(pos - corner, VEIL), corner - pos)
 	if lines.is_empty() and rim.is_empty():
 		lines = face_outline(side)
-		wash = face_wash(side) if place != null else PackedVector3Array()
+		wash = face_wash(side) if place != null else []
 	var cell := PackedVector3Array()
 	if place != null and Vector3i(place) - pos != side and ground == null:
 		cell = shifted(face_outline(Vector3i.DOWN), Vector3i(place) - pos)
-		wash = PackedVector3Array()
+		wash = []
 	mesh = build(lines, take, wash, cell, rim, veil)
 	global_transform = Transform3D(Basis.IDENTITY, Vector3(pos))
 
@@ -115,10 +116,10 @@ static func side_of(pos: Vector3i, from: Variant, forward: Vector3) -> Vector3i:
 
 
 ## Maillage du repère, par rapport au bloc : `lines` deux points par trait, en
-## pointillé si le bloc ne se prend pas ; `wash` trois points par triangle peint, le
-## bord d'abord (_fan) ; `cell` : la case d'à côté, toujours en pointillé ; `rim` et
+## pointillé si le bloc ne se prend pas ; `wash` la surface peinte (face_wash,
+## ground_wash), ou [] ; `cell` : la case d'à côté, toujours en pointillé ; `rim` et
 ## `veil` : les pierres d'un charbon, en triangles.
-static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Array(), cell := PackedVector3Array(),
+static func build(lines: PackedVector3Array, take: bool, wash := [], cell := PackedVector3Array(),
 		rim := PackedVector3Array(), veil := PackedVector3Array()) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	for stones: Array in [[rim, rim_material()], [veil, veil_material()]]:
@@ -129,15 +130,16 @@ static func build(lines: PackedVector3Array, take: bool, wash := PackedVector3Ar
 		arrays[Mesh.ARRAY_VERTEX] = stones[0]
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		out.surface_set_material(out.get_surface_count() - 1, stones[1])
-	if lines.is_empty() and wash.is_empty() and cell.is_empty():
+	var painted: PackedVector3Array = wash[0] if not wash.is_empty() else PackedVector3Array()
+	if lines.is_empty() and painted.is_empty() and cell.is_empty():
 		return out
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in wash.size():
+	for i in painted.size():
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(1.0 if i % 3 == 2 else 0.0, 0.0)) # 1 au milieu
+		st.set_uv(Vector2(wash[1][i], 0.0))
 		st.set_uv2(Vector2(1.0, WASH))
-		st.add_vertex(wash[i])
+		st.add_vertex(painted[i])
 	_ribbons(st, lines, SOLID if take else DOTTED)
 	_ribbons(st, cell, DOTTED)
 	st.commit(out)
@@ -182,28 +184,54 @@ static func face_outline(side: Vector3i) -> PackedVector3Array:
 	return out
 
 
-static func face_wash(side: Vector3i) -> PackedVector3Array:
-	return _fan(_ring(side), Vector3.ZERO)
+## Le lavis d'une face de bloc, comme ground_wash.
+static func face_wash(side: Vector3i) -> Array:
+	return _wash([_ring(side)], Vector3.ZERO)
 
 
-static func _ground_wash(pieces: Array) -> PackedVector3Array:
-	var out := PackedVector3Array()
+## Le lavis de ce que le sol montre d'une case (ReliefMesh.morceaux) : [points, trois par
+## triangle ; profondeur de chacun, de 0 au bord à 1 au milieu]. Le sol montre souvent
+## une face en plusieurs triangles : ils ne font qu'une surface, relevée d'un seul tenant
+## et dense à ses seuls bords (ceux du trait), jamais le long d'une couture.
+static func ground_wash(pieces: Array, lift := LIFT) -> Array:
+	var faces := {} # face -> [contours, normale]
 	for piece: Array in pieces:
-		out.append_array(_fan(piece[0], (piece[1] as Vector3) * LIFT))
+		var face: Array = faces.get_or_add(piece[2], [[], Vector3.ZERO])
+		face[0].append(piece[0])
+		face[1] += piece[1]
+	var out := [PackedVector3Array(), PackedFloat32Array()]
+	for face: Array in faces.values():
+		var part := _wash(face[0], (face[1] as Vector3).normalized() * lift)
+		out[0].append_array(part[0])
+		out[1].append_array(part[1])
 	return out
 
 
-## Surface d'un contour convexe, en triangles autour de son milieu (dernier point de
-## chacun).
-static func _fan(ring: PackedVector3Array, lift: Vector3) -> PackedVector3Array:
-	var middle := Vector3.ZERO
-	for p in ring:
-		middle += p / ring.size()
-	var out := PackedVector3Array()
-	for i in ring.size():
-		for p: Vector3 in [ring[i], ring[(i + 1) % ring.size()], middle]:
-			out.append(p + lift)
-	return out
+## Surface d'un ou de plusieurs contours convexes qui se touchent : chacun en triangles
+## autour de son milieu. Le milieu d'un bord que deux contours partagent est au milieu
+## de la surface.
+static func _wash(rings: Array, lift: Vector3) -> Array:
+	var points := PackedVector3Array()
+	var depths := PackedFloat32Array()
+	for i in rings.size():
+		var ring: PackedVector3Array = rings[i]
+		var middle := Vector3.ZERO
+		for p in ring:
+			middle += p / ring.size()
+		for k in ring.size():
+			var a := ring[k]
+			var b := ring[(k + 1) % ring.size()]
+			var seam := false
+			for j in rings.size():
+				seam = seam or (j != i and ReliefMesh.a_ce_bord(rings[j], a, b))
+			if seam:
+				var half := (a + b) * 0.5
+				points.append_array([a + lift, half + lift, middle + lift, half + lift, b + lift, middle + lift])
+				depths.append_array([0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
+			else:
+				points.append_array([a + lift, b + lift, middle + lift])
+				depths.append_array([0.0, 0.0, 1.0])
+	return [points, depths]
 
 
 ## Un ruban par trait, que le shader tourne vers l'œil.

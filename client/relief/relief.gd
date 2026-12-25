@@ -434,13 +434,24 @@ static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3, annule: b
 	if a.distance_to(b) < BORD_MIN:
 		return
 	for i in bords.size():
-		var p: Vector3 = bords[i][0]
-		var q: Vector3 = bords[i][1]
-		if (p.distance_to(b) < BORD_MIN and q.distance_to(a) < BORD_MIN) or (p.distance_to(a) < BORD_MIN and q.distance_to(b) < BORD_MIN):
+		if _meme_bord(bords[i][0], bords[i][1], a, b):
 			if annule:
 				bords.remove_at(i)
 			return
 	bords.append([a, b, n])
+
+
+static func _meme_bord(p: Vector3, q: Vector3, a: Vector3, b: Vector3) -> bool:
+	return (p.distance_to(b) < BORD_MIN and q.distance_to(a) < BORD_MIN) or (p.distance_to(a) < BORD_MIN and q.distance_to(b) < BORD_MIN)
+
+
+## Vrai si (a, b) est un bord de ce contour : deux morceaux d'une face qui le partagent
+## s'y touchent, ce n'est pas un bord de la face.
+static func a_ce_bord(part: PackedVector3Array, a: Vector3, b: Vector3) -> bool:
+	for k in part.size():
+		if _meme_bord(part[k], part[(k + 1) % part.size()], a, b):
+			return true
+	return false
 
 
 # --- Grappes de minerai -----------------------------------------------------------

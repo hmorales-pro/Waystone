@@ -12301,6 +12301,43 @@ func _test_target_marker() -> void:
 			on.position += Vector3(ground.x0, 0.0, ground.z0) - Vector3(c)
 			off += int(not drawn.has(wash) or not on.grow(0.02).encloses(drawn[solid]) or not on.grow(0.02).encloses(drawn[wash]))
 	check(seen > 8 and off == 0, "sur le sol montré : au ras de ce qu'il montre du bloc (%d cases, %d à côté)" % [seen, off])
+	# Le lavis d'une pente, faite de triangles : dense le long du trait seulement, et
+	# d'un seul tenant (aucune barre le long d'une couture, aucune fente).
+	var seams := 0
+	var bars := 0
+	var holes := 0
+	var missing := 0
+	for x in 16:
+		for z in 16:
+			var c := Vector3i(x, ground.hauteur(x, z) - 1, z)
+			var pieces := ground.morceaux(c)
+			if pieces.is_empty():
+				continue
+			var contour := ground.contour(c, 0.0)
+			var painted := TargetMarker.ground_wash(pieces, 0.0)
+			var sides := {} # bord de triangle -> combien de triangles
+			for i in range(0, painted[0].size(), 3):
+				for k in 3:
+					var a: int = i + k
+					var b: int = i + (k + 1) % 3
+					var ends := [painted[0][a], painted[0][b]]
+					ends.sort()
+					sides[ends] = sides.get(ends, 0) + 1
+					if painted[1][a] == 0.0 and painted[1][b] == 0.0:
+						var drawn := false
+						for t in range(0, contour.size(), 2):
+							drawn = drawn or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+						bars += int(not drawn)
+			for ends: Array in sides:
+				var length: float = (ends[0] as Vector3).distance_to(ends[1])
+				var edge := false
+				for t in range(0, contour.size(), 2):
+					edge = edge or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+				holes += int(length > ReliefMesh.BORD_MIN and not edge and sides[ends] != 2)
+			seams += int(pieces.size() > 1)
+			missing += int(painted[0].size() != painted[1].size() or painted[0].is_empty())
+	check(seams > 60 and bars == 0 and holes == 0 and missing == 0,
+		"lavis d'une pente : d'un seul tenant, dense à son bord seulement (%d cases en plusieurs morceaux, %d barres, %d fentes)" % [seams, bars, holes])
 	marker.free()
 
 
