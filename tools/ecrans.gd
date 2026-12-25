@@ -9,8 +9,10 @@ extends SceneTree
 ## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
 ## passeur, menu_touches, essai (l'essai de l'image, en cours), essai_dit et
 ## essai_juste (ce qu'il a trouvé), image (l'écran « Image »), image_essai (essai
-## fait), image_main (à la main). Partie (monde Voyage) :
-## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, image_pause,
+## fait), image_main (à la main) ; les pages des mondes : MONDES.NOMS
+## (tools/ecrans_mondes.gd ; `--ecrans=mondes*` : toutes). Partie (monde Voyage) :
+## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, pause_perte (le
+## monde n'a pas pu s'enregistrer), message_copie, image_pause,
 ## image_pause_main (qualité pour le prochain monde), touches,
 ## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
 ## roue, texte, evanoui. À bord d'un radeau devenu une maison (celle de
@@ -34,6 +36,7 @@ const POSE := 25
 const IMAGES_3D := 6
 const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches",
 	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main"]
+const MONDES := preload("res://tools/ecrans_mondes.gd")
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
@@ -98,9 +101,10 @@ func _run() -> void:
 		await _photo("menu_touches")
 		menu.free()
 	await _image()
+	await MONDES.new(self).faire()
 	var partie := voulus.is_empty()
 	for e in voulus:
-		partie = partie or not e in MENUS or e in ["menu_monde", "menu_choix"]
+		partie = partie or not (e in MENUS or e.begins_with("mondes")) or e in ["menu_monde", "menu_choix"]
 	if partie:
 		await _partie(session)
 	if _veut("menu_monde"):
@@ -149,7 +153,7 @@ func _trouve(fluide: bool) -> Dictionary:
 
 
 func _veut(nom: String) -> bool:
-	return voulus.is_empty() or voulus.has(nom)
+	return voulus.is_empty() or voulus.has(nom) or nom.begins_with("mondes") and voulus.has("mondes*")
 
 
 ## Le menu, le monde `monde` écrit dans son champ.
@@ -234,6 +238,19 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _poser(POSE)
 		await _photo("pause")
 		hud.close_pause()
+	if _veut("pause_perte"):
+		hud.ask_leave(WorldTexts.leave_failed(false, true, "Mon archipel", WorldDates.hour_text(WorldDates.now())))
+		await _poser(POSE)
+		await _photo("pause_perte")
+		hud.leave_settled()
+		hud.close_pause()
+	if _veut("message_copie"):
+		hud.clear_notifications()
+		hud.notify(WorldTexts.COPY_FAILED_FULL)
+		hud.notify(WorldTexts.save_failed(false, true, "Mon archipel"))
+		await _poser(POSE)
+		await _photo("message_copie")
+		hud.clear_notifications()
 	for e: Array in [["image_pause", ""], ["image_pause_main", WS.QUALITY_HIGH]]:
 		if _veut(e[0]):
 			hud.open_pause()
