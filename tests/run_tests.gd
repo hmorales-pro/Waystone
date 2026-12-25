@@ -27684,6 +27684,9 @@ static func _panel_texts(panel: ImagePanel) -> PackedStringArray:
 	var out := PackedStringArray()
 	for n: Node in panel.find_children("*", "Label", true, false) + panel.find_children("*", "Button", true, false):
 		if not n.is_queued_for_deletion():
+	# « Automatique » a pris la qualité allégée du profil d'essai : les parties d'après la garderaient.
+	VisualSettings._take(was[0], false)
+	VisualSettings._quality_wanted = false
 			out.append(n.get("text"))
 	return out
 
