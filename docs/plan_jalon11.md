@@ -480,11 +480,18 @@ En solo la réponse est immédiate.
   bord ». H et le réveil après un évanouissement y ramènent. Reposer E sur un totem redonne un
   chez-soi à terre. Une seule maison à la fois : la dernière choisie, et **la couchette choisie**
   (sa case), une autre du même radeau si elle n'est plus là. Si la place à bord n'est
-  pas libre ou si l'on n'est plus de l'équipage : la base, sinon le point d'arrivée. **La
-  couchette n'est ni un sommeil ni un moyen de passer la nuit** ; mais E sur la sienne (ou sur
-  celle d'un radeau où l'on est en visite) fait **s'y allonger** (sur le côté, pelotonné : il tient sur un bloc), jusqu'au premier pas : affichage
-  seul, l'émote `WS.REST_EMOTE`, hors de la roue. Rien n'invitait sinon à s'en servir, et l'on
-  croyait à une panne.
+  pas libre ou si l'on n'est plus de l'équipage : la base, sinon le point d'arrivée. E sur la sienne
+  (ou sur celle d'un radeau où l'on est en visite) fait **s'y allonger** (sur le côté,
+  pelotonné : il tient sur un bloc), jusqu'au premier pas : l'émote `WS.REST_EMOTE`, hors de la
+  roue. Rien n'invitait sinon à s'en servir, et l'on croyait à une panne.
+- **Dormir fait passer la nuit** (décidé après coup, à la demande du porteur du projet ; ce plan
+  prévoyait le contraire). Seul, ou quand **tous les joueurs présents** dorment en même temps, la
+  nuit, le monde passe au matin suivant (6 h 43) au bout de trois secondes ; un seul debout suffit
+  à ce qu'elle garde son rythme. De jour, s'allonger reste un repos. Le serveur ne croit que ce
+  qu'il voit : sur une vraie couchette, une personne par couchette. Qui charge encore le pays
+  n'est pas attendu. L'appétit ne bouge pas, les forces reviennent de ce que la nuit aurait
+  rendu ; ni radeau ni bête n'avance pendant ce temps. À l'écran, la nuit file en sept secondes.
+  Pas de règle du monde : cela vaut partout. Protocole 37. Les lits à terre restent à demander.
 - **Arriver à bord** (H, réveil, reconnexion) : la place est cherchée dans la structure
   (`home_position` ne lit que le monde), et le message porte **l'id du radeau et la place dans son
   repère**. Une position du monde laisserait le joueur dans le sillage d'un radeau en marche.

@@ -143,7 +143,7 @@ et la seule recette qui demande une peau accepte aussi une toison.
 | Constat | Où | Conséquence |
 |---|---|---|
 | La nuit dure 562 s sur 1 200 (sous `DAWN_DAYLIGHT`), dont 463 s de nuit pleine | calcul sur `core/day_cycle.gd` (`TWILIGHT` 0,25, `DAY_BIAS` −0,1) | plus de la moitié du temps reste sans ennemi |
-| « La nuit est courte, claire et sans menace : aucune règle de jeu n'en dépend » | `core/day_cycle.gd` l. 8, `CLAUDE.md` (Lumières) | règle à réécrire, vraie seulement sans rencontres |
+| « La nuit est courte, claire et sans menace : aucune règle de jeu n'en dépend » | `core/day_cycle.gd` l. 8, `CLAUDE.md` (Lumières) | règle à réécrire, vraie seulement sans rencontres (et, depuis le jalon 11, sauf dormir : la nuit passe quand tous dorment) |
 | Le carnet dit « Rien à craindre. » et « la nuit est douce, ici » | `content/waystone/carnet.json` l. 226-227 | variante de texte selon les règles |
 | Les lumières posées ont leur propre index | `world/chunk_edits.gd` `find_lights_near` l. 275 | « une lumière posée tient à distance » coûte peu |
 | Une trentaine de pierres sur 2 048 × 2 048 | `WS.WAYSTONE_TARGET` l. 772 | calcul (tirage au hasard, 40 mondes) : à moins de 96 blocs d'une pierre endormie, **20 %** du monde au début, 13 % avec 20 pierres endormies, 7 % avec 10. C'est la part du **carré entier**, mer comprise ; les pierres étant à terre, la part de **terre ferme** est plus forte, à mesurer sur 50 seeds par `tools/danger_check.gd` (étape 6) |
@@ -1413,5 +1413,10 @@ Ne pas toucher aux fichiers partagés, ni lancer tests ou captures pendant ses m
 ## Hors périmètre
 
 Ennemis dans les grottes, en mer ou de jour ; donjons ; combat ou vol entre
-joueurs ; armures, épées, arcs ; dégâts de faim ; dormir pour passer la nuit (il
-changerait l'heure de tous). Et **jamais** : un ennemi qui casse des blocs.
+joueurs ; armures, épées, arcs ; dégâts de faim. Et **jamais** : un ennemi qui casse
+des blocs.
+
+**À décider à ce jalon** : depuis le jalon 11, dormir fait passer la nuit quand tous les
+présents dorment (`server/night_keeper.gd`). Dans un monde à rencontres, peut-on dormir une
+nuit dangereuse, près d'une pierre endormie, ou pendant une rencontre ? Le lieu d'une réponse :
+`NightKeeper.bed_of` (ce qui compte comme un lit où l'on dort).

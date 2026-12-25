@@ -208,7 +208,7 @@ On y ajoute les outils avec la dureté des blocs, les recettes à découvrir par
 9. **Outils :** pas d'outils / outils qui accélèrent sans ralentir la main (recommandé si outils) / outils, avec une main nue plus lente (perso-B).
 10. **Recettes :** toutes visibles comme aujourd'hui (recommandé), le carnet donnant des indices / certaines à découvrir en voyageant.
 11. **Vol libre (touche F)**, aujourd'hui ouvert à tous, à 18 blocs par seconde : il annule le voyage s'il reste toujours disponible. On en fait une règle du monde, activée dans *Balade* (donc rien ne change pour les mondes existants) et désactivée dans *Voyage* (recommandé) / on le garde pour tous / il devient un mode créatif à part.
-12. **Sommeil en multi** (si tu retiens l'option 3) : la nuit passe quand tout le monde dort / quand la moitié dort / pas de sommeil.
+12. **Sommeil en multi** (si tu retiens l'option 3) : la nuit passe quand tout le monde dort / quand la moitié dort / pas de sommeil. **Décidé : quand tout le monde dort** (jalon 11, `docs/plan_jalon11.md` §4.1).
 
 ---
 
