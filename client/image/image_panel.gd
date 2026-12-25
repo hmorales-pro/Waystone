@@ -2,7 +2,8 @@ class_name ImagePanel
 extends Control
 ## L'écran « Image », ouvert du menu (scenes/main.gd) et de la pause (Hud) :
 ## automatique, ou la qualité, la définition et le nombre d'images choisis à la
-## main ; « Refaire l'essai ». Chaque choix est gardé et appliqué tout de suite, sauf
+## main ; « Refaire l'essai » ; « Mesurer l'ordinateur », et le compte rendu à copier
+## (ImageReport). Chaque choix est gardé et appliqué tout de suite, sauf
 ## la qualité, qui vaut au prochain monde ouvert : l'écran le dit. En jeu, il se pose
 ## sur la pause, qui reste ouverte dessous. Dans une petite fenêtre, il se resserre et
 ## défile entre son titre et ses boutons.
@@ -27,6 +28,14 @@ const NOT_KEPT := "Ton profil ne se lit pas : ces choix valent jusqu'à la ferme
 const TRIAL_TEXT := "Refaire l'essai"
 const TRIAL_LATER := "L'essai se fera au retour au menu."
 const TRIAL_NONE := "Pas encore d'essai sur cet écran."
+const MEASURE_TEXT := "Mesurer l'ordinateur"
+const STOP_TEXT := "Arrêter la mesure"
+const MEASURE_NOTE := "Ça ralentit ? Un essai, quelques minutes de jeu, le même essai : tu sauras si ton ordinateur chauffe ou si c'est le jeu. Rien n'est envoyé."
+const MEASURE_ON := "La mesure est en route : joue quelques minutes, là où ça ralentit, puis reviens au menu."
+const MEASURE_LATER := "La mesure commencera au retour au menu."
+const COPY_TEXT := "Copier le compte rendu"
+const COPIED_TEXT := "Copié"
+const SHOW_TEXT := "Montrer le fichier"
 const CLOSE_TEXT := "Fermer ({pause})"
 const CAP_MOST_TEXT := "%d au plus"
 
@@ -171,7 +180,8 @@ func _build() -> void:
 		_add_now()
 	else:
 		_add_choices(c)
-	if VisualSettings.relief():
+	if VisualSettings.relief(): # comme l'essai, dont la mesure se sert
+		_add_report()
 		var again := Button.new()
 		again.name = "TrialButton"
 		again.text = TRIAL_TEXT
@@ -218,6 +228,40 @@ func _add_now() -> void:
 	for line: Array in [["Quality", QUALITY_TEXT, _quality_now()],
 			["Scale", SCALE_TEXT, ImageSettings.scale_text(scale)], ["Cap", CAP_TEXT, CAP_MOST_TEXT % WS.IMAGE_CAP_DEFAULT]]:
 		_add_row(line[0], line[1]).add_child(UiStyle.label(line[2]))
+
+
+## « Mesurer l'ordinateur », où l'on en est, et le dernier compte rendu.
+func _add_report() -> void:
+	var on := ImageReport.asked()
+	var kept := "" if on else ImageReport.kept()
+	ImageReport.fresh = false
+	_box.add_child(HSeparator.new())
+	var row := HFlowContainer.new() # à la ligne dans une petite fenêtre
+	row.name = "Measure"
+	row.add_theme_constant_override("h_separation", ROW_GAP)
+	row.add_theme_constant_override("v_separation", ROW_GAP)
+	_box.add_child(row)
+	var button := _button(row, STOP_TEXT if on else MEASURE_TEXT, _stop_report if on else _ask_report)
+	button.disabled = on and not ImageReport.by_hand # lancé avec --mesure
+	if not kept.is_empty():
+		var copy := _button(row, COPY_TEXT, DisplayServer.clipboard_set.bind(kept))
+		copy.pressed.connect(func() -> void: copy.text = COPIED_TEXT)
+		_button(row, SHOW_TEXT, func() -> void:
+			OS.shell_show_in_file_manager(ProjectSettings.globalize_path(ImageReport.path)))
+	var note := ImageReport.to_do(kept)
+	if on:
+		note = MEASURE_LATER if ImageReport.trials.is_empty() else MEASURE_ON
+	elif note.is_empty():
+		note = MEASURE_NOTE
+	_box.add_child(_text(note, UiStyle.NEWS_LABEL if on else UiStyle.NOTE_LABEL, TWO_LINES))
+
+
+func _button(row: Control, text: String, on_pressed: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.pressed.connect(on_pressed)
+	row.add_child(b)
+	return b
 
 
 func _add_row(row_name: String, text: String) -> HBoxContainer:
@@ -329,9 +373,27 @@ func _rebuild() -> void:
 
 func _ask_trial() -> void:
 	ImageSettings.again = true
+	await _try_now()
+
+
+func _ask_report() -> void:
+	ImageReport.start()
+	if not in_game:
+		ImageReport.install(get_window())
+	await _try_now()
+
+
+func _stop_report() -> void:
+	ImageReport.stop()
+	_rebuild()
+
+
+## L'essai demandé : tout de suite au menu, au retour au menu en jeu.
+func _try_now() -> void:
 	if in_game:
 		_rebuild()
 		return
 	close()
 	await ImageTrial.before_playing(get_parent() as Control)
-	open()
+	if not visible:
+		open()

@@ -64,6 +64,10 @@ static func before_playing(menu: Control) -> void:
 	ImageKeeper.refresh_in(window)
 	if due:
 		ImageReport.note_trial(result)
+	# Une mesure demandée dans « Image » : l'écran se rouvre et dit la suite.
+	var panel := menu.get_node_or_null("ImagePanel") as ImagePanel
+	if panel != null and not panel.visible and (ImageReport.by_hand or ImageReport.fresh):
+		panel.open()
 
 
 static func is_due(menu: Control) -> bool:

@@ -485,6 +485,7 @@ func _list_tests() -> void:
 	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("menu : le dernier monde en un clic, la liste des mondes, à plusieurs", _test_menu_pages)
 	await _test_async("image : l'écran, au menu et en jeu", _test_image_panel)
+	await _test_async("image : l'ordinateur se mesure sans terminal", _test_image_measure)
 	await _test_async("image : la scène de l'essai se bâtit sans monde et ne laisse rien", _test_image_scene)
 	_begin_lot("la partie du monde de test") # chacun reprend la partie où l'autre la laisse
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -27784,6 +27785,83 @@ func _test_image_panel() -> void:
 	# « Automatique » a choisi la qualité du prochain monde : les tests d'après gardent la leur.
 	VisualSettings.give_back(setting)
 	VisualSettings._quality_wanted = wanted
+	root.size = headless_size
+	_remove_profile("__test_image")
+	session.profile = keep_profile
+
+
+## « Mesurer l'ordinateur » : la même mesure que --mesure, demandée d'un clic, puis son
+## compte rendu, à copier ou à montrer dans son dossier.
+func _test_image_measure() -> void:
+	var session: Node = root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_image"
+	_remove_profile("__test_image")
+	ImageReport.path = "user://__test_mesure.txt"
+	DirAccess.remove_absolute(ImageReport.path)
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var panel: ImagePanel = menu.get_node("ImagePanel")
+	panel.open()
+	await _frames(2)
+	var texts := _panel_texts(panel)
+	check(ImagePanel.MEASURE_TEXT in texts and ImagePanel.MEASURE_NOTE in texts and not ImagePanel.COPY_TEXT in texts and not ImageReport.asked(),
+		"rien de mesuré : l'écran propose, rien n'est en route")
+	check(not panel._scroll.get_v_scroll_bar().visible, "tout tient dans 1152 × 648 sans défiler")
+	_press_text(panel, ImagePanel.MEASURE_TEXT)
+	await process_frame
+	check(ImageReport.asked() and ImageReport.wants_trial() and panel.visible and ImagePanel.STOP_TEXT in _panel_texts(panel), "un clic : la mesure est en route, et son premier essai demandé")
+	# Le premier essai passé : rien à comparer, on n'insiste pas.
+	ImageReport.note_trial({})
+	check(not ImageReport.asked() and ImageReport.kept().is_empty(), "essai passé : la mesure s'arrête, sans compte rendu")
+	ImageReport.start()
+	var report := ImageReport.new()
+	report.name = ImageReport.NODE_NAME
+	root.add_child(report)
+	ImageReport.note_trial(_image_trial("s"))
+	panel._rebuild()
+	check(ImagePanel.MEASURE_ON in _panel_texts(panel) and not ImagePanel.COPY_TEXT in _panel_texts(panel) and not ImageReport.wants_trial(), "premier essai fait : jouer, puis revenir")
+	_press_text(panel, ImagePanel.STOP_TEXT)
+	check(not ImageReport.asked() and not root.has_node(ImageReport.NODE_NAME) and ImagePanel.COPY_TEXT in _panel_texts(panel) and ImagePanel.MEASURE_NOTE in _panel_texts(panel),
+		"arrêtée avant d'avoir joué : ce qui est mesuré se garde, sans conseil hors de propos")
+	ImageReport.start()
+	report = ImageReport.new()
+	report.name = ImageReport.NODE_NAME
+	root.add_child(report)
+	ImageReport.note_trial(_image_trial("s"))
+	for i in 20:
+		var row := _image_row(i / 6.0, 60.0 - i, 3.0 + i * 0.1, 9.0 + i * 0.35)
+		report.rows.append(row)
+		report._lines.append(ImageReport.row_text(row))
+	ImageReport._rows_since = report.rows.size()
+	check(ImageReport.wants_trial(), "assez joué : l'essai revient au menu")
+	ImageReport.note_trial(_image_trial("s", WS.QUALITY_MEDIUM, 2, 1.4))
+	check(not ImageReport.asked() and ImageReport.fresh and not root.has_node(ImageReport.NODE_NAME), "second essai : la mesure est finie, elle s'arrête d'elle-même")
+	var kept := ImageReport.kept()
+	check(kept.contains("Essai 2") and kept.contains("ton ordinateur chauffe") and not kept.contains("--mesure"), "le compte rendu est dans son fichier")
+	panel._rebuild()
+	texts = _panel_texts(panel)
+	check(ImageReport.to_do(kept).begins_with("Quoi faire : branche") and ImageReport.to_do(kept) in texts and not ImageReport.fresh
+		and ImagePanel.COPY_TEXT in texts and ImagePanel.SHOW_TEXT in texts and ImagePanel.MEASURE_TEXT in texts, "l'écran dit quoi faire, et donne le compte rendu")
+	await _frames(2)
+	check(not panel._scroll.get_v_scroll_bar().visible, "avec le compte rendu aussi, tout tient sans défiler")
+	menu.free()
+	# Dans une partie : le premier essai attend le menu.
+	var in_game := ImagePanel.new()
+	in_game.in_game = true
+	root.add_child(in_game)
+	in_game.open()
+	_press_text(in_game, ImagePanel.MEASURE_TEXT)
+	check(ImageReport.asked() and ImagePanel.MEASURE_LATER in _panel_texts(in_game), "en jeu : la mesure commence au retour au menu")
+	in_game.free()
+	ImageReport.stop()
+	ImageReport.trials.clear()
+	ImageReport._rows_since = 0
+	DirAccess.remove_absolute(ImageReport.path)
+	ImageReport.path = WS.IMAGE_REPORT_FILE
 	root.size = headless_size
 	_remove_profile("__test_image")
 	session.profile = keep_profile

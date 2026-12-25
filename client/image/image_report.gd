@@ -1,11 +1,14 @@
 class_name ImageReport
 extends Node
-## Le compte rendu à recopier : `tools/jouer.sh --mesure` refait l'essai de
-## l'image, laisse jouer en relevant une ligne toutes les WS.IMAGE_REPORT_STEP
-## secondes, et refait le même essai au retour au menu. Le tout s'écrit dans le
-## terminal et dans WS.IMAGE_REPORT_FILE : quelques phrases et quoi faire, les
-## chiffres, puis les mêmes phrases (dans un terminal, on finit sur le bas). Sans
-## l'option, ce nœud n'existe pas et rien n'est écrit.
+## Le compte rendu à recopier : « Mesurer l'ordinateur » (écran « Image ») ou
+## `tools/jouer.sh --mesure` refait l'essai de l'image, laisse jouer en relevant une
+## ligne toutes les WS.IMAGE_REPORT_STEP secondes, et refait le même essai au retour au
+## menu. Le tout s'écrit dans le terminal et dans WS.IMAGE_REPORT_FILE : quelques
+## phrases et quoi faire, les chiffres, puis les mêmes phrases (dans un terminal, on
+## finit sur le bas). Sans l'un ni l'autre, ce nœud n'existe pas et rien n'est écrit.
+##
+## Demandée dans l'écran « Image » (`by_hand`), la mesure s'arrête d'elle-même au
+## second essai ; avec l'option, elle continue tant que le jeu est ouvert.
 ##
 ## Il départage un ordinateur qui chauffe d'un jeu qui s'alourdit : la même scène,
 ## mesurée au début et à la fin, ne coûte plus cher que si l'ordinateur ralentit ;
@@ -15,6 +18,8 @@ extends Node
 ## dans ce fichier (testé).
 
 const NODE_NAME := "ImageReport"
+const TO_DO := "Quoi faire : "
+const PLAY_ON := "joue quelques minutes, là où ça ralentit, puis reviens au menu ; la suite s'écrira ici."
 const FIGURES_TITLE := "--- Les chiffres ---"
 const SHORT_TITLE := "--- En bref ---"
 const KEPT_LINE := "définition gardée (%s)"
@@ -36,6 +41,12 @@ const UNITS := "   m:s           ms      ms    ms     ms     ms       %      ms 
 static var trials: Array[Dictionary] = []
 ## Lignes relevées depuis le dernier essai.
 static var _rows_since := 0
+## Mesure demandée dans l'écran « Image », pas encore finie.
+static var by_hand := false
+## Elle vient de finir, et personne ne l'a encore lue.
+static var fresh := false
+## Où il s'écrit (les tests et les captures ont le leur).
+static var path := WS.IMAGE_REPORT_FILE
 
 var rows: Array[Dictionary] = []
 var _lines := PackedStringArray()
@@ -49,8 +60,44 @@ var _settled := 0.0
 var _began := Time.get_ticks_msec()
 
 
+## Une mesure est en route.
 static func asked(args := OS.get_cmdline_user_args()) -> bool:
-	return args.has(WS.IMAGE_REPORT_ARG)
+	return by_hand or args.has(WS.IMAGE_REPORT_ARG)
+
+
+## L'écran « Image » demande une mesure : son premier essai se fait au menu
+## (ImageTrial.before_playing).
+static func start() -> void:
+	stop()
+	trials.clear()
+	_rows_since = 0
+	by_hand = true
+
+
+static func stop() -> void:
+	by_hand = false
+	fresh = false
+	var node := _node()
+	if node != null:
+		node.free() # il écrit ce qu'il a
+
+
+static func _node() -> ImageReport:
+	return (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
+
+
+## Le dernier compte rendu, "" s'il n'y en a pas.
+static func kept() -> String:
+	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+
+
+## Ce que conseille le compte rendu `text`, "" s'il ne conseille que de jouer encore
+## (mesure arrêtée trop tôt).
+static func to_do(text: String) -> String:
+	for line in text.split("\n"):
+		if line.begins_with(TO_DO):
+			return "" if line.ends_with(PLAY_ON) else line
+	return ""
 
 
 ## Un essai au début, puis un à chaque retour au menu après avoir assez joué.
@@ -69,11 +116,18 @@ static func install(window: Window) -> void:
 static func note_trial(result: Dictionary) -> void:
 	if not asked():
 		return
+	if by_hand and trials.is_empty() and not usable(result): # passé : rien à comparer
+		stop()
+		return
+	var played := _rows_since >= WS.IMAGE_REPORT_ENDS
 	trials.append(result)
 	_rows_since = 0
-	var node := (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
+	var node := _node()
 	if node != null:
 		node.write(true)
+	if by_hand and played and usable(result):
+		stop()
+		fresh = true
 
 
 ## La définition vient de changer en jouant (ImageKeeper) : du rang `from` au rang
@@ -84,7 +138,7 @@ static func note_change(from: int, to: int, why: String) -> void:
 
 ## Une ligne de plus sous « L'image changée en jouant ».
 static func note(text: String) -> void:
-	var node := (Engine.get_main_loop() as SceneTree).root.get_node_or_null(NODE_NAME) as ImageReport
+	var node := _node()
 	if node == null or node._changes.size() >= WS.IMAGE_REPORT_ROWS_MAX:
 		return
 	node._changes.append(note_text((Time.get_ticks_msec() - node._began) / 1000.0, text))
@@ -201,19 +255,19 @@ func write(aloud: bool) -> void:
 	if trials.is_empty() and rows.is_empty():
 		return
 	var text := compose(machine(get_window()) if is_inside_tree() else {}, trials, rows, _lines, _changes)
-	var file := FileAccess.open(WS.IMAGE_REPORT_FILE, FileAccess.WRITE)
+	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file != null:
 		file.store_string(text)
 		file.close()
 	if aloud:
-		print("\n", text, "\nAussi dans ", shown_path(ProjectSettings.globalize_path(WS.IMAGE_REPORT_FILE)), "\n")
+		print("\n", text, "\nAussi dans ", shown_path(ProjectSettings.globalize_path(path)), "\n")
 
 
 ## Le chemin du fichier, sans le nom du compte de l'ordinateur : le terminal aussi
 ## se recopie. `homes` : les dossiers du compte, que chaque système écrit à sa façon
 ## (C:\Users\lea, /c/Users/lea) ; ailleurs, c'est la forme du chemin qui le dit.
-static func shown_path(path: String, homes := PackedStringArray([OS.get_environment("HOME"), OS.get_environment("USERPROFILE")])) -> String:
-	var plain := path.replace("\\", "/")
+static func shown_path(full: String, homes := PackedStringArray([OS.get_environment("HOME"), OS.get_environment("USERPROFILE")])) -> String:
+	var plain := full.replace("\\", "/")
 	var mark := HOME_MARK_WINDOWS if plain.substr(1, 1) == ":" else HOME_MARK
 	for home in homes:
 		var start := home.replace("\\", "/").trim_suffix("/") + "/"
@@ -284,7 +338,7 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 	var out := PackedStringArray()
 	var good := p_trials.filter(usable)
 	if good.is_empty():
-		out.append("L'essai n'a pas eu lieu en entier : relance avec %s, sans toucher à rien." % WS.IMAGE_REPORT_ARG)
+		out.append("L'essai n'a pas eu lieu en entier : refais la mesure, sans toucher à rien.")
 	else:
 		out.append(verdict(good[0]))
 	var seen := p_rows.filter(func(r: Dictionary) -> bool: return r["focused"])
@@ -295,9 +349,9 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 			out.append("En jouant : %d images par seconde en moyenne, sur %d secondes. C'est trop court pour dire si ça ralentit."
 				% [roundi(fps), roundi(seen.size() * WS.IMAGE_REPORT_STEP)])
 		if fps < WS.IMAGE_CAP_DEFAULT * WS.IMAGE_REPORT_FALL:
-			out.append("Quoi faire : " + advice(fps, false, false))
+			out.append(TO_DO + advice(fps, false, false))
 		else:
-			out.append("Quoi faire : joue quelques minutes, là où ça ralentit, puis reviens au menu ; la suite s'écrira ici.")
+			out.append(TO_DO + PLAY_ON)
 		return out
 	var c := compare(good, seen)
 	out.append("En jouant : %d images par seconde au début, %d à la fin." % [roundi(c["fps_start"]), roundi(c["fps_end"])])
@@ -329,7 +383,7 @@ static func summary(p_trials: Array, p_rows: Array) -> PackedStringArray:
 		out.append("Les images ralentissent, sans que le processeur ni la carte graphique demandent nettement plus : les chiffres disent quand.")
 	else:
 		out.append("Les images ralentissent, et ce n'est pas le processeur : la carte graphique, sans doute, mais elle ne dit pas son temps.")
-	out.append("Quoi faire : " + advice(c["fps_end"], hot, slower or not heavier.is_empty()))
+	out.append(TO_DO + advice(c["fps_end"], hot, slower or not heavier.is_empty()))
 	return out
 
 

@@ -9,7 +9,8 @@ extends SceneTree
 ## Voyage d'avant le corps), menu_mondes et menu_plusieurs (les autres pages),
 ## passeur, menu_touches, essai (l'essai de l'image, en cours), essai_dit et
 ## essai_juste (ce qu'il a trouvé), image (l'écran « Image »), image_essai (essai
-## fait), image_main (à la main). Partie (monde Voyage) :
+## fait), image_main (à la main), image_mesure (l'ordinateur se mesure),
+## image_compte_rendu (ce qu'elle a donné). Partie (monde Voyage) :
 ## arrivee, jour, nuit, soir, message, aide, aide_nuit, pierre, pause, image_pause,
 ## image_pause_main (qualité pour le prochain monde), touches,
 ## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
@@ -33,7 +34,7 @@ const POSE := 25
 ## Dernières images d'une pose, dessinées en entier (reflet du ciel compris).
 const IMAGES_3D := 6
 const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches",
-	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main"]
+	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main", "image_mesure", "image_compte_rendu"]
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
@@ -128,11 +129,16 @@ func _image() -> void:
 			await _poser(POSE)
 			await _photo(e[0])
 			essai.free()
-	for e: Array in [["image", ""], ["image_essai", "essai"], ["image_main", ImagePanel.MANUAL_TEXT]]:
+	ImageReport.path = "user://%s_mesure.txt" % NOM # jamais le vrai compte rendu
+	for e: Array in [["image", ""], ["image_essai", "essai"], ["image_main", ImagePanel.MANUAL_TEXT], ["image_mesure", "mesure"], ["image_compte_rendu", "fini"]]:
 		if _veut(e[0]):
 			var menu := await _menu(NEUF)
-			if e[1] == "essai":
+			if e[1] in ["essai", "mesure", "fini"]:
 				ImageSettings.remember(root.get_node("Session"), _trouve(true))
+			ImageReport.by_hand = e[1] == "mesure"
+			ImageReport.trials.assign([_trouve(true)] if e[1] == "mesure" else [])
+			if e[1] == "fini":
+				_compte_rendu()
 			menu.image_panel.open()
 			if e[1] == ImagePanel.MANUAL_TEXT:
 				menu.image_panel._choose_way(false)
@@ -140,6 +146,13 @@ func _image() -> void:
 			await _photo(e[0])
 			menu.image_panel._choose_way(true)
 			menu.free()
+	DirAccess.remove_absolute(ImageReport.path)
+	ImageReport.path = WS.IMAGE_REPORT_FILE
+
+
+## Un compte rendu gardé, qui donne le plus long des conseils.
+func _compte_rendu() -> void:
+	FileAccess.open(ImageReport.path, FileAccess.WRITE).store_string(ImageReport.TO_DO + ImageReport.advice(40.0, false, true))
 
 
 ## Un essai fini, sur cet écran.
