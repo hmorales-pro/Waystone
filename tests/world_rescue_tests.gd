@@ -10,6 +10,7 @@ func run() -> void:
 	_add("courant coupé après un retour en arrière : le monde d'avant reprend sa place", _test_power)
 	_add("courant coupé pendant un retour en arrière, à chaque geste", _test_power_each_step)
 	_add("courant coupé après un double, ou un monde neuf : l'original est intact", _test_power_double)
+	_add("courant coupé, le monde renommé avant ou après son retour en arrière : il garde son nom", _test_power_renamed)
 	_add("world.json et copies.json abîmés ensemble : ses copies se retrouvent, jamais celles d'un autre", _test_lost_links)
 	_add("noms qu'un autre système refuserait, dossiers posés ailleurs par un lien", _test_odd_names)
 	_add("une valeur du mauvais genre n'arrête ni la liste, ni l'ouverture", _test_odd_values)
@@ -37,8 +38,8 @@ func _lose_power(paths: Array, empty := false) -> void:
 		_put(path, bytes)
 
 
-func _before_return() -> String:
-	return WorldBackups.root().path_join("A~1").path_join(WorldShelf.copies(HERE)[0]["id"])
+func _before_return(world := HERE) -> String:
+	return WorldBackups.root().path_join("A~1").path_join(WorldShelf.copies(world)[0]["id"])
 
 
 func _test_power() -> void:
@@ -163,6 +164,40 @@ func _test_power_double() -> void:
 	_lay(WorldSave.world_dir("Presque"), {"world.json": PackedByteArray([0, 0]), "notes.txt": "à moi".to_utf8_buffer()})
 	_relaunch()
 	t.check(DirAccess.dir_exists_absolute(WorldSave.world_dir("Presque")), "un fichier du joueur : on ne touche à rien")
+
+
+func _test_power_renamed() -> void:
+	WorldHold.tick_ms = 1
+	const NEW := "Archipel de Zoé"
+	var home := WorldSave.world_dir(NEW)
+	for how: String in ["renommé, puis revenu", "revenu, puis renommé", "revenu, renommé, et un autre monde a pris l'ancien nom"]:
+		for half: bool in [false, true]:
+			_set_scene()
+			var first := how.begins_with("renommé")
+			if first:
+				WorldShelf.rename(HERE, NEW)
+			WorldShelf.go_back(NEW if first else HERE, YESTERDAY)
+			if not first:
+				WorldShelf.rename(HERE, NEW)
+			var third := how.contains("autre")
+			if third:
+				_lay(WorldSave.world_dir(HERE), _world("autre"))
+			var lost := _files_under(home)
+			if half: # la moitié du monde est arrivée, pas sa copie
+				lost = lost.filter(func(p: String) -> bool: return lost.find(p) % 2 == 0)
+			_lose_power(lost + [_before_return(NEW), WorldShelf.yard().path_join(WorldShelf._jobs()[0]).path_join("note.json")])
+			_relaunch()
+			t.check(WorldBackups.read_all(home) == _world("moi") and _shown()[0].size() == (3 if third else 2) and _shown()[1].size() == 1 and _yard_is_quiet(),
+				"%s%s : le monde d'aujourd'hui, sous son nom %s" % [how, " (à moitié)" if half else "", _shown()])
+			t.check(not third or WorldBackups.read_all(WorldSave.world_dir(HERE)) == _world("autre"), "l'autre n'a pas bougé")
+	# Jeté, un autre du même nom, renommé à son tour : ce retour-là ne le regarde pas.
+	_set_scene()
+	WorldShelf.go_back(HERE, YESTERDAY)
+	WorldShelf.throw_away(HERE)
+	_lay(WorldSave.world_dir(HERE), _world("autre"))
+	WorldShelf.rename(HERE, NEW)
+	t.check(WorldShelf._said(WorldShelf.yard().path_join(WorldShelf._jobs()[0]), "nom") == HERE, "un autre monde du même nom n'emporte pas le retour du premier")
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
 
 
 # --- À qui sont les copies --------------------------------------------------------------------

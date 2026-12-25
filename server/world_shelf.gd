@@ -41,6 +41,10 @@ const DRAFT := "extrait"
 const WHOLE := "monde"
 const OLD := "ancien"
 const FAILED_ONE := "abime"
+## Ce qu'un retour en arrière doit encore savoir quand une coupure de courant a vidé sa note :
+## c'est le nom d'un dossier vide qui le dit (_say, _said), noté sur le disque tout de suite,
+## comme les renommages. Le monde.
+const NAMED := "nom"
 ## Un nom qu'on ne sait plus.
 const NAMELESS := "Monde"
 ## Dans la corbeille, un monde dont il ne reste que les copies : ce mot et leur dossier.
@@ -309,6 +313,9 @@ static func rename(name: String, wanted: String) -> Dictionary:
 	if to.is_empty() or not taken_by(to, name).is_empty():
 		return _done(ERR_ALREADY_EXISTS, name)
 	var err := OK if to == name else _move(WorldSave.world_dir(name), WorldSave.world_dir(to))
+	if err == OK and to != name:
+		for job in _returns_of(name, WorldBackups.folder_of(WorldSave.world_dir(to))):
+			SafeFile.move_dir(job.path_join(NAMED).path_join(name), job.path_join(NAMED).path_join(to))
 	return _done(err, to if err == OK else name)
 
 
@@ -428,12 +435,14 @@ static func go_back(name: String, id: String) -> Dictionary:
 		left_out.append_array(copy["left"])
 		if today != null: # sans elle, _is_kept dira non
 			WorldBackups.keep(folder, today, name, WorldBackups.BEFORE_RETURN, missing, 0)
-		var job := _job({"quoi": GO_BACK, "monde": name, "quand": int(Time.get_unix_time_from_system())})
+		var job := _job({"quoi": GO_BACK, "quand": int(Time.get_unix_time_from_system())})
 		if job.is_empty():
 			return [ERR_FILE_CANT_WRITE, ""]
 		made[0] = job.get_file()
 		var draft := job.path_join(DRAFT)
-		var e := _lay(_as_played(copy["files"], today), draft)
+		var e := _say(job, NAMED, name)
+		if e == OK:
+			e = _lay(_as_played(copy["files"], today), draft)
 		if e == OK:
 			e = WorldBackups.link(draft, folder)
 		if e == OK:
@@ -592,6 +601,23 @@ static func _job(note: Dictionary) -> String:
 	return ""
 
 
+static func _say(job: String, what: String, value: String) -> Error:
+	return SafeFile.make_dir(job.path_join(what).path_join(value))
+
+
+## "" si rien n'est dit.
+static func _said(job: String, what: String) -> String:
+	var said := SafeFile.dirs(job.path_join(what))
+	return said[0] if not said.is_empty() else ""
+
+
+## Les retours en arrière du monde `name`, dont les copies sont dans `folder`, qui attendent
+## encore au chantier.
+static func _returns_of(name: String, folder: String) -> Array:
+	return Array(_jobs()).map(func(job: String) -> String: return yard().path_join(job)).filter(func(job: String) -> bool:
+		return _said(job, NAMED) == name and WorldBackups.folder_of(job.path_join(OLD)) == folder)
+
+
 ## Écrit les fichiers d'un monde dans un dossier neuf, puis relit tout.
 static func _lay(files: Dictionary, dir: String) -> Error:
 	var err := SafeFile.make_dir(dir)
@@ -631,7 +657,7 @@ static func settle(job: String, later := false) -> Error:
 static func _settle_back(job: String, note: Dictionary, later: bool) -> Error:
 	var old := job.path_join(OLD)
 	var whole := job.path_join(WHOLE)
-	var name := _back_to(old, note)
+	var name := _back_to(job)
 	var home := WorldSave.world_dir(name)
 	if DirAccess.dir_exists_absolute(whole):
 		if later and _is_hurt(whole):
@@ -669,13 +695,13 @@ static func _settle_back(job: String, note: Dictionary, later: bool) -> Error:
 	return OK
 
 
-## Le monde que ce travail ramenait en arrière. La note ne se lit plus : le dernier nom que
-## donnent ses copies.
-static func _back_to(old: String, note: Dictionary) -> String:
-	var said: Variant = note.get("monde")
-	if said is String and _is_folder(said):
+## Le monde que ce travail ramenait en arrière. Rien ne le dit : le dernier nom que donnent
+## ses copies.
+static func _back_to(job: String) -> String:
+	var said := _said(job, NAMED)
+	if not said.is_empty():
 		return said
-	var folder := WorldBackups.folder_of(old)
+	var folder := WorldBackups.folder_of(job.path_join(OLD))
 	var best := _best(folder)
 	return _copied_name(folder, best["about"]) if not best.is_empty() else NAMELESS
 
