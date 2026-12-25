@@ -14,6 +14,9 @@ const MODULE_FILE := "res://addons/zylann.voxel/voxel.gdextension"
 ## dépend sont connues.
 const GAME_SCRIPT := "res://scenes/game.gd"
 const COMMAND := "tools/jouer.sh"
+## Où lancer la commande, selon le système : le terminal de Windows ne la connaît pas.
+const TERMINAL := "un terminal"
+const TERMINAL_WINDOWS := "Git Bash (il vient avec Git)"
 ## Papier et encre de l'interface, recopiés de UiStyle (aucune classe du projet
 ## ici ; testé : les mêmes).
 const BACKGROUND := Color("f7eedc")
@@ -45,8 +48,9 @@ static func compiles(path: String) -> bool:
 
 
 ## Texte à montrer, vide si tout va bien. `loaded` : le module est chargé ;
-## `present` : son dossier est dans le projet ; `compiled` : la partie se compile.
-static func problem(loaded: bool, present: bool, compiled: bool) -> String:
+## `present` : son dossier est dans le projet ; `compiled` : la partie se compile ;
+## `system` : celui de l'ordinateur.
+static func problem(loaded: bool, present: bool, compiled: bool, system := OS.get_name()) -> String:
 	if loaded and compiled:
 		return ""
 	var cause := "Il manque Voxel Tools, le module qui dessine le terrain : il ne vient pas avec le dépôt."
@@ -57,7 +61,8 @@ static func problem(loaded: bool, present: bool, compiled: bool) -> String:
 	elif present:
 		cause = "Voxel Tools, le module qui dessine le terrain, est bien dans le dossier du jeu, mais il ne s'est pas chargé."
 		effect = "Si ce message revient, supprime le dossier addons/zylann.voxel et relance la commande : elle le réinstalle."
-	return "%s\n\nFerme le jeu, ouvre un terminal dans le dossier du projet, puis lance :\n\n%s\n\n%s" % [cause, COMMAND, effect]
+	var terminal := TERMINAL_WINDOWS if system == "Windows" else TERMINAL
+	return "%s\n\nFerme le jeu, ouvre %s dans le dossier du projet, puis lance :\n\n%s\n\n%s" % [cause, terminal, COMMAND, effect]
 
 
 ## Arrête tout derrière un écran plein qui dit quoi faire.

@@ -11,6 +11,7 @@ set -euo pipefail
 zip="${1:-}"
 case "$zip" in
 	"" | /*) ;;
+	[A-Za-z]:[/\\]*) zip="${zip//\\//}" ;; # chemin complet de Windows, avec \ ou /
 	*) zip="$PWD/$zip" ;;
 esac
 cd "$(dirname "$0")/.."

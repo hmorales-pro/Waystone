@@ -18464,6 +18464,9 @@ func _test_startup_check() -> void:
 		if RegEx.create_from_string("(?m)^[^#\n]*\\b%s\\b" % c["class"]).search(source) != null:
 			used.append(c["class"])
 	check(used.is_empty() and not source.contains("Session."), "contrôle : aucune classe du projet (%s)" % [used])
+	# Windows : la commande se lance dans Git Bash, son terminal ne la connaît pas.
+	check(script.problem(false, false, false, "Windows").contains("ouvre Git Bash") and script.problem(false, false, false, "macOS").contains("ouvre un terminal"),
+		"où lancer la commande, selon le système")
 	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
 	# suite du nom : « variable inconnue », et l'installation s'arrête.
 	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
@@ -18473,6 +18476,19 @@ func _test_startup_check() -> void:
 		if file.ends_with(".sh"):
 			var found := glued.search(FileAccess.get_file_as_string("res://tools/" + file))
 			check(found == null, "tools/%s : écrire ${NOM} devant un accent (%s)" % [file, found.get_string() if found != null else ""])
+	# Un chemin complet de Windows est pris tel quel par les scripts (avant, il se cherchait
+	# sous le dossier du projet). Celui-ci n'existe pas : ils s'arrêtent sans rien lancer.
+	var here := ProjectSettings.globalize_path("res://")
+	for case: Array in [["C:/rien ici/Godot.exe", "C:/rien ici/Godot.exe"], ["C:\\rien\\Godot.exe", "C:/rien/Godot.exe"], ["rien/godot", "/rien/godot"]]:
+		var out: Array = []
+		# Sans « $ » : Godot passe par un autre shell, qui le remplacerait.
+		var code := OS.execute("bash", ["-c", "cd '%s' && GODOT='%s' tools/jouer.sh" % [here, case[0]]], out, true)
+		if code < 0:
+			print("    (pas de bash ici : tools/jouer.sh n'est pas essayé)")
+			break
+		var said := str(out[0]).strip_edges()
+		check(code == 1 and said.begins_with("Godot n'est pas ici : ") and said.ends_with(case[1]) and said.contains(here) == (case[0] == "rien/godot"),
+			"tools/jouer.sh, GODOT=%s : « %s »" % [case[0], said])
 
 
 ## Écran du contrôle : rien sur un projet sain ; sinon tout s'arrête derrière

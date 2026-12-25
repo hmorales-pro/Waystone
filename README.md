@@ -185,7 +185,33 @@ Le style et la qualité ne concernent que l'affichage : deux joueurs avec des r�
    ```
    La commande installe Voxel Tools s'il manque, importe le projet et lance le jeu. Après une mise à jour : `git pull`, puis la même commande. Les options se mettent à la suite : `tools/jouer.sh --qualite=basse`.
 
-Ce que fait `tools/jouer.sh`, pour qui préfère le faire à la main :
+## Installation sur Windows
+
+1. **Git**, avec Git Bash (le terminal où se lancent les commandes du projet), et **Godot 4.8** (ou plus récent), depuis PowerShell :
+   ```powershell
+   winget install Git.Git
+   winget install GodotEngine.GodotEngine
+   ```
+   Ou à la main : [git-scm.com](https://git-scm.com) et [godotengine.org](https://godotengine.org) (l'édition standard, un `.zip` à ouvrir où l'on veut).
+2. **Cloner le projet**, dans **Git Bash** (menu Démarrer) :
+   ```bash
+   git clone https://github.com/hmorales-pro/Waystone.git
+   cd Waystone
+   ```
+3. **Jouer** :
+   ```bash
+   tools/jouer.sh
+   ```
+   Si Godot n'a pas été installé par `winget`, dis où il est, en entier, avec des `/` ou des `\` entre guillemets :
+   ```bash
+   GODOT="C:/Jeux/Godot_v4.8-stable_win64.exe" tools/jouer.sh
+   ```
+
+Tout le reste est comme sur Mac, options comprises ; seuls les chemins changent.
+
+## À la main
+
+Ce que fait `tools/jouer.sh`, pour qui préfère le faire à la main (chemins d'un Mac) :
 
 - **Voxel Tools** (module natif, édition GDExtension, non versionné) : `tools/installer_voxel.sh` télécharge la version `v1.7x` depuis les [releases de Zylann/godot_voxel](https://github.com/Zylann/godot_voxel/releases) et la met dans `addons/zylann.voxel`. Il accepte aussi une archive déjà téléchargée, ou son dossier : `tools/installer_voxel.sh chemin/du.zip`. Sans ce module, le jeu affiche « Waystone ne peut pas démarrer ». S'il est copié à la main depuis un navigateur, macOS peut le bloquer (`tools/jouer.sh` s'en occupe) :
   ```bash
