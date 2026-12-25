@@ -26073,6 +26073,8 @@ func _test_relief_ore() -> void:
 	var rims := 0
 	var rimless := []
 	var loose := 0
+	var slivers := 0
+	var strays := 0
 	for k in _ore_squares(shape, 200):
 		var m := ReliefMesh.new()
 		m.build(shape, ChunkEdits.new(), k)
@@ -26114,6 +26116,18 @@ func _test_relief_ore() -> void:
 				for i in range(t * 3, t * 3 + 3):
 					var p := m.grappe_pos[i]
 					far = maxf(far, p.distance_to(p.clamp(Vector3(c), Vector3(c) + Vector3.ONE)))
+			# Un éclat de face, trop petit pour porter une pierre : jamais cerné, sauf
+			# le long d'une vraie face du même charbon.
+			var faces := {}
+			for part: Array in m.morceaux(c):
+				(faces.get_or_add(part[2], []) as Array).append(part)
+			var line := m.contour(c, 0.0)
+			var small := faces.values().filter(func(f: Array) -> bool: return ReliefMesh._mesurer(f)[0] < ReliefMesh.AIRE_MIN)
+			slivers += small.size()
+			for f: Array in small:
+				for i in range(0, line.size(), 2):
+					var on := func(parts: Array) -> bool: return parts.any(func(part: Array) -> bool: return ReliefMesh.a_ce_bord(part[0], line[i], line[i + 1]))
+					strays += int(on.call(f) and not faces.values().any(func(other: Array) -> bool: return not small.has(other) and on.call(other)))
 			if rims >= 12 or c.x < 3 or c.z < 3 or c.x > 12 or c.z > 12:
 				continue
 			# Le liseré et le voile, d'où l'on prend : l'un tout autour des pierres,
@@ -26147,6 +26161,7 @@ func _test_relief_ore() -> void:
 	check(astray == 0 and far < 1.8 and most <= WS.ORE_TRIANGLES_MAX,
 		"chaque pierre à son bloc (%d ailleurs), %.2f bloc de lui au plus ; %d triangles au plus par carré" % [astray, far, most])
 	check(rims > 5 and rimless.is_empty() and loose == 0, "charbon visé : le liseré et le voile se voient sur ses pierres (%d vues ; sauf %s ; %d sommets décollés)" % [rims, rimless, loose])
+	check(slivers > 3 and strays == 0, "charbon visé : aucun petit triangle perdu à côté de ses pierres (%d éclats de face, %d traits)" % [slivers, strays])
 	if rich == null or bare == null or rich.grappes.size() < 2:
 		check(false, "un carré avec du charbon, un sans")
 		return
