@@ -24,6 +24,7 @@ func run() -> void:
 	t._test("radeau à bord : une planche seule n'est pas une caisse, un trou du toit se voit", _test_plank_and_hole)
 	t._test("radeau à bord : couché, vu du côté dégagé", _test_clear_side)
 	t._test("radeau à bord : au bord d'un lac, pas d'une mare", _test_room_near)
+	await t._test_async("radeau à bord : immobile, il ne fait glisser personne", _test_still_raft)
 	await t._test_async("radeau à bord en partie : ce qu'on propose, la barre, le regard, la carte, le large", _test_aboard_play)
 
 
@@ -118,6 +119,23 @@ func _test_room_near() -> void:
 	t.check(not sea.has_room_near(RaftShape.original(), at, WS.RAFT_SHORE_REACH), "une mare : non")
 	land.call(func(x: int, _z: int) -> bool: return x >= 1012)
 	t.check(not sea.has_room_near(RaftShape.original(), at, WS.RAFT_SHORE_REACH) and sea.has_room_near(RaftShape.original(), at, WS.RAFT_SHORE_LEAVE), "plus loin : pas encore, et le conseil déjà donné reste jusque-là")
+
+
+## Loin de l'origine du monde, l'arrondi des grands nombres donnait à qui se tient sur un
+## radeau immobile une vitesse, toujours la même : un demi-bloc par minute, jusqu'à l'eau.
+func _test_still_raft() -> void:
+	var raft := Raft.new()
+	raft.setup(1, "Essai")
+	t.root.add_child(raft)
+	var worst := 0.0
+	for i in 20:
+		var pos := Vector3(985.406 + i * 47.3, Raft.float_height(), 1982.77 - i * 41.1)
+		raft.set_state([1, pos, -3.0 + i * 0.31, 0, i + 1, Raft.Pace.REST])
+		await t._frames(5)
+		var at := raft.global_transform * Vector3(1.2, 1.0, -1.7)
+		worst = maxf(worst, maxf(raft.velocity_at(at).length(), raft.carry_lag_at(at).length()))
+	t.check(worst * 3600.0 < 0.5, "vingt radeaux immobiles : %.2f bloc par heure au plus" % (worst * 3600.0))
+	raft.queue_free()
 
 
 # --- En partie -----------------------------------------------------------------------------

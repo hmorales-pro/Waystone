@@ -24,8 +24,9 @@ var _collision_layer_saved := 0
 ## Où elle sera à la fin de ce pas de physique : d'ici là, sync_to_physics lui
 ## laisse sa place d'avant (global_transform).
 var next_transform := Transform3D.IDENTITY
-## Ce que ce pas lui fait faire : son mouvement, vitesse (blocs/s), rotation (rad/s).
-var _step := Transform3D.IDENTITY
+## Où elle était au début de ce pas, et ce qu'il lui fait faire : vitesse (blocs/s),
+## rotation (rad/s).
+var _from := Vector3.ZERO
 var _velocity := Vector3.ZERO
 var _spin := 0.0
 ## Vitesse et rotation du pas d'avant : celles que la physique donne, à ce pas-ci,
@@ -137,9 +138,11 @@ static func transform_at(pos: Vector3, yaw: float) -> Transform3D:
 
 
 ## Vitesse (monde, blocs/s) à ce pas du point `at` de la structure : ce que garde
-## un passager qui saute.
+## un passager qui saute. Compté depuis elle, jamais depuis l'origine du monde : à mille
+## blocs de là, l'arrondi ferait glisser sans fin qui se tient sur un radeau immobile.
 func velocity_at(at: Vector3) -> Vector3:
-	return (_step * at - at) * Engine.physics_ticks_per_second
+	var arm := at - _from
+	return _velocity + (arm.rotated(Vector3.UP, _spin / Engine.physics_ticks_per_second) - arm) * Engine.physics_ticks_per_second
 
 
 ## Ce qui manque à la physique de Godot pour porter celui qui est debout en `at` :
@@ -173,7 +176,7 @@ func _move_to(pos: Vector3, yaw: float, placement: int, snap: bool) -> bool:
 		sync_to_physics = false
 		next_transform = transform_at(_target_position, _target_yaw)
 		global_transform = next_transform
-		_step = Transform3D.IDENTITY
+		_from = _target_position
 		_velocity = Vector3.ZERO
 		_spin = 0.0
 		_late_velocity = Vector3.ZERO
@@ -202,8 +205,8 @@ func _physics_process(delta: float) -> void:
 	var pos := from.lerp(_target_position, part)
 	var yaw := lerp_angle(from_yaw, _target_yaw, part)
 	next_transform = transform_at(pos, yaw)
-	_step = next_transform * global_transform.affine_inverse()
 	global_transform = next_transform
+	_from = from
 	_late_velocity = _velocity
 	_late_spin = _spin
 	_velocity = (pos - from) / delta
