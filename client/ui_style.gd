@@ -116,6 +116,7 @@ const SLOT_KEY := &"SlotKey"
 const CROSSHAIR := &"CrosshairPanel"
 
 const FONT_DIR := "res://client/polices/"
+const SIGNS := FONT_DIR + "signes.woff2"
 
 static var _theme: Theme
 static var _fonts := {}
@@ -123,9 +124,11 @@ static var _fonts := {}
 
 # --- Polices ------------------------------------------------------------------------
 
-## Alegreya Sans (le texte) et Bellota (les titres), libres (SIL OFL 1.1), avec
-## leur licence dans client/polices. Un signe qui y manque (Ÿ, ∞, ✎, ✦,
-## flèches) vient de la police de Godot ou du système ; un fichier absent aussi, sans erreur.
+## Alegreya Sans (le texte) et Bellota (les titres), libres (SIL OFL 1.1). Les signes qui
+## leur manquent sont dans SIGNS (✎, ✦, flèches : tirés de DejaVu Sans, libre aussi) ou
+## dans la police de Godot (Ÿ, ∞), jamais laissés au système : là où il ne les a pas, un
+## carré les remplace (testé). Leurs licences sont à côté ; un fichier absent ne fait
+## pas d'erreur.
 static func font() -> Font:
 	return _font("alegreya_sans_medium")
 
@@ -157,7 +160,7 @@ static func _font(file: String, spacing := 0) -> Font:
 	if ResourceLoader.exists(path):
 		var v := FontVariation.new()
 		v.base_font = load(path)
-		v.fallbacks = [ThemeDB.fallback_font]
+		v.fallbacks = [load(SIGNS), ThemeDB.fallback_font] if ResourceLoader.exists(SIGNS) else [ThemeDB.fallback_font]
 		# Chiffres de la hauteur des capitales : une seed ou un compte se lit
 		# mieux qu'avec les chiffres anciens de la police.
 		v.opentype_features = {"lnum": 1}

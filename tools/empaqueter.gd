@@ -9,7 +9,8 @@ extends SceneTree
 const ARCHIVE := "Waystone.zip"
 const TEXTES := "res://tools/paquet/lis_moi_%s.txt"
 const LICENCES := {"Voxel Tools": "res://addons/zylann.voxel/LICENSE.md", "Dans Voxel Tools": "res://tools/paquet/licences_voxel.txt",
-	"Police Alegreya Sans": "res://client/polices/LICENCE_alegreya_sans.txt", "Police Bellota": "res://client/polices/LICENCE_bellota.txt"}
+	"Police Alegreya Sans": "res://client/polices/LICENCE_alegreya_sans.txt", "Police Bellota": "res://client/polices/LICENCE_bellota.txt",
+	"Police des signes": "res://client/polices/LICENCE_signes.txt", "Dans Godot Engine, en plus": "res://tools/paquet/licences_godot.txt"}
 
 
 func _initialize() -> void:

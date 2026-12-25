@@ -22400,8 +22400,9 @@ func _test_ui_fonts() -> void:
 		if f.ends_with(".woff2"):
 			weight += FileAccess.get_file_as_bytes(UiStyle.FONT_DIR + f).size()
 	check(weight > 0 and weight < 300_000, "polices : %d Ko" % [weight / 1000])
-	for licence in ["LICENCE_alegreya_sans.txt", "LICENCE_bellota.txt"]:
-		check(licence in files and FileAccess.get_file_as_string(UiStyle.FONT_DIR + licence).contains("SIL OPEN FONT LICENSE"), "%s : libre" % licence)
+	var free := {"LICENCE_alegreya_sans.txt": "SIL OPEN FONT LICENSE", "LICENCE_bellota.txt": "SIL OPEN FONT LICENSE", "LICENCE_signes.txt": "Bitstream Vera Fonts Copyright"}
+	for licence: String in free:
+		check(licence in files and FileAccess.get_file_as_string(UiStyle.FONT_DIR + licence).contains(free[licence]), "%s : libre" % licence)
 	# Tous les accents du français (« Ÿ », de quelques noms de lieux, vient de la
 	# police de Godot, comme ce qui n'est pas une lettre : « ∞ »).
 	var letters := "àâäçéèêëîïôöùûüÿœæÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŒÆ«»’—–…·×°€0123456789"

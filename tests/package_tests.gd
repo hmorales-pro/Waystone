@@ -14,6 +14,7 @@ func _init(tests: Object) -> void:
 
 func run() -> void:
 	t._test("versions à télécharger : un monde apporté d'un autre ordinateur rend son sac à son joueur", _test_carried_world)
+	t._test("versions à télécharger : tout signe écrit à l'écran part avec le jeu", _test_signs)
 	await t._test_async("versions à télécharger : l'hôte coupé du réseau garde sa partie, qui se rouvre", _test_host_cut_off)
 
 
@@ -34,6 +35,31 @@ func _test_carried_world() -> void:
 	t.check(refusal.call(WS.SERVER_PEER_ID) != "", "d'autres y ont joué : ce n'est peut-être pas lui")
 	t._stop_server_only()
 	t._cleanup_test_world()
+
+
+## Un signe que ni les polices du jeu ni celle de Godot n'ont se voit chez l'un, et devient un
+## carré chez l'autre, selon son système.
+func _test_signs() -> void:
+	var texts := PackedStringArray()
+	for dir: String in ["res://client", "res://scenes", "res://core", "res://server", "res://vehicles", "res://world"]:
+		var scripts: Array[String] = []
+		t._scripts_in(dir, scripts)
+		for path in scripts:
+			texts.append_array(t._source_texts(FileAccess.get_file_as_string(path)))
+	for file: String in t._files_under("res://content"):
+		texts.append_array(t._content_texts(JSON.parse_string(FileAccess.get_file_as_string(file)), []))
+	for file: String in t._files_under("res://scenes"):
+		if file.ends_with(".tscn"):
+			texts.append(FileAccess.get_file_as_string(file))
+	var signs := {}
+	for text in texts:
+		for i in text.length():
+			signs[text.unicode_at(i)] = text
+	t.check(signs.has("✎".unicode_at(0)) and signs.has("→".unicode_at(0)) and signs.has("é".unicode_at(0)), "les textes du jeu sont relus (%d signes)" % signs.size())
+	for f: Font in [UiStyle.font(), UiStyle.bold(), UiStyle.italic(), UiStyle.title_font()]:
+		for code: int in signs:
+			if code > 32 and not f.has_char(code):
+				t.check(false, "« %s » manque aux polices du jeu : %s" % [String.chr(code), signs[code]])
 
 
 ## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le

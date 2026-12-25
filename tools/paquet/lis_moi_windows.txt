@@ -44,8 +44,8 @@ Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
 
 MERCI
 
-Waystone est fait avec Godot Engine, Voxel Tools, et les polices Alegreya Sans et
-Bellota. Leurs licences sont dans Licences.txt.
+Waystone est fait avec Godot Engine, Voxel Tools, et les polices Alegreya Sans,
+Bellota et DejaVu Sans. Leurs licences sont dans Licences.txt.
 
 Il faut Windows 10 ou 11, en 64 bits. Si le jeu ne s'ouvre pas, mets à jour le
 pilote de ta carte graphique.
