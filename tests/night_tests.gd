@@ -443,6 +443,14 @@ func _test_play() -> void:
 	for i in int((WS.REST_SETTLE + 0.5) * Engine.physics_ticks_per_second):
 		await t.physics_frame
 	t.check(player.is_resting() and server.night_keeper.rest.sleeps(sp.key) and NightRest.ALONE_TEXT in hud.get_notification_texts(), "couché : « %s »" % [hud.get_notification_texts()])
+	# Son sommeil s'est perdu en route : son jeu le redit.
+	sp.clear_emote()
+	await t._frames(3)
+	t.check(not server.night_keeper.rest.sleeps(sp.key), "le serveur le croit debout")
+	sp.last_emote_ms = -1
+	player._rest_time = WS.REST_REPEAT
+	await t._frames(3)
+	t.check(player.is_resting() and server.night_keeper.rest.sleeps(sp.key), "couché, il le redit de temps en temps")
 	var tonight := sky.time
 	server.night_keeper.rest.settled = WS.SLEEP_SETTLE
 	await t._frames(3)
@@ -453,8 +461,10 @@ func _test_play() -> void:
 	t.check(absf(sky.time - server.world_time) < WS.TIME_SNAP and hud.dawn_cards_shown == cards + 1 and hud.dawn_card_text() == "Jour %d" % DayCycle.day_number(server.world_time), "le jour se lève, une carte (« %s »)" % hud.dawn_card_text())
 	t.check(player.is_resting() and hud.hint() == [Hud._gesture(["move_forward"], Hud.BUNK_RISE)], "il est encore dans son lit")
 	player.interact()
-	await t._frames(5)
-	t.check(not player.is_resting() and sp.emote == "" and player.raft_under() == raft, "il se lève quand il veut")
+	for i in 30: # le temps d'un rapport de position
+		await t.physics_frame
+	t.check(not player.is_resting() and sp.emote == "" and player.raft_under() == raft,
+		"il se lève quand il veut (couché : %s, pour le serveur « %s », à bord : %s)" % [player.is_resting(), sp.emote, player.raft_under() == raft])
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()

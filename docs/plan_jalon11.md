@@ -591,7 +591,7 @@ entière. `ServerPlayer.ground_speed()` du jalon 10 change en conséquence.
   message perdu ne laisse pas un radeau décalé jusqu'au rappel.
 - Droits et portée : un refus à bord s'explique toujours, par le message « Radeau : … » des
   autres refus du radeau (`_raft_refusal`), sans passer par `_EXPLAINED_PREFIXES`.
-- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34 ; a4 : 35 ; a5 : 36.
+- Protocole de l'étape a2 : 33 (le filon a pris 32) ; a3 : 34 ; a4 : 35 ; a5 : 36 ; dormir : 37.
 
 #### j) Sauvegardes (11a)
 
@@ -1034,6 +1034,7 @@ chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/t
 | `_test_raft_sail_rules` | sur le pont, trois cases libres au-dessus qui le restent, hauteur sous une arche, recette, reprise |
 | `_test_raft_sail_mesh`, `_test_wind_look` | la toile (largeur entre deux murs, faces, budget de triangles) ; nuages, rafales et vagues suivent un vent qui tourne sans saut |
 | `tests/raft_home_tests.gd` (a5) | d'après une vraie partie : la barre garde une place, l'appel épargne les nageurs, se dégager d'une rive, cadence, sa couchette et pas une autre, aller-retour par une version plus ancienne, ce qui se dessine (pont sans jour, toit commencé, lit) ; et en partie : agrandir, la barre, s'allonger, descendre du toit en marche |
+| `tests/night_tests.gd` | dormir : la règle, ce qui se dit, seul, de jour, un vrai lit, à deux, un départ, une arrivée, le corps, le jour nouveau, la nuit qui file ; et en partie. Le réseau : `tests/net_peer.gd`, scénario du radeau |
 | `_test_raft_sail_play` | vraie partie : elle se gonfle, retombe, la vergue tourne, le vent est dit au barreur |
 | `_test_animals_raft_speed` | passager immobile d'un radeau à 10 blocs/s : calme ; qui court sur le pont : non |
 | `_test_raft_states_sparse` | radeau immobile depuis 1 s : au plus un état toutes les 5 s |

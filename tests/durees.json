@@ -48,6 +48,7 @@
 	"cubes (--relief=0) : éléments décoratifs sur sol intact, déterministes": 1.2,
 	"cycle jour/nuit : heure du serveur, ciel, annonces, sauvegarde": 5.2,
 	"demandes des joueurs : admises d'un joueur entré, partie en cours, joueur local compris": 1.1,
+	"dormir en partie : du lit au matin": 5.2,
 	"filons : chercheur aveugle (ne sait que ce qu'il voit, filons éveillés, une partie, mieux que sans rocher)": 5.5,
 	"filons : la voisine d'une pierre rallumée montre un filon, même lu en partie": 1.1,
 	"filons : le cercle quitte un rocher caché par une base ou un chantier": 1.9,
