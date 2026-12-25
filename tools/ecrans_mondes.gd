@@ -6,7 +6,7 @@ extends RefCounted
 const NOMS := ["mondes", "mondes_un", "mondes_trois", "mondes_40", "mondes_vide", "mondes_refus", "mondes_muet", "mondes_jete",
 	"mondes_accueil", "mondes_accueil_muet", "mondes_accueil_abime", "mondes_accueil_sac", "mondes_accueil_repris", "mondes_plusieurs_muet", "mondes_plusieurs_long",
 	"mondes_fiche", "mondes_fiche_ailleurs", "mondes_fiche_muet", "mondes_fiche_abime", "mondes_fiche_seule", "mondes_fiche_double", "mondes_fiche_travail",
-	"mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste"]
+	"mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste", "mondes_recupere"]
 const BASE := "user://__ecrans_mondes"
 const A := "Mon archipel"
 const LONG := "Le grand pays des collines bleues et de la mer d'en bas"
@@ -45,7 +45,7 @@ func _une(quoi: String, nom: String) -> void:
 			for w: Array in [[A, 0.02, 12], ["Chez les cousins", 1.1, 4], ["Essais de maisons", 6.0, 30]]:
 				_monde(w[0], w[1], WS.RULES_BALADE, w[2])
 		"vide": WorldShelf.throw_away(_monde(A, 0.02, WS.RULES_BALADE, 12))
-		"40":
+		"40", "recupere":
 			for i in 40:
 				_monde("Archipel %d" % (i + 1), i * 1.3, WS.RULES_VOYAGE if i % 3 == 1 else WS.RULES_BALADE, 40 - i)
 		"accueil_abime": _abimer(_monde(ABIME, 0.3, WS.RULES_BALADE, 9, 3))
@@ -114,6 +114,11 @@ func _une(quoi: String, nom: String) -> void:
 				menu.trash_page.show_view(true)
 			elif quoi == "reste":
 				menu.trash_page.show_view(false, WorldTexts.EMPTY_LEFT % ABIME)
+		"recupere":
+			var jete: Dictionary = WorldShelf.throw_away("Archipel 38")
+			menu.open_trash()
+			await outil._poser(3)
+			await menu.trash_page.take_back(jete["id"], jete["name"])
 	await outil._poser(outil.POSE)
 	await outil._photo(nom)
 	while menu._working:
@@ -162,7 +167,7 @@ func _monde(nom: String, jours: float, regles: String, jour: int, copies := 0) -
 		DirAccess.make_dir_recursive_absolute(WorldBackups.root().path_join(dossier))
 		SafeFile.store(dir.path_join("copies.json"), JSON.stringify({"format": 1, "dossier": dossier}).to_utf8_buffer())
 		for i in copies:
-			var pourquoi: String = WorldBackups.BEFORE_RETURN if i == 2 else WorldBackups.CUT if i == 4 else WorldBackups.OPENED
+			var pourquoi: String = {2: WorldBackups.BEFORE_RETURN, 4: WorldBackups.CUT, 5: WorldBackups.VERSION}.get(i, WorldBackups.OPENED)
 			var fichiers := {WorldSave.WORLD_FILE: _contenu(nom, jours + i * 0.9 + 0.3, regles, maxi(jour - i, 1))}
 			var fiche := WorldBackups.describe(fichiers, nom, pourquoi)
 			fiche["quand"] = _quand(jours + i * 0.9 + 0.3)
