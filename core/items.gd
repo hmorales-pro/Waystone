@@ -11,7 +11,8 @@ extends RefCounted
 ##
 ## Définition normalisée d'un objet (parse) :
 ## - "key", "known" (vrai) ;
-## - "name", "one" (« une hache », dans une phrase) ;
+## - "name", "one" (« une hache », dans une phrase), "single" et "several" (le
+##   nom après un nombre : « 1 Baie », « 2 Œufs ») ;
 ## - "kind" : une des WS.ITEM_KINDS (nourriture, matière, outil) ;
 ## - "food" : crans d'appétit (0 si ce n'est pas de la nourriture) ;
 ## - "max" : nombre maximum qu'on porte (WS.STACK_MAX par défaut) ;
@@ -108,6 +109,11 @@ static func one_of(key: String, reg: Variant = null) -> String:
 	return def(key, reg)["one"]
 
 
+## Le nom après un nombre : « Baie » pour une, « Baies » pour plusieurs.
+static func counted_name(key: String, n: int, reg: Variant = null) -> String:
+	return def(key, reg)["single" if n == 1 else "several"]
+
+
 static func kind(key: String, reg: Variant = null) -> String:
 	return def(key, reg)["kind"]
 
@@ -202,6 +208,8 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	var d := {"key": key, "known": true}
 	d["name"] = _text(src, "name", CarnetContent.generic_name(key), at, warnings)
 	d["one"] = _text(src, "one", "« %s »" % d["name"], at, warnings)
+	for field: String in ["single", "several"]:
+		d[field] = _text(src, field, d["name"], at, warnings)
 	d["kind"] = WS.ITEM_KIND_DEFAULT
 	var raw_kind: Variant = src.get("kind")
 	if raw_kind is String and WS.ITEM_KINDS.has(raw_kind):

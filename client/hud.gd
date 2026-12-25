@@ -1435,7 +1435,7 @@ func remember_current_items() -> void:
 
 ## Annonce les objets qui viennent de s'ajouter (glanés, cuisinés…) :
 ## « + 1 Œuf ». Un second du même objet pendant que l'annonce est à l'écran
-## s'y ajoute (« + 2 Œuf »), sans nouveau message.
+## s'y ajoute (« + 2 Œufs »), sans nouveau message.
 func _check_new_items() -> void:
 	for key in inventory.item_keys():
 		var gained: int = inventory.get_item(key) - int(_items_seen.get(key, 0))
@@ -1470,9 +1470,9 @@ func notify_message(text: String) -> void:
 	notify(text)
 
 
-## « + 2 Baies ».
+## « + 1 Baie », « + 2 Baies ».
 static func item_notice(key: String, n: int) -> String:
-	return "+ %d %s" % [n, Items.display_name(key)]
+	return "+ %d %s" % [n, Items.counted_name(key, n)]
 
 
 ## Nom affiché pour la case `i` de la barre.

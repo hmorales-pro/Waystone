@@ -7753,7 +7753,7 @@ func _test_animal_texts() -> void:
 		and AnimalTexts.empty(DEER) == "Le daguet moussu n'a rien pour toi aujourd'hui."
 		and AnimalTexts.shoo(DEER) == "Le daguet moussu s'enfuit loin de toi. Il t'évitera jusqu'à demain.", "textes du plan")
 	var pack := {"pack:griffon": Animals.species_def("pack:griffon", {"name": "Griffon"}, [])}
-	check(AnimalTexts.gift("pack:griffon", "waystone:egg", 2, pack) == "+ 2 Œuf, présent (Griffon)"
+	check(AnimalTexts.gift("pack:griffon", "waystone:egg", 2, pack) == "+ 2 Œufs, présent (Griffon)"
 		and AnimalTexts.empty("pack:griffon", pack) == "Griffon : rien pour toi aujourd'hui."
 		and AnimalTexts.shoo("pack:griffon", pack).begins_with("Griffon : ") and AnimalTexts.shoo("pack:rien").begins_with("Rien : "),
 		"espèce sans texte : gabarit commun")
@@ -14206,6 +14206,10 @@ func _test_items_content() -> void:
 	check(warnings.size() == 9, "un avertissement par défaut trouvé (%s)" % [warnings])
 	check(not Items.is_known("pack:absent") and Items.display_name("pack:absent") != "" and Items.max_of("pack:absent") == WS.STACK_MAX,
 		"objet inconnu : une définition neutre, pas d'erreur")
+	# Un nom après un nombre s'accorde : « + 1 Graine d'herbes », « + 2 Œufs ».
+	check(Hud.item_notice("waystone:seeds", 1) == "+ 1 Graine d'herbes" and Hud.item_notice("waystone:seeds", 2) == "+ 2 Graines d'herbes"
+		and Hud.item_notice("waystone:egg", 1) == "+ 1 Œuf" and Hud.item_notice("waystone:egg", 2) == "+ 2 Œufs"
+		and Items.counted_name("pack:absent", 2) == Items.display_name("pack:absent"), "un objet, deux objets")
 
 	# Entrées : un id et une clé ne sont jamais la même chose.
 	check(Items.same_entry(3, 3) and Items.same_entry("waystone:egg", "waystone:egg") and not Items.same_entry(3, "3")
@@ -23345,7 +23349,7 @@ func _test_solo_items() -> void:
 	check(sp.journal.has(Journal.MATIERES, berries) and sp.journal.stat(Journal.STAT_GATHERED) == 2.0, "première baie notée au carnet ; seuls les blocs comptent comme ramassés")
 	await _frames(1)
 	check(_game.inventory.get_item(berries) == 1 and _game.journal.has(Journal.MATIERES, berries), "client : baie reçue et notée")
-	check(_has_notification("+ 1 Baies"), "annonce : « + 1 Baies » (%s)" % [hud.get_notification_texts()])
+	check(_has_notification("+ 1 Baie"), "annonce : « + 1 Baie » (%s)" % [hud.get_notification_texts()])
 	# Reposé à l'identique, la modification disparaît : le bloc est de nouveau
 	# « d'origine », mais on a déjà glané là aujourd'hui.
 	check(server.handle_place(me, full[0], Blocks.LEAVES) == "" and world.edits.get_raw_block(full[0]) < 0, "feuillage reposé : plus aucune modification")

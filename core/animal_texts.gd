@@ -13,7 +13,7 @@ const SHOO := "{bete} : elle s'enfuit loin de toi, et t'évitera jusqu'à demain
 ## « + 1 Œuf, présent de l'outarde ». Commence comme l'annonce de l'objet
 ## (Hud.item_notice), qu'il complète à l'écran.
 static func gift(species: String, item: String, n: int, reg: Variant = null) -> String:
-	return _fill(CarnetContent.FIELD_GIFT_LOG, GIFT, species, reg, {"n": n, "item": Items.display_name(item)})
+	return _fill(CarnetContent.FIELD_GIFT_LOG, GIFT, species, reg, {"n": n, "item": Items.counted_name(item, n)})
 
 
 ## « Le daguet moussu n'a rien pour toi aujourd'hui. »
