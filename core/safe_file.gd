@@ -28,7 +28,7 @@ static func _ask(what: String, path: String) -> Error:
 	return probe.call(what, path) if probe.is_valid() else OK
 
 
-static func _wait(ms: int) -> void:
+static func pause(ms: int) -> void:
 	OS.delay_msec(roundi(ms * retry_scale))
 
 
@@ -81,7 +81,7 @@ static func take_tmp(path: String, patient := true) -> Error:
 	var err := FAILED
 	for i in WS.FILE_TRIES if patient else 1:
 		if i > 0:
-			_wait(WS.FILE_RETRY_MS)
+			pause(WS.FILE_RETRY_MS)
 		err = _ask("poser", path)
 		if err == OK:
 			err = DirAccess.rename_absolute(path + TMP, path)
@@ -91,9 +91,9 @@ static func take_tmp(path: String, patient := true) -> Error:
 
 
 ## Contenu de `path` (PackedByteArray), ou null : absent, ou tenu par un autre programme
-## (Windows : antivirus, synchronisation) malgré une seconde d'attente.
-static func read(path: String) -> Variant:
-	for i in WS.FILE_TRIES:
+## (Windows : antivirus, synchronisation) malgré une seconde d'attente (`patient`).
+static func read(path: String, patient := true) -> Variant:
+	for i in WS.FILE_TRIES if patient else 1:
 		if not FileAccess.file_exists(path):
 			return null
 		var f := FileAccess.open(path, FileAccess.READ)
@@ -103,7 +103,8 @@ static func read(path: String) -> Variant:
 			f.close()
 			if bytes.size() == size:
 				return bytes
-		_wait(WS.DIR_RETRY_MS)
+		if patient:
+			pause(WS.DIR_RETRY_MS)
 	return null
 
 
@@ -187,7 +188,7 @@ static func move_dir(from: String, to: String) -> Error:
 			return ERR_ALREADY_EXISTS
 	for i in WS.FILE_TRIES:
 		if i > 0:
-			_wait(WS.DIR_RETRY_MS)
+			pause(WS.DIR_RETRY_MS)
 		if _ask("renommer", from) == OK and DirAccess.rename_absolute(from, to) == OK:
 			return OK
 	return ERR_BUSY
