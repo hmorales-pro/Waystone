@@ -15,6 +15,7 @@ func run() -> void:
 	_add("une valeur du mauvais genre n'arrête ni la liste, ni l'ouverture", _test_odd_values)
 	_add("vider la corbeille : seulement ce qu'on a montré, et même disque plein", _test_bin_named)
 	_add("un geste en cours ne passe pas pour un monde disparu", _test_meanwhile)
+	_add("effacer un double fait à la main ne touche jamais aux copies de l'original, même au chantier", _test_double_erased)
 	_add("un jeu figé n'écrit plus rien, même au milieu d'un fichier", _test_frozen)
 	_add("la première partie d'un monde laisse une copie", _test_first_copy)
 	_add("après un retour en arrière, la dernière partie reste celle d'aujourd'hui", _test_played_at)
@@ -391,6 +392,51 @@ func _test_meanwhile() -> void:
 	t.check(told["ok"] and WorldShelf.bin().size() == 1 and WorldShelf._doomed().size() == 1, "ses copies résistent : elles ne se montrent pas %s" % [WorldShelf.bin()])
 	_relaunch()
 	t.check(_yard_is_quiet() and not DirAccess.dir_exists_absolute(WorldBackups.root().path_join("A~1")), "et partent au lancement suivant")
+
+
+## Le double désigne les mêmes copies. L'original n'est ni rangé ni jeté : son retour en
+## arrière est resté entre deux renommages.
+func _test_double_erased() -> void:
+	WorldHold.tick_ms = 1
+	var home := WorldSave.world_dir(HERE)
+	_set_scene()
+	_calm()
+	WorldShelf.go_back(HERE, YESTERDAY)
+	var between := _seen.find("renommer monde")
+	for how: String in ["tué là", "rien ne se renomme, le jeu finira", "une autre fenêtre range à cet instant", "saves/ ne se lit pas"]:
+		_set_scene()
+		_lay(WorldSave.world_dir(HERE + " copie"), _tree(home))
+		var twin: String = WorldShelf.throw_away(HERE + " copie")["id"]
+		_fail(0, 9999, "effacer") # un de ses fichiers est verrouillé, ou tenu
+		var erased: bool = WorldShelf.empty_bin([twin])["ok"]
+		_calm()
+		t.check(erased and WorldShelf._doomed().size() == 1 and WorldShelf.copies(HERE).size() == 1, "(effacé, sauf un fichier)")
+		match how.get_slice(" ", 0):
+			"tué":
+				_cut(between)
+				WorldShelf.go_back(HERE, YESTERDAY)
+			"rien":
+				SafeFile.probe = func(what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if what == "renommer" and path.get_file() in ["monde", "ancien"] else OK
+				t.check(WorldShelf.go_back(HERE, YESTERDAY)["why"] == WorldShelf.Why.LATER, "(le jeu finira)")
+			"une":
+				var tidied := [0]
+				SafeFile.probe = func(what: String, path: String) -> Error:
+					if what == "renommer" and path.ends_with("/monde") and tidied[0] == 0:
+						tidied[0] = 1
+						WorldShelf.repair()
+					return OK
+				t.check(WorldShelf.go_back(HERE, YESTERDAY)["ok"] and tidied[0] == 1, "(revenu)")
+			"saves/": # un disque débranché, par exemple
+				DirAccess.rename_absolute(WorldSave.saves_root, _base.path_join("ailleurs"))
+				_relaunch()
+				DirAccess.rename_absolute(_base.path_join("ailleurs"), WorldSave.saves_root)
+				WorldShelf.go_back(HERE, YESTERDAY)
+		_calm()
+		_relaunch()
+		t.check(WorldBackups.read_all(home) == _world("hier") and WorldShelf.copies(HERE).size() == 2 and _mark_of(_world("moi")) in _copied_marks(),
+			"%s : le monde est revenu à hier, ses copies aussi sont là %s" % [how, _shown()])
+		t.check(_yard_is_quiet(true) and WorldShelf.bin().size() == 1, "%s : et le double est parti pour de bon" % how)
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
 
 
 # --- Un monde ouvert ----------------------------------------------------------------------------

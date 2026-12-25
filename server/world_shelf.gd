@@ -494,11 +494,15 @@ static func _erase(id: String) -> Error:
 
 
 ## Efface ce que `doomed` contient, et avec un monde ses copies, sauf si un autre les désigne
-## (double fait à la main) ou si l'on ne sait pas. Ce qui résiste attend repair.
+## (double fait à la main) ou si l'on ne sait pas. Personne ne les désigne, mais un geste
+## n'est pas fini au chantier : cet autre monde y est peut-être, entre deux places ; on ne
+## touche à rien. Ce qui résiste, ou attend, attend repair.
 static func _finish_erasing(doomed: String) -> void:
 	var folder := WorldBackups.folder_of(doomed)
-	var unsure := []
-	if not folder.is_empty() and not WorldBackups.designated("", unsure).has(folder) and unsure.is_empty():
+	var alone := not folder.is_empty() and _is_alone(folder)
+	if alone and _is_moving():
+		return
+	if alone and _is_alone(folder): # une autre fenêtre le remettait peut-être à sa place entre-temps
 		var gone := [WorldBackups.root().path_join(folder)]
 		for job in _jobs(): # et le monde d'avant un retour, qui attend encore
 			if WorldBackups.folder_of(yard().path_join(job).path_join(OLD)) == folder:
@@ -510,6 +514,18 @@ static func _finish_erasing(doomed: String) -> void:
 					return # le monde garde son lien : on saura encore quelles copies effacer
 				SafeFile.erase_tree(to)
 	SafeFile.erase_tree(doomed)
+
+
+## Vrai si aucun monde, rangé ou jeté, ne se sert des copies `folder`, et qu'on en est sûr.
+static func _is_alone(folder: String) -> bool:
+	var unsure := []
+	return DirAccess.open(WorldSave.saves_root) != null and not WorldBackups.designated("", unsure).has(folder) and unsure.is_empty()
+
+
+## Vrai si un geste du chantier n'est pas fini : un monde y attend peut-être sa place.
+static func _is_moving() -> bool:
+	return Array(_jobs()).any(func(job: String) -> bool:
+		return [DRAFT, WHOLE, FAILED_ONE].any(func(part: String) -> bool: return DirAccess.dir_exists_absolute(yard().path_join(job).path_join(part))))
 
 
 ## Fait un travail du chantier, en tenant le chantier et le monde `dir` ("" : aucun).
@@ -751,8 +767,7 @@ static func is_unfinished() -> bool:
 ## faire : trois dossiers regardés. Rend le nombre de travaux finis, -1 si un autre jeu est
 ## au chantier.
 static func repair() -> int:
-	for doomed: String in _doomed():
-		_finish_erasing(yard().path_join(doomed))
+	_finish_all_erasing()
 	var n := 0
 	var todo := Array(_jobs()).filter(func(job: String) -> bool: return not _is_waiting(job))
 	if not todo.is_empty():
@@ -763,6 +778,7 @@ static func repair() -> int:
 			if settle(yard().path_join(job), true) != ERR_SKIP:
 				n += 1
 		site.release()
+		_finish_all_erasing() # ce qui attendait la fin d'un travail
 	# Après les travaux : un monde vidé par une coupure de courant est peut-être l'un d'eux.
 	for w: String in _names():
 		var dir := WorldSave.world_dir(w)
@@ -775,6 +791,11 @@ static func repair() -> int:
 		if folder.ends_with(SafeFile.TMP) and _is_old(WorldBackups.root().path_join(folder)):
 			SafeFile.erase_tree(WorldBackups.root().path_join(folder))
 	return n
+
+
+static func _finish_all_erasing() -> void:
+	for doomed: String in _doomed():
+		_finish_erasing(yard().path_join(doomed))
 
 
 ## Vrai si rien n'a été écrit dans `dir` depuis une heure : le jeu qui le faisait est arrêté.
