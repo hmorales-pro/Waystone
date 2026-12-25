@@ -2869,6 +2869,9 @@ const BACKUP_WEEKS := 4
 const BACKUP_VERSIONS := 3
 const BACKUP_SPACE_KEPT := 100_000_000
 const BACKUP_TMP_AGE := 3600
+## Un système met jusqu'à une minute à poser sur le disque ce qu'on écrit. Après tant de
+## secondes de jeu, le monde remis par un retour en arrière y est (WorldShelf.live_in).
+const BACKUP_LANDED_AFTER := 90.0
 ## Un fichier inconnu, dans le dossier d'un monde, plus gros que cela (octets) n'entre pas
 ## dans ses copies : elles se préparent en mémoire.
 const BACKUP_FILE_MAX := 256_000_000

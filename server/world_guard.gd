@@ -29,6 +29,7 @@ var _folder := ""
 var _left_out := []
 var _thread: Thread
 var _played := 0.0
+var _landed := false
 var _since_check := 0.0
 ## Repris par un autre jeu : la partie est gardée dans une copie ; son dossier a disparu.
 var _cut_kept := false
@@ -173,6 +174,9 @@ func after_save(err: Error) -> Error:
 	if _failing:
 		_failing = false
 		_server.save_back.emit()
+	if not _landed and _played >= WS.BACKUP_LANDED_AFTER:
+		_landed = true
+		WorldShelf.live_in(world_name)
 	if _folder.is_empty(): # monde neuf : noté dès qu'il vit, pour qu'une partie interrompue y aille
 		_folder = WorldBackups.own_folder(hold.dir, _save.mirror)
 	if _played >= WS.BACKUP_INTERVAL and _thread == null:

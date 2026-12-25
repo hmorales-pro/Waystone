@@ -43,8 +43,10 @@ const OLD := "ancien"
 const FAILED_ONE := "abime"
 ## Ce qu'un retour en arrière doit encore savoir quand une coupure de courant a vidé sa note :
 ## c'est le nom d'un dossier vide qui le dit (_say, _said), noté sur le disque tout de suite,
-## comme les renommages. Le monde.
+## comme les renommages. Le monde ; la copie qu'on y a remise ; on y a joué depuis.
 const NAMED := "nom"
+const CHOSEN := "copie"
+const LIVED_IN := "joue"
 ## Un nom qu'on ne sait plus.
 const NAMELESS := "Monde"
 ## Dans la corbeille, un monde dont il ne reste que les copies : ce mot et leur dossier.
@@ -442,6 +444,8 @@ static func go_back(name: String, id: String) -> Dictionary:
 		var draft := job.path_join(DRAFT)
 		var e := _say(job, NAMED, name)
 		if e == OK:
+			e = _say(job, CHOSEN, id)
+		if e == OK:
 			e = _lay(_as_played(copy["files"], today), draft)
 		if e == OK:
 			e = WorldBackups.link(draft, folder)
@@ -618,6 +622,14 @@ static func _returns_of(name: String, folder: String) -> Array:
 		return _said(job, NAMED) == name and WorldBackups.folder_of(job.path_join(OLD)) == folder)
 
 
+## On joue dans le monde `name` depuis WS.BACKUP_LANDED_AFTER : ce qu'un retour en arrière y a
+## remis est sur le disque, et ce qui ne se lirait plus viendrait d'une autre coupure. Le
+## retour ne se défait plus.
+static func live_in(name: String) -> void:
+	for job: String in _returns_of(name, WorldBackups.folder_of(WorldSave.world_dir(name))):
+		SafeFile.make_dir(job.path_join(LIVED_IN))
+
+
 ## Écrit les fichiers d'un monde dans un dossier neuf, puis relit tout.
 static func _lay(files: Dictionary, dir: String) -> Error:
 	var err := SafeFile.make_dir(dir)
@@ -671,11 +683,11 @@ static func _settle_back(job: String, note: Dictionary, later: bool) -> Error:
 			return ERR_BUSY
 	elif DirAccess.dir_exists_absolute(job.path_join(FAILED_ONE)):
 		return _undo_back(job, home)
-	elif later and not _landed.has(job.get_file()):
+	elif later and not _landed.has(job.get_file()) and not DirAccess.dir_exists_absolute(job.path_join(LIVED_IN)):
 		var hold := WorldHold.take(home) if DirAccess.dir_exists_absolute(home) else null
 		if hold != null and not hold.is_held():
 			return ERR_SKIP # on y joue ailleurs : ce jeu-là l'a regardé avant
-		var undone: Variant = _undo_back(job, home, hold) if hold != null and _never_landed(home, WorldBackups.folder_of(old)) else null
+		var undone: Variant = _undo_back(job, home, hold) if hold != null and _never_landed(home, WorldBackups.folder_of(old), _said(job, CHOSEN)) else null
 		if hold != null:
 			hold.release()
 		if undone != null:
@@ -728,11 +740,11 @@ static func _is_hurt(dir: String) -> bool:
 	return files != null and not WorldMend.hurt(files).is_empty()
 
 
-## Vrai si le monde `dir`, remis d'une copie de `folder`, n'est pas arrivé jusqu'au disque :
-## des morceaux manquent ou ne se lisent pas, et tout ce qui se lit vient encore d'une même
-## copie. On n'y a donc pas joué. De `world.json`, réécrit dès l'ouverture, on ne regarde que
-## s'il se lit.
-static func _never_landed(dir: String, folder: String) -> bool:
+## Vrai si le monde `dir`, remis de la copie `chosen` de `folder`, n'est pas arrivé jusqu'au
+## disque : des morceaux ne se lisent pas, et tout ce qui se lit vient encore de cette
+## copie. On n'y a donc rien changé. De `world.json`, réécrit dès l'ouverture, on ne regarde
+## que s'il se lit. Un morceau absent ne compte pas : en jouant, il peut revenir à l'origine.
+static func _never_landed(dir: String, folder: String, chosen: String) -> bool:
 	if not WorldBackups.folder_of(dir) in ["", folder]:
 		return false
 	var files: Variant = WorldBackups.read_all(dir)
@@ -740,14 +752,11 @@ static func _never_landed(dir: String, folder: String) -> bool:
 		return false
 	var good: Array = files.keys().filter(func(rel: String) -> bool:
 		return rel != WorldSave.WORLD_FILE and (WorldMend.is_good(rel, files[rel]) if WorldMend.is_known(rel) else not _is_blank(files[rel])))
-	var found := good.is_empty()
-	for e in WorldBackups.entries(folder):
-		var copy: Dictionary = WorldBackups.check(WorldBackups.root().path_join(folder).path_join(e["id"]))["files"]
-		if not copy.is_empty() and copy.keys().all(func(rel: String) -> bool:
-				return copy[rel] == files.get(rel) or (rel == WorldSave.WORLD_FILE and files.has(rel) and WorldMend.is_good(rel, files[rel]))):
-			return false # elle y est tout entière : ce qui ne se lit pas ne s'y lisait déjà plus
-		found = found or good.all(func(rel: String) -> bool: return copy.get(rel) == files[rel])
-	return found
+	var copy: Dictionary = WorldBackups.check(WorldBackups.root().path_join(folder).path_join(chosen))["files"]
+	if not copy.is_empty() and copy.keys().all(func(rel: String) -> bool:
+			return copy[rel] == files.get(rel) or (rel == WorldSave.WORLD_FILE and files.has(rel) and WorldMend.is_good(rel, files[rel]))):
+		return false # elle y est tout entière : ce qui ne se lit pas ne s'y lisait déjà plus
+	return good.all(func(rel: String) -> bool: return copy.get(rel) == files[rel])
 
 
 ## Vrai si une copie du monde `old`, de celles qui restent, se relit et le contient tout

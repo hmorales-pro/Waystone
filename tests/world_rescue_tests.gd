@@ -11,6 +11,7 @@ func run() -> void:
 	_add("courant coupé pendant un retour en arrière, à chaque geste", _test_power_each_step)
 	_add("courant coupé après un double, ou un monde neuf : l'original est intact", _test_power_double)
 	_add("courant coupé, le monde renommé avant ou après son retour en arrière : il garde son nom", _test_power_renamed)
+	_add("courant coupé en jouant, après un retour en arrière : la partie jouée reste", _test_played_on)
 	_add("world.json et copies.json abîmés ensemble : ses copies se retrouvent, jamais celles d'un autre", _test_lost_links)
 	_add("noms qu'un autre système refuserait, dossiers posés ailleurs par un lien", _test_odd_names)
 	_add("une valeur du mauvais genre n'arrête ni la liste, ni l'ouverture", _test_odd_values)
@@ -198,6 +199,80 @@ func _test_power_renamed() -> void:
 	WorldShelf.rename(HERE, NEW)
 	t.check(WorldShelf._said(WorldShelf.yard().path_join(WorldShelf._jobs()[0]), "nom") == HERE, "un autre monde du même nom n'emporte pas le retour du premier")
 	WorldHold.tick_ms = WS.HOLD_TICK_MS
+
+
+## De vraies parties. Hier : un bloc ; aujourd'hui : deux ; et l'on revient à hier.
+func _test_played_on() -> void:
+	WorldHold.tick_ms = 1
+	var turn := 0
+	for how: String in ["promené, sans poser un bloc", "bâti en deux petites parties", "à peine rouvert, rien n'était arrivé"]:
+		turn += 1
+		var name := "Monde %d" % turn
+		var dir := WorldSave.world_dir(name)
+		for i in 2:
+			var old := _open(name)
+			_enter(old, 1, "Zoé", 5)
+			old._set_block(A + Vector3i(i, 0, 0), Blocks.PLANKS)
+			old.save_all()
+			_settle(old)
+			_shut(old)
+		var today: Dictionary = WorldBackups.read_all(dir)
+		var before := _files_under(WorldBackups.root())
+		t.check(WorldShelf.go_back(name, _copy_with(name, A, A + Vector3i(1, 0, 0)))["ok"] and _blocks(name) == [true, false, false], "(revenu à hier)")
+		var s := _open(name)
+		var zoe := _enter(s, 1, "Zoé", 200)
+		if how.begins_with("promené"):
+			s.guard._played = WS.BACKUP_LANDED_AFTER
+			s.save_all()
+		elif how.begins_with("bâti"):
+			s._set_block(A + Vector3i(2, 0, 0), Blocks.PLANKS)
+			s.save_all()
+			_settle(s)
+			_shut(s)
+			s = _open(name)
+			zoe = _enter(s, 1, "Zoé", 1)
+		zoe.position += Vector3(5, 0, 0)
+		var last: Array = []
+		SafeFile.written = func(p: String) -> void: last.append(p.trim_suffix(SafeFile.TMP))
+		s.save_all()
+		_settle(s)
+		_calm()
+		SafeFile.probe = func(_what: String, _path: String) -> Error: return ERR_SKIP # plus rien ne s'écrit
+		Engine.print_error_messages = false
+		_shut(s)
+		Engine.print_error_messages = true
+		_calm()
+		if how.begins_with("à peine"):
+			last = _files_under(dir) + _files_under(WorldBackups.root()).filter(func(p: String) -> bool: return not before.has(p))
+			last.append(WorldShelf.yard().path_join(WorldShelf._jobs()[0]).path_join("note.json"))
+		_lose_power(last)
+		_relaunch()
+		if how.begins_with("à peine"):
+			t.check(WorldBackups.read_all(dir) == today, "%s : le monde d'aujourd'hui est revenu %s" % [how, _blocks(name)])
+			continue
+		t.check(last.has(dir.path_join("world.json")) and _blocks(name) == [true, false, how.begins_with("bâti")], "%s : la partie jouée est toujours celle qu'on voit %s" % [how, _blocks(name)])
+		s = _open(name)
+		t.check(s.get_meta("err") == OK and s.guard.mended["repaired"].has("world.json") and _planks(s.save.load_player(zoe.key)) >= 5, "%s : et elle se rouvre, raccommodée %s" % [how, s.guard.mended["repaired"].keys()])
+		_shut(s)
+		_much_later()
+		t.check(_blocks(name)[1] == false and WorldShelf.copies(name).any(func(c: Dictionary) -> bool: return c["why"] == WorldBackups.BEFORE_RETURN), "%s : une heure après, rien ne change" % how)
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
+
+
+## Les blocs posés dans ces parties sont-ils là ?
+func _blocks(name: String) -> Array:
+	var edits := WorldSave.new(name).load_chunk_edits()
+	return range(3).map(func(i: int) -> bool: return edits.get_block(A + Vector3i(i, 0, 0)) == Blocks.PLANKS)
+
+
+## La copie de `name` où le bloc `has` est posé, et `hasnt` ne l'est pas.
+func _copy_with(name: String, has: Vector3i, hasnt: Vector3i) -> String:
+	for e in _copies_of(name):
+		var edits := ChunkEdits.new()
+		var bytes: Variant = _files_in(e, name).get(WorldSave.chunk_file(ChunkEdits.chunk_of(has)))
+		if bytes != null and edits.decode_chunk(ChunkEdits.chunk_of(has), bytes) and edits.get_block(has) == Blocks.PLANKS and edits.get_block(hasnt) != Blocks.PLANKS:
+			return e["id"]
+	return ""
 
 
 # --- À qui sont les copies --------------------------------------------------------------------
