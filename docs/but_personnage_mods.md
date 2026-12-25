@@ -155,7 +155,7 @@ L'option 2, plus l'**île du Milieu** et le **Cœur** atteints en radeau, le ré
 - **verrouiller des recettes** derrière le carnet contredit but-B, qui veut un carnet qui « raconte sans faire progresser ». Le risque est qu'un joueur ne comprenne pas pourquoi il ne peut pas fabriquer quelque chose ;
 - les **objets non-blocs avec des numéros à partir de 1000** entrent en conflit avec la plage de numéros que la proposition mods-A réserve aux mods. Il faut les enregistrer par **clé texte** ;
 - les **chutes sont calculées à partir des positions envoyées par le client**, donc elles sont approximatives et faciles à tricher. C'est acceptable seulement parce qu'elles ne tuent jamais ;
-- le **sommeil qui fait passer la nuit** est simple en solo, mais en multi il faut que tout le monde dorme (ou un vote) : à décider avant d'en parler aux joueurs ;
+- le **sommeil qui fait passer la nuit** est simple en solo, mais en multi il faut que tout le monde dorme (ou un vote) : décidé depuis, tout le monde (2.4, question 12) ;
 - c'est un gros chantier (6 semaines) qui touche l'inventaire à beaucoup d'endroits : aujourd'hui, l'inventaire n'accepte **que des blocs posables** (il ignore tout le reste au chargement).
 
 ## 2.3 Options

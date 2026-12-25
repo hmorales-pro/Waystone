@@ -491,7 +491,8 @@ En solo la réponse est immédiate.
   qu'il voit : sur une vraie couchette, une personne par couchette. Qui charge encore le pays
   n'est pas attendu. L'appétit ne bouge pas, les forces reviennent de ce que la nuit aurait
   rendu ; ni radeau ni bête n'avance pendant ce temps. À l'écran, la nuit file en sept secondes.
-  Pas de règle du monde : cela vaut partout. Protocole 37.
+  La nuit de l'aurore passe comme une autre (« Revoir l'aurore » reste au carnet). Pas de règle
+  du monde : cela vaut partout. Protocole 37.
 - **Lits à terre** (décidé après coup, à la demande du porteur du projet) : la même couchette se
   pose dans une maison, selon les règles de tous les blocs. E : on s'y allonge tout de suite ;
   elle ne change pas de chez-soi (à terre, c'est le totem, et le carnet le dit). Une seule notion
