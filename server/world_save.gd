@@ -611,6 +611,12 @@ func is_player_unreadable(key: String) -> bool:
 	return not data is Dictionary
 
 
+## Vrai si `f` (sans son dossier) est un fichier de joueur. Pas les « ._nom » que macOS pose
+## à côté de chacun sur une clé USB : il y aurait un joueur de plus.
+static func is_player_file(f: String) -> bool:
+	return f.ends_with(".json") and not f.begins_with("._")
+
+
 ## Clés des joueurs sauvegardés dans ce monde (players/<clé>.json ; les
 ## sauvegardes mises de côté, temporaires ou abîmées ne comptent pas).
 func player_keys() -> Array[String]:
@@ -618,7 +624,7 @@ func player_keys() -> Array[String]:
 	var waiting := unwritten.keys().filter(func(rel: String) -> bool: return rel.begins_with(PLAYERS + "/")) \
 		.map(func(rel: String) -> String: return rel.get_file())
 	for f: String in Array(SafeFile.files(players_dir())) + waiting:
-		if f.ends_with(".json") and not f.ends_with(ARCHIVED) and not out.has(f.trim_suffix(".json")):
+		if is_player_file(f) and not f.ends_with(ARCHIVED) and not out.has(f.trim_suffix(".json")):
 			out.append(f.trim_suffix(".json"))
 	return out
 

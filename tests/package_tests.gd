@@ -29,6 +29,14 @@ func _test_carried_world() -> void:
 	var zoe := server.new_player(1, elsewhere, "Zoé", {})
 	zoe.inventory.add(Blocks.DIRT, 5)
 	server.save.store_player(zoe.key, zoe.to_dict())
+	# macOS pose un « ._nom » à côté de chaque fichier copié sur une clé USB.
+	for rel: String in [WorldSave.WORLD_FILE, WorldSave.PLAYERS.path_join(zoe.key + ".json"), WorldSave.CHUNKS.path_join("0_0_0.bin")]:
+		var beside: String = server.save.get_dir().path_join(rel.get_base_dir()).path_join("._" + rel.get_file())
+		DirAccess.make_dir_recursive_absolute(beside.get_base_dir())
+		SafeFile.write_new(beside, PackedByteArray([0, 5, 22, 7, 0, 2, 0, 0]))
+		t.check(FileAccess.file_exists(beside), "le fichier que le Mac ajoute est là (%s)" % rel)
+	var carried: Dictionary = WorldBackups.read_all(server.save.get_dir())
+	t.check(server.save.player_keys() == [zoe.key] and WorldMend.hurt(carried).is_empty(), "les « ._ » d'un Mac ne sont ni des joueurs, ni des fichiers abîmés (%s, %s)" % [server.save.player_keys(), WorldMend.hurt(carried)])
 	var refusal := func(peer: int) -> String: return server.check_join(peer, WS.PROTOCOL_VERSION, here, "Zoé")
 	t.check(refusal.call(WS.SERVER_PEER_ID) == "" and refusal.call(2) != "", "son sac est à celui qui ouvre le monde, pas à un invité")
 	var back := server.new_player(WS.SERVER_PEER_ID, here, "Zoé", {})

@@ -19,7 +19,7 @@ static func _is_chunk(rel: String) -> bool:
 
 
 static func _is_player(rel: String) -> bool:
-	return rel.get_base_dir() == WorldSave.PLAYERS and rel.ends_with(".json")
+	return rel.get_base_dir() == WorldSave.PLAYERS and WorldSave.is_player_file(rel.get_file())
 
 
 ## Vrai si `bytes` est un contenu que ce jeu sait lire pour ce fichier, ou celui d'une

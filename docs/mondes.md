@@ -120,7 +120,8 @@ sert rarement est un cran plus loin, dans la même feuille.
   de la fenêtre (`Hud.ask_leave`), avec l'heure de la dernière sauvegarde réussie. Le reste de la
   pause se tait tant que la question attend.
 - **« C'est moi, reprendre son sac »** : pour le joueur de cet ordinateur seulement, quand le
-  pseudo est connu du monde mais pas depuis cette machine.
+  pseudo est connu du monde mais pas depuis cette machine, et que d'autres y ont joué. Sinon, son
+  sac lui est rendu sans question (`GameServer._is_the_owner`).
 
 Écarté : une ligne pleine de boutons par monde (clic malheureux, menu chargé), une confirmation
 avant la corbeille (le geste se défait), une corbeille qui se vide seule, la taille des copies à
