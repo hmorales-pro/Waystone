@@ -50,6 +50,19 @@ signal emote_relayed(peer_id: int, key: String)
 signal emote_ended(peer_id: int)
 ## Un joueur s'est évanoui (Voyage, jalon 10), pour les tests.
 signal fainted(peer_id: int)
+## Le monde a été repris par un autre jeu, ou son dossier a disparu (`moved`) : plus rien
+## ne s'y écrit, la partie est gardée dans une copie. Il faut revenir au menu.
+signal world_taken(moved: bool)
+## Le monde ne s'enregistre pas : au premier échec, puis toutes les
+## WS.SAVE_FAILED_REMINDER s ; le jeu réessaie seul. `taken` : le monde a été repris, et la
+## copie de cette partie ne se fait pas non plus.
+signal save_failed(err: Error, taken: bool)
+## Il s'enregistre de nouveau.
+signal save_back
+## Une copie de secours n'a pas pu se faire (`full` : faute de place). Dit une fois.
+signal backup_failed(full: bool)
+## Des morceaux du monde ne se lisaient plus : `report`, voir WorldMend.mend.
+signal mended(report: Dictionary)
 
 ## Nœud de partie qui reçoit les messages côté client (receive_*, déclarés dans
 ## GameLink). Il doit avoir le même chemin sur le serveur et sur les clients.
@@ -63,7 +76,13 @@ signal fainted(peer_id: int)
 ## l'hôte si son pseudo n'en a pas encore.
 const LEGACY_HOST_KEY := "hote"
 
+## Le joueur local a dit « c'est moi » : il reprend le sac de son pseudo, dont la preuve
+## vient d'un autre ordinateur (check_join).
+var claim_local := false
+
 var save: WorldSave
+## Tient le monde, en fait des copies ; null pour un monde d'outil ou de test.
+var guard: WorldGuard
 ## Pourquoi start a échoué, en clair pour le joueur ("" sinon) : le menu
 ## l'affiche (WorldSave.last_open_error).
 var start_error := ""
@@ -105,13 +124,20 @@ var world_time: float = WS.NEW_WORLD_TIME
 ## (seed null = aléatoire). `without_body` : choix unique de l'hôte pour un
 ## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
 ## une fois la question réglée. `session_overrides` : réglages de cette
-## partie seulement (WorldRules.session_overrides), jamais écrits.
+## partie seulement (WorldRules.session_overrides), jamais écrits. `must_exist`, `force` :
+## voir WorldGuard.open.
 func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
-		without_body := false, session_overrides := {}) -> Error:
+		without_body := false, session_overrides := {}, must_exist := false, force := false) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
-	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset)
+	guard = WorldGuard.for_world(self, world_name)
+	start_error = guard.open(world_name, must_exist, force) if guard != null else ""
+	if not start_error.is_empty():
+		return ERR_LOCKED
+	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard)
 	if save == null:
 		start_error = WorldSave.last_open_error
+		if guard != null:
+			guard.close(false)
 		return ERR_CANT_CREATE
 	if save.settle_body_choice(without_body):
 		save.store_to_disk()
@@ -283,11 +309,23 @@ func check_join(peer_id: int, protocol: int, proof: String, nickname: String,
 			return "Le pseudo « %s » est déjà utilisé dans cette partie." % other.nickname
 	if save.is_player_unreadable(key):
 		# Ni nouveau joueur (il perdrait tout, fichier écrasé), ni pseudo libre.
-		return "La sauvegarde de « %s » sur ce monde est illisible (copie gardée : %s.corrompu). Répare-la, ou choisis un autre pseudo." \
-			% [nick, WorldSave.player_file(key)]
-	if not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid):
-		return "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
+		return WorldTexts.BAG_UNREADABLE % nick
+	if is_bag_elsewhere(peer_id, key, proof):
+		return WorldTexts.BAG_ELSEWHERE % nick if peer_id == WS.SERVER_PEER_ID \
+			else "Le pseudo « %s » appartient à un autre joueur de ce monde. Choisis-en un autre." % nick
 	return ""
+
+
+## Vrai si le sac de ce pseudo est à une autre preuve, et que ce joueur ne peut pas le
+## reprendre sans rien dire. Le joueur local, lui, peut dire « c'est moi » (claim_local).
+func is_bag_elsewhere(peer_id: int, key: String, proof: String) -> bool:
+	return not ServerPlayer.proof_matches(save.load_player(key), proof, save.uid) and not _is_the_owner(peer_id)
+
+
+## Vrai pour le joueur local d'un monde où personne d'autre n'a joué : apporté d'un autre
+## ordinateur, ou jeton perdu, son sac reste le sien. Jamais pour un invité.
+func _is_the_owner(peer_id: int) -> bool:
+	return peer_id == WS.SERVER_PEER_ID and (claim_local or (not save.had_guests and save.player_keys().size() == 1))
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
@@ -635,6 +673,8 @@ func _physics_process(delta: float) -> void:
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
 		night_keeper.step(delta)
+		if guard != null:
+			guard.tick(delta)
 
 
 # --- Heure du monde -------------------------------------------------------------------
@@ -2175,15 +2215,19 @@ func _send_inventory(p: ServerPlayer) -> void:
 
 # --- Sauvegarde -----------------------------------------------------------------
 
-func save_all() -> void:
+## Écrit tout ce qui a changé. Rend la première erreur : ce qui n'a pas pu s'écrire est
+## gardé (WorldSave.unwritten, chunks à refaire) et retenté à la sauvegarde suivante.
+func save_all() -> Error:
 	# Le monde peut déjà avoir été libéré (retour au menu, qui a sauvegardé avant).
 	if save == null or not is_instance_valid(world):
-		return
+		return OK
+	if guard != null:
+		guard.before_save()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
-	var errors: Array[Error] = [save.store_to_disk(),
+	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
@@ -2204,6 +2248,7 @@ func save_all() -> void:
 			break
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
+	return guard.after_save(err) if guard != null else err
 
 
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde
@@ -2214,7 +2259,11 @@ func shutdown() -> void:
 			t.stop()
 	players.clear()
 	save = null
+	if guard != null:
+		guard.close()
 
 
 func _exit_tree() -> void:
 	save_all()
+	if guard != null:
+		guard.close()

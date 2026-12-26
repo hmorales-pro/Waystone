@@ -415,6 +415,12 @@ Le premier arrivant reprend le monde à l'heure exacte où il l'a laissé.
 
 ### 4.7 Copies, vérification, restauration
 `server/dedicated/backups.gd`.
+> Depuis, le jeu fait déjà les copies de chaque monde (`server/world_backups.gd`,
+> `server/world_guard.gd`) : archive relue, rotation, reflet en mémoire, un seul jeu par
+> monde. Ce jalon n'a plus qu'à les commander (raisons `commande` et `mise_a_jour`,
+> `garder`, `garder_jours`, `waystone-ctl`) ; la lecture « d'un seul coup » n'a plus lieu
+> d'être, et la forme des noms est celle de `WorldBackups`.
+
 - **Cohérence** : `save_all()`, puis lecture de tous les fichiers du monde en
   mémoire **d'un seul coup** sur le fil principal, puis compression dans un fil
   (`ZIPPacker`). Pas de verrou à gérer, pas de copie à moitié ancienne. Visé

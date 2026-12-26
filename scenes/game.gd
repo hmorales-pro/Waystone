@@ -84,6 +84,8 @@ var _base_labels := {} # id -> Label3D
 ## WorldShape.fingerprint).
 var terrain_matches_host := true
 var _leaving := false
+## La fenêtre a déjà été fermée une fois sans que le monde s'enregistre.
+var _close_asked := false
 ## Éléments décoratifs mid-poly (jalon 7), null si le style est désactivé.
 var surface_props: SurfaceProps
 var relief_view: ReliefView
@@ -148,7 +150,8 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	welcome.hello_received.connect(_on_hello_received)
 	welcome.join_refused.connect(_on_join_refused)
-	hud.quit_requested.connect(quit_to_menu)
+	hud.quit_requested.connect(_on_quit_requested)
+	hud.leave_requested.connect(quit_to_menu)
 	sky.announced.connect(hud.notify)
 	sky.dawn.connect(_on_dawn)
 	hud.aurora_requested.connect(_on_aurora_requested)
@@ -182,18 +185,44 @@ func _ready() -> void:
 		add_child(trial)
 		local_player_spawned.connect(func(_p: Player) -> void: trial.begin.call_deferred())
 	if multiplayer.is_server():
+		_watch_saves()
+		server.claim_local = Session.claim_local
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
-			Session.without_body, Session.session_overrides)
+			Session.without_body, Session.session_overrides, Session.must_exist, Session.force_open)
+		Session.opening_done()
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
 				else "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
+		# Fermer la fenêtre attend que le monde soit enregistré (_notification).
+		get_tree().auto_accept_quit = false
+		tree_exiting.connect(func() -> void: get_tree().auto_accept_quit = true)
 	# La scène est prête : on se présente au serveur (WelcomeLink).
 	welcome.request_hello.rpc_id(WS.SERVER_PEER_ID)
 	if not multiplayer.is_server():
 		# Un hôte d'avant le nœud Welcome (protocole 29 ou moins) ne répond jamais.
 		get_tree().create_timer(WS.JOIN_TIMEOUT).timeout.connect(_on_join_timeout)
+
+
+## Ce que le serveur dit de la sauvegarde, à celui qui tient le monde : solo ou hôte.
+func _watch_saves() -> void:
+	var world_name := Session.world_name
+	server.mended.connect(func(report: Dictionary) -> void:
+		hud.notify(WorldTexts.mended(report, world_name, WorldSave.player_file(Nickname.key_of(Session.get_nickname())))))
+	server.backup_failed.connect(func(full: bool) -> void: hud.notify(WorldTexts.COPY_FAILED_FULL if full else WorldTexts.COPY_FAILED))
+	server.save_failed.connect(func(_err: Error, taken: bool) -> void:
+		if taken: # la partie ne tient plus qu'ici : la pause propose de réessayer
+			_ask_leave()
+		else:
+			hud.notify(WorldTexts.save_failed(false, WorldShelf.is_disk_full(), world_name)))
+	server.save_back.connect(func() -> void:
+		_close_asked = false
+		hud.leave_settled()
+		hud.notify(WorldTexts.SAVE_BACK))
+	server.world_taken.connect(func(moved: bool) -> void:
+		Session.last_error = (WorldTexts.MOVED if moved else WorldTexts.TAKEN_OVER) % WorldTexts.shown(world_name)
+		quit_to_menu.call_deferred())
 
 
 ## Réponse du serveur à request_hello : sa version ({protocol, world_uid}). La
@@ -220,6 +249,9 @@ func _on_hello_received(info: Dictionary) -> void:
 ## Le serveur refuse d'accueillir ce joueur (pseudo pris, version…).
 func _on_join_refused(reason: String) -> void:
 	Session.last_error = reason
+	if multiplayer.is_server():
+		Session.bag_elsewhere = server.is_bag_elsewhere(WS.SERVER_PEER_ID, Nickname.key_of(Session.get_nickname()),
+			PlayerToken.proof(Session.get_player_token(), server.save.uid))
 	quit_to_menu()
 
 
@@ -230,11 +262,16 @@ func _on_join_timeout() -> void:
 
 
 func _notification(what: int) -> void:
-	# Fermeture de la fenêtre : on sauvegarde avant de quitter.
+	# Fermeture de la fenêtre : on sauvegarde avant de quitter. Le monde ne s'enregistre
+	# pas : la pause le dit, et une seconde fermeture quitte.
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_flush_hotbar()
 		if multiplayer.is_server():
-			server.save_all()
+			if server.save_all() == OK or _close_asked:
+				get_tree().quit()
+			else:
+				_close_asked = true
+				_ask_leave()
 
 
 # --- Messages du serveur (receive_*) --------------------------------------------------
@@ -1013,6 +1050,22 @@ func _flush_hotbar() -> void:
 func _on_server_disconnected() -> void:
 	Session.last_error = "La connexion avec l'hôte a été perdue."
 	quit_to_menu()
+
+
+## « Sauvegarder et revenir au menu » : si le monde ne s'enregistre pas, partir se demande
+## une seconde fois.
+func _on_quit_requested() -> void:
+	_flush_hotbar()
+	if not multiplayer.is_server() or server.save_all() == OK:
+		quit_to_menu()
+	else:
+		_ask_leave()
+
+
+func _ask_leave() -> void:
+	var guard := server.guard
+	hud.ask_leave(WorldTexts.leave_failed(guard != null and guard.is_taken(), WorldShelf.is_disk_full(), Session.world_name,
+		WorldDates.hour_text(guard.saved_at if guard != null else WorldDates.now())))
 
 
 ## Sauvegarde (si serveur), arrête proprement le terrain puis revient au menu.

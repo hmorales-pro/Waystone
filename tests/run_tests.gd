@@ -154,7 +154,9 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
-	"res://tests/night_tests.gd", "res://tests/bed_tests.gd"]
+	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
+	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
+	"res://tests/world_menu_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -18507,7 +18509,7 @@ func _test_menu_rules() -> void:
 	name_edit.text_changed.emit(TEST_WORLD)
 	check(balade.disabled and voyage.disabled and not balade.button_pressed and not voyage.button_pressed,
 		"monde illisible : choix désactivé, aucune carte cochée")
-	check(status.text.contains("illisible") and status.text.contains("règles inconnues"), "statut : « %s »" % status.text)
+	check(status.text == WorldTexts.UNREADABLE % TEST_WORLD, "statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "monde illisible : le choix pour un nouveau monde n'a pas changé")
 	name_edit.text = TEST_WORLD + "_neuf"
 	name_edit.text_changed.emit(name_edit.text)
@@ -18727,7 +18729,7 @@ func _test_solo_join_refused() -> void:
 		return
 	_game = null # libérée par le changement de scène
 	var said: String = (current_scene.get_node("%Status") as Label).text
-	check(said.begins_with("La sauvegarde de « %s » sur ce monde est illisible" % nick), "le menu dit pourquoi : « %s »" % said)
+	check(said == WorldTexts.BAG_UNREADABLE % nick, "le menu dit pourquoi : « %s »" % said)
 	check(FileAccess.get_file_as_string(path) == '{"inventory": {"1": 4', "et le fichier du joueur est resté tel quel")
 	unload_current_scene()
 	_session.stop()
@@ -19056,7 +19058,7 @@ func _test_solo_join_rules() -> void:
 	hurt.store_string('{"inventory": {"1": 4')
 	hurt.close()
 	var hurt_refusal := server.check_join(9, WS.PROTOCOL_VERSION, tok, "Abime")
-	check("illisible" in hurt_refusal and FileAccess.get_file_as_string(hurt_path) == '{"inventory": {"1": 4'
+	check("ne se lit plus" in hurt_refusal and not "corrompu" in hurt_refusal and FileAccess.get_file_as_string(hurt_path) == '{"inventory": {"1": 4'
 		and FileAccess.file_exists(hurt_path + ".corrompu"), "sauvegarde illisible : entrée refusée, fichier intact (%s)" % hurt_refusal)
 	check(server.check_join(9, WS.PROTOCOL_VERSION, tok, "Nouveau venu", WS.WORLDGEN_VERSION - 1)
 		.begins_with("Version du monde"), "autre version du générateur refusée")
@@ -22306,10 +22308,11 @@ func _test_ui_sources() -> void:
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
 	var pages := ["res://scenes/main.gd", "res://scenes/main.tscn", "res://client/hud.tscn"]
-	for file in DirAccess.get_files_at("res://client/image"): # l'essai et l'écran « Image »
-		if file.ends_with(".gd"):
-			pages.append("res://client/image/" + file)
-	check(pages.size() > 10 and not FileAccess.file_exists("res://client/image/image_look.gd"), "l'essai et « Image » : pas d'allure à eux")
+	for dir: String in ["res://client/image/", "res://client/menu/"]: # l'essai et l'écran « Image », les pages des mondes
+		for file in DirAccess.get_files_at(dir):
+			if file.ends_with(".gd"):
+				pages.append(dir + file)
+	check(pages.size() > 16 and not FileAccess.file_exists("res://client/image/image_look.gd"), "l'essai et « Image » : pas d'allure à eux")
 	for path: String in pages:
 		check(by_hand.search(FileAccess.get_file_as_string(path)) == null, "%s : ni couleur ni boîte à soi" % path)
 
@@ -22320,12 +22323,12 @@ func _test_menu_pages() -> void:
 	var names := ["__a", "Test menu un", "Test menu deux"]
 	for w: String in names:
 		_remove_world(w)
-	var known := WorldSave.known_worlds()
+	var known := WorldShelf.list()
 	for i in names.size():
 		var save := WorldSave.load_or_create(names[i], 5 + i, WS.RULES_BALADE)
 		check(save != null, "(monde « %s »)" % names[i])
 		_set_world_field(names[i], "last_played_at", "2999-01-0%dT00:00:00" % (i + 1))
-	var worlds := WorldSave.known_worlds()
+	var worlds := WorldShelf.list().map(func(e: Dictionary) -> String: return e["name"])
 	check(worlds.size() == known.size() + 2 and worlds[0] == "Test menu deux" and worlds[1] == "Test menu un", "mondes connus : le dernier joué d'abord, sans ceux des outils (%s)" % [worlds])
 	var menu: Control = load("res://scenes/main.tscn").instantiate()
 	root.add_child(menu)
@@ -22345,8 +22348,8 @@ func _test_menu_pages() -> void:
 	await process_frame
 	var list: Control = menu.get_node("%WorldList")
 	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
-		and (list.get_child(1) as Button).text == "Test menu un — Balade", "la liste des mondes, avec leurs règles")
-	check((list.get_child(1) as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+		and list.get_child(1).world == "Test menu un" and list.get_child(1).note.text.ends_with("Balade"), "la liste des mondes, avec leurs règles")
+	check((list.get_child(1).open_button as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(home.visible and not others.visible, "Échap revient à la première page")
@@ -27569,6 +27572,8 @@ func _test_image_panel() -> void:
 	var keep_profile: String = session.profile
 	session.profile = "__test_image"
 	_remove_profile("__test_image")
+	var setting := [VisualSettings.quality(), VisualSettings.is_light()]
+	var wanted := VisualSettings._quality_wanted
 	var headless_size := root.size
 	root.size = Vector2i(1152, 648)
 	var menu: Control = load("res://scenes/main.tscn").instantiate()
@@ -27684,9 +27689,9 @@ func _test_image_panel() -> void:
 	check(ImageSettings.again and ImagePanel.TRIAL_LATER in _panel_texts(in_game), "en jeu : l'essai attend le retour au menu")
 	ImageSettings.again = false
 	in_game.free()
-	# « Automatique » a pris la qualité allégée du profil d'essai : les parties d'après la garderaient.
-	VisualSettings._take(was[0], false)
-	VisualSettings._quality_wanted = false
+	# « Automatique » a choisi la qualité du prochain monde : les tests d'après gardent la leur.
+	VisualSettings.give_back(setting)
+	VisualSettings._quality_wanted = wanted
 	root.size = headless_size
 	_remove_profile("__test_image")
 	session.profile = keep_profile

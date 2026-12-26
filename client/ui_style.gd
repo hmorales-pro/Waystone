@@ -102,6 +102,11 @@ const CHOICE_BUTTON := &"ChoiceButton"
 const QUIET_BUTTON := &"QuietButton"
 ## Bouton d'une ligne serrée (fabriquer, manger).
 const SMALL_BUTTON := &"SmallButton"
+## Ligne d'une liste qui défile (monde, copie) : un bouton dont le contour du clavier est
+## en dedans, pour que la liste ne le coupe pas.
+const ROW_BUTTON := &"RowButton"
+## Le petit bouton au bout d'une ligne, sans boîte (« ••• »).
+const ROW_QUIET := &"RowQuiet"
 ## Case d'un bloc dans le sac.
 const TILE_BUTTON := &"TileButton"
 const CARD := &"CardPanel"
@@ -251,10 +256,10 @@ static func swatch_focus(side: float) -> StyleBoxFlat:
 
 
 ## Contour du contrôle que le clavier désigne : autour, jamais à la place.
-static func _focus(radius := BUTTON_RADIUS) -> StyleBoxFlat:
-	var s := box(Color.TRANSPARENT, radius + 3, INK, FOCUS_WIDTH)
+static func _focus(radius := BUTTON_RADIUS, out := 3) -> StyleBoxFlat:
+	var s := box(Color.TRANSPARENT, radius + out, INK, FOCUS_WIDTH)
 	s.draw_center = false
-	s.set_expand_margin_all(3)
+	s.set_expand_margin_all(out)
 	return s
 
 
@@ -335,6 +340,10 @@ static func _buttons(t: Theme) -> void:
 	_button_type(t, SMALL_BUTTON, INK, {"normal": _button(FIELD, WOOD, 2, tight), "hover": _button(FIELD, WOOD_DARK, 2, tight),
 		"pressed": _button(PAPER_DEEP, WOOD_DARK, 1, tight), "disabled": _button(CLEAR, Color(WOOD, 0.35), 1, tight)})
 	t.set_font_size("font_size", SMALL_BUTTON, SMALL)
+	t.set_type_variation(ROW_BUTTON, "Button")
+	t.set_stylebox("focus", ROW_BUTTON, _focus(BUTTON_RADIUS, 0))
+	t.set_type_variation(ROW_QUIET, QUIET_BUTTON)
+	t.set_stylebox("focus", ROW_QUIET, _focus(BUTTON_RADIUS, 0))
 	t.set_type_variation(CHOICE_BUTTON, "Button")
 	var word := Vector2(9, 3)
 	_button_type(t, CHOICE_BUTTON, INK, {"normal": box(CLEAR, BUTTON_RADIUS, Color(WOOD, 0.5), 1, word),

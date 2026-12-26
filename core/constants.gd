@@ -2849,3 +2849,58 @@ const SAVES_DIR := "user://saves"
 const DEFAULT_WORLD_NAME := "Mon archipel"
 ## Mondes des outils et des tests : jamais proposés dans le menu.
 const TOOL_WORLD_PREFIX := "__"
+
+# --- Mondes rangés : écrire sans perdre, un seul jeu à la fois, copies, corbeille ----
+
+## Dossiers à côté de saves/, jamais dedans : une version plus ancienne du jeu n'y
+## verrait que des mondes (WorldShelf, WorldBackups).
+const COPIES_FOLDER := "copies"
+const TRASH_FOLDER := "corbeille"
+const YARD_FOLDER := "chantier"
+## Un antivirus, l'Explorateur ou une synchronisation tient parfois un fichier un court
+## moment : essais, et attente entre deux (ms) pour poser un fichier, puis pour en ouvrir
+## un ou déplacer un dossier.
+const FILE_TRIES := 10
+const FILE_RETRY_MS := 10
+const DIR_RETRY_MS := 100
+## Un seul jeu par monde (WorldHold), en ms : attente d'une fiche qui s'écrit ; d'un jeu
+## qui ne répond pas (au clic, puis dans la liste) ; entre deux regards du témoin ; d'un
+## visiteur muet. Prises tentées avant de renoncer. Prendre de force laisse au jeu figé le
+## temps de finir son fichier ; un monde disparu si longtemps est perdu pour ce jeu.
+const HOLD_NOTE_WAIT_MS := 2000
+const HOLD_ANSWER_WAIT_MS := 4000
+const HOLD_LOOK_WAIT_MS := 150
+const HOLD_TICK_MS := 50
+const HOLD_GUEST_MS := 3000
+const HOLD_TRIES := 40
+const HOLD_FORCED_WAIT_MS := 300
+const HOLD_GONE_MS := 5000
+## Le jeu vérifie que le monde est toujours à lui toutes les tant de secondes ; un
+## world.json changé par un autre se relit tant de fois, à tant de ms, avant d'y croire.
+const HOLD_CHECK_INTERVAL := 1.0
+const HOLD_DOUBT_READS := 3
+const HOLD_DOUBT_MS := 50
+## Copies de secours (WorldBackups) : une toutes les tant de secondes de jeu ; restent
+## les dernières, la première de chacun des derniers jours et des dernières semaines où
+## l'on a joué, et les dernières d'avant une nouvelle version du jeu. Pas de copie s'il
+## resterait moins de place (octets) sur le disque. Un « .tmp » plus vieux que cela
+## (secondes) est celui d'un jeu arrêté.
+const BACKUP_INTERVAL := 1800.0
+const BACKUP_RECENT := 5
+const BACKUP_DAYS := 7
+const BACKUP_WEEKS := 4
+const BACKUP_VERSIONS := 3
+const BACKUP_SPACE_KEPT := 100_000_000
+const BACKUP_TMP_AGE := 3600
+## Un système met jusqu'à une minute à poser sur le disque ce qu'on écrit. Après tant de
+## secondes de jeu, le monde remis par un retour en arrière y est (WorldShelf.live_in).
+const BACKUP_LANDED_AFTER := 90.0
+## Un fichier inconnu, dans le dossier d'un monde, plus gros que cela (octets) n'entre pas
+## dans ses copies : elles se préparent en mémoire.
+const BACKUP_FILE_MAX := 256_000_000
+## Un enregistrement raté se redit toutes les tant de secondes.
+const SAVE_FAILED_REMINDER := 120.0
+## Longueur du nom d'un monde neuf ou renommé (un nom d'avant, plus long, reste).
+const WORLD_NAME_MAX := 32
+## Moins de place que cela (octets) : un fichier refusé l'est faute de place.
+const DISK_FULL_LEFT := 1_000_000
