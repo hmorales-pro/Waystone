@@ -2,7 +2,7 @@ extends SceneTree
 ## Ajoute à chaque paquet fabriqué ce qui se lit à côté du jeu : Lis-moi.txt (jouer,
 ## la première ouverture, où sont les mondes) et Licences.txt (Godot, Voxel Tools,
 ## polices). Appelé par tools/fabriquer.sh, seul :
-##   godot --headless --path . -s tools/empaqueter.gd -- --dossier=DOSSIER "--version=0.11.0 (abc1234)"
+##   godot --headless --path . -s tools/empaqueter.gd -- --dossier=DOSSIER "--version=0.11.1 (abc1234)"
 ## DOSSIER : un sous-dossier par système (mac, windows, linux), et dedans
 ## Waystone.zip, tel que Godot l'a exporté.
 
