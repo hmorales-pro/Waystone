@@ -358,7 +358,7 @@ func _repousser(node: Node3D, pose: Array, la: Transform3D, jours: int, loin: fl
 			var b := Basis(vers.cross(Vector3.DOWN).normalized(), r[2]) * la.basis.scaled(Vector3.ONE * float(r[0]))
 			_ajouter(un, 0, Transform3D(b, Vector3(0, 0.93, 0) + vers * 0.15), pose[2])
 	else:
-		_ajouter(un, 0, Transform3D(la.basis.scaled(Vector3.ONE * JEUNE), Vector3(0, 0.80, 0)), pose[2])
+		_ajouter(un, 0, Transform3D(la.basis.scaled(Vector3.ONE * JEUNE), Vector3(0, 0.42, 0)), pose[2])
 	for rang: int in ([PRES, LOIN] if jours > 1 else [PRES]):
 		var m: Mesh = allure.maillage_buisson(rang != PRES) if pose[0] == CLE_BUISSON else allure.maillage_arbre(pose[0] / 2, pose[0] % 2, rang == LOIN)
 		_instances(node, PackedFloat32Array(un[0]), m, allure.matiere_arbre(), loin if rang == LOIN else 0.0, loin if rang == PRES else 0.0)

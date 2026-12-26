@@ -231,7 +231,7 @@ func suite(nom: String, t: Vector4i) -> void:
 				world.apply_block_change(b, Blocks.AIR)
 			var n := await calme()
 			if "usec_taille" in game.forest and not liste.is_empty():
-				print("TAILLÉ en %.1f ms" % (game.forest.usec_taille / 1000.0))
+				print("TAILLÉ en %.1f ms, triangles %s" % [game.forest.usec_taille / 1000.0, triangles(cellule)])
 			var img := await photo("%s_%s_%s" % [nom, v, e])
 			if avant == null:
 				avant = img
@@ -242,6 +242,20 @@ func suite(nom: String, t: Vector4i) -> void:
 			for b in liste + poses:
 				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
 			await calme()
+
+
+## Triangles d'un arbre taillé : [de près, de loin, son ombre], et ceux de l'arbre entier.
+func triangles(c: Vector2i) -> Array:
+	var f: ForetView = game.forest
+	var out := []
+	for m: MultiMeshInstance3D in f._tailles[c]["node"].get_children():
+		out.append((m.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
+	var t := WorldFeatures.tree_cell(shape, c.x, c.y)
+	var cle: int = ForetView.pose_de(shape, f.allure, t, f.buissons)[0]
+	var entier := []
+	for rang in 3:
+		entier.append((f.tableaux_de(cle, rang)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
+	return [out, entier]
 
 
 ## Un petit plancher autour du tronc, et une échelle de planches.
