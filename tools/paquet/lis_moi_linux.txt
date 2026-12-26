@@ -1,0 +1,31 @@
+WAYSTONE {version}
+
+JOUER
+
+Sors le jeu du .zip et ouvre Waystone d'un double-clic. Garde ensemble les fichiers
+de ce dossier. S'il ne s'ouvre pas, ouvre un terminal dans ce dossier et écris
+./Waystone (ou, si c'est refusé, chmod +x Waystone, puis ./Waystone).
+
+À PLUSIEURS, SUR LE MÊME RÉSEAU
+
+Tout le monde a la même version du jeu, et son pseudo.
+
+1. L'un ouvre son monde : « À plusieurs… », « Héberger ». Son adresse : hostname -I
+2. Les autres : « À plusieurs… », cette adresse, « Rejoindre ».
+
+TES MONDES
+
+Ils ne sont pas dans ce dossier. Pour changer de version, remplace ce dossier par
+le nouveau : tu retrouves tout. Ils sont ici :
+~/.local/share/godot/app_userdata/Waystone
+
+Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
+- s'il n'a jamais servi à jouer, copie-y tout ce dossier Waystone ;
+- sinon, copie seulement ton monde : c'est un dossier, dans « saves ». Garde le même
+  pseudo, ton sac t'y attend. Si des amis y ont joué, le jeu demande si c'est bien
+  toi : « C'est moi, reprendre son sac ».
+
+MERCI
+
+Waystone est fait avec Godot Engine, Voxel Tools, et les polices Alegreya Sans,
+Bellota et DejaVu Sans. Leurs licences sont dans Licences.txt.

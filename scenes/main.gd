@@ -34,6 +34,8 @@ const LEFT_MARGIN_PART := 0.06
 const TOP_MARGIN := 16
 ## « Touches », « Image » et « Quitter », au coin bas droit de la fenêtre.
 const CORNER_MARGIN := 24.0
+## À côté, le numéro de version, si la fenêtre a au moins cette largeur.
+const VERSION_ROOM := 1000.0
 ## Titre : part de la hauteur de la fenêtre, bornée.
 const TITLE_PART := 0.125
 const TITLE_MIN := 52
@@ -78,6 +80,7 @@ var trash_page := TrashPage.new()
 ## qui ouvre un monde, ce qu'on peut faire d'un refus.
 var worlds_news := MenuNews.new()
 var offers := HBoxContainer.new()
+var _version: Label
 var _connecting := false
 ## Un travail se fait dans un fil : le menu ne prend plus rien (`work`).
 var _working := false
@@ -251,6 +254,12 @@ func _dress() -> void:
 	%Card.custom_minimum_size.x = CARD_WIDTH
 	%Sheet.add_theme_constant_override("scrollbar_h_separation", MenuPage.SCROLL_GAP)
 	%Subtitle.add_theme_font_size_override("font_size", SUBTITLE_SIZE)
+	_version = Label.new()
+	_version.name = "Version"
+	_version.text = "Version %s" % ProjectSettings.get_setting("application/config/version")
+	_version.theme_type_variation = UiStyle.WORLD_SMALL
+	%Corner.add_child(_version)
+	%Corner.move_child(_version, 0)
 	resized.connect(_fit)
 	%Pages.minimum_size_changed.connect(_fit_sheet, CONNECT_DEFERRED)
 	_fit()
@@ -326,6 +335,7 @@ func _fit() -> void:
 	%Corner.offset_bottom = -CORNER_MARGIN
 	%Corner.offset_left = %Corner.offset_right
 	%Corner.offset_top = %Corner.offset_bottom
+	_version.visible = size.x >= VERSION_ROOM
 	_fit_sheet()
 
 

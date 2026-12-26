@@ -1768,6 +1768,9 @@ const REMOTE_LABEL_PIXEL_SIZE := 0.0012
 const REFUSED_DISCONNECT_DELAY := 0.5
 ## Délai max (s) pour entrer dans la partie après la connexion.
 const JOIN_TIMEOUT := 15.0
+## L'hôte coupé du réseau rouvre sa partie après ce délai (s), doublé à chaque échec : assez
+## court pour que l'ami qui frappe (ENet redemande à 0,5 s, 1,5 s…) trouve la porte ouverte.
+const HOST_REOPEN_DELAY := 0.2
 ## Durée d'affichage des messages « X a rejoint la partie » (s).
 const NOTIFICATION_DURATION := 5.0
 const NOTIFICATION_WIDTH := 390.0

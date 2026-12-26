@@ -221,8 +221,9 @@ func _update_avatar() -> void:
 			< WS.THIRD_PERSON_MIN_DISTANCE
 		player.avatar.set_head_shown(not too_close)
 		# Caméra poussée contre le corps par un mur : le Passeur s'efface
-		# avant de couvrir l'écran ou la barre de blocs.
-		var fade := 0.0
+		# avant de couvrir l'écran ou la barre de blocs. En photo, il s'efface quand elle
+		# part de son œil : elle ne montrerait que son écharpe et ses épaules, de dedans.
+		var fade := 1.0 if mode == Mode.PHOTO and too_close else 0.0
 		if not first and mode != Mode.PHOTO:
 			var view := camera.get_viewport().get_visible_rect().size
 			var pitch := asin(clampf(-camera.global_basis.z.normalized().y, -1.0, 1.0))

@@ -156,7 +156,7 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
-	"res://tests/world_menu_tests.gd"]
+	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -366,6 +366,7 @@ func _list_tests() -> void:
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("vocabulaire : aucun mot interdit dans les textes du jeu", _test_vocabulary)
 	_test("démarrage : module du terrain absent, message clair", _test_startup_check)
+	_test("versions à télécharger : tout le jeu, rien d'autre, les mêmes mondes", _test_packages)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
 	_test("compteur de jours : moments, aube franchie une seule fois", _test_day_counter)
@@ -488,6 +489,7 @@ func _list_tests() -> void:
 	await _test_async("menu : page des touches (bouton, touche, champ de texte)", _test_menu_keys)
 	await _test_async("menu : le dernier monde en un clic, la liste des mondes, à plusieurs", _test_menu_pages)
 	await _test_async("image : l'écran, au menu et en jeu", _test_image_panel)
+	await _test_async("image : l'ordinateur se mesure sans terminal", _test_image_measure)
 	await _test_async("image : la scène de l'essai se bâtit sans monde et ne laisse rien", _test_image_scene)
 	_begin_lot("la partie du monde de test") # chacun reprend la partie où l'autre la laisse
 	await _test_async("partie solo : le joueur atterrit sur le terrain", _test_solo_spawn)
@@ -18566,6 +18568,31 @@ func _test_startup_check() -> void:
 	# Windows : la commande se lance dans Git Bash, son terminal ne la connaît pas.
 	check(script.problem(false, false, false, "Windows").contains("ouvre Git Bash") and script.problem(false, false, false, "macOS").contains("ouvre un terminal"),
 		"où lancer la commande, selon le système")
+	# Version à télécharger : ni projet, ni commande, ni module à installer.
+	var alone: String = script.problem(false, false, false, "Windows", true)
+	var torn: String = script.problem(false, false, false, "macOS", true)
+	var broken: String = script.problem(true, true, false, "Windows", true)
+	var texts := [alone, torn, broken]
+	check(script.problem(true, true, true, "Windows", true).is_empty(), "version à télécharger, tout est là : rien à dire")
+	check(alone.contains("Extraire tout") and not torn.contains(".zip") and not broken.contains(".zip") and broken.contains("abîmé"),
+		"version à télécharger : le .zip pas sorti, un fichier perdu, un jeu abîmé")
+	# Le fichier est là, et l'ordinateur n'en veut pas : quoi faire, selon le système.
+	for case: Array in [["macOS", "« Ouvrir quand même »"], ["Windows", "« Historique de protection »"], ["Linux", "télécharge-le"]]:
+		var blocked: String = script.problem(false, true, false, case[0], true)
+		check(blocked.begins_with(script.PACKAGE_BLOCKED) and blocked.contains(case[1]), "fichier bloqué par %s : où le permettre" % case[0])
+		texts.append(blocked)
+	check(script.library_beside("res://addons/zylann.voxel/bin") and not script.library_beside("res://core") and not script.library_beside("res://nulle part"),
+		"la bibliothèque du terrain se reconnaît à son nom")
+	# Carte graphique trop ancienne : le jeu s'ouvre en plus simple, et le dit.
+	check(script.PLAIN_RENDERER == WS.RENDERER_COMPATIBILITY and script.plainer(WS.RENDERER_FORWARD_PLUS).is_empty(), "le dessin prévu : rien à dire")
+	for system in ["Windows", "macOS"]:
+		var plain: String = script.plainer(WS.RENDERER_COMPATIBILITY, system)
+		check(plain.contains("jouer quand même") and plain.contains("Windows Update") == (system == "Windows"), "carte trop ancienne, %s : jouer quand même, ou se mettre à jour" % system)
+		check(_forbidden_words(PackedStringArray([plain])).is_empty() and not plain.contains("Vulkan"), "et sans jargon")
+	for t: String in texts:
+		check(not t.contains("tools/") and not t.contains("projet") and not t.contains("terminal") and not t.contains("Voxel") and t.contains("mondes"),
+			"version à télécharger : aucun mot du projet, et les mondes sont saufs")
+	check(_forbidden_words(PackedStringArray(texts)).is_empty(), "version à télécharger : vocabulaire")
 	# Le bash de macOS (3.2) prend un accent ou « … » collé à $NOM pour la
 	# suite du nom : « variable inconnue », et l'installation s'arrête.
 	var glued := RegEx.create_from_string("\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7F]")
@@ -18590,6 +18617,120 @@ func _test_startup_check() -> void:
 			"tools/jouer.sh, GODOT=%s : « %s »" % [case[0], said])
 
 
+## Les réglages d'export et tools/fabriquer.sh. Un fichier qui n'est pas une ressource
+## Godot ne part que si un filtre le nomme ; oublié, le jeu tourne sans bêtes ni carnet.
+func _test_packages() -> void:
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "export_presets.cfg se lit")
+	var platforms := {"Mac": "macOS", "Windows": "Windows Desktop", "Linux": "Linux"}
+	var sections := {}
+	for i in platforms.size():
+		var part := "preset.%d" % i
+		sections[cfg.get_value(part, "name", "")] = part
+	check(sections.keys() == platforms.keys(), "un réglage par système : %s" % [sections.keys()])
+	# Sans ces règles, une espace insécable coupe la ligne dans les versions à télécharger seulement.
+	check(ProjectSettings.get_setting("internationalization/locale/include_text_server_data", false) == true, "les règles de coupure des lignes partent avec le jeu")
+	# Ce que le jeu lit lui-même (FileAccess), et les licences des polices.
+	var needed := _files_under("res://content")
+	for file in _files_under("res://client/polices"):
+		if file.ends_with(".txt"):
+			needed.append(file)
+	check(needed.size() >= 5 and needed.has(WS.CARNET_CONTENT_PATH) and needed.has(WS.ITEMS_CONTENT_PATH) and needed.has(WS.ANIMALS_CONTENT_PATH),
+		"fichiers que le jeu lit lui-même : %d" % needed.size())
+	var own := ["core/session.gd", "client/ui_style.gd", "world/world.gd", "server/game_server.gd", "vehicles/raft.gd", "scenes/main.tscn"]
+	for name: String in platforms:
+		var part: String = sections.get(name, "")
+		check(cfg.get_value(part, "platform", "") == platforms[name] and cfg.get_value(part, "export_filter", "") == "all_resources", "%s : toutes les ressources" % name)
+		var taken := PackedStringArray((cfg.get_value(part, "include_filter", "") as String).split(",", false))
+		var left := PackedStringArray((cfg.get_value(part, "exclude_filter", "") as String).split(",", false))
+		for file in needed:
+			check(_matches(file, taken) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
+		for file: String in own:
+			check(FileAccess.file_exists("res://" + file) and not _matches(file, left), "%s : %s part avec le jeu" % [name, file])
+		var beside := ["tests/run_tests.gd", "tools/vues.gd", "tools/paquet/icone.webp", "docs/exemples_jalon14/a.json", "build/Waystone.zip"]
+		# Les icônes des autres systèmes : Godot les mettrait partout de lui-même.
+		beside.append((ProjectSettings.get_setting("application/config/macos_native_icon") as String).trim_prefix("res://"))
+		if name != "Windows":
+			beside.append((ProjectSettings.get_setting("application/config/windows_native_icon") as String).trim_prefix("res://"))
+		for file: String in beside:
+			check(_matches(file, left) and not _matches(file, taken), "%s : %s n'y a rien à faire" % [name, file])
+		var options := part + ".options"
+		check(cfg.get_value(options, "debug/export_console_wrapper", 1) == 0, "%s : pas de fenêtre de console" % name)
+		if name == "Mac":
+			check(cfg.get_value(options, "binary_format/architecture", "") == "universal" and cfg.get_value(options, "display/high_res", false), "Mac : les deux processeurs, écran Retina")
+			# Signature ad hoc de Godot ; la bibliothèque du terrain est signée pareil, sans équipe.
+			check(cfg.get_value(options, "codesign/codesign", 0) == 1 and cfg.get_value(options, "codesign/entitlements/disable_library_validation", false), "Mac : signé, et le module du terrain se charge")
+			check(cfg.get_value(options, "codesign/entitlements/app_sandbox/enabled", true) == false, "Mac : pas de bac à sable, qui rangerait les mondes ailleurs")
+			check((cfg.get_value(options, "application/additional_plist_content", "") as String).contains("<key>NSLocalNetworkUsageDescription</key>"), "Mac : dit pourquoi le réseau local")
+			check(cfg.get_value(options, "application/bundle_identifier", "") == "jeu.waystone", "Mac : le nom du paquet ne change plus, les autorisations y tiennent")
+		else:
+			# Le jeu dans le programme : sans la bibliothèque d'à côté, il s'ouvre et le dit.
+			check(cfg.get_value(options, "binary_format/embed_pck", false) and cfg.get_value(options, "binary_format/architecture", "") == "x86_64", "%s : un programme, 64 bits" % name)
+	# Le jeu n'a besoin d'aucun fichier laissé de côté.
+	var outside := RegEx.create_from_string("res://(tests|tools|docs|build)/")
+	for folder in ["core", "server", "client", "scenes", "vehicles", "world"]:
+		for file in _files_under("res://" + folder):
+			if file.get_extension() in ["gd", "tscn", "gdshader", "gdshaderinc"]:
+				if outside.search(FileAccess.get_file_as_string(file)) != null:
+					check(false, "%s demande un fichier qui ne part pas" % file)
+	# Les mêmes mondes et le même profil que tools/jouer.sh : user:// vient du nom du jeu.
+	# (Les tests ont le leur, réglé en mémoire : c'est le fichier qui compte.)
+	var project := FileAccess.get_file_as_string("res://project.godot")
+	check(project.contains("config/name=\"Waystone\"") and not project.contains("use_custom_user_dir"), "les mondes restent dans app_userdata/Waystone")
+	var version: String = ProjectSettings.get_setting("application/config/version")
+	check(RegEx.create_from_string("^\\d+\\.\\d+\\.\\d+$").search(version) != null, "numéro de version : %s" % version)
+	# L'icône : une image par taille dans celles du Mac et de Windows, à l'œil comme en petit.
+	check(FileAccess.file_exists(ProjectSettings.get_setting("application/config/icon")), "icône : la fenêtre et le gestionnaire de projets")
+	var icns := FileAccess.get_file_as_bytes(ProjectSettings.get_setting("application/config/macos_native_icon"))
+	check(icns.slice(0, 4).get_string_from_ascii() == "icns" and icns.size() == (icns[4] << 24 | icns[5] << 16 | icns[6] << 8 | icns[7]), "icône : celle du Mac est entière")
+	var ico_path: String = ProjectSettings.get_setting("application/config/windows_native_icon")
+	var ico := FileAccess.get_file_as_bytes(ico_path)
+	var sizes := []
+	for i in ico.decode_u16(4):
+		var image := Image.new()
+		var at := ico.decode_u32(6 + 16 * i + 12)
+		check(image.load_png_from_buffer(ico.slice(at, at + ico.decode_u32(6 + 16 * i + 8))) == OK, "icône : l'image %d de Windows se lit" % i)
+		sizes.append(image.get_width())
+	check(sizes == [16, 32, 48, 64, 128, 256], "icône : les tailles de Windows (%s)" % [sizes])
+	check(_matches(ico_path, PackedStringArray((cfg.get_value(sections["Windows"], "include_filter", "") as String).split(",", false))),
+		"icône : celle de Windows part avec le jeu, sa fenêtre la lit")
+	for system: String in ["mac", "windows", "linux"]:
+		var text := FileAccess.get_file_as_string("res://tools/paquet/lis_moi_%s.txt" % system)
+		check(text.contains("{version}") and text.contains("app_userdata") and text.contains("Waystone") and _forbidden_words(PackedStringArray([text])).is_empty(),
+			"Lis-moi.txt (%s) : la version, et où sont les mondes" % system)
+		# Ce qu'il fait faire dans le jeu s'y appelle bien ainsi.
+		var menu_text := FileAccess.get_file_as_string("res://scenes/main.tscn")
+		for button in ["À plusieurs…", "Héberger", "Rejoindre"]:
+			check(text.contains("« %s »" % button) and menu_text.contains("text = \"%s\"" % button), "Lis-moi.txt (%s) : « %s »" % [system, button])
+		check(text.contains("« saves »") and text.contains("Licences.txt") and text.count("\n") <= 50, "Lis-moi.txt (%s) : emporter un monde, les licences, et court" % system)
+	var here := ProjectSettings.globalize_path("res://")
+	for case: Array in [["GODOT='/rien/godot'", "", "Godot n'est pas ici : /rien/godot"], ["", "amiga", "Je ne connais pas « amiga »"]]:
+		var out: Array = []
+		var code := OS.execute("bash", ["-c", "cd '%s' && %s tools/fabriquer.sh %s" % [here, case[0], case[1]]], out, true)
+		if code < 0:
+			print("    (pas de bash ici : tools/fabriquer.sh n'est pas essayé)")
+			break
+		check(code == 1 and str(out[0]).begins_with(case[2]), "tools/fabriquer.sh : « %s »" % str(out[0]).strip_edges())
+
+
+## Tous les fichiers sous `path`, sous-dossiers compris.
+func _files_under(path: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for file in DirAccess.get_files_at(path):
+		out.append(path.path_join(file))
+	for folder in DirAccess.get_directories_at(path):
+		out.append_array(_files_under(path.path_join(folder)))
+	return out
+
+
+## Comme l'export de Godot : un filtre se compare au chemin entier, « * » passant les « / ».
+func _matches(file: String, filters: PackedStringArray) -> bool:
+	for f in filters:
+		if file.trim_prefix("res://").matchn(f.strip_edges()):
+			return true
+	return false
+
+
 ## Écran du contrôle : rien sur un projet sain ; sinon tout s'arrête derrière
 ## lui, et son bouton marche malgré la pause.
 func _test_startup_screen(script: GDScript, text: String) -> void:
@@ -18602,11 +18743,28 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	paused = false
 	var layers := node.find_children("*", "CanvasLayer", true, false)
 	var buttons := node.find_children("*", "Button", true, false)
-	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == text)
+	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.replace("\u00a0", " ") == text)
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
 		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
 	node.free()
+	# Quand on peut jouer quand même : le premier bouton rend la partie.
+	node = script.new()
+	root.add_child(node)
+	node.show_problem(text, script.PLAIN_TITLE, true)
+	was_paused = paused
+	buttons = node.find_children("*", "Button", true, false)
+	(buttons[0] as Button).pressed.emit()
+	check(was_paused and not paused and buttons.size() == 2 and buttons[0].text == script.PLAY and node.get_child(0).is_queued_for_deletion(), "« Jouer quand même » : l'écran s'en va, le jeu continue")
+	paused = false
+	node.free()
+	# Le reste du jeu : sans script (la version à télécharger ferait tourner même ceux qui
+	# ne se compilent pas, et se fermerait d'un coup), caché, et bientôt parti.
+	var menu := UiStroke.new()
+	var part := UiStroke.new()
+	menu.add_child(part)
+	script._put_away(menu)
+	check(menu.get_script() == null and part.get_script() == null and not menu.visible and menu.is_queued_for_deletion(), "le menu cassé ne tourne pas derrière l'écran")
 
 
 ## Vocabulaire (plan du jalon 10, §1) dans tout ce que le jeu peut écrire :
@@ -19901,7 +20059,7 @@ func _test_solo_cameras() -> void:
 	check(rig.mode == CameraRig.Mode.PHOTO and rig.camera.current, "P : mode photo")
 	check(not hud.visible and not player.arms.visible, "interface et bras masqués")
 	check(player.interaction.target == null and not player.interaction._marker.visible, "rien n'est visé")
-	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "le Passeur se voit")
+	check(player.avatar.get_shadow_mode() == GeometryInstance3D.SHADOW_CASTING_SETTING_ON and player.avatar._fade >= 1.0, "le Passeur se voit, sauf de dedans")
 	var feet := player.global_position
 	var cam0 := rig.camera.global_position
 	Input.action_press("move_forward")
@@ -19909,7 +20067,7 @@ func _test_solo_cameras() -> void:
 	Input.action_release("move_forward")
 	check(Vector2(player.global_position.x - feet.x, player.global_position.z - feet.z).length() < 0.01,
 		"le Passeur ne bouge plus")
-	check(rig.camera.global_position.distance_to(cam0) > 1.0, "la caméra libre, si")
+	check(rig.camera.global_position.distance_to(cam0) > 1.0 and player.avatar._fade == 0.0, "la caméra libre, si, et elle le voit")
 	check(server.get_player(me).position.distance_to(player.global_position) < 0.5, "sa position part toujours au serveur")
 	for k: Key in [KEY_TAB, KEY_M, KEY_J, KEY_E]:
 		root.push_input(_key(k))
@@ -22269,8 +22427,9 @@ func _test_ui_fonts() -> void:
 		if f.ends_with(".woff2"):
 			weight += FileAccess.get_file_as_bytes(UiStyle.FONT_DIR + f).size()
 	check(weight > 0 and weight < 300_000, "polices : %d Ko" % [weight / 1000])
-	for licence in ["LICENCE_alegreya_sans.txt", "LICENCE_bellota.txt"]:
-		check(licence in files and FileAccess.get_file_as_string(UiStyle.FONT_DIR + licence).contains("SIL OPEN FONT LICENSE"), "%s : libre" % licence)
+	var free := {"LICENCE_alegreya_sans.txt": "SIL OPEN FONT LICENSE", "LICENCE_bellota.txt": "SIL OPEN FONT LICENSE", "LICENCE_signes.txt": "Bitstream Vera Fonts Copyright"}
+	for licence: String in free:
+		check(licence in files and FileAccess.get_file_as_string(UiStyle.FONT_DIR + licence).contains(free[licence]), "%s : libre" % licence)
 	# Tous les accents du français (« Ÿ », de quelques noms de lieux, vient de la
 	# police de Godot, comme ce qui n'est pas une lettre : « ∞ »).
 	var letters := "àâäçéèêëîïôöùûüÿœæÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŒÆ«»’—–…·×°€0123456789"
@@ -27366,7 +27525,7 @@ func _test_image_settings() -> void:
 static func _image_row(minute: float, fps: float, script: float, gpu: float, gauge := 0.5, nodes := 900) -> Dictionary:
 	return {"time": minute * 60.0, "fps": fps, "worst": 24.0, "script": script, "physics": 0.4, "render": 1.0, "gpu": gpu, "scale": 0.77,
 		"pixels": Vector2i(2560, 1600), "gauge": gauge, "nodes": nodes, "memory": 300.0, "video": 500.0, "draws": 700, "shapes": 900.0,
-		"jobs": 0, "edits": 12, "region": "plaine", "hour": "14 h 20", "focused": true}
+		"jobs": 0, "edits": 12, "region": "plaine", "hour": "14 h 20", "focused": true, "quality": WS.QUALITY_MEDIUM}
 
 
 func _test_image_report() -> void:
@@ -27427,13 +27586,24 @@ func _test_image_report() -> void:
 	var short: Array[Dictionary] = []
 	for i in 5:
 		short.append(_image_row(i / 6.0, 20.0, 3.0, 40.0))
-	check(text_of.call(same, short).contains("Quoi faire : dans « Image »"), "courte et lente : quoi faire, tout de suite")
+	check(text_of.call(same, short).contains("Quoi faire : dans « Image », choisis la qualité « basse »"), "courte et lente : quoi faire, tout de suite")
+	for rows: Array in [short, heavy]:
+		var low := rows.duplicate(true)
+		for r: Dictionary in low:
+			r["quality"] = WS.QUALITY_LOW
+		var told_low: String = text_of.call(same, low)
+		check(told_low.contains("baisse la définition") and not told_low.contains("la qualité « basse »"), "déjà en « basse » : on ne conseille pas d'y passer (« %s »)" % told_low)
 	var part := _image_trial("s")
 	part["whole"] = false
 	check("\n".join(ImageReport.trial_lines(part)).contains("n'a pas fini de se bâtir"), "« scène incomplète » s'explique")
 	text = text_of.call(same, heavy)
 	check(text.contains("ne ralentit pas") and text.contains("Le jeu demande plus à la fin") and text.contains("le processeur")
 		and not text.contains("la carte graphique ("), "même scène, même coût, partie plus chère : le jeu s'alourdit, et où")
+	var uncounted := heavy.duplicate(true)
+	for r in uncounted:
+		r["memory"] = 0.0
+	check(text.contains("mémoire +") and not text_of.call(same, uncounted).contains("mémoire") and text_of.call(same, uncounted).contains("nœuds +"),
+		"version à télécharger, mémoire pas comptée : on n'en dit rien")
 	var drawn: Array[Dictionary] = []
 	var eased: Array[Dictionary] = []
 	for i in 20:
@@ -27583,8 +27753,10 @@ func _test_image_panel() -> void:
 	var button: Button = menu.get_node("%ImageButton")
 	var panel: ImagePanel = menu.get_node("ImagePanel")
 	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
-	check(corner == ["KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+	check(corner == ["Version", "KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
 		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
+	var version: Label = menu.get_node("%Corner/Version")
+	check(version.text == "Version %s" % ProjectSettings.get_setting("application/config/version") and version.visible, "la version du jeu se lit au menu")
 	button.pressed.emit()
 	await process_frame
 	check(root.gui_get_focus_owner() is Button and root.gui_get_focus_owner().text == ImagePanel.AUTO_TEXT
@@ -27692,6 +27864,83 @@ func _test_image_panel() -> void:
 	# « Automatique » a choisi la qualité du prochain monde : les tests d'après gardent la leur.
 	VisualSettings.give_back(setting)
 	VisualSettings._quality_wanted = wanted
+	root.size = headless_size
+	_remove_profile("__test_image")
+	session.profile = keep_profile
+
+
+## « Mesurer l'ordinateur » : la même mesure que --mesure, demandée d'un clic, puis son
+## compte rendu, à copier ou à montrer dans son dossier.
+func _test_image_measure() -> void:
+	var session: Node = root.get_node("Session")
+	var keep_profile: String = session.profile
+	session.profile = "__test_image"
+	_remove_profile("__test_image")
+	ImageReport.path = "user://__test_mesure.txt"
+	DirAccess.remove_absolute(ImageReport.path)
+	var headless_size := root.size
+	root.size = Vector2i(1152, 648)
+	var menu: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var panel: ImagePanel = menu.get_node("ImagePanel")
+	panel.open()
+	await _frames(2)
+	var texts := _panel_texts(panel)
+	check(ImagePanel.MEASURE_TEXT in texts and ImagePanel.MEASURE_NOTE in texts and not ImagePanel.COPY_TEXT in texts and not ImageReport.asked(),
+		"rien de mesuré : l'écran propose, rien n'est en route")
+	check(not panel._scroll.get_v_scroll_bar().visible, "tout tient dans 1152 × 648 sans défiler")
+	_press_text(panel, ImagePanel.MEASURE_TEXT)
+	await process_frame
+	check(ImageReport.asked() and ImageReport.wants_trial() and panel.visible and ImagePanel.STOP_TEXT in _panel_texts(panel), "un clic : la mesure est en route, et son premier essai demandé")
+	# Le premier essai passé : rien à comparer, on n'insiste pas.
+	ImageReport.note_trial({})
+	check(not ImageReport.asked() and ImageReport.kept().is_empty(), "essai passé : la mesure s'arrête, sans compte rendu")
+	ImageReport.start()
+	var report := ImageReport.new()
+	report.name = ImageReport.NODE_NAME
+	root.add_child(report)
+	ImageReport.note_trial(_image_trial("s"))
+	panel._rebuild()
+	check(ImagePanel.MEASURE_ON in _panel_texts(panel) and not ImagePanel.COPY_TEXT in _panel_texts(panel) and not ImageReport.wants_trial(), "premier essai fait : jouer, puis revenir")
+	_press_text(panel, ImagePanel.STOP_TEXT)
+	check(not ImageReport.asked() and not root.has_node(ImageReport.NODE_NAME) and ImagePanel.COPY_TEXT in _panel_texts(panel) and ImagePanel.MEASURE_NOTE in _panel_texts(panel),
+		"arrêtée avant d'avoir joué : ce qui est mesuré se garde, sans conseil hors de propos")
+	ImageReport.start()
+	report = ImageReport.new()
+	report.name = ImageReport.NODE_NAME
+	root.add_child(report)
+	ImageReport.note_trial(_image_trial("s"))
+	for i in 20:
+		var row := _image_row(i / 6.0, 60.0 - i, 3.0 + i * 0.1, 9.0 + i * 0.35)
+		report.rows.append(row)
+		report._lines.append(ImageReport.row_text(row))
+	ImageReport._rows_since = report.rows.size()
+	check(ImageReport.wants_trial(), "assez joué : l'essai revient au menu")
+	ImageReport.note_trial(_image_trial("s", WS.QUALITY_MEDIUM, 2, 1.4))
+	check(not ImageReport.asked() and ImageReport.fresh and not root.has_node(ImageReport.NODE_NAME), "second essai : la mesure est finie, elle s'arrête d'elle-même")
+	var kept := ImageReport.kept()
+	check(kept.contains("Essai 2") and kept.contains("ton ordinateur chauffe") and not kept.contains("--mesure"), "le compte rendu est dans son fichier")
+	panel._rebuild()
+	texts = _panel_texts(panel)
+	check(ImageReport.to_do(kept).begins_with("Quoi faire : branche") and ImageReport.to_do(kept) in texts and not ImageReport.fresh
+		and ImagePanel.COPY_TEXT in texts and ImagePanel.SHOW_TEXT in texts and ImagePanel.MEASURE_TEXT in texts, "l'écran dit quoi faire, et donne le compte rendu")
+	await _frames(2)
+	check(not panel._scroll.get_v_scroll_bar().visible, "avec le compte rendu aussi, tout tient sans défiler")
+	menu.free()
+	# Dans une partie : le premier essai attend le menu.
+	var in_game := ImagePanel.new()
+	in_game.in_game = true
+	root.add_child(in_game)
+	in_game.open()
+	_press_text(in_game, ImagePanel.MEASURE_TEXT)
+	check(ImageReport.asked() and ImagePanel.MEASURE_LATER in _panel_texts(in_game), "en jeu : la mesure commence au retour au menu")
+	in_game.free()
+	ImageReport.stop()
+	ImageReport.trials.clear()
+	ImageReport._rows_since = 0
+	DirAccess.remove_absolute(ImageReport.path)
+	ImageReport.path = WS.IMAGE_REPORT_FILE
 	root.size = headless_size
 	_remove_profile("__test_image")
 	session.profile = keep_profile

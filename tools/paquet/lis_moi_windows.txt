@@ -1,0 +1,51 @@
+WAYSTONE {version}
+
+JOUER
+
+1. Sors d'abord le jeu du .zip : clic droit sur le .zip, « Extraire tout ».
+2. Dans le nouveau dossier, ouvre Waystone d'un double-clic. Garde ensemble les
+   fichiers de ce dossier : le jeu a besoin des deux.
+
+LA PREMIÈRE FOIS, WINDOWS REFUSE
+
+C'est normal : Windows ne connaît pas ce jeu. À faire une fois par version :
+dans « Windows a protégé votre ordinateur », clique sur « Informations
+complémentaires », puis sur « Exécuter quand même ».
+
+Si c'est le « Contrôle intelligent des applications » de Windows 11 qui le bloque,
+il n'y a pas de bouton pour passer : il n'accepte que les jeux signés, et celui-ci
+ne l'est pas. Il protège tout l'ordinateur : le couper ou non, c'est à toi de voir
+(Sécurité Windows, « Contrôle des applications et du navigateur »).
+
+À PLUSIEURS, SUR LE MÊME RÉSEAU
+
+Tout le monde a la même version du jeu, sur Mac comme sur Windows, et son pseudo.
+
+1. L'un ouvre son monde : « À plusieurs… », « Héberger ». Son adresse : Paramètres,
+   « Réseau et Internet », sa connexion, « Propriétés », « Adresse IPv4 ».
+2. Les autres : « À plusieurs… », cette adresse, « Rejoindre ».
+
+Si Windows demande si Waystone peut passer le pare-feu, réponds « Autoriser ». Pour
+changer d'avis : Sécurité Windows, « Pare-feu et protection du réseau »,
+« Autoriser une application via le pare-feu ».
+
+TES MONDES
+
+Ils ne sont pas dans ce dossier. Pour changer de version, remplace ce dossier par
+le nouveau : tu retrouves tout. Ils sont ici (à coller dans la barre d'adresse d'un
+dossier) : %APPDATA%\Godot\app_userdata\Waystone
+
+Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
+- s'il n'a jamais servi à jouer, copie-y tout ce dossier Waystone. Sur Mac, il se
+  range dans ~/Library/Application Support/Godot/app_userdata ;
+- sinon, copie seulement ton monde : c'est un dossier, dans « saves ». Garde le même
+  pseudo, ton sac t'y attend. Si des amis y ont joué, le jeu demande si c'est bien
+  toi : « C'est moi, reprendre son sac ».
+
+MERCI
+
+Waystone est fait avec Godot Engine, Voxel Tools, et les polices Alegreya Sans,
+Bellota et DejaVu Sans. Leurs licences sont dans Licences.txt.
+
+Il faut Windows 10 ou 11, en 64 bits. Si le jeu ne s'ouvre pas, mets à jour le
+pilote de ta carte graphique.
