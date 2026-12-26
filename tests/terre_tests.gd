@@ -12,6 +12,7 @@ func _init(tests: Object) -> void:
 
 func run() -> void:
 	t._test("terre : l'affichage a les mêmes triangles que le serveur", _test_same_triangles)
+	t._test("terre : aucune face repliée sur elle-même", _test_no_flap)
 	t._test("terre : la douceur dit où l'on est (lèvre, fond, butte, puits, galerie)", _test_softness)
 
 
@@ -33,6 +34,38 @@ func _test_same_triangles() -> void:
 		triangles += plain.cells.size()
 		other += int(plain.pos != shown.pos or plain.cells != shown.cells or plain.starts != shown.starts)
 	t.check(triangles > 8 * 512 and other == 0, "%d triangles dans huit carrés remués, %d carrés dessinés autrement" % [triangles, other])
+
+
+## Dans une pente, le flanc d'un bloc qui tient tout entier sur la peau n'est qu'une ligne :
+## un trou à côté la courbe, elle ne devient pas pour autant une feuille à deux côtés
+## (des pierres de minerai s'y plantaient, sans savoir dans quel sens).
+func _test_no_flap() -> void:
+	ShownGround.prepare_tables()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var faces := 0
+	var flaps := 0
+	for c: Vector2i in t._shown_sites(shape, 40, 21):
+		var edits := ChunkEdits.new()
+		for k in 6: # six trous d'un bloc, en damier
+			var p := Vector3i(c.x + k % 3 * 2, 0, c.y + k / 3 * 2)
+			p.y = shape.surface_height(p.x, p.z) - 1
+			edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+		var g := ShownGround.new()
+		g.read(shape, edits, c.x - 4, c.y - 4, 12)
+		g.build_faces()
+		var i := 0
+		while i < g.cells.size():
+			var code := g.cells[i]
+			var way := Vector3.ZERO
+			var area := 0.0
+			while i < g.cells.size() and g.cells[i] == code:
+				var n := (g.pos[i * 3 + 2] - g.pos[i * 3]).cross(g.pos[i * 3 + 1] - g.pos[i * 3]) * 0.5
+				way += n
+				area += n.length()
+				i += 1
+			faces += 1
+			flaps += int(area > 0.0001 and way.length() < area * 0.001)
+	t.check(faces > 40 * 144 and flaps == 0, "%d faces autour de trous dans des pentes, %d repliées" % [faces, flaps])
 
 
 ## Chaque cas du réglage, sur un pré plat creusé puis couvert.

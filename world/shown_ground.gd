@@ -443,6 +443,8 @@ func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
 	if not soft:
 		_quad(fp_[r[0]], fp_[r[1]], fp_[r[2]], fp_[r[3]], i0, i1, i2, i3, id, nature, code)
 		return
+	if r[0] == r[1] and r[2] == r[3] or r[1] == r[2] and r[3] == r[0]:
+		return # la peau couvre toute sa hauteur : rien qu'une ligne, même si elle se courbe
 	var fan := _outline(lx, y, lz, d, r)
 	if (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN \
 			and fan.size() == 4:
