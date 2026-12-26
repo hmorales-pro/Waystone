@@ -79,6 +79,9 @@ const EAT_LIFT := Vector3(-0.01, 0.05, 0.05)
 const EAT_WRIST := 0.55
 const EAT_BITE := Vector3(0.0, -0.012, -0.014)
 const EAT_BITE_WRIST := -0.18
+## Se hisser : ce qu'il tient s'efface, la main se pose à plat sur le bord, puis pousse.
+const HOIST_GRAB := Vector3(-0.015, -0.01, -0.1)
+const HOIST_PUSH := Vector3(-0.015, -0.05, -0.05)
 ## Changement de case : la main sort par le bas à droite (blocs), loin de la
 ## barre de blocs.
 const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
@@ -88,6 +91,7 @@ const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
 ## vers le centre).
 const HAND_HOLD := Vector3(0.1, 0.0, 0.2)
 const HAND_REST := Vector3(0.0, 0.0, 1.9)
+const HAND_FLAT := Vector3(-0.7, 0.0, 2.9)
 ## Ce qu'il tient : côté (blocs), position de son centre dans le repère de la
 ## main (posé sur la paume, entre le poignet et le bout des doigts). On le voit
 ## toujours comme son icône (BlockIcons) : de face et penché de HELD_VIEW_PITCH
@@ -388,6 +392,7 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_bob["swim"] = _swim
 	_bob["lower"] = sin(PI * _switch_t) if _switch_t < 1.0 else 0.0
 	_bob["tool"] = _tool_share
+	_bob["hoist"] = m.get("hoist", 0.0)
 	_apply_pose(pose(current_gesture(), _gesture_t, _bob))
 
 
@@ -441,6 +446,10 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 	# Brasse : devant au début du cycle, ouverte vers l'arrière à mi-cycle.
 	if swim > 0.0:
 		hand += SWIM_BACK.lerp(SWIM_FRONT, 0.5 + 0.5 * cos(a)) * swim
+	var hoist := clampf(float(bob.get("hoist", 0.0)), 0.0, 1.0)
+	var flat := smoothstep(0.0, 0.2, hoist) * (1.0 - smoothstep(0.75, 1.0, hoist))
+	if flat > 0.0:
+		hand = hand.lerp(HOIST_GRAB.lerp(HOIST_PUSH, smoothstep(0.25, 0.7, hoist)), flat)
 	# Gestes (mêmes moments et même fondu que ceux du Passeur).
 	if AvatarMotion.gesture_time(gesture) > 0.0:
 		t = clampf(t, 0.0, 1.0)
@@ -472,13 +481,13 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 			var u := smoothstep(0.0, keys.x, t) * (1.0 - smoothstep(keys.y, 1.0, t))
 			g = PLACE_PUSH * u
 			gw = PLACE_WRIST * u
-		hand += g * w
-		wrist += gw * w
-	hand += SWITCH_DROP * lower + TOOL_SHIFT * tool_part
+		hand += g * w * (1.0 - flat)
+		wrist += gw * w * (1.0 - flat)
+	hand += SWITCH_DROP * lower + TOOL_SHIFT * tool_part * (1.0 - flat)
 	# Échange : le bloc rapetisse, puis l'outil grandit à sa place.
 	var in_hand := AvatarMotion.held_share(gesture, t)
-	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": _shown_share(in_hand * (1.0 - 2.0 * tool_part)),
-		"tool": _shown_share(in_hand * (2.0 * tool_part - 1.0)), "grip": tool_part}
+	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": _shown_share(in_hand * (1.0 - 2.0 * tool_part) * (1.0 - flat)),
+		"tool": _shown_share(in_hand * (2.0 * tool_part - 1.0) * (1.0 - flat)), "grip": tool_part, "flat": flat}
 
 
 ## Part affichée (0 à 1), 0 sous SHARE_MIN.
@@ -501,7 +510,7 @@ func _apply_pose(p: Dictionary) -> void:
 	# tournée vers le centre (main vide, outil), poignet cassé selon le geste.
 	var grip := float(p.get("grip", 0.0)) if not tool.is_empty() else 0.0
 	_set_hand_mesh(grip >= 0.5)
-	var turn := (HAND_HOLD if held != Blocks.AIR else HAND_REST).lerp(HAND_TOOL, grip)
+	var turn := (HAND_HOLD if held != Blocks.AIR else HAND_REST).lerp(HAND_TOOL, grip).lerp(HAND_FLAT, float(p.get("flat", 0.0)))
 	_hand.position = wrist
 	_hand.basis = Basis.looking_at(along, Vector3.UP) * Basis.from_euler(turn + Vector3(wrist_turn, 0.0, 0.0))
 	var tool_share := float(p.get("tool", 0.0)) if not tool.is_empty() else 0.0

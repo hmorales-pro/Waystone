@@ -474,7 +474,8 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	var frame := AvatarMotion.stride_frame(local)
 	var stride := AvatarMotion.stride_of(state)
 	if stride > 0.0:
-		_phase = fposmod(_phase + frame[1] * speed * delta / stride, 1.0)
+		var pace: float = frame[1] * speed if state != AvatarMotion.State.SWIM else Vector2(speed, velocity.y).length()
+		_phase = fposmod(_phase + pace * delta / stride, 1.0)
 	_params["phase"] = _phase
 	_params["time"] = _time
 	_params["speed"] = speed

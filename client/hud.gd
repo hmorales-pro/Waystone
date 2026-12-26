@@ -56,6 +56,11 @@ const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
 const HELM_TAKE := "prendre la barre du radeau"
+const RAFT_BOARD := "monter à bord"
+const HOIST_UP := "te hisser"
+const BREATH_LOW_TEXT := "remonter respirer"
+const BREATH_OUT_TEXT := "À bout de souffle : tu remontes."
+const BREATH_STUCK_TEXT := "À bout de souffle : cherche un passage vers la surface."
 ## Devant une pierre de passage, et quand on en tient une (jalon 11).
 const PASSAGE_GO := "rejoindre « %s »"
 const PASSAGE_CHOOSE := "choisir où aller"
@@ -228,6 +233,7 @@ var _text_queue: Array[PackedStringArray] = []
 ## Corps du Passeur (jalon 10, Voyage) : jauges au-dessus de la barre, voile
 ## sombre d'une blessure, écran de l'évanouissement.
 var body_gauges: BodyGauges
+var breath_gauge: BreathGauge
 var _gauge_box: Control
 var _hurt_veil: TextureRect
 var _faint_screen: ColorRect
@@ -1092,6 +1098,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	inventory.changed.connect(_check_new_items)
 	player.interaction.block_taken.connect(_on_gesture_done.bind(GestureLessons.TAKE))
 	player.interaction.block_placed.connect(_on_gesture_done.bind(GestureLessons.PLACE))
+	player.hoisted.connect(func() -> void: lessons.succeeded(GestureLessons.HOIST))
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
 	player.interaction.refused.connect(_on_aim_refused)
 	player.interaction.missed.connect(_on_aim_missed)
@@ -1556,6 +1563,13 @@ func _build_body_ui() -> void:
 	body_gauges = BodyGauges.new()
 	body_gauges.veil = _hurt_veil
 	_gauge_box.add_child(body_gauges)
+	var breath_veil := _hurt_veil.duplicate() as TextureRect
+	breath_veil.name = "BreathVeil"
+	add_child(breath_veil)
+	move_child(breath_veil, _hurt_veil.get_index())
+	breath_gauge = BreathGauge.new()
+	breath_gauge.veil = breath_veil
+	_gauge_box.add_child(breath_gauge)
 	_faint_screen = ColorRect.new()
 	_faint_screen.name = "FaintScreen"
 	_faint_screen.color = UiStyle.NIGHT
@@ -1581,7 +1595,7 @@ func _build_body_ui() -> void:
 
 
 ## Les jauges suivent la barre (cachées avec elle : chargement, carnet
-## ouvert), au-dessus, à gauche. Le sac leur laisse la place : elles restent
+## ouvert), au-dessus : le corps à gauche, le souffle à droite. Le sac leur laisse la place : elles restent
 ## lisibles quand on y mange.
 func _place_gauges(shown: bool) -> void:
 	_gauge_box.visible = shown
@@ -1590,8 +1604,12 @@ func _place_gauges(shown: bool) -> void:
 	var r := hotbar_rect(get_viewport().get_visible_rect().size)
 	body_gauges.size = gs
 	body_gauges.position = Vector2(r.position.x, r.position.y - WS.BODY_GAUGE_ABOVE_HOTBAR - gs.y)
-	var above := get_viewport().get_visible_rect().size.y - body_gauges.position.y + WS.BAG_ABOVE_GAUGES
-	bag_panel.bottom = maxf(WS.BAG_BOTTOM_OFFSET, above) if body_gauges.active else WS.BAG_BOTTOM_OFFSET
+	breath_gauge.breath = player.breath
+	breath_gauge.size = BreathGauge.gauge_size()
+	breath_gauge.position = Vector2(r.end.x - breath_gauge.size.x, r.position.y - WS.BODY_GAUGE_ABOVE_HOTBAR - breath_gauge.size.y)
+	var top := body_gauges.position.y if body_gauges.active else breath_gauge.position.y
+	var above := get_viewport().get_visible_rect().size.y - top + WS.BAG_ABOVE_GAUGES
+	bag_panel.bottom = maxf(WS.BAG_BOTTOM_OFFSET, above) if body_gauges.active or breath_gauge.is_shown() else WS.BAG_BOTTOM_OFFSET
 
 
 ## Ferme tout ce qui couvre l'écran ou garde les touches (évanouissement) :
@@ -1764,15 +1782,31 @@ func _notification(what: int) -> void:
 ## [] s'il n'y a rien à dire. La barre sous la main se dit après les gestes à apprendre
 ## (aim_gestures) ou ce que l'on tient (held_hint), jamais à leur place.
 func hint() -> Array[Dictionary]:
-	var out := _first_hint()
-	if player.veiled or not out.is_empty():
+	var out := _breath_hint()
+	if out.is_empty():
+		out = _first_hint()
+	if player.veiled or not out.is_empty() or player.hoist != null:
 		return out
 	out = held_hint()
+	if player.ledge != null and (learning_shown and not lessons.knows(GestureLessons.HOIST)):
+		out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
+	if player.raft_to_board() != null:
+		out.append(_gesture(["interact"], RAFT_BOARD))
 	if player.nearest_raft() != null:
 		if out.is_empty():
 			out = aim_gestures()
 		out.append(_gesture(["interact"], HELM_TAKE))
 	return out
+
+
+## Sous l'eau, le souffle court passe avant tout le reste.
+func _breath_hint() -> Array[Dictionary]:
+	var breath := player.breath
+	if player.veiled or not breath.is_low() or not breath.under:
+		return []
+	if not breath.is_out():
+		return [_gesture(["jump"], BREATH_LOW_TEXT)]
+	return [_gesture([], BREATH_OUT_TEXT if player.can_surface() else BREATH_STUCK_TEXT)]
 
 
 ## Aide de ce que l'on fait, ou de ce que l'on vise et qui prend la touche E (même ordre

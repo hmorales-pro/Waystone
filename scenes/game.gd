@@ -775,10 +775,11 @@ func receive_body(state: Dictionary) -> void:
 	bodies_received += 1
 	if body.is_empty() or local_player == null:
 		return
-	var hurt: bool = state.get("cause") == Body.CAUSE_FALL
+	var fell: bool = state.get("cause") == Body.CAUSE_FALL
+	var hurt: bool = fell or state.get("cause") == Body.CAUSE_BREATH
 	body = {"health": state.get("health"), "appetite": state.get("appetite")}
 	hud.body_gauges.set_state(state, hurt)
-	if hurt:
+	if fell:
 		hud.notify(HURT_NOTICE)
 	if state.get("cause") == Body.CAUSE_EAT:
 		local_player.play_eat_gesture()

@@ -1837,6 +1837,8 @@ func body_tick(delta: float) -> void:
 		var p: ServerPlayer = players[id]
 		if p.body == null:
 			continue
+		if _runs_out_of_breath(p, delta):
+			continue
 		var peckish := with_appetite and p.body.digest(delta)
 		var warm := p.body.health < WS.BODY_HEALTH_MAX and _rests_by_fire(p, delta)
 		if p.body.regen(delta * (WS.BODY_REST_REGEN_FACTOR if warm else 1.0), with_appetite):
@@ -1845,6 +1847,20 @@ func body_tick(delta: float) -> void:
 				journal_keeper.gesture(p, Journal.REST_BY_FIRE)
 		elif peckish:
 			_send_body(p, Body.CAUSE_NONE)
+
+
+## Compte le souffle de `p` ; vrai s'il vient de s'évanouir. Il ne commence à y perdre des
+## forces que WS.BREATH_GRACE secondes après la fin : le temps de remonter de lui-même.
+func _runs_out_of_breath(p: ServerPlayer, delta: float) -> bool:
+	var before := p.breath.spent
+	p.breath.step(delta, p.arrived and Breath.is_under(p.eye_position(), world.get_block))
+	if p.body.gasp(Breath.forces_lost(before, p.breath.spent)) <= 0:
+		return false
+	if p.body.is_fainted():
+		_faint(p)
+		return true
+	_send_body(p, Body.CAUSE_BREATH)
+	return false
 
 
 ## Au coin du feu : `p` est à WS.BODY_REST_REACH blocs ou moins d'un feu de

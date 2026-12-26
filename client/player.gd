@@ -8,6 +8,8 @@ extends CharacterBody3D
 ## l'appétit compte), Échap = pause.
 
 signal landed_first_time
+## Il vient de se hisser hors de l'eau.
+signal hoisted
 ## Message à afficher au joueur (le HUD s'y abonne) : vol refusé, rien à
 ## manger…
 signal notice_requested(text: String)
@@ -94,6 +96,20 @@ var appetite: float = WS.BODY_APPETITE_MAX
 ## Dernier refus du vol affiché (ms) : pas un message par appui sur F.
 var _fly_refused_ms := -1
 var in_water := false
+## Il a plongé : l'eau ne le ramène plus à la surface d'elle-même (_swim).
+var diving := false
+## Il se hisse hors de l'eau, null sinon ; le bord devant lui, s'il y en a un à prendre
+## (l'aide le dit), cherché de temps en temps.
+var hoist: Hoist = null
+var ledge: Hoist = null
+var _ledge_timer := 0.0
+## Espace tenu pendant qu'il se hisse : il ne saute pas en arrivant, tant qu'on ne l'a pas lâché.
+var _jump_spent := false
+var _pushing := 0.0
+## Son souffle, et s'il n'y a que de l'eau entre lui et la surface.
+var breath := Breath.new()
+var _clear_above := true
+var _above_timer := 0.0
 ## Tant que le terrain sous le joueur n'est pas chargé, il reste figé en l'air.
 var waiting_for_terrain := true
 ## Radeau où le serveur nous a posés (null : à terre), et notre place à bord, le temps
@@ -243,6 +259,7 @@ func _process(delta: float) -> void:
 			"on_ground": waiting_for_terrain or is_on_floor(),
 			"in_water": in_water,
 			"flying": flying,
+			"hoist": hoist.part() if hoist != null else 0.0,
 			"sun_direction": sun_direction(),
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
@@ -886,6 +903,10 @@ func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 		avatar.stop_emote()
 	_leave_bed()
 	_carrier = null
+	hoist = null
+	ledge = null
+	diving = false
+	breath.refill()
 	driving_raft = null
 	velocity = Vector3.ZERO
 	global_position = pos
@@ -928,8 +949,11 @@ func toggle_helm() -> void:
 		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
 		return
 	var raft := nearest_raft()
+	var full := raft_to_board() if raft == null else null
 	if raft != null:
 		server.request_drive.rpc_id(WS.SERVER_PEER_ID, raft.raft_id)
+	elif full != null:
+		_board(full)
 	elif raft_under() != null and can_take_helm(raft_under()):
 		notice_requested.emit(HELM_ELSEWHERE)
 
@@ -972,6 +996,34 @@ func nearest_raft() -> Raft:
 			best = raft
 			best_d = d
 	return best
+
+
+## À l'eau contre un radeau dont un autre tient la barre : E y fait monter, là où il reste
+## de la place. null : aucun, ou il est trop loin.
+func raft_to_board() -> Raft:
+	if vehicles_root == null or hoist != null or not has_feet_in_water():
+		return null
+	for child in vehicles_root.get_children():
+		var raft := child as Raft
+		if raft != null and not can_take_helm(raft) and Raft.hull_in_reach(raft.global_transform, raft.shape, global_position):
+			return raft
+	return null
+
+
+## Par le bord qu'il a devant lui, sinon à la place la plus proche, murs ou pas : il ne
+## reste jamais à l'eau contre un radeau.
+func _board(raft: Raft) -> void:
+	if ledge != null and ledge.raft == raft:
+		hoist = ledge
+	else:
+		var local := raft.global_transform.affine_inverse() * global_position
+		var place: Variant = raft.shape.place_near(Vector3i((local - raft.cell_offset()).floor()))
+		if place == null:
+			return
+		var to: Vector3 = raft.global_transform * (place as Vector3)
+		hoist = Hoist.make(raft, global_position, Vector3(global_position.x, to.y + WS.HOIST_LEAST, global_position.z), to, false)
+	ledge = null
+	diving = false
 
 
 ## Vrai si les pieds sont dans l'eau : qui remonte à la surface y reste (_is_in_water, à
@@ -1053,6 +1105,7 @@ func _physics_process(delta: float) -> void:
 	# En mode photo ou évanoui, le Passeur ne bouge plus (il retombe s'il
 	# était en l'air) mais sa position part toujours au serveur.
 	var captured := keys_active() and not is_photo_mode() and not controls_paused()
+	_breathe(delta)
 	if driving_raft != null:
 		_drive(captured, delta)
 		_report_position(delta)
@@ -1069,7 +1122,22 @@ func _physics_process(delta: float) -> void:
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var jump := captured and Input.is_action_pressed("jump")
+	_jump_spent = jump and (_jump_spent or hoist != null)
 	in_water = _is_in_water()
+	if flying or not in_water:
+		ledge = null
+		diving = false
+	if hoist != null:
+		if flying or not hoist.step(self, delta):
+			hoist = null
+			velocity = Vector3.ZERO
+		elif hoist.is_done():
+			_carrier = hoist.raft
+			hoist = null
+			velocity = Vector3.ZERO
+			hoisted.emit()
+		_report_position(delta)
+		return
 	var aboard: Raft = null
 	var own := Vector2.ZERO # sa vitesse à lui, sans celle du radeau
 
@@ -1077,20 +1145,17 @@ func _physics_process(delta: float) -> void:
 		var vertical := Input.get_axis("descend", "jump") if captured else 0.0
 		velocity = (dir + Vector3.UP * vertical) * WS.PLAYER_FLY_SPEED
 	elif in_water:
-		var speed := WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR
-		velocity.x = dir.x * speed
-		velocity.z = dir.z * speed
-		if jump:
-			velocity.y = WS.SWIM_UP_SPEED
-		else:
-			velocity.y = maxf(velocity.y - WS.PLAYER_GRAVITY * WS.SWIM_GRAVITY_FACTOR * delta, -WS.SWIM_MAX_SINK_SPEED)
+		if _seize_ledge(dir, jump, delta):
+			_report_position(delta)
+			return
+		_swim(input_dir, jump, captured and Input.is_action_pressed("descend"), delta)
 	else:
 		var sprint := captured and Input.is_action_pressed("sprint") and can_sprint()
 		var speed := WS.PLAYER_SPRINT_SPEED if sprint else WS.PLAYER_WALK_SPEED
 		velocity.x = dir.x * speed
 		velocity.z = dir.z * speed
 		if is_on_floor():
-			if jump:
+			if jump and not _jump_spent:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
@@ -1118,6 +1183,88 @@ func _physics_process(delta: float) -> void:
 		_rise_to_ground(WS.RELIEF_SUNK)
 	_keep_inside_world()
 	_report_position(delta)
+
+
+# --- Dans l'eau ----------------------------------------------------------------------------
+
+## La nage. À la surface, il flotte ; il plonge là où il regarde, et l'eau le porte où il
+## s'arrête. Qui n'a pas plongé (il est tombé à l'eau) remonte de lui-même.
+func _swim(input_dir: Vector2, up: bool, down: bool, delta: float) -> void:
+	var speed := WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR
+	var pitch := head.rotation.x
+	var ahead := -input_dir.y
+	var float_at := WS.SEA_LEVEL - WS.SWIM_FLOAT + (WS.SWIM_LIFT if up else 0.0)
+	var under := float_at - global_position.y
+	if down or ahead > 0.0 and pitch < -WS.SWIM_DIVE_PITCH:
+		diving = true
+	elif under < WS.SWIM_SURFACE:
+		diving = false
+	var level := cos(pitch) if diving else 1.0
+	var want := transform.basis * Vector3(input_dir.x, 0.0, input_dir.y * level) * speed
+	if diving:
+		want.y = ahead * sin(pitch) * speed
+		if up:
+			want.y = WS.SWIM_UP_SPEED
+		elif down:
+			want.y = -WS.SWIM_DOWN_SPEED
+		want.y = minf(want.y, maxf(under * WS.SWIM_SETTLE, 0.0)) # pas de bond hors de l'eau
+	else:
+		want.y = clampf(under * WS.SWIM_SETTLE, -WS.SWIM_DOWN_SPEED, WS.SWIM_UP_SPEED if up else WS.SWIM_RISE_SPEED)
+	if breath.is_out() and _clear_above:
+		want.y = maxf(want.y, minf(WS.BREATH_UP_SPEED, under * WS.SWIM_SETTLE))
+	velocity.y = maxf(velocity.y, -WS.SWIM_PLUNGE)
+	velocity = velocity.lerp(want, 1.0 - exp(-WS.SWIM_GLIDE * delta))
+
+
+## Se hisse sur le bord devant lui, s'il pousse contre lui ou s'il le regarde avec Espace.
+## Vrai si c'est parti. Le bord trouvé reste dans `ledge` : l'aide le dit.
+func _seize_ledge(dir: Vector3, up: bool, delta: float) -> bool:
+	var gaze := -transform.basis.z
+	var way := dir if dir != Vector3.ZERO else gaze
+	_pushing = _pushing + delta if dir != Vector3.ZERO and _is_against(dir) else 0.0
+	_ledge_timer = _ledge_timer - delta if not Input.is_action_just_pressed("jump") else 0.0
+	var wants := up or _pushing >= WS.HOIST_PUSH_SECONDS
+	if _ledge_timer <= 0.0:
+		_ledge_timer = WS.HOIST_SEARCH_EVERY
+		ledge = Hoist.look(self, way, WS.SEA_LEVEL) if global_position.y >= WS.SEA_LEVEL - WS.HOIST_DEEPEST else null
+		if wants and ledge != null:
+			hoist = ledge
+			ledge = null
+			_pushing = 0.0
+			diving = false
+			return true
+	return false
+
+
+## Vrai si quelque chose vient de l'arrêter, allant vers `dir`.
+func _is_against(dir: Vector3) -> bool:
+	for i in get_slide_collision_count():
+		if get_slide_collision(i).get_normal().dot(dir) < -WS.HOIST_ASKEW:
+			return true
+	return false
+
+
+## Le souffle, compté ici pour la jauge et pour remonter seul ; le serveur compte le sien.
+func _breathe(delta: float) -> void:
+	var under := world != null and world.is_ready_for_play() and not flying and Breath.is_under(eye_position(), world.get_block)
+	breath.step(delta, under)
+	_above_timer -= delta
+	if under and breath.is_low() and _above_timer <= 0.0:
+		_above_timer = WS.BREATH_LOOK_EVERY
+		_clear_above = _is_clear_above()
+	if breath.is_out() and is_resting():
+		_get_up() # une couchette sous l'eau
+
+
+## Vrai si, à bout de souffle, il remonte seul.
+func can_surface() -> bool:
+	return _clear_above
+
+
+## Vrai si rien ne le sépare de la surface : ni roche, ni planches, ni radeau.
+func _is_clear_above() -> bool:
+	var up := WS.SEA_LEVEL - WS.SWIM_FLOAT - global_position.y
+	return up <= 0.0 or not test_move(global_transform, Vector3.UP * up)
 
 
 ## Vrai si le joueur est debout sur autre chose que `raft`, depuis plus d'un instant : au
