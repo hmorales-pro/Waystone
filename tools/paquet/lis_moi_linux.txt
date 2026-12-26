@@ -22,8 +22,7 @@ le nouveau : tu retrouves tout. Ils sont ici :
 Pour les emporter sur un autre ordinateur, ferme le jeu, puis :
 - s'il n'a jamais servi à jouer, copie-y tout ce dossier Waystone ;
 - sinon, copie seulement ton monde : c'est un dossier, dans « saves ». Garde le même
-  pseudo, ton sac t'y attend. Si des amis y ont joué, le jeu demande si c'est bien
-  toi : « C'est moi, reprendre son sac ».
+  pseudo, ton sac t'y attend ; si des amis y ont joué, réponds au jeu « C'est moi ».
 
 MERCI
 
