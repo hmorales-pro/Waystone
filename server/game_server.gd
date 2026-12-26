@@ -1192,6 +1192,8 @@ func _broadcast_base(base: BaseManager.BaseData) -> void:
 ## la base reste le repli.
 func _set_home(p: ServerPlayer, base_id: int, aboard: String, bed := Vector3i.ZERO) -> void:
 	p.home_base = base_id
+	if base_id != 0:
+		p.home_base_unread = null
 	p.home_aboard = aboard
 	p.home_bed = bed
 	game.receive_home.rpc_id(p.peer_id, base_id, _home_raft_id(p), bed)

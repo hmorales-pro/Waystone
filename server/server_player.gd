@@ -58,6 +58,9 @@ var home_bed := Vector3i.ZERO
 ## Le même, sur un véhicule que ce jeu ne connaît pas : gardé tel quel tant qu'il n'en
 ## choisit pas un autre.
 var home_unread: Variant = null
+## `home_base` du fichier quand ce n'est pas un nombre : réécrit tel quel, comme s'il
+## n'avait pas de base, jusqu'à ce qu'il en choisisse une.
+var home_base_unread: Variant = null
 ## Carnet de route (jalon 8), tenu par le serveur (JournalKeeper).
 var journal := Journal.new()
 ## Vrai si la sauvegarde lue n'avait pas de carnet alors que le joueur avait
@@ -447,7 +450,7 @@ func to_dict() -> Dictionary:
 		# lues restent.
 		"inventory": inventory.to_save(),
 		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
-		"home_base": home_base,
+		"home_base": home_base if home_base_unread == null else home_base_unread,
 		"journal": journal.to_save(),
 		"passages_told": passages_told if passages_told_unread == null else passages_told_unread,
 	}, true)
@@ -519,7 +522,8 @@ func load_dict(d: Dictionary) -> void:
 		var bar := Hotbar.new()
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
-	home_base = maxi(int(d.get("home_base", 0)), 0)
+	home_base = maxi(SaveData.int_of(d.get("home_base")), 0)
+	home_base_unread = null if SaveData.is_number(d.get("home_base")) else SaveData.as_read(d.get("home_base"))
 	saved_aboard = aboard_of(d.get("aboard"), d.get("position"))
 	var home := home_aboard_of(d.get("home_aboard"), home_base)
 	home_aboard = home.get("owner", "")
