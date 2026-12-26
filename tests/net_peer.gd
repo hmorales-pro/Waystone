@@ -70,8 +70,8 @@ extends SceneTree
 ## le même tirage que le serveur, qu'il y a des baies ; elles lui arrivent par
 ## leur clé texte (receive_inventory), son sac les montre, et il les retrouve
 ## après reconnexion. Outils (jalon 10) : l'hôte lui donne aussi une hache ; il
-## coupe un arbre d'un clic : il ne prédit que le tronc visé, les autres
-## tombent quand le serveur le dit, et il a tout dans son sac.
+## abat un arbre d'un clic : il ne prédit que le plus haut rondin, l'arbre
+## tombe quand le serveur le dit, la souche reste, et il a tout dans son sac.
 ## Code de sortie 0 = réussi.
 ## Jalon 10, second scénario (--role=voyage_host / voyage_client, monde
 ## __test_reseau_voyage en Voyage) : le client arrive avec un corps plein,
@@ -119,6 +119,8 @@ const GLEAN_TREE_HEIGHT := 20
 ## Hache donnée au client, et hauteur du tronc qu'il coupe avec.
 const AXE := "waystone:axe"
 const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
+## Ce qu'il en a : la souche reste (Felling).
+const CLIENT_FELLED := CLIENT_TRUNK - 1
 
 const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
@@ -773,7 +775,7 @@ func _run_host() -> void:
 	var stored_inv: Dictionary = stored.get("inventory", {})
 	var reread := Inventory.new()
 	reread.load_dict(stored_inv)
-	if reread.get_count(Blocks.PLANKS) != 4 or reread.get_count(Blocks.LOG) != CLIENT_LOGS - 1 + CLIENT_TRUNK \
+	if reread.get_count(Blocks.PLANKS) != 4 or reread.get_count(Blocks.LOG) != CLIENT_LOGS - 1 + CLIENT_FELLED \
 			or reread.get_item(AXE) != 1:
 		return _fail("inventaire du client après fabrication et coupe mal sauvegardé : %s" % stored_inv)
 	_log("planches, tronc coupé et hache du client sauvegardés : %s" % stored_inv)
@@ -1381,8 +1383,9 @@ func _trunk_near(from: Vector3) -> Vector4i:
 	return Vector4i.ZERO
 
 
-## Le client coupe un arbre avec sa hache : son clic ne prédit que le tronc
-## visé ; le reste de la colonne tombe quand le serveur le diffuse.
+## Le client abat un arbre avec sa hache, en visant le pied : son clic ne prédit que le
+## premier rondin que prendra le serveur (Felling.first_taken) ; l'arbre tombe quand le
+## serveur le dit, et la souche reste.
 func _client_fells(player: Player) -> bool:
 	var tree := _trunk_near(player.global_position)
 	if tree.w == 0:
@@ -1392,6 +1395,8 @@ func _client_fells(player: Player) -> bool:
 	var foot := Vector3i(tree.x, tree.z, tree.y)
 	await _fly_to(player, Vector3(foot) + Vector3(1.5, 0.5, 0.5))
 	var had: int = _game.inventory.get_count(Blocks.LOG)
+	var had_leaves: int = _game.inventory.get_count(Blocks.LEAVES)
+	var before := Felling.read(world.shape, world.edits, tree)
 	var mark := _notice_mark()
 	# Une case sans rien à poser : elle suivra le tronc, mais seulement quand
 	# l'inventaire du serveur sera là (jamais à la prédiction).
@@ -1404,21 +1409,21 @@ func _client_fells(player: Player) -> bool:
 	if not player.interaction.press_break() or player.interaction.gesture_tool != AXE:
 		_fail("la hache ne sert pas sur le tronc %s (%s)" % [foot, _game.inventory.to_network()])
 		return false
-	if world.get_block(foot) != Blocks.AIR or world.get_block(foot + Vector3i.UP) != Blocks.LOG:
-		_fail("le client ne doit prédire que le tronc visé")
+	var standing := Felling.read(world.shape, world.edits, tree)
+	if standing.log_count() != CLIENT_FELLED or standing.logs[-1] or standing.leaves != before.leaves:
+		_fail("le client ne doit prédire que le plus haut rondin (reste %s, %d feuilles)" % [standing.logs, standing.leaves.size()])
 		return false
 	if hand.selected_slot != empty_slot:
 		_fail("la case suit le bloc avant la réponse du serveur")
 		return false
 	var t0 := Time.get_ticks_msec()
-	while _game.inventory.get_count(Blocks.LOG) < had + CLIENT_TRUNK and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while _game.inventory.get_count(Blocks.LOG) < had + CLIENT_FELLED and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	await process_frame
-	var left := 0
-	for i in CLIENT_TRUNK:
-		left += int(world.get_block(foot + Vector3i(0, i, 0)) != Blocks.AIR)
-	if left > 0 or _game.inventory.get_count(Blocks.LOG) != had + CLIENT_TRUNK or _game.inventory.get_item(AXE) != 1:
-		_fail("arbre mal coupé : %d troncs debout, sac %s" % [left, _game.inventory.to_network()])
+	var left := Felling.read(world.shape, world.edits, tree)
+	if left.cells() != [foot] or _game.inventory.get_count(Blocks.LOG) != had + CLIENT_FELLED or _game.inventory.get_item(AXE) != 1 \
+			or _game.inventory.get_count(Blocks.LEAVES) != had_leaves + Felling.leaves_given(before.leaves.size()):
+		_fail("arbre mal coupé : il reste %s (souche %s), sac %s" % [left.cells(), foot, _game.inventory.to_network()])
 		return false
 	for text in _notice_log.slice(mark):
 		if GameServer.is_refusal_text(text):
@@ -1428,7 +1433,7 @@ func _client_fells(player: Player) -> bool:
 		_fail("main vide : la case choisie (%d, barre %s) devrait suivre le tronc pris" % [hand.selected_slot + 1, hand.hotbar.slots])
 		return false
 	hand.select_slot(slot_before)
-	_log("arbre %s coupé d'un clic : %d troncs, dits par le serveur" % [foot, CLIENT_TRUNK])
+	_log("arbre %s abattu d'un clic : %d rondins, dits par le serveur ; la souche reste" % [foot, CLIENT_FELLED])
 	return true
 
 
