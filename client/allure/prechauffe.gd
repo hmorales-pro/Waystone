@@ -1,7 +1,7 @@
 class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
-## vitre, feuilles posées, Passeur de dos et ce qu'il tient, bête, rochers des
+## vitre, feuilles posées, arbre qu'on coupe et ses copeaux, Passeur de dos et ce qu'il tient, bête, rochers des
 ## filons, repère de visée, voile d'un radeau, barque d'une pierre de passage,
 ## lumière d'une lanterne), dessiné quelques images derrière le voile
 ## (ArrivalVeil) : la carte graphique prépare ses programmes là, plutôt qu'à la

@@ -11,6 +11,8 @@ enum Essence { ROND, ELANCE, CONIFERE, SAULE, PARASOL }
 
 const PIED := -0.9 # bas du tronc, sous le sol montré
 
+const TABLEAUX := &"tableaux"
+
 var pos := PackedVector3Array()
 var nrm := PackedVector3Array()
 var col := PackedColorArray()
@@ -33,7 +35,14 @@ func maillage() -> ArrayMesh:
 	a[Mesh.ARRAY_TEX_UV] = uv
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	m.set_meta(TABLEAUX, a)
 	return m
+
+
+## Les tableaux de `m`, gardés à sa fabrication : les redemander à la carte graphique
+## ferait attendre une image.
+static func tableaux(m: ArrayMesh) -> Array:
+	return m.get_meta(TABLEAUX) if m.has_meta(TABLEAUX) else m.surface_get_arrays(0)
 
 
 func _sommet(p: Vector3, n: Vector3, c: Color, u: Vector2) -> void:

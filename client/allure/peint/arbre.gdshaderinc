@@ -8,10 +8,15 @@ uniform vec4 effaces[4]; // couronnes devant l'œil (ForetView) : leur cœur, la
 varying vec3 monde;
 varying vec4 teinte;
 #ifdef PE_CHUTE
-// Un arbre qui vient de toucher le sol (ArbreChute) : sa couronne s'en va touche par
-// touche. CUSTOM0 : milieu de la touche, hasard (2 de plus : une face de boule).
+// Un arbre qu'on coupe (Entames, ArbreChute) : il frissonne sous le coup, sa cime traîne
+// quand il bascule, puis sa couronne s'en va touche par touche. CUSTOM0 : milieu de la
+// touche, hasard (2 de plus : une face de boule).
+#define PE_FRISSON 0.35
 instance uniform float vol = -1.0; // secondes depuis que les feuilles se détachent
 instance uniform float sol = -1000.0;
+instance uniform float frisson = -1.0; // secondes depuis le coup
+instance uniform vec3 charniere;
+instance uniform vec4 fleche; // xyz : ce dont il plie, à un bloc de sa charnière ; w : ses feuilles tremblent
 #endif
 
 void vertex() {
@@ -29,6 +34,13 @@ void vertex() {
 		}
 	}
 #ifdef PE_CHUTE
+	float bras_l = distance(VERTEX, charniere);
+	VERTEX += fleche.xyz * min(bras_l * bras_l, 49.0);
+	// Chaque touche à sa cadence : la couronne frémit, elle ne glisse pas d'un bloc.
+	float cadence = fract(CUSTOM0.w) * 6.283;
+	float fort = frisson < 0.0 ? 0.0 : 1.0 - clamp(frisson / PE_FRISSON, 0.0, 1.0);
+	fort = max(fort * fort, fleche.w * 0.8);
+	VERTEX += vec3(sin(TIME * 46.0 + cadence), 0.6 * sin(TIME * 57.0 + cadence * 2.0), cos(TIME * 41.0 + cadence)) * UV.x * 0.055 * fort;
 	if (COLOR.a > 0.45) {
 		vec3 centre = (MODEL_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz;
 		float h = fract(CUSTOM0.w);

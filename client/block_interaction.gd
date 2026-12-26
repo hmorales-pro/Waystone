@@ -806,10 +806,22 @@ func try_break() -> bool:
 	var tool := ToolEffects.tool_for(player.inventory, current)
 	var first := Felling.first_taken(_world().shape, _world().edits, pos)
 	_ask(Blocks.drop_of(current), 1, first)
+	_show_strike(first)
 	_predict(first, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	_send_gesture(WS.GESTURE_DIG, tool)
 	return true
+
+
+## Chez un invité, un coup sur un arbre se voit tout de suite, comme le bloc qui s'en va :
+## son encoche s'ouvre déjà du bon côté (Entames.frapper).
+func _show_strike(taken: Vector3i) -> void:
+	var relief := _world().relief
+	if multiplayer.is_server() or relief == null or not is_instance_valid(relief.forest):
+		return
+	var tree := Felling.tree_at(_world().shape, taken)
+	if tree != Vector4i.ZERO and _world().get_block(taken) == Blocks.LOG:
+		relief.forest.entames.frapper(Entames.cellule_de(tree), Felling.side(tree, player.global_position), true)
 
 
 ## Oublie le bouton gardé : il faudra cliquer de nouveau.
