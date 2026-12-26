@@ -36,6 +36,10 @@ func level(x: float, z: float, world_time: float) -> float:
 
 ## Le courant en (x, z) : vers où (x, z), à quelle vitesse (blocs/s).
 func at(x: float, z: float, world_time: float) -> Vector2:
+	var e := WS.CURRENT_EDGE.x
+	var home := Vector2(clampf(x, e, WS.WORLD_SIZE - e) - x, clampf(z, e, WS.WORLD_SIZE - e) - z)
+	if home != Vector2.ZERO: # tout au bord du monde : il ramène
+		return home.normalized() * WS.CURRENT_SPEED
 	var s := WS.CURRENT_STEP
 	var d := Vector2(level(x + s, z, world_time) - level(x - s, z, world_time),
 		level(x, z + s, world_time) - level(x, z - s, world_time))

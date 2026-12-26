@@ -82,6 +82,10 @@ func _test_current() -> void:
 					p += c.at(p.x, p.y, 0.4) * 1.0
 				into += int(c.depth(p.x, p.y) < WS.CURRENT_LEAST_DEPTH - 1.0)
 	t.check(fast <= WS.CURRENT_SPEED + 0.001 and WS.CURRENT_SPEED < WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR / 2.0, "au plus %.2f bloc/s" % fast)
+	var back := Vector2(30.0, 1000.0)
+	for i in 200:
+		back += c.at(back.x, back.y, 0.4)
+	t.check(back.x > WS.CURRENT_EDGE.x - 2.0, "mené tout au bord du monde, il en revient (%.0f)" % back.x)
 	t.check(seen > 20 and into <= seen / 20, "le long des rives, %d fois sur %d il y mène" % [into, seen])
 
 

@@ -501,8 +501,9 @@ const CURRENT_SPEED := 0.6
 const CURRENT_LEAST_DEPTH := 2.0
 const CURRENT_FULL_DEPTH := 16.0
 const CURRENT_STEP := 3.0
-## Au bord du monde, il n'y a plus de courant à tant de blocs, il y est tout entier à tant.
-const CURRENT_EDGE := Vector2(24.0, 120.0)
+## Distances (blocs) au bord du monde : plus près que la première, dans la brume du large,
+## il ramène vers les terres ; au-delà de la seconde, il est tout entier.
+const CURRENT_EDGE := Vector2(90.0, 220.0)
 ## À la dérive : au moins cette vitesse (blocs/s) en lâchant la barre, sinon il mouille ;
 ## ce qu'il met à prendre le courant (blocs/s²) et à s'y tourner (rad/s) ; relu et gardé
 ## tous les tant de secondes ; ce qu'il lui faut de large devant lui (blocs) ; secondes sans
