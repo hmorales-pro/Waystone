@@ -2907,3 +2907,9 @@ const SAVE_FAILED_REMINDER := 120.0
 const WORLD_NAME_MAX := 32
 ## Moins de place que cela (octets) : un fichier refusé l'est faute de place.
 const DISK_FULL_LEFT := 1_000_000
+
+# --- Passages (docs/plan_jalon11.md §4.2) ------------------------------------
+
+## Entre deux déplacements demandés par un joueur (H, pierre de passage, voyage), une
+## seconde : un second appui ne le renvoie pas d'où il vient. Muette.
+const MOVE_REST := 1.0
