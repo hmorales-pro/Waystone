@@ -13,6 +13,7 @@ global uniform vec4 peint_halo;   // brume vers le soleil (rgb), force (a)
 global uniform vec4 peint_haut;   // haut du ciel
 global uniform vec4 peint_bas;    // horizon
 global uniform vec4 peint_carte;  // carte des hauteurs : coin (x, z), côté, 1 si prête
+global uniform vec4 peint_eau;    // eau claire à cette heure (rgb linéaire) ; a : blocs d'eau au-dessus de l'œil, 0 à l'air libre
 
 // Pinceau : r taches douces, g coups larges, b éclats (roche), a grain fin.
 uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
@@ -38,9 +39,54 @@ varying float pe_vert;
 
 const float PE_MER = 64.0;
 
+// L'eau, du clair de la surface au bleu profond ; `prof` : blocs sous la mer.
+vec3 pe_couleur_eau(float prof) {
+	return peint_eau.rgb * mix(vec3(1.0), vec3(0.16, 0.40, 0.70), smoothstep(-3.0, 20.0, prof));
+}
+
+// Vu du dedans, tout se perd dans l'eau, vers le clair en haut, vers le bleu en
+// bas. La couleur ne dépend que d'où l'on regarde : loin, plus rien ne se découpe.
+vec4 pe_dans_l_eau(vec3 p, vec3 oeil) {
+	vec3 v = p - oeil;
+	float l = length(v);
+	float vers = v.y / max(l, 0.001);
+	float sous = max(PE_MER - oeil.y, 0.0);
+	if (vers > 0.0) {
+		l = min(l, sous / max(vers, 0.001)); // au-delà de la surface, c'est l'air
+	}
+	return vec4(pe_couleur_eau(sous - vers * 15.0), 1.0 - exp(-l * 0.020 - l * l * 0.0010));
+}
+
+// Vu d'en haut, à travers la mer : ce que l'eau prend au fond avant qu'il arrive à
+// l'œil, puis la brume `b` par-dessus.
+vec4 pe_a_travers(vec3 p, vec3 oeil, vec4 b) {
+	float prof = max(PE_MER - p.y, 0.0);
+	float raide = max((oeil.y - p.y) / max(distance(p, oeil), 0.001), 0.35);
+	float a = 1.0 - exp(-prof / raide * 0.075);
+	vec3 c = peint_eau.rgb * mix(vec3(1.0), vec3(0.10, 0.25, 0.63), smoothstep(2.0, 11.0, prof));
+	float tout = 1.0 - (1.0 - a) * (1.0 - b.a);
+	return vec4((c * a * (1.0 - b.a) + b.rgb * b.a) / max(tout, 0.001), tout);
+}
+
+// Lumière qui danse sur le fond : un filet clair qui se fait et se défait.
+float pe_danse(vec2 p) {
+	float t = TIME;
+	float soleil = mix(0.30, 1.0, smoothstep(0.10, 0.65, allure_soleil.y));
+	float a = texture(pinceau, p * 0.17 + vec2(t * 0.013, t * 0.008)).g;
+#ifdef PE_SIMPLE
+	return smoothstep(0.50, 0.80, a) * soleil;
+#else
+	float b = texture(pinceau, p * 0.205 - vec2(t * 0.010, -t * 0.014) + 0.37).g;
+	return smoothstep(0.42, 0.60, min(a, b)) * soleil;
+#endif
+}
+
 // Brume peinte : plans bleutés qui se succèdent, dorée du côté du soleil. Les
 // lointains gardent toujours une part de leur couleur.
 vec4 pe_brume(vec3 p, vec3 oeil) {
+	if (peint_eau.a > 0.0) {
+		return pe_dans_l_eau(p, oeil);
+	}
 	vec3 v = p - oeil;
 	float l = length(v);
 	vec3 d = v / max(l, 0.001);
@@ -53,6 +99,12 @@ vec4 pe_brume(vec3 p, vec3 oeil) {
 	float s = max(dot(normalize(vec3(d.x, d.y * 0.6, d.z)), allure_soleil.xyz), 0.0);
 	vec3 c = mix(mix(peint_brume.rgb, peint_bas.rgb, bout * 0.75), peint_halo.rgb, pow(s, 4.0) * peint_halo.a);
 	return vec4(c, a);
+}
+
+// La même, pour ce qui pousse ou nage sous la mer.
+vec4 pe_brume_mer(vec3 p, vec3 oeil) {
+	vec4 b = pe_brume(p, oeil);
+	return peint_eau.a > 0.0 ? b : pe_a_travers(p, oeil, b);
 }
 
 // Plis d'une falaise : de grands pans verticaux taillés net. Rend l'écart à

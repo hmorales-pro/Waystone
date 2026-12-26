@@ -73,6 +73,9 @@ func _ready() -> void:
 	PassageBoats.show_pieces(barque, PassageBoats.pieces_of(1, false, NAN, false, true))
 	add_child(barque)
 	barque.global_position = _joueur.global_position
+	for n in _relief.allure.a_prechauffer():
+		add_child(n)
+		n.global_position = _joueur.global_position
 	var facette := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
 	var cerne := MeshInstance3D.new() # le liseré et le voile d'un charbon visé
 	cerne.mesh = TargetMarker.build(PackedVector3Array(), true, [], PackedVector3Array(), facette, facette)

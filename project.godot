@@ -297,3 +297,7 @@ peint_carte={
 "type": "vec4",
 "value": Vector4(0, 0, 256, 0)
 }
+peint_eau={
+"type": "vec4",
+"value": Vector4(0.14, 0.58, 0.6, 0)
+}

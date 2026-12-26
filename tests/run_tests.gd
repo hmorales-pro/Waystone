@@ -158,7 +158,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
-	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd"]
+	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
+	"res://tests/sea_life_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -25738,7 +25739,7 @@ func _test_peint_budgets() -> void:
 		check(peint.reglage("herbe") == levels[q]["herbe"] and peint.reglage("portee_ombres") == levels[q]["portee_ombres"],
 			"%s : l'allure lit le réglage de la qualité choisie" % q)
 	VisualSettings._quality = kept
-	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT]
+	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT, WS.SEABED_SALT, WS.FISH_SALT]
 	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
 		WS.SHOWN_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
 	var libres := true
