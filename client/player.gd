@@ -1139,7 +1139,8 @@ func _physics_process(delta: float) -> void:
 		return
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var jump := captured and Input.is_action_pressed("jump")
+	# Un appui plus court qu'une image compte aussi : l'ordinateur peut peiner.
+	var jump := captured and (Input.is_action_pressed("jump") or Input.is_action_just_pressed("jump"))
 	_jump_spent = jump and (_jump_spent or hoist != null)
 	in_water = _is_in_water()
 	if flying or not in_water:
@@ -1265,7 +1266,7 @@ func _seize_ledge(dir: Vector3, up: bool, down: bool, delta: float) -> bool:
 
 
 ## Le bord qu'il a devant lui ; sinon, celui du radeau le plus proche, s'il est à portée
-## comme pour E (nearest_raft) et qu'il ne nage pas ailleurs.
+## et qu'il ne nage pas ailleurs.
 func _find_ledge(dir: Vector3) -> Hoist:
 	var found := Hoist.look(self, dir if dir != Vector3.ZERO else -transform.basis.z, WS.SEA_LEVEL)
 	if found != null or vehicles_root == null:
@@ -1273,9 +1274,8 @@ func _find_ledge(dir: Vector3) -> Hoist:
 	var best: Raft = null
 	for child in vehicles_root.get_children():
 		var raft := child as Raft
-		if raft != null and (Raft.hull_in_reach(raft.global_transform, raft.shape, global_position) \
-				or Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE)) \
-				and _goes_to(raft, dir) and (best == null or _way_to(raft).length() < _way_to(best).length()):
+		if raft != null and _can_reach(raft) and _goes_to(raft, dir) \
+				and (best == null or _way_to(raft).length() < _way_to(best).length()):
 			best = raft
 	if best == null:
 		return null
@@ -1283,7 +1283,8 @@ func _find_ledge(dir: Vector3) -> Hoist:
 	if way == Vector3.ZERO:
 		return null # dessous
 	var left := maxf(way.length() - WS.PLAYER_RADIUS - WS.HOIST_FORWARD[0] * 0.8, 0.0)
-	found = Hoist.look(self, way.normalized(), WS.SEA_LEVEL, way.normalized() * left)
+	var shift := way.normalized() * left
+	found = Hoist.look(self, _way_to(best, shift, WS.PLAYER_RADIUS).normalized(), WS.SEA_LEVEL, shift)
 	if found == null or found.raft != best:
 		return null
 	found.beside = true
@@ -1291,14 +1292,23 @@ func _find_ledge(dir: Vector3) -> Hoist:
 	return found
 
 
+## Vrai si `raft` est à portée, comme pour E (nearest_raft) ; s'il file plus vite que l'on
+## ne nage, il faut en toucher la coque ou presque : de plus loin, on le manquerait.
+func _can_reach(raft: Raft) -> bool:
+	return Raft.hull_in_reach(raft.global_transform, raft.shape, global_position) \
+		or raft.velocity_at(global_position).length() <= WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR \
+		and Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE)
+
+
 ## Ce qui le sépare du bord de `raft`, à plat (blocs, monde) ; zéro s'il est dessous.
-func _way_to(raft: Raft) -> Vector3:
-	var local := raft.global_transform.affine_inverse() * global_position
+## `shift` : une fois avancé d'autant ; `inside` : d'une place à autant du bord, au moins.
+func _way_to(raft: Raft, shift := Vector3.ZERO, inside := 0.0) -> Vector3:
+	var local := raft.global_transform.affine_inverse() * (global_position + shift)
 	var p := Vector2(local.x, local.z)
 	var best := Vector2.INF
 	for col: Vector2i in raft.shape.needs:
 		var corner := Vector2(col) + Vector2(RaftShape.OFFSET.x, RaftShape.OFFSET.z)
-		var to := p.clamp(corner, corner + Vector2.ONE) - p
+		var to := p.clamp(corner + Vector2.ONE * inside, corner + Vector2.ONE * (1.0 - inside)) - p
 		if to.length_squared() < best.length_squared():
 			best = to
 	return raft.global_basis * Vector3(best.x, 0.0, best.y) if best.is_finite() else Vector3.ZERO

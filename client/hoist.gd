@@ -15,6 +15,10 @@ const RISE_PART := 0.1
 const UP_PART := 0.62
 const OVER_PART := 0.45
 const PULL_PART := 0.2
+## Il est vraiment posé : du sol à FIRM blocs tout autour de ses pieds ; et de combien il se
+## décale pour cela, au coin d'un pont.
+const FIRM := 0.15
+const ASIDE: Array[float] = [0.0, 0.35, -0.35]
 ## Les mains tiennent le bord jusqu'à cette part du geste ; ensuite elles poussent, et le
 ## lâchent. Leur place : de part et d'autre de lui, juste en deçà du bord, paumes à plat ;
 ## cherchée devant lui par pas de HAND_SEEK (blocs).
@@ -36,6 +40,8 @@ var raft: Raft
 ## toucher (blocs), 0 : il est à portée de bras (Player._find_ledge).
 var beside := false
 var gap := 0.0
+## Il s'y pose les deux pieds, pas au ras du bord (_is_firm).
+var _firm := false
 ## Pieds au départ, contre le bord, au-dessus de lui, puis posés.
 var _from := Vector3.ZERO
 var _near := Vector3.ZERO
@@ -66,31 +72,60 @@ static func look(body: CharacterBody3D, dir: Vector3, surface: float, shift := V
 	var most := surface + WS.HOIST_REACH - at.origin.y
 	if body.test_move(at, Vector3.UP * most, hit):
 		most = hit.get_travel().y
+	var found: Hoist = null
 	for way in ways:
 		var rise := WS.HOIST_LEAST
-		while rise <= most:
-			var found := _landing(body, at, way, rise, surface)
-			if found != null:
+		var last := most
+		while rise <= last:
+			var next := _landing(body, at, way, rise, surface)
+			if next != null and (found == null or next._firm):
+				if found == null: # à ras du bord ? à peine plus haut, il passe tout entier
+					last = minf(most, rise + WS.PLAYER_RADIUS + WS.HOIST_STEP)
+				found = next
 				found._take_hold(body, near, way, at.origin.y + rise, surface)
-				return found
+				if found._firm:
+					return found
 			rise += WS.HOIST_STEP
-	return null
+	return found
 
 
-## Monté de `rise`, une place où se poser vers `way`, de plus en plus loin.
+## Monté de `rise`, une place où se poser vers `way`, de plus en plus loin, un peu de côté
+## s'il le faut : la première où il y a du sol tout autour de ses pieds (au bord d'un radeau
+## qui file, appuyé sur son flanc, il glisserait à l'eau) ; à défaut, la première où il tient.
 static func _landing(body: CharacterBody3D, at: Transform3D, way: Vector3, rise: float, surface: float) -> Hoist:
 	var hit := KinematicCollision3D.new()
 	var raised := at.translated(Vector3.UP * rise)
+	var found: Hoist = null
 	for far in WS.HOIST_FORWARD:
-		if body.test_move(raised, way * far):
-			return null
-		var there := raised.translated(way * far)
-		if not body.test_move(there, Vector3.DOWN * (rise - WS.HOIST_LEAST * 0.5), hit):
-			continue
-		var feet := there.origin + hit.get_travel()
-		if hit.get_normal().y >= cos(body.floor_max_angle) and feet.y >= surface - WS.HOIST_WET:
-			return make(hit.get_collider() as Raft, at.origin, raised.origin, feet)
-	return null
+		for aside in ASIDE:
+			var over := way * far + way.cross(Vector3.UP) * aside
+			if body.test_move(raised, over):
+				if aside == 0.0:
+					return found
+				continue
+			var there := raised.translated(over)
+			if not body.test_move(there, Vector3.DOWN * (rise - WS.HOIST_LEAST * 0.5), hit):
+				continue
+			var feet := there.origin + hit.get_travel()
+			if hit.get_normal().y < cos(body.floor_max_angle) or feet.y < surface - WS.HOIST_WET:
+				continue
+			var firm := _is_firm(body, feet, way)
+			if firm or found == null:
+				found = make(hit.get_collider() as Raft, at.origin, raised.origin, feet)
+				found._firm = firm
+			if firm:
+				return found
+	return found
+
+
+## Vrai s'il y a du sol tout autour de `feet`.
+static func _is_firm(body: CharacterBody3D, feet: Vector3, way: Vector3) -> bool:
+	var space := body.get_world_3d().direct_space_state
+	for quarter in 4:
+		var at := feet + way.rotated(Vector3.UP, quarter * PI / 2.0) * FIRM
+		if _ray(space, at + Vector3.UP * FIRM * 2.0, at + Vector3.DOWN * FIRM * 2.0, body.collision_mask, [body.get_rid()]).is_empty():
+			return false
+	return true
 
 
 ## Il se tire d'abord contre le bord, en `near`, si rien ne l'y empêche de monter jusqu'à

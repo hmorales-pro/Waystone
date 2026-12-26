@@ -350,6 +350,76 @@ func _raft(player: Player, raft: Raft, server: GameServer) -> void:
 	data.driver_peer = 0
 	raft.driver_peer = 0
 	await _hands(player, raft, server)
+	await _passing(player, raft, server)
+
+
+## Un radeau qui file, un ami à la barre, passe à côté de lui, Espace appuyé : il s'y hisse
+## et il y reste, pour le serveur aussi.
+func _passing(player: Player, raft: Raft, server: GameServer) -> void:
+	var data := server.vehicles.get_raft(raft.raft_id)
+	var moored := [data.position, data.yaw]
+	data.driver_peer = 4242
+	for i in 200:
+		server.vehicles.set_input(4242, 1.0, 0.0, Time.get_ticks_msec())
+		await t.physics_frame
+	var deck := raft.shape.deck
+	for apart: float in [0.45, 0.7]:
+		var speed := raft.velocity_at(raft.global_position).length()
+		var ahead := raft.global_transform * Vector3(deck.end.x + apart, 0.0, deck.position.y - 6.0)
+		t._teleport(player, Vector3(ahead.x, WS.SEA_LEVEL - WS.SWIM_FLOAT, ahead.z))
+		player.rotation.y = raft.global_rotation.y + PI / 2.0
+		player.head.rotation.x = 0.0
+		Input.action_press("jump")
+		var climbed := false
+		for i in 240:
+			server.vehicles.set_input(4242, 1.0, 0.0, Time.get_ticks_msec())
+			await t.physics_frame
+			if player.hoist != null and not climbed:
+				climbed = true
+				Input.action_release("jump")
+		Input.action_release("jump")
+		var at := raft.global_transform.affine_inverse() * player.global_position
+		t.check(climbed and player.raft_under() == raft and deck.has_point(Vector2(at.x, at.z)) and server.get_player(WS.SERVER_PEER_ID).raft_id == raft.raft_id,
+			"un radeau passe à %.1f blocs/s, à %.2f de lui : il s'y hisse et il y reste (%s, à bord pour le serveur : %d)" % [speed, apart, at, server.get_player(WS.SERVER_PEER_ID).raft_id])
+	# Il file à plus d'un bloc et demi : on ne le rattrape pas, l'aide ne le promet pas.
+	var far := raft.global_transform * Vector3(deck.end.x + 1.9, 0.0, deck.get_center().y - 1.0)
+	t._teleport(player, Vector3(far.x, WS.SEA_LEVEL - WS.SWIM_FLOAT, far.z))
+	for i in 9:
+		server.vehicles.set_input(4242, 1.0, 0.0, Time.get_ticks_msec())
+		await t.physics_frame
+	t.check(player.ledge == null and not (t._game.hud as Hud).hint_text().contains(Hud.RAFT_BOARD), "trop loin d'un radeau qui file : l'aide ne promet rien (« %s »)" % (t._game.hud as Hud).hint_text())
+	data.driver_peer = 0
+	data.position = moored[0]
+	data.yaw = moored[1]
+	data.speed = 0.0
+	data.throttle = 0.0
+	await t._frames(30)
+
+
+## Un appui plus court qu'une image (l'ordinateur peine) compte : dans l'eau, puis debout.
+func _tap(player: Player, raft: Raft) -> void:
+	t._teleport(player, raft.global_transform * Vector3(raft.shape.deck.end.x + 1.0, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), 0.0))
+	await t._frames(12)
+	await t.physics_frame
+	Input.action_press("jump")
+	Input.action_release("jump")
+	for i in 120:
+		await t.physics_frame
+		if player.is_on_floor():
+			break
+	t.check(player.raft_under() == raft, "Espace, appuyé moins d'une image : il monte à bord (%s)" % player.global_position)
+	t._teleport(player, raft.global_transform * Vector3(0.0, 1.02, 0.0))
+	await t._frames(15)
+	var stood := player.global_position.y
+	await t.physics_frame
+	Input.action_press("jump")
+	Input.action_release("jump")
+	var top := stood
+	for i in 30:
+		await t.physics_frame
+		top = maxf(top, player.global_position.y)
+	t.check(top > stood + 0.5, "et debout, il saute (%.2f)" % (top - stood))
+	await t._frames(30)
 
 
 ## Le radeau est là, à une brassée, et il regarde ailleurs : un appui sur Espace suffit.
@@ -387,8 +457,10 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 					break
 				if player.in_water and hud.hint_text().contains(Hud.HELM_TAKE) or player.hoist != null and not hud.aim_gestures().is_empty():
 					flashed.append([i, k, hud.hint_text(), hud.aim_gestures()])
-			if player.raft_under() != raft or not said.contains(Hud.RAFT_BOARD):
-				missed.append([i, p, said, player.global_position])
+			await t._frames(10)
+			var stood := raft.global_transform.affine_inverse() * player.global_position
+			if player.raft_under() != raft or not deck.has_point(Vector2(stood.x, stood.z)) or not said.contains(Hud.RAFT_BOARD):
+				missed.append([i, p, said, stood])
 		# Là où E parlerait, Espace suffit : on ne dit que lui.
 		var loose := []
 		for i in 32:
@@ -403,6 +475,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 		t.check(flashed.is_empty(), "radeau %s : pendant qu'il y nage et s'y hisse, l'aide ne parle ni d'E, ni de prendre (sauf %s)" % [grown[0], flashed.slice(0, 3)])
 		t.check(loose.is_empty(), "radeau %s : jamais E là où l'on peut se hisser (sauf %s)" % [grown[0], loose])
 		t.check(missed.is_empty(), "radeau %s : de tout autour, sans le regarder, un appui sur Espace et le voilà à bord (sauf %s)" % [grown[0], missed])
+	await _tap(player, raft)
 	# Il saute du pont, Espace encore tenu : l'eau ne l'y ramène pas.
 	t._teleport(player, raft.global_transform * Vector3(raft.shape.deck.end.x - 0.1, 1.05, 0.0))
 	player.rotation.y = raft.global_rotation.y - PI / 2.0
