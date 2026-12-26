@@ -955,6 +955,8 @@ func _hold_berth() -> void:
 
 ## Le temps de nager jusqu'au radeau où Espace fait monter (s).
 const BOARDING_SECONDS := 2.0
+## Et de combien de blocs du bord, le même pour un petit radeau et pour un grand.
+const BOARDING_REACH := 2.0
 const HELM_ELSEWHERE := "La barre est à l'arrière du pont : mets-toi à sa place, ou tourne-toi vers elle."
 
 
@@ -1292,12 +1294,16 @@ func _find_ledge(dir: Vector3) -> Hoist:
 	return found
 
 
-## Vrai si `raft` est à portée, comme pour E (nearest_raft) ; s'il file plus vite que l'on
-## ne nage, il faut en toucher la coque ou presque : de plus loin, on le manquerait.
+## Vrai si `raft` est à portée : partout où E le serait (nearest_raft), et d'une brassée de
+## plus autour d'un grand pont ; s'il file plus vite que l'on ne nage, il faut en toucher la
+## coque ou presque : de plus loin, on le manquerait.
 func _can_reach(raft: Raft) -> bool:
-	return Raft.hull_in_reach(raft.global_transform, raft.shape, global_position) \
-		or raft.velocity_at(global_position).length() <= WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR \
-		and Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE)
+	if Raft.hull_in_reach(raft.global_transform, raft.shape, global_position):
+		return true
+	if raft.velocity_at(global_position).length() > WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR:
+		return false
+	return _way_to(raft).length() <= BOARDING_REACH \
+		or Raft.helm_in_reach(raft.global_transform, raft.shape, global_position, WS.RAFT_BOARD_DISTANCE)
 
 
 ## Ce qui le sépare du bord de `raft`, à plat (blocs, monde) ; zéro s'il est dessous.

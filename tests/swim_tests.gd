@@ -440,7 +440,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 		var flashed := []
 		for i in 8:
 			var way := Vector2.from_angle(TAU * i / 8.0)
-			var around := deck.grow(WS.PLAYER_RADIUS + (0.3 if i % 2 == 0 else 0.75))
+			var around := deck.grow(WS.PLAYER_RADIUS + (0.3 if i % 2 == 0 else 0.75) if i % 4 != 0 else 1.9)
 			var p := around.get_center() + way * minf(around.size.x * 0.5 / maxf(absf(way.x), 0.001), around.size.y * 0.5 / maxf(absf(way.y), 0.001))
 			hud.lessons.reset()
 			t._teleport(player, raft.global_transform * Vector3(p.x, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), p.y))
@@ -461,7 +461,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 			var stood := raft.global_transform.affine_inverse() * player.global_position
 			if player.raft_under() != raft or not deck.has_point(Vector2(stood.x, stood.z)) or not said.contains(Hud.RAFT_BOARD):
 				missed.append([i, p, said, stood])
-		# Là où E parlerait, Espace suffit : on ne dit que lui.
+		# Là où E parlerait, Espace suffit : on ne dit que lui, d'aussi loin d'un grand pont.
 		var loose := []
 		for i in 32:
 			var way := Vector2.from_angle(TAU * i / 32.0)
@@ -470,7 +470,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 			t._teleport(player, raft.global_transform * Vector3(p.x, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), p.y))
 			player.rotation.y = i * 2.0
 			await t._frames(8)
-			if hud.hint_text().contains(Hud.HELM_TAKE) or (player.nearest_raft() != null) != (player.ledge != null):
+			if hud.hint_text().contains(Hud.HELM_TAKE) or player.ledge == null and (player.nearest_raft() != null or player._way_to(raft).length() < Player.BOARDING_REACH - 0.1):
 				loose.append([i, p, hud.hint_text()])
 		t.check(flashed.is_empty(), "radeau %s : pendant qu'il y nage et s'y hisse, l'aide ne parle ni d'E, ni de prendre (sauf %s)" % [grown[0], flashed.slice(0, 3)])
 		t.check(loose.is_empty(), "radeau %s : jamais E là où l'on peut se hisser (sauf %s)" % [grown[0], loose])
