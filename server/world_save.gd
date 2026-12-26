@@ -58,6 +58,9 @@ var body_offered := false
 ## proches (OfferingSources) ; les autres gardent l'ancienne règle, même si leurs
 ## pierres sont à reconstruire. Écrit seulement s'il est vrai.
 var near_offerings := false
+## Arbres abattus dont la souche reste, tenus par GroveKeeper ({} : aucun, rien d'écrit).
+## Un champ qui n'est pas un dictionnaire reste dans _extra : gardé, jamais réécrit.
+var felled := {}
 ## Champs de world.json que cette version ne connaît pas (version plus
 ## récente du jeu : carnet…) : réécrits tels quels.
 var _extra := {}
@@ -84,7 +87,7 @@ var world_prints := {}
 ## Champs de world.json lus par cette version (les autres vont dans _extra).
 const KNOWN_KEYS: Array[String] = ["seed", "size", "format_version", "worldgen_version",
 	"created_at", "last_played_at", "uid", "world_time", "blocks", "rules", "discoveries", "had_guests",
-	"body_offered", "near_offerings"]
+	"body_offered", "near_offerings", "felled"]
 
 ## Pourquoi le dernier load_or_create a échoué, en clair pour le joueur (""
 ## s'il a réussi) : affiché dans le menu (voir GameServer.start).
@@ -234,6 +237,8 @@ func to_dict() -> Dictionary:
 		d["body_offered"] = true
 	if near_offerings:
 		d["near_offerings"] = true
+	if not felled.is_empty() and not d.has("felled"):
+		d["felled"] = felled
 	return d
 
 
@@ -273,6 +278,10 @@ func from_dict(d: Dictionary) -> Error:
 	had_guests = SaveData.is_true(d.get("had_guests"))
 	body_offered = SaveData.is_true(d.get("body_offered"))
 	near_offerings = SaveData.is_true(d.get("near_offerings"))
+	var trees: Variant = SaveData.as_read(d.get("felled"))
+	felled = trees if trees is Dictionary else {}
+	if trees != null and not trees is Dictionary:
+		_extra["felled"] = trees
 	var expected := Vector3i(WS.WORLD_SIZE, WS.WORLD_HEIGHT, WS.WORLD_SIZE)
 	if size != expected:
 		push_warning("Monde de taille %s, jeu en %s : le terrain non modifié peut différer." % [size, expected])

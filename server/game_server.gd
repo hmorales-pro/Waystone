@@ -569,6 +569,9 @@ func request_break(pos: Vector3i, player_pos: Vector3) -> void:
 	if not _admit(&"request_break"):
 		return
 	_update_position(_sender(), player_pos)
+	if grove_keeper.fell_just_now(pos): # un coup parti avant de voir l'arbre tomber
+		_reject(_sender(), pos)
+		return
 	handle_break(_sender(), pos)
 
 
@@ -2193,6 +2196,11 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 	return refusal
 
 
+## Un arbre qui tombe passe à cette distance de quelqu'un ou d'une bête (blocs), qui se
+## trouve à moins de cette hauteur de son pied.
+const FALL_CLEARANCE := 1.2
+const FALL_HEIGHT := 6.0
+
 ## Un coup sur le bloc d'origine `pos` d'un arbre (Felling) : le rondin qui part est
 ## le plus haut, et l'arbre tombe quand il ne tient plus que par son pied. Faux si
 ## ce bloc se prend comme un autre (feuille, arbre qui porte quelque chose…).
@@ -2216,20 +2224,20 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
 		_set_block(pos, Blocks.AIR)
 		p.inventory.add(Blocks.drop_of(block_id))
 	var taken := 0
+	if not (hit["logs"] as Array).is_empty():
+		grove_keeper.struck(p, f) # avant les blocs de ce coup
 	for cell: Vector3i in hit["logs"]:
 		_set_block(cell, Blocks.AIR)
 		taken += p.inventory.add(Blocks.drop_of(Blocks.LOG))
 	_broadcast_gesture(p.peer_id, WS.GESTURE_DIG)
 	if hit["next"] == Felling.Next.FALL:
-		var way := Felling.way(t, p.position, func(at: Vector2) -> bool: return _is_in_the_way(t, at))
+		var way := _fall_way(p, t)
 		# Chez les autres, un seul message ôte tout (receive_tree_fell).
 		for cell: Vector3i in hit["leaves"]:
 			world.apply_block_change(cell, Blocks.AIR)
-		if not (hit["leaves"] as Array).is_empty():
-			p.inventory.add(Blocks.LEAVES, Felling.leaves_given((hit["leaves"] as Array).size()))
+		p.inventory.add(Blocks.LEAVES, Felling.leaves_given((hit["leaves"] as Array).size()))
 		tree_fell.emit(f, way)
-		if game != null:
-			game.receive_tree_fell.rpc(f.to_network(way, p.peer_id))
+		grove_keeper.fell(p, f, way)
 	_send_inventory(p)
 	if taken > 0:
 		journal_keeper.block_gathered(p, Blocks.LOG, taken)
@@ -2241,23 +2249,50 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
 
 
 ## Vrai si un bloc de l'arbre est chez quelqu'un d'autre, dans la zone d'une pierre
-## ou dans un chunk qu'on ne sait pas lire : personne ne le fait tomber d'un coup.
+## ou contre un chunk qu'on ne sait pas lire (on y a peut-être pendu quelque chose) :
+## personne ne le fait tomber d'un coup.
 func _keeps_tree(p: ServerPlayer, f: Felling) -> bool:
-	for cell: Vector3i in f.cells():
-		if world.edits.is_locked_at(cell) or waystone_keeper.build_refusal(cell) != "" or bases.build_refusal(p.key, cell) != "":
-			return true
-	return false
+	var t := f.tree
+	var out := WS.TREE_CROWN_RADIUS + 1
+	var lo := ChunkEdits.chunk_of(Vector3i(t.x - out, t.z, t.y - out))
+	var hi := ChunkEdits.chunk_of(Vector3i(t.x + out, t.w + 1, t.y + out))
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for z in range(lo.z, hi.z + 1):
+				if world.edits.is_locked(Vector3i(x, y, z)):
+					return true
+	# Aucune zone de pierre sur ses colonnes (presque toujours) : ne pas la chercher bloc par bloc.
+	var around := Rect2i(t.x - out, t.y - out, 2 * out + 1, 2 * out + 1)
+	var stone_near: bool = waystone_keeper.state != null \
+		and waystone_keeper.state.guard_rects().any(func(r: Rect2i) -> bool: return r.intersects(around))
+	return f.cells().any(func(cell: Vector3i) -> bool:
+		return bases.build_refusal(p.key, cell) != "" or stone_near and waystone_keeper.build_refusal(cell) != "")
 
 
-## Vrai si l'arbre `t` passerait là sur une construction ou sur quelqu'un.
-func _is_in_the_way(t: Vector4i, at: Vector2) -> bool:
+## Vers où tombe l'arbre `t` que `p` vient d'abattre (Felling.way) : ni sur une
+## construction, ni sur quelqu'un, une bête ou un radeau ; sur un autre arbre, faute de mieux.
+func _fall_way(p: ServerPlayer, t: Vector4i) -> int:
+	var reach := t.w - t.z + WS.TREE_CROWN_RADIUS + 2 # de son pied au bout de sa couronne, et un peu plus
+	var folk: Array[Vector3] = []
 	for id: int in players:
-		var q: ServerPlayer = players[id]
-		if Vector2(q.position.x, q.position.z).distance_to(at) < 1.2 and absf(q.position.y - t.z) < 6.0:
-			return true
-	var c := Vector3i(floori(at.x), 0, floori(at.y))
+		folk.append((players[id] as ServerPlayer).position)
+	for b in animal_keeper.beasts_near(Vector3(t.x + 0.5, t.z, t.y + 0.5), reach):
+		folk.append(b.pos)
+	folk = folk.filter(func(at: Vector3) -> bool: return absf(at.y - t.z) < FALL_HEIGHT)
+	var afloat := vehicles.covers_columns(Rect2i(t.x - reach, t.y - reach, 2 * reach + 1, 2 * reach + 1))
+	var columns := {} # colonne -> quelque chose l'arrête là
+	var blocked := func(at: Vector2) -> bool:
+		var c := Vector2i(at.floor())
+		if not columns.has(c):
+			columns[c] = _is_built(t, c) or afloat and vehicles.covers_columns(Rect2i(c, Vector2i.ONE))
+		return columns[c] or folk.any(func(q: Vector3) -> bool: return Vector2(q.x, q.z).distance_to(at) < FALL_CLEARANCE)
+	return Felling.way(t, p.position, blocked, Felling.others(world.shape, world.edits, t))
+
+
+## Vrai si l'arbre `t`, en tombant, passerait sur une construction dans la colonne `c`.
+func _is_built(t: Vector4i, c: Vector2i) -> bool:
 	for y in range(t.z - 3, t.w + 2):
-		var id := world.edits.get_raw_block(Vector3i(c.x, y, c.z))
+		var id := world.edits.get_raw_block(Vector3i(c.x, y, c.y))
 		if id > 0 and Blocks.shown(id) != Blocks.WATER and not ShownGround.is_relief(Blocks.shown(id)):
 			return true
 	return false
@@ -2449,6 +2484,8 @@ func save_all() -> Error:
 		guard.before_save()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
+	if grove_keeper != null:
+		save.felled = grove_keeper.to_save()
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
