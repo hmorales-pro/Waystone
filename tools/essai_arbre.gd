@@ -8,6 +8,7 @@ extends SceneTree
 ##     [--hache]    la même chose, une hache dans le sac
 ##     [--chute=cote,oeil]  d'où l'on regarde la chute : de côté, ou des yeux de qui frappe
 ##     [--film]     la chute en trente images
+##     [--rondins=6]  un tronc de cette hauteur, s'il y en a un (4 à 6 ; 5 d'office)
 ##     [--mesure=16]  le temps pris au fil principal, sur seize arbres abattus à la suite
 ## Imprime la part de l'image qui n'est plus la même que juste avant, et le pire passage
 ## d'affilée sur le fil principal (Entames.pire).
@@ -35,6 +36,7 @@ var abattre := false
 var hache := false
 var film := false
 var mesure := 0
+var rondins := 5
 var heure := 0.36
 var game: Node
 var player: Player
@@ -65,6 +67,8 @@ func _initialize() -> void:
 			film = true
 		elif a.begins_with("--mesure="):
 			mesure = int(a.trim_prefix("--mesure="))
+		elif a.begins_with("--rondins="):
+			rondins = int(a.trim_prefix("--rondins="))
 	_run.call_deferred()
 
 
@@ -165,7 +169,7 @@ func choisir(nom: String) -> Vector4i:
 			if t.w == 0 or essence_de(t) != nom:
 				continue
 			var n := cote(t).z
-			n += absf(t.w - t.z - 5) * 2.0 + Vector2(dx, dz).length() * 0.12
+			n += absf(t.w - t.z - rondins) * 2.0 + Vector2(dx, dz).length() * 0.12
 			if n < note:
 				note = n
 				best = t
@@ -373,13 +377,18 @@ func abattage(nom: String, t: Vector4i, d: String) -> void:
 	while n < 9 and world.get_block(Vector3i(t.x, t.z + 1, t.y)) == Blocks.LOG:
 		n += 1
 		sp.position = ici
+		Engine.time_scale = 0.0 # ni vent ni nuages : ce qui change, c'est le coup
+		var fige := await photo("fige")
 		foret.entames.pire = 0
 		var refus := server.handle_break(WS.SERVER_PEER_ID, Vector3i(t.x, t.z + 1, t.y))
 		var tombe := world.get_block(Vector3i(t.x, t.z + 1, t.y)) != Blocks.LOG
 		if not foret.entames._frissons.has(cellule) and not tombe:
 			foret.frapper(cellule, Felling.side(t, ici)) # tant que le serveur ne le dit pas
 		if tombe:
+			Engine.time_scale = 1.0
 			break
+		await calme()
+		var net := change(fige, await photo("fige"))
 		Engine.time_scale = 0.05 # une image dure trop longtemps ici pour voir passer un copeau
 		await create_timer(0.17).timeout
 		await photo("%s_coup%d_pendant" % [nom, n])
@@ -387,8 +396,8 @@ func abattage(nom: String, t: Vector4i, d: String) -> void:
 		await calme()
 		await create_timer(4.0).timeout
 		var apres := await photo("%s_coup%d" % [nom, n])
-		print("COUP %s %d : au pire %.1f ms d'affilée, image changée à %.1f %%, refus « %s », %d rondins de plus" % [nom, n,
-			foret.entames.pire / 1000.0, 100.0 * change(img, apres), refus, sp.inventory.get_count(Blocks.LOG) - avant])
+		print("COUP %s %d : au pire %.1f ms d'affilée, image changée à %.1f %% par le coup seul (%.1f avec le vent), refus « %s », %d rondins de plus" % [nom, n,
+			foret.entames.pire / 1000.0, 100.0 * net, 100.0 * change(img, apres), refus, sp.inventory.get_count(Blocks.LOG) - avant])
 		img = apres
 	var chute: ArbreChute = null
 	for k in foret.entames.get_children():

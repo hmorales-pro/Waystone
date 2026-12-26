@@ -28,9 +28,9 @@ func _init(matiere: Material) -> void:
 	multimesh.use_colors = true
 	multimesh.use_custom_data = true
 	multimesh.mesh = _eclat()
+	multimesh.mesh.surface_set_material(0, matiere)
 	multimesh.instance_count = PLACES
 	multimesh.buffer = _tampon
-	material_override = matiere
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visible = false
 
