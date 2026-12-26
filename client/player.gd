@@ -38,6 +38,10 @@ var world_start := Vector2i.ZERO
 ## Pierres de chemin reçues du serveur (même objet que la scène de partie) :
 ## pas de prédiction dans une zone protégée (le serveur y refuse tout).
 var waystones := Waystones.from_network(null)
+## Ce qu'il sait des pierres de passage, donné par la partie ; et la case de celle à côté de
+## laquelle un passage vient de le poser (null : aucun).
+var passages: PassageBook
+var landing: Variant = null
 
 ## E en visant un totem : ouvrir le panneau de sa base.
 signal base_panel_requested(base_id: int)

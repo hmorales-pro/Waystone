@@ -98,6 +98,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_animals_state(data: PackedByteArray) : authority, call_local, unreliable_ordered, 1",
 	"receive_base(data: Dictionary) : authority, call_local, reliable, 0",
 	"receive_base_removed(base_id: int) : authority, call_local, reliable, 0",
+	"receive_base_visited(base_id: int) : authority, call_local, reliable, 0",
 	"receive_block_change(pos: Vector3i, block_id: int) : authority, call_remote, reliable, 0",
 	"receive_body(state: Dictionary) : authority, call_local, reliable, 0",
 	"receive_discovery(category: String, key: String, by: String, day: int) : authority, call_local, reliable, 0",
@@ -7514,6 +7515,9 @@ class StubGame:
 		pass
 
 	func receive_base_removed(_base_id: int) -> void:
+		pass
+
+	func receive_base_visited(_base_id: int) -> void:
 		pass
 
 	func receive_home(_base_id: int, _raft_id: int, _bed: Vector3i) -> void:
@@ -22008,6 +22012,8 @@ func _test_solo_bases() -> void:
 	await _frames(2)
 	check(player.is_member_of(_game.bases[bob_base.id]), "le client sait qu'il est invité")
 	check(server.handle_place(me, bob_cell, Blocks.STONE) == "", "invité : je construis chez Bob")
+	sp.arrived = true
+	server.travel_keeper.player_sampled(sp) # il y est : le relevé d'une fois par seconde n'est peut-être pas passé
 	check(server.handle_set_home(me, bob_base.id) == "", "et peux y réapparaître")
 	check(sp.home_base == bob_base.id, "réapparition chez Bob")
 	check(server.handle_break(me, bob_totem) == "seul Bob peut retirer ce totem", "mais pas retirer son totem")

@@ -298,6 +298,9 @@ func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
 	# Bêtes proches (jalon 10) : au même rythme.
 	if server.animal_keeper != null:
 		server.animal_keeper.player_sampled(p, elapsed)
+	# La base où il est (jalon 11) : au même rythme.
+	if server.travel_keeper != null:
+		server.travel_keeper.player_sampled(p)
 	var region := region_at(p.position)
 	if region != w.candidate:
 		w.candidate = region

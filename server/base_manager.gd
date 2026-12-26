@@ -78,6 +78,12 @@ func get_base(id: int) -> BaseData:
 	return bases.get(id)
 
 
+## Les numéros de toutes les bases, celles que cette version ne sait pas lire comprises.
+func known_ids() -> Array:
+	return bases.keys() + _unread.filter(func(entry: Variant) -> bool: return entry is Dictionary) \
+		.map(func(entry: Dictionary) -> int: return SaveData.int_of(entry.get("id")))
+
+
 ## Base dont la zone contient la colonne (x, z), ou null.
 func base_at(x: int, z: int) -> BaseData:
 	for id: int in bases:

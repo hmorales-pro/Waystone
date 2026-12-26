@@ -103,6 +103,8 @@ var bases: BaseManager
 var journal_keeper: JournalKeeper
 ## Pierres de chemin (jalon 9) : nœud enfant, posées au démarrage.
 var waystone_keeper: WaystoneKeeper
+## Passages (jalon 11) : nœud enfant, les pierres de passage et qui est déjà venu où.
+var travel_keeper: TravelKeeper
 ## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
 ## bêtes.
 var animal_keeper: AnimalKeeper
@@ -178,6 +180,11 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	waystone_keeper.server = self
 	add_child(waystone_keeper)
 	waystone_keeper.setup()
+	travel_keeper = TravelKeeper.new()
+	travel_keeper.name = "TravelKeeper"
+	travel_keeper.server = self
+	add_child(travel_keeper)
+	travel_keeper.setup()
 	# Bêtes : après les radeaux, les bases et les pierres, dont elles évitent
 	# les places.
 	animal_keeper = AnimalKeeper.new()
@@ -394,6 +401,8 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.home_base = 0
 	if _has_lost_home_aboard(p):
 		p.home_aboard = ""
+	if travel_keeper != null:
+		travel_keeper.settle(p, not data.is_empty())
 	# Corps du Passeur (Voyage, jalon 10) : plein à la première entrée (carte
 	# d'annonce, une fois) ; jamais créé en Balade.
 	if p.body == null and rules().body_enabled():
@@ -489,6 +498,9 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Bêtes (protocole 23) : s'il y en a dans cette partie, et la table des
 		# espèces (clés) que désignent les instantanés (receive_animals_state).
 		"animals": animal_keeper.network_info(),
+		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
+		# qu'on lui en avait dit ; null si bases.json est illisible.
+		"passages": travel_keeper.info_for(p),
 	}
 
 
@@ -1071,7 +1083,7 @@ func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: in
 ## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
-	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là"]
+	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage"]
 const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 
@@ -1142,6 +1154,7 @@ func _is_member_of(p: ServerPlayer, base_id: int) -> bool:
 
 func _remove_base(base: BaseManager.BaseData) -> void:
 	bases.remove(base.id)
+	travel_keeper.base_removed(base.id)
 	animal_keeper.zones_changed(BaseZone.rect(base.totem))
 	waystone_keeper.bases_changed()
 	_store_bases_now()
@@ -1258,7 +1271,11 @@ func handle_base_guest(peer_id: int, base_id: int, nickname: String, add: bool) 
 	return ""
 
 
-## Choisir la base où réapparaître (il faut en être membre).
+const HOME_NEVER_SEEN := "Va d'abord à « %s » : ensuite, elle pourra être ton chez-toi."
+
+
+## Choisir la base où réapparaître : il faut en être membre, et y être déjà venu, sinon H y
+## mènerait avant toute pierre de passage.
 @rpc("any_peer", "call_local", "reliable")
 func request_set_home(base_id: int) -> void:
 	if not _admit(&"request_set_home"):
@@ -1275,6 +1292,9 @@ func handle_set_home(peer_id: int, base_id: int) -> String:
 		return _base_refusal(peer_id, "base inconnue")
 	if not base.is_member(p.key):
 		return _base_refusal(peer_id, "tu n'es pas invité dans cette base")
+	if not travel_keeper.has_seen(p, base):
+		game.receive_message.rpc_id(peer_id, HOME_NEVER_SEEN % base.name)
+		return HOME_NEVER_SEEN % base.name
 	p.home_unread = null
 	_set_home(p, base_id, "")
 	game.receive_message.rpc_id(peer_id, "« %s » est maintenant ton chez-toi." % base.name)
@@ -1446,8 +1466,9 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 	else:
 		var station_ok := Recipes.station_near(world.edits, p.eye_position(), r["station"]) \
 			or _has_raft_by(p, func(shape: RaftShape, eye: Vector3) -> bool: return Recipes.station_aboard(shape, eye, r["station"]))
-		refusal = Recipes.refusal(p.inventory, r, times, station_ok)
-		if refusal.is_empty() and not Recipes.apply(p.inventory, r, times):
+		var need := recipe_need(r)
+		refusal = Recipes.refusal(p.inventory, r, times, station_ok, need)
+		if refusal.is_empty() and not Recipes.apply(p.inventory, r, times, need):
 			refusal = "fabrication impossible" # ne devrait pas arriver (refusal vient d'être vérifié)
 	if refusal.is_empty():
 		_send_inventory(p)
@@ -1456,6 +1477,11 @@ func handle_craft(peer_id: int, key: String, times: int) -> String:
 		game.receive_message.rpc_id(peer_id, "Fabrication : %s." % refusal)
 	craft_action.emit(peer_id, key, refusal)
 	return refusal
+
+
+## Où en est, dans ce monde, ce qu'attend la recette `r` (la Pierre-Mère embrasée).
+func recipe_need(r: Dictionary) -> Recipes.Need:
+	return Recipes.need_of(r, rules(), waystone_keeper.state)
 
 
 # --- Pierres de chemin (jalon 9) ------------------------------------------------------
@@ -1672,7 +1698,7 @@ func _leave_refusal(_p: ServerPlayer) -> String:
 ## Vrai si le serveur vient de déplacer `p` : une nouvelle demande est un second appui, elle
 ## se tait. Se demande dans les request_*, jamais dans les handle_*.
 func _moves_too_soon(p: ServerPlayer) -> bool:
-	return p.last_move_ms >= 0 and Time.get_ticks_msec() - p.last_move_ms < WS.MOVE_REST * 1000.0
+	return p.last_move_ms >= 0 and travel_keeper.clock.call() - p.last_move_ms < WS.MOVE_REST * 1000.0
 
 
 ## La seule porte de tout déplacement décidé par le serveur : pose `p` à terre, pieds en
@@ -1737,6 +1763,34 @@ func _put_back_aboard(p: ServerPlayer) -> bool:
 	if place != null:
 		_put_aboard(p, raft, place)
 	return place != null
+
+
+# --- Passer d'une base à l'autre (jalon 11) ---------------------------------------------
+
+## E devant la pierre de passage `from` : aller à la base `base_id`. `player_pos` : voir
+## request_break. Tant qu'il n'est pas arrivé d'un déplacement, ou dans la seconde qui suit,
+## c'est un second appui, parti de l'ancienne place : elle se tait, et sa position ne se lit pas.
+@rpc("any_peer", "call_local", "reliable")
+func request_passage(from: Vector3i, base_id: int, player_pos: Vector3) -> void:
+	if not _admit(&"request_passage"):
+		return
+	var p := get_player(_sender())
+	if p.waits_ashore or p.waits_aboard or _moves_too_soon(p):
+		return
+	_update_position(p.peer_id, player_pos)
+	handle_passage(p.peer_id, from, base_id)
+
+
+## Renvoie "" s'il est passé, sinon la raison du refus, qu'il apprend telle quelle (sauf
+## celles de TravelKeeper.SILENT).
+func handle_passage(peer_id: int, from: Vector3i, base_id: int) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := travel_keeper.pass_to_base(p, from, base_id)
+	if refusal != "" and not TravelKeeper.SILENT.has(refusal):
+		game.receive_message.rpc_id(peer_id, refusal)
+	return refusal
 
 
 # --- Le corps du Passeur (jalon 10, Voyage) -------------------------------------------
@@ -2188,6 +2242,8 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			refusal = waystone_keeper.build_refusal(pos)
 			if refusal.is_empty():
 				refusal = bases.creation_refusal(p, pos) if block_id == Blocks.TOTEM else bases.build_refusal(p.key, pos)
+			if refusal.is_empty() and Blocks.is_passage(block_id):
+				refusal = travel_keeper.placement_refusal(p, pos)
 	if refusal.is_empty():
 		if Blocks.is_unlimited(block_id):
 			_set_block(pos, block_id)
@@ -2213,17 +2269,21 @@ func _check_common(p: ServerPlayer, pos: Vector3i) -> String:
 		return "joueur inconnu"
 	if not World.is_inside_world(pos):
 		return "hors du monde"
-	# Distance au point le plus proche du bloc, comme le rayon du client qui
-	# s'arrête sur la face touchée (le centre peut être 0,87 plus loin).
-	var eye := p.eye_position()
-	var nearest := eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)
-	if eye.distance_to(nearest) > WS.PLAYER_REACH + WS.REACH_TOLERANCE:
+	if not _is_within_reach(p, pos):
 		return "trop loin"
 	if world.edits.is_locked_at(pos):
 		# Sauvegardé par une version plus récente : on ne sait pas le lire,
 		# on ne le réécrit donc jamais (voir WorldSave.load_chunk_edits).
 		return "morceau de monde d'une version plus récente : gardé tel quel"
 	return ""
+
+
+## Vrai si le bloc `pos` est à portée des yeux de `p` : distance à son point le plus proche,
+## comme le rayon du client qui s'arrête sur la face touchée (le centre peut être 0,87 plus
+## loin).
+func _is_within_reach(p: ServerPlayer, pos: Vector3i) -> bool:
+	var eye := p.eye_position()
+	return eye.distance_to(eye.clamp(Vector3(pos), Vector3(pos) + Vector3.ONE)) <= WS.PLAYER_REACH + WS.REACH_TOLERANCE
 
 
 ## On pose un bloc contre un autre (pas en plein ciel), comme le client.

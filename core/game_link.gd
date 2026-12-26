@@ -95,6 +95,11 @@ func receive_base_removed(_base_id: int) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
+func receive_base_visited(_base_id: int) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
 func receive_home(_base_id: int, _raft_id: int, _bed: Vector3i) -> void:
 	pass
 

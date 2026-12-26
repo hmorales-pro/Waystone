@@ -93,6 +93,13 @@ var glean: Variant = null
 ## Présents reçus des bêtes (AnimalGifts) ; aucun champ « animal_gifts » écrit
 ## tant qu'il n'y en a pas.
 var animal_gifts := AnimalGifts.new()
+## Bases où il est déjà venu, tenues par TravelKeeper, et ce que le jeu lui a déjà dit des
+## pierres de passage (Passages.worth_telling).
+var visited := VisitedBases.new()
+var passages_told := 0
+## Vrai si sa sauvegarde ne disait pas où il est venu : un monde d'avant les passages, à
+## reprendre (TravelKeeper.settle). Tant que ce n'est pas fait, rien ne s'en écrit.
+var visited_unset := false
 ## Radeaux qu'il a redemandés en entier (id -> true), pas encore envoyés.
 var structures_wanted := {}
 ## Ce qu'il peut encore faire à bord d'ici un instant (takes_raft_turn), et depuis quand
@@ -136,7 +143,8 @@ var _world_step := 0.0 # le dernier, vu du monde
 ## _extra). « token » (jalon 3) est lu pour être converti en preuve, puis
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
-	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard"]
+	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard",
+	"visited_bases", "passages_told"]
 
 
 ## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
@@ -436,7 +444,10 @@ func to_dict() -> Dictionary:
 		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
 		"home_base": home_base,
 		"journal": journal.to_save(),
+		"passages_told": passages_told,
 	}, true)
+	if not visited_unset:
+		d["visited_bases"] = visited.to_save()
 	if body != null:
 		d["body"] = body.to_save()
 	if glean != null:
@@ -515,3 +526,6 @@ func load_dict(d: Dictionary) -> void:
 	body = Body.from_save(d["body"]) if d.has("body") else null
 	glean = SaveData.as_read(d.get("glean"))
 	animal_gifts.load_save(d.get("animal_gifts"))
+	visited.load_save(d.get("visited_bases"))
+	visited_unset = not d.has("visited_bases")
+	passages_told = maxi(SaveData.int_of(d.get("passages_told")), 0)

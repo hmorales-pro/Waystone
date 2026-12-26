@@ -496,6 +496,13 @@ static func is_passage(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("passage", false)
 
 
+## Ids des pierres de passage : toujours posées, comme les lumières (light_sources).
+static func passages() -> Array[int]:
+	var out: Array[int] = []
+	out.assign(range(COUNT).filter(is_passage))
+	return out
+
+
 ## Vrai si le bloc ne se casse pas (réglage « unbreakable ») : le bloc
 ## inconnu (le casser effacerait son id d'origine, qu'une version plus
 ## récente ou le pack absent saura de nouveau lire) et les pierres de chemin

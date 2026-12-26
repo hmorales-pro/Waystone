@@ -15,6 +15,7 @@ extends RefCounted
 ## - out, n : entrée obtenue et nombre par fabrication
 ## - station : clé du poste (STATIONS) près duquel elle se fait
 ##   (WS.CRAFT_STATION_REACH), "" si elle se fait n'importe où
+## - needs : ce qu'il faut attendre dans le monde (clé de NEEDS), absent si rien
 
 const STATION_NONE := ""
 const STATION_BENCH := "bench"
@@ -69,7 +70,20 @@ const STATION_AT := {
 ## Poste inconnu de ce jeu (recette d'un pack absent).
 const STATION_NEAR_UNKNOWN := "près d'un poste que ce jeu ne connaît pas"
 
+## Ce qu'une recette peut attendre (champ « needs »), liste fermée : ce que le sac dit à côté
+## d'elle, et le refus du serveur.
+const NEED_MOTHER_LIT := "waystone:mother_lit"
+const NEEDS := {
+	NEED_MOTHER_LIT: {"short": "une fois la Pierre-Mère embrasée",
+		"refusal": "une pierre de passage se fabrique une fois la Pierre-Mère embrasée"},
+}
+## Où en est cette attente (need_of) : remplie, ou rien à attendre ; pas encore ; on n'en sait
+## rien, les pierres de chemin dorment ; elle vient d'une version plus récente du jeu.
+enum Need { MET, WAITING, ASLEEP, UNKNOWN }
+
 const REFUSAL_UNKNOWN := "recette inconnue"
+const REFUSAL_ASLEEP := "les pierres de chemin dorment pour cette partie"
+const REFUSAL_NEWER := "cette recette vient d'une version plus récente du jeu"
 const REFUSAL_FULL := "inventaire plein"
 ## Objet qu'on ne porte qu'en un seul exemplaire (outil) : déjà possédé, ou
 ## demandé en plusieurs exemplaires.
@@ -142,15 +156,38 @@ static func _is_single(inv: Inventory, entry: Variant) -> bool:
 	return entry is String and Items.max_of(entry, inv.items_registry) == 1
 
 
+## Où en est ce qu'attend la recette `r`, dans un monde aux règles `rules` et aux pierres de
+## chemin `ws` (null : leur état manque). C'est la règle qui compte, pas l'état : elle peut
+## être coupée dans un monde qui a des pierres, et l'on n'y attend rien.
+static func need_of(r: Dictionary, rules: WorldRules, ws: Waystones) -> Need:
+	if not r.has("needs"):
+		return Need.MET
+	if not NEEDS.has(r["needs"]):
+		return Need.UNKNOWN
+	if not rules.waystones_enabled():
+		return Need.MET
+	if ws == null or ws.mother == null:
+		return Need.ASLEEP
+	return Need.MET if ws.mother.lit else Need.WAITING
+
+
 ## Raison pour laquelle on ne peut pas fabriquer `times` fois la recette `r`,
-## ou "" si c'est possible. `station_ok` : le poste de la recette est à portée.
-## Contrôles, dans l'ordre : nombre de fabrications, poste, objet unique déjà
+## ou "" si c'est possible. `station_ok` : le poste de la recette est à portée ; `need` :
+## où en est ce qu'elle attend (need_of).
+## Contrôles, dans l'ordre : nombre de fabrications, attente, poste, objet unique déjà
 ## possédé, ingrédients, place dans l'inventaire.
-static func refusal(inv: Inventory, r: Dictionary, times: int, station_ok: bool) -> String:
+static func refusal(inv: Inventory, r: Dictionary, times: int, station_ok: bool, need := Need.MET) -> String:
 	if r.is_empty():
 		return REFUSAL_UNKNOWN
 	if times < 1 or times > WS.CRAFT_MAX_BATCH:
 		return "nombre de fabrications invalide (1 à %d)" % WS.CRAFT_MAX_BATCH
+	match need:
+		Need.WAITING:
+			return NEEDS[r["needs"]]["refusal"]
+		Need.ASLEEP:
+			return REFUSAL_ASLEEP
+		Need.UNKNOWN:
+			return REFUSAL_NEWER
 	var station: String = r["station"]
 	if station != STATION_NONE and not station_ok:
 		return station_refusal(station)
@@ -172,8 +209,8 @@ static func refusal(inv: Inventory, r: Dictionary, times: int, station_ok: bool)
 
 ## Fabrique `times` fois la recette `r` (poste déjà vérifié par l'appelant) :
 ## tout ou rien. Renvoie false, sans rien changer, si c'est impossible.
-static func apply(inv: Inventory, r: Dictionary, times: int) -> bool:
-	if refusal(inv, r, times, true) != "":
+static func apply(inv: Inventory, r: Dictionary, times: int, need := Need.MET) -> bool:
+	if refusal(inv, r, times, true, need) != "":
 		return false
 	var ingredients: Dictionary = r["in"]
 	for e: Variant in ingredients:

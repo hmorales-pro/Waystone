@@ -128,6 +128,8 @@ var journals_received := 0
 ## (world_info["waystones"]) : affichage, et pas de prédiction dans une zone
 ## protégée. Le joueur local en garde la référence.
 var waystones := Waystones.from_network(null)
+## Les pierres de passage, vues d'ici (world_info["passages"], puis les bases et les blocs).
+var passages := PassageBook.new()
 ## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
 ## (Balade) ; affichage seulement.
 var body := {}
@@ -307,6 +309,7 @@ func receive_world_info(info: Dictionary) -> void:
 	# Son apparence telle que le serveur l'a vérifiée (les autres voient la
 	# même) ; vérifiée ici aussi : rien de reçu n'est affiché sans contrôle.
 	_spawn_local_player(info["spawn"], Appearance.sanitize(info.get("appearance"), Session.get_nickname()))
+	passages.setup(world, bases, info.get("passages"), local_player, waystones, journal, world_rules)
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
 	if look.size() == 2:
@@ -558,6 +561,7 @@ func receive_base(data: Dictionary) -> void:
 	label.text = base_sign(bases[id]["name"], bases[id]["owner_name"])
 	label.position = Vector3(totem) + Vector3(0.5, WS.BASE_LABEL_HEIGHT, 0.5)
 	vein_field.refresh() # un rocher ne se montre pas dans une base
+	passages.touch()
 
 
 ## Ce qu'annonce de loin une base : son nom, et à qui elle est quand il ne le dit
@@ -594,6 +598,12 @@ func receive_base_removed(base_id: int) -> void:
 		_base_labels.erase(base_id)
 	if home_base == base_id:
 		home_base = 0
+	passages.forget_base(base_id)
+
+
+## Le serveur l'a vu pour la première fois dans cette base, la sienne ou non.
+func receive_base_visited(base_id: int) -> void:
+	passages.note_visit(base_id)
 
 
 func receive_home(base_id: int, raft_id: int, bed: Vector3i) -> void:
@@ -704,6 +714,7 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 			hud.notify_after_card(KeyLabels.fill(NEW_VEIN_NOTICE if hint == Waystones.Hint.VEIN else NEW_STONE_NOTICE))
 	if local_player != null:
 		hud.journal_updated() # onglet Pierres ouvert : la pierre change d'état
+	passages.touch()
 	waystone_received.emit(key, event)
 
 
@@ -724,6 +735,7 @@ func receive_mother(state: Dictionary, event: String) -> void:
 			hud.queue_text_card(MOTHER_LIT_TITLE, MOTHER_LIT_TEXT)
 	if local_player != null:
 		hud.journal_updated()
+	passages.touch()
 	mother_received.emit(event)
 
 
@@ -982,6 +994,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	local_player.bases = bases
 	local_player.world_start = Vector2i(floori(arrival.x), floori(arrival.z))
 	local_player.waystones = waystones
+	local_player.passages = passages
 	local_player.sky = sky
 	players.add_child(local_player)
 	local_player.global_position = at

@@ -77,8 +77,10 @@ const WORLDGEN_VERSION := 2
 ## 35 : la voile (bloc 30) et sa recette, l'allure d'un radeau dans son état ;
 ## 36 : sa couchette, à bord, dans receive_home et world_info["home_bed"], et l'émote
 ## « s'allonger », hors de la roue ;
-## 37 : dormir fait passer la nuit, receive_night_passed).
-const PROTOCOL_VERSION := 37
+## 37 : dormir fait passer la nuit, receive_night_passed ;
+## 38 : passer d'une base à l'autre, request_passage, receive_base_visited et
+## world_info["passages"]).
+const PROTOCOL_VERSION := 38
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -2913,3 +2915,16 @@ const DISK_FULL_LEFT := 1_000_000
 ## Entre deux déplacements demandés par un joueur (H, pierre de passage, voyage), une
 ## seconde : un second appui ne le renvoie pas d'où il vient. Muette.
 const MOVE_REST := 1.0
+## Écart (blocs) entre le sol montré et la grille là où un passage pose le joueur, s'il y a le
+## choix : un demi-bloc, l'ordinaire d'un terrain plat.
+const PASSAGE_FLOOR_GAP := 0.5
+## Un lieu à moins de cela (blocs, à plat) est « tout près ».
+const PASSAGE_CLOSE_BY := 20.0
+## Barques à flot dans une vasque, une par lieu où elle mène ; et durée (s) d'une barque qui
+## s'éloigne ou qui revient.
+const PASSAGE_BOATS_MAX := 5
+const PASSAGE_BOAT_SECONDS := 1.2
+## Un autre joueur a pris un passage quand il saute d'à moins de PASSAGE_JUMP_FROM blocs d'une
+## vasque à moins de PASSAGE_JUMP_TO d'une autre.
+const PASSAGE_JUMP_FROM := 8.0
+const PASSAGE_JUMP_TO := 4.0
