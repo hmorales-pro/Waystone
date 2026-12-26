@@ -26930,6 +26930,7 @@ func _test_relief_hole_rim() -> void:
 	var floors := 0
 	var wrong := 0
 	var spread := 0
+	var bled := 0
 	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 14):
 		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
 		var col := shape.column(c.x, c.z)
@@ -26958,6 +26959,10 @@ func _test_relief_hole_rim() -> void:
 			else:
 				flanks += 1
 			wrong += int(stir < 200)
+		var light: PackedByteArray = dug.allege.get_surface_arrays(0)[Mesh.ARRAY_CUSTOM2]
+		for i in range(2, light.size(), 4):
+			bled += int(light[i] > ReliefMesh.SUIE)
+	check(bled == 0, "trous vus de loin : %d sommets qui y traceraient un trait noir" % bled)
 	check(flanks > 20 and floors > 20 and wrong == 0, "trous dans l'herbe : %d pans de flanc, %d de fond, %d sans terre" % [flanks, floors, wrong])
 	check(spread == 0, "trous dans l'herbe : %d sommets remués deux colonnes plus loin" % spread)
 

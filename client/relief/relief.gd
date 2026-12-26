@@ -210,7 +210,7 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 		ouvrage = OuvrageMesh.new()
 		ouvrage.construire(ed, Rect2i(x0, z0, SIZE, SIZE), self)
 	if _alleger and not pos.is_empty():
-		allege = AllureOutils.allegeable(tableaux(), ReliefView.FORMAT)
+		allege = AllureOutils.allegeable(_tableaux_au_loin(), ReliefView.FORMAT)
 	usec = Time.get_ticks_usec() - t0
 
 
@@ -225,6 +225,21 @@ func tableaux() -> Array:
 	a[Mesh.ARRAY_CUSTOM0] = cu0.to_byte_array()
 	a[Mesh.ARRAY_CUSTOM1] = cu1.to_byte_array()
 	a[Mesh.ARRAY_CUSTOM2] = cu2.to_byte_array()
+	return a
+
+
+## Le dessin du sol, prêt à s'alléger : de loin, deux sommets au même endroit n'en font
+## plus qu'un, d'un côté ou de l'autre du bord d'un trou. Le genre d'une face creusée (1)
+## y descendrait vers celui du pré (0) en passant par la roche noircie : un trait noir
+## autour de chaque trou. Rien n'y est noirci : 0 dit la même chose.
+func _tableaux_au_loin() -> Array:
+	var a := tableaux()
+	if not ed.is_empty():
+		var parts := cu2.duplicate()
+		for i in parts.size():
+			if (parts[i] >> 16) & 0xFF == 0xFF:
+				parts[i] &= ~0xFF0000
+		a[Mesh.ARRAY_CUSTOM2] = parts.to_byte_array()
 	return a
 
 
