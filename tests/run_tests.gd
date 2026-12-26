@@ -419,6 +419,7 @@ func _list_tests() -> void:
 	_test("repère de visée : ce qui sera pris, où l'on posera", _test_target_marker)
 	_test("sol montré : fonction pure, la même partout, blocs et modifications intacts", _test_shown_ground)
 	_test("sol montré : galeries, puits et maisons laissent passer le Passeur", _test_shown_passages)
+	_test("sol montré : la terre remuée fait des cuvettes et des buttes, sans fente ni marche au bord", _test_shown_dug)
 	_test("sol montré : relevé des chutes (pente descendue sans dégât, vraie chute comptée)", _test_shown_falls)
 	_test("cubes (--relief=0) : éléments décoratifs sur sol intact, déterministes", _with_relief.bind(false, _test_surface_props))
 	_test("relief sans cubes : éléments décoratifs au pied sur le sol montré, sol intact, déterministes",
@@ -12687,7 +12688,7 @@ func _test_shown_ground() -> void:
 		world.edits = edits
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 21
-		for i in 500:
+		for i in 560:
 			var x := key.x * 16 + rng.randf_range(1.5, 14.5)
 			var z := key.y * 16 + rng.randf_range(1.5, 14.5)
 			var top := float(shape.surface_height(floori(x), floori(z))) + rng.randf_range(-3.0, 4.0)
@@ -12769,20 +12770,42 @@ func _shown_room(g: ShownGround, x: int, y: int, z: int, tall: int) -> float:
 	return room
 
 
-## Largeur du plus gros cylindre debout (le corps du Passeur) qui passe entre
-## quatre coins d'un puits.
-func _round_room(ring: Array) -> float:
-	var best := 0.0
-	var middle: Vector3 = (ring[0] + ring[1] + ring[2] + ring[3]) * 0.25
-	for i in range(-4, 5):
-		for j in range(-4, 5):
-			var c := Vector2(middle.x + i * 0.03, middle.z + j * 0.03)
-			var r := INF
-			for k in 4:
-				var a := Vector2(ring[k].x, ring[k].z)
-				var b := Vector2(ring[(k + 1) % 4].x, ring[(k + 1) % 4].z)
-				r = minf(r, c.distance_to(Geometry2D.get_closest_point_to_segment(c, a, b)))
-			best = maxf(best, 2.0 * r)
+## Jeu (blocs) que garde le corps du Passeur debout, à la première place où il en a
+## `enough`, sinon à la meilleure, dans le passage du sol montré `g` au point (x, z)
+## (monde), les pieds vers `y` : la distance de sa capsule à toute la surface (parois
+## arrondies comprises), négatif s'il n'y tient pas.
+func _body_room(g: ShownGround, x: float, y: float, z: float, enough: float) -> float:
+	const STEPS := 6
+	const TRIES: Array[float] = [0.0, 0.07, -0.07, 0.14, -0.14]
+	var r := WS.PLAYER_RADIUS
+	var c := Vector2(x - g.x0, z - g.z0)
+	var near := AABB(Vector3(c.x - 0.7, y - 1.0, c.y - 0.7), Vector3(1.4, 4.0, 1.4))
+	var points := PackedVector3Array()
+	for t in g.cells.size():
+		var p := g.pos[t * 3]
+		var q := g.pos[t * 3 + 1]
+		var s := g.pos[t * 3 + 2]
+		if not near.intersects(AABB(p, Vector3.ZERO).expand(q).expand(s).grow(0.01)):
+			continue
+		for i in STEPS + 1:
+			for j in STEPS + 1 - i:
+				var at := p + (q - p) * (float(i) / STEPS) + (s - p) * (float(j) / STEPS)
+				if near.has_point(at):
+					points.append(at)
+	var best := -INF
+	for dx in TRIES:
+		for dz in TRIES:
+			for k in range(-4, 11): # le sol d'une galerie en pente monte dans la case
+				var foot := Vector3(c.x + dx, y + k * 0.06, c.y + dz)
+				var room := INF
+				for at in points:
+					var core := clampf(at.y, foot.y + r, foot.y + WS.PLAYER_HEIGHT - r)
+					room = minf(room, Vector3(at.x - foot.x, at.y - core, at.z - foot.z).length())
+					if room - r <= best:
+						break
+				best = maxf(best, room - r)
+				if best >= enough:
+					return best
 	return best
 
 
@@ -12790,6 +12813,7 @@ func _round_room(ring: Array) -> float:
 ## montré : galerie de deux blocs de haut, puits d'un bloc de côté, maison de
 ## deux blocs sous un toit de planches, sur toutes les pentes.
 func _test_shown_passages() -> void:
+	const ROOM := 0.03 # jeu du corps dans un passage
 	ReliefMesh.prepare()
 	var shape := WorldShape.new(TEST_SEED)
 	var gallery := INF
@@ -12809,20 +12833,24 @@ func _test_shown_passages() -> void:
 				edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
 		var g := ShownGround.new()
 		g.read(shape, edits, c.x, c.y - 1, 6)
+		g.build_faces()
 		for k in range(0, 6):
 			var top := shape.surface_height(c.x + k, c.y)
 			if top <= y + 2: # à ciel ouvert
 				continue
 			galleries += 1
-			gallery = minf(gallery, _shown_room(g, c.x + k, y, c.y, 2))
+			gallery = minf(gallery, _body_room(g, c.x + k + 0.5, y, c.y + 0.5, ROOM))
+			if k > 0: # d'une case à l'autre
+				gallery = minf(gallery, _body_room(g, c.x + k, y, c.y + 0.5, ROOM))
 		# Puits d'un bloc de côté : écart entre ses parois, à chaque hauteur.
 		edits = ChunkEdits.new()
 		for k in 5:
 			edits.set_block(Vector3i(c.x, h - 1 - k, c.y), Blocks.AIR, Blocks.STONE)
 		g = ShownGround.new()
 		g.read(shape, edits, c.x - 1, c.y - 1, 3)
-		for k in range(1, 5):
-			well = minf(well, _round_room([g.corner(1, h - k, 1), g.corner(2, h - k, 1), g.corner(2, h - k, 2), g.corner(1, h - k, 2)]))
+		g.build_faces()
+		for k in range(2, 5):
+			well = minf(well, _body_room(g, c.x + 0.5, h - k, c.y + 0.5, ROOM))
 		# Maison de trois sur trois, sol naturel, toit de planches à deux blocs.
 		edits = ChunkEdits.new()
 		for dz in 3:
@@ -12868,9 +12896,110 @@ func _test_shown_passages() -> void:
 	check(moved < 0.001, "un feu, une lanterne, un établi, un bloc posés dehors : le sol dessous et autour ne bouge pas (%.3f)" % moved)
 	var tall := WS.PLAYER_HEIGHT + 0.04
 	check(cellar >= tall, "cave planchéiée de deux blocs : %.2f au plus bas" % cellar)
-	check(galleries > 60 and gallery >= tall, "galerie de deux blocs : %.2f au plus bas (%d cases)" % [gallery, galleries])
-	check(well >= 2.0 * WS.PLAYER_RADIUS + 0.05, "puits d'un bloc : %.2f au plus étroit" % well)
+	# Les parois s'arrondissent : ce n'est plus de coin à coin que l'on mesure, c'est le corps.
+	check(galleries > 60 and gallery >= ROOM, "galerie de deux blocs : le corps y garde %.3f au moins (%d cases)" % [gallery, galleries])
+	check(well >= ROOM, "puits d'un bloc : le corps y garde %.3f au moins" % well)
 	check(house >= tall, "maison de deux blocs sur une pente : %.2f au plus bas" % house)
+
+
+## Terre remuée (ShownGround._coin) : un trou d'un bloc est une cuvette, un bloc posé une
+## butte ; des blocs voisins font un seul creux ; rien ne bouge deux colonnes plus loin ;
+## et la surface reste fermée, d'un carré à l'autre comprise.
+func _test_shown_dug() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(TEST_SEED)
+	var holes := 0
+	var boxy := 0
+	var shallow := 0
+	var ridged := 0
+	var flat_top := 0
+	var moved := 0.0
+	var open := 0
+	var seams := 0
+	for c in _shown_sites(shape, 1200, 12):
+		var h := shape.surface_height(c.x, c.y)
+		var level := h > WS.SEA_LEVEL + 3
+		for dz in range(-3, 4):
+			for dx in range(-3, 4):
+				level = level and shape.surface_height(c.x + dx, c.y + dz) == h
+		if not level:
+			continue
+		holes += 1
+		var before := ShownGround.surface_y(shape, c.x + 0.5, c.y + 0.5)
+		# Un bloc : le fond descend de presque un bloc, le bord penche.
+		var one := ChunkEdits.new()
+		one.set_block(Vector3i(c.x, h - 1, c.y), Blocks.AIR, shape.block_at(c.x, h - 1, c.y))
+		var low := ShownGround.floor_at(shape, one, c.x + 0.5, c.y + 0.5)
+		shallow += int(before - low < 0.55)
+		var slope := 0
+		for d: Vector2 in [Vector2(0.5, 0.0), Vector2(-0.5, 0.0), Vector2(0.0, 0.5), Vector2(0.0, -0.5)]:
+			var half := ShownGround.floor_at(shape, one, c.x + 0.5 + d.x * 0.8, c.y + 0.5 + d.y * 0.8)
+			slope += int(half > low + 0.15 and half < before - 0.05)
+		boxy += int(slope < 3)
+		# Deux blocs : pas de crête entre eux.
+		var two := ChunkEdits.new()
+		for x in 2:
+			two.set_block(Vector3i(c.x + x, h - 1, c.y), Blocks.AIR, shape.block_at(c.x + x, h - 1, c.y))
+		var a := ShownGround.floor_at(shape, two, c.x + 0.5, c.y + 0.5)
+		var b := ShownGround.floor_at(shape, two, c.x + 1.0, c.y + 0.5)
+		var e := ShownGround.floor_at(shape, two, c.x + 1.5, c.y + 0.5)
+		ridged += int(b > maxf(a, e) + 0.12)
+		# Un bloc posé : plus haut au milieu que sur ses côtés.
+		var up := ChunkEdits.new()
+		up.set_block(Vector3i(c.x, h, c.y), Blocks.DIRT, Blocks.AIR)
+		var top := ShownGround.floor_at(shape, up, c.x + 0.5, c.y + 0.5)
+		var side := ShownGround.floor_at(shape, up, c.x + 0.9, c.y + 0.5)
+		flat_top += int(top - before < 0.55 or side > top - 0.08)
+		for dz in range(-3, 4):
+			for dx in range(-3, 4):
+				if maxi(absi(dx), absi(dz)) < 2:
+					continue
+				var x := c.x + dx + 0.5
+				var z := c.y + dz + 0.5
+				for edits: ChunkEdits in [one, up]:
+					moved = maxf(moved, absf(ShownGround.floor_at(shape, edits, x, z) - ShownGround.surface_y(shape, x, z)))
+	check(holes > 15 and shallow == 0 and boxy == 0, "%d trous d'un bloc : %d sans fond, %d aux parois droites" % [holes, shallow, boxy])
+	check(ridged == 0, "deux blocs voisins : %d creux séparés par une crête" % ridged)
+	check(flat_top == 0, "un bloc posé : %d buttes au dessus plat" % flat_top)
+	check(moved < 0.001, "à deux colonnes d'un trou ou d'une butte, le sol ne bouge pas (%.3f)" % moved)
+	# Fermée : chaque bord de triangle sert deux fois, aussi entre deux carrés voisins.
+	for c: Vector2i in _shown_sites(shape, 6, 31):
+		var key := Vector2i(floori(c.x / 16.0), floori(c.y / 16.0))
+		var edits := ChunkEdits.new()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 77
+		for i in 60:
+			var x := key.x * 16 + rng.randi_range(9, 22)
+			var z := key.y * 16 + rng.randi_range(2, 13)
+			var y := shape.surface_height(x, z) - 1 - i % 3
+			if i % 4 == 3:
+				y = shape.surface_height(x, z)
+			edits.set_block(Vector3i(x, y, z), Blocks.AIR if i % 4 != 3 else Blocks.DIRT, shape.block_at(x, y, z))
+		var sides := {}
+		for s in 2:
+			var square := ReliefMesh.new()
+			square.build(shape, edits, key + Vector2i(s, 0))
+			for t in square.cells.size():
+				for k in 3:
+					var p := square.pos[t * 3 + k] + Vector3(s * 16, 0, 0)
+					var q := square.pos[t * 3 + (k + 1) % 3] + Vector3(s * 16, 0, 0)
+					var one := Vector3i((p * 512.0).round())
+					var two := Vector3i((q * 512.0).round())
+					if one == two:
+						continue
+					var id := [one, two] if one < two else [two, one]
+					sides[id] = int(sides.get(id, 0)) + (1 if one < two else -1)
+		for id: Array in sides:
+			if sides[id] == 0:
+				continue
+			var m := (Vector3(id[0]) + Vector3(id[1])) / 1024.0
+			if m.x < 1.0 or m.x > 31.0 or m.z < 1.0 or m.z > 15.0:
+				continue
+			if absf(m.x - 16.0) < 1.0:
+				seams += 1
+			else:
+				open += 1
+	check(open == 0 and seams == 0, "sol remué : %d bords ouverts, %d entre deux carrés" % [open, seams])
 
 
 ## Pied de la capsule posée en (x, z) sur le sol montré : touché de côté dans une
@@ -26014,7 +26143,7 @@ func _test_peint_decor() -> void:
 		travaux.set_block(dessus, Blocks.PLANKS if plancher == 1 else Blocks.AIR, Blocks.GRASS)
 		var peinte := {}
 		carte._peindre(pays, travaux, coin, peinte)
-		check((peinte["image"] as Image).get_pixel(pre.x, pre.y).g == 0.0, "pas d'herbe %s" % ["au fond d'un trou", "sur un plancher"][plancher])
+		check((peinte["image"] as Image).get_pixel(pre.x, pre.y).g <= 0.0, "pas d'herbe %s" % ["au fond d'un trou", "sur un plancher"][plancher])
 
 	# Un décor posé au sol s'efface où l'on creuse (Filon.intact).
 	var filon: Variant = load(PEINT + "filon.gd")
@@ -26795,19 +26924,16 @@ func _test_relief_hole_rim() -> void:
 				var before: Variant = slopes.get(Vector2i(roundi(dug.pos[i].x * 8), roundi(dug.pos[i].z * 8)))
 				stony += int(before != null and dug.uv[i].x > float(before) + 0.15)
 	check(holes > 5 and rims > 0 and stony == 0, "%d trous, %d flancs d'origine découverts, %d sommets devenus roche" % [holes, rims, stony])
-	# Une motte d'herbe entamée : verte dans un pré, brune là où la pente montrait
-	# déjà de la roche (un carré vert vif au milieu d'une paroi beige).
-	var green := ReliefMesh._top_col[Blocks.GRASS]
-	var meadow := 0
-	var cliff := 0
-	var patches := 0
-	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 40):
-		if cliff > 20:
-			break
+	# Une motte d'herbe entamée montre sa terre au milieu de ses flancs, un trou la sienne
+	# au fond ; l'herbe garde sa lèvre, et rien ne change une colonne plus loin.
+	var flanks := 0
+	var floors := 0
+	var wrong := 0
+	var spread := 0
+	for k in ReliefView.squares_around(ReliefView.key_of(floori(spawn.x), floori(spawn.z)), 14):
 		var c := Vector3i(k.x * 16 + 8, 0, k.y * 16 + 8)
 		var col := shape.column(c.x, c.z)
-		var drop := absi(shape.surface_height(c.x + 2, c.z) - shape.surface_height(c.x - 2, c.z))
-		if col.z != Blocks.GRASS or col.x <= WS.SEA_LEVEL + 2 or drop < 8 and meadow > 40:
+		if col.z != Blocks.GRASS or col.x <= WS.SEA_LEVEL + 2:
 			continue
 		var edits := ChunkEdits.new()
 		for x in 3:
@@ -26817,21 +26943,23 @@ func _test_relief_hole_rim() -> void:
 		dug.build(shape, edits, k)
 		for t in dug.cells.size():
 			var code := dug.cells[t]
-			if (dug.cu2[t * 3] >> 16) & 0xFF != 255 or dug._id(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15) != Blocks.GRASS \
-					or (dug.pos[t * 3 + 2] - dug.pos[t * 3]).cross(dug.pos[t * 3 + 1] - dug.pos[t * 3]).normalized().y > ReliefMesh.STEEP:
+			var x := code & 15
+			var z := (code >> 4) & 15
+			var stir := dug.cu2[t * 3 + 2] >> 24 & 0xFF # au milieu de la face
+			if (dug.cu2[t * 3] >> 16) & 0xFF != 255:
+				var far := x < 6 or x > 12 or z < 6 or z > 10
+				for i in range(t * 3, t * 3 + 3):
+					spread += int(far and dug.cu2[i] >> 24 & 0xFF != 0)
 				continue
-			var base := (((code >> 4) & 15) + 1) * dug.c_ + (code & 15) + 1
-			var slope := 0.0
-			for i: int in [base, base + 1, base + dug.c_, base + dug.c_ + 1]:
-				slope += (1.0 - dug.n_[i].y) * 0.25
-			var is_green := dug.col[t * 3].is_equal_approx(green)
-			if slope > ReliefMesh.ROCHEUX.x:
-				cliff += 1
-				patches += int(is_green)
-			elif slope < ReliefMesh.ROCHEUX.y:
-				meadow += 1
-				patches += int(not is_green)
-	check(cliff > 3 and meadow > 3 and patches == 0, "mottes entamées : %d dans une paroi, %d dans un pré, %d de la mauvaise couleur" % [cliff, meadow, patches])
+			if not dug._id(x, (code >> 8) & 0xFF, z) in [Blocks.GRASS, Blocks.DIRT, Blocks.STONE]:
+				continue # argile, mousse luisante : leur propre couleur
+			if code >> 16 == ShownGround.UP:
+				floors += 1
+			else:
+				flanks += 1
+			wrong += int(stir < 200)
+	check(flanks > 20 and floors > 20 and wrong == 0, "trous dans l'herbe : %d pans de flanc, %d de fond, %d sans terre" % [flanks, floors, wrong])
+	check(spread == 0, "trous dans l'herbe : %d sommets remués deux colonnes plus loin" % spread)
 
 
 ## Allure.terrain_cache : ReliefMesh dessine toute l'eau, ReliefView les cubes

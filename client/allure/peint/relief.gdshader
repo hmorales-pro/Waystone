@@ -26,7 +26,7 @@ varying vec3 monde;
 varying vec3 normale;
 varying vec4 matiere; // herbe, sable, neige, boue
 varying vec4 contree; // forêt, marais, montagne, plage
-varying vec4 divers;  // argile, mousse luisante, creusé, hasard de la face
+varying vec4 divers;  // argile, mousse luisante, creusé, terre remuée
 #ifdef PE_SIMPLE
 varying vec2 dune;    // pente des dunes molles, relevée aux coins du sol
 #endif
@@ -62,8 +62,21 @@ void fragment() {
 	float r0 = clamp(1.0 - dot(m, vec4(1.0)) - divers.x - divers.y, 0.0, 1.0);
 	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
 	// Sur la boue, elle verdit là où la carte sème des laîches.
-	float dense = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g * peint_carte.w;
+	float dense = max(texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g, 0.0) * peint_carte.w;
 	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + m.w * dense * 1.15 + br * 0.65);
+	// Terre remuée : 0 dans le pré, 1 au fond d'un trou. L'herbe s'arrête sur sa lèvre,
+	// d'un bord brossé qui retombe un peu dedans ; dessous, sa part est de la terre.
+	float dedans = divers.w;
+	float remue = dedans < 0.004 ? 0.0 : smoothstep(0.40, 0.60, dedans + (t2.g - 0.5) * 0.22 + (t2.a - 0.5) * 0.16);
+	float terreux = remue * m.x;
+	// De la terre à la roche, au fond d'une galerie : un bord brossé, pas un fondu.
+	if (terreux > 0.004 && r0 > 0.004) {
+		float part = terreux + r0;
+		float bord = texture(pinceau, vec2(monde.x + monde.z, monde.y * 0.6) * 0.21).g - 0.5;
+		terreux = part * smoothstep(0.38, 0.62, terreux / part + bord * 0.55 + (t2.a - 0.5) * 0.20);
+		r0 = part - terreux;
+	}
+	fh *= 1.0 - remue;
 
 	// Herbe.
 	float ton;
@@ -110,20 +123,20 @@ void fragment() {
 	float seuil = roche_pente + m.y * 0.15 + m.x * 0.15 * (1.0 - contree.z);
 	float pierre = smoothstep(seuil, seuil + roche_fondu, UV.x + br * 0.20);
 	pierre *= 1.0 - m.z * 0.45;
-	pierre = max(pierre, r0 * (1.0 - fh));
-	float creuse = step(0.5, divers.z);
-	float suie = divers.z * 2.55 * (1.0 - creuse); // autour d'une veine : 0 à ReliefMesh.SUIE
+	pierre *= 1.0 - remue;
+	pierre = max(pierre, r0 * (1.0 - fh) * (1.0 - terreux));
+	float suie = divers.z > 0.5 ? 0.0 : divers.z * 2.55; // autour d'une veine : 0 à ReliefMesh.SUIE
 	vec4 rg = vec4(0.5);
 	vec4 rf = vec4(0.5);
 	vec3 pierre_c = roche;
 	float masse = 0.0;
 	vec3 pli = vec3(0.0);
-	if (pierre > 0.004 || r0 > 0.004 || suie > 0.004 || creuse > 0.5) {
+	if (pierre > 0.004 || r0 > 0.004 || suie > 0.004 || dedans > 0.004) {
 		// Les marches du relief s'effacent : la montagne prend la lumière par
 		// grandes masses (pente lue dans la carte des hauteurs, sur 12 blocs).
 		vec2 uvc = (monde.xz - peint_carte.xy) / peint_carte.z;
 		vec2 bc = smoothstep(vec2(0.03), vec2(0.06), uvc) * smoothstep(uvc, uvc + 0.03, vec2(0.97));
-		masse = pierre * (1.0 - creuse) * bc.x * bc.y * peint_carte.w;
+		masse = pierre * (1.0 - smoothstep(0.0, 0.5, dedans)) * bc.x * bc.y * peint_carte.w;
 		vec3 ng = n;
 		if (masse > 0.01) {
 			float e = 6.0 / peint_carte.z;
@@ -159,7 +172,7 @@ void fragment() {
 		pierre_c = mix(pierre_c, pierre_c * vec3(0.86, 0.98, 0.68), 0.60 * smoothstep(0.42, 0.75, grand + n.y * 0.25) * (1.0 - contree.z * 0.6));
 	}
 
-	float autres = max(m.y + m.z + m.w + divers.x + r0, 0.001);
+	float autres = max(m.y + m.z + m.w + divers.x + r0 + terreux, 0.001);
 	vec3 terre = argile * (0.90 + (t1.g - 0.5) * 0.25);
 	// La nuit, le sable s'éteint sans virer au mauve (moins de bleu : le ciel et la lueur
 	// orange d'un feu s'y mêleraient en violet) ni à l'olive (assez de bleu, et de rouge,
@@ -167,7 +180,30 @@ void fragment() {
 	const vec3 GRIS = vec3(0.32, 0.52, 0.16);
 	clair = mix(clair, dot(clair, GRIS) * vec3(0.80, 0.665, 0.43), 0.94 * allure_heure.z);
 	vec3 boue_ = mix(boue, dot(boue, GRIS) * vec3(1.06, 0.98, 0.62), 0.85 * allure_heure.z);
-	vec3 sol = (clair * m.y + neige * m.z + boue_ * m.w + terre * divers.x + pierre_c * r0) / autres;
+	// Terre fraîche : des touches larges, et des mottes claires ou sombres au pinceau sec.
+	vec3 remuee = COLOR.rgb;
+	if (terreux > 0.004) {
+		vec3 fa = abs(normalize(normale));
+#ifdef PE_SIMPLE
+		vec2 pt = fa.y > max(fa.x, fa.z) * 0.8 ? monde.xz : (fa.x > fa.z ? monde.zy : monde.xy);
+		vec4 tg = texture(pinceau, pt * 0.115 + 0.43);
+		vec4 tm = texture(pinceau, pt * 0.43 + 0.17);
+#else
+		// Trois projections fondues : ni couture dans un angle, ni traînée sur une pente.
+		fa = pow(fa, vec3(4.0));
+		fa /= fa.x + fa.y + fa.z;
+		vec4 tg = texture(pinceau, monde.zy * 0.115 + 0.43) * fa.x + texture(pinceau, monde.xz * 0.115 + 0.43) * fa.y + texture(pinceau, monde.xy * 0.115 + 0.43) * fa.z;
+		vec4 tm = texture(pinceau, monde.zy * 0.43 + 0.17) * fa.x + texture(pinceau, monde.xz * 0.43 + 0.17) * fa.y + texture(pinceau, monde.xy * 0.43 + 0.17) * fa.z;
+#endif
+		float large = tg.g * 0.6 + tg.b * 0.4;
+		remuee *= mix(vec3(0.84, 0.81, 0.80), vec3(1.12, 1.09, 1.03), smoothstep(0.30, 0.68, large));
+		remuee *= 1.0 + (tm.g - 0.5) * 0.34;
+		// Des mottes plus claires, par endroits.
+		remuee = mix(remuee, remuee * vec3(1.15, 1.15, 1.14), smoothstep(0.58, 0.68, tm.a) * smoothstep(0.42, 0.62, large));
+		// Sous l'herbe, une bande plus sombre : la terre grasse, pleine de racines.
+		remuee *= mix(vec3(0.72, 0.71, 0.66), vec3(1.0), smoothstep(0.52, 0.86, dedans + (tm.a - 0.5) * 0.20));
+	}
+	vec3 sol = (clair * m.y + neige * m.z + boue_ * m.w + terre * divers.x + pierre_c * r0 + remuee * terreux) / autres;
 	vec3 c = mix(sol, vert, fh);
 	// Un pré ondule : ses creux ne tombent jamais dans l'ombre pleine.
 	n = normalize(n + vec3(0.0, 0.75 * fh * (1.0 - pierre), 0.0));
@@ -182,29 +218,14 @@ void fragment() {
 		c = mix(c, vec3(0.036, 0.040, 0.056), smoothstep(0.50, 0.86, b) * 0.82);
 	}
 
-	// Creusé ou posé : la couleur du bloc, en pans peints.
+	// Une veine court sur la paroi d'un trou.
 	vec3 lueur_filon = vec3(0.0);
-	if (creuse > 0.5) {
-		vec3 k = COLOR.rgb * (0.86 + 0.20 * rf.b + (rf.g - 0.5) * 0.25);
-		c = mix(k, k * vec3(0.92, 0.96, 1.06), 0.5);
-		// Des touches larges, d'un pan à l'autre : la terre remuée, pas du papier.
-		vec3 fa = abs(n);
-		vec2 pd = fa.y > max(fa.x, fa.z) ? monde.xz : (fa.x > fa.z ? monde.zy : monde.xy);
-		vec4 td = texture(pinceau, pd * 0.16 + 0.43);
-		c *= mix(vec3(0.72, 0.75, 0.82), vec3(1.10, 1.05, 0.96), smoothstep(0.34, 0.62, td.g * 0.6 + td.b * 0.4));
-		// Un talus resté en herbe garde la couleur du pré.
-		// (plus sombre au pied, brossé dans le sens de la pente).
-		float pre_creuse = step(COLOR.r * 1.05, COLOR.g) * step(COLOR.b * 1.3, COLOR.g);
-		vec3 talus = 0.88 * vert * (0.46 + rf.g * 0.44 + rf.b * 0.16 + t2.g * 0.22) * mix(vec3(0.90, 0.92, 0.80), vec3(1.0), smoothstep(0.35, 0.80, n.y));
-		talus *= 0.74 + 0.52 * texture(pinceau, vec2((monde.x + monde.z) * 0.42, monde.y * 0.10 + t2.g * 0.10)).g; // des brins couchés
-		c = mix(c, mix(talus, vert * (0.80 + (t2.g - 0.5) * 0.5), smoothstep(0.93, 0.99, n.y)), pre_creuse);
-		// ... et sa lumière : ni pan clair au soleil bas, ni carton vert devant un feu.
-		n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.65 * pre_creuse));
+	if (dedans > 0.5) {
 		fi_paroi(monde, n, c, lueur_filon);
 	}
 
 	// Pans : chaque éclat penche un peu la normale.
-	float bp = pierre * (1.0 - creuse) + creuse * 0.5;
+	float bp = max(pierre * (1.0 - 0.4 * dedans), terreux * 0.40);
 	float ang = rg.b * TAU + rf.b * 2.0; // un seul tour : pas de rayures entre deux éclats
 	vec3 biais = vec3(cos(ang), sin(ang * 1.7) * 0.6, sin(ang)) * bp * 0.46 + pli;
 #ifdef PE_SIMPLE
@@ -244,7 +265,7 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	float creux = smoothstep(0.55, 1.0, UV.y) * (1.0 - masse);
-	c *= 1.0 - creux * 0.16;
+	c *= 1.0 - creux * (0.16 + 0.06 * dedans);
 	// Pied des hautes herbes : plus profond.
 	c *= 1.0 - 0.12 * fh * dense * (1.0 - pierre) * (1.0 - foule);
 	ALBEDO = c;
@@ -286,9 +307,13 @@ void fragment() {
 	ALBEDO *= mix(vec3(1.0), vec3(0.50, 0.42, 0.38), pose * pose);
 	vec3 sur_sable = mix(vec3(1.22, 0.95, 0.78), vec3(1.12, 1.00, 0.76), allure_heure.z);
 	vec3 sur_roche = mix(vec3(1.20, 0.90, 0.83), vec3(0.96, 0.98, 1.00), allure_heure.z);
-	IRRADIANCE = vec4(amb * mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(max(masse, pierre * 0.7), r0 * creuse))
-		// Un trou dans la roche : le jour y revient de la paroi, chaud, au lieu d'un gris bleu.
-		* mix(vec3(1.0), vec3(1.42, 1.18, 1.02), r0 * creuse * (1.0 - allure_heure.z)), 1.0);
+	// La terre d'un trou renvoie la sienne d'une paroi à l'autre : son ombre reste brune.
+	vec3 sur_terre = mix(vec3(1.50, 1.20, 1.00), vec3(1.10, 1.02, 0.90), allure_heure.z);
+	float creuse = r0 * remue; // un trou dans la roche
+	vec3 sur = mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(max(masse, pierre * 0.7), creuse))
+		// ... le jour y revient de la paroi, chaud, au lieu d'un gris bleu.
+		* mix(vec3(1.0), vec3(1.42, 1.18, 1.02), creuse * (1.0 - allure_heure.z));
+	IRRADIANCE = vec4(amb * mix(sur, sur_terre, terreux * (1.0 - fh)), 1.0);
 
 	// Sable mouillé : il renvoie le ciel.
 	float rasant = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);

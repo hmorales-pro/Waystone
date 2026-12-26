@@ -9,7 +9,11 @@ extends ShownGround
 ##   CUSTOM0  part de herbe, sable, neige, boue (le reste : roche)
 ##   CUSTOM1  part de forêt, marais, montagne, plage (le reste : plaine, large)
 ##   CUSTOM2  argile, mousse luisante, genre (0 naturel, 1 creusé ou posé ; entre
-##            0 et SUIE : roche noircie autour d'une veine), hasard par face
+##            0 et SUIE : roche noircie autour d'une veine), terre remuée
+## Terre remuée (0 : sol d'origine, 1 : au milieu d'une face creusée ou posée) : elle
+## passe doucement du pré au fond d'un trou. La part d'herbe (CUSTOM0.x) y devient de la
+## terre, couleur COLOR ; sable, neige, boue, argile et roche restent ce qu'ils sont.
+## Tout sommet du bord d'un trou est le même des deux côtés : pas de couture.
 ## Le minerai (Blocks.ore_color : le charbon) se montre à part, en grappes de
 ## pierres à facettes (_grappes) : la peau du sol ne connaît que le bloc du dessus
 ## de chaque colonne, elle le peindrait comme la roche. Elle se noircit seulement
@@ -19,8 +23,10 @@ extends ShownGround
 ## une case et à un côté (cells).
 
 const SIZE := 16
-const STEEP := 0.55 # normale.y sous laquelle un bloc creusé montre son côté
 const FLANK_BLEND := 0.25 # part de la normale de la face dans un flanc
+const TURF := 0.8 # terre remuée au milieu du flanc d'une motte : l'herbe y retombe
+const HOLLOW := 1.3 # ce qu'un creux d'un bloc assombrit (UV.y)
+const FACET := 0.3 # part de la normale de la face au milieu d'une face remuée
 ## Part d'un bloc dans une couleur de coin (quatre colonnes font 252 sur 255).
 const QUART := 63
 ## Grappes de minerai : pierres toutes taillées (_tailler), tirées parmi MODELES.
@@ -61,9 +67,7 @@ const TEINTES := Vector2(0.55, 1.75) # écart de teinte d'une facette à l'autre
 ## hauteur. À deux colonnes, plus rien : un carré n'en lit pas davantage.
 const SUIE := 100
 const SUIE_PERTE := Vector2(0.5, 0.2)
-## Pente de la peau (1 - normale.y) au-delà de laquelle une allure y peint de la
-## roche, dans un pré et en montagne : une motte d'herbe entamée n'y est plus verte.
-const ROCHEUX := Vector2(0.42, 0.27)
+const FONDU := 0.6 # produit des normales de deux faces qui se fondent (contour)
 const BORD_MIN := 0.002 # blocs : deux points plus proches n'en font qu'un (contour)
 ## Cases à sec que la nappe d'eau couvre encore, là où le sol montré est sous la mer (_rive).
 const GREVE := 24
@@ -74,6 +78,15 @@ static var _side_col := PackedColorArray()
 static var _w0 := PackedInt32Array()
 static var _w2 := PackedInt32Array()
 static var _w1 := PackedInt32Array() # par biome
+## Matière d'un bloc remué, comme CUSTOM0 et CUSTOM2 (parts de 0 à 1).
+static var _m0 := PackedColorArray()
+static var _m2 := PackedColorArray()
+## _matiere, par bloc, côté et posé ou non : parts, couleur, terre remuée et pente.
+static var _f0 := PackedColorArray()
+static var _f2 := PackedColorArray()
+static var _fc := PackedColorArray()
+static var _fr := PackedFloat32Array()
+static var _fp := PackedFloat32Array()
 static var _ore := PackedColorArray() # couleur du minerai par bloc (a = 0 : aucun)
 ## Pierres taillées par bloc de minerai : MODELES fois [positions, normales, couleurs].
 static var _taillees := {}
@@ -94,6 +107,20 @@ var cu0 := PackedInt32Array()
 var cu1 := PackedInt32Array()
 var cu2 := PackedInt32Array()
 var wpos := PackedVector3Array()
+## Points de la terre remuée, au même rang que ShownGround.fp_ : les canaux d'un sommet,
+## et s'il prend la normale de sa face (tenu par un ouvrage, net).
+var d0_ := PackedInt32Array()
+var d1_ := PackedInt32Array()
+var d2_ := PackedInt32Array()
+var dc_ := PackedColorArray()
+var du_ := PackedVector2Array()
+var dh_ := PackedByteArray()
+## Ce que _see additionne pour le coin en cours : parts, couleur, puis terre remuée,
+## pente, aire de la peau, aire remuée.
+var _s0 := Color(0, 0, 0, 0)
+var _s2 := Color(0, 0, 0, 0)
+var _sc := Color(0, 0, 0, 0)
+var _sn := Color(0, 0, 0, 0)
 ## Le même dessin, avec ses rangs éloignés (Allure.finesse_au_loin), ou null.
 var allege: ImporterMesh
 ## Minerai d'origine par colonne (lx | lz << 4 -> y du bas, y du haut exclu), ce
@@ -134,9 +161,35 @@ static func prepare() -> void:
 		if _ore[id].a > 0.0:
 			_taillees[id] = range(MODELES).map(func(k: int) -> Array: return _tailler(k, _ore[id]))
 		_w2.append({Blocks.CLAY: QUART, Blocks.GLOWMOSS: QUART << 8}.get(id, 0))
+	for id in Blocks.COUNT: # la terre est la part d'herbe d'un sol remué
+		_m0.append(_parts(_w0[Blocks.GRASS if id == Blocks.DIRT else id] * 4))
+		_m2.append(_parts(_w2[id] * 4))
+	for id in Blocks.COUNT:
+		for d in 6:
+			for pose: bool in [false, true]:
+				var m := _matiere(id, d, pose)
+				_f0.append(m[0])
+				_f2.append(m[1])
+				_fc.append(m[2])
+				_fr.append(m[3])
+				_fp.append(1.0 if m[4] else 0.0)
 	for b in Biomes.COUNT:
 		_w1.append({Biomes.FOREST: QUART, Biomes.MARSH: QUART << 8, Biomes.MOUNTAINS: QUART << 16,
 			Biomes.BEACH: QUART << 24}.get(b, 0))
+
+
+## Les quatre octets d'un canal, de 0 à 1, et l'inverse.
+static func _parts(v: int) -> Color:
+	return Color((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0, ((v >> 24) & 0xFF) / 255.0)
+
+
+static func _octets(v: Color) -> int:
+	return roundi(v.r * 255.0) | (roundi(v.g * 255.0) << 8) | (roundi(v.b * 255.0) << 16) | (roundi(v.a * 255.0) << 24)
+
+
+## Moyenne, octet par octet.
+static func _demi(a: int, b: int) -> int:
+	return ((a >> 1) & 0x7F7F7F7F) + ((b >> 1) & 0x7F7F7F7F)
 
 
 func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
@@ -144,6 +197,7 @@ func build(shape: WorldShape, edits: ChunkEdits, key: Vector2i) -> void:
 	read(shape, edits, key.x * SIZE, key.y * SIZE, SIZE, OuvrageMesh.PORTEE)
 	_shade_corners()
 	_lire_minerai(shape)
+	dressed = true
 	build_faces()
 	_grappes()
 	for lz in SIZE:
@@ -213,6 +267,14 @@ func liberer_dessin() -> void:
 	c0_ = PackedInt32Array()
 	c1_ = PackedInt32Array()
 	c2_ = PackedInt32Array()
+	fn_ = PackedVector3Array()
+	d0_ = PackedInt32Array()
+	d1_ = PackedInt32Array()
+	d2_ = PackedInt32Array()
+	dc_ = PackedColorArray()
+	du_ = PackedVector2Array()
+	dh_ = PackedByteArray()
+	dressed = false
 	v_ = PackedFloat32Array()
 	grappe_nrm = PackedVector3Array()
 	grappe_col = PackedColorArray()
@@ -350,22 +412,17 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 		nature: bool, code: int) -> bool:
 	if not super(p, q, r, ip, iq, ir, n, bloc, nature, code):
 		return false
-	if not nature and minerai.has(code & 0xFF):
-		bloc = bloc_vrai(Vector3i(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15))
-	var hasard := (WorldFeatures.hash2(code, x0 + (code & 15), z0 + ((code >> 4) & 15)) & 0xFF) << 24
 	if not nature:
-		# Une motte d'herbe entamée reste verte sur ses côtés (pas de flanc de terre),
-		# sauf là où la peau montrait de la roche : un carré vert y jurerait.
+		# Contre un ouvrage : net, d'une seule matière.
 		var base := (((code >> 4) & 15) + 1) * c_ + (code & 15) + 1
-		var k := _top_col[bloc] if n.y > STEEP or bloc == Blocks.GRASS and not _en_roche(code, base) else _side_col[bloc]
-		var pente := Vector2(1.0 - maxf(n.y, 0.0), 0.5)
+		var m := _matiere_de(bloc, code)
 		for v in 3:
 			nrm.append(n)
-			col.append(k)
-			uv.append(pente)
-			cu0.append(0)
+			col.append(_fc[m])
+			uv.append(Vector2(0.0, 0.5))
+			cu0.append(_octets(_f0[m]))
 			cu1.append(c1_[base])
-			cu2.append(hasard | (255 << 16))
+			cu2.append(_octets(_f2[m]) | (255 << 16) | (roundi(_fr[m] * 255.0) << 24))
 		return true
 	var na := n_[ip]
 	var nb := n_[iq]
@@ -392,23 +449,146 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 	cu1.append(c1_[ip])
 	cu1.append(c1_[iq])
 	cu1.append(c1_[ir])
-	cu2.append(c2_[ip] | hasard)
-	cu2.append(c2_[iq] | hasard)
-	cu2.append(c2_[ir] | hasard)
+	cu2.append(c2_[ip])
+	cu2.append(c2_[iq])
+	cu2.append(c2_[ir])
 	return true
 
 
-## Vrai si la peau d'origine de ce bloc est trop raide pour qu'on y voie de l'herbe.
-## `base` : premier coin de sa colonne. Une motte posée par un joueur reste verte.
-func _en_roche(code: int, base: int) -> bool:
-	var lx := code & 15
-	var lz := (code >> 4) & 15
-	var y := (code >> 8) & 0xFF
-	var i := (lz + MARGIN) * w + lx + MARGIN
-	if y >= h_[i] or ed.has(Vector3i(x0 + lx, y, z0 + lz)):
-		return false
-	var pente := 1.0 - (n_[base].y + n_[base + 1].y + n_[base + c_].y + n_[base + c_ + 1].y) * 0.25
-	return pente > (ROCHEUX.y if b_[i] == Biomes.MOUNTAINS else ROCHEUX.x)
+## Matière du bloc `bloc` creusé ou posé (`pose`), vu du côté `d` : [parts de CUSTOM0,
+## parts de CUSTOM2, couleur, terre remuée, vrai si la pente d'origine peut y montrer sa
+## roche]. Une motte d'herbe entamée montre sa terre ; celle qu'on pose reste verte.
+static func _matiere(bloc: int, d: int, pose: bool) -> Array:
+	match bloc:
+		Blocks.GRASS:
+			if pose or d == UP:
+				return [_m0[bloc], _m2[bloc], _top_col[bloc], 0.0, false]
+			return [_m0[bloc], _m2[bloc], _side_col[Blocks.DIRT], TURF, true]
+		Blocks.DIRT:
+			return [_m0[bloc], _m2[bloc], _side_col[bloc], 1.0, true]
+		Blocks.SNOW:
+			if not pose and d != UP: # la neige couvre, la pierre est dessous
+				return [_m0[Blocks.STONE], _m2[Blocks.STONE], _side_col[Blocks.STONE], 1.0, false]
+		Blocks.GLOWMOSS:
+			return [_m0[bloc], _m2[bloc], _top_col[bloc], 0.0, false]
+	return [_m0[bloc], _m2[bloc], _top_col[bloc] if d == UP else _side_col[bloc], 1.0, false]
+
+
+## Celle de la face `code` (cells), du bloc `bloc` : son rang dans les tables.
+func _matiere_de(bloc: int, code: int) -> int:
+	return (bloc * 6 + (code >> 16)) * 2 + int(full.has(_cell(code & 15, (code >> 8) & 0xFF, (code >> 4) & 15)))
+
+
+func _see(plein: int, vide: int, side: int, area: float) -> void:
+	var pose := full.has(plein)
+	if not pose and vide >> 10 >= h_[((vide >> 5) & 31) * w + (vide & 31)]:
+		_sn.b += area
+		return
+	var m := (_id((plein & 31) - MARGIN, plein >> 10, ((plein >> 5) & 31) - MARGIN) * 6 + side) * 2 + int(pose)
+	_s0 += _f0[m] * area
+	_s2 += _f2[m] * area
+	_sc += _fc[m] * area
+	_sn += Color(_fr[m] * area, _fp[m] * area, 0.0, area)
+
+
+## Un coin de la terre remuée : la matière des faces qui l'entourent, à proportion de
+## leur aire, celle de la peau d'origine comprise.
+func _dress_corner(r: int, line: int, held: bool, seen: bool) -> void:
+	d1_.append(c1_[line])
+	if not seen or _sn.a <= 0.0:
+		fn_[r] = n_[line]
+		d0_.append(c0_[line])
+		d2_.append(c2_[line])
+		dc_.append(cc_[line])
+		du_.append(Vector2(1.0 - n_[line].y, creux_[line]))
+		dh_.append(0)
+	else:
+		var k := 1.0 / (_sn.b + _sn.a)
+		if _sn.b > 0.0:
+			_s0 += _parts(c0_[line]) * _sn.b
+			_s2 += _parts(c2_[line] & 0xFFFF) * _sn.b
+		d0_.append(_octets(_s0 * k))
+		d2_.append(_octets(_s2 * k) | c2_[line] & 0xFF0000 | roundi(_sn.r * k * 255.0) << 24)
+		dc_.append(_sc / _sn.a)
+		fn_[r] = fn_[r].normalized()
+		du_.append(Vector2((1.0 - n_[line].y) * (_sn.g + _sn.b) * k,
+			clampf(0.5 + (fp_[r] - fb_[r]).dot(fn_[r]) * HOLLOW, 0.0, 1.0)))
+		dh_.append(1 if held else 0)
+	_s0 = Color(0, 0, 0, 0)
+	_s2 = _s0
+	_sc = _s0
+	_sn = _s0
+
+
+func _dress_side(r: int, a: int, b: int) -> void:
+	d0_.append(_demi(d0_[a], d0_[b]))
+	d1_.append(_demi(d1_[a], d1_[b]))
+	d2_.append(_demi(d2_[a], d2_[b]))
+	dc_.append((dc_[a] + dc_[b]) * 0.5)
+	fn_[r] = (fn_[r].normalized() + fn_[a] + fn_[b]).normalized()
+	du_.append(Vector2((du_[a].x + du_[b].x) * 0.5,
+		clampf((du_[a].y + du_[b].y) * 0.25 + 0.25 + (fp_[r] - fb_[r]).dot(fn_[r]) * HOLLOW, 0.0, 1.0)))
+	dh_.append(dh_[a] & dh_[b])
+
+
+## Une face de la terre remuée : ses triangles autour de son milieu, habillés de leurs
+## points, et le milieu de la matière du bloc.
+func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
+	var n := Vector3.ZERO
+	var nm := Vector3.ZERO
+	var creux := 0.0
+	var pente := 0.0
+	var c := Color(0, 0, 0, 0)
+	var q := fp_[fan[-1]]
+	for k in fan:
+		var p := q
+		q = fp_[k]
+		n += (middle - p).cross(q - p)
+		nm += fn_[k]
+		creux += du_[k].y
+		pente += du_[k].x
+		c += dc_[k]
+	n = n.normalized()
+	nm = nm.normalized().lerp(n, FACET).normalized()
+	var part := 1.0 / fan.size()
+	var m0 := 0
+	var m2 := 0
+	var genre := 0
+	if nature:
+		m0 = _demi(_demi(c0_[lines[0]], c0_[lines[1]]), _demi(c0_[lines[2]], c0_[lines[3]]))
+		m2 = _demi(_demi(c2_[lines[0]], c2_[lines[1]]), _demi(c2_[lines[2]], c2_[lines[3]]))
+		c *= part
+		pente = 1.0 - (n_[lines[0]].y + n_[lines[1]].y + n_[lines[2]].y + n_[lines[3]].y) * 0.25
+	else:
+		var m := _matiere_de(bloc, code)
+		m0 = _octets(_f0[m])
+		m2 = _octets(_f2[m]) | roundi(_fr[m] * 255.0) << 24
+		c = _fc[m]
+		pente *= part * _fp[m]
+		genre = 255 << 16
+	m2 |= genre
+	var m1 := _demi(_demi(c1_[lines[0]], c1_[lines[1]]), _demi(c1_[lines[2]], c1_[lines[3]]))
+	var um := Vector2(pente, creux * part)
+	var a := fan[-1]
+	for b in fan:
+		if (middle - fp_[a]).cross(fp_[b] - fp_[a]).length_squared() >= THIN_FAN * THIN_FAN:
+			for k: int in [a, b]:
+				pos.append(fp_[k])
+				nrm.append(n if dh_[k] == 1 else fn_[k])
+				col.append(dc_[k])
+				uv.append(du_[k])
+				cu0.append(d0_[k])
+				cu1.append(d1_[k])
+				cu2.append(d2_[k] | genre)
+			pos.append(middle)
+			nrm.append(nm)
+			col.append(c)
+			uv.append(um)
+			cu0.append(m0)
+			cu1.append(m1)
+			cu2.append(m2)
+			cells.append(code)
+		a = b
 
 
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
@@ -435,13 +615,14 @@ func contour(c: Vector3i, releve: float) -> PackedVector3Array:
 	return out
 
 
-## Ajoute le bord (a, b) ; déjà là, il reste seul, ou s'en va si `annule`.
+## Ajoute le bord (a, b) ; déjà là, il reste seul, ou s'en va si `annule` ou si les deux
+## faces s'y fondent (le bord arrondi d'un trou n'a pas d'arête à montrer).
 static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3, annule: bool) -> void:
 	if a.distance_to(b) < BORD_MIN:
 		return
 	for i in bords.size():
 		if _meme_bord(bords[i][0], bords[i][1], a, b):
-			if annule:
+			if annule or n.dot(bords[i][2]) > FONDU:
 				bords.remove_at(i)
 			return
 	bords.append([a, b, n])
@@ -560,8 +741,8 @@ func _sur_la_peau(c: Vector3i, d: Vector3i) -> Array:
 		var ia := (a.z + 1) * c_ + a.x + 1
 		var ib := (b.z + 1) * c_ + b.x + 1
 		# Entre lo_ et hi_, un coin est sur la peau (ShownGround.corner).
-		bords.append([(corner_cached(a.x, clampi(a.y, lo_[ia], hi_[ia]), a.z)
-			+ corner_cached(b.x, clampi(b.y, lo_[ib], hi_[ib]), b.z)) * 0.5, n_[ia] + n_[ib]])
+		bords.append([(corner(a.x, clampi(a.y, lo_[ia], hi_[ia]), a.z)
+			+ corner(b.x, clampi(b.y, lo_[ib], hi_[ib]), b.z)) * 0.5, n_[ia] + n_[ib]])
 	var best := []
 	for k in 2:
 		var p: Vector3 = bords[k][0]
@@ -806,11 +987,13 @@ func _rive(shape: WorldShape, lx: int, lz: int) -> bool:
 	var h := h_[(lz + MARGIN) * w + lx + MARGIN]
 	if h < WS.SEA_LEVEL:
 		return false
+	if edited_cols.has((lz + MARGIN) * w + lx + MARGIN):
+		return _top(lx, h, lz).y < WS.SEA_LEVEL and _pres_de_l_eau(shape, lx, lz)
 	for k in 4:
 		var cx := lx + (k & 1)
 		var cz := lz + (k >> 1)
 		# Le coin d'origine d'abord : il écarte presque tout, sans calcul.
-		if s_[(cz + 1) * c_ + cx + 1] < WS.SEA_LEVEL and _c(cx, h, cz, Vector3i.ZERO).y < WS.SEA_LEVEL:
+		if s_[(cz + 1) * c_ + cx + 1] < WS.SEA_LEVEL and corner(cx, h, cz).y < WS.SEA_LEVEL:
 			return _pres_de_l_eau(shape, lx, lz)
 	return false
 

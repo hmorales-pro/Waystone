@@ -2056,9 +2056,18 @@ static func _rest_on(f: ShownGround.Foothold, pos: Vector3, point: Vector2) -> f
 func _touches_shown_floor(pos: Vector3) -> bool:
 	for point: Vector2 in _foot_points(pos):
 		var f := world.foothold(point.x, point.y, pos.y + WS.BODY_EDGE_SINK)
-		if f != null and not f.is_steep() and pos.y - _rest_on(f, pos, point) <= WS.SHOWN_TOUCH:
+		if f != null and not f.is_steep() and pos.y - _rest_on(f, pos, point) <= WS.SHOWN_TOUCH and _reaches(f, pos):
 			return true
 	return false
+
+
+## Vrai si le bas arrondi du corps rencontre bien un sol là où il toucherait le plan du
+## pan `f` : au bord adouci d'un trou, un pan vu sous un coin du pied peut s'arrêter
+## avant lui (ce coin est hors du rond).
+func _reaches(f: ShownGround.Foothold, pos: Vector3) -> bool:
+	var touch := pos - Vector3(f.normal.x, f.normal.y - 1.0, f.normal.z) * WS.PLAYER_RADIUS
+	var there := world.foothold(touch.x, touch.z, pos.y + WS.BODY_EDGE_SINK)
+	return there != null and touch.y - there.y <= WS.SHOWN_TOUCH
 
 
 ## Le plus haut des deux appuis (`best` : null, le premier) ; à la même hauteur,

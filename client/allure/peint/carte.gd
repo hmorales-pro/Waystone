@@ -9,6 +9,12 @@ const PAS_LARGE := 8 # blocs par point de la carte du monde entier
 const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
 const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
+## Terre remuée : l'herbe d'à côté s'éclaircit jusqu'à la lèvre d'un trou, ou au pied d'une
+## butte, et pas plus loin (densité négative : elle s'annule avant le milieu) ; elle suit
+## la pente que le sol montré y prend (hauteur d'un bloc, de milieu à milieu).
+const REMUE := -0.7
+const PENTE_REMUEE := 0.95
+const SUR_MOTTE := 0.75 # densité sur une motte d'herbe posée
 const AU_MUR := 0.25 # densité de l'herbe dans la case d'un mur
 const MARAIS := 0.75 # densité des îlots d'herbe sur la boue
 const RIVAGE_MAX := 60.0 # au-delà, c'est le large
@@ -82,7 +88,12 @@ func _retoucher(p: Vector3i) -> bool:
 	var c := _image.get_pixel(x, z)
 	if c.g <= 0.0 or absf(float(p.y) - WS.SEA_LEVEL - c.r) > 1.6:
 		return false # rien n'y pousse, ou le bloc est loin du dessus
-	_image.set_pixel(x, z, Color(c.r, 0.0, c.b, c.a))
+	var pente := 0.0
+	if world.get_block(p) == Blocks.AIR:
+		pente = -PENTE_REMUEE
+	elif ShownGround.is_relief(world.get_block(p)):
+		pente = PENTE_REMUEE
+	_image.set_pixel(x, z, Color(c.r + pente, REMUE, c.b, c.a))
 	return true
 
 
@@ -180,6 +191,8 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 	# Ce qui est bâti chasse l'herbe alentour.
 	var bati := {}
 	var murs := {} # colonnes bâties plus haut qu'un brin
+	var nues := {} # colonnes creusées, dont le dessus est de la terre
+	var buttes := {} # colonnes où du sol est posé : densité de l'herbe dessus
 	var ed := e.collect_columns(o, o + Vector2i(COTE, COTE))
 	var changees := {} # colonnes modifiées
 	for p: Vector3i in ed:
@@ -190,20 +203,26 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 			continue
 		var h := cols[k].x
 		var ote := creuse(ed, co, h)
-		if ote > APLANI_MAX: # un vrai trou
-			bati[co] = true
-		else: # le sol est descendu : l'herbe le suit
-			v[k] -= float(ote)
 		# Un autre dessus que le sol d'origine : planches, pierres, dalle...
 		# Creusé, le sol montre sa terre nue : rien n'y pousse.
 		var dessus: int = ed.get(Vector3i(co.x, h - 1 - ote, co.y), Blocks.GRASS if ote == 0 else Blocks.DIRT)
-		if dessus != Blocks.AIR and dessus != Blocks.GRASS:
+		if ote > APLANI_MAX or ote > 0 and dessus != Blocks.GRASS:
+			bati[co] = true
+			if ShownGround.is_relief(dessus):
+				nues[co] = true
+		if ote > 0 and ote <= APLANI_MAX and (dessus == Blocks.GRASS or h - ote <= WS.SEA_LEVEL):
+			v[k] -= float(ote) # le sol est descendu : l'herbe, ou l'eau, le suit
+		elif dessus != Blocks.AIR and dessus != Blocks.GRASS:
 			bati[co] = true
 		for y in range(h, h + 4):
 			if ed.get(Vector3i(co.x, y, co.y), Blocks.AIR) != Blocks.AIR:
 				bati[co] = true
 				if y >= h + 1:
 					murs[co] = true
+					nues.erase(co)
+		var pose: int = ed.get(Vector3i(co.x, h, co.y), Blocks.AIR)
+		if ote == 0 and ShownGround.is_relief(pose):
+			buttes[co] = SUR_MOTTE if pose == Blocks.GRASS and not murs.has(co) else REMUE
 	var pres := PackedFloat32Array() # distance à l'herbe
 	var rive := PackedFloat32Array() # distance à la terre
 	pres.resize(n * n)
@@ -232,19 +251,26 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 			var c := cols[a]
 			var dense := 0.0
 			var p := Vector2i(o.x + x, o.y + z)
+			var bosse := 0.0
 			if c.z == Blocks.GRASS or c.z == Blocks.CLAY:
 				dense = 1.0 if c.z == Blocks.GRASS else 0.35
 				if x < COTE - 1 and z < COTE - 1:
 					var pente := maxf(absf(v[a + 1] - v[a - 1]), absf(v[a + n] - v[a - n])) * 0.5
 					dense *= 1.0 - smoothstep(0.90, 1.35, pente)
 				if not bati.is_empty():
-					if bati.has(p):
+					if buttes.has(p):
+						dense = buttes[p]
+						bosse = PENTE_REMUEE
+					elif nues.has(p):
+						dense = REMUE
+						bosse = -PENTE_REMUEE
+					elif bati.has(p):
 						# Au pied d'un mur, quelques brins montent jusqu'aux planches ; plus
 						# serrés, ils perceraient le plancher.
 						dense *= AU_MUR if murs.has(p) and _au_bord(bati, p) else 0.0
 					else:
 						for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-							if bati.has(p + d):
+							if bati.has(p + d) and not nues.has(p + d) and not buttes.has(p + d):
 								dense *= 0.80
 								break
 			elif c.z == Blocks.MUD and not bati.has(p) and hx - WS.SEA_LEVEL > 0.6:
@@ -256,7 +282,7 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 				dune = 1.0
 				var d := pres[a]
 				dense = smoothstep(0.02, 0.34, nappes.get_noise_2d(p.x, p.y) + 0.42 * (1.0 - d / OYATS_LARGE) - 0.10) * float(d <= OYATS_LARGE)
-			data[j] = hx - 0.5 - WS.SEA_LEVEL
+			data[j] = hx - 0.5 - WS.SEA_LEVEL + bosse
 			data[j + 1] = dense
 			data[j + 2] = 1.0 if c.y == Biomes.FOREST else 0.0
 			data[j + 3] = dune

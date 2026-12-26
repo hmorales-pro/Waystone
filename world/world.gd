@@ -224,12 +224,18 @@ func is_solid_seen(p: Vector3) -> bool:
 ## comme si on sautait de cette face. 0 loin du sol naturel (ouvrage, tronc, eau).
 func shift_to_grid(feet: Vector3) -> float:
 	var f := foothold(feet.x, feet.z, feet.y + WS.SHOWN_TOUCH)
-	if f == null or not f.is_top or feet.y - f.y > WS.SHOWN_GAP:
+	if f == null or feet.y - f.y > WS.SHOWN_GAP:
 		return 0.0
 	for y in range(f.cell.y + 1, floori(feet.y) + 1):
 		if Blocks.is_solid(get_block(Vector3i(floori(feet.x), y, floori(feet.z)))):
 			return 0.0 # posé sur un ouvrage au-dessus de ce sol
-	return f.cell.y + 1.0 - f.y
+	if f.is_top:
+		return f.cell.y + 1.0 - f.y
+	# Sur le flanc arrondi d'un trou ou d'une butte : le dessus du bloc sous les pieds.
+	for y: int in [f.cell.y, f.cell.y - 1]:
+		if Blocks.is_solid(get_block(Vector3i(floori(feet.x), y, floori(feet.z)))):
+			return maxf(y + 1.0 - f.y, 0.0)
+	return 0.0
 
 
 ## Vrai si un corps `box`, les pieds en `feet`, occupe la case `pos`, qu'on lise sa
