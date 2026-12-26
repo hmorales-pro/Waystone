@@ -331,13 +331,15 @@ voleurs, pas les dangers (pas de corps). Dans un *Voyage* existant : tout sauf
 la perte définitive. Exception : un *Voyage* dont l'hôte a coupé le corps
 (`overrides`, `waystone:body` faux) n'a droit qu'aux voleurs, comme *Balade*.
 
-Chemin : menu → `Session.start_solo/start_host(…, options)` →
-`GameServer.start(…, options)` → `WorldSave.apply_options(options) -> String`
-(refus en clair) → `world.json`. Un client ne peut pas envoyer d'option.
-C'est le **même** chemin et le même panneau (`client/world_options.gd`) que
-l'option « voyage entre pierres » du jalon 11 (b2) et que `serveur.json` →
-`options` du jalon 13 : le premier construit le crée, les autres ajoutent des
-lignes.
+Deux chemins (`docs/ordonnancement.md` §3.4). Monde fermé : la fiche du monde →
+`WorldShelf.set_options(name, options)`, que crée le jalon 11 (b2.1). À la création,
+ajouté ici : menu → `Session.start_solo/start_host(…, options)` →
+`GameServer.start(…, options)` → `world.json`. Les deux jugent et écrivent par
+`WorldRules.option_refusal` (refus en clair) et `with_options`. Un client ne peut
+pas envoyer d'option. La table (`WorldRules.OPTIONS`) et la page
+(`client/menu/world_options.gd`) sont celles du « voyage entre pierres » du jalon
+11 (b2) et de `serveur.json` → `options` du jalon 13 : le premier construit les
+crée, les autres ajoutent des lignes.
 
 **Les invités.** `receive_hello` gagne `"rules"` (`to_network()`), envoyé
 **avant** toute entrée :
@@ -1115,7 +1117,7 @@ et à sacrifier, pas à annoncer une date.
 
 | # | Commit | Fichiers principaux | Protocole | Charge |
 |---|---|---|---|---|
-| 1 | « Jalon 15 : préréglages Aventure et Sans retour, options du monde » | `core/constants.gd`, `core/world_rules.gd`, `core/session.gd`, `server/world_save.gd` (`apply_options`), `server/game_server.gd` (`start`, hello, join), `scenes/main.gd`, `scenes/main.tscn`, `client/world_options.gd` (panneau), tests | +1 | 1,5 j |
+| 1 | « Jalon 15 : préréglages Aventure et Sans retour, options du monde » | `core/constants.gd`, `core/world_rules.gd`, `core/session.gd`, `server/world_shelf.gd` (`set_options`), `server/game_server.gd` (`start`, hello, join), `scenes/main.gd`, `scenes/main.tscn`, `client/menu/world_options.gd` (la page), tests | +1 | 1,5 j |
 | 2 | « Jalon 15 : le balluchon » | `core/stash.gd`, `core/body.gd` (`hurt`), `server/server_player.gd`, `server/game_server.gd` (`_after_loss`, `_leave_refusal`), `client/stash_marks.gd`, `client/map_view.gd`, `client/hud.gd`, `scenes/game.gd` | +1 | 2 j |
 | 3 | « Jalon 15 : à terre, se relever à deux » | `server/game_server.gd` (`_can_act`, aide), `server/server_player.gd` (`life`), `client/remote_player.gd`, `client/avatar/avatar_motion.gd`, `client/player.gd`, `client/hud.gd` | +1 | 1,5 j |
 | 4 | « Jalon 15 : garde du mouvement et ligne de vue » | `core/motion_guard.gd`, `core/sight.gd`, `server/game_server.gd`, `server/server_player.gd` (attente) | — | 1,5 j |
@@ -1155,7 +1157,7 @@ et à sacrifier, pas à annoncer une date.
    un monde existant se durcit seulement après une confirmation de l'hôte. Un monde
    *Aventure* créé à l'étape 9 et rouvert à l'étape 13 n'a toujours que des voleurs.
 3. `waystone:end` est impossible à activer sur un monde existant, y compris en
-   éditant `Session` à la main (refus de `WorldSave.apply_options`).
+   éditant `Session` à la main (refus de `WorldRules.option_refusal`).
 4. En *Aventure*, après évanouissement, le balluchon contient exactement ce que
    le sac a perdu ; il est atteignable à pied ou en radeau sur 50 seeds.
 5. Vol : l'objet volé se retrouve à 100 % (rattrapé ou à la cache). Aucun outil
@@ -1351,7 +1353,7 @@ Au dernier commit ; **remplace** = modifie une règle existante.
 | `core/world_rules.gd` | accesseurs, `is_harsher`, `summary` ; `option_refusal`, commun avec le jalon 11 (b2) | 1 | moyen (option de voyage du jalon 11) | ajouts en fin de section |
 | `server/game_server.gd` | `_after_loss`, `_can_act` (une ligne par RPC), `_leave_refusal`, crochets | 1 à 11 | **fort** | logique dans `danger_keeper`, `stash`, `motion_guard` ; `_can_act` se branche dans `_admit` (socle commun) : plus une ligne par RPC, une seule fonction |
 | `server/server_player.gd` | `stashes`, `life`, `renew` | 2, 3, 11 | moyen | `KNOWN_KEYS` : ajouter à la fin |
-| `server/world_save.gd` | `apply_options`, `herds.json`, `memorial`, archives | 1, 5, 11 | moyen | fonctions nouvelles |
+| `server/world_save.gd` | `herds.json`, `memorial`, archives ; les options passent par `server/world_shelf.gd` (`set_options`, étape 1) | 1, 5, 11 | moyen | fonctions nouvelles |
 | `server/animal_keeper.gd` | ids partagés, abattage | 5, 7 | fort tant que le jalon 10 n'est pas fini | attendre |
 | `scenes/game.gd` | 7 RPC de réception, retour au menu pour l'accord | 1 à 11 | moyen | un bloc « Dangers » ; chaque `receive_*` se déclare dans `core/game_link.gd` (socle commun) |
 | `scenes/main.gd`, `main.tscn` | quatre cartes, options | 1 | moyen (jalons 13 et 14 : serveurs, packs) | cartes construites par code : la scène ne garde qu'un conteneur |

@@ -140,10 +140,31 @@ const RAFT_SHOTS_TIME := 0.36
 const RAFT_SHOTS_SAIL_FRAMES := 90
 const RAFT_SHOTS_OTHER := Vector3(34.0, 0.0, -22.0)
 const RAFT_SHOTS_FAR := 991
+## Jalon 11 : les pierres de passage, chez soi, dans l'île encore intacte. 11b1 : la recette
+## et ce qu'elle attend ; 11b2 : la vasque d'une base, au repos puis avec trois barques ;
+## 11b3 : « Où aller ? », Le phare étant à visiter d'abord ; 11b5 : la nuit ; 11b6 : ce qu'on
+## voit en arrivant, la barque qui accoste ; 11b7 : la carte. Avec --relief=0, les noms de
+## PASSAGE_CUBE_SHOTS finissent par « _en_cubes ».
+const PASSAGE_SHOTS := ["11b1_recette", "11b2_pierre_passage_repos", "11b2_pierre_passage", "11b3_ou_aller", "11b5_nuit",
+	"11b6_arrivee", "11b7_carte", "11b2_pierre_passage_repos_en_cubes", "11b2_pierre_passage_en_cubes", "11b5_nuit_en_cubes"]
+const PASSAGE_CUBE_SHOTS := ["11b2_pierre_passage_repos", "11b2_pierre_passage", "11b5_nuit"]
+const PASSAGE_SHOTS_TIME := 0.36
+## Les bases, la première d'abord ; on n'est jamais allé à la dernière, celle de Léa.
+const PASSAGE_SHOTS_HOMES: Array[String] = ["La cabane du lac", "La tour de guet", "Le moulin", "Le refuge", "Le phare"]
+## Jusqu'où les bâtir, combien les sépare (leurs noms se lisent sur la carte) et le plat
+## qu'il faut autour, en blocs.
+const PASSAGE_SHOTS_REACH := 900
+const PASSAGE_SHOTS_APART := 170.0
+const PASSAGE_SHOTS_FLAT := 5
+## L'œil devant une vasque, et ce qu'il regarde, depuis le bas de son bloc.
+const PASSAGE_SHOTS_EYE := Vector3(-0.9, 1.75, 2.6)
+const PASSAGE_SHOTS_AT := Vector3(0.15, 0.75, 0.0)
+## La barque qui accoste, arrêtée à cette part de son retour.
+const PASSAGE_SHOTS_DOCKING := 0.55
 ## Motifs des blocs du jalon 11 (voile, couchette, pierre de passage) en cubes,
 ## parmi des blocs auxquels on pourrait les confondre.
-const RESERVED_BLOCKS_SHOT := "11a_blocs_reserves"
-const RESERVED_BLOCKS_COLUMNS := [
+const JALON_11_BLOCKS_SHOT := "11a_blocs"
+const JALON_11_BLOCKS_COLUMNS := [
 	[Blocks.PLANKS, Blocks.FEATHER_CUSHION],
 	[Blocks.SAIL, Blocks.SAIL],
 	[Blocks.SAIL, Blocks.SAIL],
@@ -652,9 +673,11 @@ func _run() -> void:
 	if _wants(BEAST_SHOTS):
 		await _beast_shots(game, player)
 	# --only : rien d'autre à prendre, le reste du monde n'est pas préparé.
-	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + RAFT_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
+	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + RAFT_SHOTS + PASSAGE_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
 		if _wants(RAFT_SHOTS):
 			await _raft_shots(game, player)
+		if _wants(PASSAGE_SHOTS):
+			await _passage_shots(game, player)
 		game.free()
 		_finish()
 		return
@@ -883,7 +906,7 @@ func _run() -> void:
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
 	# Blocs faits avec les présents des bêtes (jalon 10) ; blocs du jalon 11.
-	for wall: Array in [[GIFT_BLOCKS_SHOT, GIFT_BLOCKS_COLUMNS], [RESERVED_BLOCKS_SHOT, RESERVED_BLOCKS_COLUMNS]]:
+	for wall: Array in [[GIFT_BLOCKS_SHOT, GIFT_BLOCKS_COLUMNS], [JALON_11_BLOCKS_SHOT, JALON_11_BLOCKS_COLUMNS]]:
 		if not _wants([wall[0]]):
 			continue
 		var yaw := player.rotation.y
@@ -1024,6 +1047,8 @@ func _run() -> void:
 			await _follow_shot(game, player)
 	if _wants(RAFT_SHOTS):
 		await _raft_shots(game, player)
+	if _wants(PASSAGE_SHOTS):
+		await _passage_shots(game, player)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -1142,6 +1167,151 @@ func _raft_shot(shot_name: String, raft: Raft, eye: Vector3, at: Vector3, t := R
 	await _settle(SKY_SETTLE_FRAMES)
 	await _shot(shot_name, t)
 
+
+# --- Les pierres de passage (jalon 11) --------------------------------------------
+
+func _passage_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var hud: Hud = game.hud
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var mother := server.waystone_keeper.state.mother
+	var bag := me.inventory.to_save()
+	player.flying = true
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.camera_rig.set_arms_shown(false)
+	var homes := _passage_homes(server, me)
+	if homes.size() < PASSAGE_SHOTS_HOMES.size():
+		_failures += 1
+		push_error("11b : pas la place de %d bases près du départ" % PASSAGE_SHOTS_HOMES.size())
+		return
+	var stone := homes[0]
+	_place(server, player, Vector3(stone) + Vector3(0.5, 0.5, 3.0))
+	await _wait_horizon(game.world, player.head.global_position)
+	if _wants(["11b1_recette"]):
+		_place(server, player, Vector3(stone) + Vector3(2.0, 0.5, 1.2)) # le totem tient lieu d'établi
+		me.inventory.load_dict({"waystone:cut_stone": 8, "waystone:glowmoss": 4, "waystone:glass": 1, "waystone:clay": 4, "waystone:log": 6, "waystone:planks": 12})
+		server._send_inventory(me)
+		var was_lit := mother.lit
+		mother.lit = false # après 9r, elle brûle déjà
+		game.receive_mother(mother.to_network(), "")
+		hud.bag_panel.wanted = Hud.PASSAGE_RECIPE # comme quand la piste la demande
+		hud.bag_panel.open_bag()
+		await _settle(30)
+		await _shot("11b1_recette", PASSAGE_SHOTS_TIME)
+		hud.bag_panel.close_bag()
+		mother.lit = was_lit
+		game.receive_mother(mother.to_network(), "")
+	hud.clear_notifications()
+	player.interaction.select_slot(Hotbar.TOTEM_SLOT - 1) # rien en main devant la vasque
+	await _passage_shot("11b2_pierre_passage_repos", stone, PASSAGE_SHOTS_TIME)
+	for home: Vector3i in homes.slice(1):
+		server._set_block(home, Blocks.PASSAGE_STONE)
+	await _passage_shot("11b2_pierre_passage", stone, PASSAGE_SHOTS_TIME)
+	await _passage_shot("11b5_nuit", stone, NIGHT_TIME)
+	if _wants(["11b3_ou_aller"]):
+		hud.open_places(stone)
+		await _settle(20)
+		await _shot("11b3_ou_aller", PASSAGE_SHOTS_TIME)
+		hud.travel_panel.close_panel()
+	if _wants(["11b7_carte"]):
+		hud.set_map_visible(true)
+		while not hud.map_view.is_ready():
+			await process_frame
+		await _settle(10)
+		await _shot("11b7_carte", PASSAGE_SHOTS_TIME)
+		hud.set_map_visible(false)
+	if _wants(["11b6_arrivee"]):
+		player.flying = false
+		_place(server, player, Vector3(stone) + Vector3(0.5, 0.0, 2.0))
+		me.position = player.global_position
+		await _settle(20)
+		player.travel(stone, player.passages.base_places(stone).filter(func(e: Dictionary) -> bool: return e["at"] == homes[1])[0])
+		if player.landing != homes[1]:
+			_failures += 1
+			push_error("11b6 : le passage est refusé (%s)" % [hud.get_notification_texts()])
+		while player.landing != null: # le voile levé, sa barque accoste
+			await process_frame
+		var boats: PassageBoats = game.passage_boats
+		boats.set_process(false) # une image de ce rendu dure plus que son retour
+		boats._basins[homes[1]].trip = WS.PASSAGE_BOAT_SECONDS * PASSAGE_SHOTS_DOCKING
+		boats._draw(boats._basins[homes[1]])
+		await _settle(SKY_SETTLE_FRAMES)
+		await _shot("11b6_arrivee", PASSAGE_SHOTS_TIME)
+		boats.set_process(true)
+		player.flying = true
+	me.inventory.load_dict(bag)
+	server._send_inventory(me)
+
+
+## La vasque `stone`, à l'heure `t` ; en cubes, sous l'autre nom de la capture.
+func _passage_shot(shot_name: String, stone: Vector3i, t: float) -> void:
+	var called := shot_name if VisualSettings.relief() else shot_name + "_en_cubes"
+	if not _wants([called]):
+		return
+	var foot := Vector3(stone) + Vector3(0.5, 0.0, 0.5)
+	_aim(_game.server, _game.local_player, foot + PASSAGE_SHOTS_EYE, foot + PASSAGE_SHOTS_AT)
+	_game.server.set_world_time(t)
+	await _settle(SKY_SETTLE_FRAMES)
+	_game.hud.clear_notifications()
+	await _shot(called, t)
+
+
+## Les bases de PASSAGE_SHOTS_HOMES : la place de leur pierre. Fondées par les fonctions du
+## serveur, chacune sur du plat ; seule la première a déjà sa pierre, et une lanterne.
+func _passage_homes(server: GameServer, me: ServerPlayer) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var world: World = server.world
+	var from := WaystoneSites.spawn_column(server.spawn_point)
+	for home_name in PASSAGE_SHOTS_HOMES:
+		var spot: Variant = _passage_spot(server, me, from, out)
+		if spot == null:
+			return out
+		var stone: Vector3i = spot
+		var totem := _ground_cell(world, Vector2i(stone.x + 3, stone.z - 2))
+		var own := out.size() < PASSAGE_SHOTS_HOMES.size() - 1
+		var base := server.bases.create(me if own else ServerPlayer.new(0, "Léa", ""), totem)
+		base.name = home_name
+		server._set_block(totem, Blocks.TOTEM)
+		if own:
+			me.visited.note(base.id, totem)
+			_game.receive_base_visited(base.id)
+		else:
+			base.guests = {me.key: me.nickname}
+		server._broadcast_base(base)
+		if out.is_empty():
+			server._set_block(stone, Blocks.PASSAGE_STONE)
+			server._set_block(_ground_cell(world, Vector2i(stone.x - 3, stone.z - 1)), Blocks.LANTERN)
+		out.append(stone)
+	return out
+
+
+## La place la plus proche du départ où fonder une base de plus, loin des `others` : du plat,
+## au sec, sans arbre, ni pierre de chemin ; null s'il n'y en a pas.
+func _passage_spot(server: GameServer, me: ServerPlayer, from: Vector2i, others: Array[Vector3i]) -> Variant:
+	var shape: WorldShape = server.world.shape
+	for r in range(WS.BASE_SPAWN_CLEARANCE, PASSAGE_SHOTS_REACH, 3):
+		for k in 48:
+			var c := from + Vector2i((Vector2.from_angle(TAU * k / 48.0) * r).round())
+			var near := func(o: Vector3i) -> bool: return Vector2(c.x - o.x, c.y - o.z).length() < PASSAGE_SHOTS_APART
+			if not WorldShape.is_inside(c.x, c.y) or others.any(near):
+				continue
+			var h := shape.surface_height(c.x, c.y)
+			if h <= WS.SEA_LEVEL + 2 or not _is_open_flat(shape, c, h):
+				continue
+			var cell := _ground_cell(server.world, c)
+			if server.waystone_keeper.build_refusal(cell) == "" and server.bases.creation_refusal(me, cell + Vector3i(3, 0, -2)) == "":
+				return cell
+	return null
+
+
+static func _is_open_flat(shape: WorldShape, c: Vector2i, h: int) -> bool:
+	for dx in range(-PASSAGE_SHOTS_FLAT, PASSAGE_SHOTS_FLAT + 1):
+		for dz in range(-PASSAGE_SHOTS_FLAT, PASSAGE_SHOTS_FLAT + 1):
+			var g := shape.surface_height(c.x + dx, c.y + dz)
+			if absi(g - h) > 1 or g != h and maxi(absi(dx), absi(dz)) < 4 \
+					or WorldFeatures.tree_span(shape, c.x + dx, c.y + dz, g) != WorldFeatures.EMPTY_TREE:
+				return false
+	return true
 
 
 # --- Caméras, bras et mode photo (jalon 8) ---------------------------------------

@@ -27,6 +27,7 @@ func run() -> void:
 	await t._test_async("passage : le regard à l'arrivée", _test_look)
 	await t._test_async("passage : en partie : deux bases, aller et retour", _test_play)
 	await t._test_async("passage : en partie, en cubes", _test_play.bind(false))
+	await t._test_async("passage : l'essai", _test_trial)
 
 
 func _test_name() -> void:
@@ -726,6 +727,7 @@ func _play_there_and_back() -> void:
 	var world: World = game.world
 	var player: Player = game.local_player
 	var me := server.get_player(WS.SERVER_PEER_ID)
+	t.check(game.get_node_or_null("PassageTrial") == null, "partie ordinaire : pas d'essai")
 	var bed: Object = load("res://tests/bed_tests.gd")
 	var stones: Array[Vector3i] = []
 	t._set_inventory({Blocks.PASSAGE_STONE: 3})
@@ -746,6 +748,11 @@ func _play_there_and_back() -> void:
 		var said := "Une pierre de passage est déjà là : une par base suffit."
 		t.check(player.placement_refusal(Blocks.PASSAGE_STONE, cell + Vector3i.UP) == said and GameServer.refusal_text(server.handle_place(1, cell + Vector3i.UP, Blocks.PASSAGE_STONE)) == said, "%s : pas une de plus" % site[0])
 	t.check(me.inventory.get_count(Blocks.PASSAGE_STONE) == 1, "deux posées")
+	t.check(game.hud.map_view.linked_bases().size() == 2, "la carte leur met une coupe à toutes les deux")
+	# Le voile comme avec un écran : l'aide, E, les mots du voile et les barques se suivent.
+	game._settled = true
+	game.veils = true
+	var boats: PassageBoats = game.passage_boats
 	for i in 3:
 		var from := stones[1 - i % 2]
 		var to := stones[i % 2]
@@ -753,11 +760,16 @@ func _play_there_and_back() -> void:
 		await t._frames(3)
 		var where: String = ["Le bas", "Le haut"][i % 2]
 		t.check(player.targeted_passage() == from and game.hud.hint() == [Hud._gesture(["interact"], "rejoindre « %s »" % where)], "devant elle : « %s »" % game.hud.hint_text())
+		t.check(boats.shown(from) == {"afloat": 1, "sails": 1, "ashore": 0}, "une barque l'attend, sa voile levée")
 		t.root.push_input(_press_of("interact"))
 		t.check(player.waiting_for_terrain and player.landing == to and me.waits_ashore, "E : il est déjà parti pour « %s »" % where)
+		game._update_arrival(0.0)
+		t.check(game.hud.veil.up and player.veiled and game.hud.loading.text == "Vers « %s »…" % where, "le voile est là : « %s »" % game.hud.loading.text)
 		var start := Time.get_ticks_msec()
-		while (player.waiting_for_terrain or me.waits_ashore) and Time.get_ticks_msec() - start < 30000:
+		while (player.waiting_for_terrain or me.waits_ashore or game.hud.veil.up) and Time.get_ticks_msec() - start < 30000:
 			await t.physics_frame
+		t.check(not game.hud.veil.up and player.landing == null and boats._basins[to].trip < WS.PASSAGE_BOAT_SECONDS and not boats._basins[to].leaves,
+			"il se lève, et la barque de cette pierre accoste")
 		await t._relief_settled()
 		await t._frames(int(WS.MOVE_REST * Engine.physics_ticks_per_second) + 10)
 		var away := player.global_position - Vector3(to) - Vector3(0.5, 0.0, 0.5)
@@ -766,3 +778,42 @@ func _play_there_and_back() -> void:
 		t.check(player.targeted_passage() == to, "et il l'a sous les yeux")
 	t.check(me.journal.has(Journal.SAVOIR_FAIRE, Journal.PASS_STONE), "le carnet s'en souvient")
 	_leave()
+
+
+## --essai-passages : un monde à lui, où les pierres de passage se font tout de suite.
+func _test_trial() -> void:
+	var session := Asked.new()
+	var other := PackedStringArray(["--essai-filon", "--essai-passage"])
+	t.check(not PassageTrial.launch(session, other) and PassageTrial.number == 0 and session.world == "", "sans l'option : rien")
+	t.check(PassageTrial.launch(session, PackedStringArray(["--essai-passages=1234"])) and session.asked_seed == 1234
+		and session.world == PassageTrial.WORLD_NAME % PassageTrial.number and not WorldSave.exists(session.world), "un monde neuf, de cette graine (%s)" % session.world)
+	var main_script: GDScript = load("res://scenes/main.gd")
+	t.check(main_script.last_world(PackedStringArray([session.world, "Ailleurs"])) == "Ailleurs", "jamais proposé à la place du sien")
+	t.check(not PassageTrial.launch(session, PackedStringArray([PassageTrial.OPTION])), "revenu au menu, on y reste")
+	PassageTrial._launched = false
+	t.check(PassageTrial.launch(session, PackedStringArray([PassageTrial.OPTION])) and session.asked_seed == null, "sans graine : au hasard")
+	PassageTrial._launched = false
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	await t._frames(3)
+	var saved: Variant = server.save.load_waystones()
+	t.check(saved is Dictionary and saved["mother"]["lit"] and server.world.get_block(server.waystone_keeper.state.mother.heart()) == Blocks.MOTHER_LIT, "la Pierre-Mère brûle, et c'est écrit")
+	var recipe := Recipes.find("passage_stone")
+	t.check(Recipes.refusal(game.inventory, recipe, 1, true, Recipes.need_of(recipe, server.rules(), game.waystones)) == "", "de quoi faire deux pierres, tout de suite")
+	t.check(t._count_notifications(PassageTrial.NOTICE) == 1, "c'est dit")
+	t.check(not server.get_player(WS.SERVER_PEER_ID).journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE), "ce n'est pas lui qui les a rallumées")
+	_leave()
+	t.check(PassageTrial.number == 0, "la partie finie, l'essai aussi")
+
+
+## Ce que l'essai demande à la session, sans rien ouvrir.
+class Asked extends RefCounted:
+	var world := ""
+	var asked_seed: Variant = null
+
+	func start_solo(world_name: String, seed_value: Variant) -> Error:
+		world = world_name
+		asked_seed = seed_value
+		return OK

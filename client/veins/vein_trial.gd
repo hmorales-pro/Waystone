@@ -45,20 +45,21 @@ var _last := Vector3.INF
 var _searches := {}
 
 
-## Valeur de l'option dans `args` ; null si elle n'y est pas.
-static func option_of(args: PackedStringArray) -> Variant:
+## Valeur de l'option dans `args` ; null si elle n'y est pas. L'essai des passages
+## (PassageTrial) lit la sienne ici.
+static func option_of(args: PackedStringArray, option := OPTION) -> Variant:
 	for arg in args:
-		if arg == OPTION:
+		if arg == option:
 			return ""
-		if arg.begins_with(OPTION + "="):
-			return arg.trim_prefix(OPTION + "=").strip_edges().to_lower()
+		if arg.begins_with(option + "="):
+			return arg.trim_prefix(option + "=").strip_edges().to_lower()
 	return null
 
 
 ## Vrai si `world_name` est un monde d'essai : le menu ne le propose pas à la place
 ## du vrai monde du joueur.
-static func is_trial(world_name: String) -> bool:
-	return world_name.begins_with(WORLD_PREFIX) and world_name.trim_prefix(WORLD_PREFIX).is_valid_int()
+static func is_trial(world_name: String, prefix := WORLD_PREFIX) -> bool:
+	return world_name.begins_with(prefix) and world_name.trim_prefix(prefix).is_valid_int()
 
 
 ## Prépare l'essai demandé au lancement (une seule fois : revenu au menu, on y

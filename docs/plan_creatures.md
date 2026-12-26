@@ -251,7 +251,7 @@ Monde existant : un bouton **Options du monde…** ouvre le même panneau. La se
 
 | Pièce | Où elle est prévue [LU] | Où elle arrive |
 |---|---|---|
-| panneau `client/world_options.gd`, `option_refusal`, `apply_options`, `Session.start_*(…, options)`, `GameServer.start(…, options)` | premier de 11 (b2) ou 15 (étape 1) : `docs/ordonnancement.md` §3.4 | **jalon 11, b2** : inchangé |
+| page `client/menu/world_options.gd`, `WorldRules.OPTIONS` et `option_refusal`, `WorldShelf.set_options` (monde fermé) ; à la création, `Session.start_*(…, options)`, `GameServer.start(…, options)` | premier de 11 (b2) ou 15 (étape 1) : `docs/ordonnancement.md` §3.4 | **jalon 11, b2** : inchangé |
 | ligne « Options » repliée sous les cartes, à la création | `docs/plan_jalon15.md` §4.3 | **avancée au lot G** (étape G2) |
 | bouton « Options du monde… » pour un monde existant | `docs/plan_jalon15.md` §4.3 | **avancé au lot G** (étape G2), sans confirmation : rien n'y durcit encore |
 | `DayCycle.night_number` (une nuit = d'une aube à l'autre) | `docs/plan_jalon15.md` §4.9, étape 6 | **avancé au lot G** (étape G5), même définition |

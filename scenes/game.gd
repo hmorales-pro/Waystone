@@ -205,6 +205,13 @@ func _ready() -> void:
 		trial.game = self
 		add_child(trial)
 		local_player_spawned.connect(func(_p: Player) -> void: trial.begin.call_deferred())
+	var passages_trial: PassageTrial = null
+	if PassageTrial.number > 0:
+		passages_trial = PassageTrial.new()
+		passages_trial.name = "PassageTrial"
+		passages_trial.game = self
+		add_child(passages_trial)
+		local_player_spawned.connect(func(_p: Player) -> void: passages_trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
 		server.claim_local = Session.claim_local
@@ -216,6 +223,8 @@ func _ready() -> void:
 				else "Impossible de démarrer le monde (erreur %d)." % err
 			quit_to_menu()
 			return
+		if passages_trial != null:
+			passages_trial.light_mother()
 		# Fermer la fenêtre attend que le monde soit enregistré (_notification).
 		get_tree().auto_accept_quit = false
 		tree_exiting.connect(func() -> void: get_tree().auto_accept_quit = true)

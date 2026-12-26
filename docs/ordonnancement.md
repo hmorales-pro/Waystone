@@ -121,7 +121,7 @@ Les plans ont été corrigés pour renvoyer ici ou au plan cité.
 |---|---|---|
 | 0 à 26 | jeu actuel | fait |
 | 27 à 29 | jalon 10 | fait |
-| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; 30 et 31 ouverts par le lot 11a, 32 réservé (`"reserved"` dans `Blocks.DEFS`) jusqu'au lot 11b |
+| 30 `sail`, 31 `bunk`, 32 `passage_stone` | jalon 11 | **fait, en un seul commit du socle** ; 30 et 31 ouverts par le lot 11a, 32 par le lot 11b |
 | 33 et plus | premier qui en a besoin | sur la branche principale seulement |
 | 1024 à 4095 | packs (jalon 14) | table propre à chaque monde |
 
@@ -169,8 +169,7 @@ télécharger (14).
   (`client/menu/world_options.gd`). Créés par le premier de 11 (b2.1) ou 15 (étape 1).
 - Deux moments, deux écritures. **Monde fermé** : `WorldShelf.set_options`, sous la prise du monde,
   créée par le 11 (b2.1). **À la création** : le 11 n'en a pas besoin ; le 15 (ou l'étape
-  « grandes créatures ») ajoute le chemin, qui passe par les mêmes contrôle et résultat. Là où un
-  plan dit encore `WorldSave.apply_options` ou `client/world_options.gd`, lire ces noms-ci.
+  « grandes créatures ») ajoute le chemin, qui passe par les mêmes contrôle et résultat.
 - `serveur.json` est décrit **seulement** au plan du 13 (§4.4) ; `options` y passe par le
   même contrôle ; le 14 ajoute `packs`.
 

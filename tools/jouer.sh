@@ -6,6 +6,7 @@
 #   tools/jouer.sh --qualite=basse    avec une option du jeu (voir README)
 #   tools/jouer.sh --mesure           mesurer cet ordinateur, puis jouer (voir README)
 #   tools/jouer.sh --essai-filon      essayer les filons, dans un monde neuf (voir README)
+#   tools/jouer.sh --essai-passages   essayer les pierres de passage, dans un monde neuf (voir README)
 #   GODOT=/chemin/vers/godot tools/jouer.sh
 # Sur Windows, dans Git Bash (il vient avec Git) :
 #   GODOT="C:/Jeux/Godot_v4.8-stable_win64.exe" tools/jouer.sh

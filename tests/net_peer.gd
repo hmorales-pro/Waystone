@@ -2274,6 +2274,7 @@ func _host_passages(player: Player, guest: ServerPlayer) -> bool:
 		_fail("le client n'a pas dit qu'il voyait l'hôte dans son lit")
 		return false
 	_remove_files([PASSAGE_FILE]) # le même papier servira au mot suivant
+	player.interact() # il se lève : couché, il resterait près de son lit
 	var server: GameServer = _game.server
 	var stones: Array[Vector3i] = []
 	var ids: Array[int] = []
@@ -2301,6 +2302,11 @@ func _host_passages(player: Player, guest: ServerPlayer) -> bool:
 		if not await _until(player, func() -> bool:
 				return (_game.remote_players[guest.peer_id] as RemotePlayer).global_position.distance_to(Vector3(stones[i])) < 4.0):
 			_fail("l'hôte ne voit pas le client arriver à « %s »" % PASSAGE_NAMES[i])
+			return false
+		# Il est resté près de la seconde pierre : sa barque s'éloigne, puis revient.
+		var basin: PassageBoats.Basin = _game.passage_boats._basins.get(stones[1])
+		if basin == null or is_nan(basin.trip) or basin.leaves != (i == 0):
+			_fail("à « %s », l'hôte, en %s, ne voit pas la barque du client %s" % [PASSAGE_NAMES[1], player.global_position, ["partir", "revenir"][i]])
 			return false
 		if not await _until(player, func() -> bool: return not guest.waits_ashore) or guest.raft_id != 0:
 			_fail("arrivé à « %s », le client ne le dit pas au serveur" % PASSAGE_NAMES[i])

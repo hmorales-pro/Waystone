@@ -1,9 +1,9 @@
 # Plan du jalon 11 — transports avancés
 
-Statut : proposition, à relire avant de construire. Rien n'est codé. Base de lecture : copie
-figée du dépôt, jalon 10 aux étapes 1 et 2 sur 12. Le reste du jalon 10 (bêtes simulées, objets
-hors blocs, corps, outils) est considéré comme construit d'après `docs/plan_jalon10.md`.
-Depuis, le lot 11a est construit ; le §4.2 (lot 11b) part du code qui l'a suivi (protocole 37).
+Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
+b1.1 à b1.7, protocole 38). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
+étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
 - Aucun jeu, test ni capture n'a été lancé pour écrire ce plan : les chiffres de coût sont des
   **calculs**, à confirmer par les bancs prévus au §5.
@@ -662,8 +662,9 @@ Une référence durable à un radeau passe **toujours par la clé du propriétai
 
 ### 4.2 Lot 11b : les passages
 
-Deux livraisons, dans cet ordre : **b1**, la pierre de passage ; **b2**, le voyage entre pierres de
-chemin rallumées, option du monde éteinte par défaut. b1 est entière sans b2. Dans les deux cas le
+Deux livraisons, dans cet ordre : **b1**, la pierre de passage, **construite** (a à g, j et k ;
+protocole 38) ; **b2**, le voyage entre pierres de chemin rallumées, option du monde éteinte par
+défaut, **à construire** (h et i). b1 est entière sans b2. Dans les deux cas le
 serveur décide **au moment de partir**, jamais d'après ce que l'écran montrait.
 
 #### a) Fabriquer, poser, prendre
@@ -1399,10 +1400,11 @@ dit. `--only=` accepte ces noms.
 | `11a5_voile_gonflee`, `11a5_voile_de_travers` | voile vent dans le dos, puis de travers (la forme change, pas la couleur) | oui |
 | `11a6_carte_radeau` | symboles sur la carte, le sien et celui d'un autre | non |
 | `11b1_recette` | la recette et sa condition, avant l'embrasement | non |
-| `11b2_pierre_passage` | la vasque dans une base : au repos, puis trois barques | oui |
+| `11b2_pierre_passage_repos`, `11b2_pierre_passage` | la vasque dans une base : au repos, puis trois barques (avec `--relief=0` : les mêmes noms et `_en_cubes`) | oui |
 | `11b3_ou_aller` | la liste, avec une base à visiter d'abord | non |
+| `passage_liste1`, `passage_liste5`, `passage_liste16`… | la liste à 1, 5 et 16 lieux, le sac, l'aide (`tools/ecrans.gd`, de 540 à 1080 de haut) | non |
 | `11b4_options` | « Ses options » sur la fiche d'un monde (`tools/ecrans.gd`) | non |
-| `11b5_nuit` | la vasque, de nuit | oui |
+| `11b5_nuit` | la vasque, de nuit (`11b5_nuit_en_cubes`) | oui |
 | `11b6_arrivee` | ce qu'on voit en arrivant : la barque qui accoste | non |
 | `11b7_carte` | la coupe des bases reliées, et sa légende | non |
 | `11c1_barre_mixte` | blocs, hache, tourte et totem | non |

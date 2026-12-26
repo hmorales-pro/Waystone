@@ -21,7 +21,7 @@ Cadrage complet : [`docs/cadrage.md`](docs/cadrage.md). Règles pour Claude Code
 | 9. Les pierres de chemin | fait : une trentaine de pierres posées par le serveur, offrandes, rayons la nuit, carte et onglet Pierres du carnet, fragments, Pierre-Mère et aurore, souvenirs par contrée ([`docs/plan_jalon9.md`](docs/plan_jalon9.md)) |
 | 10. Animaux, corps et combat léger | fait : huit espèces de bêtes par contrée, à observer, approcher, nourrir ou faire fuir, présents et objets, cuisine, outils facultatifs ; en *Voyage*, forces, chutes, évanouissement sans rien perdre et appétit doux ; onglet Bêtes du carnet ([`docs/plan_jalon10.md`](docs/plan_jalon10.md)) |
 | Relief sans cubes et « aventure peinte » | fait : pentes et falaises au lieu des marches, monde peint comme une illustration ; l'ancien affichage reste au choix (voir « Options de lancement ») |
-| 11. Transports avancés | en cours ([`docs/plan_jalon11.md`](docs/plan_jalon11.md)) : le radeau devient une maison (construire, vivre et dormir à bord jusqu'au matin, voile de laine et vent), fait ; passages, équipement, monture et montgolfière à venir |
+| 11. Transports avancés | en cours ([`docs/plan_jalon11.md`](docs/plan_jalon11.md)) : le radeau devient une maison (construire, vivre et dormir à bord jusqu'au matin, voile de laine et vent) et la pierre de passage, qui mène d'une base à l'autre, faits ; voyage entre pierres de chemin, équipement, monture et montgolfière à venir |
 
 Ce qui existe :
 
@@ -97,6 +97,7 @@ Ce qui existe :
 - Dormir : la **couchette** (2 feuillages, 4 planches, à l'établi) se pose comme un autre bloc, à terre comme à bord. **E** en la visant pour s'y allonger, un pas pour se relever. La nuit, y dormir mène au matin : seul, ou dès que tous les joueurs dorment en même temps, chacun dans son lit, où qu'il soit. À terre, elle ne change pas de chez-soi : **H** ramène toujours à son totem.
 - La voile : 3 toisons (le présent des chèvres des crêtes) et 3 troncs, à l'établi. Elle se dresse sur le pont, trois cases libres au-dessus. Le vent tourne lentement, d'un tour en quelques jours ; à la barre, un petit radeau dessiné en haut à gauche dit d'où il vient. Dans le dos, une voile mène de 5 à 8,5 blocs/s, trois à 10 ; de travers ou de face, elle aide encore un peu. Il ne ralentit jamais.
 - Bases : le **totem** (touche 9, en nombre illimité) se pose comme un bloc et fonde une base, autant de fois qu'on veut (16 par joueur au plus). Il revendique une zone de 33 × 33 blocs sur toute la hauteur : seuls le propriétaire et ses invités y cassent et posent. Deux zones ne se chevauchent pas, et aucune ne s'approche à moins de 16 blocs du point de départ du monde (les nouveaux venus n'apparaissent jamais chez quelqu'un). **E** en visant le totem ouvre le panneau de la base : la renommer, inviter ou retirer des joueurs (par pseudo), en faire son point de réapparition. La première base devient le point de réapparition ; **H** (ou le menu pause) y ramène, à côté du totem (sans base : au point de départ du monde). Retirer son totem supprime la base. Le nom de la base flotte au-dessus du totem et un message annonce l'entrée dans une zone. Sauvegarde dans `bases.json` (et la base de réapparition avec le joueur).
+- **Pierre de passage** (jalon 11) : une fois la Pierre-Mère embrasée, l'établi en taille deux d'un coup, une pour chacune de deux bases. Une petite barque y flotte par lieu où elle mène. **E** devant elle, et l'on est à l'autre base ; s'il y en a plusieurs, on choisit dans « Où aller ? ». Elle mène aussi chez un ami qui vous a invité, dès qu'on y est allé une première fois. Rien à payer, rien à attendre. Sur la carte, une petite coupe marque ces bases.
 - Artisanat (sac, **Tab**, colonne Fabrication, boutons ×1 et ×5). Chaque ingrédient s'affiche en possédé/requis, avec le biome où le trouver s'il manque. Le serveur vérifie tout et fabrique d'un coup (rien n'est retiré si quelque chose manque) ; « Nouvelle recette possible » s'affiche quand on a de quoi faire une recette.
 
   | Recette | Ingrédients | Donne | Où |
@@ -113,6 +114,7 @@ Ce qui existe :
   | Mosaïque de nacre | 2 mues de crabe, 2 pierres taillées | 4 | idem |
   | Couchette | 2 feuillages, 4 planches | 1 | idem |
   | Voile | 3 toisons, 3 troncs | 1 | idem |
+  | Pierre de passage | 8 pierres taillées, 4 mousses luisantes, 2 verres, 4 argiles, 2 troncs | 2 | idem, une fois la Pierre-Mère embrasée |
   | Hache | 2 planches, 1 pierre taillée, 1 bois de mue | 1 | idem |
   | Pioche | 2 planches, 2 pierres taillées, 1 bois de mue | 1 | idem |
   | Œuf cuit | 1 œuf | 1 | près d'un feu de camp (4 blocs au plus) |
@@ -144,6 +146,7 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | Tab | sac : tous ses blocs, où les trouver ; un clic met le bloc dans la barre ; fabrication (une fois, cinq fois) |
 | E (en visant un totem) | gérer la base |
 | E (en visant une pierre de chemin endormie) | faire son offrande |
+| E (en visant une pierre de passage) | rejoindre une autre de ses bases, ou celle d'un ami où l'on est déjà venu |
 | E (en visant une bête) | approcher la main, ou lui donner à manger |
 | R | manger (mondes en *Voyage*) |
 | H | retourner à sa base |
@@ -171,6 +174,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 | `--relief=0` | sol en cubes et style mid-poly, comme avant (repli ; avec le moteur Compatibility, le jeu prend de lui-même les cubes en couleurs unies) |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 | `--essai-filon` | essai des filons : ouvre tout de suite, sans menu, un monde neuf où un filon commence près de l'arrivée (un autre à chaque lancement), et note les recherches dans `essai_filon.txt`, dans le dossier des données du jeu, sur cet ordinateur seulement. `=foret`, `=plaine`, `=marais`, `=montagne` ou `=plage` : déposé près d'un filon de cette contrée ; `=1234` : cette graine. Souvenirs et gestes appris vont dans le profil, comme en jouant (avec `--profil=essai`, à part) |
+| `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Fonde deux bases (le totem, touche 9), une pierre dans chacune. `=1234` : cette graine |
 
 ```bash
 tools/jouer.sh --qualite=basse                 # plus léger
@@ -178,6 +182,7 @@ tools/jouer.sh --mesure                        # mesurer cet ordinateur, puis jo
 tools/jouer.sh --allure=base                   # l'allure d'avant
 tools/jouer.sh --relief=0                      # les cubes d'avant
 tools/jouer.sh --essai-filon                   # essayer les filons, dans un monde neuf
+tools/jouer.sh --essai-passages                # essayer les pierres de passage, dans un monde neuf
 /Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse   # la même chose, à la main
 ```
 

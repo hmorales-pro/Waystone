@@ -316,8 +316,8 @@ godot --headless --path . scenes/dedicated.tscn -- --donnees=/srv/waystone
 - `seed`, `regles` et `options` ne servent qu'à la **création** du monde, comme
   dans le menu ; ignorés ensuite, avec une ligne d'information si elles diffèrent.
 - `options` : clé de règle → valeur (voyage entre pierres du jalon 11, chasse et
-  dangers du jalon 15), par le même `WorldRules.option_refusal` et le même
-  `WorldSave.apply_options` que le menu ; une option refusée arrête le démarrage
+  dangers du jalon 15), par les mêmes `WorldRules.option_refusal` et `with_options`
+  que le menu (`docs/ordonnancement.md` §3.4) ; une option refusée arrête le démarrage
   avec sa raison. Pour un monde existant : commande `options` (§4.8). Le jalon 14
   ajoute `packs`. Ce plan est la **seule** description de `serveur.json`.
 - **Monde *Voyage* d'avant le jalon 10** : le menu pose une question unique
