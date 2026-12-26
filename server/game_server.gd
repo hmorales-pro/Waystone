@@ -572,7 +572,8 @@ func report_position(pos: Vector3, yaw: float, pitch: float, raft_id: int, raft_
 func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float, raft_id: int,
 		raft_local: Vector3) -> void:
 	var p := get_player(peer_id)
-	if p != null and p.waits_aboard and not _has_joined_aboard(p, raft_id, raft_local):
+	if p != null and (p.waits_aboard and not _has_joined_aboard(p, raft_id, raft_local)
+			or p.is_an_old_report(pos, Time.get_ticks_msec())):
 		return
 	_update_position(peer_id, pos)
 	if p != null:
@@ -631,13 +632,15 @@ func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 
 
 ## Position reçue d'un joueur, bridée selon les règles du monde (voir
-## ServerPlayer.accept_reported_position) : la barre d'un radeau compte.
+## ServerPlayer.accept_reported_position) : la barre d'un radeau compte. Partie d'avant un
+## déplacement par le serveur, elle ne le tire pas en arrière.
 func _update_position(peer_id: int, pos: Vector3) -> void:
 	var p := get_player(peer_id)
-	if p != null and not p.waits_aboard:
+	var now := Time.get_ticks_msec()
+	if p != null and not p.waits_aboard and not p.is_an_old_report(pos, now):
 		var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null
 		var from := p.position
-		var accepted := p.accept_reported_position(pos, Time.get_ticks_msec(), rules(), at_helm)
+		var accepted := p.accept_reported_position(pos, now, rules(), at_helm)
 		journal_keeper.moved(p, from, accepted, p.raft_id != 0 or at_helm)
 
 
@@ -1636,13 +1639,18 @@ func handle_pistes_done(peer_id: int) -> bool:
 func request_go_home() -> void:
 	if not _admit(&"request_go_home"):
 		return
-	handle_go_home(_sender())
+	if not _moves_too_soon(get_player(_sender())):
+		handle_go_home(_sender())
 
 
 func handle_go_home(peer_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
+	var refusal := _leave_refusal(p)
+	if refusal != "":
+		game.receive_message.rpc_id(peer_id, refusal_text(refusal))
+		return refusal
 	_send_home(p)
 	game.receive_teleport.rpc_id(peer_id, p.position, p.raft_id, p.raft_local)
 	journal_keeper.gesture(p, Journal.GO_HOME)
@@ -1653,34 +1661,64 @@ func handle_go_home(peer_id: int) -> String:
 const HOME_ABOARD_LOST := "Il n'y a plus de couchette où te réveiller à bord : te voici à terre."
 
 
+## Pourquoi `p` ne peut pas partir quand c'est lui qui le demande (H, passage) ; "" : il le
+## peut, et c'est toujours vrai pour l'instant. Une seule réponse pour toutes ces demandes :
+## là où H serait refusé, un passage ne doit pas servir à s'échapper. Un évanouissement ne
+## se refuse pas.
+func _leave_refusal(_p: ServerPlayer) -> String:
+	return ""
+
+
+## Vrai si le serveur vient de déplacer `p` : une nouvelle demande est un second appui, elle
+## se tait. Se demande dans les request_*, jamais dans les handle_*.
+func _moves_too_soon(p: ServerPlayer) -> bool:
+	return p.last_move_ms >= 0 and Time.get_ticks_msec() - p.last_move_ms < WS.MOVE_REST * 1000.0
+
+
+## La seule porte de tout déplacement décidé par le serveur : pose `p` à terre, pieds en
+## `place`, ou à bord de `raft`, à `local` dans son repère (même s'il avance). Ce qu'il
+## faisait s'arrête là : barre lâchée (et dite), émote finie ; la bête qui le suivait rentre
+## de son côté, il n'a pas marché jusqu'ici ; son suivi reprend de là, et ses rapports partis
+## de l'ancienne place ne comptent plus. L'appelant lui dit ensuite où il est
+## (receive_teleport, receive_fainted).
+func _move_player_to(p: ServerPlayer, place: Vector3, raft: VehicleManager.RaftData = null, local := Vector3.ZERO) -> void:
+	var now := Time.get_ticks_msec()
+	if vehicles.stop_driving(p.peer_id) != 0:
+		game.receive_drive_status.rpc_id(p.peer_id, 0)
+	if raft != null:
+		_put_aboard(p, raft, local)
+	else:
+		var left := p.position
+		p.position = place
+		p.set_raft_position(0, Vector3.ZERO)
+		p.wait_ashore(left, now)
+	p.start_tracking(now)
+	_end_emote(p)
+	animal_keeper.stop_following(p)
+	waystone_keeper.forget_stroll(p)
+	p.last_move_ms = now
+
+
 ## Ramène `p` chez lui, sans rien lui envoyer d'autre que la barre lâchée et, s'il ne
-## peut plus rentrer à bord, ce qui l'explique : position fixée, suivi repris de là
-## (le corps attend les rapports de la nouvelle place), émote finie ; une bête qui le
-## suivait rentre de son côté. Chez lui : à bord du radeau dont il a fait son
-## chez-soi, où qu'il soit et même s'il avance, sinon à sa base, sinon (pas de base,
+## peut plus rentrer à bord, ce qui l'explique. Chez lui : à bord du radeau dont il a fait
+## son chez-soi, où qu'il soit et même s'il avance, sinon à sa base, sinon (pas de base,
 ## base ou invitation retirée) au point d'arrivée. Commun au retour par H et au réveil
 ## d'un évanouissement.
 func _send_home(p: ServerPlayer) -> void:
 	if _has_lost_home_aboard(p):
 		_set_home(p, p.home_base, "")
-	if vehicles.stop_driving(p.peer_id) != 0:
-		game.receive_drive_status.rpc_id(p.peer_id, 0)
 	var raft := vehicles.get_raft(_home_raft_id(p))
 	var place: Variant = raft.shape.home_place(p.home_bed) if raft != null and bases.is_crew(raft.owner_key, p.key) else null
 	if place != null:
-		_put_aboard(p, raft, place)
-	else:
-		if p.home_aboard != "":
-			game.receive_message.rpc_id(p.peer_id, HOME_ABOARD_LOST)
-		var base := bases.get_base(p.home_base)
-		if base != null and not base.is_member(p.key):
-			_set_home(p, 0, p.home_aboard, p.home_bed)
-			base = null
-		p.position = home_position(base)
-		p.set_raft_position(0, Vector3.ZERO)
-	p.start_tracking(Time.get_ticks_msec())
-	_end_emote(p)
-	animal_keeper.stop_following(p)
+		_move_player_to(p, Vector3.ZERO, raft, place)
+		return
+	if p.home_aboard != "":
+		game.receive_message.rpc_id(p.peer_id, HOME_ABOARD_LOST)
+	var base := bases.get_base(p.home_base)
+	if base != null and not base.is_member(p.key):
+		_set_home(p, 0, p.home_aboard, p.home_bed)
+		base = null
+	_move_player_to(p, home_position(base))
 
 
 ## Pose `p` à bord de `raft`, pieds en `local` dans son repère.
@@ -1989,13 +2027,17 @@ func _faint(p: ServerPlayer) -> void:
 	fainted.emit(p.peer_id)
 
 
-## Où réapparaître à une base : la place libre (sol solide, deux blocs d'air,
-## pas dans l'eau) la plus proche du totem, sinon la première place à l'air
-## libre au-dessus, sinon le point d'apparition du monde (aussi sans base).
+## Où réapparaître à une base : la place debout que l'on atteint depuis le totem sans
+## traverser un bloc (jamais de l'autre côté du mur contre lequel il est posé), hors d'un
+## radeau échoué. Rien de tel : la place libre la plus proche à vol d'oiseau, sinon la
+## première à l'air libre au-dessus, sinon le point d'apparition du monde (aussi sans base).
 func home_position(base: BaseManager.BaseData) -> Vector3:
 	if base == null:
 		return spawn_point
 	var t := base.totem
+	var beside: Variant = Standing.nearest(t, world.get_block, _is_clear_of_rafts)
+	if beside != null:
+		return Vector3(beside) + Vector3(0.5, 0.0, 0.5)
 	var best := Vector3.ZERO
 	var best_d := INF
 	var r := WS.BASE_RESPAWN_SEARCH
@@ -2003,7 +2045,7 @@ func home_position(base: BaseManager.BaseData) -> Vector3:
 		for dz in range(-r, r + 1):
 			for dy in range(-r, r + 1):
 				var c := t + Vector3i(dx, dy, dz)
-				if (dx == 0 and dz == 0) or not _can_stand_at(c):
+				if (dx == 0 and dz == 0) or not Standing.holds(c, world.get_block):
 					continue
 				# On préfère rester au niveau du totem.
 				var d := Vector3(dx, dy * 2, dz).length()
@@ -2019,12 +2061,9 @@ func home_position(base: BaseManager.BaseData) -> Vector3:
 	return spawn_point
 
 
-func _can_stand_at(c: Vector3i) -> bool:
-	if not World.is_inside_world(c) or not World.is_inside_world(c + Vector3i.UP):
-		return false
-	var feet := world.get_block(c)
-	return Blocks.is_solid(world.get_block(c + Vector3i.DOWN)) and feet == Blocks.AIR \
-		and world.get_block(c + Vector3i.UP) == Blocks.AIR
+## Vrai si qui se tient debout en `c` n'est pas dans un radeau.
+func _is_clear_of_rafts(c: Vector3i) -> bool:
+	return not vehicles.occupies_block(c) and not vehicles.occupies_block(c + Vector3i.UP)
 
 
 ## Casse un bloc si l'action est valide. Renvoie "" si c'est fait, sinon la

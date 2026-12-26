@@ -930,6 +930,11 @@ func _stroll(p: ServerPlayer, elapsed: float) -> void:
 		_strolls[p.key][1] += elapsed
 
 
+## Il entre, ou le serveur l'a déplacé : il n'a pas marché jusqu'ici.
+func forget_stroll(p: ServerPlayer) -> void:
+	_strolls.erase(p.key)
+
+
 func _is_strolling(p: ServerPlayer) -> bool:
 	return _strolls.has(p.key) and _strolls[p.key][1] < WS.VEIN_SEARCH_PAUSE
 
@@ -1191,7 +1196,7 @@ func epilogue_entry(p: ServerPlayer, absent: bool) -> Dictionary:
 ## carnet ne réécrit jamais une entrée), sauvegardé tout de suite. Un joueur
 ## venu après, ou présent ce soir-là, ne reçoit rien.
 func player_entered(p: ServerPlayer) -> void:
-	_strolls.erase(p.key) # il réapparaît, il n'a pas marché jusqu'ici
+	forget_stroll(p)
 	if not is_active():
 		return
 	var m := state.mother

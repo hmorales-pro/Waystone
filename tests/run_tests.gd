@@ -13562,6 +13562,7 @@ func _test_admit() -> void:
 		var p: ServerPlayer = turn[1]
 		log.sender = turn[0]
 		p.hotbar = Hotbar.sanitize([])
+		p.last_move_ms = -1 # le joueur local passe deux fois : H se tairait à la seconde (WS.MOVE_REST)
 		log.take()
 		server.request_set_hotbar(bar)
 		server.request_go_home()
@@ -22053,6 +22054,8 @@ func _test_solo_bases() -> void:
 		and mv.world_to_screen(WS.WORLD_SIZE, WS.WORLD_SIZE).is_equal_approx(r.end), "carte : coordonnées")
 	# H marche aussi carte ouverte (la carte libère la souris).
 	_teleport(player, Vector3(totem) + Vector3(60, 20, 60))
+	while server._moves_too_soon(sp): # il vient de rentrer : un second H se tait
+		await process_frame
 	var h_event := InputEventAction.new()
 	h_event.action = "go_home"
 	h_event.pressed = true

@@ -34,9 +34,16 @@ var raft_owner := ""
 var saved_aboard := {}
 ## Posé à bord par le serveur (retour chez soi, retour dans la partie), pas encore
 ## réveillé chez lui : il y suit le radeau, et ses rapports partis d'ailleurs ne
-## comptent pas (GameServer._waits_aboard).
+## comptent pas (GameServer._has_joined_aboard).
 var waits_aboard := false
+## Posé à terre par le serveur, qui n'a pas encore reçu de rapport de là-bas : ceux partis
+## de `_left`, l'ancienne place, sont encore en route (is_an_old_report).
+var waits_ashore := false
+var _left := Vector3.ZERO
 var _waits_until_ms := 0
+## Dernier déplacement par le serveur (GameServer._move_player_to ; ms, -1 : aucun), pour
+## WS.MOVE_REST. Jamais sauvegardé.
+var last_move_ms := -1
 ## Il a fini de charger le pays (premier rapport de position) : avant, il ne compte pas
 ## parmi les présents dont on attend le sommeil (NightKeeper).
 var arrived := false
@@ -240,6 +247,7 @@ func set_raft_position(id: int, local: Vector3, owner := "") -> void:
 		var on_deck := Vector2(local.x - raft_local.x, local.z - raft_local.z).length()
 		_restate_step(on_deck if id == raft_id else _world_step)
 	waits_aboard = false
+	waits_ashore = false
 	raft_id = id
 	raft_local = local if id != 0 else Vector3.ZERO
 	raft_owner = owner if id != 0 else ""
@@ -249,6 +257,23 @@ func set_raft_position(id: int, local: Vector3, owner := "") -> void:
 func wait_aboard(now_ms: int) -> void:
 	waits_aboard = true
 	_waits_until_ms = now_ms + int(WS.BODY_TELEPORT_GRACE * 1000.0)
+
+
+## Posé à terre à l'instant (`position`), parti de `left` : on y attend son premier rapport.
+func wait_ashore(left: Vector3, now_ms: int) -> void:
+	waits_ashore = true
+	_left = left
+	_waits_until_ms = now_ms + int(WS.BODY_TELEPORT_GRACE * 1000.0)
+
+
+## Vrai si `pos`, où il dit être à l'heure `now_ms`, date d'avant son déplacement : plus près
+## d'où il est parti que d'où on l'a posé. Sinon il y est, ou il en vient déjà (en vol, un
+## paquet perdu et le premier rapport est loin de l'arrivée) : l'attente finit ici.
+func is_an_old_report(pos: Vector3, now_ms: int) -> bool:
+	if waits_ashore:
+		var off := pos.distance_to(position)
+		waits_ashore = off > WS.BODY_TELEPORT_ACK_DISTANCE and pos.distance_to(_left) < off and not has_waited_enough(now_ms)
+	return waits_ashore
 
 
 ## Vrai si, après tout ce temps, un rapport parti d'ailleurs n'est plus un ancien.
@@ -274,7 +299,7 @@ func body_aabb() -> AABB:
 
 
 ## À appeler quand le serveur fixe la position (entrée dans la partie,
-## retour à la base, évanouissement) : les positions envoyées ensuite partent
+## GameServer._move_player_to) : les positions envoyées ensuite partent
 ## de là. Le corps oublie la chute en cours et ignore les rapports encore en
 ## route depuis l'ancienne place (Body.start_wait).
 func start_tracking(now_ms: int) -> void:
