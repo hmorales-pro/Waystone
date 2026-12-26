@@ -49,6 +49,7 @@ var _feuilles: MultiMeshInstance3D
 
 func _init() -> void:
 	visible = false
+	add_child(_bascule) # dès maintenant : la partie quittée avant qu'il ne parte, il s'en va avec lui
 
 
 func _exit_tree() -> void:
@@ -71,7 +72,6 @@ static func sols(shape: WorldShape, edits: ChunkEdits, t: Vector4i, p_sens: int)
 func monter(r: Dictionary) -> void:
 	var t := avant.tree
 	position = Vector3(t.x + 0.5, t.z, t.y + 0.5)
-	add_child(_bascule)
 	_teinte = r["pose"][2]
 	var d_pres := foret.entames.dessin(r["pose"][0], ForetView.PRES)
 	_feuille = d_pres.feuille
