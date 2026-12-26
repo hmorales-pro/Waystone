@@ -162,7 +162,7 @@ const STYLE_FRAME_PANEL_LIGHTEN := 0.12
 ## point) pour le bloc inconnu ; spirale carrée (de l'extérieur vers le
 ## cœur) pour une pierre endormie ; pour une pierre allumée, la même spirale,
 ## cœur plein et rayons vers le cadre : une autre forme, lisible sans les
-## couleurs ; un gué de cinq pavés en arc pour une pierre de passage.
+## couleurs ; une petite barque sous voile pour une pierre de passage.
 const STYLE_MARKS := {
 	"?": [Rect2i(11, 7, 10, 3), Rect2i(9, 9, 3, 4), Rect2i(20, 9, 3, 6),
 		Rect2i(15, 14, 6, 3), Rect2i(15, 16, 3, 4), Rect2i(15, 22, 3, 3)],
@@ -172,7 +172,8 @@ const STYLE_MARKS := {
 		Rect2i(12, 12, 8, 2), Rect2i(18, 12, 2, 6), Rect2i(14, 14, 6, 4),
 		Rect2i(15, 4, 2, 4), Rect2i(15, 24, 2, 4), Rect2i(4, 15, 4, 2), Rect2i(24, 15, 4, 2),
 		Rect2i(4, 4, 3, 3), Rect2i(25, 4, 3, 3), Rect2i(4, 25, 3, 3), Rect2i(25, 25, 3, 3)],
-	"passage": [Rect2i(6, 20, 6, 6), Rect2i(8, 12, 4, 4), Rect2i(14, 6, 4, 4), Rect2i(20, 12, 4, 4), Rect2i(20, 20, 6, 6)],
+	"passage": [Rect2i(14, 6, 2, 14), Rect2i(18, 6, 2, 2), Rect2i(18, 8, 4, 4), Rect2i(18, 12, 6, 4), Rect2i(18, 16, 8, 2),
+		Rect2i(10, 10, 2, 4), Rect2i(8, 14, 4, 4), Rect2i(6, 20, 20, 2), Rect2i(8, 22, 16, 2), Rect2i(10, 24, 12, 2)],
 }
 
 ## Motifs de plusieurs couleurs (réglage « inlay » de Blocks.DEFS), dans les

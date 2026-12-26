@@ -11,8 +11,9 @@ extends RefCounted
 ## Sommets : COLOR (a = lueur), UV (longueurs en blocs : x le long du fil, y en
 ## travers), CUSTOM0 (genre, hasard, ombre, mousse). Toit moussu : hasard = bosse
 ## du coussin (1 au sommet) ; BRIN : UV.x 1 pétale, UV.y hauteur (0 à 1).
+## TAILLE : des blocs de pierre et leurs joints ; PIERRE : un objet taillé dans une seule.
 
-enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN, LAINE }
+enum Genre { PLANCHE, POUTRE, TOIT, BRIQUE, TAILLE, METAL, FLAMME, LUEUR, VITRE, BRIN, LAINE, PIERRE }
 
 ## Blocs dessinés ici, avec ceux que l'on sculpte (Blocks.is_carved) : `dessine` ; leur
 ## cube du monde n'est plus dessiné (BlockLibrary).
@@ -43,6 +44,8 @@ const ECORCE := 0.05 # creux de ses sillons, en part du rayon
 const SCULPTE_HAUT := 1.04 # haut d'un bloc sculpté, depuis le bas de sa case
 const SCULPTE_LARGE := 0.98
 const SCULPTE_MAX := 1.45 # on n'étire pas un petit objet au-delà
+const SCULPTE_PIED := 0.03 # ce qui touche le sol, dans sa forme
+const GRAINS := {Blocks.GRAIN_WOOD: Genre.POUTRE, Blocks.GRAIN_STONE: Genre.PIERRE} # matière d'un bloc sculpté
 const LUMIERE_VITRE := 5 # blocs entre une vitre chaude et sa lumière
 const PLANCHE_MAX := 5.0 # longueur d'une planche de pont
 const LIT_BORD := 0.13 # la couchette : ce qui la sépare du bord de son bloc, sur les côtés
@@ -775,7 +778,7 @@ static func _ton(k: Color, f: float) -> Color:
 
 ## Bloc sculpté (Blocks.is_carved) : l'objet de son icône (MatterMesh) à la taille du
 ## cube, posé sur le sol montré et tourné vers un côté libre, le même tant que rien
-## ne vient s'y mettre.
+## ne vient s'y mettre. Sur une pente, son pied s'allonge jusqu'au sol le plus bas.
 func _sculpte(c: Vector3i, id: int) -> void:
 	if not _sculptes.has(id):
 		_sculptes[id] = MatterMesh.sculpt(id, false)
@@ -792,14 +795,18 @@ func _sculpte(c: Vector3i, id: int) -> void:
 			break
 	var tour := Basis(Vector3.UP, atan2(face.x, face.z))
 	var pied := maxf(_appui(c), c.y - 0.5)
+	var enfoui := maxf(pied - _relief.appui_bas(c.x, c.y, c.z), 0.0) if _relief != null else 0.0
 	var large := minf(SCULPTE_MAX, SCULPTE_LARGE / maxf(place.size.x, place.size.z))
 	var ech := Vector3(large, (c.y + SCULPTE_HAUT - pied) / place.size.y, large)
 	var o := Vector3(c.x + 0.5, pied - place.position.y * ech.y, c.z + 0.5)
+	var genre: int = GRAINS[Blocks.carved_grain(id)]
 	for i in pieces.size():
 		var piece: Sculpt.Piece = pieces[i]
-		var info := _custom(Genre.POUTRE, fposmod(i * 0.381, 1.0), 0.0)
+		var info := _custom(genre, fposmod(i * 0.381, 1.0), 0.0)
 		for k in piece.pos.size():
 			var p := piece.pos[k] * ech
+			if piece.pos[k].y < place.position.y + SCULPTE_PIED:
+				p.y -= enfoui
 			var n := (piece.nrm[k] / ech).normalized()
 			var teinte := piece.col[k].srgb_to_linear()
 			teinte.a = 1.0 if piece.col[k].a < 0.5 else 0.0 # ce qui luit

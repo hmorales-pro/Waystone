@@ -134,6 +134,10 @@ void fragment() {
 		c *= 0.92 + ton * 0.16 + touche * 0.25;
 		c *= 1.0 - 0.28 * joint(d, 0.016);
 	}
+	if (genre == 11.0) { // taillé dans une seule pierre : ni joint ni fil, les coups du ciseau
+		vec4 t = texture(pinceau, lieu.xz * 0.42 + lieu.y * vec2(0.23, 0.37));
+		c *= 0.90 + (t.b * 0.6 + t.g * 0.4) * 0.22 + touche * 0.18;
+	}
 	if (genre == 10.0) { // laine : une trame molle, des touches larges
 		c *= 0.96 + touche * 0.34 + (texture(pinceau, p * 0.9).g - 0.5) * 0.22;
 		c *= 1.0 - 0.10 * smoothstep(0.35, 0.5, abs(fract(p.y * 15.0) - 0.5)) * clamp(1.0 - fwidth(p.y) * 12.0, 0.0, 1.0);
@@ -145,7 +149,7 @@ void fragment() {
 		traverse = c * 0.55;
 		mou = 1.0 - UV.x * 0.6;
 	}
-	if (genre < 5.0 && genre != 2.0) {
+	if (genre < 5.0 && genre != 2.0 || genre == 11.0) {
 		// Pied moussu et plus froid ; le haut prend le chaud du ciel.
 		float sol = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).r + PE_MER;
 		float h = mix(2.0, monde.y - sol, peint_carte.w);

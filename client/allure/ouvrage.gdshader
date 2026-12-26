@@ -64,6 +64,8 @@ void fragment() {
 		float d = min(abs(fract(x / 0.9 + 0.5) - 0.5) * 0.9, abs(fract(p.y / 0.5 + 0.5) - 0.5) * 0.5);
 		c *= 0.92 + ton * 0.16 + (texture(bruit, p * 0.3).r - 0.5) * 0.16;
 		c *= 1.0 - 0.35 * joint(d, 0.014);
+	} else if (genre == 11.0) { // un objet taillé dans une seule pierre
+		c *= 1.0 + (texture(bruit, p * 0.6 + info.y).r - 0.5) * 0.22;
 	}
 	c *= 1.0 - info.z * 0.45;
 	ALBEDO = c;

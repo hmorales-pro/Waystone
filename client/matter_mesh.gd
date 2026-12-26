@@ -20,6 +20,23 @@ const WICK := Color("fff1c4")
 ## Le linge d'une couchette, les bandes tissées d'une couverture ou d'une voile.
 const LINEN := Color("f3e7cf")
 const STRIPE := Color("ecc98f")
+## Une vasque : l'enduit d'argile du dedans, l'eau peinte (du bord au milieu), les
+## coussins de mousse (creux, corps, cime) et leurs gouttes qui luisent. Ni or, ni
+## turquoise : ce sont les signes des pierres de chemin.
+const CLAY := Color("c0744c")
+const BASIN_WATER: Array[Color] = [Color("2f5b5c"), Color("4b857c"), Color("8dbba4")]
+const MOSS: Array[Color] = [Color("64833a"), Color("8fab4a"), Color("bcc766")]
+const MOSS_GLOW := Color("c8ea7c")
+## Son profil, du pied au dedans du bord : [hauteur, demi-largeur], dans un cube de côté 1.
+const BASIN_SIDES := 10
+const BASIN_TURN := [[-0.50, 0.335], [-0.43, 0.350], [-0.34, 0.285], [-0.22, 0.235], [-0.11, 0.260], [0.03, 0.385], [0.17, 0.455],
+	[0.29, 0.490], [0.42, 0.475], [0.47, 0.420], [0.445, 0.365]]
+const BASIN_LEVEL := 0.335 # l'eau
+## Les grands coups de ciseau qui l'ont dégrossie : [direction, pente, distance au milieu].
+const BASIN_CUTS := [[0.35, 0.20, 0.435], [1.55, -0.16, 0.440], [2.75, 0.10, 0.430], [4.05, -0.12, 0.435], [5.25, 0.16, 0.425]]
+## Dans la main et sur l'icône : la vasque plus petite, et une grande barque dessus.
+const BASIN_HELD := 0.66
+const BASIN_HELD_BOAT := 1.28
 ## Épaisseur d'un signe ou d'un motif posé sur une face, et part de la face
 ## qu'ils couvrent.
 const RELIEF := 0.012
@@ -71,6 +88,7 @@ static func sculpt(id: int, turned := true) -> Sculpt:
 		Blocks.FORM_TILE: _tile(s, def["inlay"]["colors"])
 		Blocks.FORM_SAIL: _sail(s, color, def["inlay"]["colors"][2])
 		Blocks.FORM_BUNK: _bunk(s, color, def["top_color"], def["frame"])
+		Blocks.FORM_BASIN: _basin(s, rng, color, turned)
 		_: _block(s, def)
 	return s
 
@@ -583,6 +601,150 @@ static func _totem(s: Sculpt, c: Color, all_around: bool) -> void:
 			s.block(Sculpt.place(side * Vector3(0.0, -0.06, 0.225), yaw, 0.35), Vector3(0.075, 0.13, 0.08), 0.02, c.lightened(0.2), c.darkened(0.12), dark)
 		s.piece()
 		s.block(Sculpt.place(side * Vector3(0.0, -0.21, 0.21), yaw), Vector3(0.20, 0.045, 0.03), 0.01, dark, dark, dark)
+
+
+## Une vasque taillée à la main : un pied épais, une coupe au bord inégal, l'enduit
+## d'argile, l'eau, la mousse et ses gouttes qui luisent. `held` : dans la main et sur
+## l'icône, une barque dessus ; posée, elle n'en a pas (il y en a une par lieu relié).
+static func _basin(s: Sculpt, rng: RandomNumberGenerator, stone: Color, held: bool) -> void:
+	var y := Vector3.UP
+	# Rien n'est rond ni d'équerre : la pierre avait déjà sa forme.
+	var warp := func(p: Vector3) -> Vector3:
+		var a := atan2(p.z, p.x)
+		var rim := smoothstep(0.10, 0.44, p.y)
+		var foot := 1.0 - smoothstep(-0.40, 0.0, p.y)
+		var wide := Vector2(p.x, p.z).length() * (1.0 + 0.030 * sin(a * 2.0 + 0.7) + 0.022 * sin(a * 3.0 + p.y * 3.0) + foot * 0.05 * sin(a * 3.0 + 2.0))
+		a += 0.11 * sin(a * 3.0 + 1.1) + 0.07 * sin(a * 2.0 + p.y * 11.0)
+		var q := Vector3(cos(a) * wide, p.y + rim * (0.024 * sin(a * 2.0 - 0.6) + 0.012 * sin(a * 5.0)), sin(a) * wide)
+		for cut: Array in BASIN_CUTS:
+			var n := Vector3(cos(cut[0]), cut[1], sin(cut[0])).normalized()
+			q -= n * maxf(q.dot(n) - float(cut[2]), 0.0) * 0.65
+		return q
+	s.piece()
+	s.lathe(BASIN_TURN, BASIN_TURN.map(func(q: Array) -> Color:
+		return stone.darkened(0.14 * (1.0 - smoothstep(-0.5, 0.2, q[0]))).lightened(0.16 if q[0] > 0.4 else 0.0)), BASIN_SIDES)
+	s.hew(warp, 0.45, 0.05, rng)
+	s.piece(false)
+	s.lathe([BASIN_TURN[-1], [BASIN_LEVEL - 0.02, 0.35]], [CLAY, CLAY.darkened(0.15)], BASIN_SIDES)
+	s.hew(warp, 0.3, 0.03, rng)
+	s.piece(false)
+	s.lathe([[BASIN_LEVEL, 0.36], [BASIN_LEVEL, 0.22], [BASIN_LEVEL, 0.0]], BASIN_WATER, BASIN_SIDES)
+	s.hew(func(p: Vector3) -> Vector3:
+		var q: Vector3 = warp.call(p)
+		return Vector3(q.x, BASIN_LEVEL, q.z) + Vector3(-0.07, 0.0, 0.04) * (1.0 - Vector2(p.x, p.z).length() / 0.36), 0.0, 0.0, rng)
+	# La mousse passe le bord et pend d'un côté ; ailleurs, quelques coussins.
+	_drape(s, rng, warp, [1.35, 3.15], [0.0, 0.50, 0.90, 0.45, 1.0, 0.55, 0.75, 0.0])
+	for q: Array in [[-0.75, 8.6, Vector3(0.155, 0.060, 0.090)], [0.55, 1.3, Vector3(0.095, 0.045, 0.060)], [3.95, 1.6, Vector3(0.120, 0.050, 0.070)]]:
+		var spot := _basin_spot(q[0], q[1])
+		var along := Vector3(-sin(q[0]), 0.0, cos(q[0]))
+		s.piece(false)
+		s.ball(Vector3.ZERO, q[2], MOSS[2], MOSS[0], 0, 0.20, 0.35, rng)
+		s.move(Transform3D(Basis(along, spot[1], along.cross(spot[1])), warp.call(spot[0])), s.pieces.size() - 1)
+	# Au bout des brins, des gouttes qui luisent.
+	var glow := Color(MOSS_GLOW, Sculpt.GLOW)
+	for q: Array in [[1.86, 5.25, 0.022], [2.38, 4.9, 0.026], [2.89, 5.7, 0.020], [-0.72, 7.2, 0.022]]:
+		s.piece(false)
+		var out := Vector3(cos(q[0]), 0.0, sin(q[0]))
+		var side := y.cross(out)
+		var tip: Vector3 = warp.call(_basin_spot(q[0], q[1])[0]) + out * float(q[2]) * 1.1
+		var o := tip - out * float(q[2]) * 1.4
+		for k in 5:
+			var spoke := func(i: int) -> Vector3:
+				return (side * cos(TAU * i / 5.0 + 0.314) + y * sin(TAU * i / 5.0 + 0.314) * (1.9 if i % 5 == 1 else 1.1)) * float(q[2])
+			s.tri(o + spoke.call(k), o + spoke.call(k + 1), tip, spoke.call(k).normalized(), spoke.call(k + 1).normalized(), out, glow, glow, glow)
+	if held:
+		s.move(Transform3D(Basis(y, -0.25).scaled(Vector3.ONE * BASIN_HELD), y * (BASIN_HELD - 1.0) * 0.5))
+		boat(s, Transform3D(Basis(y, 0.35).scaled(Vector3.ONE * BASIN_HELD_BOAT), Vector3(0.02, (BASIN_HELD - 1.0) * 0.5 + BASIN_LEVEL * BASIN_HELD + 0.02, -0.05)),
+			LINEN, Color("b8614a"))
+
+
+## Le point du profil de la vasque au rang `i` (entre deux points, à leur mesure), dans
+## la direction `a`, et vers où regarde la pierre à cet endroit.
+static func _basin_spot(a: float, i: float) -> Array[Vector3]:
+	var k := clampi(floori(i), 0, BASIN_TURN.size() - 2)
+	var p := Vector2(BASIN_TURN[k][1], BASIN_TURN[k][0])
+	var q := Vector2(BASIN_TURN[k + 1][1], BASIN_TURN[k + 1][0])
+	var m := p.lerp(q, i - k)
+	return [Vector3(cos(a) * m.x, m.y, sin(a) * m.x), Vector3(cos(a) * (q.y - p.y), p.x - q.x, sin(a) * (q.y - p.y)).normalized()]
+
+
+## Une nappe de mousse entre deux angles (`arc`) : du dedans du bord, par-dessus, et
+## plus ou moins bas selon `hang` ; son pourtour rentre dans la pierre, son milieu est
+## bombé.
+static func _drape(s: Sculpt, rng: RandomNumberGenerator, warp: Callable, arc: Array, hang: Array) -> void:
+	const LIFT := [-0.004, 0.046, 0.052, 0.036, -0.026] # sur la pierre, du haut en bas
+	var columns := hang.size() - 1
+	var rows := LIFT.size() - 1
+	var at: Array = []
+	var tint: Array = []
+	for i in columns + 1:
+		var line: Array[Vector3] = []
+		var shade: Array[Color] = []
+		var inside := i > 0 and i < columns
+		var a: float = lerpf(arc[0], arc[1], float(i) / columns) + (rng.randf_range(-0.05, 0.05) if inside else 0.0)
+		var puff := rng.randf_range(0.75, 1.15)
+		for j in rows + 1:
+			var v := float(j) / rows
+			var spot := _basin_spot(a, lerpf(9.8, lerpf(8.0, 5.3, hang[i]), v) if inside else lerpf(9.2, 8.2, v))
+			line.append(warp.call(spot[0]) + spot[1] * (LIFT[j] * (puff if LIFT[j] > 0.0 else 1.0) if inside else -0.03))
+			shade.append(MOSS[0 if j == rows or not inside else 1].lerp(MOSS[2], 0.75 - 0.6 * v if inside and j < rows else 0.0))
+		at.append(line)
+		tint.append(shade)
+	var lean := func(i: int, j: int) -> Vector3:
+		return ((at[mini(i + 1, columns)][j] - at[maxi(i - 1, 0)][j]) as Vector3).cross(at[i][mini(j + 1, rows)] - at[i][maxi(j - 1, 0)]).normalized()
+	s.piece(false)
+	for i in columns:
+		for j in rows:
+			var q := [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]
+			for t: Array in [[0, 1, 2], [0, 2, 3]]:
+				var c := t.map(func(k: int) -> Array: return [at[q[k][0]][q[k][1]], lean.call(q[k][0], q[k][1]), tint[q[k][0]][q[k][1]]])
+				s.tri(c[0][0], c[1][0], c[2][0], c[0][1], c[1][1], c[2][1], c[0][2], c[1][2], c[2][2])
+
+
+## Une petite barque posée sur l'eau en `at`, l'avant vers +X : la coque, le mât et sa
+## lampe, la voile de toile `cloth` à bande `band`.
+static func boat(s: Sculpt, at: Transform3D, cloth: Color, band: Color) -> void:
+	const MAST := 0.31
+	var wood := Color("8a5a38")
+	var up := at.basis.y.normalized()
+	var spot := func(x: float, y: float, z: float) -> Vector3: return at * Vector3(x, y, z)
+	# La coque, d'arrière en avant : [x, demi-largeur, bord].
+	var ribs := [[-0.155, 0.030, 0.058], [-0.06, 0.058, 0.040], [0.06, 0.054, 0.042], [0.175, 0.004, 0.075]]
+	s.piece()
+	for i in ribs.size() - 1:
+		var a: Array = ribs[i]
+		var b: Array = ribs[i + 1]
+		for z: float in [-1.0, 1.0]:
+			s.quad(spot.call(a[0], a[2], a[1] * z), spot.call(b[0], b[2], b[1] * z), spot.call(b[0], -0.02, b[1] * z * 0.3), spot.call(a[0], -0.02, a[1] * z * 0.3),
+				(at.basis * Vector3(0.0, -0.35, z)).normalized(), wood.lightened(0.10 if z > 0.0 else 0.0))
+		s.quad(spot.call(a[0], a[2], -a[1]), spot.call(b[0], b[2], -b[1]), spot.call(b[0], b[2], b[1]), spot.call(a[0], a[2], a[1]), up, PALE_WOOD)
+	s.piece()
+	s.tube([spot.call(0.03, 0.02, 0.0), spot.call(0.03, MAST, 0.0)], [0.013, 0.009], [wood.darkened(0.1), wood], 4, at.basis.x, false, false)
+	# La toile, du haut en bas : la vergue la tient en biais, le vent la creuse.
+	s.piece()
+	var rows := [[0.0, cloth], [0.36, band], [0.62, cloth.darkened(0.04)], [1.0, cloth]]
+	for i in rows.size() - 1:
+		var c: Color = rows[i][1]
+		var edge := func(v: float, k: float) -> Vector3: # k : 0 au mât, 1 à l'écoute
+			return spot.call(0.018 - (0.035 + 0.165 * v) * k, lerpf(MAST - 0.02, 0.085 + 0.02 * k, v), 0.045 * k * sin(v * 2.6))
+		var q := [edge.call(rows[i][0], 0.0), edge.call(rows[i][0], 1.0), edge.call(rows[i + 1][0], 1.0), edge.call(rows[i + 1][0], 0.0)]
+		var n: Vector3 = (at.basis * Vector3(-0.15, 0.45, 1.0)).normalized()
+		for f: float in [1.0, -1.0]:
+			var o := n * f * 0.004
+			s.quad(q[0] + o, q[1] + o, q[2] + o, q[3] + o, n * f, c if f > 0.0 else c.darkened(0.12))
+	for f: float in [1.0, -1.0]:
+		var c := cloth.lightened(0.15)
+		var n := (at.basis * Vector3(-0.2, 0.45, f)).normalized()
+		var o := n * 0.004
+		s.tri(spot.call(0.045, MAST - 0.06, 0.0) + o, spot.call(0.045, 0.085, 0.004) + o, spot.call(0.165, 0.09, 0.012) + o, n, n, n, c, c, c)
+	s.piece()
+	var lamp := Color(Color("ffc163"), Sculpt.GLOW)
+	for k in 4:
+		var u := Vector3(cos(PI * 0.5 * k), 0.0, sin(PI * 0.5 * k)) * 0.026
+		var v := Vector3(cos(PI * 0.5 * (k + 1)), 0.0, sin(PI * 0.5 * (k + 1))) * 0.026
+		for h: float in [0.036, -0.030]:
+			var n := (at.basis * (u + v + Vector3(0.0, h, 0.0))).normalized()
+			s.tri(at * (Vector3(0.03, MAST + 0.025, 0.0) + u), at * (Vector3(0.03, MAST + 0.025, 0.0) + v), spot.call(0.03, MAST + 0.025 + h, 0.0), n, n, n, lamp, lamp, lamp)
 
 
 ## Sans forme à lui (bloc inconnu, réservé, d'un pack) : un bloc aux bords ronds,

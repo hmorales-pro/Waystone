@@ -1,6 +1,6 @@
 class_name BlockLights
 extends Node3D
-## Lumières des blocs posés (lanterne, feu de camp, totem), côté client.
+## Lumières des blocs posés (lanterne, feu de camp, totem, pierre de passage), côté client.
 ##
 ## Voxel Tools ne propage pas la lumière pour le mesher blocky : chaque source
 ## proche du joueur reçoit une OmniLight3D (sans ombres), prise dans une
@@ -26,8 +26,12 @@ class Source:
 		raft = p_raft
 
 	## Où est, dans le monde, ce qui est à `offset` du coin de sa case.
-	func place(offset := Vector3.ONE * 0.5) -> Vector3:
+	func place(offset: Vector3) -> Vector3:
 		return Vector3(cell) + offset if raft == null else raft.global_transform * (Vector3(cell) + offset + raft.cell_offset())
+
+	## Où est sa lumière : celle d'une vasque est au-dessus de son eau, pas dans la pierre.
+	func lamp() -> Vector3:
+		return place(Blocks.light_place(id))
 
 @export var world: World
 @export var sky: SkyController
@@ -105,7 +109,7 @@ func _process(delta: float) -> void:
 func _follow_rafts() -> void:
 	for i in _sources.size():
 		if _sources[i].raft != null and is_instance_valid(_sources[i].raft):
-			var at := _sources[i].place()
+			var at := _sources[i].lamp()
 			if not _lights[i].position.is_equal_approx(at):
 				_lights[i].position = at
 
@@ -175,7 +179,7 @@ func refresh() -> void:
 		var def := Blocks.light_of(id)
 		if i < _halo_on.size():
 			_halo_on[i] = Blocks.is_emissive(id)
-		light.position = _sources[i].place()
+		light.position = _sources[i].lamp()
 		light.light_color = def["color"]
 		light.omni_range = def["range"]
 		_base_energy[i] = def["energy"]

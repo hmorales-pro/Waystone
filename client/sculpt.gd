@@ -90,6 +90,51 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, color: Col
 	tri(a, c, d, n, n, n, color, color, color)
 
 
+## Forme tournée autour de la verticale, comme sur un tour : `turn` va de point en
+## point [hauteur, rayon], le dehors à main droite (il peut monter, passer un bord et
+## redescendre dedans), une couleur par point.
+func lathe(turn: Array, colors: Array, sides: int) -> void:
+	var last := turn.size() - 1
+	var at := func(i: int, k: int) -> Vector3:
+		return Vector3(cos(TAU * k / sides) * float(turn[i][1]), turn[i][0], sin(TAU * k / sides) * float(turn[i][1]))
+	var lean := func(i: int, k: int) -> Vector3:
+		var up: float = turn[mini(i + 1, last)][0] - turn[maxi(i - 1, 0)][0]
+		var out: float = turn[mini(i + 1, last)][1] - turn[maxi(i - 1, 0)][1]
+		return Vector3(cos(TAU * k / sides) * up, -out, sin(TAU * k / sides) * up).normalized()
+	for i in last:
+		for k in sides:
+			var a := [at.call(i, k), at.call(i, k + 1), at.call(i + 1, k + 1), at.call(i + 1, k)]
+			var n := [lean.call(i, k), lean.call(i, k + 1), lean.call(i + 1, k + 1), lean.call(i + 1, k)]
+			tri(a[0], a[1], a[2], n[0], n[1], n[2], colors[i], colors[i], colors[i + 1])
+			tri(a[0], a[2], a[3], n[0], n[2], n[3], colors[i], colors[i + 1], colors[i + 1])
+
+
+## Taille à la main la dernière pièce : chaque point passe par `warp` (point -> point),
+## puis ses faces se montrent une à une (`facet` : 0 lisse, 1 nettes), chacune un peu
+## plus claire ou plus sombre (`tone`, tiré de `rng`), comme sous le ciseau.
+func hew(warp: Callable, facet: float, tone: float, rng: RandomNumberGenerator) -> void:
+	var p: Piece = pieces[-1]
+	var shade := 1.0
+	for i in p.pos.size():
+		p.pos[i] = warp.call(p.pos[i])
+	for i in range(0, p.pos.size(), 3):
+		var n := (p.pos[i + 2] - p.pos[i]).cross(p.pos[i + 1] - p.pos[i]).normalized()
+		if i % 6 == 0: # deux triangles, une face
+			shade = 1.0 + rng.randf_range(-tone, tone)
+		for k in range(i, i + 3):
+			p.nrm[k] = p.nrm[k].lerp(n, facet).normalized()
+			p.col[k] = Color(p.col[k].r * shade, p.col[k].g * shade, p.col[k].b * shade, p.col[k].a)
+
+
+## Porte ce qui est fait, depuis la pièce `from`, dans le repère `at` (tourné, mis à
+## l'échelle sans l'étirer).
+func move(at: Transform3D, from := 0) -> void:
+	for p: Piece in pieces.slice(from):
+		for i in p.pos.size():
+			p.pos[i] = at * p.pos[i]
+			p.nrm[i] = (at.basis * p.nrm[i]).normalized()
+
+
 ## Tube le long de `axis` (points), de demi-largeurs `radii` (Vector2 : en
 ## travers, en épaisseur ; float : rond), une couleur par point. `across` : le
 ## travers du premier point. `start`, `end` : bout arrondi ; sinon ouvert.

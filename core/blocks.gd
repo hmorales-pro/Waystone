@@ -70,13 +70,15 @@ const COUNT := 33
 ##   (lanterne : sinon on la confondrait avec le sable ; établi : avec un mur de
 ##   planches ; pierre taillée : avec la pierre)
 ## - emissive : brille dans le noir (matériau émissif)
-## - light : lumière émise une fois posé {color, energy, range}
+## - light : lumière émise une fois posé {color, energy, range, et height si elle
+##   n'est pas au milieu du bloc : sa hauteur dans la case (0,5 sinon)}
 ## - look : apparence dans le style mid-poly (une des LOOKS, LOOK_NATURAL si
 ##   absent) : relief naturel, feuillage, bloc fabriqué, verre ou liquide
 ## - mark : signe peint sur ses côtés (et son dessus s'il n'a pas de
 ##   top_color), dans les deux styles (une clé de BlockLibrary.STYLE_MARKS :
 ##   « ? » pour le bloc inconnu, spirale éteinte ou pleine pour les pierres de
-##   chemin) : un état d'un bloc ne se lit jamais par la couleur seule
+##   chemin, une barque pour la pierre de passage) : un état d'un bloc ne se lit
+##   jamais par la couleur seule
 ## - mark_color : couleur du signe (celle du cadre si absente)
 ## - inlay : motif de plusieurs couleurs peint sur ses faces (son dessus aussi
 ##   s'il n'a pas de top_color), dans les deux styles : {pattern (une clé de
@@ -95,7 +97,9 @@ const COUNT := 33
 ##   sable, une lanterne… Absent : FORM_BLOCK, un bloc tout simple à ses couleurs,
 ##   avec son cadre, son signe et son motif (bloc inconnu, réservé, d'un pack)
 ## - carved : posé, il montre cet objet-là, grandeur nature, à la place d'un cube
-##   (OuvrageMesh, sur le relief sans cubes) : l'établi, le totem
+##   (OuvrageMesh, sur le relief sans cubes) : l'établi, le totem, la pierre de passage
+## - grain : matière de cet objet posé (une des GRAINS) : du bois et son fil (défaut),
+##   ou de la pierre
 ## - cushion : amortit les chutes (jalon 10, corps du Passeur en Voyage), de
 ##   0 (rien, défaut) à 1 (aucun dégât) : les crans perdus en tombant dessus
 ##   sont multipliés par (1 − cushion), arrondis vers le bas (feuillage et
@@ -120,8 +124,9 @@ const COUNT := 33
 ##   (core/bed.gd). À bord, on en fait aussi son chez-soi : H et le réveil d'un
 ##   évanoui ramènent à côté de lui (GameServer.handle_home_aboard) ; à terre, le
 ##   chez-soi reste le totem
+## - passage : une pierre de passage (jalon 11) : elle relie les bases qui en ont une
 ## - reserved : bloc d'un jalon à venir (is_reserved) : son id, sa clé, ses
-##   motifs et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
+##   motifs, sa forme et ses collisions sont là, mais aucun joueur ne peut l'avoir, le
 ##   poser ni le casser (refus : « bloc d'une version plus récente du jeu »),
 ##   et une sauvegarde plus récente qui en contient les garde. Pour l'ouvrir :
 ##   retirer ce réglage et l'ajouter à PLACEABLE
@@ -222,10 +227,13 @@ const DEFS := [
 	{"key": "bunk", "name": "Couchette", "form": "bunk", "color": Color("b98f5c"), "top_color": Color("b9604a"), "frame": Color("5b3f27"),
 		"solid": true, "transparent": false, "look": "crafted", "home": true,
 		"inlay": {"pattern": "bedding", "colors": [Color("b9604a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
-	# Pierre moussue : un gué de pavés en arc, d'une base à l'autre.
-	{"key": "passage_stone", "name": "Pierre de passage", "color": Color("6f7f73"), "frame": Color("3d4a43"),
-		"mark": "passage", "mark_color": Color("dfe6c8"), "solid": true, "transparent": false, "look": "crafted",
-		"aboard": ABOARD_NEVER, "reserved": true},
+	# Une vasque de pierre claire à hauteur de taille, un peu moussue, où flotte une
+	# petite barque par lieu relié ; en cubes, une barque peinte sur la pierre, un
+	# cadre de mousse. Sa lumière est celle des lampes en tête de mât.
+	{"key": "passage_stone", "name": "Pierre de passage", "form": "basin", "carved": true, "grain": GRAIN_STONE,
+		"color": Color("d2c5ac"), "frame": Color("6d7f4b"), "mark": "passage", "mark_color": Color("7a4a2e"),
+		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_NEVER, "passage": true, "reserved": true,
+		"light": {"color": Color("ffc27a"), "energy": 0.8, "range": 5.0, "height": 0.95}},
 ]
 
 
@@ -270,9 +278,14 @@ const FORM_ROLL := "roll"
 const FORM_TILE := "tile"
 const FORM_SAIL := "sail"
 const FORM_BUNK := "bunk"
+const FORM_BASIN := "basin"
 const FORMS: Array[String] = [FORM_BLOCK, FORM_ROCK, FORM_CLOD, FORM_TURF, FORM_HEAP, FORM_DROP, FORM_PLANKS, FORM_TOTEM,
 	FORM_LOG, FORM_LEAVES, FORM_LOAF, FORM_PUDDLE, FORM_MOSS, FORM_ORE, FORM_BALLS, FORM_BENCH, FORM_PANE, FORM_BRICKS,
-	FORM_ASHLAR, FORM_LANTERN, FORM_FIRE, FORM_CUSHION, FORM_ROLL, FORM_TILE, FORM_SAIL, FORM_BUNK]
+	FORM_ASHLAR, FORM_LANTERN, FORM_FIRE, FORM_CUSHION, FORM_ROLL, FORM_TILE, FORM_SAIL, FORM_BUNK, FORM_BASIN]
+## Matières d'un bloc sculpté posé (clé « grain » de DEFS).
+const GRAIN_WOOD := "wood"
+const GRAIN_STONE := "stone"
+const GRAINS: Array[String] = [GRAIN_WOOD, GRAIN_STONE]
 ## Habillages du style mid-poly (clé « dress » de DEFS, jalon 9) : menhir à
 ## facettes d'une pierre de chemin, éclats autour de la Pierre-Mère.
 const DRESS_WAYSTONE := "waystone"
@@ -384,8 +397,14 @@ static func light_of(id: int) -> Dictionary:
 	return get_def(id).get("light", {}) if is_valid(id) else {}
 
 
+## Où est cette lumière dans la case du bloc : au milieu, à la hauteur que dit son
+## réglage (« height » de « light »).
+static func light_place(id: int) -> Vector3:
+	return Vector3(0.5, light_of(id).get("height", 0.5), 0.5)
+
+
 ## Ids des blocs qui éclairent une fois posés (totem, lanterne, feu de camp,
-## pierre de chemin rallumée, Pierre-Mère embrasée). Le relief n'en génère
+## pierre de passage, pierre de chemin rallumée, Pierre-Mère embrasée). Le relief n'en génère
 ## jamais : ce sont toujours des blocs posés par des joueurs ou par le
 ## serveur (pierres de chemin), donc des modifications (ChunkEdits), où on
 ## les cherche.
@@ -423,6 +442,11 @@ static func is_carved(id: int) -> bool:
 	return get_def(id).get("carved", false)
 
 
+## Matière de cet objet (réglage « grain », une des GRAINS) : du bois sauf mention.
+static func carved_grain(id: int) -> String:
+	return get_def(id).get("grain", GRAIN_WOOD)
+
+
 ## Vrai si le bloc peut se poser à bord d'un radeau, et dans le monde (réglage
 ## « aboard »). Un bloc inconnu : ni l'un ni l'autre.
 static func goes_aboard(id: int) -> bool:
@@ -458,7 +482,18 @@ static func is_home(id: int) -> bool:
 ## garde comme un bloc inconnu (Inventory et Hotbar les mettent à part, sans
 ## les montrer ; ceux qui sont posés ne se cassent pas, is_unbreakable).
 static func is_reserved(id: int) -> bool:
-	return is_valid(id) and get_def(id).get("reserved", false)
+	return is_valid(id) and is_reserved_def(get_def(id))
+
+
+## Pareil pour une définition `def` : la règle ne dépend pas des blocs qu'elle désigne
+## aujourd'hui (un jour, aucun).
+static func is_reserved_def(def: Dictionary) -> bool:
+	return def.get("reserved", false)
+
+
+## Vrai si ce bloc est une pierre de passage (réglage « passage »).
+static func is_passage(id: int) -> bool:
+	return is_valid(id) and get_def(id).get("passage", false)
 
 
 ## Vrai si le bloc ne se casse pas (réglage « unbreakable ») : le bloc

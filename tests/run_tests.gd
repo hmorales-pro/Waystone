@@ -1314,7 +1314,8 @@ func _test_block_ids() -> void:
 ## pas encore ouverts : connus et solides, mais personne ne peut en avoir, en poser ni en
 ## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
 ## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
-## tuiles.
+## tuiles. Leur forme et leur lumière peuvent déjà être là : réservé ne dit que
+## ce que l'on ne peut pas en faire.
 func _test_reserved_blocks() -> void:
 	var ids: Array[int] = [Blocks.PASSAGE_STONE]
 	var names := ["Pierre de passage"]
@@ -1325,8 +1326,7 @@ func _test_reserved_blocks() -> void:
 		var id := ids[i]
 		var key := Blocks.text_key(id)
 		check(Blocks.get_display_name(id) == names[i] and Blocks.id_of(key) == id and Blocks.shown(id) == id, "%s : connu, « %s »" % [key, names[i]])
-		check(Blocks.is_solid(id) and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and Blocks.light_of(id).is_empty()
-			and not Blocks.is_emissive(id), "%s : solide, fabriqué, n'éclaire pas" % key)
+		check(Blocks.is_solid(id) and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and not Blocks.is_emissive(id), "%s : solide, fabriqué, ne brille pas" % key)
 		check(not Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and not Blocks.is_replaceable(id)
 			and Blocks.is_unbreakable(id) and not Blocks.is_breakable(id), "%s : ni posable, ni remplaçable, ni cassable" % key)
 		for r: Dictionary in Recipes.LIST:
@@ -12188,9 +12188,10 @@ func _test_matter_forms() -> void:
 		var key: String = Blocks.get_def(id)["key"]
 		var form := Blocks.form_of(id)
 		check(Blocks.FORMS.has(form), "%s : forme connue (%s)" % [key, form])
-		if not shown.has(id):
+		if not shown.has(id) and not (Blocks.is_reserved(id) and form != Blocks.FORM_BLOCK):
 			# Ce qu'on ne peut pas avoir : une forme neutre, honnête, jamais un
-			# objet que le bloc n'est pas (l'eau a la sienne : une goutte).
+			# objet que le bloc n'est pas (l'eau a la sienne : une goutte). Un bloc
+			# réservé dont la forme est prête suit déjà la règle des autres.
 			check(form == Blocks.FORM_BLOCK or id == Blocks.WATER, "%s : un bloc tout simple" % key)
 			continue
 		check(form != Blocks.FORM_BLOCK and not forms.has(form), "%s : une forme à lui (%s)" % [key, form])
@@ -12215,7 +12216,7 @@ func _test_matter_forms() -> void:
 		again = again and m == MatterMesh.mesh(id) and range(s.pieces.size()).all(func(i: int) -> bool:
 			return s.pieces[i].pos == twin.pieces[i].pos and s.pieces[i].col == twin.pieces[i].col)
 		# Ce qui éclaire luit aussi dans la main.
-		if Blocks.get_def(id).has("light") and shown.has(id):
+		if Blocks.get_def(id).has("light") and forms.has(Blocks.form_of(id)):
 			check(m.get_surface_count() == 2 and m.surface_get_material(1) == PasseurMesh.glow_material(), "%s : luit dans la main" % key)
 	check(again, "matières : gardées, et toujours les mêmes")
 
@@ -14184,8 +14185,8 @@ func _test_flight_refused() -> void:
 ## toutes dans les modifications, où BlockLights les cherche.
 func _test_light_sources() -> void:
 	check(Blocks.light_sources() == ([Blocks.TOTEM, Blocks.LANTERN, Blocks.CAMPFIRE, Blocks.WAYSTONE_LIT,
-		Blocks.MOTHER_LIT] as Array[int]),
-		"sources : totem, lanterne, feu de camp, pierre rallumée, Pierre-Mère embrasée (%s)" % [Blocks.light_sources()])
+		Blocks.MOTHER_LIT, Blocks.PASSAGE_STONE] as Array[int]),
+		"sources : totem, lanterne, feu de camp, pierre rallumée, Pierre-Mère embrasée, pierre de passage (%s)" % [Blocks.light_sources()])
 	for id in Blocks.light_sources():
 		var light := Blocks.light_of(id)
 		check(light["energy"] > 0.0 and light["range"] > 0.0, "%s : énergie et portée" % Blocks.get_display_name(id))
@@ -20264,9 +20265,10 @@ func _test_solo_unbreakable_block() -> void:
 	check(not server.handle_place(me, pos + Vector3i.UP, Blocks.WAYSTONE_LIT).is_empty(), "poser une pierre : refusé")
 	# Bloc réservé d'un monde plus récent : gardé de même, mais le joueur lit
 	# que c'est son jeu qui est trop ancien, pas que ce bloc reste à jamais.
-	for id in Blocks.COUNT:
-		if not Blocks.is_reserved(id):
-			continue
+	var reserved := range(Blocks.COUNT).filter(Blocks.is_reserved)
+	if reserved.is_empty():
+		print("    aucun bloc réservé en ce moment : ce refus ne se joue pas ici (Blocks.is_reserved_def)")
+	for id: int in reserved:
 		world.apply_block_change(pos, id)
 		var why := "bloc d'une version plus récente du jeu (%s) : gardé tel quel" % Blocks.get_display_name(id)
 		refusal = server.handle_break(me, pos)
@@ -26970,8 +26972,8 @@ func _test_arrival_veil() -> void:
 		inside = inside and ReliefView.key_of(p.x, p.z) == Vector2i(60, 60)
 	check(inside, "la cabane d'essai tient dans son carré")
 	var missing := range(Blocks.COUNT).filter(func(id: int) -> bool: return OuvrageMesh.dessine(id) and not ids.has(id))
-	check(missing == [Blocks.SAIL, Blocks.BUNK] and ids.keys().any(ReliefView.en_cube),
-		"la cabane d'essai porte tout ce que l'allure construit, sauf la voile et la couchette (manque : %s)" % [missing])
+	check(missing == [Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE] and ids.keys().any(ReliefView.en_cube),
+		"la cabane d'essai porte tout ce que l'allure construit, sauf la voile, la couchette et la pierre de passage (manque : %s)" % [missing])
 	for id: int in missing: # la toile, elle, a son exemplaire à côté (Prechauffe._ready)
 		var alone := OuvrageMesh.new()
 		alone.construire_a_bord({Vector3i.ZERO: id}, VisualSettings.allure())
