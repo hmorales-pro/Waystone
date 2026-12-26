@@ -82,6 +82,19 @@ const EAT_BITE_WRIST := -0.18
 ## Se hisser : ce qu'il tient s'efface, la main se pose à plat sur le bord, puis pousse.
 const HOIST_GRAB := Vector3(-0.015, -0.01, -0.1)
 const HOIST_PUSH := Vector3(-0.015, -0.05, -0.05)
+## Le vrai bord, quand on le connaît (Hoist.hands) : les deux mains s'y posent, puis poussent.
+## Parts du geste où elles y viennent, puis le quittent ; celles où l'autre bras paraît, puis
+## s'en va par le bas (blocs) : on ne le voit qu'alors ; du bord au poignet (en deçà,
+## au-dessus), au milieu de la paume ; les coudes, sous l'œil et en dehors ; le bras s'allonge
+## au plus d'autant ; et l'échelle, plus grande : si près, le plan proche le couperait.
+const EDGE_PARTS := Vector4(0.02, 0.14, 0.33, 0.45)
+const LEFT_PARTS := Vector4(0.0, 0.1, 0.6, 0.9)
+const LEFT_DROP := 0.3
+const EDGE_WRIST := Vector2(0.045, 0.034)
+const EDGE_PALM_Z := 0.045
+const EDGE_ELBOW := Vector3(0.36, -0.5, 0.02)
+const EDGE_STRETCH := 2.2
+const EDGE_SCALE := 0.45
 ## Changement de case : la main sort par le bas à droite (blocs), loin de la
 ## barre de blocs.
 const SWITCH_DROP := Vector3(0.1, -0.12, 0.03)
@@ -130,6 +143,16 @@ var _hand_mesh: MeshInstance3D
 var _held_pivot: Node3D
 var _held: MeshInstance3D
 var _tool: MeshInstance3D
+## L'autre bras (le même, en miroir), le temps de se hisser.
+var _left_fore: MeshInstance3D
+var _left_hand: MeshInstance3D
+## Où ses mains tiennent le bord (repère de la caméra, taille réelle : la gauche, la droite) ;
+## vide : nulle part. Le haut du monde, dans ce repère ; à quel point elles y sont, et l'autre
+## bras là.
+var _edge := PackedVector3Array()
+var _edge_up := Vector3.UP
+var _edge_part := 0.0
+var _left_part := 0.0
 ## Matériaux du bras : la manche, l'outil et ce qu'il tient ; et la main (la
 ## même lumière, plus l'ombre de ce qu'elle tient : held_shadow_transform).
 var _material: ShaderMaterial
@@ -193,14 +216,22 @@ func _init() -> void:
 	_tool.name = "tool"
 	_tool.visible = false
 	_hand.add_child(_tool)
+	_left_fore = MeshInstance3D.new()
+	_left_fore.name = "sleeve_l"
+	_left_hand = MeshInstance3D.new()
+	_left_hand.name = "hand_l"
 	_material = _view_material()
 	_hand_material = _material.duplicate() as ShaderMaterial
 	_hand_material.set_shader_parameter("held_shadow", 0.0)
 	for mi: MeshInstance3D in [_fore, _hand_mesh, _held, _tool]:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for mi: MeshInstance3D in [_fore, _held, _tool]:
+	for mi: MeshInstance3D in [_fore, _held, _tool, _left_fore, _left_hand]:
 		mi.material_override = _material
 	_hand_mesh.material_override = _hand_material
+	for mi: MeshInstance3D in [_left_fore, _left_hand]:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		_frame.add_child(mi)
 	apply_layout(WS.FP_VIEW_FOV, Vector2(ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height")))
 	_apply_pose(pose(0, 1.0, {}))
@@ -236,6 +267,8 @@ func setup(a: Dictionary) -> void:
 	appearance = a
 	_fp_parts = PasseurMesh.first_person_parts(a)
 	_fore.mesh = _fp_parts[ArmMesh.SLEEVE]
+	_left_fore.mesh = _fore.mesh
+	_left_hand.mesh = _fp_parts[ArmMesh.REST]
 	_set_hand_mesh()
 
 
@@ -359,7 +392,8 @@ func current_gesture() -> int:
 ## Une image. `m` : velocity (Vector3), on_ground, in_water, flying,
 ## sun_direction (Vector3, monde, vers le soleil), sun_visible (le soleil
 ## éclaire l'œil : aucun bloc ne le cache), covered (un bloc au-dessus de
-## l'œil : ambiance du ciel réduite).
+## l'œil : ambiance du ciel réduite), hoist (part du geste de se hisser), edge (où ses mains
+## tiennent le bord, dans le monde : Hoist.hands), view (la caméra, dans le monde).
 func update_motion(delta: float, m: Dictionary) -> void:
 	delta = clampf(delta, 0.0, Passeur.MAX_STEP)
 	_refresh_layout()
@@ -393,6 +427,7 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_bob["lower"] = sin(PI * _switch_t) if _switch_t < 1.0 else 0.0
 	_bob["tool"] = _tool_share
 	_bob["hoist"] = m.get("hoist", 0.0)
+	_see_edge(m)
 	_apply_pose(pose(current_gesture(), _gesture_t, _bob))
 
 
@@ -519,6 +554,7 @@ func _apply_pose(p: Dictionary) -> void:
 		_tool.transform = Transform3D(Basis.from_scale(Vector3.ONE * tool_share), ArmMesh.GRIP_AT)
 	var share := float(p.get("held", 1.0)) if held != Blocks.AIR else 0.0
 	_set_block_shown(share > 0.0)
+	_hold_edge()
 	if share <= 0.0:
 		return
 	# Face à l'œil et penché vers lui (repère de la vue, sans la bascule du pas),
@@ -528,6 +564,80 @@ func _apply_pose(p: Dictionary) -> void:
 		* Basis(Vector3.RIGHT, HELD_VIEW_PITCH)
 	_held_pivot.basis = _hand.basis.inverse() * facing * Basis.from_scale(Vector3.ONE * share)
 	_hand_material.set_shader_parameter("held_from_model", held_shadow_transform())
+
+
+## Le bord qu'il tient, vu de l'œil.
+func _see_edge(m: Dictionary) -> void:
+	var t := float(m.get("hoist", 0.0))
+	var held_at: PackedVector3Array = m.get("edge", PackedVector3Array())
+	var known := held_at.size() == 2
+	_edge_part = smoothstep(EDGE_PARTS.x, EDGE_PARTS.y, t) * (1.0 - smoothstep(EDGE_PARTS.z, EDGE_PARTS.w, t)) if known else 0.0
+	_left_part = smoothstep(LEFT_PARTS.x, LEFT_PARTS.y, t) * (1.0 - smoothstep(LEFT_PARTS.z, LEFT_PARTS.w, t)) if known else 0.0
+	if known:
+		var back := (m["view"] as Transform3D).affine_inverse()
+		_edge = back * held_at
+		_edge_up = back.basis * Vector3.UP
+
+
+## Les deux mains sur le bord, à plat, doigts devant : là où il est vraiment ; l'autre bras fait
+## comme le droit, en miroir. Le nœud grandit autour de l'œil : l'image est la même (en tête
+## de fichier).
+func _hold_edge() -> void:
+	for mi: MeshInstance3D in [_left_fore, _left_hand]:
+		mi.visible = _left_part > 0.0
+	scale = Vector3.ONE * lerpf(WS.FP_ARMS_SCALE, EDGE_SCALE, smoothstep(0.0, 0.3, _edge_part))
+	if _left_part <= 0.0:
+		return
+	_frame.rotation *= 1.0 - _edge_part
+	var own_hand := _hand.transform.orthonormalized()
+	var own_fore := _fore.transform
+	var right := (_edge[1] - _edge[0]).normalized()
+	var way := _edge_up.cross(right).normalized()
+	for i in 2:
+		var side := 1.0 if i == 1 else -1.0
+		var hand := Transform3D(Basis(-right * side, -_edge_up, -way).orthonormalized(),
+			_in_frame(_edge[i] - way * EDGE_WRIST.x + _edge_up * EDGE_WRIST.y))
+		var elbow := Transform3D(Basis.IDENTITY, _in_frame(right * EDGE_ELBOW.x * side + _edge_up * EDGE_ELBOW.y - way * EDGE_ELBOW.z))
+		var ahead := way
+		if i == 0:
+			hand = _flipped(hand)
+			elbow = _flipped(elbow)
+			ahead.x = -ahead.x
+		hand = Transform3D(own_hand.basis.slerp(hand.basis, _edge_part), own_hand.origin.lerp(hand.origin, _edge_part))
+		var fore := own_fore
+		if _edge_part > 0.0:
+			var from := own_fore.origin.lerp(elbow.origin, _edge_part)
+			var along := hand.origin - from
+			var long := clampf(along.length() / ArmMesh.LENGTH, 1.0, EDGE_STRETCH)
+			along = along.normalized()
+			var out := (-along).cross(ahead).normalized()
+			fore = Transform3D(Basis(out, -along * long, out.cross(-along)), hand.origin - along * ArmMesh.LENGTH * long)
+		if i == 1:
+			_hand.transform = hand
+			_fore.transform = fore
+		else:
+			var low := Vector3.DOWN * LEFT_DROP * (1.0 - _left_part)
+			_left_hand.transform = _flipped(hand).translated(low)
+			_left_fore.transform = _flipped(fore).translated(low)
+
+
+## Une pose de la vue, vue dans un miroir debout devant l'œil.
+func _flipped(t: Transform3D) -> Transform3D:
+	var mirror := Basis.from_scale(Vector3(-1.0, 1.0, 1.0))
+	return Transform3D(mirror * t.basis, mirror * t.origin - Vector3(2.0 * _frame.position.x, 0.0, 0.0))
+
+
+## Un point du repère de la caméra (taille réelle), dans celui de la vue (_frame droit).
+func _in_frame(p: Vector3) -> Vector3:
+	return Vector3(p.x / _lens.scale.x, p.y / _lens.scale.y, p.z) - _frame.position
+
+
+## Le milieu de chaque paume, vu de l'œil à taille réelle : la gauche, la droite (tests).
+func palms() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for mi: MeshInstance3D in [_left_hand, _hand_mesh]:
+		out.append(_relative(mi) * Vector3(0.0, 0.0, -EDGE_PALM_Z))
+	return out
 
 
 ## Du repère du maillage de la main à celui de ce qu'elle tient (un cube de côté

@@ -24,6 +24,8 @@ signal jumped(from: Vector3, to: Vector3)
 ## centre et le bord de son corps.
 const PROBE_DIRS: Array[Vector3] = [Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
 const PROBE_SPREAD := 0.8
+## Ce que dure le geste de se hisser, une fois hors de l'eau (s).
+const CLIMB_SECONDS := 0.5
 
 var peer_id := 0
 var nickname := ""
@@ -72,6 +74,11 @@ var _ground_blocks := true
 ## Écart (blocs) entre ses pieds et le sol tel qu'il est affiché ici.
 var _foot_shift := 0.0
 var _water := false
+## Il flottait ; le bord où on le voit se hisser (Hoist.seen), cherché une fois par sortie de
+## l'eau, et ce qu'il lui reste de ce geste (s).
+var _afloat := false
+var _edge: Hoist
+var _climb_left := 0.0
 var _notifier: VisibleOnScreenNotifier3D
 ## Temps écoulé depuis sa dernière image d'animation (cadence réduite).
 var _anim_wait := 0.0
@@ -342,7 +349,28 @@ func _animate(helm: Raft) -> void:
 	_motion["look_yaw"] = rotation.y
 	_motion["helm_yaw"] = helm.global_rotation.y if helm != null else 0.0
 	_motion["turn"] = _turn
+	_look_climb(step, _motion["in_water"])
+	_motion["climbs"] = _edge != null
+	_motion["edge"] = _edge.hands() if _edge != null else PackedVector3Array()
 	avatar.update_motion(step, _motion)
+
+
+## Se hisse-t-il hors de l'eau ? Rien n'en arrive : il flottait, le voilà plus haut qu'on ne
+## flotte, et il monte encore, ou le voilà à bord. On cherche alors le bord qu'il a devant
+## lui, pour ses mains.
+func _look_climb(step: float, in_water: bool) -> void:
+	_climb_left -= step
+	if in_water:
+		_afloat = true
+		_edge = null
+	elif _afloat and _helm == null and (_carrier != null or _velocity.y > WS.AVATAR_CLIMB_SPEEDS.x):
+		_afloat = false
+		_climb_left = CLIMB_SECONDS
+		_edge = Hoist.seen(get_world_3d().direct_space_state, global_position, -global_basis.z, WS.SEA_LEVEL) if not _far else null
+	else:
+		_afloat = _afloat and not _ground
+		if _climb_left <= 0.0:
+			_edge = null
 
 
 func _is_on_screen() -> bool:

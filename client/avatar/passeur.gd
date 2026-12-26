@@ -55,6 +55,16 @@ const ELBOW_POLE_L := Vector3(-0.5, -0.4, 1.0)
 ## Part de la longueur du bras qu'une main tend au plus pour tenir la rame
 ## (un bras jamais tout à fait raide).
 const ARM_REACH := 0.97
+## Se hisser : les mains à plat sur le bord (épaisseur d'une paume), tant que le bras y va ;
+## coudes en dehors et en arrière ; temps pour le prendre et pour le lâcher (s) ; le corps
+## pend à ses bras, tiré vers le bord, s'il s'en faut de peu (blocs).
+const EDGE_PALM := 0.025
+const EDGE_POLE := Vector3(1.0, -0.2, 0.6)
+const EDGE_TIMES := Vector2(0.05, 0.12)
+const EDGE_HANG := 0.15
+const EDGE_SIDES: Array[String] = ["l", "r"]
+## Se hisser est bref : on s'y met d'autant plus vite que dans une autre allure.
+const CLIMB_HASTE := 2.0
 ## Part de l'allure « à la barre » à partir de laquelle la rame paraît (et
 ## le bloc tenu disparaît : les mains sont sur la rame).
 const OAR_SHOW_WEIGHT := 0.5
@@ -114,6 +124,10 @@ var _scarf_segment := PackedInt32Array()
 var _scarf_angle := PackedVector2Array()
 var _scarf_speed := PackedVector2Array()
 var _shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+## Le bord où il se hisse, tel que reçu en dernier (monde : la main gauche, la droite), et la
+## part de chaque main posée dessus.
+var _edge := PackedVector3Array()
+var _grips := Vector2.ZERO
 ## Tête affichée (cachée quand la caméra de son propre joueur en est trop près).
 var _head_shown := true
 ## Effacement en fondu (set_fade).
@@ -423,7 +437,8 @@ func get_oar() -> Node3D:
 ## Une image d'animation. `m` : velocity (Vector3, monde), on_ground,
 ## in_water, at_helm, look_yaw (cap du regard, monde : celui du parent),
 ## helm_yaw (cap du radeau à la barre), look_pitch (rad), turn (virage du
-## radeau, -1 à 1).
+## radeau, -1 à 1), climbs (il se hisse, on le sait), edge (où ses mains tiennent le bord :
+## Hoist.hands).
 func update_motion(delta: float, m: Dictionary) -> void:
 	delta = clampf(delta, 0.0, MAX_STEP)
 	_time += delta
@@ -445,9 +460,15 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	if _loop_emote != "" and _loop_emote != WS.REST_EMOTE and not _loop_stopping \
 			and AvatarMotion.emote_should_stop(flat_speed, velocity.y, on_ground, in_water, at_helm):
 		stop_emote()
+	var edge: PackedVector3Array = m.get("edge", PackedVector3Array())
 	if at_helm:
 		_body_yaw = float(m.get("helm_yaw", look_yaw))
 		_catching = false
+	elif edge.size() == 2:
+		# Face au bord qu'il tient, d'où qu'il regarde.
+		var to := Vector3.UP.cross(edge[1] - edge[0])
+		_body_yaw = AvatarMotion.follow_look(_body_yaw, atan2(-to.x, -to.z), true, true, delta, PI).x
+		_body_yaw = look_yaw + clampf(angle_difference(look_yaw, _body_yaw), -HEAD_YAW_MAX, HEAD_YAW_MAX)
 	elif _loop_emote != "" and not _loop_stopping:
 		# Assis, allongé : le corps ne tourne pas, la tête suit le regard.
 		_catching = false
@@ -464,9 +485,11 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	var speed := Vector2(local.x, local.z).length()
 	if on_ground and not in_water:
 		speed = maxf(speed, turn_speed * WS.AVATAR_TURN_STEP)
-	state = AvatarMotion.choose_state(speed, velocity.y, on_ground, in_water, at_helm, state)
+	state = AvatarMotion.State.CLIMB if m.get("climbs", false) \
+		else AvatarMotion.choose_state(speed, velocity.y, on_ground, in_water, at_helm, state)
 	# Fondu des allures : poids qui glissent vers l'allure choisie.
-	var k := 1.0 - exp(-WS.AVATAR_STATE_BLEND * delta) if delta > 0.0 else 1.0
+	var haste := CLIMB_HASTE if state == AvatarMotion.State.CLIMB else 1.0
+	var k := 1.0 - exp(-WS.AVATAR_STATE_BLEND * haste * delta) if delta > 0.0 else 1.0
 	var total := 0.0
 	for s: int in _weights:
 		_weights[s] = lerpf(_weights[s], 1.0 if s == state else 0.0, k)
@@ -509,10 +532,12 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_pivots[joint].rotation = Vector3(r.x, -r.y, -r.z) if joint.ends_with("_l") else r
 	_update_scarf(delta, local, pose)
 	_hold_oar(helm, turn)
-	# Mains sur la rame, posées (assis, allongé) ou portées à la bouche : rien
-	# en main.
+	_hold_edge(edge, delta)
+	# Mains sur la rame, sur un bord, posées (assis, allongé) ou portées à la bouche :
+	# rien en main.
 	var share := AvatarMotion.held_share(current_gesture(), _gesture_t)
-	_held.visible = held != Blocks.AIR and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5
+	_held.visible = held != Blocks.AIR and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5 \
+		and state != AvatarMotion.State.CLIMB
 	if share > 0.0:
 		var raised: float = pose["shoulder_r"].x + pose["elbow_r"].x
 		_held.basis = Basis(Vector3.RIGHT, -raised) * Basis(Vector3.UP, HELD_TURN) * Basis.from_scale(Vector3.ONE * WS.AVATAR_HELD_SIZE * share)
@@ -592,6 +617,35 @@ func _hold_oar(helm: float, turn: float) -> void:
 	_reach("r", rest + u * along, ELBOW_POLE_R, spine, helm * (1.0 - _shot_weight))
 	var knee := joint_transform("knee_l").origin + KNEE_HAND
 	_reach("l", knee, ELBOW_POLE_L, spine, helm * (1.0 - (_shot_weight if _shot_both_arms else 0.0)))
+
+
+## Il se hisse : chaque main se pose sur le bord et y reste tant que le bras y va, pendant
+## que le corps monte ; ensuite elle a poussé, et le lâche.
+func _hold_edge(edge: PackedVector3Array, delta: float) -> void:
+	if edge.size() == 2:
+		_edge = edge
+	if _edge.is_empty() or not is_inside_tree():
+		return
+	var at := global_transform.affine_inverse() * _edge
+	var spine := joint_transform("spine")
+	var reach := (PasseurMesh.UPPER_ARM + PasseurMesh.FOREARM) * ARM_REACH
+	var pull := Vector3.ZERO
+	for i in 2:
+		at[i] += Vector3.UP * EDGE_PALM
+		var to := at[i] - spine * (_pivots["shoulder_" + EDGE_SIDES[i]] as Node3D).position
+		var lack := to.length() - reach
+		var holds := edge.size() == 2 and lack <= EDGE_HANG
+		_grips[i] = move_toward(_grips[i], 1.0 if holds else 0.0, delta / (EDGE_TIMES.x if holds else EDGE_TIMES.y))
+		var hangs := to.normalized() * clampf(lack, 0.0, EDGE_HANG) * smoothstep(0.0, 1.0, _grips[i])
+		if hangs.length() > pull.length():
+			pull = hangs
+	_body.position += pull
+	spine = joint_transform("spine")
+	for i in 2:
+		if _grips[i] > 0.0:
+			_reach(EDGE_SIDES[i], at[i], EDGE_POLE * Vector3(1.0 if i == 1 else -1.0, 1.0, 1.0), spine, smoothstep(0.0, 1.0, _grips[i]))
+	if _grips == Vector2.ZERO:
+		_edge = PackedVector3Array()
 
 
 ## Où la main tient le manche (distance à l'appui `rest`, le long de `u`) :

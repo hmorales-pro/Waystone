@@ -6,7 +6,8 @@ extends Control
 ## Une bulle entière est ronde et pleine, celle qui s'en va rapetisse, une bulle partie ne
 ## laisse qu'un point : la forme le dit, pas la couleur. Près de la fin, celles qui restent
 ## tremblent et les bords de l'image s'assombrissent : jamais de rouge, jamais d'éclair.
-## Absente à l'air : elle s'efface quand tout est revenu.
+## Absente à l'air : elle s'efface quand tout est revenu. Les WS.BREATH_NAMED premières fois,
+## le mot « souffle » est écrit à côté : des bulles seules ne disent pas ce qu'elles comptent.
 
 const SHADOW_WIDTH := 4.6
 const LINE_WIDTH := 2.0
@@ -16,10 +17,18 @@ const FADE_SECONDS := 0.25
 const GONE_RADIUS := 1.8
 const SHAKE := Vector2(0.9, 1.6)
 const SHAKE_RATE := 7.0
+const NAME := "souffle"
+const NAME_GAP := 10.0
+## Ce qu'il faut l'avoir vu pour que cela compte (s) : tomber à l'eau n'apprend rien.
+const NAME_SECONDS := 2.0
 
 var breath: Breath
 ## Voile sombre des bords (plein écran, sous la jauge).
 var veil: Control
+## Ce que le joueur sait déjà (Hud) ; null : le mot s'écrit toujours.
+var lessons: GestureLessons
+var _name: Label
+var _named := 0.0
 var _time := 0.0
 var _full_for := INF
 
@@ -28,6 +37,11 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	modulate.a = 0.0
 	visible = false
+	_name = UiStyle.label(NAME, UiStyle.WORLD_LABEL)
+	_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_name.visible = false
+	add_child(_name)
 
 
 static func gauge_size() -> Vector2:
@@ -38,10 +52,30 @@ func is_shown() -> bool:
 	return visible and _full_for < WS.BREATH_HIDE_SECONDS
 
 
+## Vrai si le mot est écrit à côté d'elles.
+func is_named() -> bool:
+	return visible and _name.visible
+
+
+## Elle paraît : le mot vient avec elle, tant qu'on ne l'a pas assez lu.
+func _appear() -> void:
+	_name.visible = lessons == null or not lessons.knows(GestureLessons.BREATH)
+	_named = 0.0
+	var wide := _name.get_minimum_size()
+	_name.size = wide
+	_name.position = Vector2(-wide.x - NAME_GAP, (size.y - wide.y) * 0.5)
+
+
 func _process(delta: float) -> void:
 	if breath == null:
 		return
 	_time += delta
+	if not visible and not breath.is_full():
+		_appear()
+	if is_named() and lessons != null and _named < NAME_SECONDS:
+		_named += delta
+		if _named >= NAME_SECONDS:
+			lessons.succeeded(GestureLessons.BREATH)
 	_full_for = _full_for + delta if breath.is_full() else 0.0
 	modulate.a = move_toward(modulate.a, 1.0 if _full_for < WS.BREATH_HIDE_SECONDS else 0.0, delta / FADE_SECONDS)
 	visible = modulate.a > 0.0

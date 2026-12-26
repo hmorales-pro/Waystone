@@ -241,8 +241,9 @@ func _test_aboard_play() -> void:
 	t._teleport(player, raft.global_transform * (seat - Vector3(0, 2.5, 0)))
 	await t._frames(2)
 	t.check(player.nearest_raft() == raft, "sous le pont, dans l'eau : elle l'en sort")
-	# À l'eau, on ne remonte à bord que par elle : elle s'offre de tout autour, même
-	# derrière une rambarde ou une cabane, et de la proue d'un grand pont.
+	# À l'eau, E remonte à bord de partout, même là où aucun bord ne se prend (il vole, ici :
+	# il n'en cherche pas) : de tout autour, derrière une rambarde ou une cabane, et de la
+	# proue d'un grand pont.
 	var bare := r.structure
 	for grown: Array in [["une rambarde tout autour", RaftShape.original().cells.duplicate()], ["la maison", v.house()]]:
 		var cells: Dictionary = grown[1]

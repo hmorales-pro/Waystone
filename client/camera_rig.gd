@@ -416,7 +416,7 @@ func _solid_at(p: Vector3) -> bool:
 
 ## P : mode photo (interface masquée, caméra libre). Part de la vue actuelle.
 func enter_photo() -> void:
-	if _photo or player == null or player.waiting_for_terrain:
+	if _photo or player == null or player.waiting_for_terrain or player.needs_air():
 		return
 	var from := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var xf := from.global_transform if from != null else player.camera.global_transform
