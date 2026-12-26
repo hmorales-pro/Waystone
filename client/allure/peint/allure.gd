@@ -208,6 +208,14 @@ func matiere_voile() -> Material:
 	return peinte("voile", "voile")
 
 
+func matiere_barque() -> Material:
+	return peinte("barque", "barque")
+
+
+func part_lampes(t: float) -> float:
+	return soir(t)
+
+
 func pierres_entieres() -> bool:
 	return true
 

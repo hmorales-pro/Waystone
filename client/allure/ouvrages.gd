@@ -783,22 +783,13 @@ func _sculpte(c: Vector3i, id: int) -> void:
 	if not _sculptes.has(id):
 		_sculptes[id] = MatterMesh.sculpt(id, false)
 	var pieces: Array = (_sculptes[id] as Sculpt).pieces
-	var place := AABB(pieces[0].pos[0], Vector3.ZERO)
-	for piece: Sculpt.Piece in pieces:
-		for p in piece.pos:
-			place = place.expand(p)
-	var face := COTES[0]
-	var h := WorldFeatures.hash2(c.y, c.x, c.z)
-	for i in COTES.size():
-		face = COTES[(h + i) % COTES.size()]
-		if not _couvre(c + face):
-			break
-	var tour := Basis(Vector3.UP, atan2(face.x, face.z))
-	var pied := maxf(_appui(c), c.y - 0.5)
+	var place := boite(pieces)
+	var ici := place_sculpte(c, place, _appui(c), _couvre)
+	var tour: Basis = ici[0]
+	var ech: Vector3 = ici[1]
+	var o: Vector3 = ici[2]
+	var pied := o.y + place.position.y * ech.y
 	var enfoui := maxf(pied - _relief.appui_bas(c.x, c.y, c.z), 0.0) if _relief != null else 0.0
-	var large := minf(SCULPTE_MAX, SCULPTE_LARGE / maxf(place.size.x, place.size.z))
-	var ech := Vector3(large, (c.y + SCULPTE_HAUT - pied) / place.size.y, large)
-	var o := Vector3(c.x + 0.5, pied - place.position.y * ech.y, c.z + 0.5)
 	var genre: int = GRAINS[Blocks.carved_grain(id)]
 	for i in pieces.size():
 		var piece: Sculpt.Piece = pieces[i]
@@ -811,6 +802,32 @@ func _sculpte(c: Vector3i, id: int) -> void:
 			var teinte := piece.col[k].srgb_to_linear()
 			teinte.a = 1.0 if piece.col[k].a < 0.5 else 0.0 # ce qui luit
 			_pose([o + tour * p, tour * n, Vector2(p.x, p.z) if absf(n.y) > 0.6 else Vector2(p.y, p.x + p.z), info], teinte)
+
+
+## Ce que tient la forme de ces pièces (Sculpt).
+static func boite(pieces: Array) -> AABB:
+	var place := AABB(pieces[0].pos[0], Vector3.ZERO)
+	for piece: Sculpt.Piece in pieces:
+		for p in piece.pos:
+			place = place.expand(p)
+	return place
+
+
+## Où se dresse un bloc sculpté de la case `c`, de forme `place` (boite) : [le côté où il
+## regarde (Basis), son échelle, son milieu]. `appui` : hauteur montrée de ce qui le porte ;
+## `couvre` (case -> vrai) : un mur ou de la terre l'y cache. Les barques d'une pierre de
+## passage se posent d'après elle (PassageBoats).
+static func place_sculpte(c: Vector3i, place: AABB, appui: float, couvre: Callable) -> Array:
+	var face := COTES[0]
+	var h := WorldFeatures.hash2(c.y, c.x, c.z)
+	for i in COTES.size():
+		face = COTES[(h + i) % COTES.size()]
+		if not couvre.call(c + face):
+			break
+	var pied := maxf(appui, c.y - 0.5)
+	var large := minf(SCULPTE_MAX, SCULPTE_LARGE / maxf(place.size.x, place.size.z))
+	var ech := Vector3(large, (c.y + SCULPTE_HAUT - pied) / place.size.y, large)
+	return [Basis(Vector3.UP, atan2(face.x, face.z)), ech, Vector3(c.x + 0.5, pied - place.position.y * ech.y, c.z + 0.5)]
 
 
 ## Hauteur montrée de ce qui porte la case `c`.

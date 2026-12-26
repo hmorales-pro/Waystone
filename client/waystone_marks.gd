@@ -12,7 +12,8 @@ extends RefCounted
 ##   milieu ; rocher noté : le trait seul, le dessin du rocher vu d'en haut ;
 ## - fragment gravé (carnet) : une spirale, comme celles des pierres.
 ## Et, sur la carte, le radeau : une coque, la proue en pointe vers son cap ; en
-## pointillé si c'est celui d'un autre.
+## pointillé si c'est celui d'un autre. Et la petite coupe d'une base que l'on rejoint par
+## une pierre de passage.
 
 ## Losange : demi-largeur (fraction de la demi-hauteur) ; trait de lueur au-dessus
 ## (fraction de la demi-hauteur).
@@ -38,6 +39,11 @@ const VEIN_THICKEN := 1.5
 ## pointillé est fait de HULL_DASHES tirets.
 const HULL: PackedVector2Array = [Vector2(0.0, -1.0), Vector2(0.58, -0.42), Vector2(0.58, 0.86), Vector2(-0.58, 0.86), Vector2(-0.58, -0.42)]
 const HULL_DASHES := 2
+## Coupe (fractions de sa demi-hauteur) : le tour, de haut en bas puis de bas en haut ;
+## l'eau, un creux clair sous le bord.
+const CUP: PackedVector2Array = [Vector2(-1.05, -0.80), Vector2(-0.88, -0.12), Vector2(-0.40, 0.25), Vector2(-0.40, 0.42),
+	Vector2(-0.70, 0.88), Vector2(0.70, 0.88), Vector2(0.40, 0.42), Vector2(0.40, 0.25), Vector2(0.88, -0.12), Vector2(1.05, -0.80)]
+const CUP_WATER := Vector2(0.60, -0.38)
 ## Spirale : tours et points par tour.
 const SPIRAL_TURNS := 2.5
 const SPIRAL_STEPS := 16
@@ -67,6 +73,18 @@ static func hull_points(c: Vector2, r: float, yaw: float) -> PackedVector2Array:
 	for p in HULL:
 		out.append(c + p.rotated(-yaw) * r)
 	return out
+
+
+## Coupe d'une pierre de passage, centrée en `c`, de demi-hauteur `r` : pleine, un trait
+## d'eau (`water`) sous le bord.
+static func draw_cup(ci: CanvasItem, c: Vector2, r: float, ink: Color, fill: Color, water: Color, width: float, halo: Color) -> void:
+	var pts := PackedVector2Array()
+	for p in CUP:
+		pts.append(c + p * r)
+	_outline(ci, pts, halo, width * 3.0)
+	ci.draw_colored_polygon(pts, fill)
+	_outline(ci, pts, ink, width)
+	ci.draw_line(c + Vector2(-CUP_WATER.x, CUP_WATER.y) * r, c + CUP_WATER * r, water, width * 1.6, true)
 
 
 ## Losange d'une pierre de chemin, centré en `c`, de demi-hauteur `r`.

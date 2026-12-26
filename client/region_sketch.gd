@@ -39,7 +39,11 @@ const GLOW := Color("bfe3a0")
 const FLOWERS: Array[Color] = [Color("d9774f"), Color("f1d06a"), Color("f6ead2")]
 
 ## Clé de la contrée (Journal.REGION_…, contrées de carnet.json), ou ARRIVAL.
-var region := ARRIVAL
+var region := ARRIVAL:
+	set(v):
+		region = v
+		_wash.queue_redraw()
+		_ink.queue_redraw()
 ## Part déjà peinte (0 à 1), de gauche à droite ; l'encre, elle, est là tout de suite.
 var drawn := 1.0:
 	set(v):

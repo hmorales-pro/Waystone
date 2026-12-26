@@ -46,6 +46,8 @@ const HURT_NOTICE := "Tu t'es fait mal en tombant."
 const APPETITE_LOW_NOTICE := "Ton ventre gargouille. Mange quelque chose ({eat})."
 const APPETITE_EMPTY_NOTICE := "Ton ventre est vide : tu ne cours plus, et la fatigue ne passe plus. ({eat} : manger)"
 const APPETITE_EMPTY_NOTICE_SPRINT := "Ton ventre est vide : la fatigue ne passe plus. ({eat} : manger)"
+## Replacé par le serveur dans une base, pendant que le pays s'y dessine.
+const GOING_TEXT := "Vers « %s »…"
 const FAINT_TITLE := "Tu t'es évanoui…"
 const FAINT_TEXT_BASE := "Tu te réveilles près du totem de « %s ». Rien ne manque dans ton sac."
 const FAINT_TEXT_ARRIVAL := "Tu te réveilles au point d'arrivée. Rien ne manque dans ton sac."
@@ -100,6 +102,14 @@ var allure_data: AllureDonnees
 ## Derrière le voile de l'arrivée, une fois par partie (_update_arrival).
 var _warm_up: Prechauffe
 var _warmed := false
+## Le voile ne se met que s'il y a un écran (les tests font comme s'il y en avait un).
+var veils := ArrivalVeil.has_screen()
+## Vrai quand le pays s'est montré une première fois.
+var _settled := false
+## Ce que l'on lit pendant que le pays se dessine (hud.tscn).
+var _loading_text := ""
+## La pierre de passage pour laquelle le voile est là (Player.landing) ; null : aucune.
+var _veiled_for: Variant = null
 ## Rayons des pierres rallumées et animation d'allumage (les deux styles).
 var waystone_beams: WaystoneBeams
 ## L'aurore de la Pierre-Mère embrasée (et « Revoir l'aurore »).
@@ -130,6 +140,7 @@ var journals_received := 0
 var waystones := Waystones.from_network(null)
 ## Les pierres de passage, vues d'ici (world_info["passages"], puis les bases et les blocs).
 var passages := PassageBook.new()
+var passage_boats: PassageBoats
 ## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
 ## (Balade) ; affichage seulement.
 var body := {}
@@ -180,6 +191,11 @@ func _ready() -> void:
 	vein_field.sky = sky
 	vein_field.bases = bases
 	add_child(vein_field)
+	passage_boats = PassageBoats.new()
+	passage_boats.name = "PassageBoats"
+	add_child(passage_boats)
+	hud.veil.lifted.connect(_on_arrived)
+	_loading_text = hud.loading.text
 	animal_field = AnimalField.new()
 	animal_field.name = "AnimalField"
 	add_child(animal_field)
@@ -310,6 +326,7 @@ func receive_world_info(info: Dictionary) -> void:
 	# même) ; vérifiée ici aussi : rien de reçu n'est affiché sans contrôle.
 	_spawn_local_player(info["spawn"], Appearance.sanitize(info.get("appearance"), Session.get_nickname()))
 	passages.setup(world, bases, info.get("passages"), local_player, waystones, journal, world_rules)
+	passage_boats.setup(world, local_player, passages)
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
 	var look: Array = info.get("look", [])
 	if look.size() == 2:
@@ -798,6 +815,7 @@ func _add_remote_player(entry: Dictionary) -> RemotePlayer:
 	var nickname := str(entry.get("nickname", ""))
 	var rp := RemotePlayer.new()
 	rp.setup(peer_id, nickname, world, rafts, entry.get("appearance"))
+	rp.jumped.connect(passage_boats.seen_jump)
 	players.add_child(rp)
 	rp.set_state(state)
 	var emote: Variant = entry.get("emote")
@@ -862,15 +880,23 @@ func _blow_sails(delta: float) -> void:
 
 
 ## Le voile de l'arrivée reste tant que le pays n'est pas bâti autour du joueur ;
-## il revient si le serveur le replace là où presque rien n'est encore montré.
-## Derrière lui, tout se prépare au plus vite.
+## il revient si le serveur le replace là où presque rien n'est encore montré, et
+## toujours après une pierre de passage, même vers la base d'à côté : l'image ne saute
+## jamais. La première fois, il attend tout, les terres lointaines et la carte graphique
+## comprises ; ensuite, ce qui est près suffit, et il dit où l'on va. Derrière lui, tout
+## se prépare au plus vite.
 func _update_arrival(delta: float) -> void:
 	var veil := hud.veil
 	if local_player == null or not is_instance_valid(local_player):
 		return
-	if not veil.up and local_player.waiting_for_terrain and ArrivalVeil.has_screen() and relief_view != null \
-			and relief_view.shown_part() < WS.ARRIVAL_SEEN_ENOUGH:
-		veil.raise()
+	var landing: Variant = local_player.landing
+	var bare: bool = local_player.waiting_for_terrain and relief_view != null and relief_view.shown_part() < WS.ARRIVAL_SEEN_ENOUGH
+	var raising: bool = veils and (not veil.up and bare or landing != null and landing != _veiled_for)
+	if _settled and (raising or local_player.waiting_for_terrain):
+		hud.loading.text = _going_text()
+	if raising:
+		_veiled_for = landing
+		veil.raise(_region_here() if _settled else RegionSketch.ARRIVAL)
 	if veil.up:
 		var landed := not local_player.waiting_for_terrain
 		if relief_view == null:
@@ -881,7 +907,9 @@ func _update_arrival(delta: float) -> void:
 				_warm_up = Prechauffe.poser(relief_view, forest, local_player)
 				add_child(_warm_up)
 			veil.follow(delta, landed, (relief_view.shown_part() + forest.avancement()) / 2.0,
-				VisualSettings.allure().prete() and (_warm_up == null or _warm_up.pret()))
+				_settled or VisualSettings.allure().prete() and (_warm_up == null or _warm_up.pret()))
+	elif not local_player.waiting_for_terrain and (not _settled or landing != null or hud.loading.text != _loading_text):
+		_on_arrived()
 	if not veil.up and _warm_up != null:
 		_warm_up.queue_free()
 		_warm_up = null
@@ -891,6 +919,33 @@ func _update_arrival(delta: float) -> void:
 			relief_view.hurry = veil.up
 			forest.presse = veil.up
 			VisualSettings.allure().presser(veil.up)
+
+
+## Le pays est là (le voile se lève, ou il n'y en a pas) : on ne lit plus où l'on allait, et
+## la barque de la pierre par où l'on est venu accoste.
+func _on_arrived() -> void:
+	_settled = true
+	_veiled_for = null
+	hud.loading.text = _loading_text
+	if local_player.landing is Vector3i:
+		passage_boats.arrived_at(local_player.landing)
+	local_player.landing = null
+
+
+## Où va celui que le serveur vient de replacer : la base où il sera.
+func _going_text() -> String:
+	var at := local_player.global_position
+	var base := local_player.base_at(floori(at.x), floori(at.z))
+	return GOING_TEXT % base["name"] if not base.is_empty() else _loading_text
+
+
+## La contrée où il est, comme la note le carnet (JournalKeeper.region_at).
+func _region_here() -> String:
+	var at := local_player.global_position
+	var x := floori(at.x)
+	var z := floori(at.z)
+	var col := world.shape.column(x, z)
+	return Journal.region_of(col.y, world.shape.continentalness(x, z), at.y, col.x)
 
 
 ## Le repère « Là où tu as perdu connaissance » s'efface quand on y revient.

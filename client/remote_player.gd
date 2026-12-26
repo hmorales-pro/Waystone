@@ -17,6 +17,9 @@ extends Node3D
 ## position dans le monde a toujours du retard sur le radeau (elle fait
 ## l'aller-retour par le serveur) : la suivre le laisserait derrière.
 
+## Le serveur l'a déplacé d'un coup, trop loin pour y aller en marchant.
+signal jumped(from: Vector3, to: Vector3)
+
 ## Points sondés sous ses pieds (fois WS.PLAYER_RADIUS * PROBE_SPREAD) : le
 ## centre et le bord de son corps.
 const PROBE_DIRS: Array[Vector3] = [Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
@@ -136,6 +139,8 @@ func set_state(state: Array) -> void:
 	var shown := carrier.global_transform * _local_target if carrier != null else _target_position
 	# Premier état, ou saut trop grand (téléportation) : on y va directement.
 	if not _has_state or position.distance_to(shown) > WS.REMOTE_PLAYER_SNAP_DISTANCE:
+		if _has_state:
+			jumped.emit(position, shown)
 		position = shown
 		_local_pos = _local_target
 		rotation.y = _target_yaw

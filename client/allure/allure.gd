@@ -93,6 +93,13 @@ func matiere_voile() -> Material:
 		return matiere(preload("res://client/allure/voile.gdshader")))
 
 
+## Les barques d'une pierre de passage et l'eau où elles tournent (PassageBoats), voir
+## barque.gdshaderinc.
+func matiere_barque() -> Material:
+	return garde("barque", func() -> Material:
+		return matiere(preload("res://client/allure/barque.gdshader")))
+
+
 ## Les arbres entiers, bois et feuillage (COLOR.a : 1 feuillage, 0 bois).
 func matiere_arbre() -> Material:
 	return garde("arbre", func() -> Material:
@@ -346,6 +353,11 @@ func regler_environnement(_env: Environment, soleil: DirectionalLight3D) -> void
 ## peut tout y remplacer (ciel.sun, ciel.moon, env, ciel.time, ciel.daylight).
 func appliquer_heure(_ciel: SkyController, _env: Environment) -> void:
 	pass
+
+
+## Part allumée (0 à 1) des petites lampes à l'heure `t` : celles des barques.
+func part_lampes(t: float) -> float:
+	return DayCycle.night_factor(t)
 
 
 ## Densité de la brume en pleine carte (s'épaissit d'elle-même au bord du monde).

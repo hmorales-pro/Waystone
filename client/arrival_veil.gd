@@ -3,7 +3,8 @@ extends TextureRect
 ## Voile de l'arrivée : cache le pays tant qu'il n'est pas bâti autour du joueur
 ## (sinon la mer nue, des arbres dans le ciel), puis s'efface en fondu. Le monde
 ## se dessine dessous dès le début : la carte graphique prépare ses programmes à
-## ce moment-là. Un petit rivage s'y peint à mesure que le pays arrive. Affichage
+## ce moment-là. Un petit rivage s'y peint à mesure que le pays arrive ; ensuite,
+## d'un lieu à l'autre du monde, le paysage de la contrée où l'on va. Affichage
 ## seulement (Hud, scenes/game.gd) ; jamais dans une partie sans écran.
 
 ## Le voile vient de se lever (il s'efface encore quelques instants).
@@ -46,7 +47,10 @@ static func has_screen() -> bool:
 	return DisplayServer.get_name() != "headless"
 
 
-func raise() -> void:
+## `region` : la contrée où l'on arrive, peinte dessus (RegionSketch) ; sans paysage à
+## elle, le petit rivage.
+func raise(region := RegionSketch.ARRIVAL) -> void:
+	_sketch.region = region if RegionSketch.has(region) else RegionSketch.ARRIVAL
 	if _tween != null:
 		_tween.kill()
 	up = true

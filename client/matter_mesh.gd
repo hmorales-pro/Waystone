@@ -718,6 +718,9 @@ static func boat(s: Sculpt, at: Transform3D, cloth: Color, band: Color) -> void:
 			s.quad(spot.call(a[0], a[2], a[1] * z), spot.call(b[0], b[2], b[1] * z), spot.call(b[0], -0.02, b[1] * z * 0.3), spot.call(a[0], -0.02, a[1] * z * 0.3),
 				(at.basis * Vector3(0.0, -0.35, z)).normalized(), wood.lightened(0.10 if z > 0.0 else 0.0))
 		s.quad(spot.call(a[0], a[2], -a[1]), spot.call(b[0], b[2], -b[1]), spot.call(b[0], b[2], b[1]), spot.call(a[0], a[2], a[1]), up, PALE_WOOD)
+	var stern: Array = ribs[0]
+	s.quad(spot.call(stern[0], stern[2], -stern[1]), spot.call(stern[0], stern[2], stern[1]), spot.call(stern[0], -0.02, stern[1] * 0.3), spot.call(stern[0], -0.02, -stern[1] * 0.3),
+		-at.basis.x.normalized(), wood.darkened(0.08))
 	s.piece()
 	s.tube([spot.call(0.03, 0.02, 0.0), spot.call(0.03, MAST, 0.0)], [0.013, 0.009], [wood.darkened(0.1), wood], 4, at.basis.x, false, false)
 	# La toile, du haut en bas : la vergue la tient en biais, le vent la creuse.

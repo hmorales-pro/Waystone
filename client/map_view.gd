@@ -8,7 +8,8 @@ extends Control
 ## leur nom au survol de la souris, et leur légende. Jalon 10 : le repère
 ## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
 ## seulement, effacée quand on y revient : scenes/game.gd). Jalon 11 : les radeaux
-## (raft_layer).
+## (raft_layer), et une petite coupe devant le nom des bases que l'on rejoint par une
+## pierre de passage (PassageBook) ; on ne part jamais d'ici.
 
 const BASE_OWN_COLOR := UiStyle.OCHRE
 const BASE_GUEST_COLOR := Color("7bd389")
@@ -66,6 +67,7 @@ const LAYER_MOTHER := "mother"
 const LAYER_MOTHER_LIT := "mother_lit"
 const LAYER_RAFT := "raft"
 const LAYER_RAFT_OTHER := "raft_other"
+const LAYER_PASSAGE := "passage"
 const RAFT_COLOR := UiStyle.WOOD
 const STONE_INK := UiStyle.INK
 const STONE_HALO := Color(UiStyle.CREAM, 0.85)
@@ -95,6 +97,12 @@ const LEGEND_RAFTS: Array[Dictionary] = [
 	{"symbol": LAYER_RAFT, "text": "ton radeau, la proue en pointe"},
 	{"symbol": LAYER_RAFT_OTHER, "text": "radeau d'un autre"},
 ]
+
+## Légende des pierres de passage, s'il y a une base que l'on rejoint par l'une d'elles.
+const LEGEND_PASSAGES: Array[Dictionary] = [{"symbol": LAYER_PASSAGE, "text": "base reliée"}]
+## La petite coupe devant le nom d'une base : demi-hauteur, et ce qu'elle prend au nom (px).
+const CUP_SIZE := 7.0
+const CUP_ROOM := 19.0
 
 ## Chez soi à bord, et taille du radeau sous la flèche du joueur (raft_radius).
 const HOME_OWN_TEXT := "Chez toi"
@@ -242,8 +250,8 @@ static func land_color(biome: int, top: int) -> Color:
 ## Entrées de la légende : [{color, text}], un par biome terrestre ; avec
 ## `stones` (le monde a des pierres de chemin), puis [{symbol, text}], un par
 ## symbole des pierres ({text} seul : la suite de la ligne d'avant), puis ceux des
-## radeaux de `shown_rafts` (raft_layer).
-static func legend_entries(stones := false, shown_rafts: Array[Dictionary] = []) -> Array[Dictionary]:
+## radeaux de `shown_rafts` (raft_layer), et la coupe des bases reliées (`passages`).
+static func legend_entries(stones := false, shown_rafts: Array[Dictionary] = [], passages := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for b in Biomes.LAND:
 		out.append({"color": Biomes.get_map_color(b), "text": Biomes.legend_text(b)})
@@ -252,6 +260,18 @@ static func legend_entries(stones := false, shown_rafts: Array[Dictionary] = [])
 	for line in LEGEND_RAFTS:
 		if shown_rafts.any(func(e: Dictionary) -> bool: return e["kind"] == line["symbol"]):
 			out.append(line)
+	if passages:
+		out.append_array(LEGEND_PASSAGES)
+	return out
+
+
+## Les bases que l'on rejoint par une pierre de passage (id -> true).
+func linked_bases() -> Dictionary:
+	var out := {}
+	if player != null and is_instance_valid(player) and player.passages != null:
+		for id: int in player.bases:
+			if player.passages.linked(id):
+				out[id] = true
 	return out
 
 
@@ -406,7 +426,8 @@ func _draw() -> void:
 	var floating: Array[Dictionary] = []
 	if here:
 		floating = raft_layer(rafts.values().filter(is_instance_valid), player.global_position, player.owns)
-	_draw_legend(font, r, ws != null and ws.has_any(), floating)
+	var linked := linked_bases()
+	_draw_legend(font, r, ws != null and ws.has_any(), floating, not linked.is_empty())
 	if not here:
 		return
 	var layer := waystone_layer(ws)
@@ -430,7 +451,7 @@ func _draw() -> void:
 		var p := world_to_screen(t.x + 0.5, t.z + 0.5)
 		draw_texture_rect(BlockIcons.icon(Blocks.TOTEM), Rect2(p - Vector2.ONE * BASE_ICON / 2.0, Vector2.ONE * BASE_ICON), false)
 		var text: String = base["name"] + (" (chez toi)" if id == home_id else "")
-		_draw_label_near(font, p, text, stars, r)
+		_draw_label_near(font, p, text, stars, r, FAINT_MARK_SIZE, linked.has(id))
 	var home_raft: int = home_raft_getter.call() if home_raft_getter.is_valid() else 0
 	var arrow := world_to_screen(player.global_position.x, player.global_position.z)
 	for e in floating:
@@ -503,10 +524,14 @@ func _mother_places(layer: Array[Dictionary]) -> Array[Vector3]:
 
 
 ## Un nom à côté de ce qui est en `at` (de rayon `radius`), là où il ne couvre aucun
-## des `obstacles`.
-func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE) -> void:
+## des `obstacles` ; `cup` : une petite coupe devant (base reliée).
+func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE, cup := false) -> void:
+	var lead := CUP_ROOM if cup else 0.0
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
-	_draw_label(font, faint_label_rect(at, text_size, obstacles, frame, radius).position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), text)
+	var box := faint_label_rect(at, text_size + Vector2(lead, 0.0), obstacles, frame, radius)
+	if cup:
+		_draw_symbol(LAYER_PASSAGE, Vector2(box.position.x + CUP_SIZE, box.get_center().y), CUP_SIZE)
+	_draw_label(font, box.position + Vector2(lead, font.get_ascent(LABEL_FONT_SIZE)), text)
 
 
 ## Cadre (écran) du texte du repère posé en `at`, de taille `text_size` : à
@@ -554,12 +579,13 @@ static func tooltip_rect(at: Vector2, radius: float, text_size: Vector2, frame: 
 	return Rect2(pos, size)
 
 
-## Légende biome → ressource, puis les symboles des pierres (`stones`).
+## Légende biome → ressource, puis les symboles des pierres (`stones`), des radeaux
+## (`floating`), des bases reliées (`passages`).
 ## Elle se place dans la colonne de droite, sous le titre, pour ne cacher ni la terre
 ## ni les repères, et la rose des vents au-dessous ; si l'écran est trop étroit, elle
 ## passe en bas à droite de la carte, sur son papier.
-func _draw_legend(font: Font, r: Rect2, stones: bool, floating: Array[Dictionary]) -> void:
-	var entries := legend_entries(stones, floating)
+func _draw_legend(font: Font, r: Rect2, stones: bool, floating: Array[Dictionary], passages: bool) -> void:
+	var entries := legend_entries(stones, floating, passages)
 	var box := legend_rect(font, r, entries)
 	if box.intersects(r):
 		draw_style_box(_tooltip_style, box)
@@ -660,6 +686,8 @@ func _draw_symbol(kind: String, at: Vector2, r: float, yaw := 0.0, clear := fals
 		LAYER_RAFT, LAYER_RAFT_OTHER:
 			WaystoneMarks.draw_raft(self, at, r, yaw, kind == LAYER_RAFT_OTHER, STONE_INK, Color(RAFT_COLOR, RAFT_CLEAR if clear else 1.0),
 				WS.MAP_STONE_LINE, STONE_HALO)
+		LAYER_PASSAGE:
+			WaystoneMarks.draw_cup(self, at, r, STONE_INK, UiStyle.PAPER, UiStyle.INK_SOFT, WS.MAP_STONE_LINE * 0.8, STONE_HALO)
 		LAYER_ZONE:
 			WaystoneMarks.draw_zone(self, at, r, ZONE_COLOR, WS.MAP_STONE_LINE)
 		LAYER_VEIN_ZONE:

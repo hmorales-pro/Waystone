@@ -160,6 +160,11 @@ func feet_y(x: float, z: float, y: int) -> float:
 	return shown_top(x, z, y)
 
 
+## Hauteur montrée, ici, de ce qui porte l'objet posé dans la case `cell`.
+func support_y(cell: Vector3i) -> float:
+	return _shown_ground(cell.x, cell.z).appui(cell.x, cell.y, cell.z) if relief != null else float(cell.y)
+
+
 ## Hauteur montrée, en (x, z), de la face du dessus que la grille met à `y`.
 func shown_top(x: float, z: float, y: int) -> float:
 	var cell := Vector3i(floori(x), y, floori(z))

@@ -913,24 +913,3 @@ func case_visee(code: int, point: Vector3, normal: Vector3) -> Array[Vector3i]:
 				side = d
 				cell = Vector3i(top.x, y, top.z)
 	return [cell, side]
-
-
-## Hauteur montrée du sol sous un objet posé dans la case (x, y, z) (monde) :
-## milieu du dessus du bloc naturel qui le porte, sinon `y`.
-func appui(x: int, y: int, z: int) -> float:
-	var lx := x - x0
-	var lz := z - z0
-	if lx < 0 or lz < 0 or lx >= SIZE or lz >= SIZE or _nat[_id(lx, y - 1, lz)] == 0:
-		return y
-	return (corner_cached(lx, y, lz).y + corner_cached(lx + 1, y, lz).y + corner_cached(lx, y, lz + 1).y
-		+ corner_cached(lx + 1, y, lz + 1).y) * 0.25
-
-
-## Le plus bas de ce même sol : sur une pente, un pied qui s'arrêterait à `appui`
-## laisserait voir le jour du côté d'en bas.
-func appui_bas(x: int, y: int, z: int) -> float:
-	var lx := x - x0
-	var lz := z - z0
-	if lx < 0 or lz < 0 or lx >= SIZE or lz >= SIZE or _nat[_id(lx, y - 1, lz)] == 0:
-		return y
-	return minf(minf(corner_cached(lx, y, lz).y, corner_cached(lx + 1, y, lz).y), minf(corner_cached(lx, y, lz + 1).y, corner_cached(lx + 1, y, lz + 1).y))

@@ -2,10 +2,11 @@ class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
 ## vitre, feuilles posées, Passeur de dos et ce qu'il tient, bête, rochers des
-## filons, repère de visée, voile d'un radeau, lumière d'une lanterne), dessiné
-## quelques images derrière le voile (ArrivalVeil) : la carte graphique prépare
-## ses programmes là, plutôt qu'à la première planche posée. Affichage seul,
-## effacé avant que le voile se lève ; rien n'entre dans le monde.
+## filons, repère de visée, voile d'un radeau, barque d'une pierre de passage,
+## lumière d'une lanterne), dessiné quelques images derrière le voile
+## (ArrivalVeil) : la carte graphique prépare ses programmes là, plutôt qu'à la
+## première planche posée. Affichage seul, effacé avant que le voile se lève ;
+## rien n'entre dans le monde.
 
 const COTE := 4 # blocs : côté de la cabane
 const TOUJOURS := 4096.0 # blocs : dessiné même derrière l'œil
@@ -68,6 +69,10 @@ func _ready() -> void:
 	voile.material_override = _relief.allure.matiere_voile()
 	add_child(voile)
 	voile.global_position = _joueur.global_position
+	var barque := PassageBoats.new_node(_relief.allure.matiere_barque())
+	PassageBoats.show_pieces(barque, PassageBoats.pieces_of(1, false, NAN, false, true))
+	add_child(barque)
+	barque.global_position = _joueur.global_position
 	var facette := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
 	var cerne := MeshInstance3D.new() # le liseré et le voile d'un charbon visé
 	cerne.mesh = TargetMarker.build(PackedVector3Array(), true, [], PackedVector3Array(), facette, facette)
