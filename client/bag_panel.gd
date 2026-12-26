@@ -12,7 +12,8 @@ extends CenterContainer
 ##   chose.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (gras s'il y en a assez, sinon pâle avec où le
-##   trouver), le poste qui manque (« près d'un feu de camp »), et ce qui se peut
+##   trouver), ce qu'elle attend (« une fois la Pierre-Mère embrasée ») ou le poste qui
+##   manque (« près d'un feu de camp »), et ce qui se peut
 ##   faire : « Faire », « 5 fois ». En tête, celle que la piste demande et celles qui se
 ##   peuvent ; puis celles des postes à portée, le feu avant l'établi (recipe_order).
 ##   Le serveur fabrique (pas de prédiction ici).
@@ -90,6 +91,8 @@ var interaction: BlockInteraction
 ## Règles du monde (Hud.set_rules) : avec appétit, la nourriture se mange d'ici
 ## (bouton) ; sans, une note le dit.
 var rules := WorldRules.new()
+## Pierres de chemin du monde (Hud.waystones), que des recettes attendent ; null : inconnues.
+var waystones: Waystones
 ## Recette que la piste du moment demande (Hud.open_bag), "" s'il n'y en a pas.
 var wanted := ""
 ## Dernier message du jeu (Hud._update_notices), "" s'il n'y en a pas.
@@ -120,6 +123,7 @@ var _shown_recipes := ""
 ## vient de cliquer reste sous la souris.
 var _first: Array[String] = []
 var _stations := {}
+var _needs: Array = [] # où en est ce qu'attend chaque recette (need_of)
 var _station_timer := 0.0
 var _panel: PanelContainer
 ## Blocs, provisions et outils : la colonne défile quand l'écran est trop bas
@@ -258,6 +262,7 @@ func open_bag() -> void:
 	_shown_recipes = ""
 	_first.clear()
 	_stations = _check_stations()
+	_needs = Recipes.LIST.map(need_of)
 	_station_timer = WS.CRAFT_STATION_CHECK_INTERVAL
 	_scroll.scroll_vertical = 0
 	_recipe_scroll.scroll_vertical = 0
@@ -265,7 +270,8 @@ func open_bag() -> void:
 
 
 ## Sac ouvert : un poste (établi, feu de camp) peut apparaître ou disparaître
-## (posé ou cassé par un autre joueur) ; on le vérifie régulièrement.
+## (posé ou cassé par un autre joueur), et la Pierre-Mère s'embraser ; on le vérifie
+## régulièrement.
 func _process(delta: float) -> void:
 	if not visible:
 		return
@@ -274,8 +280,10 @@ func _process(delta: float) -> void:
 		return
 	_station_timer = WS.CRAFT_STATION_CHECK_INTERVAL
 	var now := _check_stations()
-	if now != _stations:
+	var needs := Recipes.LIST.map(need_of)
+	if now != _stations or needs != _needs:
 		_stations = now
+		_needs = needs
 		_first.clear()
 		_refresh()
 
@@ -420,7 +428,7 @@ func _refresh() -> void:
 	if key != _shown:
 		_shown = key
 		_rebuild_grid()
-	var recipes_key := str([inventory.to_network(), _stations])
+	var recipes_key := str([inventory.to_network(), _stations, _needs])
 	if recipes_key != _shown_recipes:
 		_shown_recipes = recipes_key
 		_rebuild_recipes()
@@ -552,6 +560,11 @@ func is_station_ok(station: String) -> bool:
 	return station == Recipes.STATION_NONE or _stations.get(station, false)
 
 
+## Où en est ce qu'attend la recette `r` dans ce monde (Recipes.need_of).
+func need_of(r: Dictionary) -> Recipes.Need:
+	return Recipes.need_of(r, rules, waystones)
+
+
 ## Texte d'un ingrédient : « Mousse luisante 0/1 (marais) » s'il en manque
 ## (avec où le trouver), « Planches 2/1 » sinon.
 static func ingredient_text(entry: Variant, have: int, need: int) -> String:
@@ -594,7 +607,7 @@ func _raise_recipes() -> void:
 	if _first.is_empty() and not Recipes.find(wanted).is_empty():
 		_first.append(wanted)
 	for r in _station_order():
-		if not _first.has(r["key"]) and Recipes.refusal(inventory, r, 1, is_station_ok(r["station"])).is_empty():
+		if not _first.has(r["key"]) and Recipes.refusal(inventory, r, 1, is_station_ok(r["station"]), need_of(r)).is_empty():
 			_first.append(r["key"])
 
 
@@ -627,7 +640,8 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_theme_constant_override("separation", 0)
 	line.add_child(text)
-	# Titre, et à côté (la ligne ne grandit pas) la mention du poste qui manque.
+	# Titre, et à côté (la ligne ne grandit pas) une seule mention : on l'a déjà, ce
+	# qu'elle attend, le poste qui manque.
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", SEPARATION)
 	text.add_child(head)
@@ -635,8 +649,11 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	head.add_child(UiStyle.label(made if r["n"] == 1 else "%s ×%d" % [made, r["n"]], UiStyle.SLOT_LABEL))
 	var station_ok := is_station_ok(r["station"])
 	var owned := Recipes.is_owned(inventory, r)
-	if owned or not station_ok:
-		var hint := UiStyle.label(OWNED_TEXT if owned else Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN), UiStyle.AWAY_LABEL)
+	var need := need_of(r)
+	var waits := need != Recipes.Need.MET
+	if owned or waits or not station_ok:
+		var away: String = Recipes.need_text(r) if waits else Recipes.STATION_NEAR.get(r["station"], Recipes.STATION_NEAR_UNKNOWN)
+		var hint := UiStyle.label(OWNED_TEXT if owned else away, UiStyle.AWAY_LABEL)
 		hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(hint)
 	var flow := HFlowContainer.new()
@@ -645,8 +662,8 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 	var ingredients: Dictionary = r["in"]
 	for e: Variant in ingredients:
 		var have := inventory.count_of(e)
-		var need: int = ingredients[e]
-		var label := UiStyle.label(ingredient_text(e, have, need), UiStyle.DONE_LABEL if have >= need else UiStyle.NOTE_LABEL)
+		var asked: int = ingredients[e]
+		var label := UiStyle.label(ingredient_text(e, have, asked), UiStyle.DONE_LABEL if have >= asked else UiStyle.NOTE_LABEL)
 		label.name = "Ingredient_%s" % node_key(e)
 		flow.add_child(label)
 	for times: int in [1, WS.CRAFT_BATCH_BUTTON]:
@@ -656,11 +673,11 @@ func _make_recipe(r: Dictionary) -> PanelContainer:
 		button.theme_type_variation = UiStyle.SMALL_BUTTON
 		button.focus_mode = Control.FOCUS_NONE
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var refusal := Recipes.refusal(inventory, r, times, station_ok)
+		var refusal := Recipes.refusal(inventory, r, times, station_ok, need)
 		button.disabled = not refusal.is_empty()
 		# Un bouton quand on peut ; ce qui manque se lit dans la ligne. Sinon (sac
 		# plein), le premier reste là, grisé, et son infobulle dit pourquoi.
-		button.visible = not button.disabled or times == 1 and station_ok and not owned \
+		button.visible = not button.disabled or times == 1 and not waits and station_ok and not owned \
 			and Recipes.missing(inventory, r, times).is_empty()
 		# Infobulle : ce que l'on obtient, ou pourquoi c'est impossible.
 		button.tooltip_text = "Fabriquer %d %s" % [r["n"] * times, Recipes.get_display_name(r)] \

@@ -50,9 +50,7 @@ const MOTHER_LIT := 26
 const FEATHER_CUSHION := 27
 const FELT := 28
 const SHELL_MOSAIC := 29
-# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1). La voile
-# et la couchette sont ouvertes ; la pierre de passage est réservée (réglage
-# « reserved ») : personne ne peut encore en avoir.
+# Jalon 11 : ids pris d'avance, en une fois (docs/ordonnancement.md §3.1).
 const SAIL := 30
 const BUNK := 31
 const PASSAGE_STONE := 32
@@ -232,7 +230,7 @@ const DEFS := [
 	# cadre de mousse. Sa lumière est celle des lampes en tête de mât.
 	{"key": "passage_stone", "name": "Pierre de passage", "form": "basin", "carved": true, "grain": GRAIN_STONE,
 		"color": Color("d2c5ac"), "frame": Color("6d7f4b"), "mark": "passage", "mark_color": Color("7a4a2e"),
-		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_NEVER, "passage": true, "reserved": true,
+		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_NEVER, "passage": true,
 		"light": {"color": Color("ffc27a"), "energy": 0.8, "range": 5.0, "height": 0.95}},
 ]
 
@@ -421,7 +419,8 @@ static func light_sources() -> Array[int]:
 ## inconnu, les pierres de chemin (posées par le serveur seul) et les blocs
 ## réservés (is_reserved).
 const PLACEABLE: Array[int] = [STONE, DIRT, GRASS, SAND, PLANKS, LOG, LEAVES, CLAY, MUD, GLOWMOSS,
-	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC, BUNK, SAIL]
+	COAL_ORE, SNOW, WORKBENCH, GLASS, BRICKS, CUT_STONE, LANTERN, CAMPFIRE, FEATHER_CUSHION, FELT, SHELL_MOSAIC, BUNK, SAIL,
+	PASSAGE_STONE]
 
 
 static func is_placeable(id: int) -> bool:

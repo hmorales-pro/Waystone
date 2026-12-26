@@ -257,8 +257,8 @@ func _list_tests() -> void:
 	_test("générateur : banc d'essai (ms par chunk)", _test_generation_benchmark)
 	_test("bibliothèque de blocs", _test_block_library)
 	_test("blocs : ids figés, atlas, lumières", _test_block_ids)
-	_test("blocs réservés (pierre de passage) : connus, jamais obtenus, gardés, motifs", _test_reserved_blocks)
-	_test("blocs réservés : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_reserved_blocks_save)
+	_test("blocs du jalon 11 (voile, couchette, pierre de passage) : ouverts tous les trois, motifs", _test_raft_age_blocks)
+	_test("blocs du jalon 11 : un monde d'avant s'ouvre tel quel, un monde plus récent garde les siens", _test_raft_age_blocks_save)
 	_test("sels du tirage au sort : tous différents, trois réservés", _test_salts)
 	_test("pierres de chemin : blocs incassables, signes dans les deux atlas, habillage, rayon", _test_waystone_blocks)
 	_test("pierres de chemin : emplacements purs (fils, valeurs figées, banc)", _test_waystone_sites_pure)
@@ -1280,12 +1280,11 @@ func _test_block_ids() -> void:
 		and BlockLibrary.side_tile(Blocks.MUD) == BlockLibrary.base_tile(Blocks.MUD), "côtés d'herbe pour l'herbe seule")
 	check(not Blocks.light_of(Blocks.TOTEM).is_empty() and Blocks.light_of(Blocks.STONE).is_empty(), "le totem éclaire")
 	check(Blocks.is_emissive(Blocks.GLOWMOSS) and not Blocks.is_emissive(Blocks.GRASS), "la mousse brille")
-	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu, les
-	# cinq blocs des pierres de chemin (posés par le serveur seul) et les
-	# blocs réservés ; les planches en font partie.
+	# Posables : tout sauf l'air, l'eau, le totem, le bloc inconnu et les
+	# cinq blocs des pierres de chemin (posés par le serveur seul) ;
+	# les planches en font partie.
 	var not_placeable: Array[int] = [Blocks.AIR, Blocks.WATER, Blocks.TOTEM, Blocks.UNKNOWN,
-		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT,
-		Blocks.PASSAGE_STONE]
+		Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT, Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
 	for id in Blocks.COUNT:
 		var expected := not not_placeable.has(id)
 		check(Blocks.is_placeable(id) == expected, "bloc %d posable : %s" % [id, expected])
@@ -1311,46 +1310,40 @@ func _test_block_ids() -> void:
 		"verre transparent et solide")
 
 
-## Ceux des blocs du jalon 11, posés d'avance dans la table (ids 30 à 32), qui ne sont
-## pas encore ouverts : connus et solides, mais personne ne peut en avoir, en poser ni en
-## casser ; ce qu'une version plus récente en a mis dans un sac ou une barre
-## est gardé. Motifs peints dans les deux atlas, sans toucher aux autres
-## tuiles. Leur forme et leur lumière peuvent déjà être là : réservé ne dit que
-## ce que l'on ne peut pas en faire.
-func _test_reserved_blocks() -> void:
-	var ids: Array[int] = [Blocks.PASSAGE_STONE]
-	var names := ["Pierre de passage"]
-	for id in Blocks.COUNT:
-		check(Blocks.is_reserved(id) == ids.has(id), "bloc %d réservé : %s" % [id, ids.has(id)])
-	check(not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "id inconnu : pas réservé")
-	for i in ids.size():
-		var id := ids[i]
+## Les blocs du jalon 11, posés d'avance dans la table (ids 30 à 32), ouverts depuis l'un
+## après l'autre : plus aucun n'est réservé. Connus, solides ; ils se fabriquent, se portent,
+## se posent et se cassent. Ce qu'une version plus récente met dans un sac ou une barre est
+## gardé. Motifs peints dans les deux atlas, sans toucher aux autres tuiles.
+func _test_raft_age_blocks() -> void:
+	check(range(Blocks.COUNT).filter(Blocks.is_reserved).is_empty() and not Blocks.is_reserved(-1) and not Blocks.is_reserved(Blocks.COUNT), "aucun bloc réservé")
+	var names := {Blocks.SAIL: "Voile", Blocks.BUNK: "Couchette", Blocks.PASSAGE_STONE: "Pierre de passage"}
+	for id: int in names:
 		var key := Blocks.text_key(id)
-		check(Blocks.get_display_name(id) == names[i] and Blocks.id_of(key) == id and Blocks.shown(id) == id, "%s : connu, « %s »" % [key, names[i]])
+		check(Blocks.get_display_name(id) == names[id] and Blocks.id_of(key) == id and Blocks.shown(id) == id, "%s : connu, « %s »" % [key, names[id]])
 		check(Blocks.is_solid(id) and Blocks.look_of(id) == Blocks.LOOK_CRAFTED and not Blocks.is_emissive(id), "%s : solide, fabriqué, ne brille pas" % key)
-		check(not Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and not Blocks.is_replaceable(id)
-			and Blocks.is_unbreakable(id) and not Blocks.is_breakable(id), "%s : ni posable, ni remplaçable, ni cassable" % key)
-		for r: Dictionary in Recipes.LIST:
-			check(not Items.same_entry(r["out"], id) and Recipes.ingredient_count(r, id) == 0, "recette %s sans %s" % [r["key"], key])
+		check(Blocks.is_placeable(id) and not Blocks.is_unlimited(id) and not Blocks.is_replaceable(id)
+			and not Blocks.is_unbreakable(id) and Blocks.is_breakable(id) and Blocks.drop_of(id) == id, "%s : se pose, se casse, revient dans le sac" % key)
+		check(Recipes.makes(id), "%s : se fabrique" % key)
 		check(Biomes.biome_of_resource(id) < 0 and Blocks.glean_of(id).is_empty() and Blocks.family_of(id).is_empty()
 			and not Journal.is_material(id) and not CarnetContent.has_entry(Journal.MATIERES, key), "%s : ni ressource, ni matière du carnet" % key)
-		# Sac, barre et main : rien n'y entre.
+		# Sac, barre et main, et leur sauvegarde, par clé texte.
 		var inv := Inventory.new()
-		check(not inv.can_add_entry(id) and inv.add_entry(id, 5) == 0 and inv.to_save().is_empty(), "%s : pas dans le sac" % key)
+		check(inv.can_add_entry(id) and inv.add_entry(id, 5) == 5 and inv.to_save() == {key: 5}, "%s : dans le sac (%s)" % [key, inv.to_save()])
 		var bar := Hotbar.new()
-		check(not bar.assign(4, id) and Hotbar.sanitize([id, key]) == Hotbar.sanitize([]), "%s : pas dans la barre" % key)
+		check(bar.assign(4, id) and Hotbar.sanitize([id, key]).slice(0, 2) == PackedInt32Array([id, 0]), "%s : dans la barre, une fois" % key)
 		var p := ServerPlayer.new(5, "Zoe", "")
+		p.inventory.add(id)
 		p.set_held_choice(id)
-		check(p.held_choice == Blocks.AIR and not RemotePlayer.is_valid_held(id), "%s : pas dans la main" % key)
+		check(p.held_choice == id and RemotePlayer.is_valid_held(id), "%s : dans la main" % key)
 	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
 	# quels, jamais envoyés au joueur.
-	var stored := {"waystone:passage_stone": 3, "32": 2, "waystone:stone": 4}
+	var stored := {"waystone:demain": 3, str(Blocks.COUNT): 2, "waystone:passage_stone": 4}
 	var bag := Inventory.new()
 	bag.load_dict(JSON.parse_string(JSON.stringify(stored)))
-	check(bag.to_save() == stored and bag.to_network() == {"1": 4} and bag.get_count(Blocks.PASSAGE_STONE) == 0, "sac : gardés sans être montrés (%s)" % bag.to_save())
+	check(bag.to_save() == stored and bag.to_network() == {str(Blocks.PASSAGE_STONE): 4}, "sac : gardés sans être montrés (%s)" % bag.to_save())
 	var ground := Blocks.text_key(Blocks.AIR)
-	var slots := ["waystone:stone", "waystone:passage_stone", ground, "waystone:passage_stone", ground, ground, ground, ground, "waystone:totem"]
-	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
+	var slots := ["waystone:passage_stone", "waystone:demain", ground, "waystone:demain", ground, ground, ground, ground, "waystone:totem"]
+	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.PASSAGE_STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
 		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
 	_check_painted_tiles([Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE])
 	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
@@ -1368,10 +1361,10 @@ func _test_reserved_blocks() -> void:
 
 
 ## Un monde du jalon 10 (table de 30 blocs) reçoit les trois ids sans que rien
-## d'autre ne change ; les blocs réservés d'un monde plus récent se montrent et
+## d'autre ne change ; ceux d'un monde plus récent se montrent et
 ## restent ; un monde né avec un autre bloc sous l'un de ces ids ne s'ouvre
 ## pas, et reste intact.
-func _test_reserved_blocks_save() -> void:
+func _test_raft_age_blocks_save() -> void:
 	_cleanup_test_world()
 	var save := WorldSave.load_or_create(TEST_WORLD, TEST_SEED)
 	DirAccess.make_dir_recursive_absolute(save.chunks_dir())
@@ -1505,7 +1498,7 @@ func _test_waystone_blocks() -> void:
 	var stones: Array[int] = [Blocks.WAYSTONE_FOOT, Blocks.WAYSTONE_DORMANT, Blocks.WAYSTONE_LIT,
 		Blocks.MOTHER_DORMANT, Blocks.MOTHER_LIT]
 	# Incassables : le bloc inconnu et les pierres, par le réglage seul (et
-	# les blocs réservés, _test_reserved_blocks).
+	# un bloc réservé, s'il y en a).
 	for id in Blocks.COUNT:
 		var unbreakable := id == Blocks.UNKNOWN or stones.has(id) or Blocks.is_reserved(id)
 		check(Blocks.is_unbreakable(id) == unbreakable, "bloc %d incassable : %s" % [id, unbreakable])
@@ -15894,7 +15887,7 @@ func _test_carnet_content() -> void:
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.EXTEND_RAFT, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
-			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD],
+			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD, Journal.PASS_STONE],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
 			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT, Journal.HOUSE_AFLOAT],
@@ -15921,8 +15914,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 14,
-		"19 matières (11 blocs, 8 objets), les recettes et 14 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 15,
+		"19 matières (11 blocs, 8 objets), les recettes et 15 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -16201,11 +16194,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 11 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 12 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 12, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 13, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -16214,7 +16207,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 13 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 14 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)
@@ -23538,11 +23531,19 @@ func _test_solo_craft() -> void:
 	check(server.handle_craft(me, "baked_egg", 1) == "il faut être près d'un feu de camp"
 		and sp.inventory.to_save() == before, "œuf cuit près de l'établi seul : refusé, l'œuf reste")
 	server._set_block(hearth, Blocks.CAMPFIRE)
+	# La pierre de passage attend la Pierre-Mère, même à l'établi.
+	_set_inventory(Recipes.find("passage_stone")["in"])
+	before = sp.inventory.to_save()
+	check(server.handle_craft(me, "passage_stone", 1) == Recipes.NEEDS[Recipes.NEED_MOTHER_LIT]["refusal"]
+		and sp.inventory.to_save() == before, "pierre de passage, la Pierre-Mère éteinte : refusée, rien de perdu")
+	var mother := server.waystone_keeper.state.mother
+	mother.lit = true
 	for r: Dictionary in Recipes.LIST:
 		_set_inventory(r["in"])
 		var refusal := server.handle_craft(me, r["key"], 1)
 		check(refusal == "" and sp.inventory.count_of(r["out"]) == r["n"] and sp.inventory.to_save().size() == 1,
 			"%s : fabriqué(e) (%s, %s)" % [r["key"], refusal, sp.inventory.to_save()])
+	mother.lit = false
 	server._set_block(hearth, Blocks.AIR)
 	# Lots : 64 d'un coup, pas 65 ; inventaire plein.
 	_set_inventory({Blocks.LOG: WS.CRAFT_MAX_BATCH + 1})

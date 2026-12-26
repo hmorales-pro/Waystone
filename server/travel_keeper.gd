@@ -162,6 +162,7 @@ func pass_to_base(p: ServerPlayer, from: Vector3i, base_id: int) -> String:
 		return NO_ROOM_THERE
 	server._move_player_to(p, Vector3(place) + Vector3(0.5, 0.0, 0.5))
 	server.game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
+	server.journal_keeper.gesture(p, Journal.PASS_STONE)
 	return ""
 
 

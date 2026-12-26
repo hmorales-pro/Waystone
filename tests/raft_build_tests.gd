@@ -361,9 +361,10 @@ func _test_raft_aboard_only() -> void:
 	for id: int in [Blocks.AIR, Blocks.WATER, Blocks.UNKNOWN, 1500, -3]:
 		t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), id) == "bloc non posable", "ni l'air, ni l'eau, ni un bloc inconnu (%d)" % id)
 	t.check(server.handle_raft_place(5, 1, Vector3i(0, 1, 0), Blocks.STONE) == "pas dans l'inventaire", "ni ce qu'on n'a pas")
-	# Tout ce qu'un joueur peut avoir se pose à bord et se reprend.
+	# Tout ce qu'un joueur peut avoir se pose à bord et se reprend, sauf ce qui tient à un
+	# lieu : la pierre de passage, refusée plus haut.
 	var kept := true
-	for id: int in Blocks.PLACEABLE:
+	for id: int in Blocks.PLACEABLE.filter(Blocks.goes_aboard):
 		tom.inventory.add(id)
 		var had := tom.inventory.get_count(id)
 		kept = kept and server.handle_raft_place(5, 1, Vector3i(0, 1, 0), id) == "" and tom.inventory.get_count(id) == had - 1 \

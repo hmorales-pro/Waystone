@@ -18,6 +18,15 @@ func run() -> void:
 	t._test("passage : le bloc a son nom", _test_name)
 	t._test("passage : ce que le joueur en sait", _test_book)
 	await t._test_async("passage : ce que le joueur en sait, en partie", _test_book_played)
+	t._test("passage : le joueur et le serveur disent pareil", _test_same_answers)
+	await t._test_async("passage : ce que dit l'aide, ce que fait E", _test_help)
+	await t._test_async("passage : « Où aller ? »", _test_panel)
+	await t._test_async("passage : jamais deux panneaux", _test_one_panel)
+	await t._test_async("passage : la recette dans le sac", _test_bag)
+	await t._test_async("passage : ce que le jeu en dit", _test_said)
+	await t._test_async("passage : le regard à l'arrivée", _test_look)
+	await t._test_async("passage : en partie : deux bases, aller et retour", _test_play)
+	await t._test_async("passage : en partie, en cubes", _test_play.bind(false))
 
 
 func _test_name() -> void:
@@ -114,19 +123,33 @@ func _test_book() -> void:
 	s._shut(server)
 
 
+## Une partie, son joueur arrivé ; faux si elle ne s'ouvre pas. `again` : le même monde.
+func _play(again := false) -> bool:
+	if not again:
+		t._cleanup_test_world()
+	if await t._start_game() == null:
+		t.check(false, "partie d'essai")
+		return false
+	var me: ServerPlayer = t._game.server.get_player(WS.SERVER_PEER_ID)
+	var start := Time.get_ticks_msec()
+	while (not me.arrived or me.waits_ashore) and Time.get_ticks_msec() - start < 10000:
+		await t.physics_frame
+	return true
+
+
+func _leave() -> void:
+	t._stop_game()
+	t._cleanup_test_world()
+
+
 ## La partie remplit le livre et le donne au joueur : ce que chaque message y change.
 func _test_book_played() -> void:
-	t._cleanup_test_world()
-	var player: Player = await t._start_game()
-	if player == null:
-		t.check(false, "partie d'essai")
+	if not await _play():
 		return
 	var game: Node = t._game
 	var server: GameServer = game.server
+	var player: Player = game.local_player
 	var tom := server.get_player(WS.SERVER_PEER_ID)
-	var start := Time.get_ticks_msec()
-	while (not tom.arrived or tom.waits_ashore) and Time.get_ticks_msec() - start < 10000:
-		await t.physics_frame
 	var book := player.passages
 	t.check(book != null and book == game.passages and player.landing == null and not book.asleep and book.cells().is_empty(), "il l'a en entrant")
 	var changes := [0]
@@ -159,5 +182,587 @@ func _test_book_played() -> void:
 	server._remove_base(mill)
 	seen.call("une base retirée")
 	t.check(book.base_places(here).is_empty(), "elle n'y est plus")
+	_leave()
+
+
+# --- Devant la pierre --------------------------------------------------------------------
+
+## Des mondes au hasard : ce que le livre montre d'une pierre est ce que le serveur
+## accepterait, et ce qu'il en dit la raison qu'il donnerait.
+func _test_same_answers() -> void:
+	var server: GameServer = s._open()[0]
+	var tom: ServerPlayer = s._enter(server, 5, "Tom")
+	var lea: ServerPlayer = s._enter(server, 6, "Léa")
+	var owners: Array[ServerPlayer] = [tom, lea, lea, tom, lea, lea]
+	var houses: Array[BaseManager.BaseData] = []
+	for i in owners.size():
+		houses.append(s._house(server, owners[i], s.SKY + s.FAR * i, "Maison %d" % i))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var asked := 0
+	var wrong := []
+	var kinds := {}
+	for round in 40:
+		tom.visited = VisitedBases.new()
+		for house in houses:
+			server.world.apply_block_change(house.totem + s.BESIDE, Blocks.PASSAGE_STONE if rng.randf() < 0.7 else Blocks.AIR)
+			house.guests = {tom.key: "Tom"} if house.owner_key == lea.key and rng.randf() < 0.6 else {}
+			if house.owner_key == tom.key or rng.randf() < 0.6:
+				tom.visited.note(house.id, house.totem)
+		var me := Player.new()
+		var book := _book(server, tom, me)
+		for from in houses:
+			var stone: Vector3i = from.totem + s.BESIDE
+			if not Blocks.is_passage(server.world.get_block(stone)):
+				continue
+			tom.position = Vector3(stone) + Vector3(1.5, 0.0, 0.5)
+			var answer := book.at_stone(stone, tom.position + Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+			var open: Array = [answer["go"]] if answer.has("go") else answer.get("choose", []).filter(func(place: Dictionary) -> bool: return place["shut"] == Passages.Shut.NO)
+			for to in houses:
+				var refusal := server.travel_keeper.passage_refusal(tom, stone, to.id)
+				asked += 1
+				if (refusal == "") != open.any(func(place: Dictionary) -> bool: return place["id"] == to.id):
+					wrong.append([round, from.name, to.name, refusal, answer])
+				elif answer.has("say") and refusal == answer["say"]:
+					kinds[TravelKeeper.NEVER_SEEN] = true
+			if answer.has("say"):
+				kinds[answer["say"].left(12)] = true
+		me.free()
+	t.check(wrong.is_empty() and asked > 500, "%d départs : ce qu'il montre ouvert l'est, le reste non (%s)" % [asked, wrong.slice(0, 2)])
+	t.check(kinds.has(TravelKeeper.NEVER_SEEN) and kinds.size() >= 4, "et rien d'ouvert, de plusieurs façons (%s)" % [kinds.keys()])
+	s._shut(server)
+
+
+## Les neuf réponses d'une pierre : ce que l'on en lit et ce que fait E, chaque fois ensemble.
+func _test_help() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var player: Player = game.local_player
+	var hud: Hud = game.hud
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var lea := ServerPlayer.new(6, "Léa", "")
+	var waited := [0]
+	server.travel_keeper.clock = func() -> int: # il a toujours laissé passer le temps qu'il faut
+		waited[0] += 10000
+		return Time.get_ticks_msec() + waited[0]
+	var guest := {me.key: me.nickname}
+	var share := func(base: BaseManager.BaseData) -> void: server._broadcast_base(base)
+	# Devant la pierre `cell` : l'aide, puis où mène E, ou « la liste », ou null.
+	var press := func(cell: Vector3i) -> Array:
+		var stand := Vector3(cell) + Vector3(1.5, 0.0, 0.5)
+		t._teleport(player, stand)
+		me.waits_ashore = false
+		player.interaction.target = cell
+		var said := hud.hint()
+		player.interact()
+		var done: Variant = null
+		if hud.travel_panel.visible:
+			done = "la liste"
+			hud.travel_panel.close_panel()
+		elif player.global_position != stand:
+			done = player.base_at(floori(player.global_position.x), floori(player.global_position.z)).get("name")
+		return [said, done]
+	var says := func(text: String) -> Array: return [[Hud._gesture([], text)], null]
+	var goes := func(text: String, where: String) -> Array: return [[Hud._gesture(["interact"], text)], where]
+	var come := func(base: BaseManager.BaseData) -> void:
+		me.position = Vector3(base.totem)
+		server.travel_keeper.player_sampled(me)
+
+	# Invité dans une base de Léa sur deux.
+	var mill: BaseManager.BaseData = s._house(server, lea, s.SKY, "Le moulin")
+	mill.guests = guest
+	var light: BaseManager.BaseData = s._house(server, lea, s.SKY + s.FAR, "Le phare")
+	share.call(mill)
+	share.call(light)
+	come.call(mill)
+	var at_mill: Vector3i = s._put_stone(server, mill)
+	t.check(press.call(at_mill) == says.call("Fonde une autre base (un totem), et poses-y aussi une pierre de passage : elles se répondront."), "elle est seule : quoi faire")
+	var at_light: Vector3i = s._put_stone(server, light)
+	t.check(press.call(at_mill) == says.call("Elle mène aux autres bases de Léa : demande-lui de t'y inviter."), "elle ne répond qu'à une base fermée pour lui")
+	t.check(press.call(at_light) == says.call("La pierre de passage de Léa."), "et de l'autre, il n'est pas invité")
+	# Sa cabane, sans pierre puis avec.
+	var cabin: BaseManager.BaseData = s._house(server, me, s.SKY + s.FAR * 2)
+	share.call(cabin)
+	t.check(press.call(at_mill) == says.call("Pose une pierre de passage à « La cabane du haut » aussi : elles se répondront."), "sa cabane n'en a pas")
+	var at_cabin: Vector3i = s._put_stone(server, cabin)
+	t.check(press.call(at_mill) == goes.call("rejoindre « La cabane du haut »", "La cabane du haut"), "un seul lieu : on y va")
+	t.check(press.call(at_cabin) == goes.call("rejoindre « Le moulin »", "Le moulin"), "et on en revient")
+	var tower: BaseManager.BaseData = s._house(server, me, s.SKY + s.FAR * 3, "La tour")
+	share.call(tower)
+	t.check(press.call(at_cabin) == goes.call("rejoindre « Le moulin »", "Le moulin"), "une base sans pierre n'y change rien")
+	# Une base où il n'est jamais venu : la liste la montre, même s'il n'y a qu'un lieu ouvert.
+	light.guests = guest
+	share.call(light)
+	t.check(press.call(at_cabin) == goes.call("choisir où aller", "la liste"), "un lieu ouvert, un autre à visiter")
+	mill.guests = {}
+	share.call(mill)
+	t.check(press.call(at_cabin) == says.call("Va une première fois à « Le phare » : ensuite, la pierre t'y mènera."), "seulement celui-là : il faut y aller")
+	mill.guests = guest
+	share.call(mill)
+	come.call(light)
+	t.check(press.call(at_cabin) == goes.call("choisir où aller", "la liste"), "deux lieux ouverts")
+	# Le reste.
+	var lost: Vector3i = s.SKY + Vector3i(60, 0, 0)
+	server.world.apply_block_change(lost, Blocks.PASSAGE_STONE)
+	t.check(press.call(lost) == says.call("Cette pierre n'est dans aucune base : reprends-la, et pose-la près d'un totem."), "hors de toute base")
+	player.passages.asleep = true
+	t.check(press.call(at_cabin) == says.call("Les pierres de passage dorment pour cette partie."), "endormies")
+	player.passages.asleep = false
+	server.world.apply_block_change(at_cabin, Blocks.AIR)
+	t.check(press.call(at_cabin)[0].is_empty() and not player.interact_with_passage(), "plus de pierre : E passe à la suite")
+	_leave()
+
+
+# --- Les papiers ---------------------------------------------------------------------------
+
+static func _place(id: int, name: String, by: String, at: Vector3i, shut := Passages.Shut.NO) -> Dictionary:
+	return {"kind": Passages.KIND_BASE, "id": id, "key": "", "name": name, "by": by, "at": at, "shut": shut}
+
+
+func _test_panel() -> void:
+	var headless_size: Vector2i = t.root.size
+	t.root.size = Vector2i(1280, 720) # sans affichage, 64 pixels : aucun clic n'atteindrait une ligne
+	var window := Control.new()
+	window.size = t.root.size
+	t.root.add_child(window)
+	var panel := TravelPanel.new()
+	window.add_child(panel)
+	var eye := Vector3(0.5, 10.0, 0.5)
+	var by_id := func(id: int) -> Control: return panel.get_row(id)
+	var focused := func() -> Control: return t.root.gui_get_focus_owner()
+	var asked := []
+	panel.chosen.connect(func(place: Dictionary) -> void: asked.append(place["id"]))
+	var closed := [0]
+	panel.closed.connect(func() -> void: closed[0] += 1)
+	var places: Array[Dictionary] = [_place(1, "La tour", "", Vector3i(0, 0, 90), Passages.Shut.NO_STONE), _place(2, "Le phare", "Léa", Vector3i(50, 0, 0), Passages.Shut.NEVER_SEEN),
+		_place(3, "Le moulin", "Léa", Vector3i(4, 0, 0)), _place(4, "La cabane du haut", "", Vector3i(226, 0, -226))]
+	places = Passages.from_here(places, eye)
+	panel.open(places, eye)
+	await t._frames(2)
+	t.check(Array(panel.get_texts()) == ["Où aller ?", "La cabane du haut", "au nord-est, à 320 blocs", "Le moulin", "chez Léa · tout près",
+		"La tour", "pas encore de pierre de passage", "Le phare", "chez Léa · vas-y une première fois", KeyLabels.fill(BasePanel.CLOSE_TEXT)], "ses mots, dans l'ordre (%s)" % [panel.get_texts()])
+	t.check([4, 3].all(func(id: int) -> bool: return by_id.call(id) is Button) and not [1, 2].any(func(id: int) -> bool: return by_id.call(id) is Button), "les lieux fermés ne se choisissent pas")
+	t.check(focused.call() == by_id.call(4), "le clavier sur le premier lieu")
+	# Au clavier : bas, encore bas (au bouton de fermeture), haut.
+	t.root.push_input(t._key(KEY_DOWN))
+	t.check(focused.call() == by_id.call(3), "bas : le lieu suivant")
+	var row: Control = by_id.call(3)
+	panel.open(places, eye + Vector3(0.1, 0, 0))
+	t.check(by_id.call(3) == row, "rien n'a changé : rien n'est refait")
+	places[3]["shut"] = Passages.Shut.NO
+	panel.open(Passages.from_here(places, eye), eye)
+	t.check(by_id.call(3) != row and focused.call() == by_id.call(3) and by_id.call(2) is Button, "le phare s'ouvre : la liste le dit, et l'on reste au moulin")
+	var tap := func(key: Key) -> void: # un bouton ne répond qu'au relâchement
+		for down: bool in [true, false]:
+			var e: InputEventKey = t._key(key)
+			e.pressed = down
+			t.root.push_input(e)
+	tap.call(KEY_ENTER)
+	t.check(asked == [3], "Entrée : on y va (%s)" % [asked])
+	tap.call(KEY_SPACE)
+	t.check(asked == [3] and panel.visible, "Espace ne choisit rien")
+	# À la souris : un clic parti avant que la liste ne soit là ne compte pas.
+	await t._frames(2)
+	var click := func(id: int) -> void: t._click(by_id.call(id).get_global_rect().get_center())
+	panel._since = Time.get_ticks_msec()
+	click.call(4)
+	t.check(asked == [3], "un clic trop tôt : rien")
+	panel._since = Time.get_ticks_msec() - TravelPanel.CLICK_GUARD_MS
+	click.call(4)
+	t.check(asked == [3, 4], "puis il compte (%s)" % [asked])
+	for action: String in ["interact", "pause"]:
+		closed[0] = 0
+		panel.open(places, eye)
+		t.root.push_input(_press_of(action))
+		t.check(not panel.visible and closed[0] == 1, "%s : fermée" % action)
+	# Peu ou beaucoup de lieux, une grande ou une petite fenêtre : des lignes entières, dedans.
+	for size: Vector2 in [Vector2(1280, 720), Vector2(960, 540), Vector2(1920, 1080)]:
+		window.size = size
+		for n: int in [1, 5, 16]:
+			var many: Array[Dictionary] = []
+			for i in n:
+				many.append(_place(10 + i, "Le refuge du bout du lac" if i == 0 else "Base %d" % i, "Léa" if i % 2 else "", Vector3i(0, 0, 20 * (i + 1)), Passages.Shut.NO if i < maxi(n - 2, 1) else Passages.Shut.NO_STONE))
+			panel.open(many, eye)
+			await t._frames(2)
+			var paper := panel.paper_rect()
+			var list: ScrollContainer = panel._scroll
+			var shown := (list.size.y + TravelPanel.ROW_GAP) / (WorldRow.HEIGHT + TravelPanel.ROW_GAP)
+			t.check(Rect2(Vector2.ZERO, size).encloses(paper) and is_equal_approx(shown, roundf(shown)) and shown >= mini(n, TravelPanel.ROWS_LEAST),
+				"%d lieux dans %s : %s lignes, papier %s" % [n, size, shown, paper])
+			for i in n:
+				t.root.push_input(t._key(KEY_DOWN))
+			await t._frames(2)
+			var last: Control = by_id.call(10 + maxi(n - 2, 1) - 1)
+			last.grab_focus()
+			await t._frames(2)
+			t.check(list.get_global_rect().encloses(last.get_global_rect()), "%d lieux dans %s : le dernier se montre" % [n, size])
+			panel.close_panel()
+	window.free()
+	t.root.size = headless_size
+
+
+## L'appui sur la touche de `action`.
+static func _press_of(action: String) -> InputEventKey:
+	var out: InputEventKey = InputMap.action_get_events(action).filter(func(e: InputEvent) -> bool: return e is InputEventKey)[0].duplicate()
+	out.pressed = true
+	return out
+
+
+## Le joueur devant la pierre de sa cabane, dans le ciel. Elle mène au moulin d'une amie, où
+## il est déjà venu, et mènerait à son phare : [la case de sa pierre, le moulin, le phare].
+func _three_houses() -> Array:
+	var server: GameServer = t._game.server
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var lea := ServerPlayer.new(6, "Léa", "")
+	var cabin: BaseManager.BaseData = s._house(server, me, s.SKY)
+	var mill: BaseManager.BaseData = s._house(server, lea, s.SKY + s.FAR, "Le moulin")
+	var light: BaseManager.BaseData = s._house(server, lea, s.SKY - s.FAR, "Le phare")
+	var here: Vector3i = s._put_stone(server, cabin)
+	for base: BaseManager.BaseData in [cabin, mill, light]:
+		if base != cabin:
+			base.guests = {me.key: me.nickname}
+			s._put_stone(server, base)
+		server._broadcast_base(base)
+	me.position = Vector3(mill.totem)
+	server.travel_keeper.player_sampled(me)
+	await t._settle_at(t._game.local_player, Vector3(here) + Vector3(2.5, 0.0, 0.5))
+	return [here, mill, light]
+
+
+## E ouvre la liste quand il y a le choix ; un autre papier la remplace, elle remplace l'autre.
+func _test_one_panel() -> void:
+	if not await _play():
+		return
+	var player: Player = t._game.local_player
+	var hud: Hud = t._game.hud
+	var server: GameServer = t._game.server
+	var all: Array = await _three_houses()
+	var here: Vector3i = all[0]
+	var papers := {"liste": hud.travel_panel, "base": hud.base_panel, "sac": hud.bag_panel, "carte": hud.map_view, "carnet": hud.journal_panel, "touches": hud.keys_panel, "pause": hud.pause_panel}
+	var shown := func() -> Array: return papers.keys().filter(func(name: String) -> bool: return papers[name].visible)
+	var look := func() -> void: t._look_toward(player, Vector3(here) + Vector3.ONE * 0.5)
+	look.call()
+	await t._frames(3)
+	t.check(player.targeted_passage() == here and hud.hint() == [Hud._gesture(["interact"], Hud.PASSAGE_CHOOSE)], "devant sa pierre, un lieu ouvert et un à visiter : « %s »" % hud.hint_text())
+	t.root.push_input(_press_of("interact"))
+	t.check(shown.call() == ["liste"] and hud.is_panel_open(), "E : la liste, un panneau comme les autres")
+	await t._frames(3)
+	t.check(shown.call() == ["liste"] and not hud.hotbar.visible and not hud.crosshair.visible, "elle reste, sans la barre ni le viseur")
+	# Les touches des autres papiers.
+	for swap: Array in [["toggle_bag", "sac"], ["toggle_map", "carte"], ["toggle_journal", "carnet"], ["toggle_keys", "touches"]]:
+		hud.open_places(here)
+		t.check(shown.call() == ["liste"], "la liste seule")
+		t.root.push_input(_press_of(swap[0]))
+		t.check(shown.call() == [swap[1]], "%s : à sa place (%s)" % [swap[1], shown.call()])
+		if swap[1] != "touches": # celle-là garde toutes les touches
+			hud.open_places(here)
+			t.check(shown.call() == ["liste"], "et la liste à la sienne (%s)" % [shown.call()])
+		hud.close_everything()
+		t.check(shown.call().is_empty() and not hud.is_panel_open(), "tout fermé")
+	hud.open_places(here)
+	hud.open_base_panel(hud.bases.keys()[0])
+	t.check(shown.call() == ["base"], "la base")
+	hud.open_places(here)
+	t.check(shown.call() == ["liste"], "puis la liste")
+	t.root.push_input(_press_of("pause"))
+	t.check(shown.call().is_empty(), "Échap la ferme, sans ouvrir la pause (%s)" % [shown.call()])
+	# Les lignes en haut à gauche : si le papier en couperait les mots, elles s'effacent.
+	for i in 3:
+		var other: BaseManager.BaseData = s._house(server, ServerPlayer.new(7, "Zoé", ""), s.SKY + s.FAR * (i + 2), "Maison %d" % i)
+		other.guests = {server.get_player(WS.SERVER_PEER_ID).key: player.nickname}
+		server._broadcast_base(other)
+	var headless_size: Vector2i = t.root.size
+	for size: Vector2i in [Vector2i(960, 540), Vector2i(1280, 720)]:
+		t.root.size = size
+		await t._frames(3)
+		var said := hud.piste_text()
+		var corner := hud.top_left.get_global_rect()
+		hud.open_places(here)
+		await t._frames(3)
+		var over := hud.travel_panel.paper_rect().intersects(corner)
+		var seen := []
+		for i in 6:
+			await t._frames(1)
+			seen.append(hud.top_left.visible)
+		t.check(hud.travel_panel.visible and not said.is_empty() and over == (size.x < 1000) and not seen.has(over),
+			"%s, « %s » : %s (%s)" % [size, said, "cachées, sans clignoter" if over else "toujours là", seen])
+		hud.travel_panel.close_panel()
+		await t._frames(2)
+		t.check(hud.top_left.visible, "%s, la liste fermée : de retour" % size)
+	t.root.size = headless_size
+	# Elle suit le monde.
+	hud.open_places(here)
+	var mill: BaseManager.BaseData = all[1]
+	var guests := mill.guests
+	mill.guests = {}
+	server._broadcast_base(mill)
+	await t._frames(2)
+	t.check(shown.call().is_empty(), "plus aucun lieu ouvert : elle se ferme")
+	mill.guests = guests
+	server._broadcast_base(mill)
+	hud.open_places(here)
+	t.check(shown.call() == ["liste"], "de nouveau")
+	server._set_block(here, Blocks.AIR)
+	await t._frames(2)
+	t.check(shown.call().is_empty(), "sa pierre s'en va : elle se ferme")
+	server._set_block(here, Blocks.PASSAGE_STONE)
+	hud.open_places(here)
+	t._teleport(player, player.global_position + Vector3(20, 0, 0))
+	await t._frames(1)
+	t.check(shown.call().is_empty(), "poussé trop loin : elle se ferme")
+	# Choisir est une demande.
+	hud.open_places(here + Vector3i(0, 40, 0))
+	t.check(shown.call().is_empty(), "pas de pierre là : rien ne s'ouvre")
+	await t._settle_at(player, Vector3(here) + Vector3(2.5, 0.0, 0.5))
+	hud.open_places(here)
+	(hud.travel_panel.get_row(mill.id) as Button).pressed.emit()
+	t.check(shown.call().is_empty() and player.global_position.distance_to(Vector3(mill.totem)) < 6.0, "un lieu choisi : elle se ferme, on y est")
+	_leave()
+
+
+func _test_bag() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var hud: Hud = game.hud
+	var bag := hud.bag_panel
+	var server: GameServer = game.server
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var mother := server.waystone_keeper.state.mother
+	var row := func() -> Array: return Array(bag.get_recipe_texts("passage_stone"))
+	var mention := func(text: String) -> bool: return text in row.call()
+	var button := func() -> Button: return bag.get_recipe_button("passage_stone", 1)
+	var burn := func(lit: bool) -> void:
+		mother.lit = lit
+		game.receive_mother(mother.to_network(), "")
+	var bench := Vector3i(game.local_player.global_position.floor()) + Vector3i(2, 0, 0)
+	t.check(Recipes.find("passage_stone")["in"] == {Blocks.CUT_STONE: 8, Blocks.GLOWMOSS: 4, Blocks.GLASS: 2, Blocks.CLAY: 4, Blocks.LOG: 2} and Recipes.find("passage_stone")["n"] == 2, "de quoi en faire deux")
+	t._set_inventory(Recipes.find("passage_stone")["in"])
+	await t._frames(2)
+	t.check(t._count_notifications("Pierre de passage") == 0, "la Mère dort : on ne la dit pas possible")
+	hud.open_bag()
+	await t._frames(2)
+	t.check(mention.call("une fois la Pierre-Mère embrasée") and not mention.call(Recipes.STATION_NEAR[Recipes.STATION_BENCH]) and not button.call().visible, "le sac dit ce qu'elle attend, sans bouton (%s)" % [row.call()])
+	server._set_block(bench, Blocks.WORKBENCH)
+	await t._frames(40)
+	t.check(mention.call("une fois la Pierre-Mère embrasée") and not button.call().visible and bag.is_station_ok(Recipes.STATION_BENCH), "à l'établi non plus")
+	# Le même sac, resté ouvert.
+	burn.call(true)
+	await t._frames(40)
+	t.check(not mention.call("une fois la Pierre-Mère embrasée") and button.call().visible and not button.call().disabled, "elle s'embrase : un bouton")
+	burn.call(false)
+	await t._frames(40)
+	t.check(not button.call().visible, "la mention suit l'état du monde")
+	burn.call(true)
+	server._set_block(bench, Blocks.AIR)
+	await t._frames(40)
+	t.check(mention.call(Recipes.STATION_NEAR[Recipes.STATION_BENCH]) and not button.call().visible, "loin de l'établi : comme les autres")
+	bag.close_bag()
+	t._set_inventory({})
+	t._set_inventory(Recipes.find("passage_stone")["in"])
+	await t._frames(2)
+	t.check(t._count_notifications("Nouvelle recette possible : Pierre de passage") == 1, "sans base, c'est le message des recettes qui l'annonce (%s)" % [hud.get_notification_texts()])
+	server._set_block(bench, Blocks.WORKBENCH)
+	hud.open_bag()
+	await t._frames(2)
+	button.call().pressed.emit()
+	t.check(me.inventory.to_save() == {"waystone:passage_stone": 2} and me.journal.has(Journal.SAVOIR_FAIRE, "waystone:passage_stone"), "deux pierres d'un coup, et le carnet le note (%s)" % me.inventory.to_save())
+	server._set_block(bench, Blocks.AIR)
+	_leave()
+
+
+# --- Ce que le jeu en dit --------------------------------------------------------------------
+
+func _test_said() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var hud: Hud = game.hud
+	var server: GameServer = game.server
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var news := KeyLabels.fill(Hud.PASSAGE_NEWS)
+	var said := func() -> int:
+		return t._count_notifications(news) + t._game.hud._notes_after_card.filter(func(note: Array) -> bool: return note[0] == news).size()
+	t.check(game.world_rules.waystones_enabled() and said.call() == 0 and hud.passage_piste().is_empty(), "la Mère dort : rien")
+	var mother := server.waystone_keeper.state.mother
+	mother.lit = true
+	game.receive_mother(mother.to_network(), "")
+	t.check(said.call() == 0, "elle s'embrase, il n'a pas de base : rien")
+	server._broadcast_base(s._house(server, me, s.SKY))
+	t.check(said.call() == 1 and hud.passage_piste().is_empty(), "sa première base : l'annonce")
+	t._set_inventory(Recipes.find("passage_stone")["in"])
+	server._broadcast_base(s._house(server, me, s.SKY + s.FAR, "La tour"))
+	await t._frames(2)
+	t.check(said.call() == 1 and t._count_notifications("Pierre de passage") == 0, "une fois, et elle vaut pour la recette")
+	t.check(hud.passage_piste()["text"] == Hud.PASSAGE_CRAFT and hud.current_piste() == hud._guide_piste() and not hud.current_piste().is_empty(), "deux bases : une piste, après les conseils du début")
+	# Le même monde, une partie plus tard : elle brûle déjà, et rien ne lui a été dit.
+	server.save.store_waystones(server.waystone_keeper.state.to_save())
+	me.passages_told = 0
 	t._stop_game()
-	t._cleanup_test_world()
+	if not await _play(true):
+		return
+	game = t._game
+	hud = game.hud
+	server = game.server
+	me = server.get_player(WS.SERVER_PEER_ID)
+	t.check(game.waystones.mother.lit and game.passages.told_at_entry == 0 and said.call() == 1, "la Mère brûle quand il arrive : l'annonce aussi (%d)" % said.call())
+	# Tous les conseils du début sont faits : celle-ci vient quand même.
+	game.journal.pistes_done = true
+	hud.pistes_shown = true
+	var homes: Array = server.bases.bases.values()
+	t._set_inventory({})
+	await t._wait_day_line()
+	t.check(hud._piste_key == "waystone:piste.passage_stone" and Journal.piste_recipe(hud.current_piste()) == "passage_stone", "conseils finis : à l'établi (« %s »)" % hud._piste_key)
+	hud.open_bag()
+	t.check(hud.bag_panel.wanted == "passage_stone" and hud.bag_panel.recipe_order()[0]["key"] == "passage_stone", "et le sac la met en tête")
+	hud.bag_panel.close_bag()
+	var steps := []
+	var step := func() -> void:
+		await t._wait_day_line()
+		steps.append(hud._piste.get("text", ""))
+	t._set_inventory({Blocks.PASSAGE_STONE: 2})
+	await step.call()
+	s._put_stone(server, homes[0])
+	t._set_inventory({Blocks.PASSAGE_STONE: 1})
+	await step.call()
+	t.check(steps == [Hud.PASSAGE_FIRST, Hud.PASSAGE_SECOND], "la poser, puis l'autre (%s)" % [steps])
+	# Une base de moins : la piste s'en va, sans être barrée.
+	var struck := [false]
+	var watch := func() -> void: struck[0] = struck[0] or hud.is_piste_finishing()
+	t.process_frame.connect(watch)
+	var tower: BaseManager.BaseData = homes[1]
+	game.receive_base_removed(tower.id)
+	await t._frames(5)
+	t.check(hud.current_piste().is_empty() and hud._piste_key.is_empty() and not struck[0], "plus qu'une base : elle s'en va, sans être barrée")
+	server._broadcast_base(tower)
+	await t._wait_day_line()
+	t.check(hud._piste.get("text", "") == Hud.PASSAGE_SECOND and not struck[0], "elle revient")
+	s._put_stone(server, tower)
+	t._set_inventory({})
+	await t._frames(3)
+	t.check(struck[0] and hud.current_piste().is_empty(), "la seconde est posée : faite, et barrée")
+	t.process_frame.disconnect(watch)
+	# La partie suivante n'en dit plus rien, même les pierres reprises.
+	for home: BaseManager.BaseData in homes:
+		server._set_block(home.totem + s.BESIDE, Blocks.AIR)
+	server.travel_keeper.player_sampled(me)
+	t.check(me.passages_told == 2, "le serveur sait que c'est dit")
+	t._stop_game()
+	if not await _play(true):
+		return
+	game = t._game
+	game.journal.pistes_done = true
+	t.check(game.passages.told_at_entry == 2 and game.passages.worth() == 2 and said.call() == 0 and game.hud.current_piste().is_empty(), "une autre partie : plus un mot")
+	_leave()
+
+
+# --- Passer ----------------------------------------------------------------------------------
+
+func _test_look() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var player: Player = game.local_player
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var waited := [0]
+	server.travel_keeper.clock = func() -> int:
+		waited[0] += 10000
+		return Time.get_ticks_msec() + waited[0]
+	var here: Vector3i = (await _three_houses())[0]
+	var tower: BaseManager.BaseData = s._house(server, me, s.SKY + s.FAR * 2, "La tour")
+	var there: Vector3i = s._put_stone(server, tower)
+	server._broadcast_base(tower)
+	var place := func(id: int) -> Dictionary: return player.passages.base_places(here).filter(func(e: Dictionary) -> bool: return e["id"] == id)[0]
+	var cabin: BaseManager.BaseData = server.bases.get_base(player.base_at(here.x, here.z)["id"])
+	# Écart entre le regard et l'eau de la pierre `stone`, en degrés.
+	var off := func(stone: Vector3i) -> float:
+		var way := Vector3(stone) + Blocks.light_place(Blocks.PASSAGE_STONE) - player.camera.global_position
+		return rad_to_deg((-player.camera.global_basis.z).angle_to(way))
+	var turn := func() -> void:
+		me.waits_ashore = false
+		player.rotation.y = 1.0
+		player.head.rotation.x = 0.25
+	var kept := func() -> bool: return is_equal_approx(player.rotation.y, 1.0) and is_equal_approx(player.head.rotation.x, 0.25)
+	turn.call()
+	player.travel(here, place.call(tower.id))
+	t.check(player.landing == there and player.global_position.distance_to(Vector3(there)) < 3.0 and off.call(there) < 0.5, "arrivé, il regarde l'eau d'où il vient (%.1f°)" % off.call(there))
+	turn.call()
+	player.teleport(player.global_position)
+	t.check(player.landing == null and kept.call(), "reposé là par autre chose qu'un passage : le regard gardé")
+	# H, vers une maison où il y a une pierre : son regard ne change pas.
+	me.home_base = cabin.id
+	turn.call()
+	player.go_home()
+	t.check(player.landing == null and player.global_position.distance_to(Vector3(cabin.totem)) < 3.0 and kept.call(), "H : le regard gardé")
+	# Un refus : il ne bouge pas ; et ce qu'il demandait ne compte plus au retour suivant.
+	t._teleport(player, Vector3(there) + Vector3(1.5, 0.0, 0.5))
+	turn.call()
+	s._wall_in(server.world, here)
+	var before := player.global_position
+	player.travel(there, player.passages.base_places(there).filter(func(e: Dictionary) -> bool: return e["id"] == cabin.id)[0])
+	t.check(player.landing == null and player.global_position == before and kept.call(), "un refus : rien ne bouge")
+	player.go_home()
+	t.check(player.landing == null and player.global_position != before and kept.call(), "H ensuite : gardé aussi")
+	_leave()
+
+
+## Une vraie partie : deux bases sur le sol du pays, une pierre dans chacune, aller et retour.
+func _test_play(relief := true) -> void:
+	VisualSettings.relief()
+	var keep := VisualSettings._relief
+	VisualSettings._relief = relief and keep
+	await _play_there_and_back()
+	VisualSettings._relief = keep
+
+
+func _play_there_and_back() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var world: World = game.world
+	var player: Player = game.local_player
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var bed: Object = load("res://tests/bed_tests.gd")
+	var stones: Array[Vector3i] = []
+	t._set_inventory({Blocks.PASSAGE_STONE: 3})
+	for site: Array in [["Le bas", Vector3(60, 0, 0)], ["Le haut", Vector3(-60, 0, 0)]]:
+		var flat: Variant = bed._spot(world, server.spawn_point + site[1], bed._flat)
+		if flat == null:
+			t.check(false, "une place plate")
+			return
+		var cell: Vector3i = flat
+		await t._settle_at(player, Vector3(cell) + Vector3(-1.5, 0.3, 0.5))
+		t.check(server.handle_place(1, cell + Vector3i(0, 0, -1), Blocks.TOTEM) == "", "%s : une base" % site[0])
+		var base := server.bases.base_at(cell.x, cell.z)
+		base.name = site[0]
+		server._broadcast_base(base)
+		t.check(player.placement_refusal(Blocks.PASSAGE_STONE, cell) == "" and server.handle_place(1, cell, Blocks.PASSAGE_STONE) == "", "%s : sa pierre" % site[0])
+		stones.append(cell)
+		await t._relief_settled()
+		var said := "Une pierre de passage est déjà là : une par base suffit."
+		t.check(player.placement_refusal(Blocks.PASSAGE_STONE, cell + Vector3i.UP) == said and GameServer.refusal_text(server.handle_place(1, cell + Vector3i.UP, Blocks.PASSAGE_STONE)) == said, "%s : pas une de plus" % site[0])
+	t.check(me.inventory.get_count(Blocks.PASSAGE_STONE) == 1, "deux posées")
+	for i in 3:
+		var from := stones[1 - i % 2]
+		var to := stones[i % 2]
+		t._look_toward(player, Vector3(from) + Vector3(0.5, 0.6, 0.5))
+		await t._frames(3)
+		var where: String = ["Le bas", "Le haut"][i % 2]
+		t.check(player.targeted_passage() == from and game.hud.hint() == [Hud._gesture(["interact"], "rejoindre « %s »" % where)], "devant elle : « %s »" % game.hud.hint_text())
+		t.root.push_input(_press_of("interact"))
+		t.check(player.waiting_for_terrain and player.landing == to and me.waits_ashore, "E : il est déjà parti pour « %s »" % where)
+		var start := Time.get_ticks_msec()
+		while (player.waiting_for_terrain or me.waits_ashore) and Time.get_ticks_msec() - start < 30000:
+			await t.physics_frame
+		await t._relief_settled()
+		await t._frames(int(WS.MOVE_REST * Engine.physics_ticks_per_second) + 10)
+		var away := player.global_position - Vector3(to) - Vector3(0.5, 0.0, 0.5)
+		t.check(player.is_on_floor() and Vector2(away.x, away.z).length() < 1.6 and absf(away.y) < 1.0 and player._has_room(player.global_position), "debout à côté d'elle (%s)" % away)
+		t.check(me.position.distance_to(player.global_position) < 0.5 and not me.waits_ashore, "le serveur l'y voit")
+		t.check(player.targeted_passage() == to, "et il l'a sous les yeux")
+	t.check(me.journal.has(Journal.SAVOIR_FAIRE, Journal.PASS_STONE), "le carnet s'en souvient")
+	_leave()

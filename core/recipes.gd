@@ -39,6 +39,9 @@ const LIST := [
 	# Un lit, et de quoi mener son radeau (jalon 11), à l'établi.
 	{"key": "bunk", "in": {Blocks.LEAVES: 2, Blocks.PLANKS: 4}, "out": Blocks.BUNK, "n": 1, "station": STATION_BENCH},
 	{"key": "sail", "in": {"waystone:fleece": 3, Blocks.LOG: 3}, "out": Blocks.SAIL, "n": 1, "station": STATION_BENCH},
+	# Deux d'un coup : il en faut une dans chaque base (jalon 11).
+	{"key": "passage_stone", "in": {Blocks.CUT_STONE: 8, Blocks.GLOWMOSS: 4, Blocks.GLASS: 2, Blocks.CLAY: 4, Blocks.LOG: 2},
+		"out": Blocks.PASSAGE_STONE, "n": 2, "station": STATION_BENCH, "needs": NEED_MOTHER_LIT},
 	# Outils facultatifs (jalon 10), à l'établi : un bois de mue chacun.
 	{"key": "axe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 1, "waystone:shed_antler": 1}, "out": "waystone:axe", "n": 1,
 		"station": STATION_BENCH},
@@ -169,6 +172,11 @@ static func need_of(r: Dictionary, rules: WorldRules, ws: Waystones) -> Need:
 	if ws == null or ws.mother == null:
 		return Need.ASLEEP
 	return Need.MET if ws.mother.lit else Need.WAITING
+
+
+## Ce que le sac dit à côté de la recette `r` tant qu'elle attend.
+static func need_text(r: Dictionary) -> String:
+	return NEEDS[r["needs"]]["short"] if NEEDS.has(r["needs"]) else REFUSAL_NEWER
 
 
 ## Raison pour laquelle on ne peut pas fabriquer `times` fois la recette `r`,

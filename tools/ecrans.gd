@@ -16,7 +16,9 @@ extends SceneTree
 ## monde n'a pas pu s'enregistrer), message_copie, image_pause,
 ## image_pause_main (qualité pour le prochain monde), touches,
 ## sac, carte, carnet, carnet_betes, objets (posés autour d'un totem), base, base_loin,
-## roue, texte, evanoui. À bord d'un radeau devenu une maison (celle de
+## roue, texte, evanoui. Pierres de passage (jalon 11) : passage_sac (sa recette attend la
+## Pierre-Mère), passage_sac_permis, passage_main (on en tient une), passage_aide,
+## passage_liste1, passage_liste5, passage_liste16 (« Où aller ? »). À bord d'un radeau devenu une maison (celle de
 ## tools/screenshot.gd) : radeau (une case visée), radeau_bord (prolonger le pont),
 ## radeau_nuit, radeau_barre (et le vent), radeau_lit, radeau_couche, radeau_carte,
 ## radeau_sac (voile et couchette dans la barre et le sac), radeau_carnet.
@@ -44,6 +46,10 @@ const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "way
 const SAC_A_BORD := {"waystone:sail": 1, "waystone:bunk": 2}
 const MAISON := preload("res://tools/screenshot.gd")
 const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac", "radeau_carnet"]
+const PASSAGES := ["passage_sac", "passage_sac_permis", "passage_main", "passage_aide", "passage_liste1", "passage_liste5", "passage_liste16"]
+## Des bases où aller : [nom, chez qui ("" : à soi), à combien de blocs (x, z)].
+const LIEUX := [["La cabane du haut", "", Vector2i(230, -210)], ["Le moulin", "Léa", Vector2i(-90, 40)], ["La tour de guet", "", Vector2i(-600, -900)],
+	["Le phare", "Léa", Vector2i(30, 410)], ["Le refuge du bout du lac", "Bartholomé", Vector2i(1200, 80)]]
 const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
@@ -318,8 +324,90 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _photo("evanoui")
 		while hud._faint_screen.visible:
 			await process_frame
+	if PASSAGES.any(_veut):
+		await _passages(me)
 	if RADEAUX.any(_veut):
 		await _radeau(me)
+
+
+## La recette des pierres de passage dans le sac, puis une base et sa pierre : l'aide, et la
+## liste à 1, 5 et 16 lieux.
+func _passages(me: ServerPlayer) -> void:
+	hud.clear_notifications()
+	server.set_world_time(JOUR)
+	me.inventory.load_dict(SAC.merged({"waystone:cut_stone": 9, "waystone:glowmoss": 4, "waystone:glass": 4}, true))
+	server._send_inventory(me)
+	for e: Array in [["passage_sac", false], ["passage_sac_permis", true]]:
+		server.waystone_keeper.state.mother.lit = e[1]
+		game.receive_mother(server.waystone_keeper.state.mother.to_network(), "")
+		if _veut(e[0]):
+			var pieds := Vector3i(player.global_position.floor())
+			server._set_block(pieds + Vector3i(-2, -1, 3), Blocks.WORKBENCH)
+			hud.bag_panel.wanted = Hud.PASSAGE_RECIPE
+			hud.bag_panel.open_bag()
+			await _poser(POSE * 2)
+			await _photo(e[0])
+			hud.bag_panel.close_bag()
+			server._set_block(pieds + Vector3i(-2, -1, 3), Blocks.AIR)
+	var pied := _ici_une_base(me)
+	var place := pied + Vector3i(3, 0, 1)
+	place.y = game.world.standing_y(place.x, place.z)
+	if _veut("passage_main"):
+		me.inventory.load_dict({"waystone:passage_stone": 2})
+		server._send_inventory(me)
+		var barre := PackedInt32Array(BARRE)
+		barre[0] = Blocks.PASSAGE_STONE
+		player.interaction.setup_hotbar(barre, game.inventory)
+		player.interaction.select_slot(0)
+		await _placer(Vector2(place.x + 0.5, place.z - 2.2), Vector3(place) + Vector3(0.5, 0.0, 0.5))
+		await _poser(POSE)
+		await _photo("passage_main")
+		me.inventory.load_dict(SAC)
+		server._send_inventory(me)
+		player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
+	server._set_block(place, Blocks.PASSAGE_STONE)
+	await _placer(Vector2(place.x + 0.5, place.z - 2.2), Vector3(place) + Vector3(0.5, 0.5, 0.5))
+	for n: int in [1, 5, 16]:
+		for i in range(server.bases.bases.size() - 1, n):
+			_un_lieu(me, i)
+		if n == 1 and _veut("passage_aide"):
+			hud.clear_notifications()
+			await _poser(POSE * 2)
+			await _photo("passage_aide")
+		if _veut("passage_liste%d" % n):
+			hud.open_places(place)
+			await _poser(POSE)
+			await _photo("passage_liste%d" % n)
+			hud.travel_panel.close_panel()
+
+
+## Une base à soi tout près, sans le panneau ni les messages qui vont avec.
+func _ici_une_base(me: ServerPlayer) -> Vector3i:
+	var pied := Vector3i(floori(player.global_position.x) + 4, 0, floori(player.global_position.z))
+	pied.y = game.world.standing_y(pied.x, pied.z)
+	server._set_block(pied, Blocks.TOTEM)
+	server._broadcast_base(server.bases.create(me, pied))
+	return pied
+
+
+## Le `i`-ième lieu où aller : sa base et sa pierre. Il reste à aller au phare, et le
+## refuge n'a pas de pierre.
+func _un_lieu(me: ServerPlayer, i: int) -> void:
+	var l: Array = LIEUX[i % LIEUX.size()]
+	var ici := Vector3i(player.global_position.floor())
+	var pied := ici + Vector3i(l[2].x, 0, l[2].y) + Vector3i(60, 0, 45) * (i / LIEUX.size())
+	pied.y = 150 # en l'air, là où personne ne regarde
+	var hote := me if l[1] == "" else ServerPlayer.new(50 + i, l[1], "")
+	var base := server.bases.create(hote, pied)
+	base.name = l[0] if i < LIEUX.size() else "Base %d" % (i + 1)
+	if hote != me:
+		base.guests = {me.key: me.nickname}
+	if i != 3:
+		me.visited.note(base.id, pied)
+		game.receive_base_visited(base.id)
+	if i != 4:
+		server._set_block(pied + Vector3i(2, 0, 0), Blocks.PASSAGE_STONE)
+	server._broadcast_base(base)
 
 
 ## Le carnet de quelques jours (copie du client : le serveur n'en sait rien).

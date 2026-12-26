@@ -42,9 +42,13 @@ var waystones := Waystones.from_network(null)
 ## laquelle un passage vient de le poser (null : aucun).
 var passages: PassageBook
 var landing: Variant = null
+## La pierre où l'on a demandé d'aller, jusqu'au prochain déplacement par le serveur.
+var _asked_travel: Variant = null
 
 ## E en visant un totem : ouvrir le panneau de sa base.
 signal base_panel_requested(base_id: int)
+## E en visant une pierre de passage qui mène à plusieurs lieux (sa case) : la liste.
+signal places_requested(from: Vector3i)
 ## E en visant une pierre de chemin rallumée (relire son fragment) ou la
 ## Pierre-Mère (l'écouter) : une carte de texte, chez soi seulement.
 signal text_card_requested(title: String, text: String)
@@ -57,6 +61,7 @@ const NOTHING_TO_EAT := "Rien à manger dans ton sac."
 const TOTEM_NEAR_BASE := "Trop près de « %s » pour un autre totem."
 const TOTEM_NEAR_STONE := "Trop près d'une pierre de chemin pour un totem."
 const TOTEM_ON_RAFT := "Un radeau est là : pas de place pour un totem."
+const PASSAGE_ON_RAFT := "Un radeau est là : pas de place pour une pierre."
 const TOTEM_ENOUGH := "Tu as déjà %d bases : retire un totem pour en fonder une autre."
 
 @onready var head: Node3D = $Head
@@ -367,8 +372,8 @@ static func flight_refused_text(r: WorldRules) -> String:
 
 
 ## E : lâcher la barre, sinon gérer la base du totem visé, sinon la pierre
-## de chemin visée (offrande, relecture, écoute), sinon approcher la main de
-## la bête visée, sinon s'allonger sur la couchette visée (à bord, en faire d'abord son
+## de chemin visée (offrande, relecture, écoute), sinon la pierre de passage visée,
+## sinon approcher la main de la bête visée, sinon s'allonger sur la couchette visée (à bord, en faire d'abord son
 ## chez-soi), sinon prendre la barre que l'on a sous la main (même ordre que l'aide du
 ## HUD, Hud.hint_text).
 func interact() -> void:
@@ -380,7 +385,7 @@ func interact() -> void:
 		if not base.is_empty():
 			base_panel_requested.emit(int(base["id"]))
 			return
-		if interact_with_stone():
+		if interact_with_stone() or interact_with_passage():
 			return
 		if interaction.tend_beast():
 			return
@@ -655,6 +660,42 @@ func play_offer_gesture() -> void:
 		arms.play_gesture(WS.GESTURE_PLACE)
 
 
+## La pierre de passage visée (sa case), null si l'on n'en vise pas.
+func targeted_passage() -> Variant:
+	var t: Variant = interaction.target
+	return t if t != null and world != null and passages != null and Blocks.is_passage(world.get_block(t)) else null
+
+
+## E sur une pierre de passage visée : on part, s'il n'y a qu'un lieu où aller ; sinon la
+## liste. Celle qui ne mène nulle part ne fait rien, l'aide dit pourquoi
+## (PassageBook.at_stone). Vrai si une pierre était visée.
+func interact_with_passage() -> bool:
+	var from: Variant = targeted_passage()
+	if from == null:
+		return false
+	var answer := passages.at_stone(from, eye_position())
+	if answer.has("go"):
+		travel(from, answer["go"])
+	elif answer.has("choose"):
+		places_requested.emit(from)
+	return true
+
+
+func eye_position() -> Vector3:
+	return global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+
+
+## Passer de la pierre `from` au lieu `place` (Passages) : seulement une demande, le serveur
+## vérifie tout, puis nous pose là-bas (teleport) ou dit pourquoi non.
+func travel(from: Vector3i, place: Dictionary) -> void:
+	if avatar != null:
+		avatar.stop_emote()
+	if server == null:
+		return
+	_asked_travel = place["at"] # avant de demander : chez l'hôte, la réponse vient aussitôt
+	server.request_passage.rpc_id(WS.SERVER_PEER_ID, from, place["id"], global_position)
+
+
 ## Base dont on vise le totem, ou {}.
 func targeted_base() -> Dictionary:
 	var t: Variant = interaction.target
@@ -700,6 +741,16 @@ func totem_refusal(pos: Vector3i) -> String:
 	return ""
 
 
+## Pourquoi le bloc `id` ne tiendrait pas en `pos`, quand il demande plus que la place d'un
+## bloc (un totem, une pierre de passage), autant que ce joueur le sait ; "" : il s'y pose.
+func placement_refusal(id: int, pos: Vector3i) -> String:
+	if id == Blocks.TOTEM:
+		return totem_refusal(pos)
+	if not Blocks.is_passage(id) or passages == null:
+		return ""
+	return PASSAGE_ON_RAFT if raft_fills(pos) else passages.placement_refusal(pos)
+
+
 ## Vrai si un radeau remplit la case `cell` du monde : rien ne s'y pose
 ## (VehicleManager.occupies_block, vu d'ici).
 func raft_fills(cell: Vector3i) -> bool:
@@ -739,6 +790,7 @@ func owns(raft: Raft) -> bool:
 
 ## H : retourner chez soi (le serveur nous y replace).
 func go_home() -> void:
+	_asked_travel = null
 	if server != null:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
 
@@ -750,7 +802,7 @@ func go_home() -> void:
 func is_near_craft_station(station: String) -> bool:
 	if world == null or not world.is_ready_for_play():
 		return false
-	var eye := global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT
+	var eye := eye_position()
 	return Recipes.station_near(world.edits, eye, station) or rafts.values().any(func(raft: Raft) -> bool:
 		return is_instance_valid(raft) and Recipes.station_aboard(raft.shape, raft.next_transform.affine_inverse() * eye, station))
 
@@ -835,6 +887,24 @@ func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 	_berth = local
 	waiting_for_terrain = true
 	_hold_berth()
+	landing = _asked_travel if raft == null and _asked_travel != null and _is_beside(pos, _asked_travel) else null
+	_asked_travel = null
+	if landing != null:
+		_look_at_water(landing)
+
+
+## Vrai si un passage vers la pierre `stone` pose les pieds en `feet` (Standing.nearest) :
+## H, ou un réveil après s'être évanoui, mènent ailleurs.
+static func _is_beside(feet: Vector3, stone: Vector3i) -> bool:
+	var off := (Vector3i(feet.floor()) - stone).abs()
+	return off[off.max_axis_index()] <= WS.BASE_RESPAWN_SEARCH
+
+
+## Arrivé par la pierre `stone`, on regarde l'eau d'où l'on vient.
+func _look_at_water(stone: Vector3i) -> void:
+	var way := Vector3(stone) + Blocks.light_place(Blocks.PASSAGE_STONE) - eye_position()
+	rotation.y = atan2(-way.x, -way.z)
+	head.rotation.x = atan2(way.y, Vector2(way.x, way.z).length())
 
 
 func _hold_berth() -> void:

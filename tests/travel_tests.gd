@@ -40,6 +40,8 @@ func run() -> void:
 	t._test("passage : totem retiré, refondé, deux pierres", _test_refounded)
 	t._test("passage : bases illisibles", _test_unreadable)
 	t._test("passage : ce qui a été dit", _test_told)
+	t._test("passage : fabriquée, posée, reprise", _test_real_stone)
+	t._test("passage : relu par la version d'avant", _test_older_game)
 
 
 func _test_rest() -> void:
@@ -381,8 +383,8 @@ const AT_STONE := Vector3(3.5, 0.0, 0.5)
 const FAR := Vector3i(100, 0, -300)
 
 
-## Serveur seul et sa fausse partie. Les pierres de passage s'y posent par le monde : le bloc
-## est encore réservé.
+## Serveur seul et sa fausse partie. Les pierres de passage s'y posent par le monde, sauf
+## quand c'est la pose que l'on essaie (_test_real_stone).
 func _open(preset := WS.RULES_DEFAULT) -> Array:
 	t._cleanup_test_world()
 	var server: GameServer = t._start_server_only(preset)
@@ -1019,3 +1021,105 @@ func _test_told() -> void:
 	t.check(back.passages_told == 2 and server.travel_keeper.info_for(back)["told"] == 2, "et la partie suivante le sait")
 	t.check(server.new_player(9, "", "Ana", {}).passages_told == 0, "pas pour une autre")
 	_shut(server)
+
+
+# --- Le vrai bloc ------------------------------------------------------------------------
+
+## Fabriquer, poser, passer et reprendre, par les demandes d'un joueur : le bloc est ouvert.
+func _test_real_stone() -> void:
+	var opened := _open()
+	var server: GameServer = opened[0]
+	var log: Object = opened[1]
+	var tom := _enter(server, 5, "Tom", Vector3(SKY) + Vector3(1.5, 0.0, 1.5))
+	var cabin := _house(server, tom, SKY)
+	var tower := _house(server, tom, SKY + FAR, "La tour")
+	var now := [0]
+	server.travel_keeper.clock = func() -> int: return now[0]
+	# À l'établi, une fois la Mère embrasée ; avant, rien ne se perd.
+	var r := Recipes.find("passage_stone")
+	server.world.apply_block_change(SKY + Vector3i(-2, 0, 0), Blocks.WORKBENCH)
+	for e: Variant in r["in"]:
+		tom.inventory.add_entry(e, r["in"][e])
+	var bag := tom.inventory.to_save()
+	t.check(server.handle_craft(5, "passage_stone", 1) == "une pierre de passage se fabrique une fois la Pierre-Mère embrasée" and tom.inventory.to_save() == bag, "la Mère dort : refusée, le sac intact")
+	server.waystone_keeper.state.mother.lit = true
+	t.check(server.handle_craft(5, "passage_stone", 1) == "" and tom.inventory.to_save() == {"waystone:passage_stone": 2}, "elle brûle : deux d'un coup (%s)" % tom.inventory.to_save())
+	# Poser : chacun des refus, dit au joueur, et la pierre reste dans son sac.
+	var refused := func(cell: Vector3i, why: String) -> void:
+		var had := tom.inventory.get_count(STONE)
+		log.take()
+		var refusal := server.handle_place(5, cell, STONE)
+		t.check(refusal == why and t.RpcLog.of(log.take(), "receive_message") == [[5, GameServer.refusal_text(why)]] and tom.inventory.get_count(STONE) == had and server.world.get_block(cell) == Blocks.AIR, "poser : « %s » (%s)" % [why, refusal])
+	var beside := SKY + BESIDE
+	_wall_in(server.world, beside)
+	refused.call(beside, Passages.NO_ROOM)
+	_wall_in(server.world, beside, Blocks.AIR)
+	server.world.apply_block_change(SKY + Vector3i(40, -1, 0), P)
+	tom.position = Vector3(SKY) + Vector3(38.5, 0.0, 0.5)
+	refused.call(SKY + Vector3i(40, 0, 0), Passages.NO_BASE)
+	tom.position = Vector3(SKY) + Vector3(1.5, 0.0, 1.5)
+	server._bases_unreadable = true
+	refused.call(beside, Passages.ASLEEP)
+	server._bases_unreadable = false
+	t.check(server.handle_place(5, beside, STONE) == "" and server.world.get_block(beside) == STONE and server.travel_keeper.cells() == [beside], "posée")
+	refused.call(SKY + Vector3i(0, 0, 2), Passages.ALREADY_ONE)
+	tom.position = Vector3(tower.totem) + Vector3(1.5, 0.0, 1.5)
+	t.check(server.handle_place(5, tower.totem + BESIDE, STONE) == "" and tom.inventory.is_empty(), "et l'autre, dans la seconde base")
+	# Passer : le carnet s'en souvient la première fois, pas d'un refus.
+	var known := func() -> bool: return tom.journal.has(Journal.SAVOIR_FAIRE, Journal.PASS_STONE)
+	t.check(server.handle_passage(5, tower.totem + BESIDE, 99) == TravelKeeper.BASE_GONE and not known.call(), "un refus n'est pas un voyage")
+	log.take()
+	t.check(server.handle_passage(5, tower.totem + BESIDE, cabin.id) == "" and known.call(), "passé : c'est au carnet")
+	var entries: Array = t.RpcLog.of(log.take(), "receive_journal_entry").filter(func(a: Array) -> bool: return a.has(Journal.PASS_STONE))
+	tom.position = Vector3(beside) + Vector3(1.5, 0.0, 0.5)
+	t.check(server.handle_passage(5, beside, tower.id) == "" and entries.size() == 1 and t.RpcLog.of(log.take(), "receive_journal_entry").is_empty(), "une seule fois")
+	# Reprendre : à qui est de la base, et l'autre reste.
+	var lea := _enter(server, 6, "Léa", Vector3(SKY) + Vector3(1.5, 0.0, 1.5))
+	t.check(server.handle_break(6, beside) != "" and server.world.get_block(beside) == STONE, "Léa n'y touche pas")
+	tom.position = Vector3(SKY) + Vector3(1.5, 0.0, 1.5)
+	t.check(server.handle_break(5, beside) == "" and tom.inventory.get_count(STONE) == 1 and server.travel_keeper.cells() == [tower.totem + BESIDE], "reprise, dans son sac")
+	_shut(server)
+
+
+## Ce monde rouvert par le jeu d'avant, où le bloc 32 était réservé : tout ce qu'il ne sait
+## pas lire y est écrit sous la forme qu'il garde telle quelle, et revient ici intact.
+func _test_older_game() -> void:
+	var server: GameServer = _open()[0]
+	var tom := _enter(server, 5, "Tom", Vector3(SKY) + Vector3(1.5, 0.0, 1.5))
+	var cabin := _house(server, tom, SKY)
+	var stone := _put_stone(server, cabin)
+	tom.inventory.add(STONE, 3)
+	tom.inventory.add(P, 4)
+	tom.hotbar = Hotbar.sanitize([P, STONE])
+	tom.passages_told = 2
+	server.travel_keeper.player_sampled(tom)
+	server.save_all()
+	var player_file: Dictionary = JSON.parse_string(JSON.stringify(tom.to_dict()))
+	var world_file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(WorldSave.world_dir(t.TEST_WORLD).path_join("world.json")))
+	t.check(world_file["blocks"][Blocks.text_key(STONE)] == 32 and STONE == 32, "la table du monde garde son numéro")
+	# Sac et barre : par clé texte. Le jeu d'avant range à part un bloc réservé et le remet à
+	# sa place, comme on le fait ici d'un bloc de demain.
+	t.check(player_file["inventory"] == {"waystone:passage_stone": 3.0, "waystone:planks": 4.0} and player_file["hotbar"][1] == "waystone:passage_stone", "sac et barre : par clé (%s)" % [player_file["inventory"]])
+	var tomorrow := func(v: Variant) -> Variant: return JSON.parse_string(JSON.stringify(v).replace("passage_stone", "demain"))
+	var bag := Inventory.new()
+	bag.load_dict(tomorrow.call(player_file["inventory"]))
+	var bar: Array = tomorrow.call(player_file["hotbar"])
+	t.check(bag.to_network() == {str(P): 4} and JSON.stringify(bag.to_save(), "", true) == JSON.stringify(tomorrow.call(player_file["inventory"]), "", true).replace(".0", ""), "le sac : gardé sans être montré (%s)" % bag.to_save())
+	t.check(Hotbar.to_save(Hotbar.sanitize(bar), Hotbar.unknown_entries(bar)) == bar and Hotbar.sanitize(bar)[1] == Blocks.AIR, "la barre : la case est vide, puis revient")
+	# Champs du joueur : inconnus de lui, donc recopiés.
+	var old_known: Array[String] = ServerPlayer.KNOWN_KEYS.duplicate()
+	for key: String in ["visited_bases", "passages_told"]:
+		t.check(old_known.has(key), "%s : une clé connue d'ici" % key)
+		old_known.erase(key)
+	var kept := SaveData.unknown_fields(player_file, old_known)
+	t.check(kept == {"visited_bases": {str(cabin.id): [SKY.x, SKY.y, SKY.z]}, "passages_told": 2}, "où il est venu, ce qui lui a été dit : gardés (%s)" % kept)
+	# Le monde rouvert ici : rien n'a bougé.
+	server.players.clear()
+	t._drop_stub_game(server)
+	t._stop_server_only()
+	server = t._start_server_only()
+	var back := server.new_player(5, "", "Tom", {})
+	t.check(server.world.edits.get_raw_block(stone) == 32 and server.travel_keeper.cells() == [stone], "la pierre est dans son morceau de monde")
+	t.check(back.inventory.get_count(STONE) == 3 and back.hotbar[1] == STONE and back.visited.has(cabin.id, cabin.totem) and back.passages_told == 2, "le sac, la barre et le reste aussi")
+	t._stop_server_only()
+	t._cleanup_test_world()

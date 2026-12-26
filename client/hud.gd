@@ -56,6 +56,17 @@ const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
 const HELM_TAKE := "prendre la barre du radeau"
+## Devant une pierre de passage, et quand on en tient une (jalon 11).
+const PASSAGE_GO := "rejoindre « %s »"
+const PASSAGE_CHOOSE := "choisir où aller"
+const PASSAGE_PLACE := "poser la pierre de passage"
+## Ce que le jeu en dit, la Pierre-Mère une fois embrasée : une annonce, puis des pistes à
+## qui a deux bases (passage_piste).
+const PASSAGE_RECIPE := "passage_stone"
+const PASSAGE_NEWS := "La Pierre-Mère brûle : tu peux maintenant tailler des pierres de passage ({toggle_bag}). Deux pierres se répondent, d'une base à l'autre."
+const PASSAGE_CRAFT := "À l'établi : deux pierres de passage, pour relier deux bases."
+const PASSAGE_FIRST := "Pose une pierre de passage dans une base, près du totem."
+const PASSAGE_SECOND := "Pose l'autre pierre de passage dans une autre base : elles se répondront."
 ## Le totem en main, à bord d'un radeau.
 const TOTEM_ABOARD := "Un totem se pose à terre. À bord, c'est une couchette qui fait ton chez-toi."
 ## Aide devant une bête visée : son nom, ce qu'elle pense de ce joueur, et le geste.
@@ -89,6 +100,9 @@ var bases: Dictionary = {}
 var home_base_getter: Callable
 var home_raft_getter: Callable
 var base_panel: BasePanel
+## « Où aller ? », et la pierre de passage devant laquelle elle s'est ouverte.
+var travel_panel: TravelPanel
+var _travel_from := Vector3i.ZERO
 var map_view: MapView
 var bag_panel: BagPanel
 ## Le carnet de route à l'écran (J).
@@ -124,6 +138,7 @@ var _by_water := false # au bord d'une eau à radeau (_is_by_water), relevé ave
 ## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
 ## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
 var _recipes_known := {}
+var _passages_told := false # l'annonce des pierres de passage, une fois par partie
 ## Objets (pas les blocs) de l'inventaire à son dernier changement (clé ->
 ## nombre) : ce qui s'y ajoute est annoncé, « + 2 Baies ». Et l'annonce encore
 ## à l'écran de chaque objet : clé -> {label, n}.
@@ -132,6 +147,7 @@ var _item_notes := {}
 ## En haut à gauche : la ligne du jour (icône dessinée et « Jour N ·
 ## moment ») ; la place juste dessous est gardée pour d'autres lignes.
 var top_left: VBoxContainer
+var _top_left_place := Rect2() # leur place, la dernière fois qu'on les a vues
 var _day_icon: DayIcon
 var _day_label: Label
 ## Minute de jeu affichée par la ligne du jour (-1 : rien encore) : texte et
@@ -183,6 +199,8 @@ var waystones: Waystones:
 		waystones = v
 		if journal_panel != null:
 			journal_panel.waystones = v
+			bag_panel.waystones = v
+			remember_current_recipes()
 ## Carte de texte (fragment, relecture, écoute de la Pierre-Mère), sous la
 ## carte de l'aube : titre, texte ; depuis quand elle est là (ms) ; où le
 ## joueur s'est arrêté pour la lire (effacée au premier pas), `_text_settled`
@@ -344,6 +362,13 @@ func _ready() -> void:
 	base_panel.name = "BasePanel"
 	add_child(base_panel)
 	base_panel.closed.connect(_on_panel_closed)
+	travel_panel = TravelPanel.new()
+	travel_panel.name = "TravelPanel"
+	add_child(travel_panel)
+	travel_panel.closed.connect(_on_panel_closed)
+	travel_panel.chosen.connect(func(place: Dictionary) -> void:
+		travel_panel.close_panel()
+		player.travel(_travel_from, place))
 	bag_panel = BagPanel.new()
 	bag_panel.name = "BagPanel"
 	add_child(bag_panel)
@@ -539,13 +564,39 @@ static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = n
 
 ## La piste du moment : une pierre trouvée qui attend passe devant les conseils
 ## du début (ils parleraient d'autre chose, parfois du contraire), sauf celui du
-## soir ; {} sans.
+## soir ; ces conseils finis, relier ses bases ; {} sans.
 func current_piste() -> Dictionary:
 	var guide := _guide_piste()
-	if guide.is_empty() or guide.get("evening", false):
+	if guide.is_empty():
+		return passage_piste()
+	if guide.get("evening", false):
 		return guide
 	var asked := stone_piste(journal, waystones, inventory)
 	return guide if asked.is_empty() else asked
+
+
+## Relier ses bases par deux pierres de passage : ce qui reste à faire, tant qu'aucune ne
+## répond à une autre ; {} si l'on n'a pas deux bases, si la Pierre-Mère ne brûle pas, ou si
+## cela lui a déjà été dit dans une partie d'avant.
+func passage_piste() -> Dictionary:
+	var book := player.passages if player != null and is_instance_valid(player) else null
+	if book == null or book.told_at_entry >= 2 or book.worth() < 2 or book.bases_with_stone() >= 2:
+		return {}
+	if inventory.get_count(Blocks.PASSAGE_STONE) == 0:
+		return {"key": "waystone:piste.passage_stone", "passage": true, "recipe": PASSAGE_RECIPE, "text": PASSAGE_CRAFT}
+	if book.bases_with_stone() == 0:
+		return {"key": "waystone:piste.passage_first", "passage": true, "text": PASSAGE_FIRST}
+	return {"key": "waystone:piste.passage_second", "passage": true, "text": PASSAGE_SECOND}
+
+
+## Les pierres de passage, une base ou une pierre de chemin ont changé : la première fois
+## qu'elles peuvent lui servir, le jeu le dit, une fois pour toutes les parties.
+func _on_passages_changed() -> void:
+	if _passages_told or player.passages.told_at_entry > 0 or player.passages.worth() < 1:
+		return
+	_passages_told = true
+	_recipes_known[PASSAGE_RECIPE] = true # l'annonce vaut pour la recette
+	notify_after_card(KeyLabels.fill(PASSAGE_NEWS))
 
 
 ## Le conseil du moment (Journal.next_piste, pistes de ce monde), {} sans.
@@ -600,6 +651,8 @@ static func stone_piste(j: Journal, ws: Waystones, bag: Inventory) -> Dictionary
 
 
 func _piste_is_done(p: Dictionary) -> bool:
+	if p.has("passage"):
+		return player.passages.bases_with_stone() >= 2
 	if not p.has("stone"):
 		return Journal.piste_done(journal, p)
 	var s: Waystones.Stone = waystones.stones.get(p["stone"]) if waystones != null else null
@@ -980,6 +1033,7 @@ func set_rules(rules: WorldRules) -> void:
 	_rules = rules
 	bag_panel.rules = rules
 	base_panel.rules = rules
+	remember_current_recipes()
 	if rules.body_enabled():
 		_rules_label.text = "Règles du monde : %s — %s" % [rules.display_name(), rules.summary()]
 	else:
@@ -1028,6 +1082,9 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
+	player.places_requested.connect(open_places)
+	if player.passages != null:
+		player.passages.changed.connect(_on_passages_changed)
 	player.notice_requested.connect(notify)
 	player.text_card_requested.connect(show_text_card)
 	player.camera_rig.mode_changed.connect(_on_camera_mode_changed)
@@ -1070,7 +1127,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause") and player != null \
 			and (base_panel.visible or map_view.visible or bag_panel.visible):
-		base_panel.close_panel()
+		base_panel.close_panel() # « Où aller ? » se ferme elle-même (elle garde les touches)
 		bag_panel.close_bag()
 		set_map_visible(false)
 		get_viewport().set_input_as_handled()
@@ -1100,7 +1157,7 @@ func can_open_emote_wheel() -> bool:
 
 ## Vrai si la pause, la carte ou un panneau est ouvert (jamais deux à la fois).
 func is_panel_open() -> bool:
-	return pause_panel.visible or base_panel.visible or map_view.visible or bag_panel.visible \
+	return pause_panel.visible or base_panel.visible or travel_panel.visible or map_view.visible or bag_panel.visible \
 		or journal_panel.visible or keys_panel.visible
 
 
@@ -1109,6 +1166,7 @@ func open_base_panel(base_id: int) -> void:
 	if not bases.has(base_id):
 		return
 	set_map_visible(false)
+	travel_panel.close_panel()
 	bag_panel.close_bag()
 	journal_panel.close_journal()
 	_refresh_base_panel(base_id)
@@ -1121,6 +1179,30 @@ func _refresh_base_panel(base_id: int) -> void:
 		base_id == _home_base())
 
 
+## « Où aller ? », devant la pierre de passage `from` (E, quand elle mène à plusieurs lieux).
+func open_places(from: Vector3i) -> void:
+	set_map_visible(false)
+	base_panel.close_panel()
+	bag_panel.close_bag()
+	journal_panel.close_journal()
+	_travel_from = from
+	_refresh_places()
+	if travel_panel.visible:
+		player.set_mouse_captured(false)
+
+
+## La liste suit ce qui change, et se ferme si plus rien n'y est ouvert, ou si la pierre
+## n'est plus là, ni à portée.
+func _refresh_places() -> void:
+	var eye := player.eye_position()
+	var there := BlockInteraction.within_reach(eye, _travel_from, WS.REACH_TOLERANCE) and Blocks.is_passage(world.get_block(_travel_from))
+	var places := Passages.from_here(player.passages.base_places(_travel_from), eye)
+	if there and Passages.open_count(places) > 0:
+		travel_panel.open(places, eye)
+	else:
+		travel_panel.close_panel()
+
+
 func _home_base() -> int:
 	return home_base_getter.call() if home_base_getter.is_valid() else 0
 
@@ -1128,9 +1210,10 @@ func _home_base() -> int:
 func set_map_visible(on: bool) -> void:
 	if on:
 		journal_panel.close_journal()
+		travel_panel.close_panel()
 	map_view.visible = on
-	if player != null and not pause_panel.visible and not base_panel.visible and not bag_panel.visible \
-			and not journal_panel.visible:
+	if player != null and not pause_panel.visible and not base_panel.visible and not travel_panel.visible \
+			and not bag_panel.visible and not journal_panel.visible:
 		player.set_mouse_captured(not on)
 
 
@@ -1139,6 +1222,7 @@ func open_bag() -> void:
 	if map_view.visible:
 		set_map_visible(false)
 	journal_panel.close_journal()
+	travel_panel.close_panel()
 	bag_panel.wanted = Journal.piste_recipe(current_piste()) if pistes_shown and journal != null else ""
 	bag_panel.open_bag()
 	player.set_mouse_captured(false)
@@ -1153,6 +1237,7 @@ func open_journal() -> void:
 	if map_view.visible:
 		set_map_visible(false)
 	bag_panel.close_bag()
+	travel_panel.close_panel()
 	journal_panel.world_time = sky.time if sky != null else 0.0
 	journal_panel.open_journal()
 	player.set_mouse_captured(false)
@@ -1173,6 +1258,7 @@ func open_keys() -> void:
 	set_map_visible(false)
 	bag_panel.close_bag()
 	journal_panel.close_journal()
+	travel_panel.close_panel()
 	keys_panel.open(_rules if _rules != null else WorldRules.new(), lessons)
 	player.set_mouse_captured(false)
 
@@ -1290,9 +1376,9 @@ func _process(delta: float) -> void:
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()
-	# Le carnet, la page des touches ou la carte couvre presque tout l'écran :
-	# barre, viseur et aide reviennent ensuite.
-	var reading := journal_panel.visible or keys_panel.visible or map_view.visible
+	# Le carnet, la page des touches ou la carte couvre presque tout l'écran, et la liste
+	# des lieux peut descendre jusqu'à la barre : barre, viseur et aide reviennent ensuite.
+	var reading := journal_panel.visible or keys_panel.visible or map_view.visible or travel_panel.visible
 	_update_notices(waiting)
 	hotbar.full = bag_panel.visible
 	crosshair.visible = not waiting and not reading and not player.is_resting()
@@ -1322,7 +1408,7 @@ func _process(delta: float) -> void:
 ## quand l'écran F3 (même coin) est ouvert, et sous un papier qui en couperait les mots.
 func _update_day_line(waiting: bool) -> void:
 	top_left.visible = sky != null and sky.running and not waiting and not debug_label.visible \
-		and not journal_panel.visible and not keys_panel.visible and not map_view.visible and not _bag_covers_top_left()
+		and not journal_panel.visible and not keys_panel.visible and not map_view.visible and not _is_top_left_covered()
 	if not top_left.visible:
 		return
 	_keys_line.visible = learning_shown and not lessons.finished()
@@ -1338,9 +1424,14 @@ func _update_day_line(waiting: bool) -> void:
 	_day_icon.time = sky.time
 
 
-## Vrai si le sac ouvert passe sur les lignes en haut à gauche : une petite fenêtre.
-func _bag_covers_top_left() -> bool:
-	return bag_panel.visible and bag_panel.paper_rect().intersects(Rect2(top_left.global_position, top_left.get_combined_minimum_size()))
+## Vrai si le sac, ou la liste des lieux, passe sur les lignes en haut à gauche : une petite
+## fenêtre. Cachées, elles perdent leur conseil et ne prennent plus la même place : sans se
+## souvenir de celle qu'elles avaient, elles reviendraient une image sur deux.
+func _is_top_left_covered() -> bool:
+	if top_left.visible:
+		_top_left_place = Rect2(top_left.global_position, top_left.get_combined_minimum_size())
+	return bag_panel.visible and bag_panel.paper_rect().intersects(_top_left_place) \
+		or travel_panel.visible and travel_panel.paper_rect().intersects(_top_left_place)
 
 
 # --- Apprendre à prendre et à poser --------------------------------------------------
@@ -1390,7 +1481,7 @@ func _update_aim_help(delta: float, waiting: bool) -> void:
 
 ## Gestes à montrer sous le viseur : devant un bloc à portée, ceux que le joueur
 ## ne sait pas encore faire et qui marcheraient ici ; rien si une autre aide est
-## affichée (totem, pierre, bête ; la barre d'un radeau se dit à leur suite : hint). La main vide, on dit comment avoir
+## affichée (totem, pierres, bête ; la barre d'un radeau se dit à leur suite : hint). La main vide, on dit comment avoir
 ## un bloc à poser, s'il y en a un. Au bord du pont, tant qu'on n'a rien bâti à bord :
 ## avec quoi l'agrandir.
 func aim_gestures() -> Array[Dictionary]:
@@ -1398,7 +1489,7 @@ func aim_gestures() -> Array[Dictionary]:
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
 	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) \
-			or not (aboard or _first_hint().is_empty() and totem_hint().is_empty()):
+			or not (aboard or _first_hint().is_empty() and held_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
 		if Blocks.is_deck(hand.held_block()):
@@ -1490,7 +1581,7 @@ func _place_gauges(shown: bool) -> void:
 
 ## Ferme tout ce qui couvre l'écran ou garde les touches (évanouissement) :
 ## mode photo (une photo en cours finit d'abord), roue des émotes, sac,
-## carnet, page des touches, carte, panneau de base.
+## carnet, page des touches, carte, panneau de base, liste des lieux.
 func close_everything() -> void:
 	if player != null and is_instance_valid(player):
 		player.camera_rig.leave_photo()
@@ -1500,6 +1591,7 @@ func close_everything() -> void:
 	keys_panel.close()
 	image_panel.close()
 	base_panel.close_panel()
+	travel_panel.close_panel()
 	set_map_visible(false)
 
 
@@ -1542,10 +1634,19 @@ func _refresh_hotbar() -> void:
 ## Oublie les annonces passées et tient pour connues les recettes que
 ## l'inventaire permet déjà : à l'arrivée, elles ne sont pas annoncées.
 ## (setup l'appelle : l'inventaire reçu du serveur doit être chargé avant.)
+## Celles qu'il faut attendre (need_of) n'en sont pas : les règles et les pierres arrivent
+## après l'inventaire, chacune refait le compte.
 func remember_current_recipes() -> void:
 	_recipes_known.clear()
-	for key in Recipes.keys_with_ingredients(inventory):
+	for key in _possible_recipes():
 		_recipes_known[key] = true
+
+
+## Recettes dont on a les ingrédients et qui n'attendent plus rien (clés).
+func _possible_recipes() -> Array[String]:
+	var waits := func(r: Dictionary) -> bool: return r.has("needs") and (_rules == null or Recipes.need_of(r, _rules, waystones) != Recipes.Need.MET)
+	return Recipes.keys_with_ingredients(inventory).filter(func(key: String) -> bool: return not waits.call(Recipes.find(key))) \
+		if inventory != null else ([] as Array[String])
 
 
 ## Annonce les recettes dont on vient d'avoir les ingrédients, une fois par
@@ -1553,7 +1654,7 @@ func remember_current_recipes() -> void:
 ## plusieurs le deviennent d'un coup.
 func _check_new_recipes() -> void:
 	var names := PackedStringArray()
-	for key in Recipes.keys_with_ingredients(inventory):
+	for key in _possible_recipes():
 		if not _recipes_known.has(key):
 			_recipes_known[key] = true
 			names.append(Recipes.get_display_name(Recipes.find(key)))
@@ -1646,12 +1747,12 @@ func _notification(what: int) -> void:
 
 ## Aide affichée selon la situation du joueur : des gestes à la façon d'AimHelp,
 ## [] s'il n'y a rien à dire. La barre sous la main se dit après les gestes à apprendre
-## (aim_gestures) ou le totem tenu, jamais à leur place.
+## (aim_gestures) ou ce que l'on tient (held_hint), jamais à leur place.
 func hint() -> Array[Dictionary]:
 	var out := _first_hint()
 	if player.veiled or not out.is_empty():
 		return out
-	out = totem_hint()
+	out = held_hint()
 	if player.nearest_raft() != null:
 		if out.is_empty():
 			out = aim_gestures()
@@ -1676,6 +1777,9 @@ func _first_hint() -> Array[Dictionary]:
 	var stone := stone_hint()
 	if not stone.is_empty():
 		return stone
+	var passage := passage_hint()
+	if not passage.is_empty():
+		return passage
 	var beast := beast_hint()
 	if not beast.is_empty():
 		return beast
@@ -1691,6 +1795,23 @@ func hint_text() -> String:
 ## Un geste d'une aide ; sans touche, des mots seuls.
 static func _gesture(keys: Array, text: String) -> Dictionary:
 	return {"keys": keys, "text": text}
+
+
+## Ce que fera ce que l'on tient, quand il demande plus que la place d'un bloc : un totem,
+## une pierre de passage ; [] pour un autre.
+func held_hint() -> Array[Dictionary]:
+	var held := totem_hint()
+	return held if not held.is_empty() else held_passage_hint()
+
+
+## Une pierre de passage en main : elle se pose là, ou pourquoi non ; rien face au vide, chez
+## un autre, ni à bord, où c'est le clic qui répond.
+func held_passage_hint() -> Array[Dictionary]:
+	var hand := player.interaction
+	if not Blocks.is_passage(hand.held_block()) or hand.raft_place != null or not hand.can_place_at_target():
+		return []
+	var refusal := player.placement_refusal(hand.held_block(), hand.target_place)
+	return [_gesture(["place_block"], PASSAGE_PLACE) if refusal.is_empty() else _gesture([], refusal)]
 
 
 ## Le totem en main : ce qu'il fera là où on le poserait, ou pourquoi une base ne s'y
@@ -1726,6 +1847,18 @@ func stone_hint() -> Array[Dictionary]:
 	if have >= s.amount:
 		return [_gesture(["interact"], "offrir %d × %s (tu en as %d)" % [s.amount, Blocks.get_display_name(id), have])]
 	return [_gesture([], "Cette pierre attend %s." % Waystones.need_text(id, s.amount, have))]
+
+
+## Aide devant la pierre de passage visée (après la pierre de chemin, avant la bête) : où E
+## mène, ou pourquoi elle ne mène encore nulle part. [] si aucune.
+func passage_hint() -> Array[Dictionary]:
+	var from: Variant = player.targeted_passage()
+	if from == null:
+		return []
+	var answer := player.passages.at_stone(from, player.eye_position())
+	if answer.has("say"):
+		return [_gesture([], answer["say"])]
+	return [_gesture(["interact"], PASSAGE_GO % answer["go"]["name"] if answer.has("go") else PASSAGE_CHOOSE)]
 
 
 ## Aide devant le lit visé (après la bête, avant la barre) : à terre, on s'y allonge, sans
@@ -1794,6 +1927,8 @@ func _update_base_ui() -> void:
 			_refresh_base_panel(base_panel.base_id)
 		else:
 			base_panel.close_panel()
+	if travel_panel.visible:
+		_refresh_places()
 
 
 ## Relève le biome sous le joueur deux fois par seconde ; s'il reste le même

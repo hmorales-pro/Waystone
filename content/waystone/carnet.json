@@ -256,6 +256,12 @@
 			"hint": "Les chèvres des crêtes perdent assez de laine pour que le vent s'y prenne.",
 			"log": "Tissé la première voile."
 		},
+		"waystone:passage_stone": {
+			"name": "Pierre de passage",
+			"text": "Un peu d'eau au creux de la pierre, et une barque par lieu où elle mène. Une ici, une dans une autre base : {interact}, et tu passes de l'une à l'autre.",
+			"hint": "Quand la Pierre-Mère brûlera, l'eau d'une pierre pourrait mener loin.",
+			"log": "Taillé les premières pierres de passage."
+		},
 		"waystone:axe": {
 			"name": "Hache",
 			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup au pied d'un arbre, et tout le tronc vient avec. Elle reste dans le sac et ne s'use jamais.",
@@ -339,6 +345,12 @@
 			"text": "Une offrande venue d'ailleurs, et la pierre se souvient.",
 			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
 			"log": "Compris ce qu'attendent les pierres de chemin."
+		},
+		"waystone:pass_stone": {
+			"name": "Passer d'une base à l'autre",
+			"text": "{interact} devant une pierre de passage : te voilà dans une autre de tes bases, ou chez un ami où tu es déjà venu. Ton radeau, lui, reste où il est.",
+			"hint": "Deux pierres qui se répondent, et l'autre maison n'est plus si loin.",
+			"log": "Passé d'une maison à l'autre."
 		},
 		"waystone:tend_animal": {
 			"name": "Approcher une bête",

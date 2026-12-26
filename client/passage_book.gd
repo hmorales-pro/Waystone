@@ -24,6 +24,8 @@ var _cells: Array[Vector3i] = []
 var _seen := {} # id de base -> true
 ## Lieux où mène chaque base (id -> liste), 0 : tous ; refaits quand quelque chose a changé.
 var _places := {}
+## Combien de bases lui sont ouvertes, et combien d'entre elles ont leur pierre ; [] : à refaire.
+var _tally: Array[int] = []
 ## Réponses de placement_refusal (case -> refus), et quand les oublier (ms).
 var _answers := {}
 var _answers_until := 0
@@ -50,6 +52,7 @@ func setup(world: World, bases: Dictionary, info: Variant, me: Player, ws: Wayst
 ## Une base, un invité ou une pierre de chemin a changé : tout se redemande.
 func touch() -> void:
 	_places.clear()
+	_tally.clear()
 	_answers.clear()
 	changed.emit()
 
@@ -102,7 +105,20 @@ func linked(base_id: int) -> bool:
 
 ## Combien de bases lui sont ouvertes : il en est membre, il y est déjà venu.
 func open_bases() -> int:
-	return _entries().filter(func(base: Dictionary) -> bool: return base["member"] and base["seen"]).size()
+	return _tallied()[0]
+
+
+## Combien d'entre elles ont leur pierre ; à partir de deux, elles se répondent.
+func bases_with_stone() -> int:
+	return _tallied()[1]
+
+
+## Demandé à chaque image (Hud.passage_piste) : on ne recompte que si quelque chose a changé.
+func _tallied() -> Array[int]:
+	if _tally.is_empty():
+		var open := _entries().filter(func(base: Dictionary) -> bool: return base["member"] and base["seen"])
+		_tally = [open.size(), open.filter(func(base: Dictionary) -> bool: return Passages.stone_of(base["totem"], _cells) != null).size()]
+	return _tally
 
 
 ## Ce qu'il est temps de lui dire des pierres de passage (Passages.worth_telling).
@@ -128,6 +144,47 @@ func _entry(base: Dictionary) -> Dictionary:
 	var mine := _me.is_owner_of(base)
 	return {"id": base["id"], "name": base["name"], "owner_name": base["owner_name"], "totem": base["totem"],
 		"mine": mine, "member": _me.is_member_of(base), "seen": mine or _seen.has(base["id"])}
+
+
+# --- Devant une pierre ---------------------------------------------------------------------
+
+const NOT_MINE := "La pierre de passage de %s."
+const PUT_ONE_TOO := "Pose une pierre de passage à « %s » aussi : elles se répondront."
+const ASK_OWNER := "Elle mène aux autres bases de %s : demande-lui de t'y inviter."
+const FOUND_ANOTHER := "Fonde une autre base (un totem), et poses-y aussi une pierre de passage : elles se répondront."
+
+## Ce que fait E devant la pierre `cell`, vue de `eye`. L'aide et le geste (Hud.passage_hint,
+## Player.interact_with_passage) lisent cette même réponse :
+## - {go: lieu} : elle y mène, tout de suite ;
+## - {choose: [lieux]} : « Où aller ? », dans l'ordre de la liste ;
+## - {say: texte} : elle ne mène nulle part ; E ne fait rien, et voici quoi faire.
+func at_stone(cell: Vector3i, eye: Vector3) -> Dictionary:
+	if asleep:
+		return {"say": GameServer.refusal_text(Passages.ASLEEP)}
+	var base := base_at(cell)
+	if base.is_empty():
+		return {"say": TravelKeeper.IN_NO_BASE}
+	if not _me.is_member_of(base):
+		return {"say": NOT_MINE % base["owner_name"]}
+	var places := Passages.from_here(base_places(cell), eye)
+	if Passages.goes_at_once(places):
+		return {"go": places[0]}
+	if Passages.open_count(places) > 0:
+		return {"choose": places}
+	for shut: Array in [[Passages.Shut.NEVER_SEEN, TravelKeeper.NEVER_SEEN], [Passages.Shut.NO_STONE, PUT_ONE_TOO]]:
+		for place in places:
+			if place["shut"] == shut[0]:
+				return {"say": shut[1] % place["name"]}
+	return {"say": ASK_OWNER % base["owner_name"] if _leads_only_them(base) else FOUND_ANOTHER}
+
+
+## Vrai si la pierre de `base`, celle d'un ami, mène à une autre des siennes où l'on n'est
+## pas invité.
+func _leads_only_them(base: Dictionary) -> bool:
+	var owner_key := Nickname.key_of(base["owner_name"])
+	return not _me.is_owner_of(base) and _entries().any(func(other: Dictionary) -> bool:
+		return other["id"] != base["id"] and Nickname.key_of(other["owner_name"]) == owner_key \
+			and Passages.stone_of(other["totem"], _cells) != null)
 
 
 # --- Poser -------------------------------------------------------------------------------

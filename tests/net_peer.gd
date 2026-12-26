@@ -91,7 +91,9 @@ extends SceneTree
 ## Puis le client part sans descendre ; le radeau va plus loin ; il revient, à bord, à la
 ## même place, et le client voit à travers la reconnexion les blocs du radeau. Enfin, la
 ## nuit : le client dort seul, elle garde son rythme et l'hôte apprend ce qu'on attend ;
-## l'hôte se couche aussi, et chacun voit le jour se lever.
+## l'hôte se couche aussi, et chacun voit le jour se lever. Puis les pierres de passage :
+## l'hôte en a deux ; le client, invité près d'une seule, est refusé ; invité aux deux, il
+## doit d'abord venir à la seconde ; ensuite il passe, l'hôte l'y voit, et il revient.
 ## Deux versions du jeu (--role=version_host / version_client --hote=N
 ## --invite=N, monde __test_reseau_version) : l'un des deux processus joue une
 ## copie du jeu au protocole d'après, avec un message de plus, rangé en premier,
@@ -247,6 +249,9 @@ const RIDE_CORNER := 0.25
 ## couchette qu'il pose à bord pour le client.
 const HOST_BED := Vector3i(3, 0, 0)
 const GUEST_BED := Vector3i(0, 1, 3)
+## Les bases reliées de l'hôte, et les mots du client : l'hôte peut se lever, puis « refusé ».
+const PASSAGE_NAMES: Array[String] = ["Le moulin", "La tour"]
+const PASSAGE_FILE := "user://__test_reseau_passage.json"
 
 var _role := ""
 ## Deux versions du jeu : protocole de l'hôte, protocole du client.
@@ -2150,7 +2155,7 @@ func _run_voyage_host() -> void:
 ## Le radeau devenu maison, en route, avec un passager (jalon 11).
 func _run_raft_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([RIDE_FILE, RIDE_BACK_FILE])
+	_remove_files([RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
 	if _session.start_host(WORLD_RAFT, SEED, PORT) != OK:
 		return _fail("impossible d'ouvrir le port %d" % PORT)
 	var player := await _start_game()
@@ -2248,6 +2253,8 @@ func _run_raft_host() -> void:
 	if not await _until(player, func() -> bool: return _game.hud.dawn_cards_shown > cards and not _game.sky.is_night_passing()):
 		return _fail("le jour ne se lève pas chez l'hôte (%s)" % _game.sky.clock_text())
 	_log("tous deux dorment, l'un à terre, l'autre à bord : %s" % DayCycle.clock_text(server.world_time))
+	if not await _host_passages(player, back):
+		return
 	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
 	while root.multiplayer.get_peers().size() > 0 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
@@ -2256,8 +2263,60 @@ func _run_raft_host() -> void:
 	_game.free()
 	_session.stop()
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([RIDE_FILE, RIDE_BACK_FILE])
+	_remove_files([RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
 	quit(0)
+
+
+## Deux bases de l'hôte, une pierre de passage dans chacune ; `guest` n'est d'abord invité
+## que dans la première. Il passe de l'une à l'autre quand il est venu aux deux.
+func _host_passages(player: Player, guest: ServerPlayer) -> bool:
+	if await _hear(PASSAGE_FILE, player) == null:
+		_fail("le client n'a pas dit qu'il voyait l'hôte dans son lit")
+		return false
+	_remove_files([PASSAGE_FILE]) # le même papier servira au mot suivant
+	var server: GameServer = _game.server
+	var stones: Array[Vector3i] = []
+	var ids: Array[int] = []
+	server.get_player(WS.SERVER_PEER_ID).inventory.add(Blocks.PASSAGE_STONE, 2)
+	for base_name in PASSAGE_NAMES:
+		var id := _found_host_base(player)
+		var cell := _stone_place(player, server.bases.get_base(id).totem) if id != 0 else Vector3i.ZERO
+		if id == 0 or server.handle_base_rename(WS.SERVER_PEER_ID, id, base_name) != "" \
+				or server.handle_place(WS.SERVER_PEER_ID, cell, Blocks.PASSAGE_STONE) != "":
+			_fail("« %s » ou sa pierre de passage n'a pas pu se poser" % base_name)
+			return false
+		ids.append(id)
+		stones.append(cell)
+	server.handle_base_guest(WS.SERVER_PEER_ID, ids[0], CLIENT_NICK, true)
+	_log("deux bases, une pierre de passage dans chacune (%s, %s)" % [stones[0], stones[1]])
+	if await _hear(PASSAGE_FILE, player) == null:
+		_fail("le client n'a pas dit qu'il était refusé")
+		return false
+	server.handle_base_guest(WS.SERVER_PEER_ID, ids[1], CLIENT_NICK, true)
+	for i: int in [0, 1]: # il part de la seconde, où il est venu à pied, et y revient
+		if not await _until(player, func() -> bool:
+				return guest.journal.has(Journal.SAVOIR_FAIRE, Journal.PASS_STONE) and guest.position.distance_to(Vector3(stones[i])) < 4.0):
+			_fail("le client n'est pas passé à « %s » : le serveur le voit en %s" % [PASSAGE_NAMES[i], guest.position])
+			return false
+		if not await _until(player, func() -> bool:
+				return (_game.remote_players[guest.peer_id] as RemotePlayer).global_position.distance_to(Vector3(stones[i])) < 4.0):
+			_fail("l'hôte ne voit pas le client arriver à « %s »" % PASSAGE_NAMES[i])
+			return false
+		if not await _until(player, func() -> bool: return not guest.waits_ashore) or guest.raft_id != 0:
+			_fail("arrivé à « %s », le client ne le dit pas au serveur" % PASSAGE_NAMES[i])
+			return false
+	_log("le client est passé de « %s » à « %s », puis est revenu" % [PASSAGE_NAMES[1], PASSAGE_NAMES[0]])
+	return true
+
+
+## Où poser la pierre de passage près du totem `totem`, le joueur à côté.
+func _stone_place(player: Player, totem: Vector3i) -> Vector3i:
+	for d: Vector2i in [Vector2i(3, 0), Vector2i(-3, 0), Vector2i(0, 3), Vector2i(0, -3), Vector2i(4, 2), Vector2i(-4, 2)]:
+		var cell := Vector3i(totem.x + d.x, _game.world.standing_y(totem.x + d.x, totem.z + d.y), totem.z + d.y)
+		if player.placement_refusal(Blocks.PASSAGE_STONE, cell) == "":
+			_teleport_host(player, Vector3(cell) + Vector3(0.5, 2.5, 0.5))
+			return cell
+	return Vector3i.ZERO
 
 
 ## Le barreur simulé de l'hôte : tout droit.
@@ -2404,6 +2463,9 @@ func _run_raft_client() -> void:
 	if bed == null or bed[0] != Bed.ASHORE:
 		return _fail("l'hôte n'est pas vu dans son lit, à terre (%s)" % [bed])
 	_log("la nuit a passé, il est %s ; l'hôte est vu dans son lit, à terre" % _game.sky.clock_text())
+	_tell(PASSAGE_FILE, {}) # vu : il peut se lever
+	if not await _client_passages(player):
+		return
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
 	t0 = Time.get_ticks_msec()
@@ -2413,6 +2475,78 @@ func _run_raft_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## Les pierres de passage de l'hôte, vues de son invité.
+func _client_passages(player: Player) -> bool:
+	var book := player.passages
+	var base_named := func(base_name: String) -> Dictionary:
+		for base: Dictionary in _game.bases.values():
+			if base["name"] == base_name:
+				return base
+		return {}
+	var stone_near := func(base: Dictionary) -> Variant: return null if base.is_empty() else Passages.stone_of(base["totem"], book.cells())
+	if not await _until(player, func() -> bool:
+			return book.cells().size() == 2 and PASSAGE_NAMES.all(func(n: String) -> bool: return stone_near.call(base_named.call(n)) != null) \
+				and player.is_member_of(base_named.call(PASSAGE_NAMES[0]))):
+		_fail("les pierres de passage de l'hôte n'arrivent pas (%s)" % [book.cells()])
+		return false
+	var ids: Array[int] = [base_named.call(PASSAGE_NAMES[0])["id"], base_named.call(PASSAGE_NAMES[1])["id"]]
+	var stones: Array[Vector3i] = [stone_near.call(_game.bases[ids[0]]), stone_near.call(_game.bases[ids[1]])]
+	var ask := func(i: int) -> String: # l'aide devant la pierre `i`, là où il est
+		_look_at_stone(player, stones[i])
+		await _frames_wait(5)
+		return _game.hud.hint_text()
+	player.interact() # il se lève
+	# Invité près de la première seulement : l'aide le dit, et une demande faite quand même
+	# est refusée.
+	await _fly_to(player, Vector3(stones[0]) + Vector3(2.5, 0.5, 0.5))
+	var closed: String = await ask.call(0)
+	var mark := _notice_mark()
+	var before := player.global_position
+	_game.server.request_passage.rpc_id(WS.SERVER_PEER_ID, stones[0], ids[1], before)
+	if closed != PassageBook.ASK_OWNER % HOST_NICK or not await _wait_notification(TravelKeeper.NO_LONGER_INVITED, mark) or player.global_position != before:
+		_fail("invité d'une base sur deux : l'aide dit « %s », il est en %s" % [closed, player.global_position])
+		return false
+	_tell(PASSAGE_FILE, {})
+	# Invité à la seconde : il faut y venir une fois.
+	if not await _until(player, func() -> bool: return player.is_member_of(_game.bases[ids[1]])):
+		_fail("la seconde invitation n'arrive pas")
+		return false
+	closed = await ask.call(0)
+	mark = _notice_mark()
+	_game.server.request_passage.rpc_id(WS.SERVER_PEER_ID, stones[0], ids[1], player.global_position)
+	if closed != TravelKeeper.NEVER_SEEN % PASSAGE_NAMES[1] or not await _wait_notification(closed, mark):
+		_fail("jamais venu : l'aide dit « %s »" % closed)
+		return false
+	await _fly_to(player, Vector3(stones[1]) + Vector3(2.5, 0.5, 0.5))
+	if not await _until(player, func() -> bool: return book.open_bases() == 2):
+		_fail("il est venu, et ne le sait pas")
+		return false
+	_log("refusé, puis invité, puis venu à « %s »" % PASSAGE_NAMES[1])
+	# E : de la seconde à la première, et retour.
+	for i: int in [0, 1]:
+		var open: String = await ask.call(1 - i)
+		if not open.contains(Hud.PASSAGE_GO % PASSAGE_NAMES[i]):
+			_fail("devant la pierre de « %s », l'aide dit « %s »" % [PASSAGE_NAMES[1 - i], open])
+			return false
+		player.flying = false
+		player.interact()
+		if not await _until(player, func() -> bool: return player.global_position.distance_to(Vector3(stones[i])) < 4.0 and not player.waiting_for_terrain):
+			_fail("il n'arrive pas à « %s » (en %s, « %s »)" % [PASSAGE_NAMES[i], player.global_position, _game.hud.get_notification_texts()])
+			return false
+		await _frames_wait(90) # posé, et l'hôte l'a vu ; et le temps qu'il faut entre deux passages
+		if player.targeted_passage() != stones[i]:
+			_fail("arrivé à « %s », il est en %s et vise %s" % [PASSAGE_NAMES[i], player.global_position, player.interaction.target])
+			return false
+	_log("passé à « %s », et revenu à « %s »" % PASSAGE_NAMES)
+	return true
+
+
+static func _look_at_stone(player: Player, stone: Vector3i) -> void:
+	var d := Vector3(stone) + Vector3(0.5, 0.6, 0.5) - player.head.global_position
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 
 func _hold(action: String, pressed: bool) -> void:

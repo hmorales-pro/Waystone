@@ -333,14 +333,14 @@ func _is_someone_there() -> bool:
 
 
 ## Vrai si ce que l'on tient se poserait là : un bloc qui va à bord, ou à terre ; un
-## totem demande en plus la place d'une base.
+## totem et une pierre de passage demandent davantage (Player.placement_refusal).
 func can_place_held() -> bool:
 	var id := held_block()
 	if id == Blocks.AIR or not can_place_at_target():
 		return false
 	if raft_place != null:
 		return Blocks.goes_aboard(id)
-	return Blocks.goes_ashore(id) and (player.totem_refusal(target_place).is_empty() if id == Blocks.TOTEM else not player.raft_fills(target_place))
+	return Blocks.goes_ashore(id) and not player.raft_fills(target_place) and player.placement_refusal(id, target_place).is_empty()
 
 
 ## Vrai si la case `pos` est gardée par une pierre de chemin ou par la base d'un autre :
@@ -846,10 +846,11 @@ func try_place() -> bool:
 		# serveur, rien à prédire ni à retirer de l'inventaire.
 		return _ask_explanation(pos, func() -> void:
 			player.server.request_place.rpc_id(WS.SERVER_PEER_ID, pos, block, player.global_position))
-	if block == Blocks.TOTEM and not is_kept_from_me(pos): # chez un autre, c'est le serveur qui répond
-		var refusal := player.totem_refusal(pos)
+	if not is_kept_from_me(pos): # chez un autre, c'est le serveur qui répond
+		var refusal := player.placement_refusal(block, pos)
 		if not refusal.is_empty():
-			_refuse(refusal)
+			if not again: # la première pierre posée, le bouton gardé n'en demande pas une autre
+				_refuse(refusal)
 			return false
 	_ask(block, -1, pos)
 	_predict(pos, block)

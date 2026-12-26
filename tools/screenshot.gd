@@ -882,7 +882,7 @@ func _run() -> void:
 		_clear_block_columns(stones, WAYSTONE_SHOT_COLUMNS)
 		player.rotation.y = yaw
 		player.head.rotation.x = pitch
-	# Blocs faits avec les présents des bêtes (jalon 10) ; blocs réservés.
+	# Blocs faits avec les présents des bêtes (jalon 10) ; blocs du jalon 11.
 	for wall: Array in [[GIFT_BLOCKS_SHOT, GIFT_BLOCKS_COLUMNS], [RESERVED_BLOCKS_SHOT, RESERVED_BLOCKS_COLUMNS]]:
 		if not _wants([wall[0]]):
 			continue

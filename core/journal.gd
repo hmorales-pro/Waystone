@@ -50,6 +50,8 @@ const HOME_ABOARD := "waystone:home_aboard"
 const LIGHT_NIGHT := "waystone:light_night"
 const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
+## Passé par une pierre de passage (jalon 11).
+const PASS_STONE := "waystone:pass_stone"
 const TEND_ANIMAL := "waystone:tend_animal"
 const SHOO_ANIMAL := "waystone:shoo_animal"
 const FEED_ANIMAL := "waystone:feed_animal"
@@ -575,8 +577,11 @@ static func piste_ready(journal: Journal, piste: Dictionary) -> bool:
 
 
 ## Recette que la piste `p` demande de fabriquer (sa clé courte), "" si ce n'en est
-## pas une : le sac la met en tête (BagPanel.wanted).
+## pas une : le sac la met en tête (BagPanel.wanted). Une piste hors du carnet la nomme
+## elle-même (« recipe » : Hud.passage_piste).
 static func piste_recipe(p: Dictionary) -> String:
+	if p.has("recipe"):
+		return p["recipe"]
 	var cond: Variant = p.get("done")
 	if cond is Dictionary and cond.get("cat") == SAVOIR_FAIRE:
 		for r: Dictionary in Recipes.LIST:
