@@ -1,7 +1,7 @@
 # Plan du jalon 11 — transports avancés
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
-b1.1 à b1.7, protocole 38). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -98,9 +98,9 @@ Et deux raccourcis, qui ne s'ouvrent qu'**après** avoir voyagé :
 | B | appeler son radeau | selon ce qu'on vise : eau → radeau ; terre → compagnon (d3) |
 | E | barre, totem, pierre | en plus : couchette, pierre de passage, monter ou descendre de sa bête |
 | Clic gauche, clic droit | casser, poser dans le monde | pareil sur le radeau ; clic droit avec un objet en main : l'utiliser (manger, regarder au loin) |
-| Espace, Ctrl | sauter, descendre | dans la nacelle : monter, descendre |
+| Espace, C | sauter, se hisser hors de l'eau, remonter ; descendre (sous l'eau, en vol, en photo) | dans la nacelle : monter, descendre |
 
-Aucune touche nouvelle : `project.godot` ne change pas (l'action de B garde son nom interne,
+Aucune touche nouvelle pour les transports (C, `descend`, est venue avec le §4.8) (l'action de B garde son nom interne,
 `summon_raft`). Toutes les aides passent par `KeyLabels`.
 
 ## 2. Ce que j'ai vérifié dans le code
@@ -1148,7 +1148,7 @@ Fichier du joueur, champ `companion` : `{"species": "waystone:ambler", "name": "
   se pose, et son propriétaire la récupère.
 - **Structure** : `MobileStructure` à forme fixe, plancher 3 × 3 et rebord. On ne bâtit pas
   dessus. L'enveloppe est un maillage décoratif, sans collision pour les joueurs.
-- **Pilotage** : Espace chauffe (monte à 3 blocs/s), Ctrl laisse refroidir (descend à 3
+- **Pilotage** : Espace chauffe (monte à 3 blocs/s), C laisse refroidir (descend à 3
   blocs/s), sinon elle tient son altitude. **Le cap vient du vent** : `Wind.at` donne une
   direction par bande de 16 blocs d'altitude, 4 à 8 blocs/s. Un petit souffle (A et D, 1,5
   bloc/s) permet de choisir où se poser et évite de rester coincé.
@@ -1207,6 +1207,53 @@ différente » mais « L'hôte ne répond pas » après 15 s. Le jalon 10 le fai
 juste après le jalon 10 et **avant a2** (`ordonnancement.md` §4).
 
 `SAVE_FORMAT_VERSION` et `WORLDGEN_VERSION` ne changent pas.
+
+### 4.8 Retours de jeu : l'arbre tombe, on sort de l'eau (fait, protocole 39)
+
+Demandé après avoir joué : un arbre qu'on casse changeait d'un coup de dessin ; de l'eau, le saut ne
+suffisait pas pour remonter à bord, et l'on finissait sur E ; rien ne disait le souffle.
+
+**Couper un arbre** (`world/felling.gd`, `server/grove_keeper.gd`). Un coup sur le tronc, où que l'on
+vise, donne un rondin, le plus haut encore là, caché dans la couronne ; quand il ne reste que le pied,
+l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; la hache l'abat d'un seul.
+
+| L'arbre… | Un coup sur le tronc |
+|---|---|
+| entier, ou entaillé, debout sur son pied | un rondin, puis la chute |
+| porte quelque chose (bloc posé dans sa couronne, dessus, contre son tronc, ou pendu à une feuille) | bloc par bloc ; il ne tombe jamais |
+| touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | bloc par bloc |
+| coupé au pied avant cette version, couronne en l'air | ce qui reste de tronc vient, il tombe |
+| n'a plus que sa couronne | elle s'en va à la première feuille prise |
+
+- Feuillage de la chute : un pour douze feuilles qui partent vraiment, un au moins ; quatre pour un
+  arbre entier.
+- Il tombe à l'opposé de qui frappe, sur rien ni personne ; s'il n'y a de place nulle part, il
+  s'affaisse sur place.
+- L'encoche s'ouvre d'un seul côté, celui du premier coup, de 15 à 50 % du tronc : le serveur le garde
+  en mémoire, qui arrive après voit un côté tiré de la case de l'arbre. Le jour de la chute se garde
+  dans `world.json` (`felled`), pour la repousse, qui n'est pas faite.
+
+**Sortir de l'eau** (`client/hoist.gd`). On nage contre le bord, et l'on se hisse, en 0,5 à 0,9 s ;
+Espace fait la même chose, et d'une brassée d'un radeau, sans même le regarder. Jusqu'à 1,8 bloc au-dessus
+de l'eau : un garde-corps se passe, un mur de deux blocs non. E reste là où aucun bord ne se prend ; un
+ami à la barre, il fait monter à bord. Rien par le réseau : les autres voient le geste d'après les positions.
+
+**Nager et plonger** (`Player._swim`). On flotte. Regarder le fond ne fait plus plonger : il faut baisser
+les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À plat, la vitesse d'avant.
+
+**Le souffle** (`core/breath.gd`, `client/breath_gauge.gd`). 45 secondes, neuf bulles, plein en 4 s à l'air.
+
+| La tête sous l'eau | Balade | Voyage |
+|---|---|---|
+| dernier tiers | « Espace : remonter respirer » | pareil |
+| à bout, la surface libre | il remonte seul | il remonte seul |
+| à bout, un toit au-dessus | rien ne se perd | après 3 s, un cran de forces toutes les 3 s, puis le réveil chez soi, sac intact |
+| en pause, seul dans son monde | retenu | retenu |
+| en pause, à plusieurs | il remonte seul | il remonte seul |
+| en mode photo | retenu | il passe ; au dernier tiers, le mode se ferme |
+
+Pas faits, pour des livraisons à part : l'arbre qui repousse de sa souche ; la houle, le fond de la mer
+et ses poissons.
 
 ## 5. Performances
 
