@@ -110,7 +110,8 @@ func _test_joined_texts() -> void:
 
 
 ## Un envoi refusé par le système (la permission du Mac, le Wi-Fi coupé) ferme tout le
-## réseau de l'hôte : ENet se ferme de lui-même, comme ici.
+## réseau de l'hôte : ENet se ferme de lui-même en écoutant (`poll`), et la partie l'apprend
+## dans le même geste, avant d'envoyer quoi que ce soit : d'où `net.poll()` après `close()`.
 func _test_host_cut_off() -> void:
 	t._cleanup_test_world()
 	var player: Player = await t._start_game()
@@ -134,6 +135,7 @@ func _test_host_cut_off() -> void:
 	server.get_player(id).inventory.add(Blocks.DIRT, 5)
 	t.check(server.players.size() == 2 and game.remote_players.has(id), "il est dans la partie")
 	open.close()
+	net.poll()
 	await t._frames(3)
 	t.check(t._game == game and not game._leaving and server.is_running() and player.is_inside_tree(), "coupé : la partie de l'hôte continue")
 	t.check(server.players.keys() == [WS.SERVER_PEER_ID] and game.remote_players.is_empty(), "les autres sont sortis, chez lui aussi")
@@ -145,6 +147,7 @@ func _test_host_cut_off() -> void:
 	t.check(net.get_peers() == PackedInt32Array([friend.get_unique_id()]), "elle s'est rouverte : on y revient")
 	# Personne n'était entré : l'ordinateur n'a pas laissé répondre à celui qui frappait.
 	net.multiplayer_peer.close()
+	net.poll()
 	await t._frames(3)
 	t.check(_notices(game).has(game.HOST_NOT_ALLOWED), "refusé avant d'entrer : la permission à donner est dite")
 	friend.close()
