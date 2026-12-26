@@ -3,6 +3,7 @@
 Statut : proposition, à relire avant de construire. Rien n'est codé. Base de lecture : copie
 figée du dépôt, jalon 10 aux étapes 1 et 2 sur 12. Le reste du jalon 10 (bêtes simulées, objets
 hors blocs, corps, outils) est considéré comme construit d'après `docs/plan_jalon10.md`.
+Depuis, le lot 11a est construit ; le §4.2 (lot 11b) part du code qui l'a suivi (protocole 37).
 
 - Aucun jeu, test ni capture n'a été lancé pour écrire ce plan : les chiffres de coût sont des
   **calculs**, à confirmer par les bancs prévus au §5.
@@ -20,11 +21,11 @@ Cinq lots, livrables séparément. Chacun laisse le jeu complet et jouable.
 | Lot | Contenu | Effort | Dépend de |
 |---|---|---|---|
 | **11a** Le radeau devient une maison | sauvegardes sûres, radeau à structure variable, construire à bord, vivre à bord, vent et voile | 8,75 j | a0 et a1 : de rien ; a2 : jalon 10 étape 6, puis le socle commun ; a3 : étapes 5 et 7 ; a4 : étapes 3 et 6 |
-| **11b** Les passages | pierre de passage entre ses bases ; voyage entre pierres rallumées (option de l'hôte) | 3,5 j | jalon 10 étapes 3, 5 et 6, puis le socle commun |
+| **11b** Les passages | pierre de passage entre ses bases ; voyage entre pierres rallumées (option de l'hôte) | 5,75 j | jalon 10 étapes 3, 5 et 6, puis le socle commun |
 | **11c** En main et sur soi | objets dans la barre, objet vu en main par tous, équipement porté | 5,25 j | jalon 10 étapes 5, 6, 7 et 10 |
 | **11d** Le compagnon de route | une bête qui se laisse monter | 5,5 j | jalon 10 étapes 3, 4, 6, 8 et 9 |
 | **11e** La montgolfière | voler avec le vent, à plusieurs | 4 j | 11a (a1 et a4) ; 11c conseillé |
-| **Total** | | **27 j** | |
+| **Total** | | **29,25 j** | |
 
 Ordre conseillé : 11a, 11b, 11c, 11d, 11e. C'est aussi l'ordre de sacrifice à l'envers : ce qui
 vient en dernier se coupe en premier (§10).
@@ -68,9 +69,11 @@ Et deux raccourcis, qui ne s'ouvrent qu'**après** avoir voyagé :
    chez-toi est maintenant à bord de ton radeau. »
 2. *Quelques jours après.* Je reviens de la montagne avec trois toisons : une voile de laine sur le mât. Le vent souffle vers l'est : je file. Face au
    vent je vais moins vite, mais toujours plus vite qu'à la rame.
-3. *Après l'embrasement de la Pierre-Mère.* La recette de la pierre de passage, grise depuis le
-   début dans mon sac, s'allume. J'en pose une dans ma première base et une dans celle que j'ai
-   bâtie à l'autre bout du monde. Les deux sont reliées.
+3. *Après l'embrasement de la Pierre-Mère.* La pierre de passage attendait dans mon sac depuis le
+   premier jour, « une fois la Pierre-Mère embrasée » : je peux enfin la tailler. J'en obtiens deux.
+   J'en pose une dans ma première base et l'autre dans celle que j'ai bâtie à l'autre bout du
+   monde : une petite barque se met à flot dans chaque vasque. J'appuie sur E : je suis dans l'autre
+   maison.
 4. *En plaine.* J'approche doucement un ambleur, je lui tends trois galettes. Il me suit. Je lui
    donne un nom. Sur la terre ferme, B l'appelle.
 5. *Plus tard.* Une montgolfière. Je monte de quelques blocs pour attraper un vent qui va vers
@@ -190,11 +193,11 @@ Aucune touche nouvelle : `project.godot` ne change pas (l'action de B garde son 
   les deux jours, troupeaux de 2 à 5. **Un troupeau visité donne donc 2 à 5 toisons** : les
   recettes du §4 sont réglées là-dessus.
 - `core/constants.gd:541` : `RULE_WAYSTONE_TRAVEL` est réservée sans valeur, et
-  `tests/run_tests.gd:5980` vérifie qu'elle n'est dans aucun préréglage. L'étape b2 change ce
+  `tests/run_tests.gd:5980` vérifie qu'elle n'est dans aucun préréglage. L'étape b2.1 change ce
   test exprès.
 - `server/world_save.gd:130` `settle_body_choice()` et `scenes/main.gd:155-168` : un choix de
-  l'hôte sur un monde existant, posé au menu avant d'ouvrir. C'est le modèle pour l'option du
-  voyage entre pierres.
+  l'hôte sur un monde existant, posé au menu juste avant d'ouvrir. L'option du voyage entre pierres,
+  elle, se change monde fermé, autant de fois qu'on veut (§4.2 i).
 - `game_server.gd:1011-1048` (`request_go_home`, `_send_home`) : une téléportation propre existe
   déjà (place libre cherchée, chute oubliée, barre lâchée).
 - **Aucun coffre n'existe** dans le code (le cadrage en parle au §4). Il reste hors périmètre
@@ -265,7 +268,8 @@ Choix **A**, construite **en dernier** : c'est la première chose à couper.
 | C. Un seul passage par joueur | très strict | frustrant avec trois bases |
 
 Choix **B**. Dans les deux cas il faut **être devant une pierre** : jamais depuis la carte ni
-depuis n'importe où. H (retour à la base) reste tel quel.
+depuis n'importe où. H (retour à la base) reste permis de partout ; il n'arrive plus de l'autre côté
+d'un mur (§4.2 f).
 
 ### 3.6 Où écrire les blocs du radeau
 
@@ -313,7 +317,9 @@ bloc ») :
 | `aboard` | `"both"` par défaut (monde et radeau), `"only"` (voile ; la couchette aussi à l'origine, ouverte à terre depuis), `"never"` (totem, pierre de passage, pierres de chemin) |
 | `sail` | nombre de voiles que le bloc vaut (1) |
 | `clear_above` | cases libres demandées au-dessus à la pose (voile : 3) ; elles le restent ensuite, et comptent dans la hauteur du radeau sous une arche (`RaftShape.is_mast_room`) |
-| `dress` | habillage mid-poly : `"sail"`, `"bunk"`, `"passage"` ajoutés à `DRESSES` |
+| `form`, `carved` | la forme de l'objet, en main, sur l'icône et posé ; la voile, la couchette et la pierre de passage (`"basin"`) ont la leur. `dress` ne sert qu'aux pierres de chemin |
+| `grain` | matière d'un bloc sculpté : `"wood"` par défaut, `"stone"` (pierre de passage) |
+| `passage` | vrai pour la pierre de passage : règles de pose et de voyage du §4.2 |
 
 ### 4.1 Lot 11a : le radeau
 
@@ -656,70 +662,306 @@ Une référence durable à un radeau passe **toujours par la clé du propriétai
 
 ### 4.2 Lot 11b : les passages
 
-#### a) La pierre de passage
+Deux livraisons, dans cet ordre : **b1**, la pierre de passage ; **b2**, le voyage entre pierres de
+chemin rallumées, option du monde éteinte par défaut. b1 est entière sans b2. Dans les deux cas le
+serveur décide **au moment de partir**, jamais d'après ce que l'écran montrait.
 
-- Bloc `waystone:passage_stone`, casse normale, `aboard: "never"`, motif `mark` peint dans les
-  deux atlas.
-- **Condition de la recette** : champ `needs: "waystone:mother_lit"` dans la recette. Liste
-  **fermée** de conditions (`Recipes.NEEDS`, une seule ici) ; une condition inconnue refuse la
-  recette et la grise, elle n'est jamais oubliée. Vérifiée par le serveur : `waystone_keeper.is_active()` **d'abord**, puis `state.mother.lit` (`state` est
-  `null` hors de l'état `ACTIVE`, `waystone_keeper.gd:59`). La recette est **visible mais grisée**
-  tant que la Pierre-Mère dort (« se fabrique une fois la Pierre-Mère embrasée ») : les recettes
-  sont toutes visibles depuis le début (décision 10 de `docs/but_personnage_mods.md`). Règle des
-  pierres coupée (`DISABLED`) : la condition tombe. `waystones.json` illisible ou pose reportée :
-  refus expliqué (« les pierres de chemin dorment pour cette partie »), jamais une erreur.
-- **Recette** : 8 pierres taillées, 4 mousses luisantes, 2 verres, 4 argiles, 2 troncs, à
-  l'établi. Elle demande d'être passé dans plusieurs contrées.
-- **Pose** : seulement dans une base dont on est membre, une par base. Refus expliqués.
-- **Usage** : E ouvre une petite liste : ses bases, puis celles où l'on est invité, qui ont une
-  pierre de passage ; nom de la base, direction et distance. Une base sans pierre apparaît en
-  gris avec « pas encore de pierre de passage ».
-- **Y être déjà venu** : une base où l'on est invité ne s'ouvre qu'après y être entré une fois
-  par ses propres moyens (« vas-y une première fois »). Le serveur le note dans le fichier du
-  joueur (`visited_bases`, liste d'ids de bases, jamais réutilisés : `base_manager.gd:183`) quand
-  deux positions acceptées de suite passent **de dehors à dedans**. Une arrivée par H, réveil ou
-  passage ne compte pas : `handle_set_home` ne contrôle pas la distance, un invité peut choisir de
-  loin une base où il n'est jamais allé, puis appuyer sur H. Monde existant : y repasser une fois.
-- **Refus** : à la barre, monté, à plus de 6 blocs, moins de 5 s depuis le dernier passage, plus
-  membre d'une des deux bases, pas de place à l'arrivée.
-- Le radeau et le compagnon **ne suivent pas** : on arrive à pied.
+#### a) Fabriquer, poser, prendre
 
-L'état se **déduit des blocs** : au démarrage, `ChunkEdits.find_blocks_of` donne les pierres de
-passage, chacune rangée dans la base qui la contient. Rien n'est ajouté à `bases.json`. Si la
-base disparaît (totem retiré), la pierre reste un bloc décoratif.
+- Bloc `waystone:passage_stone` (32), `aboard: "never"`, casse normale. On retire `reserved`, on
+  l'ajoute à `PLACEABLE`.
+- **Recette** : 8 pierres taillées, 4 mousses luisantes, 2 verres, 4 argiles, 2 troncs → **2
+  pierres**, à l'établi ou au totem. Une seule ne mènerait nulle part : on en taille deux qui se
+  répondent.
+- **Condition** : champ `needs: "waystone:mother_lit"`, liste **fermée** `Recipes.NEEDS`, jugée par
+  une seule fonction pure (`Recipes.need_of`) chez le serveur et dans le sac.
 
-#### b) Le voyage entre pierres rallumées
+| La Pierre-Mère | La recette | Refus du serveur (« Fabrication : %s. ») |
+|---|---|---|
+| dort | attend | « une pierre de passage se fabrique une fois la Pierre-Mère embrasée » |
+| est embrasée (`mother.lit`, même sans bloc) | permise | — |
+| la **règle** des pierres est coupée, qu'il y ait des pierres ou non | permise | — |
+| inconnue (`waystones.json` illisible, pose reportée) | attend | « les pierres de chemin dorment pour cette partie » |
+| condition d'une version plus récente | refusée, jamais oubliée | « cette recette vient d'une version plus récente du jeu » |
 
-- Règle `waystone:waystone_travel`, **fausse dans les deux préréglages**. L'hôte l'active au
-  menu : une case à cocher à la création du monde, et la même case pour un monde existant. Elle
-  est écrite dans `world.json` → `rules.overrides`.
-- **Un seul chemin pour toutes les options d'un monde**, repris par le jalon 15 : panneau
-  `client/world_options.gd`, dictionnaire `options` (clé de règle → valeur) passé à
-  `GameServer.start`, contrôle `WorldRules.option_refusal`, écriture `WorldSave.apply_options`. Le
-  premier des deux jalons construit le crée ; l'autre ajoute ses lignes.
-- Si elle est vraie, E sur une pierre **rallumée** (ou la Pierre-Mère embrasée) propose
-  « Voyager » en plus de « Relire ». Destinations : les pierres rallumées **présentes dans son
-  propre carnet**. Un nouveau venu ne profite donc pas des kilomètres des autres : il doit aller
-  voir chaque pierre une fois.
-- Arrivée à côté de la zone protégée, sur un sol libre.
-- `WorldRules.waystone_travel()` est l'accesseur typé ; `summary()` ajoute « voyage entre
-  pierres » quand elle est vraie. Un ancien monde n'a pas la règle : elle est fausse.
+Dans le sac, la ligne est là dès le premier jour, sans bouton, avec à droite « une fois la
+Pierre-Mère embrasée » ; « Nouvelle recette possible » ne la nomme pas tant qu'elle attend.
 
-#### c) Code et réseau
+- **Poser** : après les refus de tout bloc (chez un autre, zone d'une pierre de chemin, à bord), un
+  bloc au réglage `passage` demande :
 
-- `server/travel_keeper.gd` (`TravelKeeper`) : les deux voyages, leurs refus, leur liste.
-  `_send_home` est découpé : `_move_player_to(p, pos)` fait la partie commune (barre lâchée,
-  monture quittée, émote finie, `start_tracking`, `receive_teleport`).
-- `_leave_refusal(p) -> String`, appelée par H, les passages et le voyage entre pierres **avant**
-  tout déplacement. Ici elle rend toujours `""` ; le jalon 15 y met ses refus (coup reçu à
-  l'instant, chute en cours) et ses dix secondes d'immunité à l'arrivée. Un seul endroit : sinon un
-  passage servirait à s'échapper là où H est refusé.
-- `request_passage(from: Vector3i, base_id: int)`, `request_waystone_travel(from_key: String,
-  to_key: String)`.
-- `receive_passages(bases_ids: PackedInt32Array)` : quelles bases ont une pierre (déduit des
-  blocs, envoyé à l'arrivée et à chaque changement).
-- `client/travel_panel.gd` : la liste, une seule interface pour les deux.
-- Fondu court à l'arrivée ; le terrain se charge comme après H.
+| Cas | Refus |
+|---|---|
+| `bases.json` illisible | « Les pierres de passage dorment pour cette partie. » |
+| hors de toute base | « Une pierre de passage se pose dans une base, autour d'un totem. » |
+| il y en a déjà une dans cette base | « Une pierre de passage est déjà là : une par base suffit. » |
+| aucune place debout autour, sans traverser de mur | « Une pierre de passage demande une place libre à côté d'elle, pour y arriver. » |
+
+La même fonction pure chez le joueur : l'aide, le repère à la craie et le clic disent ce que dira le
+serveur. Elle se demande plusieurs fois par image et cherche une place : sa réponse est gardée par
+case (`WS.ZONE_ANSWER_TIME`), oubliée dès qu'un bloc change. On ne dit jamais « chez toi » : pour
+qui vit sur son radeau, chez lui, c'est à bord.
+
+- **Prendre** : tout membre de la base, comme tout bloc d'une base ; n'importe qui si elle n'est
+  plus dans aucune base. Elle va dans le sac de qui la prend.
+- Deux pierres dans une base arrivent quand même (totem retiré puis refondé autour). On **part** des
+  deux ; on **arrive** à la plus proche du totem, puis dans l'ordre des coordonnées.
+
+#### b) Où elle mène
+
+Aux bases dont on est **membre** (propriétaire ou invité), où l'on est **déjà venu**, et qui ont une
+pierre de passage. Être membre suffit aussi pour partir : devant la pierre de Zoé, son invité voit
+**ses propres** destinations. Savoir si une base est la sienne ne sert qu'à l'ordre de la liste.
+
+- **Déjà venu** : *le serveur t'y a vu*, au relevé d'une fois par seconde (`JournalKeeper`), d'où
+  que tu viennes, invité ou non ; sa propre base compte toujours. Un ami invité pendant qu'il est là
+  n'a donc rien à refaire. Rien n'est relevé pendant l'attente qui suit un déplacement (§ f).
+- **Monde d'avant ce lot** : à la première entrée d'un joueur dont le fichier existe sans
+  `visited_bases`, toutes les bases où il est membre comptent comme déjà vues : l'ami qui a bâti la
+  maison n'a pas à y retourner. Un pseudo invité d'avance et jamais entré n'a pas de fichier : il
+  fera la route.
+- H ne doit pas ouvrir de trou : `handle_set_home` refuse une base d'ami où l'on n'est jamais venu
+  (« Va d'abord à « %s » : ensuite, elle pourra être ton chez-toi. »). À l'écran on choisit son
+  chez-soi en visant le totem : ce refus ne s'y voit pas.
+- La liste **ne passe pas par le réseau** : le joueur a tous les blocs posés et toutes les bases, il
+  la déduit par la même fonction pure que le serveur (`Passages`). Seul « déjà venu » lui est
+  envoyé.
+
+#### c) Passer : les contrôles du serveur
+
+Dans l'ordre ; le premier qui refuse parle, et l'on ne bouge pas.
+
+| # | Contrôle | Phrase |
+|---|---|---|
+| 0 | le joueur n'est pas encore arrivé d'un déplacement (§ f), ou il est parti il y a moins d'une seconde | muet : c'est un second appui |
+| 1 | `_leave_refusal(p)` (vide ici ; le jalon 15 la remplit) | celle du jalon 15 |
+| 2 | à la barre d'un radeau | muet : E lâche la barre |
+| 3 | `bases.json` illisible | « Les pierres de passage dorment pour cette partie. » |
+| 4 | à portée de l'œil : la distance seule, rien n'est modifié | « Approche-toi de la pierre de passage. » |
+| 5 | c'est bien une pierre de passage | « Cette pierre n'est plus là. » |
+| 6 | elle est dans une base | « Cette pierre n'est dans aucune base : reprends-la, et pose-la près d'un totem. » |
+| 7 | dont on est membre | « Cette pierre est celle de %s : il faut y être invité. » |
+| 8 | la destination existe | « Cette base n'est plus là. » |
+| 9 | on en est membre | « Tu n'es plus invité dans cette base. » |
+| 10 | ce n'est pas la même | muet |
+| 11 | elle a une pierre | « « %s » n'a pas encore de pierre de passage. » |
+| 12 | déjà venu | « Va une première fois à « %s » : ensuite, la pierre t'y mènera. » |
+| 13 | une place à l'arrivée | « Il n'y a plus de place à côté de la pierre, là-bas. » |
+
+**Une seule attente**, d'une seconde (`WS.MOVE_REST`), muette, commune à H, aux passages et au
+voyage entre pierres : aucun compte à rebours, on revient aussitôt si l'on veut. Un refus ne la
+relance pas. Elle est dans les `request_*`, pas dans les `handle_*`.
+
+Permis exprès : passager d'un radeau amarré à portée, assis, couché, en l'air (la chute s'oublie),
+le ventre vide. Le radeau et la bête qui suivait **ne suivent pas** ; au lot 11d, on descend de sa
+monture avant de partir (`_move_player_to`).
+
+#### d) La forme, et ce qu'elle dit
+
+Une **vasque** de pierre claire à hauteur de taille, au bord irrégulier, un peu d'eau peinte, et une
+petite barque par lieu où elle mène. Ni or, ni œil, ni turquoise : ce sont les signes des pierres de
+chemin.
+
+| Pour qui regarde | Ce qu'on voit |
+|---|---|
+| elle ne mène nulle part, ou il n'est pas membre de cette base | l'eau dort ; une barque sans voile tirée sur le bord |
+| elle mène à n lieux | n barques à flot, voile levée, qui tournent ; cinq au plus |
+| quelqu'un part, quelqu'un arrive | une barque s'éloigne ; une barque revient ; l'eau se ride |
+| la nuit | une lampe ambre en tête de mât, une petite lumière autour |
+
+- L'état se lit par la forme, jamais par la couleur seule. Il dépend de qui regarde : il n'est **ni
+  dans l'id du bloc, ni dans le maillage des ouvrages**, mais dans un nœud du client
+  (`client/passage_boats.gd`), un MultiMesh par vasque proche, tourné par le shader et refait
+  seulement quand la liste change.
+- Un bloc posé juste au-dessus : barques sans voile (les mâts le traverseraient). Le nœud écoute
+  donc aussi la case au-dessus de chaque pierre (`World.block_changed`).
+- **Les autres** : un joueur qui saute de plus de 8 blocs est déjà replacé d'un coup
+  (`RemotePlayer.set_state`). Départ et arrivée se montrent seulement si les **deux** bouts du saut
+  sont près d'une vasque, dans deux bases différentes ; un retour par H ou un évanouissement ne
+  montre rien. Aucun message de plus.
+- Réglages du bloc : `form: "basin"` et `carved` (comme l'établi : il se pose tel que son icône le
+  montre), `grain: "stone"` (un bloc sculpté a sinon le fil du bois), `passage`, `light` avec une
+  hauteur `height` (0,5 par défaut). En main et sur l'icône, la vasque **et une barque**.
+- **En cubes** : le cube marqué reste, son motif devient une petite barque dans les deux atlas ; les
+  barques à flot se posent sur son dessus.
+
+#### e) E, l'aide et « Où aller ? »
+
+Ordre de E et de l'aide : se relever, totem, pierre de chemin, **pierre de passage**, bête, lit,
+barre.
+
+| Devant une pierre de passage | L'aide | E |
+|---|---|---|
+| un seul lieu ouvert, aucun autre qui demande d'y aller d'abord | `E` rejoindre « La cabane du haut » | on part |
+| plusieurs lieux, ou un seul et une base « où aller une première fois » | `E` choisir où aller | la liste |
+| rien d'ouvert, une base reliée où l'on n'est jamais venu | « Va une première fois à « Base de Zoé » : ensuite, la pierre t'y mènera. » | — |
+| rien, mais on est membre d'une autre base, sans pierre | « Pose une pierre de passage à « La cabane du haut » aussi : elles se répondront. » | — |
+| rien ; c'est la base d'un ami, dont les autres bases reliées ne nous sont pas ouvertes | « Elle mène aux autres bases de Zoé : demande-lui de t'y inviter. » | — |
+| rien, et aucune autre base | « Fonde une autre base (un totem), et poses-y aussi une pierre de passage : elles se répondront. » | — |
+| dans une base dont on n'est pas membre | « La pierre de passage de Zoé. » | — |
+| dans aucune base | « Cette pierre n'est dans aucune base : reprends-la, et pose-la près d'un totem. » | — |
+| `bases.json` illisible, avant toute autre ligne | « Les pierres de passage dorment pour cette partie. » | — |
+
+— : E ne fait rien, l'aide le dit déjà ; il ne passe pas à la suite (la barre n'est pas proposée non
+plus).
+
+- **« Où aller ? »** (`client/travel_panel.gd`, modèle `base_panel.gd`) : une ligne par lieu, son
+  nom et « au nord-est, à 320 blocs » (« chez Zoé · … » pour un ami, « tout près » sous 20 blocs).
+  Ses bases d'abord, puis celles des amis, de la plus proche à la plus lointaine ; puis les lieux
+  fermés, en texte, avec leur raison : « vas-y une première fois », « pas encore de pierre de
+  passage ». Flèches, Entrée, Échap ou E. La liste suit ce qui change et se ferme si elle se vide.
+  Jamais deux panneaux ouverts : elle entre dans chaque liste de `Hud` (`is_panel_open`,
+  `close_everything`…).
+- **Carte** : une petite coupe à côté du nom des bases que l'on peut rejoindre, et sa légende
+  seulement s'il y en a une. On ne part jamais de la carte.
+
+#### f) Départ, arrivée, et une seule porte
+
+- **`GameServer._move_player_to`** est la seule porte de tout déplacement décidé par le serveur : H,
+  évanouissement, passages, voyages, essai du filon. Elle lâche la barre et le dit, pose à terre ou
+  à bord, reprend le suivi, finit l'émote, laisse la bête, oublie la marche des filons. L'appelant
+  envoie ensuite `receive_teleport` ou `receive_fainted`. `_leave_refusal(p) -> String` est demandée
+  **avant** par H, les passages et le voyage : ici toujours `""` ; le jalon 15 y met ses refus. Un
+  seul endroit, sinon un passage servirait à s'échapper là où H est refusé.
+- **Rapports d'avant** : à terre, un rapport de position parti avant le déplacement tirait le joueur
+  en arrière chez le serveur (mesuré : 24 blocs à 400 ms de retard en *Balade*). Le serveur retient
+  d'où l'on part et ignore, le temps de `WS.BODY_TELEPORT_GRACE` au plus, un rapport **plus proche
+  du départ que de l'arrivée** (`ServerPlayer.waits_ashore`, à part de `waits_aboard`) : un paquet
+  perdu en plein vol ne bloque donc rien.
+- **La place** (`core/standing.gd`, pur, le même calcul que pour se relever d'un lit) : de proche en
+  proche depuis la pierre, ses côtés d'abord, 3 cases au plus, **sans traverser un bloc** : deux
+  cases d'air sur un sol plein, dans la zone de cette base, pas dans un radeau. D'abord là où le sol
+  montré est à un demi-bloc de la grille au plus.
+- **H n'arrive plus de l'autre côté du mur** : même recherche depuis le totem ; rien de libre, celle
+  d'aujourd'hui.
+- **À l'écran** : après un passage ou un voyage, le voile de l'arrivée se pose **toujours**, bases
+  voisines comprises (l'image ne saute jamais), avec « Vers « La cabane du haut »… » et le petit
+  paysage de la contrée. Il se retire dès que relief et forêt sont là, sans attendre le lointain.
+  Après H, il ne vient que si le pays manque, comme aujourd'hui, et dit aussi où l'on va ; au point
+  de départ, sans base ni pierre sous les pieds, « Le pays se dessine… ».
+- **On arrive tourné vers la vasque** : la barque qui accoste se voit. H garde le regard qu'on
+  avait. La demande retenue pour cela est consommée par tout déplacement reçu, et ne sert que si
+  l'on est posé près du lieu demandé.
+
+#### g) Comment le jeu l'apprend
+
+*Une base ouverte* est une base où l'on est membre et déjà venu.
+
+| Quand | Quoi |
+|---|---|
+| dès le premier jour | la recette dans le sac, avec sa condition |
+| Pierre-Mère embrasée **et** une base ouverte au moins | « La Pierre-Mère brûle : tu peux maintenant tailler des pierres de passage ({toggle_bag}). Deux pierres se répondent, d'une base à l'autre. », après les cartes de texte |
+| Pierre-Mère embrasée **et** deux bases ouvertes au moins, tant qu'aucun lieu n'est ouvert | une piste : « À l'établi : deux pierres de passage, pour relier deux bases. » ; pierre dans le sac, aucune posée : « Pose une pierre de passage dans une base, près du totem. » ; une posée : « Pose l'autre pierre de passage dans une autre base : elles se répondront. » |
+| devant la première pierre posée | l'aide dit le geste suivant (§ e) |
+| premier passage | le geste `waystone:pass_stone` au carnet |
+
+- **Dit une fois, pendant une seule partie** : l'annonce à la première partie où sa condition est
+  remplie, la piste de même. Le serveur le retient dans le fichier du joueur (`passages_told` : 0
+  rien, 1 l'annonce, 2 la piste), au relevé d'une fois par seconde ; le client reçoit la valeur **à
+  l'entrée** et fait le même calcul (`Passages.worth_telling`). Une seule règle couvre donc qui
+  était là le soir de l'embrasement, qui était absent, qui est venu après, et le monde déjà embrasé
+  avant ce lot. Qui n'a aucune base n'est pas dérangé.
+- La piste passe après les conseils du début, le soir et les pierres trouvées qui attendent. Elle se
+  montre aussi à qui a fini les conseils (`Journal.pistes_done`) : `Hud.current_piste` la demande
+  même quand le guide est vide, et `_piste_is_done` a sa réponse (un lieu ouvert) : jamais barrée
+  sans être faite.
+- Elle met la recette en tête du sac. L'annonce vaut « Nouvelle recette possible » : pas de doublon.
+- Règle des pierres coupée : ni annonce ni piste, la recette est simplement là.
+- Au carnet : « Pierre de passage » et « Passer d'une base à l'autre » ; indice de la seconde :
+  « Deux pierres qui se répondent, et l'autre maison n'est plus si loin. » Le gain de temps est
+  mince en *Balade*, où l'on vole et où H ramène déjà : ce qu'on y gagne, c'est l'aller, l'objet et
+  la maison de l'ami.
+
+#### h) Le voyage entre pierres rallumées
+
+Règle `waystone:waystone_travel`, **fausse dans les deux préréglages**.
+`WorldRules.waystone_travel()` n'est vrai que si les pierres le sont aussi ; `summary()` ajoute
+« voyage entre pierres » quand elle est vraie.
+
+- Option vraie, devant une pierre **rallumée** (ou la Pierre-Mère embrasée), s'il y en a une autre à
+  rejoindre : l'aide dit « relire la pierre, ou voyager » (« écouter la Pierre-Mère, ou voyager »)
+  et E ouvre « Où aller ? » avec « Relire la pierre » en tête, même pour un seul lieu.
+- Destinations : les pierres rallumées **de son propre carnet**. La Pierre-Mère suit la même règle ;
+  sans bloc, elle n'est ni départ ni arrivée. Un nouveau venu ne profite pas des kilomètres des
+  autres.
+- **Arrivée dans la zone protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la
+  plus proche de son pied dans le volume gardé (`Waystones.stone_guard`, `mother_guard`), pas dans
+  un radeau : personne n'y bâtit, donc personne ne la bouche. On regarde la pierre.
+- Option éteinte : rien ne change, au mot près.
+
+| # | Contrôle | Phrase |
+|---|---|---|
+| 0 à 2 | comme en c) | |
+| 3 | option vraie | « Dans ce monde, on ne voyage pas de pierre en pierre. » |
+| 4 | pierres éveillées | « Les pierres de chemin dorment pour cette partie. » |
+| 5 | à portée de la pierre de départ | « Approche-toi de la pierre. » |
+| 6 | départ rallumé | « Cette pierre dort encore. » |
+| 7 | arrivée connue, rallumée, autre que le départ | « Rien ne te répondrait : cette pierre dort encore. » |
+| 8 | arrivée dans son carnet | « Cette pierre n'est pas dans ton carnet : trouve-la d'abord. » |
+| 9 | une place au pied | « Il n'y a pas de place au pied de cette pierre. » |
+
+#### i) L'option d'un monde
+
+Sur la **fiche du monde** seulement, « Ses options… » : avant deux pierres rallumées elle ne
+servirait à rien, la page d'un monde neuf n'en parle donc pas. Une case, réglable autant de fois
+qu'on veut, monde fermé :
+
+> ☐ **Voyager entre les pierres de chemin**
+> Pour tous ceux qui jouent ici : d'une pierre rallumée à une autre, si on l'a déjà trouvée. Se
+> change quand on veut.
+
+- **Un seul chemin pour toutes les options** d'un monde : table `WorldRules.OPTIONS`, contrôle
+  `WorldRules.option_refusal(options, current)`, résultat `with_options`, écriture
+  `WorldShelf.set_options(name, options)`, page `client/menu/world_options.gd`. Le jalon 15 ajoute
+  ses lignes, et le chemin des options choisies **à la création** ; le jalon 13, celui de
+  `serveur.json`.
+- Le geste, dans l'ordre : prendre le monde (`WorldHold`, jamais de force) ; relire `world.json`
+  sous la prise, refuser s'il est illisible ou à réparer ; juger le dictionnaire d'un coup ; s'il
+  n'y a **aucune** copie lisible, en faire une ; ne changer que `rules`, relire et vérifier que le
+  reste est identique ; `SafeFile.store`. Un seul fichier, un seul renommage : une coupure laisse
+  l'ancien ou le nouveau.
+- La copie « avant la mise à jour du jeu » se fait toujours à l'ouverture suivante : ce qui en
+  décide passe dans une fonction commune avec `WorldGuard` (`WorldBackups.reason_for_opening`).
+- Refus propres : « Ouvre-le d'abord une fois : ses options se liront ensuite. » ; « Ce monde n'a
+  pas de pierres de chemin. » ; « Réglage d'une version plus récente du jeu : gardé tel quel. »
+
+#### j) Code et réseau
+
+- Pur : `core/standing.gd` (`Standing`), `core/passages.gd` (`Passages` : quelle pierre pour quelle
+  base, la liste, les refus de pose, l'arrivée, ce qui se dit), `core/visited_bases.gd`
+  (`VisitedBases`).
+- Serveur : `server/travel_keeper.gd` (`TravelKeeper`) : les deux voyages, leurs refus, « déjà
+  venu ».
+- Joueur : `client/passage_book.gd` (`PassageBook`, ce que lisent l'aide, la liste, la carte et les
+  barques), `client/travel_panel.gd`, `client/passage_boats.gd`, `client/menu/world_options.gd`.
+
+| Message | Sens | Étape |
+|---|---|---|
+| `request_passage(from: Vector3i, base_id: int, player_pos: Vector3)` | joueur → serveur | b1.4 |
+| `receive_base_visited(base_id: int)` | serveur → lui seul, une fois par base | b1.4 |
+| `world_info["passages"]` : `{"visited", "told"}`, `null` si `bases.json` est illisible | à l'entrée | b1.4 |
+| `request_waystone_travel(from_key: String, to_key: String, player_pos: Vector3)` | joueur → serveur | b2.2 |
+
+Les deux demandes commencent par `_admit`. Rien ne part à la pose, à la prise, ni pour montrer un
+départ.
+
+#### k) Sauvegardes
+
+| Quoi | Où |
+|---|---|
+| la pierre posée ; dans le sac, la barre | chunks, comme tout bloc ; clé texte |
+| « déjà venu » | `players/<clé>.json` → `visited_bases` : `{"12": [x, y, z]}`, la base et **son totem** ; écrit même vide (son absence veut dire « monde d'avant ») |
+| ce qui a été dit | `players/<clé>.json` → `passages_told` |
+| l'option | `world.json` → `rules.overrides`, absente si éteinte |
+
+- Rien n'est ajouté à `bases.json` : l'état se **déduit des blocs** (`ChunkEdits.find_blocks_of` à
+  l'ouverture, `World.block_changed` ensuite).
+- Le totem avec le numéro : un `bases.json` repris d'une copie plus ancienne peut redonner un
+  numéro. Une base retirée s'oublie des deux côtés, et à la lecture du fichier ; aucun plafond.
+  `bases.json` illisible : rien n'est noté, ni oublié, ni tenu pour vu.
+- Aucun fichier nouveau dans un monde, aucune conversion, aucun sel, relief et formats inchangés.
+  Rouvert par une version d'avant ce lot, le monde garde tout : pierre montrée mais incassable, sac
+  et champs gardés à part.
 
 ### 4.3 Lot 11c : en main et sur soi
 
@@ -927,18 +1169,19 @@ Fichier du joueur, champ `companion` : `{"species": "waystone:ambler", "name": "
   `content/waystone/carnet.json`. L'ambleur entre dans l'onglet « Bêtes » par le code du jalon
   10.
 - Étapes nouvelles, douces : « Une maison sur l'eau » (30 blocs de plus que le
-  pont d'origine : comptés sur le radeau, pas un compteur de poses), « À deux endroits
-  à la fois » (premier passage), « Plus haut que les oiseaux » (montgolfière au-dessus de la
-  neige).
-- Pistes : agrandir le radeau après `summon_raft` ; la voile quand on connaît la toison
-  (condition `when` d'une piste, `Journal.piste_ready` : tant qu'elle n'est pas remplie, la piste
-  se tait) ; la pierre de passage après le dénouement.
+  pont d'origine : comptés sur le radeau, pas un compteur de poses), « Plus haut que les
+  oiseaux » (montgolfière au-dessus de la neige). Le premier passage est un geste du savoir-faire
+  (`waystone:pass_stone`), pas une étape.
+- Pistes : agrandir le radeau après `summon_raft` ; la voile quand on connaît la toison (condition
+  `when` d'une piste, `Journal.piste_ready` : tant qu'elle n'est pas remplie, la piste se tait) ; la
+  pierre de passage après le dénouement, une piste calculée par le `Hud` et non lue dans
+  `carnet.json` (§4.2 g) : les conseils du carnet sont finis depuis longtemps ce jour-là.
 - Tous ces textes sont à relire : ils font la voix du jeu.
 
 ### 4.7 Récapitulatif des protocoles
 
 Douze étapes touchent au réseau, chacune **+1** par rapport à la précédente intégrée : a2, a3,
-a4, b1, b2, c1, c2 (registre d'objets), c3, d1, d2, d3, e2. `request_hello`, `receive_hello` et
+a4, b1.4, b2.2, c1, c2 (registre d'objets), c3, d1, d2, d3, e2. `request_hello`, `receive_hello` et
 `request_join` ne changent jamais. Les tests vérifient « au moins » la valeur de l'étape, jamais
 une égalité.
 
@@ -981,6 +1224,8 @@ pas, le radeau s'arrête au ras de la rive comme avant.
 | Lampes | toujours 12 au plus, blocs, bord et ceintures compris | test |
 | Compagnons | 8 bêtes de plus au pire : dans le budget du jalon 10 | `tools/animal_bench.gd` |
 | Montgolfière | 17 lectures par contrôle ; 0,05 ms | banc |
+| Cinq vasques en vue, barques comprises (§4.2 d) | +0,1 ms par image, réglage moyen ; au-delà, moins de barques d'abord | `tools/cout_image.gd` |
+| Chercher une place d'arrivée | 0,2 ms ; à la pose, réponse gardée par case | test |
 
 Mesuré en a1, sur 4 cœurs à 2,8 GHz partagés avec d'autres travaux (chaque pas compte pour le plus
 court de quatre passages) : 0,17 ms par pas pour 8 radeaux d'origine, 0,23 pour 8 maisons au large,
@@ -1007,9 +1252,10 @@ lampes portées par les autres joueurs (0, 2, 4) et détail de l'enveloppe (tria
 
 ## 6. Tests
 
-Un test par règle dans `tests/run_tests.gd`. Pour limiter les conflits avec les autres
-chantiers, les tests purs du jalon vont dans des fichiers à part, appelés par une seule ligne
-chacun : `tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/travel_tests.gd`, `tests/gear_tests.gd`,
+Un test par règle dans `tests/run_tests.gd`. Pour limiter les conflits avec les autres chantiers,
+les tests purs du jalon vont dans des fichiers à part, appelés par une seule ligne chacun :
+`tests/vehicle_tests.gd` (et `tests/raft_build_tests.gd`, a2), `tests/travel_tests.gd` (et
+`travel_view_tests.gd`, `passage_look_tests.gd`, 11b), `tests/gear_tests.gd`,
 `tests/mount_tests.gd`.
 
 ### 6.1 Lot 11a
@@ -1058,15 +1304,32 @@ pont d'origine. Tenu, y compris les
 
 ### 6.2 Lot 11b
 
+Les titres commencent par « passage : » ou « voyage entre pierres : » (`--only=passage`).
+
 | Test | Ce qu'il prouve |
 |---|---|
-| `_test_passage_recipe` | refusée par le serveur avant l'embrasement, permise après, permise si la règle des pierres est coupée ; `waystones.json` illisible : refus expliqué, aucune erreur |
-| `_test_passage_place` | hors base, base d'un autre, deuxième dans la même base : refus expliqués |
-| `_test_passage_travel` | propriétaire et invité passent ; invité jamais venu **ou venu seulement par H**, invité retiré, à la barre, trop loin, avant 5 s : refus |
-| `_test_passage_derived` | rechargement : la liste vient des blocs ; totem retiré : destination retirée |
-| `_test_passage_arrival` | arrivée murée : autre place libre, sinon refus ; chute oubliée ; pas de distance au carnet |
-| `_test_waystone_travel_rule` | fausse dans les deux préréglages et dans un ancien monde ; choix de l'hôte écrit dans `overrides` et relu |
-| `_test_waystone_travel` | pierre absente de **son** carnet refusée, même rallumée par un autre ; arrivée hors de la zone protégée |
+| une place debout sans traverser un mur | côtés d'abord, 3 cases, jamais derrière un mur, rien si tout est plein ; on se relève d'un lit comme avant |
+| une seule porte, à terre et à bord | barre lâchée et dite, radeau quitté, émote finie, bête laissée, marche des filons oubliée |
+| un rapport d'avant ne tire plus en arrière | plus proche du départ : oublié ; plus proche de l'arrivée : pris, **même un paquet perdu en plein vol** ; 2 s au plus ; *Balade* et *Voyage* |
+| H et les murs | totem contre un mur : dedans ; enfoui, à bord : comme avant ; deux appuis dans la seconde : un seul départ |
+| la recette attend l'embrasement | chaque ligne du tableau §4.2 a, serveur et sac ; elle donne deux pierres |
+| où se pose la pierre | chaque refus, dit à l'écran ; invité permis ; le joueur et le serveur disent pareil |
+| déjà venu | relevé, sa base, H, attente ; fichier d'avant ce lot : bases où l'on est membre ; pseudo neuf invité d'avance : non ; base retirée : oubliée des deux côtés ; même numéro, autre totem : non |
+| d'une base à l'autre | propriétaire, **et invité, retour compris** ; geste au carnet, aucune distance, aucune chute comptée, le radeau reste |
+| chaque refus | les 13 lignes du §4.2 c, une par une : la phrase, et l'on n'a pas bougé |
+| deux appuis sur E | la seconde demande, partie de l'ancienne place, se tait |
+| l'arrivée | murée : refus ; pièce close : dedans ; base voisine, radeau échoué, sous l'eau, jamais sur la pierre |
+| totem retiré, refondé, deux pierres | orpheline : ne mène plus ; on part des deux, on arrive à la plus proche |
+| `bases.json` illisible | tout dort et le dit, chez le joueur aussi ; rien n'est noté ni perdu |
+| ce que dit l'aide, ce que fait E | chaque ligne du §4.2 e, **invité d'une base sur deux** et « un lieu ouvert, un autre à visiter » compris ; même ordre dans `interact` et `_first_hint` |
+| « Où aller ? » | ordre, raisons, clavier, suit ce qui change ; jamais deux panneaux ouverts |
+| ce que le jeu en dit | une seule partie ; **conseils du début finis** ; **Mère déjà embrasée à l'entrée** ; une base, deux bases, aucune ; jamais barré sans être fait |
+| le voile et le regard | posé après chaque passage, retiré sans le lointain ; il dit où l'on va, et l'oublie ; on arrive tourné vers la vasque, H garde le regard, un refus aussi |
+| les barques | combien ; au repos ; bloc posé dessus ; les autres : deux vasques de deux bases, jamais pour H ; rien refait sans changement |
+| la vasque | forme, triangles, ressemblance, grain, lumière, motif des deux atlas, montrée une seule fois |
+| relu par la version d'avant | sac, barre, bloc et champs gardés |
+| options d'un monde | ce qui se peut ; le reste de `world.json` intact ; chaque coupure et chaque refus du disque (la liste des gestes de `world_shelf_tests.gd`) ; dix changements ne chassent aucune copie |
+| voyage entre pierres | chaque refus ; son carnet seulement, la Pierre-Mère comprise ; au pied de la pierre, pour toutes celles d'un monde ; option éteinte : rien ne change, au mot près |
 
 ### 6.3 Lot 11c
 
@@ -1115,7 +1378,8 @@ l'invité, l'hôte le propriétaire.
 4. L'hôte barre à la voile ; l'invité marche et saute sur le pont ; écart entre les deux écrans
    sous 0,5 bloc.
 5. L'invité se déconnecte à bord, l'hôte déplace le radeau, l'invité revient à bord.
-6. Passage entre deux bases de l'hôte, par l'invité.
+6. Passage entre deux bases de l'hôte, par l'invité : refusé avant d'y être venu, puis accepté,
+   aller et retour. L'option du voyage entre pierres, vue par l'invité.
 7. Hache puis tourte en main : vues par l'autre. Bottes portées : vues par l'arrivant.
 8. L'invité monte sur son compagnon : l'autre le voit monté, à la bonne hauteur, et un arrivant
    aussi.
@@ -1134,10 +1398,13 @@ dit. `--only=` accepte ces noms.
 | `11a4_maison_nuit` | la même de nuit, feu et lanternes | oui |
 | `11a5_voile_gonflee`, `11a5_voile_de_travers` | voile vent dans le dos, puis de travers (la forme change, pas la couleur) | oui |
 | `11a6_carte_radeau` | symboles sur la carte, le sien et celui d'un autre | non |
-| `11b1_recette_grise` | recette de passage grisée avec sa condition | non |
-| `11b2_pierre_passage` | la pierre dans une base | oui |
-| `11b3_liste_passages` | la liste, avec une base sans pierre | non |
-| `11b4_menu_option` | case du voyage entre pierres au menu | non |
+| `11b1_recette` | la recette et sa condition, avant l'embrasement | non |
+| `11b2_pierre_passage` | la vasque dans une base : au repos, puis trois barques | oui |
+| `11b3_ou_aller` | la liste, avec une base à visiter d'abord | non |
+| `11b4_options` | « Ses options » sur la fiche d'un monde (`tools/ecrans.gd`) | non |
+| `11b5_nuit` | la vasque, de nuit | oui |
+| `11b6_arrivee` | ce qu'on voit en arrivant : la barque qui accoste | non |
+| `11b7_carte` | la coupe des bases reliées, et sa légende | non |
 | `11c1_barre_mixte` | blocs, hache, tourte et totem | non |
 | `11c2_objets_en_main` | trois Passeurs : hache, longue-vue, tourte | oui |
 | `11c3_bras_outil` | vue subjective avec la pioche | oui |
@@ -1169,13 +1436,26 @@ Un commit par étape, message en français. Après chacune, `tools/run_tests.sh`
 | a4 | « Le vent et la voile » | `core/wind.gd`, `core/blocks.gd` (`sail`, `clear_above`), `core/raft_shape.gd` (mât), `core/recipes.gd`, `server/vehicle_manager.gd`, `server/server_player.gd` (`ground_speed`), `vehicles/raft.gd` (toile), `client/hud.gd` et `client/wind_vane.gd`, `client/allure/` (voile, vent de l'herbe, de l'eau et du ciel), `carnet.json`, `tests/raft_sail_tests.gd`, `tests/net_peer.gd` | +1 | 1,5 |
 | a5 | « Documentation et captures du radeau » | `docs/`, `vehicles/README.md`, `CLAUDE.md`, `tools/screenshot.gd` | — | 0,5 |
 
-### Lot 11b — 3,5 j
+### Lot 11b — 5,75 j
 
-| # | Commit | Fichiers principaux | Protocole | Effort |
-|---|---|---|---|---|
-| b1 | « La pierre de passage relie ses bases » | `server/travel_keeper.gd`, `server/game_server.gd` (`_move_player_to`), `core/blocks.gd`, `core/recipes.gd` (`needs`), `client/travel_panel.gd`, `client/bag_panel.gd`, `client/player.gd`, `scenes/game.gd`, `world/block_library.gd`, `carnet.json` | +1 | 2 |
-| b2 | « Option de l'hôte : voyager entre les pierres rallumées » | `client/world_options.gd`, `core/world_rules.gd`, `core/constants.gd`, `server/world_save.gd`, `scenes/main.gd`, `scenes/main.tscn`, `core/session.gd`, `server/travel_keeper.gd`, `client/travel_panel.gd`, `run_tests.gd` (ligne 5980) | +1 | 1,25 |
-| b3 | « Documentation et captures des passages » | `docs/`, `CLAUDE.md`, `tools/screenshot.gd` | — | 0,25 |
+La pierre d'abord, entière et livrable (**b1**, 4,25 j) ; l'option ensuite (**b2**, 1,5 j). Le bloc
+reste **réservé** jusqu'à b1.5 : avant, rien ne se voit.
+
+| # | Commit | Fichiers principaux | Après | Protocole | Effort |
+|---|---|---|---|---|---|
+| b1.1 | « Passages : fichiers de tests et constantes » | `core/constants.gd`, `tests/travel_tests.gd`, `travel_view_tests.gd`, `passage_look_tests.gd`, `run_tests.gd` (`SUITES`) | — | — | 0,25 |
+| b1.2 | « Une seule porte pour tout déplacement ; H ne traverse plus les murs » | `core/standing.gd`, `core/bed.gd`, `server/game_server.gd`, `server/server_player.gd`, `client/veins/vein_trial.gd` | b1.1 | — | 0,75 |
+| b1.3 | « La vasque : forme, lumière, motif » | `core/blocks.gd`, `client/matter_mesh.gd`, `client/allure/ouvrages.gd`, `client/block_lights.gd`, `world/block_library.gd` | b1.1 | — | 0,5 |
+| b1.4 | « Le serveur sait passer d'une base à l'autre » | `core/passages.gd`, `core/visited_bases.gd`, `core/recipes.gd` (`needs`), `core/game_link.gd`, `server/travel_keeper.gd`, `server/game_server.gd`, `server/server_player.gd`, `server/journal_keeper.gd`, `client/passage_book.gd`, `scenes/game.gd` | b1.2, b1.3 | +1 | 0,75 |
+| b1.5 | « La pierre de passage relie ses bases » | `core/blocks.gd`, `core/recipes.gd`, `core/journal.gd`, `carnet.json`, `server/travel_keeper.gd` (le geste), `client/travel_panel.gd`, `client/player.gd`, `client/block_interaction.gd`, `client/hud.gd`, `client/bag_panel.gd`, `tests/net_peer.gd` | b1.4 | — | 1 |
+| b1.6 | « Les barques, le voile et la carte » | `client/passage_boats.gd`, `client/remote_player.gd`, `client/arrival_veil.gd`, `client/allure/prechauffe.gd`, `scenes/game.gd`, `client/map_view.gd`, `client/waystone_marks.gd` | b1.4 | — | 0,75 |
+| b1.7 | « Passages : essai, captures, documentation » | `client/passage_trial.gd`, `tools/jouer.sh`, `tools/screenshot.gd`, `tools/ecrans.gd`, `CLAUDE.md`, `docs/` | b1.5, b1.6 | — | 0,25 |
+| b2.1 | « Options d'un monde, changées monde fermé » | `core/world_rules.gd`, `core/constants.gd`, `core/world_texts.gd`, `server/world_shelf.gd`, `server/world_guard.gd`, `server/world_backups.gd`, `client/menu/world_options.gd`, `client/menu/world_card.gd` | b1.1 ; se réunit après b1.7 | — | 0,75 |
+| b2.2 | « Voyager entre les pierres de chemin rallumées » | `core/passages.gd`, `server/travel_keeper.gd`, `server/game_server.gd`, `client/passage_book.gd`, `client/player.gd`, `client/hud.gd`, `client/travel_panel.gd`, `client/menu/world_card.gd` (le bouton), `tests/net_peer.gd`, `CLAUDE.md`, `docs/` | b1.7, b2.1 | +1 | 0,75 |
+
+En même temps, par deux personnes : b1.2 et b1.3 ; b1.5 et b1.6 ; b2.1 à côté de toute la série b1,
+sauf quand b1.4 tient `core/constants.gd`. b2.1 seule ne montre rien : le bouton de la fiche arrive
+avec b2.2.
 
 ### Lot 11c — 5,25 j
 
@@ -1225,9 +1505,17 @@ jouable, moins vivant.
 
 **11b**
 1. Impossible de fabriquer la pierre avant l'embrasement, même avec un client modifié.
-2. On passe d'une base à l'autre en moins de 2 s, sur un sol libre, à pied.
-3. Option éteinte (cas par défaut) : aucune trace du voyage entre pierres à l'écran.
-4. Option allumée : seules les pierres de son propre carnet sont proposées.
+2. Quelqu'un qui n'a rien lu comprend devant sa première vasque ce qu'il lui reste à faire, et sait
+   revenir d'où il vient sans attendre.
+3. On passe d'une base à l'autre en 2 s environ, bases voisines comprises, debout, face à la vasque,
+   jamais dans un mur ni de l'autre côté.
+4. L'invité d'un ami part de chez lui, et en revient, par les mêmes gestes.
+5. Un monde déjà embrasé avant ce lot l'annonce une fois, et une seule.
+6. Aucun message ne compte les secondes.
+7. Option éteinte (cas par défaut) : aucune trace du voyage entre pierres en jeu.
+8. Option allumée : seules les pierres de son propre carnet sont proposées.
+9. Changer l'option, le courant coupé à n'importe quel instant : le monde s'ouvre, avec l'ancien
+   réglage ou le nouveau, et rien d'autre n'a changé.
 
 **11c**
 1. Une barre d'avant s'ouvre à l'identique ; une barre avec objets survit à un aller-retour par
@@ -1260,7 +1548,8 @@ Du premier coupé au dernier :
 1. **11e** en entier (−4 j). Le vent reste utile à la voile.
 2. Longue-vue, puis marche automatique des bottes (−0,5 j).
 3. Le compagnon au sol, d3 (−1,25 j) : il n'existe que monté.
-4. Le voyage entre pierres, b2 (−1,25 j) : éteint par défaut, peu le verront.
+4. Le voyage entre pierres, b2 (−1,5 j) : éteint par défaut, peu le verront. La pierre de passage
+   n'en dépend pas.
 5. La couchette et le chez-soi à bord (−0,5 j).
 6. L'équipement porté, c3 (−2 j).
 7. **11d** en entier.
@@ -1280,9 +1569,11 @@ livré.
 | Test de flottaison trop cher ou troué | moyenne | contour comparé à la grille pleine sur 200 formes ; banc |
 | Radeau géant coincé dans une crique | moyenne | marche arrière, B qui cherche au large, virage qui vérifie avant de tourner |
 | Vol ou destruction par un visiteur | moyenne | droits par l'équipage ; barre d'un visiteur permise comme aujourd'hui (question 4) |
-| La pierre de passage tue le voyage | moyenne | après le dénouement seulement, entre ses propres bases, les deux bouts portés à pied |
+| La pierre de passage tue le voyage | moyenne | après le dénouement seulement, entre des bases où l'on est membre et déjà venu, les deux bouts portés par soi ; le vol libre et H existent déjà |
 | Joueur monté : collisions, caméra, pose de blocs faux d'une hauteur | moyenne | une seule source pour la hauteur (`ServerPlayer` et `Player` lisent la même fonction pure) ; tests d'œil et de corps |
 | Trop de mécaniques d'un coup | moyenne | lots séparés ; chaque nouveauté annoncée par une piste du carnet, une à la fois |
+| Un déplacement par le serveur tiré en arrière par un rapport en route, ou posé derrière un mur | haute | une seule porte (`_move_player_to`), attente à terre, place cherchée sans traverser un bloc (b1.2, avant tout passage) |
+| Changer une option abîme un monde fermé, ou celui de quelqu'un d'autre | haute | prise du monde, un seul renommage, le reste relu à l'identique, chaque coupure jouée (b2.1) |
 | La montgolfière montre le bord du terrain | moyenne | plafond relatif de 45 blocs, brume ; capture `11e3` |
 | `run_tests.gd` et `game_server.gd` touchés par plusieurs chantiers | moyenne | §14 : fichiers de tests à part, `TravelKeeper` et `balloon_sim` hors de `game_server.gd` |
 | Ressemblance avec un jeu existant | basse | l'ambleur, la voile de laine et le vent par bandes sont décrits ici ; noms et formes relus à d1 et e1 |
@@ -1303,8 +1594,8 @@ externe.
 | 4 | Qui peut bâtir sur un radeau ? | **Le propriétaire et les invités de ses bases** ; les autres montent et barrent | tout le monde ; ou une liste d'invités propre au radeau (+0,75 j) | moyenne |
 | 5 | Taille maximale ? | **9 × 12 au sol, 6 de haut, 240 blocs** | 7 × 10 si le banc le demande | moyenne |
 | 6 | Le vent peut-il ralentir ? | **Jamais** : une voile aide toujours | vent contraire vraiment gênant | basse |
-| 7 | La pierre de passage : quand, et vers où ? | **Après l'embrasement ; vers ses bases et celles où l'on est invité et déjà venu** ; recette visible en gris avant | seulement ses propres bases ; ou disponible dès le début | moyenne |
-| 8 | Le voyage entre pierres : réglable sur un monde existant ? | **Oui, par l'hôte au menu ; éteint par défaut dans les deux préréglages** | seulement à la création | moyenne |
+| 7 | La pierre de passage : quand, et vers où ? | **Après l'embrasement ; vers ses bases et celles où l'on est invité et déjà venu** ; recette visible avant, avec sa condition | seulement ses propres bases ; ou disponible dès le début | moyenne |
+| 8 | Le voyage entre pierres : réglable sur un monde existant ? | **Oui, sur la fiche du monde ; éteint par défaut dans les deux préréglages** | seulement à la création | moyenne |
 | 9 | Jusqu'où va l'équipement ? | **Deux emplacements, effets doux** (lumière, marche d'un bloc) | purement décoratif ; ou plus d'emplacements plus tard | moyenne |
 | 10 | La bête de monte et son nom | **L'ambleur**, bête de plaine aux épaules de joncs | un autre nom ou une autre silhouette, à dire avant d1 | moyenne |
 | 11 | Garde-t-on la montgolfière dans ce jalon ? | **Oui, en dernier**, coupée sans regret si le reste déborde | la reporter dès maintenant (−4 j) | moyenne |
@@ -1326,11 +1617,22 @@ externe.
   qui cherche un bloc posé (poste, lumière) regarde aussi les radeaux.
 - **Vent** : `Wind.at` (pur : seed, heure, bande d'altitude) ; jamais envoyé ; il ne
   pénalise jamais.
-- **Voyages** : toute téléportation décidée par le serveur passe par
-  `GameServer._move_player_to`. Un raccourci ne relie que des lieux où le joueur est allé, et
-  part toujours d'une pierre. `waystone:waystone_travel` : faux par défaut.
-- **Recettes** : condition par `needs` (clé texte), vérifiée par le serveur, montrée en gris et
-  jamais cachée.
+- **Voyages** : tout déplacement d'un joueur décidé par le serveur passe par
+  `GameServer._move_player_to`, après `_leave_refusal` quand c'est lui qui le demande ; à terre, un
+  rapport plus proche du départ que de l'arrivée est oublié (`waits_ashore`). Où se tenir debout
+  sans traverser un mur : `Standing`, et rien d'autre. Un raccourci ne relie que des lieux où le
+  joueur est allé, et part toujours d'une pierre. `waystone:waystone_travel` : faux par défaut.
+- **Pierre de passage** : elle relie les bases dont on est **membre** (propriétaire ou invité) et où
+  l'on est déjà venu ; jamais « la sienne » dans une règle. Rien n'est sauvegardé que
+  `visited_bases` et `passages_told` (fichier du joueur) : l'état vient des blocs et des bases, par
+  `Passages`, la même fonction des deux côtés. `visited_bases` s'écrit même vide : son absence veut
+  dire « monde d'avant ce lot ». Ce que montre une vasque dépend de qui la regarde : jamais dans
+  l'id du bloc ni dans le maillage des ouvrages.
+- **Options d'un monde** : `WorldRules.OPTIONS` et `option_refusal`, écrites monde fermé par
+  `WorldShelf.set_options`, jamais ailleurs. Une option nouvelle entre dans les **deux**
+  préréglages.
+- **Recettes** : condition par `needs` (clé texte), jugée par `Recipes.need_of` chez le serveur et
+  dans le sac ; montrée avec sa condition, sans bouton, jamais cachée.
 - **Barre** : une case est `AIR`, un id de bloc ou une clé d'objet. Un objet dans le sac sert
   autant que dans la barre. Ce qui est montré en main ou porté est vérifié à l'arrivée ; la
   pièce portée reste dans l'inventaire.
@@ -1349,22 +1651,22 @@ externe.
 
 | Fichier | 11a | 11b | 11c | 11d | 11e | Risque de conflit |
 |---|---|---|---|---|---|---|
-| `core/constants.gd` | RAFT_*, vent | passage | équipement, qualité | monture | montgolfière | moyen : un bloc par lot, en fin de fichier |
-| `core/blocks.gd` | 2 blocs, `aboard` | 1 bloc | — | — | — | **fort** : les trois ids (30 à 32) sont posés d'avance par le socle commun ; restent les réglages |
-| `core/recipes.gd` | poste à bord, 2 recettes | `needs` | 3 recettes | — | 1 recette | fort avec le jalon 10 (étapes 5, 6 et 10) |
-| `server/game_server.gd` | construire, retour à bord | `_move_player_to` | barre, main, équipement | monter | déployer | **fort** avec tous les jalons |
-| `server/server_player.gd` | `aboard`, `ground_speed` | — | barre, `equipment` | `companion` | — | fort avec le jalon 10 |
+| `core/constants.gd` | RAFT_*, vent | `MOVE_REST`, barques ; règle des préréglages (b2) | équipement, qualité | monture | montgolfière | moyen : un bloc par lot, en fin de fichier |
+| `core/blocks.gd` | 2 blocs, `aboard` | `form`, `grain`, `passage`, puis ouvert (b1.3, b1.5) | — | — | — | **fort** : les trois ids (30 à 32) sont posés d'avance par le socle commun ; restent les réglages |
+| `core/recipes.gd` | poste à bord, 2 recettes | `needs`, 1 recette | 3 recettes | — | 1 recette | fort avec le jalon 10 (étapes 5, 6 et 10) |
+| `server/game_server.gd` | construire, retour à bord | `_move_player_to`, attente à terre, deux demandes | barre, main, équipement | monter | déployer | **fort** avec tous les jalons |
+| `server/server_player.gd` | `aboard`, `ground_speed` | `waits_ashore`, `visited_bases`, `passages_told` | barre, `equipment` | `companion` | — | fort avec le jalon 10 |
 | `server/vehicle_manager.gd`, `vehicles/*` | tout | — | — | — | e1, e2 | faible : le jalon 10 n'y touche presque pas |
-| `server/world_save.gd`, `base_manager.gd` | a0, a2 | b2 | — | — | — | faible avec le jalon 10, moyen avec le jalon 13 |
+| `server/world_save.gd`, `base_manager.gd` | a0, a2 | — (`world_shelf.gd`, `world_guard.gd`, `world_backups.gd` en b2.1) | — | — | — | faible avec le jalon 10, moyen avec le jalon 13 |
 | `scenes/game.gd` | messages | messages | messages | messages | messages | moyen : ajouts, peu de réécritures |
-| `client/player.gd` | barre, B | E | marche auto | **réécrit en partie** | pilotage | fort |
-| `client/block_interaction.gd` | visée à bord | — | main, clic droit | — | — | fort avec le jalon 10 (étape 6) |
-| `client/hud.gd`, `bag_panel.gd` | aides | recette grise | barre, « Sur moi » | aides | aides | moyen |
+| `client/player.gd` | barre, B | E, refus de pose, regard à l'arrivée | marche auto | **réécrit en partie** | pilotage | fort |
+| `client/block_interaction.gd` | visée à bord | refus de pose | main, clic droit | — | — | fort avec le jalon 10 (étape 6) |
+| `client/hud.gd`, `bag_panel.gd` | aides | aides, liste, piste, recette et sa condition | barre, « Sur moi » | aides | aides | moyen |
 | `client/avatar/*` | allure | — | objets, pièces | pose montée | — | moyen |
-| `client/block_lights.gd`, `map_view.gd`, `camera_rig.gd` | oui | — | ceinture, zoom | caméra | carte | faible ; moyen avec le jalon 12 (qui s'attache aux mêmes objets) |
+| `client/block_lights.gd`, `map_view.gd`, `camera_rig.gd` | oui | hauteur d'une lampe, coupe sur la carte | ceinture, zoom | caméra | carte | faible ; moyen avec le jalon 12 (qui s'attache aux mêmes objets) |
 | `world/block_library.gd` | 2 motifs | 1 motif | — | — | — | faible |
 | `content/waystone/*.json` | carnet | carnet | objets | bêtes, carnet | objets, carnet | moyen : ajouts en fin de section |
-| `tests/run_tests.gd` | 1 ligne d'appel par fichier de tests, tests figés du §2.6 | idem | idem | idem | idem | fort si l'on écrit dedans, faible avec les fichiers à part |
+| `tests/run_tests.gd` | 1 ligne d'appel par fichier de tests, tests figés du §2.6 | trois lignes d'appel, tests figés | idem | idem | idem | fort si l'on écrit dedans, faible avec les fichiers à part |
 | `tests/net_peer.gd`, `tools/screenshot.gd` | oui | oui | oui | oui | oui | moyen |
 | `project.godot` | — | — | — | — | — | aucun : pas de touche nouvelle |
 | `CLAUDE.md`, `docs/cadrage.md` | fin de lot | fin de lot | fin de lot | fin de lot | fin de lot | faible |
@@ -1377,7 +1679,7 @@ externe.
 | **a1** entière | tout de suite | `vehicles/*` et `vehicle_manager.gd`. Seul point commun : les colonnes couvertes par un radeau, lues par `animal_ground` (étape 3 du jalon 10) : garder le nom et le sens de `covers_columns` |
 | `core/wind.gd` et ses tests (0,25 j de a4) | tout de suite | fichier neuf, pur |
 | Droits d'équipage, encodage et `vehicles.json` (0,75 j de a2) | après a1 | serveur seul, sans interface |
-| Liste des passages déduite des blocs (0,25 j de b1) | tout de suite | fichier neuf, pur |
+| Liste des passages déduite des blocs (`core/passages.gd`, 0,25 j de b1.4) | tout de suite | fichier neuf, pur |
 | e1, simulation de la montgolfière | après a1 et `wind.gd` | fichier neuf, pur ; à ne lancer que si la question 11 est tranchée « oui » |
 
 Soit environ **3,75 j** sans attendre, **5,5 j** avec e1. **Rien de ceci ne doit être mesuré ni
@@ -1390,8 +1692,8 @@ testé sur la machine pendant que le jalon 10 y mesure ses performances.**
 | a2 (visée et pose) | jalon 10 étape 6 (`block_interaction.gd`, visée des bêtes), puis le socle commun |
 | a3 | jalon 10 étape 5 (postes de recette par clé) et étape 7 (repos au coin du feu) ; le réveil est déjà là (étape 2) |
 | a4 | jalon 10 étape 3 (`ground_speed`) et étape 6 (la toison existe à l'étape 5 mais ne s'obtient qu'en approchant une chèvre) |
-| b1 | jalon 10 étape 5 (recettes) et le commit des trois blocs (socle commun) |
-| b2 | jalon 10 étape 3 (`session_overrides` dans `world_rules.gd`) |
+| b1 | jalon 10 étape 5 (recettes) et le commit des trois blocs (socle commun) : fait |
+| b2 | jalon 10 étape 3 (`session_overrides` dans `world_rules.gd`) et les mondes protégés (`WorldShelf`, `WorldHold`) : fait ; b2.2 attend b1 |
 | c1, c2, c3 | jalon 10 étapes 5, 6, 7 et 10 |
 | d1 à d3 | jalon 10 étapes 3, 4, 6, 8 et 9 ; pas la 11 |
 | e2 | a4 ; mieux après c2 (objet utilisable en main) |
@@ -1402,17 +1704,17 @@ tous deux touchent fort `client/avatar/` et `client/player.gd` : l'un après l'a
 Avec les autres jalons : le 12 (sons) ne bloque rien ici et avance très bien **en même temps** que
 11a et 11b. Celui qui passe en second branche les sons de bord : `receive_raft_block` appelle
 `BlockSounds`, le feu et les pas suivent la structure du radeau, une entrée `movers` par transport
-(plan du 12, §4.8). Le 13 (serveur dédié) profite de a0 et a2
-(véhicules sauvés sans client), mais touche aussi l'envoi des radeaux : un seul filtre et un seul
-rappel, pour tous les véhicules. Le socle commun a déjà posé `GameLink` et l'entrée unique des RPC
-(`_admit`) : chaque `receive_*` d'ici s'y déclare, chaque `request_*` commence par elle. S'il est
-passé avant, chaque RPC prend sa ligne dans `RPC_LIMITS` (bâtir à bord **partage** le seau de casser
-et poser), et bâtir à bord émet les **mêmes** événements que bâtir à terre (`block.break?`,
-`block.place?`), avec le champ `vehicle` en plus : sinon un mod qui interdit de casser serait
-contourné. Le 14 (packs) **ignore** `mount`, `hold` et `wear` dans sa première
-version, avec un avertissement ; s'il est passé avant, les recettes sont dans `recipes.json`, qui
-connaît `needs`. Le 15 exclut l'équipement et la montgolfière du balluchon, remplit
-`_leave_refusal` et met ses options dans le panneau de b2.
+(plan du 12, §4.8). Le 13 (serveur dédié) profite de a0 et a2 (véhicules sauvés sans client), mais
+touche aussi l'envoi des radeaux : un seul filtre et un seul rappel, pour tous les véhicules. Le
+socle commun a déjà posé `GameLink` et l'entrée unique des RPC (`_admit`) : chaque `receive_*` d'ici
+s'y déclare, chaque `request_*` commence par elle. S'il est passé avant, chaque RPC prend sa ligne
+dans `RPC_LIMITS` (bâtir à bord **partage** le seau de casser et poser), et bâtir à bord émet les
+**mêmes** événements que bâtir à terre (`block.break?`, `block.place?`), avec le champ `vehicle` en
+plus : sinon un mod qui interdit de casser serait contourné. Le 14 (packs) **ignore** `mount`,
+`hold` et `wear` dans sa première version, avec un avertissement ; s'il est passé avant, les
+recettes sont dans `recipes.json`, qui connaît `needs`. Le 15 exclut l'équipement et la montgolfière
+du balluchon, remplit `_leave_refusal`, met ses options sur la page de b2.1 et ajoute celles qui se
+choisissent à la création.
 
 ### 14.4 Règles d'intégration
 

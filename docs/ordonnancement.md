@@ -37,7 +37,7 @@ que 2 à 3 % de plus et retarde un peu le jalon 10.
 |---|---|---|---|
 | 10 animaux, corps, combat | 20,5 (reste ≈ 16,5) | — | — |
 | Socle commun | 1,5, **pris** sur 11 et 13 | la fin du 10 | — |
-| 11 transports avancés | 27 | 10 (étapes 3 à 10 selon le lot), socle | 12, 13, 14, 15 |
+| 11 transports avancés | 27 (29,25 depuis que le 11b est détaillé ; les totaux gardent 27) | 10 (étapes 3 à 10 selon le lot), socle | 12, 13, 14, 15 |
 | 12 ambiance sonore | 14,5 | étapes 1 à 6 : rien ; 7 : étape 7 du 10 ; 8 et 11 : fin du 10 | 11, 13, 14, 15 |
 | 13 serveur dédié, mods serveur | 22 | 10, socle | 11, 12, 14, 15 (mais mieux après le 11) |
 | 14 packs | 24,5 | 10 (étapes 5, 6, 8, 9), socle | 11, 12, 13, 15 (mais mieux après les blocs du 11) |
@@ -91,12 +91,13 @@ lignes. Vide : rien.
 | `server/server_player.gd` | fort | moyen | | moyen | | moyen |
 | `server/world_save.gd` | léger | moyen | | moyen | moyen | moyen |
 | `core/world_rules.gd` | moyen | léger | | | | **fort** |
+| `server/world_shelf.gd`, `client/menu/world_card.gd` | | moyen (b2) | | | | léger |
 | `world/world.gd` | | | léger | fort | | |
 | `world/world_shape.gd` | | | | léger, si écart | fort (étape 10) | |
 | `client/player.gd`, `block_interaction.gd` | fort | **fort** | léger | | | moyen |
 | `client/hud.gd`, `bag_panel.gd` | fort | moyen | léger | | moyen | moyen |
 | `client/avatar/` | moyen | fort | | | | moyen |
-| `scenes/main.gd`, `main.tscn`, `core/session.gd` | léger | moyen (b2) | moyen | fort | moyen | moyen |
+| `scenes/main.gd`, `main.tscn`, `core/session.gd` | léger | | moyen | fort | moyen | moyen |
 | `project.godot` | une touche | | | version, journal | | |
 | `tests/net_peer.gd`, `tools/run_net_test.sh` | fort | fort | léger | fort | moyen | fort |
 | `tools/screenshot.gd`, `CLAUDE.md`, `docs/cadrage.md` | léger | léger | léger | léger | léger | léger |
@@ -163,9 +164,13 @@ télécharger (14).
 
 ### 3.4 Options d'un monde et configuration
 
-- Un dictionnaire `options` (clé de règle → valeur), un contrôle
-  (`WorldRules.option_refusal`), une écriture (`WorldSave.apply_options`), un panneau
-  (`client/world_options.gd`). Créés par le premier de 11 (b2) ou 15 (étape 1).
+- Un dictionnaire `options` (clé de règle → valeur), une table et un contrôle
+  (`WorldRules.OPTIONS`, `option_refusal`, `with_options`), une page
+  (`client/menu/world_options.gd`). Créés par le premier de 11 (b2.1) ou 15 (étape 1).
+- Deux moments, deux écritures. **Monde fermé** : `WorldShelf.set_options`, sous la prise du monde,
+  créée par le 11 (b2.1). **À la création** : le 11 n'en a pas besoin ; le 15 (ou l'étape
+  « grandes créatures ») ajoute le chemin, qui passe par les mêmes contrôle et résultat. Là où un
+  plan dit encore `WorldSave.apply_options` ou `client/world_options.gd`, lire ces noms-ci.
 - `serveur.json` est décrit **seulement** au plan du 13 (§4.4) ; `options` y passe par le
   même contrôle ; le 14 ajoute `packs`.
 
@@ -177,9 +182,10 @@ télécharger (14).
 | `WS.ARRIVAL_IDLE_TIMEOUT` | 20 s sans rien demander pendant l'arrivée | 13 (étapes 8 et 9) ou 14 (étape 9) | 13, 14 |
 | `GameServer._admit(nom)` | première ligne de chaque `request_*` et de `report_position` | **socle** | cadences (13), à terre (15) |
 | `GameLink` | tous les `receive_*`, déclarés une fois | **socle** | tous |
-| `_move_player_to` | tout déplacement décidé par le serveur | 11 (b1) | 11, 15 |
-| `_leave_refusal(p)` | peut-on partir par H, passage, voyage ? | 11 (b1), vide | 15 la remplit |
-| `Recipes.NEEDS` | liste fermée des conditions de recette | 11 (b1) | 11, 14 |
+| `_move_player_to` | tout déplacement décidé par le serveur | 11 (b1.2) | 11, 15 |
+| `Standing` | où se tenir debout sans traverser un mur : lits, H, passages | 11 (b1.2) | 11, 15 |
+| `_leave_refusal(p)` | peut-on partir par H, passage, voyage ? | 11 (b1.2), vide | 15 la remplit |
+| `Recipes.NEEDS` | liste fermée des conditions de recette | 11 (b1.4) | 11, 14 |
 | `WorldShapeExtras` | le seul paramètre de plus de `WorldShape` | premier de 13 ou 14 | 13, 14 |
 | `waystone:block.break?`, `waystone:block.place?` | à terre et à bord (`vehicle` et `cell` en plus) | 13 (étape 5) | 11, 13 |
 | `block_replaced` | émis avant `block_changed` | 12 (étape 4) | 12, gardé par le 13 |
