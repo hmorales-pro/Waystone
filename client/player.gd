@@ -696,6 +696,12 @@ func travel(from: Vector3i, place: Dictionary) -> void:
 	server.request_passage.rpc_id(WS.SERVER_PEER_ID, from, place["id"], global_position)
 
 
+## Un passage demandé, refusé ou tu, n'a plus de réponse à attendre : le déplacement qui vient
+## n'est pas le sien, même s'il pose tout près de cette pierre.
+func forget_travel() -> void:
+	_asked_travel = null
+
+
 ## Base dont on vise le totem, ou {}.
 func targeted_base() -> Dictionary:
 	var t: Variant = interaction.target
@@ -790,7 +796,7 @@ func owns(raft: Raft) -> bool:
 
 ## H : retourner chez soi (le serveur nous y replace).
 func go_home() -> void:
-	_asked_travel = null
+	forget_travel()
 	if server != null:
 		server.request_go_home.rpc_id(WS.SERVER_PEER_ID)
 
@@ -893,8 +899,7 @@ func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 		_look_at_water(landing)
 
 
-## Vrai si un passage vers la pierre `stone` pose les pieds en `feet` (Standing.nearest) :
-## H, ou un réveil après s'être évanoui, mènent ailleurs.
+## Vrai si un passage vers la pierre `stone` pose les pieds en `feet` (Standing.nearest).
 static func _is_beside(feet: Vector3, stone: Vector3i) -> bool:
 	var off := (Vector3i(feet.floor()) - stone).abs()
 	return off[off.max_axis_index()] <= WS.BASE_RESPAWN_SEARCH

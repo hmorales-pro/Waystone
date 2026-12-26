@@ -409,6 +409,12 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	if not _fresh.is_empty():
 		hit = _aim_fresh(hit, from, dir, length)
 	if not hit.is_empty():
+		var over: Vector3i = hit["previous"]
+		if over == hit["position"] + Vector3i.UP and Blocks.is_carved(world.get_block(over)) and not Blocks.is_unlimited(world.get_block(over)):
+			# La face du dessus qu'il couvre se voit quand le sol montré est plus bas que la
+			# grille (la boue d'un marais) : c'est à son pied que l'on regarde. Pas le totem : qui
+			# creuse autour de lui perdrait sa base.
+			hit = {"position": over, "previous": over + _side_of(Vector3.ONE * 0.5 - Vector3(dir.x, 0.0, dir.z)), "distance": hit["distance"], "relief": null}
 		hit["previous"] = open_cell(hit["position"], hit["previous"], dir)
 	return hit
 

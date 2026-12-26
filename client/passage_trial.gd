@@ -2,7 +2,8 @@ class_name PassageTrial
 extends Node
 ## Essai des passages : `tools/jouer.sh --essai-passages` ouvre, sans passer par le menu, un
 ## monde d'essai neuf (jamais un monde déjà là) où la Pierre-Mère brûle, avec dans le sac de
-## quoi faire les deux pierres de passage de la recette ; les totems ne se comptent pas.
+## quoi faire les deux pierres de passage de la recette, et quelques troncs de plus (des
+## planches n'y prennent pas ceux des pierres) ; les totems ne se comptent pas.
 ## `--essai-passages=1234` : cette graine. Sans l'option, ce nœud n'existe pas.
 ##
 ## Solo seulement : le serveur est dans ce programme, et c'est lui qui rallume et qui donne.
@@ -12,7 +13,9 @@ const WORLD_NAME := "Essai des passages %d"
 const WORLD_PREFIX := "Essai des passages "
 ## Qui a rallumé les pierres de chemin, avant l'arrivée du joueur.
 const GIVER := "Léa"
-const NOTICE := "Monde d'essai : la Pierre-Mère brûle déjà, et tu as de quoi faire deux pierres de passage, une pour chacune de tes bases."
+const TITLE := "Essai des passages"
+const NOTICE := "La Pierre-Mère brûle déjà, et tu as de quoi tailler deux pierres de passage. Pose d'abord un totem (touche {slot_9}) : la recette sera en haut de ton sac ({toggle_bag})."
+const MORE_LOGS := 6
 
 ## Numéro de l'essai en cours, 0 sans essai.
 static var number := 0
@@ -38,6 +41,7 @@ static func launch(session: Object, args := OS.get_cmdline_user_args()) -> bool:
 	var seed_value: Variant = str(asked).to_int() if str(asked).is_valid_int() else null
 	if seed_value == null and asked != "":
 		push_warning("%s=%s : ce n'est pas une graine, monde au hasard" % [OPTION, asked])
+	VeinTrial.keep_nickname(session)
 	return session.start_solo(WORLD_NAME % number, seed_value) == OK
 
 
@@ -71,5 +75,6 @@ func begin() -> void:
 	var recipe := Recipes.find("passage_stone")
 	for id: int in recipe["in"]:
 		p.inventory.add(id, recipe["in"][id])
+	p.inventory.add(Blocks.LOG, MORE_LOGS)
 	server._send_inventory(p)
-	game.hud.notify(NOTICE)
+	game.hud.queue_text_card(TITLE, KeyLabels.fill(NOTICE))

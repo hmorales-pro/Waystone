@@ -122,7 +122,7 @@ static func placement_refusal(cell: Vector3i, base: Dictionary, cells: Array, bl
 
 ## La case où l'on arrive par la pierre `cell`, celle de la base de totem `totem` : la place
 ## debout la plus proche d'elle sans traverser un bloc (Standing.nearest), dans la zone de
-## cette base, jamais sur la pierre même ; là où le sol montré suit la grille
+## cette base, jamais sur la pierre même ni sur la tête du totem ; là où le sol montré suit la grille
 ## (WS.PASSAGE_FLOOR_GAP) s'il y en a une, sinon la première. null : aucune.
 ## `block_at(case)` : le bloc d'une case. `is_free(case)` : ni pieds ni tête dans un radeau.
 ## `floor_gap(case)` : écart (blocs) entre les pieds de qui s'y tient et le sol montré.
@@ -133,7 +133,7 @@ static func arrival(cell: Vector3i, totem: Vector3i, block_at: Callable, is_free
 
 static func _beside(cell: Vector3i, totem: Vector3i, block_at: Callable, also: Callable) -> Variant:
 	return Standing.nearest(cell, block_at, func(c: Vector3i) -> bool:
-		return c != cell + Vector3i.UP and BaseZone.contains(totem, c.x, c.z) and also.call(c))
+		return c != cell + Vector3i.UP and c != totem + Vector3i.UP and BaseZone.contains(totem, c.x, c.z) and also.call(c))
 
 
 # --- Ce que le jeu en dit ----------------------------------------------------------------

@@ -643,6 +643,8 @@ func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 	teleports_received += 1
 	if local_player != null:
 		local_player.teleport(pos, rafts.get(raft_id), local)
+		if local_player.landing != null:
+			hud.leave_by_stone()
 
 
 # --- Carnet de route (jalon 8) -------------------------------------------------------
@@ -796,6 +798,7 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: 
 		return
 	hud.close_everything()
 	var raft: Raft = rafts.get(raft_id)
+	local_player.forget_travel()
 	local_player.teleport(home, raft, local)
 	local_player.pause_controls(WS.BODY_FAINT_SCREEN_SECONDS)
 	var text := FAINT_TEXT_BASE % base_name if not base_name.is_empty() else FAINT_TEXT_ARRIVAL
@@ -905,7 +908,7 @@ func _update_arrival(delta: float) -> void:
 		hud.loading.text = _going_text()
 	if raising:
 		_veiled_for = landing
-		veil.raise(_region_here() if _settled else RegionSketch.ARRIVAL)
+		veil.raise(world.region_at(local_player.global_position) if _settled else RegionSketch.ARRIVAL)
 	if veil.up:
 		var landed := not local_player.waiting_for_terrain
 		if relief_view == null:
@@ -946,15 +949,6 @@ func _going_text() -> String:
 	var at := local_player.global_position
 	var base := local_player.base_at(floori(at.x), floori(at.z))
 	return GOING_TEXT % base["name"] if not base.is_empty() else _loading_text
-
-
-## La contrée où il est, comme la note le carnet (JournalKeeper.region_at).
-func _region_here() -> String:
-	var at := local_player.global_position
-	var x := floori(at.x)
-	var z := floori(at.z)
-	var col := world.shape.column(x, z)
-	return Journal.region_of(col.y, world.shape.continentalness(x, z), at.y, col.x)
 
 
 ## Le repère « Là où tu as perdu connaissance » s'efface quand on y revient.

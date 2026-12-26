@@ -3,8 +3,8 @@ extends Node3D
 ## Les petites barques des pierres de passage (docs/plan_jalon11.md §4.2 d). Ce qu'elles
 ## disent se lit de loin, à la forme : une barque à flot, voile levée, par lieu où la pierre
 ## mène ce joueur (PassageBook) ; aucune, elle ne le mène nulle part : l'eau dort, une barque
-## sans voile est tirée sur le bord. Quelqu'un part, l'une s'éloigne ; quelqu'un arrive, elle
-## revient, et l'eau se ride.
+## sans voile est tirée sur le bord. Quelqu'un part, l'une s'éloigne ; quelqu'un arrive, ou un
+## lieu de plus s'ouvre à ce joueur, elle revient, et l'eau se ride.
 ##
 ## Affichage seul : ni bloc, ni collision, ni message. Cela dépend de qui regarde : ce n'est
 ## donc ni dans l'id du bloc, ni dans le maillage des ouvrages, qui ne montre que la pierre et
@@ -25,9 +25,11 @@ const WATER_SIDES := 24
 const WATER_ABOVE := 0.004 # au-dessus de l'eau du bloc
 const DRAUGHT := 0.012 # la coque, au-dessus de l'eau
 ## La barque tirée sur le bord, dans la vasque puis sur le cube : de quel côté (rad), à quelle
-## distance du milieu, à quelle hauteur, la proue relevée, penchée, sa taille.
-const ASHORE := [0.62, 0.320, 0.115, 0.44, 0.14, 1.28]
-const ASHORE_CUBE := [0.62, 0.180, 0.030, 0.0, 0.34, 1.28]
+## distance du milieu, à quelle hauteur, tournée d'autant (0 : la proue droit dehors), la proue
+## relevée, penchée, sa taille. Couchée en biais sur le bord, elle montre sa longueur et sa toile
+## à qui a les yeux à peine plus haut qu'elle ; la proue seule n'avait l'air que d'un éclat.
+const ASHORE := [0.95, 0.370, 0.140, 0.80, 0.26, 0.40, 1.38]
+const ASHORE_CUBE := [0.62, 0.180, 0.030, 0.0, 0.0, 0.34, 1.28]
 ## Ce qui part s'écarte d'autant vers le bord.
 const FAREWELL := 0.10
 ## Blocs d'avance sur la distance où elles se voient, et autour d'une pierre où un bloc peut
@@ -57,6 +59,7 @@ var _world: World
 var _player: Player
 var _book: PassageBook
 var _basins := {} # case -> Basin
+var _known: Variant = null # les pierres du monde au dernier regard ; null avant le premier
 var _dirty := false
 var _timer := 0.0
 var _lamps := -1.0
@@ -95,7 +98,8 @@ func _process(delta: float) -> void:
 
 
 ## Les pierres assez proches, et ce que chacune montre ; seules celles qui ont changé sont
-## redessinées.
+## redessinées. Que deux pierres se répondent enfin, posée ici ou là-bas, se voit : la barque
+## du nouveau lieu arrive.
 func _look_around() -> void:
 	_timer = WS.LIGHT_UPDATE_INTERVAL
 	var eye := _player.global_position
@@ -105,6 +109,7 @@ func _look_around() -> void:
 			(_basins[cell] as Basin).node.queue_free()
 			_basins.erase(cell)
 	for cell: Vector3i in near:
+		var watched: bool = _basins.has(cell) or _known != null and not _known.has(cell) # sinon, c'est lui qui s'approche
 		if not _basins.has(cell):
 			_basins[cell] = _new_basin(cell)
 		elif not _dirty:
@@ -114,11 +119,15 @@ func _look_around() -> void:
 		var open := Passages.open_count(_book.base_places(cell))
 		var covered := _world.get_block(cell + Vector3i.UP) != Blocks.AIR
 		if basin.water != water or basin.open != open or basin.covered != covered:
+			if watched and open > basin.open:
+				basin.trip = 0.0
+				basin.leaves = false
 			basin.water = water
 			basin.open = open
 			basin.covered = covered
 			basin.node.transform = water
 			_draw(basin)
+	_known = _book.cells().duplicate()
 	_dirty = false
 
 
@@ -280,7 +289,7 @@ static func pieces_of(open: int, covered: bool, trip: float, leaves: bool, water
 	if not home:
 		var a: Array = ASHORE if watered else ASHORE_CUBE
 		var side := Vector3(cos(a[0]), 0.0, sin(a[0]))
-		var tilt := Basis(Vector3.UP, -float(a[0])) * Basis(Vector3.BACK, a[3]) * Basis(Vector3.RIGHT, a[4]) * Basis.from_scale(Vector3.ONE * float(a[5]))
+		var tilt := Basis(Vector3.UP, float(a[3]) - float(a[0])) * Basis(Vector3.BACK, a[4]) * Basis(Vector3.RIGHT, a[5]) * Basis.from_scale(Vector3.ONE * float(a[6]))
 		out.append([Transform3D(tilt, side * float(a[1]) + Vector3.UP * float(a[2])), Color(-1.0, 0.0, 0.0, 0.0)])
 	for i in afloat:
 		var here := away if travels and i == 0 else 1.0

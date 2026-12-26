@@ -20,11 +20,15 @@ func run() -> void:
 	await t._test_async("passage : ce que le joueur en sait, en partie", _test_book_played)
 	t._test("passage : le joueur et le serveur disent pareil", _test_same_answers)
 	await t._test_async("passage : ce que dit l'aide, ce que fait E", _test_help)
+	await t._test_async("passage : une pierre en main", _test_held)
+	await t._test_async("passage : une pierre en main, en cubes", _test_held.bind(false))
+	await t._test_async("passage : viser le pied de la pierre", _test_foot)
 	await t._test_async("passage : « Où aller ? »", _test_panel)
 	await t._test_async("passage : jamais deux panneaux", _test_one_panel)
 	await t._test_async("passage : la recette dans le sac", _test_bag)
 	await t._test_async("passage : ce que le jeu en dit", _test_said)
 	await t._test_async("passage : le regard à l'arrivée", _test_look)
+	await t._test_async("passage : où l'on est, dit une fois", _test_place_words)
 	await t._test_async("passage : en partie : deux bases, aller et retour", _test_play)
 	await t._test_async("passage : en partie, en cubes", _test_play.bind(false))
 	await t._test_async("passage : l'essai", _test_trial)
@@ -74,6 +78,7 @@ func _test_book() -> void:
 	t.check(shut.call(here) == {"Le moulin": Passages.Shut.NEVER_SEEN} and book.open_bases() == 1 and not book.linked(mill.id), "invité, jamais venu : fermée")
 	book.note_visit(mill.id)
 	t.check(turned.call() == 1 and shut.call(here) == {"Le moulin": Passages.Shut.NO} and book.open_bases() == 2, "il y est venu : ouverte")
+	t.check(book.base_places(here)[0]["region"] == CarnetContent.name_of(Journal.CONTREES, server.journal_keeper.region_at(Vector3(there))).to_lower() and book.base_places(here)[0]["region"] != "", "et l'on sait dans quelle contrée (%s)" % book.base_places(here)[0]["region"])
 	t.check(shut.call(there) == {"La cabane du haut": Passages.Shut.NO} and shut.call(s._put_stone(server, tower)) == {} and shut.call(here + Vector3i(40, 0, 0)) == {}, "de chez Léa, ses lieux à lui ; pas invité, ou hors de tout : rien")
 	t.check(book.linked(cabin.id) and book.linked(mill.id) and not book.linked(tower.id), "sur la carte : celles que l'on peut rejoindre")
 	# Une pierre part et revient ; un bloc posé dessus arrête ses mâts ; un autre ne dit rien.
@@ -104,6 +109,7 @@ func _test_book() -> void:
 	# Le temps d'en parler, comme le serveur le compte.
 	t.check(book.worth() == 0 and book.told_at_entry == 0, "la Mère dort")
 	server.waystone_keeper.state.mother.lit = true
+	tom.journal.pistes_done = true # la piste passe après les conseils du début
 	tom.visited.note(mill.id, mill.totem)
 	server.travel_keeper.player_sampled(tom)
 	t.check(book.worth() == 2 and tom.passages_told == 2, "elle brûle : la même réponse des deux côtés")
@@ -316,6 +322,157 @@ func _test_help() -> void:
 	_leave()
 
 
+## Une pierre en main, chaque fois qu'elle se pose ou non : l'aide, le repère à la craie, le
+## clic et le bouton gardé disent ce que répond le serveur.
+func _test_held(relief := true) -> void:
+	VisualSettings.relief()
+	var keep := VisualSettings._relief
+	VisualSettings._relief = relief and keep
+	await _hold_a_stone()
+	VisualSettings._relief = keep
+
+
+func _hold_a_stone() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var world: World = game.world
+	var player: Player = game.local_player
+	var hud: Hud = game.hud
+	var hand := player.interaction
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var said: Array = []
+	hand.refused.connect(func(text: String) -> void: said.append(text))
+	t._set_inventory({Blocks.PASSAGE_STONE: 9, P: 9})
+	hand.setup_hotbar(PackedInt32Array([Blocks.PASSAGE_STONE, P, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), game.inventory)
+	hand.select_slot(0)
+	# Un plancher en plein ciel, d'abord sans totem ; on vise la case `cell`, une planche devant soi.
+	var cell: Vector3i = s.SKY + s.BESIDE
+	for x in range(-5, 6):
+		for z in range(-5, 6):
+			world.apply_block_change(s.SKY + Vector3i(x, -1, z), P)
+	await t._settle_at(player, Vector3(cell) + Vector3(0.5, 0.0, 2.5))
+	# Vise là, puis clique et garde le bouton ; `refusal` : ce qui s'en dit, "" si elle s'y pose.
+	var press := func(what: String, refusal: String) -> void:
+		await t._relief_settled()
+		t._look_toward(player, Vector3(cell) + Vector3(0.5, 0.0, 0.5))
+		await t._frames(3)
+		t.check(hand.target == cell + Vector3i.DOWN and hand.target_place == cell, "%s : la case visée (%s)" % [what, hand.target])
+		player.passages._answers.clear() # chacune sert un moment
+		hand._zones.clear()
+		said.clear()
+		hud.aim_help.clear_message()
+		var had := me.inventory.get_count(Blocks.PASSAGE_STONE)
+		var hint := hud.hint()
+		var chalk := hand.can_place_held()
+		var server_says := server.travel_keeper.placement_refusal(me, cell)
+		t.check((GameServer.refusal_text(server_says) if server_says != "" else "") == refusal, "%s : le serveur répond « %s »" % [what, server_says])
+		t.check(hint == [Hud._gesture([], refusal) if refusal != "" else Hud._gesture(["place_block"], Hud.PASSAGE_PLACE)], "%s : l'aide (« %s »)" % [what, hud.hint_text()])
+		t.check(chalk == (refusal == ""), "%s : le repère %s" % [what, "la promet" if chalk else "ne promet rien"])
+		var clicks := [hand.press_place(), hand.try_place(), hand.try_place()]
+		t.check(clicks == [refusal == "", false, false] and said == ([refusal] if refusal != "" else []), "%s : le clic, puis le bouton gardé (%s, dit %s)" % [what, clicks, said])
+		t.check(had - me.inventory.get_count(Blocks.PASSAGE_STONE) == int(refusal == "") and Blocks.is_passage(world.get_block(cell)) == (refusal == ""), "%s : %d posée" % [what, had - me.inventory.get_count(Blocks.PASSAGE_STONE)])
+	await press.call("hors de toute base", "Une pierre de passage se pose dans une base, autour d'un totem.")
+	var base: BaseManager.BaseData = s._house(server, me, s.SKY)
+	server._broadcast_base(base)
+	# Entre quatre vitres, le regard s'arrête à la première : la case se donne.
+	s._wall_in(world, cell, Blocks.GLASS)
+	hand.target = cell + Vector3i.DOWN
+	hand.target_place = cell
+	said.clear()
+	var walled := "Une pierre de passage demande une place libre à côté d'elle, pour y arriver."
+	t.check(hud.held_hint() == [Hud._gesture([], walled)] and not hand.can_place_held() and not hand.press_place() and not hand.try_place() and said == [walled] and server.handle_place(1, cell, Blocks.PASSAGE_STONE) == Passages.NO_ROOM, "emmurée : dit partout pareil (%s)" % [said])
+	s._wall_in(world, cell, Blocks.AIR)
+	player.passages.asleep = true
+	server._bases_unreadable = true
+	await press.call("bases illisibles", "Les pierres de passage dorment pour cette partie.")
+	player.passages.asleep = false
+	server._bases_unreadable = false
+	await press.call("dans une base", "")
+	world.apply_block_change(cell, Blocks.AIR)
+	var first := cell + Vector3i(2, 0, 0)
+	world.apply_block_change(first, Blocks.PASSAGE_STONE)
+	await press.call("une seconde dans la même base", "Une pierre de passage est déjà là : une par base suffit.")
+	world.apply_block_change(first, Blocks.AIR)
+	# Chez une amie : invité, comme chez soi ; sinon, c'est le serveur qui répond au clic.
+	var lea := ServerPlayer.new(6, "Léa", "")
+	base.owner_key = lea.key
+	base.owner_name = "Léa"
+	base.guests = {me.key: me.nickname}
+	server._broadcast_base(base)
+	await press.call("invité chez Léa", "")
+	world.apply_block_change(cell, Blocks.AIR)
+	base.guests = {}
+	server._broadcast_base(base)
+	await t._relief_settled()
+	await t._frames(3)
+	hand._zones.clear()
+	said.clear()
+	hud.clear_notifications()
+	t.check(hud.held_hint().is_empty() and not hand.can_place_held() and hand.press_place() and said.is_empty() and t._count_notifications("Tu es chez Léa") == 1 and world.get_block(cell) == Blocks.AIR, "sans y être invité : ni aide ni repère, et le serveur répond (%s)" % [hud.get_notification_texts()])
+	# Un autre bloc n'a rien à dire de plus.
+	base.guests = {me.key: me.nickname}
+	server._broadcast_base(base)
+	world.apply_block_change(first, Blocks.PASSAGE_STONE)
+	hand.select_slot(1)
+	hand._zones.clear()
+	t.check(hud.held_hint().is_empty() and hand.can_place_held() and hand.press_place() and world.get_block(cell) == P, "des planches se posent où une pierre ne va pas")
+	_leave()
+
+
+## Là où le sol montré est plus bas que la grille (la boue d'un marais), le regard touche, au
+## pied d'une pierre, la face du dessus qu'elle couvre : c'est la pierre que l'on vise.
+func _test_foot() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var world: World = game.world
+	var player: Player = game.local_player
+	var hand := player.interaction
+	if world.relief == null:
+		_leave()
+		return
+	var found: Variant = null
+	for dx in range(-60, 61, 3):
+		for dz in range(-60, 61, 3):
+			var x := floori(server.spawn_point.x) + dx
+			var z := floori(server.spawn_point.z) + dz
+			var c := Vector3i(x, world.standing_y(x, z), z)
+			if found == null and c.y > WS.SEA_LEVEL + 1 and ShownGround.is_relief(world.get_block(c + Vector3i.DOWN)) and world.support_y(c) < c.y - 0.3 \
+					and range(3).all(func(i: int) -> bool: return Standing.holds(c + Vector3i(0, 0, i), world.get_block)):
+				found = c
+	t.check(found != null, "un sol montré plus bas que la grille (%s)" % found)
+	if found == null:
+		_leave()
+		return
+	var cell: Vector3i = found
+	await t._settle_at(player, Vector3(cell) + Vector3(0.5, 0.3, 2.3))
+	await t._relief_settled()
+	# Juste devant le pied, au ras du sol montré.
+	var at := Vector3(cell.x + 0.5, world.support_y(cell) + 0.02, cell.z + 0.9)
+	t._look_toward(player, at)
+	await t._frames(3)
+	t.check(hand.target == cell + Vector3i.DOWN and hand.target_place == cell, "le sol nu, sous le regard (%s, %s)" % [hand.target, cell])
+	for id: int in [Blocks.PASSAGE_STONE, Blocks.WORKBENCH]:
+		world.apply_block_change(cell, id)
+		await t._relief_settled()
+		t._look_toward(player, at)
+		await t._frames(3)
+		t.check(hand.target == cell and hand.target_place == cell + Vector3i(0, 0, 1), "%s posé là : son pied, c'est lui (%s, pose en %s)" % [Blocks.get_display_name(id), hand.target, hand.target_place])
+		if id == Blocks.PASSAGE_STONE:
+			t.check(player.targeted_passage() == cell and game.hud.hint_text() == TravelKeeper.IN_NO_BASE, "et l'aide dit le geste suivant (« %s »)" % game.hud.hint_text())
+	for id: int in [Blocks.TOTEM, P]:
+		world.apply_block_change(cell, id)
+		await t._relief_settled()
+		await t._frames(3)
+		# Un plancher rend sa grille au sol qu'il couvre : le regard s'arrête alors au bloc d'à côté.
+		var ground: Variant = hand.target
+		t.check(ground != null and ground.y == cell.y - 1 and ShownGround.is_relief(world.get_block(ground)), "%s : le sol, comme avant, un clic n'y prend pas ce qu'il porte (%s)" % [Blocks.get_display_name(id), ground])
+	_leave()
+
+
 # --- Les papiers ---------------------------------------------------------------------------
 
 static func _place(id: int, name: String, by: String, at: Vector3i, shut := Passages.Shut.NO) -> Dictionary:
@@ -344,6 +501,8 @@ func _test_panel() -> void:
 	await t._frames(2)
 	t.check(Array(panel.get_texts()) == ["Où aller ?", "La cabane du haut", "au nord-est, à 320 blocs", "Le moulin", "chez Léa · tout près",
 		"La tour", "pas encore de pierre de passage", "Le phare", "chez Léa · vas-y une première fois", KeyLabels.fill(BasePanel.CLOSE_TEXT)], "ses mots, dans l'ordre (%s)" % [panel.get_texts()])
+	t.check(TravelPanel.note_of(places[1].merged({"region": "montagne"}), eye) == "chez Léa · montagne · tout près" and TravelPanel.note_of(places[0].merged({"region": "marais"}), eye) == "marais · au nord-est, à 320 blocs"
+		and TravelPanel.note_of(places[2].merged({"region": "plaine"}), eye) == "pas encore de pierre de passage", "et la contrée, entre chez qui et de quel côté ; pas pour un lieu fermé")
 	t.check([4, 3].all(func(id: int) -> bool: return by_id.call(id) is Button) and not [1, 2].any(func(id: int) -> bool: return by_id.call(id) is Button), "les lieux fermés ne se choisissent pas")
 	t.check(focused.call() == by_id.call(4), "le clavier sur le premier lieu")
 	# Au clavier : bas, encore bas (au bouton de fermeture), haut.
@@ -451,6 +610,13 @@ func _test_one_panel() -> void:
 	t.check(shown.call() == ["liste"] and hud.is_panel_open(), "E : la liste, un panneau comme les autres")
 	await t._frames(3)
 	t.check(shown.call() == ["liste"] and not hud.hotbar.visible and not hud.crosshair.visible, "elle reste, sans la barre ni le viseur")
+	# Une carte de texte passe là où elle est : elle attend.
+	hud.show_text_card("Un titre", "Un texte.")
+	await t._frames(2)
+	var waits := not hud._cards.visible
+	hud.travel_panel.close_panel()
+	await t._frames(2)
+	t.check(waits and hud._cards.visible and hud.text_card().size() == 2, "une carte de texte attend que la liste se ferme")
 	# Les touches des autres papiers.
 	for swap: Array in [["toggle_bag", "sac"], ["toggle_map", "carte"], ["toggle_journal", "carnet"], ["toggle_keys", "touches"]]:
 		hud.open_places(here)
@@ -584,8 +750,17 @@ func _test_said() -> void:
 	var server: GameServer = game.server
 	var me := server.get_player(WS.SERVER_PEER_ID)
 	var news := KeyLabels.fill(Hud.PASSAGE_NEWS)
+	# La carte de texte qui l'annonce : à venir, dans la file, ou à l'écran.
+	var card := PackedStringArray([Hud.PASSAGE_NEWS_TITLE, news])
 	var said := func() -> int:
-		return t._count_notifications(news) + t._game.hud._notes_after_card.filter(func(note: Array) -> bool: return note[0] == news).size()
+		var h: Hud = t._game.hud
+		return h._notes_after_card.filter(func(note: Array) -> bool: return note[0] == news).size() + h.queued_text_cards().count(card) + int(h.text_card() == card)
+	# Jusqu'à ce qu'elle se lise : vrai si elle vient, et sans aucun message.
+	var read := func() -> bool:
+		var start := Time.get_ticks_msec()
+		while t._game.hud.text_card() != card and Time.get_ticks_msec() - start < 15000:
+			await t.process_frame
+		return t._game.hud.text_card() == card and t._count_notifications(news) == 0
 	t.check(game.world_rules.waystones_enabled() and said.call() == 0 and hud.passage_piste().is_empty(), "la Mère dort : rien")
 	var mother := server.waystone_keeper.state.mother
 	mother.lit = true
@@ -593,11 +768,16 @@ func _test_said() -> void:
 	t.check(said.call() == 0, "elle s'embrase, il n'a pas de base : rien")
 	server._broadcast_base(s._house(server, me, s.SKY))
 	t.check(said.call() == 1 and hud.passage_piste().is_empty(), "sa première base : l'annonce")
+	t.check(await read.call(), "sur une carte de texte, que nul message ne presse (%s)" % [hud.text_card()])
+	server.travel_keeper.player_sampled(me)
+	t.check(me.passages_told == 1, "le serveur le retient")
 	t._set_inventory(Recipes.find("passage_stone")["in"])
 	server._broadcast_base(s._house(server, me, s.SKY + s.FAR, "La tour"))
 	await t._frames(2)
 	t.check(said.call() == 1 and t._count_notifications("Pierre de passage") == 0, "une fois, et elle vaut pour la recette")
 	t.check(hud.passage_piste()["text"] == Hud.PASSAGE_CRAFT and hud.current_piste() == hud._guide_piste() and not hud.current_piste().is_empty(), "deux bases : une piste, après les conseils du début")
+	server.travel_keeper.player_sampled(me)
+	t.check(me.passages_told == 1, "elle ne s'est pas montrée : le serveur ne la croit pas dite")
 	# Le même monde, une partie plus tard : elle brûle déjà, et rien ne lui a été dit.
 	server.save.store_waystones(server.waystone_keeper.state.to_save())
 	me.passages_told = 0
@@ -609,8 +789,10 @@ func _test_said() -> void:
 	server = game.server
 	me = server.get_player(WS.SERVER_PEER_ID)
 	t.check(game.waystones.mother.lit and game.passages.told_at_entry == 0 and said.call() == 1, "la Mère brûle quand il arrive : l'annonce aussi (%d)" % said.call())
+	t.check(await read.call(), "sur une carte, une fois le pays là")
 	# Tous les conseils du début sont faits : celle-ci vient quand même.
 	game.journal.pistes_done = true
+	server.handle_pistes_done(WS.SERVER_PEER_ID)
 	hud.pistes_shown = true
 	var homes: Array = server.bases.bases.values()
 	t._set_inventory({})
@@ -707,6 +889,66 @@ func _test_look() -> void:
 	t.check(player.landing == null and player.global_position == before and kept.call(), "un refus : rien ne bouge")
 	player.go_home()
 	t.check(player.landing == null and player.global_position != before and kept.call(), "H ensuite : gardé aussi")
+	# Un second appui que le serveur tait, puis un évanouissement : on se réveille chez soi, tout
+	# près de cette même pierre, et ce n'est pas elle qui y a mené.
+	s._wall_in(server.world, here, Blocks.AIR)
+	t._teleport(player, Vector3(there) + Vector3(1.5, 0.0, 0.5))
+	me.waits_ashore = true
+	player.travel(there, player.passages.base_places(there).filter(func(e: Dictionary) -> bool: return e["id"] == cabin.id)[0])
+	t.check(player._asked_travel == here and player.landing == null, "tu : la demande reste sans réponse")
+	turn.call()
+	server._send_home(me)
+	game.receive_fainted(me.position, cabin.name, before, 0, Vector3.ZERO)
+	t.check(player.global_position.distance_to(Vector3(here)) < 3.0 and player.landing == null and kept.call(), "évanoui, réveillé à côté d'elle : ni voile de passage, ni regard tourné (%s)" % [player.landing])
+	_leave()
+
+
+## Une pierre de passage mène au moulin : ce qui disait où l'on était s'en va avec l'endroit, et
+## la contrée où l'on arrive, que le voile vient de montrer, ne se redit pas à qui la connaît.
+func _test_place_words() -> void:
+	if not await _play():
+		return
+	var game: Node = t._game
+	var hud: Hud = game.hud
+	var player: Player = game.local_player
+	var ground := player.global_position
+	var said := func(part: String) -> bool:
+		return Array(hud.get_notification_texts()).any(func(text: String) -> bool: return part in text) \
+			and hud._notifications.get_children().any(func(l: Label) -> bool: return part in l.text and not l.is_queued_for_deletion())
+	# Assez longtemps dans la même contrée pour qu'elle s'annonce, ou non.
+	var stay := func() -> void:
+		for i in ceili(WS.BIOME_ANNOUNCE_DELAY / WS.BIOME_CHECK_INTERVAL) + 2:
+			hud._update_biome(WS.BIOME_CHECK_INTERVAL)
+	hud.set_process(false)
+	hud.clear_notifications()
+	var here: String = game.world.region_at(ground)
+	hud._biome_announced = -1
+	stay.call()
+	t.check(said.call("on y trouve"), "à pied : la contrée s'annonce (%s)" % [hud.get_notification_texts()])
+	game.journal.note(Journal.CONTREES, here, {})
+	hud.notify("Autre chose.")
+	player.landing = Vector3i(ground.floor()) # comme après un passage (Player.teleport)
+	game.receive_teleport(ground, 0, Vector3.ZERO)
+	t.check(player.landing == null and said.call("on y trouve"), "replacé par autre chose qu'un passage : rien ne s'en va")
+	player._asked_travel = Vector3i(ground.floor())
+	game.receive_teleport(ground, 0, Vector3.ZERO)
+	t.check(player.landing != null and not said.call("on y trouve") and said.call("Autre chose."), "un passage : les mots de l'endroit d'avant s'en vont, eux seuls")
+	player.waiting_for_terrain = false
+	hud._biome_announced = -1
+	stay.call()
+	t.check(not said.call("on y trouve") and hud._biome_announced >= 0, "une contrée du carnet ne se redit pas à l'arrivée")
+	hud._biome_announced = -1
+	stay.call()
+	t.check(said.call("on y trouve"), "la fois d'après, à pied, comme avant")
+	hud.clear_notifications()
+	game.journal.entries[Journal.CONTREES].erase(here)
+	player._asked_travel = Vector3i(ground.floor())
+	game.receive_teleport(ground, 0, Vector3.ZERO)
+	player.waiting_for_terrain = false
+	hud._biome_announced = -1
+	stay.call()
+	t.check(said.call("on y trouve"), "une contrée nouvelle s'annonce, même au bout d'un passage")
+	hud.set_process(true)
 	_leave()
 
 
@@ -753,6 +995,9 @@ func _play_there_and_back() -> void:
 	game._settled = true
 	game.veils = true
 	var boats: PassageBoats = game.passage_boats
+	var since := Time.get_ticks_msec() # la seconde posée, sa barque arrive, puis l'attend
+	while not is_nan(boats._basins[stones[1]].trip) and Time.get_ticks_msec() - since < 10000:
+		await t.process_frame
 	for i in 3:
 		var from := stones[1 - i % 2]
 		var to := stones[i % 2]
@@ -789,10 +1034,15 @@ func _test_trial() -> void:
 		and session.world == PassageTrial.WORLD_NAME % PassageTrial.number and not WorldSave.exists(session.world), "un monde neuf, de cette graine (%s)" % session.world)
 	var main_script: GDScript = load("res://scenes/main.gd")
 	t.check(main_script.last_world(PackedStringArray([session.world, "Ailleurs"])) == "Ailleurs", "jamais proposé à la place du sien")
+	t.check(session.kept == session.get_nickname(), "son pseudo tiré au hasard s'écrit : ce monde restera le sien (« %s »)" % session.kept)
 	t.check(not PassageTrial.launch(session, PackedStringArray([PassageTrial.OPTION])), "revenu au menu, on y reste")
 	PassageTrial._launched = false
 	t.check(PassageTrial.launch(session, PackedStringArray([PassageTrial.OPTION])) and session.asked_seed == null, "sans graine : au hasard")
 	PassageTrial._launched = false
+	var veins := Asked.new()
+	t.check(VeinTrial.launch(veins, PackedStringArray([VeinTrial.OPTION])) and veins.kept == veins.get_nickname(), "l'essai du filon l'écrit aussi")
+	VeinTrial._launched = false
+	VeinTrial.number = 0
 	if not await _play():
 		return
 	var game: Node = t._game
@@ -802,7 +1052,14 @@ func _test_trial() -> void:
 	t.check(saved is Dictionary and saved["mother"]["lit"] and server.world.get_block(server.waystone_keeper.state.mother.heart()) == Blocks.MOTHER_LIT, "la Pierre-Mère brûle, et c'est écrit")
 	var recipe := Recipes.find("passage_stone")
 	t.check(Recipes.refusal(game.inventory, recipe, 1, true, Recipes.need_of(recipe, server.rules(), game.waystones)) == "", "de quoi faire deux pierres, tout de suite")
-	t.check(t._count_notifications(PassageTrial.NOTICE) == 1, "c'est dit")
+	server._set_block(Vector3i(game.local_player.global_position.floor()) + Vector3i(2, 0, 0), Blocks.TOTEM)
+	game.hud.open_bag()
+	t.check(game.hud.bag_panel.recipe_order()[0]["key"] == "passage_stone", "près d'un totem, elle est en haut du sac, avant les planches")
+	game.hud.close_everything()
+	var planks := Recipes.find("planks")
+	t.check(server.handle_craft(WS.SERVER_PEER_ID, "planks", WS.CRAFT_BATCH_BUTTON) == "" and Recipes.refusal(game.inventory, recipe, 1, true, Recipes.need_of(recipe, server.rules(), game.waystones)) == "", "des planches, %d fois %d tronc : il reste de quoi faire les pierres" % [WS.CRAFT_BATCH_BUTTON, planks["in"][Blocks.LOG]])
+	var told := PackedStringArray([PassageTrial.TITLE, KeyLabels.fill(PassageTrial.NOTICE)])
+	t.check(game.hud.queued_text_cards().has(told) or game.hud.text_card() == told, "par quoi commencer, sur une carte : « %s »" % told[1])
 	t.check(not server.get_player(WS.SERVER_PEER_ID).journal.has(Journal.SAVOIR_FAIRE, Journal.RELIGHT_STONE), "ce n'est pas lui qui les a rallumées")
 	_leave()
 	t.check(PassageTrial.number == 0, "la partie finie, l'essai aussi")
@@ -812,6 +1069,14 @@ func _test_trial() -> void:
 class Asked extends RefCounted:
 	var world := ""
 	var asked_seed: Variant = null
+	var kept := "" # le pseudo écrit
+
+	func get_nickname() -> String:
+		return "Voyageur 296"
+
+	func set_nickname(text: String) -> bool:
+		kept = text
+		return true
 
 	func start_solo(world_name: String, seed_value: Variant) -> Error:
 		world = world_name

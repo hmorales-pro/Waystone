@@ -2083,15 +2083,17 @@ func _faint(p: ServerPlayer) -> void:
 
 ## Où réapparaître à une base : la place debout que l'on atteint depuis le totem sans
 ## traverser un bloc (jamais de l'autre côté du mur contre lequel il est posé), hors d'un
-## radeau échoué. Rien de tel : la place libre la plus proche à vol d'oiseau, sinon la
+## radeau échoué ; à sa hauteur ou plus bas, sinon plus haut (un meuble contre lui), et sur
+## sa tête en dernier. Rien de tel : la place libre la plus proche à vol d'oiseau, sinon la
 ## première à l'air libre au-dessus, sinon le point d'apparition du monde (aussi sans base).
 func home_position(base: BaseManager.BaseData) -> Vector3:
 	if base == null:
 		return spawn_point
 	var t := base.totem
-	var beside: Variant = Standing.nearest(t, world.get_block, _is_clear_of_rafts)
-	if beside != null:
-		return Vector3(beside) + Vector3(0.5, 0.0, 0.5)
+	for pleases: Callable in [func(c: Vector3i) -> bool: return c.y <= t.y, func(c: Vector3i) -> bool: return c != t + Vector3i.UP, func(_c: Vector3i) -> bool: return true]:
+		var beside: Variant = Standing.nearest(t, world.get_block, func(c: Vector3i) -> bool: return pleases.call(c) and _is_clear_of_rafts(c))
+		if beside != null:
+			return Vector3(beside) + Vector3(0.5, 0.0, 0.5)
 	var best := Vector3.ZERO
 	var best_d := INF
 	var r := WS.BASE_RESPAWN_SEARCH

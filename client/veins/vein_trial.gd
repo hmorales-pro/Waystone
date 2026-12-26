@@ -64,7 +64,7 @@ static func is_trial(world_name: String, prefix := WORLD_PREFIX) -> bool:
 
 ## Prépare l'essai demandé au lancement (une seule fois : revenu au menu, on y
 ## reste) dans `session`, l'autoload. Vrai si la partie est à ouvrir.
-static func launch(session: Node, args := OS.get_cmdline_user_args()) -> bool:
+static func launch(session: Object, args := OS.get_cmdline_user_args()) -> bool:
 	var asked: Variant = option_of(args)
 	if asked == null or _launched:
 		return false
@@ -78,7 +78,14 @@ static func launch(session: Node, args := OS.get_cmdline_user_args()) -> bool:
 		seed_value = str(asked).to_int()
 	elif asked != "" and biome < 0:
 		push_warning("%s=%s : contrée inconnue, arrivée ordinaire" % [OPTION, asked])
+	keep_nickname(session)
 	return session.start_solo(WORLD_NAME % number, seed_value) == OK
+
+
+## Écrit le pseudo dans le profil de `session`, comme le menu par où l'essai ne passe pas : tiré
+## au hasard à chaque lancement, le monde d'essai rouvert ne serait plus à ce joueur.
+static func keep_nickname(session: Object) -> void:
+	session.set_nickname(session.get_nickname())
 
 
 func _exit_tree() -> void:

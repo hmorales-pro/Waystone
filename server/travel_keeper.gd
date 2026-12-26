@@ -15,7 +15,7 @@ const BASE_GONE := "Cette base n'est plus là."
 const NO_LONGER_INVITED := "Tu n'es plus invité dans cette base."
 const NO_STONE_THERE := "« %s » n'a pas encore de pierre de passage."
 const NEVER_SEEN := "Va une première fois à « %s » : ensuite, la pierre t'y mènera."
-const NO_ROOM_THERE := "Il n'y a plus de place à côté de la pierre, là-bas."
+const NO_ROOM_THERE := "Il n'y a plus de place à côté de la pierre de « %s »."
 ## Ceux qui ne se disent pas : à la barre, E la lâche ; et l'on y est déjà.
 const AT_HELM := "à la barre d'un radeau"
 const SAME_BASE := "c'est cette base"
@@ -64,7 +64,9 @@ func settle(p: ServerPlayer, had_a_file: bool) -> void:
 
 ## Relevé du joueur `p` (JournalKeeper, au plus une fois par seconde) : la base où il est,
 ## invité ou non, d'où qu'il vienne ; et ce qu'il est temps de lui dire des pierres de
-## passage, retenu pour les parties suivantes. Rien tant qu'il n'est pas là où on l'a posé.
+## passage, retenu pour les parties suivantes. La piste passe après les conseils du début
+## (Hud.current_piste) : tant qu'il lui en reste, elle ne s'est pas montrée, et rien n'en est
+## retenu. Rien tant qu'il n'est pas là où on l'a posé.
 func player_sampled(p: ServerPlayer) -> void:
 	if server._bases_unreadable or not p.arrived or p.waits_ashore or p.waits_aboard:
 		return
@@ -73,7 +75,7 @@ func player_sampled(p: ServerPlayer) -> void:
 		server.game.receive_base_visited.rpc_id(p.peer_id, base.id)
 	var burns := Passages.mother_burns(server.rules(), server.waystone_keeper.state)
 	var open := server.bases.bases.values().filter(func(b: BaseManager.BaseData) -> bool: return b.is_member(p.key) and has_seen(p, b))
-	p.passages_told = maxi(p.passages_told, Passages.worth_telling(burns, open.size()))
+	p.passages_told = maxi(p.passages_told, mini(Passages.worth_telling(burns, open.size()), 2 if p.journal.pistes_done else 1))
 
 
 ## world_info["passages"] : les bases où il est déjà venu, et ce qu'on lui a déjà dit
@@ -159,7 +161,7 @@ func pass_to_base(p: ServerPlayer, from: Vector3i, base_id: int) -> String:
 	var there := server.bases.get_base(base_id)
 	var place: Variant = Passages.arrival(_place_of(p, there)["at"], there.totem, _world().get_block, server._is_clear_of_rafts, _floor_gap)
 	if place == null:
-		return NO_ROOM_THERE
+		return NO_ROOM_THERE % there.name
 	server._move_player_to(p, Vector3(place) + Vector3(0.5, 0.0, 0.5))
 	server.game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
 	server.journal_keeper.gesture(p, Journal.PASS_STONE)

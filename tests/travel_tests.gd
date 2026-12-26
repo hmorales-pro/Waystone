@@ -115,6 +115,12 @@ func _test_standing() -> void:
 		bed_right += int(Bed.way_out(Vector3i.DOWN, world) == (place if place != null else o if Standing.holds(o, world) else null))
 	t.check(right == 60 and found > 10 and found < 60, "60 fouillis : la plus proche à pied (%d justes, %d avec une place)" % [right, found])
 	t.check(bed_right == 60, "se relever d'un lit : la même place, sinon sur le lit (%d)" % bed_right)
+	# Lire un bloc du monde coûte : haut contre un mur, on en cherche une à chaque case visée.
+	var reads := {}
+	var counted := func(c: Vector3i) -> int:
+		reads[c] = reads.get(c, 0) + 1
+		return Blocks.AIR
+	t.check(Standing.nearest(o, counted) == null and reads.size() > 300 and reads.values().max() == 1, "en plein ciel : aucune, et chaque bloc n'est lu qu'une fois (%d)" % reads.size())
 
 
 ## Combien de pas de `start` à chaque case de `block_at` que l'on atteint sans traverser un
@@ -284,6 +290,35 @@ func _test_home_side() -> void:
 	for d in FLAT + [UP]:
 		world.apply_block_change(totem + d, P)
 	t.check(server.home_position(base) == Vector3(outside) + Vector3(0.5, 0, 0.5), "emmuré : au plus près quand même, de l'autre côté du mur (%s)" % (server.home_position(base) - Vector3(SKY)))
+
+	# Sur un socle, ou des meubles contre lui : au sol, pas sur sa tête ni sur eux.
+	var floor_at := SKY + Vector3i(40, 0, 0)
+	for x in range(-5, 6):
+		for z in range(-5, 6):
+			world.apply_block_change(floor_at + Vector3i(x, -1, z), P)
+	for tall in [1, 2]:
+		base.totem = floor_at + UP * tall
+		world.apply_block_change(base.totem + Vector3i.DOWN, Blocks.STONE)
+		world.apply_block_change(base.totem, Blocks.TOTEM)
+		t.check(server.home_position(base) == Vector3(floor_at + Vector3i.RIGHT) + Vector3(0.5, 0, 0.5), "sur un socle de %d : au pied du socle (%s)" % [tall, server.home_position(base) - Vector3(floor_at)])
+	base.totem = floor_at
+	for h in 3:
+		world.apply_block_change(floor_at + UP * h, Blocks.TOTEM if h == 0 else Blocks.AIR)
+	for d in FLAT:
+		world.apply_block_change(floor_at + d, Blocks.CAMPFIRE)
+	var by_fires := server.home_position(base) - Vector3(floor_at)
+	t.check(by_fires.y == 0.0 and Vector2(by_fires.x - 0.5, by_fires.z - 0.5).length() < 2.5, "quatre feux contre lui : au sol, derrière eux (%s)" % by_fires)
+	# Au fond d'un trou où il n'y a que lui : au bord ; fermé à sa hauteur, sur sa tête.
+	for x in range(-3, 4):
+		for z in range(-3, 4):
+			if Vector2i(x, z) != Vector2i.ZERO:
+				world.apply_block_change(floor_at + Vector3i(x, 0, z), P)
+	t.check(server.home_position(base) == Vector3(floor_at + Vector3i.RIGHT + UP) + Vector3(0.5, 0, 0.5), "dans un trou à sa taille : au bord")
+	for d in FLAT:
+		for y in [1, 2, 3]:
+			world.apply_block_change(floor_at + d + UP * y, P)
+	world.apply_block_change(floor_at + UP * 3, P)
+	t.check(server.home_position(base) == Vector3(floor_at + UP) + Vector3(0.5, 0, 0.5), "rien d'autre sans traverser un mur : sur sa tête")
 
 	# Enfoui : au-dessus, à l'air libre. Sans base : au point de départ.
 	var deep := Vector3i(floori(server.spawn_point.x), floori(server.spawn_point.y) - 30, floori(server.spawn_point.z))
@@ -606,6 +641,12 @@ func _test_arrival() -> void:
 	for d in FLAT:
 		hole[d] = P
 	t.check(ask.call(hole) == Vector3i.RIGHT + UP, "dans un trou : au bord")
+	# Une niche de deux cases, la pierre et le totem : il ne reste que sa tête.
+	var niche := {Vector3i.RIGHT: Blocks.TOTEM}
+	for c: Vector3i in [Vector3i.LEFT, Vector3i.BACK, Vector3i.FORWARD, Vector3i(2, 0, 0), Vector3i(1, 0, 1), Vector3i(1, 0, -1)]:
+		for y in 4:
+			niche[c + UP * y] = P
+	t.check(ask.call(niche, Vector3i.RIGHT) == null and Passages.placement_refusal(o, {"totem": Vector3i.RIGHT}, [], _blocks(niche), free) == Passages.NO_ROOM, "la tête du totem n'est pas une place, ni pour arriver, ni pour poser")
 
 	# Dans le monde : le sol montré, sans regarder si quelqu'un l'affiche.
 	var server: GameServer = _open()[0]
@@ -832,7 +873,7 @@ func _test_refusals() -> void:
 		["9", "Tu n'es plus invité dans cette base.", func() -> void: mill[0].guests = {tom.key: "Tom"}],
 		["11", "« Le moulin » n'a pas encore de pierre de passage.", func() -> void: _wall_in(world, _put_stone(server, mill[0]))],
 		["12", "Va une première fois à « Le moulin » : ensuite, la pierre t'y mènera.", func() -> void: tom.visited.note(mill[0].id, mill[0].totem)],
-		["13", "Il n'y a plus de place à côté de la pierre, là-bas.", func() -> void: _wall_in(world, mill[0].totem + BESIDE, Blocks.AIR)],
+		["13", "Il n'y a plus de place à côté de la pierre de « Le moulin ».", func() -> void: _wall_in(world, mill[0].totem + BESIDE, Blocks.AIR)],
 	]:
 		var at := tom.position
 		log.take()
@@ -1013,13 +1054,24 @@ func _test_told() -> void:
 	mill.guests = {tom.key: "Tom"}
 	t.check(told.call() == 1, "invité, jamais venu : elle ne compte pas")
 	tom.position = Vector3(mill.totem)
-	t.check(told.call() == 2, "deux bases ouvertes : la piste")
+	t.check(told.call() == 1, "deux bases ouvertes, mais des conseils du début l'occupent encore : la piste ne s'est pas montrée")
+	server.handle_pistes_done(5)
+	t.check(told.call() == 2, "ils sont finis : la piste")
 	server._remove_base(mill)
 	t.check(told.call() == 2, "ce qui est dit est dit")
 	server.save.store_player(tom.key, tom.to_dict())
 	var back := server.new_player(5, "", "Tom", {})
 	t.check(back.passages_told == 2 and server.travel_keeper.info_for(back)["told"] == 2, "et la partie suivante le sait")
 	t.check(server.new_player(9, "", "Ana", {}).passages_told == 0, "pas pour une autre")
+	# Une forme d'une autre version : comptée pour rien, et gardée quoi qu'on dise ensuite.
+	for strange: Variant in [{"v": 1, "said": [1, 2]}, "deux", [2], null, 7, 2]:
+		var d: Dictionary = JSON.parse_string(JSON.stringify(tom.to_dict().merged({"passages_told": strange}, true)))
+		var other := ServerPlayer.new(5, "Tom", "")
+		other.load_dict(d)
+		var known: bool = strange is int or strange == null
+		t.check(other.passages_told == (int(strange) if strange is int else 0), "« %s » : compté %d" % [strange, other.passages_told])
+		other.passages_told = maxi(other.passages_told, 1)
+		t.check(JSON.stringify(other.to_dict()["passages_told"]) == JSON.stringify(strange if not known or strange is int else 1), "« %s » : réécrit %s" % [strange, other.to_dict()["passages_told"]])
 	_shut(server)
 
 

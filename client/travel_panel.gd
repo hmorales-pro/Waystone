@@ -1,7 +1,7 @@
 class_name TravelPanel
 extends CenterContainer
 ## « Où aller ? » (jalon 11) : E devant une pierre de passage qui mène à plusieurs lieux
-## (PassageBook.at_stone). Une ligne par lieu : son nom, chez qui, de quel côté. Ceux où
+## (PassageBook.at_stone). Une ligne par lieu : son nom, chez qui, quel pays, de quel côté. Ceux où
 ## l'on ne peut pas encore aller viennent après, en texte, avec ce qui manque. Un clic, ou
 ## les flèches et Entrée ; Échap, ou E encore, ferme. Le HUD la tient à jour
 ## (Hud._refresh_places) ; choisir n'est qu'une demande au serveur (Player.travel).
@@ -70,11 +70,19 @@ func open(places: Array[Dictionary], eye: Vector3) -> void:
 	MenuPage.focus(line if line != null else lines.filter(func(c: Control) -> bool: return c is Button)[0])
 
 
-## Ce qu'on dit du lieu `place` sous son nom : « chez Zoé · au nord-est, à 320 blocs », ou
-## pourquoi l'on n'y va pas encore.
+## Ce qu'on dit du lieu `place` sous son nom : « chez Zoé · montagne · au nord-est, à 320
+## blocs », ou pourquoi l'on n'y va pas encore.
 static func note_of(place: Dictionary, eye: Vector3) -> String:
-	var said: String = SHUT_TEXTS[place["shut"]] if SHUT_TEXTS.has(place["shut"]) else Passages.way_text(eye, place["at"])
-	return said if place["by"] == "" else "%s · %s" % [BY_TEXT % place["by"], said]
+	var said := PackedStringArray()
+	if place["by"] != "":
+		said.append(BY_TEXT % place["by"])
+	if SHUT_TEXTS.has(place["shut"]):
+		said.append(SHUT_TEXTS[place["shut"]])
+	else:
+		if place.get("region", "") != "":
+			said.append(place["region"])
+		said.append(Passages.way_text(eye, place["at"]))
+	return " · ".join(said)
 
 
 func _row(place: Dictionary, note: String) -> Control:

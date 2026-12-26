@@ -24,6 +24,8 @@ var _cells: Array[Vector3i] = []
 var _seen := {} # id de base -> true
 ## Lieux où mène chaque base (id -> liste), 0 : tous ; refaits quand quelque chose a changé.
 var _places := {}
+## Contrée de chaque lieu montré (case -> nom, dans une phrase) : elle ne change jamais.
+var _regions := {}
 ## Combien de bases lui sont ouvertes, et combien d'entre elles ont leur pierre ; [] : à refaire.
 var _tally: Array[int] = []
 ## Réponses de placement_refusal (case -> refus), et quand les oublier (ms).
@@ -87,8 +89,8 @@ func base_at(cell: Vector3i) -> Dictionary:
 	return _me.base_at(cell.x, cell.z)
 
 
-## Les lieux où mène la pierre `cell` (Passages.base_places), sans ordre (Passages.from_here) ;
-## rien si l'on n'est pas membre de sa base.
+## Les lieux où mène la pierre `cell` (Passages.base_places, et « region » : le nom de leur
+## contrée), sans ordre (Passages.from_here) ; rien si l'on n'est pas membre de sa base.
 func base_places(cell: Vector3i) -> Array[Dictionary]:
 	var base := base_at(cell)
 	var none: Array[Dictionary] = []
@@ -129,7 +131,17 @@ func worth() -> int:
 func _places_from(base_id: int) -> Array[Dictionary]:
 	if not _places.has(base_id):
 		_places[base_id] = Passages.base_places(_entries(), _cells, base_id)
+		for place: Dictionary in _places[base_id]:
+			place["region"] = _region_of(place["at"])
 	return _places[base_id]
+
+
+## « montagne » : sans nom à elles, deux bases se reconnaissent à leur pays.
+func _region_of(at: Vector3i) -> String:
+	if not _regions.has(at):
+		var key := _world.region_at(Vector3(at))
+		_regions[at] = CarnetContent.name_of(Journal.CONTREES, key).to_lower() if key != "" else ""
+	return _regions[at]
 
 
 ## Les bases du monde, vues de ce joueur, dans la forme de Passages.

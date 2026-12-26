@@ -151,6 +151,14 @@ func foothold(x: float, z: float, y_max: float) -> ShownGround.Foothold:
 	return best
 
 
+## Contrée sous la position `pos` (clé du carnet, Journal.region_of), "" s'il n'y en a pas.
+func region_at(pos: Vector3) -> String:
+	var x := floori(pos.x)
+	var z := floori(pos.z)
+	var col := shape.column(x, z)
+	return Journal.region_of(col.y, shape.continentalness(x, z), pos.y, col.x)
+
+
 ## Où se tiennent, ici, les pieds de ce qui est debout en (x, z) sur la face que
 ## la grille met à la hauteur `y` : sur le sol montré si un bloc naturel la porte
 ## et que ce relief est affiché, sinon `y` (ouvrage, tronc, anciens cubes).

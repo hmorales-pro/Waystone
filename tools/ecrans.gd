@@ -215,11 +215,7 @@ func _partie(session: Node) -> void:
 	me.body.health = 6
 	me.body.appetite = 3
 	server._send_body(me, Body.CAUSE_NONE)
-	# Les cartes de l'arrivée (règles du monde) passent d'abord.
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 60000 and (not hud.text_card().is_empty() or not hud.queued_text_cards().is_empty() \
-			or hud.dawn_card_text() != ""):
-		await process_frame
+	await _cartes_lues() # celles de l'arrivée (règles du monde) passent d'abord
 	await _en_jeu(me)
 	game.free()
 
@@ -330,6 +326,14 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _radeau(me)
 
 
+## Attend que les cartes du milieu de l'écran soient passées, celles à venir comprises.
+func _cartes_lues() -> void:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000 and (not hud.text_card().is_empty() or not hud.queued_text_cards().is_empty() \
+			or not hud._notes_after_card.is_empty() or hud.dawn_card_text() != ""):
+		await process_frame
+
+
 ## La recette des pierres de passage dans le sac, puis une base et sa pierre : l'aide, et la
 ## liste à 1, 5 et 16 lieux.
 func _passages(me: ServerPlayer) -> void:
@@ -366,6 +370,7 @@ func _passages(me: ServerPlayer) -> void:
 		server._send_inventory(me)
 		player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
 	server._set_block(place, Blocks.PASSAGE_STONE)
+	await _cartes_lues() # l'annonce des pierres de passage, à sa première base
 	await _placer(Vector2(place.x + 0.5, place.z - 2.2), Vector3(place) + Vector3(0.5, 0.5, 0.5))
 	for n: int in [1, 5, 16]:
 		for i in range(server.bases.bases.size() - 1, n):

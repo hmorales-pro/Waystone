@@ -63,8 +63,9 @@ const PASSAGE_PLACE := "poser la pierre de passage"
 ## Ce que le jeu en dit, la Pierre-Mère une fois embrasée : une annonce, puis des pistes à
 ## qui a deux bases (passage_piste).
 const PASSAGE_RECIPE := "passage_stone"
+const PASSAGE_NEWS_TITLE := "Pierres de passage"
 const PASSAGE_NEWS := "La Pierre-Mère brûle : tu peux maintenant tailler des pierres de passage ({toggle_bag}). Deux pierres se répondent, d'une base à l'autre."
-const PASSAGE_CRAFT := "À l'établi : deux pierres de passage, pour relier deux bases."
+const PASSAGE_CRAFT := "Près d'un totem, dans ton sac ({toggle_bag}) : taille deux pierres de passage, pour relier deux bases."
 const PASSAGE_FIRST := "Pose une pierre de passage dans une base, près du totem."
 const PASSAGE_SECOND := "Pose l'autre pierre de passage dans une autre base : elles se répondront."
 ## Le totem en main, à bord d'un radeau.
@@ -134,6 +135,10 @@ var _biome_seen := -1
 var _biome_seen_time := 0.0
 var _biome_announced := -1
 var _biome_check_timer := 0.0
+## Messages qui disent où l'on est (base, contrée) ; vrai si une pierre de passage vient d'y
+## mener (leave_by_stone).
+var _place_notes: Array[Label] = []
+var _by_stone := false
 var _by_water := false # au bord d'une eau à radeau (_is_by_water), relevé avec le biome
 ## Recettes dont on a déjà eu les ingrédients pendant cette session (clé ->
 ## true) : « Nouvelle recette possible » ne s'affiche qu'une fois par recette.
@@ -154,7 +159,7 @@ var _day_label: Label
 ## icône ne sont refaits que quand elle change (environ 0,8 s réelle).
 var _day_line_minute := -1
 ## Ce qui passe au milieu de l'écran (carte de l'aube, carte de texte) : le menu
-## pause, qui s'ouvre là, le cache d'un bloc (_hold_cards).
+## pause et « Où aller ? », qui s'ouvrent là, le cachent d'un bloc (_hold_cards).
 var _cards: Control
 ## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
 var _dawn_card: VBoxContainer
@@ -238,7 +243,8 @@ var text_cards_shown := 0
 ## Cartes (texte, aube) tenues, cachées derrière la pause : elles reprennent où
 ## elles en étaient.
 var _cards_held := false
-## Messages à dire une fois la carte de texte lue : [texte, heure au plus tôt (ms)].
+## Messages à dire une fois la carte de texte lue : [texte, heure au plus tôt (ms)], et un
+## titre si c'est une carte de plus.
 var _notes_after_card: Array[Array] = []
 ## Annonce aux anciens (jalon 9) : regardée une fois par session, quand le
 ## terrain est là depuis WS.VETERAN_NOTICE_DELAY s (veteran_notice_due).
@@ -590,13 +596,14 @@ func passage_piste() -> Dictionary:
 
 
 ## Les pierres de passage, une base ou une pierre de chemin ont changé : la première fois
-## qu'elles peuvent lui servir, le jeu le dit, une fois pour toutes les parties.
+## qu'elles peuvent lui servir, le jeu le dit, une fois pour toutes les parties ; sur une
+## carte de texte, donc, et non dans un message que d'autres pressent.
 func _on_passages_changed() -> void:
 	if _passages_told or player.passages.told_at_entry > 0 or player.passages.worth() < 1:
 		return
 	_passages_told = true
 	_recipes_known[PASSAGE_RECIPE] = true # l'annonce vaut pour la recette
-	notify_after_card(KeyLabels.fill(PASSAGE_NEWS))
+	_notes_after_card.append([KeyLabels.fill(PASSAGE_NEWS), _after_card_ms(), PASSAGE_NEWS_TITLE])
 
 
 ## Le conseil du moment (Journal.next_piste, pistes de ce monde), {} sans.
@@ -943,18 +950,26 @@ func queue_text_card(title: String, text: String) -> void:
 ## l'attention), au plus tôt dans WS.NOTE_AFTER_CARD_DELAY : la carte qui vient du
 ## même événement arrive juste après.
 func notify_after_card(text: String) -> void:
-	_notes_after_card.append([text, Time.get_ticks_msec() + int(WS.NOTE_AFTER_CARD_DELAY * 1000.0)])
+	_notes_after_card.append([text, _after_card_ms()])
+
+
+static func _after_card_ms() -> int:
+	return Time.get_ticks_msec() + int(WS.NOTE_AFTER_CARD_DELAY * 1000.0)
 
 
 func _update_notes_after_card() -> void:
-	if _text_card.visible or not _text_queue.is_empty() or is_panel_open():
+	if _text_card.visible or is_panel_open():
 		return
-	while not _notes_after_card.is_empty() and Time.get_ticks_msec() >= int(_notes_after_card[0][1]):
-		notify(_notes_after_card.pop_front()[0])
+	while _text_queue.is_empty() and not _notes_after_card.is_empty() and Time.get_ticks_msec() >= int(_notes_after_card[0][1]):
+		var note: Array = _notes_after_card.pop_front()
+		if note.size() > 2:
+			queue_text_card(note[2], note[0])
+		else:
+			notify(note[0])
 
 
-## Le menu pause est au milieu de l'écran, où passent les cartes : elles
-## attendent qu'il se ferme, feuille et trait compris.
+## Le menu pause et la liste des lieux sont au milieu de l'écran, où passent les
+## cartes : elles attendent qu'ils se ferment, feuille et trait compris.
 func _hold_cards(held: bool) -> void:
 	if held == _cards_held:
 		return
@@ -1395,7 +1410,7 @@ func _process(delta: float) -> void:
 	_update_biome(delta)
 	_update_day_line(waiting)
 	_update_piste()
-	_hold_cards(pause_panel.visible)
+	_hold_cards(pause_panel.visible or travel_panel.visible)
 	_update_text_card()
 	_update_text_queue(waiting)
 	_update_notes_after_card()
@@ -1914,10 +1929,10 @@ func _update_base_ui() -> void:
 		if here_id != 0:
 			# Une base qui vient de naître là où l'on est : son totem l'a déjà dit.
 			if _bases_met.has(here_id):
-				notify("Te revoilà à « %s »." % here["name"] if player.is_member_of(here)
+				_notify_place("Te revoilà à « %s »." % here["name"] if player.is_member_of(here)
 					else "Tu arrives chez %s." % here["owner_name"])
 		elif bases.has(_current_base_id):
-			notify("Tu quittes « %s »." % bases[_current_base_id]["name"])
+			_notify_place("Tu quittes « %s »." % bases[_current_base_id]["name"])
 		_current_base_id = here_id
 	if _bases_stale:
 		_bases_stale = false
@@ -1953,9 +1968,29 @@ func _update_biome(delta: float) -> void:
 		_biome_seen_time = 0.0
 		return
 	_biome_seen_time += WS.BIOME_CHECK_INTERVAL
-	if biome != _biome_announced and _biome_seen_time >= WS.BIOME_ANNOUNCE_DELAY:
+	if _biome_seen_time < WS.BIOME_ANNOUNCE_DELAY:
+		return
+	var known := _by_stone and journal != null and journal.has(Journal.CONTREES, world.region_at(p))
+	_by_stone = false
+	if biome != _biome_announced:
 		_biome_announced = biome
-		notify(Biomes.announce_text(biome))
+		if not known:
+			_notify_place(Biomes.announce_text(biome))
+
+
+func _notify_place(text: String) -> void:
+	_place_notes = _place_notes.filter(func(l: Variant) -> bool: return is_instance_valid(l))
+	_place_notes.append(notify(text))
+
+
+## Une pierre de passage vient de l'emporter : ce qui disait où il était ne vaut plus ; et la
+## contrée où il arrive, que montre le voile, ne se redit pas à qui la connaît.
+func leave_by_stone() -> void:
+	for label: Variant in _place_notes:
+		if is_instance_valid(label):
+			label.queue_free()
+	_place_notes.clear()
+	_by_stone = true
 
 
 # --- Debug ---------------------------------------------------------------------

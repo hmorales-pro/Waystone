@@ -174,7 +174,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 | `--relief=0` | sol en cubes et style mid-poly, comme avant (repli ; avec le moteur Compatibility, le jeu prend de lui-même les cubes en couleurs unies) |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 | `--essai-filon` | essai des filons : ouvre tout de suite, sans menu, un monde neuf où un filon commence près de l'arrivée (un autre à chaque lancement), et note les recherches dans `essai_filon.txt`, dans le dossier des données du jeu, sur cet ordinateur seulement. `=foret`, `=plaine`, `=marais`, `=montagne` ou `=plage` : déposé près d'un filon de cette contrée ; `=1234` : cette graine. Souvenirs et gestes appris vont dans le profil, comme en jouant (avec `--profil=essai`, à part) |
-| `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Fonde deux bases (le totem, touche 9), une pierre dans chacune. `=1234` : cette graine |
+| `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Commence par poser un totem (touche 9) : la recette est alors en haut du sac. Puis une seconde base, et une pierre dans chacune. `=1234` : cette graine |
 
 ```bash
 tools/jouer.sh --qualite=basse                 # plus léger

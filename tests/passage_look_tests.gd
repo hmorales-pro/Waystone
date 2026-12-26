@@ -240,7 +240,11 @@ func _test_boats() -> void:
 		return [seen.get("afloat"), seen.get("sails"), seen.get("ashore")]
 	t.check(shown.call() == [0, 0, 1], "l'autre base n'a pas de pierre : une barque tirée sur le bord, l'eau dort (%s)" % [shown.call()])
 	s._put_stone(server, tower)
-	t.check(shown.call() == [1, 1, 0], "elle en a une : une barque à flot, sa voile levée (%s)" % [shown.call()])
+	boats._process(0.0)
+	var basin: PassageBoats.Basin = boats._basins[stone]
+	t.check(basin.trip == 0.0 and not basin.leaves and boats.shown(stone) == {"afloat": 0, "sails": 0, "ashore": 0}, "l'autre base a enfin la sienne : une barque arrive")
+	boats._process(WS.PASSAGE_BOAT_SECONDS)
+	t.check(is_nan(basin.trip) and shown.call() == [1, 1, 0], "la voilà à flot, sa voile levée (%s)" % [shown.call()])
 	# Rien ne se refait sans raison, même quand un bloc change au loin ou un autre joueur bouge.
 	var before := boats.drawings
 	for i in 20:
@@ -264,8 +268,12 @@ func _test_boats() -> void:
 	me.position += Vector3(500, 0, 0)
 	t.check(shown.call() == [null, null, null] and boats._basins.is_empty(), "trop loin : plus rien")
 	me.position = Vector3(stone)
+	t.check(shown.call() == [1, 1, 0] and is_nan(boats._basins[stone].trip), "revenu près d'elle : elle est là, sans arriver")
 	world.apply_block_change(stone, Blocks.AIR)
 	t.check(shown.call() == [null, null, null], "pierre reprise : plus de barque")
+	world.apply_block_change(stone, ID)
+	boats._process(0.0)
+	t.check(boats._basins[stone].trip == 0.0 and not boats._basins[stone].leaves, "la seconde pierre posée sous ses yeux : une barque y arrive aussi")
 	boats.free()
 	me.free()
 	s._shut(server)
@@ -299,9 +307,16 @@ func _test_afloat() -> void:
 		var pieces := PassageBoats.pieces_of(0, false, NAN, false, watered)
 		var lying: Transform3D = pieces[-1][0]
 		var low := INF
+		var high := -INF
+		var across := 0.0 # sa longueur, vue du côté où elle en montre le plus
 		for p in hull:
 			low = minf(low, (lying * p).y)
+			high = maxf(high, (lying * p).y)
+			for q in hull:
+				across = maxf(across, Vector2((lying * p).x - (lying * q).x, (lying * p).z - (lying * q).z).length())
 		t.check(pieces.size() == 1 + int(watered) and (low > -0.03 if watered else absf(low) < 0.03), "au repos : %s (%.3f)" % ["sur le bord" if watered else "couchée sur le cube", low])
+		# Dans un creux du sol, les yeux sont à peine plus hauts que la vasque.
+		t.check(across > 1.5 * (high - low) and (not watered or (low + high) * 0.5 > MatterMesh.BASIN_TURN[-2][0] - MatterMesh.BASIN_LEVEL), "plus longue que haute, et au-dessus du bord : une barque, pas un éclat (%.2f sur %.2f)" % [across, high - low])
 	# La même place que l'eau de l'ouvrage, sur le plat comme en pente.
 	var server: GameServer = s._open()[0]
 	var world := server.world
@@ -443,7 +458,7 @@ func _test_others() -> void:
 	s._shut(server)
 
 
-## Une petite coupe devant le nom des bases que l'on rejoint ; sa ligne dans la légende
+## Une petite coupe avec le nom des bases que l'on rejoint ; sa ligne dans la légende
 ## seulement s'il y en a une.
 func _test_map() -> void:
 	var plain := MapView.legend_entries(true)
@@ -471,6 +486,22 @@ func _test_map() -> void:
 	map.free()
 	me.free()
 	s._shut(server)
+	# La coupe est au bout du nom le plus proche de sa base, de quelque côté qu'il soit écrit.
+	var frame := Rect2(0, 0, 600, 600)
+	var words := Vector2(150, 20)
+	var free: Array[Vector3] = []
+	var star: Array[Vector3] = [Vector3(330, 300, 20)]
+	var at := Vector2(300, 300)
+	for near: Array in [[free, "à droite"], [star, "à gauche"]]:
+		var box := MapView.faint_label_rect(at, words, near[0], frame)
+		var cup := MapView.cup_place(at, box)
+		t.check(box.has_point(cup) and absf(cup.x - at.x) < 30.0 and (box.position.x > at.x) == (near[1] == "à droite"), "un nom écrit %s : la coupe est à côté de la base (%.0f points)" % [near[1], absf(cup.x - at.x)])
+	# Trois bases voisines : aucun nom sur un autre, tant qu'il reste une place.
+	var names: Array[Rect2] = []
+	for base_at: Vector2 in [at, at + Vector2(40, -12), at + Vector2(-24, 14)]:
+		var box := MapView.faint_label_rect(base_at, words, free, frame, MapView.FAINT_MARK_SIZE, names)
+		t.check(not names.any(func(n: Rect2) -> bool: return n.intersects(box)), "%d noms voisins : chacun se lit (%s)" % [names.size() + 1, box])
+		names.append(box)
 
 
 ## Après un passage, le voile se met toujours, avec le paysage de la contrée et le nom de la

@@ -747,7 +747,7 @@ Dans l'ordre ; le premier qui refuse parle, et l'on ne bouge pas.
 | 10 | ce n'est pas la même | muet |
 | 11 | elle a une pierre | « « %s » n'a pas encore de pierre de passage. » |
 | 12 | déjà venu | « Va une première fois à « %s » : ensuite, la pierre t'y mènera. » |
-| 13 | une place à l'arrivée | « Il n'y a plus de place à côté de la pierre, là-bas. » |
+| 13 | une place à l'arrivée | « Il n'y a plus de place à côté de la pierre de « %s ». » |
 
 **Une seule attente**, d'une seconde (`WS.MOVE_REST`), muette, commune à H, aux passages et au
 voyage entre pierres : aucun compte à rebours, on revient aussitôt si l'on veut. Un refus ne la
@@ -768,6 +768,7 @@ chemin.
 | elle ne mène nulle part, ou il n'est pas membre de cette base | l'eau dort ; une barque sans voile tirée sur le bord |
 | elle mène à n lieux | n barques à flot, voile levée, qui tournent ; cinq au plus |
 | quelqu'un part, quelqu'un arrive | une barque s'éloigne ; une barque revient ; l'eau se ride |
+| un lieu de plus s'ouvre à lui, sous ses yeux (sa seconde pierre posée, une invitation) | sa barque arrive, comme au retour de quelqu'un |
 | la nuit | une lampe ambre en tête de mât, une petite lumière autour |
 
 - L'état se lit par la forme, jamais par la couleur seule. Il dépend de qui regarde : il n'est **ni
@@ -806,15 +807,22 @@ barre.
 — : E ne fait rien, l'aide le dit déjà ; il ne passe pas à la suite (la barre n'est pas proposée non
 plus).
 
+**Le pied compte pour la pierre.** Là où le sol montré est plus bas que la grille (la boue d'un
+marais), le regard touchait sous elle le sol qu'elle couvre : l'aide disait « prendre », et l'on
+prenait la terre. Viser le pied d'un bloc sculpté (`carved`), c'est le viser (`ReliefView.aim`) ;
+pas celui du totem, où qui creuse perdrait sa base.
+
 - **« Où aller ? »** (`client/travel_panel.gd`, modèle `base_panel.gd`) : une ligne par lieu, son
-  nom et « au nord-est, à 320 blocs » (« chez Zoé · … » pour un ami, « tout près » sous 20 blocs).
+  nom et « montagne · au nord-est, à 320 blocs » (« chez Zoé · … » pour un ami, « tout près » sous 20
+  blocs) : sans nom choisi, deux bases se reconnaissent à leur contrée.
   Ses bases d'abord, puis celles des amis, de la plus proche à la plus lointaine ; puis les lieux
   fermés, en texte, avec leur raison : « vas-y une première fois », « pas encore de pierre de
   passage ». Flèches, Entrée, Échap ou E. La liste suit ce qui change et se ferme si elle se vide.
   Jamais deux panneaux ouverts : elle entre dans chaque liste de `Hud` (`is_panel_open`,
-  `close_everything`…).
-- **Carte** : une petite coupe à côté du nom des bases que l'on peut rejoindre, et sa légende
-  seulement s'il y en a une. On ne part jamais de la carte.
+  `close_everything`…) ; une carte de texte, qui passe au même endroit, attend qu'elle se ferme.
+- **Carte** : une petite coupe avec le nom des bases que l'on peut rejoindre, au bout le plus proche
+  de la base, et sa légende seulement s'il y en a une. Un nom ne couvre ni un autre nom, ni une
+  autre base, tant qu'il reste une place autour. On ne part jamais de la carte.
 
 #### f) Départ, arrivée, et une seule porte
 
@@ -831,18 +839,21 @@ plus).
   perdu en plein vol ne bloque donc rien.
 - **La place** (`core/standing.gd`, pur, le même calcul que pour se relever d'un lit) : de proche en
   proche depuis la pierre, ses côtés d'abord, 3 cases au plus, **sans traverser un bloc** : deux
-  cases d'air sur un sol plein, dans la zone de cette base, pas dans un radeau. D'abord là où le sol
-  montré est à un demi-bloc de la grille au plus.
-- **H n'arrive plus de l'autre côté du mur** : même recherche depuis le totem ; rien de libre, celle
-  d'aujourd'hui.
+  cases d'air sur un sol plein, dans la zone de cette base, pas dans un radeau, ni sur la pierre, ni
+  sur la tête du totem. D'abord là où le sol montré est à un demi-bloc de la grille au plus.
+- **H n'arrive plus de l'autre côté du mur** : même recherche depuis le totem, à sa hauteur ou plus
+  bas d'abord, puis plus haut, et sur sa tête en dernier ; rien de libre, celle d'aujourd'hui.
 - **À l'écran** : après un passage ou un voyage, le voile de l'arrivée se pose **toujours**, bases
   voisines comprises (l'image ne saute jamais), avec « Vers « La cabane du haut »… » et le petit
   paysage de la contrée. Il se retire dès que relief et forêt sont là, sans attendre le lointain.
   Après H, il ne vient que si le pays manque, comme aujourd'hui, et dit aussi où l'on va ; au point
   de départ, sans base ni pierre sous les pieds, « Le pays se dessine… ».
 - **On arrive tourné vers la vasque** : la barque qui accoste se voit. H garde le regard qu'on
-  avait. La demande retenue pour cela est consommée par tout déplacement reçu, et ne sert que si
-  l'on est posé près du lieu demandé.
+  avait. La demande retenue pour cela est consommée par tout déplacement reçu, oubliée par H et par
+  un évanouissement, et ne sert que si l'on est posé près du lieu demandé.
+- **Un lieu à la fois** : au départ, les messages qui disaient où l'on était s'en vont ; à l'arrivée,
+  « Te revoilà à « … ». », et la contrée seulement si le carnet ne la connaît pas (le voile vient de
+  la montrer).
 
 #### g) Comment le jeu l'apprend
 
@@ -851,15 +862,17 @@ plus).
 | Quand | Quoi |
 |---|---|
 | dès le premier jour | la recette dans le sac, avec sa condition |
-| Pierre-Mère embrasée **et** une base ouverte au moins | « La Pierre-Mère brûle : tu peux maintenant tailler des pierres de passage ({toggle_bag}). Deux pierres se répondent, d'une base à l'autre. », après les cartes de texte |
-| Pierre-Mère embrasée **et** deux bases ouvertes au moins, tant qu'aucun lieu n'est ouvert | une piste : « À l'établi : deux pierres de passage, pour relier deux bases. » ; pierre dans le sac, aucune posée : « Pose une pierre de passage dans une base, près du totem. » ; une posée : « Pose l'autre pierre de passage dans une autre base : elles se répondront. » |
+| Pierre-Mère embrasée **et** une base ouverte au moins | « La Pierre-Mère brûle : tu peux maintenant tailler des pierres de passage ({toggle_bag}). Deux pierres se répondent, d'une base à l'autre. », sur une **carte de texte** (« Pierres de passage »), après les autres : dite une seule fois, elle ne se presse pas dans la file des messages |
+| Pierre-Mère embrasée **et** deux bases ouvertes au moins, tant qu'aucun lieu n'est ouvert | une piste : « Près d'un totem, dans ton sac ({toggle_bag}) : taille deux pierres de passage, pour relier deux bases. » ; pierre dans le sac, aucune posée : « Pose une pierre de passage dans une base, près du totem. » ; une posée : « Pose l'autre pierre de passage dans une autre base : elles se répondront. » |
 | devant la première pierre posée | l'aide dit le geste suivant (§ e) |
 | premier passage | le geste `waystone:pass_stone` au carnet |
 
 - **Dit une fois, pendant une seule partie** : l'annonce à la première partie où sa condition est
   remplie, la piste de même. Le serveur le retient dans le fichier du joueur (`passages_told` : 0
   rien, 1 l'annonce, 2 la piste), au relevé d'une fois par seconde ; le client reçoit la valeur **à
-  l'entrée** et fait le même calcul (`Passages.worth_telling`). Une seule règle couvre donc qui
+  l'entrée** et fait le même calcul (`Passages.worth_telling`). La piste ne compte pour dite qu'une
+  fois les conseils du début finis (`Journal.pistes_done`) : avant, elle ne s'est pas montrée. Une
+  seule règle couvre donc qui
   était là le soir de l'embrasement, qui était absent, qui est venu après, et le monde déjà embrasé
   avant ce lot. Qui n'a aucune base n'est pas dérangé.
 - La piste passe après les conseils du début, le soir et les pierres trouvées qui attendent. Elle se
@@ -952,7 +965,7 @@ départ.
 |---|---|
 | la pierre posée ; dans le sac, la barre | chunks, comme tout bloc ; clé texte |
 | « déjà venu » | `players/<clé>.json` → `visited_bases` : `{"12": [x, y, z]}`, la base et **son totem** ; écrit même vide (son absence veut dire « monde d'avant ») |
-| ce qui a été dit | `players/<clé>.json` → `passages_told` |
+| ce qui a été dit | `players/<clé>.json` → `passages_told` ; d'une forme inconnue : compté pour rien, gardé tel quel |
 | l'option | `world.json` → `rules.overrides`, absente si éteinte |
 
 - Rien n'est ajouté à `bases.json` : l'état se **déduit des blocs** (`ChunkEdits.find_blocks_of` à
@@ -1312,7 +1325,7 @@ Les titres commencent par « passage : » ou « voyage entre pierres : » (`--on
 | une place debout sans traverser un mur | côtés d'abord, 3 cases, jamais derrière un mur, rien si tout est plein ; on se relève d'un lit comme avant |
 | une seule porte, à terre et à bord | barre lâchée et dite, radeau quitté, émote finie, bête laissée, marche des filons oubliée |
 | un rapport d'avant ne tire plus en arrière | plus proche du départ : oublié ; plus proche de l'arrivée : pris, **même un paquet perdu en plein vol** ; 2 s au plus ; *Balade* et *Voyage* |
-| H et les murs | totem contre un mur : dedans ; enfoui, à bord : comme avant ; deux appuis dans la seconde : un seul départ |
+| H et les murs | totem contre un mur : dedans ; sur un socle, entre des meubles : au sol, pas sur sa tête ; enfoui, à bord : comme avant ; deux appuis dans la seconde : un seul départ |
 | la recette attend l'embrasement | chaque ligne du tableau §4.2 a, serveur et sac ; elle donne deux pierres |
 | où se pose la pierre | chaque refus, dit à l'écran ; invité permis ; le joueur et le serveur disent pareil |
 | déjà venu | relevé, sa base, H, attente ; fichier d'avant ce lot : bases où l'on est membre ; pseudo neuf invité d'avance : non ; base retirée : oubliée des deux côtés ; même numéro, autre totem : non |
@@ -1323,10 +1336,13 @@ Les titres commencent par « passage : » ou « voyage entre pierres : » (`--on
 | totem retiré, refondé, deux pierres | orpheline : ne mène plus ; on part des deux, on arrive à la plus proche |
 | `bases.json` illisible | tout dort et le dit, chez le joueur aussi ; rien n'est noté ni perdu |
 | ce que dit l'aide, ce que fait E | chaque ligne du §4.2 e, **invité d'une base sur deux** et « un lieu ouvert, un autre à visiter » compris ; même ordre dans `interact` et `_first_hint` |
+| une pierre en main | l'aide, le repère à la craie, le clic et le bouton gardé : ce que répond le serveur, chaque fois ; relief et cubes |
+| viser le pied de la pierre | là où le sol montré est plus bas que la grille : c'est elle ; un totem ou un mur : le sol |
 | « Où aller ? » | ordre, raisons, clavier, suit ce qui change ; jamais deux panneaux ouverts |
-| ce que le jeu en dit | une seule partie ; **conseils du début finis** ; **Mère déjà embrasée à l'entrée** ; une base, deux bases, aucune ; jamais barré sans être fait |
+| ce que le jeu en dit | une seule partie ; **conseils du début finis** ; **Mère déjà embrasée à l'entrée** ; une base, deux bases, aucune ; jamais barré sans être fait ; **une piste qui n'a pas pu se montrer ne compte pas pour dite** |
+| où l'on est, dit une fois | au départ, les mots de l'endroit d'avant s'en vont ; une contrée du carnet ne se redit pas à l'arrivée |
 | le voile et le regard | posé après chaque passage, retiré sans le lointain ; il dit où l'on va, et l'oublie ; on arrive tourné vers la vasque, H garde le regard, un refus aussi |
-| les barques | combien ; au repos ; bloc posé dessus ; les autres : deux vasques de deux bases, jamais pour H ; rien refait sans changement |
+| les barques | combien ; au repos ; bloc posé dessus ; les autres : deux vasques de deux bases, jamais pour H ; un lieu de plus : elle arrive ; rien refait sans changement |
 | la vasque | forme, triangles, ressemblance, grain, lumière, motif des deux atlas, montrée une seule fois |
 | relu par la version d'avant | sac, barre, bloc et champs gardés |
 | options d'un monde | ce qui se peut ; le reste de `world.json` intact ; chaque coupure et chaque refus du disque (la liste des gestes de `world_shelf_tests.gd`) ; dix changements ne chassent aucune copie |

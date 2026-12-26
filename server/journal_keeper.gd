@@ -311,13 +311,9 @@ func _sample_region(p: ServerPlayer, w: RegionWatch, elapsed: float) -> void:
 		note(p, Journal.CONTREES, region, {Journal.ENTRY_AT: [floori(p.position.x), floori(p.position.z)]})
 
 
-## Contrée sous la position `pos` (Journal.region_of), "" s'il n'y en a pas.
+## Contrée sous la position `pos` (World.region_at).
 func region_at(pos: Vector3) -> String:
-	var shape := server.world.shape
-	var x := floori(pos.x)
-	var z := floori(pos.z)
-	var col := shape.column(x, z)
-	return Journal.region_of(col.y, shape.continentalness(x, z), pos.y, col.x)
+	return server.world.region_at(pos)
 
 
 ## L'heure du monde passe de `t_prev` à `t_now` : la nuit tombe (première

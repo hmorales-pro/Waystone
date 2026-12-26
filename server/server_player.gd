@@ -94,9 +94,11 @@ var glean: Variant = null
 ## tant qu'il n'y en a pas.
 var animal_gifts := AnimalGifts.new()
 ## Bases où il est déjà venu, tenues par TravelKeeper, et ce que le jeu lui a déjà dit des
-## pierres de passage (Passages.worth_telling).
+## pierres de passage (Passages.worth_telling) ; `passages_told_unread` : ce champ, d'une forme
+## que cette version ne sait pas lire, réécrit tel quel et compté pour rien.
 var visited := VisitedBases.new()
 var passages_told := 0
+var passages_told_unread: Variant = null
 ## Vrai si sa sauvegarde ne disait pas où il est venu : un monde d'avant les passages, à
 ## reprendre (TravelKeeper.settle). Tant que ce n'est pas fait, rien ne s'en écrit.
 var visited_unset := false
@@ -444,7 +446,7 @@ func to_dict() -> Dictionary:
 		"hotbar": Hotbar.to_save(hotbar, hotbar_unknown),
 		"home_base": home_base,
 		"journal": journal.to_save(),
-		"passages_told": passages_told,
+		"passages_told": passages_told if passages_told_unread == null else passages_told_unread,
 	}, true)
 	if not visited_unset:
 		d["visited_bases"] = visited.to_save()
@@ -529,3 +531,4 @@ func load_dict(d: Dictionary) -> void:
 	visited.load_save(d.get("visited_bases"))
 	visited_unset = not d.has("visited_bases")
 	passages_told = maxi(SaveData.int_of(d.get("passages_told")), 0)
+	passages_told_unread = null if SaveData.is_number(d.get("passages_told")) else SaveData.as_read(d.get("passages_told"))

@@ -637,7 +637,8 @@ func _test_raft_play(relief := true) -> void:
 				var c := Vector3i(middle.x + x, WS.SEA_LEVEL + y, middle.z + z)
 				filled += int(player.raft_fills(c))
 				wrong += int(player.raft_fills(c) != server.vehicles.occupies_block(c))
-	t.check(filled >= 12 and wrong == 0 and player.totem_refusal(Vector3i(middle.x, WS.SEA_LEVEL - 1, middle.z)) == Player.TOTEM_ON_RAFT,
+	t.check(filled >= 12 and wrong == 0 and player.totem_refusal(Vector3i(middle.x, WS.SEA_LEVEL - 1, middle.z)) == Player.TOTEM_ON_RAFT
+		and player.placement_refusal(Blocks.PASSAGE_STONE, Vector3i(middle.x, WS.SEA_LEVEL - 1, middle.z)) == Player.PASSAGE_ON_RAFT,
 		"un radeau est là : %d cases prises, les mêmes que pour le serveur (%d fausses)" % [filled, wrong])
 	# Debout au bord : l'eau juste devant est la case d'à côté, en pointillé.
 	await _look(player, raft, Vector3(-2.0, 1.0, -0.5))

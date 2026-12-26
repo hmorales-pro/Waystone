@@ -8,7 +8,7 @@ extends Control
 ## leur nom au survol de la souris, et leur légende. Jalon 10 : le repère
 ## « Là où tu as perdu connaissance » (empreinte en pointillé, en mémoire
 ## seulement, effacée quand on y revient : scenes/game.gd). Jalon 11 : les radeaux
-## (raft_layer), et une petite coupe devant le nom des bases que l'on rejoint par une
+## (raft_layer), et une petite coupe avec le nom des bases que l'on rejoint par une
 ## pierre de passage (PassageBook) ; on ne part jamais d'ici.
 
 const BASE_OWN_COLOR := UiStyle.OCHRE
@@ -437,7 +437,11 @@ func _draw() -> void:
 	# passent devant elle (on se cherche d'abord soi-même ; son cercle dépasse), et un
 	# rocher noté devant la flèche : on le note debout à côté, elle le cachait.
 	_draw_waystones(layer, 1)
-	var stars := _mother_places(layer)
+	var kept := _mother_places(layer) # ce qu'aucun nom ne couvre : son étoile, et les bases
+	for base: Dictionary in player.bases.values():
+		var at := world_to_screen(base["totem"].x + 0.5, base["totem"].z + 0.5)
+		kept.append(Vector3(at.x, at.y, BASE_ICON / 2.0))
+	var names: Array[Rect2] = [] # ceux déjà écrits
 	var home_id: int = home_base_getter.call() if home_base_getter.is_valid() else 0
 	for id: int in player.bases:
 		var base: Dictionary = player.bases[id]
@@ -451,7 +455,7 @@ func _draw() -> void:
 		var p := world_to_screen(t.x + 0.5, t.z + 0.5)
 		draw_texture_rect(BlockIcons.icon(Blocks.TOTEM), Rect2(p - Vector2.ONE * BASE_ICON / 2.0, Vector2.ONE * BASE_ICON), false)
 		var text: String = base["name"] + (" (chez toi)" if id == home_id else "")
-		_draw_label_near(font, p, text, stars, r, FAINT_MARK_SIZE, linked.has(id))
+		_draw_label_near(font, p, text, kept, names, r, FAINT_MARK_SIZE, linked.has(id))
 	var home_raft: int = home_raft_getter.call() if home_raft_getter.is_valid() else 0
 	var arrow := world_to_screen(player.global_position.x, player.global_position.z)
 	for e in floating:
@@ -460,14 +464,14 @@ func _draw() -> void:
 		_draw_symbol(e["kind"], at, radius, e["yaw"], radius > WS.MAP_RAFT_RADIUS)
 		var text := raft_label(e, home_raft)
 		if text != "":
-			_draw_label_near(font, at, text, stars, r, radius)
+			_draw_label_near(font, at, text, kept, names, r, radius)
 	for peer_id: int in remote_players:
 		var rp := remote_players[peer_id] as RemotePlayer
 		if rp != null and is_instance_valid(rp):
 			var q := world_to_screen(rp.position.x, rp.position.z)
 			draw_circle(q, MARKER_SIZE * 0.7 + 1.5, UiStyle.OUTLINE)
 			draw_circle(q, MARKER_SIZE * 0.7, OTHER_PLAYER_COLOR)
-			_draw_label_near(font, q, rp.nickname, stars, r)
+			_draw_label_near(font, q, rp.nickname, kept, names, r)
 	_draw_player_arrow(arrow, player.rotation.y)
 	_draw_waystones(layer, 2)
 	# Le repère passe devant elle : on s'évanouit souvent près de l'arrivée, et
@@ -477,7 +481,7 @@ func _draw() -> void:
 		var at := world_to_screen(fm.x, fm.z)
 		draw_faint_mark(self, at, FAINT_MARK_SIZE)
 		var text_size := font.get_string_size(FAINT_MARK_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
-		var box := faint_label_rect(at, text_size, _faint_obstacles(layer), r)
+		var box := faint_label_rect(at, text_size, _faint_obstacles(layer), r, FAINT_MARK_SIZE, names)
 		_draw_label(font, box.position + Vector2(0.0, font.get_ascent(LABEL_FONT_SIZE)), FAINT_MARK_TEXT)
 	# Nom de la pierre survolée, par-dessus tout le reste, sur un fond, gardé
 	# dans le cadre de la carte (retourné à gauche ou vers le haut au bord).
@@ -523,28 +527,38 @@ func _mother_places(layer: Array[Dictionary]) -> Array[Vector3]:
 	return out
 
 
-## Un nom à côté de ce qui est en `at` (de rayon `radius`), là où il ne couvre aucun
-## des `obstacles` ; `cup` : une petite coupe devant (base reliée).
-func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE, cup := false) -> void:
-	var lead := CUP_ROOM if cup else 0.0
+## Un nom à côté de ce qui est en `at` (de rayon `radius`), là où il ne couvre ni un des
+## `obstacles`, ni un des noms déjà écrits (`names`, dont il est ensuite) ; `cup` : une
+## petite coupe avec lui (base reliée).
+func _draw_label_near(font: Font, at: Vector2, text: String, obstacles: Array[Vector3], names: Array[Rect2], frame: Rect2, radius := FAINT_MARK_SIZE, cup := false) -> void:
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE)
-	var box := faint_label_rect(at, text_size + Vector2(lead, 0.0), obstacles, frame, radius)
+	var box := faint_label_rect(at, text_size + Vector2(CUP_ROOM if cup else 0.0, 0.0), obstacles, frame, radius, names)
+	names.append(box)
+	var lead := 0.0
 	if cup:
-		_draw_symbol(LAYER_PASSAGE, Vector2(box.position.x + CUP_SIZE, box.get_center().y), CUP_SIZE)
+		var mark := cup_place(at, box)
+		lead = CUP_ROOM if mark.x < box.get_center().x else 0.0
+		_draw_symbol(LAYER_PASSAGE, mark, CUP_SIZE)
 	_draw_label(font, box.position + Vector2(lead, font.get_ascent(LABEL_FONT_SIZE)), text)
+
+
+## Où se dessine la petite coupe d'un nom écrit dans `box` : au bout le plus proche du lieu
+## `at`. À l'autre, on croirait la base là-bas.
+static func cup_place(at: Vector2, box: Rect2) -> Vector2:
+	return Vector2(box.end.x - CUP_SIZE if box.end.x <= at.x else box.position.x + CUP_SIZE, box.get_center().y)
 
 
 ## Cadre (écran) du texte du repère posé en `at`, de taille `text_size` : à
 ## droite de l'empreinte (ou d'un symbole de rayon `radius`), sinon à gauche,
 ## dessous ou dessus, le premier qui tient dans la carte `frame` sans toucher un
-## des `obstacles` (x, y, rayon) ; aucun : à droite, sans sortir de la carte.
-static func faint_label_rect(at: Vector2, text_size: Vector2, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE) -> Rect2:
+## des `obstacles` (x, y, rayon) ni un des `names` ; aucun : à droite, sans sortir de la carte.
+static func faint_label_rect(at: Vector2, text_size: Vector2, obstacles: Array[Vector3], frame: Rect2, radius := FAINT_MARK_SIZE, names: Array[Rect2] = []) -> Rect2:
 	var gap := radius + FAINT_MARK_TEXT_GAP
 	var places := [Vector2(at.x + gap, at.y - text_size.y * 0.5), Vector2(at.x - gap - text_size.x, at.y - text_size.y * 0.5),
 		Vector2(at.x - text_size.x * 0.5, at.y + gap), Vector2(at.x - text_size.x * 0.5, at.y - gap - text_size.y)]
 	for pos: Vector2 in places:
 		var box := Rect2(pos, text_size)
-		if frame.encloses(box) and obstacles.all(func(o: Vector3) -> bool:
+		if frame.encloses(box) and not names.any(func(n: Rect2) -> bool: return n.intersects(box)) and obstacles.all(func(o: Vector3) -> bool:
 				var c := Vector2(o.x, o.y)
 				return c.distance_to(c.clamp(box.position, box.end)) >= o.z):
 			return box
