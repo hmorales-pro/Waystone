@@ -1,31 +1,43 @@
 extends SceneTree
-## Essai « l'arbre qu'on coupe » : un même arbre, vu à quatre blocs, de près et de
-## loin, état par état.
+## L'arbre qu'on coupe, vu d'où l'on est quand on le coupe :
 ##   godot --path . --resolution 1280x720 -s tools/essai_arbre.gd -- --out=DOSSIER
-##     [--essences=rond,elance] [--etats=intact,bas,…] [--vues=4b,pres,loin] [--par-le-serveur]
-## Imprime, état par état, la part de l'image de l'arbre qui n'est plus la même que
-## l'arbre intact, et ce que coûte sa mise à jour.
+##     [--essences=rond,elance,conifere,saule,parasol,paroi] [--heures=jour,soir,nuit]
+##     [--etats=intact,haut1,feuille,…]  un état après l'autre (otes) ; --etats=non : aucun
+##     [--vues=4b,oeil,pres,loin]        d'où on les regarde
+##     [--abattre]  à coups de main, par le serveur : une image par coup, la chute, la souche
+##     [--hache]    la même chose, une hache dans le sac
+##     [--chute=cote,oeil]  d'où l'on regarde la chute : de côté, ou des yeux de qui frappe
+##     [--film]     la chute en trente images
+##     [--rondins=6]  un tronc de cette hauteur, s'il y en a un (4 à 6 ; 5 d'office)
+##     [--mesure=16]  le temps pris au fil principal, sur seize arbres abattus à la suite
+## Imprime la part de l'image qui n'est plus la même que juste avant, et le pire passage
+## d'affilée sur le fil principal (Entames.pire).
 
 const GRAINE := 183137
 const NOM := "__arbres"
 const AUTOUR := Vector2i(790, 1085)
-const HEURE := 0.36
+const HEURES := {"jour": 0.36, "soir": 0.725, "nuit": 0.93}
 const ESSENCES := ["rond", "elance", "conifere", "saule", "parasol", "paroi"]
 ## nom -> [distance de l'œil, hauteur de l'œil, hauteur visée, champ]
 const VUES := {
 	"4b": [4.0, 1.62, 2.7, 80.0],
-	"pres": [2.3, 1.62, 1.25, 80.0],
+	"oeil": [2.7, 1.62, 1.35, 80.0],
+	"pres": [1.9, 1.62, 1.0, 80.0],
 	"loin": [13.0, 1.62, 3.4, 50.0],
 }
 
 var out := "/tmp"
 var essences := PackedStringArray(["rond"])
-var etats := PackedStringArray(["intact", "bas", "milieu", "feuille", "feuilles10", "tronc"])
+var heures := PackedStringArray(["jour"])
+var etats := PackedStringArray(["intact", "haut1", "haut2", "haut3", "feuille", "feuilles10", "souche"])
 var vues := PackedStringArray(["4b"])
-var abattre := false # --abattre : à coups de main, par le serveur, puis la chute
-var hache := false # --hache
-var ombres := false # --ombres : d'où vient l'ombre qu'un arbre taillé se fait
-var ailleurs := PackedStringArray() # --ailleurs=herbe,pente,roche,sable : le sol, avant et après
+var chutes := PackedStringArray(["cote"])
+var abattre := false
+var hache := false
+var film := false
+var mesure := 0
+var rondins := 5
+var heure := 0.36
 var game: Node
 var player: Player
 var server: GameServer
@@ -39,37 +51,46 @@ func _initialize() -> void:
 			out = a.trim_prefix("--out=")
 		elif a.begins_with("--essences="):
 			essences = a.trim_prefix("--essences=").split(",", false)
+		elif a.begins_with("--heures="):
+			heures = a.trim_prefix("--heures=").split(",", false)
 		elif a.begins_with("--etats="):
 			etats = a.trim_prefix("--etats=").split(",", false) if a != "--etats=non" else PackedStringArray()
-		elif a == "--abattre":
-			abattre = true
-		elif a.begins_with("--ailleurs="):
-			ailleurs = a.trim_prefix("--ailleurs=").split(",", false)
-		elif a == "--ombres":
-			ombres = true
-		elif a == "--hache":
-			hache = true
 		elif a.begins_with("--vues="):
 			vues = a.trim_prefix("--vues=").split(",", false)
+		elif a.begins_with("--chute="):
+			chutes = a.trim_prefix("--chute=").split(",", false)
+		elif a == "--abattre":
+			abattre = true
+		elif a == "--hache":
+			hache = true
+		elif a == "--film":
+			film = true
+		elif a.begins_with("--mesure="):
+			mesure = int(a.trim_prefix("--mesure="))
+		elif a.begins_with("--rondins="):
+			rondins = int(a.trim_prefix("--rondins="))
 	_run.call_deferred()
 
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
+	if essences == PackedStringArray(["parasol"]):
+		tout_parasol()
 	await ouvrir()
 	for nom in essences:
 		var t := choisir(nom)
 		if t == Vector4i.ZERO:
 			print("PAS D'ARBRE ", nom)
 			continue
-		if ombres:
-			await essai_ombres(nom, t)
-		if not etats.is_empty():
-			await suite(nom, t)
-		if abattre:
-			await abattage(nom, t)
-	for nom in ailleurs:
-		await terrain(nom)
+		for h in heures:
+			heure = HEURES[h]
+			if not etats.is_empty():
+				await suite("%s_%s" % [nom, h], t)
+			if abattre:
+				for d in chutes:
+					await abattage("%s_%s" % [nom, h], t, d)
+	if mesure > 0:
+		await mesurer(mesure)
 	fermer()
 
 
@@ -97,6 +118,17 @@ func ouvrir() -> void:
 	player.set_physics_process(false)
 	player.interaction.process_mode = Node.PROCESS_MODE_DISABLED
 	player.set_process_unhandled_input(false)
+
+
+## Le parasol est l'arbre des plages, et le relief d'aujourd'hui n'y met que du sable : il n'en
+## pousse nulle part. Demandé seul, tous les arbres du pays prennent sa forme.
+func tout_parasol() -> void:
+	var a := GDScript.new()
+	a.source_code = "extends \"res://client/allure/peint/allure.gd\"\n\n\nfunc essence(_contree: int, _hasard: int) -> int:\n\treturn ArbreMesh.Essence.PARASOL\n"
+	a.reload()
+	VisualSettings.allure() # le réglage est lu
+	VisualSettings._allure = a.new()
+	VisualSettings._allure.nom = WS.ALLURE_DEFAULT
 
 
 func fermer() -> void:
@@ -129,7 +161,7 @@ func essence_de(t: Vector4i) -> String:
 func choisir(nom: String) -> Vector4i:
 	var best := Vector4i.ZERO
 	var note := INF
-	var portee := 26 if nom in ["rond", "elance"] else 60
+	var portee := 60 if nom in ["conifere", "saule"] else 26
 	var c := Vector2i(WorldFeatures.cell_of(AUTOUR.x, WS.TREE_CELL), WorldFeatures.cell_of(AUTOUR.y, WS.TREE_CELL))
 	for dz in range(-portee, portee + 1):
 		for dx in range(-portee, portee + 1):
@@ -137,7 +169,7 @@ func choisir(nom: String) -> Vector4i:
 			if t.w == 0 or essence_de(t) != nom:
 				continue
 			var n := cote(t).z
-			n += absf(t.w - t.z - 5) * 2.0 + Vector2(dx, dz).length() * 0.12
+			n += absf(t.w - t.z - rondins) * 2.0 + Vector2(dx, dz).length() * 0.12
 			if n < note:
 				note = n
 				best = t
@@ -192,23 +224,27 @@ func otes(etat: String, t: Vector4i, oeil: Vector3) -> Array[Vector3i]:
 		"yeux": return [tr[1]]
 		"cabane": return [tr[1]]
 		"deux": return [tr[1], tr[2]]
-		"haut1": return [tr[-1]]
-		"haut2": return [tr[-1], tr[-2]]
-		"haut3": return [tr[-1], tr[-2], tr[-3]]
+		"haut1", "haut2", "haut3": # autant de coups, tant qu'il tient debout
+			tr.reverse()
+			return tr.slice(0, mini(int(etat.right(1)), tr.size() - 2))
 		"feuille": return feuilles(t, oeil).slice(0, 1)
 		"feuilles10": return feuilles(t, oeil).slice(0, 10)
 		"feuilles25": return feuilles(t, oeil).slice(0, 25)
 		"tronc": return tr
-		"souche", "pousse1", "pousse2":
+		"souche":
 			var a := ForetView.blocs_de(shape, t)
 			a.erase(tr[0])
 			return a
 	return []
 
 
+static func cellule_de(t: Vector4i) -> Vector2i:
+	return Vector2i(WorldFeatures.cell_of(t.x, WS.TREE_CELL), WorldFeatures.cell_of(t.y, WS.TREE_CELL))
+
+
 func suite(nom: String, t: Vector4i) -> void:
 	var c := cote(t)
-	var cellule := Vector2i(WorldFeatures.cell_of(t.x, WS.TREE_CELL), WorldFeatures.cell_of(t.y, WS.TREE_CELL))
+	var foret: ForetView = game.forest
 	print("ARBRE %s %s contrée %d, gêne %.1f" % [nom, t, shape.column(t.x, t.y).y, c.z])
 	for v in vues:
 		var p: Array = VUES[v]
@@ -217,45 +253,82 @@ func suite(nom: String, t: Vector4i) -> void:
 		oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), t.z - 1.0) + float(p[1])
 		await poser(oeil, pied + Vector3.UP * float(p[2]), p[3])
 		var avant: Image
+		await temoin("%s %s" % [nom, v])
 		for e in etats:
 			var liste := otes(e, t, oeil)
 			var poses: Array[Vector3i] = []
 			if e == "cabane":
 				poses = portes(t)
+			foret.entames.pire = 0
+			if e.begins_with("haut") or e == "souche":
+				# Un peu de côté, comme on frappe : l'encoche se voit de trois quarts.
+				foret.frapper(cellule_de(t), posmod(Felling.side(t, oeil) + 1, Felling.WAYS))
 			for b in poses:
 				world.apply_block_change(b, Blocks.PLANKS)
-			if e.begins_with("pousse"):
-				game.forest.pousses[cellule] = int(e.trim_prefix("pousse"))
-			var t0 := Time.get_ticks_usec()
 			for b in liste:
 				world.apply_block_change(b, Blocks.AIR)
 			var n := await calme()
-			if "usec_taille" in game.forest and not liste.is_empty():
-				print("TAILLÉ en %.1f ms, triangles %s" % [game.forest.usec_taille / 1000.0, triangles(cellule)])
+			await create_timer(4.0 if e.begins_with("haut") or e == "souche" else 0.1).timeout # plus un copeau
 			var img := await photo("%s_%s_%s" % [nom, v, e])
 			if avant == null:
 				avant = img
-			print("ETAT %s %s %s : %d blocs ôtés, %d entrées, dessin refait en %d images (%.0f ms), image changée à %.1f %%" % [
-				nom, v, e, liste.size(), nombre_entrees(t), n, (Time.get_ticks_usec() - t0) / 1000.0, 100.0 * change(avant, img)])
-			if "pousses" in game.forest:
-				game.forest.pousses.erase(cellule)
+			print("ETAT %s %s %s : %d blocs ôtés, dessin refait en %d images, au pire %.1f ms d'affilée, image changée à %.1f %%" % [
+				nom, v, e, liste.size(), n, foret.entames.pire / 1000.0, 100.0 * change(avant, img)])
 			for b in liste + poses:
 				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
 			await calme()
 
 
-## Triangles d'un arbre taillé : [de près, de loin, son ombre], et ceux de l'arbre entier.
-func triangles(c: Vector2i) -> Array:
-	var f: ForetView = game.forest
-	var out := []
-	for m: MultiMeshInstance3D in f._tailles[c]["node"].get_children():
-		out.append((m.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
-	var t := WorldFeatures.tree_cell(shape, c.x, c.y)
-	var cle: int = ForetView.pose_de(shape, f.allure, t, f.buissons)[0]
-	var entier := []
-	for rang in 3:
-		entier.append((f.tableaux_de(cle, rang)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
-	return [out, entier]
+## Ce que le vent change à lui seul dans l'image, d'une photo à l'autre : à ôter des parts
+## changées par un coup.
+func temoin(nom: String) -> void:
+	var a := await photo("temoin")
+	await create_timer(4.0).timeout
+	print("TEMOIN %s : image changée à %.1f %% sans que rien ne soit frappé" % [nom, 100.0 * change(a, await photo("temoin"))])
+
+
+## Le temps pris d'affilée au fil principal, coup par coup puis pendant la chute, sur `n`
+## arbres de la forêt abattus l'un après l'autre par le serveur.
+func mesurer(n: int) -> void:
+	var foret: ForetView = game.forest
+	var ici := choisir("conifere")
+	var pied := Vector3(ici.x + 0.5, ici.z, ici.y + 0.5)
+	await poser(pied + Vector3(3, 2, 3), pied, 80.0)
+	root.disable_3d = true
+	Engine.time_scale = 6.0 # les copeaux et la chute, vite
+	var liste: Array[Vector4i] = []
+	var c := cellule_de(ici)
+	for dz in range(-5, 6):
+		for dx in range(-5, 6):
+			var t := WorldFeatures.tree_cell(shape, c.x + dx, c.y + dz)
+			if t.w != 0:
+				liste.append(t)
+	liste.sort_custom(func(a: Vector4i, b: Vector4i) -> bool: return Vector2(a.x - ici.x, a.y - ici.y).length() < Vector2(b.x - ici.x, b.y - ici.y).length())
+	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
+	var coups: Array[float] = []
+	var chutes_: Array[float] = []
+	for t in liste.slice(0, n):
+		var milieu := Vector3i(t.x, t.z + 1, t.y)
+		for k in 9:
+			sp.position = Vector3(t.x + 0.5, t.z, t.y + 2.9)
+			foret.entames.pire = 0
+			server.handle_break(WS.SERVER_PEER_ID, milieu)
+			var tombe := world.get_block(milieu) != Blocks.LOG
+			if not tombe and not foret.entames._frissons.has(cellule_de(t)):
+				foret.frapper(cellule_de(t), Felling.side(t, sp.position))
+			await calme()
+			while foret.entames.copeaux.visible or foret.entames.get_children().any(func(x: Node) -> bool: return x is ArbreChute):
+				await process_frame
+			(chutes_ if tombe else coups).append(foret.entames.pire / 1000.0)
+			if tombe:
+				break
+	Engine.time_scale = 1.0
+	for x: Array in [["coups", coups], ["chutes", chutes_]]:
+		var v: Array[float] = x[1]
+		v.sort()
+		if not v.is_empty():
+			print("MESURE %d %s : %.1f ms d'affilée au milieu, %.1f neuf fois sur dix, les trois pires %s" % [v.size(), x[0], v[v.size() / 2],
+				v[int(v.size() * 0.9)], v.slice(-3)])
 
 
 ## Un petit plancher autour du tronc, et une échelle de planches.
@@ -268,166 +341,104 @@ func portes(t: Vector4i) -> Array[Vector3i]:
 	return a
 
 
-func essai_ombres(nom: String, t: Vector4i) -> void:
+## Le vrai chemin : des coups par le serveur, une image juste avant et une pendant chaque
+## coup, puis la chute et la souche. `d` : d'où on la regarde.
+func abattage(nom: String, t: Vector4i, d: String) -> void:
 	var c := cote(t)
-	var pied := Vector3(t.x + 0.5, t.z, t.y + 0.5)
-	var oeil := pied + Vector3(c.x, 0, c.y) * 6.0
-	oeil.y = ReliefMesh.surface_y(shape, oeil.x, oeil.z) + 1.6
-	await poser(oeil, pied + Vector3.UP * 2.0, 70.0)
-	var cellule := Vector2i(WorldFeatures.cell_of(t.x, WS.TREE_CELL), WorldFeatures.cell_of(t.y, WS.TREE_CELL))
-	var f: ForetView = game.forest
-	await photo("o_%s_intact" % nom)
-	for tour in 3:
-		var liste := otes("haut2", t, oeil)
-		for b in liste:
-			world.apply_block_change(b, Blocks.AIR)
-		await calme()
-		await photo("o_%s_%d_a" % [nom, tour])
-		for m: GeometryInstance3D in f._tailles[cellule]["node"].get_children():
-			print("OMBRES %s %d : %s visible %s ombre %d de %.0f à %.0f aabb %s" % [nom, tour, m.name, m.visible, m.cast_shadow, m.visibility_range_begin, m.visibility_range_end, m.get_aabb()])
-		await create_timer(1.0).timeout
-		await photo("o_%s_%d_b" % [nom, tour])
-		var ombre: GeometryInstance3D = f._tailles[cellule]["node"].get_child(2)
-		ombre.visible = false
-		await photo("o_%s_%d_c_sans" % [nom, tour])
-		ombre.visible = true
-		await photo("o_%s_%d_d" % [nom, tour])
-		for b in liste:
-			world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
-		await calme()
-		await photo("o_%s_%d_e_remis" % [nom, tour])
-		print("OMBRES tailles %d, enfants %d" % [f._tailles.size(), f.get_child_count()])
-
-
-## Le vrai chemin : des coups par le serveur, une image par coup, puis la chute en
-## huit images, vue de côté ; quelqu'un la donne.
-func abattage(nom: String, t: Vector4i) -> void:
-	var c := cote(t)
+	var cellule := cellule_de(t)
+	var foret: ForetView = game.forest
 	var pied := Vector3(t.x + 0.5, t.z, t.y + 0.5)
 	var ici := pied + Vector3(c.x, 0, c.y) * 2.4
 	ici.y = ReliefMesh.surface_y(shape, ici.x, ici.z)
 	var qui := 950
-	game.receive_player_joined({"id": qui, "nickname": "Mael", "state": [qui, ici, atan2(ici.x - pied.x, ici.z - pied.z), 0.0, Blocks.AIR]})
-	(game.remote_players[qui] as RemotePlayer).set_label_shown(false)
-	# De côté, là où le sol gêne le moins.
-	var a := Vector3(-c.y, 0, c.x)
-	var ha := absf(ReliefMesh.surface_y(shape, pied.x + a.x * 10, pied.z + a.z * 10) - t.z)
-	var hb := absf(ReliefMesh.surface_y(shape, pied.x - a.x * 10, pied.z - a.z * 10) - t.z)
-	if hb < ha:
-		a = -a
-	var vise := pied - Vector3(c.x, 0, c.y) * 1.6 + Vector3.UP * 2.3
-	var oeil := vise + a * 10.5
-	oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), t.z - 2.0) + 1.9
-	await poser(oeil, vise, 52.0)
+	var oeil := ici + Vector3.UP * 1.62
+	var vise := pied + Vector3.UP * 1.7
+	if d == "cote":
+		game.receive_player_joined({"id": qui, "nickname": "Mael", "state": [qui, ici, atan2(ici.x - pied.x, ici.z - pied.z), 0.0, Blocks.AIR]})
+		(game.remote_players[qui] as RemotePlayer).set_label_shown(false)
+		# Là où le sol gêne le moins.
+		var a := Vector3(-c.y, 0, c.x)
+		var ha := absf(ReliefMesh.surface_y(shape, pied.x + a.x * 10, pied.z + a.z * 10) - t.z)
+		var hb := absf(ReliefMesh.surface_y(shape, pied.x - a.x * 10, pied.z - a.z * 10) - t.z)
+		if hb < ha:
+			a = -a
+		vise = pied - Vector3(c.x, 0, c.y) * 1.6 + Vector3.UP * 2.3
+		oeil = vise + a * 10.5
+		oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), t.z - 2.0) + 1.9
+	await poser(oeil, vise, 52.0 if d == "cote" else 80.0)
+	nom += "_" + d
 	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
 	if hache:
 		sp.inventory.add_item("waystone:axe")
 	var avant := sp.inventory.get_count(Blocks.LOG)
+	await temoin(nom)
+	var img := await photo("%s_coup0" % nom)
 	var n := 0
-	while n < 9:
-		sp.position = ici
-		var debout := world.get_block(Vector3i(t.x, t.z + 1, t.y)) == Blocks.LOG
-		if not debout:
-			break
+	while n < 9 and world.get_block(Vector3i(t.x, t.z + 1, t.y)) == Blocks.LOG:
 		n += 1
-		await photo("%s_coup%d" % [nom, n - 1])
 		sp.position = ici
-		var t0 := Time.get_ticks_usec()
+		Engine.time_scale = 0.0 # ni vent ni nuages : ce qui change, c'est le coup
+		var fige := await photo("fige")
+		foret.entames.pire = 0
 		var refus := server.handle_break(WS.SERVER_PEER_ID, Vector3i(t.x, t.z + 1, t.y))
-		var t1 := Time.get_ticks_usec()
-		print("COUP %s %d : %.1f ms chez le serveur, refus « %s », %d rondins de plus, %d feuillages, %d entrées" % [nom, n, (t1 - t0) / 1000.0, refus,
-			sp.inventory.get_count(Blocks.LOG) - avant, sp.inventory.get_count(Blocks.LEAVES), nombre_entrees(t)])
+		var tombe := world.get_block(Vector3i(t.x, t.z + 1, t.y)) != Blocks.LOG
+		if not foret.entames._frissons.has(cellule) and not tombe:
+			foret.frapper(cellule, Felling.side(t, ici)) # tant que le serveur ne le dit pas
+		if tombe:
+			Engine.time_scale = 1.0
+			break
+		await calme()
+		var net := change(fige, await photo("fige"))
+		Engine.time_scale = 0.05 # une image dure trop longtemps ici pour voir passer un copeau
+		await create_timer(0.17).timeout
+		await photo("%s_coup%d_pendant" % [nom, n])
+		Engine.time_scale = 1.0
+		await calme()
+		await create_timer(4.0).timeout
+		var apres := await photo("%s_coup%d" % [nom, n])
+		print("COUP %s %d : au pire %.1f ms d'affilée, image changée à %.1f %% par le coup seul (%.1f avec le vent), refus « %s », %d rondins de plus" % [nom, n,
+			foret.entames.pire / 1000.0, 100.0 * net, 100.0 * change(img, apres), refus, sp.inventory.get_count(Blocks.LOG) - avant])
+		img = apres
 	var chute: ArbreChute = null
-	for k in game.forest.get_children():
+	for k in foret.entames.get_children():
 		if k is ArbreChute:
 			chute = k
 	if chute == null:
 		print("PAS DE CHUTE")
 		return
+	var attente := 0
+	while not chute.parti and attente < 600:
+		await process_frame
+		attente += 1
 	chute.set_process(false)
-	await calme()
-	print("ARBRE TAILLÉ en %.1f ms" % (game.forest.usec_taille / 1000.0))
-	var temps := [0.60, 1.15, 1.50, 99.0, 0.40, 0.80, 1.20, 1.90]
+	print("CHUTE %s partie après %d images, au pire %.1f ms d'affilée" % [nom, attente, foret.entames.pire / 1000.0])
+	var temps := [0.80, 1.30, 1.60, 99.0, 0.18, 0.55, 1.10, 1.80]
+	if film:
+		temps.clear()
+		for i in 13:
+			temps.append(0.4 + i * 0.13)
+		temps.append(99.0)
+		for i in 16:
+			temps.append(0.1 + i * 0.17)
+	var au_choc := temps.find(99.0)
 	for i in temps.size():
-		if i < 4: # jusqu'au choc
+		if i <= au_choc:
 			while chute._choc < 0.0 and chute.temps < temps[i]:
 				chute.avancer(1.0 / 60.0)
 		else:
 			while chute.temps - chute._choc < temps[i]:
 				chute.avancer(1.0 / 60.0)
-		await photo("%s_chute%d" % [nom, i + 1])
+		await photo("%s_chute%02d" % [nom, i + 1])
 		print("CHUTE %d : %.2f s, angle %.0f°, choc %.2f" % [i + 1, chute.temps, rad_to_deg(chute.angle), chute._choc])
 	chute.queue_free()
-	await photo("%s_chute9_souche" % nom)
-	game.receive_player_left(qui)
-
-
-## Le sol qu'on creuse ou qu'on charge : avant, un bloc ôté, trois ôtés, un posé.
-func terrain(nom: String) -> void:
-	var ou := Vector3i.ZERO
-	var vers := Vector2i.ZERO
-	var note := INF
-	for dz in range(-90, 91, 2):
-		for dx in range(-90, 91, 2):
-			var x := AUTOUR.x + dx
-			var z := AUTOUR.y + dz
-			var c := shape.column(x, z)
-			if c.x <= WS.SEA_LEVEL + 1 or not world.edits.get_raw_block(Vector3i(x, c.x - 1, z)) < 0:
-				continue
-			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				var h1 := shape.surface_height(x + d.x, z + d.y)
-				var h3 := shape.surface_height(x + d.x * 3, z + d.y * 3)
-				var b3 := shape.surface_height(x - d.x * 3, z - d.y * 3)
-				var bloc := shape.block_at(x, c.x - 1, z)
-				var g := INF
-				match nom:
-					"herbe": g = absf(h3 - c.x) + absf(b3 - c.x) + (0.0 if bloc == Blocks.GRASS else 50.0)
-					"sable": g = absf(h3 - c.x) + (0.0 if bloc == Blocks.SAND else 50.0)
-					"pente": g = absf(c.x - h3 - 2) + absf(b3 - c.x - 2) + (0.0 if bloc == Blocks.GRASS else 50.0)
-					"roche": g = absf(c.x - h1 - 3) + absf(c.x - h3 - 4) + (0.0 if bloc == Blocks.STONE else 50.0)
-				for cz in range(-1, 2):
-					for cx in range(-1, 2):
-						var v := WorldFeatures.tree_cell(shape, WorldFeatures.cell_of(x, WS.TREE_CELL) + cx, WorldFeatures.cell_of(z, WS.TREE_CELL) + cz)
-						g += 6.0 if v.w != 0 else 0.0
-				g += Vector2(dx, dz).length() * 0.02
-				if g < note:
-					note = g
-					ou = Vector3i(x, c.x - 1, z)
-					vers = d
-	if nom == "roche":
-		ou.y -= 1 # dans la paroi, à hauteur d'œil
-	print("SOL %s %s vers %s, note %.1f, bloc %d" % [nom, ou, vers, note, world.get_block(ou)])
-	var vise := Vector3(ou) + Vector3(0.5, 0.7, 0.5)
-	var oeil := vise + Vector3(vers.x, 0, vers.y) * 3.4 + Vector3(vers.y, 0, -vers.x) * 1.2
-	oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), WS.SEA_LEVEL) + 1.62
-	if nom == "roche":
-		oeil.y = maxf(oeil.y, ou.y + 0.6)
-	await poser(oeil, vise, 80.0)
-	var avant := await photo("%s_0" % nom)
-	var fait: Array[Vector3i] = []
-	for e: Array in [["1_pris", [Vector3i.ZERO], Blocks.AIR], ["2_trois", [Vector3i(vers.y, 0, -vers.x), Vector3i(-vers.y, 0, vers.x)], Blocks.AIR]]:
-		for b: Vector3i in e[1]:
-			world.apply_block_change(ou + b, e[2])
-			fait.append(ou + b)
-		await calme()
-		var img := await photo("%s_%s" % [nom, e[0]])
-		print("SOL %s %s : image changée à %.1f %%" % [nom, e[0], 100.0 * change(avant, img)])
-	for b in fait:
+	await calme()
+	await photo("%s_souche" % nom)
+	print("SOUCHE %s : au pire %.1f ms d'affilée depuis le dernier coup" % [nom, foret.entames.pire / 1000.0])
+	if d == "cote":
+		game.receive_player_left(qui)
+	for b in ForetView.blocs_de(shape, t):
 		world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
-	var dessus := ou + (Vector3i.UP if nom != "roche" else Vector3i(vers.x, 0, vers.y))
-	for id: int in [Blocks.DIRT, Blocks.LOG, Blocks.LEAVES]:
-		world.apply_block_change(dessus, id)
-		await calme()
-		var img := await photo("%s_pose_%d" % [nom, id])
-		print("SOL %s posé %d : image changée à %.1f %%" % [nom, id, 100.0 * change(avant, img)])
-	world.apply_block_change(dessus, Blocks.AIR)
-
-
-func nombre_entrees(t: Vector4i) -> int:
-	var n := 0
-	for p in ForetView.blocs_de(shape, t):
-		n += int(world.edits.get_raw_block(p) >= 0)
-	return n
+	await calme()
 
 
 # --- La photo -----------------------------------------------------------------------
@@ -438,7 +449,7 @@ func poser(oeil: Vector3, vers: Vector3, champ: float) -> void:
 	player.rotation.y = atan2(-d.x, -d.z)
 	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 	player.camera.fov = champ
-	server.set_world_time(HEURE)
+	server.set_world_time(heure)
 	root.disable_3d = true
 	var t0 := Time.get_ticks_msec()
 	var n := 0
@@ -467,7 +478,7 @@ func calme() -> int:
 
 
 func photo(nom: String) -> Image:
-	server.set_world_time(HEURE)
+	server.set_world_time(heure)
 	for i in 3:
 		await process_frame
 	await RenderingServer.frame_post_draw
