@@ -115,7 +115,7 @@
 	"partie solo : le serveur refuse les actions invalides": 1.0,
 	"partie solo : les modifications survivent au rechargement": 3.4,
 	"partie solo : on nage dans l'eau (pas de marche sur l'eau)": 10.0,
-	"partie solo : sauvé d'une chute sous le monde, hors des arbres": 5.0,
+	"partie solo : sauvé d'une chute sous le monde, jamais dans un feuillage": 5.0,
 	"partie solo en cubes (--relief=0) : départ, casser, poser, refus, boules de feuillage et leurs ombres": 5.9,
 	"passage : bases illisibles": 1.2,
 	"passage : ce que dit l'aide, ce que fait E": 3.4,

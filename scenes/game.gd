@@ -852,6 +852,12 @@ func receive_block_change(pos: Vector3i, block_id: int) -> void:
 		world.apply_block_change(pos, block_id)
 
 
+## Quelqu'un vient de frapper un arbre : l'encoche est de ce côté-là, et le coup se voit.
+func receive_tree_struck(tree: Array) -> void:
+	if world.is_ready_for_play() and forest != null and tree.size() >= 4:
+		forest.frapper(Vector2i(int(tree[0]), int(tree[1])), posmod(int(tree[2]), Felling.WAYS))
+
+
 ## Un arbre tombe : sa couronne quitte la grille (chez l'hôte, c'est déjà fait), et
 ## l'image le montre basculer.
 func receive_tree_fell(tree: Array) -> void:

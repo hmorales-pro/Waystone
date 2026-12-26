@@ -106,6 +106,8 @@ var journal_keeper: JournalKeeper
 var waystone_keeper: WaystoneKeeper
 ## Passages (jalon 11) : nœud enfant, les pierres de passage et qui est déjà venu où.
 var travel_keeper: TravelKeeper
+## Arbres qu'on coupe : nœud enfant, ce que les blocs ne disent pas d'eux.
+var grove_keeper: GroveKeeper
 ## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
 ## bêtes.
 var animal_keeper: AnimalKeeper
@@ -117,6 +119,10 @@ var _autosave_timer: Timer
 var _sync_timer: Timer
 var _animal_timer: Timer
 var _time_timer: Timer
+## Vrai tant que le joueur de l'hôte retient son souffle (en pause, seul dans sa partie) : il
+## l'écrit ici lui-même, même programme, aucun message. Son souffle ne se compte pas, comme
+## chez lui ; celui des autres, toujours.
+var breath_held := false
 ## Heure du monde en jours écoulés (voir DayCycle) : avance dans
 ## _physics_process, sauvegardée dans world.json.
 var world_time: float = WS.NEW_WORLD_TIME
@@ -186,6 +192,11 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	travel_keeper.server = self
 	add_child(travel_keeper)
 	travel_keeper.setup()
+	grove_keeper = GroveKeeper.new()
+	grove_keeper.name = "GroveKeeper"
+	grove_keeper.server = self
+	add_child(grove_keeper)
+	grove_keeper.setup()
 	# Bêtes : après les radeaux, les bases et les pierres, dont elles évitent
 	# les places.
 	animal_keeper = AnimalKeeper.new()
@@ -1852,6 +1863,8 @@ func body_tick(delta: float) -> void:
 ## Compte le souffle de `p` ; vrai s'il vient de s'évanouir. Il ne commence à y perdre des
 ## forces que WS.BREATH_GRACE secondes après la fin : le temps de remonter de lui-même.
 func _runs_out_of_breath(p: ServerPlayer, delta: float) -> bool:
+	if breath_held and p.peer_id == WS.SERVER_PEER_ID:
+		return false
 	var before := p.breath.spent
 	p.breath.step(delta, p.arrived and Breath.is_under(p.eye_position(), world.get_block))
 	if p.body.gasp(Breath.forces_lost(before, p.breath.spent)) <= 0:
@@ -2211,7 +2224,7 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
 		for cell: Vector3i in hit["leaves"]:
 			world.apply_block_change(cell, Blocks.AIR)
 		if not (hit["leaves"] as Array).is_empty():
-			p.inventory.add(Blocks.LEAVES, WS.FELL_LEAVES)
+			p.inventory.add(Blocks.LEAVES, Felling.leaves_given((hit["leaves"] as Array).size()))
 		tree_fell.emit(f, way)
 		if game != null:
 			game.receive_tree_fell.rpc(f.to_network(way, p.peer_id))

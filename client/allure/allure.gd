@@ -112,6 +112,11 @@ func matiere_chute() -> Material:
 	return matiere_arbre()
 
 
+## Copeaux qu'un coup sur un tronc fait voler (ForetView.frapper).
+func copeaux() -> int:
+	return WS.CHIPS
+
+
 ## Herbes, fleurs, roseaux, cailloux, champignons, feuilles posées.
 func matiere_vegetaux() -> Material:
 	return MidPolyStyle.props_material()

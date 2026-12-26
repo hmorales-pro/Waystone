@@ -69,7 +69,7 @@ Ce qui existe :
 - **Trouvailles et cuisine** : en cassant un bloc que la nature a mis là, on trouve parfois des baies (feuillage), des graines (herbe) ou des champignons (boue). Ces objets, comme les présents des bêtes, vont dans le sac (section « Provisions et trouvailles »), pas dans la barre. Un feu de camp proche permet de cuisiner.
 - **Outils facultatifs** : la **hache** abat avec le tronc visé jusqu'à cinq troncs au-dessus, la **pioche** prend aussi le bloc derrière, s'il est pareil (pierre ou charbon). Seulement sur ce que la nature a posé, jamais sur une construction. Ils restent dans le sac, s'appliquent tout seuls et ne s'usent pas ; à main nue, tout reste faisable.
 - **Forces et appétit** (mondes *Voyage*) : une chute de neuf blocs ou plus fait mal ; l'eau et le coussin de plumes l'amortissent entièrement, le feuillage, la neige et le feutre de moitié. À bout de forces, on s'évanouit : on se réveille à sa base (sinon au départ) **sans rien perdre**, et la carte montre l'endroit. L'appétit vient lentement (une cinquantaine de minutes) et ne blesse jamais : le ventre vide, on ne court plus et les forces ne reviennent plus. **R** mange ce qu'on a de mieux adapté (ou le bouton « Manger » du sac). Près d'un feu de camp ou de son totem, les forces reviennent trois fois plus vite. En *Balade*, rien de tout cela n'existe.
-- **Vues** : première personne, troisième personne (**V**, la caméra au-dessus de l'épaule s'arrête devant les murs ; automatique à la barre du radeau). On vise toujours depuis l'œil, avec la même portée. **Mode photo** (**P**) : interface masquée, caméra libre autour du joueur (16 blocs au plus, sans traverser le terrain ; Z Q S D, souris, Espace / Ctrl, molette pour la focale), **N** montre ou masque les pseudos, clic ou Entrée enregistre l'image dans le dossier `photos/` des données du jeu (`user://photos`), P ou Échap pour sortir.
+- **Vues** : première personne, troisième personne (**V**, la caméra au-dessus de l'épaule s'arrête devant les murs ; automatique à la barre du radeau). On vise toujours depuis l'œil, avec la même portée. **Mode photo** (**P**) : interface masquée, caméra libre autour du joueur (16 blocs au plus, sans traverser le terrain ; Z Q S D, souris, Espace / C, molette pour la focale), **N** montre ou masque les pseudos, clic ou Entrée enregistre l'image dans le dossier `photos/` des données du jeu (`user://photos`), P ou Échap pour sortir.
 - Casser et poser des blocs (clic gauche / droit), contour du bloc visé. Le bloc cassé va dans l'inventaire ; on pose ce qu'on a.
 - Barre de 9 places (touches 1 à 9, molette) : elle ne montre que ce que l'on porte. Chaque nouveau bloc ramassé va dans la première place libre, une place épuisée garde son bloc (sac ouvert, on la voit, pâle) ; la 9 est toujours le totem. Elle est sauvegardée avec le joueur.
 - Sac (**Tab**) : tous ses blocs, avec au survol le biome où les trouver ; un clic met le bloc dans la barre, à la place choisie. Dessous, les provisions, les trouvailles et les outils. À côté, la fabrication.
@@ -138,7 +138,7 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | Souris | regarder |
 | Espace | sauter (monter en vol) |
 | Maj | courir |
-| Ctrl | descendre en vol |
+| C | descendre, sous l'eau et en vol |
 | F | vol libre on/off (mondes en *Balade* seulement) |
 | Clic gauche | prendre le bloc visé (maintenir pour enchaîner) ; sur une bête : la faire fuir |
 | Clic droit | poser le bloc que l'on tient (maintenir pour enchaîner) |
@@ -154,7 +154,7 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | J | carnet de route : contrées, matières, savoir-faire, pierres, bêtes, voyages (← → : onglet, ↑ ↓ : entrée) |
 | V | vue : première ou troisième personne |
 | G (maintenir) | roue des émotes : la souris choisit, relâcher joue l'émote (centre : annuler ; 1 à 5 aussi) |
-| P | mode photo (Z Q S D, souris, Espace / Ctrl : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
+| P | mode photo (Z Q S D, souris, Espace / C : déplacer la caméra ; molette : focale ; clic ou Entrée : photo ; N : pseudos ; P ou Échap : sortir) |
 | B | appeler son radeau sur l'eau visée |
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
 | T | page des touches (« Revoir l'aide » y remet l'aide sous le viseur) |

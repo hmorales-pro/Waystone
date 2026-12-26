@@ -267,7 +267,9 @@ func _oublier(c: Vector2i) -> void:
 static func tranches_de(f: Felling) -> Array:
 	var n := f.logs.size()
 	if f.notch() > 0.0:
-		return [[-INF, 1.0, 0.0], [1.0, INF, lerpf(ArbreTaille.CREUX_MIN, ArbreTaille.CREUX_MAX, f.notch())]]
+		# Le creux tout autour, tant que l'encoche d'un seul côté (Felling.notch) n'est pas dessinée.
+		var part := float(n - f.log_count()) / float(maxi(n - 2, 1))
+		return [[-INF, 1.0, 0.0], [1.0, INF, lerpf(ArbreTaille.CREUX_MIN, ArbreTaille.CREUX_MAX, part)]]
 	if f.log_count() == n:
 		return [[-INF, INF, 0.0]]
 	var out := []
@@ -377,6 +379,12 @@ static func blocs_de(shape: WorldShape, t: Vector4i) -> Array[Vector3i]:
 				if shape.block_at(t.x + dx, y, t.y + dz) == Blocks.LEAVES:
 					out.append(Vector3i(t.x + dx, y, t.y + dz))
 	return out
+
+
+## Quelqu'un vient de frapper l'arbre de la cellule `c`, dont l'encoche est du côté `cote`
+## (Felling.side) : avant que ses blocs ne changent.
+func frapper(_c: Vector2i, _cote: int) -> void:
+	pass
 
 
 ## L'arbre `avant` vient d'être abattu et tombe vers `sens` (Felling.way).

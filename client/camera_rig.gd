@@ -465,7 +465,7 @@ func look_photo(pitch: float, yaw: float) -> void:
 	camera.global_basis = Basis.from_euler(Vector3(_photo_pitch, _photo_yaw, 0.0))
 
 
-## Caméra libre : ZQSD dans l'axe du regard, Espace / Ctrl, dans le rayon
+## Caméra libre : ZQSD dans l'axe du regard, Espace / C, dans le rayon
 ## autorisé et jamais à travers le terrain.
 func _fly(delta: float) -> void:
 	var captured := _has_focus()

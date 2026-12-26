@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Joueur local. Vue à la première personne par défaut ; V : troisième
 ## personne (automatique à la barre), P : mode photo (CameraRig).
 ## Contrôles : ZQSD/WASD (touches physiques), espace = sauter / nager vers le
-## haut, Maj = courir, F = vol libre (espace/Ctrl pour monter/descendre ;
+## haut, Maj = courir, F = vol libre (Espace et C pour monter et descendre ;
 ## seulement si les règles du monde le permettent), R = manger (seulement là où
 ## l'appétit compte), Échap = pause.
 

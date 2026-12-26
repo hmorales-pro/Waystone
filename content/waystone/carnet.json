@@ -264,7 +264,7 @@
 		},
 		"waystone:axe": {
 			"name": "Hache",
-			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup au pied d'un arbre, et tout le tronc vient avec. Elle reste dans le sac et ne s'use jamais.",
+			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup, et l'arbre se couche. Elle reste dans le sac et ne s'use jamais.",
 			"hint": "Le bois que perd un cerf ferait un bon manche.",
 			"log": "Emmanché la première hache."
 		},

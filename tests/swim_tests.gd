@@ -99,6 +99,17 @@ func _test_out_of_breath() -> void:
 			t.check(sp.body.health == WS.BODY_FAINT_HEALTH and sp.position.distance_to(server.spawn_point) < 0.1 and sp.breath.is_full(),
 				"au bout : évanoui, réveillé au départ, son souffle plein (%d, %s)" % [sp.body.health, sp.position])
 			t.check(sp.inventory.get_count(P) == 7, "le sac est intact")
+			# L'hôte retient son souffle (en pause, seul) : le sien, jamais celui des autres.
+			server.breath_held = true
+			for own: bool in [true, false]:
+				var diver := ServerPlayer.new(WS.SERVER_PEER_ID if own else 6, "Martin", "")
+				diver.arrived = true
+				diver.body = Body.new()
+				diver.position = Vector3(sea.x + 0.5, WS.SEA_LEVEL - 8.0, sea.z + 0.5)
+				for i in 5:
+					server._runs_out_of_breath(diver, 1.0)
+				t.check(diver.breath.is_full() == own, "souffle retenu : %s" % ("rien ne baisse chez l'hôte" if own else "l'invité en perd"))
+			server.breath_held = false
 		server.players.erase(5)
 		t._drop_stub_game(server)
 		t._stop_server_only()

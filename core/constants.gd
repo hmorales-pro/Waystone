@@ -79,7 +79,9 @@ const WORLDGEN_VERSION := 2
 ## « s'allonger », hors de la roue ;
 ## 37 : dormir fait passer la nuit, receive_night_passed ;
 ## 38 : passer d'une base à l'autre, request_passage, receive_base_visited et
-## world_info["passages"]).
+## world_info["passages"] ;
+## 39 : un arbre qu'on coupe, receive_tree_struck et receive_tree_fell ; le souffle dans
+## receive_body).
 const PROTOCOL_VERSION := 39
 
 # --- Ids de blocs -------------------------------------------------------------
@@ -243,8 +245,16 @@ const TREE_CROWN_RADIUS := 2
 ## Hauteur du tronc (blocs de bois), de TREE_TRUNK_MIN à TREE_TRUNK_MAX.
 const TREE_TRUNK_MIN := 4
 const TREE_TRUNK_MAX := 6
-## Feuillage que rend un arbre qui tombe (Felling), en plus de ses rondins.
-const FELL_LEAVES := 4
+## Un arbre qui tombe (Felling) rend, en plus de ses rondins, un Feuillage pour
+## FELL_LEAVES_PER feuilles parties d'un coup.
+const FELL_LEAVES_PER := 12
+## Encoche du tronc, en part de son diamètre : au premier coup, puis au bord de tomber.
+const NOTCH_LEAST := 0.15
+const NOTCH_MOST := 0.50
+## Ce qu'un coup fait voir : des copeaux (« basse » : PEINT_PRESETS), et la couronne qui
+## frissonne CROWN_SHAKE secondes.
+const CHIPS := 8
+const CROWN_SHAKE := 0.35
 ## Les feuilles autour du tronc commencent à TREE_CROWN_DROP blocs sous son sommet.
 const TREE_CROWN_DROP := 2
 ## Pas d'arbre au-dessus de la limite des neiges (pied du tronc plus haut).
@@ -314,7 +324,9 @@ const PLAYER_GRAVITY := 22.0
 const PLAYER_MOUSE_SENSITIVITY := 0.0025
 ## Nage. À la surface, le corps flotte de lui-même, les pieds à SWIM_FLOAT sous l'eau (un
 ## peu moins avec Espace : SWIM_LIFT) ; il plonge si l'on avance en regardant plus bas que
-## SWIM_DIVE_PITCH (rad), ou avec Ctrl, et suit alors le regard. Qui n'a pas plongé
+## SWIM_DIVE_TOP_PITCH (rad) pendant SWIM_DIVE_HOLD secondes, ou tout de suite avec la
+## touche pour descendre ; sous l'eau il suit le regard, et avancer en regardant plus bas que
+## SWIM_DIVE_PITCH suffit. Qui n'a pas plongé
 ## remonte seul (SWIM_RISE_SPEED) ; qui plonge et ne touche plus à rien reste là, sauf la
 ## tête hors de l'eau (moins de SWIM_SURFACE plus bas que s'il flottait). L'élan
 ## (SWIM_GLIDE, par seconde) glisse au lieu de s'arrêter net.
@@ -322,6 +334,8 @@ const SWIM_FLOAT := 0.85
 const SWIM_LIFT := 0.1
 const SWIM_SURFACE := 0.7
 const SWIM_DIVE_PITCH := 0.6
+const SWIM_DIVE_TOP_PITCH := 0.87
+const SWIM_DIVE_HOLD := 0.35
 const SWIM_UP_SPEED := 3.5
 const SWIM_DOWN_SPEED := 3.0
 const SWIM_RISE_SPEED := 1.8
@@ -363,10 +377,11 @@ const BREATH_LOOK_EVERY := 0.2
 const BREATH_GRACE := 3.0
 const BREATH_HURT_SECONDS := 3.0
 ## Jauge : effacée BREATH_HIDE_SECONDS après que tout est revenu ; côté (px) d'une bulle, et
-## l'écart entre deux.
+## l'écart entre deux ; le mot « souffle » l'accompagne les BREATH_NAMED premières fois.
 const BREATH_HIDE_SECONDS := 1.2
 const BREATH_BUBBLE_SIZE := 18.0
 const BREATH_BUBBLE_GAP := 4.0
+const BREATH_NAMED := 3
 const BREATH_VEIL_ALPHA := 0.5
 ## Hauteur des yeux au-dessus des pieds.
 const PLAYER_EYE_HEIGHT := 1.6
@@ -2056,22 +2071,23 @@ const QUALITY_PRESETS := {
 ## - finesse : lod_bias du relief, des terres lointaines et des roches ;
 ## - mousse : pas par bloc du toit ; nuit : lucioles ; halte : part des pierres
 ##   et des plantes au pied des murs ;
+## - copeaux : ce que chaque coup sur un tronc fait voler (CHIPS) ;
 ## - detail : toutes les lectures de textures des shaders (faux : PE_SIMPLE).
 const PEINT_PRESETS := {
 	QUALITY_LOW: {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
-		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "detail": false,
+		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "copeaux": 5, "detail": false,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
 		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
-		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 88.0, "portee_ombres": 112.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7, "detail": true,
+		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 88.0, "portee_ombres": 112.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7, "copeaux": CHIPS, "detail": true,
 	},
 	QUALITY_HIGH: {
 		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
 		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
-		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0, "detail": true,
+		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0, "copeaux": CHIPS, "detail": true,
 	},
 }
 ## « Moyenne » allégée (VisualSettings.is_light) : le pays de « moyenne », moins ce

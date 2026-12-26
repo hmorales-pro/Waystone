@@ -169,6 +169,13 @@ func receive_block_change(_pos: Vector3i, _block_id: int) -> void:
 	pass
 
 
+## Un coup sur le tronc d'un arbre : [cellule x, cellule z, côté de l'encoche (0 à
+## Felling.WAYS - 1), qui a frappé]. Il part avant les blocs de ce coup.
+@rpc("authority", "call_local", "reliable")
+func receive_tree_struck(_tree: Array) -> void:
+	pass
+
+
 ## Un arbre tombe (Felling.to_network) : ce qui en restait s'en va d'un coup.
 @rpc("authority", "call_local", "reliable")
 func receive_tree_fell(_tree: Array) -> void:

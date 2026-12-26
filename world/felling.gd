@@ -106,11 +106,34 @@ func stands() -> bool:
 	return n >= 2 and not leaves.is_empty() and logs.slice(0, n).all(func(l: bool) -> bool: return l)
 
 
-## Entaille du tronc, de 0 (intact) à 1 (le prochain coup l'abat).
+## Encoche du tronc, en part de son diamètre : 0 (intact), WS.NOTCH_LEAST au premier coup,
+## WS.NOTCH_MOST quand le prochain l'abat.
 func notch() -> float:
-	if carries or not stands():
+	var taken := logs.size() - log_count()
+	if taken == 0 or carries or not stands():
 		return 0.0
-	return float(logs.size() - log_count()) / float(maxi(logs.size() - 2, 1))
+	var more := logs.size() - 3 # coups entre la première encoche et la plus profonde
+	return lerpf(WS.NOTCH_LEAST, WS.NOTCH_MOST, float(taken - 1) / more) if more > 0 else WS.NOTCH_MOST
+
+
+## Côté (0 à WAYS - 1, comme `way`) d'où l'on frappe l'arbre `t`, de `from`.
+static func side(t: Vector4i, from: Vector3) -> int:
+	return _toward(Vector2(from.x - t.x - 0.5, from.z - t.y - 0.5))
+
+
+## Côté de l'encoche pour qui n'a pas vu le premier coup (arrivé après, monde rouvert) :
+## tiré de la case de l'arbre, le même pour tous.
+static func own_side(t: Vector4i) -> int:
+	return posmod(WorldFeatures.hash2(0, t.x, t.y), WAYS)
+
+
+static func _toward(dir: Vector2) -> int:
+	return posmod(roundi(dir.angle() / TAU * WAYS), WAYS)
+
+
+## Feuillages gagnés quand `n` feuilles s'en vont avec l'arbre.
+static func leaves_given(n: int) -> int:
+	return maxi(1, n / WS.FELL_LEAVES_PER) if n > 0 else 0
 
 
 ## Ce que donne un coup sur le bloc d'origine `pos` de l'arbre, `more` rondins de
@@ -153,9 +176,7 @@ func strike(pos: Vector3i, more: int, room := 99) -> Dictionary:
 ## `blocked` refuse ; -1 s'il n'y a de place nulle part (il s'affaisse sur place).
 ## `blocked(point: Vector2) -> bool` : une construction, quelqu'un, une bête.
 static func way(t: Vector4i, from: Vector3, blocked: Callable) -> int:
-	var foot := Vector2(t.x + 0.5, t.y + 0.5)
-	var away := (foot - Vector2(from.x, from.z)).angle()
-	var first := posmod(roundi(away / TAU * WAYS), WAYS)
+	var first := _toward(Vector2(t.x + 0.5 - from.x, t.y + 0.5 - from.z))
 	for step in range(0, WAYS / 4 + 1): # jamais du côté de qui frappe
 		for s: int in ([0] if step == 0 else [step, -step]):
 			var w := posmod(first + s, WAYS)

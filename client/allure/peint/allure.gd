@@ -309,6 +309,10 @@ func mousse_du_toit() -> int:
 	return reglage("mousse")
 
 
+func copeaux() -> int:
+	return reglage("copeaux")
+
+
 func maillage_vegetal(sorte: int) -> ArrayMesh:
 	match sorte:
 		PropMeshes.Kind.WAYSTONE_DRESS:

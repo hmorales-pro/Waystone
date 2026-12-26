@@ -123,6 +123,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
 	"receive_tree_fell(tree: Array) : authority, call_local, reliable, 0",
+	"receive_tree_struck(tree: Array) : authority, call_local, reliable, 0",
 	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
@@ -156,7 +157,7 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
-	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd",
+	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd", "res://tests/tree_look_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
 	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
@@ -502,7 +503,7 @@ func _list_tests() -> void:
 		_test_solo_animals)
 	await _test_async("corps du Passeur : rien en Balade (chute de 20 blocs)", _test_solo_balade_no_body)
 	await _test_async("partie solo : on nage dans l'eau (pas de marche sur l'eau)", _test_solo_water)
-	await _test_async("partie solo : sauvé d'une chute sous le monde, hors des arbres", _test_solo_fall_rescue)
+	await _test_async("partie solo : sauvé d'une chute sous le monde, jamais dans un feuillage", _test_solo_fall_rescue)
 	await _test_async("partie solo : casser et poser via le serveur", _test_solo_break_place)
 	await _test_async("partie solo : le serveur refuse les actions invalides", _test_solo_refusals)
 	await _test_async("partie solo : inventaire plein, position à jour, chunk en génération", _test_solo_edge_cases)
@@ -7455,6 +7456,9 @@ class StubGame:
 	func receive_message(_text: String) -> void:
 		pass
 
+	func receive_tree_struck(_tree: Array) -> void:
+		pass
+
 	func receive_tree_fell(_tree: Array) -> void:
 		pass
 
@@ -13285,7 +13289,7 @@ func _test_forest() -> void:
 				wrong += 1
 	check(wrong == 0, "le pied de chaque arbre sur le sol montré (%d fautes)" % wrong)
 	# Un bloc pris, quel qu'il soit : l'arbre quitte sa région, il se dessine à part,
-	# taillé (tests/tree_tests.gd) ; remis, il y revient.
+	# taillé (tests/tree_look_tests.gd) ; remis, il y revient.
 	var tree := trees[trees.size() / 2]
 	var blocks := ForetView.blocs_de(shape, tree)
 	var expected := 0
@@ -22197,9 +22201,12 @@ func _test_keys_page() -> void:
 	var voyage := _keys_page_texts(panel)
 	panel.rules = null
 	var menu := _keys_page_texts(panel)
-	check("voler, se poser" in balade and not "manger" in balade, "Balade : voler, rien à manger")
-	check("manger" in voyage and not "voler, se poser" in voyage and "sous l'eau, en vol : monter, descendre" in voyage,
-		"Voyage : manger, pas de vol")
+	check("voler, se poser" in balade and "en vol : monter, descendre" in balade and not "manger" in balade, "Balade : voler, rien à manger")
+	check("manger" in voyage and not "voler, se poser" in voyage and not "en vol : monter, descendre" in voyage
+		and "sous l'eau : monter, descendre" in voyage, "Voyage : manger, plonger, pas de vol")
+	# Sous l'eau, C tombe sous les doigts ; Ctrl, la touche d'avant, sert encore.
+	check(InputMap.action_get_events("descend").map(func(e: InputEvent) -> int: return (e as InputEventKey).physical_keycode) == [KEY_C, KEY_CTRL]
+		and KeyLabels.of("descend") == "C", "descendre : C, la touche montrée, ou Ctrl (%s)" % KeyLabels.of("descend"))
 	check("voler, se poser (en Balade)" in menu and "manger (en Voyage)" in menu, "au menu : dans quels mondes")
 	# Une touche qui fait autre chose en mode photo y a aussi sa ligne ; « barre »
 	# voudrait dire deux choses (les cases, le radeau) : pas sur cette page.
@@ -23905,7 +23912,8 @@ func _test_solo_tools() -> void:
 	_set_inventory({"waystone:axe": 1})
 	actions.clear()
 	hud.clear_notifications()
-	var felled := {"waystone:log": height - 1, "waystone:leaves": WS.FELL_LEAVES, "waystone:axe": 1}
+	var felled := {"waystone:log": height - 1, "waystone:axe": 1,
+		"waystone:leaves": Felling.leaves_given(Felling.read(world.shape, world.edits, Felling.tree_at(world.shape, foot)).leaves.size())}
 	check(server.handle_break(me, foot) == "" and standing.call() == 1 and world.get_block(foot) == Blocks.LOG
 		and sp.inventory.to_save() == felled, "hache : l'arbre tombe d'un coup, la souche et la hache restent (%s)" % sp.inventory.to_save())
 	check(world.get_block(foot + Vector3i(0, height, 0)) == Blocks.AIR, "sa couronne part avec lui")
@@ -25718,7 +25726,8 @@ func _test_peint_budgets() -> void:
 				and (before["arbres"] as Vector2).x < (r["arbres"] as Vector2).x and before["mousse"] < r["mousse"],
 				"%s : plus riche que le réglage d'avant" % q)
 			check(before["grandes"] < r["grandes"] and before["halte"] < r["halte"] and before["touches"] <= r["touches"]
-				and before["finesse"] < r["finesse"] and float(before["finesse"]) > 0.0 and before["portee_ombres"] < r["portee_ombres"],
+				and before["finesse"] < r["finesse"] and float(before["finesse"]) > 0.0 and before["portee_ombres"] < r["portee_ombres"]
+				and int(before["copeaux"]) > 0 and before["copeaux"] <= r["copeaux"],
 				"%s : plus garni que le réglage d'avant" % q)
 		check(int(r["grandes"]) % 6 == 0, "%s : des bouquets entiers" % q)
 		check(float(r["ombres"]) <= float(r["portee_ombres"]), "%s : pas d'ombre d'arbre dessinée plus loin qu'elle ne se voit" % q)
@@ -25727,8 +25736,8 @@ func _test_peint_budgets() -> void:
 	var kept := VisualSettings.quality()
 	for q: String in WS.QUALITY_LEVELS:
 		VisualSettings._quality = q
-		check(peint.reglage("herbe") == levels[q]["herbe"] and peint.reglage("portee_ombres") == levels[q]["portee_ombres"],
-			"%s : l'allure lit le réglage de la qualité choisie" % q)
+		check(peint.reglage("herbe") == levels[q]["herbe"] and peint.reglage("portee_ombres") == levels[q]["portee_ombres"]
+			and (peint.new() as Allure).copeaux() == levels[q]["copeaux"], "%s : l'allure lit le réglage de la qualité choisie" % q)
 	VisualSettings._quality = kept
 	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT]
 	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
