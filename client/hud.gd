@@ -281,6 +281,7 @@ func _ready() -> void:
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if ArrivalVeil.has_screen():
 		veil.raise()
+	_place_loading()
 	pause_panel.color = UiStyle.DUSK
 	pause_panel.visible = false
 	hotbar.visible = false
@@ -1387,14 +1388,18 @@ func close_pause() -> void:
 		player.set_mouse_captured(true)
 
 
+## La phrase d'attente : sous le petit rivage du voile, sinon au milieu de l'écran.
+func _place_loading() -> void:
+	loading.offset_top = WS.ARRIVAL_SKETCH_SIZE.y / 2.0 - WS.ARRIVAL_SKETCH_UP if veil.up else -LOADING_HALF
+	loading.offset_bottom = loading.offset_top + LOADING_HALF * 2.0
+
+
 func _process(delta: float) -> void:
+	_place_loading() # avant tout le reste : elle attend déjà quand il n'y a pas encore de joueur
 	if player == null or not is_instance_valid(player):
 		return
 	var waiting := player.waiting_for_terrain or veil.up
 	loading.visible = waiting
-	# Sous le petit rivage du voile, sinon au milieu de l'écran.
-	loading.offset_top = WS.ARRIVAL_SKETCH_SIZE.y / 2.0 - WS.ARRIVAL_SKETCH_UP if veil.up else -LOADING_HALF
-	loading.offset_bottom = loading.offset_top + LOADING_HALF * 2.0
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()

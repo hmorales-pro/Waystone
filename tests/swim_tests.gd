@@ -16,11 +16,31 @@ func _init(tests: Object) -> void:
 
 
 func run() -> void:
+	await t._test_async("voile de l'arrivée : la phrase d'attente sous le dessin, avant même qu'il y ait un joueur", _test_waiting_words)
 	t._test("à la nage : le souffle, sa durée, ses bulles, son retour", _test_breath)
 	t._test("à la nage : ce que les autres en voient, et ses mains", _test_seen)
 	t._test("à la nage : à bout de souffle en Voyage, des forces doucement, jamais plus", _test_out_of_breath)
 	await t._test_async("à la nage, en partie : se hisser, plonger, un ami à la barre", _test_play)
 	await t._test_async("à la nage, en partie, en cubes", _test_play.bind(false))
+
+
+## Au tout premier lancement, le pays se dessine longtemps avant que le joueur y soit.
+func _test_waiting_words() -> void:
+	var hud: Hud = load("res://client/hud.tscn").instantiate()
+	t.root.add_child(hud)
+	for up: bool in [true, false]:
+		if up:
+			hud.veil.raise()
+		else:
+			hud.veil.up = false
+		await t.process_frame
+		await t.process_frame
+		var words := hud.loading.get_global_rect()
+		var sketch: Rect2 = hud.veil._sketch.get_global_rect()
+		var middle := hud.get_viewport().get_visible_rect().get_center().y
+		t.check(hud.player == null and hud.loading.visible and (words.position.y >= sketch.end.y - 0.5 if up else absf(words.get_center().y - middle) < 1.0),
+			"%s (la phrase %s, le dessin %s)" % ["sous le dessin" if up else "sans voile : au milieu", words, sketch])
+	hud.free()
 
 
 func _test_breath() -> void:
