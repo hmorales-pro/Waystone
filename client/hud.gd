@@ -1518,7 +1518,7 @@ func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or player.veiled or not (hand.aims_block() or aboard) \
+	if not learning_shown or player.veiled or player.hoist != null or not (hand.aims_block() or aboard) \
 			or not (aboard or _first_hint().is_empty() and held_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
@@ -1801,6 +1801,8 @@ func hint() -> Array[Dictionary]:
 	if player.ledge != null:
 		if learning_shown and not lessons.knows(GestureLessons.HOIST):
 			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
+	elif player.is_boarding():
+		pass # il y nage
 	elif player.raft_to_board() != null:
 		out.append(_gesture(["interact"], RAFT_BOARD))
 	elif player.nearest_raft() != null:

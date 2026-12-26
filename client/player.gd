@@ -1309,12 +1309,17 @@ func _goes_to(raft: Raft, dir: Vector3) -> bool:
 	return dir == Vector3.ZERO or dir.dot(_way_to(raft).normalized()) > WS.HOIST_ASKEW
 
 
-## Se hisse sur le bord `to`, ou y nage d'abord.
+## Vrai s'il nage vers le bord d'un radeau pour y monter : Espace vient de le demander.
+func is_boarding() -> bool:
+	return _boarding != null
+
+
+## Se hisse sur le bord `to`, ou y nage d'abord (`ledge` reste : l'aide ne change pas en route).
 func _climb(to: Hoist) -> void:
-	ledge = null
 	diving = false
 	_pushing = 0.0
 	if to.gap <= 0.0:
+		ledge = null
 		hoist = to
 		_boarding = null
 	elif _boarding != to.raft:

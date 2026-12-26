@@ -367,6 +367,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 		await t._frames(5)
 		var deck := raft.shape.deck
 		var missed := []
+		var flashed := []
 		for i in 8:
 			var way := Vector2.from_angle(TAU * i / 8.0)
 			var around := deck.grow(WS.PLAYER_RADIUS + (0.3 if i % 2 == 0 else 0.75))
@@ -384,6 +385,8 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 				await t.physics_frame
 				if player.is_on_floor():
 					break
+				if player.in_water and hud.hint_text().contains(Hud.HELM_TAKE) or player.hoist != null and not hud.aim_gestures().is_empty():
+					flashed.append([i, k, hud.hint_text(), hud.aim_gestures()])
 			if player.raft_under() != raft or not said.contains(Hud.RAFT_BOARD):
 				missed.append([i, p, said, player.global_position])
 		# Là où E parlerait, Espace suffit : on ne dit que lui.
@@ -397,6 +400,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 			await t._frames(8)
 			if hud.hint_text().contains(Hud.HELM_TAKE) or (player.nearest_raft() != null) != (player.ledge != null):
 				loose.append([i, p, hud.hint_text()])
+		t.check(flashed.is_empty(), "radeau %s : pendant qu'il y nage et s'y hisse, l'aide ne parle ni d'E, ni de prendre (sauf %s)" % [grown[0], flashed.slice(0, 3)])
 		t.check(loose.is_empty(), "radeau %s : jamais E là où l'on peut se hisser (sauf %s)" % [grown[0], loose])
 		t.check(missed.is_empty(), "radeau %s : de tout autour, sans le regarder, un appui sur Espace et le voilà à bord (sauf %s)" % [grown[0], missed])
 	# Il saute du pont, Espace encore tenu : l'eau ne l'y ramène pas.
