@@ -24,6 +24,7 @@ func run() -> void:
 	t._test("radeau maison : descendre d'un toit, vu du serveur", _test_off_the_roof)
 	t._test("radeau maison : sa couchette, pas une autre", _test_own_bunk)
 	t._test("radeau maison : après une version plus ancienne du jeu", _test_older_version_between)
+	t._test("radeau maison : une base de réapparition illisible n'empêche pas d'entrer", _test_unread_home_base)
 	t._test("radeau maison : le pont se prolonge avec des planches", _test_deck_only)
 	t._test("radeau maison : où trouver de quoi tisser une voile", _test_where_fleece)
 	t._test("radeau maison : son chez-soi à bord, sur la carte", _test_map_home)
@@ -232,6 +233,38 @@ func _test_older_version_between() -> void:
 	ahead.set_raft_position(1, Vector3(0.5, 1, 1.0))
 	ahead.position = tom.position
 	t.check(server.handle_home_aboard(9, 1, Vector3i(0, 1, 0)) == "" and ahead.to_dict()["home_aboard"]["kind"] == VehicleSave.KIND_RAFT, "jusqu'à ce qu'il en choisisse un ici")
+	b._close(server)
+
+
+func _test_unread_home_base() -> void:
+	var all: Array = b._sea({Vector3i(0, 1, 0): Blocks.BUNK}.merged(RaftShape.original().cells))
+	var server: GameServer = all[0]
+	var r: VehicleManager.RaftData = all[1]
+	var tom: ServerPlayer = b._sailor(server, 5, "Tom", Vector3(0.5, 1, 1.0))
+	var base := server.bases.create(tom, Vector3i(1300, 70, 900))
+	tom.inventory.add(Blocks.LANTERN, 3)
+	server._set_home(tom, base.id, r.owner_key, Vector3i(0, 1, 0))
+	server._remove_player(5)
+	var good := server.save.load_player(tom.key)
+	t.check(good["home_base"] == base.id and good["journal"] is Dictionary, "sa sauvegarde")
+	for odd: Variant in [{"x": 1, "pack:y": [2, "z"]}, [3, 4], [], "sept", "7", true]:
+		server.save.store_player(tom.key, good.merged({"home_base": odd}, true))
+		var back := server.new_player(8, "", "Tom", {})
+		server.players[8] = back
+		t.check(back.home_base == 0 and back.inventory.get_count(Blocks.LANTERN) == 3 and not back.journal_missing and not back.visited_unset, "il entre, avec tout ce qui suit dans le fichier (%s)" % [odd])
+		t.check(back.home_aboard == r.owner_key and back.home_bed == Vector3i(0, 1, 0), "chez lui à bord, comme avant")
+		server._set_home(back, 0, "")
+		server._remove_player(8)
+		t.check(SaveData.as_read(server.save.load_player(tom.key)["home_base"]) == odd, "et son champ est réécrit tel quel (%s)" % [odd])
+	# Il en choisit une : la sienne remplace ce qu'on ne savait pas lire.
+	var back := server.new_player(8, "", "Tom", {})
+	server.players[8] = back
+	server._set_home(back, base.id, "")
+	t.check(back.to_dict()["home_base"] == base.id, "une base choisie ici s'écrit")
+	server.players.erase(8)
+	server.bases.remove(base.id)
+	server.save.store_player(tom.key, good.merged({"home_base": null}, true))
+	t.check(server.new_player(9, "", "Tom", {}).to_dict()["home_base"] == 0, "un champ vide compte comme absent")
 	b._close(server)
 
 

@@ -1,7 +1,7 @@
 class_name Felling
 extends RefCounted
-## Essai : un arbre qu'on coupe. Règle pure (seed, coordonnées, modifications), la
-## même chez le serveur, qui décide, et chez les joueurs, qui la montrent.
+## Un arbre qu'on coupe. Règle pure (seed, coordonnées, modifications), la même chez
+## le serveur, qui décide, et chez les joueurs, qui la montrent.
 ##
 ## Un coup sur le tronc donne un rondin. Celui qui part est toujours le plus haut
 ## encore là : il est caché dans la couronne, le tronc reste plein à hauteur
@@ -9,12 +9,15 @@ extends RefCounted
 ## garder ni à envoyer). Quand il ne reste que le rondin du pied, l'arbre tombe :
 ## ses feuilles d'origine s'en vont d'un coup, la souche reste.
 ##
-## Un arbre qui porte quelque chose (un bloc posé dans sa couronne, dessus, ou
-## contre son tronc au-dessus du pied) ne tombe pas : il se taille bloc par bloc.
+## Un arbre qui porte quelque chose ne tombe pas : il se taille bloc par bloc. C'est un
+## bloc posé dans sa couronne, dessus, contre son tronc au-dessus du pied, ou contre une
+## de ses feuilles sans rien de plein sous lui jusqu'au sol : une lanterne pendue le
+## retient, un mur debout à côté ou un feu à son pied, non.
 
 const CROWN := WS.TREE_CROWN_RADIUS
 ## Coups possibles pour la chute, tout autour.
 const WAYS := 16
+const SIDES: Array[Vector3i] = [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
 
 ## Ce que devient un arbre au prochain coup.
 enum Next { BLOCK, LOG, FALL }
@@ -44,42 +47,70 @@ static func read(shape: WorldShape, edits: ChunkEdits, t: Vector4i) -> Felling:
 		f.logs.append(edits.get_raw_block(Vector3i(t.x, y, t.y)) < 0)
 	for dz in range(-CROWN, CROWN + 1):
 		for dx in range(-CROWN, CROWN + 1):
-			var span := WorldFeatures.tree_span_in(t, t.x + dx, t.y + dz, 0)
+			if absi(dx) + absi(dz) == 2 * CROWN or not WorldShape.is_inside(t.x + dx, t.y + dz):
+				continue
+			# Comme WorldShape.block_at, une colonne à la fois : elle coûte cher.
+			var span := WorldFeatures.tree_span_in(t, t.x + dx, t.y + dz, shape.column(t.x + dx, t.y + dz).x)
 			for y in range(span.z, span.w):
 				var p := Vector3i(t.x + dx, y, t.y + dz)
-				if shape.block_at(p.x, p.y, p.z) != Blocks.LEAVES:
-					continue
 				if edits.get_raw_block(p) < 0:
 					f.leaves.append(p)
 				else:
 					f.gone.append(p)
-	f.carries = _carries(shape, edits, t)
+	f.carries = _carries(shape, edits, f)
 	return f
 
 
-## Vrai si quelqu'un a posé quelque chose dans l'arbre, dessus, ou contre son
-## tronc plus haut que le pied.
-static func _carries(_shape: WorldShape, edits: ChunkEdits, t: Vector4i) -> bool:
-	var lo := Vector3i(t.x - CROWN, t.z, t.y - CROWN)
-	var hi := Vector3i(t.x + CROWN, t.w + 2, t.y + CROWN)
-	if not edits.has_edits_in(lo, hi):
+static func _carries(shape: WorldShape, edits: ChunkEdits, f: Felling) -> bool:
+	var t := f.tree
+	var out := CROWN + 1 # une case autour de la couronne, dessous et dessus
+	if not edits.has_edits_in(Vector3i(t.x - out, t.z, t.y - out), Vector3i(t.x + out, t.w + 1, t.y + out)):
 		return false
 	for y in range(t.z + 1, t.w):
 		for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			if _placed(edits, Vector3i(t.x + d.x, y, t.y + d.y)):
 				return true
-	for dz in range(-CROWN, CROWN + 1):
-		for dx in range(-CROWN, CROWN + 1):
-			var span := WorldFeatures.tree_span_in(t, t.x + dx, t.y + dz, 0)
-			for y in range(span.z, span.w + 1 if span.w > span.z else span.z):
-				if _placed(edits, Vector3i(t.x + dx, y, t.y + dz)):
+	var crown := {} # ses feuilles d'origine -> encore là
+	for p in f.leaves:
+		crown[p] = true
+	for p in f.gone:
+		crown[p] = false
+	for dz in range(-out, out + 1):
+		for dx in range(-out, out + 1):
+			if absi(dx) + absi(dz) > out + 1: # ces colonnes ne touchent aucune feuille
+				continue
+			for y in range(t.w - WS.TREE_CROWN_DROP - 1, t.w + 2):
+				var p := Vector3i(t.x + dx, y, t.y + dz)
+				if not _placed(edits, p):
+					continue
+				if crown.has(p) or crown.has(p + Vector3i.DOWN):
+					return true
+				if SIDES.any(func(d: Vector3i) -> bool: return crown.get(p + d, false)) and _hangs(shape, edits, p):
 					return true
 	return false
+
+
+## Vrai si le bloc posé en `p` ne tient à rien de plein : sous lui, et sous ce qui est
+## posé dessous, de l'air, de l'eau ou une feuille d'origine. Faux si c'est le sol.
+static func _hangs(shape: WorldShape, edits: ChunkEdits, p: Vector3i) -> bool:
+	var under := p + Vector3i.DOWN
+	while _placed(edits, under):
+		under += Vector3i.DOWN
+	if edits.get_raw_block(under) >= 0: # creusé
+		return true
+	var id := shape.block_at(under.x, under.y, under.z)
+	return id == Blocks.LEAVES or not Blocks.is_solid(id)
 
 
 static func _placed(edits: ChunkEdits, p: Vector3i) -> bool:
 	var id := edits.get_raw_block(p)
 	return id > 0 and Blocks.shown(id) != Blocks.WATER
+
+
+## Vrai s'il reste de l'arbre `t` autre chose que son pied (un bout de tronc, ou la feuille
+## du sommet) : sa couronne est encore dans le passage.
+static func is_up(edits: ChunkEdits, t: Vector4i) -> bool:
+	return range(t.z + 1, t.w + 1).any(func(y: int) -> bool: return edits.get_raw_block(Vector3i(t.x, y, t.y)) < 0)
 
 
 ## Tous ses blocs d'origine encore là.
@@ -174,15 +205,31 @@ func strike(pos: Vector3i, more: int, room := 99) -> Dictionary:
 ## Direction (0 à WAYS - 1) où l'arbre tombe : à l'opposé de `from` (qui a donné le
 ## dernier coup), écartée le moins possible jusqu'à ne passer sur rien de ce que
 ## `blocked` refuse ; -1 s'il n'y a de place nulle part (il s'affaisse sur place).
-## `blocked(point: Vector2) -> bool` : une construction, quelqu'un, une bête.
-static func way(t: Vector4i, from: Vector3, blocked: Callable) -> int:
+## `blocked(point: Vector2) -> bool` : une construction, quelqu'un, une bête, un radeau.
+## `neighbour(point: Vector2) -> bool` : un autre arbre ; évité quand une autre place est
+## libre, traversé sinon.
+static func way(t: Vector4i, from: Vector3, blocked: Callable, neighbour: Callable) -> int:
 	var first := _toward(Vector2(t.x + 0.5 - from.x, t.y + 0.5 - from.z))
-	for step in range(0, WAYS / 4 + 1): # jamais du côté de qui frappe
-		for s: int in ([0] if step == 0 else [step, -step]):
-			var w := posmod(first + s, WAYS)
-			if _is_clear(t, w, blocked):
-				return w
+	for alone: bool in [true, false]: # d'abord sans autre arbre
+		for step in range(0, WAYS / 4 + 1): # jamais du côté de qui frappe
+			for s: int in ([0] if step == 0 else [step, -step]):
+				var w := posmod(first + s, WAYS)
+				if (not alone or _is_clear(t, w, neighbour)) and _is_clear(t, w, blocked):
+					return w
 	return -1
+
+
+## Pour `way` : la couronne d'un autre arbre encore debout, à portée de sa chute.
+static func others(shape: WorldShape, edits: ChunkEdits, t: Vector4i) -> Callable:
+	var near := {} # case -> son arbre, NONE s'il n'y en a pas ou s'il ne gêne pas
+	return func(at: Vector2) -> bool:
+		var c := Vector2i(at.floor())
+		var cell := Vector2i(WorldFeatures.cell_of(c.x, WS.TREE_CELL), WorldFeatures.cell_of(c.y, WS.TREE_CELL))
+		if not near.has(cell):
+			var o := WorldFeatures.tree_cell(shape, cell.x, cell.y)
+			var stands_there := o.w != 0 and o != t and o.w > t.z - CROWN and o.z <= t.w and is_up(edits, o)
+			near[cell] = o if stands_there else WorldFeatures.NONE
+		return WorldFeatures.tree_span_in(near[cell], c.x, c.y, 0) != WorldFeatures.EMPTY_TREE
 
 
 static func _is_clear(t: Vector4i, w: int, blocked: Callable) -> bool:
