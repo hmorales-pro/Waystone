@@ -17,13 +17,16 @@ const TAKE := "prendre"
 const PLACE := "poser"
 ## Se hisser hors de l'eau : appris à son tour, au bord de l'eau (`finished` n'en dit rien).
 const HOIST := "se_hisser"
-const GESTURES: Array[String] = [TAKE, PLACE, HOIST]
+## Pas un geste, un mot : ce que montrent les bulles, écrit à côté d'elles les premières fois
+## que l'on a la tête sous l'eau (BreathGauge).
+const BREATH := "souffle"
+const GESTURES: Array[String] = [TAKE, PLACE, HOIST, BREATH]
 ## Options du profil où sont les comptes.
-const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser", HOIST: "aide_se_hisser"}
+const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser", HOIST: "aide_se_hisser", BREATH: "aide_souffle"}
 
 ## L'autoload Session (profil local) ; null hors du jeu : rien n'est gardé.
 var _session: Node
-var _done := {TAKE: 0, PLACE: 0, HOIST: 0}
+var _done := {TAKE: 0, PLACE: 0, HOIST: 0, BREATH: 0}
 
 
 func _init(session: Node = null) -> void:
@@ -32,13 +35,18 @@ func _init(session: Node = null) -> void:
 		return
 	for gesture in GESTURES:
 		var stored: Variant = _session.get_option(OPTIONS[gesture], 0)
-		_done[gesture] = clampi(stored, 0, WS.LESSON_SUCCESSES) if stored is int else 0
+		_done[gesture] = clampi(stored, 0, needed(gesture)) if stored is int else 0
+
+
+## Combien de fois pour savoir `gesture`.
+static func needed(gesture: String) -> int:
+	return WS.BREATH_NAMED if gesture == BREATH else WS.LESSON_SUCCESSES
 
 
 ## Vrai si le joueur sait faire `gesture` (TAKE ou PLACE) : on ne le lui montre
 ## plus.
 func knows(gesture: String) -> bool:
-	return _done[gesture] >= WS.LESSON_SUCCESSES
+	return _done[gesture] >= needed(gesture)
 
 
 ## Vrai si tous les gestes sont appris : plus d'aide du tout.

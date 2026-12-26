@@ -752,7 +752,8 @@ func is_piste_finishing() -> bool:
 ## (Journal.next_piste) : aucune règle de jeu ici. Quand la piste affichée
 ## est faite : trait d'encre, effacement, puis la suivante.
 func _update_piste() -> void:
-	var shown := top_left.visible and pistes_shown and journal != null
+	# La tête sous l'eau, rien de la surface ne lui parle.
+	var shown := top_left.visible and pistes_shown and journal != null and not player.breath.under
 	if not shown:
 		_piste_line.visible = false
 		return
@@ -1100,6 +1101,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	player.interaction.block_taken.connect(_on_gesture_done.bind(GestureLessons.TAKE))
 	player.interaction.block_placed.connect(_on_gesture_done.bind(GestureLessons.PLACE))
 	player.hoisted.connect(func() -> void: lessons.succeeded(GestureLessons.HOIST))
+	breath_gauge.lessons = lessons
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
 	player.interaction.refused.connect(_on_aim_refused)
 	player.interaction.missed.connect(_on_aim_missed)
@@ -1400,6 +1402,7 @@ func _process(delta: float) -> void:
 		return
 	var waiting := player.waiting_for_terrain or veil.up
 	loading.visible = waiting
+	player.paused = pause_panel.visible or keys_panel.visible or image_panel.visible
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()
@@ -1785,7 +1788,9 @@ func _notification(what: int) -> void:
 
 ## Aide affichée selon la situation du joueur : des gestes à la façon d'AimHelp,
 ## [] s'il n'y a rien à dire. La barre sous la main se dit après les gestes à apprendre
-## (aim_gestures) ou ce que l'on tient (held_hint), jamais à leur place.
+## (aim_gestures) ou ce que l'on tient (held_hint), jamais à leur place. À l'eau, un bord qui
+## se prend passe avant E, qui marche toujours : on dit Espace tant que cela s'apprend, puis
+## plus rien ; E ne se dit que là où aucun bord ne se prend.
 func hint() -> Array[Dictionary]:
 	var out := _breath_hint()
 	if out.is_empty():
@@ -1793,11 +1798,12 @@ func hint() -> Array[Dictionary]:
 	if player.veiled or not out.is_empty() or player.hoist != null:
 		return out
 	out = held_hint()
-	if player.ledge != null and (learning_shown and not lessons.knows(GestureLessons.HOIST)):
-		out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
-	if player.raft_to_board() != null:
+	if player.ledge != null:
+		if learning_shown and not lessons.knows(GestureLessons.HOIST):
+			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
+	elif player.raft_to_board() != null:
 		out.append(_gesture(["interact"], RAFT_BOARD))
-	if player.nearest_raft() != null:
+	elif player.nearest_raft() != null:
 		if out.is_empty():
 			out = aim_gestures()
 		out.append(_gesture(["interact"], HELM_TAKE))
