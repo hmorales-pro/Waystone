@@ -85,7 +85,12 @@ extends SceneTree
 ## l'évanouissement de ce client. Chaque chute est envoyée une seule fois : vue
 ## par le serveur et pas comptée, c'est un échec.
 ## Jalon 11, troisième scénario (--role=raft_host / raft_client, monde
-## __test_reseau_radeau) : le radeau de l'hôte, devenu une cabane, navigue à 10
+## __test_reseau_radeau). D'abord un arbre : l'hôte le frappe à la main, l'invité voit
+## l'encoche du même côté, puis l'arbre tomber du même côté, et sa grille est la même (il
+## écrit ce qu'il voit dans TREE_FILE) ; revenu plus tard dans la partie, il y trouve la
+## souche. Puis l'hôte prend la barre : le radeau passe devant l'invité, dans l'eau, qui
+## s'y hisse d'un appui sur Espace, et l'hôte le voit à bord. Ensuite, le radeau de l'hôte,
+## devenu une cabane, navigue à 10
 ## blocs/s ; le client marche et saute à bord, et l'hôte le voit là où il est, à un
 ## demi-bloc près, dans le repère du radeau (le client écrit sa place dans RIDE_FILE).
 ## Puis le client part sans descendre ; le radeau va plus loin ; il revient, à bord, à la
@@ -247,6 +252,12 @@ const RIDE_SPOT := Vector3(0.0, 1.05, 0.8)
 ## coin est atteint.
 const RIDE_WALK: Array[Vector2] = [Vector2(-0.9, -0.1), Vector2(-0.9, 0.8), Vector2(0.1, 0.8), Vector2(0.1, -0.1)]
 const RIDE_CORNER := 0.25
+## L'arbre que l'hôte abat, vu de l'invité : ce qu'il en a vu, étape par étape.
+const TREE_FILE := "user://__test_reseau_arbre.json"
+## Le radeau que l'hôte barre quand l'invité s'y hisse : sa vitesse, et où l'invité nage,
+## à côté du pont (repère du radeau).
+const HOIST_SPEED := 2.0
+const HOIST_APART := 0.6
 ## Leurs lits, la nuit : celui de l'hôte, à terre (d'après le point d'arrivée), et la
 ## couchette qu'il pose à bord pour le client.
 const HOST_BED := Vector3i(3, 0, 0)
@@ -2160,7 +2171,7 @@ func _run_voyage_host() -> void:
 ## Le radeau devenu maison, en route, avec un passager (jalon 11).
 func _run_raft_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
+	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
 	if _session.start_host(WORLD_RAFT, SEED, PORT) != OK:
 		return _fail("impossible d'ouvrir le port %d" % PORT)
 	var player := await _start_game()
@@ -2183,15 +2194,17 @@ func _run_raft_host() -> void:
 	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
 	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
 	_log(CLIENT_AWAITED)
-	var guest := await _guest_aboard(r)
+	if not await _host_fells(player):
+		return
+	var guest := await _host_steers(player, r)
 	if guest == null:
-		return _fail("le client n'est pas monté à bord")
-	_log("le client est à bord, en %s" % guest.raft_local)
+		return
+	_teleport_host(player, r.position + Vector3(0, 4, 4))
 	# En route : on relève où l'hôte voit son passager, dans le repère du radeau.
 	r.max_speed = RIDE_SPEED - Wind.sail_boost(1, Wind.favor(server.vehicles.wind, r.yaw))
 	var raft: Raft = _game.rafts[r.id]
 	var seen: Array = []
-	var start := r.position
+	var start: Vector3 = course[0]
 	var t0 := Time.get_ticks_msec()
 	while not FileAccess.file_exists(RIDE_FILE) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		_steer(r)
@@ -2268,8 +2281,123 @@ func _run_raft_host() -> void:
 	_game.free()
 	_session.stop()
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
+	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
 	quit(0)
+
+
+## L'hôte abat un arbre à la main, sous les yeux de l'invité, qui dit ce qu'il en voit
+## (TREE_FILE) : avant le premier coup, après lui, puis une fois l'arbre tombé.
+func _host_fells(player: Player) -> bool:
+	var server: GameServer = _game.server
+	var world: World = _game.world
+	var tree := _trunk_near(world.shape.find_spawn_point())
+	if tree.w == 0:
+		_fail("aucun arbre libre près du départ")
+		return false
+	var t0 := Time.get_ticks_msec()
+	while server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	var foot := Vector3i(tree.x, tree.z, tree.y)
+	# D'un côté qui n'est pas celui que l'arbre montre à qui n'a rien vu.
+	var way := Vector2.from_angle(TAU * (Felling.own_side(tree) + Felling.WAYS / 2 - 3) / Felling.WAYS)
+	_teleport_host(player, Vector3(foot) + Vector3(0.5 + way.x * 2.2, 0.6, 0.5 + way.y * 2.2))
+	var side := Felling.side(tree, player.global_position)
+	if await _hear_step(0, player) == null:
+		_fail("l'invité n'a pas l'arbre %s sous les yeux" % foot)
+		return false
+	var fell := []
+	var keep := func(_f: Felling, sens: int) -> void: fell.append(sens)
+	server.tree_fell.connect(keep)
+	player.interaction.target = foot
+	if side == Felling.own_side(tree) or not player.interaction.press_break() or Felling.read(world.shape, world.edits, tree).log_count() != CLIENT_TRUNK - 1:
+		_fail("le premier coup de l'hôte ne porte pas (côté %d)" % side)
+		return false
+	var notch: Variant = await _hear_step(1, player)
+	if notch == null or int(notch["side"]) != side or int(notch["logs"]) != CLIENT_TRUNK - 1 or _game.forest.entames.cote_de(Entames.cellule_de(tree), tree) != side:
+		_fail("l'encoche : du côté %d chez l'hôte, l'invité voit %s" % [side, notch])
+		return false
+	for i in CLIENT_TRUNK - 2:
+		player.interaction.target = foot
+		player.interaction.press_break()
+		await _until_frames(player, 12)
+	server.tree_fell.disconnect(keep)
+	var grid := _tree_grid(tree)
+	var seen: Variant = await _hear_step(2, player)
+	if fell.size() != 1 or seen == null or int(seen["sens"]) != fell[0] or seen["grid"].map(func(v: float) -> int: return int(v)) != grid or grid.count(-1) != 1:
+		_fail("la chute : %s chez l'hôte, l'invité a vu %s" % [fell, seen])
+		return false
+	_log("arbre abattu : l'invité voit l'encoche du même côté (%d), la chute du même côté (%d), et la même grille" % [side, fell[0]])
+	return true
+
+
+## Les blocs d'origine de l'arbre `tree`, un par un : -1 encore là, sinon ce qu'il y a.
+func _tree_grid(tree: Vector4i) -> Array:
+	return ForetView.blocs_de(_game.world.shape, tree).map(func(p: Vector3i) -> int: return _game.world.edits.get_raw_block(p))
+
+
+## Ce que l'autre joueur a écrit dans TREE_FILE à l'étape `n`, ou null.
+func _hear_step(n: int, player: Player) -> Variant:
+	var heard := [null]
+	var there := await _until(player, func() -> bool:
+		if FileAccess.file_exists(TREE_FILE):
+			heard[0] = JSON.parse_string(FileAccess.get_file_as_string(TREE_FILE))
+		return heard[0] is Dictionary and int(heard[0]["step"]) == n)
+	return heard[0] if there else null
+
+
+## `n` images de physique sur place.
+func _until_frames(player: Player, n: int) -> void:
+	var left := [n]
+	await _until(player, func() -> bool:
+		left[0] -= 1
+		return left[0] < 0)
+
+
+## L'hôte barre, comme un joueur (E, puis la touche avancer), dès que l'invité nage à côté
+## du pont ; celui-ci s'y hisse en route. Revient l'invité, à bord, ou null.
+func _host_steers(player: Player, r: VehicleManager.RaftData) -> ServerPlayer:
+	var server: GameServer = _game.server
+	var raft: Raft = _game.rafts[r.id]
+	var usual := r.max_speed
+	_teleport_host(player, raft.global_transform * r.shape.seat)
+	player.flying = false
+	await _until_frames(player, 10)
+	server.request_drive.rpc_id(WS.SERVER_PEER_ID, r.id)
+	if not await _until(player, func() -> bool: return player.driving_raft == raft):
+		_fail("l'hôte n'a pas pris la barre")
+		return null
+	var guest: ServerPlayer = null
+	var swims := func() -> bool:
+		for id: int in server.players:
+			var p: ServerPlayer = server.players[id]
+			if id != WS.SERVER_PEER_ID and p.raft_id == 0 and p.position.y < WS.SEA_LEVEL and p.position.distance_to(r.position) < 6.0:
+				return true
+		return false
+	if not await _until(player, swims):
+		_fail("l'invité n'est pas venu nager à côté du radeau")
+		return null
+	r.max_speed = maxf(HOIST_SPEED - Wind.sail_boost(1, Wind.favor(server.vehicles.wind, r.yaw)), 0.2)
+	_hold("move_forward", true)
+	guest = await _guest_aboard(r)
+	var speed := r.speed
+	var driver := r.driver_peer
+	_hold("move_forward", false)
+	r.max_speed = usual
+	if guest == null or driver != WS.SERVER_PEER_ID or speed < 1.0:
+		_fail("l'invité ne s'est pas hissé à bord en route (%s, barreur %d, %.1f blocs/s)" % [guest, driver, speed])
+		return null
+	# Vu de l'hôte, il est sur le pont, là où il se dit.
+	var other: RemotePlayer = _game.remote_players[guest.peer_id]
+	if not await _until(player, func() -> bool:
+			return (raft.global_transform.affine_inverse() * other.global_position).distance_to(guest.raft_local) < RIDE_GAP and raft.shape.stands(guest.raft_local)):
+		_fail("l'hôte voit l'invité en %s, à bord, et non en %s" % [raft.global_transform.affine_inverse() * other.global_position, guest.raft_local])
+		return null
+	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
+	if not await _until(player, func() -> bool: return player.driving_raft == null and r.driver_peer == 0):
+		_fail("l'hôte n'a pas lâché la barre")
+		return null
+	_log("l'hôte à la barre, à %.1f blocs/s : l'invité s'est hissé à bord, en %s" % [speed, guest.raft_local])
+	return guest
 
 
 ## Deux bases de l'hôte, une pierre de passage dans chacune ; `guest` n'est d'abord invité
@@ -2399,8 +2527,9 @@ func _run_raft_client() -> void:
 	var raft := _raft_named(HOST_NICK)
 	if raft == null or not raft.shape.cells.values().has(Blocks.SAIL):
 		return _fail("la cabane de l'hôte n'est pas là")
-	await _fly_to(player, raft.global_transform * (RIDE_SPOT + Vector3(0, 1.5, 0)))
-	player.flying = false
+	var tree := _trunk_near(_game.world.shape.find_spawn_point())
+	if not await _client_sees_fall(player, tree) or not await _client_hoists(player, raft):
+		return
 	player.global_position = raft.global_transform * RIDE_SPOT
 	# Il marche et saute à bord, d'un bout à l'autre, regard vers l'avant du radeau.
 	var places: Array = []
@@ -2475,7 +2604,7 @@ func _run_raft_client() -> void:
 		return _fail("l'hôte n'est pas vu dans son lit, à terre (%s)" % [bed])
 	_log("la nuit a passé, il est %s ; l'hôte est vu dans son lit, à terre" % _game.sky.clock_text())
 	_tell(PASSAGE_FILE, {}) # vu : il peut se lever
-	if not await _client_passages(player):
+	if not await _client_passages(player) or not await _client_finds_stump(player, tree):
 		return
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
@@ -2486,6 +2615,84 @@ func _run_raft_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## L'invité regarde l'hôte abattre `tree`, et écrit ce qu'il en voit, étape par étape.
+func _client_sees_fall(player: Player, tree: Vector4i) -> bool:
+	var forest: ForetView = _game.forest
+	var cuts := forest.entames
+	var cell := Entames.cellule_de(tree)
+	await _fly_to(player, Vector3(tree.x + 5.5, tree.w + 3.5, tree.y + 5.5))
+	if not await _until(player, func() -> bool: return forest._entier_de_region(cell) and forest.is_idle()):
+		_fail("l'arbre %s n'est pas dessiné" % tree)
+		return false
+	_tell(TREE_FILE, {"step": 0})
+	if not await _until(player, func() -> bool: return cuts._arbres.has(cell) and cuts._arbres[cell]["coupe"] != null and cuts.au_repos()):
+		_fail("l'encoche ne se voit pas chez l'invité")
+		return false
+	_tell(TREE_FILE, {"step": 1, "side": cuts._cotes.get(cell, -1), "logs": (cuts._arbres[cell]["f"] as Felling).log_count()})
+	var sens := [null]
+	if not await _until(player, func() -> bool:
+			for node in cuts.get_children():
+				if node is ArbreChute and (node as ArbreChute).avant.tree == tree:
+					sens[0] = (node as ArbreChute).sens
+			return sens[0] != null and cuts.au_repos() and Entames.est_souche(Felling.read(_game.world.shape, _game.world.edits, tree))):
+		_fail("l'invité ne voit pas l'arbre tomber (%s)" % [sens])
+		return false
+	_tell(TREE_FILE, {"step": 2, "sens": sens[0], "grid": _tree_grid(tree)})
+	_log("l'hôte abat un arbre : l'encoche, la chute, la souche")
+	return true
+
+
+## Dans l'eau, à côté du pont, l'hôte à la barre : un appui sur Espace, et il s'y hisse.
+func _client_hoists(player: Player, raft: Raft) -> bool:
+	var beside := Vector3(raft.shape.deck.end.x + HOIST_APART, 0.0, raft.shape.deck.get_center().y - 0.5)
+	await _fly_to(player, raft.global_transform * (beside + Vector3(1.0, 2.0, 0.0)))
+	var from := raft.global_transform * beside
+	player.global_position = Vector3(from.x, WS.SEA_LEVEL - WS.SWIM_FLOAT, from.z)
+	player.flying = false
+	if not await _until(player, func() -> bool: return raft.velocity_at(raft.global_position).length() > HOIST_SPEED * 0.5):
+		_fail("l'hôte ne barre pas")
+		return false
+	var said: String = _game.hud.hint_text()
+	_hold("jump", true)
+	await _frames_wait(3)
+	_hold("jump", false)
+	var climbed := false
+	var steered := 0 # qui tenait la barre quand il a pris le bord
+	var t0 := Time.get_ticks_msec()
+	while not (player.is_on_floor() and player.raft_under() == raft) and Time.get_ticks_msec() - t0 < TIMEOUT_MS / 4:
+		await _with_other()
+		await physics_frame
+		if player.hoist != null and not climbed:
+			climbed = true
+			steered = raft.driver_peer
+	if not climbed or player.raft_under() != raft or steered != WS.SERVER_PEER_ID or not said.contains(Hud.RAFT_BOARD):
+		_fail("l'invité ne s'est pas hissé à bord (%s, %s, barreur %d, l'aide disait « %s »)" % [climbed, raft.global_transform.affine_inverse() * player.global_position, steered, said])
+		return false
+	await _frames_wait(30)
+	if player.raft_under() != raft:
+		_fail("hissé, puis retombé (%s)" % (raft.global_transform.affine_inverse() * player.global_position))
+		return false
+	_log("hissé à bord d'un appui, l'hôte à la barre (« %s »)" % said)
+	return await _until(player, func() -> bool: return raft.driver_peer != WS.SERVER_PEER_ID)
+
+
+## Revenu dans la partie après la chute : la souche est là, chez lui aussi, dessinée du
+## côté que l'arbre montre à qui n'a rien vu.
+func _client_finds_stump(player: Player, tree: Vector4i) -> bool:
+	var forest: ForetView = _game.forest
+	var cell := Entames.cellule_de(tree)
+	await _fly_to(player, Vector3(tree.x + 4.5, tree.z + 3.5, tree.y + 0.5))
+	if not await _until(player, func() -> bool: return forest._regions.has(ForetView._region_de(cell)) and forest.is_idle() and forest.entames._montrees.has(cell)):
+		_fail("la souche ne se voit pas à son retour")
+		return false
+	var left := Felling.read(_game.world.shape, _game.world.edits, tree)
+	if left.cells() != [Vector3i(tree.x, tree.z, tree.y)] or forest.entames.cote_de(cell, tree) != Felling.own_side(tree):
+		_fail("à son retour, il reste %s de l'arbre, coupé du côté %d" % [left.cells(), forest.entames.cote_de(cell, tree)])
+		return false
+	_log("revenu après la chute : la souche %s est là" % left.cells()[0])
+	return true
 
 
 ## Les pierres de passage de l'hôte, vues de son invité.
