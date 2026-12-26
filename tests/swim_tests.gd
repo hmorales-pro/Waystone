@@ -152,6 +152,11 @@ func _test_out_of_breath() -> void:
 				for i in 5:
 					server._runs_out_of_breath(diver, 1.0)
 				t.check(diver.breath.is_full() == own, "souffle retenu : %s" % ("rien ne baisse chez l'hôte" if own else "l'invité en perd"))
+				diver.breath.left = 5.0
+				diver.position.y = WS.SEA_LEVEL
+				for i in int(WS.BREATH_BACK_SECONDS) + 1:
+					server._runs_out_of_breath(diver, 1.0)
+				t.check(diver.breath.is_full(), "en pause à la surface, il se refait, comme la jauge le montre")
 			server.breath_held = false
 		server.players.erase(5)
 		t._drop_stub_game(server)

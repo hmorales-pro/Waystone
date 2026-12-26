@@ -19,7 +19,9 @@ func run() -> void:
 	t._test("arbre coupé : une encoche du côté où l'on frappe", _test_notch)
 	t._test("arbre coupé : une feuille seule se voit et se vise", _test_lonely_leaves)
 	t._test_async("arbre coupé : dans la forêt, du premier coup à la souche", _test_forest)
+	t._test_async("arbre coupé : ce qu'on bâtit contre sa couronne ferme l'encoche", _test_built_around)
 	t._test_async("arbre coupé : visé dans une partie", _test_aim)
+	t._test_async("arbre coupé : le bouton gardé se relâche quand il tombe", _test_button)
 	t._test_async("arbre coupé : en cubes, rien de plus", _test_cubes)
 
 
@@ -286,6 +288,60 @@ func _test_forest() -> void:
 	world.free()
 
 
+## Un bloc posé tout contre sa couronne (parfois dans la cellule d'à côté), ce qui le
+## soutient plus bas, un bloc au-dessus de sa souche : l'image suit la règle (Felling).
+func _test_built_around() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var world := TreesWorld.new(shape)
+	var forest := ForetView.new()
+	var me := Node3D.new()
+	t.root.add_child(me)
+	forest.world = world
+	forest.allure = (load(PEINT) as GDScript).new()
+	forest.player = me
+	var next_door := 0
+	for tree: Vector4i in trees.trees(shape):
+		var n := tree.w - tree.z
+		var cell := Entames.cellule_de(tree)
+		var f := Felling.read(shape, world.edits, tree)
+		var leaf: Vector3i = f.leaves.filter(func(p: Vector3i) -> bool: return p.x == tree.x + WS.TREE_CROWN_RADIUS).back()
+		var spot := leaf + Vector3i.RIGHT
+		var ground := shape.surface_height(spot.x, spot.z)
+		if ground >= spot.y or shape.block_at(spot.x, spot.y, spot.z) != Blocks.AIR:
+			continue # une pente : rien n'y pend
+		next_door += int(WorldFeatures.cell_of(spot.x, WS.TREE_CELL) != cell.x)
+		me.global_position = Vector3(tree.x + 3.0, tree.z, tree.y + 0.5)
+		if not forest.is_inside_tree():
+			t.root.add_child(forest)
+		await until(func() -> bool: return forest._regions.has(ForetView._region_de(cell)) and forest.is_idle())
+		var cuts := forest.entames
+		world.apply_block_change(trees.log_at(tree, n - 1), Blocks.AIR)
+		await until(func() -> bool: return cuts.au_repos() and cuts._arbres.has(cell))
+		t.check(cuts._arbres[cell]["coupe"] != null, "entamé : son encoche")
+		world.apply_block_change(spot, Blocks.PLANKS)
+		await until(func() -> bool: return cuts.au_repos())
+		t.check(cuts._arbres[cell]["coupe"] == null, "une planche contre sa couronne, rien dessous : il ne tombera pas, plus d'encoche (%s)" % (spot - trees.log_at(tree, 0)))
+		for y in range(ground, spot.y):
+			world.apply_block_change(Vector3i(spot.x, y, spot.z), Blocks.PLANKS)
+		await until(func() -> bool: return cuts.au_repos())
+		t.check(cuts._arbres[cell]["coupe"] != null, "un mur dessous, jusqu'au sol : elle revient")
+		for y in range(ground, spot.y + 1):
+			world.apply_block_change(Vector3i(spot.x, y, spot.z), Blocks.AIR)
+		for p: Vector3i in Felling.read(shape, world.edits, tree).cells():
+			if p != trees.log_at(tree, 0):
+				world.apply_block_change(p, Blocks.AIR)
+		await until(func() -> bool: return cuts.au_repos())
+		var stump: Dictionary = drawn(shape, world.edits, forest.allure, tree, cuts.cote_de(cell, tree))
+		world.apply_block_change(trees.log_at(tree, 1), Blocks.LANTERN)
+		await until(func() -> bool: return cuts.au_repos())
+		t.check(Felling.read(shape, world.edits, tree).carries and (drawn(shape, world.edits, forest.allure, tree, cuts.cote_de(cell, tree))["bois"][0] as ArbreTaille).pos == (stump["bois"][0] as ArbreTaille).pos,
+			"une lanterne posée sur la souche ne la change pas")
+	t.check(next_door > 0, "vérifié d'une cellule à l'autre aussi (%d)" % next_door)
+	forest.free()
+	me.free()
+	world.free()
+
+
 func until(done: Callable) -> void:
 	var t0 := Time.get_ticks_msec()
 	while not done.call() and Time.get_ticks_msec() - t0 < 30000:
@@ -322,6 +378,59 @@ func _test_aim() -> void:
 			hit = forest.aim(at + Vector3(to) * 3.0, -Vector3(to), 4.0)
 			found += int(not hit.is_empty() and hit["position"] == alone)
 		t.check(found > 0, "une feuille seule se vise (%s, de %d côtés%s)" % [alone, found, ", sa boule" if forest.entames.est_seule(cell, alone) else ""])
+	t._stop_game()
+
+
+## Un vrai appui, gardé : l'arbre tombé, plus rien ne se creuse derrière, que ce soit lui ou
+## un autre qui l'ait abattu.
+func _test_button() -> void:
+	var player: Player = await t._start_game()
+	var world: World = t._game.world
+	var server: GameServer = t._game.server
+	var it := player.interaction
+	var tree: Vector4i = trees.trees(world.shape)[0]
+	player.set_physics_process(false)
+	player.global_position = Vector3(tree.x + 2.5, tree.z + 0.5, tree.y + 0.5)
+	await until(func() -> bool: return world.is_block_loaded(Vector3i(tree.x, tree.w, tree.y)))
+	it.set_physics_process(false) # la visée est donnée ici, coup par coup
+	var foot: Vector3i = trees.log_at(tree, 0)
+	var press := InputEventAction.new()
+	press.action = "break_block"
+	press.pressed = true
+	var regrow := func() -> void:
+		for p in ForetView.blocs_de(world.shape, tree):
+			server._set_block(p, world.shape.block_at(p.x, p.y, p.z))
+	# À la main : gardé d'un coup à l'autre, relâché au dernier.
+	regrow.call() # le monde d'essai garde ce qu'un autre essai y a coupé
+	it.target = foot
+	it._unhandled_input(press)
+	for k in tree.w - tree.z - 2:
+		t.check(it._held_action == BlockInteraction.HELD_BREAK and world.get_block(trees.log_at(tree, 1)) == Blocks.LOG, "coup %d : le bouton reste gardé" % (k + 1))
+		it.try_break()
+	t.check(it._held_action == BlockInteraction.HELD_NONE and world.get_block(trees.log_at(tree, 1)) == Blocks.AIR and world.get_block(foot) == Blocks.LOG, "il tombe : le bouton est relâché, la souche reste")
+	# À la hache : dès le premier appui.
+	regrow.call()
+	server.get_player(WS.SERVER_PEER_ID).inventory.add_item("waystone:axe")
+	server._send_inventory(server.get_player(WS.SERVER_PEER_ID))
+	it.target = foot
+	it._unhandled_input(press)
+	t.check(it._held_action == BlockInteraction.HELD_NONE and world.get_block(trees.log_at(tree, 1)) == Blocks.AIR and world.get_block(foot) == Blocks.LOG, "la hache : relâché dès cet appui, la souche reste")
+	# Un ami l'abat pendant qu'il le frappe ; et l'arbre d'à côté ne le concerne pas.
+	regrow.call()
+	var f := Felling.read(world.shape, world.edits, tree)
+	for aims: Array in [[foot, BlockInteraction.HELD_NONE], [f.leaves[0], BlockInteraction.HELD_NONE], [foot + Vector3i.DOWN, BlockInteraction.HELD_BREAK]]:
+		it._new_press()
+		it._held_action = BlockInteraction.HELD_BREAK
+		it.target = aims[0]
+		t._game.receive_tree_fell(f.to_network(3, 77))
+		t.check(it._held_action == aims[1], "abattu par un ami, il visait %s : « %s »" % [aims[0] - foot, it._held_action])
+	it._held_action = BlockInteraction.HELD_PLACE
+	it.target = foot
+	t._game.receive_tree_fell(f.to_network(3, 77))
+	t.check(it._held_action == BlockInteraction.HELD_PLACE, "qui bâtit continue")
+	it._held_action = BlockInteraction.HELD_NONE
+	it.set_physics_process(true)
+	player.set_physics_process(true)
 	t._stop_game()
 
 

@@ -871,8 +871,8 @@ func receive_tree_fell(tree: Array) -> void:
 			world.apply_block_change(cell, Blocks.AIR)
 	if forest != null:
 		forest.tomber(before, int(tree[2]))
-	if local_player != null and int(tree[3]) == multiplayer.get_unique_id():
-		local_player.interaction.let_go() # le bouton gardé ne creuse pas ce qui était derrière
+	if local_player != null:
+		local_player.interaction.tree_fell(before.tree)
 
 
 func receive_inventory(data: Dictionary) -> void:

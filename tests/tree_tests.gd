@@ -89,6 +89,8 @@ func _test_rule() -> void:
 			t.check(hit["logs"] == [log_at(tree, n - 1 - k)] and hit["next"] == (Felling.Next.FALL if fall else Felling.Next.LOG)
 				and hit["leaves"] == (f.leaves if fall else []), "coup %d sur %d : %s" % [k + 1, n, hit["next"]])
 			t.check(Felling.first_taken(shape, edits, aim) == log_at(tree, n - 1 - k), "ce que devine le joueur")
+			var guess := Felling.guess(shape, edits, aim)
+			t.check(guess["falls"] == fall and (guess["tree"] as Felling).tree == tree, "et s'il le voit déjà tomber (%s)" % guess["falls"])
 			take(shape, edits, hit["logs"] + hit["leaves"])
 		t.check(is_equal_approx(last, WS.NOTCH_MOST), "au bord de tomber : l'entaille au plus profond (%s)" % last)
 		f = Felling.read(shape, edits, tree)
@@ -98,6 +100,8 @@ func _test_rule() -> void:
 		for i in n:
 			var hit := f.strike(log_at(tree, i), 5)
 			t.check(hit["next"] == Felling.Next.FALL and hit["logs"].size() == n - 1 and not hit["logs"].has(log_at(tree, 0)), "hache : d'un coup, la souche reste")
+		t.check(Felling.guess(shape, ChunkEdits.new(), log_at(tree, 0), 5)["falls"] and not Felling.guess(shape, ChunkEdits.new(), log_at(tree, 0), 5, 2)["falls"]
+			and Felling.guess(shape, ChunkEdits.new(), f.leaves[3], 5) == {"first": f.leaves[3], "tree": null, "falls": false}, "deviné : la hache l'abat, sauf sac presque plein ; une feuille, non")
 		t.check(f.strike(log_at(tree, 0), 5, 2)["logs"].size() == 2 and f.strike(log_at(tree, 0), 5, 2)["next"] == Felling.Next.LOG, "un sac presque plein : deux rondins, et l'arbre tient")
 		# Une feuille : elle seule.
 		t.check(f.strike(f.leaves[3], 0)["next"] == Felling.Next.BLOCK, "une feuille : elle seule")

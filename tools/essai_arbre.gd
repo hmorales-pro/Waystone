@@ -314,8 +314,6 @@ func mesurer(n: int) -> void:
 			foret.entames.pire = 0
 			server.handle_break(WS.SERVER_PEER_ID, milieu)
 			var tombe := world.get_block(milieu) != Blocks.LOG
-			if not tombe and not foret.entames._frissons.has(cellule_de(t)):
-				foret.frapper(cellule_de(t), Felling.side(t, sp.position))
 			await calme()
 			while foret.entames.copeaux.visible or foret.entames.get_children().any(func(x: Node) -> bool: return x is ArbreChute):
 				await process_frame
@@ -345,7 +343,6 @@ func portes(t: Vector4i) -> Array[Vector3i]:
 ## coup, puis la chute et la souche. `d` : d'où on la regarde.
 func abattage(nom: String, t: Vector4i, d: String) -> void:
 	var c := cote(t)
-	var cellule := cellule_de(t)
 	var foret: ForetView = game.forest
 	var pied := Vector3(t.x + 0.5, t.z, t.y + 0.5)
 	var ici := pied + Vector3(c.x, 0, c.y) * 2.4
@@ -382,8 +379,6 @@ func abattage(nom: String, t: Vector4i, d: String) -> void:
 		foret.entames.pire = 0
 		var refus := server.handle_break(WS.SERVER_PEER_ID, Vector3i(t.x, t.z + 1, t.y))
 		var tombe := world.get_block(Vector3i(t.x, t.z + 1, t.y)) != Blocks.LOG
-		if not foret.entames._frissons.has(cellule) and not tombe:
-			foret.frapper(cellule, Felling.side(t, ici)) # tant que le serveur ne le dit pas
 		if tombe:
 			Engine.time_scale = 1.0
 			break

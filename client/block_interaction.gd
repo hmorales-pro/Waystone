@@ -131,6 +131,7 @@ var _press := 0
 var _press_done := -1
 var _refusal_said := false
 var _press_tried := false
+var _struck := Vector4i.ZERO # le dernier arbre frappé depuis cet appui (WorldFeatures.tree_cell)
 ## Dernière demande à bord de cet appui : pas deux fois la même tant que le radeau
 ## n'a pas changé (le serveur l'a refusée, ou n'a pas encore répondu).
 var _raft_sent := []
@@ -455,6 +456,7 @@ func _new_press() -> void:
 	_explained_block = null
 	_refusal_said = false
 	_press_tried = false
+	_struck = Vector4i.ZERO
 	_raft_sent = []
 	_raft_answers.clear()
 
@@ -516,10 +518,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		# bloc derrière elle quand elle s'enfuit.
 		_held_action = HELD_NONE
 	elif event.is_action_pressed("break_block"):
-		press_break()
 		# Appuyé sur un rocher, le bouton gardé ne prend ni ne pose rien à côté :
-		# le rocher s'effacerait sans que personne l'ait voulu.
+		# le rocher s'effacerait sans que personne l'ait voulu. Gardé avant le coup :
+		# l'arbre qu'il abat le fait oublier (tree_fell).
 		_held_action = HELD_NONE if aims_rock else HELD_BREAK
+		press_break()
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
 		press_place()
@@ -804,9 +807,16 @@ func try_break() -> bool:
 		_refuse(FULL_TEXT % [player.inventory.get_count(drop), Blocks.get_display_name(drop)])
 		return false
 	var tool := ToolEffects.tool_for(player.inventory, current)
-	var first := Felling.first_taken(_world().shape, _world().edits, pos)
+	var blow := Felling.guess(_world().shape, _world().edits, pos,
+		0 if tool.is_empty() else int(Items.tool_of(tool, player.inventory.items_registry).get("extra", 0)),
+		WS.STACK_MAX - player.inventory.get_count(Blocks.LOG))
+	var first: Vector3i = blow["first"]
 	_ask(Blocks.drop_of(current), 1, first)
-	_show_strike(first)
+	if blow["tree"] != null:
+		_struck = (blow["tree"] as Felling).tree
+		_show_strike()
+		if blow["falls"] and not (blow["tree"] as Felling).cells().any(is_kept_from_me):
+			let_go() # sans attendre la réponse : le tronc parti, le coup suivant creuserait derrière
 	_predict(first, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	_send_gesture(WS.GESTURE_DIG, tool)
@@ -815,13 +825,17 @@ func try_break() -> bool:
 
 ## Chez un invité, un coup sur un arbre se voit tout de suite, comme le bloc qui s'en va :
 ## son encoche s'ouvre déjà du bon côté (Entames.frapper).
-func _show_strike(taken: Vector3i) -> void:
+func _show_strike() -> void:
 	var relief := _world().relief
-	if multiplayer.is_server() or relief == null or not is_instance_valid(relief.forest):
-		return
-	var tree := Felling.tree_at(_world().shape, taken)
-	if tree != Vector4i.ZERO and _world().get_block(taken) == Blocks.LOG:
-		relief.forest.entames.frapper(Entames.cellule_de(tree), Felling.side(tree, player.global_position), true)
+	if not multiplayer.is_server() and relief != null and is_instance_valid(relief.forest):
+		relief.forest.entames.frapper(Entames.cellule_de(_struck), Felling.side(_struck, player.global_position), true)
+
+
+## L'arbre `t` vient de tomber, abattu par lui ou par un autre : s'il y tenait le bouton,
+## il faudra cliquer de nouveau, et rien de ce qui était derrière ne se creuse.
+func tree_fell(t: Vector4i) -> void:
+	if _held_action == HELD_BREAK and (_struck == t or target != null and _world() != null and Felling.tree_at(_world().shape, target) == t):
+		let_go()
 
 
 ## Oublie le bouton gardé : il faudra cliquer de nouveau.

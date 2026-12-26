@@ -120,8 +120,8 @@ var _sync_timer: Timer
 var _animal_timer: Timer
 var _time_timer: Timer
 ## Vrai tant que le joueur de l'hôte retient son souffle (en pause, seul dans sa partie) : il
-## l'écrit ici lui-même, même programme, aucun message. Son souffle ne se compte pas, comme
-## chez lui ; celui des autres, toujours.
+## l'écrit ici lui-même, même programme, aucun message (Player.holds_breath). La tête sous
+## l'eau, son souffle ne se compte alors pas, comme chez lui ; celui des autres, toujours.
 var breath_held := false
 ## Heure du monde en jours écoulés (voir DayCycle) : avance dans
 ## _physics_process, sauvegardée dans world.json.
@@ -1868,10 +1868,11 @@ func body_tick(delta: float) -> void:
 ## Compte le souffle de `p` ; vrai s'il vient de s'évanouir. Il ne commence à y perdre des
 ## forces que WS.BREATH_GRACE secondes après la fin : le temps de remonter de lui-même.
 func _runs_out_of_breath(p: ServerPlayer, delta: float) -> bool:
-	if breath_held and p.peer_id == WS.SERVER_PEER_ID:
-		return false
+	var under := p.arrived and Breath.is_under(p.eye_position(), world.get_block)
+	if under and breath_held and p.peer_id == WS.SERVER_PEER_ID:
+		return false # retenu ; à l'air il se refait, en pause aussi, comme chez lui (Player._breathe)
 	var before := p.breath.spent
-	p.breath.step(delta, p.arrived and Breath.is_under(p.eye_position(), world.get_block))
+	p.breath.step(delta, under)
 	if p.body.gasp(Breath.forces_lost(before, p.breath.spent)) <= 0:
 		return false
 	if p.body.is_fainted():

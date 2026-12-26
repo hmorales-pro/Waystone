@@ -245,16 +245,26 @@ static func _is_clear(t: Vector4i, w: int, blocked: Callable) -> bool:
 	return true
 
 
-## Le bloc que prendra d'abord un coup sur `pos` : lui, ou le plus haut rondin de
-## l'arbre (ce que devine un joueur chez lui, en attendant le serveur).
-static func first_taken(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> Vector3i:
+## Ce que devine un joueur d'un coup sur `pos`, en attendant le serveur (`more` et `room`
+## comme `strike`) : {first (le bloc qui part d'abord : lui, ou le plus haut rondin de
+## l'arbre), tree (l'arbre où l'on prend du bois, ou null), falls (il tombe)}.
+static func guess(shape: WorldShape, edits: ChunkEdits, pos: Vector3i, more := 0, room := 99) -> Dictionary:
+	var out := {"first": pos, "tree": null, "falls": false}
 	if edits.get_raw_block(pos) >= 0 or shape.block_at(pos.x, pos.y, pos.z) != Blocks.LOG:
-		return pos
+		return out
 	var t := tree_at(shape, pos)
 	if t == Vector4i.ZERO:
-		return pos
-	var hit := read(shape, edits, t).strike(pos, 0)
-	return hit["logs"][0] if not (hit["logs"] as Array).is_empty() else pos
+		return out
+	var f := read(shape, edits, t)
+	var hit := f.strike(pos, more, room)
+	if not (hit["logs"] as Array).is_empty():
+		out = {"first": hit["logs"][0], "tree": f, "falls": hit["next"] == Next.FALL}
+	return out
+
+
+## Le bloc que prendra d'abord un coup sur `pos` (guess).
+static func first_taken(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> Vector3i:
+	return guess(shape, edits, pos)["first"]
 
 
 ## L'arbre avant le dernier coup, pour ceux qui le voient tomber : [cellule, sens,

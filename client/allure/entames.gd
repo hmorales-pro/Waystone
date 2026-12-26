@@ -100,14 +100,20 @@ func est_seule(c: Vector2i, p: Vector3i) -> bool:
 # --- Ce qui arrive ----------------------------------------------------------------------
 
 ## Le bloc `p` a changé : l'arbre de sa cellule est à relire, s'il en est, ou s'il le touche.
+## Un arbre déjà entamé dépend aussi de ce qui est bâti contre sa couronne, parfois dans la
+## cellule d'à côté, et de ce qui le soutient plus bas (Felling : « il porte quelque chose »).
 func bloc_change(p: Vector3i) -> void:
-	var c := Vector2i(WorldFeatures.cell_of(p.x, WS.TREE_CELL), WorldFeatures.cell_of(p.z, WS.TREE_CELL))
-	if _a_lire.has(c):
-		return
-	var t := WorldFeatures.tree_cell(foret.world.shape, c.x, c.y)
-	var r := WS.TREE_CROWN_RADIUS
-	if t.w != 0 and absi(p.x - t.x) <= r and absi(p.z - t.y) <= r and p.y >= t.z and p.y <= t.w + 2:
-		revoir(c)
+	var ici := Vector2i(WorldFeatures.cell_of(p.x, WS.TREE_CELL), WorldFeatures.cell_of(p.z, WS.TREE_CELL))
+	for cz in range(WorldFeatures.cell_of(p.z - 1, WS.TREE_CELL), WorldFeatures.cell_of(p.z + 1, WS.TREE_CELL) + 1):
+		for cx in range(WorldFeatures.cell_of(p.x - 1, WS.TREE_CELL), WorldFeatures.cell_of(p.x + 1, WS.TREE_CELL) + 1):
+			var c := Vector2i(cx, cz)
+			var entame := _arbres.has(c) or _travaux.has(c) or _prets.has(c)
+			if _a_lire.has(c) or not entame and c != ici:
+				continue
+			var t := WorldFeatures.tree_cell(foret.world.shape, cx, cz)
+			var r := WS.TREE_CROWN_RADIUS + int(entame)
+			if t.w != 0 and absi(p.x - t.x) <= r and absi(p.z - t.y) <= r and p.y <= t.w + 2 and (entame or p.y >= t.z):
+				revoir(c)
 
 
 ## Un bloc de l'arbre de la cellule `c` a changé.
@@ -479,7 +485,7 @@ static func preparer(f: Felling, pose: Array, cote: int, dessins: Dictionary, om
 	var morceaux := []
 	if part > 0.0:
 		garde = ArbreTaille.Garde.ENCOCHE
-	elif f.log_count() == 1 and f.logs[0] and not f.carries:
+	elif f.log_count() == 1 and f.logs[0] and (est_souche(f) or not f.carries): # bâtir au-dessus d'une souche n'y change rien
 		garde = ArbreTaille.Garde.SOUCHE
 		part = WS.NOTCH_MOST
 	elif f.log_count() < f.logs.size():
