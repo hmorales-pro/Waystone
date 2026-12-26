@@ -19,7 +19,7 @@ extends RefCounted
 ## celles en boucle (s'asseoir, regarder les étoiles) prennent tout le corps,
 ## jusqu'au premier pas (emote_should_stop).
 
-enum State { IDLE, WALK, RUN, AIR, SWIM, HELM }
+enum State { IDLE, WALK, RUN, AIR, SWIM, HELM, CLIMB }
 
 ## Pivots animés (les autres restent à leur place).
 const JOINTS: Array[String] = ["hips", "spine", "head", "shoulder_l", "shoulder_r", "elbow_l", "elbow_r",
@@ -96,6 +96,8 @@ const SWIM_KICK := 0.32
 const SWIM_KICKS_PER_STROKE := 3.0
 const SWIM_KNEE := 0.35
 const SWIM_ROLL := 0.3
+## Le corps suit sa trace : jusqu'à la verticale en plongeant (x) comme en remontant (y).
+const SWIM_PITCHES := Vector2(-2.7, -0.1)
 const TREAD_RATE := 1.4
 const TREAD_RISE := -0.5
 const TREAD_BOB := 0.05
@@ -104,6 +106,11 @@ const TREAD_ARM := Vector2(0.55, 0.3)
 const TREAD_ELBOW := 0.8
 const TREAD_LEG := Vector2(0.45, 0.35)
 const TREAD_KNEE := Vector2(0.9, 0.45)
+
+# --- Se hisser hors de l'eau : bras (épaule, coude) et genou levé (hanche, genou).
+const CLIMB_LEAN := -0.5
+const CLIMB_ARM := Vector2(1.0, 0.7)
+const CLIMB_KNEE := Vector2(1.45, -1.7)
 
 # --- À la barre : assis sur le pont, genoux relevés, tourné vers la rame
 # de gouverne (à droite, posée sur la poupe) qui balaie selon le virage du
@@ -248,6 +255,10 @@ static func choose_state(speed: float, vertical_speed: float, on_ground: bool, i
 		return State.HELM
 	if in_water:
 		return State.SWIM
+	# Sorti de l'eau par le haut, sans rien sous les pieds : il se hisse (Hoist).
+	if (not on_ground or vertical_speed > WS.AVATAR_RISE_MIN_SPEED) and (previous == State.SWIM or previous == State.CLIMB) \
+			and vertical_speed > WS.AVATAR_CLIMB_SPEEDS.x and vertical_speed < WS.AVATAR_CLIMB_SPEEDS.y:
+		return State.CLIMB
 	if not on_ground or vertical_speed > WS.AVATAR_RISE_MIN_SPEED:
 		return State.AIR
 	var run_from := WS.AVATAR_RUN_STOP_SPEED if previous == State.RUN else WS.AVATAR_RUN_MIN_SPEED
@@ -337,12 +348,15 @@ static func pose_into(out: Dictionary, state: State, p: Dictionary) -> void:
 		State.AIR:
 			_air(out, float(p.get("vspeed", 0.0)), time)
 		State.SWIM:
-			if speed >= WS.AVATAR_SWIM_MIN_SPEED:
-				_crawl(out, a)
+			var vspeed: float = p.get("vspeed", 0.0)
+			if Vector2(speed, vspeed).length() >= WS.AVATAR_SWIM_MIN_SPEED:
+				_crawl(out, a, atan2(vspeed, speed))
 			else:
 				_tread(out, time)
 		State.HELM:
 			_helm(out, float(p.get("turn", 0.0)), time)
+		State.CLIMB:
+			_climb(out)
 	if p.get("holding", false) and (state == State.IDLE or state == State.WALK):
 		out["elbow_r"].x += HOLD_ELBOW
 		out["shoulder_r"].x += HOLD_SHOULDER
@@ -654,9 +668,10 @@ static func _air(out: Dictionary, vspeed: float, time: float) -> void:
 
 ## Crawl : corps à plat (pivoté autour du bassin), bras qui passent devant la
 ## tête puis tirent jusqu'à la hanche, et reviennent écartés et pliés.
-static func _crawl(out: Dictionary, a: float) -> void:
+## `slope` : la pente de sa trace dans l'eau (rad, > 0 : il remonte).
+static func _crawl(out: Dictionary, a: float, slope: float = 0.0) -> void:
 	out["root"] = Vector3(0.0, SWIM_RISE, SWIM_BACK)
-	out["root_rot"] = Vector3(SWIM_PITCH, 0.0, SWIM_ROLL * sin(a))
+	out["root_rot"] = Vector3(clampf(SWIM_PITCH + slope, SWIM_PITCHES.x, SWIM_PITCHES.y), 0.0, SWIM_ROLL * sin(a))
 	out["head"] = Vector3(SWIM_HEAD_UP, 0.0, -SWIM_ROLL * sin(a) * 0.7)
 	var mid := (SWIM_ARM_HIGH + SWIM_ARM_LOW) * 0.5
 	var half := (SWIM_ARM_HIGH - SWIM_ARM_LOW) * 0.5
@@ -687,6 +702,20 @@ static func _tread(out: Dictionary, time: float) -> void:
 	out["hip_r"] = Vector3(TREAD_LEG.x + TREAD_LEG.y * sin(a + PI), 0.0, 0.1)
 	out["knee_l"] = Vector3(-TREAD_KNEE.x - TREAD_KNEE.y * cos(a), 0.0, 0.0)
 	out["knee_r"] = Vector3(-TREAD_KNEE.x - TREAD_KNEE.y * cos(a + PI), 0.0, 0.0)
+
+
+## Se hisser : penché sur le bord, les deux mains à plat qui poussent, un genou déjà dessus.
+static func _climb(out: Dictionary) -> void:
+	out["root"] = Vector3(0.0, -0.1, 0.0)
+	out["spine"] = Vector3(CLIMB_LEAN, 0.0, 0.0)
+	out["head"] = Vector3(-CLIMB_LEAN * 0.7, 0.0, 0.0)
+	for side: String in ["l", "r"]:
+		out["shoulder_" + side] = Vector3(CLIMB_ARM.x, 0.0, 0.25)
+		out["elbow_" + side] = Vector3(CLIMB_ARM.y, 0.0, 0.0)
+	out["hip_r"] = Vector3(CLIMB_KNEE.x, 0.0, 0.2)
+	out["knee_r"] = Vector3(CLIMB_KNEE.y, 0.0, 0.0)
+	out["hip_l"] = Vector3(-0.15, 0.0, 0.05)
+	out["knee_l"] = Vector3(-0.35, 0.0, 0.0)
 
 
 static func _helm(out: Dictionary, turn: float, time: float) -> void:

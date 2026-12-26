@@ -14,6 +14,10 @@ extends Control
 ## flash ni de rouge).
 
 ## Épaisseur du contour d'un cran vide et de l'ombre des formes.
+## Contour de la flamme des forces, en hauteurs de cran.
+const FLAME: Array[Vector2] = [Vector2(0.02, -0.12), Vector2(0.12, 0.2), Vector2(0.36, 0.42), Vector2(0.42, 0.7),
+	Vector2(0.26, 0.96), Vector2(0.0, 1.05), Vector2(-0.26, 0.96), Vector2(-0.42, 0.7), Vector2(-0.34, 0.44),
+	Vector2(-0.2, 0.52), Vector2(-0.12, 0.2)]
 const LINE_WIDTH := 1.6
 const SHADOW_WIDTH := 4.4
 ## Largeur réservée à l'icône, devant les crans.
@@ -152,7 +156,7 @@ func _draw() -> void:
 	var rows := 2 if appetite_shown else 1
 	var pip := WS.BODY_GAUGE_PIP_SIZE
 	var grow := 1.0 + (PULSE_SCALE - 1.0) * sin(_pulse * PI)
-	_draw_breath(Vector2(0.0, 0.0), pip)
+	_draw_flame(Vector2(0.0, 0.0), pip)
 	for i in WS.BODY_HEALTH_MAX:
 		var c := Vector2(ICON_WIDTH + i * (pip + WS.BODY_GAUGE_PIP_GAP) + pip * 0.5, pip * 0.5)
 		_draw_pip(c, pip * 0.5 * grow, i < health)
@@ -177,17 +181,14 @@ func _draw_pip(c: Vector2, r: float, full: bool) -> void:
 		draw_polyline(closed, UiStyle.CREAM, LINE_WIDTH, true)
 
 
-## Icône des forces : un souffle (trois traits courbes).
-func _draw_breath(at: Vector2, h: float) -> void:
-	for i in 3:
-		var y := at.y + h * (0.2 + 0.3 * i)
-		var w := ICON_WIDTH - 6.0 - 3.0 * absf(i - 1)
-		var pts := PackedVector2Array()
-		for k in 7:
-			var t := k / 6.0
-			pts.append(Vector2(at.x + 1.0 + t * w, y + sin(t * TAU) * 1.6))
-		draw_polyline(pts, UiStyle.OUTLINE, SHADOW_WIDTH, true)
-		draw_polyline(pts, UiStyle.CREAM, LINE_WIDTH, true)
+## Icône des forces : une petite flamme (les bulles, elles, sont au souffle : BreathGauge).
+func _draw_flame(at: Vector2, h: float) -> void:
+	var pts := PackedVector2Array()
+	for p in FLAME:
+		pts.append(at + Vector2((ICON_WIDTH - 4.0) * 0.5, 0.0) + p * h)
+	pts.append(pts[0])
+	draw_polyline(pts, UiStyle.OUTLINE, SHADOW_WIDTH, true)
+	draw_polyline(pts, UiStyle.CREAM, LINE_WIDTH, true)
 
 
 ## Icône de l'appétit : un bol.

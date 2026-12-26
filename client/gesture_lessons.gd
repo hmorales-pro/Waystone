@@ -15,13 +15,15 @@ signal changed
 
 const TAKE := "prendre"
 const PLACE := "poser"
-const GESTURES: Array[String] = [TAKE, PLACE]
+## Se hisser hors de l'eau : appris à son tour, au bord de l'eau (`finished` n'en dit rien).
+const HOIST := "se_hisser"
+const GESTURES: Array[String] = [TAKE, PLACE, HOIST]
 ## Options du profil où sont les comptes.
-const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser"}
+const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser", HOIST: "aide_se_hisser"}
 
 ## L'autoload Session (profil local) ; null hors du jeu : rien n'est gardé.
 var _session: Node
-var _done := {TAKE: 0, PLACE: 0}
+var _done := {TAKE: 0, PLACE: 0, HOIST: 0}
 
 
 func _init(session: Node = null) -> void:
@@ -41,7 +43,7 @@ func knows(gesture: String) -> bool:
 
 ## Vrai si tous les gestes sont appris : plus d'aide du tout.
 func finished() -> bool:
-	return GESTURES.all(knows)
+	return knows(TAKE) and knows(PLACE)
 
 
 ## Vrai si rien n'est encore compté (« Revoir l'aide » ne changerait rien).

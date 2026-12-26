@@ -36,10 +36,10 @@ const GROUPS: Array[Array] = [
 		{"title": "Se déplacer", "rows": [
 			{"keys": ["move_forward", "move_left", "move_back", "move_right"], "text": "marcher, nager, mener le radeau"},
 			{"keys": [InputGlyph.LOOK], "text": "regarder, viser"},
-			{"keys": ["jump"], "text": "sauter ; dans l'eau, remonter"},
+			{"keys": ["jump"], "text": "sauter ; dans l'eau, remonter, se hisser au bord"},
 			{"keys": ["sprint"], "text": "courir"},
 			{"keys": ["toggle_fly"], "text": "voler, se poser", "needs": NEEDS_FLIGHT},
-			{"keys": ["jump", "descend"], "text": "en vol : monter, descendre", "needs": NEEDS_FLIGHT},
+			{"keys": ["jump", "descend"], "text": "sous l'eau, en vol : monter, descendre"},
 		]},
 		{"title": "Mode photo", "rows": [
 			{"keys": ["photo_mode"], "text": "entrer, sortir"},

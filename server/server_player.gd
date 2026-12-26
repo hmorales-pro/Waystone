@@ -87,6 +87,8 @@ var body: Body = null
 ## Vrai si le corps vient d'être créé à cette entrée (sa sauvegarde n'en
 ## avait pas) : world_info["body"]["new"], la carte d'annonce, une fois.
 var body_new := false
+## Son souffle, compté d'après sa position ; il ne sert qu'à son corps.
+var breath := Breath.new()
 ## Compteur du glanage (Glean : {day, n}), tel qu'il est dans la sauvegarde ;
 ## null tant que le joueur n'a rien glané (aucun champ « glean » écrit).
 var glean: Variant = null
@@ -318,6 +320,7 @@ func start_tracking(now_ms: int) -> void:
 	_steps_ms.clear()
 	_steps_length_sum = 0.0
 	_steps_ms_sum = 0
+	breath.refill()
 	if body != null:
 		body.start_wait(position, now_ms / 1000.0, raft_id, raft_local)
 

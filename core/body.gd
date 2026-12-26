@@ -26,6 +26,7 @@ const CAUSE_REGEN := "regen"
 const CAUSE_EAT := "eat"
 const CAUSE_FAINT := "faint"
 const CAUSE_JOIN := "join"
+const CAUSE_BREATH := "breath"
 
 ## Ce que dit un appétit (appetite_level) : rien, bas, vide.
 enum Appetite { FINE, LOW, EMPTY }
@@ -278,6 +279,11 @@ func _hurt(n: int) -> int:
 	var lost := clampi(n, 0, health)
 	health -= lost
 	return lost
+
+
+## À bout de souffle : `n` crans de moins ; ceux vraiment perdus.
+func gasp(n: int) -> int:
+	return _hurt(n)
 
 
 ## Vrai si les forces sont à 0 : évanoui (GameServer._faint).

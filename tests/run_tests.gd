@@ -158,7 +158,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
-	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd"]
+	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
+	"res://tests/swim_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -11558,7 +11559,7 @@ func _test_fp_arms_pose() -> void:
 	for g: int in [0] + WS.GESTURES:
 		for i in 21:
 			for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 20.0, "time": i * 0.1},
-					{"swim": 1.0, "phase": i / 20.0}, {"lower": i / 20.0}]:
+					{"swim": 1.0, "phase": i / 20.0}, {"lower": i / 20.0}, {"hoist": i / 20.0 if g != 0 else 0.0}]:
 				var pose := FirstPersonArms.pose(g, i / 20.0, bob)
 				var h: Vector3 = pose["hand"]
 				finite = finite and h.is_finite() and (pose["tilt"] as Vector3).is_finite() and is_finite(pose["wrist"])
@@ -11662,7 +11663,7 @@ func _test_fp_arms_pose() -> void:
 				for g: int in [0] + (WS.GESTURES if tool.is_empty() else [WS.GESTURE_DIG]):
 					for i in 11:
 						for bob: Dictionary in [{}, {"stride": 1.0, "phase": i / 10.0}, {"swim": 1.0, "phase": i / 10.0},
-								{"lower": i / 10.0}]:
+								{"lower": i / 10.0}, {"hoist": i / 10.0}]:
 							if not tool.is_empty():
 								bob["tool"] = 1.0 if g != 0 else 1.0 - i / 10.0
 							arms._apply_pose(FirstPersonArms.pose(g, i / 10.0, bob))
@@ -19010,8 +19011,14 @@ func _test_solo_water() -> void:
 	player.velocity = Vector3.ZERO
 	player.waiting_for_terrain = true
 	await _frames(240)
-	check(player.global_position.y < WS.SEA_LEVEL - 1.0, "on coule dans l'eau (y=%.2f)" % player.global_position.y)
+	check(absf(player.global_position.y - WS.SEA_LEVEL + WS.SWIM_FLOAT) < 0.1, "tombé à l'eau, on y flotte (y=%.2f)" % player.global_position.y)
 	check(player.in_water, "le joueur sait qu'il est dans l'eau")
+	player.head.rotation.x = -1.0
+	Input.action_press("move_forward")
+	await _frames(120)
+	Input.action_release("move_forward")
+	player.head.rotation.x = 0.0
+	check(player.global_position.y < WS.SEA_LEVEL - 3.0, "on plonge là où l'on regarde (y=%.2f)" % player.global_position.y)
 	Input.action_press("jump")
 	await _frames(300)
 	Input.action_release("jump")
@@ -22201,7 +22208,7 @@ func _test_keys_page() -> void:
 	panel.rules = null
 	var menu := _keys_page_texts(panel)
 	check("voler, se poser" in balade and not "manger" in balade, "Balade : voler, rien à manger")
-	check("manger" in voyage and not "voler, se poser" in voyage and not "en vol : monter, descendre" in voyage,
+	check("manger" in voyage and not "voler, se poser" in voyage and "sous l'eau, en vol : monter, descendre" in voyage,
 		"Voyage : manger, pas de vol")
 	check("voler, se poser (en Balade)" in menu and "manger (en Voyage)" in menu, "au menu : dans quels mondes")
 	# Une touche qui fait autre chose en mode photo y a aussi sa ligne ; « barre »
@@ -22944,7 +22951,7 @@ func _check_aim_missed(player: Player, hud: Hud) -> void:
 	if away == Vector2.INF:
 		_look(player, at_block)
 		return
-	for gesture in GestureLessons.GESTURES:
+	for gesture: String in [GestureLessons.TAKE, GestureLessons.PLACE]:
 		var taking := gesture == GestureLessons.TAKE
 		var press := hand.press_break if taking else hand.press_place
 		var again := hand.try_break if taking else hand.try_place

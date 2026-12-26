@@ -310,11 +310,62 @@ const PLAYER_FLY_SPEED := 18.0
 const PLAYER_JUMP_VELOCITY := 7.5 # saute un peu plus d'un bloc
 const PLAYER_GRAVITY := 22.0
 const PLAYER_MOUSE_SENSITIVITY := 0.0025
-## Nage : gravité réduite, vitesse de chute plafonnée, remontée avec Espace.
-const SWIM_GRAVITY_FACTOR := 0.25
-const SWIM_MAX_SINK_SPEED := 2.0
-const SWIM_UP_SPEED := 4.0
+## Nage. À la surface, le corps flotte de lui-même, les pieds à SWIM_FLOAT sous l'eau (un
+## peu moins avec Espace : SWIM_LIFT) ; il plonge si l'on avance en regardant plus bas que
+## SWIM_DIVE_PITCH (rad), ou avec Ctrl, et suit alors le regard. Qui n'a pas plongé
+## remonte seul (SWIM_RISE_SPEED) ; qui plonge et ne touche plus à rien reste là, sauf la
+## tête hors de l'eau (moins de SWIM_SURFACE plus bas que s'il flottait). L'élan
+## (SWIM_GLIDE, par seconde) glisse au lieu de s'arrêter net.
+const SWIM_FLOAT := 0.85
+const SWIM_LIFT := 0.1
+const SWIM_SURFACE := 0.7
+const SWIM_DIVE_PITCH := 0.6
+const SWIM_UP_SPEED := 3.5
+const SWIM_DOWN_SPEED := 3.0
+const SWIM_RISE_SPEED := 1.8
+const SWIM_GLIDE := 5.0
+const SWIM_SETTLE := 6.0
+## Vitesse gardée en tombant à l'eau : on y plonge un peu, sans aller au fond.
+const SWIM_PLUNGE := 5.0
 const SWIM_SPEED_FACTOR := 0.6
+## Se hisser hors de l'eau (Hoist) : sur un bord à HOIST_REACH blocs au plus au-dessus de
+## l'eau et HOIST_LEAST au moins au-dessus des pieds, en avançant contre lui depuis
+## HOIST_PUSH_SECONDS, ou avec Espace en le regardant. On essaie des appuis de plus en plus
+## hauts (HOIST_STEP), puis de plus en plus loin (HOIST_FORWARD) ; durée : HOIST_SECONDS, et
+## HOIST_SECONDS_PER_BLOCK par bloc monté ; pas plus d'une recherche par HOIST_SEARCH_EVERY.
+const HOIST_REACH := 1.8
+const HOIST_LEAST := 0.3
+const HOIST_STEP := 0.15
+const HOIST_FORWARD: Array[float] = [0.55, 0.8, 1.1]
+const HOIST_PUSH_SECONDS := 0.12
+const HOIST_SECONDS := 0.3
+const HOIST_SECONDS_PER_BLOCK := 0.2
+const HOIST_SEARCH_EVERY := 0.1
+## Un bord abordé de biais se prend de face tant que cet angle (cosinus) le permet ; on se
+## pose sur ce qui affleure à HOIST_WET sous l'eau, pas plus bas ; et l'on se hisse les
+## pieds à HOIST_DEEPEST sous l'eau, au plus.
+const HOIST_ASKEW := 0.4
+const HOIST_WET := 0.6
+const HOIST_DEEPEST := 1.5
+## Le souffle (Breath) : BREATH_SECONDS la tête sous l'eau, montrées en BREATH_BUBBLES
+## bulles ; il revient en BREATH_BACK_SECONDS à l'air. En dessous de BREATH_LOW (part), on
+## prévient. À bout, le Passeur remonte seul à BREATH_UP_SPEED s'il n'y a que de l'eau
+## au-dessus de lui (regardé toutes les BREATH_LOOK_EVERY s) ; en
+## Voyage, après BREATH_GRACE s, il perd un cran de forces par BREATH_HURT_SECONDS.
+const BREATH_SECONDS := 45.0
+const BREATH_BUBBLES := 9
+const BREATH_BACK_SECONDS := 4.0
+const BREATH_LOW := 0.34
+const BREATH_UP_SPEED := 2.5
+const BREATH_LOOK_EVERY := 0.2
+const BREATH_GRACE := 3.0
+const BREATH_HURT_SECONDS := 3.0
+## Jauge : effacée BREATH_HIDE_SECONDS après que tout est revenu ; côté (px) d'une bulle, et
+## l'écart entre deux.
+const BREATH_HIDE_SECONDS := 1.2
+const BREATH_BUBBLE_SIZE := 18.0
+const BREATH_BUBBLE_GAP := 4.0
+const BREATH_VEIL_ALPHA := 0.5
 ## Hauteur des yeux au-dessus des pieds.
 const PLAYER_EYE_HEIGHT := 1.6
 ## Le joueur ne peut pas sortir du monde : marge par rapport aux bords.
@@ -2337,6 +2388,8 @@ const AVATAR_WALK_STOP_SPEED := 0.4
 const AVATAR_RUN_MIN_SPEED := 6.0
 const AVATAR_RUN_STOP_SPEED := 5.2
 const AVATAR_RISE_MIN_SPEED := 1.5
+## Sorti de l'eau en montant entre ces deux vitesses, sans rien sous les pieds : il se hisse.
+const AVATAR_CLIMB_SPEEDS := Vector2(0.5, 8.0)
 ## Vitesse d'un autre joueur : écart entre la première et la dernière des
 ## AVATAR_SPEED_SAMPLES positions reçues du serveur, divisé par le temps
 ## écoulé entre leurs arrivées (jamais d'après la position affichée, lissée).
