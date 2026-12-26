@@ -546,9 +546,10 @@ func _dress_side(r: int, a: int, b: int) -> void:
 	dh_.append(dh_[a] & dh_[b])
 
 
-## Une face de la terre remuée : ses triangles autour de son milieu, habillés de leurs
-## points, et le milieu de la matière du bloc.
-func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
+## Une face de la terre remuée (ShownGround._fan en a posé les triangles) : chaque sommet
+## prend la matière de son point, et le milieu celle du bloc.
+func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int,
+		nature: bool, code: int) -> void:
 	var n := Vector3.ZERO
 	var nm := Vector3.ZERO
 	var creux := 0.0
@@ -584,26 +585,21 @@ func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc:
 	m2 |= genre
 	var m1 := _demi(_demi(c1_[lines[0]], c1_[lines[1]]), _demi(c1_[lines[2]], c1_[lines[3]]))
 	var um := Vector2(pente, creux * part)
-	var a := fan[-1]
-	for b in fan:
-		if (middle - fp_[a]).cross(fp_[b] - fp_[a]).length_squared() >= THIN_FAN * THIN_FAN:
-			for k: int in [a, b]:
-				pos.append(fp_[k])
-				nrm.append(n if dh_[k] == 1 else fn_[k])
-				col.append(dc_[k])
-				uv.append(du_[k])
-				cu0.append(d0_[k])
-				cu1.append(d1_[k])
-				cu2.append(d2_[k] | genre)
-			pos.append(middle)
+	for k in used:
+		if k == MIDDLE:
 			nrm.append(nm)
 			col.append(c)
 			uv.append(um)
 			cu0.append(m0)
 			cu1.append(m1)
 			cu2.append(m2)
-			cells.append(code)
-		a = b
+		else:
+			nrm.append(n if dh_[k] == 1 else fn_[k])
+			col.append(dc_[k])
+			uv.append(du_[k])
+			cu0.append(d0_[k])
+			cu1.append(d1_[k])
+			cu2.append(d2_[k] | genre)
 
 
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points

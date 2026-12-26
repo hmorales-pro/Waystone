@@ -43,14 +43,19 @@ const JITTER := 0.44 # largeur du décalage horizontal (± la moitié)
 const RIM_JITTER := 0.6 # sa part gardée au bord d'un trou, au pied d'une butte
 const DEEP_JITTER := 0.4 # et sous terre : un puits d'un bloc laisse passer le Passeur
 const STEPS_FROM := 2
-## Terre remuée : ce qu'un coin fait du chemin vers le milieu des faces qui
-## l'entourent. Au grand air, presque tout ; moins au fond de deux blocs ou plus, dans
-## l'angle de ses parois et sous un plafond, où le Passeur doit encore passer (0,3 de
-## rayon, 1,75 de haut), et tomber sans rien toucher.
-const SOFT := 0.95
-const SOFT_BOTTOM := 0.65
-const SOFT_SHAFT := 0.35
-const SOFT_COVERED := 0.38
+## Terre remuée, sa douceur : ce qu'un coin fait du chemin vers le milieu des faces qui
+## l'entourent, x en plan (vu de haut, le bord s'arrondit), y en hauteur (la lèvre
+## descend, le fond remonte). La lèvre d'un creux est ronde mais descend peu : plus basse,
+## on franchirait un mur de deux blocs, et une chute serait comptée de travers. Une butte
+## reste plus carrée qu'un creux : on tient debout sur un muret. Dans un puits et sous un
+## plafond, presque rien : le Passeur (0,3 de rayon, 1,75 de haut) y passe et y tombe sans
+## rien toucher.
+const SOFT_RIM := Vector2(0.8, 0.3) # lèvre d'un creux, pied d'une butte
+const SOFT_DISH := Vector2(0.8, 0.8) # fond d'un seul bloc
+const SOFT_TOP := Vector2(0.65, 0.65) # sommet et étages d'une butte
+const SOFT_BOTTOM := Vector2(0.65, 0.65) # angle du fond, à deux blocs ou plus sous le sol
+const SOFT_SHAFT := Vector2(0.2, 0.2) # paroi sous terre
+const SOFT_COVERED := Vector2(0.38, 0.38) # sous un plafond : galerie, cave
 const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
 const STRAIGHT := 0.035 # blocs : un bord moins courbé que cela reste d'un seul trait
 ## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
@@ -63,6 +68,7 @@ const FLOOR_MIN_NORMAL := 0.2
 const STEEP_MARGIN := 0.6
 const THIN := 0.002 # longueur de normale (deux fois l'aire) sous laquelle une face est nulle
 const THIN_FAN := 0.0002 # pareil, pour un triangle d'éventail
+const MIDDLE := -1 # rang du milieu d'une face remuée, parmi les sommets à habiller
 const EDGE := 0.0001 # tolérance sur le bord d'un triangle
 
 const DIRS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0),
@@ -147,12 +153,12 @@ var ed := {}
 ## Colonnes à une case d'une modification : plus basse et plus haute (y).
 var edited_cols := {}
 var cache := {}
-## Points de la terre remuée : rang par clé, puis leur place, leur place de base, ce
-## qu'ils ont d'adouci (0 : intact) et, pour l'affichage (`dressed`), leur normale.
+## Points de la terre remuée : rang par clé, puis leur place, leur place de base, leur
+## douceur (_softness ; nulle : intact) et, pour l'affichage (`dressed`), leur normale.
 var rank := {}
 var fp_ := PackedVector3Array()
 var fb_ := PackedVector3Array()
-var fw_ := PackedFloat32Array()
+var fw_ := PackedVector2Array()
 var fn_ := PackedVector3Array()
 var dressed := false
 ## Triangles, dans le repère de la fenêtre (y : monde), rangés par colonne :
@@ -423,7 +429,7 @@ func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
 	for o: Vector3i in ring:
 		var k := _coin(lx + o.x, y + o.y, lz + o.z)
 		r.append(k)
-		soft = soft or fw_[k] > 0.0
+		soft = soft or fw_[k].x > 0.0
 	var code := lx | (lz << 4) | (y << 8) | (d << 16)
 	var base := (lz + 1) * c_ + lx + 1
 	var o0: Vector3i = ring[0]
@@ -452,7 +458,7 @@ func _outline(lx: int, y: int, lz: int, d: int, r: PackedInt32Array) -> PackedIn
 		out.append(r[k])
 		var a := r[k]
 		var b := r[(k + 1) & 3]
-		if a != b and (fw_[a] > 0.0 or fw_[b] > 0.0):
+		if a != b and (fw_[a].x > 0.0 or fw_[b].x > 0.0):
 			var side: Array = _sides[d][k]
 			var o: Vector3i = side[1]
 			var m := _edge_middle(side[0], lx + o.x, y + o.y, lz + o.z, mini(a, b), maxi(a, b))
@@ -487,17 +493,24 @@ func _quad(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, i0: int, i1: int,
 		_tri(p1, p2, p3, i1, i2, i3, n, id, nature, code)
 
 
-## Les triangles d'une face remuée, autour de son milieu (ReliefMesh les habille).
-func _fan(fan: PackedInt32Array, middle: Vector3, _lines: PackedInt32Array, _bloc: int, _nature: bool, code: int) -> void:
-	var q := fp_[fan[0]]
-	for k in fan.size():
-		var p := q
-		q = fp_[fan[(k + 1) % fan.size()]]
-		if (middle - p).cross(q - p).length_squared() >= THIN_FAN * THIN_FAN:
-			pos.append(p)
-			pos.append(q)
+## Les triangles d'une face remuée, de tour `fan`, autour de son milieu. Le seul endroit où
+## ils se décident : ReliefMesh n'habille que leurs sommets (_dress_fan).
+func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
+	var used := PackedInt32Array()
+	var a := fan[-1]
+	for b in fan:
+		if (middle - fp_[a]).cross(fp_[b] - fp_[a]).length_squared() >= THIN_FAN * THIN_FAN:
+			pos.append(fp_[a])
+			pos.append(fp_[b])
 			pos.append(middle)
 			cells.append(code)
+			if dressed:
+				used.append(a)
+				used.append(b)
+				used.append(MIDDLE)
+		a = b
+	if not used.is_empty():
+		_dress_fan(used, fan, middle, lines, bloc, nature, code)
 
 
 ## Un triangle de la surface (ReliefMesh y ajoute ce dont le dessin a besoin).
@@ -575,7 +588,7 @@ func _top(lx: int, y: int, lz: int) -> Vector3:
 	for o: Vector3i in RING[UP]:
 		var k := _coin(lx + o.x, y - 1 + o.y, lz + o.z)
 		r.append(k)
-		soft = soft or fw_[k] > 0.0
+		soft = soft or fw_[k].x > 0.0
 	var tour := _outline(lx, y - 1, lz, UP, r) if soft else r
 	var middle := _middle(r, tour).y
 	var out := Vector3(middle, middle, middle)
@@ -678,8 +691,8 @@ func _base_at(key: int) -> Vector3:
 	return v
 
 
-## Ce que le coin `key`, de la verticale `i`, s'adoucit (SOFT…).
-func _softness(key: int, i: int) -> float:
+## Douceur du coin `key`, de la verticale `i` : en plan, en hauteur (SOFT_…).
+func _softness(key: int, i: int) -> Vector2:
 	if indoors_[i] == 1:
 		return SOFT_COVERED
 	var low := key + CORNER_CELL # la case d'en bas, du côté des petits indices
@@ -694,13 +707,15 @@ func _softness(key: int, i: int) -> float:
 				open = open or not plein
 				if up == 1 and not open:
 					break
-	var depth := lo_[i] - (key >> 10)
-	if depth < 1:
-		return SOFT
+	var y := key >> 10
+	if y > hi_[i]:
+		return SOFT_TOP
+	if y >= lo_[i]:
+		return SOFT_RIM
 	for b in 4: # le fond, ou un angle entre deux parois
 		var c := low + (b & 1) + ((b >> 1) << 5)
 		if _is_full(c) and not _is_full(c + (1 << 10)):
-			return SOFT if depth == 1 else SOFT_BOTTOM
+			return SOFT_DISH if y == lo_[i] - 1 else SOFT_BOTTOM
 	return SOFT_SHAFT
 
 
@@ -718,10 +733,10 @@ func _coin(cx: int, cy: int, cz: int) -> int:
 	rank[key] = r
 	var base := _base_at(key)
 	var held := not snap.is_empty() and snap.has(Vector3i(x0 + cx, cy, z0 + cz))
-	var soft := _softness(key, i) if not held and _is_stirred(cx, cz, same) else 0.0
+	var soft := _softness(key, i) if not held and _is_stirred(cx, cz, same) else Vector2.ZERO
 	var place := base
 	var normal := Vector3.ZERO
-	var seen := soft > 0.0 or dressed and held
+	var seen := soft.x > 0.0 or dressed and held
 	if seen:
 		var sum := Vector3.ZERO
 		var total := 0.0
@@ -742,7 +757,7 @@ func _coin(cx: int, cy: int, cz: int) -> int:
 				if dressed:
 					_see(at + CELL_AT + faces[f + 4], at + CELL_AT + faces[f + 5], faces[f + 6], area)
 		if total > THIN:
-			place = base.lerp(sum / total, soft)
+			place = _toward(base, sum / total, soft)
 	fp_.append(place)
 	fb_.append(base)
 	fw_.append(soft)
@@ -750,6 +765,11 @@ func _coin(cx: int, cy: int, cz: int) -> int:
 		fn_.append(normal)
 		_dress_corner(r, i, held, seen)
 	return r
+
+
+## De `from` vers `to`, de la part `soft` du chemin : en plan, en hauteur.
+static func _toward(from: Vector3, to: Vector3, soft: Vector2) -> Vector3:
+	return from + (to - from) * Vector3(soft.x, soft.y, soft.x)
 
 
 ## Rang du milieu montré du bord d'axe `ax` parti du coin (cx, cy, cz), entre les
@@ -794,7 +814,7 @@ func _edge_middle(ax: int, cx: int, cy: int, cz: int, a: int, b: int) -> int:
 			total += area
 			normal += n
 	var soft := (fw_[a] + fw_[b]) * 0.5
-	var place := middle.lerp(sum / total, soft) if total > THIN else middle
+	var place := _toward(middle, sum / total, soft) if total > THIN else middle
 	if place.distance_squared_to((fp_[a] + fp_[b]) * 0.5) < STRAIGHT * STRAIGHT:
 		rank[both] = -1
 		return -1
@@ -811,7 +831,9 @@ func _edge_middle(ax: int, cx: int, cy: int, cz: int, a: int, b: int) -> int:
 
 ## Pour l'affichage (ReliefMesh). Une face d'aire `area` autour du coin en cours : sa case
 ## pleine, sa case vide (_cell) et son côté ; puis la matière de ce coin, d'après elles si
-## `seen`, sinon celle de la peau ; enfin celle du milieu d'un bord.
+## `seen`, sinon celle de la peau ; celle du milieu d'un bord ; enfin celle d'une face
+## remuée, dont `used` dit les sommets, trois par triangle, dans l'ordre de `pos` (le rang
+## d'un point, ou MIDDLE).
 func _see(_plein: int, _vide: int, _side: int, _area: float) -> void:
 	pass
 
@@ -821,6 +843,11 @@ func _dress_corner(_r: int, _line: int, _held: bool, _seen: bool) -> void:
 
 
 func _dress_side(_r: int, _a: int, _b: int) -> void:
+	pass
+
+
+func _dress_fan(_used: PackedInt32Array, _tour: PackedInt32Array, _middle_at: Vector3, _lines: PackedInt32Array, _bloc: int,
+		_nature: bool, _code: int) -> void:
 	pass
 
 
