@@ -44,7 +44,7 @@ func _run() -> void:
 		var prec := a
 		for i in 480: # 8 s
 			await physics_frame
-			if not p.is_on_floor():
+			if not p.is_on_floor() and not p.in_water: # dans l'eau, il flotte
 				air += 1
 			frames += 1
 			top = maxf(top, p.global_position.y)
@@ -52,7 +52,7 @@ func _run() -> void:
 				if arret == "" and Vector2(p.global_position.x - prec.x, p.global_position.z - prec.z).length() < 0.8:
 					arret = _obstacle(game, p, i)
 				prec = p.global_position
-			if rv != null and i % 20 == 0:
+			if rv != null and i % 20 == 0 and not p.in_water:
 				gaps = maxf(gaps, absf(p.global_position.y - ReliefMesh.surface_y(game.world.shape, p.global_position.x, p.global_position.z)))
 		Input.action_release("move_forward")
 		Input.action_release("sprint")
