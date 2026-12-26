@@ -234,7 +234,7 @@ static func _wash(rings: Array, lift: Vector3) -> Array:
 			var b := ring[(k + 1) % ring.size()]
 			var seam := false
 			for j in rings.size():
-				seam = seam or (j != i and ReliefMesh.a_ce_bord(rings[j], a, b))
+				seam = seam or (j != i and ReliefContour.a_ce_bord(rings[j], a, b))
 			if seam:
 				var half := (a + b) * 0.5
 				points.append_array([a + lift, half + lift, middle + lift, half + lift, b + lift, middle + lift])

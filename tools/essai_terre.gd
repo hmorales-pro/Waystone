@@ -40,7 +40,9 @@ const SCENES := {
 	"c_fosse_1": ["pre", "_fosse_1", Vector4(0.8, 9, -3.6, 1.7), Vector3(0.0, -0.9, 0.1), "une fosse de 3 × 3, un de fond"],
 	"c_fosse_2": ["pre", "_fosse_2", Vector4(0.7, 9, -3.0, 1.9), Vector3(0.0, -1.5, 0.2), "la même, deux de fond"],
 	"c_fosse_dedans": ["pre", "_fosse_2", Vector4(-0.8, -1, -0.9, 1.6), Vector3(1.6, -1.1, 1.6), "la même, du dedans"],
+	"c_fosse_planches": ["pre", "_fosse_planches", Vector4(1.4, 9, -3.2, 1.8), Vector3(0.0, -1.1, 0.1), "une fosse à moitié couverte de planches"],
 	"d_tranchee": ["pre", "_tranchee", Vector4(1.3, 9, -3.9, 1.9), Vector3(0.0, -0.9, 0.4), "une tranchée d'un de large, six de long"],
+	"d_tranchee_mur": ["pre", "_tranchee_mur", Vector4(1.7, 9, -2.6, 1.8), Vector3(0.0, -0.4, 1.2), "un mur de planches debout dans une tranchée"],
 	"e_marches": ["pente", "_marches", Vector4(1.9, 9, -2.8, 1.7), Vector3(0.4, 1.2, 2.6), "des marches taillées dans une pente"],
 	"f_galerie": ["pente", "_galerie", Vector4(0.5, 9, -3.0, 1.6), Vector3(0.0, 0.9, 1.8), "une galerie de deux de haut, du dehors"],
 	"f_galerie_dedans": ["pente", "_galerie", Vector4(0.0, 1, 3.2, 1.45), Vector3(0.0, 0.8, 8.0), "la même, du dedans"],
@@ -226,6 +228,21 @@ func _fosse(fond: int) -> void:
 func _tranchee() -> void:
 	for b in range(-2, 4):
 		_ote(0, b)
+
+
+## Des planches au ras du sol sur la moitié du fond, sans rien dessous.
+func _fosse_planches() -> void:
+	_fosse(2)
+	for b in 2:
+		for a in range(-1, 2):
+			_pose(a, -1, b, Blocks.PLANKS)
+
+
+func _tranchee_mur() -> void:
+	_tranchee()
+	for b in range(1, 4):
+		for y in range(-1, 1):
+			_pose(0, y, b, Blocks.PLANKS)
 
 
 ## Deux de large, une marche par bloc, de plain-pied avec le bas de la pente.

@@ -161,7 +161,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
 	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
-	"res://tests/swim_tests.gd"]
+	"res://tests/swim_tests.gd",
+	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -12383,14 +12384,14 @@ func _test_target_marker() -> void:
 					if painted[1][a] == 0.0 and painted[1][b] == 0.0:
 						var drawn := false
 						for t in range(0, contour.size(), 2):
-							drawn = drawn or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+							drawn = drawn or ReliefContour.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
 						bars += int(not drawn)
 			for ends: Array in sides:
 				var length: float = (ends[0] as Vector3).distance_to(ends[1])
 				var edge := false
 				for t in range(0, contour.size(), 2):
-					edge = edge or ReliefMesh.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
-				holes += int(length > ReliefMesh.BORD_MIN and not edge and sides[ends] != 2)
+					edge = edge or ReliefContour.a_ce_bord(PackedVector3Array([contour[t], contour[t + 1]]), ends[0], ends[1])
+				holes += int(length > ReliefContour.BORD_MIN and not edge and sides[ends] != 2)
 			seams += int(pieces.size() > 1)
 			missing += int(painted[0].size() != painted[1].size() or painted[0].is_empty())
 	check(seams > 60 and bars == 0 and holes == 0 and missing == 0,
@@ -26560,7 +26561,7 @@ func _test_relief_ore() -> void:
 				stains += int(small.any(func(f: Array) -> bool: return f[0][2] == part[2]))
 			for f: Array in small:
 				for i in range(0, line.size(), 2):
-					var on := func(parts: Array) -> bool: return parts.any(func(part: Array) -> bool: return ReliefMesh.a_ce_bord(part[0], line[i], line[i + 1]))
+					var on := func(parts: Array) -> bool: return parts.any(func(part: Array) -> bool: return ReliefContour.a_ce_bord(part[0], line[i], line[i + 1]))
 					strays += int(on.call(f) and not faces.values().any(func(other: Array) -> bool: return not small.has(other) and on.call(other)))
 			if rims >= 12 or c.x < 3 or c.z < 3 or c.x > 12 or c.z > 12:
 				continue
