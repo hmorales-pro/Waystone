@@ -13,6 +13,7 @@ const RAYON := 56 # blocs autour du joueur
 const LOINTAIN := 144 # portes et volets : aussi loin que se voit une maison
 const PAS := 20.0 # le joueur a bougé d'autant : à refaire
 const DELAI := 0.25 # après un bloc changé (s), jamais repoussé
+const RAIDE := 1.1 # dénivelé par bloc où plus rien ne se pose au pied d'un mur
 const MURS: Array[int] = [Blocks.PLANKS, Blocks.BRICKS, Blocks.CUT_STONE, Blocks.LOG, Blocks.GLASS]
 const COTES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 0, -1)]
 const PIEDS_MAX := 84 # bords de mur garnis (qualité haute)
@@ -243,6 +244,10 @@ class Lieu:
 	func libre(x: int, z: int) -> bool:
 		var h := haut(x, z)
 		return h > WS.SEA_LEVEL and not emprise.has(Vector2i(x, z)) and id(Vector3i(x, h, z)) == Blocks.AIR and id(Vector3i(x, h + 1, z)) == Blocks.AIR
+
+	## Dénivelé du sol montré, sur un bloc, à cet endroit.
+	func pente(p: Vector2) -> float:
+		return Vector2(sol(p.x + 0.5, p.y) - sol(p.x - 0.5, p.y), sol(p.x, p.y + 0.5) - sol(p.x, p.y - 0.5)).length()
 
 	func degage(p: Vector2, r: float, denivele: float) -> bool:
 		var h := sol(p.x, p.y)
@@ -495,6 +500,8 @@ static func _pieds(t: Travail, l: Lieu, r: Roches, ombres: Contact, portes: Arra
 		var g := float(h & 0xFF) / 255.0
 		var j := float((h >> 8) & 0xFF) / 255.0
 		var au_mur := Vector2(n) + Vector2(0.5, 0.5) - d * 0.5 + d.orthogonal() * (j - 0.5) * 0.6
+		if l.pente(au_mur) > RAIDE: # rien ne tient contre une paroi
+			continue
 		var sorte := (h >> 16) % 100
 		if sorte < 52:
 			var taille := lerpf(0.17, 0.34, g * g)

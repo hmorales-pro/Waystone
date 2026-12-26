@@ -122,6 +122,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
 	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_tree_fell(tree: Array) : authority, call_local, reliable, 0",
 	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
 	"receive_waystone(entry: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_world_info(info: Dictionary) : authority, call_local, reliable, 0",
@@ -155,7 +156,7 @@ const DATA_DIR := "waystone-tests"
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
-	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
+	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
 	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd"]
@@ -7453,6 +7454,9 @@ class StubGame:
 	func receive_message(_text: String) -> void:
 		pass
 
+	func receive_tree_fell(_tree: Array) -> void:
+		pass
+
 	func receive_inventory(_data: Dictionary) -> void:
 		pass
 
@@ -13237,15 +13241,13 @@ func _test_surface_props_relief() -> void:
 	props.free()
 
 
-## Nombre d'arbres entiers, de bouts de tronc et de boules d'un plan de ForetView.
-func _forest_counts(plan: Dictionary) -> Vector3i:
-	var out := Vector3i.ZERO
+## Nombre d'arbres entiers et de feuilles posées d'un plan de ForetView.
+func _forest_counts(plan: Dictionary) -> Vector2i:
+	var out := Vector2i.ZERO
 	for k: int in plan:
 		var n := (plan[k] as PackedFloat32Array).size() / SurfaceProps.FLOATS_PER_INSTANCE
-		if k == ForetView.CLE_TRONC:
+		if k == ForetView.CLE_FEUILLE:
 			out.y += n
-		elif k == ForetView.CLE_BOULE:
-			out.z += n
 		else:
 			out.x += n
 	return out
@@ -13272,7 +13274,7 @@ func _test_forest() -> void:
 			if t.w != 0:
 				trees.append(t)
 	var counts := _forest_counts(before)
-	check(trees.size() > 3 and counts == Vector3i(trees.size(), 0, 0), "un arbre entier par arbre de la seed (%s, %d)" % [counts, trees.size()])
+	check(trees.size() > 3 and counts == Vector2i(trees.size(), 0), "un arbre entier par arbre de la seed (%s, %d)" % [counts, trees.size()])
 	# Au pied sur le sol montré.
 	var wrong := 0
 	for k: int in before:
@@ -13281,38 +13283,26 @@ func _test_forest() -> void:
 			if absf(buf[i + 7] - ShownGround.surface_y(shape, buf[i + 3], buf[i + 11])) > 0.01:
 				wrong += 1
 	check(wrong == 0, "le pied de chaque arbre sur le sol montré (%d fautes)" % wrong)
-	# Une feuille cassée : l'arbre reste entier ; trop de feuilles, ou un rondin : il
-	# montre ses blocs restants ; tous cassés : rien.
+	# Un bloc pris, quel qu'il soit : l'arbre quitte sa région, il se dessine à part,
+	# taillé (tests/tree_tests.gd) ; remis, il y revient.
 	var tree := trees[trees.size() / 2]
-	var blocks: Array[Vector3i] = []
+	var blocks := ForetView.blocs_de(shape, tree)
+	var expected := 0
 	var r := WS.TREE_CROWN_RADIUS
 	for y in range(tree.z, tree.w + 1):
 		for dz in range(-r, r + 1):
 			for dx in range(-r, r + 1):
-				var p := Vector3i(tree.x + dx, y, tree.y + dz)
-				if [Blocks.LEAVES, Blocks.LOG].has(shape.block_at(p.x, p.y, p.z)):
-					blocks.append(p)
-	var leaves := blocks.filter(func(p: Vector3i) -> bool: return shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)
-	check(ForetView.blocs_de(shape, tree).size() == blocks.size(), "les blocs de l'arbre, d'après la seed (%d)" % blocks.size())
-	edits.set_block(leaves[0], Blocks.AIR, Blocks.LEAVES)
-	check(plan_of.call(region) == before, "une feuille prise : l'arbre ne change pas sous les yeux")
-	var trunk := Vector3i(tree.x, tree.z, tree.y)
-	edits.set_block(trunk, Blocks.AIR, Blocks.LOG)
-	var cut := _forest_counts(plan_of.call(region))
-	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z - 1 and cut.z > 0, "un rondin pris : tronc et feuillage restants (%s)" % cut)
-	edits.set_block(trunk, Blocks.LOG, Blocks.LOG)
-	check(plan_of.call(region) == before, "remis : l'arbre entier revient")
-	for p: Vector3i in leaves.slice(0, ceili(leaves.size() * 0.5)):
-		edits.set_block(p, Blocks.AIR, Blocks.LEAVES)
-	cut = _forest_counts(plan_of.call(region))
-	check(cut.x == trees.size() - 1 and cut.y == tree.w - tree.z and cut.z > 0, "la moitié des feuilles prises : ses blocs restants (%s)" % cut)
-	# Aucune feuille restante n'est invisible : elle, ou une voisine, porte une boule.
-	for p: Vector3i in leaves.slice(0, leaves.size() - 1):
-		edits.set_block(p, Blocks.AIR, Blocks.LEAVES)
-	check(_forest_counts(plan_of.call(region)).z == 1, "la dernière feuille se voit encore")
+				expected += int([Blocks.LEAVES, Blocks.LOG].has(shape.block_at(tree.x + dx, y, tree.y + dz)))
+	check(blocks.size() == expected, "les blocs de l'arbre, d'après la seed (%d)" % blocks.size())
 	for p in blocks:
-		edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
-	check(_forest_counts(plan_of.call(region)) == Vector3i(trees.size() - 1, 0, 0), "arbre abattu : plus rien de lui")
+		var id := shape.block_at(p.x, p.y, p.z)
+		edits.set_block(p, Blocks.AIR, id)
+		var whole := {}
+		var cut := {}
+		ForetView.planter(shape, edits, allure, region, {}, false, whole, cut)
+		check(whole.size() == trees.size() - 1 and cut.values() == [tree], "un bloc pris (%s) : lui seul se dessine à part (%d, %s)" % [p, whole.size(), cut])
+		edits.set_block(p, id, id)
+	check(plan_of.call(region) == before, "remis : l'arbre entier revient")
 	# Des feuilles posées (une haie, dans deux régions) : une boule chacune, dans sa
 	# région, quel que soit l'arbre d'à côté ; reprises, plus rien.
 	var edge := Vector3i((region.x + 1) * ForetView.REGION, WS.SEA_LEVEL + 60, region.y * ForetView.REGION + 7)
@@ -23882,8 +23872,8 @@ func _test_solo_tools() -> void:
 	var foot := Vector3i(tree.x, tree.z, tree.y)
 	var height := tree.w - tree.z
 	var refill := func() -> void:
-		for i in height:
-			server._set_block(foot + Vector3i(0, i, 0), Blocks.LOG)
+		for p in ForetView.blocs_de(world.shape, tree):
+			server._set_block(p, world.shape.block_at(p.x, p.y, p.z))
 	var standing := func() -> int:
 		var n := 0
 		for i in height:
@@ -23908,24 +23898,19 @@ func _test_solo_tools() -> void:
 	_set_inventory({"waystone:axe": 1})
 	actions.clear()
 	hud.clear_notifications()
-	check(server.handle_break(me, foot) == "" and standing.call() == 0
-		and sp.inventory.to_save() == {"waystone:log": height, "waystone:axe": 1}, "hache : le tronc entier (%s), la hache reste" % sp.inventory.to_save())
-	check(world.get_block(foot + Vector3i(0, height, 0)) == Blocks.LEAVES, "le feuillage au-dessus reste")
-	check(actions == [["casser", foot, ""]] and sp.journal.stat(Journal.STAT_GATHERED) == float(height),
-		"une seule action, %d blocs ramassés au carnet (%s)" % [height, sp.journal.stat(Journal.STAT_GATHERED)])
+	var felled := {"waystone:log": height - 1, "waystone:leaves": WS.FELL_LEAVES, "waystone:axe": 1}
+	check(server.handle_break(me, foot) == "" and standing.call() == 1 and world.get_block(foot) == Blocks.LOG
+		and sp.inventory.to_save() == felled, "hache : l'arbre tombe d'un coup, la souche et la hache restent (%s)" % sp.inventory.to_save())
+	check(world.get_block(foot + Vector3i(0, height, 0)) == Blocks.AIR, "sa couronne part avec lui")
+	check(actions == [["casser", foot, ""]] and sp.journal.stat(Journal.STAT_GATHERED) == float(height - 1),
+		"une seule action, %d blocs ramassés au carnet (%s)" % [height - 1, sp.journal.stat(Journal.STAT_GATHERED)])
 	await _frames(1)
 	check(_game.inventory.to_save() == sp.inventory.to_save() and _count_refusals() == 0, "le client reçoit tout, sans message")
-	# Au milieu du tronc : ce qui est dessous reste.
+	check(server.handle_break(me, foot) == "" and standing.call() == 0 and sp.inventory.get_count(Blocks.LOG) == height, "puis la souche : autant de troncs que l'arbre en avait")
+	# Au milieu du tronc : pareil. Remis à l'identique, il est de nouveau d'origine.
 	refill.call()
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot + Vector3i(0, 2, 0)) == "" and standing.call() == 2
-		and sp.inventory.to_save() == {"waystone:log": height - 2, "waystone:axe": 1}
-		and world.get_block(foot + Vector3i(0, height, 0)) == Blocks.LEAVES, "coup au milieu : le bas reste, et la feuille du sommet")
-	# Remis à l'identique, il est de nouveau d'origine : repris, sans gain.
-	refill.call()
-	_set_inventory({"waystone:axe": 1})
-	server.handle_break(me, foot)
-	check(sp.inventory.get_count(Blocks.LOG) == height, "tronc remis à l'identique : repris, autant de troncs qu'avant")
+	check(server.handle_break(me, foot + Vector3i(0, 2, 0)) == "" and standing.call() == 1 and sp.inventory.to_save() == felled, "coup au milieu : la même chute")
 
 	# Ce qu'un joueur a bâti n'est jamais emporté.
 	refill.call()
@@ -23976,7 +23961,7 @@ func _test_solo_tools() -> void:
 	_teleport(player, Vector3(foot) + Vector3(0.5, -WS.PLAYER_REACH, 0.5))
 	_set_inventory({"waystone:axe": 1})
 	check(server.handle_break(me, foot) == "" and standing.call() > 0 and standing.call() < height,
-		"plus loin que la portée : le bout du tronc reste (%d sur %d)" % [standing.call(), height])
+		"le haut hors de portée : c'est le pied qu'on coupe (%d sur %d)" % [standing.call(), height])
 	refill.call()
 	await _frames(1)
 	check(_count_refusals() == 0, "séries arrêtées : aucun message (%s)" % [hud.get_notification_texts()])
@@ -24048,8 +24033,8 @@ func _test_solo_tools() -> void:
 	_teleport(player, Vector3(foot) + Vector3(2.5, 0.0, 0.5))
 	_set_inventory({"waystone:axe": 1, Blocks.STONE: 4})
 	player.interaction.target = foot
-	check(player.interaction.try_break() and player.interaction.gesture_tool == "waystone:axe" and standing.call() == 0,
-		"clic : tout le tronc")
+	check(player.interaction.try_break() and player.interaction.gesture_tool == "waystone:axe" and standing.call() == 1,
+		"clic : l'arbre tombe")
 	check(player.arms.tool == "waystone:axe" and player.arms.current_gesture() == WS.GESTURE_DIG, "la hache dans la main, chez soi")
 	refill.call()
 	player.interaction.target = foot + Vector3i.DOWN
@@ -25914,7 +25899,7 @@ func _test_peint_cliffs() -> void:
 	var compte := func(p: Dictionary) -> int:
 		var n := 0
 		for c: int in p:
-			n += (p[c] as PackedFloat32Array).size() if c < ForetView.CLE_BOULE else 0
+			n += (p[c] as PackedFloat32Array).size() if c < ForetView.CLE_BUISSON else 0
 		return n
 	for z in 12:
 		for x in 12:

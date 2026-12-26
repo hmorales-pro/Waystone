@@ -286,7 +286,9 @@ void fragment() {
 	ALBEDO *= mix(vec3(1.0), vec3(0.50, 0.42, 0.38), pose * pose);
 	vec3 sur_sable = mix(vec3(1.22, 0.95, 0.78), vec3(1.12, 1.00, 0.76), allure_heure.z);
 	vec3 sur_roche = mix(vec3(1.20, 0.90, 0.83), vec3(0.96, 0.98, 1.00), allure_heure.z);
-	IRRADIANCE = vec4(amb * mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(masse, pierre * 0.7)), 1.0);
+	IRRADIANCE = vec4(amb * mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(max(masse, pierre * 0.7), r0 * creuse))
+		// Un trou dans la roche : le jour y revient de la paroi, chaud, au lieu d'un gris bleu.
+		* mix(vec3(1.0), vec3(1.42, 1.18, 1.02), r0 * creuse * (1.0 - allure_heure.z)), 1.0);
 
 	// Sable mouillé : il renvoie le ciel.
 	float rasant = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);

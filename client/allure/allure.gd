@@ -106,6 +106,12 @@ func matiere_arbre() -> Material:
 		return matiere(preload("res://client/allure/arbre.gdshader"), {"bruit": MidPolyStyle.noise_texture()}))
 
 
+## Un arbre qui tombe (ArbreChute) : la même, qui sait aussi l'effeuiller (`vol`,
+## `sol`, CUSTOM0) ; sans cela, il s'amincit seulement.
+func matiere_chute() -> Material:
+	return matiere_arbre()
+
+
 ## Herbes, fleurs, roseaux, cailloux, champignons, feuilles posées.
 func matiere_vegetaux() -> Material:
 	return MidPolyStyle.props_material()

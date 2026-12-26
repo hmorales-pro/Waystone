@@ -80,7 +80,7 @@ const WORLDGEN_VERSION := 2
 ## 37 : dormir fait passer la nuit, receive_night_passed ;
 ## 38 : passer d'une base à l'autre, request_passage, receive_base_visited et
 ## world_info["passages"]).
-const PROTOCOL_VERSION := 38
+const PROTOCOL_VERSION := 39
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -243,6 +243,8 @@ const TREE_CROWN_RADIUS := 2
 ## Hauteur du tronc (blocs de bois), de TREE_TRUNK_MIN à TREE_TRUNK_MAX.
 const TREE_TRUNK_MIN := 4
 const TREE_TRUNK_MAX := 6
+## Feuillage que rend un arbre qui tombe (Felling), en plus de ses rondins.
+const FELL_LEAVES := 4
 ## Les feuilles autour du tronc commencent à TREE_CROWN_DROP blocs sous son sommet.
 const TREE_CROWN_DROP := 2
 ## Pas d'arbre au-dessus de la limite des neiges (pied du tronc plus haut).

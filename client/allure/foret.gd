@@ -2,23 +2,18 @@ class_name ForetView
 extends Node3D
 ## Arbres entiers, à toutes les distances où le terrain est montré : un
 ## maillage par essence et variante, instancié par région. Une fonction pure de
-## la seed (les mêmes arbres que les blocs) ; un arbre entamé par un joueur
-## montre ses blocs restants, un par un (tronc mince et boules). Les feuilles
+## la seed (les mêmes arbres que les blocs) ; un arbre entamé garde son dessin,
+## taillé (ArbreTaille), et tombe quand on l'abat (ArbreChute). Les feuilles
 ## posées aussi, à toutes les distances : leur cube n'est jamais dessiné.
 
 const REGION := 48 # multiple de WS.TREE_CELL
-const MORCEAU_TRONC := Vector3(0.36, 1.0, 0.36) # sur PropMeshes.Kind.TRUNK
 const TAILLE_MOYENNE := 5.0 # hauteur du tronc des maillages (blocs)
-const CLE_BOULE := 1000
-const CLE_TRONC := 1001
 const CLE_BUISSON := 1002 # arbuste de paroi, à la place d'un arbre (Allure.maillage_buisson)
 const CLE_FEUILLE := 1003 # feuille posée par un joueur
 const PAROI_ECART := 2 # blocs de part et d'autre du pied, pour juger la pente
 const PAROI_PENTE := 6 # dénivelé, d'un bord à l'autre, à partir duquel aucun arbre ne tient debout
 const PAROI_PRES := 44.0 # blocs : au-delà, l'arbuste de paroi allégé
-## Part des feuilles qu'un arbre peut perdre sans cesser d'être dessiné entier :
-## en prendre une ne change pas l'arbre sous les yeux. Un rondin ôté, toujours.
-const FEUILLES_PERDUES_MAX := 0.34
+enum { PRES, LOIN, OMBRE } # les dessins d'un arbre (tableaux_de)
 ## Visée (aim) : jusqu'où la couronne dessinée dépasse sa cellule, de combien on
 ## entre dans le feuillage pour choisir le bloc, et à quelle distance du dessin
 ## ce bloc peut être (blocs).
@@ -42,6 +37,16 @@ var _volumes := {} # clé -> TriangleMesh : ce que la visée touche
 var _jobs := {}
 var _dirty := {}
 var arbres := 0
+## Arbres entamés, un par un : cellule -> {e (voir _entiers), node, etat}.
+var _tailles := {}
+var _a_revoir := {} # cellules d'arbre dont un bloc vient de changer
+var _tableaux := {} # maillage -> ses tableaux (ArbreTaille)
+var usec_taille := 0 # dernier arbre taillé
+## Essai de la repousse, dessin seul : cellule d'arbre -> jours depuis la chute (1 : des
+## pousses sur la souche, 2 : le même arbre, jeune). Aucune règle ne le remplit encore.
+var pousses := {}
+const REJETS := [[0.17, 0.35, 0.30], [0.13, 2.60, 0.42], [0.11, 4.55, 0.50]] # [taille, côté, penche]
+const JEUNE := 0.50 # part de la taille de l'arbre
 ## Où était l'œil au dernier choix des rangs ; INF : à refaire.
 var _choisi := Vector2.INF
 const CHOIX_PAS := 1.5 # blocs
@@ -86,22 +91,28 @@ func is_idle() -> bool:
 
 
 func _on_block_changed(p: Vector3i, _id: int) -> void:
-	var r := WS.TREE_CROWN_RADIUS
-	for dx: int in [-r, r]:
-		for dz: int in [-r, r]:
-			var k := cle(p.x + dx, p.z + dz)
-			if _regions.has(k) or _jobs.has(k):
-				_dirty[k] = true
+	if _id == Blocks.LEAVES or world.shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES:
+		_salir(p) # une feuille posée, ou remise
+	_a_revoir[Vector2i(WorldFeatures.cell_of(p.x, WS.TREE_CELL), WorldFeatures.cell_of(p.z, WS.TREE_CELL))] = true
+
+
+func _salir(p: Vector3i) -> void:
+	var k := cle(p.x, p.z)
+	if _regions.has(k) or _jobs.has(k):
+		_dirty[k] = true
 
 
 func _process(delta: float) -> void:
 	if player == null or not is_instance_valid(player) or not world.is_ready_for_play():
 		return
 	_degager(delta)
+	for a: Vector2i in _a_revoir:
+		revoir(a)
+	_a_revoir.clear()
 	for k: Vector2i in _jobs.keys():
 		if WorkerThreadPool.is_task_completed(_jobs[k][0]):
 			WorkerThreadPool.wait_for_task_completion(_jobs[k][0])
-			_montrer(k, _jobs[k][1], _jobs[k][2])
+			_montrer(k, _jobs[k][1], _jobs[k][2], _jobs[k][3])
 			_jobs.erase(k)
 	# Filet de sécurité : jamais d'arbre là où le terrain n'est pas dessiné (le
 	# shader les fait pousser bien avant, voir al_pousse).
@@ -120,6 +131,9 @@ func _process(delta: float) -> void:
 			_regions[k].queue_free()
 			_regions.erase(k)
 			_entiers.erase(k)
+			for a: Vector2i in _tailles.keys():
+				if _region_de(a) == k:
+					_oublier(a)
 	for k: Vector2i in _dirty.keys():
 		if not _jobs.has(k) and _jobs.size() < _jobs_max + 2:
 			_dirty.erase(k)
@@ -135,17 +149,18 @@ func _process(delta: float) -> void:
 func _lancer(k: Vector2i) -> void:
 	var out := {}
 	var entiers := {}
+	var entames := {}
 	var shape := world.shape
 	var edits := world.edits
 	var a := allure
 	var r := buissons
-	_jobs[k] = [WorkerThreadPool.add_task(func() -> void: planter(shape, edits, a, k, out, r, entiers), presse), out, entiers]
+	_jobs[k] = [WorkerThreadPool.add_task(func() -> void: planter(shape, edits, a, k, out, r, entiers, entames), presse), out, entiers, entames]
 
 
 ## Arbres de la région `k` : clé (essence × 2 + variante, ou CLE_…) -> tampon.
 ## `entiers` reçoit, par cellule, les arbres dessinés d'un seul maillage.
 static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i, out: Dictionary, p_buissons := false,
-		entiers := {}) -> void:
+		entiers := {}, entames := {}) -> void:
 	var travail := {}
 	var n := REGION / WS.TREE_CELL
 	var r := WS.TREE_CROWN_RADIUS
@@ -156,34 +171,12 @@ static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i
 				continue
 			var lo := Vector3i(t.x - r, t.z, t.y - r)
 			var hi := Vector3i(t.x + r, t.w + 1, t.y + r)
-			if edits.has_edits_in(lo, hi) and _entame(shape, edits, t, travail):
+			var p := pose_de(shape, a, t, p_buissons)
+			if edits.has_edits_in(lo, hi) and not Felling.read(shape, edits, t).is_whole():
+				entames[Vector2i(cx, cz)] = t
 				continue
-			var h := WorldFeatures.hash2(WS.PROPS_SEED_SALT, t.x, t.y)
-			var h2 := WorldFeatures.hash2(WS.PROPS_SEED_SALT + 1, t.x, t.y)
-			var contree := shape.column(t.x, t.y).y
-			var taille := float(t.w - t.z) / TAILLE_MOYENNE
-			var x := t.x + 0.5
-			var z := t.y + 0.5
-			var pied := Vector3(x, ReliefMesh.surface_y(shape, x, z), z)
-			if p_buissons:
-				# En pleine paroi, un arbre droit flotterait : un arbuste accroché à la
-				# roche tient sa place (ses blocs, eux, sont toujours là).
-				var vide := vers_le_vide(shape, t.x, t.y)
-				if vide != Vector2i.ZERO: # +x du maillage
-					var tour := Basis(Vector3.UP, atan2(float(-vide.y), float(vide.x)) + lerpf(-0.45, 0.45, float((h2 >> 8) & 0xFF) / 255.0))
-					var ampleur := lerpf(0.90, 1.12, float(h2 & 0xFF) / 255.0)
-					var la := Transform3D(tour * Basis.from_scale(Vector3(ampleur, taille, ampleur)), pied)
-					_ajouter(travail, CLE_BUISSON, la, a.teinte_arbre(contree, h2))
-					entiers[Vector2i(cx, cz)] = [CLE_BUISSON, la, la.affine_inverse(), t]
-					continue
-			var e := a.essence(contree, h & 0xFFFF)
-			var large := taille * lerpf(0.90, 1.14, float(h2 & 0xFF) / 255.0)
-			var penche := lerpf(0.0, 0.09, float((h2 >> 8) & 0xFF) / 255.0)
-			var vers := float((h2 >> 16) & 0xFF) / 255.0 * TAU
-			var b := Basis(Vector3(cos(vers), 0.0, sin(vers)), penche) \
-				* Basis(Vector3.UP, float((h >> 10) & 0x3FF) / 1024.0 * TAU).scaled(Vector3(large, taille, large))
-			_ajouter(travail, e * 2 + (h2 >> 24) % 2, Transform3D(b, pied), a.teinte_arbre(contree, h2))
-			entiers[Vector2i(cx, cz)] = [e * 2 + (h2 >> 24) % 2, Transform3D(b, pied), Transform3D(b, pied).affine_inverse(), t]
+			_ajouter(travail, p[0], p[1], p[2])
+			entiers[Vector2i(cx, cz)] = [p[0], p[1], (p[1] as Transform3D).affine_inverse(), t]
 	var posees := {}
 	var coin := k * REGION
 	var modifs := edits.collect_columns(coin, coin + Vector2i.ONE * (REGION - 1))
@@ -196,6 +189,32 @@ static func planter(shape: WorldShape, edits: ChunkEdits, a: Allure, k: Vector2i
 		out[cle_] = PackedFloat32Array(travail[cle_])
 
 
+## Quel arbre l'allure dessine pour `t` : [clé du maillage, où il se dresse, teinte].
+static func pose_de(shape: WorldShape, a: Allure, t: Vector4i, p_buissons: bool) -> Array:
+	var h := WorldFeatures.hash2(WS.PROPS_SEED_SALT, t.x, t.y)
+	var h2 := WorldFeatures.hash2(WS.PROPS_SEED_SALT + 1, t.x, t.y)
+	var contree := shape.column(t.x, t.y).y
+	var taille := float(t.w - t.z) / TAILLE_MOYENNE
+	var x := t.x + 0.5
+	var z := t.y + 0.5
+	var pied := Vector3(x, ReliefMesh.surface_y(shape, x, z), z)
+	if p_buissons:
+		# En pleine paroi, un arbre droit flotterait : un arbuste accroché à la
+		# roche tient sa place (ses blocs, eux, sont toujours là).
+		var vide := vers_le_vide(shape, t.x, t.y)
+		if vide != Vector2i.ZERO: # +x du maillage
+			var tour := Basis(Vector3.UP, atan2(float(-vide.y), float(vide.x)) + lerpf(-0.45, 0.45, float((h2 >> 8) & 0xFF) / 255.0))
+			var ampleur := lerpf(0.90, 1.12, float(h2 & 0xFF) / 255.0)
+			return [CLE_BUISSON, Transform3D(tour * Basis.from_scale(Vector3(ampleur, taille, ampleur)), pied), a.teinte_arbre(contree, h2)]
+	var e := a.essence(contree, h & 0xFFFF)
+	var large := taille * lerpf(0.90, 1.14, float(h2 & 0xFF) / 255.0)
+	var penche := lerpf(0.0, 0.09, float((h2 >> 8) & 0xFF) / 255.0)
+	var vers := float((h2 >> 16) & 0xFF) / 255.0 * TAU
+	var b := Basis(Vector3(cos(vers), 0.0, sin(vers)), penche) \
+		* Basis(Vector3.UP, float((h >> 10) & 0x3FF) / 1024.0 * TAU).scaled(Vector3(large, taille, large))
+	return [e * 2 + (h2 >> 24) % 2, Transform3D(b, pied), a.teinte_arbre(contree, h2)]
+
+
 ## Le côté où la paroi tombe, en (x, z), si la pente y est trop forte pour qu'un
 ## arbre s'y dresse ; nul ailleurs.
 static func vers_le_vide(shape: WorldShape, x: int, z: int) -> Vector2i:
@@ -204,42 +223,145 @@ static func vers_le_vide(shape: WorldShape, x: int, z: int) -> Vector2i:
 	return v if absi(v.x) + absi(v.y) >= PAROI_PENTE else Vector2i.ZERO
 
 
-## Arbre touché par une modification : vrai s'il ne peut plus être dessiné entier
-## (un rondin ôté, ou trop de feuilles), et alors ses blocs restants sont ajoutés
-## un par un.
-static func _entame(shape: WorldShape, edits: ChunkEdits, t: Vector4i, travail: Dictionary) -> bool:
-	var restes := {}
-	var feuilles := 0
-	var perdues := 0
-	var coupe := false
-	for p in blocs_de(shape, t):
-		var tronc := p.x == t.x and p.z == t.y and p.y < t.w
-		feuilles += int(not tronc)
-		if SurfaceProps._block(shape, edits, p) == (Blocks.LOG if tronc else Blocks.LEAVES):
-			restes[p] = tronc
-		elif tronc:
-			coupe = true
+# --- Arbres entamés -----------------------------------------------------------------
+
+static func _region_de(c: Vector2i) -> Vector2i:
+	return Vector2i(floori(float(c.x * WS.TREE_CELL) / REGION), floori(float(c.y * WS.TREE_CELL) / REGION))
+
+
+## Un bloc de l'arbre de la cellule `c` a changé : il se redessine seul, tout de
+## suite. Sa région n'est refaite que s'il y entre ou en sort.
+func revoir(c: Vector2i) -> void:
+	var k := _region_de(c)
+	if not _regions.has(k):
+		return
+	var t := WorldFeatures.tree_cell(world.shape, c.x, c.y)
+	if t.w == 0:
+		return
+	var f := Felling.read(world.shape, world.edits, t)
+	var dans_la_region: bool = (_entiers[k] as Dictionary).has(c)
+	if f.is_whole():
+		if not dans_la_region:
+			_dirty[k] = true
+		return
+	if dans_la_region:
+		_dirty[k] = true
+	tailler(c, f)
+
+
+## Vrai tant que l'arbre entier de la cellule est encore dessiné avec sa région.
+func _entier_de_region(c: Vector2i) -> bool:
+	var k := _region_de(c)
+	return _entiers.has(k) and (_entiers[k] as Dictionary).has(c)
+
+
+func _oublier(c: Vector2i) -> void:
+	if _tailles.has(c):
+		_tailles[c]["node"].queue_free()
+		_volumes.erase(c)
+		_tailles.erase(c)
+
+
+## Ce qui reste du tronc, pour ArbreTaille : [bas, haut, part creusée], au-dessus du
+## bas du premier rondin.
+static func tranches_de(f: Felling) -> Array:
+	var n := f.logs.size()
+	if f.notch() > 0.0:
+		return [[-INF, 1.0, 0.0], [1.0, INF, lerpf(ArbreTaille.CREUX_MIN, ArbreTaille.CREUX_MAX, f.notch())]]
+	if f.log_count() == n:
+		return [[-INF, INF, 0.0]]
+	var out := []
+	for i in n:
+		if not f.logs[i]:
+			continue
+		if not out.is_empty() and out[-1][1] == float(i):
+			out[-1][1] = float(i + 1)
 		else:
-			perdues += 1
-	if not coupe and perdues <= feuilles * FEUILLES_PERDUES_MAX:
-		return false
-	for p: Vector3i in restes:
-		if restes[p]:
-			_ajouter(travail, CLE_TRONC, Transform3D(Basis.from_scale(MORCEAU_TRONC), Vector3(p.x + 0.5, p.y, p.z + 0.5)),
-				Color(1, 1, 1, 1))
-		elif (p.x + p.y + p.z) % 2 == 0 or _seule(restes, p):
-			_ajouter(travail, CLE_BOULE, Transform3D(Basis.from_scale(Vector3.ONE * 0.95), Vector3(p) + Vector3.ONE * 0.5),
-				Color(0, 0, 0, 1))
-	return true
+			out.append([-INF if i == 0 else float(i), float(i + 1), 0.0])
+	if f.logs[n - 1]:
+		out[-1][1] = INF
+	return out
 
 
-## Une boule sur deux suffit à couvrir ses voisines ; vrai pour une feuille dont
-## aucune voisine n'en porte (elle resterait là sans qu'on la voie).
-static func _seule(restes: Dictionary, p: Vector3i) -> bool:
-	for d in ReliefMesh.DIRS:
-		if restes.has(p + d) and not restes[p + d]:
-			return false
-	return true
+## Le dessin de l'allure pour `cle_`, de près, de loin, ou pour l'ombre.
+func tableaux_de(cle_: int, rang: int) -> Array:
+	var nom := cle_ * 4 + rang
+	if not _tableaux.has(nom):
+		var m: ArrayMesh
+		if cle_ == CLE_BUISSON:
+			m = allure.maillage_buisson(rang != PRES)
+		elif rang == OMBRE:
+			m = allure.maillage_arbre_ombre(cle_ / 2, cle_ % 2)
+		else:
+			m = allure.maillage_arbre(cle_ / 2, cle_ % 2, rang == LOIN)
+		_tableaux[nom] = m.surface_get_arrays(0)
+	return _tableaux[nom]
+
+
+static func centres(blocs: Array[Vector3i], o: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for p in blocs:
+		out.append(Vector3(p) + Vector3.ONE * 0.5 - o)
+	return out
+
+
+func tailler(c: Vector2i, f: Felling) -> void:
+	var t0 := Time.get_ticks_usec()
+	var t := f.tree
+	var pose := pose_de(world.shape, allure, t, buissons)
+	var o := Vector3(t.x + 0.5, t.z, t.y + 0.5)
+	var la := Transform3D((pose[1] as Transform3D).basis, (pose[1] as Transform3D).origin - o)
+	var node := Node3D.new()
+	node.name = "Taille_%d_%d" % [c.x, c.y]
+	node.position = o
+	add_child(node)
+	var tranches := tranches_de(f)
+	var parties := centres(f.gone, o)
+	var restent := centres(f.leaves, o)
+	var loin := allure.distance_arbre_loin()
+	var volume: TriangleMesh = null
+	# L'ombre à part, comme celle des arbres entiers : elle ne saute pas au premier coup.
+	var a_part: bool = pose[0] != CLE_BUISSON and allure.distance_arbre_horizon() > 0.0
+	for rang: int in ([PRES, LOIN, OMBRE] if a_part else [PRES, LOIN]):
+		var mt := ArbreTaille.tailler(tableaux_de(pose[0], rang), la, tranches, parties, restent)
+		if mt.est_vide():
+			continue
+		var m := mt.maillage()
+		if rang == PRES:
+			volume = m.generate_triangle_mesh()
+		var un := {}
+		_ajouter(un, 0, Transform3D.IDENTITY, pose[2])
+		var mmi := _instances(node, PackedFloat32Array(un[0]), m, allure.matiere_arbre(), loin if rang == LOIN else 0.0, loin if rang == PRES else 0.0)
+		if rang == OMBRE:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			mmi.visibility_range_end = allure.distance_arbre_ombre()
+		elif a_part:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if pousses.has(c) and f.leaves.is_empty() and f.log_count() == 1 and f.logs[0]:
+		_repousser(node, pose, la, int(pousses[c]), loin)
+	_oublier(c)
+	if volume == null:
+		_tailles[c] = {"e": [], "node": node}
+	else:
+		_volumes[c] = volume
+		_tailles[c] = {"e": [c, Transform3D(Basis.IDENTITY, o), Transform3D(Basis.IDENTITY, -o), t], "node": node}
+	montrees += 1
+	usec_taille = Time.get_ticks_usec() - t0
+
+
+## Ce qui repousse d'une souche : le dessin de cet arbre-là, en petit.
+func _repousser(node: Node3D, pose: Array, la: Transform3D, jours: int, loin: float) -> void:
+	var un := {}
+	if jours == 1:
+		for r: Array in REJETS:
+			var vers := Vector3.RIGHT.rotated(Vector3.UP, r[1])
+			var b := Basis(vers.cross(Vector3.DOWN).normalized(), r[2]) * la.basis.scaled(Vector3.ONE * float(r[0]))
+			_ajouter(un, 0, Transform3D(b, Vector3(0, 0.93, 0) + vers * 0.15), pose[2])
+	else:
+		_ajouter(un, 0, Transform3D(la.basis.scaled(Vector3.ONE * JEUNE), Vector3(0, 0.42, 0)), pose[2])
+	for rang: int in ([PRES, LOIN] if jours > 1 else [PRES]):
+		var m: Mesh = allure.maillage_buisson(rang != PRES) if pose[0] == CLE_BUISSON else allure.maillage_arbre(pose[0] / 2, pose[0] % 2, rang == LOIN)
+		_instances(node, PackedFloat32Array(un[0]), m, allure.matiere_arbre(), loin if rang == LOIN else 0.0, loin if rang == PRES else 0.0)
 
 
 ## Blocs d'origine (bois et feuilles) de l'arbre `t` (WorldFeatures.tree_cell).
@@ -255,6 +377,13 @@ static func blocs_de(shape: WorldShape, t: Vector4i) -> Array[Vector3i]:
 				if shape.block_at(t.x + dx, y, t.y + dz) == Blocks.LEAVES:
 					out.append(Vector3i(t.x + dx, y, t.y + dz))
 	return out
+
+
+## L'arbre `avant` vient d'être abattu et tombe vers `sens` (Felling.way).
+func tomber(avant: Felling, sens: int) -> ArbreChute:
+	if not _regions.has(_region_de(Vector2i(WorldFeatures.cell_of(avant.tree.x, WS.TREE_CELL), WorldFeatures.cell_of(avant.tree.y, WS.TREE_CELL)))):
+		return null
+	return ArbreChute.lancer(self, avant, sens)
 
 
 # --- Visée -----------------------------------------------------------------------
@@ -290,7 +419,9 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 
 ## L'arbre entier de la cellule, ou [] (aucun, entamé, pas encore montré).
 func _entier(c: Vector2i) -> Array:
-	var k := Vector2i(floori(float(c.x * WS.TREE_CELL) / REGION), floori(float(c.y * WS.TREE_CELL) / REGION))
+	if _tailles.has(c):
+		return _tailles[c]["e"]
+	var k := _region_de(c)
 	return (_entiers[k] as Dictionary).get(c, []) if _entiers.has(k) else []
 
 
@@ -428,8 +559,14 @@ static func _ajouter(out: Dictionary, k: int, t: Transform3D, c: Color) -> void:
 	SurfaceProps._append(out, k, t, c)
 
 
-func _montrer(k: Vector2i, plan: Dictionary, entiers: Dictionary) -> void:
+func _montrer(k: Vector2i, plan: Dictionary, entiers: Dictionary, entames := {}) -> void:
 	_entiers[k] = entiers
+	for c: Vector2i in entames:
+		if not _tailles.has(c):
+			tailler(c, Felling.read(world.shape, world.edits, entames[c]))
+	for c: Vector2i in _tailles.keys():
+		if entiers.has(c) and _region_de(c) == k:
+			_oublier(c)
 	montrees += 1
 	for e: Array in entiers.values():
 		if not _volumes.has(e[0]):
@@ -462,10 +599,6 @@ func _remplir(node: Node3D, plan: Dictionary) -> void:
 			_instances(node, tampon, allure.maillage_buisson(), allure.matiere_arbre(), 0.0, PAROI_PRES + REGION * 0.5)
 			_instances(node, tampon, allure.maillage_buisson(true), allure.matiere_arbre(), PAROI_PRES + REGION * 0.5, 0.0)
 			continue
-		if c >= CLE_BOULE:
-			_instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR if c == CLE_BOULE
-				else PropMeshes.Kind.TRUNK), allure.matiere_feuilles() if c == CLE_BOULE else allure.matiere_vegetaux(), 0.0, 0.0)
-			continue
 		arbres += tampon.size() / SurfaceProps.FLOATS_PER_INSTANCE
 		if allure.distance_arbre_horizon() > 0.0:
 			_montrer_fin(node, c, tampon)
@@ -481,7 +614,7 @@ func exemplaires(at: Vector3) -> Node3D:
 	var node := Node3D.new()
 	node.position = at
 	var un := {}
-	for c: int in [CLE_BOULE, CLE_TRONC, CLE_FEUILLE] + ([CLE_BUISSON] if buissons else []):
+	for c: int in [CLE_FEUILLE] + ([CLE_BUISSON] if buissons else []):
 		_ajouter(un, c, Transform3D(Basis.IDENTITY, at), Color.WHITE)
 		_remplir(node, {c: PackedFloat32Array(un[c])})
 	return node
