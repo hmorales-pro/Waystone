@@ -1754,7 +1754,7 @@ func _host_feed(player: Player, guest: ServerPlayer, b: AnimalKeeper.Beast) -> b
 
 
 ## Places (pieds du joueur, qui vole) d'où l'on voit la bête `b` à TOUCH_GAP
-## blocs, rien entre elle et l'œil.
+## blocs, rien entre elle et l'œil : ni bloc, ni autre bête (on vise la première).
 func _touch_spots(b: AnimalKeeper.Beast) -> Array[Vector3]:
 	var world: World = _game.world
 	var size: Vector3 = b.herd.def["size"]
@@ -1764,7 +1764,7 @@ func _touch_spots(b: AnimalKeeper.Beast) -> Array[Vector3]:
 		var out_dir := Vector3.FORWARD.rotated(Vector3.UP, side * PI / 4.0)
 		var feet := b.pos + out_dir * (maxf(size.x, size.z) * 0.5 + TOUCH_GAP) + Vector3.UP * 0.3
 		var eye := feet + Vector3.UP * WS.PLAYER_EYE_HEIGHT
-		var clear := true
+		var clear := not _is_behind_another(b, eye, heart)
 		for i in 21:
 			clear = clear and not Blocks.is_solid(world.get_block(Vector3i(eye.lerp(heart, i / 20.0).floor())))
 		# Et la place du corps, sans rien qui le repousse.
@@ -1775,6 +1775,17 @@ func _touch_spots(b: AnimalKeeper.Beast) -> Array[Vector3]:
 		if clear:
 			out.append(feet)
 	return out
+
+
+## Vrai si une autre bête que `b` passe entre l'œil et `heart`, ou les frôle (le sol
+## montré la porte un peu plus haut ou plus bas que la grille).
+func _is_behind_another(b: AnimalKeeper.Beast, eye: Vector3, heart: Vector3) -> bool:
+	for c in _game.server.animal_keeper.all_beasts():
+		var size: Vector3 = c.herd.def["size"] + Vector3(0.4, BEASTS_GAP_MAX, 0.4)
+		if c != b and AnimalAim.ray_distance(eye, eye.direction_to(heart), c.pos + Vector3.UP * Animals.body_lift(c.herd.def), c.yaw, size) \
+				<= eye.distance_to(heart):
+			return true
+	return false
 
 
 ## Se tourne vers le corps de la bête affichée, et attend de la viser.
