@@ -169,6 +169,12 @@ func receive_block_change(_pos: Vector3i, _block_id: int) -> void:
 	pass
 
 
+## Un arbre tombe (Felling.to_network) : ce qui en restait s'en va d'un coup.
+@rpc("authority", "call_local", "reliable")
+func receive_tree_fell(_tree: Array) -> void:
+	pass
+
+
 @rpc("authority", "call_local", "reliable")
 func receive_inventory(_data: Dictionary) -> void:
 	pass

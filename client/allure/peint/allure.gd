@@ -180,6 +180,11 @@ func matiere_arbre() -> Material:
 	return peinte("arbre", "arbre")
 
 
+## Un arbre qui tombe (ArbreChute).
+func matiere_chute() -> Material:
+	return peinte("arbre_chute", "arbre_chute")
+
+
 func matiere_vegetaux() -> Material:
 	return peinte("decor", "decor")
 

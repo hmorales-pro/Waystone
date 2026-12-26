@@ -804,11 +804,17 @@ func try_break() -> bool:
 		_refuse(FULL_TEXT % [player.inventory.get_count(drop), Blocks.get_display_name(drop)])
 		return false
 	var tool := ToolEffects.tool_for(player.inventory, current)
-	_ask(Blocks.drop_of(current), 1, pos)
-	_predict(pos, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
+	var first := Felling.first_taken(_world().shape, _world().edits, pos)
+	_ask(Blocks.drop_of(current), 1, first)
+	_predict(first, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)
 	_send_gesture(WS.GESTURE_DIG, tool)
 	return true
+
+
+## Oublie le bouton gardé : il faudra cliquer de nouveau.
+func let_go() -> void:
+	_held_action = HELD_NONE
 
 
 ## Demande au serveur de poser le bloc choisi devant le bloc visé. Rien à poser

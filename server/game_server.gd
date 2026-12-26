@@ -30,6 +30,7 @@ extends Node
 
 signal world_ready(save: WorldSave)
 ## Émis après chaque action validée ou refusée (utile pour les tests et les logs).
+signal tree_fell(tree: Felling, way: int) # un arbre vient de tomber (tests, sons du jalon 12)
 signal block_action(peer_id: int, action: String, pos: Vector3i, refusal: String)
 ## Émis après chaque demande de fabrication, réussie (refusal = "") ou refusée.
 signal craft_action(peer_id: int, key: String, refusal: String)
@@ -2133,6 +2134,9 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		# Bloc d'origine (jamais posé par un joueur) : lui seul se glane, et
 		# lui seul met un outil en route.
 		var natural := world.edits.get_raw_block(pos) < 0
+		if natural and _strike_tree(p, pos, current):
+			block_action.emit(peer_id, "casser", pos, refusal)
+			return refusal
 		_set_block(pos, Blocks.AIR)
 		_broadcast_gesture(peer_id, WS.GESTURE_DIG)
 		if totem_base != null:
@@ -2148,9 +2152,82 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 				journal_keeper.item_gained(p, found)
 	else:
 		_reject(peer_id, pos)
+		var guessed := Felling.first_taken(world.shape, world.edits, pos)
+		if guessed != pos:
+			_reject(peer_id, guessed) # c'est ce rondin-là qu'il avait ôté chez lui
 		_block_refusal_message(peer_id, refusal)
 	block_action.emit(peer_id, "casser", pos, refusal)
 	return refusal
+
+
+## Un coup sur le bloc d'origine `pos` d'un arbre (Felling) : le rondin qui part est
+## le plus haut, et l'arbre tombe quand il ne tient plus que par son pied. Faux si
+## ce bloc se prend comme un autre (feuille, arbre qui porte quelque chose…).
+func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
+	var t := Felling.tree_at(world.shape, pos)
+	if t == Vector4i.ZERO:
+		return false
+	var f := Felling.read(world.shape, world.edits, t)
+	f.kept = _keeps_tree(p, f)
+	var tool := ToolEffects.tool_for(p.inventory, block_id)
+	var more := 0 if tool.is_empty() else int(Items.tool_of(tool, p.inventory.items_registry).get("extra", 0))
+	var hit := f.strike(pos, more, WS.STACK_MAX - p.inventory.get_count(Blocks.LOG))
+	if hit["next"] == Felling.Next.BLOCK:
+		var guessed := Felling.first_taken(world.shape, world.edits, pos)
+		if guessed != pos:
+			_reject(p.peer_id, guessed) # chez lui, il a ôté celui-là
+		return false
+	var found := ""
+	if block_id == Blocks.LEAVES:
+		found = gleaner.glean(p, world.shape.world_seed, block_id, pos, DayCycle.day_number(world_time))
+		_set_block(pos, Blocks.AIR)
+		p.inventory.add(Blocks.drop_of(block_id))
+	var taken := 0
+	for cell: Vector3i in hit["logs"]:
+		_set_block(cell, Blocks.AIR)
+		taken += p.inventory.add(Blocks.drop_of(Blocks.LOG))
+	_broadcast_gesture(p.peer_id, WS.GESTURE_DIG)
+	if hit["next"] == Felling.Next.FALL:
+		var way := Felling.way(t, p.position, func(at: Vector2) -> bool: return _is_in_the_way(t, at))
+		# Chez les autres, un seul message ôte tout (receive_tree_fell).
+		for cell: Vector3i in hit["leaves"]:
+			world.apply_block_change(cell, Blocks.AIR)
+		if not (hit["leaves"] as Array).is_empty():
+			p.inventory.add(Blocks.LEAVES, WS.FELL_LEAVES)
+		tree_fell.emit(f, way)
+		if game != null:
+			game.receive_tree_fell.rpc(f.to_network(way, p.peer_id))
+	_send_inventory(p)
+	if taken > 0:
+		journal_keeper.block_gathered(p, Blocks.LOG, taken)
+	else:
+		journal_keeper.block_gathered(p, block_id, 1)
+	if not found.is_empty():
+		journal_keeper.item_gained(p, found)
+	return true
+
+
+## Vrai si un bloc de l'arbre est chez quelqu'un d'autre, dans la zone d'une pierre
+## ou dans un chunk qu'on ne sait pas lire : personne ne le fait tomber d'un coup.
+func _keeps_tree(p: ServerPlayer, f: Felling) -> bool:
+	for cell: Vector3i in f.cells():
+		if world.edits.is_locked_at(cell) or waystone_keeper.build_refusal(cell) != "" or bases.build_refusal(p.key, cell) != "":
+			return true
+	return false
+
+
+## Vrai si l'arbre `t` passerait là sur une construction ou sur quelqu'un.
+func _is_in_the_way(t: Vector4i, at: Vector2) -> bool:
+	for id: int in players:
+		var q: ServerPlayer = players[id]
+		if Vector2(q.position.x, q.position.z).distance_to(at) < 1.2 and absf(q.position.y - t.z) < 6.0:
+			return true
+	var c := Vector3i(floori(at.x), 0, floori(at.y))
+	for y in range(t.z - 3, t.w + 2):
+		var id := world.edits.get_raw_block(Vector3i(c.x, y, c.z))
+		if id > 0 and Blocks.shown(id) != Blocks.WATER and not ShownGround.is_relief(Blocks.shown(id)):
+			return true
+	return false
 
 
 ## Raison pour laquelle le joueur `p` ne peut pas casser le bloc `pos`, "" s'il

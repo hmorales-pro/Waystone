@@ -848,6 +848,23 @@ func receive_block_change(pos: Vector3i, block_id: int) -> void:
 		world.apply_block_change(pos, block_id)
 
 
+## Un arbre tombe : sa couronne quitte la grille (chez l'hôte, c'est déjà fait), et
+## l'image le montre basculer.
+func receive_tree_fell(tree: Array) -> void:
+	if not world.is_ready_for_play() or tree.size() < 6:
+		return
+	var before := Felling.from_network(world.shape, tree)
+	if before == null:
+		return
+	if not Session.is_server():
+		for cell in before.leaves:
+			world.apply_block_change(cell, Blocks.AIR)
+	if forest != null:
+		forest.tomber(before, int(tree[2]))
+	if local_player != null and int(tree[3]) == multiplayer.get_unique_id():
+		local_player.interaction.let_go() # le bouton gardé ne creuse pas ce qui était derrière
+
+
 func receive_inventory(data: Dictionary) -> void:
 	inventory.load_dict(data)
 
