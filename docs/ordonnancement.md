@@ -139,7 +139,8 @@ Réservés par le socle (fait) : `WIND_SALT` **15** (11), `DANGER_SALT` **16** (
 mondes sauvegardés. `VEIN_SALT` **18** : les filons des pierres de chemin
 (`world/vein_sites.gd`, décor calculé, aucun bloc posé). **19** est aux grandes créatures
 (branche à venir) ; `SHOWN_SALT` **20** décale les coins du sol montré (relief sans cubes),
-sans toucher un bloc. Prochain libre : 21. Un test vérifie que tous les sels sont différents.
+sans toucher un bloc ; `CURRENT_SALT` **21** : le courant qui emmène un radeau à la dérive
+(`core/current.gd`), sans toucher un bloc. Prochain libre : 22. Un test vérifie que tous les sels sont différents.
 
 « Filon » désigne désormais ces rochers veinés. Les filons de minerai des packs du jalon 14
 (`docs/plan_jalon14.md`) s'appelleront **gisements** à l'écran et dans leurs textes.

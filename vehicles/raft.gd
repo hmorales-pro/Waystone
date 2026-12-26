@@ -9,8 +9,9 @@ extends MobileStructure
 ## le joueur). Les fonctions statiques prennent la forme du radeau ; sans elle,
 ## celle d'origine.
 
-## Comment il avance (état reçu du serveur) : arrêté, à la rame, à la voile.
-enum Pace { REST, ROW, SAIL }
+## Comment il avance (état reçu du serveur) : à l'ancre, à la rame, à la voile, à la dérive.
+## Quelqu'un tient la barre sans rien demander : à l'ancre aussi (driver_peer le dit).
+enum Pace { REST, ROW, SAIL, DRIFT }
 
 var raft_id := 0
 var owner_name := ""
@@ -47,9 +48,38 @@ func _show(drawing: BlockStructure.Drawing) -> void:
 		sail.material_override = VisualSettings.allure().matiere_voile()
 		sail.position = Vector3(cell) + Vector3(0.5, 0.0, 0.5) + cell_offset()
 		sails.append(sail)
-	_replace(_sails, sails)
+	_replace(_sails, sails, afloat)
 	_sail_told = []
 	_set_sails()
+	_show_anchor()
+
+
+## L'ancre à la proue, au fond ou pendue (AncreMesh) : le bord de l'avant, à la planche la
+## plus proche du milieu.
+var _anchor: MeshInstance3D
+var _bow := Vector3.ZERO
+var _swing := 0.0 # part du balancement à l'ancre, prise et quittée en douceur
+
+func _show_anchor() -> void:
+	if not VisualSettings.relief():
+		return
+	if _anchor == null:
+		_anchor = MeshInstance3D.new()
+		_anchor.name = "Ancre"
+		_anchor.material_override = VisualSettings.allure().matiere_voile()
+		afloat.add_child(_anchor)
+	_anchor.mesh = AncreMesh.maillage(is_moored())
+	var bow := Vector2i(0, 99)
+	for c: Vector3i in shape.cells:
+		if c.y == 0 and (c.z < bow.y or c.z == bow.y and absi(c.x) < absi(bow.x)):
+			bow = Vector2i(c.x, c.z)
+	_bow = Vector3(bow.x + 0.5, 1.0, bow.y) + cell_offset()
+	_anchor.position = _bow
+
+
+## À l'ancre : personne à la barre, et il ne file pas.
+func is_moored() -> bool:
+	return pace == Pace.REST and driver_peer == 0
 
 
 func has_sails() -> bool:
@@ -84,6 +114,36 @@ func _set_sails() -> void:
 		sail.set_instance_shader_parameter("brasse", _sail_state[1])
 		sail.set_instance_shader_parameter("fremit", _sail_state[2])
 		sail.set_instance_shader_parameter("souffle", _sail_state[3])
+
+
+## Part de la houle là où il est (Swell.calm_at) : relue quand il a bougé d'un bloc.
+var _calm := -1.0 # -1 : jamais lue ; suivie en douceur
+var _calm_to := 1.0
+var _calm_seen := Vector3.INF
+
+
+## La mer `sea` (Swell.waves), à l'instant `t` de la houle, le balance (affichage seul).
+## `ground` : le relief, pour la profondeur sous lui.
+func ride(sea: PackedVector4Array, ground: WorldShape, strength: float, t: float, delta: float) -> void:
+	if not global_position.is_equal_approx(_calm_seen) and global_position.distance_to(_calm_seen) > 1.0:
+		_calm_seen = global_position
+		var least := INF
+		var middle := shape.deck.get_center()
+		for corner: Vector2 in [Vector2.ZERO, Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var p := global_transform * Vector3(middle.x + corner.x * shape.deck.size.x * 0.5, 0.0, middle.y + corner.y * shape.deck.size.y * 0.5)
+			var c := ground.column_f(floori(p.x), floori(p.z))
+			least = minf(least, WS.SEA_LEVEL - c.x - c.w)
+		_calm_to = Swell.calm_at(least)
+		if _calm < 0.0:
+			_calm = _calm_to
+	_calm = lerpf(_calm, _calm_to, 1.0 - exp(-delta))
+	_swing = move_toward(_swing, 1.0 if is_moored() else 0.0, delta / WS.SWELL_SWING_SECONDS)
+	var part := _swing * _calm * strength
+	sway = Swell.under(shape, global_transform, sea, _calm * strength)
+	if part > 0.0:
+		sway *= Transform3D.IDENTITY.interpolate_with(Swell.swing(shape, _bow, t, raft_id * 0.37), part)
+	if _anchor != null: # le flotteur reste sur l'eau, c'est la proue qui monte
+		_anchor.rotation.x = -lift_at(_bow + Vector3.FORWARD * AncreMesh.LOIN).y / AncreMesh.LOIN if is_moored() else 0.0
 
 
 static func _gap(a: Variant, b: Variant) -> float:
@@ -209,4 +269,6 @@ static func _shape(of_shape: RaftShape) -> RaftShape:
 func set_state(state: Array, snap: bool = false) -> void:
 	if state.size() >= 5 and _move_to(state[1], state[2], int(state[4]), snap):
 		driver_peer = state[3]
-		pace = clampi(int(state[5]), Pace.REST, Pace.SAIL) as Pace if state.size() > 5 else Pace.REST
+		pace = clampi(int(state[5]), Pace.REST, Pace.DRIFT) as Pace if state.size() > 5 else Pace.REST
+		if _anchor != null and _anchor.mesh != AncreMesh.maillage(is_moored()):
+			_show_anchor()

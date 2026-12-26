@@ -652,7 +652,7 @@ func _aim_aboard(ray: Array, forward: Vector3, eye: Vector3, hidden_from: float)
 		if not is_instance_valid(raft) \
 				or eye.distance_to(raft.next_transform.origin) > WS.PLAYER_REACH + raft.shape.radius + WS.RAFT_GRID_MAX.y + 1.0:
 			continue
-		var to_raft := raft.next_transform.affine_inverse()
+		var to_raft := (raft.next_transform * raft.sway).affine_inverse() # tel qu'on le voit
 		var from := to_raft * (ray[0] as Vector3) - raft.cell_offset()
 		var dir := to_raft.basis * forward
 		var hit := raft.structure.raycast(from, dir, minf(length, hidden_from))
@@ -664,7 +664,7 @@ func _aim_aboard(ray: Array, forward: Vector3, eye: Vector3, hidden_from: float)
 				target_raft = raft
 				raft_cell = hit["cell"]
 				raft_place = hit["cell"] + hit["normal"] if hit["normal"] != Vector3i.ZERO else null
-		elif dir.y < 0.0 and raft.shape.is_aboard(to_raft * player.global_position):
+		elif dir.y < 0.0 and raft.shape.is_aboard(raft.next_transform.affine_inverse() * player.global_position):
 			var at := (from.y - WS.RAFT_DECK_HEIGHT) / -dir.y
 			var cell := Vector3i((from + dir * at).floor()) * Vector3i(1, 0, 1)
 			if at > 0.0 and at <= length and raft.shape.prolongs_deck(cell):

@@ -84,6 +84,7 @@ func pass_night() -> void:
 	var before := server.world_time
 	var morning := NightRest.morning_after(before)
 	server.world_time = morning
+	server.vehicles.moor_all() # on se réveille où l'on s'est endormi
 	server.journal_keeper.time_changed(before, morning)
 	var r := server.rules()
 	for id: int in server.players:

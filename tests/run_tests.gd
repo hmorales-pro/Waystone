@@ -154,7 +154,7 @@ const DATA_DIR := "waystone-tests"
 ## Tests d'un domaine, chacun dans son fichier, après les autres : run() les ajoute à la
 ## liste. Chacun se joue sans partie ouverte.
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
-	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
+	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd", "res://tests/raft_swell_tests.gd",
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
@@ -25052,7 +25052,7 @@ func _test_solo_journal() -> void:
 		check(sp.journal.has(Journal.SAVOIR_FAIRE, Journal.TAKE_HELM), "savoir-faire : prendre la barre")
 		await _frames(3)
 		var hint := hud.hint_text()
-		check(hint.contains("lâcher la barre") and hint.contains(KeyLabels.of("interact"))
+		check(hint.contains(Hud.HELM_MOOR) and hint.contains(KeyLabels.of("interact"))
 			and hint.contains(KeyLabels.of("move_forward")) and not hint.contains("{"),
 			"aide de la barre aux touches réelles : « %s »" % hint)
 		var raft_before := sp.journal.stat(Journal.STAT_BY_RAFT)
