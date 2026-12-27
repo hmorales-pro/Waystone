@@ -11,8 +11,15 @@ const TIENT := 1.5 # secondes, un copeau dans l'herbe
 const RENTRE := 0.45 # secondes qu'il met à disparaître
 const POIDS := 9.0 # blocs par s²
 const DESCENTE := 1.15 # blocs par seconde, une feuille
+const PRES := 1.2 # blocs au-dessus du sol attendu où chacun regarde celui qui est sous lui
+const MARCHE := 0.2 # au-delà, c'est une paroi
 
-## Un morceau : {feuille, pos, vit, axe, tour, angle, taille, sol, age, fin, couleur, teinte}.
+## Le sol que l'on touche sous un point : {position, normal}, ou {} (rayon). Sans lui, tout
+## retombe à la hauteur donnée : au bord d'un trou, ce serait en l'air.
+var sol_sous := Callable()
+
+## Un morceau : {feuille, pos, vit, axe, tour, angle, assise, taille, sol, epais, pose, age,
+## fin, couleur, teinte}.
 var _morceaux: Array[Dictionary] = []
 var _rang := 0
 var _tampon := PackedFloat32Array()
@@ -73,7 +80,7 @@ func eclater(de: Vector3, vers: Vector3, n: int, bois: Color, sol: float) -> voi
 		_ajouter({"feuille": false, "pos": de + cote * _g.randf_range(-0.12, 0.12) + Vector3.UP * _g.randf_range(-0.05, 0.12),
 			"vit": vers * _g.randf_range(0.9, 2.5) + cote * _g.randf_range(-1.2, 1.2) + Vector3.UP * _g.randf_range(0.9, 2.5),
 			"tour": _g.randf_range(7.0, 15.0), "taille": Vector3(long, long * 0.26, long * _g.randf_range(0.55, 0.85)),
-			"sol": sol + 0.03, "fin": TIENT + _g.randf_range(-0.3, 0.3), "couleur": c, "teinte": Color(1, 1, 1, 1)})
+			"sol": sol + 0.03, "epais": 0.03, "fin": TIENT + _g.randf_range(-0.3, 0.3), "couleur": c, "teinte": Color(1, 1, 1, 1)})
 
 
 ## `n` feuilles se détachent autour de `autour`, à `rayon` au plus.
@@ -84,12 +91,14 @@ func effeuiller(autour: Vector3, rayon: float, n: int, feuille: Color, teinte: C
 		var at := autour + Vector3(cos(t) * r, _g.randf_range(-0.3, 0.3), sin(t) * r)
 		var long := _g.randf_range(0.17, 0.25)
 		_ajouter({"feuille": true, "pos": at, "vit": Vector3.ZERO, "tour": _g.randf_range(1.6, 3.0),
-			"taille": Vector3(long, long * 0.05, long * 0.80), "sol": sol + 0.05, "fin": (at.y - sol) / DESCENTE + 0.8,
+			"taille": Vector3(long, long * 0.05, long * 0.80), "sol": sol + 0.05, "epais": 0.05, "fin": (at.y - sol) / DESCENTE + 0.8,
 			"couleur": feuille * _g.randf_range(0.95, 1.12), "teinte": teinte})
 
 
 func _ajouter(m: Dictionary) -> void:
 	m["age"] = 0.0
+	m["pose"] = false
+	m["assise"] = Basis.IDENTITY
 	m["axe"] = Vector3(_g.randf() - 0.5, _g.randf() - 0.5, _g.randf() - 0.5).normalized()
 	m["angle"] = _g.randf() * TAU
 	if m["feuille"]:
@@ -118,8 +127,8 @@ func avancer(delta: float, vent: Vector2) -> void:
 			_rang = 0
 			continue
 		var p: Vector3 = m["pos"]
-		if p.y <= m["sol"]:
-			continue # posé
+		if m["pose"]:
+			continue
 		if m["feuille"]:
 			var a: float = m["age"]
 			p += Vector3(vent.x + sin(a * 3.1 + m["angle"]) * 0.7, -DESCENTE * (0.8 + 0.4 * sin(a * 4.3)), vent.y + cos(a * 2.7) * 0.7) * delta
@@ -127,8 +136,11 @@ func avancer(delta: float, vent: Vector2) -> void:
 			m["vit"] += Vector3.DOWN * POIDS * delta
 			p += m["vit"] * delta
 		m["angle"] += m["tour"] * delta
+		if p.y < m["sol"] + PRES and sol_sous.is_valid():
+			p = _chercher_le_sol(m, p)
 		if p.y <= m["sol"]:
 			p.y = m["sol"]
+			m["pose"] = true
 			m["axe"] = Vector3(m["axe"].x * 0.12, 1.0, m["axe"].z * 0.12).normalized() # à plat, ou presque
 		m["pos"] = p
 	_tampon.fill(0.0)
@@ -136,7 +148,7 @@ func avancer(delta: float, vent: Vector2) -> void:
 	for i in _morceaux.size():
 		var m := _morceaux[i]
 		var t := smoothstep(0.0, 0.05, m["age"]) * (1.0 - smoothstep(m["fin"], m["fin"] + RENTRE, m["age"]))
-		var b := Basis(m["axe"], m["angle"]).scaled_local((m["taille"] as Vector3) * t)
+		var b: Basis = (m["assise"] as Basis) * Basis(m["axe"], m["angle"]).scaled_local((m["taille"] as Vector3) * t)
 		var p: Vector3 = m["pos"]
 		var c: Color = m["couleur"]
 		var k: Color = m["teinte"]
@@ -148,3 +160,22 @@ func avancer(delta: float, vent: Vector2) -> void:
 	multimesh.buffer = _tampon
 	multimesh.custom_aabb = boite.grow(0.3)
 	visible = not _morceaux.is_empty()
+
+
+## Le morceau `m` arrive en `p`, près du sol attendu : le vrai, au bord d'un trou ou sur une
+## butte, est plus bas ou plus haut, et penche. Rend sa place : une paroi l'arrête, il
+## glisse le long.
+func _chercher_le_sol(m: Dictionary, p: Vector3) -> Vector3:
+	var sol: Dictionary = sol_sous.call(p)
+	if sol.is_empty() or sol["position"].y > p.y + MARCHE:
+		m["vit"] = Vector3(0.0, m["vit"].y, 0.0)
+		p = Vector3(m["pos"].x, p.y, m["pos"].z)
+		sol = sol_sous.call(p)
+		if sol.is_empty():
+			return p
+	var y: float = sol["position"].y + m["epais"]
+	if m["feuille"]:
+		m["fin"] += maxf(m["sol"] - y, 0.0) / DESCENTE
+	m["sol"] = y
+	m["assise"] = Basis(Quaternion(Vector3.UP, sol["normal"]))
+	return p

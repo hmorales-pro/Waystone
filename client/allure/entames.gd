@@ -50,6 +50,7 @@ func _init(p_foret: ForetView) -> void:
 
 func _ready() -> void:
 	copeaux = Copeaux.new(foret.allure.matiere_chute())
+	copeaux.sol_sous = _sol_sous
 	add_child(copeaux)
 
 
@@ -413,6 +414,12 @@ func _semer(c: Vector2i, t: Vector4i, cote: int) -> void:
 	var nu: Color = ArbreTaille.BOIS_NU[int(d.ecorce.get_luminance() > ArbreTaille.ECORCE_CLAIRE)][0]
 	copeaux.eclater(de, vers, foret.allure.copeaux(), nu.srgb_to_linear(), sol)
 	copeaux.effeuiller(Vector3(o.x, t.w - 0.4, o.z), 2.1, FEUILLES_PAR_COUP, d.feuille, pose[2], (pose[1] as Transform3D).origin.y)
+
+
+## Le sol que l'on touche juste sous `p` (ou un peu au-dessus), pour ce qui y retombe.
+func _sol_sous(p: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.6, p + Vector3.DOWN * 12.0, ReliefView.AIM_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(q)
 
 
 func dessin(cle: int, rang: int) -> DessinArbre:

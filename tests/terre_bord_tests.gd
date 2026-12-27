@@ -9,6 +9,7 @@ const Halte := preload("res://client/allure/peint/halte.gd")
 const Greve := preload("res://client/allure/peint/greve.gd")
 ## Un brin, ou ce qui retombe, plus loin que cela du sol montré se verrait (blocs).
 const BLADE_GAP := 0.1
+const CHIP_GAP := 0.06
 
 var t: Object
 
@@ -26,6 +27,7 @@ func run() -> void:
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 	t._test("terre : une souche dit à son pinceau où est son pied, seule ou rangée", _test_roots)
 	t._test("terre : l'arbre abattu ne s'enfonce pas dans un trou étroit, son bois disparaît au fond d'un large", _test_felled)
+	t._test("terre : copeaux et feuilles retombent sur le sol montré", _test_chips)
 
 
 ## Un carré en deux triangles n'a que ses quatre bords ; celui que deux faces du bloc
@@ -379,3 +381,33 @@ func _test_felled() -> void:
 			gap = minf(gap, 0.8 + k * 0.5 * cos(fall._arret) - 0.08 - fall._sol(k * 0.5 * sin(fall._arret)))
 		t.check(gap < ArbreChute.JOUR, "une cime étroite : couchée à %.2f bloc du sol" % gap)
 	fall.free()
+
+
+## Copeaux et feuilles d'un coup sur un tronc, au bord d'un trou et contre une butte.
+func _test_chips() -> void:
+	ShownGround.prepare_tables()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	for site: Array in [["un pré", []], ["un trou", _patch(Vector2i(1, -1), Vector2i(2, 3), 2)], ["une butte", _patch(Vector2i(1, 0), Vector2i(2, 2), -1, Blocks.DIRT)]]:
+		var g := ShownGround.new()
+		g.read(shape, _worked(shape, at, site[1]), at.x - 6, at.z - 6, 13)
+		g.build_faces()
+		var chips := Copeaux.new(StandardMaterial3D.new())
+		chips.sol_sous = func(p: Vector3) -> Dictionary:
+			var f := g.foothold(p.x, p.z, p.y + 0.6)
+			return {} if f == null else {"position": Vector3(p.x, f.y, p.z), "normal": f.normal}
+		var foot := Vector3(at.x + 0.5, at.y, at.z + 0.5)
+		chips.eclater(foot + Vector3(0.32, 0.9, 0), Vector3.RIGHT, 9, Color.WHITE, foot.y)
+		chips.effeuiller(foot + Vector3(0.6, 3.0, 0), 1.2, 6, Color.WHITE, Color.WHITE, foot.y)
+		var lying := 0
+		var worst := 0.0
+		for i in 400:
+			chips.avancer(0.02, Vector2(0.3, 0.1))
+			for m: Dictionary in chips._morceaux:
+				if m["pose"] and not m.has("seen"):
+					m["seen"] = true
+					lying += 1
+					worst = maxf(worst, absf(_gap(g, m["pos"]) - m["epais"]))
+		t.check(lying >= 12 and worst < CHIP_GAP, "%s : %d morceaux retombés, au pire à %.3f bloc du sol" % [site[0], lying, worst])
+		t.check(chips.compte() == 0, "%s : tout s'efface" % site[0])
+		chips.free()
