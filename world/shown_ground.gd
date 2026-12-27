@@ -67,7 +67,7 @@ const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
 ## galerie (douceur en plan plus petite que TIGHT), où le corps passe de justesse.
 const STRAIGHT := Vector2(0.08, 0.035)
 const TIGHT := 0.5
-const FLAT := 0.045 # blocs : une face moins bombée que cela n'a que deux triangles
+const FLAT := 0.045 # blocs : une face moins bombée que cela n'a que deux triangles (_fan)
 ## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
 ## sol naturel d'en face : au-delà, le décalage ne gêne plus personne.
 const ROOM := 4
@@ -496,9 +496,11 @@ func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
 	var r := _ring[d].duplicate()
 	var lines := PackedInt32Array([0, 0, 0, 0]) # leurs verticales
 	var soft := false
+	var deep := true # tout entière sous la peau
 	for k in 4:
 		var key := at + r[k]
 		lines[k] = ((key >> 5) & 31) * c_ + (key & 31)
+		deep = deep and key >> 10 < lo_[lines[k]]
 		var p: int = rank.get(key, -1)
 		if p < 0:
 			p = _point(key)
@@ -513,7 +515,7 @@ func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
 	var fan := _outline(at, d, r)
 	if fan.size() == 4 and (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN:
 		return
-	_fan(fan, _middle(r, fan), lines, id, nature, code)
+	_fan(fan, _middle(r, fan), lines, id, nature, code, nature or deep)
 
 
 ## Tour d'une face remuée, de clé `at` et de côté `d` : les rangs de ses coins `r`, et des
@@ -565,11 +567,13 @@ func _quad(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, i0: int, i1: int,
 
 
 ## Les triangles d'une face remuée, de tour `fan`, autour de son milieu ; deux seulement si
-## elle est presque plate. Le seul endroit où ils se décident : ReliefMesh n'habille que
-## leurs sommets (_dress_fan).
-func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
+## elle est presque plate et `plain` : une face creusée ou posée qui touche la peau y change
+## de matière, il lui faut son milieu pour montrer la sienne. Le seul endroit où ils se
+## décident : ReliefMesh n'habille que leurs sommets (_dress_fan).
+func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int,
+		plain: bool) -> void:
 	var used := PackedInt32Array()
-	if fan.size() == 4 and _is_flat(fan, middle):
+	if plain and fan.size() == 4 and _is_flat(fan, middle):
 		# La même diagonale que _quad.
 		var k := int(absf(fp_[fan[0]].y - fp_[fan[2]].y) > absf(fp_[fan[1]].y - fp_[fan[3]].y))
 		for ends: Vector2i in [Vector2i(k + 1, k + 2), Vector2i(k + 2, (k + 3) & 3)]:
