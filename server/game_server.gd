@@ -2171,7 +2171,8 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 		# Bloc d'origine (jamais posé par un joueur) : lui seul se glane, et
 		# lui seul met un outil en route.
 		var natural := world.edits.get_raw_block(pos) < 0
-		if natural and _strike_tree(p, pos, current):
+		var tree := _tree_of(p, pos) if natural else null
+		if tree != null and _strike_tree(p, pos, current, tree):
 			block_action.emit(peer_id, "casser", pos, refusal)
 			return refusal
 		_set_block(pos, Blocks.AIR)
@@ -2182,7 +2183,11 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			p.inventory.add(Blocks.drop_of(current))
 			var found := gleaner.glean(p, world.shape.world_seed, current, pos, DayCycle.day_number(world_time)) \
 				if natural else ""
-			var more := _break_with_tool(p, pos, current) if natural else 0
+			# Un arbre qui ne tombera pas (il porte quelque chose, il touche un endroit protégé) :
+			# un bloc à la fois, même à la hache. D'un coup, sa couronne resterait en l'air sans
+			# qu'on ait rien vu venir.
+			var one_by_one := tree != null and (tree.carries or tree.kept)
+			var more := _break_with_tool(p, pos, current) if natural and not one_by_one else 0
 			_send_inventory(p)
 			journal_keeper.block_gathered(p, current, 1 + more)
 			if not found.is_empty():
@@ -2202,15 +2207,20 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 const FALL_CLEARANCE := 1.2
 const FALL_HEIGHT := 6.0
 
-## Un coup sur le bloc d'origine `pos` d'un arbre (Felling) : le rondin qui part est
-## le plus haut, et l'arbre tombe quand il ne tient plus que par son pied. Faux si
-## ce bloc se prend comme un autre (feuille, arbre qui porte quelque chose…).
-func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
+## L'arbre dont `pos` est un bloc d'origine, tel que `p` peut le couper, ou null.
+func _tree_of(p: ServerPlayer, pos: Vector3i) -> Felling:
 	var t := Felling.tree_at(world.shape, pos)
 	if t == Vector4i.ZERO:
-		return false
+		return null
 	var f := Felling.read(world.shape, world.edits, t)
 	f.kept = _keeps_tree(p, f)
+	return f
+
+
+## Un coup sur le bloc d'origine `pos` de l'arbre `f` (Felling) : le rondin qui part est
+## le plus haut, et l'arbre tombe quand il ne tient plus que par son pied. Faux si
+## ce bloc se prend comme un autre (feuille, arbre qui porte quelque chose…).
+func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int, f: Felling) -> bool:
 	var tool := ToolEffects.tool_for(p.inventory, block_id)
 	var more := 0 if tool.is_empty() else int(Items.tool_of(tool, p.inventory.items_registry).get("extra", 0))
 	var hit := f.strike(pos, more, WS.STACK_MAX - p.inventory.get_count(Blocks.LOG))
@@ -2225,14 +2235,14 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
 		_set_block(pos, Blocks.AIR)
 		p.inventory.add(Blocks.drop_of(block_id))
 	var taken := 0
-	if not (hit["logs"] as Array).is_empty():
+	if block_id == Blocks.LOG:
 		grove_keeper.struck(p, f) # avant les blocs de ce coup
 	for cell: Vector3i in hit["logs"]:
 		_set_block(cell, Blocks.AIR)
 		taken += p.inventory.add(Blocks.drop_of(Blocks.LOG))
 	_broadcast_gesture(p.peer_id, WS.GESTURE_DIG)
 	if hit["next"] == Felling.Next.FALL:
-		var way := _fall_way(p, t)
+		var way := _fall_way(p, f.tree)
 		# Chez les autres, un seul message ôte tout (receive_tree_fell).
 		for cell: Vector3i in hit["leaves"]:
 			world.apply_block_change(cell, Blocks.AIR)
@@ -2242,7 +2252,7 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int) -> bool:
 	_send_inventory(p)
 	if taken > 0:
 		journal_keeper.block_gathered(p, Blocks.LOG, taken)
-	else:
+	if block_id != Blocks.LOG:
 		journal_keeper.block_gathered(p, block_id, 1)
 	if not found.is_empty():
 		journal_keeper.item_gained(p, found)
@@ -2294,7 +2304,10 @@ func _fall_way(p: ServerPlayer, t: Vector4i) -> int:
 func _is_built(t: Vector4i, c: Vector2i) -> bool:
 	for y in range(t.z - 3, t.w + 2):
 		var id := world.edits.get_raw_block(Vector3i(c.x, y, c.y))
-		if id > 0 and Blocks.shown(id) != Blocks.WATER and not ShownGround.is_relief(Blocks.shown(id)):
+		if id <= 0 or Blocks.shown(id) == Blocks.WATER:
+			continue
+		# De la pierre ou de la terre remise dans le sol n'arrête rien ; au-dessus, c'est un mur.
+		if not ShownGround.is_relief(Blocks.shown(id)) or y >= world.shape.surface_height(c.x, c.y):
 			return true
 	return false
 

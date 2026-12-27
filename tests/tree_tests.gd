@@ -29,6 +29,7 @@ func run() -> void:
 	t._test("arbre coupé : à qui l'on parle, et dans quel ordre", _test_messages)
 	t._test("arbre coupé : deux coups dans la même image, un coup en retard", _test_same_frame)
 	t._test("arbre coupé : chez un autre, près d'une pierre, sous un verrou", _test_protected)
+	t._test("arbre coupé : ce qu'un joueur avait ôté chez lui à tort lui revient", _test_given_back)
 	t._test("arbre coupé : un sac presque plein", _test_full_bag)
 	t._test("arbre coupé : ni sur un radeau, ni sur une bête", _test_corridor)
 	t._test("arbre coupé : le jour de la chute, gardé avec le monde", _test_felled_day)
@@ -137,6 +138,21 @@ func _test_kept() -> void:
 	f = Felling.read(shape, edits, tree)
 	hit = f.strike(f.leaves[5], 0)
 	t.check(hit["next"] == Felling.Next.FALL and hit["logs"].is_empty() and hit["leaves"].size() == f.leaves.size() - 1 and not hit["leaves"].has(f.leaves[5]), "une couronne en l'air s'en va à la première feuille prise")
+	# Coupé à moitié avant cette règle : un bout de tronc reste, caché dans la couronne, avec
+	# ou sans le pied. Plus rien ne la tient : la première feuille emporte tout, sauf la souche.
+	for first in 2:
+		for left in range(0 if first == 1 else 1, n - first):
+			edits = ChunkEdits.new()
+			take(shape, edits, range(first, n - left).map(func(i: int) -> Vector3i: return log_at(tree, i)))
+			f = Felling.read(shape, edits, tree)
+			hit = f.strike(f.leaves[5], 0)
+			var hidden := range(n - left, n).map(func(i: int) -> Vector3i: return log_at(tree, i))
+			t.check(not f.stands() and hit["next"] == Felling.Next.FALL and hit["logs"] == hidden and hit["leaves"].size() == f.leaves.size() - 1,
+				"%s, %d rondins cachés dans la couronne : une feuille, et tout vient (%s)" % ["sa souche" if first == 1 else "sans pied", left, hit["logs"].size()])
+			t.check(left == 0 or f.strike(f.leaves[5], 0, left - 1)["next"] == Felling.Next.BLOCK, "pas la place pour ces rondins : la feuille seule")
+	edits = ChunkEdits.new()
+	take(shape, edits, range(1, n).map(func(i: int) -> Vector3i: return log_at(tree, i)) + whole.leaves.slice(1))
+	t.check(Felling.read(shape, edits, tree).strike(whole.leaves[0], 0)["next"] == Felling.Next.BLOCK, "la dernière feuille : elle seule")
 	edits = ChunkEdits.new()
 	take(shape, edits, whole.leaves)
 	t.check(Felling.read(shape, edits, tree).strike(foot, 0)["next"] == Felling.Next.BLOCK, "un tronc nu : bloc par bloc")
@@ -395,7 +411,10 @@ func _test_server_hanging() -> void:
 	_stand(tom, tree)
 	_log.take()
 	for k in n - 1:
-		t.check(server.handle_break(5, log_at(tree, k + 1)) == "" and world.get_block(log_at(tree, k + 1)) == Blocks.AIR, "il se taille bloc par bloc : celui que l'on vise")
+		if k == 1: # à la hache aussi : d'un coup, la couronne resterait en l'air sans qu'on l'ait vu venir
+			tom.inventory.add_item("waystone:axe")
+		t.check(server.handle_break(5, log_at(tree, k + 1)) == "" and world.get_block(log_at(tree, k + 1)) == Blocks.AIR and Felling.read(world.shape, world.edits, tree).log_count() == n - 1 - k,
+			"il se taille bloc par bloc : celui que l'on vise, et lui seul")
 	var f := Felling.read(world.shape, world.edits, tree)
 	t.check(f.gone.is_empty() and world.get_block(low + DOWN) == Blocks.LANTERN and tom.inventory.get_count(Blocks.LEAVES) == 0, "la lanterne n'est jamais restée en l'air : ses feuilles sont là")
 	var sent: Array = _log.take()
@@ -431,6 +450,21 @@ func _test_leaf_loop() -> void:
 		server._set_block(near + UP, Blocks.PLANKS)
 		t.check(server.handle_place(5, foot, Blocks.LOG) == "", "la souche reposée")
 		t.check([bag.get_count(Blocks.LEAVES), bag.get_count(Blocks.LOG)] == had, "tour %d : ni Feuillage ni rondin de plus (%s)" % [turn + 1, [bag.get_count(Blocks.LEAVES), bag.get_count(Blocks.LOG)]])
+	# Plusieurs feuilles remises autour d'elle, puis l'une d'elles frappée : tout vient, sans gain.
+	bag.add(Blocks.LEAVES, 20)
+	var around: Array = ForetView.blocs_de(world.shape, tree).filter(func(p: Vector3i) -> bool:
+		return p != near and world.shape.block_at(p.x, p.y, p.z) == Blocks.LEAVES)
+	for many: int in [1, 2, 5]:
+		had = [bag.get_count(Blocks.LEAVES), bag.get_count(Blocks.LOG)]
+		server.handle_place(5, near, Blocks.LEAVES)
+		var put := [near]
+		for p: Vector3i in around + around:
+			if put.size() <= many and not put.has(p) and server.handle_place(5, p, Blocks.LEAVES) == "":
+				put.append(p)
+		server._set_block(near + UP, Blocks.AIR)
+		t.check(put.size() == many + 1 and server.handle_break(5, near) == "" and put.all(func(p: Vector3i) -> bool: return world.get_block(p) == Blocks.AIR), "%d feuilles remises, un coup sur l'une : toutes s'en vont" % put.size())
+		t.check(bag.get_count(Blocks.LEAVES) <= had[0] and bag.get_count(Blocks.LOG) == had[1], "et rien n'est gagné (%d de moins)" % (had[0] - bag.get_count(Blocks.LEAVES)))
+		server._set_block(near + UP, Blocks.PLANKS)
 	_close(server)
 	t._cleanup_test_world()
 
@@ -540,12 +574,14 @@ func _test_protected() -> void:
 	var totem := Vector3i(tree.x + 2 + WS.BASE_ZONE_HALF, tree.z, tree.y)
 	var base := server.bases.create(tom, totem)
 	t.check(base.owner_key == tom.key and server.bases.build_refusal(lea.key, foot) == "" and server.bases.build_refusal(lea.key, foot + Vector3i(2, 0, 0)) != "", "un arbre à cheval sur la base de Tom")
+	var keeps := func(f: Felling) -> bool: return server._keeps_tree(lea, f)
+	t.check(Felling.guess(world.shape, world.edits, foot, 0, 99, keeps) == {"first": foot, "tree": null, "falls": false}, "Léa le sait gardé : elle ne devine ni entaille, ni un autre bloc que celui qu'elle vise")
 	for tool: String in ["à la main", "à la hache"]:
-		if tool == "à la main":
-			for i in range(n - 1, 0, -1):
-				t.check(server.handle_break(6, log_at(tree, i)) == "" and world.get_block(log_at(tree, i)) == Blocks.AIR, "le tronc est hors de sa base : il se prend, bloc par bloc")
-		else:
+		if tool == "à la hache":
 			lea.inventory.add_item("waystone:axe")
+		for i in range(n - 1, 0, -1):
+			t.check(server.handle_break(6, log_at(tree, i)) == "" and world.get_block(log_at(tree, i)) == Blocks.AIR and Felling.read(world.shape, world.edits, tree).log_count() == i,
+				"%s : le tronc est hors de sa base, il se prend bloc par bloc" % tool)
 		t.check(server.handle_break(6, foot) == "", "%s, au pied" % tool)
 		var f := Felling.read(world.shape, world.edits, tree)
 		t.check(f.log_count() == 0 and f.gone.is_empty(), "%s : pas une feuille de moins" % tool)
@@ -588,6 +624,38 @@ func _test_protected() -> void:
 			"un chunk qu'on ne sait pas lire à %d blocs du tronc : il ne tombe pas (%s)" % [reach, refusal])
 		world.edits._locked.erase(c) # (essai seulement : un vrai verrou dure toute la partie)
 		t.check(not server._keeps_tree(lea, f), "sans lui, il tomberait")
+	_close(server)
+	t._cleanup_test_world()
+
+
+## Elle clique : chez elle, le plus haut rondin s'en va tout de suite (Felling.guess). Si le
+## serveur refuse ce coup, ou prend le bloc visé, ce rondin-là doit lui revenir : sinon un
+## trou reste dans son tronc, qu'elle seule voit.
+func _test_given_back() -> void:
+	var all := _open(2)
+	var server: GameServer = all[0]
+	var tree: Vector4i = all[1]
+	var tom: ServerPlayer = all[2][0]
+	var lea: ServerPlayer = all[2][1]
+	var world := server.world
+	var foot := log_at(tree, 0)
+	var top := log_at(tree, tree.w - tree.z - 1)
+	var told := func() -> Array: # ce que l'on dit à Léa, dans l'ordre
+		return t.RpcLog.of(_log.take(), "receive_block_change").filter(func(c: Array) -> bool: return c[0] == 6)
+	t.check(Felling.guess(world.shape, world.edits, foot)["first"] == top, "chez elle, c'est le plus haut rondin qui s'en va")
+	# Refusé : trop loin.
+	lea.position += Vector3(40, 0, 0)
+	_log.take()
+	t.check(server.handle_break(6, foot) != "", "trop loin : refusé")
+	var back: Array = told.call()
+	t.check(back.has([6, foot, Blocks.LOG]) and back.has([6, top, Blocks.LOG]), "et les deux lui reviennent (%s)" % [back])
+	# Pris bloc par bloc : la couronne touche la base de Tom, et son jeu ne le savait pas encore.
+	_stand(lea, tree, PI)
+	server.bases.create(tom, Vector3i(tree.x + 2 + WS.BASE_ZONE_HALF, tree.z, tree.y))
+	_log.take()
+	t.check(server.handle_break(6, foot) == "" and world.get_block(foot) == Blocks.AIR and world.get_block(top) == Blocks.LOG, "gardé : le bloc visé, lui seul")
+	back = told.call()
+	t.check(back.has([6, foot, Blocks.AIR]) and back.has([6, top, Blocks.LOG]), "et le rondin qu'elle avait ôté lui revient (%s)" % [back])
 	_close(server)
 	t._cleanup_test_world()
 
@@ -654,6 +722,31 @@ func _test_corridor() -> void:
 	t.check(way == -1 or way != first and not hit.call(way, ahead, 1.0), "ni sur quelqu'un (%d)" % way)
 	lea.position.y += 12.0
 	t.check(_way_felled(server, tree, tom) == first, "sauf s'il est loin au-dessus ou au-dessous")
+	# Une maison, de quoi qu'elle soit faite ; la même pierre remise dans le sol n'arrête rien.
+	lea.position = server.spawn_point + Vector3(300, 0, 300)
+	var world := server.world
+	var near := foot + Vector3(cos(TAU * first / Felling.WAYS), 0.0, sin(TAU * first / Felling.WAYS)) * 4.5
+	for id: int in [Blocks.PLANKS, Blocks.CUT_STONE, Blocks.STONE, Blocks.DIRT, Blocks.SAND]:
+		for up: int in [0, -1]: # posée sur le sol, ou dedans
+			var put := {}
+			for dx in range(-1, 2):
+				for dz in range(-1, 2):
+					var c := Vector2i(floori(near.x) + dx, floori(near.z) + dz)
+					if absi(c.x - tree.x) <= 3 and absi(c.y - tree.y) <= 3:
+						continue # pas contre sa couronne
+					for y in range(world.shape.surface_height(c.x, c.y) + up, world.shape.surface_height(c.x, c.y) + (3 if up == 0 else 0)):
+						var p := Vector3i(c.x, y, c.y)
+						if world.edits.get_raw_block(p) < 0:
+							put[p] = world.get_block(p)
+							world.apply_block_change(p, id)
+			way = _way_felled(server, tree, tom)
+			if up == 0:
+				t.check(put.size() >= 9 and way != first, "ni sur une maison : %s (%d)" % [Blocks.get_display_name(id), way])
+			elif ShownGround.is_relief(id):
+				t.check(not put.is_empty() and way == first, "dans le sol, %s n'arrête rien (%d)" % [Blocks.get_display_name(id), way])
+			for p: Vector3i in put:
+				world.apply_block_change(p, put[p])
+	t.check(_way_felled(server, tree, tom) == first, "tout repris : comme avant")
 	# De tous les côtés à la fois : il s'affaisse sur place.
 	for i in 12:
 		var a := TAU * i / 12.0

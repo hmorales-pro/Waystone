@@ -13,6 +13,9 @@ extends RefCounted
 ## bloc posé dans sa couronne, dessus, contre son tronc au-dessus du pied, ou contre une
 ## de ses feuilles sans rien de plein sous lui jusqu'au sol : une lanterne pendue le
 ## retient, un mur debout à côté ou un feu à son pied, non.
+##
+## Une couronne que plus rien ne tient (le bas du tronc pris un jour, bloc par bloc) s'en va
+## tout entière au premier coup, sur une feuille comme sur ce qui reste du tronc.
 
 const CROWN := WS.TREE_CROWN_RADIUS
 ## Coups possibles pour la chute, tout autour.
@@ -137,6 +140,15 @@ func stands() -> bool:
 	return n >= 2 and not leaves.is_empty() and logs.slice(0, n).all(func(l: bool) -> bool: return l)
 
 
+## Les rondins encore là, du rang `first` au sommet.
+func _logs_above(first: int) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for i in range(first, logs.size()):
+		if logs[i]:
+			out.append(Vector3i(tree.x, tree.z + i, tree.y))
+	return out
+
+
 ## Encoche du tronc, en part de son diamètre : 0 (intact), WS.NOTCH_LEAST au premier coup,
 ## WS.NOTCH_MOST quand le prochain l'abat.
 func notch() -> float:
@@ -174,17 +186,21 @@ func strike(pos: Vector3i, more: int, room := 99) -> Dictionary:
 	var on_trunk := pos.x == tree.x and pos.z == tree.y and pos.y < tree.w
 	var out := {"next": Next.BLOCK, "logs": [] as Array[Vector3i], "leaves": [] as Array[Vector3i]}
 	var n := log_count()
-	if carries or kept or leaves.is_empty() or (n == 0 and leaves.size() <= 1):
+	if carries or kept or leaves.is_empty():
 		return out
 	if not on_trunk:
-		if n == 0: # une couronne que plus rien ne tient
+		if stands():
+			return out
+		# Plus rien ne la tient, même s'il reste un bout de tronc caché dedans : il vient avec.
+		var rest := _logs_above(1)
+		var others := leaves.filter(func(p: Vector3i) -> bool: return p != pos)
+		if rest.size() <= room and not (rest.is_empty() and others.is_empty()):
 			out["next"] = Next.FALL
-			out["leaves"] = leaves.filter(func(p: Vector3i) -> bool: return p != pos)
+			out["logs"] = rest
+			out["leaves"] = others
 		return out
 	if not stands(): # sans pied, ou déjà réduit à sa souche : tout vient d'un coup
-		for i in logs.size():
-			if logs[i] and (i > 0 or n == 1):
-				out["logs"].append(Vector3i(tree.x, tree.z + i, tree.y))
+		out["logs"] = _logs_above(0 if n == 1 else 1)
 		if (out["logs"] as Array).size() > room: # le sac se remplit : le reste ne bouge pas
 			(out["logs"] as Array).resize(room)
 			out["next"] = Next.LOG
@@ -247,8 +263,9 @@ static func _is_clear(t: Vector4i, w: int, blocked: Callable) -> bool:
 
 ## Ce que devine un joueur d'un coup sur `pos`, en attendant le serveur (`more` et `room`
 ## comme `strike`) : {first (le bloc qui part d'abord : lui, ou le plus haut rondin de
-## l'arbre), tree (l'arbre où l'on prend du bois, ou null), falls (il tombe)}.
-static func guess(shape: WorldShape, edits: ChunkEdits, pos: Vector3i, more := 0, room := 99) -> Dictionary:
+## l'arbre), tree (l'arbre où l'on prend du bois, ou null), falls (il tombe)}. `keeps(f)` :
+## vrai si l'arbre touche un endroit protégé (`kept`), pour ce que le joueur en sait.
+static func guess(shape: WorldShape, edits: ChunkEdits, pos: Vector3i, more := 0, room := 99, keeps := Callable()) -> Dictionary:
 	var out := {"first": pos, "tree": null, "falls": false}
 	if edits.get_raw_block(pos) >= 0 or shape.block_at(pos.x, pos.y, pos.z) != Blocks.LOG:
 		return out
@@ -256,6 +273,7 @@ static func guess(shape: WorldShape, edits: ChunkEdits, pos: Vector3i, more := 0
 	if t == Vector4i.ZERO:
 		return out
 	var f := read(shape, edits, t)
+	f.kept = keeps.is_valid() and keeps.call(f)
 	var hit := f.strike(pos, more, room)
 	if not (hit["logs"] as Array).is_empty():
 		out = {"first": hit["logs"][0], "tree": f, "falls": hit["next"] == Next.FALL}
