@@ -19,12 +19,14 @@ func run() -> void:
 	t._test("arbre coupé : la règle, coup par coup", _test_rule)
 	t._test("arbre coupé : ce qui le retient, et les arbres d'avant", _test_kept)
 	t._test("arbre coupé : ce qui pend à une feuille, ce qui tient au sol", _test_hanging)
+	t._test("arbre coupé : le toit d'une maison qui touche ses feuilles", _test_roof)
 	t._test("arbre coupé : où il tombe", _test_way)
 	t._test("arbre coupé : un autre arbre, évité quand on peut", _test_others)
 	t._test("arbre coupé : le côté de l'encoche, et le feuillage qu'il rend", _test_side)
 	t._test("arbre coupé : ce qui passe par le réseau", _test_network)
 	t._test("arbre coupé : par le serveur, seul et à deux", _test_server)
 	t._test("arbre coupé : une lanterne pendue, par le serveur", _test_server_hanging)
+	t._test("arbre coupé : contre une maison, par le serveur", _test_server_house)
 	t._test("arbre coupé : le feuillage ne se gagne pas sans fin", _test_leaf_loop)
 	t._test("arbre coupé : à qui l'on parle, et dans quel ordre", _test_messages)
 	t._test("arbre coupé : deux coups dans la même image, un coup en retard", _test_same_frame)
@@ -215,6 +217,97 @@ func _test_hanging() -> void:
 		t.check(not Felling._hangs(shape, edits, p), "le sol remplacé, et ce qu'on bâtit dessus, tiennent")
 	var tree := trees(shape)[0]
 	t.check(Felling._hangs(shape, ChunkEdits.new(), log_at(tree, tree.w - tree.z) + UP), "sur une feuille d'un arbre : il ne tient qu'à elle")
+
+
+## Une maison à côté de l'arbre, vers `side` : un mur du sol au toit, à quatre blocs du tronc,
+## et un toit (à la hauteur `y`) qui va de `reach` blocs du tronc à un bloc derrière ce mur.
+## Rend ses blocs, le mur d'abord, depuis son pied ; rien si le sol monte jusqu'à ce toit.
+static func house(shape: WorldShape, tree: Vector4i, side: Vector2i, y: int, reach: int) -> Array[Vector3i]:
+	var wall := Vector2i(tree.x, tree.y) + side * 4
+	var roof: Array[Vector3i] = []
+	for d in range(reach, 6):
+		var c := Vector2i(tree.x, tree.y) + side * d
+		for near: Vector2i in [c, c + side, c - side, c + Vector2i(side.y, side.x), c - Vector2i(side.y, side.x)]:
+			if shape.column(near.x, near.y).x >= y:
+				return []
+		roof.append(Vector3i(c.x, y, c.y))
+	var out: Array[Vector3i] = []
+	for at in range(shape.column(wall.x, wall.y).x, y):
+		out.append(Vector3i(wall.x, at, wall.y))
+	return out + roof
+
+
+## Ce que le toit d'une maison fait à l'arbre d'à côté : rien, tant qu'elle tient sans lui.
+func _test_roof() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var built := func(blocks: Array[Vector3i]) -> ChunkEdits:
+		var edits := ChunkEdits.new()
+		for p in blocks:
+			edits.set_block(p, Blocks.PLANKS, shape.block_at(p.x, p.y, p.z))
+		return edits
+	var seen := {}
+	for tree in trees(shape, 9, 3):
+		var foot := log_at(tree, 0)
+		for side: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var out := Vector3i(side.x, 0, side.y)
+			for reach: int in [3, 2, 1]: # contre une feuille, dans la couronne, contre le tronc
+				for y in range(tree.w - WS.TREE_CROWN_DROP - 1, tree.w + 2):
+					var blocks := house(shape, tree, side, y, reach)
+					if blocks.is_empty():
+						continue
+					var name := "à %d du tronc, %d du pied (%s)" % [reach, y - tree.z, foot]
+					var trunk := reach == 1 and y < tree.w
+					var alone := built.call([foot + out * reach + UP * (y - tree.z)] as Array[Vector3i]) as ChunkEdits
+					var touches := Felling.read(shape, alone, tree).carries
+					var edits := built.call(blocks) as ChunkEdits
+					var f := Felling.read(shape, edits, tree)
+					t.check(f.carries == trunk, "%s : une maison debout %s" % [name, "tient au tronc" if trunk else "ne retient pas l'arbre"])
+					if trunk or not touches:
+						continue
+					seen[reach] = seen.get(reach, 0) + 1
+					var hit := f.strike(foot, 5)
+					t.check(hit["next"] == Felling.Next.FALL and not blocks.any(func(p: Vector3i) -> bool: return p in hit["leaves"]) and hit["leaves"] == f.leaves, "%s : il tombe, sans un bloc de la maison" % name)
+					# Le mur coupé en deux, au pied ou en haut : ce toit-là ne tient plus que par l'arbre.
+					var wall := blocks.filter(func(p: Vector3i) -> bool: return p.y < y)
+					for p: Vector3i in [wall[0], wall[-1]]:
+						edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+						var held := SIDE_WAYS.any(func(d: Vector3i) -> bool: # une pente touche le reste du mur
+							return wall.any(func(w: Vector3i) -> bool: return w.y > p.y and shape.column(w.x + d.x, w.z + d.z).x > w.y))
+						t.check(held or Felling.read(shape, edits, tree).carries, "%s : le mur coupé, il le retient" % name)
+						edits.set_block(p, Blocks.PLANKS, shape.block_at(p.x, p.y, p.z))
+					# Un second mur, plus loin, suffit.
+					var far := blocks[-1]
+					edits.set_block(wall[0], Blocks.AIR, shape.block_at(wall[0].x, wall[0].y, wall[0].z))
+					for at in range(shape.column(far.x, far.z).x, y):
+						edits.set_block(Vector3i(far.x, at, far.z), Blocks.CUT_STONE, shape.block_at(far.x, at, far.z))
+					t.check(not Felling.read(shape, edits, tree).carries, "%s : l'autre mur le porte" % name)
+			# Posé sur sa cime : c'est l'arbre qui le porte, même avec un escalier à côté.
+			var top := house(shape, tree, side, tree.w + 1, 0)
+			if not top.is_empty():
+				t.check(Felling.read(shape, built.call(top), tree).carries, "sur sa cime : retenu (%s)" % foot)
+				seen["cime"] = true
+	t.check(seen.get(3, 0) > 20 and seen.get(2, 0) > 20 and seen.get(1, 0) > 0 and seen.has("cime"), "assez de maisons essayées (%s)" % seen)
+	_check_far(shape)
+
+
+const SIDE_WAYS: Array[Vector3i] = [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
+
+## Jusqu'où l'on suit ce qui est bâti, et ce que cela coûte.
+func _check_far(shape: WorldShape) -> void:
+	var tree := trees(shape)[0]
+	var at := Vector3i(tree.x + 3, tree.w + 20, tree.y) # en plein ciel : rien d'autre n'y touche
+	var edits := ChunkEdits.new()
+	for i in WS.FELL_HOLD_MOST - 2:
+		var p := at + Vector3i(i % 16, 0, i / 16)
+		edits.set_block(p, Blocks.PLANKS, Blocks.AIR)
+	var from := Time.get_ticks_usec()
+	t.check(Felling._hangs(shape, edits, at), "un grand plancher en l'air ne tient à rien")
+	var ms := (Time.get_ticks_usec() - from) / 1000.0
+	print("  le plus long à suivre : %.1f ms" % ms)
+	t.check(ms < 20.0, "cela reste court (%.1f ms)" % ms)
+	for i in 3:
+		edits.set_block(at + UP * (i + 1), Blocks.PLANKS, Blocks.AIR)
+	t.check(not Felling._hangs(shape, edits, at), "plus grand encore : ce n'est plus à une feuille que cela pend")
 
 
 func _test_way() -> void:
@@ -421,6 +514,39 @@ func _test_server_hanging() -> void:
 	t.check(t.RpcLog.of(sent, "receive_tree_fell").is_empty() and t.RpcLog.of(sent, "receive_tree_struck").is_empty(), "ni encoche, ni chute")
 	server._set_block(low + DOWN, Blocks.AIR)
 	t.check(server.handle_break(5, log_at(tree, 0)) == "" and Felling.read(world.shape, world.edits, tree).leaves.is_empty(), "décrochée : la couronne part au coup suivant")
+	_close(server)
+	t._cleanup_test_world()
+
+
+## Une maison dont le toit entre dans la couronne : la hache abat l'arbre, pas un bloc de la
+## maison ne bouge, et il ne tombe pas de son côté.
+func _test_server_house() -> void:
+	var all := _open(2)
+	var server: GameServer = all[0]
+	var tom: ServerPlayer = all[2][0]
+	var world := server.world
+	var ways: Array[int] = []
+	server.tree_fell.connect(func(_f: Felling, way: int) -> void: ways.append(way))
+	var done := 0
+	for tree in trees(world.shape, 60, 60):
+		if done == 3 or server._keeps_tree(tom, Felling.read(world.shape, world.edits, tree)):
+			continue
+		var side := Vector2i(1, 0)
+		var blocks := house(world.shape, tree, side, tree.w - 1, 2)
+		if blocks.is_empty() or Felling.read(world.shape, world.edits, tree).carries:
+			continue
+		for p in blocks:
+			server._set_block(p, Blocks.PLANKS)
+		_stand(tom, tree)
+		tom.position = Vector3(tree.x + 0.5, tom.position.y, tree.y + 0.5) - Vector3(2.0, 0.0, 0.0) # la maison est droit derrière
+		tom.inventory.add_item("waystone:axe")
+		ways.clear()
+		t.check(server.handle_break(5, log_at(tree, 1)) == "", "un coup de hache")
+		t.check(ways.size() == 1 and Felling.read(world.shape, world.edits, tree).leaves.is_empty() and world.get_block(log_at(tree, 0)) == Blocks.LOG, "il tombe, la souche reste")
+		t.check(blocks.all(func(p: Vector3i) -> bool: return world.get_block(p) == Blocks.PLANKS), "la maison est entière")
+		t.check(ways.all(func(way: int) -> bool: return way == -1 or Vector2.from_angle(TAU * way / Felling.WAYS).dot(Vector2(side)) < 0.8), "pas sur la maison (%s)" % [ways])
+		done += 1
+	t.check(done == 3, "trois maisons (%d)" % done)
 	_close(server)
 	t._cleanup_test_world()
 

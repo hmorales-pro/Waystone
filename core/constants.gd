@@ -248,6 +248,9 @@ const TREE_TRUNK_MAX := 6
 ## Un arbre qui tombe (Felling) rend, en plus de ses rondins, un Feuillage pour
 ## FELL_LEAVES_PER feuilles parties d'un coup.
 const FELL_LEAVES_PER := 12
+## Pour savoir si ce qui touche ses feuilles tient sans lui, on suit au plus tant de blocs
+## bâtis (Felling._hangs).
+const FELL_HOLD_MOST := 256
 ## Encoche du tronc, en part de son diamètre : au premier coup, puis au bord de tomber.
 const NOTCH_LEAST := 0.15
 const NOTCH_MOST := 0.50

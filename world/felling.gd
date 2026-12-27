@@ -10,9 +10,9 @@ extends RefCounted
 ## ses feuilles d'origine s'en vont d'un coup, la souche reste.
 ##
 ## Un arbre qui porte quelque chose ne tombe pas : il se taille bloc par bloc. C'est un
-## bloc posé dans sa couronne, dessus, contre son tronc au-dessus du pied, ou contre une
-## de ses feuilles sans rien de plein sous lui jusqu'au sol : une lanterne pendue le
-## retient, un mur debout à côté ou un feu à son pied, non.
+## bloc posé contre son tronc au-dessus du pied, sur sa cime, ou qui touche ses feuilles et
+## ne tient que par elles : une lanterne pendue le retient ; un feu à son pied, un mur, ou
+## le toit d'une maison qui entre dans sa couronne, non.
 ##
 ## Une couronne que plus rien ne tient (le bas du tronc pris un jour, bloc par bloc) s'en va
 ## tout entière au premier coup, sur une feuille comme sur ce qui reste du tronc.
@@ -21,6 +21,8 @@ const CROWN := WS.TREE_CROWN_RADIUS
 ## Coups possibles pour la chute, tout autour.
 const WAYS := 16
 const SIDES: Array[Vector3i] = [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
+## Pour suivre ce qui est bâti jusqu'au sol : le dernier se regarde d'abord, droit vers le bas.
+const TO_GROUND: Array[Vector3i] = [Vector3i.UP, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK, Vector3i.DOWN]
 
 ## Ce que devient un arbre au prochain coup.
 enum Next { BLOCK, LOG, FALL }
@@ -73,41 +75,66 @@ static func _carries(shape: WorldShape, edits: ChunkEdits, f: Felling) -> bool:
 		for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			if _placed(edits, Vector3i(t.x + d.x, y, t.y + d.y)):
 				return true
+	if _placed(edits, Vector3i(t.x, t.w, t.y)) or _placed(edits, Vector3i(t.x, t.w + 1, t.y)): # sa cime
+		return true
 	var crown := {} # ses feuilles d'origine -> encore là
 	for p in f.leaves:
 		crown[p] = true
 	for p in f.gone:
 		crown[p] = false
+	var held := {} # ce qu'on a déjà suivi jusqu'au sol
 	for dz in range(-out, out + 1):
 		for dx in range(-out, out + 1):
 			if absi(dx) + absi(dz) > out + 1: # ces colonnes ne touchent aucune feuille
 				continue
 			for y in range(t.w - WS.TREE_CROWN_DROP - 1, t.w + 2):
 				var p := Vector3i(t.x + dx, y, t.y + dz)
-				if not _placed(edits, p):
-					continue
-				if crown.has(p) or crown.has(p + Vector3i.DOWN):
-					return true
-				if SIDES.any(func(d: Vector3i) -> bool: return crown.get(p + d, false)) and _hangs(shape, edits, p):
+				if _placed(edits, p) and (crown.has(p) or crown.has(p + Vector3i.DOWN)
+						or SIDES.any(func(d: Vector3i) -> bool: return crown.get(p + d, false))) and _hangs(shape, edits, p, held):
 					return true
 	return false
 
 
-## Vrai si le bloc posé en `p` ne tient à rien de plein : sous lui, et sous ce qui est
-## posé dessous, de l'air, de l'eau ou une feuille d'origine. Faux si c'est le sol.
-static func _hangs(shape: WorldShape, edits: ChunkEdits, p: Vector3i) -> bool:
-	var under := p + Vector3i.DOWN
-	while _placed(edits, under):
-		under += Vector3i.DOWN
-	if edits.get_raw_block(under) >= 0: # creusé
-		return true
-	var id := shape.block_at(under.x, under.y, under.z)
-	return id == Blocks.LEAVES or not Blocks.is_solid(id)
+## Vrai si le bloc posé en `p` ne tient à rien de plein : de bloc posé en bloc posé, on
+## n'arrive jamais au sol. L'eau et les arbres ne portent pas. Au-delà de WS.FELL_HOLD_MOST
+## blocs, ce n'est plus à une feuille que cela pend. `held` : des blocs dont on sait déjà
+## qu'ils tiennent ; ceux d'ici s'y ajoutent.
+static func _hangs(shape: WorldShape, edits: ChunkEdits, p: Vector3i, held := {}) -> bool:
+	if held.has(p):
+		return false
+	var seen := {p: true}
+	var todo: Array[Vector3i] = [p]
+	var heights := {} # WorldShape.column coûte cher
+	var holds := false
+	while not holds and not todo.is_empty():
+		var at: Vector3i = todo.pop_back()
+		for d in TO_GROUND:
+			var next := at + d
+			if seen.has(next):
+				continue
+			var raw := edits.get_raw_block(next)
+			if _is_placed(raw):
+				holds = held.has(next) or seen.size() >= WS.FELL_HOLD_MOST
+				seen[next] = true
+				todo.append(next)
+			elif raw < 0:
+				var c := Vector2i(next.x, next.z)
+				if not heights.has(c):
+					heights[c] = shape.column(c.x, c.y).x
+				holds = next.y < heights[c]
+			if holds:
+				break
+	if holds:
+		held.merge(seen)
+	return not holds
 
 
 static func _placed(edits: ChunkEdits, p: Vector3i) -> bool:
-	var id := edits.get_raw_block(p)
-	return id > 0 and Blocks.shown(id) != Blocks.WATER
+	return _is_placed(edits.get_raw_block(p))
+
+
+static func _is_placed(raw: int) -> bool:
+	return raw > 0 and Blocks.shown(raw) != Blocks.WATER
 
 
 ## Vrai s'il reste de l'arbre `t` autre chose que son pied (un bout de tronc, ou la feuille

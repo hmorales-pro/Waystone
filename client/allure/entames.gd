@@ -18,6 +18,7 @@ const DEVINE := 2.0 # secondes : un coup déjà montré chez soi n'est pas montr
 const COPEAUX_LOIN := 40.0 # blocs
 const FEUILLES_PAR_COUP := 3
 const PAS_ENCORE := -2 # _lancer_chute : il ne tombe pas encore
+const TIENT_DE_LOIN := 12.0 # blocs : ce qu'on bâtit plus loin ne change pas l'encoche avant le prochain coup
 const TRONC_LARGE := 0.9 # blocs, de son axe : au-delà, le bois touché est une branche
 
 var foret: ForetView
@@ -161,6 +162,11 @@ func bloc_change(p: Vector3i) -> void:
 			var r := WS.TREE_CROWN_RADIUS + int(entame)
 			if t.w != 0 and absi(p.x - t.x) <= r and absi(p.z - t.y) <= r and p.y <= t.w + 2 and (entame or p.y >= t.z):
 				revoir(c)
+	# Le mur du toit qui touche un arbre entamé peut être plus loin : l'arbre en dépend aussi.
+	for c: Vector2i in _arbres:
+		var n: Vector3 = (_arbres[c]["node"] as Node3D).position
+		if maxf(absf(p.x - n.x), absf(p.z - n.z)) <= TIENT_DE_LOIN:
+			revoir(c)
 
 
 ## Un bloc de l'arbre de la cellule `c` a changé.

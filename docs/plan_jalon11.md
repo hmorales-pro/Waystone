@@ -1220,8 +1220,9 @@ l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; l
 | L'arbre… | Un coup sur le tronc |
 |---|---|
 | entier, ou entaillé, debout sur son pied | un rondin, puis la chute |
-| porte quelque chose (bloc posé dans sa couronne, dessus, contre son tronc, ou pendu à une feuille) | bloc par bloc, à la hache aussi ; il ne tombe jamais, et l'aide le dit dès qu'on le vise |
+| porte quelque chose (bloc posé contre son tronc, sur sa cime, ou qui touche ses feuilles et ne tient que par elles) | bloc par bloc, à la hache aussi ; il ne tombe jamais, et l'aide le dit dès qu'on le vise |
 | touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | de même |
+| touche le toit d'une maison, ou un mur, qui tiennent sans lui | comme un arbre entier : il tombe, la maison ne bouge pas |
 | coupé au pied avant cette version, couronne en l'air | ce qui reste de tronc vient, il tombe |
 | n'a plus que sa couronne, et parfois un bout de tronc caché dedans | tout s'en va à la première feuille prise |
 
