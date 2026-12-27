@@ -12689,6 +12689,8 @@ func _test_shown_ground() -> void:
 		world.edits = edits
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 21
+		# Un point sur quarante de plus que sur des cubes n'a pas de sol : il part du fond
+		# relevé d'un trou, ou au-dessus d'un flanc arrondi, trop raide pour s'y tenir.
 		for i in 560:
 			var x := key.x * 16 + rng.randf_range(1.5, 14.5)
 			var z := key.y * 16 + rng.randf_range(1.5, 14.5)
@@ -12850,7 +12852,7 @@ func _test_shown_passages() -> void:
 		g = ShownGround.new()
 		g.read(shape, edits, c.x - 1, c.y - 1, 3)
 		g.build_faces()
-		for k in range(2, 5):
+		for k in range(1, 5):
 			well = minf(well, _body_room(g, c.x + 0.5, h - k, c.y + 0.5, ROOM))
 		# Maison de trois sur trois, sol naturel, toit de planches à deux blocs.
 		edits = ChunkEdits.new()
