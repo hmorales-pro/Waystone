@@ -17,6 +17,7 @@ func _init(tests: Object) -> void:
 
 func run() -> void:
 	t._test("terre : aucun brin d'herbe en l'air autour d'un trou, d'une butte, sur une motte", _test_blades)
+	t._test("terre : un rocher de filon descend au bord d'un trou, jamais sur un sol intact", _test_rock_settles)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 
@@ -142,6 +143,39 @@ func _test_blades() -> void:
 		t.check(blades > 200 and worst < BLADE_GAP, "%s : %d pieds, au pire à %.2f bloc du sol" % [site[0], blades, worst])
 		if (site[0] as String).contains("motte"):
 			t.check(on_top > 0, "%s : verte dessus (%d pieds)" % [site[0], on_top])
+
+
+# --- Les rochers ------------------------------------------------------------------------
+
+func _test_rock_settles() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	var heading := WS.VEIN_CAPS / 8 # en biais : son bout sort des cinq blocs qui le portent
+	var way := Vector2.from_angle(VeinSites.heading_angle(heading))
+	var end := Vector3i(signi(roundi(way.x)), -1, signi(roundi(way.y)))
+	var around := [end, end + Vector3i.DOWN]
+	var rock := {"pos": at, "heading": heading, "rank": 0}
+	var middle := Vector2(at.x + 0.5, at.z + 0.5)
+	var ground := 0.0
+	var places: Array[Transform3D] = []
+	for dug in 2:
+		var world := World.new()
+		world.shape = shape
+		world.edits = _worked(shape, at, around.map(func(p: Vector3i) -> Array: return [p, Blocks.AIR]) if dug else [])
+		t.check(VeinRocks.shows(world.edits, [] as Array[Vector3i], rock), "%s : il se montre toujours" % ["sol intact", "creusé à son bout"][dug])
+		world.relief = ReliefView.new()
+		places.append(VeinField.placement(world, at, heading))
+		if dug == 0:
+			ground = VeinField._ground(world, middle, at.y)
+		world.relief.free()
+		world.relief = null
+		places.append(VeinField.placement(world, at, heading))
+		world.free()
+	var sinks := [places[0].origin.y, places[2].origin.y]
+	t.check(absf(sinks[0] - ground + VeinField.SINK) < 0.001, "sur un pré intact, à sa place d'avant (à %.2f près)" % (ground - VeinField.SINK - sinks[0]))
+	t.check(sinks[1] < sinks[0] - 0.2 and sinks[1] > sinks[0] - VeinField.SINK_MOST - 0.5, "au bord d'un trou, il descend de %.2f" % (sinks[0] - sinks[1]))
+	t.check(places[1].is_equal_approx(places[3]) or absf(places[1].origin.y - places[3].origin.y) < 0.01, "sur les cubes, il garde sa place")
 
 
 # --- Le repère --------------------------------------------------------------------------
