@@ -24081,6 +24081,18 @@ func _test_solo_tools() -> void:
 	check(server.handle_craft(me, "axe", 1) == "tu as déjà une hache" and sp.inventory.get_item("waystone:shed_antler") == 2, "une seconde : refusée, rien de perdu")
 	await _frames(1)
 	check(_has_notification("+ 1 Hache"), "annonce : « + 1 Hache » (%s)" % [hud.get_notification_texts()])
+	# À quoi elle sert, une fois le sac fermé : elle ne se tient pas en main, et rien d'autre ne le dit.
+	var use := KeyLabels.fill(Items.use_of("waystone:axe"))
+	check(use.contains("du fond du sac") and use.contains(KeyLabels.of("break_block")) and not use.contains("{"), "« %s »" % use)
+	hud.open_bag()
+	await create_timer(WS.NOTE_AFTER_CARD_DELAY + 0.2).timeout
+	await _frames(2)
+	check(not _has_notification(use), "sac ouvert : la phrase attend")
+	hud.bag_panel.close_bag()
+	await _frames(2)
+	check(_has_notification(use), "sac fermé : le jeu dit que la hache sert toute seule (%s)" % [hud.get_notification_texts()])
+	check(_count_notifications(use) == 1 and Items.use_of("waystone:pickaxe") != "" and Items.use_of("waystone:berries") == ""
+		and Items.use_of("pack:absent") == "", "une seule fois ; la pioche a la sienne, une baie n'en a pas besoin")
 	hud._recipes_known.clear()
 	hud.clear_notifications()
 	hud._check_new_recipes()
@@ -27703,8 +27715,32 @@ func _test_image_trial_waits() -> void:
 	check(Engine.max_fps == WS.IMAGE_CAP_DEFAULT and is_equal_approx(keeper.room, 1000.0 / 60.0), "écran passé à 120 : le plafond revient")
 	keeper.free()
 	Engine.max_fps = before[0]
-	root.scaling_3d_mode = before[2]
-	root.scaling_3d_scale = before[1]
+	# MetalFX et FSR ne savent qu'agrandir : jamais en place au-dessus de 1, même entre les
+	# deux réglages, à l'aller comme au retour (fin de l'essai : le mode d'avant revient).
+	var view := ScaledView.new()
+	for step: Array in [[1.33, -1], [0.77, Viewport.SCALING_3D_MODE_FSR], [1.33, -1], [1.0, Viewport.SCALING_3D_MODE_METALFX_SPATIAL],
+			[2.0, -1], [0.59, Viewport.SCALING_3D_MODE_FSR], [0.77, Viewport.SCALING_3D_MODE_FSR], [1.0, -1]]:
+		ImageSettings.set_scale(view, step[0], step[1])
+		check(view.wrong == 0 and view.scaling_3d_scale == step[0]
+			and view.scaling_3d_mode == (step[1] if step[1] >= 0 else Viewport.SCALING_3D_MODE_BILINEAR), "définition %s, mode %s : dans le bon ordre" % step)
+	ImageSettings.set_scale(root, before[1], before[2])
+
+
+## Une vue qui note chaque instant où un agrandisseur aurait à réduire.
+class ScaledView:
+	var wrong := 0
+	var scaling_3d_mode := Viewport.SCALING_3D_MODE_BILINEAR:
+		set(v):
+			scaling_3d_mode = v
+			_look()
+	var scaling_3d_scale := 1.0:
+		set(v):
+			scaling_3d_scale = v
+			_look()
+
+	func _look() -> void:
+		if scaling_3d_mode != Viewport.SCALING_3D_MODE_BILINEAR and scaling_3d_scale > 1.0:
+			wrong += 1
 
 
 ## La scène de l'essai se bâtit en entier, sans monde, sans serveur, sans prendre

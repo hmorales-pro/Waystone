@@ -215,7 +215,7 @@ func _run(window: Window) -> Dictionary:
 	var refresh := ImageSettings.screen_refresh(window)
 	var screen_ms := 1000.0 / refresh if refresh > 0.0 else 0.0
 	var full := screen_factor(window.size, screen)
-	_set_scale(window, full * WS.IMAGE_TRIAL_SCALES[-1])
+	ImageSettings.set_scale(window, full * WS.IMAGE_TRIAL_SCALES[-1])
 	_scene = ImageScene.new()
 	window.add_child(_scene)
 	while not _stopped() and _seconds() < WS.IMAGE_TRIAL_BUILD_TIME and not _scene.is_whole():
@@ -256,8 +256,7 @@ func _run(window: Window) -> Dictionary:
 	_scene = null
 	DisplayServer.window_set_vsync_mode(before["vsync"])
 	Engine.max_fps = before["fps"]
-	window.scaling_3d_mode = before["mode"]
-	window.scaling_3d_scale = before["scale"]
+	ImageSettings.set_scale(window, before["scale"], before["mode"])
 	VisualSettings.give_back(before["setting"])
 	ImageKeeper.hold_in(window, false)
 	if _skipped:
@@ -274,11 +273,6 @@ static func screen_factor(window_size: Vector2i, screen: Vector2i) -> float:
 	return clampf(sqrt(float(screen.x * screen.y) / float(maxi(window_size.x * window_size.y, 1))), 1.0, 2.0)
 
 
-static func _set_scale(window: Window, scale: float) -> void:
-	window.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if scale >= 1.0 else ImageSettings.upscaler()
-	window.scaling_3d_scale = scale
-
-
 ## Le trait avance, jamais ne recule.
 func _advance(to: float) -> void:
 	_bar.value = clampf(to, _bar.value, 1.0)
@@ -288,7 +282,7 @@ func _advance(to: float) -> void:
 ## l'essai s'arrête avant. Un ordinateur très lent n'a pas à tout mesurer : quelques
 ## images suffisent, la réponse est évidente. `bar` : où mener le trait.
 func _sample(window: Window, scale: float, bar: float) -> Dictionary:
-	_set_scale(window, scale)
+	ImageSettings.set_scale(window, scale)
 	var from := _bar.value
 	var planned := WS.IMAGE_TRIAL_WARM_TIME + WS.IMAGE_TRIAL_SAMPLE_TIME
 	var began := _seconds()

@@ -93,8 +93,7 @@ func _apply_scale() -> void:
 	var window := get_window()
 	if is_equal_approx(window.scaling_3d_scale, scale()):
 		return
-	window.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if scale() >= 1.0 else ImageSettings.upscaler()
-	window.scaling_3d_scale = scale()
+	ImageSettings.set_scale(window, scale())
 
 
 ## L'écran peut changer de cadence sans que la fenêtre bouge.

@@ -67,9 +67,7 @@ func _mesurer(nom: String, cles: Array, fenetre: Dictionary) -> void:
 	VisualSettings.configure(true, fenetre.get("quality", WS.QUALITY_MEDIUM))
 	VisualSettings.remake(fenetre.get("light", false))
 	root.msaa_3d = fenetre.get("msaa", Viewport.MSAA_2X)
-	var scale: float = fenetre.get("scale", 1.0)
-	root.scaling_3d_mode = ImageSettings.upscaler() if scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
-	root.scaling_3d_scale = scale
+	ImageSettings.set_scale(root, fenetre.get("scale", 1.0))
 	var scene := ImageScene.new()
 	root.add_child(scene)
 	var began := Time.get_ticks_msec()
