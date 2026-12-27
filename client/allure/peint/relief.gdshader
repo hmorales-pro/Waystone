@@ -103,9 +103,9 @@ void fragment() {
 		// biais (d'une face à l'autre, le bord ne se coupe jamais), presque rien par endroits.
 		// L'herbe tient sur le plat et pend un peu dans la paroi, jamais plus bas.
 		vec4 dents = textureLod(pinceau, monde.xz * 0.52 + monde.y * vec2(0.29, -0.24) + 0.71, max(loin - 1.2, 3.7));
-		float feston = ((dents.r - 0.5) * 0.40 + (dents.g - 0.40) * 0.36) * mix(0.35, 1.25, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.16;
-		feston -= max(feston, 0.0) * 0.55 + 0.17 * smoothstep(0.70, 0.95, n.y);
-		float lisiere = dedans + feston * smoothstep(0.03, 0.38, dedans) * (1.0 - smoothstep(0.50, 0.68, dedans));
+		float feston = ((dents.r - 0.5) * 0.44 + (dents.g - 0.40) * 0.26) * mix(0.35, 1.25, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.16;
+		feston = max(feston - max(feston, 0.0) * 0.55, -0.20) - 0.17 * smoothstep(0.70, 0.95, n.y); // ni pointe, ni îlot
+		float lisiere = dedans + feston * smoothstep(0.03, 0.38, dedans) * (1.0 - smoothstep(0.48, 0.64, dedans));
 		float net = clamp(fwidth(lisiere) * 0.8, 0.018, 0.25);
 		remue = smoothstep(0.5 - net, 0.5 + net, lisiere);
 		ourlet = remue * (1.0 - smoothstep(0.50, 0.72, lisiere)) * step(0.004, m.x);
@@ -114,7 +114,7 @@ void fragment() {
 		// penche pareil, c'est la hauteur qui le dit : un dessus tombe sur un bloc entier.
 		float volee = smoothstep(0.25, 0.55, n.y) * (1.0 - smoothstep(0.88, 0.98, n.y));
 		float dessus = mix(smoothstep(0.30, 0.86, n.y), smoothstep(0.20, 0.80, abs(fract(monde.y) * 2.0 - 1.0)), volee);
-		marche = mix(vec3(0.84, 0.82, 0.85), vec3(1.11, 1.09, 1.05), dessus);
+		marche = mix(vec3(0.84, 0.82, 0.85), vec3(1.11, 1.09, 1.05), dessus + (dessus * 0.50 - 0.25) * volee);
 		// D'une matière à l'autre, un bord brossé, pas un fondu.
 		float partage = smoothstep(0.10, 0.45, dedans);
 		vec4 pm = m * (0.80 + vec4(fins.r, larges.r, fins.g, fins.a) * 0.40);
@@ -243,7 +243,7 @@ void fragment() {
 	clair = mix(clair, dot(clair, GRIS) * vec3(0.80, 0.665, 0.43), 0.94 * allure_heure.z);
 	vec3 boue_ = mix(boue, dot(boue, GRIS) * vec3(1.06, 0.98, 0.62), 0.85 * allure_heure.z);
 	// Dans la montagne, la terre prend un peu de la couleur de sa roche.
-	vec3 glaise = mix(terre_remuee, roche * 0.80, 0.50 * contree.z);
+	vec3 glaise = mix(terre_remuee, roche * 0.80, mix(0.50, 0.85, smoothstep(0.0, -0.6, n.y)) * contree.z);
 	vec3 couches = vec3(1.0);
 	if (remue > 0.004) {
 		// Creusé ou posé : de larges touches fondues, d'ocre et d'ombre ; l'herbe jette sous
@@ -257,8 +257,8 @@ void fragment() {
 		if (terreux > 0.004 && n.y < 0.75) {
 			float le_long = abs(n.x) > abs(n.z) ? monde.z : monde.x;
 			float fil = texture(pinceau, vec2(le_long * 0.10, monde.y * 0.045 + 0.2)).r - 0.5 + (fins.r - 0.5) * 0.03;
-			float racine = (1.0 - smoothstep(0.004, 0.012, abs(fil))) * (1.0 - smoothstep(0.62, 0.86, dedans + (larges.a - 0.5) * 0.5));
-			glaise = mix(glaise, vec3(0.42, 0.29, 0.17), racine * smoothstep(0.75, 0.45, n.y) * smoothstep(0.40, 0.55, larges.g) * 0.60);
+			float racine = (1.0 - smoothstep(0.005, 0.016, abs(fil))) * (1.0 - smoothstep(0.62, 0.86, dedans + (larges.a - 0.5) * 0.5));
+			glaise = mix(glaise, vec3(0.36, 0.24, 0.14), racine * smoothstep(0.75, 0.45, n.y) * smoothstep(0.40, 0.55, larges.g) * 0.55);
 		}
 #endif
 		glaise *= 1.0 - 0.30 * ourlet;
@@ -347,16 +347,19 @@ void fragment() {
 	// et sur la roche (prune), voir l'ambiance plus bas.
 	pe_tendre = mix(mix(mix(0.16, 0.13, plage), 0.20, masse), 0.66, rase);
 	// Un pan qui tourne le dos au soleil s'ombre de lui-même, par sa rondeur : l'ombre
-	// portée y dessinerait ses triangles, en pointillé.
+	// portée y dessinerait ses triangles, en pointillé. Le plat, lui, garde la sienne : le
+	// soir, tout un pré reçoit le soleil de biais.
 	pe_dos = 0.0;
 	vec3 na = n;
 	if (dedans > 0.004 || divers.z > 0.5) {
 		vec3 pan_vrai = normalize(cross(dFdx(monde), dFdy(monde)));
 		pan_vrai *= sign(dot(pan_vrai, normale));
-		pe_dos = (1.0 - smoothstep(0.04, 0.24, dot(pan_vrai, allure_soleil.xyz))) * (1.0 - smoothstep(0.10, 0.19, fond)); // pas dans une galerie
+		float face_ = dot(pan_vrai, allure_soleil.xyz);
+		pe_dos = (1.0 - smoothstep(0.08, 0.34, face_)) * smoothstep(0.06, 0.26, allure_soleil.y - face_)
+			* (1.0 - smoothstep(0.10, 0.19, fond)); // pas dans une galerie
 		// Un plafond ne prend pas plus du rebond du sol qu'une paroi : il s'allumerait en orange.
 		// Un creux non plus ne prend pas tout le bleu du ciel : son ombre reste d'une seule couleur.
-		na = normalize(mix(n, vec3(n.x, clamp(n.y, -0.10, 0.35), n.z + 0.001), remue));
+		na.y = mix(n.y, clamp(n.y, -0.10, mix(0.35, 0.05, fond)), remue); // pe_ombre ne lit que la hauteur
 	}
 	vec3 amb = pe_ambiance(na, ALBEDO) * (1.0 - 0.14 * creux - 0.25 * fond);
 	// Au pied de chacun, une ombre ronde et douce : il est posé, il ne flotte pas.
@@ -387,7 +390,7 @@ void fragment() {
 	vec3 sur_roche = mix(vec3(1.20, 0.90, 0.83), vec3(0.96, 0.98, 1.00), allure_heure.z);
 	// La terre d'un trou renvoie la sienne d'une paroi à l'autre : son ombre reste brune ;
 	// dans la roche aussi, le jour revient de la paroi, chaud, au lieu d'un gris bleu.
-	vec3 sur_terre = mix(vec3(1.46, 1.20, 1.04), vec3(1.10, 1.02, 0.90), allure_heure.z);
+	vec3 sur_terre = mix(vec3(1.46, 1.20, 1.04), vec3(1.55, 1.42, 1.22), allure_heure.z);
 	sur_terre = mix(sur_terre, vec3(1.16, 1.08, 1.02), smoothstep(0.0, -0.6, n.y) * (1.0 - allure_heure.z)); // un plafond, moins
 	plage = max(plage, 0.85 * m.y * remue * (1.0 - fh));
 	vec3 sur = mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(masse, pierre * 0.7));

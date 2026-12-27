@@ -6,7 +6,7 @@ extends ShownGround
 ##   NORMAL   normale douce du terrain (facettes : dFdx/dFdy dans le shader)
 ##   COLOR    couleur moyenne du dessus ; a = lueur (mousse luisante)
 ##   UV       x = pente (0 plat, 1 vertical), y = creux (0 bosse, 0,5 plan, 1 creux ;
-##            remué : 0,5 en plein air, jusqu'à 1,5 au fond d'un puits, voir _ombre)
+##            remué : 0,5 en plein air, 1,3 au plus au fond d'un puits, voir _ombre)
 ##   CUSTOM0  part de herbe, sable, neige, boue (le reste : roche)
 ##   CUSTOM1  part de forêt, marais, montagne, plage (le reste : plaine, large)
 ##   CUSTOM2  argile, mousse luisante, genre (0 naturel, 1 creusé ou posé ; entre
