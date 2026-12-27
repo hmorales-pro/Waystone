@@ -3,42 +3,38 @@ extends RefCounted
 ## Contour de ce que le sol montre d'un bloc, pour le repère de visée (TargetMarker) :
 ## calcul pur sur les morceaux de ReliefMesh.reperes, [sommets, normale, face (cells)].
 
-const FONDU := 0.6 # produit des normales de deux faces qui se fondent
 const BORD_MIN := 0.002 # blocs : deux points plus proches n'en font qu'un
 
 
-## Deux points par trait, relevés de `releve` blocs. Dans une pente raide, une seule face
-## couvre plusieurs blocs : seule la part du bloc visé est cernée, jamais ses coins
-## cachés, dont les traits couraient au travers de la pente.
+## Deux points par trait, relevés de `releve` blocs : le tour des morceaux, une seule fois.
+## Un bord que deux d'entre eux partagent est au milieu du bloc, quelle que soit leur
+## pente : la lèvre d'un trou est ronde, un trait la couperait en deux. Dans une pente
+## raide, une seule face couvre plusieurs blocs : seule la part du bloc visé est cernée.
 static func trace(morceaux: Array, releve: float) -> PackedVector3Array:
-	var faces := {} # face (cells) -> ses morceaux
-	for m: Array in morceaux:
-		(faces.get_or_add(m[2], []) as Array).append(m)
-	var traits := []
-	for face: int in faces:
-		var bords := [] # [a, b, normale] qu'aucun autre morceau de la face ne partage
-		for m: Array in faces[face]:
-			var part: PackedVector3Array = m[0]
-			for k in part.size():
-				_un_bord(bords, part[k], part[(k + 1) % part.size()], m[1], true)
-		for b: Array in bords:
-			_un_bord(traits, b[0], b[1], b[2], false)
 	var out := PackedVector3Array()
-	for b: Array in traits:
+	for b: Array in tour(morceaux):
 		out.append(b[0] + (b[2] as Vector3) * releve)
 		out.append(b[1] + (b[2] as Vector3) * releve)
 	return out
 
 
-## Ajoute le bord (a, b) ; déjà là, il reste seul, ou s'en va si `annule` ou si les deux
-## faces s'y fondent (le bord arrondi d'un trou n'a pas d'arête à montrer).
-static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3, annule: bool) -> void:
+## Les mêmes traits : [bout, bout, normale du morceau qu'il borde].
+static func tour(morceaux: Array) -> Array:
+	var bords := []
+	for m: Array in morceaux:
+		var part: PackedVector3Array = m[0]
+		for k in part.size():
+			_un_bord(bords, part[k], part[(k + 1) % part.size()], m[1])
+	return bords
+
+
+## Ajoute le bord (a, b) à `bords` ; déjà là, un autre morceau le partage : il s'en va.
+static func _un_bord(bords: Array, a: Vector3, b: Vector3, n: Vector3) -> void:
 	if a.distance_to(b) < BORD_MIN:
 		return
 	for i in bords.size():
 		if _meme_bord(bords[i][0], bords[i][1], a, b):
-			if annule or n.dot(bords[i][2]) > FONDU:
-				bords.remove_at(i)
+			bords.remove_at(i)
 			return
 	bords.append([a, b, n])
 
