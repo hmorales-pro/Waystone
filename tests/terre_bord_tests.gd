@@ -5,6 +5,8 @@ extends RefCounted
 ## --only=terre.
 
 const Carte := preload("res://client/allure/peint/carte.gd")
+const Halte := preload("res://client/allure/peint/halte.gd")
+const Greve := preload("res://client/allure/peint/greve.gd")
 ## Un brin, ou ce qui retombe, plus loin que cela du sol montré se verrait (blocs).
 const BLADE_GAP := 0.1
 
@@ -18,6 +20,8 @@ func _init(tests: Object) -> void:
 func run() -> void:
 	t._test("terre : aucun brin d'herbe en l'air autour d'un trou, d'une butte, sur une motte", _test_blades)
 	t._test("terre : un rocher de filon descend au bord d'un trou, jamais sur un sol intact", _test_rock_settles)
+	t._test("terre : les pierres d'une tranchée posées sur le sol montré", _test_trench_stones)
+	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 
@@ -176,6 +180,63 @@ func _test_rock_settles() -> void:
 	t.check(absf(sinks[0] - ground + VeinField.SINK) < 0.001, "sur un pré intact, à sa place d'avant (à %.2f près)" % (ground - VeinField.SINK - sinks[0]))
 	t.check(sinks[1] < sinks[0] - 0.2 and sinks[1] > sinks[0] - VeinField.SINK_MOST - 0.5, "au bord d'un trou, il descend de %.2f" % (sinks[0] - sinks[1]))
 	t.check(places[1].is_equal_approx(places[3]) or absf(places[1].origin.y - places[3].origin.y) < 0.01, "sur les cubes, il garde sa place")
+
+
+# --- La halte ---------------------------------------------------------------------------
+
+## Une tranchée à trois cases d'un mur : ses pierres touchent le sol montré, et la
+## tranchée reste ouverte.
+func _test_trench_stones() -> void:
+	ShownGround.prepare_tables()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	var changes := _patch(Vector2i(0, -2), Vector2i(1, 6), 1)
+	for z in range(0, 3):
+		for y in 2:
+			changes.append([Vector3i(2, y, z), Blocks.PLANKS])
+	var edits := _worked(shape, at, changes)
+	var place: Variant = Halte.Lieu.new()
+	place.shape = shape
+	place.edits = edits
+	place.b = edits.collect_columns(Vector2i(at.x, at.z) - Vector2i.ONE * 20, Vector2i(at.x, at.z) + Vector2i.ONE * 20)
+	for z in range(0, 3):
+		place.emprise[Vector2i(at.x + 2, at.z + z)] = true
+	var stones := Stones.new(1)
+	Halte._talus(place, stones, Vector2i(at.x, at.z), 40)
+	var g := ShownGround.new()
+	g.read(shape, edits, at.x - 5, at.z - 5, 11)
+	g.build_faces()
+	var worst := -INF
+	var wide := 0.0
+	for s: Array in stones.all:
+		var c: Vector3 = s[0]
+		var r: Vector3 = s[1]
+		worst = maxf(worst, c.y - r.y - g.floor_below(c.x, c.z, at.y + 3.0))
+		wide = maxf(wide, r.x)
+	t.check(not stones.all.is_empty() and worst < 0.0, "%d pierres, toutes prises dans le sol (la moins : %.2f)" % [stones.all.size(), worst])
+	t.check(wide < 0.45 and stones.all.size() <= 24, "assez petites (%.2f) pour que la tranchée reste une tranchée" % wide)
+
+
+class Stones extends "res://client/allure/peint/roches.gd":
+	var all := [] # [milieu, demi-axes]
+
+	func bloc(centre: Vector3, axes: Vector3, _plans: int, _niveau: int, _couleur: Color, _rude := 0.62) -> Bloc:
+		all.append([centre, axes])
+		return null
+
+
+## Un tronc couché dépasse du rond où l'on regarde si rien n'a changé.
+func _test_driftwood() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	var place := Transform3D(Basis.IDENTITY, Vector3(at) + Vector3(0.5, 0, 0.5))
+	var box: AABB = Greve.maillage(Greve.Sorte.TRONC, 0).get_aabb()
+	t.check(Greve.repose(_worked(shape, at, []), shape, place, Greve.RAYON_TRONC), "un sol intact le porte")
+	for x: float in [box.position.x, box.end.x]:
+		var cell := Vector3i(floori(0.5 + x * 0.9), 0, 0)
+		t.check(not Greve.repose(_worked(shape, at, [[cell + Vector3i.DOWN, Blocks.AIR]]), shape, place, Greve.RAYON_TRONC),
+			"un trou sous son bout, à %d blocs : il s'en va" % cell.x)
+	t.check(Greve.repose(_worked(shape, at, [[Vector3i(0, -1, 4), Blocks.AIR]]), shape, place, Greve.RAYON_TRONC), "un trou à quatre blocs de côté : il reste")
 
 
 # --- Le repère --------------------------------------------------------------------------

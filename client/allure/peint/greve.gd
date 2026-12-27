@@ -15,6 +15,8 @@ const Contact := preload("res://client/allure/peint/contact.gd")
 const Filon := preload("res://client/allure/peint/filon.gd")
 
 enum Sorte { SOUCHE, TRONC, FLOTTEURS, PERCHE }
+const RAYON_TRONC := 2.0
+const BOUTS: Array[float] = [-2.0, 2.2] # bouts d'un tronc couché, le long
 
 const CASE := 44 # une trouvaille au plus par carré de ce côté (blocs)
 const PART := 72 # pour cent des carrés qui en ont une, s'ils ont du sable
@@ -139,12 +141,19 @@ func _revoir_tout(_rocher: Dictionary) -> void:
 		_revoir(_faits[k])
 
 
+## Vrai si le sol est d'origine sous toute la pièce posée en `t` : couché, un tronc dépasse
+## de son rond, et son bout serait en l'air au-dessus d'un trou.
+static func repose(edits: ChunkEdits, shape: WorldShape, t: Transform3D, rayon: float) -> bool:
+	return Filon.intact(edits, shape, t.origin, rayon) and (rayon < RAYON_TRONC
+		or BOUTS.all(func(x: float) -> bool: return Filon.intact(edits, shape, t * Vector3(x, 0, 0), 0.5)))
+
+
 ## Une chose se voit si rien n'a été pris ni posé là, et si aucun rocher d'un
 ## filon n'y est déjà.
 func _revoir(n: Node3D) -> void:
 	for o: Node3D in n.get_children():
 		var rayon: float = o.get_meta("rayon")
-		var libre := Filon.intact(world.edits, world.shape, o.position, rayon)
+		var libre := repose(world.edits, world.shape, o.transform, rayon)
 		if rochers != null:
 			for c: Vector2i in rochers.nodes:
 				libre = libre and (Vector2(c) + Vector2(0.5, 0.5)).distance_to(Vector2(o.position.x, o.position.z)) > rayon + ROCHER
@@ -227,7 +236,7 @@ static func _piece(shape: WorldShape, sorte: Sorte, p: Vector2, h: int) -> Dicti
 	var pente := Vector2(ReliefMesh.surface_y(shape, p.x + 1.5, p.y) - ReliefMesh.surface_y(shape, p.x - 1.5, p.y),
 		ReliefMesh.surface_y(shape, p.x, p.y + 1.5) - ReliefMesh.surface_y(shape, p.x, p.y - 1.5))
 	var tour := -pente.angle() + PI * 0.5 + lerpf(-0.45, 0.45, g) + (PI if h & 0x100 else 0.0)
-	var rayon: float = {Sorte.SOUCHE: 1.6, Sorte.TRONC: 2.0, Sorte.FLOTTEURS: 1.0, Sorte.PERCHE: 0.8}[sorte]
+	var rayon: float = {Sorte.SOUCHE: 1.6, Sorte.TRONC: RAYON_TRONC, Sorte.FLOTTEURS: 1.0, Sorte.PERCHE: 0.8}[sorte]
 	var axes: Vector2 = {Sorte.SOUCHE: Vector2(2.1, 1.0), Sorte.TRONC: Vector2(2.7, 0.75), Sorte.FLOTTEURS: Vector2(1.05, 0.9), Sorte.PERCHE: Vector2(0.75, 0.7)}[sorte]
 	return {"sorte": sorte, "place": Vector3(p.x, ReliefMesh.surface_y(shape, p.x, p.y) - 0.04, p.y), "tour": tour, "rayon": rayon,
 		"maillage": maillage(sorte, h), "etoffe": _rubans() if sorte == Sorte.PERCHE else null,

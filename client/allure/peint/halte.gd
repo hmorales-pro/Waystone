@@ -507,17 +507,22 @@ static func _pieds(t: Travail, l: Lieu, r: Roches, ombres: Contact, portes: Arra
 			var taille := lerpf(0.17, 0.34, g * g)
 			for q in 1 + (h >> 24) % 3:
 				var p := au_mur + d * (0.10 + taille * 0.45 + 0.16 * q) + d.orthogonal() * (q - 0.6) * lerpf(0.30, 0.46, j)
-				var y := l.sol(p.x, p.y)
+				if l.pente(p) > RAIDE: # la lèvre d'un trou
+					continue
 				var s: float = taille * [1.0, 0.72, 0.5][q]
-				r.bloc(Vector3(p.x, y + s * 0.22, p.y), Vector3(s * 1.15, s * 0.80, s), 9, 1, PIERRES[(h >> 20) % 3], 0.74)
+				r.bloc(Vector3(p.x, l.sol(p.x, p.y) + s * 0.22, p.y), Vector3(s * 1.15, s * 0.80, s), 9, 1, PIERRES[(h >> 20) % 3], 0.74)
 				if q == 0:
 					ombres.nappe(p, Vector2(s, s) * 1.75, 0.0, l.sol)
 		elif sorte < 76:
 			var p := au_mur + d * 0.34
+			if l.pente(p) > RAIDE:
+				continue
 			t.fougeres.append(Transform3D(Basis(Vector3.UP, g * TAU).scaled(Vector3.ONE * lerpf(0.75, 1.15, j)), Vector3(p.x, l.sol(p.x, p.y) - 0.04, p.y)))
 		elif sorte < 90:
 			for q in 4:
 				var p := au_mur + d * (0.26 + 0.20 * (q % 2)) + d.orthogonal() * (q - 1.5) * 0.19
+				if l.pente(p) > RAIDE:
+					continue
 				t.fleurs.append(Transform3D(Basis(Vector3.UP, g * TAU + q * 2.1).scaled(Vector3.ONE * lerpf(0.85, 1.15, j)), Vector3(p.x, l.sol(p.x, p.y), p.y)))
 				t.teintes.append(Color(2.0, fposmod(g + q * 0.37, 1.0), fposmod(j + q * 0.61, 1.0), g))
 
@@ -549,12 +554,15 @@ static func _massifs(t: Travail, l: Lieu, feux: Array[Vector3i], portes: Array, 
 			var r := 0.16 + 0.50 * sqrt(float(hq & 0xFF) / 255.0)
 			var o := p + Vector2.from_angle(q * 2.4 + ton * TAU) * r
 			var g := float((hq >> 8) & 0xFF) / 255.0
+			if l.pente(o) > RAIDE:
+				continue
 			t.fleurs.append(Transform3D(Basis(Vector3.UP, g * TAU).scaled(Vector3.ONE * lerpf(0.95, 1.30, g)), Vector3(o.x, l.sol(o.x, o.y), o.y)))
 			t.teintes.append(Color(2.0, g, float((hq >> 16) & 0xFF) / 255.0, ton))
 
 
-## La terre entaillée près d'un mur se retient par des pierres, comme on le
-## ferait : plus de tranche nue à angle droit.
+## La terre entaillée près d'un mur montre quelques pierres, au pied de la paroi et, une
+## fois sur deux, près du bord : posées sur le sol qui se voit, assez petites et rares pour
+## que la tranchée reste une tranchée.
 static func _talus(l: Lieu, r: Roches, ici: Vector2i, nombre: int) -> void:
 	var vus := {}
 	var n := 0
@@ -581,11 +589,11 @@ static func _talus(l: Lieu, r: Roches, ici: Vector2i, nombre: int) -> void:
 			var cote := Vector2(d).orthogonal()
 			var g := l.tirage(c.x * 4 + d.x + 2 * d.y, c.y + 7000)
 			var pied := Vector2(c) + Vector2(0.5, 0.5) + Vector2(d) * 0.5
-			for q in 3: # deux au pied, une au-dessus, à cheval
-				var s := lerpf(0.34, 0.50, float((g >> (q * 7)) & 0x7F) / 127.0)
-				var p: Vector2 = pied + cote * [-0.30, 0.32, 0.02][q] + Vector2(d) * (0.06 if q < 2 else 0.20)
-				var y := bas + (s * 0.30 if q < 2 else (h - bas) - s * 0.42)
-				r.bloc(Vector3(p.x, y, p.y), Vector3(lerpf(s, 0.44, absf(cote.y)), maxf(s * 0.80, (h - bas) * 0.44) if q < 2 else s * 0.66, lerpf(s, 0.44, absf(cote.x))), 10, 1, PIERRES[(g >> 21) % 3], 0.76)
+			for q in 1 + (g >> 28) % 2:
+				var s := lerpf(0.17, 0.33, float((g >> (q * 7)) & 0x7F) / 127.0)
+				var p := pied + cote * lerpf(-0.34, 0.34, float((g >> (14 + q * 5)) & 0x1F) / 31.0) + Vector2(d) * (-0.08 - s * 0.6 if q == 0 else 0.40 + s * 0.5)
+				if l.pente(p) <= RAIDE:
+					r.bloc(Vector3(p.x, l.sol(p.x, p.y) + s * 0.22, p.y), Vector3(s * 1.15, s * 0.80, s), 10, 1, PIERRES[(g >> 21) % 3], 0.76)
 
 
 ## Autour d'un feu en plein air : la terre foulée jusqu'à la porte, un banc du
@@ -626,8 +634,8 @@ static func _foyer(t: Travail, l: Lieu, bois: OuvrageMesh, r: Roches, ombres: Co
 	banc._allure = bois._allure
 	var rondin := bois._couleur(OuvrageMesh.Genre.POUTRE, Blocks.LOG)
 	var clair := bois._couleur(OuvrageMesh.Genre.PLANCHE, Blocks.PLANKS)
-	banc._cylindre(Vector3(-0.62, -0.1, 0.0), Vector3(-0.62, 0.30, 0.0), 0.19, 0.17, 9, rondin, OuvrageMesh.Genre.POUTRE)
-	banc._cylindre(Vector3(0.60, -0.1, 0.03), Vector3(0.60, 0.29, 0.03), 0.18, 0.16, 9, rondin, OuvrageMesh.Genre.POUTRE)
+	banc._cylindre(Vector3(-0.62, -0.4, 0.0), Vector3(-0.62, 0.30, 0.0), 0.19, 0.17, 9, rondin, OuvrageMesh.Genre.POUTRE)
+	banc._cylindre(Vector3(0.60, -0.4, 0.03), Vector3(0.60, 0.29, 0.03), 0.18, 0.16, 9, rondin, OuvrageMesh.Genre.POUTRE)
 	banc._boite(Vector3(-1.02, 0.29, -0.19), Vector3(1.0, 0.385, 0.17), 0, clair * Color(0.95, 0.86, 0.76, 1.0), OuvrageMesh.Genre.POUTRE)
 	_joindre(bois, banc, Transform3D(Basis(Vector3.UP, tour), Vector3(mieux.x, y, mieux.y)))
 	ombres.nappe(mieux, Vector2(1.35, 0.62), tour, l.sol)
@@ -712,13 +720,13 @@ static func _buches(l: Lieu, bois: OuvrageMesh, ombres: Contact, portes: Array, 
 	var cote := Vector3(t.x, 0, t.y)
 	for s: float in [-1.0, 1.0]: # deux piquets tiennent le tas
 		var p: Vector2 = mieux[0] - d * 0.22
-		var o := Vector3(p.x, y - 0.1, p.y) + cote * 0.98 * s
-		bois._cylindre(o, o + Vector3(0, 1.06, 0) + cote * 0.05 * s, 0.045, 0.035, 6, ecorce, OuvrageMesh.Genre.POUTRE)
+		var o := Vector3(p.x, y - 0.4, p.y) + cote * 0.98 * s
+		bois._cylindre(o, o + Vector3(0, 1.36, 0) + cote * 0.05 * s, 0.045, 0.035, 6, ecorce, OuvrageMesh.Genre.POUTRE)
 	# Le billot et deux bûches fendues, un peu devant.
 	var b: Vector2 = mieux[0] + d * 1.05 + t * 0.55
 	if l.degage(b, 0.35, 0.45):
 		var o := Vector3(b.x, l.sol(b.x, b.y), b.y)
-		bois._cylindre(o - Vector3(0, 0.08, 0), o + Vector3(0, 0.38, 0), 0.27, 0.24, 11, ecorce, OuvrageMesh.Genre.POUTRE)
+		bois._cylindre(o - Vector3(0, 0.3, 0), o + Vector3(0, 0.38, 0), 0.27, 0.24, 11, ecorce, OuvrageMesh.Genre.POUTRE)
 		bois._cylindre(o + Vector3(0, 0.38, 0), o + Vector3(0, 0.392, 0), 0.215, 0.205, 11, coupe, OuvrageMesh.Genre.POUTRE)
 		bois._cylindre(o + Vector3(0.34, 0.07, 0.30), o + Vector3(0.72, 0.09, 0.12), 0.085, 0.080, 6, ecorce, OuvrageMesh.Genre.POUTRE)
 		ombres.nappe(b, Vector2(0.52, 0.52), 0.0, l.sol)
@@ -765,7 +773,7 @@ static func _linge(l: Lieu, bois: OuvrageMesh, portes: Array, feux: Array[Vector
 	var a := Vector3(a2.x, float(mieux[2]) + 1.86, a2.y)
 	var b := Vector3(b2.x, pied + 1.78, b2.y)
 	var bois_ := bois._couleur(OuvrageMesh.Genre.POUTRE, Blocks.LOG)
-	bois._cylindre(Vector3(b.x, pied - 0.15, b.z), b + Vector3(0, 0.12, 0), 0.055, 0.045, 7, bois_, OuvrageMesh.Genre.POUTRE)
+	bois._cylindre(Vector3(b.x, pied - 0.4, b.z), b + Vector3(0, 0.12, 0), 0.055, 0.045, 7, bois_, OuvrageMesh.Genre.POUTRE)
 	var fil := Color("e8dcc4").srgb_to_linear()
 	fil.a = 0.0
 	var pt := func(s: float) -> Vector3:
