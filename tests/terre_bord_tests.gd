@@ -4,6 +4,9 @@ extends RefCounted
 ## ses copeaux. Appelés par tests/run_tests.gd dont ils emploient les outils (`t`).
 ## --only=terre.
 
+const Carte := preload("res://client/allure/peint/carte.gd")
+## Un brin, ou ce qui retombe, plus loin que cela du sol montré se verrait (blocs).
+const BLADE_GAP := 0.1
 
 var t: Object
 
@@ -13,6 +16,7 @@ func _init(tests: Object) -> void:
 
 
 func run() -> void:
+	t._test("terre : aucun brin d'herbe en l'air autour d'un trou, d'une butte, sur une motte", _test_blades)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 
@@ -73,6 +77,71 @@ func _patch(corner: Vector2i, side: Vector2i, deep: int, id := Blocks.AIR) -> Ar
 		for y in absi(deep):
 			out.append([Vector3i(corner.x + i % side.x, -1 - y if deep > 0 else y, corner.y + i / side.x), id])
 	return out
+
+
+## Distance de `p` au sol montré `g`.
+func _gap(g: ShownGround, p: Vector3) -> float:
+	var q := p - Vector3(g.x0, 0, g.z0)
+	var best := INF
+	for i in range(0, g.pos.size(), 3):
+		var a := g.pos[i]
+		var b := g.pos[i + 1]
+		var c := g.pos[i + 2]
+		if minf(minf(a.x, b.x), c.x) - q.x > best or q.x - maxf(maxf(a.x, b.x), c.x) > best:
+			continue
+		var n := (b - a).cross(c - a)
+		if n.length_squared() > 1e-10:
+			var f := q - n * (q - a).dot(n) / n.length_squared()
+			if (b - a).cross(f - a).dot(n) >= 0.0 and (c - b).cross(f - b).dot(n) >= 0.0 and (a - c).cross(f - c).dot(n) >= 0.0:
+				best = minf(best, q.distance_to(f))
+				continue
+		for e: Array in [[a, b], [b, c], [c, a]]:
+			best = minf(best, q.distance_to(Geometry3D.get_closest_point_to_segment(q, e[0], e[1])))
+	return best
+
+
+# --- L'herbe ----------------------------------------------------------------------------
+
+## La carte que lit l'herbe (un point par bloc) contre le sol montré : aux endroits où un
+## brin peut pousser, son pied est au sol. Vingt-cinq points par bloc, sur six blocs de côté.
+func _test_blades() -> void:
+	ShownGround.prepare_tables()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	t.check(at != Vector3i.ZERO, "un pré plat")
+	var corner := Vector2i(at.x, at.z) - Vector2i.ONE * 40
+	for site: Array in [["un bloc retiré", _patch(Vector2i.ZERO, Vector2i.ONE, 1)], ["un trou de trois", _patch(Vector2i.ZERO, Vector2i.ONE, 3)],
+			["une fosse", _patch(-Vector2i.ONE, Vector2i(3, 3), 2)], ["une tranchée", _patch(Vector2i(0, -2), Vector2i(1, 5), 1)],
+			["un bloc de terre posé", _patch(Vector2i.ZERO, Vector2i.ONE, -1, Blocks.DIRT)],
+			["une motte d'herbe posée", _patch(Vector2i.ZERO, Vector2i.ONE, -1, Blocks.GRASS)],
+			["une rangée de mottes", _patch(Vector2i(-1, 0), Vector2i(3, 1), -1, Blocks.GRASS)]]:
+		var edits := _worked(shape, at, site[1])
+		var out := {}
+		Carte._peindre(shape, edits, corner, out)
+		var map: Image = out["image"]
+		var g := ShownGround.new()
+		g.read(shape, edits, at.x - 4, at.z - 4, 9)
+		g.build_faces()
+		var blades := 0
+		var on_top := 0
+		var worst := 0.0
+		for i in 30 * 30:
+			var p := Vector2(at.x - 3 + (i % 30 + 0.5) / 5.0, at.z - 3 + (i / 30 + 0.5) / 5.0)
+			var u := p - Vector2(corner) - Vector2.ONE * 0.5
+			var k := Vector2i(u.floor())
+			var f := u - u.floor()
+			var c := map.get_pixelv(k).lerp(map.get_pixelv(k + Vector2i(1, 0)), f.x).lerp(
+				map.get_pixelv(k + Vector2i(0, 1)).lerp(map.get_pixelv(k + Vector2i(1, 1)), f.x), f.y)
+			var blade := Carte.brin(c)
+			if blade.x < 0.15:
+				continue
+			blades += 1
+			var foot := Vector3(p.x, blade.y + WS.SEA_LEVEL, p.y)
+			on_top += int(foot.y > at.y + 0.5)
+			worst = maxf(worst, _gap(g, foot))
+		t.check(blades > 200 and worst < BLADE_GAP, "%s : %d pieds, au pire à %.2f bloc du sol" % [site[0], blades, worst])
+		if (site[0] as String).contains("motte"):
+			t.check(on_top > 0, "%s : verte dessus (%d pieds)" % [site[0], on_top])
 
 
 # --- Le repère --------------------------------------------------------------------------

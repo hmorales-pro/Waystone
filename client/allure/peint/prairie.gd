@@ -47,6 +47,13 @@ static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
 	mm.use_custom_data = true
 	mm.mesh = mesh
 	mm.instance_count = nombre
+	mm.buffer = places(nombre, decalage)
+	return mm
+
+
+## Les touffes d'un carré, au format de MultiMesh.buffer : douze nombres pour la place,
+## puis INSTANCE_CUSTOM (rang, trois hasards).
+static func places(nombre: int, decalage: float) -> PackedFloat32Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 71 + int(decalage)
 	var tampon := PackedFloat32Array()
@@ -59,8 +66,7 @@ static func _semer(mesh: Mesh, nombre: int, decalage: float) -> MultiMesh:
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.80, 1.25))
 		tampon.append_array([b.x.x, b.y.x, b.z.x, x, b.x.y, b.y.y, b.z.y, 0.0, b.x.z, b.y.z, b.z.z, z,
 			float(i) / nombre, rng.randf(), rng.randf(), rng.randf()])
-	mm.buffer = tampon
-	return mm
+	return tampon
 
 
 ## Grandes fleurs : par bouquets de BOUQUET, serrés autour d'un même point.

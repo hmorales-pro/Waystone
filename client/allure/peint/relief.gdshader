@@ -62,7 +62,7 @@ void fragment() {
 	float r0 = clamp(1.0 - dot(m, vec4(1.0)) - divers.x - divers.y, 0.0, 1.0);
 	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
 	// Sur la boue, elle verdit là où la carte sème des laîches.
-	float dense = max(texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g, 0.0) * peint_carte.w;
+	float dense = clamp(texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g, 0.0, 1.0) * peint_carte.w;
 	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + m.w * dense * 1.15 + br * 0.65);
 	// Terre remuée : 0 dans le pré, 1 au fond d'un trou. L'herbe s'arrête sur sa lèvre,
 	// d'un bord brossé qui retombe un peu dedans ; dessous, sa part est de la terre.
