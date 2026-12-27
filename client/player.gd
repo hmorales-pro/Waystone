@@ -105,6 +105,8 @@ var _dive_hold := 0.0
 var hoist: Hoist = null
 var ledge: Hoist = null
 var _ledge_timer := 0.0
+var _ledge_for := 0.0 # depuis combien de secondes un bord se prend (_time_ledge)
+var _no_ledge_for := 0.0 # et depuis combien aucun, les pieds dans l'eau
 ## Le radeau où Espace vient de le faire monter, encore à une brassée : il y nage, pendant
 ## _boarding_left secondes au plus. Espace, tenu depuis le pont d'où il saute, n'y ramène pas.
 var _boarding: Raft = null
@@ -408,6 +410,8 @@ static func flight_refused_text(r: WorldRules) -> String:
 ## chez-soi), sinon prendre la barre que l'on a sous la main (même ordre que l'aide du
 ## HUD, Hud.hint_text).
 func interact() -> void:
+	if hoist != null:
+		return # ses mains sont prises : la barre, un lit, une bête attendent qu'il soit monté
 	if is_resting():
 		_get_up()
 		return
@@ -1021,7 +1025,7 @@ func nearest_raft() -> Raft:
 ## À l'eau contre un radeau dont un autre tient la barre : E y fait monter, là où il reste
 ## de la place. null : aucun, ou il est trop loin.
 func raft_to_board() -> Raft:
-	if vehicles_root == null or hoist != null or not has_feet_in_water():
+	if vehicles_root == null or not has_feet_in_water():
 		return null
 	for child in vehicles_root.get_children():
 		var raft := child as Raft
@@ -1127,6 +1131,7 @@ func _physics_process(delta: float) -> void:
 	var captured := keys_active() and not is_photo_mode() and not controls_paused()
 	_breathe(delta)
 	if driving_raft != null:
+		hoist = null # la barre demandée juste avant arrive pendant qu'il se hisse
 		_drive(captured, delta)
 		_report_position(delta)
 		return
@@ -1145,6 +1150,7 @@ func _physics_process(delta: float) -> void:
 	var jump := captured and (Input.is_action_pressed("jump") or Input.is_action_just_pressed("jump"))
 	_jump_spent = jump and (_jump_spent or hoist != null)
 	in_water = _is_in_water()
+	_time_ledge(delta)
 	if flying or not in_water:
 		ledge = null
 		_boarding = null
@@ -1265,6 +1271,25 @@ func _seize_ledge(dir: Vector3, up: bool, down: bool, delta: float) -> bool:
 	if ledge != null and (_boarding != null or (_up_in_water if ledge.beside else up or _pushing >= WS.HOIST_PUSH_SECONDS)):
 		_climb(ledge)
 	return hoist != null
+
+
+## Compte depuis quand un bord se prend, ou aucun : au bord de l'eau, contre une rive en
+## pente, il paraît et disparaît d'une recherche à l'autre.
+func _time_ledge(delta: float) -> void:
+	var wet := hoist == null and has_feet_in_water()
+	_ledge_for = _ledge_for + delta if wet and ledge != null else 0.0
+	_no_ledge_for = _no_ledge_for + delta if wet and ledge == null else 0.0
+
+
+## Vrai si un bord se prend, et que cela dure : l'aide peut le dire.
+func has_sure_ledge() -> bool:
+	return ledge != null and _ledge_for >= WS.HOIST_TELL_AFTER
+
+
+## Vrai si E est, ici, la seule façon de monter : à terre ou à bord, toujours ; dans l'eau,
+## la tête dehors, quand aucun bord ne se prend et que cela dure.
+func needs_helm_hint() -> bool:
+	return not has_feet_in_water() or not breath.under and _no_ledge_for >= WS.HOIST_TELL_AFTER
 
 
 ## Le bord qu'il a devant lui ; sinon, celui du radeau le plus proche, s'il est à portée

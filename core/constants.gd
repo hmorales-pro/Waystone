@@ -357,6 +357,11 @@ const HOIST_PUSH_SECONDS := 0.12
 const HOIST_SECONDS := 0.3
 const HOIST_SECONDS_PER_BLOCK := 0.2
 const HOIST_SEARCH_EVERY := 0.1
+## Un radeau qui bouge de plus de blocs d'un pas à l'autre n'avance pas : on l'a appelé
+## ailleurs, et qui s'y hissait ne le suit pas.
+const HOIST_RAFT_LEAP := 1.0
+## Un bord se prend, ou aucun, depuis ce temps (s) : l'aide le dit.
+const HOIST_TELL_AFTER := 0.2
 ## Un bord abordé de biais se prend de face tant que cet angle (cosinus) le permet ; on se
 ## pose sur ce qui affleure à HOIST_WET sous l'eau, pas plus bas ; et l'on se hisse les
 ## pieds à HOIST_DEEPEST sous l'eau, au plus.

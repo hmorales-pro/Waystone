@@ -51,6 +51,7 @@ var _to := Vector3.ZERO
 var _hands := PackedVector3Array()
 var _seconds := 1.0
 var _t := 0.0
+var _raft_at := Vector3.INF # où était le radeau au pas d'avant
 ## Faux : il passe par-dessus tout (E, à bord d'un radeau muré de tous côtés).
 var _checked := true
 
@@ -240,11 +241,14 @@ func part() -> float:
 
 
 ## Avance `body` de `delta` secondes. Faux : la place s'est fermée entre-temps (un bloc
-## posé, le radeau reparti) ; il retombe à l'eau.
+## posé, le radeau reparti, ou appelé ailleurs) ; il retombe à l'eau, là où il est.
 func step(body: CharacterBody3D, delta: float) -> bool:
 	if aboard and not is_instance_valid(raft):
 		return false
 	var frame := raft.next_transform if aboard else Transform3D.IDENTITY
+	if _raft_at.is_finite() and _raft_at.distance_to(frame.origin) > WS.HOIST_RAFT_LEAP:
+		return false
+	_raft_at = frame.origin
 	var before := _place(_t)
 	var last := _t
 	_t = minf(_t + delta / _seconds, 1.0)
