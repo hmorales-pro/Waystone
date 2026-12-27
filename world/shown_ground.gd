@@ -32,6 +32,11 @@ extends RefCounted
 ## milieux de ses bords (_edge_middle) ; le sol d'à côté garde ses coins, et ses deux
 ## triangles par bloc. Tout cela ne dépend que des cases à deux colonnes au plus : deux
 ## fenêtres voisines donnent les mêmes points.
+##
+## Ce qui porte quelque chose ne s'affaisse pas : sous un feu, un totem ou un tronc, les
+## quatre coins de la case gardent leur place quand on creuse à côté (_carry), sinon il
+## serait en l'air. Un arbre d'origine tient ainsi son sol tant que son rondin du pied est
+## là, souche comprise (world/felling.gd).
 
 ## Colonnes lues de chaque côté de la fenêtre.
 const MARGIN := 2
@@ -145,6 +150,10 @@ var indoors_ := PackedByteArray()
 var dug_lo_ := PackedInt32Array()
 var dug_hi_ := PackedInt32Array()
 var snap := {}
+## Coins qui portent quelque chose (_key) : ils ne s'adoucissent pas. Et, par verticale, de
+## quel étage à quel autre ils portent sur le sol d'origine : là, ils restent sur la peau.
+var firm := {}
+var kept := {}
 ## Cases modifiées (_cell) : 1 si c'est du sol naturel. Ailleurs, la hauteur le dit.
 var full := {}
 var touched_ := PackedByteArray() # les colonnes qui en ont, rangées comme h_
@@ -293,8 +302,34 @@ func read(shape: WorldShape, edits: ChunkEdits, ox: int, oz: int, p_size: int, f
 	if edits != null:
 		touched_.resize(n)
 		ed = edits.collect_columns(Vector2i(x0 - far, z0 - far), Vector2i(x0 + size - 1 + far, z0 + size - 1 + far))
+		var trees := {} # leurs cellules, à une case d'une modification
 		for p: Vector3i in ed:
 			_read_edit(p, ed[p])
+			for k in 4:
+				trees[Vector2i(WorldFeatures.cell_of(p.x + (k & 1) * 2 - 1, WS.TREE_CELL),
+					WorldFeatures.cell_of(p.z + (k >> 1) * 2 - 1, WS.TREE_CELL))] = true
+		for cell: Vector2i in trees:
+			var t := WorldFeatures.tree_cell(shape, cell.x, cell.y)
+			if t != WorldFeatures.NONE and not ed.has(Vector3i(t.x, t.z, t.y)):
+				_carry(t.x - x0, t.z, t.y - z0)
+
+
+## Ce qui est posé dans la case (lx, y, lz) garde le sol naturel qui le porte : ses quatre
+## coins ne s'adoucissent pas et, si c'est le sol d'origine, restent sur sa peau.
+func _carry(lx: int, y: int, lz: int) -> void:
+	if lx < -MARGIN or lz < -MARGIN or lx >= size + MARGIN or lz >= size + MARGIN or _nat[_id(lx, y - 1, lz)] == 0:
+		return
+	var first := y == h_[(lz + MARGIN) * w + lx + MARGIN]
+	for k in 4:
+		var cx := lx + 1 + (k & 1)
+		var cz := lz + 1 + (k >> 1)
+		if cx < 0 or cz < 0 or cx >= c_ or cz >= c_:
+			continue
+		firm[cx | (cz << 5) | (y << 10)] = true
+		if first:
+			var i := cz * c_ + cx
+			var r: Vector2i = kept.get(i, Vector2i(y, y))
+			kept[i] = Vector2i(mini(r.x, y), maxi(r.y, y))
 
 
 func _place_corners() -> void:
@@ -355,6 +390,8 @@ func _read_edit(p: Vector3i, id: int) -> void:
 				var base := cx | (cz << 5)
 				stirred[base | (p.y << 10)] = true
 				stirred[base | ((p.y + 1) << 10)] = true
+	if _bears(id):
+		_carry(lx, p.y, lz)
 	# Un ouvrage deux colonnes plus loin tient encore un coin qui sert de voisin.
 	if _opaque[id] == 1 and _nat[id] == 0 or id == Blocks.GLASS:
 		for k in 8:
@@ -366,6 +403,12 @@ func _read_edit(p: Vector3i, id: int) -> void:
 			var k := (lz + dz + MARGIN) * w + lx + dx + MARGIN
 			var r: Vector2i = edited_cols.get(k, Vector2i(100000, -1))
 			edited_cols[k] = Vector2i(mini(r.x, p.y - 1), maxi(r.y, p.y + 1))
+
+
+## Vrai pour ce qui se pose sur le sol montré sans rien lui cacher : tronc, feu, lanterne,
+## établi, totem. Un ouvrage, lui, remet son sol sur la grille.
+static func _bears(id: int) -> bool:
+	return _solid[id] == 1 and _nat[id] == 0 and _opaque[id] == 0 and id != Blocks.GLASS and id != Blocks.LEAVES
 
 
 ## Vrai si le bloc posé à la hauteur `y` ferme une pièce avec le sol naturel :
@@ -665,32 +708,46 @@ func _same(i: int, cx: int, cy: int, cz: int) -> Vector2i:
 		for y in range(lo, hi + 1):
 			if snap.has(Vector3i(x0 + cx, y, z0 + cz)):
 				return Vector2i(cy, cy)
-	var a := dug_lo_[i]
-	var b := dug_hi_[i]
-	if a > b:
+	if dug_lo_[i] > dug_hi_[i]:
 		return Vector2i(lo, hi)
-	var under := a if s_[i] >= a - WS.RELIEF_HALF_STEP else a - 1
-	if cy <= under:
-		return Vector2i(lo, under)
-	var over := maxi(b if s_[i] <= b - WS.RELIEF_HALF_STEP else b + 1, under + 1)
-	return Vector2i(over, hi) if cy >= over else Vector2i(cy, cy)
+	var here := _skin_y(i, cy)
+	var out := Vector2i(cy, cy)
+	while out.x > lo and _skin_y(i, out.x - 1) == here:
+		out.x -= 1
+	while out.y < hi and _skin_y(i, out.y + 1) == here:
+		out.y += 1
+	return out
 
 
-## Hauteur de la peau au coin de hauteur `cy` (de lo à hi) de la verticale `i`.
+## Hauteur de la peau au coin de hauteur `cy` (de lo à hi) de la verticale `i`. Elle monte
+## avec `cy`, jamais l'inverse : une face ne se retourne pas.
 func _skin_y(i: int, cy: int) -> float:
+	var s := s_[i]
 	var a := dug_lo_[i]
 	var b := dug_hi_[i]
 	if a > b:
-		return s_[i]
+		return s
+	var y := cy - WS.RELIEF_HALF_STEP
 	if cy < a:
-		return minf(s_[i], a - WS.RELIEF_HALF_STEP)
-	return cy - WS.RELIEF_HALF_STEP if cy <= b else maxf(s_[i], b - WS.RELIEF_HALF_STEP)
+		y = minf(s, a - WS.RELIEF_HALF_STEP)
+	elif cy > b:
+		y = maxf(s, b - WS.RELIEF_HALF_STEP)
+	if not kept.is_empty() and kept.has(i):
+		var r: Vector2i = kept[i]
+		if cy <= r.y:
+			y = minf(y, s)
+		if cy >= r.x:
+			y = maxf(y, s)
+	return y
 
 
-func _is_stirred(cx: int, cz: int, same: Vector2i) -> bool:
+## Vrai si l'une des hauteurs `same` de la verticale (cx, cz) est dans `of` (stirred, firm).
+static func _is_among(of: Dictionary, cx: int, cz: int, same: Vector2i) -> bool:
+	if of.is_empty():
+		return false
 	var key := _key(cx, 0, cz)
 	for y in range(same.x, same.y + 1):
-		if stirred.has(key | (y << 10)):
+		if of.has(key | (y << 10)):
 			return true
 	return false
 
@@ -706,7 +763,11 @@ func _base(cx: int, cy: int, cz: int) -> Vector3:
 		var lo := lo_[i]
 		var hi := hi_[i]
 		if cy >= lo and cy <= hi:
-			k = RIM_JITTER if not stirred.is_empty() and _is_stirred(cx, cz, _same(i, cx, cy, cz)) else 1.0
+			k = 1.0
+			if not stirred.is_empty():
+				var same := _same(i, cx, cy, cz)
+				if _is_among(stirred, cx, cz, same) and not (kept.has(i) and _is_among(firm, cx, cz, same)):
+					k = RIM_JITTER
 			y = _skin_y(i, cy)
 		elif cy > hi:
 			var d := _skin_y(i, hi) - hi
@@ -771,11 +832,12 @@ func _point(at: int) -> int:
 		rank[key + (y << 10)] = r
 	var base := _base_at(key)
 	var held := not snap.is_empty() and snap.has(Vector3i(x0 + cx, cy, z0 + cz))
+	var moved := not held and _is_among(stirred, cx, cz, same)
 	var mask := _eight(key + CORNER_CELL)
-	var soft := _softness(key, i, mask) if not held and _is_stirred(cx, cz, same) else Vector2.ZERO
+	var soft := _softness(key, i, mask) if moved and not _is_among(firm, cx, cz, same) else Vector2.ZERO
 	var place := base
 	var normal := Vector3.ZERO
-	var seen := soft.x > 0.0 or dressed and held
+	var seen := soft.x > 0.0 or dressed and (held or moved)
 	if seen:
 		var sum := Vector3.ZERO
 		var total := 0.0
