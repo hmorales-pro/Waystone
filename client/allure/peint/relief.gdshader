@@ -103,8 +103,8 @@ void fragment() {
 		// biais (d'une face à l'autre, le bord ne se coupe jamais), presque rien par endroits.
 		// L'herbe tient sur le plat et pend un peu dans la paroi, jamais plus bas.
 		vec4 dents = textureLod(pinceau, monde.xz * 0.52 + monde.y * vec2(0.29, -0.24) + 0.71, max(loin - 1.2, 3.7));
-		float feston = ((dents.r - 0.5) * 0.44 + (dents.g - 0.40) * 0.26) * mix(0.35, 1.25, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.16;
-		feston = max(feston - max(feston, 0.0) * 0.55, -0.20) - 0.17 * smoothstep(0.70, 0.95, n.y); // ni pointe, ni îlot
+		float feston = ((dents.r - 0.5) * 0.44 + (dents.g - 0.40) * 0.26) * mix(0.25, 1.30, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.22;
+		feston = max(feston - max(feston, 0.0) * 0.80, -0.20) - 0.17 * smoothstep(0.70, 0.95, n.y); // ni pointe, ni îlot
 		float lisiere = dedans + feston * smoothstep(0.03, 0.38, dedans) * (1.0 - smoothstep(0.48, 0.64, dedans));
 		float net = clamp(fwidth(lisiere) * 0.8, 0.018, 0.25);
 		remue = smoothstep(0.5 - net, 0.5 + net, lisiere);
