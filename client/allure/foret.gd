@@ -30,6 +30,7 @@ var _jobs_max: int = VisualSettings.get_value("relief_jobs")
 var buissons := false # fixé au démarrage, lu par les tâches
 ## Couronnes effacées devant l'œil : [cellule, part effacée, cœur (x, y, z)].
 var _effaces: Array = []
+var _face := -1 # le triangle que distance_dessin vient de toucher
 ## Pendant l'ouverture, sous le voile : tous les fils du calcul (Hud, ReliefView).
 var presse := false
 var _regions := {} # Vector2i -> Node3D
@@ -277,8 +278,9 @@ static func blocs_de(shape: WorldShape, t: Vector4i) -> Array[Vector3i]:
 
 ## Quelqu'un vient de frapper l'arbre de la cellule `c`, dont l'encoche est du côté `cote`
 ## (Felling.side) : avant que ses blocs ne changent.
-func frapper(c: Vector2i, cote: int) -> void:
-	entames.frapper(c, cote)
+## `d_ou` : le côté où se tient qui frappe.
+func frapper(c: Vector2i, cote: int, d_ou := -1) -> void:
+	entames.frapper(c, cote, false, d_ou)
 
 
 ## L'arbre `avant` vient d'être abattu et tombe vers `sens` (Felling.way).
@@ -308,7 +310,7 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 			var d := distance_dessin(e, from, dir)
 			if d >= near:
 				continue
-			var hit := _bloc_vise(e, from + dir * d, dir)
+			var hit := _bloc_vise(e, from + dir * d, dir, _face)
 			if not hit.is_empty():
 				near = d
 				best = hit
@@ -332,12 +334,24 @@ func distance_dessin(e: Array, from: Vector3, dir: Vector3) -> float:
 		return INF
 	var inverse: Transform3D = e[2]
 	var hit := v.intersect_ray(inverse * from, (inverse.basis * dir).normalized())
-	return INF if hit.is_empty() else from.distance_to((e[1] as Transform3D) * (hit["position"] as Vector3))
+	if hit.is_empty():
+		return INF
+	_face = hit["face_index"]
+	return from.distance_to((e[1] as Transform3D) * (hit["position"] as Vector3))
+
+
+## De même, boules comprises (Entames.distance_boules) : tout ce qui cache la vue.
+func _distance_vue(e: Array, from: Vector3, dir: Vector3) -> float:
+	return minf(distance_dessin(e, from, dir), entames.distance_boules(Entames.cellule_de(e[3]), from, dir))
 
 
 ## Le bloc de l'arbre `e` (encore là) le plus proche du point touché, ou {} si le
-## dessin est trop loin de tout bloc (le bout d'une branche).
-func _bloc_vise(e: Array, at: Vector3, dir: Vector3) -> Dictionary:
+## dessin est trop loin de tout bloc (le bout d'une branche). `face` : le triangle touché.
+func _bloc_vise(e: Array, at: Vector3, dir: Vector3, face := -1) -> Dictionary:
+	var rondin: Variant = entames.rondin_vise(Entames.cellule_de(e[3]), at, face)
+	if rondin != null:
+		var bas := (rondin as Vector3i).y + 0.2 # vu de côté, même si l'on vise le tronc plus haut
+		return {"position": rondin, "previous": rondin + ReliefView._side_of(Vector3(at.x, clampf(at.y, bas, bas + 0.6), at.z) - Vector3(rondin))}
 	if e.size() < 5:
 		e.append(blocs_de(world.shape, e[3]))
 	var dedans := at + dir * VISEE_DEDANS
@@ -402,7 +416,7 @@ func _degager(delta: float) -> void:
 			var e := _entier(Vector2i(cx, cz))
 			if e.is_empty() or hi.y < (e[1] as Transform3D).origin.y + 0.5 or lo.y > (e[3] as Vector4i).w + 5.0:
 				continue
-			if recul > 0.3 and distance_dessin(e, tete, (oeil - tete) / recul) < recul + 0.4 \
+			if recul > 0.3 and _distance_vue(e, tete, (oeil - tete) / recul) < recul + 0.4 \
 					or _feuille_au_nez(e, oeil, regard) or _entoure(e, oeil):
 				devant[Vector2i(cx, cz)] = e
 	if devant.is_empty() and _effaces.is_empty():
@@ -410,6 +424,7 @@ func _degager(delta: float) -> void:
 	for i in range(_effaces.size() - 1, -1, -1):
 		var la: bool = devant.erase(_effaces[i][0])
 		_effaces[i][1] = move_toward(_effaces[i][1], 1.0 if la else 0.0, delta * EFFACE_VITESSE)
+		entames.effacer(_effaces[i][0], _effaces[i][1] > 0.5)
 		if _effaces[i][1] <= 0.0 and not la:
 			_effaces.remove_at(i)
 	for c: Vector2i in devant:
@@ -433,6 +448,8 @@ func _est_efface(c: Vector2i) -> bool:
 ## Vrai si une feuille de l'arbre `e` (pas son bois) est droit devant l'œil, tout
 ## contre lui : elle ne laisserait voir qu'un aplat vert.
 func _feuille_au_nez(e: Array, oeil: Vector3, regard: Vector3) -> bool:
+	if entames.distance_boules(Entames.cellule_de(e[3]), oeil, regard) < EFFACE_DEVANT:
+		return true
 	var d := distance_dessin(e, oeil, regard)
 	if d >= EFFACE_DEVANT:
 		return false
@@ -444,7 +461,7 @@ func _feuille_au_nez(e: Array, oeil: Vector3, regard: Vector3) -> bool:
 func _entoure(e: Array, o: Vector3) -> bool:
 	var n := 0
 	for d in ReliefMesh.DIRS:
-		n += int(distance_dessin(e, o, Vector3(d)) < EFFACE_AUTOUR)
+		n += int(_distance_vue(e, o, Vector3(d)) < EFFACE_AUTOUR)
 	return n >= 5
 
 

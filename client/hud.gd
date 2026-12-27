@@ -1798,6 +1798,10 @@ func hint() -> Array[Dictionary]:
 	if player.veiled or not out.is_empty() or player.hoist != null:
 		return out
 	out = held_hint()
+	var tree := player.interaction.tree_word()
+	if out.is_empty() and not tree.is_empty():
+		out = aim_gestures()
+		out.append(_gesture([], tree))
 	if player.ledge != null:
 		if learning_shown and not lessons.knows(GestureLessons.HOIST):
 			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))

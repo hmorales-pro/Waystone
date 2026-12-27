@@ -17,10 +17,16 @@ func _init(tests: Object) -> void:
 func run() -> void:
 	t._test("arbre coupé : son dessin reste le sien", _test_drawing)
 	t._test("arbre coupé : une encoche du côté où l'on frappe", _test_notch)
+	t._test("arbre coupé : l'encoche dans le tronc, jamais dans une racine", _test_trunk_not_root)
+	t._test("arbre coupé : quelques feuilles prises, et sa couronne reste peinte", _test_painted_crown)
 	t._test("arbre coupé : une feuille seule se voit et se vise", _test_lonely_leaves)
 	t._test_async("arbre coupé : dans la forêt, du premier coup à la souche", _test_forest)
 	t._test_async("arbre coupé : ce qu'on bâtit contre sa couronne ferme l'encoche", _test_built_around)
+	t._test_async("arbre coupé : ses souches, rangées ou qu'on range", _test_stumps)
+	t._test_async("arbre coupé : la souche ne paraît pas avant que l'arbre parte", _test_fall_waits)
+	t._test_async("arbre coupé : ses boules ne bouchent pas la vue, les copeaux de chacun", _test_balls_and_chips)
 	t._test_async("arbre coupé : visé dans une partie", _test_aim)
+	t._test_async("arbre coupé : ce qu'on en vise et ce qu'on en dit, coup après coup", _test_words)
 	t._test_async("arbre coupé : le bouton gardé se relâche quand il tombe", _test_button)
 	t._test_async("arbre coupé : en cubes, rien de plus", _test_cubes)
 
@@ -152,6 +158,77 @@ static func touch(m: ArbreTaille) -> TriangleMesh:
 static func reach(v: TriangleMesh, heart: Vector3, to: Vector3, aside := 0.013, up := 0.01) -> float:
 	var hit := v.intersect_ray(heart + to * 1.6 + Vector3.UP * up + to.cross(Vector3.UP) * aside, -to)
 	return -INF if hit.is_empty() else ((hit["position"] as Vector3) - heart).dot(to)
+
+
+## Sur une pente, une racine est parfois plus grosse que le tronc à la hauteur où l'on coupe :
+## l'encoche va quand même dans ce qui monte jusqu'à la couronne.
+func _test_trunk_not_root() -> void:
+	var allure: Allure = (load(PEINT) as GDScript).new()
+	var shape := WorldShape.new(2024)
+	var drawings := {}
+	var tried := 0
+	var wrong := ""
+	# Celui de la partie jouée, où une racine l'emportait, puis tous ceux du départ.
+	var known := Vector2i(1052, 1022)
+	var list := some_trees(shape, 400)
+	list.append(WorldFeatures.tree_cell(shape, WorldFeatures.cell_of(known.x, WS.TREE_CELL), WorldFeatures.cell_of(known.y, WS.TREE_CELL)))
+	t.check(Vector2i(list[-1].x, list[-1].y) == known, "un arbre sur une pente (%s)" % list[-1])
+	for tree in list:
+		var pose := ForetView.pose_de(shape, allure, tree, true)
+		if pose[0] == ForetView.CLE_BUISSON:
+			continue
+		if not drawings.has(pose[0]):
+			drawings[pose[0]] = DessinArbre.new(ArbreMesh.tableaux(source(allure, pose[0], ForetView.PRES)))
+		var d: DessinArbre = drawings[pose[0]]
+		var la := Entames.place_de(tree, pose)
+		var h := ArbreTaille.hauteur(la.origin.y)
+		var c := ArbreTaille.coupe_de(d, la, 0, WS.NOTCH_MOST, h)
+		if c == null:
+			continue
+		tried += 1
+		var top := -INF
+		for stem: int in ArbreTaille._sections(d, la * d.bois, h):
+			top = maxf(top, d.cimes[stem])
+		if d.cimes[c.tige] < top - 1.0:
+			wrong += " %s (monte à %.1f, le tronc à %.1f) ;" % [tree, d.cimes[c.tige], top]
+	t.check(tried > 80 and wrong.is_empty(), "%d arbres : l'encoche dans le tronc%s" % [tried, wrong.left(400)])
+
+
+## Une feuille prise au hasard d'un grand arbre se remarque à peine : ni boule, ni couronne
+## qui rétrécit. Vérifié pour chaque dessin d'arbre du pays.
+func _test_painted_crown() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var allure: Allure = (load(PEINT) as GDScript).new()
+	var seen := {}
+	var least := 1.0
+	for tree in some_trees(shape, 400):
+		var pose := ForetView.pose_de(shape, allure, tree, true)
+		if seen.has(pose[0]):
+			continue
+		seen[pose[0]] = true
+		var whole: PackedVector3Array = Entames.place_de(tree, pose) * DessinArbre.new(ArbreMesh.tableaux(source(allure, pose[0], ForetView.PRES))).pos
+		var leaves := Felling.read(shape, ChunkEdits.new(), tree).leaves
+		for taken: int in [1, 3, 6, 12]:
+			for from: int in [0, leaves.size() / 3, leaves.size() - taken]:
+				var edits := ChunkEdits.new()
+				trees.take(shape, edits, leaves.slice(from, from + taken))
+				var out := drawn(shape, edits, allure, tree, 0)
+				t.check((out["boules"] as Dictionary).is_empty(), "dessin %d, %d feuilles prises : aucune boule (%d)" % [pose[0], taken, out["boules"].size()])
+				if taken == 1:
+					var left: PackedVector3Array = (out["feuilles"][0] as ArbreTaille).pos
+					var a := _box(whole)
+					var b := _box(left)
+					least = minf(least, minf(b.size.x / a.size.x, minf(b.size.y / a.size.y, b.size.z / a.size.z)))
+					t.check(left.size() > whole.size() * 0.8 and b.size.x > a.size.x * 0.85 and b.size.y > a.size.y * 0.85 and b.size.z > a.size.z * 0.85,
+						"dessin %d, une feuille prise : la même couronne (%.2f, %s au lieu de %s)" % [pose[0], float(left.size()) / whole.size(), b.size, a.size])
+	t.check(seen.size() >= 6, "%d dessins d'arbres ; couronne réduite de %.0f %% au plus" % [seen.size(), 100.0 - least * 100.0])
+
+
+static func _box(p: PackedVector3Array) -> AABB:
+	var b := AABB(p[0], Vector3.ZERO)
+	for v in p:
+		b = b.expand(v)
+	return b
 
 
 ## Une feuille qui reste seule : ce que le dessin en garde se voit et se touche, sinon elle a
@@ -286,6 +363,181 @@ func _test_forest() -> void:
 	forest.free()
 	me.free()
 	world.free()
+
+
+## Une forêt sans terrain, le Passeur à côté de `tree` : [monde, forêt, lui].
+func _wood(tree: Vector4i, shape: WorldShape) -> Array:
+	var world := TreesWorld.new(shape)
+	var me := Node3D.new()
+	t.root.add_child(me)
+	me.global_position = Vector3(tree.x + 3.0, tree.z, tree.y + 0.5)
+	var forest := ForetView.new()
+	forest.world = world
+	forest.allure = (load(PEINT) as GDScript).new()
+	forest.player = me
+	t.root.add_child(forest)
+	var key := ForetView._region_de(Entames.cellule_de(tree))
+	await until(func() -> bool: return forest._regions.has(key) and forest.is_idle())
+	return [world, forest, me]
+
+
+func _leave(all: Array) -> void:
+	for i: int in [1, 2, 0]:
+		(all[i] as Node).free()
+
+
+## Les arbres de la région de `tree`, lui compris.
+func _neighbours(shape: WorldShape, tree: Vector4i) -> Array[Vector4i]:
+	var out: Array[Vector4i] = []
+	var c := Entames.cellule_de(tree)
+	for dz in range(-10, 11):
+		for dx in range(-10, 11):
+			var o := WorldFeatures.tree_cell(shape, c.x + dx, c.y + dz)
+			if o.w != 0 and ForetView._region_de(Entames.cellule_de(o)) == ForetView._region_de(c):
+				out.append(o)
+	return out
+
+
+## Les souches d'une région se rangent en un maillage : celle qu'on prend en sort tout de
+## suite, et ne revient pas si on l'a prise pendant qu'on les rangeait.
+func _test_stumps() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var tree: Vector4i = trees.trees(shape)[0]
+	var all: Array = await _wood(tree, shape)
+	var world: World = all[0]
+	var cuts: Entames = (all[1] as ForetView).entames
+	var cell := Entames.cellule_de(tree)
+	var key := ForetView._region_de(cell)
+	var near := _neighbours(shape, tree)
+	t.check(near.size() >= 2, "%d arbres dans cette région" % near.size())
+	for o in near:
+		for p: Vector3i in Felling.read(shape, world.edits, o).cells():
+			if p != trees.log_at(o, 0):
+				world.apply_block_change(p, Blocks.AIR)
+	var shown := func() -> bool: # sa souche se voit-elle dans le maillage de la région ?
+		if not cuts._rangees.has(key) or not (cuts._rangees[key]["plages"] as Dictionary).has(cell):
+			return false
+		var span: Vector2i = cuts._rangees[key]["plages"][cell][ForetView.PRES]
+		var pos: PackedVector3Array = (cuts._rangees[key]["bois"][ForetView.PRES] as ArbreTaille).pos
+		return span.y > 0 and pos[span.x] != pos[span.x + 1]
+	# Prise pendant que la région se range.
+	await until(func() -> bool: return not cuts._rangements.is_empty())
+	world.apply_block_change(trees.log_at(tree, 0), Blocks.AIR)
+	var ghost := 0
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 20000 and not (cuts.au_repos() and cuts._rangees.has(key)):
+		await t.process_frame
+		ghost += int(shown.call() and cuts._travaux.is_empty() and cuts._prets.is_empty() and cuts._a_lire.is_empty())
+	t.check(ghost == 0 and cuts._rangees.has(key) and not shown.call(), "prise pendant qu'on range : elle ne revient pas (%d images)" % ghost)
+	# Remise, rangée, puis prise : elle quitte le maillage des autres dans l'image où elle s'en va.
+	world.apply_block_change(trees.log_at(tree, 0), Blocks.LOG)
+	await until(func() -> bool: return cuts.au_repos() and shown.call())
+	t.check(shown.call(), "remise : rangée avec les autres")
+	world.apply_block_change(trees.log_at(tree, 0), Blocks.AIR)
+	await until(func() -> bool: return not cuts.a(cell))
+	t.check(not shown.call() and not cuts._rangees.is_empty(), "prise : plus là, sans attendre qu'on range de nouveau")
+	_leave(all)
+
+
+## La chute se calcule dans un autre fil : tant qu'elle n'est pas prête, l'arbre reste debout,
+## tel qu'il était ; jamais une souche seule, puis un tronc qui réapparaît pour tomber.
+func _test_fall_waits() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var tree: Vector4i = trees.trees(shape)[0]
+	var all: Array = await _wood(tree, shape)
+	var world: World = all[0]
+	var forest: ForetView = all[1]
+	var cuts := forest.entames
+	var cell := Entames.cellule_de(tree)
+	var whole := Felling.read(shape, world.edits, tree)
+	forest.frapper(cell, 2)
+	for p: Vector3i in whole.cells():
+		if p != trees.log_at(tree, 0):
+			world.apply_block_change(p, Blocks.AIR)
+	var fall := forest.tomber(whole, 9)
+	# Un ordinateur qui peine : son calcul finit une demi-seconde plus tard que la souche.
+	var work := fall.travail
+	fall.travail = [WorkerThreadPool.add_task(func() -> void:
+		while not WorkerThreadPool.is_task_completed(work[0]):
+			OS.delay_msec(2)
+		OS.delay_msec(500)), work[1]]
+	var alone := 0
+	await until(func() -> bool:
+		alone += int(cuts._arbres.has(cell) and cuts._arbres[cell]["f"].log_count() == 1 and not fall.parti)
+		return fall.parti)
+	WorkerThreadPool.wait_for_task_completion(work[0])
+	t.check(fall.parti and fall.prete(), "elle ne part qu'une fois dessinée, si lent soit l'ordinateur")
+	t.check(alone == 0 and cuts._arbres[cell]["f"].log_count() == 1, "la souche attend la chute (%d images seule)" % alone)
+	fall.free()
+	_leave(all)
+
+
+## Presque plus de feuilles : des boules. Le nez dedans, ou l'une d'elles entre la caméra et
+## lui, elles s'effacent, leur ombre reste. Et à deux sur un arbre, chacun voit ses copeaux.
+func _test_balls_and_chips() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var allure: Allure = (load(PEINT) as GDScript).new()
+	# Un arbre dont une feuille laissée seule ne se voit plus que par sa boule.
+	var tree := Vector4i.ZERO
+	var kept := Vector3i.ZERO
+	for some in some_trees(shape, 40):
+		for p: Vector3i in Felling.read(shape, ChunkEdits.new(), some).leaves:
+			if tree == Vector4i.ZERO:
+				var edits := ChunkEdits.new()
+				trees.take(shape, edits, Felling.read(shape, ChunkEdits.new(), some).leaves.filter(func(q: Vector3i) -> bool: return q != p))
+				if drawn(shape, edits, allure, some, 0)["boules"].has(p):
+					tree = some
+					kept = p
+	t.check(tree != Vector4i.ZERO, "une feuille qui a sa boule (%s, %s)" % [tree, kept])
+	var all: Array = await _wood(tree, shape)
+	var world: World = all[0]
+	var forest: ForetView = all[1]
+	var me: Node3D = all[2]
+	var cuts := forest.entames
+	var cell := Entames.cellule_de(tree)
+	# Les copeaux : du côté de qui frappe, même si l'encoche est de l'autre.
+	world.apply_block_change(trees.log_at(tree, tree.w - tree.z - 1), Blocks.AIR)
+	forest.frapper(cell, 0)
+	await until(func() -> bool: return cuts.au_repos() and cuts._arbres.has(cell))
+	for from: int in [Felling.WAYS / 2, Felling.WAYS / 4, 0]:
+		cuts.copeaux.queue_free()
+		cuts.copeaux = Copeaux.new(forest.allure.matiere_chute())
+		cuts.add_child(cuts.copeaux)
+		forest.frapper(cell, 0, from)
+		var to := Vector2.from_angle(TAU * from / Felling.WAYS)
+		var where: Vector3 = _chip_place(cuts.copeaux) - Vector3(tree.x + 0.5, tree.z, tree.y + 0.5)
+		t.check(Vector2(where.x, where.z).normalized().dot(to) > 0.7, "encoche du côté 0, un coup venu du côté %d : ses copeaux partent de là (%s)" % [from, where])
+	for p: Vector3i in Felling.read(shape, world.edits, tree).leaves:
+		if p != kept:
+			world.apply_block_change(p, Blocks.AIR)
+	await until(func() -> bool: return cuts.au_repos() and (cuts._arbres[cell]["boules"] as Dictionary).size() == 1)
+	var ball: Array = cuts._arbres[cell]["boules"][kept]
+	t.check((ball[0] as Vector3).distance_to(Vector3(kept) + Vector3.ONE * 0.5) < 0.6 and ball[1] > 0.4 and ball[1] < 1.5, "sa boule est là où est la feuille (%s, rayon %.2f)" % [ball[0], ball[1]])
+	var look := func() -> Array: # comment se montrent ses boules
+		return (cuts._arbres[cell]["feuillage"] as Node).find_children("Boules*", "GeometryInstance3D", false, false).map(func(m: GeometryInstance3D) -> int: return m.cast_shadow)
+	var on := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	var cam := Camera3D.new()
+	t.root.add_child(cam)
+	cam.make_current()
+	var free_eye := (ball[0] as Vector3) + Vector3(0, 0, 9)
+	# [où est l'œil, ce qu'il regarde, où est le Passeur, effacées]
+	for spot: Array in [["loin", free_eye, ball[0], free_eye, on], ["dedans", ball[0], ball[0] + Vector3.RIGHT, ball[0], off], ["loin de nouveau", free_eye, ball[0], free_eye, on],
+			["le nez dessus", ball[0] + Vector3(0, 0, ball[1] + 0.3), ball[0], ball[0] + Vector3(0, 0, ball[1] + 0.3), off], ["parti", free_eye, ball[0], free_eye, on],
+			["entre la caméra et lui", ball[0] + Vector3(2.2, 0, 0), ball[0] - Vector3(2.2, 0, 0), ball[0] - Vector3(2.2, 0, 0), off], ["reparti", free_eye, ball[0], free_eye, on]]:
+		cam.look_at_from_position(spot[1], spot[2])
+		me.global_position = (spot[3] as Vector3) - Vector3.UP * WS.PLAYER_EYE_HEIGHT
+		for i in 3:
+			forest._degager(0.5)
+		t.check(look.call() == [spot[4], spot[4]], "l'œil %s : %s (%s)" % [spot[0], "elles s'effacent, leur ombre reste" if spot[4] == off else "on les voit", look.call()])
+	cam.free()
+	_leave(all)
+
+
+## Le milieu des copeaux qui viennent de partir.
+static func _chip_place(c: Copeaux) -> Vector3:
+	var chips := c._morceaux.filter(func(m: Dictionary) -> bool: return not m["feuille"])
+	return chips.reduce(func(sum: Vector3, m: Dictionary) -> Vector3: return sum + (m["pos"] as Vector3), Vector3.ZERO) / maxi(chips.size(), 1)
 
 
 ## Un bloc posé tout contre sa couronne (parfois dans la cellule d'à côté), ce qui le
@@ -432,6 +684,116 @@ func _test_button() -> void:
 	it.set_physics_process(true)
 	player.set_physics_process(true)
 	t._stop_game()
+
+
+## Un tronc entaillé reste dessiné jusque dans la couronne : visé plus haut que ses derniers
+## rondins, c'est encore lui. Ce qu'on tient ne cache pas l'encoche. Et un arbre qui ne
+## tombera pas le dit avant le premier coup.
+func _test_words() -> void:
+	t._cleanup_test_world()
+	var player: Player = await t._start_game()
+	var world: World = t._game.world
+	var server: GameServer = t._game.server
+	var forest: ForetView = t._game.forest
+	var hud: Hud = t._game.hud
+	var it := player.interaction
+	player.set_physics_process(false)
+	it.set_physics_process(false)
+	var tree := Vector4i.ZERO # le plus haut tronc, hors de toute zone
+	for some: Vector4i in trees.trees(world.shape, 40, 40):
+		if some.w - some.z > tree.w - tree.z and not server._keeps_tree(server.get_player(WS.SERVER_PEER_ID), Felling.read(world.shape, world.edits, some)):
+			tree = some
+	var n := tree.w - tree.z
+	var foot: Vector3i = trees.log_at(tree, 0)
+	var cell := Entames.cellule_de(tree)
+	player.global_position = Vector3(tree.x + 2.5, tree.z + 0.5, tree.y + 0.5)
+	await until(func() -> bool: return world.is_block_loaded(Vector3i(tree.x, tree.w, tree.y)) and forest.is_idle())
+	for p in ForetView.blocs_de(world.shape, tree):
+		server._set_block(p, world.shape.block_at(p.x, p.y, p.z))
+	var tried := 0
+	var missed := ""
+	for k in range(1, n - 1):
+		server._set_block(trees.log_at(tree, n - k), Blocks.AIR)
+		await until(func() -> bool: return forest.entames.au_repos() and forest.entames._arbres.has(cell) and forest.entames._arbres[cell]["f"].log_count() == n - k)
+		for a in 6:
+			var eye := Vector3(tree.x + 0.5, tree.z + 0.6, tree.y + 0.5) + Vector3(cos(TAU * a / 6.0), 0.0, sin(TAU * a / 6.0)) * 1.6
+			for h in range(3, n * 5):
+				var dir := (Vector3(tree.x + 0.5, tree.z + h * 0.2, tree.y + 0.5) - eye).normalized()
+				var hit := forest.aim(eye, dir, 6.0)
+				if hit.is_empty():
+					continue
+				var at := eye + dir * forest.distance_dessin(forest._entier(cell), eye, dir)
+				if forest._face >= forest.entames._arbres[cell]["faces"] or Vector2(at.x - tree.x - 0.5, at.z - tree.y - 0.5).length() > 0.6:
+					continue # une feuille devant, une branche
+				tried += 1
+				var p: Vector3i = hit["position"]
+				if world.get_block(p) != Blocks.LOG or p.y >= tree.z + n - k:
+					missed += " %d pris, à %.1f : %s ;" % [k, at.y - tree.z, p - foot]
+	t.check(tried > 60 and missed.is_empty(), "%d regards sur le tronc, à toute hauteur : toujours un rondin qui reste%s" % [tried, missed.left(300)])
+	# Ce qu'on tient ne le peint pas, sur une encoche ; ailleurs, si.
+	var sp := server.get_player(WS.SERVER_PEER_ID)
+	sp.inventory.add(Blocks.LOG, 4)
+	server._send_inventory(sp)
+	it.select_slot(0)
+	it.assign_to_selected(Blocks.LOG)
+	it.target = foot
+	it.target_place = foot + Vector3i(0, 0, 2)
+	t.check(it.held_block() == Blocks.LOG and it.can_place_held(), "un rondin en main, qui se poserait là")
+	it._show_marker(foot + Vector3i(0, 0, 1), null, Vector3.FORWARD)
+	t.check(it._aims_notch() and it._marker.visible and it._marker._shown[3] == null, "sur un tronc entaillé : pas de lavis, l'encoche se voit")
+	for p in ForetView.blocs_de(world.shape, tree):
+		server._set_block(p, world.shape.block_at(p.x, p.y, p.z))
+	await until(func() -> bool: return forest.entames.au_repos() and not forest.entames.a(cell))
+	it._show_marker(foot + Vector3i(0, 0, 1), null, Vector3.FORWARD)
+	t.check(not it._aims_notch() and it._marker._shown[3] != null, "sur un arbre intact : le lavis, comme partout")
+	# Ce qui le retient se dit.
+	hud.lessons.reset()
+	t.check(it.tree_word() == "" and not hud.hint_text().contains("tombera"), "un arbre comme un autre : rien (« %s »)" % hud.hint_text())
+	var roof: Vector3i = trees.log_at(tree, n) + Vector3i.UP
+	server._set_block(roof, Blocks.PLANKS)
+	it._zones_until = 0
+	t.check(it.tree_word() == BlockInteraction.TREE_CARRIES_TEXT and hud.hint_text().contains(BlockInteraction.TREE_CARRIES_TEXT) and hud.hint()[0]["keys"] == ["break_block"], "un toit dessus : on le sait, et l'on peut prendre (« %s »)" % hud.hint_text())
+	it.target = Felling.read(world.shape, world.edits, tree).leaves[0]
+	t.check(it.tree_word() == "", "une feuille : rien à en dire")
+	it.target = foot
+	server._set_block(roof, Blocks.AIR)
+	it._zones_until = 0
+	t.check(it.tree_word() == "", "repris : plus rien")
+	var other := ServerPlayer.new(44, "Zoé", "")
+	other.key = "zoe"
+	var base := server.bases.create(other, Vector3i(tree.x + 2 + WS.BASE_ZONE_HALF, tree.z, tree.y))
+	server._broadcast_base(base)
+	it._zones_until = 0
+	t.check(it.tree_word() == BlockInteraction.TREE_KEPT_TEXT and hud.hint_text().contains(BlockInteraction.TREE_KEPT_TEXT), "sa couronne chez Zoé : on le sait (« %s »)" % hud.hint_text())
+	# Ce que l'on ôte chez soi, ce coup-là : le bloc visé, comme le serveur, et rien d'autre.
+	t.check(it._keeps_tree(Felling.read(world.shape, world.edits, tree)) == server._keeps_tree(sp, Felling.read(world.shape, world.edits, tree)), "son jeu et le serveur sont d'accord")
+	it.target = trees.log_at(tree, 1)
+	server.players.erase(WS.SERVER_PEER_ID) # le serveur ne répond pas encore : ce que l'on voit est deviné
+	it._new_press()
+	it._held_action = BlockInteraction.HELD_BREAK
+	it.try_break()
+	t.check(it._asked.back()["pos"] == it.target and it._held_action == BlockInteraction.HELD_BREAK, "deviné : le bloc visé, pas le haut du tronc (%s)" % [it._asked])
+	# Libre de nouveau, à la hache : l'arbre s'en va chez lui dès l'appui, et le bouton se relâche
+	# sans attendre la réponse.
+	server.players[WS.SERVER_PEER_ID] = sp
+	server.bases.remove(base.id)
+	t._game.receive_base_removed(base.id)
+	for p in ForetView.blocs_de(world.shape, tree):
+		server._set_block(p, world.shape.block_at(p.x, p.y, p.z))
+	sp.inventory.add_item("waystone:axe")
+	server._send_inventory(sp)
+	it._zones_until = 0
+	it.target = foot
+	server.players.erase(WS.SERVER_PEER_ID)
+	it._new_press()
+	it._held_action = BlockInteraction.HELD_BREAK
+	it.try_break()
+	t.check(it._held_action == BlockInteraction.HELD_NONE, "il va tomber : le bouton est relâché avant même la réponse")
+	server.players[WS.SERVER_PEER_ID] = sp
+	it.set_physics_process(true)
+	player.set_physics_process(true)
+	t._stop_game()
+	t._cleanup_test_world() # sa hache et sa base ne regardent pas les autres essais
 
 
 ## Anciens cubes : ni forêt, ni encoche, ni chute ; pas un nœud de plus.

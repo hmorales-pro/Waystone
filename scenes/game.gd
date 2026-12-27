@@ -852,10 +852,15 @@ func receive_block_change(pos: Vector3i, block_id: int) -> void:
 		world.apply_block_change(pos, block_id)
 
 
-## Quelqu'un vient de frapper un arbre : l'encoche est de ce côté-là, et le coup se voit.
+## Quelqu'un vient de frapper un arbre : l'encoche est de ce côté-là, et le coup se voit là
+## où il se tient.
 func receive_tree_struck(tree: Array) -> void:
-	if world.is_ready_for_play() and forest != null and tree.size() >= 4:
-		forest.frapper(Vector2i(int(tree[0]), int(tree[1])), posmod(int(tree[2]), Felling.WAYS))
+	if not world.is_ready_for_play() or forest == null or tree.size() < 4:
+		return
+	var cell := Vector2i(int(tree[0]), int(tree[1]))
+	var who: Node3D = remote_players.get(int(tree[3]), local_player if int(tree[3]) == multiplayer.get_unique_id() else null)
+	var t := WorldFeatures.tree_cell(world.shape, cell.x, cell.y)
+	forest.frapper(cell, posmod(int(tree[2]), Felling.WAYS), Felling.side(t, who.global_position) if t.w != 0 and is_instance_valid(who) else -1)
 
 
 ## Un arbre tombe : sa couronne quitte la grille (chez l'hôte, c'est déjà fait), et

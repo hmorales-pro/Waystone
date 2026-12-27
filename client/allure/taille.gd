@@ -37,9 +37,10 @@ const LAMES := [0.0, 0.24, 0.50, 0.78, 9.0] # coups de lame sur le dessus de l'e
 const AU_FOND := 0.58 # clarté du bois au fond de l'encoche
 const ECHARDES := 5
 const PRES2 := 4.2 # carré de la portée d'une feuille sur le dessin (blocs)
-const TRIANGLES_SEULE := 12 # en dessous, une feuille ne se voit plus : sa boule se montre
+const TRIANGLES_SEULE := 12 # en dessous, le dessin ne montre pas cette feuille-là (_perdues)
 enum { DU_HAUT, DU_BAS, A_PLAT } # les plans de la coupe
 enum { TRONC, DEVANT, DERRIERE, AILLEURS } # ce qu'est une tige pour la coupe : _roles
+const FUT := 0.6 # une tige qui ne monte pas à cette part de la plus haute n'est pas le tronc
 
 var pos := PackedVector3Array()
 var nrm := PackedVector3Array()
@@ -133,7 +134,12 @@ static func coupe_de(d: DessinArbre, la: Transform3D, cote: int, part: float, h:
 	k.rayon = 0.0
 	var tour := PackedVector3Array()
 	var sections := _sections(d, p, h)
+	var cime := 0.0
 	for tige: int in sections:
+		cime = maxf(cime, d.cimes[tige])
+	for tige: int in sections:
+		if d.cimes[tige] < cime * FUT:
+			continue # une racine : parfois plus grosse que le tronc, sur une pente
 		var x: PackedVector3Array = sections[tige]
 		var o := Vector3.ZERO
 		for q in x:
@@ -141,7 +147,7 @@ static func coupe_de(d: DessinArbre, la: Transform3D, cote: int, part: float, h:
 		var r := 0.0
 		for q in x:
 			r = maxf(r, o.distance_to(q))
-		if r > k.rayon: # le tronc, pas une racine
+		if r > k.rayon:
 			k.rayon = r
 			k.coeur = o
 			k.tige = tige
@@ -529,7 +535,7 @@ func _echardes(k: Coupe, sens: float) -> void:
 
 ## Le feuillage quand des feuilles (`parties`, centres) en sont ôtées : chaque touche se
 ## tire vers ce qui en reste (`restent`). `seules` reçoit les rangs, dans `restent`, de
-## celles à qui le dessin ne laisse presque rien.
+## celles que plus rien ne montre (_perdues).
 static func feuilles(d: DessinArbre, la: Transform3D, parties: PackedVector3Array, restent: PackedVector3Array,
 		seules: Array[int] = []) -> ArbreTaille:
 	var t := ArbreTaille.new()
@@ -544,10 +550,35 @@ static func feuilles(d: DessinArbre, la: Transform3D, parties: PackedVector3Arra
 	for g in d.groupes:
 		t._touche(p, n, d, i, g, parties, restent, vus, parts)
 		i += g
-	for k in restent.size():
-		if parts[k] < TRIANGLES_SEULE:
-			seules.append(k)
+	seules.append_array(_perdues(restent, parts))
 	return t
+
+
+## Rangs des feuilles qui auront leur boule : celles d'un bouquet (des feuilles qui se
+## touchent, coins compris) dont le dessin ne montre plus rien. Une feuille cachée au milieu
+## de la couronne n'a presque pas de triangles à elle, dans un arbre entier non plus : tant
+## qu'une autre du bouquet se voit, c'est elle qu'on prend d'abord, et la couronne reste peinte.
+static func _perdues(restent: PackedVector3Array, parts: PackedInt32Array) -> Array[int]:
+	var vues := {}
+	var file: Array[int] = []
+	for k in restent.size():
+		if parts[k] >= TRIANGLES_SEULE:
+			vues[k] = true
+			file.append(k)
+	while not file.is_empty():
+		var k: int = file.pop_back()
+		for j in restent.size():
+			if vues.has(j):
+				continue
+			var e := (restent[j] - restent[k]).abs()
+			if maxf(e.x, maxf(e.y, e.z)) < 1.5:
+				vues[j] = true
+				file.append(j)
+	var out: Array[int] = []
+	for k in restent.size():
+		if not vues.has(k):
+			out.append(k)
+	return out
 
 
 ## Une touche, tirée vers ce qui reste de la couronne là où des feuilles manquent.

@@ -15,6 +15,7 @@ var bois_n := PackedVector3Array()
 var bois_c := PackedColorArray()
 var bois_u := PackedVector2Array()
 var tiges := PackedInt32Array() # à quelle tige est chaque triangle du bois : tronc, racines, branches
+var cimes := PackedFloat32Array() # jusqu'où monte chaque tige
 var pos := PackedVector3Array()
 var nrm := PackedVector3Array()
 var col := PackedColorArray()
@@ -74,8 +75,11 @@ func _ranger_tiges() -> void:
 		if not (vus.is_empty() or vus.has(bois[i]) or vus.has(bois[i + 1]) or vus.has(bois[i + 2])):
 			vus.clear()
 			tige += 1
+		if tige == cimes.size():
+			cimes.append(-INF)
 		for k in 3:
 			vus[bois[i + k]] = true
+			cimes[tige] = maxf(cimes[tige], bois[i + k].y)
 		tiges.append(tige)
 
 
