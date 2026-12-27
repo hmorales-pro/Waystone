@@ -5,7 +5,8 @@ extends ShownGround
 ## besoin à chaque sommet (voir client/allure/) :
 ##   NORMAL   normale douce du terrain (facettes : dFdx/dFdy dans le shader)
 ##   COLOR    couleur moyenne du dessus ; a = lueur (mousse luisante)
-##   UV       x = pente (0 plat, 1 vertical), y = creux (0 bosse, 0,5 plan, 1 creux)
+##   UV       x = pente (0 plat, 1 vertical), y = creux (0 bosse, 0,5 plan, 1 creux ;
+##            remué : 0,5 en plein air, jusqu'à 1,5 au fond d'un puits, voir _ombre)
 ##   CUSTOM0  part de herbe, sable, neige, boue (le reste : roche)
 ##   CUSTOM1  part de forêt, marais, montagne, plage (le reste : plaine, large)
 ##   CUSTOM2  argile, mousse luisante, genre (0 naturel, 1 creusé ou posé ; entre
@@ -23,9 +24,16 @@ extends ShownGround
 ## une case et à un côté (cells).
 
 const SIZE := 16
+const DOWN := 3 # indice de Vector3i.DOWN dans DIRS
 const FLANK_BLEND := 0.25 # part de la normale de la face dans un flanc
 const TURF := 0.8 # terre remuée au milieu du flanc d'une motte : l'herbe y retombe
-const HOLLOW := 1.3 # ce qu'un creux d'un bloc assombrit (UV.y)
+## Ombre d'un creux (UV.y), au plus : au fond (elle vient de PROFOND.x à PROFOND.y blocs
+## sous le sol d'origine : un trou d'un bloc n'est jamais noir), sous un plafond, et dans
+## l'angle au pied d'une paroi (par bloc dont l'adoucissement le comble, puis au plus).
+const OMBRE_FOND := 0.50
+const PROFOND := Vector2(1.0, 4.0)
+const OMBRE_COUVERT := 0.20
+const OMBRE_ANGLE := Vector2(0.45, 0.14)
 const FACET := 0.3 # part de la normale de la face au milieu d'une face remuée
 ## Part d'un bloc dans une couleur de coin (quatre colonnes font 252 sur 255).
 const QUART := 63
@@ -429,10 +437,12 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 		# Contre un ouvrage : net, d'une seule matière.
 		var base := (((code >> 4) & 15) + 1) * c_ + (code & 15) + 1
 		var m := _matiere_de(bloc, code)
+		var coins := PackedInt32Array([ip, iq, ir])
+		var points := PackedVector3Array([p, q, r])
 		for v in 3:
 			nrm.append(n)
 			col.append(_fc[m])
-			uv.append(Vector2(0.0, 0.5))
+			uv.append(Vector2((1.0 - n_[coins[v]].y) * _fp[m], 0.5 + _ombre(points[v].y, coins[v], false)))
 			cu0.append(_octets(_f0[m]))
 			cu1.append(c1_[base])
 			cu2.append(_octets(_f2[m]) | (255 << 16) | (roundi(_fr[m] * 255.0) << 24))
@@ -469,8 +479,9 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 
 
 ## Matière du bloc `bloc` creusé ou posé (`pose`), vu du côté `d` : [parts de CUSTOM0,
-## parts de CUSTOM2, couleur, terre remuée, vrai si la pente d'origine peut y montrer sa
-## roche]. Une motte d'herbe entamée montre sa terre ; celle qu'on pose reste verte.
+## parts de CUSTOM2, couleur, terre remuée, vrai si la pente d'origine y montre sa roche :
+## dans une falaise, la terre aussi a la couleur de la paroi]. Une motte d'herbe entamée
+## montre sa terre ; celle qu'on pose reste verte.
 static func _matiere(bloc: int, d: int, pose: bool) -> Array:
 	match bloc:
 		Blocks.GRASS:
@@ -481,10 +492,10 @@ static func _matiere(bloc: int, d: int, pose: bool) -> Array:
 			return [_m0[bloc], _m2[bloc], _side_col[bloc], 1.0, true]
 		Blocks.SNOW:
 			if not pose and d != UP: # la neige couvre, la pierre est dessous
-				return [_m0[Blocks.STONE], _m2[Blocks.STONE], _side_col[Blocks.STONE], 1.0, false]
+				return [_m0[Blocks.STONE], _m2[Blocks.STONE], _side_col[Blocks.STONE], 1.0, true]
 		Blocks.GLOWMOSS:
 			return [_m0[bloc], _m2[bloc], _top_col[bloc], 0.0, false]
-	return [_m0[bloc], _m2[bloc], _top_col[bloc] if d == UP else _side_col[bloc], 1.0, false]
+	return [_m0[bloc], _m2[bloc], _top_col[bloc] if d == UP else _side_col[bloc], 1.0, bloc == Blocks.STONE]
 
 
 ## Celle de la face `code` (cells), du bloc `bloc` : son rang dans les tables.
@@ -502,6 +513,16 @@ func _see(plein: int, vide: int, side: int, area: float) -> void:
 	_s2 += _f2[m] * area
 	_sc += _fc[m] * area
 	_sn += Color(_fr[m] * area, _fp[m] * area, 0.0, area)
+
+
+## Ombre d'un point à la hauteur `y`, sous le coin de rang `line` de la peau d'origine.
+func _ombre(y: float, line: int, covered: bool) -> float:
+	return clampf((s_[line] - y - PROFOND.x) / (PROFOND.y - PROFOND.x), 0.0, 1.0) * OMBRE_FOND + (OMBRE_COUVERT if covered else 0.0)
+
+
+## Celle de l'angle que l'adoucissement comble au point `r`.
+func _angle(r: int) -> float:
+	return clampf((fp_[r] - fb_[r]).dot(fn_[r]) * OMBRE_ANGLE.x, 0.0, OMBRE_ANGLE.y)
 
 
 ## Un coin de la terre remuée : la matière des faces qui l'entourent, à proportion de
@@ -524,8 +545,8 @@ func _dress_corner(r: int, line: int, held: bool, seen: bool) -> void:
 		d2_.append(_octets(_s2 * k) | c2_[line] & 0xFF0000 | roundi(_sn.r * k * 255.0) << 24)
 		dc_.append(_sc / _sn.a)
 		fn_[r] = fn_[r].normalized()
-		du_.append(Vector2((1.0 - n_[line].y) * (_sn.g + _sn.b) * k,
-			clampf(0.5 + (fp_[r] - fb_[r]).dot(fn_[r]) * HOLLOW, 0.0, 1.0)))
+		du_.append(Vector2((1.0 - n_[line].y) * (_sn.g + _sn.b) * k, 0.5 + _ombre(fp_[r].y, line, fw_[r] == SOFT_COVERED)
+			+ _angle(r)))
 		dh_.append(1 if held else 0)
 	_s0 = Color(0, 0, 0, 0)
 	_s2 = _s0
@@ -539,8 +560,7 @@ func _dress_side(r: int, a: int, b: int) -> void:
 	d2_.append(_demi(d2_[a], d2_[b]))
 	dc_.append((dc_[a] + dc_[b]) * 0.5)
 	fn_[r] = (fn_[r].normalized() + fn_[a] + fn_[b]).normalized()
-	du_.append(Vector2((du_[a].x + du_[b].x) * 0.5,
-		clampf((du_[a].y + du_[b].y) * 0.25 + 0.25 + (fp_[r] - fb_[r]).dot(fn_[r]) * HOLLOW, 0.0, 1.0)))
+	du_.append((du_[a] + du_[b]) * 0.5 + Vector2(0.0, maxf(_angle(r) - (_angle(a) + _angle(b)) * 0.5, 0.0)))
 	dh_.append(dh_[a] & dh_[b])
 
 
@@ -575,9 +595,19 @@ func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, 
 		pente = 1.0 - (n_[lines[0]].y + n_[lines[1]].y + n_[lines[2]].y + n_[lines[3]].y) * 0.25
 	else:
 		var m := _matiere_de(bloc, code)
-		m0 = _octets(_f0[m])
-		m2 = _octets(_f2[m]) | roundi(_fr[m] * 255.0) << 24
-		c = _fc[m]
+		if code >> 16 == DOWN: # un plafond a la matière de ses parois, pas une raie de terre au milieu
+			var t0 := Color(0, 0, 0, 0)
+			var t2 := t0
+			for k in fan:
+				t0 += _parts(d0_[k])
+				t2 += _parts(d2_[k])
+			m0 = _octets(t0 * part)
+			m2 = _octets(t2 * part) & 0xFF00FFFF
+			c *= part
+		else:
+			m0 = _octets(_f0[m])
+			m2 = _octets(_f2[m]) | roundi(_fr[m] * 255.0) << 24
+			c = _fc[m]
 		pente *= part * _fp[m]
 		genre = 255 << 16
 	m2 |= genre

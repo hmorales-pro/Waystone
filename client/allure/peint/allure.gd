@@ -56,7 +56,7 @@ const NUAGES_GLISSE := 0.40
 const NUAGES_RELEVE := 0.10
 const NUAGES_AILLEURS := 2.4
 const ARGILE := Color("938d80") # argile creusée ou posée
-const TERRE := Color("927b62") # terre remuée : celle des sentiers, un peu plus fraîche
+const TERRE := Color("937759") # terre creusée ou posée : claire et chaude, un trou n'est pas une tache noire
 const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre ses pierres
 const HEURE_APERCU := 0.42 # « Mon Passeur » : une matinée
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
@@ -150,7 +150,7 @@ func revoir_matieres() -> void:
 # --- Matières --------------------------------------------------------------------
 
 func matiere_relief() -> Material:
-	return peinte("relief", "relief")
+	return peinte("relief", "relief", {"terre_remuee": TERRE, "argile_remuee": ARGILE})
 
 
 func matiere_minerai() -> Material:
