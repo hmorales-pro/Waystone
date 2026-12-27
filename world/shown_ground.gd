@@ -63,7 +63,11 @@ const SOFT_SHAFT := Vector2(0.2, 0.2) # paroi sous terre
 const SOFT_COVERED := Vector2(0.30, 0.30) # sous un plafond : galerie, cave
 const SHORE := Vector2(0.1, 0.8) # blocs au-dessus de la mer : de la rive nette au sol doux
 const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
-const STRAIGHT := 0.035 # blocs : un bord moins courbé que cela reste d'un seul trait
+## Un bord moins courbé que cela (blocs) reste d'un seul trait ; y : dans un puits ou une
+## galerie (douceur en plan plus petite que TIGHT), où le corps passe de justesse.
+const STRAIGHT := Vector2(0.08, 0.035)
+const TIGHT := 0.5
+const FLAT := 0.045 # blocs : une face moins bombée que cela n'a que deux triangles
 ## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
 ## sol naturel d'en face : au-delà, le décalage ne gêne plus personne.
 const ROOM := 4
@@ -490,35 +494,26 @@ func _skin_face(lx: int, y: int, lz: int, id: int) -> void:
 func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
 	var at := _key(lx, y, lz)
 	var r := _ring[d].duplicate()
+	var lines := PackedInt32Array([0, 0, 0, 0]) # leurs verticales
 	var soft := false
 	for k in 4:
 		var key := at + r[k]
+		lines[k] = ((key >> 5) & 31) * c_ + (key & 31)
 		var p: int = rank.get(key, -1)
 		if p < 0:
 			p = _point(key)
 		r[k] = p
 		soft = soft or fw_[p].x > 0.0
 	var code := lx | (lz << 4) | (y << 8) | (d << 16)
-	var base := (lz + 1) * c_ + lx + 1
-	var ring: Array = RING[d]
-	var o0: Vector3i = ring[0]
-	var o1: Vector3i = ring[1]
-	var o2: Vector3i = ring[2]
-	var o3: Vector3i = ring[3]
-	var i0 := base + o0.x + o0.z * c_
-	var i1 := base + o1.x + o1.z * c_
-	var i2 := base + o2.x + o2.z * c_
-	var i3 := base + o3.x + o3.z * c_
 	if not soft:
-		_quad(fp_[r[0]], fp_[r[1]], fp_[r[2]], fp_[r[3]], i0, i1, i2, i3, id, nature, code)
+		_quad(fp_[r[0]], fp_[r[1]], fp_[r[2]], fp_[r[3]], lines[0], lines[1], lines[2], lines[3], id, nature, code)
 		return
 	if r[0] == r[1] and r[2] == r[3] or r[1] == r[2] and r[3] == r[0]:
 		return # la peau couvre toute sa hauteur : rien qu'une ligne, même si elle se courbe
 	var fan := _outline(at, d, r)
-	if (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN \
-			and fan.size() == 4:
+	if fan.size() == 4 and (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN:
 		return
-	_fan(fan, _middle(r, fan), PackedInt32Array([i0, i1, i2, i3]), id, nature, code)
+	_fan(fan, _middle(r, fan), lines, id, nature, code)
 
 
 ## Tour d'une face remuée, de clé `at` et de côté `d` : les rangs de ses coins `r`, et des
@@ -569,10 +564,27 @@ func _quad(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, i0: int, i1: int,
 		_tri(p1, p2, p3, i1, i2, i3, n, id, nature, code)
 
 
-## Les triangles d'une face remuée, de tour `fan`, autour de son milieu. Le seul endroit où
-## ils se décident : ReliefMesh n'habille que leurs sommets (_dress_fan).
+## Les triangles d'une face remuée, de tour `fan`, autour de son milieu ; deux seulement si
+## elle est presque plate. Le seul endroit où ils se décident : ReliefMesh n'habille que
+## leurs sommets (_dress_fan).
 func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
 	var used := PackedInt32Array()
+	if fan.size() == 4 and _is_flat(fan, middle):
+		# La même diagonale que _quad.
+		var k := int(absf(fp_[fan[0]].y - fp_[fan[2]].y) > absf(fp_[fan[1]].y - fp_[fan[3]].y))
+		for ends: Vector2i in [Vector2i(k + 1, k + 2), Vector2i(k + 2, (k + 3) & 3)]:
+			var p := fp_[fan[k]]
+			var q := fp_[fan[ends.x]]
+			var r := fp_[fan[ends.y]]
+			if (r - p).cross(q - p).length_squared() >= THIN_FAN * THIN_FAN:
+				pos.append(p)
+				pos.append(q)
+				pos.append(r)
+				cells.append(code)
+				used.append_array([fan[k], fan[ends.x], fan[ends.y]])
+		if dressed and not used.is_empty():
+			_dress_fan(used, fan, middle, lines, bloc, nature, code)
+		return
 	var a := fan[-1]
 	for b in fan:
 		if (middle - fp_[a]).cross(fp_[b] - fp_[a]).length_squared() >= THIN_FAN * THIN_FAN:
@@ -587,6 +599,15 @@ func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc:
 		a = b
 	if not used.is_empty():
 		_dress_fan(used, fan, middle, lines, bloc, nature, code)
+
+
+## Vrai si une face à quatre points n'est bombée nulle part de FLAT : ni entre ses deux
+## diagonales, ni vers `middle`.
+func _is_flat(fan: PackedInt32Array, middle: Vector3) -> bool:
+	var one := fp_[fan[0]] + fp_[fan[2]]
+	var two := fp_[fan[1]] + fp_[fan[3]]
+	return (one - two).length_squared() < 16.0 * FLAT * FLAT \
+		and (middle - (one + two) * 0.25).length_squared() < FLAT * FLAT
 
 
 ## Un triangle de la surface (ReliefMesh y ajoute ce dont le dessin a besoin).
@@ -948,7 +969,7 @@ func _edge_middle(ax: int, low: int, a: int, b: int) -> int:
 			normal += an_[s] * faces[f + 1]
 	var soft := (fw_[a] + fw_[b]) * 0.5
 	var place := _toward(middle, sum / total, soft) if total > THIN else middle
-	if place.distance_squared_to((fp_[a] + fp_[b]) * 0.5) < STRAIGHT * STRAIGHT:
+	if place.distance_to((fp_[a] + fp_[b]) * 0.5) < (STRAIGHT.y if soft.x < TIGHT else STRAIGHT.x):
 		return -1
 	var r := fp_.size()
 	fp_.append(place)
