@@ -241,29 +241,40 @@ static func ground_wash(pieces: Array, lift := LIFT) -> Array:
 
 
 ## Surface d'un ou de plusieurs contours convexes qui se touchent : chacun en triangles
-## autour de son milieu. Le milieu d'un bord que deux contours partagent est au milieu
-## de la surface.
+## autour de son milieu. Le milieu d'un bord que deux contours partagent est au milieu de
+## la surface, et un sommet qu'aucun vrai bord n'atteint aussi.
 static func _wash(rings: Array, lift: Vector3) -> Array:
 	var points := PackedVector3Array()
 	var depths := PackedFloat32Array()
+	var seams: Array[bool] = [] # de chaque côté de chaque contour
+	var rim := PackedVector3Array() # bouts des vrais bords
 	for i in rings.size():
 		var ring: PackedVector3Array = rings[i]
-		var middle := Vector3.ZERO
-		for p in ring:
-			middle += p / ring.size()
 		for k in ring.size():
 			var a := ring[k]
 			var b := ring[(k + 1) % ring.size()]
-			var seam := false
-			for j in rings.size():
-				seam = seam or (j != i and ReliefContour.a_ce_bord(rings[j], a, b))
-			if seam:
+			seams.append(range(rings.size()).any(func(j: int) -> bool: return j != i and ReliefContour.a_ce_bord(rings[j], a, b)))
+			if not seams[-1]:
+				rim.append_array([a, b])
+	var n := 0
+	for ring: PackedVector3Array in rings:
+		var middle := Vector3.ZERO
+		var deep := PackedFloat32Array()
+		for p in ring:
+			middle += p / ring.size()
+			deep.append(0.0 if Array(rim).any(func(q: Vector3) -> bool: return q.distance_to(p) < ReliefContour.BORD_MIN) else 1.0)
+		for k in ring.size():
+			var l := (k + 1) % ring.size()
+			var a := ring[k]
+			var b := ring[l]
+			if seams[n + k]:
 				var half := (a + b) * 0.5
 				points.append_array([a + lift, half + lift, middle + lift, half + lift, b + lift, middle + lift])
-				depths.append_array([0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
+				depths.append_array([deep[k], 1.0, 1.0, 1.0, deep[l], 1.0])
 			else:
 				points.append_array([a + lift, b + lift, middle + lift])
-				depths.append_array([0.0, 0.0, 1.0])
+				depths.append_array([deep[k], deep[l], 1.0])
+		n += ring.size()
 	return [points, depths]
 
 

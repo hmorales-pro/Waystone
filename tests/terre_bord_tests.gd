@@ -265,6 +265,17 @@ func _test_facing() -> void:
 	t.check(not top.is_empty() and not wall.is_empty() and top.size() + wall.size() <= pieces.size(),
 		"le bloc au bord : %d morceaux, %d dessus, %d dans la paroi" % [pieces.size(), top.size(), wall.size()])
 	t.check(TargetMarker.facing(ground, pieces, Vector3i.DOWN).size() == pieces.size(), "aucun morceau tourné par là : tous")
+	# Le lavis est dense à ses seuls bords : une paroi en éventail n'a pas de tache en son milieu.
+	for part: Array in [top, wall]:
+		var rim := PackedVector3Array()
+		for e: Array in ReliefContour.tour(part):
+			rim.append_array([e[0], e[1]])
+		var wash := TargetMarker.ground_wash(part, 0.0)
+		var spots := 0
+		for i in (wash[0] as PackedVector3Array).size():
+			var p: Vector3 = wash[0][i]
+			spots += int(wash[1][i] == 0.0 and not Array(rim).any(func(q: Vector3) -> bool: return q.distance_to(p) < 0.01))
+		t.check(spots == 0 and Array(wash[1]).has(0.0), "un lavis dense à ses seuls bords (%d taches)" % spots)
 	var ends := {}
 	var lines := ground.contour(cell, 0.0)
 	for p in lines:
