@@ -60,7 +60,7 @@ const SOFT_DISH := Vector2(0.8, 0.8) # fond d'un seul bloc
 const SOFT_TOP := Vector2(0.65, 0.65) # sommet et étages d'une butte
 const SOFT_BOTTOM := Vector2(0.65, 0.65) # angle du fond, à deux blocs ou plus sous le sol
 const SOFT_SHAFT := Vector2(0.2, 0.2) # paroi sous terre
-const SOFT_COVERED := Vector2(0.30, 0.30) # sous un plafond : galerie, cave
+const SOFT_COVERED := Vector2(0.30, 0.30) # sous un plafond de terre : galerie, cave
 const SHORE := Vector2(0.1, 0.8) # blocs au-dessus de la mer : de la rive nette au sol doux
 const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
 ## Un bord moins courbé que cela (blocs) reste d'un seul trait ; y : dans un puits ou une
@@ -867,7 +867,7 @@ func _softness(key: int, i: int, mask: int) -> Vector2:
 
 func _dry_softness(key: int, i: int, mask: int) -> Vector2:
 	if indoors_[i] == 1:
-		return SOFT_COVERED
+		return Vector2.ZERO # à l'abri de ce qu'on a posé : la grille
 	var low := key + CORNER_CELL # la case d'en bas, du côté des petits indices
 	if maxi(hi_[i] - 1, roof) > low >> 10:
 		for b in 4:
