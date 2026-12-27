@@ -115,12 +115,12 @@ static var _opaque := PackedByteArray()
 static var _hides := PackedByteArray()
 static var _solid := PackedByteArray()
 ## Les faces autour d'un coin, par masque des huit cases qui le touchent (1 : pleine) :
-## des suites de FACE entiers. Une face y est dite par ses trois autres coins (écarts de
-## clé, _key), son sens, sa case pleine et sa case vide (écarts, _cell) et son côté.
-const FACE := 7
+## des suites de FACE entiers. Une face y est dite par son numéro (écart, _sheet), son
+## sens, sa case pleine et sa case vide (écarts, _cell) et son côté.
+const FACE := 5
 static var _around: Array[PackedInt32Array] = []
-## Pareil autour d'un bord d'axe donné, par masque de ses quatre cases (axe * 16 +
-## masque) : son bord d'en face (écart de clé), son sens.
+## Pareil autour du bord d'axe donné qui part d'un coin, par axe puis par masque de ce
+## coin : le numéro de la face, son sens.
 static var _beside: Array[PackedInt32Array] = []
 ## Coins de chaque face, dans l'ordre de RING : écarts de clé (_key).
 static var _ring: Array[PackedInt32Array] = []
@@ -175,6 +175,15 @@ var fw_ := PackedVector2Array()
 var fs_ := PackedVector2Array()
 var fn_ := PackedVector3Array()
 var dressed := false
+## Les faces autour de ces points, avant adoucissement : rang par numéro (_sheet), puis leur
+## normale longue de leur aire (vers les grands indices), leur aire, leur milieu fois elle.
+var sheets := {}
+var an_ := PackedVector3Array()
+var aa_ := PackedFloat32Array()
+var am_ := PackedVector3Array()
+## Et les huit cases de chaque coin (_eight), par clé ; les cases sous un plafond (_covered).
+var eights := {}
+var covers := {}
 ## Triangles, dans le repère de la fenêtre (y : monde), rangés par colonne :
 ## ceux de la colonne c vont de starts[c] à starts[c + 1].
 var pos := PackedVector3Array()
@@ -223,26 +232,22 @@ static func _prepare_neighbours() -> void:
 					continue
 				var u := (ax + 1) % 3
 				var v := (ax + 2) % 3
-				var su := 1 if (i >> u) & 1 else -1
-				var sv := 1 if (i >> v) & 1 else -1
+				var corner_low := ((i >> u) & 1) * KEY_STEP[u] - KEY_STEP[u] + ((i >> v) & 1) * KEY_STEP[v] - KEY_STEP[v]
 				var low_full := (m >> i) & 1 == 1
 				var low := ((i & 1) - 1) * CELL_STEP[0] + (((i >> 1) & 1) - 1) * CELL_STEP[1] + ((i >> 2) - 1) * CELL_STEP[2]
-				l.append_array([su * KEY_STEP[u], sv * KEY_STEP[v], su * KEY_STEP[u] + sv * KEY_STEP[v],
-					su * sv * (1 if low_full else -1), low if low_full else low + CELL_STEP[ax],
+				l.append_array([corner_low * 4 + ax, 1 if low_full else -1, low if low_full else low + CELL_STEP[ax],
 					low + CELL_STEP[ax] if low_full else low, ax * 2 + (0 if low_full else 1)])
 		_around.append(l)
 	for ax in 3:
-		var u := (ax + 1) % 3
-		var v := (ax + 2) % 3
-		for m in 16:
+		for m in 256:
 			var l := PackedInt32Array()
-			for side in 2:
-				# Entre deux cases voisines selon u, la face s'étend selon v ; et l'inverse.
-				var a := side << 1
-				if (m >> a) & 1 != (m >> (a | 1)) & 1:
-					l.append_array([(2 * side - 1) * KEY_STEP[v], (1 - 2 * side) * (1 if (m >> a) & 1 else -1)])
-				if (m >> side) & 1 != (m >> (side | 2)) & 1:
-					l.append_array([(2 * side - 1) * KEY_STEP[u], (2 * side - 1) * (1 if (m >> side) & 1 else -1)])
+			for across: int in [(ax + 1) % 3, (ax + 2) % 3]: # l'axe que la face regarde
+				var along := 3 - ax - across
+				for side in 2:
+					var a := 1 << ax | side << along
+					var low_full := (m >> a) & 1
+					if low_full != (m >> (a | 1 << across)) & 1:
+						l.append_array([(side - 1) * KEY_STEP[along] * 4 + across, 1 if low_full else -1])
 			_beside.append(l)
 	for d in 6:
 		var corners := PackedInt32Array()
@@ -615,9 +620,12 @@ func _is_full(cell: int) -> bool:
 	return cell >> 10 < h_[i]
 
 
-## Masque des huit cases autour d'un coin, de la plus petite, `low` (_cell) : x, puis
-## y, puis z.
-func _eight(low: int) -> int:
+## Masque des huit cases autour du coin de clé `key` : x, puis y, puis z.
+func _eight(key: int) -> int:
+	var known: int = eights.get(key, -1)
+	if known >= 0:
+		return known
+	var low := key + CORNER_CELL
 	var at := ((low >> 5) & 31) * w + (low & 31)
 	var y := low >> 10
 	var m := 0
@@ -638,7 +646,46 @@ func _eight(low: int) -> int:
 			m |= 1 << bit
 		if over:
 			m |= 4 << bit
+	eights[key] = m
 	return m
+
+
+## Vrai si la case (_cell), ou celle du dessus, est ouverte sous du sol naturel.
+func _covered(cell: int) -> bool:
+	var known: int = covers.get(cell, -1)
+	if known >= 0:
+		return known == 1
+	var open := false
+	var out := false
+	for up in COVER:
+		var plein := _is_full(cell + (up << 10))
+		out = open and plein
+		open = open or not plein
+		if out or up == 1 and not open:
+			break
+	covers[cell] = int(out)
+	return out
+
+
+## Rang de la face de numéro `id` : quatre fois la clé de son coin du côté des petits
+## indices, plus l'axe qu'elle regarde.
+func _sheet(id: int) -> int:
+	var ax := id & 3
+	var u := KEY_STEP[(ax + 1) % 3]
+	var v := KEY_STEP[(ax + 2) % 3]
+	var key := id >> 2
+	var a := _base_at(key)
+	var b := _base_at(key + u)
+	var c := _base_at(key + u + v)
+	var d := _base_at(key + v)
+	var n := (c - a).cross(d - b) * 0.5
+	var area := n.length()
+	var r := aa_.size()
+	an_.append(n)
+	aa_.append(area)
+	am_.append((a + b + c + d) * (area * 0.25))
+	sheets[id] = r
+	return r
 
 
 ## Coin (cx, cy, cz) montré, dans le repère de la fenêtre (y : monde).
@@ -799,14 +846,8 @@ func _softness(key: int, i: int, mask: int) -> Vector2:
 			var c := low + (b & 1) + ((b >> 1) << 5)
 			if touched_[((c >> 5) & 31) * w + (c & 31)] == 0:
 				continue # rien n'y a été creusé ni posé : pas de plafond
-			var open := false
-			for up in COVER:
-				var plein := _is_full(c + (up << 10))
-				if open and plein:
-					return SOFT_COVERED
-				open = open or not plein
-				if up == 1 and not open:
-					break
+			if _covered(c):
+				return SOFT_COVERED
 	var y := key >> 10
 	if y > hi_[i]:
 		return SOFT_TOP
@@ -833,7 +874,7 @@ func _point(at: int) -> int:
 	var base := _base_at(key)
 	var held := not snap.is_empty() and snap.has(Vector3i(x0 + cx, cy, z0 + cz))
 	var moved := not held and _is_among(stirred, cx, cz, same)
-	var mask := _eight(key + CORNER_CELL)
+	var mask := _eight(key)
 	var soft := _softness(key, i, mask) if moved and not _is_among(firm, cx, cz, same) else Vector2.ZERO
 	var place := base
 	var normal := Vector3.ZERO
@@ -843,20 +884,20 @@ func _point(at: int) -> int:
 		var total := 0.0
 		for y in range(same.y - same.x + 1):
 			at = key + (y << 10)
-			var faces := _around[mask if y == 0 else _eight(at + CORNER_CELL)]
+			var faces := _around[mask if y == 0 else _eight(at)]
 			for f in range(0, faces.size(), FACE):
-				var pu := _base_at(at + faces[f])
-				var pv := _base_at(at + faces[f + 1])
-				var pw := _base_at(at + faces[f + 2])
-				var n := (pw - base).cross(pv - pu) * (0.5 * faces[f + 3])
-				var area := n.length()
+				var id := at * 4 + faces[f]
+				var s: int = sheets.get(id, -1)
+				if s < 0:
+					s = _sheet(id)
+				var area := aa_[s]
 				if area <= 0.0:
 					continue
-				sum += (base + pu + pv + pw) * (area * 0.25)
+				sum += am_[s]
 				total += area
-				normal += n
+				normal += an_[s] * faces[f + 1]
 				if dressed:
-					_see(at + CELL_AT + faces[f + 4], at + CELL_AT + faces[f + 5], faces[f + 6], area)
+					_see(at + CELL_AT + faces[f + 2], at + CELL_AT + faces[f + 3], faces[f + 4], area)
 		if total > THIN:
 			place = _toward(base, sum / total, soft)
 	fp_.append(place)
@@ -883,30 +924,21 @@ func _edge_middle(ax: int, low: int, a: int, b: int) -> int:
 	if ax != 1: # les hauteurs que la peau montre au même endroit
 		from = int(maxf(fs_[a].x, fs_[b].x))
 		to = int(minf(fs_[a].y, fs_[b].y))
-	var along := KEY_STEP[ax]
-	var u := CELL_STEP[(ax + 1) % 3]
-	var v := CELL_STEP[(ax + 2) % 3]
 	var sum := Vector3.ZERO
 	var total := 0.0
 	var normal := Vector3.ZERO
-	var pa := fb_[a]
-	var pb := fb_[b]
-	var middle := (pa + pb) * 0.5
+	var middle := (fb_[a] + fb_[b]) * 0.5
 	for y in range(from, to + 1):
 		var at := (low & 1023) | (y << 10)
-		var m := 0
-		for q in 4:
-			if _is_full(at + CELL_AT + ((q & 1) - 1) * u + ((q >> 1) - 1) * v):
-				m |= 1 << q
-		var faces := _beside[ax * 16 + m]
+		var faces := _beside[ax * 256 + _eight(at)]
 		for f in range(0, faces.size(), 2):
-			var qa := _base_at(at + faces[f])
-			var qb := _base_at(at + faces[f] + along)
-			var n := (pb - pa + qb - qa).cross(qa + qb - pa - pb) * (0.25 * faces[f + 1])
-			var area := n.length()
-			sum += (pa + pb + qa + qb) * (area * 0.25)
-			total += area
-			normal += n
+			var id := at * 4 + faces[f]
+			var s: int = sheets.get(id, -1)
+			if s < 0:
+				s = _sheet(id)
+			sum += am_[s]
+			total += aa_[s]
+			normal += an_[s] * faces[f + 1]
 	var soft := (fw_[a] + fw_[b]) * 0.5
 	var place := _toward(middle, sum / total, soft) if total > THIN else middle
 	if place.distance_squared_to((fp_[a] + fp_[b]) * 0.5) < STRAIGHT * STRAIGHT:
