@@ -749,7 +749,7 @@ func preparer_scene(jeu: Node) -> void:
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage(), matiere_arbre(), matiere_chute()]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()

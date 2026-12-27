@@ -4,13 +4,14 @@
 #define PE_OMBRE_TENDRE 0.42
 #define PE_VERT 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
+uniform sampler2D carte : filter_linear, repeat_disable; // hauteurs et herbe (carte.gd)
 uniform vec4 effaces[4]; // couronnes devant l'œil (ForetView) : leur cœur, la part effacée
 varying vec3 monde;
 varying vec4 teinte;
 #ifdef PE_CHUTE
 // Un arbre qu'on coupe (Entames, ArbreChute) : il frissonne sous le coup, sa cime traîne
 // quand il bascule, puis sa couronne s'en va touche par touche. CUSTOM0 : milieu de la
-// touche, hasard (2 de plus : une face de boule).
+// touche, hasard (2 de plus : une face de boule) ; pour le bois, 3 : le pied de l'arbre.
 #define PE_FRISSON 0.35
 instance uniform float vol = -1.0; // secondes depuis que les feuilles se détachent
 instance uniform float sol = -1000.0;
@@ -22,6 +23,26 @@ instance uniform vec4 fleche; // xyz : ce dont il plie, à un bloc de sa charni�
 void vertex() {
 	vec3 pied = MODEL_MATRIX[3].xyz;
 	VERTEX = pied + (VERTEX - pied) * al_pousse(pied);
+	// Du pied, rien ne dépasse au-dessus d'un trou : de ce côté-là, les racines descendent
+	// droit dans la case du tronc, dont le sol reste (ShownGround).
+#ifdef PE_CHUTE
+	vec3 tronc = pied + CUSTOM0.xyz;
+	bool racine = COLOR.a < 0.45 && CUSTOM0.w == 3.0 && VERTEX.y - tronc.y < 0.7; // ArbreTaille.enraciner
+#else
+	vec3 tronc = pied;
+	bool racine = COLOR.a < 0.45 && VERTEX.y - tronc.y < 0.7;
+#endif
+	if (racine) {
+		vec2 bras = VERTEX.xz - tronc.xz;
+		float loin = max(length(bras), 0.001);
+		vec2 u = tronc.xz + bras / loin * 0.95 - peint_carte.xy - 0.5;
+		ivec2 k = ivec2(floor(u));
+		vec2 f = fract(u);
+		vec4 g = vec4(texelFetch(carte, k, 0).g, texelFetch(carte, k + ivec2(1, 0), 0).g, texelFetch(carte, k + ivec2(0, 1), 0).g, texelFetch(carte, k + ivec2(1, 1), 0).g);
+		float remue = dot(step(g, vec4(-1.0)), vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y)); // carte.gd : REMUE
+		float trou = smoothstep(0.03, 0.18, remue) * peint_carte.w;
+		VERTEX.xz = tronc.xz + bras * mix(1.0, min(1.0, 0.42 / loin), trou);
+	}
 	vec2 v = al_vent(VERTEX);
 	VERTEX.xz += v * UV.x * 0.15;
 	VERTEX.y += sin(allure_vent.w * 2.1 + VERTEX.x * 1.7 + VERTEX.z * 1.3) * UV.x * 0.022;

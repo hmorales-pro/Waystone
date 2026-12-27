@@ -45,7 +45,7 @@ var pos := PackedVector3Array()
 var nrm := PackedVector3Array()
 var col := PackedColorArray()
 var uv := PackedVector2Array()
-var pieces := PackedFloat32Array() # CUSTOM0 : DessinArbre.pieces
+var pieces := PackedFloat32Array() # CUSTOM0 : DessinArbre.pieces, ou enraciner
 var _nu: Array[Color] = [] # écorce au bord de la coupe, aubier, cerne, cœur, écorce (linéaire)
 var _traits := {} # plan -> {tige : segments [a, b] du bois coupé là}
 
@@ -99,6 +99,13 @@ func ajouter(autre: ArbreTaille, ici := Vector3.ZERO) -> void:
 	nrm.append_array(autre.nrm)
 	col.append_array(autre.col)
 	uv.append_array(autre.uv)
+
+
+## Le bois ajouté depuis la dernière fois tient au sol, son arbre dressé en `ici` : le
+## pinceau y retrouve ses racines (arbre.gdshaderinc).
+func enraciner(ici := Vector3.ZERO) -> void:
+	for i in range(pieces.size() / 4, pos.size()):
+		pieces.append_array([ici.x, ici.y, ici.z, 3.0])
 
 
 func _sommet(p: Vector3, n: Vector3, c: Color, u: Vector2) -> void:

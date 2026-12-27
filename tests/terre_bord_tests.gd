@@ -24,6 +24,8 @@ func run() -> void:
 	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
+	t._test("terre : une souche dit à son pinceau où est son pied, seule ou rangée", _test_roots)
+	t._test("terre : l'arbre abattu ne s'enfonce pas dans un trou étroit, son bois disparaît au fond d'un large", _test_felled)
 
 
 ## Un carré en deux triangles n'a que ses quatre bords ; celui que deux faces du bloc
@@ -278,3 +280,102 @@ func _test_facing() -> void:
 		right = right and c.a > 0.99 and Array(sides).any(func(v: Vector3) -> bool: return v.distance_to(n) < 0.02)
 	t.check(right, "le trait que l'on devine sait sa face (%d sommets)" % said.size())
 	t.check(Array(tints.call(TargetMarker.build(lines, true))).all(func(c: Color) -> bool: return c.a == 0.0), "sans elle, il se devine de partout")
+
+
+# --- L'arbre ----------------------------------------------------------------------------
+
+## Au-dessus d'un trou, le pinceau rentre les racines dans leur tronc (arbre.gdshaderinc) :
+## il lui faut le pied de chaque souche, même au milieu du maillage de sa région.
+func _test_roots() -> void:
+	var shape := WorldShape.new(t.TEST_SEED)
+	var allure: Allure = (load("res://client/allure/peint/allure.gd") as GDScript).new()
+	var list := []
+	var drawings := {}
+	for i in 4000:
+		var cell := Vector2i(60 + i % 63, 60 + i / 63)
+		var tree := WorldFeatures.tree_cell(shape, cell.x, cell.y)
+		if tree == WorldFeatures.NONE:
+			continue
+		var pose := ForetView.pose_de(shape, allure, tree, false)
+		for rank: int in [ForetView.PRES, ForetView.LOIN, ForetView.OMBRE]:
+			drawings[int(pose[0]) * 4 + rank] = ArbreMesh.tableaux(allure.maillage_arbre_ombre(pose[0] / 2, pose[0] % 2) if rank == ForetView.OMBRE
+				else allure.maillage_arbre(pose[0] / 2, pose[0] % 2, rank == ForetView.LOIN))
+		list.append([cell, tree, pose, 3])
+		if list.size() == 3:
+			break
+	var edits := ChunkEdits.new()
+	var first: Vector4i = list[0][1]
+	var felling := Felling.read(shape, edits, first)
+	for p: Vector3i in felling.cells():
+		if p != Vector3i(first.x, first.z, first.y):
+			edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+	var alone := {}
+	Entames.preparer(Felling.read(shape, edits, first), list[0][2], 3, drawings.duplicate(), false, alone)
+	var wood: ArbreTaille = alone["bois"][0]
+	t.check(not wood.est_vide() and _feet(wood) == {Vector3.ZERO: wood.pos.size()}, "seule : son pied est celui de son dessin")
+	var middle := Vector3(first.x, 60.0, first.y)
+	var row := {}
+	Entames.ranger(list, drawings, middle, row)
+	var feet := {}
+	for x: Array in list:
+		var tree: Vector4i = x[1]
+		feet[Vector3(tree.x + 0.5, tree.z, tree.y + 0.5) - middle] = (row["plages"][x[0]][0] as Vector2i).y
+	t.check(_feet(row["bois"][0]) == feet, "rangées à trois : chacune le sien")
+
+
+## Les pieds que dit ce bois (ArbreTaille.enraciner) -> combien de sommets.
+func _feet(wood: ArbreTaille) -> Dictionary:
+	var out := {}
+	for i in range(0, wood.pieces.size(), 4):
+		if wood.pieces[i + 3] == 3.0:
+			var foot := Vector3(wood.pieces[i], wood.pieces[i + 1], wood.pieces[i + 2])
+			out[foot] = out.get(foot, 0) + 1
+	return out
+
+
+func _test_felled() -> void:
+	var fall := ArbreChute.new()
+	var soils := func(height: Callable) -> PackedFloat32Array:
+		var out := PackedFloat32Array()
+		for k in ceili(12.0 / ArbreChute.PAS_SOL):
+			out.append(height.call(k * ArbreChute.PAS_SOL))
+		return out
+	var flat: PackedFloat32Array = soils.call(func(_d: float) -> float: return 0.0)
+	var slope: PackedFloat32Array = soils.call(func(d: float) -> float: return -0.5 * d)
+	var narrow: PackedFloat32Array = soils.call(func(d: float) -> float: return -2.0 if absf(d - 5.0) < 0.6 else 0.0)
+	var wide: PackedFloat32Array = soils.call(func(d: float) -> float: return -2.0 if absf(d - 5.5) < 2.6 else 0.0)
+	var mound: PackedFloat32Array = soils.call(func(d: float) -> float: return 1.0 if absf(d - 4.0) < 0.6 else 0.0)
+	for c: Array in [[flat, 5.0, 0.0, "à plat : le sol"], [slope, 5.0, -2.5, "dans une pente : le sol, là où elle est"],
+			[narrow, 5.0, 0.0, "sur un trou d'un bloc : la couronne reste sur ses bords"], [wide, 5.5, -2.0, "dans une fosse de cinq : elle y descend"]]:
+		fall.sols_dessous = c[0]
+		t.check(is_equal_approx(fall._sous_la_couronne(c[1]), c[2]), c[3])
+	# Le tronc touche ce qui l'arrête, et son bois s'en va sous terre à la fin, partout où il passe.
+	fall.sens = 0
+	fall._axe = Vector3.FORWARD # il tombe vers l'est (_vers)
+	fall._pivot = Vector3(0, 0.8, 0)
+	fall._long = 5.0
+	var out := 0
+	for soil: PackedFloat32Array in [flat, narrow, wide, slope, mound]:
+		fall.sols_dessous = soil
+		fall._enfonce = 0.6
+		fall._chercher_l_arret()
+		fall._sous_terre()
+		for k in range(2, 11):
+			out += int(0.8 + k * 0.5 * cos(fall._arret) - fall._enfonce > fall._sol(k * 0.5 * sin(fall._arret)) - 0.5)
+	t.check(out == 0, "couché sur un trou ou une butte, son bois finit sous terre partout (%d bouts dehors)" % out)
+	# Une cime étroite (un sapin) descend jusqu'à toucher la butte, ou le sol.
+	fall.envergures.resize(Felling.WAYS * ArbreChute.ETAGES * 2)
+	for k in range(4, 13):
+		fall.envergures[k] = 1.4 - k * 0.1
+	for soil: PackedFloat32Array in [flat, slope, mound, narrow]:
+		fall.sols_dessous = soil
+		fall._chercher_l_arret()
+		var gap := INF
+		var tilt := Basis(fall._axe, fall._arret)
+		for k in range(4, 13):
+			var p := fall._pivot + tilt * (Vector3(1.4 - k * 0.1, k * 0.5, 0.0) - fall._pivot)
+			gap = minf(gap, p.y - fall._sol(p.x))
+		for k in range(2, 11):
+			gap = minf(gap, 0.8 + k * 0.5 * cos(fall._arret) - 0.08 - fall._sol(k * 0.5 * sin(fall._arret)))
+		t.check(gap < ArbreChute.JOUR, "une cime étroite : couchée à %.2f bloc du sol" % gap)
+	fall.free()
