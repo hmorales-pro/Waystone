@@ -95,13 +95,20 @@ void fragment() {
 		vec3 fa = pow(abs(n), vec3(4.0));
 		fa /= fa.x + fa.y + fa.z;
 #ifdef PE_SIMPLE
-		// Un seul côté : le passage de l'un à l'autre serpente, comme un coup de brosse.
+		// Un seul côté : le passage de l'un à l'autre serpente, et la brosse s'y lève (`appui`),
+		// sans quoi l'angle d'une fosse montrerait un trait.
 		vec3 fb = fa + vec3(t2.g - 0.5, (t2.a - 0.5) * 0.6, 0.5 - t2.g) * 0.7;
+		float premier = max(fb.x, max(fb.y, fb.z));
+		float appui = smoothstep(0.0, 0.35, premier * 2.0 + min(fb.x, min(fb.y, fb.z)) - fb.x - fb.y - fb.z);
 		fa = fb.y > max(fb.x, fb.z) ? vec3(0.0, 1.0, 0.0) : (fb.x > fb.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0));
 #endif
 		float loin = log2(max(length(dmx), length(dmy)) * 512.0 + 0.0001);
 		larges = brosse(monde, fa, vec2(0.13, 0.19), 0.43, max(loin - 2.5, 1.5)); // plus longs que hauts, sans grain
 		fins = brosse(monde, fa, vec2(0.55), 0.17, max(loin - 0.8, 0.0));
+#ifdef PE_SIMPLE
+		larges = mix(vec4(0.5), larges, appui);
+		fins = mix(vec4(0.5), fins, appui);
+#endif
 		// Festons ronds, petits et inégaux : une lecture floue, sans grain, d'un trait et de
 		// biais (d'une face à l'autre, le bord ne se coupe jamais), presque rien par endroits.
 		// L'herbe tient sur le plat et pend un peu dans la paroi, jamais plus bas.
@@ -229,8 +236,11 @@ void fragment() {
 		pierre_c = mix(pierre_c, pierre_c * vec3(0.86, 0.98, 0.68), 0.60 * smoothstep(0.42, 0.75, grand + n.y * 0.25) * (1.0 - contree.z * 0.6) * (1.0 - taille));
 		if (taille > 0.004) {
 			// Creusée, elle a la couleur de sa falaise, un peu plus fraîche, taillée en éclats ;
-			// celle d'un bloc de charbon garde sa couleur sombre.
-			vec3 eclat = pierre_c * vec3(0.96, 0.98, 0.98) * mix(vec3(0.88, 0.85, 0.89), vec3(1.07, 1.05, 1.01), smoothstep(0.28, 0.64, larges.g * 0.45 + larges.b * 0.20 + fins.g * 0.35));
+			// celle d'un bloc de charbon garde sa couleur sombre. Sous un plafond, où le jour ne
+			// dessine plus rien, les grands éclats se marquent davantage, les petits se taisent.
+			float marque = smoothstep(0.30, 0.60, fond);
+			float touche = mix(smoothstep(0.28, 0.64, larges.g * 0.45 + larges.b * 0.20 + fins.g * 0.35), smoothstep(0.36, 0.56, larges.g * 0.72 + larges.r * 0.20 + fins.g * 0.08), marque);
+			vec3 eclat = pierre_c * vec3(0.96, 0.98, 0.98) * mix(mix(vec3(0.88, 0.85, 0.89), vec3(0.82, 0.78, 0.80), marque), mix(vec3(1.07, 1.05, 1.01), vec3(1.14, 1.10, 1.04), marque), touche);
 			eclat *= marche;
 			eclat = mix(COLOR.rgb, eclat, max(smoothstep(0.06, 0.15, dot(COLOR.rgb, vec3(0.30, 0.55, 0.15))), min(m.x * 8.0, 1.0)));
 			pierre_c = mix(pierre_c, eclat, taille / max(pierre, 0.004));
@@ -254,7 +264,7 @@ void fragment() {
 		float touche = larges.g * 0.70 + larges.r * 0.20 + fins.g * 0.10;
 		couches = mix(vec3(0.86, 0.82, 0.83), vec3(1.0), smoothstep(0.26, 0.42, touche)) * mix(vec3(1.0), vec3(1.12, 1.09, 1.02), smoothstep(0.46, 0.62, touche));
 		couches = mix(vec3(1.0), couches * marche, remue);
-		glaise = mix(glaise, dot(glaise, GRIS) * vec3(1.10, 0.98, 0.72), 0.80 * allure_heure.z);
+		glaise = mix(glaise, dot(glaise, GRIS) * vec3(1.10, 0.98, 0.72), 0.25 * allure_heure.z); // brune encore : grise, ce serait du ciment
 #ifndef PE_SIMPLE
 		// Quelques racines pendent sous l'herbe.
 		if (terreux > 0.004 && n.y < 0.75) {
@@ -396,7 +406,7 @@ void fragment() {
 	vec3 sur_roche = mix(vec3(1.20, 0.90, 0.83), vec3(0.96, 0.98, 1.00), allure_heure.z);
 	// La terre d'un trou renvoie la sienne d'une paroi à l'autre : son ombre reste brune ;
 	// dans la roche aussi, le jour revient de la paroi, chaud, au lieu d'un gris bleu.
-	vec3 sur_terre = mix(vec3(1.46, 1.20, 1.04), vec3(1.95, 1.46, 0.95), allure_heure.z);
+	vec3 sur_terre = mix(vec3(1.46, 1.20, 1.04), vec3(2.10, 1.35, 0.80), allure_heure.z);
 	sur_terre = mix(sur_terre, vec3(1.16, 1.08, 1.02), smoothstep(0.0, -0.6, n.y) * (1.0 - allure_heure.z)); // un plafond, moins
 	plage = max(plage, 0.85 * m.y * remue * (1.0 - fh));
 	vec3 sur = mix(mix(vec3(1.0), sur_sable, plage), sur_roche, max(masse, pierre * 0.7));
