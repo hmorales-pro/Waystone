@@ -1220,15 +1220,17 @@ l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; l
 | L'arbre… | Un coup sur le tronc |
 |---|---|
 | entier, ou entaillé, debout sur son pied | un rondin, puis la chute |
-| porte quelque chose (bloc posé dans sa couronne, dessus, contre son tronc, ou pendu à une feuille) | bloc par bloc ; il ne tombe jamais |
-| touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | bloc par bloc |
+| porte quelque chose (bloc posé dans sa couronne, dessus, contre son tronc, ou pendu à une feuille) | bloc par bloc, à la hache aussi ; il ne tombe jamais, et l'aide le dit dès qu'on le vise |
+| touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | de même |
 | coupé au pied avant cette version, couronne en l'air | ce qui reste de tronc vient, il tombe |
-| n'a plus que sa couronne | elle s'en va à la première feuille prise |
+| n'a plus que sa couronne, et parfois un bout de tronc caché dedans | tout s'en va à la première feuille prise |
 
 - Feuillage de la chute : un pour douze feuilles qui partent vraiment, un au moins ; quatre pour un
   arbre entier.
-- Il tombe à l'opposé de qui frappe, sur rien ni personne ; s'il n'y a de place nulle part, il
+- Il tombe à l'opposé de qui frappe, sur rien ni personne (une maison de terre ou de pierre compte aussi) ; s'il n'y a de place nulle part, il
   s'affaisse sur place.
+- Une feuille prise ne change que là où elle était : la couronne reste peinte, et ne passe aux boules des
+  feuilles posées que là où son dessin ne montre plus rien.
 - L'encoche s'ouvre d'un seul côté, celui du premier coup, de 15 à 50 % du tronc : le serveur le garde
   en mémoire, qui arrive après voit un côté tiré de la case de l'arbre. Le jour de la chute se garde
   dans `world.json` (`felled`), pour la repousse, qui n'est pas faite.
@@ -1245,7 +1247,8 @@ les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À
 
 | La tête sous l'eau | Balade | Voyage |
 |---|---|---|
-| dernier tiers | « Espace : remonter respirer » | pareil |
+| dernier tiers, la surface libre | « Espace : remonter respirer » | pareil |
+| dernier tiers, un toit au-dessus | « cherche un passage vers la surface » | pareil |
 | à bout, la surface libre | il remonte seul | il remonte seul |
 | à bout, un toit au-dessus | rien ne se perd | après 3 s, un cran de forces toutes les 3 s, puis le réveil chez soi, sac intact |
 | en pause, seul dans son monde | retenu | retenu |
