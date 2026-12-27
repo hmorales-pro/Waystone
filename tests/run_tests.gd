@@ -23862,9 +23862,9 @@ func _test_solo_items() -> void:
 	player.flying = false
 
 
-## Outils en partie (jalon 10, étape 10) : la hache prend le tronc d'origine
-## au-dessus, la pioche le bloc derrière, chaque bloc repasse les refus d'un
-## cassage, et rien ne change à main nue.
+## Outils en partie (jalon 10, étape 10) : la hache abat un arbre d'un coup
+## (tests/tree_tests.gd), la pioche prend le bloc derrière, chaque bloc repasse les refus
+## d'un cassage, et rien ne change à main nue.
 func _test_solo_tools() -> void:
 	check(WS.PROTOCOL_VERSION >= 28, "protocole 28 ou plus (recettes des outils)")
 	var player: Player = _game.local_player
@@ -23927,18 +23927,19 @@ func _test_solo_tools() -> void:
 	_set_inventory({"waystone:axe": 1})
 	check(server.handle_break(me, foot + Vector3i(0, 2, 0)) == "" and standing.call() == 1 and sp.inventory.to_save() == felled, "coup au milieu : la même chute")
 
-	# Ce qu'un joueur a bâti n'est jamais emporté.
+	# Ce qu'un joueur a bâti n'est jamais emporté ; un arbre qui ne tombera pas se prend tronc
+	# par tronc, à la hache aussi.
 	refill.call()
 	server._set_block(foot + Vector3i(0, 3, 0), Blocks.PLANKS)
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == 3 and standing.call() == height - 4
-		and world.get_block(foot + Vector3i(0, 3, 0)) == Blocks.PLANKS, "un autre bloc dans la colonne : la série s'arrête dessous")
+	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == 1 and standing.call() == height - 2
+		and world.get_block(foot + Vector3i(0, 3, 0)) == Blocks.PLANKS, "un autre bloc dans la colonne : un seul tronc")
 	refill.call()
 	var above := foot + Vector3i(0, height, 0) # là où la nature a mis une feuille
 	server._set_block(above, Blocks.LOG)
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot + Vector3i(0, 1, 0)) == "" and standing.call() == 1 and world.get_block(above) == Blocks.LOG,
-		"tronc posé au bout du tronc : il reste")
+	check(server.handle_break(me, foot + Vector3i(0, 1, 0)) == "" and standing.call() == height - 1 and world.get_block(above) == Blocks.LOG,
+		"tronc posé au bout du tronc : un seul, et lui reste")
 	server._set_block(above, Blocks.LEAVES)
 	refill.call()
 	var under := foot + Vector3i.DOWN
@@ -23968,8 +23969,8 @@ func _test_solo_tools() -> void:
 	stone.pos = foot + Vector3i(0, 3, 0) # zone protégée à partir du 3e tronc
 	state.stones["waystone:essai"] = stone
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot) == "" and standing.call() == height - 2 and sp.inventory.get_count(Blocks.LOG) == 2,
-		"zone d'une pierre de chemin : le tronc s'arrête à sa limite")
+	check(server.handle_break(me, foot) == "" and standing.call() == height - 1 and sp.inventory.get_count(Blocks.LOG) == 1,
+		"zone d'une pierre de chemin : un seul tronc")
 	state.stones.erase("waystone:essai")
 	refill.call()
 	# Le haut hors de portée : comme à la main.
