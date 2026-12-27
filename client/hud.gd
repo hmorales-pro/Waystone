@@ -1730,6 +1730,10 @@ func _check_new_items() -> void:
 			print("[HUD] ", note["label"].text)
 		else:
 			_item_notes[key] = {"label": notify(item_notice(key, gained)), "n": gained}
+			# Un outil ne se tient pas en main : sans cette phrase, on cherche comment s'en
+			# servir. Elle attend que le sac se ferme, où on ne la verrait pas.
+			if not Items.use_of(key).is_empty():
+				notify_after_card(KeyLabels.fill(Items.use_of(key)))
 	remember_current_items()
 
 

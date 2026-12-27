@@ -17,6 +17,8 @@ extends RefCounted
 ## - "food" : crans d'appétit (0 si ce n'est pas de la nourriture) ;
 ## - "max" : nombre maximum qu'on porte (WS.STACK_MAX par défaut) ;
 ## - "tool" : {family, effect, extra}, {} sans effet (effet inconnu compris) ;
+## - "use" : ce qu'on dit en le recevant (à quoi il sert, touches entre accolades),
+##   "" si rien n'est à dire ;
 ## - "icon" : {shape, color} (couleur transparente : celle de la forme).
 ##
 ## Une « entrée » d'inventaire ou de recette est un id de bloc (int) ou une
@@ -129,6 +131,11 @@ static func tool_of(key: String, reg: Variant = null) -> Dictionary:
 	return def(key, reg)["tool"]
 
 
+## Ce qu'on dit à qui vient d'en avoir un (KeyLabels.fill) ; "" : rien à dire.
+static func use_of(key: String, reg: Variant = null) -> String:
+	return def(key, reg)["use"]
+
+
 ## Nombre maximum qu'on porte de cet objet (au plus WS.STACK_MAX).
 static func max_of(key: String, reg: Variant = null) -> int:
 	return def(key, reg)["max"]
@@ -210,6 +217,7 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	d["one"] = _text(src, "one", "« %s »" % d["name"], at, warnings)
 	for field: String in ["single", "several"]:
 		d[field] = _text(src, field, d["name"], at, warnings)
+	d["use"] = _text(src, "use", "", at, warnings)
 	d["kind"] = WS.ITEM_KIND_DEFAULT
 	var raw_kind: Variant = src.get("kind")
 	if raw_kind is String and WS.ITEM_KINDS.has(raw_kind):
