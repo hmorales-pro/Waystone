@@ -28,7 +28,7 @@ const HINTS := {
 	],
 	DEER_FOLLOWS: [
 		"Plus bas, presque effacé : « Qu'un front couvert de mousse marche derrière toi. »",
-		"Un daguet moussu suit qui lui donne des baies. Il faudrait venir avec lui jusqu'à la pierre.",
+		"Un daguet moussu suit qui lui donne des baies : il s'en cache dans les feuillages. Il faudrait venir avec lui jusqu'à la pierre.",
 	],
 }
 const NOT_NIGHT := "Il fait jour : la pierre dort profondément."

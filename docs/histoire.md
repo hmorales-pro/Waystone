@@ -29,12 +29,14 @@ la Pierre-Mère (« un nom effacé… il commence comme le tien »).
 
 Règles communes : faisable seul ; la nuit, le vent ou les bêtes plutôt que
 l'adresse ; des indices de plus en plus clairs ; **la Pierre-Mère n'en exige
-aucune** (chaque contrée a d'autres pierres à offrande).
+aucune** (chaque contrée a d'autres pierres à offrande) ; une pierre déjà trouvée
+garde son offrande ; une énigme devenue impossible (base, chantier) s'efface et
+l'offrande revient.
 
 | Contrée | Énigme | État |
 |---|---|---|
 | Marais | La nuit, un chemin de mousse luisante de l'eau jusqu'au pied de la pierre | faite (`core/stone_riddles.gd`) |
-| Forêt | Un daguet moussu nourri (des baies) vous suit jusqu'à la pierre | faite ; seulement si des daguets vivent à 32 blocs ou moins |
+| Forêt | Un daguet moussu nourri (des baies) vous suit jusqu'à la pierre | faite ; seulement si des daguets vivent à 32 blocs ou moins, d'où l'on peut marcher jusqu'à elle (24 mondes sur 30 au contrôle) |
 | Plaine | Orienter des pierres dressées selon le vent | à faire |
 | Montagne | À l'aube, poser un bloc là où tombe l'ombre | à faire |
 | Plage | Accoster en radeau avec un feu à bord | à faire |
