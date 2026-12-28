@@ -28,6 +28,7 @@ const FIELD_WHERE := "where"
 ## marais, une pierre dort. ») et ligne du journal daté d'un rallumage
 ## (calculée : « Rallumé la pierre de chemin du marais. »).
 const FIELD_TEXT_LIT := "text_lit"
+const FIELD_TEXT_RIDDLE := "text_riddle"
 const FIELD_HINT_REGION := "hint_region"
 ## La même page quand un rocher de son filon a été noté (« Un filon affleure en
 ## forêt. Sa source dort encore. »).
@@ -56,7 +57,7 @@ const FIELD_SHOO_LOG := "shoo_log"
 ## (Journal.FACTS, testé).
 const FACT_PREFIX := "text_"
 const FACT_FIELDS: Array[String] = ["text_close", "text_watched", "text_petted", "text_gift", "text_fed"]
-const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT,
+const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT, FIELD_TEXT_RIDDLE,
 	FIELD_HINT_REGION, FIELD_HINT_VEIN, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
 	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG]
 ## Texte et indice d'une entrée sans données.

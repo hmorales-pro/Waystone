@@ -369,6 +369,8 @@ static func hover_text(e: Dictionary, ws: Waystones) -> String:
 				return ""
 			if s.lit:
 				return "%s — rallumée par %s, jour %d" % [Waystones.stone_name(s), s.lit_by, s.lit_day]
+			if Waystones.has_riddle(s):
+				return "%s — attend %s" % [Waystones.stone_name(s), StoneRiddles.WAITS[s.riddle]]
 			var id := Waystones.offering_id(s)
 			var wants := "%d × %s" % [s.amount, Blocks.get_display_name(id)] if id >= 0 \
 				else "une offrande d'une autre version du jeu"
