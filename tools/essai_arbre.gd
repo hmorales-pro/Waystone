@@ -32,6 +32,8 @@ const VUES := {
 	"loin": [13.0, 1.62, 3.4, 50.0],
 	"r4": [4.0, 1.62, 1.75, 80.0],
 	"r13": [13.0, 1.62, 2.4, 50.0],
+	"r10": [10.0, 1.62, 3.2, 50.0],
+	"r14": [14.0, 1.62, 4.3, 50.0],
 }
 const JOURS := 5 # le monde en est là quand une souche repousse : l'arbre est tombé avant
 
