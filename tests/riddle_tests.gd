@@ -151,18 +151,16 @@ func _test_deer() -> void:
 	keeper.player_sampled(p)
 	t.check(not s.lit, "nourri loin d'elle : rien encore")
 	# Nourri au pied de la pierre, il n'a encore suivi personne.
-	var home := deer.pos
+	var home := deer.column
+	var feet := deer.feet
 	var far := p.position
-	deer.pos = Vector3(s.pos) + Vector3(3.5, 0.0, 0.5)
+	animals._put(deer, Vector2i(s.pos.x + 3, s.pos.z), s.pos.y)
 	p.position = deer.pos
-	animals._leave_grid(deer)
-	animals._enter_grid(deer)
+	t.check(animals.beasts_near(Vector3(s.pos), WS.RIDDLE_BEAST_NEAR).has(deer) and AnimalKeeper.follows(deer, p.key), "il est à son pied, et suit Tom")
 	keeper.player_sampled(p)
 	t.check(not s.lit, "nourri à son pied sans l'avoir menée : rien")
-	deer.pos = home
+	animals._put(deer, home, feet)
 	p.position = far
-	animals._leave_grid(deer)
-	animals._enter_grid(deer)
 	var goal := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
 	# À la pierre, puis, le daguet retenu par le terrain, des tours autour d'elle
 	# comme un joueur en ferait pour le débloquer.
