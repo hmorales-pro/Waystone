@@ -2193,6 +2193,7 @@ func _run_raft_host() -> void:
 	server._set_raft_block(r, Vector3i(-1, 0, 1), Blocks.PLANKS)
 	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
 	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
+	server.rules().overrides[WS.RULE_WAYSTONE_TRAVEL] = true # l'option que l'invité doit voir en entrant
 	_log(CLIENT_AWAITED)
 	if not await _host_fells(player):
 		return
@@ -2271,7 +2272,7 @@ func _run_raft_host() -> void:
 	if not await _until(player, func() -> bool: return _game.hud.dawn_cards_shown > cards and not _game.sky.is_night_passing()):
 		return _fail("le jour ne se lève pas chez l'hôte (%s)" % _game.sky.clock_text())
 	_log("tous deux dorment, l'un à terre, l'autre à bord : %s" % DayCycle.clock_text(server.world_time))
-	if not await _host_passages(player, back):
+	if not await _host_passages(player, back) or not await _host_stone_travel(player, back):
 		return
 	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
@@ -2604,7 +2605,7 @@ func _run_raft_client() -> void:
 		return _fail("l'hôte n'est pas vu dans son lit, à terre (%s)" % [bed])
 	_log("la nuit a passé, il est %s ; l'hôte est vu dans son lit, à terre" % _game.sky.clock_text())
 	_tell(PASSAGE_FILE, {}) # vu : il peut se lever
-	if not await _client_passages(player) or not await _client_finds_stump(player, tree):
+	if not await _client_passages(player) or not await _client_stone_travel(player) or not await _client_finds_stump(player, tree):
 		return
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
@@ -2692,6 +2693,79 @@ func _client_finds_stump(player: Player, tree: Vector4i) -> bool:
 		_fail("à son retour, il reste %s de l'arbre, coupé du côté %d" % [left.cells(), forest.entames.cote_de(cell, tree)])
 		return false
 	_log("revenu après la chute : la souche %s est là" % left.cells()[0])
+	return true
+
+
+## L'option du monde « voyager entre les pierres de chemin » : trois brûlent, `guest` en
+## connaît deux, et passe de l'une à l'autre.
+func _host_stone_travel(player: Player, guest: ServerPlayer) -> bool:
+	var server: GameServer = _game.server
+	var keys := _stones_by_distance(server.waystone_keeper.state)
+	for key: String in keys.slice(0, 3):
+		server.waystone_keeper.relight(key, ServerPlayer.new(99, TIERS_NICK, ""))
+	for key: String in keys.slice(0, 2):
+		server.journal_keeper.note(guest, Journal.PIERRES, key, {})
+	for i: int in [1, 0]:
+		var at: Vector3i = Passages.stone_place(server.waystone_keeper.state, keys[i])
+		if not await _until(player, func() -> bool:
+				return guest.last_move_ms >= 0 and guest.position.distance_to(Vector3(at)) < 3.0 \
+					and (_game.remote_players[guest.peer_id] as RemotePlayer).global_position.distance_to(Vector3(at)) < 4.0):
+			_fail("le client n'arrive pas à la pierre %s : le serveur le voit en %s" % [keys[i], guest.position])
+			return false
+	return true
+
+
+## Les clés des pierres de chemin, de la plus proche de l'arrivée à la plus lointaine.
+func _stones_by_distance(ws: Waystones) -> Array:
+	var start: Vector3 = _game.world.shape.find_spawn_point()
+	var away := func(key: String) -> float: return Waystones.horizontal_distance(start, (ws.stones[key] as Waystones.Stone).pos)
+	var keys := ws.stones.keys()
+	keys.sort_custom(func(a: String, z: String) -> bool: return [away.call(a), a] < [away.call(z), z])
+	return keys
+
+
+## Chez l'invité : l'option reçue avec le monde, l'aide, la liste, et ce qu'il n'a pas trouvé.
+func _client_stone_travel(player: Player) -> bool:
+	if not _game.world_rules.waystone_travel():
+		_fail("l'option du monde n'arrive pas chez l'invité")
+		return false
+	var keys := _stones_by_distance(_game.waystones)
+	var book := player.passages
+	if not await _until(player, func() -> bool:
+			return keys.slice(0, 3).all(func(key: String) -> bool: return Passages.burns(_game.waystones, key)) \
+				and book.stone_places(keys[0]).map(func(p: Dictionary) -> String: return p["key"]) == [keys[1]]):
+		_fail("la liste depuis %s : %s" % [keys[0], book.stone_places(keys[0])])
+		return false
+	var place := func(i: int) -> Vector3i: return Passages.stone_place(_game.waystones, keys[i])
+	await _fly_to(player, Vector3(place.call(0)) + Vector3(2.5, 0.5, 0.5))
+	for i: int in [0, 1]:
+		_look_at_stone(player, place.call(i) + Vector3i.UP)
+		await _frames_wait(5)
+		if not (_game.hud.hint_text() as String).contains(Hud.STONE_READ + Hud.OR_TRAVEL):
+			_fail("devant la pierre %s, l'aide dit « %s »" % [keys[i], _game.hud.hint_text()])
+			return false
+		if i == 0: # une demande de triche : la troisième n'est pas dans son carnet
+			var mark := _notice_mark()
+			_game.server.request_waystone_travel.rpc_id(WS.SERVER_PEER_ID, keys[0], keys[2], player.global_position)
+			if not await _wait_notification(TravelKeeper.NOT_FOUND_YET, mark):
+				_fail("une pierre jamais trouvée n'est pas refusée")
+				return false
+		player.flying = false
+		player.interact()
+		await _frames_wait(3)
+		var row := _game.hud.travel_panel.get_row(0, keys[1 - i]) as Button
+		if row == null or _game.hud.travel_panel.get_row(0, keys[2]) != null:
+			_fail("« Où aller ? » : %s" % [_game.hud.travel_panel.get_texts()])
+			return false
+		row.pressed.emit()
+		if not await _until(player, func() -> bool: return player.global_position.distance_to(Vector3(place.call(1 - i))) < 3.0 and not player.waiting_for_terrain):
+			_fail("il n'arrive pas à la pierre %s (en %s, « %s »)" % [keys[1 - i], player.global_position, _game.hud.get_notification_texts()])
+			return false
+		await _frames_wait(90)
+		if player.targeted_stone() != keys[1 - i]:
+			_fail("arrivé à %s, il vise « %s »" % [keys[1 - i], player.targeted_stone()])
+			return false
+	_log("option du monde vue, d'une pierre rallumée à l'autre et retour, la troisième refusée")
 	return true
 
 

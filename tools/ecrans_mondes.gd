@@ -6,7 +6,7 @@ extends RefCounted
 const NOMS := ["mondes", "mondes_un", "mondes_trois", "mondes_40", "mondes_vide", "mondes_refus", "mondes_muet", "mondes_jete",
 	"mondes_accueil", "mondes_accueil_muet", "mondes_accueil_abime", "mondes_accueil_sac", "mondes_accueil_repris", "mondes_plusieurs_muet", "mondes_plusieurs_long",
 	"mondes_fiche", "mondes_fiche_ailleurs", "mondes_fiche_muet", "mondes_fiche_abime", "mondes_fiche_seule", "mondes_fiche_double", "mondes_fiche_long", "mondes_fiche_travail",
-	"mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste", "mondes_recupere"]
+	"mondes_options", "mondes_nom", "mondes_nom_pris", "mondes_copies", "mondes_revenir", "mondes_revenu", "mondes_corbeille", "mondes_vider", "mondes_reste", "mondes_recupere"]
 const BASE := "user://__ecrans_mondes"
 const A := "Mon archipel"
 const LONG := "Le grand pays des collines bleues et de la mer d'en bas"
@@ -80,7 +80,7 @@ func _une(quoi: String, nom: String) -> void:
 		"jete":
 			menu.open_card(ABIME)
 			await fiche._throw_away()
-		"fiche", "nom", "nom_pris", "copies", "revenir", "revenu": menu.open_card(A)
+		"fiche", "options", "nom", "nom_pris", "copies", "revenir", "revenu": menu.open_card(A)
 		"fiche_muet":
 			menu.open_card(A)
 			await menu._launch(false)
@@ -102,6 +102,7 @@ func _une(quoi: String, nom: String) -> void:
 				await outil._poser(3)
 				(fiche.get_node("NewName") as LineEdit).text = "la crique aux loutres"
 				(fiche.get_node("NewName") as LineEdit).text_changed.emit("")
+		"options": fiche.show_view(WorldCard.View.OPTIONS)
 		"copies": fiche.show_view(WorldCard.View.COPIES)
 		"revenir", "revenu":
 			fiche.show_view(WorldCard.View.CONFIRM, WorldShelf.copies(A)[1])
