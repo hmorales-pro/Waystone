@@ -14071,7 +14071,7 @@ func _test_world_rules() -> void:
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
 		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
-		WS.RULE_ANIMALS: true}}, "to_network (%s)" % [net])
+		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -14115,8 +14115,8 @@ func _test_world_rules() -> void:
 		"overrides": {WS.RULE_OFFERING_RANGE: [1, 20]}}).to_network()["values"][WS.RULE_OFFERING_RANGE]
 	check(net_range == [4, 8], "réseau : plage résolue et bornée (%s)" % [net_range])
 	check(WS.RULE_WAYSTONES.begins_with("waystone:") and WS.RULE_OFFERING_RANGE.begins_with("waystone:")
-		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and not WS.RULES_PRESETS[WS.RULES_BALADE].has(WS.RULE_WAYSTONE_TRAVEL),
-		"réglages des pierres : clés texte ; le voyage entre pierres est réservé, sans valeur")
+		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and WS.RULES_PRESETS.values().all(func(p: Dictionary) -> bool: return p[WS.RULE_WAYSTONE_TRAVEL] == false),
+		"réglages des pierres : clés texte ; le voyage entre pierres, éteint dans tous les préréglages")
 	check(WS.VOYAGE_MAX_HORIZONTAL_SPEED > WS.PLAYER_SPRINT_SPEED
 		and WS.VOYAGE_MAX_HORIZONTAL_SPEED < WS.PLAYER_FLY_SPEED, "bride : entre la course et le vol")
 	check(WS.PROTOCOL_VERSION >= 13, "version du protocole : au moins 13 (règles du monde)")

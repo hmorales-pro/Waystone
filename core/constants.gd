@@ -798,8 +798,9 @@ const RULE_WAYSTONES := "waystone:waystones"
 ## Réglage (jalon 9) : quantité demandée par une offrande, [min, max], fixée à
 ## la pose (WorldRules.offering_range, bornée à WAYSTONE_OFFERING_FLOOR..CEIL).
 const RULE_OFFERING_RANGE := "waystone:offering_range"
-## Réservé (jalon 11) : voyager d'une pierre rallumée à l'autre. Aucun code,
-## aucune valeur dans les préréglages (pas de réglage sans effet).
+## Réglage (jalon 11) : voyager d'une pierre de chemin rallumée à une autre. Faux dans les
+## deux préréglages : c'est une option du monde (WorldRules.OPTIONS), jamais sans les pierres
+## (WorldRules.waystone_travel).
 const RULE_WAYSTONE_TRAVEL := "waystone:waystone_travel"
 ## Réglage (jalon 10) : le corps du Passeur (forces, chutes, évanouissement).
 ## Jamais avec le vol libre (WorldRules.body_enabled). Un override faux (choix
@@ -818,9 +819,9 @@ const RULE_HUNTING := "waystone:hunting"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
-		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true},
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true},
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE

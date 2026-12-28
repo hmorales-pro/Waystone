@@ -39,7 +39,7 @@ const LIST_TITLE_TOGETHER := "Lequel ouvrir aux autres ?"
 const LIST_EMPTY := "Aucun monde ici pour l'instant."
 const TRASH_BUTTON := "Corbeille (%d)"
 const ROW_MORE := "•••"
-const ROW_MORE_TIP := "Le renommer, le dupliquer, revenir en arrière, le mettre à la corbeille"
+const ROW_MORE_TIP := "Le renommer, le dupliquer, changer ses options, revenir en arrière, le mettre à la corbeille"
 const ROW_OPEN_ELSEWHERE := "ouvert dans une autre fenêtre"
 const ROW_MEND := "un morceau est abîmé : repris de sa copie en l'ouvrant"
 const ROW_UNREADABLE := "ne s'ouvre plus"
@@ -67,6 +67,16 @@ const COPIES_MANY := "%d copies gardées, la dernière %s."
 const DUPLICATING := "Le double de « %s » se prépare…"
 const DUPLICATED := "Voici un double de « %s ». Les deux vivent maintenant chacun de leur côté."
 const DUPLICATED_PARTLY := "Voici un double de « %s », sans ce qui n'est pas du jeu dans son dossier."
+
+# --- Options ------------------------------------------------------------------------------------
+const OPTIONS_BUTTON := "Ses options…"
+const OPTIONS_TITLE := "Ses options"
+## Clé d'une option (WorldRules.OPTIONS) -> [son nom, ce qu'elle fait].
+const OPTIONS := {
+	WS.RULE_WAYSTONE_TRAVEL: ["Voyager entre les pierres de chemin",
+		"Pour tous ceux qui jouent ici : d'une pierre rallumée à une autre, si on l'a déjà trouvée. Se change quand on veut."],
+}
+const OPTION_KEPT := "C'est noté pour la prochaine partie."
 
 # --- Nouveau nom --------------------------------------------------------------------------------
 const RENAME_TITLE := "Son nouveau nom"
@@ -127,6 +137,9 @@ const WHY_DISK_FULL := "Il n'y a pas assez de place sur le disque. Rien n'a chan
 const WHY_IN_USE := "Un autre programme se sert de « %s ». Rien n'a changé : réessaie dans un instant."
 const WHY_GONE := "« %s » n'est plus là : il a été déplacé entre-temps."
 const WHY_LATER := "Un autre programme se sert de « %s ». Le jeu finira dès qu'il le lâche."
+const WHY_NOT_READ := "Ouvre-le d'abord une fois : ses options se liront ensuite."
+const WHY_NO_STONES := "Ce monde n'a pas de pierres de chemin."
+const WHY_NEWER := "Réglage d'une version plus récente du jeu : gardé tel quel."
 const WHY_OTHER := "Ça n'a pas marché, et rien n'a changé. Réessaie dans un instant."
 
 # --- En jeu ---------------------------------------------------------------------------------
@@ -179,6 +192,9 @@ static func why(reason: WorldShelf.Why, world: String) -> String:
 		WorldShelf.Why.IN_USE: return WHY_IN_USE % shown(world)
 		WorldShelf.Why.GONE: return WHY_GONE % shown(world)
 		WorldShelf.Why.LATER: return WHY_LATER % shown(world)
+		WorldShelf.Why.NOT_READ: return WHY_NOT_READ
+		WorldShelf.Why.NO_STONES: return WHY_NO_STONES
+		WorldShelf.Why.NEWER: return WHY_NEWER
 	return WHY_OTHER
 
 
