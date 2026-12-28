@@ -27238,6 +27238,7 @@ func _test_arrival_veil() -> void:
 ## maillage, socle compris, d'aussi loin que le relief ; à qui il manque un bloc,
 ## ses cubes.
 func _test_peint_stones() -> void:
+	ReliefMesh.prepare()
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	check(peint.pierres_entieres() and not Allure.new().pierres_entieres(), "l'allure peinte montre les pierres en entier")
 	var shape := WorldShape.new(1234)
