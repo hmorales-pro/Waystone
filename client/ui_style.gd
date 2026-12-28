@@ -282,6 +282,7 @@ static func _build() -> Theme:
 	_labels(t)
 	_buttons(t)
 	_checks(t)
+	_sliders(t)
 	_fields(t)
 	_panels(t)
 	_bars(t)
@@ -392,6 +393,18 @@ static func _checks(t: Theme) -> void:
 		t.set_icon("radio_checked" + off, "CheckBox", _svg('<circle cx="11" cy="11" r="8.5" fill="#%s" stroke="#%s" stroke-width="2"/><circle cx="11" cy="11" r="4.8" fill="#%s"/>', [fill, line, mark]))
 		t.set_icon("unchecked" + off, "CheckBox", _svg('<rect x="2.5" y="2.5" width="17" height="17" rx="5" fill="#%s" stroke="#%s" stroke-width="2"/>', [fill, line]))
 		t.set_icon("checked" + off, "CheckBox", _svg('<rect x="2.5" y="2.5" width="17" height="17" rx="5" fill="#%s" stroke="#%s" stroke-width="2"/><path d="M6.5 11.5 L10 15 L16 7.5" fill="none" stroke="#%s" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>', [fill, line, mark]))
+
+
+## Glissière : un trait d'encre, sa part prise en mousse, un galet qu'on pousse.
+static func _sliders(t: Theme) -> void:
+	var rail := box(PAPER_DEEP, 3, Color(WOOD, 0.7), 1, Vector2(0, 3))
+	var taken := box(MOSS, 3, MOSS, 1, Vector2(0, 3))
+	t.set_stylebox("slider", "HSlider", rail)
+	t.set_stylebox("grabber_area", "HSlider", taken)
+	t.set_stylebox("grabber_area_highlight", "HSlider", taken)
+	t.set_stylebox("focus", "HSlider", _focus(BUTTON_RADIUS, 4))
+	for state: Array in [["grabber", FIELD, INK], ["grabber_highlight", PAPER_SHADE, WOOD_DARK], ["grabber_disabled", PAPER_SHADE, INK_SOFT]]:
+		t.set_icon(state[0], "HSlider", _svg('<circle cx="11" cy="11" r="8.5" fill="#%s" stroke="#%s" stroke-width="2.5"/>', [state[1], state[2]]))
 
 
 ## Petit dessin net à toutes les échelles (écran Retina compris).

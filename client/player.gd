@@ -13,6 +13,10 @@ signal hoisted
 ## Message à afficher au joueur (le HUD s'y abonne) : vol refusé, rien à
 ## manger…
 signal notice_requested(text: String)
+## Une émote jouée par ce joueur (son, GameSounds).
+signal emoted(key: String)
+## Il demande à fabriquer.
+signal crafting
 
 @export var world: World
 ## Serveur à qui envoyer la position (même nœud sur tous les pairs).
@@ -853,6 +857,7 @@ func is_near_craft_station(station: String) -> bool:
 func craft(key: String, times: int) -> void:
 	if avatar != null:
 		avatar.stop_emote()
+	crafting.emit()
 	if server != null:
 		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
 
@@ -909,6 +914,7 @@ func emote(key: String) -> String:
 	_last_emote_ms = now
 	if avatar != null:
 		avatar.play_emote(key)
+	emoted.emit(key)
 	if server != null:
 		server.request_emote.rpc_id(WS.SERVER_PEER_ID, key)
 	return ""

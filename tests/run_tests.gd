@@ -27966,7 +27966,7 @@ func _test_image_panel() -> void:
 	var button: Button = menu.get_node("%ImageButton")
 	var panel: ImagePanel = menu.get_node("ImagePanel")
 	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
-	check(corner == ["Version", "KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+	check(corner == ["Version", "KeysButton", "ImageButton", "SoundButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
 		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
 	var version: Label = menu.get_node("%Corner/Version")
 	check(version.text == "Version %s" % ProjectSettings.get_setting("application/config/version") and version.visible, "la version du jeu se lit au menu")

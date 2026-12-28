@@ -92,12 +92,18 @@ static func render(def: Dictionary, key: String, variant: int) -> PackedFloat32A
 	return out
 
 
-## Les mêmes en 16 bits, prêts pour AudioStreamWAV.
-static func to_bytes(samples: PackedFloat32Array) -> PackedByteArray:
+## Les mêmes en 16 bits, prêts pour AudioStreamWAV. `wide` (boucles) : l'oreille droite
+## entend la même boucle une demi-longueur plus loin, ce qui l'étale autour de soi.
+static func to_bytes(samples: PackedFloat32Array, wide := false) -> PackedByteArray:
+	var n := samples.size()
+	var step := 4 if wide else 2
 	var b := PackedByteArray()
-	b.resize(samples.size() * 2)
-	for i in samples.size():
-		b.encode_s16(i * 2, roundi(clampf(samples[i], -1.0, 1.0) * 32767.0))
+	b.resize(n * step)
+	var half := n >> 1
+	for i in n:
+		b.encode_s16(i * step, roundi(clampf(samples[i], -1.0, 1.0) * 32767.0))
+		if wide:
+			b.encode_s16(i * 4 + 2, roundi(clampf(samples[(i + half) % n], -1.0, 1.0) * 32767.0))
 	return b
 
 

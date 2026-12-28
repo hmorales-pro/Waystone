@@ -25,8 +25,12 @@ extends RefCounted
 ##   celles de l'espèce), "active", "moves", "speed" ({walk, run}) ;
 ## - "size" (Vector3 largeur, hauteur, longueur), "gift" ({item, n, days},
 ##   {} sans présent), "likes" (Array de clés d'objets), "body" (clé) ;
+## - "voice", "rustle" : clés de sons (SoundCatalog), son appel et le bruit de
+##   celle qui part ;
 ## - "look" : {coat, belly, accent (Color), proportions, features,
 ##   gift_feature, glow ({} ou {color, night_only})}.
+
+const RUSTLE_DEFAULT := "waystone:rustle.start"
 
 ## Registre lu (clé → définition), {} tant qu'il n'est pas lu (ou s'il est
 ## absent ou illisible).
@@ -254,6 +258,8 @@ static func species_def(key: String, src: Dictionary, warnings: Variant = null) 
 	d["gift"] = _gift(src, at, warnings)
 	d["likes"] = _keys_list(src, "likes", at, warnings)
 	d["body"] = _choice(src, "body", WS.ANIMAL_BODIES, WS.ANIMAL_BODIES[0], at, warnings)
+	d["voice"] = _text(src, "voice", "", at, warnings)
+	d["rustle"] = _text(src, "rustle", RUSTLE_DEFAULT, at, warnings)
 	d["look"] = _look(src, at, warnings)
 	return d
 

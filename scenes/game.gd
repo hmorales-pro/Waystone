@@ -141,6 +141,8 @@ var waystones := Waystones.from_network(null)
 ## Les pierres de passage, vues d'ici (world_info["passages"], puis les bases et les blocs).
 var passages := PassageBook.new()
 var passage_boats: PassageBoats
+## Ce qui s'entend (jalon 12) : affichage seul.
+var sounds: GameSounds
 ## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
 ## (Balade) ; affichage seulement.
 var body := {}
@@ -194,6 +196,8 @@ func _ready() -> void:
 	passage_boats = PassageBoats.new()
 	passage_boats.name = "PassageBoats"
 	add_child(passage_boats)
+	sounds = GameSounds.new(self)
+	add_child(sounds)
 	hud.veil.lifted.connect(_on_arrived)
 	_loading_text = hud.loading.text
 	animal_field = AnimalField.new()
@@ -464,6 +468,7 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
 		rp.play_gesture(gesture)
+		sounds.gesture_of(rp, gesture)
 
 
 ## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
@@ -473,6 +478,7 @@ func receive_player_emote(peer_id: int, key: String) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
 		rp.play_emote(key)
+		sounds.emote(rp, key)
 
 
 ## Position, regard et bloc tenu de tous les joueurs (les siens ne changent
@@ -527,6 +533,7 @@ func receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: i
 			_rafts_asked[raft_id] = true
 			server.request_vehicle_structure.rpc_id(WS.SERVER_PEER_ID, raft_id)
 		return
+	sounds.raft_block(raft, cell, raft.structure.get_block(cell), block_id)
 	raft.structure.set_block(cell, block_id)
 	raft.set_structure(raft.structure, revision)
 	block_lights.rafts_changed()
@@ -657,6 +664,7 @@ func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
+		sounds.ui.say("pencil")
 		hud.journal_updated()
 		if category == Journal.CONTREES:
 			_check_souvenirs()
@@ -732,6 +740,7 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 	if event == "lit":
 		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
+		sounds.stone_wakes(key, stone.top())
 		vein_field.wake(key)
 	if event == "lit" and local_player != null \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
@@ -759,6 +768,7 @@ func receive_mother(state: Dictionary, event: String) -> void:
 	if event == "lit" and not was_lit and waystones.mother.lit:
 		if waystones.mother.placed:
 			waystone_beams.ignite(waystones.mother.heart())
+			sounds.stone_wakes(StoneChant.MOTHER, waystones.mother.heart())
 		if local_player != null:
 			hud.queue_text_card(MOTHER_LIT_TITLE, MOTHER_LIT_TEXT)
 	if local_player != null:
@@ -780,9 +790,11 @@ func receive_body(state: Dictionary) -> void:
 	body = {"health": state.get("health"), "appetite": state.get("appetite")}
 	hud.body_gauges.set_state(state, hurt)
 	if fell:
+		sounds.hurt()
 		hud.notify(HURT_NOTICE)
 	if state.get("cause") == Body.CAUSE_EAT:
 		local_player.play_eat_gesture()
+		sounds.own_gesture(WS.GESTURE_EAT)
 	_follow_appetite()
 
 
@@ -876,12 +888,14 @@ func receive_tree_fell(tree: Array) -> void:
 			world.apply_block_change(cell, Blocks.AIR)
 	if forest != null:
 		forest.tomber(before, int(tree[2]))
+	sounds.tree_falls(before, int(tree[2]))
 	if local_player != null:
 		local_player.interaction.tree_fell(before.tree)
 
 
 func receive_inventory(data: Dictionary) -> void:
 	inventory.load_dict(data)
+	sounds.inventory_received()
 
 
 ## Heure du monde, envoyée régulièrement par le serveur (voir SkyController).
@@ -1138,6 +1152,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	under.world = world
 	under.player = local_player
 	add_child(under)
+	sounds.begin(local_player)
 	local_player_spawned.emit(local_player)
 
 

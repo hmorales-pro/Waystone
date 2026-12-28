@@ -47,6 +47,8 @@ signal refused(text: String)
 ## Un appui n'a trouvé aucun bloc à portée (pour poser : un bloc en main). Le HUD
 ## n'y répond que le temps d'apprendre.
 signal missed(placing: bool)
+## Un bloc vient d'être montré changé avant la réponse du serveur (invité seulement).
+signal predicted(pos: Vector3i)
 
 ## Ce que la case choisie permet de poser (in_hand) : son bloc ; rien, mais une
 ## autre case le permet ; rien dans la barre, mais dans le sac ; rien du tout.
@@ -1012,6 +1014,7 @@ func press_place() -> bool:
 func _predict(pos: Vector3i, block: int) -> void:
 	if not multiplayer.is_server():
 		_world().apply_block_change(pos, block)
+		predicted.emit(pos)
 
 
 func _world() -> World:
