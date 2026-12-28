@@ -160,8 +160,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd", "res://tests/tree_look_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
-	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
-	"res://tests/swim_tests.gd",
+	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/stone_travel_tests.gd", "res://tests/passage_look_tests.gd",
+	"res://tests/swim_tests.gd", "res://tests/riddle_tests.gd",
 	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd"]
@@ -9674,12 +9674,12 @@ var _ws_world: World
 ## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
 ## pierres se fait dans start(). Sans bêtes, sauf `beasts` (réglage de
 ## session, jamais écrit dans le monde de test).
-func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false) -> GameServer:
+func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false, seed_value := TEST_SEED) -> GameServer:
 	_ws_world = World.new()
 	_ws_server = GameServer.new()
 	_ws_server.world = _ws_world
 	root.add_child(_ws_server)
-	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body, _beast_overrides(beasts)) != OK:
+	if _ws_server.start(TEST_WORLD, seed_value, preset, without_body, _beast_overrides(beasts)) != OK:
 		check(false, "démarrage du serveur de test")
 	return _ws_server
 
@@ -14072,7 +14072,7 @@ func _test_world_rules() -> void:
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
 		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
-		WS.RULE_ANIMALS: true}}, "to_network (%s)" % [net])
+		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -14093,6 +14093,9 @@ func _test_world_rules() -> void:
 	var no_stones := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: false}})
 	check(not no_stones.waystones_enabled() and no_stones.to_network()["values"][WS.RULE_WAYSTONES] == false,
 		"override faux : monde sans pierres")
+	var no_way := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONES: false, WS.RULE_WAYSTONE_TRAVEL: true}})
+	check(not no_way.waystone_travel() and no_way.to_network()["values"][WS.RULE_WAYSTONE_TRAVEL] == false,
+		"option du voyage gardée d'un monde qui n'a plus ses pierres : éteinte, ici et chez les joueurs")
 	for bad_v: Variant in ["non", 0, 1, null, [true]]:
 		var rb := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: bad_v}})
 		check(rb.waystones_enabled() and rb.overrides[WS.RULE_WAYSTONES] == bad_v,
@@ -14116,8 +14119,8 @@ func _test_world_rules() -> void:
 		"overrides": {WS.RULE_OFFERING_RANGE: [1, 20]}}).to_network()["values"][WS.RULE_OFFERING_RANGE]
 	check(net_range == [4, 8], "réseau : plage résolue et bornée (%s)" % [net_range])
 	check(WS.RULE_WAYSTONES.begins_with("waystone:") and WS.RULE_OFFERING_RANGE.begins_with("waystone:")
-		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and not WS.RULES_PRESETS[WS.RULES_BALADE].has(WS.RULE_WAYSTONE_TRAVEL),
-		"réglages des pierres : clés texte ; le voyage entre pierres est réservé, sans valeur")
+		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and WS.RULES_PRESETS.values().all(func(p: Dictionary) -> bool: return p[WS.RULE_WAYSTONE_TRAVEL] == false),
+		"réglages des pierres : clés texte ; le voyage entre pierres, éteint dans tous les préréglages")
 	check(WS.VOYAGE_MAX_HORIZONTAL_SPEED > WS.PLAYER_SPRINT_SPEED
 		and WS.VOYAGE_MAX_HORIZONTAL_SPEED < WS.PLAYER_FLY_SPEED, "bride : entre la course et le vol")
 	check(WS.PROTOCOL_VERSION >= 13, "version du protocole : au moins 13 (règles du monde)")
@@ -20540,7 +20543,7 @@ func _test_solo_waystone_offer() -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = ks.state.stones[key]
-		if c.lit or c.found or Waystones.offering_id(c) < 0:
+		if c.lit or c.found or Waystones.offering_id(c) < 0 or Waystones.has_riddle(c):
 			continue
 		if s == null or Waystones.horizontal_distance(sp.position, c.pos) < Waystones.horizontal_distance(sp.position, s.pos):
 			s = c
@@ -24386,7 +24389,7 @@ func _test_solo_rules_and_days() -> void:
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
 		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false,
-		WS.RULE_ANIMALS: false}},
+		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())
@@ -25545,7 +25548,12 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.piste_key() == "waystone:piste.waystones" and not hud.is_piste_finishing(), "la Pierre-Mère vue : pas encore")
-	all_done["entries"][Journal.PIERRES]["waystone:stone.4_4"] = {"day": 1}
+	# Une pierre à offrande : celles à énigme ne donnent pas de piste.
+	var offered: Array = _game.waystones.stones.keys().filter(func(k: String) -> bool:
+		var c: Waystones.Stone = _game.waystones.stones[k]
+		return k != WS.MOTHER_KEY and not c.lit and not Waystones.has_riddle(c))
+	offered.sort()
+	all_done["entries"][Journal.PIERRES][offered[0]] = {"day": 1}
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
@@ -25556,7 +25564,7 @@ func _test_solo_journal_panel() -> void:
 		await _frames(3)
 	await piste_struck.call()
 	# Tant qu'elle attend son offrande, c'est d'elle qu'on parle.
-	var asleep: Waystones.Stone = _game.waystones.stones["waystone:stone.4_4"]
+	var asleep: Waystones.Stone = _game.waystones.stones[offered[0]]
 	check(hud.piste_key().begins_with(asleep.key) and hud.piste_text().contains(Blocks.get_display_name(Waystones.offering_id(asleep))),
 		"la pierre trouvée passe avant (%s : %s)" % [hud.piste_key(), hud.piste_text()])
 	asleep.lit = true

@@ -95,8 +95,9 @@ sert rarement est un cran plus loin, dans la même feuille.
 - **La liste** : un clic ouvre. Dessous, la dernière partie et les règles ; un état prend cette
   place, en toutes lettres et en italique, jamais par la couleur seule. « ••• » (ou le clic
   droit) mène à la fiche.
-- **La fiche** (`WorldCard`) : reprendre, renommer, dupliquer, revenir en arrière, mettre à la
-  corbeille. Une question à la fois ; le clavier se pose toujours sur ce qui ne change rien.
+- **La fiche** (`WorldCard`) : reprendre, renommer, dupliquer, revenir en arrière, ses options, mettre
+  à la corbeille. Une option change `world.json` seul, d'un seul renommage, monde pris et relu
+  (`WorldShelf.set_options`) : une coupure laisse l'ancien réglage ou le nouveau. Une question à la fois ; le clavier se pose toujours sur ce qui ne change rien.
 - **La corbeille** (`TrashPage`) ne se montre que s'il y a quelque chose dedans. Elle ne se vide
   jamais seule. Un monde dont le dossier a disparu y laisse ses copies : le récupérer le refait.
 - **Rien n'est éteint parce qu'un monde est « ouvert ailleurs ».** L'état montré a pu changer :

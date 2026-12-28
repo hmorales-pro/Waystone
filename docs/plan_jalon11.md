@@ -2,7 +2,8 @@
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
 b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
-qui touche un arbre, puis 41 pour la terre remuée). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+qui touche un arbre, puis 41 pour la terre remuée). Le voyage entre pierres de chemin l'est aussi
+(b2.1 et b2.2, protocole 42). Restent les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -665,7 +666,7 @@ Une référence durable à un radeau passe **toujours par la clé du propriétai
 
 Deux livraisons, dans cet ordre : **b1**, la pierre de passage, **construite** (a à g, j et k ;
 protocole 38) ; **b2**, le voyage entre pierres de chemin rallumées, option du monde éteinte par
-défaut, **à construire** (h et i). b1 est entière sans b2. Dans les deux cas le
+défaut, **construite** (h et i ; protocole 42). b1 est entière sans b2. Dans les deux cas le
 serveur décide **au moment de partir**, jamais d'après ce que l'écran montrait.
 
 #### a) Fabriquer, poser, prendre
@@ -901,7 +902,9 @@ Règle `waystone:waystone_travel`, **fausse dans les deux préréglages**.
   autres.
 - **Arrivée dans la zone protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la
   plus proche de son pied dans le volume gardé (`Waystones.stone_guard`, `mother_guard`), pas dans
-  un radeau : personne n'y bâtit, donc personne ne la bouche. On regarde la pierre.
+  un radeau : personne n'y bâtit, donc personne ne la bouche. On regarde la pierre, un peu de côté
+  (`Player.STONE_LOOK_ASIDE`) : de face, à un pas, elle remplissait l'écran.
+- Partir ferme la carte de texte qu'on relisait ; une autre carte attend que le voile se lève.
 - Option éteinte : rien ne change, au mot près.
 
 | # | Contrôle | Phrase |

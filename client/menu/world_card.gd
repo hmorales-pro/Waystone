@@ -1,9 +1,9 @@
 class_name WorldCard
 extends VBoxContainer
 ## La fiche d'un monde, un cran après la liste du menu : le reprendre, le renommer, le
-## dupliquer, revenir à l'une de ses copies, le mettre à la corbeille. Quatre vues dans
-## la même feuille, une seule chose à la fois : la fiche, son nouveau nom, ses copies, et
-## le « oui » d'un retour en arrière. Échap et « Retour » remontent d'une vue, puis
+## dupliquer, changer ses options, revenir à l'une de ses copies, le mettre à la corbeille.
+## Cinq vues dans la même feuille, une seule chose à la fois : la fiche, son nouveau nom, ses
+## options (WorldOptions), ses copies, et le « oui » d'un retour en arrière. Échap et « Retour » remontent d'une vue, puis
 ## rendent la liste. Le clavier se pose toujours sur ce qui ne change rien.
 ## Aucun geste ne s'éteint parce que le monde est ouvert ailleurs : chacun regarde où il
 ## en est quand on le demande (WorldShelf), et la fiche dit ce qui n'a pas pu se faire.
@@ -17,7 +17,7 @@ signal world_renamed(from: String, to: String)
 ## Une autre vue vient de se montrer (le menu y ignore la fin d'un double-clic).
 signal turned
 
-enum View { CARD, RENAME, COPIES, CONFIRM }
+enum View { CARD, RENAME, COPIES, CONFIRM, OPTIONS }
 
 const TITLE_STROKE_WIDTH := 90.0
 const GAP := 10
@@ -65,6 +65,7 @@ func show_view(v: View, copy := {}, said := "", offers := []) -> void:
 		View.RENAME: _build_rename()
 		View.COPIES: _build_copies()
 		View.CONFIRM: _build_confirm()
+		View.OPTIONS: _build_options()
 	add_child(news)
 	move_child(news, 1) # sous le titre
 	MenuPage.focus_first(self)
@@ -114,7 +115,10 @@ func _build_card() -> void:
 		add_child(play)
 		add_child(MenuPage.pair(other_name, MenuPage.button(WorldTexts.DUPLICATE, _duplicate)))
 		MenuPage.down(play, other_name)
-		add_child(MenuPage.button(WorldTexts.GO_BACK, _enter.bind(View.COPIES), &"", not copies.is_empty()))
+		var options := MenuPage.button(WorldTexts.OPTIONS_BUTTON, _enter.bind(View.OPTIONS))
+		add_child(MenuPage.pair(options,
+			MenuPage.button(WorldTexts.GO_BACK, _enter.bind(View.COPIES), &"", not copies.is_empty())))
+		MenuPage.down(other_name, options)
 		add_child(MenuPage.text(WorldTexts.copies_note(copies), UiStyle.NOTE_LABEL))
 	add_child(HSeparator.new())
 	add_child(MenuPage.footer(back, MenuPage.button(WorldTexts.TRASH, _throw_away, UiStyle.QUIET_BUTTON)))
@@ -161,6 +165,15 @@ func _judge_name() -> void:
 	yes.focus_mode = Control.FOCUS_NONE if yes.disabled else Control.FOCUS_ALL
 
 
+func _build_options() -> void:
+	add_child(MenuPage.title(WorldTexts.OPTIONS_TITLE, TITLE_STROKE_WIDTH))
+	var page := WorldOptions.new(world, WorldShelf.options(world))
+	page.changed.connect(_set_option)
+	add_child(page)
+	add_child(HSeparator.new())
+	add_child(MenuPage.footer(back))
+
+
 func _build_copies() -> void:
 	add_child(MenuPage.title(WorldTexts.COPIES_TITLE, TITLE_STROKE_WIDTH))
 	add_child(MenuPage.text(WorldTexts.COPIES_INTRO % WorldTexts.shown(world), &"Label"))
@@ -195,7 +208,7 @@ func _build_confirm() -> void:
 
 # --- Gestes ------------------------------------------------------------------------------
 
-## Vers son nouveau nom, ou ses copies : pas la peine d'y aller si le monde est tenu. Le
+## Vers son nouveau nom, ses options ou ses copies : pas la peine d'y aller si le monde est tenu. Le
 ## geste, lui, regardera de nouveau.
 func _enter(v: View) -> void:
 	var found: WorldHold.Found = await work.call(WorldTexts.A_MOMENT, WorldHold.look.bind(WorldSave.world_dir(world), WS.HOLD_LOOK_WAIT_MS))
@@ -215,6 +228,16 @@ func _rename() -> void:
 	if done["ok"] and done["name"] != from:
 		world_renamed.emit(from, done["name"])
 	open(done["name"], WorldTexts.why(done["why"], from))
+
+
+## La page montre toujours ce qui est écrit : refusée, la case revient d'elle-même.
+func _set_option(key: String, on: bool) -> void:
+	var done: Dictionary = await work.call(WorldTexts.A_MOMENT, WorldShelf.set_options.bind(world, {key: on}))
+	if done["why"] == WorldShelf.Why.GONE:
+		open(world, WorldTexts.why(done["why"], world))
+		return
+	show_view(View.OPTIONS, {}, WorldTexts.OPTION_KEPT if done["ok"] else WorldTexts.why(done["why"], world))
+	MenuPage.focus((find_children("*", "WorldOptions", true, false)[0] as WorldOptions).box_of(key))
 
 
 func _duplicate() -> void:

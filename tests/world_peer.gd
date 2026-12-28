@@ -15,7 +15,7 @@ const HERE := "Mon archipel"
 const A := Vector3i(600, 150, 600)
 const READY := "pret"
 const DONE := "fini"
-const GESTURES: Array[String] = ["copie", "retour", "renommer", "corbeille", "dupliquer", "vider", "recuperer"]
+const GESTURES: Array[String] = ["copie", "retour", "renommer", "corbeille", "dupliquer", "vider", "recuperer", "options"]
 const RACE_STEP := 0.11
 const RACE_TURNS := 150
 
@@ -117,8 +117,12 @@ func _lay(dir: String, files: Dictionary) -> void:
 		_put(dir.path_join(rel), files[rel])
 
 
+## Le « .tmp » d'une écriture coupée, à côté de `world.json` entier, ne compte pas : la
+## sauvegarde suivante l'écrase.
 func _mark(dir: String) -> String:
 	var files: Variant = WorldBackups.read_all(dir)
+	if files != null and files.has("world.json"):
+		files.erase("world.json.tmp")
 	return "RIEN" if files == null else ("PAS UN MONDE" if not files.has("world.json") else WorldBackups.print_of(files).left(8))
 
 
@@ -392,7 +396,10 @@ func _judge_coupures() -> void:
 			var copies := _good_copies()
 			if copies.has("ABÎMÉE") or not Array(WorldShelf._jobs()).all(WorldShelf._is_waiting) or not WorldShelf._doomed().is_empty():
 				bad.append([i, "copies", copies, WorldShelf._jobs()])
-			if gesture != "copie" and not mine in (s[0] + s[1]).map(func(x: Array) -> String: return x[1]) + copies:
+			if gesture == "options": # rien d'autre que world.json, ancien ou nouveau
+				if _body(WorldSave.world_dir(HERE)) != _body_of(_world("moi")):
+					bad.append([i, "monde changé"])
+			elif gesture != "copie" and not mine in (s[0] + s[1]).map(func(x: Array) -> String: return x[1]) + copies:
 				bad.append([i, "le monde d'aujourd'hui a disparu"])
 			var refused := _reopen_all()
 			if not refused.is_empty():
@@ -448,6 +455,7 @@ func _geste() -> void:
 		"dupliquer": func() -> Dictionary: return WorldShelf.make_double(HERE),
 		"vider": func() -> Dictionary: return WorldShelf.empty_bin(["Vieux~1"]),
 		"recuperer": func() -> Dictionary: return WorldShelf.take_back("Vieux~1"),
+		"options": func() -> Dictionary: return WorldShelf.set_options(HERE, {WS.RULE_WAYSTONE_TRAVEL: true}),
 	}
 	WorldHold.tick_ms = 1 # sinon, l'attente du témoin ferait l'essentiel du geste
 	var killer := Thread.new()

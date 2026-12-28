@@ -1,7 +1,8 @@
 class_name TravelPanel
 extends CenterContainer
 ## « Où aller ? » (jalon 11) : E devant une pierre de passage qui mène à plusieurs lieux
-## (PassageBook.at_stone). Une ligne par lieu : son nom, chez qui, quel pays, de quel côté. Ceux où
+## (PassageBook.at_stone), ou devant une pierre de chemin rallumée si le monde a cette option :
+## la relire vient alors en tête. Une ligne par lieu : son nom, chez qui, quel pays, de quel côté. Ceux où
 ## l'on ne peut pas encore aller viennent après, en texte, avec ce qui manque. Un clic, ou
 ## les flèches et Entrée ; Échap, ou E encore, ferme. Le HUD la tient à jour
 ## (Hud._refresh_places) ; choisir n'est qu'une demande au serveur (Player.travel).
@@ -10,6 +11,8 @@ extends CenterContainer
 ## carnet et de la page des touches ouvrent ceux-là à sa place.
 
 signal chosen(place: Dictionary)
+## Relire la pierre de chemin, plutôt que partir.
+signal read
 signal closed
 
 const TITLE := "Où aller ?"
@@ -19,6 +22,7 @@ const SHUT_TEXTS := {
 	Passages.Shut.NO_STONE: "pas encore de pierre de passage",
 }
 const ROW_GAP := 6
+const READ := "Read"
 ## Lignes montrées au moins ; les autres défilent.
 const ROWS_LEAST := 3
 ## Ouverte, ou refaite, à l'instant : ce clic visait autre chose (ms).
@@ -46,9 +50,11 @@ func _ready() -> void:
 
 
 ## Montre `places`, déjà dans l'ordre (Passages.from_here) et dont l'un au moins est ouvert,
-## vus de `eye` ; ou les met à jour : le lieu choisi au clavier le reste.
-func open(places: Array[Dictionary], eye: Vector3) -> void:
+## vus de `eye` ; ou les met à jour : le lieu choisi au clavier le reste. `reading` : les
+## mots du bouton qui relit la pierre, "" s'il n'y en a pas.
+func open(places: Array[Dictionary], eye: Vector3, reading := "") -> void:
 	var rows := places.map(func(place: Dictionary) -> Array: return [place["id"], place["key"], place["name"], place["shut"], note_of(place, eye)])
+	rows.append(reading)
 	if visible and rows == _shown:
 		return
 	var held: String = String(get_viewport().gui_get_focus_owner().name) if visible and get_viewport().gui_get_focus_owner() != null else ""
@@ -57,6 +63,11 @@ func open(places: Array[Dictionary], eye: Vector3) -> void:
 	visible = true
 	MenuPage.clear(_box)
 	_box.add_child(UiStroke.title(TITLE, BasePanel.TITLE_STROKE_WIDTH))
+	var first: Button = null
+	if reading != "":
+		first = MenuPage.button(reading, func() -> void: read.emit())
+		first.name = READ
+		_box.add_child(first)
 	var lines: Array[Control] = []
 	for i in places.size():
 		lines.append(_row(places[i], rows[i][-1]))
@@ -67,6 +78,8 @@ func open(places: Array[Dictionary], eye: Vector3) -> void:
 	_box.add_child(close)
 	_fit()
 	var line := _box.find_child(held, true, false) as Button if not held.is_empty() else null
+	if line == null:
+		line = first
 	MenuPage.focus(line if line != null else lines.filter(func(c: Control) -> bool: return c is Button)[0])
 
 
@@ -88,7 +101,7 @@ static func note_of(place: Dictionary, eye: Vector3) -> String:
 func _row(place: Dictionary, note: String) -> Control:
 	var open_there: bool = place["shut"] == Passages.Shut.NO
 	var row: Control = Button.new() if open_there else Control.new()
-	row.name = "Place_%d" % place["id"]
+	row.name = _row_name(place["id"], place["key"])
 	row.custom_minimum_size.y = WorldRow.HEIGHT
 	row.add_child(WorldRow.two_lines(place["name"], UiStyle.label(note, UiStyle.NOTE_LABEL if open_there else UiStyle.AWAY_LABEL)))
 	if open_there:
@@ -138,9 +151,19 @@ func paper_rect() -> Rect2:
 	return _panel.get_global_rect()
 
 
-## La ligne du lieu `id` : un bouton s'il est ouvert, sinon du texte ; null : aucune.
-func get_row(id: int) -> Control:
-	return _box.find_child("Place_%d" % id, true, false)
+static func _row_name(id: int, key: String) -> String:
+	return ("Place_%d" % id if key == "" else "Stone_" + key).validate_node_name()
+
+
+## La ligne de la base `id`, ou de la pierre de chemin `key` : un bouton si ce lieu est ouvert,
+## sinon du texte ; null : aucune.
+func get_row(id: int, key := "") -> Control:
+	return _box.find_child(_row_name(id, key), true, false)
+
+
+## Le bouton qui relit la pierre de chemin ; null : aucun.
+func read_button() -> Button:
+	return _box.find_child(READ, true, false)
 
 
 ## Textes affichés, de haut en bas (pour les tests).

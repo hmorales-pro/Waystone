@@ -54,7 +54,8 @@ var _asked_travel: Variant = null
 ## E en visant un totem : ouvrir le panneau de sa base.
 signal base_panel_requested(base_id: int)
 ## E en visant une pierre de passage qui mène à plusieurs lieux (sa case) : la liste.
-signal places_requested(from: Vector3i)
+## `from` : la case d'une pierre de passage, ou la clé d'une pierre de chemin.
+signal places_requested(from: Variant)
 ## E en visant une pierre de chemin rallumée (relire son fragment) ou la
 ## Pierre-Mère (l'écouter) : une carte de texte, chez soi seulement.
 signal text_card_requested(title: String, text: String)
@@ -651,7 +652,7 @@ func targeted_stone() -> String:
 
 ## E sur une pierre visée : endormie, l'offrande (demandée au serveur, rien
 ## de prédit) ; rallumée, relire son fragment ; la Pierre-Mère, l'écouter
-## (cartes de texte, chez soi seulement). Un bloc de pierre absent de la
+## (read_stone) ; ou, si elle mène à une autre (option du monde), « Où aller ? ». Un bloc de pierre absent de la
 ## liste reçue (pierres sans état chez l'hôte, pierre d'un pack absent) part
 ## aussi au serveur, qui explique. Vrai si une pierre était visée.
 func interact_with_stone() -> bool:
@@ -659,23 +660,37 @@ func interact_with_stone() -> bool:
 	if t == null:
 		return false
 	var key := targeted_stone()
-	if key == WS.MOTHER_KEY:
-		text_card_requested.emit(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY), waystones.mother_words())
-		return true
 	if key.is_empty():
 		if world != null and Waystones.is_stone_block(world.get_block(t)):
 			offer(t)
 			return true
 		return false
-	var s: Waystones.Stone = waystones.stones[key]
-	if not s.lit:
+	if key != WS.MOTHER_KEY and not (waystones.stones[key] as Waystones.Stone).lit:
 		offer(t)
-	elif s.fragment.is_empty():
+	elif stone_leads_on(key):
+		places_requested.emit(key)
+	else:
+		read_stone(key)
+	return true
+
+
+## Vrai si la pierre de chemin `key` mène à une autre (PassageBook.stone_places).
+func stone_leads_on(key: String) -> bool:
+	return passages != null and not passages.stone_places(key).is_empty()
+
+
+## Relire la pierre rallumée `key`, ou écouter la Pierre-Mère (cartes de texte, chez soi
+## seulement).
+func read_stone(key: String) -> void:
+	if key == WS.MOTHER_KEY:
+		text_card_requested.emit(CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY), waystones.mother_words())
+		return
+	var s: Waystones.Stone = waystones.stones[key]
+	if s.fragment.is_empty():
 		text_card_requested.emit(Waystones.stone_name(s), FADED_FRAGMENT_TEXT)
 	else:
 		text_card_requested.emit(CarnetContent.name_of(Journal.FRAGMENTS, s.fragment),
 			CarnetContent.text_of(Journal.FRAGMENTS, s.fragment))
-	return true
 
 
 ## Offrande à la pierre dont la colonne contient `cell` : on se lève (fin de
@@ -724,15 +739,19 @@ func eye_position() -> Vector3:
 	return global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT
 
 
-## Passer de la pierre `from` au lieu `place` (Passages) : seulement une demande, le serveur
+## Passer de la pierre `from` (sa case, ou la clé d'une pierre de chemin) au lieu `place`
+## (Passages) : seulement une demande, le serveur
 ## vérifie tout, puis nous pose là-bas (teleport) ou dit pourquoi non.
-func travel(from: Vector3i, place: Dictionary) -> void:
+func travel(from: Variant, place: Dictionary) -> void:
 	if avatar != null:
 		avatar.stop_emote()
 	if server == null:
 		return
 	_asked_travel = place["at"] # avant de demander : chez l'hôte, la réponse vient aussitôt
-	server.request_passage.rpc_id(WS.SERVER_PEER_ID, from, place["id"], global_position)
+	if place["kind"] == Passages.KIND_STONE:
+		server.request_waystone_travel.rpc_id(WS.SERVER_PEER_ID, from, place["key"], global_position)
+	else:
+		server.request_passage.rpc_id(WS.SERVER_PEER_ID, from, place["id"], global_position)
 
 
 ## Un passage demandé, refusé ou tu, n'a plus de réponse à attendre : le déplacement qui vient
@@ -942,7 +961,7 @@ func teleport(pos: Vector3, raft: Raft = null, local := Vector3.ZERO) -> void:
 	landing = _asked_travel if raft == null and _asked_travel != null and _is_beside(pos, _asked_travel) else null
 	_asked_travel = null
 	if landing != null:
-		_look_at_water(landing)
+		_look_at_stone(landing)
 
 
 ## Vrai si un passage vers la pierre `stone` pose les pieds en `feet` (Standing.nearest).
@@ -951,11 +970,34 @@ static func _is_beside(feet: Vector3, stone: Vector3i) -> bool:
 	return off[off.max_axis_index()] <= WS.BASE_RESPAWN_SEARCH
 
 
-## Arrivé par la pierre `stone`, on regarde l'eau d'où l'on vient.
-func _look_at_water(stone: Vector3i) -> void:
-	var way := Vector3(stone) + Blocks.light_place(Blocks.PASSAGE_STONE) - eye_position()
+## Où l'on regarde une pierre de chemin en arrivant (blocs, depuis son pied), et de quelle part
+## de sa demi-largeur on s'en écarte : assez pour voir le pays à côté, sans cesser de la viser.
+const STONE_LOOK := Vector3(0.5, 1.5, 0.5)
+const STONE_LOOK_ASIDE := 0.7
+
+
+## Arrivé par la pierre `stone`, on regarde l'eau d'où l'on vient ; ou la pierre de chemin, qui
+## remplirait l'écran, et ce qu'il y a à sa droite.
+func _look_at_stone(stone: Vector3i) -> void:
+	var on_way := waystones != null and (not waystones.stone_at_column(stone).is_empty() or waystones.is_mother_block(stone))
+	var way := Vector3(stone) + (STONE_LOOK if on_way else Blocks.light_place(Blocks.PASSAGE_STONE)) - eye_position()
 	rotation.y = atan2(-way.x, -way.z)
 	head.rotation.x = atan2(way.y, Vector2(way.x, way.z).length())
+	if on_way:
+		rotation.y -= STONE_LOOK_ASIDE * half_width_of(stone, eye_position())
+
+
+## Demi-largeur (radians) de la colonne d'un bloc en `cell`, vue de `eye` : jusqu'au plus proche
+## de ses deux bords.
+static func half_width_of(cell: Vector3i, eye: Vector3) -> float:
+	var middle := Vector2(cell.x + 0.5 - eye.x, cell.z + 0.5 - eye.z)
+	var left := 0.0
+	var right := 0.0
+	for corner: Vector2 in [Vector2(-0.5, -0.5), Vector2(-0.5, 0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5)]:
+		var turn := middle.angle_to(middle + corner)
+		left = minf(left, turn)
+		right = maxf(right, turn)
+	return minf(-left, right)
 
 
 func _hold_berth() -> void:

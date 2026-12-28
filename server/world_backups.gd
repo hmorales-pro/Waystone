@@ -335,6 +335,16 @@ static func is_first_of_version(folder: String) -> bool:
 	return true
 
 
+## Pourquoi copier le monde avant d'y toucher (VERSION, OPENED), et s'il faut attendre que ce
+## soit fait : [raison, attendre]. `bare` : il n'avait pas de lien (LINK), il vient d'un jeu
+## qui ne faisait pas de copies. La première d'un double s'attend aussi, mais elle ne se dit
+## pas « d'avant la mise à jour ». WorldGuard, à l'ouverture, et WorldShelf.set_options.
+static func reason_for_opening(folder: String, bare: bool) -> Array:
+	var first := is_first_of_version(folder)
+	var updated := first and (bare or entries(folder).any(func(e: Dictionary) -> bool: return e["state"] == OK))
+	return [VERSION if updated else OPENED, first]
+
+
 # --- À qui sont les copies -----------------------------------------------------------------------
 
 ## Dossier de copies que désigne le monde `dir`, "" sans lien lisible.

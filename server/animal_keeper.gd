@@ -414,6 +414,17 @@ func _herd_of(cell: Vector2i) -> Variant:
 	return _proposals.get(cell)
 
 
+## Troupeau que la cellule `cell` a, ou aurait si un joueur s'en approchait, dans le
+## monde tel qu'il est ; {} sans (énigme du compagnon : WaystoneKeeper.deer_herd).
+func herd_in(cell: Vector2i) -> Dictionary:
+	var awake: Herd = herds.get(HerdSites.cell_key(cell))
+	if awake != null:
+		return awake.data
+	if not _welcome.is_empty() and _welcome["cell"] == cell:
+		return _welcome
+	return HerdSites.ordinary_herd(server.world.shape, server.spawn_point, cell, registry, accepts)
+
+
 func _propose(cell: Vector2i) -> void:
 	_proposals[cell] = HerdSites.ordinary_herd(server.world.shape, server.spawn_point, cell, registry)
 
