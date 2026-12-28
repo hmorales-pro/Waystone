@@ -1804,7 +1804,31 @@ func handle_passage(peer_id: int, from: Vector3i, base_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	var refusal := travel_keeper.pass_to_base(p, from, base_id)
+	return _tell_travel(peer_id, travel_keeper.pass_to_base(p, from, base_id))
+
+
+## Au pied de la pierre de chemin `from_key`, rallumée : aller à celui de `to_key` (option du
+## monde, WorldRules.waystone_travel). Le reste comme request_passage.
+@rpc("any_peer", "call_local", "reliable")
+func request_waystone_travel(from_key: String, to_key: String, player_pos: Vector3) -> void:
+	if not _admit(&"request_waystone_travel"):
+		return
+	var p := get_player(_sender())
+	if p.waits_ashore or p.waits_aboard or _moves_too_soon(p):
+		return
+	_update_position(p.peer_id, player_pos)
+	handle_waystone_travel(p.peer_id, from_key, to_key)
+
+
+## Comme handle_passage.
+func handle_waystone_travel(peer_id: int, from_key: String, to_key: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	return _tell_travel(peer_id, travel_keeper.pass_to_stone(p, from_key, to_key))
+
+
+func _tell_travel(peer_id: int, refusal: String) -> String:
 	if refusal != "" and not TravelKeeper.SILENT.has(refusal):
 		game.receive_message.rpc_id(peer_id, refusal)
 	return refusal

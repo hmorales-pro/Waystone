@@ -65,6 +65,10 @@ const BREATH_STUCK_TEXT := "À bout de souffle : cherche un passage vers la surf
 ## Devant une pierre de passage, et quand on en tient une (jalon 11).
 const PASSAGE_GO := "rejoindre « %s »"
 const PASSAGE_CHOOSE := "choisir où aller"
+## Devant une pierre de chemin rallumée ; et quand elle mène à une autre (option du monde).
+const STONE_READ := "relire la pierre"
+const MOTHER_READ := "écouter la Pierre-Mère"
+const OR_TRAVEL := ", ou voyager"
 const PASSAGE_PLACE := "poser la pierre de passage"
 ## Ce que le jeu en dit, la Pierre-Mère une fois embrasée : une annonce, puis des pistes à
 ## qui a deux bases (passage_piste).
@@ -109,7 +113,8 @@ var home_raft_getter: Callable
 var base_panel: BasePanel
 ## « Où aller ? », et la pierre de passage devant laquelle elle s'est ouverte.
 var travel_panel: TravelPanel
-var _travel_from := Vector3i.ZERO
+## La case d'une pierre de passage, ou la clé d'une pierre de chemin.
+var _travel_from: Variant = Vector3i.ZERO
 var map_view: MapView
 var bag_panel: BagPanel
 ## Le carnet de route à l'écran (J).
@@ -383,6 +388,9 @@ func _ready() -> void:
 	travel_panel.chosen.connect(func(place: Dictionary) -> void:
 		travel_panel.close_panel()
 		player.travel(_travel_from, place))
+	travel_panel.read.connect(func() -> void:
+		travel_panel.close_panel()
+		player.read_stone(_travel_from))
 	bag_panel = BagPanel.new()
 	bag_panel.name = "BagPanel"
 	add_child(bag_panel)
@@ -1205,8 +1213,9 @@ func _refresh_base_panel(base_id: int) -> void:
 		base_id == _home_base())
 
 
-## « Où aller ? », devant la pierre de passage `from` (E, quand elle mène à plusieurs lieux).
-func open_places(from: Vector3i) -> void:
+## « Où aller ? », devant la pierre de passage `from` (E, quand elle mène à plusieurs lieux),
+## ou la pierre de chemin de clé `from` (Player.stone_leads_on).
+func open_places(from: Variant) -> void:
 	set_map_visible(false)
 	base_panel.close_panel()
 	bag_panel.close_bag()
@@ -1221,6 +1230,13 @@ func open_places(from: Vector3i) -> void:
 ## n'est plus là, ni à portée.
 func _refresh_places() -> void:
 	var eye := player.eye_position()
+	if _travel_from is String:
+		if player.passages.stone_in_reach(_travel_from, eye):
+			var said := MOTHER_READ if _travel_from == WS.MOTHER_KEY else STONE_READ
+			travel_panel.open(Passages.from_here(player.passages.stone_places(_travel_from), eye), eye, said.left(1).to_upper() + said.substr(1))
+		else:
+			travel_panel.close_panel()
+		return
 	var there := BlockInteraction.within_reach(eye, _travel_from, WS.REACH_TOLERANCE) and Blocks.is_passage(world.get_block(_travel_from))
 	var places := Passages.from_here(player.passages.base_places(_travel_from), eye)
 	if there and Passages.open_count(places) > 0:
@@ -1907,11 +1923,12 @@ func stone_hint() -> Array[Dictionary]:
 	var key := player.targeted_stone()
 	if key.is_empty():
 		return []
+	var on := OR_TRAVEL if player.stone_leads_on(key) else ""
 	if key == WS.MOTHER_KEY:
-		return [_gesture(["interact"], "écouter la Pierre-Mère")]
+		return [_gesture(["interact"], MOTHER_READ + on)]
 	var s: Waystones.Stone = waystones.stones[key]
 	if s.lit:
-		return [_gesture(["interact"], "relire la pierre")]
+		return [_gesture(["interact"], STONE_READ + on)]
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return [_gesture([], Waystones.OFFERING_UNKNOWN_TEXT)]
