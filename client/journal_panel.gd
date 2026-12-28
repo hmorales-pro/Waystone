@@ -7,8 +7,9 @@ extends Control
 ##
 ## - En-tête : « Carnet de route de Léa » (page de gauche) ; « Jour 12 du
 ##   monde · 6 jours de voyage » (page de droite).
-## - Six onglets en rubans sur le bord droit, chacun avec son nom :
-##   Contrées, Matières, Savoir-faire, Pierres, Bêtes, Voyages.
+## - Les onglets en rubans sur le bord droit, chacun avec son nom : Contrées,
+##   Matières, Savoir-faire, Pierres, Bêtes, Créatures (seulement quand on en a
+##   rencontré une : avant, le carnet n'en dit rien), Voyages.
 ## - Page de gauche : la liste ; page de droite : le détail de l'entrée
 ##   choisie. Une entrée notée : icône, nom, « jour N » ; une page encore
 ##   vide : « …… » puis son indice entre guillemets, au crayon (gris ET
@@ -40,16 +41,16 @@ signal closed
 ## le carnet et la partie fait passer l'aurore (client/aurora.gd).
 signal aurora_requested
 
-enum Tab { REGIONS, MATERIALS, SKILLS, STONES, BEASTS, TRAVELS }
-const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Voyages"]
+enum Tab { REGIONS, MATERIALS, SKILLS, STONES, BEASTS, GREAT, TRAVELS }
+const TAB_NAMES: Array[String] = ["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Créatures", "Voyages"]
 ## Catégorie du carnet listée par chaque onglet ("" : Voyages ; Pierres :
 ## les pierres, puis les fragments).
 const TAB_CATEGORIES: Array[String] = [Journal.CONTREES, Journal.MATIERES, Journal.SAVOIR_FAIRE, Journal.PIERRES,
-	Journal.BETES, ""]
+	Journal.BETES, Journal.GRANDES, ""]
 ## Couleur de chaque ruban, et de la couverture (palette du Passeur). Pierres :
 ## le turquoise des pierres de chemin.
 const TAB_COLOR_KEYS: Array[String] = ["waystone:rouille", "waystone:sapin", "waystone:marine", "waystone:lagon",
-	"waystone:mousse", "waystone:ocre"]
+	"waystone:mousse", "waystone:noisette", "waystone:ocre"]
 const COVER_COLOR_KEY := "waystone:noisette"
 ## Plein des symboles d'une pierre rallumée et de la Mère embrasée (le code
 ## froid / chaud des pierres, assez foncé pour le papier).
@@ -306,11 +307,18 @@ func is_new(cat: String, key: String) -> bool:
 ## Un autre onglet s'ouvre en haut de ses deux pages (Voyages : le jour le
 ## plus récent).
 func select_tab(t: int) -> void:
-	tab = posmod(t, TAB_NAMES.size())
+	t = posmod(t, TAB_NAMES.size())
+	if not is_tab_shown(t): # un ruban absent se saute, dans le sens où l'on va
+		t = posmod(t + (-1 if t < tab and tab - t == 1 else 1), TAB_NAMES.size())
+	tab = t
 	selected = 0
 	_list_scroll.scroll_vertical = 0
 	_detail_scroll.scroll_vertical = 0
 	refresh(false)
+
+
+func is_tab_shown(t: int) -> bool:
+	return t != Tab.GREAT or not page_entries(t, journal, false).is_empty()
 
 
 func select_entry(i: int) -> void:
@@ -418,6 +426,8 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 		return stone_entries(j, ws)
 	if cat == Journal.BETES:
 		return beast_entries(j, rules)
+	if cat == Journal.GRANDES and (j == null or not CarnetContent.keys_of(cat).any(func(k: String) -> bool: return j.has(cat, k))):
+		return out
 	if cat != Journal.SAVOIR_FAIRE:
 		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
 		return out
@@ -1003,6 +1013,8 @@ func _icon(cat: String, key: String, side: float) -> Control:
 		return JournalMark.create(JournalMark.Kind.COLOR_BLOT, side, region_color(key))
 	if cat == Journal.FRAGMENTS:
 		return JournalMark.create(JournalMark.Kind.SPIRAL, side)
+	if cat == Journal.GRANDES:
+		return JournalMark.create(JournalMark.Kind.STAR_LIT, side, WS.AVATAR_PALETTE[MOTHER_LIT_COLOR_KEY])
 	if cat == Journal.BETES:
 		return AnimalIcons.swatch(key, side)
 	if cat == Journal.PIERRES:
@@ -1080,6 +1092,9 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 					_detail.add_child(_label(line, WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			for fact: Array in beast_facts(j, key):
 				_detail.add_child(_dated_row(fact[0], fact[1]))
+			if day > 0:
+				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day, "Première rencontre"), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
+		Journal.GRANDES:
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day, "Première rencontre"), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.PIERRES:
@@ -1469,11 +1484,14 @@ func _fit_title() -> void:
 
 
 func _layout_ribbons() -> void:
+	var row := 0
 	for i in _ribbons.size():
 		var b := _ribbons[i]
+		b.visible = is_tab_shown(i)
 		var on := i == tab
 		var w := RIBBON_WIDTH + (RIBBON_SELECTED_EXTRA if on else 0.0)
-		b.position = Vector2(_book.end.x - COVER_BORDER / 2.0, _book.position.y + RIBBON_TOP + i * (RIBBON_HEIGHT + RIBBON_GAP))
+		b.position = Vector2(_book.end.x - COVER_BORDER / 2.0, _book.position.y + RIBBON_TOP + row * (RIBBON_HEIGHT + RIBBON_GAP))
+		row += int(b.visible)
 		b.size = Vector2(w, RIBBON_HEIGHT)
 		var color := ribbon_color(TAB_COLOR_KEYS[i])
 		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:

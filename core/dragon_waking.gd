@@ -16,6 +16,8 @@ const SPEED := 12.3
 const FLY_LEAST := 9.0
 const FLY_MOST := 22.0
 const SETTLE := 4.5
+## Écart (radians) entre son arrivée et le cap où il se pose.
+const SIDEWAYS := 1.6
 const STEPS := 14 # points de la courbe entre deux points donnés
 
 var start := 0.0
@@ -81,7 +83,7 @@ class Glide:
 
 	func way_at(t: float) -> Vector3:
 		var d := eased(t / duration) * length
-		return (along(d + 1.5) - along(d - 1.5)).normalized()
+		return (along(d + 4.0) - along(d - 4.0)).normalized()
 
 
 ## `ground` : Callable(x, z) -> hauteur du sol, ou du dessus des arbres. `stone` : pied de
@@ -101,23 +103,53 @@ static func compose(at: float, p_nest: Vector3, yaw: float, spot: Dictionary, st
 		var to := stone - w.stage
 		w.face = atan2(-to.x, -to.z)
 		var ahead := Vector3(-sin(w.face), 0, -cos(w.face))
-		var before := w.stage - ahead * 24.0 + Vector3.UP * 13.0
+		# Il arrive d'où il vient, sans demi-tour serré, et finit de tourner en se posant.
+		var off := angle_difference(atan2(-ahead.x, -ahead.z), atan2(top.x - w.stage.x, top.z - w.stage.z))
+		var before := w.stage - ahead.rotated(Vector3.UP, clampf(off, -SIDEWAYS, SIDEWAYS)) * 24.0 + Vector3.UP * 13.0
 		var mid := (top + before) * 0.5 + Vector3.UP * 6.0
 		w.way_in = _cleared(PackedVector3Array([top, mid, before, w.stage]), ground, 20.0)
-	# Le tour : au-dessus de la vallée, autour de la pierre, puis chez lui.
+	# Le tour : au-dessus de la vallée, autour de la pierre, puis chez lui ; de tous ceux
+	# qui se peuvent, le plus rond.
 	var middle := stone if not spot.is_empty() else p_nest
-	var out := PackedVector3Array([w.stage])
-	var side := Vector3(-sin(w.face), 0, -cos(w.face)).rotated(Vector3.UP, 1.2)
-	out.append(w.stage + side * 17.0 + Vector3.UP * 11.0)
-	var from := atan2(out[1].z - middle.z, out[1].x - middle.x)
-	for i in 6:
-		var a := from - TAU * (i + 1) / 7.0
-		out.append(middle + Vector3(cos(a) * WS.GREAT_WAKE_TOUR, 26.0, sin(a) * WS.GREAT_WAKE_TOUR))
-	out.append(p_nest + Vector3.UP * minf(over, 14.0))
-	out.append(p_nest)
-	w.way_out = _cleared(out, ground, 14.0)
+	var best := INF
+	for turn: float in [-1.0, 1.0]:
+		for lean: float in [-1.2, -0.5, 0.5, 1.2]:
+			for count in range(3, 7):
+				var way := _tour(w, middle, turn, lean, count)
+				var bend := _sharpest(way)
+				if bend < best:
+					best = bend
+					w.way_out = way
+	w.way_out = _cleared(w.way_out, ground, 20.0)
 	w._ready()
 	return w
+
+
+static func _tour(w: DragonWaking, middle: Vector3, turn: float, lean: float, count: int) -> PackedVector3Array:
+	var side := Vector3(-sin(w.face), 0, -cos(w.face)).rotated(Vector3.UP, lean)
+	var out := PackedVector3Array([w.stage, w.stage + side * 20.0 + Vector3.UP * 11.0])
+	var from := atan2(out[1].z - middle.z, out[1].x - middle.x)
+	for i in count:
+		var a := from + turn * TAU * (i + 1) / 7.0
+		out.append(middle + Vector3(cos(a) * WS.GREAT_WAKE_TOUR, 26.0, sin(a) * WS.GREAT_WAKE_TOUR))
+	var back := out[-1] - w.nest
+	back.y = 0.0
+	out.append(w.nest + back.normalized() * 24.0 + Vector3.UP * 14.0)
+	out.append(w.nest)
+	return out
+
+
+## Plus grand virage (radians) d'une courbe vue d'en haut, sur six blocs de chemin.
+static func _sharpest(way: PackedVector3Array) -> float:
+	var g := Glide.new(way, 0.1, 0.1)
+	var out := 0.0
+	var d := 6.0
+	while d < g.length - 6.0:
+		var a := g.along(d) - g.along(d - 6.0)
+		var b := g.along(d + 6.0) - g.along(d)
+		out = maxf(out, absf(Vector2(a.x, a.z).angle_to(Vector2(b.x, b.z))))
+		d += 3.0
+	return out
 
 
 ## Relève les points d'une courbe qui passerait trop près du sol, sauf ses deux bouts.

@@ -35,8 +35,8 @@ const BONE_GARDEN := BONE_WING + 20
 const BONES := BONE_GARDEN + 1
 
 ## Les yeux, dans le repère de la tête, et leur axe.
-const EYE := Vector3(0.58, 0.27, -0.5)
-const EYE_SIZE := 0.45
+const EYE := Vector3(0.55, 0.33, -0.66)
+const EYE_SIZE := 0.43
 
 const FLY_SPINE := [[Vector3(0, -0.6, 14), 0.15, 0.12], [Vector3(0, -0.5, 11), 0.4, 0.38], [Vector3(0, -0.1, 7.4), 0.78, 0.74],
 	[Vector3(0, 0.0, 3.8), 1.35, 1.25], [Vector3(0, 0.0, 0.6), 1.7, 1.55], [Vector3(0, 0.3, -2.2), 1.6, 1.5],
@@ -331,9 +331,9 @@ func bones(eyes := 1.0, garden := Vector3.ZERO) -> Array[Transform3D]:
 	for s in 2:
 		var x := -1.0 if s == 0 else 1.0
 		out[BONE_EAR + s] = h * Transform3D(Basis(Vector3.RIGHT, v[EARS + s]) * Basis(Vector3.BACK, -x * v[EARS + s] * 0.5), Vector3(0.52 * x, 0.6, 0.35))
-		var axis := Vector3(1.0 * x, 0.12, -0.72).normalized() # vers où l'œil regarde
+		var axis := Vector3(0.80 * x, 0.14, -1.0).normalized() # vers où l'œil regarde
 		var eb := Basis.looking_at(axis)
-		out[BONE_LID + s] = h * Transform3D(eb * Basis(Vector3.RIGHT, lerpf(0.0, 1.9, eyes)), Vector3(EYE.x * x, EYE.y, EYE.z))
+		out[BONE_LID + s] = h * Transform3D(eb * Basis(Vector3.RIGHT, lerpf(0.0, 2.25, eyes)), Vector3(EYE.x * x, EYE.y, EYE.z))
 	var frames := [_frame(at[CHEST], CHEST), _frame(at[HIP], HIP)]
 	for leg in 4:
 		var f: Transform3D = frames[leg / 2]

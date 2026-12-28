@@ -2,31 +2,23 @@ class_name GreatShape
 extends RefCounted
 ## Le corps d'une grande créature : à quelle hauteur il est sous un point. Une seule
 ## réponse pour marcher dessus, viser, refuser une pose ou un coup de pioche, arrêter un
-## radeau (docs/plan_creatures.md §5.4). Pur, dans le repère du corps : origine au sol (à
+## radeau (docs/plan_creatures.md §5.4). Le dragon couché a la sienne, plus fine :
+## DragonNest. Pur, dans le repère du corps : origine au sol (à
 ## la ligne d'eau pour la tortue), -z vers la tête. Le géant n'a aucun corps à heurter ;
 ## les petits de la tortue non plus.
 
 ## Boules aplaties [milieu, demi-tailles], prises sur les dessins retenus
 ## (tools/creatures/retenues.gd ; l'écart est testé).
-const DRAGON_ASLEEP := [
-	[Vector3(0.0, 0.0, 0.2), Vector3(5.7, 2.5, 5.9)],
-	[Vector3(0.2, 1.0, 1.6), Vector3(4.4, 2.3, 3.4)]]
 const TURTLE := [[Vector3(0.0, -0.3, 0.0), Vector3(6.0, 2.7, 7.6)]]
 
 
-## Les boules de `key` pendant `activity` ; vide : rien à heurter.
-static func of(key: String, activity: int) -> Array:
-	match key:
-		GreatBeasts.DRAGON:
-			return DRAGON_ASLEEP if activity == GreatRoute.Activity.ASLEEP else []
-		GreatBeasts.TURTLE:
-			return TURTLE
-	return []
+## Les boules de `key` ; vide : rien à heurter.
+static func of(key: String) -> Array:
+	return TURTLE if key == GreatBeasts.TURTLE else []
 
 
 ## Dessus du corps `shape` au point (x, z) de son repère ; -INF à côté. `ground` : hauteur
-## du sol à cet endroit, dans le même repère : endormi, chaque anneau du dragon est posé
-## sur le sol qu'il a sous lui.
+## du sol à cet endroit, dans le même repère, pour un corps qui y est posé.
 static func top(shape: Array, x: float, z: float, ground := 0.0) -> float:
 	var out := -INF
 	for b: Array in shape:

@@ -11,8 +11,8 @@ enum Kind { STONE, LAUZE, HEAD, EYE, LID, MOSS, FLOWER, WING_BONE }
 
 ## Côtés d'un fuseau, tours entre deux anneaux, détails ; par finesse : loin, basse, moyenne, haute.
 const FINE := [
-	{"sides": 5, "skip": 3, "small": false, "moss": 0, "flowers": 0},
-	{"sides": 10, "skip": 1, "small": true, "moss": 12, "flowers": 14},
+	{"sides": 4, "skip": 3, "small": false, "moss": 0, "flowers": 0},
+	{"sides": 9, "skip": 1, "small": true, "moss": 10, "flowers": 10},
 	{"sides": 14, "skip": 1, "small": true, "moss": 20, "flowers": 30},
 	{"sides": 20, "skip": 1, "small": true, "moss": 26, "flowers": 46},
 ]
@@ -276,7 +276,7 @@ func _head() -> void:
 		_eyeball(lid, DragonPose.EYE_SIZE, sides)
 		_kind = Kind.LID
 		_bone = Vector3(DragonPose.BONE_LID + s, DragonPose.BONE_LID + s, 0)
-		_ball(lid.origin, lid.basis * Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ONE * DragonPose.EYE_SIZE * 1.07, sides, 5, Vector4.ZERO, true)
+		_ball(lid.origin, lid.basis * Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ONE * DragonPose.EYE_SIZE * 1.045, sides, 5, Vector4.ZERO, true)
 
 
 ## L'œil : une demi-boule dont l'iris se peint d'après l'écart à son axe.

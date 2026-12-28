@@ -16380,8 +16380,9 @@ func _test_journal_panel_build() -> void:
 	var joined := "\n".join(all_texts)
 	check(panel.visible and joined.contains("Carnet de route de Léa") and joined.contains("Jour 1 du monde · 0 jour de voyage"),
 		"en-tête (vide)")
-	for tab_name in JournalPanel.TAB_NAMES:
-		check(joined.contains(tab_name), "ruban « %s »" % tab_name)
+	for i in JournalPanel.TAB_NAMES.size():
+		check(panel.is_tab_shown(i) == (i != JournalPanel.Tab.GREAT) and joined.contains(JournalPanel.TAB_NAMES[i]) == panel.is_tab_shown(i),
+			"ruban « %s » (celui des créatures attend la première)" % JournalPanel.TAB_NAMES[i])
 	check(joined.contains(JournalPanel.NO_BEASTS_TEXT), "monde aux règles inconnues : pas de page de bête")
 	check(joined.contains("……  « Là où les arbres se serrent, le bois ne manque pas. »")
 		and joined.contains(JournalPanel.EMPTY_LOG_HINT) and not joined.contains("%"), "carnet vide : pages au crayon")

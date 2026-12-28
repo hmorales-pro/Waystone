@@ -28,6 +28,13 @@ func run() -> void:
 	t._test("grandes créatures : ce qui ne se lit pas reste", _test_unreadable)
 	t._test("grandes créatures : jamais sur une base ni un ouvrage", _test_free)
 	t._test("grandes créatures : chez le joueur, la même place", _test_player)
+	t._test("grandes créatures : le dos du dragon, et son dessin", _test_nest)
+	t._test("grandes créatures : le corps du dragon se tient", _test_body)
+	t._test("grandes créatures : la scène du réveil, vue de sa pierre", _test_scene)
+	t._test("grandes créatures : le nid se garde, le dos porte", _test_kept)
+	t._test("grandes créatures : quand il se réveille, et une seule fois", _test_waking)
+	t._test("grandes créatures : réveils sans pierre, sans témoin", _test_waking_alone)
+	t._test("grandes créatures : le dragon à l'écran", _test_actor)
 
 
 func _file() -> String:
@@ -185,9 +192,8 @@ func _test_clock() -> void:
 
 
 func _test_shape() -> void:
-	var asleep := GreatShape.of(GreatBeasts.DRAGON, GreatRoute.Activity.ASLEEP)
-	t.check(not asleep.is_empty() and not GreatShape.of(GreatBeasts.TURTLE, GreatRoute.Activity.MOVING).is_empty()
-		and GreatShape.of(GreatBeasts.GIANT, GreatRoute.Activity.MOVING).is_empty() and GreatShape.of("autre:chose", 0).is_empty(), "qui a un corps")
+	var asleep := GreatShape.of(GreatBeasts.TURTLE)
+	t.check(not asleep.is_empty() and GreatShape.of(GreatBeasts.GIANT).is_empty() and GreatShape.of("autre:chose").is_empty(), "qui a un corps")
 	var place := Transform3D(Basis(Vector3.UP, 1.0), Vector3(700.5, 90, 640.5))
 	t.check(GreatShape.top_at(asleep, place, 700.5, 640.5, 90.0) > 92.0 and GreatShape.top_at(asleep, place, 720.0, 640.5, 90.0) == -INF, "dessus, et à côté")
 	t.check(absf(GreatShape.top_at(asleep, place, 700.5, 640.5, 88.0) - GreatShape.top_at(asleep, place, 700.5, 640.5, 90.0) + 2.0) < 0.001, "posé sur le sol qu'il a sous lui")
@@ -200,7 +206,7 @@ func _test_shape() -> void:
 		and GreatShape.ray(asleep, place, Vector3(730, 91, 640.5), Vector3.LEFT) < 30.0, "vers le ciel, rien ; de côté, son flanc")
 	# D'accord avec les dessins retenus, là où l'on marche.
 	var drawn: GDScript = load("res://tools/creatures/retenues.gd")
-	for pair: Array in [["dragon", asleep], ["tortue", GreatShape.TURTLE]]:
+	for pair: Array in [["tortue", asleep]]:
 		var faces: PackedVector3Array = drawn.fait(pair[0], "dort").maillage().get_faces()
 		var gaps: Array[float] = []
 		for z in range(-7, 8):
@@ -390,3 +396,334 @@ func _test_player() -> void:
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
+
+
+# --- Le dragon (étape G3) ----------------------------------------------------------------
+
+static func _slope(x: float, z: float) -> float:
+	return 70.0 + (x - 700.0) * 0.12 + sin(z * 0.4) * 0.5
+
+
+func _nest() -> DragonNest:
+	return DragonNest.make(Transform3D(Basis(Vector3.UP, 1.0), Vector3(700.5, _slope(700.5, 640.5), 640.5)), _slope).lay()
+
+
+## Le dessin, tel que le shader le pose : sommets portés par leurs os.
+static func _skinned(pose: DragonPose, garden: Vector3) -> PackedVector3Array:
+	DragonView.prepare("moyenne")
+	var mesh: ArrayMesh = DragonView._meshes[2]
+	var arrays := mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var carried: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var bones := pose.bones(0.0, garden)
+	var out := PackedVector3Array()
+	for i: int in arrays[Mesh.ARRAY_INDEX]:
+		var a := int(carried[i * 4] + 0.5)
+		var b := int(carried[i * 4 + 1] + 0.5)
+		var pa := bones[a] * DragonView._rest_inverse[a] * points[i]
+		out.append(pa.lerp(bones[b] * DragonView._rest_inverse[b] * points[i], carried[i * 4 + 2]))
+	return out
+
+
+## Marcher dessus, le viser, y creuser : une seule hauteur ; et le dessin y est.
+func _test_nest() -> void:
+	var nest := _nest()
+	var at := nest.place.origin
+	var most := -INF
+	for x in range(-6, 7):
+		for z in range(-6, 7):
+			most = maxf(most, nest.top_at(at.x + x, at.z + z) - _slope(at.x + x, at.z + z))
+	t.check(most > 2.2 and most < WS.GREAT_NEST_TOP + 0.5 and nest.top_at(at.x + 9.0, at.z) == -INF, "un gros rocher, %.1f blocs de haut" % most)
+	var steep := 0.0
+	var a := nest.place * Vector3(0, 0, -DragonNest.HALF)
+	for i in 200: # du flanc au milieu, on y grimpe
+		var p := a.lerp(at, i / 200.0)
+		var q := a.lerp(at, (i + 1) / 200.0)
+		steep = maxf(steep, maxf(nest.top_at(q.x, q.z), _slope(q.x, q.z)) - maxf(nest.top_at(p.x, p.z), _slope(p.x, p.z)))
+	print("  marche la plus haute par pas de 3,5 cm : %.2f" % steep)
+	var cell := Vector3i(at.floor())
+	t.check(nest.keeps(cell) and nest.keeps(cell + Vector3i.DOWN * 2) and not nest.keeps(cell + Vector3i.DOWN * 5)
+		and not nest.keeps(cell + Vector3i.UP * 6) and not nest.keeps(cell + Vector3i.RIGHT * 9), "gardé : son corps, et trois blocs dessous")
+	var down := nest.ray(Vector3(at.x, at.y + 6, at.z), Vector3.DOWN, 10.0)
+	t.check(absf(at.y + 6.0 - down - nest.top_at(at.x, at.z)) < 0.2 and nest.ray(at + Vector3.UP * 6, Vector3.UP, 10.0) == INF
+		and nest.ray(at + Vector3(12, 1.5, 0), Vector3.LEFT, 12.0) < 9.0, "la visée touche ce dos")
+	var drawn := _skinned(DragonPose.asleep(nest.body), nest.body.garden_at())
+	var gaps: Array[float] = []
+	var low := INF
+	for x in range(-10, 11):
+		for z in range(-10, 11):
+			var p := Vector2(x * 0.55 + 0.01, z * 0.55 + 0.02)
+			var top := -INF
+			for i in range(0, drawn.size(), 3):
+				if minf(drawn[i].x, minf(drawn[i + 1].x, drawn[i + 2].x)) > p.x or maxf(drawn[i].x, maxf(drawn[i + 1].x, drawn[i + 2].x)) < p.x:
+					continue
+				var hit: Variant = Geometry3D.segment_intersects_triangle(Vector3(p.x, 9, p.y), Vector3(p.x, -4, p.y), drawn[i], drawn[i + 1], drawn[i + 2])
+				top = maxf(top, hit.y) if hit != null else top
+			var body := nest.body.top(p.x, p.y)
+			if top > nest.ground(p.x, p.y) + 0.4 and body > nest.ground(p.x, p.y) + 0.4:
+				gaps.append(absf(body - top))
+	for p in drawn:
+		low = minf(low, p.y)
+	gaps.sort()
+	t.check(gaps.size() > 100 and gaps[int(gaps.size() * 0.9)] < 0.3, "le dessin est à %.2f bloc du dos où l'on marche (neuf points sur dix ; au pire %.2f)" % [gaps[int(gaps.size() * 0.9)], gaps[-1]])
+	for foot: Vector3 in nest.body.paws:
+		t.check(foot.y - nest.ground(foot.x, foot.z) < 0.6, "aucune patte en l'air (%.2f)" % (foot.y - nest.ground(foot.x, foot.z)))
+
+
+## Budgets des maillages, et des poses sans nombre fou.
+func _test_body() -> void:
+	for level: String in ["basse", "moyenne", "haute"]:
+		DragonView.prepare(level)
+	for case: Array in [[0, 1310], [1, 3700], [2, 6000], [3, 9000]]:
+		var n := (DragonView._meshes[case[0]] as ArrayMesh).surface_get_array_index_len(0) / 3
+		t.check(n <= case[1], "finesse %d : %d triangles, %d au plus" % [case[0], n, case[1]])
+	var pose := DragonPose.asleep(_nest().body)
+	for k in 5:
+		var mixed := pose.copy().mix(DragonPose.flying(), k / 4.0)
+		mixed.look(0.6, -0.3, 1.0)
+		var good := true
+		for b in mixed.bones(1.0):
+			good = good and b.is_finite()
+		t.check(good, "déroulé aux %d quarts" % k)
+
+
+## Une minute de scène, sur de vrais pays : il ne traverse rien, ne saute jamais, et se
+## voit de sa pierre assez longtemps.
+func _test_scene() -> void:
+	var seen := 0
+	var landed := 0
+	var count := 12
+	for seed_ in range(101, 101 + count):
+		var shape := WorldShape.new(seed_)
+		var stones: Array[Vector3i] = []
+		var spawn := shape.find_spawn_point()
+		for s in WaystoneSites.plan(shape, spawn):
+			stones.append(s["pos"])
+		var nest := GreatSites.nest(shape, spawn, stones)
+		if nest.is_empty():
+			continue
+		var stone := stones[nest["stone"]]
+		var home := Vector3(nest["nest"]) + Vector3(0.5, 0, 0.5)
+		var spot := GreatSites.stage(shape, stone)
+		var ground := func(x: float, z: float) -> float: return shape.surface_height(floori(x), floori(z))
+		var up := GreatSites.rise(shape, stone, home)
+		var w := DragonWaking.compose(50.0, home, 0.7, spot, Vector3(stone) + Vector3(0.5, 0, 0.5), ground, up)
+		w.opened = 50.0 + w.landed() + 2.0
+		w = DragonWaking.from_network(bytes_to_var(var_to_bytes(w.to_network())))
+		seen += 1
+		landed += int(w.lands)
+		var before := w.transform_at(50.0)
+		var jump := 0.0
+		var turn := 0.0
+		var when := 0.0
+		var low := INF
+		var time := 0.0
+		while time < w.ends():
+			time += 0.1
+			var now := w.transform_at(50.0 + time)
+			jump = maxf(jump, now.origin.distance_to(before.origin))
+			var by := now.basis.get_rotation_quaternion().angle_to(before.basis.get_rotation_quaternion())
+			if by > turn:
+				turn = by
+				when = time
+			if now.origin.distance_to(w.nest) > 22.0 and now.origin.distance_to(w.stage) > 24.0:
+				low = minf(low, now.origin.y - ground.call(now.origin.x, now.origin.z))
+			before = now
+		t.check(jump < 2.6 and turn < 0.35 and low > 3.0, "graine %d : jamais d'un bond (%.1f bloc, %.2f rad par dixième à %.1f s, posé à %.1f), à %.0f blocs du sol au moins" % [seed_, jump, turn, when, w.landed(), low])
+		t.check(before.origin.distance_to(home) < 0.1 and w.landed() <= DragonWaking.RISE + DragonWaking.FLY_MOST and w.ends() < 100.0, "il rentre à son nid (scène de %.0f s)" % w.ends())
+		t.check(GreatSites.sees(shape, stone, w.stage + Vector3.UP * (WS.GREAT_NEST_TOP if w.lands else 0.0)), "il ouvre les yeux en vue de sa pierre")
+	t.check(seen >= count - 1 and landed >= seen / 2, "%d scènes, %d où il se pose" % [seen, landed])
+	for bad: Variant in [null, {}, {"start": 1.0}]:
+		t.check(DragonWaking.from_network(bad) == null, "scène illisible : %s" % [bad])
+
+
+## Le serveur, prêt, le dos relevé ; `lit` : sa pierre rallumée ; Ana au pied de la pierre.
+func _ready_server(hour := 0.4) -> GameServer:
+	var server := _start()
+	server.set_world_time(hour)
+	await _found(server.great_keeper)
+	await _laid(server.great_keeper)
+	# Une fausse partie : ce qui part vers les joueurs ne va nulle part.
+	var stub := GameLink.new()
+	stub.name = "FaussePartie"
+	t.root.add_child(stub)
+	t.set_multiplayer(t.RpcLog.new(), stub.get_path())
+	server.game = stub
+	return server
+
+
+func _stop(server: GameServer) -> void:
+	t._drop_stub_game(server)
+	t._stop_server_only()
+
+
+func _laid(keeper: GreatKeeper) -> void:
+	var t0 := Time.get_ticks_msec()
+	while (keeper.nest == null or not keeper.nest.is_laid()) and Time.get_ticks_msec() - t0 < 20000:
+		await t.physics_frame
+
+
+func _test_kept() -> void:
+	var server := await _ready_server()
+	var keeper := server.great_keeper
+	var at := keeper.nest.place.origin
+	var cell := Vector3i(at.floor())
+	var p := _player()
+	p.arrived = true
+	p.position = at + Vector3(0, 3.5, 0)
+	var under := Vector3i(cell.x, server.world.shape.surface_height(cell.x, cell.z) - 1, cell.z)
+	t.check(server.break_refusal(p, under) == GreatKeeper.WARM_REFUSAL and GameServer.is_refusal_text(GameServer.refusal_text(GreatKeeper.WARM_REFUSAL)), "creuser sous lui : « %s »" % GameServer.refusal_text(GreatKeeper.WARM_REFUSAL))
+	t.check(keeper.build_refusal(under + Vector3i.UP * 2) == GreatKeeper.WARM_REFUSAL and keeper.build_refusal(under + Vector3i(9, 0, 0)) == "", "poser dans lui : refusé ; à côté : permis")
+	p.home_base = 0
+	t.check(server.bases.creation_refusal(p, cell + Vector3i(15, 1, 0)) == GreatKeeper.NEAR_REFUSAL, "une base qui le toucherait : « %s »" % GreatKeeper.NEAR_REFUSAL)
+	t.check(server.bases.creation_refusal(p, cell + Vector3i(40, 1, 0)) != GreatKeeper.NEAR_REFUSAL, "plus loin, il n'empêche rien")
+	# Son dos porte, comme le sol, et amortit.
+	var top := keeper.nest.top_at(at.x, at.z)
+	p.position = Vector3(at.x, top + 0.02, at.z)
+	var support := server._support_at(p, -20.0)
+	t.check(support != null and absf(support.floor_y - top) < 0.05, "debout sur son dos (%.2f blocs au-dessus du sol)" % (top - at.y))
+	_stop(server)
+	t._cleanup_test_world()
+
+
+## Avance l'horloge des créatures jusqu'à ce que `until` soit vrai.
+func _wait(keeper: GreatKeeper, until: Callable, most := 120.0) -> bool:
+	var end := keeper.clock + most
+	while keeper.clock < end:
+		if until.call():
+			return true
+		if keeper._composing < 0: # la scène se compose en temps réel
+			keeper.clock += 0.5
+		keeper._since_check = 1.0
+		await t.process_frame
+	return until.call()
+
+
+func _test_waking() -> void:
+	var server := await _ready_server(0.9)
+	var keeper := server.great_keeper
+	var stone := keeper._stone()
+	var ana := _player()
+	ana.arrived = true
+	ana.position = Vector3(stone.pos) + Vector3(2.5, 0, 0.5)
+	server.players[ana.peer_id] = ana
+	await _wait(keeper, func() -> bool: return ana.great.has("breath"), 5.0)
+	t.check(ana.great.get("breath") == true and keeper.waking == null, "pierre endormie : « %s », et il dort" % GreatKeeper.BREATH_TEXT)
+	t.check(ServerPlayer.KNOWN_KEYS.has("great") and ana.to_dict()["great"] == ana.great, "ce qui lui a été dit se garde")
+	stone.lit = true
+	await _wait(keeper, func() -> bool: return keeper._said.has([ana.key, GreatKeeper.NIGHT_TEXT]), 5.0)
+	t.check(keeper._said.has([ana.key, GreatKeeper.NIGHT_TEXT]) and keeper.waking == null and not keeper.is_awake(), "offrande de nuit : « %s »" % GreatKeeper.NIGHT_TEXT)
+	server.set_world_time(1.3)
+	var asked := keeper.clock
+	await _wait(keeper, func() -> bool: return keeper.waking != null, 10.0)
+	t.check(keeper.waking != null, "au jour, s'il y a quelqu'un, il se réveille")
+	if keeper.waking == null:
+		_stop(server)
+		t._cleanup_test_world()
+		return
+	t.check(not keeper._said.has("stir") and keeper.waking.start >= asked - 1.0, "dix secondes pour lire le fragment d'abord")
+	t.check(DragonWaking.from_network(keeper.entry(GreatBeasts.DRAGON)["scene"]) != null, "la scène part avec lui")
+	await _wait(keeper, func() -> bool: return keeper.clock - keeper.waking.start > keeper.waking.landed() + 4.0)
+	t.check(not is_finite(keeper.waking.opened) and keeper._said.has([ana.key, GreatKeeper.BEHIND_TEXT]) == not GreatKeeper._looks_at(ana, keeper.waking.stage + Vector3.UP * WS.GREAT_NEST_TOP), "posé, il attend qu'on le regarde")
+	var to := keeper.waking.stage + Vector3.UP * WS.GREAT_NEST_TOP - ana.eye_position()
+	ana.yaw = atan2(-to.x, -to.z)
+	ana.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+	await _wait(keeper, func() -> bool: return is_finite(keeper.waking.opened), 3.0)
+	t.check(is_finite(keeper.waking.opened) and keeper.waking.watch == [ana.peer_id] and ana.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "elle se tourne : il ouvre les yeux, la regarde, et la page est à elle")
+	t.check(int(JSON.parse_string(FileAccess.get_file_as_string(_file()))["beasts"][GreatBeasts.DRAGON]["awake_day"]) == 2, "écrit tout de suite")
+	await _wait(keeper, func() -> bool: return keeper.waking == null)
+	t.check(keeper.waking == null and keeper.doing[GreatBeasts.DRAGON]["activity"] == GreatRoute.Activity.REST, "il est rentré, couché, les yeux ouverts")
+	await _laid(keeper)
+	t.check(keeper.build_refusal(Vector3i(keeper.nest.place.origin.floor())) == GreatKeeper.LYING_REFUSAL, "on ne creuse toujours pas sous lui")
+	await _wait(keeper, func() -> bool: return keeper.waking != null or keeper._composing >= 0, 10.0)
+	t.check(keeper.waking == null and keeper._composing < 0, "une seule fois")
+	server.players.erase(ana.peer_id)
+	_stop(server)
+	server = await _ready_server()
+	t.check(server.great_keeper.is_awake() and server.great_keeper.doing[GreatBeasts.DRAGON]["activity"] == GreatRoute.Activity.REST, "rouvert : éveillé, à son nid")
+	_stop(server)
+	t._cleanup_test_world()
+
+
+func _test_waking_alone() -> void:
+	# Interrompu avant d'ouvrir les yeux : la scène est à refaire.
+	var server := await _ready_server()
+	var keeper := server.great_keeper
+	keeper._stone().lit = true
+	var ana := _player()
+	ana.arrived = true
+	ana.position = keeper.nest.place.origin + Vector3(0, 3, 0)
+	server.players[ana.peer_id] = ana
+	keeper.wake(keeper._stone())
+	await _wait(keeper, func() -> bool: return keeper._said.has("stir"), 20.0)
+	t.check(Vector2(ana.position.x - keeper.nest.place.origin.x, ana.position.z - keeper.nest.place.origin.z).length() > DragonNest.HALF, "qui dormait sur lui se retrouve au sol, à côté")
+	server.players.erase(ana.peer_id)
+	keeper.store_file()
+	_stop(server)
+	server = await _ready_server()
+	keeper = server.great_keeper
+	t.check(not keeper.is_awake() and keeper.waking == null, "partie coupée avant ses yeux ouverts : il dort encore")
+	# Sa pierre est rallumée et personne ne vient : trois jours, puis seul.
+	keeper._stone().lit = true
+	server.set_world_time(1.4)
+	await _wait(keeper, func() -> bool: return keeper._dragon().has("lit_day"), 5.0)
+	server.set_world_time(2.4)
+	await _wait(keeper, func() -> bool: return keeper.is_awake(), 5.0)
+	t.check(not keeper.is_awake(), "deux jours : il attend encore")
+	server.set_world_time(4.4)
+	await _wait(keeper, func() -> bool: return keeper.is_awake(), 5.0)
+	t.check(keeper.is_awake() and keeper.waking == null and keeper.doing[GreatBeasts.DRAGON]["activity"] == GreatRoute.Activity.REST, "trois jours sans personne : éveillé, sans scène")
+	# Monde sans pierres : c'est près de lui qu'on le réveille.
+	keeper._dragon().erase("awake_day")
+	keeper._dragon()["stone"] = ""
+	keeper._rest(GreatBeasts.DRAGON, keeper.nest.place.origin)
+	await _laid(keeper)
+	ana.position = keeper.nest.place.origin + Vector3(20, 3, 0)
+	server.players[ana.peer_id] = ana
+	await _wait(keeper, func() -> bool: return keeper.waking != null, 10.0)
+	t.check(keeper.waking != null and not keeper.waking.flies_in() and keeper.waking.stage == keeper.nest.place.origin, "sans pierre : il se lève là où il dort")
+	server.players.erase(ana.peer_id)
+	_stop(server)
+	t._cleanup_test_world()
+
+
+## Ce qu'un joueur en voit : les yeux fermés, puis ouverts, sans une pose folle.
+func _test_actor() -> void:
+	var nest := _nest()
+	var world := World.new()
+	var field := GreatField.new()
+	var spot := {"pos": Vector3(760.5, 72, 600.5), "lands": false}
+	var w := DragonWaking.compose(0.0, nest.place.origin, 1.0, spot, Vector3(744, 70, 600), _slope, 16.0)
+	w.opened = w.landed() + 2.0
+	field.world = world
+	field.nest = nest
+	field.beasts[GreatBeasts.DRAGON] = {"activity": GreatRoute.Activity.WAKING, "route": null, "passengers": [], "scene": w}
+	DragonView.prepare(VisualSettings.quality())
+	field.player = Player.new()
+	var actor := DragonActor.new()
+	actor.field = field
+	field.set_process(false)
+	t.root.add_child(field)
+	field.add_child(actor)
+	var time := 0.0
+	var last := actor.head()
+	var worst := 0.0
+	var early := 0.0
+	var wide := 0.0
+	while time < w.ends() - 0.2:
+		time += 0.1
+		actor.play(time, 0.1)
+		var head := actor.head()
+		if time > 0.2:
+			worst = maxf(worst, head.distance_to(last))
+		last = head
+		if time < w.opened:
+			early = maxf(early, actor.eyes)
+		elif time < w.leaves():
+			wide = maxf(wide, actor.eyes)
+	t.check(early == 0.0 and wide > 0.98, "les yeux fermés jusqu'au bout, puis grands ouverts")
+	t.check(worst < 3.6 and is_finite(last.length()), "sa tête ne saute jamais (%.1f bloc par dixième au plus)" % worst)
+	t.check(actor.shed == 1.0 and actor.vein == 1.0, "la mousse est tombée, la veine luit")
+	field.player.free()
+	field.free()
+	world.free()

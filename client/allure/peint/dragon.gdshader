@@ -79,7 +79,7 @@ void fragment() {
 	if (genre == 2) { // la bouche : un trait qui remonte vers la joue
 		vec3 l = p - tete;
 		float bout = smoothstep(-0.52, -0.62, l.z);
-		float y = -0.42 + 0.30 * pow(smoothstep(-1.5, -0.50, l.z), 1.6) + 0.05 * smoothstep(-1.6, -2.1, l.z);
+		float y = -0.45 + 0.46 * pow(clamp((l.z + 2.08) / 1.5, 0.0, 1.0), 0.85);
 		float trait = (1.0 - smoothstep(0.022, 0.045, abs(l.y - y))) * bout;
 		c = mix(c, PIERRE_OMBRE * 0.45, trait * 0.85);
 		float nez = 1.0 - smoothstep(0.045, 0.075, length((vec3(abs(l.x), l.y, l.z) - vec3(0.26, 0.05, -1.96)) * vec3(1.0, 1.3, 0.7)));
@@ -92,7 +92,7 @@ void fragment() {
 	pe_vert = mousse * 0.5;
 	pe_touche += mousse * (g.g - 0.45) * 0.25;
 	if (genre == 4) {
-		c = mix(PIERRE, VENTRE, 0.35) * (0.85 + g.g * 0.3);
+		c = mix(PIERRE, VENTRE, 0.5) * (0.95 + g.g * 0.3);
 	}
 	if (genre == 3) { // l'œil : sombre et doux, cerclé d'or
 		float r = length(dr_aux.xy);
