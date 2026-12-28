@@ -1021,11 +1021,12 @@ func build_refusal(cell: Vector3i) -> String:
 
 ## Joueur coincé (dernier filet) : une position sauvegardée dans un bloc
 ## solide d'une pierre ou de sa zone protégée est remontée au-dessus
-## (World.standing_y). Vrai s'il a été déplacé.
+## (World.standing_y). Vrai s'il a été déplacé. Debout sur le sol montré, un peu sous la
+## face des blocs, il n'est coincé dans rien : ses pieds se lisent dans le repère de la grille.
 func unstick(p: ServerPlayer) -> bool:
 	if state == null:
 		return false
-	var feet := Vector3i(p.position.floor())
+	var feet := Vector3i((p.position + Vector3.UP * (_world().shift_to_grid(p.position) + WS.SHOWN_TOUCH)).floor())
 	for cell: Vector3i in [feet, feet + Vector3i.UP]:
 		if state.guard_contains(cell) and Blocks.is_solid(_world().get_block(cell)):
 			var y := _world().standing_y(feet.x, feet.z)

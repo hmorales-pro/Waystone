@@ -10310,6 +10310,17 @@ func _test_waystones_server_rules() -> void:
 	var free := ServerPlayer.new(6, "Libre", "")
 	free.position = Vector3(best.pos) + Vector3(3.5, 0, 0.5)
 	check(not k.unstick(free), "joueur à côté : pas déplacé")
+	# Debout au pied de la pierre, sur le sol montré, souvent un peu sous la face des blocs.
+	var under := 0
+	for x in range(-WS.WAYSTONE_GUARD_HALF, WS.WAYSTONE_GUARD_HALF + 1):
+		for z in range(-WS.WAYSTONE_GUARD_HALF, WS.WAYSTONE_GUARD_HALF + 1):
+			if x == 0 and z == 0:
+				continue
+			free.position = Vector3(best.pos) + Vector3(x + 0.5, 0.0, z + 0.5)
+			free.position.y = server.world.shown_floor(free.position.x, free.position.z, best.pos.y + 1.0)
+			under += int(floori(free.position.y) < server.world.shape.surface_height(best.pos.x + x, best.pos.z + z))
+			check(not k.unstick(free), "debout à son pied, en %s : pas déplacé" % free.position)
+	check(under > 0, "dont %d où le sol montré est sous la face du bloc" % under)
 	_stop_server_only()
 	_cleanup_test_world()
 
