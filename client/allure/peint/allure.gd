@@ -968,7 +968,7 @@ func _graines() -> MultiMeshInstance3D:
 
 
 ## Lueur douce dans l'œil des pierres rallumées, surtout la nuit : on la voit
-## de loin, sans rayon dans le ciel.
+## de loin, sans rayon dans le ciel ; à leur pied, elle s'efface.
 func _halos() -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -980,7 +980,7 @@ func _halos() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = "Halos"
 	mi.mesh = st.commit()
-	mi.material_override = matiere(load(DOSSIER + "halo.gdshader"))
+	mi.material_override = matiere(load(DOSSIER + "halo.gdshader"), {"avance": WS.HALO_FORWARD_STONE, "pres": WS.HALO_NEAR_STONE})
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3(-WS.WORLD_SIZE, -100, -WS.WORLD_SIZE), Vector3(WS.WORLD_SIZE * 3, 400, WS.WORLD_SIZE * 3))
 	return mi

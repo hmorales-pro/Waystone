@@ -12480,6 +12480,13 @@ func _test_midpoly_ambience() -> void:
 	check(not halo.visible, "halo éteint au départ")
 	MidPolyStyle.set_halo(halo, Color.ORANGE, WS.HALO_STRENGTH)
 	check(halo.visible and halo.get_instance_shader_parameter("halo_color") == Color.ORANGE, "halo allumé, coloré")
+	# Celui d'une pierre rallumée sort de sa roche et s'efface à son pied ; les autres, non.
+	for id: int in Blocks.light_sources():
+		MidPolyStyle.fit_halo(halo, id)
+		var stone: bool = id in [Blocks.WAYSTONE_LIT, Blocks.MOTHER_LIT]
+		check(halo.get_instance_shader_parameter("halo_near") == (WS.HALO_NEAR_STONE if stone else Vector2.ZERO)
+			and halo.get_instance_shader_parameter("halo_forward") == (WS.HALO_FORWARD_STONE if stone else WS.HALO_FORWARD), "halo de « %s »" % Blocks.get_def(id)["name"])
+	check(WS.HALO_NEAR_STONE.x >= WS.PASSAGE_STAND_BACK and WS.HALO_FORWARD_STONE < WS.HALO_NEAR_STONE.x, "au pied d'une pierre, rien ne voile le pays")
 	halo.free()
 	check(WS.HALO_SIZE / 2.0 < Blocks.light_of(Blocks.LANTERN)["range"] and WS.HALO_STRENGTH <= 1.0, "halo discret")
 	MidPolyStyle.set_night_factor(0.0)
@@ -26417,6 +26424,11 @@ func _test_peint_figures() -> void:
 	check(bas.position.x < -0.5 and bas.end.x > 0.5 and bas.position.y < -0.5 and bas.end.y > 0.5, "le cœur du socle est caché %s" % bas)
 	var roche: String = (load(PEINT + "roche.gdshader") as Shader).code
 	check(not roche.contains("sillon"), "ni spirale ni cercles gravés")
+	var lueurs: MeshInstance3D = peint._halos()
+	var lueur := lueurs.material_override as ShaderMaterial
+	check(lueur.get_shader_parameter("pres") == WS.HALO_NEAR_STONE and lueur.get_shader_parameter("avance") == WS.HALO_FORWARD_STONE,
+		"leur lueur sort de la roche, et s'efface à leur pied")
+	lueurs.free()
 
 	# Un arbre entamé et une haie posée gardent le pinceau des arbres : boules
 	# lisses, qui couvrent leur bloc, à peu de triangles.

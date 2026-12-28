@@ -10,8 +10,8 @@ extends Node3D
 ## (ChunkEdits.find_lights_near), jamais dans le relief généré, et sur les
 ## radeaux (RaftShape.lights), qu'elles suivent. Elles s'éteignent le jour. La
 ## mousse luisante n'a que son matériau émissif, pas de lumière. En style mid-poly,
-## les blocs qui brillent et éclairent (lanterne, feu de camp) ont en plus un halo
-## la nuit.
+## les blocs qui brillent et éclairent (lanterne, feu de camp, pierre rallumée) ont en
+## plus un halo la nuit.
 
 ## Une source éclairée : son bloc, sa case, et le radeau qui la porte (null : à
 ## terre).
@@ -179,6 +179,7 @@ func refresh() -> void:
 		var def := Blocks.light_of(id)
 		if i < _halo_on.size():
 			_halo_on[i] = Blocks.is_emissive(id)
+			MidPolyStyle.fit_halo(_halos[i], id)
 		light.position = _sources[i].lamp()
 		light.light_color = def["color"]
 		light.omni_range = def["range"]

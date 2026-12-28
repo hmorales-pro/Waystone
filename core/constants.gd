@@ -2380,6 +2380,10 @@ const MIDPOLY_LIGHT_NIGHT_ENERGY := 0.9
 ## courbe de décroissance, force en pleine nuit (suit la lumière du bloc).
 const HALO_SIZE := 3.0
 const HALO_FORWARD := 0.9
+## Celui d'une pierre de chemin rallumée : une avancée qui sort de sa roche (sinon un pan
+## resterait noir devant lui), et les distances où il est éteint, puis entier (blocs).
+const HALO_FORWARD_STONE := 1.8
+const HALO_NEAR_STONE := Vector2(3.0, 14.0)
 const HALO_FALLOFF := 2.2
 const HALO_STRENGTH := 0.7
 
