@@ -2029,7 +2029,7 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   mer, on verrait un trou) ;
 ## - tree_lod_distance : au-delà (blocs), un arbre entier prend sa version
 ##   lointaine, à moins de triangles ;
-## - sound_voices : sons placés dans le pays entendus à la fois (SoundField).
+## - sound_voices : sons placés dans le pays entendus à la fois.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
@@ -3016,11 +3016,12 @@ const PASSAGE_JUMP_TO := 4.0
 
 # --- Son (jalon 12) : client seul, aucune règle de jeu n'en dépend ---------------------
 
-## Pas de celui qui marche, et de celui qui court (blocs entre deux pas à l'oreille). Plus
-## longs que ceux des jambes, qui en feraient plus de quatre par seconde.
-const SOUND_STEP_WALK := 1.55
-const SOUND_STEP_RUN := 2.15
-const SOUND_STROKE := 1.7
+## Pas de celui qui marche, et de celui qui court (blocs entre deux pas à l'oreille), et
+## brasses : un pied sur deux, une brasse sur deux de ce qu'on lui voit faire. Tous, cela
+## ferait plus de quatre pas par seconde.
+const SOUND_STEP_WALK := AVATAR_STRIDE_WALK
+const SOUND_STEP_RUN := AVATAR_STRIDE_RUN
+const SOUND_STROKE := AVATAR_STRIDE_SWIM * 2.0
 ## Pas entendus autour de soi (blocs) : autres joueurs.
 const SOUND_STEP_DISTANCE := 18.0
 ## Vitesse de chute (blocs/s) à partir de laquelle se poser s'entend, et tomber à l'eau
@@ -3046,7 +3047,7 @@ const SOUND_STONE_GROWTH_DB := 4.0
 const SOUND_STONE_GROWTH_COUNT := 8.0
 ## Bêtes : secondes entre deux appels d'une même bête (de, à), et entre deux appels de
 ## tout le voisinage.
-const SOUND_VOICE_EVERY := Vector2(14.0, 38.0)
-const SOUND_VOICE_GAP := 3.5
+const SOUND_VOICE_EVERY := Vector2(35.0, 90.0)
+const SOUND_VOICE_GAP := 9.0
 ## Un arbre qui tombe touche le sol après (secondes, voir ArbreChute).
 const SOUND_TREE_LANDS := 1.8

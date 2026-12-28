@@ -24,7 +24,7 @@ class Nappe:
 	var player: Node = null
 
 
-## [clé, place ou null, ms] des derniers sons, en journal seulement.
+## [clé, place ou null, ms] des derniers sons.
 var heard: Array = []
 var beds: Array[Nappe] = []
 var _voices: Array[AudioStreamPlayer3D] = []
@@ -57,8 +57,7 @@ func play(key: String, at: Vector3, boost_db := 0.0) -> bool:
 	if e.is_finite() and e.distance_to(at) > def["range"] or _just_said(key, at):
 		return false
 	if not SoundSettings.is_on():
-		_note(key, at)
-		return true
+		return _note(key, at)
 	var stream := SoundBank.pick(key)
 	if stream == null:
 		return false
@@ -66,10 +65,11 @@ func play(key: String, at: Vector3, boost_db := 0.0) -> bool:
 	_place(v, def)
 	v.stream = stream
 	v.volume_db = def["peak"] + PEAK_DB + boost_db + randf_range(-GAIN_SPREAD, GAIN_SPREAD) * 0.5
+	v.max_db = v.volume_db # tout près, jamais plus fort que son niveau
 	v.pitch_scale = 1.0 + randf_range(-PITCH_SPREAD, PITCH_SPREAD)
 	v.global_position = at
 	v.play()
-	return true
+	return _note(key, at)
 
 
 ## Joue `key` dans la tête du joueur : ses pas, ses gestes, l'interface.
@@ -78,8 +78,7 @@ func play_flat(key: String, boost_db := 0.0) -> bool:
 	if def.is_empty() or SoundSettings.mode() == SoundSettings.Mode.NON or _just_said(key, Vector3.INF):
 		return false
 	if not SoundSettings.is_on():
-		_note(key, null)
-		return true
+		return _note(key, null)
 	var stream := SoundBank.pick(key)
 	if stream == null:
 		return false
@@ -89,7 +88,7 @@ func play_flat(key: String, boost_db := 0.0) -> bool:
 	v.volume_db = def["peak"] + PEAK_DB + boost_db + randf_range(-GAIN_SPREAD, GAIN_SPREAD) * 0.5
 	v.pitch_scale = 1.0 + randf_range(-PITCH_SPREAD, PITCH_SPREAD)
 	v.play()
-	return true
+	return _note(key, null)
 
 
 ## Une nappe de plus ; son volume suit `level`, elle ne coûte rien à zéro.
@@ -143,6 +142,7 @@ func _drive(b: Nappe) -> void:
 	b.player.volume_db = def["peak"] + PEAK_DB + b.boost_db + linear_to_db(b.shown)
 	b.player.pitch_scale = b.pitch
 	if b.place != null:
+		b.player.max_db = b.player.volume_db
 		b.player.global_position = b.place
 
 
@@ -150,7 +150,6 @@ static func _place(v: AudioStreamPlayer3D, def: Dictionary) -> void:
 	v.bus = SoundMixer.BUS[def["bus"]]
 	v.unit_size = def["unit"]
 	v.max_distance = def["range"]
-	v.max_db = 6.0
 	v.attenuation_filter_cutoff_hz = 6000.0
 	v.attenuation_filter_db = -14.0
 	v.panning_strength = 0.8
@@ -181,10 +180,11 @@ func _just_said(key: String, at: Vector3) -> bool:
 	return false
 
 
-func _note(key: String, at: Variant) -> void:
+func _note(key: String, at: Variant) -> bool:
 	heard.append([key, at, Time.get_ticks_msec()])
 	if heard.size() > JOURNAL_MOST:
 		heard.pop_front()
+	return true
 
 
 ## Clés entendues depuis le dernier `heard.clear()`, dans l'ordre (tests).

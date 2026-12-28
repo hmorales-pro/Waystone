@@ -6,6 +6,7 @@ extends Node
 
 const REFUSE_MS := 700
 const CRAFT_MS := 1500 # au-delà, le sac qui change ne vient plus de là
+const CLAP := "waystone:clap"
 const CLAP_BEAT := 0.4 # une claque par battement (AvatarMotion.CLAP_RATE)
 
 var game: Node
@@ -109,7 +110,7 @@ func gesture_of(rp: RemotePlayer, gesture: int) -> void:
 
 func emote(who: Variant, key: String) -> void:
 	_clapping.erase(who)
-	if key == WS.EMOTE_CLAP:
+	if key == CLAP:
 		_clapping[who] = [roundi(Emotes.duration(key) / CLAP_BEAT), 0.15]
 
 

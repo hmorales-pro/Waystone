@@ -68,6 +68,8 @@ func _say_changes() -> void:
 
 ## Un bloc a changé en `at` (à bord d'un radeau aussi).
 func say(at: Vector3, before: int, after: int) -> void:
+	if Blocks.is_solid(before) and Blocks.is_solid(after):
+		return # un bloc qui change d'état (une pierre qui se rallume) a son propre bruit
 	if Blocks.is_solid(after):
 		field.play(SoundCatalog.PREFIX + "place." + Blocks.sound_of(after), at)
 	elif Blocks.is_solid(before):

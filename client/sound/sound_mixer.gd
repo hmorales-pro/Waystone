@@ -7,6 +7,9 @@ const WORLD := "Monde"
 ## Famille du catalogue -> son bus.
 const BUS := {"effets": "Effets", "ambiance": "Ambiance", "betes": "Betes", "pierres": "Pierres", "interface": "Interface"}
 const CEILING_DB := -1.0
+## Les sons sont réglés entre eux ; ceci les amène ensemble au niveau d'un jeu calme, sur
+## les haut-parleurs d'un portable.
+const LIFT_DB := 9.0
 const OPEN_HZ := 18000.0
 const UNDER_HZ := 750.0
 const MUFFLE_SPEED := 6.0
@@ -27,6 +30,7 @@ static func ensure() -> void:
 	limiter.ceiling_db = CEILING_DB
 	AudioServer.add_bus_effect(0, limiter)
 	_add(WORLD, "Master")
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(WORLD), LIFT_DB)
 	_low = AudioEffectLowPassFilter.new()
 	_low.cutoff_hz = OPEN_HZ
 	_low.resonance = 0.4
@@ -52,7 +56,7 @@ static func apply() -> void:
 	AudioServer.set_bus_mute(0, SoundSettings.value("muet") or (_away and not SoundSettings.value("arriere_plan")))
 	AudioServer.set_bus_effect_enabled(0, 0, SoundSettings.value("mono"))
 	for key: String in BUS:
-		AudioServer.set_bus_volume_linear(AudioServer.get_bus_index(BUS[key]), SoundSettings.gain(SoundSettings.value(key)))
+		AudioServer.set_bus_volume_linear(AudioServer.get_bus_index(BUS[key]), SoundSettings.gain(SoundSettings.value(key)) * (db_to_linear(LIFT_DB) if key == "interface" else 1.0))
 
 
 ## La fenêtre n'est plus devant : le jeu se tait, sauf si le joueur veut l'entendre.

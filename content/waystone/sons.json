@@ -23,7 +23,7 @@
   {"kind": "noise", "band": [700, 2700], "attack": 0.0015, "decay": 0.04, "amp": 0.7},
   {"kind": "noise", "at": 0.065, "band": [900, 3000], "attack": 0.004, "decay": 0.05, "crunch": [160, 0.8], "amp": 0.35},
   {"kind": "grains", "n": 4, "hz": [1300, 2900], "len": 0.006, "spread": 0.1, "amp": 0.15}]},
-"waystone:step.wood": {"title": "Pas sur les planches", "variants": 5, "dur": 0.28, "peak": -6, "range": 18, "unit": 3, "soft": 3800, "layers": [
+"waystone:step.wood": {"title": "Pas sur les planches", "variants": 5, "dur": 0.28, "peak": -10, "range": 18, "unit": 3, "soft": 3800, "layers": [
   {"kind": "modes", "hz": [122, 214, 365, 590], "decays": [0.14, 0.1, 0.06, 0.035], "amps": [1, 0.75, 0.4, 0.2], "strike": 0.003, "amp": 1.0},
   {"kind": "noise", "band": [250, 1500], "attack": 0.003, "decay": 0.035, "amp": 0.45},
   {"kind": "modes", "at": 0.07, "hz": [160, 290, 480], "decays": [0.08, 0.05, 0.03], "strike": 0.004, "amp": 0.3}]},
@@ -59,105 +59,105 @@
   {"kind": "tone", "notes": [[0, 138, 84, 0.09, 1]], "attack": 0.004, "release": 0.6, "amp": 0.43},
   {"kind": "noise", "band": [200, 1300], "attack": 0.006, "decay": 0.07, "amp": 0.8}]},
 
-"waystone:break.grass": {"title": "Prendre de l'herbe", "variants": 4, "dur": 0.45, "peak": -9, "range": 32, "unit": 5, "soft": 4800, "seen": "bloc", "layers": [
+"waystone:break.grass": {"title": "Prendre de l'herbe", "variants": 4, "dur": 0.45, "peak": -13, "range": 32, "unit": 5, "soft": 4800, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 148, 74, 0.12, 1]], "attack": 0.003, "release": 0.6, "amp": 0.37},
   {"kind": "noise", "band": [260, 2300], "attack": 0.01, "hold": 0.02, "decay": 0.16, "crunch": [75, 0.8], "amp": 1.0},
   {"kind": "noise", "at": 0.06, "band": [900, 3600], "attack": 0.03, "decay": 0.2, "crunch": [100, 0.85], "amp": 0.4},
   {"kind": "grains", "at": 0.05, "n": 12, "hz": [500, 2400], "len": 0.009, "spread": 0.32, "amp": 0.3}]},
-"waystone:break.earth": {"title": "Creuser la terre", "variants": 5, "dur": 0.5, "peak": -6, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
+"waystone:break.earth": {"title": "Creuser la terre", "variants": 5, "dur": 0.5, "peak": -10, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 140, 68, 0.14, 1]], "attack": 0.003, "release": 0.6, "amp": 0.56},
   {"kind": "noise", "band": [150, 1500], "attack": 0.008, "hold": 0.03, "decay": 0.15, "crunch": [60, 0.75], "amp": 1.0},
   {"kind": "grains", "at": 0.08, "n": 20, "hz": [350, 1700], "len": 0.012, "spread": 0.36, "amp": 0.45}]},
-"waystone:break.sand": {"title": "Creuser le sable", "variants": 4, "dur": 0.5, "peak": -11, "range": 32, "unit": 5, "soft": 5000, "seen": "bloc", "layers": [
+"waystone:break.sand": {"title": "Creuser le sable", "variants": 4, "dur": 0.5, "peak": -15, "range": 32, "unit": 5, "soft": 5000, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [350, 2300], "attack": 0.02, "hold": 0.05, "decay": 0.16, "crunch": [180, 0.7], "amp": 1.0},
   {"kind": "noise", "at": 0.12, "band": [900, 3600], "attack": 0.06, "decay": 0.26, "crunch": [260, 0.6], "amp": 0.45},
   {"kind": "tone", "notes": [[0, 119, 74, 0.12, 1]], "attack": 0.01, "release": 0.6, "amp": 0.19}]},
-"waystone:break.stone": {"title": "Casser la pierre", "variants": 5, "dur": 0.5, "peak": -5, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
+"waystone:break.stone": {"title": "Casser la pierre", "variants": 5, "dur": 0.5, "peak": -9, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 206, 105, 0.09, 1]], "attack": 0.0015, "release": 0.6, "amp": 0.56},
   {"kind": "modes", "hz": [290, 465, 760, 1180], "decays": [0.09, 0.075, 0.05, 0.035], "amps": [0.8, 0.7, 0.4, 0.2], "strike": 0.002, "amp": 0.7},
   {"kind": "noise", "band": [500, 2600], "attack": 0.0015, "decay": 0.06, "amp": 0.8},
   {"kind": "grains", "at": 0.06, "n": 14, "hz": [600, 2300], "len": 0.014, "spread": 0.36, "amp": 0.5}]},
-"waystone:break.wood": {"title": "Prendre du bois", "variants": 4, "dur": 0.42, "peak": -3, "range": 32, "unit": 5, "soft": 3800, "seen": "bloc", "layers": [
+"waystone:break.wood": {"title": "Prendre du bois", "variants": 4, "dur": 0.42, "peak": -7, "range": 32, "unit": 5, "soft": 3800, "seen": "bloc", "layers": [
   {"kind": "modes", "hz": [148, 262, 428, 702], "decays": [0.17, 0.12, 0.08, 0.045], "amps": [1, 0.8, 0.5, 0.25], "strike": 0.002, "amp": 1.0},
   {"kind": "noise", "band": [400, 2200], "attack": 0.002, "decay": 0.045, "amp": 0.5},
   {"kind": "modes", "at": 0.09, "hz": [196, 330, 560], "decays": [0.12, 0.08, 0.05], "strike": 0.003, "amp": 0.45}]},
-"waystone:break.leaves": {"title": "Prendre du feuillage", "variants": 4, "dur": 0.5, "peak": -12, "range": 32, "unit": 5, "soft": 4600, "seen": "bloc", "layers": [
+"waystone:break.leaves": {"title": "Prendre du feuillage", "variants": 4, "dur": 0.5, "peak": -16, "range": 32, "unit": 5, "soft": 4600, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [700, 3600], "attack": 0.03, "hold": 0.05, "decay": 0.24, "crunch": [55, 0.85], "amp": 1.0},
   {"kind": "grains", "n": 22, "hz": [1000, 3400], "len": 0.008, "spread": 0.4, "amp": 0.35}]},
-"waystone:break.snow": {"title": "Prendre de la neige", "variants": 4, "dur": 0.4, "peak": -9, "range": 32, "unit": 5, "soft": 3000, "seen": "bloc", "layers": [
+"waystone:break.snow": {"title": "Prendre de la neige", "variants": 4, "dur": 0.4, "peak": -13, "range": 32, "unit": 5, "soft": 3000, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [180, 1500], "attack": 0.02, "hold": 0.05, "decay": 0.15, "crunch": [200, 0.85], "amp": 1.0},
   {"kind": "tone", "notes": [[0, 125, 74, 0.12, 1]], "attack": 0.01, "release": 0.6, "amp": 0.28}]},
-"waystone:break.mud": {"title": "Prendre de la boue", "variants": 4, "dur": 0.45, "peak": -6, "range": 32, "unit": 5, "soft": 2600, "seen": "bloc", "layers": [
+"waystone:break.mud": {"title": "Prendre de la boue", "variants": 4, "dur": 0.45, "peak": -10, "range": 32, "unit": 5, "soft": 2600, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [90, 700], "attack": 0.02, "hold": 0.03, "decay": 0.15, "crunch": [35, 0.7], "amp": 1.0},
   {"kind": "drip", "at": 0.08, "n": 5, "hz": [150, 400], "rise": 2.1, "len": 0.08, "spread": 0.18, "amp": 0.6}]},
-"waystone:break.moss": {"title": "Prendre de la mousse", "variants": 3, "dur": 0.4, "peak": -11, "range": 32, "unit": 5, "soft": 2600, "seen": "bloc", "layers": [
+"waystone:break.moss": {"title": "Prendre de la mousse", "variants": 3, "dur": 0.4, "peak": -15, "range": 32, "unit": 5, "soft": 2600, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [150, 1100], "attack": 0.03, "hold": 0.03, "decay": 0.18, "crunch": [45, 0.6], "amp": 1.0},
   {"kind": "tone", "notes": [[0, 125, 74, 0.13, 1]], "attack": 0.01, "release": 0.6, "amp": 0.31}]},
-"waystone:break.cloth": {"title": "Prendre du tissu", "variants": 3, "dur": 0.32, "peak": -14, "range": 24, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
+"waystone:break.cloth": {"title": "Prendre du tissu", "variants": 3, "dur": 0.32, "peak": -18, "range": 24, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [140, 900], "attack": 0.03, "hold": 0.03, "decay": 0.14, "amp": 1.0},
   {"kind": "noise", "at": 0.1, "band": [250, 1300], "attack": 0.03, "decay": 0.12, "amp": 0.4}]},
-"waystone:break.glass": {"title": "Prendre du verre", "variants": 4, "dur": 0.6, "peak": -13, "range": 32, "unit": 5, "soft": 3800, "space": 0.15, "seen": "bloc", "layers": [
+"waystone:break.glass": {"title": "Prendre du verre", "variants": 4, "dur": 0.6, "peak": -17, "range": 32, "unit": 5, "soft": 3800, "space": 0.15, "seen": "bloc", "layers": [
   {"kind": "modes", "hz": [620, 980, 1480], "decays": [0.32, 0.24, 0.16], "amps": [0.7, 0.5, 0.25], "strike": 0.005, "amp": 0.7},
   {"kind": "modes", "at": 0.07, "hz": [780, 1240], "decays": [0.26, 0.18], "strike": 0.005, "amp": 0.4},
   {"kind": "tone", "notes": [[0, 188, 115, 0.07, 1]], "attack": 0.003, "release": 0.6, "amp": 0.31}]},
-"waystone:break.shell": {"title": "Prendre de la nacre", "variants": 3, "dur": 0.45, "peak": -7, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
+"waystone:break.shell": {"title": "Prendre de la nacre", "variants": 3, "dur": 0.45, "peak": -11, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 188, 108, 0.08, 1]], "attack": 0.002, "release": 0.6, "amp": 0.5},
   {"kind": "grains", "n": 16, "hz": [900, 2400], "len": 0.03, "spread": 0.3, "amp": 0.6}]},
-"waystone:break.neutral": {"title": "Prendre un bloc", "variants": 3, "dur": 0.35, "peak": -4, "range": 32, "unit": 5, "soft": 2800, "seen": "bloc", "layers": [
+"waystone:break.neutral": {"title": "Prendre un bloc", "variants": 3, "dur": 0.35, "peak": -8, "range": 32, "unit": 5, "soft": 2800, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 156, 84, 0.12, 1]], "attack": 0.003, "release": 0.6, "amp": 0.62},
   {"kind": "noise", "band": [200, 1500], "attack": 0.005, "decay": 0.12, "crunch": [70, 0.6], "amp": 0.8}]},
 
-"waystone:place.grass": {"title": "Poser de l'herbe", "variants": 3, "dur": 0.28, "peak": -7, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
+"waystone:place.grass": {"title": "Poser de l'herbe", "variants": 3, "dur": 0.28, "peak": -11, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 160, 81, 0.12, 1]], "attack": 0.004, "release": 0.6, "amp": 0.62},
   {"kind": "noise", "band": [250, 2100], "attack": 0.008, "decay": 0.11, "crunch": [90, 0.6], "amp": 0.75}]},
-"waystone:place.earth": {"title": "Poser de la terre", "variants": 4, "dur": 0.28, "peak": -6, "range": 32, "unit": 5, "soft": 2800, "seen": "bloc", "layers": [
+"waystone:place.earth": {"title": "Poser de la terre", "variants": 4, "dur": 0.28, "peak": -10, "range": 32, "unit": 5, "soft": 2800, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 150, 73, 0.14, 1]], "attack": 0.004, "release": 0.6, "amp": 0.62},
   {"kind": "noise", "band": [140, 1100], "attack": 0.006, "decay": 0.1, "crunch": [70, 0.5], "amp": 0.8},
   {"kind": "grains", "at": 0.05, "n": 5, "hz": [400, 1500], "len": 0.01, "spread": 0.14, "amp": 0.25}]},
-"waystone:place.sand": {"title": "Poser du sable", "variants": 3, "dur": 0.34, "peak": -9, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
+"waystone:place.sand": {"title": "Poser du sable", "variants": 3, "dur": 0.34, "peak": -13, "range": 32, "unit": 5, "soft": 4200, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [300, 2100], "attack": 0.015, "decay": 0.19, "crunch": [190, 0.6], "amp": 1.0},
   {"kind": "tone", "notes": [[0, 131, 74, 0.12, 1]], "attack": 0.008, "release": 0.6, "amp": 0.37}]},
-"waystone:place.stone": {"title": "Poser de la pierre", "variants": 4, "dur": 0.28, "peak": -5, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
+"waystone:place.stone": {"title": "Poser de la pierre", "variants": 4, "dur": 0.28, "peak": -9, "range": 32, "unit": 5, "soft": 3600, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 188, 97, 0.1, 1]], "attack": 0.002, "release": 0.6, "amp": 0.62},
   {"kind": "modes", "hz": [255, 410, 680], "decays": [0.08, 0.06, 0.04], "strike": 0.0025, "amp": 0.6},
   {"kind": "noise", "band": [400, 2000], "attack": 0.002, "decay": 0.04, "amp": 0.45}]},
-"waystone:place.wood": {"title": "Poser du bois", "variants": 4, "dur": 0.34, "peak": -3, "range": 32, "unit": 5, "soft": 3200, "seen": "bloc", "layers": [
+"waystone:place.wood": {"title": "Poser du bois", "variants": 4, "dur": 0.34, "peak": -7, "range": 32, "unit": 5, "soft": 3200, "seen": "bloc", "layers": [
   {"kind": "modes", "hz": [132, 238, 392, 640], "decays": [0.18, 0.12, 0.07, 0.04], "amps": [1, 0.7, 0.4, 0.15], "strike": 0.003, "amp": 1.0},
   {"kind": "noise", "band": [250, 1500], "attack": 0.003, "decay": 0.03, "amp": 0.3}]},
-"waystone:place.leaves": {"title": "Poser du feuillage", "variants": 3, "dur": 0.36, "peak": -13, "range": 32, "unit": 5, "soft": 4800, "seen": "bloc", "layers": [
+"waystone:place.leaves": {"title": "Poser du feuillage", "variants": 3, "dur": 0.36, "peak": -17, "range": 32, "unit": 5, "soft": 4800, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [600, 3100], "attack": 0.025, "hold": 0.02, "decay": 0.17, "crunch": [60, 0.8], "amp": 1.0}]},
-"waystone:place.snow": {"title": "Poser de la neige", "variants": 3, "dur": 0.28, "peak": -9, "range": 32, "unit": 5, "soft": 2500, "seen": "bloc", "layers": [
+"waystone:place.snow": {"title": "Poser de la neige", "variants": 3, "dur": 0.28, "peak": -13, "range": 32, "unit": 5, "soft": 2500, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [170, 1300], "attack": 0.012, "hold": 0.03, "decay": 0.1, "crunch": [220, 0.8], "amp": 1.0},
   {"kind": "tone", "notes": [[0, 131, 78, 0.12, 1]], "attack": 0.008, "release": 0.6, "amp": 0.37}]},
-"waystone:place.mud": {"title": "Poser de la boue", "variants": 3, "dur": 0.34, "peak": -9, "range": 32, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
+"waystone:place.mud": {"title": "Poser de la boue", "variants": 3, "dur": 0.34, "peak": -13, "range": 32, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [90, 620], "attack": 0.012, "hold": 0.02, "decay": 0.12, "amp": 1.0},
   {"kind": "drip", "at": 0.05, "n": 3, "hz": [140, 300], "rise": 1.7, "len": 0.08, "spread": 0.1, "amp": 0.5}]},
-"waystone:place.moss": {"title": "Poser de la mousse", "variants": 3, "dur": 0.28, "peak": -10, "range": 32, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
+"waystone:place.moss": {"title": "Poser de la mousse", "variants": 3, "dur": 0.28, "peak": -14, "range": 32, "unit": 5, "soft": 2200, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [130, 850], "attack": 0.02, "decay": 0.14, "amp": 1.0},
   {"kind": "tone", "notes": [[0, 125, 74, 0.13, 1]], "attack": 0.01, "release": 0.6, "amp": 0.43}]},
-"waystone:place.cloth": {"title": "Poser du tissu", "variants": 3, "dur": 0.26, "peak": -12, "range": 24, "unit": 5, "soft": 1800, "seen": "bloc", "layers": [
+"waystone:place.cloth": {"title": "Poser du tissu", "variants": 3, "dur": 0.26, "peak": -16, "range": 24, "unit": 5, "soft": 1800, "seen": "bloc", "layers": [
   {"kind": "noise", "band": [110, 700], "attack": 0.02, "hold": 0.01, "decay": 0.12, "amp": 1.0},
   {"kind": "tone", "notes": [[0, 110, 70, 0.12, 1]], "attack": 0.012, "release": 0.6, "amp": 0.31}]},
-"waystone:place.glass": {"title": "Poser du verre", "variants": 3, "dur": 0.42, "peak": -10, "range": 32, "unit": 5, "soft": 3200, "seen": "bloc", "layers": [
+"waystone:place.glass": {"title": "Poser du verre", "variants": 3, "dur": 0.42, "peak": -14, "range": 32, "unit": 5, "soft": 3200, "seen": "bloc", "layers": [
   {"kind": "modes", "hz": [560, 860, 1320], "decays": [0.2, 0.14, 0.09], "amps": [0.6, 0.35, 0.15], "strike": 0.005, "amp": 0.8},
   {"kind": "tone", "notes": [[0, 175, 105, 0.08, 1]], "attack": 0.003, "release": 0.6, "amp": 0.5}]},
-"waystone:place.shell": {"title": "Poser de la nacre", "variants": 3, "dur": 0.3, "peak": -7, "range": 32, "unit": 5, "soft": 3800, "seen": "bloc", "layers": [
+"waystone:place.shell": {"title": "Poser de la nacre", "variants": 3, "dur": 0.3, "peak": -11, "range": 32, "unit": 5, "soft": 3800, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 188, 105, 0.09, 1]], "attack": 0.003, "release": 0.6, "amp": 0.62},
   {"kind": "grains", "n": 6, "hz": [900, 2100], "len": 0.03, "spread": 0.07, "amp": 0.6}]},
-"waystone:place.neutral": {"title": "Poser un bloc", "variants": 3, "dur": 0.26, "peak": -6, "range": 32, "unit": 5, "soft": 2400, "seen": "bloc", "layers": [
+"waystone:place.neutral": {"title": "Poser un bloc", "variants": 3, "dur": 0.26, "peak": -10, "range": 32, "unit": 5, "soft": 2400, "seen": "bloc", "layers": [
   {"kind": "tone", "notes": [[0, 156, 81, 0.13, 1]], "attack": 0.004, "release": 0.6, "amp": 0.62},
   {"kind": "noise", "band": [180, 1100], "attack": 0.006, "decay": 0.08, "amp": 0.6}]},
 
-"waystone:tree.chop": {"title": "Coup de hache", "variants": 5, "dur": 0.55, "peak": -3, "range": 40, "unit": 6, "soft": 4200, "space": 0.12, "seen": "arbre", "layers": [
+"waystone:tree.chop": {"title": "Coup de hache", "variants": 5, "dur": 0.55, "peak": -7, "range": 40, "unit": 6, "soft": 4200, "space": 0.12, "seen": "arbre", "layers": [
   {"kind": "tone", "notes": [[0, 172, 92, 0.13, 1]], "attack": 0.002, "release": 0.6, "amp": 0.56},
   {"kind": "modes", "hz": [186, 318, 540, 865], "decays": [0.16, 0.11, 0.07, 0.04], "amps": [1, 0.8, 0.5, 0.25], "strike": 0.0015, "amp": 0.9},
   {"kind": "noise", "band": [450, 2600], "attack": 0.001, "decay": 0.04, "amp": 0.8},
   {"kind": "grains", "at": 0.08, "n": 9, "hz": [700, 2200], "len": 0.014, "spread": 0.32, "amp": 0.3}]},
-"waystone:tree.fall": {"title": "L'arbre qui bascule", "variants": 2, "dur": 2.4, "peak": -11, "range": 64, "unit": 9, "soft": 4500, "seen": "arbre", "layers": [
+"waystone:tree.fall": {"title": "L'arbre qui bascule", "variants": 2, "dur": 2.4, "peak": -15, "range": 64, "unit": 9, "soft": 4500, "seen": "arbre", "layers": [
   {"kind": "creak", "hold": 1.5, "hz": [165, 290, 470], "decays": [0.07, 0.05, 0.035], "rates": [11, 38], "glide": 0.82, "strike": 0.002, "amp": 0.8},
   {"kind": "modes", "at": 0.02, "hz": [120, 205, 380], "decays": [0.2, 0.14, 0.08], "strike": 0.002, "amp": 0.9},
   {"kind": "noise", "at": 0.5, "band": [180, 900], "band_to": [400, 3400], "attack": 1.25, "hold": 0.05, "decay": 0.5, "crunch": [22, 0.3], "amp": 1.0}]},
-"waystone:tree.land": {"title": "L'arbre qui se couche", "variants": 2, "dur": 2.2, "peak": -3, "range": 64, "unit": 9, "soft": 4200, "space": 0.12, "seen": "arbre", "layers": [
+"waystone:tree.land": {"title": "L'arbre qui se couche", "variants": 2, "dur": 2.2, "peak": -7, "range": 64, "unit": 9, "soft": 4200, "space": 0.12, "seen": "arbre", "layers": [
   {"kind": "tone", "notes": [[0, 115, 54, 0.38, 1], [0.13, 80, 42, 0.25, 0.4]], "partials": [1, 0.35], "attack": 0.005, "release": 0.7, "amp": 0.62},
   {"kind": "noise", "band": [110, 900], "attack": 0.008, "decay": 0.35, "amp": 0.7},
   {"kind": "noise", "at": 0.02, "band": [500, 3200], "attack": 0.05, "hold": 0.1, "decay": 1.1, "crunch": [45, 0.8], "amp": 0.7},
@@ -263,15 +263,15 @@
 "waystone:stone.asleep": {"title": "Pierre endormie : un souffle", "bus": "pierres", "loop": 10.0, "rate": 11025, "peak": -18, "range": 20, "unit": 5, "wide": true, "soft": 900, "seen": "pierre", "layers": [
   {"kind": "noise", "band": [140, 420], "waves": 2, "amp": 1.0},
   {"kind": "tone", "notes": [[0, 146.8, 146.8, 1, 0.2]], "partials": [0.0, 0.5], "breath": 0.9, "breath_hz": 5, "beat": 1, "amp": 0.35}]},
-"waystone:stone.mountains": {"title": "Chant de pierre : montagne", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -12, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
+"waystone:stone.mountains": {"title": "Chant de pierre : montagne", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -15, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
   {"kind": "tone", "notes": [[0, 146.8, 146.8, 1, 1], [0, 220.0, 220.0, 1, 0.22]], "partials": [1, 0.55, 0.2, 0.12, 0.04], "breath": 0.4, "breath_hz": 6, "beat": 2, "amp": 1}]},
-"waystone:stone.forest": {"title": "Chant de pierre : forêt", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -13, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
+"waystone:stone.forest": {"title": "Chant de pierre : forêt", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -16, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
   {"kind": "tone", "notes": [[0, 220.0, 220.0, 1, 1], [0, 146.8, 146.8, 1, 0.3]], "partials": [1, 0.4, 0.14, 0.07], "breath": 0.4, "breath_hz": 6, "beat": 2, "amp": 1}]},
-"waystone:stone.marsh": {"title": "Chant de pierre : marais", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -13, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
+"waystone:stone.marsh": {"title": "Chant de pierre : marais", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -16, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
   {"kind": "tone", "notes": [[0, 246.9, 246.9, 1, 1], [0, 123.5, 123.5, 1, 0.3]], "partials": [1, 0.35, 0.12, 0.05], "breath": 0.45, "breath_hz": 6, "beat": 1, "amp": 1}]},
-"waystone:stone.plains": {"title": "Chant de pierre : plaine", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -16, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
+"waystone:stone.plains": {"title": "Chant de pierre : plaine", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -19, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
   {"kind": "tone", "notes": [[0, 329.6, 329.6, 1, 1], [0, 164.8, 164.8, 1, 0.3]], "partials": [1, 0.28, 0.09, 0.04], "breath": 0.4, "breath_hz": 6, "beat": 2, "amp": 1}]},
-"waystone:stone.beach": {"title": "Chant de pierre : plage", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -16, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
+"waystone:stone.beach": {"title": "Chant de pierre : plage", "bus": "pierres", "loop": 10.0, "rate": 16000, "peak": -19, "range": 44, "unit": 6, "wide": true, "soft": 2600, "seen": "pierre", "layers": [
   {"kind": "tone", "notes": [[0, 370.0, 370.0, 1, 1], [0, 185.0, 185.0, 1, 0.3]], "partials": [1, 0.25, 0.08, 0.03], "breath": 0.4, "breath_hz": 6, "beat": 2, "amp": 1}]},
 "waystone:stone.rise": {"title": "La pierre se réveille", "bus": "pierres", "dur": 2.4, "peak": -10, "range": 96, "unit": 14, "soft": 3200, "space": 0.45, "seen": "pierre", "layers": [
   {"kind": "noise", "band": [90, 300], "band_to": [300, 1900], "attack": 1.35, "hold": 0.1, "decay": 0.5, "amp": 0.5},

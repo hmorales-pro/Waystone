@@ -23,9 +23,9 @@ static func on_change(def: Dictionary, to: AnimalBrain.Activity) -> String:
 	return ""
 
 
-## Une bête occupée à fuir, à écouter ou à dormir n'appelle pas.
-static func may_call(activity: AnimalBrain.Activity) -> bool:
-	return activity in [AnimalBrain.Activity.REST, AnimalBrain.Activity.WALK, AnimalBrain.Activity.GRAZE, AnimalBrain.Activity.LOOK,
+## Une bête occupée à fuir, à écouter ou à dormir n'appelle pas, ni hors de ses heures.
+static func may_call(def: Dictionary, activity: AnimalBrain.Activity, phase: float) -> bool:
+	return AnimalBrain.awake_hours(def, phase) and activity in [AnimalBrain.Activity.REST, AnimalBrain.Activity.WALK, AnimalBrain.Activity.GRAZE, AnimalBrain.Activity.LOOK,
 		AnimalBrain.Activity.SWIM, AnimalBrain.Activity.HOP, AnimalBrain.Activity.EAT]
 
 
@@ -35,11 +35,12 @@ func _process(delta: float) -> void:
 	var ear := field.ear()
 	if not ear.is_finite():
 		return
-	for v: AnimalView in _was.keys():
+	for v: Variant in _was.keys(): # sans type : une bête partie ne s'affecte plus
 		if not is_instance_valid(v):
 			_was.erase(v)
 			_next.erase(v)
 	var ready: Array[AnimalView] = []
+	var phase: float = fposmod(game.sky.time, 1.0)
 	for v: AnimalView in game.animal_field.views.values():
 		if v.leaving or not v.visible or v.global_position.distance_to(ear) > DISTANCE:
 			continue
@@ -50,7 +51,7 @@ func _process(delta: float) -> void:
 			if not key.is_empty():
 				field.play(key, _mouth(v))
 		_was[v] = v.activity
-		if _clock >= _next[v] and may_call(v.activity) and v.def.get("voice", "") != "":
+		if _clock >= _next[v] and may_call(v.def, v.activity, phase) and v.def.get("voice", "") != "":
 			ready.append(v)
 	if ready.is_empty() or _gap > 0.0:
 		return

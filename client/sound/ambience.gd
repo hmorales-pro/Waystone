@@ -17,13 +17,13 @@ const RAYS_PER_FRAME := 1
 const RAY_STEPS: Array[float] = [2.0, 4.0, 7.0, 11.0, 16.0, 22.0, 30.0, 40.0]
 ## Sons de passage : [clé, contrées, quand (jour, nuit, dessous), poids].
 const VISITS := [
-	["air.bird_a", ["plains", "forest", "marsh", "mountains"], "day", 3.0], ["air.bird_b", ["plains", "forest", "beach"], "day", 2.5],
-	["air.dove", ["forest", "plains"], "day", 1.4], ["air.owl", ["forest", "plains", "marsh"], "night", 1.6],
+	["air.bird_a", ["plains", "forest", "marsh", "mountains", "beach"], "day", 3.0], ["air.bird_b", ["plains", "forest", "beach"], "day", 2.5],
+	["air.dove", ["forest", "plains", "beach"], "day", 1.4], ["air.owl", ["forest", "plains", "marsh"], "night", 1.6],
 	["air.bough", ["forest"], "any", 0.8], ["air.pebble", ["mountains"], "any", 0.8],
 	["air.drip", [], "deep", 3.0], ["air.pebble", [], "deep", 0.6]]
 const VISIT_EVERY := Vector2(6.0, 17.0)
 ## Le petit matin, les oiseaux se répondent.
-const DAWN_HASTE := 0.45
+const DAWN_HASTE := 0.6
 
 var field: SoundField
 var game: Node
@@ -39,6 +39,7 @@ var _rafts := {}
 var _look := 0.0
 var _visit := 5.0
 var _ray := 0
+var _guest := "" # le dernier venu : pas deux fois de suite le même
 var _reach: Array = [] # par direction : [distance de l'eau, vrai si c'est la mer]
 
 
@@ -194,12 +195,15 @@ func _welcome(ear: Vector3) -> void:
 		return
 	var choices := visits_for(region, 1.0 - game.sky.daylight, deep)
 	var total := 0.0
+	if choices.size() > 1:
+		choices = choices.filter(func(c: Array) -> bool: return c[0] != _guest)
 	for c: Array in choices:
 		total += c[1]
 	var draw := randf() * total
 	for c: Array in choices:
 		draw -= c[1]
 		if draw <= 0.0:
+			_guest = c[0]
 			var away := Vector3(randf_range(8.0, 24.0), 0.0, 0.0).rotated(Vector3.UP, randf() * TAU) * (0.4 if deep else 1.0)
 			field.play(SoundCatalog.PREFIX + c[0], ear + away + Vector3.UP * randf_range(1.0, 6.0), -5.0 if covered and not deep else 0.0)
 			return
