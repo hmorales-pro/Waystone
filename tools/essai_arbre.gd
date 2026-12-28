@@ -10,8 +10,10 @@ extends SceneTree
 ##     [--film]     la chute en trente images
 ##     [--rondins=6]  un tronc de cette hauteur, s'il y en a un (4 à 6 ; 5 d'office)
 ##     [--mesure=16]  le temps pris au fil principal, sur seize arbres abattus à la suite
-##     [--repousse=jour0,jour1,jour2,pousse]  ce qui repousse de la souche ; pousse : l'arbre
-##                  qui grandit, en sept images, puis rendu à sa région
+##     [--repousse=entier,jour0,jour1,jour2,jour3]  ce qui repousse de la souche, jour après jour,
+##                  de l'arbre entier à l'arbre rendu ; pousse : il grandit, en sept images, puis
+##                  sa région le reprend
+##     [--sur=planche,lanterne,rondin]  la souche et ses tiges, ceci posé dessus (avec --repousse)
 ##     [--sol=pre,pente]  où est l'arbre (avec --repousse)
 ##     [--souches=50]  ce que coûtent cinquante souches qui repoussent, toutes en vue
 ## Imprime la part de l'image qui n'est plus la même que juste avant, et le pire passage
@@ -44,6 +46,7 @@ var hache := false
 var film := false
 var mesure := 0
 var repousse := PackedStringArray()
+var sur := PackedStringArray()
 var sols := PackedStringArray(["pre"])
 var souches := 0
 var rondins := 5
@@ -79,6 +82,8 @@ func _initialize() -> void:
 			mesure = int(a.trim_prefix("--mesure="))
 		elif a.begins_with("--repousse="):
 			repousse = a.trim_prefix("--repousse=").split(",", false)
+		elif a.begins_with("--sur="):
+			sur = a.trim_prefix("--sur=").split(",", false)
 		elif a.begins_with("--sol="):
 			sols = a.trim_prefix("--sol=").split(",", false)
 		elif a.begins_with("--souches="):
@@ -322,6 +327,9 @@ func repousser(nom: String, t: Vector4i) -> void:
 		var oeil := pied + Vector3(c.x, 0, c.y) * float(p[0])
 		oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), t.z - 1.0) + float(p[1])
 		await poser(oeil, pied + Vector3.UP * float(p[2]), p[3])
+		if "entier" in repousse:
+			await calme()
+			await photo("%s_%s_entier" % [nom, v])
 		foret.frapper(cellule, posmod(Felling.side(t, oeil) + 1, Felling.WAYS))
 		var ote := otes("souche", t, oeil)
 		for b in ote:
@@ -329,10 +337,18 @@ func repousser(nom: String, t: Vector4i) -> void:
 		await calme()
 		await create_timer(3.0).timeout
 		for e in repousse:
-			if e.begins_with("jour"):
+			if e.begins_with("jour") and int(e.right(1)) < WS.GROVE_BACK_DAYS:
 				r.souche(cellule, r.aujourdhui - int(e.right(1)))
 				await calme()
 				await photo("%s_%s_%s" % [nom, v, e])
+		for chose in sur:
+			var ou := Vector3i(t.x, t.z + 1, t.y)
+			world.apply_block_change(ou, {"planche": Blocks.PLANKS, "lanterne": Blocks.LANTERN, "rondin": Blocks.LOG}[chose])
+			r.souche(cellule, r.aujourdhui - 1)
+			await calme()
+			await photo("%s_%s_sur_%s" % [nom, v, chose])
+			world.apply_block_change(ou, Blocks.AIR)
+			await calme()
 		if "pousse" in repousse:
 			r.souche(cellule, r.aujourdhui - 2)
 			await calme()
@@ -347,6 +363,7 @@ func repousser(nom: String, t: Vector4i) -> void:
 			var parts := []
 			for k in 7:
 				r._pousses[cellule]["temps"] = 0.0
+				r._pousses[cellule]["attend"] = Repousses.PATIENCE # on est là, on le voit
 				r._grandir(WS.GROVE_GROW_SECONDS * minf(k / 6.0, 0.999))
 				var img := await photo("%s_%s_p%d" % [nom, v, k + 1])
 				parts.append("%.1f" % (100.0 * change(avant, img)))
@@ -367,6 +384,8 @@ func repousser(nom: String, t: Vector4i) -> void:
 			for b in ote:
 				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
 			await calme()
+			if "jour3" in repousse:
+				await photo("%s_%s_jour3" % [nom, v])
 
 
 ## Ce que coûtent `n` souches qui repoussent, toutes en vue : dessins et triangles de l'image,
