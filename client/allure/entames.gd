@@ -42,6 +42,7 @@ var _perdues: Array[int] = [] # calculs dont on n'attend plus rien (_lacher)
 var _souches := {} # région -> {cellule -> Vector4i de l'arbre}
 var _rangees := {} # région -> Node3D de ses souches
 var _montrees := {} # cellule -> entrée de visée d'une souche rangée
+var _poses := {} # cellule -> ForetView.pose_de : la même tant que dure le monde
 var _a_ranger := {} # région -> secondes de calme
 var _rangements := {} # région -> [tâche, résultat]
 
@@ -94,6 +95,11 @@ func cellules() -> Array:
 
 func a(c: Vector2i) -> bool:
 	return _arbres.has(c) or _montrees.has(c)
+
+
+## Vrai si l'arbre entier de la cellule `c` est encore montré ici, en attendant sa région.
+func est_entier(c: Vector2i) -> bool:
+	return _arbres.has(c) and (_arbres[c]["f"] as Felling).is_whole()
 
 
 ## Vrai pour une feuille que le dessin de son arbre ne montre plus : elle a sa boule.
@@ -236,6 +242,7 @@ func frapper(c: Vector2i, cote: int, devine := false, d_ou := -1) -> void:
 	var t := WorldFeatures.tree_cell(foret.world.shape, c.x, c.y)
 	if t.w == 0:
 		return
+	foret.repousses.interrompre(c) # il finissait de repousser : on frappe le vrai
 	var deja := _devines.has(c)
 	if devine:
 		if not _cotes.has(c):
@@ -650,6 +657,8 @@ func _montrer(c: Vector2i, r: Dictionary) -> void:
 	var tout := [f.logs, f.gone, f.carries, r["cote"]]
 	if _arbres.has(c) and _arbres[c]["tout"] == tout or not _arbres.has(c) and f.is_whole() and foret._entier_de_region(c):
 		return # rien de neuf : un bloc d'à côté
+	if est_souche(f) and _montrees.has(c) and not _arbres.has(c):
+		return # rangée avec les autres, ou sous un jeune arbre : rien n'en a changé
 	var pose: Array = r["pose"]
 	var o := Vector3(t.x + 0.5, t.z, t.y + 0.5)
 	if (_souches.get(k, {}) as Dictionary).has(c) and not est_souche(f):
@@ -705,18 +714,31 @@ func _montrer(c: Vector2i, r: Dictionary) -> void:
 	_arbres[c] = a
 	foret._cacher(c)
 	foret.montrees += 1
+	if not f.is_whole():
+		foret.repousses.interrompre(c)
 	if f.is_whole():
 		_cotes.erase(c)
-		foret._dirty[k] = true # il rentre dans sa région, qui l'oubliera ici
+		(a["node"] as Node3D).visible = not foret.repousses.accueillir(c)
+		if (a["node"] as Node3D).visible:
+			foret._dirty[k] = true # il rentre dans sa région, qui l'oubliera ici
 	elif f.log_count() == 0 and f.leaves.is_empty():
 		_cotes.erase(c)
 		oublier(c)
 	elif souche:
+		(a["node"] as Node3D).visible = not foret.repousses.souche_a_part(c)
 		_ajouter_souche(k, c, t)
 	elif f.log_count() == 2 and f.stands() and f.notch() > 0.0 and not _avances.has(c):
 		# Au prochain coup il tombe : sa chute se prépare maintenant.
 		var x := _lancer_chute(f)
 		_avances[c] = {"tache": x[0], "out": x[1], "feuilles_la": [], "cote": -1}
+
+
+## L'arbre entier de la cellule `c`, caché le temps qu'il grandisse (Repousses), se montre.
+func montrer_entier(c: Vector2i) -> void:
+	if _arbres.has(c):
+		(_arbres[c]["node"] as Node3D).visible = true
+		if est_entier(c):
+			foret._dirty[ForetView._region_de(c)] = true
 
 
 func _poser_feuillage(node: Node3D, r: Dictionary, mat: Material, loin: float, a_part: bool) -> void:
@@ -797,6 +819,19 @@ func _ajouter_souche(k: Vector2i, c: Vector2i, t: Vector4i) -> void:
 	_a_ranger[k] = CALME
 
 
+## Les souches de la région se rangent sans attendre : un jeune arbre va cacher celle de la
+## cellule `c`, ou la rendre (Repousses.souches_montrees).
+func reranger(k: Vector2i, c: Vector2i) -> void:
+	if (_souches.get(k, {}) as Dictionary).has(c):
+		_a_ranger[k] = 0.0
+
+
+func _pose(c: Vector2i, t: Vector4i) -> Array:
+	if not _poses.has(c):
+		_poses[c] = ForetView.pose_de(foret.world.shape, foret.allure, t, foret.buissons)
+	return _poses[c]
+
+
 ## Ôte tout de suite une souche du maillage de sa région, qui se refera à son heure.
 func _retirer(k: Vector2i, c: Vector2i) -> void:
 	if not _rangees.has(k) or not (_rangees[k]["plages"] as Dictionary).has(c):
@@ -829,19 +864,23 @@ func _ranger(delta: float) -> void:
 		var liste := []
 		var dessins := {}
 		for c: Vector2i in _souches.get(k, {}):
-			var pose := ForetView.pose_de(foret.world.shape, foret.allure, _souches[k][c], foret.buissons)
-			liste.append([c, _souches[k][c], pose, cote_de(c, _souches[k][c])])
+			var pose := _pose(c, _souches[k][c])
+			liste.append([c, _souches[k][c], pose, cote_de(c, _souches[k][c]), foret.repousses.cache_souche(c)])
 			dessins.merge(_dessins_de(pose[0]))
 		var out := {}
 		_rangements[k] = [WorkerThreadPool.add_task(func() -> void: ranger(liste, dessins, ForetView.milieu_de(k), out)), out]
 		return
 
 
-## Toutes les souches de `liste` [[cellule, arbre, pose, côté], …] en deux maillages, de près
-## et de loin, autour de `centre` (thread).
+## Toutes les souches de `liste` [[cellule, arbre, pose, côté, cachée], …] en deux maillages, de
+## près et de loin, autour de `centre` ; une souche cachée ne se dessine pas, mais se vise
+## (thread).
 static func ranger(liste: Array, dessins: Dictionary, centre: Vector3, out: Dictionary) -> void:
-	out.merge({"dessins": {}, "bois": [ArbreTaille.new(), ArbreTaille.new()], "plages": {}, "entrees": {}, "volumes": {}})
+	out.merge({"dessins": {}, "bois": [ArbreTaille.new(), ArbreTaille.new()], "plages": {}, "entrees": {}, "volumes": {}, "cachees": {}})
 	for x: Array in liste:
+		var cachee: bool = x.size() > 4 and x[4]
+		if cachee:
+			out["cachees"][x[0]] = true
 		var t: Vector4i = x[1]
 		var la := place_de(t, x[2])
 		var o := Vector3(t.x + 0.5, t.z, t.y + 0.5)
@@ -853,12 +892,13 @@ static func ranger(liste: Array, dessins: Dictionary, centre: Vector3, out: Dict
 				d = DessinArbre.new(d)
 				out["dessins"][nom] = d
 			var b := _souche(d, la, ArbreTaille.coupe_de(d, la, x[3], WS.NOTCH_MOST, h), h, rang)
-			var tout: ArbreTaille = out["bois"][rang]
-			if rang == ForetView.PRES:
-				out["plages"][x[0]] = []
-			out["plages"][x[0]].append(Vector2i(tout.pos.size(), b.pos.size()))
-			tout.ajouter(b, o - centre)
-			tout.enraciner(o - centre)
+			if not cachee:
+				var tout: ArbreTaille = out["bois"][rang]
+				if rang == ForetView.PRES:
+					out["plages"][x[0]] = []
+				out["plages"][x[0]].append(Vector2i(tout.pos.size(), b.pos.size()))
+				tout.ajouter(b, o - centre)
+				tout.enraciner(o - centre)
 			if rang == ForetView.PRES:
 				var v := TriangleMesh.new()
 				v.create_from_faces(b.pos)
@@ -893,6 +933,7 @@ func _montrer_rangee(k: Vector2i, r: Dictionary) -> void:
 			if _arbres.has(c) and est_souche(_arbres[c]["f"]):
 				_arbres[c]["node"].queue_free()
 				_arbres.erase(c)
+	foret.repousses.souches_montrees(k, r["cachees"])
 	foret.montrees += 1
 
 

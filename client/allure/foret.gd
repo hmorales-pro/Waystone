@@ -134,6 +134,7 @@ func _process(delta: float) -> void:
 			_entiers.erase(k)
 			_posees.erase(k)
 			entames.region_oubliee(k)
+			repousses.region_oubliee(k)
 	for k: Vector2i in _dirty.keys():
 		if not _jobs.has(k) and _jobs.size() < _jobs_max + 2:
 			_dirty.erase(k)
@@ -312,8 +313,8 @@ func aim(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	for cz in range(floori((lo.z - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.z + VISEE_DEBORD) / WS.TREE_CELL) + 1):
 		for cx in range(floori((lo.x - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.x + VISEE_DEBORD) / WS.TREE_CELL) + 1):
 			var e := _entier(Vector2i(cx, cz))
-			if e.is_empty() or _est_efface(Vector2i(cx, cz)):
-				continue
+			if e.is_empty() or _est_efface(Vector2i(cx, cz)) and not repousses.est_jeune(Vector2i(cx, cz)):
+				continue # la souche d'un jeune arbre effacé se vise toujours
 			var d := distance_dessin(e, from, dir)
 			if d >= near:
 				continue
@@ -420,11 +421,12 @@ func _degager(delta: float) -> void:
 	var hi := oeil.max(tete)
 	for cz in range(floori((lo.z - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.z + VISEE_DEBORD) / WS.TREE_CELL) + 1):
 		for cx in range(floori((lo.x - VISEE_DEBORD) / WS.TREE_CELL), floori((hi.x + VISEE_DEBORD) / WS.TREE_CELL) + 1):
-			var e := _entier(Vector2i(cx, cz))
+			var jeune := repousses.entree(Vector2i(cx, cz))
+			var e := jeune if not jeune.is_empty() else _entier(Vector2i(cx, cz))
 			if e.is_empty() or hi.y < (e[1] as Transform3D).origin.y + 0.5 or lo.y > (e[3] as Vector4i).w + 5.0:
 				continue
 			if recul > 0.3 and _distance_vue(e, tete, (oeil - tete) / recul) < recul + 0.4 \
-					or _feuille_au_nez(e, oeil, regard) or _entoure(e, oeil):
+					or (_feuille_au_nez(e, oeil, regard) if jeune.is_empty() else distance_dessin(e, oeil, regard) < EFFACE_DEVANT) or _entoure(e, oeil):
 				devant[Vector2i(cx, cz)] = e
 	if devant.is_empty() and _effaces.is_empty():
 		return
@@ -437,7 +439,7 @@ func _degager(delta: float) -> void:
 	for c: Vector2i in devant:
 		if _effaces.size() < EFFACES_MAX:
 			var t: Vector4i = devant[c][3]
-			_effaces.append([c, minf(1.0, delta * EFFACE_VITESSE), Vector3(t.x + 0.5, t.w, t.y + 0.5)])
+			_effaces.append([c, minf(1.0, delta * EFFACE_VITESSE), Vector3(t.x + 0.5, devant[c][4] if repousses.est_jeune(c) else float(t.w), t.y + 0.5)])
 	var u := PackedVector4Array()
 	for e: Array in _effaces:
 		u.append(Vector4(e[2].x, e[2].y, e[2].z, e[1]))
@@ -501,15 +503,16 @@ func _montrer(k: Vector2i, plan: Dictionary, entiers: Dictionary, lus := {}, pos
 	_regions[k] = node
 	_choisi = Vector2.INF
 	_remplir(node, plan)
-	# Un arbre redevenu entier rentre dans sa région ; un autre a pu être frappé depuis
-	# qu'elle se calcule.
-	for c: Vector2i in entames.cellules():
+	# Un arbre redevenu entier rentre dans sa région, une fois qu'il a fini de grandir ; un
+	# autre a pu être frappé depuis qu'elle se calcule.
+	for c: Vector2i in entames.cellules() + repousses.cellules():
 		if entiers.has(c):
-			if Felling.read(world.shape, world.edits, entiers[c][3]).is_whole():
+			if not repousses.tient(c) and Felling.read(world.shape, world.edits, entiers[c][3]).is_whole():
 				entames.oublier(c)
 			else:
 				_cacher(c)
 	entames.region_montree(k, lus)
+	repousses.region_montree(k)
 
 
 func _remplir(node: Node3D, plan: Dictionary) -> void:
@@ -594,6 +597,8 @@ func _montrer_fin(node: Node3D, c: int, tampon: PackedFloat32Array) -> void:
 ## Les distances de l'allure ont changé : le rang de chaque arbre est à refaire.
 func revoir_distances() -> void:
 	_choisi = Vector2.INF
+	if repousses != null:
+		repousses._choisi = Vector2.INF
 
 
 ## Rang de chaque maillage selon la distance de l'œil au centre de sa région,

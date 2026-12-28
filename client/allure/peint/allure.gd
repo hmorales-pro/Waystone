@@ -11,6 +11,7 @@ const Nuages := preload("res://client/allure/peint/nuages.gd")
 const Carte := preload("res://client/allure/peint/carte.gd")
 const Lointain := preload("res://client/allure/peint/lointain.gd")
 const Arbres := preload("res://client/allure/peint/arbres.gd")
+const Jeunes := preload("res://client/allure/peint/jeunes.gd")
 const Prairie := preload("res://client/allure/peint/prairie.gd")
 const Roches := preload("res://client/allure/peint/roches.gd")
 const Filon := preload("res://client/allure/peint/filon.gd")
@@ -278,6 +279,10 @@ func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
 ## En pleine paroi, pas d'arbre droit : un arbuste tordu, accroché à la roche.
 func maillage_buisson(loin := false) -> ArrayMesh:
 	return garde("paroi_%s" % loin, Arbres.de_paroi.bind(loin))
+
+
+func jeune_arbre(cle: int, forme: int) -> ArbreMesh:
+	return Jeunes.fabriquer(cle, forme, reglage("touches"))
 
 
 ## Teintes voisines : du vert d'eau au vert doré, jamais deux arbres pareils.

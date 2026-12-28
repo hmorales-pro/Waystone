@@ -387,7 +387,7 @@ func tree_word() -> String:
 			var f := Felling.read(world.shape, world.edits, t)
 			if not f.leaves.is_empty(): # un tronc nu se prend de toute façon bloc par bloc
 				said = TREE_CARRIES_TEXT if f.carries else TREE_KEPT_TEXT if _keeps_tree(f) else ""
-		_tree_words[target] = said
+		_tree_words[target] = said if not said.is_empty() else Repousses.mot_de(world, t)
 	return _tree_words[target]
 
 

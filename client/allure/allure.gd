@@ -262,6 +262,12 @@ func maillage_buisson(_loin := false) -> ArrayMesh:
 	return null
 
 
+## Ce qui repousse de la souche d'un arbre de la clé `cle` (ForetView.pose_de) : l'un des
+## dessins de JeuneArbre.Forme, dans le repère de cet arbre (thread).
+func jeune_arbre(cle: int, forme: int) -> ArbreMesh:
+	return JeuneArbre.de_base(cle, forme)
+
+
 ## Vrai si un carré de relief de ce dénivelé (blocs) porte ombre.
 func ombre_du_relief(_denivele: float) -> bool:
 	return true
