@@ -84,8 +84,10 @@ const WORLDGEN_VERSION := 2
 ## receive_body ;
 ## 40 : aucun message nouveau, mais une règle que le joueur devine et que le serveur
 ## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
-## versions qui la liraient autrement laisseraient des rondins fantômes).
-const PROTOCOL_VERSION := 40
+## versions qui la liraient autrement laisseraient des rondins fantômes ;
+## 41 : aucun message nouveau, mais le sol remué ne se lit plus pareil (ShownGround) : entre deux
+## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort).
+const PROTOCOL_VERSION := 41
 
 # --- Ids de blocs -------------------------------------------------------------
 

@@ -2,7 +2,7 @@
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
 b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
-qui touche un arbre). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+qui touche un arbre, puis 41 pour la terre remuée). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
