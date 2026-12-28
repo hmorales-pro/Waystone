@@ -182,6 +182,12 @@ func receive_tree_fell(_tree: Array) -> void:
 	pass
 
 
+## Un arbre abattu a repoussé : [cellule x, cellule z]. Tous ses blocs d'origine reviennent.
+@rpc("authority", "call_local", "reliable")
+func receive_tree_back(_tree: Array) -> void:
+	pass
+
+
 @rpc("authority", "call_local", "reliable")
 func receive_inventory(_data: Dictionary) -> void:
 	pass

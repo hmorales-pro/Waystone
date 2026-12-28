@@ -33,6 +33,7 @@ var leaves: Array[Vector3i] = [] # feuilles d'origine encore là
 var gone: Array[Vector3i] = [] # feuilles d'origine parties
 var carries := false # quelqu'un y a posé quelque chose
 var kept := false # il touche un endroit protégé (le serveur le sait)
+var day := 0 # reçu avec sa chute (from_network) : ce jour-là ; 0 : pas de souche
 
 
 ## L'arbre d'origine dont le bloc `pos` fait partie (bois ou feuille, encore là ou
@@ -313,15 +314,16 @@ static func first_taken(shape: WorldShape, edits: ChunkEdits, pos: Vector3i) -> 
 
 
 ## L'arbre avant le dernier coup, pour ceux qui le voient tomber : [cellule, sens,
-## qui l'a abattu, rondins encore là, feuilles encore là (un bit par bloc)].
-func to_network(way_: int, by: int) -> Array:
+## qui l'a abattu, rondins encore là, feuilles encore là (un bit par bloc), jour de la chute
+## (0 : il ne laisse pas de souche, rien ne repoussera)].
+func to_network(way_: int, by: int, on_day := 0) -> Array:
 	var l := 0
 	for i in logs.size():
 		l |= int(logs[i]) << i
 	var m := 0
 	for p in leaves:
 		m |= 1 << _bit(p)
-	return [WorldFeatures.cell_of(tree.x, WS.TREE_CELL), WorldFeatures.cell_of(tree.y, WS.TREE_CELL), way_, by, l, m]
+	return [WorldFeatures.cell_of(tree.x, WS.TREE_CELL), WorldFeatures.cell_of(tree.y, WS.TREE_CELL), way_, by, l, m, on_day]
 
 
 static func from_network(shape: WorldShape, a: Array) -> Felling:
@@ -330,6 +332,7 @@ static func from_network(shape: WorldShape, a: Array) -> Felling:
 		return null
 	var f := Felling.new()
 	f.tree = t
+	f.day = int(a[6]) if a.size() > 6 else 0
 	for i in t.w - t.z:
 		f.logs.append((int(a[4]) >> i) & 1 == 1)
 	for p in read(shape, ChunkEdits.new(), t).leaves:

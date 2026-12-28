@@ -86,8 +86,10 @@ const WORLDGEN_VERSION := 2
 ## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
 ## versions qui la liraient autrement laisseraient des rondins fantômes ;
 ## 41 : aucun message nouveau, mais le sol remué ne se lit plus pareil (ShownGround) : entre deux
-## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort).
-const PROTOCOL_VERSION := 41
+## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort ;
+## 42 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
+## receive_tree_fell, et world_info["stumps"]).
+const PROTOCOL_VERSION := 42
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -263,6 +265,17 @@ const NOTCH_MOST := 0.50
 ## frissonne CROWN_SHAKE secondes.
 const CHIPS := 8
 const CROWN_SHAKE := 0.35
+## Un arbre abattu repousse de sa souche (Regrowth). Jours du monde après la chute : des tiges
+## autour d'elle, un jeune arbre qui la cache (GROVE_YOUNG_SIZE de sa taille), puis l'arbre
+## entier, rendu à la grille.
+const GROVE_SHOOTS_DAYS := 1
+const GROVE_YOUNG_DAYS := 2
+const GROVE_BACK_DAYS := 3
+const GROVE_YOUNG_SIZE := 0.60
+## Rendu à moins de GROVE_GROW_NEAR blocs du joueur, il grandit en GROVE_GROW_SECONDS secondes ;
+## plus loin, il est là.
+const GROVE_GROW_NEAR := 40.0
+const GROVE_GROW_SECONDS := 2.0
 ## Les feuilles autour du tronc commencent à TREE_CROWN_DROP blocs sous son sommet.
 const TREE_CROWN_DROP := 2
 ## Pas d'arbre au-dessus de la limite des neiges (pied du tronc plus haut).

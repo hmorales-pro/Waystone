@@ -355,6 +355,9 @@ func receive_world_info(info: Dictionary) -> void:
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
+	if forest != null:
+		_follow_day()
+		forest.repousses.souches(info.get("stumps"))
 	animal_field.setup(info.get("animals"), world)
 	if animal_field.enabled:
 		AnimalIcons.warm_up()
@@ -850,6 +853,8 @@ func _on_names_shown_changed(shown: bool) -> void:
 func receive_block_change(pos: Vector3i, block_id: int) -> void:
 	if world.is_ready_for_play() and Blocks.is_valid(block_id):
 		world.apply_block_change(pos, block_id)
+		if forest != null:
+			forest.repousses.bloc_change(pos, true)
 
 
 ## Quelqu'un vient de frapper un arbre : l'encoche est de ce côté-là, et le coup se voit là
@@ -876,8 +881,26 @@ func receive_tree_fell(tree: Array) -> void:
 			world.apply_block_change(cell, Blocks.AIR)
 	if forest != null:
 		forest.tomber(before, int(tree[2]))
+		forest.repousses.souche(Entames.cellule_de(before.tree), before.day)
 	if local_player != null:
 		local_player.interaction.tree_fell(before.tree)
+
+
+## Un arbre a repoussé : ses blocs rentrent dans la grille (chez l'hôte, c'est déjà fait), et
+## l'image le montre grandir.
+func receive_tree_back(tree: Array) -> void:
+	if not world.is_ready_for_play() or tree.size() < 2:
+		return
+	var cell := Vector2i(int(tree[0]), int(tree[1]))
+	var t := WorldFeatures.tree_cell(world.shape, cell.x, cell.y)
+	if t.w == 0:
+		return
+	if not Session.is_server():
+		var back := Regrowth.missing(Felling.read(world.shape, world.edits, t))
+		for p: Vector3i in back:
+			world.apply_block_change(p, back[p])
+	if forest != null:
+		forest.repousses.revenir(cell)
 
 
 func receive_inventory(data: Dictionary) -> void:
@@ -898,11 +921,19 @@ func receive_night_passed(morning: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_follow_day()
 	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
 	_update_base_signs()
+
+
+## Un jour de plus (la nuit qui file en passe un d'un coup) : ce qui repousse n'en est plus au
+## même point.
+func _follow_day() -> void:
+	if forest != null and local_player != null:
+		forest.repousses.nouveau_jour(DayCycle.day_number(sky.time))
 
 
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
@@ -1037,6 +1068,7 @@ func _setup_allure() -> void:
 	forest.name = "ForetView"
 	forest.world = world
 	forest.allure = allure
+	forest.fait_foi = Session.is_server()
 	add_child(forest)
 	relief_view.forest = forest
 	if allure.matiere_large() != null:

@@ -40,17 +40,20 @@ func struck(p: ServerPlayer, f: Felling) -> void:
 
 
 ## `p` vient d'abattre l'arbre `f`, lu avant le coup : il tombe vers `way` (Felling.way).
-## S'appelle après que ses blocs ont changé. La souche encore là, d'origine, le jour se note.
+## S'appelle après que ses blocs ont changé. La souche encore là, d'origine, le jour se note, et
+## se dit avec la chute.
 func fell(p: ServerPlayer, f: Felling, way: int) -> void:
 	var c := _cell_of(f.tree)
 	_sides.erase(c)
 	var foot := Vector3i(f.tree.x, f.tree.z, f.tree.y)
-	if server.world.edits.get_raw_block(foot) < 0:
-		_felled[c] = [DayCycle.day_number(server.world_time), p.key]
+	var day := 0
+	if Regrowth.has_stump(server.world.edits, f.tree):
+		day = DayCycle.day_number(server.world_time)
+		_felled[c] = [day, p.key]
 		_unread.erase(_key_of(c)) # il est donc revenu depuis ce qu'on ne savait pas lire
 		_last_falls[foot] = [clock.call(), f.tree]
 	for id: int in server.players:
-		server.game.receive_tree_fell.rpc_id(id, f.to_network(way, p.peer_id))
+		server.game.receive_tree_fell.rpc_id(id, f.to_network(way, p.peer_id, day))
 
 
 ## Vrai si `cell` est la souche d'un arbre qui vient de tomber (LATE_STRIKE), et rien de plus
@@ -61,6 +64,15 @@ func fell_just_now(cell: Vector3i) -> bool:
 		if now - _last_falls[foot][0] >= LATE_STRIKE:
 			_last_falls.erase(foot)
 	return _last_falls.has(cell) and not Felling.is_up(server.world.edits, _last_falls[cell][1])
+
+
+## Les souches qui repoussent, pour qui arrive (world_info["stumps"]) : [[x, z, jour de la
+## chute], …], par case. Qui les a abattus reste ici : les joueurs n'en ont pas besoin.
+func network_state() -> Array:
+	var out := []
+	for c: Vector2i in _felled:
+		out.append([c.x, c.y, _felled[c][0]])
+	return out
 
 
 ## Les arbres abattus, pour world.json : {"x,z" de sa case -> [jour, clé du joueur]}.
@@ -103,7 +115,7 @@ func _on_block_changed(cell: Vector3i, _id: int) -> void:
 ## (monde d'une autre version) n'en a pas à perdre.
 func _has_lost_its_stump(c: Vector2i) -> bool:
 	var t := WorldFeatures.tree_cell(server.world.shape, c.x, c.y)
-	return t.w != 0 and server.world.edits.get_raw_block(Vector3i(t.x, t.z, t.y)) >= 0
+	return t.w != 0 and not Regrowth.has_stump(server.world.edits, t)
 
 
 static func _cell_of(t: Vector4i) -> Vector2i:

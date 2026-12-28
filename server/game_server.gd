@@ -513,6 +513,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
 		# qu'on lui en avait dit ; null si bases.json est illisible.
 		"passages": travel_keeper.info_for(p),
+		# Arbres abattus qui repoussent (protocole 42) : [[x, z, jour de la chute], …].
+		"stumps": grove_keeper.network_state(),
 	}
 
 

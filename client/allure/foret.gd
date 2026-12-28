@@ -41,6 +41,10 @@ var _jobs := {}
 var _dirty := {}
 var arbres := 0
 var entames: Entames # les arbres qu'on coupe, et les souches
+var repousses: Repousses # ce qui repousse des souches
+## Vrai si ce monde est celui du serveur (solo, hôte) : un bloc y change pour de bon, rien n'y
+## est deviné. Sinon, le serveur le dit (Game.receive_block_change).
+var fait_foi := true
 var _posees := {} # région -> {case d'une feuille posée -> vrai}
 ## Où était l'œil au dernier choix des rangs ; INF : à refaire.
 var _choisi := Vector2.INF
@@ -71,6 +75,8 @@ func _ready() -> void:
 	buissons = allure.maillage_buisson() != null
 	entames = Entames.new(self)
 	add_child(entames)
+	repousses = Repousses.new(self)
+	add_child(repousses)
 
 
 func _exit_tree() -> void:
@@ -84,13 +90,14 @@ static func cle(x: int, z: int) -> Vector2i:
 
 
 func is_idle() -> bool:
-	return _jobs.is_empty() and _dirty.is_empty() and (entames == null or entames.au_repos())
+	return _jobs.is_empty() and _dirty.is_empty() and (entames == null or entames.au_repos()) and (repousses == null or repousses.au_repos())
 
 
 func _on_block_changed(p: Vector3i, id: int) -> void:
 	if id == Blocks.LEAVES or (_posees.get(cle(p.x, p.z), {}) as Dictionary).has(p):
 		_salir(p) # une feuille posée, ou reprise
 	entames.bloc_change(p)
+	repousses.bloc_change(p, fait_foi)
 
 
 func _salir(p: Vector3i) -> void:

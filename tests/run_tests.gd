@@ -122,6 +122,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
 	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_tree_back(tree: Array) : authority, call_local, reliable, 0",
 	"receive_tree_fell(tree: Array) : authority, call_local, reliable, 0",
 	"receive_tree_struck(tree: Array) : authority, call_local, reliable, 0",
 	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
@@ -158,6 +159,7 @@ const DATA_DIR := "waystone-tests"
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd", "res://tests/tree_look_tests.gd",
+	"res://tests/regrow_tests.gd", "res://tests/regrow_look_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
 	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
@@ -7464,6 +7466,9 @@ class StubGame:
 		pass
 
 	func receive_tree_fell(_tree: Array) -> void:
+		pass
+
+	func receive_tree_back(_tree: Array) -> void:
 		pass
 
 	func receive_inventory(_data: Dictionary) -> void:
