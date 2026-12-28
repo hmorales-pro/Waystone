@@ -1152,8 +1152,9 @@ func _store_bases_now() -> void:
 	if _bases_unreadable:
 		return
 	var err := store_blocks()
-	if err == OK:
-		err = save.store_bases(bases.to_save())
+	if not world.edits.is_dirty(): # ses blocs écrits, la base suit, même si world.json n'a pas pu l'être
+		var stored := save.store_bases(bases.to_save())
+		err = err if err != OK else stored
 	if err != OK:
 		push_error("Sauvegarde des bases impossible : %s" % error_string(err))
 

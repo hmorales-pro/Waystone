@@ -29,6 +29,7 @@ func run() -> void:
 	t._test("arbre qui repousse : cent souches mûres, une par seconde", _test_queue)
 	t._test("arbre qui repousse : monde fermé, monde d'avant", _test_reopened)
 	t._test("arbre qui repousse : le jeu coupé pendant qu'il enregistre", _test_cut)
+	t._test("arbre qui repousse : une base fondée quand le fichier du monde se refuse", _test_base_refused)
 	t._test("arbre qui repousse : parti sur la souche, revenu dans l'arbre", _test_left_there)
 	t._test("arbre qui repousse : un coup parti avant de le voir revenir", _test_late)
 	t._test("arbre qui repousse : ce qui est à côté y reste", _test_beside)
@@ -738,6 +739,37 @@ func _cut(how: String, falls: bool) -> void:
 		var w := WorldSave.new(t.TEST_WORLD)
 		t.check(w.load_from_disk() == OK and w.felled.is_empty() and Felling.read(WorldShape.new(t.TEST_SEED), w.load_chunk_edits(), tree).is_whole(), "%s, coupé à %s : et tout est écrit" % [said, read])
 	t._remove_dir(before)
+
+
+## Un arbre abattu, une base fondée, et le disque refuse world.json, ou les blocs : la base est
+## enregistrée si son totem l'est, jamais sans lui, et la sauvegarde suivante remet tout.
+func _test_base_refused() -> void:
+	var slow := SafeFile.retry_scale
+	for refused: String in ["world.json", WorldSave.CHUNKS]:
+		var all := _open_felled(1, 1)
+		var server: GameServer = all[0]
+		server.save_all()
+		_fell(server, trees.trees(server.world.shape, 2)[1], all[2][0])
+		var totem := Vector3i(0, 200, 0)
+		server.world.apply_block_change(totem, Blocks.TOTEM)
+		server.bases.create(all[2][0], totem)
+		SafeFile.retry_scale = 0.0
+		SafeFile.probe = func(_what: String, path: String) -> Error: return ERR_FILE_CANT_WRITE if path.contains("/" + refused) else OK
+		Engine.print_error_messages = false
+		server._store_bases_now()
+		Engine.print_error_messages = true
+		SafeFile.probe = Callable()
+		SafeFile.retry_scale = slow
+		var kept := func() -> Array:
+			var s := WorldSave.new(t.TEST_WORLD)
+			s.load_from_disk()
+			var bases: Variant = s.load_bases()
+			return [s.load_chunk_edits().get_block(totem) == Blocks.TOTEM, bases is Dictionary and (bases["bases"] as Array).size() == 1, s.felled.size()]
+		var blocks := refused == "world.json"
+		t.check(kept.call().slice(0, 2) == [blocks, blocks], "%s refusé : le totem et sa base, ou ni l'un ni l'autre (%s)" % [refused, kept.call()])
+		t.check(server.save_all() == OK and kept.call() == [true, true, 2], "%s refusé, puis la sauvegarde suivante : tout y est (%s)" % [refused, kept.call()])
+		trees._close(server)
+		t._cleanup_test_world()
 
 
 func _test_left_there() -> void:
