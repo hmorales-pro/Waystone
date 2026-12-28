@@ -111,6 +111,8 @@ var grove_keeper: GroveKeeper
 ## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
 ## bêtes.
 var animal_keeper: AnimalKeeper
+## Grandes créatures ; null si la règle est fausse.
+var great_keeper: GreatKeeper
 ## Glanage (jalon 10) : ce que cachent les blocs d'origine.
 var gleaner := Gleaner.new()
 ## Qui dort, et la nuit qui passe quand tous dorment.
@@ -204,6 +206,12 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	animal_keeper.server = self
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
+	if rules().great_beasts_enabled():
+		great_keeper = GreatKeeper.new()
+		great_keeper.name = "GreatKeeper"
+		great_keeper.server = self
+		add_child(great_keeper)
+		great_keeper.setup(_bases_unreadable)
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -510,6 +518,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Bêtes (protocole 23) : s'il y en a dans cette partie, et la table des
 		# espèces (clés) que désignent les instantanés (receive_animals_state).
 		"animals": animal_keeper.network_info(),
+		# Grandes créatures (protocole 42) : leur horloge et ce qu'elles font ; null sans elles.
+		"great": great_keeper.network_state() if great_keeper != null else null,
 		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
 		# qu'on lui en avait dit ; null si bases.json est illisible.
 		"passages": travel_keeper.info_for(p),
@@ -1582,6 +1592,16 @@ func request_hit_animal(net_id: int, generation: int, player_pos: Vector3) -> vo
 	handle_hit_animal(_sender(), net_id, generation)
 
 
+## Le joueur demande quelque chose à une grande créature (WS.GREAT_REQUESTS ; `value` :
+## le cap montré, pour "point").
+@rpc("any_peer", "call_local", "reliable")
+func request_great(key: String, request: String, value: float) -> void:
+	if not _admit(&"request_great"):
+		return
+	if great_keeper != null:
+		great_keeper.ask(get_player(_sender()), key, request, value)
+
+
 ## Une main approchée d'une bête qui l'accepte est une caresse, et parfois un
 ## présent, propre à cette bête et à ce joueur ; avec de quoi la nourrir, elle
 ## mange et suit ce joueur un moment (AnimalKeeper.tend dit dans quel ordre).
@@ -2504,6 +2524,7 @@ func save_all() -> Error:
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
+		great_keeper.store_file() if great_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.

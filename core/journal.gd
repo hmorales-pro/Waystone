@@ -33,10 +33,12 @@ const ETAPES := "etapes"
 const PIERRES := "pierres"
 const FRAGMENTS := "fragments"
 ## Bêtes (jalon 10) : les espèces vues (clés d'animals.json), avec la contrée,
-## le lieu et des faits (ENTRY_FACTS). Toujours la dernière : on ajoute à la
-## fin.
+## le lieu et des faits (ENTRY_FACTS).
 const BETES := "betes"
-const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS, BETES]
+## Grandes créatures (clés de great_beasts.json), à part des bêtes et personnelles
+## (PRIVATE_CATEGORIES). Toujours la dernière : on ajoute à la fin.
+const GRANDES := "grandes"
+const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIERRES, FRAGMENTS, BETES, GRANDES]
 
 ## Savoir-faire : gestes (les recettes sont « waystone: » + clé de la recette).
 const FOUND_BASE := "waystone:found_base"
@@ -91,6 +93,8 @@ const ANIMAL_FOLLOWS := "waystone:animal_follows"
 ## (pas de « découvert d'abord par… » : ni un évanouissement, ni un rocher de
 ## filon ne s'annonce).
 const PRIVATE_KEYS: Array[String] = [FIRST_FAINT, FIRST_VEIN]
+## Catégories dont aucune entrée ne s'annonce aux autres.
+const PRIVATE_CATEGORIES: Array[String] = [GRANDES]
 
 ## Contrées qui ne sont pas un biome.
 const REGION_ISLETS := "waystone:islets"

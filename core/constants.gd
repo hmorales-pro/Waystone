@@ -86,8 +86,9 @@ const WORLDGEN_VERSION := 2
 ## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
 ## versions qui la liraient autrement laisseraient des rondins fantômes ;
 ## 41 : aucun message nouveau, mais le sol remué ne se lit plus pareil (ShownGround) : entre deux
-## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort).
-const PROTOCOL_VERSION := 41
+## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort ;
+## 42 : les grandes créatures, receive_great, request_great et world_info["great"]).
+const PROTOCOL_VERSION := 42
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -119,8 +120,8 @@ const DANGER_SALT := 16
 ## Arbres et filons des packs (jalon 14). Ne change plus jamais : il placera
 ## des blocs dans des mondes sauvegardés.
 const FEATURE_SALT := 17
-## Le décalage des coins du sol montré (ShownGround). 18 et 19 sont réservés
-## (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
+## Le décalage des coins du sol montré (ShownGround). 18 est aux filons, 19 aux
+## grandes créatures (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
 ## de quelques dixièmes de bloc le sol sous les pieds.
 const SHOWN_SALT := 20
 
@@ -815,12 +816,17 @@ const RULE_ANIMALS := "waystone:animals"
 ## Réservé : la chasse (aucun code, aucune valeur dans les préréglages : rien
 ## ne meurt jamais).
 const RULE_HUNTING := "waystone:hunting"
+## Réglage : les grandes créatures (docs/plan_creatures.md). Faux partout tant qu'elles
+## ne sont pas finies : rien ne s'en montre ni ne s'en sauvegarde.
+const RULE_GREAT_BEASTS := "waystone:great_beasts"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
-		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true},
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true,
+		RULE_GREAT_BEASTS: false},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true},
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true,
+		RULE_GREAT_BEASTS: false},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -3051,3 +3057,18 @@ const GREAT_LOOP_CELL := 16
 const GREAT_LOOP_CHECK := 4
 const GREAT_LOOP_TRIES := 60
 const GREAT_SHORE_FAR := 88
+const GREAT_CONTENT_PATH := "res://content/waystone/great_beasts.json"
+## Ce que great_beasts.json ne dit pas d'une créature.
+const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}
+const GREAT_ROUTE_POINTS_MAX := 512
+## On ne creuse pas à moins de tant de blocs sous un corps posé.
+const GREAT_KEEP_BELOW := 3
+## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
+## rejoint, écart (secondes) au-delà duquel elle saute.
+const GREAT_CLOCK_INTERVAL := 5.0
+const GREAT_CLOCK_SLOW := 0.9
+const GREAT_CLOCK_FAST := 1.1
+const GREAT_CLOCK_JUMP := 5.0
+## Format de great_beasts.json (sauvegarde), et ce qu'un joueur peut leur demander.
+const GREAT_SAVE_FORMAT := 1
+const GREAT_REQUESTS: Array[String] = ["greet", "mount", "point", "leave"]

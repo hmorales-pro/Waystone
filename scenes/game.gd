@@ -118,6 +118,8 @@ var aurora: Aurora
 var vein_field: VeinField
 ## Bêtes affichées (jalon 10), d'après les instantanés du serveur.
 var animal_field: AnimalField
+## Les grandes créatures ; null si ce monde n'en a pas.
+var great_field: GreatField
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
@@ -356,6 +358,11 @@ func receive_world_info(info: Dictionary) -> void:
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
 	animal_field.setup(info.get("animals"), world)
+	if info.get("great") is Dictionary:
+		great_field = GreatField.new()
+		great_field.name = "GreatField"
+		add_child(great_field)
+		great_field.setup(info["great"])
 	if animal_field.enabled:
 		AnimalIcons.warm_up()
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
@@ -554,6 +561,12 @@ func receive_drive_status(raft_id: int) -> void:
 ## jeté sans jamais faire jeter l'état des joueurs ni celui des radeaux.
 func receive_animals_state(data: PackedByteArray) -> void:
 	animal_field.receive(data)
+
+
+## Une grande créature, ou l'heure de leur horloge.
+func receive_great(state: Dictionary) -> void:
+	if great_field != null:
+		great_field.receive(state)
 
 
 # --- Bases --------------------------------------------------------------------------

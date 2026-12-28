@@ -735,6 +735,26 @@
 			"shoo_log": "Le marsouin s'enfuit loin de toi. Il t'évitera jusqu'à demain."
 		}
 	},
+	"grandes": {
+		"waystone:peak_dragon": {
+			"name": "Dragon des cimes",
+			"text": "Ce n'était pas un rocher. Il a la mousse sur le dos, le sommeil long et le réveil doux.",
+			"hint": "Là-haut, un rocher est tiède même la nuit.",
+			"log": "Vu un rocher ouvrir les yeux."
+		},
+		"waystone:island_turtle": {
+			"name": "Tortue-île",
+			"text": "Un îlot, son arbre, et trois plus petits qui le suivent. Quand on y pose le pied, ils se mettent en route.",
+			"hint": "On raconte qu'un îlot manque sur la carte.",
+			"log": "Posé le pied sur un îlot qui nage."
+		},
+		"waystone:moss_giant": {
+			"name": "Géant de mousse",
+			"text": "Il traverse la forêt à grands pas lents, sans casser une branche. Si tu ne bouges plus, il s'arrête aussi.",
+			"hint": "Certaines nuits, la forêt marche.",
+			"log": "Croisé quelqu'un de très grand dans la forêt."
+		}
+	},
 	"pistes": [
 		{
 			"key": "waystone:piste.break",

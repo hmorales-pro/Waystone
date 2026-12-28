@@ -529,6 +529,18 @@ func store_waystones(data: Dictionary) -> Error:
 	return _store_json(WAYSTONES_FILE, data, true)
 
 
+## Grandes créatures (GreatKeeper) ; null si absent ou illisible, comme waystones.json.
+const GREAT_FILE := "great_beasts.json"
+
+
+func load_great_beasts() -> Variant:
+	return _load_json(GREAT_FILE)
+
+
+func store_great_beasts(data: Dictionary) -> Error:
+	return _store_json(GREAT_FILE, data, true)
+
+
 ## Lit un fichier JSON du monde. Absent : null. Illisible (écriture
 ## interrompue…) : null aussi, mais on en garde une copie « .corrompu » avant
 ## qu'une sauvegarde ne l'écrase, pour pouvoir le réparer à la main.

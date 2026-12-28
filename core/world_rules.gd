@@ -127,6 +127,12 @@ func animals_enabled() -> bool:
 	return _bool_setting(WS.RULE_ANIMALS)
 
 
+## Grandes créatures ? Une valeur qui n'est pas un booléen compte comme celle du
+## préréglage (faux partout pour l'instant).
+func great_beasts_enabled() -> bool:
+	return _bool_setting(WS.RULE_GREAT_BEASTS)
+
+
 ## Réglage booléen : la valeur explicite si c'est un booléen, sinon celle du
 ## préréglage (de Balade pour un préréglage inconnu).
 func _bool_setting(key: String) -> bool:
@@ -190,6 +196,7 @@ func to_network() -> Dictionary:
 	values[WS.RULE_BODY] = body_enabled()
 	values[WS.RULE_APPETITE] = appetite_enabled()
 	values[WS.RULE_ANIMALS] = animals_enabled()
+	values[WS.RULE_GREAT_BEASTS] = great_beasts_enabled()
 	var r := offering_range()
 	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}

@@ -125,7 +125,7 @@ static func eye_at(shape: WorldShape, stone: Vector3i, target: Vector3) -> Vecto
 ## s'il se pose sur un replat libre et en vue, faux s'il plane tout près}, ou {} si rien
 ## ne se voit de là.
 static func stage(shape: WorldShape, stone: Vector3i, free := Callable()) -> Dictionary:
-	var turn := WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.GREAT_SALT), stone.x, stone.z) % WS.GREAT_STAGE_SIDES
+	var turn := _draw(shape, Vector2i(stone.x, stone.z)) % WS.GREAT_STAGE_SIDES
 	for r in range(WS.GREAT_PERCH_NEAR, WS.GREAT_PERCH_FAR + 1, WS.GREAT_PERCH_STEP):
 		for i in WS.GREAT_STAGE_SIDES:
 			var way := Vector2.from_angle(TAU * (i + turn) / WS.GREAT_STAGE_SIDES)
@@ -273,3 +273,12 @@ static func mooring(shape: WorldShape, spawn: Vector3, way: PackedVector2Array) 
 				if shape.surface_height(floori(p.x), floori(p.y)) > WS.SEA_LEVEL:
 					return i
 	return order[0] if not order.is_empty() else -1
+
+
+## Cap (radians) d'une créature qui dort là.
+static func facing(shape: WorldShape, at: Vector2i) -> float:
+	return TAU * (_draw(shape, at) % 64) / 64.0
+
+
+static func _draw(shape: WorldShape, at: Vector2i) -> int:
+	return WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.GREAT_SALT), at.x, at.y)
