@@ -5,6 +5,6 @@
 void pe_motte(inout vec4 k) {
 	float m = clamp((k.g - 1.0) / 4.0, 0.0, 1.0);
 	float dessus = step(0.5, m);
-	k.r += (dessus - m) * 0.95 - dessus * (1.0 - m) * 0.3;
+	k.r += (dessus - m) * 0.91 - dessus * (1.0 - m) * 0.4;
 	k.g = m > 0.20 && m < 0.68 ? -1.0 : mix(min(k.g, 1.0), 0.9, dessus);
 }

@@ -20,7 +20,7 @@ const PENTE_BUTTE := 0.45
 ## sur ses flancs : la carte n'a qu'un point par bloc, c'est herbe.gdshader qui coupe entre
 ## les deux (pe_motte ; au-delà de 1, ce n'est plus une densité).
 const SUR_MOTTE := 5.0
-const HAUT_MOTTE := 0.95
+const HAUT_MOTTE := 0.91
 const MOTTES_LUES := 300 # dans une pente, celles dont on lit le vrai dessus (un tiers de ms chacune)
 const AU_MUR := 0.25 # densité de l'herbe dans la case d'un mur
 const MARAIS := 0.75 # densité des îlots d'herbe sur la boue
@@ -333,7 +333,7 @@ static func brin(c: Color) -> Vector2:
 		return Vector2(c.g, c.r)
 	var m := clampf((c.g - 1.0) / (SUR_MOTTE - 1.0), 0.0, 1.0)
 	var dessus := 1.0 if m >= 0.5 else 0.0
-	return Vector2(-1.0 if m > 0.20 and m < 0.68 else lerpf(1.0, 0.9, dessus), c.r + (dessus - m) * HAUT_MOTTE - dessus * (1.0 - m) * 0.3)
+	return Vector2(-1.0 if m > 0.20 and m < 0.68 else lerpf(1.0, 0.9, dessus), c.r + (dessus - m) * HAUT_MOTTE - dessus * (1.0 - m) * 0.4)
 
 
 ## Blocs ôtés à la colonne `co` depuis son dessus (hauteur `h`), sans en sauter
