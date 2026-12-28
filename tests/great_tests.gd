@@ -35,6 +35,7 @@ func run() -> void:
 	t._test("grandes créatures : quand il se réveille, et une seule fois", _test_waking)
 	t._test("grandes créatures : réveils sans pierre, sans témoin", _test_waking_alone)
 	t._test("grandes créatures : le dragon à l'écran", _test_actor)
+	t._test("grandes créatures : l'essai du dragon, joué", _test_trial)
 
 
 func _file() -> String:
@@ -730,3 +731,56 @@ func _test_actor() -> void:
 	field.player.free()
 	field.free()
 	world.free()
+
+
+## --essai-dragon : déposé près de la pierre, de quoi la rallumer, et il se réveille.
+func _test_trial() -> void:
+	var asked := Asked.new()
+	t.check(not DragonTrial.launch(asked, PackedStringArray(["--essai-filon"])) and DragonTrial.number == 0, "sans l'option : rien")
+	t.check(DragonTrial.launch(asked, PackedStringArray([DragonTrial.OPTION])) and asked.with == [DragonTrial.SEED, {WS.RULE_GREAT_BEASTS: true}]
+		and not WorldSave.exists(asked.world), "un monde neuf, où elles existent (%s)" % asked.world)
+	t.check(load("res://scenes/main.gd").last_world(PackedStringArray([asked.world, "Ailleurs"])) == "Ailleurs", "jamais proposé à la place du sien")
+	DragonTrial._launched = false
+	t._cleanup_test_world()
+	t._session = t.root.get_node("Session")
+	t._session.start_solo(t.TEST_WORLD, DragonTrial.SEED, WS.RULES_DEFAULT, false, asked.with[1])
+	t._game = load("res://scenes/game.tscn").instantiate()
+	t.root.add_child(t._game)
+	var game: Node = t._game
+	var told := PackedStringArray([DragonTrial.TITLE, KeyLabels.fill(DragonTrial.NOTICE)])
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 30000 and not (game.hud.queued_text_cards().has(told) or game.hud.text_card() == told):
+		await t.physics_frame
+	var server: GameServer = game.server
+	var keeper := server.great_keeper
+	var stone := keeper._stone()
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	t.check(stone != null and me.position.distance_to(Vector3(stone.pos)) < 6.0, "déposé près de sa pierre, la phrase dite")
+	while Time.get_ticks_msec() - t0 < 60000 and (game.local_player.waiting_for_terrain or me.waits_ashore or not me.arrived):
+		await t.physics_frame
+	t.check(GreatKeeper.is_day(server.world_time) and not stone.lit, "le matin, sa pierre dort")
+	var no := server.handle_offer(WS.SERVER_PEER_ID, stone.pos)
+	t.check(no == "" and stone.lit, "l'offrande est dans le sac, la pierre se rallume (%s)" % no)
+	while Time.get_ticks_msec() - t0 < 80000 and keeper.waking == null:
+		await t.physics_frame
+	t.check(keeper.waking != null and keeper.waking.lands, "et le dragon se réveille")
+	t._stop_game()
+	t._cleanup_test_world()
+	t.check(DragonTrial.number == 0, "la partie finie, l'essai aussi")
+
+
+## Ce que l'essai demande à la session, sans rien ouvrir.
+class Asked extends RefCounted:
+	var world := ""
+	var with := []
+
+	func get_nickname() -> String:
+		return "Voyageur 296"
+
+	func set_nickname(_text: String) -> bool:
+		return true
+
+	func start_solo(world_name: String, seed_value: Variant, _rules: String, _body: bool, overrides: Dictionary) -> Error:
+		world = world_name
+		with = [seed_value, overrides]
+		return OK

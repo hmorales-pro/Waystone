@@ -214,6 +214,12 @@ func _ready() -> void:
 		passages_trial.game = self
 		add_child(passages_trial)
 		local_player_spawned.connect(func(_p: Player) -> void: passages_trial.begin.call_deferred())
+	if DragonTrial.number > 0:
+		var dragon_trial := DragonTrial.new()
+		dragon_trial.name = "DragonTrial"
+		dragon_trial.game = self
+		add_child(dragon_trial)
+		local_player_spawned.connect(func(_p: Player) -> void: dragon_trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
 		server.claim_local = Session.claim_local

@@ -177,6 +177,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 | `--essai-filon` | essai des filons : ouvre tout de suite, sans menu, un monde neuf où un filon commence près de l'arrivée (un autre à chaque lancement), et note les recherches dans `essai_filon.txt`, dans le dossier des données du jeu, sur cet ordinateur seulement. `=foret`, `=plaine`, `=marais`, `=montagne` ou `=plage` : déposé près d'un filon de cette contrée ; `=1234` : cette graine. Souvenirs et gestes appris vont dans le profil, comme en jouant (avec `--profil=essai`, à part) |
 | `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Commence par poser un totem (touche 9) : la recette est alors en haut du sac. Puis une seconde base, et une pierre dans chacune. `=1234` : cette graine |
+| `--essai-dragon` | essai du dragon, en chantier : ouvre tout de suite, sans menu, un monde neuf où il dort, et te dépose près de sa pierre avec l'offrande qu'elle demande. Donne-la, puis regarde le ciel. Toujours le même pays ; `=1234` : cette graine. Rouvert par le menu, ce monde n'a pas de dragon |
 
 ```bash
 tools/jouer.sh --qualite=basse                 # plus léger
@@ -185,6 +186,7 @@ tools/jouer.sh --allure=base                   # l'allure d'avant
 tools/jouer.sh --relief=0                      # les cubes d'avant
 tools/jouer.sh --essai-filon                   # essayer les filons, dans un monde neuf
 tools/jouer.sh --essai-passages                # essayer les pierres de passage, dans un monde neuf
+tools/jouer.sh --essai-dragon                  # voir le dragon se réveiller, dans un monde neuf
 /Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse   # la même chose, à la main
 ```
 
