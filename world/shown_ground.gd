@@ -61,6 +61,7 @@ const SOFT_TOP := Vector2(0.65, 0.65) # sommet et étages d'une butte
 const SOFT_BOTTOM := Vector2(0.65, 0.65) # angle du fond, à deux blocs ou plus sous le sol
 const SOFT_SHAFT := Vector2(0.2, 0.2) # paroi sous terre
 const SOFT_COVERED := Vector2(0.30, 0.30) # sous un plafond de terre : galerie, cave
+const SOFT_VAULT := Vector2(0.45, 0.30) # l'angle de ce plafond : une voûte, où sa tête est ronde
 const SHORE := Vector2(0.1, 0.8) # blocs au-dessus de la mer : de la rive nette au sol doux
 const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
 ## Un bord moins courbé que cela (blocs) reste d'un seul trait ; y : dans un puits ou une
@@ -194,6 +195,9 @@ var covers := {}
 var pos := PackedVector3Array()
 var cells := PackedInt32Array() # une par triangle : x | z << 4 | y << 8 | côté << 16
 var starts := PackedInt32Array()
+## Faces à la demande (put_off_faces) : par colonne, son premier triangle et celui d'après,
+## -1 tant que personne n'y a rien demandé. Vide : build_faces a tout fait.
+var _late := PackedInt32Array()
 
 
 static func prepare_tables() -> void:
@@ -222,6 +226,7 @@ const COVER := 5
 const CELL_AT := (MARGIN - 1) | ((MARGIN - 1) << 5)
 const CORNER_CELL := CELL_AT - 1 - (1 << 5) - (1 << 10)
 const UNDER := 0x33 # les quatre cases d'en bas, dans le masque des huit d'un coin (_eight)
+const ABOVE := 0xCC # celles d'en haut
 ## Écarts de clé d'un pas de coin (_key) et de case (_cell) selon chaque axe.
 const KEY_STEP: Array[int] = [1, 1 << 10, 1 << 5]
 const CELL_STEP: Array[int] = [1, 1 << 10, 1 << 5]
@@ -380,7 +385,9 @@ func _read_edit(p: Vector3i, id: int) -> void:
 		roof = maxi(roof, p.y)
 	var dug := p.y < h_[(lz + MARGIN) * w + lx + MARGIN]
 	var placed := _solid[id] == 1 and (not dug or _nat[id] == 0)
-	var indoors := placed and _makes_room(lx, p.y, lz)
+	# Un toit de terre n'est pas un ouvrage : il s'arrondit, et ce qu'il couvre se lit comme
+	# une galerie (_covered).
+	var indoors := placed and _nat[id] == 0 and _makes_room(lx, p.y, lz)
 	# Une branche coupée, un feu ou une lanterne sur l'herbe ne changent rien au sol.
 	if dug or indoors or placed and (_nat[id] == 1 or _opaque[id] == 1 or id == Blocks.GLASS):
 		for k in 4:
@@ -445,14 +452,36 @@ func build_faces() -> void:
 		for lx in size:
 			starts[c] = cells.size()
 			c += 1
-			var i := (lz + MARGIN) * w + lx + MARGIN
-			if edited_cols.has(i):
-				_edited_column(lx, lz, i)
-			elif h_[i] > 0:
-				# Sans modification autour, la peau referme les flancs : il ne
-				# reste que le dessus.
-				_skin_face(lx, h_[i] - 1, lz, t_[i])
+			_build_column(lx, lz)
 	starts[c] = cells.size()
+
+
+func _build_column(lx: int, lz: int) -> void:
+	var i := (lz + MARGIN) * w + lx + MARGIN
+	if edited_cols.has(i):
+		_edited_column(lx, lz, i)
+	elif h_[i] > 0:
+		# Sans modification autour, la peau referme les flancs : il ne reste que le dessus.
+		_skin_face(lx, h_[i] - 1, lz, t_[i])
+
+
+## Au lieu de build_faces, pour qui n'interroge que quelques colonnes (World, sur le fil
+## principal) : chacune se fait quand on la demande. Le compte des triangles n'est alors pas
+## celui de la fenêtre ; `starts` reste vide.
+func put_off_faces() -> void:
+	_late.resize(size * size * 2)
+	_late.fill(-1)
+
+
+## Triangles de la colonne `c` : le premier, et celui d'après le dernier.
+func _faces_of(c: int) -> Vector2i:
+	if _late.is_empty():
+		return Vector2i(starts[c], starts[c + 1])
+	if _late[c * 2] < 0:
+		_late[c * 2] = cells.size()
+		_build_column(c % size, c / size)
+		_late[c * 2 + 1] = cells.size()
+	return Vector2i(_late[c * 2], _late[c * 2 + 1])
 
 
 func _edited_column(lx: int, lz: int, i: int) -> void:
@@ -862,11 +891,15 @@ func _base_at(key: int) -> Vector3:
 
 
 ## Douceur du coin `key`, de la verticale `i`, dont les huit cases font `mask` (_eight) : en
-## plan, en hauteur (SOFT_…). Au bord de l'eau, rien : elle suit la grille.
+## plan, en hauteur (SOFT_…). Au bord de l'eau, le sol d'origine garde sa hauteur, où la
+## nappe s'arrête, et sa place si l'eau du large le touche ; un tas et le fond d'un trou s'y
+## arrondissent comme ailleurs.
 func _softness(key: int, i: int, mask: int) -> Vector2:
-	if s_[i] < WS.SEA_LEVEL + SHORE.y:
-		return _dry_softness(key, i, mask) * smoothstep(WS.SEA_LEVEL + SHORE.x, WS.SEA_LEVEL + SHORE.y, s_[i])
-	return _dry_softness(key, i, mask)
+	var soft := _dry_softness(key, i, mask)
+	if s_[i] >= WS.SEA_LEVEL + SHORE.y or key >> 10 > hi_[i] or key >> 10 < lo_[i]:
+		return soft
+	var dry := smoothstep(WS.SEA_LEVEL + SHORE.x, WS.SEA_LEVEL + SHORE.y, s_[i])
+	return Vector2(soft.x * (dry if lo_[i] < WS.SEA_LEVEL else 1.0), soft.y * dry)
 
 
 func _dry_softness(key: int, i: int, mask: int) -> Vector2:
@@ -879,7 +912,7 @@ func _dry_softness(key: int, i: int, mask: int) -> Vector2:
 			if touched_[((c >> 5) & 31) * w + (c & 31)] == 0:
 				continue # rien n'y a été creusé ni posé : pas de plafond
 			if _covered(c):
-				return SOFT_COVERED
+				return SOFT_VAULT if mask & ABOVE == ABOVE else SOFT_COVERED
 	var y := key >> 10
 	if y > hi_[i]:
 		return SOFT_TOP
@@ -1073,8 +1106,8 @@ func _find_below(x: float, z: float, y_max: float) -> int:
 		var lz := cz + near.y
 		if lx < 0 or lz < 0 or lx >= size or lz >= size:
 			continue
-		var c := lz * size + lx
-		for t in range(starts[c], starts[c + 1]):
+		var some := _faces_of(lz * size + lx)
+		for t in range(some.x, some.y):
 			var y := _height_in(t, fx, fz)
 			if is_nan(y) or y > y_max or y <= best_y:
 				continue

@@ -1,13 +1,14 @@
 extends RefCounted
 ## Tests de la terre remuée, sa forme (world/shown_ground.gd), appelés par
 ## tests/run_tests.gd dont ils emploient les outils (`t`). "--only=terre :".
-## Sa matière : terre_matiere_tests.gd ; ce qui se tient à son bord : terre_bord_tests.gd.
+## Sa matière : terre_matiere_tests.gd ; ce qui se tient à son bord : terre_bord_tests.gd ;
+## ce qui en est gardé d'un bloc changé à l'autre : terre_garde_tests.gd.
 ## Le corps du Passeur contre elle : terre_corps.gd, que tools/passages.gd rejoue sur bien
 ## plus de lieux.
 
 const Corps := preload("res://tests/terre_corps.gd")
 const SEED := 183137 # le monde des lieux difficiles (Corps.HARD)
-const TRIANGLES_MOST := 2600 # d'un carré de seize dont on a ôté cinquante blocs
+const TRIANGLES_MOST := 2800 # d'un carré de seize dont on a ôté cinquante blocs (2 760 au pire de 24 lieux tirés au hasard)
 const HELD := 0.02 # blocs : ce qui est posé n'est pas en l'air
 
 var t: Object
@@ -112,7 +113,7 @@ func _test_softness() -> void:
 	var mound := _soft(shape, at, [[Vector3i(0, 0, 0), Blocks.DIRT]], [0, 1])
 	t.check(mound == [ShownGround.SOFT_RIM, ShownGround.SOFT_TOP], "un bloc posé : le pied, puis le sommet (%s)" % [mound])
 	var gallery := _soft(shape, at, [[Vector3i(0, -4, 0), Blocks.AIR], [Vector3i(0, -5, 0), Blocks.AIR]], [-3, -5])
-	t.check(gallery == [ShownGround.SOFT_COVERED, ShownGround.SOFT_COVERED], "sous un plafond, au sol et en haut (%s)" % [gallery])
+	t.check(gallery == [ShownGround.SOFT_VAULT, ShownGround.SOFT_COVERED], "sous un plafond : la voûte, puis le sol (%s)" % [gallery])
 	t.check(ShownGround.SOFT_RIM.y < ShownGround.SOFT_RIM.x, "la lèvre descend moins qu'elle ne s'arrondit")
 
 
@@ -205,8 +206,9 @@ func _test_cliff() -> void:
 	t.check(sites == 60, "soixante pentes raides (%d)" % sites)
 
 
-## Les coins mouillés du sol d'origine ne bougent pas quand on creuse à côté : la nappe s'y
-## arrête où elle s'arrêtait. Un peu plus haut, le trou s'arrondit comme ailleurs.
+## Les coins mouillés du sol d'origine gardent leur hauteur quand on creuse à côté, et leur
+## place si l'eau du large les touche : la nappe s'y arrête où elle s'arrêtait. Un peu plus
+## haut, le trou s'arrondit comme ailleurs.
 func _test_shore() -> void:
 	ShownGround.prepare_tables()
 	var shape := WorldShape.new(t.TEST_SEED)
@@ -232,7 +234,8 @@ func _test_shore() -> void:
 			var r := g._coin(cx, h, cz)
 			if height <= ShownGround.SHORE.x:
 				wet += 1
-				moved += int(g.fp_[r] != g.fb_[r])
+				var large := g.lo_[(cz + 1) * g.c_ + cx + 1] < WS.SEA_LEVEL
+				moved += int(g.fp_[r] != g.fb_[r] if large else absf(g.fp_[r].y - g.fb_[r].y) > 0.001)
 			elif height >= ShownGround.SHORE.y:
 				dry += 1
 				soft += int(g.fp_[r].distance_to(g.fb_[r]) > 0.1)
@@ -261,9 +264,9 @@ func _test_light() -> void:
 				cut += int(many > 2)
 	t.check(level.size() == 6 and plain == 6 * 9 and cut == 6 * 16, "fond de six fosses : %d blocs plats sur 54, %d ronds sur 96" % [plain, cut])
 	var most := 0
-	for c: Vector2i in t._shown_sites(shape, 12, 47):
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for c: Vector2i in t._shown_sites(shape, 24, 47):
 		var corner := Vector2i(floori(c.x / 16.0), floori(c.y / 16.0)) * 16
 		var works := []
 		while works.size() < 50:

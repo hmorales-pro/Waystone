@@ -266,7 +266,7 @@ func _shown_ground(x: int, z: int) -> ShownGround:
 		ShownGround.prepare_tables()
 		g = ShownGround.new()
 		g.read(shape, edits, key.x * n, key.y * n, n)
-		g.build_faces()
+		g.put_off_faces()
 		_shown[key] = g
 	return g
 

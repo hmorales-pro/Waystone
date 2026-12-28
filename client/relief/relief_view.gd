@@ -37,6 +37,7 @@ var _around: Array[Vector2i] = [] # à montrer autour de _center, du plus proche
 ## Cases changées dont le carré n'est pas encore refait : la visée les lit sur la
 ## grille en attendant (aim).
 var _fresh := {}
+var _since := {} # carré -> colonnes changées depuis le début du calcul de celui qu'on montre
 ## Derrière le voile de l'arrivée : tous les fils du calcul, et tant pis pour la
 ## fluidité que personne ne voit.
 var hurry := false
@@ -73,6 +74,7 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 			var k := key_of(pos.x + dx, pos.z + dz)
 			if _chunks.has(k) or _jobs.has(k):
 				_dirty[k] = true
+				_since.get_or_add(k, {})[Vector2i(pos.x, pos.z)] = true
 	if _dirty.has(key_of(pos.x, pos.z)):
 		_fresh[pos] = true
 
@@ -162,6 +164,7 @@ func _leave_behind(center: Vector2i) -> void:
 		if not keeps(k, center, radius):
 			c["node"].queue_free()
 			_chunks.erase(k)
+			_since.erase(k)
 		elif c["body"] != null and _far(k, center) > WS.RELIEF_COLLISION_RADIUS + 1:
 			c["body"].queue_free()
 			c["body"] = null
@@ -192,6 +195,7 @@ func _apply(k: Vector2i, job: ReliefMesh) -> void:
 		for pos: Vector3i in _fresh.keys():
 			if key_of(pos.x, pos.z) == k:
 				_fresh.erase(pos)
+		_since.erase(k)
 	if not keeps(k, _center, radius):
 		return # parti ailleurs pendant ce calcul
 	var node := noeud(job)
@@ -383,11 +387,17 @@ func _add_body(c: Dictionary) -> void:
 
 
 ## Carré qui contient la colonne (x, z), à jour des derniers changements de
-## blocs, ou null (World.shown_floor prend alors une petite fenêtre à lui).
+## blocs, ou null (World.shown_floor prend alors une petite fenêtre à lui). En
+## attendant qu'il soit refait, ce qui est loin d'eux y est toujours juste : un
+## bloc ne change que MARGIN colonnes autour de lui, et l'on lit aussi celles
+## d'à côté (ShownGround.foothold).
 func square_at(x: int, z: int) -> ReliefMesh:
 	var k := key_of(x, z)
-	if not _chunks.has(k) or _dirty.has(k) or _jobs.has(k):
+	if not _chunks.has(k):
 		return null
+	for c: Vector2i in _since.get(k, {}):
+		if maxi(absi(c.x - x), absi(c.y - z)) <= ShownGround.MARGIN + 1:
+			return null
 	return _chunks[k]["relief"]
 
 
