@@ -15,32 +15,47 @@ const MOSS_PATH := "waystone:riddle.moss_path"
 const DEER_FOLLOWS := "waystone:riddle.deer_follows"
 const DEER := "waystone:moss_deer"
 
-const NOT_NIGHT := "La pierre dort profondément. Sa gravure parle de la nuit."
-## Ce que dit la gravure de chaque énigme, puis deux indices de plus en plus
-## clairs, à qui revient la lire.
-const WORDS := {
-	MOSS_PATH: [
-		"Sur la pierre : « L'eau dort, la mousse veille. La nuit, mène-moi sa lueur. »",
-		"Sous la première ligne : « De l'eau jusqu'à mon pied, sans un pas dans le noir. »",
-		"La nuit, pose des mousses luisantes qui se touchent, du bord de l'eau jusqu'au pied de la pierre.",
-	],
-	DEER_FOLLOWS: [
-		"Sur la pierre : « Je n'écoute plus les pas seuls. Amène-moi la forêt. »",
-		"Sous la première ligne : « Qu'un front couvert de mousse marche derrière toi. »",
-		"Donne des baies à un daguet moussu, puis viens jusqu'à la pierre sans le perdre.",
-	],
-}
-## La gravure seule, pour le carnet.
+## La gravure de chaque énigme (carte de texte, carnet).
 const GRAVURES := {
 	MOSS_PATH: "L'eau dort, la mousse veille. La nuit, mène-moi sa lueur.",
 	DEER_FOLLOWS: "Je n'écoute plus les pas seuls. Amène-moi la forêt.",
 }
+## Deux indices de plus en plus clairs, à qui revient la lire.
+const HINTS := {
+	MOSS_PATH: [
+		"Plus bas, presque effacé : « De l'eau jusqu'à mon pied, sans un pas dans le noir. »",
+		"La nuit, il faudrait des mousses luisantes qui se touchent, du bord de l'eau jusqu'au pied de la pierre.",
+	],
+	DEER_FOLLOWS: [
+		"Plus bas, presque effacé : « Qu'un front couvert de mousse marche derrière toi. »",
+		"Un daguet moussu suit qui lui donne des baies. Il faudrait venir avec lui jusqu'à la pierre.",
+	],
+}
+const NOT_NIGHT := "Il fait jour : la pierre dort profondément."
+## Titre de la carte de texte qui montre tout cela.
+const CARD_TITLE := "Sur la pierre"
 ## Ce que la carte dit qu'elle attend.
 const WAITS := {MOSS_PATH: "une lueur, la nuit", DEER_FOLLOWS: "un compagnon"}
 
 
 static func is_known(riddle: String) -> bool:
-	return WORDS.has(riddle)
+	return GRAVURES.has(riddle)
+
+
+## Ce que lit, devant la pierre, qui l'a déjà lue `reads` fois : la gravure, et sous
+## elle les indices venus depuis ; de jour, celle de la mousse attend la nuit.
+static func told(riddle: String, reads: int, night: bool) -> String:
+	var lines: Array = ["« %s »" % GRAVURES[riddle]]
+	lines.append_array((HINTS[riddle] as Array).slice(0, reads))
+	if riddle == MOSS_PATH and not night:
+		lines.append(NOT_NIGHT)
+	return "\n".join(lines)
+
+
+## Vrai si `text`, venu du serveur, est une gravure (told) : elle se lit sur une carte
+## de texte, comme un fragment, pas dans un message.
+static func is_told(text: String) -> bool:
+	return GRAVURES.values().any(func(g: String) -> bool: return text.begins_with("« %s »" % g))
 
 
 ## Vrai si un chemin de mousse luisante relie le pied de la pierre (socle en

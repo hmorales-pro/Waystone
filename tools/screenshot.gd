@@ -3948,6 +3948,8 @@ static func _nearest_stone(st: Waystones, spawn: Vector3, biome: String) -> Ways
 		var s: Waystones.Stone = st.stones[key]
 		if biome != "" and s.biome != biome:
 			continue
+		if biome == "" and Waystones.has_riddle(s):
+			continue # celle-ci se rallume par une vraie offrande
 		var d := Vector2(s.pos.x + 0.5 - spawn.x, s.pos.z + 0.5 - spawn.z).length()
 		if d < best_d:
 			best_d = d

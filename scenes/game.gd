@@ -812,6 +812,9 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
 func receive_message(text: String) -> void:
+	if StoneRiddles.is_told(text):
+		hud.show_text_card(StoneRiddles.CARD_TITLE, text) # il vient de la demander (E)
+		return
 	hud.notify_message(text)
 
 

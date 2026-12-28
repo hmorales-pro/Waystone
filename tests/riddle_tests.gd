@@ -62,13 +62,18 @@ func _test_server() -> void:
 
 	var p := ServerPlayer.new(7, "Tom", "")
 	p.position = Vector3(s.pos) + Vector3(3.5, 0.0, 0.5)
-	var words: Array = StoneRiddles.WORDS[StoneRiddles.MOSS_PATH]
+	var words: Array = StoneRiddles.HINTS[StoneRiddles.MOSS_PATH]
 	server.world_time = DAY
-	t.check(keeper.offer_refusal(p, s.key) == words[0], "elle ne demande rien : sa gravure")
-	t.check(keeper.offer_refusal(p, s.key) == StoneRiddles.NOT_NIGHT, "le jour, elle attend la nuit")
+	var first := keeper.offer_refusal(p, s.key)
+	t.check(StoneRiddles.is_told(first) and first.contains(StoneRiddles.GRAVURES[StoneRiddles.MOSS_PATH])
+		and not first.contains(words[0]) and first.ends_with(StoneRiddles.NOT_NIGHT), "elle ne demande rien : sa gravure, et la nuit à attendre")
 	server.world_time = NIGHT
-	t.check(keeper.offer_refusal(p, s.key) == words[1] and keeper.offer_refusal(p, s.key) == words[2]
-		and keeper.offer_refusal(p, s.key) == words[2], "la nuit, des indices de plus en plus clairs")
+	var second := keeper.offer_refusal(p, s.key)
+	t.check(second.contains(words[0]) and not second.contains(words[1]) and not second.contains(StoneRiddles.NOT_NIGHT),
+		"relue, un indice de plus sous la gravure")
+	var third := keeper.offer_refusal(p, s.key)
+	t.check(third.contains(words[1]) and keeper.offer_refusal(p, s.key) == third, "puis tout est dit")
+	t.check(not StoneRiddles.is_told(WaystoneKeeper.RIDDLE_FADED) and not StoneRiddles.is_told(WaystoneKeeper.OFFER_LIT), "un message reste un message")
 
 	# Le chemin, posé droit vers l'eau la plus proche.
 	var shape := server.world.shape

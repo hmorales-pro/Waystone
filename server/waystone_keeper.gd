@@ -911,16 +911,13 @@ func _water_in_range(pos: Vector3i) -> bool:
 	return near >= WS.RIDDLE_WATER_MIN and near <= r
 
 
-## Ce que la pierre à énigme répond à `p` : sa gravure, puis des indices plus
-## clairs à chaque retour. Le chemin de lueur, de jour, dit d'attendre la nuit.
+## Ce que la pierre à énigme répond à `p` : sa gravure, et un indice plus clair à
+## chaque retour (StoneRiddles.told).
 func _riddle_word(p: ServerPlayer, riddle: String) -> String:
 	var id := p.key + " " + riddle
-	var read: int = _riddle_reads.get(id, 0)
-	if read > 0 and riddle == StoneRiddles.MOSS_PATH and not NightRest.is_night(server.world_time):
-		return StoneRiddles.NOT_NIGHT
-	_riddle_reads[id] = read + 1
-	var words: Array = StoneRiddles.WORDS[riddle]
-	return words[mini(read, words.size() - 1)]
+	var reads: int = _riddle_reads.get(id, 0)
+	_riddle_reads[id] = reads + 1
+	return StoneRiddles.told(riddle, reads, NightRest.is_night(server.world_time))
 
 
 ## L'énigme résolue près de `p` rallume la pierre à son nom.
