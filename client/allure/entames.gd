@@ -195,14 +195,14 @@ func region_montree(k: Vector2i, lus: Dictionary) -> void:
 
 ## Le joueur est parti loin : la région n'est plus montrée.
 func region_oubliee(k: Vector2i) -> void:
-	for c: Vector2i in _arbres.keys():
-		if ForetView._region_de(c) == k:
-			oublier(c)
 	for c: Vector2i in (_souches.get(k, {}) as Dictionary):
 		_montrees.erase(c)
 		foret._volumes.erase(c)
 	_souches.erase(k)
 	_a_ranger.erase(k)
+	for c: Vector2i in _arbres.keys():
+		if ForetView._region_de(c) == k:
+			oublier(c)
 	_effacer_rangee(k)
 	for c: Vector2i in _chutes.keys():
 		if ForetView._region_de(c) == k:
@@ -218,6 +218,7 @@ func _effacer_rangee(k: Vector2i) -> void:
 
 ## L'arbre de la cellule est redevenu entier : sa région le dessine.
 func oublier(c: Vector2i) -> void:
+	_oublier_souche(ForetView._region_de(c), c)
 	if _arbres.has(c):
 		_arbres[c]["node"].queue_free()
 		_arbres.erase(c)
@@ -655,17 +656,14 @@ func _montrer(c: Vector2i, r: Dictionary) -> void:
 	if not foret._regions.has(k):
 		return
 	var tout := [f.logs, f.gone, f.carries, r["cote"]]
+	if not est_souche(f):
+		_oublier_souche(k, c) # elle est prise, ou l'arbre remis
 	if _arbres.has(c) and _arbres[c]["tout"] == tout or not _arbres.has(c) and f.is_whole() and foret._entier_de_region(c):
 		return # rien de neuf : un bloc d'à côté
-	if est_souche(f) and _montrees.has(c) and not _arbres.has(c):
+	if est_souche(f) and _montrees.has(c) and not _arbres.has(c) and not foret._entier_de_region(c):
 		return # rangée avec les autres, ou sous un jeune arbre : rien n'en a changé
 	var pose: Array = r["pose"]
 	var o := Vector3(t.x + 0.5, t.z, t.y + 0.5)
-	if (_souches.get(k, {}) as Dictionary).has(c) and not est_souche(f):
-		_souches[k].erase(c) # la souche est prise, ou l'arbre remis
-		_montrees.erase(c)
-		_retirer(k, c)
-		_a_ranger[k] = CALME
 	var a: Dictionary = _arbres.get(c, {})
 	if a.is_empty():
 		a = {"node": Node3D.new(), "bois": null, "feuillage": null, "feuilles": null}
@@ -819,6 +817,15 @@ func _ajouter_souche(k: Vector2i, c: Vector2i, t: Vector4i) -> void:
 		_souches[k] = {}
 	_souches[k][c] = t
 	_a_ranger[k] = CALME
+
+
+func _oublier_souche(k: Vector2i, c: Vector2i) -> void:
+	if (_souches.get(k, {}) as Dictionary).erase(c):
+		_montrees.erase(c)
+		if not _arbres.has(c):
+			foret._volumes.erase(c)
+		_retirer(k, c)
+		_a_ranger[k] = CALME
 
 
 ## Les souches de la région se rangent sans attendre : un jeune arbre va cacher celle de la

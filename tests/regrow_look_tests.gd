@@ -349,6 +349,27 @@ func _test_one_drawing() -> void:
 	world.apply_block_change(trees.log_at(tree, tree.w - tree.z - 1), Blocks.AIR)
 	await _follow(forest, tree, idle, "frappé")
 	t.check(_drawn(forest, tree) == ["entier"] and grown.cellules().is_empty(), "et il s'entaille")
+	# Remis debout bloc par bloc pendant que sa région se refait : elle le montre, sans souche
+	# dedans, et abattu de nouveau il ne reste que sa souche.
+	for p: Vector3i in Felling.read(shape, world.edits, tree).cells():
+		if p != foot:
+			world.apply_block_change(p, Blocks.AIR)
+	await until(func() -> bool: return forest.is_idle() and forest.entames._montrees.has(cell))
+	for early: bool in [false, true]:
+		if early:
+			forest._dirty[key] = true
+		_give_back(world, tree)
+		if not early:
+			forest._dirty[key] = true
+		await until(func() -> bool: return idle.call() and _drawn(forest, tree) == ["région"])
+		t.check(_drawn(forest, tree) == ["région"], "remis debout : sa région seule (%s)" % [_drawn(forest, tree)])
+		for p: Vector3i in Felling.read(shape, world.edits, tree).cells():
+			if p != foot:
+				world.apply_block_change(p, Blocks.AIR)
+		await until(func() -> bool: return idle.call() and forest.entames._montrees.has(cell))
+		t.check(_drawn(forest, tree) == ["souche"], "abattu de nouveau : sa souche seule (%s)" % [_drawn(forest, tree)])
+	_give_back(world, tree)
+	await until(idle)
 	# De loin, il est là, sans grandir.
 	for p: Vector3i in Felling.read(shape, world.edits, tree).cells():
 		if p != foot:
