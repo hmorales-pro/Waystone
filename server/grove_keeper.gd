@@ -295,7 +295,7 @@ func _hanging_in(c: Vector2i, p: ServerPlayer) -> Felling:
 	var is_gone := func(d: Vector3i) -> bool: return world.edits.get_raw_block(Vector3i(t.x, t.w - 1, t.y) + d) >= 0
 	if not range(t.z, t.w).any(func(y: int) -> bool: return world.edits.get_raw_block(Vector3i(t.x, y, t.y)) >= 0) or Felling.SIDES.all(is_gone):
 		return null
-	if server.tree_is_unread(t, 1) or server._bases_unreadable or server.waystone_keeper.status == WaystoneKeeper.Status.UNREADABLE:
+	if server.tree_is_unread(t, 1) or server.waystone_keeper.status == WaystoneKeeper.Status.UNREADABLE:
 		return null
 	var f := Felling.read(world.shape, world.edits, t)
 	if not hangs(f) or f.carries or _is_in_a_base(t, f.cells(), "") or server.tree_touches_stone(t, f.cells()) or _is_someone_in(t):

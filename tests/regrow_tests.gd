@@ -786,7 +786,8 @@ func _test_crown_kept() -> void:
 	# Ce qu'elle porte, ce qu'elle abrite.
 	var under := Vector3i(tree.x + 1, world.shape.surface_height(tree.x + 1, tree.y), tree.y)
 	var leaf := foot + Vector3i(1, tree.w - tree.z - WS.TREE_CROWN_DROP - 1, 0)
-	for put: Array in [[leaf, Blocks.LANTERN, "une lanterne pendue"], [Vector3i(tree.x, tree.w + 1, tree.y), Blocks.PLANKS, "une planche sur sa cime"],
+	var rim: Array = _read(server, tree).leaves.filter(func(p: Vector3i) -> bool: return p.x == tree.x + WS.TREE_CROWN_RADIUS and p.z == tree.y)
+	for put: Array in [[leaf, Blocks.LANTERN, "une lanterne pendue"], [rim[0] + Vector3i.RIGHT, Blocks.LANTERN, "une lanterne au bord, hors de ses colonnes"], [Vector3i(tree.x, tree.w + 1, tree.y), Blocks.PLANKS, "une planche sur sa cime"],
 			[under, Blocks.WORKBENCH, "un banc dessous"], [foot, Blocks.CAMPFIRE, "un feu à la place du pied"]]:
 		world.apply_block_change(put[0], put[1])
 		stays.call(put[2], func() -> void: world.apply_block_change(put[0], Blocks.AIR))
