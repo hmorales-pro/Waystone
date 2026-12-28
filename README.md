@@ -166,7 +166,7 @@ Sur le pavé tactile d'un Mac, le clic droit se fait à deux doigts (ou ctrl + c
 | E | prendre ou lâcher la barre du radeau (Z / S : avancer, reculer ; Q / D : tourner) |
 | T | page des touches (« Revoir l'aide » y remet l'aide sous le viseur) |
 | F3 (fn + F3 sur Mac) | infos de debug (position, seed, biome, heure, bloc visé, FPS) |
-| Échap | pause : reprendre, carnet, mode photo, touches, image, ou sauvegarder et revenir au menu |
+| Échap | pause : reprendre, carnet, mode photo, touches, image, son, ou sauvegarder et revenir au menu |
 
 ## Options de lancement
 
@@ -179,6 +179,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 | `--style=blocs` / `midpoly` | ancien style cubique en couleurs unies, ou style mid-poly (défaut) |
 | `--allure=base` | l'allure d'avant l'aventure peinte, sur le même relief sans cubes (`--allure=nom` : une autre allure de `client/allure/`) |
 | `--relief=0` | sol en cubes et style mid-poly, comme avant (repli ; avec le moteur Compatibility, le jeu prend de lui-même les cubes en couleurs unies) |
+| `--son=non` / `oui` | jouer sans aucun son, ou avec (défaut) ; les volumes se règlent dans « Son », au menu ou dans la pause |
 | `--profil=nom` | pseudo, jeton et apparence séparés (deux joueurs sur la même machine) |
 | `--essai-filon` | essai des filons : ouvre tout de suite, sans menu, un monde neuf où un filon commence près de l'arrivée (un autre à chaque lancement), et note les recherches dans `essai_filon.txt`, dans le dossier des données du jeu, sur cet ordinateur seulement. `=foret`, `=plaine`, `=marais`, `=montagne` ou `=plage` : déposé près d'un filon de cette contrée ; `=1234` : cette graine. Souvenirs et gestes appris vont dans le profil, comme en jouant (avec `--profil=essai`, à part) |
 | `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Commence par poser un totem (touche 9) : la recette est alors en haut du sac. Puis une seconde base, et une pierre dans chacune. `=1234` : cette graine |
