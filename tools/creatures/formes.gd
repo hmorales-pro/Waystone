@@ -30,7 +30,7 @@ static func _tete(v: V, o: Vector3, b: Basis, t := 1.0) -> void:
 	v.boule(o + b * Vector3(0, -0.22, -1.25) * t, Vector3(0.72, 0.55, 0.95) * t, b)
 	for s in [-1.0, 1.0]:
 		var p := o + b * Vector3(0.55 * s, 0.45, 0.35) * t
-		v.plaque([p, p + b * Vector3(0.5 * s, 0.35, 0.5) * t, p + b * Vector3(0.95 * s, 0.35, 1.7) * t, p + b * Vector3(0.35 * s, 0.1, 1.5) * t, p + b * Vector3(-0.1 * s, 0, 0.6) * t], b * Vector3(0, 0.1, 0) * t)
+		v.plaque([p, p + b * Vector3(0.5 * s, 0.35, 0.5) * t, p + b * Vector3(0.8 * s, 0.25, 1.25) * t, p + b * Vector3(0.3 * s, 0.1, 1.1) * t, p + b * Vector3(-0.1 * s, 0, 0.6) * t], b * Vector3(0, 0.1, 0) * t)
 
 
 static func _patte(v: V, h: Vector3, g: Vector3, p: Vector3, r: float) -> void:
@@ -66,7 +66,8 @@ static func _dragon_a(v: V, pres: bool) -> void:
 			_patte(v, Vector3(1.0 * s, -0.3, 3.6), Vector3(1.2 * s, -1.2, 5.2), Vector3(1.0 * s, -1.6, 7), 0.55)
 			v.aile([Vector3(1.2 * s, 1.0, -2.2), Vector3(3.6 * s, 2.5, -3.2), Vector3(6.0 * s, 3.4, -3.6), Vector3(8.4 * s, 3.8, -3.2), Vector3(10.7 * s, 3.8, -2.2), Vector3(12.7 * s, 3.4, -0.6)],
 				[Vector3(1.3 * s, 0.6, 3.6), Vector3(3.8 * s, 1.9, 3.8), Vector3(6.4 * s, 2.7, 3.4), Vector3(9.0 * s, 3.1, 2.8), Vector3(11.5 * s, 3.2, 2.2)])
-	_dos(v, c, 5, c.size() - 3, 1.5)
+	v.fuseau(c, 9)
+	_dos(v, c, 5, c.size() - 5, 1.2)
 	var q: Vector3 = c[0][0]
 	v.plaque([q + Vector3(0, 0, -1.6), q + Vector3(1.0, 0, 0.1), q + Vector3(0.6, 0, 1.8), q + Vector3(-0.5, 0, 2.1), q + Vector3(-1.0, 0, 0.3)], Vector3(0, 0.14, 0))
 
@@ -113,7 +114,7 @@ static func _dragon_b(v: V, pres: bool) -> void:
 
 ## C : le grand toit. Corps et ailes d'une seule pièce ; posé, il fait un abri.
 static func _dragon_c(v: V, pres: bool) -> void:
-	var y0 := 4.4 if pres else 0.0
+	var y0 := 5.6 if pres else 0.0
 	var bord := func(u: float, avant: bool) -> float: # bord avant et arrière de l'aile
 		var a := absf(u)
 		return -4.6 + 6.2 * pow(a, 1.7) if avant else 6.2 - 4.2 * pow(a, 0.8) + 0.9 * absf(sin(a * PI * 3.0))
@@ -126,18 +127,17 @@ static func _dragon_c(v: V, pres: bool) -> void:
 			var ep := (1.5 * pow(1.0 - a, 3.0) + 0.14) * sin(PI * clampf(t, 0.03, 0.97))
 			if pres:
 				# Un toit : droit de l'arête au sol, le devant relevé en porche.
-				var bas := lerpf(1.6, 0.05, t) if a > 0.9 else lerpf(y0, lerpf(1.6, 0.05, t), pow(a / 0.95, 0.85))
-				var cote := 7.4 * sin(minf(a, 1.0) * PI * 0.5)
-				return Vector3(cote * signf(u), bas + (ep if dessous == 0.0 else -ep * 0.7), z)
+				var egout := lerpf(2.3, 0.0, smoothstep(0.0, 0.55, t))
+				z = lerpf(-4.6 + 1.2 * a * a, 7.0 + 0.8 * absf(sin(a * PI * 3.0)), t)
+				return Vector3(8.6 * u, lerpf(y0, egout, pow(a, 0.8)) - 1.4 * t * (1.0 - a) + (ep if dessous == 0.0 else -ep * 0.5), z)
 			return Vector3(13.0 * u, 2.6 * sin(a * PI * 0.72) + 0.2 * a + (ep if dessous == 0.0 else -ep * 0.7), z))
 	var c: Array
 	if pres:
-		c = V.lisse([[Vector3(-3.6, 0.3, 14), 0.1, 0.1], [Vector3(-3.0, 0.3, 11.5), 0.25, 0.25], [Vector3(-1.2, 1.0, 8.4), 0.4, 0.4], [Vector3(0, 3.6, 5), 0.8, 0.7],
-			[Vector3(0, 4.3, 0), 1.6, 1.3], [Vector3(0, 4.4, -4), 1.1, 1.0], [Vector3(0.2, 5.2, -6.2), 0.8, 0.8], [Vector3(0.5, 5.0, -7.8), 0.7, 0.7]])
+		c = V.lisse([[Vector3(-3.6, 0.3, 14), 0.1, 0.1], [Vector3(-3.0, 0.3, 11.5), 0.25, 0.25], [Vector3(-1.2, 1.6, 8.6), 0.4, 0.4], [Vector3(0, 4.0, 5.6), 0.7, 0.6],
+			[Vector3(0, 5.1, 0), 1.2, 0.9], [Vector3(0, 5.2, -4), 1.0, 0.9], [Vector3(0.3, 4.6, -6.6), 0.8, 0.8], [Vector3(1.0, 2.7, -8.4), 0.7, 0.7], [Vector3(1.4, 1.5, -9.4), 0.65, 0.65]])
 		for s in [-1.0, 1.0]:
-			_patte(v, Vector3(1.3 * s, 3.8, -3.0), Vector3(2.1 * s, 2.2, -2.7), Vector3(1.9 * s, 0, -3.6), 0.55)
-			_patte(v, Vector3(1.2 * s, 3.2, 3.0), Vector3(1.9 * s, 1.8, 2.6), Vector3(1.7 * s, 0, 3.2), 0.55)
-		_tete(v, Vector3(0.7, 4.8, -8.7), Basis.from_euler(Vector3(-0.3, -0.25, 0)), 1.0)
+			_patte(v, Vector3(1.3 * s, 4.6, -3.4), Vector3(3.6 * s, 2.6, -3.6), Vector3(4.2 * s, 0, -4.2), 0.5)
+		_tete(v, Vector3(1.6, 1.25, -10.3), Basis.from_euler(Vector3(0.05, -0.3, 0)), 1.1)
 	else:
 		c = V.lisse([[Vector3(0.8, 0.8, 16), 0.08, 0.08], [Vector3(0.3, 0.1, 12.5), 0.2, 0.2], [Vector3(0, -0.2, 8.5), 0.38, 0.38], [Vector3(0, 0, 5), 0.75, 0.6],
 			[Vector3(0, 0, 0), 1.6, 1.3], [Vector3(0, 0.1, -4.2), 1.1, 1.0], [Vector3(0, 0.5, -6.2), 0.8, 0.8], [Vector3(0, 0.6, -7.6), 0.7, 0.7]])
@@ -146,7 +146,7 @@ static func _dragon_c(v: V, pres: bool) -> void:
 	var q: Vector3 = c[0][0]
 	v.plaque([q + Vector3(0, 0, -1.6), q + Vector3(0.95, 0, 0.6), q + Vector3(0, 0, 2.4), q + Vector3(-0.95, 0, 0.6)], Vector3(0, 0.12, 0))
 	for i in 5: # faîtage
-		v.dressee(Vector3(0, y0 + (1.15 if i < 4 else 0.6), -3.4 + i * 1.9), 0.75, 1.7, 0.6, 0.2)
+		v.dressee(Vector3(0, (5.6 - 0.12 * i * i) if pres else (1.0 - 0.15 * i), -3.4 + i * 1.9), 0.4, 1.9, 0.6, 0.3)
 
 
 # --- Tortue ------------------------------------------------------------------------
@@ -167,8 +167,8 @@ static func _nageoire(v: V, o: Vector3, bout: Vector3, large: float, leve := 0.0
 
 ## A : la barque retournée. Quille au sommet, bordés à clins, un arbre penché.
 static func _tortue_a(v: V, pres: bool) -> void:
-	var demi := func(t: float) -> float: return 6.0 * pow(maxf(1.0 - pow(absf(t), 2.4), 0.0), 0.8)
-	var haut := func(t: float) -> float: return 2.9 * pow(maxf(1.0 - pow(absf(t), 3.0), 0.0), 0.6)
+	var demi := func(t: float) -> float: return 6.0 * maxf(1.0 - pow(absf(t), 2.1), 0.0)
+	var haut := func(t: float) -> float: return 3.1 * maxf(1.0 - pow(absf(t), 3.6), 0.0)
 	const RANGS := 5
 	for s in [-1.0, 1.0]:
 		for r in RANGS: # chaque bordé recouvre le suivant
@@ -185,10 +185,10 @@ static func _tortue_a(v: V, pres: bool) -> void:
 	for i in 15:
 		var t := i / 7.0 - 1.0
 		quille.append([Vector3(0, float(haut.call(t)) + 0.12, 8.0 * t), 0.24, 0.34])
-	quille.push_front([Vector3(0, -0.6, -8.7), 0.22, 0.3])
-	quille.append([Vector3(0, -0.6, 8.7), 0.22, 0.3])
+	quille.push_front([Vector3(0, -0.3, -8.6), 0.22, 0.3])
+	quille.append([Vector3(0, -0.3, 8.8), 0.22, 0.3])
 	v.fuseau(quille, 6)
-	v.arbre(Vector3(0.6, 2.4, 3.0), 5.2, Vector3(0.3, 0, 1.7))
+	v.arbre(Vector3(0, 3.0, 0.8), 6.0, Vector3(0.3, 0, 1.9))
 	_tete_tortue(v, [[Vector3(0, -0.8, -6.5), 1.1, 0.9], [Vector3(0, -0.1, -9.0), 0.95, 0.85], [Vector3(0, 1.2, -10.6), 0.85, 0.85]],
 		Vector3(0, 1.7, -11.3), Basis.from_euler(Vector3(-0.08, 0.25 if pres else 0.0, 0)), Vector3(1.25, 1.1, 1.45))
 	_nageoire(v, Vector3(-4.2, 0.0, -4.4), Vector3(-10.2, 0.12, -3.2 if pres else -1.4), 1.6)
@@ -199,21 +199,20 @@ static func _tortue_a(v: V, pres: bool) -> void:
 
 ## B : l'anse. Une carapace en croissant, ouverte à l'arrière sur un bassin calme.
 static func _tortue_b(v: V, pres: bool) -> void:
-	# Bourrelet tout autour, haut derrière la tête, qui plonge à l'arrière.
-	const N := 26
+	# Bourrelet : une bosse devant, une derrière, l'eau entre dans le milieu.
+	const N := 28
+	var crete := func(a: float) -> float: # 0 : l'avant ; PI / 2 : la droite, ouverte à gauche
+		var bosse := 0.5 + 0.5 * cos(2.0 * a)
+		return lerpf(-0.9 if sin(a) < 0.0 else 1.2, 3.3 if cos(a) > 0.0 else 2.7, smoothstep(0.12, 0.85, bosse))
 	v.nappe(N, 6, func(i: int, j: int) -> Vector3:
-		var a := TAU * i / N # 0 : l'avant
-		var av := (1.0 + cos(a)) * 0.5
-		var crete := lerpf(-0.7, 3.3, pow(av, 0.75)) + 0.28 * sin(a * 5.0) * av
-		var prof: Array = [[1.16, -0.7], [1.08, 0.35], [0.95, 0.85], [0.82, 1.0], [0.66, 0.75], [0.52, 0.2], [0.42, -0.4]][j]
-		var y: float = prof[1] * crete if prof[1] > 0.0 and crete > 0.0 else minf(prof[1], crete)
-		return Vector3(sin(a) * 6.0 * prof[0], y, -cos(a) * 7.6 * prof[0]))
-	for i in 7: # écailles posées à cheval sur la crête
-		var a := (i - 3) * 0.42
-		var av := (1.0 + cos(a)) * 0.5
-		var o := Vector3(sin(a) * 5.2, lerpf(-0.7, 3.3, pow(av, 0.75)) - 0.1, -cos(a) * 6.6)
-		v.boule(o, Vector3(1.15, 0.42, 1.25), Basis(Vector3.UP, -a) * Basis(Vector3.RIGHT, 0.3), 7, 4)
-	v.arbre(Vector3(3.9, 2.0, -3.4), 4.6, Vector3(-1.6, 0, 1.2))
+		var a := TAU * i / N
+		var h: float = crete.call(a)
+		var prof: Array = [[1.14, -0.7], [1.07, 0.35], [0.93, 0.85], [0.78, 1.0], [0.62, 0.72], [0.47, 0.15], [0.38, -0.6]][j]
+		var y: float = prof[1] * h if prof[1] > 0.0 and h > 0.0 else minf(prof[1], h)
+		return Vector3(sin(a) * 6.0 * prof[0], y, -cos(a) * 8.0 * prof[0]))
+	for a: float in [-0.35, 0.35, PI - 0.4, PI + 0.4]:
+		v.boule(Vector3(sin(a) * 4.4, float(crete.call(a)) - 0.12, -cos(a) * 6.0), Vector3(1.35, 0.4, 1.35), Basis(Vector3.UP, -a), 7, 4)
+	v.arbre(Vector3(0.4, 2.3, 6.3), 4.8, Vector3(0.0, 0, -1.6))
 	_tete_tortue(v, [[Vector3(0, -0.6, -6.5), 1.3, 0.9], [Vector3(0, -0.1, -9.2), 1.15, 0.8], [Vector3(0, 0.5, -10.4), 1.1, 0.8]],
 		Vector3(0, 0.85, -11.2), Basis.from_euler(Vector3(0.02, 0.2 if pres else 0.0, 0)), Vector3(1.6, 0.95, 1.6))
 	_nageoire(v, Vector3(-5.0, -0.05, -3.4), Vector3(-10.4, 0.1, -1.6), 1.9)
@@ -262,7 +261,7 @@ static func _jambe(v: V, h: Vector3, g: Vector3, p: Vector3, r: float) -> void:
 
 ## Franges de mousse pendues : cônes tournés vers le bas.
 static func _frange(v: V, o: Vector3, l: float, r: float) -> void:
-	v.fuseau([[o, r, r], [o + Vector3.DOWN * l * 0.6, r * 0.75, r * 0.75], [o + Vector3.DOWN * l, 0.05, 0.05]], 5)
+	v.fuseau([[o, r, r], [o + Vector3.DOWN * l * 0.7, r * 0.95, r * 0.95], [o + Vector3.DOWN * l, r * 0.45, r * 0.45]], 6)
 
 
 ## A : le voûté. Jambes en échasses, petit torse penché, longs bras.
@@ -271,10 +270,18 @@ static func _geant_a(v: V, pres: bool) -> void:
 	var av := -0.4 if pres else 0.0
 	_jambe(v, Vector3(-0.8, h, 0.4), Vector3(-1.5, h * 0.55, -1.6 if pres else -0.7), Vector3(-1.3, 0, 0.2 if pres else -2.0), 0.55)
 	_jambe(v, Vector3(0.8, h, 0.4), Vector3(1.5, h * 0.52, -1.4 if pres else 0.1), Vector3(1.3, 0, 0.8 if pres else 2.0), 0.55)
-	v.fuseau(V.lisse([[Vector3(0, h - 0.7, 0.7), 0.9, 0.8], [Vector3(0, h + 0.5, 0.6), 1.35, 1.2], [Vector3(0, h + 2.0, -0.4 + av), 2.0, 1.55], [Vector3(0, h + 2.4, -1.9 + av), 1.7, 1.2], [Vector3(0, h + 1.8, -3.2 + av), 0.95, 0.85], [Vector3(0, h + 1.3, -3.8 + av), 0.4, 0.4]]), 10)
-	var m := Vector3(0, 1.7, -5.6) if pres else Vector3(0, h - 2.6, -4.2)
+	v.fuseau(V.lisse([[Vector3(0, h - 1.0, 0.8), 1.3, 1.1], [Vector3(0, h + 0.4, 0.9), 1.9, 1.7], [Vector3(0, h + 2.0, 0.1 + av), 2.7, 2.0], [Vector3(0, h + 2.3, -1.7 + av), 2.1, 1.6]]), 10)
+	# La tête : une bosse de mousse, à peine sortie des épaules.
+	v.boule(Vector3(0, h + 1.35, -2.75 + av), Vector3(1.65, 1.15, 1.5), Basis(Vector3.RIGHT, 0.35), 9, 6)
+	for i in 9: # échine hirsute
+		var a := i * 0.31 - 0.35
+		_frange(v, Vector3(0.9 * sin(i * 2.6), h + 1.5 + 2.1 * cos(a), -0.3 + av + 2.3 * sin(a)) , 1.5, 0.55)
+	v.arbre(Vector3(0.3, h + 3.7, 0.4 + av), 1.8, Vector3(0, 0, 0.5))
+	for s in [-1.0, 1.0]: # culotte de mousse
+		v.boule(Vector3(0.95 * s, h - 0.7, 0.4), Vector3(1.05, 1.7, 1.15), Basis.IDENTITY, 8, 5)
+	var m := Vector3(0, 1.7, -5.6) if pres else Vector3(0, h - 3.4, -4.4)
 	for s in [-1.0, 1.0]:
-		v.fuseau(V.lisse([[Vector3(1.7 * s, h + 2.0, -0.9 + av), 0.75, 0.75], [Vector3(2.5 * s, (h + m.y) * 0.5 + 0.2, -1.6 + av), 0.5, 0.5], [m + Vector3(0.8 * s, 0, 0.6), 0.42, 0.42]]), 7)
+		v.fuseau(V.lisse([[Vector3(2.1 * s, h + 1.9, -0.9 + av), 1.0, 1.0], [Vector3(2.9 * s, (h + m.y) * 0.5 + 0.2, -1.6 + av), 0.65, 0.65], [m + Vector3(0.8 * s, 0, 0.6), 0.42, 0.42]]), 7)
 		for i in 3:
 			_frange(v, Vector3((1.9 + 0.25 * i) * s, h + 1.6 - 0.9 * i, -1.0 - 0.15 * i + av), 1.5 - 0.2 * i, 0.32)
 	for i in 6:
@@ -285,20 +292,24 @@ static func _geant_a(v: V, pres: bool) -> void:
 ## B : le saule qui marche. Une large cape de mousse en rideaux, deux jambes, deux
 ## mains qui sortent.
 static func _geant_b(v: V, pres: bool) -> void:
-	var y := 7.6 if pres else 9.6
-	v.boule(Vector3(0, y, 0), Vector3(4.6, 2.3, 4.0), Basis(Vector3.RIGHT, 0.16), 14, 7)
-	v.boule(Vector3(0.6, y + 1.1, 0.8), Vector3(2.8, 1.6, 2.4), Basis.IDENTITY, 10, 5)
-	for i in 22:
-		var a := TAU * i / 22.0 # 0 : l'avant, laissé ouvert
+	var y := 8.4 if pres else 10.2
+	v.boule(Vector3(0, y, 0), Vector3(3.6, 1.7, 3.4), Basis(Vector3.RIGHT, 0.12), 12, 6)
+	v.boule(Vector3(1.0, y + 0.9, 1.0), Vector3(2.2, 1.2, 2.0), Basis.IDENTITY, 9, 5)
+	v.boule(Vector3(-0.9, y + 0.7, -1.2), Vector3(2.0, 1.0, 1.7), Basis.IDENTITY, 9, 5)
+	v.fuseau(V.lisse([[Vector3(0, y - 3.2, 0.3), 1.5, 1.3], [Vector3(0, y - 1.4, 0.2), 1.1, 1.0], [Vector3(0, y, 0), 1.5, 1.4]]), 8)
+	for i in 30: # rameaux de saule : ils s'écartent, puis tombent
+		var a := TAU * i / 30.0 # 0 : l'avant, laissé ouvert
 		var ouvert := absf(wrapf(a, -PI, PI))
-		var l := lerpf(1.6, 5.4, smoothstep(0.3, 1.2, ouvert)) * (0.82 + 0.18 * sin(i * 2.4))
-		l = minf(l, y - 1.4)
-		_frange(v, Vector3(sin(a) * 4.1, y + 0.1, -cos(a) * 3.5), l, 0.72)
-	_jambe(v, Vector3(-1.4, y - 1.0, 0.3), Vector3(-1.7, y * 0.45, -0.7), Vector3(-1.6, 0, 0.1 if pres else -1.7), 0.8)
-	_jambe(v, Vector3(1.4, y - 1.0, 0.3), Vector3(1.7, y * 0.45, 0.0), Vector3(1.6, 0, 0.4 if pres else 1.7), 0.8)
-	var m := Vector3(0, 1.8, -5.8) if pres else Vector3(0, 6.2, -5.4)
+		var l := lerpf(1.5, y - 2.6, smoothstep(0.25, 1.1, ouvert)) * (0.78 + 0.22 * sin(i * 2.4))
+		var u := Vector3(sin(a), 0, -cos(a))
+		var ecart := 1.0 + 0.12 * sin(i * 4.1)
+		v.fuseau([[u * 2.6 + Vector3.UP * (y + 0.6), 0.5, 0.5], [u * 4.3 * ecart + Vector3.UP * (y - 0.3), 0.46, 0.46],
+			[u * 5.0 * ecart + Vector3.UP * (y - 0.3 - l * 0.55), 0.36, 0.36], [u * 5.0 * ecart + Vector3.UP * (y - 0.3 - l), 0.12, 0.12]], 5)
+	_jambe(v, Vector3(-0.8, y - 2.4, 0.3), Vector3(-1.2, y * 0.42, -0.7), Vector3(-1.2, 0, 0.1 if pres else -1.8), 0.72)
+	_jambe(v, Vector3(0.8, y - 2.4, 0.3), Vector3(1.2, y * 0.42, 0.2), Vector3(1.2, 0, 0.6 if pres else 1.8), 0.72)
+	var m := Vector3(0, 1.8, -7.4) if pres else Vector3(0, 6.0, -6.8)
 	for s in [-1.0, 1.0]:
-		v.fuseau(V.lisse([[Vector3(1.9 * s, y - 0.6, -2.4), 0.7, 0.7], [Vector3(2.1 * s, (y + m.y) * 0.45, -4.0), 0.52, 0.52], [m + Vector3(0.8 * s, 0, 0.6), 0.45, 0.45]]), 7)
+		v.fuseau(V.lisse([[Vector3(1.6 * s, y - 0.6, -1.8), 0.7, 0.7], [Vector3(2.0 * s, (y + m.y) * 0.47, -4.8), 0.52, 0.52], [m + Vector3(0.8 * s, 0, 0.6), 0.45, 0.45]]), 7)
 	_mains(v, m, 1.1)
 
 
