@@ -122,7 +122,7 @@ func _test_refusals() -> void:
 		(line[2] as Callable).call()
 	var goal_at: Vector3i = (ws.stones[to] as Waystones.Stone).pos
 	log.take()
-	t.check(server.handle_waystone_travel(5, from, to) == "" and _beside(tom.position, goal_at, 1), "plus rien ne manque : il est au pied de l'autre (%s)" % (tom.position - Vector3(goal_at)))
+	t.check(server.handle_waystone_travel(5, from, to) == "" and _beside(tom.position, goal_at), "plus rien ne manque : il est au pied de l'autre (%s)" % (tom.position - Vector3(goal_at)))
 	var told: Array[Dictionary] = log.take()
 	t.check(t.RpcLog.of(told, "receive_teleport") == [[5, tom.position, 0, Vector3.ZERO]] and t.RpcLog.of(told, "receive_message").is_empty() and tom.waits_ashore, "par la seule porte, et rien d'autre à dire")
 	t.check(not tom.journal.has(Journal.SAVOIR_FAIRE, Journal.PASS_STONE), "ce n'est pas le geste de la pierre de passage")
@@ -150,10 +150,16 @@ func _bury(server: GameServer, key: String, id: int) -> void:
 					server.world.apply_block_change(at + Vector3i(x, y, z), id)
 
 
-## Vrai si les pieds `feet` sont contre le pied `at`, à `ring` colonnes.
-static func _beside(feet: Vector3, at: Vector3i, ring: int) -> bool:
+## Vrai si les pieds `feet` sont au pied de la pierre `at` : ni plus près que `close` colonnes,
+## ni plus loin qu'un voyage ne pose.
+static func _beside(feet: Vector3, at: Vector3i, close := WS.WAYSTONE_GUARD_HALF) -> bool:
+	var ring := _ring(feet, at)
+	return ring >= close and ring <= WS.PASSAGE_STAND_BACK
+
+
+static func _ring(feet: Vector3, at: Vector3i) -> int:
 	var off := (Vector3i(feet.floor()) - at).abs()
-	return maxi(off.x, off.z) == ring
+	return maxi(off.x, off.z)
 
 
 func _test_feet() -> void:
@@ -162,23 +168,49 @@ func _test_feet() -> void:
 	var ws := server.waystone_keeper.state
 	var none := PackedStringArray()
 	var steep := 0
+	var back := 0
 	for key: String in _keys(server) + [WS.MOTHER_KEY]:
 		var at: Vector3i = Passages.stone_place(ws, key)
-		var c: Variant = Passages.stone_foot(ws, key, world.get_block, server._is_clear_of_rafts, server.travel_keeper._floor_gap)
+		var c: Variant = server.travel_keeper.stone_foot(key)
 		if c == null:
 			none.append(key)
 			continue
-		var mother := key == WS.MOTHER_KEY
-		t.check(Standing.holds(c, world.get_block) and ws.guard_contains(c) and _beside(Vector3(c), at, 2 if mother else 1) and absi(c.y - at.y) <= 1,
-			"%s : debout, contre elle, là où personne ne bâtit (%s)" % [key, c - at])
+		t.check(Standing.holds(c, world.get_block) and _beside(Vector3(c), at, WS.MOTHER_GUARD_HALF if key == WS.MOTHER_KEY else WS.WAYSTONE_GUARD_HALF) and absi(c.y - at.y) <= 1,
+			"%s : debout, à son pied (%s)" % [key, c - at])
 		steep += int(server.travel_keeper._floor_gap(c) > WS.PASSAGE_FLOOR_GAP)
+		back += int(_ring(Vector3(c), at) == WS.PASSAGE_STAND_BACK)
 	t.check(none.is_empty(), "une place au pied de chacune (%s)" % [none])
 	t.check(steep == 0, "sur un sol montré qui suit la grille (%d ailleurs)" % steep)
+	t.check(back >= ws.stones.size() * 3 / 4, "presque toujours un peu en arrière : on voit la pierre (%d sur %d)" % [back, ws.stones.size() + 1])
+	# Ce recul sort du volume où personne ne bâtit : jamais chez quelqu'un, ni dans un rocher.
+	var key: String = _keys(server)[0]
+	var at: Vector3i = Passages.stone_place(ws, key)
+	var far: Vector3i = server.travel_keeper.stone_foot(key)
+	t.check(not ws.guard_contains(far), "une pierre d'où l'on recule")
+	ws._vein_columns = {}
+	for x in range(-WS.PASSAGE_STAND_BACK, WS.PASSAGE_STAND_BACK + 1):
+		for z in range(-WS.PASSAGE_STAND_BACK, WS.PASSAGE_STAND_BACK + 1):
+			ws._vein_columns[Vector2i(at.x + x, at.z + z)] = true
+	t.check(ws.guard_contains(server.travel_keeper.stone_foot(key)), "des rochers tout autour : contre elle")
+	ws._vein_columns = {}
+	var eve := ServerPlayer.new(8, "Ève", "")
+	var step: int = BaseZone.rect(Vector3i.ZERO).size.x / 2 + 2
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			if x != 0 or z != 0:
+				server.bases.create(eve, at + Vector3i(x * step, 0, z * step))
+	t.check(ws.guard_contains(server.travel_keeper.stone_foot(key)), "des bases tout autour : contre elle")
+	server.bases.bases.clear()
+	server._bases_unreadable = true
+	t.check(ws.guard_contains(server.travel_keeper.stone_foot(key)), "des bases qu'on n'a pas su lire : contre elle")
+	server._bases_unreadable = false
+	t.check(server.travel_keeper.stone_foot(key) == far, "plus rien autour : comme avant")
 	s._shut(server)
 
 
 ## Une pierre d'essai : tout est plein sous 0, elle est en (0, 0, 0).
 func _test_foot() -> void:
+	const BACK := WS.PASSAGE_STAND_BACK
 	var ws := Waystones.new()
 	var stone := Waystones.Stone.new()
 	stone.key = "waystone:stone.0_0"
@@ -186,31 +218,39 @@ func _test_foot() -> void:
 	var cells := {Vector3i.ZERO: Blocks.WAYSTONE_FOOT, Vector3i.UP: Blocks.WAYSTONE_LIT}
 	var free := func(_c: Vector3i) -> bool: return true
 	var level := func(_c: Vector3i) -> float: return 0.0
-	var foot := func(is_free := free, gap := level) -> Variant: return Passages.stone_foot(ws, stone.key, s._blocks(cells), is_free, gap)
-	t.check(foot.call() == Vector3i(-1, 0, 0), "à plat : contre un côté")
-	t.check(foot.call(func(c: Vector3i) -> bool: return c.x == 1 and c.z == 1) == Vector3i(1, 0, 1), "le reste pris par un radeau : le coin")
+	var foot := func(is_free := free, gap := level, turn := 0) -> Variant: return Passages.stone_foot(ws, stone.key, s._blocks(cells), is_free, gap, turn)
+	var fill := func(from: int, to: int, y0: int, y1: int, id: int) -> void: # de `from` à `to` colonnes de la pierre
+		for x in range(-to, to + 1):
+			for z in range(-to, to + 1):
+				if maxi(absi(x), absi(z)) >= from:
+					for y in range(y0, y1 + 1):
+						cells[Vector3i(x, y, z)] = id
+	t.check(foot.call() == Vector3i(0, 0, -BACK) and foot.call(free, level, 2) == Vector3i(0, 0, -BACK), "à plat : un peu en arrière, devant ses veines")
+	t.check(foot.call(free, level, 1) == Vector3i(-BACK, 0, 0) and foot.call(free, level, 3) == Vector3i(-BACK, 0, 0), "tournée d'un quart de tour : devant elles encore")
+	t.check(foot.call(func(c: Vector3i) -> bool: return c.x == BACK and c.z == BACK) == Vector3i(BACK, 0, BACK), "le reste pris par un radeau : le coin")
+	t.check(foot.call(func(c: Vector3i) -> bool: return maxi(absi(c.x), absi(c.z)) < BACK) == Vector3i(0, 0, 1 - BACK), "pris si loin : plus près")
 	t.check(foot.call(func(_c: Vector3i) -> bool: return false) == null, "tout pris : aucune")
-	t.check(foot.call(free, func(c: Vector3i) -> float: return 0.0 if c.z == 1 else 0.9) == Vector3i(0, 0, 1), "là où le sol montré suit la grille")
-	t.check(foot.call(free, func(_c: Vector3i) -> float: return 0.9) == Vector3i(-1, 0, 0), "nulle part : la première quand même")
-	for x in range(-1, 2):
-		for z in range(-1, 2):
-			if x != 0 or z != 0:
-				cells[Vector3i(x, 0, z)] = Blocks.STONE
-	cells[Vector3i(1, 0, 0)] = Blocks.STONE
-	t.check(foot.call() == Vector3i(-1, 1, 0), "enfoncée d'un bloc : à la hauteur la plus proche")
-	for y in range(1, 8):
-		for x in range(-1, 2):
-			for z in range(-1, 2):
-				if x != 0 or z != 0:
-					cells[Vector3i(x, y, z)] = Blocks.STONE
-	t.check(foot.call() == null, "murée jusqu'en haut de sa zone : aucune, jamais dessus")
+	t.check(foot.call(free, func(c: Vector3i) -> float: return 0.0 if c.z == 1 else 0.9) == Vector3i(-BACK, 0, 1), "là où le sol montré suit la grille")
+	t.check(foot.call(free, func(_c: Vector3i) -> float: return 0.9) == Vector3i(0, 0, -1), "nulle part : contre elle, la première quand même")
+	# On va à pied d'où l'on arrive jusqu'à elle : une marche passe, deux non, un mur non plus.
+	fill.call(2, BACK, 0, 0, Blocks.STONE)
+	t.check(foot.call() == Vector3i(0, 1, -BACK), "une marche au-dessus d'elle")
+	fill.call(2, BACK, 1, 1, Blocks.STONE)
+	t.check(foot.call() == Vector3i(0, 0, -1), "dans un trou de deux blocs : au fond, contre elle")
+	fill.call(2, BACK, 0, 1, Blocks.AIR)
+	fill.call(2, 2, 0, 1, Blocks.PLANKS)
+	t.check(foot.call() == Vector3i(0, 0, -1), "un mur autour d'elle : dedans")
+	fill.call(2, 2, 0, 1, Blocks.AIR)
+	fill.call(1, 1, 0, 0, Blocks.STONE)
+	t.check(foot.call(func(c: Vector3i) -> bool: return maxi(absi(c.x), absi(c.z)) == 1) == Vector3i(0, 1, -1), "enfoncée d'un bloc : à la hauteur la plus proche")
+	fill.call(1, 1, 1, 7, Blocks.STONE)
+	t.check(foot.call() == null, "murée jusqu'en haut de sa zone : aucune, jamais dessus, jamais derrière")
 	t.check(Passages.stone_foot(ws, WS.MOTHER_KEY, s._blocks(cells), free, level) == null, "pas de Pierre-Mère : aucune")
 
 
-## Des 8 cases autour d'une pierre et des 16 autour de la Mère, le regard d'arrivée reste sur sa
-## colonne.
+## De toutes les cases où l'on arrive autour d'une pierre, le regard reste sur sa colonne.
 func _test_look_aside() -> void:
-	for ring: int in [1, 2]:
+	for ring in range(1, WS.PASSAGE_STAND_BACK + 1):
 		for x in range(-ring, ring + 1):
 			for z in range(-ring, ring + 1):
 				if maxi(absi(x), absi(z)) != ring:
@@ -240,7 +280,7 @@ func _test_twice() -> void:
 	log.take()
 	server.request_waystone_travel(keys[0], keys[1], start)
 	var landed := tom.position
-	t.check(_beside(landed, (stones[keys[1]] as Waystones.Stone).pos, 1) and t.RpcLog.of(log.take(), "receive_teleport").size() == 1, "le premier appui part")
+	t.check(_beside(landed, (stones[keys[1]] as Waystones.Stone).pos) and t.RpcLog.of(log.take(), "receive_teleport").size() == 1, "le premier appui part")
 	server.request_waystone_travel(keys[0], keys[1], start)
 	t.check(log.take().is_empty() and tom.position == landed, "le second, parti de l'ancienne place, se tait")
 	server.handle_report_position(5, landed, 0.0, 0.0, 0, Vector3.ZERO)
@@ -248,7 +288,7 @@ func _test_twice() -> void:
 	t.check(log.take().is_empty() and tom.position == landed, "dans la seconde : rien")
 	server.travel_keeper.clock = func() -> int: return Time.get_ticks_msec() + 1000
 	server.request_waystone_travel(keys[1], keys[0], landed)
-	t.check(_beside(tom.position, (stones[keys[0]] as Waystones.Stone).pos, 1) and t.RpcLog.of(log.take(), "receive_teleport").size() == 1, "puis on revient aussitôt")
+	t.check(_beside(tom.position, (stones[keys[0]] as Waystones.Stone).pos) and t.RpcLog.of(log.take(), "receive_teleport").size() == 1, "puis on revient aussitôt")
 	log.sender = 77
 	server.request_waystone_travel(keys[0], keys[1], start)
 	t.check(log.take().is_empty(), "un inconnu : rien")
@@ -274,7 +314,7 @@ func _two_lit(server: GameServer) -> Array:
 
 func _go_to_foot(key: String) -> void:
 	var server: GameServer = t._game.server
-	var c: Vector3i = Passages.stone_foot(server.waystone_keeper.state, key, server.world.get_block, server._is_clear_of_rafts, server.travel_keeper._floor_gap)
+	var c: Vector3i = server.travel_keeper.stone_foot(key)
 	await t._settle_at(t._game.local_player, Vector3(c) + Vector3(0.5, 0.1, 0.5))
 
 
@@ -362,8 +402,8 @@ func _play_there_and_back() -> void:
 		row.pressed.emit()
 		t.check(hud.text_card().is_empty(), "ce qu'il relisait reste là-bas")
 		var at: Vector3i = Passages.stone_place(server.waystone_keeper.state, to)
-		var ring := 2 if to == WS.MOTHER_KEY else 1
-		t.check(not panel.visible and player.waiting_for_terrain and player.landing == at and _beside(player.global_position, at, ring), "choisie : il est parti pour %s" % to)
+		var close := WS.MOTHER_GUARD_HALF if to == WS.MOTHER_KEY else WS.WAYSTONE_GUARD_HALF
+		t.check(not panel.visible and player.waiting_for_terrain and player.landing == at and _beside(player.global_position, at, close), "choisie : il est parti pour %s" % to)
 		game._update_arrival(0.0)
 		await t._frames(1)
 		t.check(hud.veil.up and not hud._cards.visible, "sous le voile, aucune carte de texte")
@@ -373,7 +413,7 @@ func _play_there_and_back() -> void:
 			await t.physics_frame
 		await t._relief_settled()
 		await t._frames(int(WS.MOVE_REST * Engine.physics_ticks_per_second) + 10)
-		t.check(player.is_on_floor() and _beside(player.global_position, at, ring) and player._has_room(player.global_position), "debout au pied de l'autre (%s)" % (player.global_position - Vector3(at)))
+		t.check(player.is_on_floor() and _beside(player.global_position, at, close) and player._has_room(player.global_position), "debout au pied de l'autre (%s)" % (player.global_position - Vector3(at)))
 		t.check(player.targeted_stone() == to and me.position.distance_to(player.global_position) < 0.5, "elle est sous ses yeux, et le serveur l'y voit")
 	# Une pierre rallumée par un autre, qu'il trouve ensuite : la liste la montre aussitôt.
 	var other: String = _keys(server).filter(func(k: String) -> bool: return not game.waystones.stones[k].lit and not game.journal.has(Journal.PIERRES, k))[0]
@@ -432,8 +472,9 @@ func _test_riddle_stone() -> void:
 	t.check(not game.passages.stone_places(keys[0]).any(func(p: Dictionary) -> bool: return p["key"] == key), "ni n'y va")
 	# La nuit, de la mousse à son pied et de l'eau contre elle : l'énigme, en vrai.
 	server.world_time = floorf(server.world_time) + 0.95
-	var foot: Vector3i = Passages.stone_foot(ws, key, server.world.get_block, server._is_clear_of_rafts, server.travel_keeper._floor_gap)
-	var side := foot + (foot - stone.pos) * 2
+	var foot: Vector3i = server.travel_keeper.stone_foot(key)
+	var way := (stone.pos - foot).sign() * WS.RIDDLE_FOOT_REACH
+	var side := Vector3i(stone.pos.x + way.x, foot.y, stone.pos.z + way.z) # derrière elle
 	server.world.apply_block_change(side, Blocks.GLOWMOSS)
 	server.world.apply_block_change(side + Vector3i.DOWN, Blocks.WATER)
 	var only_it := Journal.new()
@@ -457,5 +498,5 @@ func _test_riddle_stone() -> void:
 	await t._frames(3)
 	me.last_move_ms = -1
 	me.position = Vector3(ws.stones[keys[0]].pos) + Vector3(1.5, 0, 0.5)
-	t.check(server.handle_waystone_travel(me.peer_id, keys[0], key) == "" and _beside(me.position, stone.pos, 1), "on y revient")
+	t.check(server.handle_waystone_travel(me.peer_id, keys[0], key) == "" and _beside(me.position, stone.pos), "on y revient")
 	v._leave()

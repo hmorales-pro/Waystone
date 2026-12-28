@@ -3042,6 +3042,9 @@ const MOVE_REST := 1.0
 ## Écart (blocs) entre le sol montré et la grille là où un passage pose le joueur, s'il y a le
 ## choix : un demi-bloc, l'ordinaire d'un terrain plat.
 const PASSAGE_FLOOR_GAP := 0.5
+## On arrive à tant de colonnes du pied d'une pierre de chemin, s'il y a la place : contre
+## elle, on n'aurait que de la roche sous les yeux.
+const PASSAGE_STAND_BACK := 3
 ## Un lieu à moins de cela (blocs, à plat) est « tout près ».
 const PASSAGE_CLOSE_BY := 20.0
 ## Barques à flot dans une vasque, une par lieu où elle mène ; et durée (s) d'une barque qui

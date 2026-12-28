@@ -209,12 +209,29 @@ func pass_to_stone(p: ServerPlayer, from: String, to: String) -> String:
 	var refusal := stone_refusal(p, from, to)
 	if refusal != "":
 		return refusal
-	var place: Variant = Passages.stone_foot(server.waystone_keeper.state, to, _world().get_block, server._is_clear_of_rafts, _floor_gap)
+	var place: Variant = stone_foot(to)
 	if place == null:
 		return NO_ROOM_AT_FOOT
 	server._move_player_to(p, Vector3(place) + Vector3(0.5, 0.0, 0.5))
 	server.game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
 	return ""
+
+
+## La case où l'on arrive au pied de la pierre `key` (Passages.stone_foot), null s'il n'y en a pas.
+func stone_foot(key: String) -> Variant:
+	var at: Variant = Passages.stone_place(server.waystone_keeper.state, key)
+	if at == null:
+		return null
+	var cells := Passages.stone_cells(server.waystone_keeper.state, key)
+	var turn := Waystones.quarter_turn(WorldShape.derive_seed(_world().shape.world_seed, WS.PROPS_SEED_SALT), cells[-1])
+	return Passages.stone_foot(server.waystone_keeper.state, key, _world().get_block, _is_free_by_stone, _floor_gap, turn)
+
+
+## Ni dans un radeau, ni, hors du volume que garde une pierre, chez quelqu'un ou dans un rocher.
+func _is_free_by_stone(c: Vector3i) -> bool:
+	var ws := server.waystone_keeper.state
+	return server._is_clear_of_rafts(c) and (ws.guard_contains(c)
+		or not server._bases_unreadable and server.bases.base_at(c.x, c.z) == null and not ws.is_by_vein(c))
 
 
 ## La base `base` comme lieu où `p` irait (Passages.base_places).

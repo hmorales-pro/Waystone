@@ -3029,11 +3029,17 @@ func _host_stone_travel(player: Player, guest: ServerPlayer) -> bool:
 	for i: int in [1, 0]:
 		var at: Vector3i = Passages.stone_place(server.waystone_keeper.state, keys[i])
 		if not await _until(player, func() -> bool:
-				return guest.last_move_ms >= 0 and guest.position.distance_to(Vector3(at)) < 3.0 \
-					and (_game.remote_players[guest.peer_id] as RemotePlayer).global_position.distance_to(Vector3(at)) < 4.0):
+				return guest.last_move_ms >= 0 and _is_by_stone(guest.position, at) \
+					and _is_by_stone((_game.remote_players[guest.peer_id] as RemotePlayer).global_position, at)):
 			_fail("le client n'arrive pas à la pierre %s : le serveur le voit en %s" % [keys[i], guest.position])
 			return false
 	return true
+
+
+## Vrai si les pieds `feet` sont là où un voyage les pose (Passages.stone_foot).
+static func _is_by_stone(feet: Vector3, at: Vector3i) -> bool:
+	var off := (Vector3i(feet.floor()) - at).abs()
+	return maxi(off.x, off.z) <= WS.PASSAGE_STAND_BACK and off.y <= 2
 
 
 ## Les clés des pierres de chemin, de la plus proche de l'arrivée à la plus lointaine.
@@ -3079,7 +3085,7 @@ func _client_stone_travel(player: Player) -> bool:
 			_fail("« Où aller ? » : %s" % [_game.hud.travel_panel.get_texts()])
 			return false
 		row.pressed.emit()
-		if not await _until(player, func() -> bool: return player.global_position.distance_to(Vector3(place.call(1 - i))) < 3.0 and not player.waiting_for_terrain):
+		if not await _until(player, func() -> bool: return _is_by_stone(player.global_position, place.call(1 - i)) and not player.waiting_for_terrain):
 			_fail("il n'arrive pas à la pierre %s (en %s, « %s »)" % [keys[1 - i], player.global_position, _game.hud.get_notification_texts()])
 			return false
 		await _frames_wait(90)

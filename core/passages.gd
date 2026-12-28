@@ -176,33 +176,56 @@ static func stone_places(ws: Waystones, from: String, known: Callable) -> Array[
 	return out
 
 
-## La case où l'on arrive au pied de la pierre `key` : contre elle, dans le volume où personne
-## ne bâtit (Waystones.stone_guard, mother_guard), à la hauteur la plus proche de son pied, ses
-## côtés avant ses coins ; là où le sol montré suit la grille s'il y en a une, comme à
-## l'arrivée dans une base (arrival, et ce que disent `block_at`, `is_free`, `floor_gap`).
-## null : aucune.
-static func stone_foot(ws: Waystones, key: String, block_at: Callable, is_free: Callable, floor_gap: Callable) -> Variant:
+## La case où l'on arrive au pied de la pierre `key` : un peu en arrière (WS.PASSAGE_STAND_BACK),
+## d'où on la voit tout entière et d'où l'on va jusqu'à elle à pied ; sinon plus près, et au bout
+## contre elle, dans le volume où personne ne bâtit (Waystones.stone_guard, mother_guard).
+## Devant ses veines plutôt que son chant (`turn` : Waystones.quarter_turn), ses côtés avant ses
+## coins, à la hauteur la plus proche de son pied ; là où le sol montré suit la grille s'il y en
+## a une, comme à l'arrivée dans une base (arrival, et ce que disent `block_at`, `floor_gap`).
+## `is_free(case)` : ni dans un radeau, ni dans un rocher, ni chez quelqu'un. null : aucune.
+static func stone_foot(ws: Waystones, key: String, block_at: Callable, is_free: Callable, floor_gap: Callable, turn := 0) -> Variant:
 	var at: Variant = stone_place(ws, key)
 	if at == null:
 		return null
 	var mother := key == WS.MOTHER_KEY
 	var box := Waystones.mother_guard(at, ws.mother.ground) if mother else Waystones.stone_guard(at)
-	var ring := WS.MOTHER_GUARD_HALF if mother else WS.WAYSTONE_GUARD_HALF
-	var best: Variant = null
-	var best_rank := []
-	for x in range(-ring, ring + 1):
-		for z in range(-ring, ring + 1):
-			if maxi(absi(x), absi(z)) != ring:
-				continue
-			for y in range(box[0].y, box[1].y + 1):
-				var c := Vector3i(at.x + x, y, at.z + z)
-				if not Standing.holds(c, block_at) or not is_free.call(c):
+	var close := WS.MOTHER_GUARD_HALF if mother else WS.WAYSTONE_GUARD_HALF
+	for ring in range(maxi(WS.PASSAGE_STAND_BACK, close), close - 1, -1):
+		var out := ring > close
+		var best: Variant = null
+		var best_rank := []
+		for x in range(-ring, ring + 1):
+			for z in range(-ring, ring + 1):
+				if maxi(absi(x), absi(z)) != ring:
 					continue
-				var rank := [floor_gap.call(c) > WS.PASSAGE_FLOOR_GAP, absi(y - at.y), x * x + z * z, x, z, y]
-				if best == null or rank < best_rank:
-					best = c
-					best_rank = rank
-	return best
+				for y: int in (range(at.y - 1, at.y + 2) if out else range(box[0].y, box[1].y + 1)):
+					var c := Vector3i(at.x + x, y, at.z + z)
+					if not Standing.holds(c, block_at) or not is_free.call(c):
+						continue
+					var steep: bool = floor_gap.call(c) > WS.PASSAGE_FLOOR_GAP
+					if out and (steep or not _walks_up_to(c, at, close, block_at)):
+						continue
+					var aside := absi(x) > absi(z) if turn % 2 == 0 else absi(z) > absi(x)
+					var rank := [steep, aside, absi(y - at.y), x * x + z * z, x, z, y]
+					if best == null or rank < best_rank:
+						best = c
+						best_rank = rank
+		if best != null:
+			return best
+	return null
+
+
+## Vrai si, de `c`, on va droit jusqu'à `close` colonnes de `at`, d'une place debout à l'autre,
+## sans marche de plus d'un bloc.
+static func _walks_up_to(c: Vector3i, at: Vector3i, close: int, block_at: Callable) -> bool:
+	var y := c.y
+	for ring in range(maxi(absi(c.x - at.x), absi(c.z - at.z)) - 1, close - 1, -1):
+		var next := Vector3i(clampi(c.x, at.x - ring, at.x + ring), y, clampi(c.z, at.z - ring, at.z + ring))
+		var step := [0, -1, 1].filter(func(dy: int) -> bool: return Standing.holds(next + Vector3i(0, dy, 0), block_at))
+		if step.is_empty():
+			return false
+		y += step[0]
+	return true
 
 
 # --- Ce que le jeu en dit ----------------------------------------------------------------

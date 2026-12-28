@@ -647,6 +647,13 @@ func is_by_vein(cell: Vector3i) -> bool:
 	return _vein_columns.has(Vector2i(cell.x, cell.z))
 
 
+## De combien de quarts de tour (0 à 3) est tournée la pierre dont le bloc du haut est en `top` :
+## ses veines sont gravées sur ses deux grandes faces, qui regardent le long de z pour 0 et 2, de
+## x pour 1 et 3. `props_seed` : la graine des éléments décoratifs (WS.PROPS_SEED_SALT).
+static func quarter_turn(props_seed: int, top: Vector3i) -> int:
+	return WorldFeatures.hash2(props_seed + WS.DRESS_SALT, top.x * 31 + top.y, top.z) & 3
+
+
 ## Colonnes des zones protégées (x, z), pour le refus d'un totem.
 func guard_rects() -> Array[Rect2i]:
 	var out: Array[Rect2i] = []

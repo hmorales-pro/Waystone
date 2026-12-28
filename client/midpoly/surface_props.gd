@@ -661,8 +661,7 @@ static func plan_dress(shape: WorldShape, edits: ChunkEdits, prop_seed: int, pos
 	for dy in range(1, span):
 		if not Blocks.is_dress_base(_block(shape, edits, pos - Vector3i(0, dy, 0))):
 			return out
-	var h := WorldFeatures.hash2(prop_seed + WS.DRESS_SALT, pos.x * 31 + pos.y, pos.z)
-	var turn := Basis(Vector3.UP, float(h & 3) * PI / 2.0)
+	var turn := Basis(Vector3.UP, Waystones.quarter_turn(prop_seed, pos) * PI / 2.0)
 	out.append({"kind": kind, "custom": MidPolyStyle.dress_custom(id),
 		"transform": Transform3D(turn, Vector3(pos.x + 0.5, pos.y, pos.z + 0.5))})
 	var foot := pos - Vector3i(0, span - 1, 0)
