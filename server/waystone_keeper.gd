@@ -967,7 +967,7 @@ func store_now() -> Error:
 		return OK
 	var err := store_file()
 	if err == OK:
-		err = server.save.store_chunk_edits(_world().edits)
+		err = server.store_blocks()
 	if err != OK:
 		push_error("Sauvegarde des pierres de chemin impossible : %s" % error_string(err))
 	return err

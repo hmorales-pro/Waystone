@@ -1151,7 +1151,7 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 func _store_bases_now() -> void:
 	if _bases_unreadable:
 		return
-	var err := save.store_chunk_edits(world.edits)
+	var err := store_blocks()
 	if err == OK:
 		err = save.store_bases(bases.to_save())
 	if err != OK:
@@ -2550,19 +2550,11 @@ func save_all() -> Error:
 	if guard != null:
 		guard.before_save()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
-	save.world_time = world_time
-	if grove_keeper != null:
-		save.felled = grove_keeper.to_save(true)
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
-	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
+	var errors: Array[Error] = [save.store_unwritten(), _store_world(true),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
-		save.store_chunk_edits(world.edits)]
-	# Les blocs sont écrits : les arbres tombés ou rendus depuis la dernière fois n'ont plus
-	# besoin de leur marque (GroveKeeper).
-	if errors[-1] == OK and grove_keeper != null and grove_keeper.blocks_stored():
-		save.felled = grove_keeper.to_save()
-		errors.append(save.store_to_disk())
+		store_blocks(true)]
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.
 	if not _vehicles_unreadable:
@@ -2582,6 +2574,28 @@ func save_all() -> Error:
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
 	return guard.after_save(err) if guard != null else err
+
+
+## world.json, tel que la partie est à l'instant. `before_blocks` : voir GroveKeeper.to_save.
+func _store_world(before_blocks: bool) -> Error:
+	save.world_time = world_time
+	if grove_keeper != null:
+		save.felled = grove_keeper.to_save(before_blocks)
+	return save.store_to_disk()
+
+
+## Écrit les blocs modifiés : le seul chemin, pour une sauvegarde entière comme pour une base
+## qui naît ou une pierre rallumée. Un arbre tombé ou rendu depuis la dernière fois est d'abord
+## marqué dans world.json (`marked` : c'est fait), puis démarqué, ses blocs écrits : le jeu coupé
+## entre les deux, le monde rouvert sait le finir (GroveKeeper).
+func store_blocks(marked := false) -> Error:
+	var err := OK
+	if not marked and grove_keeper != null and grove_keeper.has_marks():
+		err = _store_world(true)
+	var blocks := save.store_chunk_edits(world.edits) # même si world.json n'a pas pu s'écrire
+	if blocks == OK and grove_keeper != null and grove_keeper.blocks_stored():
+		blocks = _store_world(false)
+	return err if err != OK else blocks
 
 
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde

@@ -615,100 +615,14 @@ static func _copy_dir(from: String, to: String) -> void:
 		_copy_dir(from.path_join(d), to.path_join(d))
 
 
-## Le jeu coupé après chacun des gestes d'une sauvegarde, l'arbre rendu, ou abattu, depuis celle
-## d'avant : rouvert, le monde le montre entier, ou en souche avec son jour. Jamais à moitié, jamais
-## une souche oubliée, qui ne repousserait plus.
+## Le jeu coupé après chacun des gestes de ce qui écrit les blocs (une sauvegarde, une pierre
+## qui se rallume, une base qui naît), l'arbre rendu, ou abattu, depuis la fois d'avant :
+## rouvert, le monde le montre entier, ou en souche avec son jour. Jamais à moitié, jamais une
+## souche oubliée, qui ne repousserait plus.
 func _test_cut() -> void:
-	var dir := WorldSave.world_dir(t.TEST_WORLD)
-	var before := dir + "_avant"
-	var cut := dir + "_coupe"
-	var slow := SafeFile.retry_scale
-	for falls: bool in [false, true]:
-		var said := "il tombe" if falls else "il revient"
-		var all: Array = trees._open()
-		var server: GameServer = all[0]
-		var tom: ServerPlayer = all[2][0]
-		var g := server.grove_keeper
-		var tree := Vector4i.ZERO # à cheval sur deux chunks au moins : ils s'écrivent l'un après l'autre
-		tom.position = server.spawn_point + Vector3(0, 80, 0)
-		for o: Vector4i in trees.trees(server.world.shape, 200, 200):
-			var chunks := {}
-			for p in _read(server, o).cells():
-				chunks[ChunkEdits.chunk_of(p)] = true
-			if chunks.size() >= 3 and g.back_refusal(_read(server, o), tom.key) == Wait.BUILT:
-				tree = o
-				break
-		t.check(tree.w != 0, "un arbre sur trois chunks")
-		var key := GroveKeeper._key_of(Entames.cellule_de(tree))
-		if not falls:
-			_fell(server, tree, tom)
-		server.save_all()
-		t._remove_dir(before)
-		_copy_dir(dir, before)
-		if falls:
-			_fell(server, tree, tom)
-		else:
-			_on_day(server, 4)
-			g.tick()
-		t.check(_is_stump(server, tree) if falls else _read(server, tree).is_whole(), said)
-		var dirty := server.world.edits.take_dirty_chunks()
-		var marks := g._halfway.duplicate(true)
-		t.check(marks.size() == 1 and dirty.size() >= 3, "%s : à écrire, %d chunks" % [said, dirty.size()])
-		# Ce que le disque peut contenir : une coupure après chaque geste.
-		var kept := {} # ce qu'on y lit -> sa copie
-		var k := 0
-		SafeFile.retry_scale = 0.0
-		while true:
-			t._remove_dir(dir)
-			_copy_dir(before, dir)
-			server.world.edits.take_dirty_chunks()
-			server.world.edits.mark_dirty(dirty)
-			g._halfway = marks.duplicate(true)
-			server.save.unwritten.clear()
-			server.save._tired = false
-			var n := [0]
-			SafeFile.probe = func(_what: String, _path: String) -> Error:
-				n[0] += 1
-				return ERR_SKIP if n[0] > k else OK
-			Engine.print_error_messages = false # « Sauvegarde impossible », à chaque fois
-			server.save_all()
-			Engine.print_error_messages = true
-			SafeFile.probe = Callable()
-			var s := WorldSave.new(t.TEST_WORLD)
-			if s.load_from_disk() != OK:
-				t.check(false, "%s, coupé après %d gestes : monde illisible" % [said, k])
-				break
-			var read := str([s.felled.get(key), Felling.read(server.world.shape, s.load_chunk_edits(), tree).cells().size()])
-			if not kept.has(read):
-				kept[read] = "%s%d" % [cut, kept.size()]
-				t._remove_dir(kept[read])
-				_copy_dir(dir, kept[read])
-			if n[0] <= k:
-				t.check((s.felled.get(key) == [1, tom.key]) if falls else not s.felled.has(key), "%s, écrit jusqu'au bout : plus une marque (%s)" % [said, s.felled.get(key)])
-				break
-			k += 1
-		SafeFile.retry_scale = slow
-		trees._close(server)
-		t.check(k >= 10 and kept.size() >= 4, "%s : %d gestes, %d façons d'être coupé" % [said, k, kept.size()])
-		# Rouvert pour de vrai, chaque fois.
-		for read: String in kept:
-			t._remove_dir(dir)
-			_copy_dir(kept[read], dir)
-			t._remove_dir(kept[read])
-			var s: GameServer = t._start_server_only()
-			trees._log = t._give_stub_game(s)
-			var saved := s.grove_keeper.to_save()
-			var whole := _read(s, tree).is_whole()
-			t.check(whole and saved.is_empty() or _is_stump(s, tree) and saved == {key: [1, tom.key]}, "%s, coupé à %s : rouvert, il est entier, ou en souche avec son jour (%d blocs, %s)" % [said, read, _read(s, tree).cells().size(), saved])
-			s.players[5] = tom
-			_step_back(tom, tree, 9.0)
-			_on_day(s, 9)
-			s.grove_keeper.tick()
-			t.check(_read(s, tree).is_whole(), "%s, coupé à %s : le jour venu, il est là" % [said, read])
-			trees._close(s)
-			var w := WorldSave.new(t.TEST_WORLD)
-			t.check(w.load_from_disk() == OK and w.felled.is_empty() and Felling.read(WorldShape.new(t.TEST_SEED), w.load_chunk_edits(), tree).is_whole(), "%s, coupé à %s : et tout est écrit" % [said, read])
-		t._remove_dir(before)
+	for how: String in ["sauvegarde", "pierre rallumée", "base"]:
+		for falls: bool in [false, true]:
+			_cut(how, falls)
 	# Finir n'emporte ni ce qu'on a posé, ni ce qu'on a reposé ; une marque inconnue reste écrite.
 	var all := _open_felled(1, 1)
 	var server: GameServer = all[0]
@@ -730,6 +644,100 @@ func _test_cut() -> void:
 		t.check(g.to_save() == {key: odd} and g.to_save(true) == {key: odd} and g.network_state().is_empty(), "une entrée d'une autre forme : gardée telle quelle (%s)" % [odd])
 	trees._close(server)
 	t._cleanup_test_world()
+
+
+## Une façon d'écrire les blocs du monde (`how`), coupée partout où elle peut l'être.
+func _cut(how: String, falls: bool) -> void:
+	var dir := WorldSave.world_dir(t.TEST_WORLD)
+	var before := dir + "_avant"
+	var cut := dir + "_coupe"
+	var slow := SafeFile.retry_scale
+	var said := "%s, %s" % [how, "il tombe" if falls else "il revient"]
+	var all: Array = trees._open()
+	var server: GameServer = all[0]
+	var write: Callable = {"sauvegarde": server.save_all, "pierre rallumée": server.waystone_keeper.store_now, "base": server._store_bases_now}[how]
+	var tom: ServerPlayer = all[2][0]
+	var g := server.grove_keeper
+	var tree := Vector4i.ZERO # à cheval sur deux chunks au moins : ils s'écrivent l'un après l'autre
+	tom.position = server.spawn_point + Vector3(0, 80, 0)
+	for o: Vector4i in trees.trees(server.world.shape, 200, 200):
+		var chunks := {}
+		for p in _read(server, o).cells():
+			chunks[ChunkEdits.chunk_of(p)] = true
+		if chunks.size() >= 3 and g.back_refusal(_read(server, o), tom.key) == Wait.BUILT:
+			tree = o
+			break
+	t.check(tree.w != 0, "un arbre sur trois chunks")
+	var key := GroveKeeper._key_of(Entames.cellule_de(tree))
+	if not falls:
+		_fell(server, tree, tom)
+	server.save_all()
+	t._remove_dir(before)
+	_copy_dir(dir, before)
+	if falls:
+		_fell(server, tree, tom)
+	else:
+		_on_day(server, 4)
+		g.tick()
+	t.check(_is_stump(server, tree) if falls else _read(server, tree).is_whole(), said)
+	var dirty := server.world.edits.take_dirty_chunks()
+	var marks := g._halfway.duplicate(true)
+	t.check(marks.size() == 1 and dirty.size() >= 3, "%s : à écrire, %d chunks" % [said, dirty.size()])
+	# Ce que le disque peut contenir : une coupure après chaque geste.
+	var kept := {} # ce qu'on y lit -> sa copie
+	var k := 0
+	SafeFile.retry_scale = 0.0
+	while true:
+		t._remove_dir(dir)
+		_copy_dir(before, dir)
+		server.world.edits.take_dirty_chunks()
+		server.world.edits.mark_dirty(dirty)
+		g._halfway = marks.duplicate(true)
+		server.save.unwritten.clear()
+		server.save._tired = false
+		var n := [0]
+		SafeFile.probe = func(_what: String, _path: String) -> Error:
+			n[0] += 1
+			return ERR_SKIP if n[0] > k else OK
+		Engine.print_error_messages = false # « Sauvegarde impossible », à chaque fois
+		write.call()
+		Engine.print_error_messages = true
+		SafeFile.probe = Callable()
+		var s := WorldSave.new(t.TEST_WORLD)
+		if s.load_from_disk() != OK:
+			t.check(false, "%s, coupé après %d gestes : monde illisible" % [said, k])
+			break
+		var read := str([s.felled.get(key), Felling.read(server.world.shape, s.load_chunk_edits(), tree).cells().size()])
+		if not kept.has(read):
+			kept[read] = "%s%d" % [cut, kept.size()]
+			t._remove_dir(kept[read])
+			_copy_dir(dir, kept[read])
+		if n[0] <= k:
+			t.check((s.felled.get(key) == [1, tom.key]) if falls else not s.felled.has(key), "%s, écrit jusqu'au bout : plus une marque (%s)" % [said, s.felled.get(key)])
+			break
+		k += 1
+	SafeFile.retry_scale = slow
+	trees._close(server)
+	t.check(k >= 10 and kept.size() >= 4, "%s : %d gestes, %d façons d'être coupé" % [said, k, kept.size()])
+	# Rouvert pour de vrai, chaque fois.
+	for read: String in kept:
+		t._remove_dir(dir)
+		_copy_dir(kept[read], dir)
+		t._remove_dir(kept[read])
+		var s: GameServer = t._start_server_only()
+		trees._log = t._give_stub_game(s)
+		var saved := s.grove_keeper.to_save()
+		var whole := _read(s, tree).is_whole()
+		t.check(whole and saved.is_empty() or _is_stump(s, tree) and saved == {key: [1, tom.key]}, "%s, coupé à %s : rouvert, il est entier, ou en souche avec son jour (%d blocs, %s)" % [said, read, _read(s, tree).cells().size(), saved])
+		s.players[5] = tom
+		_step_back(tom, tree, 9.0)
+		_on_day(s, 9)
+		s.grove_keeper.tick()
+		t.check(_read(s, tree).is_whole(), "%s, coupé à %s : le jour venu, il est là" % [said, read])
+		trees._close(s)
+		var w := WorldSave.new(t.TEST_WORLD)
+		t.check(w.load_from_disk() == OK and w.felled.is_empty() and Felling.read(WorldShape.new(t.TEST_SEED), w.load_chunk_edits(), tree).is_whole(), "%s, coupé à %s : et tout est écrit" % [said, read])
+	t._remove_dir(before)
 
 
 func _test_left_there() -> void:

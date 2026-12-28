@@ -356,10 +356,15 @@ func to_save(before_blocks := false) -> Dictionary:
 	return out
 
 
+## Vrai si un arbre est tombé, ou revenu, depuis que les blocs du monde sont écrits.
+func has_marks() -> bool:
+	return not _halfway.is_empty()
+
+
 ## Les blocs du monde viennent d'être écrits : plus aucune marque. Vrai s'il y en avait, et que
 ## world.json est donc à récrire sans elles.
 func blocks_stored() -> bool:
-	var had := not _halfway.is_empty()
+	var had := has_marks()
 	_halfway.clear()
 	return had
 
