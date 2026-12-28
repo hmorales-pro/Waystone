@@ -476,6 +476,7 @@ func _list_tests() -> void:
 	_test("touches selon le clavier (KeyLabels) ; tombée de la nuit", _test_key_labels)
 	_test("page des touches : toutes les actions, rien en dur, selon le monde ; dessins", _test_keys_page)
 	_test("interface : une seule source, lisible partout, polices libres", _test_ui_style)
+	_test("interface : le curseur du jeu, la main sur les boutons", _test_game_cursor)
 	_test("écran Retina : l'interface grandit avec la fenêtre, pas la vitesse du regard", _test_screen_scale)
 	_test("aide sous le viseur : apprise, gardée dans le profil, à revoir, profil illisible intact", _test_gesture_lessons)
 	_test("carnet à l'écran : indices des recettes, « sert à », chiffres, journal daté", _test_journal_texts)
@@ -22451,6 +22452,28 @@ func _test_ui_fonts() -> void:
 			check(not f.fallbacks.is_empty() and f.has_char("Ÿ".unicode_at(0)) and f.has_char("∞".unicode_at(0)), "%s : le reste vient de Godot" % base.get_font_name())
 
 
+## Le curseur du jeu : chaque forme se dessine, clique sur son dessin, et la main
+## ne se montre que sur un bouton qui se clique.
+func _test_game_cursor() -> void:
+	for shape: Input.CursorShape in GameCursor.SHAPES:
+		for k: float in [1.0, GameCursor.MAX_SCALE]:
+			var image := GameCursor.picture(shape, k)
+			var at: Vector2 = GameCursor.SHAPES[shape]["at"] * k
+			check(image.get_size() == Vector2i.ONE * int(GameCursor.SIDE * k) and not image.is_invisible(),
+				"curseur %d, grossi %s fois : dessiné (%s)" % [shape, k, image.get_size()])
+			check(not image.is_empty() and image.get_pixelv(Vector2i(at)).a > 0.5, "curseur %d : le point qui clique est sur le dessin" % shape)
+	check(GameCursor.scale_for("macOS", 254) == 1.0 and GameCursor.scale_for("Windows", 96) == 1.0
+		and GameCursor.scale_for("Windows", 144) == 1.5 and GameCursor.scale_for("Windows", 600) == GameCursor.MAX_SCALE,
+		"grossi sous Windows seulement, selon l'écran")
+	var button := Button.new()
+	GameCursor._shape(button)
+	check(button.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "un bouton montre la main")
+	button.disabled = true
+	GameCursor._shape(button)
+	check(button.mouse_default_cursor_shape == Control.CURSOR_ARROW, "un bouton éteint garde la flèche")
+	button.free()
+
+
 ## Aucune couleur ni boîte écrite à la main dans un écran : elles sont toutes
 ## dans UiStyle (ici, les noms des écrans ; les repères de la carte sont au monde).
 ## Les petits dessins : un paysage pour chaque contrée du jeu, le même à chaque
@@ -22471,7 +22494,7 @@ func _test_ui_drawings() -> void:
 func _test_ui_sources() -> void:
 	var by_hand := RegEx.create_from_string("Color\\(\"|Color\\([0-9.]|Color\\.(WHITE|BLACK)|StyleBoxFlat\\.new|ThemeDB")
 	for file in ["hud", "appearance_panel", "target_marker", "bag_panel", "keys_panel", "base_panel", "aim_help", "input_glyph", "body_gauges", "journal_panel", "emote_wheel",
-			"arrival_veil", "day_icon", "piste_line", "ui_stroke", "ui_paper", "hotbar_strip", "journal_mark"]:
+			"arrival_veil", "day_icon", "piste_line", "ui_stroke", "ui_paper", "hotbar_strip", "journal_mark", "game_cursor"]:
 		var path := "res://client/%s.gd" % file
 		var found := by_hand.search(FileAccess.get_file_as_string(path))
 		check(found == null, "%s : couleur ou boîte à soi (%s)" % [path, found.get_string() if found != null else ""])
