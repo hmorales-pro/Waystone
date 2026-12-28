@@ -262,6 +262,7 @@ func _test_aboard_play() -> void:
 			var p := around.get_center() + way * minf(around.size.x * 0.5 / absf(way.x), around.size.y * 0.5 / absf(way.y))
 			for y: float in [63.1, 63.7]: # au plus bas et au plus haut de la nage, à la surface
 				t._teleport(player, raft.global_transform * Vector3(p.x, y - Raft.float_height(), p.y))
+				player._no_ledge_for = WS.HOIST_TELL_AFTER # il y nage depuis un moment
 				await t.physics_frame
 				if player.nearest_raft() != raft or not hud.hint_text().contains(Hud.HELM_TAKE):
 					missed.append(p)

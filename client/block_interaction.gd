@@ -62,6 +62,9 @@ const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
 const ROCK_TAKE_TEXT := "Ce rocher ne se prend pas : un filon affleure ici."
 const RAFT_TEXT := "Radeau : %s."
 const NOT_ABOARD_TEXT := "« %s » se pose à terre, pas à bord"
+## Ce qui empêche un arbre de tomber (tree_word) : il se prend bloc par bloc.
+const TREE_CARRIES_TEXT := "Cet arbre porte quelque chose : il ne tombera pas."
+const TREE_KEPT_TEXT := "Cet arbre touche un endroit protégé : il ne tombera pas."
 const ROCK_PLACE_TEXT := "Rien ne tient sur ce rocher : pose un peu plus loin."
 ## Réponses du HUD à un clic sans bloc à portée (missed), et pour prolonger un pont.
 const NO_DECK_TEXT := "Rien à portée : vise l'eau tout au bord du pont, ou un bloc du radeau."
@@ -98,6 +101,8 @@ var _marker: TargetMarker
 ## Réponses de is_kept_from_me (case -> gardée), et quand les oublier (ms).
 var _zones := {}
 var _zones_until := 0
+## De même pour tree_word : case visée -> ce qui retient son arbre.
+var _tree_words := {}
 ## Réponses de _raft_place_refusal et _raft_take_refusal, et quand les oublier (ms).
 var _raft_answers := {}
 var _raft_answers_until := 0
@@ -348,14 +353,42 @@ func can_place_held() -> bool:
 ## le serveur refuserait. Demandé plusieurs fois par image pour les mêmes cases : la
 ## réponse sert WS.ZONE_ANSWER_TIME secondes.
 func is_kept_from_me(pos: Vector3i) -> bool:
-	var now := Time.get_ticks_msec()
-	if now >= _zones_until:
-		_zones.clear()
-		_zones_until = now + int(WS.ZONE_ANSWER_TIME * 1000.0)
+	_forget_zones()
 	if not _zones.has(pos):
 		var base := player.base_at(pos.x, pos.z)
 		_zones[pos] = player.waystones.guard_contains(pos) or (not base.is_empty() and not player.is_member_of(base))
 	return _zones[pos]
+
+
+func _forget_zones() -> void:
+	var now := Time.get_ticks_msec()
+	if now >= _zones_until:
+		_zones.clear()
+		_tree_words.clear()
+		_zones_until = now + int(WS.ZONE_ANSWER_TIME * 1000.0)
+
+
+## Vrai si l'arbre `f` touche un endroit protégé : le serveur ne le fera pas tomber.
+func _keeps_tree(f: Felling) -> bool:
+	return f.cells().any(is_kept_from_me)
+
+
+## Le tronc visé est celui d'un arbre qui ne tombera pas : pourquoi, ou "". Il se prend quand
+## même, et sa couronne restera en l'air : autant le savoir avant.
+func tree_word() -> String:
+	var world := _world()
+	if target == null or world == null or world.get_block(target) != Blocks.LOG:
+		return ""
+	_forget_zones()
+	if not _tree_words.has(target):
+		var said := ""
+		var t := Felling.tree_at(world.shape, target) if world.edits.get_raw_block(target) < 0 else Vector4i.ZERO
+		if t != Vector4i.ZERO:
+			var f := Felling.read(world.shape, world.edits, t)
+			if not f.leaves.is_empty(): # un tronc nu se prend de toute façon bloc par bloc
+				said = TREE_CARRIES_TEXT if f.carries else TREE_KEPT_TEXT if _keeps_tree(f) else ""
+		_tree_words[target] = said
+	return _tree_words[target]
 
 
 ## Vrai si le Passeur occupe la case `pos`. Sur le relief sans cubes, comme le
@@ -631,8 +664,10 @@ func _update_target() -> void:
 ## `forward` touche le bloc ; `shown_on` : le carré de sol montré où on le vise.
 func _show_marker(touched_from: Variant, shown_on: ReliefMesh, forward: Vector3) -> void:
 	if target != null:
+		# Sur un tronc entaillé, pas de lavis : le bloc qu'on vient d'y prendre est en main, et il
+		# cacherait l'encoche.
 		_marker.show_target(target, TargetMarker.side_of(target, touched_from, forward), can_take_target(),
-			target_place if can_place_held() else null, shown_on)
+			target_place if can_place_held() and not _aims_notch() else null, shown_on)
 	elif raft_cell != null:
 		_marker.show_target(raft_cell, TargetMarker.side_of(raft_cell, raft_place, target_raft.next_transform.basis.inverse() * forward),
 			can_take_target(), raft_place if can_place_held() else null, null, target_raft.cells_transform())
@@ -640,6 +675,12 @@ func _show_marker(touched_from: Variant, shown_on: ReliefMesh, forward: Vector3)
 		_marker.show_edge(raft_place, target_raft.cells_transform())
 	else:
 		_marker.visible = false
+
+
+## Vrai si l'on vise un tronc où l'on voit une encoche.
+func _aims_notch() -> bool:
+	var relief := _world().relief if _world() != null else null
+	return relief != null and is_instance_valid(relief.forest) and relief.forest.entames.est_entaille(target)
 
 
 ## Cherche le radeau sur le rayon de visée `ray`, plus près que `hidden_from` (là où
@@ -809,13 +850,13 @@ func try_break() -> bool:
 	var tool := ToolEffects.tool_for(player.inventory, current)
 	var blow := Felling.guess(_world().shape, _world().edits, pos,
 		0 if tool.is_empty() else int(Items.tool_of(tool, player.inventory.items_registry).get("extra", 0)),
-		WS.STACK_MAX - player.inventory.get_count(Blocks.LOG))
+		WS.STACK_MAX - player.inventory.get_count(Blocks.LOG), _keeps_tree)
 	var first: Vector3i = blow["first"]
 	_ask(Blocks.drop_of(current), 1, first)
 	if blow["tree"] != null:
 		_struck = (blow["tree"] as Felling).tree
 		_show_strike()
-		if blow["falls"] and not (blow["tree"] as Felling).cells().any(is_kept_from_me):
+		if blow["falls"]:
 			let_go() # sans attendre la réponse : le tronc parti, le coup suivant creuserait derrière
 	_predict(first, Blocks.AIR) # ce que l'outil prend en plus, le serveur le dira
 	player.server.request_break.rpc_id(WS.SERVER_PEER_ID, pos, player.global_position)

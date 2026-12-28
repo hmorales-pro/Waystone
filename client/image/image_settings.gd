@@ -274,6 +274,19 @@ static func upscaler() -> Viewport.Scaling3DMode:
 	return Viewport.SCALING_3D_MODE_FSR
 
 
+## Règle la définition du monde de `view` (une fenêtre, un Viewport) ; `mode` : comment
+## l'agrandir, celui qui convient à `scale` s'il n'est pas dit. MetalFX et FSR ne savent
+## qu'agrandir : les deux réglages ne se font jamais dans un ordre où l'un d'eux serait en
+## place au-dessus de 1, même une image (Godot s'en plaint dans le journal).
+static func set_scale(view: Object, scale: float, mode := -1) -> void:
+	if mode < 0:
+		mode = Viewport.SCALING_3D_MODE_BILINEAR if scale >= 1.0 else upscaler()
+	if mode == Viewport.SCALING_3D_MODE_BILINEAR:
+		view.scaling_3d_mode = mode
+	view.scaling_3d_scale = scale
+	view.scaling_3d_mode = mode
+
+
 # --- Dit simplement --------------------------------------------------------------------
 
 static func quality_text(quality: String, light := false) -> String:

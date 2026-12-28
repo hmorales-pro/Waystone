@@ -23,6 +23,7 @@ func run() -> void:
 	t._test("à la nage : à bout de souffle en Voyage, des forces doucement, jamais plus", _test_out_of_breath)
 	await t._test_async("à la nage, en partie : se hisser, plonger, un ami à la barre", _test_play)
 	await t._test_async("à la nage, en partie, en cubes", _test_play.bind(false))
+	await t._test_async("à la nage : pendant qu'il se hisse, ses mains sont prises", _test_hands_full)
 	await t._test_async("à la nage : le souffle en pause, en photo, et d'un lieu à l'autre", _test_held_breath)
 
 
@@ -337,7 +338,7 @@ func _raft(player: Player, raft: Raft, server: GameServer) -> void:
 	raft.owner_name = "Ami"
 	raft.driver_peer = 4242
 	t._teleport(player, side.call())
-	await t._frames(3)
+	await t._frames(20)
 	t.check(player.nearest_raft() == null and player.raft_to_board() == raft, "un ami tient la barre : E dit de monter")
 	t.check(hud.hint_text().contains(Hud.RAFT_BOARD) and hud.hint()[-1]["keys"] == ["interact"], "l'aide aussi (« %s »)" % hud.hint_text())
 	player.interact()
@@ -451,7 +452,7 @@ func _from_beside(player: Player, raft: Raft, server: GameServer) -> void:
 			t._teleport(player, raft.global_transform * Vector3(p.x, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), p.y))
 			player.rotation.y = i * 2.0
 			player.head.rotation.x = 0.0
-			await t._frames(12)
+			await t._frames(20)
 			var said := hud.hint_text()
 			Input.action_press("jump")
 			await t._frames(2)
@@ -584,6 +585,171 @@ static func _off_rim(p: Vector3, deck: Rect2) -> float:
 	return Vector2(rim, p.y - 1.0).length()
 
 
+## Une mer, son radeau : [joueur, serveur, monde, radeau, une case à l'est de lui, au ras de l'eau].
+func _sea() -> Array:
+	t._cleanup_test_world()
+	var player: Player = await t._start_game()
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var world: World = game.world
+	var sea: Vector3 = v.open_sea(server.vehicles, 52.0)
+	var at := Vector3i(sea) + Vector3i(0, WS.SEA_LEVEL - int(sea.y), 0)
+	player.flying = true
+	t._teleport(player, Vector3(at) + Vector3(0, 5, 0))
+	await t._frames(5)
+	while not world.is_area_meshed(AABB(Vector3(at) - Vector3(16, 8, 16), Vector3(32, 16, 32))):
+		await t.physics_frame
+	await t._relief_settled()
+	player.flying = false
+	server.handle_summon_raft(WS.SERVER_PEER_ID, Vector3(at) + Vector3(-12, 0, 0), 0.0)
+	await t._frames(20)
+	return [player, server, world, game.rafts.values()[0], at]
+
+
+## Dans l'eau en `from`, tourné vers `yaw` : il se hisse, depuis `steps` pas.
+func _climbing(player: Player, from: Vector3, yaw: float, steps: int) -> bool:
+	t._teleport(player, from)
+	player.rotation.y = yaw
+	player.head.rotation.x = 0.0
+	await t._frames(20)
+	Input.action_press("jump")
+	for i in 60:
+		if player.hoist != null:
+			break
+		await t.physics_frame
+	Input.action_release("jump")
+	for i in steps:
+		await t.physics_frame
+	return player.hoist != null
+
+
+## Le plus grand pas du Passeur, d'un calcul à l'autre, pendant `n` d'entre eux.
+func _leap(player: Player, n: int) -> float:
+	var most := 0.0
+	var last := player.global_position
+	for i in n:
+		await t.physics_frame
+		most = maxf(most, player.global_position.distance_to(last))
+		last = player.global_position
+	return most
+
+
+## E, la barre, un rappel du radeau, H, un mur qu'on lui met devant : rien n'interrompt son
+## geste à moitié, et rien ne le reprend là où il ne le faut plus. Et sous un radeau, à court
+## de souffle, on ne lui dit pas de remonter tout droit.
+func _test_hands_full() -> void:
+	var all: Array = await _sea()
+	var player: Player = all[0]
+	var server: GameServer = all[1]
+	var world: World = all[2]
+	var raft: Raft = all[3]
+	var at: Vector3i = all[4]
+	var hud: Hud = t._game.hud
+	var beside := func() -> Vector3: return raft.global_transform * Vector3(raft.shape.deck.end.x + 0.6, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), 0.0)
+	var facing := func() -> float: return raft.global_rotation.y + PI / 2.0
+	for steps: int in [4, 12, 24]:
+		t.check(await _climbing(player, beside.call(), facing.call(), steps), "il se hisse (%d pas)" % steps)
+		player.interact()
+		await t._frames(90)
+		t.check(player.hoist == null and player.driving_raft == null and player.raft_under() == raft and player.is_on_floor(),
+			"E au bout de %d pas : il finit de monter, et ne prend pas la barre (%s)" % [steps, raft.global_transform.affine_inverse() * player.global_position])
+	# Il avait demandé la barre juste avant : la réponse arrive pendant le geste.
+	t.check(await _climbing(player, beside.call(), facing.call(), 6), "il se hisse")
+	t.check(server.handle_drive(WS.SERVER_PEER_ID, raft.raft_id) == "" and player.driving_raft == raft, "la barre lui est donnée")
+	await t._frames(20)
+	t.check(player.hoist == null and player.global_position.distance_to(raft.seat_global_position()) < 0.1, "il y est, le geste est fini")
+	player.interact()
+	var leap: float = await _leap(player, 60)
+	t.check(player.driving_raft == null and leap < 0.3 and player.raft_under() == raft, "la barre lâchée, il reste où il est (%.2f)" % leap)
+	# Son radeau appelé ailleurs : il retombe à l'eau, il ne le suit pas d'un bond.
+	t.check(await _climbing(player, beside.call(), facing.call(), 10), "il se hisse")
+	var was := player.global_position
+	t.check(server.handle_summon_raft(WS.SERVER_PEER_ID, raft.global_transform * Vector3(9.0, 0.0, 0.0), raft.global_rotation.y + 1.0) == "", "le radeau appelé plus loin")
+	leap = await _leap(player, 60)
+	t.check(player.hoist == null and leap < 1.0 and player.global_position.distance_to(was) < 3.0 and player.in_water, "il retombe à l'eau, là où il était (un pas de %.2f au plus)" % leap)
+	await t._frames(20)
+	# Une place qui se ferme pendant qu'il monte.
+	var dock := at + Vector3i(6, 0, 0)
+	for x in 3:
+		for z in range(-1, 2):
+			world.apply_block_change(dock + Vector3i(x, -1, z), P)
+			world.apply_block_change(dock + Vector3i(x, 0, z), P)
+	await t._frames(5)
+	await t._relief_settled()
+	t.check(await _climbing(player, Vector3(at) + Vector3(5.4, -WS.SWIM_FLOAT, 0.5), -PI / 2.0, 1), "il se hisse sur un ponton")
+	player.set_physics_process(false)
+	for x in 3:
+		for z in range(-1, 2):
+			for y in [1, 2]:
+				world.apply_block_change(dock + Vector3i(x, y, z), P)
+	await t._frames(30)
+	await t._relief_settled()
+	player.set_physics_process(true)
+	await t._frames(60)
+	t.check(player.hoist == null and player.in_water and player.global_position.x < dock.x, "un mur posé là où il allait : il retombe à l'eau, jamais dedans (%s)" % (player.global_position - Vector3(dock)))
+	_flicker(player, raft)
+	await _short_breath(player, raft, Vector3(at) + Vector3(-0.5, -4.0, 24))
+	# H : chez lui, et il y reste.
+	t.check(await _climbing(player, beside.call(), facing.call(), 8), "il se hisse")
+	player.go_home()
+	await t._frames(5)
+	t.check(player.hoist == null and player.global_position.distance_to(server.get_player(WS.SERVER_PEER_ID).position) < 3.0 and player.global_position.distance_to(raft.global_position) > 20.0,
+		"H pendant le geste : il est chez lui, le radeau ne le reprend pas (%s)" % player.global_position)
+	t._stop_game()
+
+
+## Contre une rive en pente, un bord paraît et disparaît d'une recherche à l'autre : l'aide
+## attend qu'il soit sûr, et ne parle pas d'E entre deux.
+func _flicker(player: Player, raft: Raft) -> void:
+	var hud: Hud = t._game.hud
+	hud.lessons.reset()
+	var here := raft.global_transform * Vector3(raft.shape.deck.end.x + 0.6, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), 0.0)
+	player.set_physics_process(false)
+	player.global_position = here
+	player.in_water = true
+	player.breath.under = false
+	var edge := Hoist.make(null, here, here + Vector3.UP, here + Vector3.UP)
+	var said := []
+	player.ledge = null
+	player._ledge_for = 0.0 # il vient d'y arriver
+	for i in 120:
+		player.ledge = edge if (i / 6) % 2 == 0 else null
+		player._time_ledge(1.0 / 60.0)
+		if hud.hint_text().contains(Hud.HOIST_UP) or hud.hint_text().contains(Hud.HELM_TAKE):
+			said.append(i)
+	t.check(said.is_empty(), "un bord qui va et vient : l'aide ne clignote pas (%s)" % [said])
+	for i in 15:
+		player.ledge = edge
+		player._time_ledge(1.0 / 60.0)
+	t.check(hud.hint_text().contains(Hud.HOIST_UP), "un bord sûr : elle le dit (« %s »)" % hud.hint_text())
+	for i in 15:
+		player.ledge = null
+		player._time_ledge(1.0 / 60.0)
+	t.check(player.nearest_raft() == raft and hud.hint_text().contains(Hud.HELM_TAKE), "aucun, pour de bon : E (« %s »)" % hud.hint_text())
+	player.set_physics_process(true)
+
+
+## Court de souffle sous le radeau, puis à l'eau libre.
+func _short_breath(player: Player, raft: Raft, free: Vector3) -> void:
+	var hud: Hud = t._game.hud
+	for under: bool in [true, false]:
+		t._teleport(player, raft.global_transform * Vector3(0.0, -3.0, 0.0) if under else free)
+		player.velocity = Vector3.ZERO
+		player.diving = true
+		await t._frames(5)
+		player.breath.left = WS.BREATH_SECONDS * WS.BREATH_LOW - 0.1
+		await t._frames(3)
+		if under:
+			t.check(not player.can_surface() and hud.hint_text() == Hud.BREATH_LOW_STUCK_TEXT and hud.hint()[0]["keys"].is_empty(), "sous le radeau, le souffle court : chercher un passage, pas Espace (« %s »)" % hud.hint_text())
+			player.breath.left = 0.0
+			var y := player.global_position.y
+			await t._frames(60)
+			t.check(hud.hint_text() == Hud.BREATH_STUCK_TEXT and absf(player.global_position.y - y) < 0.1, "à bout de souffle : il ne pousse pas contre le pont (« %s », %.2f)" % [hud.hint_text(), player.global_position.y - y])
+		else:
+			t.check(player.can_surface() and hud.hint_text().contains(Hud.BREATH_LOW_TEXT) and hud.hint()[0]["keys"] == ["jump"], "à l'eau libre : Espace, remonter respirer (« %s »)" % hud.hint_text())
+		player.breath.refill()
+
+
 ## La pause, seul et à deux ; le mode photo dans les deux préréglages ; le souffle entamé ne
 ## suit pas d'un lieu à l'autre.
 func _test_held_breath() -> void:
@@ -653,6 +819,12 @@ func _test_held_breath() -> void:
 			player.camera_rig.enter_photo()
 			t.check(not player.is_photo_mode(), "et la photo attendra l'air")
 		player.camera_rig.leave_photo()
+		if voyage: # l'eau n'est pas une chute
+			var said := func() -> bool: return hud._notifications.get_children().any(func(l: Label) -> bool: return l.text == game.HURT_NOTICE)
+			for cause: String in [Body.CAUSE_BREATH, Body.CAUSE_FALL]:
+				game.receive_body({"health": sp.body.health, "appetite": sp.body.appetite, "cause": cause})
+				t.check(said.call() == (cause == Body.CAUSE_FALL), "des forces perdues (%s) : « %s » %s" % [cause, game.HURT_NOTICE, "se dit" if cause == Body.CAUSE_FALL else "ne se dit pas"])
+			t.check(hud._hurt_veil.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR, "le voile du coup, une petite image étirée : lissé, sans carreaux")
 		# H, et un passage : tout son souffle, des deux côtés.
 		await begin.call()
 		player.breath.left = 5.0

@@ -18,6 +18,8 @@ const DEVINE := 2.0 # secondes : un coup déjà montré chez soi n'est pas montr
 const COPEAUX_LOIN := 40.0 # blocs
 const FEUILLES_PAR_COUP := 3
 const PAS_ENCORE := -2 # _lancer_chute : il ne tombe pas encore
+const TIENT_DE_LOIN := 12.0 # blocs : ce qu'on bâtit plus loin ne change pas l'encoche avant le prochain coup
+const TRONC_LARGE := 0.9 # blocs, de son axe : au-delà, le bois touché est une branche
 
 var foret: ForetView
 var copeaux: Copeaux
@@ -25,7 +27,8 @@ var copeaux: Copeaux
 var pire := 0
 var _dessins := {} # clé × 4 + rang -> DessinArbre
 ## Ce qui est montré à part : cellule -> {f, e (ForetView._entiers), node, tout (ce qui le
-## décide), bois, feuillage, feuilles (ce qui les décide), boules (cases), coupe}.
+## décide), bois, feuillage, feuilles (ce qui les décide), boules (cases -> [milieu, rayon]),
+## coupe, faces (triangles du bois, les premiers de son volume)}.
 var _arbres := {}
 var _a_lire := {} # cellules dont un bloc vient de changer -> secondes d'attente
 var _travaux := {} # cellule -> [tâche, résultat]
@@ -93,9 +96,54 @@ func a(c: Vector2i) -> bool:
 	return _arbres.has(c) or _montrees.has(c)
 
 
-## Vrai pour une feuille à qui son arbre ne laissait presque rien : elle a sa boule.
+## Vrai pour une feuille que le dessin de son arbre ne montre plus : elle a sa boule.
 func est_seule(c: Vector2i, p: Vector3i) -> bool:
 	return _arbres.has(c) and (_arbres[c]["boules"] as Dictionary).has(p)
+
+
+## Vrai si l'on montre une encoche dans le tronc de l'arbre dont `p` est un rondin.
+func est_entaille(p: Vector3i) -> bool:
+	var a: Dictionary = _arbres.get(Vector2i(WorldFeatures.cell_of(p.x, WS.TREE_CELL), WorldFeatures.cell_of(p.z, WS.TREE_CELL)), {})
+	if a.is_empty() or a["coupe"] == null or (a["f"] as Felling).leaves.is_empty():
+		return false
+	var t := (a["f"] as Felling).tree
+	return p.x == t.x and p.z == t.y and p.y < t.w
+
+
+## Le rondin qu'on vise en `at` sur le tronc entaillé de la cellule `c`, null ailleurs (`face` :
+## le triangle touché). Le tronc reste dessiné jusque dans la couronne, alors que ses rondins
+## du haut sont déjà pris : là, c'est toujours lui qu'on frappe, jamais une feuille d'à côté.
+func rondin_vise(c: Vector2i, at: Vector3, face: int) -> Variant:
+	var a: Dictionary = _arbres.get(c, {})
+	if a.is_empty() or a["coupe"] == null or face < 0 or face >= a["faces"]:
+		return null
+	var f: Felling = a["f"]
+	var t := f.tree
+	if Vector2(at.x - t.x - 0.5, at.z - t.y - 0.5).length() > TRONC_LARGE:
+		return null # une branche
+	return Vector3i(t.x, clampi(floori(at.y), t.z, t.z + f.log_count() - 1), t.y)
+
+
+## Distance, le long du rayon, à la première boule de l'arbre de la cellule ; 0 dedans, INF
+## s'il n'en touche aucune.
+func distance_boules(c: Vector2i, from: Vector3, dir: Vector3) -> float:
+	var best := INF
+	for b: Array in (_arbres[c]["boules"] as Dictionary).values() if _arbres.has(c) else []:
+		var vers: Vector3 = b[0] - from
+		var le_long := vers.dot(dir)
+		var demi := float(b[1]) * float(b[1]) - vers.length_squared() + le_long * le_long
+		if demi >= 0.0 and le_long + sqrt(demi) > 0.0:
+			best = minf(best, maxf(le_long - sqrt(demi), 0.0))
+	return best
+
+
+## Les boules d'une couronne qui s'efface devant l'œil (ForetView._degager) s'en vont avec
+## elle, et laissent leur ombre : la matière ne sait refermer qu'un arbre sur son cœur.
+func effacer(c: Vector2i, oui: bool) -> void:
+	if not _arbres.has(c) or _arbres[c]["feuillage"] == null:
+		return
+	for m: GeometryInstance3D in (_arbres[c]["feuillage"] as Node).find_children("Boules*", "GeometryInstance3D", false, false):
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if oui else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 # --- Ce qui arrive ----------------------------------------------------------------------
@@ -115,6 +163,11 @@ func bloc_change(p: Vector3i) -> void:
 			var r := WS.TREE_CROWN_RADIUS + int(entame)
 			if t.w != 0 and absi(p.x - t.x) <= r and absi(p.z - t.y) <= r and p.y <= t.w + 2 and (entame or p.y >= t.z):
 				revoir(c)
+	# Le mur du toit qui touche un arbre entamé peut être plus loin : l'arbre en dépend aussi.
+	for c: Vector2i in _arbres:
+		var n: Vector3 = (_arbres[c]["node"] as Node3D).position
+		if maxf(absf(p.x - n.x), absf(p.z - n.z)) <= TIENT_DE_LOIN:
+			revoir(c)
 
 
 ## Un bloc de l'arbre de la cellule `c` a changé.
@@ -175,9 +228,10 @@ func _lacher(c: Vector2i) -> void:
 	_avances.erase(c)
 
 
-## Quelqu'un vient de frapper l'arbre de la cellule `c`, du côté `cote`. `devine` : montré
-## chez celui qui frappe avant que le serveur ne l'ait dit.
-func frapper(c: Vector2i, cote: int, devine := false) -> void:
+## Quelqu'un vient de frapper l'arbre de la cellule `c`, dont l'encoche est du côté `cote`.
+## `devine` : montré chez celui qui frappe avant que le serveur ne l'ait dit. `d_ou` : le côté
+## où il se tient (-1 : celui de l'encoche) ; à deux sur un arbre, chacun voit sauter ses copeaux.
+func frapper(c: Vector2i, cote: int, devine := false, d_ou := -1) -> void:
 	var t0 := Time.get_ticks_usec()
 	var t := WorldFeatures.tree_cell(foret.world.shape, c.x, c.y)
 	if t.w == 0:
@@ -195,7 +249,7 @@ func frapper(c: Vector2i, cote: int, devine := false) -> void:
 				revoir(c) # l'encoche d'un autre côté que deviné
 	if not deja and foret._regions.has(ForetView._region_de(c)):
 		_frissons[c] = 0.0 if _arbres.has(c) else -RETIENT # le temps qu'il se dessine à part
-		_semer(c, t, cote)
+		_semer(c, t, cote if d_ou < 0 else d_ou)
 	pire = maxi(pire, Time.get_ticks_usec() - t0)
 
 
@@ -403,7 +457,7 @@ func _semer(c: Vector2i, t: Vector4i, cote: int) -> void:
 	var vers := Vector3(v.x, 0.0, v.y)
 	var h := ArbreTaille.hauteur((pose[1] as Transform3D).origin.y - t.z)
 	var de := o + Vector3(vers.x * 0.32, h + 0.05, vers.z * 0.32)
-	if _arbres.has(c) and _arbres[c]["coupe"] != null:
+	if _arbres.has(c) and _arbres[c]["coupe"] != null and cote == cote_de(c, t):
 		de = o + (_arbres[c]["coupe"] as ArbreTaille.Coupe).bord + Vector3.UP * 0.05
 	# Le sol que l'on touche, là où ils retombent : le relire serait trop long d'un coup.
 	var sol := (pose[1] as Transform3D).origin.y
@@ -480,7 +534,7 @@ static func place_de(t: Vector4i, pose: Array) -> Transform3D:
 
 ## Le dessin de l'arbre `f` tel qu'il est : {f, pose, coupe, bois (de près, de loin),
 ## feuilles (null : la couronne entière, celle que tous partagent), ombre (null : la sienne,
-## entière), boules (feuilles seules), volume (visée)}.
+## entière), boules (feuilles seules), volume (visée), faces (de ce volume, celles du bois)}.
 static func preparer(f: Felling, pose: Array, cote: int, dessins: Dictionary, ombre: bool, out: Dictionary) -> void:
 	var d := _ranger_dessins(dessins, out)
 	var t := f.tree
@@ -514,6 +568,7 @@ static func preparer(f: Felling, pose: Array, cote: int, dessins: Dictionary, om
 	var parties := centres(f.gone, o)
 	var restent := centres(f.leaves, o)
 	var faces: PackedVector3Array = (out["bois"][0] as ArbreTaille).pos.duplicate()
+	out["faces"] = faces.size() / 3
 	if parties.is_empty():
 		faces.append_array(la * (d[ForetView.PRES] as DessinArbre).pos)
 	else:
@@ -632,10 +687,15 @@ func _montrer(c: Vector2i, r: Dictionary) -> void:
 		a["feuillage"] = Node3D.new()
 		(a["node"] as Node).add_child(a["feuillage"])
 		_poser_feuillage(a["feuillage"], r, mat, loin, a_part and not souche)
+		_arbres[c] = a
+		effacer(c, foret._est_efface(c))
+	else:
+		r["boules"] = a["boules"] # les mêmes, déjà posées
 	a["tout"] = tout
 	a["f"] = f
 	a["coupe"] = r["coupe"]
 	a["boules"] = r["boules"]
+	a["faces"] = r["faces"]
 	if r["volume"] == null:
 		foret._volumes.erase(c)
 		a["e"] = []
@@ -685,8 +745,8 @@ func _poser_feuillage(node: Node3D, r: Dictionary, mat: Material, loin: float, a
 		_poser_boules(node, r, loin)
 
 
-## Les feuilles à qui le dessin de l'arbre ne laisse presque rien : la boule des feuilles
-## posées, à la couleur de cet arbre-là.
+## Les feuilles que le dessin de l'arbre ne montre plus : la boule des feuilles posées, à la
+## couleur de cet arbre-là. `boules` reçoit leur place et leur rayon.
 func _poser_boules(node: Node3D, r: Dictionary, loin: float) -> void:
 	var allure := foret.allure
 	var pose: Array = r["pose"]
@@ -700,15 +760,17 @@ func _poser_boules(node: Node3D, r: Dictionary, loin: float) -> void:
 		var ici := dessin(pose[0], ForetView.PRES).feuille
 		var boule := _couleur_boule()
 		teinte = Color(pose[2].r * ici.r / boule.r, pose[2].g * ici.g / boule.g, pose[2].b * ici.b / boule.b)
+	var cases: Array = (r["boules"] as Dictionary).keys()
 	for i in range(0, tampon.size(), SurfaceProps.FLOATS_PER_INSTANCE):
+		r["boules"][cases[i / SurfaceProps.FLOATS_PER_INSTANCE]] = [Vector3(tampon[i + 3], tampon[i + 7], tampon[i + 11]), Vector3(tampon[i], tampon[i + 4], tampon[i + 8]).length()]
 		tampon[i + 3] -= t.x + 0.5
 		tampon[i + 7] -= t.z
 		tampon[i + 11] -= t.y + 0.5
 		tampon[i + 12] = teinte.r
 		tampon[i + 13] = teinte.g
 		tampon[i + 14] = teinte.b
-	foret._instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_feuilles(), 0.0, loin)
-	foret._instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_feuilles(), loin, 0.0)
+	foret._instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB), allure.matiere_feuilles(), 0.0, loin).name = "Boules"
+	foret._instances(node, tampon, allure.maillage_vegetal(PropMeshes.Kind.LEAF_BLOB_FAR), allure.matiere_feuilles(), loin, 0.0).name = "BoulesLoin"
 
 
 var _boule := Color(0, 0, 0)
@@ -821,6 +883,9 @@ func _montrer_rangee(k: Vector2i, r: Dictionary) -> void:
 			var m := poser(node, (r["bois"][rang] as ArbreTaille).maillage(), Transform3D.IDENTITY, Color.WHITE, foret.allure.matiere_chute(), fin, rang)
 			if rang == ForetView.LOIN:
 				m.visibility_range_end = SOUCHES_FIN + ForetView.REGION * 0.5
+		for c: Vector2i in (r["plages"] as Dictionary).keys():
+			if not ici.has(c):
+				_retirer(k, c) # prise pendant que la région se rangeait
 	for c: Vector2i in r["entrees"]:
 		if ici.has(c):
 			_montrees[c] = r["entrees"][c]

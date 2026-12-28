@@ -59,6 +59,7 @@ const HELM_TAKE := "prendre la barre du radeau"
 const RAFT_BOARD := "monter à bord"
 const HOIST_UP := "te hisser"
 const BREATH_LOW_TEXT := "remonter respirer"
+const BREATH_LOW_STUCK_TEXT := "Ton souffle est court : cherche un passage vers la surface."
 const BREATH_OUT_TEXT := "À bout de souffle : tu remontes."
 const BREATH_STUCK_TEXT := "À bout de souffle : cherche un passage vers la surface."
 ## Devant une pierre de passage, et quand on en tient une (jalon 11).
@@ -1551,6 +1552,7 @@ func _build_body_ui() -> void:
 	_hurt_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_hurt_veil.stretch_mode = TextureRect.STRETCH_SCALE
 	_hurt_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hurt_veil.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR # une petite image étirée : sans carreaux
 	var gradient := Gradient.new()
 	gradient.set_color(0, Color(UiStyle.NIGHT, 0.0))
 	gradient.set_color(1, UiStyle.NIGHT)
@@ -1728,6 +1730,10 @@ func _check_new_items() -> void:
 			print("[HUD] ", note["label"].text)
 		else:
 			_item_notes[key] = {"label": notify(item_notice(key, gained)), "n": gained}
+			# Un outil ne se tient pas en main : sans cette phrase, on cherche comment s'en
+			# servir. Elle attend que le sac se ferme, où on ne la verrait pas.
+			if not Items.use_of(key).is_empty():
+				notify_after_card(KeyLabels.fill(Items.use_of(key)))
 	remember_current_items()
 
 
@@ -1798,11 +1804,15 @@ func hint() -> Array[Dictionary]:
 	if player.veiled or not out.is_empty() or player.hoist != null:
 		return out
 	out = held_hint()
+	var tree := player.interaction.tree_word()
+	if out.is_empty() and not tree.is_empty():
+		out = aim_gestures()
+		out.append(_gesture([], tree))
 	if player.ledge != null:
-		if learning_shown and not lessons.knows(GestureLessons.HOIST):
+		if learning_shown and not lessons.knows(GestureLessons.HOIST) and player.has_sure_ledge():
 			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
-	elif player.is_boarding():
-		pass # il y nage
+	elif player.is_boarding() or not player.needs_helm_hint():
+		pass # il y nage, ou l'on ne sait pas encore si un bord se prend
 	elif player.raft_to_board() != null:
 		out.append(_gesture(["interact"], RAFT_BOARD))
 	elif player.nearest_raft() != null:
@@ -1818,7 +1828,7 @@ func _breath_hint() -> Array[Dictionary]:
 	if player.veiled or not breath.is_low() or not breath.under:
 		return []
 	if not breath.is_out():
-		return [_gesture(["jump"], BREATH_LOW_TEXT)]
+		return [_gesture(["jump"], BREATH_LOW_TEXT) if player.can_surface() else _gesture([], BREATH_LOW_STUCK_TEXT)]
 	return [_gesture([], BREATH_OUT_TEXT if player.can_surface() else BREATH_STUCK_TEXT)]
 
 

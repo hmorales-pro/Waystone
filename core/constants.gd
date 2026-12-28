@@ -81,8 +81,11 @@ const WORLDGEN_VERSION := 2
 ## 38 : passer d'une base à l'autre, request_passage, receive_base_visited et
 ## world_info["passages"] ;
 ## 39 : un arbre qu'on coupe, receive_tree_struck et receive_tree_fell ; le souffle dans
-## receive_body).
-const PROTOCOL_VERSION := 39
+## receive_body ;
+## 40 : aucun message nouveau, mais une règle que le joueur devine et que le serveur
+## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
+## versions qui la liraient autrement laisseraient des rondins fantômes).
+const PROTOCOL_VERSION := 40
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -248,6 +251,9 @@ const TREE_TRUNK_MAX := 6
 ## Un arbre qui tombe (Felling) rend, en plus de ses rondins, un Feuillage pour
 ## FELL_LEAVES_PER feuilles parties d'un coup.
 const FELL_LEAVES_PER := 12
+## Pour savoir si ce qui touche ses feuilles tient sans lui, on suit au plus tant de blocs
+## bâtis (Felling._hangs).
+const FELL_HOLD_MOST := 256
 ## Encoche du tronc, en part de son diamètre : au premier coup, puis au bord de tomber.
 const NOTCH_LEAST := 0.15
 const NOTCH_MOST := 0.50
@@ -357,6 +363,11 @@ const HOIST_PUSH_SECONDS := 0.12
 const HOIST_SECONDS := 0.3
 const HOIST_SECONDS_PER_BLOCK := 0.2
 const HOIST_SEARCH_EVERY := 0.1
+## Un radeau qui bouge de plus de blocs d'un pas à l'autre n'avance pas : on l'a appelé
+## ailleurs, et qui s'y hissait ne le suit pas.
+const HOIST_RAFT_LEAP := 1.0
+## Un bord se prend, ou aucun, depuis ce temps (s) : l'aide le dit.
+const HOIST_TELL_AFTER := 0.2
 ## Un bord abordé de biais se prend de face tant que cet angle (cosinus) le permet ; on se
 ## pose sur ce qui affleure à HOIST_WET sous l'eau, pas plus bas ; et l'on se hisse les
 ## pieds à HOIST_DEEPEST sous l'eau, au plus.

@@ -23994,9 +23994,9 @@ func _test_solo_items() -> void:
 	player.flying = false
 
 
-## Outils en partie (jalon 10, étape 10) : la hache prend le tronc d'origine
-## au-dessus, la pioche le bloc derrière, chaque bloc repasse les refus d'un
-## cassage, et rien ne change à main nue.
+## Outils en partie (jalon 10, étape 10) : la hache abat un arbre d'un coup
+## (tests/tree_tests.gd), la pioche prend le bloc derrière, chaque bloc repasse les refus
+## d'un cassage, et rien ne change à main nue.
 func _test_solo_tools() -> void:
 	check(WS.PROTOCOL_VERSION >= 28, "protocole 28 ou plus (recettes des outils)")
 	var player: Player = _game.local_player
@@ -24059,18 +24059,19 @@ func _test_solo_tools() -> void:
 	_set_inventory({"waystone:axe": 1})
 	check(server.handle_break(me, foot + Vector3i(0, 2, 0)) == "" and standing.call() == 1 and sp.inventory.to_save() == felled, "coup au milieu : la même chute")
 
-	# Ce qu'un joueur a bâti n'est jamais emporté.
+	# Ce qu'un joueur a bâti n'est jamais emporté ; un arbre qui ne tombera pas se prend tronc
+	# par tronc, à la hache aussi.
 	refill.call()
 	server._set_block(foot + Vector3i(0, 3, 0), Blocks.PLANKS)
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == 3 and standing.call() == height - 4
-		and world.get_block(foot + Vector3i(0, 3, 0)) == Blocks.PLANKS, "un autre bloc dans la colonne : la série s'arrête dessous")
+	check(server.handle_break(me, foot) == "" and sp.inventory.get_count(Blocks.LOG) == 1 and standing.call() == height - 2
+		and world.get_block(foot + Vector3i(0, 3, 0)) == Blocks.PLANKS, "un autre bloc dans la colonne : un seul tronc")
 	refill.call()
 	var above := foot + Vector3i(0, height, 0) # là où la nature a mis une feuille
 	server._set_block(above, Blocks.LOG)
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot + Vector3i(0, 1, 0)) == "" and standing.call() == 1 and world.get_block(above) == Blocks.LOG,
-		"tronc posé au bout du tronc : il reste")
+	check(server.handle_break(me, foot + Vector3i(0, 1, 0)) == "" and standing.call() == height - 1 and world.get_block(above) == Blocks.LOG,
+		"tronc posé au bout du tronc : un seul, et lui reste")
 	server._set_block(above, Blocks.LEAVES)
 	refill.call()
 	var under := foot + Vector3i.DOWN
@@ -24100,8 +24101,8 @@ func _test_solo_tools() -> void:
 	stone.pos = foot + Vector3i(0, 3, 0) # zone protégée à partir du 3e tronc
 	state.stones["waystone:essai"] = stone
 	_set_inventory({"waystone:axe": 1})
-	check(server.handle_break(me, foot) == "" and standing.call() == height - 2 and sp.inventory.get_count(Blocks.LOG) == 2,
-		"zone d'une pierre de chemin : le tronc s'arrête à sa limite")
+	check(server.handle_break(me, foot) == "" and standing.call() == height - 1 and sp.inventory.get_count(Blocks.LOG) == 1,
+		"zone d'une pierre de chemin : un seul tronc")
 	state.stones.erase("waystone:essai")
 	refill.call()
 	# Le haut hors de portée : comme à la main.
@@ -24212,6 +24213,18 @@ func _test_solo_tools() -> void:
 	check(server.handle_craft(me, "axe", 1) == "tu as déjà une hache" and sp.inventory.get_item("waystone:shed_antler") == 2, "une seconde : refusée, rien de perdu")
 	await _frames(1)
 	check(_has_notification("+ 1 Hache"), "annonce : « + 1 Hache » (%s)" % [hud.get_notification_texts()])
+	# À quoi elle sert, une fois le sac fermé : elle ne se tient pas en main, et rien d'autre ne le dit.
+	var use := KeyLabels.fill(Items.use_of("waystone:axe"))
+	check(use.contains("du fond du sac") and use.contains(KeyLabels.of("break_block")) and not use.contains("{"), "« %s »" % use)
+	hud.open_bag()
+	await create_timer(WS.NOTE_AFTER_CARD_DELAY + 0.2).timeout
+	await _frames(2)
+	check(not _has_notification(use), "sac ouvert : la phrase attend")
+	hud.bag_panel.close_bag()
+	await _frames(2)
+	check(_has_notification(use), "sac fermé : le jeu dit que la hache sert toute seule (%s)" % [hud.get_notification_texts()])
+	check(_count_notifications(use) == 1 and Items.use_of("waystone:pickaxe") != "" and Items.use_of("waystone:berries") == ""
+		and Items.use_of("pack:absent") == "", "une seule fois ; la pioche a la sienne, une baie n'en a pas besoin")
 	hud._recipes_known.clear()
 	hud.clear_notifications()
 	hud._check_new_recipes()
@@ -27838,8 +27851,32 @@ func _test_image_trial_waits() -> void:
 	check(Engine.max_fps == WS.IMAGE_CAP_DEFAULT and is_equal_approx(keeper.room, 1000.0 / 60.0), "écran passé à 120 : le plafond revient")
 	keeper.free()
 	Engine.max_fps = before[0]
-	root.scaling_3d_mode = before[2]
-	root.scaling_3d_scale = before[1]
+	# MetalFX et FSR ne savent qu'agrandir : jamais en place au-dessus de 1, même entre les
+	# deux réglages, à l'aller comme au retour (fin de l'essai : le mode d'avant revient).
+	var view := ScaledView.new()
+	for step: Array in [[1.33, -1], [0.77, Viewport.SCALING_3D_MODE_FSR], [1.33, -1], [1.0, Viewport.SCALING_3D_MODE_METALFX_SPATIAL],
+			[2.0, -1], [0.59, Viewport.SCALING_3D_MODE_FSR], [0.77, Viewport.SCALING_3D_MODE_FSR], [1.0, -1]]:
+		ImageSettings.set_scale(view, step[0], step[1])
+		check(view.wrong == 0 and view.scaling_3d_scale == step[0]
+			and view.scaling_3d_mode == (step[1] if step[1] >= 0 else Viewport.SCALING_3D_MODE_BILINEAR), "définition %s, mode %s : dans le bon ordre" % step)
+	ImageSettings.set_scale(root, before[1], before[2])
+
+
+## Une vue qui note chaque instant où un agrandisseur aurait à réduire.
+class ScaledView:
+	var wrong := 0
+	var scaling_3d_mode := Viewport.SCALING_3D_MODE_BILINEAR:
+		set(v):
+			scaling_3d_mode = v
+			_look()
+	var scaling_3d_scale := 1.0:
+		set(v):
+			scaling_3d_scale = v
+			_look()
+
+	func _look() -> void:
+		if scaling_3d_mode != Viewport.SCALING_3D_MODE_BILINEAR and scaling_3d_scale > 1.0:
+			wrong += 1
 
 
 ## La scène de l'essai se bâtit en entier, sans monde, sans serveur, sans prendre

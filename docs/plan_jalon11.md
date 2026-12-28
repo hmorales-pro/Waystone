@@ -1,7 +1,8 @@
 # Plan du jalon 11 — transports avancés
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
-b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
+qui touche un arbre). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -1208,7 +1209,7 @@ juste après le jalon 10 et **avant a2** (`ordonnancement.md` §4).
 
 `SAVE_FORMAT_VERSION` et `WORLDGEN_VERSION` ne changent pas.
 
-### 4.8 Retours de jeu : l'arbre tombe, on sort de l'eau (fait, protocole 39)
+### 4.8 Retours de jeu : l'arbre tombe, on sort de l'eau (fait, protocoles 39 et 40)
 
 Demandé après avoir joué : un arbre qu'on casse changeait d'un coup de dessin ; de l'eau, le saut ne
 suffisait pas pour remonter à bord, et l'on finissait sur E ; rien ne disait le souffle.
@@ -1220,15 +1221,18 @@ l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; l
 | L'arbre… | Un coup sur le tronc |
 |---|---|
 | entier, ou entaillé, debout sur son pied | un rondin, puis la chute |
-| porte quelque chose (bloc posé dans sa couronne, dessus, contre son tronc, ou pendu à une feuille) | bloc par bloc ; il ne tombe jamais |
-| touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | bloc par bloc |
+| porte quelque chose (bloc posé contre son tronc, sur sa cime, ou qui touche ses feuilles et ne tient que par elles) | bloc par bloc, à la hache aussi ; il ne tombe jamais, et l'aide le dit dès qu'on le vise |
+| touche la base d'un autre, la zone d'une pierre, un chunk qu'on ne sait pas lire | de même |
+| touche le toit d'une maison, ou un mur, qui tiennent sans lui | comme un arbre entier : il tombe, la maison ne bouge pas |
 | coupé au pied avant cette version, couronne en l'air | ce qui reste de tronc vient, il tombe |
-| n'a plus que sa couronne | elle s'en va à la première feuille prise |
+| n'a plus que sa couronne, et parfois un bout de tronc caché dedans | tout s'en va à la première feuille prise |
 
 - Feuillage de la chute : un pour douze feuilles qui partent vraiment, un au moins ; quatre pour un
   arbre entier.
-- Il tombe à l'opposé de qui frappe, sur rien ni personne ; s'il n'y a de place nulle part, il
+- Il tombe à l'opposé de qui frappe, sur rien ni personne (une maison de terre ou de pierre compte aussi) ; s'il n'y a de place nulle part, il
   s'affaisse sur place.
+- Une feuille prise ne change que là où elle était : la couronne reste peinte, et ne passe aux boules des
+  feuilles posées que là où son dessin ne montre plus rien.
 - L'encoche s'ouvre d'un seul côté, celui du premier coup, de 15 à 50 % du tronc : le serveur le garde
   en mémoire, qui arrive après voit un côté tiré de la case de l'arbre. Le jour de la chute se garde
   dans `world.json` (`felled`), pour la repousse, qui n'est pas faite.
@@ -1245,7 +1249,8 @@ les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À
 
 | La tête sous l'eau | Balade | Voyage |
 |---|---|---|
-| dernier tiers | « Espace : remonter respirer » | pareil |
+| dernier tiers, la surface libre | « Espace : remonter respirer » | pareil |
+| dernier tiers, un toit au-dessus | « cherche un passage vers la surface » | pareil |
 | à bout, la surface libre | il remonte seul | il remonte seul |
 | à bout, un toit au-dessus | rien ne se perd | après 3 s, un cran de forces toutes les 3 s, puis le réveil chez soi, sac intact |
 | en pause, seul dans son monde | retenu | retenu |
