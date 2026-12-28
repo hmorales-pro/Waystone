@@ -22,6 +22,7 @@ func run() -> void:
 	t._test("voyage entre pierres : chaque refus", _test_refusals)
 	t._test("voyage entre pierres : au pied de toutes celles d'un monde", _test_feet)
 	t._test("voyage entre pierres : la place au pied", _test_foot)
+	t._test("voyage entre pierres : le regard, la pierre et le pays", _test_look_aside)
 	t._test("voyage entre pierres : deux appuis", _test_twice)
 	await t._test_async("voyage entre pierres : option éteinte, rien ne change", _test_off)
 	await t._test_async("voyage entre pierres : en partie, aller et retour", _test_play)
@@ -205,6 +206,20 @@ func _test_foot() -> void:
 	t.check(Passages.stone_foot(ws, WS.MOTHER_KEY, s._blocks(cells), free, level) == null, "pas de Pierre-Mère : aucune")
 
 
+## Des 8 cases autour d'une pierre et des 16 autour de la Mère, le regard d'arrivée reste sur sa
+## colonne.
+func _test_look_aside() -> void:
+	for ring: int in [1, 2]:
+		for x in range(-ring, ring + 1):
+			for z in range(-ring, ring + 1):
+				if maxi(absi(x), absi(z)) != ring:
+					continue
+				var eye := Vector3(x + 0.5, 1.6, z + 0.5)
+				var aside := Player.STONE_LOOK_ASIDE * Player.half_width_of(Vector3i.ZERO, eye)
+				var way := (Vector3(0.5, 1.6, 0.5) - eye).rotated(Vector3.UP, -aside).normalized()
+				t.check(aside > 0.1 and AABB(Vector3(0, 0, 0), Vector3(1, 2, 1)).intersects_ray(eye, way) != null, "de (%d, %d) : encore visée, %.0f° à côté" % [x, z, rad_to_deg(aside)])
+
+
 func _test_twice() -> void:
 	var opened: Array = s._open()
 	var server: GameServer = opened[0]
@@ -342,7 +357,9 @@ func _play_there_and_back() -> void:
 		if row == null:
 			t.check(false, "%s n'est pas dans la liste (%s)" % [to, panel.get_texts()])
 			break
+		player.read_stone(from) # relue à l'instant : la carte ne le suit pas
 		row.pressed.emit()
+		t.check(hud.text_card().is_empty(), "ce qu'il relisait reste là-bas")
 		var at: Vector3i = Passages.stone_place(server.waystone_keeper.state, to)
 		var ring := 2 if to == WS.MOTHER_KEY else 1
 		t.check(not panel.visible and player.waiting_for_terrain and player.landing == at and _beside(player.global_position, at, ring), "choisie : il est parti pour %s" % to)

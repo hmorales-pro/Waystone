@@ -170,8 +170,10 @@ var _day_label: Label
 ## icône ne sont refaits que quand elle change (environ 0,8 s réelle).
 var _day_line_minute := -1
 ## Ce qui passe au milieu de l'écran (carte de l'aube, carte de texte) : le menu
-## pause et « Où aller ? », qui s'ouvrent là, le cachent d'un bloc (_hold_cards).
+## pause, « Où aller ? » et le voile, qui s'ouvrent là, le cachent d'un bloc (_hold_cards).
 var _cards: Control
+## La carte de texte affichée est celle d'une pierre qu'il vient de relire : partir la ferme.
+var _text_asked := false
 ## Carte de l'aube (« Jour 4 », « Le soleil se lève. »), au tiers supérieur.
 var _dawn_card: VBoxContainer
 var _dawn_title: Label
@@ -938,6 +940,7 @@ func show_text_card(title: String, text: String) -> void:
 	_text_still_ms = _text_since_ms
 	_text_settled = false
 	_text_leaving = false
+	_text_asked = false
 	if _text_tween != null:
 		_text_tween.kill()
 	_text_card.modulate.a = 0.0
@@ -985,8 +988,8 @@ func _update_notes_after_card() -> void:
 			notify(note[0])
 
 
-## Le menu pause et la liste des lieux sont au milieu de l'écran, où passent les
-## cartes : elles attendent qu'ils se ferment, feuille et trait compris.
+## Le menu pause, la liste des lieux et le voile sont au milieu de l'écran, où passent les
+## cartes : elles attendent qu'ils s'en aillent, feuille et trait compris.
 func _hold_cards(held: bool) -> void:
 	if held == _cards_held:
 		return
@@ -1120,7 +1123,9 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	if player.passages != null:
 		player.passages.changed.connect(_on_passages_changed)
 	player.notice_requested.connect(notify)
-	player.text_card_requested.connect(show_text_card)
+	player.text_card_requested.connect(func(title: String, text: String) -> void:
+		show_text_card(title, text)
+		_text_asked = true)
 	player.camera_rig.mode_changed.connect(_on_camera_mode_changed)
 	player.camera_rig.photo_mode_left.connect(_on_photo_mode_left)
 	place_hint(player.camera_rig.mode)
@@ -1442,7 +1447,7 @@ func _process(delta: float) -> void:
 	_update_biome(delta)
 	_update_day_line(waiting)
 	_update_piste()
-	_hold_cards(pause_panel.visible or travel_panel.visible)
+	_hold_cards(pause_panel.visible or travel_panel.visible or veil.up)
 	_update_text_card()
 	_update_text_queue(waiting)
 	_update_notes_after_card()
@@ -2057,13 +2062,16 @@ func _notify_place(text: String) -> void:
 	_place_notes.append(notify(text))
 
 
-## Une pierre de passage vient de l'emporter : ce qui disait où il était ne vaut plus ; et la
+## Une pierre vient de l'emporter : ce qui disait où il était, ou ce qu'il y relisait, ne vaut plus ; et la
 ## contrée où il arrive, que montre le voile, ne se redit pas à qui la connaît.
 func leave_by_stone() -> void:
 	for label: Variant in _place_notes:
 		if is_instance_valid(label):
 			label.queue_free()
 	_place_notes.clear()
+	if _text_asked and _text_card.visible:
+		_text_tween.kill()
+		_text_card.visible = false
 	_by_stone = true
 
 

@@ -964,16 +964,34 @@ static func _is_beside(feet: Vector3, stone: Vector3i) -> bool:
 	return off[off.max_axis_index()] <= WS.BASE_RESPAWN_SEARCH
 
 
-## Hauteur du haut d'une pierre de chemin que l'on regarde en arrivant (blocs, depuis son pied).
+## Où l'on regarde une pierre de chemin en arrivant (blocs, depuis son pied), et de quelle part
+## de sa demi-largeur on s'en écarte : assez pour voir le pays à côté, sans cesser de la viser.
 const STONE_LOOK := Vector3(0.5, 1.5, 0.5)
+const STONE_LOOK_ASIDE := 0.7
 
 
-## Arrivé par la pierre `stone`, on regarde l'eau d'où l'on vient ; ou la pierre de chemin.
+## Arrivé par la pierre `stone`, on regarde l'eau d'où l'on vient ; ou la pierre de chemin, qui
+## remplirait l'écran, et ce qu'il y a à sa droite.
 func _look_at_stone(stone: Vector3i) -> void:
 	var on_way := waystones != null and (not waystones.stone_at_column(stone).is_empty() or waystones.is_mother_block(stone))
 	var way := Vector3(stone) + (STONE_LOOK if on_way else Blocks.light_place(Blocks.PASSAGE_STONE)) - eye_position()
 	rotation.y = atan2(-way.x, -way.z)
 	head.rotation.x = atan2(way.y, Vector2(way.x, way.z).length())
+	if on_way:
+		rotation.y -= STONE_LOOK_ASIDE * half_width_of(stone, eye_position())
+
+
+## Demi-largeur (radians) de la colonne d'un bloc en `cell`, vue de `eye` : jusqu'au plus proche
+## de ses deux bords.
+static func half_width_of(cell: Vector3i, eye: Vector3) -> float:
+	var middle := Vector2(cell.x + 0.5 - eye.x, cell.z + 0.5 - eye.z)
+	var left := 0.0
+	var right := 0.0
+	for corner: Vector2 in [Vector2(-0.5, -0.5), Vector2(-0.5, 0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5)]:
+		var turn := middle.angle_to(middle + corner)
+		left = minf(left, turn)
+		right = maxf(right, turn)
+	return minf(-left, right)
 
 
 func _hold_berth() -> void:
