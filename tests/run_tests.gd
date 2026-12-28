@@ -14092,6 +14092,9 @@ func _test_world_rules() -> void:
 	var no_stones := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: false}})
 	check(not no_stones.waystones_enabled() and no_stones.to_network()["values"][WS.RULE_WAYSTONES] == false,
 		"override faux : monde sans pierres")
+	var no_way := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONES: false, WS.RULE_WAYSTONE_TRAVEL: true}})
+	check(not no_way.waystone_travel() and no_way.to_network()["values"][WS.RULE_WAYSTONE_TRAVEL] == false,
+		"option du voyage gardée d'un monde qui n'a plus ses pierres : éteinte, ici et chez les joueurs")
 	for bad_v: Variant in ["non", 0, 1, null, [true]]:
 		var rb := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: bad_v}})
 		check(rb.waystones_enabled() and rb.overrides[WS.RULE_WAYSTONES] == bad_v,

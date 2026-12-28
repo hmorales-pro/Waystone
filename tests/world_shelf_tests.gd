@@ -672,6 +672,15 @@ func _test_options() -> void:
 	hold.release()
 	_leave_claim(WorldSave.world_dir(HERE), 50, {"port": _listener().get_local_port()})
 	t.check(WorldShelf.set_options(HERE, ON)["why"] == WorldShelf.Why.SILENT and not travels.call(), "tenu par un jeu muet : jamais de force")
+	# Repris par un autre jeu juste avant d'écrire : le monde est à lui.
+	_set_scene()
+	SafeFile.probe = func(what: String, path: String) -> Error:
+		if what == "ecrire" and path.ends_with("world.json.tmp"):
+			_leave_claim(WorldSave.world_dir(HERE), 50, {"port": _listener().get_local_port()})
+		return OK
+	var late := WorldShelf.set_options(HERE, ON)
+	_calm()
+	t.check(late["why"] == WorldShelf.Why.OPEN_ELSEWHERE and not travels.call(), "repris pendant le geste : plus un octet (%s)" % WorldShelf.Why.find_key(late["why"]))
 	# La copie d'avant la mise à jour se fait quand même, à la première ouverture.
 	for how: String in ["copie d'avant", "sans copie"]:
 		_set_scene()
