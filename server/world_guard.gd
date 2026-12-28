@@ -91,12 +91,10 @@ func _look_over(dir: String) -> String:
 	var bare := not FileAccess.file_exists(dir.path_join(WorldBackups.LINK)) # d'un jeu qui ne faisait pas de copies
 	_folder = WorldBackups.own_folder(dir, files)
 	# Avant toute écriture. Celle d'avant une nouvelle version du jeu est attendue : ce
-	# jeu-ci va peut-être écrire ce que l'ancien ne saurait plus lire. La première d'un double
-	# l'est aussi, mais elle ne se dit pas « d'avant la mise à jour ».
-	var first := WorldBackups.is_first_of_version(_folder)
-	var updated := first and (bare or WorldBackups.entries(_folder).any(func(e: Dictionary) -> bool: return e["state"] == OK))
-	_copy(files, WorldBackups.VERSION if updated else WorldBackups.OPENED)
-	while first and _thread != null and _thread.is_alive():
+	# jeu-ci va peut-être écrire ce que l'ancien ne saurait plus lire.
+	var reason := WorldBackups.reason_for_opening(_folder, bare)
+	_copy(files, reason[0])
+	while reason[1] and _thread != null and _thread.is_alive():
 		OS.delay_msec(WS.HOLD_TICK_MS)
 	return ""
 

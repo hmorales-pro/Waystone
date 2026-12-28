@@ -204,6 +204,7 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	animal_keeper.server = self
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
+	waystone_keeper.settle_riddles()
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -1542,7 +1543,8 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 			# expliqué ; la Pierre-Mère (écoutée chez le client) : rien.
 			refusal = waystone_keeper.stray_offer_refusal(pos)
 		elif common == "trop loin":
-			refusal = WaystoneKeeper.OFFER_TOO_FAR
+			refusal = WaystoneKeeper.RIDDLE_TOO_FAR if Waystones.has_riddle(waystone_keeper.state.stones[key]) \
+				else WaystoneKeeper.OFFER_TOO_FAR
 		elif common != "" or world.edits.is_locked_at(waystone_keeper.state.stones[key].top()):
 			refusal = WaystoneKeeper.OFFER_LOCKED
 		else:
@@ -1804,7 +1806,31 @@ func handle_passage(peer_id: int, from: Vector3i, base_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	var refusal := travel_keeper.pass_to_base(p, from, base_id)
+	return _tell_travel(peer_id, travel_keeper.pass_to_base(p, from, base_id))
+
+
+## Au pied de la pierre de chemin `from_key`, rallumée : aller à celui de `to_key` (option du
+## monde, WorldRules.waystone_travel). Le reste comme request_passage.
+@rpc("any_peer", "call_local", "reliable")
+func request_waystone_travel(from_key: String, to_key: String, player_pos: Vector3) -> void:
+	if not _admit(&"request_waystone_travel"):
+		return
+	var p := get_player(_sender())
+	if p.waits_ashore or p.waits_aboard or _moves_too_soon(p):
+		return
+	_update_position(p.peer_id, player_pos)
+	handle_waystone_travel(p.peer_id, from_key, to_key)
+
+
+## Comme handle_passage.
+func handle_waystone_travel(peer_id: int, from_key: String, to_key: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	return _tell_travel(peer_id, travel_keeper.pass_to_stone(p, from_key, to_key))
+
+
+func _tell_travel(peer_id: int, refusal: String) -> String:
 	if refusal != "" and not TravelKeeper.SILENT.has(refusal):
 		game.receive_message.rpc_id(peer_id, refusal)
 	return refusal

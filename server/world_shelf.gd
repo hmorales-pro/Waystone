@@ -24,8 +24,10 @@ extends RefCounted
 ## s'ouvre plus, et sans copie.
 enum State { READY, OPEN_ELSEWHERE, UNREADABLE }
 ## Pourquoi un geste ne s'est pas fait. LATER : ni fait ni défait, le jeu finira
-## (repair) ; pour toutes les autres, rien n'a changé.
-enum Why { NONE, OPEN_ELSEWHERE, SILENT, ELSEWHERE, DISK_FULL, IN_USE, GONE, LATER, OTHER }
+## (repair) ; pour toutes les autres, rien n'a changé. Des options seulement : NOT_READ, le
+## monde est à réparer d'abord ; NO_STONES, il n'a pas de pierres de chemin ; NEWER, ce jeu
+## ne sait pas lire ce qui y est.
+enum Why { NONE, OPEN_ELSEWHERE, SILENT, ELSEWHERE, DISK_FULL, IN_USE, GONE, LATER, OTHER, NOT_READ, NO_STONES, NEWER }
 
 const FORMAT := 1
 ## Au chantier : un travail, travail~<numéro>~… ; un monde ou un dossier de copies qui n'a
@@ -302,6 +304,94 @@ static func _name_of(id: String) -> String:
 ## Vrai si `name` est le nom d'un dossier, et de lui seul.
 static func _is_folder(name: String) -> bool:
 	return not name.is_empty() and not name.contains("/") and not name.contains("\\") and not name in [".", ".."]
+
+
+# --- Les options d'un monde ----------------------------------------------------------------------
+
+## Ce que valent les options d'un monde, et ce qui empêche de changer chacune : {why, values
+## (clé -> bool), refusals (clé -> Why)}. `why` : on ne peut rien en lire.
+static func options(name: String) -> Dictionary:
+	var world := _world_to_set(WorldSave.world_dir(name))
+	var rules: Variant = (world["data"] as Dictionary).get("rules")
+	var values := WorldRules.options_of(rules)
+	var refusals := {}
+	for key: String in values:
+		refusals[key] = WorldRules.option_refusal({key: not values[key]}, rules)
+	return {"why": world["why"], "values": values, "refusals": refusals}
+
+
+## Change ces options (clé -> bool, voir WorldRules.OPTIONS) d'un monde que personne ne
+## tient, toutes ou aucune. Rien d'autre n'est touché que « rules » de `world.json` : un seul
+## fichier, un seul renommage. Rend ce que rend tout geste.
+static func set_options(name: String, wanted: Dictionary) -> Dictionary:
+	var dir := WorldSave.world_dir(name)
+	if name.is_empty() or not DirAccess.dir_exists_absolute(dir):
+		return _done(ERR_FILE_NOT_FOUND, name)
+	var hold := WorldHold.take(dir)
+	if not hold.is_held():
+		return _done(_refused(hold), name)
+	var world := _world_to_set(dir)
+	var data: Dictionary = world["data"]
+	var why: Why = world["why"]
+	if why == Why.NONE:
+		why = WorldRules.option_refusal(wanted, data.get("rules"))
+	var out := _done(OK, name)
+	if why != Why.NONE:
+		out = {"ok": false, "why": why, "name": name, "left": []}
+	elif WorldRules.options_of(data.get("rules")).merged(wanted, true) != WorldRules.options_of(data.get("rules")):
+		out = _done(_store_options(dir, name, data, wanted, hold), name)
+	hold.release()
+	return out
+
+
+## Le `world.json` de `dir` tel qu'il est, s'il est entier : {why, data}.
+static func _world_to_set(dir: String) -> Dictionary:
+	var path := dir.path_join(WorldSave.WORLD_FILE)
+	var bytes: Variant = SafeFile.read(path)
+	if bytes == null and FileAccess.file_exists(path):
+		return {"why": Why.IN_USE, "data": {}}
+	if bytes == null or not WorldMend.is_good(WorldSave.WORLD_FILE, bytes):
+		return {"why": Why.NOT_READ, "data": {}}
+	var data: Dictionary = SafeFile.parse(bytes)
+	var newer := SaveData.int_of(data.get("format_version"), WS.SAVE_FORMAT_LEGACY) > WS.SAVE_FORMAT_VERSION
+	return {"why": Why.NEWER if newer else Why.NONE, "data": data}
+
+
+static func _store_options(dir: String, name: String, data: Dictionary, wanted: Dictionary, hold: WorldHold) -> Error:
+	# Un monde qui n'a encore aucune copie en a une avant qu'on y touche.
+	if _best(WorldBackups.known_folder(dir)).is_empty():
+		var err := _first_copy(dir, name)
+		if err != OK:
+			return err
+	var now := data.duplicate(true)
+	now["rules"] = WorldRules.with_options(wanted, data.get("rules"))
+	var bytes := JSON.stringify(now, "\t", true, true).to_utf8_buffer()
+	var again: Variant = SafeFile.parse(bytes)
+	if again != now: # le reste ne se relirait pas pareil : on n'y touche pas
+		return ERR_INVALID_DATA
+	var path := dir.path_join(WorldSave.WORLD_FILE)
+	var err := SafeFile.store(path, bytes, true, hold.is_mine)
+	if err == OK:
+		return OK
+	if not FileAccess.file_exists(path):
+		return ERR_SKIP # Windows, entre deux : le neuf attend à côté, et l'ouverture le posera
+	SafeFile.remove(path + SafeFile.TMP) # refusé, c'est l'ancien qui vaut
+	return ERR_ALREADY_IN_USE if err == ERR_LOCKED else err
+
+
+static func _first_copy(dir: String, name: String) -> Error:
+	var missing := []
+	var files: Variant = WorldBackups.read_all(dir, missing)
+	if files == null:
+		return ERR_BUSY
+	var bare := not FileAccess.file_exists(dir.path_join(WorldBackups.LINK))
+	var folder := WorldBackups.own_folder(dir, files)
+	if folder.is_empty():
+		return ERR_FILE_CANT_WRITE
+	var made := WorldBackups.keep(folder, files, name, WorldBackups.reason_for_opening(folder, bare)[0], missing, 0)
+	if made["err"] != OK and bare:
+		SafeFile.remove(dir.path_join(WorldBackups.LINK)) # comme on l'a trouvé
+	return made["err"]
 
 
 # --- Un seul renommage --------------------------------------------------------------------------

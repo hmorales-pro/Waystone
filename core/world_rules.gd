@@ -16,6 +16,11 @@ const DISPLAY_NAMES := {
 	WS.RULES_VOYAGE: "Voyage",
 }
 
+## Les réglages que le joueur change dans un monde qui existe, monde fermé
+## (WorldShelf.set_options) : oui ou non, écrits dans `overrides`. Leurs mots :
+## WorldTexts.OPTIONS.
+const OPTIONS: Array[String] = [WS.RULE_WAYSTONE_TRAVEL]
+
 ## Clé du préréglage (peut être inconnue de cette version).
 var preset: String = WS.RULES_DEFAULT
 ## Réglages explicites : clé -> valeur (priment sur le préréglage). Les clés
@@ -127,6 +132,50 @@ func animals_enabled() -> bool:
 	return _bool_setting(WS.RULE_ANIMALS)
 
 
+## Voyager entre pierres de chemin rallumées (jalon 11) ? Jamais sans les pierres. Une
+## valeur qui n'est pas un booléen compte comme celle du préréglage.
+func waystone_travel() -> bool:
+	return _bool_setting(WS.RULE_WAYSTONE_TRAVEL) and waystones_enabled()
+
+
+# --- Options d'un monde ---------------------------------------------------------------
+
+## Pourquoi `options` (clé -> bool) ne peut pas s'écrire dans `current`, le champ « rules »
+## tel qu'il est lu (null : monde d'avant les règles) ; Why.NONE si tout se peut. Tout ou
+## rien. Ce que cette version ne sait pas lire n'est jamais réécrit.
+static func option_refusal(options: Dictionary, current: Variant) -> WorldShelf.Why:
+	if current != null and not (current is Dictionary and current.get("preset", "") is String and current.get("overrides", {}) is Dictionary):
+		return WorldShelf.Why.NEWER
+	var r := from_dict(current, false)
+	for key: Variant in options:
+		if not OPTIONS.has(key) or not options[key] is bool or not r.overrides.get(key, false) is bool:
+			return WorldShelf.Why.NEWER
+		if key == WS.RULE_WAYSTONE_TRAVEL and options[key] and not r.waystones_enabled():
+			return WorldShelf.Why.NO_STONES
+	return WorldShelf.Why.NONE
+
+
+## Le champ « rules » avec ces options, que option_refusal a permises : une option à sa
+## valeur du préréglage n'y est pas écrite.
+static func with_options(options: Dictionary, current: Variant) -> Dictionary:
+	var r := from_dict(current, false)
+	for key: String in options:
+		if options[key] == r._preset_value(key):
+			r.overrides.erase(key)
+		else:
+			r.overrides[key] = options[key]
+	return r.to_dict()
+
+
+## Ce que vaut chaque option dans `current` : clé -> bool.
+static func options_of(current: Variant) -> Dictionary:
+	var r := from_dict(current, false)
+	var out := {}
+	for key: String in OPTIONS:
+		out[key] = r._bool_setting(key)
+	return out
+
+
 ## Réglage booléen : la valeur explicite si c'est un booléen, sinon celle du
 ## préréglage (de Balade pour un préréglage inconnu).
 func _bool_setting(key: String) -> bool:
@@ -190,6 +239,7 @@ func to_network() -> Dictionary:
 	values[WS.RULE_BODY] = body_enabled()
 	values[WS.RULE_APPETITE] = appetite_enabled()
 	values[WS.RULE_ANIMALS] = animals_enabled()
+	values[WS.RULE_WAYSTONE_TRAVEL] = waystone_travel()
 	var r := offering_range()
 	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}
@@ -222,8 +272,12 @@ func display_name() -> String:
 ## Résumé en clair, d'après les valeurs résolues (pas le nom du
 ## préréglage) : « vol libre permis », « sans vol libre », et avec le corps du
 ## Passeur (jalon 10) « sans vol libre · forces et appétit » (sans appétit :
-## « · forces »).
+## « · forces »), et s'il se peut « · voyage entre pierres » (jalon 11).
 func summary() -> String:
+	return _body_summary() + (" · voyage entre pierres" if waystone_travel() else "")
+
+
+func _body_summary() -> String:
 	if free_flight():
 		return "vol libre permis"
 	if not body_enabled():

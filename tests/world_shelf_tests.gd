@@ -19,6 +19,9 @@ func run() -> void:
 	_add("une écriture coupée se reprend de son « .tmp »", _test_mend_tmp)
 	for op: String in _ops():
 		_add("%s : coupé ou refusé à chaque geste, rien n'est perdu" % op, _test_each_step.bind(op))
+	_add("options d'un monde : ce qui se peut, et rien d'autre ne change", _test_options)
+	for bare: bool in [false, true]:
+		_add("options d'un monde%s : coupé ou refusé à chaque geste, l'ancien ou le nouveau, entier" % (" sans copie" if bare else ""), _test_options_steps.bind(bare))
 	_add("pendant un retour en arrière, aucun autre jeu n'ouvre le monde", _test_held_meanwhile)
 	_add("ce qui attend au chantier se finit au lancement suivant, ou reste", _test_repair)
 	_add("noms permis, noms libres", _test_names)
@@ -586,6 +589,188 @@ func _test_each_step(title: String) -> void:
 			var s := _shown()
 			_quiet(s == (after if told["ok"] else before) or (told["ok"] and told.get("binned", false) and mine in _marks(s)),
 				"le fichier écrit nº %d perd sa moitié en silence : %s, %s" % [k, told, s])
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
+	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
+
+
+const ON := {WS.RULE_WAYSTONE_TRAVEL: true}
+const OFF := {WS.RULE_WAYSTONE_TRAVEL: false}
+
+
+func _read_world(name := HERE) -> Dictionary:
+	return SafeFile.read_json(WorldSave.world_dir(name).path_join("world.json"))
+
+
+func _write_rules(rules: Variant, more := {}) -> void:
+	var data := _read_world()
+	data["rules"] = rules
+	data.merge(more, true)
+	if rules == null:
+		data.erase("rules")
+	_put(WorldSave.world_dir(HERE).path_join("world.json"), JSON.stringify(data))
+
+
+func _test_options() -> void:
+	WorldHold.tick_ms = 1
+	WorldHold.patience_ms = 50
+	var travels := func() -> bool: return WorldRules.from_dict(_read_world().get("rules"), false).waystone_travel()
+	_set_scene()
+	var odd := {"preset": "waystone:pelerinage", "overrides": {"autre:x": [1.5, "é"], WS.RULE_BODY: false}, "futur": {"a": 1}}
+	_write_rules(odd, {"inconnu": {"b": [1, 2.25, null]}, "world_time": 4.123456789012345})
+	var before := _read_world()
+	var body := _others()
+	t.check(WorldShelf.options(HERE) == {"why": WorldShelf.Why.NONE, "values": OFF, "refusals": {WS.RULE_WAYSTONE_TRAVEL: WorldShelf.Why.NONE}}, "éteinte, elle se change")
+	t.check(WorldShelf.set_options(HERE, ON)["ok"] and travels.call(), "allumée")
+	var now := _read_world()
+	t.check(now["rules"]["overrides"].get(WS.RULE_WAYSTONE_TRAVEL) == true and WorldShelf.options(HERE)["values"] == ON, "écrite dans « overrides »")
+	now["rules"]["overrides"].erase(WS.RULE_WAYSTONE_TRAVEL)
+	t.check(now == before and _others() == body, "rien d'autre n'a changé, ni dans world.json, ni à côté")
+	t.check(WorldShelf.set_options(HERE, OFF)["ok"] and _read_world() == before, "éteinte : absente, tout est comme avant")
+	_calm()
+	t.check(WorldShelf.set_options(HERE, OFF)["ok"] and not Array(_seen).any(func(s: String) -> bool: return s.contains("world.json")), "déjà ainsi : rien ne s'écrit")
+	var copies := SafeFile.files(WorldBackups.root().path_join("A~1"))
+	for i in 10:
+		WorldShelf.set_options(HERE, ON if i % 2 == 0 else OFF)
+	t.check(SafeFile.files(WorldBackups.root().path_join("A~1")) == copies and copies.size() == 1, "dix changements : ses copies sont les mêmes")
+	# Ce qui ne se peut pas.
+	var stones_off := {"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONES: false}}
+	for e: Array in [
+			[stones_off, {}, ON, WorldShelf.Why.NO_STONES, "un monde sans pierres"],
+			[{"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONE_TRAVEL: "loin"}}, {}, ON, WorldShelf.Why.NEWER, "une valeur inconnue"],
+			[{"preset": WS.RULES_BALADE, "overrides": [1]}, {}, ON, WorldShelf.Why.NEWER, "des réglages d'une autre forme"],
+			[{"preset": 4}, {}, ON, WorldShelf.Why.NEWER, "un préréglage d'une autre forme"],
+			["futur", {}, ON, WorldShelf.Why.NEWER, "des règles d'une autre forme"],
+			[{}, {"format_version": WS.SAVE_FORMAT_VERSION + 1}, ON, WorldShelf.Why.NEWER, "un monde d'un format plus récent"],
+			[{}, {}, {"autre:option": true}, WorldShelf.Why.NEWER, "une option inconnue"],
+			[{}, {}, {WS.RULE_WAYSTONE_TRAVEL: true, "autre:option": true}, WorldShelf.Why.NEWER, "une bonne et une inconnue : aucune des deux"],
+			[{}, {}, {WS.RULE_WAYSTONE_TRAVEL: 1}, WorldShelf.Why.NEWER, "ni oui ni non"]]:
+		_set_scene()
+		_write_rules(e[0], e[1])
+		var was := _mark(WorldSave.world_dir(HERE))
+		var told := WorldShelf.set_options(HERE, e[2])
+		t.check(not told["ok"] and told["why"] == e[3] and _mark(WorldSave.world_dir(HERE)) == was, "%s : refusé, rien n'a changé (%s)" % [e[4], WorldShelf.Why.find_key(told["why"])])
+	_set_scene()
+	_write_rules(null)
+	t.check(WorldShelf.set_options(HERE, ON)["ok"] and travels.call() and _read_world()["rules"]["preset"] == WS.RULES_BALADE, "un monde d'avant les règles : en Balade, et l'option s'allume")
+	t.check(WorldShelf.set_options("Personne", ON)["why"] == WorldShelf.Why.GONE and not DirAccess.dir_exists_absolute(WorldSave.world_dir("Personne")), "un monde parti : dit, et pas recréé")
+	# Abîmé, absent : l'ouverture d'abord.
+	for bad: Variant in ["", "{\"seed\"", null]:
+		_set_scene()
+		var path := WorldSave.world_dir(HERE).path_join("world.json")
+		if bad == null:
+			DirAccess.rename_absolute(path, path + ".tmp")
+		else:
+			_put(path, bad)
+		var was: Variant = _mark(WorldSave.world_dir(HERE))
+		t.check(WorldShelf.options(HERE)["why"] == WorldShelf.Why.NOT_READ and WorldShelf.set_options(HERE, ON)["why"] == WorldShelf.Why.NOT_READ
+			and _mark(WorldSave.world_dir(HERE)) == was, "world.json %s : à ouvrir d'abord, et pas touché" % ("absent" if bad == null else "abîmé"))
+	# Tenu ailleurs.
+	_set_scene()
+	var hold := WorldHold.take(WorldSave.world_dir(HERE))
+	_busy.append(hold)
+	t.check(WorldShelf.set_options(HERE, ON)["why"] == WorldShelf.Why.OPEN_ELSEWHERE and not travels.call(), "ouvert ailleurs : refusé")
+	hold.release()
+	_leave_claim(WorldSave.world_dir(HERE), 50, {"port": _listener().get_local_port()})
+	t.check(WorldShelf.set_options(HERE, ON)["why"] == WorldShelf.Why.SILENT and not travels.call(), "tenu par un jeu muet : jamais de force")
+	# Repris par un autre jeu juste avant d'écrire : le monde est à lui.
+	_set_scene()
+	SafeFile.probe = func(what: String, path: String) -> Error:
+		if what == "ecrire" and path.ends_with("world.json.tmp"):
+			_leave_claim(WorldSave.world_dir(HERE), 50, {"port": _listener().get_local_port()})
+		return OK
+	var late := WorldShelf.set_options(HERE, ON)
+	_calm()
+	t.check(late["why"] == WorldShelf.Why.OPEN_ELSEWHERE and not travels.call(), "repris pendant le geste : plus un octet (%s)" % WorldShelf.Why.find_key(late["why"]))
+	# La copie d'avant la mise à jour se fait quand même, à la première ouverture.
+	for how: String in ["copie d'avant", "sans copie"]:
+		_set_scene()
+		var dir := WorldBackups.root().path_join("A~1")
+		var was := _mark(WorldSave.world_dir(HERE))
+		if how == "sans copie":
+			SafeFile.erase_tree(dir)
+			DirAccess.remove_absolute(WorldSave.world_dir(HERE).path_join("copies.json"))
+		else:
+			var about := WorldBackups.describe(_world("hier"), HERE, WorldBackups.OPENED)
+			about["protocole"] = WS.PROTOCOL_VERSION - 1
+			DirAccess.remove_absolute(dir.path_join(YESTERDAY))
+			WorldBackups.pack(_world("hier"), dir.path_join(YESTERDAY), about, 0)
+		WorldShelf.set_options(HERE, ON)
+		var guard := WorldGuard.new(null)
+		t.check(guard.open(HERE, true) == "", "il s'ouvre")
+		guard.close(false)
+		var whys := WorldShelf.copies(HERE).map(func(c: Dictionary) -> String: return c["why"])
+		t.check(whys.count(WorldBackups.VERSION) == 1 and (how != "sans copie" or was in _copied_marks()), "%s : une copie « avant la mise à jour » (%s)" % [how, whys])
+	WorldHold.tick_ms = WS.HOLD_TICK_MS
+	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
+
+
+## Le contenu du monde sans `world.json`.
+func _others() -> String:
+	var files: Dictionary = WorldBackups.read_all(WorldSave.world_dir(HERE))
+	files.erase("world.json")
+	files.erase("world.json.tmp")
+	return WorldBackups.print_of(files)
+
+
+func _test_options_steps(bare: bool) -> void:
+	WorldHold.tick_ms = 1
+	WorldHold.patience_ms = 50
+	var scene := func() -> void:
+		_set_scene()
+		if bare:
+			var probe := SafeFile.probe
+			SafeFile.probe = Callable()
+			SafeFile.erase_tree(WorldBackups.root().path_join("A~1"))
+			SafeFile.remove(WorldSave.world_dir(HERE).path_join("copies.json"))
+			SafeFile.probe = probe
+	scene.call()
+	var old := _read_world()
+	var mine := _mark(WorldSave.world_dir(HERE))
+	var body := _others()
+	_calm()
+	t.check(WorldShelf.set_options(HERE, ON)["ok"], "sans coupure")
+	var n := _steps
+	var new := _read_world()
+	t.check(new != old and _others() == body and (not bare or mine in _copied_marks()) and _yard_is_quiet(), "%d gestes%s" % [n, ", une copie d'abord" if bare else ""])
+	var whole := func(name: String) -> void:
+		var is_new := _read_world() == new
+		_quiet((is_new or _read_world() == old) and _others() == body, name + " : l'ancien ou le nouveau, entier")
+		_quiet(not bare or not is_new or mine in _copied_marks(), name + " : changé, il a sa copie")
+	var olds := 0
+	for k in n:
+		scene.call()
+		_cut(k)
+		WorldShelf.set_options(HERE, ON)
+		_calm()
+		var name := "coupé au geste %d" % k
+		SafeFile.erase_tree(WorldSave.world_dir(HERE).path_join(".verrou")) # le jeu est mort
+		whole.call(name)
+		olds += int(_read_world() == old)
+		_much_later()
+		whole.call(name + ", relancé")
+		_quiet(WorldShelf.set_options(HERE, ON)["ok"] and _read_world() == new, name + " : refait ensuite, il aboutit")
+	t.check(olds > 0 and olds < n, "%d coupures : %d fois l'ancien, %d fois le nouveau" % [n, olds, n - olds])
+	var refused := 0
+	for only: String in ["", "ecrire", "poser", "creer"]:
+		for k in n + 1:
+			for m: int in [1, WS.FILE_TRIES, 9999]:
+				scene.call()
+				_fail(k, m, only)
+				var told := WorldShelf.set_options(HERE, ON)
+				_calm()
+				var name := "%d refus « %s » dès le geste %d (rendu : %s)" % [m, only, k, WorldShelf.Why.find_key(told["why"])]
+				whole.call(name)
+				_quiet((_read_world() == new) == told["ok"], name + " : ce qui est dit est ce qui est")
+				_quiet(not FileAccess.file_exists(WorldSave.world_dir(HERE).path_join("world.json.tmp")) or m > 1 and only.is_empty(), name + " : rien ne traîne")
+				refused += int(not told["ok"])
+	t.check(refused > 0, "%d gestes refusés" % refused)
+	for k in range(1, 12):
+		scene.call()
+		_lose(k)
+		var told := WorldShelf.set_options(HERE, ON)
+		_calm()
+		whole.call("le fichier écrit nº %d perd sa moitié en silence (%s)" % [k, told["ok"]])
+		_quiet((_read_world() == new) == told["ok"], "et c'est dit")
 	WorldHold.tick_ms = WS.HOLD_TICK_MS
 	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
 

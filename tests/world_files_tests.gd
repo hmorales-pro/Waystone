@@ -20,6 +20,9 @@ var _fail_from := -1
 var _fail_count := 0
 var _only := ""
 var _seen: PackedStringArray = []
+## La copie d'un monde se fait dans un fil : ses gestes se comptent en même temps que ceux
+## du test (_on_step).
+var _one_by_one := Mutex.new()
 var _open_worlds: Array = []
 
 
@@ -75,17 +78,26 @@ func _leave() -> void:
 
 ## Compte les gestes, sans en gêner aucun.
 func _calm() -> void:
+	_one_by_one.lock()
 	_steps = 0
 	_cut_at = -1
 	_fail_from = -1
 	_fail_count = 0
 	_only = ""
 	_seen = []
+	_one_by_one.unlock()
 	SafeFile.probe = _on_step
 	SafeFile.written = Callable()
 
 
 func _on_step(what: String, path: String) -> Error:
+	_one_by_one.lock()
+	var err := _step(what, path)
+	_one_by_one.unlock()
+	return err
+
+
+func _step(what: String, path: String) -> Error:
 	if _cut_at >= 0 and _steps >= _cut_at:
 		if _steps == _cut_at and what in ["ecrire", "copier"]: # coupé au milieu
 			var f := FileAccess.open(path, FileAccess.WRITE)

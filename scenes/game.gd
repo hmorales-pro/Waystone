@@ -660,6 +660,8 @@ func receive_journal_entry(category: String, key: String, entry: Dictionary) -> 
 		hud.journal_updated()
 		if category == Journal.CONTREES:
 			_check_souvenirs()
+		elif category == Journal.PIERRES:
+			passages.touch() # une pierre de plus où voyager
 		elif category == Journal.FRAGMENTS:
 			hud.queue_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
 		elif category == Journal.ETAPES and key == Journal.MOTHER_LIT and entry.get(Journal.ENTRY_ABSENT) == true:
@@ -704,6 +706,7 @@ func receive_discovery(category: String, key: String, by: String, day: int) -> v
 func receive_journal(data: Dictionary) -> void:
 	journals_received += 1
 	journal.load_save(data)
+	passages.touch()
 	if local_player != null:
 		hud.journal_updated()
 
@@ -733,7 +736,8 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
 		vein_field.wake(key)
-	if event == "lit" and local_player != null \
+	# Une énigme résolue ne pose rien : pas de geste d'offrande.
+	if event == "lit" and local_player != null and not StoneRiddles.is_known(stone.riddle) \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
 	if event == "revealed" and local_player != null:
@@ -811,6 +815,9 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
 func receive_message(text: String) -> void:
+	if StoneRiddles.is_told(text):
+		hud.show_text_card(StoneRiddles.CARD_TITLE, text) # il vient de la demander (E)
+		return
 	hud.notify_message(text)
 
 
@@ -973,8 +980,12 @@ func _on_arrived() -> void:
 	local_player.landing = null
 
 
-## Où va celui que le serveur vient de replacer : la base où il sera.
+## Où va celui que le serveur vient de replacer : la pierre de chemin, ou la base où il sera.
 func _going_text() -> String:
+	if local_player.landing is Vector3i:
+		var key := waystones.stone_at_column(local_player.landing)
+		if key != "" or waystones.is_mother_block(local_player.landing):
+			return GOING_TEXT % (Waystones.stone_name(waystones.stones[key]) if key != "" else CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY))
 	var at := local_player.global_position
 	var base := local_player.base_at(floori(at.x), floori(at.z))
 	return GOING_TEXT % base["name"] if not base.is_empty() else _loading_text

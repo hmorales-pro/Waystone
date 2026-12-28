@@ -242,6 +242,8 @@ func rallumer(p: Vector3i) -> void:
 	var s: Waystones.Stone = null
 	for key: String in server.waystone_keeper.state.stones:
 		var t: Waystones.Stone = server.waystone_keeper.state.stones[key]
+		if Waystones.has_riddle(t):
+			continue # elle ne prend pas d'offrande
 		if s == null or t.pos.distance_squared_to(p) < s.pos.distance_squared_to(p):
 			s = t
 	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
