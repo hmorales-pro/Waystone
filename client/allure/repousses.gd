@@ -235,9 +235,15 @@ func souches_montrees(k: Vector2i, cachees: Dictionary) -> void:
 func souche_a_part(c: Vector2i) -> bool:
 	if est_jeune(c) and cache_souche(c):
 		return true
-	if est_jeune(c):
-		_montrer(c, _veut.get(c, Regrowth.Stage.NONE))
+	ceder(c)
 	return false
+
+
+## Entames dessine ici autre chose que la souche seule (un rondin qu'on y a reposé) : le jeune
+## arbre lui laisse la place dans cette image.
+func ceder(c: Vector2i) -> void:
+	if est_jeune(c):
+		_montrer(c, Regrowth.Stage.SHOOTS)
 
 
 ## Vrai si la région ne doit pas montrer l'arbre entier de la cellule `c` : ce qui y repousse

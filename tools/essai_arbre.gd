@@ -373,16 +373,27 @@ func cinquante(n: int) -> void:
 	var foret: ForetView = game.forest
 	var r := foret.repousses
 	heure = JOURS + 0.36
-	var ici := choisir("conifere")
-	var c := cellule_de(ici)
-	var liste: Array[Vector4i] = []
-	for dz in range(-9, 10):
-		for dx in range(-9, 10):
+	# Là où elles sont le plus serrées : tout se voit de près.
+	var tous: Array[Vector4i] = []
+	var c := cellule_de(choisir("rond"))
+	for dz in range(-24, 25):
+		for dx in range(-24, 25):
 			var t := WorldFeatures.tree_cell(shape, c.x + dx, c.y + dz)
 			if t.w != 0:
-				liste.append(t)
-	liste.sort_custom(func(a: Vector4i, b: Vector4i) -> bool: return Vector2(a.x - ici.x, a.y - ici.y).length() < Vector2(b.x - ici.x, b.y - ici.y).length())
-	liste = liste.slice(0, n)
+				tous.append(t)
+	var ecart := func(a: Vector4i, b: Vector4i) -> float: return Vector2(a.x - b.x, a.y - b.y).length()
+	var ici := tous[0]
+	var serre := INF
+	for t in tous:
+		var loins := PackedFloat32Array()
+		for o in tous:
+			loins.append(ecart.call(o, t))
+		loins.sort()
+		if loins.size() >= n and loins[n - 1] < serre:
+			serre = loins[n - 1]
+			ici = t
+	tous.sort_custom(func(a: Vector4i, b: Vector4i) -> bool: return ecart.call(a, ici) < ecart.call(b, ici))
+	var liste := tous.slice(0, n)
 	var loin := 0.0
 	for t in liste:
 		loin = maxf(loin, Vector2(t.x - ici.x, t.y - ici.y).length())

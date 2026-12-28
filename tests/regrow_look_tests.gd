@@ -320,6 +320,13 @@ func _test_one_drawing() -> void:
 	t.check(seen.back() == "souche" and shoots.call(), "une lanterne à sa place : la souche et ses tiges")
 	world.apply_block_change(spot, Blocks.AIR)
 	await _follow(forest, tree, func() -> bool: return forest.is_idle() and grown.est_jeune(cell), "ôtée")
+	# Un rondin reposé sur la souche : c'est lui que l'on voit, jamais à travers un jeune arbre.
+	var log: Vector3i = trees.log_at(tree, 1)
+	world.apply_block_change(log, Blocks.LOG)
+	seen = await _follow(forest, tree, func() -> bool: return forest.is_idle() and not grown.est_jeune(cell), "un rondin sur la souche")
+	t.check(seen.back() == "entier" and shoots.call(), "un rondin sur la souche : le voilà, et des tiges (%s)" % " > ".join(seen))
+	world.apply_block_change(log, Blocks.AIR)
+	await _follow(forest, tree, func() -> bool: return forest.is_idle() and grown.est_jeune(cell), "le rondin ôté")
 	# Ses blocs rendus, puis le message, dans la même image : il grandit, puis rentre chez lui.
 	_give_back(world, tree)
 	grown.revenir(cell)

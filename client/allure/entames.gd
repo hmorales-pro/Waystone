@@ -716,6 +716,8 @@ func _montrer(c: Vector2i, r: Dictionary) -> void:
 	foret.montrees += 1
 	if not f.is_whole():
 		foret.repousses.interrompre(c)
+		if not souche:
+			foret.repousses.ceder(c)
 	if f.is_whole():
 		_cotes.erase(c)
 		(a["node"] as Node3D).visible = not foret.repousses.accueillir(c)
