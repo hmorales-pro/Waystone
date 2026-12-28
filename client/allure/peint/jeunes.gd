@@ -31,11 +31,11 @@ static func fabriquer(cle: int, forme: int, part: float) -> ArbreMesh:
 	var x: Array = PEINTURE[sorte]
 	var ecorce := Color(x[0] as String)
 	var feuille := Color(x[1] as String)
-	if forme == F.TIGES:
+	if forme >= F.TIGES:
 		# Les pousses d'un élancé doré le sont aussi (Arbres.DORABLE).
 		feuille.a = Arbres.DORABLE if sorte == E.ELANCE else 1.0
 		var ou: Vector2 = SOUCHES[sorte]
-		return JeuneArbre.tiges(cle, Vector2(ou.x * s, ou.y), ecorce, feuille)
+		return JeuneArbre.tiges(cle, Vector2(ou.x * s, ou.y), ecorce, feuille, forme == F.RASES)
 	var a := JeuneArbre.fabrique(cle, forme)
 	a.set_meta("detail", forme) # les mêmes rangs qu'Arbres
 	a.set_meta("part", maxf(part, TOUCHES_AU_MOINS))
@@ -44,7 +44,7 @@ static func fabriquer(cle: int, forme: int, part: float) -> ArbreMesh:
 	points.assign(pieces[0][0])
 	var rayons: Array[float] = []
 	rayons.assign(pieces[0][1])
-	Arbres._tronc(a, points, rayons, 6 if forme == F.PRES else 4, ecorce, 3 if forme == F.PRES and sorte != JeuneArbre.PAROI else 0)
+	Arbres._tronc(a, points, rayons, 6 if forme == F.PRES else 4, ecorce, 0) # sans racines : sur un tronc si mince, des piquets
 	if forme == F.PRES:
 		var debut := a.pos.size()
 		for p: Array in pieces.slice(1):

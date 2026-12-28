@@ -880,7 +880,8 @@ func receive_tree_fell(tree: Array) -> void:
 		for cell in before.leaves:
 			world.apply_block_change(cell, Blocks.AIR)
 	if forest != null:
-		forest.tomber(before, int(tree[2]))
+		if not before.leaves.is_empty() or before.log_count() > 1: # sinon, rien ne tombe : pris bloc par bloc
+			forest.tomber(before, int(tree[2]))
 		forest.repousses.souche(Entames.cellule_de(before.tree), before.day)
 	if local_player != null:
 		local_player.interaction.tree_fell(before.tree)
@@ -929,12 +930,12 @@ func _process(delta: float) -> void:
 	_update_base_signs()
 
 
-## Un jour de plus (la nuit qui file en passe un d'un coup) : ce qui repousse n'en est plus au
-## même point.
+## Un jour de plus (Regrowth.day_at ; la nuit qui file en passe un d'un coup) : ce qui repousse n'en
+## est plus au même point. Ce qui revient attend, pour grandir, que l'on ait les yeux ouverts.
 func _follow_day() -> void:
 	if forest != null and local_player != null:
-		forest.repousses.nouveau_jour(DayCycle.day_number(sky.time))
-		forest.repousses.nuit_file = sky.is_night_passing()
+		forest.repousses.nouveau_jour(Regrowth.day_at(sky.time))
+		forest.repousses.rien_a_voir = sky.is_night_passing() or local_player.is_resting() or local_player.veiled
 
 
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).

@@ -11,8 +11,9 @@ extends RefCounted
 ## Calcul pur (thread). Une allure en tire ses propres dessins (Allure.jeune_arbre) avec les
 ## mêmes troncs et les mêmes couronnes.
 
-## Les dessins d'un jeune arbre (de près, de loin, à l'horizon, son ombre), puis les tiges.
-enum Forme { PRES, LOIN, HORIZON, OMBRE, TIGES }
+## Les dessins d'un jeune arbre (de près, de loin, à l'horizon, son ombre), puis les tiges ; RASES : ce
+## qui en tient sous un bloc posé sur la souche.
+enum Forme { PRES, LOIN, HORIZON, OMBRE, TIGES, RASES }
 
 const E := ArbreMesh.Essence
 const PAROI := -1 # l'arbuste de paroi (ForetView.CLE_BUISSON)
@@ -31,6 +32,9 @@ const TIGES := {
 const TAILLES: Array[float] = [1.0, 0.80, 0.90, 0.70] # de l'une à l'autre : une cépée, pas un bouquet
 const VERT := 0.45 # du bois de l'année : de l'écorce à la feuille
 const NAISSANCE := 0.40 # hauteur où une tige sort de la souche, sous toute coupe
+## Les tiges rases : leur hauteur, de combien elles s'écartent, feuilles par tige, puis la part de
+## la taille d'une feuille. Avec leurs feuilles, elles restent sous le dessus de la souche (testé).
+const RASES := [0.56, 0.16, 5, 0.55]
 
 
 ## Essence d'une clé de maillage (ForetView.pose_de).
@@ -43,7 +47,7 @@ static func miroir_de(cle: int) -> float:
 
 
 static func fabrique(cle: int, forme: int) -> ArbreMesh:
-	return ArbreMesh.new(5231 + cle * 37 + (0 if forme != Forme.TIGES else 11))
+	return ArbreMesh.new(5231 + cle * 37 + (0 if forme < Forme.TIGES else 11))
 
 
 # --- Le jeune arbre : tronc et couronne ------------------------------------------------------
@@ -127,9 +131,9 @@ static func de_base(cle: int, forme: int) -> ArbreMesh:
 		E.PARASOL: ["7d5a3e", "6f9a52"]}.get(sorte, ["6f4c33", "6b9a41"])
 	var ecorce := Color(couleurs[0] as String)
 	var feuille := Color(couleurs[1] as String)
-	if forme == Forme.TIGES:
+	if forme >= Forme.TIGES:
 		var r: float = {E.ELANCE: 0.17, E.CONIFERE: 0.22, E.SAULE: 0.33, E.PARASOL: 0.22}.get(sorte, 0.26)
-		return tiges(cle, Vector2(0.05 * s, r), ecorce, feuille)
+		return tiges(cle, Vector2(0.05 * s, r), ecorce, feuille, forme == Forme.RASES)
 	var a := fabrique(cle, forme)
 	var pieces := bois(sorte, s)
 	for p: Array in pieces if forme == Forme.PRES else pieces.slice(0, 1):
@@ -156,22 +160,27 @@ static func tige(a: ArbreMesh, piece: Array, cotes: int, ecorce: Color) -> void:
 # --- Les tiges -----------------------------------------------------------------------------
 
 ## Trois ou quatre tiges fines qui sortent du flanc de la souche et passent le bord de la
-## coupe, et leurs feuilles. `souche` : milieu du tronc (x) et son rayon, à NAISSANCE.
-static func tiges(cle: int, souche: Vector2, ecorce: Color, feuille: Color, pied := Vector3.ZERO) -> ArbreMesh:
+## coupe, et leurs feuilles. `souche` : milieu du tronc (x) et son rayon, à NAISSANCE. `rases` : elles
+## restent sous un bloc posé dessus, contre elle.
+static func tiges(cle: int, souche: Vector2, ecorce: Color, feuille: Color, rases := false) -> ArbreMesh:
 	var a := fabrique(cle, Forme.TIGES)
 	var g := a.rng
-	var x: Array = TIGES[sorte_de(cle)]
+	var x: Array = TIGES[sorte_de(cle)].duplicate()
+	if rases:
+		x = [x[0], RASES[0], RASES[1], RASES[2], x[4], x[5] * RASES[3], x[6] * lerpf(RASES[3], 1.0, 0.5), -0.1]
+	var monte := 0.10 if rases else 0.26
+	var naissance := 0.26 if rases else NAISSANCE
 	var n: int = x[0]
-	var axe := pied + Vector3(souche.x, 0, 0)
+	var axe := Vector3(souche.x, 0, 0)
 	var tour := g.randf() * TAU
 	var bois_vert := ecorce.lerp(Color(feuille, ecorce.a), VERT)
 	for i in n:
 		var t := tour + TAU * (i + g.randf_range(-0.16, 0.16)) / n
 		var d := Vector3(cos(t), 0, sin(t))
 		var haut: float = x[1] * TAILLES[i] * g.randf_range(0.95, 1.05)
-		var de := NAISSANCE + g.randf_range(-0.08, 0.08)
+		var de := naissance + g.randf_range(-0.08, 0.08)
 		var ecart: float = x[2] * g.randf_range(0.8, 1.2)
-		var points: Array[Vector3] = [axe + d * souche.y * 0.80 + Vector3.UP * de, axe + d * (souche.y + 0.09) + Vector3.UP * (de + 0.26),
+		var points: Array[Vector3] = [axe + d * souche.y * 0.80 + Vector3.UP * de, axe + d * (souche.y + 0.09) + Vector3.UP * (de + monte),
 			axe + d * (souche.y + 0.12 + ecart * 0.40) + Vector3.UP * lerpf(de, haut, 0.62), axe + d * (souche.y + 0.12 + ecart) + Vector3.UP * haut]
 		var rayons: Array[float] = [0.046, 0.036, 0.026, 0.010]
 		var debut := a.pos.size()

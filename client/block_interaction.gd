@@ -83,6 +83,9 @@ var target_place: Variant = null
 var target_raft: Raft
 var raft_cell: Variant = null
 var raft_place: Variant = null
+## Case (Vector2i) du jeune arbre que le regard rencontre, ou null. On le traverse : le bloc visé, s'il
+## y en a un, est derrière.
+var young: Variant = null
 ## Bêtes affichées, et celle qu'on vise (beast) : jamais avec un bloc.
 var animal_field: AnimalField
 ## Rochers des filons affichés, et vrai si l'on en vise un (jamais avec un bloc ni
@@ -373,12 +376,15 @@ func _keeps_tree(f: Felling) -> bool:
 	return f.cells().any(is_kept_from_me)
 
 
-## Le tronc visé est celui d'un arbre qui ne tombera pas : pourquoi, ou "". Il se prend quand
-## même, et sa couronne restera en l'air : autant le savoir avant.
+## Le tronc visé est celui d'un arbre qui ne tombera pas : pourquoi. Il se prend quand même, et sa
+## couronne restera en l'air : autant le savoir avant. Sinon, ce qui repousse là (Repousses.mot_de),
+## que l'on vise la souche ou que l'on regarde le jeune arbre ; ou "".
 func tree_word() -> String:
 	var world := _world()
-	if target == null or world == null or world.get_block(target) != Blocks.LOG:
+	if world == null:
 		return ""
+	if target == null or world.get_block(target) != Blocks.LOG:
+		return Repousses.de(world).mot_de(young) if young != null and Repousses.de(world) != null else ""
 	_forget_zones()
 	if not _tree_words.has(target):
 		var said := ""
@@ -387,7 +393,9 @@ func tree_word() -> String:
 			var f := Felling.read(world.shape, world.edits, t)
 			if not f.leaves.is_empty(): # un tronc nu se prend de toute façon bloc par bloc
 				said = TREE_CARRIES_TEXT if f.carries else TREE_KEPT_TEXT if _keeps_tree(f) else ""
-		_tree_words[target] = said if not said.is_empty() else Repousses.mot_de(world, t)
+			if said.is_empty() and target == Vector3i(t.x, t.z, t.y) and not f.stands() and Repousses.de(world) != null:
+				said = Repousses.de(world).mot_de(Entames.cellule_de(t))
+		_tree_words[target] = said
 	return _tree_words[target]
 
 
@@ -595,6 +603,7 @@ func _update_target() -> void:
 	raft_cell = null
 	raft_place = null
 	aims_rock = false
+	young = null
 	var aimed_beast: AnimalView = null
 	var shown_on: ReliefMesh = null # carré de sol montré dont on vise un bloc
 	var touched_from: Variant = null # case d'où le rayon touche le bloc visé
@@ -655,6 +664,8 @@ func _update_target() -> void:
 			target_raft = null
 			raft_cell = null
 			raft_place = null
+		elif world.relief != null and Repousses.de(world) != null and float(ray[1]) > 0.0:
+			young = Repousses.de(world).jeune_vise(ray[0], forward, minf(ray[1], hidden_from))
 	_aim_at(aimed_beast)
 	_show_marker(touched_from, shown_on, -cam.global_transform.basis.z if cam != null else Vector3.FORWARD)
 
