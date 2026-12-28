@@ -13,6 +13,7 @@ func run() -> void:
 	t._test("terre : chaque sommet d'un trou a sa matière", _test_dressed)
 	t._test("terre : dans une falaise, une paroi creusée reste de la roche", _test_cliff_stays_rock)
 	t._test("terre : une motte posée est en terre du pied au dessus, qui reste vert", _test_mound_matter)
+	t._test("terre : près d'une veine, ce qu'on creuse ou pose garde son genre", _test_beside_vein)
 	t._test("terre : l'ombre vient avec la profondeur, jamais dans un trou d'un bloc", _test_shade)
 	t._test("terre : la peinture ne lit rien de plus pour un sol jamais touché", _test_paint_reads)
 
@@ -151,7 +152,8 @@ func _test_mound_matter() -> void:
 			var code := m.cells[i]
 			if not ReliefMesh.is_worked(m.cu2[i * 3]):
 				continue
-			kinds += int(m.cu2[i * 3] & 0xFF0000 != ReliefMesh.POSE)
+			for k in 3:
+				kinds += int(m.cu2[i * 3 + k] & 0xFF0000 != ReliefMesh.POSE)
 			var side := code >> 16
 			for k in 3:
 				var earth := ((m.cu2[i * 3 + k] >> 24) & 0xFF) / 255.0
@@ -161,10 +163,56 @@ func _test_mound_matter() -> void:
 				elif side != ReliefMesh.UP and side != ReliefMesh.DOWN and m.pos[i * 3 + k].y < h + 0.30:
 					low += 1
 					green += int(earth < 0.79)
-		t.check(low > 60 and green == 0 and kinds == 0, "%s : %d sommets du flanc, %d où l'herbe remonterait ; %d faces prises pour un trou"
+		t.check(low > 60 and green == 0 and kinds == 0, "%s : %d sommets du flanc, %d où l'herbe remonterait ; %d prises pour un trou"
 			% [Blocks.get_display_name(id), low, green, kinds])
 		if id == Blocks.GRASS:
 			t.check(top > 10 and bare == 0, "le dessus d'une motte d'herbe : %d milieux, %d en terre" % [top, bare])
+		# Le dessin qui s'allège est celui que l'on voit, de près aussi : il efface le genre des
+		# faces, et doit garder à part ce qu'on a posé (sinon la pierre a la couleur de l'argile).
+		var seen: PackedColorArray = m._tableaux_au_loin()[Mesh.ARRAY_COLOR]
+		var lost := 0
+		var wrong := 0
+		for i in m.cu2.size():
+			var placed := ReliefMesh.is_worked(m.cu2[i]) and m.cu2[i] & 0xFF0000 == ReliefMesh.POSE
+			lost += int(placed and seen[i].a < ReliefMesh.SIGNE_POSE * 0.9)
+			wrong += int(not placed and seen[i].a != m.col[i].a)
+		t.check(lost == 0 and wrong == 0, "%s, dans le dessin que l'on voit : %d sommets posés sans leur signe, %d qui l'ont à tort"
+			% [Blocks.get_display_name(id), lost, wrong])
+	t.check(FileAccess.get_file_as_string("res://client/allure/peint/relief.gdshader").contains("float posee = smoothstep(0.02, 0.05, COLOR.a);"),
+		"la peinture lit ce signe")
+
+
+## La roche noircit autour d'une veine : cette suie se dit au même endroit que le genre d'une
+## face remuée, et ne doit pas s'y mêler (de la terre posée y passerait pour un trou). Le sol
+## jamais touché, lui, garde la sienne.
+func _test_beside_vein() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var sites := 0
+	var mixed := 0
+	var worked := 0
+	var soot := 0
+	for i in 400 * 400:
+		if sites >= 6:
+			break
+		var out := WorldFeatures.ore_outcrop(shape, i % 400, i / 400)
+		if out.z <= 0:
+			continue
+		sites += 1
+		var key := Vector2i(floori((i % 400 + 0.5) * WS.ORE_CELL / 16.0), floori((i / 400 + 0.5) * WS.ORE_CELL / 16.0))
+		var m := ReliefMesh.new()
+		m.build(shape, _holes(shape, key, 40), key)
+		for f in m.cells.size():
+			var kind := m.cu2[f * 3 + 2] & 0xFF0000 # le milieu dit celui de la face
+			for k in 3:
+				var at := m.cu2[f * 3 + k] & 0xFF0000
+				if ReliefMesh.is_worked(kind):
+					worked += 1
+					mixed += int(at != kind)
+				else:
+					soot += int(at > 0 and at >> 16 <= ReliefMesh.SUIE)
+	t.check(sites == 6 and worked > 1500 and soot > 100 and mixed == 0,
+		"%d veines, %d sommets remués, %d noircis ; %d d'un autre genre que leur face" % [sites, worked, soot, mixed])
 
 
 ## La plus forte ombre d'un creux de `depth` blocs dans la colonne `at` (négatif : de la terre

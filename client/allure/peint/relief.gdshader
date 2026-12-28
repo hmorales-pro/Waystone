@@ -88,7 +88,7 @@ void fragment() {
 	float ourlet = 0.0;
 	float fond = 0.0;
 	float argile_ = divers.x;
-	float posee = step(0.5, divers.z) * step(divers.z, 0.95); // du sol posé (ReliefMesh.POSE), pas creusé
+	float posee = smoothstep(0.02, 0.05, COLOR.a); // du sol posé, pas creusé (ReliefMesh.SIGNE_POSE)
 	vec4 larges = vec4(0.5); // les grands coups de brosse d'une face remuée, puis les petits
 	vec4 fins = vec4(0.5);
 	vec3 marche = vec3(1.0);
@@ -120,7 +120,7 @@ void fragment() {
 		// grandes dents, et mange les angles ; sans elles, on verrait des carrés.
 		float plat = smoothstep(0.90, 0.985, n.y);
 		float brins = (dents.g - 0.46) * 1.5 + (t2.g - 0.5) * 0.7 - 0.06;
-		feston = mix(feston, brins * (divers.z > 0.5 ? 1.0 : 0.45), plat); // hors du trou, des dents, pas des taches
+		feston = mix(feston, brins * 0.45, plat);
 		float lisiere = dedans + feston * smoothstep(mix(0.03, 0.22, plat), mix(0.38, 0.32, plat), dedans) * (1.0 - smoothstep(mix(0.48, 0.70, plat), mix(0.64, 0.98, plat), dedans));
 		float net = clamp(fwidth(lisiere) * 0.8, 0.018, 0.25);
 		remue = smoothstep(0.5 - net, 0.5 + net, lisiere);
@@ -186,7 +186,7 @@ void fragment() {
 		laisse *= smoothstep(0.42, 0.60, texture(pinceau, monde.xz * 0.31).a * 0.65 + t2.g * 0.35);
 		clair = mix(clair, vec3(0.245, 0.170, 0.090), 0.55 * laisse * (1.0 - remue));
 		// Sous la surface, le sable est humide : un trou se voit de loin.
-		mouille = max(mouille, 0.42 * remue * step(0.95, divers.z) * smoothstep(0.45, 0.85, dedans));
+		mouille = max(mouille, 0.42 * remue * (1.0 - posee) * smoothstep(0.45, 0.85, dedans));
 		clair = mix(clair, sable_mouille * (0.95 + (t1.g - 0.5) * 0.12), mouille);
 	}
 
@@ -250,8 +250,9 @@ void fragment() {
 			float touche = mix(smoothstep(0.28, 0.64, larges.g * 0.45 + larges.b * 0.20 + fins.g * 0.35), smoothstep(0.36, 0.56, larges.g * 0.72 + larges.r * 0.20 + fins.g * 0.08), marque);
 			vec3 eclat = pierre_c * vec3(0.96, 0.98, 0.98) * mix(mix(vec3(0.88, 0.85, 0.89), vec3(0.82, 0.78, 0.80), marque), mix(vec3(1.07, 1.05, 1.01), vec3(1.14, 1.10, 1.04), marque), touche);
 			eclat *= marche;
-			// Posée ailleurs que dans sa falaise, elle est grise, comme dans la main.
-			eclat = mix(eclat, dot(eclat, vec3(0.30, 0.55, 0.15)) * vec3(0.98, 1.00, 1.06), 0.80 * posee * smoothstep(0.40, 0.75, dedans));
+			// Posée ailleurs que dans sa falaise, elle est grise, comme dans la main : le soleil la
+			// réchauffe assez pour qu'un gris juste passe pour de l'argile.
+			eclat = mix(eclat, dot(eclat, vec3(0.30, 0.55, 0.15)) * mix(vec3(0.78, 0.89, 1.00), vec3(0.92, 0.96, 0.96), allure_heure.z), 0.90 * posee * smoothstep(0.40, 0.75, dedans));
 			eclat = mix(COLOR.rgb, eclat, max(smoothstep(0.06, 0.15, dot(COLOR.rgb, vec3(0.30, 0.55, 0.15))), min(m.x * 8.0, 1.0)));
 			pierre_c = mix(pierre_c, eclat, taille / max(pierre, 0.004));
 		}
@@ -429,6 +430,6 @@ void fragment() {
 	// Sable mouillé : il renvoie le ciel.
 	float rasant = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	EMISSION = mix(peint_bas.rgb, peint_haut.rgb, 0.35) * mouille * (1.0 - fh) * (1.0 - pierre) * (0.03 + 0.26 * rasant);
-	EMISSION += COLOR.rgb * COLOR.a * mix(0.12, 0.45, allure_heure.z) + lueur_filon;
+	EMISSION += COLOR.rgb * max(COLOR.a - 0.06, 0.0) * mix(0.12, 0.45, allure_heure.z) + lueur_filon;
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
 }

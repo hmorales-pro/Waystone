@@ -78,6 +78,9 @@ const SUIE := 100
 ## grise, comme en main ; celle que l'on creuse a la couleur de sa falaise.
 const CREUSE := 255 << 16
 const POSE := 220 << 16
+## Le signe d'une face posée dans le dessin qui s'allège (_tableaux_au_loin) : la part de
+## lueur de sa couleur, trop faible pour se voir.
+const SIGNE_POSE := 0.06
 const SUIE_PERTE := Vector2(0.5, 0.2)
 ## Cases à sec que la nappe d'eau couvre encore, là où le sol montré est sous la mer (_rive).
 const GREVE := 24
@@ -246,15 +249,20 @@ func tableaux() -> Array:
 ## Le dessin du sol, prêt à s'alléger : de loin, deux sommets au même endroit n'en font
 ## plus qu'un, d'un côté ou de l'autre du bord d'un trou. Le genre d'une face creusée (1)
 ## y descendrait vers celui du pré (0) en passant par la roche noircie : un trait noir
-## autour de chaque trou. Rien n'y est noirci : 0 dit la même chose.
+## autour de chaque trou. Rien n'y est noirci : 0 dit la même chose, et ce qu'on a posé
+## se reconnaît à la lueur de sa couleur (SIGNE_POSE), qui descend vers 0 sans rien croiser.
 func _tableaux_au_loin() -> Array:
 	var a := tableaux()
 	if not ed.is_empty():
 		var parts := cu2.duplicate()
+		var teintes := col.duplicate()
 		for i in parts.size():
 			if is_worked(parts[i]):
+				if parts[i] & 0xFF0000 == POSE and teintes[i].a < SIGNE_POSE:
+					teintes[i] = Color(teintes[i], SIGNE_POSE)
 				parts[i] &= ~0xFF0000
 		a[Mesh.ARRAY_CUSTOM2] = parts.to_byte_array()
+		a[Mesh.ARRAY_COLOR] = teintes
 	return a
 
 
@@ -620,6 +628,7 @@ func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, 
 		pente *= part * _fp[m]
 		genre = POSE if m & 1 else CREUSE
 	m2 |= genre
+	var garde := 0xFF00FFFF if genre != 0 else 0xFFFFFFFF # sur une face remuée, son genre ; ailleurs, la suie
 	var m1 := _demi(_demi(c1_[lines[0]], c1_[lines[1]]), _demi(c1_[lines[2]], c1_[lines[3]]))
 	var um := Vector2(pente, creux * part)
 	# Le flanc de ce qu'on a posé est en terre jusqu'au pied : l'herbe pend de son dessus, elle
@@ -645,9 +654,9 @@ func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, 
 			cu0.append(d0_[k])
 			cu1.append(d1_[k])
 			if haut - fp_[k].y > (haut - bas) * 0.25 and haut > bas:
-				cu2.append(d2_[k] & 0xFFFFFF | genre | 0xFF << 24)
+				cu2.append(d2_[k] & 0xFFFF | genre | 0xFF << 24)
 			else:
-				cu2.append(d2_[k] | genre)
+				cu2.append(d2_[k] & garde | genre)
 
 
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
