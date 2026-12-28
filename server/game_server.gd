@@ -405,9 +405,11 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.load_dict(data)
 		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Parti à bord d'un radeau : il y revient, où que le radeau soit allé. Sinon,
-		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus.
+		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus ; dans un
+		# arbre qui a repoussé depuis : à côté.
 		if not _put_back_aboard(p) and waystone_keeper != null:
 			waystone_keeper.unstick(p)
+			grove_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -571,8 +573,8 @@ func request_break(pos: Vector3i, player_pos: Vector3) -> void:
 	if not _admit(&"request_break"):
 		return
 	_update_position(_sender(), player_pos)
-	if grove_keeper.fell_just_now(pos): # un coup parti avant de voir l'arbre tomber
-		_reject(_sender(), pos)
+	if grove_keeper.changed_just_now(pos): # un coup parti avant de voir l'arbre tomber, ou revenir
+		_reject_break(_sender(), pos)
 		return
 	handle_break(_sender(), pos)
 
@@ -720,6 +722,7 @@ func _physics_process(delta: float) -> void:
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
 		night_keeper.step(delta)
+		grove_keeper.step(delta)
 		if guard != null:
 			guard.tick(delta)
 
@@ -2195,10 +2198,7 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			if not found.is_empty():
 				journal_keeper.item_gained(p, found)
 	else:
-		_reject(peer_id, pos)
-		var guessed := Felling.first_taken(world.shape, world.edits, pos)
-		if guessed != pos:
-			_reject(peer_id, guessed) # c'est ce rondin-là qu'il avait ôté chez lui
+		_reject_break(peer_id, pos)
 		_block_refusal_message(peer_id, refusal)
 	block_action.emit(peer_id, "casser", pos, refusal)
 	return refusal
@@ -2265,25 +2265,40 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int, f: Felling) -> 
 ## ou contre un chunk qu'on ne sait pas lire (on y a peut-être pendu quelque chose) :
 ## personne ne le fait tomber d'un coup.
 func _keeps_tree(p: ServerPlayer, f: Felling) -> bool:
-	var t := f.tree
+	if tree_is_unread(f.tree):
+		return true
+	var cells := f.cells()
+	return cells.any(func(cell: Vector3i) -> bool: return bases.build_refusal(p.key, cell) != "") or tree_touches_stone(f.tree, cells)
+
+
+## Vrai si un morceau du monde qu'on ne sait pas lire est contre l'arbre `t`, ou à `under`
+## blocs sous son pied : on y a peut-être pendu, ou creusé, quelque chose.
+func tree_is_unread(t: Vector4i, under := 0) -> bool:
 	var out := WS.TREE_CROWN_RADIUS + 1
-	var lo := ChunkEdits.chunk_of(Vector3i(t.x - out, t.z, t.y - out))
+	var lo := ChunkEdits.chunk_of(Vector3i(t.x - out, t.z - under, t.y - out))
 	var hi := ChunkEdits.chunk_of(Vector3i(t.x + out, t.w + 1, t.y + out))
 	for x in range(lo.x, hi.x + 1):
 		for y in range(lo.y, hi.y + 1):
 			for z in range(lo.z, hi.z + 1):
 				if world.edits.is_locked(Vector3i(x, y, z)):
 					return true
-	# Aucune zone de pierre sur ses colonnes (presque toujours) : ne pas la chercher bloc par bloc.
+	return false
+
+
+## Vrai si l'un des blocs `cells` de l'arbre `t` est dans la zone d'une pierre de chemin.
+func tree_touches_stone(t: Vector4i, cells: Array[Vector3i]) -> bool:
+	if waystone_keeper.state == null:
+		return false
+	# Aucune zone sur ses colonnes (presque toujours) : ne pas la chercher bloc par bloc.
+	var out := WS.TREE_CROWN_RADIUS + 1
 	var around := Rect2i(t.x - out, t.y - out, 2 * out + 1, 2 * out + 1)
-	var stone_near: bool = waystone_keeper.state != null \
-		and waystone_keeper.state.guard_rects().any(func(r: Rect2i) -> bool: return r.intersects(around))
-	return f.cells().any(func(cell: Vector3i) -> bool:
-		return bases.build_refusal(p.key, cell) != "" or stone_near and waystone_keeper.build_refusal(cell) != "")
+	return waystone_keeper.state.guard_rects().any(func(r: Rect2i) -> bool: return r.intersects(around)) \
+		and cells.any(func(cell: Vector3i) -> bool: return waystone_keeper.build_refusal(cell) != "")
 
 
-## Vers où tombe l'arbre `t` que `p` vient d'abattre (Felling.way) : ni sur une
-## construction, ni sur quelqu'un, une bête ou un radeau ; sur un autre arbre, faute de mieux.
+## Vers où tombe l'arbre `t` (Felling.way) que `p` vient d'abattre, ou qui se couche à son
+## passage (GroveKeeper) : ni sur une construction, ni sur quelqu'un, une bête ou un radeau ;
+## sur un autre arbre, faute de mieux.
 func _fall_way(p: ServerPlayer, t: Vector4i) -> int:
 	var reach := t.w - t.z + WS.TREE_CROWN_RADIUS + 2 # de son pied au bout de sa couronne, et un peu plus
 	var folk: Array[Vector3] = []
@@ -2482,6 +2497,14 @@ func _set_block(pos: Vector3i, block_id: int) -> void:
 func _reject(peer_id: int, pos: Vector3i) -> void:
 	if peer_id != WS.SERVER_PEER_ID and players.has(peer_id) and World.is_inside_world(pos):
 		game.receive_block_change.rpc_id(peer_id, pos, world.get_block(pos))
+
+
+## De même pour un coup en `pos` : sur un arbre, c'est un autre rondin qu'il avait ôté chez lui.
+func _reject_break(peer_id: int, pos: Vector3i) -> void:
+	_reject(peer_id, pos)
+	var guessed := Felling.first_taken(world.shape, world.edits, pos)
+	if guessed != pos:
+		_reject(peer_id, guessed)
 
 
 func _send_inventory(p: ServerPlayer) -> void:

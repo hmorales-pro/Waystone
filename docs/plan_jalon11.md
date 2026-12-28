@@ -1235,7 +1235,7 @@ l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; l
   feuilles posées que là où son dessin ne montre plus rien.
 - L'encoche s'ouvre d'un seul côté, celui du premier coup, de 15 à 50 % du tronc : le serveur le garde
   en mémoire, qui arrive après voit un côté tiré de la case de l'arbre. Le jour de la chute se garde
-  dans `world.json` (`felled`), pour la repousse, qui n'est pas faite.
+  dans `world.json` (`felled`), pour la repousse (plus bas).
 
 **Sortir de l'eau** (`client/hoist.gd`). On nage contre le bord, et l'on se hisse, en 0,5 à 0,9 s ;
 Espace fait la même chose, et d'une brassée d'un radeau, sans même le regarder. Jusqu'à 1,8 bloc au-dessus
@@ -1257,8 +1257,45 @@ les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À
 | en pause, à plusieurs | il remonte seul | il remonte seul |
 | en mode photo | retenu | il passe ; au dernier tiers, le mode se ferme |
 
-Pas faits, pour des livraisons à part : l'arbre qui repousse de sa souche ; la houle, le fond de la mer
-et ses poissons.
+**L'arbre qui repousse** (livraison 2, protocole 42 ; `world/regrowth.gd`, `server/grove_keeper.gd`).
+Sa souche laissée, un arbre abattu revient : des tiges le lendemain, un jeune arbre le jour d'après,
+l'arbre entier le troisième. Prendre la souche, c'est dire non. Les arbres abattus par les versions déjà
+en ligne repoussent aussi : leur jour était noté.
+
+Le jour venu, il attend tant que l'une de ces lignes est vraie (la première dit pourquoi), puis il revient :
+
+| Dans l'ordre | Ce qui se passe |
+|---|---|
+| la souche n'est plus là | son jour s'oublie, plus rien ne reviendra |
+| un de ses blocs, ou la terre sous lui, est dans un chunk qu'on ne sait pas lire | il attend |
+| quelque chose est posé dans une de ses cases, contre son tronc ou sur sa cime | il attend, à l'état de tiges |
+| un de ses blocs est dans la zone d'une pierre de chemin | il attend |
+| un de ses blocs est dans une base dont celui qui l'a abattu n'est pas membre (personne de connu : toute base) | il attend |
+| un joueur, ou un radeau même échoué, est dans ses colonnes | il attend |
+| la terre sous la souche est creusée | il attend |
+| un autre arbre vient de revenir à ce passage | au passage suivant, une seconde après |
+
+Tous ses blocs d'origine reviennent d'un coup, et plus rien n'en est gardé dans la sauvegarde. Une bête
+ne le retient pas : elle s'écarte, comme d'un bloc posé. Ni une pierre de passage posée contre la
+souche : l'arrivée contourne le tronc.
+
+Ce que cela rapporte : *n* − 1 rondins (3 à 5) et 4 feuillages au plus par arbre, une fois tous les
+trois jours du monde, soit une heure de jeu, ou un peu plus d'une demi-heure en dormant toutes les nuits.
+Une forêt porte déjà un arbre sur quatre cases de cinq (six blocs sur six), qui en donnent autant tout de
+suite : garder ses souches n'enrichit pas, c'est le pays qui se referme derrière soi. Le glanage garde
+son plafond d'une journée.
+
+**Les couronnes suspendues** des mondes d'avant (le bas du tronc pris bloc par bloc) se couchent toutes
+seules quand un joueur passe à moins de vingt blocs, une toutes les trois secondes au plus, à l'opposé de
+lui ; personne n'y gagne rien, et celle qui a encore sa souche repoussera. Jamais dans une base, quelle
+qu'elle soit, ni dans la zone d'une pierre, ni si elle porte quelque chose ou abrite un ouvrage, ni sur
+quelqu'un : une couronne gardée exprès au-dessus d'un banc y reste.
+
+Mesuré (`_test_cost` de `tests/regrow_tests.gd`, machine partagée), un passage par seconde : 0,02 à
+0,03 ms quand rien n'est mûr, avec 0, 100 ou 2 000 souches ; 1,6 ms une seule fois, le jour où les
+2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 3 ms pour en rendre un.
+
+Pas faits, pour des livraisons à part : la houle, le fond de la mer et ses poissons.
 
 ## 5. Performances
 

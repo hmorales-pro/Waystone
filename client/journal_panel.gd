@@ -67,6 +67,7 @@ const GESTURE_ICONS := {
 	Journal.WELCOME_GUEST: Blocks.WORKBENCH,
 	Journal.RELIGHT_STONE: Blocks.WAYSTONE_LIT,
 	Journal.PASS_STONE: Blocks.PASSAGE_STONE,
+	Journal.STUMP: Blocks.LOG,
 	Journal.TEND_ANIMAL: "waystone:feather",
 	Journal.SHOO_ANIMAL: "waystone:shed_antler",
 	Journal.FEED_ANIMAL: "waystone:berries",

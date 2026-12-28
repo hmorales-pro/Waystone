@@ -272,6 +272,11 @@ const GROVE_SHOOTS_DAYS := 1
 const GROVE_YOUNG_DAYS := 2
 const GROVE_BACK_DAYS := 3
 const GROVE_YOUNG_SIZE := 0.60
+## Une couronne que plus rien ne tient (le bas du tronc pris un jour, avant que les arbres ne
+## tombent) se couche d'elle-même quand un joueur passe à moins de GROVE_WAKE blocs de son
+## tronc ; une toutes les GROVE_FALL_EVERY secondes au plus.
+const GROVE_WAKE := 20
+const GROVE_FALL_EVERY := 3.0
 ## Rendu à moins de GROVE_GROW_NEAR blocs du joueur, il grandit en GROVE_GROW_SECONDS secondes ;
 ## plus loin, il est là.
 const GROVE_GROW_NEAR := 40.0
