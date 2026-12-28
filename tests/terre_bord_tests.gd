@@ -10,6 +10,7 @@ const Greve := preload("res://client/allure/peint/greve.gd")
 ## Un brin, ou ce qui retombe, plus loin que cela du sol montré se verrait (blocs).
 const BLADE_GAP := 0.1
 const CHIP_GAP := 0.06
+const FILM := 0.05 # blocs : moins d'eau que cela sur le sable ne se voit pas
 
 var t: Object
 
@@ -24,6 +25,7 @@ func run() -> void:
 	t._test("terre : les pierres d'une tranchée posées sur le sol montré", _test_trench_stones)
 	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
 	t._test("terre : entre un ouvrage et le sol, pas un doigt d'écart", _test_no_gap)
+	t._test("terre : au bord d'un trou de la grève, l'eau s'arrête où s'arrête le sol", _test_shore_water)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 	t._test("terre : une souche dit à son pinceau où est son pied, seule ou rangée", _test_roots)
@@ -154,6 +156,72 @@ func _test_no_gap() -> void:
 				open += 1
 				apart += int(not held.has(e[0])) + int(not held.has(e[1]))
 		t.check(open >= 4 and apart == 0 and loose == 0, "%s : %d bords du sol contre l'ouvrage, %d bouts sans coin tenu, %d coins tenus hors de la grille" % [name, open, apart, loose])
+
+
+## Un trou d'un bloc dans le sable mouillé : au-dessus de lui, pas d'eau ; sur le sable d'à
+## côté, elle est toujours là partout où il est montré sous la mer.
+func _test_shore_water() -> void:
+	ReliefMesh.prepare()
+	var before := ReliefMesh._nappe
+	ReliefMesh._nappe = true
+	var holes := 0
+	var hanging := 0
+	var missing := 0
+	var wet := 0
+	for world_seed: int in [123, 1234]:
+		var shape := WorldShape.new(world_seed)
+		for i in 400:
+			var key := Vector2i(i % 20, i / 20) * (WS.WORLD_SIZE / ReliefMesh.SIZE / 20)
+			var hole := _wet_sand(shape, key)
+			if hole == Vector3i.ZERO:
+				continue
+			holes += 1
+			var relief := ReliefMesh.new()
+			relief.build(shape, _worked(shape, hole, [[Vector3i.ZERO, Blocks.AIR]]), key)
+			for k in 441:
+				var x := hole.x - 1.0 + (k % 21 + 0.43) / 7.0 # jamais sur la diagonale d'une case
+				var z := hole.z - 1.0 + (k / 21 + 0.61) / 7.0
+				var ground := relief.foothold(x, z, INF)
+				if ground == null: # le sol du carré voisin
+					continue
+				var on_sand := ground.is_top and ground.cell.y == relief.hauteur(ground.cell.x - relief.x0, ground.cell.z - relief.z0) - 1 \
+					and Vector2i(ground.cell.x, ground.cell.z) != Vector2i(hole.x, hole.z)
+				var water := _under_water(relief, x - relief.x0, z - relief.z0)
+				hanging += int(water and not on_sand)
+				if on_sand and ground.y < WS.SEA_LEVEL - FILM:
+					wet += 1
+					missing += int(not water)
+	ReliefMesh._nappe = before
+	t.check(holes >= 10 and hanging == 0, "%d trous au bord de l'eau : %d points d'eau en l'air" % [holes, hanging])
+	t.check(wet > 100 and missing == 0, "le sable mouillé autour : %d points, %d sans eau" % [wet, missing])
+
+
+## Dans le carré `key`, une case de sol au ras de la mer, à deux pas au moins du large, dont
+## une voisine se montre sous l'eau : là où le bord d'un trou rencontre la nappe.
+func _wet_sand(shape: WorldShape, key: Vector2i) -> Vector3i:
+	var relief := ReliefMesh.new()
+	relief.read(shape, ChunkEdits.new(), key.x * ReliefMesh.SIZE, key.y * ReliefMesh.SIZE, ReliefMesh.SIZE)
+	for lz in range(1, ReliefMesh.SIZE - 1):
+		for lx in range(1, ReliefMesh.SIZE - 1):
+			if relief.hauteur(lx, lz) != WS.SEA_LEVEL or ShownGround.NEAR.any(func(d: Vector2i) -> bool: return relief._en_eau(lx + d.x, lz + d.y)):
+				continue
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if relief._rive(shape, lx + d.x, lz + d.y):
+					return Vector3i(relief.x0 + lx, WS.SEA_LEVEL - 1, relief.z0 + lz)
+	return Vector3i.ZERO
+
+
+## Vrai si la nappe d'eau du carré passe au-dessus du point (x, z).
+func _under_water(relief: ReliefMesh, x: float, z: float) -> bool:
+	var p := Vector2(x, z)
+	for i in range(0, relief.wpos.size(), 3):
+		var a := relief.wpos[i]
+		var b := relief.wpos[i + 1]
+		var c := relief.wpos[i + 2]
+		if a.y == WS.SEA_LEVEL and b.y == a.y and c.y == a.y \
+				and Geometry2D.point_is_inside_triangle(p, Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(c.x, c.z)):
+			return true
+	return false
 
 
 # --- L'herbe ----------------------------------------------------------------------------

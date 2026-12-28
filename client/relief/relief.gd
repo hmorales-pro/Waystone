@@ -1026,12 +1026,13 @@ func _eau(shape: WorldShape) -> void:
 	la.resize(SIZE * SIZE)
 	for lz in SIZE:
 		for lx in SIZE:
-			var i := (lz + MARGIN) * w + lx + MARGIN
-			var eau := h_[i] <= haut
-			if edited_cols.has(i):
-				var dessus := _id(lx, haut + 1, lz)
-				eau = _id(lx, haut, lz) == Blocks.WATER and (dessus == Blocks.AIR or _opaque[dessus] == 0)
-			la[lz * SIZE + lx] = 1 if eau or (_rive(shape, lx, lz) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz))) else 0
+			if _en_eau(lx, lz):
+				la[lz * SIZE + lx] = 1
+			elif _rive(shape, lx, lz) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz)):
+				if _touche_un_trou(lx, lz):
+					_nappe_au_bord(lx, lz)
+				else:
+					la[lz * SIZE + lx] = 1
 	for lz in SIZE:
 		for lx in SIZE:
 			if la[lz * SIZE + lx] == 0:
@@ -1062,6 +1063,67 @@ static func _rangee(la: PackedByteArray, lx: int, lz: int, dx: int) -> bool:
 		if la[lz * SIZE + x] == 0:
 			return false
 	return true
+
+
+## Vrai si la colonne (lx, lz) a de l'eau à découvert au ras de la mer.
+func _en_eau(lx: int, lz: int) -> bool:
+	var haut := WS.SEA_LEVEL - 1
+	var i := (lz + MARGIN) * w + lx + MARGIN
+	if not edited_cols.has(i):
+		return h_[i] <= haut
+	return _id(lx, haut, lz) == Blocks.WATER and _opaque[_id(lx, haut + 1, lz)] == 0
+
+
+## Vrai si un joueur a ouvert la colonne (lx, lz) au ras de la mer : un trou à sec, l'eau
+## n'y coule pas.
+func _troue(lx: int, lz: int) -> bool:
+	var id: int = ed.get(Vector3i(x0 + lx, WS.SEA_LEVEL - 1, z0 + lz), Blocks.WATER)
+	return id != Blocks.WATER and _opaque[id] == 0
+
+
+## Vrai si la colonne (lx, lz) touche un tel trou, même par un coin.
+func _touche_un_trou(lx: int, lz: int) -> bool:
+	if not edited_cols.has((lz + MARGIN) * w + lx + MARGIN):
+		return false
+	for d in NEAR:
+		if _troue(lx + d.x, lz + d.y):
+			return true
+	return false
+
+
+## La nappe d'une case de grève au bord d'un trou : elle s'arrête où s'arrête le sol
+## montré, dont la lèvre a reculé ; le carré entier laisserait un ruban d'eau en l'air
+## dans le trou. Un coin que touche aussi l'eau du large garde sa place, comme elle.
+func _nappe_au_bord(lx: int, lz: int) -> void:
+	var y := h_[(lz + MARGIN) * w + lx + MARGIN] - 1
+	var r := PackedInt32Array()
+	for o: Vector3i in RING[UP]:
+		r.append(_coin(lx + o.x, y + o.y, lz + o.z))
+	var bord := PackedVector3Array()
+	var tour := _outline(_key(lx, y, lz), UP, r)
+	var k := 0
+	for q in tour:
+		var ici := Vector3(fp_[q].x, WS.SEA_LEVEL, fp_[q].z)
+		var a: Vector3i = RING[UP][k & 3]
+		if k < 4 and q == r[k]:
+			k += 1
+			var trou := false
+			var large := false
+			for m in 4:
+				var cx := lx + a.x - (m & 1)
+				var cz := lz + a.z - (m >> 1)
+				trou = trou or _troue(cx, cz)
+				large = large or _en_eau(cx, cz)
+			bord.append(ici if trou and not large else Vector3(lx + a.x, WS.SEA_LEVEL, lz + a.z))
+		else: # le milieu d'un côté : seul celui du trou n'est partagé avec aucune nappe
+			var avant: Vector3i = RING[UP][k - 1]
+			if _troue(lx + a.x + avant.x - 1, lz + a.z + avant.z - 1):
+				bord.append(ici)
+	var milieu := Vector3(lx + 0.5, WS.SEA_LEVEL, lz + 0.5)
+	for i in bord.size():
+		wpos.append(bord[i - 1])
+		wpos.append(bord[i])
+		wpos.append(milieu)
 
 
 # --- Requêtes ponctuelles -------------------------------------------------------
