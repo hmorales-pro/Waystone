@@ -830,7 +830,7 @@ func _assign(riddle: String, biome: int, rank: Callable) -> void:
 	keys.sort()
 	for key: String in keys:
 		var s: Waystones.Stone = state.stones[key]
-		if s.lit or s.found or s.biome != wanted or not s.riddle.is_empty() or not _can_relight(s):
+		if s.lit or s.found or s.biome != wanted or not s.riddle.is_empty() or s.unread.has("riddle") or not _can_relight(s):
 			continue
 		var r: float = rank.call(s)
 		if r < best_rank:

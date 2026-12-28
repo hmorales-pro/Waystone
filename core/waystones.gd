@@ -305,7 +305,10 @@ static func _stone_from(key: Variant, v: Variant) -> Stone:
 	s.lit_by = str(d.get("lit_by", ""))
 	s.lit_day = _int(d.get("lit_day"), 0)
 	s.fragment = str(d.get("fragment", ""))
-	s.riddle = str(d.get("riddle", ""))
+	if d.get("riddle", "") is String:
+		s.riddle = d.get("riddle", "")
+	else: # d'une forme inconnue : l'offrande, et le champ reste tel quel
+		s.unread["riddle"] = SaveData.as_read(d["riddle"])
 	_read_vein(s, d)
 	s.extra = SaveData.unknown_fields(d, STONE_KNOWN_KEYS)
 	return s

@@ -252,6 +252,14 @@ func _test_old_world() -> void:
 		and s.to_save()["riddle"] == "waystone:riddle.later", "énigme inconnue : son offrande, et la clé reste")
 	t._stop_server_only()
 
+	# Écrite autrement par une version plus récente : pareil, et le champ reste tel quel.
+	_rewrite(func(d: Dictionary) -> void: d["stones"][left[0]]["riddle"] = {"cle": "waystone:riddle.later", "pas": 2})
+	server = t._start_server_only()
+	s = server.waystone_keeper.state.stones[left[0]]
+	t.check(not Waystones.has_riddle(s) and server.waystone_keeper.offer_refusal(p, s.key).begins_with("Il faut")
+		and str(s.to_save()["riddle"]) == str({"cle": "waystone:riddle.later", "pas": 2}), "énigme d'une autre forme : son offrande, et le champ reste")
+	t._stop_server_only()
+
 	# Un monde d'une pose plus récente n'en reçoit pas ; un fichier illisible n'est pas réécrit.
 	_rewrite(func(d: Dictionary) -> void:
 		d["layout_version"] = WS.WAYSTONE_LAYOUT_VERSION + 1
