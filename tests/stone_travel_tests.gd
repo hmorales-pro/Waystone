@@ -27,6 +27,7 @@ func run() -> void:
 	await t._test_async("voyage entre pierres : option éteinte, rien ne change", _test_off)
 	await t._test_async("voyage entre pierres : en partie, aller et retour", _test_play)
 	await t._test_async("voyage entre pierres : en partie, en cubes", _test_play.bind(false))
+	await t._test_async("voyage entre pierres : une pierre à énigme, endormie puis rallumée", _test_riddle_stone)
 
 
 ## Les clés des pierres du monde, dans l'ordre.
@@ -387,4 +388,69 @@ func _play_there_and_back() -> void:
 	t._teleport(player, player.global_position + Vector3(20, 0, 0))
 	await t._frames(2)
 	t.check(not hud.travel_panel.visible, "loin d'elle : fermée")
+	v._leave()
+
+
+## Une pierre à énigme et le voyage : endormie, E lit sa gravure et rien d'autre ; rallumée
+## par son énigme, on en part et l'on y arrive comme de toute pierre.
+func _test_riddle_stone() -> void:
+	if not await v._play():
+		return
+	var game: Node = t._game
+	var server: GameServer = game.server
+	var hud: Hud = game.hud
+	var player: Player = game.local_player
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	server.rules().overrides[KEY] = true
+	game.world_rules.overrides[KEY] = true
+	var keys := _two_lit(server)
+	var ws := server.waystone_keeper.state
+	# Une pierre qui dort, d'où un chemin de mousse peut aller à l'eau.
+	var key := ""
+	for k in _keys(server):
+		var one: Waystones.Stone = ws.stones[k]
+		if key.is_empty() and not one.lit and StoneRiddles.has_way(server.waystone_keeper._can_hold_moss, server.waystone_keeper._is_water, Vector2i(one.pos.x, one.pos.z)):
+			key = k
+	t.check(not key.is_empty(), "une pierre près de l'eau")
+	if key.is_empty():
+		v._leave()
+		return
+	var stone: Waystones.Stone = ws.stones[key]
+	stone.riddle = StoneRiddles.MOSS_PATH
+	server.waystone_keeper.broadcast(key, "moved")
+	server.journal_keeper.note(me, Journal.PIERRES, key, {})
+	await t._frames(3)
+	hud.close_everything()
+	await _go_to_foot(key)
+	game._settled = true
+	await _face(key)
+	t.check(player.targeted_stone() == key and hud.hint() == [Hud._gesture(["interact"], "lire la gravure")], "endormie : « %s »" % hud.hint_text())
+	player.interact()
+	await t._frames(2)
+	t.check(not hud.travel_panel.visible and hud.text_card().size() == 2 and hud.text_card()[1].contains(StoneRiddles.GRAVURES[StoneRiddles.MOSS_PATH]), "E : sa gravure, pas la liste (%s)" % [hud.text_card()])
+	t.check(server.handle_waystone_travel(me.peer_id, key, keys[0]) == TravelKeeper.STONE_ASLEEP, "on n'en part pas")
+	t.check(not game.passages.stone_places(keys[0]).any(func(p: Dictionary) -> bool: return p["key"] == key), "ni n'y va")
+	# La nuit, de la mousse à son pied et de l'eau contre elle : l'énigme, en vrai.
+	server.world_time = floorf(server.world_time) + 0.95
+	var foot: Vector3i = Passages.stone_foot(ws, key, server.world.get_block, server._is_clear_of_rafts, server.travel_keeper._floor_gap)
+	var side := foot + (foot - stone.pos) * 2
+	server.world.apply_block_change(side, Blocks.GLOWMOSS)
+	server.world.apply_block_change(side + Vector3i.DOWN, Blocks.WATER)
+	server.waystone_keeper.player_sampled(me)
+	await t._frames(3)
+	t.check(stone.lit and game.waystones.stones[key].lit, "l'énigme la rallume")
+	hud.close_everything()
+	await _face(key)
+	t.check(hud.hint() == [Hud._gesture(["interact"], "relire la pierre, ou voyager")], "aussitôt : « %s »" % hud.hint_text())
+	player.interact()
+	await t._frames(2)
+	t.check(hud.travel_panel.visible and hud.travel_panel.get_row(0, keys[0]) != null and hud.travel_panel.read_button() != null, "E : « Où aller ? », « Relire la pierre » en tête")
+	hud.close_everything()
+	t.check(game.passages.stone_places(keys[0]).any(func(p: Dictionary) -> bool: return p["key"] == key), "elle est un lieu où aller")
+	me.last_move_ms = -1
+	t.check(server.handle_waystone_travel(me.peer_id, key, keys[0]) == "", "on en part")
+	await t._frames(3)
+	me.last_move_ms = -1
+	me.position = Vector3(ws.stones[keys[0]].pos) + Vector3(1.5, 0, 0.5)
+	t.check(server.handle_waystone_travel(me.peer_id, keys[0], key) == "" and _beside(me.position, stone.pos, 1), "on y revient")
 	v._leave()

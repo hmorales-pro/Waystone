@@ -736,7 +736,8 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
 		vein_field.wake(key)
-	if event == "lit" and local_player != null \
+	# Une énigme résolue ne pose rien : pas de geste d'offrande.
+	if event == "lit" and local_player != null and not StoneRiddles.is_known(stone.riddle) \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
 	if event == "revealed" and local_player != null:
@@ -814,6 +815,9 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
 func receive_message(text: String) -> void:
+	if StoneRiddles.is_told(text):
+		hud.show_text_card(StoneRiddles.CARD_TITLE, text) # il vient de la demander (E)
+		return
 	hud.notify_message(text)
 
 
