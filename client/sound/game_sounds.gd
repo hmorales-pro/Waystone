@@ -147,9 +147,3 @@ func inventory_received() -> void:
 
 func hurt() -> void:
 	field.play_flat(SoundCatalog.PREFIX + "body.fall")
-
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_IN:
-		if SoundSettings.is_on():
-			SoundMixer.set_away(what == NOTIFICATION_APPLICATION_FOCUS_OUT)

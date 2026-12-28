@@ -38,7 +38,7 @@ func _ready() -> void:
 	_most = VisualSettings.get_value("sound_voices")
 	if SoundSettings.is_on():
 		SoundMixer.ensure()
-		SoundBank.start()
+		SoundKeeper.ensure(get_tree())
 
 
 ## Où sont les oreilles : la caméra.
@@ -58,7 +58,7 @@ func play(key: String, at: Vector3, boost_db := 0.0) -> bool:
 		return false
 	if not SoundSettings.is_on():
 		return _note(key, at)
-	var stream := SoundBank.pick(key)
+	var stream := SoundBank.pick(key) if is_inside_tree() else null # la scène s'en va : plus un son
 	if stream == null:
 		return false
 	var v := _free(_voices, _most, func() -> Node: return AudioStreamPlayer3D.new()) as AudioStreamPlayer3D
@@ -79,7 +79,7 @@ func play_flat(key: String, boost_db := 0.0) -> bool:
 		return false
 	if not SoundSettings.is_on():
 		return _note(key, null)
-	var stream := SoundBank.pick(key)
+	var stream := SoundBank.pick(key) if is_inside_tree() else null # la scène s'en va : plus un son
 	if stream == null:
 		return false
 	var v := _free(_flats, FLAT_VOICES, func() -> Node: return AudioStreamPlayer.new()) as AudioStreamPlayer

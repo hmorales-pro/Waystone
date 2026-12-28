@@ -20,6 +20,7 @@ func run() -> void:
 	t._test("son : ce qui est gardé se relit, et se refait s'il est abîmé", _test_cache)
 	t._test("son : les volumes, du profil aux bus", _test_settings)
 	t._test("son : rien hors de client/, rien dans les règles", _test_borders)
+	await t._test_async("son : au premier lancement, le jeu avance et se ferme pendant le calcul ; la fenêtre revenue, il s'entend", _test_launch)
 	t._test("son : l'air de chaque contrée, le jour, la nuit, dessous", _test_air)
 	t._test("son : la voix d'une bête, jamais un cri", _test_beasts)
 	t._test("son : les pierres chantent de plus en plus", _test_stones)
@@ -117,11 +118,34 @@ func _test_settings() -> void:
 
 
 func _test_borders() -> void:
-	var words := ["AudioStream", "AudioServer", "SoundField", "SoundBank", "SoundMixer", "GameSounds"]
+	var words := ["AudioStream", "AudioServer", "SoundField", "SoundBank", "SoundKeeper", "SoundMixer", "GameSounds"]
 	for dir: String in ["core", "server", "world", "vehicles"]:
 		for path: String in _scripts("res://" + dir):
 			var text := FileAccess.get_file_as_string(path)
 			t.check(not words.any(func(w: String) -> bool: return text.contains(w)), "%s ne connaît pas le son" % path)
+
+
+## Un vrai programme, qui calcule ses sons (tests/sound_peer.gd) : rien de gardé dans son
+## dossier de données, à lui.
+func _test_launch() -> void:
+	const PATIENCE := 40.0
+	var mine := "sons-%d" % OS.get_process_id()
+	var said := OS.get_user_data_dir().path_join("essai_sons.log")
+	DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir())
+	var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--log-file", said, "-s", "tests/sound_peer.gd", "--", "--son=oui", "--donnees=" + mine])
+	var start := Time.get_ticks_msec()
+	while OS.is_process_running(pid) and Time.get_ticks_msec() - start < PATIENCE * 1000.0:
+		await t.create_timer(0.1).timeout
+	var closed := not OS.is_process_running(pid)
+	var code := OS.get_process_exit_code(pid) if closed else -1
+	if not closed:
+		OS.kill(pid)
+	var text := FileAccess.get_file_as_string(said)
+	t.check(text.contains("SONS : il se ferme"), "il va jusqu'au bout (%s)" % text.right(600))
+	t.check(closed and code == 0, "et se ferme, le calcul en cours (%s, code %d) : %s" % ["fermé" if closed else "encore là, arrêté de force", code, text.right(600)])
+	DirAccess.remove_absolute(said)
+	t._remove_dir(OS.get_data_dir().path_join(t.DATA_DIR).path_join(mine))
 
 
 func _scripts(dir: String) -> Array[String]:
