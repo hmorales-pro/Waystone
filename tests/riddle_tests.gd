@@ -261,9 +261,15 @@ func _test_old_world() -> void:
 	# Un monde d'une pose plus récente n'en reçoit pas ; un fichier illisible n'est pas réécrit.
 	_rewrite(func(d: Dictionary) -> void:
 		d["layout_version"] = WS.WAYSTONE_LAYOUT_VERSION + 1
-		d["stones"][left[0]].erase("riddle"))
+		for e: Dictionary in d["stones"].values():
+			e.erase("riddle")
+			e["found"] = false)
 	server = t._start_server_only()
 	t.check(_riddled(server, StoneRiddles.MOSS_PATH) == null, "pose plus récente : aucune énigme donnée")
+	t._stop_server_only()
+	_rewrite(func(d: Dictionary) -> void: d["layout_version"] = WS.WAYSTONE_LAYOUT_VERSION)
+	server = t._start_server_only()
+	t.check(_riddled(server, StoneRiddles.MOSS_PATH) != null, "la même pose, connue : une énigme")
 	t._stop_server_only()
 	t._ws_store_file("{ cassé")
 	server = t._start_server_only()

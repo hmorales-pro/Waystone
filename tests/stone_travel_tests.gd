@@ -436,7 +436,12 @@ func _test_riddle_stone() -> void:
 	var side := foot + (foot - stone.pos) * 2
 	server.world.apply_block_change(side, Blocks.GLOWMOSS)
 	server.world.apply_block_change(side + Vector3i.DOWN, Blocks.WATER)
+	var only_it := Journal.new()
+	only_it.note(Journal.PIERRES, key, {})
+	t.check(Hud.stone_piste(only_it, game.waystones, null).is_empty(), "la piste ne lui invente pas d'offrande")
+	player.avatar.play_gesture(WS.GESTURE_DIG)
 	server.waystone_keeper.player_sampled(me)
+	t.check(player.avatar.current_gesture() == WS.GESTURE_DIG, "il ne pose rien : pas de geste d'offrande")
 	await t._frames(3)
 	t.check(stone.lit and game.waystones.stones[key].lit, "l'énigme la rallume")
 	hud.close_everything()
