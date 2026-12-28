@@ -22620,6 +22620,12 @@ func _test_game_cursor() -> void:
 	button.disabled = true
 	GameCursor._shape(button)
 	check(button.mouse_default_cursor_shape == Control.CURSOR_ARROW, "un bouton éteint garde la flèche")
+	# Un panneau ôté puis remis repasse avec ses boutons : branché deux fois, Godot dirait une erreur.
+	var cursor := GameCursor.new()
+	for again in 2:
+		cursor._point_at(button)
+	check(button.mouse_entered.get_connections().size() == 1, "un bouton remis n'est branché qu'une fois")
+	cursor.free()
 	button.free()
 
 

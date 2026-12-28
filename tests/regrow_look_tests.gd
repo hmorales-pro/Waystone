@@ -7,8 +7,9 @@ const NONE := Regrowth.Stage.NONE
 const SHOOTS := Regrowth.Stage.SHOOTS
 const YOUNG := Regrowth.Stage.YOUNG
 
-## Un arbre rendu, chez l'hôte (ms) : au-delà, l'image saute.
-const COST_MAX := 6.0
+## Un arbre rendu, chez l'hôte (ms, au milieu) : 4,5 sur une machine tranquille, 11 à 13 quand les filons
+## relisaient tous leurs rochers à chacun de ses blocs. Deux essais à la fois ralentissent tout.
+const COST_MAX := 8.0
 
 const F := JeuneArbre.Forme
 const PEINT := "res://client/allure/peint/allure.gd"
@@ -711,6 +712,13 @@ func _test_cost() -> void:
 			break
 	t.check(near.size() >= 8 and ms[ms.size() / 2] < COST_MAX, "rendre un arbre : %.2f ms, moins de %.0f" % [ms[ms.size() / 2], COST_MAX])
 	await until(func() -> bool: return forest.is_idle())
+	# L'hôte parti, le joueur s'en va avant la partie : l'allure n'y touche plus (sinon, SCRIPT ERROR).
+	var look: Allure = VisualSettings.allure()
+	t.check(look.get("_jeu") == t._game, "l'allure de cette partie")
+	t._game.local_player = null
+	for each: String in ["_feux", "_vol", "_flotteurs", "_presences", "_figures"]:
+		look.call(each)
+	t._game.local_player = player
 	server.set_physics_process(true)
 	_close(player)
 
