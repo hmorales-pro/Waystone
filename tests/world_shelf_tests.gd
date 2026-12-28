@@ -761,7 +761,7 @@ func _test_options_steps(bare: bool) -> void:
 				var name := "%d refus « %s » dès le geste %d (rendu : %s)" % [m, only, k, WorldShelf.Why.find_key(told["why"])]
 				whole.call(name)
 				_quiet((_read_world() == new) == told["ok"], name + " : ce qui est dit est ce qui est")
-				_quiet(not FileAccess.file_exists(WorldSave.world_dir(HERE).path_join("world.json.tmp")) or m > 1, name + " : rien ne traîne")
+				_quiet(not FileAccess.file_exists(WorldSave.world_dir(HERE).path_join("world.json.tmp")) or m > 1 and only.is_empty(), name + " : rien ne traîne")
 				refused += int(not told["ok"])
 	t.check(refused > 0, "%d gestes refusés" % refused)
 	for k in range(1, 12):

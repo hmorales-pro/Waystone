@@ -364,6 +364,8 @@ func _play_there_and_back() -> void:
 		var ring := 2 if to == WS.MOTHER_KEY else 1
 		t.check(not panel.visible and player.waiting_for_terrain and player.landing == at and _beside(player.global_position, at, ring), "choisie : il est parti pour %s" % to)
 		game._update_arrival(0.0)
+		await t._frames(1)
+		t.check(hud.veil.up and not hud._cards.visible, "sous le voile, aucune carte de texte")
 		t.check(hud.veil.up and hud.loading.text.begins_with("Vers « ") and hud.loading.text.contains("Pierre"), "le voile dit où il va : « %s »" % hud.loading.text)
 		var start := Time.get_ticks_msec()
 		while (player.waiting_for_terrain or me.waits_ashore or hud.veil.up) and Time.get_ticks_msec() - start < 30000:
@@ -372,6 +374,13 @@ func _play_there_and_back() -> void:
 		await t._frames(int(WS.MOVE_REST * Engine.physics_ticks_per_second) + 10)
 		t.check(player.is_on_floor() and _beside(player.global_position, at, ring) and player._has_room(player.global_position), "debout au pied de l'autre (%s)" % (player.global_position - Vector3(at)))
 		t.check(player.targeted_stone() == to and me.position.distance_to(player.global_position) < 0.5, "elle est sous ses yeux, et le serveur l'y voit")
+	# Une pierre rallumée par un autre, qu'il trouve ensuite : la liste la montre aussitôt.
+	var other: String = _keys(server).filter(func(k: String) -> bool: return not game.waystones.stones[k].lit and not game.journal.has(Journal.PIERRES, k))[0]
+	_light(server, [other])
+	var leads := func() -> bool: return game.passages.stone_places(keys[0]).any(func(p: Dictionary) -> bool: return p["key"] == other)
+	t.check(game.waystones.stones[other].lit and not leads.call(), "rallumée par un autre, pas dans son carnet : absente")
+	game.receive_journal_entry(Journal.PIERRES, other, {})
+	t.check(leads.call(), "trouvée : elle y est")
 	# Poussé trop loin : la liste se ferme.
 	hud.open_places(keys[0])
 	t.check(hud.travel_panel.visible, "ouverte")
