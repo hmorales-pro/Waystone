@@ -1261,6 +1261,9 @@ const RIDDLE_WATER_MAX := 16
 ## l'arrête souvent) ; il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
 const RIDDLE_HERD_MAX := 32.0
 const RIDDLE_BEAST_NEAR := 8.0
+## Relire une gravure n'en dit plus que si l'on s'est éloigné de plus de tant de blocs, ou si
+## la nuit est tombée, ou le jour levé, depuis.
+const RIDDLE_AWAY := 24.0
 ## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
 ## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
 ## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de

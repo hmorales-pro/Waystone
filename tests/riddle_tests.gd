@@ -77,7 +77,13 @@ func _test_server() -> void:
 	server.world_time = NIGHT
 	var second := keeper.offer_refusal(p, s.key)
 	t.check(second.contains(words[0]) and not second.contains(words[1]) and not second.contains(StoneRiddles.NOT_NIGHT),
-		"relue, un indice de plus sous la gravure")
+		"relue, la nuit venue : un indice de plus sous la gravure")
+	keeper.player_sampled(p)
+	t.check(keeper.offer_refusal(p, s.key) == second and keeper.offer_refusal(p, s.key) == second, "relue sans bouger : la même chose, l'énigme lui reste")
+	var here := p.position
+	p.position.x += WS.RIDDLE_AWAY + 1.0
+	keeper.player_sampled(p)
+	p.position = here
 	var third := keeper.offer_refusal(p, s.key)
 	t.check(third.contains(words[1]) and third.ends_with(StoneRiddles.NO_FOOT) and keeper.offer_refusal(p, s.key) == third,
 		"puis tout est dit, et où en est le chemin")

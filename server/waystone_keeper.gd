@@ -100,8 +100,11 @@ var _searching := {}
 ## Marche récente de chaque joueur (sa clé -> [repère à plat (Vector2), secondes
 ## passées sans s'en éloigner de WS.VEIN_SEARCH_STEP blocs]). En mémoire seulement.
 var _strolls := {}
-## Fois où chaque joueur a lu la gravure d'une énigme (sa clé -> nombre) : ses
-## indices s'éclaircissent. En mémoire seulement.
+## Quand une gravure a été lue pour la dernière fois ; AWAY : le joueur s'est éloigné depuis.
+enum Reading { AWAY, DAY, NIGHT }
+
+## Ce que chaque joueur a lu d'une énigme (sa clé et celle de l'énigme -> [fois où il y est
+## revenu, Reading de la dernière lecture]) : ses indices s'éclaircissent. En mémoire seulement.
 var _riddle_reads := {}
 ## Pierres dont le chemin de mousse a été cherché en vain (clé -> vrai), jusqu'à ce
 ## qu'un bloc change autour d'elles (_on_block_changed) : rien à relire d'ici là.
@@ -917,19 +920,30 @@ func _water_in_range(pos: Vector3i) -> bool:
 
 
 ## Ce que la pierre à énigme répond à `p` : sa gravure, et un indice plus clair à
-## chaque retour (StoneRiddles.told).
+## chaque retour (StoneRiddles.told). Revenir, c'est s'être éloigné, ou la nuit tombée, ou
+## le jour levé ; relire sans bouger redit la même chose : l'énigme lui reste.
 func _riddle_word(p: ServerPlayer, s: Waystones.Stone) -> String:
-	var id := p.key + " " + s.riddle
-	var reads: int = _riddle_reads.get(id, 0)
-	_riddle_reads[id] = reads + 1
-	return StoneRiddles.told(s.riddle, reads, NightRest.is_night(server.world_time),
+	var id := _reading_id(p, s)
+	var night := NightRest.is_night(server.world_time)
+	var now := Reading.NIGHT if night else Reading.DAY
+	var last: Array = _riddle_reads.get(id, [-1, Reading.AWAY])
+	var back: int = last[0] + int(last[1] != now)
+	_riddle_reads[id] = [back, now]
+	return StoneRiddles.told(s.riddle, back, night,
 		s.riddle == StoneRiddles.MOSS_PATH and not StoneRiddles.foot_moss(_world().get_block, s.pos).is_empty())
 
 
-## L'énigme résolue près de `p` rallume la pierre à son nom.
+static func _reading_id(p: ServerPlayer, s: Waystones.Stone) -> String:
+	return p.key + " " + s.riddle
+
+
+## L'énigme résolue près de `p` rallume la pierre à son nom. Loin d'elle, il y reviendra.
 func _check_riddles(p: ServerPlayer) -> void:
 	for key: String in state.stones:
 		var s: Waystones.Stone = state.stones[key]
+		var id := _reading_id(p, s)
+		if _riddle_reads.has(id) and Waystones.horizontal_distance(p.position, s.pos) > WS.RIDDLE_AWAY:
+			_riddle_reads[id][1] = Reading.AWAY
 		if s.lit or not Waystones.has_riddle(s) \
 				or Waystones.horizontal_distance(p.position, s.pos) > WS.WAYSTONE_WITNESS_DISTANCE \
 				or not _can_relight(s) \
