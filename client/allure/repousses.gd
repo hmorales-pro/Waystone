@@ -31,6 +31,9 @@ const TEXTE := "Un arbre repousse de cette souche : si tu la prends, il ne revie
 var foret: ForetView
 ## Jour du monde (nouveau_jour).
 var aujourdhui := 0
+## Vrai pendant que la nuit file (SkyController.pass_night). Le serveur, lui, est déjà au matin, et
+## rend ses arbres : ils attendent le jour pour grandir, sinon qui dort ne le verrait jamais.
+var nuit_file := false
 ## Le pire passage d'affilée sur le fil principal (µs), pour les essais.
 var pire := 0
 ## Combien de fois un maillage instancié a été écrit, pour les essais.
@@ -519,6 +522,8 @@ func _pousser(c: Vector2i, pose: Array, la: Regrowth.Stage) -> void:
 
 
 func _grandir(delta: float) -> void:
+	if nuit_file:
+		return
 	for c: Vector2i in _pousses.keys():
 		var p: Dictionary = _pousses[c]
 		p["temps"] += delta
@@ -543,6 +548,7 @@ static func en_pousse(la: Transform3D, depart: Vector2, u: float) -> Array[Trans
 static func _etirer(p: Dictionary, u: float) -> void:
 	var ou := en_pousse(p["pose"][1], p["depart"], u)
 	for m: MultiMeshInstance3D in p["grand"]:
+		m.visible = u > 0.0 or p["jeune"].is_empty() # avant : le jeune arbre, tel qu'on le voyait
 		m.multimesh.set_instance_transform(0, ou[0])
 	for m: MultiMeshInstance3D in p["jeune"]:
 		m.visible = u < AVALE

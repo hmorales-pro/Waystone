@@ -934,6 +934,7 @@ func _process(delta: float) -> void:
 func _follow_day() -> void:
 	if forest != null and local_player != null:
 		forest.repousses.nouveau_jour(DayCycle.day_number(sky.time))
+		forest.repousses.nuit_file = sky.is_night_passing()
 
 
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).

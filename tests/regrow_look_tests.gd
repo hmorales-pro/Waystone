@@ -94,6 +94,15 @@ func _test_known() -> void:
 		shoots.souches(odd)
 		t.check(shoots.jour_de(cell) == 0, "une liste d'une autre forme : rien (%s)" % [odd])
 	shoots.souches(info)
+	# La nuit file : ce qui revient attendra le matin pour grandir.
+	sky.pass_night(sky.time + 0.2)
+	await t.process_frame
+	await t.process_frame
+	t.check(sky.is_night_passing() and shoots.nuit_file, "la nuit file, et la forêt le sait")
+	sky.sync_time(sky._night_to + 0.1)
+	await t.process_frame
+	await t.process_frame
+	t.check(not sky.is_night_passing() and not shoots.nuit_file, "elle a passé")
 	# Le retour, tel que le serveur le dira : ses blocs, puis le message.
 	var back := Regrowth.missing(Felling.read(t._game.world.shape, t._game.world.edits, tree))
 	for p: Vector3i in back:
@@ -328,9 +337,17 @@ func _test_one_drawing() -> void:
 	world.apply_block_change(log, Blocks.AIR)
 	await _follow(forest, tree, func() -> bool: return forest.is_idle() and grown.est_jeune(cell), "le rondin ôté")
 	# Ses blocs rendus, puis le message, dans la même image : il grandit, puis rentre chez lui.
+	# Rendu pendant que la nuit file, il attend le matin, tel qu'on le voyait.
 	_give_back(world, tree)
+	grown.nuit_file = true
 	grown.revenir(cell)
 	seen = await _follow(forest, tree, func() -> bool: return grown._pousses.has(cell), "rendu")
+	var t0 := Time.get_ticks_msec()
+	await _follow(forest, tree, func() -> bool: return Time.get_ticks_msec() - t0 > WS.GROVE_GROW_SECONDS * 1500.0, "la nuit file")
+	t.check(grown._pousses.has(cell) and grown._pousses[cell]["temps"] == 0.0, "la nuit file : il n'a pas encore grandi")
+	var shown := func(part: String) -> Array: return grown._pousses[cell][part].map(func(m: Node3D) -> bool: return m.visible)
+	t.check(not true in shown.call("grand") and not false in shown.call("jeune"), "et c'est toujours le jeune arbre que l'on voit")
+	grown.nuit_file = false
 	forest._dirty[key] = true # sa région refaite pendant qu'il grandit
 	seen = await _follow(forest, tree, func() -> bool: return idle.call() and _drawn(forest, tree) == ["région"], "il grandit")
 	t.check(seen.front() == "pousse" and seen.back() == "région", "il grandit, puis sa région le reprend")
