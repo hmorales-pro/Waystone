@@ -3012,3 +3012,42 @@ const PASSAGE_BOAT_SECONDS := 1.2
 ## vasque à moins de PASSAGE_JUMP_TO d'une autre.
 const PASSAGE_JUMP_FROM := 8.0
 const PASSAGE_JUMP_TO := 4.0
+
+# --- Grandes créatures (docs/plan_creatures.md) --------------------------------
+
+## Sel de leurs tirages (WorldShape.derive_seed). Aucun bloc n'en dépend.
+const GREAT_SALT := 19
+## Nid du dragon (blocs) : demi-largeur du corps endormi, hauteur où l'on cherche à le
+## voir, dénivelé permis dessous (puis en repli), distance sans aucun tronc, pas de la
+## recherche, distances à sa pierre (la plus loin en repli) et à l'arrivée.
+const GREAT_NEST_HALF := 6
+const GREAT_NEST_TOP := 3.5
+const GREAT_NEST_DROP := 4
+const GREAT_NEST_DROP_MOST := 5
+const GREAT_NEST_CLEAR := 9
+const GREAT_NEST_STEP := 8
+const GREAT_NEST_NEAR := 72.0
+const GREAT_NEST_FAR := 160
+const GREAT_NEST_FAR_MOST := 240
+const GREAT_NEST_SPAWN_CLEARANCE := 150.0
+## Devant sa pierre : où se tient qui regarde, à quelle distance il se pose, sinon à
+## quelle hauteur et à quelle distance il plane. Directions essayées sur un tour.
+const GREAT_WATCH_STEP := 2.0
+const GREAT_PERCH_NEAR := 14
+const GREAT_PERCH_FAR := 40
+const GREAT_PERCH_STEP := 3
+const GREAT_PERCH_HALF := 5
+const GREAT_HOVER_LOW := 6
+const GREAT_HOVER_HIGH := 18
+const GREAT_HOVER_AWAY := 12.0
+const GREAT_STAGE_SIDES := 16
+## Tortue-île : profondeur d'eau sous elle, demi-longueur, distance gardée aux bases et
+## aux rives, pas du balayage et du contrôle de sa boucle, essais, et distance où une
+## terre se voit de son mouillage.
+const GREAT_TURTLE_DEPTH := 10
+const GREAT_TURTLE_HALF := 12
+const GREAT_TURTLE_ROOM := 24
+const GREAT_LOOP_CELL := 16
+const GREAT_LOOP_CHECK := 4
+const GREAT_LOOP_TRIES := 60
+const GREAT_SHORE_FAR := 88
