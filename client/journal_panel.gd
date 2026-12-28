@@ -1221,7 +1221,8 @@ static func entry_text(cat: String, key: String, ws: Waystones) -> String:
 		var s: Waystones.Stone = ws.stones.get(key) if ws != null else null
 		if s == null:
 			return ""
-		var field := CarnetContent.FIELD_TEXT_LIT if s.lit else CarnetContent.FIELD_TEXT
+		var field := CarnetContent.FIELD_TEXT_LIT if s.lit \
+			else CarnetContent.FIELD_TEXT_RIDDLE if Waystones.has_riddle(s) else CarnetContent.FIELD_TEXT
 		return Waystones.fill(CarnetContent.field_of(cat, key, field, CarnetContent.text_of(cat, key)), s)
 	return KeyLabels.fill(CarnetContent.text_of(cat, key))
 

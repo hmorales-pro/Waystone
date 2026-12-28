@@ -652,7 +652,7 @@ static func stone_piste(j: Journal, ws: Waystones, bag: Inventory) -> Dictionary
 	var ready := false
 	for key: String in j.entries[Journal.PIERRES]:
 		var s: Waystones.Stone = ws.stones.get(key)
-		var id := Waystones.offering_id(s) if s != null and not s.lit else -1
+		var id := Waystones.offering_id(s) if s != null and not s.lit and not Waystones.has_riddle(s) else -1
 		if id < 0:
 			continue
 		var has := bag != null and bag.has(id, s.amount)
@@ -1912,6 +1912,8 @@ func stone_hint() -> Array[Dictionary]:
 	var s: Waystones.Stone = waystones.stones[key]
 	if s.lit:
 		return [_gesture(["interact"], "relire la pierre")]
+	if Waystones.has_riddle(s):
+		return [_gesture(["interact"], "lire la gravure")]
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return [_gesture([], Waystones.OFFERING_UNKNOWN_TEXT)]

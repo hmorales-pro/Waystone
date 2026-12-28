@@ -96,6 +96,9 @@ var _searching := {}
 ## Marche récente de chaque joueur (sa clé -> [repère à plat (Vector2), secondes
 ## passées sans s'en éloigner de WS.VEIN_SEARCH_STEP blocs]). En mémoire seulement.
 var _strolls := {}
+## Fois où chaque joueur a lu la gravure d'une énigme (sa clé -> nombre) : ses
+## indices s'éclaircissent. En mémoire seulement.
+var _riddle_reads := {}
 
 ## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
 signal relit(key: String, by: String)
@@ -141,6 +144,7 @@ func setup() -> void:
 		# son retour. Pas dans un monde d'une version plus récente de la pose.
 		if state.layout_version <= WS.WAYSTONE_LAYOUT_VERSION:
 			check_mother(true)
+		_assign_riddle()
 	elif data != null or save.has_file(WorldSave.WAYSTONES_FILE):
 		status = Status.UNREADABLE
 		if data != null:
@@ -162,6 +166,7 @@ func setup() -> void:
 		state = Waystones.new()
 		status = Status.ACTIVE
 		_lay_out(server.rules().waystones_enabled())
+		_assign_riddle()
 	var rects: Array[Rect2i] = []
 	if state != null:
 		rects = state.guard_rects()
@@ -735,6 +740,75 @@ func _reconcile_discoveries() -> bool:
 	return changed
 
 
+# --- Énigmes ------------------------------------------------------------------------
+
+## Donne le chemin de lueur à une pierre du marais, une fois par monde : parmi
+## celles qui dorment et ont une eau à portée, une pas encore trouvée, la plus
+## proche de l'arrivée. Aucune ne convient : pas d'énigme, toutes gardent leur
+## offrande (la Pierre-Mère n'en dépend donc jamais).
+func _assign_riddle() -> void:
+	if not server.rules().waystones_enabled() or state.layout_version > WS.WAYSTONE_LAYOUT_VERSION:
+		return
+	for key: String in state.stones:
+		if not (state.stones[key] as Waystones.Stone).riddle.is_empty():
+			return
+	var marsh := WaystoneSites.biome_key(Biomes.MARSH)
+	var best: Waystones.Stone = null
+	var best_rank := INF
+	var keys := state.stones.keys()
+	keys.sort()
+	for key: String in keys:
+		var s: Waystones.Stone = state.stones[key]
+		if s.lit or s.biome != marsh or not _water_in_range(s.pos) \
+				or StoneRiddles.moss_path(_world().get_block, s.pos):
+			continue
+		var rank := Waystones.horizontal_distance(server.spawn_point, s.pos) + (WS.WORLD_SIZE if s.found else 0)
+		if rank < best_rank:
+			best = s
+			best_rank = rank
+	if best != null:
+		best.riddle = StoneRiddles.MOSS_PATH
+		store_file()
+
+
+## Vrai si l'eau la plus proche de `pos` (celle de la seed) est ni trop près, ni
+## trop loin pour un chemin.
+func _water_in_range(pos: Vector3i) -> bool:
+	var shape := _world().shape
+	var r := WS.RIDDLE_WATER_MAX
+	var near := r + 1
+	for x in range(-r, r + 1):
+		for z in range(-r, r + 1):
+			var d := maxi(absi(x), absi(z))
+			if d < near and shape.surface_height(pos.x + x, pos.z + z) < WS.SEA_LEVEL:
+				near = d
+	return near >= WS.RIDDLE_WATER_MIN and near <= r
+
+
+## Ce que la pierre à énigme répond à `p` : le jour, qu'elle attend la nuit ; la
+## nuit, sa gravure, puis des indices plus clairs à chaque retour.
+func _riddle_word(p: ServerPlayer) -> String:
+	var read: int = _riddle_reads.get(p.key, 0)
+	if read > 0 and not NightRest.is_night(server.world_time):
+		return StoneRiddles.NOT_NIGHT
+	_riddle_reads[p.key] = read + 1
+	return StoneRiddles.WORDS[mini(read, StoneRiddles.WORDS.size() - 1)]
+
+
+## La nuit, l'énigme résolue près de `p` rallume la pierre à son nom.
+func _check_riddles(p: ServerPlayer) -> void:
+	if not NightRest.is_night(server.world_time):
+		return
+	for key: String in state.stones:
+		var s: Waystones.Stone = state.stones[key]
+		if s.lit or not Waystones.has_riddle(s) \
+				or Waystones.horizontal_distance(p.position, s.pos) > WS.WAYSTONE_WITNESS_DISTANCE:
+			continue
+		if StoneRiddles.moss_path(_world().get_block, s.pos):
+			relight(key, p)
+			server.save.store_player(p.key, p.to_dict())
+
+
 # --- Sauvegarde et réseau -----------------------------------------------------------
 
 ## Écrit waystones.json, puis les chunks modifiés (dans cet ordre : après un
@@ -829,6 +903,7 @@ func player_sampled(p: ServerPlayer, elapsed := WS.JOURNAL_SAMPLE_INTERVAL) -> v
 		server.journal_keeper.note(p, Journal.PIERRES, WS.MOTHER_KEY, {Journal.ENTRY_AT: at} if m.placed else {})
 	_stroll(p, elapsed)
 	_search(p, _read_veins(p), elapsed)
+	_check_riddles(p)
 
 
 ## Rochers à WS.VEIN_READ_DISTANCE ou moins de `p` (en 3D : rien en volant
@@ -997,6 +1072,8 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 		return OFFER_LIT
 	if not _top_dormant(s):
 		return OFFER_CONFLICT
+	if Waystones.has_riddle(s):
+		return _riddle_word(p)
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return OFFER_UNKNOWN

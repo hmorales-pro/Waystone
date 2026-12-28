@@ -85,7 +85,8 @@ const WORLDGEN_VERSION := 2
 ## 40 : aucun message nouveau, mais une règle que le joueur devine et que le serveur
 ## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
 ## versions qui la liraient autrement laisseraient des rondins fantômes).
-const PROTOCOL_VERSION := 40
+## 41 : pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs).
+const PROTOCOL_VERSION := 41
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1219,6 +1220,17 @@ const WAYSTONE_ENGRAVING_PREFIX := "waystone:engraving."
 ## témoins (la pierre et son fragment entrent dans leur carnet).
 const WAYSTONE_FOUND_DISTANCE := 20.0
 const WAYSTONE_WITNESS_DISTANCE := 32.0
+
+## Énigme du chemin de lueur (core/stone_riddles.gd) : la mousse compte « au
+## pied » à RIDDLE_FOOT_REACH colonnes ou moins du socle (la zone protégée en
+## prend une), jusqu'à RIDDLE_FOOT_BELOW blocs plus bas ; le chemin ne s'éloigne
+## pas de plus de RIDDLE_REACH colonnes. La pierre choisie a son eau à une
+## distance comprise entre RIDDLE_WATER_MIN et RIDDLE_WATER_MAX colonnes.
+const RIDDLE_FOOT_REACH := 2
+const RIDDLE_FOOT_BELOW := 2
+const RIDDLE_REACH := 24
+const RIDDLE_WATER_MIN := 4
+const RIDDLE_WATER_MAX := 16
 ## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
 ## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
 ## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de
