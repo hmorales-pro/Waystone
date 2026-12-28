@@ -223,7 +223,7 @@ func stone_foot(key: String) -> Variant:
 	if at == null:
 		return null
 	var cells := Passages.stone_cells(server.waystone_keeper.state, key)
-	var turn := Waystones.quarter_turn(WorldShape.derive_seed(_world().shape.world_seed, WS.PROPS_SEED_SALT), cells[-1])
+	var turn := Waystones.quarter_turn(WorldFeatures.props_seed(_world().shape), cells[-1])
 	return Passages.stone_foot(server.waystone_keeper.state, key, _world().get_block, _is_free_by_stone, _floor_gap, turn)
 
 

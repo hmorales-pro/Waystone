@@ -113,7 +113,7 @@ func watch_rocks(field: VeinField) -> void:
 
 ## Graine des tirages d'éléments de ce monde (plan_…).
 static func seed_of(shape: WorldShape) -> int:
-	return WorldShape.derive_seed(shape.world_seed, WS.PROPS_SEED_SALT)
+	return WorldFeatures.props_seed(shape)
 
 
 static func chunk_key(x: int, z: int) -> Vector2i:

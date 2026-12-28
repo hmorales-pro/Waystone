@@ -649,7 +649,7 @@ func is_by_vein(cell: Vector3i) -> bool:
 
 ## De combien de quarts de tour (0 à 3) est tournée la pierre dont le bloc du haut est en `top` :
 ## ses veines sont gravées sur ses deux grandes faces, qui regardent le long de z pour 0 et 2, de
-## x pour 1 et 3. `props_seed` : la graine des éléments décoratifs (WS.PROPS_SEED_SALT).
+## x pour 1 et 3. `props_seed` : la graine du décor (WorldFeatures.props_seed).
 static func quarter_turn(props_seed: int, top: Vector3i) -> int:
 	return WorldFeatures.hash2(props_seed + WS.DRESS_SALT, top.x * 31 + top.y, top.z) & 3
 

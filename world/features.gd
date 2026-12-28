@@ -30,6 +30,12 @@ static func hash2(s: int, a: int, b: int) -> int:
 	return (h ^ (h >> 15)) & 0x7FFFFFFF
 
 
+## Graine des tirages du décor d'un monde : ses éléments, et de quel côté regarde une pierre
+## (Waystones.quarter_turn), que le serveur relit pour y mener un voyageur.
+static func props_seed(shape: WorldShape) -> int:
+	return WorldShape.derive_seed(shape.world_seed, WS.PROPS_SEED_SALT)
+
+
 ## Cellule de taille `size` qui contient la coordonnée `v` (aussi pour v < 0).
 static func cell_of(v: int, size: int) -> int:
 	return (v - posmod(v, size)) / size
