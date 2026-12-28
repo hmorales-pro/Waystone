@@ -22509,6 +22509,8 @@ func _test_menu_pages() -> void:
 	var picture := FileAccess.get_file_as_bytes(menu.LANDSCAPE).size()
 	check(picture > 0 and picture <= menu.LANDSCAPE_MAX_BYTES and menu.get_node("%Landscape").texture is CompressedTexture2D,
 		"un paysage du jeu derrière, léger (%d Ko)" % [picture / 1000])
+	var life := (menu.get_node("%Landscape") as TextureRect).material as ShaderMaterial
+	check(life != null and life.shader == menu.LANDSCAPE_LIFE, "le paysage du menu est animé")
 	check(home.visible and not others.visible and not together.visible and root.gui_get_focus_owner() == solo, "l'essentiel d'abord, prêt pour Entrée")
 	check(solo.text == "Continuer « Test menu deux »" and not solo.disabled, "un clic reprend le dernier monde joué (« %s »)" % solo.text)
 	check(not (menu.get_node("%RulesBox") as Control).visible, "monde existant : pas de règles à choisir")
