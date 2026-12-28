@@ -226,13 +226,14 @@ func find_blocks_near(center: Vector3i, radius: int, ids: Array[int]) -> Array[V
 
 ## Vrai si au moins un voxel modifié (bloc posé, trou, id inconnu) est dans
 ## le cube de côté 2 × radius + 1 centré sur `center`.
-func has_edits_near(center: Vector3i, radius: int) -> bool:
-	return has_edits_in(center - Vector3i(radius, radius, radius), center + Vector3i(radius, radius, radius))
+func has_edits_near(center: Vector3i, radius: int, spared := Callable()) -> bool:
+	return has_edits_in(center - Vector3i(radius, radius, radius), center + Vector3i(radius, radius, radius), spared)
 
 
 ## Vrai si au moins un voxel modifié est dans la boîte [lo, hi] (comprise).
 ## Un seul verrouillage ; seuls les chunks qui recoupent la boîte sont lus.
-func has_edits_in(lo: Vector3i, hi: Vector3i) -> bool:
+## `spared` (facultatif) : Callable(position, id d'origine) -> bool, ce qui ne compte pas.
+func has_edits_in(lo: Vector3i, hi: Vector3i, spared := Callable()) -> bool:
 	var c_lo := chunk_of(lo)
 	var c_hi := chunk_of(hi)
 	var span := c_hi - c_lo + Vector3i.ONE
@@ -242,13 +243,13 @@ func has_edits_in(lo: Vector3i, hi: Vector3i) -> bool:
 		# Petite boîte, beaucoup de chunks modifiés : seulement ceux de la boîte.
 		for i in span.x * span.y * span.z:
 			var c := c_lo + Vector3i(i % span.x, i / span.x % span.y, i / (span.x * span.y))
-			if _chunks.has(c) and _chunk_has_edits_in(c, lo, hi):
+			if _chunks.has(c) and _chunk_has_edits_in(c, lo, hi, spared):
 				found = true
 				break
 	else:
 		for c: Vector3i in _chunks:
 			if c.x >= c_lo.x and c.x <= c_hi.x and c.y >= c_lo.y and c.y <= c_hi.y and c.z >= c_lo.z and c.z <= c_hi.z \
-					and _chunk_has_edits_in(c, lo, hi):
+					and _chunk_has_edits_in(c, lo, hi, spared):
 				found = true
 				break
 	_mutex.unlock()
@@ -256,13 +257,14 @@ func has_edits_in(lo: Vector3i, hi: Vector3i) -> bool:
 
 
 ## (Verrou pris.) Vrai si le chunk modifié `c` a un voxel modifié dans la
-## boîte [lo, hi].
-func _chunk_has_edits_in(c: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:
+## boîte [lo, hi], sans ceux que `spared` écarte.
+func _chunk_has_edits_in(c: Vector3i, lo: Vector3i, hi: Vector3i, spared: Callable) -> bool:
 	var origin := c * _CS
 	for index: int in _chunks[c]:
 		var pos := origin + index_to_local(index)
 		if pos.x >= lo.x and pos.x <= hi.x and pos.y >= lo.y and pos.y <= hi.y \
-				and pos.z >= lo.z and pos.z <= hi.z:
+				and pos.z >= lo.z and pos.z <= hi.z \
+				and not (spared.is_valid() and spared.call(pos, _chunks[c][index])):
 			return true
 	return false
 

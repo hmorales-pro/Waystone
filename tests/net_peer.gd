@@ -1491,8 +1491,8 @@ func _client_accepts(anchor: Vector3i) -> bool:
 	for id: int in _game.bases:
 		if BaseZone.rect(_game.bases[id]["totem"]).has_point(Vector2i(anchor.x, anchor.z)):
 			return false
-	return not (_game.waystones as Waystones).guard_contains(anchor) \
-		and not (_game.world as World).edits.has_edits_near(anchor, WS.ANIMAL_CLEAR_RADIUS)
+	var world: World = _game.world
+	return not (_game.waystones as Waystones).guard_contains(anchor) and not HerdSites.is_disturbed(world.shape, world.edits, anchor)
 
 
 ## Problème d'une bête affichée ("" : aucun) : elle doit être de l'espèce d'un

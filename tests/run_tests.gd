@@ -5911,7 +5911,7 @@ func _test_animal_wake_clear() -> void:
 		var herd: AnimalKeeper.Herd = k.herds[data["key"]]
 		beasts += herd.beasts.size()
 		for b in herd.beasts:
-			if world.edits.has_edits_near(Vector3i(b.column.x, b.feet, b.column.y), WS.ANIMAL_CLEAR_RADIUS):
+			if HerdSites.is_disturbed(shape, world.edits, Vector3i(b.column.x, b.feet, b.column.y)):
 				close["%s en %s" % [b.key, b.pos]] = true
 			var e := _beast_problem(server, b)
 			if not e.is_empty():
@@ -6128,7 +6128,7 @@ func _test_animal_waking() -> void:
 	var bad := ""
 	for b in k.all_beasts():
 		var spot := HerdSites.wake_spot(shape, server.spawn_point, b.herd.data, b.rank, day)
-		if server.world.edits.has_edits_near(spot, WS.ANIMAL_CLEAR_RADIUS):
+		if HerdSites.is_disturbed(shape, server.world.edits, spot):
 			spot = b.herd.data["anchor"] # près d'une pierre de chemin
 		if b.column != Vector2i(spot.x, spot.z) or b.feet != spot.y:
 			if server.waystone_keeper.build_refusal(spot).is_empty():

@@ -8,6 +8,8 @@ const DAY := 3.5
 ## Une graine dont une pierre de forêt a des daguets à portée (la graine des
 ## tests n'en a pas : elle garde toutes ses offrandes de forêt).
 const DEER_SEED := 15838
+## Une autre, dont les daguets ont un arbre tout contre eux.
+const WOOD_SEED := 42
 const NetPeer := preload("res://tests/net_peer.gd")
 
 var t: Object
@@ -21,6 +23,7 @@ func run() -> void:
 	t._test("énigme : le chemin de lueur", _test_rule)
 	t._test("énigme : la pierre du marais, de la gravure au rallumage", _test_server)
 	t._test("énigme : la pierre de la forêt et son compagnon", _test_deer)
+	t._test("énigme : on prend son bois près des daguets", _test_wood)
 	t._test("énigme : un monde qui existe déjà", _test_old_world)
 	t._test("énigme : il y a toujours une façon de rallumer la pierre", _test_way_out)
 	t._test("énigme : rien ne s'écrase, et la nuit passe d'un pas", _test_guards)
@@ -192,6 +195,50 @@ func _test_deer() -> void:
 		% [at.distance_to(goal), Vector2(deer.pos.x, deer.pos.z).distance_to(goal)])
 	server.players.erase(7)
 	log.take()
+	t._stop_server_only()
+
+
+## Un arbre abattu, une feuille prise tout près des daguets, le monde fermé puis rouvert :
+## la même pierre attend toujours son compagnon. Un mur, un trou dans le sol : non.
+func _test_wood() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only(WS.RULES_DEFAULT, false, true, WOOD_SEED)
+	var s := _riddled(server, StoneRiddles.DEER_FOLLOWS)
+	if s == null:
+		t.check(false, "une pierre à compagnon")
+		t._stop_server_only()
+		return
+	var world := server.world
+	var anchor: Vector3i = server.waystone_keeper.deer_herd(s.pos)["anchor"]
+	var near := {} # les arbres dont une case au moins est tout près de leur ancre
+	for x in range(-WS.ANIMAL_CLEAR_RADIUS, WS.ANIMAL_CLEAR_RADIUS + 1):
+		for y in range(-WS.ANIMAL_CLEAR_RADIUS, WS.ANIMAL_CLEAR_RADIUS + 1):
+			for z in range(-WS.ANIMAL_CLEAR_RADIUS, WS.ANIMAL_CLEAR_RADIUS + 1):
+				var tree := Felling.tree_at(world.shape, anchor + Vector3i(x, y, z))
+				if tree.w != 0:
+					near[tree] = true
+	t.check(not near.is_empty(), "des arbres tout près des daguets (%d)" % near.size())
+	for tree: Vector4i in near:
+		var felling := Felling.read(world.shape, world.edits, tree)
+		world.apply_block_change(felling.leaves[0], Blocks.AIR)
+		t.check(server.animal_keeper.accepts(anchor), "une feuille prise : ils restent")
+		for p in felling.cells():
+			world.apply_block_change(p, Blocks.AIR) # la souche aussi
+		t.check(world.edits.has_edits_near(anchor, WS.ANIMAL_CLEAR_RADIUS) and server.animal_keeper.accepts(anchor), "un arbre abattu, et sa souche : ils restent")
+	server.save_all()
+	t._stop_server_only()
+	server = t._start_server_only(WS.RULES_DEFAULT, false, true, WOOD_SEED)
+	var again := _riddled(server, StoneRiddles.DEER_FOLLOWS)
+	t.check(again != null and again.key == s.key and Waystones.has_riddle(again)
+		and server.waystone_keeper.deer_herd(s.pos).get("anchor") == anchor, "rouvert : la même pierre attend le même troupeau")
+	# Bâtir ou creuser là le fait partir, comme avant.
+	world = server.world
+	for at: Array in [[anchor + Vector3i(2, 0, 0), Blocks.PLANKS], [anchor + Vector3i(0, -1, 2), Blocks.AIR]]:
+		var was := world.get_block(at[0])
+		world.apply_block_change(at[0], at[1])
+		t.check(not server.animal_keeper.accepts(anchor), "un bloc posé, un trou dans le sol : pas là (%s)" % [at])
+		world.apply_block_change(at[0], was)
+	t.check(server.animal_keeper.accepts(anchor), "remis comme avant : ils y sont")
 	t._stop_server_only()
 
 

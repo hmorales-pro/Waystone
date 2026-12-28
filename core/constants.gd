@@ -1440,7 +1440,7 @@ const ANIMAL_WELCOME_SEEN := 56
 const ANIMAL_SIGHT_BODY := 0.8
 const ANIMAL_WELCOME_TALL := 0.9
 ## Au réveil (serveur, étape 3), aucune ancre à ANIMAL_CLEAR_RADIUS blocs ou
-## moins d'une modification du monde (une maison sans totem).
+## moins de ce qu'on a bâti ou creusé (une maison sans totem ; pas un arbre coupé).
 const ANIMAL_CLEAR_RADIUS := 4
 ## Laisse d'un troupeau autour de son ancre (blocs) : réglage « radius » de
 ## l'espèce, de ANIMAL_RADIUS_MIN à ANIMAL_RADIUS_MAX, ANIMAL_RADIUS_DEFAULT

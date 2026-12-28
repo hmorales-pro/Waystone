@@ -279,6 +279,15 @@ static func _herd(cell: Vector2i, def: Dictionary, anchor: Vector3i, region: Str
 
 # --- Troupeaux ----------------------------------------------------------------------
 
+## Vrai si quelqu'un a bâti ou creusé à WS.ANIMAL_CLEAR_RADIUS blocs ou moins de `at` :
+## un troupeau ne se réveille pas là. Un arbre coupé, une feuille prise ne comptent pas
+## (au-dessus du sol et de l'eau de la seed, elle n'a mis que des arbres) : ils reviendront,
+## et une forêt où l'on prend son bois garde ses bêtes.
+static func is_disturbed(shape: WorldShape, edits: ChunkEdits, at: Vector3i) -> bool:
+	return edits.has_edits_near(at, WS.ANIMAL_CLEAR_RADIUS, func(p: Vector3i, raw: int) -> bool:
+		return raw == Blocks.AIR and p.y >= maxi(shape.surface_height(p.x, p.z), WS.SEA_LEVEL))
+
+
 ## Troupeau ordinaire de la cellule `cell` (sans le troupeau d'accueil), ou {}
 ## s'il n'y en a pas. Ancres à plus de WS.ANIMAL_SPAWN_CLEARANCE (Tchebychev)
 ## du départ et à WS.ANIMAL_EDGE_MARGIN du bord du monde. `accept` (facultatif,
