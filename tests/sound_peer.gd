@@ -5,6 +5,7 @@ extends SceneTree
 
 const DATA_DIR := "waystone-tests"
 const PATIENCE_MS := 20000
+const TASK_MS := 3000 # bien moins que le calcul des sons
 
 var _failures := 0
 
@@ -27,11 +28,18 @@ func _check(good: bool, what: String) -> void:
 		print("SONS : ÉCHEC ", what)
 
 
-func _until(what: Callable) -> bool:
+func _until(what: Callable, ms := PATIENCE_MS) -> bool:
 	var start := Time.get_ticks_msec()
-	while not what.call() and Time.get_ticks_msec() - start < PATIENCE_MS:
+	while not what.call():
+		if Time.get_ticks_msec() - start >= ms:
+			return false
 		await process_frame
-	return what.call()
+	return true
+
+
+## Vrai si toutes les variantes de ce son sont prêtes.
+static func _is_there(key: String) -> bool:
+	return (SoundBank._streams.get(key, [null]) as Array).all(func(s: Variant) -> bool: return s != null)
 
 
 func _run() -> void:
@@ -40,20 +48,22 @@ func _run() -> void:
 		quit(1)
 		return
 	var click := SoundCatalog.PREFIX + "ui.click"
+	var other := SoundCatalog.PREFIX + "ui.open"
 	var menu := SoundField.new()
 	root.add_child(menu)
-	_check(await _until(func() -> bool: return SoundBank.pick(click) != null), "le premier son est prêt")
+	_check(await _until(func() -> bool: return _is_there(click) and _is_there(other)), "les premiers sons sont prêts")
 	# Un travail ordinaire du jeu (un carré du relief, une icône) n'attend pas les sons.
 	var done := []
 	var task := WorkerThreadPool.add_task(func() -> void: done.append(true))
-	_check(await _until(func() -> bool: return not done.is_empty()) and not SoundBank.is_ready(), "un travail du jeu passe pendant le calcul")
-	WorkerThreadPool.wait_for_task_completion(task)
+	_check(await _until(func() -> bool: return not done.is_empty(), TASK_MS) and not SoundBank.is_ready(), "un travail du jeu passe pendant le calcul")
+	if not done.is_empty():
+		WorkerThreadPool.wait_for_task_completion(task)
 	# La fenêtre passe derrière ; la partie s'arrête, on revient devant, au menu.
 	_check(menu.play_flat(click) and not AudioServer.is_bus_mute(0), "un clic s'entend")
 	root.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 	_check(AudioServer.is_bus_mute(0), "derrière une autre fenêtre : silence")
 	root.remove_child(menu)
-	_check(not menu.play_flat(SoundCatalog.PREFIX + "ui.open"), "une scène qui s'en va ne joue plus rien")
+	_check(not menu.play_flat(other), "une scène qui s'en va ne joue plus rien")
 	menu.free()
 	root.add_child(SoundField.new())
 	root.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_IN)

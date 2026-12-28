@@ -19,7 +19,9 @@ passage, l'arbre qui tombe, la nage et la terre ronde.
   plongée, se hisser, prendre et poser à terre comme à bord, l'arbre du premier coup à la
   chute, vent, feuillage, mer, nuit, sous l'eau, sous terre, feux, radeaux, pierres
   endormies, rallumées et leur allumage, voix des bêtes, carnet, sac, photo.
-- **Autrement que prévu** : aucun son n'est envoyé ni décidé par le serveur (protocole
+- **Autrement que prévu** : les sons se calculent dans un fil à eux (`SoundKeeper`), pas dans
+  la file du moteur (§4.3) : elle retiendrait le jeu, à l'entrée d'un monde comme à la
+  fermeture ; aucun son n'est envoyé ni décidé par le serveur (protocole
   inchangé) ; un pas sur deux de ceux des jambes (`WS.SOUND_STEP_WALK`), sinon plus de
   quatre par seconde ; les bêtes n'appellent que dans leurs heures ; `tools/ecoute.gd` remplace
   `tools/sound_sheet.gd` et enregistre le vrai jeu, sans carte son.
