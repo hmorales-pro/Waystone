@@ -29,6 +29,7 @@ const SAILLIE := 0.045 # ce dont poteaux et poutres dépassent du mur
 const SABLIERE := 0.17 # hauteur de la poutre en haut d'un mur
 const SOUBASSEMENT := 0.2
 const DEBORD := 0.42 # débord d'un toit
+const TENU := 127 << 24 # dernière part de CUSTOM0, hors d'un toit : ce coin n'ondule pas (_au_sol)
 const TOIT_VOISIN := 2 # blocs : un mur épais, sous le même toit, en est aussi
 const TROU := 2 # blocs : un vide de cette largeur au plus, entre deux pans, est un trou du toit
 const EPAISSEUR := 0.13 # rive d'un toit
@@ -88,6 +89,7 @@ var _relief: ReliefMesh # sol d'origine, ou null (radeau)
 var _a_bord := false # sur un radeau : le sol est son pont, l'eau est dessous
 var _allure: Allure
 var _toits := {} # Vector3i -> bool (gardé)
+var _tenus := {} # Vector3i -> bool (gardé)
 var _sculptes := {} # id -> Sculpt (gardé)
 var _coussins: FastNoiseLite
 var _nappes: FastNoiseLite
@@ -1077,12 +1079,29 @@ func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, uvs: Array, k: Color,
 		return
 	n = n.normalized()
 	var info := _custom(genre, hasard, ombre)
+	var mur := genre == Genre.PLANCHE or genre == Genre.BRIQUE or genre == Genre.TAILLE
 	for i: int in [0, 1, 2, 0, 2, 3]:
-		p0.append((a if i == 0 else (b if i == 1 else (c if i == 2 else d))) - _o)
+		var p := a if i == 0 else (b if i == 1 else (c if i == 2 else d))
+		p0.append(p - _o)
 		n0.append(n)
 		c0.append(k)
 		u0.append(uvs[i])
-		k0.append(info)
+		k0.append(info | TENU if mur and _au_sol(p) else info)
+
+
+## Vrai si `p` est un coin de la grille que touche le sol. Tout ondule d'un doigt à
+## l'image (peint/ouvrage.gdshader), sauf là : contre un ouvrage, le sol est à sa place
+## exacte, et rien n'est dessiné entre eux ; un doigt d'écart y montrait le ciel.
+func _au_sol(p: Vector3) -> bool:
+	if _relief == null or p != p.round():
+		return false
+	var c := Vector3i(p)
+	if not _tenus.has(c):
+		var tient := false
+		for i in 8:
+			tient = tient or _sol(c - Vector3i(i & 1, (i >> 1) & 1, i >> 2))
+		_tenus[c] = tient
+	return _tenus[c]
 
 
 ## Boîte de lo à hi, fil le long de `axe` (0 x, 1 y, 2 z).

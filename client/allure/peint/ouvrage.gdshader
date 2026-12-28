@@ -2,7 +2,8 @@
 // coussins de mousse, pierre et brique adoucies ; du pied (plus sombre, un peu
 // moussu) vers le haut (chaud).
 // UV : longueur en blocs, x le long du fil. CUSTOM0 : genre, hasard (toit :
-// bosse du coussin), ombre, mousse (0 à 0,5).
+// bosse du coussin), ombre, mousse (0 à 0,5 ; ailleurs que sur un toit : 0,5, un
+// coin que touche le sol, OuvrageMesh.TENU).
 shader_type spatial;
 render_mode specular_disabled, cull_disabled;
 #define PE_VARIE
@@ -27,8 +28,9 @@ void vertex() {
 	}
 	monde = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	lieu = mobile ? VERTEX : monde;
-	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu.
-	if (genre < 5.0 || genre == 10.0) {
+	// Rien n'est tiré au cordeau : tout ondule d'un doigt, selon le lieu ; pas là où le
+	// sol touche un mur : il est à sa place exacte, un jour s'ouvrirait entre eux.
+	if ((genre < 5.0 || genre == 10.0) && (genre == 2.0 || info.w < 0.25)) {
 		vec3 o = sin(lieu.yzx * vec3(0.9, 1.1, 0.8) + lieu.zxy * vec3(0.7, 0.6, 1.0) + 1.3);
 		VERTEX += o * (genre == 2.0 ? 0.045 : 0.015); // les murs, moins : leurs panneaux se touchent
 	}

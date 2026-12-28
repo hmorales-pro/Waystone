@@ -23,6 +23,7 @@ func run() -> void:
 	t._test("terre : un rocher de filon descend au bord d'un trou, jamais sur un sol intact", _test_rock_settles)
 	t._test("terre : les pierres d'une tranchée posées sur le sol montré", _test_trench_stones)
 	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
+	t._test("terre : entre un ouvrage et le sol, pas un doigt d'écart", _test_no_gap)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 	t._test("terre : une souche dit à son pinceau où est son pied, seule ou rangée", _test_roots)
@@ -107,6 +108,52 @@ func _gap(g: ShownGround, p: Vector3) -> float:
 		for e: Array in [[a, b], [b, c], [c, a]]:
 			best = minf(best, q.distance_to(Geometry3D.get_closest_point_to_segment(q, e[0], e[1])))
 	return best
+
+
+# --- Ce qu'on bâtit, l'eau ----------------------------------------------------------------
+
+## Le sol ne dessine rien contre un ouvrage, ni l'ouvrage contre lui : là où il s'ouvre, un
+## coin d'ouvrage est au même point, et l'image ne le fait pas onduler (OuvrageMesh.TENU).
+func _test_no_gap() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var at := _meadow(shape)
+	var pit := _patch(Vector2i(-1, -1), Vector2i(4, 3), 2)
+	var works := {
+		"une fosse à moitié couverte": pit + [Vector2i(0, -1), Vector2i(1, -1), Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0)].map(
+			func(c: Vector2i) -> Array: return [Vector3i(c.x, -1, c.y), Blocks.PLANKS]),
+		"un mur dans une tranchée": _patch(Vector2i(-2, 0), Vector2i(5, 1), 1) + range(3).map(
+			func(y: int) -> Array: return [Vector3i(0, y - 1, 0), Blocks.BRICKS]),
+		"un sol de pierre taillée": range(6).map(func(i: int) -> Array: return [Vector3i(i % 3, -1, i / 3), Blocks.CUT_STONE]),
+	}
+	for name: String in works:
+		var relief := ReliefMesh.new()
+		relief.build(shape, _worked(shape, at, works[name]), ReliefView.key_of(at.x, at.z))
+		var held := {}
+		var loose := 0
+		for i in relief.ouvrage.p0.size():
+			var info := relief.ouvrage.k0[i]
+			var p := relief.ouvrage.p0[i]
+			if info & 0xFF == OuvrageMesh.Genre.TOIT:
+				continue
+			if info & OuvrageMesh.TENU == OuvrageMesh.TENU:
+				held[Vector3i((p * 1000.0).round())] = true
+				loose += int(p != p.round())
+		var ends := {}
+		for f in relief.cells.size():
+			for k in 3:
+				var a := Vector3i((relief.pos[f * 3 + k] * 1000.0).round())
+				var b := Vector3i((relief.pos[f * 3 + (k + 1) % 3] * 1000.0).round())
+				var e := [a, b] if a < b else [b, a]
+				ends[e] = ends.get(e, 0) + 1
+		var open := 0
+		var apart := 0
+		for e: Array in ends:
+			var m := (Vector3(e[0]) + Vector3(e[1])) / 2000.0
+			if ends[e] == 1 and minf(m.x, m.z) > 1.0 and maxf(m.x, m.z) < ReliefMesh.SIZE - 1.0: # pas le bord du carré
+				open += 1
+				apart += int(not held.has(e[0])) + int(not held.has(e[1]))
+		t.check(open >= 4 and apart == 0 and loose == 0, "%s : %d bords du sol contre l'ouvrage, %d bouts sans coin tenu, %d coins tenus hors de la grille" % [name, open, apart, loose])
 
 
 # --- L'herbe ----------------------------------------------------------------------------
