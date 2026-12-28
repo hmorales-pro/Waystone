@@ -354,7 +354,9 @@ func repousser(nom: String, t: Vector4i) -> void:
 			r._grandir(WS.GROVE_GROW_SECONDS)
 			var fini := await photo("%s_%s_p8" % [nom, v])
 			r.set_process(true)
+			foret.presse = true # le temps est arrêté : ce qui attend un moment de calme n'attend pas
 			await calme()
+			foret.presse = false
 			var rentre := await photo("%s_%s_p9" % [nom, v])
 			print("POUSSE %s %s : image changée, d'une étape à l'autre, à %s %% ; à la fin %.2f %%, rendu à sa région %.2f %% ; au pire %.1f ms d'affilée (repousses), %.1f (entames)" % [nom, v,
 				parts, 100.0 * change(avant, fini), 100.0 * change(fini, rentre), r.pire / 1000.0, foret.entames.pire / 1000.0])
