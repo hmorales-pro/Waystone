@@ -526,11 +526,18 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 ## 9. Étapes
 
 **Fait au 28 décembre 2026** : G0 et G1 (protocole 42, provisoire jusqu'à la fusion). Ce que G1 laisse à la suite :
-- le corps (`GreatShape`) suit les dessins retenus à 0,6 bloc près sur la moitié des points, 1,3 sur neuf sur dix : assez pour viser et refuser une pose, à resserrer en G3 pour que les pieds ne flottent pas de plus de 0,3 ;
+- le corps de la tortue (`GreatShape`) suit son dessin à 0,6 bloc près sur la moitié des points, 1,3 sur neuf sur dix : à resserrer en G6 ;
 - seuls le dragon endormi et la tortue ont un corps ; le dragon posé, en vol, et les pas du géant attendent leur étape ;
 - `request_great` est lue et contrôlée, rien n'y est encore accepté ;
 - l'onglet du carnet, le champ `great` du joueur et `tools/great_bench.gd` ne sont pas écrits (G3, G3, G8) ;
-- une base fondée sur un nid déjà retenu n'est pas encore refusée (G3).
+- (nid gardé contre une base nouvelle : fait en G3.)
+
+**G3 fait au 28 décembre 2026, à montrer avant G4** :
+- le corps articulé (`client/great/dragon_pose.gd`, `dragon_mesh.gd`, 3 636, 5 200 et 8 000 triangles environ, 1 303 au loin) ; endormi, une seule définition de son corps (`core/dragon_body.gd`) et un relevé de son dos (`core/dragon_nest.gd`) pour marcher, viser, refuser, à moins de 0,3 bloc du dessin sur neuf points sur dix ;
+- la scène (`core/dragon_waking.gd`, pure, envoyée avec l'état de la créature) : il se pose là où **les présents** le voient, tête levée, pierre et arbres comptés, à 14 blocs d'eux au moins, et n'ouvre les yeux que lorsqu'on se tourne vers lui (9 s d'attente au plus) ;
+- différences avec ce plan : en vol d'arrivée il monte plus haut que son nid si la vue de la pierre le demande (52 blocs au plus) ; deux finesses seulement (de près, au loin), pas de version à 160 triangles ; l'onglet « Créatures » n'apparaît qu'avec une première page, pas avec un indice ; éveillé, il reste couché à son nid (G4 le fera voler) ; le réveil quand la Pierre-Mère s'embrase la première suit la règle des trois jours, sans cas à part ;
+- outils : `tools/creatures/dragon_banc.gd` (ses poses), `tools/creatures/reveil.gd` (la scène vue par un joueur, à pas fixe ; `--nid` : à son nid, et l'on y grimpe) ;
+- non vérifié : la fluidité sur un vrai ordinateur, le moteur Compatibility, deux vrais joueurs reliés par le réseau.
 
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord. G2 attend l'option du monde (étapes b2.1 et b2.2 du jalon 11) : d'ici là, la règle « grandes créatures » reste **fausse partout**, rien ne se voit et rien ne se sauvegarde ; seuls les tests l'allument. G5 suit. G6 et G7 attendent la fin des transports.
 

@@ -144,7 +144,7 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable(), eyes: 
 				continue
 			var n := 0
 			for eye in eyes:
-				n += int(_sees_head(shape, eye, pos))
+				n += int(_sees_head(shape, eye, pos) and not _behind(stone, eye, pos))
 			if n > most:
 				most = n
 				best = {"pos": pos, "lands": true}
@@ -160,6 +160,13 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable(), eyes: 
 			if sees(shape, stone, pos):
 				return {"pos": pos, "lands": false}
 	return {}
+
+
+## La pierre elle-même est-elle entre cet œil et lui ?
+static func _behind(stone: Vector3i, eye: Vector3, pos: Vector3) -> bool:
+	var at := Vector2(stone.x + 0.5, stone.z + 0.5)
+	var from := Vector2(eye.x, eye.z)
+	return Geometry2D.get_closest_point_to_segment(at, from, Vector2(pos.x, pos.z)).distance_to(at) < minf(2.5, from.distance_to(at) * 0.9)
 
 
 ## Voit-on d'ici son poitrail et sa tête levée, s'il se pose en `pos` tourné vers nous ?
