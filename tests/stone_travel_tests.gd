@@ -232,6 +232,11 @@ func _test_foot() -> void:
 	t.check(foot.call(func(_c: Vector3i) -> bool: return false) == null, "tout pris : aucune")
 	t.check(foot.call(free, func(c: Vector3i) -> float: return 0.0 if c.z == 1 else 0.9) == Vector3i(-BACK, 0, 1), "là où le sol montré suit la grille")
 	t.check(foot.call(free, func(_c: Vector3i) -> float: return 0.9) == Vector3i(0, 0, -1), "nulle part : contre elle, la première quand même")
+	cells[Vector3i(0, -1, -BACK)] = Blocks.LEAVES
+	t.check(foot.call() == Vector3i(0, 0, BACK), "la cime d'un arbre à cet endroit : de l'autre côté, sur le sol")
+	fill.call(2, BACK, -1, -1, Blocks.LEAVES)
+	t.check(foot.call() == Vector3i(0, 0, -1), "des cimes tout autour : contre elle")
+	fill.call(2, BACK, -1, -1, Blocks.STONE)
 	# On va à pied d'où l'on arrive jusqu'à elle : une marche passe, deux non, un mur non plus.
 	fill.call(2, BACK, 0, 0, Blocks.STONE)
 	t.check(foot.call() == Vector3i(0, 1, -BACK), "une marche au-dessus d'elle")

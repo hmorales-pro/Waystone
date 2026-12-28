@@ -203,7 +203,8 @@ static func stone_foot(ws: Waystones, key: String, block_at: Callable, is_free: 
 					if not Standing.holds(c, block_at) or not is_free.call(c):
 						continue
 					var steep: bool = floor_gap.call(c) > WS.PASSAGE_FLOOR_GAP
-					if out and (steep or not _walks_up_to(c, at, close, block_at)):
+					# Ni perché sur la cime d'un arbre, ni là d'où l'on n'irait pas à pied jusqu'à elle.
+					if out and (steep or block_at.call(c + Vector3i.DOWN) == Blocks.LEAVES or not _walks_up_to(c, at, close, block_at)):
 						continue
 					var aside := absi(x) > absi(z) if turn % 2 == 0 else absi(z) > absi(x)
 					var rank := [steep, aside, absi(y - at.y), x * x + z * z, x, z, y]
