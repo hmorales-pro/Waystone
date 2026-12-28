@@ -58,6 +58,9 @@ client_relief=0 scenario "1 Balade" "" . .
 host_relief=0 scenario "2 Voyage" "voyage_" . .
 # Jalon 11 : le radeau devenu maison, son passager, son retour à bord.
 host_relief=1 client_relief=1 scenario "5 radeau" "raft_" . .
+# Les énigmes des pierres, en Voyage : un invité arrivé au milieu les finit.
+client_relief=0 scenario "6 énigmes" "riddle_" . .
+client_relief=1
 
 # Deux versions du jeu : chacune est l'hôte à son tour.
 version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"

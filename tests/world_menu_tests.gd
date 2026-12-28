@@ -14,6 +14,7 @@ var _size := Vector2i.ZERO
 
 func run() -> void:
 	_add("écran, au clavier : la liste, la fiche, renommer, revenir en arrière, Échap", _test_keys)
+	_add("écran : les options d'un monde, au clavier et à la souris, et ce qui ne se change pas", _test_options_page)
 	_add("écran, à la souris : dupliquer, jeter, récupérer, vider en deux gestes", _test_mouse)
 	_add("écran : ouvert ailleurs, dit partout, rien d'éteint, relu au retour de la fenêtre", _test_elsewhere)
 	_add("écran : effacer ne se fait ni d'un double-clic, ni d'après une liste périmée", _test_erasing)
@@ -221,7 +222,8 @@ func _test_keys() -> void:
 	t.check(_page() == "fiche 0" and _menu.world_card.world == kept and not WorldShelf.entry(kept).is_empty() and WorldShelf.entry(ONE).is_empty(), "renommé, pour de vrai (%s)" % _menu.world_card.world)
 	await _press(KEY_DOWN)
 	await _press(KEY_DOWN)
-	t.check(_on() == "Revenir en arrière…", "bas, bas : revenir en arrière (%s)" % _on())
+	await _press(KEY_RIGHT)
+	t.check(_on() == "Revenir en arrière…", "bas, bas, droite : revenir en arrière (%s)" % _on())
 	await _press(KEY_ENTER)
 	t.check(_page() == "fiche 2" and _shown_text().contains("jour 5"), "ses copies, sur la plus récente (%s : %s)" % [_on(), _shown_text()])
 	await _press(KEY_ENTER)
@@ -234,6 +236,48 @@ func _test_keys() -> void:
 	t.check(_page() == "WorldsPage" and _on() == "••• de " + kept, "Échap : la liste, d'où l'on venait (%s)" % _on())
 	await _press(KEY_ESCAPE)
 	t.check(_page() == "HomePage" and (_menu.get_node("%SoloButton") as Button).text == "Continuer « %s »" % kept, "Échap : l'accueil, qui suit le nouveau nom")
+
+
+func _test_options_page() -> void:
+	var travels := func(w: String) -> bool: return WorldShelf.options(w)["values"][WS.RULE_WAYSTONE_TRAVEL]
+	var name: String = WorldTexts.OPTIONS[WS.RULE_WAYSTONE_TRAVEL][0]
+	t.check(WorldTexts.OPTIONS.keys() == WorldRules.OPTIONS, "chaque option a ses mots")
+	_plain(ONE, 0.01)
+	_backup("A~1", YESTERDAY, "hier", ONE)
+	_put(WorldSave.world_dir(ONE).path_join("copies.json"), '{"format": 1, "dossier": "A~1"}')
+	await _open_menu()
+	_menu.open_card(ONE)
+	await _settled()
+	for i in 2:
+		await _press(KEY_DOWN)
+	t.check(_on() == "Ses options…", "bas, bas : ses options (%s)" % _on())
+	await _press(KEY_ENTER)
+	t.check(_page() == "fiche 4" and _on() == name and not travels.call(ONE), "Entrée : la page, le clavier sur la case (%s, %s)" % [_page(), _on()])
+	await _press(KEY_ENTER)
+	t.check(travels.call(ONE) and (_button(name) as CheckBox).button_pressed and _on() == name and _menu.world_card.news.said() == WorldTexts.OPTION_KEPT, "cochée, écrite, dite, et le clavier y reste (%s)" % _on())
+	await _press(KEY_ESCAPE)
+	t.check(_page() == "fiche 0", "Échap : la fiche")
+	await _click(_button("Ses options…"))
+	await _click(_button(name))
+	t.check(not travels.call(ONE) and not (_button(name) as CheckBox).button_pressed, "à la souris : décochée")
+	_fail(0, 9999)
+	await _click(_button(name))
+	_calm()
+	t.check(not travels.call(ONE) and not (_button(name) as CheckBox).button_pressed and not _menu.world_card.news.said() in ["", WorldTexts.OPTION_KEPT], "le disque refuse : dit, et la case revient (%s)" % _menu.world_card.news.said())
+	WorldHold.patience_ms = 50
+	var frozen := _listener()
+	_leave_claim(WorldSave.world_dir(ONE), 50, {"port": frozen.get_local_port()})
+	await _click(_button(name))
+	t.check(not travels.call(ONE) and _menu.world_card.news.said() == WorldTexts.SILENT % ONE, "ouvert entre-temps par un jeu qui ne répond plus : jamais de force (%s)" % _menu.world_card.news.said())
+	frozen.stop()
+	# Ce qui ne se change pas se lit, et la case ne se prend pas.
+	for e: Array in [[{"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONES: false}}, WorldTexts.WHY_NO_STONES], [{"preset": 3}, WorldTexts.WHY_NEWER]]:
+		_put(WorldSave.world_dir(TWO).path_join("world.json"), JSON.stringify({"seed": "5", "rules": e[0]}))
+		_menu.open_card(TWO)
+		await _settled()
+		await _click(_button("Ses options…"))
+		t.check(_button(name).disabled and _shown_text().contains(e[1]), "%s (%s)" % [e[1], _shown_text()])
+	WorldHold.patience_ms = WS.HOLD_ANSWER_WAIT_MS
 
 
 func _test_mouse() -> void:
@@ -584,6 +628,7 @@ func _test_sizes() -> void:
 			bad.append_array(await _overflow("%s, %d mondes" % [s, n]))
 			if n > 0:
 				for v: Array in [["fiche", _menu.open_card.bind(long % 0)], ["nom", _menu.world_card.show_view.bind(WorldCard.View.RENAME)],
+						["options", _menu.world_card.show_view.bind(WorldCard.View.OPTIONS, {}, WorldTexts.SILENT % (long % 0))],
 						["copies", _menu.world_card.show_view.bind(WorldCard.View.COPIES)],
 						["revenir", _menu.world_card.show_view.bind(WorldCard.View.CONFIRM, WorldShelf.copies(long % 0)[0])]]:
 					(v[1] as Callable).call()

@@ -133,6 +133,7 @@ const WORLD := "__test_reseau"
 const WORLD_VOYAGE := "__test_reseau_voyage"
 const WORLD_VERSION := "__test_reseau_version"
 const WORLD_RAFT := "__test_reseau_radeau"
+const WORLD_RIDDLE := "__test_reseau_enigme"
 ## Message de plus de la copie au protocole d'après, et la phrase attendue.
 const EXTRA_MESSAGE := &"aaa_essai"
 const VERSION_REFUSAL := "Version du jeu différente de celle de l'hôte (hôte : %d, toi : %d). Mettez le jeu à jour."
@@ -149,6 +150,21 @@ const VOYAGE_DROP_MS := 1000
 const VOYAGE_SEEN_TOLERANCE := 0.01
 const SEED := 424242
 const PORT := 24699
+## Énigmes, en Voyage : une seed qui a celle du marais et celle de la forêt ; ce que
+## l'hôte écrit pour le client (les mousses qui restent à poser, puis le daguet à
+## mener) ; combien de mousses il lui laisse ; son appétit ; les heures (nuit, jour) ;
+## où le client attend le daguet qui traîne (blocs).
+const RIDDLE_SEED := 15838
+const RIDDLE_MOSS_FILE := "user://__test_reseau_mousse.json"
+const RIDDLE_DEER_FILE := "user://__test_reseau_daguet.json"
+const RIDDLE_LEFT := 3
+const RIDDLE_APPETITE := 3
+const RIDDLE_NIGHT := 0.93
+const RIDDLE_DAY := 1.35
+const RIDDLE_LAG := 5.0
+## Où le client se met pour le nourrir, et où il s'arrête devant la pierre (blocs).
+const RIDDLE_BESIDE := 1.8
+const RIDDLE_STOP := 3.0
 ## Dit par chaque hôte quand son monde est prêt : tools/run_net_test.sh lance alors
 ## le client (à tenir d'accord avec lui).
 const CLIENT_AWAITED := "client attendu"
@@ -407,12 +423,16 @@ func _run() -> void:
 		await _run_raft_host()
 	elif _role == "raft_client":
 		await _run_raft_client()
+	elif _role == "riddle_host":
+		await _run_riddle_host()
+	elif _role == "riddle_client":
+		await _run_riddle_client()
 	elif _role == "version_host":
 		await _run_version_host()
 	elif _role == "version_client":
 		await _run_version_client()
 	else:
-		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, version_host ou version_client attendu")
+		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, riddle_host, riddle_client, version_host ou version_client attendu")
 
 
 func _start_game() -> Player:
@@ -2171,6 +2191,259 @@ func _run_voyage_host() -> void:
 	quit(0)
 
 
+## Les énigmes des pierres, à deux et en Voyage : l'hôte lit la gravure du marais et
+## pose presque tout le chemin ; le client arrive au milieu et le finit ; puis il
+## mène un daguet, nourri d'une baie, jusqu'à la pierre de la forêt.
+func _run_riddle_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RIDDLE))
+	_remove_files([RIDDLE_MOSS_FILE, RIDDLE_DEER_FILE])
+	if _session.start_host(WORLD_RIDDLE, RIDDLE_SEED, PORT, WS.RULES_VOYAGE) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	if not _display_as_asked():
+		return
+	var server: GameServer = _game.server
+	var keeper := server.waystone_keeper
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var marsh := _riddle_stone(keeper.state, StoneRiddles.MOSS_PATH)
+	var forest := _riddle_stone(keeper.state, StoneRiddles.DEER_FOLLOWS)
+	if marsh == null or forest == null:
+		return _fail("les deux énigmes attendues dans ce monde")
+	server.world_time = RIDDLE_NIGHT
+	var way := _moss_way(server.world, marsh.pos)
+	if way.size() <= RIDDLE_LEFT:
+		return _fail("pas de chemin à poser (%s)" % [way])
+	await _bring(me, _by(way[-1]), player)
+	var read := server.handle_offer(me.peer_id, marsh.top())
+	if read != WaystoneKeeper.RIDDLE_TOO_FAR:
+		return _fail("gravure lue de trop loin : « %s »" % read)
+	await _bring(me, _by(way[0]), player)
+	read = server.handle_offer(me.peer_id, marsh.top())
+	if not StoneRiddles.is_told(read) or not _card_seen(StoneRiddles.CARD_TITLE):
+		return _fail("la gravure n'est pas sur une carte de texte : « %s »" % read)
+	# De l'eau vers la pierre ; les RIDDLE_LEFT dernières au client.
+	me.inventory.add(Blocks.GLOWMOSS, way.size())
+	for i in range(way.size() - 1, RIDDLE_LEFT - 1, -1):
+		me.position = _by(way[i])
+		var refusal := server.handle_place(me.peer_id, way[i], Blocks.GLOWMOSS)
+		if refusal != "":
+			return _fail("mousse n° %d refusée à l'hôte : %s" % [i, refusal])
+	if marsh.lit:
+		return _fail("la pierre s'est rallumée sans tout son chemin")
+	await _bring(me, _by(way[-1]), player) # il regarde, à l'écart de la dernière case
+	_log("gravure lue, %d mousses posées, il en manque %d" % [way.size() - RIDDLE_LEFT, RIDDLE_LEFT])
+	_log(CLIENT_AWAITED)
+	if not await _until_alone(func() -> bool: return server.players.size() == 2):
+		return _fail("le client n'est pas venu")
+	var guest: ServerPlayer = null
+	for id: int in server.players:
+		if id != WS.SERVER_PEER_ID:
+			guest = server.players[id]
+	if not await _until(player, func() -> bool: return guest.arrived):
+		return _fail("le client n'est pas arrivé")
+	guest.inventory.add(Blocks.GLOWMOSS, RIDDLE_LEFT)
+	server._send_inventory(guest)
+	await _bring(guest, _by(way[RIDDLE_LEFT]), player)
+	_tell(RIDDLE_MOSS_FILE, {"way": way.map(func(c: Vector3i) -> Array: return [c.x, c.y, c.z])})
+	if not await _until(player, func() -> bool: return (_game.waystones.stones[marsh.key] as Waystones.Stone).lit):
+		return _fail("la pierre du marais n'est pas rallumée chez l'hôte (chemin entier : %s, client en %s, mousses %s)" % [
+			StoneRiddles.moss_path(server.world.get_block, marsh.pos), guest.position,
+			way.map(func(c: Vector3i) -> int: return server.world.get_block(c))])
+	if guest.inventory.get_count(Blocks.GLOWMOSS) != 0:
+		return _fail("mousses du client : %d de trop" % guest.inventory.get_count(Blocks.GLOWMOSS))
+	_log("pierre du marais rallumée par %s, le client a posé les dernières mousses" % marsh.lit_by)
+
+	# Le daguet : le client, qui a presque le ventre vide, lui donne une de ses baies.
+	server.world_time = RIDDLE_DAY
+	var animals := server.animal_keeper
+	var herd := keeper.deer_herd(forest.pos)
+	if herd.is_empty():
+		return _fail("pas de daguets près de la pierre de la forêt")
+	guest.inventory.add_item(BERRIES, 1)
+	server._send_inventory(guest)
+	guest.body.appetite = RIDDLE_APPETITE
+	server._send_body(guest, Body.CAUSE_NONE)
+	var health := guest.body.health
+	animals.frozen = true
+	await _bring(guest, Vector3(herd["anchor"]) + Vector3(0.5, 0.0, 0.5), player)
+	animals.frozen = false
+	if not await _until(player, func() -> bool: return animals.herds.has(herd["key"])):
+		return _fail("les daguets ne se réveillent pas")
+	animals.frozen = true
+	var deer: AnimalKeeper.Beast = animals.herds[herd["key"]].beasts[0]
+	await _bring(guest, deer.pos + Vector3(RIDDLE_BESIDE, 0.0, 0.0), player)
+	server.animal_action.connect(func(_id: int, _action: String, _beast: String, _refusal: String) -> void:
+		animals.frozen = not AnimalKeeper.follows(deer, guest.key))
+	_tell(RIDDLE_DEER_FILE, {"id": deer.net_id, "generation": deer.generation, "goal": [forest.pos.x, forest.pos.z]})
+	if not await _until(player, func() -> bool: return (_game.waystones.stones[forest.key] as Waystones.Stone).lit):
+		return _fail("la pierre de la forêt n'est pas rallumée (daguet en %s, suit « %s », client en %s)" % [deer.pos, deer.follow_key, guest.position])
+	if forest.lit_by != CLIENT_NICK or guest.inventory.get_item(BERRIES) != 0 or guest.body.health != health \
+			or Body.appetite_pips(guest.body.appetite) < RIDDLE_APPETITE - 1:
+		return _fail("rallumée par %s ; client : %d baies, forces %d sur %d, appétit %s" % [forest.lit_by, guest.inventory.get_item(BERRIES),
+			guest.body.health, health, guest.body.appetite])
+	_log("pierre de la forêt rallumée par le client ; forces %d, appétit %d" % [guest.body.health, Body.appetite_pips(guest.body.appetite)])
+	await _until_alone(func() -> bool: return root.multiplayer.get_peers().is_empty())
+	_log("énigmes : RÉUSSI")
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RIDDLE))
+	_remove_files([RIDDLE_MOSS_FILE, RIDDLE_DEER_FILE])
+	quit(0)
+
+
+func _run_riddle_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (énigmes)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (énigmes)")
+	if not _display_as_asked():
+		return
+	var world: World = _game.world
+	var ws: Waystones = _game.waystones
+	var read: Variant = await _hear(RIDDLE_MOSS_FILE, player)
+	if not read is Dictionary:
+		return _fail("pas de chemin à finir")
+	var way: Array = (read["way"] as Array).map(func(c: Array) -> Vector3i: return Vector3i(int(c[0]), int(c[1]), int(c[2])))
+	var marsh := _riddle_stone(ws, StoneRiddles.MOSS_PATH)
+	if marsh == null or not Waystones.has_riddle(marsh) or marsh.lit:
+		return _fail("l'énigme du marais n'est pas arrivée avec le monde")
+	if not await _until(player, func() -> bool:
+			return player.global_position.distance_to(_by(way[RIDDLE_LEFT])) < 3.0 and not player.waiting_for_terrain \
+				and way.slice(RIDDLE_LEFT).all(func(c: Vector3i) -> bool: return world.get_block(c) == Blocks.GLOWMOSS)):
+		return _fail("les mousses posées avant l'arrivée du client lui manquent (client en %s)" % player.global_position)
+	# Ce qu'on en dit : jamais une offrande.
+	player.interaction.target = marsh.top()
+	var said: Array = [_game.hud.hint_text(), MapView.hover_text({"kind": MapView.LAYER_STONE, "key": marsh.key}, ws),
+		Waystones.fill(CarnetContent.field_of(Journal.PIERRES, "waystone:stone", "text_riddle"), marsh)]
+	if said.any(func(l: String) -> bool: return l.is_empty() or l.contains(Blocks.get_display_name(Waystones.offering_id(marsh)))) \
+			or not said[1].contains(StoneRiddles.WAITS[marsh.riddle]):
+		return _fail("ce qui se dit de la pierre à énigme : %s" % [said])
+	player.interact()
+	if not await _until(player, func() -> bool: return _card_seen(StoneRiddles.CARD_TITLE)):
+		return _fail("la gravure n'arrive pas au client")
+	player.interaction.target = null
+	for i in range(RIDDLE_LEFT - 1, -1, -1):
+		if not await _until(player, func() -> bool: return _game.inventory.get_count(Blocks.GLOWMOSS) == i + 1):
+			return _fail("mousses du client : %d, %d attendues" % [_game.inventory.get_count(Blocks.GLOWMOSS), i + 1])
+		if (ws.stones[marsh.key] as Waystones.Stone).lit:
+			return _fail("rallumée avant la dernière mousse")
+		_game.server.request_place.rpc_id(WS.SERVER_PEER_ID, way[i], Blocks.GLOWMOSS, player.global_position)
+	if not await _until(player, func() -> bool: return (ws.stones[marsh.key] as Waystones.Stone).lit \
+			and world.get_block(marsh.top()) == Blocks.WAYSTONE_LIT \
+			and _game.journal.has(Journal.FRAGMENTS, ws.stones[marsh.key].fragment)):
+		return _fail("la pierre du marais ne se rallume pas chez le client")
+	_log("arrivé au milieu, chemin fini : pierre rallumée, fragment lu")
+
+	read = await _hear(RIDDLE_DEER_FILE, player)
+	if not read is Dictionary:
+		return _fail("pas de daguet à mener")
+	var field: AnimalField = _game.animal_field
+	if not await _until(player, func() -> bool: return field.view_of(int(read["id"]), int(read["generation"])) != null \
+			and _game.inventory.get_item(BERRIES) == 1):
+		return _fail("ni daguet, ni baie chez le client")
+	var v := field.view_of(int(read["id"]), int(read["generation"]))
+	if not await _aim_at_beast(player, v):
+		return _fail("le client ne vise pas le daguet")
+	# Un présent d'abord, s'il en a un ; puis la baie.
+	if not await _until(player, func() -> bool:
+			if not v.follows() and Engine.get_physics_frames() % 60 == 0:
+				_look_at_beast(player, v)
+				player.interact()
+			return v.follows()):
+		return _fail("le daguet ne suit pas (« %s »)" % _game.hud.hint_text())
+	var goal := Vector2(float(read["goal"][0]) + 0.5, float(read["goal"][1]) + 0.5)
+	player.flying = true
+	var mask := player.collision_mask
+	player.collision_mask = 0
+	var there := await _until(player, func() -> bool:
+		var way_left := goal - Vector2(player.global_position.x, player.global_position.z)
+		if way_left.length() > RIDDLE_STOP and v.position.distance_to(player.global_position) < RIDDLE_LAG:
+			_step_on_ground(player, way_left)
+		return ws.stones.values().filter(func(s: Waystones.Stone) -> bool: return s.riddle == StoneRiddles.DEER_FOLLOWS and s.lit).size() == 1)
+	player.collision_mask = mask
+	if not there:
+		return _fail("le daguet n'est pas venu à la pierre (en %s, suit %s, client en %s)" % [v.position, v.follows(), player.global_position])
+	if not await _wait_notification(WaystoneKeeper.LIT_SELF):
+		return _fail("pas de message « %s »" % WaystoneKeeper.LIT_SELF)
+	_log("daguet mené à la pierre de la forêt, rallumée ; appétit %s" % _game.body.get("appetite"))
+	_log("énigmes : RÉUSSI")
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+static func _riddle_stone(ws: Waystones, riddle: String) -> Waystones.Stone:
+	for key: String in ws.stones:
+		if (ws.stones[key] as Waystones.Stone).riddle == riddle:
+			return ws.stones[key]
+	return null
+
+
+## Debout sur la mousse posée en `cell`.
+static func _by(cell: Vector3i) -> Vector3:
+	return Vector3(cell) + Vector3(0.5, 1.0, 0.5)
+
+
+## Hôte : pose un joueur ailleurs, par le chemin de tout déplacement du serveur, et
+## attend qu'il s'y dise.
+func _bring(p: ServerPlayer, at: Vector3, player: Player) -> void:
+	_game.server._move_player_to(p, at)
+	_game.receive_teleport.rpc_id(p.peer_id, at, 0, Vector3.ZERO)
+	var here := func() -> bool: return not player.waiting_for_terrain and p.position.distance_to(at) < 4.0
+	if _game.server.players.size() < 2:
+		await create_timer(1.0).timeout
+		await _until_alone(here)
+		return
+	await _until(player, _after(1.0))
+	await _until(player, here)
+
+
+## Attend `done` sans rien demander à l'autre joueur, pas encore là ou déjà parti.
+func _until_alone(done: Callable) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not done.call():
+		if Time.get_ticks_msec() - t0 > TIMEOUT_MS:
+			return false
+		await process_frame
+	return true
+
+
+## Un chemin de mousses à poser sur le sol, du pied de la pierre (`stone`, son socle) à
+## l'eau : colonnes voisines, à un bloc de haut près.
+static func _moss_way(world: World, stone: Vector3i) -> Array[Vector3i]:
+	var from := {}
+	var todo: Array[Vector3i] = []
+	var height := func(x: int, z: int) -> int: return world.shape.surface_height(x, z)
+	for x in range(-WS.RIDDLE_FOOT_REACH, WS.RIDDLE_FOOT_REACH + 1):
+		for z in range(-WS.RIDDLE_FOOT_REACH, WS.RIDDLE_FOOT_REACH + 1):
+			var h: int = height.call(stone.x + x, stone.z + z)
+			if maxi(absi(x), absi(z)) == WS.RIDDLE_FOOT_REACH and h >= stone.y - WS.RIDDLE_FOOT_BELOW and h < stone.y + WS.WAYSTONE_HEIGHT:
+				todo.append(Vector3i(stone.x + x, h, stone.z + z))
+				from[todo[-1]] = null
+	while not todo.is_empty():
+		var at: Vector3i = todo.pop_front()
+		for x in range(-1, 2):
+			for z in range(-1, 2):
+				var h: int = height.call(at.x + x, at.z + z)
+				if h < WS.SEA_LEVEL and at.y <= WS.SEA_LEVEL + 1:
+					var way: Array[Vector3i] = []
+					var c: Variant = at
+					while c != null:
+						way.push_front(c)
+						c = from[c]
+					return way
+				var next := Vector3i(at.x + x, h, at.z + z)
+				if h < WS.SEA_LEVEL or absi(h - at.y) > 1 or from.has(next) or world.get_block(next) != Blocks.AIR \
+						or maxi(absi(next.x - stone.x), absi(next.z - stone.z)) > WS.RIDDLE_REACH:
+					continue
+				from[next] = at
+				todo.append(next)
+	return []
+
+
 ## Le radeau devenu maison, en route, avec un passager (jalon 11).
 func _run_raft_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
@@ -2196,6 +2469,7 @@ func _run_raft_host() -> void:
 	server._set_raft_block(r, Vector3i(-1, 0, 1), Blocks.PLANKS)
 	server._set_raft_block(r, Vector3i(2, 1, 3), Blocks.SAIL)
 	_log("le radeau est une cabane de %d blocs, sous voile" % r.shape.cells.size())
+	server.rules().overrides[WS.RULE_WAYSTONE_TRAVEL] = true # l'option que l'invité doit voir en entrant
 	_log(CLIENT_AWAITED)
 	if not await _host_fells(player):
 		return
@@ -2274,7 +2548,7 @@ func _run_raft_host() -> void:
 	if not await _until(player, func() -> bool: return _game.hud.dawn_cards_shown > cards and not _game.sky.is_night_passing()):
 		return _fail("le jour ne se lève pas chez l'hôte (%s)" % _game.sky.clock_text())
 	_log("tous deux dorment, l'un à terre, l'autre à bord : %s" % DayCycle.clock_text(server.world_time))
-	if not await _host_passages(player, back) or not await _host_regrows(player):
+	if not await _host_passages(player, back) or not await _host_stone_travel(player, back) or not await _host_regrows(player):
 		return
 	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
@@ -2633,7 +2907,8 @@ func _run_raft_client() -> void:
 		return _fail("l'hôte n'est pas vu dans son lit, à terre (%s)" % [bed])
 	_log("la nuit a passé, il est %s ; l'hôte est vu dans son lit, à terre" % _game.sky.clock_text())
 	_tell(PASSAGE_FILE, {}) # vu : il peut se lever
-	if not await _client_passages(player) or not await _client_finds_stump(player, tree) or not await _client_sees_back(player, tree):
+	if not await _client_passages(player) or not await _client_stone_travel(player) \
+			or not await _client_finds_stump(player, tree) or not await _client_sees_back(player, tree):
 		return
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
@@ -2739,6 +3014,79 @@ func _client_sees_back(player: Player, tree: Vector4i) -> bool:
 		return false
 	_tell(TREE_FILE, {"step": 4, "grid": _tree_grid(tree), "day": shoots.jour_de(cell)})
 	_log("l'arbre a repoussé, entier")
+	return true
+
+
+## L'option du monde « voyager entre les pierres de chemin » : trois brûlent, `guest` en
+## connaît deux, et passe de l'une à l'autre.
+func _host_stone_travel(player: Player, guest: ServerPlayer) -> bool:
+	var server: GameServer = _game.server
+	var keys := _stones_by_distance(server.waystone_keeper.state)
+	for key: String in keys.slice(0, 3):
+		server.waystone_keeper.relight(key, ServerPlayer.new(99, TIERS_NICK, ""))
+	for key: String in keys.slice(0, 2):
+		server.journal_keeper.note(guest, Journal.PIERRES, key, {})
+	for i: int in [1, 0]:
+		var at: Vector3i = Passages.stone_place(server.waystone_keeper.state, keys[i])
+		if not await _until(player, func() -> bool:
+				return guest.last_move_ms >= 0 and guest.position.distance_to(Vector3(at)) < 3.0 \
+					and (_game.remote_players[guest.peer_id] as RemotePlayer).global_position.distance_to(Vector3(at)) < 4.0):
+			_fail("le client n'arrive pas à la pierre %s : le serveur le voit en %s" % [keys[i], guest.position])
+			return false
+	return true
+
+
+## Les clés des pierres de chemin, de la plus proche de l'arrivée à la plus lointaine.
+func _stones_by_distance(ws: Waystones) -> Array:
+	var start: Vector3 = _game.world.shape.find_spawn_point()
+	var away := func(key: String) -> float: return Waystones.horizontal_distance(start, (ws.stones[key] as Waystones.Stone).pos)
+	var keys := ws.stones.keys()
+	keys.sort_custom(func(a: String, z: String) -> bool: return [away.call(a), a] < [away.call(z), z])
+	return keys
+
+
+## Chez l'invité : l'option reçue avec le monde, l'aide, la liste, et ce qu'il n'a pas trouvé.
+func _client_stone_travel(player: Player) -> bool:
+	if not _game.world_rules.waystone_travel():
+		_fail("l'option du monde n'arrive pas chez l'invité")
+		return false
+	var keys := _stones_by_distance(_game.waystones)
+	var book := player.passages
+	if not await _until(player, func() -> bool:
+			return keys.slice(0, 3).all(func(key: String) -> bool: return Passages.burns(_game.waystones, key)) \
+				and book.stone_places(keys[0]).map(func(p: Dictionary) -> String: return p["key"]) == [keys[1]]):
+		_fail("la liste depuis %s : %s" % [keys[0], book.stone_places(keys[0])])
+		return false
+	var place := func(i: int) -> Vector3i: return Passages.stone_place(_game.waystones, keys[i])
+	await _fly_to(player, Vector3(place.call(0)) + Vector3(2.5, 0.5, 0.5))
+	for i: int in [0, 1]:
+		_look_at_stone(player, place.call(i) + Vector3i.UP)
+		await _frames_wait(5)
+		if not (_game.hud.hint_text() as String).contains(Hud.STONE_READ + Hud.OR_TRAVEL):
+			_fail("devant la pierre %s, l'aide dit « %s »" % [keys[i], _game.hud.hint_text()])
+			return false
+		if i == 0: # une demande de triche : la troisième n'est pas dans son carnet
+			var mark := _notice_mark()
+			_game.server.request_waystone_travel.rpc_id(WS.SERVER_PEER_ID, keys[0], keys[2], player.global_position)
+			if not await _wait_notification(TravelKeeper.NOT_FOUND_YET, mark):
+				_fail("une pierre jamais trouvée n'est pas refusée")
+				return false
+		player.flying = false
+		player.interact()
+		await _frames_wait(3)
+		var row := _game.hud.travel_panel.get_row(0, keys[1 - i]) as Button
+		if row == null or _game.hud.travel_panel.get_row(0, keys[2]) != null:
+			_fail("« Où aller ? » : %s" % [_game.hud.travel_panel.get_texts()])
+			return false
+		row.pressed.emit()
+		if not await _until(player, func() -> bool: return player.global_position.distance_to(Vector3(place.call(1 - i))) < 3.0 and not player.waiting_for_terrain):
+			_fail("il n'arrive pas à la pierre %s (en %s, « %s »)" % [keys[1 - i], player.global_position, _game.hud.get_notification_texts()])
+			return false
+		await _frames_wait(90)
+		if player.targeted_stone() != keys[1 - i]:
+			_fail("arrivé à %s, il vise « %s »" % [keys[1 - i], player.targeted_stone()])
+			return false
+	_log("option du monde vue, d'une pierre rallumée à l'autre et retour, la troisième refusée")
 	return true
 
 
