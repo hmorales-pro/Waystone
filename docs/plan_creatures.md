@@ -1,6 +1,6 @@
 # Les grandes créatures : dragon des cimes, tortue-île, géant de mousse
 
-État : silhouettes choisies (§11, question 3) ; volumes d'essai dans `tools/creatures/`, images par `tools/silhouettes.gd`. Rien n'est branché dans le jeu. L'avancement de chaque étape est au §9.
+État : silhouettes choisies (§11, question 3) ; volumes d'essai dans `tools/creatures/`, images par `tools/silhouettes.gd`. Le socle est dans le jeu, sa règle fausse partout : rien ne se voit, rien ne se sauvegarde. L'avancement de chaque étape est au §9.
 Étape **sans numéro**, « Grandes créatures », comme l'étape « sauvegardes sûres » : les jalons 11 à 15 gardent leur numéro et leur contenu.
 
 Repères dans ce texte :
@@ -524,6 +524,13 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 ---
 
 ## 9. Étapes
+
+**Fait au 28 décembre 2026** : G0 et G1 (protocole 42, provisoire jusqu'à la fusion). Ce que G1 laisse à la suite :
+- le corps (`GreatShape`) suit les dessins retenus à 0,6 bloc près sur la moitié des points, 1,3 sur neuf sur dix : assez pour viser et refuser une pose, à resserrer en G3 pour que les pieds ne flottent pas de plus de 0,3 ;
+- seuls le dragon endormi et la tortue ont un corps ; le dragon posé, en vol, et les pas du géant attendent leur étape ;
+- `request_great` est lue et contrôlée, rien n'y est encore accepté ;
+- l'onglet du carnet, le champ `great` du joueur et `tools/great_bench.gd` ne sont pas écrits (G3, G3, G8) ;
+- une base fondée sur un nid déjà retenu n'est pas encore refusée (G3).
 
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord. G2 attend l'option du monde (étapes b2.1 et b2.2 du jalon 11) : d'ici là, la règle « grandes créatures » reste **fausse partout**, rien ne se voit et rien ne se sauvegarde ; seuls les tests l'allument. G5 suit. G6 et G7 attendent la fin des transports.
 
