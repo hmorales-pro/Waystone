@@ -1543,7 +1543,8 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 			# expliqué ; la Pierre-Mère (écoutée chez le client) : rien.
 			refusal = waystone_keeper.stray_offer_refusal(pos)
 		elif common == "trop loin":
-			refusal = WaystoneKeeper.OFFER_TOO_FAR
+			refusal = WaystoneKeeper.RIDDLE_TOO_FAR if Waystones.has_riddle(waystone_keeper.state.stones[key]) \
+				else WaystoneKeeper.OFFER_TOO_FAR
 		elif common != "" or world.edits.is_locked_at(waystone_keeper.state.stones[key].top()):
 			refusal = WaystoneKeeper.OFFER_LOCKED
 		else:

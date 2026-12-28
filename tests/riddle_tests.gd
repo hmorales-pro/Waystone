@@ -8,6 +8,7 @@ const DAY := 3.5
 ## Une graine dont une pierre de forêt a des daguets à portée (la graine des
 ## tests n'en a pas : elle garde toutes ses offrandes de forêt).
 const DEER_SEED := 15838
+const NetPeer := preload("res://tests/net_peer.gd")
 
 var t: Object
 
@@ -23,6 +24,7 @@ func run() -> void:
 	t._test("énigme : un monde qui existe déjà", _test_old_world)
 	t._test("énigme : il y a toujours une façon de rallumer la pierre", _test_way_out)
 	t._test("énigme : rien ne s'écrase, et la nuit passe d'un pas", _test_guards)
+	t._test("énigme : on dort, on ferme le monde, le chemin attend", _test_half_way)
 
 
 func _test_rule() -> void:
@@ -363,4 +365,51 @@ func _test_guards() -> void:
 	# Rouvert, le monde ne donne pas la même énigme à une autre.
 	server = t._start_server_only()
 	t.check(_riddled(server, StoneRiddles.MOSS_PATH).key == s.key, "une fois par monde")
+	t._stop_server_only()
+
+
+## La moitié du chemin un soir, le monde fermé puis rouvert, une nuit dormie d'un trait :
+## rien ne se perd, et la nuit suivante la pierre se rallume.
+func _test_half_way() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only(WS.RULES_DEFAULT, false, false, DEER_SEED)
+	var s := _riddled(server, StoneRiddles.MOSS_PATH)
+	var way: Array[Vector3i] = []
+	if s != null:
+		way = NetPeer._moss_way(server.world, s.pos)
+	t.check(way.size() > 3, "un chemin à poser (%d mousses)" % way.size())
+	if way.size() <= 3:
+		t._stop_server_only()
+		return
+	var half := way.size() / 2
+	for cell: Vector3i in way.slice(half):
+		server.world.apply_block_change(cell, Blocks.GLOWMOSS)
+	server.world_time = NIGHT
+	var p := ServerPlayer.new(7, "Tom", "")
+	p.position = Vector3(way[0]) + Vector3(0.5, 1.0, 0.5)
+	server.waystone_keeper.player_sampled(p)
+	t.check(not s.lit, "la moitié du chemin : rien")
+	server.save_all()
+	t._stop_server_only()
+
+	server = t._start_server_only(WS.RULES_DEFAULT, false, false, DEER_SEED)
+	var keeper := server.waystone_keeper
+	var again := _riddled(server, StoneRiddles.MOSS_PATH)
+	t.check(again != null and again.key == s.key and Waystones.has_riddle(again) and not again.lit, "rouvert : la même énigme attend")
+	t.check(way.slice(half).all(func(c: Vector3i) -> bool: return server.world.get_block(c) == Blocks.GLOWMOSS), "et les mousses posées sont là")
+	if again == null:
+		t._stop_server_only()
+		return
+	# Il dort : la nuit passe d'un pas, le chemin se finit le jour.
+	server.world_time = NIGHT
+	var log: Variant = t._give_stub_game(server)
+	server.night_keeper.pass_night()
+	t.check(not NightRest.is_night(server.world_time), "au matin")
+	for cell: Vector3i in way.slice(0, half):
+		server.world.apply_block_change(cell, Blocks.GLOWMOSS)
+	keeper.player_sampled(p)
+	t.check(not again.lit, "le jour, le chemin entier attend")
+	server.world_time = floorf(server.world_time) + fposmod(NIGHT, 1.0)
+	keeper.player_sampled(p)
+	t.check(again.lit, "la nuit venue, elle se rallume")
 	t._stop_server_only()

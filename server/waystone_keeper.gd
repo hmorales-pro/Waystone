@@ -46,6 +46,7 @@ const OFFER_ASLEEP := "Les pierres de chemin dorment pour cette partie."
 const OFFER_LIT := "Cette pierre brûle déjà."
 const OFFER_UNKNOWN := Waystones.OFFERING_UNKNOWN_TEXT
 const OFFER_TOO_FAR := "Approche-toi de la pierre pour lui faire ton offrande."
+const RIDDLE_TOO_FAR := "Approche-toi de la pierre pour lire sa gravure."
 const OFFER_LOCKED := "Cette pierre est dans un morceau de monde d'une version plus récente : gardée telle quelle."
 const OFFER_NEED := "Il faut %s."
 ## Le haut de la pierre porte un autre bloc posé (case en conflit au
