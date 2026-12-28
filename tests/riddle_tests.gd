@@ -20,6 +20,7 @@ func run() -> void:
 	t._test("énigme : le chemin de lueur", _test_rule)
 	t._test("énigme : la pierre du marais, de la gravure au rallumage", _test_server)
 	t._test("énigme : la pierre de la forêt et son compagnon", _test_deer)
+	t._test("énigme : le chemin d'une bête contourne un mur", _test_path)
 
 
 func _test_rule() -> void:
@@ -133,6 +134,17 @@ func _test_deer() -> void:
 	keeper.player_sampled(p)
 	t.check(not s.lit, "nourri loin d'elle : rien encore")
 	var goal := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
+	# Un mur de pierre en travers, à quelques pas du départ : le joueur passe,
+	# le daguet doit en faire le tour.
+	var ahead := (goal - center).normalized()
+	var middle := Vector2(deer.pos.x, deer.pos.z) + ahead * 4.0
+	var wall := {}
+	for i in range(-8, 9):
+		var c := Vector2i((middle + ahead.orthogonal() * (i * 0.5)).floor())
+		for y in range(0, 3):
+			wall[Vector3i(c.x, shape.surface_height(c.x, c.y) + y, c.y)] = true
+	for b: Vector3i in wall:
+		server.world.apply_block_change(b, Blocks.STONE)
 	# À la pierre, puis, le daguet retenu par le terrain, des tours autour d'elle
 	# comme un joueur en ferait pour le débloquer.
 	var way: Array[Vector2] = [goal]
@@ -143,7 +155,7 @@ func _test_deer() -> void:
 	var at := Vector2(p.position.x, p.position.z)
 	var now := 1000
 	var stalled := 0
-	for i in 1450:
+	for i in 3000:
 		now += 100
 		# Le joueur avance, et attend un peu le daguet s'il traîne.
 		var gap := Vector2(deer.pos.x, deer.pos.z).distance_to(at)
@@ -164,3 +176,29 @@ func _test_deer() -> void:
 	server.players.erase(7)
 	log.take()
 	t._stop_server_only()
+
+
+## Un mur droit entre la bête et son but, ouvert à un bout : le pas au plus près
+## s'y arrêterait ; le chemin en fait le tour, sans couper de coin.
+func _test_path() -> void:
+	var wall := func(c: Vector2i) -> int:
+		return AnimalGround.CLOSED if c.x == 5 and c.y > -12 and c.y < 9 else 10
+	var found := AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 900)
+	var path: Array[Vector2i] = found["path"]
+	t.check(found["reached"] and path.back() == Vector2i(10, 0), "arrivé derrière le mur")
+	var at := Vector2i.ZERO
+	var ok := true
+	for c in path:
+		var d := c - at
+		ok = ok and maxi(absi(d.x), absi(d.y)) == 1 and wall.call(c) >= 0
+		if d.x != 0 and d.y != 0:
+			ok = ok and wall.call(at + Vector2i(d.x, 0)) >= 0 and wall.call(at + Vector2i(0, d.y)) >= 0
+		at = c
+	t.check(ok, "pas à pas, ni dans le mur ni par un coin")
+	t.check(AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 900)["path"] == path, "même demande, même chemin")
+	var short := AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 5)
+	t.check(not short["reached"] and (short["path"] as Array).size() <= 5, "recherche bornée")
+	var cliff := func(c: Vector2i) -> int: return 14 if c.x >= 3 else 10
+	t.check(not AnimalPath.find(Vector2i.ZERO, 10, Vector2i(6, 0), cliff, 900)["reached"], "une falaise ne se monte pas")
+	var pending := func(_c: Vector2i) -> int: return AnimalGround.PENDING
+	t.check(AnimalPath.find(Vector2i.ZERO, 10, Vector2i(6, 0), pending, 900)["pending"], "colonne pas encore calculée : on attend")

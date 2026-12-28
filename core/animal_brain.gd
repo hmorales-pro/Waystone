@@ -147,7 +147,8 @@ static func threat(beast: Dictionary, def: Dictionary, near: Array) -> Dictionar
 
 ## Ce que veut la bête (voir l'en-tête). `anchor` : ancre du troupeau (x, z) ;
 ## `leash` : sa laisse (blocs), × WS.ANIMAL_FLEE_LEASH_FACTOR en fuite,
-## × WS.ANIMAL_FOLLOW_LEASH_FACTOR quand elle suit quelqu'un ;
+## × WS.ANIMAL_FOLLOW_LEASH_FACTOR quand elle suit quelqu'un (ou jusqu'à
+## beast["lure"] blocs, la pierre à énigme qui l'attend) ;
 ## `phase` : phase du jour ; `h` : hachage de cette décision.
 static func decide(beast: Dictionary, def: Dictionary, near: Array, anchor: Vector2, leash: float, phase: float,
 		h: int) -> Dictionary:
@@ -315,7 +316,7 @@ static func _approach(out: Dictionary, beast: Dictionary, def: Dictionary, near:
 static func _follow(out: Dictionary, beast: Dictionary, def: Dictionary, p: Dictionary, anchor: Vector2,
 		leash: float) -> Dictionary:
 	_come_near(out, beast, def, _flat(p["pos"]), WS.ANIMAL_FOLLOW_GAP, FOLLOW_RANK_ANGLE, anchor,
-		leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR)
+		maxf(leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR, beast.get("lure", 0.0)))
 	if out["speed"] <= 0.0:
 		return out
 	var walk: float = def["speed"]["walk"]

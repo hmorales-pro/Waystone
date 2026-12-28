@@ -125,6 +125,11 @@ class Beast:
 	var follow_until := 0.0
 	var followed := 0.0
 	var long_leash := false
+	## Chemin qu'elle suit (AnimalPath, sans la colonne où elle est), la colonne
+	## qu'il visait, et l'heure avant laquelle ne pas en chercher un autre.
+	var path: Array[Vector2i] = []
+	var path_goal := Vector2i.ZERO
+	var path_after := 0.0
 	var moved_at := 0.0
 	## Événement (sursaut…) montré à la place de l'activité jusqu'à cette heure
 	## (show_event).
@@ -862,7 +867,8 @@ func _feed(p: ServerPlayer, b: Beast) -> void:
 	b.follow_until = _clock + WS.ANIMAL_FOLLOW_SECONDS
 	b.followed = 0.0
 	b.long_leash = true
-	b.herd.reach = b.herd.leash * maxf(WS.ANIMAL_FOLLOW_LEASH_FACTOR, WS.ANIMAL_FLEE_LEASH_FACTOR)
+	b.herd.reach = maxf(b.herd.leash * maxf(WS.ANIMAL_FOLLOW_LEASH_FACTOR, WS.ANIMAL_FLEE_LEASH_FACTOR), _lure_of(b))
+	b.path.clear()
 	if b.in_zone:
 		return # prise dans une base neuve : elle en sort d'abord
 	# Occupée jusqu'à la fin de son repas, même si elle décide avant.
@@ -906,9 +912,9 @@ func _keeps_following(b: Beast) -> bool:
 
 
 ## Elle ne suit plus personne : elle décide tout de suite (rentrer dans sa
-## laisse, si elle en est sortie). Comme après une fuite, elle rentre pas à pas,
-## sans recherche de chemin : un relief en cul-de-sac peut la retenir dehors ;
-## elle y broute, flâne ou s'y couche, et réessaie, jusqu'au sommeil du troupeau.
+## laisse, si elle en est sortie), en cherchant son chemin (_finds_way). Sans
+## chemin, elle broute, flâne ou se couche où elle est, et réessaie, jusqu'au
+## sommeil du troupeau.
 func _let_go(b: Beast) -> void:
 	b.follow_key = ""
 	_cut_event(b)
@@ -1102,6 +1108,7 @@ func _think(b: Beast) -> void:
 		"flee": b.flee_until - _clock,
 		"threat": b.threat, "threat_pos": b.threat_pos, "alarm": b.alarm,
 		"stuck": b.blocked_count >= WS.ANIMAL_BLOCKED_MAX,
+		"lure": _lure_of(b),
 	}, b.herd.def, near, b.herd.center, b.herd.leash, _phase, h)
 	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
 		b.blocked_count = 0
@@ -1310,7 +1317,8 @@ func _head_for(b: Beast, goal: Vector2, speed: float) -> void:
 	# En chemin vers une colonne qui l'éloigne de son nouveau but : demi-tour,
 	# si le retour est permis (deux blocs descendus ne se remontent pas) ;
 	# sinon elle finit son pas.
-	if b.moving and speed > 0.0 and _far(b.next, c) > _far(b.column, c) and _can_turn_back(b):
+	# Sur un chemin, elle peut d'abord s'éloigner : pas de demi-tour.
+	if b.moving and speed > 0.0 and not _finds_way(b) and _far(b.next, c) > _far(b.column, c) and _can_turn_back(b):
 		_turn_back(b)
 
 
@@ -1436,6 +1444,8 @@ func _choose_step(b: Beast) -> Step:
 	var g := b.goal_column
 	if b.column == g:
 		return Step.ARRIVED
+	if _finds_way(b):
+		return _path_step(b)
 	var limit := sqrt(_far(b.column, g)) + WS.ANIMAL_SIDESTEP
 	var refused := 0
 	for attempt in NEIGHBOURS.size():
@@ -1473,11 +1483,74 @@ func _choose_step(b: Beast) -> Step:
 	return Step.NO
 
 
+## Nourrie (elle suit, ou rentre), et pas en fuite : elle cherche son chemin au
+## lieu d'aller au plus près du but.
+func _finds_way(b: Beast) -> bool:
+	return b.long_leash and not b.in_zone and _clock >= b.flee_until
+
+
+## Le pas suivant du chemin vers b.goal_column, cherché à nouveau quand le but
+## s'est écarté (WS.ANIMAL_PATH_STALE) ou que le chemin s'est fermé.
+func _path_step(b: Beast) -> Step:
+	var stale := WS.ANIMAL_PATH_STALE * WS.ANIMAL_PATH_STALE
+	if b.path.is_empty() or _far(b.path_goal, b.goal_column) > stale or _far(b.column, b.path[0]) > 2:
+		b.path.clear()
+		if _clock < b.path_after:
+			return Step.NO
+		var found := AnimalPath.find(b.column, b.feet, b.goal_column, _path_probe.bind(b), WS.ANIMAL_PATH_NODES)
+		if found["pending"]:
+			return Step.WAIT
+		b.path = found["path"]
+		b.path_goal = b.goal_column
+		if b.path.is_empty():
+			b.path_after = _clock + WS.ANIMAL_PATH_REST
+			return Step.NO
+	var c: Vector2i = b.path[0]
+	if b.coming and _crowds(b, c):
+		return Step.NO
+	var d := c - b.column
+	var s := _passable(b, c)
+	if s == Step.YES and d.x != 0 and d.y != 0:
+		var feet := b.next_feet
+		for side: Vector2i in [Vector2i(d.x, 0), Vector2i(0, d.y)]:
+			s = _passable(b, b.column + side)
+			if s != Step.YES:
+				break
+		b.next_feet = feet
+	if s == Step.YES:
+		b.next = c
+		b.path.pop_front()
+	elif s == Step.NO:
+		b.path.clear()
+	return s
+
+
+## Ce que la colonne `c` offre au chemin de `b` : les refus de `_passable`, sauf
+## la hauteur du pas.
+func _path_probe(c: Vector2i, b: Beast) -> int:
+	if ground.under_raft(c):
+		return AnimalGround.CLOSED
+	var leash := _leash_of(b)
+	if _far(c, b.herd.anchor) > leash * leash and _far(c, b.herd.anchor) >= _far(b.column, b.herd.anchor):
+		return AnimalGround.CLOSED
+	var v := ground.column(c)
+	if v < 0:
+		return AnimalGround.PENDING
+	if _forbids(b, c, v):
+		return AnimalGround.CLOSED
+	return AnimalGround.feet_on(v, b.moves, b.body)
+
+
+## Jusqu'où une pierre à énigme l'attire (WaystoneKeeper.lure_reach).
+func _lure_of(b: Beast) -> float:
+	return server.waystone_keeper.lure_reach(b.herd.center, b.herd.def["key"])
+
+
 ## Laisse de la bête en ce moment : longue si elle a été nourrie, plus longue
 ## qu'en temps ordinaire si elle fuit.
 func _leash_of(b: Beast) -> float:
 	if b.long_leash:
-		return b.herd.leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR
+		return maxf(b.herd.leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR, _lure_of(b))
 	return b.herd.leash * (WS.ANIMAL_FLEE_LEASH_FACTOR if _clock < b.flee_until else 1.0)
 
 
