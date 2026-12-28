@@ -4,6 +4,14 @@ extends RefCounted
 ## Repère d'une créature : l'avant vers -Z, l'origine au sol (ou au ras de l'eau).
 
 var points := PackedVector3Array()
+## Finesse : 1 comme dessiné ; plus, des ronds plus ronds ; sous 0,7, des anneaux
+## et des tranches en moins (mi-distance).
+var fin := 1.0
+## Couleur imposée (alpha : sa force) ; sans elle, pierre et mousse.
+var teinte := Color(0, 0, 0, 0)
+var teintes := PackedColorArray()
+var ronds := PackedInt32Array()
+var _rond := -1
 
 
 func triangles() -> int:
@@ -12,6 +20,9 @@ func triangles() -> int:
 
 func tri(a: Vector3, b: Vector3, c: Vector3) -> void:
 	points.append_array([a, b, c])
+	for i in 3:
+		teintes.append(teinte)
+		ronds.append(_rond)
 
 
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -38,6 +49,14 @@ static func lisse(p: Array, k := 3) -> Array:
 
 ## Corps en fuseau le long d'une courbe, `n` côtés, fermé aux deux bouts.
 func fuseau(c: Array, n := 8, cote := Vector3.RIGHT) -> void:
+	n = maxi(3, roundi(n * fin))
+	_rond = 0
+	if fin < 0.7 and c.size() > 6:
+		var moins := []
+		for i in range(0, c.size() - 1, 3):
+			moins.append(c[i])
+		moins.append(c[-1])
+		c = moins
 	var avant: Array[Vector3] = []
 	for i in c.size():
 		var t := ((c[mini(i + 1, c.size() - 1)][0] as Vector3) - (c[maxi(i - 1, 0)][0] as Vector3)).normalized()
@@ -53,9 +72,13 @@ func fuseau(c: Array, n := 8, cote := Vector3.RIGHT) -> void:
 			if i == 0 or i == c.size() - 1:
 				tri(c[i][0], rang[j], rang[(j + 1) % n])
 		avant = rang
+	_rond = -1
 
 
 func boule(o: Vector3, r: Vector3, b := Basis.IDENTITY, n := 10, m := 6) -> void:
+	n = maxi(4, roundi(n * fin))
+	m = maxi(3, roundi(m * fin))
+	_rond = 0
 	for i in m:
 		for j in n:
 			var q := []
@@ -67,14 +90,16 @@ func boule(o: Vector3, r: Vector3, b := Basis.IDENTITY, n := 10, m := 6) -> void
 				tri(q[0], q[1], q[2])
 			if i < m - 1:
 				tri(q[0], q[2], q[3])
+	_rond = -1
 
 
 ## Plaque plate et épaisse (une lauze) : contour, épaisseur vers `e`.
 func plaque(p: Array, e: Vector3) -> void:
 	for i in range(1, p.size() - 1):
 		tri(p[0] + e, p[i] + e, p[i + 1] + e)
-		tri(p[0] - e, p[i + 1] - e, p[i] - e)
-	for i in p.size():
+		if fin >= 0.7:
+			tri(p[0] - e, p[i + 1] - e, p[i] - e)
+	for i in p.size() if fin >= 0.7 else 0:
 		var a: Vector3 = p[i]
 		var b: Vector3 = p[(i + 1) % p.size()]
 		quad(a - e, b - e, b + e, a + e)
@@ -124,8 +149,9 @@ func arbre(o: Vector3, h: float, penche: Vector3) -> void:
 func maillage() -> ArrayMesh:
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
-	s.set_smooth_group(-1)
-	for p in points:
-		s.add_vertex(p)
+	for i in points.size():
+		s.set_smooth_group(ronds[i])
+		s.set_color(teintes[i])
+		s.add_vertex(points[i])
 	s.generate_normals()
 	return s.commit()
