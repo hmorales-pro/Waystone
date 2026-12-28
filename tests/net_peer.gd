@@ -99,6 +99,8 @@ extends SceneTree
 ## l'hôte se couche aussi, et chacun voit le jour se lever. Puis les pierres de passage :
 ## l'hôte en a deux ; le client, invité près d'une seule, est refusé ; invité aux deux, il
 ## doit d'abord venir à la seconde ; ensuite il passe, l'hôte l'y voit, et il revient.
+## Enfin l'arbre du début : trois jours après sa chute, l'invité à côté, il revient ; un seul
+## message le dit, et sa grille est la même que chez l'hôte.
 ## Deux versions du jeu (--role=version_host / version_client --hote=N
 ## --invite=N, monde __test_reseau_version) : l'un des deux processus joue une
 ## copie du jeu au protocole d'après, avec un message de plus, rangé en premier,
@@ -254,6 +256,7 @@ const RIDE_WALK: Array[Vector2] = [Vector2(-0.9, -0.1), Vector2(-0.9, 0.8), Vect
 const RIDE_CORNER := 0.25
 ## L'arbre que l'hôte abat, vu de l'invité : ce qu'il en a vu, étape par étape.
 const TREE_FILE := "user://__test_reseau_arbre.json"
+var _host_tree := Vector4i.ZERO # celui-là, chez l'hôte
 ## Le radeau que l'hôte barre quand l'invité s'y hisse : sa vitesse, et où l'invité nage,
 ## à côté du pont (repère du radeau).
 const HOIST_SPEED := 2.0
@@ -2271,7 +2274,7 @@ func _run_raft_host() -> void:
 	if not await _until(player, func() -> bool: return _game.hud.dawn_cards_shown > cards and not _game.sky.is_night_passing()):
 		return _fail("le jour ne se lève pas chez l'hôte (%s)" % _game.sky.clock_text())
 	_log("tous deux dorment, l'un à terre, l'autre à bord : %s" % DayCycle.clock_text(server.world_time))
-	if not await _host_passages(player, back):
+	if not await _host_passages(player, back) or not await _host_regrows(player):
 		return
 	_remove_files([RIDE_BACK_FILE]) # vu : il peut partir
 	t0 = Time.get_ticks_msec()
@@ -2294,6 +2297,7 @@ func _host_fells(player: Player) -> bool:
 	if tree.w == 0:
 		_fail("aucun arbre libre près du départ")
 		return false
+	_host_tree = tree
 	var t0 := Time.get_ticks_msec()
 	while server.players.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
@@ -2327,6 +2331,31 @@ func _host_fells(player: Player) -> bool:
 		_fail("la chute : %s chez l'hôte, l'invité a vu %s" % [fell, seen])
 		return false
 	_log("arbre abattu : l'invité voit l'encoche du même côté (%d), la chute du même côté (%d), et la même grille" % [side, fell[0]])
+	return true
+
+
+## L'arbre que l'hôte a abattu au début revient, l'invité à côté : la même grille chez les deux.
+func _host_regrows(player: Player) -> bool:
+	var server: GameServer = _game.server
+	var tree := _host_tree
+	var cell := Entames.cellule_de(tree)
+	_teleport_host(player, Vector3(tree.x + 9.5, tree.w + 6.5, tree.y + 0.5)) # pas dans ses jambes
+	if await _hear_step(3, player) == null:
+		_fail("l'invité n'est pas revenu devant la souche")
+		return false
+	var state := server.grove_keeper.network_state()
+	if state.size() != 1 or state[0].slice(0, 2) != [cell.x, cell.y] or _tree_grid(tree).count(-1) != 1:
+		_fail("ce que l'hôte sait des souches : %s, et il reste %s" % [state, _tree_grid(tree)])
+		return false
+	server.set_world_time(server.world_time + WS.GROVE_BACK_DAYS)
+	if not await _until(player, func() -> bool: return _tree_grid(tree).count(-1) == _tree_grid(tree).size()):
+		_fail("trois jours plus tard, l'arbre n'est pas revenu (%s)" % GroveKeeper.Wait.find_key(server.grove_keeper.back_refusal(Felling.read(_game.world.shape, _game.world.edits, tree), server.get_player(WS.SERVER_PEER_ID).key)))
+		return false
+	var seen: Variant = await _hear_step(4, player)
+	if seen == null or seen["grid"].any(func(v: float) -> bool: return int(v) != -1) or int(seen["day"]) != 0:
+		_fail("l'arbre est revenu chez l'hôte, l'invité a %s" % [seen])
+		return false
+	_log("l'arbre abattu au début a repoussé, le même chez les deux")
 	return true
 
 
@@ -2604,7 +2633,7 @@ func _run_raft_client() -> void:
 		return _fail("l'hôte n'est pas vu dans son lit, à terre (%s)" % [bed])
 	_log("la nuit a passé, il est %s ; l'hôte est vu dans son lit, à terre" % _game.sky.clock_text())
 	_tell(PASSAGE_FILE, {}) # vu : il peut se lever
-	if not await _client_passages(player) or not await _client_finds_stump(player, tree):
+	if not await _client_passages(player) or not await _client_finds_stump(player, tree) or not await _client_sees_back(player, tree):
 		return
 	# L'hôte ne le sait à bord que par ses rapports : partir plus tôt, ce serait n'être
 	# jamais revenu.
@@ -2692,6 +2721,24 @@ func _client_finds_stump(player: Player, tree: Vector4i) -> bool:
 		_fail("à son retour, il reste %s de l'arbre, coupé du côté %d" % [left.cells(), forest.entames.cote_de(cell, tree)])
 		return false
 	_log("revenu après la chute : la souche %s est là" % left.cells()[0])
+	return true
+
+
+## À trois pas de la souche, trois jours plus tard : l'arbre revient d'un seul message, et tous
+## ses blocs avec lui.
+func _client_sees_back(player: Player, tree: Vector4i) -> bool:
+	var shoots: Repousses = _game.forest.repousses
+	var cell := Entames.cellule_de(tree)
+	if shoots.jour_de(cell) <= 0:
+		_fail("arrivé après la chute, il ne sait pas que l'arbre repousse")
+		return false
+	await _fly_to(player, Vector3(tree.x + 5.5, tree.z + 3.5, tree.y + 0.5))
+	_tell(TREE_FILE, {"step": 3})
+	if not await _until(player, func() -> bool: return _tree_grid(tree).count(-1) == _tree_grid(tree).size() and shoots.jour_de(cell) == 0):
+		_fail("l'arbre n'est pas revenu chez l'invité : %s, jour %d" % [_tree_grid(tree), shoots.jour_de(cell)])
+		return false
+	_tell(TREE_FILE, {"step": 4, "grid": _tree_grid(tree), "day": shoots.jour_de(cell)})
+	_log("l'arbre a repoussé, entier")
 	return true
 
 
